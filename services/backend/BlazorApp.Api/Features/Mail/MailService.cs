@@ -450,10 +450,15 @@ public sealed class MailService : IMailService
         return result;
     }
 
-    private async Task<MailAccount?> FindAccessibleAsync(MailActor actor, string? accountId, CancellationToken ct)
+    private Task<MailAccount?> FindAccessibleAsync(MailActor actor, string? accountId, CancellationToken ct) =>
+        FindAccessibleAsync(_db, actor, accountId, ct);
+
+    /// <summary>这个人能不能用这个邮箱。邮件翻译也用这一份，规则只写一处。</summary>
+    internal static async Task<MailAccount?> FindAccessibleAsync(
+        ISqlSugarClient db, MailActor actor, string? accountId, CancellationToken ct)
     {
         if (string.IsNullOrWhiteSpace(accountId)) return null;
-        var account = await _db.Queryable<MailAccount>().FirstAsync(a => a.Id == accountId, ct);
+        var account = await db.Queryable<MailAccount>().FirstAsync(a => a.Id == accountId, ct);
         if (account is null) return null;
         return account.Kind switch
         {
@@ -545,9 +550,9 @@ public sealed class MailService : IMailService
 
     private static MailSendResultDto ToResult(MailSendJob job) => new(job.Id, job.Status, job.SentCopySaved);
 
-    private static MailAccountDto ToDto(MailAccount a, MailAccountPreference? pref) => new(
+    private MailAccountDto ToDto(MailAccount a, MailAccountPreference? pref) => new(
         a.Id, a.Kind, a.StoreCode, a.Address, a.Status, a.LastFailureReason, a.LastSuccessAtUtc,
-        pref?.PushEnabled ?? true, pref?.Signature);
+        pref?.PushEnabled ?? true, pref?.Signature, _options.Translation.IsEnabledFor(a.Address));
 
     private static StoreMailAccountAdminDto ToAdminDto(MailAccount a) => new(
         a.Id, a.StoreCode ?? string.Empty, a.Address, a.Status, a.LastFailureReason, a.LastSuccessAtUtc,

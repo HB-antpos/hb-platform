@@ -20,17 +20,20 @@ namespace BlazorApp.Api.Controllers.React;
 public sealed class MailController : ControllerBase
 {
     private readonly IMailService _service;
+    private readonly IMailTranslationService _translation;
     private readonly ICurrentUserService _currentUserService;
     private readonly ICurrentUserManageableStoreScopeService _scopeService;
     private readonly IAuthorizationService _authorizationService;
 
     public MailController(
         IMailService service,
+        IMailTranslationService translation,
         ICurrentUserService currentUserService,
         ICurrentUserManageableStoreScopeService scopeService,
         IAuthorizationService authorizationService)
     {
         _service = service;
+        _translation = translation;
         _currentUserService = currentUserService;
         _scopeService = scopeService;
         _authorizationService = authorizationService;
@@ -130,6 +133,16 @@ public sealed class MailController : ControllerBase
     public async Task<IActionResult> Trash(string accountId, string uid, [FromQuery] string? folder, CancellationToken ct) =>
         ToActionResult(await _service.MoveToTrashAsync(await ResolveActorAsync(), accountId, folder, uid, ct));
 
+    /// <summary>翻译一封信里的一段。正文由 App 传：信已经显示在手机上，不用为了翻译再登录一次邮件服务器。</summary>
+    [HttpPost("accounts/{accountId}/translation")]
+    public async Task<IActionResult> Translate(string accountId, [FromBody] MailTranslationRequest? request, CancellationToken ct) =>
+        ToActionResult(await _translation.TranslateAsync(await ResolveActorAsync(), accountId, request, ct));
+
+    /// <summary>把要说的中文写成一封完整的英文信，称呼、语气和落款按要回的那封信来配。</summary>
+    [HttpPost("accounts/{accountId}/draft-translation")]
+    public async Task<IActionResult> TranslateDraft(string accountId, [FromBody] MailDraftTranslationRequest? request, CancellationToken ct) =>
+        ToActionResult(await _translation.TranslateDraftAsync(await ResolveActorAsync(), accountId, request, ct));
+
     /// <summary>发信（附件 base64 内联，合计上限见配置，默认 20 MB）。同一个 clientRequestId 重复提交只发一封。</summary>
     [HttpPost("send")]
     [RequestSizeLimit(40_000_000)]
@@ -163,11 +176,11 @@ public sealed class MailController : ControllerBase
     internal static int MapStatusCode(string? errorCode) =>
         errorCode switch
         {
-            MailErrorCodes.Forbidden => StatusCodes.Status403Forbidden,
+            MailErrorCodes.Forbidden or MailErrorCodes.TranslateNotAllowed => StatusCodes.Status403Forbidden,
             MailErrorCodes.NotFound => StatusCodes.Status404NotFound,
             MailErrorCodes.Conflict or MailErrorCodes.AuthFailed => StatusCodes.Status409Conflict,
-            MailErrorCodes.RateLimited => StatusCodes.Status429TooManyRequests,
-            MailErrorCodes.Unavailable => StatusCodes.Status502BadGateway,
+            MailErrorCodes.RateLimited or MailErrorCodes.TranslateLimit => StatusCodes.Status429TooManyRequests,
+            MailErrorCodes.Unavailable or MailErrorCodes.TranslateFailed => StatusCodes.Status502BadGateway,
             MailErrorCodes.Disabled => StatusCodes.Status503ServiceUnavailable,
             _ => StatusCodes.Status400BadRequest,
         };

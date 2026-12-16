@@ -16,9 +16,20 @@ export function resolveMailErrorMessage(
   });
 }
 
-/** 邮箱登录被拒（后端 409 MAIL_AUTH_FAILED）：页面据此提示「重新输入密码」。 */
-export function isMailAuthFailed(error: unknown): boolean {
+function mailErrorCode(error: unknown): string | undefined {
   const record = error as { response?: { status?: number; data?: { errorCode?: string; code?: string } } } | null;
-  const code = record?.response?.data?.errorCode ?? record?.response?.data?.code;
-  return code === "MAIL_AUTH_FAILED";
+  return record?.response?.data?.errorCode ?? record?.response?.data?.code;
 }
+
+/** 邮箱登录被拒（后端 409 MAIL_AUTH_FAILED）：页面据此提示「重新输入密码」。 */
+export const isMailAuthFailed = (error: unknown): boolean => mailErrorCode(error) === "MAIL_AUTH_FAILED";
+
+/** 翻译没成时写在信里的那句短话。 */
+export function mailTranslateErrorKey(error: unknown): string {
+  const code = mailErrorCode(error);
+  if (code === "MAIL_RATE_LIMITED") return "translate.tooFast";
+  return code === "MAIL_TRANSLATE_LIMIT" ? "translate.limit" : "translate.failed";
+}
+
+/** 这个邮箱没开放翻译，或者刚被关掉：入口要收起来。 */
+export const isMailTranslateClosed = (error: unknown): boolean => mailErrorCode(error) === "MAIL_TRANSLATE_NOT_ALLOWED";

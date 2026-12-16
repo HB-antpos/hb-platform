@@ -19,12 +19,14 @@ internal sealed class TranslationLimits(int dailyTotal, TimeProvider timeProvide
     private DateOnly _day;
     private int _used;
 
-    public void RequireDraft(string userGuid) => Require(_drafts, userGuid);
+    /// <summary>这一分钟还能不能翻正在写的字。</summary>
+    public bool TryDraft(string userGuid) => TryTake(_drafts, userGuid);
 
-    public void RequireView(string userGuid) => Require(_views, userGuid);
+    /// <summary>这一分钟还能不能翻别人写的。</summary>
+    public bool TryView(string userGuid) => TryTake(_views, userGuid);
 
-    /// <summary>真的要去问 Claude 之前调；从内存里拿到现成译文的不算。</summary>
-    public void RequireDaily(string userGuid)
+    /// <summary>今天还有没有次数。真的要去问 Claude 之前调；从内存里拿到现成译文的不算。</summary>
+    public bool TryDaily(string userGuid)
     {
         lock (_gate)
         {
@@ -39,12 +41,12 @@ internal sealed class TranslationLimits(int dailyTotal, TimeProvider timeProvide
             var mine = _usedByUser.GetValueOrDefault(userGuid);
             if (_used >= dailyTotal || mine >= DailyPerUser)
             {
-                throw new ChatException(
-                    StatusCodes.Status429TooManyRequests, ChatErrorCodes.TranslateLimit, "今天的翻译次数用完了，明天再试");
+                return false;
             }
 
             _used++;
             _usedByUser[userGuid] = mine + 1;
+            return true;
         }
     }
 
@@ -54,13 +56,10 @@ internal sealed class TranslationLimits(int dailyTotal, TimeProvider timeProvide
         _views.Dispose();
     }
 
-    private static void Require(PartitionedRateLimiter<string> limiter, string userGuid)
+    private static bool TryTake(PartitionedRateLimiter<string> limiter, string userGuid)
     {
         using var lease = limiter.AttemptAcquire(userGuid);
-        if (!lease.IsAcquired)
-        {
-            throw new ChatException(StatusCodes.Status429TooManyRequests, ChatErrorCodes.TooManyRequests, "翻译得太快了，请稍等几秒");
-        }
+        return lease.IsAcquired;
     }
 
     private static PartitionedRateLimiter<string> PerMinute(int permits) =>

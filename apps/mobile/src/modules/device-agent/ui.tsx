@@ -82,10 +82,10 @@ export function UnderlineTabs<T extends string>({
   );
 }
 
-/** 白底分区卡片；title 可选，右侧可放标签或按钮。 */
-export function SectionCard({ title, right, children, padded = true }: { title?: string; right?: ReactNode; children: ReactNode; padded?: boolean }) {
+/** 白底分区卡片；title 可选，右侧可放标签或按钮。accent：蓝色描边，表示这一块正处在特别的状态。 */
+export function SectionCard({ title, right, children, padded = true, accent }: { title?: string; right?: ReactNode; children: ReactNode; padded?: boolean; accent?: boolean }) {
   return (
-    <View style={styles.card}>
+    <View style={[styles.card, accent && styles.cardAccent]}>
       {title || right ? (
         <View style={styles.cardHeader}>
           {title ? <Text style={styles.cardTitle} numberOfLines={1}>{title}</Text> : <View />}
@@ -306,6 +306,7 @@ const styles = StyleSheet.create({
     borderRadius: HB_RADIUS.surface,
     overflow: "hidden",
   },
+  cardAccent: { borderColor: HB_COLORS.brand },
   cardHeader: {
     flexDirection: "row",
     alignItems: "center",

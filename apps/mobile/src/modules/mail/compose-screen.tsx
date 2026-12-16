@@ -1,6 +1,7 @@
 // 邮件 · 写信：新邮件 / 回复 / 回复全部 / 转发。
 // - 发件邮箱固定为进来时选的那个（个人邮箱用本人姓名做发件人，分店邮箱只显示地址）。
 // - 回复 / 转发从原信预填收件人、主题和引用原文；邮箱设置里的签名放在正文最前面。
+// - 打开「打中文，发英文」后正文分成三块：自己写的中文、要发出去的英文信、照原样带在后面的原信；发出去的只有英文和原信。
 // - 附件目前支持从相册选图（手机拍的发票 / 单据照片）；单封信合计不超过 20 MB。PDF 等文件附件需要另加系统文件选择器，后续再做。
 // - 发送带 clientRequestId：一次填写只生成一个，失败重试沿用同一个，服务端据此不会重复发。
 // - 填了内容以后，返回 / 侧滑离开都先确认一次；发送成功后直接返回。
@@ -12,7 +13,11 @@ import { useQueryClient } from "@tanstack/react-query";
 import { Icon, Text } from "react-native-paper";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { ActionButton, DeviceAgentHeader, DeviceAgentLoading, DeviceAgentMessage, HintText, SectionCard, deviceAgentStyles } from "@/modules/device-agent/ui";
+import { setTranslateOn, useTranslatePrefs } from "@/modules/chat/translate-prefs";
+import { useTranslateIntro } from "@/modules/chat/translate-views";
+import { useMyGuid } from "@/modules/chat/hooks";
 import { createRuntimeClientRequestIdHolder } from "@/modules/store-cash/client-request-id-runtime";
+import { guessTarget } from "@/modules/chat/translation";
 import { useAppTranslation } from "@/shared/i18n/use-app-translation";
 import { HB_COLORS, HB_RADIUS, HB_SPACING } from "@/shared/theme/tokens";
 import { useAuthStore } from "@/store/auth-store";
@@ -32,7 +37,10 @@ import {
   parseRecipients,
 } from "./logic";
 import { firstParam, mailKeys } from "./routes";
+import { EnglishLetterBox, QuoteRow, WriteSwitch } from "./translate-views";
+import { MAX_SUBJECT_LENGTH, originalOf, outgoingMail, quoteOf, splitContent, type MailContent } from "./translation";
 import type { MailComposeMode, MailOutgoingAttachment } from "./types";
+import { useBackTranslation, useMailDraftTranslation } from "./use-translate";
 
 interface DraftAttachment extends MailOutgoingAttachment {
   key: string;
@@ -61,7 +69,9 @@ export function MailComposeScreen() {
   const [cc, setCc] = useState("");
   const [showCc, setShowCc] = useState(false);
   const [subject, setSubject] = useState("");
-  const [body, setBody] = useState("");
+  // 自己写的和带在后面的（签名、原信）分开记；没开翻译时接成一整段放在一个输入框里。
+  const [content, setContent] = useState<MailContent>({ own: "", tail: "" });
+  const body = content.own + content.tail;
   const [attachments, setAttachments] = useState<DraftAttachment[]>([]);
   const [prefilled, setPrefilled] = useState(false);
   const [baselineBody, setBaselineBody] = useState("");
@@ -74,7 +84,7 @@ export function MailComposeScreen() {
     if (prefilled || !account) return;
     if (mode === "new") {
       const text = buildQuotedBody({ from: null, to: [], dateUtc: null, subject: "", text: "" }, "new", account.signature);
-      setBody(text);
+      setContent({ own: "", tail: text });
       setBaselineBody(text);
       setPrefilled(true);
       return;
@@ -89,7 +99,7 @@ export function MailComposeScreen() {
     }
     setSubject(buildMailSubject(source.subject, mode));
     const text = buildQuotedBody(source, mode, account.signature);
-    setBody(text);
+    setContent({ own: "", tail: text });
     setBaselineBody(text);
     setPrefilled(true);
   }, [account, mode, prefilled, sourceQuery.data]);
@@ -97,6 +107,34 @@ export function MailComposeScreen() {
   const totalBytes = useMemo(() => attachments.reduce((sum, item) => sum + item.sizeBytes, 0), [attachments]);
   const dirty = !sent && isMailDraftDirty({ to, cc, subject, body, attachmentCount: attachments.length }, baselineBody);
   useComposeLeaveGuard(dirty, t);
+
+  // ── 打中文，发英文 ──
+  const isNew = mode === "new";
+  const myGuid = useMyGuid();
+  const intro = useTranslateIntro("mail");
+  const remembered = useTranslatePrefs(myGuid, "mail").on.includes(accountId);
+  // 这一封里自己动过开关，就以这次为准。
+  const [choice, setChoice] = useState<boolean | null>(null);
+  const original = useMemo(() => originalOf(mode, sourceQuery.data?.text), [mode, sourceQuery.data?.text]);
+  // 原信是中文（总部发的），多半直接用中文回：先关着，想发英文再自己打开，也不影响其他信。
+  const fromChinese = original !== undefined && guessTarget(original) === "en";
+  const canTranslate = account?.canTranslate === true;
+  const translating = canTranslate && prefilled && (choice ?? (remembered && !fromChinese));
+  const english = useMailDraftTranslation({ accountId, on: translating, subject: isNew ? subject : null, notes: content.own, original });
+  const back = useBackTranslation(accountId);
+  const signature = account?.signature ?? null;
+  const asTyped = { subject, text: body };
+  const outgoing = !translating ? asTyped : english.inStep ? outgoingMail(english.view, { ...content, subject, isNew, signature }) : null;
+  const englishSubject = translating && isNew && "english" in english.view ? english.view.english : null;
+  const quote = translating ? quoteOf(content.tail, signature) : "";
+  const changeTranslating = (on: boolean) => {
+    const apply = () => {
+      setChoice(on);
+      if (!fromChinese) setTranslateOn(myGuid, accountId, on, "mail");
+    };
+    if (on) intro.ask(apply);
+    else apply();
+  };
 
   const goBack = () => {
     if (router.canGoBack()) router.back();
@@ -139,7 +177,7 @@ export function MailComposeScreen() {
     }
   };
 
-  const submit = async () => {
+  const submit = async (mail: { subject: string; text: string }) => {
     if (!account) return;
     const toList = parseRecipients(to);
     const ccList = parseRecipients(cc);
@@ -155,11 +193,11 @@ export function MailComposeScreen() {
       setError(t("compose.tooManyRecipients", { max: MAIL_MAX_RECIPIENTS }));
       return;
     }
-    if (subject.trim().length > MAIL_SUBJECT_MAX) {
+    if (mail.subject.trim().length > MAIL_SUBJECT_MAX) {
       setError(t("compose.subjectTooLong", { max: MAIL_SUBJECT_MAX }));
       return;
     }
-    if (!subject.trim() && !body.trim()) {
+    if (!mail.subject.trim() && !mail.text.trim()) {
       setError(t("compose.empty"));
       return;
     }
@@ -172,8 +210,8 @@ export function MailComposeScreen() {
         clientRequestId: requestIdRef.current.current(),
         to: toList.valid,
         cc: ccList.valid,
-        subject: subject.trim(),
-        text: body,
+        subject: mail.subject.trim(),
+        text: mail.text,
         inReplyToMessageId: mode === "reply" || mode === "replyAll" ? sourceQuery.data?.messageId ?? null : null,
         attachments: attachments.map(({ fileName, contentType, contentBase64 }) => ({ fileName, contentType, contentBase64 })),
       });
@@ -228,19 +266,47 @@ export function MailComposeScreen() {
               </Row>
             ) : null}
             <Row label={t("compose.subject")} last>
-              <NativeTextInput value={subject} onChangeText={setSubject} style={styles.input} />
+              <View style={styles.flex}>
+                <NativeTextInput value={subject} onChangeText={setSubject} style={styles.input} maxLength={translating && isNew ? MAX_SUBJECT_LENGTH : undefined} />
+                {englishSubject?.subject ? (
+                  <View style={styles.englishSubject}>
+                    <Text style={styles.meta}>{t("translate.subjectLabel")}</Text>
+                    <NativeTextInput
+                      value={englishSubject.subject}
+                      onChangeText={english.view.type === "waiting" ? undefined : (next) => english.edit({ ...englishSubject, subject: next.replace(/\n/g, " ") })}
+                      accessibilityLabel={t("translate.subjectLabel")}
+                      style={[styles.englishSubjectInput, english.view.type === "waiting" && styles.old]}
+                      multiline
+                      scrollEnabled={false}
+                    />
+                  </View>
+                ) : null}
+              </View>
             </Row>
           </SectionCard>
-          <SectionCard padded={false}>
+          <SectionCard padded={false} accent={translating}>
+            {canTranslate ? (
+              <WriteSwitch on={translating} hint={fromChinese && !translating ? t("translate.writeHint") : null} onChange={changeTranslating} />
+            ) : null}
             <NativeTextInput
-              value={body}
-              onChangeText={setBody}
-              style={styles.bodyInput}
+              value={translating ? content.own : body}
+              onChangeText={(next) => setContent(translating ? { ...content, own: next } : splitContent(next, content.tail))}
+              style={[styles.bodyInput, translating && styles.notesInput]}
               multiline
               textAlignVertical="top"
-              placeholder={t("compose.bodyPlaceholder")}
+              placeholder={t(translating ? "translate.notesPlaceholder" : "compose.bodyPlaceholder")}
               placeholderTextColor={HB_COLORS.textSecondary}
             />
+            {translating ? (
+              <EnglishLetterBox
+                view={english.view}
+                back={back}
+                onEdit={english.edit}
+                onAgain={english.again}
+                onSendChinese={() => void submit(asTyped)}
+              />
+            ) : null}
+            {quote ? <QuoteRow quote={quote} /> : null}
           </SectionCard>
           <SectionCard title={t("compose.attachments")}>
             {attachments.map((item) => (
@@ -259,9 +325,10 @@ export function MailComposeScreen() {
           {error ? <Text style={styles.error}>{error}</Text> : null}
         </ScrollView>
         <View style={styles.bottomBar}>
-          <ActionButton label={t("compose.send")} icon="send" variant="primary" loading={sending} onPress={() => void submit()} />
+          <ActionButton label={t("compose.send")} icon="send" variant="primary" loading={sending} disabled={!outgoing} onPress={() => outgoing && void submit(outgoing)} />
         </View>
       </KeyboardAvoidingView>
+      {intro.sheet}
     </SafeAreaView>
   );
 }
@@ -321,6 +388,11 @@ const styles = StyleSheet.create({
   input: { flex: 1, minHeight: 40, fontSize: 15, color: HB_COLORS.textPrimary },
   link: { fontSize: 13, color: HB_COLORS.action },
   bodyInput: { minHeight: 220, padding: HB_SPACING.sm, fontSize: 15, lineHeight: 22, color: HB_COLORS.textPrimary, borderRadius: HB_RADIUS.surface },
+  // 中文最多占 5 行，再多在格子里滚，下面的英文一直看得到。
+  notesInput: { minHeight: 112, maxHeight: 134 },
+  englishSubject: { paddingTop: 6, paddingBottom: HB_SPACING.xxs, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: HB_COLORS.outlineMuted },
+  englishSubjectInput: { padding: 0, fontSize: 15, lineHeight: 21, color: HB_COLORS.textPrimary },
+  old: { color: "#98A2B3" },
   attachment: { flexDirection: "row", alignItems: "center", gap: HB_SPACING.xs },
   attachmentName: { flex: 1, fontSize: 14, color: HB_COLORS.textPrimary },
   meta: { fontSize: 12, color: HB_COLORS.textSecondary },

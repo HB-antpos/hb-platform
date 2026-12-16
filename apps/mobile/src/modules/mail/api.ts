@@ -10,7 +10,9 @@ import type {
   MailSendRequest,
   MailSummary,
 } from "./types";
+import type { TranslationTarget } from "@/modules/chat/translation";
 import { MAIL_PAGE_SIZE } from "./logic";
+import type { EnglishLetter } from "./translation";
 
 const BASE_PATH = "/react/v1/mail";
 
@@ -56,6 +58,7 @@ export function normalizeMailAccounts(value: unknown): MailAccount[] {
       lastFailureReason: asNullableString(item.lastFailureReason),
       pushEnabled: item.pushEnabled !== false,
       signature: asNullableString(item.signature),
+      canTranslate: item.canTranslate === true,
     } satisfies MailAccount;
   }).filter((item) => item.id);
 }
@@ -162,6 +165,39 @@ export async function sendMail(request: MailSendRequest): Promise<{ jobId: strin
   const client = await getApiClient();
   const record = asRecord((await client.post(`${BASE_PATH}/send`, request)).data);
   return { jobId: asString(record.jobId), status: asString(record.status), sentCopySaved: record.sentCopySaved === true };
+}
+
+/** 服务端最多翻 20 秒，多留几秒给网络。 */
+const TRANSLATE_TIMEOUT_MS = 25_000;
+
+const asStrings = (value: unknown): string[] => asArray(value).filter((item): item is string => typeof item === "string");
+
+/** 看信：把信里的一份翻成中文或英文。正文由 App 传，服务端不用再登录一次邮箱去取。 */
+export async function translateMailPart(
+  accountId: string,
+  body: { target: TranslationTarget; subject: string; text: string },
+  signal: AbortSignal,
+): Promise<{ subject: string; text: string; missing: string[] }> {
+  const client = await getApiClient();
+  const response = await client.post(`${BASE_PATH}/accounts/${seg(accountId)}/translation`, body, { signal, timeout: TRANSLATE_TIMEOUT_MS });
+  const record = asRecord(response.data);
+  const text = asString(record.text);
+  if (!text) throw new Error("translation response is empty");
+  return { subject: asString(record.subject), text, missing: asStrings(record.missing) };
+}
+
+/** 写信：把要说的中文写成一封完整的英文信。original 是要回的那封信，只用来定称呼和语气。 */
+export async function translateMailDraft(
+  accountId: string,
+  body: { text: string; subject?: string; original?: string },
+  signal: AbortSignal,
+): Promise<EnglishLetter> {
+  const client = await getApiClient();
+  const response = await client.post(`${BASE_PATH}/accounts/${seg(accountId)}/draft-translation`, body, { signal, timeout: TRANSLATE_TIMEOUT_MS });
+  const record = asRecord(response.data);
+  const text = asString(record.text);
+  if (!text) throw new Error("translation response is empty");
+  return { subject: asString(record.subject), text, missing: asStrings(record.missing), extra: asStrings(record.extra) };
 }
 
 /** 下载附件到本机文档目录，并调起系统分享 / 预览（PDF 在 iOS 上直接预览，安卓交给系统应用）。 */

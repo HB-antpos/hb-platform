@@ -23,6 +23,34 @@ public sealed class MailOptions
     public int MaxSendsPerHour { get; set; } = 60;
 
     public int ConnectTimeoutSeconds { get; set; } = 15;
+
+    public TranslationOptions Translation { get; set; } = new();
+
+    /// <summary>
+    /// 中英翻译（用 Claude 官方接口）。默认关着：邮件里有客户和供应商的资料，律师确认隐私政策前只开给名单里的邮箱。
+    /// 没开放时 App 里没有翻译按钮和开关，收发邮件不受影响。
+    /// </summary>
+    public sealed class TranslationOptions
+    {
+        public bool Enabled { get; set; }
+
+        /// <summary>开给哪些邮箱：填邮箱地址，逗号分隔；填 * 是所有接入的邮箱。不填就谁都不开，免得漏填时全部打开。</summary>
+        public string? Addresses { get; set; }
+
+        /// <summary>和群聊翻译用同一个密钥，每月上限一起算；不和看图翻译共用。</summary>
+        public string? ApiKey { get; set; }
+
+        /// <summary>和看图翻译、群聊翻译同一个。嫌贵或嫌慢可以换成 claude-haiku-5-5（便宜约 20 倍）。</summary>
+        public string Model { get; set; } = "claude-sonnet-5-5";
+
+        /// <summary>全公司一天最多翻多少次，到了就停，第二天恢复。</summary>
+        public int DailyLimit { get; set; } = 10_000;
+
+        public bool IsEnabledFor(string address) =>
+            Enabled && !string.IsNullOrWhiteSpace(ApiKey)
+            && (Addresses ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                .Any(item => item == "*" || string.Equals(item, address, StringComparison.OrdinalIgnoreCase));
+    }
 }
 
 /// <summary>邮箱密码加解密：复用主后端持久化 key ring，但用独立 purpose，和发票邮箱 / 远程维护的密文互不相通。</summary>

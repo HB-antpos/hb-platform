@@ -16,6 +16,15 @@ public static class MailErrorCodes
     public const string Unavailable = "MAIL_UNAVAILABLE";
 
     public const string RateLimited = "MAIL_RATE_LIMITED";
+
+    /// <summary>这个邮箱没开放翻译。HTTP 403，App 把翻译入口收起来。</summary>
+    public const string TranslateNotAllowed = "MAIL_TRANSLATE_NOT_ALLOWED";
+
+    /// <summary>今天的翻译次数用完了。HTTP 429。</summary>
+    public const string TranslateLimit = "MAIL_TRANSLATE_LIMIT";
+
+    /// <summary>没翻译成，可以重试。HTTP 502。</summary>
+    public const string TranslateFailed = "MAIL_TRANSLATE_FAILED";
 }
 
 public static class MailKinds
@@ -158,7 +167,40 @@ public sealed record MailAccountDto(
     string? LastFailureReason,
     DateTime? LastSuccessAtUtc,
     bool PushEnabled,
-    string? Signature);
+    string? Signature,
+    bool CanTranslate);
+
+/// <summary>翻译一封信里的一段（长信由 App 切成几段分别来问）。</summary>
+public sealed class MailTranslationRequest
+{
+    /// <summary>zh 或 en。</summary>
+    public string? Target { get; set; }
+
+    /// <summary>这封信的主题，每段都带上：断开以后不看主题会看不懂。没有就不填。</summary>
+    public string? Subject { get; set; }
+
+    public string? Text { get; set; }
+}
+
+/// <summary>译文。Missing 是原文里有、译文里找不到的数字和货号，App 标黄提醒看原文。</summary>
+public sealed record MailTranslationDto(string Subject, string Text, IReadOnlyList<string> Missing);
+
+/// <summary>把要说的中文写成一封完整的英文信。</summary>
+public sealed class MailDraftTranslationRequest
+{
+    public string? Text { get; set; }
+
+    /// <summary>新写的信才传；回复和转发的主题不翻。</summary>
+    public string? Subject { get; set; }
+
+    /// <summary>要回的那封信的最新一段，只用来定称呼、语气和用词。新写的信和转发不传。</summary>
+    public string? Original { get; set; }
+}
+
+/// <summary>
+/// 从称呼到落款的完整英文信。Missing 是中文里有、英文里找不到的数字和货号；Extra 是英文里多出来、中文没写的数字。
+/// </summary>
+public sealed record MailDraftTranslationDto(string Subject, string Text, IReadOnlyList<string> Missing, IReadOnlyList<string> Extra);
 
 /// <summary>网页后台的分店邮箱一行：看不到正文，只看接入状态。</summary>
 public sealed record StoreMailAccountAdminDto(
