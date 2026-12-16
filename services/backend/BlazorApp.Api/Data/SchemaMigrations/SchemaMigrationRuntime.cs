@@ -420,6 +420,10 @@ internal interface ISchemaMigrationRuntime
 
     Task VerifyChatCallPermissionAsync(CancellationToken cancellationToken);
 
+    Task ApplyMailAccountAsync(CancellationToken cancellationToken);
+
+    Task VerifyMailAccountAsync(CancellationToken cancellationToken);
+
     Task ApplyMyobPayslipAsync(CancellationToken cancellationToken);
 
     Task VerifyMyobPayslipAsync(CancellationToken cancellationToken);
@@ -2682,6 +2686,28 @@ internal sealed class SqlServerSchemaMigrationRuntime : ISchemaMigrationRuntime
         await SqlServerSchemaMigrationStore.ExecuteReadOnlyBatchAsync(
             _mainDatabase.ConnectionString,
             ChatCallPermissionSchema.VerifySql,
+            _commandTimeoutSeconds,
+            cancellationToken
+        );
+    }
+
+    public async Task ApplyMailAccountAsync(CancellationToken cancellationToken)
+    {
+        await SqlServerSchemaMigrationStore.ExecuteBatchAsync(
+            _mainDatabase.ConnectionString,
+            MailAccountSchema.ApplySql,
+            _commandTimeoutSeconds,
+            cancellationToken
+        );
+        // 表签名通过后协调器才登记账本，同名但定义不符的表不会被误标为完成。
+        await VerifyMailAccountAsync(cancellationToken);
+    }
+
+    public async Task VerifyMailAccountAsync(CancellationToken cancellationToken)
+    {
+        await SqlServerSchemaMigrationStore.ExecuteReadOnlyBatchAsync(
+            _mainDatabase.ConnectionString,
+            MailAccountSchema.VerifySql,
             _commandTimeoutSeconds,
             cancellationToken
         );

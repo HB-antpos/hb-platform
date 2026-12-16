@@ -192,6 +192,7 @@ export interface AccessControl {
   canManageSystemSettings: boolean
   canViewAppDownloads: boolean
   canManageAppDownloads: boolean
+  canManageStoreMailboxes: boolean
   canViewDeviceRegistration: boolean
   canManageDeviceRegistration: boolean
   canManageMobileDeviceActivationCodes: boolean

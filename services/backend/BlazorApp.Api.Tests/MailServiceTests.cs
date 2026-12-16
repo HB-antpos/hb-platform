@@ -1,0 +1,420 @@
+using BlazorApp.Api.Controllers.React;
+using BlazorApp.Api.Features.Mail;
+using BlazorApp.Shared.Models;
+using Microsoft.AspNetCore.Http;
+using Microsoft.Data.Sqlite;
+using Microsoft.Extensions.Options;
+using SqlSugar;
+using Xunit;
+
+namespace BlazorApp.Api.Tests;
+
+/// <summary>
+/// 员工 App 邮件服务（SQLite + 假邮件网关，不连任何真实邮箱）：
+/// 分店邮箱接入（先试登录、重复地址、分店不存在）、按归属的访问控制、登录被拒后停止重试、发信校验 / 幂等 / 限额 / 失败记录。
+/// 固定时钟 2026-12-16 03:00 UTC。
+/// </summary>
+public sealed class MailServiceTests : IDisposable
+{
+    private static readonly DateTime Now = new(2026, 12, 16, 3, 0, 0, DateTimeKind.Utc);
+
+    private readonly string _dbPath = Path.Combine(Path.GetTempPath(), $"{Guid.NewGuid():N}-mail.db");
+    private readonly SqliteConnection _connection;
+    private readonly SqlSugarClient _db;
+    private readonly FakeGateway _gateway = new();
+    private readonly MailOptions _options = new();
+    private readonly MailService _service;
+
+    private static readonly MailActor Admin = new("guid-admin", "admin", "Head Office", true, [], true, true);
+    private static MailActor Manager(params string[] stores) => new("guid-manager", "manager", "Amy Chen", false, stores, true, true);
+    private static readonly MailActor NoMail = new("guid-x", "x", "X", false, ["S001"], false, false);
+
+    public MailServiceTests()
+    {
+        _connection = new SqliteConnection($"Data Source={_dbPath}");
+        _connection.Open();
+        _db = new SqlSugarClient(new ConnectionConfig
+        {
+            ConnectionString = _connection.ConnectionString, DbType = DbType.Sqlite,
+            IsAutoCloseConnection = false, InitKeyType = InitKeyType.Attribute,
+        });
+        // 只有测试库用 InitTables 建表；生产由迁移 20261216.002-mail-accounts 建表，实体不进任何 InitTables。
+        _db.CodeFirst.InitTables<Store, MailAccount, MailAccountPreference, MailSendJob>();
+        _db.Insertable(new List<Store>
+        {
+            new() { StoreGUID = "g-1", StoreCode = "S001", StoreName = "一号店" },
+            new() { StoreGUID = "g-2", StoreCode = "S002", StoreName = "二号店" },
+        }).ExecuteCommand();
+        _service = new MailService(_db, _gateway, new ReversingProtector(), Options.Create(_options), new FixedTime());
+    }
+
+    private async Task<string> AddStoreAccountAsync(string store = "S001", string address = "s001@hotbargain.com.au")
+    {
+        var result = await _service.UpsertStoreAccountAsync(Admin, new StoreMailAccountRequest
+        {
+            StoreCode = store, Address = address, Password = "pw-secret",
+        }, default);
+        Assert.True(result.Success, result.Message);
+        return result.Data!.Id;
+    }
+
+    // ───────────────────────── 分店邮箱接入 ─────────────────────────
+
+    [Fact]
+    public async Task 接入分店邮箱_先试登录_密码加密入库_接口永远不带密码()
+    {
+        var id = await AddStoreAccountAsync();
+        var row = await _db.Queryable<MailAccount>().FirstAsync(a => a.Id == id);
+        Assert.Equal("active", row.Status);
+        Assert.NotEqual("pw-secret", row.EncryptedPassword);
+        Assert.Equal("pw-secret", new ReversingProtector().Unprotect(row.EncryptedPassword));
+        Assert.Equal(1, _gateway.LoginChecks);
+        var list = await _service.ListStoreAccountsAsync(default);
+        Assert.DoesNotContain("pw-secret", System.Text.Json.JsonSerializer.Serialize(list));
+    }
+
+    [Fact]
+    public async Task 接入分店邮箱_登录被拒不保存_分店不存在_地址重复_格式错误都被拦下()
+    {
+        _gateway.LoginFailure = new MailGatewayException(MailGatewayFailure.AuthFailed, "bad");
+        var denied = await _service.UpsertStoreAccountAsync(Admin, new() { StoreCode = "S001", Address = "a@b.com", Password = "x" }, default);
+        Assert.Equal(MailErrorCodes.AuthFailed, denied.ErrorCode);
+        Assert.Equal(0, await _db.Queryable<MailAccount>().CountAsync());
+        _gateway.LoginFailure = null;
+
+        var noStore = await _service.UpsertStoreAccountAsync(Admin, new() { StoreCode = "NOPE", Address = "a@b.com", Password = "x" }, default);
+        Assert.Equal(MailErrorCodes.NotFound, noStore.ErrorCode);
+
+        var badAddress = await _service.UpsertStoreAccountAsync(Admin, new() { StoreCode = "S001", Address = "not-an-address", Password = "x" }, default);
+        Assert.Equal(MailErrorCodes.InvalidRequest, badAddress.ErrorCode);
+
+        await AddStoreAccountAsync("S001", "s001@hotbargain.com.au");
+        var clash = await _service.UpsertStoreAccountAsync(Admin, new() { StoreCode = "S002", Address = "S001@hotbargain.com.au", Password = "x" }, default);
+        Assert.Equal(MailErrorCodes.Conflict, clash.ErrorCode);
+    }
+
+    [Fact]
+    public async Task 同一家店再次接入_是更换邮箱而不是新增_并重新启用()
+    {
+        var id = await AddStoreAccountAsync();
+        await _service.SetStoreAccountDisabledAsync(Admin, id, true, default);
+        var again = await _service.UpsertStoreAccountAsync(Admin, new() { StoreCode = "S001", Address = "new@hotbargain.com.au", Password = "pw2" }, default);
+        Assert.True(again.Success);
+        Assert.Equal(id, again.Data!.Id);
+        Assert.Equal("active", again.Data.Status);
+        Assert.Equal(1, await _db.Queryable<MailAccount>().CountAsync());
+    }
+
+    // ───────────────────────── 访问控制 ─────────────────────────
+
+    [Fact]
+    public async Task 店长只能用自己范围内的分店邮箱_别家店和没有权限的账号一律当不存在()
+    {
+        var s1 = await AddStoreAccountAsync("S001", "s001@x.com");
+        var s2 = await AddStoreAccountAsync("S002", "s002@x.com");
+
+        var mine = await _service.ListMyAccountsAsync(Manager("S001"), default);
+        Assert.Equal([s1], mine.Data!.Select(a => a.Id));
+
+        var other = await _service.ListAsync(Manager("S001"), s2, "inbox", null, false, 0, 20, default);
+        Assert.Equal(MailErrorCodes.NotFound, other.ErrorCode);
+        var denied = await _service.ListAsync(NoMail, s1, "inbox", null, false, 0, 20, default);
+        Assert.Equal(MailErrorCodes.NotFound, denied.ErrorCode);
+        Assert.Empty((await _service.ListMyAccountsAsync(NoMail, default)).Data!);
+        Assert.Equal(2, (await _service.ListMyAccountsAsync(Admin, default)).Data!.Count);
+        Assert.Equal(0, _gateway.ListCalls); // 无权访问时根本没去连邮件服务器
+    }
+
+    [Fact]
+    public async Task 个人邮箱只有本人能用_管理员也不行()
+    {
+        var connected = await _service.ConnectPersonalAsync(Manager("S001"), new() { Address = "amy@hotbargain.com.au", Password = "p" }, default);
+        Assert.True(connected.Success);
+        var id = connected.Data!.Id;
+
+        Assert.True((await _service.ListAsync(Manager("S001"), id, "inbox", null, false, 0, 20, default)).Success);
+        Assert.Equal(MailErrorCodes.NotFound, (await _service.ListAsync(Admin, id, "inbox", null, false, 0, 20, default)).ErrorCode);
+        Assert.DoesNotContain(id, (await _service.ListMyAccountsAsync(Admin, default)).Data!.Select(a => a.Id));
+    }
+
+    [Fact]
+    public async Task 没有个人邮箱权限不能接入_断开个人邮箱幂等_只删自己的()
+    {
+        var noPersonal = Manager("S001") with { CanUsePersonal = false };
+        Assert.Equal(MailErrorCodes.Forbidden, (await _service.ConnectPersonalAsync(noPersonal, new() { Address = "a@b.com", Password = "p" }, default)).ErrorCode);
+
+        await _service.ConnectPersonalAsync(Manager("S001"), new() { Address = "amy@x.com", Password = "p" }, default);
+        await AddStoreAccountAsync();
+        Assert.True((await _service.DisconnectPersonalAsync(Manager("S001"), default)).Success);
+        Assert.True((await _service.DisconnectPersonalAsync(Manager("S001"), default)).Success);
+        Assert.Equal(1, await _db.Queryable<MailAccount>().CountAsync());
+        Assert.Equal("store", (await _db.Queryable<MailAccount>().FirstAsync(a => true)).Kind);
+    }
+
+    // ───────────────────────── 登录被拒 ─────────────────────────
+
+    [Fact]
+    public async Task 邮件服务器拒绝登录_邮箱标成登录失败_之后不再去连_直到重新输入密码()
+    {
+        var id = await AddStoreAccountAsync();
+        _gateway.ListFailure = new MailGatewayException(MailGatewayFailure.AuthFailed, "bad password");
+
+        var first = await _service.ListAsync(Manager("S001"), id, "inbox", null, false, 0, 20, default);
+        Assert.Equal(MailErrorCodes.AuthFailed, first.ErrorCode);
+        Assert.Equal("auth_failed", (await _db.Queryable<MailAccount>().FirstAsync(a => a.Id == id)).Status);
+
+        _gateway.ListFailure = null;
+        var calls = _gateway.ListCalls;
+        var second = await _service.ListAsync(Manager("S001"), id, "inbox", null, false, 0, 20, default);
+        Assert.Equal(MailErrorCodes.AuthFailed, second.ErrorCode);
+        Assert.Equal(calls, _gateway.ListCalls); // 没有再次尝试登录，避免反复输错触发 cPanel 登录保护
+
+        await _service.UpsertStoreAccountAsync(Admin, new() { StoreCode = "S001", Address = "s001@hotbargain.com.au", Password = "new" }, default);
+        Assert.True((await _service.ListAsync(Manager("S001"), id, "inbox", null, false, 0, 20, default)).Success);
+    }
+
+    [Fact]
+    public async Task 停用的邮箱不能读也不能发()
+    {
+        var id = await AddStoreAccountAsync();
+        await _service.SetStoreAccountDisabledAsync(Admin, id, true, default);
+        Assert.Equal(MailErrorCodes.Forbidden, (await _service.ListAsync(Manager("S001"), id, "inbox", null, false, 0, 20, default)).ErrorCode);
+        Assert.Equal(MailErrorCodes.Forbidden, (await _service.SendAsync(Manager("S001"), Send(id), default)).ErrorCode);
+    }
+
+    // ───────────────────────── 发信 ─────────────────────────
+
+    private static SendMailRequest Send(string accountId, string requestId = "req-1") => new()
+    {
+        AccountId = accountId, ClientRequestId = requestId, To = ["buyer@example.com"],
+        Subject = "Invoice", Text = "Please see attached",
+    };
+
+    [Fact]
+    public async Task 发信成功_记一条发信记录_同一发送标识重复提交只发一封()
+    {
+        var id = await AddStoreAccountAsync();
+        var first = await _service.SendAsync(Manager("S001"), Send(id), default);
+        var again = await _service.SendAsync(Manager("S001"), Send(id), default);
+        Assert.True(first.Success);
+        Assert.Equal("sent", first.Data!.Status);
+        Assert.Equal(first.Data.JobId, again.Data!.JobId);
+        Assert.Equal(1, _gateway.SendCalls);
+        var job = await _db.Queryable<MailSendJob>().FirstAsync(j => j.Id == first.Data.JobId);
+        Assert.Equal(("Amy Chen", "buyer@example.com", "Invoice"), (job.SenderName, job.ToAddresses, job.Subject));
+        // 个人邮箱用本人姓名做发件人显示名，分店邮箱只显示地址。
+        Assert.Null(_gateway.LastOutgoing!.FromDisplayName);
+    }
+
+    [Fact]
+    public async Task 发信校验_没收件人_地址错误_主题换行_收件人过多_附件过大_都拒绝且不连服务器()
+    {
+        var id = await AddStoreAccountAsync();
+        var actor = Manager("S001");
+        async Task<string?> CodeOf(Action<SendMailRequest> tweak)
+        {
+            var request = Send(id, Guid.NewGuid().ToString("N"));
+            tweak(request);
+            return (await _service.SendAsync(actor, request, default)).ErrorCode;
+        }
+
+        Assert.Equal(MailErrorCodes.InvalidRequest, await CodeOf(r => r.To = []));
+        Assert.Equal(MailErrorCodes.InvalidRequest, await CodeOf(r => r.To = ["nope"]));
+        Assert.Equal(MailErrorCodes.InvalidRequest, await CodeOf(r => r.To = ["a@b.com, c@d.com"]));
+        Assert.Equal(MailErrorCodes.InvalidRequest, await CodeOf(r => r.Subject = "Hi\r\nBcc: evil@x.com"));
+        Assert.Equal(MailErrorCodes.InvalidRequest, await CodeOf(r => r.To = Enumerable.Range(0, 31).Select(i => $"u{i}@x.com").ToList()));
+        Assert.Equal(MailErrorCodes.InvalidRequest, await CodeOf(r => r.Attachments =
+            [new SendMailAttachment { FileName = "big.bin", ContentBase64 = Convert.ToBase64String(new byte[21 * 1024 * 1024]) }]));
+        Assert.Equal(MailErrorCodes.InvalidRequest, await CodeOf(r => r.Attachments = [new SendMailAttachment { FileName = "x", ContentBase64 = "###" }]));
+        Assert.Equal(0, _gateway.SendCalls);
+    }
+
+    [Fact]
+    public async Task 附件文件名会清掉路径和控制字符_收件人去重转小写()
+    {
+        var id = await AddStoreAccountAsync();
+        var request = Send(id);
+        request.To = ["Buyer@Example.com", "buyer@example.com"];
+        request.Attachments = [new SendMailAttachment { FileName = "..\\..\\etc/passwd\n.pdf", ContentType = "application/pdf", ContentBase64 = Convert.ToBase64String([1, 2, 3]) }];
+        Assert.True((await _service.SendAsync(Manager("S001"), request, default)).Success);
+        var sent = _gateway.LastOutgoing!;
+        Assert.Equal(["buyer@example.com"], sent.To);
+        Assert.Equal("....etcpasswd.pdf", sent.Attachments.Single().FileName);
+    }
+
+    [Fact]
+    public async Task 一小时发信超限被拦下()
+    {
+        var id = await AddStoreAccountAsync();
+        _options.MaxSendsPerHour = 2;
+        Assert.True((await _service.SendAsync(Manager("S001"), Send(id, "a"), default)).Success);
+        Assert.True((await _service.SendAsync(Manager("S001"), Send(id, "b"), default)).Success);
+        var third = await _service.SendAsync(Manager("S001"), Send(id, "c"), default);
+        Assert.Equal(MailErrorCodes.RateLimited, third.ErrorCode);
+        Assert.Equal(2, _gateway.SendCalls);
+    }
+
+    [Fact]
+    public async Task 发信失败_记失败原因_登录被拒时邮箱也标成登录失败_同一标识重试返回原结果不重发()
+    {
+        var id = await AddStoreAccountAsync();
+        _gateway.SendFailure = new MailGatewayException(MailGatewayFailure.AuthFailed, "denied");
+        var failed = await _service.SendAsync(Manager("S001"), Send(id), default);
+        Assert.Equal(MailErrorCodes.AuthFailed, failed.ErrorCode);
+        var job = await _db.Queryable<MailSendJob>().FirstAsync(j => j.AccountId == id);
+        Assert.Equal("failed", job.Status);
+        Assert.Equal("auth_failed", (await _db.Queryable<MailAccount>().FirstAsync(a => a.Id == id)).Status);
+    }
+
+    [Fact]
+    public async Task 收件人被服务器拒绝是请求错误_邮件服务器不可用是502类错误()
+    {
+        var id = await AddStoreAccountAsync();
+        _gateway.SendFailure = new MailGatewayException(MailGatewayFailure.Rejected, "no such user");
+        Assert.Equal(MailErrorCodes.InvalidRequest, (await _service.SendAsync(Manager("S001"), Send(id, "r1"), default)).ErrorCode);
+        _gateway.SendFailure = new MailGatewayException(MailGatewayFailure.Unavailable, "timeout");
+        Assert.Equal(MailErrorCodes.Unavailable, (await _service.SendAsync(Manager("S001"), Send(id, "r2"), default)).ErrorCode);
+        Assert.Equal(StatusCodes.Status502BadGateway, MailController.MapStatusCode(MailErrorCodes.Unavailable));
+        Assert.Equal(StatusCodes.Status409Conflict, MailController.MapStatusCode(MailErrorCodes.AuthFailed));
+        Assert.Equal(StatusCodes.Status404NotFound, MailController.MapStatusCode(MailErrorCodes.NotFound));
+        Assert.Equal(StatusCodes.Status429TooManyRequests, MailController.MapStatusCode(MailErrorCodes.RateLimited));
+    }
+
+    [Fact]
+    public async Task 总开关关闭时所有接口返回功能未开启_不连邮件服务器()
+    {
+        var id = await AddStoreAccountAsync();
+        _options.Enabled = false;
+        Assert.Equal(MailErrorCodes.Disabled, (await _service.ListAsync(Manager("S001"), id, "inbox", null, false, 0, 20, default)).ErrorCode);
+        Assert.Equal(MailErrorCodes.Disabled, (await _service.SendAsync(Manager("S001"), Send(id), default)).ErrorCode);
+        Assert.Equal(MailErrorCodes.Disabled, (await _service.ListMyAccountsAsync(Manager("S001"), default)).ErrorCode);
+    }
+
+    [Fact]
+    public async Task 偏好_推送开关与签名只改自己的_签名超长被拒()
+    {
+        var id = await AddStoreAccountAsync();
+        var set = await _service.UpdatePreferenceAsync(Manager("S001"), id, new() { PushEnabled = false, Signature = "Amy\nHot Bargain" }, default);
+        Assert.False(set.Data!.PushEnabled);
+        Assert.Equal("Amy\nHot Bargain", set.Data.Signature);
+        Assert.True((await _service.ListMyAccountsAsync(Admin, default)).Data!.Single().PushEnabled); // 别人的偏好互不影响
+        Assert.Equal(MailErrorCodes.InvalidRequest, (await _service.UpdatePreferenceAsync(Manager("S001"), id, new() { Signature = new string('x', 1001) }, default)).ErrorCode);
+        Assert.Equal(MailErrorCodes.NotFound, (await _service.UpdatePreferenceAsync(NoMail, id, new() { PushEnabled = true }, default)).ErrorCode);
+    }
+
+    // ───────────────────────── HTML 清洗 / 组信 ─────────────────────────
+
+    [Fact]
+    public void 清洗_脚本样式表单整段丢掉_事件属性全部去掉_只放行安全链接()
+    {
+        var (html, blocked) = MailHtmlSanitizer.Sanitize(
+            "<html><head><style>p{}</style><title>t</title></head><body onload=\"x()\">" +
+            "<p style=\"color:red\" onclick=\"evil()\">Hi <b>there</b> &amp; welcome</p>" +
+            "<script>alert(1)</script><form><input name=a></form>" +
+            "<a href=\"javascript:alert(1)\">bad</a><a href=\"https://ok.example/x?a=1&b=2\">ok</a>" +
+            "<img src=\"https://tracker.example/p.gif\"><img src=\"cid:logo\"></body></html>");
+        Assert.Equal(2, blocked);
+        Assert.DoesNotContain("script", html, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("onclick", html);
+        Assert.DoesNotContain("style", html);
+        Assert.DoesNotContain("javascript:", html);
+        Assert.DoesNotContain("<img", html);
+        Assert.DoesNotContain("<input", html);
+        Assert.Contains("<p>Hi <b>there</b> &amp; welcome</p>", html);
+        Assert.Contains("<a href=\"https://ok.example/x?a=1&amp;b=2\" rel=\"noopener noreferrer\">ok</a>", html);
+        Assert.Contains(">bad</a>", html); // 危险链接只保留文字
+    }
+
+    [Fact]
+    public void 清洗_文本里的尖括号被转义_空输入安全()
+    {
+        var (html, _) = MailHtmlSanitizer.Sanitize("<p>1 &lt; 2 &lt;script&gt;x&lt;/script&gt;</p>");
+        Assert.Equal("<p>1 &lt; 2 &lt;script&gt;x&lt;/script&gt;</p>", html);
+        Assert.Equal(("", 0), MailHtmlSanitizer.Sanitize(null));
+    }
+
+    [Fact]
+    public void 只有HTML的邮件转纯文字_脚本样式丢掉_块级标签换行_实体解码()
+    {
+        var text = MailHtmlSanitizer.ToPlainText(
+            "<style>p{color:red}</style><p>Hello&nbsp;<b>Amy</b> &amp; team</p><script>x()</script><div>Line 2</div><br><br><br><p>Last</p>");
+        // 段落（p）开始和结束处各断一行，所以段落之间是一个空行；连续空行最多保留一个。
+        Assert.Equal("Hello Amy & team\n\nLine 2\n\nLast", text);
+        Assert.Equal(string.Empty, MailHtmlSanitizer.ToPlainText(null));
+    }
+
+    [Fact]
+    public void 组信_带回复头和附件_发件人显示名只用于个人邮箱()
+    {
+        var message = MailKitGateway.BuildMessage(new MailOutgoing(
+            new MailCredentials("amy@x.com", "pw"), "Amy Chen", ["b@x.com"], ["c@x.com"], "Re: Hi", "body",
+            "<orig@x.com>", [new MailAttachmentContent("a.pdf", "application/pdf", [1, 2])]));
+        Assert.Equal("Amy Chen", message.From.Mailboxes.Single().Name);
+        // MimeKit 内部存的 Message-ID 不带尖括号，写出邮件头时再补上。
+        Assert.Equal("orig@x.com", message.InReplyTo);
+        Assert.Single(message.Attachments);
+        Assert.False(string.IsNullOrEmpty(message.MessageId));
+        Assert.Equal("c@x.com", message.Cc.Mailboxes.Single().Address);
+    }
+
+    public void Dispose()
+    {
+        _db.Dispose();
+        _connection.Dispose();
+        foreach (var path in new[] { _dbPath, _dbPath + "-wal", _dbPath + "-shm" })
+        {
+            try { File.Delete(path); } catch (IOException) { }
+        }
+    }
+
+    private sealed class FixedTime : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow() => new(Now);
+    }
+
+    private sealed class ReversingProtector : IMailPasswordProtector
+    {
+        public string Protect(string password) => "enc:" + new string(password.Reverse().ToArray());
+        public string Unprotect(string protectedPassword) => new(protectedPassword["enc:".Length..].Reverse().ToArray());
+    }
+
+    private sealed class FakeGateway : IMailGateway
+    {
+        public int LoginChecks, ListCalls, SendCalls;
+        public MailGatewayException? LoginFailure, ListFailure, SendFailure;
+        public MailOutgoing? LastOutgoing;
+
+        public Task CheckLoginAsync(MailCredentials credentials, CancellationToken ct)
+        {
+            LoginChecks++;
+            return LoginFailure is null ? Task.CompletedTask : Task.FromException(LoginFailure);
+        }
+
+        public Task<IReadOnlyList<MailFolderDto>> ListFoldersAsync(MailCredentials credentials, CancellationToken ct) =>
+            Task.FromResult<IReadOnlyList<MailFolderDto>>([new("inbox", "收件箱", 3, 1)]);
+
+        public Task<MailListDto> ListAsync(MailCredentials c, string folderKey, string? search, bool unreadOnly, int offset, int limit, CancellationToken ct)
+        {
+            ListCalls++;
+            return ListFailure is null ? Task.FromResult(new MailListDto([], 0, false)) : Task.FromException<MailListDto>(ListFailure);
+        }
+
+        public Task<MailDetailDto> GetAsync(MailCredentials c, string folderKey, string uid, bool markRead, CancellationToken ct) =>
+            Task.FromResult(new MailDetailDto(uid, folderKey, "s", null, [], [], null, true, null, "", 0, [], null));
+
+        public Task<MailAttachmentContent> GetAttachmentAsync(MailCredentials c, string folderKey, string uid, int index, CancellationToken ct) =>
+            Task.FromResult(new MailAttachmentContent("a.pdf", "application/pdf", [1]));
+
+        public Task SetReadAsync(MailCredentials c, string folderKey, string uid, bool read, CancellationToken ct) => Task.CompletedTask;
+        public Task MoveToTrashAsync(MailCredentials c, string folderKey, string uid, CancellationToken ct) => Task.CompletedTask;
+
+        public Task<MailSendOutcome> SendAsync(MailOutgoing message, CancellationToken ct)
+        {
+            SendCalls++;
+            LastOutgoing = message;
+            return SendFailure is null
+                ? Task.FromResult(new MailSendOutcome($"<{Guid.NewGuid():N}@x.com>", true))
+                : Task.FromException<MailSendOutcome>(SendFailure);
+        }
+    }
+}

@@ -176,6 +176,7 @@ const TAB_PATHS: Record<string, string> = {
   'store-cash': '/(shell)/store-cash',
   'pos-settings': '/(shell)/pos-settings',
   'pos-messages': '/(shell)/pos-messages',
+  mail: '/(shell)/mail',
   'seasonal-cards': '/(shell)/seasonal-cards',
   'attendance-personal': '/(shell)/attendance-personal',
   chat: '/(shell)/chat',
@@ -234,6 +235,7 @@ const ROUTE_LABELS: Record<string, Pick<ExpoAppMenuDefinition, 'zhTitle' | 'enTi
   'store-cash': { zhTitle: '现金', enTitle: 'Cash' },
   'pos-settings': { zhTitle: '收银端设置', enTitle: 'POS Settings' },
   'pos-messages': { zhTitle: '收银屏消息', enTitle: 'POS Screen Messages' },
+  mail: { zhTitle: '邮件', enTitle: 'Mail' },
   'seasonal-cards': { zhTitle: '节日贺卡', enTitle: 'Seasonal Cards' },
   'attendance-personal': { zhTitle: '考勤', enTitle: 'Attendance' },
   chat: { zhTitle: '群聊', enTitle: 'Group chat' },
@@ -508,6 +510,16 @@ const EXPO_APP_MENU_DEFINITIONS: ExpoAppMenuDefinition[] = [
     permissionCodes: [P.PosMessages.View],
     order: 55,
     ...ROUTE_LABELS['pos-messages'],
+  },
+  {
+    routeName: 'mail',
+    titleKey: 'tabs.mail',
+    icon: 'email-outline',
+    // 与后端 FullAppMenu 一致：分店邮箱或个人工作邮箱任一权限即可进入；设备会话不显示。
+    // order 与前后项同为 55：排序是稳定的，按书写顺序紧跟在 pos-messages 后面。
+    permissionCodes: [P.Mail.StoreUse, P.Mail.PersonalUse],
+    order: 55,
+    ...ROUTE_LABELS.mail,
   },
   {
     routeName: 'attendance-personal',

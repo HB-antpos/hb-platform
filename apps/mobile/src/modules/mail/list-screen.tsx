@@ -1,0 +1,341 @@
+// 邮件 · 收件箱：顶部切换邮箱（我的邮箱 / 各分店邮箱），文件夹页签，搜索，信件列表，底部「写邮件」。
+// - 没有可用邮箱：有个人邮箱权限的引导「接入我的工作邮箱」；只有分店权限的提示联系总部。
+// - 邮箱登录失败（密码被改）：个人邮箱就地重新输入密码；分店邮箱提示联系总部更新。
+// - 回到本页（读完信、发完信）会重读列表和文件夹未读数，也可以下拉刷新。
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { ActivityIndicator, FlatList, Pressable, RefreshControl, StyleSheet, TextInput as NativeTextInput, View } from "react-native";
+import { useFocusEffect, useRouter, type Href } from "expo-router";
+import { useQueryClient } from "@tanstack/react-query";
+import { Icon, Text } from "react-native-paper";
+import { SafeAreaView } from "react-native-safe-area-context";
+import { ActionButton, DeviceAgentBanner, DeviceAgentHeader, DeviceAgentLoading, DeviceAgentMessage, UnderlineTabs, deviceAgentStyles } from "@/modules/device-agent/ui";
+import { useAppTranslation } from "@/shared/i18n/use-app-translation";
+import { HB_COLORS, HB_RADIUS, HB_SPACING } from "@/shared/theme/tokens";
+import { connectPersonalMailbox } from "./api";
+import { isMailAuthFailed, resolveMailErrorMessage } from "./errors";
+import { useMailAccess, useMailAccounts, useMailFolders, useMailList } from "./hooks";
+import { describeMailAccount, describeMailFolder, displayMailSender, formatMailTime, sortMailFolders } from "./logic";
+import { buildMailComposeHref, buildMailReadHref, mailKeys } from "./routes";
+import type { MailAccount, MailSummary } from "./types";
+
+const DEFAULT_FOLDERS = [
+  { key: "inbox", name: "inbox", total: 0, unread: 0 },
+];
+
+export function MailListScreen() {
+  const router = useRouter();
+  const queryClient = useQueryClient();
+  const { t, language } = useAppTranslation(["mail", "common"]);
+  const access = useMailAccess();
+  const accountsQuery = useMailAccounts(access.canView);
+  const accounts = accountsQuery.data ?? [];
+  const [selectedId, setSelectedId] = useState("");
+  const [folder, setFolder] = useState("inbox");
+  const [searchInput, setSearchInput] = useState("");
+  const [search, setSearch] = useState("");
+  const [refreshing, setRefreshing] = useState(false);
+
+  // 选中的邮箱：默认第一个（个人邮箱排在前面）；切走的邮箱被删掉后回到第一个。
+  const account: MailAccount | undefined = accounts.find((item) => item.id === selectedId) ?? accounts[0];
+  const usable = account?.status === "active";
+  const foldersQuery = useMailFolders(account?.id ?? "", usable);
+  const listQuery = useMailList(account?.id ?? "", folder, search, usable);
+
+  // 搜索框停手 0.5 秒再查，避免每敲一个字就连一次邮件服务器。
+  useEffect(() => {
+    const handle = setTimeout(() => setSearch(searchInput.trim()), 500);
+    return () => clearTimeout(handle);
+  }, [searchInput]);
+
+  useFocusEffect(
+    useCallback(() => {
+      if (!access.canView || !account?.id) return;
+      void queryClient.invalidateQueries({ queryKey: mailKeys.lists(account.id) }, { cancelRefetch: false });
+      void queryClient.invalidateQueries({ queryKey: mailKeys.folders(account.id) }, { cancelRefetch: false });
+    }, [access.canView, account?.id, queryClient]),
+  );
+
+  const goBack = () => {
+    if (router.canGoBack()) router.back();
+    else router.replace("/(shell)/workbench");
+  };
+  const refresh = async () => {
+    setRefreshing(true);
+    try {
+      await queryClient.invalidateQueries({ queryKey: mailKeys.all });
+    } finally {
+      setRefreshing(false);
+    }
+  };
+
+  const items = useMemo(() => {
+    const seen = new Set<string>();
+    const merged: MailSummary[] = [];
+    for (const page of listQuery.data?.pages ?? []) {
+      for (const item of page.items) {
+        if (seen.has(item.uid)) continue;
+        seen.add(item.uid);
+        merged.push(item);
+      }
+    }
+    return merged;
+  }, [listQuery.data]);
+
+  const header = <DeviceAgentHeader title={t("title")} onBack={goBack} onRefresh={() => void refresh()} refreshing={refreshing} />;
+
+  if (!access.canView) {
+    return (
+      <SafeAreaView style={deviceAgentStyles.screen} edges={["top", "left", "right", "bottom"]}>
+        {header}
+        <DeviceAgentMessage text={t("states.noPermission")} />
+      </SafeAreaView>
+    );
+  }
+  if (accountsQuery.isPending) {
+    return (
+      <SafeAreaView style={deviceAgentStyles.screen} edges={["top", "left", "right", "bottom"]}>
+        {header}
+        <DeviceAgentLoading />
+      </SafeAreaView>
+    );
+  }
+  if (accountsQuery.isError) {
+    return (
+      <SafeAreaView style={deviceAgentStyles.screen} edges={["top", "left", "right", "bottom"]}>
+        {header}
+        <DeviceAgentMessage
+          text={resolveMailErrorMessage(accountsQuery.error, { t, language })}
+          actionLabel={t("actions.retry")}
+          onAction={() => void accountsQuery.refetch()}
+        />
+      </SafeAreaView>
+    );
+  }
+  if (accounts.length === 0) {
+    return (
+      <SafeAreaView style={deviceAgentStyles.screen} edges={["top", "left", "right", "bottom"]}>
+        {header}
+        {access.canUsePersonal ? (
+          <ReconnectCard
+            title={t("connect.title")}
+            hint={t("connect.hint")}
+            onConnected={() => void queryClient.invalidateQueries({ queryKey: mailKeys.accounts() })}
+          />
+        ) : (
+          <DeviceAgentMessage text={t("states.noMailbox")} />
+        )}
+      </SafeAreaView>
+    );
+  }
+
+  const folders = sortMailFolders(foldersQuery.data ?? DEFAULT_FOLDERS);
+  const folderTabs = folders.map((item) => ({
+    value: item.key,
+    label: describeMailFolder({ ...item, name: t(`folders.${item.key}`, { defaultValue: item.name }) }),
+  }));
+
+  return (
+    <SafeAreaView style={deviceAgentStyles.screen} edges={["top", "left", "right", "bottom"]}>
+      {header}
+      {accounts.length > 1 || accounts[0]?.kind === "personal" ? (
+        <View style={styles.accountBar}>
+          {accounts.map((item) => {
+            const active = item.id === account?.id;
+            return (
+              <Pressable
+                key={item.id}
+                accessibilityRole="button"
+                accessibilityState={{ selected: active }}
+                onPress={() => { setSelectedId(item.id); setFolder("inbox"); }}
+                style={[styles.accountChip, active && styles.accountChipActive]}
+              >
+                <Text style={[styles.accountChipText, active && styles.accountChipTextActive]} numberOfLines={1}>
+                  {describeMailAccount(item, t("mine"))}
+                </Text>
+              </Pressable>
+            );
+          })}
+        </View>
+      ) : null}
+      {account ? <Text style={styles.addressLine} numberOfLines={1}>{account.address}</Text> : null}
+
+      {account && !usable ? (
+        <AccountProblem account={account} onConnected={() => void queryClient.invalidateQueries({ queryKey: mailKeys.all })} />
+      ) : (
+        <>
+          <UnderlineTabs tabs={folderTabs} value={folder} onChange={setFolder} />
+          <View style={styles.searchRow}>
+            <Icon source="magnify" size={18} color={HB_COLORS.textSecondary} />
+            <NativeTextInput
+              value={searchInput}
+              onChangeText={setSearchInput}
+              placeholder={t("search.placeholder")}
+              placeholderTextColor={HB_COLORS.textSecondary}
+              style={styles.searchInput}
+              returnKeyType="search"
+              autoCapitalize="none"
+              autoCorrect={false}
+            />
+          </View>
+          {listQuery.isPending ? (
+            <DeviceAgentLoading />
+          ) : listQuery.isError ? (
+            <DeviceAgentMessage
+              text={resolveMailErrorMessage(listQuery.error, { t, language })}
+              actionLabel={t("actions.retry")}
+              onAction={() => void listQuery.refetch()}
+            />
+          ) : (
+            <FlatList
+              data={items}
+              keyExtractor={(item) => item.uid}
+              contentContainerStyle={styles.listContent}
+              refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void refresh()} />}
+              onEndReachedThreshold={0.4}
+              onEndReached={() => { if (listQuery.hasNextPage && !listQuery.isFetchingNextPage) void listQuery.fetchNextPage(); }}
+              ListEmptyComponent={<Text style={styles.empty}>{search ? t("states.noResults") : t("states.emptyFolder")}</Text>}
+              ListFooterComponent={listQuery.isFetchingNextPage ? <ActivityIndicator color={HB_COLORS.action} style={styles.footer} /> : undefined}
+              renderItem={({ item }) => (
+                <Pressable
+                  accessibilityRole="button"
+                  onPress={() => router.push(buildMailReadHref(account!.id, item.folder || folder, item.uid) as Href)}
+                  style={styles.row}
+                >
+                  <View style={[styles.dot, item.isRead && styles.dotRead]} />
+                  <View style={styles.rowBody}>
+                    <View style={styles.rowTop}>
+                      <Text style={[styles.sender, !item.isRead && styles.unread]} numberOfLines={1}>
+                        {displayMailSender(item.from, t("unknownSender"))}
+                      </Text>
+                      <Text style={styles.time}>{formatMailTime(item.dateUtc)}</Text>
+                    </View>
+                    <View style={styles.rowTop}>
+                      <Text style={[styles.subject, !item.isRead && styles.unread]} numberOfLines={1}>
+                        {item.subject || t("noSubject")}
+                      </Text>
+                      {item.hasAttachments ? <Icon source="paperclip" size={14} color={HB_COLORS.textSecondary} /> : null}
+                    </View>
+                    {item.preview ? <Text style={styles.preview} numberOfLines={1}>{item.preview}</Text> : null}
+                  </View>
+                </Pressable>
+              )}
+            />
+          )}
+          <View style={styles.bottomBar}>
+            <ActionButton
+              label={t("actions.compose")}
+              icon="pencil-outline"
+              variant="primary"
+              onPress={() => router.push(buildMailComposeHref(account!.id, "new") as Href)}
+            />
+          </View>
+        </>
+      )}
+    </SafeAreaView>
+  );
+}
+
+/** 邮箱不能用的几种情况：停用 / 登录失败（个人邮箱可就地重新输入密码）。 */
+function AccountProblem({ account, onConnected }: { account: MailAccount; onConnected: () => void }) {
+  const { t } = useAppTranslation("mail");
+  if (account.status === "disabled") {
+    return <DeviceAgentMessage text={t("states.disabled")} />;
+  }
+  if (account.kind === "personal") {
+    return <ReconnectCard title={t("reconnect.title")} hint={t("reconnect.hint")} defaultAddress={account.address} onConnected={onConnected} />;
+  }
+  return (
+    <View style={styles.problemBox}>
+      <DeviceAgentBanner tone="danger" title={t("states.authFailedStore")} lines={[t("states.authFailedStoreHint")]} />
+    </View>
+  );
+}
+
+/** 接入 / 重新输入个人邮箱密码：密码只由本人输入，保存前后端会先试登录。 */
+function ReconnectCard({ title, hint, defaultAddress = "", onConnected }: { title: string; hint: string; defaultAddress?: string; onConnected: () => void }) {
+  const { t, language } = useAppTranslation("mail");
+  const [address, setAddress] = useState(defaultAddress);
+  const [password, setPassword] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const submit = async () => {
+    if (!address.trim() || !password) {
+      setError(t("connect.required"));
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    try {
+      await connectPersonalMailbox(address.trim(), password);
+      setPassword("");
+      onConnected();
+    } catch (err) {
+      setError(isMailAuthFailed(err) ? t("connect.wrongPassword") : resolveMailErrorMessage(err, { t, language, fallbackKey: "mail:connect.failed" }));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <View style={styles.connectCard}>
+      <Text style={styles.connectTitle}>{title}</Text>
+      <Text style={styles.connectHint}>{hint}</Text>
+      <NativeTextInput
+        value={address}
+        onChangeText={setAddress}
+        placeholder="name@hotbargain.com.au"
+        placeholderTextColor={HB_COLORS.textSecondary}
+        style={styles.field}
+        autoCapitalize="none"
+        autoCorrect={false}
+        keyboardType="email-address"
+        textContentType="emailAddress"
+      />
+      <NativeTextInput
+        value={password}
+        onChangeText={setPassword}
+        placeholder={t("connect.password")}
+        placeholderTextColor={HB_COLORS.textSecondary}
+        style={styles.field}
+        secureTextEntry
+        autoCapitalize="none"
+        autoCorrect={false}
+        textContentType="password"
+      />
+      {error ? <Text style={styles.error}>{error}</Text> : null}
+      <ActionButton label={t("connect.submit")} variant="primary" loading={busy} onPress={() => void submit()} />
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  accountBar: { flexDirection: "row", flexWrap: "wrap", gap: HB_SPACING.xs, paddingHorizontal: HB_SPACING.sm, paddingTop: HB_SPACING.sm },
+  accountChip: { paddingHorizontal: HB_SPACING.sm, paddingVertical: 6, borderRadius: HB_RADIUS.surface, borderWidth: 1, borderColor: HB_COLORS.outlineMuted, backgroundColor: HB_COLORS.white, maxWidth: 160 },
+  accountChipActive: { backgroundColor: HB_COLORS.action, borderColor: HB_COLORS.action },
+  accountChipText: { fontSize: 13, color: HB_COLORS.textPrimary },
+  accountChipTextActive: { color: HB_COLORS.white, fontWeight: "600" },
+  addressLine: { fontSize: 12, color: HB_COLORS.textSecondary, paddingHorizontal: HB_SPACING.sm, paddingTop: 4 },
+  searchRow: { flexDirection: "row", alignItems: "center", gap: 6, marginHorizontal: HB_SPACING.sm, marginVertical: HB_SPACING.xs, paddingHorizontal: HB_SPACING.sm, borderRadius: HB_RADIUS.surface, backgroundColor: HB_COLORS.white, borderWidth: 1, borderColor: HB_COLORS.outlineMuted },
+  searchInput: { flex: 1, height: 38, fontSize: 14, color: HB_COLORS.textPrimary },
+  listContent: { paddingBottom: 96 },
+  row: { flexDirection: "row", gap: HB_SPACING.xs, paddingHorizontal: HB_SPACING.sm, paddingVertical: HB_SPACING.sm, backgroundColor: HB_COLORS.white, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: HB_COLORS.outlineMuted },
+  dot: { width: 8, height: 8, borderRadius: 4, marginTop: 6, backgroundColor: HB_COLORS.action },
+  dotRead: { backgroundColor: "transparent" },
+  rowBody: { flex: 1, gap: 2 },
+  rowTop: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: HB_SPACING.xs },
+  sender: { flex: 1, fontSize: 14, color: HB_COLORS.textPrimary },
+  time: { fontSize: 12, color: HB_COLORS.textSecondary },
+  subject: { flex: 1, fontSize: 13, color: HB_COLORS.textPrimary },
+  unread: { fontWeight: "700" },
+  preview: { fontSize: 12, color: HB_COLORS.textSecondary },
+  empty: { textAlign: "center", color: HB_COLORS.textSecondary, paddingVertical: HB_SPACING.xl },
+  footer: { paddingVertical: HB_SPACING.md },
+  bottomBar: { position: "absolute", left: 0, right: 0, bottom: 0, padding: HB_SPACING.sm, backgroundColor: HB_COLORS.background, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: HB_COLORS.outlineMuted },
+  problemBox: { padding: HB_SPACING.sm },
+  connectCard: { margin: HB_SPACING.sm, padding: HB_SPACING.md, gap: HB_SPACING.sm, backgroundColor: HB_COLORS.white, borderRadius: HB_RADIUS.surface, borderWidth: 1, borderColor: HB_COLORS.outlineMuted },
+  connectTitle: { fontSize: 16, fontWeight: "700", color: HB_COLORS.textPrimary },
+  connectHint: { fontSize: 13, color: HB_COLORS.textSecondary },
+  field: { height: 44, paddingHorizontal: HB_SPACING.sm, borderRadius: HB_RADIUS.surface, borderWidth: 1, borderColor: HB_COLORS.outlineMuted, fontSize: 15, color: HB_COLORS.textPrimary, backgroundColor: HB_COLORS.background },
+  error: { color: HB_COLORS.danger, fontSize: 13 },
+});

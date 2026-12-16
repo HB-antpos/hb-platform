@@ -1,0 +1,356 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>员工 App 邮件设计稿</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@mdi/font@7.4.47/css/materialdesignicons.min.css">
+<style>
+  /* 颜色、间距、圆角全部取自 apps/mobile/src/shared/theme/tokens.ts，页面框架沿用群聊设计稿 */
+  :root {
+    --brand: #1677FF; --action: #0958D9; --bg: #F4F6F8; --surface: #FCFCFD; --muted: #F2F4F7;
+    --text: #101828; --text2: #475467; --outline: #D0D5DD; --outline2: #E4E7EC;
+    --success: #067647; --warning: #B54708; --danger: #B42318; --hit: #D92D20;
+    --soft-accent: #EAF2FF; --soft-success: #ECFDF3; --soft-warning: #FFFAEB; --soft-danger: #FEF3F2;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { font-family: -apple-system, "PingFang SC", "Helvetica Neue", sans-serif; color: var(--text); background: #E9EDF2; width: 2179px; -webkit-font-smoothing: antialiased; }
+  .board { padding: 44px 56px 48px; }
+  .board-head { display: flex; align-items: baseline; gap: 16px; margin-bottom: 28px; }
+  .board-head h1 { font-size: 30px; font-weight: 700; }
+  .board-head p, .sec p { font-size: 15px; color: var(--text2); }
+  .sec { display: flex; align-items: baseline; gap: 14px; margin: 0 0 20px; }
+  .sec h2 { font-size: 21px; font-weight: 700; }
+  .row + .sec { margin-top: 44px; }
+  .row { display: flex; gap: 48px; align-items: flex-start; }
+  .col { width: 375px; flex: none; }
+  .col.wide { width: 1280px; }
+  .cap { margin-top: 18px; display: flex; gap: 10px; }
+  .cap b { flex: none; width: 26px; height: 26px; border-radius: 13px; background: var(--text); color: #fff; font-size: 14px; display: grid; place-items: center; }
+  .cap h3 { font-size: 17px; font-weight: 700; line-height: 26px; }
+  .cap p { font-size: 13.5px; line-height: 20px; color: var(--text2); margin-top: 2px; }
+
+  .phone { width: 375px; height: 812px; border-radius: 38px; overflow: hidden; background: var(--bg); display: flex; flex-direction: column; border: 1px solid #C3CAD4; box-shadow: 0 10px 30px rgba(16,24,40,.10); position: relative; }
+  .status { height: 44px; flex: none; padding: 0 28px 0 32px; display: flex; align-items: center; justify-content: space-between; font-size: 15px; font-weight: 600; }
+  .status i { font-size: 16px; margin-left: 4px; }
+  .hdr { height: 48px; flex: none; display: flex; align-items: center; padding-right: 4px; }
+  .hdr .ib { width: 46px; height: 48px; display: grid; place-items: center; font-size: 24px; flex: none; }
+  .hdr .tt { flex: 1; min-width: 0; }
+  .hdr .tt.c { text-align: center; }
+  .hdr h2 { font-size: 16px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .hdr .tt span { display: block; font-size: 12px; color: var(--text2); margin-top: 1px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .hdr .txt { font-size: 15px; padding: 0 16px; color: var(--text2); flex: none; }
+  .hdr .send { height: 34px; border-radius: 8px; background: var(--action); color: #fff; font-size: 14px; font-weight: 700; padding: 0 14px; display: flex; align-items: center; gap: 6px; margin-right: 12px; flex: none; }
+  .body { flex: 1; min-height: 0; overflow: hidden; position: relative; display: flex; flex-direction: column; }
+  .home { height: 22px; flex: none; display: grid; place-items: center; background: var(--surface); }
+  .home::after { content: ""; width: 128px; height: 5px; border-radius: 3px; background: #101828; opacity: .85; }
+  .tabbar { flex: none; display: flex; background: var(--surface); border-top: 1px solid var(--outline); padding-top: 6px; }
+  .tabbar div { flex: 1; text-align: center; font-size: 11px; color: var(--text2); padding-bottom: 4px; }
+  .tabbar i { display: block; font-size: 23px; line-height: 26px; }
+  .tabbar .on { color: var(--action); font-weight: 700; }
+
+  .tag { font-size: 11px; font-weight: 600; padding: 2px 6px; border-radius: 5px; flex: none; white-space: nowrap; }
+  .t-info { background: var(--soft-accent); color: var(--action); }
+  .t-warn { background: #FEF0C7; color: var(--warning); }
+  .t-ok { background: var(--soft-success); color: var(--success); }
+  .t-bad { background: #FEE4E2; color: var(--danger); }
+  .t-n { background: var(--muted); color: var(--text2); }
+  .num { min-width: 19px; height: 19px; border-radius: 10px; background: var(--hit); color: #fff; font-size: 11.5px; font-weight: 700; display: inline-grid; place-items: center; padding: 0 5px; flex: none; }
+  .bar { flex: none; margin: 0 16px 10px; padding: 9px 12px; border-radius: 8px; font-size: 13px; line-height: 19px; display: flex; align-items: center; gap: 8px; }
+  .bar > i { font-size: 18px; }
+  .bar span { flex: 1; min-width: 0; }
+  .bar a { font-weight: 700; color: var(--action); flex: none; }
+  .bar.info { background: var(--soft-accent); color: var(--action); }
+  .bar.warn { background: var(--soft-warning); color: var(--warning); }
+  .bar.bad { background: var(--soft-danger); color: var(--danger); }
+  .bar.ok { background: var(--soft-success); color: var(--success); }
+  .bar.n { background: #E9EDF2; color: var(--text2); }
+
+  /* 工作台 */
+  .wb { padding: 4px 16px 0; display: flex; flex-direction: column; gap: 16px; }
+  .wb h1 { font-size: 24px; font-weight: 700; }
+  .wb .hi { font-size: 15px; font-weight: 600; margin-top: 4px; }
+  .wb .shead { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 8px; }
+  .wb .shead b { font-size: 16px; }
+  .wb .shead span { font-size: 12px; color: var(--text2); }
+  .sf { background: var(--surface); border: 1px solid var(--outline); border-radius: 12px; overflow: hidden; }
+  .store { display: flex; align-items: center; gap: 12px; padding: 11px 16px; font-size: 16px; font-weight: 600; }
+  .store small { display: block; font-size: 12px; color: var(--text2); }
+  .store div { flex: 1; }
+  .store a { font-size: 14px; color: var(--action); font-weight: 700; }
+  .quick { display: flex; flex-wrap: wrap; }
+  .quick > div { width: 50%; min-height: 68px; display: flex; align-items: center; gap: 10px; padding: 8px 12px; border-right: 1px solid var(--outline2); border-bottom: 1px solid var(--outline2); font-size: 14.5px; font-weight: 600; }
+  .qi { width: 34px; height: 34px; border-radius: 8px; background: var(--soft-accent); color: var(--action); display: grid; place-items: center; font-size: 20px; position: relative; flex: none; }
+  .qi .num { position: absolute; top: -8px; right: -10px; border: 1.5px solid #fff; box-sizing: content-box; height: 17px; min-width: 9px; }
+  .new-entry { outline: 2px solid var(--brand); outline-offset: -2px; background: #F5F9FF; }
+  .frow { display: flex; align-items: center; gap: 12px; padding: 0 16px; min-height: 47px; font-size: 15px; font-weight: 500; border-top: 1px solid var(--outline2); }
+  .frow:first-child { border: 0; font-weight: 700; }
+  .frow > span:not(.num) { flex: 1; }
+  .frow > i { font-size: 21px; color: var(--action); }
+  .frow em { font-style: normal; font-size: 12px; color: var(--text2); font-weight: 400; }
+
+  /* 收件箱 */
+  .search { margin: 4px 16px 10px; height: 40px; border-radius: 8px; background: #fff; border: 1px solid var(--outline2); display: flex; align-items: center; gap: 8px; padding: 0 12px; color: var(--text2); font-size: 14px; flex: none; }
+  .search i { font-size: 19px; }
+  .chips { display: flex; gap: 8px; padding: 0 16px 10px; flex: none; }
+  .chip { height: 32px; padding: 0 12px; border-radius: 16px; border: 1px solid var(--outline); background: #fff; font-size: 13px; color: var(--text2); display: flex; align-items: center; gap: 6px; white-space: nowrap; }
+  .chip.on { background: var(--soft-accent); border-color: var(--brand); color: var(--action); font-weight: 700; }
+  .list { background: #fff; border-top: 1px solid var(--outline2); flex: 1; min-height: 0; overflow: hidden; }
+  .mail { padding: 11px 16px 11px 30px; position: relative; border-bottom: 1px solid var(--outline2); }
+  .mail .l1, .mail .l2 { display: flex; align-items: center; gap: 8px; }
+  .mail h4 { flex: 1; min-width: 0; font-size: 15px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .mail time { font-size: 12px; color: var(--text2); flex: none; }
+  .mail .sj { flex: 1; min-width: 0; font-size: 14px; margin-top: 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .mail .l2 i { font-size: 17px; color: var(--text2); flex: none; }
+  .mail .pv { font-size: 13px; color: var(--text2); margin-top: 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .mail .tg { margin-top: 6px; display: flex; gap: 6px; }
+  .mail.un::before { content: ""; position: absolute; left: 13px; top: 17px; width: 9px; height: 9px; border-radius: 5px; background: var(--brand); }
+  .mail.un h4, .mail.un .sj { font-weight: 700; }
+  .fab { position: absolute; right: 16px; bottom: 16px; height: 48px; padding: 0 18px; border-radius: 12px; background: var(--action); color: #fff; font-size: 15px; font-weight: 700; display: flex; align-items: center; gap: 8px; box-shadow: 0 6px 16px rgba(9,88,217,.28); }
+  .fab i { font-size: 21px; }
+
+  /* 底部弹层 */
+  .mask { position: absolute; inset: 0; z-index: 5; background: rgba(16,24,40,.45); display: flex; flex-direction: column; justify-content: flex-end; }
+  .sheet { background: var(--surface); border-radius: 16px 16px 0 0; padding: 10px 16px 24px; }
+  /* 弹层要盖住整个屏幕（含状态栏和标题），所以有弹层时不以 .body 为定位基准 */
+  .body:has(.mask) { position: static; }
+  .phone:has(.mask) .home { position: relative; z-index: 6; background: transparent; }
+  .sheet .grab { width: 36px; height: 4px; border-radius: 2px; background: var(--outline); margin: 0 auto 12px; }
+  .sheet h3 { font-size: 18px; font-weight: 700; }
+  .sheet .lab { font-size: 12.5px; color: var(--text2); margin: 14px 0 6px; }
+  .opt { display: flex; align-items: center; gap: 12px; min-height: 56px; padding: 8px 12px; border: 1px solid var(--outline2); border-radius: 8px; background: #fff; margin-bottom: 8px; }
+  .opt.on { border-color: var(--brand); background: var(--soft-accent); }
+  .opt > i { font-size: 22px; color: var(--action); flex: none; }
+  .opt div { flex: 1; min-width: 0; font-size: 15px; font-weight: 600; }
+  .opt small { display: block; font-size: 12.5px; color: var(--text2); font-weight: 400; margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .fold { display: flex; align-items: center; gap: 12px; min-height: 46px; font-size: 15px; border-top: 1px solid var(--outline2); }
+  .fold i { font-size: 21px; color: var(--text2); }
+  .fold > span:not(.num):not(.tag) { flex: 1; }
+  .fold.on { color: var(--action); font-weight: 700; border: 0; }
+  .fold.on i { color: var(--action); }
+
+  /* 看信 */
+  .read { background: #fff; border-top: 1px solid var(--outline2); flex: 1; min-height: 0; padding: 14px 16px 0; overflow: hidden; }
+  .read h1 { font-size: 19px; line-height: 26px; font-weight: 700; }
+  .from { display: flex; gap: 10px; margin: 12px 0; align-items: flex-start; }
+  .av { width: 38px; height: 38px; border-radius: 8px; background: var(--soft-warning); color: var(--warning); display: grid; place-items: center; font-weight: 700; font-size: 15px; flex: none; }
+  .from div.x { flex: 1; min-width: 0; font-size: 15px; font-weight: 600; }
+  .from small { display: block; font-size: 12.5px; color: var(--text2); font-weight: 400; margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .from time { font-size: 12px; color: var(--text2); margin-top: 3px; }
+  .read .bar { margin: 0 0 12px; }
+  .txtb { font-size: 15px; line-height: 23px; }
+  .txtb p { margin-bottom: 12px; }
+  .att { display: flex; align-items: center; gap: 10px; border: 1px solid var(--outline2); border-radius: 8px; padding: 9px 10px; margin-bottom: 8px; background: #fff; }
+  .att .ft { width: 36px; height: 36px; border-radius: 8px; display: grid; place-items: center; font-size: 21px; flex: none; background: var(--soft-danger); color: var(--danger); }
+  .att .ft.x { background: var(--soft-success); color: var(--success); }
+  .att .ft.p { background: var(--soft-accent); color: var(--action); }
+  .att div.n { flex: 1; min-width: 0; font-size: 14px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .att small { display: block; font-size: 12px; color: var(--text2); font-weight: 400; margin-top: 1px; }
+  .att > i { font-size: 20px; color: #667085; }
+  .act { flex: none; display: flex; background: var(--surface); border-top: 1px solid var(--outline2); padding: 6px 8px 2px; }
+  .act div { flex: 1; text-align: center; font-size: 12px; color: var(--text2); min-height: 48px; }
+  .act i { display: block; font-size: 23px; line-height: 27px; color: var(--text); }
+  .act .p, .act .p i { color: var(--action); font-weight: 700; }
+
+  /* PDF 预览 */
+  .pdf { flex: 1; background: #667085; padding: 16px 14px; overflow: hidden; }
+  .page { background: #fff; height: 486px; padding: 22px 20px; font-size: 10.5px; line-height: 16px; color: #1D2939; }
+  .page h5 { font-size: 17px; margin-bottom: 8px; }
+  .page .two { display: flex; justify-content: space-between; margin-bottom: 16px; }
+  .page table, .web table { width: 100%; border-collapse: collapse; }
+  .page th { text-align: left; border-bottom: 1.5px solid #101828; padding: 4px 0; }
+  .page td { border-bottom: 1px solid var(--outline2); padding: 6px 0; }
+  .page .r { text-align: right; }
+
+  /* 写邮件 */
+  .cf { background: #fff; border-top: 1px solid var(--outline2); flex: none; }
+  .cf > div { display: flex; align-items: center; gap: 8px; min-height: 46px; padding: 6px 16px; border-bottom: 1px solid var(--outline2); font-size: 15px; }
+  .cf label { width: 52px; color: var(--text2); font-size: 14px; flex: none; }
+  .cf .v { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .cf i { font-size: 20px; color: var(--text2); }
+  .who { background: var(--soft-accent); color: var(--action); border-radius: 14px; height: 28px; padding: 0 10px; font-size: 13.5px; font-weight: 600; display: inline-flex; align-items: center; }
+  .edit { background: #fff; flex: 1; min-height: 0; padding: 14px 16px 0; overflow: hidden; }
+  .caret { display: inline-block; width: 2px; height: 18px; background: var(--brand); vertical-align: -3px; margin-left: 1px; }
+  .sig { color: var(--text2); font-size: 14px; line-height: 21px; margin: 14px 0; }
+  .qt { border-left: 3px solid var(--outline); padding-left: 10px; color: var(--text2); font-size: 13px; line-height: 20px; margin-bottom: 12px; }
+  .tool { flex: none; background: var(--surface); border-top: 1px solid var(--outline2); display: flex; align-items: center; gap: 4px; padding: 4px 10px; font-size: 13px; color: var(--text2); }
+  .tool i { width: 44px; height: 44px; display: grid; place-items: center; font-size: 24px; color: var(--text); }
+  .tool span { flex: 1; text-align: right; padding-right: 6px; }
+
+  /* 表单 */
+  .card { margin: 0 16px 12px; background: #fff; border-radius: 12px; border: 1px solid var(--outline2); padding: 14px; flex: none; }
+  .fi { margin-bottom: 14px; }
+  .fi label { display: block; font-size: 13px; font-weight: 600; margin-bottom: 6px; }
+  .in { height: 46px; border: 1px solid var(--outline); border-radius: 8px; display: flex; align-items: center; padding: 0 12px; font-size: 15px; background: #fff; }
+  .in em { font-style: normal; color: var(--text2); margin-left: auto; }
+  .in i { margin-left: auto; font-size: 20px; color: var(--text2); }
+  .btn { height: 46px; border-radius: 8px; background: var(--action); color: #fff; font-size: 16px; font-weight: 700; display: grid; place-items: center; }
+  .btn.o { background: #fff; border: 1px solid var(--outline); color: var(--text); margin-top: 8px; }
+  .pt { display: flex; gap: 10px; font-size: 13.5px; line-height: 20px; padding: 6px 0; color: var(--text2); }
+  .pt i { font-size: 19px; color: var(--action); }
+  .empty { flex: 1; display: flex; flex-direction: column; align-items: center; padding: 110px 32px 0; text-align: center; }
+  .empty > i { width: 64px; height: 64px; border-radius: 16px; background: #FEE4E2; color: var(--danger); display: grid; place-items: center; font-size: 34px; }
+  .empty h3 { font-size: 18px; margin: 18px 0 8px; }
+  .empty p { font-size: 14px; line-height: 22px; color: var(--text2); margin-bottom: 20px; }
+  .kv { display: flex; justify-content: space-between; gap: 12px; font-size: 14px; padding: 9px 0; border-bottom: 1px solid var(--outline2); }
+  .kv span { color: var(--text2); }
+  .kv b { font-weight: 600; text-align: right; }
+
+  /* 锁屏 */
+  .phone.lock { background: #1D2939; color: #fff; }
+  .lock .home { background: transparent; } .lock .home::after { background: #fff; }
+  .demo { align-self: center; font-size: 12px; font-weight: 600; background: #FEF0C7; color: #7A2E0E; border-radius: 10px; padding: 4px 10px; }
+  .lkt { text-align: center; padding-top: 34px; font-size: 17px; font-weight: 600; flex: 1; }
+  .lkt b { display: block; font-size: 84px; line-height: 92px; letter-spacing: -2px; }
+  .push { margin: 0 12px 8px; border-radius: 18px; background: #F2F4F7; color: var(--text); padding: 11px 14px 12px; }
+  .push .a { display: flex; justify-content: space-between; font-size: 12px; color: var(--text2); }
+  .push h4 { font-size: 15px; margin-top: 4px; } .push p { font-size: 14px; line-height: 20px; margin-top: 2px; }
+  .tips { margin: 10px 16px 18px; font-size: 12.5px; color: #D0D5DD; text-align: center; }
+
+  /* 网页后台 */
+  .web { width: 1280px; height: 720px; background: #F5F7FA; border: 1px solid #C3CAD4; border-radius: 12px; box-shadow: 0 10px 30px rgba(16,24,40,.10); overflow: hidden; position: relative; padding: 24px; font-size: 14px; }
+  .web h1 { font-size: 20px; margin-bottom: 4px; }
+  .web .sub { color: var(--text2); margin-bottom: 16px; }
+  .web .wt { display: flex; gap: 28px; border-bottom: 1px solid var(--outline2); margin-bottom: 16px; }
+  .web .wt div { padding: 10px 0; color: var(--text2); }
+  .web .wt .on { color: var(--brand); font-weight: 600; border-bottom: 2px solid var(--brand); }
+  .web .pane { background: #fff; border-radius: 8px; border: 1px solid var(--outline2); overflow: hidden; width: 800px; }
+  .web th { background: #FAFAFA; text-align: left; font-weight: 600; padding: 12px 14px; border-bottom: 1px solid var(--outline2); white-space: nowrap; }
+  .web td { padding: 13px 14px; border-bottom: 1px solid var(--outline2); white-space: nowrap; }
+  .web td a { color: var(--brand); margin-right: 12px; }
+  .web tr.sel td { background: #E6F4FF; }
+  .drawer { position: absolute; right: 0; top: 0; bottom: 0; width: 416px; background: #fff; box-shadow: -8px 0 24px rgba(16,24,40,.12); padding: 22px 24px; }
+  .drawer h2 { font-size: 17px; margin-bottom: 18px; }
+  .drawer .in { height: 38px; font-size: 14px; }
+  .drawer .bar { margin: 0 0 14px; }
+  .drawer .ft { position: absolute; left: 24px; right: 24px; bottom: 20px; display: flex; gap: 10px; justify-content: flex-end; }
+  .drawer .ft div { height: 36px; border-radius: 6px; padding: 0 16px; display: grid; place-items: center; border: 1px solid var(--outline); font-weight: 600; }
+  .drawer .ft .p { background: var(--brand); border-color: var(--brand); color: #fff; }
+</style>
+</head>
+<body>
+<div class="board" id="board"></div>
+<script>
+const I = (n) => `<i class="mdi mdi-${n}"></i>`;
+const tag = (c, t) => `<span class="tag t-${c}">${t}</span>`;
+const status = `<div class="status"><span>9:41</span><span>${I("signal")}${I("wifi")}${I("battery")}</span></div>`;
+const home = `<div class="home"></div>`;
+const tabs = `<div class="tabbar"><div class="on">${I("view-dashboard-outline")}工作台</div><div>${I("barcode-scan")}扫码查询</div><div>${I("clock-outline")}打卡</div><div>${I("chart-box-outline")}报表</div><div>${I("account-circle-outline")}Mia</div></div>`;
+const back = `<div class="ib">${I("chevron-left")}</div>`;
+const ib = (n) => `<div class="ib">${I(n)}</div>`;
+const hdr = (t, s, right = "") => `<div class="hdr">${back}<div class="tt"><h2>${t}</h2>${s ? `<span>${s}</span>` : ""}</div>${right}</div>`;
+const phone = (inner, foot = "") => `<div class="phone">${status}${inner}${foot}${home}</div>`;
+const mail = ({ un, from, time, sj, pv, att, tg }) => `<div class="mail ${un ? "un" : ""}"><div class="l1"><h4>${from}</h4><time>${time}</time></div><div class="l2"><div class="sj">${sj}</div>${att ? I("paperclip") : ""}</div><div class="pv">${pv}</div>${tg ? `<div class="tg">${tg}</div>` : ""}</div>`;
+const att = (k, icon, n, s, right) => `<div class="att"><div class="ft ${k}">${I(icon)}</div><div class="n">${n}<small>${s}</small></div>${I(right)}</div>`;
+const opt = (on, icon, t, s, r = "") => `<div class="opt ${on ? "on" : ""}">${I(icon)}<div>${t}<small>${s}</small></div>${r}</div>`;
+const fold = (on, icon, t, r = "") => `<div class="fold ${on ? "on" : ""}">${I(icon)}<span>${t}</span>${r}</div>`;
+const num = (n) => `<span class="num">${n}</span>`;
+
+const inboxRows = [
+  { un: 1, from: "Northline Toys", time: "09:32", sj: "Invoice INV-20418 - Kotara", pv: "Hi Mia, please find attached the invoice for this week's delivery.", att: 1 },
+  { un: 1, from: "Centre Management", time: "09:05", sj: "Christmas trading hours - final version", pv: "Dear retailers, the centre will trade until 9 pm from Thursday.", att: 1 },
+  { from: "Sunny Giftware", time: "08:47", sj: "Backorder update: solar fairy lights", pv: "The remaining 4 cartons will ship on Friday.", tg: tag("ok", "Liam 08:55 已回复") },
+  { from: "Emma Wilson", time: "昨天", sj: "Lay-by pickup question", pv: "Hello, can my husband pick up the lay-by for me?", tg: tag("ok", "Mia 昨天已回复") },
+  { from: "Head Office", time: "昨天", sj: "圣诞陈列照片请今天发", pv: "各店把橱窗和入口堆头各拍一张发回来。" },
+  { from: "Parcel Depot", time: "周一", sj: "Delivery booked for Thursday 17 Dec", pv: "Your delivery of 2 pallets is booked between 7 am and 9 am." },
+];
+const inbox = `<div class="hdr">${back}<div class="tt"><h2>Kotara 分店邮箱 ${I("chevron-down")}</h2><span>收件箱 · 2 封未读</span></div>${ib("refresh")}</div>
+<div class="body"><div class="search">${I("magnify")}搜索发件人、主题、正文</div><div class="chips"><div class="chip on">全部</div><div class="chip">未读 2</div><div class="chip">有附件</div><div class="chip">没人回复</div></div><div class="list">${inboxRows.map(mail).join("")}</div>`;
+
+const letter = `<h1>Invoice INV-20418 - Kotara</h1><div class="from"><div class="av">NT</div><div class="x">Northline Toys<small>accounts@northline-toys.example</small><small>发给 Kotara 分店邮箱</small></div><time>今天 09:32</time></div>`;
+
+const S = [
+  ["sec", "看邮件", "店长看自己分店的邮箱，有公司邮箱的人还能看自己的；已读、已发送和电脑上的 Outlook 一致"],
+  [1, "工作台入口", "新增「邮件」，右上角是未读数。只有分到邮箱权限的人能看到，未读为 0 时不显示红点。",
+    phone(`<div class="body"><div class="wb"><div><h1>工作台</h1><div class="hi">你好，Mia</div></div>
+      <div class="sf store"><div><small>当前门店</small>Kotara</div><a>切换</a></div>
+      <div><div class="shead"><b>常用功能</b><span>按当前权限显示</span></div><div class="sf quick">
+        <div class="new-entry"><span class="qi">${I("email-outline")}${num(3)}</span>邮件</div><div><span class="qi">${I("barcode-scan")}</span>商品查询</div>
+        <div><span class="qi">${I("storefront-outline")}</span>门店订货</div><div><span class="qi">${I("tag-arrow-up-outline")}</span>价格和标签</div></div></div>
+      <div><div class="shead"><b>全部功能</b><span>按角色与设备授权</span></div><div class="sf">
+        <div class="frow"><span>运营与报表</span><em>5 项可用</em></div>
+        <div class="frow new-entry">${I("email-outline")}<span>邮件</span>${num(3)}</div>
+        <div class="frow">${I("bullhorn-outline")}<span>广告</span></div><div class="frow">${I("chart-line")}<span>报表中心</span></div><div class="frow">${I("cash-register")}<span>日结记录</span></div><div class="frow">${I("bell-outline")}<span>通知</span></div></div></div>
+    </div></div>`, tabs)],
+  [2, "收件箱", "顶上点邮箱名切换。绿色标签写明哪位同事已经回复，避免两个人重复回同一封。", phone(inbox + `<div class="fab">${I("pencil-outline")}写邮件</div></div>`, tabs)],
+  [3, "切换邮箱和文件夹", "上半部分选邮箱，下半部分选文件夹。分店邮箱自动按分店权限出现，个人邮箱只有本人看得到。",
+    phone(inbox + `<div class="mask"><div class="sheet"><div class="grab"></div><h3>切换邮箱</h3><div class="lab">分店邮箱</div>
+      ${opt(1, "storefront-outline", "Kotara", "kotara@hotbargain.com.au", num(2))}<div class="lab">我的工作邮箱</div>${opt(0, "account-outline", "Mia", "mia@hotbargain.com.au", num(1))}
+      <div class="lab">Kotara 的文件夹</div>${fold(1, "inbox-outline", "收件箱", num(2))}${fold(0, "send-outline", "已发送")}${fold(0, "file-edit-outline", "草稿（只在本机）", tag("n", "1"))}${fold(0, "alert-octagon-outline", "垃圾邮件")}${fold(0, "trash-can-outline", "已删除")}</div></div></div>`)],
+  [4, "看邮件", "外部图片默认不加载，避免对方知道你已打开。点链接先显示完整网址，确认后才打开。",
+    phone(hdr("收件箱", "Kotara 分店邮箱", ib("email-mark-as-unread") + ib("trash-can-outline")) + `<div class="body"><div class="read">${letter}
+      <div class="bar n">${I("image-off-outline")}<span>已拦下外部图片</span><a>显示</a></div>
+      ${att("", "file-pdf-box", "INV-20418.pdf", "214 KB", "chevron-right")}${att("x", "file-excel-box", "Packing list.xlsx", "38 KB", "chevron-right")}
+      <div class="txtb" style="margin-top:14px"><p>Hi Mia,</p><p>Please find attached the invoice for this week's delivery, together with the packing list.</p><p>Two cartons of NT-3307 are on backorder and will follow next Tuesday. They are not included in this invoice.</p><p>Kind regards,<br>Sophie<br>Northline Toys</p></div></div></div>`,
+      `<div class="act"><div class="p">${I("reply")}回复</div><div>${I("reply-all")}回复全部</div><div>${I("share")}转发</div></div>`)],
+  [5, "附件预览", "图片在 App 里直接看。PDF 在苹果手机上直接看，安卓手机交给系统里的 PDF 应用；其他格式也交给已装的应用。",
+    phone(hdr("INV-20418.pdf", "214 KB · 第 1 页，共 1 页", ib("export-variant")) + `<div class="body"><div class="pdf"><div class="page"><h5>TAX INVOICE</h5><div class="two"><div><b>Northline Toys</b><br>ABN 00 000 000 000<br>Sydney NSW</div><div class="r">Invoice INV-20418<br>16 Dec 2026<br>Bill to: Kotara</div></div>
+      <table><tr><th>Item</th><th class="r">Qty</th><th class="r">Price</th><th class="r">Total</th></tr><tr><td>NT-3301 Wooden train set</td><td class="r">12</td><td class="r">6.50</td><td class="r">78.00</td></tr><tr><td>NT-3304 Puzzle 100 pcs</td><td class="r">24</td><td class="r">2.80</td><td class="r">67.20</td></tr><tr><td>NT-3310 Bubble wand</td><td class="r">48</td><td class="r">0.95</td><td class="r">45.60</td></tr></table>
+      <div class="two" style="margin-top:18px"><div></div><div class="r">Subtotal 190.80<br>GST 19.08<br><b>Total 209.88</b></div></div></div></div></div>`)],
+
+  ["sec", "写邮件", "用分店地址或自己的地址发；每一封都记下是谁发的"],
+  [6, "回复", "发件人默认跟着收到信的邮箱，不会拿个人地址回分店的信。没写完退出会自动存草稿。",
+    phone(`<div class="hdr"><div class="txt">取消</div><div class="tt c"><h2>回复</h2></div><div class="send">${I("send")}发送</div></div>
+      <div class="body"><div class="cf"><div><label>发件人</label><span class="v">Kotara 分店邮箱</span>${I("chevron-down")}</div><div><label>收件人</label><span class="v"><span class="who">Northline Toys</span></span><span style="color:var(--text2);font-size:14px">抄送</span></div><div><label>主题</label><span class="v">Re: Invoice INV-20418 - Kotara</span></div></div>
+      <div class="edit"><div class="txtb"><p>Hi Sophie,</p><p>Thanks, we received the delivery this morning. One carton of NT-3304 was damaged, photo attached. Could you please send a credit note?<span class="caret"></span></p></div><div class="sig">Mia<br>Hot Bargain Kotara</div>${att("p", "image-outline", "damaged-carton.jpg", "612 KB", "close")}<div class="qt">Northline Toys，今天 09:32：<br>Please find attached the invoice for this week's delivery…</div></div></div>`,
+      `<div class="tool">${I("paperclip")}${I("camera-outline")}<span>附件 0.6 / 20 MB</span></div>`)],
+  [7, "加附件", "可以直接拍照，也能从相册或手机文件里选。一封信的附件合计最多 20 MB。",
+    phone(`<div class="hdr"><div class="txt">取消</div><div class="tt c"><h2>写邮件</h2></div><div class="send" style="opacity:.4">${I("send")}发送</div></div>
+      <div class="body"><div class="cf"><div><label>发件人</label><span class="v">Mia（我的工作邮箱）</span>${I("chevron-down")}</div><div><label>收件人</label><span class="v" style="color:#667085">输入邮箱地址或姓名</span></div><div><label>主题</label><span class="v"></span></div></div><div class="edit"></div>
+      <div class="mask"><div class="sheet"><div class="grab"></div><h3 style="margin-bottom:14px">加附件</h3>${opt(0, "camera-outline", "拍照", "拍完直接放进邮件")}${opt(0, "image-multiple-outline", "从相册选", "一次最多 9 张")}${opt(0, "file-outline", "选文件", "PDF、Excel、Word 等")}<div style="height:10px"></div></div></div></div>`)],
+  [8, "已发送和退信", "退信会标在原来那封信上，并用一句话说明原因，不用去翻英文退信。",
+    phone(`<div class="hdr">${back}<div class="tt"><h2>Kotara 分店邮箱 ${I("chevron-down")}</h2><span>已发送</span></div>${ib("refresh")}</div><div class="body"><div class="search">${I("magnify")}搜索收件人、主题、正文</div><div class="list">
+      ${mail({ from: "发给 Northline Toys", time: "09:41", sj: "Re: Invoice INV-20418 - Kotara", pv: "Thanks, we received the delivery this morning.", att: 1, tg: tag("info", "发送中") })}
+      ${mail({ from: "发给 Sunny Giftware", time: "08:55", sj: "Re: Backorder update: solar fairy lights", pv: "Friday is fine, thank you.", tg: tag("n", "Liam 发出") })}
+      ${mail({ from: "发给 Harbour Signs", time: "昨天", sj: "New poster frames for the front window", pv: "Could you quote 6 A1 snap frames?", tg: tag("bad", "被对方退回") + tag("n", "Mia 发出") })}
+      <div style="padding:12px 16px 14px 30px;border-bottom:1px solid var(--outline2)"><div class="bar bad" style="margin:0">${I("email-alert-outline")}<span>对方的邮件系统拒收。不是地址写错，请联系总部处理。</span></div><div style="display:flex;gap:22px;margin-top:10px;font-size:14px;font-weight:700;color:var(--action)"><span>重新发送</span><span>看退信原文</span></div></div>
+      ${mail({ from: "发给 Emma Wilson", time: "昨天", sj: "Re: Lay-by pickup question", pv: "Yes, please ask him to bring the lay-by docket.", tg: tag("n", "Mia 发出") })}</div></div>`, tabs)],
+
+  ["sec", "邮箱账号和提醒", "分店邮箱由管理员接入，店长不接触密码；个人邮箱由本人接入"],
+  [9, "接入我的工作邮箱", "入口在「切换邮箱」里，还没接入的人才会看到。只接受公司域名的邮箱，试登录通过才保存，随时可以移除。",
+    phone(hdr("接入我的工作邮箱") + `<div class="body"><div class="card" style="margin-top:6px"><div class="fi"><label>邮箱地址</label><div class="in">mia<em>@hotbargain.com.au</em></div></div><div class="fi"><label>邮箱密码</label><div class="in">••••••••••••${I("eye-off-outline")}</div></div><div class="btn">登录并接入</div></div>
+      <div class="card"><div class="pt">${I("lock-outline")}<span>密码加密保存在公司服务器，不留在手机上</span></div><div class="pt">${I("account-lock-outline")}<span>店长和管理员不能在 App 里看你的个人邮箱</span></div><div class="pt">${I("sync")}<span>邮件仍在原邮箱，Outlook 里照常能看</span></div><div class="pt">${I("link-off")}<span>移除后 App 不再收取，邮件不会被删</span></div></div></div>`)],
+  [10, "邮箱连不上", "邮箱密码被改过时出现。店长点一下就能通知管理员，不会看到或填写密码。",
+    phone(`<div class="hdr">${back}<div class="tt"><h2>Kotara 分店邮箱 ${I("chevron-down")}</h2><span>已停止收取</span></div></div><div class="body"><div class="empty">${I("email-lock-outline")}<h3>这个邮箱需要重新接入</h3><p>邮箱密码可能改过，App 从今天 08:20 起收不到新邮件。邮件没有丢，重新接入后会补上。</p><div class="btn" style="width:100%">通知管理员</div><div class="btn o" style="width:100%">再试一次</div></div></div>`, tabs)],
+  [11, "新邮件推送", "显示邮箱名、发件人和主题，不显示正文。点开直接进那封信；每个邮箱可以单独关。",
+    `<div class="phone lock">${status}<div class="demo">手机系统界面 · 示意</div><div class="lkt">12月16日 星期三<b>9:41</b></div>
+      <div class="push"><div class="a"><span>HB · Kotara 分店邮箱</span><span>现在</span></div><h4>Northline Toys</h4><p>Invoice INV-20418 - Kotara</p></div><div class="push"><div class="a"><span>HB · 我的工作邮箱</span><span>12 分钟前</span></div><h4>Head Office</h4><p>Roster for next week</p></div><div class="push"><div class="a"><span>HB · Kotara 分店邮箱</span><span>36 分钟前</span></div><h4>Centre Management</h4><p>Christmas trading hours - final version</p></div><div class="tips">垃圾邮件不推送</div>${home}</div>`],
+  [12, "第二期：发票转进货单", "从附件直接生成分店进货单草稿。已经导入过的发票会拦下来，并能点开原来那张单。",
+    phone(hdr("收件箱", "Kotara 分店邮箱") + `<div class="body"><div class="read">${letter}</div><div class="mask"><div class="sheet"><div class="grab"></div><h3>生成进货单草稿</h3>
+      <div class="bar ok" style="margin:12px 0 6px">${I("check-circle-outline")}<span>没有重复，这张发票还没导入过</span></div>
+      <div class="kv"><span>附件</span><b>INV-20418.pdf</b></div><div class="kv"><span>分店</span><b>Kotara</b></div><div class="kv"><span>供应商</span><b>Northline Toys</b></div><div class="kv"><span>发票号</span><b>INV-20418</b></div><div class="kv"><span>发票日期</span><b>2026-12-16</b></div><div class="kv"><span>商品</span><b>3 行，其中 1 行没匹配到</b></div><div class="kv" style="border:0"><span>合计（含税）</span><b>$209.88</b></div>
+      <div class="btn" style="margin:6px 0 12px">生成草稿</div></div></div></div>`)],
+
+  ["sec", "网页后台", "管理员在这里接入分店邮箱，并查每封信是谁发的"],
+  [13, "分店邮箱管理", "管理员录一次密码，测试通过才启用。「谁能用」按分店权限自动算，不用逐人勾选；密码保存后不再显示。",
+    `<div class="web"><h1>分店邮箱</h1><div class="sub">接入后，该店店长在员工 App 的「邮件」里就能收发</div><div class="wt"><div class="on">邮箱</div><div>发信记录</div></div>
+      <div class="pane"><table><tr><th>分店</th><th>邮箱地址</th><th>状态</th><th>谁能用</th><th>最近收取</th><th>操作</th></tr>
+      ${[["Kotara", "kotara", "ok", "正常", "Mia、Liam", "09:41", "测试 停用"], ["Glendale", "glendale", "ok", "正常", "Olivia", "09:41", "测试 停用"], ["Wallsend", "wallsend", "bad", "密码失效", "Noah", "08:20", "更新密码"], ["Forster", "forster", "n", "未接入", "Ava", "无", "接入"], ["Jesmond", "jesmond", "n", "未接入", "Ethan", "无", "接入"], ["Toukley", "toukley", "n", "未接入", "没有店长", "无", "接入"], ["Tuggerah", "tuggerah", "n", "已停用", "Chloe", "12-12", "启用"]].map((r) => `<tr class="${r[1] === "wallsend" ? "sel" : ""}"><td><b>${r[0]}</b></td><td>${r[1]}@hotbargain.com.au</td><td>${tag(r[2], r[3])}</td><td>${r[4]}</td><td>${r[5]}</td><td>${r[6].split(" ").map((a) => `<a>${a}</a>`).join("")}</td></tr>`).join("")}</table></div>
+      <div class="drawer"><h2>更新密码：Wallsend</h2><div class="bar bad">${I("alert-circle-outline")}<span>08:20 起登录失败，已停止重试，避免服务器把我们的地址封掉</span></div><div class="fi"><label>邮箱地址</label><div class="in" style="background:var(--muted)">wallsend@hotbargain.com.au</div></div><div class="fi"><label>邮箱密码</label><div class="in">••••••••••••${I("eye-off-outline")}</div></div>
+      <div class="bar ok">${I("check-circle-outline")}<span>收信和发信都测试通过</span></div><div class="bar n">${I("information-outline")}<span>这里只保存密码，不会改动邮箱本身的密码，Outlook 不受影响</span></div><div class="ft"><div>取消</div><div>测试连接</div><div class="p">保存并启用</div></div></div></div>`],
+];
+
+let html = `<div class="board-head"><h1>员工 App · 邮件设计稿</h1><p>375 × 812 · 沿用现有配色和页面框架 · 分店邮箱和个人工作邮箱在同一个页面切换 · 人名、供应商和金额都是示例</p></div>`;
+let open = false;
+for (const s of S) {
+  if (s[0] === "sec") { html += `${open ? "</div>" : ""}<div class="sec"><h2>${s[1]}</h2><p>${s[2]}</p></div><div class="row">`; open = true; continue; }
+  html += `<div class="col ${s[0] === 13 ? "wide" : ""}" data-n="${s[0]}">${s[3]}<div class="cap"><b>${s[0]}</b><div><h3>${s[1]}</h3><p>${s[2]}</p></div></div></div>`;
+}
+document.getElementById("board").innerHTML = html + "</div>";
+
+// ?only=N 只出第 N 张单屏图；并把内容高度和溢出写进 DOM，供 --dump-dom 读取
+const only = new URLSearchParams(location.search).get("only");
+if (only) {
+  document.querySelectorAll(".board-head, .sec").forEach((e) => { e.style.display = "none"; });
+  document.querySelectorAll(".col").forEach((c) => { if (c.dataset.n !== only) c.style.display = "none"; });
+  document.querySelectorAll(".row").forEach((r) => { if (!r.querySelector(`[data-n="${only}"]`)) r.style.display = "none"; });
+  document.body.style.width = only === "13" ? "1392px" : "487px";
+}
+document.fonts.ready.then(() => {
+  const over = [...document.querySelectorAll(".col")].flatMap((c) => [...c.querySelectorAll(".body, .list, .read, .edit, .page, .drawer, .pane")]
+    .filter((e) => e.scrollHeight - e.clientHeight > 1 || e.scrollWidth - e.clientWidth > 1).map((e) => `${c.dataset.n}:${e.className}:${e.scrollHeight - e.clientHeight}/${e.scrollWidth - e.clientWidth}`));
+  document.body.setAttribute("data-h", document.body.offsetHeight);
+  document.body.setAttribute("data-overflow", over.join(" | "));
+});
+</script>
+</body>
+</html>

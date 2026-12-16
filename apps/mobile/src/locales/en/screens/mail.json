@@ -1,0 +1,96 @@
+{
+  "title": "Mail",
+  "mine": "My mailbox",
+  "unknownSender": "(Unknown sender)",
+  "noSubject": "(No subject)",
+  "actions": {
+    "retry": "Retry",
+    "compose": "Compose"
+  },
+  "folders": {
+    "inbox": "Inbox",
+    "sent": "Sent",
+    "drafts": "Drafts",
+    "trash": "Deleted",
+    "junk": "Junk",
+    "archive": "Archive"
+  },
+  "search": {
+    "placeholder": "Search subject, sender, recipient"
+  },
+  "states": {
+    "noPermission": "You do not have permission to use Mail",
+    "noMailbox": "No mailbox is available yet. Ask head office to connect the store mailbox.",
+    "loadFailed": "Failed to load mail. Please try again later.",
+    "emptyFolder": "No mail in this folder",
+    "noResults": "No matching mail",
+    "disabled": "This mailbox has been disabled by head office",
+    "authFailedStore": "Store mailbox sign-in failed",
+    "authFailedStoreHint": "The mailbox password may have changed. Ask head office to re-enter it under Store Mailboxes in the web admin."
+  },
+  "connect": {
+    "title": "Connect my work mailbox",
+    "hint": "Enter the work mailbox and password the company gave you to send and receive mail in the app. The password is stored encrypted and only you can see the mail.",
+    "password": "Mailbox password",
+    "submit": "Verify and connect",
+    "required": "Enter the email address and password",
+    "wrongPassword": "Wrong email address or password",
+    "failed": "Could not connect. Please try again later."
+  },
+  "reconnect": {
+    "title": "Mailbox sign-in failed",
+    "hint": "The mailbox password may have changed. Please enter it again."
+  },
+  "read": {
+    "title": "Mail",
+    "to": "To",
+    "cc": "Cc",
+    "emptyBody": "(This message has no text)",
+    "attachments": "Attachments ({{count}})",
+    "open": "Open",
+    "downloading": "Downloading…",
+    "attachmentFailed": "Could not open the attachment",
+    "reply": "Reply",
+    "replyAll": "Reply all",
+    "forward": "Forward",
+    "trash": "Delete",
+    "trashTitle": "Delete this message?",
+    "trashMessage": "It will be moved to the Deleted folder, not permanently deleted.",
+    "trashFailed": "Delete failed"
+  },
+  "compose": {
+    "title": {
+      "new": "New message",
+      "reply": "Reply",
+      "replyAll": "Reply all",
+      "forward": "Forward"
+    },
+    "from": "From",
+    "to": "To",
+    "cc": "Cc",
+    "addCc": "Add Cc",
+    "subject": "Subject",
+    "bodyPlaceholder": "Write something…",
+    "attachments": "Attachments",
+    "addPhoto": "Add photos from library",
+    "attachmentHint": "{{used}} used of {{max}}",
+    "removeAttachment": "Remove attachment",
+    "tooLargeTitle": "Attachments too large",
+    "tooLarge": "Attachments cannot exceed {{max}} in total",
+    "pickFailed": "Could not pick photos",
+    "send": "Send",
+    "noRecipient": "Enter a recipient",
+    "invalidRecipients": "These recipient addresses are invalid: {{list}}",
+    "tooManyRecipients": "At most {{max}} recipients",
+    "subjectTooLong": "Subject can be at most {{max}} characters",
+    "empty": "Subject and body cannot both be empty",
+    "authFailed": "Mailbox sign-in failed. Go back to the inbox and re-enter the password.",
+    "sendFailed": "Send failed. Please try again later.",
+    "sentTitle": "Sent",
+    "sentMessage": "Your message was sent.",
+    "leaveTitle": "Discard this message?",
+    "leaveContent": "What you wrote will not be saved.",
+    "leaveStay": "Keep writing",
+    "leaveConfirm": "Discard"
+  }
+}

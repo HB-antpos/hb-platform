@@ -198,8 +198,8 @@ const seededCategories = new Set(
   ),
 );
 // 「订单管理」已改名「分店订货」，「价格管理」随死权限一并移除；新增「商品陈列图」分类（Planogram.*，11-04）；
-// 新增「人脸比对」分类（人脸相关码从「系统管理」移出，11-30 人脸权限拆分）；新增「群聊」分类（Chat.*，12-14）。
-assert.equal(seededCategories.size, 39);
+// 新增「人脸比对」分类（人脸相关码从「系统管理」移出，11-30 人脸权限拆分）；新增「群聊」分类（Chat.*，12-14）；新增「邮件」分类（Mail.*，12-16）。
+assert.equal(seededCategories.size, 40);
 seededCategories.forEach((category) => {
   assert.notEqual(
     localizeAccessPermissionCategory(category, "en"),

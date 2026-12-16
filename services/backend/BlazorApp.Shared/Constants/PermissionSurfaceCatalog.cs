@@ -56,6 +56,8 @@ namespace BlazorApp.Shared.Constants
             "LegacyEmployeeLogs.View",
             "LocalPurchase.Edit",
             "LocalPurchase.PushToHq",
+            // 邮件：接入 / 停用分店邮箱、看发信记录只在网页后台；员工 App 不管理邮箱账号。
+            "Mail.Manage",
             "Myob.Connection.Manage",
             "Myob.Employee.Bind",
             "Myob.Timesheet.Push",
@@ -134,6 +136,9 @@ namespace BlazorApp.Shared.Constants
             "DeviceRegistration.DeviceAgent.BatteryAlert",
             "InstallmentOrders.View",
             "LocalPurchase.MobileView",
+            // 邮件：看信、写信只在员工 App。
+            "Mail.PersonalUse",
+            "Mail.StoreUse",
             "Orders.Create",
             // 收银屏消息：目前只有员工 App 有页面（给门店收银设备发消息、看回执）。
             "PosMessages.Send",

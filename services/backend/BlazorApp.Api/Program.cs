@@ -1672,6 +1672,12 @@ builder.Services.AddScoped<BlazorApp.Api.Services.PosMessages.IPosMessageService
 // 配置节 PosMessageAckNotifications（Enabled / IntervalSeconds）。
 builder.Services.AddScoped<BlazorApp.Api.Services.PosMessages.PosMessageAckNotifier>();
 builder.Services.AddHostedService<BlazorApp.Api.Services.PosMessages.PosMessageAckNotificationWorker>();
+// 员工 App 邮件：App → 主后台 → 公司邮件服务器（IMAP 收 / SMTP 发），邮件仍留在原邮箱。表由迁移 20261216.002-mail-accounts 创建。
+// 配置节 Mail（Enabled / Host / 限额），密码用独立 purpose 的 DataProtection 加密。
+builder.Services.Configure<BlazorApp.Api.Features.Mail.MailOptions>(builder.Configuration.GetSection(BlazorApp.Api.Features.Mail.MailOptions.SectionName));
+builder.Services.AddSingleton<BlazorApp.Api.Features.Mail.IMailPasswordProtector, BlazorApp.Api.Features.Mail.MailPasswordProtector>();
+builder.Services.AddSingleton<BlazorApp.Api.Features.Mail.IMailGateway, BlazorApp.Api.Features.Mail.MailKitGateway>();
+builder.Services.AddScoped<BlazorApp.Api.Features.Mail.IMailService, BlazorApp.Api.Features.Mail.MailService>();
 // 收银端小额支出 → 后台现金支出（类别 Purchase），每 2 分钟增量同步。
 builder.Services.AddHostedService<BlazorApp.Api.Services.StoreCash.PosPaidOutExpenseSyncBackgroundService>();
 builder.Services.AddScoped<ISalesDashboardCacheWarmer, SalesDashboardCacheWarmer>();
