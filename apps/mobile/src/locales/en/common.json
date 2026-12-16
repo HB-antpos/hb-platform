@@ -333,6 +333,8 @@
       "store": "Store",
       "allStores": "All stores",
       "selectedStores": "{{count}} stores selected",
+      "allSuppliers": "All suppliers",
+      "selectedSuppliers": "{{count}} suppliers selected",
       "startDate": "Start date",
       "endDate": "End date",
       "productSearch": "Item no. or barcode"
@@ -379,7 +381,6 @@
     "actions": {
       "branchDetail": "Stores",
       "filterProducts": "Filter",
-      "clearSupplier": "Clear supplier",
       "searchProduct": "Search",
       "clearProductSearch": "Clear search",
       "previous": "Previous",
@@ -425,6 +426,7 @@
       "productCount": "{{count}} items",
       "branchCount": "{{count}} stores",
       "linkOnly": "Only filter the page (no popup)",
+      "unlink": "Remove this supplier from the filter",
       "rowDetailHint": "Details",
       "branchProductsSubtitle": "Products at this store",
       "totalCount": "{{count}} total · {{pageSize}} per page",
@@ -468,7 +470,7 @@
       "clearBranch": "Remove store filter",
       "clearSupplier": "Remove supplier filter",
       "branchChipA11y": "Store filter: {{name}}. Tap to change store",
-      "supplierChipA11y": "Supplier filter: {{name}}. Tap to jump to suppliers",
+      "supplierChipA11y": "Supplier filter: {{name}}. Tap to change supplier",
       "anchorBranches": "Stores",
       "anchorSuppliers": "Suppliers",
       "anchorProducts": "Products",
@@ -476,7 +478,11 @@
       "anchorUpdatingA11y": "Jump to {{section}}, updating",
       "updating": "Updating",
       "updateFailed": "Couldn't update the filtered data. Showing the previous result.",
+      "supplierCount": "{{count}} selected",
+      "supplierScope": "Showing {{shown}} of {{total}}",
       "supplierMissing": "{{supplier}} has no sales at {{branch}} this period",
+      "suppliersMissing": "{{count}} of the selected suppliers have no sales at {{branch}} this period",
+      "removeMissing": "Remove",
       "branchScope": "Suppliers at {{branch}}",
       "emptyFiltered": "No sales for the current filters",
       "clearFilters": "Clear filters",
@@ -484,6 +490,14 @@
       "selectedBranchA11y": "{{branch}}, selected. Tap again to clear",
       "selectSupplierA11y": "{{supplier}}. Tap to filter stores and products",
       "selectedSupplierA11y": "{{supplier}}, selected. Tap again to clear"
+    },
+    "supplierPicker": {
+      "title": "Select suppliers",
+      "searchPlaceholder": "Search supplier name or code",
+      "selectedCount": "{{count}} selected",
+      "noSales": "No sales this period",
+      "empty": "No supplier sales for these dates and stores",
+      "noMatch": "No matching suppliers"
     }
   },
   "orderRow": {
