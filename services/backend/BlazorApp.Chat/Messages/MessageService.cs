@@ -18,8 +18,8 @@ public sealed class MessageService(
     public const int MaxBodyLength = 2000;
     public const int MaxPageSize = 100;
 
-    /// <summary>自己的消息只能在这段时间内撤回。</summary>
-    public static readonly TimeSpan RecallWindow = TimeSpan.FromMinutes(2);
+    /// <summary>自己的消息只能在这段时间内撤回。App 的 mute.ts 和中英文提示里也写着同一个时限，要一起改。</summary>
+    public static readonly TimeSpan RecallWindow = TimeSpan.FromMinutes(30);
 
     // 每人每 10 秒最多 20 条。服务是单实例，计数放内存就够；没人用的计数会自动清掉。
     private readonly PartitionedRateLimiter<string> _sendLimiter = PartitionedRateLimiter.Create<string, string>(userGuid =>
@@ -210,7 +210,7 @@ public sealed class MessageService(
             cancellationToken))!;
     }
 
-    /// <summary>自己的 2 分钟内能撤回；能管这个群的人不限时间，也能撤回别人的。重复撤回算成功。</summary>
+    /// <summary>自己的 30 分钟内能撤回；能管这个群的人不限时间，也能撤回别人的。重复撤回算成功。</summary>
     public async Task<MessageDto> RecallAsync(ChatUser user, Guid messageId, CancellationToken cancellationToken)
     {
         var now = timeProvider.GetUtcNow();
@@ -241,7 +241,7 @@ public sealed class MessageService(
         if (!access.CanManage && (!isMine || now - message.CreatedAt > RecallWindow))
         {
             throw isMine
-                ? ChatException.Conflict(ChatErrorCodes.RecallExpired, "超过 2 分钟，不能撤回了")
+                ? ChatException.Conflict(ChatErrorCodes.RecallExpired, "超过 30 分钟，不能撤回了")
                 : ChatException.Forbidden("不能撤回别人的消息");
         }
 

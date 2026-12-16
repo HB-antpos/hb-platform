@@ -167,7 +167,7 @@
     "conversationNotFound": "群已解散，或者你已经不在群里",
     "messageNotFound": "这条消息已经不在了",
     "sendNotAllowed": "现在不能发言",
-    "recallExpired": "超过 2 分钟，不能撤回了",
+    "recallExpired": "超过 30 分钟，不能撤回了",
     "tooManyRequests": "发得太快了，请稍等几秒",
     "generic": "操作没成功，请重试",
     "invalidRequest": "内容不符合要求，请检查后重试",

@@ -91,8 +91,8 @@ export function listMemberActions(member: ConversationMember, now: Date): Member
 
 export type MessageAction = "reply" | "mention" | "copy" | "pin" | "unpin" | "mute" | "recall";
 
-/** 自己的消息 2 分钟内能撤回，和服务端 MessageService.RecallWindow 一致；最终由服务端判断。 */
-export const RECALL_WINDOW_MS = 2 * 60_000;
+/** 自己的消息 30 分钟内能撤回，和服务端 MessageService.RecallWindow 一致；最终由服务端判断。 */
+export const RECALL_WINDOW_MS = 30 * 60_000;
 
 /**
  * 长按一条消息出来的菜单，顺序就是显示的顺序。群信息还没取回来时只给不需要权限的（复制）。
