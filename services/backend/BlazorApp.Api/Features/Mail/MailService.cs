@@ -18,7 +18,7 @@ public interface IMailService
     // ── 员工 App ──
     Task<ApiResponse<List<MailAccountDto>>> ListMyAccountsAsync(MailActor actor, CancellationToken ct);
     Task<ApiResponse<MailAccountDto>> ConnectPersonalAsync(MailActor actor, ConnectMailAccountRequest? request, CancellationToken ct);
-    Task<ApiResponse<bool>> DisconnectPersonalAsync(MailActor actor, CancellationToken ct);
+    Task<ApiResponse<bool>> DisconnectPersonalAsync(MailActor actor, string? accountId, CancellationToken ct);
     Task<ApiResponse<MailAccountDto>> UpdatePreferenceAsync(MailActor actor, string? accountId, MailPreferenceRequest? request, CancellationToken ct);
     Task<ApiResponse<IReadOnlyList<MailFolderDto>>> ListFoldersAsync(MailActor actor, string? accountId, CancellationToken ct);
     Task<ApiResponse<MailListDto>> ListAsync(MailActor actor, string? accountId, string? folder, string? search, bool unreadOnly, int offset, int limit, CancellationToken ct);
@@ -177,6 +177,7 @@ public sealed class MailService : IMailService
             .Select(a => ToDto(actor, a, prefs.FirstOrDefault(p => p.AccountId == a.Id))).ToList());
     }
 
+    /// <summary>接入个人工作邮箱，一个人可以接多个：地址已经是自己的就更新密码，否则新增一个，不影响已接入的。</summary>
     public async Task<ApiResponse<MailAccountDto>> ConnectPersonalAsync(MailActor actor, ConnectMailAccountRequest? request, CancellationToken ct)
     {
         if (!_options.Enabled) return Fail<MailAccountDto>("邮件功能未开启", MailErrorCodes.Disabled);
@@ -192,9 +193,8 @@ public sealed class MailService : IMailService
             return Fail<MailAccountDto>("请填写邮箱地址和密码", MailErrorCodes.InvalidRequest);
         }
 
-        var existing = await _db.Queryable<MailAccount>().FirstAsync(a => a.OwnerUserGuid == actor.UserGuid, ct);
-        var clash = await _db.Queryable<MailAccount>().FirstAsync(a => a.Address == address, ct);
-        if (clash is not null && clash.Id != existing?.Id)
+        var existing = await _db.Queryable<MailAccount>().FirstAsync(a => a.Address == address, ct);
+        if (existing is not null && existing.OwnerUserGuid != actor.UserGuid)
         {
             return Fail<MailAccountDto>("这个邮箱已经被接入过了", MailErrorCodes.Conflict);
         }
@@ -222,13 +222,13 @@ public sealed class MailService : IMailService
         return ApiResponse<MailAccountDto>.OK(ToDto(actor, account, pref));
     }
 
-    public async Task<ApiResponse<bool>> DisconnectPersonalAsync(MailActor actor, CancellationToken ct)
+    public async Task<ApiResponse<bool>> DisconnectPersonalAsync(MailActor actor, string? accountId, CancellationToken ct)
     {
-        var account = string.IsNullOrEmpty(actor.UserGuid)
+        var account = string.IsNullOrEmpty(actor.UserGuid) || string.IsNullOrWhiteSpace(accountId)
             ? null
-            : await _db.Queryable<MailAccount>().FirstAsync(a => a.OwnerUserGuid == actor.UserGuid, ct);
-        if (account is null) return ApiResponse<bool>.OK(true); // 幂等：本来就没有
-        // 只删自己的个人邮箱连接（含加密密码）；发信记录保留作审计。邮件本身在邮件服务器上，不受影响。
+            : await _db.Queryable<MailAccount>().FirstAsync(a => a.Id == accountId && a.OwnerUserGuid == actor.UserGuid, ct);
+        if (account is null) return ApiResponse<bool>.OK(true); // 幂等：本来就没有；别人的和分店的也当没有，不透露存在
+        // 只删自己的这一个邮箱连接（含加密密码）；发信记录保留作审计。邮件本身在邮件服务器上，不受影响。
         await _db.Deleteable<MailAccountPreference>().Where(p => p.AccountId == account.Id).ExecuteCommandAsync(ct);
         await _db.Deleteable<MailAccount>().Where(a => a.Id == account.Id && a.OwnerUserGuid == actor.UserGuid).ExecuteCommandAsync(ct);
         return ApiResponse<bool>.OK(true);
@@ -437,8 +437,9 @@ public sealed class MailService : IMailService
         var result = new List<MailAccount>();
         if (actor.CanUsePersonal && !string.IsNullOrEmpty(actor.UserGuid))
         {
-            var mine = await _db.Queryable<MailAccount>().FirstAsync(a => a.OwnerUserGuid == actor.UserGuid, ct);
-            if (mine is not null) result.Add(mine);
+            // 按接入先后排：切换按钮的顺序固定，后接的排在后面。
+            result.AddRange(await _db.Queryable<MailAccount>().Where(a => a.OwnerUserGuid == actor.UserGuid)
+                .OrderBy(a => a.CreatedAtUtc).OrderBy(a => a.Id).ToListAsync(ct));
         }
 
         if (actor.CanUseStore)

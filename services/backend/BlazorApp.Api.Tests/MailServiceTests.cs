@@ -143,12 +143,54 @@ public sealed class MailServiceTests : IDisposable
         var noPersonal = Manager("S001") with { CanUsePersonal = false };
         Assert.Equal(MailErrorCodes.Forbidden, (await _service.ConnectPersonalAsync(noPersonal, new() { Address = "a@b.com", Password = "p" }, default)).ErrorCode);
 
-        await _service.ConnectPersonalAsync(Manager("S001"), new() { Address = "amy@x.com", Password = "p" }, default);
-        await AddStoreAccountAsync();
-        Assert.True((await _service.DisconnectPersonalAsync(Manager("S001"), default)).Success);
-        Assert.True((await _service.DisconnectPersonalAsync(Manager("S001"), default)).Success);
-        Assert.Equal(1, await _db.Queryable<MailAccount>().CountAsync());
-        Assert.Equal("store", (await _db.Queryable<MailAccount>().FirstAsync(a => true)).Kind);
+        var id = (await _service.ConnectPersonalAsync(Manager("S001"), new() { Address = "amy@x.com", Password = "p" }, default)).Data!.Id;
+        var storeId = await AddStoreAccountAsync();
+        // 别人移不掉我的；分店邮箱也不能从这里移掉。返回成功是为了不透露它存在。
+        Assert.True((await _service.DisconnectPersonalAsync(Admin, id, default)).Success);
+        Assert.True((await _service.DisconnectPersonalAsync(Manager("S001"), storeId, default)).Success);
+        Assert.True((await _service.DisconnectPersonalAsync(Manager("S001"), null, default)).Success);
+        Assert.Equal(2, await _db.Queryable<MailAccount>().CountAsync());
+
+        Assert.True((await _service.DisconnectPersonalAsync(Manager("S001"), id, default)).Success);
+        Assert.True((await _service.DisconnectPersonalAsync(Manager("S001"), id, default)).Success);
+        Assert.Equal(storeId, (await _db.Queryable<MailAccount>().ToListAsync()).Single().Id);
+    }
+
+    [Fact]
+    public async Task 一个人可以接多个个人邮箱_同地址只更新密码_移除一个不影响另一个()
+    {
+        var me = Manager("S001");
+        Task<BlazorApp.Shared.DTOs.ApiResponse<MailAccountDto>> Connect(MailActor actor, string address, string password) =>
+            _service.ConnectPersonalAsync(actor, new() { Address = address, Password = password }, default);
+
+        var storeId = await AddStoreAccountAsync();
+        var first = (await Connect(me, "amy@x.com", "p1")).Data!.Id;
+        var second = (await Connect(me, "accounts@x.com", "p2")).Data!.Id;
+        Assert.NotEqual(first, second);
+
+        // 个人邮箱排在分店邮箱前面，两个都能读。
+        var mine = (await _service.ListMyAccountsAsync(me, default)).Data!;
+        Assert.Equal(3, mine.Count);
+        Assert.Equal(new[] { first, second }.Order(), mine.Take(2).Select(a => a.Id).Order());
+        Assert.Equal(storeId, mine[2].Id);
+        Assert.True((await _service.ListAsync(me, first, "inbox", null, false, 0, 20, default)).Success);
+        Assert.True((await _service.ListAsync(me, second, "inbox", null, false, 0, 20, default)).Success);
+
+        // 再次填同一个地址（大小写不同也算同一个）是更新密码，不会多出一条，也不动另一个。
+        Assert.Equal(first, (await Connect(me, "AMY@x.com", "p1-new")).Data!.Id);
+        var rows = await _db.Queryable<MailAccount>().Where(a => a.OwnerUserGuid == me.UserGuid).ToListAsync();
+        Assert.Equal(2, rows.Count);
+        Assert.Equal("p1-new", new ReversingProtector().Unprotect(rows.Single(r => r.Id == first).EncryptedPassword));
+        Assert.Equal("p2", new ReversingProtector().Unprotect(rows.Single(r => r.Id == second).EncryptedPassword));
+
+        // 别人已接入的地址、分店邮箱的地址都接不进来，而且不会拿密码去试登录。
+        var checks = _gateway.LoginChecks;
+        Assert.Equal(MailErrorCodes.Conflict, (await Connect(Admin, "accounts@x.com", "guess")).ErrorCode);
+        Assert.Equal(MailErrorCodes.Conflict, (await Connect(me, "s001@hotbargain.com.au", "guess")).ErrorCode);
+        Assert.Equal(checks, _gateway.LoginChecks);
+
+        Assert.True((await _service.DisconnectPersonalAsync(me, first, default)).Success);
+        Assert.Equal([second, storeId], (await _service.ListMyAccountsAsync(me, default)).Data!.Select(a => a.Id));
     }
 
     // ───────────────────────── 登录被拒 ─────────────────────────

@@ -28,6 +28,14 @@
     "authFailedStore": "Store mailbox sign-in failed",
     "authFailedStoreHint": "The mailbox password may have changed. Ask head office to re-enter it under Store Mailboxes in the web admin."
   },
+  "accounts": {
+    "add": "Add mailbox",
+    "addTitle": "Add a work mailbox",
+    "remove": "Remove",
+    "removeTitle": "Remove this mailbox?",
+    "removeMessage": "{{address}} will be removed from the app. Your mail is not deleted, and you can add it again later.",
+    "removeFailed": "Could not remove the mailbox. Please try again later."
+  },
   "connect": {
     "title": "Connect my work mailbox",
     "hint": "Enter the work mailbox and password the company gave you to send and receive mail in the app. The password is stored encrypted and only you can see the mail.",

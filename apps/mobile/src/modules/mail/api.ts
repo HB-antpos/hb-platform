@@ -118,6 +118,7 @@ export async function fetchMailAccounts(): Promise<MailAccount[]> {
   return normalizeMailAccounts((await client.get(`${BASE_PATH}/accounts`)).data);
 }
 
+/** 接入一个个人邮箱（可以有多个）；地址已经是自己的就更新密码。 */
 export async function connectPersonalMailbox(address: string, password: string): Promise<MailAccount> {
   const client = await getApiClient();
   const [account] = normalizeMailAccounts([(await client.put(`${BASE_PATH}/accounts/personal`, { address, password })).data]);
@@ -125,9 +126,10 @@ export async function connectPersonalMailbox(address: string, password: string):
   return account;
 }
 
-export async function disconnectPersonalMailbox(): Promise<void> {
+/** 从 App 移除自己的某个个人邮箱；邮件本身在邮件服务器上，不受影响。 */
+export async function disconnectPersonalMailbox(accountId: string): Promise<void> {
   const client = await getApiClient();
-  await client.delete(`${BASE_PATH}/accounts/personal`);
+  await client.delete(`${BASE_PATH}/accounts/personal/${seg(accountId)}`);
 }
 
 export async function updateMailPreference(accountId: string, body: { pushEnabled?: boolean; signature?: string }): Promise<void> {

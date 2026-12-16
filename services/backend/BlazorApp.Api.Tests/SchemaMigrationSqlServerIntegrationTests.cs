@@ -2650,6 +2650,38 @@ IF COL_LENGTH(N'dbo.PricingStrategyDetail', N'StartRetailPrice') IS NOT NULL
     }
 
     [SchemaMigrationSqlServerFact]
+    public async Task 邮件一人多邮箱迁移_已有数据不动_可重复执行_旧版门禁照样通过()
+    {
+        await using var databases = await IsolatedSchemaDatabases.CreateAsync();
+        var main = databases.MainConnectionString;
+        async Task<int> ErrorAsync(string sql) => (await Assert.ThrowsAsync<SqlException>(
+            () => ExecuteNonQueryAsync(main, sql))).Number;
+        string Insert(string id, string owner, string address) =>
+            "INSERT INTO dbo.MailAccount ([Id],[Kind],[OwnerUserGuid],[Address],[EncryptedPassword],[Status],[CreatedAtUtc],[CreatedBy],[UpdatedAtUtc],[UpdatedBy]) " +
+            $"VALUES (N'{id}',N'personal',N'{owner}',N'{address}',N'enc',N'active',SYSUTCDATETIME(),N't',SYSUTCDATETIME(),N't');";
+
+        // 生产现状：先只有旧迁移，一个人只能有一条。
+        await ExecuteNonQueryAsync(main, MailAccountSchema.ApplySql);
+        await ExecuteNonQueryAsync(main, Insert("a1", "u1", "amy@x.com"));
+        Assert.Equal(2601, await ErrorAsync(Insert("a2", "u1", "amy2@x.com")));
+        Assert.Equal(53246, await ErrorAsync(MailMultiPersonalSchema.VerifySql));
+
+        await ExecuteNonQueryAsync(main, MailMultiPersonalSchema.ApplySql);
+        await ExecuteNonQueryAsync(main, MailMultiPersonalSchema.ApplySql);
+        await ExecuteNonQueryAsync(main, MailMultiPersonalSchema.VerifySql);
+
+        // 同一个人可以接第二个；同一个地址仍然只能接一次，换个人也不行。
+        await ExecuteNonQueryAsync(main, Insert("a2", "u1", "amy2@x.com"));
+        Assert.Equal(2601, await ErrorAsync(Insert("a3", "u1", "amy@x.com")));
+        Assert.Equal(2601, await ErrorAsync(Insert("a4", "u2", "amy@x.com")));
+
+        // 有人接了两个以后，上一版主 API 的启动门禁仍然通过；旧迁移重跑也不会把索引改回去。
+        await ExecuteNonQueryAsync(main, MailAccountSchema.VerifySql);
+        await ExecuteNonQueryAsync(main, MailAccountSchema.ApplySql);
+        await ExecuteNonQueryAsync(main, MailMultiPersonalSchema.VerifySql);
+    }
+
+    [SchemaMigrationSqlServerFact]
     public async Task 群聊内部接口_真实SQLServer_目录_权限_在班_推送清理的查询都能执行()
     {
         await using var databases = await IsolatedSchemaDatabases.CreateAsync();

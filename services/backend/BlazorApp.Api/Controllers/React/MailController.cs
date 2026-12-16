@@ -71,7 +71,7 @@ public sealed class MailController : ControllerBase
 
     // ───────────── 员工 App ─────────────
 
-    /// <summary>我能用的邮箱：自己的个人邮箱（若已接入）+ 范围内的分店邮箱。</summary>
+    /// <summary>我能用的邮箱：自己接入的个人邮箱（可以有多个）+ 范围内的分店邮箱。</summary>
     [HttpGet("accounts")]
     public async Task<IActionResult> ListAccounts(CancellationToken ct)
     {
@@ -80,15 +80,16 @@ public sealed class MailController : ControllerBase
         return ToActionResult(await _service.ListMyAccountsAsync(actor, ct));
     }
 
+    /// <summary>接入一个个人邮箱，或给自己已接入的邮箱更新密码（按地址判断）。</summary>
     [HttpPut("accounts/personal")]
     [Authorize(Policy = Permissions.Mail.PersonalUse)]
     public async Task<IActionResult> ConnectPersonal([FromBody] ConnectMailAccountRequest? request, CancellationToken ct) =>
         ToActionResult(await _service.ConnectPersonalAsync(await ResolveActorAsync(), request, ct));
 
-    [HttpDelete("accounts/personal")]
+    [HttpDelete("accounts/personal/{accountId}")]
     [Authorize(Policy = Permissions.Mail.PersonalUse)]
-    public async Task<IActionResult> DisconnectPersonal(CancellationToken ct) =>
-        ToActionResult(await _service.DisconnectPersonalAsync(await ResolveActorAsync(), ct));
+    public async Task<IActionResult> DisconnectPersonal(string accountId, CancellationToken ct) =>
+        ToActionResult(await _service.DisconnectPersonalAsync(await ResolveActorAsync(), accountId, ct));
 
     [HttpPut("accounts/{accountId}/preference")]
     public async Task<IActionResult> UpdatePreference(string accountId, [FromBody] MailPreferenceRequest? request, CancellationToken ct) =>

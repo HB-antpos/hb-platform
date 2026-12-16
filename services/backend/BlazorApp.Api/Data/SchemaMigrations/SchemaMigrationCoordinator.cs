@@ -159,6 +159,8 @@ internal sealed class SchemaMigrationCoordinator
     internal const string ChatCallPermissionMigrationId = "20261216.001-chat-call-permission";
     // 员工 App 邮件：三张新表 + 三个权限码，要先于主 API 上线。
     internal const string MailAccountMigrationId = "20261216.002-mail-accounts";
+    // 员工 App 邮件：一个人可以接入多个工作邮箱，只重建一个索引，要先于主 API 上线。
+    internal const string MailMultiPersonalMigrationId = "20261217.001-mail-multi-personal";
     internal const string PosmMigrationId = "20260827.001-hbweb-posm-baseline";
     internal const string MobileDeviceActivationMigrationId =
         "20260831.001-mobile-device-activation";
@@ -685,6 +687,11 @@ internal sealed class SchemaMigrationCoordinator
             MailAccountMigrationId,
             static (runtime, cancellationToken) =>
                 runtime.ApplyMailAccountAsync(cancellationToken)
+        ),
+        new(
+            MailMultiPersonalMigrationId,
+            static (runtime, cancellationToken) =>
+                runtime.ApplyMailMultiPersonalAsync(cancellationToken)
         ),
     ];
 
