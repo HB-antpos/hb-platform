@@ -1,7 +1,7 @@
 // 群聊服务返回的数据，字段与 services/backend/BlazorApp.Chat 的 ConversationDtos.cs、MessageDtos.cs 一一对应。
 
-/** store 门店群、group 普通群、announcement 公司公告。 */
-export type ConversationKind = "store" | "group" | "announcement";
+/** store 门店群、group 普通群、announcement 公司公告、direct 两个人的私聊。 */
+export type ConversationKind = "store" | "group" | "announcement" | "direct";
 
 /** unsupported：以后新加的消息类型，这个版本的 App 还不认识，提示去更新。 */
 export type MessageKind = "text" | "image" | "voice" | "product" | "order" | "system" | "punch" | "unsupported";
@@ -9,6 +9,39 @@ export type MessageKind = "text" | "image" | "voice" | "product" | "order" | "sy
 export interface ChatPerson {
   userGuid: string;
   displayName: string;
+}
+
+export interface DirectStore {
+  storeCode: string;
+  storeName: string;
+}
+
+/** 私聊的对方。 */
+export interface DirectPeer extends ChatPerson {
+  /** 总部。 */
+  isAdmin: boolean;
+  /** 店长及以上。 */
+  isManager: boolean;
+  /** 主分店在前。 */
+  stores: DirectStore[];
+}
+
+/** 私聊选人页上的一个人。 */
+export interface DirectPerson extends DirectPeer {
+  /** 没开通群聊的为 false：列出来，但选不了。 */
+  canMessage: boolean;
+}
+
+/** 私聊现在为什么发不了：对方账号停用、对方没开通、我不接收对方的、对方不接收我的。 */
+export type DirectBlock = "peerDisabled" | "peerNoAccess" | "refusedByMe" | "refusedByPeer";
+
+export interface DirectInfo {
+  /** 能发时为空。 */
+  block: DirectBlock | null;
+  /** 我接不接收对方的消息。 */
+  receiving: boolean;
+  /** 对方是店长或总部时为 false，信息页上没有「不接收」的开关。 */
+  canRefuse: boolean;
 }
 
 export interface ChatReply {
@@ -50,6 +83,7 @@ export interface ConversationSummary {
   kind: ConversationKind;
   storeCode: string | null;
   storeName: string | null;
+  /** 私聊时是对方的姓名。 */
   name: string;
   mutedAll: boolean;
   /** 总部看自己不在的群时为 false。 */
@@ -67,6 +101,8 @@ export interface ConversationSummary {
   avatarNames: string[];
   lastActivityAt: string;
   lastMessage: ChatMessage | null;
+  /** 只有私聊有。 */
+  peer: DirectPeer | null;
 }
 
 /** 禁言多久。forever = 直到有人解除。 */
@@ -127,6 +163,11 @@ export interface PinnedMessage {
 export interface ChatMe extends ChatPerson {
   /** 总部。只有总部能建群、改群名、解散群。 */
   isAdmin: boolean;
+  /** 店长及以上。 */
+  canManageMembers: boolean;
+  storeCodes: string[];
+  /** 能不能用私聊：服务端的总开关开着，而且我的分店开放了。旧版服务端不带，按不能算。 */
+  canDirect: boolean;
   /** 能不能打视频 / 语音通话。旧版服务端不带，按不能算。 */
   canCall: boolean;
   /** 一通电话最多几个人（连自己）。 */
@@ -179,6 +220,8 @@ export interface ConversationDetail {
   pins: PinnedMessage[];
   /** 最多能置顶几条。 */
   pinLimit: number;
+  /** 只有私聊有。 */
+  direct: DirectInfo | null;
 }
 
 export interface MarkReadResult {

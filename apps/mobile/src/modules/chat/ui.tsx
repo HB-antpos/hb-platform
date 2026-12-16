@@ -20,8 +20,10 @@ export function ChatPage({ children }: { children: ReactNode }) {
   return <SafeAreaView style={styles.page} edges={["top", "left", "right"]}>{children}</SafeAreaView>;
 }
 
-export function ChatHeader({ title, subtitle, onBack, closes = false, right }: {
+export function ChatHeader({ title, tag, subtitle, onBack, closes = false, right }: {
   title: string;
+  /** 跟在标题后面的小标签，比如私聊里的「账号已停用」。 */
+  tag?: ReactNode;
   subtitle?: string;
   onBack: () => void;
   /** 选完就走的页面，左上角是 ✕ 不是返回箭头。 */
@@ -37,7 +39,10 @@ export function ChatHeader({ title, subtitle, onBack, closes = false, right }: {
         <HeaderButton icon="chevron-left" label={t("actions.back")} size={30} onPress={onBack} />
       )}
       <View style={styles.heading}>
-        <Text accessibilityRole="header" style={styles.title} numberOfLines={1}>{title}</Text>
+        <View style={styles.titleLine}>
+          <Text accessibilityRole="header" style={styles.title} numberOfLines={1}>{title}</Text>
+          {tag}
+        </View>
         {subtitle ? <Text style={styles.subtitle} numberOfLines={1}>{subtitle}</Text> : null}
       </View>
       {right}
@@ -161,8 +166,11 @@ export function PeopleAvatar({ people }: { people: readonly ChatPerson[] }) {
   );
 }
 
-/** 群头像：公告是喇叭，门店群是店铺，普通群用前几个成员的首字拼四格。 */
+/** 群头像：公告是喇叭，门店群是店铺，普通群用前几个成员的首字拼四格。私聊是对方的头像。 */
 export function ConversationAvatar({ conversation }: { conversation: ConversationSummary }) {
+  if (conversation.kind === "direct") {
+    return <PersonAvatar userGuid={conversation.peer?.userGuid ?? conversation.id} name={conversation.name} size={44} />;
+  }
   if (conversation.kind !== "group") {
     const announcement = conversation.kind === "announcement";
     return (
@@ -197,8 +205,8 @@ export function ConversationAvatar({ conversation }: { conversation: Conversatio
   );
 }
 
-/** muted：红色，「禁言中」。 */
-export function ChatTag({ label, tone }: { label: string; tone: "notice" | "store" | "manager" | "muted" }) {
+/** muted：红色，「禁言中」。plain：灰色，「账号已停用」。 */
+export function ChatTag({ label, tone }: { label: string; tone: "notice" | "store" | "manager" | "muted" | "plain" }) {
   return (
     <View style={[styles.tag, tagTones[tone]]}>
       <Text style={[styles.tagText, { color: tagColors[tone] }]} numberOfLines={1}>{label}</Text>
@@ -227,12 +235,19 @@ export function ConnectionBar() {
   );
 }
 
-const tagColors = { notice: HB_COLORS.warning, store: HB_COLORS.action, manager: HB_COLORS.success, muted: HB_COLORS.danger } as const;
+const tagColors = {
+  notice: HB_COLORS.warning,
+  store: HB_COLORS.action,
+  manager: HB_COLORS.success,
+  muted: HB_COLORS.danger,
+  plain: HB_COLORS.textSecondary,
+} as const;
 const tagTones = {
   notice: { backgroundColor: NOTICE_BACKGROUND },
   store: { backgroundColor: STORE_BACKGROUND },
   manager: { backgroundColor: "#ECFDF3" },
   muted: { backgroundColor: MUTED_BACKGROUND },
+  plain: { backgroundColor: HB_COLORS.surfaceMuted },
 } as const;
 
 export const CHAT_COLORS = { noticeBackground: NOTICE_BACKGROUND, mutedBackground: MUTED_BACKGROUND, unread: BADGE_RED } as const;
@@ -242,7 +257,8 @@ const styles = StyleSheet.create({
   header: { flexDirection: "row", alignItems: "center", minHeight: 56, paddingRight: HB_SPACING.xs },
   headerButton: { width: 44, height: 44, alignItems: "center", justifyContent: "center" },
   heading: { flex: 1, minWidth: 0 },
-  title: { fontSize: 17, lineHeight: 24, fontWeight: "700", color: HB_COLORS.textPrimary },
+  titleLine: { flexDirection: "row", alignItems: "center", gap: 6 },
+  title: { flexShrink: 1, fontSize: 17, lineHeight: 24, fontWeight: "700", color: HB_COLORS.textPrimary },
   subtitle: { fontSize: 12, lineHeight: 16, color: HB_COLORS.textSecondary },
   search: {
     flexDirection: "row",

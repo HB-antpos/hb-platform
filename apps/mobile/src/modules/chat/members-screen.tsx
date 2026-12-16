@@ -1,4 +1,4 @@
-// 全部成员：店长及以上可以移人、禁言。调走的人会标出来，不会自动移出。
+// 全部成员：点一个人弹出「发消息 / 通话」的卡片；店长及以上可以移人、禁言。调走的人会标出来，不会自动移出。
 import { useMemo, useState } from "react";
 import { Alert, FlatList, Pressable, StyleSheet, Text, View } from "react-native";
 import { useRouter, type Href } from "expo-router";
@@ -11,7 +11,7 @@ import { CallPersonSheet } from "./call-person-sheet";
 import { chatApi } from "./client";
 import { sortMembers } from "./directory";
 import { titleOf } from "./display";
-import { useChatCache, useChatMe, useMyGuid } from "./hooks";
+import { useCanDirect, useChatCache, useChatMe, useDirectPeople, useMyGuid } from "./hooks";
 import { ConversationPage, useAction } from "./manage-page";
 import { isSameUser } from "./messages";
 import { describeMuteUntil, isMuteActive, listMemberActions } from "./mute";
@@ -60,8 +60,15 @@ function MemberList({ detail: { conversation, members } }: { detail: Conversatio
     [callPeople],
   );
   const maxInCall = useChatMe().data?.callMaxParticipants ?? 2;
-  const [callingGuid, setCallingGuid] = useState<string | null>(null);
-  const calling = callingGuid ? members.find((member) => isSameUser(member.userGuid, callingGuid)) : undefined;
+  // 没开通群聊的人发不了消息，显示成灰的。
+  const canDirect = useCanDirect();
+  const directPeople = useDirectPeople(canDirect).data;
+  const unreachable = useMemo(
+    () => new Set(canDirect ? directPeople?.filter((person) => !person.canMessage).map((person) => person.userGuid.toLowerCase()) : []),
+    [canDirect, directPeople],
+  );
+  const [cardGuid, setCardGuid] = useState<string | null>(null);
+  const cardMember = cardGuid ? members.find((member) => isSameUser(member.userGuid, cardGuid)) : undefined;
   const now = new Date();
   const shown = useMemo(() => {
     const text = keyword.trim().toLowerCase();
@@ -111,27 +118,42 @@ function MemberList({ detail: { conversation, members } }: { detail: Conversatio
         renderItem={({ item }) => {
           // 只有能管这个群的人拿得到别人的禁言情况；到点了的不再显示。
           const mute = item.mute && isMuteActive(item.mute, now) ? item.mute : null;
+          const mine = isSameUser(item.userGuid, myGuid);
+          const grey = !mine && unreachable.has(item.userGuid.toLowerCase());
+          const opensCard = !mine && !grey && (canDirect || canCall);
           return (
             <View style={styles.row}>
-              <PersonAvatar userGuid={item.userGuid} name={item.displayName} mine={isSameUser(item.userGuid, myGuid)} />
-              <View style={styles.body}>
-                <View style={styles.nameLine}>
-                  <Text style={styles.name} numberOfLines={1}>{item.displayName}</Text>
-                  {item.isManager ? <ChatTag tone="manager" label={t("room.managerTag")} /> : null}
-                  {item.notInStore ? <ChatTag tone="notice" label={t("members.notInStore")} /> : null}
+              <Pressable
+                accessible={opensCard}
+                accessibilityRole={opensCard ? "button" : undefined}
+                accessibilityLabel={opensCard ? t("direct.openCard", { name: item.displayName }) : undefined}
+                disabled={!opensCard}
+                onPress={() => setCardGuid(item.userGuid)}
+                style={({ pressed }) => [styles.person, pressed && styles.pressed]}
+              >
+                <View style={grey && styles.grey}>
+                  <PersonAvatar userGuid={item.userGuid} name={item.displayName} mine={mine} />
                 </View>
-                {mute ? (
+                <View style={styles.body}>
                   <View style={styles.nameLine}>
-                    <ChatTag tone="muted" label={t("mute.tag")} />
-                    <Text style={styles.until} numberOfLines={1}>{describeMuteUntil(t, mute, now)}</Text>
+                    <Text style={[styles.name, grey && styles.grey]} numberOfLines={1}>{item.displayName}</Text>
+                    {item.isManager ? <ChatTag tone="manager" label={t("room.managerTag")} /> : null}
+                    {item.notInStore ? <ChatTag tone="notice" label={t("members.notInStore")} /> : null}
                   </View>
-                ) : null}
-              </View>
-              {canCall && !isSameUser(item.userGuid, myGuid) && callable.has(item.userGuid.toLowerCase()) ? (
+                  {mute ? (
+                    <View style={styles.nameLine}>
+                      <ChatTag tone="muted" label={t("mute.tag")} />
+                      <Text style={styles.until} numberOfLines={1}>{describeMuteUntil(t, mute, now)}</Text>
+                    </View>
+                  ) : null}
+                </View>
+                {grey ? <Text style={styles.note}>{t("direct.noAccess")}</Text> : null}
+              </Pressable>
+              {canCall && !mine && callable.has(item.userGuid.toLowerCase()) ? (
                 <Pressable
                   accessibilityRole="button"
                   accessibilityLabel={t("call.actions.openCard", { name: item.displayName })}
-                  onPress={() => setCallingGuid(item.userGuid)}
+                  onPress={() => setCardGuid(item.userGuid)}
                   style={({ pressed }) => [styles.call, pressed && styles.pressed]}
                 >
                   <MaterialCommunityIcons name="phone-outline" size={22} color={HB_COLORS.action} />
@@ -164,14 +186,15 @@ function MemberList({ detail: { conversation, members } }: { detail: Conversatio
           onDismiss={() => setOpenGuid(null)}
         />
       ) : null}
-      {calling ? (
+      {cardMember ? (
         <CallPersonSheet
           plan={{
             conversationId: conversation.id,
             conversationName: titleOf(t, conversation),
-            people: [{ userGuid: calling.userGuid, displayName: calling.displayName }],
+            people: [{ userGuid: cardMember.userGuid, displayName: cardMember.displayName }],
           }}
-          onDismiss={() => setCallingGuid(null)}
+          callable={canCall}
+          onDismiss={() => setCardGuid(null)}
         />
       ) : null}
       {toast}
@@ -191,6 +214,9 @@ const styles = StyleSheet.create({
     borderBottomWidth: StyleSheet.hairlineWidth,
     borderBottomColor: HB_COLORS.outline,
   },
+  person: { flex: 1, minWidth: 0, minHeight: 56, flexDirection: "row", alignItems: "center", gap: HB_SPACING.sm },
+  grey: { opacity: 0.45 },
+  note: { paddingRight: HB_SPACING.md, fontSize: 13, lineHeight: 18, color: HB_COLORS.textSecondary },
   body: { flex: 1, minWidth: 0, gap: 2, paddingVertical: 6 },
   nameLine: { flexDirection: "row", alignItems: "center", gap: 6 },
   name: { flexShrink: 1, fontSize: 16, lineHeight: 22, color: HB_COLORS.textPrimary },

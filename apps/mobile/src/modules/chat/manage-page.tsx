@@ -7,6 +7,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { useAppTranslation } from "@/shared/i18n/use-app-translation";
 import { HB_COLORS, HB_SPACING } from "@/shared/theme/tokens";
+import { isDirect } from "./direct";
 import { chatErrorKey, isConversationGone } from "./errors";
 import { useChatAccess, useConversationDetail, useMyGuid } from "./hooks";
 import { CHAT_ROUTES, normalizeConversationId } from "./routes";
@@ -50,7 +51,7 @@ function LoadedPage({ conversationId, title, subtitle, closes, right, children }
   if (isConversationGone(error)) {
     return (
       <PlainPage title={title}>
-        <EmptyState title={t("room.gone")} description={t("room.goneHint")} />
+        <EmptyState title={t("room.gone")} description={t(isDirect(data?.conversation) ? "direct.goneHint" : "room.goneHint")} />
       </PlainPage>
     );
   }

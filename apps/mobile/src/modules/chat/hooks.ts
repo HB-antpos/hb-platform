@@ -199,6 +199,22 @@ export function useChatMe() {
   });
 }
 
+/** 能不能用私聊。没开放时「发消息」「发起私聊」「私聊」筛选都不出现。 */
+export const useCanDirect = (): boolean => useChatMe().data?.canDirect === true;
+
+/** 我能发消息的人；没开通群聊的也在里面。 */
+export function useDirectPeople(enabled: boolean) {
+  const myGuid = useMyGuid();
+  return useQuery({
+    queryKey: chatKeys.directPeople(myGuid),
+    enabled: enabled && Boolean(myGuid),
+    queryFn: ({ signal }) => chatApi.directPeople(signal),
+    retry: retryUnlessAnswered,
+    // 谁在同一个群、谁刚开通随时会变，每次打开都重取；先显示上一次的。
+    staleTime: 0,
+  });
+}
+
 /** 能选的人，一次全取回来，分店和姓名在本机筛。 */
 export function useDirectoryUsers(conversationId: string | null) {
   const myGuid = useMyGuid();

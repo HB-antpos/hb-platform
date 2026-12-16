@@ -31,9 +31,11 @@ export interface RoomRowContext {
   /** 能管这个群的人，名字后面带「店长」。 */
   managerGuids: ReadonlySet<string>;
   isAnnouncement: boolean;
+  /** 私聊：不重复写对方的名字，已读不写人数，点头像、长按头像都没有反应。 */
+  isDirect: boolean;
   onMessagePress: (message: ChatMessage) => void;
   onMentionPerson: (person: ChatPerson) => void;
-  /** 点别人的头像：弹出打电话的卡片。没有通话权限时为空，点了没有反应。 */
+  /** 点别人的头像：弹出「发消息 / 通话」的卡片。两样都不能做时为空，点了没有反应。 */
   onPersonPress?: (person: ChatPerson) => void;
   onPendingPress: (pending: PendingMessage) => void;
   onOpenImage: (uri: string, message: ChatMessage) => void;
@@ -146,7 +148,8 @@ function renderRow(row: RoomRow, context: RoomRowContext, pinned: boolean) {
               <Pressable
                 accessible={Boolean(context.onPersonPress)}
                 accessibilityRole="button"
-                accessibilityLabel={t("call.actions.openCard", { name })}
+                accessibilityLabel={t("direct.openCard", { name })}
+                disabled={context.isDirect}
                 onPress={() => context.onPersonPress?.(sender)}
                 onLongPress={() => context.onMentionPerson(sender)}
               >
@@ -155,7 +158,7 @@ function renderRow(row: RoomRow, context: RoomRowContext, pinned: boolean) {
             )
           }
         >
-          {!mine && showSender ? (
+          {!mine && showSender && !context.isDirect ? (
             <View style={styles.senderLine}>
               <Text style={styles.sender} numberOfLines={1}>{name}</Text>
               {sender && context.managerGuids.has(sender.userGuid.toLowerCase()) ? (
@@ -204,7 +207,9 @@ function renderRow(row: RoomRow, context: RoomRowContext, pinned: boolean) {
             </View>
           ) : null}
           {showRead ? (
-            <Text style={styles.read}>{readCount > 0 ? t("room.readBy", { count: readCount }) : t("room.unread")}</Text>
+            <Text style={styles.read}>
+              {readCount === 0 ? t("room.unread") : context.isDirect ? t("direct.read") : t("room.readBy", { count: readCount })}
+            </Text>
           ) : null}
         </Side>
       );

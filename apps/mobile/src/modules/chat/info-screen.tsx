@@ -17,7 +17,7 @@ import { IntercomSwitch } from "./intercom-views";
 import { ConversationPage, useAction } from "./manage-page";
 import { isSameUser } from "./messages";
 import { buildChatAddMembersHref, buildChatMembersHref, CHAT_ROUTES, MAX_NAME_LENGTH, MAX_NOTICE_LENGTH } from "./routes";
-import type { ConversationDetail, MyConversationSettings } from "./types";
+import type { ConversationDetail, ConversationSummary, MyConversationSettings } from "./types";
 import { ConversationAvatar, PersonAvatar } from "./ui";
 import { useRoomIntercom } from "./use-intercom";
 
@@ -44,18 +44,6 @@ function GroupInfo({ detail: { conversation, members, notice, permissions } }: {
   // 只有总部能解散群，也只有总部能改群名，服务端用的是同一个条件。
   const canRename = permissions.canDissolve;
   const managers = members.filter((member) => member.isManager).map((member) => member.displayName);
-
-  /** 免打扰和置顶先改界面，没成功再改回去。 */
-  const changeMine = (change: MyConversationSettings, before: MyConversationSettings) =>
-    void run(async () => {
-      cache.patchConversation(id, change);
-      try {
-        await chatApi.updateMySettings(id, change);
-      } catch (error) {
-        cache.patchConversation(id, before);
-        throw error;
-      }
-    });
 
   /** 退群、解散：群已经没了也算成功，回到列表。 */
   const quit = (action: () => Promise<void>) =>
@@ -138,26 +126,7 @@ function GroupInfo({ detail: { conversation, members, notice, permissions } }: {
 
         {isMember || (permissions.canManage && !isAnnouncement) ? (
           <View style={styles.card}>
-            {isMember ? (
-              <>
-                <Row first label={t("info.mute")} hint={t("info.muteHint")}>
-                  <Switch
-                    accessibilityLabel={t("info.mute")}
-                    value={conversation.notifyMuted}
-                    disabled={busy}
-                    onValueChange={(notifyMuted) => changeMine({ notifyMuted }, { notifyMuted: conversation.notifyMuted })}
-                  />
-                </Row>
-                <Row label={t("info.pin")}>
-                  <Switch
-                    accessibilityLabel={t("info.pin")}
-                    value={conversation.pinned}
-                    disabled={busy}
-                    onValueChange={(pinned) => changeMine({ pinned }, { pinned: conversation.pinned })}
-                  />
-                </Row>
-              </>
-            ) : null}
+            {isMember ? <MySettingsRows conversation={conversation} busy={busy} run={run} /> : null}
             {permissions.canManage && !isAnnouncement ? (
               <Row first={!isMember} label={t("info.muteAll")} hint={t("info.muteAllHint")}>
                 <Switch
@@ -219,7 +188,45 @@ function GroupInfo({ detail: { conversation, members, notice, permissions } }: {
   );
 }
 
-function Row({ label, value, hint, first = false, onPress, children }: {
+/** 只对自己生效的两个开关：免打扰、置顶聊天。群聊信息和私聊信息共用。 */
+export function MySettingsRows({ conversation, busy, run }: { conversation: ConversationSummary } & Pick<ReturnType<typeof useAction>, "busy" | "run">) {
+  const { t } = useAppTranslation("chat");
+  const cache = useChatCache();
+  /** 先改界面，没成功再改回去。 */
+  const change = (next: MyConversationSettings, before: MyConversationSettings) =>
+    void run(async () => {
+      cache.patchConversation(conversation.id, next);
+      try {
+        await chatApi.updateMySettings(conversation.id, next);
+      } catch (error) {
+        cache.patchConversation(conversation.id, before);
+        throw error;
+      }
+    });
+  return (
+    <>
+      {/* 私聊里没有 @，开了免打扰就是一条都不提醒。 */}
+      <Row first label={t("info.mute")} hint={conversation.kind === "direct" ? undefined : t("info.muteHint")}>
+        <Switch
+          accessibilityLabel={t("info.mute")}
+          value={conversation.notifyMuted}
+          disabled={busy}
+          onValueChange={(notifyMuted) => change({ notifyMuted }, { notifyMuted: conversation.notifyMuted })}
+        />
+      </Row>
+      <Row label={t("info.pin")}>
+        <Switch
+          accessibilityLabel={t("info.pin")}
+          value={conversation.pinned}
+          disabled={busy}
+          onValueChange={(pinned) => change({ pinned }, { pinned: conversation.pinned })}
+        />
+      </Row>
+    </>
+  );
+}
+
+export function Row({ label, value, hint, first = false, onPress, children }: {
   label: string;
   value?: string;
   hint?: string;
@@ -246,7 +253,7 @@ function Row({ label, value, hint, first = false, onPress, children }: {
   );
 }
 
-function DangerButton({ label, disabled, onPress }: { label: string; disabled: boolean; onPress: () => void }) {
+export function DangerButton({ label, disabled, onPress }: { label: string; disabled: boolean; onPress: () => void }) {
   return (
     <Pressable
       accessibilityRole="button"

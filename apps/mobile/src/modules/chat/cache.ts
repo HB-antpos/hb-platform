@@ -91,6 +91,14 @@ export function createChatCache(queryClient: QueryClient, userGuid: string) {
       updateConversations((current) => current.filter((conversation) => conversation.id !== conversationId));
     },
 
+    /** 删除了私聊的记录（在这台或另一台手机上）：本机已经取下来的消息、没发出去的也一起清掉。正开着的会重取，只剩新的。 */
+    forgetMessages(conversationId: string) {
+      for (const queryKey of [chatKeys.messages(userGuid, conversationId), chatKeys.history(userGuid, conversationId)]) {
+        void queryClient.resetQueries({ queryKey });
+      }
+      cache.setPending(conversationId, () => []);
+    },
+
     /** 取回列表时和现有的合并：请求路上可能又来了新消息。 */
     mergeFetchedConversations: (fetched: ConversationSummary[]) => mergeConversations(getConversations(), fetched),
 
@@ -125,6 +133,9 @@ export function createChatCache(queryClient: QueryClient, userGuid: string) {
         case "conversationRemoved": {
           const conversationId = normalizeConversationEvent(payload);
           if (!conversationId) return;
+          // 私聊只有「删除了自己这边的记录」会走到这里，会话还在，所以要自己把旧消息清掉。
+          const detail = queryClient.getQueryData<ConversationDetail>(chatKeys.detail(userGuid, conversationId));
+          if ((cache.getConversation(conversationId) ?? detail?.conversation)?.kind === "direct") cache.forgetMessages(conversationId);
           cache.removeConversation(conversationId);
           // 正开着这个群的话，重取会得到「群不存在」，聊天页据此提示并退出。
           void refresh(chatKeys.detail(userGuid, conversationId));

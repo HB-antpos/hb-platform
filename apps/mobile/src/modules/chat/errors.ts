@@ -71,6 +71,9 @@ export const isUnanswered = (error: unknown) =>
 /** 置顶满了。提示里要带上最多几条，所以不走通用的错误文案，由聊天页自己提示并打开置顶列表。 */
 export const isPinLimit = (error: unknown) => error instanceof ChatError && error.code === "CHAT_PIN_LIMIT";
 
+/** 没有权限做这件事。 */
+export const isForbidden = (error: unknown) => error instanceof ChatError && error.code === "CHAT_FORBIDDEN";
+
 /** 群不存在、已解散，或者自己已经不在群里。 */
 export const isConversationGone = (error: unknown) =>
   error instanceof ChatError && error.code === "CHAT_CONVERSATION_NOT_FOUND";

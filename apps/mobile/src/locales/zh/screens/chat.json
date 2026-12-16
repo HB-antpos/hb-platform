@@ -1,5 +1,5 @@
 {
-  "title": "群聊",
+  "title": "聊天",
   "me": "你",
   "meInline": "你",
   "unknownPerson": "已离职员工",
@@ -10,12 +10,14 @@
     "offline": "连接断开，正在重连…"
   },
   "list": {
-    "search": "搜索群名、成员",
+    "search": "搜索群名、姓名",
     "clearSearch": "清空搜索",
+    "newChat": "新的聊天",
     "filters": {
       "all": "全部",
       "unread": "未读",
-      "mentioned": "@我"
+      "mentioned": "@我",
+      "direct": "私聊"
     },
     "tags": {
       "announcement": "公告",
@@ -25,17 +27,20 @@
     "mentioned": "[有人@我]",
     "muted": "已开免打扰",
     "unreadLabel": "{{count}} 条未读",
-    "empty": "还没有群聊",
+    "empty": "还没有聊天",
     "emptyHint": "门店群由管理员建好后，店长会把你拉进来。",
-    "emptyFilter": "没有符合的群",
-    "loadFailed": "群聊加载失败"
+    "emptyFilter": "没有符合的聊天",
+    "emptyDirect": "还没有私聊",
+    "emptyDirectHint": "点右上角的「＋」，或者在群里点对方的头像。",
+    "loadFailed": "聊天加载失败"
   },
   "room": {
     "memberCount": "{{count}} 人",
     "kinds": {
       "store": "门店群",
       "group": "普通群",
-      "announcement": "公司公告"
+      "announcement": "公司公告",
+      "direct": "私聊"
     },
     "managerTag": "店长",
     "notice": "群公告",
@@ -44,7 +49,7 @@
     "unread": "未读",
     "sending": "发送中",
     "loadFailed": "消息加载失败",
-    "gone": "看不到这个群了",
+    "gone": "看不到这个聊天了",
     "goneHint": "群已解散，或者你已经不在群里。",
     "empty": "还没有消息",
     "newMessages": "有新消息",
@@ -161,12 +166,12 @@
   },
   "errors": {
     "network": "网络不通，请检查后重试",
-    "unavailable": "群聊暂时连不上，请稍后再试",
+    "unavailable": "聊天暂时连不上，请稍后再试",
     "unauthorized": "登录已失效，请重新登录",
     "forbidden": "没有权限",
     "conversationNotFound": "群已解散，或者你已经不在群里",
     "messageNotFound": "这条消息已经不在了",
-    "sendNotAllowed": "现在不能发言",
+    "sendNotAllowed": "现在不能发消息",
     "recallExpired": "超过 30 分钟，不能撤回了",
     "tooManyRequests": "发得太快了，请稍等几秒",
     "generic": "操作没成功，请重试",
@@ -568,6 +573,43 @@
       "waitChannel": "待机接听来电",
       "waitTitle": "可以接听来电",
       "waitText": "息屏时也会响，退出登录后停止。"
+    }
+  },
+  "direct": {
+    "newTitle": "发起私聊",
+    "openCard": "联系 {{name}}",
+    "headOffice": "总部",
+    "storesAndMore": "{{store}} 等 {{count}} 家店",
+    "peopleCount": "{{count}} 人",
+    "read": "已读",
+    "noAccess": "没开通群聊",
+    "outOfReach": "只能找同店或同群的人。找别的店，请店长帮忙。",
+    "noMatch": "没有找到这个人",
+    "notOpen": "私聊还没有开放",
+    "goneHint": "私聊现在没有开放，以前的记录还留着。",
+    "privacy": "除了你们两个，其他人平时都看不到，包括总部。公司处理投诉时可以调取，会留记录。",
+    "disabledTag": "账号已停用",
+    "resume": "恢复",
+    "sections": {
+      "sameGroup": "同在一个群",
+      "blocked": "不能发消息"
+    },
+    "block": {
+      "peerDisabled": "对方的账号已停用，不能再发消息",
+      "peerNoAccess": "对方没有开通群聊，收不到消息",
+      "refusedByMe": "你没有接收对方的消息",
+      "refusedByPeer": "对方现在不接收消息"
+    },
+    "info": {
+      "title": "私聊信息",
+      "refuse": "不接收 {{name}} 的消息",
+      "refuseHint": "打开后两边都不能发。群里不受影响",
+      "whoCanSee": "谁能看到这里的内容",
+      "whoCanSeeHint": "除了你们两个，其他人平时都看不到，包括总部。公司处理投诉或依法需要时可以调取，每次都会留记录。",
+      "delete": "删除聊天记录",
+      "deleteTitle": "删除和 {{name}} 的聊天记录？",
+      "deleteHint": "只删你这边的，{{name}} 那边还在。对方再发消息时，这个聊天会重新出现。",
+      "kept": "文字保留 12 个月，图片和语音保留 90 天"
     }
   }
 }

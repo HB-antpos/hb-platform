@@ -74,6 +74,10 @@ test("接口路径、事件名、错误码、权限码和群聊服务一致", ()
     'conversation.MapPatch("/me"',
     'v1.MapPost("/attachments/presign"',
     'v1.MapGet("/attachments/{id:guid}/url"',
+    'v1.MapGet("/direct/people"',
+    'v1.MapPost("/direct"',
+    'conversation.MapDelete("/my-messages"',
+    'conversation.MapPut("/receiving"',
   ]) {
     assert.ok(endpoints.includes(route), `群聊服务缺少 ${route}`);
   }
@@ -92,6 +96,10 @@ test("接口路径、事件名、错误码、权限码和群聊服务一致", ()
   for (const code of ["CHAT_PIN_LIMIT", "CHAT_INTERCOM_MUTED"]) {
     assert.ok(allCode.includes(`"${code}"`) || allCode.includes(`${code}:`), `App 不认识错误码 ${code}`);
     assert.ok(serverFiles.includes(`"${code}"`), `群聊服务没有错误码 ${code}`);
+  }
+  // 私聊：会话种类和四种发不了的原因。
+  for (const value of ["direct", "peerDisabled", "peerNoAccess", "refusedByMe", "refusedByPeer"]) {
+    assert.ok(serverFiles.includes(`"${value}"`) && allCode.includes(`"${value}"`), `两边的私聊取值不一致：${value}`);
   }
   // 禁言时长的四档写法、最多置顶几条（旧版服务端不带 pinLimit 时本机用的默认值）。
   for (const { value } of MUTE_DURATIONS) assert.ok(serverFiles.includes(`"${value}" =>`), `群聊服务不认禁言时长 ${value}`);
