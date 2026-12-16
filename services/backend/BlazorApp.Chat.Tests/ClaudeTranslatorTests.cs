@@ -9,7 +9,7 @@ namespace BlazorApp.Chat.Tests;
 public sealed class ClaudeTranslatorTests
 {
     [Fact]
-    public async Task Haiku的请求_关掉思考_规定返回格式_要求和词表放在可缓存的开头()
+    public async Task 换成Haiku_关思考的写法不同_不带拒答兜底()
     {
         var (body, key, beta) = await SendAsync("claude-haiku-5-5", "补货了吗？", TranslationTargets.English);
 
@@ -30,10 +30,11 @@ public sealed class ClaudeTranslatorTests
     }
 
     [Fact]
-    public async Task 换成Sonnet_关思考的写法不同_带上拒答兜底()
+    public async Task 默认用Sonnet_只关掉开头的思考_带上拒答兜底()
     {
-        var (body, _, beta) = await SendAsync("claude-sonnet-5-5", "Where is it?", TranslationTargets.Chinese);
+        var (body, _, beta) = await SendAsync(new ChatOptions.TranslateOptions().Model, "Where is it?", TranslationTargets.Chinese);
 
+        Assert.Equal("claude-sonnet-5-5", body.GetProperty("model").GetString());
         Assert.Equal("between_tools", body.GetProperty("thinking").GetProperty("type").GetString());
         Assert.Equal("default", body.GetProperty("fallbacks").GetString());
         Assert.Contains("server-side-fallback-2026-07-01", beta);

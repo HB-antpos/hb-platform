@@ -51,7 +51,7 @@ services:
       - Chat__Translate__Enabled=${HBCHAT_TRANSLATE_ENABLED:-false}
       - Chat__Translate__StoreCodes=${HBCHAT_TRANSLATE_STORE_CODES:-}
       - Chat__Translate__ApiKey=${HBCHAT_TRANSLATE_API_KEY:-}
-      - Chat__Translate__Model=${HBCHAT_TRANSLATE_MODEL:-claude-haiku-5-5}
+      - Chat__Translate__Model=${HBCHAT_TRANSLATE_MODEL:-claude-sonnet-5-5}
       - Chat__Translate__DailyLimit=${HBCHAT_TRANSLATE_DAILY_LIMIT:-15000}
       - Chat__Translate__GlossaryPath=/config/translate-glossary.txt
     volumes:

@@ -33,7 +33,7 @@ internal sealed class FakeClaude : HttpMessageHandler
 
     public static HttpResponseMessage ReplyRaw(string content, string stopReason = "end_turn") => Json(HttpStatusCode.OK, new
     {
-        id = "msg_1", type = "message", role = "assistant", model = "claude-haiku-5-5",
+        id = "msg_1", type = "message", role = "assistant", model = "claude-sonnet-5-5",
         content = new[] { new { type = "text", text = content } },
         stop_reason = stopReason, stop_sequence = (string?)null,
         usage = new { input_tokens = 10, output_tokens = 5 },

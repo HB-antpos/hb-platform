@@ -370,7 +370,7 @@ SELECT occurred_at, actor_guid, target_guid, detail FROM audit_log WHERE action 
 ### 部署时要多做的
 
 1. 在现有的 Claude 账号里**单独建一个密钥**，设好每月上限。不和主后台的看图翻译共用：费用分开看，出事也能单独停。
-2. 用这个密钥试翻 50 句编的门店对话，决定用 Haiku 还是 Sonnet。在自己的电脑上跑，密钥输入时不显示，也不存下来：
+2. 用这个密钥试翻 50 句编的门店对话，看质量和快慢（Sonnet 和 Haiku 并排）。在自己的电脑上跑，密钥输入时不显示，也不存下来：
 
 ```bash
 scripts/ops/chat/translate-trial.sh
@@ -395,7 +395,7 @@ sudo install -d -m 755 /srv/hb-chat/config
    | `HBCHAT_TRANSLATE_ENABLED=true` | 总开关 |
    | `HBCHAT_TRANSLATE_STORE_CODES=1042` | 只开给这几家店的人，分店代码用逗号隔开。留空 = 所有店 |
    | `HBCHAT_TRANSLATE_API_KEY` | 第 1 步建的密钥。由管密钥的人直接写进文件；没填也等于关着，填错格式会拒绝启动 |
-   | `HBCHAT_TRANSLATE_MODEL` | 不填是 `claude-haiku-5-5`；可以换成 `claude-sonnet-5-5`，贵约 20 倍 |
+   | `HBCHAT_TRANSLATE_MODEL` | 不填是 `claude-sonnet-5-5`；嫌贵或嫌慢可以换成 `claude-haiku-5-5`，便宜约 20 倍 |
    | `HBCHAT_TRANSLATE_DAILY_LIMIT` | 全公司一天最多翻多少次，不填是 15000。每人每天 300 次写在程序里 |
 
 ### 加词、改词

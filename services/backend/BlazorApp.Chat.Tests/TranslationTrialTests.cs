@@ -8,7 +8,7 @@ using Microsoft.Extensions.Options;
 namespace BlazorApp.Chat.Tests;
 
 /// <summary>
-/// 定模型用的试翻：50 句编的门店对话，Haiku 和 Sonnet 各翻一遍，出一份并排的报告给人看。
+/// 比模型用的试翻：50 句编的门店对话，Haiku 和 Sonnet 各翻一遍，出一份并排的报告给人看。
 /// 走的就是上线用的要求、词表和代号替换。平时用假的 Claude 跑，只核对报告出得来；
 /// 真的试翻用 scripts/ops/chat/translate-trial.sh，它会问密钥。不要把真实的聊天内容加进来。
 /// </summary>

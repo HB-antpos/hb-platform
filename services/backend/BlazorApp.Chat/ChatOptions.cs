@@ -147,8 +147,8 @@ public sealed class ChatOptions
 
         public string? ApiKey { get; set; }
 
-        /// <summary>嫌翻得不好时可以换成 claude-sonnet-5-5（贵约 20 倍）。</summary>
-        public string Model { get; set; } = "claude-haiku-5-5";
+        /// <summary>和主后台的看图翻译同一个。嫌贵或嫌慢可以换成 claude-haiku-5-5（便宜约 20 倍）。</summary>
+        public string Model { get; set; } = "claude-sonnet-5-5";
 
         /// <summary>全公司一天最多翻多少次，到了就停，第二天恢复。</summary>
         public int DailyLimit { get; set; } = 15_000;

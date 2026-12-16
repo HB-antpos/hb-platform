@@ -39,7 +39,7 @@ public sealed class TranslationTests
         await using var pilot = await StartAsync(("Chat:Translate:StoreCodes", "1002, 1099"));
         Assert.False(await CanTranslateAsync(pilot, "liam"));
         Assert.True(await CanTranslateAsync(pilot, "zoe"));
-        Assert.Contains("翻译：只开 1002, 1099，模型 claude-haiku-5-5", pilot.App.Logs.Text);
+        Assert.Contains("翻译：只开 1002, 1099，模型 claude-sonnet-5-5", pilot.App.Logs.Text);
         Assert.DoesNotContain(FakeClaude.ApiKey, pilot.App.Logs.Text);
     }
 
