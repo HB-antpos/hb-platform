@@ -8,8 +8,12 @@ import type {
   ConversationKind,
   ConversationMember,
   ConversationSummary,
+  DirectBlock,
+  DirectInfo,
   DirectoryStore,
   DirectoryUser,
+  DirectPeer,
+  DirectPerson,
   MarkReadResult,
   MemberMute,
   MessageKind,
@@ -23,7 +27,8 @@ import type {
 
 type Raw = Record<string, unknown>;
 
-const CONVERSATION_KINDS: ReadonlySet<string> = new Set(["store", "group", "announcement"]);
+const CONVERSATION_KINDS: ReadonlySet<string> = new Set(["store", "group", "announcement", "direct"]);
+const DIRECT_BLOCKS: ReadonlySet<string> = new Set(["peerDisabled", "peerNoAccess", "refusedByMe", "refusedByPeer"]);
 const MESSAGE_KINDS: ReadonlySet<string> = new Set(["text", "image", "voice", "product", "order", "system", "punch"]);
 
 const asRaw = (value: unknown): Raw | null =>
@@ -39,6 +44,39 @@ function normalizePerson(value: unknown): ChatPerson | null {
   const raw = asRaw(value);
   const userGuid = asText(raw?.userGuid);
   return userGuid ? { userGuid, displayName: asText(raw?.displayName) ?? "" } : null;
+}
+
+function normalizeDirectPeer(value: unknown): DirectPeer | null {
+  const person = normalizePerson(value);
+  const raw = asRaw(value);
+  if (!person || !raw) return null;
+  return {
+    ...person,
+    isAdmin: raw.isAdmin === true,
+    isManager: raw.isManager === true,
+    stores: mapList(raw.stores, (item) => {
+      const store = asRaw(item);
+      const storeCode = asText(store?.storeCode);
+      return storeCode ? { storeCode, storeName: asText(store?.storeName) ?? storeCode } : null;
+    }),
+  };
+}
+
+export function normalizeDirectPeople(value: unknown): DirectPerson[] {
+  return mapList(value, (item) => {
+    const peer = normalizeDirectPeer(item);
+    return peer ? { ...peer, canMessage: asRaw(item)?.canMessage === true } : null;
+  });
+}
+
+function normalizeDirectInfo(value: unknown): DirectInfo | null {
+  const raw = asRaw(value);
+  if (!raw) return null;
+  return {
+    block: typeof raw.block === "string" && DIRECT_BLOCKS.has(raw.block) ? (raw.block as DirectBlock) : null,
+    receiving: raw.receiving !== false,
+    canRefuse: raw.canRefuse === true,
+  };
 }
 
 const normalizeKind = (value: unknown): MessageKind =>
@@ -112,6 +150,7 @@ export function normalizeConversation(value: unknown): ConversationSummary | nul
     avatarNames: mapList(raw.avatarNames, asText),
     lastActivityAt: asText(raw.lastActivityAt) ?? "",
     lastMessage: normalizeMessage(raw.lastMessage),
+    peer: normalizeDirectPeer(raw.peer),
   };
 }
 
@@ -180,6 +219,7 @@ export function normalizeConversationDetail(value: unknown): ConversationDetail 
     myMute: normalizeMyMute(raw?.myMute),
     pins: mapList(raw?.pins, normalizePin),
     pinLimit: pinLimit !== null && pinLimit > 0 ? Math.trunc(pinLimit) : DEFAULT_PIN_LIMIT,
+    direct: normalizeDirectInfo(raw?.direct),
   };
 }
 
@@ -190,6 +230,9 @@ export function normalizeMe(value: unknown): ChatMe {
   return {
     ...person,
     isAdmin: raw?.isAdmin === true,
+    canManageMembers: raw?.canManageMembers === true,
+    storeCodes: mapList(raw?.storeCodes, asText),
+    canDirect: raw?.canDirect === true,
     canCall: raw?.canCall === true,
     callMaxParticipants: asCount(raw?.callMaxParticipants) ?? 2,
   };

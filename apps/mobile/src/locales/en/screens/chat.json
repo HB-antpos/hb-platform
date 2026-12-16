@@ -1,5 +1,5 @@
 {
-  "title": "Group chat",
+  "title": "Chats",
   "me": "You",
   "meInline": "you",
   "unknownPerson": "Former staff",
@@ -10,12 +10,14 @@
     "offline": "Disconnected. Reconnecting…"
   },
   "list": {
-    "search": "Search groups or members",
+    "search": "Search groups or names",
     "clearSearch": "Clear search",
+    "newChat": "New chat",
     "filters": {
       "all": "All",
       "unread": "Unread",
-      "mentioned": "@Me"
+      "mentioned": "@Me",
+      "direct": "Direct"
     },
     "tags": {
       "announcement": "Notice",
@@ -25,17 +27,20 @@
     "mentioned": "[@You]",
     "muted": "Muted",
     "unreadLabel": "{{count}} unread",
-    "empty": "No groups yet",
+    "empty": "No chats yet",
     "emptyHint": "Once an admin creates your store group, your manager will add you.",
-    "emptyFilter": "No matching groups",
-    "loadFailed": "Couldn't load group chats"
+    "emptyFilter": "No matching chats",
+    "emptyDirect": "No direct messages yet",
+    "emptyDirectHint": "Tap + at the top, or tap someone's photo in a group.",
+    "loadFailed": "Couldn't load chats"
   },
   "room": {
     "memberCount": "{{count}} members",
     "kinds": {
       "store": "Store group",
       "group": "Group",
-      "announcement": "Company notices"
+      "announcement": "Company notices",
+      "direct": "Direct message"
     },
     "managerTag": "Manager",
     "notice": "Group notice",
@@ -44,7 +49,7 @@
     "unread": "Unread",
     "sending": "Sending",
     "loadFailed": "Couldn't load messages",
-    "gone": "This group is no longer available",
+    "gone": "This chat is no longer available",
     "goneHint": "It was closed, or you are no longer a member.",
     "empty": "No messages yet",
     "newMessages": "New messages",
@@ -161,12 +166,12 @@
   },
   "errors": {
     "network": "No connection. Check your network and try again",
-    "unavailable": "Group chat is unavailable right now. Try again soon",
+    "unavailable": "Chat is unavailable right now. Try again soon",
     "unauthorized": "Your session has expired. Please sign in again",
     "forbidden": "You don't have permission",
     "conversationNotFound": "The group was closed, or you are no longer a member",
     "messageNotFound": "This message no longer exists",
-    "sendNotAllowed": "You can't post right now",
+    "sendNotAllowed": "You can't send messages right now",
     "recallExpired": "Messages can only be recalled within 30 minutes",
     "tooManyRequests": "You're sending too fast. Wait a few seconds",
     "generic": "That didn't work. Please try again",
@@ -568,6 +573,43 @@
       "waitChannel": "Ready for calls",
       "waitTitle": "Ready for calls",
       "waitText": "Rings with the screen off. Stops when you sign out."
+    }
+  },
+  "direct": {
+    "newTitle": "New message",
+    "openCard": "Contact {{name}}",
+    "headOffice": "Head office",
+    "storesAndMore": "{{store}} · {{count}} stores",
+    "peopleCount": "{{count}} people",
+    "read": "Read",
+    "noAccess": "No chat access",
+    "outOfReach": "You can message people in your store or in a group with you. For other stores, ask your manager.",
+    "noMatch": "No one found",
+    "notOpen": "Direct messages aren't available yet",
+    "goneHint": "Direct messages are turned off right now. Your history is kept.",
+    "privacy": "Normally no one else can see this chat, including head office. The company can retrieve messages to handle a complaint. Every retrieval is logged.",
+    "disabledTag": "Account disabled",
+    "resume": "Resume",
+    "sections": {
+      "sameGroup": "In a group with you",
+      "blocked": "Can't be messaged"
+    },
+    "block": {
+      "peerDisabled": "This account is disabled. You can't send messages",
+      "peerNoAccess": "They don't have chat access and can't receive messages",
+      "refusedByMe": "You aren't receiving their messages",
+      "refusedByPeer": "They aren't receiving messages right now"
+    },
+    "info": {
+      "title": "Chat info",
+      "refuse": "Don't receive messages from {{name}}",
+      "refuseHint": "Neither of you can send while this is on. Group chats aren't affected",
+      "whoCanSee": "Who can see this chat",
+      "whoCanSeeHint": "Normally no one else can see this chat, including head office. The company can retrieve messages to handle a complaint or when required by law. Every retrieval is logged.",
+      "delete": "Delete chat history",
+      "deleteTitle": "Delete your chat history with {{name}}?",
+      "deleteHint": "This only deletes your side. {{name}} still has theirs. The chat will come back if they message you again.",
+      "kept": "Text kept 12 months, photos and voice 90 days"
     }
   }
 }

@@ -23,6 +23,7 @@ import {
   type CallInvitation,
   type CallKind,
   type CallOutcome,
+  type CallRecord,
   type JoinedCall,
 } from "./call";
 import { registerCallLogoutHook } from "./call-logout-hook";
@@ -231,9 +232,10 @@ export const startCall = (t: ChatTranslate, myGuid: string, kind: CallKind, plan
 export const joinOngoingCall = (
   t: ChatTranslate,
   myGuid: string,
-  record: { id: string; kind: CallKind; conversationName: string },
+  record: Pick<CallRecord, "id" | "kind" | "conversationName" | "others">,
 ): Promise<string | null> =>
-  begin(t, { kind: record.kind, plan: null, myGuid, title: record.conversationName }, (deviceId) =>
+  // 私聊打的电话没有群名，写对方的名字。
+  begin(t, { kind: record.kind, plan: null, myGuid, title: record.conversationName || titleOfPeople(t, record.others, "") }, (deviceId) =>
     chatApi.joinCall(record.id, deviceId),
   );
 

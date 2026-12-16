@@ -98,10 +98,11 @@ export const RECALL_WINDOW_MS = 30 * 60_000;
  * 长按一条消息出来的菜单，顺序就是显示的顺序。群信息还没取回来时只给不需要权限的（复制）。
  * - 置顶 / 取消置顶：能置顶的人，文字、图片、商品、订货单；语音、群提示、打卡卡片不给。
  * - 禁言某某：成员列表里这个人能被我禁言、现在也没在禁言中。
+ * - 私聊里没有 @；置顶、禁言、撤回对方的消息，服务端都不给权限，自然不出现。
  */
 export function listMessageActions(
   message: ChatMessage,
-  detail: Pick<ConversationDetail, "permissions" | "members" | "pins"> | undefined,
+  detail: Pick<ConversationDetail, "conversation" | "permissions" | "members" | "pins"> | undefined,
   myGuid: string,
   now: Date,
 ): MessageAction[] {
@@ -110,7 +111,7 @@ export function listMessageActions(
   const mine = isSameUser(author?.userGuid, myGuid);
   if (detail?.permissions.canSend) {
     actions.push("reply");
-    if (author && !mine) actions.push("mention");
+    if (author && !mine && detail.conversation.kind !== "direct") actions.push("mention");
   }
   if (message.kind === "text") actions.push("copy");
   if (detail?.permissions.canPin && canPinMessage(message)) actions.push(isPinned(detail.pins, message.seq) ? "unpin" : "pin");

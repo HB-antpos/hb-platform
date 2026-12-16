@@ -1,4 +1,4 @@
-// 聊天页：文字、引用、@成员、已读人数、撤回、置顶、按人禁言，门店群顶上还有排班那一行。整页全屏，不显示底部导航（primary-navigation.ts 的前缀表）。
+// 聊天页：文字、引用、@成员、已读人数、撤回、置顶、按人禁言，门店群顶上还有排班那一行。私聊也是这一页，没有 @、置顶和禁言。整页全屏，不显示底部导航（primary-navigation.ts 的前缀表）。
 import * as Clipboard from "expo-clipboard";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -29,13 +29,17 @@ import { CallPersonSheet } from "./call-person-sheet";
 import { isInCall, useCallStore } from "./call-store";
 import { chatApi } from "./client";
 import { ChatComposer } from "./composer";
+import { canFindAnyone, describeDirectBlock, describeStores, isDirect as isDirectKind } from "./direct";
+import { DirectIntro } from "./direct-intro";
 import { describeBody, describeRoomTime, titleOf } from "./display";
 import type { AttachmentInfo } from "./attachments";
 import { chatErrorKey, chatErrorKeyOfCode, isConversationGone, isPinLimit } from "./errors";
 import { loadHeardVoices, markVoiceHeard } from "./heard-voices";
 import {
+  useCanDirect,
   useChatAccess,
   useChatCache,
+  useChatMe,
   useChatRoom,
   useConversations,
   useLoadAttachmentUrl,
@@ -60,9 +64,9 @@ import { buildRoomRows, type RoomRow } from "./room-rows";
 import { describeRosterLine, seenOf, unseenChanges, type RosterChange } from "./roster";
 import { loadRosterSeen, markRosterSeen, useRosterSeen } from "./roster-seen";
 import { RosterRow, RosterSheet } from "./roster-views";
-import { buildChatInfoHref, MAX_NOTICE_LENGTH, normalizeConversationId } from "./routes";
+import { buildChatInfoHref, buildDirectInfoHref, MAX_NOTICE_LENGTH, normalizeConversationId } from "./routes";
 import type { AttachmentFile, ChatMessage, ChatPerson, ChatReply, ConversationDetail, PendingMessage } from "./types";
-import { ChatHeader, ChatPage, ConnectionBar, HeaderButton } from "./ui";
+import { ChatHeader, ChatPage, ChatTag, ConnectionBar, HeaderButton } from "./ui";
 import { useCanCall } from "./use-call";
 import { useIntercomActions, useRoomIntercom } from "./use-intercom";
 import { useMessageJump } from "./use-message-jump";
@@ -86,7 +90,7 @@ type Sheet =
   | { type: "editNotice" }
   /** 长按消息点了「禁言 某某」。只记编号，人从最新的成员列表里找。 */
   | { type: "mute"; userGuid: string }
-  /** 点了别人的头像：视频通话 / 语音通话 / @他。 */
+  /** 点了别人的头像，或者私聊右上角的电话：发消息 / 视频通话 / 语音通话 / @他。 */
   | { type: "person"; person: ChatPerson }
   /** 排班弹层。changes 是点开那一刻没看过的变化：点开就算看过了，红点和「已改」留到关掉为止。 */
   | { type: "roster"; changes: readonly RosterChange[] }
@@ -126,6 +130,9 @@ function ChatRoom({ conversationId, onBack }: { conversationId: string; onBack: 
   // 从列表点进来时群名已经有了，不用等群信息取回来。
   const listed = useConversations().data?.find((item) => item.id === conversationId);
   const conversation = listed ?? detail.data?.conversation;
+  const isDirect = isDirectKind(conversation);
+  const peer = conversation?.peer ?? null;
+  const directBlock = detail.data?.direct?.block ?? null;
 
   const listRef = useRef<FlatListInstance>(null);
   const inputRef = useRef<TextInputInstance>(null);
@@ -152,6 +159,12 @@ function ChatRoom({ conversationId, onBack }: { conversationId: string; onBack: 
   const myMute = detail.data?.myMute ?? null;
   useMuteExpiry(myMute?.until, Math.max(detail.dataUpdatedAt, detail.errorUpdatedAt), detail.refetch);
   const blockedReason = myMute ? describeMyMute(t, myMute, new Date(), "composer") : describeBlocked(t, detail.data);
+  /** 「你没有接收对方的消息」右边的「恢复」：和私聊信息里那个开关是同一个接口。 */
+  const resumeReceiving = () =>
+    void chatApi
+      .setReceiving(conversationId, true)
+      .then(cache.setDetail)
+      .catch((error: unknown) => setToast(t(chatErrorKey(error))));
   // 全员禁言、按人禁言都只禁文字：对讲开着时底部直接是按住说话，没有「打字」。
   // 正在通话时对讲暂停，底部回到打字。
   const inCall = useCallStore((state) => state.live !== null && state.live.stage !== "over");
@@ -211,8 +224,13 @@ function ChatRoom({ conversationId, onBack }: { conversationId: string; onBack: 
     } as Href);
   };
 
-  // 公司公告群不能打电话；没有通话权限的人点头像和以前一样没有反应。
-  const canCallHere = useCanCall() && conversation !== undefined && conversation.kind !== "announcement" && conversation.isMember;
+  // 公司公告群不能打电话。对方已经收不到、或者两边有一边不接收时，私聊里也没有电话按钮。
+  const canCallHere =
+    useCanCall() && conversation !== undefined && conversation.kind !== "announcement" && conversation.isMember && directBlock === null;
+  // 点群里的头像能弹出卡片：能打电话，或者能发消息。公告群里发言的都是总部，店员找不了，就不弹一张点不动的卡片。
+  const me = useChatMe().data;
+  const canMessageHere = useCanDirect() && me !== undefined && (conversation?.kind !== "announcement" || canFindAnyone(me));
+  const opensPerson = !isDirect && (canCallHere || canMessageHere);
 
   const context = useMemo<RoomRowContext>(
     () => ({
@@ -221,6 +239,7 @@ function ChatRoom({ conversationId, onBack }: { conversationId: string; onBack: 
       myName,
       managerGuids: new Set(members?.filter((member) => member.isManager).map((member) => member.userGuid.toLowerCase())),
       isAnnouncement: conversation?.kind === "announcement",
+      isDirect,
       onMessagePress: (message) => setSheet({ type: "message", message }),
       onPendingPress: (item) => setSheet({ type: "pending", pending: item }),
       onMentionPerson: (person) => {
@@ -228,13 +247,13 @@ function ChatRoom({ conversationId, onBack }: { conversationId: string; onBack: 
         setText((current) => insertMention(current, null, person));
         inputRef.current?.focus();
       },
-      onPersonPress: canCallHere ? (person) => setSheet({ type: "person", person }) : undefined,
+      onPersonPress: opensPerson ? (person) => setSheet({ type: "person", person }) : undefined,
       onOpenImage: (uri, message) => setSheet({ type: "image", uri, message }),
       onToggleVoice: toggleVoice,
       onJumpTo: (seq) => void jumpTo(seq),
       onOpenRoster: hasRoster ? () => openRosterRef.current() : undefined,
     }),
-    [canCallHere, conversation?.kind, hasRoster, jumpTo, members, myGuid, myName, t, toggleVoice],
+    [conversation?.kind, hasRoster, isDirect, jumpTo, members, myGuid, myName, opensPerson, t, toggleVoice],
   );
 
   // 倒序列表：第一行在最下面。在看以前的一段时显示那一段，没发出去的消息先不显示（它们属于最新那头）。
@@ -257,8 +276,10 @@ function ChatRoom({ conversationId, onBack }: { conversationId: string; onBack: 
     if (problem) setToast(t(problem));
   };
 
+  // 私聊里只有对方一个人，不用 @。
+  const canMention = !isDirect && Boolean(members?.length);
   const changeText = (next: string) => {
-    const at = members?.length ? findMentionTrigger(text, next) : null;
+    const at = canMention ? findMentionTrigger(text, next) : null;
     setText(next);
     if (at !== null) setSheet({ type: "mention", at });
   };
@@ -314,7 +335,7 @@ function ChatRoom({ conversationId, onBack }: { conversationId: string; onBack: 
     return (
       <>
         <ChatHeader title={conversation ? titleOf(t, conversation) : t("title")} onBack={onBack} />
-        <EmptyState title={t("room.gone")} description={t("room.goneHint")} actionLabel={t("common:actions.back")} onAction={onBack} />
+        <EmptyState title={t("room.gone")} description={t(isDirect ? "direct.goneHint" : "room.goneHint")} actionLabel={t("common:actions.back")} onAction={onBack} />
       </>
     );
   }
@@ -334,7 +355,9 @@ function ChatRoom({ conversationId, onBack }: { conversationId: string; onBack: 
         </View>
       );
     }
-    if (rows.length === 0) return <View style={styles.placeholder}><EmptyState title={t("room.empty")} /></View>;
+    if (rows.length === 0) {
+      return <View style={styles.placeholder}>{peer ? <DirectIntro peer={peer} /> : <EmptyState title={t("room.empty")} />}</View>;
+    }
     return renderRows();
   };
 
@@ -385,10 +408,28 @@ function ChatRoom({ conversationId, onBack }: { conversationId: string; onBack: 
     <KeyboardAvoidingView style={styles.fill} behavior={Platform.OS === "ios" ? "padding" : undefined}>
       <ChatHeader
         title={conversation ? titleOf(t, conversation) : t("title")}
-        subtitle={conversation ? `${t("room.memberCount", { count: conversation.memberCount })} · ${t(`room.kinds.${conversation.kind}`)}` : undefined}
+        tag={directBlock === "peerDisabled" ? <ChatTag tone="plain" label={t("direct.disabledTag")} /> : undefined}
+        subtitle={
+          peer
+            ? describeStores(t, peer) || undefined
+            : conversation
+              ? `${t("room.memberCount", { count: conversation.memberCount })} · ${t(`room.kinds.${conversation.kind}`)}`
+              : undefined
+        }
         onBack={onBack}
         right={
-          conversation ? (
+          peer ? (
+            <>
+              {canCallHere ? (
+                <HeaderButton
+                  icon="phone-outline"
+                  label={t("call.actions.openCard", { name: peer.displayName })}
+                  onPress={() => setSheet({ type: "person", person: peer })}
+                />
+              ) : null}
+              <HeaderButton icon="dots-horizontal" label={t("direct.info.title")} onPress={() => router.push(buildDirectInfoHref(conversationId) as Href)} />
+            </>
+          ) : conversation ? (
             <HeaderButton icon="dots-horizontal" label={t("info.title")} onPress={() => router.push(buildChatInfoHref(conversationId) as Href)} />
           ) : null
         }
@@ -428,11 +469,12 @@ function ChatRoom({ conversationId, onBack }: { conversationId: string; onBack: 
           reply={reply}
           myGuid={myGuid}
           blockedReason={blockedReason}
-          blockedByMute={Boolean(myMute)}
+          blockedIcon={myMute ? "message-off-outline" : directBlock === "peerDisabled" ? "account-off-outline" : undefined}
+          blockedAction={directBlock === "refusedByMe" ? { label: t("direct.resume"), onPress: resumeReceiving } : null}
           onChangeText={changeText}
           onCancelReply={() => setReply(null)}
           onSend={send}
-          canMention={Boolean(members?.length)}
+          canMention={canMention}
           intercom={intercom.usable && !inCall ? { active: intercom.openHere, onPress: switchToIntercom } : null}
           onMention={() => setSheet({ type: "mention", at: null })}
           onPickPhotos={(source) => void pick(source)}
@@ -501,8 +543,12 @@ function ChatRoom({ conversationId, onBack }: { conversationId: string; onBack: 
       ) : null}
       {sheet?.type === "person" && conversation ? (
         <CallPersonSheet
-          plan={{ conversationId, conversationName: titleOf(t, conversation), people: [sheet.person] }}
-          onMention={() => context.onMentionPerson(sheet.person)}
+          // 私聊没有群名，通话页上就不重复写对方的名字。
+          plan={{ conversationId, conversationName: isDirect ? "" : titleOf(t, conversation), people: [sheet.person] }}
+          callable={canCallHere}
+          inDirect={isDirect}
+          // 总部能看自己不在的群，但在那里发不了言，也就不用 @。
+          onMention={!isDirect && conversation.isMember ? () => context.onMentionPerson(sheet.person) : undefined}
           onDismiss={closeSheet}
         />
       ) : null}
@@ -639,6 +685,7 @@ function useVoiceToggle(myGuid: string, onError: (error: unknown) => void) {
 function describeBlocked(t: (key: string) => string, detail: ConversationDetail | undefined): string | null {
   // 群信息还没回来时先让人打字，不能发的由服务端拦。
   if (!detail || detail.permissions.canSend) return null;
+  if (isDirectKind(detail.conversation)) return describeDirectBlock(t, detail);
   if (!detail.conversation.isMember) return t("composer.notMember");
   return t(detail.conversation.kind === "announcement" ? "composer.announcementOnly" : "composer.mutedAll");
 }

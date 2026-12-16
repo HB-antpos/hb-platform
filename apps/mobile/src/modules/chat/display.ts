@@ -50,9 +50,11 @@ export function describeFutureTime(t: ChatTranslate, iso: string, now: Date): st
   return `${date.getFullYear() === now.getFullYear() ? monthDay : `${date.getFullYear()}-${monthDay}`} ${clock(date)}`;
 }
 
-/** 群名。公司公告群是服务端自动建的，名字固定是中文、也不能改，按界面语言显示；其余群名是人起的，原样显示。 */
+/** 群名。公司公告群是服务端自动建的，名字固定是中文、也不能改，按界面语言显示；其余群名是人起的，原样显示。私聊是对方的姓名。 */
 export const titleOf = (t: ChatTranslate, conversation: Pick<ConversationSummary, "kind" | "name">) =>
-  conversation.kind === "announcement" ? t("room.kinds.announcement") : conversation.name;
+  conversation.kind === "announcement"
+    ? t("room.kinds.announcement")
+    : conversation.name || (conversation.kind === "direct" ? t("unknownPerson") : "");
 
 /** 服务端按中文群名搜，英文界面搜不到公司公告群，由本机按看到的名字补上。 */
 export const isAnnouncementMatch = (t: ChatTranslate, conversation: Pick<ConversationSummary, "kind" | "name">, keyword: string) =>
@@ -144,16 +146,15 @@ export function describeRecalled(t: ChatTranslate, message: ChatMessage, myGuid:
 export const describeBody = (t: ChatTranslate, message: ChatMessage) =>
   message.kind === "text" ? message.body ?? "" : describeContent(t, message.kind, payloadText(message, "name"));
 
-/** 列表第二行。 */
-export function describeLastMessage(t: ChatTranslate, message: ChatMessage | null, myGuid: string): string {
+/** 列表第二行。inDirect：私聊里对方说的不重复写他的名字，自己说的仍写「你：」。 */
+export function describeLastMessage(t: ChatTranslate, message: ChatMessage | null, myGuid: string, inDirect = false): string {
   if (!message) return "";
   if (message.kind === "system") return describeSystemMessage(t, message, myGuid);
   if (message.kind === "punch") return describePunchLine(t, message);
   if (message.recalledAt) return describeRecalled(t, message, myGuid);
-  return t("senderAndText", {
-    name: nameOf(t, message.sender, myGuid),
-    text: describeContent(t, message.kind, message.kind === "text" ? message.body : payloadText(message, "name")),
-  });
+  const text = describeContent(t, message.kind, message.kind === "text" ? message.body : payloadText(message, "name"));
+  if (inDirect && !isSameUser(message.sender?.userGuid, myGuid)) return text;
+  return t("senderAndText", { name: nameOf(t, message.sender, myGuid), text });
 }
 
 export function describeReply(t: ChatTranslate, reply: ChatReply, myGuid: string): string {

@@ -5,6 +5,7 @@ import type {
   ConversationDetail,
   ConversationMember,
   ConversationSummary,
+  DirectPeer,
   PendingMessage,
   PinnedMessage,
 } from "./types";
@@ -50,6 +51,7 @@ export const conversationOf = (change: Partial<ConversationSummary> = {}): Conve
   avatarNames: [],
   lastActivityAt: "2026-12-14T01:00:05Z",
   lastMessage: null,
+  peer: null,
   ...change,
 });
 
@@ -92,5 +94,19 @@ export const detailOf = (change: Partial<ConversationDetail> = {}): Conversation
   myMute: null,
   pins: [],
   pinLimit: 5,
+  direct: null,
   ...change,
 });
+
+/** 私聊的对方，默认是 Kotara 的普通店员 Ben。 */
+export const peerOf = (change: Partial<DirectPeer> = {}): DirectPeer => ({
+  ...BEN,
+  isAdmin: false,
+  isManager: false,
+  stores: [{ storeCode: "1028", storeName: "Kotara" }],
+  ...change,
+});
+
+/** 和 Ben 的私聊。 */
+export const directOf = (change: Partial<ConversationSummary> = {}): ConversationSummary =>
+  conversationOf({ kind: "direct", name: BEN.displayName, memberCount: 2, peer: peerOf(), ...change });

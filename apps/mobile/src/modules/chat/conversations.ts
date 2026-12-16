@@ -2,7 +2,7 @@
 import { isSameUser } from "./messages";
 import type { ChatMessage, ConversationSummary, MessageRecalledEvent } from "./types";
 
-export type ConversationFilter = "all" | "unread" | "mentioned";
+export type ConversationFilter = "all" | "unread" | "mentioned" | "direct";
 
 export const unreadCountOf = (conversation: ConversationSummary) => (conversation.isMember ? conversation.unreadCount : 0);
 
@@ -19,6 +19,7 @@ export const sortConversations = (conversations: readonly ConversationSummary[])
 export function filterConversations(conversations: readonly ConversationSummary[], filter: ConversationFilter): ConversationSummary[] {
   if (filter === "unread") return conversations.filter((conversation) => unreadCountOf(conversation) > 0);
   if (filter === "mentioned") return conversations.filter((conversation) => conversation.firstUnreadMentionSeq !== null);
+  if (filter === "direct") return conversations.filter((conversation) => conversation.kind === "direct");
   return [...conversations];
 }
 

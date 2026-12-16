@@ -25,6 +25,7 @@ import {
   normalizeAttachmentUrl,
   normalizeConversationDetail,
   normalizeConversationList,
+  normalizeDirectPeople,
   normalizeDirectoryStores,
   normalizeDirectoryUsers,
   normalizeMarkReadResult,
@@ -41,6 +42,7 @@ import type {
   CreateConversationRequest,
   DirectoryStore,
   DirectoryUser,
+  DirectPerson,
   MarkReadResult,
   MessagePage,
   MuteMemberRequest,
@@ -155,6 +157,28 @@ export function createChatApi(http: ChatHttp) {
     /** 10 秒后让这台手机响一次。 */
     async testRing(deviceId: string): Promise<void> {
       await http({ method: "post", path: "/calls/test-ring", data: { deviceId } });
+    },
+
+    // ---- 私聊。发消息、图片、已读、撤回、免打扰、置顶聊天都用群聊的接口。
+
+    /** 我能找的人；没开通群聊的也在里面，标着不能发。 */
+    async directPeople(signal?: AbortSignal): Promise<DirectPerson[]> {
+      return normalizeDirectPeople(await http({ method: "get", path: "/direct/people", signal }));
+    },
+
+    /** 打开和某个人的私聊，没有就建一个。重发不会建出第二个。 */
+    async openDirect(userGuid: string): Promise<ConversationDetail> {
+      return normalizeConversationDetail(await http({ method: "post", path: "/direct", data: { userGuid } }));
+    },
+
+    /** 删除聊天记录，只删自己这边。 */
+    async deleteMyMessages(conversationId: string): Promise<void> {
+      await http({ method: "delete", path: `${room(conversationId)}/my-messages` });
+    },
+
+    /** 接不接收对方的消息。关掉以后两边都不能发。 */
+    async setReceiving(conversationId: string, receiving: boolean): Promise<ConversationDetail> {
+      return normalizeConversationDetail(await http({ method: "put", path: `${room(conversationId)}/receiving`, data: { receiving } }));
     },
 
     /** 传 conversationId 时会标出谁已经在群里。 */

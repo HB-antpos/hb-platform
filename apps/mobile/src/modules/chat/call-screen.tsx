@@ -55,6 +55,7 @@ export function CallScreen({ live, adding, onAdding }: { live: LiveCall; adding:
   const waitingVideo = !group && !answered && mine?.video ? mine : null;
   const mirror = live.frontCamera;
   const left = live.info ? seatsLeft(live.info) : 0;
+  const canAdd = live.info ? live.info.maxParticipants > 2 : Boolean(groupName);
 
   const header = group
     ? { title: t("call.peopleCount", { count: seats.length + 1 }), subtitle: [groupName, status].filter(Boolean).join(" · ") }
@@ -74,14 +75,17 @@ export function CallScreen({ live, adding, onAdding }: { live: LiveCall; adding:
           title={header.title}
           subtitle={header.subtitle}
           right={
-            <BarButton
-              icon="account-plus-outline"
-              label={left > 0 ? t("call.actions.add") : t("call.actions.full")}
-              disabled={left <= 0}
-              onPress={() => {
-                if (!askUnlock()) onAdding(true);
-              }}
-            />
+            // 私聊打出来的电话最多两个人，没有加人。还没拿到通话信息时，私聊没有群名。
+            canAdd ? (
+              <BarButton
+                icon="account-plus-outline"
+                label={left > 0 ? t("call.actions.add") : t("call.actions.full")}
+                disabled={left <= 0}
+                onPress={() => {
+                  if (!askUnlock()) onAdding(true);
+                }}
+              />
+            ) : undefined
           }
         />
 

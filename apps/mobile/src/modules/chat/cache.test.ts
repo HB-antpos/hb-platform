@@ -7,7 +7,7 @@ import { ChatError } from "./errors";
 import type { RoomMessages, RoomWindow } from "./messages";
 import { chatKeys } from "./routes";
 import { createChatSender } from "./sender";
-import { BEN, ME, ROOM_ID, conversationOf, detailOf, messageOf, pendingOf, pinOf } from "./test-data";
+import { BEN, ME, ROOM_ID, conversationOf, detailOf, directOf, messageOf, pendingOf, pinOf } from "./test-data";
 import type { AttachmentFile, ChatMessage, ConversationDetail, ConversationSummary, PendingMessage, SendMessageRequest } from "./types";
 
 const listKey = chatKeys.conversations(ME.userGuid);
@@ -93,6 +93,38 @@ test("群信息变了重取；被移出群时从列表去掉，并让打开着�
   assert.equal(run.isStale(detailKey) && run.isStale(listKey), true);
   run.cache.handleEvent("conversationRemoved", { conversationId: ROOM_ID });
   assert.deepEqual(run.client.getQueryData(listKey), []);
+  run.done();
+});
+
+test("私聊删除了自己这边的记录：本机的旧消息和没发出去的一起清掉，对方再发来时只有新的", async () => {
+  const run = setup();
+  run.client.setQueryData(listKey, [directOf({ lastSeq: 3, lastReadSeq: 3 })]);
+  run.client.setQueryData(historyKey, { items: [messageOf(1)], hasOlder: false });
+  run.cache.setPending(ROOM_ID, () => [pendingOf("p1")]);
+  run.cache.handleEvent("conversationRemoved", { conversationId: ROOM_ID });
+  assert.deepEqual(run.client.getQueryData(listKey), []);
+  assert.equal(run.client.getQueryData(roomKey), undefined);
+  assert.equal(run.client.getQueryData(historyKey), undefined);
+  assert.deepEqual(run.pending(), []);
+  await run.cache.addMessage(messageOf(4));
+  assert.equal(run.client.getQueryData(roomKey), undefined, "旧消息不会跟着新消息回来");
+  assert.equal(run.isStale(listKey), true, "重新取列表，聊天重新出现");
+  run.done();
+});
+
+test("私聊不在列表里（还没说过话、列表没取回来）时，也认得出是私聊并清掉", () => {
+  const run = setup();
+  run.client.setQueryData(listKey, []);
+  run.client.setQueryData(detailKey, detailOf({ conversation: directOf() }));
+  run.cache.handleEvent("conversationRemoved", { conversationId: ROOM_ID });
+  assert.equal(run.client.getQueryData(roomKey), undefined);
+  run.done();
+});
+
+test("被移出群：只从列表里去掉，正开着的聊天页先留着内容，由重取的结果提示", () => {
+  const run = setup();
+  run.cache.handleEvent("conversationRemoved", { conversationId: ROOM_ID });
+  assert.deepEqual(run.seqs(), [1, 2, 3]);
   run.done();
 });
 

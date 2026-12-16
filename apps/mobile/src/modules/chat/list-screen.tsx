@@ -1,9 +1,10 @@
-// 群聊列表：一级页，没有返回按钮。搜索由服务端查（能按成员姓名搜到群），筛选在本机算。
+// 聊天列表：群聊和私聊按最后一条消息的时间排在一起。一级页，没有返回按钮。搜索由服务端查（能按成员姓名搜到群），筛选在本机算。
 import { useEffect, useMemo, useState } from "react";
 import { ActivityIndicator, FlatList, Pressable, RefreshControl, StyleSheet, Text, View } from "react-native";
 import { useRouter, type Href } from "expo-router";
 import { MaterialCommunityIcons } from "@expo/vector-icons";
 import { SafeAreaView } from "react-native-safe-area-context";
+import { BusinessSheet } from "@/components/ui/BusinessSheet";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { formatUnreadBadgeText } from "@/modules/navigation/primary-navigation";
 import { useAppTranslation } from "@/shared/i18n/use-app-translation";
@@ -11,9 +12,10 @@ import { HB_COLORS, HB_SPACING } from "@/shared/theme/tokens";
 import { unseenMissed } from "./call";
 import { loadCallsSeen, useCallsSeen } from "./call-seen";
 import { filterConversations, mentionedCount, sortConversations, totalUnread, unreadCountOf, type ConversationFilter } from "./conversations";
+import { describeStores } from "./direct";
 import { describeLastMessage, describeListTime, isAnnouncementMatch, titleOf, type ChatTranslate } from "./display";
 import { chatErrorKey } from "./errors";
-import { useChatAccess, useChatMe, useConversations, useConversationSearch, useMyGuid } from "./hooks";
+import { useCanDirect, useChatAccess, useChatMe, useConversations, useConversationSearch, useMyGuid } from "./hooks";
 import { intercomOnlineCountOf } from "./intercom";
 import { IntercomTag } from "./intercom-views";
 import { buildChatRoomHref, CHAT_ROUTES } from "./routes";
@@ -22,7 +24,7 @@ import { CHAT_COLORS, ChatTag, Chip, ConnectionBar, ConversationAvatar, HeaderBu
 import { useCallRecords, useCanCall } from "./use-call";
 import { useIntercomState } from "./use-intercom";
 
-const FILTERS: readonly ConversationFilter[] = ["all", "unread", "mentioned"];
+const FILTERS: readonly ConversationFilter[] = ["all", "unread", "mentioned", "direct"];
 const SEARCH_DELAY_MS = 300;
 
 export function ChatListScreen() {
@@ -40,14 +42,46 @@ export function ChatListScreen() {
   );
 }
 
-/** 只有总部能建群。 */
+/** 只有总部能建群，有私聊的人都能发起私聊。只有一样能做时直接去，两样都能做时先选。 */
 function CreateButton() {
   const router = useRouter();
   const { t } = useAppTranslation("chat");
+  const [choosing, setChoosing] = useState(false);
   const isAdmin = useChatMe().data?.isAdmin === true;
-  return isAdmin ? (
-    <HeaderButton icon="plus-circle-outline" size={26} label={t("create.title")} onPress={() => router.push(CHAT_ROUTES.create as Href)} />
-  ) : null;
+  const canDirect = useCanDirect();
+  const options = [
+    ...(canDirect ? [{ icon: "message-text-outline" as const, label: t("direct.newTitle"), path: CHAT_ROUTES.newDirect }] : []),
+    ...(isAdmin ? [{ icon: "account-group-outline" as const, label: t("create.title"), path: CHAT_ROUTES.create }] : []),
+  ];
+  if (options.length === 0) return null;
+  const go = (path: string) => {
+    setChoosing(false);
+    router.push(path as Href);
+  };
+  return (
+    <>
+      <HeaderButton
+        icon="plus-circle-outline"
+        size={26}
+        label={options.length > 1 ? t("list.newChat") : options[0].label}
+        onPress={() => (options.length > 1 ? setChoosing(true) : go(options[0].path))}
+      />
+      <BusinessSheet visible={choosing} title={t("list.newChat")} onDismiss={() => setChoosing(false)}>
+        {options.map(({ icon, label, path }) => (
+          <Pressable
+            key={path}
+            accessibilityRole="button"
+            onPress={() => go(path)}
+            style={({ pressed }) => [styles.option, pressed && styles.optionPressed]}
+          >
+            <MaterialCommunityIcons name={icon} size={24} color={HB_COLORS.textSecondary} />
+            <Text style={styles.optionText} numberOfLines={1}>{label}</Text>
+            <MaterialCommunityIcons name="chevron-right" size={22} color={HB_COLORS.textSecondary} />
+          </Pressable>
+        ))}
+      </BusinessSheet>
+    </>
+  );
 }
 
 /** 通话记录。有没看过的未接时，图标右上角带数字。 */
@@ -88,6 +122,7 @@ function ChatList() {
   const intercom = useIntercomState();
   // 总部能搜到自己不在的群，不然建群时没选自己，就再也找不到那个群了。
   const isAdmin = useChatMe().data?.isAdmin === true;
+  const canDirect = useCanDirect();
   const search = useConversationSearch(keyword, isAdmin);
 
   useEffect(() => {
@@ -108,7 +143,8 @@ function ChatList() {
     return [...sortConversations(mine), ...sortConversations(others)];
   }, [all, filter, keyword, search.data, t]);
 
-  const counts = useMemo(() => ({ all: 0, unread: totalUnread(all ?? []), mentioned: mentionedCount(all ?? []) }), [all]);
+  // 「私聊」不带数字：私聊的未读已经算在「未读」里了。
+  const counts = useMemo(() => ({ all: 0, unread: totalUnread(all ?? []), mentioned: mentionedCount(all ?? []), direct: 0 }), [all]);
   const query = keyword ? search : conversations;
   const now = new Date();
 
@@ -130,6 +166,7 @@ function ChatList() {
         />
       );
     }
+    if (filter === "direct" && !keyword) return <EmptyState title={t("list.emptyDirect")} description={t("list.emptyDirectHint")} />;
     return keyword || filter !== "all" ? (
       <EmptyState title={t("list.emptyFilter")} />
     ) : (
@@ -141,7 +178,7 @@ function ChatList() {
     <>
       <SearchBox value={input} onChangeText={setInput} placeholder={t("list.search")} />
       <View style={styles.filters} accessibilityRole="tablist">
-        {FILTERS.map((key) => {
+        {FILTERS.filter((key) => key !== "direct" || canDirect).map((key) => {
           const selected = key === filter;
           const badge = formatUnreadBadgeText(counts[key]);
           return (
@@ -196,10 +233,13 @@ function ConversationRow({
   const badge = formatUnreadBadgeText(unread);
   const mentioned = conversation.firstUnreadMentionSeq !== null;
   const time = describeListTime(t, conversation.lastActivityAt, now);
-  const preview = describeLastMessage(t, conversation.lastMessage, myGuid);
+  const { peer } = conversation;
+  const preview = describeLastMessage(t, conversation.lastMessage, myGuid, conversation.kind === "direct");
   const title = titleOf(t, conversation);
+  const stores = peer ? describeStores(t, peer) : "";
   const label = [
     title,
+    stores,
     intercomCount > 0 ? t("intercom.tag", { count: intercomCount }) : "",
     mentioned ? t("list.mentioned") : "",
     preview,
@@ -221,6 +261,8 @@ function ConversationRow({
             <Text style={styles.name} numberOfLines={1}>{title}</Text>
             {conversation.kind === "announcement" ? <ChatTag tone="notice" label={t("list.tags.announcement")} /> : null}
             {conversation.kind === "store" ? <ChatTag tone="store" label={t("list.tags.store")} /> : null}
+            {peer?.isManager && !peer.isAdmin ? <ChatTag tone="manager" label={t("room.managerTag")} /> : null}
+            {stores ? <Text style={styles.stores} numberOfLines={1}>{stores}</Text> : null}
             {intercomCount > 0 ? <IntercomTag count={intercomCount} /> : null}
             {conversation.isMember ? null : <ChatTag tone="notice" label={t("list.tags.notMember")} />}
           </View>
@@ -249,6 +291,9 @@ const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: HB_COLORS.background },
   header: { flexDirection: "row", alignItems: "center", minHeight: 52, paddingLeft: HB_SPACING.md, paddingRight: HB_SPACING.xs },
   title: { flex: 1, fontSize: 20, lineHeight: 28, fontWeight: "700", color: HB_COLORS.textPrimary },
+  option: { flexDirection: "row", alignItems: "center", gap: HB_SPACING.sm, minHeight: 52 },
+  optionText: { flex: 1, fontSize: 16, lineHeight: 22, color: HB_COLORS.textPrimary },
+  optionPressed: { opacity: 0.6 },
   callsBadge: { position: "absolute", top: 2, right: 0 },
   filters: {
     flexDirection: "row",
@@ -277,6 +322,9 @@ const styles = StyleSheet.create({
   rowLine: { flexDirection: "row", alignItems: "center", gap: HB_SPACING.xs, minHeight: 22 },
   nameLine: { flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: 6 },
   name: { flexShrink: 1, fontSize: 16, lineHeight: 22, fontWeight: "600", color: HB_COLORS.textPrimary },
+  // 放不下时先把分店缩到底，再缩名字（权重差得不够大，短名字少一个像素也会变成省略号）。
+  // 同名的人靠分店区分，再窄也给它留几个字。
+  stores: { flexShrink: 10000, minWidth: 56, fontSize: 13, lineHeight: 18, color: HB_COLORS.textSecondary },
   time: { fontSize: 12, lineHeight: 16, color: HB_COLORS.textSecondary },
   preview: { flex: 1, fontSize: 14, lineHeight: 20, color: HB_COLORS.textSecondary },
   mentioned: { color: CHAT_COLORS.unread, fontWeight: "600" },

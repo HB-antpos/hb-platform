@@ -21,7 +21,8 @@ export function ChatComposer({
   reply,
   myGuid,
   blockedReason,
-  blockedByMute = false,
+  blockedIcon,
+  blockedAction,
   canMention,
   intercom,
   onChangeText,
@@ -38,8 +39,10 @@ export function ChatComposer({
   myGuid: string;
   /** 不能发言的原因；能发时为空。 */
   blockedReason: string | null;
-  /** 不能发言是因为自己被禁言了：那行字前面带一个禁言的图标。 */
-  blockedByMute?: boolean;
+  /** 那行字前面的图标：自己被禁言、对方账号停用时有。 */
+  blockedIcon?: ComponentProps<typeof MaterialCommunityIcons>["name"];
+  /** 那行字右边能点的一项，比如「恢复」接收对方的消息。 */
+  blockedAction?: { label: string; onPress: () => void } | null;
   canMention: boolean;
   /** 这个群现在能用对讲时才有。active：对讲在这台手机上开着。点一下切到按住说话，没开着就先开。 */
   intercom?: { active: boolean; onPress: () => void } | null;
@@ -64,8 +67,13 @@ export function ChatComposer({
         {/* 全员禁言只禁文字，不禁对讲；按人禁言默认也不禁，禁了的话切过去按不动（见 IntercomPanel）。 */}
         <View style={styles.blockedLine}>
           <View style={styles.blockedReason}>
-            {blockedByMute ? <MaterialCommunityIcons name="message-off-outline" size={18} color={HB_COLORS.textSecondary} /> : null}
+            {blockedIcon ? <MaterialCommunityIcons name={blockedIcon} size={18} color={HB_COLORS.textSecondary} /> : null}
             <Text style={styles.blocked}>{blockedReason}</Text>
+            {blockedAction ? (
+              <Pressable accessibilityRole="button" hitSlop={12} onPress={blockedAction.onPress} style={({ pressed }) => [styles.blockedAction, pressed && styles.pressed]}>
+                <Text style={styles.blockedActionText}>{blockedAction.label}</Text>
+              </Pressable>
+            ) : null}
           </View>
           {intercom ? <IntercomButton {...intercom} /> : null}
         </View>
@@ -283,6 +291,8 @@ const styles = StyleSheet.create({
   blockedLine: { flexDirection: "row", alignItems: "center", gap: HB_SPACING.xxs },
   blockedReason: { flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6 },
   blocked: { flexShrink: 1, paddingVertical: 11, textAlign: "center", fontSize: 14, lineHeight: 20, color: HB_COLORS.textSecondary },
+  blockedAction: { paddingVertical: 11, paddingHorizontal: 6 },
+  blockedActionText: { fontSize: 14, lineHeight: 20, fontWeight: "700", color: HB_COLORS.action },
   intercom: { width: 44, height: 42, borderRadius: 8, alignItems: "center", justifyContent: "center", backgroundColor: HB_COLORS.surfaceMuted },
   intercomActive: { backgroundColor: "#ECFDF3" },
   replyLine: {

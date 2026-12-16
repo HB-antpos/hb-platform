@@ -11,6 +11,8 @@ export const CHAT_ROUTES = {
   callPeople: "/chat/call-people",
   calls: "/chat/calls",
   callCheck: "/chat/call-check",
+  newDirect: "/chat/new-direct",
+  directInfo: "/chat/direct-info",
 } as const;
 
 const CONVERSATION_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -33,6 +35,7 @@ export const buildChatInfoHref = withId(CHAT_ROUTES.info);
 export const buildChatMembersHref = withId(CHAT_ROUTES.members);
 export const buildChatAddMembersHref = withId(CHAT_ROUTES.addMembers);
 export const buildChatCallPeopleHref = withId(CHAT_ROUTES.callPeople);
+export const buildDirectInfoHref = withId(CHAT_ROUTES.directInfo);
 
 /**
  * 键里带账号编号：退出登录和换账号会清空全部缓存，但正在路上的请求可能在清空之后才回来，
@@ -48,6 +51,7 @@ export const chatKeys = {
   /** conversationId 为空是建群时选人。 */
   directory: (userGuid: string, conversationId: string | null) => ["chat", userGuid, "directory", conversationId] as const,
   stores: (userGuid: string) => ["chat", userGuid, "stores"] as const,
+  directPeople: (userGuid: string) => ["chat", userGuid, "directPeople"] as const,
   /** 对讲状态放在 all 下面：重新连上时跟着一起重取。 */
   intercom: (userGuid: string) => ["chat", userGuid, "intercom"] as const,
   intercomMembers: (userGuid: string) => ["chat", userGuid, "intercomMembers"] as const,
