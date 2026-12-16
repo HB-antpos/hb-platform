@@ -59,6 +59,8 @@ public sealed record CallPerson(string UserGuid, string DisplayName, string Stat
 /// <param name="InvitedBy">谁叫他进来的；发起的人自己是空。</param>
 public sealed record CallParticipant(string UserGuid, string DisplayName, string State, PersonDto? InvitedBy);
 
+/// <param name="ConversationName">从哪个群打的；私聊是空字符串。</param>
+/// <param name="MaxParticipants">最多几个人；私聊是 2。</param>
 /// <param name="Participants">按进来的先后排，发起的人在最前。</param>
 /// <param name="EndsAt">到这个时间服务端会结束它。App 提前一分钟提醒。</param>
 /// <param name="RingUntil">最晚的那个人响到什么时候；没人在响时为空。</param>

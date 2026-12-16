@@ -159,7 +159,8 @@ public sealed class MessageService(
                 [conversationId, seq, payload], cancellationToken);
         }
 
-        if (mentions.Length > 0)
+        // 私聊里没有 @：不然开了免打扰的人也会被推。
+        if (mentions.Length > 0 && access.Direct == null)
         {
             // 只记还在群里的人，刚退群的悄悄略过。
             await connection.ExecuteAsync(
@@ -176,9 +177,19 @@ public sealed class MessageService(
         var readFrom = await MarkReadAsync(connection, conversationId, user.UserGuid, seq, cancellationToken);
         var recipients = await ConversationAccess.GetActiveMembersAsync(connection, conversationId, cancellationToken);
         var message = await MessageStore.GetAsync(connection, user.UserGuid, conversationId, seq, cancellationToken);
+        // 私聊里引用的那条，对方可能已经从自己这边删掉了，所以给他的那份按他看得到的另取，不带原文。
+        var forPeer = access.Direct is { } direct && request.ReplyToSeq != null
+            ? await MessageStore.GetAsync(connection, direct.PeerGuid, conversationId, seq, cancellationToken)
+            : null;
         await transaction.CommitAsync(cancellationToken);
 
-        realtime.Publish(recipients, ChatEvents.Message, message with { ReadCount = null });
+        realtime.Publish(
+            forPeer == null ? recipients : [user.UserGuid], ChatEvents.Message, message with { ReadCount = null });
+        if (forPeer != null)
+        {
+            realtime.Publish([access.Direct!.PeerGuid], ChatEvents.Message, forPeer);
+        }
+
         PublishRead(access, recipients, readFrom, seq);
         push.Enqueue(conversationId, seq, user.UserGuid);
         return message;

@@ -29,6 +29,8 @@ internal static class ChatEndpoints
                 // 没配置或者关了总开关时也是 false，App 里就没有通话按钮。
                 CanCall = calls.CanCall(user),
                 CallMaxParticipants = calls.MaxParticipants,
+                // 没开放私聊时是 false，App 里就没有「发消息」和「发起私聊」。
+                CanDirect = user.DirectScope != null,
             });
         });
         v1.MapGet("/unread-summary", async (HttpContext http, ConversationService service, CancellationToken ct) =>
@@ -53,6 +55,17 @@ internal static class ChatEndpoints
         v1.MapPost("/conversations", async (
             HttpContext http, ConversationService service, CreateConversationRequest request, CancellationToken ct) =>
             ChatResponse.Ok(await service.CreateAsync(http.GetChatUser(), request, ct)));
+
+        // 私聊：能找谁、打开和某个人的私聊（没有就建）。谁都能用，不限店长。
+        v1.MapGet("/direct/people", async (
+            HttpContext http, DirectService service, DirectorySyncService sync, CancellationToken ct) =>
+        {
+            // 和选人页一样先补一次目录：后台刚开通群聊的同事马上找得到。
+            await sync.RefreshIfStaleAsync(ct);
+            return ChatResponse.Ok(await service.GetPeopleAsync(http.GetChatUser(), ct));
+        });
+        v1.MapPost("/direct", async (HttpContext http, DirectService service, OpenDirectRequest request, CancellationToken ct) =>
+            ChatResponse.Ok(await service.OpenAsync(http.GetChatUser(), request, ct)));
 
         var conversation = v1.MapGroup("/conversations/{id:guid}");
         conversation.MapGet("", async (HttpContext http, ConversationService service, Guid id, CancellationToken ct) =>
@@ -99,6 +112,16 @@ internal static class ChatEndpoints
             await service.UpdateMySettingsAsync(http.GetChatUser(), id, request, ct);
             return ChatResponse.Ok<object?>(null);
         });
+
+        // 只有私聊能用：删除自己这边的聊天、接收或不接收对方的消息。
+        conversation.MapDelete("/my-messages", async (HttpContext http, DirectService service, Guid id, CancellationToken ct) =>
+        {
+            await service.DeleteHistoryAsync(http.GetChatUser(), id, ct);
+            return ChatResponse.Ok<object?>(null);
+        });
+        conversation.MapPut("/receiving", async (
+            HttpContext http, DirectService service, Guid id, SetReceivingRequest request, CancellationToken ct) =>
+            ChatResponse.Ok(await service.SetReceivingAsync(http.GetChatUser(), id, request, ct)));
 
         conversation.MapGet("/messages", async (
             HttpContext http, MessageService service, Guid id, long? beforeSeq, long? afterSeq, int? limit, string? keyword,

@@ -1,4 +1,5 @@
 using System.Text.RegularExpressions;
+using BlazorApp.Chat.Directory;
 using Microsoft.Extensions.Options;
 
 namespace BlazorApp.Chat;
@@ -17,6 +18,8 @@ public sealed class ChatOptions
     public IntercomOptions Intercom { get; set; } = new();
 
     public CallOptions Call { get; set; } = new();
+
+    public DirectOptions Direct { get; set; } = new();
 
     public sealed class DatabaseOptions
     {
@@ -104,6 +107,29 @@ public sealed class ChatOptions
         public bool IsConfigured => !string.IsNullOrEmpty(LiveKitUrl);
 
         public bool IsEnabled => Enabled && IsConfigured;
+    }
+
+    /// <summary>两个人之间的私聊。默认关着：关着时列表里没有、打不开、不能新建，已有的记录都留着。</summary>
+    public sealed class DirectOptions
+    {
+        public bool Enabled { get; set; }
+
+        /// <summary>先在几家店试用时填分店代码，逗号分隔，例如 1042；不填 = 所有店。两个人都得是名单里的店的人。</summary>
+        public string? StoreCodes { get; set; }
+
+        /// <summary>这个人能不能用私聊、能和哪些店的人用；空 = 不能用。</summary>
+        public DirectScope? ScopeFor(ChatUser user)
+        {
+            if (!Enabled)
+            {
+                return null;
+            }
+
+            var codes = (StoreCodes ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            return codes.Length == 0
+                ? new DirectScope(null)
+                : user.StoreCodes.Any(codes.Contains) ? new DirectScope(codes) : null;
+        }
     }
 }
 

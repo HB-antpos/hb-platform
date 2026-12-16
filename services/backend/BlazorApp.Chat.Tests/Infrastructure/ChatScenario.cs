@@ -18,10 +18,10 @@ internal sealed class ChatScenario : IAsyncDisposable
     private const string Call = "Chat.Call";
     private static readonly string[] ManagerPermissions = [Use, Call, "Chat.ManageMembers", "Chat.ManageStoreGroup"];
 
-    private ChatScenario(ChatTestDatabase database, (string Key, string Value)? setting)
+    private ChatScenario(ChatTestDatabase database, (string Key, string Value)[] settings)
     {
         Database = database;
-        App = new ChatApp(database.ConnectionString, setting);
+        App = new ChatApp(database.ConnectionString, settings);
         App.MainApi.OnVerify = token =>
             Task.FromResult(new MainApiTokenResult(true, token.Split('.')[0], DateTimeOffset.UtcNow.AddMinutes(15), null));
     }
@@ -44,10 +44,10 @@ internal sealed class ChatScenario : IAsyncDisposable
     public static MainApiUser User(string userGuid, string name, string[] stores, string[] permissions, int level = 0) =>
         new(userGuid, name, stores.Select(store => new MainApiUserStore(store, true)).ToList(), permissions, level);
 
-    /// <param name="setting">这次要多加的一项配置。</param>
-    public static async Task<ChatScenario> StartAsync((string Key, string Value)? setting = null)
+    /// <param name="settings">这次要多加的配置。</param>
+    public static async Task<ChatScenario> StartAsync(params (string Key, string Value)[] settings)
     {
-        var scenario = new ChatScenario(await ChatTestDatabase.CreateAsync(), setting);
+        var scenario = new ChatScenario(await ChatTestDatabase.CreateAsync(), settings);
         await scenario.SyncAsync(DefaultDirectory);
         return scenario;
     }

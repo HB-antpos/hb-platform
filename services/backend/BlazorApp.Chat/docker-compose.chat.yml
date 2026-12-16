@@ -44,6 +44,9 @@ services:
       - Chat__Call__ApiSecret=${HBCHAT_CALL_API_SECRET:-}
       - Chat__Call__Enabled=${HBCHAT_CALL_ENABLED:-true}
       - Chat__Call__MaxParticipants=${HBCHAT_CALL_MAX_PARTICIPANTS:-6}
+      # 私聊。默认关；分店代码不填就是所有店。
+      - Chat__Direct__Enabled=${HBCHAT_DIRECT_ENABLED:-false}
+      - Chat__Direct__StoreCodes=${HBCHAT_DIRECT_STORE_CODES:-}
     networks: [default, database]
     depends_on:
       postgres:

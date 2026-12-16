@@ -11,6 +11,9 @@ internal static class PushText
     public static string ForMessage(string senderName, string kind, string? body, string? payload, bool mentioned) =>
         Shorten($"{senderName}{(mentioned ? " 提到了你" : "")}：{Summarize(kind, body, payload)}");
 
+    /// <summary>私聊：标题已经是发消息的人，正文不再写一遍名字。</summary>
+    public static string ForDirect(string kind, string? body, string? payload) => Shorten(Summarize(kind, body, payload));
+
     public static string ForNotice(string notice) => Shorten($"群公告：{OneLine(notice)}");
 
     private static string Summarize(string kind, string? body, string? payload)

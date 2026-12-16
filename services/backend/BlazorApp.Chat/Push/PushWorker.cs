@@ -21,7 +21,7 @@ internal sealed class PushWorker(
     /// <summary>主后台一次最多收这么多人。</summary>
     public const int MaxUsersPerCall = 500;
 
-    /// <summary>同一个人、同一个群，这段时间内最多推一条。</summary>
+    /// <summary>同一个人、同一个群，这段时间内最多推一条。私聊不限：「在吗」推了，后面的正事也要推。</summary>
     public static readonly TimeSpan Throttle = TimeSpan.FromMinutes(2);
 
     public static readonly TimeSpan GiveUpAfter = TimeSpan.FromMinutes(2);
@@ -152,6 +152,7 @@ internal sealed class PushWorker(
             {
                 Title = reader.GetString(0),
                 IsAnnouncement = reader.GetString(1) == ConversationKinds.Announcement,
+                IsDirect = reader.GetString(1) == ConversationKinds.Direct,
                 Notice = reader.GetNullableString(2),
                 Kind = reader.GetString(3),
                 Body = reader.GetNullableString(4),
@@ -164,7 +165,7 @@ internal sealed class PushWorker(
             return;
         }
 
-        // 群公告不管免打扰；群公告、公司公告、@我 不受 2 分钟一条的限制。已经读过的不推。
+        // 群公告不管免打扰；群公告、公司公告、@我、私聊 不受 2 分钟一条的限制。已经读过的不推。
         var targets = (await connection.QueryAsync(
                 """
                 SELECT m.user_guid, mention.user_guid IS NOT NULL
@@ -178,7 +179,9 @@ internal sealed class PushWorker(
                        OR (NOT m.notify_muted AND ($5 OR t.last_pushed_at IS NULL OR t.last_pushed_at <= $6)))
                 ORDER BY m.user_guid
                 """,
-                [job.ConversationId, job.Seq, job.ActorGuid, job.IsNotice, source.IsAnnouncement, now - Throttle],
+                [
+                    job.ConversationId, job.Seq, job.ActorGuid, job.IsNotice, source.IsAnnouncement || source.IsDirect, now - Throttle,
+                ],
                 reader => (UserGuid: reader.GetString(0), Mentioned: reader.GetBoolean(1)),
                 cancellationToken))
             .Where(target => !job.Pushed.Contains(target.UserGuid) && !online.Contains(target.UserGuid))
@@ -186,8 +189,8 @@ internal sealed class PushWorker(
 
         foreach (var group in targets.GroupBy(target => target.Mentioned))
         {
-            var body = job.IsNotice
-                ? PushText.ForNotice(source.Notice!)
+            var body = job.IsNotice ? PushText.ForNotice(source.Notice!)
+                : source.IsDirect ? PushText.ForDirect(source.Kind, source.Body, source.Payload)
                 : PushText.ForMessage(source.SenderName, source.Kind, source.Body, source.Payload, group.Key);
             foreach (var chunk in group.Select(target => target.UserGuid).Chunk(MaxUsersPerCall))
             {
@@ -195,7 +198,8 @@ internal sealed class PushWorker(
                 await mainApi.SendPushAsync(
                     new MainApiPush(
                         chunk,
-                        source.Title,
+                        // 私聊没有群名，标题就是发消息的人。
+                        source.IsDirect ? source.SenderName : source.Title,
                         body,
                         new Dictionary<string, string> { ["conversationId"] = job.ConversationId.ToString() },
                         $"{job.ConversationId:N}:{job.Seq}:{chunk[0]}",

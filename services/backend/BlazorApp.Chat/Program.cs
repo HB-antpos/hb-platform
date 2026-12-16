@@ -38,6 +38,11 @@ if (schemaCommand != null)
     return await RunSchemaCommandAsync(schemaCommand, builder.Configuration);
 }
 
+if (args.Contains(DirectExport.Switch))
+{
+    return await RunDirectExportAsync(args, builder.Configuration);
+}
+
 builder.WebHost.ConfigureKestrel(kestrel =>
 {
     kestrel.AddServerHeader = false;
@@ -111,6 +116,7 @@ builder.Services.AddSingleton<AttachmentService>();
 builder.Services.AddSingleton<CleanupService>();
 builder.Services.AddHostedService(services => services.GetRequiredService<CleanupService>());
 builder.Services.AddSingleton<ConversationService>();
+builder.Services.AddSingleton<DirectService>();
 builder.Services.AddSingleton<MessageService>();
 builder.Services.AddSingleton<PunchCardService>();
 builder.Services.AddSingleton<RosterService>();
@@ -155,6 +161,10 @@ if (!chatOptions.Call.IsEnabled)
 {
     app.Logger.LogWarning("视频和语音通话不可用：{Reason}", chatOptions.Call.IsConfigured ? "总开关关着" : "没有配置 Chat:Call");
 }
+
+var direct = chatOptions.Direct;
+app.Logger.LogInformation(
+    "私聊：{State}", !direct.Enabled ? "总开关关着" : string.IsNullOrWhiteSpace(direct.StoreCodes) ? "所有店都开" : $"只开 {direct.StoreCodes}");
 
 // 没预料到的异常一律 500，细节只进日志。
 app.UseExceptionHandler(handler => handler.Run(context =>
@@ -206,6 +216,30 @@ static async Task<int> RunSchemaCommandAsync(string command, IConfiguration conf
         }
     }
     catch (Exception ex) when (ex is NpgsqlException or InvalidOperationException)
+    {
+        Console.Error.WriteLine(ex.Message);
+        return 1;
+    }
+}
+
+/// <summary>调取私聊。不看私聊的总开关：关掉以后也要能处理以前的投诉。</summary>
+static async Task<int> RunDirectExportAsync(string[] args, IConfiguration configuration)
+{
+    var options = configuration.GetSection(ChatOptions.SectionName).Get<ChatOptions>() ?? new ChatOptions();
+    if (string.IsNullOrWhiteSpace(options.Database.ConnectionString))
+    {
+        Console.Error.WriteLine("缺少 Chat:Database:ConnectionString。");
+        return 1;
+    }
+
+    await using var dataSource = NpgsqlDataSource.Create(options.Database.ConnectionString);
+    using var httpClient = new HttpClient();
+    try
+    {
+        var export = new DirectExport(dataSource, new CosObjectStore(httpClient, Options.Create(options), TimeProvider.System), TimeProvider.System);
+        return await export.RunAsync(args, Console.Out, Console.Error, CancellationToken.None);
+    }
+    catch (NpgsqlException ex)
     {
         Console.Error.WriteLine(ex.Message);
         return 1;
