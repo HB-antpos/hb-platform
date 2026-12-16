@@ -77,6 +77,8 @@ const WORKBENCH_SECTIONS: WorkbenchNavigationSection[] = [
       { routeName: "traffic-stats", labelKey: "routes.trafficStats", icon: "account-multiple-outline" },
       { routeName: "legacy-employee-logs", labelKey: "routes.legacyEmployeeLogs", icon: "clipboard-text-clock-outline" },
       { routeName: "daily-closes", labelKey: "routes.dailyCloses", icon: "cash-register" },
+      // 邮件：店长用分店邮箱或自己的工作邮箱在 App 里收发，不用再切到邮箱 app；紧跟通知。
+      { routeName: "mail", labelKey: "routes.mail", icon: "email-outline" },
       { routeName: "notifications", labelKey: "routes.notifications", icon: "bell-outline" },
     ],
   },

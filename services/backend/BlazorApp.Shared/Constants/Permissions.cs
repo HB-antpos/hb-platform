@@ -419,6 +419,22 @@ namespace BlazorApp.Shared.Constants
         }
 
         /// <summary>
+        /// 员工 App 邮件（迁移 20261216.002-mail-accounts 入库，不授予任何角色）。
+        /// 三个码分开授权：分店邮箱、个人工作邮箱、网页后台管理互不包含。
+        /// </summary>
+        public static class Mail
+        {
+            /// <summary>看、发自己所管分店的分店邮箱（分店范围按「可管理分店」口径，店长只认主分店）。</summary>
+            public const string StoreUse = "Mail.StoreUse";
+
+            /// <summary>接入并使用自己的公司工作邮箱，只有本人看得到。</summary>
+            public const string PersonalUse = "Mail.PersonalUse";
+
+            /// <summary>在网页后台接入、停用分店邮箱，看发信记录；看不到任何邮件正文，也看不到个人邮箱。</summary>
+            public const string Manage = "Mail.Manage";
+        }
+
+        /// <summary>
         /// 分店现金管理：店长把现金存银行、记现金支出，管理员与财务查看统计并对账。
         /// 新码不写入角色模板，上线后由管理员在角色管理里显式授予。
         /// </summary>

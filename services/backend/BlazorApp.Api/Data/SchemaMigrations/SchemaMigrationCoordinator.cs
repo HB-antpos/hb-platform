@@ -157,6 +157,8 @@ internal sealed class SchemaMigrationCoordinator
     internal const string AttendanceSevereLateMigrationId = "20261215.003-attendance-severe-late";
     // 群聊里的视频和语音通话：只有一个权限码，不建表，不授予任何角色。
     internal const string ChatCallPermissionMigrationId = "20261216.001-chat-call-permission";
+    // 员工 App 邮件：三张新表 + 三个权限码，要先于主 API 上线。
+    internal const string MailAccountMigrationId = "20261216.002-mail-accounts";
     internal const string PosmMigrationId = "20260827.001-hbweb-posm-baseline";
     internal const string MobileDeviceActivationMigrationId =
         "20260831.001-mobile-device-activation";
@@ -678,6 +680,11 @@ internal sealed class SchemaMigrationCoordinator
             ChatCallPermissionMigrationId,
             static (runtime, cancellationToken) =>
                 runtime.ApplyChatCallPermissionAsync(cancellationToken)
+        ),
+        new(
+            MailAccountMigrationId,
+            static (runtime, cancellationToken) =>
+                runtime.ApplyMailAccountAsync(cancellationToken)
         ),
     ];
 

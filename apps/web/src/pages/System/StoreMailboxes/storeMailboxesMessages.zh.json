@@ -1,0 +1,60 @@
+{
+  "storeMailboxes": {
+    "title": "分店邮箱",
+    "subtitle": "接入分店的公司邮箱，店长在员工 App 的「邮件」里收发。",
+    "privacyNote": "这里只管接入状态和发信记录，看不到任何邮件内容；员工自己接入的个人工作邮箱也不会出现在这里。密码只能填写，不会再显示。",
+    "refresh": "刷新",
+    "loadFailed": "加载分店邮箱失败",
+    "saved": "已保存，邮箱登录验证通过",
+    "saveFailed": "保存失败",
+    "actionFailed": "操作失败",
+    "notConnected": "未接入",
+    "connect": "接入",
+    "replace": "更换",
+    "enable": "启用",
+    "disable": "停用",
+    "enableConfirm": "重新启用这个分店邮箱？",
+    "disableConfirm": "停用后店长在 App 里就用不了这个邮箱，邮件不会丢。确定停用？",
+    "editorTitle": "接入分店邮箱 - {{store}}",
+    "save": "验证并保存",
+    "cancel": "取消",
+    "fields": {
+      "address": "邮箱地址",
+      "password": "邮箱密码",
+      "passwordHint": "保存前会先用它登录邮件服务器验证；加密保存，之后不会再显示。"
+    },
+    "validation": {
+      "storeRequired": "请选择分店",
+      "addressInvalid": "邮箱地址格式不对",
+      "passwordRequired": "请输入邮箱密码"
+    },
+    "status": {
+      "active": "正常",
+      "disabled": "已停用",
+      "auth_failed": "登录失败（请重新输入密码）"
+    },
+    "columns": {
+      "store": "分店",
+      "address": "邮箱",
+      "status": "状态",
+      "lastSuccess": "最近成功",
+      "actions": "操作"
+    },
+    "jobs": {
+      "title": "最近发信记录（最近 50 封）",
+      "time": "时间",
+      "from": "发件邮箱",
+      "sender": "发信人",
+      "to": "收件人",
+      "subject": "主题",
+      "attachments": "附件",
+      "result": "结果",
+      "status": {
+        "sending": "发送中",
+        "sent": "已发出",
+        "failed": "失败",
+        "bounced": "被退回"
+      }
+    }
+  }
+}

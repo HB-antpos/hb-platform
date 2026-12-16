@@ -32,6 +32,7 @@ export type AppTabPath =
   | "/(shell)/store-cash"
   | "/(shell)/pos-settings"
   | "/(shell)/pos-messages"
+  | "/(shell)/mail"
   | "/(shell)/chat"
   | "/(shell)/seasonal-cards"
   | "/(shell)/attendance-personal"
@@ -94,6 +95,8 @@ export const TAB_PATHS: Record<string, AppTabPath> = {
   "pos-settings": "/(shell)/pos-settings",
   // 收银屏消息：给门店收银设备发文字和图片，消息记录、写消息、详情与回执同在 pos-messages 栈内。
   "pos-messages": "/(shell)/pos-messages",
+  // 邮件：分店邮箱 / 个人工作邮箱的收发，收件箱、读信、写信同在 mail 栈内；入口在工作台「运营与报表」。
+  mail: "/(shell)/mail",
   "seasonal-cards": "/(shell)/seasonal-cards",
   "attendance-personal": "/(shell)/attendance-personal",
   // 群聊：列表和聊天页同在 chat 栈内，入口是底部「群聊」页签。
@@ -177,6 +180,8 @@ const DEVICE_MODE_BLOCKED_ROUTE_NAMES = new Set([
   "pos-settings",
   // 收银屏消息按账号的 PosMessages.View / Send 与可操作分店授权，设备会话没有用户账号，设备模式不展示入口。
   "pos-messages",
+  // 邮件要记是谁发的信、个人邮箱只属于本人，设备会话没有用户账号，设备模式不展示入口。
+  "mail",
   // 群聊要知道是谁在说话，群聊服务只收个人账号的令牌，设备模式不展示。
   "chat",
   // 季节商品查询按账号独立权限授权，设备会话没有该权限，接口会直接拒绝。

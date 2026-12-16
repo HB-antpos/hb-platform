@@ -57,6 +57,7 @@ import { shouldIncludeLocalMenuRoute } from './menuVisibility'
 
 const DashboardPage = lazy(() => import('../pages/Dashboard'))
 const PosSettingsPage = lazy(() => import('../pages/System/PosSettings'))
+const StoreMailboxesPage = lazy(() => import('../pages/System/StoreMailboxes'))
 const DomesticChinaSuppliersPage = lazy(() => import('../pages/DomesticPurchase/ChinaSuppliers'))
 const DomesticProductsPage = lazy(() => import('../pages/DomesticPurchase/DomesticProducts'))
 const ProductPrefixCodeManagementPage = lazy(() => import('../pages/DomesticPurchase/ProductPrefixCodeManagement'))
@@ -425,6 +426,17 @@ export const appRoutes: AppRouteItem[] = [
           accessKey: 'canViewPosSettings',
         },
         element: <PosSettingsPage />,
+      },
+      {
+        // 分店邮箱：只管接入状态和发信记录，看不到邮件内容（Mail.Manage）。
+        path: '/system/store-mailboxes',
+        meta: {
+          title: 'menu.storeMailboxes',
+          icon: 'MailOutlined',
+          keepAlive: true,
+          accessKey: 'canManageStoreMailboxes',
+        },
+        element: <StoreMailboxesPage />,
       },
       ...navGroupRoutes(DEVICES_NAV_GROUP),
       ...navGroupRoutes(ACCOUNTS_NAV_GROUP),

@@ -17,6 +17,7 @@ type WebPortalAccess = Pick<
   | 'canEditLocalPurchase'
   | 'canManageSystemSettings'
   | 'canViewAppDownloads'
+  | 'canManageStoreMailboxes'
   | 'canViewPerformanceBaseline'
   | 'canViewOperationAudits'
   | 'canViewDeviceRegistration'
@@ -119,6 +120,11 @@ const ADMIN_ENTRY_RULES: readonly AdminEntryRule[] = [
       '/system/devices',
     ],
     canAccess: (access) => access.canManageSystemSettings,
+  },
+  {
+    defaultPath: '/system/store-mailboxes',
+    targetPrefixes: ['/system/store-mailboxes'],
+    canAccess: (access) => access.canManageStoreMailboxes,
   },
   {
     defaultPath: '/system/app-downloads',

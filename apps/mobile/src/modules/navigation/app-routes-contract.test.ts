@@ -28,6 +28,9 @@ const EXISTING_REAL_PAGE_FILES = [
   "app/(shell)/pos-messages/index.tsx", // 收银屏消息：消息记录
   "app/(shell)/pos-messages/new.tsx", // 收银屏消息：写消息
   "app/(shell)/pos-messages/detail.tsx", // 收银屏消息：详情与回执
+  "app/(shell)/mail/index.tsx", // 邮件：收件箱
+  "app/(shell)/mail/read.tsx", // 邮件：读信
+  "app/(shell)/mail/compose.tsx", // 邮件：写信 / 回复 / 转发
   "app/(shell)/chat/index.tsx", // 群聊：列表
   "app/(shell)/chat/room.tsx", // 群聊：聊天页
   "app/(shell)/chat/new.tsx", // 群聊：新建群聊
@@ -89,6 +92,7 @@ const EXISTING_TAB_PATHS = {
   "store-cash": "/(shell)/store-cash",
   "pos-settings": "/(shell)/pos-settings",
   "pos-messages": "/(shell)/pos-messages",
+  mail: "/(shell)/mail",
   chat: "/(shell)/chat",
   "daily-closes": "/(shell)/daily-closes",
   "face-hub": "/(shell)/face-hub",
@@ -120,8 +124,8 @@ async function assertFileExists(relativePath: string) {
 async function run() {
   assert.equal(
     EXISTING_REAL_PAGE_FILES.length,
-    64,
-    "导航改版前的真实业务页面必须全部保留（人员管理合并新增 users/[userGuid]/index、login-records、edit、profile 四页，员工通知新增 users/notices/index、send 两页，收银屏消息新增 pos-messages/index、new、detail 三页，群聊新增 chat/index、room、new、info、members、add-members 六页）"
+    67,
+    "导航改版前的真实业务页面必须全部保留（人员管理合并新增 users/[userGuid]/index、login-records、edit、profile 四页，员工通知新增 users/notices/index、send 两页，收银屏消息新增 pos-messages/index、new、detail 三页，群聊新增 chat/index、room、new、info、members、add-members 六页，邮件新增 mail/index、read、compose 三页）"
   );
   await Promise.all(EXISTING_REAL_PAGE_FILES.map(assertFileExists));
   await assertFileExists("app/(shell)/workbench.tsx");
@@ -130,13 +134,14 @@ async function run() {
   await assertFileExists("app/(shell)/pos-settings/_layout.tsx");
   await assertFileExists("app/(shell)/pos-messages/_layout.tsx");
   await assertFileExists("app/(shell)/chat/_layout.tsx");
+  await assertFileExists("app/(shell)/mail/_layout.tsx");
   await assertFileExists("app/(shell)/daily-closes/_layout.tsx");
   await assertFileExists("app/(shell)/face-unwelcome/_layout.tsx");
   await assertFileExists("app/(shell)/users/_layout.tsx");
 
   assert.equal(
     EXISTING_REAL_PAGE_FILES.filter((path) => path.startsWith("app/(shell)/")).length,
-    62,
+    65,
     "除认证和隐私政策外，所有真实业务页面（含详情）都必须位于 Shell Stack"
   );
   await assert.rejects(

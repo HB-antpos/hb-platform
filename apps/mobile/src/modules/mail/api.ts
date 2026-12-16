@@ -1,0 +1,191 @@
+// 邮件接口：基础路径 /react/v1/mail（apiClient 的 baseURL 已含 /api）。
+// 这里只做请求与防御式规范化：缺字段、null 都能得到类型稳定的结果，页面不用到处判空。
+import type {
+  MailAccount,
+  MailAddress,
+  MailAttachment,
+  MailDetail,
+  MailFolder,
+  MailPage,
+  MailSendRequest,
+  MailSummary,
+} from "./types";
+import { MAIL_PAGE_SIZE } from "./logic";
+
+const BASE_PATH = "/react/v1/mail";
+
+type ApiRecord = Record<string, unknown>;
+
+async function getApiClient() {
+  // 延迟加载，让规范化的纯逻辑测试不必初始化 React Native 运行时。
+  const { apiClient } = await import("@/shared/api/client");
+  return apiClient;
+}
+
+const seg = (value: string) => encodeURIComponent(value);
+
+function asRecord(value: unknown): ApiRecord {
+  return value && typeof value === "object" && !Array.isArray(value) ? (value as ApiRecord) : {};
+}
+const asArray = (value: unknown): unknown[] => (Array.isArray(value) ? value : []);
+const asString = (value: unknown, fallback = ""): string => (typeof value === "string" ? value : fallback);
+const asNullableString = (value: unknown): string | null => (typeof value === "string" && value ? value : null);
+const asNumber = (value: unknown): number => (typeof value === "number" && Number.isFinite(value) ? value : 0);
+
+export function normalizeAddress(value: unknown): MailAddress | null {
+  const record = asRecord(value);
+  const address = asString(record.address);
+  return address ? { name: asNullableString(record.name), address } : null;
+}
+
+function normalizeAddresses(value: unknown): MailAddress[] {
+  return asArray(value).map(normalizeAddress).filter((item): item is MailAddress => item !== null);
+}
+
+export function normalizeMailAccounts(value: unknown): MailAccount[] {
+  return asArray(value).map((raw) => {
+    const item = asRecord(raw);
+    const kind = item.kind === "personal" ? "personal" : "store";
+    const status = item.status === "disabled" || item.status === "auth_failed" ? item.status : "active";
+    return {
+      id: asString(item.id),
+      kind,
+      storeCode: asNullableString(item.storeCode),
+      address: asString(item.address),
+      status,
+      lastFailureReason: asNullableString(item.lastFailureReason),
+      pushEnabled: item.pushEnabled !== false,
+      signature: asNullableString(item.signature),
+    } satisfies MailAccount;
+  }).filter((item) => item.id);
+}
+
+export function normalizeMailFolders(value: unknown): MailFolder[] {
+  return asArray(value).map((raw) => {
+    const item = asRecord(raw);
+    return { key: asString(item.key), name: asString(item.name), total: asNumber(item.total), unread: asNumber(item.unread) };
+  }).filter((item) => item.key);
+}
+
+function normalizeSummary(raw: unknown): MailSummary {
+  const item = asRecord(raw);
+  return {
+    uid: asString(item.uid),
+    folder: asString(item.folder, "inbox"),
+    subject: asString(item.subject),
+    from: normalizeAddress(item.from),
+    dateUtc: asNullableString(item.dateUtc),
+    preview: asString(item.preview),
+    isRead: item.isRead === true,
+    hasAttachments: item.hasAttachments === true,
+  };
+}
+
+export function normalizeMailPage(value: unknown): MailPage {
+  const record = asRecord(value);
+  const items = asArray(record.items).map(normalizeSummary).filter((item) => item.uid);
+  return { items, total: asNumber(record.total), hasMore: record.hasMore === true };
+}
+
+export function normalizeMailDetail(value: unknown): MailDetail {
+  const item = asRecord(value);
+  const attachments: MailAttachment[] = asArray(item.attachments).map((raw) => {
+    const att = asRecord(raw);
+    return { index: asNumber(att.index), fileName: asString(att.fileName, "attachment"), contentType: asString(att.contentType, "application/octet-stream"), sizeBytes: asNumber(att.sizeBytes) };
+  });
+  return {
+    uid: asString(item.uid),
+    folder: asString(item.folder, "inbox"),
+    subject: asString(item.subject),
+    from: normalizeAddress(item.from),
+    to: normalizeAddresses(item.to),
+    cc: normalizeAddresses(item.cc),
+    dateUtc: asNullableString(item.dateUtc),
+    isRead: item.isRead === true,
+    text: asString(item.text),
+    attachments,
+    messageId: asNullableString(item.messageId),
+  };
+}
+
+// ───────────────────────── 请求 ─────────────────────────
+
+export async function fetchMailAccounts(): Promise<MailAccount[]> {
+  const client = await getApiClient();
+  return normalizeMailAccounts((await client.get(`${BASE_PATH}/accounts`)).data);
+}
+
+export async function connectPersonalMailbox(address: string, password: string): Promise<MailAccount> {
+  const client = await getApiClient();
+  const [account] = normalizeMailAccounts([(await client.put(`${BASE_PATH}/accounts/personal`, { address, password })).data]);
+  if (!account) throw new Error("mailbox response is empty");
+  return account;
+}
+
+export async function disconnectPersonalMailbox(): Promise<void> {
+  const client = await getApiClient();
+  await client.delete(`${BASE_PATH}/accounts/personal`);
+}
+
+export async function updateMailPreference(accountId: string, body: { pushEnabled?: boolean; signature?: string }): Promise<void> {
+  const client = await getApiClient();
+  await client.put(`${BASE_PATH}/accounts/${seg(accountId)}/preference`, body);
+}
+
+export async function fetchMailFolders(accountId: string): Promise<MailFolder[]> {
+  const client = await getApiClient();
+  return normalizeMailFolders((await client.get(`${BASE_PATH}/accounts/${seg(accountId)}/folders`)).data);
+}
+
+export async function fetchMailMessages(accountId: string, folder: string, search: string, offset: number): Promise<MailPage> {
+  const client = await getApiClient();
+  const response = await client.get(`${BASE_PATH}/accounts/${seg(accountId)}/messages`, {
+    params: { folder, search: search || undefined, offset, limit: MAIL_PAGE_SIZE },
+  });
+  return normalizeMailPage(response.data);
+}
+
+/** 读一封信，服务端同时把它标成已读。 */
+export async function fetchMailDetail(accountId: string, folder: string, uid: string): Promise<MailDetail> {
+  const client = await getApiClient();
+  const response = await client.get(`${BASE_PATH}/accounts/${seg(accountId)}/messages/${seg(uid)}`, { params: { folder } });
+  return normalizeMailDetail(response.data);
+}
+
+/** 移到「已删除」（可恢复），不做永久删除。 */
+export async function trashMailMessage(accountId: string, folder: string, uid: string): Promise<void> {
+  const client = await getApiClient();
+  await client.post(`${BASE_PATH}/accounts/${seg(accountId)}/messages/${seg(uid)}/trash`, undefined, { params: { folder } });
+}
+
+export async function sendMail(request: MailSendRequest): Promise<{ jobId: string; status: string; sentCopySaved: boolean }> {
+  const client = await getApiClient();
+  const record = asRecord((await client.post(`${BASE_PATH}/send`, request)).data);
+  return { jobId: asString(record.jobId), status: asString(record.status), sentCopySaved: record.sentCopySaved === true };
+}
+
+/** 下载附件到本机文档目录，并调起系统分享 / 预览（PDF 在 iOS 上直接预览，安卓交给系统应用）。 */
+export async function downloadAndOpenMailAttachment(
+  accountId: string,
+  folder: string,
+  uid: string,
+  attachment: MailAttachment,
+): Promise<void> {
+  const client = await getApiClient();
+  const response = await client.get(
+    `${BASE_PATH}/accounts/${seg(accountId)}/messages/${seg(uid)}/attachments/${attachment.index}`,
+    { params: { folder }, responseType: "arraybuffer" },
+  );
+  const { fromByteArray } = await import("base64-js");
+  const data = response.data as ArrayBuffer | ArrayBufferView;
+  const bytes = data instanceof ArrayBuffer ? new Uint8Array(data) : new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
+  const FileSystem = await import("expo-file-system/legacy");
+  const Sharing = await import("expo-sharing");
+  // 文件名里不允许出现路径分隔符，防止被写到别的目录。
+  const safeName = attachment.fileName.replace(/[\\/:\u0000-\u001f]/g, "_") || "attachment";
+  const fileUri = `${FileSystem.cacheDirectory ?? FileSystem.documentDirectory ?? ""}${safeName}`;
+  await FileSystem.writeAsStringAsync(fileUri, fromByteArray(bytes), { encoding: FileSystem.EncodingType.Base64 });
+  if (await Sharing.isAvailableAsync()) {
+    await Sharing.shareAsync(fileUri, { mimeType: attachment.contentType, dialogTitle: safeName });
+  }
+}

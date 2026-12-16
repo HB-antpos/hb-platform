@@ -1,0 +1,83 @@
+// 邮件（员工 App）的数据形状。与后端 BlazorApp.Api/Features/Mail/MailModels.cs 的 DTO 一一对应。
+export type MailAccountKind = "store" | "personal";
+export type MailAccountStatus = "active" | "disabled" | "auth_failed";
+
+export interface MailAccount {
+  id: string;
+  kind: MailAccountKind;
+  storeCode: string | null;
+  address: string;
+  status: MailAccountStatus;
+  lastFailureReason: string | null;
+  pushEnabled: boolean;
+  signature: string | null;
+}
+
+export interface MailFolder {
+  key: string;
+  name: string;
+  total: number;
+  unread: number;
+}
+
+export interface MailAddress {
+  name: string | null;
+  address: string;
+}
+
+export interface MailSummary {
+  uid: string;
+  folder: string;
+  subject: string;
+  from: MailAddress | null;
+  dateUtc: string | null;
+  preview: string;
+  isRead: boolean;
+  hasAttachments: boolean;
+}
+
+export interface MailPage {
+  items: MailSummary[];
+  total: number;
+  hasMore: boolean;
+}
+
+export interface MailAttachment {
+  index: number;
+  fileName: string;
+  contentType: string;
+  sizeBytes: number;
+}
+
+export interface MailDetail {
+  uid: string;
+  folder: string;
+  subject: string;
+  from: MailAddress | null;
+  to: MailAddress[];
+  cc: MailAddress[];
+  dateUtc: string | null;
+  isRead: boolean;
+  text: string;
+  attachments: MailAttachment[];
+  messageId: string | null;
+}
+
+export interface MailOutgoingAttachment {
+  fileName: string;
+  contentType: string;
+  contentBase64: string;
+}
+
+export interface MailSendRequest {
+  accountId: string;
+  clientRequestId: string;
+  to: string[];
+  cc: string[];
+  subject: string;
+  text: string;
+  inReplyToMessageId?: string | null;
+  attachments: MailOutgoingAttachment[];
+}
+
+export type MailComposeMode = "new" | "reply" | "replyAll" | "forward";
