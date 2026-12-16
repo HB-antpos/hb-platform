@@ -15,6 +15,7 @@ public sealed class ProductImageDescriptionService : IProductImageDescriptionSer
     private readonly IProductImageFetcher _imageFetcher;
     private readonly IProductVisionClient _visionClient;
     private readonly ITranslationService _translationService;
+    private readonly ISeparatelySoldSetLookup _separatelySoldSetLookup;
     private readonly IMemoryCache _cache;
     private readonly ProductImageDescriptionOptions _options;
     private readonly ILogger<ProductImageDescriptionService> _logger;
@@ -23,6 +24,7 @@ public sealed class ProductImageDescriptionService : IProductImageDescriptionSer
         IProductImageFetcher imageFetcher,
         IProductVisionClient visionClient,
         ITranslationService translationService,
+        ISeparatelySoldSetLookup separatelySoldSetLookup,
         IMemoryCache cache,
         IOptions<ProductImageDescriptionOptions> options,
         ILogger<ProductImageDescriptionService> logger
@@ -31,6 +33,7 @@ public sealed class ProductImageDescriptionService : IProductImageDescriptionSer
         _imageFetcher = imageFetcher;
         _visionClient = visionClient;
         _translationService = translationService;
+        _separatelySoldSetLookup = separatelySoldSetLookup;
         _cache = cache;
         _options = options.Value;
         _logger = logger;
@@ -43,18 +46,31 @@ public sealed class ProductImageDescriptionService : IProductImageDescriptionSer
     {
         var maxLength = Math.Max(10, _options.MaxLength);
 
+        // 拆开单卖的套装只写单件名，其他商品（包括整包卖的）照常保留件数。
+        var productCodes = items
+            .Select(item => item.ProductCode?.Trim() ?? string.Empty)
+            .Where(code => code.Length > 0)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        var separatelySoldSets = productCodes.Count == 0
+            ? new HashSet<string>()
+            : await _separatelySoldSetLookup.FindAsync(productCodes, cancellationToken);
+
         // 同一请求里「同图同名」只调用一次模型：同货号在多行重复出现很常见。
         var groups = items
             .Select(item => new
             {
                 Item = item,
-                ImageUrl = item.ImageUrl?.Trim() ?? string.Empty,
-                ChineseName = item.ChineseName?.Trim() ?? string.Empty,
+                Key = new GroupKey(
+                    item.ImageUrl?.Trim() ?? string.Empty,
+                    item.ChineseName?.Trim() ?? string.Empty,
+                    separatelySoldSets.Contains(item.ProductCode?.Trim() ?? string.Empty)
+                ),
             })
-            .GroupBy(entry => (entry.ImageUrl, entry.ChineseName))
+            .GroupBy(entry => entry.Key)
             .ToList();
 
-        var outcomes = new Dictionary<(string ImageUrl, string ChineseName), Outcome>();
+        var outcomes = new Dictionary<GroupKey, Outcome>();
         using var gate = new SemaphoreSlim(Math.Max(1, _options.MaxConcurrency));
         var imageTasks = groups
             .Where(group => group.Key.ImageUrl.Length > 0)
@@ -63,7 +79,7 @@ public sealed class ProductImageDescriptionService : IProductImageDescriptionSer
                 await gate.WaitAsync(cancellationToken);
                 try
                 {
-                    return (group.Key, Outcome: await DescribeFromImageAsync(group.Key.ImageUrl, group.Key.ChineseName, maxLength, cancellationToken));
+                    return (group.Key, Outcome: await DescribeFromImageAsync(group.Key, maxLength, cancellationToken));
                 }
                 finally
                 {
@@ -107,19 +123,20 @@ public sealed class ProductImageDescriptionService : IProductImageDescriptionSer
     }
 
     private async Task<Outcome> DescribeFromImageAsync(
-        string imageUrl,
-        string chineseName,
+        GroupKey key,
         int maxLength,
         CancellationToken cancellationToken
     )
     {
+        var (imageUrl, chineseName, namesSinglePiece) = key;
         if (!_visionClient.IsConfigured)
         {
             return Outcome.NeedsText("看图服务未配置");
         }
 
-        // 缓存键带上模型和长度上限：换模型或调长度后不会读到旧口径的结果。
-        var cacheKey = $"{CacheKeyPrefix}:{_options.Anthropic.Model}:{maxLength}:{imageUrl}|{chineseName}";
+        // 缓存键带上模型、长度上限和是否单件名：口径变了就不会读到旧结果。
+        var nameScope = namesSinglePiece ? "piece" : "whole";
+        var cacheKey = $"{CacheKeyPrefix}:{_options.Anthropic.Model}:{maxLength}:{nameScope}:{imageUrl}|{chineseName}";
         if (_cache.TryGetValue(cacheKey, out string? cached) && !string.IsNullOrEmpty(cached))
         {
             return Outcome.Image(cached);
@@ -136,8 +153,8 @@ public sealed class ProductImageDescriptionService : IProductImageDescriptionSer
             return Outcome.NeedsText(ex.Message);
         }
 
-        var result = await _visionClient.DescribeAsync(image, chineseName, maxLength, cancellationToken);
-        var description = ProductDescriptionText.Normalize(result.Text, maxLength);
+        var result = await _visionClient.DescribeAsync(image, chineseName, maxLength, namesSinglePiece, cancellationToken);
+        var description = ProductDescriptionText.Normalize(result.Text, maxLength, namesSinglePiece);
         if (description == null)
         {
             return Outcome.NeedsText(result.FailureReason ?? "看图结果无效");
@@ -148,7 +165,7 @@ public sealed class ProductImageDescriptionService : IProductImageDescriptionSer
     }
 
     private async Task FillTextFallbacksAsync(
-        Dictionary<(string ImageUrl, string ChineseName), Outcome> outcomes,
+        Dictionary<GroupKey, Outcome> outcomes,
         int maxLength
     )
     {
@@ -190,7 +207,7 @@ public sealed class ProductImageDescriptionService : IProductImageDescriptionSer
 
             translations.TryGetValue(key.ChineseName, out var translated);
             // 原文字翻译失败时会原样返回中文，Normalize 遇到中文会判无效。
-            var description = ProductDescriptionText.Normalize(translated, maxLength);
+            var description = ProductDescriptionText.Normalize(translated, maxLength, key.NamesSinglePiece);
             // 失败时保留看图阶段的真实原因（如图片 404），再补上文字翻译为什么也没成。
             var textFailure = translationError ?? "文字翻译也没有有效结果";
             outcomes[key] = description == null
@@ -200,6 +217,8 @@ public sealed class ProductImageDescriptionService : IProductImageDescriptionSer
     }
 
     private const string PendingText = "pending-text";
+
+    private sealed record GroupKey(string ImageUrl, string ChineseName, bool NamesSinglePiece);
 
     private sealed record Outcome(string Source, string? Description, string? Reason)
     {

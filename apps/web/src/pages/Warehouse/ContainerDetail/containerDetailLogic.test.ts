@@ -1261,7 +1261,7 @@ assertDeepEqual(
 assertDeepEqual(
   buildContainerDetailImageDescriptionItems([
     ...rows,
-    { id: 4, hguid: 'detail-4', 商品图片: ' https://img.example.com/4.jpg ', 商品名称: '收纳盒' },
+    { id: 4, hguid: 'detail-4', 商品编码: ' P004 ', 商品图片: ' https://img.example.com/4.jpg ', 商品名称: '收纳盒' },
     { id: 5, hguid: 'detail-5', 商品信息: { 商品图片: 'https://img.example.com/5.jpg' } },
     { id: 6, hguid: 'detail-6' },
     { id: 7, hguid: '', 商品名称: '没有 hguid' },
@@ -1269,10 +1269,10 @@ assertDeepEqual(
   [
     { key: 'detail-1', imageUrl: undefined, chineseName: '明细大草莓' },
     { key: 'detail-2', imageUrl: undefined, chineseName: 'TPR鲨鱼' },
-    { key: 'detail-4', imageUrl: 'https://img.example.com/4.jpg', chineseName: '收纳盒' },
+    { key: 'detail-4', imageUrl: 'https://img.example.com/4.jpg', chineseName: '收纳盒', productCode: 'P004' },
     { key: 'detail-5', imageUrl: 'https://img.example.com/5.jpg', chineseName: undefined },
   ],
-  '看图请求按 hguid 组装：图片明细优先、商品信息兜底；没图也没名称、没有 hguid 的行不发请求',
+  '看图请求按 hguid 组装：图片明细优先、商品信息兜底；没图也没名称、没有 hguid 的行不发请求；带上商品编码供后端判断是不是拆开单卖的套装',
 )
 
 assertDeepEqual(
