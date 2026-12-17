@@ -12,6 +12,7 @@ const {
   buildMenus,
   getBreadcrumbItems,
   getCurrentElement,
+  getOpenMenuKeys,
   getSelectedMenuKeys,
   NAV_GROUPS,
   normalizePersistedTabs,
@@ -151,6 +152,14 @@ assert(scheduleOnly.canReviewAttendance === false, '排班查看权限不连带�
 const noAttendance = buildAccess(createUser([P.Cash.OverviewView]))
 assert(getVisibleNavGroupTabs(scheduleGroup, noAttendance).length === 0, '无考勤相关权限不显示排班考勤标签')
 assert(!collectMenuKeys(buildMenus(noAttendance)).includes('/pos-admin/attendance'), '无考勤相关权限不显示排班考勤菜单')
+// 工时与工资菜单在「系统管理」下（地址仍是 /pos-admin/*），收银管理里不再有；面包屑和展开的父菜单跟着走
+const menuChildren = (parentKey: string) =>
+  collectMenuKeys((buildMenus(admin) ?? []).filter((item) => String(item?.key) === parentKey)).slice(1)
+assert(menuChildren('/system').includes('/pos-admin/payroll'), '工时与工资在系统管理下')
+assert(!menuChildren('/pos-admin').includes('/pos-admin/payroll'), '工时与工资不再在收银管理下')
+for (const path of ['/pos-admin/payroll', ...payrollGroup.tabs.map((tab) => tab.path)]) {
+  assert(getOpenMenuKeys(path, admin).join(',') === '/system', `${path} 展开系统管理`)
+}
 // 只有 MYOB 权限：只显示「工时与工资」合并页，且只剩 MYOB 对接一个标签
 const myobOnly = buildAccess(createUser([P.Myob.ConnectionManage]))
 assert(collectMenuKeys(buildMenus(myobOnly)).includes('/pos-admin/payroll'), 'MYOB 权限显示工时与工资合并页')

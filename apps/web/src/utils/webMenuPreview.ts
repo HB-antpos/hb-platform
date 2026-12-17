@@ -168,6 +168,15 @@ const webMenuPreviewRoutes: WebMenuPreviewRoute[] = [
         ],
       },
       {
+        path: '/pos-admin/payroll',
+        title: 'menu.attendancePayroll',
+        children: [
+          { path: '/pos-admin/attendance-payroll', title: 'menu.attendancePayroll', accessKey: 'canViewAttendanceHours' },
+          { path: '/pos-admin/payslips', title: 'menu.payslips', accessKey: 'canViewMyobPayslips' },
+          { path: '/pos-admin/myob', title: 'menu.myob', accessKey: 'canAccessMyob' },
+        ],
+      },
+      {
         path: '/system/monitoring',
         title: 'menu.groupMonitoring',
         children: [
@@ -279,15 +288,6 @@ const webMenuPreviewRoutes: WebMenuPreviewRoute[] = [
         children: [
           { path: '/pos-admin/schedule-attendance', title: 'menu.scheduleAttendance', accessKey: 'canViewAttendanceSchedule' },
           { path: '/pos-admin/attendance-review', title: 'menu.attendanceReview', accessKey: 'canReviewAttendance' },
-        ],
-      },
-      {
-        path: '/pos-admin/payroll',
-        title: 'menu.attendancePayroll',
-        children: [
-          { path: '/pos-admin/attendance-payroll', title: 'menu.attendancePayroll', accessKey: 'canViewAttendanceHours' },
-          { path: '/pos-admin/payslips', title: 'menu.payslips', accessKey: 'canViewMyobPayslips' },
-          { path: '/pos-admin/myob', title: 'menu.myob', accessKey: 'canAccessMyob' },
         ],
       },
       { path: '/pos-admin/operation-logs', title: 'menu.operationLogs', accessKey: 'canViewEmployeeOperationLogs' },
