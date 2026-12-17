@@ -77,6 +77,79 @@ public sealed class SquareTerminalRestClientTests
     }
 
     [Fact]
+    public async Task GetLocationsAsync_ProductionBaseUrlOverride_RewritesHost()
+    {
+        // 出口被 Square 的 Cloudflare 按 IP 拦截时，生产基址改走我方干净 IP 的反代；相对路径仍正确拼接。
+        var handler = new CapturingHandler(_ => CreateJsonResponse("""{ "locations": [] }"""));
+        using var httpClient = new HttpClient(handler);
+        var client = new HttpSquareTerminalRestClient(
+            httpClient,
+            Options.Create(new SquareTerminalRestOptions
+            {
+                ProductionBaseUrlOverride = "https://pos-syd.hotbargain.vip/square-egress/v2/"
+            }));
+
+        await client.GetLocationsAsync("Production", "secret-square-token", CancellationToken.None);
+
+        Assert.NotNull(handler.LastRequest);
+        Assert.Equal(
+            "https://pos-syd.hotbargain.vip/square-egress/v2/locations",
+            handler.LastRequest!.RequestUri!.AbsoluteUri);
+    }
+
+    [Fact]
+    public async Task ProductionBaseUrlOverride_WithoutTrailingSlash_StillResolvesRelativePaths()
+    {
+        var handler = new CapturingHandler(_ => CreateJsonResponse("""{ "locations": [] }"""));
+        using var httpClient = new HttpClient(handler);
+        var client = new HttpSquareTerminalRestClient(
+            httpClient,
+            Options.Create(new SquareTerminalRestOptions
+            {
+                // 结尾缺 '/'，构造时应自动补齐，否则相对路径会丢掉最后一段
+                ProductionBaseUrlOverride = "https://pos-syd.hotbargain.vip/square-egress/v2"
+            }));
+
+        await client.GetLocationsAsync("Production", "secret-square-token", CancellationToken.None);
+
+        Assert.Equal(
+            "https://pos-syd.hotbargain.vip/square-egress/v2/locations",
+            handler.LastRequest!.RequestUri!.AbsoluteUri);
+    }
+
+    [Fact]
+    public async Task ProductionBaseUrlOverride_DoesNotAffectSandbox()
+    {
+        var handler = new CapturingHandler(_ => CreateJsonResponse("""{ "locations": [] }"""));
+        using var httpClient = new HttpClient(handler);
+        var client = new HttpSquareTerminalRestClient(
+            httpClient,
+            Options.Create(new SquareTerminalRestOptions
+            {
+                ProductionBaseUrlOverride = "https://pos-syd.hotbargain.vip/square-egress/v2/"
+            }));
+
+        await client.GetLocationsAsync("Sandbox", "secret-square-token", CancellationToken.None);
+
+        Assert.Equal(
+            "https://connect.squareupsandbox.com/v2/locations",
+            handler.LastRequest!.RequestUri!.AbsoluteUri);
+    }
+
+    [Fact]
+    public void Constructor_RejectsInvalidProductionBaseUrlOverride()
+    {
+        using var httpClient = new HttpClient(new CapturingHandler(_ => CreateJsonResponse("{}")));
+
+        Assert.Throws<InvalidOperationException>(() => new HttpSquareTerminalRestClient(
+            httpClient,
+            Options.Create(new SquareTerminalRestOptions
+            {
+                ProductionBaseUrlOverride = "not-a-valid-url"
+            })));
+    }
+
+    [Fact]
     public void Constructor_RejectsInvalidSquareVersion()
     {
         using var httpClient = new HttpClient(new CapturingHandler(_ => CreateJsonResponse("{}")));

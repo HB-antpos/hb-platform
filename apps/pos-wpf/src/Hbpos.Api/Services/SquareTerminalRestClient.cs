@@ -117,6 +117,13 @@ public sealed class SquareTerminalRestOptions
 
     public string? ApiVersion { get; set; } = DefaultApiVersion;
 
+    /// <summary>
+    /// 生产环境 Square REST 基址覆盖（可空）。留空时用官方 connect.squareup.com。
+    /// 当源站出口被 Square 的 Cloudflare 按 IP 拦截时，可改为经我方干净 IP 的反代地址，
+    /// 例如 https://pos-syd.hotbargain.vip/square-egress/v2/（务必以 /v2/ 结尾，鉴权头端到端透传）。
+    /// </summary>
+    public string? ProductionBaseUrlOverride { get; set; }
+
     public string GetApiVersion()
     {
         var apiVersion = string.IsNullOrWhiteSpace(ApiVersion)
@@ -161,6 +168,33 @@ public sealed class HttpSquareTerminalRestClient(
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
     private readonly string _squareVersion = options?.Value.GetApiVersion() ??
         SquareTerminalRestOptions.DefaultApiVersion;
+
+    // 生产基址覆盖：非空且合法绝对 http(s) 地址时生效，并补足结尾 '/' 以保证相对路径拼接正确。
+    private readonly Uri? _productionBaseUrlOverride = BuildProductionBaseUrlOverride(
+        options?.Value.ProductionBaseUrlOverride);
+
+    private static Uri? BuildProductionBaseUrlOverride(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            return null;
+        }
+
+        var trimmed = raw.Trim();
+        if (!trimmed.EndsWith('/'))
+        {
+            trimmed += "/";
+        }
+
+        if (!Uri.TryCreate(trimmed, UriKind.Absolute, out var uri) ||
+            (uri.Scheme != Uri.UriSchemeHttps && uri.Scheme != Uri.UriSchemeHttp))
+        {
+            throw new InvalidOperationException(
+                "Square:ProductionBaseUrlOverride must be an absolute http(s) URL ending in '/'.");
+        }
+
+        return uri;
+    }
 
     public Task<IReadOnlyList<SquareLocationDto>> GetLocationsAsync(
         string environment,
@@ -576,11 +610,12 @@ public sealed class HttpSquareTerminalRestClient(
         return request;
     }
 
-    private static Uri GetBaseUri(string environment)
+    private Uri GetBaseUri(string environment)
     {
         return SquareTokenService.NormalizeEnvironment(environment) switch
         {
-            "Production" => new Uri(ProductionBaseUrl),
+            // 生产可用反代地址覆盖官方基址（出口被 Square Cloudflare 拦截时的绕行），Sandbox 不受影响。
+            "Production" => _productionBaseUrlOverride ?? new Uri(ProductionBaseUrl),
             "Sandbox" => new Uri(SandboxBaseUrl),
             _ => throw new ArgumentOutOfRangeException(nameof(environment), environment, "Unsupported Square environment.")
         };
