@@ -90,6 +90,14 @@
   user-select: none;
 }
 
+/* 下一周已经超过日期框上限（下周日）时置灰：再往后不可能有工资单 */
+.payslip-presets .ant-tag.payslip-preset-disabled,
+.payslip-presets .ant-tag.payslip-preset-disabled:hover {
+  background: transparent;
+  color: var(--ant-color-text-disabled, rgba(0, 0, 0, 0.25));
+  cursor: not-allowed;
+}
+
 .payslip-filter-spacer {
   flex: 1 1 auto;
 }

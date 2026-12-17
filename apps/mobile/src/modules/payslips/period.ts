@@ -1,5 +1,5 @@
 // 工资单列表的日期口径：默认按上班日期（工资周期与区间有重叠）筛选，可切换成发薪日期（MYOB Payment Date）。
-// 预设为上周 / 本周 / 下周（周一到周日）、最近一周 / 最近两周 / 近 3 个月（90 天）/ 本财年；区间与口径无关，由后端按口径过滤。
+// 预设为上一周 / 本周 / 下一周（周一到周日；上一周 / 下一周以当前显示的那一周为基准翻页）、最近一周 / 最近两周 / 近 3 个月（90 天）/ 本财年；区间与口径无关，由后端按口径过滤。
 // 澳洲财年 7/1 至次年 6/30。全部用 yyyy-MM-dd 字符串 + UTC 日历运算，不受设备时区与夏令时影响。
 
 import type { PayslipDateBasis } from "./types";
@@ -94,9 +94,53 @@ export function formatPayslipWeeks(
   return span.week === span.endWeek ? t("weeks.single", { ...span }) : t("weeks.range", { ...span });
 }
 
-/** 预设区间起始日所在的周号，写在「上周 / 本周 / 下周」按钮上；与列表里的年周同一算法。 */
+/** 预设区间起始日所在的周号，写在「本周」按钮上；与列表里的年周同一算法。 */
 export function payslipPresetWeek(preset: PayslipPreset, today: string): number | undefined {
   return isoWeekOf(resolvePreset(preset, today).from)?.week;
+}
+
+/** 往前一周 / 往后一周。 */
+export type PayslipWeekStep = -1 | 1;
+
+/** 「上一周 / 下一周」两个按钮占用 previousWeek / nextWeek 的位置；其余预设返回 null（与 Web 一致）。 */
+export function payslipPresetStep(preset: PayslipPreset): PayslipWeekStep | null {
+  return preset === "previousWeek" ? -1 : preset === "nextWeek" ? 1 : null;
+}
+
+/** 区间是否正好是一整周（周一到周日）。 */
+function isWholeWeek(range: PayslipDateRange): boolean {
+  return isValidIsoDate(range.from) && isValidIsoDate(range.to) && mondayOf(range.from) === range.from && addDays(range.from, 6) === range.to;
+}
+
+/**
+ * 「上一周 / 下一周」按钮的目标区间（周一到周日）：
+ * - 当前显示的正好是一整周时，以这一周为基准往前 / 往后一周，可以连着点、一周一周地翻；
+ * - 其它区间（最近一周、最近两周、财年、自定义的非整周）以本周为基准，也就是日历上的上周 / 下周。
+ */
+export function stepPayslipWeek(range: PayslipDateRange, step: PayslipWeekStep, today: string): PayslipDateRange {
+  const start = addDays(isWholeWeek(range) ? range.from : mondayOf(today), step * 7);
+  return { from: start, to: addDays(start, 6) };
+}
+
+/** 区间起始日所在的周号，写在「上一周 / 下一周」按钮上。 */
+export function payslipRangeWeek(range: PayslipDateRange): number | undefined {
+  return isoWeekOf(range.from)?.week;
+}
+
+/** 目标那一周超过下周日就不能再往后翻：再往后不可能有工资单（与 Web 日期框上限一致）。 */
+export function canStepPayslipWeek(target: PayslipDateRange, today: string): boolean {
+  return target.to <= addDays(mondayOf(today), 13);
+}
+
+/** 区间正好等于某个预设时返回它（翻页后落在本周就高亮「本周」）；否则 null。 */
+export function matchPreset(range: PayslipDateRange, today: string): PayslipPreset | null {
+  return (
+    PAYSLIP_PRESETS.find((preset) => {
+      if (preset === "custom") return false;
+      const resolved = resolvePreset(preset, today);
+      return resolved.from === range.from && resolved.to === range.to;
+    }) ?? null
+  );
 }
 
 /** 今天所在澳洲财年的第一天（7 月 1 日）。 */

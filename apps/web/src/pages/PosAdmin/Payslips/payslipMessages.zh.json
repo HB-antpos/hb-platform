@@ -22,9 +22,9 @@
       "search": "搜索员工姓名 / MYOB 编号",
       "presetAria": "快速选择日期区间",
       "presets": {
-        "previousWeek": "上周 第{{week}}周",
+        "previousWeek": "上一周 第{{week}}周",
         "currentWeek": "本周 第{{week}}周",
-        "nextWeek": "下周 第{{week}}周",
+        "nextWeek": "下一周 第{{week}}周",
         "lastWeek": "最近一周",
         "last2Weeks": "最近两周",
         "last3Months": "近 3 个月",

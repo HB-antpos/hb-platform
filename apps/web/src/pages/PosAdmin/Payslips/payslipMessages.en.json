@@ -22,7 +22,7 @@
       "search": "Search employee name / MYOB ID",
       "presetAria": "Quick date ranges",
       "presets": {
-        "previousWeek": "Last week · Wk {{week}}",
+        "previousWeek": "Prev week · Wk {{week}}",
         "currentWeek": "This week · Wk {{week}}",
         "nextWeek": "Next week · Wk {{week}}",
         "lastWeek": "Last 7 days",

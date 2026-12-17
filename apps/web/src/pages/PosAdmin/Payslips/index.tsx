@@ -28,6 +28,7 @@ import {
   PAYSLIP_PRESETS,
   allCompaniesFailed,
   buildPayslipCompanyNotices,
+  canStepPayslipWeek,
   classifyPayslipError,
   firstFailureKind,
   formatMoney,
@@ -36,9 +37,12 @@ import {
   latestPayslipDate,
   matchPayslipPreset,
   mergePayslipStoreOptions,
+  payslipPresetStep,
   payslipPresetWeek,
+  payslipRangeWeek,
   payslipRowKey,
   resolvePayslipPreset,
+  stepPayslipWeek,
   summarizePayslipSync,
   sydneyToday,
   validatePayslipRange,
@@ -568,11 +572,34 @@ export default function PayslipsPage() {
               />
             </div>
             <div className="payslip-presets" role="group" aria-label={t('payslips.filters.presetAria')}>
-              {PAYSLIP_PRESETS.map((preset) => (
-                <Tag.CheckableTag key={preset} checked={activePreset === preset} onChange={() => setRange(resolvePayslipPreset(preset, today))}>
-                  {t(presetLabelKey(preset), { week: payslipPresetWeek(preset, today) })}
-                </Tag.CheckableTag>
-              ))}
+              {PAYSLIP_PRESETS.map((preset) => {
+                const step = payslipPresetStep(preset)
+                if (step) {
+                  // 上一周 / 下一周：以当前显示的这一周为基准翻页，按钮上写目标周的周号；只是翻页，不高亮
+                  const target = stepPayslipWeek(range.from, range.to, step, today)
+                  const disabled = !canStepPayslipWeek(target, today)
+                  return (
+                    <Tag.CheckableTag
+                      key={preset}
+                      checked={false}
+                      className={disabled ? 'payslip-preset-disabled' : undefined}
+                      aria-disabled={disabled}
+                      onChange={() => {
+                        if (!disabled) {
+                          setRange(target)
+                        }
+                      }}
+                    >
+                      {t(presetLabelKey(preset), { week: payslipRangeWeek(target) })}
+                    </Tag.CheckableTag>
+                  )
+                }
+                return (
+                  <Tag.CheckableTag key={preset} checked={activePreset === preset} onChange={() => setRange(resolvePayslipPreset(preset, today))}>
+                    {t(presetLabelKey(preset), { week: payslipPresetWeek(preset, today) })}
+                  </Tag.CheckableTag>
+                )
+              })}
             </div>
             {canViewAll && data && !wholePageFailed ? (
               <div className="payslip-views" role="group" aria-label={t('payslips.view.aria')}>

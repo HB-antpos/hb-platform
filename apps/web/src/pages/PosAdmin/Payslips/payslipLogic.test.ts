@@ -28,13 +28,17 @@ import {
   isValidEmailAddress,
   latestPayslipDate,
   buildPayslipPdfFilename,
+  canStepPayslipWeek,
   matchPayslipPreset,
   mergePayslipStoreOptions,
   paperLineCells,
   payslipRowKey,
+  payslipPresetStep,
   payslipPresetWeek,
+  payslipRangeWeek,
   payslipWeekSpan,
   resolvePayslipPreset,
+  stepPayslipWeek,
   summarizePayslipSync,
   sydneyToday,
   validatePayslipRange,
@@ -63,6 +67,37 @@ assert.deepEqual(presetWeeks('2026-12-17'), [50, 51, 52])
 assert.deepEqual(presetWeeks('2027-01-04'), [53, 1, 2])
 assert.equal(matchPayslipPreset('2026-12-07', '2026-12-13', '2026-12-17'), 'previousWeek')
 assert.equal(matchPayslipPreset('2026-12-14', '2026-12-20', '2026-12-17'), 'currentWeek')
+
+// 上一周 / 下一周：占 previousWeek / nextWeek 的位置，以当前显示的那一周为基准翻页
+assert.deepEqual(PAYSLIP_PRESETS.map(payslipPresetStep), [-1, null, 1, null, null, null, null, null])
+{
+  const today = '2026-12-17'
+  // 默认显示上周（第 50 周）：上一周是第 49 周、下一周是第 51 周
+  const prev = stepPayslipWeek('2026-12-07', '2026-12-13', -1, today)
+  const next = stepPayslipWeek('2026-12-07', '2026-12-13', 1, today)
+  assert.deepEqual(prev, { from: '2026-11-30', to: '2026-12-06' })
+  assert.deepEqual(next, { from: '2026-12-14', to: '2026-12-20' })
+  assert.deepEqual([payslipRangeWeek(prev), payslipRangeWeek(next)], [49, 51])
+  // 连着点上一周：一周一周往前翻，能翻过年
+  let week = { from: '2026-12-07', to: '2026-12-13' }
+  for (let i = 0; i < 50; i += 1) {
+    week = stepPayslipWeek(week.from, week.to, -1, today)
+  }
+  assert.deepEqual(week, { from: '2025-12-22', to: '2025-12-28' })
+  assert.equal(payslipRangeWeek(week), 52)
+  // 不是整周（最近两周、财年、自定义的半周）时以本周为基准，也就是日历上的上周 / 下周
+  for (const [from, to] of [['2026-12-03', '2026-12-17'], ['2026-07-01', '2026-12-17'], ['2026-12-08', '2026-12-14'], ['2026-12-07', '2026-12-20']]) {
+    assert.deepEqual(stepPayslipWeek(from, to, -1, today), resolvePayslipPreset('previousWeek', today), `${from}~${to}`)
+    assert.deepEqual(stepPayslipWeek(from, to, 1, today), resolvePayslipPreset('nextWeek', today), `${from}~${to}`)
+  }
+  // 区间不完整时也退回本周为基准，不会算出非法日期
+  assert.deepEqual(stepPayslipWeek('', '', 1, today), resolvePayslipPreset('nextWeek', today))
+  // 往后最多翻到下周：显示本周时还能点下一周，显示下周时下一周置灰
+  assert.equal(canStepPayslipWeek(stepPayslipWeek('2026-12-14', '2026-12-20', 1, today), today), true)
+  assert.equal(canStepPayslipWeek(stepPayslipWeek('2026-12-21', '2026-12-27', 1, today), today), false)
+  // 往前没有下限
+  assert.equal(canStepPayslipWeek(stepPayslipWeek('2026-12-21', '2026-12-27', -1, today), today), true)
+}
 
 // 最近一周：今天往前 7 天（含首尾 8 天），不是上周。
 assert.deepEqual(resolvePayslipPreset('lastWeek', '2026-11-02'), { from: '2026-10-26', to: '2026-11-02' })

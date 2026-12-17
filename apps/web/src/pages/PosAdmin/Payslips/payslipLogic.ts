@@ -117,9 +117,42 @@ export function resolvePayslipPreset(preset: PayslipPresetKey, today: string): {
   }
 }
 
-/** 预设区间起始日所在的周号，写在「上周 / 本周 / 下周」按钮上；与列表里的年周同一算法。 */
+/** 预设区间起始日所在的周号，写在「本周」按钮上；与列表里的年周同一算法。 */
 export function payslipPresetWeek(preset: PayslipPresetKey, today: string): number {
   return isoWeekOf(resolvePayslipPreset(preset, today).from).week
+}
+
+/** 往前一周 / 往后一周。 */
+export type PayslipWeekStep = -1 | 1
+
+/** 「上一周 / 下一周」两个按钮占用 previousWeek / nextWeek 的位置；其余预设返回 null。 */
+export function payslipPresetStep(preset: PayslipPresetKey): PayslipWeekStep | null {
+  return preset === 'previousWeek' ? -1 : preset === 'nextWeek' ? 1 : null
+}
+
+/** 区间是否正好是一整周（周一到周日）。 */
+function isWholeWeek(from: string, to: string): boolean {
+  return validatePayslipRange(from, to) === 'ok' && mondayOf(from) === from && inclusiveDays(from, to) === 7
+}
+
+/**
+ * 「上一周 / 下一周」按钮的目标区间（周一到周日）：
+ * - 当前显示的正好是一整周时，以这一周为基准往前 / 往后一周，可以连着点、一周一周地翻；
+ * - 其它区间（最近两周、财年、自定义的非整周）以本周为基准，也就是日历上的上周 / 下周。
+ */
+export function stepPayslipWeek(from: string, to: string, step: PayslipWeekStep, today: string): { from: string; to: string } {
+  const start = addDays(isWholeWeek(from, to) ? from : mondayOf(today), step * 7)
+  return { from: start, to: addDays(start, 6) }
+}
+
+/** 区间起始日所在的周号，写在「上一周 / 下一周」按钮上。 */
+export function payslipRangeWeek(range: { from: string }): number {
+  return isoWeekOf(range.from).week
+}
+
+/** 目标那一周超过日期框的上限（下周日）就不能再往后翻：再往后不可能有工资单。 */
+export function canStepPayslipWeek(target: { to: string }, today: string): boolean {
+  return target.to <= latestPayslipDate(today)
 }
 
 /** 当前区间恰好等于某个预设时返回它（用来高亮预设标签）；自定义区间返回 null。 */

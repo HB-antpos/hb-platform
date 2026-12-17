@@ -2,18 +2,23 @@ import assert from "node:assert/strict";
 import { isoWeekNumber } from "../attendance/payroll-hours";
 import {
   addDays,
+  canStepPayslipWeek,
   DEFAULT_PAYSLIP_DATE_BASIS,
   DEFAULT_PAYSLIP_PRESETS,
   fiscalYearStart,
   formatPayslipWeeks,
   isValidIsoDate,
   localTodayIso,
+  matchPreset,
   normalizeCustomRange,
   PAYSLIP_DATE_BASES,
   PAYSLIP_PRESETS,
+  payslipPresetStep,
   payslipPresetWeek,
+  payslipRangeWeek,
   payslipWeekSpan,
   resolvePreset,
+  stepPayslipWeek,
 } from "./period";
 
 // 默认按上班日期筛上周；切到发薪日期默认本周（与 Web 一致）。
@@ -80,6 +85,38 @@ for (let date = "2025-01-01"; date <= "2027-12-31"; date = addDays(date, 1)) {
 const presetWeeks = (today: string) => PAYSLIP_PRESETS.slice(0, 3).map((preset) => payslipPresetWeek(preset, today));
 assert.deepEqual(presetWeeks("2026-12-17"), [50, 51, 52]);
 assert.deepEqual(presetWeeks("2027-01-04"), [53, 1, 2]);
+
+// 上一周 / 下一周：占 previousWeek / nextWeek 的位置，以当前显示的那一周为基准翻页（与 Web 一致）
+assert.deepEqual(PAYSLIP_PRESETS.map(payslipPresetStep), [-1, null, 1, null, null, null, null, null]);
+{
+  const today = "2026-12-17";
+  const shown = { from: "2026-12-07", to: "2026-12-13" };
+  const prev = stepPayslipWeek(shown, -1, today);
+  const next = stepPayslipWeek(shown, 1, today);
+  assert.deepEqual(prev, { from: "2026-11-30", to: "2026-12-06" });
+  assert.deepEqual(next, { from: "2026-12-14", to: "2026-12-20" });
+  assert.deepEqual([payslipRangeWeek(prev), payslipRangeWeek(next)], [49, 51]);
+  // 翻到本周就高亮「本周」；翻到别的周没有对应预设（存成自定义区间）；翻回上周对上默认预设
+  assert.equal(matchPreset(next, today), "currentWeek");
+  assert.equal(matchPreset(prev, today), null);
+  assert.equal(matchPreset(stepPayslipWeek(prev, 1, today), today), "previousWeek");
+  // 连着点上一周：一周一周往前翻，能翻过年
+  let week = shown;
+  for (let i = 0; i < 50; i += 1) week = stepPayslipWeek(week, -1, today);
+  assert.deepEqual(week, { from: "2025-12-22", to: "2025-12-28" });
+  assert.equal(payslipRangeWeek(week), 52);
+  // 不是整周（最近一周、最近两周、财年、自定义的半周）时以本周为基准，也就是日历上的上周 / 下周
+  for (const preset of ["oneWeek", "twoWeeks", "threeMonths", "fiscalYear"] as const) {
+    const range = resolvePreset(preset, today);
+    assert.deepEqual(stepPayslipWeek(range, -1, today), resolvePreset("previousWeek", today), preset);
+    assert.deepEqual(stepPayslipWeek(range, 1, today), resolvePreset("nextWeek", today), preset);
+  }
+  assert.deepEqual(stepPayslipWeek({ from: "2026-12-08", to: "2026-12-14" }, 1, today), resolvePreset("nextWeek", today));
+  // 往后最多翻到下周：显示本周时还能点下一周，显示下周时下一周置灰；往前没有下限
+  assert.equal(canStepPayslipWeek(stepPayslipWeek(resolvePreset("currentWeek", today), 1, today), today), true);
+  assert.equal(canStepPayslipWeek(stepPayslipWeek(resolvePreset("nextWeek", today), 1, today), today), false);
+  assert.equal(canStepPayslipWeek(stepPayslipWeek(resolvePreset("nextWeek", today), -1, today), today), true);
+}
 // 文案：单周 / 同年多周 / 跨年各选一个键
 const weekKey = (start: string | null, end: string | null) => formatPayslipWeeks((key) => key, start, end);
 assert.equal(weekKey("2026-12-07", "2026-12-13"), "weeks.single");
