@@ -9,6 +9,8 @@ import {
   describeMailAccount,
   displayMailSender,
   formatMailTime,
+  isGmailAddress,
+  isGmailAppPassword,
   isMailDraftDirty,
   parseRecipients,
   sortMailFolders,
@@ -97,5 +99,11 @@ assert.equal(normalizeMailPage({ items: [{ uid: "1", subject: "s", isRead: true 
 const normalized = normalizeMailDetail({ uid: "1", from: { address: "a@x.com" }, attachments: [{ index: 0, fileName: "f.pdf", sizeBytes: 5 }] });
 assert.equal(normalized.attachments[0].contentType, "application/octet-stream");
 assert.equal(normalized.to.length, 0);
+
+// Gmail：只认真正的 Gmail 后缀；专用密码 16 位，复制时带的空格（含不换行空格）不算。
+assert.ok([" Amy@Gmail.com ", "amy@googlemail.com"].every(isGmailAddress));
+assert.ok(!["amy@hotbargain.com.au", "amy@gmail.com.evil.net", "gmail.com@hotbargain.com.au", "amy@notgmail.com", ""].some(isGmailAddress));
+assert.ok(["abcdefghijklmnop", " abcd efgh\u00a0ijkl mnop "].every(isGmailAppPassword));
+assert.ok(!["MyPassword1", "abcd efgh ijkl", ""].some(isGmailAppPassword));
 
 console.log("mail logic tests passed");

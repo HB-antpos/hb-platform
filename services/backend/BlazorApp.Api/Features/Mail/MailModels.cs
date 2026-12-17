@@ -5,6 +5,8 @@ public static class MailErrorCodes
 {
     public const string Disabled = "MAIL_DISABLED";
     public const string InvalidRequest = "MAIL_INVALID_REQUEST";
+    /// <summary>既不是公司邮箱也不是 Gmail，不支持接入。</summary>
+    public const string UnsupportedAddress = "MAIL_ADDRESS_UNSUPPORTED";
     public const string Forbidden = "MAIL_FORBIDDEN";
     public const string NotFound = "MAIL_NOT_FOUND";
     public const string Conflict = "MAIL_CONFLICT";

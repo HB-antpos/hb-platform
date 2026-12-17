@@ -9,6 +9,15 @@ export const MAIL_PAGE_SIZE = 20;
 
 const EMAIL_PATTERN = /^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/;
 
+/** Google 生成应用专用密码的页面。 */
+export const GMAIL_APP_PASSWORD_URL = "https://myaccount.google.com/apppasswords";
+
+/** 与后端 MailServers.IsGmail 一致。 */
+export const isGmailAddress = (address: string): boolean => /@(gmail|googlemail)\.com$/i.test(address.trim());
+
+/** 应用专用密码固定 16 位；Google 页面上分四组显示，复制过来会带空格。 */
+export const isGmailAppPassword = (password: string): boolean => password.replace(/\s/g, "").length === 16;
+
 export function isValidMailAddress(value: string): boolean {
   return value.length <= 254 && EMAIL_PATTERN.test(value);
 }

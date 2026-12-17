@@ -10,7 +10,8 @@ namespace BlazorApp.Api.Features.Mail;
 
 /// <summary>
 /// <see cref="IMailGateway"/> 的 MailKit 实现：每次调用开一条 IMAP / SMTP 连接，用完即关（App 请求稀疏，不做连接池，
-/// 也就不会长期占着邮件服务器的并发连接数）。服务器是 cPanel 的 Dovecot，没有 SPECIAL-USE，所以文件夹按名字兜底查找。
+/// 也就不会长期占着邮件服务器的并发连接数）。连哪台由 <see cref="MailServers"/> 按地址后缀决定：
+/// 公司的 cPanel Dovecot 没有 SPECIAL-USE，文件夹按名字查找；Gmail 的文件夹名跟着界面语言变，按用途查找。
 /// 注意：这个类只做协议翻译，不做权限判断、不碰数据库；密码只在调用栈里存在。
 /// </summary>
 public sealed class MailKitGateway : IMailGateway
@@ -28,6 +29,12 @@ public sealed class MailKitGateway : IMailGateway
     private static readonly Dictionary<string, string> DisplayNames = new()
     {
         ["inbox"] = "收件箱", ["sent"] = "已发送", ["drafts"] = "草稿", ["trash"] = "已删除", ["junk"] = "垃圾邮件", ["archive"] = "归档",
+    };
+
+    // Gmail 没有「归档」文件夹（归档 = 只留在「所有邮件」里），所以不列。
+    private static readonly Dictionary<string, SpecialFolder> GmailFolders = new()
+    {
+        ["sent"] = SpecialFolder.Sent, ["drafts"] = SpecialFolder.Drafts, ["trash"] = SpecialFolder.Trash, ["junk"] = SpecialFolder.Junk,
     };
 
     private readonly MailOptions _options;
@@ -214,12 +221,19 @@ public sealed class MailKitGateway : IMailGateway
         return await Guard(async () =>
         {
             var message = BuildMessage(outgoing);
+            var server = MailServers.For(_options, outgoing.From.Address);
             using (var smtp = new SmtpClient { Timeout = _options.ConnectTimeoutSeconds * 1000 })
             {
-                await smtp.ConnectAsync(_options.Host, _options.SmtpPort, SecureSocketOptions.SslOnConnect, cancellationToken);
+                await smtp.ConnectAsync(server.SmtpHost, server.SmtpPort, SecureSocketOptions.SslOnConnect, cancellationToken);
                 await smtp.AuthenticateAsync(outgoing.From.Address, outgoing.From.Password, cancellationToken);
                 await smtp.SendAsync(message, cancellationToken);
                 await smtp.DisconnectAsync(true, cancellationToken);
+            }
+
+            // Gmail 发信后自己会存进「已发送」，再存一份就重复了。
+            if (server.SavesSentCopy)
+            {
+                return new MailSendOutcome(message.MessageId ?? string.Empty, true);
             }
 
             // 信已发出；存「已发送」副本失败只记结果，不当作发信失败（否则用户会重发，收件人收到两封）。
@@ -271,10 +285,11 @@ public sealed class MailKitGateway : IMailGateway
 
     private async Task<ImapClient> OpenImapAsync(MailCredentials credentials, CancellationToken cancellationToken)
     {
+        var server = MailServers.For(_options, credentials.Address);
         var client = new ImapClient { Timeout = _options.ConnectTimeoutSeconds * 1000 };
         try
         {
-            await client.ConnectAsync(_options.Host, _options.ImapPort, SecureSocketOptions.SslOnConnect, cancellationToken);
+            await client.ConnectAsync(server.ImapHost, server.ImapPort, SecureSocketOptions.SslOnConnect, cancellationToken);
             await client.AuthenticateAsync(credentials.Address, credentials.Password, cancellationToken);
             return client;
         }
@@ -285,11 +300,17 @@ public sealed class MailKitGateway : IMailGateway
         }
     }
 
-    private static async Task<IMailFolder?> FindFolderAsync(ImapClient client, string key, CancellationToken cancellationToken)
+    internal static async Task<IMailFolder?> FindFolderAsync(ImapClient client, string key, CancellationToken cancellationToken)
     {
         if (key == "inbox")
         {
             return client.Inbox;
+        }
+
+        // 有 X-GM-EXT-1 的是 Gmail：只按用途找。不退回按名字找，因为用户自己建的标签也可能叫 Sent / Archive。
+        if (client.Capabilities.HasFlag(ImapCapabilities.GMailExt1))
+        {
+            return GmailFolders.TryGetValue(key, out var special) ? client.GetFolder(special) : null;
         }
 
         var names = FolderNames[key];
@@ -363,6 +384,11 @@ public sealed class MailKitGateway : IMailGateway
         catch (MailGatewayException)
         {
             throw;
+        }
+        catch (AuthenticationException ex) when (ex.Message.Contains("simultaneous connections", StringComparison.OrdinalIgnoreCase))
+        {
+            // Gmail 同时连接太多时也在登录这一步拒绝；密码没错，不能标成登录失败。
+            throw new MailGatewayException(MailGatewayFailure.Unavailable, "邮箱现在太忙，请稍后再试", ex);
         }
         catch (AuthenticationException ex)
         {
