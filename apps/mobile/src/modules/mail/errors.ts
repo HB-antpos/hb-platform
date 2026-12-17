@@ -24,6 +24,9 @@ function mailErrorCode(error: unknown): string | undefined {
 /** 邮箱登录被拒（后端 409 MAIL_AUTH_FAILED）：页面据此提示「重新输入密码」。 */
 export const isMailAuthFailed = (error: unknown): boolean => mailErrorCode(error) === "MAIL_AUTH_FAILED";
 
+/** 接入时填了公司邮箱和 Gmail 以外的地址。 */
+export const isMailAddressUnsupported = (error: unknown): boolean => mailErrorCode(error) === "MAIL_ADDRESS_UNSUPPORTED";
+
 /** 翻译没成时写在信里的那句短话。 */
 export function mailTranslateErrorKey(error: unknown): string {
   const code = mailErrorCode(error);

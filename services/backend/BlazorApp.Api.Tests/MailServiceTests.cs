@@ -22,7 +22,8 @@ public sealed class MailServiceTests : IDisposable
     private readonly SqliteConnection _connection;
     private readonly SqlSugarClient _db;
     private readonly FakeGateway _gateway = new();
-    private readonly MailOptions _options = new();
+    // x.com / b.com 是下面用例里的假公司后缀。
+    private readonly MailOptions _options = new() { CompanyDomains = "hotbargain.com.au, x.com,b.com" };
     private readonly MailService _service;
 
     private static readonly MailActor Admin = new("guid-admin", "admin", "Head Office", true, [], true, true);
@@ -191,6 +192,98 @@ public sealed class MailServiceTests : IDisposable
 
         Assert.True((await _service.DisconnectPersonalAsync(me, first, default)).Success);
         Assert.Equal([second, storeId], (await _service.ListMyAccountsAsync(me, default)).Data!.Select(a => a.Id));
+    }
+
+    // ───────────────────────── Gmail ─────────────────────────
+
+    [Fact]
+    public async Task Gmail可以和公司邮箱同时接_专用密码去掉空格再登录和保存()
+    {
+        var me = Manager("S001");
+        Assert.True((await _service.ConnectPersonalAsync(me, new() { Address = "amy@hotbargain.com.au", Password = "pw with space" }, default)).Success);
+        Assert.Equal("pw with space", _gateway.LastLogin!.Password); // 公司邮箱的密码一个字都不动
+
+        var gmail = await _service.ConnectPersonalAsync(me, new() { Address = "Amy@Gmail.com", Password = " abcd efgh\u00a0ijkl mnop " }, default);
+        Assert.True(gmail.Success, gmail.Message);
+        Assert.Equal(new MailCredentials("amy@gmail.com", "abcdefghijklmnop"), _gateway.LastLogin);
+        var row = await _db.Queryable<MailAccount>().FirstAsync(a => a.Address == "amy@gmail.com");
+        Assert.Equal("abcdefghijklmnop", new ReversingProtector().Unprotect(row.EncryptedPassword));
+        Assert.Equal(2, (await _service.ListMyAccountsAsync(me, default)).Data!.Count);
+    }
+
+    [Fact]
+    public async Task 平时的Gmail密码_不支持的后缀_分店接Gmail_都不拿去试登录()
+    {
+        var me = Manager("S001");
+        var normal = await _service.ConnectPersonalAsync(me, new() { Address = "amy@gmail.com", Password = "MyPassword1" }, default);
+        Assert.Equal(MailErrorCodes.InvalidRequest, normal.ErrorCode);
+        Assert.Contains("应用专用密码", normal.Message);
+
+        foreach (var address in new[] { "amy@outlook.com", "amy@gmail.com.evil.net", "amy@nothotbargain.com.au" })
+        {
+            var denied = await _service.ConnectPersonalAsync(me, new() { Address = address, Password = "abcdefghijklmnop" }, default);
+            Assert.Equal(MailErrorCodes.UnsupportedAddress, denied.ErrorCode);
+        }
+
+        var store = await _service.UpsertStoreAccountAsync(Admin, new() { StoreCode = "S001", Address = "s001@gmail.com", Password = "abcdefghijklmnop" }, default);
+        Assert.Equal(MailErrorCodes.UnsupportedAddress, store.ErrorCode);
+        Assert.Equal(0, _gateway.LoginChecks);
+        Assert.Equal(0, await _db.Queryable<MailAccount>().CountAsync());
+    }
+
+    [Fact]
+    public void 按地址选服务器_只有Gmail连Google_已发送由Gmail自己存()
+    {
+        foreach (var address in new[] { "amy@gmail.com", "AMY@GMAIL.COM", "amy@googlemail.com" })
+        {
+            var gmail = MailServers.For(_options, address);
+            Assert.Equal(("imap.gmail.com", 993, "smtp.gmail.com", 465, true),
+                (gmail.ImapHost, gmail.ImapPort, gmail.SmtpHost, gmail.SmtpPort, gmail.SavesSentCopy));
+        }
+
+        foreach (var address in new[] { "amy@hotbargain.com.au", "gmail.com@hotbargain.com.au", "amy@gmail.com.evil.net" })
+        {
+            var company = MailServers.For(_options, address);
+            Assert.Equal((_options.Host, _options.Host, false), (company.ImapHost, company.SmtpHost, company.SavesSentCopy));
+        }
+    }
+
+    [Fact]
+    public async Task Gmail文件夹按用途找_界面语言和同名标签都不影响_公司邮箱仍按名字找()
+    {
+        // 中文界面的 Gmail：系统文件夹名是中文，用户自己还建了叫 Sent 和 Archive 的标签。
+        await using (var gmail = await FakeImapServer.StartAsync("IMAP4rev1 NAMESPACE SPECIAL-USE X-GM-EXT-1 AUTH=PLAIN",
+            ("\\HasNoChildren", "INBOX"), ("\\HasNoChildren", "Sent"), ("\\HasNoChildren", "Archive"),
+            ("\\HasNoChildren \\Sent", "[Gmail]/&XfJT0ZAB-"), ("\\HasNoChildren \\Trash", "[Gmail]/&XfJSIJZk-"),
+            ("\\HasNoChildren \\All", "[Gmail]/&YkBnCZCuTvY-")))
+        using (var client = await gmail.ConnectAsync())
+        {
+            Assert.Equal("[Gmail]/已发送", (await MailKitGateway.FindFolderAsync(client, "sent", default))!.FullName);
+            Assert.Equal("[Gmail]/已删除", (await MailKitGateway.FindFolderAsync(client, "trash", default))!.FullName);
+            Assert.NotNull(await MailKitGateway.FindFolderAsync(client, "inbox", default));
+            // Gmail 没有归档文件夹；用户在 Gmail 设置里隐藏了的（这里是草稿）当作没有。
+            Assert.Null(await MailKitGateway.FindFolderAsync(client, "archive", default));
+            Assert.Null(await MailKitGateway.FindFolderAsync(client, "drafts", default));
+        }
+
+        await using (var company = await FakeImapServer.StartAsync("IMAP4rev1 NAMESPACE AUTH=PLAIN",
+            ("\\HasNoChildren", "INBOX"), ("\\HasNoChildren", "INBOX/Sent"), ("\\HasNoChildren", "INBOX/Archive")))
+        using (var client = await company.ConnectAsync())
+        {
+            Assert.Equal("INBOX/Sent", (await MailKitGateway.FindFolderAsync(client, "sent", default))!.FullName);
+            Assert.Equal("INBOX/Archive", (await MailKitGateway.FindFolderAsync(client, "archive", default))!.FullName);
+        }
+    }
+
+    [Fact]
+    public async Task Gmail连接太多不算密码错()
+    {
+        var busy = await Assert.ThrowsAsync<MailGatewayException>(() => MailKitGateway.Guard<int>(
+            () => throw new MailKit.Security.AuthenticationException("[ALERT] Too many simultaneous connections. (Failure)")));
+        Assert.Equal(MailGatewayFailure.Unavailable, busy.Kind);
+        var wrong = await Assert.ThrowsAsync<MailGatewayException>(() => MailKitGateway.Guard<int>(
+            () => throw new MailKit.Security.AuthenticationException("[AUTHENTICATIONFAILED] Invalid credentials (Failure)")));
+        Assert.Equal(MailGatewayFailure.AuthFailed, wrong.Kind);
     }
 
     // ───────────────────────── 登录被拒 ─────────────────────────
@@ -420,15 +513,86 @@ public sealed class MailServiceTests : IDisposable
         public string Unprotect(string protectedPassword) => new(protectedPassword["enc:".Length..].Reverse().ToArray());
     }
 
+    /// <summary>本机假 IMAP 服务器：只会登录、NAMESPACE 和 LIST，够真的 MailKit 客户端找文件夹用。</summary>
+    private sealed class FakeImapServer : IAsyncDisposable
+    {
+        private readonly System.Net.Sockets.TcpListener _listener = new(System.Net.IPAddress.Loopback, 0);
+        private Task _serving = Task.CompletedTask;
+
+        public static Task<FakeImapServer> StartAsync(string capabilities, params (string Flags, string Name)[] folders)
+        {
+            var server = new FakeImapServer();
+            server._listener.Start();
+            server._serving = server.ServeAsync(capabilities, folders);
+            return Task.FromResult(server);
+        }
+
+        public async Task<MailKit.Net.Imap.ImapClient> ConnectAsync()
+        {
+            var client = new MailKit.Net.Imap.ImapClient { Timeout = 5000 };
+            await client.ConnectAsync("127.0.0.1", ((System.Net.IPEndPoint)_listener.LocalEndpoint).Port, MailKit.Security.SecureSocketOptions.None);
+            await client.AuthenticateAsync("u", "p");
+            return client;
+        }
+
+        private async Task ServeAsync(string capabilities, (string Flags, string Name)[] folders)
+        {
+            using var tcp = await _listener.AcceptTcpClientAsync();
+            using var reader = new StreamReader(tcp.GetStream());
+            await using var writer = new StreamWriter(tcp.GetStream()) { NewLine = "\r\n", AutoFlush = true };
+            await writer.WriteLineAsync("* OK ready");
+            while (await reader.ReadLineAsync() is { } line)
+            {
+                var parts = line.Split(' ', 3);
+                var args = parts.Length > 2 ? parts[2] : "";
+                switch (parts[1].ToUpperInvariant())
+                {
+                    case "CAPABILITY":
+                        await writer.WriteLineAsync($"* CAPABILITY {capabilities}");
+                        break;
+                    case "AUTHENTICATE":
+                        await writer.WriteLineAsync("+ ");
+                        await reader.ReadLineAsync();
+                        break;
+                    case "NAMESPACE":
+                        await writer.WriteLineAsync("* NAMESPACE ((\"\" \"/\")) NIL NIL");
+                        break;
+                    case "LIST":
+                        // 只要特殊文件夹：LIST (SPECIAL-USE) "" "*"；单查收件箱：LIST "" "INBOX"；其余列全部。
+                        var specialOnly = args.Contains("SPECIAL-USE", StringComparison.OrdinalIgnoreCase);
+                        var inboxOnly = args.EndsWith("INBOX", StringComparison.OrdinalIgnoreCase) || args.EndsWith("\"INBOX\"", StringComparison.OrdinalIgnoreCase);
+                        foreach (var (flags, name) in folders)
+                        {
+                            if (specialOnly && !flags.Contains(' ')) continue;
+                            if (inboxOnly && name != "INBOX") continue;
+                            await writer.WriteLineAsync($"* LIST ({flags}) \"/\" \"{name}\"");
+                        }
+
+                        break;
+                }
+
+                await writer.WriteLineAsync($"{parts[0]} OK done");
+            }
+        }
+
+        public async ValueTask DisposeAsync()
+        {
+            _listener.Stop();
+            try { await _serving.WaitAsync(TimeSpan.FromSeconds(5)); } catch (Exception) { }
+        }
+    }
+
     private sealed class FakeGateway : IMailGateway
     {
         public int LoginChecks, ListCalls, SendCalls;
         public MailGatewayException? LoginFailure, ListFailure, SendFailure;
         public MailOutgoing? LastOutgoing;
+        public MailCredentials? LastLogin;
 
         public Task CheckLoginAsync(MailCredentials credentials, CancellationToken ct)
         {
             LoginChecks++;
+            LastLogin = credentials;
             return LoginFailure is null ? Task.CompletedTask : Task.FromException(LoginFailure);
         }
 

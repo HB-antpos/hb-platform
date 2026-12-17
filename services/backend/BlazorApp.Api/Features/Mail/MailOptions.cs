@@ -14,6 +14,9 @@ public sealed class MailOptions
     public int ImapPort { get; set; } = 993;
     public int SmtpPort { get; set; } = 465;
 
+    /// <summary>上面这台公司邮件服务器管哪些后缀，逗号分隔。接入时只收这些和 Gmail，别的地址不拿去试登录。</summary>
+    public string CompanyDomains { get; set; } = "hotbargain.com.au";
+
     /// <summary>单封信所有附件合计上限（字节），默认 20 MB；服务器自己的上限是 50 MB。</summary>
     public long MaxAttachmentBytes { get; set; } = 20L * 1024 * 1024;
 

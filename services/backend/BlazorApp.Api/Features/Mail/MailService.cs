@@ -92,6 +92,12 @@ public sealed class MailService : IMailService
             return Fail<StoreMailAccountAdminDto>("请填写分店、邮箱地址和密码", MailErrorCodes.InvalidRequest);
         }
 
+        // 分店邮箱是公司的，只收公司后缀；Gmail 只能由本人接成个人邮箱。
+        if (!MailServers.IsCompany(_options, address))
+        {
+            return Fail<StoreMailAccountAdminDto>("分店邮箱只能用公司邮箱", MailErrorCodes.UnsupportedAddress);
+        }
+
         var storeExists = await _db.Queryable<Store>().AnyAsync(s => s.StoreCode == storeCode && !s.IsDeleted, ct);
         if (!storeExists) return Fail<StoreMailAccountAdminDto>("分店不存在", MailErrorCodes.NotFound);
 
@@ -191,6 +197,19 @@ public sealed class MailService : IMailService
         if (address is null || password.Length is 0 or > 200)
         {
             return Fail<MailAccountDto>("请填写邮箱地址和密码", MailErrorCodes.InvalidRequest);
+        }
+
+        var isGmail = MailServers.IsGmail(address);
+        if (!isGmail && !MailServers.IsCompany(_options, address))
+        {
+            return Fail<MailAccountDto>("只支持公司邮箱和 Gmail", MailErrorCodes.UnsupportedAddress);
+        }
+
+        password = MailServers.NormalizePassword(address, password);
+        // 位数不对多半是填了平时的 Gmail 密码：Google 一定会拒绝，直接说清楚，也不把它发出去。
+        if (isGmail && password.Length != MailServers.GmailAppPasswordLength)
+        {
+            return Fail<MailAccountDto>("Gmail 要填 16 位应用专用密码，不是平时的登录密码", MailErrorCodes.InvalidRequest);
         }
 
         var existing = await _db.Queryable<MailAccount>().FirstAsync(a => a.Address == address, ct);

@@ -38,12 +38,18 @@
   },
   "connect": {
     "title": "Connect my work mailbox",
-    "hint": "Enter the work mailbox and password the company gave you to send and receive mail in the app. The password is stored encrypted and only you can see the mail.",
+    "hint": "Connect your company mailbox or Gmail to send and receive mail in the app. The password is stored encrypted and only you can see the mail.",
     "password": "Mailbox password",
     "submit": "Verify and connect",
     "required": "Enter the email address and password",
     "wrongPassword": "Wrong email address or password",
-    "failed": "Could not connect. Please try again later."
+    "failed": "Could not connect. Please try again later.",
+    "unsupported": "Only company mailboxes (@hotbargain.com.au) and Gmail are supported",
+    "gmailHint": "Gmail needs a Google app password, not your usual password. Turn on 2-Step Verification in your Google Account, then create a 16-character app password and enter it below. If you change your Google password, you will need a new one.",
+    "gmailOpen": "Create an app password at Google",
+    "gmailPassword": "16-character app password",
+    "gmailNotAppPassword": "That is not an app password. It should be 16 characters, not counting spaces.",
+    "gmailWrongPassword": "Wrong Gmail address or app password"
   },
   "reconnect": {
     "title": "Mailbox sign-in failed",

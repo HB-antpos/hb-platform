@@ -4,7 +4,7 @@
 // - 邮箱登录失败（密码被改）：个人邮箱就地重新输入密码；分店邮箱提示联系总部更新。
 // - 回到本页（读完信、发完信）会重读列表和文件夹未读数，也可以下拉刷新。
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { ActivityIndicator, Alert, FlatList, Pressable, RefreshControl, StyleSheet, TextInput as NativeTextInput, View } from "react-native";
+import { ActivityIndicator, Alert, FlatList, Linking, Pressable, RefreshControl, ScrollView, StyleSheet, TextInput as NativeTextInput, View } from "react-native";
 import { useFocusEffect, useRouter, type Href } from "expo-router";
 import { useQueryClient } from "@tanstack/react-query";
 import { Icon, Text } from "react-native-paper";
@@ -13,9 +13,9 @@ import { ActionButton, DeviceAgentBanner, DeviceAgentHeader, DeviceAgentLoading,
 import { useAppTranslation } from "@/shared/i18n/use-app-translation";
 import { HB_COLORS, HB_RADIUS, HB_SPACING } from "@/shared/theme/tokens";
 import { connectPersonalMailbox, disconnectPersonalMailbox } from "./api";
-import { isMailAuthFailed, resolveMailErrorMessage } from "./errors";
+import { isMailAddressUnsupported, isMailAuthFailed, resolveMailErrorMessage } from "./errors";
 import { useMailAccess, useMailAccounts, useMailFolders, useMailList } from "./hooks";
-import { describeMailAccount, describeMailFolder, displayMailSender, formatMailTime, sortMailFolders } from "./logic";
+import { describeMailAccount, describeMailFolder, displayMailSender, formatMailTime, GMAIL_APP_PASSWORD_URL, isGmailAddress, isGmailAppPassword, sortMailFolders } from "./logic";
 import { buildMailComposeHref, buildMailReadHref, mailKeys } from "./routes";
 import type { MailAccount, MailSummary } from "./types";
 
@@ -331,9 +331,15 @@ function ReconnectCard({ title, hint, lockedAddress, onConnected, onCancel }: {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const isGmail = isGmailAddress(address);
+
   const submit = async () => {
     if (!address.trim() || !password) {
       setError(t("connect.required"));
+      return;
+    }
+    if (isGmail && !isGmailAppPassword(password)) {
+      setError(t("connect.gmailNotAppPassword"));
       return;
     }
     setBusy(true);
@@ -343,43 +349,56 @@ function ReconnectCard({ title, hint, lockedAddress, onConnected, onCancel }: {
       setPassword("");
       await onConnected(connected);
     } catch (err) {
-      setError(isMailAuthFailed(err) ? t("connect.wrongPassword") : resolveMailErrorMessage(err, { t, language, fallbackKey: "mail:connect.failed" }));
+      if (isMailAuthFailed(err)) setError(t(isGmail ? "connect.gmailWrongPassword" : "connect.wrongPassword"));
+      else if (isMailAddressUnsupported(err)) setError(t("connect.unsupported"));
+      else setError(resolveMailErrorMessage(err, { t, language, fallbackKey: "mail:connect.failed" }));
     } finally {
       setBusy(false);
     }
   };
 
   return (
-    <View style={styles.connectCard}>
-      <Text style={styles.connectTitle}>{title}</Text>
-      <Text style={styles.connectHint}>{hint}</Text>
-      <NativeTextInput
-        value={address}
-        onChangeText={setAddress}
-        placeholder="name@hotbargain.com.au"
-        placeholderTextColor={HB_COLORS.textSecondary}
-        style={[styles.field, lockedAddress ? styles.fieldLocked : null]}
-        editable={!lockedAddress}
-        autoCapitalize="none"
-        autoCorrect={false}
-        keyboardType="email-address"
-        textContentType="emailAddress"
-      />
-      <NativeTextInput
-        value={password}
-        onChangeText={setPassword}
-        placeholder={t("connect.password")}
-        placeholderTextColor={HB_COLORS.textSecondary}
-        style={styles.field}
-        secureTextEntry
-        autoCapitalize="none"
-        autoCorrect={false}
-        textContentType="password"
-      />
-      {error ? <Text style={styles.error}>{error}</Text> : null}
-      <ActionButton label={t("connect.submit")} variant="primary" loading={busy} onPress={() => void submit()} />
-      {onCancel ? <ActionButton label={t("common:actions.cancel")} disabled={busy} onPress={onCancel} /> : null}
-    </View>
+    // Gmail 的说明让卡片变高，小屏弹出键盘后要能滚到密码框和按钮。
+    <ScrollView style={styles.connectScroll} keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets>
+      <View style={styles.connectCard}>
+        <Text style={styles.connectTitle}>{title}</Text>
+        <Text style={styles.connectHint}>{hint}</Text>
+        <NativeTextInput
+          value={address}
+          onChangeText={setAddress}
+          placeholder="name@hotbargain.com.au"
+          placeholderTextColor={HB_COLORS.textSecondary}
+          style={[styles.field, lockedAddress ? styles.fieldLocked : null]}
+          editable={!lockedAddress}
+          autoCapitalize="none"
+          autoCorrect={false}
+          keyboardType="email-address"
+          textContentType="emailAddress"
+        />
+        {isGmail ? (
+          <View style={styles.gmailBox}>
+            <Text style={styles.connectHint}>{t("connect.gmailHint")}</Text>
+            <Pressable accessibilityRole="link" onPress={() => void Linking.openURL(GMAIL_APP_PASSWORD_URL)} hitSlop={8}>
+              <Text style={styles.gmailLink}>{t("connect.gmailOpen")}</Text>
+            </Pressable>
+          </View>
+        ) : null}
+        <NativeTextInput
+          value={password}
+          onChangeText={setPassword}
+          placeholder={t(isGmail ? "connect.gmailPassword" : "connect.password")}
+          placeholderTextColor={HB_COLORS.textSecondary}
+          style={styles.field}
+          secureTextEntry
+          autoCapitalize="none"
+          autoCorrect={false}
+          textContentType="password"
+        />
+        {error ? <Text style={styles.error}>{error}</Text> : null}
+        <ActionButton label={t("connect.submit")} variant="primary" loading={busy} onPress={() => void submit()} />
+        {onCancel ? <ActionButton label={t("common:actions.cancel")} disabled={busy} onPress={onCancel} /> : null}
+      </View>
+    </ScrollView>
   );
 }
 
@@ -412,9 +431,12 @@ const styles = StyleSheet.create({
   footer: { paddingVertical: HB_SPACING.md },
   bottomBar: { position: "absolute", left: 0, right: 0, bottom: 0, padding: HB_SPACING.sm, backgroundColor: HB_COLORS.background, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: HB_COLORS.outlineMuted },
   problemBox: { padding: HB_SPACING.sm },
+  connectScroll: { flex: 1 },
   connectCard: { margin: HB_SPACING.sm, padding: HB_SPACING.md, gap: HB_SPACING.sm, backgroundColor: HB_COLORS.white, borderRadius: HB_RADIUS.surface, borderWidth: 1, borderColor: HB_COLORS.outlineMuted },
   connectTitle: { fontSize: 16, fontWeight: "700", color: HB_COLORS.textPrimary },
   connectHint: { fontSize: 13, color: HB_COLORS.textSecondary },
+  gmailBox: { gap: HB_SPACING.xs, padding: HB_SPACING.sm, borderRadius: HB_RADIUS.surface, backgroundColor: HB_COLORS.surfaceMuted },
+  gmailLink: { fontSize: 14, fontWeight: "600", color: HB_COLORS.action },
   field: { height: 44, paddingHorizontal: HB_SPACING.sm, borderRadius: HB_RADIUS.surface, borderWidth: 1, borderColor: HB_COLORS.outlineMuted, fontSize: 15, color: HB_COLORS.textPrimary, backgroundColor: HB_COLORS.background },
   fieldLocked: { color: HB_COLORS.textSecondary },
   error: { color: HB_COLORS.danger, fontSize: 13 },
