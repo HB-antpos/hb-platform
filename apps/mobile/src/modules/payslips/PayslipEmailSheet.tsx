@@ -42,7 +42,8 @@ function PayslipEmailSheetBody({ payslipKey, detail, canDownload, onClose, onSen
   const target = targetQuery.data ?? null;
 
   const [to, setTo] = useState("");
-  const [copyToMe, setCopyToMe] = useState(true);
+  // 「抄送给我」默认不勾选（与 Web 一致），要抄送给当前登录账号的邮箱时自己勾上。
+  const [copyToMe, setCopyToMe] = useState(false);
   const [note, setNote] = useState("");
   const [confirmed, setConfirmed] = useState(false);
   const [sending, setSending] = useState(false);
@@ -52,12 +53,11 @@ function PayslipEmailSheetBody({ payslipKey, detail, canDownload, onClose, onSen
   const mounted = useRef(true);
   useEffect(() => () => void (mounted.current = false), []);
 
-  // 收件信息首次读到时带入档案邮箱与「抄送给我」默认值；之后用户的编辑不再被覆盖。
+  // 收件信息首次读到时带入档案邮箱；之后用户的编辑不再被覆盖。
   useEffect(() => {
     if (!target || initialised.current) return;
     initialised.current = true;
     setTo(target.email ?? "");
-    setCopyToMe(Boolean(target.myEmail));
   }, [target]);
 
   const evaluation = useMemo(() => evaluateRecipient(to, target), [target, to]);

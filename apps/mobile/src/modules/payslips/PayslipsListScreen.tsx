@@ -22,14 +22,20 @@ import {
   DEFAULT_PAYSLIP_DATE_BASIS,
   DEFAULT_PAYSLIP_PRESETS,
   formatPayslipWeeks,
+  canStepPayslipWeek,
   localTodayIso,
+  matchPreset,
   normalizeCustomRange,
   PAYSLIP_DATE_BASES,
   PAYSLIP_PRESETS,
+  payslipPresetStep,
   payslipPresetWeek,
+  payslipRangeWeek,
   resolvePreset,
+  stepPayslipWeek,
   type PayslipDateRange,
   type PayslipPreset,
+  type PayslipWeekStep,
 } from "./period";
 import { FilterChip, MONO, NoticeBar, PayslipErrorCard, PayslipFrame, PayslipLoading, PayslipMessage, Tag } from "./payslip-ui";
 import type { PayslipDateBasis, PayslipListRow } from "./types";
@@ -93,7 +99,10 @@ export function PayslipsListContent({ onBack }: { onBack: () => void }) {
         return store ? `${store.storeCode} ${store.storeName}`.trim() : storeCode;
       })()
     : t("list.store.all");
-  const customLabel = customRange && preset === "custom" ? `${formatDate(customRange.from)} — ${formatDate(customRange.to)}` : t("list.preset.custom");
+  // 上一周 / 下一周只是翻页、不高亮；显示的是翻到的某一周（含默认的上周）或自定义区间时，
+  // 由最后的日期按钮写出起止日并高亮，一眼能看到现在显示的是哪段日期。
+  const dateChipActive = preset === "custom" || payslipPresetStep(preset) !== null;
+  const customLabel = dateChipActive ? `${formatDate(range.from)} — ${formatDate(range.to)}` : t("list.preset.custom");
 
   const onRefresh = async () => {
     setRefreshing(true);
@@ -120,6 +129,14 @@ export function PayslipsListContent({ onBack }: { onBack: () => void }) {
     setDateBasis(basis);
     setCustomRange(null);
     setPreset(DEFAULT_PAYSLIP_PRESETS[basis]);
+  };
+
+  // 上一周 / 下一周：以当前显示的这一周为基准翻页；落在本周等预设上就切回那个预设，其余的周存成自定义区间。
+  const stepWeek = (step: PayslipWeekStep) => {
+    const target = stepPayslipWeek(range, step, today);
+    const matched = matchPreset(target, today);
+    setCustomRange(matched ? null : target);
+    setPreset(matched ?? "custom");
   };
 
   const submitSearch = () => setKeyword(searchText.trim());
@@ -187,12 +204,25 @@ export function PayslipsListContent({ onBack }: { onBack: () => void }) {
       />
       <View style={styles.chipRow}>
         {PAYSLIP_PRESETS.map((item) => {
+          const step = payslipPresetStep(item);
+          if (step) {
+            // 按钮上写目标周的周号；往后最多翻到下周
+            const target = stepPayslipWeek(range, step, today);
+            return (
+              <FilterChip
+                key={item}
+                label={t(`list.preset.${item}`, { week: payslipRangeWeek(target) })}
+                disabled={!canStepPayslipWeek(target, today)}
+                onPress={() => stepWeek(step)}
+              />
+            );
+          }
           const label = item === "custom" ? customLabel : t(`list.preset.${item}`, { week: payslipPresetWeek(item, today) });
           return (
             <FilterChip
               key={item}
               label={label}
-              selected={preset === item}
+              selected={item === "custom" ? dateChipActive : preset === item}
               onPress={() => (item === "custom" ? setDateOpen(true) : setPreset(item))}
               accessibilityLabel={item === "custom" ? t("a11y.presetChip", { label }) : label}
             />
