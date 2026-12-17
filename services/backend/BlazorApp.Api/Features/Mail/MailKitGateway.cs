@@ -37,6 +37,15 @@ public sealed class MailKitGateway : IMailGateway
         ["sent"] = SpecialFolder.Sent, ["drafts"] = SpecialFolder.Drafts, ["trash"] = SpecialFolder.Trash, ["junk"] = SpecialFolder.Junk,
     };
 
+    // Gmail 的系统文件夹和不能打开的容器（[Gmail]）都带这些属性；剩下的才是用户自己建的标签。
+    private const FolderAttributes GmailSystemAttributes =
+        FolderAttributes.Inbox | FolderAttributes.All | FolderAttributes.Archive | FolderAttributes.Drafts
+        | FolderAttributes.Flagged | FolderAttributes.Important | FolderAttributes.Junk | FolderAttributes.Sent
+        | FolderAttributes.Trash | FolderAttributes.NoSelect | FolderAttributes.NonExistent;
+
+    /// <summary>标签里的信超过这个数就不按收信时间重排（要多取一轮日期），退回按编号排。</summary>
+    internal const int MaxDateSortCount = 5000;
+
     private readonly MailOptions _options;
 
     public MailKitGateway(IOptions<MailOptions> options) => _options = options.Value;
@@ -51,7 +60,7 @@ public sealed class MailKitGateway : IMailGateway
         });
     }
 
-    public async Task<IReadOnlyList<MailFolderDto>> ListFoldersAsync(MailCredentials credentials, CancellationToken cancellationToken)
+    public async Task<IReadOnlyList<MailFolderDto>> ListFoldersAsync(MailCredentials credentials, bool includeLabels, CancellationToken cancellationToken)
     {
         return await Guard(async () =>
         {
@@ -67,6 +76,11 @@ public sealed class MailKitGateway : IMailGateway
 
                 await folder.StatusAsync(StatusItems.Count | StatusItems.Unread, cancellationToken);
                 result.Add(new MailFolderDto(key, DisplayNames[key], folder.Count, folder.Unread));
+            }
+
+            if (includeLabels && client.Capabilities.HasFlag(ImapCapabilities.GMailExt1))
+            {
+                result.AddRange(await ListGmailLabelsAsync(client, cancellationToken));
             }
 
             return (IReadOnlyList<MailFolderDto>)result;
@@ -93,7 +107,13 @@ public sealed class MailKitGateway : IMailGateway
 
             var uids = await folder.SearchAsync(query, cancellationToken);
             var ordered = uids.OrderByDescending(u => u.Id).ToList(); // UID 越大越新
+            if (folderKey.StartsWith(MailFolderKeys.LabelPrefix, StringComparison.Ordinal))
+            {
+                ordered = await SortByArrivalAsync(folder, ordered, cancellationToken);
+            }
+
             var page = ordered.Skip(offset).Take(limit).ToList();
+            var rank = page.Select((id, index) => (id, index)).ToDictionary(x => x.id, x => x.index);
             var items = new List<MailSummaryDto>(page.Count);
             if (page.Count > 0)
             {
@@ -102,7 +122,7 @@ public sealed class MailKitGateway : IMailGateway
                     MessageSummaryItems.UniqueId | MessageSummaryItems.Envelope | MessageSummaryItems.Flags
                     | MessageSummaryItems.BodyStructure | MessageSummaryItems.PreviewText,
                     cancellationToken);
-                items = summaries.OrderByDescending(s => s.UniqueId.Id).Select(s => new MailSummaryDto(
+                items = summaries.OrderBy(s => rank.GetValueOrDefault(s.UniqueId, int.MaxValue)).Select(s => new MailSummaryDto(
                     s.UniqueId.Id.ToString(),
                     folderKey,
                     s.Envelope?.Subject ?? string.Empty,
@@ -300,11 +320,64 @@ public sealed class MailKitGateway : IMailGateway
         }
     }
 
+    /// <summary>
+    /// Gmail 里用户自己建的标签（子标签显示全名，如 Suppliers/Toys）。一条 LIST 带回计数（Gmail 支持 LIST-STATUS），
+    /// 不用每个标签单独问一次。
+    /// </summary>
+    internal static async Task<IEnumerable<MailFolderDto>> ListGmailLabelsAsync(ImapClient client, CancellationToken cancellationToken)
+    {
+        var all = await client.GetFoldersAsync(
+            client.PersonalNamespaces[0], StatusItems.Count | StatusItems.Unread, false, cancellationToken);
+        return all.Where(IsGmailLabel)
+            .Select(f => new MailFolderDto(MailFolderKeys.ForLabel(f.FullName), f.FullName, f.Count, f.Unread))
+            .ToList();
+    }
+
+    internal static bool IsGmailLabel(IMailFolder folder) =>
+        (folder.Attributes & GmailSystemAttributes) == 0
+        && !string.Equals(folder.FullName, "INBOX", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// 标签里的编号是贴标签的先后，不是收信先后：给一批旧信补贴标签，旧信会拿到最大的编号排到最前。
+    /// 所以按收信时间（INTERNALDATE）重排；信太多时多取一轮日期太慢，退回按编号。
+    /// </summary>
+    internal static async Task<List<UniqueId>> SortByArrivalAsync(IMailFolder folder, List<UniqueId> ordered, CancellationToken cancellationToken)
+    {
+        if (ordered.Count is < 2 or > MaxDateSortCount)
+        {
+            return ordered;
+        }
+
+        var dates = await folder.FetchAsync(ordered, MessageSummaryItems.UniqueId | MessageSummaryItems.InternalDate, cancellationToken);
+        var arrived = dates.Where(s => s.InternalDate is not null).ToDictionary(s => s.UniqueId, s => s.InternalDate!.Value);
+        // 稳定排序：同一时间的保持编号倒序。
+        return ordered.OrderByDescending(id => arrived.TryGetValue(id, out var at) ? at : DateTimeOffset.MinValue).ToList();
+    }
+
     internal static async Task<IMailFolder?> FindFolderAsync(ImapClient client, string key, CancellationToken cancellationToken)
     {
         if (key == "inbox")
         {
             return client.Inbox;
+        }
+
+        // 标签只在 Gmail 里有；解出全名后确认它确实是用户自己的标签，不能借标签键打开系统文件夹。
+        if (MailFolderKeys.TryParseLabel(key, out var label))
+        {
+            if (!client.Capabilities.HasFlag(ImapCapabilities.GMailExt1))
+            {
+                return null;
+            }
+
+            try
+            {
+                var folder = await client.GetFolderAsync(label, cancellationToken);
+                return IsGmailLabel(folder) ? folder : null;
+            }
+            catch (FolderNotFoundException)
+            {
+                return null; // 标签在 Gmail 里被删了或改了名
+            }
         }
 
         // 有 X-GM-EXT-1 的是 Gmail：只按用途找。不退回按名字找，因为用户自己建的标签也可能叫 Sent / Archive。
@@ -320,7 +393,7 @@ public sealed class MailKitGateway : IMailGateway
 
     private static async Task<IMailFolder> RequireFolderAsync(ImapClient client, string key, CancellationToken cancellationToken)
     {
-        if (!FolderNames.ContainsKey(key))
+        if (!FolderNames.ContainsKey(key) && !key.StartsWith(MailFolderKeys.LabelPrefix, StringComparison.Ordinal))
         {
             throw new MailGatewayException(MailGatewayFailure.NotFound, "文件夹不存在");
         }

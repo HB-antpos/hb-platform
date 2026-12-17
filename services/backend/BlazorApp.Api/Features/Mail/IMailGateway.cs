@@ -3,14 +3,15 @@ namespace BlazorApp.Api.Features.Mail;
 /// <summary>
 /// 对邮件服务器（IMAP 收 / SMTP 发）的唯一出入口。服务层只依赖这个接口，测试用假实现，
 /// 不会连任何真实邮箱。所有方法失败都抛 <see cref="MailGatewayException"/>。
-/// 文件夹用固定的键：inbox / sent / drafts / trash / junk / archive。
+/// 文件夹用固定的键：inbox / sent / drafts / trash / junk / archive；Gmail 自建标签用 <see cref="MailFolderKeys"/> 的 label: 键。
 /// </summary>
 public interface IMailGateway
 {
     /// <summary>只试一次登录；密码不对抛 AuthFailed，连不上抛 Unavailable。</summary>
     Task CheckLoginAsync(MailCredentials credentials, CancellationToken cancellationToken);
 
-    Task<IReadOnlyList<MailFolderDto>> ListFoldersAsync(MailCredentials credentials, CancellationToken cancellationToken);
+    /// <summary>includeLabels=true 时，Gmail 邮箱在系统文件夹后面再附上用户自己建的标签（公司邮箱不受影响）。</summary>
+    Task<IReadOnlyList<MailFolderDto>> ListFoldersAsync(MailCredentials credentials, bool includeLabels, CancellationToken cancellationToken);
 
     /// <summary>新的在前；search 搜主题 / 发件人 / 收件人；offset 从 0 起。</summary>
     Task<MailListDto> ListAsync(

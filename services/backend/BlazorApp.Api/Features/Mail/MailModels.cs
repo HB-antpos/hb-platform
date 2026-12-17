@@ -55,6 +55,47 @@ public sealed record MailCredentials(string Address, string Password);
 
 public sealed record MailFolderDto(string Key, string Name, int Total, int Unread);
 
+/// <summary>
+/// 文件夹键：系统文件夹用固定的小写键（inbox / sent …）；Gmail 里用户自己建的标签用 <c>label:</c> + 标签全名的 base64url。
+/// 标签名有大小写、斜杠（子标签）、中文和 % 之类的字符，编码后在网址参数和 App 路由里来回传都不会走样。
+/// </summary>
+public static class MailFolderKeys
+{
+    public const string LabelPrefix = "label:";
+
+    public static string ForLabel(string fullName) =>
+        LabelPrefix + Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(fullName)).TrimEnd('=').Replace('+', '-').Replace('/', '_');
+
+    /// <summary>是标签键就解出标签全名；格式不对返回 false。</summary>
+    public static bool TryParseLabel(string key, out string fullName)
+    {
+        fullName = string.Empty;
+        if (!key.StartsWith(LabelPrefix, StringComparison.Ordinal)) return false;
+        var encoded = key[LabelPrefix.Length..].Replace('-', '+').Replace('_', '/');
+        encoded = encoded.PadRight(encoded.Length + (4 - encoded.Length % 4) % 4, '=');
+        try
+        {
+            fullName = System.Text.Encoding.UTF8.GetString(Convert.FromBase64String(encoded));
+        }
+        catch (FormatException)
+        {
+            return false;
+        }
+
+        return fullName.Length > 0;
+    }
+
+    /// <summary>接口收到的文件夹参数：空的当收件箱；系统键转小写；标签键大小写有意义，原样保留。</summary>
+    public static string Normalize(string? folder)
+    {
+        var value = folder?.Trim();
+        if (string.IsNullOrEmpty(value)) return "inbox";
+        return value.StartsWith(LabelPrefix, StringComparison.OrdinalIgnoreCase)
+            ? LabelPrefix + value[LabelPrefix.Length..]
+            : value.ToLowerInvariant();
+    }
+}
+
 public sealed record MailAddressDto(string? Name, string Address);
 
 public sealed record MailSummaryDto(

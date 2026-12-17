@@ -1,5 +1,5 @@
 // 邮件的纯逻辑：收件人解析、回复 / 转发的预填、列表展示文案。不依赖 React Native，Node 下可直接测试。
-import { sortStoresByName } from "@/shared/utils/name-sort";
+import { sortByName, sortStoresByName } from "@/shared/utils/name-sort";
 import type { MailAddress, MailAccount, MailComposeMode, MailDetail, MailFolder } from "./types";
 
 /** 单封信所有附件合计上限（字节）。与后端 MailOptions.MaxAttachmentBytes 默认值一致（20 MB）。 */
@@ -182,9 +182,28 @@ export function splitMailAccounts<T extends MailAccountName>(accounts: readonly 
   };
 }
 
+/** Gmail 里用户自己建的标签（后台给的键以 label: 开头）。 */
+export const isMailLabel = (key: string): boolean => key.startsWith("label:");
+
 /** 文件夹标签：名称 + 未读数（收件箱以外的文件夹不显示未读数，免得「已发送」里出现奇怪的数字）。 */
 export function describeMailFolder(folder: MailFolder): string {
   return folder.key === "inbox" && folder.unread > 0 ? `${folder.name} ${folder.unread}` : folder.name;
+}
+
+/** 按钮上放不下子标签的全名，只显示最后一级（Suppliers/Toys → Toys）；全名在下拉列表里看。 */
+export function shortMailLabelName(name: string): string {
+  const parts = name.split("/").filter((part) => part.trim());
+  return parts.at(-1) ?? name;
+}
+
+/**
+ * 系统文件夹做成页签；自建标签可能有几十个，收进「我的文件夹」下拉，按名称排（子标签带全名，如 Suppliers/Toys，排在一起）。
+ */
+export function splitMailFolders(folders: readonly MailFolder[], language?: string): { tabs: MailFolder[]; labels: MailFolder[] } {
+  return {
+    tabs: sortMailFolders(folders.filter((item) => !isMailLabel(item.key))),
+    labels: sortByName(folders.filter((item) => isMailLabel(item.key)), (item) => ({ name: item.name }), language),
+  };
 }
 
 /** 固定的文件夹顺序；服务器没有的文件夹（后端不返回）自然不出现。 */

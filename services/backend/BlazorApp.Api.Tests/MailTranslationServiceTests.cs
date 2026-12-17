@@ -513,7 +513,7 @@ public sealed partial class MailTranslationServiceTests : IDisposable
     private sealed class NoGateway : IMailGateway
     {
         public Task CheckLoginAsync(MailCredentials c, CancellationToken ct) => throw new NotSupportedException();
-        public Task<IReadOnlyList<MailFolderDto>> ListFoldersAsync(MailCredentials c, CancellationToken ct) => throw new NotSupportedException();
+        public Task<IReadOnlyList<MailFolderDto>> ListFoldersAsync(MailCredentials c, bool includeLabels, CancellationToken ct) => throw new NotSupportedException();
         public Task<MailListDto> ListAsync(MailCredentials c, string folderKey, string? search, bool unreadOnly, int offset, int limit, CancellationToken ct) => throw new NotSupportedException();
         public Task<MailDetailDto> GetAsync(MailCredentials c, string folderKey, string uid, bool markRead, CancellationToken ct) => throw new NotSupportedException();
         public Task<MailAttachmentContent> GetAttachmentAsync(MailCredentials c, string folderKey, string uid, int index, CancellationToken ct) => throw new NotSupportedException();

@@ -312,6 +312,74 @@ public sealed class MailServiceTests : IDisposable
     }
 
     [Fact]
+    public void 标签键_大小写斜杠中文和百分号来回不变_系统键仍转小写()
+    {
+        foreach (var name in new[] { "Suppliers/Toys", "发票 100%", "a+b=c", "Work" })
+        {
+            var key = MailFolderKeys.ForLabel(name);
+            Assert.Matches("^label:[A-Za-z0-9_-]+$", key);
+            Assert.True(MailFolderKeys.TryParseLabel(MailFolderKeys.Normalize(key), out var back));
+            Assert.Equal(name, back);
+        }
+
+        Assert.Equal("sent", MailFolderKeys.Normalize(" Sent "));
+        Assert.Equal("inbox", MailFolderKeys.Normalize(null));
+        Assert.Equal("label:QWJj", MailFolderKeys.Normalize("LABEL:QWJj"));
+        Assert.False(MailFolderKeys.TryParseLabel("sent", out _));
+        Assert.False(MailFolderKeys.TryParseLabel("label:", out _));
+        Assert.False(MailFolderKeys.TryParseLabel("label:@@@", out _));
+    }
+
+    [Fact]
+    public async Task Gmail自建标签_系统文件夹和容器不算_带计数_标签键能打开_不能借标签键开系统文件夹()
+    {
+        await using var gmail = await FakeImapServer.StartAsync("IMAP4rev1 NAMESPACE SPECIAL-USE LIST-EXTENDED LIST-STATUS X-GM-EXT-1 AUTH=PLAIN",
+            ("\\HasNoChildren", "INBOX"), ("\\HasChildren \\Noselect", "[Gmail]"),
+            ("\\HasNoChildren \\All", "[Gmail]/All Mail"), ("\\HasNoChildren \\Sent", "[Gmail]/Sent Mail"),
+            ("\\HasNoChildren \\Flagged", "[Gmail]/Starred"), ("\\HasNoChildren \\Important", "[Gmail]/Important"),
+            ("\\HasNoChildren", "Invoices"), ("\\HasChildren \\Noselect", "Suppliers"), ("\\HasNoChildren", "Suppliers/Toys"),
+            ("\\HasNoChildren", "&UXZO1g-"));
+        using var client = await gmail.ConnectAsync();
+
+        var labels = (await MailKitGateway.ListGmailLabelsAsync(client, default)).ToList();
+        Assert.Equal(["Invoices", "Suppliers/Toys", "其他"], labels.Select(l => l.Name));
+        Assert.All(labels, l => Assert.Equal((3, 1), (l.Total, l.Unread)));
+        // 一条 LIST 带回计数，没有一个个 STATUS。
+        Assert.DoesNotContain(gmail.Commands, c => c.Contains(" STATUS \"", StringComparison.Ordinal));
+
+        var toys = await MailKitGateway.FindFolderAsync(client, labels[1].Key, default);
+        Assert.Equal("Suppliers/Toys", toys!.FullName);
+        Assert.Null(await MailKitGateway.FindFolderAsync(client, MailFolderKeys.ForLabel("[Gmail]/All Mail"), default));
+        Assert.Null(await MailKitGateway.FindFolderAsync(client, MailFolderKeys.ForLabel("Suppliers"), default));
+        Assert.Null(await MailKitGateway.FindFolderAsync(client, MailFolderKeys.ForLabel("Deleted label"), default));
+    }
+
+    [Fact]
+    public async Task 公司邮箱没有标签_标签键当作不存在()
+    {
+        await using var company = await FakeImapServer.StartAsync("IMAP4rev1 NAMESPACE AUTH=PLAIN",
+            ("\\HasNoChildren", "INBOX"), ("\\HasNoChildren", "Invoices"));
+        using var client = await company.ConnectAsync();
+        Assert.Null(await MailKitGateway.FindFolderAsync(client, MailFolderKeys.ForLabel("Invoices"), default));
+    }
+
+    [Fact]
+    public async Task 标签里的信按收信时间排_后补标签的旧信不会排到最前()
+    {
+        await using var gmail = await FakeImapServer.StartAsync("IMAP4rev1 NAMESPACE X-GM-EXT-1 AUTH=PLAIN",
+            ("\\HasNoChildren", "INBOX"), ("\\HasNoChildren", "Invoices"));
+        // 编号 1、2 是新信；编号 3、4 是后来补贴标签的旧信。
+        gmail.Messages.AddRange([(1, new DateTime(2026, 12, 15)), (2, new DateTime(2026, 12, 17)), (3, new DateTime(2025, 3, 1)), (4, new DateTime(2026, 1, 9))]);
+        using var client = await gmail.ConnectAsync();
+        var folder = await client.GetFolderAsync("Invoices");
+        await folder.OpenAsync(MailKit.FolderAccess.ReadOnly);
+        var byUid = (await folder.SearchAsync(MailKit.Search.SearchQuery.All)).OrderByDescending(u => u.Id).ToList();
+
+        var sorted = await MailKitGateway.SortByArrivalAsync(folder, byUid, default);
+        Assert.Equal([2u, 1u, 4u, 3u], sorted.Select(u => u.Id));
+    }
+
+    [Fact]
     public async Task Gmail连接太多不算密码错()
     {
         var busy = await Assert.ThrowsAsync<MailGatewayException>(() => MailKitGateway.Guard<int>(
@@ -550,11 +618,18 @@ public sealed class MailServiceTests : IDisposable
         public string Unprotect(string protectedPassword) => new(protectedPassword["enc:".Length..].Reverse().ToArray());
     }
 
-    /// <summary>本机假 IMAP 服务器：只会登录、NAMESPACE 和 LIST，够真的 MailKit 客户端找文件夹用。</summary>
+    /// <summary>
+    /// 本机假 IMAP 服务器：登录、NAMESPACE、LIST（含 LIST-STATUS 的计数）、STATUS、打开文件夹、搜全部、取收信时间，
+    /// 够真的 MailKit 客户端找文件夹、列标签和排序用。每个可打开的文件夹都当作有 3 封信、1 封未读。
+    /// </summary>
     private sealed class FakeImapServer : IAsyncDisposable
     {
         private readonly System.Net.Sockets.TcpListener _listener = new(System.Net.IPAddress.Loopback, 0);
         private Task _serving = Task.CompletedTask;
+
+        /// <summary>打开的文件夹里的信：编号和收信时间。</summary>
+        public List<(uint Uid, DateTime Arrived)> Messages { get; } = [];
+        public List<string> Commands { get; } = [];
 
         public static Task<FakeImapServer> StartAsync(string capabilities, params (string Flags, string Name)[] folders)
         {
@@ -580,10 +655,33 @@ public sealed class MailServiceTests : IDisposable
             await writer.WriteLineAsync("* OK ready");
             while (await reader.ReadLineAsync() is { } line)
             {
+                Commands.Add(line);
                 var parts = line.Split(' ', 3);
                 var args = parts.Length > 2 ? parts[2] : "";
+                var done = "done";
                 switch (parts[1].ToUpperInvariant())
                 {
+                    case "STATUS":
+                        await writer.WriteLineAsync($"* STATUS {args[..args.LastIndexOf(" (", StringComparison.Ordinal)]} (MESSAGES 3 UNSEEN 1)");
+                        break;
+                    case "EXAMINE":
+                    case "SELECT":
+                        await writer.WriteLineAsync($"* {Messages.Count} EXISTS");
+                        await writer.WriteLineAsync("* OK [UIDVALIDITY 7] ok");
+                        await writer.WriteLineAsync("* FLAGS (\\Seen)");
+                        done = "[READ-ONLY] done";
+                        break;
+                    case "UID" when args.StartsWith("SEARCH", StringComparison.OrdinalIgnoreCase):
+                        await writer.WriteLineAsync("* SEARCH " + string.Join(' ', Messages.Select(m => m.Uid)));
+                        break;
+                    case "UID" when args.StartsWith("FETCH", StringComparison.OrdinalIgnoreCase):
+                        for (var i = 0; i < Messages.Count; i++)
+                        {
+                            var at = Messages[i].Arrived.ToString("dd-MMM-yyyy HH:mm:ss", System.Globalization.CultureInfo.InvariantCulture);
+                            await writer.WriteLineAsync($"* {i + 1} FETCH (UID {Messages[i].Uid} INTERNALDATE \"{at} +0000\")");
+                        }
+
+                        break;
                     case "CAPABILITY":
                         await writer.WriteLineAsync($"* CAPABILITY {capabilities}");
                         break;
@@ -596,19 +694,25 @@ public sealed class MailServiceTests : IDisposable
                         break;
                     case "LIST":
                         // 只要特殊文件夹：LIST (SPECIAL-USE) "" "*"；单查收件箱：LIST "" "INBOX"；其余列全部。
-                        var specialOnly = args.Contains("SPECIAL-USE", StringComparison.OrdinalIgnoreCase);
-                        var inboxOnly = args.EndsWith("INBOX", StringComparison.OrdinalIgnoreCase) || args.EndsWith("\"INBOX\"", StringComparison.OrdinalIgnoreCase);
+                        // 单查一个文件夹（GetFolderAsync）：LIST "" "名字"；带 RETURN (... STATUS ...) 的每个可打开的文件夹后面跟一行计数。
+                        var specialOnly = args.StartsWith("(SPECIAL-USE)", StringComparison.OrdinalIgnoreCase);
+                        var withStatus = args.Contains("STATUS (", StringComparison.OrdinalIgnoreCase);
+                        var pattern = System.Text.RegularExpressions.Regex.Match(args, "^(?:\\([^)]*\\) )?\"\" \"?([^\" ]*)\"?").Groups[1].Value;
                         foreach (var (flags, name) in folders)
                         {
                             if (specialOnly && !flags.Contains(' ')) continue;
-                            if (inboxOnly && name != "INBOX") continue;
+                            if (pattern is not ("" or "*" or "%") && pattern != name) continue;
                             await writer.WriteLineAsync($"* LIST ({flags}) \"/\" \"{name}\"");
+                            if (withStatus && !flags.Contains("Noselect", StringComparison.OrdinalIgnoreCase))
+                            {
+                                await writer.WriteLineAsync($"* STATUS \"{name}\" (MESSAGES 3 UNSEEN 1)");
+                            }
                         }
 
                         break;
                 }
 
-                await writer.WriteLineAsync($"{parts[0]} OK done");
+                await writer.WriteLineAsync($"{parts[0]} OK {done}");
             }
         }
 
@@ -633,7 +737,7 @@ public sealed class MailServiceTests : IDisposable
             return LoginFailure is null ? Task.CompletedTask : Task.FromException(LoginFailure);
         }
 
-        public Task<IReadOnlyList<MailFolderDto>> ListFoldersAsync(MailCredentials credentials, CancellationToken ct) =>
+        public Task<IReadOnlyList<MailFolderDto>> ListFoldersAsync(MailCredentials credentials, bool includeLabels, CancellationToken ct) =>
             Task.FromResult<IReadOnlyList<MailFolderDto>>([new("inbox", "收件箱", 3, 1)]);
 
         public Task<MailListDto> ListAsync(MailCredentials c, string folderKey, string? search, bool unreadOnly, int offset, int limit, CancellationToken ct)

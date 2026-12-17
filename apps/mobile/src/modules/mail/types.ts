@@ -18,6 +18,7 @@ export interface MailAccount {
 }
 
 export interface MailFolder {
+  /** 系统文件夹是 inbox / sent …；Gmail 自建标签是 label: 开头的编码键，原样传回后台即可。 */
   key: string;
   name: string;
   total: number;

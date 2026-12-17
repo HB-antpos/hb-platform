@@ -96,8 +96,8 @@ public sealed class MailController : ControllerBase
         ToActionResult(await _service.UpdatePreferenceAsync(await ResolveActorAsync(), accountId, request, ct));
 
     [HttpGet("accounts/{accountId}/folders")]
-    public async Task<IActionResult> ListFolders(string accountId, CancellationToken ct) =>
-        ToActionResult(await _service.ListFoldersAsync(await ResolveActorAsync(), accountId, ct));
+    public async Task<IActionResult> ListFolders(string accountId, [FromQuery] bool labels, CancellationToken ct) =>
+        ToActionResult(await _service.ListFoldersAsync(await ResolveActorAsync(), accountId, labels, ct));
 
     [HttpGet("accounts/{accountId}/messages")]
     public async Task<IActionResult> List(
