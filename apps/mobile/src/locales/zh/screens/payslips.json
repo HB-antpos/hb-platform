@@ -24,9 +24,9 @@
       "pickerTitle": "选择分店"
     },
     "preset": {
-      "previousWeek": "上周 第{{week}}周",
+      "previousWeek": "上一周 第{{week}}周",
       "currentWeek": "本周 第{{week}}周",
-      "nextWeek": "下周 第{{week}}周",
+      "nextWeek": "下一周 第{{week}}周",
       "oneWeek": "最近一周",
       "twoWeeks": "最近两周",
       "threeMonths": "近 3 个月",

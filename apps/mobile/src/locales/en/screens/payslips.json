@@ -24,7 +24,7 @@
       "pickerTitle": "Select store"
     },
     "preset": {
-      "previousWeek": "Last week · Wk {{week}}",
+      "previousWeek": "Prev week · Wk {{week}}",
       "currentWeek": "This week · Wk {{week}}",
       "nextWeek": "Next week · Wk {{week}}",
       "oneWeek": "Last 7 days",

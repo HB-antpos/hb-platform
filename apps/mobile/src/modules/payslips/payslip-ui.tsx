@@ -65,12 +65,14 @@ export function FilterChip({
   label,
   selected = false,
   dropdown = false,
+  disabled = false,
   onPress,
   accessibilityLabel,
 }: {
   label: string;
   selected?: boolean;
   dropdown?: boolean;
+  disabled?: boolean;
   onPress: () => void;
   accessibilityLabel?: string;
 }) {
@@ -78,11 +80,12 @@ export function FilterChip({
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={accessibilityLabel ?? label}
-      accessibilityState={{ selected }}
+      accessibilityState={{ selected, disabled }}
+      disabled={disabled}
       onPress={onPress}
-      style={({ pressed }) => [styles.chip, selected ? styles.chipOn : null, pressed ? styles.pressed : null]}
+      style={({ pressed }) => [styles.chip, selected ? styles.chipOn : null, pressed ? styles.pressed : null, disabled ? styles.chipDisabled : null]}
     >
-      <Text style={[styles.chipText, selected ? styles.chipTextOn : null]} numberOfLines={1}>
+      <Text style={[styles.chipText, selected ? styles.chipTextOn : null, disabled ? styles.chipTextDisabled : null]} numberOfLines={1}>
         {label}
       </Text>
       {dropdown ? <MaterialCommunityIcons name="chevron-down" size={18} color={selected ? HB_COLORS.action : HB_COLORS.textSecondary} /> : null}
@@ -185,6 +188,8 @@ const styles = StyleSheet.create({
   chipOn: { backgroundColor: PAYSLIP_COLORS.chipOnBg, borderColor: PAYSLIP_COLORS.chipOnBorder },
   chipText: { fontSize: 14, lineHeight: 20, color: HB_COLORS.textPrimary },
   chipTextOn: { color: HB_COLORS.action, fontWeight: "600" },
+  chipDisabled: { borderColor: HB_COLORS.outline, backgroundColor: HB_COLORS.white },
+  chipTextDisabled: { color: HB_COLORS.textSecondary, opacity: 0.5 },
   pressed: { opacity: 0.7 },
   tag: { paddingHorizontal: 10, paddingVertical: 3, borderRadius: 12, alignSelf: "flex-start" },
   tagText: { fontSize: 13, lineHeight: 18 },
