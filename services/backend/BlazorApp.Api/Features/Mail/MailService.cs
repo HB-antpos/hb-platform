@@ -175,9 +175,10 @@ public sealed class MailService : IMailService
         var prefs = ids.Count == 0
             ? new List<MailAccountPreference>()
             : await _db.Queryable<MailAccountPreference>().Where(p => ids.Contains(p.AccountId) && p.UserGuid == actor.UserGuid).ToListAsync(ct);
+        var storeNames = await LoadStoreNamesAsync(accounts, ct);
         return ApiResponse<List<MailAccountDto>>.OK(accounts
             .OrderBy(a => a.Kind == MailKinds.Personal ? 0 : 1).ThenBy(a => a.StoreCode, StringComparer.OrdinalIgnoreCase)
-            .Select(a => ToDto(actor, a, prefs.FirstOrDefault(p => p.AccountId == a.Id))).ToList());
+            .Select(a => ToDto(actor, a, prefs.FirstOrDefault(p => p.AccountId == a.Id), storeNames)).ToList());
     }
 
     /// <summary>接入个人工作邮箱，一个人可以接多个：地址已经是自己的就更新密码，否则新增一个，不影响已接入的。</summary>
@@ -267,7 +268,7 @@ public sealed class MailService : IMailService
         pref.UpdatedAtUtc = UtcNow;
         if (isNew) await _db.Insertable(pref).ExecuteCommandAsync(ct);
         else await _db.Updateable(pref).ExecuteCommandAsync(ct);
-        return ApiResponse<MailAccountDto>.OK(ToDto(actor, account, pref));
+        return ApiResponse<MailAccountDto>.OK(ToDto(actor, account, pref, await LoadStoreNamesAsync([account], ct)));
     }
 
     // ───────────────────────── 读信 ─────────────────────────
@@ -469,6 +470,17 @@ public sealed class MailService : IMailService
         return result;
     }
 
+    /// <summary>分店代码 → 分店名称，一次查完；只查传进来的这几个邮箱的分店。</summary>
+    private async Task<IReadOnlyDictionary<string, string>> LoadStoreNamesAsync(IEnumerable<MailAccount> accounts, CancellationToken ct)
+    {
+        var names = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var codes = accounts.Select(a => a.StoreCode).OfType<string>().Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        if (codes.Count == 0) return names;
+        var stores = await _db.Queryable<Store>().Where(s => codes.Contains(s.StoreCode) && !s.IsDeleted).ToListAsync(ct);
+        foreach (var store in stores.Where(s => !string.IsNullOrWhiteSpace(s.StoreName))) names.TryAdd(store.StoreCode, store.StoreName.Trim());
+        return names;
+    }
+
     private Task<MailAccount?> FindAccessibleAsync(MailActor actor, string? accountId, CancellationToken ct) =>
         FindAccessibleAsync(_db, actor, accountId, ct);
 
@@ -569,9 +581,11 @@ public sealed class MailService : IMailService
 
     private static MailSendResultDto ToResult(MailSendJob job) => new(job.Id, job.Status, job.SentCopySaved);
 
-    private MailAccountDto ToDto(MailActor actor, MailAccount a, MailAccountPreference? pref) => new(
+    private MailAccountDto ToDto(
+        MailActor actor, MailAccount a, MailAccountPreference? pref, IReadOnlyDictionary<string, string>? storeNames = null) => new(
         a.Id, a.Kind, a.StoreCode, a.Address, a.Status, a.LastFailureReason, a.LastSuccessAtUtc,
-        pref?.PushEnabled ?? true, pref?.Signature, _options.Translation.IsEnabledFor(actor, a.Address));
+        pref?.PushEnabled ?? true, pref?.Signature, _options.Translation.IsEnabledFor(actor, a.Address),
+        a.StoreCode is { } code ? storeNames?.GetValueOrDefault(code) : null);
 
     private static StoreMailAccountAdminDto ToAdminDto(MailAccount a) => new(
         a.Id, a.StoreCode ?? string.Empty, a.Address, a.Status, a.LastFailureReason, a.LastSuccessAtUtc,

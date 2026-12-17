@@ -6,6 +6,8 @@ export interface MailAccount {
   id: string;
   kind: MailAccountKind;
   storeCode: string | null;
+  /** 分店邮箱的分店名称；个人邮箱，或旧版后台没返回时为 null。 */
+  storeName: string | null;
   address: string;
   status: MailAccountStatus;
   lastFailureReason: string | null;

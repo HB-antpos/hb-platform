@@ -154,14 +154,14 @@ export function formatMailTime(dateUtc: string | null, now: Date = new Date()): 
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
 }
 
-type MailAccountName = Pick<MailAccount, "kind" | "storeCode" | "address">;
+type MailAccountName = Pick<MailAccount, "kind" | "storeCode" | "storeName" | "address">;
 
 /**
- * 账号切换条上的名字：分店邮箱用分店代码；个人邮箱只有一个时叫「我的邮箱」，
+ * 账号切换条上的名字：分店邮箱用分店名称（没有名称才退回代码）；个人邮箱只有一个时叫「我的邮箱」，
  * 有几个时用地址 @ 前面的部分区分，前面部分也一样就显示完整地址。
  */
 export function describeMailAccount(account: MailAccountName, mineLabel: string, all: readonly MailAccountName[] = []): string {
-  if (account.kind !== "personal") return account.storeCode || account.address;
+  if (account.kind !== "personal") return account.storeName || account.storeCode || account.address;
   const others = all.filter((item) => item.kind === "personal" && item.address !== account.address);
   if (others.length === 0) return mineLabel;
   const nameOf = (address: string) => address.split("@")[0].toLowerCase();
