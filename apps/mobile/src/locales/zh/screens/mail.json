@@ -13,7 +13,11 @@
     "drafts": "草稿",
     "trash": "已删除",
     "junk": "垃圾邮件",
-    "archive": "归档"
+    "archive": "归档",
+    "custom": "分类文件夹",
+    "customTitle": "选择分类文件夹（共 {{total}} 个）",
+    "customSearch": "搜索文件夹",
+    "customUnread": "{{name}}（{{count}} 未读）"
   },
   "search": {
     "placeholder": "搜索主题、发件人、收件人"

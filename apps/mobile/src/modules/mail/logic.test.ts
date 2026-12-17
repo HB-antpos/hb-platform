@@ -13,8 +13,11 @@ import {
   isGmailAppPassword,
   isMailDraftDirty,
   parseRecipients,
+  describeMailFolder,
+  shortMailFolderName,
   sortMailFolders,
   splitMailAccounts,
+  splitMailFolders,
 } from "./logic";
 import { buildMailComposeHref, buildMailReadHref, firstParam } from "./routes";
 
@@ -73,6 +76,15 @@ assert.deepEqual(splitMailAccounts([mine, orion, unnamed, glendale]), { buttons:
 assert.deepEqual(splitMailAccounts([orion, glendale]), { buttons: [], menu: [glendale, orion] });
 assert.deepEqual(splitMailAccounts([]), { buttons: [], menu: [] });
 assert.deepEqual(sortMailFolders([{ key: "trash", name: "", total: 0, unread: 0 }, { key: "inbox", name: "", total: 0, unread: 0 }]).map((f) => f.key), ["inbox", "trash"]);
+// 自建文件夹：不进页签，按名称排进下拉（数字按数值比、忽略大小写）。
+const box = (key: string, name: string, unread = 0) => ({ key, name, total: 5, unread });
+const split = splitMailFolders([box("folder:b", "suppliers/Toys"), box("trash", "已删除", 4), box("folder:a", "Invoice 10"), box("inbox", "收件箱"), box("folder:c", "Invoice 9", 3)], "en");
+assert.deepEqual(split.tabs.map((f) => f.key), ["inbox", "trash"]);
+assert.deepEqual(split.custom.map((f) => f.name), ["Invoice 9", "Invoice 10", "suppliers/Toys"]);
+assert.deepEqual(splitMailFolders([box("inbox", "收件箱")]).custom, []);
+assert.equal(describeMailFolder(box("trash", "已删除", 4)), "已删除");
+assert.equal(describeMailFolder(box("inbox", "收件箱", 2)), "收件箱 2");
+assert.deepEqual(["Suppliers/Toys", "Rent", "a/b/", "/"].map(shortMailFolderName), ["Toys", "Rent", "b", "/"]);
 assert.equal(base64ByteLength("QUJD"), 3);
 assert.equal(base64ByteLength("QUI="), 2);
 assert.equal(base64ByteLength("QQ=="), 1);

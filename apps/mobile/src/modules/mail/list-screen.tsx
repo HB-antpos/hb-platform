@@ -1,5 +1,7 @@
 // 邮件 · 收件箱：顶部切换邮箱（自己的几个工作邮箱 / 各分店邮箱），文件夹页签，搜索，信件列表，底部「写邮件」。
 // - 分店邮箱有两个以上时收成一个下拉：管理员看得到全部分店，一家一个按钮会占掉半屏。
+// - 自己建的文件夹（Gmail 标签、公司邮箱的文件夹，个人和分店邮箱都有）收进搜索框右边的「分类文件夹」下拉：
+//   可能有几十个，放进页签会挤掉系统文件夹。
 // - 没有可用邮箱：有个人邮箱权限的引导「接入我的工作邮箱」；只有分店权限的提示联系总部。
 // - 有个人邮箱权限的，切换条末尾一直有「添加邮箱」，可以接多个；选中自己的邮箱时地址旁边有「移除」。
 // - 邮箱登录失败（密码被改）：个人邮箱就地重新输入密码；分店邮箱提示联系总部更新。
@@ -17,7 +19,7 @@ import { HB_COLORS, HB_RADIUS, HB_SPACING } from "@/shared/theme/tokens";
 import { connectPersonalMailbox, disconnectPersonalMailbox } from "./api";
 import { isMailAddressUnsupported, isMailAuthFailed, resolveMailErrorMessage } from "./errors";
 import { useMailAccess, useMailAccounts, useMailFolders, useMailList } from "./hooks";
-import { describeMailAccount, describeMailFolder, displayMailSender, formatMailTime, GMAIL_APP_PASSWORD_URL, isGmailAddress, isGmailAppPassword, sortMailFolders, splitMailAccounts } from "./logic";
+import { describeMailAccount, describeMailFolder, displayMailSender, formatMailTime, GMAIL_APP_PASSWORD_URL, isGmailAddress, isGmailAppPassword, shortMailFolderName, splitMailAccounts, splitMailFolders } from "./logic";
 import { buildMailComposeHref, buildMailReadHref, mailKeys } from "./routes";
 import type { MailAccount, MailSummary } from "./types";
 
@@ -40,6 +42,7 @@ export function MailListScreen() {
   const [adding, setAdding] = useState(false);
   const [removing, setRemoving] = useState(false);
   const [storePickerOpen, setStorePickerOpen] = useState(false);
+  const [labelPickerOpen, setLabelPickerOpen] = useState(false);
 
   // 选中的邮箱：默认第一个（个人邮箱排在前面）；选中的邮箱被移除后回到第一个。
   const account: MailAccount | undefined = accounts.find((item) => item.id === selectedId) ?? accounts[0];
@@ -170,7 +173,9 @@ export function MailListScreen() {
     );
   }
 
-  const folders = sortMailFolders(foldersQuery.data ?? DEFAULT_FOLDERS);
+  const { tabs: folders, custom: labels } = splitMailFolders(foldersQuery.data ?? DEFAULT_FOLDERS, language);
+  // 正在看某个自建文件夹：页签都不选中，「分类文件夹」按钮变蓝并显示文件夹名。
+  const currentLabel = labels.find((item) => item.key === folder);
   const folderTabs = folders.map((item) => ({
     value: item.key,
     label: describeMailFolder({ ...item, name: t(`folders.${item.key}`, { defaultValue: item.name }) }),
@@ -253,18 +258,35 @@ export function MailListScreen() {
       ) : (
         <>
           <UnderlineTabs tabs={folderTabs} value={folder} onChange={setFolder} />
-          <View style={styles.searchRow}>
-            <Icon source="magnify" size={18} color={HB_COLORS.textSecondary} />
-            <NativeTextInput
-              value={searchInput}
-              onChangeText={setSearchInput}
-              placeholder={t("search.placeholder")}
-              placeholderTextColor={HB_COLORS.textSecondary}
-              style={styles.searchInput}
-              returnKeyType="search"
-              autoCapitalize="none"
-              autoCorrect={false}
-            />
+          <View style={styles.toolRow}>
+            <View style={styles.searchRow}>
+              <Icon source="magnify" size={18} color={HB_COLORS.textSecondary} />
+              <NativeTextInput
+                value={searchInput}
+                onChangeText={setSearchInput}
+                placeholder={t("search.placeholder")}
+                placeholderTextColor={HB_COLORS.textSecondary}
+                style={styles.searchInput}
+                returnKeyType="search"
+                autoCapitalize="none"
+                autoCorrect={false}
+              />
+            </View>
+            {labels.length > 0 ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={currentLabel ? `${t("folders.custom")} ${currentLabel.name}` : t("folders.custom")}
+                accessibilityState={{ selected: Boolean(currentLabel), expanded: labelPickerOpen }}
+                onPress={() => setLabelPickerOpen(true)}
+                style={[styles.labelChip, currentLabel && styles.accountChipActive]}
+              >
+                <Icon source={currentLabel ? "folder" : "folder-outline"} size={16} color={currentLabel ? HB_COLORS.white : HB_COLORS.textSecondary} />
+                <Text style={[styles.accountChipText, styles.storeChipText, currentLabel && styles.accountChipTextActive]} numberOfLines={1}>
+                  {currentLabel ? shortMailFolderName(currentLabel.name) : t("folders.custom")}
+                </Text>
+                <Icon source="chevron-down" size={16} color={currentLabel ? HB_COLORS.white : HB_COLORS.textSecondary} />
+              </Pressable>
+            ) : null}
           </View>
           {listQuery.isPending ? (
             <DeviceAgentLoading />
@@ -331,6 +353,26 @@ export function MailListScreen() {
           selectAccount(id);
         }}
         onDismiss={() => setStorePickerOpen(false)}
+      />
+      <OptionPickerSheet
+        visible={labelPickerOpen}
+        title={t("folders.customTitle", { total: labels.length })}
+        cancelLabel={t("common:actions.cancel")}
+        // 未读数写明「未读」：文件夹名常带数字（Invoices 2026），只跟一个数字分不清。
+        options={labels.map((item) => ({
+          value: item.key,
+          label: item.unread > 0 ? t("folders.customUnread", { name: item.name, count: item.unread }) : item.name,
+          icon: "folder-outline",
+        }))}
+        selectedValue={currentLabel?.key ?? null}
+        // 文件夹多的时候能搜；少的时候搜索框只占地方。
+        searchable={labels.length > 8}
+        searchPlaceholder={t("folders.customSearch")}
+        onSelect={(key) => {
+          setLabelPickerOpen(false);
+          setFolder(key);
+        }}
+        onDismiss={() => setLabelPickerOpen(false)}
       />
     </SafeAreaView>
   );
@@ -454,7 +496,10 @@ const styles = StyleSheet.create({
   addressLine: { flexShrink: 1, fontSize: 12, color: HB_COLORS.textSecondary },
   removeText: { fontSize: 12, fontWeight: "600", color: HB_COLORS.danger },
   removeTextBusy: { opacity: 0.5 },
-  searchRow: { flexDirection: "row", alignItems: "center", gap: 6, marginHorizontal: HB_SPACING.sm, marginVertical: HB_SPACING.xs, paddingHorizontal: HB_SPACING.sm, borderRadius: HB_RADIUS.surface, backgroundColor: HB_COLORS.white, borderWidth: 1, borderColor: HB_COLORS.outlineMuted },
+  toolRow: { flexDirection: "row", alignItems: "center", gap: HB_SPACING.xs, marginHorizontal: HB_SPACING.sm, marginVertical: HB_SPACING.xs },
+  searchRow: { flex: 1, flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: HB_SPACING.sm, borderRadius: HB_RADIUS.surface, backgroundColor: HB_COLORS.white, borderWidth: 1, borderColor: HB_COLORS.outlineMuted },
+  // 和搜索框一样高；选中长标签名时最多占四成宽，搜索框不会被挤没。
+  labelChip: { flexDirection: "row", alignItems: "center", gap: 4, height: 40, maxWidth: "42%", paddingHorizontal: HB_SPACING.sm, borderRadius: HB_RADIUS.surface, borderWidth: 1, borderColor: HB_COLORS.outlineMuted, backgroundColor: HB_COLORS.white },
   searchInput: { flex: 1, height: 38, fontSize: 14, color: HB_COLORS.textPrimary },
   listContent: { paddingBottom: 96 },
   row: { flexDirection: "row", gap: HB_SPACING.xs, paddingHorizontal: HB_SPACING.sm, paddingVertical: HB_SPACING.sm, backgroundColor: HB_COLORS.white, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: HB_COLORS.outlineMuted },

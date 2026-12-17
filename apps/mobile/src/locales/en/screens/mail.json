@@ -13,7 +13,11 @@
     "drafts": "Drafts",
     "trash": "Deleted",
     "junk": "Junk",
-    "archive": "Archive"
+    "archive": "Archive",
+    "custom": "Folders",
+    "customTitle": "Choose a folder ({{total}})",
+    "customSearch": "Search folders",
+    "customUnread": "{{name}} ({{count}} unread)"
   },
   "search": {
     "placeholder": "Search subject, sender, recipient"
