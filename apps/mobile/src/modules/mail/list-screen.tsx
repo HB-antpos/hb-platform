@@ -1,4 +1,5 @@
 // 邮件 · 收件箱：顶部切换邮箱（自己的几个工作邮箱 / 各分店邮箱），文件夹页签，搜索，信件列表，底部「写邮件」。
+// - 分店邮箱有两个以上时收成一个下拉：管理员看得到全部分店，一家一个按钮会占掉半屏。
 // - 没有可用邮箱：有个人邮箱权限的引导「接入我的工作邮箱」；只有分店权限的提示联系总部。
 // - 有个人邮箱权限的，切换条末尾一直有「添加邮箱」，可以接多个；选中自己的邮箱时地址旁边有「移除」。
 // - 邮箱登录失败（密码被改）：个人邮箱就地重新输入密码；分店邮箱提示联系总部更新。
@@ -9,13 +10,14 @@ import { useFocusEffect, useRouter, type Href } from "expo-router";
 import { useQueryClient } from "@tanstack/react-query";
 import { Icon, Text } from "react-native-paper";
 import { SafeAreaView } from "react-native-safe-area-context";
+import { OptionPickerSheet } from "@/components/ui/OptionPickerSheet";
 import { ActionButton, DeviceAgentBanner, DeviceAgentHeader, DeviceAgentLoading, DeviceAgentMessage, UnderlineTabs, deviceAgentStyles } from "@/modules/device-agent/ui";
 import { useAppTranslation } from "@/shared/i18n/use-app-translation";
 import { HB_COLORS, HB_RADIUS, HB_SPACING } from "@/shared/theme/tokens";
 import { connectPersonalMailbox, disconnectPersonalMailbox } from "./api";
 import { isMailAddressUnsupported, isMailAuthFailed, resolveMailErrorMessage } from "./errors";
 import { useMailAccess, useMailAccounts, useMailFolders, useMailList } from "./hooks";
-import { describeMailAccount, describeMailFolder, displayMailSender, formatMailTime, GMAIL_APP_PASSWORD_URL, isGmailAddress, isGmailAppPassword, sortMailFolders } from "./logic";
+import { describeMailAccount, describeMailFolder, displayMailSender, formatMailTime, GMAIL_APP_PASSWORD_URL, isGmailAddress, isGmailAppPassword, sortMailFolders, splitMailAccounts } from "./logic";
 import { buildMailComposeHref, buildMailReadHref, mailKeys } from "./routes";
 import type { MailAccount, MailSummary } from "./types";
 
@@ -37,6 +39,7 @@ export function MailListScreen() {
   const [refreshing, setRefreshing] = useState(false);
   const [adding, setAdding] = useState(false);
   const [removing, setRemoving] = useState(false);
+  const [storePickerOpen, setStorePickerOpen] = useState(false);
 
   // 选中的邮箱：默认第一个（个人邮箱排在前面）；选中的邮箱被移除后回到第一个。
   const account: MailAccount | undefined = accounts.find((item) => item.id === selectedId) ?? accounts[0];
@@ -173,12 +176,18 @@ export function MailListScreen() {
     label: describeMailFolder({ ...item, name: t(`folders.${item.key}`, { defaultValue: item.name }) }),
   }));
 
+  const { buttons: buttonAccounts, menu: storeAccounts } = splitMailAccounts(accounts, language);
+  // 正在看某家分店的邮箱时下拉上显示店名；在看自己的邮箱时显示「分店邮箱」。
+  // 有下拉又有自己的邮箱时，「添加邮箱」只留加号：常见手机宽度下长店名也能排在一行，切换时下面的列表不会上下跳。
+  const compactAdd = storeAccounts.length > 0 && buttonAccounts.length > 0;
+  const currentStore = adding ? undefined : storeAccounts.find((item) => item.id === account?.id);
+
   return (
     <SafeAreaView style={deviceAgentStyles.screen} edges={["top", "left", "right", "bottom"]}>
       {header}
       {accounts.length > 1 || access.canUsePersonal ? (
         <View style={styles.accountBar}>
-          {accounts.map((item) => {
+          {buttonAccounts.map((item) => {
             const active = !adding && item.id === account?.id;
             return (
               <Pressable
@@ -194,17 +203,34 @@ export function MailListScreen() {
               </Pressable>
             );
           })}
+          {storeAccounts.length > 0 ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={currentStore ? `${t("accounts.storeMailbox")} ${describeMailAccount(currentStore, t("mine"))}` : t("accounts.storeMailbox")}
+              accessibilityState={{ selected: Boolean(currentStore), expanded: storePickerOpen }}
+              onPress={() => setStorePickerOpen(true)}
+              style={[styles.accountChip, styles.storeChip, currentStore && styles.accountChipActive]}
+            >
+              <Text style={[styles.accountChipText, styles.storeChipText, currentStore && styles.accountChipTextActive]} numberOfLines={1}>
+                {currentStore ? describeMailAccount(currentStore, t("mine")) : t("accounts.storeMailbox")}
+              </Text>
+              <Icon source="chevron-down" size={16} color={currentStore ? HB_COLORS.white : HB_COLORS.textSecondary} />
+            </Pressable>
+          ) : null}
           {access.canUsePersonal ? (
             <Pressable
               accessibilityRole="button"
+              accessibilityLabel={t("accounts.add")}
               accessibilityState={{ selected: adding }}
               onPress={() => setAdding(true)}
               style={[styles.accountChip, styles.addChip, adding && styles.accountChipActive]}
             >
               <Icon source="plus" size={16} color={adding ? HB_COLORS.white : HB_COLORS.action} />
-              <Text style={[styles.accountChipText, styles.addChipText, adding && styles.accountChipTextActive]} numberOfLines={1}>
-                {t("accounts.add")}
-              </Text>
+              {compactAdd ? null : (
+                <Text style={[styles.accountChipText, styles.addChipText, adding && styles.accountChipTextActive]} numberOfLines={1}>
+                  {t("accounts.add")}
+                </Text>
+              )}
             </Pressable>
           ) : null}
         </View>
@@ -294,6 +320,18 @@ export function MailListScreen() {
           </View>
         </>
       )}
+      <OptionPickerSheet
+        visible={storePickerOpen}
+        title={t("accounts.storePickerTitle", { total: storeAccounts.length })}
+        cancelLabel={t("common:actions.cancel")}
+        options={storeAccounts.map((item) => ({ value: item.id, label: describeMailAccount(item, t("mine")) }))}
+        selectedValue={currentStore?.id ?? null}
+        onSelect={(id) => {
+          setStorePickerOpen(false);
+          selectAccount(id);
+        }}
+        onDismiss={() => setStorePickerOpen(false)}
+      />
     </SafeAreaView>
   );
 }
@@ -408,6 +446,8 @@ const styles = StyleSheet.create({
   accountChipActive: { backgroundColor: HB_COLORS.action, borderColor: HB_COLORS.action },
   accountChipText: { fontSize: 13, color: HB_COLORS.textPrimary },
   accountChipTextActive: { color: HB_COLORS.white, fontWeight: "600" },
+  storeChip: { flexDirection: "row", alignItems: "center", gap: 4, maxWidth: 220 },
+  storeChipText: { flexShrink: 1 },
   addChip: { flexDirection: "row", alignItems: "center", gap: 4, borderStyle: "dashed", borderColor: HB_COLORS.action },
   addChipText: { color: HB_COLORS.action },
   addressRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: HB_SPACING.sm, paddingHorizontal: HB_SPACING.sm, paddingVertical: 6 },

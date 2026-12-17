@@ -29,6 +29,8 @@
     "authFailedStoreHint": "邮箱密码可能被改过，请联系总部在网页后台「分店邮箱」里重新输入密码。"
   },
   "accounts": {
+    "storeMailbox": "分店邮箱",
+    "storePickerTitle": "选择分店邮箱（共 {{total}} 个）",
     "add": "添加邮箱",
     "addTitle": "添加工作邮箱",
     "remove": "移除",
