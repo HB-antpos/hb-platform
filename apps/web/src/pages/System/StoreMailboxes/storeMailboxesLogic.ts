@@ -39,3 +39,27 @@ export function buildMailboxRows(
     account: byStore.get(store.value.toLowerCase()) ?? null,
   }))
 }
+
+/**
+ * 同一个邮箱已经接在别的分店：返回那几家店的名字（「店名 (编号)」），接入弹窗和列表拿来提醒。
+ * 只是提醒不拦截：几家店可以共用一个邮箱。地址不分大小写；正在编辑的这家店自己不算。
+ */
+export function findStoresSharingAddress(
+  stores: { value: string; label: string }[],
+  accounts: StoreMailAccountDto[],
+  address: string | null | undefined,
+  editingStoreCode: string,
+): string[] {
+  const target = address?.trim().toLowerCase()
+  if (!target) return []
+  const names = new Map(stores.map((store) => [store.value.toLowerCase(), store.label]))
+  return accounts
+    .filter(
+      (account) =>
+        account.address.toLowerCase() === target && account.storeCode.toLowerCase() !== editingStoreCode.toLowerCase(),
+    )
+    .map((account) => {
+      const name = names.get(account.storeCode.toLowerCase())
+      return name ? `${name} (${account.storeCode})` : account.storeCode
+    })
+}

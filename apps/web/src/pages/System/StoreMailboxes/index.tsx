@@ -1,5 +1,5 @@
 import { MailOutlined, ReloadOutlined } from '@ant-design/icons'
-import { Alert, Button, Form, Input, Modal, Popconfirm, Space, Tag, Typography, message } from 'antd'
+import { Alert, Button, Form, Input, Modal, Popconfirm, Space, Tag, Tooltip, Typography, message } from 'antd'
 import type { ColumnsType } from 'antd/es/table'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -22,6 +22,7 @@ import {
   ACCOUNT_STATUS_COLOR,
   SEND_JOB_STATUS_COLOR,
   buildMailboxRows,
+  findStoresSharingAddress,
   validateStoreMailboxForm,
 } from './storeMailboxesLogic'
 
@@ -73,6 +74,13 @@ export default function StoreMailboxesPage() {
   }, [load])
 
   const rows = useMemo(() => buildMailboxRows(stores, accounts), [stores, accounts])
+  // 接入弹窗里边填边查：地址已经接在别的店就提醒（不拦），保存后几家店共用这个邮箱。
+  const typedAddress = Form.useWatch('address', form)
+  const sharedWith = useMemo(
+    () => (editingStore ? findStoresSharingAddress(stores, accounts, typedAddress, editingStore.value) : []),
+    [stores, accounts, typedAddress, editingStore],
+  )
+  const joinStores = (names: string[]) => names.join(t('storeMailboxes.listSeparator'))
   const statusLabel = (status: StoreMailAccountDto['status']) => t(`storeMailboxes.status.${status}`)
 
   const openEditor = (store: StoreOption, account: StoreMailAccountDto | null) => {
@@ -102,7 +110,7 @@ export default function StoreMailboxesPage() {
       await load()
     } catch (err) {
       console.error(err)
-      // 后端的提示（密码不对 / 邮箱已被接入 / 连不上邮件服务器）已经是中文，直接展示。
+      // 后端的提示（密码不对 / 连不上邮件服务器等）已经是中文，直接展示。
       message.error(err instanceof Error && err.message ? err.message : t('storeMailboxes.saveFailed'))
     } finally {
       setSaving(false)
@@ -121,7 +129,23 @@ export default function StoreMailboxesPage() {
 
   const columns: ColumnsType<ReturnType<typeof buildMailboxRows>[number]> = [
     { title: t('storeMailboxes.columns.store'), dataIndex: 'storeName', render: (_, row) => `${row.storeName} (${row.storeCode})` },
-    { title: t('storeMailboxes.columns.address'), render: (_, row) => row.account?.address ?? <Typography.Text type="secondary">{t('storeMailboxes.notConnected')}</Typography.Text> },
+    {
+      title: t('storeMailboxes.columns.address'),
+      render: (_, row) => {
+        if (!row.account) return <Typography.Text type="secondary">{t('storeMailboxes.notConnected')}</Typography.Text>
+        const others = findStoresSharingAddress(stores, accounts, row.account.address, row.storeCode)
+        return (
+          <Space size={6}>
+            {row.account.address}
+            {others.length > 0 ? (
+              <Tooltip title={t('storeMailboxes.sharedTooltip', { stores: joinStores(others) })}>
+                <Tag color="gold">{t('storeMailboxes.sharedTag')}</Tag>
+              </Tooltip>
+            ) : null}
+          </Space>
+        )
+      },
+    },
     {
       title: t('storeMailboxes.columns.status'),
       render: (_, row) =>
@@ -212,6 +236,14 @@ export default function StoreMailboxesPage() {
           <Form.Item name="address" label={t('storeMailboxes.fields.address')}>
             <Input placeholder="store@hotbargain.com.au" autoComplete="off" />
           </Form.Item>
+          {sharedWith.length > 0 ? (
+            <Alert
+              type="warning"
+              showIcon
+              style={{ marginBottom: 16 }}
+              message={t('storeMailboxes.sharedWarning', { stores: joinStores(sharedWith) })}
+            />
+          ) : null}
           <Form.Item name="password" label={t('storeMailboxes.fields.password')} extra={t('storeMailboxes.fields.passwordHint')}>
             <Input.Password autoComplete="new-password" />
           </Form.Item>

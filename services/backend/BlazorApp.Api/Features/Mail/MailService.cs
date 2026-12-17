@@ -101,12 +101,9 @@ public sealed class MailService : IMailService
         var storeExists = await _db.Queryable<Store>().AnyAsync(s => s.StoreCode == storeCode && !s.IsDeleted, ct);
         if (!storeExists) return Fail<StoreMailAccountAdminDto>("分店不存在", MailErrorCodes.NotFound);
 
+        // 同一个地址可以接到多家分店（几家店共用一个邮箱），网页上填地址时会提醒已经接在哪家店；
+        // 员工自己接的个人邮箱和分店邮箱互不影响，这里不查也不透露。
         var existing = await _db.Queryable<MailAccount>().FirstAsync(a => a.StoreCode == storeCode, ct);
-        var clash = await _db.Queryable<MailAccount>().FirstAsync(a => a.Address == address, ct);
-        if (clash is not null && clash.Id != existing?.Id)
-        {
-            return Fail<StoreMailAccountAdminDto>("这个邮箱已经接入过了", MailErrorCodes.Conflict);
-        }
 
         // 先试登录再保存：密码填错的邮箱不会入库。
         var login = await TryLoginAsync(new MailCredentials(address, password), ct);
@@ -212,8 +209,10 @@ public sealed class MailService : IMailService
             return Fail<MailAccountDto>("Gmail 要填 16 位应用专用密码，不是平时的登录密码", MailErrorCodes.InvalidRequest);
         }
 
-        var existing = await _db.Queryable<MailAccount>().FirstAsync(a => a.Address == address, ct);
-        if (existing is not null && existing.OwnerUserGuid != actor.UserGuid)
+        // 先找自己名下的这个地址：分店邮箱可以和别的记录共用地址，不能拿到别人的那条当成「已有」。
+        var existing = await _db.Queryable<MailAccount>()
+            .FirstAsync(a => a.OwnerUserGuid == actor.UserGuid && a.Address == address, ct);
+        if (existing is null && await _db.Queryable<MailAccount>().AnyAsync(a => a.Address == address, ct))
         {
             return Fail<MailAccountDto>("这个邮箱已经被接入过了", MailErrorCodes.Conflict);
         }

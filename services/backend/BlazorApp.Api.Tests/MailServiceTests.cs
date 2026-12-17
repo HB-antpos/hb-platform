@@ -75,7 +75,7 @@ public sealed class MailServiceTests : IDisposable
     }
 
     [Fact]
-    public async Task 接入分店邮箱_登录被拒不保存_分店不存在_地址重复_格式错误都被拦下()
+    public async Task 接入分店邮箱_登录被拒不保存_分店不存在_格式错误都被拦下()
     {
         _gateway.LoginFailure = new MailGatewayException(MailGatewayFailure.AuthFailed, "bad");
         var denied = await _service.UpsertStoreAccountAsync(Admin, new() { StoreCode = "S001", Address = "a@b.com", Password = "x" }, default);
@@ -88,10 +88,45 @@ public sealed class MailServiceTests : IDisposable
 
         var badAddress = await _service.UpsertStoreAccountAsync(Admin, new() { StoreCode = "S001", Address = "not-an-address", Password = "x" }, default);
         Assert.Equal(MailErrorCodes.InvalidRequest, badAddress.ErrorCode);
+    }
 
-        await AddStoreAccountAsync("S001", "s001@hotbargain.com.au");
-        var clash = await _service.UpsertStoreAccountAsync(Admin, new() { StoreCode = "S002", Address = "S001@hotbargain.com.au", Password = "x" }, default);
-        Assert.Equal(MailErrorCodes.Conflict, clash.ErrorCode);
+    [Fact]
+    public async Task 几家分店可以共用一个邮箱_各自一条_换密码只动自己这家()
+    {
+        var first = await AddStoreAccountAsync("S001", "s001@hotbargain.com.au");
+        // 大小写不同也是同一个地址：照样能接到第二家店，存成小写。
+        var shared = await _service.UpsertStoreAccountAsync(Admin, new() { StoreCode = "S002", Address = "S001@hotbargain.com.au", Password = "pw-s2" }, default);
+        Assert.True(shared.Success);
+        Assert.NotEqual(first, shared.Data!.Id);
+        Assert.Equal("s001@hotbargain.com.au", shared.Data.Address);
+
+        // 第二家店再填一次是更新自己这条的密码，不会多出一条，也不动第一家的。
+        var again = await _service.UpsertStoreAccountAsync(Admin, new() { StoreCode = "S002", Address = "s001@hotbargain.com.au", Password = "pw-s2-new" }, default);
+        Assert.Equal(shared.Data.Id, again.Data!.Id);
+        var rows = await _db.Queryable<MailAccount>().Where(a => a.Address == "s001@hotbargain.com.au").ToListAsync();
+        Assert.Equal(2, rows.Count);
+        Assert.Equal("pw-s2-new", new ReversingProtector().Unprotect(rows.Single(r => r.StoreCode == "S002").EncryptedPassword));
+        Assert.NotEqual("pw-s2-new", new ReversingProtector().Unprotect(rows.Single(r => r.StoreCode == "S001").EncryptedPassword));
+
+        var list = (await _service.ListStoreAccountsAsync(default)).Data!;
+        Assert.Equal(["S001", "S002"], list.Select(a => a.StoreCode));
+    }
+
+    [Fact]
+    public async Task 个人邮箱的地址后来也接成分店邮箱_本人照样能更新自己的密码()
+    {
+        var me = Manager("S001");
+        var mine = (await _service.ConnectPersonalAsync(me, new() { Address = "amy@hotbargain.com.au", Password = "p1" }, default)).Data!.Id;
+        Assert.True((await _service.UpsertStoreAccountAsync(Admin, new() { StoreCode = "S002", Address = "amy@hotbargain.com.au", Password = "s" }, default)).Success);
+
+        var updated = await _service.ConnectPersonalAsync(me, new() { Address = "amy@hotbargain.com.au", Password = "p2" }, default);
+        Assert.True(updated.Success);
+        Assert.Equal(mine, updated.Data!.Id);
+        Assert.Equal("p2", new ReversingProtector().Unprotect((await _db.Queryable<MailAccount>().FirstAsync(a => a.Id == mine)).EncryptedPassword));
+
+        // 别人仍然不能把它接成自己的个人邮箱。
+        var other = Manager("S002") with { UserGuid = "someone-else" };
+        Assert.Equal(MailErrorCodes.Conflict, (await _service.ConnectPersonalAsync(other, new() { Address = "amy@hotbargain.com.au", Password = "x" }, default)).ErrorCode);
     }
 
     [Fact]

@@ -55,6 +55,10 @@
         "failed": "Failed",
         "bounced": "Bounced"
       }
-    }
+    },
+    "listSeparator": ", ",
+    "sharedWarning": "This mailbox is already connected to {{stores}}. You can still save it: these stores will then share one mailbox and see the same mail in the app.",
+    "sharedTag": "Shared",
+    "sharedTooltip": "Shared with {{stores}}"
   }
 }

@@ -55,6 +55,10 @@
         "failed": "失败",
         "bounced": "被退回"
       }
-    }
+    },
+    "listSeparator": "、",
+    "sharedWarning": "这个邮箱已经接在 {{stores}}。可以照样保存，保存后这几家店共用同一个邮箱，在 App 里看到的是同一批邮件。",
+    "sharedTag": "共用",
+    "sharedTooltip": "和 {{stores}} 共用同一个邮箱"
   }
 }

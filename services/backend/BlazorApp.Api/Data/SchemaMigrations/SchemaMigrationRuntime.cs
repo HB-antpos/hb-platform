@@ -428,6 +428,10 @@ internal interface ISchemaMigrationRuntime
 
     Task VerifyMailMultiPersonalAsync(CancellationToken cancellationToken);
 
+    Task ApplyMailStoreSharedAddressAsync(CancellationToken cancellationToken);
+
+    Task VerifyMailStoreSharedAddressAsync(CancellationToken cancellationToken);
+
     Task ApplyMyobPayslipAsync(CancellationToken cancellationToken);
 
     Task VerifyMyobPayslipAsync(CancellationToken cancellationToken);
@@ -2733,6 +2737,27 @@ internal sealed class SqlServerSchemaMigrationRuntime : ISchemaMigrationRuntime
         await SqlServerSchemaMigrationStore.ExecuteReadOnlyBatchAsync(
             _mainDatabase.ConnectionString,
             MailMultiPersonalSchema.VerifySql,
+            _commandTimeoutSeconds,
+            cancellationToken
+        );
+    }
+
+    public async Task ApplyMailStoreSharedAddressAsync(CancellationToken cancellationToken)
+    {
+        await SqlServerSchemaMigrationStore.ExecuteBatchAsync(
+            _mainDatabase.ConnectionString,
+            MailStoreSharedAddressSchema.ApplySql,
+            _commandTimeoutSeconds,
+            cancellationToken
+        );
+        await VerifyMailStoreSharedAddressAsync(cancellationToken);
+    }
+
+    public async Task VerifyMailStoreSharedAddressAsync(CancellationToken cancellationToken)
+    {
+        await SqlServerSchemaMigrationStore.ExecuteReadOnlyBatchAsync(
+            _mainDatabase.ConnectionString,
+            MailStoreSharedAddressSchema.VerifySql,
             _commandTimeoutSeconds,
             cancellationToken
         );
