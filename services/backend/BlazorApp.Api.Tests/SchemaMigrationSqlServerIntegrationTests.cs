@@ -2682,6 +2682,44 @@ IF COL_LENGTH(N'dbo.PricingStrategyDetail', N'StartRetailPrice') IS NOT NULL
     }
 
     [SchemaMigrationSqlServerFact]
+    public async Task 邮件分店共用邮箱迁移_已有数据不动_可重复执行_旧版门禁照样通过()
+    {
+        await using var databases = await IsolatedSchemaDatabases.CreateAsync();
+        var main = databases.MainConnectionString;
+        async Task<int> ErrorAsync(string sql) => (await Assert.ThrowsAsync<SqlException>(
+            () => ExecuteNonQueryAsync(main, sql))).Number;
+        string Store(string id, string store, string address) =>
+            "INSERT INTO dbo.MailAccount ([Id],[Kind],[StoreCode],[Address],[EncryptedPassword],[Status],[CreatedAtUtc],[CreatedBy],[UpdatedAtUtc],[UpdatedBy]) " +
+            $"VALUES (N'{id}',N'store',N'{store}',N'{address}',N'enc',N'active',SYSUTCDATETIME(),N't',SYSUTCDATETIME(),N't');";
+        string Personal(string id, string owner, string address) =>
+            "INSERT INTO dbo.MailAccount ([Id],[Kind],[OwnerUserGuid],[Address],[EncryptedPassword],[Status],[CreatedAtUtc],[CreatedBy],[UpdatedAtUtc],[UpdatedBy]) " +
+            $"VALUES (N'{id}',N'personal',N'{owner}',N'{address}',N'enc',N'active',SYSUTCDATETIME(),N't',SYSUTCDATETIME(),N't');";
+
+        // 生产现状：前两个邮件迁移都跑过，同一个地址只能有一条。
+        await ExecuteNonQueryAsync(main, MailAccountSchema.ApplySql);
+        await ExecuteNonQueryAsync(main, MailMultiPersonalSchema.ApplySql);
+        await ExecuteNonQueryAsync(main, Store("s1", "1013", "orion@x.com"));
+        Assert.Equal(2601, await ErrorAsync(Store("s2", "1042", "orion@x.com")));
+        Assert.Equal(53247, await ErrorAsync(MailStoreSharedAddressSchema.VerifySql));
+
+        await ExecuteNonQueryAsync(main, MailStoreSharedAddressSchema.ApplySql);
+        await ExecuteNonQueryAsync(main, MailStoreSharedAddressSchema.ApplySql);
+        await ExecuteNonQueryAsync(main, MailStoreSharedAddressSchema.VerifySql);
+
+        // 两家店可以共用一个地址，个人邮箱也可以和分店同地址；同一家店、同一个人仍然只能有一条。
+        await ExecuteNonQueryAsync(main, Store("s2", "1042", "orion@x.com"));
+        await ExecuteNonQueryAsync(main, Personal("p1", "u1", "orion@x.com"));
+        Assert.Equal(2601, await ErrorAsync(Store("s3", "1013", "other@x.com")));
+        Assert.Equal(2601, await ErrorAsync(Personal("p2", "u1", "orion@x.com")));
+
+        // 有共用地址以后，旧迁移的门禁照样通过；旧迁移重跑也不会把索引改回去。
+        await ExecuteNonQueryAsync(main, MailAccountSchema.VerifySql);
+        await ExecuteNonQueryAsync(main, MailMultiPersonalSchema.VerifySql);
+        await ExecuteNonQueryAsync(main, MailAccountSchema.ApplySql);
+        await ExecuteNonQueryAsync(main, MailStoreSharedAddressSchema.VerifySql);
+    }
+
+    [SchemaMigrationSqlServerFact]
     public async Task 群聊内部接口_真实SQLServer_目录_权限_在班_推送清理的查询都能执行()
     {
         await using var databases = await IsolatedSchemaDatabases.CreateAsync();
