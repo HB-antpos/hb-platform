@@ -53,10 +53,12 @@ assert.ok(buildQuotedBody({ ...source, dateUtc: null }, "reply", null).startsWit
 // 展示辅助。
 assert.equal(displayMailSender({ name: " ", address: "a@x.com" }, "?"), "a@x.com");
 assert.equal(displayMailSender(null, "?"), "?");
-assert.equal(describeMailAccount({ kind: "personal", storeCode: null, address: "a@x.com" }, "我的邮箱"), "我的邮箱");
-assert.equal(describeMailAccount({ kind: "store", storeCode: "1042", address: "a@x.com" }, "我的邮箱"), "1042");
+assert.equal(describeMailAccount({ kind: "personal", storeCode: null, storeName: null, address: "a@x.com" }, "我的邮箱"), "我的邮箱");
+// 分店邮箱显示分店名称；后台没给名称时退回代码。
+assert.equal(describeMailAccount({ kind: "store", storeCode: "1042", storeName: "Test Store", address: "a@x.com" }, "我的邮箱"), "Test Store");
+assert.equal(describeMailAccount({ kind: "store", storeCode: "1042", storeName: null, address: "a@x.com" }, "我的邮箱"), "1042");
 // 只有一个个人邮箱叫「我的邮箱」；有几个时按地址区分，@ 前面也一样就用完整地址。
-const mailbox = (kind: "personal" | "store", address: string, storeCode: string | null = null) => ({ kind, address, storeCode });
+const mailbox = (kind: "personal" | "store", address: string, storeCode: string | null = null) => ({ kind, address, storeCode, storeName: null });
 const namesOf = (accounts: ReturnType<typeof mailbox>[]) => accounts.map((item) => describeMailAccount(item, "我的邮箱", accounts));
 assert.deepEqual(namesOf([mailbox("personal", "amy@x.com"), mailbox("store", "s1042@x.com", "1042")]), ["我的邮箱", "1042"]);
 assert.deepEqual(namesOf([mailbox("personal", "amy@x.com"), mailbox("personal", "accounts@x.com")]), ["amy", "accounts"]);

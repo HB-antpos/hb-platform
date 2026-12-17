@@ -53,6 +53,7 @@ export function normalizeMailAccounts(value: unknown): MailAccount[] {
       id: asString(item.id),
       kind,
       storeCode: asNullableString(item.storeCode),
+      storeName: asNullableString(item.storeName),
       address: asString(item.address),
       status,
       lastFailureReason: asNullableString(item.lastFailureReason),

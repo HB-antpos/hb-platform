@@ -151,6 +151,7 @@ public sealed class MailServiceTests : IDisposable
 
         var mine = await _service.ListMyAccountsAsync(Manager("S001"), default);
         Assert.Equal([s1], mine.Data!.Select(a => a.Id));
+        Assert.Equal("一号店", mine.Data!.Single().StoreName); // App 的切换按钮显示分店名称，不显示代码
 
         var other = await _service.ListAsync(Manager("S001"), s2, "inbox", null, false, 0, 20, default);
         Assert.Equal(MailErrorCodes.NotFound, other.ErrorCode);
@@ -466,6 +467,7 @@ public sealed class MailServiceTests : IDisposable
         var id = await AddStoreAccountAsync();
         var set = await _service.UpdatePreferenceAsync(Manager("S001"), id, new() { PushEnabled = false, Signature = "Amy\nHot Bargain" }, default);
         Assert.False(set.Data!.PushEnabled);
+        Assert.Equal("一号店", set.Data.StoreName);
         Assert.Equal("Amy\nHot Bargain", set.Data.Signature);
         Assert.True((await _service.ListMyAccountsAsync(Admin, default)).Data!.Single().PushEnabled); // 别人的偏好互不影响
         Assert.Equal(MailErrorCodes.InvalidRequest, (await _service.UpdatePreferenceAsync(Manager("S001"), id, new() { Signature = new string('x', 1001) }, default)).ErrorCode);

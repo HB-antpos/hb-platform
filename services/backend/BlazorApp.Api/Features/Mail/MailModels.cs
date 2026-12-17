@@ -170,7 +170,9 @@ public sealed record MailAccountDto(
     DateTime? LastSuccessAtUtc,
     bool PushEnabled,
     string? Signature,
-    bool CanTranslate);
+    bool CanTranslate,
+    // 分店邮箱显示用的分店名称；个人邮箱和查不到分店时为 null，App 退回显示分店代码。
+    string? StoreName = null);
 
 /// <summary>翻译一封信里的一段（长信由 App 切成几段分别来问）。</summary>
 public sealed class MailTranslationRequest
