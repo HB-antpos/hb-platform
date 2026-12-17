@@ -29,6 +29,8 @@
     "authFailedStoreHint": "The mailbox password may have changed. Ask head office to re-enter it under Store Mailboxes in the web admin."
   },
   "accounts": {
+    "storeMailbox": "Store mailboxes",
+    "storePickerTitle": "Choose a store mailbox ({{total}})",
     "add": "Add mailbox",
     "addTitle": "Add a work mailbox",
     "remove": "Remove",

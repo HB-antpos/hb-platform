@@ -1,4 +1,5 @@
 // 邮件的纯逻辑：收件人解析、回复 / 转发的预填、列表展示文案。不依赖 React Native，Node 下可直接测试。
+import { sortStoresByName } from "@/shared/utils/name-sort";
 import type { MailAddress, MailAccount, MailComposeMode, MailDetail, MailFolder } from "./types";
 
 /** 单封信所有附件合计上限（字节）。与后端 MailOptions.MaxAttachmentBytes 默认值一致（20 MB）。 */
@@ -167,6 +168,18 @@ export function describeMailAccount(account: MailAccountName, mineLabel: string,
   const nameOf = (address: string) => address.split("@")[0].toLowerCase();
   const clash = others.some((item) => nameOf(item.address) === nameOf(account.address));
   return clash ? account.address : account.address.split("@")[0];
+}
+
+/**
+ * 切换条怎么摆：个人邮箱一直是按钮；分店邮箱只有一个时也是按钮，两个以上收进下拉（按名称排序，和 App 里其他选分店的列表一致）。
+ */
+export function splitMailAccounts<T extends MailAccountName>(accounts: readonly T[], language?: string): { buttons: T[]; menu: T[] } {
+  const stores = accounts.filter((item) => item.kind !== "personal");
+  if (stores.length < 2) return { buttons: [...accounts], menu: [] };
+  return {
+    buttons: accounts.filter((item) => item.kind === "personal"),
+    menu: sortStoresByName(stores.map((item) => ({ item, storeCode: item.storeCode ?? "", storeName: item.storeName })), language).map((entry) => entry.item),
+  };
 }
 
 /** 文件夹标签：名称 + 未读数（收件箱以外的文件夹不显示未读数，免得「已发送」里出现奇怪的数字）。 */

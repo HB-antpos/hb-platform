@@ -14,6 +14,7 @@ import {
   isMailDraftDirty,
   parseRecipients,
   sortMailFolders,
+  splitMailAccounts,
 } from "./logic";
 import { buildMailComposeHref, buildMailReadHref, firstParam } from "./routes";
 
@@ -63,6 +64,14 @@ const namesOf = (accounts: ReturnType<typeof mailbox>[]) => accounts.map((item) 
 assert.deepEqual(namesOf([mailbox("personal", "amy@x.com"), mailbox("store", "s1042@x.com", "1042")]), ["我的邮箱", "1042"]);
 assert.deepEqual(namesOf([mailbox("personal", "amy@x.com"), mailbox("personal", "accounts@x.com")]), ["amy", "accounts"]);
 assert.deepEqual(namesOf([mailbox("personal", "amy@x.com"), mailbox("personal", "Amy@y.com"), mailbox("personal", "it@x.com")]), ["amy@x.com", "Amy@y.com", "it"]);
+// 分店邮箱两个以上才收进下拉，按名称排序（没有名称的按代码）；个人邮箱始终是按钮。
+const storeBox = (storeCode: string, storeName: string | null) => ({ kind: "store" as const, address: `${storeCode}@x.com`, storeCode, storeName });
+const mine = mailbox("personal", "amy@x.com");
+const [orion, glendale, unnamed] = [storeBox("1013", "Orion"), storeBox("1012", "Glendale"), storeBox("1042", null)];
+assert.deepEqual(splitMailAccounts([mine, orion]), { buttons: [mine, orion], menu: [] });
+assert.deepEqual(splitMailAccounts([mine, orion, unnamed, glendale]), { buttons: [mine], menu: [unnamed, glendale, orion] });
+assert.deepEqual(splitMailAccounts([orion, glendale]), { buttons: [], menu: [glendale, orion] });
+assert.deepEqual(splitMailAccounts([]), { buttons: [], menu: [] });
 assert.deepEqual(sortMailFolders([{ key: "trash", name: "", total: 0, unread: 0 }, { key: "inbox", name: "", total: 0, unread: 0 }]).map((f) => f.key), ["inbox", "trash"]);
 assert.equal(base64ByteLength("QUJD"), 3);
 assert.equal(base64ByteLength("QUI="), 2);
