@@ -182,27 +182,27 @@ export function splitMailAccounts<T extends MailAccountName>(accounts: readonly 
   };
 }
 
-/** Gmail 里用户自己建的标签（后台给的键以 label: 开头）。 */
-export const isMailLabel = (key: string): boolean => key.startsWith("label:");
+/** 用户自己建的文件夹：Gmail 标签、公司邮箱（个人 / 分店）里建的文件夹。后台给的键以 folder: 开头。 */
+export const isCustomMailFolder = (key: string): boolean => key.startsWith("folder:");
 
 /** 文件夹标签：名称 + 未读数（收件箱以外的文件夹不显示未读数，免得「已发送」里出现奇怪的数字）。 */
 export function describeMailFolder(folder: MailFolder): string {
   return folder.key === "inbox" && folder.unread > 0 ? `${folder.name} ${folder.unread}` : folder.name;
 }
 
-/** 按钮上放不下子标签的全名，只显示最后一级（Suppliers/Toys → Toys）；全名在下拉列表里看。 */
-export function shortMailLabelName(name: string): string {
+/** 按钮上放不下子文件夹的全名，只显示最后一级（Suppliers/Toys → Toys）；全名在下拉列表里看。 */
+export function shortMailFolderName(name: string): string {
   const parts = name.split("/").filter((part) => part.trim());
   return parts.at(-1) ?? name;
 }
 
 /**
- * 系统文件夹做成页签；自建标签可能有几十个，收进「我的文件夹」下拉，按名称排（子标签带全名，如 Suppliers/Toys，排在一起）。
+ * 系统文件夹做成页签；自建文件夹可能有几十个，收进「分类文件夹」下拉，按名称排（子文件夹带全名，如 Suppliers/Toys，排在一起）。
  */
-export function splitMailFolders(folders: readonly MailFolder[], language?: string): { tabs: MailFolder[]; labels: MailFolder[] } {
+export function splitMailFolders(folders: readonly MailFolder[], language?: string): { tabs: MailFolder[]; custom: MailFolder[] } {
   return {
-    tabs: sortMailFolders(folders.filter((item) => !isMailLabel(item.key))),
-    labels: sortByName(folders.filter((item) => isMailLabel(item.key)), (item) => ({ name: item.name }), language),
+    tabs: sortMailFolders(folders.filter((item) => !isCustomMailFolder(item.key))),
+    custom: sortByName(folders.filter((item) => isCustomMailFolder(item.key)), (item) => ({ name: item.name }), language),
   };
 }
 

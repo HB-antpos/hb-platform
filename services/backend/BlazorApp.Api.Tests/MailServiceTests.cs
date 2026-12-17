@@ -312,22 +312,22 @@ public sealed class MailServiceTests : IDisposable
     }
 
     [Fact]
-    public void 标签键_大小写斜杠中文和百分号来回不变_系统键仍转小写()
+    public void 自建文件夹键_大小写斜杠中文和百分号来回不变_系统键仍转小写()
     {
         foreach (var name in new[] { "Suppliers/Toys", "发票 100%", "a+b=c", "Work" })
         {
-            var key = MailFolderKeys.ForLabel(name);
-            Assert.Matches("^label:[A-Za-z0-9_-]+$", key);
-            Assert.True(MailFolderKeys.TryParseLabel(MailFolderKeys.Normalize(key), out var back));
+            var key = MailFolderKeys.ForCustom(name);
+            Assert.Matches("^folder:[A-Za-z0-9_-]+$", key);
+            Assert.True(MailFolderKeys.TryParseCustom(MailFolderKeys.Normalize(key), out var back));
             Assert.Equal(name, back);
         }
 
         Assert.Equal("sent", MailFolderKeys.Normalize(" Sent "));
         Assert.Equal("inbox", MailFolderKeys.Normalize(null));
-        Assert.Equal("label:QWJj", MailFolderKeys.Normalize("LABEL:QWJj"));
-        Assert.False(MailFolderKeys.TryParseLabel("sent", out _));
-        Assert.False(MailFolderKeys.TryParseLabel("label:", out _));
-        Assert.False(MailFolderKeys.TryParseLabel("label:@@@", out _));
+        Assert.Equal("folder:QWJj", MailFolderKeys.Normalize("FOLDER:QWJj"));
+        Assert.False(MailFolderKeys.TryParseCustom("sent", out _));
+        Assert.False(MailFolderKeys.TryParseCustom("folder:", out _));
+        Assert.False(MailFolderKeys.TryParseCustom("folder:@@@", out _));
     }
 
     [Fact]
@@ -341,7 +341,7 @@ public sealed class MailServiceTests : IDisposable
             ("\\HasNoChildren", "&UXZO1g-"));
         using var client = await gmail.ConnectAsync();
 
-        var labels = (await MailKitGateway.ListGmailLabelsAsync(client, default)).ToList();
+        var labels = (await MailKitGateway.ListCustomFoldersAsync(client, default)).ToList();
         Assert.Equal(["Invoices", "Suppliers/Toys", "其他"], labels.Select(l => l.Name));
         Assert.All(labels, l => Assert.Equal((3, 1), (l.Total, l.Unread)));
         // 一条 LIST 带回计数，没有一个个 STATUS。
@@ -349,22 +349,39 @@ public sealed class MailServiceTests : IDisposable
 
         var toys = await MailKitGateway.FindFolderAsync(client, labels[1].Key, default);
         Assert.Equal("Suppliers/Toys", toys!.FullName);
-        Assert.Null(await MailKitGateway.FindFolderAsync(client, MailFolderKeys.ForLabel("[Gmail]/All Mail"), default));
-        Assert.Null(await MailKitGateway.FindFolderAsync(client, MailFolderKeys.ForLabel("Suppliers"), default));
-        Assert.Null(await MailKitGateway.FindFolderAsync(client, MailFolderKeys.ForLabel("Deleted label"), default));
+        Assert.Null(await MailKitGateway.FindFolderAsync(client, MailFolderKeys.ForCustom("[Gmail]/All Mail"), default));
+        Assert.Null(await MailKitGateway.FindFolderAsync(client, MailFolderKeys.ForCustom("Suppliers"), default));
+        Assert.Null(await MailKitGateway.FindFolderAsync(client, MailFolderKeys.ForCustom("Deleted label"), default));
     }
 
     [Fact]
-    public async Task 公司邮箱没有标签_标签键当作不存在()
+    public async Task 公司邮箱自建文件夹_去掉INBOX前缀用斜杠显示_按名字认出的系统文件夹不算_键能打开()
     {
-        await using var company = await FakeImapServer.StartAsync("IMAP4rev1 NAMESPACE AUTH=PLAIN",
-            ("\\HasNoChildren", "INBOX"), ("\\HasNoChildren", "Invoices"));
+        // cPanel 的 Dovecot：文件夹都挂在 INBOX 下，用「.」分隔，没有用途属性。
+        await using var company = await FakeImapServer.StartAsync("IMAP4rev1 NAMESPACE LIST-EXTENDED LIST-STATUS AUTH=PLAIN",
+            ("\\HasChildren", "INBOX"), ("\\HasNoChildren", "INBOX.Sent"), ("\\HasNoChildren", "INBOX.Drafts"),
+            ("\\HasNoChildren", "INBOX.Trash"), ("\\HasNoChildren", "INBOX.spam"), ("\\HasNoChildren", "INBOX.Archive"),
+            ("\\HasNoChildren", "INBOX.Invoices"), ("\\HasChildren", "INBOX.Suppliers"), ("\\HasNoChildren", "INBOX.Suppliers.Toys"),
+            ("\\HasNoChildren", "INBOX.100%"));
+        company.Separator = '.';
         using var client = await company.ConnectAsync();
-        Assert.Null(await MailKitGateway.FindFolderAsync(client, MailFolderKeys.ForLabel("Invoices"), default));
+
+        var folders = (await MailKitGateway.ListCustomFoldersAsync(client, default)).ToList();
+        Assert.Equal(["Invoices", "Suppliers", "Suppliers/Toys", "100%"], folders.Select(f => f.Name));
+        Assert.All(folders, f => Assert.Equal((3, 1), (f.Total, f.Unread)));
+
+        Assert.Equal("INBOX.Suppliers.Toys", (await MailKitGateway.FindFolderAsync(client, folders[2].Key, default))!.FullName);
+        Assert.Equal("INBOX.100%", (await MailKitGateway.FindFolderAsync(client, folders[3].Key, default))!.FullName);
+        // 系统文件夹和收件箱不能借自建文件夹的键打开；不存在的当作被删了。
+        Assert.Null(await MailKitGateway.FindFolderAsync(client, MailFolderKeys.ForCustom("INBOX.Sent"), default));
+        Assert.Null(await MailKitGateway.FindFolderAsync(client, MailFolderKeys.ForCustom("INBOX"), default));
+        Assert.Null(await MailKitGateway.FindFolderAsync(client, MailFolderKeys.ForCustom("INBOX.Gone"), default));
+        // 系统文件夹照旧按名字找到。
+        Assert.Equal("INBOX.spam", (await MailKitGateway.FindFolderAsync(client, "junk", default))!.FullName);
     }
 
     [Fact]
-    public async Task 标签里的信按收信时间排_后补标签的旧信不会排到最前()
+    public async Task 自建文件夹里的信按收信时间排_后挪进来的旧信不会排到最前()
     {
         await using var gmail = await FakeImapServer.StartAsync("IMAP4rev1 NAMESPACE X-GM-EXT-1 AUTH=PLAIN",
             ("\\HasNoChildren", "INBOX"), ("\\HasNoChildren", "Invoices"));
@@ -627,6 +644,9 @@ public sealed class MailServiceTests : IDisposable
         private readonly System.Net.Sockets.TcpListener _listener = new(System.Net.IPAddress.Loopback, 0);
         private Task _serving = Task.CompletedTask;
 
+        /// <summary>文件夹层级分隔符：Gmail 和默认是「/」，cPanel 的 Dovecot 是「.」。</summary>
+        public char Separator { get; set; } = '/';
+
         /// <summary>打开的文件夹里的信：编号和收信时间。</summary>
         public List<(uint Uid, DateTime Arrived)> Messages { get; } = [];
         public List<string> Commands { get; } = [];
@@ -690,7 +710,7 @@ public sealed class MailServiceTests : IDisposable
                         await reader.ReadLineAsync();
                         break;
                     case "NAMESPACE":
-                        await writer.WriteLineAsync("* NAMESPACE ((\"\" \"/\")) NIL NIL");
+                        await writer.WriteLineAsync($"* NAMESPACE ((\"\" \"{Separator}\")) NIL NIL");
                         break;
                     case "LIST":
                         // 只要特殊文件夹：LIST (SPECIAL-USE) "" "*"；单查收件箱：LIST "" "INBOX"；其余列全部。
@@ -702,7 +722,7 @@ public sealed class MailServiceTests : IDisposable
                         {
                             if (specialOnly && !flags.Contains(' ')) continue;
                             if (pattern is not ("" or "*" or "%") && pattern != name) continue;
-                            await writer.WriteLineAsync($"* LIST ({flags}) \"/\" \"{name}\"");
+                            await writer.WriteLineAsync($"* LIST ({flags}) \"{Separator}\" \"{name}\"");
                             if (withStatus && !flags.Contains("Noselect", StringComparison.OrdinalIgnoreCase))
                             {
                                 await writer.WriteLineAsync($"* STATUS \"{name}\" (MESSAGES 3 UNSEEN 1)");
@@ -737,7 +757,7 @@ public sealed class MailServiceTests : IDisposable
             return LoginFailure is null ? Task.CompletedTask : Task.FromException(LoginFailure);
         }
 
-        public Task<IReadOnlyList<MailFolderDto>> ListFoldersAsync(MailCredentials credentials, bool includeLabels, CancellationToken ct) =>
+        public Task<IReadOnlyList<MailFolderDto>> ListFoldersAsync(MailCredentials credentials, bool includeCustom, CancellationToken ct) =>
             Task.FromResult<IReadOnlyList<MailFolderDto>>([new("inbox", "收件箱", 3, 1)]);
 
         public Task<MailListDto> ListAsync(MailCredentials c, string folderKey, string? search, bool unreadOnly, int offset, int limit, CancellationToken ct)

@@ -56,22 +56,22 @@ public sealed record MailCredentials(string Address, string Password);
 public sealed record MailFolderDto(string Key, string Name, int Total, int Unread);
 
 /// <summary>
-/// 文件夹键：系统文件夹用固定的小写键（inbox / sent …）；Gmail 里用户自己建的标签用 <c>label:</c> + 标签全名的 base64url。
-/// 标签名有大小写、斜杠（子标签）、中文和 % 之类的字符，编码后在网址参数和 App 路由里来回传都不会走样。
+/// 文件夹键：系统文件夹用固定的小写键（inbox / sent …）；用户自己建的文件夹（Gmail 标签、公司邮箱的文件夹）
+/// 用 <c>folder:</c> + 服务器上的全名的 base64url。全名有大小写、分隔符、中文和 % 之类的字符，编码后在网址参数和 App 路由里来回传都不会走样。
 /// </summary>
 public static class MailFolderKeys
 {
-    public const string LabelPrefix = "label:";
+    public const string CustomPrefix = "folder:";
 
-    public static string ForLabel(string fullName) =>
-        LabelPrefix + Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(fullName)).TrimEnd('=').Replace('+', '-').Replace('/', '_');
+    public static string ForCustom(string fullName) =>
+        CustomPrefix + Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(fullName)).TrimEnd('=').Replace('+', '-').Replace('/', '_');
 
-    /// <summary>是标签键就解出标签全名；格式不对返回 false。</summary>
-    public static bool TryParseLabel(string key, out string fullName)
+    /// <summary>是自建文件夹的键就解出全名；格式不对返回 false。</summary>
+    public static bool TryParseCustom(string key, out string fullName)
     {
         fullName = string.Empty;
-        if (!key.StartsWith(LabelPrefix, StringComparison.Ordinal)) return false;
-        var encoded = key[LabelPrefix.Length..].Replace('-', '+').Replace('_', '/');
+        if (!key.StartsWith(CustomPrefix, StringComparison.Ordinal)) return false;
+        var encoded = key[CustomPrefix.Length..].Replace('-', '+').Replace('_', '/');
         encoded = encoded.PadRight(encoded.Length + (4 - encoded.Length % 4) % 4, '=');
         try
         {
@@ -85,13 +85,13 @@ public static class MailFolderKeys
         return fullName.Length > 0;
     }
 
-    /// <summary>接口收到的文件夹参数：空的当收件箱；系统键转小写；标签键大小写有意义，原样保留。</summary>
+    /// <summary>接口收到的文件夹参数：空的当收件箱；系统键转小写；自建文件夹的键大小写有意义，原样保留。</summary>
     public static string Normalize(string? folder)
     {
         var value = folder?.Trim();
         if (string.IsNullOrEmpty(value)) return "inbox";
-        return value.StartsWith(LabelPrefix, StringComparison.OrdinalIgnoreCase)
-            ? LabelPrefix + value[LabelPrefix.Length..]
+        return value.StartsWith(CustomPrefix, StringComparison.OrdinalIgnoreCase)
+            ? CustomPrefix + value[CustomPrefix.Length..]
             : value.ToLowerInvariant();
     }
 }

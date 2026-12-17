@@ -20,7 +20,7 @@ public interface IMailService
     Task<ApiResponse<MailAccountDto>> ConnectPersonalAsync(MailActor actor, ConnectMailAccountRequest? request, CancellationToken ct);
     Task<ApiResponse<bool>> DisconnectPersonalAsync(MailActor actor, string? accountId, CancellationToken ct);
     Task<ApiResponse<MailAccountDto>> UpdatePreferenceAsync(MailActor actor, string? accountId, MailPreferenceRequest? request, CancellationToken ct);
-    Task<ApiResponse<IReadOnlyList<MailFolderDto>>> ListFoldersAsync(MailActor actor, string? accountId, bool includeLabels, CancellationToken ct);
+    Task<ApiResponse<IReadOnlyList<MailFolderDto>>> ListFoldersAsync(MailActor actor, string? accountId, bool includeCustom, CancellationToken ct);
     Task<ApiResponse<MailListDto>> ListAsync(MailActor actor, string? accountId, string? folder, string? search, bool unreadOnly, int offset, int limit, CancellationToken ct);
     Task<ApiResponse<MailDetailDto>> GetAsync(MailActor actor, string? accountId, string? folder, string? uid, CancellationToken ct);
     Task<ApiResponse<MailAttachmentContent>> GetAttachmentAsync(MailActor actor, string? accountId, string? folder, string? uid, int index, CancellationToken ct);
@@ -273,9 +273,9 @@ public sealed class MailService : IMailService
 
     // ───────────────────────── 读信 ─────────────────────────
 
-    /// <summary>includeLabels：新版 App 才要 Gmail 自建标签；旧版 App 会把不认识的文件夹当页签排在收件箱前面，所以默认不给。</summary>
-    public Task<ApiResponse<IReadOnlyList<MailFolderDto>>> ListFoldersAsync(MailActor actor, string? accountId, bool includeLabels, CancellationToken ct) =>
-        UseAccountAsync(actor, accountId, ct, (c, _) => _gateway.ListFoldersAsync(c, includeLabels, ct));
+    /// <summary>includeCustom：新版 App 才要用户自建的文件夹；旧版 App 会把不认识的文件夹当页签排在收件箱前面，所以默认不给。</summary>
+    public Task<ApiResponse<IReadOnlyList<MailFolderDto>>> ListFoldersAsync(MailActor actor, string? accountId, bool includeCustom, CancellationToken ct) =>
+        UseAccountAsync(actor, accountId, ct, (c, _) => _gateway.ListFoldersAsync(c, includeCustom, ct));
 
     public Task<ApiResponse<MailListDto>> ListAsync(
         MailActor actor, string? accountId, string? folder, string? search, bool unreadOnly, int offset, int limit, CancellationToken ct)

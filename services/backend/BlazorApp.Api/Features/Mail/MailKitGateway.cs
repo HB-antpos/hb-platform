@@ -37,13 +37,13 @@ public sealed class MailKitGateway : IMailGateway
         ["sent"] = SpecialFolder.Sent, ["drafts"] = SpecialFolder.Drafts, ["trash"] = SpecialFolder.Trash, ["junk"] = SpecialFolder.Junk,
     };
 
-    // Gmail 的系统文件夹和不能打开的容器（[Gmail]）都带这些属性；剩下的才是用户自己建的标签。
-    private const FolderAttributes GmailSystemAttributes =
+    // 系统文件夹（带 SPECIAL-USE 用途）和不能打开的容器（如 Gmail 的 [Gmail]）带这些属性，不算自建文件夹。
+    private const FolderAttributes SystemAttributes =
         FolderAttributes.Inbox | FolderAttributes.All | FolderAttributes.Archive | FolderAttributes.Drafts
         | FolderAttributes.Flagged | FolderAttributes.Important | FolderAttributes.Junk | FolderAttributes.Sent
         | FolderAttributes.Trash | FolderAttributes.NoSelect | FolderAttributes.NonExistent;
 
-    /// <summary>标签里的信超过这个数就不按收信时间重排（要多取一轮日期），退回按编号排。</summary>
+    /// <summary>自建文件夹里的信超过这个数就不按收信时间重排（要多取一轮日期），退回按编号排。</summary>
     internal const int MaxDateSortCount = 5000;
 
     private readonly MailOptions _options;
@@ -60,7 +60,7 @@ public sealed class MailKitGateway : IMailGateway
         });
     }
 
-    public async Task<IReadOnlyList<MailFolderDto>> ListFoldersAsync(MailCredentials credentials, bool includeLabels, CancellationToken cancellationToken)
+    public async Task<IReadOnlyList<MailFolderDto>> ListFoldersAsync(MailCredentials credentials, bool includeCustom, CancellationToken cancellationToken)
     {
         return await Guard(async () =>
         {
@@ -78,9 +78,9 @@ public sealed class MailKitGateway : IMailGateway
                 result.Add(new MailFolderDto(key, DisplayNames[key], folder.Count, folder.Unread));
             }
 
-            if (includeLabels && client.Capabilities.HasFlag(ImapCapabilities.GMailExt1))
+            if (includeCustom)
             {
-                result.AddRange(await ListGmailLabelsAsync(client, cancellationToken));
+                result.AddRange(await ListCustomFoldersAsync(client, cancellationToken));
             }
 
             return (IReadOnlyList<MailFolderDto>)result;
@@ -107,7 +107,7 @@ public sealed class MailKitGateway : IMailGateway
 
             var uids = await folder.SearchAsync(query, cancellationToken);
             var ordered = uids.OrderByDescending(u => u.Id).ToList(); // UID 越大越新
-            if (folderKey.StartsWith(MailFolderKeys.LabelPrefix, StringComparison.Ordinal))
+            if (folderKey.StartsWith(MailFolderKeys.CustomPrefix, StringComparison.Ordinal))
             {
                 ordered = await SortByArrivalAsync(folder, ordered, cancellationToken);
             }
@@ -321,24 +321,58 @@ public sealed class MailKitGateway : IMailGateway
     }
 
     /// <summary>
-    /// Gmail 里用户自己建的标签（子标签显示全名，如 Suppliers/Toys）。一条 LIST 带回计数（Gmail 支持 LIST-STATUS），
-    /// 不用每个标签单独问一次。
+    /// 用户自己建的文件夹：Gmail 里是自建标签，公司邮箱（分店邮箱、个人工作邮箱）里是自己建的文件夹。
+    /// 一条 LIST 带回计数（服务器支持 LIST-STATUS 时；不支持 MailKit 会逐个 STATUS）。
+    /// 子文件夹显示全名、统一用「/」分隔，公司邮箱去掉前面的「INBOX.」，如 Suppliers/Toys。
     /// </summary>
-    internal static async Task<IEnumerable<MailFolderDto>> ListGmailLabelsAsync(ImapClient client, CancellationToken cancellationToken)
+    internal static async Task<IEnumerable<MailFolderDto>> ListCustomFoldersAsync(ImapClient client, CancellationToken cancellationToken)
     {
         var all = await client.GetFoldersAsync(
             client.PersonalNamespaces[0], StatusItems.Count | StatusItems.Unread, false, cancellationToken);
-        return all.Where(IsGmailLabel)
-            .Select(f => new MailFolderDto(MailFolderKeys.ForLabel(f.FullName), f.FullName, f.Count, f.Unread))
+        return all.Where(f => IsCustomFolder(client, f, all))
+            .Select(f => new MailFolderDto(MailFolderKeys.ForCustom(f.FullName), CustomDisplayName(f), f.Count, f.Unread))
             .ToList();
     }
 
-    internal static bool IsGmailLabel(IMailFolder folder) =>
-        (folder.Attributes & GmailSystemAttributes) == 0
-        && !string.Equals(folder.FullName, "INBOX", StringComparison.OrdinalIgnoreCase);
+    /// <summary>
+    /// 是不是用户自己建的文件夹：收件箱、不能打开的容器、带用途属性的系统文件夹都不算；
+    /// 公司邮箱没有用途属性，再排除按名字认出来的已发送 / 草稿 / 已删除 / 垃圾邮件 / 归档（和 <see cref="FindFolderAsync"/> 同一规则），
+    /// 免得同一个文件夹既是页签又出现在下拉里。
+    /// </summary>
+    internal static bool IsCustomFolder(ImapClient client, IMailFolder folder, IList<IMailFolder> all)
+    {
+        if ((folder.Attributes & SystemAttributes) != 0 || string.Equals(folder.FullName, "INBOX", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        if (client.Capabilities.HasFlag(ImapCapabilities.GMailExt1))
+        {
+            return true;
+        }
+
+        return !FolderNames.Where(kv => kv.Key != "inbox").Any(kv => ReferenceEquals(MatchByName(all, kv.Value), folder));
+    }
+
+    private static string CustomDisplayName(IMailFolder folder)
+    {
+        var name = folder.FullName;
+        var separator = folder.DirectorySeparator;
+        // cPanel（Dovecot）的文件夹都挂在 INBOX 下面（INBOX.Suppliers.Toys），去掉这一层再显示。
+        var inboxPrefix = "INBOX" + separator;
+        if (separator != '\0' && name.StartsWith(inboxPrefix, StringComparison.OrdinalIgnoreCase))
+        {
+            name = name[inboxPrefix.Length..];
+        }
+
+        return separator is '\0' or '/' ? name : name.Replace(separator, '/');
+    }
+
+    private static IMailFolder? MatchByName(IEnumerable<IMailFolder> all, string[] names) =>
+        all.FirstOrDefault(f => names.Any(n => string.Equals(f.Name, n, StringComparison.OrdinalIgnoreCase)));
 
     /// <summary>
-    /// 标签里的编号是贴标签的先后，不是收信先后：给一批旧信补贴标签，旧信会拿到最大的编号排到最前。
+    /// 自建文件夹里的编号是放进来的先后，不是收信先后：把一批旧信挪进来（或给旧信补贴 Gmail 标签），旧信会拿到最大的编号排到最前。
     /// 所以按收信时间（INTERNALDATE）重排；信太多时多取一轮日期太慢，退回按编号。
     /// </summary>
     internal static async Task<List<UniqueId>> SortByArrivalAsync(IMailFolder folder, List<UniqueId> ordered, CancellationToken cancellationToken)
@@ -361,23 +395,13 @@ public sealed class MailKitGateway : IMailGateway
             return client.Inbox;
         }
 
-        // 标签只在 Gmail 里有；解出全名后确认它确实是用户自己的标签，不能借标签键打开系统文件夹。
-        if (MailFolderKeys.TryParseLabel(key, out var label))
+        // 自建文件夹：解出全名后在文件夹列表里找，并确认它确实是自建的，不能借这个键打开系统文件夹。
+        // 用列表比对而不是按名字单查：名字里的 % 和 * 在 IMAP 的 LIST 里是通配符。
+        if (MailFolderKeys.TryParseCustom(key, out var fullName))
         {
-            if (!client.Capabilities.HasFlag(ImapCapabilities.GMailExt1))
-            {
-                return null;
-            }
-
-            try
-            {
-                var folder = await client.GetFolderAsync(label, cancellationToken);
-                return IsGmailLabel(folder) ? folder : null;
-            }
-            catch (FolderNotFoundException)
-            {
-                return null; // 标签在 Gmail 里被删了或改了名
-            }
+            var folders = await client.GetFoldersAsync(client.PersonalNamespaces[0], cancellationToken: cancellationToken);
+            var folder = folders.FirstOrDefault(f => f.FullName == fullName);
+            return folder is not null && IsCustomFolder(client, folder, folders) ? folder : null; // null：被删了或改了名
         }
 
         // 有 X-GM-EXT-1 的是 Gmail：只按用途找。不退回按名字找，因为用户自己建的标签也可能叫 Sent / Archive。
@@ -386,14 +410,13 @@ public sealed class MailKitGateway : IMailGateway
             return GmailFolders.TryGetValue(key, out var special) ? client.GetFolder(special) : null;
         }
 
-        var names = FolderNames[key];
         var all = await client.GetFoldersAsync(client.PersonalNamespaces[0], cancellationToken: cancellationToken);
-        return all.FirstOrDefault(f => names.Any(n => string.Equals(f.Name, n, StringComparison.OrdinalIgnoreCase)));
+        return MatchByName(all, FolderNames[key]);
     }
 
     private static async Task<IMailFolder> RequireFolderAsync(ImapClient client, string key, CancellationToken cancellationToken)
     {
-        if (!FolderNames.ContainsKey(key) && !key.StartsWith(MailFolderKeys.LabelPrefix, StringComparison.Ordinal))
+        if (!FolderNames.ContainsKey(key) && !key.StartsWith(MailFolderKeys.CustomPrefix, StringComparison.Ordinal))
         {
             throw new MailGatewayException(MailGatewayFailure.NotFound, "文件夹不存在");
         }

@@ -138,10 +138,10 @@ export async function updateMailPreference(accountId: string, body: { pushEnable
   await client.put(`${BASE_PATH}/accounts/${seg(accountId)}/preference`, body);
 }
 
-/** labels=true：Gmail 邮箱连用户自己建的标签一起返回（旧版后台不认这个参数，只返回系统文件夹）。 */
+/** custom=true：连用户自己建的文件夹（Gmail 标签、公司邮箱的文件夹）一起返回（旧版后台不认这个参数，只返回系统文件夹）。 */
 export async function fetchMailFolders(accountId: string): Promise<MailFolder[]> {
   const client = await getApiClient();
-  return normalizeMailFolders((await client.get(`${BASE_PATH}/accounts/${seg(accountId)}/folders`, { params: { labels: true } })).data);
+  return normalizeMailFolders((await client.get(`${BASE_PATH}/accounts/${seg(accountId)}/folders`, { params: { custom: true } })).data);
 }
 
 export async function fetchMailMessages(accountId: string, folder: string, search: string, offset: number): Promise<MailPage> {
