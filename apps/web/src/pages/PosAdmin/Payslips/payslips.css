@@ -66,6 +66,14 @@
   min-width: 190px;
 }
 
+/* 筛选方式切换 + 日期框：窄屏时允许换行，宽屏时始终挨在一起 */
+.payslip-range-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
 .payslip-range {
   width: 270px;
 }
@@ -141,6 +149,13 @@
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: 12.5px;
   color: var(--ant-color-text-tertiary, rgba(0, 0, 0, 0.5));
+}
+
+/* 工资周期下面的年周 */
+.payslip-week {
+  display: block;
+  font-size: 12.5px;
+  color: var(--ant-color-text-secondary, rgba(0, 0, 0, 0.6));
 }
 
 .payslip-money {

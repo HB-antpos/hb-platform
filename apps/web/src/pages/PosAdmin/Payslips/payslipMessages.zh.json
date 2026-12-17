@@ -3,7 +3,7 @@
     "title": "工资单",
     "subtitle": "查看员工在 MYOB 里已发薪的历史工资单（只读）",
     "cardTitle": "历史工资单",
-    "cardHint": "数据按悉尼时间每天 0、8、12、15、18、21 点自动从 MYOB 同步到本地，也可点「同步」立即更新；只读，按支付日期筛选。工资单本身不分分店，分店由员工绑定、发薪公司与该周期的考勤推算。",
+    "cardHint": "数据按悉尼时间每天 0、8、12、15、18、21 点自动从 MYOB 同步到本地，也可点「同步」立即更新；只读。日期默认按上班日期筛选（工资周期与所选日期有重叠就会显示），也可切换成按发薪日期。工资单本身不分分店，分店由员工绑定、发薪公司与该周期的考勤推算。",
     "fetchedAt": "最近同步于 {{time}}",
     "retry": "重试",
     "total": "共 {{total}} 张",
@@ -12,12 +12,19 @@
       "allCompanies": "全部公司",
       "store": "分店",
       "allStores": "全部分店",
-      "dateRange": "支付日期",
+      "dateBasis": {
+        "aria": "日期筛选方式",
+        "period": "上班日期",
+        "payment": "发薪日期"
+      },
       "dateFrom": "开始日期",
       "dateTo": "结束日期",
       "search": "搜索员工姓名 / MYOB 编号",
-      "presetAria": "快速选择支付日期区间",
+      "presetAria": "快速选择日期区间",
       "presets": {
+        "previousWeek": "上周 第{{week}}周",
+        "currentWeek": "本周 第{{week}}周",
+        "nextWeek": "下周 第{{week}}周",
         "lastWeek": "最近一周",
         "last2Weeks": "最近两周",
         "last3Months": "近 3 个月",
@@ -25,9 +32,9 @@
         "lastFinancialYear": "上财年"
       },
       "rangeError": {
-        "incomplete": "请选择完整的支付日期区间",
+        "incomplete": "请选择完整的日期区间",
         "reversed": "开始日期不能晚于结束日期",
-        "tooLong": "支付日期区间最长 24 个月"
+        "tooLong": "日期区间最长 24 个月"
       }
     },
     "view": {
@@ -54,13 +61,18 @@
       "employeeMyob": "员工（MYOB）",
       "stores": "分店",
       "company": "发薪公司",
-      "paymentDate": "支付日期",
+      "paymentDate": "发薪日期",
       "period": "工资周期",
       "gross": "税前",
       "tax": "PAYG 税",
       "net": "实发",
       "reason": "未归属原因",
       "actions": "操作"
+    },
+    "weeks": {
+      "single": "{{year}} 年第 {{week}} 周",
+      "range": "{{year}} 年第 {{week}}–{{endWeek}} 周",
+      "acrossYears": "{{year}} 年第 {{week}} 周 – {{endYear}} 年第 {{endWeek}} 周"
     },
     "placement": {
       "inferredTip": "该周期没有考勤数据，按员工当前分店推断",
@@ -143,7 +155,7 @@
       "loadFailed": "加载工资单明细失败",
       "notFound": "找不到这张工资单（可能已无权限查看，或已被 MYOB 更正）。",
       "paid": "已发薪",
-      "samePaymentDate": "该员工同一支付日在本公司还有 {{count}} 张其它周期的工资单，请回到列表分别打开。",
+      "samePaymentDate": "该员工同一发薪日在本公司还有 {{count}} 张其它周期的工资单，请回到列表分别打开。",
       "noLines": "这张工资单没有明细行。",
       "disclaimerZh": "本工资单仅供查看，以 MYOB 发出的工资单为准。",
       "disclaimerEn": "For reference only. The official payslip is the one issued from MYOB.",

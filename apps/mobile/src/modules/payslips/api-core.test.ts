@@ -49,15 +49,15 @@ async function run() {
   assert.equal(calls[0].config?.signal, controller.signal);
   assert.equal(noStore(calls[0]), true);
 
-  // 列表：空筛选不传；onlyUnassigned / refresh 只在 true 时传
-  const list = await api.fetchList({ connectionGuid: null, storeCode: null, from: "2026-08-01", to: "2026-10-29", keyword: "  ", onlyUnassigned: false, refresh: false });
+  // 列表：日期口径每次都传（不传时后端按发薪日期）；空筛选不传；onlyUnassigned / refresh 只在 true 时传
+  const list = await api.fetchList({ connectionGuid: null, storeCode: null, from: "2026-08-01", to: "2026-10-29", dateBasis: "period", keyword: "  ", onlyUnassigned: false, refresh: false });
   assert.equal(calls[1].url, PAYSLIPS_BASE_PATH);
-  assert.deepEqual(calls[1].config?.params, { from: "2026-08-01", to: "2026-10-29" });
+  assert.deepEqual(calls[1].config?.params, { from: "2026-08-01", to: "2026-10-29", dateBasis: "period" });
   assert.equal(list.rows.length, 5);
   assert.equal(noStore(calls[1]), true);
   assert.deepEqual(
-    buildListParams({ connectionGuid: "c", storeCode: "1014", from: "2026-08-01", to: "2026-10-29", keyword: " alex ", onlyUnassigned: true, refresh: true }),
-    { from: "2026-08-01", to: "2026-10-29", connectionGuid: "c", storeCode: "1014", keyword: "alex", onlyUnassigned: true, refresh: true },
+    buildListParams({ connectionGuid: "c", storeCode: "1014", from: "2026-08-01", to: "2026-10-29", dateBasis: "payment", keyword: " alex ", onlyUnassigned: true, refresh: true }),
+    { from: "2026-08-01", to: "2026-10-29", dateBasis: "payment", connectionGuid: "c", storeCode: "1014", keyword: "alex", onlyUnassigned: true, refresh: true },
   );
 
   // 定位参数：detail / hours / email-target / pdf 共用；日期规整，缺 periodStart 不传

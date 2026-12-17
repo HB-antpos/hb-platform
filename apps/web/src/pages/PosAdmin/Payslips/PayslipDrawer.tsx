@@ -10,7 +10,7 @@ import { extractMyobError } from '../Myob/myobLogic'
 import PayslipEmailModal from './PayslipEmailModal'
 import PayslipPaper from './PayslipPaper'
 import { downloadAndSavePayslipPdf } from './payslipDownload'
-import { buildPayslipPdfFilename, formatHours, formatPaperDate } from './payslipLogic'
+import { buildPayslipPdfFilename, formatHours, formatPaperDate, formatPayslipWeeks } from './payslipLogic'
 
 const NOT_FOUND_CODE = 'MYOB_PAYSLIP_NOT_FOUND'
 const FORBIDDEN_CODE = 'MYOB_PAYSLIP_FORBIDDEN'
@@ -142,6 +142,8 @@ export default function PayslipDrawer({ target, onClose }: PayslipDrawerProps) {
   }
 
   const inferred = detail?.placement === 'Inferred'
+  // 年周只放在抽屉标题区：纸面与下载的 PDF 是同一份版式，不往里加 MYOB 没有的内容
+  const weeks = detail ? formatPayslipWeeks(t, detail.periodStart, detail.periodEnd) : ''
 
   return (
     <Drawer
@@ -182,6 +184,7 @@ export default function PayslipDrawer({ target, onClose }: PayslipDrawerProps) {
           {detail ? (
             <div className="payslip-drawer-tags">
               <Tag color="success">{t('payslips.drawer.paid')}</Tag>
+              {weeks ? <Tag>{weeks}</Tag> : null}
               {detail.payFrequency ? <Tag>{detail.payFrequency}</Tag> : null}
               <PayslipStoreTags stores={detail.stores} inferred={inferred} />
             </div>

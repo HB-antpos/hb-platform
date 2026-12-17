@@ -1,5 +1,5 @@
 import { SearchOutlined, SyncOutlined } from '@ant-design/icons'
-import { Alert, Button, DatePicker, Empty, Input, Select, Skeleton, Tag, message } from 'antd'
+import { Alert, Button, DatePicker, Empty, Input, Segmented, Select, Skeleton, Tag, message } from 'antd'
 import type { ColumnsType } from 'antd/es/table'
 import dayjs from 'dayjs'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
@@ -13,6 +13,7 @@ import { getMyobPayslipCompanies, getMyobPayslips, syncMyobPayslips } from '../.
 import { useAuthStore } from '../../../store/auth'
 import type {
   MyobPayslipCompany,
+  MyobPayslipDateBasis,
   MyobPayslipKey,
   MyobPayslipList,
   MyobPayslipRow,
@@ -21,7 +22,9 @@ import { extractMyobError, formatMyobTime } from '../Myob/myobLogic'
 
 import PayslipDrawer, { PayslipStoreTags } from './PayslipDrawer'
 import {
-  PAYSLIP_DEFAULT_PRESET,
+  PAYSLIP_DATE_BASES,
+  PAYSLIP_DEFAULT_DATE_BASIS,
+  PAYSLIP_DEFAULT_PRESETS,
   PAYSLIP_PRESETS,
   allCompaniesFailed,
   buildPayslipCompanyNotices,
@@ -29,8 +32,11 @@ import {
   firstFailureKind,
   formatMoney,
   formatPayslipPeriod,
+  formatPayslipWeeks,
+  latestPayslipDate,
   matchPayslipPreset,
   mergePayslipStoreOptions,
+  payslipPresetWeek,
   payslipRowKey,
   resolvePayslipPreset,
   summarizePayslipSync,
@@ -134,8 +140,19 @@ function noticeAlertType(notice: PayslipCompanyNotice): 'info' | 'warning' | 'er
   }
 }
 
+/** 日期框旁的筛选方式名称，也是日期框的无障碍名称。 */
+function dateBasisLabelKey(basis: MyobPayslipDateBasis) {
+  return basis === 'period' ? 'payslips.filters.dateBasis.period' : 'payslips.filters.dateBasis.payment'
+}
+
 function presetLabelKey(preset: PayslipPresetKey) {
   switch (preset) {
+    case 'previousWeek':
+      return 'payslips.filters.presets.previousWeek'
+    case 'currentWeek':
+      return 'payslips.filters.presets.currentWeek'
+    case 'nextWeek':
+      return 'payslips.filters.presets.nextWeek'
     case 'lastWeek':
       return 'payslips.filters.presets.lastWeek'
     case 'last2Weeks':
@@ -156,7 +173,8 @@ export default function PayslipsPage() {
   const canViewAll = access.canViewAllMyobPayslips
 
   const [today] = useState(() => sydneyToday())
-  const [range, setRange] = useState(() => resolvePayslipPreset(PAYSLIP_DEFAULT_PRESET, today))
+  const [dateBasis, setDateBasis] = useState<MyobPayslipDateBasis>(PAYSLIP_DEFAULT_DATE_BASIS)
+  const [range, setRange] = useState(() => resolvePayslipPreset(PAYSLIP_DEFAULT_PRESETS[PAYSLIP_DEFAULT_DATE_BASIS], today))
   const [companyGuid, setCompanyGuid] = useState<string | undefined>(undefined)
   const [storeCode, setStoreCode] = useState<string | undefined>(undefined)
   const [keyword, setKeyword] = useState('')
@@ -211,6 +229,7 @@ export default function PayslipsPage() {
           storeCode,
           from: range.from,
           to: range.to,
+          dateBasis,
           keyword: debouncedKeyword,
           onlyUnassigned: view === 'unassigned',
         })
@@ -242,7 +261,7 @@ export default function PayslipsPage() {
         }
       }
     },
-    [access, companyGuid, debouncedKeyword, range.from, range.to, rangeState, storeCode, t, view],
+    [access, companyGuid, dateBasis, debouncedKeyword, range.from, range.to, rangeState, storeCode, t, view],
   )
 
   useEffect(() => {
@@ -305,13 +324,19 @@ export default function PayslipsPage() {
     }
   }
 
+  // 换筛选方式时日期一起换成该方式的默认区间（上班日期 → 上周，发薪日期 → 本周）；两个状态同批更新，只发一次请求。
+  const changeDateBasis = (basis: MyobPayslipDateBasis) => {
+    setDateBasis(basis)
+    setRange(resolvePayslipPreset(PAYSLIP_DEFAULT_PRESETS[basis], today))
+  }
+
   const clearFilters = () => {
     setCompanyGuid(undefined)
     setStoreCode(undefined)
     setKeyword('')
     setDebouncedKeyword('')
     setView('all')
-    setRange(resolvePayslipPreset(PAYSLIP_DEFAULT_PRESET, today))
+    changeDateBasis(PAYSLIP_DEFAULT_DATE_BASIS)
   }
 
   const openRow = (row: MyobPayslipRow) =>
@@ -360,8 +385,17 @@ export default function PayslipsPage() {
     {
       title: t('payslips.columns.period'),
       key: 'period',
-      width: 140,
-      render: (_, row) => formatPayslipPeriod(row.periodStart, row.periodEnd),
+      width: 150,
+      // 年周按工资周期（上班日期）算，不按发薪日期：12-17 发的是 12-07 ~ 12-13 那一周的工资
+      render: (_, row) => {
+        const weeks = formatPayslipWeeks(t, row.periodStart, row.periodEnd)
+        return (
+          <>
+            {formatPayslipPeriod(row.periodStart, row.periodEnd)}
+            {weeks ? <span className="payslip-week">{weeks}</span> : null}
+          </>
+        )
+      },
     },
     {
       title: t('payslips.columns.gross'),
@@ -510,24 +544,33 @@ export default function PayslipsPage() {
                 onChange={(value) => setStoreCode(value ?? undefined)}
               />
             )}
-            <DatePicker.RangePicker
-              className="payslip-range"
-              allowClear={false}
-              value={[dayjs(range.from), dayjs(range.to)]}
-              placeholder={[t('payslips.filters.dateFrom'), t('payslips.filters.dateTo')]}
-              aria-label={t('payslips.filters.dateRange')}
-              disabledDate={(date) => date.isAfter(dayjs(today), 'day')}
-              status={rangeState === 'ok' ? undefined : 'error'}
-              onChange={(values) => {
-                if (values?.[0] && values[1]) {
-                  setRange({ from: values[0].format('YYYY-MM-DD'), to: values[1].format('YYYY-MM-DD') })
-                }
-              }}
-            />
+            {/* 日期框前直接写明按哪种日期筛：表里同时有工资周期（上班日期）和发薪日期，不写清楚容易看错 */}
+            <div className="payslip-range-group">
+              <Segmented<MyobPayslipDateBasis>
+                value={dateBasis}
+                options={PAYSLIP_DATE_BASES.map((basis) => ({ value: basis, label: t(dateBasisLabelKey(basis)) }))}
+                aria-label={t('payslips.filters.dateBasis.aria')}
+                onChange={changeDateBasis}
+              />
+              <DatePicker.RangePicker
+                className="payslip-range"
+                allowClear={false}
+                value={[dayjs(range.from), dayjs(range.to)]}
+                placeholder={[t('payslips.filters.dateFrom'), t('payslips.filters.dateTo')]}
+                aria-label={t(dateBasisLabelKey(dateBasis))}
+                disabledDate={(date) => date.isAfter(dayjs(latestPayslipDate(today)), 'day')}
+                status={rangeState === 'ok' ? undefined : 'error'}
+                onChange={(values) => {
+                  if (values?.[0] && values[1]) {
+                    setRange({ from: values[0].format('YYYY-MM-DD'), to: values[1].format('YYYY-MM-DD') })
+                  }
+                }}
+              />
+            </div>
             <div className="payslip-presets" role="group" aria-label={t('payslips.filters.presetAria')}>
               {PAYSLIP_PRESETS.map((preset) => (
                 <Tag.CheckableTag key={preset} checked={activePreset === preset} onChange={() => setRange(resolvePayslipPreset(preset, today))}>
-                  {t(presetLabelKey(preset))}
+                  {t(presetLabelKey(preset), { week: payslipPresetWeek(preset, today) })}
                 </Tag.CheckableTag>
               ))}
             </div>
