@@ -568,7 +568,9 @@ public class NavigationServiceTests
         var attendance = Assert.Single(reviewerPosAdmin.Children!, item => item.Path == "/pos-admin/attendance");
         Assert.Equal("menu.scheduleAttendance", attendance.TitleKey);
         Assert.Equal("CalendarOutlined", attendance.Icon);
-        Assert.DoesNotContain(reviewerPosAdmin.Children!, item => item.Path == "/pos-admin/payroll");
+        Assert.DoesNotContain(
+            reviewer.SelectMany(item => item.Children ?? new List<NavigationMenuDto>()),
+            item => item.Path == "/pos-admin/payroll");
         // 旧叶子不再单独出现在菜单里
         Assert.DoesNotContain(reviewerPosAdmin.Children!, item => item.Path == "/pos-admin/attendance-review");
 
@@ -593,14 +595,13 @@ public class NavigationServiceTests
             new Claim("permission", Permissions.Dashboard.View),
             new Claim("permission", permission)));
 
-        var posAdmin = Assert.Single(menu, item => item.Path == "/pos-admin");
-        var payroll = Assert.Single(posAdmin.Children!, item => item.Path == "/pos-admin/payroll");
+        // 菜单在「系统管理」下（地址仍是 /pos-admin/payroll）；只有这些权限时不连带出现收银管理，系统管理里也只有这一项
+        Assert.DoesNotContain(menu, item => item.Path == "/pos-admin");
+        var system = Assert.Single(menu, item => item.Path == "/system");
+        var payroll = Assert.Single(system.Children!);
+        Assert.Equal("/pos-admin/payroll", payroll.Path);
         Assert.Equal("menu.attendancePayroll", payroll.TitleKey);
         Assert.Equal("AccountBookOutlined", payroll.Icon);
-        Assert.DoesNotContain(posAdmin.Children!, item => item.Path == "/pos-admin/attendance");
-        // 旧叶子不再单独出现在菜单里
-        Assert.DoesNotContain(posAdmin.Children!, item => item.Path == "/pos-admin/attendance-payroll");
-        Assert.DoesNotContain(posAdmin.Children!, item => item.Path == "/pos-admin/myob");
     }
 
     [Theory]

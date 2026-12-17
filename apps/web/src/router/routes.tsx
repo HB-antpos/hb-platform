@@ -440,6 +440,8 @@ export const appRoutes: AppRouteItem[] = [
       },
       ...navGroupRoutes(DEVICES_NAV_GROUP),
       ...navGroupRoutes(ACCOUNTS_NAV_GROUP),
+      // 工时与工资（含工资单、MYOB 对接）：菜单在「系统管理」下，地址仍是 /pos-admin/*，旧书签和 MYOB 授权回跳不受影响。
+      ...navGroupRoutes(ATTENDANCE_PAYROLL_NAV_GROUP),
       ...navGroupRoutes(MONITORING_NAV_GROUP),
       ...navGroupRoutes(PAYMENTS_INVOICES_NAV_GROUP),
       ...navGroupRoutes(FACE_RECOGNITION_NAV_GROUP),
@@ -951,9 +953,8 @@ export const appRoutes: AppRouteItem[] = [
         },
         element: <PosAdminAdvertisementsPage />,
       },
-      // 排班考勤（含考勤审核）、工时与工资（含 MYOB 对接）各合并为一个侧栏菜单项，标签沿用原地址。
+      // 排班考勤（含考勤审核）合并为一个侧栏菜单项，标签沿用原地址。
       ...navGroupRoutes(SCHEDULE_ATTENDANCE_NAV_GROUP),
-      ...navGroupRoutes(ATTENDANCE_PAYROLL_NAV_GROUP),
       {
         path: '/pos-admin/cash-register-users',
         meta: {
