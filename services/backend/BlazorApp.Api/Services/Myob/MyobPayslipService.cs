@@ -248,6 +248,11 @@ internal sealed class MyobPayslipService : IMyobPayslipService
             return ApiResponse<MyobPayslipListDto>.Error(rangeError, MyobPayslipErrorCodes.InvalidRange);
         }
 
+        if (!TryResolveDateBasis(query.DateBasis, out var byPeriod))
+        {
+            return ApiResponse<MyobPayslipListDto>.Error("日期筛选方式不正确，应为 period（上班日期）或 payment（发薪日期）", MyobPayslipErrorCodes.InvalidRange);
+        }
+
         var storeFilter = string.IsNullOrWhiteSpace(query.StoreCode) ? null : query.StoreCode.Trim();
         if (storeFilter is not null && !access.Access.All && !access.Access.StoreCodes.Contains(storeFilter))
         {
@@ -290,7 +295,9 @@ internal sealed class MyobPayslipService : IMyobPayslipService
                 continue;
             }
 
-            var records = await LoadSnapshotRecordsAsync(connection.ConnectionGuid, from, to.AddDays(1));
+            var records = byPeriod
+                ? await LoadSnapshotRecordsByPeriodAsync(connection.ConnectionGuid, from, to.AddDays(1))
+                : await LoadSnapshotRecordsAsync(connection.ConnectionGuid, from, to.AddDays(1));
             status.Ok = true;
             status.Count = records.Count;
             oldestSync = oldestSync is null || lastSuccess < oldestSync ? lastSuccess : oldestSync;
@@ -361,7 +368,7 @@ internal sealed class MyobPayslipService : IMyobPayslipService
         }
         else if (!TryParseDate(toText, out to))
         {
-            error = "支付日期区间格式不正确，应为 yyyy-MM-dd";
+            error = "日期区间格式不正确，应为 yyyy-MM-dd";
             return false;
         }
 
@@ -371,23 +378,31 @@ internal sealed class MyobPayslipService : IMyobPayslipService
         }
         else if (!TryParseDate(fromText, out from))
         {
-            error = "支付日期区间格式不正确，应为 yyyy-MM-dd";
+            error = "日期区间格式不正确，应为 yyyy-MM-dd";
             return false;
         }
 
         if (from > to)
         {
-            error = "支付日期区间的开始日期不能晚于结束日期";
+            error = "日期区间的开始日期不能晚于结束日期";
             return false;
         }
 
         if ((to - from).TotalDays + 1 > MaxRangeDays)
         {
-            error = "支付日期区间最长 24 个月";
+            error = "日期区间最长 24 个月";
             return false;
         }
 
         return true;
+    }
+
+    /// <summary>日期口径：空 = 发薪日期（兼容不带参数的旧版 App）；不认识的值报错，不悄悄按另一种口径返回。</summary>
+    internal static bool TryResolveDateBasis(string? text, out bool byPeriod)
+    {
+        var value = text?.Trim();
+        byPeriod = string.Equals(value, MyobPayslipDateBases.Period, StringComparison.OrdinalIgnoreCase);
+        return byPeriod || string.IsNullOrEmpty(value) || string.Equals(value, MyobPayslipDateBases.Payment, StringComparison.OrdinalIgnoreCase);
     }
 
     private static bool TryParseDate(string text, out DateTime date) =>
@@ -405,6 +420,21 @@ internal sealed class MyobPayslipService : IMyobPayslipService
     {
         var rows = await _db.Queryable<MyobPayslipSnapshot>()
             .Where(row => row.ConnectionGuid == connectionGuid && row.RemovedAt == null && row.PaymentDate >= from && row.PaymentDate < toExclusive)
+            .ToListAsync();
+        return rows.Select(MyobPayslipSnapshotRules.ToRecord).ToList();
+    }
+
+    /// <summary>
+    /// 本地快照里某公司、工资周期（上班日期）与 [from, toExclusive) 有重叠的有效工资单。
+    /// 周期是一段日期，只比起始日会漏掉「区间开始前几天就起算」的那一期；没有结束日的按起始日当天算，连起始日都没有的退回按发薪日期算，不让它从列表里消失。
+    /// </summary>
+    private async Task<List<MyobPayrollAdviceRecord>> LoadSnapshotRecordsByPeriodAsync(string connectionGuid, DateTime from, DateTime toExclusive)
+    {
+        var rows = await _db.Queryable<MyobPayslipSnapshot>()
+            .Where(row => row.ConnectionGuid == connectionGuid && row.RemovedAt == null
+                && ((row.PeriodStart != null && row.PeriodStart < toExclusive
+                        && ((row.PeriodEnd != null && row.PeriodEnd >= from) || (row.PeriodEnd == null && row.PeriodStart >= from)))
+                    || (row.PeriodStart == null && row.PaymentDate >= from && row.PaymentDate < toExclusive)))
             .ToListAsync();
         return rows.Select(MyobPayslipSnapshotRules.ToRecord).ToList();
     }

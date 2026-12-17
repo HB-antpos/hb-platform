@@ -3,7 +3,7 @@
     "title": "Payslips",
     "subtitle": "View employees' historical paid payslips from MYOB (read-only)",
     "cardTitle": "Historical payslips",
-    "cardHint": "Synced from MYOB into our database every day at 12 am, 8 am, 12 pm, 3 pm, 6 pm and 9 pm Sydney time (or click Sync to update now); read-only, filtered by payment date. A payslip has no store of its own: stores are derived from employee matching, the paying company and attendance in the pay period.",
+    "cardHint": "Synced from MYOB into our database every day at 12 am, 8 am, 12 pm, 3 pm, 6 pm and 9 pm Sydney time (or click Sync to update now); read-only. Dates filter by dates worked by default (any pay period that overlaps the range), or switch to payment date. A payslip has no store of its own: stores are derived from employee matching, the paying company and attendance in the pay period.",
     "fetchedAt": "Last synced at {{time}}",
     "retry": "Retry",
     "total": "{{total}} payslips",
@@ -12,22 +12,29 @@
       "allCompanies": "All companies",
       "store": "Store",
       "allStores": "All stores",
-      "dateRange": "Payment date",
+      "dateBasis": {
+        "aria": "Filter dates by",
+        "period": "Dates worked",
+        "payment": "Payment date"
+      },
       "dateFrom": "Start date",
       "dateTo": "End date",
       "search": "Search employee name / MYOB ID",
-      "presetAria": "Quick payment date ranges",
+      "presetAria": "Quick date ranges",
       "presets": {
-        "lastWeek": "Last week",
+        "previousWeek": "Last week · Wk {{week}}",
+        "currentWeek": "This week · Wk {{week}}",
+        "nextWeek": "Next week · Wk {{week}}",
+        "lastWeek": "Last 7 days",
         "last2Weeks": "Last 2 weeks",
         "last3Months": "Last 3 months",
         "thisFinancialYear": "This financial year",
         "lastFinancialYear": "Last financial year"
       },
       "rangeError": {
-        "incomplete": "Choose a complete payment date range",
+        "incomplete": "Choose a complete date range",
         "reversed": "The start date cannot be after the end date",
-        "tooLong": "The payment date range is limited to 24 months"
+        "tooLong": "The date range is limited to 24 months"
       }
     },
     "view": {
@@ -61,6 +68,11 @@
       "net": "Net",
       "reason": "Why unassigned",
       "actions": "Actions"
+    },
+    "weeks": {
+      "single": "Week {{week}}, {{year}}",
+      "range": "Weeks {{week}}–{{endWeek}}, {{year}}",
+      "acrossYears": "Week {{week}}, {{year}} – Week {{endWeek}}, {{endYear}}"
     },
     "placement": {
       "inferredTip": "No attendance in this pay period; the employee's current store is used",

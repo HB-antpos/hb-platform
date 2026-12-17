@@ -6,6 +6,11 @@
     "reviewUnavailable": "Payslips aren't available in review demo mode.",
     "missingKey": "This payslip link is incomplete. Open it again from the list."
   },
+  "weeks": {
+    "single": "Week {{week}}, {{year}}",
+    "range": "Weeks {{week}}–{{endWeek}}, {{year}}",
+    "acrossYears": "Week {{week}}, {{year}} – Week {{endWeek}}, {{endYear}}"
+  },
   "list": {
     "searchPlaceholder": "Search name or employee ID",
     "searchOpen": "Search",
@@ -19,13 +24,23 @@
       "pickerTitle": "Select store"
     },
     "preset": {
-      "oneWeek": "Last week",
+      "previousWeek": "Last week · Wk {{week}}",
+      "currentWeek": "This week · Wk {{week}}",
+      "nextWeek": "Next week · Wk {{week}}",
+      "oneWeek": "Last 7 days",
       "twoWeeks": "Last 2 weeks",
       "threeMonths": "Last 3 months",
       "fiscalYear": "This fiscal year",
       "custom": "Custom"
     },
-    "customTitle": "Payment date range",
+    "dateBasis": {
+      "period": "Dates worked",
+      "payment": "Payment date"
+    },
+    "customTitle": {
+      "period": "Dates worked range",
+      "payment": "Payment date range"
+    },
     "onlyUnassigned": "Unbound only ({{count}})",
     "summary": {
       "count": "Payslips",
@@ -33,7 +48,10 @@
       "gross": "Gross total",
       "net": "Net total"
     },
-    "basis": "By payment date · {{from}} — {{to}}",
+    "basis": {
+      "period": "By dates worked · {{from}} — {{to}}",
+      "payment": "By payment date · {{from}} — {{to}}"
+    },
     "row": {
       "gross": "Gross {{amount}}",
       "unbound": "Unbound",
@@ -46,8 +64,8 @@
     },
     "empty": {
       "title": "No payslips in this period",
-      "description": "Try a wider date range, or switch company or store.",
-      "selfDescription": "Try a wider date range."
+      "description": "Pay for these dates may not have been issued yet. Try earlier dates, or switch company or store.",
+      "selfDescription": "Pay for these dates may not have been issued yet. Try earlier dates."
     },
     "unbound": {
       "title": "Not linked to MYOB yet",

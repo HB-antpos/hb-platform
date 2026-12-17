@@ -2,9 +2,14 @@ import assert from 'node:assert/strict'
 
 import type { MyobPayslipCompanyStatus, MyobPayslipRow, MyobPayslipSyncCompanyResult } from '../../../types/myobPayslip'
 
+import { isoWeekNumber } from '../AttendancePayroll/payrollLogic'
+
 import {
-  PAYSLIP_DEFAULT_PRESET,
+  PAYSLIP_DATE_BASES,
+  PAYSLIP_DEFAULT_DATE_BASIS,
+  PAYSLIP_DEFAULT_PRESETS,
   PAYSLIP_MAX_RANGE_DAYS,
+  PAYSLIP_PRESETS,
   addDays,
   allCompaniesFailed,
   buildPayslipCompanyNotices,
@@ -16,15 +21,19 @@ import {
   formatPaperMoney,
   formatPaperNumber,
   formatPayslipPeriod,
+  formatPayslipWeeks,
   inclusiveDays,
   isSameEmailAddress,
   isUnassignedPlacement,
   isValidEmailAddress,
+  latestPayslipDate,
   buildPayslipPdfFilename,
   matchPayslipPreset,
   mergePayslipStoreOptions,
   paperLineCells,
   payslipRowKey,
+  payslipPresetWeek,
+  payslipWeekSpan,
   resolvePayslipPreset,
   summarizePayslipSync,
   sydneyToday,
@@ -33,8 +42,29 @@ import {
 
 // ───────────────────────── 日期预设 ─────────────────────────
 
-// 默认预设：最近一周（今天往前 7 天，含首尾 8 天）；前端请求总是显式带区间，不依赖后端缺省的 90 天。
-assert.equal(PAYSLIP_DEFAULT_PRESET, 'lastWeek')
+// 默认按上班日期筛上周；切到发薪日期默认本周。前端请求总是显式带区间，不依赖后端缺省的 90 天。
+assert.equal(PAYSLIP_DEFAULT_DATE_BASIS, 'period')
+assert.deepEqual([...PAYSLIP_DATE_BASES], ['period', 'payment'])
+assert.deepEqual(PAYSLIP_DEFAULT_PRESETS, { period: 'previousWeek', payment: 'currentWeek' })
+
+// 上周 / 本周 / 下周：周一到周日。2026-12-17 是周四；周一、周日当天都算在本周里。
+for (const today of ['2026-12-14', '2026-12-17', '2026-12-20']) {
+  assert.deepEqual(resolvePayslipPreset('previousWeek', today), { from: '2026-12-07', to: '2026-12-13' }, today)
+  assert.deepEqual(resolvePayslipPreset('currentWeek', today), { from: '2026-12-14', to: '2026-12-20' }, today)
+  assert.deepEqual(resolvePayslipPreset('nextWeek', today), { from: '2026-12-21', to: '2026-12-27' }, today)
+  // 日期框必须能选到「下周」的终点。
+  assert.equal(latestPayslipDate(today), resolvePayslipPreset('nextWeek', today).to)
+}
+// 跨年的一周
+assert.deepEqual(resolvePayslipPreset('previousWeek', '2027-01-04'), { from: '2026-12-28', to: '2027-01-03' })
+// 按钮上的周号：平时连续，跨年时上周是第 53 周、本周从第 1 周重新数
+const presetWeeks = (today: string) => PAYSLIP_PRESETS.slice(0, 3).map((preset) => payslipPresetWeek(preset, today))
+assert.deepEqual(presetWeeks('2026-12-17'), [50, 51, 52])
+assert.deepEqual(presetWeeks('2027-01-04'), [53, 1, 2])
+assert.equal(matchPayslipPreset('2026-12-07', '2026-12-13', '2026-12-17'), 'previousWeek')
+assert.equal(matchPayslipPreset('2026-12-14', '2026-12-20', '2026-12-17'), 'currentWeek')
+
+// 最近一周：今天往前 7 天（含首尾 8 天），不是上周。
 assert.deepEqual(resolvePayslipPreset('lastWeek', '2026-11-02'), { from: '2026-10-26', to: '2026-11-02' })
 assert.deepEqual(resolvePayslipPreset('lastWeek', '2026-10-29'), { from: '2026-10-22', to: '2026-10-29' })
 assert.deepEqual(resolvePayslipPreset('last3Months', '2026-10-29'), { from: '2026-07-31', to: '2026-10-29' })
@@ -51,7 +81,7 @@ assert.deepEqual(resolvePayslipPreset('lastFinancialYear', '2026-07-01'), { from
 
 // 所有预设都不超过后端单次区间上限。
 for (const today of ['2026-01-01', '2026-06-30', '2026-07-01', '2026-10-29', '2026-12-31']) {
-  for (const preset of ['lastWeek', 'last2Weeks', 'last3Months', 'thisFinancialYear', 'lastFinancialYear'] as const) {
+  for (const preset of PAYSLIP_PRESETS) {
     const range = resolvePayslipPreset(preset, today)
     assert.equal(validatePayslipRange(range.from, range.to), 'ok', `${preset} @ ${today}`)
   }
@@ -100,6 +130,30 @@ assert.equal(formatPayslipPeriod('2026-10-06', '2026-10-19'), '10-06 ~ 10-19')
 assert.equal(formatPayslipPeriod('2025-12-29', '2026-01-11'), '2025-12-29 ~ 2026-01-11') // 跨年显示完整日期
 assert.equal(formatPayslipPeriod(null, null), '—')
 assert.equal(formatPayslipPeriod('2026-10-06', null), '2026-10-06 ~ —')
+
+// 年周：按工资周期（上班日期）算 ISO 周，周一为第一天。
+assert.deepEqual(payslipWeekSpan('2026-12-07', '2026-12-13'), { year: 2026, week: 50, endYear: 2026, endWeek: 50 })
+assert.deepEqual(payslipWeekSpan('2026-11-30', '2026-12-06'), { year: 2026, week: 49, endYear: 2026, endWeek: 49 })
+// 跨年周：年份跟着周四走，整周都是 2026 年第 53 周，下一周才是 2027 年第 1 周。
+assert.deepEqual(payslipWeekSpan('2026-12-28', '2027-01-03'), { year: 2026, week: 53, endYear: 2026, endWeek: 53 })
+assert.deepEqual(payslipWeekSpan('2025-12-29', '2026-01-04'), { year: 2026, week: 1, endYear: 2026, endWeek: 1 })
+assert.deepEqual(payslipWeekSpan('2026-12-28', '2027-01-10'), { year: 2026, week: 53, endYear: 2027, endWeek: 1 })
+// 只有一端有日期时按那一端算；都没有返回 null。
+assert.deepEqual(payslipWeekSpan('2026-12-07', null), { year: 2026, week: 50, endYear: 2026, endWeek: 50 })
+assert.deepEqual(payslipWeekSpan(null, '2026-12-13'), { year: 2026, week: 50, endYear: 2026, endWeek: 50 })
+assert.equal(payslipWeekSpan(null, null), null)
+// 周号必须与「工时与工资」页签同一口径：逐日对照三年（含 53 周的 2026 年）。
+for (let date = '2025-01-01'; date <= '2027-12-31'; date = addDays(date, 1)) {
+  assert.equal(payslipWeekSpan(date, date)?.week, isoWeekNumber(date), date)
+}
+
+// 文案：单周 / 同年多周 / 跨年各选一个键。
+const weekKey = (start: string | null, end: string | null) => formatPayslipWeeks((key) => key, start, end)
+assert.equal(weekKey('2026-12-07', '2026-12-13'), 'payslips.weeks.single')
+assert.equal(weekKey('2026-11-30', '2026-12-13'), 'payslips.weeks.range')
+assert.equal(weekKey('2026-12-28', '2027-01-03'), 'payslips.weeks.single')
+assert.equal(weekKey('2026-12-28', '2027-01-10'), 'payslips.weeks.acrossYears')
+assert.equal(weekKey(null, null), '')
 
 // ───────────────────────── 行与归类 ─────────────────────────
 

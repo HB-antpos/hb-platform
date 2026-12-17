@@ -4,7 +4,7 @@
 import { useMemo, useState } from "react";
 import { FlatList, Pressable, RefreshControl, StyleSheet, View } from "react-native";
 import { useRouter } from "expo-router";
-import { IconButton, Searchbar, Text } from "react-native-paper";
+import { IconButton, Searchbar, SegmentedButtons, Text } from "react-native-paper";
 import { DateRangePickerModal } from "@/components/ui/DateRangePickerModal";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { OptionPickerSheet } from "@/components/ui/OptionPickerSheet";
@@ -19,16 +19,20 @@ import { describePayslipError } from "./errors";
 import { formatDate } from "./format";
 import { buildRowKey, buildRowTexts, buildSummary, failedCompanies, resolveRowPlacement } from "./list-model";
 import {
-  DEFAULT_PAYSLIP_PRESET,
+  DEFAULT_PAYSLIP_DATE_BASIS,
+  DEFAULT_PAYSLIP_PRESETS,
+  formatPayslipWeeks,
   localTodayIso,
   normalizeCustomRange,
+  PAYSLIP_DATE_BASES,
   PAYSLIP_PRESETS,
+  payslipPresetWeek,
   resolvePreset,
   type PayslipDateRange,
   type PayslipPreset,
 } from "./period";
 import { FilterChip, MONO, NoticeBar, PayslipErrorCard, PayslipFrame, PayslipLoading, PayslipMessage, Tag } from "./payslip-ui";
-import type { PayslipListRow } from "./types";
+import type { PayslipDateBasis, PayslipListRow } from "./types";
 import { usePayslipCompanies, usePayslipList } from "./use-payslips";
 import { usePayslipGuard } from "./use-payslip-guard";
 
@@ -55,7 +59,8 @@ export function PayslipsListContent({ onBack }: { onBack: () => void }) {
   const { stores } = useStores();
   const storeOptions = useMemo(() => resolvePayslipStoreOptions(stores, { isAdmin, hasPermission }), [hasPermission, isAdmin, stores]);
 
-  const [preset, setPreset] = useState<PayslipPreset>(DEFAULT_PAYSLIP_PRESET);
+  const [dateBasis, setDateBasis] = useState<PayslipDateBasis>(DEFAULT_PAYSLIP_DATE_BASIS);
+  const [preset, setPreset] = useState<PayslipPreset>(DEFAULT_PAYSLIP_PRESETS[DEFAULT_PAYSLIP_DATE_BASIS]);
   const [customRange, setCustomRange] = useState<PayslipDateRange | null>(null);
   const [companyGuid, setCompanyGuid] = useState<string | null>(null);
   const [storeCode, setStoreCode] = useState<string | null>(null);
@@ -68,10 +73,11 @@ export function PayslipsListContent({ onBack }: { onBack: () => void }) {
   const [dateOpen, setDateOpen] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
 
-  const range = resolvePreset(preset, localTodayIso(), customRange);
+  const today = localTodayIso();
+  const range = resolvePreset(preset, today, customRange);
   const companiesQuery = usePayslipCompanies();
   const companies = companiesQuery.data ?? [];
-  const query = usePayslipList({ connectionGuid: companyGuid, storeCode, from: range.from, to: range.to, keyword, onlyUnassigned });
+  const query = usePayslipList({ connectionGuid: companyGuid, storeCode, from: range.from, to: range.to, dateBasis, keyword, onlyUnassigned });
   const result = query.data;
   const failed = result ? failedCompanies(result) : [];
   const summary = result ? buildSummary(result) : null;
@@ -108,6 +114,13 @@ export function PayslipsListContent({ onBack }: { onBack: () => void }) {
         ...(row.periodStart ? { periodStart: row.periodStart } : {}),
       },
     });
+
+  // 换筛选方式时日期一起换成该方式的默认区间（上班日期 → 上周，发薪日期 → 本周）。
+  const changeDateBasis = (basis: PayslipDateBasis) => {
+    setDateBasis(basis);
+    setCustomRange(null);
+    setPreset(DEFAULT_PAYSLIP_PRESETS[basis]);
+  };
 
   const submitSearch = () => setKeyword(searchText.trim());
   const toggleSearch = () => {
@@ -164,9 +177,17 @@ export function PayslipsListContent({ onBack }: { onBack: () => void }) {
           ) : null}
         </View>
       )}
+      {/* 卡片上同时有工资周期（上班日期）和发薪日期，所以在日期按钮上方写明按哪种日期筛 */}
+      <SegmentedButtons
+        value={dateBasis}
+        onValueChange={(value) => {
+          if (value !== dateBasis) changeDateBasis(value as PayslipDateBasis);
+        }}
+        buttons={PAYSLIP_DATE_BASES.map((basis) => ({ value: basis, label: t(`list.dateBasis.${basis}`) }))}
+      />
       <View style={styles.chipRow}>
         {PAYSLIP_PRESETS.map((item) => {
-          const label = item === "custom" ? customLabel : t(`list.preset.${item}`);
+          const label = item === "custom" ? customLabel : t(`list.preset.${item}`, { week: payslipPresetWeek(item, today) });
           return (
             <FilterChip
               key={item}
@@ -186,7 +207,7 @@ export function PayslipsListContent({ onBack }: { onBack: () => void }) {
         </View>
       ) : null}
       {result ? (
-        <Text style={styles.basis}>{t("list.basis", { from: formatDate(result.from || range.from), to: formatDate(result.to || range.to) })}</Text>
+        <Text style={styles.basis}>{t(`list.basis.${dateBasis}`, { from: formatDate(result.from || range.from), to: formatDate(result.to || range.to) })}</Text>
       ) : null}
       {failed.length > 0 ? (
         <View style={styles.partial}>
@@ -277,7 +298,7 @@ export function PayslipsListContent({ onBack }: { onBack: () => void }) {
       />
       <DateRangePickerModal
         visible={dateOpen}
-        title={t("list.customTitle")}
+        title={t(`list.customTitle.${dateBasis}`)}
         value={{ from: range.from, to: range.to }}
         onApply={(next) => {
           setDateOpen(false);
@@ -288,7 +309,7 @@ export function PayslipsListContent({ onBack }: { onBack: () => void }) {
           } else {
             // 清空 = 回到默认预设。
             setCustomRange(null);
-            setPreset(DEFAULT_PAYSLIP_PRESET);
+            setPreset(DEFAULT_PAYSLIP_PRESETS[dateBasis]);
           }
         }}
         onCancel={() => setDateOpen(false)}
@@ -319,6 +340,8 @@ function PayslipRowCard({ row, onPress }: { row: PayslipListRow; onPress: () => 
   const { t } = useAppTranslation("payslips");
   const texts = buildRowTexts(row);
   const placement = resolveRowPlacement(row);
+  // 年周按工资周期（上班日期）算，不按发薪日期；放在周期行最前面，方便一眼对上是哪一周的工资
+  const periodLine = [formatPayslipWeeks(t, row.periodStart, row.periodEnd), texts.periodText].filter(Boolean).join(" · ");
   return (
     <Pressable
       accessibilityRole="button"
@@ -347,7 +370,7 @@ function PayslipRowCard({ row, onPress }: { row: PayslipListRow; onPress: () => 
         </View>
         <Text style={[styles.meta, MONO]}>{t("list.row.gross", { amount: texts.grossText })}</Text>
       </View>
-      {texts.periodText ? <Text style={[styles.meta, MONO]}>{texts.periodText}</Text> : null}
+      {periodLine ? <Text style={[styles.meta, MONO]}>{periodLine}</Text> : null}
     </Pressable>
   );
 }

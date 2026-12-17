@@ -31,7 +31,8 @@ namespace BlazorApp.Api.Controllers.React
         }
 
         /// <summary>
-        /// 工资单列表（读本地快照，不再实时请求 MYOB）：from / to 按支付日期（含首尾，默认最近 90 天，最长 24 个月）；
+        /// 工资单列表（读本地快照，不再实时请求 MYOB）：from / to 含首尾，默认最近 90 天，最长 24 个月；
+        /// dateBasis=period 按上班日期（工资周期与区间有重叠），payment 或不传按发薪日期；
         /// connectionGuid 为空 = 所有可见公司；storeCode 按分店过滤；onlyUnassigned 只看无法归到分店的（仅全部分店权限）。
         /// </summary>
         [HttpGet]

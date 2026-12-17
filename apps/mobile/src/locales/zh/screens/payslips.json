@@ -6,6 +6,11 @@
     "reviewUnavailable": "审核演示模式不提供工资单。",
     "missingKey": "缺少工资单参数，请从列表重新进入。"
   },
+  "weeks": {
+    "single": "{{year}} 年第 {{week}} 周",
+    "range": "{{year}} 年第 {{week}}–{{endWeek}} 周",
+    "acrossYears": "{{year}} 年第 {{week}} 周 – {{endYear}} 年第 {{endWeek}} 周"
+  },
   "list": {
     "searchPlaceholder": "搜索姓名或员工编号",
     "searchOpen": "搜索",
@@ -19,13 +24,23 @@
       "pickerTitle": "选择分店"
     },
     "preset": {
+      "previousWeek": "上周 第{{week}}周",
+      "currentWeek": "本周 第{{week}}周",
+      "nextWeek": "下周 第{{week}}周",
       "oneWeek": "最近一周",
       "twoWeeks": "最近两周",
       "threeMonths": "近 3 个月",
       "fiscalYear": "本财年",
       "custom": "自定义"
     },
-    "customTitle": "支付日期范围",
+    "dateBasis": {
+      "period": "上班日期",
+      "payment": "发薪日期"
+    },
+    "customTitle": {
+      "period": "上班日期范围",
+      "payment": "发薪日期范围"
+    },
     "onlyUnassigned": "只看未绑定（{{count}}）",
     "summary": {
       "count": "工资单",
@@ -33,7 +48,10 @@
       "gross": "税前合计",
       "net": "实发合计"
     },
-    "basis": "按支付日期统计 · {{from}} — {{to}}",
+    "basis": {
+      "period": "按上班日期 · {{from}} — {{to}}",
+      "payment": "按发薪日期 · {{from}} — {{to}}"
+    },
     "row": {
       "gross": "Gross {{amount}}",
       "unbound": "未绑定",
@@ -46,8 +64,8 @@
     },
     "empty": {
       "title": "这段时间没有工资单",
-      "description": "试试放宽日期范围，或切换公司 / 分店。",
-      "selfDescription": "试试放宽日期范围。"
+      "description": "这段时间的工资可能还没发。可以选更早的日期，或切换公司 / 分店。",
+      "selfDescription": "这段时间的工资可能还没发，可以选更早的日期。"
     },
     "unbound": {
       "title": "还没有绑定 MYOB 员工卡",
@@ -62,7 +80,7 @@
   },
   "detail": {
     "paid": "已发薪",
-    "samePaymentDate": "同一支付日共有 {{count}} 张工资单",
+    "samePaymentDate": "同一发薪日共有 {{count}} 张工资单",
     "viewPdf": "查看 PDF 原样",
     "viewPdfHint": "用系统查看器打开",
     "downloadPdf": "下载 PDF",
@@ -143,7 +161,7 @@
     "generic": "请求失败，请稍后重试。"
   },
   "a11y": {
-    "openPayslip": "{{name}}，实发 {{net}}，支付日 {{date}}，打开工资单",
+    "openPayslip": "{{name}}，实发 {{net}}，发薪日 {{date}}，打开工资单",
     "filterChip": "{{label}}，点按更改",
     "presetChip": "{{label}}，日期范围",
     "back": "返回",

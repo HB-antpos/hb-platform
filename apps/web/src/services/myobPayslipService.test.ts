@@ -225,14 +225,16 @@ assert.deepEqual(buildMyobPayslipParams({}), {
   storeCode: undefined,
   from: undefined,
   to: undefined,
+  dateBasis: undefined,
   keyword: undefined,
   onlyUnassigned: undefined,
 })
-assert.deepEqual(buildMyobPayslipParams({ connectionGuid: 'c1', storeCode: '1002', from: '2026-08-01', to: '2026-10-29', keyword: '  jane  ', onlyUnassigned: true }), {
+assert.deepEqual(buildMyobPayslipParams({ connectionGuid: 'c1', storeCode: '1002', from: '2026-08-01', to: '2026-10-29', dateBasis: 'period', keyword: '  jane  ', onlyUnassigned: true }), {
   connectionGuid: 'c1',
   storeCode: '1002',
   from: '2026-08-01',
   to: '2026-10-29',
+  dateBasis: 'period',
   keyword: 'jane',
   onlyUnassigned: true,
 })
@@ -280,12 +282,13 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
 }) as typeof fetch
 try {
   body = { success: true, data: { rows: [{ employeeUid: 'e1', paymentDate: '2026-10-23' }], companies: [], canViewAllStores: true } }
-  const result = await getMyobPayslips({ connectionGuid: 'c1', from: '2026-08-01', to: '2026-10-29', onlyUnassigned: true })
+  const result = await getMyobPayslips({ connectionGuid: 'c1', from: '2026-08-01', to: '2026-10-29', dateBasis: 'period', onlyUnassigned: true })
   assert.equal(result.rows.length, 1)
   assert.equal(calls[0].method, 'GET')
   assert.ok(calls[0].url.startsWith('/api/react/v1/myob/payslips?'))
   assert.ok(calls[0].url.includes('connectionGuid=c1'))
   assert.ok(calls[0].url.includes('onlyUnassigned=true'))
+  assert.ok(calls[0].url.includes('dateBasis=period'))
   assert.equal(calls[0].url.includes('refresh'), false) // 列表只读本地快照：没有「绕过缓存」参数了
   assert.equal(calls[0].url.includes('keyword'), false)
 
