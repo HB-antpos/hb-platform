@@ -30,7 +30,8 @@ export const paymentEnglishCopy = {
   "action.cancel": "Cancel payment",
   "action.remove": "Remove",
   "action.dismiss": "Dismiss",
-  "action.newSale": "New sale",
+  // 付款成功页的主按钮：收银员直接扫下一件商品即可回收银页加购，按钮文案提示这一点（2026-12-18 用户要求）。
+  "action.newSale": "Scan to continue",
   "action.printReceipt": "Print receipt",
   "action.showReceiptQr": "Show receipt QR",
   "action.hideReceiptQr": "Hide receipt QR",
@@ -330,7 +331,7 @@ const paymentChineseCopy = {
   "action.cancel": "取消支付",
   "action.remove": "移除",
   "action.dismiss": "关闭提示",
-  "action.newSale": "开始下一单",
+  "action.newSale": "扫码继续",
   "action.printReceipt": "打印小票",
   "action.showReceiptQr": "显示小票二维码",
   "action.hideReceiptQr": "隐藏小票二维码",

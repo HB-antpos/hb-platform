@@ -886,7 +886,7 @@ test("小票二维码：运行时没有该服务或开关关闭时，成功页�
   await disabled.unmount();
 });
 
-test("小票二维码：开关打开且客显就绪时，点按钮按本单 GUID / 找零 / 总额显示，再点收起；点「开始下一单」和离开页面都会收起", async () => {
+test("小票二维码：开关打开且客显就绪时，点按钮按本单 GUID / 找零 / 总额显示，再点收起；点「扫码继续」和离开页面都会收起", async () => {
   const service = createReceiptQrService({ enabled: true });
   mockRuntime.services.receiptQr = service;
   mockRuntime.services.customerDisplay = createDisplayStatus("ready");
@@ -929,7 +929,7 @@ test("小票二维码：开关打开且客显就绪时，点按钮按本单 GUID
   });
   expect(mockPaymentScreenProps.receiptQr.showing).toBe(false);
 
-  // 点「开始下一单」：先收起再回收银页。
+  // 点「扫码继续」：先收起再回收银页。
   service.hide.mockClear();
   mockRouterDismissTo.mockClear();
   mockPaymentScreenProps.onComplete(RECEIPT_ORDER_GUID);
