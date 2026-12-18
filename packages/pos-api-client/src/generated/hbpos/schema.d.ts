@@ -6701,6 +6701,7 @@ export interface components {
             lookupCodeNormalized?: string | null;
             found?: boolean;
             item?: components["schemas"]["CatalogLookupItemDto"];
+            candidates?: components["schemas"]["CatalogLookupItemDto"][] | null;
         };
         CatalogLookupResponseApiResult: {
             success?: boolean;

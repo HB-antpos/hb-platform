@@ -162,12 +162,18 @@ public sealed record CatalogPromotionsResponse(
     DateTimeOffset GeneratedAt,
     IReadOnlyList<CatalogPromotionRuleDto> Promotions);
 
+/// <summary>
+/// 单码实时查询结果。Item 是目录决胜出的那一条；
+/// Candidates 只在这个码有多个可选候选（落到不同商品，或同商品主条码 / 套装码不同价）时才有值，口径与 code-conflicts 相同，
+/// 首条即 Item。收银端据此给收银员实际选中的那个商品刷新价格，不能拿 Item 顶替。
+/// </summary>
 public sealed record CatalogLookupResponse(
     string StoreCode,
     string LookupCode,
     string LookupCodeNormalized,
     bool Found,
-    CatalogLookupItemDto? Item);
+    CatalogLookupItemDto? Item,
+    IReadOnlyList<CatalogLookupItemDto>? Candidates = null);
 
 public sealed record CatalogSpecialProductMarkRequest(
     string StoreCode,

@@ -126,6 +126,12 @@ export type SalesLookupSelection = Readonly<{
   candidates: readonly SalesLookupCandidate[];
 }>;
 
+/** 待选期间核价返回的同码候选现价；只用来刷新卡片，按商品编码对应。 */
+export type SalesLookupSelectionRefresh = Readonly<{
+  lookupCode: string;
+  candidates: readonly SalesLookupCandidate[];
+}>;
+
 /**
  * 一码多商品待选的生命周期日志（对齐 WPF PosScan pending choice created / resolved /
  * abandoned / rejected）。路由层桥接到中心程序日志；只带查询码末 4 位与长度，不带完整条码。
@@ -285,6 +291,10 @@ export interface SalesWorkflowPort {
   subscribeLookupSelection?(
     listener: (selection: SalesLookupSelection) => void,
   ): () => void;
+  /** 候选待选期间核价完成时发布现价，页面据此刷新同码的全部待选卡片。 */
+  subscribeLookupSelectionRefresh?(
+    listener: (refresh: SalesLookupSelectionRefresh) => void,
+  ): () => void;
   /** 收银员选定候选后按查询码 + 商品编码重新读取本地目录并加购。 */
   addLookupCandidate?(
     input: Readonly<{
@@ -376,6 +386,7 @@ export class SalesPresenter {
   private readonly unsubscribeScanTarget: () => void;
   private readonly unsubscribeLookupOutcome: () => void;
   private readonly unsubscribeLookupSelection: () => void;
+  private readonly unsubscribeLookupSelectionRefresh: () => void;
   private readonly lookupSelectionLogListeners = new Set<
     (event: SalesLookupSelectionLogEvent) => void
   >();
@@ -451,6 +462,10 @@ export class SalesPresenter {
       dependencies.workflow.subscribeLookupSelection?.((selection) => {
         this.showLookupSelection(selection);
       }) ?? (() => undefined);
+    this.unsubscribeLookupSelectionRefresh =
+      dependencies.workflow.subscribeLookupSelectionRefresh?.((refresh) => {
+        this.refreshLookupSelectionPrices(refresh);
+      }) ?? (() => undefined);
   }
 
   public readonly getState = (): SalesPresenterState => this.state;
@@ -489,6 +504,7 @@ export class SalesPresenter {
       this.unsubscribeScanTarget();
       this.unsubscribeLookupOutcome();
       this.unsubscribeLookupSelection();
+      this.unsubscribeLookupSelectionRefresh();
       this.listeners.clear();
       this.feedbackListeners.clear();
       this.lookupSelectionLogListeners.clear();
@@ -1832,6 +1848,17 @@ export class SalesPresenter {
     });
   }
 
+  /** 核价返回后刷新队列里所有同码条目（不只队首）；价格没变就不重绘，不打断正在点选的收银员。 */
+  private refreshLookupSelectionPrices(
+    refresh: SalesLookupSelectionRefresh,
+  ): void {
+    if (this.destroyed) return;
+    const changed = this.lookupSelectionQueue.updatePayloads((entry) =>
+      withLatestCandidatePrices(entry.payload, refresh),
+    );
+    if (changed) this.syncLookupSelectionState();
+  }
+
   /** 付款 / 挂单前有待选：拒绝并展开待选弹窗，提示收银员先处理。 */
   private blockForPendingLookupSelections(): boolean {
     if (this.lookupSelectionQueue.size === 0) return false;
@@ -1970,6 +1997,38 @@ export class SalesPresenter {
       }
     }
   }
+}
+
+/** 只换价格相关字段，不增删候选、不调顺序；没有变化时返回原引用。 */
+function withLatestCandidatePrices(
+  selection: SalesLookupSelection,
+  refresh: SalesLookupSelectionRefresh,
+): SalesLookupSelection {
+  const key = (value: string) => value.trim().toUpperCase();
+  if (key(selection.lookupCode) !== key(refresh.lookupCode)) return selection;
+  let changed = false;
+  const candidates = selection.candidates.map((candidate) => {
+    const latest = refresh.candidates.find(
+      (item) => key(item.productCode) === key(candidate.productCode),
+    );
+    if (
+      !latest ||
+      (latest.unitPriceCents === candidate.unitPriceCents &&
+        latest.discountRate === candidate.discountRate)
+    ) {
+      return candidate;
+    }
+    changed = true;
+    return Object.freeze({
+      ...candidate,
+      unitPriceCents: latest.unitPriceCents,
+      discountRate: latest.discountRate,
+      priceSource: latest.priceSource,
+    });
+  });
+  return changed
+    ? Object.freeze({ ...selection, candidates: Object.freeze(candidates) })
+    : selection;
 }
 
 function productMutationErrorCode(error: unknown): SalesErrorCode {

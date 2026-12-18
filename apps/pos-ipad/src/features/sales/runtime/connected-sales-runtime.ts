@@ -3,6 +3,7 @@ import type {
   SalesCartPort,
   SalesLookupCandidate,
   SalesLookupSelection,
+  SalesLookupSelectionRefresh,
   SalesPresenterDependencies,
   SalesProductSearchItem,
   SalesWorkflowPort,
@@ -775,6 +776,9 @@ class ConnectedSalesWorkflow implements SalesWorkflowPort {
   private readonly lookupSelectionListeners = new Set<
     (selection: SalesLookupSelection) => void
   >();
+  private readonly lookupSelectionRefreshListeners = new Set<
+    (refresh: SalesLookupSelectionRefresh) => void
+  >();
   // 本地未命中、正在「远程补查并等待加购」的扫码，按（查询码, 交易世代, 结账围栏）登记。
   // 同一世代只有第一次扫码等待结果并加购，补查期间重复扫到只提示不加购（对齐 WPF c7ae10476）；
   // 清空 / 换单 / 结账后重扫属于新世代，不会被旧扫码吞掉。
@@ -843,6 +847,9 @@ class ConnectedSalesWorkflow implements SalesWorkflowPort {
       this.sessionGuard.assertActive();
       this.preparedCheckoutGate.assertMutable();
       this.assertCanStartOrContinueTransaction();
+      const checkoutFence = this.checkoutFence;
+      const transactionEpoch = this.activeCart.read().transactionEpoch;
+      const added: { anchor: CatalogIdentity | null } = { anchor: null };
       await this.operations.runCartMutation({
       permissionCode: SALES_PERMISSIONS.addItem,
       action: "add-selected",
@@ -870,8 +877,16 @@ class ConnectedSalesWorkflow implements SalesWorkflowPort {
           match,
           this.createLineId(),
         );
+        added.anchor = catalogIdentity(match);
         this.completeLookupAttempt(attempt, disposition);
       },
+      });
+      // 搜索结果的价格来自本地目录，选定加购后与扫码一样在线校准（对齐 WPF 手工选择）。
+      this.revalidateSelectedItem({
+        anchor: added.anchor,
+        checkoutFence,
+        transactionEpoch,
+        attempt,
       });
     } catch (error) {
       this.notifyFailedLookupAttempt(attempt, error);
@@ -1009,7 +1024,9 @@ class ConnectedSalesWorkflow implements SalesWorkflowPort {
       },
     });
     if (selectionRequested) {
-      // 服务端单品回查只知道目录胜出项；候选待选时启动远程续作会把胜出项自动加购。
+      // 候选待选时不能走扫码的远程续作（会把胜出项自动加购），只核价刷新卡片：
+      // 收银员选之前就能看到现价。不计入待完成目录任务，结账不必等它。
+      void this.refreshLookupSelectionPrices(matchedLookupCode);
       return null;
     }
     if (!this.preparedCheckoutGate.isMutable()) {
@@ -1069,7 +1086,7 @@ class ConnectedSalesWorkflow implements SalesWorkflowPort {
   /**
    * 收银员从一码多商品候选中选定商品。与扫码同一加购权限、审计、结账围栏与定位；
    * 按与 WPF 选择弹窗一致的全局合并口径加购（同码且同商品才并入已有行），不同商品分行。
-   * 远程回查只返回目录胜出项，锚点为所选商品，身份不同则绝不改写该行。
+   * 远程回查带回全部候选，锚点为所选商品，只取身份相同的那一条；认不出来就绝不改写该行。
    */
   public async addLookupCandidate(
     input: Readonly<{
@@ -1128,21 +1145,12 @@ class ConnectedSalesWorkflow implements SalesWorkflowPort {
           this.completeLookupAttempt(attempt, disposition);
         },
       });
-      if (
-        added.anchor === null ||
-        !this.catalogRevalidation ||
-        !this.preparedCheckoutGate.isMutable()
-      ) {
-        return added.lineId;
-      }
-      const task = this.applyRemoteScanResult({
-        lookupCode: normalizedLookupCode,
+      this.revalidateSelectedItem({
         anchor: added.anchor,
         checkoutFence,
         transactionEpoch,
         attempt,
       });
-      this.trackCatalogWork(task);
       return added.lineId;
     } catch (error) {
       this.notifyFailedLookupAttempt(attempt, error);
@@ -1159,6 +1167,18 @@ class ConnectedSalesWorkflow implements SalesWorkflowPort {
       if (!subscribed) return;
       subscribed = false;
       this.lookupSelectionListeners.delete(listener);
+    };
+  }
+
+  public subscribeLookupSelectionRefresh(
+    listener: (refresh: SalesLookupSelectionRefresh) => void,
+  ): () => void {
+    this.lookupSelectionRefreshListeners.add(listener);
+    let subscribed = true;
+    return () => {
+      if (!subscribed) return;
+      subscribed = false;
+      this.lookupSelectionRefreshListeners.delete(listener);
     };
   }
 
@@ -1529,6 +1549,69 @@ class ConnectedSalesWorkflow implements SalesWorkflowPort {
     }
   }
 
+  /** 收银员选定的商品已加购：排入在线校准，按它自己的身份取价。冻结后不得再登记新的目录续作。 */
+  private revalidateSelectedItem(input: Readonly<{
+    anchor: CatalogIdentity | null;
+    checkoutFence: number;
+    transactionEpoch: number;
+    attempt: LookupAttempt;
+  }>): void {
+    if (
+      input.anchor === null ||
+      !this.catalogRevalidation ||
+      !this.preparedCheckoutGate.isMutable()
+    ) {
+      return;
+    }
+    this.trackCatalogWork(
+      this.applyRemoteScanResult({
+        ...input,
+        lookupCode: normalizeLookupCode(input.anchor.lookupCode),
+      }),
+    );
+  }
+
+  /**
+   * 待选卡片的价格来自本地目录，可能还是改价前的旧价：核价后把同码候选的现价发给页面。
+   * 只影响显示，不碰购物车；离线、查不到或失败都保留卡片上的本地价。
+   */
+  private async refreshLookupSelectionPrices(
+    lookupCode: string,
+  ): Promise<void> {
+    const revalidation = this.catalogRevalidation;
+    if (!revalidation || this.lookupSelectionRefreshListeners.size === 0) {
+      return;
+    }
+    try {
+      await this.catalogWorkScheduler.yieldToUi();
+      const result = await revalidation.revalidate(lookupCode);
+      if (this.catalogWorkDisposed || result.kind !== "found") return;
+      this.sessionGuard.assertActive();
+      const refresh: SalesLookupSelectionRefresh = Object.freeze({
+        lookupCode,
+        candidates: Object.freeze(
+          this.scopeLookupCandidates(
+            result.candidates ?? [result.item],
+            lookupCode,
+          ).map(toLookupCandidate),
+        ),
+      });
+      for (const listener of [...this.lookupSelectionRefreshListeners]) {
+        try {
+          listener(refresh);
+        } catch {
+          // 已卸载页面的监听器不能阻断其他订阅者。
+        }
+      }
+    } catch (error) {
+      reportSwallowedError({
+        area: "sales",
+        action: "lookup-selection-price-refresh",
+        error,
+      });
+    }
+  }
+
   private async requireExactCatalogItem(
     lookupCode: string,
   ): Promise<LocalCatalogMatch> {
@@ -1657,7 +1740,14 @@ class ConnectedSalesWorkflow implements SalesWorkflowPort {
         });
         return;
       }
-      if (!hasSameCatalogIdentity(anchor, result.item)) return;
+      // 一码多商品时胜出项不一定是收银员选的那个：在全部候选里按身份找回所选商品，
+      // 找不到（含旧版服务端只回胜出项）就保留本地价，绝不套用另一个商品的价格。
+      const refreshed = (result.candidates ?? [result.item]).find(
+        (candidate) =>
+          candidate.storeCode === this.identity.storeCode &&
+          hasSameCatalogIdentity(anchor, candidate),
+      );
+      if (!refreshed) return;
       await this.operations.runTrustedCartMutation({
         permissionCode: SALES_PERMISSIONS.addItem,
         action: "catalog-revalidation",
@@ -1666,7 +1756,7 @@ class ConnectedSalesWorkflow implements SalesWorkflowPort {
         operation: () =>
           this.cart.refreshCatalogItemFromTrustedContinuation(
             anchor,
-            result.item,
+            refreshed,
             input.transactionEpoch,
           ),
       });

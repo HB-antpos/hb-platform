@@ -804,6 +804,13 @@ public sealed class PosTerminalWorkflowService : IPosTerminalWorkflowService
         ConsoleLog.Write(
             "PosScan",
             $"{FormatTraceId(traceId)}pending choice created id={entry.Id} queueLength={_pendingChoices.Count} candidates={matches.Count} sameAsPrevious={FormatBool(entry.SameBarcodeAsPrevious)} barcodeInfo={BarcodeLogFormatter.FormatBarcodeInfo(submittedScanText)} source={source} storeCode={session.StoreCode} candidateProducts={FormatCandidateProducts(matches)}");
+        // 卡片价格来自本地目录，可能还是改价前的旧价：入队就核一次价，回来后刷新卡片，收银员选之前就能看到现价。
+        // 只核「同一个码」的候选；按货号等元数据命中的候选各有各的码，不逐个去查，选定加购后照样会核价。
+        if (matches.All(match => EqualsIdentity(match.LookupCode, matches[0].LookupCode)))
+        {
+            BeginRemoteLookup(session, matches[0], forPendingChoice: true);
+        }
+
         return Status("pos.status.pendingChoiceQueued", matches.Count, _pendingChoices.Count) with
         {
             // 清掉上一次手工搜索遗留的下拉与候选，避免两套候选同时出现。
@@ -818,7 +825,9 @@ public sealed class PosTerminalWorkflowService : IPosTerminalWorkflowService
     {
         using var uiOperation = _uiPriorityCoordinator.BeginUiOperation("scan-choice-select");
         var entry = _pendingChoices.TryGet(choiceId);
-        if (entry is null || !entry.Candidates.Contains(item))
+        // 点下去的瞬间卡片可能刚被核价刷新，界面传来的还是旧价那一份：按身份找回条目里的最新候选，不能当成「已失效」。
+        var selected = entry is null ? null : SellableCandidateIdentity.Find(entry.Candidates, item);
+        if (entry is null || selected is null)
         {
             // 条目已被选定 / 放弃 / 清空（例如重复点击），或点的不是这一条的候选：不加购，只提示。
             ConsoleLog.Write(
@@ -828,6 +837,7 @@ public sealed class PosTerminalWorkflowService : IPosTerminalWorkflowService
         }
 
         // 选定沿用手工选择的全局合并规则（同商品那一行数量 +1，否则追加末尾），与「立即选择」的既有行为一致。
+        item = selected;
         var addResult = AddItem(session, item, clearScanText: false, closeMatchesPopup: false, "scan-choice-select", entry.TraceId);
         if (!string.Equals(addResult.StatusKey, "pos.status.added", StringComparison.Ordinal))
         {
@@ -925,7 +935,7 @@ public sealed class PosTerminalWorkflowService : IPosTerminalWorkflowService
 
         if (refreshRemoteAfterAdd)
         {
-            BeginRemoteLookup(session, line, item);
+            BeginRemoteLookup(session, item);
         }
 
         totalStopwatch.Stop();
@@ -1298,7 +1308,8 @@ public sealed class PosTerminalWorkflowService : IPosTerminalWorkflowService
             value >= 0m;
     }
 
-    private void BeginRemoteLookup(PosSessionState session, CartLine line, SellableItemDto item)
+    /// <param name="forPendingChoice">true 表示待选入队时的核价：此刻还没有加购，购物车里没有对应的行是正常的。</param>
+    private void BeginRemoteLookup(PosSessionState session, SellableItemDto item, bool forPendingChoice = false)
     {
         if (!session.IsOnline)
         {
@@ -1317,11 +1328,11 @@ public sealed class PosTerminalWorkflowService : IPosTerminalWorkflowService
         }
 
         var snapshot = new RemoteLookupCartSnapshot(
-            line,
             session.StoreCode,
             item.LookupCode,
             item.ProductCode,
-            item.ReferenceCode);
+            item.ReferenceCode,
+            forPendingChoice);
         var key = RemoteLookupKey.FromSnapshot(snapshot);
         lock (_remoteLookupGate)
         {
@@ -1362,12 +1373,15 @@ public sealed class PosTerminalWorkflowService : IPosTerminalWorkflowService
             // 网络返回后再次让扫码输入优先，空闲后再更新索引和界面。
             await _uiPriorityCoordinator.WaitForUiIdleAsync();
             var indexUpdateStopwatch = Stopwatch.StartNew();
+            var candidates = result.AvailableCandidates
+                .Where(candidate => EqualsIdentity(candidate.StoreCode, snapshot.StoreCode))
+                .ToArray();
 
             await Task.Run(() =>
             {
                 if (result.Updated && result.Item is not null)
                 {
-                    _priceIndex.Upsert(result.Item);
+                    _priceIndex.UpsertCandidates(result.AvailableCandidates);
                 }
                 else if (result.Deleted)
                 {
@@ -1380,9 +1394,18 @@ public sealed class PosTerminalWorkflowService : IPosTerminalWorkflowService
 
             if (result.Updated && result.Item is not null)
             {
-                if (CanApplyRemoteItemToCartLine(snapshot, result.Item))
+                // 同码的待选条目（含排在后面的几条）和购物车行各自认领自己的候选：同一个码在途只有一次请求，
+                // 等待期间收银员可能已经选定、加购，只更新「发起请求的那个商品」会漏掉它们。
+                var refreshedChoices = _pendingChoices.RefreshCandidates(snapshot.StoreCode, snapshot.LookupCode, candidates);
+                var updatedCount = UpdateMatchingCartLinesFromRemote(snapshot, candidates);
+                if (snapshot.ForPendingChoice)
                 {
-                    var updatedCount = UpdateMatchingCartLinesFromRemote(snapshot, result.Item);
+                    ConsoleLog.Write(
+                        "PosScan",
+                        $"remote lookup pending choice update storeCode={snapshot.StoreCode} lookupCode={snapshot.LookupCode} candidates={candidates.Length} refreshedChoices={refreshedChoices} updatedCount={updatedCount} elapsedMs={stopwatch.ElapsedMilliseconds}");
+                }
+                else if (candidates.Any(candidate => IsSnapshotItem(snapshot, candidate)))
+                {
                     ConsoleLog.Write(
                         "PosScan",
                         $"remote lookup cart update storeCode={snapshot.StoreCode} lookupCode={snapshot.LookupCode} productCode={snapshot.ProductCode} referenceCode={snapshot.ReferenceCode ?? "<null>"} updated={FormatBool(updatedCount > 0)} updatedCount={updatedCount} elapsedMs={stopwatch.ElapsedMilliseconds}");
@@ -1391,7 +1414,7 @@ public sealed class PosTerminalWorkflowService : IPosTerminalWorkflowService
                 {
                     ConsoleLog.Write(
                         "PosScan",
-                        $"remote lookup ignored for cart storeCode={snapshot.StoreCode} lookupCode={snapshot.LookupCode} localProductCode={snapshot.ProductCode} localReferenceCode={snapshot.ReferenceCode ?? "<null>"} remoteProductCode={result.Item.ProductCode} remoteReferenceCode={result.Item.ReferenceCode ?? "<null>"} elapsedMs={stopwatch.ElapsedMilliseconds}");
+                        $"remote lookup ignored for cart storeCode={snapshot.StoreCode} lookupCode={snapshot.LookupCode} localProductCode={snapshot.ProductCode} localReferenceCode={snapshot.ReferenceCode ?? "<null>"} remoteProductCode={result.Item.ProductCode} remoteReferenceCode={result.Item.ReferenceCode ?? "<null>"} candidates={candidates.Length} updatedCount={updatedCount} elapsedMs={stopwatch.ElapsedMilliseconds}");
                 }
             }
             else if (result.Deleted)
@@ -1438,7 +1461,7 @@ public sealed class PosTerminalWorkflowService : IPosTerminalWorkflowService
             : await _reloadCatalogAsync(cancellationToken);
     }
 
-    private int UpdateMatchingCartLinesFromRemote(RemoteLookupCartSnapshot snapshot, SellableItemDto item)
+    private int UpdateMatchingCartLinesFromRemote(RemoteLookupCartSnapshot snapshot, IReadOnlyList<SellableItemDto> candidates)
     {
         var normalizedLookupCode = CartLine.NormalizeLookupCode(snapshot.LookupCode);
         var lines = _cart.Lines
@@ -1446,21 +1469,20 @@ public sealed class PosTerminalWorkflowService : IPosTerminalWorkflowService
                 !line.IsReturnLine &&
                 !line.IsOpenItem &&
                 string.Equals(line.StoreCode, snapshot.StoreCode, StringComparison.OrdinalIgnoreCase) &&
-                string.Equals(line.LookupCodeNormalized, normalizedLookupCode, StringComparison.Ordinal) &&
-                EqualsIdentity(line.ProductCode, snapshot.ProductCode) &&
-                EqualsIdentity(line.ReferenceCode, snapshot.ReferenceCode) &&
-                // 同商品"主条码 vs 套装码"撞码时，远程回查返回的只是胜出的套装价：
-                // 收银员选了主条码那一条就不能被悄悄改成套装价（反之亦然），否则选择等于作废。
-                !SellableCandidateCategories.IsMainSetPair(
-                    SellableCandidateCategories.Of(line.PriceSource, line.PriceSourceLabel),
-                    SellableCandidateCategories.Of(item)))
+                string.Equals(line.LookupCodeNormalized, normalizedLookupCode, StringComparison.Ordinal))
             .ToList();
 
         var updatedCount = 0;
         foreach (var line in lines)
         {
             // 非连续扫码会产生多条同码销售行，同一次远程刷新需要同步更新这些行。
-            if (_cart.UpdateLineFromRemote(line, item))
+            // 每一行只认自己的候选（含"主条码 vs 套装码"之分）：收银员选了哪一条，就不能被悄悄改成另一条的价，否则选择等于作废。
+            var item = SellableCandidateIdentity.Find(
+                candidates,
+                line.ProductCode,
+                line.ReferenceCode,
+                SellableCandidateCategories.Of(line.PriceSource, line.PriceSourceLabel));
+            if (item is not null && _cart.UpdateLineFromRemote(line, item))
             {
                 updatedCount++;
             }
@@ -1469,10 +1491,9 @@ public sealed class PosTerminalWorkflowService : IPosTerminalWorkflowService
         return updatedCount;
     }
 
-    private static bool CanApplyRemoteItemToCartLine(RemoteLookupCartSnapshot snapshot, SellableItemDto item)
+    private static bool IsSnapshotItem(RemoteLookupCartSnapshot snapshot, SellableItemDto item)
     {
-        return EqualsIdentity(snapshot.StoreCode, item.StoreCode) &&
-            EqualsIdentity(snapshot.ProductCode, item.ProductCode) &&
+        return EqualsIdentity(snapshot.ProductCode, item.ProductCode) &&
             EqualsIdentity(snapshot.ReferenceCode, item.ReferenceCode);
     }
 
@@ -1530,11 +1551,11 @@ public sealed class PosTerminalWorkflowService : IPosTerminalWorkflowService
     }
 
     private sealed record RemoteLookupCartSnapshot(
-        CartLine Line,
         string StoreCode,
         string LookupCode,
         string ProductCode,
-        string? ReferenceCode);
+        string? ReferenceCode,
+        bool ForPendingChoice);
 
     private sealed record RemoteLookupKey(string StoreCode, string LookupCode)
     {

@@ -16,8 +16,15 @@ public sealed record RemoteLookupRefreshResult(
     string LookupCode,
     bool Found,
     SellableItemDto? Item,
-    int DeletedCount)
+    int DeletedCount,
+    IReadOnlyList<SellableItemDto>? Candidates = null)
 {
+    /// <summary>
+    /// 这个码当前可售的全部候选：一码多品时是服务端带回的整组，否则（含旧版服务端）只有 Item 一条。
+    /// </summary>
+    public IReadOnlyList<SellableItemDto> AvailableCandidates =>
+        Candidates is { Count: > 1 } ? Candidates : Item is null ? [] : [Item];
+
     public bool Updated => Found && Item is not null;
 
     public bool Deleted => !Found;
@@ -55,7 +62,11 @@ public sealed class RemoteLookupRefreshService(
                 await Task.Run(() => localCatalogRepository.UpsertSellableItemsAsync([item], cancellationToken));
                 stopwatch.Stop();
                 Log($"refresh completed storeCode={storeCode} lookupCode={lookupCode} found=True upserted=1 deleted=0 productCode={item.ProductCode} referenceCode={item.ReferenceCode ?? "<null>"} elapsedMs={stopwatch.ElapsedMilliseconds}");
-                return new RemoteLookupRefreshResult(storeCode, lookupCode, true, item, 0);
+                // 本地主目录每个码只存胜出项；其它候选只用来刷新内存索引、待选卡片和购物车，本地候选表仍由目录同步整店替换。
+                var candidates = response.Candidates is { Count: > 1 }
+                    ? response.Candidates.Select(candidate => candidate.ToSellableItemDto()).ToArray()
+                    : null;
+                return new RemoteLookupRefreshResult(storeCode, lookupCode, true, item, 0, candidates);
             }
 
             var deleteLookupCode = response is null

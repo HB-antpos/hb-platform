@@ -8742,6 +8742,13 @@
           },
           "item": {
             "$ref": "#/components/schemas/CatalogLookupItemDto"
+          },
+          "candidates": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CatalogLookupItemDto"
+            },
+            "nullable": true
           }
         },
         "additionalProperties": false
