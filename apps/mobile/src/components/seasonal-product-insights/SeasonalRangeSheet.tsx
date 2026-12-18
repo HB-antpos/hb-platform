@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
 import { ScrollView, StyleSheet, View } from "react-native";
-import { Button, Icon, Text, TextInput } from "react-native-paper";
+import { Button, Icon, Text } from "react-native-paper";
+import { DateRangeWheelInline } from "@/components/ui/date-wheel/DateWheelInline";
+import { DEFAULT_WHEEL_MIN_DATE, getWheelToday } from "@/components/ui/date-wheel/wheel-date";
 import { InsightSheet } from "@/components/warehouse-product-insights/InsightSheet";
 import {
   SEASONAL_MAX_RANGE_DAYS,
@@ -89,30 +91,17 @@ export function SeasonalRangeSheet({ visible, ranges, today, onClose, onApply }:
             );
           })}
         </View>
-        <View style={styles.inputs}>
-          <TextInput
-            mode="outlined"
-            dense
-            label={t("range.start")}
-            value={value.startDate}
-            onChangeText={(startDate) => update(section, { startDate: startDate.trim() })}
-            placeholder="YYYY-MM-DD"
-            keyboardType="numbers-and-punctuation"
-            style={styles.input}
-            error={Boolean(error)}
-          />
-          <TextInput
-            mode="outlined"
-            dense
-            label={t("range.end")}
-            value={value.endDate}
-            onChangeText={(endDate) => update(section, { endDate: endDate.trim() })}
-            placeholder="YYYY-MM-DD"
-            keyboardType="numbers-and-punctuation"
-            style={styles.input}
-            error={Boolean(error)}
-          />
-        </View>
+        {/* 点开始 / 结束日期在下方展开年月日滚轮；可选 2020-01-01 到今天，开始晚于结束时另一头跟到同一天。 */}
+        <DateRangeWheelInline
+          startDate={value.startDate}
+          endDate={value.endDate}
+          startLabel={t("range.start")}
+          endLabel={t("range.end")}
+          minDate={DEFAULT_WHEEL_MIN_DATE}
+          maxDate={getWheelToday()}
+          error={Boolean(error)}
+          onChange={(next) => update(section, next)}
+        />
         {error ? (
           <Text style={styles.error} accessibilityLiveRegion="polite">
             {t(`range.errors.${error}`, { days: SEASONAL_MAX_RANGE_DAYS })}
@@ -184,8 +173,6 @@ const styles = StyleSheet.create({
   presets: { flexDirection: "row", flexWrap: "wrap", gap: 6 },
   preset: { borderRadius: HB_RADIUS.control },
   presetLabel: { fontSize: 12, marginVertical: 5, marginHorizontal: 10 },
-  inputs: { flexDirection: "row", gap: HB_SPACING.xs },
-  input: { flex: 1, backgroundColor: HB_COLORS.white },
   error: { fontSize: 12, color: HB_COLORS.danger },
   hint: {
     flexDirection: "row",
