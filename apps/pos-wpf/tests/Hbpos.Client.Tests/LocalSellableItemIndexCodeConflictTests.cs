@@ -113,6 +113,24 @@ public sealed class LocalSellableItemIndexCodeConflictTests
         Assert.Contains(other, matches);
     }
 
+    [Fact]
+    public void UpsertCandidates_replaces_the_whole_code_with_every_server_candidate()
+    {
+        var index = new LocalSellableItemIndex();
+        var staleMain = CreateItem("P-MAIN", "Main", ConflictCode, PriceSourceKind.StoreRetailPrice, 6.5m);
+        var unrelated = CreateItem("P-OTHER", "Other", "930001", PriceSourceKind.StoreRetailPrice, 1m);
+        index.ReplaceAll([staleMain, unrelated]);
+        var set = CreateItem("P-SET", "Set", ConflictCode, PriceSourceKind.StoreMultiCodeProduct, 6.99m);
+        var main = staleMain with { RetailPrice = 7.99m };
+
+        // 本地还只有一条时也要两条都进去：逐条 Upsert 会让后一条把前一条整码顶掉。
+        index.UpsertCandidates([set, main]);
+
+        Assert.Equal([main, set], index.FindExactMatches("S001", ConflictCode));
+        Assert.Same(unrelated, Assert.Single(index.FindExactMatches("S001", "930001")));
+        Assert.Equal(3, index.Count);
+    }
+
     private static SellableItemDto CreateItem(
         string productCode,
         string name,

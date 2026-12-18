@@ -849,12 +849,22 @@ public sealed class CatalogService(
                 .ToList());
 
         var generatedAt = DateTimeOffset.UtcNow;
-        var items = priceIndexBuilder.Build(store.StoreCode, input);
-        var response = new CatalogSellableIndex(store.StoreCode, generatedAt, items)
+        var output = priceIndexBuilder.BuildWithCodeConflicts(store.StoreCode, input);
+        var response = new CatalogSellableIndex(store.StoreCode, generatedAt, output.Items)
             .Lookup(lookupCode, lookupCodeNormalized);
+        // 一码多品：收银员选中的可能不是胜出商品，只回胜出项会让收银端认不出来、一直留着本地旧价，
+        // 所以把这个码的全部候选（与整目录下发的码冲突同一口径）一并带回。
+        var codeCandidates = output.CodeConflicts
+            .Select(CatalogSellableIndex.ToLookupItem)
+            .Where(x => string.Equals(x.LookupCodeNormalized, response.LookupCodeNormalized, StringComparison.Ordinal))
+            .ToArray();
+        if (codeCandidates.Length > 1)
+        {
+            response = response with { Candidates = codeCandidates };
+        }
 
         totalStopwatch.Stop();
-        Log($"lookup direct completed store={store.StoreCode} found={response.Found} candidates={candidates.Count} products={productEntities.Count} storePrices={storeRetailPriceEntities.Count} elapsedMs={totalStopwatch.ElapsedMilliseconds}");
+        Log($"lookup direct completed store={store.StoreCode} found={response.Found} codeCandidates={codeCandidates.Length} candidates={candidates.Count} products={productEntities.Count} storePrices={storeRetailPriceEntities.Count} elapsedMs={totalStopwatch.ElapsedMilliseconds}");
         var matchedProduct = response.Item is null
             ? null
             : productEntities.FirstOrDefault(x =>
@@ -2242,6 +2252,19 @@ public sealed class CatalogService(
             var items = priceIndexBuilder.Build(normalizedStoreCode, input);
             var refreshedResponse = new CatalogSellableIndex(normalizedStoreCode, generatedAt, items)
                 .Lookup(lookupCode, lookupCodeNormalized);
+            if (refreshedResponse.Item is { } ensuredItem && currentResponse.Candidates is { } currentCandidates)
+            {
+                // 这里只用胜出商品重建了结果，其它候选要从原结果带过来；胜出商品那条换成刚补好的分店价。
+                refreshedResponse = refreshedResponse with
+                {
+                    Candidates = currentCandidates
+                        .Select(x => string.Equals(x.ProductCode, ensuredItem.ProductCode, StringComparison.OrdinalIgnoreCase)
+                            ? ensuredItem
+                            : x)
+                        .ToArray()
+                };
+            }
+
             Log($"lookup store retail ensured store={normalizedStoreCode} product={productCode} action={writeAction} refreshed={refreshedResponse.Found}");
             return refreshedResponse;
         }

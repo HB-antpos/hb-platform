@@ -100,6 +100,55 @@ public sealed class PendingScanChoiceQueue
         }
     }
 
+    /// <summary>
+    /// 用服务端最新价刷新队列里所有同码条目的候选（不只队首），返回被刷新的条目数。
+    /// 只换价格有变化的候选，不增删、不调顺序：界面重建卡片会打断收银员正按下去的那一下，没变化就不能惊动界面。
+    /// </summary>
+    public int RefreshCandidates(string storeCode, string lookupCode, IReadOnlyList<SellableItemDto> latestCandidates)
+    {
+        var refreshed = 0;
+        lock (_gate)
+        {
+            for (var index = 0; index < _items.Count; index++)
+            {
+                var entry = _items[index];
+                if (!string.Equals(Normalize(entry.StoreCode), Normalize(storeCode), StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                var changed = false;
+                var candidates = entry.Candidates
+                    .Select(candidate =>
+                    {
+                        var latest = string.Equals(Normalize(candidate.LookupCode), Normalize(lookupCode), StringComparison.OrdinalIgnoreCase)
+                            ? SellableCandidateIdentity.Find(latestCandidates, candidate)
+                            : null;
+                        if (latest is null || !SellableCandidateCategories.HasDifferentEffectivePrice(candidate, latest))
+                        {
+                            return candidate;
+                        }
+
+                        changed = true;
+                        return latest;
+                    })
+                    .ToArray();
+                if (changed)
+                {
+                    _items[index] = entry with { Candidates = candidates };
+                    refreshed++;
+                }
+            }
+        }
+
+        if (refreshed > 0)
+        {
+            Changed?.Invoke(this, EventArgs.Empty);
+        }
+
+        return refreshed;
+    }
+
     /// <summary>移除指定条目（选定入车 / 放弃）；条目已不存在返回 false。</summary>
     public bool Remove(long id)
     {

@@ -71,7 +71,7 @@ public sealed class PosTerminalWorkflowServiceTests
             remoteLookupRefreshAsync: (storeCode, lookupCode, _) =>
             {
                 Interlocked.Increment(ref lookupCalls);
-                // 服务端回查只会返回目录胜出项。
+                // 旧版服务端回查只会返回目录胜出项，不带候选。
                 return Task.FromResult(new RemoteLookupRefreshResult(
                     storeCode,
                     lookupCode,
@@ -97,7 +97,8 @@ public sealed class PosTerminalWorkflowServiceTests
         var line = Assert.Single(cart.Lines);
         Assert.Equal("flower", line.DisplayName);
         Assert.Equal(2.99m, line.UnitPrice);
-        Assert.Equal(1, Volatile.Read(ref lookupCalls));
+        // 入队核一次价、选定加购后再核一次；前一次还在途时后一次会被同码去重跳过，所以是 1 或 2 次。
+        Assert.InRange(Volatile.Read(ref lookupCalls), 1, 2);
 
         var secondScan = await service.ProcessScanAsync(Session, conflictCode, preferExactLookup: true, source: "raw");
 

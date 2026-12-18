@@ -102,6 +102,26 @@ public sealed class CatalogSyncServiceTests
     }
 
     [Fact]
+    public async Task RefreshLookupAsync_returns_every_candidate_but_only_stores_the_catalog_winner()
+    {
+        var repository = new FakeLocalCatalogRepository();
+        var winner = CreateLookupItem("P-SET", "abc", "REF-SET");
+        var other = CreateLookupItem("P-MAIN", "abc", "REF-MAIN");
+        var apiClient = new FakeCatalogApiClient
+        {
+            LookupResponse = new CatalogLookupResponse("S01", "abc", "ABC", Found: true, winner, [winner, other])
+        };
+        var service = new RemoteLookupRefreshService(repository, apiClient);
+
+        var result = await service.RefreshLookupAsync("S01", "abc");
+
+        // 本地主目录每个码只有一行：只能写胜出项，写进另一个候选会把目录改坏。
+        Assert.Equal("P-SET", Assert.Single(Assert.Single(repository.UpsertedBatches)).ProductCode);
+        Assert.Equal("P-SET", result.Item!.ProductCode);
+        Assert.Equal(["P-SET", "P-MAIN"], result.AvailableCandidates.Select(item => item.ProductCode));
+    }
+
+    [Fact]
     public async Task RefreshLookupAsync_WhenRemoteFails_DoesNotDeleteLocalCatalog()
     {
         var repository = new FakeLocalCatalogRepository();

@@ -232,6 +232,39 @@ public sealed class LocalSellableItemIndex
     }
 
     /// <summary>
+    /// 用服务端实时返回的整组候选替换这个码的本地候选。整组替换在一把锁内完成，扫码不会看到只剩一半候选的中间状态；
+    /// 不能逐条调用 <see cref="Upsert"/>：本地还只有一条时，后一条会把前一条整码顶掉。
+    /// </summary>
+    public void UpsertCandidates(IReadOnlyList<SellableItemDto> candidates)
+    {
+        if (candidates.Count < 2)
+        {
+            if (candidates.Count == 1)
+            {
+                Upsert(candidates[0]);
+            }
+
+            return;
+        }
+
+        var normalizedStoreCode = Normalize(candidates[0].StoreCode);
+        var normalizedLookupCode = Normalize(candidates[0].LookupCode);
+        if (normalizedStoreCode.Length == 0 || normalizedLookupCode.Length == 0)
+        {
+            return;
+        }
+
+        lock (_gate)
+        {
+            RemoveLookupLocked(new ExactLookupKey(normalizedStoreCode, normalizedLookupCode));
+            foreach (var candidate in candidates)
+            {
+                InsertItemLocked(candidate);
+            }
+        }
+    }
+
+    /// <summary>
     /// 这个码下是否有多个收银员可选的候选：落到不同商品，
     /// 或同一商品的"主条码 vs 套装码"两条且有效价格不同。
     /// </summary>
