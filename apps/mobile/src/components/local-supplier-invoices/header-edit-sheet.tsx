@@ -2,6 +2,8 @@ import { useEffect, useMemo, useState } from "react";
 import { ActivityIndicator, Pressable, StyleSheet, TextInput, View } from "react-native";
 import { Button, Text } from "react-native-paper";
 import { BusinessSheet } from "@/components/ui/BusinessSheet";
+import { DateWheelInlineGroup } from "@/components/ui/date-wheel/DateWheelInline";
+import { DEFAULT_WHEEL_MIN_DATE, getWheelEndOfNextYear } from "@/components/ui/date-wheel/wheel-date";
 import { fetchActiveLocalSuppliers } from "@/modules/local-supplier-invoices/api";
 import {
   buildHeaderFormValues,
@@ -102,10 +104,23 @@ export function HeaderEditSheet({
         <View style={styles.stack}>
           <PickRow label={t("detail.edit.store")} value={storeName} onPress={() => setPage("store")} />
           <PickRow label={t("detail.edit.supplier")} value={supplierName} onPress={() => setPage("supplier")} />
-          <View style={styles.two}>
-            <TextField label={t("detail.edit.orderDate")} value={values.orderDate} onChangeText={(v) => setValues({ ...values, orderDate: v })} placeholder="YYYY-MM-DD" />
-            <TextField label={t("detail.edit.inboundDate")} value={values.inboundDate} onChangeText={(v) => setValues({ ...values, inboundDate: v })} placeholder={t("detail.edit.inboundEmpty")} />
-          </View>
+          {/* 单据日期 / 入库日期：点开在下方展开年月日滚轮，不弹键盘；入库日期可留空（「清除日期」）。
+              可选 2020-01-01 到明年年底；已存的日期在范围外时照样显示原值。 */}
+          <DateWheelInlineGroup
+            fields={[
+              { key: "orderDate", label: t("detail.edit.orderDate"), value: values.orderDate },
+              {
+                key: "inboundDate",
+                label: t("detail.edit.inboundDate"),
+                value: values.inboundDate.trim(),
+                placeholder: t("detail.edit.inboundEmpty"),
+                allowClear: true,
+              },
+            ]}
+            minDate={DEFAULT_WHEEL_MIN_DATE}
+            maxDate={getWheelEndOfNextYear()}
+            onChange={(key, value) => setValues((current) => ({ ...current, [key]: value }))}
+          />
           <TextField label={t("detail.edit.remarks")} value={values.remarks} onChangeText={(v) => setValues({ ...values, remarks: v })} multiline />
           {error ? <Text style={styles.error}>{error}</Text> : null}
         </View>
@@ -196,7 +211,6 @@ function TextField({
 
 const styles = StyleSheet.create({
   stack: { gap: HB_SPACING.xs },
-  two: { flexDirection: "row", gap: HB_SPACING.xs },
   field: { flex: 1, gap: 3 },
   label: { fontSize: 12, color: HB_COLORS.textSecondary },
   input: {
