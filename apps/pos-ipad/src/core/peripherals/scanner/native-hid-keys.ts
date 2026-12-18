@@ -12,12 +12,20 @@ export type HidKeysScanEvent = Readonly<{
 
 export type HidKeysSubscription = Readonly<{ remove(): void }>;
 
+/** 主窗口当时有没有焦点、焦点在哪类控件上（原生只给类名；没有控件拿焦点时为 null）。 */
+export type HidKeysWindowFocus = Readonly<{
+  windowFocused?: unknown;
+  focusedView?: unknown;
+}>;
+
 export type HidKeysNativeModule = Readonly<{
   setCaptureEnabled(enabled: boolean): void;
   addListener(
     eventName: typeof HID_KEYS_SCAN_EVENT,
     listener: (event: HidKeysScanEvent) => void,
   ): HidKeysSubscription;
+  /** vc22 起的原生包才有；更早的包没有，调用方要当它可能不存在。 */
+  getWindowFocus?(): Promise<HidKeysWindowFocus>;
 }>;
 
 export type NativeHidKeyCapture = Readonly<{
@@ -26,7 +34,23 @@ export type NativeHidKeyCapture = Readonly<{
    * 只有最后一个申请者收到整码；全部释放后关闭原生拦截。
    */
   acquire(onScan: (value: string) => void): () => void;
+  /** 读主窗口焦点；原生包没有这个方法时不提供。 */
+  getWindowFocus?(): Promise<HidKeysWindowFocus>;
 }>;
+
+let imeFocusRecoveries = 0;
+
+/** 记一次「发现窗口里没有任何控件拿焦点，重新让锚点取焦点」，随扫码按键汇总日志上报。 */
+export function noteImeFocusRecovery(): void {
+  imeFocusRecoveries += 1;
+}
+
+/** 取走自上次以来的补焦点次数。 */
+export function drainImeFocusRecoveries(): number {
+  const count = imeFocusRecoveries;
+  imeFocusRecoveries = 0;
+  return count;
+}
 
 /**
  * 只有安卓平板原生包带 HBHidKeys 模块（modules/hb-hid-keys）。iPad 上键盘模式扫码枪靠隐藏输入框，
@@ -54,7 +78,14 @@ export function createNativeHidKeyCapture(module: HidKeysNativeModule): NativeHi
     receivers.at(-1)?.onScan(value);
   };
 
+  // 原生方法是宿主对象上的函数，经闭包调用，不拆下来单独传；同步抛错也转成失败的 Promise。
+  const getWindowFocus =
+    typeof module.getWindowFocus === "function"
+      ? () => Promise.resolve().then(() => module.getWindowFocus!())
+      : undefined;
+
   return {
+    ...(getWindowFocus ? { getWindowFocus } : {}),
     acquire(onScan) {
       // 每次申请用独立的登记项，同一个回调重复申请也能各自释放。
       const receiver = { onScan };

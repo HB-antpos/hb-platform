@@ -2,7 +2,12 @@ import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useSta
 import { Platform, TextInput, View, type TextInput as TextInputInstance } from "react-native";
 
 import { HidScannerRouter } from "./hid-scanner";
-import { getNativeHidKeyCapture, type NativeHidKeyCapture } from "./native-hid-keys";
+import {
+  getNativeHidKeyCapture,
+  type HidKeysWindowFocus,
+  type NativeHidKeyCapture,
+  noteImeFocusRecovery,
+} from "./native-hid-keys";
 import type { ScannerCaptureStatus } from "./types";
 
 import { createPosStyles, usePosThemeVersion } from "@/ui/theme";
@@ -38,6 +43,13 @@ const ANDROID_REFOCUS_DELAY_MS = 80;
 const ANDROID_FOCUS_WATCHDOG_MS = 500;
 /** 扫码启用期间多久看一次「有没有输入框用过又放开了」；连续两次都没有输入框聚焦才算放开。 */
 const IME_RESET_WATCH_MS = 150;
+/**
+ * 启用后在这些时刻各补取一次焦点：等页面切换动画结束、新页面真正挂上窗口
+ *（收银外壳淡入 180ms，付款页等根栈页面滑出约 350ms；付款后平板忙时动画会拖慢，所以再补一次）。
+ */
+const IME_RESET_SETTLE_DELAYS_MS: readonly number[] = [600, 1_500];
+/** 扫码启用期间多久问一次原生「窗口里有没有控件拿着焦点」。 */
+const IME_FOCUS_PROBE_MS = 500;
 
 /**
  * 蓝牙 / USB HID 在 iPadOS 被当作普通键盘。组件仅在这个输入框实际聚焦时接收字符，
@@ -109,7 +121,7 @@ export const NativeKeyHidScannerCapture = forwardRef<
     };
   }, [active, capture, scanner]);
 
-  return <ImeResetAnchor active={active} />;
+  return <ImeResetAnchor active={active} probeWindowFocus={capture.getWindowFocus} />;
 });
 
 NativeKeyHidScannerCapture.displayName = "NativeKeyHidScannerCapture";
@@ -126,21 +138,50 @@ NativeKeyHidScannerCapture.displayName = "NativeKeyHidScannerCapture";
  *
  * - hasTVPreferredFocus 由 false 变 true 时，原生会立即 requestFocus()；RN 里只有它能让普通视图主动取焦点。
  * - 有输入框聚焦时绝不取焦点，收银员打字不受影响。
+ *
+ * 2026-12-18 门店反馈（1013 安卓大屏）：付款成功页、退款页手点「返回」回到收银页后，每一枪都没反应，
+ * 顶栏仍显示「扫码 就绪」，点空白处没用、点一下搜索框才恢复。当天日志里同一时段记到「窗口有焦点、
+ * 却没有任何控件拿着焦点」，扫码按键一个也没进到原生拦截——锚点那一次取焦点没生效（推断：页面切换时
+ * 新页面还没挂上窗口），而原逻辑每次启用只取一次，之后再没人补。所以再加三道保险：
+ * 1. 两个锚点轮流取焦点：焦点真的从一个视图移到另一个，系统一定重新通知输入法；
+ *    同一个锚点再要一次焦点是空操作，焦点状态若已错乱就补不回来。
+ * 2. 启用后等页面切换动画结束再补取（0.6 秒、1.5 秒各一次）。
+ *    补充（同日）：进退货页什么都不点、直接返回也一样扫不了，所以不论之前用没用过输入框都补。
+ * 3. 扫码启用期间定时问原生「窗口里有没有控件拿着焦点」，没有就重新取，并记一次补焦点次数。
  */
-function ImeResetAnchor({ active }: Readonly<{ active: boolean }>) {
-  const [focused, setFocused] = useState(false);
+function ImeResetAnchor({
+  active,
+  probeWindowFocus,
+}: Readonly<{
+  active: boolean;
+  /** 读主窗口焦点（vc22 起的原生包才有）；没有时只靠启用时和补取的那两次。 */
+  probeWindowFocus?: (() => Promise<HidKeysWindowFocus>) | undefined;
+}>) {
+  // 现在该拿焦点的锚点；null 表示两个都不拿（有输入框在用，或扫码已停用）。
+  const [holder, setHolder] = useState<ImeAnchorSlot | null>(null);
+  // 上一次拿焦点的锚点：下次换另一个，保证每次都是真的焦点转移。
+  const lastHolderRef = useRef<ImeAnchorSlot>(1);
+  const probeRef = useRef(probeWindowFocus);
+  probeRef.current = probeWindowFocus;
 
   useEffect(() => {
     if (!active) return undefined;
+    let disposed = false;
+    const inputFocused = (): boolean => TextInput.State.currentlyFocusedInput() != null;
+    const takeFocus = (): void => {
+      const next: ImeAnchorSlot = lastHolderRef.current === 0 ? 1 : 0;
+      lastHolderRef.current = next;
+      setHolder(next);
+    };
     // 刚启用时不知道之前用过什么输入框，一律先取一次焦点。
     let pending = true;
     let settled = true;
     const check = (): void => {
-      if (TextInput.State.currentlyFocusedInput() != null) {
+      if (inputFocused()) {
         pending = true;
         settled = false;
-        // 先回到 false，放开后才能再次由 false 变 true。
-        setFocused(false);
+        // 两个锚点都先回到 false，放开后才能再次由 false 变 true。
+        setHolder(null);
         return;
       }
       if (!pending) return;
@@ -150,16 +191,59 @@ function ImeResetAnchor({ active }: Readonly<{ active: boolean }>) {
         return;
       }
       pending = false;
-      setFocused(true);
+      takeFocus();
     };
     check();
     const watch = setInterval(check, IME_RESET_WATCH_MS);
+    // 页面切换时第一次取焦点可能落空，动画结束后换另一个锚点再取（两次：付款后平板忙、动画可能拖慢）。
+    // 不看之前用没用过输入框：进退货页什么都不点直接返回也会坏，输入法的旧会话不一定来自这一次。
+    // 正在等输入框放开（pending）时不补，交给上面的巡检。
+    const settles = IME_RESET_SETTLE_DELAYS_MS.map((delay) =>
+      setTimeout(() => {
+        if (pending || inputFocused()) return;
+        takeFocus();
+      }, delay),
+    );
+    let probing = false;
+    const probe = setInterval(() => {
+      const readFocus = probeRef.current;
+      if (!readFocus || probing || pending || inputFocused()) return;
+      probing = true;
+      readFocus().then(
+        (focus) => {
+          probing = false;
+          if (disposed || pending || inputFocused()) return;
+          // 只处理「窗口有焦点、却没有任何控件拿着焦点」：弹窗盖着（窗口没焦点）、
+          // 或焦点在别的控件上都不动，免得和弹窗、原生输入框抢。
+          if (focus?.windowFocused !== true || focus.focusedView != null) return;
+          takeFocus();
+          noteImeFocusRecovery();
+        },
+        () => {
+          probing = false;
+        },
+      );
+    }, IME_FOCUS_PROBE_MS);
     return () => {
+      disposed = true;
       clearInterval(watch);
-      setFocused(false);
+      settles.forEach(clearTimeout);
+      clearInterval(probe);
+      setHolder(null);
     };
   }, [active]);
 
+  return (
+    <>
+      <ImeAnchorView focused={holder === 0} />
+      <ImeAnchorView focused={holder === 1} />
+    </>
+  );
+}
+
+type ImeAnchorSlot = 0 | 1;
+
+function ImeAnchorView({ focused }: Readonly<{ focused: boolean }>) {
   return (
     <View
       accessible={false}

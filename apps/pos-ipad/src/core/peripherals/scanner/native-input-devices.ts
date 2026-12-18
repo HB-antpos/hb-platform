@@ -1,6 +1,6 @@
 import { Platform } from "react-native";
 
-import { HID_KEYS_NATIVE_MODULE_NAME } from "./native-hid-keys";
+import { drainImeFocusRecoveries, HID_KEYS_NATIVE_MODULE_NAME } from "./native-hid-keys";
 
 /** 原生模块名与事件名，和 modules/hb-hid-keys 的 HBInputDevicesModule.kt 保持一致（有源码契约测试核对）。 */
 export const INPUT_DEVICES_NATIVE_MODULE_NAME = "HBInputDevices";
@@ -50,6 +50,8 @@ export type NativeScanKeyStats = Readonly<{
   lastKeyAtMs?: unknown;
   passed?: unknown;
   dropped?: unknown;
+  /** JS 侧补的：扫码锚点发现「没有控件拿焦点」后重新取焦点的次数（见 ImeResetAnchor）。 */
+  imeFocusRecoveries?: unknown;
 }>;
 
 /** 主窗口当时有没有焦点、焦点在哪类控件上（只有类名）。 */
@@ -79,7 +81,14 @@ export function loadScanKeyStatsSource(): ScanKeyStatsSource | null {
     getWindowFocus?: () => Promise<NativeWindowFocus>;
   }>(HID_KEYS_NATIVE_MODULE_NAME);
   if (typeof module?.drainKeyStats !== "function") return null;
-  const drain = module.drainKeyStats.bind(module);
+  const drainNative = module.drainKeyStats.bind(module);
+  // 补焦点次数和原生计数同一时刻取走，落在同一条汇总里，时间段才对得上。
+  const drain = (): NativeScanKeyStats | null => {
+    const stats = drainNative();
+    const recoveries = drainImeFocusRecoveries();
+    if (!stats || recoveries === 0) return stats;
+    return { ...stats, imeFocusRecoveries: recoveries };
+  };
   const getWindowFocus = module.getWindowFocus?.bind(module);
   return { drain, ...(getWindowFocus ? { getWindowFocus } : {}) };
 }
