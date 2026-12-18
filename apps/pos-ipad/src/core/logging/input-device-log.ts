@@ -134,6 +134,10 @@ export function toScanKeyStatsLogDraft(
   assignInteger(properties, "interceptedKeys", stats.interceptedKeys);
   assignReasonCounts(properties, "passed", stats.passed);
   assignReasonCounts(properties, "dropped", stats.dropped);
+  // 扫码锚点发现没有控件拿焦点、重新取焦点的次数；大于 0 说明这段时间出现过「点返回后扫码没反应」的状态。
+  if (isNonNegativeInteger(stats.imeFocusRecoveries) && stats.imeFocusRecoveries > 0) {
+    properties.imeFocusRecoveries = stats.imeFocusRecoveries;
+  }
   return {
     level: "Information",
     message: "Scanner key handling summary.",
@@ -293,7 +297,8 @@ function shouldRecordKeyStats(
     (isNonNegativeInteger(stats.scans) && stats.scans > 0) ||
     (isNonNegativeInteger(stats.interceptedKeys) && stats.interceptedKeys > 0) ||
     hasEntries(stats.passed) ||
-    hasEntries(stats.dropped);
+    hasEntries(stats.dropped) ||
+    (isNonNegativeInteger(stats.imeFocusRecoveries) && stats.imeFocusRecoveries > 0);
   return (
     active ||
     trigger === "startup" ||

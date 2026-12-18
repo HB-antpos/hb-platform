@@ -257,7 +257,7 @@ test("every property, including every native reason, survives the central log sa
       skippedEventCount: 3,
     }),
     toScanKeyStatsLogDraft(
-      { ...stats, passed: counts(passed), dropped: counts(dropped) },
+      { ...stats, passed: counts(passed), dropped: counts(dropped), imeFocusRecoveries: 1 },
       "device-removed",
       { windowFocused: false, focusedView: "ReactEditText" },
     ),
@@ -373,6 +373,23 @@ test("a quiet interval is still recorded while the main window has lost focus", 
 
   assert.deepEqual(log.keyTriggers(), ["startup", "interval"]);
   assert.equal(log.records.at(-1)?.properties?.windowFocused, false);
+});
+
+// 扫码锚点补过焦点（点「返回」后扫码没反应的那种状态）：没有按键也要留一条，热更新后才能在后台确认。
+test("an otherwise quiet interval is recorded when the scan anchor had to retake focus", async () => {
+  const log = harness({ pending: [idle, { ...idle, imeFocusRecoveries: 2 }] });
+  log.tick();
+  await log.flush();
+
+  assert.deepEqual(log.keyTriggers(), ["startup", "interval"]);
+  assert.equal(log.records.at(-1)?.properties?.imeFocusRecoveries, 2);
+});
+
+test("zero or malformed focus recoveries add no property", () => {
+  for (const imeFocusRecoveries of [0, -1, 1.5, "3", undefined]) {
+    const draft = toScanKeyStatsLogDraft({ ...stats, imeFocusRecoveries }, "interval");
+    assert.equal(Object.hasOwn(draft.properties ?? {}, "imeFocusRecoveries"), false);
+  }
 });
 
 test("a composite device removal takes key statistics once", async () => {
