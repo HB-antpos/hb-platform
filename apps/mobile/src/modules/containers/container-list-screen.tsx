@@ -1,5 +1,5 @@
 import { useCallback, useMemo, useState } from "react";
-import { Pressable, RefreshControl, ScrollView, StyleSheet, View } from "react-native";
+import { Pressable, RefreshControl, ScrollView, StyleSheet, useWindowDimensions, View } from "react-native";
 import { useRouter } from "expo-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -21,6 +21,8 @@ import {
 } from "react-native-paper";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { EmptyState } from "@/components/ui/EmptyState";
+import { DateWheelInlineGroup } from "@/components/ui/date-wheel/DateWheelInline";
+import { DEFAULT_WHEEL_MIN_DATE, getWheelEndOfNextYear } from "@/components/ui/date-wheel/wheel-date";
 import { formatMonthDate } from "@/components/attendance/MonthDatePicker";
 import { ContainerNumberRevealButton, useContainerNumberDisplay } from "@/components/container-number";
 import { useAppTranslation } from "@/shared/i18n/use-app-translation";
@@ -299,6 +301,7 @@ function ContainerCard({
 
 export function ContainerListScreen() {
   const { t, language } = useAppTranslation("containerDetail");
+  const { height: windowHeight } = useWindowDimensions();
   const router = useRouter();
   const queryClient = useQueryClient();
   const access = useAuthStore((state) => state.access);
@@ -649,57 +652,73 @@ export function ContainerListScreen() {
 
       <Portal>
         <Modal visible={createVisible} onDismiss={() => setCreateVisible(false)} contentContainerStyle={styles.modal}>
-          <Text variant="titleMedium">{t("list.createForm.title")}</Text>
-          <TextInput
-            mode="outlined"
-            label={t("list.createForm.containerNumber")}
-            value={createForm.containerNumber}
-            onChangeText={(value) => setCreateForm((current) => ({ ...current, containerNumber: value }))}
-          />
-          <TextInput
-            mode="outlined"
-            label={t("list.createForm.loadingDate")}
-            placeholder="YYYY-MM-DD"
-            value={createForm.loadingDate}
-            onChangeText={(value) => setCreateForm((current) => ({ ...current, loadingDate: value }))}
-          />
-          <TextInput
-            mode="outlined"
-            label={t("list.createForm.estimatedArrivalDate")}
-            placeholder="YYYY-MM-DD"
-            value={createForm.estimatedArrivalDate}
-            onChangeText={(value) => setCreateForm((current) => ({ ...current, estimatedArrivalDate: value }))}
-          />
-          <View style={styles.inputRow}>
+          {/* 日期滚轮展开后对话框变高：内容限高可滚，小屏也不会顶出屏幕。 */}
+          <ScrollView
+            style={{ maxHeight: windowHeight * 0.8 }}
+            contentContainerStyle={styles.modalContent}
+            keyboardShouldPersistTaps="handled"
+          >
+            <Text variant="titleMedium">{t("list.createForm.title")}</Text>
             <TextInput
               mode="outlined"
-              label={t("list.createForm.exchangeRate")}
-              keyboardType="decimal-pad"
-              value={createForm.exchangeRate}
-              onChangeText={(value) => setCreateForm((current) => ({ ...current, exchangeRate: value }))}
-              style={styles.inputHalf}
+              label={t("list.createForm.containerNumber")}
+              value={createForm.containerNumber}
+              onChangeText={(value) => setCreateForm((current) => ({ ...current, containerNumber: value }))}
             />
+            {/* 装柜 / 预计到岸日期：点开在下方展开年月日滚轮，不弹键盘；都可留空（「清除日期」）。
+                预计到岸多在未来，可选到明年年底。 */}
+            <DateWheelInlineGroup
+              fields={[
+                {
+                  key: "loadingDate",
+                  label: t("list.createForm.loadingDate"),
+                  value: createForm.loadingDate,
+                  placeholder: t("common:dateWheel.notSet"),
+                  allowClear: true,
+                },
+                {
+                  key: "estimatedArrivalDate",
+                  label: t("list.createForm.estimatedArrivalDate"),
+                  value: createForm.estimatedArrivalDate,
+                  placeholder: t("common:dateWheel.notSet"),
+                  allowClear: true,
+                },
+              ]}
+              minDate={DEFAULT_WHEEL_MIN_DATE}
+              maxDate={getWheelEndOfNextYear()}
+              onChange={(key, value) => setCreateForm((current) => ({ ...current, [key]: value }))}
+            />
+            <View style={styles.inputRow}>
+              <TextInput
+                mode="outlined"
+                label={t("list.createForm.exchangeRate")}
+                keyboardType="decimal-pad"
+                value={createForm.exchangeRate}
+                onChangeText={(value) => setCreateForm((current) => ({ ...current, exchangeRate: value }))}
+                style={styles.inputHalf}
+              />
+              <TextInput
+                mode="outlined"
+                label={t("list.createForm.shippingFee")}
+                keyboardType="decimal-pad"
+                value={createForm.shippingFee}
+                onChangeText={(value) => setCreateForm((current) => ({ ...current, shippingFee: value }))}
+                style={styles.inputHalf}
+              />
+            </View>
             <TextInput
               mode="outlined"
-              label={t("list.createForm.shippingFee")}
-              keyboardType="decimal-pad"
-              value={createForm.shippingFee}
-              onChangeText={(value) => setCreateForm((current) => ({ ...current, shippingFee: value }))}
-              style={styles.inputHalf}
+              label={t("list.createForm.remark")}
+              value={createForm.remark}
+              onChangeText={(value) => setCreateForm((current) => ({ ...current, remark: value }))}
             />
-          </View>
-          <TextInput
-            mode="outlined"
-            label={t("list.createForm.remark")}
-            value={createForm.remark}
-            onChangeText={(value) => setCreateForm((current) => ({ ...current, remark: value }))}
-          />
-          <View style={styles.modalActions}>
-            <Button onPress={() => setCreateVisible(false)}>{t("actions.cancel")}</Button>
-            <Button mode="contained" loading={createMutation.isPending} onPress={() => createMutation.mutate()}>
-              {t("actions.save")}
-            </Button>
-          </View>
+            <View style={styles.modalActions}>
+              <Button onPress={() => setCreateVisible(false)}>{t("actions.cancel")}</Button>
+              <Button mode="contained" loading={createMutation.isPending} onPress={() => createMutation.mutate()}>
+                {t("actions.save")}
+              </Button>
+            </View>
+          </ScrollView>
         </Modal>
       </Portal>
       <Snackbar visible={Boolean(snackbar)} onDismiss={() => setSnackbar("")}>{snackbar}</Snackbar>
@@ -978,9 +997,11 @@ const styles = StyleSheet.create({
   },
   modal: {
     margin: 18,
-    gap: 10,
     padding: 16,
     borderRadius: 18,
     backgroundColor: "#FFFFFF",
+  },
+  modalContent: {
+    gap: 10,
   },
 });

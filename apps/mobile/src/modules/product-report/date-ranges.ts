@@ -90,6 +90,14 @@ export function isValidProductReportDateRange(startDate: string, endDate: string
   return parseDateKey(startDate).getTime() <= parseDateKey(endDate).getTime();
 }
 
+// 滚轮最晚只能选到今天：今天以后还没有销售，选了也只会是空报表。
+export function getProductReportMaxDate(anchor = new Date()) {
+  return formatDateKey(anchor);
+}
+
+// 滚轮最早年份从 2020 年起（2026-12-18 用户定）。
+export const PRODUCT_REPORT_MIN_DATE = "2020-01-01";
+
 export function getCustomProductReportRange(
   startDate: string,
   endDate: string

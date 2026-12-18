@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import {
   getDefaultProductReportRange,
   getProductReportCompareRange,
+  getProductReportMaxDate,
+  PRODUCT_REPORT_MIN_DATE,
   getProductReportQuickRange,
   isValidProductReportDateRange,
 } from "./date-ranges";
@@ -91,3 +93,8 @@ assert.equal(isValidProductReportDateRange("2026-07-01", "2026-07-04"), true);
 assert.equal(isValidProductReportDateRange("2026-7-01", "2026-07-04"), false);
 assert.equal(isValidProductReportDateRange("2026-02-30", "2026-07-04"), false);
 assert.equal(isValidProductReportDateRange("2026-07-04", "2026-07-01"), false);
+
+// 滚轮选日期：今天是最晚可选日期，最早从 2020-01-01 起。
+assert.equal(getProductReportMaxDate(new Date(2026, 11, 8)), "2026-12-08");
+assert.equal(PRODUCT_REPORT_MIN_DATE, "2020-01-01");
+assert.equal(isValidProductReportDateRange(PRODUCT_REPORT_MIN_DATE, getProductReportMaxDate(anchor)), true);
