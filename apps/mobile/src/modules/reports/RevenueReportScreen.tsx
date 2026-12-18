@@ -23,7 +23,7 @@ import {
   TextInput,
 } from "react-native-paper";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { MonthDatePickerField } from "@/components/attendance/MonthDatePicker";
+import { WheelDateField } from "@/components/ui/date-wheel/DateWheelSheets";
 import { fetchProductReportStoreOptions } from "@/modules/product-report/api";
 import {
   BranchRevenueRow,
@@ -1608,7 +1608,8 @@ export function RevenueReportScreen({
                     onPress={() => setActivePeriod(previousPeriod)}
                     style={styles.dateNavigationButton}
                   />
-                  <MonthDatePickerField
+                  {/* 点开底部的年 / 月 / 日滚轮选日期（与商品报告同一套组件），范围仍是最近 18 个月到今天；点「确定」才切换。 */}
+                  <WheelDateField
                     compact
                     value={selectedDate}
                     minDate={dateBounds.minDate}

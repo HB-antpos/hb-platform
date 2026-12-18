@@ -530,5 +530,47 @@
     "imageLabel": "{{name}}, enlarged",
     "tooltip": "Tap the photo to view it full screen",
     "tooltipDismiss": "Got it"
+  },
+  "dateWheel": {
+    "title": "Select dates",
+    "start": "Start date",
+    "end": "End date",
+    "confirm": "Confirm",
+    "columns": {
+      "year": "Year",
+      "month": "Month",
+      "day": "Day"
+    },
+    "year": "{{year}}",
+    "day": "{{day}}",
+    "months": {
+      "1": "Jan",
+      "2": "Feb",
+      "3": "Mar",
+      "4": "Apr",
+      "5": "May",
+      "6": "Jun",
+      "7": "Jul",
+      "8": "Aug",
+      "9": "Sep",
+      "10": "Oct",
+      "11": "Nov",
+      "12": "Dec"
+    },
+    "weekdays": {
+      "0": "Sun",
+      "1": "Mon",
+      "2": "Tue",
+      "3": "Wed",
+      "4": "Thu",
+      "5": "Fri",
+      "6": "Sat"
+    },
+    "valueWithWeekday": "{{date}} ({{weekday}})",
+    "rangeSummary_one": "{{start}} ({{startWeekday}}) to {{end}} ({{endWeekday}}) · {{count}} day",
+    "rangeSummary_other": "{{start}} ({{startWeekday}}) to {{end}} ({{endWeekday}}) · {{count}} days",
+    "clear": "Clear date",
+    "done": "Done",
+    "notSet": "Not set"
   }
 }

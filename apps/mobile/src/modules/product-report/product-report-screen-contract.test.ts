@@ -801,7 +801,7 @@ const functionSource = (name: string) => {
   assert.ok(start >= 0, `必须保留 ${name}`);
   return source.slice(start, source.indexOf("\n  };", start));
 };
-["setQuickRange", "updateDraftStartDate", "updateDraftEndDate"].forEach((name) => assert.doesNotMatch(
+["setQuickRange", "applyDraftRange"].forEach((name) => assert.doesNotMatch(
   functionSource(name),
   /setSupplierSelections|applySuppliers/,
   "改日期与换分店一致，保留已选供应商",
@@ -874,6 +874,40 @@ assert.match(
   /<View style=\{styles\.dateCard\}>[\s\S]*?productReport\.filters\.startDate[\s\S]*?productReport\.filters\.endDate[\s\S]*?!dateRangeValid \? \([\s\S]*?productReport\.states\.invalidDate[\s\S]*?"today", "yesterday", "thisWeek", "lastWeek", "thisMonth", "lastMonth"/,
   "日期卡保留开始 / 结束日期、日期格式错误提示与 6 个快捷键",
 );
+{
+  // 日期卡：开始 / 结束日期只能点开底部的年月日滚轮选，不能再弹键盘手输（2026-12-18 改滚轮）。
+  const dateCardSource = source.slice(
+    source.indexOf("<View style={styles.dateCard}>"),
+    source.indexOf("<View style={styles.quickBar}>"),
+  );
+  assert.ok(dateCardSource.length > 0, "找不到日期卡源码");
+  assert.doesNotMatch(dateCardSource, /<TextInput/, "日期卡不能用键盘输入框");
+  assert.doesNotMatch(source, /MonthDatePickerField/, "商品报告不再用日历字段");
+  assert.equal(dateCardSource.match(/<DateWheelFieldButton/g)?.length, 2, "开始、结束日期各一个滚轮字段");
+  assert.match(
+    dateCardSource,
+    /<DateWheelFieldButton\s+value=\{draftStartDate\}[\s\S]*?onPress=\{\(\) => setDateSheetEdge\("start"\)\}/,
+    "点开始日期打开滚轮，先改开始",
+  );
+  assert.match(
+    dateCardSource,
+    /<DateWheelFieldButton\s+value=\{draftEndDate\}[\s\S]*?onPress=\{\(\) => setDateSheetEdge\("end"\)\}/,
+    "点结束日期打开滚轮，先改结束",
+  );
+  // 弹层：2020-01-01 到今天，只有「确定」才改区间（取消只关弹层）。
+  assert.match(
+    source,
+    /<DateRangeWheelSheet\s+visible=\{dateSheetEdge !== null\}[\s\S]*?minDate=\{PRODUCT_REPORT_MIN_DATE\}\s+maxDate=\{getProductReportMaxDate\(\)\}\s+onDismiss=\{\(\) => setDateSheetEdge\(null\)\}\s+onConfirm=\{applyDraftRange\}/,
+    "滚轮范围 2020 年起到今天，确定才生效",
+  );
+  assert.match(
+    functionSource("applyDraftRange"),
+    /setDraftStartDate\(next\.startDate\);\s+setDraftEndDate\(next\.endDate\);[\s\S]*?setRange\(nextRange\)/,
+    "确定后开始、结束一起生效，只更新一次区间",
+  );
+  assert.doesNotMatch(source, /pickDraftDate|pickProductReportRangeEdge/, "日历版逐端更新的回调应已移除");
+  assert.doesNotMatch(source, /updateDraftStartDate|updateDraftEndDate/, "手输日期的旧回调应已移除");
+}
 assert.match(
   source,
   /const scrollToLinkedSection = \(key: LinkedAnchorKey\) => \{[\s\S]*?sectionOffsetsRef\.current\[key\] - linkedBarHeightRef\.current/,

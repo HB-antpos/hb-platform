@@ -46,10 +46,18 @@ import {
 import {
   getCustomProductReportRange,
   getDefaultProductReportRange,
+  getProductReportMaxDate,
   getProductReportQuickRange,
   isValidProductReportDateRange,
+  PRODUCT_REPORT_MIN_DATE,
   type ProductReportQuickRangeKey,
 } from "@/modules/product-report/date-ranges";
+import {
+  DateRangeWheelSheet,
+  DateWheelFieldButton,
+  useWheelWeekdayLabel,
+} from "@/components/ui/date-wheel/DateWheelSheets";
+import type { WheelDateRange, WheelRangeEdge } from "@/components/ui/date-wheel/wheel-date";
 import {
   DEFAULT_REPORT_SORT,
   getReportSortKey,
@@ -360,6 +368,9 @@ export function ProductReportScreen({
   const [range, setRange] = useState(() => getDefaultProductReportRange());
   const [draftStartDate, setDraftStartDate] = useState(range.startDate);
   const [draftEndDate, setDraftEndDate] = useState(range.endDate);
+  // 日期滚轮弹层：null = 关着；否则是点开时先改的那一头。
+  const [dateSheetEdge, setDateSheetEdge] = useState<WheelRangeEdge | null>(null);
+  const weekdayLabel = useWheelWeekdayLabel();
   // 所选分店（多选）；空数组代表全部分店。
   const [selectedStoreCodes, setSelectedStoreCodes] = useState<string[]>([]);
   const [isStoreModalVisible, setStoreModalVisible] = useState(false);
@@ -1615,19 +1626,16 @@ export function ProductReportScreen({
     });
   };
 
-  const updateDraftStartDate = (value: string) => {
-    setDraftStartDate(value);
-    const nextRange = getCustomProductReportRange(value, draftEndDate);
-    if (nextRange) {
-      setRange(nextRange);
+  // 滚轮弹层点「确定」：开始、结束一起生效，只查一次（两头的联动已在弹层里处理，区间始终有效）。
+  const applyDraftRange = (next: WheelDateRange) => {
+    setDateSheetEdge(null);
+    // 确定的还是原来的日期不算改动：保留快捷按钮高亮和当前页码。
+    if (next.startDate === draftStartDate && next.endDate === draftEndDate) {
+      return;
     }
-    setSupplierPage(1);
-    setProductPage(1);
-  };
-
-  const updateDraftEndDate = (value: string) => {
-    setDraftEndDate(value);
-    const nextRange = getCustomProductReportRange(draftStartDate, value);
+    setDraftStartDate(next.startDate);
+    setDraftEndDate(next.endDate);
+    const nextRange = getCustomProductReportRange(next.startDate, next.endDate);
     if (nextRange) {
       setRange(nextRange);
     }
@@ -1850,26 +1858,23 @@ export function ProductReportScreen({
           />
         </View>
 
-        {/* 第 2 个直接子元素：日期卡。原「日期区间」文字并入两个日期输入框，格式错误提示写在卡内。 */}
+        {/* 第 2 个直接子元素：日期卡。开始 / 结束日期点开底部的年月日滚轮选（与营业额报告同一套组件），不弹键盘手输；
+            可选 2020-01-01 到今天。格式错误提示保留作兜底，正常操作不会出现。 */}
         <View style={styles.dateCard}>
           <View style={styles.dateInputs}>
-            <TextInput
-              mode="outlined"
-              dense
-              label={t("productReport.filters.startDate")}
+            <DateWheelFieldButton
               value={draftStartDate}
-              onChangeText={updateDraftStartDate}
+              suffix={weekdayLabel(draftStartDate)}
+              label={t("productReport.filters.startDate")}
+              onPress={() => setDateSheetEdge("start")}
               style={styles.dateInput}
-              autoCapitalize="none"
             />
-            <TextInput
-              mode="outlined"
-              dense
-              label={t("productReport.filters.endDate")}
+            <DateWheelFieldButton
               value={draftEndDate}
-              onChangeText={updateDraftEndDate}
+              suffix={weekdayLabel(draftEndDate)}
+              label={t("productReport.filters.endDate")}
+              onPress={() => setDateSheetEdge("end")}
               style={styles.dateInput}
-              autoCapitalize="none"
             />
           </View>
           {!dateRangeValid ? (
@@ -2215,6 +2220,18 @@ export function ProductReportScreen({
           </>
         )}
       </ScrollView>
+
+      {/* 日期滚轮：开始 / 结束两格切换，取消、× 或点空白处不改日期。 */}
+      <DateRangeWheelSheet
+        visible={dateSheetEdge !== null}
+        initialEdge={dateSheetEdge ?? "start"}
+        startDate={draftStartDate}
+        endDate={draftEndDate}
+        minDate={PRODUCT_REPORT_MIN_DATE}
+        maxDate={getProductReportMaxDate()}
+        onDismiss={() => setDateSheetEdge(null)}
+        onConfirm={applyDraftRange}
+      />
 
       {/* 与其他页面统一：共用分店选择抽屉（多选模式：复选框 + 取消 / 确认），列表限高可滚动，按分店名排序。 */}
       <StorePickerModal
@@ -2771,7 +2788,6 @@ const styles = StyleSheet.create({
   dateInput: {
     flex: 1,
     minWidth: 0,
-    backgroundColor: REPORT_UI.card,
   },
   dateError: {
     color: "#B42318",

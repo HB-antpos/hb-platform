@@ -100,7 +100,7 @@ const flatListSource = screenSource.slice(flatListStart);
 
 assert.match(
   flatListSource,
-  /ListHeaderComponent=\{\s*<View style=\{styles\.listHeader\}>[\s\S]*?<View style=\{styles\.filtersCard\}>[\s\S]*?<PeriodSegment[\s\S]*?setBranchPickerVisible\(true\)[\s\S]*?<View style=\{styles\.toolbar\}>[\s\S]*?<MonthDatePickerField[\s\S]*?getPeriodLabel\(period\)/,
+  /ListHeaderComponent=\{\s*<View style=\{styles\.listHeader\}>[\s\S]*?<View style=\{styles\.filtersCard\}>[\s\S]*?<PeriodSegment[\s\S]*?setBranchPickerVisible\(true\)[\s\S]*?<View style=\{styles\.toolbar\}>[\s\S]*?<WheelDateField[\s\S]*?getPeriodLabel\(period\)/,
   "期间卡（日周月分段、分店选择、翻期 + 日期 + 快捷键）必须完整放入 ListHeaderComponent",
 );
 assert.doesNotMatch(
@@ -229,7 +229,14 @@ assert.doesNotMatch(
   /summaryQuery\.refetch\(\)|detailQuery\.refetch\(\)/,
   "营业额人工重试不得与权威白名单重验并发使用旧范围",
 );
-assert.match(flatListSource, /<MonthDatePickerField\s+compact/, "营业额日期控件必须使用紧凑模式，为排行保留首屏空间");
+assert.match(flatListSource, /<WheelDateField\s+compact/, "营业额日期控件必须使用紧凑模式，为排行保留首屏空间");
+// 2026-12-18：日期改为底部年月日滚轮，不弹键盘；范围仍按最近 18 个月到今天。
+assert.doesNotMatch(screenSource, /MonthDatePickerField/, "营业额日期已改为滚轮，不再用日历字段");
+assert.match(
+  flatListSource,
+  /<WheelDateField\s+compact\s+value=\{selectedDate\}\s+minDate=\{dateBounds\.minDate\}\s+maxDate=\{dateBounds\.maxDate\}[\s\S]*?onChange=\{\(date\) => setActivePeriod\(getRevenuePeriodForDate\(mode, date\), date\)\}/,
+  "滚轮沿用营业额的可选范围，选完按所选日期切换期间",
+);
 assert.doesNotMatch(flatListSource, /supplierPage|pageSize|pagination|slice\(/i, "营业额分店排行不得分页或截断");
 assert.match(flatListSource, /<RefreshControl[\s\S]*?onRefresh=\{refresh\}/, "主列表必须保留下拉刷新");
 assert.match(flatListSource, /summaryLoading/, "主列表必须合并白名单与营业额加载状态");

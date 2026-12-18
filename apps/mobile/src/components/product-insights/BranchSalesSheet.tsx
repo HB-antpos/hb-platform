@@ -15,8 +15,9 @@ import {
   Divider,
   Searchbar,
   Text,
-  TextInput,
 } from "react-native-paper";
+import { DateRangeWheelInline } from "@/components/ui/date-wheel/DateWheelInline";
+import { DEFAULT_WHEEL_MIN_DATE, getWheelToday } from "@/components/ui/date-wheel/wheel-date";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import {
   describeBranchPurchase,
@@ -134,37 +135,31 @@ export function BranchSalesSheet({
         </Button>
       </View>
       <View style={styles.controls}>
-        <View style={styles.rangeRow}>
-          <TextInput
-            mode="outlined"
-            dense
-            label={t("branchSheet.startDate")}
-            value={startDate}
-            onChangeText={setStartDate}
-            placeholder="YYYY-MM-DD"
-            keyboardType="numbers-and-punctuation"
-            style={styles.dateInput}
-          />
-          <TextInput
-            mode="outlined"
-            dense
-            label={t("branchSheet.endDate")}
-            value={endDate}
-            onChangeText={setEndDate}
-            placeholder="YYYY-MM-DD"
-            keyboardType="numbers-and-punctuation"
-            style={styles.dateInput}
-          />
-          <Button
-            mode="contained-tonal"
-            compact
-            onPress={applyRange}
-            disabled={!dateValid || loading}
-            contentStyle={styles.applyButton}
-          >
-            {t("actions.apply")}
-          </Button>
-        </View>
+        {/* 点开始 / 结束日期在下方展开年月日滚轮（可选 2020-01-01 到今天），选好点同一行的「应用」才查询。 */}
+        <DateRangeWheelInline
+          startDate={startDate}
+          endDate={endDate}
+          startLabel={t("branchSheet.startDate")}
+          endLabel={t("branchSheet.endDate")}
+          minDate={DEFAULT_WHEEL_MIN_DATE}
+          maxDate={getWheelToday()}
+          error={!dateValid}
+          onChange={(next) => {
+            setStartDate(next.startDate);
+            setEndDate(next.endDate);
+          }}
+          trailing={(
+            <Button
+              mode="contained-tonal"
+              compact
+              onPress={applyRange}
+              disabled={!dateValid || loading}
+              contentStyle={styles.applyButton}
+            >
+              {t("actions.apply")}
+            </Button>
+          )}
+        />
         {!dateValid ? (
           <Text style={styles.validation}>{t("branchSheet.invalidDate")}</Text>
         ) : null}
@@ -565,8 +560,6 @@ const styles = StyleSheet.create({
   title: { fontWeight: "800", color: HB_COLORS.textPrimary },
   subtitle: { color: HB_COLORS.textSecondary, fontSize: 12 },
   controls: { padding: HB_SPACING.md, gap: HB_SPACING.xs },
-  rangeRow: { flexDirection: "row", gap: HB_SPACING.xs, alignItems: "center" },
-  dateInput: { flex: 1, minWidth: 0, backgroundColor: HB_COLORS.white },
   applyButton: { minHeight: 40 },
   validation: { color: HB_COLORS.danger, fontSize: 12 },
   appliedRange: { color: HB_COLORS.textSecondary, fontSize: 12 },
