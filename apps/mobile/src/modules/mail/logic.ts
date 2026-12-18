@@ -1,12 +1,14 @@
 // 邮件的纯逻辑：收件人解析、回复 / 转发的预填、列表展示文案。不依赖 React Native，Node 下可直接测试。
 import { sortByName, sortStoresByName } from "@/shared/utils/name-sort";
-import type { MailAddress, MailAccount, MailComposeMode, MailDetail, MailFolder } from "./types";
+import type { MailAddress, MailAccount, MailComposeMode, MailDetail, MailFolder, MailListFilter, MailPage } from "./types";
 
 /** 单封信所有附件合计上限（字节）。与后端 MailOptions.MaxAttachmentBytes 默认值一致（20 MB）。 */
 export const MAIL_MAX_ATTACHMENT_BYTES = 20 * 1024 * 1024;
 export const MAIL_MAX_RECIPIENTS = 30;
 export const MAIL_SUBJECT_MAX = 500;
 export const MAIL_PAGE_SIZE = 20;
+/** 批量标已读 / 未读一次请求最多几封。与后端 MailService.MaxBulkReadCount 一致。 */
+export const MAIL_BULK_READ_MAX = 200;
 
 const EMAIL_PATTERN = /^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/;
 
@@ -210,6 +212,58 @@ export function splitMailFolders(folders: readonly MailFolder[], language?: stri
 const FOLDER_ORDER = ["inbox", "sent", "drafts", "archive", "junk", "trash"];
 export function sortMailFolders(folders: readonly MailFolder[]): MailFolder[] {
   return [...folders].sort((a, b) => FOLDER_ORDER.indexOf(a.key) - FOLDER_ORDER.indexOf(b.key));
+}
+
+// ───────────────────────── 列表筛选 / 多选 ─────────────────────────
+
+/** 筛选下拉里的顺序和图标；文案键是 filter.<值>。 */
+export const MAIL_LIST_FILTERS: readonly { value: MailListFilter; icon: string }[] = [
+  { value: "all", icon: "email-multiple-outline" },
+  { value: "unread", icon: "email-mark-as-unread" },
+  { value: "read", icon: "email-open-outline" },
+  { value: "flagged", icon: "star-outline" },
+  { value: "attachments", icon: "paperclip" },
+];
+
+/** 把编号切成每批最多 size 个。 */
+export function chunkMailUids(uids: readonly string[], size: number): string[][] {
+  const batches: string[][] = [];
+  for (let start = 0; start < uids.length; start += size) batches.push(uids.slice(start, start + size));
+  return batches;
+}
+
+/** 多选里点一封：选中的取消，没选中的加上。返回新的集合，不改原来的。 */
+export function toggleMailSelection(selected: ReadonlySet<string>, uid: string): Set<string> {
+  const next = new Set(selected);
+  if (next.has(uid)) next.delete(uid);
+  else next.add(uid);
+  return next;
+}
+
+/**
+ * 选中的信里有几封已读、几封未读：全是已读时「标为已读」没意义就置灰，反过来也一样。
+ * 只数还在列表里的（刷新后有的信可能已经不在了）。
+ */
+export function summarizeMailSelection(items: readonly { uid: string; isRead: boolean }[], selected: ReadonlySet<string>): { count: number; read: number; unread: number } {
+  let read = 0;
+  let unread = 0;
+  for (const item of items) {
+    if (!selected.has(item.uid)) continue;
+    if (item.isRead) read += 1;
+    else unread += 1;
+  }
+  return { count: read + unread, read, unread };
+}
+
+/**
+ * 标记成功后先在手机上的缓存里把这几封改掉，列表立刻变粗 / 变细，不用等重新读邮件服务器。
+ * pages 是 react-query 无限列表缓存里的 pages；没有改动的页原样返回，减少重绘。
+ */
+export function applyMailReadState(pages: readonly MailPage[], uids: ReadonlySet<string>, read: boolean): MailPage[] {
+  return pages.map((page) => {
+    if (!page.items.some((item) => uids.has(item.uid) && item.isRead !== read)) return page;
+    return { ...page, items: page.items.map((item) => (uids.has(item.uid) ? { ...item, isRead: read } : item)) };
+  });
 }
 
 /** 写信页是否「动过」：动过就在离开前确认一次。 */

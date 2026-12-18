@@ -5,6 +5,7 @@ import { resolveMailAccess } from "./access";
 import { fetchMailAccounts, fetchMailDetail, fetchMailFolders, fetchMailMessages } from "./api";
 import { MAIL_PAGE_SIZE } from "./logic";
 import { mailKeys } from "./routes";
+import type { MailListFilter } from "./types";
 
 /** 权限判断统一用 auth-store 的 hasPermission（Admin 角色名下没有授权行，按角色名放行）。 */
 export function useMailAccess() {
@@ -28,11 +29,11 @@ export function useMailFolders(accountId: string, enabled: boolean) {
   });
 }
 
-/** 某个邮箱某个文件夹的信件列表：按偏移量翻页，新的在前。 */
-export function useMailList(accountId: string, folder: string, search: string, enabled: boolean) {
+/** 某个邮箱某个文件夹的信件列表：按偏移量翻页，新的在前；filter 是未读 / 已读 / 星标 / 带附件筛选。 */
+export function useMailList(accountId: string, folder: string, search: string, filter: MailListFilter, enabled: boolean) {
   return useInfiniteQuery({
-    queryKey: mailKeys.list(accountId, folder, search),
-    queryFn: ({ pageParam }) => fetchMailMessages(accountId, folder, search, pageParam),
+    queryKey: mailKeys.list(accountId, folder, search, filter),
+    queryFn: ({ pageParam }) => fetchMailMessages(accountId, folder, search, filter, pageParam),
     initialPageParam: 0,
     getNextPageParam: (lastPage, allPages) =>
       lastPage.hasMore && lastPage.items.length > 0 ? allPages.length * MAIL_PAGE_SIZE : undefined,

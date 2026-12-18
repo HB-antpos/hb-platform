@@ -153,9 +153,9 @@ public sealed class MailServiceTests : IDisposable
         Assert.Equal([s1], mine.Data!.Select(a => a.Id));
         Assert.Equal("一号店", mine.Data!.Single().StoreName); // App 的切换按钮显示分店名称，不显示代码
 
-        var other = await _service.ListAsync(Manager("S001"), s2, "inbox", null, false, 0, 20, default);
+        var other = await _service.ListAsync(Manager("S001"), s2, "inbox", null, null, 0, 20, default);
         Assert.Equal(MailErrorCodes.NotFound, other.ErrorCode);
-        var denied = await _service.ListAsync(NoMail, s1, "inbox", null, false, 0, 20, default);
+        var denied = await _service.ListAsync(NoMail, s1, "inbox", null, null, 0, 20, default);
         Assert.Equal(MailErrorCodes.NotFound, denied.ErrorCode);
         Assert.Empty((await _service.ListMyAccountsAsync(NoMail, default)).Data!);
         Assert.Equal(2, (await _service.ListMyAccountsAsync(Admin, default)).Data!.Count);
@@ -169,8 +169,8 @@ public sealed class MailServiceTests : IDisposable
         Assert.True(connected.Success);
         var id = connected.Data!.Id;
 
-        Assert.True((await _service.ListAsync(Manager("S001"), id, "inbox", null, false, 0, 20, default)).Success);
-        Assert.Equal(MailErrorCodes.NotFound, (await _service.ListAsync(Admin, id, "inbox", null, false, 0, 20, default)).ErrorCode);
+        Assert.True((await _service.ListAsync(Manager("S001"), id, "inbox", null, null, 0, 20, default)).Success);
+        Assert.Equal(MailErrorCodes.NotFound, (await _service.ListAsync(Admin, id, "inbox", null, null, 0, 20, default)).ErrorCode);
         Assert.DoesNotContain(id, (await _service.ListMyAccountsAsync(Admin, default)).Data!.Select(a => a.Id));
     }
 
@@ -210,8 +210,8 @@ public sealed class MailServiceTests : IDisposable
         Assert.Equal(3, mine.Count);
         Assert.Equal(new[] { first, second }.Order(), mine.Take(2).Select(a => a.Id).Order());
         Assert.Equal(storeId, mine[2].Id);
-        Assert.True((await _service.ListAsync(me, first, "inbox", null, false, 0, 20, default)).Success);
-        Assert.True((await _service.ListAsync(me, second, "inbox", null, false, 0, 20, default)).Success);
+        Assert.True((await _service.ListAsync(me, first, "inbox", null, null, 0, 20, default)).Success);
+        Assert.True((await _service.ListAsync(me, second, "inbox", null, null, 0, 20, default)).Success);
 
         // 再次填同一个地址（大小写不同也算同一个）是更新密码，不会多出一条，也不动另一个。
         Assert.Equal(first, (await Connect(me, "AMY@x.com", "p1-new")).Data!.Id);
@@ -396,6 +396,98 @@ public sealed class MailServiceTests : IDisposable
         Assert.Equal([2u, 1u, 4u, 3u], sorted.Select(u => u.Id));
     }
 
+    // ───────────────────────── 列表筛选 / 批量已读未读 ─────────────────────────
+
+    [Theory]
+    [InlineData(null, false, "all")]
+    [InlineData(null, true, "unread")] // 旧版 App 只传 unreadOnly
+    [InlineData("", true, "unread")]
+    [InlineData("READ", false, "read")]
+    [InlineData("flagged", true, "flagged")] // 新参数优先
+    [InlineData("attachments", false, "attachments")]
+    [InlineData("starred-later", false, "all")] // 不认识的当全部
+    public void 列表筛选参数_旧参数兼容_不认识的当全部(string? filter, bool unreadOnly, string expected) =>
+        Assert.Equal(expected, MailListFilters.Normalize(filter, unreadOnly));
+
+    [Fact]
+    public async Task 列表筛选_规整后传给邮件服务器()
+    {
+        var id = await AddStoreAccountAsync("S001", "s001@x.com");
+        Assert.True((await _service.ListAsync(Manager("S001"), id, "inbox", null, " Unread ", 0, 20, default)).Success);
+        Assert.Equal("unread", _gateway.LastFilter);
+        Assert.True((await _service.ListAsync(Manager("S001"), id, "inbox", null, "bogus", 0, 20, default)).Success);
+        Assert.Equal("all", _gateway.LastFilter);
+    }
+
+    [Fact]
+    public async Task 批量标已读未读_去重去空_空的和超过上限的不连服务器()
+    {
+        var id = await AddStoreAccountAsync("S001", "s001@x.com");
+        var me = Manager("S001");
+
+        var ok = await _service.SetReadManyAsync(me, id, new() { Folder = "INBOX", Uids = ["5", " 7 ", "5", "", "9"], Read = false }, default);
+        Assert.True(ok.Success);
+        Assert.Equal(3, ok.Data!.Count);
+        Assert.Equal("inbox", _gateway.LastSetRead!.Value.Folder);
+        Assert.Equal(["5", "7", "9"], _gateway.LastSetRead!.Value.Uids);
+        Assert.False(_gateway.LastSetRead!.Value.Read);
+
+        _gateway.LastSetRead = null;
+        Assert.Equal(MailErrorCodes.InvalidRequest, (await _service.SetReadManyAsync(me, id, new() { Uids = [] }, default)).ErrorCode);
+        Assert.Equal(MailErrorCodes.InvalidRequest, (await _service.SetReadManyAsync(me, id, null, default)).ErrorCode);
+        var tooMany = Enumerable.Range(1, MailService.MaxBulkReadCount + 1).Select(i => i.ToString()).ToList();
+        Assert.Equal(MailErrorCodes.InvalidRequest, (await _service.SetReadManyAsync(me, id, new() { Uids = tooMany }, default)).ErrorCode);
+        Assert.Null(_gateway.LastSetRead);
+
+        // 别家店的邮箱照样当不存在
+        var other = await AddStoreAccountAsync("S002", "s002@x.com");
+        Assert.Equal(MailErrorCodes.NotFound, (await _service.SetReadManyAsync(me, other, new() { Uids = ["1"] }, default)).ErrorCode);
+        Assert.Null(_gateway.LastSetRead);
+    }
+
+    [Fact]
+    public async Task 批量标记_一条UID_STORE带全部编号_标未读是去掉Seen()
+    {
+        await using var server = await FakeImapServer.StartAsync("IMAP4rev1 NAMESPACE AUTH=PLAIN", ("\\HasNoChildren", "INBOX"));
+        using var client = await server.ConnectAsync();
+        await client.Inbox.OpenAsync(MailKit.FolderAccess.ReadWrite);
+
+        await MailKitGateway.MarkSeenAsync(client.Inbox, MailKitGateway.ParseUids(["3", "5", "3", "4"]), true, default);
+        await MailKitGateway.MarkSeenAsync(client.Inbox, MailKitGateway.ParseUids(["8"]), false, default);
+
+        var stores = server.Commands.Where(c => c.Contains("STORE", StringComparison.OrdinalIgnoreCase)).ToList();
+        Assert.Equal(2, stores.Count);
+        Assert.Contains("UID STORE 3:5 +FLAGS.SILENT (\\Seen)", stores[0]);
+        Assert.Contains("UID STORE 8 -FLAGS.SILENT (\\Seen)", stores[1]);
+    }
+
+    [Fact]
+    public void 批量标记_有一个编号不对整批不动()
+    {
+        var bad = Assert.Throws<MailGatewayException>(() => MailKitGateway.ParseUids(["3", "abc"]));
+        Assert.Equal(MailGatewayFailure.NotFound, bad.Kind);
+    }
+
+    [Theory]
+    [InlineData("unread", false, "UNSEEN")]
+    [InlineData("read", false, "SEEN")]
+    [InlineData("flagged", false, "FLAGGED")]
+    [InlineData("attachments", true, "X-GM-RAW has:attachment")]
+    [InlineData("attachments", false, "HEADER Content-Type multipart/mixed")]
+    [InlineData("all", false, "ALL")]
+    public async Task 列表筛选_对应的IMAP搜索条件(string filter, bool gmail, string expected)
+    {
+        var caps = gmail ? "IMAP4rev1 NAMESPACE X-GM-EXT-1 AUTH=PLAIN" : "IMAP4rev1 NAMESPACE AUTH=PLAIN";
+        await using var server = await FakeImapServer.StartAsync(caps, ("\\HasNoChildren", "INBOX"));
+        using var client = await server.ConnectAsync();
+        await client.Inbox.OpenAsync(MailKit.FolderAccess.ReadOnly);
+
+        await client.Inbox.SearchAsync(MailKitGateway.FilterQuery(client, filter));
+
+        var search = Assert.Single(server.Commands, c => c.Contains("SEARCH", StringComparison.OrdinalIgnoreCase));
+        Assert.EndsWith("SEARCH " + expected, search.Replace("\"", ""));
+    }
+
     [Fact]
     public async Task Gmail连接太多不算密码错()
     {
@@ -415,18 +507,18 @@ public sealed class MailServiceTests : IDisposable
         var id = await AddStoreAccountAsync();
         _gateway.ListFailure = new MailGatewayException(MailGatewayFailure.AuthFailed, "bad password");
 
-        var first = await _service.ListAsync(Manager("S001"), id, "inbox", null, false, 0, 20, default);
+        var first = await _service.ListAsync(Manager("S001"), id, "inbox", null, null, 0, 20, default);
         Assert.Equal(MailErrorCodes.AuthFailed, first.ErrorCode);
         Assert.Equal("auth_failed", (await _db.Queryable<MailAccount>().FirstAsync(a => a.Id == id)).Status);
 
         _gateway.ListFailure = null;
         var calls = _gateway.ListCalls;
-        var second = await _service.ListAsync(Manager("S001"), id, "inbox", null, false, 0, 20, default);
+        var second = await _service.ListAsync(Manager("S001"), id, "inbox", null, null, 0, 20, default);
         Assert.Equal(MailErrorCodes.AuthFailed, second.ErrorCode);
         Assert.Equal(calls, _gateway.ListCalls); // 没有再次尝试登录，避免反复输错触发 cPanel 登录保护
 
         await _service.UpsertStoreAccountAsync(Admin, new() { StoreCode = "S001", Address = "s001@hotbargain.com.au", Password = "new" }, default);
-        Assert.True((await _service.ListAsync(Manager("S001"), id, "inbox", null, false, 0, 20, default)).Success);
+        Assert.True((await _service.ListAsync(Manager("S001"), id, "inbox", null, null, 0, 20, default)).Success);
     }
 
     [Fact]
@@ -434,7 +526,7 @@ public sealed class MailServiceTests : IDisposable
     {
         var id = await AddStoreAccountAsync();
         await _service.SetStoreAccountDisabledAsync(Admin, id, true, default);
-        Assert.Equal(MailErrorCodes.Forbidden, (await _service.ListAsync(Manager("S001"), id, "inbox", null, false, 0, 20, default)).ErrorCode);
+        Assert.Equal(MailErrorCodes.Forbidden, (await _service.ListAsync(Manager("S001"), id, "inbox", null, null, 0, 20, default)).ErrorCode);
         Assert.Equal(MailErrorCodes.Forbidden, (await _service.SendAsync(Manager("S001"), Send(id), default)).ErrorCode);
     }
 
@@ -541,7 +633,7 @@ public sealed class MailServiceTests : IDisposable
     {
         var id = await AddStoreAccountAsync();
         _options.Enabled = false;
-        Assert.Equal(MailErrorCodes.Disabled, (await _service.ListAsync(Manager("S001"), id, "inbox", null, false, 0, 20, default)).ErrorCode);
+        Assert.Equal(MailErrorCodes.Disabled, (await _service.ListAsync(Manager("S001"), id, "inbox", null, null, 0, 20, default)).ErrorCode);
         Assert.Equal(MailErrorCodes.Disabled, (await _service.SendAsync(Manager("S001"), Send(id), default)).ErrorCode);
         Assert.Equal(MailErrorCodes.Disabled, (await _service.ListMyAccountsAsync(Manager("S001"), default)).ErrorCode);
     }
@@ -688,8 +780,8 @@ public sealed class MailServiceTests : IDisposable
                     case "SELECT":
                         await writer.WriteLineAsync($"* {Messages.Count} EXISTS");
                         await writer.WriteLineAsync("* OK [UIDVALIDITY 7] ok");
-                        await writer.WriteLineAsync("* FLAGS (\\Seen)");
-                        done = "[READ-ONLY] done";
+                        await writer.WriteLineAsync("* FLAGS (\\Seen \\Flagged)");
+                        done = parts[1].Equals("SELECT", StringComparison.OrdinalIgnoreCase) ? "[READ-WRITE] done" : "[READ-ONLY] done";
                         break;
                     case "UID" when args.StartsWith("SEARCH", StringComparison.OrdinalIgnoreCase):
                         await writer.WriteLineAsync("* SEARCH " + string.Join(' ', Messages.Select(m => m.Uid)));
@@ -747,6 +839,8 @@ public sealed class MailServiceTests : IDisposable
     {
         public int LoginChecks, ListCalls, SendCalls;
         public MailGatewayException? LoginFailure, ListFailure, SendFailure;
+        public string? LastFilter;
+        public (string Folder, IReadOnlyList<string> Uids, bool Read)? LastSetRead;
         public MailOutgoing? LastOutgoing;
         public MailCredentials? LastLogin;
 
@@ -760,9 +854,10 @@ public sealed class MailServiceTests : IDisposable
         public Task<IReadOnlyList<MailFolderDto>> ListFoldersAsync(MailCredentials credentials, bool includeCustom, CancellationToken ct) =>
             Task.FromResult<IReadOnlyList<MailFolderDto>>([new("inbox", "收件箱", 3, 1)]);
 
-        public Task<MailListDto> ListAsync(MailCredentials c, string folderKey, string? search, bool unreadOnly, int offset, int limit, CancellationToken ct)
+        public Task<MailListDto> ListAsync(MailCredentials c, string folderKey, string? search, string filter, int offset, int limit, CancellationToken ct)
         {
             ListCalls++;
+            LastFilter = filter;
             return ListFailure is null ? Task.FromResult(new MailListDto([], 0, false)) : Task.FromException<MailListDto>(ListFailure);
         }
 
@@ -772,7 +867,11 @@ public sealed class MailServiceTests : IDisposable
         public Task<MailAttachmentContent> GetAttachmentAsync(MailCredentials c, string folderKey, string uid, int index, CancellationToken ct) =>
             Task.FromResult(new MailAttachmentContent("a.pdf", "application/pdf", [1]));
 
-        public Task SetReadAsync(MailCredentials c, string folderKey, string uid, bool read, CancellationToken ct) => Task.CompletedTask;
+        public Task SetReadAsync(MailCredentials c, string folderKey, IReadOnlyList<string> uids, bool read, CancellationToken ct)
+        {
+            LastSetRead = (folderKey, uids, read);
+            return Task.CompletedTask;
+        }
         public Task MoveToTrashAsync(MailCredentials c, string folderKey, string uid, CancellationToken ct) => Task.CompletedTask;
 
         public Task<MailSendOutcome> SendAsync(MailOutgoing message, CancellationToken ct)

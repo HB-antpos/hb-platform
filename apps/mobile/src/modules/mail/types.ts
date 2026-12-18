@@ -39,7 +39,12 @@ export interface MailSummary {
   preview: string;
   isRead: boolean;
   hasAttachments: boolean;
+  /** 加了星标（Gmail 星标 / 公司邮箱的旗标）。旧版后台不返回，按 false。 */
+  isFlagged: boolean;
 }
+
+/** 信件列表的筛选，在邮件服务器上搜，翻页和总数都跟着筛选走。 */
+export type MailListFilter = "all" | "unread" | "read" | "flagged" | "attachments";
 
 export interface MailPage {
   items: MailSummary[];

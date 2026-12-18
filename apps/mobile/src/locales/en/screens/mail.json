@@ -22,6 +22,31 @@
   "search": {
     "placeholder": "Search subject, sender, recipient"
   },
+  "filter": {
+    "title": "Filter",
+    "all": "All mail",
+    "unread": "Unread",
+    "read": "Read",
+    "flagged": "Starred",
+    "attachments": "Has attachments",
+    "clear": "Show all mail",
+    "short": {
+      "all": "All",
+      "unread": "Unread",
+      "read": "Read",
+      "flagged": "Starred",
+      "attachments": "Files"
+    }
+  },
+  "select": {
+    "enter": "Select",
+    "title": "{{count}} selected",
+    "all": "Select all",
+    "none": "Deselect all",
+    "markRead": "Mark read",
+    "markUnread": "Mark unread",
+    "failed": "Couldn't update"
+  },
   "states": {
     "noPermission": "You do not have permission to use Mail",
     "noMailbox": "No mailbox is available yet. Ask head office to connect the store mailbox.",
@@ -30,7 +55,8 @@
     "noResults": "No matching mail",
     "disabled": "This mailbox has been disabled by head office",
     "authFailedStore": "Store mailbox sign-in failed",
-    "authFailedStoreHint": "The mailbox password may have changed. Ask head office to re-enter it under Store Mailboxes in the web admin."
+    "authFailedStoreHint": "The mailbox password may have changed. Ask head office to re-enter it under Store Mailboxes in the web admin.",
+    "noFiltered": "No mail here matches “{{filter}}”"
   },
   "accounts": {
     "storeMailbox": "Store mailboxes",
