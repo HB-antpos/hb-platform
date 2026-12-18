@@ -1013,7 +1013,7 @@ test("支付成功切换为独立结算页，显示现金找零与小票动作�
   expect(screen.getByText("OPEN ITEM")).toBeTruthy();
   expect(screen.getByText("× 1")).toBeTruthy();
   expect(screen.getByText("打印小票")).toBeTruthy();
-  expect(screen.getByText("开始下一单")).toBeTruthy();
+  expect(screen.getByText("扫码继续")).toBeTruthy();
 
   expect(screen.queryByTestId("payment-workspace")).toBeNull();
   expect(screen.queryByTestId("payment-keypad")).toBeNull();
@@ -4331,7 +4331,7 @@ test("左栏订单卡带返回收银与件数，底部汇总显示应收大字�
   }
 });
 
-test("支付完成页：绿色结果条、找零是全屏最大的数字、打印 72 与开始下一单 88", async () => {
+test("支付完成页：绿色结果条、找零是全屏最大的数字、打印 72 与「扫码继续」88", async () => {
   setPaymentWindowSize(1180, 820);
   const { presenter } = createUiPresenter({
     phase: "success",
@@ -4501,7 +4501,7 @@ test("支付完成页：小票二维码按钮在「打印小票」上方，样�
   );
   const screen = await render(renderWith(false));
   try {
-    // 点击前：次要按钮、large 尺寸（72），与「打印小票」同款；主按钮仍只有「New sale」。
+    // 点击前：次要按钮、large 尺寸（72），与「打印小票」同款；主按钮仍只有「Scan to continue」。
     const button = screen.getByTestId("payment-success-receipt-qr");
     const print = screen.getByTestId("payment-success-print");
     const complete = screen.getByTestId("payment-complete");
@@ -4516,7 +4516,7 @@ test("支付完成页：小票二维码按钮在「打印小票」上方，样�
       backgroundColor: posColors.accent,
       minHeight: 88,
     });
-    // 三个按钮同在右栏，顺序：小票二维码 → 打印小票 → 开始下一单。
+    // 三个按钮同在右栏，顺序：小票二维码 → 打印小票 → 扫码继续。
     expect(button.parent).toBe(print.parent);
     const column = print.parent!.children;
     expect(column.indexOf(button)).toBeLessThan(column.indexOf(print));
