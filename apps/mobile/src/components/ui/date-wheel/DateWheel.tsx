@@ -7,7 +7,8 @@ import {
   type AccessibilityActionEvent,
   type NativeScrollEvent,
   type NativeSyntheticEvent,
-  type ScrollViewInstance,
+  // 1.0.15 原生包是 RN 0.81：ScrollView 还是类，没有 ScrollViewInstance 这个类型，直接用类当 ref 类型。
+  type ScrollView,
 } from "react-native";
 import { useAppTranslation } from "@/shared/i18n/use-app-translation";
 import { HB_COLORS } from "@/shared/theme/tokens";
@@ -47,7 +48,7 @@ interface WheelColumnProps {
  * 停下后对齐到中间一行；停在不可选的行（如今天以后）会弹回当前选中行。
  */
 function WheelColumn({ items, selectedValue, onChange, accessibilityLabel, flex = 1 }: WheelColumnProps) {
-  const scrollRef = useRef<ScrollViewInstance>(null);
+  const scrollRef = useRef<ScrollView>(null);
   const foundIndex = items.findIndex((item) => item.value === selectedValue);
   const selectedIndex = foundIndex >= 0 ? foundIndex : 0;
   const scrollY = useRef(new Animated.Value(selectedIndex * WHEEL_ITEM_HEIGHT)).current;
