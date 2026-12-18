@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
 import { Pressable, ScrollView, StyleSheet, View } from "react-native";
-import { Button, Icon, Text, TextInput } from "react-native-paper";
+import { Button, Icon, Text } from "react-native-paper";
+import { DateRangeWheelInline } from "@/components/ui/date-wheel/DateWheelInline";
+import { DEFAULT_WHEEL_MIN_DATE, getWheelToday } from "@/components/ui/date-wheel/wheel-date";
 import { InsightSheet } from "@/components/warehouse-product-insights/InsightSheet";
 import { SalesOrderBranchPicker } from "./SalesOrderBranchPicker";
 import { REFUND_TONES } from "./SalesOrderStatusTag";
@@ -111,29 +113,20 @@ export function SalesOrderFilterSheet({
             );
           })}
         </View>
-        <View style={styles.inputs}>
-          <TextInput
-            mode="outlined"
-            dense
-            label={t("filterSheet.startDate")}
-            value={startDate}
-            onChangeText={setStartDate}
-            placeholder="YYYY-MM-DD"
-            keyboardType="numbers-and-punctuation"
-            error={overflow || validation.reason === "order"}
-            style={styles.input}
-          />
-          <TextInput
-            mode="outlined"
-            dense
-            label={t("filterSheet.endDate")}
-            value={endDate}
-            onChangeText={setEndDate}
-            placeholder="YYYY-MM-DD"
-            keyboardType="numbers-and-punctuation"
-            style={styles.input}
-          />
-        </View>
+        {/* 点开始 / 结束日期在下方展开年月日滚轮；可选 2020-01-01 到今天，开始晚于结束时另一头跟到同一天。 */}
+        <DateRangeWheelInline
+          startDate={startDate}
+          endDate={endDate}
+          startLabel={t("filterSheet.startDate")}
+          endLabel={t("filterSheet.endDate")}
+          minDate={DEFAULT_WHEEL_MIN_DATE}
+          maxDate={getWheelToday()}
+          error={overflow || validation.reason === "order"}
+          onChange={(next) => {
+            setStartDate(next.startDate);
+            setEndDate(next.endDate);
+          }}
+        />
         <View>
           <View style={styles.usageRow}>
             <Text style={[styles.usageText, overflow ? styles.usageDanger : null]}>
@@ -337,8 +330,6 @@ const styles = StyleSheet.create({
   chipSelected: { backgroundColor: HB_COLORS.brand },
   chipText: { fontSize: 12, color: HB_COLORS.textSecondary },
   chipTextSelected: { color: HB_COLORS.white, fontWeight: "600" },
-  inputs: { flexDirection: "row", gap: HB_SPACING.xs },
-  input: { flex: 1, minWidth: 0, backgroundColor: HB_COLORS.white },
   usageRow: { flexDirection: "row", justifyContent: "space-between" },
   usageText: { fontSize: 12, color: HB_COLORS.textSecondary },
   usageDanger: { color: HB_COLORS.danger, fontWeight: "700" },

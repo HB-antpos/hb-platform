@@ -531,5 +531,47 @@
     "imageLabel": "{{name}} 的大图",
     "tooltip": "点图片可全屏查看",
     "tooltipDismiss": "知道了"
+  },
+  "dateWheel": {
+    "title": "选择日期",
+    "start": "开始日期",
+    "end": "结束日期",
+    "confirm": "确定",
+    "columns": {
+      "year": "年",
+      "month": "月",
+      "day": "日"
+    },
+    "year": "{{year}}年",
+    "day": "{{day}}日",
+    "months": {
+      "1": "1月",
+      "2": "2月",
+      "3": "3月",
+      "4": "4月",
+      "5": "5月",
+      "6": "6月",
+      "7": "7月",
+      "8": "8月",
+      "9": "9月",
+      "10": "10月",
+      "11": "11月",
+      "12": "12月"
+    },
+    "weekdays": {
+      "0": "周日",
+      "1": "周一",
+      "2": "周二",
+      "3": "周三",
+      "4": "周四",
+      "5": "周五",
+      "6": "周六"
+    },
+    "valueWithWeekday": "{{date}}（{{weekday}}）",
+    "rangeSummary_one": "{{start}}（{{startWeekday}}）至 {{end}}（{{endWeekday}}）· 共 {{count}} 天",
+    "rangeSummary_other": "{{start}}（{{startWeekday}}）至 {{end}}（{{endWeekday}}）· 共 {{count}} 天",
+    "clear": "清除日期",
+    "done": "完成",
+    "notSet": "未填写"
   }
 }
