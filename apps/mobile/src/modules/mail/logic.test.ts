@@ -2,7 +2,12 @@ import assert from "node:assert/strict";
 import { resolveMailAccess } from "./access";
 import { normalizeMailDetail, normalizeMailPage } from "./api";
 import {
+  applyMailReadState,
   base64ByteLength,
+  chunkMailUids,
+  MAIL_LIST_FILTERS,
+  summarizeMailSelection,
+  toggleMailSelection,
   buildMailSubject,
   buildQuotedBody,
   buildReplyRecipients,
@@ -130,3 +135,32 @@ assert.ok(["abcdefghijklmnop", " abcd efgh\u00a0ijkl mnop "].every(isGmailAppPas
 assert.ok(!["MyPassword1", "abcd efgh ijkl", ""].some(isGmailAppPassword));
 
 console.log("mail logic tests passed");
+
+// ───────── 列表筛选 / 多选 ─────────
+assert.deepEqual(MAIL_LIST_FILTERS.map((item) => item.value), ["all", "unread", "read", "flagged", "attachments"]);
+assert.deepEqual(chunkMailUids(["1", "2", "3", "4", "5"], 2), [["1", "2"], ["3", "4"], ["5"]]);
+assert.deepEqual(chunkMailUids([], 200), []);
+
+// 勾选是切换，且不改原集合。
+const picked = new Set(["1"]);
+assert.deepEqual([...toggleMailSelection(picked, "2")].sort(), ["1", "2"]);
+assert.deepEqual([...toggleMailSelection(picked, "1")], []);
+assert.deepEqual([...picked], ["1"]);
+
+// 只数还在列表里的：编号 9 已经不在列表里了。
+const rows = [{ uid: "1", isRead: true }, { uid: "2", isRead: false }, { uid: "3", isRead: false }];
+assert.deepEqual(summarizeMailSelection(rows, new Set(["1", "2", "9"])), { count: 2, read: 1, unread: 1 });
+assert.deepEqual(summarizeMailSelection(rows, new Set()), { count: 0, read: 0, unread: 0 });
+
+// 标记后改缓存：只改选中的；没变化的页原样返回（同一个对象）。
+const summary = (uid: string, isRead: boolean) => ({ uid, folder: "inbox", subject: "", from: null, dateUtc: null, preview: "", isRead, hasAttachments: false, isFlagged: false });
+const pageA = { items: [summary("1", false), summary("2", false)], total: 4, hasMore: true };
+const pageB = { items: [summary("3", true), summary("4", false)], total: 4, hasMore: false };
+const marked = applyMailReadState([pageA, pageB], new Set(["2", "3"]), true);
+assert.deepEqual(marked[0].items.map((item) => item.isRead), [false, true]);
+assert.equal(marked[1], pageB); // 3 本来就是已读，这一页没变
+assert.equal(pageA.items[1].isRead, false); // 原缓存没被改
+
+// 旧版后台不返回星标，按 false。
+assert.equal(normalizeMailPage({ items: [{ uid: "7" }] }).items[0].isFlagged, false);
+assert.equal(normalizeMailPage({ items: [{ uid: "7", isFlagged: true }] }).items[0].isFlagged, true);

@@ -514,10 +514,10 @@ public sealed partial class MailTranslationServiceTests : IDisposable
     {
         public Task CheckLoginAsync(MailCredentials c, CancellationToken ct) => throw new NotSupportedException();
         public Task<IReadOnlyList<MailFolderDto>> ListFoldersAsync(MailCredentials c, bool includeCustom, CancellationToken ct) => throw new NotSupportedException();
-        public Task<MailListDto> ListAsync(MailCredentials c, string folderKey, string? search, bool unreadOnly, int offset, int limit, CancellationToken ct) => throw new NotSupportedException();
+        public Task<MailListDto> ListAsync(MailCredentials c, string folderKey, string? search, string filter, int offset, int limit, CancellationToken ct) => throw new NotSupportedException();
         public Task<MailDetailDto> GetAsync(MailCredentials c, string folderKey, string uid, bool markRead, CancellationToken ct) => throw new NotSupportedException();
         public Task<MailAttachmentContent> GetAttachmentAsync(MailCredentials c, string folderKey, string uid, int index, CancellationToken ct) => throw new NotSupportedException();
-        public Task SetReadAsync(MailCredentials c, string folderKey, string uid, bool read, CancellationToken ct) => throw new NotSupportedException();
+        public Task SetReadAsync(MailCredentials c, string folderKey, IReadOnlyList<string> uids, bool read, CancellationToken ct) => throw new NotSupportedException();
         public Task MoveToTrashAsync(MailCredentials c, string folderKey, string uid, CancellationToken ct) => throw new NotSupportedException();
         public Task<MailSendOutcome> SendAsync(MailOutgoing message, CancellationToken ct) => throw new NotSupportedException();
     }
