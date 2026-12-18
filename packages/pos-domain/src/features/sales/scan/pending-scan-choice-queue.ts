@@ -83,6 +83,24 @@ export class PendingScanChoiceQueue<TPayload> {
     return this.items.find((item) => item.id === id) ?? null;
   }
 
+  /**
+   * 逐条替换 payload（例如核价后刷新候选价），编号、顺序、入队时间都不变。
+   * 回调返回原引用表示这一条没变化；全部没变化时返回 false，界面不必重绘。
+   */
+  public updatePayloads(
+    update: (entry: PendingScanChoice<TPayload>) => TPayload,
+  ): boolean {
+    let changed = false;
+    const items = this.items.map((entry) => {
+      const payload = update(entry);
+      if (payload === entry.payload) return entry;
+      changed = true;
+      return Object.freeze({ ...entry, payload });
+    });
+    if (changed) this.items = Object.freeze(items);
+    return changed;
+  }
+
   /** 移除指定条目（选定入车 / 放弃）；条目已不存在返回 null。 */
   public remove(id: number): PendingScanChoice<TPayload> | null {
     const entry = this.get(id);

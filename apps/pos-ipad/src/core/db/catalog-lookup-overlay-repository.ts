@@ -1,3 +1,4 @@
+import { upsertCatalogCodeConflictCandidates } from "./catalog-code-conflict-repository";
 import type { LocalCatalogMatch } from "./catalog-repository";
 import type { SqliteConnectionPort } from "@hb/pos-db/core/db/types";
 
@@ -10,6 +11,8 @@ export type CatalogLookupOverlayWriteResult =
 export type CatalogLookupOverlayUpsert = Readonly<{
   baseSnapshotId: string | null;
   item: LocalCatalogMatch;
+  /** 一码多商品的全部候选；覆盖层每个码只存胜出项，其余商品写回候选表。 */
+  candidates?: readonly LocalCatalogMatch[];
 }>;
 
 export type CatalogLookupOverlayTombstone = Readonly<{
@@ -98,6 +101,13 @@ export class SqliteCatalogLookupOverlayRepository {
           requiredText(this.nowIso(), "catalog verification timestamp"),
         ],
       );
+      if (input.candidates) {
+        await upsertCatalogCodeConflictCandidates(
+          transaction,
+          input.item.storeCode,
+          input.candidates,
+        );
+      }
       return "applied";
     });
   }

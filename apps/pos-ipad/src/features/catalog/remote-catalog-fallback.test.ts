@@ -69,6 +69,56 @@ test("远程 lookup adapter 使用固定 API 合同并验证返回的门店与�
   }]);
 });
 
+test("一码多商品时带回全部候选；不合法的候选只跳过自己，旧版服务端没有该字段", async () => {
+  const other = { ...remoteItem, productCode: "P-OTHER", referenceCode: "REF-OTHER", retailPrice: 7.99 };
+  const lookupWith = async (candidates: unknown) => {
+    const transport: HbposTransport = {
+      async request<T>() {
+        return {
+          status: 200,
+          data: {
+            success: true,
+            data: {
+              storeCode: "S01",
+              lookupCode: "930000000001",
+              lookupCodeNormalized: "930000000001",
+              found: true,
+              item: remoteItem,
+              ...(candidates === undefined ? {} : { candidates }),
+            },
+          } as T,
+        };
+      },
+    };
+    return new HbposCatalogLookupApi(transport).lookup({
+      storeCode: "S01",
+      lookupCode: "930000000001",
+    });
+  };
+
+  assert.deepEqual(
+    (await lookupWith([remoteItem, other])).candidates?.map((item) => [
+      item.productCode,
+      item.retailPrice,
+    ]),
+    [["P-REMOTE", 12.34], ["P-OTHER", 7.99]],
+  );
+  const withBroken = await lookupWith([
+    remoteItem,
+    { ...other, storeCode: "S02" },
+    { ...other, productCode: "P-BAD", retailPrice: -1 },
+    other,
+  ]);
+  assert.equal(withBroken.item?.productCode, "P-REMOTE");
+  assert.deepEqual(
+    withBroken.candidates?.map((item) => item.productCode),
+    ["P-REMOTE", "P-OTHER"],
+  );
+  for (const single of [undefined, null, [], [remoteItem]]) {
+    assert.equal("candidates" in (await lookupWith(single)), false);
+  }
+});
+
 test("仅明确的 LOOKUP_NOT_FOUND 可映射为未命中，门店 404 不能伪装成商品不存在", async () => {
   const notFoundTransport: HbposTransport = {
     async request<T>() {

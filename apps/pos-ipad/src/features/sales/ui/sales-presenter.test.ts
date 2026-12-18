@@ -18,6 +18,7 @@ import {
   type SalesCashCompletion,
   type SalesFeedbackEvent,
   type SalesLookupSelection,
+  type SalesLookupSelectionRefresh,
   type SalesLookupSelectionLogEvent,
   type SalesPresenterDependencies,
   type SalesProductSearchItem,
@@ -2061,8 +2062,11 @@ function selectionWorkflow(
 ): Readonly<{
   workflow: SalesWorkflowPort;
   publish(selection: SalesLookupSelection): void;
+  refresh(refresh: SalesLookupSelectionRefresh): void;
 }> {
   let listener: ((selection: SalesLookupSelection) => void) | null = null;
+  let refreshListener: ((refresh: SalesLookupSelectionRefresh) => void) | null =
+    null;
   return {
     workflow: {
       ...createWorkflow(async () => ({
@@ -2079,10 +2083,19 @@ function selectionWorkflow(
           listener = null;
         };
       },
+      subscribeLookupSelectionRefresh(next) {
+        refreshListener = next;
+        return () => {
+          refreshListener = null;
+        };
+      },
       addLookupCandidate,
     },
     publish(selection) {
       listener?.(selection);
+    },
+    refresh(refresh) {
+      refreshListener?.(refresh);
     },
   };
 }
@@ -2203,6 +2216,47 @@ test("待选队列：后续扫码不顶掉待选，先进先出，选定后自�
   assert.equal(logs[0]?.lookupCodeTail, "1470");
   assert.equal(logs[0]?.lookupCodeLength, 13);
   assert.equal(logs[0]?.candidateProducts, "P-FLY,P-FLOWER");
+  presenter.destroy();
+});
+
+test("待选队列：核价返回后同码的全部待选卡片换成现价，别的码不动，价格没变不重绘", async () => {
+  const harness = selectionWorkflow(async () => null);
+  const { presenter } = createPresenter({ workflow: harness.workflow });
+  harness.publish(conflictSelection("lookup-1"));
+  harness.publish(conflictSelection("lookup-2", "5237"));
+  harness.publish(conflictSelection("lookup-3"));
+  let renders = 0;
+  presenter.subscribe(() => {
+    renders += 1;
+  });
+  const prices = () =>
+    presenter
+      .getState()
+      .lookupSelection?.candidates.map((item) => [item.productCode, item.unitPriceCents]);
+  const latest: SalesLookupSelectionRefresh = {
+    lookupCode: "6405090401470",
+    // 服务端顺序与卡片不同，卡片顺序不能跟着变。
+    candidates: [...CONFLICT_SELECTION.candidates]
+      .reverse()
+      .map((item) =>
+        item.productCode === "P-FLOWER" ? { ...item, unitPriceCents: 349 } : item,
+      ),
+  };
+
+  harness.refresh(latest);
+  assert.equal(renders, 1);
+  assert.deepEqual(prices(), [["P-FLY", 899], ["P-FLOWER", 349]]);
+  const refreshed = presenter.getState().lookupSelection;
+  assert.equal(refreshed?.selectionId, "lookup-1");
+  harness.refresh(latest);
+  assert.equal(renders, 1);
+  assert.equal(presenter.getState().lookupSelection, refreshed);
+
+  // 刷新后的卡片照常能选；第 2 条是别的码仍是原价，第 3 条同码已是现价。
+  assert.equal(await presenter.chooseLookupCandidate("P-FLOWER"), true);
+  assert.deepEqual(prices(), [["P-FLY", 899], ["P-FLOWER", 299]]);
+  presenter.cancelLookupSelection();
+  assert.deepEqual(prices(), [["P-FLY", 899], ["P-FLOWER", 349]]);
   presenter.destroy();
 });
 

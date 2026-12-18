@@ -30,6 +30,8 @@ export type CatalogRemoteLookupResult = Readonly<{
   lookupCodeNormalized: string;
   found: boolean;
   item: CatalogRemoteLookupItem | null;
+  /** 一码多商品时服务端带回的全部候选（首条即 item）；单商品码或旧版服务端没有这个字段。 */
+  candidates?: readonly CatalogRemoteLookupItem[];
 }>;
 
 export type CatalogRemoteLookupItem = Readonly<{
@@ -145,12 +147,17 @@ export class HbposCatalogLookupApi implements CatalogRemoteLookupPort {
       storeCode,
       lookupCodeNormalized,
     });
+    const candidates = normalizeCandidates(payload.candidates, {
+      storeCode,
+      lookupCodeNormalized,
+    });
     return Object.freeze({
       storeCode,
       lookupCode: responseLookupCode,
       lookupCodeNormalized,
       found: true,
       item,
+      ...(candidates.length > 1 ? { candidates } : {}),
     });
   }
 }
@@ -267,6 +274,26 @@ function toLocalCatalogMatch(item: CatalogRemoteLookupItem): LocalCatalogMatch {
     discountRate: item.discountRate,
     isSpecialProduct: item.isSpecialProduct,
   });
+}
+
+/**
+ * 候选只是给落选商品刷新价格的增强数据：某一条不合法就跳过它（该商品保留本地价），
+ * 不能让它连累胜出商品的校准一起失败。
+ */
+function normalizeCandidates(
+  candidates: GeneratedLookupResponse["candidates"],
+  expected: Readonly<{ storeCode: string; lookupCodeNormalized: string }>,
+): readonly CatalogRemoteLookupItem[] {
+  if (!Array.isArray(candidates)) return [];
+  const normalized: CatalogRemoteLookupItem[] = [];
+  for (const candidate of candidates) {
+    try {
+      normalized.push(normalizeItem(candidate, expected));
+    } catch {
+      continue;
+    }
+  }
+  return Object.freeze(normalized);
 }
 
 function normalizeItem(

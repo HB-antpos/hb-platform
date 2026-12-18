@@ -226,6 +226,71 @@ test("精确候选只给当前目录仍存在的码补商品，覆盖层胜出�
   });
 });
 
+test("在线校准带回全部候选时，落选商品的新价写回候选表，下次扫码直接读到现价", async () => {
+  await withMigratedDatabase(async (connection) => {
+    await insertSnapshot(connection, "snapshot-1", "active");
+    await insertCatalogItem(connection, "snapshot-1", fly());
+    const overlay = new SqliteCatalogLookupOverlayRepository(connection, () => T1);
+    const conflicts = new SqliteCatalogCodeConflictRepository(connection);
+    await conflicts.replaceStoreConflicts("1042", [
+      fly(),
+      flower({ taxRateBasisPoints: 1_000 }),
+      flower({ productCode: "P-GONE", displayName: "gone", retailPriceCents: 100 }),
+    ]);
+    const sources = {
+      findExact: (code: string) => overlay.findExact("1042", code),
+      findConflicts: (storeCode: string, code: string) =>
+        conflicts.findCandidates(storeCode, code),
+    };
+    const prices = async () =>
+      (await findExactCatalogCandidates(sources, CONFLICT_CODE)).map(
+        (candidate) => [candidate.productCode, candidate.retailPriceCents],
+      );
+    const latest = [
+      fly({ retailPriceCents: 950 }),
+      flower({ retailPriceCents: 349, referenceCode: "REF-NEW" }),
+      flower({ productCode: "P-NEW", displayName: "new", retailPriceCents: 500 }),
+    ];
+
+    // 目录已换代的迟到结果：胜出项和候选都不能写。
+    assert.equal(
+      await overlay.upsert({ baseSnapshotId: "snapshot-0", item: latest[0]!, candidates: latest }),
+      "stale-generation",
+    );
+    assert.deepEqual(await prices(), [["P-FLY", 899], ["P-FLOWER", 299], ["P-GONE", 100]]);
+
+    assert.equal(
+      await overlay.upsert({ baseSnapshotId: "snapshot-1", item: latest[0]!, candidates: latest }),
+      "applied",
+    );
+    // 服务端没带回的 P-GONE 保留到下一次整店同步：它的待选卡片可能正在屏幕上。
+    assert.deepEqual(
+      (await prices()).sort(),
+      [["P-FLOWER", 349], ["P-FLY", 950], ["P-GONE", 100], ["P-NEW", 500]],
+    );
+    const refreshed = (await conflicts.findCandidates("1042", CONFLICT_CODE)).find(
+      (candidate) => candidate.productCode === "P-FLOWER",
+    );
+    assert.equal(refreshed?.referenceCode, "REF-NEW");
+    assert.equal(refreshed?.taxRateBasisPoints, 1_000);
+  });
+});
+
+test("同一商品的主条码价与套装价不算多个候选，不写候选表", async () => {
+  await withMigratedDatabase(async (connection) => {
+    await insertSnapshot(connection, "snapshot-1", "active");
+    await insertCatalogItem(connection, "snapshot-1", fly());
+    const overlay = new SqliteCatalogLookupOverlayRepository(connection, () => T1);
+    const conflicts = new SqliteCatalogCodeConflictRepository(connection);
+    await overlay.upsert({
+      baseSnapshotId: "snapshot-1",
+      item: fly(),
+      candidates: [fly(), fly({ referenceCode: "REF-MAIN", priceSource: 1, retailPriceCents: 1_200 })],
+    });
+    assert.deepEqual(await conflicts.findCandidates("1042", CONFLICT_CODE), []);
+  });
+});
+
 test("目录快照退役清理不触及码冲突候选", async () => {
   await withMigratedDatabase(async (connection) => {
     await insertSnapshot(connection, "snapshot-old", "retired");
