@@ -725,7 +725,6 @@ export default function SalesRoute() {
                   locale={resolveSalesLocale(
                     i18n.resolvedLanguage ?? i18n.language,
                   )}
-                  onContinue={clearPaymentComplete}
                   {...(printCompletedReceipt
                     ? { onPrintReceipt: printCompletedReceipt }
                     : {})}

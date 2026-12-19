@@ -247,7 +247,6 @@ type PaymentScreenProps = Readonly<{
   locale?: PaymentLocale;
   onBack?(): void;
   onOpenRecoveryCenter?(): void;
-  onComplete?(orderGuid: string): void;
   /** 分期未结动作已移交到恢复中心：路由据此回到收银页继续下一单。 */
   onParkedForRecovery?(): void;
   onPrintReceipt?(orderGuid: string): Promise<PaymentReceiptPrintOutcome>;
@@ -267,7 +266,6 @@ export function PaymentScreen({
   locale: localeOverride,
   onBack,
   onOpenRecoveryCenter,
-  onComplete,
   onParkedForRecovery,
   onPrintReceipt,
   scanner,
@@ -1062,7 +1060,6 @@ export function PaymentScreen({
           <View style={styles.successLayout} testID="payment-success-layout">
             <PaymentCompleteCard
               locale={locale}
-              {...(onComplete ? { onContinue: onComplete } : {})}
               {...(onPrintReceipt ? { onPrintReceipt } : {})}
               orderGuid={state.orderGuid}
               style={styles.successCard}

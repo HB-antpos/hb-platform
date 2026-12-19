@@ -221,9 +221,7 @@ test("普通交易经统一 facade 只传最小 checkout entry", async () => {
   expect(mockRuntime.services.payments.providers).toBeUndefined();
 
   mockPaymentScreenProps.onBack();
-  mockPaymentScreenProps.onComplete("order-not-used-by-route");
-  expect(mockRouterDismissTo).toHaveBeenNthCalledWith(1, "/sales");
-  expect(mockRouterDismissTo).toHaveBeenNthCalledWith(2, "/sales");
+  expect(mockRouterDismissTo.mock.calls).toEqual([["/sales"]]);
 });
 
 test.each([

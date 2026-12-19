@@ -44,12 +44,10 @@ afterEach(() => setWindow(750, 1334));
 function card(
   summary: PaymentCompleteSummary,
   receiptQr?: PaymentReceiptQrControl,
-  onContinue = jest.fn(),
 ) {
   return (
     <PaymentCompleteCard
       locale="zh"
-      onContinue={onContinue}
       onPrintReceipt={jest.fn(async () => "completed" as const)}
       orderGuid={ORDER}
       {...(receiptQr ? { receiptQr } : {})}
@@ -61,9 +59,8 @@ function card(
 const styleOf = (node: { props: { style?: unknown } }) =>
   StyleSheet.flatten(node.props.style as never) as Record<string, unknown>;
 
-test("现金：找零是卡片上最大的数字，「扫码继续」是唯一主按钮", async () => {
-  const onContinue = jest.fn();
-  const screen = await render(card(CASH, undefined, onContinue));
+test("现金：找零是卡片上最大的数字；「扫码继续」只是文字提示，不能点", async () => {
+  const screen = await render(card(CASH));
 
   const change = screen.getByTestId("payment-success-change");
   expect(change).toHaveTextContent("$10.50");
@@ -78,14 +75,13 @@ test("现金：找零是卡片上最大的数字，「扫码继续」是唯一�
     backgroundColor: posColors.greenSoft,
   });
   expect(styleOf(screen.getByTestId("payment-success-print")).minHeight).toBe(72);
-  const complete = screen.getByTestId("payment-complete");
-  expect(styleOf(complete)).toMatchObject({
-    backgroundColor: posColors.accent,
-    minHeight: 88,
-  });
-  expect(screen.getByText("扫码继续")).toBeTruthy();
-  await fireEvent.press(complete);
-  expect(onContinue).toHaveBeenCalledWith(ORDER);
+  expect(screen.getByTestId("payment-success-scan-hint")).toHaveTextContent(
+    "扫码继续",
+  );
+  // 卡片上唯一的按钮是「打印小票」。
+  expect(screen.getAllByRole("button")).toEqual([
+    screen.getByTestId("payment-success-print"),
+  ]);
   await screen.unmount();
 });
 
@@ -106,7 +102,6 @@ test("矮屏（iPad 1180×820、安卓 1280×800）用紧凑尺寸，按钮仍�
   const screen = await render(card(CASH));
   expect(styleOf(screen.getByTestId("payment-success-change")).fontSize).toBe(72);
   expect(styleOf(screen.getByTestId("payment-success-print")).minHeight).toBe(64);
-  expect(styleOf(screen.getByTestId("payment-complete")).minHeight).toBe(72);
   await screen.unmount();
 });
 
