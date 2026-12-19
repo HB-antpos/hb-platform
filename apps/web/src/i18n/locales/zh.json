@@ -629,8 +629,7 @@
       "price": "价格",
       "tools": "工具",
       "columnSettings": "列设置",
-      "searchEnterHint": "回车查询",
-      "filterValueAny": "已设置"
+      "searchEnterHint": "回车查询"
     },
     "query": "查询",
     "reset": "重置",
@@ -2282,7 +2281,6 @@
     "failureReason": "失败原因",
     "productManagement": "商品管理",
     "productManagementSubtitle": "管理仓库中的商品信息，支持搜索、筛选、编辑、套装子项维护与批量操作。",
-    "productTotalCount": "共 {{count}} 条",
     "activeFilter": { "keyword": "关键词" },
     "onlyUncategorized": "只看未分类",
     "hqSync": "从HQ同步库存",
@@ -4441,9 +4439,6 @@
       "noPermissions": "暂无权限",
       "savePermissions": "保存权限",
       "permUpToDate": "权限已是最新",
-      "expandAllPermissionGroups": "全部展开",
-      "collapseAllPermissionGroups": "全部收起",
-      "permissionGroupSelectedCount": "已选 {{checked}}/{{total}}",
       "menuPreview": "菜单预览",
       "menuPreviewTitle": "菜单预览 - {{name}}",
       "loadMenuPreviewFailed": "加载菜单预览失败",
