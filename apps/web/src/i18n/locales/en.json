@@ -629,8 +629,7 @@
       "price": "Price",
       "tools": "Tools",
       "columnSettings": "Columns",
-      "searchEnterHint": "press Enter to search",
-      "filterValueAny": "Set"
+      "searchEnterHint": "press Enter to search"
     },
     "query": "Query",
     "reset": "Reset",
@@ -2282,7 +2281,6 @@
     "failureReason": "Failure Reason",
     "productManagement": "Products",
     "productManagementSubtitle": "Manage warehouse products with search, filter, edit, set item maintenance and batch operations.",
-    "productTotalCount": "{{count}} items",
     "activeFilter": { "keyword": "Keyword" },
     "onlyUncategorized": "Uncategorized only",
     "hqSync": "Sync Warehouse Inventory from HQ",
@@ -4441,9 +4439,6 @@
       "noPermissions": "No permissions",
       "savePermissions": "Save Permissions",
       "permUpToDate": "Permissions are up to date",
-      "expandAllPermissionGroups": "Expand all",
-      "collapseAllPermissionGroups": "Collapse all",
-      "permissionGroupSelectedCount": "{{checked}}/{{total}} selected",
       "menuPreview": "Menu Preview",
       "menuPreviewTitle": "Menu Preview - {{name}}",
       "loadMenuPreviewFailed": "Failed to load menu preview",
