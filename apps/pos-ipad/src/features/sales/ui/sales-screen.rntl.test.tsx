@@ -11,6 +11,7 @@ import {
   FlatList,
   ScrollView,
   StyleSheet,
+  Text,
   TextInput,
 } from "react-native";
 
@@ -1069,6 +1070,45 @@ describe("SalesScreen", () => {
       await screen.unmount();
       // 卸载后再还原，避免在页面还挂着时触发一次没包 act 的重画。
       posLinkStateStore.set("checking");
+    }
+  });
+
+  it("支付完成卡片盖在购物车位置（空车和有商品都一样），键盘与功能键照常可用；撤掉后恢复购物车", async () => {
+    for (const snapshot of [EMPTY_SALE_CART, cartSnapshot()]) {
+      const salesPresenter = presenter(new ScreenCartPort(snapshot));
+      const salesScreen = (withCard: boolean) => (
+        <SalesScreen
+          locale="zh"
+          onOpenReturns={jest.fn()}
+          {...(withCard
+            ? {
+                paymentCompleteCard: (
+                  <Text testID="payment-complete-slot">支付完成</Text>
+                ),
+              }
+            : {})}
+          presenter={salesPresenter}
+          showStatusStrip={false}
+        />
+      );
+      const screen = await render(salesScreen(true));
+      const pane = screen.getByTestId("sales-transaction-pane");
+      const slot = within(pane).getByTestId("sales-payment-complete");
+      expect(within(slot).getByTestId("payment-complete-slot")).toBeTruthy();
+      // 隐藏扫码输入框一直有焦点：不是 always 的话第一次点按钮会被吃掉。
+      expect(slot.props.keyboardShouldPersistTaps).toBe("always");
+      expect(screen.queryByTestId("sales-cart-empty")).toBeNull();
+      expect(screen.queryByTestId("sales-cart-list")).toBeNull();
+
+      await screen.rerender(salesScreen(false));
+      expect(screen.queryByTestId("sales-payment-complete")).toBeNull();
+      expect(
+        screen.queryByTestId(
+          snapshot.lines.length === 0 ? "sales-cart-empty" : "sales-cart-list",
+        ),
+      ).toBeTruthy();
+      salesPresenter.destroy();
+      await screen.unmount();
     }
   });
 

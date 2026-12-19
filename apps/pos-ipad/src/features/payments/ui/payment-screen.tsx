@@ -1,7 +1,6 @@
 import { MaterialCommunityIcons } from "@expo/vector-icons";
 import {
   useEffect,
-  useMemo,
   useRef,
   useState,
   useSyncExternalStore,
@@ -19,6 +18,11 @@ import {
   type TextInput,
 } from "react-native";
 
+import {
+  PaymentCompleteCard,
+  paymentCompleteSummary,
+  type PaymentReceiptPrintOutcome,
+} from "./payment-complete-card";
 import {
   linklyKeyCopyKey,
   paymentFieldIssueCopyKey,
@@ -42,12 +46,9 @@ import {
   type PaymentUiPhase,
 } from "./payment-presenter";
 
-import { reportSwallowedError } from "@/core/logging/swallowed-error-log";
 import type { HidScannerRouter } from "@/core/peripherals/scanner";
 import { usePosLinkState } from "@/core/runtime/pos-link-state";
 import { INSTALLMENT_MINIMUM_TOTAL_CENTS } from "@/features/installments/installment-presenter";
-
-import { receiptQrMatrix } from "@hb/pos-receipt-core/features/local-history/receipt-qr-matrix";
 import type {
   LinklySafeOperatorKey,
 } from "@/features/payments/runtime/linkly-operator-runtime";
@@ -94,10 +95,6 @@ const ZELLER_AUTO_RECOVERY_MAX_ATTEMPTS = 149;
 const ZELLER_AUTO_RECOVERY_WINDOW_MS = 300_000;
 
 export type PaymentInstallmentModeIssue = "unavailable";
-
-export type PaymentReceiptPrintOutcome = "completed" | "unknown" | "failed";
-
-type PaymentReceiptPrintState = "idle" | "printing" | PaymentReceiptPrintOutcome;
 
 export type PaymentInstallmentModeControl = Readonly<{
   enabled: boolean;
@@ -244,23 +241,6 @@ function centsToAmountText(cents: number): string {
   return (cents / 100).toFixed(2);
 }
 
-/** 成功页交易号二维码的目标边长（pt）。 */
-const PAYMENT_QR_TARGET_SIZE = 140;
-
-/**
- * 付款成功页「显示小票二维码」按钮的控制面（由路由层接好开关、客显状态与运行时服务后传入）。
- * 不传 = 开关关闭或这张单不适用：成功页完全不出现这个按钮，行为与原来一致。
- */
-export type PaymentReceiptQrControl = Readonly<{
-  /** 外接客显已连接且就绪；否则按钮置灰并提示「客显未连接」。 */
-  displayAvailable: boolean;
-  /** 客显此刻正在显示这张单的小票二维码。 */
-  showing: boolean;
-  /** 上一次点「显示」后客显没能切过去（发布失败 / 明细对不上）。 */
-  failed: boolean;
-  onToggle(): void;
-}>;
-
 type PaymentScreenProps = Readonly<{
   installmentModeControl?: PaymentInstallmentModeControl;
   presenter: PaymentScreenPresenter;
@@ -271,8 +251,6 @@ type PaymentScreenProps = Readonly<{
   /** 分期未结动作已移交到恢复中心：路由据此回到收银页继续下一单。 */
   onParkedForRecovery?(): void;
   onPrintReceipt?(orderGuid: string): Promise<PaymentReceiptPrintOutcome>;
-  /** 「客显小票二维码」开关打开且本单适用时传入；不传则成功页没有这个按钮。 */
-  receiptQr?: PaymentReceiptQrControl;
   /** 扫码路由器：购物券码弹窗靠它接收蓝牙扫码枪；不传则只能键盘模式扫码枪或手输。 */
   scanner?: Pick<HidScannerRouter, "captureDialogBarcode"> | null;
   showStatusStrip?: boolean;
@@ -292,7 +270,6 @@ export function PaymentScreen({
   onComplete,
   onParkedForRecovery,
   onPrintReceipt,
-  receiptQr,
   scanner,
   showStatusStrip = true,
 }: PaymentScreenProps) {
@@ -649,24 +626,23 @@ export function PaymentScreen({
   }, [state, stagedCashCents]);
 
   useEffect(() => {
+    // 收款成功后付款页马上切回收银页：弹窗立即关，不等 busy 复位，避免弹窗还开着就切页。
+    const succeeded = state.phase === "success";
     if (
       voucherEntryOpen &&
-      !state.busy &&
-      (state.phase === "success" || state.selectedMethod !== "voucher")
+      (succeeded || (!state.busy && state.selectedMethod !== "voucher"))
     ) {
       setVoucherEntryOpen(false);
     }
     if (
       voucherShortfall !== null &&
-      !state.busy &&
-      (state.phase === "success" || state.selectedMethod !== "voucher")
+      (succeeded || (!state.busy && state.selectedMethod !== "voucher"))
     ) {
       setVoucherShortfall(null);
     }
     if (
       manualCardEntryOpen &&
-      !state.busy &&
-      (state.phase === "success" || state.selectedMethod !== "manual-card")
+      (succeeded || (!state.busy && state.selectedMethod !== "manual-card"))
     ) {
       setManualCardEntryOpen(false);
     }
@@ -1082,17 +1058,17 @@ export function PaymentScreen({
         ) : null}
 
         {state.phase === "success" && state.orderGuid ? (
-          <PaymentSuccessLayout
-            compact={compact}
-            locale={locale}
-            onComplete={onComplete}
-            onPrintReceipt={onPrintReceipt}
-            orderGuid={state.orderGuid}
-            presenter={presenter}
-            receiptQr={receiptQr}
-            state={state}
-            t={t}
-          />
+          // 正常只在切回收银页的瞬间露出；用与收银页相同的卡片，切页时不会闪出另一种画面。
+          <View style={styles.successLayout} testID="payment-success-layout">
+            <PaymentCompleteCard
+              locale={locale}
+              {...(onComplete ? { onContinue: onComplete } : {})}
+              {...(onPrintReceipt ? { onPrintReceipt } : {})}
+              orderGuid={state.orderGuid}
+              style={styles.successCard}
+              summary={paymentCompleteSummary(state)}
+            />
+          </View>
         ) : compact ? (
           // 窄屏（分屏、测试夹具）：同一套组件按单列堆叠，整页滚动，不要求对齐行线。
           <View
@@ -1665,441 +1641,6 @@ export function PaymentScreen({
         </View>
       </Modal>
     </PosScreenFrame>
-  );
-}
-
-function PaymentSuccessLayout({
-  compact,
-  locale,
-  onComplete,
-  onPrintReceipt,
-  orderGuid,
-  presenter,
-  receiptQr,
-  state,
-  t,
-}: Readonly<{
-  compact: boolean;
-  locale: PaymentLocale;
-  onComplete: ((orderGuid: string) => void) | undefined;
-  onPrintReceipt:
-    | ((orderGuid: string) => Promise<PaymentReceiptPrintOutcome>)
-    | undefined;
-  orderGuid: string;
-  presenter: PaymentScreenPresenter;
-  receiptQr: PaymentReceiptQrControl | undefined;
-  state: PaymentPresenterState;
-  t: Translate;
-}>) {
-  usePosThemeVersion();
-  const paidCents = Math.max(
-    0,
-    state.total.cents - state.remaining.cents,
-  );
-  const cash = state.checkout.cash;
-  const [printState, setPrintState] = useState<PaymentReceiptPrintState>("idle");
-  const printInFlightRef = useRef(false);
-  const printGenerationRef = useRef(0);
-
-  useEffect(() => {
-    printGenerationRef.current += 1;
-    printInFlightRef.current = false;
-    setPrintState("idle");
-    return () => {
-      // 订单切换或卸载时使在途结果失效，禁止迟到 Promise 写回旧成功页。
-      printGenerationRef.current += 1;
-      printInFlightRef.current = false;
-    };
-  }, [orderGuid]);
-
-  const handlePrintReceipt = async () => {
-    if (!onPrintReceipt || printInFlightRef.current) return;
-    printInFlightRef.current = true;
-    const generation = printGenerationRef.current;
-    setPrintState("printing");
-    try {
-      const result = await onPrintReceipt(orderGuid);
-      if (generation === printGenerationRef.current) {
-        setPrintState(result);
-      }
-    } catch (error) {
-      // 成功页「打印小票」只显示失败；记下补打异常（打印机 / 查单 / 渲染）便于远程定位。
-      reportSwallowedError({
-        area: "payment",
-        action: "success-print-receipt",
-        error,
-        context: { orderGuid },
-      });
-      if (generation === printGenerationRef.current) {
-        setPrintState("failed");
-      }
-    } finally {
-      if (generation === printGenerationRef.current) {
-        printInFlightRef.current = false;
-      }
-    }
-  };
-
-  return (
-    <View
-      style={[
-        styles.successLayout,
-        compact && styles.successLayoutCompact,
-      ]}
-      testID="payment-success-layout"
-    >
-      {/* 左栏：结果条、找零、交易号与终端操作；内容多时自己滚动，右栏按钮不跟着走。 */}
-      <ScrollView
-        contentContainerStyle={styles.successMainContent}
-        nestedScrollEnabled
-        scrollEnabled={!compact}
-        style={[
-          styles.successMain,
-          compact && styles.successMainCompact,
-        ]}
-        testID="payment-success-summary"
-      >
-        <View
-          accessibilityRole="summary"
-          style={styles.successHero}
-          testID="payment-status-success"
-        >
-          <MaterialCommunityIcons
-            accessible={false}
-            color={posColors.green}
-            name="check-circle"
-            size={76}
-          />
-          <View style={styles.successHeroCopy}>
-            <Text style={styles.successTitle}>
-              {t("status.success.title")}
-            </Text>
-            <Text style={styles.successHint}>
-              {t("status.success.hint")}
-            </Text>
-          </View>
-          <View style={styles.successTotal}>
-            <Text style={styles.successLabel}>
-              {t("success.paidTotal")}
-            </Text>
-            <Text
-              adjustsFontSizeToFit
-              numberOfLines={1}
-              style={styles.successTotalAmount}
-            >
-              {formatAud(paidCents, locale)}
-            </Text>
-          </View>
-        </View>
-
-        {cash.tenderedCents > 0 ? (
-          <View
-            style={styles.successSettlement}
-            testID="payment-success-settlement"
-          >
-            <View style={styles.successCashTendered}>
-              <Text style={styles.successCashTenderedLabel}>
-                {t("success.cashTendered")}
-              </Text>
-              <Text
-                adjustsFontSizeToFit
-                numberOfLines={1}
-                style={styles.successCashTenderedAmount}
-              >
-                {formatAud(cash.tenderedCents, locale)}
-              </Text>
-            </View>
-            <View style={styles.successSettlementRule} />
-            <View style={styles.successChange}>
-              <Text style={styles.successChangeLabel}>
-                {t("success.changeDue")}
-              </Text>
-              {/* 找零是这一屏最大的数字，收银员低头找钱时不用找。 */}
-              <Text
-                adjustsFontSizeToFit
-                numberOfLines={1}
-                style={styles.successChangeAmount}
-                testID="payment-success-change"
-              >
-                {formatAud(cash.changeCents, locale)}
-              </Text>
-            </View>
-          </View>
-        ) : null}
-
-        <View style={styles.successTransaction}>
-          <PaymentTransactionQrCode
-            label={t("success.orderReference")}
-            value={orderGuid}
-          />
-          <View style={styles.successTransactionCopy}>
-            <Text style={styles.successLabel}>
-              {t("success.orderReference")}
-            </Text>
-            <Text
-              selectable
-              style={styles.successOrderReference}
-            >
-              {orderGuid}
-            </Text>
-            <View style={styles.successSync}>
-              <MaterialCommunityIcons
-                accessible={false}
-                color={posColors.green}
-                name="cloud-check-outline"
-                size={22}
-              />
-              <Text style={styles.successSyncText}>
-                {t("success.syncQueued")}
-              </Text>
-            </View>
-          </View>
-        </View>
-
-        <LinklyControls presenter={presenter} state={state} t={t} />
-      </ScrollView>
-
-      <View
-        style={[
-          styles.successReceiptColumn,
-          compact && styles.successReceiptColumnCompact,
-        ]}
-      >
-        <View
-          style={styles.successReceipt}
-          testID="payment-success-receipt-preview"
-        >
-          <View style={styles.successReceiptHeader}>
-            <Text style={styles.successReceiptTitle}>
-              {t("success.receiptPreview")}
-            </Text>
-            <Text
-              numberOfLines={1}
-              selectable
-              style={styles.successReceiptOrder}
-            >
-              {orderGuid}
-            </Text>
-          </View>
-
-          <ScrollView
-            nestedScrollEnabled
-            scrollEnabled={!compact}
-            style={styles.successReceiptLines}
-          >
-            {state.checkout.lines.length ? (
-              state.checkout.lines.map((line) => (
-                <View key={line.lineKey} style={styles.successReceiptLine}>
-                  <View style={styles.successReceiptLineCopy}>
-                    <Text
-                      numberOfLines={2}
-                      style={styles.successReceiptLineName}
-                    >
-                      {line.displayName}
-                    </Text>
-                    <Text style={styles.successReceiptLineQuantity}>
-                      × {line.quantity}
-                    </Text>
-                  </View>
-                  <Text style={styles.successReceiptLineAmount}>
-                    {formatAud(line.actualAmountCents, locale)}
-                  </Text>
-                </View>
-              ))
-            ) : (
-              <Text style={styles.successReceiptEmpty}>
-                {t("success.noItems")}
-              </Text>
-            )}
-          </ScrollView>
-
-          <View style={styles.successReceiptTotals}>
-            {state.tenders.map((tender) => (
-              <View
-                key={tender.tenderGuid}
-                style={styles.successReceiptTender}
-              >
-                <Text style={styles.successReceiptTenderLabel}>
-                  {t(
-                    tender.method === "card"
-                      ? "method.card"
-                      : paymentMethodCopyKey(tender.method),
-                  )}
-                </Text>
-                <Text style={styles.successReceiptTenderAmount}>
-                  {formatAud(tender.amount.cents, locale)}
-                </Text>
-              </View>
-            ))}
-            <View style={styles.successReceiptTender}>
-              <Text style={styles.successReceiptTotalLabel}>
-                {t("summary.total")}
-              </Text>
-              <Text style={styles.successReceiptTotalAmount}>
-                {formatAud(state.total.cents, locale)}
-              </Text>
-            </View>
-          </View>
-        </View>
-
-        {receiptQr ? (
-          // 「客显小票二维码」开关打开时才有这一组：状态行 + 按钮，位于「打印小票」上方。
-          // 点了客显才显示二维码；再点一次收起。客显没连上时按钮置灰并说明原因。
-          <>
-            {receiptQr.showing ? (
-              <View
-                style={styles.successReceiptQrStatus}
-                testID="payment-success-receipt-qr-showing"
-              >
-                <MaterialCommunityIcons
-                  accessible={false}
-                  color={posColors.green}
-                  name="monitor-eye"
-                  size={20}
-                />
-                <Text
-                  accessibilityLiveRegion="polite"
-                  style={[
-                    styles.successPrintStatus,
-                    styles.successPrintStatusCompleted,
-                    styles.successReceiptQrStatusText,
-                  ]}
-                >
-                  {t("success.receiptQr.showing")}
-                </Text>
-              </View>
-            ) : !receiptQr.displayAvailable ? (
-              <Text
-                style={[
-                  styles.successPrintStatus,
-                  styles.successReceiptQrHint,
-                ]}
-                testID="payment-success-receipt-qr-disconnected"
-              >
-                {t("success.receiptQr.displayDisconnected")}
-              </Text>
-            ) : receiptQr.failed ? (
-              <Text
-                accessibilityLiveRegion="polite"
-                style={[
-                  styles.successPrintStatus,
-                  styles.successPrintStatusFailed,
-                ]}
-                testID="payment-success-receipt-qr-failed"
-              >
-                {t("success.receiptQr.failed")}
-              </Text>
-            ) : null}
-            <ActionButton
-              // 正在显示时始终可点（要能收起）；没显示时客显不可用就置灰。
-              disabled={!receiptQr.showing && !receiptQr.displayAvailable}
-              icon={receiptQr.showing ? "eye-off-outline" : "qrcode"}
-              label={t(
-                receiptQr.showing
-                  ? "action.hideReceiptQr"
-                  : "action.showReceiptQr",
-              )}
-              onPress={receiptQr.onToggle}
-              size="large"
-              testID="payment-success-receipt-qr"
-              tone={receiptQr.showing ? "success" : "secondary"}
-            />
-          </>
-        ) : null}
-        {printState !== "idle" ? (
-          <Text
-            accessibilityLiveRegion="polite"
-            style={[
-              styles.successPrintStatus,
-              printState === "printing" && styles.successPrintStatusPrinting,
-              printState === "completed" && styles.successPrintStatusCompleted,
-              printState === "unknown" && styles.successPrintStatusUnknown,
-              printState === "failed" && styles.successPrintStatusFailed,
-            ]}
-            testID="payment-success-print-status"
-          >
-            {t(`success.print.${printState}`)}
-          </Text>
-        ) : null}
-        <ActionButton
-          disabled={!onPrintReceipt || printState === "printing"}
-          icon="printer-outline"
-          label={t("action.printReceipt")}
-          onPress={() => {
-            void handlePrintReceipt();
-          }}
-          size="large"
-          testID="payment-success-print"
-          tone="secondary"
-        />
-        {onComplete ? (
-          // 成功页唯一的主按钮，位置与收银页的收款按钮相同。
-          <ActionButton
-            icon="arrow-right-circle"
-            label={t("action.newSale")}
-            onPress={() => onComplete(orderGuid)}
-            size="primary"
-            sound="navigate"
-            testID="payment-complete"
-            tone="primary"
-          />
-        ) : null}
-      </View>
-    </View>
-  );
-}
-
-function PaymentTransactionQrCode({
-  label,
-  value,
-}: Readonly<{
-  label: string;
-  value: string;
-}>) {
-  usePosThemeVersion();
-  const matrix = useMemo(() => receiptQrMatrix(value), [value]);
-  // 模块边长取 0.5pt 的整数倍，在 Retina 屏幕对应整数像素，保证扫码清晰。
-  const moduleSize = Math.max(
-    2,
-    Math.floor((PAYMENT_QR_TARGET_SIZE / (matrix.length + 8)) * 2) / 2,
-  );
-
-  return (
-    <View
-      accessibilityLabel={`${label} QR ${value}`}
-      accessibilityRole="image"
-      style={styles.successTransactionQr}
-      testID="payment-success-transaction-qr"
-    >
-      <View
-        accessibilityElementsHidden
-        importantForAccessibility="no-hide-descendants"
-        style={[
-          styles.successTransactionQrQuietZone,
-          { padding: moduleSize * 4 },
-        ]}
-        testID="payment-success-transaction-qr-matrix"
-      >
-        {matrix.map((row, rowIndex) => (
-          <View
-            key={`row-${rowIndex}`}
-            style={styles.successTransactionQrRow}
-            testID={`payment-success-transaction-qr-row-${rowIndex}`}
-          >
-            {row.map((dark, columnIndex) => (
-              <View
-                key={`${rowIndex}-${columnIndex}`}
-                style={[
-                  styles.successTransactionQrCell,
-                  { height: moduleSize, width: moduleSize },
-                  dark && styles.successTransactionQrCellDark,
-                ]}
-              />
-            ))}
-          </View>
-        ))}
-      </View>
-    </View>
   );
 }
 
@@ -5533,331 +5074,12 @@ const styles = createPosStyles((colors) => ({
   /* ---------- 支付完成 ---------- */
   successLayout: {
     flex: 1,
-    minHeight: 0,
-    flexDirection: "row",
-    gap: 12,
-  },
-  successLayoutCompact: {
-    flex: 0,
-    flexDirection: "column",
-  },
-  successMain: {
-    flex: 1,
-    minWidth: 0,
-    minHeight: 0,
-  },
-  successMainCompact: {
-    flex: 0,
-  },
-  successMainContent: {
-    flexGrow: 1,
-    gap: 12,
-  },
-  successHero: {
-    minHeight: 118,
-    paddingHorizontal: 20,
-    paddingVertical: 16,
-    borderRadius: 12,
-    borderWidth: 1.5,
-    borderColor: colors.greenBorder,
-    backgroundColor: colors.greenSoft,
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 18,
-  },
-  successHeroCopy: {
-    flex: 1,
-    minWidth: 0,
-  },
-  successTitle: {
-    color: colors.green,
-    fontSize: 32,
-    fontWeight: "900",
-    letterSpacing: -0.5,
-  },
-  successHint: {
-    marginTop: 2,
-    color: colors.ink,
-    fontSize: 14,
-    fontWeight: "700",
-    lineHeight: 20,
-  },
-  successTotal: {
-    flexShrink: 1,
-    alignItems: "flex-end",
-  },
-  successLabel: {
-    color: colors.mutedInk,
-    fontSize: 13,
-    fontWeight: "800",
-  },
-  successTotalAmount: {
-    color: colors.ink,
-    fontSize: 38,
-    fontWeight: "900",
-    letterSpacing: -1,
-    lineHeight: 44,
-    fontVariant: ["tabular-nums"],
-  },
-  successSettlement: {
-    paddingHorizontal: 20,
-    paddingVertical: 14,
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: colors.border,
-    backgroundColor: colors.surface,
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 22,
-  },
-  successCashTendered: {
-    flex: 1,
-    minWidth: 0,
-  },
-  successCashTenderedLabel: {
-    color: colors.mutedInk,
-    fontSize: 16,
-    fontWeight: "800",
-  },
-  successCashTenderedAmount: {
-    marginTop: 2,
-    color: colors.ink,
-    fontSize: 34,
-    fontWeight: "900",
-    fontVariant: ["tabular-nums"],
-  },
-  successSettlementRule: {
-    width: 1,
-    height: 76,
-    backgroundColor: colors.border,
-  },
-  successChange: {
-    flex: 1.4,
-    minWidth: 0,
-    alignItems: "flex-end",
-  },
-  successChangeLabel: {
-    color: colors.accent,
-    fontSize: 18,
-    fontWeight: "900",
-  },
-  successChangeAmount: {
-    color: colors.accent,
-    fontSize: 72,
-    fontWeight: "900",
-    letterSpacing: -2,
-    lineHeight: 78,
-    fontVariant: ["tabular-nums"],
-  },
-  successTransaction: {
-    flexGrow: 1,
-    minHeight: 190,
-    paddingHorizontal: 20,
-    paddingVertical: 16,
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: colors.border,
-    backgroundColor: colors.surface,
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 18,
-  },
-  successTransactionCopy: {
-    flex: 1,
-    minWidth: 0,
-  },
-  successOrderReference: {
-    marginTop: 4,
-    color: colors.ink,
-    fontSize: 19,
-    fontWeight: "900",
-    fontVariant: ["tabular-nums"],
-    lineHeight: 25,
-  },
-  successTransactionQr: {
-    flexShrink: 0,
-    alignItems: "center",
     justifyContent: "center",
   },
-  // 二维码必须白底黑码，不随主题变化，否则深色主题下扫不出来。
-  successTransactionQrQuietZone: {
-    backgroundColor: "#FFFFFF",
-  },
-  successTransactionQrRow: {
-    flexDirection: "row",
-  },
-  successTransactionQrCell: {
-    backgroundColor: "#FFFFFF",
-  },
-  successTransactionQrCellDark: {
-    backgroundColor: "#111111",
-  },
-  successSync: {
-    marginTop: 14,
-    alignSelf: "flex-start",
-    maxWidth: "100%",
-    paddingHorizontal: 12,
-    paddingVertical: 9,
-    borderRadius: 10,
-    borderWidth: 1,
-    borderColor: colors.greenBorder,
-    backgroundColor: colors.greenSoft,
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 8,
-  },
-  successSyncText: {
-    flexShrink: 1,
-    color: colors.green,
-    fontSize: 15,
-    fontWeight: "800",
-    lineHeight: 21,
-  },
-  successReceiptColumn: {
-    width: 430,
-    minHeight: 0,
-    gap: 12,
-  },
-  successReceiptColumnCompact: {
+  successCard: {
+    alignSelf: "center",
+    maxWidth: 760,
     width: "100%",
-  },
-  successReceipt: {
-    flex: 1,
-    minHeight: 220,
-    paddingHorizontal: 16,
-    paddingVertical: 14,
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: colors.border,
-    backgroundColor: colors.surface,
-    gap: 8,
-  },
-  successReceiptHeader: {
-    flexDirection: "row",
-    alignItems: "baseline",
-    justifyContent: "space-between",
-    gap: 12,
-  },
-  successReceiptTitle: {
-    color: colors.ink,
-    fontSize: 20,
-    fontWeight: "900",
-  },
-  successReceiptOrder: {
-    flexShrink: 1,
-    color: colors.mutedInk,
-    fontSize: 12.5,
-    fontWeight: "600",
-    fontVariant: ["tabular-nums"],
-  },
-  successReceiptLines: {
-    flex: 1,
-    minHeight: 60,
-  },
-  successReceiptLine: {
-    minHeight: 46,
-    paddingVertical: 8,
-    borderBottomWidth: 1,
-    borderBottomColor: colors.border,
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 10,
-  },
-  successReceiptLineCopy: {
-    flex: 1,
-    minWidth: 0,
-    flexDirection: "row",
-    alignItems: "baseline",
-    gap: 6,
-  },
-  successReceiptLineName: {
-    flexShrink: 1,
-    color: colors.ink,
-    fontSize: 15,
-    fontWeight: "700",
-  },
-  successReceiptLineQuantity: {
-    color: colors.mutedInk,
-    fontSize: 14,
-    fontWeight: "700",
-    fontVariant: ["tabular-nums"],
-  },
-  successReceiptLineAmount: {
-    color: colors.ink,
-    fontSize: 15,
-    fontWeight: "800",
-    fontVariant: ["tabular-nums"],
-  },
-  successReceiptEmpty: {
-    paddingVertical: 16,
-    color: colors.mutedInk,
-    fontSize: 15,
-    lineHeight: 21,
-  },
-  successReceiptTotals: {
-    paddingHorizontal: 14,
-    paddingVertical: 4,
-    borderRadius: 10,
-    borderWidth: 1,
-    borderColor: colors.border,
-    backgroundColor: colors.surfaceAlt,
-  },
-  successReceiptTender: {
-    minHeight: 38,
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    gap: 12,
-  },
-  successReceiptTenderLabel: {
-    color: colors.mutedInk,
-    fontSize: 15,
-    fontWeight: "700",
-  },
-  successReceiptTenderAmount: {
-    color: colors.ink,
-    fontSize: 16,
-    fontWeight: "800",
-    fontVariant: ["tabular-nums"],
-  },
-  successReceiptTotalLabel: {
-    color: colors.ink,
-    fontSize: 16,
-    fontWeight: "900",
-  },
-  successReceiptTotalAmount: {
-    color: colors.ink,
-    fontSize: 20,
-    fontWeight: "900",
-    fontVariant: ["tabular-nums"],
-  },
-  successPrintStatus: {
-    fontSize: 15,
-    fontWeight: "800",
-    lineHeight: 21,
-  },
-  successPrintStatusPrinting: {
-    color: colors.blue,
-  },
-  successPrintStatusCompleted: {
-    color: colors.green,
-  },
-  successPrintStatusUnknown: {
-    color: colors.yellowInk,
-  },
-  successPrintStatusFailed: {
-    color: colors.red,
-  },
-  successReceiptQrStatus: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 8,
-  },
-  successReceiptQrStatusText: {
-    flexShrink: 1,
-  },
-  successReceiptQrHint: {
-    color: colors.mutedInk,
   },
 
   /* ---------- 确认弹窗 ---------- */
