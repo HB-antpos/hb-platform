@@ -654,12 +654,10 @@ test("横屏付款台保持 44pt 触控，礼券输入只安全遮罩且成功�
         },
       ],
     });
-  const onComplete = jest.fn();
   const presenter = screenPresenter(runtime);
   const screen = await render(
     <PaymentScreen
       locale="zh"
-      onComplete={onComplete}
       presenter={presenter}
       showStatusStrip={false}
     />,
@@ -698,8 +696,6 @@ test("横屏付款台保持 44pt 触控，礼券输入只安全遮罩且成功�
     JSON.stringify(presenter.getState()).includes("VOUCHER-UI-SECRET"),
   ).toBe(false);
   expect(screen.queryByTestId("payment-voucher-code")).toBeNull();
-  await fireEvent.press(screen.getByTestId("payment-complete"));
-  expect(onComplete).toHaveBeenCalledWith("order-ui-1");
 });
 
 test("券付款失败（安卓 2026-12-09）：收款中券码框不禁用，失败后重新挂载的券码框仍自动聚焦，收款中扫进来的字被清掉", async () => {
@@ -716,7 +712,6 @@ test("券付款失败（安卓 2026-12-09）：收款中券码框不禁用，失
   const screen = await render(
     <PaymentScreen
       locale="zh"
-      onComplete={jest.fn()}
       presenter={presenter}
       showStatusStrip={false}
     />,
@@ -968,14 +963,12 @@ test("支付成功换成「支付完成」卡片：显示现金找零与小票�
       fullInstallmentConfirmationRequired: false,
     },
   });
-  const onComplete = jest.fn();
   const onPrintReceipt = jest.fn<
     (orderGuid: string) => Promise<PaymentReceiptPrintOutcome>
   >(async () => "completed");
   const screen = await render(
     <PaymentScreen
       locale="zh"
-      onComplete={onComplete}
       onPrintReceipt={onPrintReceipt}
       presenter={presenter}
       showStatusStrip={false}
@@ -1000,8 +993,6 @@ test("支付成功换成「支付完成」卡片：显示现金找零与小票�
 
   await fireEvent.press(screen.getByTestId("payment-success-print"));
   expect(onPrintReceipt).toHaveBeenCalledWith("order-ui-1");
-  await fireEvent.press(screen.getByTestId("payment-complete"));
-  expect(onComplete).toHaveBeenCalledWith("order-ui-1");
   await screen.unmount();
 });
 
@@ -4985,7 +4976,6 @@ test("安卓平板：券码弹窗键盘图标开 App 内键盘，券码只以圆
     const screen = await render(
       <PaymentScreen
         locale="zh"
-        onComplete={jest.fn()}
         presenter={presenter}
         showStatusStrip={false}
       />,
@@ -5039,7 +5029,6 @@ test("iPad 上券码弹窗不出现 App 内键盘入口", async () => {
     const screen = await render(
       <PaymentScreen
         locale="zh"
-        onComplete={jest.fn()}
         presenter={presenter}
         showStatusStrip={false}
       />,

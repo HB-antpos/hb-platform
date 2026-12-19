@@ -85,7 +85,6 @@ const METHOD_ICON: Record<
  */
 export function PaymentCompleteCard({
   locale,
-  onContinue,
   onPrintReceipt,
   orderGuid,
   receiptQr,
@@ -93,7 +92,6 @@ export function PaymentCompleteCard({
   summary,
 }: Readonly<{
   locale: PaymentLocale;
-  onContinue?(orderGuid: string): void;
   onPrintReceipt?(orderGuid: string): Promise<PaymentReceiptPrintOutcome>;
   orderGuid: string;
   receiptQr?: PaymentReceiptQrControl;
@@ -298,18 +296,18 @@ export function PaymentCompleteCard({
             />
           ) : null}
         </View>
-        {onContinue ? (
-          // 不点也行：直接扫下一件商品，卡片会自动关闭。
-          <PosButton
-            icon="barcode-scan"
-            label={t("action.newSale")}
-            onPress={() => onContinue(orderGuid)}
-            size={compact ? "large" : "primary"}
-            sound="navigate"
-            testID="payment-complete"
-            tone="primary"
+        {/* 只是提示，不是按钮（2026-12-19 用户要求）：直接扫下一件商品，卡片会自动关闭。 */}
+        <View style={styles.scanHint} testID="payment-success-scan-hint">
+          <MaterialCommunityIcons
+            accessible={false}
+            color={posColors.mutedInk}
+            name="barcode-scan"
+            size={26}
           />
-        ) : null}
+          <Text style={styles.scanHintText}>
+            {t("success.scanToContinue")}
+          </Text>
+        </View>
       </View>
     </View>
   );
@@ -506,5 +504,19 @@ const styles = createPosStyles((colors) => ({
   actions: {
     flexDirection: "row",
     gap: 12,
+  },
+  scanHint: {
+    alignItems: "center",
+    flexDirection: "row",
+    gap: 10,
+    justifyContent: "center",
+    paddingTop: 8,
+  },
+  scanHintText: {
+    color: colors.mutedInk,
+    flexShrink: 1,
+    fontSize: 22,
+    fontWeight: "800",
+    lineHeight: 30,
   },
 }));

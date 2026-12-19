@@ -2018,7 +2018,7 @@ async function changeCart(cart: Record<string, unknown>) {
   });
 }
 
-test("支付完成卡片：付款页交接后出现；点「扫码继续」或加入下一件商品就关掉，空购物车的变化不关", async () => {
+test("支付完成卡片：付款页交接后出现；加入下一件商品就关掉，空购物车的变化不关", async () => {
   const screen = await renderSalesWithEmptyCart();
   expect(mockSalesScreenProps.paymentCompleteCard).toBeUndefined();
 
@@ -2032,12 +2032,7 @@ test("支付完成卡片：付款页交接后出现；点「扫码继续」或�
   await changeCart({ revision: 9, lines: [] });
   expect(cardProps()).toBeTruthy();
 
-  await act(async () => cardProps().onContinue(COMPLETED_ORDER_GUID));
-  expect(mockSalesScreenProps.paymentCompleteCard).toBeUndefined();
-
-  // 不点按钮，直接扫下一件。
-  await act(async () => offerPaymentComplete(completedPayment()));
-  expect(cardProps()).toBeTruthy();
+  // 直接扫下一件。
   await changeCart({ revision: 10, lines: [{ lineId: "line-next" }] });
   expect(mockSalesScreenProps.paymentCompleteCard).toBeUndefined();
   expect(getPaymentComplete()).toBeNull();
@@ -2201,7 +2196,7 @@ test("小票二维码：没有卡片、没有该服务或开关关闭时不带�
   await screen.unmount();
 });
 
-test("小票二维码：按本单 GUID / 找零 / 总额显示，再点收起；关掉卡片、开始下一单都会收起客显", async () => {
+test("小票二维码：按本单 GUID / 找零 / 总额显示，再点收起；开始下一单会收起客显", async () => {
   const service = createReceiptQrService({ enabled: true });
   mockRuntime.services.receiptQr = service;
   mockRuntime.services.customerDisplay = createDisplayStatus("ready");
@@ -2226,11 +2221,6 @@ test("小票二维码：按本单 GUID / 找零 / 总额显示，再点收起；
   await act(async () => service.setShowing(false));
   expect(cardProps().receiptQr.showing).toBe(false);
 
-  service.hide.mockClear();
-  await act(async () => cardProps().onContinue(COMPLETED_ORDER_GUID));
-  expect(service.hide).toHaveBeenCalledTimes(1);
-
-  await act(async () => offerPaymentComplete(completedPayment()));
   service.hide.mockClear();
   await changeCart({ revision: 11, lines: [{ lineId: "line-next" }] });
   expect(service.hide).toHaveBeenCalledTimes(1);

@@ -30,8 +30,6 @@ export const paymentEnglishCopy = {
   "action.cancel": "Cancel payment",
   "action.remove": "Remove",
   "action.dismiss": "Dismiss",
-  // 付款成功页的主按钮：收银员直接扫下一件商品即可回收银页加购，按钮文案提示这一点（2026-12-18 用户要求）。
-  "action.newSale": "Scan to continue",
   "action.printReceipt": "Print receipt",
   "action.showReceiptQr": "Show receipt QR",
   "action.hideReceiptQr": "Hide receipt QR",
@@ -175,6 +173,8 @@ export const paymentEnglishCopy = {
   "summary.reversible": "Can be removed safely",
   "summary.locked": "Reversal unavailable",
   "summary.order": "Order {{order}}",
+  // 「支付完成」卡片底部的文字提示：直接扫下一件商品就开始下一单。
+  "success.scanToContinue": "Scan to continue",
   "success.paidTotal": "Amount paid",
   "success.cashTendered": "Cash tendered",
   "success.changeDue": "Change due",
@@ -326,7 +326,6 @@ const paymentChineseCopy = {
   "action.cancel": "取消支付",
   "action.remove": "移除",
   "action.dismiss": "关闭提示",
-  "action.newSale": "扫码继续",
   "action.printReceipt": "打印小票",
   "action.showReceiptQr": "显示小票二维码",
   "action.hideReceiptQr": "隐藏小票二维码",
@@ -470,6 +469,7 @@ const paymentChineseCopy = {
   "summary.reversible": "可安全移除",
   "summary.locked": "不可撤销",
   "summary.order": "订单 {{order}}",
+  "success.scanToContinue": "扫码继续",
   "success.paidTotal": "已收金额",
   "success.cashTendered": "实收现金",
   "success.changeDue": "应找零",
