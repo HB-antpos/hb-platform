@@ -13,15 +13,29 @@ function locationBlock(pattern) {
   return match[0];
 }
 
+function assetCacheMap() {
+  const match = nginxSource.match(/map\s+\$status\s+\$asset_cache_control\s*\{[^}]*\}/u);
+  assert.ok(match, "缺少按响应状态决定 assets 缓存策略的 map");
+  return match[0];
+}
+
 test("hashed assets 只命中精确文件并使用一年 immutable 缓存", () => {
   const assets = locationBlock(/location\s+\^~\s+\/assets\/\s*\{[^}]*\}/u);
   assert.match(assets, /try_files\s+\$uri\s+=404;/u);
   assert.match(assets, /expires\s+1y;/u);
+  assert.match(assets, /add_header\s+Cache-Control\s+\$asset_cache_control\s+always;/u);
+  // 只有取到文件的状态才允许长期缓存。
   assert.match(
-    assets,
-    /Cache-Control\s+"public,\s*max-age=31536000,\s*immutable"\s+always;/u,
+    assetCacheMap(),
+    /~\^\(200\|206\|304\)\$\s+"public,\s*max-age=31536000,\s*immutable";/u,
   );
   assert.doesNotMatch(nginxSource, /\.[0-9a-f]\+.*\(js\|css\)/u);
+});
+
+test("assets 的 404 不得被缓存，否则同名文件再次上线后浏览器仍一直用旧的 404", () => {
+  assert.match(assetCacheMap(), /default\s+"no-store";/u);
+  // 写死 immutable + always 会把 404 也缓存一年（2026-12 分店进货单打不开的事故原因）。
+  assert.doesNotMatch(nginxSource, /immutable"\s+always;/u);
 });
 
 test("HTML、service worker 与 manifest 保持 no-store，manifest MIME 正确", () => {
