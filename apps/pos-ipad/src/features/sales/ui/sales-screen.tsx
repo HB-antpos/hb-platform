@@ -18,6 +18,7 @@ import {
   Modal,
   PanResponder,
   Platform,
+  ScrollView,
   StyleSheet,
   Text,
   useWindowDimensions,
@@ -253,6 +254,11 @@ export type SalesScreenProps = Readonly<{
   onOpenPayment?: (cart: CartSnapshot) => void;
   onOpenRequiredUpdate?: () => void;
   onReprintReceipt?: () => Promise<SalesUtilityActionResult>;
+  /**
+   * 刚付完一单时的「支付完成」卡片（路由层组装），盖在购物车位置直到开始下一单；不传就是平常的购物车。
+   * 不用 Modal：安卓上 Modal 是另一个窗口，扫码枪的按键进不到收银页。
+   */
+  paymentCompleteCard?: ReactNode;
   onOpenRemoteHistory?: () => void;
   onOpenReturns?: () => void;
   onOpenSettings?: () => void;
@@ -422,6 +428,7 @@ export function SalesScreen({
   onOpenPayment,
   onOpenRequiredUpdate,
   onReprintReceipt,
+  paymentCompleteCard,
   onOpenRemoteHistory,
   onOpenReturns,
   onOpenSettings,
@@ -2048,7 +2055,17 @@ export function SalesScreen({
               />
             </View>
           </View>
-          {cartEmpty && attendanceQrState ? (
+          {paymentCompleteCard ? (
+            <ScrollView
+              contentContainerStyle={styles.paymentCompleteContent}
+              // 隐藏扫码输入框一直占着焦点；不设这一项，第一次点按钮只会让它失焦、按钮没反应。
+              keyboardShouldPersistTaps="always"
+              style={styles.cartListViewport}
+              testID="sales-payment-complete"
+            >
+              {paymentCompleteCard}
+            </ScrollView>
+          ) : cartEmpty && attendanceQrState ? (
             // 空购物车直接显示大码：上班、下班、交接时员工不用收银员点任何按钮就能扫。
             <View style={styles.emptyCartWithQr} testID="sales-cart-empty">
               <View style={styles.emptyCartCompactHint}>
@@ -5481,6 +5498,11 @@ const styles = createPosStyles((colors) => ({
     maxWidth: 560,
     padding: 26,
     width: "65%",
+  },
+  paymentCompleteContent: {
+    flexGrow: 1,
+    justifyContent: "center",
+    padding: 16,
   },
   emptyCart: {
     alignItems: "center",

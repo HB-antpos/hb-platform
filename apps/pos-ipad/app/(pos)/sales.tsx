@@ -3,6 +3,7 @@ import { Redirect, type Href, useFocusEffect, useRouter } from "expo-router";
 import {
   useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
   useSyncExternalStore,
@@ -51,6 +52,13 @@ import {
 } from "@/features/installments";
 import { LOCAL_HISTORY_VIEW_PERMISSION } from "@/features/local-history/local-history-presenter";
 import { registerPosDestinationGuard } from "@/features/navigation/pos-destination-access";
+import { createCompletedReceiptPrinter } from "@/features/payments/completed-receipt-printer";
+import {
+  clearPaymentComplete,
+  usePaymentComplete,
+} from "@/features/payments/payment-complete-handoff";
+import { PaymentCompleteCard } from "@/features/payments/ui/payment-complete-card";
+import { useReceiptQrControl } from "@/features/receipt-share/use-receipt-qr-control";
 import { REMOTE_HISTORY_VIEW_PERMISSION } from "@/features/remote-history";
 import { scanTiming } from "@/features/sales/runtime/scan-timing";
 import { resolveTrustedProductImageUri } from "@hb/pos-domain/features/sales/runtime/trusted-product-image-uri";
@@ -257,6 +265,52 @@ export default function SalesRoute() {
       };
     }, [presenter]),
   );
+  // 刚付完的这一单：付款页完成后立即回到这里，找零和小票动作显示在购物车位置的卡片上。
+  const offeredPayment = usePaymentComplete();
+  const completedPayment =
+    offeredPayment && offeredPayment.cashier === activeCashier
+      ? offeredPayment
+      : null;
+  useFocusEffect(
+    // 进了别的页面（退货、历史、锁屏……）就不再保留上一单的卡片。
+    useCallback(() => clearPaymentComplete, []),
+  );
+  useEffect(() => {
+    if (!completedPayment || !presenter) return undefined;
+    // 开始下一单（扫码、特殊商品、取挂单……）就关掉卡片。按「购物车变过且有商品」判断，
+    // 不用「购物车非空」：分期续付时购物车里可能本来就有还没结的商品，找零仍要看得到。
+    const { revision } = presenter.getState().cart;
+    return presenter.subscribe(() => {
+      const { cart } = presenter.getState();
+      if (cart.lines.length > 0 && cart.revision !== revision) {
+        clearPaymentComplete();
+      }
+    });
+  }, [completedPayment, presenter]);
+  const printCompletedReceipt = useMemo(
+    () =>
+      runtime.services && completedPayment
+        ? createCompletedReceiptPrinter(
+            runtime.services,
+            completedPayment.ledger,
+          )
+        : undefined,
+    [completedPayment, runtime.services],
+  );
+  const customerDisplay = runtime.services?.customerDisplay;
+  const receiptQr = useReceiptQrControl({
+    service: runtime.services?.receiptQr ?? null,
+    display: customerDisplay?.status === "available" ? customerDisplay : null,
+    // 只对普通订单开放：分期的「订单号」是分期单号，没有随订单上传登记的小票令牌，扫出来的链接打不开。
+    order:
+      completedPayment?.ledger === "regular"
+        ? {
+            orderGuid: completedPayment.orderGuid,
+            changeCents: completedPayment.summary.changeCents,
+            totalCents: completedPayment.totalCents,
+          }
+        : null,
+  });
   // 恢复中心入口的未结数量角标（付款 + 分期 + 退货）；presenter 就绪（已通过启动恢复检查 / 自动暂存）后才读取。
   const recoveryPendingCount = useRecoveryCenterPendingCount(
     runtime.services?.recoveryCenterSummary,
@@ -329,7 +383,7 @@ export default function SalesRoute() {
     // 中文注释：扫码首个字符就通知后台目录导入让路，后续查商品不必排在导入大事务后面。
     foregroundActivityPacer.noteForegroundActivity();
   }, []);
-  // 付款成功页扫到的商品码：回到收银页聚焦后自动加购。放在 releasePreparedCheckout 的聚焦回调之后，
+  // 付款完成、切回收银页途中扫到的商品码：收银页聚焦后自动加购。放在 releasePreparedCheckout 的聚焦回调之后，
   // 这时结账冻结态已释放、presenter 回到 selling；码有 15 秒有效期，过期不再自动加购。
   useFocusEffect(
     useCallback(() => {
@@ -664,6 +718,24 @@ export default function SalesRoute() {
           : {})}
         locale={resolveSalesLocale(i18n.resolvedLanguage ?? i18n.language)}
         newTransactionGate={updateGate}
+        {...(completedPayment
+          ? {
+              paymentCompleteCard: (
+                <PaymentCompleteCard
+                  locale={resolveSalesLocale(
+                    i18n.resolvedLanguage ?? i18n.language,
+                  )}
+                  onContinue={clearPaymentComplete}
+                  {...(printCompletedReceipt
+                    ? { onPrintReceipt: printCompletedReceipt }
+                    : {})}
+                  orderGuid={completedPayment.orderGuid}
+                  {...(receiptQr ? { receiptQr } : {})}
+                  summary={completedPayment.summary}
+                />
+              ),
+            }
+          : {})}
         onManualInputFocusChange={handleManualInputFocusChange}
         resolveCartProductDetails={resolveCartProductDetails}
         resolveCartProductImage={resolveCartProductImage}

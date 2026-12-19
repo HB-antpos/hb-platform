@@ -9,7 +9,6 @@ import { useTranslation } from "react-i18next";
 
 import { reportSwallowedError } from "@/core/logging/swallowed-error-log";
 import { usePosRuntime } from "@/core/runtime/pos-runtime-context";
-import type { PosAuthorizedFulfilmentActionResult } from "@/core/runtime/production-pos-service-composition";
 import {
   resolveProtectedSalesRouteGate,
   useCashierLoginStore,
@@ -18,11 +17,14 @@ import {
   INSTALLMENTS_CREATE_PERMISSION,
   resolveInstallmentsRuntimeFactory,
 } from "@/features/installments";
+import { createCompletedReceiptPrinter } from "@/features/payments/completed-receipt-printer";
 import { toPaymentRecoveryCenterLogDraft } from "@/features/payments/diagnostics/payment-diagnostics";
+import { offerPaymentComplete } from "@/features/payments/payment-complete-handoff";
 import { PAYMENT_PERMISSION } from "@/features/payments/runtime/payment-checkout-runtime";
 import {
   installmentCreatePaymentEntry,
   installmentRepaymentPaymentEntry,
+  paymentCompleteSummary,
   PaymentScreen,
   regularPaymentEntry,
   resolvePaymentLocale,
@@ -30,12 +32,10 @@ import {
   type PaymentScreenPresenter,
   type PaymentInstallmentModeControl,
   type PaymentPresenterState,
-  type PaymentReceiptPrintOutcome,
   type RegularPaymentEntry,
   type UnifiedPaymentEntry,
   type UnifiedPaymentFacadeDependencies,
 } from "@/features/payments/ui";
-import { useReceiptQrControl } from "@/features/receipt-share/use-receipt-qr-control";
 import { BootstrapScreen } from "@/ui/screens/bootstrap-screen";
 import { offerPendingSalesScan } from "@/ui/scanner/pending-scan-handoff";
 import { RouteHidScannerCapture } from "@/ui/scanner/scanner-route-bridge";
@@ -137,7 +137,7 @@ export default function PaymentRoute() {
       ? binding.presenter
       : null;
   const presenterState = usePaymentPresenterState(presenter);
-  // 付款成功页上扫到商品码：交给收银页自动加购，并直接回到收银页开始下一单（等同点「新交易」）。
+  // 付款完成到收银页出现之间扫到的商品码：交给收银页自动加购，不丢枪。
   // dismissTo 放进 ref，让回调引用永远稳定，否则每次渲染都会释放 / 重新申请扫码租约。
   const dismissToRef = useRef(dismissTo);
   dismissToRef.current = dismissTo;
@@ -148,67 +148,40 @@ export default function PaymentRoute() {
     },
     [],
   );
-  // 分期支付（新建 / 续付 / 恢复的分期账本）：成功页上的「订单号」是分期单号，不能走按订单补打，
-  // 改走分期自己的补打；否则按订单查不到 → 小票打印必然失败（2026-12-02 POS_1042_0047 分期续付）。
-  const installmentEntry =
-    binding?.entry !== undefined && isInstallmentPaymentEntry(binding.entry);
-  const printCurrentReceipt = useMemo<
-    ((orderGuid: string) => Promise<PaymentReceiptPrintOutcome>) | undefined
-  >(() => {
-    const services = runtime.services;
-    if (!services) return undefined;
-    if (installmentEntry) {
-      const factory = resolveInstallmentsRuntimeFactory(services);
-      if (!factory?.reprintInstallmentReceipt) return undefined;
-      return async (installmentGuid) => {
-        try {
-          await factory.reprintInstallmentReceipt?.(installmentGuid);
-          return "completed";
-        } catch (error) {
-          // 分期补打失败成功页只显示「打印失败」；记下原始异常（查分期 / 渲染 / 打印机）。
-          reportSwallowedError({
-            area: "payment",
-            action: "installment-reprint-receipt",
-            error,
-            context: { installmentGuid },
-          });
-          return "failed";
-        }
-      };
-    }
-    if (!services.fulfilment.reprintCurrentReceipt) return undefined;
-    return async (orderGuid) =>
-      mapReceiptPrintResult(
-        await services.fulfilment.reprintCurrentReceipt(orderGuid),
-      );
-  }, [installmentEntry, runtime.services]);
-  // 「显示小票二维码」只对普通订单的成功页开放：分期成功页上的「订单号」是分期单号，
-  // 没有随订单上传登记的小票令牌，扫出来的链接打不开。
-  const receiptQrService = runtime.services?.receiptQr ?? null;
-  const customerDisplay = runtime.services?.customerDisplay;
-  const receiptQrOrder = useMemo(() => {
+  const ledger =
+    binding?.entry !== undefined && isInstallmentPaymentEntry(binding.entry)
+      ? "installment"
+      : "regular";
+  const printCurrentReceipt = useMemo(
+    () =>
+      runtime.services
+        ? createCompletedReceiptPrinter(runtime.services, ledger)
+        : undefined,
+    [ledger, runtime.services],
+  );
+  // 付款完成：把这一单交给收银页显示「支付完成」卡片，并立即回到收银页，不在付款页停留。
+  // 成功状态出现时订单已落账、购物车已清、Linkly 终端已确认，付款页不再有未完成的工作。
+  const handedOffOrderRef = useRef<string | null>(null);
+  useEffect(() => {
     if (
-      !receiptQrService ||
-      installmentEntry ||
+      !activeCashier ||
       presenterState?.phase !== "success" ||
-      !presenterState.orderGuid
+      !presenterState.orderGuid ||
+      // 成功后还会有状态更新（busy 复位、Linkly 事后读取），同一单只交接一次。
+      handedOffOrderRef.current === presenterState.orderGuid
     ) {
-      return null;
+      return;
     }
-    const cash = presenterState.checkout.cash;
-    return {
+    handedOffOrderRef.current = presenterState.orderGuid;
+    offerPaymentComplete({
       orderGuid: presenterState.orderGuid,
-      // 与成功页左栏同口径：有现金实收才有找零。
-      changeCents: cash.tenderedCents > 0 ? cash.changeCents : 0,
+      ledger,
+      cashier: activeCashier,
       totalCents: presenterState.total.cents,
-    };
-  }, [installmentEntry, presenterState, receiptQrService]);
-  // 开关关闭 / 运行时不支持时返回 undefined：成功页不出现按钮，其余行为不变。
-  const receiptQr = useReceiptQrControl({
-    service: receiptQrService,
-    display: customerDisplay?.status === "available" ? customerDisplay : null,
-    order: receiptQrOrder,
-  });
+      summary: paymentCompleteSummary(presenterState),
+    });
+    dismissToRef.current("/sales" as Href);
+  }, [activeCashier, ledger, presenterState]);
 
   useEffect(() => {
     if (
@@ -401,7 +374,7 @@ export default function PaymentRoute() {
 
   return (
     <>
-      {/* 只在「支付成功」页启用：其它阶段有金额 / 礼券输入框，不能让隐藏输入框抢焦点。 */}
+      {/* 只在「支付成功」后、切到收银页之前启用：其它阶段有金额 / 礼券输入框，不能让隐藏输入框抢焦点。 */}
       <RouteHidScannerCapture
         context="product"
         enabled={presenterState?.phase === "success"}
@@ -422,41 +395,16 @@ export default function PaymentRoute() {
           }
           push("/payment-recovery" as Href);
         }}
-        onComplete={() => {
-          // 点「开始下一单」离开成功页：客显上的小票二维码一并收起（没在显示时是空操作）。
-          void receiptQrService?.hide();
-          dismissTo("/sales" as Href);
-        }}
+        onComplete={() => dismissTo("/sales" as Href)}
         // 分期未结动作已移交到恢复中心：销售页不再因它被拉回付款页，直接回收银页继续下一单。
         onParkedForRecovery={() => dismissTo("/sales" as Href)}
         presenter={presenter}
         scanner={runtime.services?.scanner?.router ?? null}
         {...(installmentModeControl ? { installmentModeControl } : {})}
         {...(printCurrentReceipt ? { onPrintReceipt: printCurrentReceipt } : {})}
-        {...(receiptQr ? { receiptQr } : {})}
       />
     </>
   );
-}
-
-function mapReceiptPrintResult(
-  result: PosAuthorizedFulfilmentActionResult,
-): PaymentReceiptPrintOutcome {
-  switch (result.state) {
-    case "Printed":
-      return "completed";
-    case "Ambiguous":
-    case "recovery-required":
-      return "unknown";
-    case "Completed":
-    case "Unknown":
-    case "Failed":
-    case "denied":
-    case "not-found":
-    case "not-retryable":
-    default:
-      return "failed";
-  }
 }
 
 function usePaymentPresenterState(
