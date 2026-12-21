@@ -4927,7 +4927,9 @@ function ProductQueryContent() {
     pendingInvoiceExitRef.current = null;
     // 等本次渲染先解除 usePreventRemove，再恢复明细或重放原始导航，避免重复拦截。
     if (exit?.kind === "navigation") {
-      navigation.dispatch(exit.action);
+      // source 显式写回原值（多半是 undefined）：不写的话 SDK 58 会补上本页的 route key，
+      // 从底部导航「回工作台」放弃修改时，发给外层壳栈的动作找不到目标，页面原地不动。
+      navigation.dispatch({ ...exit.action, source: exit.action.source });
     } else if (exit?.kind === "invoice" && invoiceReturnState && isInvoiceEditorSessionActive()) {
       router.replace(buildLocalSupplierInvoicesRestoreHref(invoiceReturnState) as unknown as Parameters<typeof router.replace>[0]);
     }

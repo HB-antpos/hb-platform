@@ -933,4 +933,24 @@ assert.ok((lookup(zh, "review.band.high") as string) === "较高" && (lookup(zh,
   assert.equal(lookup(commonEn, "tabs.faceHub"), "Face matching");
 }
 
+// ───────── 离开守卫：先解除拦截再重发，提交成功不等列表刷新（2026-12-21「提交后卡住」） ─────────
+{
+  const guard = stripComments(sourceOf("use-leave-guard.ts"));
+  // SDK 58：拦截还开着时重发同一个动作会再被拦、又回到回调再重发，页面卡死。必须用 usePreventRemove 返回的解除函数先解除。
+  assert.ok(/const disablePrevention = usePreventRemove\(/.test(guard), "离开守卫要拿到 usePreventRemove 返回的解除函数");
+  assert.ok(
+    /disablePrevention\(\);\s*navigation\.dispatch\(\{ \.\.\.action, source: action\.source \}\)/.test(guard),
+    "重发离开动作前先解除拦截，并显式写回 source",
+  );
+  assert.ok(!/navigation\.dispatch\(data\.action\)/.test(guard), "不能在拦截未解除时直接重发 data.action");
+
+  const form = stripComments(sourceOf("EntryFormScreen.tsx"));
+  assert.ok(!/await invalidate\(\)/.test(form), "提交成功后不等列表刷新，「已提交」提示要立刻弹出");
+  assert.ok(/onSuccess: \(\) => \{[\s\S]*?setShowErrors\(false\);[\s\S]*?setPhotos\(\[\]\);/.test(form), "成功后先收起校验红字再清照片");
+  assert.ok(/firstEntryFormErrorField\(errors\)[\s\S]*?scrollRef\.current\?\.scrollTo\(/.test(form), "校验失败时滚到第一个出错字段");
+  for (const field of ["incidentCategory", "categoryNote", "evidenceRef", "storeScope", "expiresOn", "photos"]) {
+    assert.ok(form.includes(`onLayout={trackY("${field}")}`), `${field} 区块要登记位置，校验失败才能滚过去`);
+  }
+}
+
 console.log("source-contract.test.ts: ok");
