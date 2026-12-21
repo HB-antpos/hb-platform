@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
+import { readdirSync, readFileSync, statSync } from "node:fs";
 import { access, readFile } from "node:fs/promises";
-import { dirname, resolve } from "node:path";
+import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const moduleDir = dirname(fileURLToPath(import.meta.url));
@@ -10,7 +11,35 @@ async function readMobileSource(relativePath: string) {
   return readFile(resolve(mobileRoot, relativePath), "utf8");
 }
 
+function listSourceFiles(directory: string): string[] {
+  return readdirSync(directory).flatMap((name) => {
+    const full = join(directory, name);
+    if (statSync(full).isDirectory()) return name === "node_modules" ? [] : listSourceFiles(full);
+    return /\.tsx?$/.test(name) && !/\.test\.tsx?$/.test(name) ? [full] : [];
+  });
+}
+
+/**
+ * 离开守卫重发被拦下的动作时必须显式写回 source（`{ ...action, source: action.source }`）。
+ * SDK 58 的 navigation.dispatch 会给没有 source 的动作补上当前页的 route key；底部导航「回工作台」
+ * 是发给外层壳栈的，壳栈里找不到这个 key，放弃修改后页面就原地不动。
+ * 这里扫描所有用了 usePreventRemove 的源文件，禁止把动作变量原样（不带 source）传给 navigation.dispatch。
+ */
+function assertLeaveGuardsKeepSource() {
+  const offenders: string[] = [];
+  const files = [...listSourceFiles(resolve(mobileRoot, "src")), ...listSourceFiles(resolve(mobileRoot, "app"))];
+  for (const file of files) {
+    const source = readFileSync(file, "utf8");
+    if (!source.includes("usePreventRemove")) continue;
+    for (const match of source.matchAll(/navigation\.dispatch\(\s*([A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*)\s*\)/g)) {
+      offenders.push(`${relative(mobileRoot, file)}: navigation.dispatch(${match[1]})`);
+    }
+  }
+  assert.deepEqual(offenders, [], "离开守卫重发动作要写成 navigation.dispatch({ ...action, source: action.source })");
+}
+
 async function run() {
+  assertLeaveGuardsKeepSource();
   const [shellLayout, primaryTabBar, primaryNavigation, enCommon, zhCommon, workbenchRoute, workbenchScreen, storePickerModal, attendancePersonal, attendanceManagement, legacyAttendance, containerLayout, userLayout] =
     await Promise.all([
       readMobileSource("app/(shell)/_layout.tsx"),

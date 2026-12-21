@@ -3,7 +3,7 @@
 // 到期日必填且最晚今天起 12 个月；参考照片 1–5 张（JPG/PNG，≤5MB，只用于复核时并排比对）。
 // 批准人数等规则（管理员一个人即可、非管理员须提交人≠批准人、Other 需两位）全部由服务端强制，这里只如实告知。
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Alert, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, View } from "react-native";
+import { Alert, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, View, type LayoutChangeEvent, type ScrollViewInstance } from "react-native";
 import { MaterialCommunityIcons } from "@expo/vector-icons";
 import { useMutation } from "@tanstack/react-query";
 import { useLocalSearchParams, useRouter } from "expo-router";
@@ -22,10 +22,12 @@ import { INCIDENT_CATEGORY_OPTIONS } from "./entries-logic";
 import {
   buildCreateEntryInput,
   createEmptyEntryForm,
+  firstEntryFormErrorField,
   hasEntryFormErrors,
   isEntryFormDirty,
   parseCaptureSource,
   validateEntryForm,
+  type EntryFormField,
   type EntryFormValues,
 } from "./entry-form";
 import { extractHttpStatus } from "./errors";
@@ -79,6 +81,12 @@ function EntryFormContent({ onBack }: { onBack: () => void }) {
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const allowLeaveRef = useRef(false);
+  const scrollRef = useRef<ScrollViewInstance>(null);
+  // 各字段区块在滚动内容里的纵坐标，校验失败时用来滚到第一个出错处。
+  const fieldY = useRef<Partial<Record<EntryFormField, number>>>({});
+  const trackY = (field: EntryFormField) => (event: LayoutChangeEvent) => {
+    fieldY.current[field] = event.nativeEvent.layout.y;
+  };
 
   const config = configQuery.data;
   const now = useMemo(() => new Date(), []);
@@ -90,11 +98,14 @@ function EntryFormContent({ onBack }: { onBack: () => void }) {
 
   const mutation = useMutation({
     mutationFn: () => faceMatchApi.createEntry(buildCreateEntryInput(values, photos, new Date(), source)),
-    onSuccess: async () => {
+    onSuccess: () => {
       allowLeaveRef.current = true;
       setConfirmOpen(false);
+      // 清掉照片释放内存；同时收起校验红字，否则成功后照片区会冒出「请上传 1–5 张照片」，像是提交失败。
+      setShowErrors(false);
       setPhotos([]);
-      await invalidate();
+      // 列表刷新放到后台：不等它，「已提交」提示立刻弹出（之前要等列表重新拉完，按钮一直转圈）。
+      void invalidate();
       Alert.alert(t("form.submittedTitle"), t("form.submittedMessage"), [{ text: t("common:actions.confirm"), onPress: () => router.back() }], {
         onDismiss: () => router.back(),
       });
@@ -127,7 +138,14 @@ function EntryFormContent({ onBack }: { onBack: () => void }) {
   const requestSubmit = () => {
     setShowErrors(true);
     setSubmitError(null);
-    if (hasEntryFormErrors(errors) || submitBlockedReason) return;
+    if (hasEntryFormErrors(errors)) {
+      // 出错的字段可能在屏幕上方看不到（按钮在长长的分店列表下面），滚过去，别让用户以为按钮点了没反应。
+      const field = firstEntryFormErrorField(errors);
+      const y = field ? fieldY.current[field] : undefined;
+      if (y !== undefined) scrollRef.current?.scrollTo({ y: Math.max(0, y - FIELD_SCROLL_MARGIN), animated: true });
+      return;
+    }
+    if (submitBlockedReason) return;
     setConfirmOpen(true);
   };
 
@@ -137,12 +155,12 @@ function EntryFormContent({ onBack }: { onBack: () => void }) {
   return (
     <FaceScreenFrame title={t("form.title")} onBack={onBack}>
       <KeyboardAvoidingView style={styles.flex} behavior={Platform.OS === "ios" ? "padding" : undefined}>
-        <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag">
+        <ScrollView ref={scrollRef} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag">
           <Notice tone="warning" text={t("form.scopeNotice")} />
           {submitBlockedReason ? <Notice tone="warning" text={submitBlockedReason} /> : null}
 
           <SectionTitle flush title={t("form.category")} />
-          <View style={styles.group}>
+          <View style={styles.group} onLayout={trackY("incidentCategory")}>
             {INCIDENT_CATEGORY_OPTIONS.map((option) => {
               const selected = values.incidentCategory === option.value;
               return (
@@ -163,7 +181,7 @@ function EntryFormContent({ onBack }: { onBack: () => void }) {
           </View>
 
           {values.incidentCategory === CATEGORY_OTHER ? (
-            <View style={styles.group}>
+            <View style={styles.group} onLayout={trackY("categoryNote")}>
               <Notice text={t("form.otherNeedsApproval")} />
               <TextInput
                 mode="outlined"
@@ -183,7 +201,7 @@ function EntryFormContent({ onBack }: { onBack: () => void }) {
             </View>
           ) : null}
 
-          <View style={styles.group}>
+          <View style={styles.group} onLayout={trackY("evidenceRef")}>
             <TextInput
               mode="outlined"
               label={`${t("form.evidenceRef")} *`}
@@ -202,7 +220,7 @@ function EntryFormContent({ onBack }: { onBack: () => void }) {
           </View>
 
           <SectionTitle flush title={`${t("form.storeScope")} *`} hint={t("form.storeScopeHint", { count: values.storeScope.length })} />
-          <View style={styles.group}>
+          <View style={styles.group} onLayout={trackY("storeScope")}>
             {stores.length === 0 ? (
               <Text style={styles.muted}>{storesLoading ? t("states.loading") : t("form.noStores")}</Text>
             ) : (
@@ -222,7 +240,7 @@ function EntryFormContent({ onBack }: { onBack: () => void }) {
           </View>
 
           <SectionTitle flush title={`${t("form.expiresOn")} *`} hint={t("form.expiresHint", { months: UNWELCOME_MAX_EXPIRY_MONTHS, latest: maxDate })} />
-          <View style={styles.group}>
+          <View style={styles.group} onLayout={trackY("expiresOn")}>
             <View style={styles.chips}>
               {[3, 6, 12].map((months) => {
                 const target = addMonthsYmd(todayYmd(now), months);
@@ -263,7 +281,7 @@ function EntryFormContent({ onBack }: { onBack: () => void }) {
             {show("expiresOn") ? <HelperText type="error" visible>{show("expiresOn")}</HelperText> : null}
           </View>
 
-          <View style={styles.group}>
+          <View style={styles.group} onLayout={trackY("photos")}>
             {source ? <CaptureSourcePhoto captureId={source.captureId} imageId={source.imageId} /> : null}
             <PhotoPickerField
               reserved={reservedPhotos}
@@ -301,6 +319,9 @@ function EntryFormContent({ onBack }: { onBack: () => void }) {
     </FaceScreenFrame>
   );
 }
+
+/** 滚到出错字段时在它上方留出的空间，让字段的小标题也露出来。 */
+const FIELD_SCROLL_MARGIN = 72;
 
 const styles = StyleSheet.create({
   flex: { flex: 1 },
