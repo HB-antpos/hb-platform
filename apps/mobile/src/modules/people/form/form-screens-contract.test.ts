@@ -87,6 +87,9 @@ assert.match(editScreen, /isSelf/, "本人行不提供编辑");
 assert.match(editScreen, /canModifyIdentityUser\(/, "管理员接口编辑必须复核目标是否可修改");
 assert.match(formUi, /usePreventRemove\(/, "离开拦截必须覆盖返回键与侧滑");
 assert.match(formUi, /<Dialog visible=\{visible\} onDismiss=\{onKeepEditing\}>/, "放弃修改确认是居中对话框");
+// 放弃修改后重发离开动作要显式写回 source：SDK 58 会补上本页 route key，发给外层壳栈的「回工作台」就原地不动。
+assert.match(formUi, /navigation\.dispatch\(\{ \.\.\.data\.action, source: data\.action\.source \}\)/, "重发离开动作显式写回 source");
+assert.doesNotMatch(formUi, /navigation\.dispatch\(data\.action\)/, "不能不带 source 直接重发 data.action");
 
 // ── i18n：t("...") 引用的键必须在 zh 文案里存在（tsc 不检查文案键）──
 const bundles: Record<string, unknown> = {
