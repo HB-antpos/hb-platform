@@ -140,6 +140,25 @@ export function hasEntryFormErrors(errors: EntryFormErrors): boolean {
   return Object.keys(errors).length > 0;
 }
 
+/** 表单里各字段从上到下的显示顺序（与 EntryFormScreen 的布局一致）。 */
+export const ENTRY_FORM_FIELD_ORDER: readonly EntryFormField[] = [
+  "incidentCategory",
+  "categoryNote",
+  "evidenceRef",
+  "storeScope",
+  "expiresOn",
+  "photos",
+];
+
+/**
+ * 校验失败时要滚到的字段：页面上最靠上的那个出错字段。
+ * 表单很长（分店列表能拉好几屏），提交按钮在最底下；类别、证据编号、分店的红字在屏幕外时，
+ * 用户只看到按钮点了「没反应」，所以要把页面滚到第一个出错处。
+ */
+export function firstEntryFormErrorField(errors: EntryFormErrors): EntryFormField | null {
+  return ENTRY_FORM_FIELD_ORDER.find((field) => errors[field] !== undefined) ?? null;
+}
+
 /** 弹出「放弃填写」确认的条件：表单里任一字段或照片已被改动。 */
 export function isEntryFormDirty(values: EntryFormValues, photoCount: number): boolean {
   return (

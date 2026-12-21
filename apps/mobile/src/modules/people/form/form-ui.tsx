@@ -423,7 +423,9 @@ export function useLeaveGuard(dirty: boolean) {
   const pending = useRef<(() => void) | null>(null);
 
   usePreventRemove(dirty && !leaving, ({ data }) => {
-    pending.current = () => navigation.dispatch(data.action);
+    // source 显式写回原值（多半是 undefined）：不写的话 SDK 58 会补上本页的 route key，
+    // 从底部导航「回工作台」放弃修改时，发给外层壳栈的动作找不到目标，页面原地不动。
+    pending.current = () => navigation.dispatch({ ...data.action, source: data.action.source });
     setConfirmVisible(true);
   });
 

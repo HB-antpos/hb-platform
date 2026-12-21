@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import {
   buildCreateEntryInput,
   createEmptyEntryForm,
+  ENTRY_FORM_FIELD_ORDER,
+  firstEntryFormErrorField,
   hasEntryFormErrors,
   isEntryFormDirty,
   isRenewAtMax,
@@ -163,6 +165,20 @@ assert.equal(normalizeText("   "), null);
   assert.equal(parseCaptureSource({ captureId: "c1" }), null);
   assert.equal(parseCaptureSource({ captureId: "c1", imageId: "../x" }), null);
   assert.equal(parseCaptureSource({ captureId: ["c1"], imageId: "i1" }), null);
+}
+
+// 校验失败时滚到页面上最靠上的出错字段（提交按钮在长分店列表下面，上方的红字看不见）
+{
+  assert.equal(firstEntryFormErrorField({}), null);
+  // 截图里的情形：只有照片没传 → 照片区（就在按钮上方）
+  assert.equal(firstEntryFormErrorField(validateEntryForm(valid(), [], NOW)), "photos");
+  // 类别、证据编号、分店都没填，照片也没传 → 先滚到最上面的类别
+  const allMissing = validateEntryForm(valid({ incidentCategory: null, evidenceRef: "", storeScope: [] }), [], NOW);
+  assert.equal(firstEntryFormErrorField(allMissing), "incidentCategory");
+  // 只有分店和照片出错 → 分店在照片上面
+  assert.equal(firstEntryFormErrorField(validateEntryForm(valid({ storeScope: [] }), [], NOW)), "storeScope");
+  // 顺序覆盖全部可校验字段
+  assert.deepEqual([...ENTRY_FORM_FIELD_ORDER].sort(), ["categoryNote", "evidenceRef", "expiresOn", "incidentCategory", "photos", "storeScope"]);
 }
 
 console.log("entry-form.test.ts: ok");

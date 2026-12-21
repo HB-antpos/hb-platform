@@ -282,7 +282,9 @@ function AccessManagementPage({
     if (pendingActionRef.current) {
       const action = pendingActionRef.current;
       pendingActionRef.current = null;
-      navigation.dispatch(action);
+      // source 显式写回原值（多半是 undefined）：不写的话 SDK 58 会补上本页的 route key，
+      // 从底部导航「回工作台」放弃修改时，发给外层壳栈的动作找不到目标，页面原地不动。
+      navigation.dispatch({ ...action, source: action.source });
       return;
     }
     if (editor.authRedirectRequested) router.replace("/(auth)/login");
