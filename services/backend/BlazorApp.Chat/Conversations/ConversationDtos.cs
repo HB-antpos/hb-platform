@@ -6,8 +6,9 @@ namespace BlazorApp.Chat.Conversations;
 /// <param name="Name">私聊时是对方的名字，按看的人现取。</param>
 /// <param name="IsMember">总部看自己不在的群时为 false。</param>
 /// <param name="FirstUnreadMentionSeq">第一条还没读的 @我；没有时为空。</param>
-/// <param name="AvatarNames">普通群拼头像用的前 4 个成员。</param>
+/// <param name="AvatarNames">普通群的前 4 个成员。旧版 App 拼头像用，新版改用群图标。</param>
 /// <param name="Peer">只有私聊才有：对方是谁。</param>
+/// <param name="Icon">换过的群图标；空 = 默认，由 App 按分店名称或群名的首字画。</param>
 public sealed record ConversationSummary(
     Guid Id,
     string Kind,
@@ -26,7 +27,8 @@ public sealed record ConversationSummary(
     IReadOnlyList<string> AvatarNames,
     DateTimeOffset LastActivityAt,
     MessageDto? LastMessage,
-    DirectPeer? Peer);
+    DirectPeer? Peer,
+    ConversationIcon? Icon);
 
 public sealed record DirectStore(string StoreCode, string StoreName);
 
@@ -80,7 +82,9 @@ public sealed record MyMute(DateTimeOffset? Until, bool Intercom);
 public sealed record PinnedMessage(MessageDto Message, PersonDto PinnedBy, DateTimeOffset PinnedAt);
 
 /// <param name="CanPin">能不能置顶、取消置顶。</param>
-public sealed record ConversationPermissions(bool CanSend, bool CanManage, bool CanAddMembers, bool CanLeave, bool CanDissolve, bool CanPin);
+/// <param name="CanSetIcon">能不能换群图标。</param>
+public sealed record ConversationPermissions(
+    bool CanSend, bool CanManage, bool CanAddMembers, bool CanLeave, bool CanDissolve, bool CanPin, bool CanSetIcon);
 
 /// <param name="UnreadCount">不含开了免打扰的群。</param>
 /// <param name="MentionedConversationCount">有人 @我 还没读的群数，免打扰的群也算。</param>
@@ -88,8 +92,8 @@ public sealed record UnreadSummary(long UnreadCount, long MentionedConversationC
 
 public sealed record CreateConversationRequest(string? Kind, string? StoreCode, string? Name, IReadOnlyList<string>? MemberGuids);
 
-/// <summary>不传的项不改；群公告传空字符串表示清空。</summary>
-public sealed record UpdateConversationRequest(string? Name, string? Notice, bool? MutedAll);
+/// <summary>不传的项不改；群公告传空字符串表示清空，群图标三项都空表示恢复默认。</summary>
+public sealed record UpdateConversationRequest(string? Name, string? Notice, bool? MutedAll, ConversationIcon? Icon);
 
 public sealed record AddMembersRequest(IReadOnlyList<string>? UserGuids);
 

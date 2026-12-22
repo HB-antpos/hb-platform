@@ -131,12 +131,13 @@ public sealed class ConversationService(
         return detail;
     }
 
-    /// <summary>改群名（只有总部）、群公告、全员禁言。没有变化的项直接略过，不写系统消息。</summary>
+    /// <summary>改群名（只有总部）、群图标、群公告、全员禁言。没有变化的项直接略过，不写系统消息。</summary>
     public async Task<ConversationDetail> UpdateAsync(
         ChatUser user, Guid conversationId, UpdateConversationRequest request, CancellationToken cancellationToken)
     {
         var name = request.Name == null ? null : ChatInput.Required(request.Name, MaxNameLength, "群名称");
         var notice = ChatInput.Optional(request.Notice, MaxNoticeLength, "群公告");
+        var icon = request.Icon?.Validate();
         var now = timeProvider.GetUtcNow();
         await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
@@ -154,6 +155,11 @@ public sealed class ConversationService(
         if (access.Kind == ConversationKinds.Announcement && (name != null || request.MutedAll != null))
         {
             throw ChatException.Invalid("公司公告群不能改名和禁言");
+        }
+
+        if (icon != null && !access.CanSetIcon)
+        {
+            throw ChatException.Invalid("这个群不能换图标");
         }
 
         // 被禁言的人不能改群公告，不然可以把话写在公告里。全员禁言的开关、改群名不算「说话」，照常。
@@ -187,6 +193,20 @@ public sealed class ConversationService(
                 mutedAll ? "muted_all_on" : "muted_all_off", AuditLog.MutedAllChanged, new { mutedAll });
         }
 
+        // 换图标不在群里发提示：系统消息算未读，不值得让全群多一条。只通知在线的人重取。
+        var iconChanged = icon != null && await connection.ExecuteAsync(
+            """
+            UPDATE conversation SET icon_text = $2::text, icon_symbol = $3::text, icon_color = $4::text
+            WHERE id = $1 AND (icon_text, icon_symbol, icon_color) IS DISTINCT FROM ($2::text, $3::text, $4::text)
+            """,
+            [conversationId, icon.Text, icon.Symbol, icon.Color],
+            cancellationToken) > 0;
+        if (iconChanged)
+        {
+            await AuditLog.WriteAsync(
+                connection, user.UserGuid, AuditLog.IconChanged, conversationId, [null], icon, now, cancellationToken);
+        }
+
         long? noticeSeq = null;
         if (request.Notice != null)
         {
@@ -206,6 +226,11 @@ public sealed class ConversationService(
         await transaction.CommitAsync(cancellationToken);
 
         messages.ForEach(message => PublishChanged(recipients, message));
+        if (iconChanged)
+        {
+            realtime.Publish(recipients, ChatEvents.ConversationChanged, new ConversationEvent(conversationId));
+        }
+
         if (noticeSeq is { } seq)
         {
             push.Enqueue(conversationId, seq, user.UserGuid, isNotice: true);
@@ -750,7 +775,8 @@ public sealed class ConversationService(
             notice.UpdatedAt,
             members,
             new ConversationPermissions(
-                access.CanSend(now), access.CanManage, access.CanAddMembers, access.CanLeave, access.CanDissolve, access.CanPin(now)),
+                access.CanSend(now), access.CanManage, access.CanAddMembers, access.CanLeave, access.CanDissolve, access.CanPin(now),
+                access.CanSetIcon),
             access.IsMuted(now) ? new MyMute(access.Mute!.Until, access.Mute.Intercom) : null,
             pins,
             MaxPins,
@@ -810,7 +836,8 @@ public sealed class ConversationService(
                    coalesce((SELECT latest.created_at FROM message latest
                              WHERE latest.conversation_id = c.id AND latest.seq = c.last_seq), c.created_at),
                    coalesce({MessageStore.UnreadCount}, 0),
-                   peer.user_guid, peer.is_admin, peer.can_manage_members, peer_stores.codes, peer_stores.names
+                   peer.user_guid, peer.is_admin, peer.can_manage_members, peer_stores.codes, peer_stores.names,
+                   c.icon_text, c.icon_symbol, c.icon_color
             FROM conversation c
             LEFT JOIN conversation_member m ON m.conversation_id = c.id AND m.user_guid = $1 AND m.left_at IS NULL
             LEFT JOIN chat_store st ON st.store_code = c.store_code
@@ -829,7 +856,11 @@ public sealed class ConversationService(
                     ? null
                     : new DirectPeer(
                         reader.GetString(16), reader.GetString(4), reader.GetBoolean(17), reader.GetBoolean(17) || reader.GetBoolean(18),
-                        DirectPeople.ReadStores(reader, 19))),
+                        DirectPeople.ReadStores(reader, 19)),
+                // 换过的一定有颜色，数据库有约束。
+                reader.IsDBNull(23)
+                    ? null
+                    : new ConversationIcon(reader.GetNullableString(21), reader.GetNullableString(22), reader.GetString(23))),
             cancellationToken);
 
         // 最后一条消息现查，不另存摘要：撤回以后这里也立刻看不到内容。总部看自己不在的群时不带消息内容。

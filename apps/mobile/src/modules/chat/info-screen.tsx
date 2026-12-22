@@ -12,6 +12,7 @@ import { chatApi } from "./client";
 import { sortMembers } from "./directory";
 import { titleOf } from "./display";
 import { isConversationGone } from "./errors";
+import { GroupIconSheet } from "./group-icon-sheet";
 import { useChatCache, useMyGuid } from "./hooks";
 import { IntercomSwitch } from "./intercom-views";
 import { ConversationPage, useAction } from "./manage-page";
@@ -37,7 +38,7 @@ function GroupInfo({ detail: { conversation, members, notice, permissions } }: {
   const cache = useChatCache();
   const myGuid = useMyGuid();
   const { busy, run, toast } = useAction();
-  const [editing, setEditing] = useState<"name" | "notice" | null>(null);
+  const [editing, setEditing] = useState<"name" | "notice" | "icon" | null>(null);
   const intercom = useRoomIntercom(conversation);
 
   const { id, kind, isMember } = conversation;
@@ -66,7 +67,23 @@ function GroupInfo({ detail: { conversation, members, notice, permissions } }: {
     <>
       <ScrollView contentContainerStyle={[styles.content, { paddingBottom: Math.max(insets.bottom, HB_SPACING.lg) }]}>
         <View style={[styles.card, styles.summary]}>
-          <ConversationAvatar conversation={conversation} />
+          {permissions.canSetIcon ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={t("info.icon.change")}
+              hitSlop={8}
+              disabled={busy}
+              onPress={() => setEditing("icon")}
+              style={({ pressed }) => [styles.icon, pressed && styles.pressed]}
+            >
+              <ConversationAvatar conversation={conversation} />
+              <View style={styles.iconEdit}>
+                <MaterialCommunityIcons name="pencil" size={13} color={HB_COLORS.action} />
+              </View>
+            </Pressable>
+          ) : (
+            <ConversationAvatar conversation={conversation} />
+          )}
           <View style={styles.grow}>
             <Text style={styles.name} numberOfLines={2}>{titleOf(t, conversation)}</Text>
             <Text style={styles.hint}>{`${t(`room.kinds.${kind}`)} · ${t("room.memberCount", { count: conversation.memberCount })}`}</Text>
@@ -157,6 +174,13 @@ function GroupInfo({ detail: { conversation, members, notice, permissions } }: {
         ) : null}
       </ScrollView>
 
+      {editing === "icon" ? (
+        <GroupIconSheet
+          conversation={conversation}
+          onDismiss={() => setEditing(null)}
+          onSave={(icon) => void run(async () => cache.setDetail(await chatApi.updateConversation(id, { icon })))}
+        />
+      ) : null}
       {editing === "name" ? (
         <TextSheet
           title={t("info.rename")}
@@ -317,6 +341,21 @@ const styles = StyleSheet.create({
   grow: { flex: 1, minWidth: 0 },
   card: { borderRadius: HB_RADIUS.surface, borderWidth: 1, borderColor: HB_COLORS.outlineMuted, backgroundColor: HB_COLORS.white },
   summary: { flexDirection: "row", alignItems: "center", gap: HB_SPACING.sm, padding: HB_SPACING.md },
+  // 铅笔压在图标右下角，露出去一点。
+  icon: { marginRight: 6 },
+  iconEdit: {
+    position: "absolute",
+    right: -6,
+    bottom: -6,
+    width: 22,
+    height: 22,
+    alignItems: "center",
+    justifyContent: "center",
+    borderRadius: 11,
+    borderWidth: 1,
+    borderColor: HB_COLORS.outline,
+    backgroundColor: HB_COLORS.white,
+  },
   name: { fontSize: 18, lineHeight: 24, fontWeight: "700", color: HB_COLORS.textPrimary },
   hint: { fontSize: 13, lineHeight: 18, color: HB_COLORS.textSecondary },
   cardHint: { paddingHorizontal: HB_SPACING.md, paddingTop: HB_SPACING.sm },

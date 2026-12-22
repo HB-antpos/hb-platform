@@ -13,6 +13,7 @@ import { buildPrimaryNavigation } from "../navigation/primary-navigation";
 import { CHAT_USE_PERMISSION, canUseChat, filterChatRoutes, isChatPackageVersion } from "./access";
 import { ATTACHMENT_CONTENT_TYPES } from "./attachments";
 import { chatErrorKeyOfCode } from "./errors";
+import { GROUP_ICON_COLORS, GROUP_ICON_SYMBOLS, MAX_ICON_TEXT } from "./group-icon";
 import { MUTE_DURATIONS, RECALL_WINDOW_MS } from "./mute";
 import { normalizeConversationDetail } from "./normalize";
 import { CHAT_EVENTS } from "./realtime";
@@ -134,6 +135,19 @@ test("接口路径、事件名、错误码、权限码和群聊服务一致", ()
   for (const contentType of Object.values(ATTACHMENT_CONTENT_TYPES)) assert.ok(serverFiles.includes(`"${contentType}"`), contentType);
 });
 
+test("群图标的颜色、图案和群聊服务是同一份，每一个都有名称", () => {
+  const server = backend("BlazorApp.Chat/Conversations/ConversationIcon.cs");
+  const listOf = (name: string) => [...server.match(new RegExp(`${name} =\\s*\\[([^\\]]*)\\]`))![1].matchAll(/"([^"]+)"/g)].map((match) => match[1]);
+  const colors = GROUP_ICON_COLORS.map(({ name }) => name as string);
+  assert.deepEqual(listOf("Colors"), colors);
+  assert.deepEqual(listOf("Symbols"), [...GROUP_ICON_SYMBOLS]);
+  assert.ok(server.includes(`MaxTextLength = ${MAX_ICON_TEXT};`));
+  for (const { info } of [zh, en]) {
+    assert.deepEqual(Object.keys(info.icon.colors), colors);
+    assert.deepEqual(Object.keys(info.icon.symbols), [...GROUP_ICON_SYMBOLS]);
+  }
+});
+
 test("页面不硬编码中文", () => {
   for (const { name, code } of sources) {
     assert.equal(/[㐀-鿿＀-￯]/.test(code.replace(/\\u3400-\\\\?u9fff/g, "")), false, `${name} 硬编码了中文`);
@@ -152,7 +166,7 @@ test("文案：中英文键一致，占位符一致，用到的都有，没有�
   const keys = new Set(zhEntries.map(([key]) => key));
   const literal = [...allCode.matchAll(/"([a-zA-Z]+(?:\.[a-zA-Z0-9]+)*)"/g)].map((match) => match[1]).filter((key) => keys.has(key));
   const dynamic = [...allCode.matchAll(/t\(`([a-zA-Z.]+)\$\{/g)].map((match) => match[1]);
-  assert.deepEqual([...new Set(dynamic)].sort(), ["call.check.", "call.native.", "call.records.", "kinds.", "list.filters.", "room.kinds.", "time.weekdays."]);
+  assert.deepEqual([...new Set(dynamic)].sort(), ["call.check.", "call.native.", "call.records.", "info.icon.colors.", "info.icon.symbols.", "kinds.", "list.filters.", "room.kinds.", "time.weekdays."]);
   const unused = [...keys].filter((key) => !literal.includes(key) && !dynamic.some((prefix) => key.startsWith(prefix)));
   assert.deepEqual(unused, [], "没有用到的文案");
   const called = [...allCode.matchAll(/\bt\(\s*"([a-zA-Z.]+)"/g)].map((match) => match[1]);

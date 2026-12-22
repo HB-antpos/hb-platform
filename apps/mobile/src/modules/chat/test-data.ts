@@ -48,10 +48,10 @@ export const conversationOf = (change: Partial<ConversationSummary> = {}): Conve
   notifyMuted: false,
   pinned: false,
   memberCount: 3,
-  avatarNames: [],
   lastActivityAt: "2026-12-14T01:00:05Z",
   lastMessage: null,
   peer: null,
+  icon: null,
   ...change,
 });
 
@@ -90,7 +90,7 @@ export const detailOf = (change: Partial<ConversationDetail> = {}): Conversation
   conversation: conversationOf(),
   notice: null,
   members: [memberOf(ME), memberOf(BEN)],
-  permissions: { canSend: true, canManage: false, canAddMembers: false, canLeave: true, canDissolve: false, canPin: false },
+  permissions: { canSend: true, canManage: false, canAddMembers: false, canLeave: true, canDissolve: false, canPin: false, canSetIcon: false },
   myMute: null,
   pins: [],
   pinLimit: 5,
