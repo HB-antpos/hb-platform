@@ -216,10 +216,11 @@ dayjs.extend(isoWeek)
 // 用餐未休息加工时等新增文案放页面级消息文件，随页面懒加载，不占首屏 i18n 包。
 registerPageMessages({ zh: scheduleAttendanceMessagesZh, en: scheduleAttendanceMessagesEn })
 
-type TabKey = 'schedules' | 'records' | 'review' | 'availability' | 'punches' | 'holidays' | 'settings'
+type TabKey = 'schedules' | 'records' | 'review' | 'availability' | 'punches' | 'locationAnomalies' | 'holidays' | 'settings'
 
 // 考勤审核整页作为「考勤记录」后面的子标签：首次切到该标签才加载代码，不进排班页首屏包。
 const AttendanceReviewPanel = lazy(() => import('../AttendanceReview'))
+const LocationAnomaliesPanel = lazy(() => import('./LocationAnomaliesPanel'))
 const REVIEW_TAB_QUERY = 'review'
 const SCHEDULE_ATTENDANCE_PATH = '/pos-admin/schedule-attendance'
 
@@ -421,6 +422,7 @@ export default function ScheduleAttendancePage() {
   // 页签 → 所需权限：没有权限的页签直接不渲染（而不是点进去才被接口 403）。
   // 每一项都与该页签数据接口的后端授权一一对应：
   //   records / punches → Attendance.Punch.ViewManagedStore；availability → Attendance.Availability.ViewManagedStore；
+  //   locationAnomalies → Attendance.Admin.View（含员工打卡坐标，只给管理员）；
   //   holidays → Attendance.Holiday.ViewStore；settings → 迟到早退规则店长可看（Attendance.Schedule.ViewStore），
   //   其余设置仍要 Attendance.Settings.Edit（读写同一个码），没有该码时页签里只显示规则。
   // 未列出的页签（周排班）只要能进本页即可显示。
@@ -428,6 +430,7 @@ export default function ScheduleAttendancePage() {
     records: access.canViewAttendancePunches,
     availability: access.canViewAttendanceAvailability,
     punches: access.canViewAttendancePunches,
+    locationAnomalies: access.canViewAttendanceLocationAnomalies,
     holidays: access.canViewAttendanceHoliday,
     settings: access.canEditAttendanceSettings || canViewSchedulePart,
   }
@@ -498,6 +501,8 @@ export default function ScheduleAttendancePage() {
   const [previewPayloadSnapshot, setPreviewPayloadSnapshot] = useState<string | null>(null)
   const [adjustmentModalOpen, setAdjustmentModalOpen] = useState(false)
   const [mapPreview, setMapPreview] = useState<AttendanceMapPreview | null>(null)
+  // 「位置异常」面板自己按分店和日期取数；工具栏的刷新按钮靠这个计数触发它重新加载
+  const [locationAnomalyRefreshKey, setLocationAnomalyRefreshKey] = useState(0)
   const [sampleDrawerOpen, setSampleDrawerOpen] = useState(false)
   const [sampleLoading, setSampleLoading] = useState(false)
   const [trajectoryResult, setTrajectoryResult] = useState<ReturnType<typeof buildAttendanceLocationTrajectory> | null>(null)
@@ -2918,7 +2923,14 @@ export default function ScheduleAttendancePage() {
         </>
       )}
       <Tooltip title={t('common.search')}>
-        <Button icon={<ReloadOutlined />} aria-label={t('common.search')} onClick={() => loadActiveTab(1)} />
+        <Button
+          icon={<ReloadOutlined />}
+          aria-label={t('common.search')}
+          onClick={() => {
+            if (activeTab === 'locationAnomalies') setLocationAnomalyRefreshKey((key) => key + 1)
+            else loadActiveTab(1)
+          }}
+        />
       </Tooltip>
       {activeTab === 'schedules' || employeeFilterActive ? (
         <Tooltip
@@ -3077,6 +3089,15 @@ export default function ScheduleAttendancePage() {
           // 选了单店隐藏「分店」列（150px）时同步收窄
           scroll={{ x: storeCode ? 1350 - 150 : 1350 }}
         />
+      ),
+    },
+    {
+      key: 'locationAnomalies',
+      label: t('posAdmin.scheduleAttendance.locationAnomaly.tab'),
+      children: (
+        <Suspense fallback={<div style={{ display: 'flex', justifyContent: 'center', padding: 48 }}><Spin /></div>}>
+          <LocationAnomaliesPanel storeCode={storeCode} range={reviewRange} refreshKey={locationAnomalyRefreshKey} />
+        </Suspense>
       ),
     },
     {

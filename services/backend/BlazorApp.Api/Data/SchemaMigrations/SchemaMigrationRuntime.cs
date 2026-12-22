@@ -436,6 +436,10 @@ internal interface ISchemaMigrationRuntime
 
     Task VerifyAttendanceManagerOvertimeAsync(CancellationToken cancellationToken);
 
+    Task ApplyStoreLocationAsync(CancellationToken cancellationToken);
+
+    Task VerifyStoreLocationAsync(CancellationToken cancellationToken);
+
     Task ApplyMyobPayslipAsync(CancellationToken cancellationToken);
 
     Task VerifyMyobPayslipAsync(CancellationToken cancellationToken);
@@ -2699,6 +2703,28 @@ internal sealed class SqlServerSchemaMigrationRuntime : ISchemaMigrationRuntime
         await SqlServerSchemaMigrationStore.ExecuteReadOnlyBatchAsync(
             _mainDatabase.ConnectionString,
             AttendanceManagerOvertimeSchema.VerifySql,
+            _commandTimeoutSeconds,
+            cancellationToken
+        );
+    }
+
+    public async Task ApplyStoreLocationAsync(CancellationToken cancellationToken)
+    {
+        await SqlServerSchemaMigrationStore.ExecuteBatchAsync(
+            _mainDatabase.ConnectionString,
+            StoreLocationSchema.ApplySql,
+            _commandTimeoutSeconds,
+            cancellationToken
+        );
+        // 新表通过校验后协调器才登记账本。
+        await VerifyStoreLocationAsync(cancellationToken);
+    }
+
+    public async Task VerifyStoreLocationAsync(CancellationToken cancellationToken)
+    {
+        await SqlServerSchemaMigrationStore.ExecuteReadOnlyBatchAsync(
+            _mainDatabase.ConnectionString,
+            StoreLocationSchema.VerifySql,
             _commandTimeoutSeconds,
             cancellationToken
         );

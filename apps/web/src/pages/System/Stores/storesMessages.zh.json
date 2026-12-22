@@ -92,6 +92,29 @@
         "kindHandheld": "手持",
         "kindIpad": "iPad",
         "kindOther": "其他"
+      },
+      "location": {
+        "label": "位置",
+        "action": "设置位置",
+        "unset": "未设置位置",
+        "title": "设置位置 · {{name}}",
+        "purpose": "用来核对员工打卡地点：打卡位置离这里超过 {{meters}} 米时，会列入「排班考勤 › 位置异常」。",
+        "openGoogleMaps": "在 Google Maps 查这个地址",
+        "noAddress": "这家店还没有填地址，请直接在地图上找到分店位置。",
+        "coordinate": "坐标（纬度, 经度）",
+        "coordinateHint": "在 Google Maps 上右键点分店位置，点第一行坐标即可复制，粘贴到这里；也可以直接点下面的地图。",
+        "errorFormat": "格式不对，应为「纬度, 经度」，例如 -27.469770, 153.025131",
+        "errorSwapped": "纬度和经度填反了，纬度在前（负数），经度在后",
+        "errorOutOfRange": "这个坐标不在澳大利亚，请检查有没有漏掉负号",
+        "clear": "清除位置",
+        "clearConfirm": "清除后，这家店的打卡不再核对距离。确定清除？",
+        "saved": "位置已保存",
+        "cleared": "位置已清除",
+        "saveFailed": "保存失败，请重试",
+        "loadFailed": "分店位置加载失败，刷新页面后重试",
+        "mapLabel": "分店位置地图，点击可选择位置",
+        "mapLoadFailed": "地图加载失败，仍可以直接填写坐标",
+        "tileLoadFailed": "部分地图图片加载失败，坐标不受影响"
       }
     }
   }

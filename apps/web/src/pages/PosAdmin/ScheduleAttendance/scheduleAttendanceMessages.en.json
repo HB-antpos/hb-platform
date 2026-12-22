@@ -373,6 +373,36 @@
         "statePast": "Past",
         "content": "Details",
         "changedBy": "Changed by"
+      },
+      "locationAnomaly": {
+        "tab": "Location issues",
+        "store": "Store",
+        "employee": "Employee",
+        "punch": "Punch",
+        "clockIn": "Clock in",
+        "clockOut": "Clock out",
+        "distance": "From store",
+        "accuracy": "GPS accuracy",
+        "meters": "{{value}} m",
+        "kilometers": "{{value}} km",
+        "uncertain": "Low accuracy",
+        "uncertainTip": "The phone's GPS reading was imprecise. The real distance may be within {{meters}} m",
+        "viewMap": "View map",
+        "summary": "Punches checked: {{checked}}. More than {{meters}} m from the store: {{count}}. ",
+        "noLocation": "Punches without a location, not checked: {{count}}.",
+        "missingStores": "Stores without a location: {{count}}. Their punches were not checked",
+        "missingStoreItem": "{{name}} ({{count}})",
+        "listSeparator": ", ",
+        "emptyChecked": "All {{count}} checked punches are within {{meters}} m",
+        "emptyUnchecked": "No punches to check in this period",
+        "rangeTooLong": "You can view up to {{days}} days at a time. Shorten the date range",
+        "loadFailed": "Could not load location issues. Use the refresh button to try again",
+        "mapTitle": "{{name}} · {{distance}} from store",
+        "punchPoint": "Punch location",
+        "mapLegend": "Blue dot: store, with a {{meters}} m circle. Red dot: punch, with its GPS accuracy circle.",
+        "mapLabel": "Map of the store and the punch location",
+        "mapLoadFailed": "Could not load the map",
+        "tileLoadFailed": "Some map images did not load. The location and distance are not affected"
       }
     }
   }

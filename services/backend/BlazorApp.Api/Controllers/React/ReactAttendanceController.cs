@@ -318,6 +318,12 @@ namespace BlazorApp.Api.Controllers.React
         public async Task<IActionResult> GetPunches([FromQuery] AttendancePunchQueryDto query) =>
             Ok(await _service.GetPunchesAsync(query));
 
+        // 打卡位置异常报告只给管理员：复用「查看全部考勤管理」，管理员自动拥有，店长没有。
+        [HttpGet("location-anomalies")]
+        [Authorize(Policy = Permissions.Attendance.Admin.View)]
+        public async Task<IActionResult> GetLocationAnomalies([FromQuery] AttendanceLocationAnomalyQueryDto query) =>
+            Ok(await _service.GetLocationAnomaliesAsync(query));
+
         [HttpGet("approvals")]
         [Authorize(Policy = Permissions.Attendance.Approval.ViewManagedStore)]
         public async Task<IActionResult> GetApprovals([FromQuery] AttendanceApprovalQueryDto query) =>

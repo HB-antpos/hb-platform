@@ -92,6 +92,29 @@
         "kindHandheld": "Handheld",
         "kindIpad": "iPad",
         "kindOther": "Other"
+      },
+      "location": {
+        "label": "Location",
+        "action": "Set location",
+        "unset": "Location not set",
+        "title": "Set location · {{name}}",
+        "purpose": "Used to check where staff clock in and out. Punches more than {{meters}} m from this point are listed under Schedule & Attendance › Location issues.",
+        "openGoogleMaps": "Find this address in Google Maps",
+        "noAddress": "This store has no address yet. Find it on the map below.",
+        "coordinate": "Coordinates (latitude, longitude)",
+        "coordinateHint": "In Google Maps, right-click the store and click the coordinates on the first line to copy them, then paste here. You can also click the map below.",
+        "errorFormat": "Use the format latitude, longitude, for example -27.469770, 153.025131",
+        "errorSwapped": "Latitude and longitude are swapped. Latitude (negative) goes first",
+        "errorOutOfRange": "These coordinates are outside Australia. Check for a missing minus sign",
+        "clear": "Clear location",
+        "clearConfirm": "Punches at this store will no longer be checked for distance. Clear the location?",
+        "saved": "Location saved",
+        "cleared": "Location cleared",
+        "saveFailed": "Could not save. Please try again",
+        "loadFailed": "Could not load store locations. Refresh the page to try again",
+        "mapLabel": "Store location map, click to choose a position",
+        "mapLoadFailed": "Could not load the map. You can still enter the coordinates",
+        "tileLoadFailed": "Some map images did not load. The coordinates are not affected"
       }
     }
   }

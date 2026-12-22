@@ -144,6 +144,8 @@ export interface AccessControl {
   canViewAttendanceAvailability: boolean
   canViewAttendancePunches: boolean
   canReviewAttendance: boolean
+  /** 打卡位置异常报告（含员工打卡坐标）：Attendance.Admin.View，店长看不到。 */
+  canViewAttendanceLocationAnomalies: boolean
   canViewAttendanceHoliday: boolean
   canEditAttendanceHoliday: boolean
   canEditAttendanceSettings: boolean
