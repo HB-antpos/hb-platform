@@ -21,15 +21,17 @@ import {
 } from "./logic";
 import { downloadPromoPosterPdf, openPromoPosterPdf, type PromoPosterPdfAction, type PromoPosterPdfFile } from "./pdf";
 import { usePromoPosterQueueHydration, usePromoPosterQueueStore } from "./queue-store";
-import type { PromoPosterQueueItem, PromoPosterSize } from "./types";
+import type { PromoPosterOrientation, PromoPosterQueueItem, PromoPosterSize } from "./types";
 
 const PRODUCT_QUERY_PATH = "/(shell)/product-query";
 const THUMB_WIDTH = 52;
 const WARNING_TEXT = "#7A2E0E";
 
+/** 一组 = 同尺寸 + 同方向（与后端拼版分组一致，不同组不混拼在同一页）。 */
 interface QueueSection {
-  key: PromoPosterSize;
+  key: string;
   size: PromoPosterSize;
+  orientation: PromoPosterOrientation;
   count: number;
   imposedPages: number;
   data: PromoPosterQueueItem[];
@@ -73,8 +75,9 @@ export function PromoPosterQueueScreen() {
   const sections = useMemo<QueueSection[]>(
     () =>
       groupPostersBySize(items).map((group) => ({
-        key: group.size,
+        key: group.key,
         size: group.size,
+        orientation: group.orientation,
         count: group.count,
         imposedPages: group.imposedPages,
         data: group.items,
@@ -109,7 +112,7 @@ export function PromoPosterQueueScreen() {
       if (!mountedRef.current) return;
       setResult({
         file,
-        pages: file.pageCount ?? countPosterPages(posters.map((poster) => poster.size), impose),
+        pages: file.pageCount ?? countPosterPages(posters, impose),
         itemIds,
       });
     } catch (error) {
@@ -190,12 +193,14 @@ export function PromoPosterQueueScreen() {
         ) : undefined}
         renderSectionHeader={({ section }) => (
           <View style={styles.groupHeader}>
-            <Text style={styles.groupTitle}>{t("poster.queue.groupTitle", { size: section.size, count: section.count })}</Text>
-            <Text style={styles.groupMeta}>
-              {impose && section.size !== "A4"
-                ? t("poster.queue.groupImposed", { count: section.imposedPages })
-                : t("poster.queue.groupPages", { count: section.count })}
+            <Text style={styles.groupTitle}>
+              {t("poster.queue.groupTitle", {
+                size: section.size,
+                orientation: t(`poster.orientations.${section.orientation}`),
+                count: section.count,
+              })}
             </Text>
+            <Text style={styles.groupMeta}>{groupPagesText(section, impose, t)}</Text>
           </View>
         )}
         renderItem={({ item, index, section }) => {
@@ -357,6 +362,20 @@ export function PromoPosterQueueScreen() {
       </Snackbar>
     </SafeAreaView>
   );
+}
+
+type TranslateFn = (key: string, options?: Record<string, unknown>) => string;
+
+/**
+ * 分组右侧的页数说明：
+ * - 拼版：A3 每张拆 2 页 A4 拼接；A5/A6/A7 拼成若干页 A4；A4 本来就是每张一页。
+ * - 不拼版：每张一页，A3 特别注明是整页 A3（需要 A3 打印机或打印店）。
+ */
+function groupPagesText(section: QueueSection, impose: boolean, t: TranslateFn) {
+  if (impose && section.size === "A3") return t("poster.queue.groupImposedA3", { count: section.imposedPages });
+  if (impose && section.size !== "A4") return t("poster.queue.groupImposed", { count: section.imposedPages });
+  if (!impose && section.size === "A3") return t("poster.queue.groupPagesA3", { count: section.count });
+  return t("poster.queue.groupPages", { count: section.count });
 }
 
 const styles = StyleSheet.create({

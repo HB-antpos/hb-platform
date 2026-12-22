@@ -576,6 +576,10 @@
       "christmas": "圣诞",
       "halloween": "万圣节"
     },
+    "orientations": {
+      "portrait": "竖版",
+      "landscape": "横版"
+    },
     "lowInkHint": "白底黑字，仅标题与短线用彩色；Logo 可按需关闭。",
     "unavailable": {
       "multibuy": "没有进行中的多件促销",
@@ -590,7 +594,7 @@
       "go": "去打印"
     },
     "summary": {
-      "sizeCount": "{{size}} × {{count}}",
+      "sizeCount": "{{size}} {{orientation}} × {{count}}",
       "imposedPages": "拼版后 {{count}} 页 A4",
       "pages": "共 {{count}} 页"
     },
@@ -600,10 +604,12 @@
       "kindLabel": "类型",
       "styleLabel": "风格",
       "sizeLabel": "尺寸",
-      "previewSize": "{{size}} 实际尺寸",
+      "orientationLabel": "方向",
+      "previewSize": "{{size}} {{orientation}} · 实际尺寸",
       "previewMm": "{{width}} × {{height}} mm",
       "previewImpose": "拼版时 {{count}} 张 / A4",
       "previewImposeA4": "每张一页 A4",
+      "previewImposeA3": "拼版时分 {{sheets}} 张 A4 打印，裁切后拼接，成品约 {{width}} × {{height}} mm",
       "previewHint": "实时预览，改下面的内容即更新；以生成的 PDF 为准",
       "titleLabel": "英文品名（印在海报上）",
       "titlePlaceholder": "例如 Stainless Steel Vacuum Flask",
@@ -673,11 +679,13 @@
       "title": "待打印海报",
       "subtitle": "{{count}} 张 · {{pages}}",
       "clear": "清空",
-      "imposeTitle": "小尺寸拼到 A4 纸打印",
-      "imposeDescription": "A5 2 张 / A6 4 张 / A7 8 张一页，带裁切线",
-      "groupTitle": "{{size}} · {{count}} 张",
+      "imposeTitle": "拼版到 A4 纸打印",
+      "imposeDescription": "开：A5 2 张 / A6 4 张 / A7 8 张拼一页，带裁切线；A3 分 2 张 A4 打印，裁切后粘贴拼接。关：每张单独一页，A3 输出整页 A3（用 A3 打印机或交打印店）。",
+      "groupTitle": "{{size}} {{orientation}} × {{count}}",
       "groupImposed": "拼成 {{count}} 页 A4",
+      "groupImposedA3": "拆成 {{count}} 页 A4 拼接",
       "groupPages": "{{count}} 页",
+      "groupPagesA3": "{{count}} 页 A3",
       "itemNumber": "货号 {{value}}",
       "remove": "移除",
       "removed": "已移除 1 张海报",

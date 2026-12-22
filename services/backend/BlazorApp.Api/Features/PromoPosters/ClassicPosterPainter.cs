@@ -24,25 +24,37 @@ internal static class ClassicPosterPainter
     /// <summary>各尺寸版式参数：m 安全白边、b 边框、pad 内边距、bpy/bpx 横幅内边距、K 标签基准字号、n 品名、P 价格上限、wz 信息行、f 页脚字号、sh 斜纹高度、lg logo 高度。</summary>
     internal sealed record Tokens(float W, float H, float M, float B, float Pad, float Bpy, float Bpx, float K, float N, float P, float Wz, float F, float Fpy, float Gap, float Sh, float Lg, bool Short);
 
-    internal static Tokens For(PromoPosterSize size) => size switch
+    /// <summary>A3 沿用 A4 的参数（渲染时整体放大）；横版宽高互换，其余参数不变。</summary>
+    internal static Tokens For(PromoPosterSize size, bool landscape = false)
     {
-        PromoPosterSize.A4 => new(794, 1123, 23, 4, 36, 22, 28, 150, 60, 430, 34, 17, 12, 18, 18, 50, false),
-        PromoPosterSize.A5 => new(559, 794, 19, 3, 24, 15, 20, 104, 40, 290, 25, 13, 9, 12, 13, 36, false),
-        PromoPosterSize.A6 => new(397, 559, 19, 3, 16, 11, 14, 72, 27, 200, 18, 12, 7, 8, 10, 28, false),
-        _ => new(280, 397, 15, 2, 12, 8, 10, 50, 18, 138, 14, 12, 6, 5, 7, 22, true),
-    };
+        Tokens t = size switch
+        {
+            PromoPosterSize.A4 or PromoPosterSize.A3 => new(794, 1123, 23, 4, 36, 22, 28, 150, 60, 430, 34, 17, 12, 18, 18, 50, false),
+            PromoPosterSize.A5 => new(559, 794, 19, 3, 24, 15, 20, 104, 40, 290, 25, 13, 9, 12, 13, 36, false),
+            PromoPosterSize.A6 => new(397, 559, 19, 3, 16, 11, 14, 72, 27, 200, 18, 12, 7, 8, 10, 28, false),
+            _ => new(280, 397, 15, 2, 12, 8, 10, 50, 18, 138, 14, 12, 6, 5, 7, 22, true),
+        };
+        return landscape ? t with { W = t.H, H = t.W } : t;
+    }
 
     private static float R(float v) => MathF.Round(v, MidpointRounding.AwayFromZero);
 
+    private static BaseColor Accent(PromoPosterKind kind) => kind switch
+    {
+        PromoPosterKind.New => Green,
+        PromoPosterKind.Clearance => Ink,
+        _ => Red,
+    };
+
     public static void Paint(PosterCanvas cv, PromoPosterSpec spec)
     {
-        var t = For(spec.Size);
-        var accent = spec.Kind switch
+        var t = For(spec.Size, spec.Landscape);
+        if (spec.Landscape)
         {
-            PromoPosterKind.New => Green,
-            PromoPosterKind.Clearance => Ink,
-            _ => Red,
-        };
+            PaintLandscape(cv, spec, t);
+            return;
+        }
+        var accent = Accent(spec.Kind);
 
         // 卡片内区（边框以内）
         var x0 = t.M + t.B;
@@ -95,12 +107,7 @@ internal static class ClassicPosterPainter
         {
             case PromoPosterKind.Special:
             {
-                var info = new List<InfoItem>();
-                if (spec.SpecialSaving is { } save)
-                {
-                    info.Add(InfoItem.Was(PromoPosterText.Money(spec.WasPrice!.Value)));
-                    info.Add(InfoItem.Pill($"SAVE {PromoPosterText.Money(save)}", Ink, White));
-                }
+                var info = InfoItems(spec);
                 var infoTop = InfoRow(cv, t, info, contentLeft, contentWidth, contentBottom);
                 var priceBottom = info.Count > 0 ? infoTop - MathF.Max(6, R(t.Gap * 0.8f)) : contentBottom;
                 var p = FitPrice(spec.Price, t.P, contentWidth, 0f);
@@ -109,12 +116,7 @@ internal static class ClassicPosterPainter
             }
             case PromoPosterKind.Clearance:
             {
-                var info = new List<InfoItem>();
-                if (spec.ClearancePercentOff is { } pct)
-                {
-                    info.Add(InfoItem.Was(PromoPosterText.Money(spec.WasPrice!.Value)));
-                    info.Add(InfoItem.Pill($"{pct}% OFF", Ink, Yellow));
-                }
+                var info = InfoItems(spec);
                 var infoTop = InfoRow(cv, t, info, contentLeft, contentWidth, contentBottom);
                 var priceBottom = info.Count > 0 ? infoTop - MathF.Max(6, R(t.Gap * 0.8f)) : contentBottom;
                 // 左侧竖排 NOW 标签约占 0.19 个价格字号的宽度
@@ -133,12 +135,7 @@ internal static class ClassicPosterPainter
             }
             case PromoPosterKind.MultiBuy:
             {
-                var info = new List<InfoItem>();
-                if (spec.UnitPrice is { } unit && unit > 0)
-                {
-                    info.Add(InfoItem.Plain($"{PromoPosterText.Money(unit)} EACH"));
-                    if (spec.MultiBuySaving is { } save) info.Add(InfoItem.Pill($"SAVE {PromoPosterText.Money(save)}", Ink, White));
-                }
+                var info = InfoItems(spec);
                 var infoTop = InfoRow(cv, t, info, contentLeft, contentWidth, contentBottom);
                 var dealBottom = info.Count > 0 ? infoTop - MathF.Max(6, R(t.Gap * 0.8f)) : contentBottom;
                 Deal(cv, spec.Quantity, spec.Price, R(t.P * 0.78f), contentLeft, contentWidth, dealBottom, Red);
@@ -148,6 +145,131 @@ internal static class ClassicPosterPainter
 
         // 类型色细框最后画，压在横幅等色块之上；CSS 边框在盒子内侧，描边线居中需内缩半个线宽
         cv.StrokeRect(t.M + t.B / 2, t.M + t.B / 2, t.W - 2 * t.M - t.B, t.H - 2 * t.M - t.B, t.B, accent);
+    }
+
+    /// <summary>
+    /// 横版：左栏放类型横幅、品名、补充信息（WAS / SAVE 等），右栏放大价格并在栏内垂直居中，页脚通栏。
+    /// 两栏以正中为界、各留一个内边距：A3 横版拆成左右两张 A4 时，中缝落在两栏之间，不穿过价格。
+    /// </summary>
+    private static void PaintLandscape(PosterCanvas cv, PromoPosterSpec spec, Tokens t)
+    {
+        var x0 = t.M + t.B;
+        var y0 = t.M + t.B;
+        var cw = t.W - 2 * t.M - 2 * t.B;
+        var ch = t.H - 2 * t.M - 2 * t.B;
+        var top = y0;
+        var bottom = y0 + ch;
+
+        if (spec.Kind == PromoPosterKind.Clearance)
+        {
+            Stripes(cv, t, x0, top, cw);
+            Stripes(cv, t, x0, bottom - t.Sh, cw);
+            top += t.Sh;
+            bottom -= t.Sh;
+        }
+        var bodyTop = top;
+        var colW = cw / 2;
+
+        // 横幅只占左栏
+        top = spec.Kind switch
+        {
+            PromoPosterKind.Special => Band(cv, t, "SPECIAL", x0, top, colW, Red, White),
+            PromoPosterKind.MultiBuy => Band(cv, t, "MULTI-BUY", x0, top, colW, Red, White),
+            PromoPosterKind.Clearance => Band(cv, t, "CLEARANCE", x0, top, colW, Yellow, Ink),
+            _ => NewHead(cv, FitNewHead(t, colW), x0, top),
+        };
+
+        var footerTop = Footer(cv, t, spec, x0, cw, bottom);
+        var contentBottom = footerTop - R(t.Pad * 0.8f);
+
+        // 左栏：品名（A7 最多两行，其余三行）、Mix & match、底部补充信息
+        var left = x0 + t.Pad;
+        var width = colW - 2 * t.Pad;
+        var nameBottom = Name(cv, t, spec.Title, left, top + t.Pad, width, t.Short ? 2 : 3);
+        if (spec.Kind == PromoPosterKind.MultiBuy && spec.MixAndMatch)
+        {
+            MixTag(cv, t, $"Mix & match any {spec.Quantity}", left, nameBottom + t.Gap);
+        }
+        InfoRow(cv, t, InfoItems(spec), left, width, contentBottom);
+
+        // 右栏：价格行盒（行高 0.8）在「正文顶部 + 内边距」到正文底部之间垂直居中
+        var priceLeft = x0 + colW + t.Pad;
+        var priceWidth = colW - 2 * t.Pad;
+        var areaTop = bodyTop + t.Pad;
+        var mid = (areaTop + contentBottom) / 2;
+        var maxP = (contentBottom - areaTop) / 0.8f;
+        switch (spec.Kind)
+        {
+            case PromoPosterKind.Special:
+            {
+                var p = FitPrice(spec.Price, MathF.Min(t.P, maxP), priceWidth, 0f);
+                Price(cv, spec.Price, p, priceLeft, mid + 0.4f * p, Red);
+                break;
+            }
+            case PromoPosterKind.Clearance:
+            {
+                var p = FitPrice(spec.Price, MathF.Min(R(t.P * 0.88f), maxP), priceWidth, 0.19f);
+                var labelSize = MathF.Max(12, R(p * 0.15f));
+                var labelGap = R(p * 0.04f);
+                NowLabel(cv, labelSize, priceLeft, mid - 0.4f * p, 0.8f * p);
+                Price(cv, spec.Price, p, priceLeft + labelSize + labelGap, mid + 0.4f * p, Ink);
+                break;
+            }
+            case PromoPosterKind.New:
+            {
+                var p = FitPrice(spec.Price, MathF.Min(R(t.P * 1.2f), maxP), priceWidth, 0f);
+                Price(cv, spec.Price, p, priceLeft, mid + 0.4f * p, Ink);
+                break;
+            }
+            case PromoPosterKind.MultiBuy:
+            {
+                var p = DealSize(spec.Quantity, spec.Price, MathF.Min(R(t.P * 0.78f), maxP), priceWidth);
+                Deal(cv, spec.Quantity, spec.Price, p, priceLeft, priceWidth, mid + 0.4f * p, Red);
+                break;
+            }
+        }
+
+        cv.StrokeRect(t.M + t.B / 2, t.M + t.B / 2, t.W - 2 * t.M - t.B, t.H - 2 * t.M - t.B, t.B, Accent(spec.Kind));
+    }
+
+    /// <summary>横版新品标签只占左栏：放不下时按比例缩小标签字号。</summary>
+    private static Tokens FitNewHead(Tokens t, float colW)
+    {
+        var k = t.K;
+        while (k > 12 && NewHeadWidth(t with { K = k }) > colW - t.Pad) k -= 2;
+        return t with { K = k };
+    }
+
+    private static float NewHeadWidth(Tokens t)
+    {
+        var tf = R(t.K * 0.92f);
+        var notch = R(t.K * 0.28f);
+        var tagW = t.Bpx + PosterCanvas.TextWidth(Black, tf, "NEW") + t.Bpx + notch;
+        var js = R(tf * 0.42f);
+        var stackW = MathF.Max(PosterCanvas.TextWidth(Black, js, "JUST", 0.02f), PosterCanvas.TextWidth(Black, js, "ARRIVED", 0.02f));
+        return t.Pad + tagW + R(t.Bpx * 0.8f) + stackW;
+    }
+
+    /// <summary>价格下方的补充信息：特价「WAS + SAVE」、清仓「WAS + % OFF」、多件价「单价 EACH + SAVE」，新品没有。</summary>
+    private static List<InfoItem> InfoItems(PromoPosterSpec spec)
+    {
+        var info = new List<InfoItem>();
+        switch (spec.Kind)
+        {
+            case PromoPosterKind.Special when spec.SpecialSaving is { } save:
+                info.Add(InfoItem.Was(PromoPosterText.Money(spec.WasPrice!.Value)));
+                info.Add(InfoItem.Pill($"SAVE {PromoPosterText.Money(save)}", Ink, White));
+                break;
+            case PromoPosterKind.Clearance when spec.ClearancePercentOff is { } pct:
+                info.Add(InfoItem.Was(PromoPosterText.Money(spec.WasPrice!.Value)));
+                info.Add(InfoItem.Pill($"{pct}% OFF", Ink, Yellow));
+                break;
+            case PromoPosterKind.MultiBuy when spec.UnitPrice is { } unit && unit > 0:
+                info.Add(InfoItem.Plain($"{PromoPosterText.Money(unit)} EACH"));
+                if (spec.MultiBuySaving is { } multiSave) info.Add(InfoItem.Pill($"SAVE {PromoPosterText.Money(multiSave)}", Ink, White));
+                break;
+        }
+        return info;
     }
 
     // ---------------------------------------------------------------- 横幅与标题
@@ -191,9 +313,9 @@ internal static class ClassicPosterPainter
         return headTop + MathF.Max(tagH, stackH);
     }
 
-    private static float Name(PosterCanvas cv, Tokens t, string title, float left, float top, float width)
+    private static float Name(PosterCanvas cv, Tokens t, string title, float left, float top, float width, int maxLines = 2)
     {
-        var lines = PosterCanvas.Wrap(title, s => PosterCanvas.TextWidth(Bold, t.N, s), width, 2, balanced: true);
+        var lines = PosterCanvas.Wrap(title, s => PosterCanvas.TextWidth(Bold, t.N, s), width, maxLines, balanced: true);
         for (var i = 0; i < lines.Count; i++)
         {
             cv.Text(Bold, t.N, lines[i], left, PosterCanvas.Baseline(Bold, t.N, 1.1f, top + i * 1.1f * t.N), Ink);
@@ -325,16 +447,24 @@ internal static class ClassicPosterPainter
     }
 
     /// <summary>多件价「3 FOR $10」：件数与金额同为大字，FOR 小字垂直居中；整数金额不显示角分。</summary>
+    /// <summary>多件价字号：不超过上限，且整行不超过可用宽度的 97%。</summary>
+    internal static float DealSize(int quantity, decimal value, float cap, float availableWidth)
+    {
+        var (dollars, cents) = PromoPosterText.SplitPrice(value);
+        var qty = quantity.ToString();
+        var showCents = cents != "00";
+        var unit = PosterCanvas.TextWidth(Black, 1, qty) + 0.12f + PosterCanvas.TextWidth(Black, 0.2f, "FOR", 0.04f)
+            + PosterCanvas.TextWidth(Black, 0.36f, "$") + 0.02f + PosterCanvas.TextWidth(Black, 1, dollars, -0.02f)
+            + (showCents ? 0.035f + PosterCanvas.TextWidth(Black, 0.42f, cents) : 0);
+        return MathF.Min(cap, MathF.Floor(availableWidth * 0.97f / unit));
+    }
+
     internal static void Deal(PosterCanvas cv, int quantity, decimal value, float cap, float left, float availableWidth, float bottom, BaseColor color)
     {
         var (dollars, cents) = PromoPosterText.SplitPrice(value);
         var qty = quantity.ToString();
         var showCents = cents != "00";
-        float Width(float p) =>
-            PosterCanvas.TextWidth(Black, p, qty) + 0.12f * p + PosterCanvas.TextWidth(Black, 0.2f * p, "FOR", 0.04f)
-            + PosterCanvas.TextWidth(Black, 0.36f * p, "$") + 0.02f * p + PosterCanvas.TextWidth(Black, p, dollars, -0.02f)
-            + (showCents ? 0.035f * p + PosterCanvas.TextWidth(Black, 0.42f * p, cents) : 0);
-        var p = MathF.Min(cap, MathF.Floor(availableWidth * 0.97f / Width(1)));
+        var p = DealSize(quantity, value, cap, availableWidth);
 
         var baseline = PosterCanvas.Baseline(Black, p, 0.8f, bottom - 0.8f * p);
         var capH = PosterCanvas.CapHeight(Black, 1);

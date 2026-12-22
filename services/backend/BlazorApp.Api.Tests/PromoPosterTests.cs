@@ -232,6 +232,174 @@ public sealed class PromoPosterTests : IDisposable
         AssertPageSize(reader, 6, 297, 210); // A5 拼版：A4 横向
     }
 
+    // ---------------------------------------------------------------- A3 与横版
+
+    [Fact]
+    public void Parse_A3与方向_未传方向按竖版且无效方向报错()
+    {
+        Assert.Equal(PromoPosterSize.A3, Parse(Item() with { Size = "a3" }).Size);
+        Assert.Equal(PromoPosterOrientation.Portrait, Parse(Item()).Orientation);
+        Assert.Equal(PromoPosterOrientation.Portrait, Parse(Item() with { Orientation = "portrait" }).Orientation);
+        Assert.Equal(PromoPosterOrientation.Landscape, Parse(Item() with { Orientation = " Landscape " }).Orientation);
+        var ex = Assert.Throws<PromoPosterValidationException>(() => Parse(Item() with { Orientation = "sideways" }));
+        Assert.Contains("方向无效", ex.Message);
+    }
+
+    [Fact]
+    public void Render_横版不拼版时页面横放且拼版的行列与纸张朝向和竖版互换()
+    {
+        foreach (var size in Enum.GetValues<PromoPosterSize>())
+        {
+            var spec = Landscape(Spec(PromoPosterKind.Special, PromoPosterStyle.Classic, size));
+            using var single = new PdfReader(PromoPosterPdfRenderer.Render(new[] { spec }, impose: false));
+            var (w, h) = PaperMm(size);
+            AssertPageSize(single, 1, h, w);
+        }
+
+        var specs = new List<PromoPosterSpec>();
+        specs.AddRange(Enumerable.Range(0, 3).Select(_ => Landscape(Spec(PromoPosterKind.Special, PromoPosterStyle.Classic, PromoPosterSize.A5))));
+        specs.AddRange(Enumerable.Range(0, 5).Select(_ => Landscape(Spec(PromoPosterKind.New, PromoPosterStyle.Modern, PromoPosterSize.A6))));
+        specs.AddRange(Enumerable.Range(0, 9).Select(_ => Landscape(Spec(PromoPosterKind.Clearance, PromoPosterStyle.LowInk, PromoPosterSize.A7))));
+        specs.Add(Landscape(Spec(PromoPosterKind.MultiBuy, PromoPosterStyle.Christmas, PromoPosterSize.A4)));
+
+        using var reader = new PdfReader(PromoPosterPdfRenderer.Render(specs, impose: true));
+        // A5 横版 3 张 → 2 页（A4 竖放，上下各 1）；A6 横版 5 张 → 2 页（A4 横放，2×2）；A7 横版 9 张 → 2 页（A4 竖放，2×4）；A4 横版 → 1 页（A4 横放）
+        Assert.Equal(7, reader.NumberOfPages);
+        Assert.Equal(7, PromoPosterPdfRenderer.CountPages(specs, impose: true));
+        var expected = new[] { (210, 297), (210, 297), (297, 210), (297, 210), (210, 297), (210, 297), (297, 210) };
+        for (var i = 0; i < expected.Length; i++) AssertPageSize(reader, i + 1, expected[i].Item1, expected[i].Item2);
+    }
+
+    [Fact]
+    public void Render_同尺寸不同方向分开拼版不混在同一页()
+    {
+        var specs = new List<PromoPosterSpec>
+        {
+            Spec(PromoPosterKind.Special, PromoPosterStyle.Classic, PromoPosterSize.A6) with { Title = "Portrait One" },
+            Landscape(Spec(PromoPosterKind.Special, PromoPosterStyle.Classic, PromoPosterSize.A6) with { Title = "Landscape Only" }),
+            Spec(PromoPosterKind.Special, PromoPosterStyle.Classic, PromoPosterSize.A6) with { Title = "Portrait Two" },
+        };
+
+        var pdf = PromoPosterPdfRenderer.Render(specs, impose: true);
+
+        Assert.Equal(2, PromoPosterPdfRenderer.CountPages(specs, impose: true));
+        using var document = UglyToad.PdfPig.PdfDocument.Open(pdf);
+        Assert.Equal(2, document.NumberOfPages);
+        var page1 = document.GetPage(1).Text;
+        Assert.Contains("Portrait One", page1);
+        Assert.Contains("Portrait Two", page1);
+        Assert.DoesNotContain("Landscape Only", page1);
+        Assert.Contains("Landscape Only", document.GetPage(2).Text);
+    }
+
+    [Theory]
+    [InlineData(PromoPosterOrientation.Portrait)]
+    [InlineData(PromoPosterOrientation.Landscape)]
+    public void Render_A3拼版时每张拆成两页A4_英文拼接说明只印在拼好后看不到的粘贴区或裁掉的白边(PromoPosterOrientation orientation)
+    {
+        var specs = Enum.GetValues<PromoPosterStyle>()
+            .Select(style => Spec(PromoPosterKind.Special, style, PromoPosterSize.A3) with { Orientation = orientation })
+            .ToList();
+
+        var pdf = PromoPosterPdfRenderer.Render(specs, impose: true);
+
+        Assert.Equal(specs.Count * 2, PromoPosterPdfRenderer.CountPages(specs, impose: true));
+        using var reader = new PdfReader(pdf);
+        Assert.Equal(specs.Count * 2, reader.NumberOfPages);
+        var landscape = orientation == PromoPosterOrientation.Landscape;
+        using var document = UglyToad.PdfPig.PdfDocument.Open(pdf);
+        for (var i = 1; i <= reader.NumberOfPages; i++)
+        {
+            // 竖版 A3 用横放的 A4（上下两半），横版 A3 用竖放的 A4（左右两半）
+            if (landscape) AssertPageSize(reader, i, 210, 297);
+            else AssertPageSize(reader, i, 297, 210);
+            var page = document.GetPage(i);
+            var first = i % 2 == 1;
+            var text = page.Text;
+            Assert.Contains("Item K1048", text);
+            Assert.Contains(first ? (landscape ? "1/2 LEFT" : "1/2 TOP") : (landscape ? "2/2 RIGHT" : "2/2 BOTTOM"), text);
+            Assert.Contains(first ? "GLUE AREA" : "CUT ALONG THE DASHED LINE", text);
+
+            // 说明文字直接画在页面上（海报本身在模板里、被裁剪），按 7pt 的小字挑出来。
+            // 拼接方向的坐标：竖版从页顶往下量，横版从页左往右量（毫米）。
+            // 第 1 张：说明在粘贴区 [195, 204]，会被第 2 张盖住；第 2 张：说明在裁掉的白边 [6, 15] 内。
+            var hint = page.Letters.Where(l => !string.IsNullOrWhiteSpace(l.Value) && l.PointSize < 8).ToList();
+            Assert.NotEmpty(hint);
+            var (lo, hi) = first ? (PromoPosterA3Tiler.SeamMm, PromoPosterA3Tiler.SeamMm + PromoPosterA3Tiler.OverlapMm) : (PromoPosterA3Tiler.SafeMm, PromoPosterA3Tiler.CutMm);
+            var safe = PromoPosterA3Tiler.SafeMm * MmToPt;
+            Assert.All(hint, letter =>
+            {
+                var r = letter.GlyphRectangle;
+                var (from, to) = landscape ? (r.Left, r.Right) : (page.Height - r.Top, page.Height - r.Bottom);
+                Assert.InRange(from / MmToPt, lo - .01, hi + .01);
+                Assert.InRange(to / MmToPt, lo - .01, hi + .01);
+                // 横向（另一条轴）也在 6mm 安全边以内，打印机不会吃掉
+                var (cFrom, cTo, cMax) = landscape ? (r.Bottom, r.Top, page.Height) : (r.Left, r.Right, page.Width);
+                Assert.InRange(cFrom, safe, cMax - safe);
+                Assert.InRange(cTo, safe, cMax - safe);
+            });
+        }
+    }
+
+    [Fact]
+    public void Render_A3关闭拼版时每张一整页A3()
+    {
+        var specs = new[]
+        {
+            Spec(PromoPosterKind.Special, PromoPosterStyle.Classic, PromoPosterSize.A3),
+            Landscape(Spec(PromoPosterKind.New, PromoPosterStyle.Modern, PromoPosterSize.A3)),
+        };
+
+        using var reader = new PdfReader(PromoPosterPdfRenderer.Render(specs, impose: false));
+
+        Assert.Equal(2, reader.NumberOfPages);
+        Assert.Equal(2, PromoPosterPdfRenderer.CountPages(specs, impose: false));
+        AssertPageSize(reader, 1, 297, 420);
+        AssertPageSize(reader, 2, 420, 297);
+    }
+
+    [Theory]
+    [InlineData(PromoPosterOrientation.Portrait)]
+    [InlineData(PromoPosterOrientation.Landscape)]
+    public void Render_A3各风格各类型的文字都不压中缝(PromoPosterOrientation orientation)
+    {
+        // 中缝在整张 A3 的正中：竖版是离顶 210mm 的横线，横版是离左 210mm 的竖线；前后 4mm 内不能有文字
+        const float seam = 210 * MmToPt;
+        const float band = 4 * MmToPt;
+        var landscape = orientation == PromoPosterOrientation.Landscape;
+        foreach (var style in Enum.GetValues<PromoPosterStyle>())
+        foreach (var kind in Enum.GetValues<PromoPosterKind>())
+        foreach (var price in new decimal?[] { null, 129.99m })
+        {
+            var spec = Spec(kind, style, PromoPosterSize.A3) with { Orientation = orientation };
+            if (price is { } p) spec = spec with { Price = p, WasPrice = spec.WasPrice.HasValue ? 199.99m : null };
+            using var document = UglyToad.PdfPig.PdfDocument.Open(PromoPosterPdfRenderer.Render(new[] { spec }, impose: false));
+            var page = document.GetPage(1);
+            foreach (var letter in page.Letters.Where(l => !string.IsNullOrWhiteSpace(l.Value)))
+            {
+                var r = letter.GlyphRectangle;
+                var (from, to) = landscape ? (r.Left, r.Right) : (page.Height - r.Top, page.Height - r.Bottom);
+                Assert.False(to > seam - band && from < seam + band, $"{style}/{kind}/{orientation} 的「{letter.Value}」压到中缝");
+            }
+        }
+    }
+
+    [Fact]
+    public void Render_横版各风格各类型各尺寸的文字都在页内且互不重叠()
+    {
+        var failures = new List<string>();
+        foreach (var style in Enum.GetValues<PromoPosterStyle>())
+        foreach (var kind in Enum.GetValues<PromoPosterKind>())
+        foreach (var size in Enum.GetValues<PromoPosterSize>())
+        {
+            var spec = Landscape(Spec(kind, style, size));
+            using var document = UglyToad.PdfPig.PdfDocument.Open(PromoPosterPdfRenderer.Render(new[] { spec }, impose: false));
+            try { AssertPosterTextFits(document.GetPage(1)); }
+            catch (Xunit.Sdk.XunitException e) { failures.Add($"{style}/{kind}/{size}: {e.Message.Split('\n')[0]}"); }
+        }
+        Assert.True(failures.Count == 0, string.Join("\n", failures));
+    }
+
     [Fact]
     public void Render_海报文字可检索且嵌入了字体()
     {
@@ -431,7 +599,7 @@ public sealed class PromoPosterTests : IDisposable
         {
             "price" => Item() with { Price = null },
             "kind" => Item() with { Kind = "bogus" },
-            "size" => Item() with { Size = "A3" },
+            "size" => Item() with { Size = "A2" },
             "style" => Item() with { Style = "retro" },
             _ => Item() with { Title = "   " },
         };
@@ -659,7 +827,8 @@ public sealed class PromoPosterTests : IDisposable
             Assert.InRange(letter.BoundingBox.Bottom, 0, page.Height);
             Assert.InRange(letter.BoundingBox.Top, 0, page.Height);
         });
-        var words = page.GetWords().ToArray();
+        // 「现代」风格的圆形角标是旋转文字，PdfPig 会把它拆成一字一词、外接框天然相交，只比水平排的文字
+        var words = page.GetWords().Where(w => w.Letters.All(l => l.TextOrientation == UglyToad.PdfPig.Content.TextOrientation.Horizontal)).ToArray();
         for (var i = 0; i < words.Length; i++)
         for (var j = i + 1; j < words.Length; j++)
         {
@@ -670,6 +839,8 @@ public sealed class PromoPosterTests : IDisposable
             Assert.False(overlapW > .5 && overlapH > .5, $"词块重叠: {words[i].Text} / {words[j].Text}");
         }
     }
+
+    private static PromoPosterSpec Landscape(PromoPosterSpec spec) => spec with { Orientation = PromoPosterOrientation.Landscape };
 
     /// <summary>与设计稿示例一致的样例数据。</summary>
     private static PromoPosterSpec Spec(PromoPosterKind kind, PromoPosterStyle style, PromoPosterSize size) => kind switch
@@ -702,6 +873,7 @@ public sealed class PromoPosterTests : IDisposable
 
     private static (float W, float H) PaperMm(PromoPosterSize size) => size switch
     {
+        PromoPosterSize.A3 => (297, 420),
         PromoPosterSize.A4 => (210, 297),
         PromoPosterSize.A5 => (148, 210),
         PromoPosterSize.A6 => (105, 148),

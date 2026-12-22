@@ -3,13 +3,16 @@
  * 海报内容全部是英文（后端出 PDF，字体没有中文字形），App 界面文案走 i18n。
  */
 import {
+  isPromoPosterOrientation,
   PROMO_POSTER_KINDS,
+  PROMO_POSTER_ORIENTATIONS,
   PROMO_POSTER_SIZES,
   PROMO_POSTER_STYLES,
   type PromoPosterDefaults,
   type PromoPosterDraft,
   type PromoPosterKind,
   type PromoPosterMultiBuyOffer,
+  type PromoPosterOrientation,
   type PromoPosterPdfRequest,
   type PromoPosterQueueItem,
   type PromoPosterSize,
@@ -24,21 +27,36 @@ export const PROMO_POSTER_TITLE_MAX_LENGTH = 80;
 /** 价格上限：四位整数以内，再大海报数字会被压得过小。 */
 export const PROMO_POSTER_PRICE_MAX = 9999.99;
 
-/** 拼到 A4 时每页可放的张数。 */
-export const PROMO_POSTER_PER_A4: Record<PromoPosterSize, number> = {
+/** 拼到 A4 时每页可放的张数（竖版、横版相同）。A3 不是「每页几张」，见 PROMO_POSTER_A3_SHEETS。 */
+export const PROMO_POSTER_PER_A4: Record<Exclude<PromoPosterSize, "A3">, number> = {
   A4: 1,
   A5: 2,
   A6: 4,
   A7: 8,
 };
 
-/** 成品尺寸（毫米），用于编辑页说明。 */
+/** 拼版时一张 A3 拆成几页 A4 打印（裁切后拼接）。 */
+export const PROMO_POSTER_A3_SHEETS = 2;
+
+/** 成品尺寸（毫米，竖版宽 × 高），用于编辑页说明；横版用 resolvePosterMm 交换宽高。 */
 export const PROMO_POSTER_SIZE_MM: Record<PromoPosterSize, { width: number; height: number }> = {
+  A3: { width: 297, height: 420 },
   A4: { width: 210, height: 297 },
   A5: { width: 148, height: 210 },
   A6: { width: 105, height: 148 },
   A7: { width: 74, height: 105 },
 };
+
+/**
+ * A3 拼版后的大约成品尺寸（毫米，竖版宽 × 高）：两张 A4 各留打印边距与拼接重叠，
+ * 画面整体缩到约 0.9 倍，与后端 PromoPosterA3Tiler 一致。
+ */
+export const PROMO_POSTER_A3_IMPOSED_MM = { width: 267, height: 378 };
+
+/** 按方向给出宽 × 高：横版交换竖版的宽高。 */
+export function resolvePosterMm(mm: { width: number; height: number }, orientation: PromoPosterOrientation) {
+  return orientation === "landscape" ? { width: mm.height, height: mm.width } : { width: mm.width, height: mm.height };
+}
 
 export type PromoPosterAvailability = Record<PromoPosterKind, boolean>;
 
@@ -312,7 +330,7 @@ export function normalizePromoPosterDefaults(raw: unknown): PromoPosterDefaults 
 
 // ---------------------------------------------------------------- 默认草稿
 
-/** 按类型重置价格/日期字段；品名、风格、尺寸保持店员当前选择。 */
+/** 按类型重置价格/日期字段；品名、风格、尺寸、方向保持店员当前选择。 */
 export function applyPosterKind(
   draft: PromoPosterDraft,
   defaults: PromoPosterDefaults,
@@ -379,12 +397,20 @@ export function applyMultiBuyOffer(
 
 export function createPosterDraft(
   defaults: PromoPosterDefaults,
-  options: { kind: PromoPosterKind; style: PromoPosterStyle; size: PromoPosterSize; today: string },
+  options: {
+    kind: PromoPosterKind;
+    style: PromoPosterStyle;
+    size: PromoPosterSize;
+    /** 未指定时按竖版（与旧版本行为一致）。 */
+    orientation?: PromoPosterOrientation;
+    today: string;
+  },
 ): PromoPosterDraft {
   const empty: PromoPosterDraft = {
     kind: options.kind,
     style: options.style,
     size: options.size,
+    orientation: options.orientation ?? "portrait",
     title: defaults.posterTitle,
     price: "",
     wasPrice: "",
@@ -482,6 +508,7 @@ export function buildPosterSpec(draft: PromoPosterDraft, defaults: PromoPosterDe
     kind: draft.kind,
     style: draft.style,
     size: draft.size,
+    orientation: draft.orientation,
     productCode: defaults.productCode,
     itemNumber: defaults.itemNumber,
     title: normalizePosterTitle(draft.title),
@@ -576,40 +603,79 @@ export function resolvePriceMismatch(
 
 // ---------------------------------------------------------------- 队列与拼版
 
-/** PDF 页数：拼版时同尺寸按每页容量向上取整（A4 每页 1 张）；不拼版每张一页。 */
-export function countPosterPages(sizes: readonly PromoPosterSize[], impose: boolean) {
-  if (!impose) return sizes.length;
-  const counts = new Map<PromoPosterSize, number>();
-  for (const size of sizes) counts.set(size, (counts.get(size) ?? 0) + 1);
+/** 决定拼版分组的版式：尺寸 + 方向。 */
+export type PromoPosterLayout = Pick<PromoPosterSpec, "size" | "orientation">;
+
+/** 方向缺失或无效（旧数据）一律按竖版，与后端默认一致。 */
+function orientationOf(layout: { orientation?: unknown }): PromoPosterOrientation {
+  return isPromoPosterOrientation(layout.orientation) ? layout.orientation : "portrait";
+}
+
+function layoutKey(layout: PromoPosterLayout) {
+  return `${layout.size}:${orientationOf(layout)}`;
+}
+
+/** 拼版时同一版式 count 张占用的 A4 页数：A3 每张拆成 2 页 A4；其它按每页容量向上取整。 */
+export function imposedPageCount(size: PromoPosterSize, count: number) {
+  if (size === "A3") return count * PROMO_POSTER_A3_SHEETS;
+  return Math.ceil(count / PROMO_POSTER_PER_A4[size]);
+}
+
+/**
+ * PDF 页数（必须与后端出图一致）：
+ * - 不拼版：每张一页（A3 即整页 A3）。
+ * - 拼版：按「尺寸 + 方向」分组（首次出现顺序，不同组绝不混拼在同一页），
+ *   A3 每张 2 页 A4，A4 每页 1 张，A5 / A6 / A7 每页 2 / 4 / 8 张，竖版横版容量相同。
+ */
+export function countPosterPages(posters: readonly PromoPosterLayout[], impose: boolean) {
+  if (!impose) return posters.length;
+  const counts = new Map<string, { size: PromoPosterSize; count: number }>();
+  for (const poster of posters) {
+    const key = layoutKey(poster);
+    const entry = counts.get(key);
+    if (entry) entry.count += 1;
+    else counts.set(key, { size: poster.size, count: 1 });
+  }
   let pages = 0;
-  for (const [size, count] of counts) pages += Math.ceil(count / PROMO_POSTER_PER_A4[size]);
+  for (const { size, count } of counts.values()) pages += imposedPageCount(size, count);
   return pages;
 }
 
 export interface PromoPosterSizeGroup<T> {
+  /** 分组键（尺寸 + 方向），如 A6:landscape，可直接用作列表 key。 */
+  key: string;
   size: PromoPosterSize;
+  orientation: PromoPosterOrientation;
   count: number;
-  /** 拼版时该尺寸占用的 A4 页数。 */
+  /** 拼版时该组占用的 A4 页数（A3 每张 2 页）。 */
   imposedPages: number;
   items: T[];
 }
 
-/** 按尺寸分组：数量多的在前，数量相同按 A4→A7 顺序。 */
-export function groupPostersBySize<T extends { poster: Pick<PromoPosterSpec, "size"> }>(items: readonly T[]) {
-  const groups = new Map<PromoPosterSize, T[]>();
+/** 按尺寸 + 方向分组（与拼版分组一致）：数量多的在前，数量相同按 A3→A7、竖版→横版顺序。 */
+export function groupPostersBySize<T extends { poster: PromoPosterLayout }>(items: readonly T[]) {
+  const groups = new Map<string, { size: PromoPosterSize; orientation: PromoPosterOrientation; items: T[] }>();
   for (const item of items) {
-    const list = groups.get(item.poster.size) ?? [];
-    list.push(item);
-    groups.set(item.poster.size, list);
+    const key = layoutKey(item.poster);
+    const group = groups.get(key) ?? { size: item.poster.size, orientation: orientationOf(item.poster), items: [] };
+    group.items.push(item);
+    groups.set(key, group);
   }
   return [...groups.entries()]
-    .map(([size, list]): PromoPosterSizeGroup<T> => ({
-      size,
-      count: list.length,
-      imposedPages: Math.ceil(list.length / PROMO_POSTER_PER_A4[size]),
-      items: list,
+    .map(([key, group]): PromoPosterSizeGroup<T> => ({
+      key,
+      size: group.size,
+      orientation: group.orientation,
+      count: group.items.length,
+      imposedPages: imposedPageCount(group.size, group.items.length),
+      items: group.items,
     }))
-    .sort((a, b) => b.count - a.count || PROMO_POSTER_SIZES.indexOf(a.size) - PROMO_POSTER_SIZES.indexOf(b.size));
+    .sort(
+      (a, b) =>
+        b.count - a.count
+        || PROMO_POSTER_SIZES.indexOf(a.size) - PROMO_POSTER_SIZES.indexOf(b.size)
+        || PROMO_POSTER_ORIENTATIONS.indexOf(a.orientation) - PROMO_POSTER_ORIENTATIONS.indexOf(b.orientation),
+    );
 }
 
 export type QueueAdditionResult = "ok" | "full" | "storeConflict";
@@ -623,7 +689,7 @@ export function resolveQueueAddition(items: readonly Pick<PromoPosterQueueItem, 
   return items.length >= PROMO_POSTER_QUEUE_LIMIT ? "full" : "ok";
 }
 
-/** 生成 PDF 请求体：按类型只保留后端需要的字段。 */
+/** 生成 PDF 请求体：按类型只保留后端需要的字段；方向每张都显式传（小写字符串）。 */
 export function buildPromoPosterPdfRequest(
   storeCode: string,
   impose: boolean,
@@ -639,6 +705,7 @@ export function buildPromoPosterPdfRequest(
         kind: poster.kind,
         style: poster.style,
         size: poster.size,
+        orientation: orientationOf(poster),
         productCode: poster.productCode,
         itemNumber: poster.itemNumber,
         title: poster.title,
@@ -678,6 +745,8 @@ export interface PromoPosterQueueSnapshot {
   items: PromoPosterQueueItem[];
   style: PromoPosterStyle;
   size: PromoPosterSize;
+  /** 编辑页上次选的方向，与风格、尺寸一样记住。 */
+  orientation: PromoPosterOrientation;
   impose: boolean;
   showLogo: boolean;
 }
@@ -686,6 +755,7 @@ export const DEFAULT_PROMO_POSTER_QUEUE_SNAPSHOT: PromoPosterQueueSnapshot = {
   items: [],
   style: "classic",
   size: "A6",
+  orientation: "portrait",
   impose: true,
   showLogo: true,
 };
@@ -705,6 +775,8 @@ function normalizeStoredSpec(raw: unknown): PromoPosterSpec | null {
     kind,
     style,
     size,
+    // 旧版本保存的条目没有方向，或回滚后写入了无法识别的值：一律按竖版恢复，不丢弃条目。
+    orientation: orientationOf(record),
     productCode,
     itemNumber: asString(record.itemNumber).trim(),
     title,
@@ -744,6 +816,7 @@ export function normalizeStoredQueueSnapshot(raw: unknown): PromoPosterQueueSnap
     items,
     style: isPromoPosterStyle(record.style) ? record.style : DEFAULT_PROMO_POSTER_QUEUE_SNAPSHOT.style,
     size: isPromoPosterSize(record.size) ? record.size : DEFAULT_PROMO_POSTER_QUEUE_SNAPSHOT.size,
+    orientation: orientationOf(record),
     impose: typeof record.impose === "boolean" ? record.impose : DEFAULT_PROMO_POSTER_QUEUE_SNAPSHOT.impose,
     // 无待打印条目即为新批次；旧快照缺少开关时也默认显示 Logo。
     showLogo: items.length > 0 && typeof record.showLogo === "boolean" ? record.showLogo : true,
