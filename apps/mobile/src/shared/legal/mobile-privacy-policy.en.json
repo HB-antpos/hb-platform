@@ -1,10 +1,10 @@
 {
-  "policyVersion": "2026-08-01",
+  "policyVersion": "2026-12-22",
   "language": "en",
   "title": "Mobile App Privacy Policy",
   "subtitle": "Hot Bargain employee and store-device app",
   "effectiveDateLabel": "Effective date",
-  "effectiveDate": "1 August 2026",
+  "effectiveDate": "22 December 2026",
   "summary": "This policy explains how HOT BARGAIN INTERNATIONAL PTY LTD (we, us or our) handles personal information when employees and authorised store devices use this app. Please read it before using the app.",
   "organization": {
     "label": "Responsible entity",
@@ -35,6 +35,9 @@
         "Financial and payroll details: bank account, pay, superannuation and other payment or financial information.",
         "Device and location information: device identifiers, hardware identifier, system device number, IP/network information, and precise location collected while the app is in use, when an employee scans the store QR code to clock in or out, signs in, or opens the app while on shift.",
         "Photos, video, audio and business content: employee records and evidence, product or inventory photos, advertising images or videos, audio contained in selected videos, barcode or QR input, and submitted form content.",
+        "Chat and intercom: text, image and voice messages you send in group or private chats, read status, and intercom voice while you hold the talk button. Intercom voice is relayed live and is not recorded; we keep only who spoke, the store, the time and the duration.",
+        "Voice and video calls: sound and video are relayed live during the call and are not recorded; we keep only who called whom, the time, the outcome and the duration.",
+        "Work email: if you connect a mailbox or are given access to a store mailbox, the app shows and sends its email. Email stays in the original mailbox. We store the mailbox address, the sign-in password in encrypted form, and a record of each email sent from the app (sender, recipients, subject, time and result), but not the email body or attachments.",
         "Usage and diagnostics: app version, operating system, feature activity, errors, crashes, performance and security diagnostic logs."
       ]
     },
@@ -49,6 +52,7 @@
         "Support employee profiles, rostering, attendance, leave, payroll and other employment processes.",
         "Verify location at login or attendance events, record location when the app is opened during a shift for attendance records, and support safety and attendance auditing.",
         "Provide store, inventory, order, advertising, printing, scanning and other business functions.",
+        "Let employees communicate for work through chat, intercom, calls and email, and deliver related notifications.",
         "Prevent misuse, diagnose faults, maintain security and reliability, and meet legal obligations."
       ]
     },
@@ -56,11 +60,13 @@
       "id": "permissions",
       "title": "4. Device permissions",
       "paragraphs": [
-        "The app requests system permissions only when a related feature needs them. You can withdraw permissions in iOS Settings, but the related feature may stop working."
+        "The app requests system permissions only when a related feature needs them. You can withdraw permissions in your device settings, but the related feature may stop working."
       ],
       "items": [
-        "Camera: scan barcodes or QR codes and capture inventory, employee-profile, leave-evidence and muted advertising video content.",
-        "Photos: select employee records, business attachments and advertising images or videos; a selected video may contain audio.",
+        "Camera: scan barcodes or QR codes and capture inventory, employee-profile, leave-evidence, chat-image and muted advertising video content, and show you to colleagues on video calls.",
+        "Photos: select employee records, business attachments, chat images and advertising images or videos; a selected video may contain audio.",
+        "Microphone: record a voice message, talk on the store intercom while you hold the talk button, and talk during a voice or video call. The app does not use the microphone at other times.",
+        "Notifications and background audio: deliver messages and incoming calls, and play intercom or call audio while the screen is locked. You can turn the intercom off in the app.",
         "Location: verify login or attendance location. The app reads precise location only while it is open, when an employee signs in, scans the store QR code to clock in or out, or opens the app or returns to it while on shift; it does not collect location in the background.",
         "Bluetooth or local connections: discover, connect to and use store printers on authorised devices."
       ]
@@ -70,6 +76,8 @@
       "title": "5. Sharing information",
       "paragraphs": [
         "We make necessary information available to the employer, authorised administrators and relevant business personnel according to their duties and permissions. Service providers that support hosting, storage, notifications, technical support or diagnostics may also process information only on our instructions and for agreed purposes. We require them to protect personal information with safeguards at least equivalent to those described in this policy.",
+        "Group chat messages are visible to group members. Authorised head-office administrators can also view group chats, including groups they have not joined; viewing a group they have not joined is logged. Private chats are not shown in the app to anyone except the two participants. We may retrieve private chat records only when needed to handle a complaint or meet a legal requirement, and each retrieval is logged.",
+        "Notifications are delivered through Expo, Apple and Google and may include the sender name and message content. If you choose to translate a chat message or email, the selected text is sent to Anthropic, an AI service provider, to produce the translation. Please do not translate identity documents, bank details or health information.",
         "We may also disclose necessary information when required by law, to protect people or systems, to resolve disputes, or to maintain lawful rights."
       ],
       "items": []
@@ -78,7 +86,7 @@
       "id": "overseas",
       "title": "6. Overseas processing",
       "paragraphs": [
-        "Personal information may be processed in Singapore by service providers supporting the app. Before this occurs, we take reasonable steps to ensure that the information receives protection consistent with this policy and applicable privacy law."
+        "Personal information may be processed in Singapore and the United States by service providers supporting the app. Chat records, images and voice messages are stored in Singapore. Call audio and video are relayed through a server in Sydney, Australia. Text you choose to translate is sent to a provider in the United States and stored there, and may be processed in other countries. Notification providers may process notification content in the United States and other countries where they operate. Before this occurs, we take reasonable steps to ensure that the information receives protection consistent with this policy and applicable privacy law."
       ],
       "items": []
     },
@@ -95,6 +103,7 @@
       "title": "8. Retention and security",
       "paragraphs": [
         "We retain information according to business, employment, payroll, tax, audit, security and statutory record requirements. Information that is no longer needed is deleted or de-identified where practicable. The period varies by record category and applicable law.",
+        "Chat text is kept for 12 months, and chat images and voice messages for 90 days. Call and intercom records are kept for 30 days. Backup copies may remain for up to a further 30 days. Text sent for translation is normally deleted by the translation provider within 30 days. We may keep specific records longer when needed for a complaint, investigation or legal requirement.",
         "We use access controls, transmission safeguards, audit logging and other reasonable measures appropriate to the sensitivity of the information. No storage or transmission method can guarantee absolute security."
       ],
       "items": []
