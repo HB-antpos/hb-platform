@@ -21,13 +21,21 @@ public enum PromoPosterStyle
     Halloween,
 }
 
-/// <summary>纸张尺寸。</summary>
+/// <summary>纸张尺寸。A3 放在最后，已有尺寸的枚举数值保持不变。</summary>
 public enum PromoPosterSize
 {
     A4,
     A5,
     A6,
     A7,
+    A3,
+}
+
+/// <summary>海报方向：竖版 / 横版。旧客户端不传时按竖版处理。</summary>
+public enum PromoPosterOrientation
+{
+    Portrait,
+    Landscape,
 }
 
 /// <summary>海报编辑页默认值（GET promo-posters/defaults）。</summary>
@@ -70,7 +78,7 @@ public sealed class PromoPosterPdfRequest
 {
     public string? StoreCode { get; set; }
 
-    /// <summary>小尺寸（A5/A6/A7）是否拼到 A4 纸并画裁切线。</summary>
+    /// <summary>拼版：小尺寸（A5/A6/A7）拼到 A4 纸并画裁切线；A3 拆成两张 A4 连打后拼接。关闭时每张海报按实际纸张尺寸单独一页（A3 即整页 A3）。</summary>
     public bool Impose { get; set; } = true;
 
     /// <summary>是否在海报页脚显示门店 Logo；旧客户端未传时默认显示。</summary>
@@ -85,6 +93,10 @@ public sealed record PromoPosterItemRequest
     public string? Kind { get; set; }
     public string? Style { get; set; }
     public string? Size { get; set; }
+
+    /// <summary>portrait（竖版，默认）/ landscape（横版）。</summary>
+    public string? Orientation { get; set; }
+
     public string? ProductCode { get; set; }
     public string? ItemNumber { get; set; }
     public string? Title { get; set; }
@@ -117,9 +129,12 @@ public sealed record PromoPosterSpec(
     bool MixAndMatch,
     DateTime? ValidFrom,
     DateTime? ValidTo,
-    DateTime? InStoreSince
+    DateTime? InStoreSince,
+    PromoPosterOrientation Orientation = PromoPosterOrientation.Portrait
 )
 {
+    public bool Landscape => Orientation == PromoPosterOrientation.Landscape;
+
     /// <summary>特价省多少钱；原价不高于现价时不显示。</summary>
     public decimal? SpecialSaving => WasPrice.HasValue && WasPrice.Value > Price ? WasPrice.Value - Price : null;
 
@@ -169,6 +184,7 @@ public static class PromoPosterRequestParser
         var kind = ParseKind(item.Kind, index);
         var style = ParseStyle(item.Style, index);
         var size = ParseSize(item.Size, index);
+        var orientation = ParseOrientation(item.Orientation, index);
 
         var title = NormalizeTitle(item.Title);
         if (title.Length == 0) throw new PromoPosterValidationException($"第 {index} 张海报缺少英文品名");
@@ -221,7 +237,8 @@ public static class PromoPosterRequestParser
             kind == PromoPosterKind.MultiBuy && item.MixAndMatch,
             kind is PromoPosterKind.Special or PromoPosterKind.MultiBuy ? item.ValidFrom?.Date : null,
             kind is PromoPosterKind.Special or PromoPosterKind.MultiBuy ? item.ValidTo?.Date : null,
-            kind == PromoPosterKind.New ? item.InStoreSince?.Date : null
+            kind == PromoPosterKind.New ? item.InStoreSince?.Date : null,
+            orientation
         );
     }
 
@@ -261,11 +278,20 @@ public static class PromoPosterRequestParser
     private static PromoPosterSize ParseSize(string? value, int index) =>
         (value ?? string.Empty).Trim().ToUpperInvariant() switch
         {
+            "A3" => PromoPosterSize.A3,
             "A4" => PromoPosterSize.A4,
             "A5" => PromoPosterSize.A5,
             "A6" => PromoPosterSize.A6,
             "A7" => PromoPosterSize.A7,
             _ => throw new PromoPosterValidationException($"第 {index} 张海报的尺寸无效"),
+        };
+
+    private static PromoPosterOrientation ParseOrientation(string? value, int index) =>
+        (value ?? string.Empty).Trim().ToLowerInvariant() switch
+        {
+            "" or "portrait" => PromoPosterOrientation.Portrait,
+            "landscape" => PromoPosterOrientation.Landscape,
+            _ => throw new PromoPosterValidationException($"第 {index} 张海报的方向无效"),
         };
 }
 

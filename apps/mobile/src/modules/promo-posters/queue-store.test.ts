@@ -8,9 +8,11 @@ type ModuleLoader = (request: string, parent: unknown, isMain: boolean) => unkno
 test("整批 Logo 设置恢复、持久化、部分打印和新批次重置", async () => {
   const item: PromoPosterQueueItem = {
     id: "saved", storeCode: "S1", productName: "Paper", addedAt: "2026-09-21",
-    poster: { kind: "special", style: "christmas", size: "A4", productCode: "P1", itemNumber: "HB038-003", title: "PURPLE SHREDDED PAPER", price: 2.5 },
+    poster: { kind: "special", style: "christmas", size: "A4", orientation: "portrait", productCode: "P1", itemNumber: "HB038-003", title: "PURPLE SHREDDED PAPER", price: 2.5 },
   };
-  let saved: unknown = { items: [item], style: "christmas", size: "A4", impose: true, showLogo: false };
+  // 模拟旧版本保存的快照：条目和快照本身都没有方向字段。
+  const { orientation: _legacyOmitted, ...legacyPoster } = item.poster;
+  let saved: unknown = { items: [{ ...item, poster: legacyPoster }], style: "christmas", size: "A4", impose: true, showLogo: false };
   const moduleWithLoader = Module as unknown as { _load: ModuleLoader };
   const originalLoad = moduleWithLoader._load;
   const loadModule = createRequire(__filename);
@@ -31,6 +33,8 @@ test("整批 Logo 设置恢复、持久化、部分打印和新批次重置", as
     assert.equal(store.getState().style, "christmas", "恢复保存的圣诞批次风格");
     assert.equal(store.getState().items.length, 1);
     assert.equal(store.getState().items[0].poster.style, "christmas", "恢复保存的圣诞海报风格");
+    assert.equal(store.getState().orientation, "portrait", "旧快照没有方向时记住的方向为竖版");
+    assert.equal(store.getState().items[0].poster.orientation, "portrait", "旧条目没有方向时按竖版恢复");
     store.getState().setShowLogo(true);
     await new Promise<void>((resolve) => setImmediate(resolve));
     assert.equal((saved as { showLogo: boolean }).showLogo, true);
@@ -75,6 +79,25 @@ test("整批 Logo 设置恢复、持久化、部分打印和新批次重置", as
     await new Promise<void>((resolve) => setImmediate(resolve));
     assert.equal((saved as { showLogo: boolean }).showLogo, true);
     assert.deepEqual((saved as { items: unknown[] }).items, [], "清空节日队列真实落盘为空");
+
+    // 方向：与尺寸一样记住上次选择；每张海报各自带方向并真实落盘。
+    store.getState().setSize("A3");
+    store.getState().setOrientation("landscape");
+    store.getState().add({ storeCode: "S2", productName: "Paper", poster: { ...item.poster, size: "A3", orientation: "landscape" } });
+    store.getState().add({ storeCode: "S2", productName: "Paper", poster: { ...item.poster, size: "A6", orientation: "portrait" } });
+    assert.equal(store.getState().orientation, "landscape");
+    assert.equal(store.getState().size, "A3");
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    const persisted = saved as { size: string; orientation: string; items: PromoPosterQueueItem[] };
+    assert.equal(persisted.size, "A3", "A3 尺寸真实持久化");
+    assert.equal(persisted.orientation, "landscape", "记住的方向真实持久化");
+    assert.deepEqual(
+      persisted.items.map((entry) => [entry.poster.size, entry.poster.orientation]),
+      [["A3", "landscape"], ["A6", "portrait"]],
+      "每张海报的方向各自落盘",
+    );
+    store.getState().clear();
+    assert.equal(store.getState().orientation, "landscape", "清空队列不重置记住的方向");
   } finally {
     moduleWithLoader._load = originalLoad;
   }
