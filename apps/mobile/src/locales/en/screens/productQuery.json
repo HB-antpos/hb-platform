@@ -576,6 +576,10 @@
       "christmas": "Christmas",
       "halloween": "Halloween"
     },
+    "orientations": {
+      "portrait": "Portrait",
+      "landscape": "Landscape"
+    },
     "lowInkHint": "White paper, black text, with colour only in the heading and short rule. Turn off the logo if preferred.",
     "unavailable": {
       "multibuy": "no active multi-buy promotion",
@@ -590,7 +594,7 @@
       "go": "Print"
     },
     "summary": {
-      "sizeCount": "{{size}} × {{count}}",
+      "sizeCount": "{{size}} {{orientation}} × {{count}}",
       "imposedPages": "{{count}} A4 page(s) combined",
       "pages": "{{count}} page(s)"
     },
@@ -600,10 +604,12 @@
       "kindLabel": "Type",
       "styleLabel": "Style",
       "sizeLabel": "Size",
-      "previewSize": "{{size}} actual size",
+      "orientationLabel": "Layout",
+      "previewSize": "{{size}} {{orientation}} · actual size",
       "previewMm": "{{width}} × {{height}} mm",
       "previewImpose": "{{count}} per A4 sheet when combined",
       "previewImposeA4": "One per A4 page",
+      "previewImposeA3": "When combined, prints on {{sheets}} A4 sheets that are trimmed and joined; finished size about {{width}} × {{height}} mm",
       "previewHint": "Live preview updates as you edit; the PDF is final",
       "titleLabel": "English name (printed)",
       "titlePlaceholder": "e.g. Stainless Steel Vacuum Flask",
@@ -673,11 +679,13 @@
       "title": "Posters to print",
       "subtitle": "{{count}} poster(s) · {{pages}}",
       "clear": "Clear",
-      "imposeTitle": "Print small sizes on A4 sheets",
-      "imposeDescription": "2 × A5 / 4 × A6 / 8 × A7 per page, with cut marks",
-      "groupTitle": "{{size}} · {{count}}",
+      "imposeTitle": "Combine onto A4 sheets",
+      "imposeDescription": "On: 2 × A5 / 4 × A6 / 8 × A7 per page, with cut marks; A3 prints on 2 A4 sheets to trim and glue together. Off: one poster per page; A3 comes out as one full A3 page (for an A3 printer or print shop).",
+      "groupTitle": "{{size}} {{orientation}} × {{count}}",
       "groupImposed": "{{count}} A4 page(s)",
+      "groupImposedA3": "{{count}} A4 page(s) to join",
       "groupPages": "{{count}} page(s)",
+      "groupPagesA3": "{{count}} A3 page(s)",
       "itemNumber": "Item no. {{value}}",
       "remove": "Remove",
       "removed": "Removed 1 poster",
