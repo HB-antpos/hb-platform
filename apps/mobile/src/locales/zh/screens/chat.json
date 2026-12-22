@@ -626,6 +626,7 @@
   "direct": {
     "newTitle": "发起私聊",
     "openCard": "联系 {{name}}",
+    "openChat": "和 {{name}} 私聊",
     "headOffice": "总部",
     "storesAndMore": "{{store}} 等 {{count}} 家店",
     "peopleCount": "{{count}} 人",

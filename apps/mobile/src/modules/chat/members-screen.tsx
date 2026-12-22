@@ -1,8 +1,9 @@
-// 全部成员：点一个人弹出「发消息 / 通话」的卡片；店长及以上可以移人、禁言。调走的人会标出来，不会自动移出。
+// 全部成员：点一个人直接进和他的私聊，点电话弹出「发消息 / 通话」的卡片；店长及以上可以移人、禁言。调走的人会标出来，不会自动移出。
 import { useMemo, useState } from "react";
 import { Alert, FlatList, Pressable, StyleSheet, Text, View } from "react-native";
 import { useRouter, type Href } from "expo-router";
 import { MaterialCommunityIcons } from "@expo/vector-icons";
+import { Snackbar } from "react-native-paper";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { useAppTranslation } from "@/shared/i18n/use-app-translation";
 import { HB_COLORS, HB_SPACING } from "@/shared/theme/tokens";
@@ -11,7 +12,7 @@ import { CallPersonSheet } from "./call-person-sheet";
 import { chatApi } from "./client";
 import { sortMembers } from "./directory";
 import { titleOf } from "./display";
-import { useCanDirect, useChatCache, useChatMe, useDirectPeople, useMyGuid } from "./hooks";
+import { useCanDirect, useChatCache, useChatMe, useMyGuid } from "./hooks";
 import { ConversationPage, useAction } from "./manage-page";
 import { isSameUser } from "./messages";
 import { describeMuteUntil, isMuteActive, listMemberActions } from "./mute";
@@ -20,6 +21,7 @@ import { buildChatAddMembersHref, buildChatCallPeopleHref } from "./routes";
 import type { ConversationDetail, ConversationMember } from "./types";
 import { ChatTag, HeaderButton, PersonAvatar, SearchBox } from "./ui";
 import { useCallPeople, useCanCall } from "./use-call";
+import { useNoAccessPeople, useOpenDirect } from "./use-direct";
 
 export function ChatMembersScreen() {
   const { t } = useAppTranslation("chat");
@@ -62,11 +64,8 @@ function MemberList({ detail: { conversation, members } }: { detail: Conversatio
   const maxInCall = useChatMe().data?.callMaxParticipants ?? 2;
   // 没开通群聊的人发不了消息，显示成灰的。
   const canDirect = useCanDirect();
-  const directPeople = useDirectPeople(canDirect).data;
-  const unreachable = useMemo(
-    () => new Set(canDirect ? directPeople?.filter((person) => !person.canMessage).map((person) => person.userGuid.toLowerCase()) : []),
-    [canDirect, directPeople],
-  );
+  const unreachable = useNoAccessPeople();
+  const { open: openDirect, errorKey, clearError } = useOpenDirect((href) => router.push(href));
   const [cardGuid, setCardGuid] = useState<string | null>(null);
   const cardMember = cardGuid ? members.find((member) => isSameUser(member.userGuid, cardGuid)) : undefined;
   const now = new Date();
@@ -120,15 +119,16 @@ function MemberList({ detail: { conversation, members } }: { detail: Conversatio
           const mute = item.mute && isMuteActive(item.mute, now) ? item.mute : null;
           const mine = isSameUser(item.userGuid, myGuid);
           const grey = !mine && unreachable.has(item.userGuid.toLowerCase());
-          const opensCard = !mine && !grey && (canDirect || canCall);
+          // 私聊没开放时，点人还是弹出打电话的卡片。
+          const pressable = !mine && !grey && (canDirect || canCall);
           return (
             <View style={styles.row}>
               <Pressable
-                accessible={opensCard}
-                accessibilityRole={opensCard ? "button" : undefined}
-                accessibilityLabel={opensCard ? t("direct.openCard", { name: item.displayName }) : undefined}
-                disabled={!opensCard}
-                onPress={() => setCardGuid(item.userGuid)}
+                accessible={pressable}
+                accessibilityRole={pressable ? "button" : undefined}
+                accessibilityLabel={pressable ? t(canDirect ? "direct.openChat" : "direct.openCard", { name: item.displayName }) : undefined}
+                disabled={!pressable}
+                onPress={() => (canDirect ? void openDirect(item.userGuid) : setCardGuid(item.userGuid))}
                 style={({ pressed }) => [styles.person, pressed && styles.pressed]}
               >
                 <View style={grey && styles.grey}>
@@ -198,6 +198,7 @@ function MemberList({ detail: { conversation, members } }: { detail: Conversatio
         />
       ) : null}
       {toast}
+      <Snackbar visible={errorKey !== null} duration={3000} onDismiss={clearError}>{errorKey ? t(errorKey) : ""}</Snackbar>
     </>
   );
 }
