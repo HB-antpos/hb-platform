@@ -61,6 +61,8 @@ const ATTENDANCE_CONTEXT_ROUTE_NAMES = new Set([
   // 工时统计与其单人明细、申请假期都是考勤子页，继续高亮「考勤」。
   "attendance-hours",
   "attendance-hours-detail",
+  "attendance-overtime",
+  "attendance-overtime-shifts",
   "attendance-leave",
   "attendance-leave-paid",
 ]);
@@ -114,11 +116,12 @@ function resolveActivePrimaryKey(routeName: string | undefined): PrimaryNavigati
 }
 
 // 全屏作业页：PDA 小屏上底部留给页面自己的操作栏（如“完成拣货”），不显示全局底栏。
+// 创建 / 修改加班页底部是固定的提交、撤销按钮；选班次页没有，仍显示全局底栏。
 // 申请假期的两个子页底部有固定的提交按钮，与拣货一样隐藏一级导航，避免按钮被压住。
 // 扫码打包同样是 PDA 全屏作业（底部是「封箱并打印标签」等操作栏）。
 // 设备管家的策略编辑底部是「未保存 N 处 / 核对并保存」栏；开通新平板的填写页底部是「生成开通码」按钮。
 // 收银屏消息的三个页面底部都是固定按钮（发新消息 / 发送到 N 台设备 / 撤回消息 · 再发一次），整个栈都不显示全局底栏。
-const FULL_SCREEN_TASK_ROUTE_PREFIXES = ["/warehouse-picking", "/packing", "/warehouse-packing", "/attendance-leave", "/attendance-leave-paid", "/device-agent/policy", "/device-agent/enroll", "/pos-messages"] as const;
+const FULL_SCREEN_TASK_ROUTE_PREFIXES = ["/warehouse-picking", "/packing", "/warehouse-packing", "/attendance-leave", "/attendance-leave-paid", "/attendance-overtime", "/device-agent/policy", "/device-agent/enroll", "/pos-messages"] as const;
 
 export function shouldHidePrimaryTabBar(pathname: string | null | undefined) {
   if (!pathname) return false;
