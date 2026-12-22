@@ -100,11 +100,17 @@ assert.equal(
 assert.equal(
   validateAttendanceOvertimeApproval({
     candidateMinutes: 60,
-    approvedMinutes: 20,
+    approvedMinutes: 23,
     action: "approve",
-    remark: "Not supported",
+    remark: "Left at 5:23",
   }),
-  "invalidIncrement",
+  null,
+  "批准分钟精确到 1 分钟，不再要求 15 的倍数",
+);
+assert.equal(
+  validateAttendanceOvertimeApproval({ candidateMinutes: 60, approvedMinutes: 0, action: "approve", remark: "None" }),
+  "outOfRange",
+  "一分钟都不批应走拒绝",
 );
 assert.equal(
   validateAttendanceOvertimeApproval({
@@ -148,6 +154,8 @@ assert.equal(getAttendanceApprovalErrorKey("NO_SHOW_RESOLVED"), "approvals.board
 assert.equal(getAttendanceApprovalErrorKey("NO_SHOW_REJECT_NOT_ALLOWED"), "approvals.board.noShow.rejectNotAllowed");
 assert.equal(getAttendanceApprovalErrorKey("MISSING_CLOCK_OUT_RESOLVED"), undefined, "其他错误码沿用后端文案");
 assert.equal(getAttendanceApprovalErrorKey(undefined), undefined);
+assert.equal(getAttendanceApprovalErrorKey("OVERTIME_APPROVAL_STALE"), "approvals.board.overtimeStaleError");
+assert.equal(shouldRefreshAfterApprovalError("OVERTIME_APPROVAL_STALE"), true, "旧加班待审已被系统取消，要刷新列表");
 assert.equal(shouldRefreshAfterApprovalError("NO_SHOW_RESOLVED"), true);
 assert.equal(shouldRefreshAfterApprovalError("NO_SHOW_REJECT_NOT_ALLOWED"), false);
 assert.equal(buildAttendanceApprovalReviewRequest({ approvalGuid: "ns", remark: "" }).reviewRemark, undefined, "确认缺勤备注可空");

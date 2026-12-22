@@ -462,6 +462,7 @@ function normalizeApproval(raw: ApiRecord): AttendanceApproval {
     submittedAt: asOptionalString(pick(raw, "submittedAt", "SubmittedAt", "createdAt", "CreatedAt")),
     candidateOvertimeMinutes: asOptionalNumber(pick(raw, "candidateOvertimeMinutes", "CandidateOvertimeMinutes")),
     approvedOvertimeMinutes: asOptionalNumber(pick(raw, "approvedOvertimeMinutes", "ApprovedOvertimeMinutes")),
+    isManagerCreated: asBoolean(pick(raw, "isManagerCreated", "IsManagerCreated")),
     adjustment: isRecord(pick(raw, "adjustment", "Adjustment"))
       ? normalizeAttendancePunchAdjustment(pick(raw, "adjustment", "Adjustment"))
       : undefined,

@@ -405,13 +405,13 @@ export function PunchAdjustmentCard({
                       delta: preview.workedMinutesDelta,
                     })}
                   </Text>
-                  <Text variant="bodySmall">
-                    {t("adjustment.previewOvertime", {
-                      before: preview.existingSession?.candidateOvertimeMinutes ?? 0,
-                      after: preview.proposedSession.candidateOvertimeMinutes ?? 0,
-                      delta: preview.candidateOvertimeMinutesDelta,
-                    })}
-                  </Text>
+                  {preview.outsideScheduleMinutesDelta ? (
+                    <Text variant="bodySmall">
+                      {t("adjustment.previewOutside", {
+                        delta: `${preview.outsideScheduleMinutesDelta > 0 ? "+" : ""}${preview.outsideScheduleMinutesDelta}`,
+                      })}
+                    </Text>
+                  ) : null}
                   {preview.proposedSession.hasMissingClockOut ? (
                     <Text variant="bodySmall" style={styles.exceptionText}>
                       {t("today.timeline.missingClockOut")}

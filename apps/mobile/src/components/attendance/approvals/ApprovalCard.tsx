@@ -169,11 +169,17 @@ export function ApprovalCard({
     if (item.sourceType === "Overtime") {
       const minutes = processed ? item.approvedOvertimeMinutes ?? 0 : item.candidateOvertimeMinutes ?? 0;
       return (
-        <Text variant="bodyLarge" style={styles.bodyLine}>
-          {processed
-            ? t("approvals.board.overtimeApprovedLine", { candidate: item.candidateOvertimeMinutes ?? 0, approved: minutes })
-            : t("approvals.board.overtimeCardLine", { minutes })}
-        </Text>
+        <>
+          <Text variant="bodyLarge" style={styles.bodyLine}>
+            {processed
+              ? t("approvals.board.overtimeApprovedLine", { candidate: item.candidateOvertimeMinutes ?? 0, approved: minutes })
+              : t("approvals.board.overtimeCardLine", { minutes })}
+          </Text>
+          {/* 待审时 reviewRemark 是申请原因；已处理的在卡片底部统一显示。 */}
+          {!processed && item.isManagerCreated && item.reviewRemark ? (
+            <Text variant="bodyMedium" style={styles.bodySecondary}>{t("approvals.board.reasonLine", { reason: item.reviewRemark })}</Text>
+          ) : null}
+        </>
       );
     }
     if (item.sourceType === "MealBreak" && item.mealClaim) {

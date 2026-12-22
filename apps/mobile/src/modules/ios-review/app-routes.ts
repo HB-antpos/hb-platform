@@ -81,6 +81,8 @@ interface ReviewAttendanceQrAuthorization {
 interface ReviewAttendanceRouteState {
   authorizations: Map<string, ReviewAttendanceQrAuthorization>;
   punchResults: Map<string, JsonRecord>;
+  /** 创建加班页的假班次；加班只存在这里，退出审核模式即清空。 */
+  overtimeShifts?: JsonRecord[];
 }
 
 interface AppRouteStateHolder {
@@ -3738,6 +3740,7 @@ function buildReviewAttendanceSession(
     earlyOvertimeMinutes: roundReviewOvertime(earlyActual),
     lateOvertimeMinutes: roundReviewOvertime(lateActual),
     overtimeRawMinutes: earlyActual + lateActual,
+    outsideScheduleMinutes: earlyActual + lateActual,
     candidateOvertimeMinutes:
       roundReviewOvertime(earlyActual) + roundReviewOvertime(lateActual),
   };
@@ -3807,6 +3810,7 @@ function prepareReviewPunchAdjustment(
       validationMessage,
       workedMinutesDelta: 0,
       candidateOvertimeMinutesDelta: 0,
+      outsideScheduleMinutesDelta: 0,
       wouldAutoApprove: false,
     },
   });
@@ -3895,6 +3899,9 @@ function prepareReviewPunchAdjustment(
     candidateOvertimeMinutesDelta:
       (proposedSession?.candidateOvertimeMinutes ?? 0)
       - (existingSession?.candidateOvertimeMinutes ?? 0),
+    outsideScheduleMinutesDelta:
+      (proposedSession?.outsideScheduleMinutes ?? 0)
+      - (existingSession?.outsideScheduleMinutes ?? 0),
     wouldAutoApprove: true,
   };
   return {
@@ -3904,6 +3911,40 @@ function prepareReviewPunchAdjustment(
     originalPunchIndex,
     proposedPunch,
   };
+}
+
+const IOS_REVIEW_OVERTIME_MAX_MINUTES = 240;
+
+/** 两个已下班的假班次：昨天晚走 45 分钟（提示可创建加班），前天按时下班（选员工后才列出）。 */
+function createReviewOvertimeShifts(today: string): JsonRecord[] {
+  const build = (daysAgo: number, clockOut: string, outsideScheduleMinutes: number): JsonRecord => {
+    const date = new Date(`${today}T00:00:00Z`);
+    date.setUTCDate(date.getUTCDate() - daysAgo);
+    return {
+      scheduleGuid: `review-overtime-schedule-${daysAgo}`,
+      storeCode: "REV001",
+      userGuid: "review-staff",
+      userName: "Demo Staff",
+      workDate: toDateOnly(date),
+      scheduleStart: "09:00",
+      scheduleEnd: "17:00",
+      segments: [
+        { start: "09:00", end: "13:00", isAutoClockOut: false },
+        { start: "13:30", end: clockOut, isAutoClockOut: false },
+      ],
+      workedMinutes: 450 + outsideScheduleMinutes,
+      outsideScheduleMinutes,
+      earlyOutsideMinutes: 0,
+      lateOutsideMinutes: outsideScheduleMinutes,
+      overtimeMinutes: 0,
+      paidMinutes: 450,
+      canCreateOvertime: true,
+      suggestOvertime: outsideScheduleMinutes > 0,
+      isPeriodLocked: false,
+      overtimes: [],
+    };
+  };
+  return [build(1, "17:45", 45), build(2, "17:00", 0)];
 }
 
 function registerAttendanceRoutes(
@@ -4441,6 +4482,92 @@ function registerAttendanceRoutes(
       return { data: { success: true } };
     },
   );
+  // 店长创建加班：审核账号有「审核管理分店考勤」权限，入口可见，四个接口都要能走通。
+  const overtimeShifts = () => {
+    const routeState = attendanceState();
+    routeState.overtimeShifts ??= createReviewOvertimeShifts(state().today);
+    return routeState.overtimeShifts;
+  };
+  const failOvertime = (code: string): never => {
+    throw Object.assign(new Error(code), { code });
+  };
+  const previewOvertime = (payload: JsonRecord) => {
+    const shift = overtimeShifts().find((item) => item.scheduleGuid === payload.scheduleGuid)
+      ?? failOvertime("SCHEDULE_NOT_FOUND");
+    const minutes = Number(payload.minutes);
+    if (!Number.isInteger(minutes) || minutes < 1) failOvertime("INVALID_OVERTIME_MINUTES");
+    const overtimes = shift.overtimes as JsonRecord[];
+    const replaced = overtimes.find((item) => item.approvalGuid === payload.replaceApprovalGuid);
+    if (payload.replaceApprovalGuid && !replaced) failOvertime("OVERTIME_NOT_FOUND");
+    const otherOvertimeMinutes = Number(shift.overtimeMinutes) - Number(replaced?.minutes ?? 0);
+    const maxMinutes = IOS_REVIEW_OVERTIME_MAX_MINUTES - otherOvertimeMinutes;
+    if (minutes > maxMinutes) failOvertime("OVERTIME_LIMIT_EXCEEDED");
+    return {
+      shift,
+      replaced,
+      preview: {
+        previewRevision: `review-overtime-${shift.scheduleGuid}-${shift.overtimeMinutes}-${minutes}`,
+        scheduleGuid: shift.scheduleGuid,
+        minutes,
+        outsideScheduleMinutes: shift.outsideScheduleMinutes,
+        otherOvertimeMinutes,
+        maxMinutes,
+        paidMinutesBefore: shift.paidMinutes,
+        paidMinutesAfter: 450 + otherOvertimeMinutes + minutes,
+        exceedsPunch: otherOvertimeMinutes + minutes > Number(shift.outsideScheduleMinutes),
+        requiresApproval: false,
+      },
+    };
+  };
+  const setShiftOvertimes = (shift: JsonRecord, overtimes: JsonRecord[]) => {
+    const total = overtimes.reduce((sum, item) => sum + Number(item.minutes), 0);
+    shift.overtimes = overtimes;
+    shift.overtimeMinutes = total;
+    shift.paidMinutes = 450 + total;
+    shift.suggestOvertime = Number(shift.outsideScheduleMinutes) > 0 && overtimes.length === 0;
+  };
+  register(transport, ["GET"], "/react/v1/attendance/managed/overtime/shifts", ({ query }) => {
+    const matches = (item: JsonRecord, key: string) => !query.get(key) || item[key] === query.get(key);
+    const from = query.get("fromDate");
+    const to = query.get("toDate");
+    return {
+      data: clone(overtimeShifts().filter((item) =>
+        matches(item, "storeCode")
+        && matches(item, "userGuid")
+        && matches(item, "scheduleGuid")
+        && (!from || String(item.workDate) >= from)
+        && (!to || String(item.workDate) <= to))),
+    };
+  });
+  register(transport, ["POST"], "/react/v1/attendance/managed/overtime/preview", ({ body }) => ({
+    data: previewOvertime(asRecord(body)).preview,
+  }));
+  register(transport, ["POST"], "/react/v1/attendance/managed/overtime", ({ body }) => {
+    const payload = asRecord(body);
+    const reason = String(payload.reason ?? "").trim();
+    if (!reason) failOvertime("REASON_REQUIRED");
+    const { shift, replaced, preview } = previewOvertime(payload);
+    if (payload.previewRevision !== preview.previewRevision) failOvertime("OVERTIME_PREVIEW_STALE");
+    const record: JsonRecord = {
+      approvalGuid: nextId(state(), "review-overtime"),
+      minutes: preview.minutes,
+      status: "Approved",
+      reason,
+      createdByName: "App Review Demo",
+      createdAt: dataStore.getNow().toISOString(),
+      isManagerCreated: true,
+    };
+    setShiftOvertimes(shift, [...(shift.overtimes as JsonRecord[]).filter((item) => item !== replaced), record]);
+    return { data: clone(record) };
+  });
+  register(transport, ["POST"], "/react/v1/attendance/managed/overtime/revoke", ({ body }) => {
+    const approvalGuid = asRecord(body).approvalGuid;
+    const shift = overtimeShifts().find((item) =>
+      (item.overtimes as JsonRecord[]).some((record) => record.approvalGuid === approvalGuid))
+      ?? failOvertime("OVERTIME_NOT_FOUND");
+    setShiftOvertimes(shift, (shift.overtimes as JsonRecord[]).filter((record) => record.approvalGuid !== approvalGuid));
+    return { data: true };
+  });
   register(transport, ["GET"], "/react/v1/attendance/schedules/week", () => ({
     data: clone(state().schedules),
   }));

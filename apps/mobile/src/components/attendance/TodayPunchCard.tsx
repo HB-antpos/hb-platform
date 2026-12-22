@@ -190,7 +190,7 @@ export function TodayPunchCard({
   const lastRealClockOut = [...allSegments].reverse().find((segment) => segment.clockOut && !segment.clockOut.isSystemAutoClockOut)?.clockOut;
   const paidTotal = allSessions.reduce((sum, session) => sum + (session.paidMinutes ?? session.workedMinutes ?? 0), 0);
   const breakTotal = allSessions.reduce((sum, session) => sum + (session.breakMinutes ?? 0), 0);
-  const overtimeTotal = allSessions.reduce((sum, session) => sum + (session.overtime.approvedMinutes || session.overtime.candidateMinutes), 0);
+  const overtimeTotal = allSessions.reduce((sum, session) => sum + session.overtime.approvedMinutes, 0);
   const mealDeductionTotal = allSessions.reduce((sum, session) => sum + (session.mealDeductionMinutes ?? 0), 0);
   const isOnBreak = mealPanel?.kind === "onBreak";
   const heroVariant = status === "readyToClockOut" || isOnBreak ? "working" : status === "readyToClockIn" && allowPunch ? "before" : "summary";
@@ -625,7 +625,7 @@ export function TodayPunchCard({
                   </View>
                   <View style={styles.summaryTile}>
                     <Text variant="titleMedium" style={styles.tabularText}>
-                      {formatDuration(session.overtime.approvedMinutes || session.overtime.candidateMinutes)}
+                      {formatDuration(session.overtime.approvedMinutes)}
                     </Text>
                     <Text variant="labelSmall" style={styles.muted}>{t("today.summary.overtime")}</Text>
                   </View>
@@ -650,13 +650,10 @@ export function TodayPunchCard({
                     ].filter(Boolean).join(" · ")}
                   </Text>
                 ) : null}
-                {(session.overtime.rawMinutes > 0 ||
-                  session.overtime.candidateMinutes > 0 ||
-                  session.overtime.approvedMinutes > 0) ? (
+                {/* 只写已生效的加班；超出排班但没创建加班的时间不计薪，不给员工看，免得误会。 */}
+                {session.overtime.approvedMinutes > 0 ? (
                   <Text variant="bodySmall" style={styles.muted}>
                     {t("today.timeline.overtimeSummary", {
-                      raw: session.overtime.rawMinutes,
-                      candidate: session.overtime.candidateMinutes,
                       approved: session.overtime.approvedMinutes,
                     })}
                   </Text>

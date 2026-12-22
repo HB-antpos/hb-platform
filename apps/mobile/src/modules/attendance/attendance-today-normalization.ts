@@ -247,6 +247,7 @@ function normalizeScheduleBase(raw: ApiRecord): AttendanceSchedule {
     overtimeApprovalStatus: asOptionalString(
       pick(raw, "overtimeApprovalStatus", "OvertimeApprovalStatus", "adjustmentStatus", "AdjustmentStatus"),
     ),
+    outsideScheduleMinutes: asOptionalNumber(pick(raw, "outsideScheduleMinutes", "OutsideScheduleMinutes")),
     leaveType: asOptionalString(pick(raw, "leaveType", "LeaveType")),
     leaveGuid: asOptionalString(pick(raw, "leaveGuid", "LeaveGuid")),
     // 用餐与计薪工时：旧后端不返回时全部为 undefined，界面不出现用餐相关内容。
