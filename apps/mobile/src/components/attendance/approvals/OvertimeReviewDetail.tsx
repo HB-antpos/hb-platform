@@ -1,26 +1,26 @@
 import { useEffect, useMemo, useState } from "react";
-import { Pressable, StyleSheet, View } from "react-native";
+import { StyleSheet, View } from "react-native";
 import { ActivityIndicator, Button, Icon, Text, TextInput } from "react-native-paper";
 import { useQuery } from "@tanstack/react-query";
 import { getManagedAttendanceRecords } from "@/modules/attendance/api";
 import { validateAttendanceOvertimeApproval } from "@/modules/attendance/attendance-approval";
 import {
   buildApprovalTimeline,
-  defaultOvertimeMinutes,
   formatClockMinutes,
   formatDurationMinutes,
-  listOvertimeMinuteOptions,
   resolveWorkDateTier,
 } from "@/modules/attendance/approval-board";
+import { parseOvertimeDuration, splitOvertimeDuration } from "@/modules/attendance/manager-overtime";
 import type { AttendanceApproval, AttendanceApprovalPayload } from "@/modules/attendance/types";
 import { useAppTranslation } from "@/shared/i18n/use-app-translation";
 import { HB_COLORS, HB_RADIUS, HB_SPACING } from "@/shared/theme/tokens";
 import { ApprovalTimelineBar } from "./ApprovalTimelineBar";
 import { ApprovalDetailFrame, DetailCard, OVERTIME_TONE, PersonAvatar } from "./approval-ui";
+import { OvertimeDurationInput } from "../overtime/OvertimeDurationInput";
 import { useApprovalDateLabels } from "./use-approval-labels";
 
 /**
- * 加班审核详情：排班与实际打卡叠在一条时间轴上，批准分钟只能选 15 的倍数；
+ * 加班审核详情：排班与实际打卡叠在一条时间轴上，批准分钟精确到 1 分钟，最多到申请的分钟；
  * 少批或拒绝必须写备注（沿用 validateAttendanceOvertimeApproval 的现有规则）。
  */
 export function OvertimeReviewDetail({
@@ -46,12 +46,12 @@ export function OvertimeReviewDetail({
   const { weekdayDate, tierLabel } = useApprovalDateLabels();
   const workDate = approval.workDate?.slice(0, 10) ?? "";
   const candidate = approval.candidateOvertimeMinutes ?? 0;
-  const [minutes, setMinutes] = useState(defaultOvertimeMinutes(candidate));
+  const [duration, setDuration] = useState(() => splitOvertimeDuration(candidate));
   const [remark, setRemark] = useState("");
   const [error, setError] = useState("");
 
   useEffect(() => {
-    setMinutes(defaultOvertimeMinutes(candidate));
+    setDuration(splitOvertimeDuration(candidate));
     setRemark("");
     setError("");
   }, [approval.approvalGuid, candidate]);
@@ -65,7 +65,7 @@ export function OvertimeReviewDetail({
   const session = recordsQuery.data?.find((item) => item.scheduleGuid === approval.sourceGuid);
   const timeline = useMemo(() => (session ? buildApprovalTimeline(session) : undefined), [session]);
   const tier = workDate ? resolveWorkDateTier(workDate, approval.holidayName ?? session?.holidayName) : "weekday";
-  const options = listOvertimeMinuteOptions(candidate);
+  const minutes = parseOvertimeDuration(duration.hours, duration.minutes) ?? 0;
   const scheduledMinutes = timeline?.schedule ? timeline.schedule.end - timeline.schedule.start : undefined;
   const workedMinutes = session?.workedMinutes
     ?? timeline?.segments.reduce((sum, segment) => sum + (segment.durationMinutes ?? 0), 0);
@@ -113,8 +113,11 @@ export function OvertimeReviewDetail({
               {tier !== "weekday" ? <Text variant="bodySmall" style={styles.tierText}>{` · ${tierLabel(tier)}`}</Text> : null}
             </Text>
           </View>
-          <Text variant="bodySmall" style={styles.muted}>{t("approvals.board.systemGenerated")}</Text>
+          <Text variant="bodySmall" style={styles.muted}>{t(approval.isManagerCreated ? "approvals.board.selfRequested" : "approvals.board.systemGenerated")}</Text>
         </View>
+        {approval.isManagerCreated && approval.reviewRemark ? (
+          <Text variant="bodyMedium">{t("approvals.board.reasonLine", { reason: approval.reviewRemark })}</Text>
+        ) : null}
       </DetailCard>
 
       <DetailCard
@@ -181,27 +184,18 @@ export function OvertimeReviewDetail({
 
       <DetailCard
         title={t("approvals.board.approveMinutesTitle")}
-        aside={session?.earlyOvertimeMinutes !== undefined || session?.lateOvertimeMinutes !== undefined
-          ? t("approvals.board.overtimeSplit", { early: session?.earlyOvertimeMinutes ?? 0, late: session?.lateOvertimeMinutes ?? 0 })
-          : t("approvals.board.roundTo15")}
+        aside={session?.outsideScheduleMinutes !== undefined
+          ? t("approvals.board.outsideSchedule", { minutes: session.outsideScheduleMinutes })
+          : undefined}
       >
-        <View style={styles.optionGrid}>
-          {options.map((option) => {
-            const selected = option === minutes;
-            return (
-              <Pressable
-                key={option}
-                accessibilityRole="radio"
-                accessibilityState={{ selected, disabled: !canReview }}
-                disabled={!canReview}
-                onPress={() => { setMinutes(option); setError(""); }}
-                style={[styles.option, selected ? styles.optionSelected : null]}
-              >
-                <Text variant="titleMedium" style={[styles.tabular, selected ? styles.optionSelectedText : null]}>{option}</Text>
-              </Pressable>
-            );
-          })}
-        </View>
+        <OvertimeDurationInput
+          value={duration}
+          onChange={(value) => { setDuration(value); setError(""); }}
+          leadingOptions={[{ kind: "requested", minutes: candidate }]}
+          maxMinutes={candidate}
+          disabled={!canReview || isBusy}
+          error={minutes < 1 || minutes > candidate}
+        />
         <TextInput
           mode="outlined"
           dense
@@ -223,18 +217,6 @@ const styles = StyleSheet.create({
   gapRow: { alignItems: "center", flexDirection: "row", gap: 4, paddingLeft: 52, paddingVertical: 2 },
   gapText: { color: HB_COLORS.success },
   muted: { color: HB_COLORS.textSecondary },
-  option: {
-    alignItems: "center",
-    borderColor: HB_COLORS.outline,
-    borderRadius: HB_RADIUS.control,
-    borderWidth: 1,
-    flexBasis: "22%",
-    flexGrow: 1,
-    paddingVertical: HB_SPACING.sm,
-  },
-  optionGrid: { flexDirection: "row", flexWrap: "wrap", gap: HB_SPACING.xs },
-  optionSelected: { backgroundColor: "#EFF8FF", borderColor: "#1570EF", borderWidth: 2 },
-  optionSelectedText: { color: "#175CD3", fontWeight: "700" },
   personBody: { flex: 1, minWidth: 0 },
   personRow: { alignItems: "center", flexDirection: "row", gap: HB_SPACING.sm },
   primaryButton: { flex: 1.8 },

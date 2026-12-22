@@ -60,6 +60,8 @@ const EXISTING_REAL_PAGE_FILES = [
   "app/(shell)/reports.tsx",
   "app/(shell)/attendance-personal.tsx",
   "app/(shell)/attendance-management.tsx",
+  "app/(shell)/attendance-overtime.tsx", // 创建 / 修改 / 撤销某个班次的加班
+  "app/(shell)/attendance-overtime-shifts.tsx", // 创建加班：选员工和班次
   "app/(shell)/users/index.tsx",
   "app/(shell)/staff/[userGuid].tsx", // 旧员工详情：已改成重定向壳（保留文件，旧入口 / 书签 / 推送仍可用）
   "app/(shell)/users/[userGuid]/index.tsx", // 统一人员详情（店长版 / 管理员版）
@@ -124,8 +126,8 @@ async function assertFileExists(relativePath: string) {
 async function run() {
   assert.equal(
     EXISTING_REAL_PAGE_FILES.length,
-    67,
-    "导航改版前的真实业务页面必须全部保留（人员管理合并新增 users/[userGuid]/index、login-records、edit、profile 四页，员工通知新增 users/notices/index、send 两页，收银屏消息新增 pos-messages/index、new、detail 三页，群聊新增 chat/index、room、new、info、members、add-members 六页，邮件新增 mail/index、read、compose 三页）"
+    69,
+    "导航改版前的真实业务页面必须全部保留（人员管理合并新增 users/[userGuid]/index、login-records、edit、profile 四页，员工通知新增 users/notices/index、send 两页，收银屏消息新增 pos-messages/index、new、detail 三页，群聊新增 chat/index、room、new、info、members、add-members 六页，邮件新增 mail/index、read、compose 三页，加班新增 attendance-overtime、attendance-overtime-shifts 两页）"
   );
   await Promise.all(EXISTING_REAL_PAGE_FILES.map(assertFileExists));
   await assertFileExists("app/(shell)/workbench.tsx");
@@ -141,7 +143,7 @@ async function run() {
 
   assert.equal(
     EXISTING_REAL_PAGE_FILES.filter((path) => path.startsWith("app/(shell)/")).length,
-    65,
+    67,
     "除认证和隐私政策外，所有真实业务页面（含详情）都必须位于 Shell Stack"
   );
   await assert.rejects(

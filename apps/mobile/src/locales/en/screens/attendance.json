@@ -111,7 +111,7 @@
       "finalClockOutStatusOnly": "Final clock-out: {{status}}",
       "onBreak": "On break",
       "overtimeTitle": "Overtime",
-      "overtimeSummary": "Recorded {{raw}} min · potential {{candidate}} min · approved {{approved}} min",
+      "overtimeSummary": "Overtime {{approved}} min",
       "statusWithDuration": "{{status}} {{duration}}",
       "duration": {
         "minutes": "{{minutes}} min",
@@ -311,8 +311,7 @@
       }
     },
     "overtimeValidation": {
-      "outOfRange": "Approved overtime must be between 0 and the potential overtime.",
-      "invalidIncrement": "Approved overtime must be a multiple of 15 minutes.",
+      "outOfRange": "Approved overtime must be between 1 minute and the requested minutes.",
       "remarkRequired": "A review note is required when reducing or rejecting overtime."
     },
     "filterAll": "All",
@@ -406,8 +405,8 @@
       "autoTime": "{{time}} auto",
       "reasonLine": "Reason: {{reason}}",
       "approve": "Approve",
-      "overtimeCardLine": "{{minutes}} min over the roster. Choose how much to approve.",
-      "overtimeApprovedLine": "{{candidate}} min claimed, {{approved}} min approved",
+      "overtimeCardLine": "{{minutes}} min overtime requested",
+      "overtimeApprovedLine": "{{candidate}} min requested, {{approved}} min approved",
       "openDetail": {
         "overtime": "Review timeline",
         "missingClockOut": "Enter actual finish time",
@@ -442,11 +441,9 @@
       "gapCountsAsMeal": "{{minutes}} min gap, counted as 1 meal break",
       "statSchedule": "Roster",
       "statWorked": "Worked",
-      "statCandidate": "Possible overtime",
+      "statCandidate": "Requested",
       "minutesValue": "{{minutes}} min",
       "approveMinutesTitle": "Minutes to approve",
-      "overtimeSplit": "Early {{early}} + late {{late}}, in 15-min steps",
-      "roundTo15": "In 15-min steps",
       "remarkWhenReduced": "Note (required if less than {{minutes}} min)",
       "approveMinutes": "Approve {{minutes}} min",
       "storeTime": "Store time",
@@ -568,7 +565,10 @@
         "openDetailA11y": "View {{name}}'s punches that day",
         "remarkOptional": "Review note (optional)",
         "current": "This one"
-      }
+      },
+      "selfRequested": "Manager request",
+      "outsideSchedule": "Clocked {{minutes}} min outside roster",
+      "overtimeStaleError": "This overtime request is no longer valid. The list has been refreshed"
     }
   },
   "holidayManagement": {
@@ -913,7 +913,6 @@
     "preview": "Preview changes",
     "previewTitle": "Review before saving",
     "previewWorked": "Worked: {{before}} → {{after}} min ({{delta}})",
-    "previewOvertime": "Potential overtime: {{before}} → {{after}} min ({{delta}})",
     "directApplyNotice": "Saving will apply this correction immediately.",
     "pendingNotice": "Your manager needs to approve this request.",
     "saveDirect": "Save and apply",
@@ -952,7 +951,8 @@
       "shiftChanged": "Shift changed",
       "other": "Other"
     },
-    "tileTitle": "Missed a punch?"
+    "tileTitle": "Missed a punch?",
+    "previewOutside": "Outside roster: {{delta}} min (not paid)"
   },
   "datePicker": {
     "selectDate": "Select date",
@@ -1426,5 +1426,80 @@
     "nextShift": "Next shift {{start}}–{{end}}",
     "nextShiftDraft": "Draft · counts once the manager publishes",
     "nextShiftPublished": "Published"
+  },
+  "managerOvertime": {
+    "notAllowed": "You don't have permission to add overtime",
+    "noStore": "Choose a store first",
+    "title": "Add overtime",
+    "editTitle": "Edit overtime",
+    "detailTitle": "Overtime",
+    "legendUnpaid": "Orange is outside the roster: {{detail}}. Not paid",
+    "legendCreated": "Orange is outside the roster: {{detail}}. {{overtime}} min paid as overtime",
+    "durationTitle": "Overtime length",
+    "durationHint": "Enter any length, up to {{duration}}",
+    "durationInvalid": "Enter between 1 min and {{duration}}",
+    "hoursUnit": "h",
+    "minutesUnit": "min",
+    "duration": {
+      "minutes": "{{minutes}} min",
+      "hours": "{{count}} h",
+      "hoursMinutes": "{{hours}} h {{minutes}} min"
+    },
+    "quick": {
+      "early": "Early {{duration}}",
+      "late": "Left late {{duration}}",
+      "total": "Total {{duration}}",
+      "requested": "As requested {{duration}}"
+    },
+    "reasonTitle": "Reason (required)",
+    "reasonPlaceholder": "e.g. Stayed late to receive a delivery",
+    "reason": "Reason",
+    "paidHours": "Paid hours",
+    "exceedsPunch": "Clocked time is only {{minutes}} min outside the roster, less than the overtime entered. You can continue if this is right.",
+    "effectiveHint": "Takes effect straight away. You can edit or remove it until the pay period is submitted.",
+    "needsApprovalHint": "This is your own overtime. It is paid only after someone else with permission approves it.",
+    "create": "Add {{duration}} overtime",
+    "save": "Save as {{duration}}",
+    "saveEmpty": "Save",
+    "submit": "Submit {{duration}} for approval",
+    "saved": "Overtime is now in effect",
+    "savedPending": "Submitted for approval",
+    "statusTitle": "Status",
+    "statusEffective": "In effect",
+    "statusPending": "Pending",
+    "statInSchedule": "Rostered",
+    "statOvertime": "Overtime",
+    "statPaid": "Paid",
+    "createdBy": "Added by",
+    "legacyRecord": "Approved under the old rules. Can't be edited",
+    "edit": "Edit",
+    "revoke": "Remove overtime",
+    "revokeConfirmTitle": "Remove overtime?",
+    "revokeConfirmMessage": "This {{duration}} of overtime will no longer be paid.",
+    "tagOutside": "{{minutes}} min outside roster, not paid",
+    "tagOvertime": "Overtime {{minutes}} min",
+    "tagPending": "Overtime pending {{minutes}} min",
+    "picker": {
+      "employeeA11y": "Choose a staff member",
+      "suggested": "Outside roster",
+      "suggestedHint": "Shifts in the last 28 days clocked outside the roster with no overtime added. For any other shift, choose a staff member first.",
+      "employeeHint": "This staff member's shifts in the last 28 days that can have overtime.",
+      "suggestedEmpty": "No shifts outside the roster in the last 28 days",
+      "employeeEmpty": "No shifts available for overtime"
+    },
+    "errors": {
+      "reasonRequired": "Enter a reason for the overtime",
+      "reasonTooLong": "Keep the reason to 300 characters",
+      "invalidMinutes": "The overtime length is not valid",
+      "shiftNotFound": "This shift can't be found. It may have been changed",
+      "shiftIncomplete": "This shift doesn't have complete clock-in and clock-out times yet, so overtime can't be added",
+      "notEditable": "This overtime has changed. Check the latest details",
+      "limitExceeded": "Overtime for one shift can't be more than 4 hours in total",
+      "pendingExists": "This shift already has overtime waiting for approval",
+      "previewStale": "Clock times or overtime just changed. Hours were recalculated, so check them and submit again",
+      "periodLocked": "This pay period is locked. Overtime can't be added, edited or removed",
+      "previewFailed": "Couldn't work out paid hours. Try again",
+      "revokeFailed": "Couldn't remove the overtime. Try again"
+    }
   }
 }
