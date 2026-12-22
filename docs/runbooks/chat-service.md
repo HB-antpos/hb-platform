@@ -304,7 +304,7 @@ scripts/ci/with-chat-postgres.sh dotnet test services/backend/BlazorApp.Chat.Tes
 
 方案：`docs/plans/2026-12-16-chat-direct-message.md`。两个人之间的聊天，走的还是群聊这一套表和接口，没有新的服务和端口，主后台不用改。
 
-> 状态：12-16 已部署，**只给测试店 1042 开**，正在用真手机试。律师确认怎么告知员工之前，不开别的店。
+> 状态：12-16 已部署，先只给测试店 1042 开。12-22 用户定：安卓正式版 1.0.18 发布时取消「只开 1042」的限制，所有店都开（`HBCHAT_DIRECT_STORE_CODES` 留空），不再等律师确认。能用的人仍以「使用群聊」权限为准。
 
 ### 部署时要多做的
 
