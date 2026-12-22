@@ -70,7 +70,7 @@ import { setTranslateOn, useTranslatePrefs } from "./translate-prefs";
 import { NoticeSheet, useTranslateIntro } from "./translate-views";
 import { translationMenuOf, type TranslationTarget } from "./translation";
 import type { AttachmentFile, ChatMessage, ChatPerson, ChatReply, ConversationDetail, PendingMessage } from "./types";
-import { ChatHeader, ChatPage, ChatTag, ConnectionBar, HeaderButton } from "./ui";
+import { ChatHeader, ChatPage, ChatTag, ConnectionBar, ConversationAvatar, HeaderButton } from "./ui";
 import { useCanCall } from "./use-call";
 import { useIntercomActions, useRoomIntercom } from "./use-intercom";
 import { useMessageJump } from "./use-message-jump";
@@ -464,6 +464,7 @@ function ChatRoom({ conversationId, onBack }: { conversationId: string; onBack: 
     <KeyboardAvoidingView style={styles.fill} behavior={Platform.OS === "ios" ? "padding" : undefined}>
       <ChatHeader
         title={conversation ? titleOf(t, conversation) : t("title")}
+        avatar={conversation && !peer ? <ConversationAvatar conversation={conversation} size={36} /> : undefined}
         tag={directBlock === "peerDisabled" ? <ChatTag tone="plain" label={t("direct.disabledTag")} /> : undefined}
         subtitle={
           peer

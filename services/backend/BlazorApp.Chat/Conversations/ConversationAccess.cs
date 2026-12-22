@@ -47,6 +47,9 @@ internal sealed record ConversationAccess(
     /// <summary>置顶和取消置顶：能管这个群的人。被禁言期间不行，不然可以把话挂到顶上。</summary>
     public bool CanPin(DateTimeOffset now) => CanManage && !IsMuted(now);
 
+    /// <summary>换群图标：能管这个群的人。公司公告的图标是固定的。</summary>
+    public bool CanSetIcon => CanManage && Kind is ConversationKinds.Store or ConversationKinds.Group;
+
     /// <summary>
     /// 能不能禁言这个人：能管这个群，并且自己的角色等级比对方高（同级也不行，和主后台改账号的规则一致）。
     /// 店长不能禁言总部的人，不管等级数字怎么配。公告群只有总部能发，不做按人禁言。

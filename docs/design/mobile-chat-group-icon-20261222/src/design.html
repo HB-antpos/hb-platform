@@ -1,0 +1,206 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>员工 App 群图标设计稿</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@mdi/font@7.4.47/css/materialdesignicons.min.css">
+<style>
+  /* 间距、圆角、基础颜色取自 apps/mobile/src/shared/theme/tokens.ts；新增的只有 10 个图标底色 */
+  :root {
+    --brand: #1677FF; --action: #0958D9; --bg: #F4F6F8; --surface: #FCFCFD; --muted: #F2F4F7;
+    --text: #101828; --text2: #475467; --outline: #D0D5DD; --outline2: #E4E7EC;
+    --success: #067647; --warning: #B54708; --hit: #D92D20;
+    --soft-accent: #EAF2FF; --soft-success: #ECFDF3; --soft-warning: #FFFAEB;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { font-family: -apple-system, "PingFang SC", "Helvetica Neue", sans-serif; color: var(--text); background: #E9EDF2; width: 1756px; -webkit-font-smoothing: antialiased; }
+  .board { padding: 44px 56px 48px; }
+  .board-head { margin-bottom: 28px; }
+  .board-head h1 { font-size: 30px; font-weight: 700; }
+  .board-head p { font-size: 15px; color: var(--text2); margin-top: 6px; }
+  .row { display: flex; gap: 48px; align-items: flex-start; margin-bottom: 44px; }
+  .col { width: 375px; flex: none; }
+  .cap { margin-top: 18px; display: flex; gap: 10px; }
+  .cap b { flex: none; width: 26px; height: 26px; border-radius: 13px; background: var(--text); color: #fff; font-size: 14px; display: grid; place-items: center; }
+  .cap h3 { font-size: 17px; font-weight: 700; line-height: 26px; }
+  .cap p { font-size: 13.5px; line-height: 20px; color: var(--text2); margin-top: 2px; }
+
+  .phone { width: 375px; height: 812px; border-radius: 38px; overflow: hidden; background: var(--bg); display: flex; flex-direction: column; border: 1px solid #C3CAD4; box-shadow: 0 10px 30px rgba(16,24,40,.10); position: relative; }
+  .status { height: 44px; flex: none; padding: 0 28px 0 32px; display: flex; align-items: center; justify-content: space-between; font-size: 15px; font-weight: 600; }
+  .status i { font-size: 16px; margin-left: 4px; }
+  .home { height: 22px; flex: none; display: grid; place-items: center; background: var(--surface); }
+  .home::after { content: ""; width: 128px; height: 5px; border-radius: 3px; background: #101828; opacity: .85; }
+  .h1 { height: 52px; flex: none; display: flex; align-items: center; padding: 0 8px 0 16px; }
+  .h1 h2 { flex: 1; font-size: 20px; font-weight: 700; }
+  .ib { width: 44px; height: 44px; display: grid; place-items: center; font-size: 24px; flex: none; }
+  .hdr { height: 56px; flex: none; display: flex; align-items: center; padding-right: 8px; }
+  .hdr .tt { flex: 1; min-width: 0; }
+  .hdr h2 { font-size: 17px; line-height: 24px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .hdr span { display: block; font-size: 12px; line-height: 16px; color: var(--text2); }
+
+  .tabbar { flex: none; display: flex; background: var(--surface); border-top: 1px solid var(--outline); padding-top: 6px; }
+  .tabbar div { flex: 1; text-align: center; font-size: 11px; color: var(--text2); position: relative; padding-bottom: 4px; }
+  .tabbar i { display: block; font-size: 23px; line-height: 26px; }
+  .tabbar .on { color: var(--action); font-weight: 700; }
+  .tabbar em { position: absolute; top: -2px; left: 50%; margin-left: 6px; min-width: 17px; height: 17px; padding: 0 4px; border-radius: 9px; background: var(--hit); color: #fff; font-size: 10.5px; font-weight: 700; line-height: 17px; font-style: normal; }
+  .search { margin: 0 16px; height: 44px; border-radius: 8px; background: #fff; border: 1px solid var(--outline2); display: flex; align-items: center; gap: 8px; padding: 0 12px; color: var(--text2); font-size: 15px; flex: none; }
+  .search i { font-size: 20px; }
+  .chips { display: flex; gap: 8px; padding: 10px 16px; flex: none; border-bottom: 1px solid var(--outline2); }
+  .chip { height: 34px; padding: 0 14px; border-radius: 17px; border: 1px solid var(--outline); background: #fff; font-size: 14px; color: var(--text2); display: flex; align-items: center; gap: 6px; }
+  .chip.on { background: var(--soft-accent); border-color: var(--brand); color: var(--action); font-weight: 700; }
+
+  /* 群图标：深色底白字；人的头像：浅色底深字。深浅不同，一眼分得出是群还是人 */
+  .av { width: 44px; height: 44px; border-radius: 10px; flex: none; display: grid; place-items: center; color: #fff; font-size: 18px; font-weight: 700; position: relative; }
+  .av.two { font-size: 16px; }
+  .av i { font-size: 24px; line-height: 1; }
+  .mos { background: var(--outline2); display: flex; flex-wrap: wrap; gap: 2px; padding: 3px; align-content: center; justify-content: flex-start; }
+  .mos u { width: 18px; height: 18px; border-radius: 4px; font-size: 10px; display: grid; place-items: center; text-decoration: none; }
+
+  .list { background: #fff; flex: 1; min-height: 0; overflow: hidden; }
+  .conv { display: flex; gap: 12px; padding-left: 16px; align-items: center; }
+  .conv.pin { background: #F7F9FC; }
+  .conv .bd { flex: 1; min-width: 0; padding: 11px 16px 11px 0; border-bottom: 1px solid var(--outline2); }
+  .ln { display: flex; align-items: center; gap: 8px; min-height: 22px; }
+  .nm { flex: 1; min-width: 0; display: flex; align-items: center; gap: 6px; }
+  .nm h4 { font-size: 16px; line-height: 22px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .nm small { font-size: 13px; color: var(--text2); white-space: nowrap; }
+  .ln time { font-size: 12px; color: var(--text2); }
+  .pv { flex: 1; min-width: 0; font-size: 14px; line-height: 20px; color: var(--text2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .pv b { color: var(--hit); font-weight: 600; }
+  .bdg { min-width: 18px; height: 18px; border-radius: 9px; background: var(--hit); color: #fff; font-size: 11px; font-weight: 700; display: grid; place-items: center; padding: 0 5px; }
+  .tag { font-size: 11px; line-height: 16px; font-weight: 600; padding: 1px 6px; border-radius: 4px; white-space: nowrap; }
+  .t-s { background: var(--soft-accent); color: var(--action); } .t-n { background: var(--soft-warning); color: var(--warning); } .t-m { background: var(--soft-success); color: var(--success); }
+
+  .cards { padding: 0 16px; display: flex; flex-direction: column; gap: 12px; flex: 1; min-height: 0; overflow: hidden; }
+  .card { background: #fff; border: 1px solid var(--outline2); border-radius: 12px; }
+  .sum { padding: 16px; display: flex; gap: 12px; align-items: center; }
+  .sum h3 { font-size: 17px; line-height: 24px; } .sum p, .hint { font-size: 12px; line-height: 18px; color: var(--text2); }
+  .edit { position: absolute; right: -6px; bottom: -6px; width: 22px; height: 22px; border-radius: 11px; background: #fff; border: 1px solid var(--outline); color: var(--action); display: grid; place-items: center; }
+  .edit i { font-size: 13px !important; }
+  .ppl { display: flex; justify-content: space-between; padding: 12px 14px; }
+  .ppl div.p { width: 50px; text-align: center; font-size: 12px; color: var(--text2); } .ppl .av { margin: 0 auto 4px; }
+  .rw { min-height: 50px; padding: 8px 16px; display: flex; align-items: center; gap: 8px; font-size: 16px; }
+  .rw + .rw, .ppl + .rw { border-top: 1px solid var(--outline2); }
+  .rw .g { flex: 1; min-width: 0; } .rw .v { font-size: 14px; color: var(--text2); } .rw i { font-size: 22px; color: var(--text2); }
+  .sw { width: 46px; height: 28px; border-radius: 14px; background: var(--outline); position: relative; flex: none; } .sw::after { content: ""; position: absolute; left: 3px; top: 3px; width: 22px; height: 22px; border-radius: 11px; background: #fff; }
+  .sw.on { background: var(--action); } .sw.on::after { left: 21px; }
+
+  /* 底部弹层：样式同 BusinessSheet */
+  .dim { position: absolute; inset: 0; background: rgba(16,24,40,.44); }
+  .sheet { position: absolute; left: 0; right: 0; bottom: 0; background: #fff; border-radius: 16px 16px 0 0; }
+  .sheet .hd { width: 44px; height: 4px; border-radius: 2px; background: var(--outline); margin: 10px auto 4px; }
+  .sheet .top { display: flex; align-items: center; padding: 8px 8px 8px 16px; border-bottom: 1px solid var(--outline2); min-height: 64px; }
+  .sheet .top h3 { font-size: 20px; line-height: 28px; } .sheet .top p { font-size: 12px; line-height: 18px; color: var(--text2); }
+  .sheet .ct { padding: 16px; display: flex; flex-direction: column; gap: 16px; }
+  .prev { display: flex; align-items: center; gap: 14px; }
+  .prev .av { width: 72px; height: 72px; border-radius: 17px; font-size: 29px; } .prev .av.two { font-size: 26px; } .prev .av i { font-size: 39px; }
+  .prev h4 { font-size: 16px; line-height: 22px; } .prev a { font-size: 14px; line-height: 20px; color: var(--action); font-weight: 600; display: inline-block; padding: 6px 0; }
+  .seg { display: flex; background: var(--muted); border-radius: 8px; padding: 3px; }
+  .seg span { flex: 1; height: 38px; display: grid; place-items: center; font-size: 15px; color: var(--text2); border-radius: 6px; }
+  .seg .on { background: #fff; color: var(--action); font-weight: 700; box-shadow: 0 1px 2px rgba(16,24,40,.12); }
+  .fl { font-size: 14px; font-weight: 600; margin-bottom: 8px; display: flex; justify-content: space-between; } .fl small { font-size: 12px; font-weight: 400; color: var(--text2); }
+  .inp { height: 48px; border: 1.5px solid var(--brand); border-radius: 8px; padding: 0 14px; display: flex; align-items: center; font-size: 18px; font-weight: 600; }
+  .inp::after { content: ""; width: 2px; height: 22px; background: var(--brand); margin-left: 2px; } .inp small { order: 2; margin-left: auto; font-size: 12px; font-weight: 400; color: var(--text2); }
+  .cols { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px 0; justify-items: center; }
+  .cl { width: 48px; height: 48px; border-radius: 24px; display: grid; place-items: center; border: 2px solid transparent; } .cl span { width: 36px; height: 36px; border-radius: 18px; display: grid; place-items: center; color: #fff; font-size: 20px; }
+  .cl.on { border-color: var(--text); }
+  .ics { display: grid; grid-template-columns: repeat(6, 1fr); gap: 8px; } .ics div { height: 46px; border-radius: 8px; background: var(--muted); display: grid; place-items: center; font-size: 24px; color: var(--text2); }
+  .ics .on { background: var(--soft-accent); color: var(--action); box-shadow: inset 0 0 0 2px var(--brand); }
+  .btn { height: 48px; border-radius: 8px; background: var(--action); color: #fff; font-size: 16px; font-weight: 700; display: grid; place-items: center; }
+  .btn.o { background: #fff; color: var(--action); border: 1px solid var(--outline); }
+  .ft { padding: 12px 16px 12px; border-top: 1px solid var(--outline2); }
+  .kb { height: 236px; background: #D1D5DB; display: grid; place-items: center; color: #6B7280; font-size: 13px; }
+
+  .msgs { flex: 1; min-height: 0; padding: 10px 12px; display: flex; flex-direction: column; gap: 14px; justify-content: flex-end; }
+  .m { display: flex; gap: 8px; } .m .av { width: 36px; height: 36px; border-radius: 8px; font-size: 15px; } .m small { font-size: 12px; color: var(--text2); display: block; margin-bottom: 4px; }
+  .bub { background: #fff; border: 1px solid var(--outline2); border-radius: 4px 12px 12px 12px; padding: 9px 12px; font-size: 15px; line-height: 22px; max-width: 250px; }
+  .m.me { justify-content: flex-end; } .m.me .bub { background: var(--action); color: #fff; border-color: var(--action); border-radius: 12px 4px 12px 12px; }
+  .cmp { flex: none; background: var(--surface); border-top: 1px solid var(--outline2); padding: 8px 12px; display: flex; align-items: center; gap: 10px; font-size: 26px; color: var(--text2); } .cmp div { flex: 1; height: 40px; background: #fff; border: 1px solid var(--outline2); border-radius: 8px; }
+  .hdr .av { width: 36px; height: 36px; border-radius: 8px; font-size: 15px; margin-right: 10px; } .hdr .av i { font-size: 20px; }
+
+  .panel { width: 1644px; background: #fff; border-radius: 16px; border: 1px solid var(--outline2); padding: 32px 36px; }
+  .panel h2 { font-size: 22px; } .panel > p { font-size: 15px; line-height: 23px; color: var(--text2); margin-top: 6px; }
+  .pal { display: flex; gap: 14px; margin: 20px 0 26px; } .pal div { flex: 1; font-size: 13px; color: var(--text2); text-align: center; } .pal b { display: grid; place-items: center; height: 40px; border-radius: 8px; color: #fff; font-size: 17px; margin-bottom: 6px; }
+  .all { display: grid; grid-template-columns: repeat(6, 1fr); gap: 16px 18px; } .all div.s { display: flex; gap: 12px; align-items: center; font-size: 15px; font-weight: 600; min-width: 0; line-height: 20px; } .all small { display: block; font-size: 12px; font-weight: 400; color: var(--text2); }
+</style>
+</head>
+<body>
+<div class="board" id="board"></div>
+<script>
+{ // 放进代码块：top、status 是浏览器的全局名字，不能在最外层重新声明
+// 下标 = 分店代码最后一位
+const C = [["靛蓝","#4F46E5"],["橄榄","#4D7C0F"],["青","#0F766E"],["橙","#C2410C"],["天蓝","#0369A1"],["棕","#92400E"],["紫红","#A21CAF"],["绿","#15803D"],["玫红","#BE123C"],["灰蓝","#475569"]];
+const T = [["#E8F3FF","#0F5CB8"],["#EAFBF2","#18794E"],["#FFF4E6","#B25A00"],["#F4EEFF","#6B3FD6"],["#FFF1F0","#C5342D"],["#EAF7F8","#0F6E78"]];
+const i = (n) => `<i class="mdi mdi-${n}"></i>`;
+const letters = (n) => n.split(" ").slice(0, 2).map((w) => w[0]).join("").toUpperCase();
+const g = (s, c, x = "") => `<div class="av ${s.length > 1 ? "two" : ""}" style="background:${C[c][1]}">${s}${x}</div>`;
+const gi = (n, c, x = "") => `<div class="av" style="background:${C[c][1]}">${i(n)}${x}</div>`;
+const p = (s, t) => `<div class="av" style="background:${T[t][0]};color:${T[t][1]};font-size:15px">${s}</div>`;
+const notice = `<div class="av" style="background:var(--action)">${i("bullhorn-outline")}</div>`;
+const oldStore = `<div class="av" style="background:var(--soft-accent);color:var(--action)">${i("storefront-outline")}</div>`;
+const mos = (a) => `<div class="av mos">${a.map(([s, t]) => `<u style="background:${t < 0 ? "#FCFCFD" : T[t][0]};color:${t < 0 ? "#475467" : T[t][1]}">${s}</u>`).join("")}</div>`;
+const status = `<div class="status"><span>9:41</span><span>${i("signal")}${i("wifi")}${i("battery")}</span></div>`;
+const home = `<div class="home"></div>`;
+const tabs = `<div class="tabbar">${[["view-dashboard-outline","工作台"],["barcode-scan","扫码查询"],["clock-outline","打卡"],["message-text","聊天"],["chart-box-outline","报表"],["account-circle-outline","我的"]].map(([a, b]) => `<div class="${b === "聊天" ? "on" : ""}">${i(a)}${b}${b === "聊天" ? "<em>8</em>" : ""}</div>`).join("")}</div>`;
+const conv = (av, name, tag, pv, time, n, pin) => `<div class="conv ${pin ? "pin" : ""}">${av}<div class="bd"><div class="ln"><div class="nm"><h4>${name}</h4>${tag}</div><time>${time}</time></div><div class="ln"><div class="pv">${pv}</div>${n ? `<span class="bdg">${n}</span>` : ""}</div></div></div>`;
+const S = `<span class="tag t-s">门店</span>`;
+const list = (a) => status + `<div class="h1"><h2>聊天</h2><div class="ib">${i("phone-log-outline")}</div><div class="ib">${i("plus-circle-outline")}</div></div><div class="search">${i("magnify")}搜索群名、姓名</div>
+<div class="chips"><div class="chip on">全部</div><div class="chip">未读 <span class="bdg">8</span></div><div class="chip">@我 <span class="bdg">1</span></div><div class="chip">私聊</div></div><div class="list">`
+  + conv(notice, "公司公告", `<span class="tag t-n">公告</span>`, "总部：圣诞季营业时间已发布", "10:32", 1, 1)
+  + conv(a.kotara, "Kotara 门店群", S, "<b>[有人@我]</b> Mia：价签也重打一下", "10:18", 5, 1)
+  + conv(a.ware, "仓库发货群", "", "Ethan：今天两车，下午到", "09:47", 2)
+  + conv(a.glen, "Glendale 门店群", S, "Noah：圣诞彩灯到了两箱", "09:20")
+  + conv(p("M", 4), "Mia", `<span class="tag t-m">店长</span><small>Kotara</small>`, "好的，我晚点看", "昨天")
+  + conv(a.mgr, "店长群", "", "Olivia：[图片]", "昨天")
+  + conv(a.green, "Greenhills 门店群", S, "Ava：明天早班有人能换吗？", "昨天")
+  + conv(a.warn, "Warners Bay 门店群", S, "Jack：收到", "周日") + `</div>` + tabs + home;
+const now = { kotara: oldStore, glen: oldStore, green: oldStore, warn: oldStore, ware: mos([["E",2],["J",0],["S",3],["+4",-1]]), mgr: mos([["M",4],["O",1],["N",0],["+25",-1]]) };
+const def = { kotara: g("K", 8), glen: g("G", 2), green: g("G", 6), warn: g("WB", 9), ware: g("仓", 3), mgr: g("店", 1) };
+const info = status + `<div class="hdr"><div class="ib" style="font-size:30px">${i("chevron-left")}</div><div class="tt"><h2>群聊信息</h2></div></div><div class="cards">
+<div class="card sum">${g("K", 8, `<div class="edit">${i("pencil")}</div>`)}<div style="margin-left:4px"><h3>Kotara 门店群</h3><p>门店群 · 18 人</p></div></div>
+<div class="card"><p class="hint" style="padding:14px 16px 0">店长及以上可以拉人、移人。调走的人会标出来，不会自动移出。</p><div class="ppl">${[["M",4,"Mia"],["L",-1,"Liam"],["N",0,"Noah"],["A",1,"Ava"],["C",3,"Chloe"]].map(([a, t, n]) => `<div class="p">${t < 0 ? `<div class="av" style="background:var(--action);font-size:15px">${a}</div>` : p(a, t)}${n}</div>`).join("")}<div class="p" style="color:var(--action);font-weight:600"><div class="av" style="border:1px dashed var(--outline);color:var(--action)">${i("plus")}</div>拉人</div></div><div class="rw"><span class="g">查看全部 18 人</span>${i("chevron-right")}</div><div class="rw"><span class="g">群管理员</span><span class="v">Mia</span></div></div>
+<div class="card"><div class="rw"><span class="g">群公告</span><span class="v">12 月 15 日起延长营业</span>${i("chevron-right")}</div></div>
+<div class="card"><div class="rw"><span class="g">消息免打扰<br><span class="hint">有人 @你 时仍会提醒</span></span><span class="sw"></span></div><div class="rw"><span class="g">置顶聊天</span><span class="sw on"></span></div><div class="rw"><span class="g">全员禁言<br><span class="hint">打开后只有店长和总部能发言</span></span><span class="sw"></span></div></div></div>` + home;
+const colors = (on) => `<div><div class="fl">颜色</div><div class="cols">${C.map(([, h], k) => `<div class="cl ${k === on ? "on" : ""}"><span style="background:${h}">${k === on ? i("check") : ""}</span></div>`).join("")}</div></div>`;
+const top = `<div class="hd"></div><div class="top"><div style="flex:1"><h3>群图标</h3><p>群里所有人看到的都一样</p></div><div class="ib" style="color:var(--action)">${i("close")}</div></div>`;
+const seg = (on, all = ["文字", "图案"]) => `<div class="seg">${all.map((s) => `<span class="${s === on ? "on" : ""}">${s}</span>`).join("")}</div>`;
+const back = `<div class="dim"></div>`;
+const text = info + back + `<div class="sheet">${top}<div class="ct"><div class="prev">${g("KT", 0)}<div><h4>Kotara 门店群</h4><a>恢复默认</a></div></div>${seg("文字")}<div><div class="fl">文字 <small>1–2 个字母、数字或汉字</small></div><div class="inp">KT<small>2 / 2</small></div></div>${colors(0)}</div><div class="ft"><div class="btn">保存</div></div>${home}</div>`;
+const icons = "storefront-outline warehouse truck-outline package-variant-closed cart-outline tag-outline cash-register gift-outline pine-tree balloon flower-outline home-outline lightbulb-outline silverware-fork-knife toy-brick-outline paw-outline account-group-outline star-outline calendar-outline clipboard-text-outline wrench-outline shield-check-outline coffee-outline school-outline".split(" ");
+const icon = info.replace("Kotara 门店群", "仓库发货群").replace("门店群 · 18 人", "普通群 · 7 人") + back + `<div class="sheet">${top}<div class="ct"><div class="prev">${gi("truck-outline", 3)}<div><h4>仓库发货群</h4><a>恢复默认</a></div></div>${seg("图案")}<div class="ics">${icons.map((n) => `<div class="${n === "truck-outline" ? "on" : ""}">${i(n)}</div>`).join("")}</div>${colors(3)}</div><div class="ft"><div class="btn">保存</div></div>${home}</div>`;
+const room = status + `<div class="hdr"><div class="ib" style="font-size:30px">${i("chevron-left")}</div>${g("KT", 0)}<div class="tt"><h2>Kotara 门店群</h2><span>18 人 · 门店群</span></div><div class="ib">${i("dots-horizontal")}</div></div><div class="msgs">
+<div class="m">${p("M", 4)}<div><small>Mia · 店长</small><div class="bub">圣诞彩灯的价签今天要重打</div></div></div>
+<div class="m">${p("N", 0)}<div><small>Noah</small><div class="bub">收到，我先把货架上的撤下来</div></div></div>
+<div class="m me"><div class="bub">我来打，半小时后贴好</div></div>
+<div class="m">${p("M", 4)}<div><small>Mia · 店长</small><div class="bub">好的，辛苦了</div></div></div></div><div class="cmp">${i("microphone-outline")}<div></div>${i("emoticon-outline")}${i("plus-circle-outline")}</div>` + home;
+const shelf = `<svg viewBox="0 0 72 72" width="72" height="72" style="border-radius:17px;flex:none"><rect width="72" height="72" fill="#C9DDEB"/><rect y="50" width="72" height="22" fill="#B7BDC6"/><rect x="8" y="22" width="56" height="34" fill="#F5F1E8"/><rect x="8" y="16" width="56" height="9" fill="#C23B32"/><rect x="13" y="31" width="19" height="16" fill="#6D9DBB"/><rect x="38" y="31" width="12" height="25" fill="#486A80"/><rect x="54" y="31" width="7" height="16" fill="#6D9DBB"/></svg>`;
+const photo = info + back + `<div class="sheet">${top}<div class="ct"><div class="prev">${shelf}<div><h4>Kotara 门店群</h4><a>恢复默认</a></div></div>${seg("照片", ["文字", "图案", "照片"])}<div style="display:flex;gap:12px"><div class="btn o" style="flex:1">拍照</div><div class="btn o" style="flex:1">从相册选</div></div><p class="hint">照片会裁成正方形。请不要用顾客或同事的照片。</p></div><div class="ft"><div class="btn">保存</div></div>${home}</div>`;
+const scr = [
+  ["现在", "门店群全是同一个店铺图标，要读完群名才知道是哪家店。", list(now)],
+  ["改后：默认图标", "门店群显示分店名称首字母，颜色按分店定。普通群取群名首字。公告和个人头像不变。", list(def)],
+  ["从群聊信息进入", "能换的人看到图标右下角有铅笔，点图标就能换。其他人看不到铅笔。", info],
+  ["换文字和颜色", "最多两个字，十种颜色。上面的大图标随改随变，点「保存」才生效。", text],
+  ["换成图案", "24 个常用图案，颜色同样可选。「恢复默认」回到首字母。", icon],
+  ["换完以后：列表", "Kotara 换成了 KT，仓库群换成了货车。群里所有人看到的都一样。", list({ ...def, kotara: g("KT", 0), ware: gi("truck-outline", 3) })],
+  ["聊天页顶部也显示", "群名左边加上同一个图标，同时在几个群时不容易发错。", room],
+  ["可选：用照片", "这一屏不在建议的第一版里，想要的话单独加。", photo],
+];
+const col = (k) => `<div class="col" data-n="${k + 1}"><div class="phone">${scr[k][2]}</div><div class="cap"><b>${k + 1}</b><div><h3>${scr[k][0]}</h3><p>${scr[k][1]}</p></div></div></div>`;
+const stores = "1002 Robinson Road|1003 Peninsula Fair|1004 Campbelltown|1005 Charlestown Square|1006 HB Warehouse|1007 Jesmond|1008 Pender Place|1009 Lake Haven|1011 Forster|1012 Glendale|1013 Orion|1014 Kawana|1015 Cronulla|1016 Greenhills|1017 Waratah|1018 Toukley|1019 Warners Bay|1020 Wallsend|1022 Raymond Terrace|1023 Oran Park|1024 Bankstown|1025 Tuggerah|1026 Discount General Charlestown|1028 Kotara|1031 Southport Park|1033 Top Ryde|1039 MORAYFIELD|1042 TestStore|2010 Hot Dollar Melrose".split("|");
+const panel = `<div class="panel" data-n="9"><h2>29 家分店的默认图标</h2><p>字母取分店名称前两个单词的首字母，只有一个单词就取一个字母。颜色看分店代码的最后一位。按现在在用的分店核对过，没有两家完全相同。</p><div class="pal">${C.map(([n, h], k) => `<div><b style="background:${h}">${k}</b>${n}</div>`).join("")}</div><div class="all">${stores.map((s) => { const c = s.slice(0, 4), n = s.slice(5); return `<div class="s">${g(letters(n), +c[3])}<span>${n}<small>${c}</small></span></div>`; }).join("")}</div></div>`;
+document.getElementById("board").innerHTML = `<div class="board-head"><h1>员工 App · 群图标</h1><p>默认显示分店名称首字母，首字母相同的店颜色不同；也能换成自己的文字、图案和颜色。</p></div><div class="row">${[0,1,2,3].map(col).join("")}</div><div class="row">${[4,5,6,7].map(col).join("")}</div>${panel}`;
+const only = new URLSearchParams(location.search).get("only");
+if (only) {
+  document.querySelector(".board-head").remove();
+  document.querySelectorAll("[data-n]").forEach((e) => { if (e.dataset.n !== only) e.remove(); });
+  document.querySelectorAll(".row").forEach((r) => { if (!r.children.length) r.remove(); else r.style.margin = 0; });
+  document.body.style.width = only === "9" ? "1756px" : "487px";
+}
+document.fonts.ready.then(() => {
+  document.body.dataset.h = document.body.offsetHeight;
+  document.body.dataset.over = [...document.querySelectorAll(".cards,.list,.msgs,.nm h4,.pv")].filter((e) => e.scrollHeight > e.clientHeight + 1 || e.scrollWidth > e.clientWidth + 1).map((e) => e.className + ":" + e.textContent.slice(0, 14)).join("|");
+});
+}
+</script>
+</body>
+</html>

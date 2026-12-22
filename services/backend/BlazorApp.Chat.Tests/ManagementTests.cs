@@ -61,6 +61,83 @@ public sealed class ManagementTests
     }
 
     [Fact]
+    public async Task 换群图标_店长能换本店的_不发系统消息_恢复默认()
+    {
+        await using var scenario = await ChatScenario.StartAsync();
+        var group = await scenario.CreateStoreGroupAsync("mia", "noah", "liam");
+        var path = $"conversations/{group}";
+        var created = await scenario.As("mia").GetAsync(path);
+        Assert.Equal(JsonValueKind.Null, created.GetProperty("conversation").GetProperty("icon").ValueKind);
+        Assert.True(created.GetProperty("permissions").GetProperty("canSetIcon").GetBoolean());
+
+        await using var listener = await ChatListener.ConnectAsync(scenario, "liam");
+        var detail = await scenario.As("mia").PatchAsync(path, new { icon = new { text = " 仓库 ", color = "teal" } });
+        AssertIcon(detail.GetProperty("conversation"), "仓库", null, "teal");
+        await listener.NextAsync("conversationChanged");
+        // 列表里也带着；换成图案时文字清空。
+        AssertIcon((await scenario.As("liam").GetAsync("conversations")).EnumerateArray().Single(item => item.GetProperty("id").GetString() == group), "仓库", null, "teal");
+        detail = await scenario.As("hq").PatchAsync(path, new { icon = new { symbol = "truck-outline", color = "orange" } });
+        AssertIcon(detail.GetProperty("conversation"), null, "truck-outline", "orange");
+
+        // 改别的不动图标；和现在一样的不再记一笔。
+        await scenario.As("mia").PatchAsync(path, new { mutedAll = false });
+        detail = await scenario.As("mia").PatchAsync(path, new { icon = new { symbol = "truck-outline", color = "orange" } });
+        AssertIcon(detail.GetProperty("conversation"), null, "truck-outline", "orange");
+
+        // 别家店的店长、店员看不到入口，直接调也不行。
+        foreach (var user in new[] { "noah", "liam" })
+        {
+            Assert.False((await scenario.As(user).GetAsync(path)).GetProperty("permissions").GetProperty("canSetIcon").GetBoolean());
+            await scenario.As(user).FailAsync(
+                HttpMethod.Patch, path, new { icon = new { text = "K", color = "teal" } }, HttpStatusCode.Forbidden, ChatErrorCodes.Forbidden);
+        }
+
+        detail = await scenario.As("mia").PatchAsync(path, new { icon = new { } });
+        Assert.Equal(JsonValueKind.Null, detail.GetProperty("conversation").GetProperty("icon").ValueKind);
+        Assert.Equal(1L, detail.GetProperty("conversation").GetProperty("lastSeq").GetInt64());
+        Assert.Equal(3L, await scenario.Database.ScalarAsync<long>("SELECT count(*) FROM audit_log WHERE action = 'icon_changed'"));
+    }
+
+    [Fact]
+    public async Task 换群图标_普通群只有总部能换_公告和私聊不能换_不认识的不收()
+    {
+        await using var scenario = await ChatScenario.StartAsync();
+        var path = $"conversations/{await scenario.CreateGroupAsync("mia")}";
+        var announcement = $"conversations/{await scenario.Database.ScalarAsync<Guid>("SELECT id FROM conversation WHERE kind = 'announcement'")}";
+        var icon = new { text = "K", color = "teal" };
+        await scenario.As("mia").FailAsync(HttpMethod.Patch, path, new { icon }, HttpStatusCode.Forbidden, ChatErrorCodes.Forbidden);
+        await scenario.As("hq").FailAsync(HttpMethod.Patch, announcement, new { icon }, HttpStatusCode.BadRequest, ChatErrorCodes.InvalidRequest);
+        Assert.False((await scenario.As("hq").GetAsync(announcement)).GetProperty("permissions").GetProperty("canSetIcon").GetBoolean());
+
+        foreach (var bad in new object[]
+        {
+            new { text = "KTA", color = "teal" },
+            new { text = "K-", color = "teal" },
+            new { text = "🎄", color = "teal" },
+            new { text = "K" },
+            new { color = "teal" },
+            new { text = "K", color = "pink" },
+            new { symbol = "rocket", color = "teal" },
+            new { text = "K", symbol = "warehouse", color = "teal" },
+        })
+        {
+            await scenario.As("hq").FailAsync(HttpMethod.Patch, path, new { icon = bad }, HttpStatusCode.BadRequest, ChatErrorCodes.InvalidRequest);
+        }
+
+        // 生僻字占两个 char，按一个字算。
+        var detail = await scenario.As("hq").PatchAsync(path, new { icon = new { text = "𠮷野", color = "teal" } });
+        AssertIcon(detail.GetProperty("conversation"), "𠮷野", null, "teal");
+    }
+
+    private static void AssertIcon(JsonElement conversation, string? text, string? symbol, string color)
+    {
+        var icon = conversation.GetProperty("icon");
+        Assert.Equal(text, icon.GetProperty("text").GetString());
+        Assert.Equal(symbol, icon.GetProperty("symbol").GetString());
+        Assert.Equal(color, icon.GetProperty("color").GetString());
+    }
+
+    [Fact]
     public async Task 总部看自己不在的群_能看消息和图片并留记录_十分钟只记一条_不能发()
     {
         await using var scenario = await ChatScenario.StartAsync();
