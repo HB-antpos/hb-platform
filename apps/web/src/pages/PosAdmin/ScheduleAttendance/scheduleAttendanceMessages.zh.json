@@ -373,6 +373,36 @@
         "statePast": "已过去",
         "content": "内容",
         "changedBy": "修改人和时间"
+      },
+      "locationAnomaly": {
+        "tab": "位置异常",
+        "store": "分店",
+        "employee": "员工",
+        "punch": "打卡",
+        "clockIn": "上班",
+        "clockOut": "下班",
+        "distance": "离分店",
+        "accuracy": "定位误差",
+        "meters": "{{value}} 米",
+        "kilometers": "{{value}} 公里",
+        "uncertain": "误差大",
+        "uncertainTip": "手机定位误差较大，实际距离可能没有超过 {{meters}} 米",
+        "viewMap": "查看地图",
+        "summary": "已核对 {{checked}} 笔打卡，{{count}} 笔离分店超过 {{meters}} 米。",
+        "noLocation": "另有 {{count}} 笔打卡没有定位，无法核对。",
+        "missingStores": "{{count}} 家分店还没设置位置，这些打卡没有核对",
+        "missingStoreItem": "{{name}}（{{count}} 笔）",
+        "listSeparator": "、",
+        "emptyChecked": "已核对的 {{count}} 笔打卡都在 {{meters}} 米以内",
+        "emptyUnchecked": "这段时间没有可以核对的打卡",
+        "rangeTooLong": "一次最多查 {{days}} 天，请缩短日期范围",
+        "loadFailed": "位置异常加载失败，请点右上角刷新重试",
+        "mapTitle": "{{name}} · 离分店 {{distance}}",
+        "punchPoint": "打卡位置",
+        "mapLegend": "蓝点是分店，蓝圈是 {{meters}} 米范围；红点是打卡位置，红圈是定位误差。",
+        "mapLabel": "分店与打卡位置地图",
+        "mapLoadFailed": "地图加载失败",
+        "tileLoadFailed": "部分地图图片加载失败，位置和距离不受影响"
       }
     }
   }

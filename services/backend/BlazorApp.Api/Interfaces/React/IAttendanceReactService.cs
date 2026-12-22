@@ -65,6 +65,8 @@ namespace BlazorApp.Api.Interfaces.React
         Task<ApiResponse<DirectUploadSignature>> GetLeaveAttachmentUploadSignatureAsync(DirectUploadRequest request);
         Task<ApiResponse<List<AttendanceAvailabilityDto>>> GetAvailabilityAsync(AttendanceAvailabilityQueryDto query);
         Task<ApiResponse<List<AttendancePunchDto>>> GetPunchesAsync(AttendancePunchQueryDto query);
+        /// <summary>打卡位置异常报告：离分店超过 200 米的扫码打卡。</summary>
+        Task<ApiResponse<AttendanceLocationAnomalyReportDto>> GetLocationAnomaliesAsync(AttendanceLocationAnomalyQueryDto query);
         Task<ApiResponse<List<AttendanceApprovalDto>>> GetApprovalsAsync(AttendanceApprovalQueryDto query);
         Task<ApiResponse<List<AttendanceApprovalDto>>> GetPendingApprovalsAsync(AttendanceApprovalQueryDto query);
         Task<ApiResponse<AttendanceApprovalDto>> ApproveAsync(string approvalGuid, ReviewAttendanceApprovalDto request);

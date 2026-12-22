@@ -1914,6 +1914,20 @@ assertEqual(
   '只有查看全部考勤权限不能显示考勤审核按钮',
 )
 
+// 位置异常报告含员工打卡坐标：只认 Attendance.Admin.View，店长的打卡查看 / 审核权限都看不到。
+assertEqual(
+  buildAccess(createCurrentUser({ permissions: [P.Attendance.AdminView] })).canViewAttendanceLocationAnomalies,
+  true,
+  '查看全部考勤权限可以看位置异常',
+)
+assertEqual(
+  buildAccess(createCurrentUser({
+    permissions: [P.Attendance.PunchViewManagedStore, P.Attendance.ScheduleViewStore, P.Attendance.ApprovalReviewManagedStore],
+  })).canViewAttendanceLocationAnomalies,
+  false,
+  '店长的考勤权限不能看位置异常',
+)
+
 // 商品陈列图（「商品与价格」合并页的页签）：Manage ⊇ Edit ⊇ View；新权限默认不授予任何角色，管理员放行；
 // 只有它的账号也能进后台、登录落到该页签；从角色菜单授予时只补 Planogram.View，不连带授予工作台。
 assertEqual(P.Planogram.View, 'Planogram.View', '前端权限码需与后端 Permissions.Planogram.View 一致')

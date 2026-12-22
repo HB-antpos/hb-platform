@@ -846,6 +846,7 @@ builder.Services.AddScoped<IRoleService, RoleService>(); // 角色管理服务
 builder.Services.AddScoped<IStoreService, StoreService>(); // 分店管理服务
 builder.Services.AddScoped<StoreSyncService>(); // 分店数据同步服务
 builder.Services.AddScoped<BlazorApp.Api.Services.StoreReceiptProfiles.IStoreReceiptProfileService, BlazorApp.Api.Services.StoreReceiptProfiles.StoreReceiptProfileService>(); // 门店小票资料下发（快照 / 设备应用情况）
+builder.Services.AddScoped<BlazorApp.Api.Services.StoreLocations.IStoreLocationService, BlazorApp.Api.Services.StoreLocations.StoreLocationService>(); // 分店位置（打卡距离判断用）
 builder.Services.AddScoped<BlazorApp.Api.Services.PosApiEntry.IPosApiEntryService, BlazorApp.Api.Services.PosApiEntry.PosApiEntryService>(); // 收银端 POS API 入口按分店设置（首选入口 + 设备实际入口统计）
 builder.Services.AddScoped<BlazorApp.Api.Services.PosApiEntry.IPosApiEntryUsageService, BlazorApp.Api.Services.PosApiEntry.PosApiEntryUsageService>(); // 收银端 POS API 入口按日 / 周 / 月用量统计（只读，数据由 Hbpos.Api 写入 PosApiEntryUsageDaily）
 // 主 API（Web 后台 + 员工 App）入口用量统计：进程内计数器（单例）+ 每 60 秒批量落库的后台服务 + 只读查询（迁移 20261027.001 建表）。

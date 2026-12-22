@@ -3,6 +3,7 @@ import {
   CloudUploadOutlined,
   EditOutlined,
   EllipsisOutlined,
+  EnvironmentOutlined,
   LoadingOutlined,
   PlusOutlined,
   ReloadOutlined,
@@ -39,10 +40,14 @@ import type { ActiveFilterItem } from '../../../components/listToolbar/ActiveFil
 import SelectionActionBar from '../../../components/listToolbar/SelectionActionBar'
 import { P } from '../../../types/permissions'
 import { batchUpdateStores, createStore, getNextStoreCode, getStoreByGuid, getStores, syncStoreToHq, updateStore } from '../../../services/storeService'
+import { getStoreLocations } from '../../../services/storeLocationService'
+import type { StoreLocationDto } from '../../../types/storeLocation'
 import type { CreateStoreDto, StoreDetailDto, StoreDto, UpdateStoreDto } from '../../../types/store'
 import type { StoreReceiptProfilePublishResult } from '../../../types/storeReceiptProfile'
 import { RequestError } from '../../../utils/request'
 import StoreFormFields from './StoreFormFields'
+import StoreLocationModal from './StoreLocationModal'
+import { formatCoordinate } from './storeLocationLogic'
 import StoreUserManagement from './StoreUserManagement'
 import { ReceiptProfileStatusCell } from './ReceiptProfileCells'
 import ReceiptProfileDevicesDrawer, { type ReceiptProfileDevicesTarget } from './ReceiptProfileDevicesDrawer'
@@ -196,6 +201,9 @@ export default function SystemStoresPage() {
   // 小票资料下发：确认弹窗的目标分店（null=关闭）与设备应用情况抽屉的目标分店（null=关闭）。
   const [publishTargetGuids, setPublishTargetGuids] = useState<string[] | null>(null)
   const [devicesTarget, setDevicesTarget] = useState<ReceiptProfileDevicesTarget | null>(null)
+  // 分店位置：null = 还没取到（或取不到），此时不显示「未设置」，免得误导。
+  const [locationByGuid, setLocationByGuid] = useState<Record<string, StoreLocationDto> | null>(null)
+  const [locationTarget, setLocationTarget] = useState<StoreDto | null>(null)
   // 小票下发状态异步补充到列表上，失败（含后端未部署的 404）只提示一次，不影响列表。
   const {
     statusByGuid: receiptStatusByGuid,
@@ -283,9 +291,30 @@ export default function SystemStoresPage() {
     }
   }
 
+  // 分店总共几十家，一次取全部位置；失败时位置信息不显示，列表其余功能照常。
+  const loadLocations = async () => {
+    try {
+      const locations = await getStoreLocations()
+      setLocationByGuid(Object.fromEntries(locations.map((item) => [item.storeGuid, item])))
+    } catch (error) {
+      console.error(error)
+      message.warning(t('system.stores.location.loadFailed'))
+    }
+  }
+
+  const handleLocationChanged = (storeGuid: string, location: StoreLocationDto | null) => {
+    setLocationByGuid((previous) => {
+      const next = { ...previous }
+      if (location) next[storeGuid] = location
+      else delete next[storeGuid]
+      return next
+    })
+  }
+
   useEffect(() => {
     void loadData({ page: 1, pageSize })
     void loadOverview()
+    void loadLocations()
     return () => {
       mainListRequestGuardRef.current.invalidate()
     }
@@ -699,7 +728,17 @@ export default function SystemStoresPage() {
       sorter: true,
       sortOrder: sortBy === 'address' ? sortOrder : null,
       // 地址列按业务要求完整展示；不设固定宽度，吃掉其它列之外的剩余空间并允许换行。
-      render: (value?: string) => (value ? <span className="sys-store-address">{value}</span> : <span className="sys-store-faint">--</span>),
+      render: (value: string | undefined, record) => (
+        <>
+          {value ? <span className="sys-store-address">{value}</span> : <span className="sys-store-faint">--</span>}
+          {/* 只提示还没设置的：没有位置就没法核对打卡距离；已设置的不占行高，在详情里看坐标。 */}
+          {locationByGuid && !locationByGuid[record.storeGUID] ? (
+            <div className="sys-store-sub">
+              <EnvironmentOutlined /> {t('system.stores.location.unset')}
+            </div>
+          ) : null}
+        </>
+      ),
     },
     {
       title: t('system.stores.usersColumn'),
@@ -776,6 +815,12 @@ export default function SystemStoresPage() {
                       key: 'publishReceipt',
                       label: t('system.stores.receiptProfile.publishAction'),
                       icon: <CloudUploadOutlined />,
+                    }, {
+                      key: 'location',
+                      label: t('system.stores.location.action'),
+                      icon: <EnvironmentOutlined />,
+                      // 位置没取到时不能设置：弹窗会把已设置的分店误显示成空白。
+                      disabled: !locationByGuid,
                     }]
                   : []),
                 { key: 'users', label: t('system.stores.manageUsers'), icon: <TeamOutlined /> },
@@ -785,6 +830,8 @@ export default function SystemStoresPage() {
                   void handleSyncStoreToHq(record)
                 } else if (key === 'publishReceipt') {
                   setPublishTargetGuids([record.storeGUID])
+                } else if (key === 'location') {
+                  setLocationTarget(record)
                 } else if (key === 'users') {
                   handleOpenStoreUsers(record)
                 }
@@ -1196,6 +1243,14 @@ export default function SystemStoresPage() {
                 <dd>{detailStore.contactEmail || '--'}</dd>
                 <dt>{t('system.stores.address')}</dt>
                 <dd>{detailStore.address || '--'}</dd>
+                <dt>{t('system.stores.location.label')}</dt>
+                <dd>
+                  {!locationByGuid
+                    ? '--'
+                    : locationByGuid[detailStore.storeGUID]
+                      ? <span className="sys-store-mono">{formatCoordinate(locationByGuid[detailStore.storeGUID])}</span>
+                      : t('system.stores.location.unset')}
+                </dd>
                 <dt>{t('column.description')}</dt>
                 <dd>{detailStore.description || '--'}</dd>
                 <dt>{t('column.createTime')}</dt>
@@ -1277,6 +1332,13 @@ export default function SystemStoresPage() {
         storeGuids={publishTargetGuids}
         onCancel={() => setPublishTargetGuids(null)}
         onPublished={handleReceiptProfilePublished}
+      />
+
+      <StoreLocationModal
+        store={locationTarget}
+        location={locationTarget ? locationByGuid?.[locationTarget.storeGUID] : undefined}
+        onClose={() => setLocationTarget(null)}
+        onChanged={handleLocationChanged}
       />
 
       <ReceiptProfileDevicesDrawer target={devicesTarget} onClose={() => setDevicesTarget(null)} />

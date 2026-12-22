@@ -6645,6 +6645,50 @@ IF COL_LENGTH(N'dbo.PricingStrategyDetail', N'StartRetailPrice') IS NOT NULL
     }
 
     [SchemaMigrationSqlServerFact]
+    public async Task 分店位置新表_可重复执行_真实实体可存可改_识别漂移()
+    {
+        await using var databases = await IsolatedSchemaDatabases.CreateAsync();
+        var main = databases.MainConnectionString;
+        Assert.Equal(53260, (await Assert.ThrowsAsync<SqlException>(() =>
+            ExecuteNonQueryAsync(main, StoreLocationSchema.VerifySql))).Number);
+        for (var round = 0; round < 2; round++)
+        {
+            await ExecuteNonQueryAsync(main, StoreLocationSchema.ApplySql);
+            await ExecuteNonQueryAsync(main, StoreLocationSchema.VerifySql);
+        }
+        Assert.Equal(0, await ScalarIntAsync(main, "SELECT COUNT(*) FROM dbo.StoreLocation"));
+
+        // 用真实服务写两次：同一家店只有一行，经纬度精度不丢。
+        await ExecuteNonQueryAsync(main, """
+            CREATE TABLE dbo.Store (StoreGUID nvarchar(50) NOT NULL PRIMARY KEY, IsDeleted bit NOT NULL);
+            INSERT dbo.Store (StoreGUID, IsDeleted) VALUES (N's-1', 0);
+            """);
+        using var db = new SqlSugar.SqlSugarClient(new SqlSugar.ConnectionConfig
+        {
+            ConnectionString = main,
+            DbType = SqlSugar.DbType.SqlServer,
+            IsAutoCloseConnection = true,
+            InitKeyType = SqlSugar.InitKeyType.Attribute,
+        });
+        var service = new BlazorApp.Api.Services.StoreLocations.StoreLocationService(db, TimeProvider.System);
+        foreach (var latitude in new[] { -27.4, -27.4697707 })
+        {
+            var saved = await service.SetAsync(
+                "s-1", new BlazorApp.Shared.DTOs.SetStoreLocationDto { Latitude = latitude, Longitude = 153.0251235 }, "alice");
+            Assert.True(saved.Success, saved.Message);
+        }
+        var row = Assert.Single((await service.GetAllAsync()).Data!);
+        Assert.Equal((-27.4697707, 153.0251235, "alice"), (row.Latitude, row.Longitude, row.UpdatedBy));
+
+        await ExecuteNonQueryAsync(main, "ALTER TABLE dbo.StoreLocation ALTER COLUMN Latitude real NOT NULL;");
+        Assert.Equal(53261, (await Assert.ThrowsAsync<SqlException>(() =>
+            ExecuteNonQueryAsync(main, StoreLocationSchema.VerifySql))).Number);
+        await ExecuteNonQueryAsync(main, "ALTER TABLE dbo.StoreLocation ALTER COLUMN Latitude float NOT NULL; ALTER TABLE dbo.StoreLocation DROP CONSTRAINT PK_StoreLocation;");
+        Assert.Equal(53262, (await Assert.ThrowsAsync<SqlException>(() =>
+            ExecuteNonQueryAsync(main, StoreLocationSchema.VerifySql))).Number);
+    }
+
+    [SchemaMigrationSqlServerFact]
     public async Task 考勤时间规则新表_可重复执行_同店同日只有一版有效_公司默认四项必填_实体读写一致_识别漂移()
     {
         await using var databases = await IsolatedSchemaDatabases.CreateAsync();
