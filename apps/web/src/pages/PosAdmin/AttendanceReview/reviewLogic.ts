@@ -25,7 +25,7 @@ export type ReviewCategory = (typeof REVIEW_CATEGORIES)[number]
 const BATCHABLE_CATEGORIES: ReadonlySet<ReviewCategory> = new Set(['PunchAdjustment', 'Leave', 'Punch'])
 
 /** 系统生成的待处理，提交人显示「系统」。 */
-const SYSTEM_SOURCE_TYPES: ReadonlySet<string> = new Set(['MissingClockOut', 'NoShow', 'Overtime', 'Punch', 'PublicHolidayPay'])
+const SYSTEM_SOURCE_TYPES: ReadonlySet<string> = new Set(['MissingClockOut', 'NoShow', 'Punch', 'PublicHolidayPay'])
 
 /**
  * 缺勤（整班未打卡）只能「确认缺勤」，没有驳回：员工其实来了就补录打卡、请假了就补录带薪假，后端会自动取消这条。
@@ -47,7 +47,9 @@ export function isBatchableCategory(category: ReviewCategory | 'Other'): boolean
   return category !== 'Other' && BATCHABLE_CATEGORIES.has(category)
 }
 
-export function isSystemGenerated(item: Pick<AttendanceApprovalDto, 'sourceType'>): boolean {
+export function isSystemGenerated(item: Pick<AttendanceApprovalDto, 'sourceType' | 'isManagerCreated'>): boolean {
+  // 加班现在由店长创建；没有该标记的是改版前系统按打卡生成的
+  if (item.sourceType === 'Overtime') return !item.isManagerCreated
   return SYSTEM_SOURCE_TYPES.has(item.sourceType)
 }
 
@@ -241,19 +243,15 @@ const minutesToHours2 = (minutes: number | undefined) =>
 
 /**
  * 加班审核时「批准后计薪工时」的本地推算（店长改批准分钟时实时变化）：
- * 工资口径计薪分钟里已含当前已批加班，换成「已批 + 本次输入」并按候选分钟封顶（与后端 Math.Min 同口径）。
+ * 待审加班还没计入工资口径计薪分钟，批准后按所填分钟直接加上（店长创建的加班不按打卡封顶，与后端同口径）。
  * 缺工资口径字段（旧后端）时返回 undefined，页面不显示推算值。
  */
 export function paidHoursAfterOvertime(
-  preview: Pick<AttendanceApprovalDayPreviewDto, 'payrollPaidMinutes' | 'approvedOvertimeMinutes' | 'candidateOvertimeMinutes'> | undefined,
+  preview: Pick<AttendanceApprovalDayPreviewDto, 'payrollPaidMinutes'> | undefined,
   inputMinutes: number | null | undefined,
 ): number | undefined {
   if (!preview || preview.payrollPaidMinutes === undefined) return undefined
-  const candidate = Math.max(0, preview.candidateOvertimeMinutes ?? 0)
-  const approved = Math.min(candidate, Math.max(0, preview.approvedOvertimeMinutes ?? 0))
-  const input = Math.max(0, inputMinutes ?? 0)
-  const after = preview.payrollPaidMinutes - approved + Math.min(candidate, approved + input)
-  return minutesToHours2(Math.max(0, after))
+  return minutesToHours2(preview.payrollPaidMinutes + Math.max(0, inputMinutes ?? 0))
 }
 
 /**
@@ -313,8 +311,6 @@ export function buildDayPreviewFromRecord(
     // 计薪工时用工资口径（只计已批加班，与工资表一致）；旧后端没有该字段时退回旧口径
     paidHours: minutesToHours2(record.payrollPaidMinutes ?? record.paidMinutes),
     payrollPaidMinutes: record.payrollPaidMinutes,
-    approvedOvertimeMinutes: record.approvedOvertimeMinutes,
-    candidateOvertimeMinutes: record.candidateOvertimeMinutes,
     workedHoursAfter: workedAfter === undefined ? undefined : Math.round((workedAfter / 60) * 100) / 100,
     tier: tierOfWorkDate(approval.workDate ?? record.workDate),
     replaced: replaced && proposed

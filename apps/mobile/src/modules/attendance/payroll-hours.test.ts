@@ -14,6 +14,7 @@ import {
   periodStartForWeeksSwitch,
   periodWeekNumbers,
   resolveDayDisplay,
+  resolveDayOvertime,
   shiftPeriodStart,
   tierSummaryParts,
   weekendHoursOf,
@@ -66,6 +67,30 @@ assert.deepEqual(groups.map((group) => [group.weekNumber, group.start, group.end
   [41, "2026-10-05", "2026-10-11", 7.98],
   [42, "2026-10-12", "2026-10-18", 8],
 ]);
+
+// ── 加班提示：只认后端的 suggestOvertime；旧后端没有新字段时不提示、不可点 ──
+const shiftReport = (shifts: unknown[]) =>
+  normalizePayrollHoursReport({
+    periodStart: "2026-10-12",
+    periodEnd: "2026-10-18",
+    weeks: 1,
+    employees: [{ userGuid: "u1", name: "A", days: [{ date: "2026-10-12", shifts }] }],
+  }, { storeCode: "S1", weeks: 1 }).employees[0].days.find((item) => item.date === "2026-10-12")!;
+assert.deepEqual(resolveDayOvertime(day("2026-10-12")), { outsideMinutes: 0, overtimeMinutes: 0, scheduleGuids: [] });
+assert.deepEqual(
+  resolveDayOvertime(shiftReport([{ scheduleStart: "09:00", scheduleEnd: "17:00", overtimeMinutes: 0 }])),
+  { outsideMinutes: 0, overtimeMinutes: 0, scheduleGuids: [] },
+  "旧后端的班次没有 scheduleGuid",
+);
+assert.deepEqual(
+  resolveDayOvertime(shiftReport([
+    { scheduleGuid: "s1", outsideScheduleMinutes: 45, suggestOvertime: true, overtimeMinutes: 0, overtimes: [] },
+    { scheduleGuid: "s2", outsideScheduleMinutes: 5, suggestOvertime: false, overtimeMinutes: 0, overtimes: [] },
+    { ScheduleGuid: "s3", OutsideScheduleMinutes: 30, SuggestOvertime: false, OvertimeMinutes: 30, Overtimes: [{ ApprovalGuid: "a1", Minutes: 30, Status: "Approved", IsManagerCreated: true }] },
+  ])),
+  { outsideMinutes: 45, overtimeMinutes: 30, scheduleGuids: ["s1", "s3"] },
+  "几分钟的超出不提示，也不能点",
+);
 
 // ── 某天显示状态 ──
 assert.equal(resolveDayDisplay(day("2026-10-14")).kind, "rest");

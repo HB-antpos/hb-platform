@@ -50,7 +50,8 @@ assert(filterBarSource.includes('locale={enGB}'), '排班周选择器应显式�
 assert(!filterBarSource.includes('formatBusinessDisplay'), '筛选器与日期输入控件不应追加星期显示')
 assert(pageSource.includes("type TabKey = 'schedules' | 'records'"), '考勤页应有独立记录 tab，不改变排班 CRUD')
 assert(pageSource.includes('buildAttendanceRecordSummary'), '记录表应复用首上班/最终下班与班段工时逻辑')
-assert(pageSource.includes('candidateOvertimeMinutes'), '记录与审批 UI 应显示候选加班')
+assert(pageSource.includes('outsideScheduleMinutes'), '记录 UI 应显示超出排班的分钟')
+assert(!pageSource.includes('candidateOvertimeMinutes'), '加班改由店长创建，记录 UI 不应再显示候选加班')
 assert(pageSource.includes('approvedOvertimeMinutes'), '记录与审批 UI 应显示批准加班')
 assert(pageSource.includes('const formatBusinessDisplayText = useCallback'), '业务日期应通过独立格式化入口插入本地化星期')
 assert(pageSource.includes('const renderBusinessDisplay = useCallback'), '独立日期列应通过统一的两行渲染入口显示星期')
@@ -153,7 +154,7 @@ const requiredLocalePaths = [
   'recordLabels.earlyLeave',
   'recordLabels.earlyArrival',
   'recordLabels.lateDeparture',
-  'recordLabels.candidateOvertime',
+  'recordLabels.outsideSchedule',
   'recordLabels.approvedOvertime',
   'recordLabels.duration.minutes',
   'recordLabels.duration.hours',
@@ -162,7 +163,7 @@ const requiredLocalePaths = [
   'recordLabels.original',
   'recordLabels.effective',
   'recordLabels.workedMinutesChange',
-  'recordLabels.candidateOvertimeChange',
+  'recordLabels.outsideScheduleChange',
   'status.missingClockOut',
   'status.scheduleState.NotStarted',
   'status.scheduleState.InProgress',

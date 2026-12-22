@@ -189,7 +189,16 @@ namespace BlazorApp.Api.Services.React
             PayrollDayResult Pay,
             List<AttendancePayrollSegmentDto> Segments,
             bool MissingPunch = false,
-            AttendancePayrollDayManualEntryDto? ManualEntry = null);
+            AttendancePayrollDayManualEntryDto? ManualEntry = null)
+        {
+            /// <summary>班次已完成（上下班卡齐全且不是系统自动下班），才能创建加班。</summary>
+            public bool IsCompleted { get; init; }
+            /// <summary>已生效与待审的加班记录（不含已取消 / 已拒绝）。</summary>
+            public List<AttendanceApproval> Overtimes { get; init; } = new();
+            public int OutsideScheduleMinutes => Pay.OutsideScheduleMinutes;
+            public bool SuggestOvertime =>
+                IsCompleted && Overtimes.Count == 0 && OutsideScheduleMinutes >= OutsideScheduleHintMinutes;
+        }
 
         /// <summary>门店本地日期的公共假期（IsPaidHoliday 或自动同步来的公共假期）：日期 → 名称。</summary>
         private async Task<Dictionary<DateTime, string>> LoadStorePublicHolidaysAsync(
@@ -211,7 +220,7 @@ namespace BlazorApp.Api.Services.React
 
         /// <summary>
         /// 批量算排班的计薪分钟（规格第 3 节）：只计已闭合段与排班窗口的重叠 + 已批准加班 − 扣餐 + 已批准加回；
-        /// includePending 时把待审的加班候选与用餐加回也算进去（仅预览）。
+        /// includePending 时把待审的加班与用餐加回也算进去（仅预览）。
         /// </summary>
         private async Task<Dictionary<string, SchedulePayResult>> ComputeSchedulePayAsync(
             List<AttendanceSchedule> schedules,
@@ -270,18 +279,13 @@ namespace BlazorApp.Api.Services.React
                         item.ClockOut.IsSystemAutoClockOut))
                     .ToList();
                 var approvals = overtimeApprovals.GetValueOrDefault(schedule.ScheduleGuid) ?? new List<AttendanceApproval>();
-                var overtime = Math.Min(
-                    session.CandidateOvertimeMinutes,
-                    approvals.Where(item => item.ReviewStatus == "Approved").Sum(item => item.ApprovedOvertimeMinutes ?? 0));
+                var overtime = ResolvePaidOvertimeMinutes(approvals, session.CandidateOvertimeMinutes, includePending);
                 var claims = mealClaims.GetValueOrDefault(schedule.ScheduleGuid) ?? new List<AttendanceMealClaim>();
                 var addBack = claims
                     .Where(item => item.Status == AttendanceMealBreakRules.ClaimStatusApproved)
                     .Sum(item => item.ApprovedMinutes ?? 0);
                 if (includePending)
                 {
-                    overtime = Math.Min(
-                        session.CandidateOvertimeMinutes,
-                        overtime + approvals.Where(item => item.ReviewStatus == "Pending").Sum(item => item.CandidateOvertimeMinutes ?? 0));
                     addBack += claims
                         .Where(item => item.Status == AttendanceMealBreakRules.ClaimStatusPending)
                         .Sum(item => item.ClaimedMinutes);
@@ -330,7 +334,11 @@ namespace BlazorApp.Api.Services.React
                         CreatedAt = manualPunches.Min(item => item.CreatedAt),
                         CreatedSchedule = schedule.Remark?.StartsWith(ManualEntryScheduleRemarkPrefix, StringComparison.Ordinal) == true,
                     };
-                result[schedule.ScheduleGuid] = new SchedulePayResult(schedule, pay, segmentDtos, missingPunch, manualEntry);
+                result[schedule.ScheduleGuid] = new SchedulePayResult(schedule, pay, segmentDtos, missingPunch, manualEntry)
+                {
+                    IsCompleted = session.ScheduleState == "Completed",
+                    Overtimes = approvals.Where(item => item.ReviewStatus is "Approved" or "Pending").ToList(),
+                };
             }
             return result;
         }
@@ -491,6 +499,8 @@ namespace BlazorApp.Api.Services.React
                 employeeMap[userGuid] = employee;
             }
 
+            // 加班的创建人可能不在本店名单里（区域经理 / 总部），姓名单独取。
+            var overtimeCreatorNames = await ResolveUserDisplayNamesAsync(OvertimeCreatorGuids(schedulePay.Values));
             foreach (var pay in schedulePay.Values)
             {
                 if (!employeeMap.TryGetValue(pay.Schedule.UserGuid, out var employee)
@@ -516,6 +526,13 @@ namespace BlazorApp.Api.Services.React
                     OvertimeMinutes = pay.Pay.OvertimeMinutes,
                     PaidMinutes = pay.Pay.PaidMinutes,
                     Segments = pay.Segments,
+                    ScheduleGuid = pay.Schedule.ScheduleGuid,
+                    OutsideScheduleMinutes = pay.OutsideScheduleMinutes,
+                    EarlyOutsideMinutes = pay.Pay.EarlyOutsideMinutes,
+                    LateOutsideMinutes = pay.Pay.LateOutsideMinutes,
+                    CanCreateOvertime = pay.IsCompleted && period?.Status != PayPeriodStatusSubmitted,
+                    SuggestOvertime = pay.SuggestOvertime,
+                    Overtimes = ToOvertimeRecordDtos(pay.Overtimes, overtimeCreatorNames),
                 });
                 if (pay.MissingPunch)
                 {

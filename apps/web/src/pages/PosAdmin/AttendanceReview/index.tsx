@@ -2,6 +2,7 @@ import {
   ArrowDownOutlined,
   ArrowUpOutlined,
   LockOutlined,
+  PlusOutlined,
   SearchOutlined,
   SyncOutlined,
 } from '@ant-design/icons'
@@ -51,6 +52,8 @@ import type {
   AttendanceScheduleDto,
   ReviewAttendanceApprovalPayload,
 } from '../../../types/scheduleAttendance'
+import ManagerOvertimeDrawer, { type ManagerOvertimeTarget } from '../AttendancePayroll/ManagerOvertimeDrawer'
+import { isAttendanceErrorCode } from '../AttendancePayroll/managerOvertimeLogic'
 import { formatHours } from '../AttendancePayroll/payrollLogic'
 import { useAttendanceStores } from '../AttendancePayroll/useAttendanceStores'
 import { validateOvertimeApproval } from '../ScheduleAttendance/attendanceRecordLogic'
@@ -155,6 +158,7 @@ export default function AttendanceReviewPage({ embedded = false, shared }: Atten
   const [submitting, setSubmitting] = useState(false)
   const [batchRejectOpen, setBatchRejectOpen] = useState(false)
   const [batchRemark, setBatchRemark] = useState('')
+  const [overtimeTarget, setOvertimeTarget] = useState<ManagerOvertimeTarget | null>(null)
   const [dayRecord, setDayRecord] = useState<AttendanceScheduleDto | null>(null)
   const dayRecordRequestRef = useRef(0)
 
@@ -300,6 +304,8 @@ export default function AttendanceReviewPage({ embedded = false, shared }: Atten
   const submitterLabel = (item: AttendanceApprovalDto) => {
     if (isSelfRequest(item, currentUserGuid)) return t('attendanceReview.you')
     if (isSystemGenerated(item)) return t('attendanceReview.system')
+    // 店长给员工创建的加班：申请人是员工，提交的是店长
+    if (item.isManagerCreated) return t('attendanceReview.manager')
     return (item.applicantName ?? '').split(/\s+/)[0]
   }
 
@@ -328,8 +334,9 @@ export default function AttendanceReviewPage({ embedded = false, shared }: Atten
       )
       sub = item.adjustment.reason
     } else if (category === 'Overtime') {
-      // 后端 detail 是写死的中文「候选 N 分钟」，英文界面会漏出中文，且与主句重复，这里不再显示
+      // 后端 detail 是写死的中文，英文界面会漏出中文，且与主句重复，这里不显示；店长填的原因放副句
       main = t('attendanceReview.summary.overtime', { minutes: item.candidateOvertimeMinutes ?? 0 })
+      if (item.isManagerCreated) sub = item.reviewRemark
     } else if (category === 'MealBreak' && item.mealClaim) {
       main = t('attendanceReview.summary.mealBreak', {
         expected: item.mealClaim.expectedCount,
@@ -534,6 +541,12 @@ export default function AttendanceReviewPage({ embedded = false, shared }: Atten
       message.success(t(action === 'approve' ? 'attendanceReview.messages.approved' : 'attendanceReview.messages.rejected'))
       finishHandled([selected.approvalGuid])
     } catch (error) {
+      if (isAttendanceErrorCode(error, 'OVERTIME_APPROVAL_STALE')) {
+        // 改版前系统生成的加班待审：后端已自动取消，重新加载让它从列表消失
+        message.warning(t('attendanceReview.messages.overtimeRetired'))
+        void load()
+        return
+      }
       message.error(error instanceof Error ? error.message : t('attendanceReview.messages.reviewFailed'))
     } finally {
       setSubmitting(false)
@@ -662,9 +675,9 @@ export default function AttendanceReviewPage({ embedded = false, shared }: Atten
           <strong>{t('attendanceReview.detail.approvedOvertime')}</strong>
           <Space>
             <InputNumber
-              min={0}
+              min={1}
               max={item.candidateOvertimeMinutes ?? 0}
-              step={15}
+              precision={0}
               value={overtimeMinutes}
               disabled={!editable}
               onChange={(value) => setOvertimeMinutes(value)}
@@ -672,6 +685,7 @@ export default function AttendanceReviewPage({ embedded = false, shared }: Atten
             />
             <span className="atr-muted">{t('attendanceReview.detail.overtimeHint', { minutes: item.candidateOvertimeMinutes ?? 0 })}</span>
           </Space>
+          {item.isManagerCreated && item.reviewRemark ? <div className="atr-muted">{t('attendanceReview.detail.reason', { reason: item.reviewRemark })}</div> : null}
         </section>
       )
     }
@@ -960,6 +974,12 @@ export default function AttendanceReviewPage({ embedded = false, shared }: Atten
 
   return (
     <div className="atr-page">
+      <ManagerOvertimeDrawer
+        target={overtimeTarget}
+        storeOptions={storeOptions}
+        onClose={() => setOvertimeTarget(null)}
+        onSaved={() => void load()}
+      />
       <div className="atr-header">
         <div>
           {embedded ? null : <Typography.Title level={4} className="atr-title">{t('attendanceReview.title')}</Typography.Title>}
@@ -988,6 +1008,13 @@ export default function AttendanceReviewPage({ embedded = false, shared }: Atten
               if (value?.[0] && value[1]) setRange([value[0], value[1]])
             }}
           />
+          <Button
+            type="primary"
+            icon={<PlusOutlined />}
+            onClick={() => setOvertimeTarget({ mode: 'pick', storeCode, fromDate: rangeFrom, toDate: rangeTo })}
+          >
+            {t('attendanceReview.actions.createOvertime')}
+          </Button>
           <Input
             allowClear
             prefix={<SearchOutlined />}

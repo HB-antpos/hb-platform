@@ -25,12 +25,18 @@ interface CellDetailContentProps {
   /** 撤销补录；没权限时不传（留痕仍显示）。 */
   onRevoke?: () => Promise<void>
   revokeConfirmTitle?: string
+  /** 店长创建加班；没有审核权限 / 本期已锁定时不传，气泡只显示已有记录。shiftIndex 对应 day.shifts。 */
+  overtime?: {
+    onCreate: (shiftIndex: number) => void
+    onEdit: (shiftIndex: number, approvalGuid: string) => void
+    onRevoke: (approvalGuid: string) => Promise<void>
+  }
   /** 补录的病假没有医嘱。 */
   noCertificate?: boolean
 }
 
 export function CellDetailContent(props: CellDetailContentProps) {
-  const { employeeName, day, onAddHours, trace, onRevoke, revokeConfirmTitle, noCertificate } = props
+  const { employeeName, day, onAddHours, trace, onRevoke, revokeConfirmTitle, noCertificate, overtime } = props
   const { t } = useTranslation()
   const model = buildCellDetail(day)
   const units = { hour: t('attendancePayroll.cellDetail.units.hour'), minute: t('attendancePayroll.cellDetail.units.minute') }
@@ -54,6 +60,53 @@ export function CellDetailContent(props: CellDetailContentProps) {
     if (d.earlyOut) parts.push(t('attendancePayroll.cellDetail.earlyLeave', { text: minutesLabel(d.earlyOut, units) }))
     if (d.lateOut) parts.push(t('attendancePayroll.cellDetail.lateLeave', { text: minutesLabel(d.lateOut, units) }))
     return parts.length ? parts.join(' · ') : t('attendancePayroll.cellDetail.onTime')
+  }
+
+  /** 一个班次的加班：已有记录（原因 / 创建人 / 修改 / 撤销），或「超出排班、没有计薪」提示与创建入口。 */
+  const renderOvertime = (shift: ShiftView, shiftIndex: number) => {
+    const actions = shift.canCreateOvertime ? overtime : undefined
+    if (shift.overtimes.length > 0) {
+      return shift.overtimes.map((record) => (
+        <div className={`atp-cd-note ${record.status === 'Pending' ? 'atp-cd-note-warn' : 'atp-cd-note-info'}`} key={record.approvalGuid}>
+          <b>
+            {t('attendancePayroll.overtime.record', { text: minutesLabel(record.minutes, units) })}
+            {record.status === 'Pending' ? ` · ${t('attendancePayroll.overtime.waiting')}` : ''}
+          </b>
+          {record.reason ? <div>{record.reason}</div> : null}
+          {record.isManagerCreated ? (
+            <div className="atp-cd-seg-sub">
+              {t('attendancePayroll.overtime.createdBy', { by: record.createdByName ?? '—', at: dayjs(record.createdAt).format('MM-DD HH:mm') })}
+            </div>
+          ) : null}
+          {actions && record.isManagerCreated ? (
+            <div className="atp-cd-actions atp-cd-actions-row">
+              <Button size="small" onClick={() => actions.onEdit(shiftIndex, record.approvalGuid)}>{t('attendancePayroll.overtime.edit')}</Button>
+              <Popconfirm
+                title={t('attendancePayroll.overtime.revokeConfirm')}
+                okText={t('attendancePayroll.overtime.revoke')}
+                cancelText={t('attendancePayroll.overtime.cancel')}
+                onConfirm={() => actions.onRevoke(record.approvalGuid)}
+              >
+                <Button size="small" danger>{t('attendancePayroll.overtime.revoke')}</Button>
+              </Popconfirm>
+            </div>
+          ) : null}
+        </div>
+      ))
+    }
+    if (shift.overtimeMinutes > 0 || (shift.outsideMinutes === 0 && !actions)) return null
+    return (
+      <div className="atp-cd-note">
+        {shift.outsideMinutes > 0 ? t('attendancePayroll.overtime.outsideNote', { text: minutesLabel(shift.outsideMinutes, units) }) : null}
+        {actions ? (
+          <div className={shift.outsideMinutes > 0 ? 'atp-cd-actions' : undefined}>
+            <Button block size="small" type={shift.outsideMinutes > 0 ? 'primary' : 'default'} onClick={() => actions.onCreate(shiftIndex)}>
+              {t('attendancePayroll.overtime.create')}
+            </Button>
+          </div>
+        ) : null}
+      </div>
+    )
   }
 
   const leave = day.leave
@@ -120,7 +173,9 @@ export function CellDetailContent(props: CellDetailContentProps) {
                   </span>
                 </div>
               ) : null}
-              {shift.overtimeMinutes > 0 ? (
+              {renderOvertime(shift, shiftIndex)}
+              {/* 旧后端只有已批准分钟、没有加班记录 */}
+              {shift.overtimes.length === 0 && shift.overtimeMinutes > 0 ? (
                 <div className="atp-cd-row"><span className="atp-cd-k" /><span>{t('attendancePayroll.cellDetail.overtime', { text: minutesLabel(shift.overtimeMinutes, units) })}</span></div>
               ) : null}
             </>

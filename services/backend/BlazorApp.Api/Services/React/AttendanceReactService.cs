@@ -617,7 +617,8 @@ namespace BlazorApp.Api.Services.React
                 await _db.Updateable(model).ExecuteCommandAsync();
                 cancelledSources = await CancelScheduleDerivedApprovalsAsync(
                     model.ScheduleGuid,
-                    "排班已删除，相关待审考勤已自动取消");
+                    "排班已删除，相关待审考勤已自动取消",
+                    invalidateManagerOvertime: true);
                 await _db.Ado.CommitTranAsync();
             }
             catch
@@ -1751,9 +1752,7 @@ namespace BlazorApp.Api.Services.React
                     var appliedPunch = await ApplyPunchAdjustmentAsync(adjustment, context.ProposedPunch!);
                     adjustment.AppliedPunchGuid = appliedPunch.PunchGuid;
                     await _db.Updateable(adjustment).ExecuteCommandAsync();
-                    await ReconcileDerivedApprovalsForScheduleAsync(
-                        context.Schedule!.ScheduleGuid,
-                        Math.Max(0, context.Preview.CandidateOvertimeMinutesDelta));
+                    await ReconcileDerivedApprovalsForScheduleAsync(context.Schedule!.ScheduleGuid);
                 }
                 else
                 {
@@ -2445,12 +2444,12 @@ namespace BlazorApp.Api.Services.React
             return await GetApprovalsAsync(query);
         }
 
-        /// <summary>对账回看天数：店长打开审核列表时，近 14 天的漏下班 / 加班就地生成。</summary>
+        /// <summary>对账回看天数：店长打开审核列表时，近 14 天的漏下班等派生待审就地生成。</summary>
         internal const int PendingReviewReconcileDays = 14;
 
         /// <summary>
         /// 店长打开审核列表时，先对这些分店近 14 天（门店本地日期，含今天）的有效排班做一次派生审批对账，
-        /// 让漏下班、加班不必等员工自己打开「今日」才生成。对账逐员工加锁；任何失败只记日志，绝不阻断列表。
+        /// 让漏下班等不必等员工自己打开「今日」才生成。对账逐员工加锁；任何失败只记日志，绝不阻断列表。
         /// 未指定分店且范围为空（Admin 看全部）时不做全量对账，避免一次请求扫全公司。
         /// </summary>
         private async Task ReconcileRecentStoreSchedulesForReviewAsync(IReadOnlyCollection<string> storeCodes)
@@ -3066,43 +3065,56 @@ namespace BlazorApp.Api.Services.React
                             "加班排班已失效，不能批准",
                             "OVERTIME_APPROVAL_STALE");
                     }
-                    var currentSession = await BuildWorkSessionAsync(overtimeSchedule);
-                    var terminalRows = await _db.Queryable<AttendanceApproval>()
-                        .Where(item =>
-                            !item.IsDeleted
-                            && item.SourceType == "Overtime"
-                            && item.SourceGuid == model.SourceGuid
-                            && (item.ReviewStatus == "Approved" || item.ReviewStatus == "Rejected"))
-                        .ToListAsync();
-                    var processedMinutes = terminalRows.Sum(item =>
-                        item.CandidateOvertimeMinutes ?? 0);
-                    var expectedCandidate = currentSession?.ScheduleState == "Completed"
-                        ? Math.Max(0, currentSession.CandidateOvertimeMinutes - processedMinutes)
-                        : 0;
-                    if (model.CandidateOvertimeMinutes != expectedCandidate)
+                    if (!model.IsManagerCreated)
                     {
-                        await _db.Ado.RollbackTranAsync();
+                        // 改版前系统按打卡生成的待审：加班已改为店长创建，不再批准 / 拒绝，点到就取消。
+                        await CancelPendingApprovalAsync(model.ApprovalGuid, LegacyOvertimeCancelledRemark);
+                        await _db.Ado.CommitTranAsync();
                         return ApiResponse<AttendanceApprovalDto>.Error(
-                            "加班候选分钟已变化，请刷新后重新审核",
-                            "OVERTIME_CANDIDATE_CHANGED");
+                            "加班已改为店长创建，这条待审已取消；需要计加班请到工时统计创建",
+                            "OVERTIME_APPROVAL_STALE");
                     }
 
                     if (reviewStatus == "Approved")
                     {
-                        var approved = approvedOvertimeMinutes ?? expectedCandidate;
-                        if (approved < 0 || approved % 15 != 0 || approved > expectedCandidate)
+                        // 店长给自己申请的加班：审核人可以改少，不能改多；合计仍受每个班次 240 分钟限制。
+                        var requested = model.CandidateOvertimeMinutes ?? 0;
+                        var approved = approvedOvertimeMinutes ?? requested;
+                        if (approved < 1 || approved > requested)
                         {
                             await _db.Ado.RollbackTranAsync();
                             return ApiResponse<AttendanceApprovalDto>.Error(
-                                "加班审批分钟数只能按15分钟倍数向下调整",
+                                "批准的加班分钟只能在 1 到申请分钟之间",
                                 "INVALID_OVERTIME_MINUTES");
                         }
-                        if (approved < expectedCandidate && string.IsNullOrWhiteSpace(reviewRemark))
+                        if (approved < requested && string.IsNullOrWhiteSpace(reviewRemark))
                         {
                             await _db.Ado.RollbackTranAsync();
                             return ApiResponse<AttendanceApprovalDto>.Error(
                                 "下调加班分钟数必须填写审核备注",
                                 "REVIEW_REMARK_REQUIRED");
+                        }
+                        var currentSession = await BuildWorkSessionAsync(overtimeSchedule);
+                        if (currentSession.ScheduleState != "Completed")
+                        {
+                            await _db.Ado.RollbackTranAsync();
+                            return ApiResponse<AttendanceApprovalDto>.Error(
+                                "班次还没有完整的上下班打卡，请先补卡",
+                                "OVERTIME_SHIFT_INCOMPLETE");
+                        }
+                        var overtimeRows = await _db.Queryable<AttendanceApproval>()
+                            .Where(item =>
+                                !item.IsDeleted
+                                && item.SourceType == "Overtime"
+                                && item.SourceGuid == model.SourceGuid)
+                            .ToListAsync();
+                        if (approved + ResolvePaidOvertimeMinutes(overtimeRows, currentSession.CandidateOvertimeMinutes)
+                            > ManagerOvertimeMaxMinutes)
+                        {
+                            await _db.Ado.RollbackTranAsync();
+                            return ApiResponse<AttendanceApprovalDto>.Error(
+                                "每个班次的加班合计最多 4 小时",
+                                "OVERTIME_LIMIT_EXCEEDED");
                         }
                         model.ApprovedOvertimeMinutes = approved;
                     }
@@ -3113,6 +3125,8 @@ namespace BlazorApp.Api.Services.React
                             "拒绝加班必须填写审核备注",
                             "REVIEW_REMARK_REQUIRED");
                     }
+                    // 备注列里已经存着申请原因，审核备注追加在后面，不能把原因盖掉。
+                    reviewRemark = AppendOvertimeRemark(model.ReviewRemark, reviewRemark);
                 }
                 if (model.SourceType == "MealBreak")
                 {
@@ -3331,7 +3345,7 @@ namespace BlazorApp.Api.Services.React
 
             if (sourceType == "Overtime")
             {
-                // 加班按「已处理水位」重开剩余分钟（见 ReconcileOvertimeApprovalAsync），这里只防重复的待审。
+                // 加班可以有多条已结案记录，这里只防重复的待审。
                 query = query.Where(item => item.ReviewStatus == "Pending");
             }
             else if (sourceType is "MissingClockOut" or "Punch" or NoShowSourceType)
@@ -3422,10 +3436,13 @@ namespace BlazorApp.Api.Services.React
         /// <summary>
         /// 排班失效时取消它名下所有待审的派生记录。返回被取消的用餐申报 ClaimGuid 与补卡 AdjustmentGuid：
         /// 这两类是员工发起、会推送给审批人的审批，调用方在事务提交后据此撤回待办通知。
+        /// invalidateManagerOvertime：排班真的被删除时传 true，店长已创建生效的加班也一并失效；
+        /// 只是改回草稿（重新发布后还要用）时不动，草稿本来就不计薪。
         /// </summary>
         private async Task<CancelledScheduleSources> CancelScheduleDerivedApprovalsAsync(
             string scheduleGuid,
-            string reason)
+            string reason,
+            bool invalidateManagerOvertime = false)
         {
             var punchGuids = await _db.Queryable<AttendancePunch>()
                 .Where(item => item.ScheduleGuid == scheduleGuid)
@@ -3434,6 +3451,10 @@ namespace BlazorApp.Api.Services.React
             foreach (var punchGuid in punchGuids)
             {
                 await CancelPendingApprovalsAsync("Punch", punchGuid, reason);
+            }
+            if (invalidateManagerOvertime)
+            {
+                await CancelManagerOvertimesForScheduleAsync(scheduleGuid, "班次已删除，加班一并失效");
             }
             await CancelPendingApprovalsAsync("Overtime", scheduleGuid, reason);
             await CancelPendingApprovalsAsync("MissingClockOut", scheduleGuid, reason);
@@ -3491,79 +3512,21 @@ namespace BlazorApp.Api.Services.React
                 sources.AdjustmentGuids);
         }
 
+        /// <summary>
+        /// 加班对账：早到 / 晚走只按排班计工时，系统不再据此生成加班待审，改卡也不自动批准加班。
+        /// 这里只处理失效：整班打卡都撤销了，店长创建的加班（含待审）跟着失效。时长不随改卡自动增减。
+        /// </summary>
         private async Task ReconcileOvertimeApprovalAsync(
             AttendanceSchedule schedule,
-            AttendanceWorkSessionDto session,
-            int autoApproveDelta = 0)
+            AttendanceWorkSessionDto session)
         {
-            var rows = await _db.Queryable<AttendanceApproval>()
-                .Where(item =>
-                    !item.IsDeleted
-                    && item.SourceType == "Overtime"
-                    && item.SourceGuid == schedule.ScheduleGuid)
-                .OrderBy(item => item.CreatedAt)
-                .ToListAsync();
-            // 终态候选分钟是“已处理水位”；部分批准和拒绝都不能把剩余候选重新开单。
-            var processedTotal = rows
-                .Where(item => item.ReviewStatus is "Approved" or "Rejected")
-                .Sum(item => item.CandidateOvertimeMinutes ?? 0);
-            var autoApproved = Math.Min(
-                Math.Max(0, autoApproveDelta),
-                Math.Max(0, session.CandidateOvertimeMinutes - processedTotal));
-            if (autoApproved > 0)
+            if (session.Segments.Count == 0)
             {
-                await _db.Insertable(new AttendanceApproval
-                {
-                    ApprovalGuid = Guid.NewGuid().ToString(),
-                    SourceType = "Overtime",
-                    SourceGuid = schedule.ScheduleGuid,
-                    StoreCode = schedule.StoreCode,
-                    ApplicantUserGuid = schedule.UserGuid,
-                    ReviewerUserGuid = "system",
-                    ReviewStatus = "Approved",
-                    ReviewRemark = "店长本人直接改时产生，系统仅批准本次加班增量",
-                    ReviewedAt = _timeProvider.GetUtcNow().UtcDateTime,
-                    CandidateOvertimeMinutes = autoApproved,
-                    ApprovedOvertimeMinutes = autoApproved,
-                    CreatedAt = _timeProvider.GetUtcNow().UtcDateTime,
-                    CreatedBy = _currentUserService.GetCurrentUsername(),
-                }).ExecuteCommandAsync();
-                processedTotal += autoApproved;
+                await CancelManagerOvertimesForScheduleAsync(schedule.ScheduleGuid, "整班打卡已撤销，加班一并失效");
             }
-
-            var remaining = session.ScheduleState == "Completed"
-                ? Math.Max(0, session.CandidateOvertimeMinutes - processedTotal)
-                : 0;
-            var pending = rows.FirstOrDefault(item => item.ReviewStatus == "Pending");
-            if (remaining <= 0)
-            {
-                await CancelPendingApprovalsAsync(
-                    "Overtime",
-                    schedule.ScheduleGuid,
-                    "排班状态或加班候选已变化，原待审加班已自动取消");
-                return;
-            }
-
-            if (pending != null)
-            {
-                pending.CandidateOvertimeMinutes = remaining;
-                pending.UpdatedAt = _timeProvider.GetUtcNow().UtcDateTime;
-                pending.UpdatedBy = _currentUserService.GetCurrentUsername();
-                await _db.Updateable(pending).ExecuteCommandAsync();
-                return;
-            }
-
-            await InsertPendingApprovalWithConflictGuardAsync(
-                "Overtime",
-                schedule.ScheduleGuid,
-                schedule.StoreCode,
-                schedule.UserGuid,
-                remaining);
         }
 
-        private async Task ReconcileDerivedApprovalsForScheduleAsync(
-            string scheduleGuid,
-            int autoApproveDelta = 0)
+        private async Task ReconcileDerivedApprovalsForScheduleAsync(string scheduleGuid)
         {
             var schedule = await _db.Queryable<AttendanceSchedule>().FirstAsync(item =>
                 !item.IsDeleted && item.ScheduleGuid == scheduleGuid);
@@ -3572,7 +3535,7 @@ namespace BlazorApp.Api.Services.React
                 return;
             }
             var session = await BuildWorkSessionAsync(schedule);
-            await ReconcileOvertimeApprovalAsync(schedule, session, autoApproveDelta);
+            await ReconcileOvertimeApprovalAsync(schedule, session);
             var settings = await GetOrCreateSettingsModelAsync();
             await ReconcileFinalPunchApprovalsAsync(schedule, session, settings);
             await ReconcileMissingClockOutApprovalAsync(schedule, session);
@@ -3594,12 +3557,10 @@ namespace BlazorApp.Api.Services.React
             }
         }
 
-        private Task ReconcileOvertimeForScheduleAsync(
-            string scheduleGuid,
-            int autoApproveDelta = 0)
+        private Task ReconcileOvertimeForScheduleAsync(string scheduleGuid)
         {
             // 保留旧调用名，确保任何补卡恢复路径同步协调所有派生审批而非只处理加班。
-            return ReconcileDerivedApprovalsForScheduleAsync(scheduleGuid, autoApproveDelta);
+            return ReconcileDerivedApprovalsForScheduleAsync(scheduleGuid);
         }
 
         private async Task<AttendanceWorkSessionDto> BuildWorkSessionAsync(
@@ -3935,6 +3896,8 @@ namespace BlazorApp.Api.Services.React
                     WorkedMinutesDelta = proposedSession.WorkedMinutes - existingSession.WorkedMinutes,
                     CandidateOvertimeMinutesDelta = proposedSession.CandidateOvertimeMinutes
                         - existingSession.CandidateOvertimeMinutes,
+                    OutsideScheduleMinutesDelta = OutsideScheduleMinutes(schedule, proposedSession)
+                        - OutsideScheduleMinutes(schedule, existingSession),
                     WouldAutoApprove = wouldAutoApprove,
                     PreviewRevision = ComputePunchAdjustmentPreviewRevision(
                         schedule,
@@ -4992,10 +4955,10 @@ namespace BlazorApp.Api.Services.React
         }
 
         /// <summary>
-        /// 按工资口径（PayrollCalculator.CalculateDay）算单个排班当天的计薪分钟；只取已闭合班段，
+        /// 按工资口径（PayrollCalculator.CalculateDay）算单个排班当天的工时；只取已闭合班段，
         /// 跨午夜排班的结束时间顺延一天，与工资快照的窗口算法一致。
         /// </summary>
-        private static int CalculatePayrollPaidMinutes(
+        private static PayrollDayResult CalculatePayrollDay(
             AttendanceSchedule schedule,
             AttendanceWorkSessionDto session,
             int approvedOvertimeMinutes,
@@ -5020,7 +4983,14 @@ namespace BlazorApp.Api.Services.React
                 segments,
                 AttendanceMealBreakRules.EffectiveCount(schedule.MealBreakCount, schedule.StartTime, schedule.EndTime),
                 approvedOvertimeMinutes,
-                approvedMealAddBackMinutes)).PaidMinutes;
+                approvedMealAddBackMinutes));
+        }
+
+        /// <summary>打卡落在排班时段外的实际分钟（早到 + 晚走）；只提示，不计薪。</summary>
+        private static int OutsideScheduleMinutes(AttendanceSchedule schedule, AttendanceWorkSessionDto session)
+        {
+            var day = CalculatePayrollDay(schedule, session, 0, 0);
+            return day.WorkedMinutes - day.InScheduleMinutes;
         }
 
         private async Task PopulateWorkSessionFieldsAsync(
@@ -5133,19 +5103,18 @@ namespace BlazorApp.Api.Services.React
                             && item.SourceGuid == schedule.ScheduleGuid)
                         .OrderByDescending(item => item.CreatedAt)
                         .ToListAsync();
-                var approvedTotal = overtimeApprovals
-                    .Where(item => item.ReviewStatus == "Approved")
-                    .Sum(item => item.ApprovedOvertimeMinutes ?? 0);
-                dto.ApprovedOvertimeMinutes = Math.Min(
-                    session.CandidateOvertimeMinutes,
-                    approvedTotal);
+                dto.ApprovedOvertimeMinutes = ResolvePaidOvertimeMinutes(
+                    overtimeApprovals,
+                    session.CandidateOvertimeMinutes);
                 // 工资口径的计薪分钟：与工资快照（BuildPayrollSnapshotAsync）同样只计已批加班、已批用餐加回，
                 // 避免审核台把未批的早到 / 晚走算进「计薪工时」，与工资表对不上。
-                dto.PayrollPaidMinutes = CalculatePayrollPaidMinutes(
+                var payrollDay = CalculatePayrollDay(
                     schedule,
                     session,
                     dto.ApprovedOvertimeMinutes,
                     dto.ApprovedMealAddBackMinutes);
+                dto.PayrollPaidMinutes = payrollDay.PaidMinutes;
+                dto.OutsideScheduleMinutes = payrollDay.WorkedMinutes - payrollDay.InScheduleMinutes;
                 if (overtimeApprovals.Any(item => item.ReviewStatus == "Pending"))
                 {
                     dto.OvertimeApprovalStatus = "Pending";
@@ -5389,7 +5358,7 @@ namespace BlazorApp.Api.Services.React
                         ApplyApprovalScheduleWindow(approval, schedule);
                     }
                     approval.Title = "加班审批";
-                    approval.Detail = $"候选 {approval.CandidateOvertimeMinutes ?? 0} 分钟";
+                    approval.Detail = $"{(approval.IsManagerCreated ? "加班" : "候选")} {approval.CandidateOvertimeMinutes ?? 0} 分钟";
                 }
                 else if (approval.SourceType.Equals("MissingClockOut", StringComparison.OrdinalIgnoreCase))
                 {
@@ -6243,6 +6212,7 @@ namespace BlazorApp.Api.Services.React
             CandidateOvertimeMinutes = item.CandidateOvertimeMinutes,
             ApprovedOvertimeMinutes = item.ApprovedOvertimeMinutes,
             IsSelfReview = item.IsSelfReview,
+            IsManagerCreated = item.IsManagerCreated,
         };
 
         private static AttendancePunchAdjustmentDto ToDto(

@@ -353,6 +353,19 @@
   background: #fffaeb;
 }
 
+/* 超出排班、没有计薪：只是提示，用灰色，和「待审」的橙色区分开 */
+.atp-badge-outside {
+  color: rgba(0, 0, 0, 0.65);
+  border-color: #d0d5dd;
+  background: #fff;
+}
+
+.atp-badge-overtime {
+  color: #175cd3;
+  border-color: #84caff;
+  background: #eff8ff;
+}
+
 .atp-badge-ok {
   color: #067647;
   border-color: #86efac;
@@ -1276,6 +1289,8 @@
 .atp-cd-note-ok { background: #f6ffed; color: #237804; }
 .atp-cd-note-info { background: #f0f5ff; color: #1d39c4; }
 .atp-cd-actions { margin-top: 8px; }
+.atp-cd-actions-row { display: flex; gap: 8px; }
+.atp-cd-actions-row .ant-btn { flex: 1; }
 .atp-cd-revoke { padding-inline: 0; }
 .atp-bd-table {
   width: 100%;

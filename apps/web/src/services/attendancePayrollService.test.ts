@@ -170,18 +170,29 @@ for (const field of [
   'CashAllowancePerPeriod', 'MinimumRate', 'EffectiveFrom', 'BirthdayReviewHint', 'BirthdayReviewDate', 'BirthdayReviewAge', 'RateReview',
   // 缺勤确认与昵称（工时表 / 工资表姓名后括号显示）
   'NoShowConfirmed', 'Nickname',
+  // 店长创建加班
+  'OutsideScheduleMinutes', 'EarlyOutsideMinutes', 'LateOutsideMinutes', 'CanCreateOvertime', 'SuggestOvertime', 'Overtimes',
 ]) {
   assert.ok(new RegExp(`public [^\\n]* ${field} \\{`).test(backendPayroll), `后端 AttendancePayrollDtos 缺字段 ${field}`)
 }
 const backendAttendance = readFileSync(join(process.cwd(), '../../services/backend/BlazorApp.Shared/DTOs/AttendanceDtos.cs'), 'utf8')
-for (const field of ['IsSelfReview', 'ApprovedPaidHours', 'ScheduleConflicts', 'AttachmentUrls', 'SuggestedHours', 'DeletedAt', 'DeletedBy', 'FortnightAnchorDate']) {
+for (const field of ['IsSelfReview', 'IsManagerCreated', 'OutsideScheduleMinutesDelta', 'ApprovedPaidHours', 'ScheduleConflicts', 'AttachmentUrls', 'SuggestedHours', 'DeletedAt', 'DeletedBy', 'FortnightAnchorDate']) {
   assert.ok(new RegExp(`public [^\\n]* ${field} \\{`).test(backendAttendance), `后端 AttendanceDtos 缺字段 ${field}`)
+}
+const backendOvertime = readFileSync(join(process.cwd(), '../../services/backend/BlazorApp.Shared/DTOs/AttendanceManagerOvertimeDtos.cs'), 'utf8')
+for (const field of [
+  'ApprovalGuid', 'Minutes', 'Status', 'Reason', 'CreatedByName', 'CreatedAt', 'IsManagerCreated', 'ReplaceApprovalGuid', 'PreviewRevision',
+  'OtherOvertimeMinutes', 'MaxMinutes', 'PaidMinutesBefore', 'PaidMinutesAfter', 'ExceedsPunch', 'RequiresApproval',
+  'EarlyOutsideMinutes', 'LateOutsideMinutes',
+]) {
+  assert.ok(new RegExp(`public [^\\n]* ${field} \\{`).test(backendOvertime), `后端 AttendanceManagerOvertimeDtos 缺字段 ${field}`)
 }
 const controller = readFileSync(join(process.cwd(), '../../services/backend/BlazorApp.Api/Controllers/React/ReactAttendanceController.cs'), 'utf8')
 for (const route of [
   'payroll/hours', 'payroll/pay', 'payroll/rates', 'payroll/rates/{userGuid}/history', 'payroll/periods/notes',
   'payroll/periods/leave-approvals', 'payroll/periods/submit', 'payroll/periods/unlock', 'schedules/deleted',
   'schedules/{scheduleGuid}/restore', 'managed/punch-adjustments/preview', 'managed/punch-adjustments',
+  'managed/overtime/shifts', 'managed/overtime/preview', 'managed/overtime', 'managed/overtime/revoke',
 ]) {
   assert.ok(controller.includes(`"${route}"`), `后端缺路由 ${route}`)
 }

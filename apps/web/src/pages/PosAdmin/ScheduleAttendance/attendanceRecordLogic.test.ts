@@ -311,8 +311,13 @@ assertEqual(
 )
 assertEqual(
   validateOvertimeApproval({ candidateMinutes: 45, approvedMinutes: 10, action: 'approve', remark: '说明' }),
-  'invalidIncrement',
-  '批准分钟必须为 15 分钟倍数',
+  null,
+  '批准分钟精确到 1 分钟，不再要求 15 分钟倍数',
+)
+assertEqual(
+  validateOvertimeApproval({ candidateMinutes: 45, approvedMinutes: 0, action: 'approve', remark: '说明' }),
+  'outOfRange',
+  '批准 0 分钟应走拒绝',
 )
 assertEqual(
   validateOvertimeApproval({ candidateMinutes: 45, approvedMinutes: 60, action: 'approve', remark: '说明' }),

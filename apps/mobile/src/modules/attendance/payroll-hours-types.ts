@@ -43,6 +43,29 @@ export interface PayrollDaySegment {
   isAutoClockOut?: boolean;
 }
 
+/** 班次上的一条加班：Approved 已生效 / Pending 待审；改版前系统生成的历史加班 isManagerCreated = false，只读。 */
+export interface PayrollDayOvertime {
+  approvalGuid: string;
+  minutes: number;
+  status: "Approved" | "Pending" | string;
+  reason?: string;
+  createdByName?: string;
+  createdAt?: string;
+  isManagerCreated: boolean;
+}
+
+/** 当天一个排班的加班情况；旧后端缺字段时分钟为 0、布尔为 false，页面不出现提示。 */
+export interface PayrollDayShift {
+  scheduleGuid: string;
+  /** 打卡落在排班时段外的分钟，不计薪。 */
+  outsideScheduleMinutes: number;
+  /** 已计入工时的加班分钟。 */
+  overtimeMinutes: number;
+  /** 超出较多且还没有加班记录；门槛由后端定，前端不自己算。 */
+  suggestOvertime: boolean;
+  overtimes: PayrollDayOvertime[];
+}
+
 export interface PayrollHoursDay {
   date: string;
   paidHours: number;
@@ -62,6 +85,7 @@ export interface PayrollHoursDay {
   /** 当天是否有有效排班。 */
   isScheduled?: boolean;
   segments?: PayrollDaySegment[];
+  shifts?: PayrollDayShift[];
   /** 店长已确认缺勤（NoShow 待审已批准）：该班 0 工时，格子显示「缺勤」。 */
   noShowConfirmed?: boolean;
 }

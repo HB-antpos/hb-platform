@@ -67,7 +67,7 @@ namespace BlazorApp.Api.Tests
             Assert.Equal(1, preview.Data.EffectiveMealBreakCount);
             Assert.Equal(330, preview.Data.PaidMinutes);
             Assert.Equal(5.5m, preview.Data.PaidHours);
-            Assert.Equal(0, preview.Data.CandidateOvertimeMinutes);
+            Assert.Equal(0, preview.Data.OutsideScheduleMinutes);
             Assert.Empty(await _db.Queryable<AttendanceSchedule>().ToListAsync());
             Assert.Empty(await _db.Queryable<AttendancePunch>().ToListAsync());
         }
@@ -136,7 +136,7 @@ namespace BlazorApp.Api.Tests
         }
 
         [Fact]
-        public async Task 手动补录_超出排班窗口的部分作为加班候选_保存后进待审_批准前不计薪()
+        public async Task 手动补录_超出排班窗口的部分不计薪_也不生成加班待审()
         {
             await SeedPayrollStoreAsync();
             await SeedScheduleAsync("sched-existing", "BRI", "staff-user", ManualEntryWorkDate, "Active", new TimeSpan(9, 0, 0), new TimeSpan(17, 0, 0));
@@ -144,18 +144,15 @@ namespace BlazorApp.Api.Tests
 
             var preview = await Manager().PreviewManagedManualEntryAsync(request);
             Assert.True(preview.Success, $"{preview.ErrorCode}: {preview.Message}");
-            Assert.Equal(60, preview.Data!.CandidateOvertimeMinutes);
+            Assert.Equal(60, preview.Data!.OutsideScheduleMinutes);
             // 计薪只认排班窗口内：09:00–17:00 扣 1 次餐 = 7.5 h，多出的 1 h 不在其中。
             Assert.Equal(7.5m, preview.Data.PaidHours);
 
             request.PreviewRevision = preview.Data.PreviewRevision;
             var result = await Manager().CreateManagedManualEntryAsync(request);
             Assert.True(result.Success, $"{result.ErrorCode}: {result.Message}");
-            var overtime = await _db.Queryable<AttendanceApproval>()
-                .Where(item => item.SourceType == "Overtime" && item.SourceGuid == "sched-existing")
-                .ToListAsync();
-            var pending = Assert.Single(overtime);
-            Assert.Equal("Pending", pending.ReviewStatus);
+            Assert.Equal(60, result.Data!.OutsideScheduleMinutes);
+            Assert.Equal(0, await _db.Queryable<AttendanceApproval>().CountAsync(item => item.SourceType == "Overtime"));
         }
 
         [Fact]

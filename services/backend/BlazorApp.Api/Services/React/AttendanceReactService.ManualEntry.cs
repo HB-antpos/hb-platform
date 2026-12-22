@@ -141,8 +141,8 @@ namespace BlazorApp.Api.Services.React
                     await _db.Updateable(adjustment).ExecuteCommandAsync();
                 }
 
-                // 超出排班窗口的部分生成加班待审（不自动批准）；漏下班 / 终卡异常等派生审批一并对账。
-                await ReconcileDerivedApprovalsForScheduleAsync(schedule.ScheduleGuid, 0);
+                // 超出排班窗口的部分不计薪、也不生成待审（加班由店长另行创建）；漏下班 / 终卡异常等派生审批照常对账。
+                await ReconcileDerivedApprovalsForScheduleAsync(schedule.ScheduleGuid);
                 await _db.Ado.CommitTranAsync();
             }
             catch (Exception exception) when (AttendancePunchPersistenceException.IsUniqueConstraintViolation(exception))
@@ -165,7 +165,7 @@ namespace BlazorApp.Api.Services.React
                     CreatedSchedule = createdSchedule,
                     PunchCount = request.Segments.Count * 2,
                     PaidHours = preview.PaidHours,
-                    CandidateOvertimeMinutes = preview.CandidateOvertimeMinutes,
+                    OutsideScheduleMinutes = preview.OutsideScheduleMinutes,
                 },
                 "补录已生效");
         }
@@ -284,11 +284,11 @@ namespace BlazorApp.Api.Services.React
                         schedule.UpdatedBy = updatedBy;
                         await _db.Updateable(schedule).ExecuteCommandAsync();
                         cancelledSources = await CancelScheduleDerivedApprovalsAsync(
-                            schedule.ScheduleGuid, "补录已撤销，相关待审考勤已自动取消");
+                            schedule.ScheduleGuid, "补录已撤销，相关待审考勤已自动取消", invalidateManagerOvertime: true);
                     }
                     else
                     {
-                        await ReconcileDerivedApprovalsForScheduleAsync(schedule.ScheduleGuid, 0);
+                        await ReconcileDerivedApprovalsForScheduleAsync(schedule.ScheduleGuid);
                     }
                 }
                 await _db.Ado.CommitTranAsync();
@@ -536,7 +536,7 @@ namespace BlazorApp.Api.Services.React
                 WorkedMinutes = pay.WorkedMinutes,
                 PaidMinutes = pay.PaidMinutes,
                 PaidHours = PayrollCalculator.RoundHours(pay.PaidMinutes),
-                CandidateOvertimeMinutes = session.CandidateOvertimeMinutes,
+                OutsideScheduleMinutes = pay.WorkedMinutes - pay.InScheduleMinutes,
             };
             // 版本只取「决定这次补录结果的输入」：当天状态（无打卡、排班 / 无排班）+ 请求内容。
             // 新建排班的 Guid 每次预览都是新的，不进版本，否则预览与保存永远对不上。

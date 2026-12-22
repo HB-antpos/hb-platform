@@ -193,6 +193,24 @@ public sealed class PayrollCalculatorTests
         Assert.Equal(330, day.InScheduleMinutes);
         Assert.Equal(30, day.MealDeductionMinutes);
         Assert.Equal(330, day.PaidMinutes); // 330 + 30 − 30
+        Assert.Equal((2, 32), (day.EarlyOutsideMinutes, day.LateOutsideMinutes));
+    }
+
+    [Theory]
+    [InlineData("08:40:00", "17:45:00", 20, 45)]
+    [InlineData("09:05:00", "16:50:00", 0, 0)]
+    [InlineData("07:00:00", "08:30:00", 90, 0)] // 整段都在排班开始之前
+    [InlineData("18:00:00", "18:30:00", 0, 30)] // 整段都在排班结束之后
+    [InlineData("08:39:35", "17:45:25", 20, 46)] // 带秒：分别取整是 20 + 45，合计是 66，晚走取余数
+    public void 当天计薪_早到与晚走分开_相加等于排班外合计(string clockIn, string clockOut, int early, int late)
+    {
+        var day = PayrollCalculator.CalculateDay(new PayrollDayInput(
+            At(0, "09:00"), At(0, "17:00"),
+            new[] { new PayrollSegment(At(0, "00:00") + TimeSpan.Parse(clockIn), At(0, "00:00") + TimeSpan.Parse(clockOut)) },
+            EffectiveMealBreakCount: 0));
+
+        Assert.Equal((early, late), (day.EarlyOutsideMinutes, day.LateOutsideMinutes));
+        Assert.Equal(day.OutsideScheduleMinutes, day.EarlyOutsideMinutes + day.LateOutsideMinutes);
     }
 
     [Fact]
@@ -248,6 +266,7 @@ public sealed class PayrollCalculatorTests
             EffectiveMealBreakCount: 0));
 
         Assert.Equal(239, day.PaidMinutes);
+        Assert.Equal((5, 5), (day.EarlyOutsideMinutes, day.LateOutsideMinutes));
     }
 
     // ---------------- 档位与舍入 ----------------

@@ -117,6 +117,8 @@ namespace BlazorApp.Shared.DTOs
         public int CandidateOvertimeMinutes { get; set; }
         public int ApprovedOvertimeMinutes { get; set; }
         public string? OvertimeApprovalStatus { get; set; }
+        /// <summary>打卡落在排班时段外的实际分钟（早到 + 晚走），不计薪；要计薪由店长创建加班。</summary>
+        public int OutsideScheduleMinutes { get; set; }
         /// <summary>当天已批准的请假类型；有值表示该班次员工请假，不计工时、不计缺卡。</summary>
         public string? LeaveType { get; set; }
         public string? LeaveGuid { get; set; }
@@ -475,6 +477,8 @@ namespace BlazorApp.Shared.DTOs
         public int? ApprovedOvertimeMinutes { get; set; }
         /// <summary>本人审批：审核人持 Attendance.Approval.ReviewSelf 处理了自己的申请。</summary>
         public bool IsSelfReview { get; set; }
+        /// <summary>SourceType = Overtime 时：店长主动创建的加班（原因在 ReviewRemark）；false 是改版前系统生成的。</summary>
+        public bool IsManagerCreated { get; set; }
         public AttendancePunchAdjustmentDto? Adjustment { get; set; }
         /// <summary>SourceType = MealBreak 时的用餐声明（缺几次、申请加回多少分钟）。</summary>
         public AttendanceMealClaimDto? MealClaim { get; set; }
@@ -622,6 +626,8 @@ namespace BlazorApp.Shared.DTOs
         public AttendanceWorkSessionDto? ProposedSession { get; set; }
         public int WorkedMinutesDelta { get; set; }
         public int CandidateOvertimeMinutesDelta { get; set; }
+        /// <summary>改卡后，落在排班时段外的分钟变化；不计薪，只提示。</summary>
+        public int OutsideScheduleMinutesDelta { get; set; }
         public bool WouldAutoApprove { get; set; }
     }
 
@@ -785,7 +791,7 @@ namespace BlazorApp.Shared.DTOs
         public int? AnnualCashOutLeadDays { get; set; }
         public int? AnnualCashOutMaxWeeks { get; set; }
         public int? BirthdayRemindDays { get; set; }
-        /// <summary>早到 / 晚走满多少分钟才产生加班候选（0–120 整数）；null＝不修改。</summary>
+        /// <summary>早到 / 晚走满多少分钟才算加班候选（0–120 整数）；加班改为店长创建后只用于历史加班封顶，页面不再提供修改。null＝不修改。</summary>
         public int? OvertimeThresholdMinutes { get; set; }
         /// <summary>整班未打卡是否生成缺勤待审；null＝不修改。</summary>
         public bool? NoShowApprovalEnabled { get; set; }

@@ -3068,7 +3068,7 @@
         "boundaries": "First Clock-in / Final Clock-out",
         "workedAndBreak": "Worked / Break",
         "exceptions": "Late / Early Leave",
-        "overtime": "Early Arrival / Late Departure / Candidate / Approved",
+        "overtime": "Early Arrival / Late Departure / Past Roster / Overtime",
         "weekStartDate": "Week Start",
         "availableDate": "Available Date",
         "availableTime": "Available Time",
@@ -3119,8 +3119,8 @@
         "earlyLeave": "Early leave: {{duration}}",
         "earlyArrival": "Early arrival: {{duration}}",
         "lateDeparture": "Late departure: {{duration}}",
-        "candidateOvertime": "Candidate overtime: {{duration}}",
-        "approvedOvertime": "Approved overtime: {{duration}}",
+        "outsideSchedule": "Past roster: {{duration}}",
+        "approvedOvertime": "Overtime: {{duration}}",
         "duration": {
           "minutes": "{{minutes}} min",
           "hours": "{{hours}} h",
@@ -3130,7 +3130,7 @@
         "original": "Original: {{time}}",
         "effective": "Effective: {{time}}",
         "workedMinutesChange": "Worked time: {{before}} → {{after}}",
-        "candidateOvertimeChange": "Candidate overtime: {{before}} → {{after}}"
+        "outsideScheduleChange": "Past roster (not paid): {{delta}}"
       },
       "approvalPresentation": {
         "Punch": {

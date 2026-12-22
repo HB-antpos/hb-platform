@@ -6614,6 +6614,27 @@ IF COL_LENGTH(N'dbo.PricingStrategyDetail', N'StartRetailPrice') IS NOT NULL
     }
 
     [SchemaMigrationSqlServerFact]
+    public async Task 店长创建加班标记列_已有行默认0_可重复执行_旧版插入不带该列也能写()
+    {
+        await using var databases = await IsolatedSchemaDatabases.CreateAsync();
+        var main = databases.MainConnectionString;
+        await ExecuteNonQueryAsync(main, """
+            CREATE TABLE dbo.AttendanceApproval (Id int IDENTITY(1,1) PRIMARY KEY, ApprovalGuid nvarchar(50) NOT NULL);
+            INSERT dbo.AttendanceApproval (ApprovalGuid) VALUES (N'old-1');
+            """);
+        Assert.Equal(53250, (await Assert.ThrowsAsync<SqlException>(() =>
+            ExecuteNonQueryAsync(main, AttendanceManagerOvertimeSchema.VerifySql))).Number);
+        for (var round = 0; round < 2; round++)
+        {
+            await ExecuteNonQueryAsync(main, AttendanceManagerOvertimeSchema.ApplySql);
+            await ExecuteNonQueryAsync(main, AttendanceManagerOvertimeSchema.VerifySql);
+        }
+        // 回滚到旧版主 API 时，插入语句不带这一列，走默认值。
+        await ExecuteNonQueryAsync(main, "INSERT dbo.AttendanceApproval (ApprovalGuid) VALUES (N'old-2');");
+        Assert.Equal(2, await ScalarIntAsync(main, "SELECT COUNT(*) FROM dbo.AttendanceApproval WHERE IsManagerCreated = 0"));
+    }
+
+    [SchemaMigrationSqlServerFact]
     public async Task 考勤时间规则新表_可重复执行_同店同日只有一版有效_公司默认四项必填_实体读写一致_识别漂移()
     {
         await using var databases = await IsolatedSchemaDatabases.CreateAsync();

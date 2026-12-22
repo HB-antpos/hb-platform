@@ -46,5 +46,12 @@ namespace BlazorApp.Shared.Models
         /// </summary>
         [SugarColumn(IsNullable = false)]
         public bool IsSelfReview { get; set; }
+
+        /// <summary>
+        /// 店长主动创建的加班（SourceType = Overtime）：按所填时长计薪，创建人记在 ReviewerUserGuid，原因记在 ReviewRemark。
+        /// false 是改版前由系统按打卡生成的历史加班，计薪时仍封顶到打卡候选分钟。列由迁移 20261222.001 添加。
+        /// </summary>
+        [SugarColumn(IsNullable = false)]
+        public bool IsManagerCreated { get; set; }
     }
 }

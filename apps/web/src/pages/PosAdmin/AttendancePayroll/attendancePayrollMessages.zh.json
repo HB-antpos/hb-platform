@@ -93,7 +93,9 @@
       "sick": "病",
       "annual": "年",
       "cashOut": "发",
-      "pending": "待审"
+      "pending": "待审",
+      "outside": "超 {{minutes}}",
+      "overtime": "加班 {{minutes}}"
     },
     "alerts": {
       "multiStoreTitle": "{{count}} 人在其他分店也有打卡：",
@@ -152,7 +154,9 @@
       "birthday": "生日",
       "otherStore": "另一店打卡（未合并）",
       "pending": "有待处理，不计入",
-      "note": "格子数字 = 当天计薪工时（h）；假期格数字 = 申请的带薪工时，最终以财务核定为准"
+      "note": "格子数字 = 当天计薪工时（h）；假期格数字 = 申请的带薪工时，最终以财务核定为准",
+      "outside": "超出排班，不计薪",
+      "overtime": "店长已创建，已计薪"
     },
     "pay": {
       "formulaPayableLabel": "应付工时",
@@ -389,7 +393,7 @@
       "previewHours": "实际计薪 {{hours}}",
       "previewNewSchedule": "，当天没有排班，保存时同时新建排班 {{start}}–{{end}}（备注「补录」）",
       "previewExistingSchedule": "，按已有排班 {{start}}–{{end}}",
-      "previewOvertime": "超出排班窗口 {{minutes}} 分钟，保存后进「待审批」，批准前不计薪",
+      "previewOvertime": "超出排班 {{minutes}} 分钟不计薪；确实是加班的，保存后再创建加班",
       "reason": "原因",
       "reasonPlaceholder": "例如：忘记打卡，已和员工确认并核对监控",
       "reasonHint": "原因必填，会和补录人、时间一起留痕，员工和财务都能看到",
@@ -539,6 +543,19 @@
         "AnnualLeave": "无薪年假",
         "SickLeave": "无薪病假"
       }
+    },
+    "overtime": {
+      "record": "加班 {{text}}",
+      "waiting": "待其他审核人批准",
+      "createdBy": "{{by}} 创建 · {{at}}",
+      "outsideNote": "超出排班 {{text}}，没有计薪。确实是加班才需要创建。",
+      "create": "创建加班",
+      "edit": "修改",
+      "revoke": "撤销加班",
+      "cancel": "取消",
+      "revokeConfirm": "撤销后这段加班不再计薪，确定吗？",
+      "revoked": "加班已撤销，工时已更新",
+      "revokeFailed": "撤销失败"
     }
   }
 }

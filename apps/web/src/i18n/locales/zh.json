@@ -3068,7 +3068,7 @@
         "boundaries": "首次上班 / 最终下班",
         "workedAndBreak": "工时 / 间隔",
         "exceptions": "迟到 / 早退",
-        "overtime": "早到 / 晚退 / 候选加班 / 已批准",
+        "overtime": "早到 / 晚退 / 超出排班 / 加班",
         "weekStartDate": "周开始日期",
         "availableDate": "可上班日期",
         "availableTime": "可上班时间",
@@ -3119,8 +3119,8 @@
         "earlyLeave": "早退 {{duration}}",
         "earlyArrival": "早到 {{duration}}",
         "lateDeparture": "晚退 {{duration}}",
-        "candidateOvertime": "候选 {{duration}}",
-        "approvedOvertime": "批准 {{duration}}",
+        "outsideSchedule": "超出排班 {{duration}}",
+        "approvedOvertime": "加班 {{duration}}",
         "duration": {
           "minutes": "{{minutes}} 分",
           "hours": "{{hours}} 小时",
@@ -3130,7 +3130,7 @@
         "original": "原始：{{time}}",
         "effective": "有效：{{time}}",
         "workedMinutesChange": "工时：{{before}} → {{after}}",
-        "candidateOvertimeChange": "候选加班：{{before}} → {{after}}"
+        "outsideScheduleChange": "超出排班（不计薪）：{{delta}}"
       },
       "approvalPresentation": {
         "Punch": {

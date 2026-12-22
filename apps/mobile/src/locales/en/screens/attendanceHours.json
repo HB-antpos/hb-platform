@@ -102,7 +102,10 @@
     "auto": "auto",
     "otherStore": "Also {{hours}} h at {{store}}",
     "birthday": "Birthday",
-    "weekTitle": "Week {{week}} · {{from}} – {{to}}"
+    "weekTitle": "Week {{week}} · {{from}} – {{to}}",
+    "outsideSchedule": "{{minutes}} min outside roster, not paid",
+    "overtime": "Overtime {{minutes}} min",
+    "openOvertimeA11y": "Open overtime for this day"
   },
   "pending": {
     "late": "Late – pending",

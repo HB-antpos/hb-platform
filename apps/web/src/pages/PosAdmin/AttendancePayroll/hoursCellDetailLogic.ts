@@ -6,6 +6,7 @@ import type {
   AttendanceHoursEmployeeDto,
   AttendanceHoursSegmentDto,
   AttendanceHoursShiftDto,
+  AttendanceOvertimeRecordDto,
   AttendanceTierHours,
 } from '../../../types/attendancePayroll'
 import { round2 } from './payrollLogic'
@@ -111,6 +112,11 @@ export interface ShiftView {
   mealAddBackMinutes: number
   overtimeMinutes: number
   paidMinutes: number
+  /** 打卡在排班时段外的分钟，不计薪；旧后端没有时为 0。 */
+  outsideMinutes: number
+  /** 加班记录；旧后端不返回时为空，此时只显示 overtimeMinutes。 */
+  overtimes: AttendanceOvertimeRecordDto[]
+  canCreateOvertime: boolean
 }
 
 function segmentView(segment: AttendanceHoursSegmentDto): ShiftSegmentView {
@@ -141,6 +147,9 @@ export function buildShiftView(shift: AttendanceHoursShiftDto): ShiftView {
     mealAddBackMinutes: shift.mealAddBackMinutes,
     overtimeMinutes: shift.overtimeMinutes,
     paidMinutes: shift.paidMinutes,
+    outsideMinutes: shift.outsideScheduleMinutes ?? 0,
+    overtimes: shift.overtimes ?? [],
+    canCreateOvertime: shift.canCreateOvertime ?? false,
   }
 }
 
@@ -169,6 +178,9 @@ export function buildCellDetail(day: AttendanceHoursDayDto): CellDetailModel {
       mealAddBackMinutes: 0,
       overtimeMinutes: 0,
       paidMinutes: Math.round((day.paidHours ?? 0) * 60),
+      outsideMinutes: 0,
+      overtimes: [],
+      canCreateOvertime: false,
     }]
   }
   const hasContent = shifts.length > 0

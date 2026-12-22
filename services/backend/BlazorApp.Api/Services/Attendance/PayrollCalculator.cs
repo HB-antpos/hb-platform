@@ -31,7 +31,15 @@ public sealed record PayrollDayResult(
     int MealDeductionMinutes,
     int MealAddBackMinutes,
     int OvertimeMinutes,
-    int PaidMinutes);
+    int PaidMinutes,
+    int EarlyOutsideMinutes)
+{
+    /// <summary>落在排班时段外的实际分钟（早到 + 晚走），不计薪。</summary>
+    public int OutsideScheduleMinutes => WorkedMinutes - InScheduleMinutes;
+
+    /// <summary>晚走分钟：用合计减早到得出，两项相加一定等于合计（分别取整可能差 1 分钟）。</summary>
+    public int LateOutsideMinutes => OutsideScheduleMinutes - EarlyOutsideMinutes;
+}
 
 /// <summary>某天、某档的计薪工时（分钟），工资按这一天有效的时薪记录定价。</summary>
 public sealed record PayrollWorkItem(DateTime Date, PayrollBucket Bucket, int Minutes);
@@ -275,6 +283,7 @@ public static class PayrollCalculator
         var segments = input.Segments.OrderBy(item => item.StartLocal).ToList();
         var worked = 0;
         var inSchedule = 0;
+        var early = 0;
         foreach (var segment in segments)
         {
             // 午夜自动下班段的 24:00 不是真实下班时间：既不算实际工时，也不算排班内工时。
@@ -288,6 +297,12 @@ public static class PayrollCalculator
             if (overlapEnd > overlapStart)
             {
                 inSchedule += RoundMinutes(overlapEnd - overlapStart);
+            }
+            // 早到：这一段落在排班开始之前的部分（整段都在开始之前时就是整段）。
+            var earlyEnd = segment.EndLocal < input.ScheduleStartLocal ? segment.EndLocal : input.ScheduleStartLocal;
+            if (earlyEnd > segment.StartLocal)
+            {
+                early += RoundMinutes(earlyEnd - segment.StartLocal);
             }
         }
 
@@ -306,7 +321,9 @@ public static class PayrollCalculator
         var addBack = Math.Clamp(input.ApprovedMealAddBackMinutes, 0, deduction);
         var overtime = Math.Max(0, input.ApprovedOvertimeMinutes);
         var paid = Math.Max(0, inSchedule + overtime - deduction + addBack);
-        return new PayrollDayResult(worked, inSchedule, deduction, addBack, overtime, paid);
+        // 各段分别取整，早到最多等于排班外合计，避免晚走出现负数。
+        early = Math.Clamp(early, 0, worked - inSchedule);
+        return new PayrollDayResult(worked, inSchedule, deduction, addBack, overtime, paid, early);
     }
 
     /// <summary>当天时薪记录：生效日期不晚于该天的最新一条。</summary>

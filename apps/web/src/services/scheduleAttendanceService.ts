@@ -107,6 +107,7 @@ export function normalizeAttendanceSchedule(value: unknown): AttendanceScheduleD
     lateOvertimeMinutes: readCompat<number>(source, 'lateOvertimeMinutes', 'LateOvertimeMinutes'),
     candidateOvertimeMinutes: readCompat<number>(source, 'candidateOvertimeMinutes', 'CandidateOvertimeMinutes'),
     approvedOvertimeMinutes: readCompat<number>(source, 'approvedOvertimeMinutes', 'ApprovedOvertimeMinutes'),
+    outsideScheduleMinutes: readCompat<number>(source, 'outsideScheduleMinutes', 'OutsideScheduleMinutes'),
     overtimeApprovalStatus: readCompat<string>(source, 'overtimeApprovalStatus', 'OvertimeApprovalStatus'),
     lateMinutes: readCompat<number>(source, 'lateMinutes', 'LateMinutes'),
     earlyLeaveMinutes: readCompat<number>(source, 'earlyLeaveMinutes', 'EarlyLeaveMinutes'),
@@ -228,6 +229,7 @@ export function normalizeAttendanceApproval(value: unknown): AttendanceApprovalD
     adjustment: adjustment ? normalizeAttendanceAdjustment(adjustment) : undefined,
     mealClaim: normalizeAttendanceMealClaim(readCompat<unknown>(source, 'mealClaim', 'MealClaim')),
     isSelfReview: readCompat<boolean>(source, 'isSelfReview', 'IsSelfReview'),
+    isManagerCreated: readCompat<boolean>(source, 'isManagerCreated', 'IsManagerCreated'),
     leave: normalizeAttendanceApprovalLeave(readCompat<unknown>(source, 'leave', 'Leave')),
     publicHolidayPay: normalizeAttendanceApprovalPublicHoliday(readCompat<unknown>(source, 'publicHolidayPay', 'PublicHolidayPay')),
   }
@@ -310,6 +312,7 @@ export function normalizeAttendancePunchAdjustmentPreview(value: unknown): Atten
     proposedSession: proposedSession ? normalizeAttendanceWorkSession(proposedSession) : undefined,
     workedMinutesDelta: readCompat<number>(source, 'workedMinutesDelta', 'WorkedMinutesDelta') ?? 0,
     candidateOvertimeMinutesDelta: readCompat<number>(source, 'candidateOvertimeMinutesDelta', 'CandidateOvertimeMinutesDelta') ?? 0,
+    outsideScheduleMinutesDelta: readCompat<number>(source, 'outsideScheduleMinutesDelta', 'OutsideScheduleMinutesDelta'),
     wouldAutoApprove: readCompat<boolean>(source, 'wouldAutoApprove', 'WouldAutoApprove') ?? false,
     previewRevision: readCompat<string>(source, 'previewRevision', 'PreviewRevision'),
   }

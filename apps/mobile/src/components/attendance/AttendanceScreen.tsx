@@ -2083,6 +2083,15 @@ export function AttendanceScreen({ mode = "combined" }: AttendanceScreenProps) {
                     ]);
                     showMessage(message);
                   }}
+                  onCreateOvertime={
+                    canReviewAttendance && selectedStoreCode
+                      ? () =>
+                          router.push({
+                            pathname: "/(shell)/attendance-overtime-shifts",
+                            params: { storeCode: selectedStoreCode, ...(selectedStoreName ? { storeName: selectedStoreName } : {}) },
+                          })
+                      : undefined
+                  }
                 />
                 <Button
                   mode="outlined"

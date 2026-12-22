@@ -9,6 +9,10 @@ import type {
   AttendanceManualLeaveResult,
   RevokeAttendanceManualEntryPayload,
   RevokeAttendanceManualLeavePayload,
+  AttendanceOvertimePreviewDto,
+  AttendanceOvertimeShiftDto,
+  AttendanceOvertimeShiftQuery,
+  SaveAttendanceOvertimePayload,
   AttendanceHoursResultDto,
   AttendanceLeaveApprovalDto,
   AttendancePayCashBucketDto,
@@ -337,4 +341,35 @@ export async function reviewAttendanceApproval(
   return action === 'approve'
     ? approveAttendanceApproval(approvalGuid, payload)
     : rejectAttendanceApproval(approvalGuid, payload)
+}
+
+// ===== 店长创建加班（早到 / 晚走只按排班计薪，加班由店长填时长创建）=====
+
+/** 某店一段日期内有打卡的排班班次；默认候选（suggestOvertime）与员工筛选都在页面上做。 */
+export async function getAttendanceOvertimeShifts(params: AttendanceOvertimeShiftQuery): Promise<AttendanceOvertimeShiftDto[]> {
+  const list = unwrapAttendanceApiData<AttendanceOvertimeShiftDto[]>(
+    await request.get<ApiResponse<unknown>>(`${API_BASE}/managed/overtime/shifts`, { params: { ...params } }),
+  )
+  return (list ?? []).map((item) => ({
+    ...item,
+    workDate: dateOnly(item.workDate),
+    segments: item.segments ?? [],
+    overtimes: item.overtimes ?? [],
+  }))
+}
+
+/** 预览：不写库，返回计薪前后分钟、是否多于打卡、是否需要别人批与版本号。 */
+export async function previewAttendanceOvertime(payload: SaveAttendanceOvertimePayload): Promise<AttendanceOvertimePreviewDto> {
+  return unwrapAttendanceApiData<AttendanceOvertimePreviewDto>(
+    await request.post<ApiResponse<unknown>>(`${API_BASE}/managed/overtime/preview`, payload),
+  )
+}
+
+/** 创建或修改（带 replaceApprovalGuid）加班；payload.previewRevision 必须是刚预览返回的值。 */
+export async function saveAttendanceOvertime(payload: SaveAttendanceOvertimePayload): Promise<void> {
+  unwrapAttendanceApiData(await request.post<ApiResponse<unknown>>(`${API_BASE}/managed/overtime`, payload))
+}
+
+export async function revokeAttendanceOvertime(approvalGuid: string): Promise<void> {
+  unwrapAttendanceApiData(await request.post<ApiResponse<unknown>>(`${API_BASE}/managed/overtime/revoke`, { approvalGuid }))
 }
