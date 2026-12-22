@@ -6632,6 +6632,16 @@ IF COL_LENGTH(N'dbo.PricingStrategyDetail', N'StartRetailPrice') IS NOT NULL
         // 回滚到旧版主 API 时，插入语句不带这一列，走默认值。
         await ExecuteNonQueryAsync(main, "INSERT dbo.AttendanceApproval (ApprovalGuid) VALUES (N'old-2');");
         Assert.Equal(2, await ScalarIntAsync(main, "SELECT COUNT(*) FROM dbo.AttendanceApproval WHERE IsManagerCreated = 0"));
+
+        // 全新库由基线按实体建表：列已经在、但没有默认值，迁移要把默认值补上。
+        await ExecuteNonQueryAsync(main, "ALTER TABLE dbo.AttendanceApproval DROP CONSTRAINT DF_AttendanceApproval_IsManagerCreated;");
+        Assert.Equal(53250, (await Assert.ThrowsAsync<SqlException>(() =>
+            ExecuteNonQueryAsync(main, AttendanceManagerOvertimeSchema.VerifySql))).Number);
+        for (var round = 0; round < 2; round++)
+        {
+            await ExecuteNonQueryAsync(main, AttendanceManagerOvertimeSchema.ApplySql);
+            await ExecuteNonQueryAsync(main, AttendanceManagerOvertimeSchema.VerifySql);
+        }
     }
 
     [SchemaMigrationSqlServerFact]

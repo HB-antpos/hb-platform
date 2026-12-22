@@ -13,10 +13,18 @@ internal static class AttendanceManagerOvertimeSchema
 SET NOCOUNT ON;
 SET XACT_ABORT ON;
 
--- 幂等：列已存在就跳过，可重复执行。
+-- 幂等：列和默认值都已存在就跳过，可重复执行。
 IF COL_LENGTH(N'dbo.AttendanceApproval', N'IsManagerCreated') IS NULL
     ALTER TABLE [dbo].[AttendanceApproval] ADD [IsManagerCreated] bit NOT NULL
         CONSTRAINT [DF_AttendanceApproval_IsManagerCreated] DEFAULT (0);
+-- 全新库由基线按实体建表，列已经在但没有默认值；补上默认值，旧版程序插入时才不会因缺值报错。
+ELSE IF EXISTS (
+    SELECT 1 FROM sys.columns
+    WHERE [object_id] = OBJECT_ID(N'dbo.AttendanceApproval', N'U')
+      AND [name] = N'IsManagerCreated' AND [default_object_id] = 0
+)
+    ALTER TABLE [dbo].[AttendanceApproval]
+        ADD CONSTRAINT [DF_AttendanceApproval_IsManagerCreated] DEFAULT (0) FOR [IsManagerCreated];
 """;
 
     internal const string VerifySql = """
