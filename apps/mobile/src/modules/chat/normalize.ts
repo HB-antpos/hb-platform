@@ -23,6 +23,7 @@ import type {
   PinnedMessage,
   ReadEvent,
   UploadTicket,
+  GroupIcon,
 } from "./types";
 
 type Raw = Record<string, unknown>;
@@ -128,6 +129,13 @@ export function normalizeMessagePage(value: unknown): MessagePage {
   };
 }
 
+/** 颜色和图案认不认识由 group-icon.ts 管。 */
+function normalizeIcon(value: unknown): GroupIcon | null {
+  const raw = asRaw(value);
+  const icon = { text: asText(raw?.text), symbol: asText(raw?.symbol), color: asText(raw?.color) };
+  return icon.color && (icon.text || icon.symbol) ? icon : null;
+}
+
 export function normalizeConversation(value: unknown): ConversationSummary | null {
   const raw = asRaw(value);
   const id = asText(raw?.id);
@@ -147,10 +155,10 @@ export function normalizeConversation(value: unknown): ConversationSummary | nul
     notifyMuted: raw.notifyMuted === true,
     pinned: raw.pinned === true,
     memberCount: asCount(raw.memberCount) ?? 0,
-    avatarNames: mapList(raw.avatarNames, asText),
     lastActivityAt: asText(raw.lastActivityAt) ?? "",
     lastMessage: normalizeMessage(raw.lastMessage),
     peer: normalizeDirectPeer(raw.peer),
+    icon: normalizeIcon(raw.icon),
   };
 }
 
@@ -215,6 +223,7 @@ export function normalizeConversationDetail(value: unknown): ConversationDetail 
       canLeave: permissions?.canLeave === true,
       canDissolve: permissions?.canDissolve === true,
       canPin: permissions?.canPin === true,
+      canSetIcon: permissions?.canSetIcon === true,
     },
     myMute: normalizeMyMute(raw?.myMute),
     pins: mapList(raw?.pins, normalizePin),

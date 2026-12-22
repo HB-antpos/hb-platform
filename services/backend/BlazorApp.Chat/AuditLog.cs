@@ -14,6 +14,7 @@ internal static class AuditLog
     public const string MemberRemoved = "member_removed";
     public const string MessageRecalled = "message_recalled";
     public const string ConversationRenamed = "conversation_renamed";
+    public const string IconChanged = "icon_changed";
     public const string NoticeUpdated = "notice_updated";
     public const string MutedAllChanged = "muted_all_changed";
     public const string MemberMuted = "member_muted";
