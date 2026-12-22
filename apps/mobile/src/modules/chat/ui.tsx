@@ -8,7 +8,8 @@ import { HB_COLORS, HB_RADIUS, HB_SPACING } from "@/shared/theme/tokens";
 import { getEntityTone } from "@/shared/utils/entity-color";
 import { useChatConnectionStore } from "./connection-store";
 import { initialOf } from "./display";
-import type { ChatPerson, ConversationSummary } from "./types";
+import { iconOf, paintOf } from "./group-icon";
+import type { ChatPerson, ConversationSummary, GroupIcon } from "./types";
 
 const BADGE_RED = "#D92D20";
 const NOTICE_BACKGROUND = "#FFFAEB";
@@ -20,8 +21,10 @@ export function ChatPage({ children }: { children: ReactNode }) {
   return <SafeAreaView style={styles.page} edges={["top", "left", "right"]}>{children}</SafeAreaView>;
 }
 
-export function ChatHeader({ title, tag, subtitle, onBack, closes = false, right }: {
+export function ChatHeader({ title, avatar, tag, subtitle, onBack, closes = false, right }: {
   title: string;
+  /** 标题左边的群图标，只有群的聊天页有。 */
+  avatar?: ReactNode;
   /** 跟在标题后面的小标签，比如私聊里的「账号已停用」。 */
   tag?: ReactNode;
   subtitle?: string;
@@ -38,6 +41,7 @@ export function ChatHeader({ title, tag, subtitle, onBack, closes = false, right
       ) : (
         <HeaderButton icon="chevron-left" label={t("actions.back")} size={30} onPress={onBack} />
       )}
+      {avatar ? <View style={styles.headerAvatar}>{avatar}</View> : null}
       <View style={styles.heading}>
         <View style={styles.titleLine}>
           <Text accessibilityRole="header" style={styles.title} numberOfLines={1}>{title}</Text>
@@ -166,43 +170,40 @@ export function PeopleAvatar({ people }: { people: readonly ChatPerson[] }) {
   );
 }
 
-/** 群头像：公告是喇叭，门店群是店铺，普通群用前几个成员的首字拼四格。私聊是对方的头像。 */
-export function ConversationAvatar({ conversation }: { conversation: ConversationSummary }) {
+/** 群图标：深色底白字，和浅色底的个人头像分得开。 */
+export function GroupIconView({ icon, size = 44 }: { icon: GroupIcon; size?: number }) {
+  const { backgroundColor, symbol, text } = paintOf(icon);
+  return (
+    <View
+      style={[styles.avatar, { width: size, height: size, borderRadius: Math.round(size * 0.23), backgroundColor }]}
+      accessible={false}
+      importantForAccessibility="no-hide-descendants"
+    >
+      {symbol ? (
+        <MaterialCommunityIcons name={symbol} size={Math.round(size * 0.55)} color={HB_COLORS.white} />
+      ) : (
+        // 两个字的小一号，不然顶到边。
+        <Text allowFontScaling={false} style={[styles.groupText, { fontSize: Math.round(size * (Array.from(text).length > 1 ? 0.36 : 0.41)) }]}>
+          {text}
+        </Text>
+      )}
+    </View>
+  );
+}
+
+/** 会话的头像：公告是喇叭，门店群和普通群是群图标，私聊是对方的头像。 */
+export function ConversationAvatar({ conversation, size = 44 }: { conversation: ConversationSummary; size?: number }) {
   if (conversation.kind === "direct") {
-    return <PersonAvatar userGuid={conversation.peer?.userGuid ?? conversation.id} name={conversation.name} size={44} />;
+    return <PersonAvatar userGuid={conversation.peer?.userGuid ?? conversation.id} name={conversation.name} size={size} />;
   }
-  if (conversation.kind !== "group") {
-    const announcement = conversation.kind === "announcement";
+  if (conversation.kind === "announcement") {
     return (
-      <View style={[styles.avatar, styles.groupAvatar, { backgroundColor: announcement ? HB_COLORS.action : STORE_BACKGROUND }]}>
-        <MaterialCommunityIcons
-          name={announcement ? "bullhorn-outline" : "storefront-outline"}
-          size={24}
-          color={announcement ? HB_COLORS.white : HB_COLORS.action}
-        />
+      <View style={[styles.avatar, { width: size, height: size, borderRadius: Math.round(size * 0.23), backgroundColor: HB_COLORS.action }]}>
+        <MaterialCommunityIcons name="bullhorn-outline" size={Math.round(size * 0.55)} color={HB_COLORS.white} />
       </View>
     );
   }
-  // 超过 4 个人时，第 4 格写还有几个人。
-  const shown = conversation.memberCount > 4 ? conversation.avatarNames.slice(0, 3) : conversation.avatarNames;
-  const rest = conversation.memberCount > 4 ? Math.min(conversation.memberCount - 3, 99) : 0;
-  return (
-    <View style={[styles.avatar, styles.groupAvatar, styles.mosaic]}>
-      {shown.map((name, index) => {
-        const tone = getEntityTone(name, "store");
-        return (
-          <View key={`${index}-${name}`} style={[styles.tile, { backgroundColor: tone.backgroundColor }]}>
-            <Text allowFontScaling={false} style={[styles.tileText, { color: tone.textColor }]}>{initialOf(name)}</Text>
-          </View>
-        );
-      })}
-      {rest > 0 ? (
-        <View style={[styles.tile, { backgroundColor: HB_COLORS.surface }]}>
-          <Text allowFontScaling={false} style={[styles.tileText, { color: HB_COLORS.textSecondary }]}>{`+${rest}`}</Text>
-        </View>
-      ) : null}
-    </View>
-  );
+  return <GroupIconView icon={iconOf(conversation)} size={size} />;
 }
 
 /** muted：红色，「禁言中」。plain：灰色，「账号已停用」。 */
@@ -256,6 +257,7 @@ const styles = StyleSheet.create({
   page: { flex: 1, backgroundColor: HB_COLORS.background },
   header: { flexDirection: "row", alignItems: "center", minHeight: 56, paddingRight: HB_SPACING.xs },
   headerButton: { width: 44, height: 44, alignItems: "center", justifyContent: "center" },
+  headerAvatar: { marginRight: 10 },
   heading: { flex: 1, minWidth: 0 },
   titleLine: { flexDirection: "row", alignItems: "center", gap: 6 },
   title: { flexShrink: 1, fontSize: 17, lineHeight: 24, fontWeight: "700", color: HB_COLORS.textPrimary },
@@ -291,6 +293,7 @@ const styles = StyleSheet.create({
   avatar: { borderRadius: HB_RADIUS.control, alignItems: "center", justifyContent: "center", overflow: "hidden" },
   groupAvatar: { width: 44, height: 44, borderRadius: 10 },
   initial: { fontSize: 15, fontWeight: "700" },
+  groupText: { fontWeight: "700", color: HB_COLORS.white },
   mosaic: { flexDirection: "row", flexWrap: "wrap", alignContent: "center", gap: 2, padding: 3, backgroundColor: HB_COLORS.outlineMuted },
   tile: { width: 18, height: 18, borderRadius: 4, alignItems: "center", justifyContent: "center" },
   tileText: { fontSize: 10, lineHeight: 13, fontWeight: "700" },

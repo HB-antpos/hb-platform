@@ -78,6 +78,13 @@ export interface MessagePage {
   hasMore: boolean;
 }
 
+/** 群图标。文字和图案二选一；颜色和图案存的是名称，见 group-icon.ts。 */
+export interface GroupIcon {
+  text: string | null;
+  symbol: string | null;
+  color: string | null;
+}
+
 export interface ConversationSummary {
   id: string;
   kind: ConversationKind;
@@ -97,12 +104,12 @@ export interface ConversationSummary {
   notifyMuted: boolean;
   pinned: boolean;
   memberCount: number;
-  /** 普通群拼头像用的前 4 个成员。 */
-  avatarNames: string[];
   lastActivityAt: string;
   lastMessage: ChatMessage | null;
   /** 只有私聊有。 */
   peer: DirectPeer | null;
+  /** 换过的群图标。没换过、或者旧版服务端不带时为空，显示默认的。 */
+  icon: GroupIcon | null;
 }
 
 /** 禁言多久。forever = 直到有人解除。 */
@@ -151,6 +158,8 @@ export interface ConversationPermissions {
   canDissolve: boolean;
   /** 能不能置顶、取消置顶消息。 */
   canPin: boolean;
+  /** 能不能换群图标。 */
+  canSetIcon: boolean;
 }
 
 /** 一条置顶的消息。 */
@@ -197,11 +206,12 @@ export interface CreateConversationRequest {
   memberGuids: string[];
 }
 
-/** 不传的项不改；群公告传空字符串表示清空。 */
+/** 不传的项不改；群公告传空字符串表示清空，群图标三项都空表示恢复默认。 */
 export interface UpdateConversationRequest {
   name?: string;
   notice?: string;
   mutedAll?: boolean;
+  icon?: GroupIcon;
 }
 
 /** 我在这个群里的设置，不传的项不改。 */

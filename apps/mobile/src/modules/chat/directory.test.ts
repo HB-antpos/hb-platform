@@ -47,7 +47,7 @@ test("解析：没给的权限一律当没有", () => {
     members: [{ ...BEN, isManager: true, notInStore: true, canRemove: true }, { ...ME }],
     permissions: { canSend: true, canAddMembers: true },
   });
-  assert.deepEqual(detail.permissions, { canSend: true, canManage: false, canAddMembers: true, canLeave: false, canDissolve: false, canPin: false });
+  assert.deepEqual(detail.permissions, { canSend: true, canManage: false, canAddMembers: true, canLeave: false, canDissolve: false, canPin: false, canSetIcon: false });
   assert.deepEqual(detail.members.map(({ notInStore, canRemove }) => [notInStore, canRemove]), [[true, true], [false, false]]);
   assert.equal(normalizeMe({ ...ME }).isAdmin, false);
   assert.deepEqual(normalizeDirectoryUsers([{ ...BEN, storeCodes: ["1028", 3], isManager: true, inConversation: true }, { displayName: "没有编号" }]), [
