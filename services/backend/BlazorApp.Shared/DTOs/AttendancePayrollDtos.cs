@@ -71,6 +71,19 @@ namespace BlazorApp.Shared.DTOs
         /// <summary>该排班最终计薪分钟。</summary>
         public int PaidMinutes { get; set; }
         public List<AttendancePayrollSegmentDto> Segments { get; set; } = new();
+        public string ScheduleGuid { get; set; } = string.Empty;
+        /// <summary>打卡落在排班时段外的实际分钟（早到 + 晚走），不计薪。</summary>
+        public int OutsideScheduleMinutes { get; set; }
+        /// <summary>其中早到的分钟；创建加班页分开显示用，计薪不区分。</summary>
+        public int EarlyOutsideMinutes { get; set; }
+        /// <summary>其中晚走的分钟；与早到相加等于 OutsideScheduleMinutes。</summary>
+        public int LateOutsideMinutes { get; set; }
+        /// <summary>班次已完成且本期未提交锁定，可以创建 / 修改 / 撤销加班。</summary>
+        public bool CanCreateOvertime { get; set; }
+        /// <summary>超出排班较多、还没有加班记录：格子灰标「超 N」用。</summary>
+        public bool SuggestOvertime { get; set; }
+        /// <summary>这个班次上已生效与待审的加班记录。</summary>
+        public List<AttendanceOvertimeRecordDto> Overtimes { get; set; } = new();
     }
 
     public class AttendancePayrollDayLeaveDto

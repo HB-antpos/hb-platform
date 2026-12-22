@@ -22,6 +22,7 @@ import {
   getAttendancePayRates,
   revokeAttendanceManualEntry,
   revokeAttendanceManualLeave,
+  revokeAttendanceOvertime,
   submitAttendancePayPeriod,
   unlockAttendancePayPeriod,
 } from '../../../services/attendancePayrollService'
@@ -47,6 +48,7 @@ import messagesEn from './attendancePayrollMessages.en.json'
 import messagesZh from './attendancePayrollMessages.zh.json'
 import HoursTab from './HoursTab'
 import ManualEntryDrawer, { type ManualEntryPreset } from './ManualEntryDrawer'
+import ManagerOvertimeDrawer, { type ManagerOvertimeTarget } from './ManagerOvertimeDrawer'
 import { manualEntryErrorText, pickHoursInView, type ManualEntryMode } from './manualEntryLogic'
 import ManualLeaveDrawer from './ManualLeaveDrawer'
 import MyobPayRateSyncDrawer from './MyobPayRateSyncDrawer'
@@ -325,6 +327,18 @@ export default function AttendancePayrollPage() {
       message.error(manualEntryErrorText(error, t('attendancePayroll.manualLeave.revokeFailed')))
     }
   }
+  // 店长创建加班：要「审核管理分店」权限；本期已锁定时没有入口（后端同样拒绝）
+  const overtimeEnabled = access.canReviewAttendance && !isSubmitted && Boolean(storeCode)
+  const [overtimeTarget, setOvertimeTarget] = useState<ManagerOvertimeTarget | null>(null)
+  const revokeOvertime = async (approvalGuid: string) => {
+    try {
+      await revokeAttendanceOvertime(approvalGuid)
+      message.success(t('attendancePayroll.overtime.revoked'))
+      reloadAfterManualEntry()
+    } catch (error) {
+      message.error(manualEntryErrorText(error, t('attendancePayroll.overtime.revokeFailed')))
+    }
+  }
   const revokeManualEntry = async (userGuid: string, date: string) => {
     if (!storeCode) return
     try {
@@ -508,6 +522,10 @@ export default function AttendancePayrollPage() {
           onOpenRates={canViewPay ? () => setActiveTab('rates') : undefined}
           rateReviews={periodRateReviews}
           manualEntry={manualEntryEnabled ? { onOpen: openManualEntry, onRevoke: revokeManualEntry, onRevokeLeave: revokeManualLeave } : undefined}
+          overtime={overtimeEnabled ? {
+            onOpen: (shift, editingGuid) => setOvertimeTarget({ mode: 'shift', shift, editingGuid }),
+            onRevoke: revokeOvertime,
+          } : undefined}
           flashCell={flashCell}
         />
       ),
@@ -677,6 +695,15 @@ export default function AttendancePayrollPage() {
             onSwitchMode={switchManualEntryMode}
           />
         </>
+      ) : null}
+
+      {overtimeEnabled ? (
+        <ManagerOvertimeDrawer
+          target={overtimeTarget}
+          storeOptions={storeOptions}
+          onClose={() => setOvertimeTarget(null)}
+          onSaved={reloadAfterManualEntry}
+        />
       ) : null}
 
       <MyobPayRateSyncDrawer

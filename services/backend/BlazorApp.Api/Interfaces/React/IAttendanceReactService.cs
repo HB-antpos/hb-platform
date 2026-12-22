@@ -45,6 +45,11 @@ namespace BlazorApp.Api.Interfaces.React
         Task<ApiResponse<AttendanceManualEntryPreviewDto>> PreviewManagedManualEntryAsync(CreateAttendanceManualEntryDto request);
         Task<ApiResponse<AttendanceManualEntryResultDto>> CreateManagedManualEntryAsync(CreateAttendanceManualEntryDto request);
         Task<ApiResponse<bool>> RevokeManagedManualEntryAsync(RevokeAttendanceManualEntryDto request);
+        // 加班由店长主动创建：选班次 → 预览 → 保存（创建 / 修改）→ 撤销
+        Task<ApiResponse<List<AttendanceOvertimeShiftDto>>> GetManagedOvertimeShiftsAsync(AttendanceOvertimeShiftQueryDto query);
+        Task<ApiResponse<AttendanceManagerOvertimePreviewDto>> PreviewManagedOvertimeAsync(SaveAttendanceManagerOvertimeDto request);
+        Task<ApiResponse<AttendanceOvertimeRecordDto>> SaveManagedOvertimeAsync(SaveAttendanceManagerOvertimeDto request);
+        Task<ApiResponse<bool>> RevokeManagedOvertimeAsync(RevokeAttendanceManagerOvertimeDto request);
         // 补录带薪假（忘记申请的带薪病假 / 年假 / 年假发放）：直接生效，预览 → 保存 → 撤销
         Task<ApiResponse<AttendanceManualLeavePreviewDto>> PreviewManagedManualLeaveAsync(CreateAttendanceManualLeaveDto request);
         Task<ApiResponse<AttendanceManualLeaveResultDto>> CreateManagedManualLeaveAsync(CreateAttendanceManualLeaveDto request);

@@ -201,6 +201,7 @@ const pages = [
     sources: [
       'src/pages/PosAdmin/AttendancePayroll/index.tsx',
       'src/pages/PosAdmin/AttendancePayroll/HoursTab.tsx',
+      'src/pages/PosAdmin/AttendancePayroll/HoursCellPopover.tsx',
       'src/pages/PosAdmin/AttendancePayroll/PayTab.tsx',
       'src/pages/PosAdmin/AttendancePayroll/RatesTab.tsx',
       'src/pages/PosAdmin/AttendancePayroll/BirthdayRateReviewBanner.tsx',
@@ -212,6 +213,18 @@ const pages = [
     },
     registerImport: "from './attendancePayrollMessages.zh.json'",
     registerSource: 'src/pages/PosAdmin/AttendancePayroll/index.tsx',
+  },
+  {
+    // 店长创建加班抽屉：工时统计与考勤审核共用，文案独立成文件、由抽屉自己注册
+    name: '店长创建加班',
+    keyPattern: /['"`](managerOvertime\.[A-Za-z0-9_.]+)['"`]/g,
+    sources: ['src/pages/PosAdmin/AttendancePayroll/ManagerOvertimeDrawer.tsx'],
+    messages: {
+      zh: 'src/pages/PosAdmin/AttendancePayroll/managerOvertimeMessages.zh.json',
+      en: 'src/pages/PosAdmin/AttendancePayroll/managerOvertimeMessages.en.json',
+    },
+    registerImport: "from './managerOvertimeMessages.zh.json'",
+    registerSource: 'src/pages/PosAdmin/AttendancePayroll/ManagerOvertimeDrawer.tsx',
   },
   {
     // MYOB 对接：文案全部在页面级消息文件（菜单标题 menu.myob 在全局语言包）；错误码 / 状态映射键写在 myobLogic.ts 与 myobEmployeeLogic.ts

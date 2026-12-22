@@ -55,7 +55,7 @@ export interface AttendanceRecordSummary {
   approvedOvertimeMinutes: number
 }
 
-export type OvertimeApprovalValidationError = 'outOfRange' | 'invalidIncrement' | 'remarkRequired'
+export type OvertimeApprovalValidationError = 'outOfRange' | 'remarkRequired'
 
 export interface OvertimeApprovalInput {
   candidateMinutes: number
@@ -235,11 +235,9 @@ export function buildAttendanceRecordSummary(schedule: AttendanceScheduleDto): A
 }
 
 export function validateOvertimeApproval(input: OvertimeApprovalInput): OvertimeApprovalValidationError | null {
-  if (input.approvedMinutes < 0 || input.approvedMinutes > input.candidateMinutes) {
+  // 拒绝时不看分钟；批准按店长申请的分钟，精确到 1 分钟
+  if (input.approvedMinutes < (input.action === 'approve' ? 1 : 0) || input.approvedMinutes > input.candidateMinutes) {
     return 'outOfRange'
-  }
-  if (input.approvedMinutes % 15 !== 0) {
-    return 'invalidIncrement'
   }
   if ((input.action === 'reject' || input.approvedMinutes < input.candidateMinutes) && !input.remark?.trim()) {
     return 'remarkRequired'

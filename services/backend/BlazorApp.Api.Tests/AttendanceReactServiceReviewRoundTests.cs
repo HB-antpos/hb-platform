@@ -680,10 +680,10 @@ namespace BlazorApp.Api.Tests
         // ---------------------------------------------------------------------------------
 
         [Fact]
-        public async Task GetPendingApprovalsAsync_员工没打开今日_也生成漏下班与加班()
+        public async Task GetPendingApprovalsAsync_员工没打开今日_也生成漏下班_但晚走不生成加班()
         {
             await SeedStoreScopeAsync();
-            // 两天前漏下班；昨天完成且迟走 30 分钟（候选加班）。员工都没打开过 App。
+            // 两天前漏下班；昨天完成且晚走 30 分钟（不生成待审）。员工都没打开过 App。
             await SeedScheduleAsync("missing", "BRI", "staff-user", ReviewRoundWorkDate.AddDays(-2), "Active");
             await SeedScheduleAsync("overtime", "BRI", "staff-user", ReviewRoundWorkDate.AddDays(-1), "Active");
             await _db.Insertable(new[]
@@ -699,8 +699,7 @@ namespace BlazorApp.Api.Tests
 
             Assert.True(pending.Success, pending.Message);
             Assert.Contains(pending.Data!, item => item.SourceType == "MissingClockOut" && item.SourceGuid == "missing");
-            var overtime = Assert.Single(pending.Data!, item => item.SourceType == "Overtime");
-            Assert.Equal(30, overtime.CandidateOvertimeMinutes);
+            Assert.DoesNotContain(pending.Data!, item => item.SourceType == "Overtime");
         }
 
         [Fact]

@@ -1,0 +1,65 @@
+<!doctype html><html lang="zh"><head><meta charset="utf-8">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@tabler/icons-webfont@3.19.0/dist/tabler-icons.min.css">
+<link rel="stylesheet" href="common.css"><link rel="stylesheet" href="shell.css"><link rel="stylesheet" href="ot.css">
+<style>
+.main{position:relative}
+.tbl{background:#fff;border:1px solid var(--line2);border-radius:8px;overflow:hidden}
+table{width:100%;border-collapse:collapse;table-layout:fixed;font-size:13px}
+th{background:#FAFAFA;color:var(--t2);font-size:12.5px;padding:9px 4px;border-bottom:1px solid var(--line2)}
+td{padding:5px;border-bottom:1px solid var(--line2);text-align:center;height:62px}
+td:first-child,th:first-child{width:190px;text-align:left;padding-left:14px}
+.c{height:52px;border-radius:6px;border:1px solid #D6E4F5;background:#F5FAFF;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;font-weight:600;font-size:14px}
+.c.r{border:1px dashed var(--line2);background:#fff;color:var(--t3);font-weight:400;font-size:12px}
+.c.p{border:1.5px dashed #F79009;background:var(--warnbg)}
+.c.s{outline:2px solid var(--brand)}
+.pop{position:absolute;left:792px;top:275px;width:330px;background:#fff;border-radius:8px;box-shadow:0 8px 28px rgba(16,24,40,.24);padding:14px 16px;z-index:3}
+.pop:before{content:"";position:absolute;left:-6px;top:22px;width:12px;height:12px;background:#fff;transform:rotate(45deg)}
+.legend{display:flex;gap:20px;padding:10px 14px;font-size:12.5px;color:var(--t2)}
+.panels{display:grid;grid-template-columns:repeat(3,1fr);gap:20px;margin-top:26px;width:1440px;align-items:start}
+.panel{background:#fff;border:1px solid var(--line2);border-radius:10px;box-shadow:0 8px 22px rgba(16,24,40,.1);overflow:hidden;margin-top:10px}
+.hd{padding:13px 18px;border-bottom:1px solid var(--line2);font-size:15.5px;font-weight:700;display:flex;justify-content:space-between}
+.bd2{padding:15px 18px;display:flex;flex-direction:column;gap:12px}
+.ft{padding:11px 18px;border-top:1px solid var(--line2);display:flex;justify-content:flex-end;gap:8px}
+.pick{border:1px solid var(--line2);border-radius:8px;padding:9px 12px;display:flex;align-items:center;gap:10px;font-size:13px}
+.pick.on{border:2px solid var(--action);background:var(--accbg)}.pick>div{flex:1;line-height:1.55}
+</style></head><body><div class="canvas" style="width:1504px">
+<h1>加班改为店长主动创建 · 网页</h1>
+<div class="sub">工时只算排班时段内的部分。早到、晚走只留一个灰色提示，不生成待审、不影响提交。店长认为该算加班时，点格子创建。样例数据，今天是 2026-12-22 周二。</div>
+<div class="cap"><span>A</span>工时统计：点有「超」提示的格子</div>
+<div class="screen" style="margin-top:10px"><div class="top"><div class="logo">HB</div><div class="crumb">门店运营 / 排班考勤 / <b>工时与工资</b></div></div>
+<div class="body"><div class="side"><div><i class="ti ti-calendar"></i></div><div><i class="ti ti-clipboard-check"></i></div><div class="on"><i class="ti ti-table"></i></div></div>
+<div class="main" style="min-height:640px">
+<div class="ph"><h2>工时与工资</h2><div class="segc"><span class="on">1 周</span><span>2 周</span></div><div class="sel"><b>第 51 周</b> 12-14 ~ 12-20</div><div class="sel">Chermside <i class="ti ti-chevron-down"></i></div><div style="flex:1"></div><div class="btn dis">提交并锁定 · 还有 2 项待处理</div></div>
+<div class="ptabs"><div class="on">工时统计</div><div>工资表</div><div>个人时薪表</div></div>
+<div class="tbl"><table id="t"></table><div class="legend"><span><span class="bg b-over">超 45</span> 超出排班 45 分钟，不计薪</span><span><span class="bg b-ot">加班 30</span> 店长已创建，已计薪</span><span><span class="bg b-pd">待审</span> 没有排班的打卡，仍由店长审核</span></div></div>
+<div class="pop"><div style="display:flex;justify-content:space-between;margin-bottom:8px"><b>Jack Nguyen</b><span class="k">周四 12-17 · 平日档</span></div>
+<div class="ln"><span class="k">排班</span><span>09:00–17:30</span></div><div class="ln"><span class="k">打卡</span><span>08:58 → 13:02</span></div><div class="ln"><span></span><span>13:33 → 18:15</span></div><div class="ln"><span class="k">偏差</span><span>早到 2 分钟 · 晚走 45 分钟</span></div>
+<div class="sum" style="margin-top:8px"><span>计薪工时（按排班）</span><b>7.98 h</b></div>
+<div style="background:var(--muted);border-radius:8px;padding:10px 11px;margin-top:10px;font-size:12.5px;line-height:1.55;color:var(--t2)">超出排班 45 分钟，没有计薪。确实是加班才需要创建。<div class="btn pri" style="height:32px;width:100%;margin-top:8px">创建加班</div></div></div>
+</div></div></div>
+
+<div class="panels"><div><div class="cap"><span>B</span>创建加班</div><div class="panel"><div class="hd">创建加班<i class="ti ti-x"></i></div><div class="bd2">
+<div style="display:flex;gap:10px;align-items:center"><div class="av" style="background:#0E9384">JN</div><div><b>Jack Nguyen</b><div class="k">周四 12-17 · Chermside · 平日时薪</div></div></div>
+<div><div class="k">排班 09:00–17:30</div><div class="tl"><i class="g" style="left:9.1%;width:77.3%"></i></div><div class="k">实际打卡</div><div class="tl"><i class="b" style="left:8.8%;width:37%"></i><i class="b" style="left:50.5%;width:35.9%"></i><i class="o" style="left:86.4%;width:6.8%"></i></div><div class="ax"><span>08</span><span>11</span><span>13:30</span><span>16</span><span>19</span></div></div>
+<div class="ln"><b>加班时长</b><span class="k">可自己填，最多 4 小时</span></div><div class="tm"><div class="inp"><b>0</b> 小时</div><div class="inp"><b>45</b> 分钟</div></div><div class="opts sm"><span class="on">按打卡 45 分</span><span>30 分</span><span>1 小时</span><span>2 小时</span></div>
+<div><b style="font-size:13px">原因（必填）</b><div class="inp" style="margin-top:6px">圣诞货柜晚到，留下收货</div></div>
+<div class="sum"><span>计薪工时</span><span><span class="k">7.98 h → </span><b>8.73 h</b></span></div>
+<div class="inf">创建后直接生效，不用再审核。周期提交前可以修改或撤销。</div></div><div class="ft"><div class="btn">取消</div><div class="btn pri">创建加班 45 分钟</div></div></div></div>
+
+<div><div class="cap"><span>C</span>考勤审核页的「创建加班」：先选班次</div><div class="panel"><div class="hd">创建加班<i class="ti ti-x"></i></div><div class="bd2">
+<div style="display:flex;gap:8px"><div class="sel" style="flex:1;justify-content:space-between">全部员工 <i class="ti ti-chevron-down"></i></div><div class="sel" style="flex:1;justify-content:space-between">12-14 ~ 12-20 <i class="ti ti-calendar"></i></div></div>
+<div class="k">默认列出超出排班、还没创建加班的班次</div>
+<div class="pick on"><div><b>Jack Nguyen</b> · 周四 12-17<br><span class="k">排班 09:00–17:30，下班 18:15</span></div><b>45 分</b></div>
+<div class="pick"><div><b>Olivia Chen</b> · 周二 12-15<br><span class="k">排班 10:00–16:00，下班 16:20</span></div><b>20 分</b></div>
+<div class="k" style="line-height:1.6">这里只供挑选，不是待办：不处理也不影响提交工时。选定员工后，也能选没有超出排班的班次。没有排班的打卡不在这里，仍在「待审核」列表。</div></div><div class="ft"><div class="btn">取消</div><div class="btn pri">下一步</div></div></div><div class="cap" style="margin-top:20px"><span>F</span>填的比打卡多：提示，但可以创建</div><div class="panel"><div class="bd2"><div class="ln"><b>加班时长</b><span class="k">可自己填，最多 4 小时</span></div><div class="tm"><div class="inp"><b>1</b> 小时</div><div class="inp"><b>20</b> 分钟</div></div><div class="wn">比打卡多 35 分钟（打卡只超出 45 分钟）。请在原因里写清楚。</div></div></div></div>
+
+<div><div class="cap"><span>D</span>创建后，同一格的气泡</div><div class="panel"><div class="hd"><span>Jack Nguyen</span><span class="k" style="font-weight:400">周四 12-17</span></div><div class="bd2">
+<div><div class="ln"><span class="k">排班</span><span>09:00–17:30</span></div><div class="ln"><span class="k">排班内工时</span><span>7.98 h</span></div><div class="ln"><span class="k">加班</span><span>45 分钟（0.75 h）</span></div></div><div class="sum"><span>计薪工时</span><b>8.73 h</b></div>
+<div class="inf"><b>圣诞货柜晚到，留下收货</b><br>Sarah Kim 创建 · 12-22 09:41</div><div style="display:flex;gap:8px"><div class="btn" style="flex:1">修改</div><div class="btn dan" style="flex:1">撤销加班</div></div></div></div>
+<div class="cap" style="margin-top:20px"><span>E</span>提交时只提醒，不拦</div><div class="panel"><div class="hd">提交并锁定本期？</div><div class="bd2" style="font-size:13px;line-height:1.65"><span>第 51 周有 <b>2 个班次</b>超出排班但没有创建加班，将只按排班计薪。</span></div><div class="ft"><div class="btn">查看这 2 个</div><div class="btn pri">提交并锁定</div></div></div></div></div>
+</div><script>
+const R=[['Liam Patel','临时',[5.5,'',5.5,'',5,['?','p','待审'],'']],['Sarah Kim','店长',[8,8,'',8,7.95,'','']],['Jack Nguyen','全职',[8,[8,'','加班 30','ot'],'',[7.98,'s','超 45','over'],7.5,'','']],['Emma Walsh','兼职',[5.5,'',5.5,'',7.98,7.5,'']],['Olivia Chen','兼职',['',[5.5,'','超 20','over'],5.5,'',5.5,'',5.5]]];
+const f=n=>+n.toFixed(2);
+t.innerHTML='<tr><th>员工</th>'+['一 12-14','二 12-15','三 12-16','四 12-17','五 12-18','六 12-19','日 12-20','合计'].map(x=>`<th>${x}</th>`).join('')+'</tr>'+R.map(([n,k,d])=>{let s=0;const c=d.map(v=>{if(v==='')return'<td><div class="c r">休</div></td>';const a=Array.isArray(v)?v:[v,''];if(+a[0])s+=a[0];return`<td><div class="c ${a[1]}">${a[0]}${a[2]?`<span class="bg b-${a[3]||'pd'}">${a[2]}</span>`:''}</div></td>`}).join('');return`<tr><td><b>${n}</b> <span class="bg b-ty">${k}</span></td>${c}<td><b>${f(s)}</b></td></tr>`}).join('');
+document.documentElement.dataset.h=Math.ceil(document.querySelector('.canvas').getBoundingClientRect().height)
+</script></body></html>

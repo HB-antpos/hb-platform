@@ -81,6 +81,8 @@ export interface AttendanceScheduleDto {
   lateOvertimeMinutes?: number
   candidateOvertimeMinutes?: number
   approvedOvertimeMinutes?: number
+  /** 打卡落在排班时段外的分钟（早到 + 晚走），不计薪；旧后端不返回。 */
+  outsideScheduleMinutes?: number
   overtimeApprovalStatus?: AttendanceOvertimeApprovalStatus
   lateMinutes?: number
   earlyLeaveMinutes?: number
@@ -229,6 +231,8 @@ export interface AttendanceApprovalDto {
   createdAt?: string
   candidateOvertimeMinutes?: number
   approvedOvertimeMinutes?: number
+  /** 加班：店长主动创建的（原因在 reviewRemark）；false / 缺省 = 改版前系统按打卡生成的。 */
+  isManagerCreated?: boolean
   /** 关联排班的时段（HH:mm）；缺勤 / 漏下班 / 加班 / 打卡异常有值。 */
   scheduleStartTime?: string
   scheduleEndTime?: string
@@ -293,6 +297,8 @@ export interface AttendancePunchAdjustmentPreviewDto {
   proposedSession?: AttendanceWorkSessionDto
   workedMinutesDelta: number
   candidateOvertimeMinutesDelta: number
+  /** 改卡后落在排班时段外的分钟变化，不计薪；旧后端不返回。 */
+  outsideScheduleMinutesDelta?: number
   wouldAutoApprove: boolean
   previewRevision?: string
 }

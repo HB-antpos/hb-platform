@@ -72,6 +72,85 @@ export interface AttendanceHoursShiftDto {
   paidMinutes: number
   /** 打卡班段；未打卡的班为空数组。 */
   segments: AttendanceHoursSegmentDto[]
+  // 以下为「加班由店长创建」后新增，旧后端不返回
+  scheduleGuid?: string
+  /** 打卡落在排班时段外的分钟（早到 + 晚走），不计薪。 */
+  outsideScheduleMinutes?: number
+  /** 其中早到 / 晚走的分钟，相加等于 outsideScheduleMinutes；只用于显示，计薪不区分。 */
+  earlyOutsideMinutes?: number
+  lateOutsideMinutes?: number
+  /** 班次已完成且本期未锁定，可以创建 / 修改 / 撤销加班。 */
+  canCreateOvertime?: boolean
+  /** 超出排班较多、还没有加班记录：格子灰标「超 N」用（下限由后端定）。 */
+  suggestOvertime?: boolean
+  /** 这个班次上已生效与待审的加班记录。 */
+  overtimes?: AttendanceOvertimeRecordDto[]
+}
+
+// ===== 店长创建加班（GET managed/overtime/shifts，POST managed/overtime/preview | / | /revoke）=====
+
+export interface AttendanceOvertimeRecordDto {
+  approvalGuid: string
+  minutes: number
+  /** Approved = 已生效；Pending = 店长给自己创建、等别人批。 */
+  status: 'Approved' | 'Pending'
+  reason?: string | null
+  createdByName?: string | null
+  createdAt: string
+  /** 店长创建的才能修改 / 撤销；改版前系统生成的历史加班只读。 */
+  isManagerCreated: boolean
+}
+
+export interface AttendanceOvertimeShiftDto {
+  scheduleGuid: string
+  storeCode: string
+  userGuid: string
+  userName?: string | null
+  workDate: string
+  scheduleStart: string
+  scheduleEnd: string
+  segments: AttendanceHoursSegmentDto[]
+  outsideScheduleMinutes: number
+  /** 其中早到 / 晚走的分钟，相加等于 outsideScheduleMinutes。 */
+  earlyOutsideMinutes: number
+  lateOutsideMinutes: number
+  overtimeMinutes: number
+  paidMinutes: number
+  canCreateOvertime: boolean
+  suggestOvertime: boolean
+  overtimes: AttendanceOvertimeRecordDto[]
+}
+
+export interface AttendanceOvertimeShiftQuery {
+  storeCode: string
+  fromDate: string
+  toDate: string
+}
+
+export interface SaveAttendanceOvertimePayload {
+  scheduleGuid: string
+  /** 1–240 分钟；同一班次合计也不超过 240。 */
+  minutes: number
+  /** 预览时可空，保存时必填。 */
+  reason?: string
+  /** 修改时填被替换的加班记录。 */
+  replaceApprovalGuid?: string
+  /** 保存必须带回预览返回的版本号。 */
+  previewRevision?: string
+}
+
+export interface AttendanceOvertimePreviewDto {
+  previewRevision: string
+  minutes: number
+  outsideScheduleMinutes: number
+  otherOvertimeMinutes: number
+  maxMinutes: number
+  paidMinutesBefore: number
+  paidMinutesAfter: number
+  /** 加班合计多于打卡超出排班的时间：只提示，不拦。 */
+  exceedsPunch: boolean
+  /** 店长给自己创建又没有「审核本人申请」权限：保存后待审。 */
+  requiresApproval: boolean
 }
 
 export interface AttendanceHoursDayDto {
@@ -413,10 +492,8 @@ export interface AttendanceApprovalDayPreviewDto {
   workedHours?: number
   /** 当前计薪工时：工资口径（只计已批加班）；旧后端没有工资口径字段时退回旧 paidMinutes。 */
   paidHours?: number
-  /** 推算「批准加班后计薪工时」用：工资口径计薪分钟、当前已批加班分钟、候选加班分钟。 */
+  /** 推算「批准加班后计薪工时」用：工资口径计薪分钟（已含当前已生效的加班）。 */
   payrollPaidMinutes?: number
-  approvedOvertimeMinutes?: number
-  candidateOvertimeMinutes?: number
   /** 批准后实际工时（补卡按本地推算、漏下班按后端补卡预览）。 */
   workedHoursAfter?: number
   /** 工作日所在时薪档。 */
@@ -480,8 +557,8 @@ export interface AttendanceManualEntryPreview {
   workedMinutes: number
   paidMinutes: number
   paidHours: number
-  /** 超出排班窗口的加班候选分钟数；保存后进「待审批」，批准前不计薪。 */
-  candidateOvertimeMinutes: number
+  /** 落在排班窗口外的分钟数，不计薪；要计薪由店长另行创建加班。 */
+  outsideScheduleMinutes: number
 }
 
 export interface AttendanceManualEntryResult {
@@ -489,7 +566,7 @@ export interface AttendanceManualEntryResult {
   createdSchedule: boolean
   punchCount: number
   paidHours: number
-  candidateOvertimeMinutes: number
+  outsideScheduleMinutes: number
 }
 
 export interface RevokeAttendanceManualEntryPayload {

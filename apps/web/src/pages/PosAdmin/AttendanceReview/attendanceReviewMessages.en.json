@@ -1,7 +1,7 @@
 {
   "attendanceReview": {
     "title": "Attendance review",
-    "reconciledHint": "Schedules for the last 14 days were reconciled on open; missed clock-outs, overtime and no-shows added · {{time}}",
+    "reconciledHint": "Schedules for the last 14 days were reconciled on open; missed clock-outs and no-shows added · {{time}}",
     "outsidePending": "{{count}} more pending outside the selected dates",
     "outsidePendingShow": "Show them",
     "allStores": "All managed stores",
@@ -77,6 +77,7 @@
     "you": "You",
     "youSuffix": " (you)",
     "system": "System",
+    "manager": "Manager",
     "selfLocked": "Your own request — another reviewer is needed",
     "selfLockedDetail": "This is your own request and must be reviewed by someone else (the Review own requests permission allows self-review).",
     "selfReviewTag": "Self review",
@@ -87,7 +88,7 @@
     "summary": {
       "missingClockOut": "No clock-out; system clocked out at 00:00",
       "missingClockOutSub": "Enter the actual clock-out time; the auto clock-out period is unpaid",
-      "overtime": "{{minutes}} min candidate overtime",
+      "overtime": "{{minutes}} min overtime",
       "mealBreak": "{{expected}} breaks due, {{recorded}} taken; claims {{minutes}} min back",
       "leave": "{{type}} · {{days}} days",
       "attachments": "{{count}} attachment(s)",
@@ -112,7 +113,7 @@
       "none": "None",
       "reason": "Reason: {{reason}}",
       "approvedOvertime": "Approved overtime",
-      "overtimeHint": "{{minutes}} min candidate, in 15-minute steps; add a remark if approving less",
+      "overtimeHint": "{{minutes}} min requested, to the minute; add a remark if approving less",
       "actualClockOut": "Actual clock-out",
       "actualClockOutHint": "Approving adds the punch and closes the case for good",
       "mealClaim": "Meal break claim",
@@ -165,15 +166,15 @@
       "approveNext": "Approve & next",
       "excludeSegment": "Don't count it",
       "closeMissingClockOut": "Add clock-out & next",
-      "confirmNoShow": "Confirm no-show & next"
+      "confirmNoShow": "Confirm no-show & next",
+      "createOvertime": "Add overtime"
     },
     "validation": {
       "remarkRequired": "Enter a remark to reject",
       "paidHoursRequired": "Enter the paid hours",
       "clockOutRequired": "Enter the actual clock-out time",
       "overtime": {
-        "outOfRange": "Approved minutes cannot exceed the candidate overtime",
-        "invalidIncrement": "Overtime is approved in 15-minute steps",
+        "outOfRange": "Approved minutes must be between 1 and the minutes requested",
         "remarkRequired": "Add a remark when approving less or rejecting"
       }
     },
@@ -184,7 +185,8 @@
       "rejected": "Rejected",
       "batchDone": "{{count}} items processed",
       "batchPartial": "{{done}} processed, {{failed}} failed and kept in the list",
-      "missingClockOutClosed": "Clock-out added; missed clock-out closed"
+      "missingClockOutClosed": "Clock-out added; missed clock-out closed",
+      "overtimeRetired": "Managers now add overtime themselves, so this system-generated item was cancelled. If it really was overtime, use Add overtime."
     }
   }
 }

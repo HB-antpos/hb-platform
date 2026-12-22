@@ -93,7 +93,9 @@
       "sick": "Sick",
       "annual": "AL",
       "cashOut": "Payout",
-      "pending": "Pending"
+      "pending": "Pending",
+      "outside": "Over {{minutes}}",
+      "overtime": "OT {{minutes}}"
     },
     "alerts": {
       "multiStoreTitle": "{{count}} staff also clocked in at another store: ",
@@ -152,7 +154,9 @@
       "birthday": "Birthday",
       "otherStore": "Punches at another store (not merged)",
       "pending": "Pending, not counted",
-      "note": "Cell = paid hours that day (h); leave cells show requested paid hours — finance confirms the final figure"
+      "note": "Cell = paid hours that day (h); leave cells show requested paid hours — finance confirms the final figure",
+      "outside": "Past the roster, not paid (min)",
+      "overtime": "Overtime added by a manager, paid (min)"
     },
     "pay": {
       "formulaPayableLabel": "Payable hours",
@@ -389,7 +393,7 @@
       "previewHours": "Paid {{hours}}",
       "previewNewSchedule": "; no roster that day — saving also creates a roster {{start}}–{{end}} (remark “manual entry”)",
       "previewExistingSchedule": "; using the existing roster {{start}}–{{end}}",
-      "previewOvertime": "{{minutes}} min beyond the roster window — goes to Pending approval and isn't paid until approved",
+      "previewOvertime": "{{minutes}} min outside the roster isn't paid. If it really was overtime, add it after saving",
       "reason": "Reason",
       "reasonPlaceholder": "e.g. Forgot to clock in; confirmed with the employee and checked CCTV",
       "reasonHint": "Required. Recorded with who added it and when — visible to staff and finance.",
@@ -539,6 +543,19 @@
         "AnnualLeave": "Unpaid annual",
         "SickLeave": "Unpaid sick"
       }
+    },
+    "overtime": {
+      "record": "Overtime {{text}}",
+      "waiting": "waiting for another reviewer",
+      "createdBy": "Added by {{by}} · {{at}}",
+      "outsideNote": "{{text}} past the roster, not paid. Only add overtime if it really was.",
+      "create": "Add overtime",
+      "edit": "Edit",
+      "revoke": "Undo overtime",
+      "cancel": "Cancel",
+      "revokeConfirm": "This overtime will no longer be paid. Undo it?",
+      "revoked": "Overtime undone and hours updated",
+      "revokeFailed": "Couldn't undo overtime"
     }
   }
 }

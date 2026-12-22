@@ -213,6 +213,31 @@ namespace BlazorApp.Api.Controllers.React
             [FromBody] RevokeAttendanceManualLeaveDto request
         ) => Ok(await _service.RevokeManagedManualLeaveAsync(request));
 
+        // 加班由店长主动创建，保存即生效；权限与审核考勤相同。
+        [HttpGet("managed/overtime/shifts")]
+        [Authorize(Policy = Permissions.Attendance.Approval.ReviewManagedStore)]
+        public async Task<IActionResult> GetManagedOvertimeShifts(
+            [FromQuery] AttendanceOvertimeShiftQueryDto query
+        ) => Ok(await _service.GetManagedOvertimeShiftsAsync(query));
+
+        [HttpPost("managed/overtime/preview")]
+        [Authorize(Policy = Permissions.Attendance.Approval.ReviewManagedStore)]
+        public async Task<IActionResult> PreviewManagedOvertime(
+            [FromBody] SaveAttendanceManagerOvertimeDto request
+        ) => Ok(await _service.PreviewManagedOvertimeAsync(request));
+
+        [HttpPost("managed/overtime")]
+        [Authorize(Policy = Permissions.Attendance.Approval.ReviewManagedStore)]
+        public async Task<IActionResult> SaveManagedOvertime(
+            [FromBody] SaveAttendanceManagerOvertimeDto request
+        ) => Ok(await _service.SaveManagedOvertimeAsync(request));
+
+        [HttpPost("managed/overtime/revoke")]
+        [Authorize(Policy = Permissions.Attendance.Approval.ReviewManagedStore)]
+        public async Task<IActionResult> RevokeManagedOvertime(
+            [FromBody] RevokeAttendanceManagerOvertimeDto request
+        ) => Ok(await _service.RevokeManagedOvertimeAsync(request));
+
         [HttpPost("qr/resolve")]
         [Authorize(Policy = Permissions.Attendance.Punch.Self)]
         public async Task<IActionResult> ResolveQr([FromBody] AttendanceQrResolveRequestDto request) =>

@@ -1,7 +1,7 @@
 {
   "attendanceReview": {
     "title": "考勤审核",
-    "reconciledHint": "打开时已核对近 14 天排班，生成漏下班、加班与缺勤待处理 · {{time}}",
+    "reconciledHint": "打开时已核对近 14 天排班，生成漏下班与缺勤待处理 · {{time}}",
     "outsidePending": "所选日期以外还有 {{count}} 条待审核",
     "outsidePendingShow": "一起显示",
     "allStores": "全部管理分店",
@@ -77,6 +77,7 @@
     "you": "你",
     "youSuffix": "（你）",
     "system": "系统",
+    "manager": "店长",
     "selfLocked": "本人申请，需其他审核人",
     "selfLockedDetail": "这是你本人的申请，需要其他审核人处理（持「审核本人申请」权限才能自己审）。",
     "selfReviewTag": "本人审核",
@@ -87,7 +88,7 @@
     "summary": {
       "missingClockOut": "下班没打卡，系统 00:00 自动下班",
       "missingClockOutSub": "待填实际下班时间；自动下班时段不计薪",
-      "overtime": "候选 {{minutes}} 分钟",
+      "overtime": "加班 {{minutes}} 分钟",
       "mealBreak": "应休 {{expected}} 次、休了 {{recorded}} 次，申请加回 {{minutes}} 分",
       "leave": "{{type}} {{days}} 天",
       "attachments": "附件 {{count}}",
@@ -112,7 +113,7 @@
       "none": "无",
       "reason": "原因：{{reason}}",
       "approvedOvertime": "批准加班",
-      "overtimeHint": "候选 {{minutes}} 分钟，按 15 分钟取整；少批要写备注",
+      "overtimeHint": "申请 {{minutes}} 分钟，精确到分钟；少批要写备注",
       "actualClockOut": "实际下班时间",
       "actualClockOutHint": "批准即补卡并结案，结案后不再重开",
       "mealClaim": "用餐声明",
@@ -165,15 +166,15 @@
       "approveNext": "批准并下一条",
       "excludeSegment": "不计这段",
       "closeMissingClockOut": "补下班卡并下一条",
-      "confirmNoShow": "确认缺勤并下一条"
+      "confirmNoShow": "确认缺勤并下一条",
+      "createOvertime": "创建加班"
     },
     "validation": {
       "remarkRequired": "拒绝必须填写审核备注",
       "paidHoursRequired": "请填写带薪工时",
       "clockOutRequired": "请填写实际下班时间",
       "overtime": {
-        "outOfRange": "批准分钟不能超过候选加班",
-        "invalidIncrement": "加班按 15 分钟取整",
+        "outOfRange": "批准分钟要在 1 到申请分钟之间",
         "remarkRequired": "少批或拒绝加班须填写备注"
       }
     },
@@ -184,7 +185,8 @@
       "rejected": "已拒绝",
       "batchDone": "已处理 {{count}} 项",
       "batchPartial": "已处理 {{done}} 项，{{failed}} 项失败，留在列表里",
-      "missingClockOutClosed": "已补下班卡，漏下班已结案"
+      "missingClockOutClosed": "已补下班卡，漏下班已结案",
+      "overtimeRetired": "加班改为店长创建，这条系统生成的待审已取消。确实是加班请点「创建加班」。"
     }
   }
 }

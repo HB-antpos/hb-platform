@@ -2525,9 +2525,9 @@ export default function ScheduleAttendancePage() {
           <Space size={[4, 3]} wrap>
             <Tag>{t('posAdmin.scheduleAttendance.recordLabels.earlyArrival', { duration: formatExceptionDuration(summary.earlyOvertimeMinutes) })}</Tag>
             <Tag>{t('posAdmin.scheduleAttendance.recordLabels.lateDeparture', { duration: formatExceptionDuration(summary.lateOvertimeMinutes) })}</Tag>
-            <Tag color={summary.candidateOvertimeMinutes ? 'gold' : 'default'}>
-              {t('posAdmin.scheduleAttendance.recordLabels.candidateOvertime', { duration: formatExceptionDuration(summary.candidateOvertimeMinutes) })}
-            </Tag>
+            {record.outsideScheduleMinutes === undefined ? null : (
+              <Tag>{t('posAdmin.scheduleAttendance.recordLabels.outsideSchedule', { duration: formatExceptionDuration(record.outsideScheduleMinutes) })}</Tag>
+            )}
             <Tag color={summary.approvedOvertimeMinutes ? 'green' : 'default'}>
               {t('posAdmin.scheduleAttendance.recordLabels.approvedOvertime', { duration: formatExceptionDuration(summary.approvedOvertimeMinutes) })}
             </Tag>
@@ -3790,12 +3790,13 @@ export default function ScheduleAttendancePage() {
                       after: formatRecordMinutes(serverAdjustmentPreview.proposedSession?.workedMinutes),
                     })}
                   </Typography.Text>
-                  <Typography.Text>
-                    {t('posAdmin.scheduleAttendance.recordLabels.candidateOvertimeChange', {
-                      before: formatRecordMinutes(serverAdjustmentPreview.existingSession?.candidateOvertimeMinutes),
-                      after: formatRecordMinutes(serverAdjustmentPreview.proposedSession?.candidateOvertimeMinutes),
-                    })}
-                  </Typography.Text>
+                  {serverAdjustmentPreview.outsideScheduleMinutesDelta ? (
+                    <Typography.Text>
+                      {t('posAdmin.scheduleAttendance.recordLabels.outsideScheduleChange', {
+                        delta: `${serverAdjustmentPreview.outsideScheduleMinutesDelta > 0 ? '+' : '−'}${formatRecordMinutes(Math.abs(serverAdjustmentPreview.outsideScheduleMinutesDelta))}`,
+                      })}
+                    </Typography.Text>
+                  ) : null}
                 </>
               ) : null}
             </Space>

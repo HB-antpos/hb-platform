@@ -186,7 +186,7 @@ export default function ManualEntryDrawer(props: ManualEntryDrawerProps) {
     [storeCode, userGuid],
   )
 
-  // 实时预览：某天的班段填完整且通过本地校验后，防抖请求后端预览（工时、是否新建排班、加班候选）。
+  // 实时预览：某天的班段填完整且通过本地校验后，防抖请求后端预览（工时、是否新建排班、超出排班的分钟）。
   useEffect(() => {
     if (!open || !userGuid) return
     for (const date of selected) {
@@ -287,9 +287,9 @@ export default function ManualEntryDrawer(props: ManualEntryDrawerProps) {
             ? t('attendancePayroll.manualEntry.previewNewSchedule', { start: data.scheduleStart, end: data.scheduleEnd })
             : t('attendancePayroll.manualEntry.previewExistingSchedule', { start: data.scheduleStart, end: data.scheduleEnd })}
         </div>
-        {data.candidateOvertimeMinutes > 0 ? (
+        {data.outsideScheduleMinutes > 0 ? (
           <div className="atp-me-preview atp-me-preview-warn">
-            {t('attendancePayroll.manualEntry.previewOvertime', { minutes: data.candidateOvertimeMinutes })}
+            {t('attendancePayroll.manualEntry.previewOvertime', { minutes: data.outsideScheduleMinutes })}
           </div>
         ) : null}
       </>
