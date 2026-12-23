@@ -1154,6 +1154,99 @@ public sealed class SalesDashboardReportRevenueTests : IDisposable
     }
 
     [Fact]
+    public async Task GetExecutiveHourlyTrafficAsync_HBSales断开后冻结窗口内的同期以已沉淀分时统计为准()
+    {
+        // 线上复现：选 2025-12-23，同期 2024-12-24 当天全部单据都在已断开的 HBSales，POSM 一单没有。
+        // 冻结日期不能重算，再按 POSM 核验只会永远判缺，累计营业额卡片一直显示“统计补算尚未完成”。
+        using var _ = LegacyDatabaseGate.OverrideForTests(hqEnabled: false, hbSalesEnabled: false);
+        var date = new DateTime(2025, 12, 23);
+        var compareDate = new DateTime(2024, 12, 24);
+        await SeedStoreAsync("S1", "Store A");
+        await SeedPosmOrderWithPaymentAsync("frozen-current", date.AddHours(10), "S1", 120m, 1);
+        await SeedHourlySalesStatisticAsync(date, 10, "S1", "Store A", 120m, 1);
+        await SeedHourlySalesStatisticAsync(compareDate, 10, "S1", "Store A", 80m, 2);
+        var refreshDates = new List<DateTime>();
+        var service = CreateService();
+        service.HourlyStatisticsRefreshTestInterceptor = refreshDate =>
+        {
+            refreshDates.Add(refreshDate.Date);
+            return Task.CompletedTask;
+        };
+
+        var result = await service.GetExecutiveHourlyTrafficAsync(
+            new DateRangeDto
+            {
+                StartDate = date,
+                EndDate = date,
+                CompareStartDate = compareDate,
+                CompareEndDate = compareDate,
+            },
+            new List<string> { "S1" }
+        );
+
+        Assert.False(result.StatisticsPending);
+        Assert.Empty(refreshDates);
+        var row = Assert.Single(result);
+        Assert.Equal(120m, row.Revenue);
+        Assert.Equal(80m, row.RevenueLY);
+        Assert.Equal(2, row.OrderCountLY);
+    }
+
+    [Fact]
+    public async Task GetExecutiveHourlyTrafficAsync_HBSales断开后跨冻结终点只补算窗口外的缺口()
+    {
+        using var _ = LegacyDatabaseGate.OverrideForTests(hqEnabled: false, hbSalesEnabled: false);
+        var frozenDate = new DateTime(2026, 4, 30);
+        var liveDate = new DateTime(2026, 5, 1);
+        await SeedStoreAsync("S1", "Store A");
+        await SeedHourlySalesStatisticAsync(frozenDate, 9, "S1", "Store A", 66m, 1);
+        // 窗口外的日期有真实 POSM 销售却没有分时统计，仍必须判缺并补算。
+        await SeedPosmOrderWithPaymentAsync("after-frozen-window", liveDate.AddHours(9), "S1", 88m, 1);
+        var refreshDates = new List<DateTime>();
+        var service = CreateService();
+        service.HourlyStatisticsRefreshTestInterceptor = refreshDate =>
+        {
+            refreshDates.Add(refreshDate.Date);
+            return Task.CompletedTask;
+        };
+
+        var result = await service.GetExecutiveHourlyTrafficAsync(
+            new DateRangeDto { StartDate = frozenDate, EndDate = liveDate },
+            new List<string> { "S1" }
+        );
+
+        Assert.Equal(new[] { liveDate }, refreshDates);
+        Assert.True(result.StatisticsPending);
+    }
+
+    [Fact]
+    public async Task 分店排行与逐日明细_HBSales断开后冻结窗口内没有完成标记的日期不再判缺()
+    {
+        // 生产 2025-01-12～2025-02-28 只有分店日统计行，没有 StoreSales 完成状态行，POSM 当时也没有单据。
+        using var _ = LegacyDatabaseGate.OverrideForTests(hqEnabled: false, hbSalesEnabled: false);
+        var date = new DateTime(2025, 1, 12);
+        await SeedStoreAsync("S1", "Store A");
+        await SeedStoreSalesStatisticAsync(date, "S1", "Store A", 66m, 1);
+        var refreshDates = new List<DateTime>();
+        var service = CreateService();
+        service.StoreStatisticsRefreshTestInterceptor = refreshDate =>
+        {
+            refreshDates.Add(refreshDate.Date);
+            return Task.CompletedTask;
+        };
+        var range = new DateRangeDto { StartDate = date, EndDate = date };
+
+        var ranking = await service.GetExecutiveBranchPerformanceAsync(range, branchCodes: new List<string> { "S1" });
+        var daily = await service.GetBranchDailyPerformanceAsync(range, new List<string> { "S1" });
+
+        Assert.False(ranking.StatisticsPending);
+        Assert.Equal(66m, Assert.Single(ranking.Items).Revenue);
+        Assert.False(daily.StatisticsPending);
+        Assert.Equal(66m, Assert.Single(daily.Items).Revenue);
+        Assert.Empty(refreshDates);
+    }
+
+    [Fact]
     public async Task GetExecutiveHourlyTrafficAsync_本期小时客单缺失时重算当前日期()
     {
         await SeedStoreAsync("S1", "Store A");
