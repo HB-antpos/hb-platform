@@ -70,6 +70,7 @@ import { usePrinterStore } from "@/modules/printer/state";
 import { resolveLocalizedErrorMessage } from "@/shared/i18n/error-message";
 import { useAppTranslation } from "@/shared/i18n/use-app-translation";
 import {
+  applyAutoPrice,
   createProductWithPrices,
   createSetCode,
   evaluateAutoPricing,
@@ -176,7 +177,7 @@ import { resolveScanHighlight } from "@/modules/scanner/scan-highlight";
 import type { ScanSource } from "@/modules/scanner/types";
 import { getManageableStoresForSession, isStoreManageable } from "@/modules/shop/store-scope";
 import { useIsTemporaryRoute } from "@/modules/navigation/store";
-import { resolveTemporaryStoreScope } from "@/modules/temporary-access/logic";
+import { canUseFeatureAtStore, resolveTemporaryStoreScope } from "@/modules/temporary-access/logic";
 import { useStores } from "@/modules/shop/use-stores";
 import type { Store } from "@/modules/shop/types";
 import { PERMISSIONS } from "@/shared/utils/access";
@@ -634,6 +635,15 @@ function ProductQueryContent() {
   offlineEligibleRef.current = offlineEligible;
   // 所有改价、改码、改商品信息的入口都看这一个开关；打印标签是本机操作，不受影响。
   const editingLocked = offlineMode || viewOnly;
+  // 只读账号唯一能写的是「更新成系统算出的自动价」，要另有「价格更新」；没有就只提示找店长。
+  const canApplyAutoPrice =
+    !viewOnly ||
+    canUseFeatureAtStore({
+      hasPermission: access.hasPermission,
+      items: temporaryAccess ?? [],
+      featureKey: "price-updates",
+      storeCode: selectedStoreCode,
+    });
   const offlineCatalogActiveMeta = useOfflineCatalogStore((state) =>
     selectedStoreCode ? (state.activeMeta[selectedStoreCode] ?? null) : null,
   );
@@ -2013,24 +2023,39 @@ function ProductQueryContent() {
         selectedStoreCode,
       );
       try {
-        savedStorePrice = await updateStorePrice(sourceDetail.storePrice.uuid, {
-          purchasePrice: nextStorePrice.purchasePrice ?? null,
-          retailPrice: nextStorePrice.retailPrice ?? null,
-          discountRate: normalizeDiscountRateValue(nextStorePrice.discountRate),
-          isAutoPricing: nextStorePrice.isAutoPricing,
-          isSpecialProduct: nextStorePrice.isSpecialProduct,
-          isActive: nextStorePrice.isActive,
-        });
+        // 只读账号拿不到进货价，绝不能走整字段覆盖的保存接口；只能请服务端更新成它自己算出的自动价。
+        savedStorePrice = viewOnlyRef.current
+          ? await applyAutoPrice({
+              productCode: sourceDetail.productCode,
+              storeCode: sourceDetail.storePrice.storeCode ?? selectedStoreCode ?? "",
+              expectedRetailPrice: nextStorePrice.retailPrice ?? null,
+            })
+          : await updateStorePrice(sourceDetail.storePrice.uuid, {
+              purchasePrice: nextStorePrice.purchasePrice ?? null,
+              retailPrice: nextStorePrice.retailPrice ?? null,
+              discountRate: normalizeDiscountRateValue(nextStorePrice.discountRate),
+              isAutoPricing: nextStorePrice.isAutoPricing,
+              isSpecialProduct: nextStorePrice.isSpecialProduct,
+              isActive: nextStorePrice.isActive,
+            });
       } catch (error) {
         hqSyncMutationCoordinatorRef.current?.fail(mutation);
-        setSnackbarMessage(getErrorMessage(error, "messages.saveFailed"));
+        const autoPriceChanged =
+          (error as { code?: unknown } | null)?.code === "AUTO_PRICE_CHANGED";
+        setSnackbarMessage(
+          getErrorMessage(
+            error,
+            autoPriceChanged ? "messages.autoPriceChanged" : "messages.saveFailed",
+          ),
+        );
         playQueryFeedback("error");
         return null;
       }
 
       presentHqSyncOperation(
         mutation,
-        savedStorePrice.hqSync,
+        // 查询 HQ 同步进度要正式改价权限，只读账号查不了，只告诉他本店已保存。
+        viewOnlyRef.current ? null : savedStorePrice.hqSync,
         t("messages.saved"),
       );
       // 保存已提交后仍可能切换商品/分店；旧响应只能保留其 HQ 状态，不能回写详情。
@@ -2487,8 +2512,8 @@ function ProductQueryContent() {
 
       const shouldEvaluate =
         options?.forceAutoPricing === true || storePrice.isAutoPricing;
-      // 只读账号不能改价：不评估、不弹「需要调价」，按当前分店价显示和打印。
-      if (!shouldEvaluate || viewOnlyRef.current) {
+      // 只读账号不能打开自动定价，只处理本来就开着的商品。
+      if (!shouldEvaluate || (viewOnlyRef.current && options?.forceAutoPricing === true)) {
         return DEFAULT_LOOKUP_FLOW_RESULT;
       }
 
@@ -2515,7 +2540,8 @@ function ProductQueryContent() {
             autoPrintEnabled: options?.autoPrintEnabled === true,
           };
           // 自动打印开着就是「扫一下出一张」的连续贴标模式：需调价时不再弹确认框，直接按同一组参数落库并打标签。
-          const dialogResult = options?.autoPrintEnabled === true
+          // 只读账号始终弹窗：改价必须由店员自己看过新价再点。
+          const dialogResult = options?.autoPrintEnabled === true && !viewOnlyRef.current
             ? await applyAutoPricingWithoutPrompt(dialogState)
             : await openAutoPricingDialog(dialogState);
 
@@ -5674,9 +5700,15 @@ function ProductQueryContent() {
                       })}
                     </Text>
                   </View>
-                  <Text variant="bodySmall" style={styles.autoPricingHint}>
-                    {t("autoPricingConfirm.discountHint")}
-                  </Text>
+                  {canApplyAutoPrice ? (
+                    <Text variant="bodySmall" style={styles.autoPricingHint}>
+                      {t("autoPricingConfirm.discountHint")}
+                    </Text>
+                  ) : (
+                    <Text variant="bodyMedium" style={styles.autoPricingAskManager}>
+                      {t("autoPricingConfirm.askManager")}
+                    </Text>
+                  )}
                   {selectedStoreCode ? (
                     <View style={styles.autoPricingStoreTag}>
                       <Text variant="labelMedium" style={styles.autoPricingStoreTagText}>
@@ -5721,63 +5753,65 @@ function ProductQueryContent() {
                       }}
                       disabled={autoPricingDialogSaving}
                     >
-                      {t("common:actions.cancel")}
+                      {t(canApplyAutoPrice ? "common:actions.cancel" : "common:actions.close")}
                     </Button>
-                    <Button
-                      mode="contained"
-                      loading={autoPricingDialogSaving}
-                      disabled={autoPricingDialogSaving}
-                      onPress={async () => {
-                        if (!autoPricingDialog) {
-                          return;
-                        }
+                    {canApplyAutoPrice ? (
+                      <Button
+                        mode="contained"
+                        loading={autoPricingDialogSaving}
+                        disabled={autoPricingDialogSaving}
+                        onPress={async () => {
+                          if (!autoPricingDialog) {
+                            return;
+                          }
 
-                        setAutoPricingDialogSaving(true);
-                        const keepCameraOpen = shouldRestoreCameraScan(
-                          autoPricingDialog.scanSource,
-                        );
-                        const savedDetail = await persistStorePrice(
-                          autoPricingDialog.detail,
-                          {
-                            retailPrice:
-                              autoPricingDialog.evaluation
-                                .recalculatedRetailPrice ??
-                              autoPricingDialog.detail.storePrice
-                                ?.retailPrice ??
-                              null,
-                            discountRate: normalizeDiscountRateValue(
-                              autoPricingDialog.evaluation.discountRate ??
+                          setAutoPricingDialogSaving(true);
+                          const keepCameraOpen = shouldRestoreCameraScan(
+                            autoPricingDialog.scanSource,
+                          );
+                          const savedDetail = await persistStorePrice(
+                            autoPricingDialog.detail,
+                            {
+                              retailPrice:
+                                autoPricingDialog.evaluation
+                                  .recalculatedRetailPrice ??
                                 autoPricingDialog.detail.storePrice
-                                  ?.discountRate,
-                            ),
-                            isAutoPricing: true,
-                          },
-                        );
+                                  ?.retailPrice ??
+                                null,
+                              discountRate: normalizeDiscountRateValue(
+                                autoPricingDialog.evaluation.discountRate ??
+                                  autoPricingDialog.detail.storePrice
+                                    ?.discountRate,
+                              ),
+                              isAutoPricing: true,
+                            },
+                          );
 
-                        if (!savedDetail) {
+                          if (!savedDetail) {
+                            restoreScanAbility(autoPricingDialog.scanSource);
+                            finishAutoPricingDialog({
+                              status: "failed",
+                              keepCameraOpen,
+                              labelPrinted: false,
+                              updatedDetail: autoPricingDialog.detail,
+                            });
+                            return;
+                          }
+
+                          const labelPrinted =
+                            await sendAutoPricingLabel(savedDetail, autoPricingDialog);
                           restoreScanAbility(autoPricingDialog.scanSource);
                           finishAutoPricingDialog({
-                            status: "failed",
+                            status: "confirmed",
                             keepCameraOpen,
-                            labelPrinted: false,
-                            updatedDetail: autoPricingDialog.detail,
+                            labelPrinted,
+                            updatedDetail: savedDetail,
                           });
-                          return;
-                        }
-
-                        const labelPrinted =
-                          await sendAutoPricingLabel(savedDetail, autoPricingDialog);
-                        restoreScanAbility(autoPricingDialog.scanSource);
-                        finishAutoPricingDialog({
-                          status: "confirmed",
-                          keepCameraOpen,
-                          labelPrinted,
-                          updatedDetail: savedDetail,
-                        });
-                      }}
-                    >
-                      {t("autoPricingConfirm.confirm")}
-                    </Button>
+                        }}
+                      >
+                        {t("autoPricingConfirm.confirm")}
+                      </Button>
+                    ) : null}
                   </View>
                 </View>
               ) : null}
@@ -6328,6 +6362,9 @@ const styles = StyleSheet.create({
   },
   autoPricingHint: {
     color: "#667085",
+  },
+  autoPricingAskManager: {
+    color: HB_COLORS.textPrimary,
   },
   autoPricingStoreTag: {
     alignSelf: "flex-start",

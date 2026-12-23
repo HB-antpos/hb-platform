@@ -59,6 +59,7 @@ import { useOrderCarton } from "../use-order-carton";
 import { PICK_MATCH, PICK_SESSION_STATUS, PICK_SOURCE } from "../types";
 import type { PickLineMutationResult, PickParticipant, PickProgressLine, PickScope, PickSessionInfo, PickSheet, PickSheetLine } from "../types";
 import { AllLinesSheet } from "../components/AllLinesSheet";
+import { CasePiecesSheet } from "../components/CasePiecesSheet";
 import { CurrentLineCard } from "../components/CurrentLineCard";
 import { LineChooserSheet } from "../components/LineChooserSheet";
 import { ManualQtySheet } from "../components/ManualQtySheet";
@@ -86,7 +87,7 @@ import { PICKING_HOME, pickingRoute, pickingSlipRoute } from "./PickOrderListVie
 const PROGRESS_POLL_MS = 8000;
 const NETWORK_RETRY_DELAYS_MS = [800, 2000];
 
-type PendingScan = { code: string; matchedBy: number | null; label: string | null };
+type PendingScan = { code: string; matchedBy: number | null; label: string | null; isCaseCode?: true };
 
 export function PickingScreen({
   orderGuid,
@@ -130,7 +131,9 @@ export function PickingScreen({
   const [scannedChildCode, setScannedChildCode] = useState<string | null>(null);
   const [minOrderSheet, setMinOrderSheet] = useState<{ detailGuid: string; pendingScan: PendingScan | null } | null>(null);
   const [manualGuid, setManualGuid] = useState<string | null>(null);
-  const [chooser, setChooser] = useState<{ code: string; detailGuids: string[]; matchedBy: number | null; label: string | null } | null>(null);
+  const [chooser, setChooser] = useState<(PendingScan & { detailGuids: string[] }) | null>(null);
+  // 扫到外箱箱码，等拣货员输一箱几件。
+  const [casePrompt, setCasePrompt] = useState<{ detailGuid: string; scan: PendingScan } | null>(null);
   const [allLinesVisible, setAllLinesVisible] = useState(false);
   const [cameraVisible, setCameraVisible] = useState(false);
   const [routeVisible, setRouteVisible] = useState(false);
@@ -326,6 +329,15 @@ export function PickingScreen({
       const line = linesRef.current.find((item) => item.detailGuid === detailGuid);
       if (!line) return;
       setCurrentGuid(detailGuid);
+      if (scan.isCaseCode) {
+        // 箱码上没有件数：不能按一个中包算，先问一箱几件。没设中包数也不影响，记的是输入的件数。
+        playScanFeedbackSound("found");
+        setScannedChildCode(null);
+        // 连续扫时相机还开着：两个弹层同时开，iOS 上后一个出不来。
+        setCameraVisible(false);
+        setCasePrompt({ detailGuid, scan });
+        return;
+      }
       setScannedChildCode(scan.matchedBy === PICK_MATCH.setChild ? scan.code : null);
       if (!hasMinOrderQuantity(line)) {
         playScanFeedbackSound("blocked");
@@ -505,10 +517,10 @@ export function PickingScreen({
         }
         case "multiple":
           playScanFeedbackSound("multiple");
-          setChooser({ code: resolution.code, detailGuids: resolution.detailGuids, matchedBy: resolution.matchedBy, label: resolution.label });
+          setChooser(resolution);
           return;
         case "line":
-          scanLine(resolution.detailGuid, { code: resolution.code, matchedBy: resolution.matchedBy, label: resolution.label });
+          scanLine(resolution.detailGuid, resolution);
           return;
         case "none": {
           playScanFeedbackSound("not_found");
@@ -531,7 +543,7 @@ export function PickingScreen({
     [applyClaim, codeIndex, currentGuid, handleAuthError, language, orderGuid, readonly, refreshProgress, router, scanLine, session?.submittedByName, sheet, t],
   );
 
-  const sheetsOpen = Boolean(minOrderSheet || manualGuid || chooser || allLinesVisible || cameraVisible || routeVisible || stockoutGuid || pack.sealVisible);
+  const sheetsOpen = Boolean(minOrderSheet || manualGuid || chooser || casePrompt || allLinesVisible || cameraVisible || routeVisible || stockoutGuid || pack.sealVisible);
   const hid = useHidBarcodeScanner({ enabled: focused && Boolean(sheet) && !sheetsOpen, onScan: handleScan });
 
   const currentLine = lines.find((line) => line.detailGuid === currentGuid) ?? null;
@@ -684,6 +696,21 @@ export function PickingScreen({
     void recordScan(line, scan, 1, true);
   };
 
+  /** 箱码输完件数：和扫单件码走同一个记录接口，只是件数由人给。 */
+  const confirmCasePieces = (pieces: number) => {
+    const line = linesRef.current.find((item) => item.detailGuid === casePrompt?.detailGuid);
+    const scan = casePrompt?.scan;
+    setCasePrompt(null);
+    if (!line || !scan) return;
+    playScanFeedbackSound("added");
+    setBanner({
+      kind: "success",
+      title: t("picking.feedbackAdded", { pieces }),
+      message: isStockout(line) ? t("picking.stockoutAutoCleared") : line.productName || line.productCode,
+    });
+    void recordScan(line, scan, pieces, true);
+  };
+
   const goBack = () => (router.canGoBack() ? router.back() : router.replace(PICKING_HOME));
   // 暂存并退出：拣货数据每次扫码都已即时写服务器，这里只负责确认在途写入都落库，再回订单列表并提示“进度已保存”。
   // 与完成拣货不同，不提交、不锁定订单，随时可以回来接着拣。
@@ -743,6 +770,7 @@ export function PickingScreen({
     : [];
   const manualLine = manualGuid ? lines.find((line) => line.detailGuid === manualGuid) ?? null : null;
   const minOrderLine = minOrderSheet ? lines.find((line) => line.detailGuid === minOrderSheet.detailGuid) ?? null : null;
+  const caseLine = casePrompt ? lines.find((line) => line.detailGuid === casePrompt.detailGuid) ?? null : null;
   const stockoutLine = stockoutGuid ? lines.find((line) => line.detailGuid === stockoutGuid) ?? null : null;
 
   return (
@@ -919,9 +947,19 @@ export function PickingScreen({
         onPick={(detailGuid) => {
           const scan = chooser;
           setChooser(null);
-          if (scan) scanLine(detailGuid, { code: scan.code, matchedBy: scan.matchedBy, label: scan.label });
+          if (scan) scanLine(detailGuid, scan);
         }}
       />
+      {casePrompt && caseLine ? (
+        <CasePiecesSheet
+          kind="pick"
+          line={caseLine}
+          caseCode={casePrompt.scan.code}
+          existing={caseLine.pickedTotal}
+          onDismiss={() => setCasePrompt(null)}
+          onConfirm={confirmCasePieces}
+        />
+      ) : null}
       {stockoutLine ? (
         <StockoutSheet
           key={stockoutLine.detailGuid}

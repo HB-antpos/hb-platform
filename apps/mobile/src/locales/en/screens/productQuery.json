@@ -144,7 +144,8 @@
     "discountAutoPrintFailed": "The regular label printed, but the discount label failed to print.",
     "discountPrintUnavailable": "This product has no discount data to print.",
     "clearancePrintUnavailable": "This product has no clearance data to print.",
-    "autoPricingAppliedPrinted": "Auto price updated {{from}} → {{to}}, label printed"
+    "autoPricingAppliedPrinted": "Auto price updated {{from}} → {{to}}, label printed",
+    "autoPriceChanged": "The auto price just changed again. Scan the product again."
   },
   "lookup": {
     "title": "Choose a matching product",
@@ -392,7 +393,8 @@
     "currentRetail": "Current retail: {{value}}",
     "nextRetail": "New retail: {{value}}",
     "discountHint": "Confirm to update the retail price and refresh the regular label.",
-    "confirm": "Update price and label"
+    "confirm": "Update price and label",
+    "askManager": "Ask a manager to update it. Until then, the till and labels use the current price."
   },
   "warehousePriceSync": {
     "currentPriceUnavailable": "The current store price could not be verified. Scan again before printing.",

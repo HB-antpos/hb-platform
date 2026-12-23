@@ -389,6 +389,8 @@ assert.equal(
   "箱里没有时按 0 件",
 );
 assert.throws(() => normalizeCartonLookup({ cartonGuid: "c-1" }), /Invalid warehouse packing response/);
+assert.equal(lookup.isCaseCode, false, "旧后端没有这个字段时按普通条码");
+assert.equal(normalizeCartonLookup({ cartonGuid: "c-1", product: { productCode: "P3" }, isCaseCode: true }).isCaseCode, true);
 
 // ---- 创建人 / 最近修改人、备注 ----
 const pad2 = (value: number) => String(value).padStart(2, "0");

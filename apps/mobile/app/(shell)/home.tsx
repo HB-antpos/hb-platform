@@ -86,6 +86,7 @@ import {
 } from "@/modules/scanner/camera-sheet-session";
 import { useHidBarcodeScanner } from "@/modules/scanner/use-hid-barcode-scanner";
 import { useScanResult } from "@/modules/scanner/use-scan-result";
+import { ScanCaseQuantitySheet } from "@/modules/scanner/ScanCaseQuantitySheet";
 import { useVisibleSearchScannerInput } from "@/modules/scanner/use-visible-search-scanner-input";
 import { ScanResultPicker } from "@/components/ui/ScanResultPicker";
 import type {
@@ -525,6 +526,8 @@ export default function Home() {
   );
   const hidScanner = useHidBarcodeScanner({
     enabled: isFocused,
+    // 箱码件数弹层自己收扫码枪，页面不能再抢焦点或同时处理。
+    paused: Boolean(scanResult.casePrompt),
     onScan: handleHidScan,
   });
   const pauseHiddenScannerFocus = useCallback(() => {
@@ -1809,6 +1812,7 @@ export default function Home() {
         visible={
           cameraVisible &&
           !scanResult.selectionState &&
+          !scanResult.casePrompt &&
           !cameraSelectionConfirming &&
           !cameraScanHandling
         }
@@ -1947,6 +1951,12 @@ export default function Home() {
             }
           }
         }}
+      />
+
+      <ScanCaseQuantitySheet
+        prompt={scanResult.casePrompt}
+        onDismiss={scanResult.dismissCasePrompt}
+        onConfirm={(quantity) => void scanResult.confirmCaseQuantity(quantity)}
       />
 
       {hidScanner.mode === "textInput" && hidScanner.textInputProps ? (

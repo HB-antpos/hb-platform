@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import test from "node:test";
 import { emitApiForbidden, subscribeApiForbidden } from "@/shared/api/forbidden-events";
+import { TEMPORARY_ACCESS_FEATURE_KEYS } from "./types";
 
 const root = resolve(__dirname, "../../..");
 const read = (path: string) => readFileSync(resolve(root, path), "utf8");
@@ -62,6 +63,22 @@ test("价格更新页：临时进入时只能操作授权的店", () => {
   assert.match(screen, /resolveTemporaryStoreScope\(\{\s*temporary,[\s\S]*?featureKey: "price-updates",/);
 });
 
+test("商品进销、季节商品页：临时进入时只能查授权的店", () => {
+  for (const [file, key] of [
+    ["src/modules/product-insights/ProductInsightsScreen.tsx", "product-insights"],
+    ["src/modules/seasonal-product-insights/SeasonalProductInsightsScreen.tsx", "seasonal-product-insights"],
+  ]) {
+    const screen = read(file);
+    assert.match(screen, new RegExp(`const temporary = useIsTemporaryRoute\\("${key}"\\);`), file);
+    assert.match(screen, new RegExp(`resolveTemporaryStoreScope\\(\\{\\s*temporary,[\\s\\S]*?featureKey: "${key}",`), file);
+  }
+  // 季节商品有独立的页面门禁，临时进入时也要放行，否则店员打开只看到「没有权限」。
+  assert.match(
+    read("src/modules/seasonal-product-insights/SeasonalProductInsightsScreen.tsx"),
+    /if \(!temporary && !canViewSeasonalProductInsights\(/,
+  );
+});
+
 test("人员详情两个版本都只在有授予权限时显示入口", () => {
   for (const file of ["store-person-detail.tsx", "admin-person-detail.tsx"]) {
     assert.match(
@@ -77,6 +94,9 @@ test("中英文案齐全：每种状态和失效原因都有", () => {
     const locale = JSON.parse(read(`src/locales/${language}/screens/temporaryAccess.json`));
     for (const reason of ["clockedOut", "storeClosed", "waitingClockIn", "ended"]) {
       assert.equal(typeof locale.lost.reasons[reason], "string", `${language} lost.reasons.${reason}`);
+    }
+    for (const key of TEMPORARY_ACCESS_FEATURE_KEYS) {
+      assert.equal(typeof locale.manage.features[key], "string", `${language} manage.features.${key}`);
     }
   }
 });

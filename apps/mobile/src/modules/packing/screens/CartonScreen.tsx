@@ -13,6 +13,7 @@ import { PickHeader } from "@/modules/warehouse-picking/components/PickHeader";
 import { ProductThumb } from "@/modules/warehouse-picking/components/ProductThumb";
 import { useHidBarcodeScanner } from "@/modules/scanner/use-hid-barcode-scanner";
 import { playScanFeedbackSound, preloadScanFeedbackSounds } from "@/modules/scanner/scan-sound";
+import { looksLikeCaseCode } from "@/modules/case-code/quantity-pad";
 import type { StoreOrderProductItem } from "@/modules/shop/types";
 import { useAppTranslation } from "@/shared/i18n/use-app-translation";
 import {
@@ -56,14 +57,13 @@ import {
   type ExistingItemMode,
   type PackCartonDetail,
   type PackCartonItem,
-  type PackCartonLookup,
   type PackProductCandidate,
   type ScanCountMode,
 } from "../types";
 import { DestinationSheet } from "../components/DestinationSheet";
 import { QuantitySheet } from "../components/EntrySheets";
 import { RemarkSheet } from "../components/RemarkSheet";
-import { ScanConfirmSheet } from "../components/ScanConfirmSheet";
+import { ScanConfirmSheet, type ScanConfirmRequest } from "../components/ScanConfirmSheet";
 import { SealSheet } from "../components/SealSheet";
 import { destinationText } from "../components/destination-text";
 import {
@@ -317,7 +317,7 @@ interface AmbiguousScan {
 /**
  * 装箱扫码：PDA 扫码枪 + 相机；每扫 +1 或按中包。
  * 「自动添加」开着时扫到就装入，刚扫入的商品置顶高亮，箱里原来就有的可以在卡片上改成累加 / 覆盖；
- * 关着时先弹出来看已有数量，确认才写入。每次写入即时保存到服务端，换人换设备可以接着装。
+ * 关着、或扫到外箱箱码时先弹出数字键盘输本次件数，确认才写入。每次写入即时保存到服务端，换人换设备可以接着装。
  */
 function CartonPackingView({
   carton,
@@ -358,9 +358,10 @@ function CartonPackingView({
   const [highlightCode, setHighlightCode] = useState<string | null>(carton.changedProductCode);
   const [justScanned, setJustScanned] = useState(false);
   const [pending, setPending] = useState(0);
-  // 关掉「自动添加」时等待确认的商品；ref 供队列里的任务判断「上一个还没确认」。
-  const [confirming, setConfirming] = useState<{ lookup: PackCartonLookup; quantity: number } | null>(null);
+  // 等待输入本次件数的商品；ref 供队列里的任务判断「上一个还没确认」。
+  const [confirming, setConfirming] = useState<ScanConfirmRequest | null>(null);
   const confirmingRef = useRef(false);
+  const confirmIdRef = useRef(0);
   const [confirmSaving, setConfirmSaving] = useState(false);
   const [confirmError, setConfirmError] = useState("");
   // 「箱里原有 x 件，本次扫入 y 件」；ref 供队列里的任务读到上一枪之后的最新值。
@@ -480,46 +481,107 @@ function CartonPackingView({
     setConfirmError("");
   }, []);
 
-  /** 关掉「自动添加」时：只查商品和箱里已有件数，弹出来等用户确认，不写入。 */
-  const askBeforeAdd = useCallback(
-    async (input: { code: string; productCode?: string | null; mode: ScanCountMode }) => {
+  const openConfirm = useCallback((request: Omit<ScanConfirmRequest, "id">) => {
+    confirmingRef.current = true;
+    confirmIdRef.current += 1;
+    setConfirmError("");
+    setConfirming({ ...request, id: confirmIdRef.current });
+  }, []);
+
+  /**
+   * 处理一次扫码。开着「自动添加」直接装入；关着、或扫到外箱箱码时只查商品和箱里已有件数，
+   * 弹出来等用户输件数，不写入。箱码上没有件数，开着「自动添加」也不能按 1 件算。
+   */
+  const processScan = useCallback(
+    async (input: { code: string; productCode?: string | null; mode: ScanCountMode; autoAdd: boolean }) => {
       if (confirmingRef.current) {
         // 上一个还没确认又扫了一枪：不能把它顶掉，也不能悄悄丢掉，响一声提示。
         playScanFeedbackSound("blocked");
         onMessage(t("scanConfirm.finishFirst"));
         return;
       }
+      if (input.autoAdd && !looksLikeCaseCode(input.code)) {
+        await submitScan(input);
+        return;
+      }
       try {
         const lookup = await lookupForCarton(cartonRef.current.cartonGuid, {
-          code: input.productCode ? null : input.code,
+          code: input.code,
           productCode: input.productCode ?? null,
         });
+        if (input.autoAdd && !lookup.isCaseCode) {
+          // 这 14 位码本身就是商品登记的条码：和普通条码一样直接装入。
+          await submitScan({ ...input, productCode: lookup.product.productCode });
+          return;
+        }
         playScanFeedbackSound("found");
-        confirmingRef.current = true;
-        setConfirmError("");
-        setConfirming({ lookup, quantity: resolveScanQuantity(input.mode, lookup) });
+        openConfirm({
+          lookup,
+          caseCode: lookup.isCaseCode ? input.code : null,
+          quantity: lookup.isCaseCode ? null : resolveScanQuantity(input.mode, lookup),
+          editing: null,
+        });
       } catch (error) {
         const info = readPackingError(error);
         if (info.code === "CODE_AMBIGUOUS" && info.candidates.length > 0 && !input.productCode) {
           playScanFeedbackSound("multiple");
-          setAmbiguous({ code: input.code, mode: input.mode, autoAdd: false, candidates: info.candidates });
+          setAmbiguous({ code: input.code, mode: input.mode, autoAdd: input.autoAdd, candidates: info.candidates });
           return;
         }
         failScan(error);
       }
     },
-    [failScan, onMessage, t],
+    [failScan, onMessage, openConfirm, submitScan, t],
   );
+
+  /** 卡片上点「输入本次数量」：刚扫入的那次重新输总件数；从列表点出来的商品则再加几件。 */
+  const editSessionQuantity = (item: PackCartonItem) => {
+    const current = sessionRef.current?.productCode === item.productCode ? sessionRef.current : null;
+    openConfirm({
+      lookup: {
+        cartonGuid: carton.cartonGuid,
+        product: item,
+        middlePackageQuantity: item.middlePackageQuantity,
+        quantityInCarton: current ? current.original : item.quantity,
+        isCaseCode: false,
+      },
+      caseCode: null,
+      quantity: current?.added ?? null,
+      editing: current ? { mode: current.mode } : null,
+    });
+  };
+
+  /**
+   * 改「刚扫入」那次的件数：已经装进去的算在内，所以直接设成新的总数，不能再加一遍。
+   * 期间别处改过这个商品（原有 / 本次已作废）就不写，让用户看新数量再输。
+   */
+  const saveSessionQuantity = async (productCode: string, choice: { mode: ExistingItemMode; quantity: number }) => {
+    const current = sessionRef.current;
+    if (!current || current.productCode !== productCode) {
+      closeConfirm();
+      playScanFeedbackSound("blocked");
+      onMessage(t("scanConfirm.changedElsewhere"));
+      return;
+    }
+    const next: ScanSession = { ...current, added: choice.quantity, mode: choice.mode };
+    const detail = await setCartonItemQuantity(cartonRef.current.cartonGuid, productCode, scanSessionTotal(next, next.mode));
+    closeConfirm();
+    showScanned(detail, productCode, next);
+  };
 
   /** 确认装入：累加走扫码接口（服务端在最新数量上加），覆盖直接设总数；失败留在弹层里，可以重试。 */
   const confirmAdd = (choice: { mode: ExistingItemMode; quantity: number }) => {
     if (!confirming || confirmSaving) return;
-    const { lookup } = confirming;
+    const { lookup, editing } = confirming;
     const productCode = lookup.product.productCode;
     setConfirmSaving(true);
     setConfirmError("");
     enqueue(async () => {
       try {
+        if (editing) {
+          await saveSessionQuantity(productCode, choice);
+          return;
+        }
         const { cartonGuid } = cartonRef.current;
         // 覆盖的是箱里已有的商品；新商品没有「覆盖」，一律按累加装入。
         const replace = choice.mode === "replace" && lookup.quantityInCarton > 0;
@@ -564,9 +626,9 @@ function CartonPackingView({
       const code = raw.trim();
       if (!code) return;
       setScanText("");
-      enqueue(() => (autoAdd ? submitScan({ code, mode }) : askBeforeAdd({ code, mode })));
+      enqueue(() => processScan({ code, mode, autoAdd }));
     },
-    [askBeforeAdd, autoAdd, enqueue, mode, submitScan],
+    [autoAdd, enqueue, mode, processScan],
   );
 
   const setQuantity = useCallback(
@@ -796,6 +858,8 @@ function CartonPackingView({
             onDecrease={() => changeBy(highlighted, -1)}
             onIncrease={() => changeBy(highlighted, 1)}
             onPressValue={() => setEditItem(highlighted)}
+            onEnterQuantity={() => editSessionQuantity(highlighted)}
+            enterDisabled={pending > 0}
           />
         ) : null}
 
@@ -906,8 +970,7 @@ function CartonPackingView({
         onConfirm={(input) => void confirmSeal(input)}
       />
       <ScanConfirmSheet
-        lookup={confirming?.lookup ?? null}
-        initialQuantity={confirming?.quantity ?? 1}
+        request={confirming}
         saving={confirmSaving}
         errorMessage={confirmError}
         onDismiss={closeConfirm}
@@ -940,8 +1003,7 @@ function CartonPackingView({
           const scan = ambiguous;
           setAmbiguous(null);
           if (scan) {
-            const input = { code: scan.code, productCode: product.productCode, mode: scan.mode };
-            enqueue(() => (scan.autoAdd ? submitScan(input) : askBeforeAdd(input)));
+            enqueue(() => processScan({ code: scan.code, productCode: product.productCode, mode: scan.mode, autoAdd: scan.autoAdd }));
           }
         }}
       />
@@ -950,8 +1012,8 @@ function CartonPackingView({
         title={t("pack.cameraTitle")}
         onDismiss={() => setCameraVisible(false)}
         onBarcode={(barcode) => {
-          // 要弹确认层时先收起相机（连续扫也一样）：两个弹层同时开，iOS 上后一个出不来。
-          if (!autoAdd) setCameraVisible(false);
+          // 要弹数量键盘时先收起相机（连续扫也一样）：两个弹层同时开，iOS 上后一个出不来。
+          if (!autoAdd || looksLikeCaseCode(barcode)) setCameraVisible(false);
           handleScan(barcode);
         }}
       />
@@ -1007,6 +1069,8 @@ function HighlightCard({
   onDecrease,
   onIncrease,
   onPressValue,
+  onEnterQuantity,
+  enterDisabled,
 }: {
   item: PackCartonItem;
   justScanned: boolean;
@@ -1018,6 +1082,10 @@ function HighlightCard({
   onDecrease: () => void;
   onIncrease: () => void;
   onPressValue: () => void;
+  /** 装很多件时直接输本次件数，不用一枪一枪扫。 */
+  onEnterQuantity: () => void;
+  /** 前一次写入还没回来时不能输：「原有 / 本次」还不是最新的。 */
+  enterDisabled: boolean;
 }) {
   const { t } = useAppTranslation("packing");
   const progress = orderProgress(item);
@@ -1065,6 +1133,16 @@ function HighlightCard({
         increaseLabel={t("quantity.increase")}
         valueLabel={t("quantity.valueLabel", { count: item.quantity })}
       />
+      <Button
+        mode="outlined"
+        icon="dialpad"
+        disabled={enterDisabled}
+        onPress={onEnterQuantity}
+        style={[packStyles.button, styles.enterQuantity]}
+        contentStyle={packStyles.buttonContent}
+      >
+        {t("pack.enterQuantity")}
+      </Button>
       <View style={styles.highlightFoot}>
         <View style={styles.highlightMid}>
           {packInfo ? <Text style={packStyles.muted}>{packInfo}</Text> : null}
@@ -1189,6 +1267,7 @@ const styles = StyleSheet.create({
   highlightTop: { flexDirection: "row", alignItems: "center", gap: 10 },
   highlightMid: { flex: 1, minWidth: 0 },
   highlightName: { fontSize: 15, lineHeight: 20, fontWeight: "700", color: PACK_COLORS.ink },
+  enterQuantity: { borderColor: PACK_COLORS.action, backgroundColor: PACK_COLORS.white },
   highlightFoot: { flexDirection: "row", alignItems: "center", gap: 12 },
   codes: { fontFamily: "monospace", fontSize: 12, lineHeight: 17, color: PACK_COLORS.textSecondary },
   warn: { color: PACK_COLORS.warning, fontWeight: "600" },

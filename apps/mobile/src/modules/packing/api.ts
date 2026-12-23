@@ -82,7 +82,7 @@ export async function scanIntoCarton(
   return normalizeCartonDetail(response.data);
 }
 
-/** 只查不装：这个码是什么商品、箱里已有几件。一码多品同样抛 409 CODE_AMBIGUOUS，选定后带 productCode 再查。 */
+/** 只查不装：这个码是什么商品、箱里已有几件。一码多品同样抛 409 CODE_AMBIGUOUS，选定后同时带 code 和 productCode 再查（服务端靠 code 判断是不是外箱箱码）。 */
 export async function lookupForCarton(cartonGuid: string, input: { code?: string | null; productCode?: string | null }) {
   const response = await apiClient.get(carton(cartonGuid, "/lookup"), {
     params: { code: input.code || undefined, productCode: input.productCode || undefined },

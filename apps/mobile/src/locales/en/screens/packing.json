@@ -218,7 +218,8 @@
     "removeLabel": "Delete {{name}}",
     "clear": "Clear all",
     "clearTitle": "Clear this carton?",
-    "clearBody": "{{sku}} SKU, {{pieces}} pcs will all be deleted and cannot be restored. Carton {{cartonNo}} stays and you can keep packing."
+    "clearBody": "{{sku}} SKU, {{pieces}} pcs will all be deleted and cannot be restored. Carton {{cartonNo}} stays and you can keep packing.",
+    "enterQuantity": "Enter quantity"
   },
   "quantity": {
     "editTitle": "Change quantity in carton",
@@ -495,7 +496,8 @@
     "BLANK_LIMIT_EXCEEDED": "Too many blank labels: this store already has {{existing}} unused (limit {{limit}}). You can create {{remaining}} more at most.",
     "BLANK_LIMIT_EXCEEDED_PLAIN": "This store has too many unused blank labels. Use some up before creating more.",
     "BATCH_NOT_FOUND": "This batch of blank labels was not found",
-    "CARTON_NOT_BLANK": "This carton already has products, so it is not a blank label"
+    "CARTON_NOT_BLANK": "This carton already has products, so it is not a blank label",
+    "CASE_CODE_NEEDS_QUANTITY": "This is a case barcode. Enter how many pieces are in the case"
   },
   "orderReceive": {
     "title": "Receive by order",
@@ -635,7 +637,11 @@
     "afterAdd": "New total",
     "afterReplace": "New total",
     "packIn": "Pack {{count}} pcs",
-    "finishFirst": "Confirm this product before scanning the next one"
+    "finishFirst": "Confirm this product before scanning the next one",
+    "titleCase": "Case barcode scanned",
+    "titleCaseExisting": "Case scanned, {{count}} in carton",
+    "thisCase": "This case",
+    "changedElsewhere": "The quantity in this carton has just changed. Check it and enter again"
   },
   "remark": {
     "label": "Note",
