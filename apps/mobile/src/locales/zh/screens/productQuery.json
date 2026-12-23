@@ -144,6 +144,7 @@
     "discountAutoPrintFailed": "普通标签已打印，折扣标签打印失败",
     "discountPrintUnavailable": "当前商品没有折扣信息，无法打印折扣标签",
     "clearancePrintUnavailable": "当前商品没有清货信息，无法打印清货标签",
+    "autoPriceChanged": "自动价刚刚又变了，请重新扫码",
     "autoPricingAppliedPrinted": "自动价已更新：{{from}} → {{to}}，标签已打印"
   },
   "lookup": {
@@ -391,6 +392,7 @@
     "description": "{{name}}（{{code}}）的自动零售价有更新。",
     "currentRetail": "当前零售价：{{value}}",
     "nextRetail": "新零售价：{{value}}",
+    "askManager": "请找店长更新。更新前，收银和标签仍按当前零售价。",
     "labelHeading": "「保存并打印」使用的标签",
     "labelShort": {
       "product": "普通",

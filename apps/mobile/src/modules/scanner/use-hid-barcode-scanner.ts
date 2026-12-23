@@ -21,6 +21,8 @@ import { acquireBleScanLease, noteScanSource } from "./ble/ble-scan-hub";
 
 interface UseHidBarcodeScannerOptions {
   enabled?: boolean;
+  /** 页面上的弹层自己收扫码枪时暂停本页；本线等同停用（监听一并拆掉），弹层关掉后自动恢复。 */
+  paused?: boolean;
   idleMs?: number;
   minLength?: number;
   /**
@@ -84,12 +86,14 @@ export function getHidScannerAvailability() {
 }
 
 export function useHidBarcodeScanner({
-  enabled = true,
+  enabled: enabledOption = true,
+  paused = false,
   idleMs = 50,
   minLength = 3,
   textInputOnly = false,
   onScan,
 }: UseHidBarcodeScannerOptions) {
+  const enabled = enabledOption && !paused;
   const onScanRef = useRef(onScan);
   onScanRef.current = onScan;
   const minLengthRef = useRef(minLength);

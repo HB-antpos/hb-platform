@@ -31,6 +31,7 @@ import { usePickerStore } from "../picker-store";
 import { PICKER_RECONFIRM_CODES, pickingErrorMessage } from "../picking-errors";
 import type { PickSheet, PickSheetLine } from "../types";
 import { useOrderCarton } from "../use-order-carton";
+import { CasePiecesSheet } from "../components/CasePiecesSheet";
 import { LineChooserSheet } from "../components/LineChooserSheet";
 import { PickCameraSheet } from "../components/PickCameraSheet";
 import { PickHeader } from "../components/PickHeader";
@@ -61,7 +62,9 @@ export function PackLaterScreen({ orderGuid, focusProductCode }: { orderGuid: st
   const [cameraVisible, setCameraVisible] = useState(false);
   const [stepMode, setStepMode] = useState<PackScanStep>("pack");
   const [highlight, setHighlight] = useState<string | null>(focusProductCode);
-  const [chooser, setChooser] = useState<{ code: string; lines: PickSheetLine[] } | null>(null);
+  const [chooser, setChooser] = useState<{ code: string; lines: PickSheetLine[]; isCaseCode: boolean } | null>(null);
+  // 扫到外箱箱码，等输入一箱几件。
+  const [casePrompt, setCasePrompt] = useState<{ line: PickSheetLine; caseCode: string } | null>(null);
   const [editProduct, setEditProduct] = useState<string | null>(null);
   const [showDone, setShowDone] = useState(false);
   const [pending, setPending] = useState(0);
@@ -229,11 +232,19 @@ export function PackLaterScreen({ orderGuid, focusProductCode }: { orderGuid: st
 
   const codeIndex = useMemo(() => buildPickCodeIndex(sheet?.codes ?? []), [sheet]);
   const addScanned = useCallback(
-    (line: PickSheetLine) => {
+    (line: PickSheetLine, caseCode: string | null) => {
+      if (caseCode && cartonPieces(line.productCode) !== null) {
+        // 箱码上没有件数：先问一箱几件。箱里现有件数还不知道时不问，由 changeQuantity 统一提示不能写。
+        playScanFeedbackSound("found");
+        // 连续扫时相机还开着：两个弹层同时开，iOS 上后一个出不来。
+        setCameraVisible(false);
+        setCasePrompt({ line, caseCode });
+        return;
+      }
       const step = packScanStep(stepMode, line);
       changeQuantity(line.productCode, (baseline) => nextCartonQuantity(baseline, step), true);
     },
-    [changeQuantity, stepMode],
+    [cartonPieces, changeQuantity, stepMode],
   );
 
   const handleScan = useCallback(
@@ -247,10 +258,11 @@ export function PackLaterScreen({ orderGuid, focusProductCode }: { orderGuid: st
         return;
       }
       const resolution = resolvePickScan(code, codeIndex, null);
+      const caseCode = "isCaseCode" in resolution && resolution.isCaseCode ? resolution.code : null;
       switch (resolution.kind) {
         case "line": {
           const line = sheet.lines.find((item) => item.detailGuid === resolution.detailGuid);
-          if (line) addScanned(line);
+          if (line) addScanned(line, caseCode);
           return;
         }
         case "multiple": {
@@ -260,11 +272,11 @@ export function PackLaterScreen({ orderGuid, focusProductCode }: { orderGuid: st
               .filter((item): item is PickSheetLine => Boolean(item)),
           );
           if (candidates.length === 1) {
-            addScanned(candidates[0]);
+            addScanned(candidates[0], caseCode);
             return;
           }
           playScanFeedbackSound("multiple");
-          setChooser({ code: resolution.code, lines: candidates });
+          setChooser({ code: resolution.code, lines: candidates, isCaseCode: caseCode !== null });
           return;
         }
         case "none":
@@ -280,7 +292,7 @@ export function PackLaterScreen({ orderGuid, focusProductCode }: { orderGuid: st
     [addScanned, codeIndex, pack.carton, sheet, t],
   );
 
-  const sheetsOpen = pack.sealVisible || Boolean(chooser) || Boolean(editProduct) || cameraVisible || confirming;
+  const sheetsOpen = pack.sealVisible || Boolean(chooser) || Boolean(casePrompt) || Boolean(editProduct) || cameraVisible || confirming;
   const hid = useHidBarcodeScanner({ enabled: focused && !inputFocused && !sheetsOpen && Boolean(sheet), onScan: handleScan });
 
   const goBack = () => (router.canGoBack() ? router.back() : router.replace(PICKING_HOME));
@@ -529,10 +541,24 @@ export function PackLaterScreen({ orderGuid, focusProductCode }: { orderGuid: st
         onDismiss={() => setChooser(null)}
         onPick={(detailGuid) => {
           const line = chooser?.lines.find((item) => item.detailGuid === detailGuid);
+          const caseCode = chooser?.isCaseCode ? chooser.code : null;
           setChooser(null);
-          if (line) addScanned(line);
+          if (line) addScanned(line, caseCode);
         }}
       />
+      {casePrompt ? (
+        <CasePiecesSheet
+          kind="pack"
+          line={casePrompt.line}
+          caseCode={casePrompt.caseCode}
+          existing={pack.cartonPieces(casePrompt.line.productCode) ?? 0}
+          onDismiss={() => setCasePrompt(null)}
+          onConfirm={(pieces) => {
+            setCasePrompt(null);
+            changeQuantity(casePrompt.line.productCode, (baseline) => nextCartonQuantity(baseline, pieces), true);
+          }}
+        />
+      ) : null}
       <PickCameraSheet
         visible={cameraVisible}
         title={t("packLater.cameraTitle")}

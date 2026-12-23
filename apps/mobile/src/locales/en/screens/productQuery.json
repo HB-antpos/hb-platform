@@ -144,6 +144,7 @@
     "discountAutoPrintFailed": "The regular label printed, but the discount label failed to print.",
     "discountPrintUnavailable": "This product has no discount data to print.",
     "clearancePrintUnavailable": "This product has no clearance data to print.",
+    "autoPriceChanged": "The auto price just changed again. Scan the product again.",
     "autoPricingAppliedPrinted": "Auto price updated {{from}} → {{to}}, label printed"
   },
   "lookup": {
@@ -391,6 +392,7 @@
     "description": "The automatic retail price for {{name}} ({{code}}) has changed.",
     "currentRetail": "Current retail: {{value}}",
     "nextRetail": "New retail: {{value}}",
+    "askManager": "Ask a manager to update it. Until then, the till and labels use the current price.",
     "labelHeading": "Label for Save & print",
     "labelShort": {
       "product": "Reg",

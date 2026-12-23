@@ -24,3 +24,13 @@ assertDeepEqual(
   },
   "scan lookup payload omits blank store code"
 );
+
+assertDeepEqual(
+  buildScanLookupPayload("19333527854091", "1024", { acceptCaseCode: true }),
+  {
+    barcode: "19333527854091",
+    storeCode: "1024",
+    acceptCaseCode: true,
+  },
+  "scan lookup payload declares that the client asks for pieces on case barcodes"
+);
