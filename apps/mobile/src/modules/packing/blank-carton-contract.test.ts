@@ -117,7 +117,7 @@ test("打包界面里用到的文案键都在 zh 文案里", async () => {
 test("新增文案中英占位符一致，且英文标签纸 / 术语用 Carton / Label", async () => {
   for (const [namespace, groups] of [
     ["packing", ["batch", "blank", "select", "cartonList", "errors", "pack", "scanConfirm", "remark", "meta"]],
-    ["warehousePicking", ["carton"]],
+    ["warehousePicking", ["carton", "caseCode"]],
   ] as const) {
     const zh = JSON.parse(await read(`src/locales/zh/screens/${namespace}.json`)) as Json;
     const en = JSON.parse(await read(`src/locales/en/screens/${namespace}.json`)) as Json;

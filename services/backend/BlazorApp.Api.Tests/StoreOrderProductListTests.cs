@@ -1564,6 +1564,33 @@ public sealed class StoreOrderProductListTests : IDisposable
     }
 
     [Fact]
+    public async Task ScanLookupProductsAsync_外箱箱码_只有声明会问件数的客户端才认_并带单独的命中方式()
+    {
+        await SeedProductAsync("P-UNIT", "ITEM-UNIT", barcode: "9333527854094");
+        await SeedWarehouseProductAsync("P-UNIT");
+        const string caseCode = "19333527854091";
+
+        // 旧版 App 和网页扫到就按起订量加购：仍按找不到处理。
+        var legacy = await CreateService().ScanLookupProductsAsync(new StoreOrderScanLookupRequestDto { Barcode = caseCode });
+        Assert.Empty(legacy.Data!.Items);
+
+        var accepted = await CreateService().ScanLookupProductsAsync(
+            new StoreOrderScanLookupRequestDto { Barcode = caseCode, AcceptCaseCode = true }
+        );
+        Assert.Equal("caseCode", accepted.Data!.MatchType);
+        Assert.Equal("P-UNIT", Assert.Single(accepted.Data.Items).ProductCode);
+
+        // 这个 14 位码自己就登记成了商品条码：按普通条码命中它自己，不换算。
+        await SeedProductAsync("P-CASE", "ITEM-CASE", barcode: caseCode);
+        await SeedWarehouseProductAsync("P-CASE");
+        var exact = await CreateService().ScanLookupProductsAsync(
+            new StoreOrderScanLookupRequestDto { Barcode = caseCode, AcceptCaseCode = true }
+        );
+        Assert.Equal("barcode", exact.Data!.MatchType);
+        Assert.Equal("P-CASE", Assert.Single(exact.Data.Items).ProductCode);
+    }
+
+    [Fact]
     public async Task ScanLookupProductsAsync_条码变体回退先于货号回退且不命中其它长度()
     {
         await SeedProductAsync("P-ITEM-NO", "0810812024527", barcode: "OTHER");

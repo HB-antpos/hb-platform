@@ -166,6 +166,7 @@ internal sealed class SchemaMigrationCoordinator
     // 加班改为店长主动创建：AttendanceApproval 加一列「店长创建」标记，要先于主 API 上线。
     internal const string AttendanceManagerOvertimeMigrationId = "20261222.001-attendance-manager-overtime";
     internal const string StoreLocationMigrationId = "20261222.002-store-location";
+    internal const string ProductCaseCodeMigrationId = "20261223.001-product-case-code";
     internal const string PosmMigrationId = "20260827.001-hbweb-posm-baseline";
     internal const string MobileDeviceActivationMigrationId =
         "20260831.001-mobile-device-activation";
@@ -712,6 +713,11 @@ internal sealed class SchemaMigrationCoordinator
             StoreLocationMigrationId,
             static (runtime, cancellationToken) =>
                 runtime.ApplyStoreLocationAsync(cancellationToken)
+        ),
+        new(
+            ProductCaseCodeMigrationId,
+            static (runtime, cancellationToken) =>
+                runtime.ApplyProductCaseCodeAsync(cancellationToken)
         ),
     ];
 

@@ -23,7 +23,7 @@ internal enum ProductPickerLookupKey
     ProductCode,
 }
 
-internal sealed record ProductPickerScanLookupInput(string Barcode, string? StoreCode);
+internal sealed record ProductPickerScanLookupInput(string Barcode, string? StoreCode, bool AcceptCaseCode = false);
 
 internal sealed record ProductPickerHomePageInput(
     int PageSize,

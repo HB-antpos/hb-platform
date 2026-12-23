@@ -53,7 +53,7 @@ public sealed class StoreSpecialProductCategoryTests : IDisposable
         _db.Insertable(new[]
         {
             Product("P1", "Bauble Red", "XD001", "9300000000011"),
-            Product("P2", "Bauble Blue", "XD002", "9300000000028"),
+            Product("P2", "Bauble Blue", "XD002", "9300000000026"),
             Product("P3", "Lantern", "XD003", "9300000000035"),
             Product("P4", "Candle", "XD004", "9300000000042"),
             Product("P5", "Ribbon", "XD005", "9300000000059"),
@@ -464,8 +464,12 @@ public sealed class StoreSpecialProductCategoryTests : IDisposable
         Assert.Empty((await service.SearchCandidatesAsync("1001", "No Price", null)).Data!.Items);      // P6
 
         // 扫码：条码精确命中。
-        var scanned = (await service.SearchCandidatesAsync("1001", "9300000000028", null)).Data!;
+        var scanned = (await service.SearchCandidatesAsync("1001", "9300000000026", null)).Data!;
         Assert.Equal("P2", Assert.Single(scanned.Items).ProductCode);
+
+        // 扫外箱箱码：换算成单件条码后命中同一个商品。
+        var caseCode = (await service.SearchCandidatesAsync("1001", "19300000000023", null)).Data!;
+        Assert.Equal("P2", Assert.Single(caseCode.Items).ProductCode);
 
         // limit 上限 50、下限 1。
         Assert.Single((await service.SearchCandidatesAsync("1001", "Bauble", 1)).Data!.Items);

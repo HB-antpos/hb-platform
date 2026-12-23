@@ -219,7 +219,8 @@
     "removeLabel": "删除 {{name}}",
     "clear": "清空",
     "clearTitle": "清空箱内商品？",
-    "clearBody": "{{sku}} 品、{{pieces}} 件会全部删除，不能恢复。箱号 {{cartonNo}} 保留，可以接着装。"
+    "clearBody": "{{sku}} 品、{{pieces}} 件会全部删除，不能恢复。箱号 {{cartonNo}} 保留，可以接着装。",
+    "enterQuantity": "输入本次数量"
   },
   "quantity": {
     "editTitle": "修改箱内数量",
@@ -496,7 +497,8 @@
     "BLANK_LIMIT_EXCEEDED": "空箱标太多了：本店已有 {{existing}} 张没用的（上限 {{limit}}），最多还能创建 {{remaining}} 张",
     "BLANK_LIMIT_EXCEEDED_PLAIN": "本店没用的空箱标已经太多，先用掉一些再创建",
     "BATCH_NOT_FOUND": "找不到这一批空箱标",
-    "CARTON_NOT_BLANK": "这只箱已经装过东西，不是空箱标"
+    "CARTON_NOT_BLANK": "这只箱已经装过东西，不是空箱标",
+    "CASE_CODE_NEEDS_QUANTITY": "这是外箱箱码，请输入一箱几件"
   },
   "orderReceive": {
     "title": "按订单签收",
@@ -636,7 +638,11 @@
     "afterAdd": "累加后",
     "afterReplace": "覆盖后",
     "packIn": "装入 {{count}} 件",
-    "finishFirst": "先确认这一个，再扫下一个"
+    "finishFirst": "先确认这一个，再扫下一个",
+    "titleCase": "扫到外箱",
+    "titleCaseExisting": "扫到外箱，箱里已有 {{count}} 件",
+    "thisCase": "这一箱",
+    "changedElsewhere": "箱里的数量刚被改过，请看一下再输"
   },
   "remark": {
     "label": "备注",

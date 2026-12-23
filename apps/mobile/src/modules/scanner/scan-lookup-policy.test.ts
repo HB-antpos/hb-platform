@@ -3,7 +3,7 @@ import {
   createScanLookupCache,
   getCachedScanLookupProduct,
 } from "./scan-lookup-cache";
-import { rememberScanLookupProductForMatch } from "./scan-lookup-policy";
+import { isCaseCodeMatch, rememberScanLookupProductForMatch } from "./scan-lookup-policy";
 import type { StoreOrderProductItem } from "@/modules/shop/types";
 
 const product: StoreOrderProductItem = {
@@ -44,5 +44,16 @@ assert.deepEqual(
   product,
   "普通商品条码命中仍应写入 60 秒扫码映射缓存",
 );
+
+const caseCache = createScanLookupCache(60_000);
+rememberScanLookupProductForMatch(caseCache, "S001", "19333527854091", product, 1_000, "caseCode");
+assert.equal(
+  getCachedScanLookupProduct(caseCache, "S001", "19333527854091", 1_001),
+  null,
+  "外箱箱码不得写入缓存：下一枪命中缓存会跳过问件数、直接按起订量加购",
+);
+assert.equal(isCaseCodeMatch("caseCode"), true);
+assert.equal(isCaseCodeMatch("barcode"), false);
+assert.equal(isCaseCodeMatch(undefined), false);
 
 console.log("scan-lookup-policy.test.ts: ok");

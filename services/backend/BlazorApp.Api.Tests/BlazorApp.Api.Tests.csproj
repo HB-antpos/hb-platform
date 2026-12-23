@@ -196,6 +196,7 @@
     <Compile Include="AttendancePunchLocationEvaluatorTests.cs" />
     <Compile Include="AttendanceReactServiceLocationAnomalyTests.cs" />
     <Compile Include="StoreLocationServiceTests.cs" />
+    <Compile Include="ProductCaseCodeServiceTests.cs" />
     <Compile Include="AttendanceReactServiceReviewRoundTests.cs" />
     <Compile Include="AttendanceReactServiceUnscheduledAdoptionTests.cs" />
     <Compile Include="PayrollCalculatorTests.cs" />

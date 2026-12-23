@@ -386,6 +386,13 @@ internal sealed partial class PackingService(
         }
 
         var scanned = await ResolveScannedProductAsync(request.Code, request.ProductCode, ownerCode);
+        if (string.IsNullOrWhiteSpace(request.ProductCode) && scanned.IsCaseCode)
+        {
+            // 还没更新的旧版 App 扫到箱码会直接按 1 件或一个中包提交：拦下来，不能把一箱记成 1 件。
+            // 新版 App 先查、让人输件数，再带 productCode 提交，不会走到这里。
+            return CartonFail(409, PackingErrorCodes.CaseCodeNeedsQuantity, "这是外箱箱码，请扫单件条码，或更新 App 后输入件数");
+        }
+
         if (scanned.ErrorCode != null)
         {
             return PackingResult<PackingCartonDetailDto>.Fail(
@@ -459,6 +466,7 @@ internal sealed partial class PackingService(
             Product = product.ToCandidate(),
             MiddlePackageQuantity = product.MiddlePackageQuantity,
             QuantityInCarton = existing?.Quantity ?? 0,
+            IsCaseCode = scanned.IsCaseCode,
         });
     }
 
