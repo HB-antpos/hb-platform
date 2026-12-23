@@ -3,8 +3,14 @@
  * 能不能用由服务端逐次判断，这里只负责显示和及时刷新。
  */
 
-/** 第一期开放的功能，与服务端清单一致；标识同时也是菜单路由名。 */
-export const TEMPORARY_ACCESS_FEATURE_KEYS = ["product-query", "price-updates", "packing"] as const;
+/** 开放临时授予的功能，与服务端清单一致；标识同时也是菜单路由名。 */
+export const TEMPORARY_ACCESS_FEATURE_KEYS = [
+  "product-query",
+  "product-insights",
+  "seasonal-product-insights",
+  "price-updates",
+  "packing",
+] as const;
 export type TemporaryAccessFeatureKey = (typeof TEMPORARY_ACCESS_FEATURE_KEYS)[number];
 
 /** active 使用中；waitingClockIn 今天还没打卡上班；clockedOut 已打卡下班；storeClosed 门店已闭店。 */

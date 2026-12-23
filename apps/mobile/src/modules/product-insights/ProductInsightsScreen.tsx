@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Keyboard, StyleSheet, TextInput, View } from "react-native";
 import { CameraView } from "expo-camera";
 import { useLocalSearchParams, useRouter, useIsFocused } from "expo-router";
@@ -15,6 +15,8 @@ import { useStores } from "@/modules/shop/use-stores";
 import type { Store } from "@/modules/shop/types";
 import { useCameraScan } from "@/modules/scanner/use-camera-scan";
 import { useHidBarcodeScanner } from "@/modules/scanner/use-hid-barcode-scanner";
+import { useIsTemporaryRoute } from "@/modules/navigation/store";
+import { resolveTemporaryStoreScope } from "@/modules/temporary-access/logic";
 import { useAuthStore } from "@/store/auth-store";
 import { useDeviceStore } from "@/store/device-store";
 import { useAppTranslation } from "@/shared/i18n/use-app-translation";
@@ -121,14 +123,28 @@ function StoreScopedInsights({
 }) {
   const { t } = useAppTranslation("productInsights");
   const {
-    stores,
-    selectedStore,
+    stores: assignedStores,
+    selectedStore: assignedSelectedStore,
     isDeviceMode,
     isStoreSelectionReady,
     isLoading,
     error,
     refetch,
   } = useStores();
+  // 店员靠临时权限进来时，只能查店长授权的那家店，分店选择器一并收窄；正式权限原样不变。
+  const temporary = useIsTemporaryRoute("product-insights");
+  const temporaryAccess = useAuthStore((state) => state.user?.temporaryAccess);
+  const { stores, selectedStore } = useMemo(
+    () =>
+      resolveTemporaryStoreScope({
+        temporary,
+        stores: assignedStores,
+        selectedStore: assignedSelectedStore,
+        items: temporaryAccess ?? [],
+        featureKey: "product-insights",
+      }),
+    [assignedSelectedStore, assignedStores, temporary, temporaryAccess],
+  );
   const [overrideStoreCode, setOverrideStoreCode] = useState(initialStoreCode);
   const [productCode, setProductCode] = useState(initialProductCode);
   const [storePickerVisible, setStorePickerVisible] = useState(false);

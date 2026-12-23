@@ -199,7 +199,13 @@
     "multipleLookup": "条码匹配到多个商品，请选择查看",
     "multipleCart": "条码匹配到多个商品，请选择后加入购物车",
     "failed": "扫码处理失败",
-    "selected": "已选择匹配商品"
+    "selected": "已选择匹配商品",
+    "caseTitle": "扫到外箱，请输入件数",
+    "caseTitleExisting": "扫到外箱，购物车已有 {{count}} 件",
+    "caseInCart": "购物车已有",
+    "caseThis": "这一箱",
+    "caseAfter": "加购后",
+    "caseConfirm": "加入购物车 {{count}} 件"
   },
   "reports": {
     "title": "报表中心",
@@ -576,5 +582,16 @@
     "clear": "清除日期",
     "done": "完成",
     "notSet": "未填写"
+  },
+  "quantityPad": {
+    "empty": "未输入",
+    "clear": "清空",
+    "backspace": "退格",
+    "enterFirst": "先输入件数",
+    "finishFirst": "先确认这一个，再扫下一个",
+    "caseCode": "外箱箱码 {{code}}",
+    "remember": "记住这个箱码是 {{count}} 件，下次自动填",
+    "rememberPlain": "记住这个箱码的件数，下次自动填",
+    "tooMany": "合计不能超过 {{max}} 件"
   }
 }

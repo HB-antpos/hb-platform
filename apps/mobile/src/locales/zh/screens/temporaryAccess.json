@@ -44,7 +44,9 @@
     "disabledNotice": "总部已停用临时权限，现在只能收回已有的授权。",
     "features": {
       "product-query": "只能查看，看不到进货价，不能改价",
-      "price-updates": "处理本店的改价和换标签任务，只能改成仓库下发的价格",
+      "product-insights": "查看本店进货、销量和销售额，看不到进货价",
+      "seasonal-product-insights": "查看本店进销和理论存货，也能看到其他分店的数量",
+      "price-updates": "处理本店的改价和换标签任务，只能改成仓库下发或系统算出的价格",
       "packing": "登记本店装箱，重新开箱仍要店长操作"
     },
     "status": {

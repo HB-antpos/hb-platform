@@ -44,7 +44,9 @@
     "disabledNotice": "Head office has turned off temporary access. You can only remove existing access.",
     "features": {
       "product-query": "View products and retail prices only. No cost prices, no price changes",
-      "price-updates": "Handle this store's price and label tasks, using prices set by the warehouse",
+      "product-insights": "View this store's stock received, units sold and sales amount. No cost prices",
+      "seasonal-product-insights": "View this store's seasonal stock and sales, plus quantities at other stores",
+      "price-updates": "Handle this store's price and label tasks, using prices set by the warehouse or calculated by the system",
       "packing": "Record packing for this store. Reopening a box still needs a manager"
     },
     "status": {
