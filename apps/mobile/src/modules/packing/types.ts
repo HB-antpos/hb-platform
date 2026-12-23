@@ -119,6 +119,8 @@ export interface PackCartonLookup {
   product: PackProductCandidate;
   middlePackageQuantity: number | null;
   quantityInCarton: number;
+  /** 扫到的是外箱箱码：不知道一箱几件，要先让人输。 */
+  isCaseCode: boolean;
 }
 
 export interface PackCartonDetail extends PackCartonSummary {

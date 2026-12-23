@@ -22,7 +22,7 @@ import {
   rememberScanLookupProduct,
   runScanLookupInFlight,
 } from "@/modules/scanner/scan-lookup-cache";
-import { rememberScanLookupProductForMatch } from "@/modules/scanner/scan-lookup-policy";
+import { isCaseCodeMatch, rememberScanLookupProductForMatch } from "@/modules/scanner/scan-lookup-policy";
 import {
   canUpdateAddScanFeedback,
   shouldFlushCartSyncImmediately,
@@ -51,7 +51,7 @@ import type {
   StoreOrderProductListResult,
   StoreOrderScanLookupResult,
 } from "@/modules/shop/types";
-import type { ScanFeedbackState, ScanSelectionState, ScanSource } from "@/modules/scanner/types";
+import type { ScanCasePrompt, ScanFeedbackState, ScanSelectionState, ScanSource } from "@/modules/scanner/types";
 
 const scanQueueOptions = {
   duplicateWindowMs: 250,
@@ -156,6 +156,9 @@ export function useScanResult({
   const selectedStoreCodeForSync = normalizeStoreCode(storeCode);
   const [feedback, setFeedback] = useState<ScanFeedbackState>(initialFeedback);
   const [selectionState, setSelectionState] = useState<ScanSelectionState | null>(null);
+  const [casePrompt, setCasePrompt] = useState<ScanCasePrompt | null>(null);
+  const casePromptRef = useRef<ScanCasePrompt | null>(null);
+  const casePromptIdRef = useRef(0);
   const [isLookupPending, setIsLookupPending] = useState(false);
   const isHandlingBarcodeRef = useRef(false);
   const activeAddScanCountRef = useRef(0);
@@ -243,6 +246,35 @@ export function useScanResult({
     selectionStateRef.current = nextSelectionState;
     setSelectionState(nextSelectionState);
   }, []);
+
+  const updateCasePrompt = useCallback((next: ScanCasePrompt | null) => {
+    casePromptRef.current = next;
+    setCasePrompt(next);
+  }, []);
+
+  /** 扫到外箱箱码：弹出来问一箱几件，不自动加购。上一个还没输完时只响一声，不顶掉它。 */
+  const openCasePrompt = useCallback(
+    (input: Omit<ScanCasePrompt, "id" | "cartQuantity"> & { storeCode: string }) => {
+      if (casePromptRef.current || selectionStateRef.current) {
+        void playScanFeedbackSound("blocked");
+        return;
+      }
+      const cart = getOptimisticCartMutationCache(queryClient, input.storeCode);
+      casePromptIdRef.current += 1;
+      updateFeedback({
+        status: "found",
+        message: i18n.t("common:scanner.caseTitle"),
+        barcode: input.barcode,
+        productName: input.product.productName,
+      });
+      updateCasePrompt({
+        ...input,
+        id: casePromptIdRef.current,
+        cartQuantity: cart?.items?.find((item) => item.productCode === input.product.productCode)?.quantity ?? 0,
+      });
+    },
+    [queryClient, updateCasePrompt, updateFeedback]
+  );
 
   const isCurrentStoreJob = useCallback((job: ScanQueueJob) => {
     return normalizeStoreCode(job.storeCode) === storeCodeRef.current;
@@ -546,7 +578,9 @@ export function useScanResult({
       source: ScanSource,
       scanTraceId: string | undefined,
       expectedStoreCode: string | null,
-      expectedGeneration?: number
+      expectedGeneration?: number,
+      // 外箱箱码由用户输入一箱几件；不传按起订量。
+      requestedQuantity?: number
     ) => {
       if (!expectedStoreCode) {
         throw new Error(i18n.t("common:errors.selectStoreFirst"));
@@ -574,7 +608,7 @@ export function useScanResult({
         { isAddMode: true, scanTraceId }
       );
 
-      const quantity = resolveMinimumOrderQuantity(product);
+      const quantity = requestedQuantity ?? resolveMinimumOrderQuantity(product);
       const addStartedAt = getScanPerformanceTimestamp();
       logScanPerformance("cart.add.frontend.start", {
         scanTraceId,
@@ -827,6 +861,12 @@ export function useScanResult({
         }
 
         const items = result.items ?? [];
+        const isCaseCode = isCaseCodeMatch(result.matchType);
+
+        if (isAddMode && isCaseCode && items.length === 1) {
+          openCasePrompt({ barcode: result.barcode, scanTraceId, storeCode: activeStoreCode, source, product: items[0] });
+          return;
+        }
 
         if (isAddMode && items.length === 1) {
           rememberScanLookupProductForMatch(
@@ -952,6 +992,7 @@ export function useScanResult({
             storeCode: activeStoreCode,
             source,
             items,
+            isCaseCode,
           });
         }
         logScanPerformance("scan.multiple-found", {
@@ -1045,6 +1086,7 @@ export function useScanResult({
       logStaleStoreJob,
       mode,
       onProductFound,
+      openCasePrompt,
       queryClient,
       updateFeedback,
       updateLookupPendingState,
@@ -1087,8 +1129,9 @@ export function useScanResult({
     latestAddScanTraceIdRef.current = null;
     updateLookupPendingState(false);
     updateSelectionState(null);
+    updateCasePrompt(null);
     setFeedback(initialFeedback);
-  }, [storeCode, updateLookupPendingState, updateSelectionState]);
+  }, [storeCode, updateCasePrompt, updateLookupPendingState, updateSelectionState]);
 
   const handleBarcode = useCallback(
     async (barcode: string, source: ScanSource) => {
@@ -1109,6 +1152,12 @@ export function useScanResult({
       });
 
       if (mode === "add-to-cart") {
+        if (casePromptRef.current) {
+          // 上一个箱码还没输件数：不加购也不悄悄丢掉，响一声提示。
+          void playScanFeedbackSound("blocked");
+          return;
+        }
+
         if (selectionStateRef.current) {
           logScanPerformance("scan.dropped.selection-open", {
             scanTraceId,
@@ -1256,6 +1305,18 @@ export function useScanResult({
         return;
       }
 
+      if (selectionState.isCaseCode && selectionStoreCode) {
+        // 箱码对应多个商品：选定后还要问一箱几件。
+        openCasePrompt({
+          barcode: selectionState.barcode,
+          scanTraceId: selectionState.scanTraceId,
+          storeCode: selectionStoreCode,
+          source: selectionState.source,
+          product,
+        });
+        return;
+      }
+
       const selectionGeneration = scanGenerationRef.current;
       isHandlingBarcodeRef.current = true;
       updateLookupPendingState(true);
@@ -1286,7 +1347,30 @@ export function useScanResult({
         }
       }
     },
-    [addMatchedProduct, mode, onProductFound, selectionState, updateFeedback, updateLookupPendingState, updateSelectionState]
+    [addMatchedProduct, mode, onProductFound, openCasePrompt, selectionState, updateFeedback, updateLookupPendingState, updateSelectionState]
+  );
+
+  /** 箱码输完件数后加购；期间换了分店就作废（换店时弹层已被清掉）。 */
+  const confirmCaseQuantity = useCallback(
+    async (quantity: number) => {
+      const prompt = casePromptRef.current;
+      if (!prompt) {
+        return;
+      }
+
+      updateCasePrompt(null);
+      latestAddScanTraceIdRef.current = prompt.scanTraceId ?? null;
+      await addMatchedProduct(
+        prompt.product,
+        prompt.barcode,
+        prompt.source,
+        prompt.scanTraceId,
+        prompt.storeCode,
+        scanGenerationRef.current,
+        quantity
+      );
+    },
+    [addMatchedProduct, updateCasePrompt]
   );
 
   const actions = useMemo(
@@ -1295,6 +1379,9 @@ export function useScanResult({
         updateSelectionState(null);
         drainScanQueueRef.current();
       },
+      dismissCasePrompt() {
+        updateCasePrompt(null);
+      },
       resetFeedback() {
         setFeedback({
           status: "ready",
@@ -1302,15 +1389,17 @@ export function useScanResult({
         });
       },
     }),
-    [updateSelectionState]
+    [updateCasePrompt, updateSelectionState]
   );
 
   return {
     feedback,
     selectionState,
+    casePrompt,
     isBusy: isLookupPending || cartSyncPendingCount > 0,
     handleBarcode,
     confirmSelection,
+    confirmCaseQuantity,
     ...actions,
   };
 }

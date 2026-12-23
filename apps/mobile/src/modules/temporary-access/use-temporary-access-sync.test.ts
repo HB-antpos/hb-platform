@@ -115,7 +115,7 @@ async function run() {
   await restart({ menuItems: withTemporary });
   assert.deepEqual(refreshes, [60_000]);
 
-  // 三个功能都有正式权限的人，任何时机都不多发请求。
+  // 全部功能都有正式权限的人，任何时机都不多发请求。
   auth = staff([], "boss", () => true);
   await restart({ menuItems: menu("attendance", "packing", "product-query"), appActive: false });
   await update({ appActive: true });

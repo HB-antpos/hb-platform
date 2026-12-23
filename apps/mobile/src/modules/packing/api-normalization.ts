@@ -117,6 +117,8 @@ const cartonLookupSchema = z.object({
   product: candidateSchema,
   middlePackageQuantity: nullableNumber,
   quantityInCarton: count,
+  // 旧后端没有这个字段：那时箱码本来就查不到商品。
+  isCaseCode: z.boolean().nullish().transform((value) => value ?? false),
 });
 
 const cartonListSchema = z.object({
