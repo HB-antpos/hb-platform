@@ -198,6 +198,15 @@ namespace BlazorApp.Shared.DTOs
         public bool ShouldUpdate { get; set; }
     }
 
+    /// <summary>把开着自动定价的商品更新成系统算出的零售价。价格不由调用方决定，只带上看到的新价供核对。</summary>
+    public class ApplyStoreProductAutoPriceDto
+    {
+        public string ProductCode { get; set; } = string.Empty;
+        public string StoreCode { get; set; } = string.Empty;
+        /// <summary>操作人确认时看到的新价；和服务端此刻算出的不一致就拒绝。</summary>
+        public decimal? ExpectedRetailPrice { get; set; }
+    }
+
     public class UpdateStoreProductTypeDto
     {
         public int ProductType { get; set; }

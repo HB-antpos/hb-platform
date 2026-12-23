@@ -133,6 +133,48 @@ public sealed class TemporaryAccessIntegrationPointTests : IDisposable
         Assert.IsType<OkObjectResult>(await permanent.GetPriceUpdateTaskCount("1003"));
     }
 
+    [Fact]
+    public async Task 自动价更新_靠临时权限放行时只能改授权的那家店_返回里没有进货价()
+    {
+        // 接口在「价格更新」的临时放行前缀下，不用另外授权。
+        Assert.Equal(
+            "price-updates",
+            TemporaryAccessFeatures.FindForRequest(
+                Permissions.StoreProducts.PriceUpdates,
+                "/api/react/v1/store-product-maintenance/price-update-tasks/apply-auto-price")?.Key);
+
+        var service = new Mock<IStoreProductMaintenanceReactService>();
+        List<string>? scope = null;
+        service
+            .Setup(item => item.ApplyAutoPriceAsync(It.IsAny<ApplyStoreProductAutoPriceDto>(), It.IsAny<string>(), It.IsAny<List<string>?>()))
+            .Callback<ApplyStoreProductAutoPriceDto, string, List<string>?>((_, _, stores) => scope = stores)
+            .ReturnsAsync(() => ApiResponse<StoreProductStorePriceDto>.OK(Detail().StorePrice!));
+        // 只有「价格更新」放行，正式的 StoreProducts.View 没有：这就是临时授权的店员。
+        var authorization = new Mock<IAuthorizationService>();
+        authorization
+            .Setup(item => item.AuthorizeAsync(It.IsAny<ClaimsPrincipal>(), It.IsAny<object?>(), It.IsAny<string>()))
+            .ReturnsAsync((ClaimsPrincipal _, object? _, string permission) =>
+                permission == Permissions.StoreProducts.PriceUpdates ? AuthorizationResult.Success() : AuthorizationResult.Failed());
+        var controller = ProductController(
+            priceTasks: Mock.Of<IStorePriceUpdateTaskService>(),
+            temporaryStores: ["1002"],
+            service: service,
+            authorization: authorization.Object);
+
+        var saved = Data<StoreProductStorePriceDto>(await controller.ApplyAutoPrice(new() { ProductCode = "P1", StoreCode = "1002" }));
+        Assert.Equal(["1002"], scope!);
+        Assert.Equal(9.9m, saved.RetailPrice);
+        Assert.Null(saved.PurchasePrice);
+        Assert.Null(saved.Rate);
+        Assert.Null(saved.StrategyRuleLabel);
+
+        // 账号也关联 1003，但没在那里授权。
+        Assert.IsType<ForbidResult>(await controller.ApplyAutoPrice(new() { ProductCode = "P1", StoreCode = "1003" }));
+        service.Verify(
+            item => item.ApplyAutoPriceAsync(It.IsAny<ApplyStoreProductAutoPriceDto>(), It.IsAny<string>(), It.IsAny<List<string>?>()),
+            Times.Once);
+    }
+
     [Theory]
     // 靠临时权限进来：只能查授权的 1002；全店角色也一样收窄。
     [InlineData("StoreStaff", true, false)]
@@ -321,10 +363,12 @@ public sealed class TemporaryAccessIntegrationPointTests : IDisposable
         bool authorized = true,
         string role = "StoreStaff",
         IStorePriceUpdateTaskService? priceTasks = null,
-        string[]? temporaryStores = null
+        string[]? temporaryStores = null,
+        Mock<IStoreProductMaintenanceReactService>? service = null,
+        IAuthorizationService? authorization = null
     )
     {
-        var service = new Mock<IStoreProductMaintenanceReactService>();
+        service ??= new Mock<IStoreProductMaintenanceReactService>();
         service
             .Setup(item => item.ScanLabelAsync(It.IsAny<StoreProductLookupRequestDto>(), It.IsAny<List<string>?>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(() => ApiResponse<StoreProductScanLabelResultDto>.OK(new() { Detail = Detail() }));
@@ -357,7 +401,7 @@ public sealed class TemporaryAccessIntegrationPointTests : IDisposable
             Mock.Of<IMapper>(),
             _host.MainContext,
             NullLogger<ReactStoreProductMaintenanceController>.Instance,
-            Authorization(authorized),
+            authorization ?? Authorization(authorized),
             priceTasks)
         {
             ControllerContext = controllerContext,
