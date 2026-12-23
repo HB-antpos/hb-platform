@@ -5,7 +5,8 @@ import test from "node:test";
 import ts from "typescript";
 
 /**
- * 扫码查询的只读状态（店员靠店长临时授权进来）：不能有任何写请求，不能看到成本。
+ * 扫码查询的只读状态（店员靠店长临时授权进来）：不能看到成本；唯一能写的是另有「价格更新」时，
+ * 由店员点确认、把本店价更新成服务端自己算出的自动价。
  * 关键回调直接取页面源码执行，只替换网络边界；其余入口锁定源码写法。
  */
 const pageSource = readFileSync(resolve(__dirname, "../../../app/(shell)/product-query.tsx"), "utf8");
@@ -65,16 +66,96 @@ async function runAutoPricing(viewOnly: boolean, options: { autoPrintEnabled?: b
   return { calls, result };
 }
 
-test("自动价商品：只读时不评估、不弹调价、连续打印也不会直接落库改价", async () => {
-  for (const options of [{}, { autoPrintEnabled: true }, { forceAutoPricing: true }]) {
+test("自动价商品：只读时也提示新价，但一定要店员点确认；不能借机打开自动定价", async () => {
+  // 连续打印时店长会直接落库，只读账号仍要弹窗。
+  for (const options of [{}, { autoPrintEnabled: true }]) {
     const { calls, result } = await runAutoPricing(true, options);
-    assert.deepEqual(calls, [], JSON.stringify(options));
-    // no_action 让后续流程照常播「找到」提示音，并按当前分店价打印。
-    assert.equal(result.autoPricingStatus, "no_action");
+    assert.deepEqual(calls, ["evaluate", "dialog"], JSON.stringify(options));
+    // 取消后不自动打出旧价标签。
+    assert.equal(result.autoPricingStatus, "prompt_cancelled");
   }
+  const forced = await runAutoPricing(true, { forceAutoPricing: true });
+  assert.deepEqual(forced.calls, []);
+  assert.equal(forced.result.autoPricingStatus, "no_action");
   // 正式权限的行为不变。
   assert.deepEqual((await runAutoPricing(false, {})).calls, ["evaluate", "dialog"]);
   assert.deepEqual((await runAutoPricing(false, { autoPrintEnabled: true })).calls, ["evaluate", "applyWithoutPrompt"]);
+});
+
+async function runPersistStorePrice(viewOnly: boolean, failure?: unknown) {
+  const requests: { api: string; payload: unknown }[] = [];
+  const messages: string[] = [];
+  const presented: unknown[] = [];
+  const noop = () => undefined;
+  const saved = { uuid: "price-1", retailPrice: 5, hqSync: { operationId: "op-1" } };
+  const request = (api: string, payload: unknown) => {
+    requests.push({ api, payload });
+    return failure ? Promise.reject(failure) : Promise.resolve(saved);
+  };
+  const persistStorePrice = compileCallback<(detail: unknown, patch: unknown) => Promise<unknown>>("persistStorePrice", {
+    useCallback,
+    viewOnlyRef: { current: viewOnly },
+    selectedStoreCode: "1002",
+    ensureCurrentDetailStoreScope: () => true,
+    beginHqSyncMutation: () => ({}),
+    applyAutoPrice: (payload: unknown) => request("applyAutoPrice", payload),
+    updateStorePrice: (_uuid: string, payload: unknown) => request("updateStorePrice", payload),
+    normalizeDiscountRateValue: (value: unknown) => value ?? null,
+    hqSyncMutationCoordinatorRef: { current: { fail: noop } },
+    setSnackbarMessage: (message: string) => messages.push(message),
+    getErrorMessage: (_error: unknown, fallbackKey: string) => fallbackKey,
+    playQueryFeedback: noop,
+    presentHqSyncOperation: (_mutation: unknown, operation: unknown) => presented.push(operation),
+    t: (key: string) => key,
+    detailRequestCoordinatorRef: { current: { isScopeActive: () => true, begin: () => ({}), isCurrent: () => true } },
+    replaceStorePriceDetail: (detail: object, storePrice: unknown) => ({ ...detail, storePrice }),
+    getProductFastDetail: async () => ({ productCode: "P1", refreshed: true }),
+    loadedDetailStoreCodeRef: { current: null },
+    setDetail: noop,
+    setInitialDetail: noop,
+    cloneDetail: (value: unknown) => value,
+    loadProductCodes: async () => undefined,
+    isAxiosError: () => false,
+  });
+  // 只读账号的详情里没有进货价。
+  const result = await persistStorePrice(
+    { productCode: "P1", storePrice: { uuid: "price-1", storeCode: "1002", purchasePrice: null, retailPrice: 4, isAutoPricing: true } },
+    { retailPrice: 5, isAutoPricing: true },
+  );
+  return { requests, messages, presented, result };
+}
+
+test("只读账号确认新价：只走自动价接口，不碰会覆盖进货价的保存接口，也不去查 HQ 进度", async () => {
+  const viewOnly = await runPersistStorePrice(true);
+  assert.deepEqual(viewOnly.requests, [
+    { api: "applyAutoPrice", payload: { productCode: "P1", storeCode: "1002", expectedRetailPrice: 5 } },
+  ]);
+  assert.deepEqual(viewOnly.presented, [null]);
+  assert.deepEqual(viewOnly.result, { productCode: "P1", refreshed: true });
+
+  // 正式权限的保存方式不变。
+  const normal = await runPersistStorePrice(false);
+  assert.deepEqual(normal.requests.map((item) => item.api), ["updateStorePrice"]);
+  assert.deepEqual(normal.presented, [{ operationId: "op-1" }]);
+});
+
+test("确认时新价又变了：提示重新扫码，其它失败仍是「保存失败」", async () => {
+  const changed = await runPersistStorePrice(true, Object.assign(new Error("x"), { code: "AUTO_PRICE_CHANGED" }));
+  assert.equal(changed.result, null);
+  assert.deepEqual(changed.messages, ["messages.autoPriceChanged"]);
+  assert.deepEqual((await runPersistStorePrice(true, new Error("x"))).messages, ["messages.saveFailed"]);
+});
+
+test("没有「价格更新」的只读账号：弹窗只提示找店长，没有保存和打印按钮", () => {
+  assert.match(
+    pageSource,
+    /const canApplyAutoPrice =\s*!viewOnly \|\|\s*canUseFeatureAtStore\(\{[\s\S]*?featureKey: "price-updates",\s*storeCode: selectedStoreCode,\s*\}\);/,
+  );
+  const dialogStart = pageSource.indexOf("visible={Boolean(autoPricingDialog)}");
+  const dialog = pageSource.slice(dialogStart, pageSource.indexOf("<NumericInputModal", dialogStart));
+  assert.match(dialog, /\{canApplyAutoPrice \? \(\s*<View style=\{styles\.autoPricingLabelSection\}>/);
+  assert.match(dialog, /\) : \(\s*<Text[^>]*>\s*\{t\("autoPricingConfirm\.askManager"\)\}/);
+  assert.match(dialog, /\{canApplyAutoPrice \? \(\s*<View style=\{styles\.autoPricingActions\}>[\s\S]*?<\/View>\s*\) : null\}/);
 });
 
 async function runLoadDetail(viewOnly: boolean) {

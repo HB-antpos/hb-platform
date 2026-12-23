@@ -55,6 +55,20 @@ export function activeTemporaryStoreCodes(
     .map((item) => item.storeCode);
 }
 
+/** 此刻在这家店能不能用某个功能：有正式权限，或临时授权在这家店正在生效。 */
+export function canUseFeatureAtStore(input: {
+  hasPermission: HasPermission;
+  items: readonly TemporaryAccessItem[];
+  featureKey: TemporaryAccessFeatureKey;
+  storeCode: string | null | undefined;
+}): boolean {
+  return (
+    input.hasPermission(TEMPORARY_ACCESS_PERMISSIONS[input.featureKey])
+    || (Boolean(input.storeCode)
+      && activeTemporaryStoreCodes(input.items, input.featureKey).includes(input.storeCode as string))
+  );
+}
+
 /**
  * 靠临时权限进入页面时的分店范围：只能选授权且正在生效的店。当前全局选中的店不在范围内时，
  * 直接用第一家授权店，不去改全局选择，免得影响其它页面。正式权限进入时原样返回。
