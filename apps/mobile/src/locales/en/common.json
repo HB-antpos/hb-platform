@@ -199,7 +199,13 @@
     "multipleLookup": "Multiple products matched the barcode. Choose one to view.",
     "multipleCart": "Multiple products matched the barcode. Choose one to add.",
     "failed": "Failed to process the scan",
-    "selected": "Matched product selected"
+    "selected": "Matched product selected",
+    "caseTitle": "Case barcode scanned. Enter pieces",
+    "caseTitleExisting": "Case scanned, {{count}} in cart",
+    "caseInCart": "In cart",
+    "caseThis": "This case",
+    "caseAfter": "New total",
+    "caseConfirm": "Add {{count}} pcs to cart"
   },
   "reports": {
     "title": "Reports",
@@ -576,5 +582,16 @@
     "clear": "Clear date",
     "done": "Done",
     "notSet": "Not set"
+  },
+  "quantityPad": {
+    "empty": "not entered",
+    "clear": "Clear",
+    "backspace": "Backspace",
+    "enterFirst": "Enter pieces",
+    "finishFirst": "Confirm this product before scanning the next one",
+    "caseCode": "Case barcode {{code}}",
+    "remember": "Remember {{count}} pcs for this case barcode",
+    "rememberPlain": "Remember the pieces for this case barcode",
+    "tooMany": "The total cannot exceed {{max}} pcs"
   }
 }

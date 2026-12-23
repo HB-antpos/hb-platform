@@ -6689,6 +6689,45 @@ IF COL_LENGTH(N'dbo.PricingStrategyDetail', N'StartRetailPrice') IS NOT NULL
     }
 
     [SchemaMigrationSqlServerFact]
+    public async Task 外箱箱码件数新表_可重复执行_真实服务可记可改_识别漂移()
+    {
+        await using var databases = await IsolatedSchemaDatabases.CreateAsync();
+        var main = databases.MainConnectionString;
+        Assert.Equal(53270, (await Assert.ThrowsAsync<SqlException>(() =>
+            ExecuteNonQueryAsync(main, ProductCaseCodeSchema.VerifySql))).Number);
+        for (var round = 0; round < 2; round++)
+        {
+            await ExecuteNonQueryAsync(main, ProductCaseCodeSchema.ApplySql);
+            await ExecuteNonQueryAsync(main, ProductCaseCodeSchema.VerifySql);
+        }
+
+        using var db = new SqlSugar.SqlSugarClient(new SqlSugar.ConnectionConfig
+        {
+            ConnectionString = main,
+            DbType = SqlSugar.DbType.SqlServer,
+            IsAutoCloseConnection = true,
+            InitKeyType = SqlSugar.InitKeyType.Attribute,
+        });
+        var service = new BlazorApp.Api.Services.ProductCaseCodes.ProductCaseCodeService(db, TimeProvider.System);
+        foreach (var pieces in new[] { 24, 48 })
+        {
+            var saved = await service.SetAsync(
+                "19333527854091", new BlazorApp.Shared.DTOs.SetProductCaseCodeDto { PiecesPerCase = pieces }, "alice");
+            Assert.True(saved.Success, saved.Message);
+        }
+        Assert.Equal(1, await ScalarIntAsync(main, "SELECT COUNT(*) FROM dbo.ProductCaseCode"));
+        var row = (await service.GetAsync("19333527854091")).Data!;
+        Assert.Equal((48, "alice"), (row.PiecesPerCase!.Value, row.UpdatedBy));
+
+        await ExecuteNonQueryAsync(main, "ALTER TABLE dbo.ProductCaseCode ALTER COLUMN PiecesPerCase bigint NOT NULL;");
+        Assert.Equal(53271, (await Assert.ThrowsAsync<SqlException>(() =>
+            ExecuteNonQueryAsync(main, ProductCaseCodeSchema.VerifySql))).Number);
+        await ExecuteNonQueryAsync(main, "ALTER TABLE dbo.ProductCaseCode ALTER COLUMN PiecesPerCase int NOT NULL; ALTER TABLE dbo.ProductCaseCode DROP CONSTRAINT PK_ProductCaseCode;");
+        Assert.Equal(53272, (await Assert.ThrowsAsync<SqlException>(() =>
+            ExecuteNonQueryAsync(main, ProductCaseCodeSchema.VerifySql))).Number);
+    }
+
+    [SchemaMigrationSqlServerFact]
     public async Task 考勤时间规则新表_可重复执行_同店同日只有一版有效_公司默认四项必填_实体读写一致_识别漂移()
     {
         await using var databases = await IsolatedSchemaDatabases.CreateAsync();

@@ -1,3 +1,4 @@
+using BlazorApp.Api.Utils;
 using BlazorApp.Api.Data;
 using BlazorApp.Api.Features.Notifications;
 using BlazorApp.Shared.DTOs;
@@ -151,6 +152,18 @@ public sealed partial class StoreSpecialProductCategoryService
                 .OrderBy(p => p.ProductName)
                 .Take(take + exact.Count)
                 .ToListAsync();
+            if (exact.Count == 0 && fuzzy.Count == 0)
+            {
+                // 都没有才换写法再找：iOS 相机去掉的前导 0，或外箱箱码换算出的单件条码。
+                foreach (var barcode in BarcodeVariants.GetLookupFallbacks(key))
+                {
+                    exact = await BaseQuery().Where(p => p.Barcode == barcode).OrderBy(p => p.ProductName).Take(take).ToListAsync();
+                    if (exact.Count > 0)
+                    {
+                        break;
+                    }
+                }
+            }
 
             var picked = new List<Product>();
             var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);

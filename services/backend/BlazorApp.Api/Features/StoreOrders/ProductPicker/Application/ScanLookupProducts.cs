@@ -23,7 +23,7 @@ internal sealed class ScanLookupProductsValidator
         }
 
         return ProductPickerValidationResult<ProductPickerScanLookupInput>.Valid(
-            new ProductPickerScanLookupInput(barcode, query.Request?.StoreCode)
+            new ProductPickerScanLookupInput(barcode, query.Request?.StoreCode, query.Request?.AcceptCaseCode ?? false)
         );
     }
 }

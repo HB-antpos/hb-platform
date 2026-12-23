@@ -199,6 +199,12 @@ namespace BlazorApp.Shared.DTOs
     public string Barcode { get; set; } = string.Empty;
 
     public string? StoreCode { get; set; }
+
+    /// <summary>
+    /// 客户端会对外箱箱码先问一箱几件时传 true，才把箱码认成商品（matchType=caseCode）。
+    /// 旧版 App 和网页扫到就按起订量加购，不传就仍按找不到处理，免得把一箱当成一份加进购物车。
+    /// </summary>
+    public bool AcceptCaseCode { get; set; }
   }
 
   /// <summary>

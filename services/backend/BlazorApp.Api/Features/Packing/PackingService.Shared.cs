@@ -158,9 +158,19 @@ internal sealed partial class PackingService
             var selected = selectedProductCode.Trim();
             var exists = await _db.Queryable<Product>().Where(item => !item.IsDeleted && item.ProductCode == selected).AnyAsync();
             var product = exists ? (await LoadProductsAsync(new List<string> { selected })).FirstOrDefault() : null;
-            return product == null
-                ? ScannedProduct.Fail(404, PackingErrorCodes.CodeNotFound, "找不到该商品")
-                : ScannedProduct.Of(product);
+            if (product == null)
+            {
+                return ScannedProduct.Fail(404, PackingErrorCodes.CodeNotFound, "找不到该商品");
+            }
+
+            // 箱码对应多个商品、用户选定后再查：同时带着原来的码，才知道仍然要问一箱几件。
+            if (BarcodeVariants.GetCaseCodeItemBarcode(scannedCode?.Trim()) != null)
+            {
+                product.IsCaseCode = (await FindProductsByCodeAsync(scannedCode!.Trim(), ownerCode))
+                    .Any(match => match.IsCaseCode && SameCode(match.ProductCode, product.ProductCode));
+            }
+
+            return ScannedProduct.Of(product);
         }
 
         var code = scannedCode?.Trim();
@@ -178,13 +188,15 @@ internal sealed partial class PackingService
                 409,
                 PackingErrorCodes.CodeAmbiguous,
                 "这个码对应多个商品，请选择",
-                matches.Select(match => match.ToCandidate()).ToList()
+                matches.Select(match => match.ToCandidate()).ToList(),
+                matches[0].IsCaseCode
             ),
         };
     }
 
     /// <summary>
-    /// 按码找商品：条码 / 货号 / 商品编码精确匹配；无结果时试前导 0 的另一种写法，再试套装码，最后试本店多码。
+    /// 按码找商品：条码 / 货号 / 商品编码精确匹配；无结果时试前导 0 的另一种写法，再试套装码、本店多码，
+    /// 都没有才把它当外箱箱码换算成单件条码（结果带 IsCaseCode 标记）。
     /// 套装码、多码只用来认出母商品，数量仍按每扫一次 1 件计：套装码表混有组合套装的子件、多码和变量套装，
     /// 「套装数量」含义不统一，按它自动加倍会把箱内数量算错。
     /// </summary>
@@ -222,7 +234,7 @@ internal sealed partial class PackingService
 
         if (PackOwners.IsWarehouse(ownerCode))
         {
-            return new List<ProductMatch>();
+            return await FindProductsByCaseCodeAsync(code);
         }
 
         // 分店的多码是各店自己设的：只认本店的。
@@ -236,14 +248,34 @@ internal sealed partial class PackingService
             .Select(item => item.ProductCode)
             .FirstAsync();
         return string.IsNullOrWhiteSpace(multiParent)
-            ? new List<ProductMatch>()
+            ? await FindProductsByCaseCodeAsync(code)
             : await LoadProductsAsync(new List<string> { multiParent });
     }
 
-    private async Task<List<ProductMatch>> FindProductsByExactCodeAsync(string code)
+    /// <summary>把外箱箱码换算成单件条码再找商品；只比条码，不比货号，免得纯数字货号误撞。</summary>
+    private async Task<List<ProductMatch>> FindProductsByCaseCodeAsync(string code)
+    {
+        foreach (var itemBarcode in BarcodeVariants.GetCaseCodeItemBarcodes(code))
+        {
+            var matches = await QueryProductsAsync(item => item.Barcode == itemBarcode);
+            if (matches.Count > 0)
+            {
+                matches.ForEach(match => match.IsCaseCode = true);
+                return matches;
+            }
+        }
+
+        return new List<ProductMatch>();
+    }
+
+    private Task<List<ProductMatch>> FindProductsByExactCodeAsync(string code) =>
+        QueryProductsAsync(item => item.Barcode == code || item.ItemNumber == code || item.ProductCode == code);
+
+    private async Task<List<ProductMatch>> QueryProductsAsync(System.Linq.Expressions.Expression<Func<Product, bool>> predicate)
     {
         return await _db.Queryable<Product>()
-            .Where(item => !item.IsDeleted && (item.Barcode == code || item.ItemNumber == code || item.ProductCode == code))
+            .Where(item => !item.IsDeleted)
+            .Where(predicate)
             .Take(10)
             .Select(item => new ProductMatch
             {
@@ -952,13 +984,19 @@ internal sealed partial class PackingService
         int StatusCode,
         string? ErrorCode,
         string? Message,
-        List<PackingProductCandidateDto>? Candidates
+        List<PackingProductCandidateDto>? Candidates,
+        bool IsCaseCode
     )
     {
-        public static ScannedProduct Of(ProductMatch product) => new(product, 200, null, null, null);
+        public static ScannedProduct Of(ProductMatch product) => new(product, 200, null, null, null, product.IsCaseCode);
 
-        public static ScannedProduct Fail(int statusCode, string errorCode, string message, List<PackingProductCandidateDto>? candidates = null) =>
-            new(null, statusCode, errorCode, message, candidates);
+        public static ScannedProduct Fail(
+            int statusCode,
+            string errorCode,
+            string message,
+            List<PackingProductCandidateDto>? candidates = null,
+            bool isCaseCode = false
+        ) => new(null, statusCode, errorCode, message, candidates, isCaseCode);
     }
 
     private sealed class ProductMatch
@@ -969,6 +1007,10 @@ internal sealed partial class PackingService
         public string? Barcode { get; set; }
         public string? ProductImage { get; set; }
         public int? MiddlePackageQuantity { get; set; }
+
+        /// <summary>靠外箱箱码换算才认出来的：不知道一箱几件，不能按 1 件装入。</summary>
+        [SugarColumn(IsIgnore = true)]
+        public bool IsCaseCode { get; set; }
 
         public PackingProductCandidateDto ToCandidate() => new()
         {

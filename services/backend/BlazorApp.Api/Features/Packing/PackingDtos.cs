@@ -86,6 +86,9 @@ public static class PackingErrorCodes
     public const string PalletNotFound = "PALLET_NOT_FOUND";
     public const string CodeNotFound = "CODE_NOT_FOUND";
     public const string CodeAmbiguous = "CODE_AMBIGUOUS";
+
+    /// <summary>扫到的是外箱箱码：认得出商品但不知道一箱几件，要先问件数，不能直接装入。</summary>
+    public const string CaseCodeNeedsQuantity = "CASE_CODE_NEEDS_QUANTITY";
     public const string CartonNotPacking = "CARTON_NOT_PACKING";
     public const string CartonNotSealed = "CARTON_NOT_SEALED";
     public const string CartonEmpty = "CARTON_EMPTY";
@@ -398,6 +401,9 @@ public sealed class PackingCartonLookupDto
     public PackingProductCandidateDto? Product { get; set; }
     public int? MiddlePackageQuantity { get; set; }
     public int QuantityInCarton { get; set; }
+
+    /// <summary>扫到的是外箱箱码（由它换算出单件条码才认出商品）：界面要让人输一箱几件，不能按 1 件算。</summary>
+    public bool IsCaseCode { get; set; }
 
     /// <summary>一码多品（CODE_AMBIGUOUS）时的候选商品，界面选定后带 productCode 重新查。</summary>
     public List<PackingProductCandidateDto>? Candidates { get; set; }
