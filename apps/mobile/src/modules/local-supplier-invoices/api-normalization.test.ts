@@ -68,7 +68,7 @@ assertDeepEqual(
   filteredListRequest.filterModel,
   {
     storeCode: { filterType: "text", type: "equals", filter: "S01" },
-    supplierCode: { filterType: "text", type: "contains", filter: "SUP" },
+    supplierCode: { filterType: "text", type: "equals", filter: "SUP" },
     invoiceNo: { filterType: "text", type: "contains", filter: "INV" },
     ProductKeyword: { filterType: "text", type: "contains", filter: "9328644" },
     inboundStatus: { filterType: "number", type: "equals", filter: "1" },
@@ -95,7 +95,7 @@ assertDeepEqual(
   blankDateRequest.filterModel,
   {
     storeCode: { filterType: "text", type: "equals", filter: "STO" },
-    supplierCode: { filterType: "text", type: "contains", filter: "LOC" },
+    supplierCode: { filterType: "text", type: "equals", filter: "LOC" },
   },
   "blank order date and product keyword values are not sent while store and supplier filters remain correct"
 );
