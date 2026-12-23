@@ -28,7 +28,7 @@ const NO_ITEMS: TemporaryAccessItem[] = [];
 
 /**
  * 外壳里统一处理临时权限：按时机刷新，页面失效时提示原因并退回工作台。
- * 三个功能都有正式权限的账号（店长、管理员等）不会触发任何请求。
+ * 全部功能都有正式权限的账号（店长、管理员等）不会触发任何请求。
  */
 export function useTemporaryAccessSync({
   appActive,

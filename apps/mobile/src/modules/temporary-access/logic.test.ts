@@ -4,6 +4,7 @@ import { PERMISSIONS } from "@/shared/utils/access";
 import {
   activeTemporaryStoreCodes,
   canChangeExpiry,
+  canUseFeatureAtStore,
   findLostTemporaryRoutes,
   findRouteForPath,
   formatExpiryDate,
@@ -43,7 +44,7 @@ function item(
 
 const store = (storeCode: string) => ({ storeCode, storeName: `店${storeCode}` });
 
-test("三个功能都有正式权限的人不参与自动刷新；缺任意一个或已有授权才参与", () => {
+test("全部功能都有正式权限的人不参与自动刷新；缺任意一个或已有授权才参与", () => {
   const base = { isAuthenticated: true, isReviewSession: false, items: [] };
   assert.equal(mayUseTemporaryAccess({ ...base, hasPermission: () => true }), false);
   assert.equal(mayUseTemporaryAccess({ ...base, hasPermission: () => false }), true);
@@ -58,6 +59,27 @@ test("三个功能都有正式权限的人不参与自动刷新；缺任意一�
   // 设备模式没有账号，iOS 审核没有这组接口。
   assert.equal(mayUseTemporaryAccess({ ...base, isAuthenticated: false, hasPermission: () => false }), false);
   assert.equal(mayUseTemporaryAccess({ ...base, isReviewSession: true, hasPermission: () => false }), false);
+});
+
+test("某家店能不能用某个功能：正式权限不看分店，临时授权只在生效的那家店", () => {
+  const items = [
+    item("price-updates", "active", "1002"),
+    item("price-updates", "clockedOut", "1003"),
+    item("product-query", "active", "1014"),
+  ];
+  const can = (storeCode: string | null, permissions: string[] = []) =>
+    canUseFeatureAtStore({
+      hasPermission: (code) => permissions.includes(code),
+      items,
+      featureKey: "price-updates",
+      storeCode,
+    });
+  assert.equal(can("1002"), true);
+  assert.equal(can("1003"), false, "已下班");
+  assert.equal(can("1014"), false, "只授了扫码查询");
+  assert.equal(can(null), false);
+  assert.equal(can("1014", [PERMISSIONS.StoreProducts.PriceUpdates]), true);
+  assert.equal(can("1014", [PERMISSIONS.StoreProducts.View]), false);
 });
 
 test("分店范围：只认该功能正在生效的店，不沿用别的功能或别的店", () => {
