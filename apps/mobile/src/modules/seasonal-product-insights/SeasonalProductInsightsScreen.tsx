@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Keyboard, StyleSheet, TextInput, View } from "react-native";
 import { CameraView } from "expo-camera";
 import { useLocalSearchParams, useRouter, useIsFocused } from "expo-router";
@@ -17,6 +17,8 @@ import { useStores } from "@/modules/shop/use-stores";
 import { resolveLocalizedErrorMessage } from "@/shared/i18n/error-message";
 import { useAppTranslation } from "@/shared/i18n/use-app-translation";
 import { HB_COLORS } from "@/shared/theme/tokens";
+import { useIsTemporaryRoute } from "@/modules/navigation/store";
+import { resolveTemporaryStoreScope } from "@/modules/temporary-access/logic";
 import { useAuthStore } from "@/store/auth-store";
 import { fetchSeasonalProductInsight, lookupSeasonalProducts } from "./api";
 import { canViewSeasonalProductInsights } from "./logic";
@@ -34,13 +36,15 @@ export function SeasonalProductInsightsScreen() {
   const isAuthenticated = useAuthStore((state) => state.isAuthenticated);
   const hasPermission = useAuthStore((state) => state.access.hasPermission);
   const review = useAuthStore((state) => state.iosReviewOfflineGuardActive);
+  // 没有正式权限、靠店长临时授权进来的店员也能看；接口由服务端逐次核对是否还在班。
+  const temporary = useIsTemporaryRoute("seasonal-product-insights");
   const params = useLocalSearchParams<{ productCode?: string | string[]; storeCode?: string | string[] }>();
   const goBack = () => (router.canGoBack() ? router.back() : router.replace("/(shell)/workbench"));
 
   if (review || sessionKind === "iosReview") {
     return <ScreenMessage message={t("messages.reviewUnavailable")} onBack={goBack} />;
   }
-  if (!canViewSeasonalProductInsights(isAuthenticated, hasPermission, false)) {
+  if (!temporary && !canViewSeasonalProductInsights(isAuthenticated, hasPermission, false)) {
     return <ScreenMessage message={t("messages.notAllowed")} onBack={goBack} />;
   }
 
@@ -70,7 +74,28 @@ function ScreenMessage({ message, loading = false, onBack, onRetry }: { message:
 
 function StoreScoped({ initialProductCode, initialStoreCode, onBack }: { initialProductCode: string; initialStoreCode: string; onBack: () => void }) {
   const { t } = useAppTranslation("seasonalProductInsights");
-  const { stores, selectedStore, isStoreSelectionReady, isLoading, error, refetch } = useStores();
+  const {
+    stores: assignedStores,
+    selectedStore: assignedSelectedStore,
+    isStoreSelectionReady,
+    isLoading,
+    error,
+    refetch,
+  } = useStores();
+  // 店员靠临时权限进来时，只能查店长授权的那家店，分店选择器一并收窄；正式权限原样不变。
+  const temporary = useIsTemporaryRoute("seasonal-product-insights");
+  const temporaryAccess = useAuthStore((state) => state.user?.temporaryAccess);
+  const { stores, selectedStore } = useMemo(
+    () =>
+      resolveTemporaryStoreScope({
+        temporary,
+        stores: assignedStores,
+        selectedStore: assignedSelectedStore,
+        items: temporaryAccess ?? [],
+        featureKey: "seasonal-product-insights",
+      }),
+    [assignedSelectedStore, assignedStores, temporary, temporaryAccess],
+  );
   const [overrideStoreCode, setOverrideStoreCode] = useState(initialStoreCode);
   const [productCode, setProductCode] = useState(initialProductCode);
   const [pickerVisible, setPickerVisible] = useState(false);

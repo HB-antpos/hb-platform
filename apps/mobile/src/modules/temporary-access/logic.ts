@@ -11,6 +11,8 @@ import {
 /** 每个功能对应的正式权限码：有正式权限的人不受临时权限影响。 */
 export const TEMPORARY_ACCESS_PERMISSIONS: Record<TemporaryAccessFeatureKey, string> = {
   "product-query": PERMISSIONS.StoreProducts.View,
+  "product-insights": PERMISSIONS.StoreProducts.View,
+  "seasonal-product-insights": PERMISSIONS.SeasonalProductInsights.View,
   "price-updates": PERMISSIONS.StoreProducts.PriceUpdates,
   packing: PERMISSIONS.StorePacking.Use,
 };
@@ -18,6 +20,8 @@ export const TEMPORARY_ACCESS_PERMISSIONS: Record<TemporaryAccessFeatureKey, str
 /** 功能名沿用工作台的叫法，避免同一个功能两个名字。 */
 export const TEMPORARY_ACCESS_LABEL_KEYS: Record<TemporaryAccessFeatureKey, string> = {
   "product-query": "workbench:routes.productQuery",
+  "product-insights": "workbench:routes.productInsights",
+  "seasonal-product-insights": "workbench:routes.seasonalProductInsights",
   "price-updates": "workbench:routes.priceUpdates",
   packing: "workbench:routes.packing",
 };
@@ -26,7 +30,7 @@ type HasPermission = (permission: string) => boolean;
 
 /**
  * 这个账号会不会用到临时权限，决定要不要自动刷新。
- * 管理员、店长等三个功能都有正式权限的人返回 false，他们的 App 不多发任何请求。
+ * 管理员、店长等全部功能都有正式权限的人返回 false，他们的 App 不多发任何请求。
  */
 export function mayUseTemporaryAccess(input: {
   isAuthenticated: boolean;

@@ -190,17 +190,24 @@ public sealed class TemporaryAccessServiceTests : IDisposable
     [Theory]
     [InlineData(Permissions.StorePacking.Use, "/api/react/v1/packing/cartons", true)]
     [InlineData(Permissions.StoreProducts.PriceUpdates, "/api/react/v1/store-product-maintenance/price-update-tasks/apply", true)]
+    [InlineData(Permissions.SeasonalProductInsights.View, "/api/react/v1/seasonal-product-insights/lookup", true)]
     // 同前缀但不是同一段路径、别的功能的接口、没授的功能，都不放行。
     [InlineData(Permissions.StorePacking.Use, "/api/react/v1/packing-reports", false)]
     [InlineData(Permissions.StorePacking.Use, "/api/react/v1/store-product-maintenance/price-update-tasks", false)]
     [InlineData(Permissions.StoreProducts.PriceUpdates, "/api/react/v1/store-product-maintenance/lookup", false)]
     [InlineData(Permissions.StoreProducts.Edit, "/api/react/v1/store-product-maintenance/price-update-tasks", false)]
-    // 扫码查询只让页面出现，StoreProducts.View 在任何接口上都不放行（它还管商品进销和分店价格）。
+    [InlineData(Permissions.SeasonalProductInsights.View, "/api/react/v1/product-insights/store", false)]
+    // 扫码查询和商品进销只让页面出现，StoreProducts.View 在任何接口上都不放行（它还管分店价格）；
+    // 「各分店销量」要的是报表权限，也不会被打开。
+    [InlineData(Permissions.StoreProducts.View, "/api/react/v1/product-insights/store", false)]
+    [InlineData(Permissions.Reports.ProductMovementView, "/api/react/v1/product-insights/branches", false)]
     [InlineData(Permissions.StoreProducts.View, "/api/react/v1/store-product-maintenance/lookup", false)]
     [InlineData(Permissions.StoreProducts.View, "/api/react/v1/store-product-prices/grid", false)]
     public async Task 只在对应功能的接口上放行(string permission, string path, bool expected)
     {
         _host.AddGrant("product-query");
+        _host.AddGrant("product-insights");
+        _host.AddGrant("seasonal-product-insights");
         _host.AddGrant("price-updates");
         _host.AddGrant("packing");
         _host.AddPunch("ClockIn", "09:00");

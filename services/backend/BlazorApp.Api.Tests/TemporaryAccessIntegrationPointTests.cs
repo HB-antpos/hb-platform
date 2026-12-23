@@ -4,6 +4,8 @@ using AutoMapper;
 using BlazorApp.Api.Authorization;
 using BlazorApp.Api.Controllers;
 using BlazorApp.Api.Controllers.React;
+using BlazorApp.Api.Features.ProductInsights;
+using BlazorApp.Api.Features.StoreOrders.ProductHistory.Infrastructure;
 using BlazorApp.Api.Features.TemporaryAccess;
 using BlazorApp.Api.Interfaces;
 using BlazorApp.Api.Interfaces.React;
@@ -129,6 +131,56 @@ public sealed class TemporaryAccessIntegrationPointTests : IDisposable
         await permanent.GetPriceUpdateTaskStoreSummaries();
         Assert.Equal(["1002", "1003"], summaryScope!.Order());
         Assert.IsType<OkObjectResult>(await permanent.GetPriceUpdateTaskCount("1003"));
+    }
+
+    [Theory]
+    // 靠临时权限进来：只能查授权的 1002；全店角色也一样收窄。
+    [InlineData("StoreStaff", true, false)]
+    [InlineData("WarehouseStaff", true, false)]
+    // 正式权限的范围不变：店员关联 1002 和 1003。
+    [InlineData("StoreStaff", false, true)]
+    public async Task 季节商品_靠临时权限放行时只能查授权的那家店(string role, bool temporary, bool canQueryOtherStore)
+    {
+        var roleService = new Mock<IRoleService>();
+        roleService
+            .Setup(service => service.GetUserPermissionSnapshotAsync("staff"))
+            .ReturnsAsync(ApiResponse<UserPermissionSnapshotDto>.OK(new UserPermissionSnapshotDto { RoleNames = [role] }));
+        using var provider = new ServiceCollection()
+            .AddSingleton(new ProductSalesHistoryQueryStore(
+                _host.MainContext,
+                NullLogger<ProductSalesHistoryQueryStore>.Instance,
+                _host.TimeProvider))
+            .BuildServiceProvider();
+        var controllerContext = ControllerContext(Principal());
+        if (temporary)
+        {
+            TemporaryAccessRequest.Record(
+                controllerContext.HttpContext,
+                Permissions.SeasonalProductInsights.View,
+                ["1002"]);
+        }
+        var controller = new SeasonalProductInsightsController(
+            new SeasonalProductInsightQueryService(_host.MainContext, provider),
+            roleService.Object,
+            _host.MainContext,
+            NullLogger<SeasonalProductInsightsController>.Instance)
+        {
+            ControllerContext = controllerContext,
+        };
+
+        // 分店校验在日期校验之前：故意给错的日期，返回 400 就说明这家店通过了分店校验。
+        Task<IActionResult> Query(string storeCode) =>
+            controller.GetStoreInsight(storeCode, "P1", "bad", "bad", null, null, default);
+        Assert.IsType<BadRequestObjectResult>(await Query("1002"));
+        var other = await Query("1003");
+        if (canQueryOtherStore)
+        {
+            Assert.IsType<BadRequestObjectResult>(other);
+        }
+        else
+        {
+            Assert.IsType<ForbidResult>(other);
+        }
     }
 
     [Theory]
