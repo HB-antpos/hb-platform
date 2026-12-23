@@ -1204,7 +1204,7 @@ builder.Services.AddScoped<
     BlazorApp.Api.Features.WarehousePicking.IWarehousePickingAssignmentService,
     BlazorApp.Api.Features.WarehousePicking.WarehousePickingAssignmentService
 >();
-// 上班期间临时权限：店长授予，打卡上班后可用，下班或闭店收回（员工 App 的扫码查询、价格更新、分店打包）。
+// 上班期间临时权限：店长授予，打卡上班后可用，下班或闭店收回（员工 App 的扫码查询、商品进销、季节商品、价格更新、分店打包）。
 builder.Services.AddScoped<
     BlazorApp.Api.Features.TemporaryAccess.IStoreClosingStatusReader,
     BlazorApp.Api.Features.TemporaryAccess.StoreClosingStatusReader

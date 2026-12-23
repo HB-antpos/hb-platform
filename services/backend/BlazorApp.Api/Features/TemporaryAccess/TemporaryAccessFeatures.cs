@@ -25,8 +25,18 @@ internal static class TemporaryAccessFeatures
     public static IReadOnlyList<TemporaryAccessFeature> All { get; } =
     [
         // 扫码查询的读接口登录即可用，不靠 StoreProducts.View 放行，所以接口前缀留空：
-        // 临时授权只让页面出现，商品进销、分店价格等同权限码的接口照样不通，读接口也照样不返回进货价。
+        // 临时授权只让页面出现，分店价格等靠同一权限码拦截的接口照样不通，读接口也照样不返回进货价。
         new("product-query", "product-query", Permissions.StoreProducts.View, []),
+        // 商品进销与扫码查询共用正式权限码，但要单独授予。它的单店接口同样登录即可用（只含数量与零售额，没有进货价），
+        // 前缀也留空；「各分店销量」要另一个权限（Reports.ProductMovementView），临时授权打不开。
+        new("product-insights", "product-insights", Permissions.StoreProducts.View, []),
+        // 季节商品只读，不含进货价；但会显示其他分店的进货、销量和理论存货，这是该功能本身的内容。
+        new(
+            "seasonal-product-insights",
+            "seasonal-product-insights",
+            Permissions.SeasonalProductInsights.View,
+            ["/api/react/v1/seasonal-product-insights"]
+        ),
         new(
             "price-updates",
             "price-updates",

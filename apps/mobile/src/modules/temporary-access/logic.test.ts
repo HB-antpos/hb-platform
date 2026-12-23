@@ -43,7 +43,7 @@ function item(
 
 const store = (storeCode: string) => ({ storeCode, storeName: `店${storeCode}` });
 
-test("三个功能都有正式权限的人不参与自动刷新；缺任意一个或已有授权才参与", () => {
+test("全部功能都有正式权限的人不参与自动刷新；缺任意一个或已有授权才参与", () => {
   const base = { isAuthenticated: true, isReviewSession: false, items: [] };
   assert.equal(mayUseTemporaryAccess({ ...base, hasPermission: () => true }), false);
   assert.equal(mayUseTemporaryAccess({ ...base, hasPermission: () => false }), true);
