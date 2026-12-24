@@ -80,7 +80,7 @@ test("同一业务日可连续保存多个不可变归档，历史按新到旧�
 
   harness.presenter.setCount(2_000, 1);
   await harness.presenter.saveAndPrint();
-  harness.presenter.showCount();
+  harness.presenter.startRecount();
   harness.presenter.setCount(2_000, 2);
   await harness.presenter.saveAndPrint();
 
@@ -95,7 +95,116 @@ test("同一业务日可连续保存多个不可变归档，历史按新到旧�
   );
 });
 
-test("刷新同一营业日保留未保存点钞，切换日期才重置", async () => {
+test("打开已日结的日期默认显示结果，还没日结的显示点钞；刷新不把正在点钞的店员切走", async () => {
+  const open = createHarness();
+  await open.presenter.load();
+  assert.equal(open.presenter.getState().activePane, "count");
+
+  const closed = createHarness();
+  closed.repository.archives.push(archive("old-close"));
+  await closed.presenter.load();
+  assert.equal(closed.presenter.getState().activePane, "history");
+  assert.equal(closed.presenter.getState().selectedArchive?.closeId, "old-close");
+
+  closed.presenter.startRecount();
+  assert.equal(closed.presenter.getState().activePane, "count");
+  await closed.presenter.load();
+  assert.equal(closed.presenter.getState().activePane, "count");
+  closed.presenter.setCount(5_000, 3);
+
+  // 取消：回到结果，点的数不留，也没有多存一份。
+  closed.presenter.cancelRecount();
+  assert.equal(closed.presenter.getState().activePane, "history");
+  assert.equal(closed.presenter.getState().countedCashCents, 0);
+  closed.presenter.startRecount();
+  assert.equal(closed.presenter.getState().countedCashCents, 0);
+  assert.equal(closed.repository.commits.length, 0);
+});
+
+test("还没日结时没有结果可回，取消不起作用；没有保存权限不能重新点钞", async () => {
+  const open = createHarness();
+  await open.presenter.load();
+  open.presenter.setCount(5_000, 1);
+  open.presenter.cancelRecount();
+  assert.equal(open.presenter.getState().activePane, "count");
+  assert.equal(open.presenter.getState().countedCashCents, 5_000);
+
+  const viewOnly = createHarness({ permissions: [DAILY_CLOSE_VIEW_PERMISSION] });
+  viewOnly.repository.archives.push(archive("old-close"));
+  await viewOnly.presenter.load();
+  viewOnly.presenter.startRecount();
+  assert.equal(viewOnly.presenter.getState().activePane, "history");
+  assert.equal(viewOnly.presenter.getState().statusCode, "permission-required");
+});
+
+test("选日期立即加载那一天；点到一半去看别的日期，回来张数还在", async () => {
+  const harness = createHarness();
+  harness.repository.archives.push({
+    ...archive("yesterday"),
+    businessDate: "2026-07-27",
+  });
+  await harness.presenter.load();
+  harness.presenter.setCount(5_000, 3);
+
+  await harness.presenter.openBusinessDate("2026-07-27");
+  const past = harness.presenter.getState();
+  assert.equal(past.kind, "ready");
+  assert.equal(past.summary?.businessDate, "2026-07-27");
+  assert.equal(past.activePane, "history");
+  assert.equal(past.countedCashCents, 0);
+  assert.equal(past.todaySummary?.businessDate, "2026-07-28", "左侧今天那行仍有数据");
+
+  await harness.presenter.openBusinessDate("2026-07-28");
+  const today = harness.presenter.getState();
+  assert.equal(today.activePane, "count");
+  assert.equal(today.countedCashCents, 15_000);
+  assert.equal(today.varianceCents, 14_000, "差额按当天应有现金重算");
+
+  // 保存后草稿作废：离开再回来显示结果，不会带出刚存过的张数。
+  await harness.presenter.saveAndPrint();
+  await harness.presenter.openBusinessDate("2026-07-27");
+  await harness.presenter.openBusinessDate("2026-07-28");
+  assert.equal(harness.presenter.getState().activePane, "history");
+  assert.equal(harness.presenter.getState().countedCashCents, 0);
+});
+
+test("左侧记录不限日期取最近 60 份；读取失败只影响左侧，当天日结照常", async () => {
+  const harness = createHarness();
+  harness.repository.archives.push(
+    { ...archive("d27"), businessDate: "2026-07-27", savedAtIso: "2026-07-27T08:00:00.000Z" },
+    { ...archive("d26"), businessDate: "2026-07-26", savedAtIso: "2026-07-26T08:00:00.000Z" },
+  );
+  await harness.presenter.load();
+  assert.deepEqual(harness.repository.listScopes.at(-1), {
+    businessDate: null,
+    deviceCode: "IPAD-1",
+    limit: 60,
+    storeCode: "S1",
+  });
+  assert.deepEqual(
+    harness.presenter.getState().recentArchives.map((entry) => entry.closeId),
+    ["d27", "d26"],
+  );
+  harness.presenter.setCount(10_000, 1);
+  await harness.presenter.saveAndPrint();
+  assert.equal(
+    harness.presenter.getState().recentArchives[0]?.closeId,
+    "close-1",
+    "刚保存的立即出现在左侧",
+  );
+
+  const failed = createHarness();
+  failed.repository.recentFails = true;
+  await failed.presenter.load();
+  assert.equal(failed.presenter.getState().kind, "ready");
+  assert.equal(failed.presenter.getState().statusCode, null);
+  assert.equal(failed.presenter.getState().recentStatus, "failed");
+  failed.presenter.setCount(10_000, 1);
+  await failed.presenter.saveAndPrint();
+  assert.equal(failed.presenter.getState().statusCode, "saved-printed");
+});
+
+test("同一营业日保留未保存点钞，切换日期后从 0 开始", async () => {
   const harness = createHarness();
   await harness.presenter.load();
   harness.presenter.setCount(5_000, 3);
@@ -369,7 +478,10 @@ class MemoryRepository implements DailyCloseRepositoryPort {
   public readonly archives: DailyCloseArchive[] = [];
   public readonly commits: DailyCloseArchiveCommit[] = [];
   public readonly summaryScopes: DailyCloseScope[] = [];
+  public readonly listScopes: unknown[] = [];
   public saveFails = false;
+  /** 只让「不限日期」的最近记录读取失败。 */
+  public recentFails = false;
 
   public constructor(private readonly events: string[]) {}
 
@@ -399,6 +511,10 @@ class MemoryRepository implements DailyCloseRepositoryPort {
     businessDate?: string | null;
     limit: number;
   }) {
+    this.listScopes.push(input);
+    if (this.recentFails && !input.businessDate) {
+      throw new Error("sqlite://secret-path");
+    }
     return this.archives
       .filter(
         (candidate) =>

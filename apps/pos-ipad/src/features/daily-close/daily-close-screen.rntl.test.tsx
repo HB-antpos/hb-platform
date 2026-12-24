@@ -125,11 +125,6 @@ describe("DailyCloseScreen", () => {
     ]) {
       expect(screen.getByTestId(`daily-close-key-${key}`)).toBeTruthy();
     }
-    expect(
-      screen.getByText(
-        /Tap a denomination, then use this keypad\. It stays on screen even when a USB scanner is plugged in\./,
-      ),
-    ).toBeTruthy();
     await screen.unmount();
   });
 
@@ -269,10 +264,11 @@ describe("DailyCloseScreen", () => {
     dismissKeyboard.mockRestore();
   });
 
-  it("选择营业日后仍由刷新提交并重新加载汇总", async () => {
+  it("选好营业日立即打开那一天，不用再点刷新；日期框始终等于正在看的那天", async () => {
     const presenter = new ScreenPresenter();
     const screen = await render(<DailyCloseScreen presenter={presenter} />);
     await waitFor(() => expect(presenter.loadCalls).toBe(1));
+    expect(screen.queryByTestId("daily-close-today")).toBeNull();
 
     await fireEvent.press(screen.getByTestId("daily-close-business-date"));
     await fireEvent(
@@ -284,14 +280,21 @@ describe("DailyCloseScreen", () => {
     await fireEvent.press(
       screen.getByTestId("daily-close-business-date-confirm"),
     );
-    expect(presenter.businessDates).toEqual([]);
-
-    await fireEvent.press(screen.getByTestId("daily-close-refresh"));
     expect(presenter.businessDates).toEqual(["2026-07-27"]);
+
+    // 不在今天时才出现「回到今天」。
+    await fireEvent.press(screen.getByTestId("daily-close-today"));
+    expect(presenter.businessDates).toEqual(["2026-07-27", "2026-07-28"]);
+    expect(screen.queryByTestId("daily-close-today")).toBeNull();
+
+    // 刷新只重读，不改日期。
+    await fireEvent.press(screen.getByTestId("daily-close-refresh"));
     expect(presenter.loadCalls).toBe(2);
+    expect(presenter.businessDates).toHaveLength(2);
+    await screen.unmount();
   });
 
-  it("仅 View 权限隐藏保存和补打，但仍显示汇总与历史归档", async () => {
+  it("仅 View 权限：还没日结时只看汇总，没有点钞和保存", async () => {
     const presenter = new ScreenPresenter({
       permissions: ["Permissions.PosTerminal.DailyClose.View"],
     });
@@ -309,7 +312,6 @@ describe("DailyCloseScreen", () => {
     // 汇总里单独显示现金进位，应有现金在其后。
     expect(screen.getByText("Cash rounding")).toBeTruthy();
     expect(screen.getByText("Expected cash")).toBeTruthy();
-    expect(screen.getByTestId("daily-close-history-close-old")).toBeTruthy();
     expect(screen.queryByTestId("daily-close-save")).toBeNull();
     expect(screen.queryByTestId("daily-close-reprint")).toBeNull();
     // 点钞区整体换成说明文字，不再出现面额输入框。
@@ -321,14 +323,9 @@ describe("DailyCloseScreen", () => {
     await screen.unmount();
   });
 
-  it("有分期付款时汇总区和归档详情单列分期，没有分期时不出现", async () => {
-    const viewOnly = ["Permissions.PosTerminal.DailyClose.View"];
-    const withInstallments = new ScreenPresenter({
-      installments: true,
-      permissions: viewOnly,
-    });
+  it("有分期付款时点钞页汇总和结果页都单列分期，没有分期时不出现", async () => {
     const screen = await render(
-      <DailyCloseScreen presenter={withInstallments} />,
+      <DailyCloseScreen presenter={new ScreenPresenter({ installments: true })} />,
     );
     expect(screen.getByTestId("daily-close-installments")).toBeTruthy();
     expect(screen.getByText("Lay-by payments: 4")).toBeTruthy();
@@ -339,16 +336,26 @@ describe("DailyCloseScreen", () => {
     expect(installmentCashRow.getByText("$20.00")).toBeTruthy();
     expect(installmentCashRow.getByText("-$5.00")).toBeTruthy();
     expect(installmentCashRow.getByText("$15.00")).toBeTruthy();
-    // 归档详情：左标签右数值，笔数 + 分期净额（15 + 8 - 3 = 20.00）。
-    expect(screen.getByText("Lay-by")).toBeTruthy();
-    expect(screen.getByText("4 payments · net $20.00")).toBeTruthy();
     await screen.unmount();
 
-    const plain = new ScreenPresenter({ permissions: viewOnly });
-    const plainScreen = await render(<DailyCloseScreen presenter={plain} />);
-    expect(plainScreen.queryByTestId("daily-close-installments")).toBeNull();
-    expect(plainScreen.queryByText(/Lay-by/)).toBeNull();
-    await plainScreen.unmount();
+    const closed = await render(
+      <DailyCloseScreen
+        presenter={new ScreenPresenter({ closed: true, installments: true })}
+      />,
+    );
+    // 结果页：分期净额 15 + 8 - 3 = 20.00。
+    const row = within(closed.getByTestId("daily-close-archive-installments"));
+    expect(row.getByText("Lay-by payments: 4")).toBeTruthy();
+    expect(row.getByText("$20.00")).toBeTruthy();
+    await closed.unmount();
+
+    for (const isClosed of [false, true]) {
+      const plain = await render(
+        <DailyCloseScreen presenter={new ScreenPresenter({ closed: isClosed })} />,
+      );
+      expect(plain.queryByText(/Lay-by/)).toBeNull();
+      await plain.unmount();
+    }
   });
 
   it("一屏布局：纸币 / 硬币各一行等分，键盘与保存栏固定在滚动区之外", async () => {
@@ -387,18 +394,176 @@ describe("DailyCloseScreen", () => {
     expect(summaryScroll.queryByTestId("daily-close-save")).toBeNull();
     expect(summaryScroll.queryByTestId("daily-close-keypad")).toBeNull();
     expect(summaryScroll.getByTestId("daily-close-count-10000")).toBeTruthy();
-    // 历史归档常驻右栏，与点钞同屏（不再有「点钞 / 历史」切换）。
-    expect(screen.queryByTestId("daily-close-show-history")).toBeNull();
-    expect(screen.getByTestId("daily-close-history-close-old")).toBeTruthy();
-
-    expect(
-      StyleSheet.flatten(screen.getByTestId("daily-close-reprint").props.style)
-        .minHeight,
-    ).toBe(64);
-    // 实点现金与差额分开显示：未点钞时差额等于负的应有现金。
+    // 日结记录常驻左侧，与点钞同屏，不在汇总滚动区里。
+    expect(screen.getByTestId("daily-close-day-list")).toBeTruthy();
+    expect(summaryScroll.queryByTestId("daily-close-day-list")).toBeNull();
+    // 还没点钞时不显示差额：那时差额必然是「负的应有现金」，红字会误导。
     expect(screen.getByText("Counted cash")).toBeTruthy();
-    expect(screen.getAllByText("Variance").length).toBeGreaterThan(0);
-    expect(screen.getAllByText("-$10.00").length).toBeGreaterThan(0);
+    expect(screen.getByText("Shown once you count")).toBeTruthy();
+    await fireEvent.press(screen.getByTestId("daily-close-denomination-box-500"));
+    await fireEvent.press(screen.getByTestId("daily-close-key-1"));
+    expect(screen.queryByText("Shown once you count")).toBeNull();
+    expect(screen.getByText("Short -$5.00")).toBeTruthy();
+    await screen.unmount();
+  });
+});
+
+describe("DailyCloseScreen 已日结", () => {
+  it("已日结再进来先看到结果：谁几点存的、应有实点差额、点钞明细，没有空白点钞表", async () => {
+    const presenter = new ScreenPresenter({ closed: true });
+    const screen = await render(<DailyCloseScreen presenter={presenter} />);
+
+    expect(screen.getByText("Today is closed")).toBeTruthy();
+    expect(
+      within(screen.getByTestId("daily-close-closed-banner")).getByText(
+        /Saved by Alice · No\. CLOSE-OL/,
+      ),
+    ).toBeTruthy();
+    expect(screen.getByTestId("daily-close-no-new-sales")).toBeTruthy();
+    expect(
+      within(screen.getByTestId("daily-close-result-expected")).getByText("$10.00"),
+    ).toBeTruthy();
+    expect(
+      within(screen.getByTestId("daily-close-result-counted")).getByText("$5.00"),
+    ).toBeTruthy();
+    const variance = within(screen.getByTestId("daily-close-result-variance"));
+    expect(variance.getByText("Short")).toBeTruthy();
+    expect(variance.getByText("-$5.00")).toBeTruthy();
+    expect(screen.getAllByTestId(/^daily-close-archive-count-/)).toHaveLength(11);
+    expect(
+      within(screen.getByTestId("daily-close-archive-count-500")).getByText("× 1"),
+    ).toBeTruthy();
+
+    expect(screen.queryByTestId("daily-close-keypad")).toBeNull();
+    expect(screen.queryByTestId("daily-close-save")).toBeNull();
+    for (const testID of ["daily-close-recount", "daily-close-reprint"]) {
+      expect(
+        StyleSheet.flatten(screen.getByTestId(testID).props.style).minHeight,
+      ).toBeGreaterThanOrEqual(DAILY_CLOSE_MIN_TOUCH_TARGET);
+    }
+    await fireEvent.press(screen.getByTestId("daily-close-reprint"));
+    expect(presenter.reprintCalls).toBe(1);
+    await screen.unmount();
+  });
+
+  it("重新点钞：写明是第几次、上一份会保留；取消回到结果", async () => {
+    const presenter = new ScreenPresenter({ closed: true });
+    const screen = await render(<DailyCloseScreen presenter={presenter} />);
+
+    await fireEvent.press(screen.getByTestId("daily-close-recount"));
+    expect(screen.getByText("Count no. 2")).toBeTruthy();
+    expect(screen.getByText(/close is kept\. This saves a new one/)).toBeTruthy();
+    expect(
+      within(screen.getByTestId("daily-close-save")).getByText(
+        "Save no. 2 & print",
+      ),
+    ).toBeTruthy();
+    expect(screen.getByTestId("daily-close-keypad")).toBeTruthy();
+
+    await fireEvent.press(screen.getByTestId("daily-close-cancel-recount"));
+    expect(screen.queryByTestId("daily-close-keypad")).toBeNull();
+    expect(screen.getByText("Today is closed")).toBeTruthy();
+    await screen.unmount();
+  });
+
+  it("日结后又有新交易：显示差多少和对比表，左侧今天那行同步标出", async () => {
+    const presenter = new ScreenPresenter({ closed: true, extraOrders: 3 });
+    const screen = await render(<DailyCloseScreen presenter={presenter} />);
+
+    expect(screen.queryByText("Today is closed")).toBeNull();
+    expect(screen.getByText("New sales since the last close")).toBeTruthy();
+    expect(
+      screen.getByText(
+        /3 more orders since .+; expected cash is up \$30\.00\. .+please recount\./,
+      ),
+    ).toBeTruthy();
+    const orders = within(screen.getByTestId("daily-close-change-orders"));
+    expect(orders.getByText("4")).toBeTruthy();
+    expect(orders.getByText("7")).toBeTruthy();
+    expect(orders.getByText("+3")).toBeTruthy();
+    const expected = within(screen.getByTestId("daily-close-change-expectedCash"));
+    expect(expected.getByText("$10.00")).toBeTruthy();
+    expect(expected.getByText("$40.00")).toBeTruthy();
+    expect(expected.getByText("+$30.00")).toBeTruthy();
+    expect(
+      within(screen.getByTestId("daily-close-day-tag-2026-07-28")).getByText(
+        "New sales",
+      ),
+    ).toBeTruthy();
+    // 上一份日结的三行对账仍在。
+    expect(screen.getByTestId("daily-close-result-variance")).toBeTruthy();
+    await screen.unmount();
+  });
+
+  it("只有查看权限时，结果页不出现重新点钞和补打，也不叫人重新点钞", async () => {
+    const presenter = new ScreenPresenter({
+      closed: true,
+      extraOrders: 1,
+      permissions: ["Permissions.PosTerminal.DailyClose.View"],
+    });
+    const screen = await render(<DailyCloseScreen presenter={presenter} />);
+    expect(screen.queryByTestId("daily-close-recount")).toBeNull();
+    expect(screen.queryByTestId("daily-close-reprint")).toBeNull();
+    expect(screen.getByText(/1 more order since/)).toBeTruthy();
+    expect(screen.queryByText(/please recount/)).toBeNull();
+    await screen.unmount();
+  });
+
+  it("左侧按营业日列出记录：今天单独一组，点以前的日期即打开那天", async () => {
+    const presenter = new ScreenPresenter({
+      recentArchives: [
+        { ...archive(), businessDate: "2026-07-27", closeId: "b2" },
+        { ...archive(), businessDate: "2026-07-27", closeId: "b1" },
+        {
+          ...archive(),
+          businessDate: "2026-07-26",
+          closeId: "a1",
+          varianceCents: 0,
+        },
+      ],
+    });
+    const screen = await render(<DailyCloseScreen presenter={presenter} />);
+
+    const today = within(screen.getByTestId("daily-close-day-2026-07-28"));
+    expect(today.getByText("Not closed")).toBeTruthy();
+    expect(today.getByText("Orders: 4")).toBeTruthy();
+    expect(today.getByText("Expected $10.00")).toBeTruthy();
+    const monday = within(screen.getByTestId("daily-close-day-2026-07-27"));
+    expect(monday.getByText("2 saves")).toBeTruthy();
+    expect(monday.getByText("Short -$5.00")).toBeTruthy();
+    expect(
+      within(screen.getByTestId("daily-close-day-2026-07-26")).getByText(
+        "Balanced",
+      ),
+    ).toBeTruthy();
+
+    await fireEvent.press(screen.getByTestId("daily-close-day-2026-07-27"));
+    expect(presenter.businessDates).toEqual(["2026-07-27"]);
+    await screen.unmount();
+  });
+
+  it("没有任何记录、记录读取失败各有说明，当天日结照常可用", async () => {
+    const empty = await render(
+      <DailyCloseScreen presenter={new ScreenPresenter()} />,
+    );
+    expect(empty.getByTestId("daily-close-earlier-empty")).toBeTruthy();
+    expect(empty.getByTestId("daily-close-save")).toBeTruthy();
+    await empty.unmount();
+
+    const failed = await render(
+      <DailyCloseScreen presenter={new ScreenPresenter({ recentFailed: true })} />,
+    );
+    expect(failed.getByText(/Could not load earlier closes/)).toBeTruthy();
+    expect(failed.getByTestId("daily-close-save")).toBeTruthy();
+    await failed.unmount();
+  });
+
+  it("同一天多份：分段切换到较早的一份，并说明以最后一份为准", async () => {
+    const presenter = new ScreenPresenter({ closed: true, secondClose: true });
+    const screen = await render(<DailyCloseScreen presenter={presenter} />);
+    expect(screen.getByText(/^No\. 2 .+\(latest\)$/)).toBeTruthy();
+    await fireEvent.press(screen.getByTestId("daily-close-history-close-old"));
+    expect(screen.getByText(/This is not the latest close/)).toBeTruthy();
     await screen.unmount();
   });
 });
@@ -428,14 +593,19 @@ describe("DailyCloseScreen 日结收尾退回收银页", () => {
 describe("DailyCloseScreen 现金存入 / 取出", () => {
   it("存入与取出都为 0 时汇总和存档详情都不显示这两行", async () => {
     mockLanguage = "en";
-    const presenter = new ScreenPresenter();
-    const screen = await render(<DailyCloseScreen presenter={presenter} />);
-
+    const screen = await render(
+      <DailyCloseScreen presenter={new ScreenPresenter()} />,
+    );
     expect(screen.queryByTestId("daily-close-metric-cash-in")).toBeNull();
     expect(screen.queryByTestId("daily-close-metric-cash-out")).toBeNull();
-    expect(screen.queryByTestId("daily-close-archive-cash-in")).toBeNull();
-    expect(screen.queryByTestId("daily-close-archive-cash-out")).toBeNull();
     await screen.unmount();
+
+    const closed = await render(
+      <DailyCloseScreen presenter={new ScreenPresenter({ closed: true })} />,
+    );
+    expect(closed.queryByTestId("daily-close-archive-cash-in")).toBeNull();
+    expect(closed.queryByTestId("daily-close-archive-cash-out")).toBeNull();
+    await closed.unmount();
   });
 
   it("非 0 时汇总显示带正负号的金额，存档详情同样显示", async () => {
@@ -452,18 +622,30 @@ describe("DailyCloseScreen 现金存入 / 取出", () => {
     const cashOut = screen.getByTestId("daily-close-metric-cash-out");
     expect(within(cashOut).getByText("Cash out")).toBeTruthy();
     expect(within(cashOut).getByText("−$12.50")).toBeTruthy();
+    await screen.unmount();
 
+    const closed = await render(
+      <DailyCloseScreen
+        presenter={
+          new ScreenPresenter({
+            cashInCents: 7_050,
+            cashOutCents: 1_250,
+            closed: true,
+          })
+        }
+      />,
+    );
     expect(
-      within(screen.getByTestId("daily-close-archive-cash-in")).getByText(
+      within(closed.getByTestId("daily-close-archive-cash-in")).getByText(
         "+$70.50",
       ),
     ).toBeTruthy();
     expect(
-      within(screen.getByTestId("daily-close-archive-cash-out")).getByText(
+      within(closed.getByTestId("daily-close-archive-cash-out")).getByText(
         "−$12.50",
       ),
     ).toBeTruthy();
-    await screen.unmount();
+    await closed.unmount();
   });
 
   it("只有取出时只显示取出一行；中文界面使用中文文案", async () => {
@@ -485,13 +667,13 @@ describe("DailyCloseScreen 现金存入 / 取出", () => {
   });
 
   it("$0 保存确认框：写明已有几份归档；返回不保存，确认才保存", async () => {
-    const presenter = new ScreenPresenter();
+    const presenter = new ScreenPresenter({ closed: true });
     const screen = await render(<DailyCloseScreen presenter={presenter} />);
     expect(screen.queryByTestId("daily-close-zero-count-modal")).toBeNull();
 
     await act(async () => presenter.requestZeroCountConfirm());
     expect(screen.getByTestId("daily-close-zero-count-modal")).toBeTruthy();
-    expect(screen.getByText(/already has saved archives: 1\./)).toBeTruthy();
+    expect(screen.getByText(/already has saved closes: 1\./)).toBeTruthy();
     for (const testID of [
       "daily-close-zero-count-cancel",
       "daily-close-zero-count-confirm",
@@ -545,6 +727,7 @@ class ScreenPresenter implements DailyCloseScreenPresenter {
     quantity: number;
   }[] = [];
   public loadCalls = 0;
+  public reprintCalls = 0;
   public saveCalls = 0;
   private readonly listeners = new Set<() => void>();
   private state: DailyCloseState;
@@ -553,8 +736,16 @@ class ScreenPresenter implements DailyCloseScreenPresenter {
     options: Partial<{
       cashInCents: number;
       cashOutCents: number;
+      /** 当天已经日结过：默认显示结果。 */
+      closed: boolean;
+      /** 日结之后又多了几单，每单现金 $10。 */
+      extraOrders: number;
       installments: boolean;
       permissions: readonly string[];
+      recentArchives: readonly DailyCloseArchive[];
+      recentFailed: boolean;
+      /** 当天有第 2 份日结。 */
+      secondClose: boolean;
     }> = {},
   ) {
     // installments 为真时，汇总与归档都带 4 笔分期付款。
@@ -569,7 +760,34 @@ class ScreenPresenter implements DailyCloseScreenPresenter {
       cashOutCents: options.cashOutCents ?? 0,
     });
     const selectedArchive = withCashMovements(withInstallments(archive()));
-    const summary = withCashMovements(withInstallments(closeSummary()));
+    const extra = options.extraOrders ?? 0;
+    const base = withCashMovements(withInstallments(closeSummary()));
+    const summary: DailyCloseSummary = {
+      ...base,
+      expectedCashCents: base.expectedCashCents + extra * 1_000,
+      orderCount: base.orderCount + extra,
+      tenders: base.tenders.map((tender) =>
+        tender.method === "cash"
+          ? {
+              ...tender,
+              netCents: tender.netCents + extra * 1_000,
+              salesCents: tender.salesCents + extra * 1_000,
+            }
+          : tender,
+      ),
+    };
+    const archives = options.closed
+      ? options.secondClose
+        ? [
+            {
+              ...selectedArchive,
+              closeId: "close-new",
+              savedAtIso: "2026-07-28T08:30:00.000Z",
+            },
+            selectedArchive,
+          ]
+        : [selectedArchive]
+      : [];
     this.state = {
       access: resolveDailyCloseAccess(
         options.permissions ?? [
@@ -578,8 +796,8 @@ class ScreenPresenter implements DailyCloseScreenPresenter {
           "Permissions.PosTerminal.DailyClose.Reprint",
         ],
       ),
-      activePane: "count",
-      archives: [selectedArchive],
+      activePane: options.closed ? "history" : "count",
+      archives,
       businessDate: "2026-07-28",
       busy: false,
       coinsSubtotalCents: 0,
@@ -591,9 +809,13 @@ class ScreenPresenter implements DailyCloseScreenPresenter {
       })),
       kind: "ready",
       notesSubtotalCents: 0,
-      selectedArchive,
+      recentArchives: options.recentArchives ?? archives,
+      recentStatus: options.recentFailed ? "failed" : "ready",
+      selectedArchive: archives[0] ?? null,
       statusCode: null,
       summary,
+      today: "2026-07-28",
+      todaySummary: summary,
       varianceCents: -summary.expectedCashCents,
     };
   }
@@ -610,10 +832,9 @@ class ScreenPresenter implements DailyCloseScreenPresenter {
     this.loadCalls += 1;
   }
   public destroy() {}
-  public setBusinessDate(value: string) {
+  public async openBusinessDate(value: string) {
     this.businessDates.push(value);
     this.patch({ businessDate: value });
-    return true;
   }
   public setCount(denominationCents: number, quantity: number) {
     this.counts.push({ denominationCents, quantity });
@@ -663,16 +884,21 @@ class ScreenPresenter implements DailyCloseScreenPresenter {
   public showStatus(statusCode: DailyCloseState["statusCode"]) {
     this.patch({ statusCode });
   }
-  public showCount() {
+  public startRecount() {
     this.patch({ activePane: "count" });
   }
-  public showHistory() {
+  public cancelRecount() {
     this.patch({ activePane: "history" });
   }
   public selectArchive(closeId: string) {
-    if (this.state.selectedArchive?.closeId === closeId) return;
+    this.patch({
+      selectedArchive:
+        this.state.archives.find((entry) => entry.closeId === closeId) ?? null,
+    });
   }
-  public async reprintSelected() {}
+  public async reprintSelected() {
+    this.reprintCalls += 1;
+  }
 
   /** 模拟保存 / 加载进行中。 */
   public setBusy(busy: boolean) {
@@ -745,12 +971,12 @@ function archive(): DailyCloseArchive {
     ].map((denominationCents) => ({
       denominationCents:
         denominationCents as DailyCloseArchive["denominations"][number]["denominationCents"],
-      quantity: 0,
-      subtotalCents: 0,
+      quantity: denominationCents === 500 ? 1 : 0,
+      subtotalCents: denominationCents === 500 ? 500 : 0,
     })),
-    notesSubtotalCents: 0,
+    notesSubtotalCents: 500,
     coinsSubtotalCents: 0,
-    countedCashCents: 0,
-    varianceCents: -1_000,
+    countedCashCents: 500,
+    varianceCents: -500,
   };
 }
