@@ -235,6 +235,35 @@
       "week": "周",
       "month": "月"
     },
+    "holidayAlign": {
+      "title": "按节日对比同期",
+      "compareDay": "同期 {{date}} {{weekday}}",
+      "compareRange": "同期 {{start}} 至 {{end}}",
+      "pairedDay": "去年 {{date}} {{weekday}}",
+      "notes": {
+        "lastYearHoliday": "去年{{holiday}}",
+        "collision": "去年是{{holiday}}",
+        "sameDay": "同为{{holiday}}当天",
+        "oneDayBefore": "同为{{holiday}}前 1 天",
+        "daysBefore": "同为{{holiday}}前 {{count}} 天",
+        "oneWeekBefore": "{{holiday}}前约 1 周",
+        "weeksBefore": "{{holiday}}前约 {{count}} 周",
+        "week": "按{{holiday}}倒推"
+      },
+      "holidays": {
+        "newYear": "元旦",
+        "australiaDay": "澳洲国庆",
+        "valentinesDay": "情人节",
+        "goodFriday": "耶稣受难日",
+        "easterSaturday": "复活节周六",
+        "easter": "复活节",
+        "easterMonday": "复活节周一",
+        "mothersDay": "母亲节",
+        "fathersDay": "父亲节",
+        "halloween": "万圣节",
+        "christmas": "圣诞节"
+      }
+    },
     "weekdaysShort": {
       "0": "周日",
       "1": "周一",

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { useHolidayAlignStore } from "./holiday-align-store";
 
 const directory = dirname(fileURLToPath(import.meta.url));
 const source = readFileSync(join(directory, "RevenueReportScreen.tsx"), "utf8");
@@ -19,7 +20,7 @@ assert.match(
 );
 assert.match(
   source,
-  /buildQuery\(period, cashierEnabledStoreCodes\)/,
+  /buildQuery\(period, cashierEnabledStoreCodes, holidayAligned\)/,
   "营业额排行、搜索、分店数与汇总必须来自收银启用范围内的服务端结果",
 );
 assert.match(
@@ -359,5 +360,25 @@ for (const field of [
   assert.ok(heroSource.includes(field), `全店汇总卡必须仍显示 ${field}`);
 }
 assert.doesNotMatch(source, /detailHorizontalScroll|detailHorizontalContent|minWidth: 500/, "明细抽屉卡片不再需要横向滚动");
+
+// ===== 按节日对比同期 =====
+assert.equal(useHolidayAlignStore.getState().enabledAccount, null, "节日对比开关必须默认关闭");
+assert.match(
+  hubSource,
+  /const holidayAligned = Boolean\(accountIdentity\) && holidayAlignedAccount === accountIdentity;/,
+  "离开报表页会重建页面，开关必须放在页面外的 store；按账号判断，换人登录仍是关闭",
+);
+assert.equal(
+  (hubSource.match(/holidayAligned=\{holidayAligned\}\s*onHolidayAlignedChange=\{setHolidayAligned\}/g) ?? []).length,
+  2,
+  "营业额与商品两个页签必须共用报表中心的同一个开关状态",
+);
+assert.match(source, /buildQuery\(period, detailBranchCodes, holidayAligned\)/, "分店明细必须与汇总使用同一个同期");
+assert.match(source, /mode !== "month" \? \(\s*<HolidayAlignRow/, "月视图不显示节日对比开关");
+assert.match(
+  detailRowSource,
+  /holidayAlignment && isDailyRow\(item\) \?[\s\S]*?getPairedCompareDate\(item\.date, detailParams\.startDate, detailParams\.compareStartDate\)/,
+  "打开开关后每日明细必须写明去年对应的日期",
+);
 
 console.log("revenue-report-screen-contract.test.ts: ok");
