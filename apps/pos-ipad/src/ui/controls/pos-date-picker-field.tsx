@@ -1,11 +1,13 @@
 import { MaterialCommunityIcons } from "@expo/vector-icons";
 import DateTimePicker, {
+  DateTimePickerAndroid,
   type DateTimePickerEvent,
 } from "@react-native-community/datetimepicker";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   Keyboard,
   Modal,
+  Platform,
   StyleSheet,
   Text,
   View,
@@ -96,11 +98,57 @@ export function PosDatePickerField({
   const [draftDate, setDraftDate] = useState<Date>(
     () => dateFromLocalKey(value) ?? new Date(),
   );
+  const androidPickerOpenRef = useRef(false);
   const displayValue = value ?? (allowClear ? text.anyDate : text.selectDate);
+
+  // 命令式打开的安卓系统日历不随组件卸载关闭；锁屏或登出时须主动收起，避免残留在屏幕上。
+  useEffect(
+    () => () => {
+      if (!androidPickerOpenRef.current) return;
+      androidPickerOpenRef.current = false;
+      // 应用退到后台、没有活动窗口时原生会 reject；此时已无需处理。
+      void DateTimePickerAndroid.dismiss("date").catch(() => undefined);
+    },
+    [],
+  );
+
+  const openAndroidPicker = (): void => {
+    androidPickerOpenRef.current = true;
+    DateTimePickerAndroid.open({
+      mode: "date",
+      negativeButton: { label: text.cancel },
+      ...(allowClear ? { neutralButton: { label: text.clear } } : {}),
+      onChange: (event, nextDate) => {
+        // 卸载时主动收起也会回调，此时不再上报。
+        if (!androidPickerOpenRef.current) return;
+        androidPickerOpenRef.current = false;
+        if (event.type === "neutralButtonPressed") {
+          onChange(null);
+        } else if (
+          event.type === "set" &&
+          nextDate &&
+          !Number.isNaN(nextDate.getTime())
+        ) {
+          onChange(localKeyFromDate(nextDate));
+        }
+      },
+      onError: () => {
+        androidPickerOpenRef.current = false;
+      },
+      positiveButton: { label: text.confirm },
+      testID: `${testID}-picker`,
+      value: dateFromLocalKey(value) ?? new Date(),
+    });
+  };
 
   const openPicker = (): void => {
     if (disabled) return;
     Keyboard.dismiss();
+    // 安卓没有内联日历，DateTimePicker 会另弹系统对话框；不能再套自有 Modal，否则两层弹窗重叠。
+    if (Platform.OS === "android") {
+      openAndroidPicker();
+      return;
+    }
     setDraftDate(dateFromLocalKey(value) ?? new Date());
     setOpen(true);
   };
