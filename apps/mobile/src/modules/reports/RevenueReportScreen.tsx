@@ -80,6 +80,8 @@ import {
   isRevenuePeriodAvailable,
   refreshRevenueDateSelection,
 } from "@/modules/reports/periods";
+import { HolidayAlignRow, useHolidayCompareText } from "@/modules/reports/HolidayAlignRow";
+import { getHolidayAlignment, getPairedCompareDate } from "@/modules/reports/holiday-alignment";
 import { formatMoney, formatWholeMoney } from "@/modules/reports/format";
 import { GROWTH_COLORS, formatGrowthRate, getGrowthTone } from "@/modules/reports/growth-rate";
 import { GrowthPill, REPORT_UI, RankBadge } from "@/modules/reports/report-card-parts";
@@ -137,6 +139,9 @@ interface RevenueReportScreenProps {
   onRefreshReport?: () => Promise<unknown>;
   freshnessLabel?: string;
   reportNavigationActionId?: number | null;
+  /** 「按节日对比同期」开关，两个报告页签共用，状态由报表中心持有。 */
+  holidayAligned: boolean;
+  onHolidayAlignedChange: (value: boolean) => void;
 }
 
 interface RevenueSummary {
@@ -152,14 +157,20 @@ interface RevenueSummary {
 // 分店排行改成卡片行后不再有列标题哨兵条目：每条数据自带「同期 / 客单数 / 客单价」标签。
 type SummaryListItem = { type: "branch"; row: BranchRevenueRow; rank: number };
 
-function buildQuery(period: RevenuePeriod, branchCodes: readonly string[]) {
+/** 日 / 周打开开关后的节日同期；月视图不按节日对齐，始终返回 null。 */
+function getRevenueHolidayAlignment(period: RevenuePeriod, holidayAligned: boolean) {
+  return holidayAligned && period.mode !== "month" ? getHolidayAlignment(period, period.mode) : null;
+}
+
+function buildQuery(period: RevenuePeriod, branchCodes: readonly string[], holidayAligned: boolean) {
   const compareMode =
     period.mode === "day"
       ? "lastYearSameWeekday"
       : period.mode === "week"
         ? "lastYearIsoWeek"
         : "lastYearSameMonth";
-  const comparePeriod = getCompareRevenuePeriod(period, compareMode);
+  const comparePeriod =
+    getRevenueHolidayAlignment(period, holidayAligned) ?? getCompareRevenuePeriod(period, compareMode);
   return {
     startDate: period.startDate,
     endDate: period.endDate,
@@ -545,6 +556,8 @@ export function RevenueReportScreen({
   onRefreshReport,
   freshnessLabel,
   reportNavigationActionId = null,
+  holidayAligned,
+  onHolidayAlignedChange,
 }: RevenueReportScreenProps) {
   const { t } = useAppTranslation("common");
   const insets = useSafeAreaInsets();
@@ -645,8 +658,12 @@ export function RevenueReportScreen({
     revenueLoadTimer.start(cacheState, "revenue");
   }, [revenueLoadTimer]);
   const queryParams = useMemo(
-    () => buildQuery(period, cashierEnabledStoreCodes),
-    [cashierEnabledStoreCodes, period],
+    () => buildQuery(period, cashierEnabledStoreCodes, holidayAligned),
+    [cashierEnabledStoreCodes, holidayAligned, period],
+  );
+  const holidayAlignment = useMemo(
+    () => getRevenueHolidayAlignment(period, holidayAligned),
+    [holidayAligned, period],
   );
   const summaryQueryKey = useMemo(
     () => ["reports", "revenue-summary", accountIdentity, cashierStoreScopeVersion, queryParams] as const,
@@ -858,8 +875,8 @@ export function RevenueReportScreen({
     [cashierEnabledStoreCodes, drilldown?.branch.branchCode],
   );
   const detailParams = useMemo(
-    () => buildQuery(period, detailBranchCodes),
-    [detailBranchCodes, period]
+    () => buildQuery(period, detailBranchCodes, holidayAligned),
+    [detailBranchCodes, holidayAligned, period]
   );
   const detailQueryEnabled =
     reportScopeValid
@@ -1375,6 +1392,7 @@ export function RevenueReportScreen({
     [rows],
   );
   const growthNewLabel = t("reports.metrics.newGrowth");
+  const holidayCompareText = useHolidayCompareText();
   const getWeekdayLabel = (weekday: number) => t(`reports.weekdaysShort.${weekday}`);
   // 日模式的日期框后面跟星期（周 / 月模式选的是区间，不显示）。
   const selectedWeekday = getDetailDateParts(selectedDate).weekday;
@@ -1502,6 +1520,14 @@ export function RevenueReportScreen({
             <TableText numeric style={[styles.muted, styles.detailAmountLeft]}>
               {`${compareLabel} ${compareText(formatWholeMoney, item.compareRevenue)}`}
             </TableText>
+            {/* 按节日倒推后星期几可能错开，逐日写明去年对应的是哪一天。 */}
+            {holidayAlignment && isDailyRow(item) ? (
+              <Text style={styles.detailPairedDay} numberOfLines={1}>
+                {holidayCompareText.pairedDayText(
+                  getPairedCompareDate(item.date, detailParams.startDate, detailParams.compareStartDate),
+                )}
+              </Text>
+            ) : null}
           </View>
           <View style={styles.detailGrowthColumn}>
             {inProgress && hourlyView ? (
@@ -1655,6 +1681,15 @@ export function RevenueReportScreen({
                   </Pressable>
                 </View>
               </View>
+              {/* 月视图不按节日对齐，整行不显示；开关状态保留，切回日 / 周仍有效。 */}
+              {mode !== "month" ? (
+                <HolidayAlignRow
+                  compare={{ startDate: queryParams.compareStartDate, endDate: queryParams.compareEndDate }}
+                  alignment={holidayAlignment}
+                  value={holidayAligned}
+                  onValueChange={onHolidayAlignedChange}
+                />
+              ) : null}
             </View>
 
             {/* 全店汇总提到顶部：打开页面第一眼就是总营业额（原先压在 28 家分店列表的最底部）。 */}
@@ -1824,6 +1859,11 @@ export function RevenueReportScreen({
               {t("reports.metrics.compare")} {queryParams.compareStartDate === queryParams.compareEndDate
                 ? queryParams.compareStartDate
                 : `${queryParams.compareStartDate} - ${queryParams.compareEndDate}`}
+              {holidayAlignment ? (
+                <Text variant="bodySmall" style={styles.detailHolidayNote}>
+                  {` · ${holidayCompareText.noteText(holidayAlignment.note)}`}
+                </Text>
+              ) : null}
             </Text>
             {freshnessLabel ? <Text variant="bodySmall" style={styles.positiveText}>{freshnessLabel}</Text> : null}
           </View>
@@ -2520,8 +2560,8 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   detailPeriodColumn: {
-    // 周/月抽屉保留完整日期（YYYY-MM-DD）和星期，所以定宽 78 不让它被压成省略号。
-    width: 78,
+    // 周/月抽屉保留完整日期（YYYY-MM-DD）和星期：粗体日期约 84 宽，窄于它会折行并把星期挤掉。
+    width: 90,
     flexShrink: 0,
   },
   detailAmountColumn: {
@@ -2640,6 +2680,16 @@ const styles = StyleSheet.create({
     flexWrap: "wrap",
     gap: 8,
     paddingBottom: 8,
+  },
+  detailHolidayNote: {
+    color: REPORT_UI.accent,
+    fontWeight: "600",
+  },
+  detailPairedDay: {
+    color: REPORT_UI.accent,
+    fontSize: 11.5,
+    lineHeight: 16,
+    fontVariant: ["tabular-nums"],
   },
   detailMetaText: {
     color: "#111827",
