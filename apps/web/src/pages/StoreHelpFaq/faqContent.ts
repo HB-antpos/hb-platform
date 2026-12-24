@@ -72,7 +72,7 @@ export const STORE_HELP_FAQ_COPY = {
     tabletMapTitle: 'Sale screen at a glance',
     tabletMapBody: 'Area numbers used below refer to this map. On a narrower iPad, some of the area 3 buttons are under “More” on the right.',
     mobileMapTitle: 'App at a glance',
-    mobileMapBody: 'Five bottom tabs, plus tool tiles grouped on Home.',
+    mobileMapBody: 'Bottom tabs, plus tool tiles grouped on Home.',
     posNote:
       'If you lack a permission, [d:Approval required|需要操作授权] appears. Ask a colleague who has it to scan their staff barcode. Use [k:中 / EN] at the top right to switch language.',
     tabletNote:
@@ -119,7 +119,7 @@ export const STORE_HELP_FAQ_COPY = {
     tabletMapTitle: '收银页速览',
     tabletMapBody: '下文提到的区域编号对应这里。较窄的 iPad 上，区域 ③ 的部分按钮收在右侧「更多」里。',
     mobileMapTitle: 'App 速览',
-    mobileMapBody: '底部 5 个标签 + 工作台按分组排列的功能磁贴。',
+    mobileMapBody: '底部标签 + 工作台按分组排列的功能磁贴。',
     posNote:
       '没有权限时会弹出 [d:Approval required|需要操作授权]，请有权限的同事扫他的员工码即可继续。界面右上角 [k:中 / EN] 可切换中英文。',
     tabletNote: '本页适用于安卓平板和 iPad 上的大屏收银 App。看不到某个功能，或弹出主管验证时，请找有权限的同事处理。',
@@ -192,15 +192,15 @@ export const STORE_HELP_FAQ_MAPS = {
       { title: { en: 'Operations & reports', zh: '运营与报表' }, tiles: [{ en: 'Reports', zh: '报表中心', hl: true }, { en: 'Daily closes', zh: '日结记录', hl: true }, { en: 'Employee operation logs', zh: '员工操作日志', hl: true }] },
       { title: { en: 'Staff & admin', zh: '人员与管理' }, tiles: [{ en: 'Staff', zh: '人员管理', hl: true }, { en: 'Install app', zh: 'App 安装', hl: true }, { en: 'Help', zh: '使用帮助', hl: true }] },
     ],
-    bottomTabs: { en: ['Home', 'Scan', 'Clock in', 'Reports', 'Me'], zh: ['工作台', '扫码查询', '打卡', '报表', '我的'] },
+    bottomTabs: { en: ['Home', 'Scan', 'Clock in', 'Chats', 'Reports', 'Me'], zh: ['工作台', '扫码查询', '打卡', '聊天', '报表', '我的'] },
     legend: {
       en: [
-        'Bottom tabs: Home, Scan, Clock in, Reports, Me (Clock in and Reports depend on permissions)',
+        'Bottom tabs: Home, Scan, Clock in, Chats, Reports, Me (Clock in, Chats and Reports depend on permissions)',
         'Home groups: Product purchasing, Product sales, Warehouse & purchasing, Operations & reports, Staff & admin',
         'Red outlines mark tiles used on this page (illustrative; tiles depend on your permissions)',
       ],
       zh: [
-        '底部标签：工作台、扫码查询、打卡、报表、我的（打卡、报表按权限显示）',
+        '底部标签：工作台、扫码查询、打卡、聊天、报表、我的（打卡、聊天、报表按权限显示）',
         '工作台分组：商品进货、商品销售、仓库与采购、运营与报表、人员与管理',
         '红框是本页用到的磁贴（示意，实际磁贴按权限显示）',
       ],

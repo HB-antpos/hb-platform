@@ -65,17 +65,17 @@ public sealed class HelpFaqTests : IDisposable
     {
         var plan = HelpFaqSeedImporter.Parse(HelpFaqSeedImporter.ReadEmbeddedSeedJson(), Now);
 
-        Assert.Equal(18, plan.Groups.Count);
+        Assert.Equal(19, plan.Groups.Count);
         Assert.Equal(6, plan.Groups.Count(g => g.Tab == HelpFaqTabs.Pos));
         Assert.Equal(7, plan.Groups.Count(g => g.Tab == HelpFaqTabs.Tablet));
-        Assert.Equal(5, plan.Groups.Count(g => g.Tab == HelpFaqTabs.Mobile));
-        Assert.Equal(78, plan.Questions.Count);
+        Assert.Equal(6, plan.Groups.Count(g => g.Tab == HelpFaqTabs.Mobile));
+        Assert.Equal(82, plan.Questions.Count);
 
         var groupGuids = plan.Groups.Select(g => g.GroupGUID).ToHashSet();
-        Assert.Equal(18, groupGuids.Count);
-        Assert.Equal(78, plan.Questions.Select(q => q.QuestionGUID).Distinct().Count());
+        Assert.Equal(19, groupGuids.Count);
+        Assert.Equal(82, plan.Questions.Select(q => q.QuestionGUID).Distinct().Count());
         // Code 即锚点：全局唯一。
-        Assert.Equal(78, plan.Questions.Select(q => q.Code).Distinct(StringComparer.OrdinalIgnoreCase).Count());
+        Assert.Equal(82, plan.Questions.Select(q => q.Code).Distinct(StringComparer.OrdinalIgnoreCase).Count());
 
         foreach (var group in plan.Groups)
         {

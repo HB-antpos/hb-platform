@@ -666,7 +666,8 @@
 
 .store-faq-phone-bar {
   display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
+  /* 6 个标签按文字宽度分列，等宽会把「扫码查询」挤成两行 */
+  grid-template-columns: repeat(6, auto);
   padding: 6px 0 8px;
   border-top: 1px solid var(--faq-line);
   background: #fff;

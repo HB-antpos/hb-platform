@@ -92,7 +92,7 @@ const countQuestions = (tab: StoreHelpFaqTab) => STORE_HELP_FAQ_GROUPS[tab].redu
 // 快照当前的题数（防止快照被误截断）；刷新快照后同步更新这几个数字
 assert.equal(countQuestions('pos'), 29)
 assert.equal(countQuestions('tablet'), 29)
-assert.equal(countQuestions('mobile'), 20)
+assert.equal(countQuestions('mobile'), 24)
 
 // 编号跨分组连续，过滤后保持原编号
 const posNumbering = buildStoreHelpFaqNumbering(STORE_HELP_FAQ_GROUPS.pos)
@@ -126,6 +126,9 @@ assert.equal(mobileNumbering.get('promotions-manage'), 15)
 assert.equal(mobileNumbering.get('promotion-not-applied'), 16)
 assert.equal(mobileNumbering.get('floating-button'), 19)
 assert.equal(mobileNumbering.get('app-download'), 20)
+// 对讲分组追加在移动端末尾，前面各题编号不变
+assert.equal(mobileNumbering.get('intercom-start'), 21)
+assert.equal(mobileNumbering.get('intercom-troubleshooting'), 24)
 
 // 搜索：中英按钮名都能命中，多词需全部命中，空词返回全部
 const refundHits = filterStoreHelpFaqGroups(STORE_HELP_FAQ_GROUPS.pos, '退款', 'zh').flatMap((group) => group.questions.map((question) => question.id))
@@ -173,6 +176,16 @@ const rosterEnHits = filterStoreHelpFaqGroups(STORE_HELP_FAQ_GROUPS.mobile, 'pub
 assert.ok(rosterEnHits.includes('roster-manage'))
 const rosterQuestion = STORE_HELP_FAQ_GROUPS.mobile.flatMap((group) => group.questions).find((question) => question.id === 'roster-manage')
 assert.deepEqual(rosterQuestion?.permissions, ['Attendance.Schedule.ViewStore', 'Attendance.Schedule.EditManagedStore'])
+// 对讲：中英关键词都能搜到 4 条；权限码与后端 Permissions.Chat 一致
+const intercomGroup = STORE_HELP_FAQ_GROUPS.mobile.find((group) => group.id === 'intercom')
+assert.ok(intercomGroup)
+for (const [query, language] of [['对讲', 'zh'], ['intercom', 'en']] as const) {
+  const intercomHits = filterStoreHelpFaqGroups(STORE_HELP_FAQ_GROUPS.mobile, query, language).flatMap((group) => group.questions.map((question) => question.id))
+  for (const question of intercomGroup.questions) assert.ok(intercomHits.includes(question.id), `搜「${query}」应命中 ${question.id}`)
+}
+for (const question of intercomGroup.questions) {
+  assert.deepEqual(question.permissions, ['Chat.Use', 'Chat.Intercom'])
+}
 const candyThemeHits = filterStoreHelpFaqGroups(STORE_HELP_FAQ_GROUPS.pos, '糖果紫', 'zh').flatMap((group) => group.questions.map((question) => question.id))
 assert.ok(candyThemeHits.includes('color-theme'))
 const scannerHits = filterStoreHelpFaqGroups(STORE_HELP_FAQ_GROUPS.pos, '扫码枪灵敏度', 'zh').flatMap((group) => group.questions.map((question) => question.id))
