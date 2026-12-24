@@ -648,6 +648,9 @@ public sealed class CartLine : ObservableObject
         }
 
         OnPropertyChanged(nameof(DiscountPercent));
+        // 中文注释：DiscountAmount 变化时的通知早于 _discountPercent 赋值，界面那时读到的仍是旧百分比；
+        // 百分比写入后必须再通知一次，金额舍入后没变、只有百分比变化的情况也靠这里刷新。
+        OnPropertyChanged(nameof(DiscountRateText));
     }
 
     private void ApplyCatalogDiscount()

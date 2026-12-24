@@ -738,6 +738,56 @@ public sealed class PosCartServiceTests
         Assert.Equal(27.45m, cart.ActualAmount);
     }
 
+    // 中文注释：界面只在收到通知时重读折扣文字；这里模拟绑定，断言最后一次通知读到的就是最新百分比。
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Discount_percent_change_notifies_latest_discount_rate_text(bool wholeOrder)
+    {
+        var cart = new PosCartService();
+        var line = cart.AddItem(CreateItem(price: 3.50m, discountRate: 0.4286m));
+        var boundText = line.DiscountRateText;
+        line.PropertyChanged += (_, args) =>
+        {
+            if (args.PropertyName == nameof(CartLine.DiscountRateText))
+            {
+                boundText = line.DiscountRateText;
+            }
+        };
+        Assert.Equal("-42.86%", boundText);
+
+        Assert.True(wholeOrder ? cart.SetOrderDiscountPercent(50m) : cart.SetLineDiscountPercent(line, 50m));
+
+        Assert.Equal(1.75m, line.DiscountAmount);
+        Assert.Equal("-50%", boundText);
+
+        // 中文注释：清除手工折扣后恢复目录折扣，界面文字也要跟着恢复。
+        Assert.True(cart.SetLineDiscountPercent(line, 0m));
+        Assert.Equal("-42.86%", boundText);
+    }
+
+    [Fact]
+    public void Discount_percent_change_notifies_rate_text_when_rounded_amount_is_unchanged()
+    {
+        var cart = new PosCartService();
+        var line = cart.AddItem(CreateItem(price: 0.10m));
+        Assert.True(cart.SetLineDiscountPercent(line, 10m));
+        var boundText = line.DiscountRateText;
+        line.PropertyChanged += (_, args) =>
+        {
+            if (args.PropertyName == nameof(CartLine.DiscountRateText))
+            {
+                boundText = line.DiscountRateText;
+            }
+        };
+
+        // 中文注释：10% 与 12% 都舍入为 1 分，金额不变时百分比仍要刷新。
+        Assert.True(cart.SetLineDiscountPercent(line, 12m));
+
+        Assert.Equal(0.01m, line.DiscountAmount);
+        Assert.Equal("-12%", boundText);
+    }
+
     [Fact]
     public void Line_edit_methods_reject_zero_quantity_and_unreasonable_discounts()
     {
