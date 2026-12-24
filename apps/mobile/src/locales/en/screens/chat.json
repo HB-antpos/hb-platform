@@ -626,6 +626,7 @@
   "direct": {
     "newTitle": "New message",
     "openCard": "Contact {{name}}",
+    "openChat": "Message {{name}}",
     "headOffice": "Head office",
     "storesAndMore": "{{store}} · {{count}} stores",
     "peopleCount": "{{count}} people",

@@ -219,6 +219,12 @@ test("菜单、底部页签、设备模式、审核模式的登记", () => {
   assert.ok(layout.includes("filterChatRoutes(") && layout.includes("useChatSession("), "外壳要筛掉不能用的群聊，并保持连接");
 });
 
+test("对讲按住说话：触摸只落在按钮外层，按下后换图标也收得到松手", () => {
+  const views = sources.find((source) => source.name === "intercom-views.tsx")?.code ?? "";
+  // RN 0.88 里，被按的视图在按住期间卸载，松手事件会丢，松开以后还在说。
+  assert.match(views, /responder\.panHandlers\)\}\s+pointerEvents="box-only"/);
+});
+
 test("路由参数不可信：不是 guid 的不拼进请求", () => {
   assert.equal(normalizeConversationId(ROOM_ID.toUpperCase()), ROOM_ID);
   assert.equal(normalizeConversationId([ROOM_ID]), ROOM_ID);
