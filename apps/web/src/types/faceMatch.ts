@@ -2,13 +2,23 @@
 // 约定：*Utc / *At 字段是带 Z 的 UTC ISO 字符串；日期（date）字段是 yyyy-MM-dd；响应里没有对象键、COS 地址、腾讯云凭据、PersonId、FaceId。
 
 export interface FaceMatchPermissionFlags {
+  /** FaceMatch.Manage：员工同意、登记照、审计（门店档案已改由 settingsManage 负责）。 */
   manage: boolean
+  /** StoreTraffic.View（客流统计已独立成 /pos-admin/store-traffic，本页不再有客流页签）。 */
   trafficView: boolean
   unwelcomeManage: boolean
   unwelcomeApprove: boolean
   unwelcomeReview: boolean
   /** 持有 FaceCapture.Images.View：可看「抓拍与比对」页签。老后端没有这个字段，归一化为 false。 */
   resultsView: boolean
+  /** FaceMatch.Settings.Manage：门店档案（运行模式、开关、阈值、合规记录）。老后端没有这个字段时回退为 manage。 */
+  settingsManage: boolean
+  /** 能看命中流 = Images.View / Hits.View / Review / Notify 任一（后端计算）。老后端没有这个字段时回退为 resultsView。 */
+  hitsView: boolean
+  /** FaceMatch.Unwelcome.Notify：接收命中通知 / 红色数字。老后端没有这个字段时回退为 unwelcomeReview。 */
+  hitsNotify: boolean
+  /** 能看名单参考照片 = Hits.View / Review / Notify 任一（只有 Images.View 不行）。老后端没有这个字段（也没有对应接口），归一化为 false。 */
+  referenceView: boolean
 }
 
 export interface FaceMatchConfig {
@@ -82,11 +92,18 @@ export interface FaceStoreProfileUpdateRequest {
    * null = 保持库里原值（后端语义，旧版 App 的保存不带这个字段；Web 只在输入当前不合法、仅做闸门检查时才会是 null，保存前一定先校验）。
    */
   unwelcomeAutoConfirmScore: number | null
+  /**
+   * 比对引擎：0 跟随系统配置、1 腾讯云、2 本地引擎。引擎决定这家店的人脸发往哪里。
+   * null = 保持库里原值（后端语义：员工 App 的保存不带这个字段；Web 只在读到不认识的值时才会是 null，绝不把它改写成别的引擎）。
+   */
+  engine: number | null
 }
 
 export interface FaceStoreProfile extends FaceStoreProfileUpdateRequest {
   /** 生效值：0 = 不自动确认；没有档案行或未设置时为默认 90。 */
   unwelcomeAutoConfirmScore: number
+  /** 库里的值；老后端没有这个字段时为 0（跟随系统配置）。 */
+  engine: number
   storeCode: string
   storeName: string | null
   /** 档案行是否已存在；不存在时其余字段是默认值。 */
@@ -109,6 +126,8 @@ export interface FaceStoreProfileListItem {
   staffExclusionEnabled: boolean
   trafficDedupEnabled: boolean
   unwelcomeListEnabled: boolean
+  /** 比对引擎：0 跟随系统配置、1 腾讯云、2 本地引擎。老后端没有这个字段，归一化为 0。 */
+  engine: number
   crossBorderReviewValid: boolean
   /** 合规记录警告条数（各 facet 警告之和）；> 0 时列表打红色「合规记录未齐」标记。老后端没有这个字段，归一化为 0。 */
   gateWarningCount: number
@@ -272,8 +291,15 @@ export interface FaceUnwelcomeEntry {
   expiringSoon: boolean
   daysToExpiry: number
   canApprove: boolean
-  /** 已撤回 / 已过期，但腾讯云人员或参考照片还没删除干净（后台会继续清理）。 */
+  /** 已撤回 / 已过期，但腾讯云人员或参考照片还没删除干净（后台会继续清理）。到期后保留期内有意留着照片的条目为 false。 */
   cleanupPending: boolean
+  /** 当前登录人此刻能否续期：服务端判定（持有批准权限，且条目生效中或到期后仍在保留期内），页面不按状态自己推断。 */
+  canRenew: boolean
+  /**
+   * 已到期条目的续期截止时刻（UTC）：只有「已到期、参考照片还留着等续期」的条目才有值，过了这个时刻照片被删、只能重新提交；
+   * 其余（待批准 / 生效中 / 已撤回 / 保留期已过）为 null。保留天数由服务端配置，页面不自己算。
+   */
+  renewableUntilUtc: string | null
 }
 
 /** 提交条目的入参；photos 以 multipart 重复字段 `photos` 上传，storeScope 以逗号拼接。 */
@@ -474,6 +500,14 @@ export interface FaceHitSummary {
 /** 命中图缩略图（POST /results/thumbnails 的一项，kind 固定为 hit）。 */
 export interface FaceHitThumbnail {
   taskId: string
+  /** ok / none / gone / denied；只有 ok 时 imageBase64 有值。 */
+  status: string
+  imageBase64: string | null
+}
+
+/** 名单条目缩略图（POST /unwelcome/entries/thumbnails 的一项，kind 固定为 entry）：条目第 1 张参考照片。 */
+export interface FaceEntryThumbnail {
+  entryId: string
   /** ok / none / gone / denied；只有 ok 时 imageBase64 有值。 */
   status: string
   imageBase64: string | null

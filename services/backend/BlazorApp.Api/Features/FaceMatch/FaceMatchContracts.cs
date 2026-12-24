@@ -144,6 +144,15 @@ public sealed record FaceStoreProfileDto
     /// <summary>名单命中自动确认阈值（生效值）：0 = 不自动确认；没有档案行或未设置时为默认 90。</summary>
     public decimal UnwelcomeAutoConfirmScore { get; init; } = BlazorApp.Shared.Models.FaceStoreProfile.DefaultUnwelcomeAutoConfirmScore;
 
+    /// <summary>比对引擎：0 跟随接收服务配置（默认）、1 腾讯云、2 本地引擎。</summary>
+    public int Engine { get; init; }
+
+    /// <summary>命中后员工 App 弹出两张照片。</summary>
+    public bool HitPhotoPhoneEnabled { get; init; }
+
+    /// <summary>命中后本店收银设备弹出两张照片。</summary>
+    public bool HitPhotoPosEnabled { get; init; }
+
     public string? AllowedSubjects { get; init; }
     public string? PiaReference { get; init; }
     public string? SignageInstalledOn { get; init; }
@@ -187,6 +196,10 @@ public sealed record FaceStoreProfileListItemDto
     public bool StaffExclusionEnabled { get; init; }
     public bool TrafficDedupEnabled { get; init; }
     public bool UnwelcomeListEnabled { get; init; }
+
+    /// <summary>比对引擎：0 跟随接收服务配置、1 腾讯云、2 本地引擎。</summary>
+    public int Engine { get; init; }
+
     public bool CrossBorderReviewValid { get; init; }
 
     /// <summary>
@@ -209,6 +222,18 @@ public sealed record FaceStoreProfileUpdateRequest
 
     /// <summary>名单命中自动确认阈值：省略 / null = 保持库里原值（旧版 App 的保存不带它）；0 = 关闭；50–100（最多两位小数）= 阈值。</summary>
     public decimal? UnwelcomeAutoConfirmScore { get; init; }
+
+    /// <summary>
+    /// 比对引擎：省略 / null = 保持库里原值（员工 App 与旧版页面的保存不带它，不能把它悄悄改回默认）；
+    /// 0 跟随接收服务配置、1 腾讯云、2 本地引擎。
+    /// </summary>
+    public int? Engine { get; init; }
+
+    /// <summary>命中后员工 App 弹照片：省略 / null = 保持库里原值（旧版页面的保存不带它）。</summary>
+    public bool? HitPhotoPhoneEnabled { get; init; }
+
+    /// <summary>命中后收银端弹照片：省略 / null = 保持库里原值；打开须补齐四项合规记录，否则 409。</summary>
+    public bool? HitPhotoPosEnabled { get; init; }
 
     public string? AllowedSubjects { get; init; }
     public string? PiaReference { get; init; }
@@ -753,9 +778,14 @@ public interface IFaceTrafficService
 {
     Task<FaceTrafficDto> GetTrafficAsync(string storeCode, string? from, string? to, FaceMatchActor actor, CancellationToken cancellationToken = default);
 
-    /// <summary>移动端客流总览：按周期（day / week / month）一次返回当期与对照期，口径（今天、周起点、对照期）全部由服务端按门店时区算。</summary>
+    /// <summary>
+    /// 移动端客流总览：按周期（day / week / month）一次返回当期与对照期，口径（今天、周起点、对照期）全部由服务端按门店时区算。
+    /// compare = lastWeek 时 day 的对照日为上周同一天，缺省为前一天。
+    /// includeSales 由控制器按营业额报表权限决定：为 true 时同一批日子 / 小时附带营业额与客单数。
+    /// </summary>
     Task<FaceTrafficOverviewDto> GetOverviewAsync(
-        string storeCode, string? period, string? anchor, FaceMatchActor actor, CancellationToken cancellationToken = default);
+        string storeCode, string? period, string? anchor, FaceMatchActor actor, string? compare = null, bool includeSales = false,
+        CancellationToken cancellationToken = default);
 
     Task<FaceMatchPageDto<FaceAuditItemDto>> ListAuditAsync(
         string? storeCode, string? action, DateTime? fromUtc, DateTime? toUtc, int page, int pageSize, CancellationToken cancellationToken = default);

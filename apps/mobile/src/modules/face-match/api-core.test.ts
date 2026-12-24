@@ -371,7 +371,11 @@ async function run() {
     }));
     const api = createFaceMatchApi(http);
     const detail = await api.getHitDetail(taskId);
-    assert.deepEqual(detail, { taskId, targetPhotoCount: 3 }, "只保留张数，姓名不进内存与缓存");
+    assert.deepEqual(
+      detail,
+      { taskId, targetPhotoCount: 3, photoAlertEnabled: false, mergedCount: 0, lastCapturedAtUtc: null, reviewedByName: null, reviewedAtUtc: null, posShown: false, posAcks: [] },
+      "收件人姓名不进内存与缓存；旧后端没有照片提醒字段时按没开处理",
+    );
     assert.equal(JSON.stringify(detail).includes("Alice"), false);
     assert.equal(calls[0].method, "get");
     assert.equal(calls[0].url, `/react/v1/face-match/results/hits/${taskId}/detail`);
