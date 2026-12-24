@@ -1,0 +1,161 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>营业额报告 · 日曲线对比弹窗 设计稿</title>
+<style>
+/* 色值、字号全部取自现有 styles.module.css / cumulative.module.css，不引入新色板 */
+*{box-sizing:border-box}
+body{margin:0;font-family:Inter,-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;color:#1d2b3a;background:#f4f6f8;font-size:12px;-webkit-font-smoothing:antialiased}
+button{font:inherit;cursor:pointer}
+.page{padding:16px;height:100vh;overflow:hidden}
+.page h1{margin:0;font-size:22px;color:#15385f;letter-spacing:-.02em;line-height:1.3}
+.page .sub{margin:4px 0 14px;color:#596d85}
+.card{border:1px solid #dce3eb;border-radius:8px;background:#fff;box-shadow:0 1px 2px rgb(26 49 75/5%)}
+.controls{padding:12px;margin-bottom:12px}
+.row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.date{height:32px;border:1px solid #d9d9d9;border-radius:8px;padding:0 12px;display:flex;align-items:center;gap:22px;font-size:14px}
+.seg{display:inline-flex;background:#f0f2f5;border-radius:7px;padding:2px}
+.seg button{border:0;background:none;padding:0 12px;height:28px;border-radius:5px;color:#475467;font-size:13px;white-space:nowrap}
+.seg button[aria-pressed=true]{background:#fff;color:#15385f;font-weight:650;box-shadow:0 1px 3px rgb(26 49 75/16%)}
+.sel{height:32px;border:1px solid #d0d8e2;border-radius:6px;background:#fff;padding:0 10px;display:inline-flex;align-items:center;gap:8px;font-size:13px;color:#1d2b3a;white-space:nowrap}
+.sel svg{color:#8a97a8}
+.status{display:flex;align-items:center;justify-content:space-between;margin:-2px 2px 8px;color:#596d85;font-size:11px;min-height:30px}
+.entry{height:30px;border:1px solid #9dbbe0;background:#fff;color:#0b4a9e;border-radius:6px;padding:0 12px;display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:650}
+.kpis{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-bottom:12px}
+.kpi{padding:14px 16px;min-height:132px}
+.kpi b{display:block;margin:8px 0 7px;font-size:28px;color:#15385f;line-height:1.2}
+.kpi label{color:#596d85;font-size:11px;font-weight:700}
+.kpi div{display:flex;justify-content:space-between;color:#596d85;font-size:11px;min-height:22px;align-items:center}
+.kpi small{color:#687d94;font-size:10px}
+.pill{padding:2px 6px;border-radius:4px;font-size:11px;font-weight:700;white-space:nowrap}
+.pos{color:#137333;background:#eaf6ed}.neg{color:#b42318;background:#fff0ed}.neu{color:#596d85;background:#eef2f6}
+.panelH{padding:12px 14px;border-bottom:1px solid #e5eaf0}.panelH h2{margin:0;font-size:15px;color:#15385f}.panelH p{margin:4px 0 0;color:#596d85}
+/* 弹窗 */
+.mask{position:fixed;inset:0;background:rgb(15 30 48/45%);display:flex;align-items:flex-start;justify-content:center;padding:28px 16px;overflow:auto}
+.modal{width:min(1160px,100%);background:#fff;border-radius:10px;box-shadow:0 16px 48px rgb(15 30 48/28%);font-variant-numeric:tabular-nums}
+.mh{display:flex;justify-content:space-between;gap:12px;padding:16px 20px 12px}
+.mh h2{margin:0;font-size:17px;color:#15385f;letter-spacing:-.02em}
+.mh p{margin:4px 0 0;color:#596d85;font-size:12px}
+.x{border:0;background:none;width:32px;height:32px;color:#596d85;border-radius:6px;flex:none}
+.tools{display:flex;gap:10px 12px;flex-wrap:wrap;align-items:center;padding:0 20px 12px}
+.tools .sp{flex:1}
+.hint{margin:0 20px 12px;padding:8px 12px;border-radius:6px;background:#fff8e6;border:1px solid #f3dfa6;color:#6b4e00;display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.hint button{border:0;background:none;color:#0b4a9e;font-weight:650;padding:0}
+.stats{display:grid;grid-template-columns:1.25fr 1fr 1fr 1.25fr;margin:0 20px;border-block:1px solid #e5eaf0}
+.stats>div{padding:12px 16px;border-left:1px solid #eef2f6;min-width:0}.stats>div:first-child{border:0;padding-left:0}
+.stats label{display:block;color:#596d85;font-size:11px}
+.stats b{font-size:19px;color:#15385f;letter-spacing:-.01em;margin-right:8px;font-variant-numeric:normal}
+.stats .v{display:flex;align-items:center;flex-wrap:wrap;margin:3px 0 2px}
+.stats small{color:#687d94;font-size:11px}
+.legend{display:flex;gap:4px 18px;flex-wrap:wrap;padding:12px 20px 0;color:#475467;font-size:11px}
+.legend span{display:inline-flex;gap:6px;align-items:center}
+.l1{width:18px;height:3px;border-radius:2px;background:#0f3d73}.l2{width:18px;border-top:2px dashed #8a97a8}.l3{width:14px;height:10px;background:#eef4fb}
+.chart{position:relative;margin:4px 20px 0}
+.chart svg{display:block;overflow:visible}
+.chart text{font-size:10px;fill:#687d94}
+.tip{position:absolute;width:214px;background:#fff;border:1px solid #cfd9e4;border-radius:7px;box-shadow:0 6px 18px rgb(26 49 75/16%);padding:6px 11px;pointer-events:none;font-size:12px}
+.tip h4{margin:0 0 2px;line-height:17px;font-size:12px;color:#15385f}
+.tip p{margin:0;display:grid;grid-template-columns:22px 1fr auto;align-items:center;color:#596d85;line-height:18px}
+.tip p b{color:#15385f}.tip .d{margin-top:3px;padding-top:3px;border-top:1px solid #eef2f6;font-weight:700}
+.foot{display:flex;gap:8px 22px;flex-wrap:wrap;align-items:center;margin-top:8px;padding:11px 20px;border-top:1px solid #e5eaf0;background:#f8fafb;border-radius:0 0 10px 10px;color:#596d85}
+.foot strong{color:#15385f}.foot .sp{flex:1}
+.tw{margin:12px 20px 14px;border:1px solid #e5eaf0;border-radius:6px;overflow:auto;max-height:430px}
+table{border-collapse:separate;border-spacing:0;width:100%;font-size:12px;min-width:820px}
+th,td{padding:0 12px;height:33px;text-align:right;border-bottom:1px solid #eef2f6;white-space:nowrap;color:#29425d}
+thead th{position:sticky;top:0;background:#f7f9fb;color:#536980;font-size:11px;height:34px}
+th:first-child,td:first-child,th:nth-child(2),td:nth-child(2){text-align:left}
+td b{color:#1d3d5e}td.m{color:#687d94}tr.we td{background:#f7fafd}tr.sum td{background:#f0f4f9;font-weight:700;position:sticky;bottom:0}
+.lnk{border:0;background:none;color:#0b4a9e;font-weight:650;padding:0}
+.demo{font-size:11px;color:#8a5a00;background:#fff3d1;border-radius:4px;padding:2px 7px;margin-left:8px;font-weight:600;letter-spacing:0;vertical-align:2px}
+@media(max-width:720px){.mask{padding:0}.modal{border-radius:0;min-height:100vh}.mh,.tools{padding-inline:14px}.hint,.chart,.stats,.tw{margin-inline:14px}.stats{grid-template-columns:1fr 1fr}.stats>div{padding:9px 0 9px 12px}.stats>div:nth-child(odd){border:0;padding-left:0}.stats>div:nth-child(n+3){border-top:1px solid #eef2f6}.legend,.foot{padding-inline:14px}.tools .sp,.foot .sp{display:none}.seg button{padding:0 10px}}
+</style></head><body><div id="app"></div>
+<script>
+const q=new URLSearchParams(location.search)
+const S={modal:q.get('modal')!=='0',metric:q.get('metric')||'rev',cum:q.get('cum')==='1',view:q.get('view')||'chart',mode:q.get('mode')||'ByDate',hover:q.has('hover')?+q.get('hover'):null,pin:q.has('pin')?+q.get('pin'):null}
+/* ---------- 示意数据：每日值为编造，仅区间合计与截图中的 Peninsula Fair 相同 ---------- */
+const DAY=864e5,WD=['周日','周一','周二','周三','周四','周五','周六']
+const iso=t=>new Date(t).toISOString().slice(0,10),N=24,T0=Date.UTC(2026,11,1),L0=Date.UTC(2025,11,1)
+const W=[1.02,.78,.8,.86,1.12,.98,1.36]
+const noise=(i,s)=>1+.09*Math.sin(i*2.7+s)+.05*Math.cos(i*5.1+s*2)
+const shape=(t,i,s)=>W[new Date(t).getUTCDay()]*(1+i*.032)*noise(i,s)
+function split(w,total){const k=total/w.reduce((a,b)=>a+b),r=w.map(v=>Math.round(v*k));r[8]+=total-r.reduce((a,b)=>a+b);return r}
+const cut=.6 // 今天只到 15:00
+const cw=[...Array(N)].map((_,i)=>shape(T0+i*DAY,i,1)*(i===N-1?cut:1)),lw=[...Array(N)].map((_,i)=>shape(L0+i*DAY,i,1.7)*(i===N-1?cut:1))
+const cur={rev:split(cw,141725),ord:split(cw.map((v,i)=>v*(1+.04*Math.sin(i*1.9))),9638)}
+const lyD={rev:split(lw,133756),ord:split(lw.map((v,i)=>v*(1+.04*Math.sin(i*2.3+1))),9536)}
+// 按周同比：整体后移一天，最后一天对应 2025-12-25（闭店，0）
+const full=a=>{const b=[...a];b[N-1]=Math.round(b[N-1]/cut);return[...b.slice(1),0]}
+const ly=()=>S.mode==='ByDate'?lyD:{rev:full(lyD.rev),ord:full(lyD.ord)}
+const lyT=i=>L0+(i+(S.mode==='ByDate'?0:1))*DAY
+/* ---------- 指标 ---------- */
+const acc=a=>{let s=0;return a.map(v=>s+=v)},sum=a=>a.reduce((x,y)=>x+y,0)
+const M={rev:'销售额',ord:'订单数',aov:'客单价'}
+const get=(o,m,c)=>{const r=c?acc(o.rev):o.rev,n=c?acc(o.ord):o.ord;return m==='rev'?r:m==='ord'?n:r.map((v,i)=>n[i]?v/n[i]:null)}
+const f=(v,m=S.metric)=>v==null?'—':m==='ord'?Math.round(v).toLocaleString('en-AU'):'$'+v.toLocaleString('en-AU',m==='aov'?{minimumFractionDigits:2,maximumFractionDigits:2}:{maximumFractionDigits:0})
+const sg=(v,m)=>v==null?'—':(v>0?'+':v<0?'−':'±')+f(Math.abs(v),m)
+const pc=(a,b)=>a==null||b==null?['—','neu']:b===0?['同期无销售','neu']:[((a/b-1)*100>0?'+':'')+((a/b-1)*100).toFixed(1)+'%',a>=b?'pos':'neg']
+const pill=(a,b)=>{const[t,c]=pc(a,b);return`<span class="pill ${c}">${t}</span>`}
+const icon='<svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M1.5 1.5v11h11"/><path d="M4 9l2.6-3.4 2.2 1.8L12 3.5"/></svg>'
+const chev='<svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M2 3.5l3 3 3-3"/></svg>'
+const seg=(k,o)=>`<div class="seg" role="group">${o.map(([v,l])=>`<button data-k="${k}" data-v="${v}" aria-pressed="${String(S[k])===String(v)}">${l}</button>`).join('')}</div>`
+function page(){const L=ly(),A=sum(cur.rev),B=sum(L.rev),oa=sum(cur.ord),ob=sum(L.ord);return`<div class="page"><h1>营业额报告</h1><p class="sub">关键业绩、门店排名与时段表现集中在一个决策视图。</p>
+<div class="card controls"><div class="row"><div class="date">2026-12-01 <span style="color:#b6c0cc">→</span> 2026-12-24</div><div class="seg">${['今天','昨天','本周','上周','本月','上月'].map(x=>`<button>${x}</button>`).join('')}</div><span style="flex:1"></span><span class="sel">${S.mode==='ByDate'?'按日期同比':'按周同比'} ${chev}</span></div><div style="margin-top:9px;color:#596d85">同期 ${iso(lyT(0))} — ${iso(lyT(N-1))}</div></div>
+<div class="status"><span>整页快照返回 747 ms</span><button class="entry" data-open>${icon}日曲线对比</button></div>
+<div class="kpis"><div class="card kpi"><label>销售额</label><b>$141,725</b><div>同期 ${f(B,'rev')} ${pill(A,B)}</div><small>Peninsula Fair · 今天截至 15:00</small></div><div class="card kpi"><label>订单数</label><b>9,638</b><div>同期 ${f(ob,'ord')} ${pill(oa,ob)}</div><small>Peninsula Fair · 今天截至 15:00</small></div><div class="card kpi"><label>客单价</label><b>$14.70</b><div>同期 ${f(B/ob,'aov')} ${pill(A/oa,B/ob)}</div><small>销售额 ÷ 订单数</small></div><div class="card kpi"><label>经营信号</label><b style="color:#137333">${pc(A,B)[0]}</b><div>订单同比 ${pc(oa,ob)[0]} · 客单价同比 ${pc(A/oa,B/ob)[0]}</div><small>已联动门店与时段数据</small></div></div>
+<div class="card"><div class="panelH"><h2>分店表现</h2><p>已选择 Peninsula Fair</p></div><div style="height:420px"></div></div></div>`}
+function nice(max,n=7){const t=max*1.08,g=10**Math.floor(Math.log10(t/n));for(const k of[1,2,2.5,5,10])if(t/(k*g)<=n)return{max:Math.ceil(t/(k*g))*k*g,step:k*g}}
+const ax=v=>S.metric==='ord'?v.toLocaleString('en-AU'):S.metric==='aov'?'$'+v:v===0?'$0':v>=1000?'$'+(v/1000)+'k':'$'+v
+function chart(w){
+ const L=ly(),a=get(cur,S.metric,S.cum),b=get(L,S.metric,S.cum).map((v,i)=>!S.cum&&!L.rev[i]?null:v),H=Math.max(180,Math.min(280,innerHeight-606)),gapH=40,D=92,ml=50,mr=S.cum&&w>700?104:14,top=20
+ const pw=w-ml-mr,band=pw/N,x=i=>ml+band*(i+.5),sc=nice(Math.max(...a,...b.map(v=>v||0))),y=v=>top+H-(v/sc.max)*H
+ const dTop=top+H+gapH+22,d=a.map((v,i)=>v==null||b[i]==null?null:v-b[i]),mx=Math.max(...d.map(v=>Math.abs(v||0))),zero=dTop+D/2,dh=v=>Math.abs(v)/mx*(D/2-4)
+ let s=''
+ for(let i=0;i<N;i++){const g=new Date(T0+i*DAY).getUTCDay();if(g===0||g===6)s+=`<rect x="${ml+band*i}" y="${top}" width="${band}" height="${H}" fill="#eef4fb"/><rect x="${ml+band*i}" y="${dTop}" width="${band}" height="${D}" fill="#eef4fb"/>`}
+ for(let v=0;v<=sc.max+1e-6;v+=sc.step)s+=`<line x1="${ml}" x2="${ml+pw}" y1="${y(v)}" y2="${y(v)}" stroke="${v?'#e3e9ef':'#c9d2dc'}"/><text x="${ml-8}" y="${y(v)+3}" text-anchor="end">${ax(+v.toFixed(2))}</text>`
+ const step=Math.ceil(36/band)
+ for(let i=0;i<N;i+=step){const t=T0+i*DAY,g=new Date(t).getUTCDay(),we=g===0||g===6;s+=`<text x="${x(i)}" y="${top+H+15}" text-anchor="middle" style="fill:${we?'#0b4a9e':'#596d85'}">${iso(t).slice(5)}</text><text x="${x(i)}" y="${top+H+28}" text-anchor="middle" style="fill:${we?'#0b4a9e':'#8492a3'}">${WD[g]}</text>`}
+ const P=(arr,n)=>{let p='',on=false;for(let i=0;i<n;i++){if(arr[i]==null){on=false;continue}p+=(on?'L':'M')+x(i).toFixed(1)+' '+y(arr[i]).toFixed(1);on=true}return p}
+ s+=`<path d="${P(b,N)}" fill="none" stroke="#8a97a8" stroke-width="2" stroke-dasharray="6 4" stroke-linejoin="round"/>`
+ s+=`<path d="${P(a,N-1)}" fill="none" stroke="#0f3d73" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/><path d="M${x(N-2)} ${y(a[N-2])}L${x(N-1)} ${y(a[N-1])}" stroke="#0f3d73" stroke-width="2" stroke-dasharray="3 3"/>`
+ s+=`<circle cx="${x(N-1)}" cy="${y(a[N-1])}" r="4" fill="#fff" stroke="#0f3d73" stroke-width="2"/>`
+ s+=`<text x="${ml+pw}" y="${top-7}" text-anchor="end" style="fill:#0b4a9e;font-weight:650">今天截至 15:00</text>`
+ if(S.cum&&w>700){let ya=y(a[N-1]),yb=y(b[N-1]);if(Math.abs(ya-yb)<17){const m=(ya+yb)/2,u=ya<=yb;ya=m+(u?-9:9);yb=m+(u?9:-9)}s+=`<text x="${ml+pw+4}" y="${ya+4}" style="fill:#15385f;font-size:11px;font-weight:700">本期 ${f(a[N-1])}</text><text x="${ml+pw+4}" y="${yb+4}" style="fill:#596d85;font-size:11px;font-weight:600">同期 ${f(b[N-1])}</text>`}
+ if(!S.cum){let p=0;a.forEach((v,i)=>{if(v>a[p])p=i});if(p!==S.hover)s+=`<text x="${x(p)}" y="${y(Math.max(a[p],b[p]||0))-9}" text-anchor="middle" style="fill:#15385f;font-size:11px;font-weight:700">${f(a[p])}</text>`}
+ // 下半：每日差额，与上图共用横轴
+ s+=`<text x="${ml}" y="${dTop-8}" style="fill:#475467;font-size:11px;font-weight:650">${S.cum?'累计差额':'每日差额'}（本期 − 同期）</text>`
+ s+=`<text x="${ml-8}" y="${zero-dh(mx)+7}" text-anchor="end">${sg(mx)}</text><text x="${ml-8}" y="${zero+3}" text-anchor="end">0</text><text x="${ml-8}" y="${zero+dh(mx)+1}" text-anchor="end">${sg(-mx)}</text>`
+ const bw=Math.min(24,band*.56)
+ d.forEach((v,i)=>{if(!v)return;const h=Math.max(2,dh(v)),r=Math.min(4,h),X=x(i)-bw/2,up=v>0;const op=S.hover!=null&&S.hover!==i?.55:1
+  s+=up?`<path opacity="${op}" fill="#16a34a" d="M${X} ${zero}V${zero-h+r}Q${X} ${zero-h} ${X+r} ${zero-h}H${X+bw-r}Q${X+bw} ${zero-h} ${X+bw} ${zero-h+r}V${zero}Z"/>`:`<path opacity="${op}" fill="#dc2626" d="M${X} ${zero}V${zero+h-r}Q${X} ${zero+h} ${X+r} ${zero+h}H${X+bw-r}Q${X+bw} ${zero+h} ${X+bw} ${zero+h-r}V${zero}Z"/>`})
+ s+=`<line x1="${ml}" x2="${ml+pw}" y1="${zero}" y2="${zero}" stroke="#c9d2dc"/>`
+ b.forEach((v,i)=>{if(v==null)s+=`<text x="${x(i)}" y="${top+H-20}" text-anchor="middle" style="fill:#596d85">同期</text><text x="${x(i)}" y="${top+H-8}" text-anchor="middle" style="fill:#596d85">无销售</text>`})
+ let tip=''
+ if(S.hover!=null){const i=S.hover,g=new Date(T0+i*DAY).getUTCDay(),lt=lyT(i),lg=new Date(lt).getUTCDay()
+  s+=`<line x1="${x(i)}" x2="${x(i)}" y1="${top}" y2="${top+H}" stroke="#1668dc" stroke-dasharray="3 3"/><line x1="${x(i)}" x2="${x(i)}" y1="${dTop}" y2="${dTop+D}" stroke="#1668dc" stroke-dasharray="3 3"/>`
+  if(b[i]!=null)s+=`<circle cx="${x(i)}" cy="${y(b[i])}" r="4" fill="#fff" stroke="#8a97a8" stroke-width="2"/>`
+  s+=`<circle cx="${x(i)}" cy="${y(a[i])}" r="4.5" fill="#0f3d73" stroke="#fff" stroke-width="2"/>`
+  const left=x(i)-230>ml?x(i)-226:Math.min(x(i)+12,w-216),TH=94
+  // 提示框优先放在曲线下方的空白处，放不下再放上方，避免盖住曲线
+  const inR=[...a,...b].filter((v,k)=>v!=null&&x(k%N)>left-20&&x(k%N)<left+234).map(y),tt=Math.max(...inR)<top+H-TH-6?top+H-TH-3:Math.min(...inR)>top+TH+14?top+4:top+H-TH-4
+  tip=`<div class="tip" style="left:${left}px;top:${tt}px"><h4>${iso(T0+i*DAY)} ${WD[g]}${S.cum?' · 累计至当日':''}</h4><p><i class="l1" style="width:14px"></i><span>本期</span><b>${f(a[i])}</b></p><p><i class="l2" style="width:14px"></i><span>同期 ${iso(lt).slice(5)} ${WD[lg]}</span><span>${f(b[i])}</span></p><p class="d" style="display:flex;justify-content:space-between;color:${d[i]==null?'#596d85':d[i]>=0?'#137333':'#b42318'}"><span>${sg(d[i])}</span><span>${pc(a[i],b[i])[0]}</span></p></div>`}
+ return`<svg width="${w}" height="${dTop+D+8}" data-ml="${ml}" data-band="${band}">${s}</svg>${tip}`}
+function table(){const L=ly();let r=''
+ for(let i=N-1;i>=0;i--){const g=new Date(T0+i*DAY).getUTCDay(),lt=lyT(i),A=cur.rev[i],B=L.rev[i],oa=cur.ord[i],ob=L.ord[i]
+ r+=`<tr class="${g%6===0?'we':''}"><td><b>${iso(T0+i*DAY)}</b> ${WD[g]}${i===N-1?' <span class="pill neu">截至 15:00</span>':''}</td><td class="m">${iso(lt)} ${WD[new Date(lt).getUTCDay()]}</td><td><b>${f(A,'rev')}</b></td><td class="m">${f(B,'rev')}</td><td>${sg(A-B,'rev')}</td><td>${pill(A,B)}</td><td><b>${f(oa,'ord')}</b> <span style="color:#687d94">/ ${f(ob,'ord')}</span></td><td><b>${f(A/oa,'aov')}</b> <span style="color:#687d94">/ ${ob?f(B/ob,'aov'):'—'}</span></td><td><button class="lnk">分时累计</button></td></tr>`}
+ const A=sum(cur.rev),B=sum(L.rev),oa=sum(cur.ord),ob=sum(L.ord)
+ return`<div class="tw"><table><thead><tr><th>日期</th><th>同期日期</th><th>销售额</th><th>同期</th><th>差额</th><th>同比</th><th>订单数 / 同期</th><th>客单价 / 同期</th><th>反查</th></tr></thead><tbody>${r}<tr class="sum"><td>合计 24 天</td><td></td><td>${f(A,'rev')}</td><td>${f(B,'rev')}</td><td>${sg(A-B,'rev')}</td><td>${pill(A,B)}</td><td>${f(oa,'ord')} / ${f(ob,'ord')}</td><td>${f(A/oa,'aov')} / ${f(B/ob,'aov')}</td><td></td></tr></tbody></table></div>`}
+function modal(){const L=ly(),m=S.metric,A=m==='aov'?sum(cur.rev)/sum(cur.ord):sum(cur[m]),B=m==='aov'?sum(L.rev)/sum(L.ord):sum(L[m])
+ const a=get(cur,m),b=get(L,m),d=a.map((v,i)=>b[i]?v-b[i]:null),up=d.filter(v=>v>0).length,dn=d.filter(v=>v<0).length,none=N-up-dn
+ let hi=0,lo=0;d.forEach((v,i)=>{if(v>(d[hi]??-1e9))hi=i;if(v!=null&&v<(d[lo]??1e9))lo=i})
+ const lab=i=>iso(T0+i*DAY).slice(5)+' '+WD[new Date(T0+i*DAY).getUTCDay()],pin=S.pin??N-1,by=S.mode==='ByDate'
+ return`<div class="mask"><div class="modal" role="dialog" aria-label="日曲线对比"><div class="mh"><div><h2>日曲线对比<span class="demo">示意数据</span></h2><p>本期 2026-12-01 — 2026-12-24　对比　同期 ${iso(lyT(0))} — ${iso(lyT(N-1))}</p></div><button class="x" aria-label="关闭"><svg width="14" height="14" viewBox="0 0 14 14" stroke="currentColor" stroke-width="1.6"><path d="M2 2l10 10M12 2L2 12"/></svg></button></div>
+ <div class="tools"><span class="sel">Peninsula Fair ${chev}</span>${S.view==='chart'?seg('metric',Object.entries(M))+seg('cum',[['false','每日'],['true','累计']]):''}<span class="sp"></span>${seg('mode',[['ByWeek','按周同比'],['ByDate','按日期同比']])}${seg('view',[['chart','曲线'],['table','明细表']])}</div>
+ ${by?`<div class="hint"><span>按日期同比时，两年同一天的星期差 1 天（今年 12-01 是周二，去年是周一），周末高峰会错开。</span><button data-k="mode" data-v="ByWeek">改用按周同比</button></div>`:`<div class="hint"><span>同期 2025-12-25 周四没有销售记录，12-24 这天不算单日同比；区间合计仍包含这一天。</span></div>`}
+ ${S.view==='table'?table():`<div class="stats"><div><label>${m==='aov'?'区间客单价':'区间合计'}</label><div class="v"><b>${f(A)}</b>${pill(A,B)}</div><small>同期 ${f(B)}，相差 ${sg(A-B)}</small></div><div><label>领先天数</label><div class="v"><b>${up} 天</b></div><small>落后 ${dn} 天${none?`，${none} 天无同期`:''}</small></div><div><label>领先最多</label><div class="v"><b>${sg(d[hi])}</b></div><small>${lab(hi)}</small></div><div><label>落后最多</label><div class="v"><b>${d[lo]<0?sg(d[lo]):'—'}</b></div><small>${lab(lo)}</small></div></div>
+ <div class="legend"><span><i class="l1"></i>本期</span><span><i class="l2"></i>同期</span><span><i class="l3"></i>本期周末</span></div><div class="chart" id="c"></div>`}
+ <div class="foot"><strong>${lab(pin)}${pin===N-1?'（截至 15:00）':''}</strong>${['rev','ord','aov'].map(k=>{const p=get(cur,k)[pin],o=get(L,k)[pin];return`<span>${M[k]} <strong>${f(p,k)}</strong> / ${f(o,k)}　${pill(p,o)}</span>`}).join('')}<span class="sp"></span><button class="entry">看这一天的分时累计</button></div></div></div>`}
+function draw(){document.getElementById('app').innerHTML=page()+(S.modal?modal():'');paint()}
+function paint(){const c=document.getElementById('c');if(!c)return;c.innerHTML=chart(c.clientWidth)}
+document.addEventListener('click',e=>{const b=e.target.closest('[data-k]');if(b){S[b.dataset.k]=b.dataset.k==='cum'?b.dataset.v==='true':b.dataset.v;return draw()}if(e.target.closest('[data-open]')){S.modal=true;return draw()}if(e.target.closest('.x')){S.modal=false;return draw()}if(e.target.closest('#c')&&S.hover!=null){S.pin=S.hover;draw()}})
+document.addEventListener('mousemove',e=>{const c=e.target.closest&&e.target.closest('#c');if(!c)return;const v=c.querySelector('svg'),i=Math.floor((e.clientX-c.getBoundingClientRect().left-v.dataset.ml)/v.dataset.band);const n=i>=0&&i<N?i:null;if(n!==S.hover){S.hover=n;paint()}})
+addEventListener('resize',paint);draw()
+</script></body></html>

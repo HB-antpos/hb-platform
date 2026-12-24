@@ -68,4 +68,10 @@ assert.match(styles, /:focus-visible/, '所有自定义交互必须有可见键�
 assert.match(styles, /prefers-reduced-motion/, '状态动效必须尊重减少动态偏好')
 assert.match(styles, /font-variant-numeric:\s*tabular-nums/, '金额与数量必须使用等宽数字')
 
+// 多日「日曲线对比」弹窗：与页面同一份快照、同一截止整点，合计才与卡片一致。
+assert.match(page, /weekly=\{aligned\}/, '日曲线必须用对齐后、未收窄分店的周层级')
+assert.match(page, /open=\{dailyCurveOpen && active && !selectedDate\}/, '保活页面失活或切到单日时必须关闭弹窗')
+assert.match(page, /rangeCutoffHour - getBranchShiftHours\(cutoffClock, code\)/, '弹窗换分店后截止整点必须还原成该店本地时间')
+assert.match(page, /onCompareChange=\{change => commitFilters\(/, '弹窗切换同比方式必须与页面共用同一状态')
+
 console.log('营业额页面请求、联动、可访问性与样式契约：通过')
