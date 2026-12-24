@@ -1305,6 +1305,7 @@ async function run() {
   assert.equal(adjustmentPreview.proposedSession.workedMinutes, 420);
   assert.equal(adjustmentPreview.workedMinutesDelta, 420);
   assert.equal(adjustmentPreview.candidateOvertimeMinutesDelta, 0);
+  assert.equal(adjustmentPreview.outsideScheduleMinutesDelta, 0);
 
   const createdAdjustment = await request(
     "POST",
@@ -2863,6 +2864,37 @@ async function run() {
   assert.equal(overtimePreview.proposedSession.lateOvertimeMinutes, 60);
   assert.equal(overtimePreview.proposedSession.candidateOvertimeMinutes, 90,
     "REV001 的 08:30/18:00 必须按 Brisbane 门店本地时间相对 09:00-17:00 计算加班");
+  assert.equal(overtimePreview.proposedSession.outsideScheduleMinutes, 90);
+
+  // 店长创建加班：选班次 → 预览 → 创建 → 修改 → 撤销，全程只动审核模式内存。
+  const overtimeBase = "/react/v1/attendance/managed/overtime";
+  const overtimeShifts = await overtimeRequest("GET", `${overtimeBase}/shifts?storeCode=REV001`);
+  assert.deepEqual(overtimeShifts.map((item: any) => item.suggestOvertime), [true, false]);
+  const { scheduleGuid } = overtimeShifts[0];
+  const managerPreview = await overtimeRequest("POST", `${overtimeBase}/preview`, { scheduleGuid, minutes: 60 });
+  assert.equal(managerPreview.exceedsPunch, true);
+  assert.equal(managerPreview.paidMinutesAfter - managerPreview.paidMinutesBefore, 60);
+  const overtimePayload = { scheduleGuid, minutes: 60, previewRevision: managerPreview.previewRevision };
+  await assert.rejects(() => overtimeRequest("POST", overtimeBase, overtimePayload), /REASON_REQUIRED/);
+  await assert.rejects(() => overtimeRequest("POST", `${overtimeBase}/preview`, { scheduleGuid, minutes: 241 }), /OVERTIME_LIMIT_EXCEEDED/);
+  const createdOvertime = await overtimeRequest("POST", overtimeBase, { ...overtimePayload, reason: "Late delivery" });
+  assert.equal(createdOvertime.status, "Approved");
+  const editPreview = await overtimeRequest("POST", `${overtimeBase}/preview`, { scheduleGuid, minutes: 240, replaceApprovalGuid: createdOvertime.approvalGuid });
+  const editedOvertime = await overtimeRequest("POST", overtimeBase, {
+    scheduleGuid,
+    minutes: 240,
+    reason: "Stocktake",
+    replaceApprovalGuid: createdOvertime.approvalGuid,
+    previewRevision: editPreview.previewRevision,
+  });
+  const readShift = async () => (await overtimeRequest("GET", `${overtimeBase}/shifts?storeCode=REV001&scheduleGuid=${scheduleGuid}`))[0];
+  let managedShift = await readShift();
+  assert.deepEqual(managedShift.overtimes.map((item: any) => item.minutes), [240], "修改是替换，不是再加一条");
+  assert.equal(managedShift.paidMinutes, 690);
+  await overtimeRequest("POST", `${overtimeBase}/revoke`, { approvalGuid: editedOvertime.approvalGuid });
+  managedShift = await readShift();
+  assert.deepEqual(managedShift.overtimes, []);
+  assert.equal(managedShift.paidMinutes, 450);
 
   resetIosReviewAppRouteState(dataStore);
   const resetCart = await request("GET", "/react/v1/store-order/cart/REV001");

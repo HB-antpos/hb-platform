@@ -111,7 +111,7 @@
       "finalClockOutStatusOnly": "最终下班：{{status}}",
       "onBreak": "休息中",
       "overtimeTitle": "加班",
-      "overtimeSummary": "原始 {{raw}} 分钟 · 候选 {{candidate}} 分钟 · 已批准 {{approved}} 分钟",
+      "overtimeSummary": "加班 {{approved}} 分钟",
       "statusWithDuration": "{{status}} {{duration}}",
       "duration": {
         "minutes": "{{minutes}} 分钟",
@@ -311,8 +311,7 @@
       }
     },
     "overtimeValidation": {
-      "outOfRange": "批准加班必须在 0 到候选分钟之间。",
-      "invalidIncrement": "批准加班必须为 15 分钟倍数。",
+      "outOfRange": "批准加班必须在 1 分钟到申请分钟之间。",
       "remarkRequired": "下调或拒绝加班时必须填写审核备注。"
     },
     "filterAll": "全部",
@@ -406,8 +405,8 @@
       "autoTime": "{{time}} 自动",
       "reasonLine": "原因：{{reason}}",
       "approve": "批准",
-      "overtimeCardLine": "比排班多 {{minutes}} 分钟，待定批准多少",
-      "overtimeApprovedLine": "候选 {{candidate}} 分钟，批准 {{approved}} 分钟",
+      "overtimeCardLine": "申请加班 {{minutes}} 分钟",
+      "overtimeApprovedLine": "申请 {{candidate}} 分钟，批准 {{approved}} 分钟",
       "openDetail": {
         "overtime": "看时间轴并审批",
         "missingClockOut": "填实际下班时间",
@@ -442,11 +441,9 @@
       "gapCountsAsMeal": "空档 {{minutes}} 分钟，算 1 次用餐",
       "statSchedule": "排班",
       "statWorked": "实际工时",
-      "statCandidate": "候选加班",
+      "statCandidate": "申请加班",
       "minutesValue": "{{minutes}} 分",
       "approveMinutesTitle": "批准分钟",
-      "overtimeSplit": "早到 {{early}} + 晚走 {{late}}，按 15 分取整",
-      "roundTo15": "按 15 分取整",
       "remarkWhenReduced": "备注（少于 {{minutes}} 分钟时必填）",
       "approveMinutes": "批准 {{minutes}} 分钟",
       "storeTime": "门店时间",
@@ -568,7 +565,10 @@
         "openDetailA11y": "查看 {{name}} 当天的打卡",
         "remarkOptional": "审核备注（选填）",
         "current": "本条"
-      }
+      },
+      "selfRequested": "店长申请",
+      "outsideSchedule": "打卡超出排班 {{minutes}} 分钟",
+      "overtimeStaleError": "这条加班审核已失效，列表已刷新"
     }
   },
   "holidayManagement": {
@@ -913,7 +913,6 @@
     "preview": "预览变化",
     "previewTitle": "保存前预览",
     "previewWorked": "工时：{{before}} → {{after}} 分钟（{{delta}}）",
-    "previewOvertime": "候选加班：{{before}} → {{after}} 分钟（{{delta}}）",
     "directApplyNotice": "此次保存将直接应用。",
     "pendingNotice": "提交后将等待店长审核。",
     "saveDirect": "保存并直接应用",
@@ -952,7 +951,8 @@
       "shiftChanged": "班次调整",
       "other": "其他"
     },
-    "tileTitle": "漏打卡？"
+    "tileTitle": "漏打卡？",
+    "previewOutside": "超出排班：{{delta}} 分钟（不计薪）"
   },
   "datePicker": {
     "selectDate": "选择日期",
@@ -1426,5 +1426,80 @@
     "nextShift": "下一个班 {{start}}–{{end}}",
     "nextShiftDraft": "草稿 · 店长发布后才算数",
     "nextShiftPublished": "已发布"
+  },
+  "managerOvertime": {
+    "notAllowed": "没有创建加班的权限",
+    "noStore": "请先选择门店",
+    "title": "创建加班",
+    "editTitle": "修改加班",
+    "detailTitle": "加班",
+    "legendUnpaid": "橙色是超出排班的部分：{{detail}}，没有计薪",
+    "legendCreated": "橙色是超出排班的部分：{{detail}}；已算加班 {{overtime}} 分钟",
+    "durationTitle": "加班时长",
+    "durationHint": "可自己填，最多 {{duration}}",
+    "durationInvalid": "请填 1 分钟到 {{duration}}",
+    "hoursUnit": "小时",
+    "minutesUnit": "分钟",
+    "duration": {
+      "minutes": "{{minutes}} 分钟",
+      "hours": "{{count}} 小时",
+      "hoursMinutes": "{{hours}} 小时 {{minutes}} 分钟"
+    },
+    "quick": {
+      "early": "早到 {{duration}}",
+      "late": "晚走 {{duration}}",
+      "total": "合计 {{duration}}",
+      "requested": "按申请 {{duration}}"
+    },
+    "reasonTitle": "原因（必填）",
+    "reasonPlaceholder": "例如：晚上到货，留下来收货",
+    "reason": "原因",
+    "paidHours": "计薪工时",
+    "exceedsPunch": "打卡只超出排班 {{minutes}} 分钟，填的加班比打卡多。确认无误可以继续。",
+    "effectiveHint": "创建后直接生效。周期提交前可以修改或撤销。",
+    "needsApprovalHint": "这是你自己的加班，提交后需要其他有权限的人批准才计薪。",
+    "create": "创建加班 {{duration}}",
+    "save": "保存为 {{duration}}",
+    "saveEmpty": "保存",
+    "submit": "提交审核 {{duration}}",
+    "saved": "加班已生效",
+    "savedPending": "已提交，等待审核",
+    "statusTitle": "状态",
+    "statusEffective": "已生效",
+    "statusPending": "待审核",
+    "statInSchedule": "排班内",
+    "statOvertime": "加班",
+    "statPaid": "计薪",
+    "createdBy": "创建人",
+    "legacyRecord": "旧规则下审核的加班，不能修改",
+    "edit": "修改",
+    "revoke": "撤销加班",
+    "revokeConfirmTitle": "撤销加班？",
+    "revokeConfirmMessage": "撤销后，这 {{duration}}加班不再计薪。",
+    "tagOutside": "超出排班 {{minutes}} 分钟，不计薪",
+    "tagOvertime": "加班 {{minutes}} 分钟",
+    "tagPending": "加班待审 {{minutes}} 分钟",
+    "picker": {
+      "employeeA11y": "选择员工",
+      "suggested": "超出排班",
+      "suggestedHint": "近 28 天打卡超出排班、还没有创建加班的班次。要给其他班次加，请先选员工。",
+      "employeeHint": "该员工近 28 天可以创建加班的班次。",
+      "suggestedEmpty": "近 28 天没有超出排班的班次",
+      "employeeEmpty": "没有可以创建加班的班次"
+    },
+    "errors": {
+      "reasonRequired": "请填写加班原因",
+      "reasonTooLong": "原因最多 300 字",
+      "invalidMinutes": "加班时长不正确",
+      "shiftNotFound": "找不到这个班次，可能已被修改",
+      "shiftIncomplete": "这个班次还没有完整的上下班打卡，不能创建加班",
+      "notEditable": "这条加班已经变动，请查看最新内容",
+      "limitExceeded": "这个班次的加班合计不能超过 4 小时",
+      "pendingExists": "这个班次已有一条待审核的加班",
+      "previewStale": "打卡或加班刚有变动，已重新计算，请核对后再提交",
+      "periodLocked": "这个周期已锁定，不能创建、修改或撤销加班",
+      "previewFailed": "暂时算不出计薪工时，请重试",
+      "revokeFailed": "撤销失败，请重试"
+    }
   }
 }
