@@ -17,7 +17,7 @@
     "test:ota-config": "node scripts/check-ota-config.js && npm run test:mobile-ota-update",
     "test:mobile-ota-update": "tsx src/modules/updates/mobile-ota-update-api.test.ts && tsx src/modules/updates/mobile-ota-update.test.ts && tsx src/modules/updates/mobile-ota-update-port.test.ts && tsx src/modules/updates/mobile-ota-update-runtime.test.ts && tsx src/modules/updates/app-update-mutual-exclusion.test.ts",
     "test:expo-updates-launcher-selection": "node --test scripts/test-expo-updates-launcher-selection.mjs",
-    "eas-build-pre-install": "node scripts/check-ios-review-build-config.mjs",
+    "eas-build-pre-install": "node scripts/check-ios-review-build-config.mjs && node scripts/check-play-store-build.mjs",
     "eas-build-post-install": "node scripts/prepare-android-google-services.mjs",
     "test:push-config": "node scripts/check-push-app-config.test.mjs && node scripts/prepare-android-google-services.test.mjs",
     "test:ios-review-build-config": "node scripts/check-ios-review-build-config.test.mjs",

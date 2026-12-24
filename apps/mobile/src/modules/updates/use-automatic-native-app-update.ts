@@ -69,6 +69,8 @@ async function getNativeAppBuildProfile() {
 }
 
 async function getNativeAppInstallerEnabled() {
+  // 商店版只能由 Google Play 更新。必须先看原生常量：热更新包的 extra 固定为「开启」，会盖掉构建时的配置。
+  if (HBAppInstaller?.selfUpdateSupported === false) return false;
   const Constants = await getExpoConstants();
   const value = Constants.expoConfig?.extra?.nativeAppInstallerEnabled;
   return value !== false && value !== "false" && value !== "0";
