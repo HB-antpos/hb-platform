@@ -3,7 +3,7 @@ import { isSameUser } from "./messages";
 import type { ChatMe, ConversationMember, DirectoryStore, DirectoryUser } from "./types";
 
 /**
- * 店长，不含总部。选人、拉人、发起私聊都只有自己管理的分店的人（服务端判断），
+ * 店长，不含总部。拉人只能拉自己管理的分店的人，私聊还能找同群的人（服务端判断），
  * 选人列表上也不写每个人是哪家店的。
  */
 export const isStoreManager = (me: Pick<ChatMe, "isAdmin" | "canManageMembers">): boolean => me.canManageMembers && !me.isAdmin;

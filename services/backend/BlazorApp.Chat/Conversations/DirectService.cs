@@ -16,7 +16,7 @@ public sealed class DirectService(
     private const string PlaceholderName = "direct";
 
     /// <summary>
-    /// 我能找的人。店员：同店的和同群的（公司公告群不算）；店长：自己管理的分店的，同群的不算；总部：所有人。
+    /// 我能找的人。店员：同店的和同群的；店长：自己管理的分店的和同群的；总部：所有人。公司公告群不算同群。
     /// 没开通群聊的也列出来并标明，免得以为是找不到。
     /// </summary>
     public async Task<IReadOnlyList<DirectPerson>> GetPeopleAsync(ChatUser user, CancellationToken cancellationToken)
@@ -51,7 +51,7 @@ public sealed class DirectService(
             {
                 var target = (await QueryPeopleAsync(connection, user, targetGuid, cancellationToken)).SingleOrDefault()
                     ?? throw ChatException.Forbidden(
-                        user.IsStoreManager ? "只能找自己管理的分店的人" : "只能找同店或同群的人，找别的店请总部帮忙");
+                        user.IsStoreManager ? "只能找自己管理的分店或同群的人，找别的店请总部帮忙" : "只能找同店或同群的人，找别的店请总部帮忙");
                 if (!target.CanMessage)
                 {
                     throw ChatException.Forbidden(DirectState.Describe(DirectBlocks.PeerNoAccess));
@@ -174,9 +174,9 @@ public sealed class DirectService(
             WHERE u.is_enabled AND u.user_guid <> $1 AND ($2::text IS NULL OR u.user_guid = $2)
               -- 只在几家店试用时，别的店的人连名字都不列。
               AND ($3::text[] IS NULL OR stores.codes && $3)
-              -- $4 总部不限；$5 店员是自己的分店，店长是自己管理的分店；$6 只有店员还能找同群的人。
+              -- $4 总部不限；$5 店员是自己的分店，店长是自己管理的分店。
               AND ($4 OR stores.codes && $5
-                   OR ($6 AND u.can_use AND EXISTS (
+                   OR (u.can_use AND EXISTS (
                        SELECT 1 FROM conversation_member mine
                        JOIN conversation c ON c.id = mine.conversation_id AND c.kind IN ('store', 'group') AND c.dissolved_at IS NULL
                        JOIN conversation_member theirs
@@ -186,7 +186,7 @@ public sealed class DirectService(
             """,
             [
                 user.UserGuid, targetGuid, user.DirectScope!.StoreCodes?.ToArray(), user.IsAdmin,
-                (user.IsStoreManager ? user.PrimaryStoreCodes : user.StoreCodes).ToArray(), !user.IsStoreManager,
+                (user.IsStoreManager ? user.PrimaryStoreCodes : user.StoreCodes).ToArray(),
             ],
             reader => new DirectPerson(
                 reader.GetString(0), reader.GetString(1), reader.GetBoolean(2), reader.GetBoolean(2) || reader.GetBoolean(3),

@@ -32,7 +32,7 @@ public sealed record ChatUser(
     /// <summary>店长及以上。别人不能关掉接收他的私聊消息。</summary>
     public bool IsManager => IsAdmin || CanManageMembers;
 
-    /// <summary>店长，不含总部。选人、拉人、发起私聊都只限 <see cref="PrimaryStoreCodes"/> 这几家店的人。</summary>
+    /// <summary>店长，不含总部。拉人只限 <see cref="PrimaryStoreCodes"/> 这几家店的人，私聊还能找同群的人。</summary>
     public bool IsStoreManager => CanManageMembers && !IsAdmin;
 
     /// <summary>能不能管这个门店群（群公告、禁言、撤回别人的消息）：总部都能管，店长只管自己的主分店。</summary>

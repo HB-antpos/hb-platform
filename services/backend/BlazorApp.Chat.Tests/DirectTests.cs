@@ -21,7 +21,7 @@ public sealed class DirectTests
     // ------------------------------------------------------------------ 谁能找谁
 
     [Fact]
-    public async Task 店员能找同店和同群的人_公告群不算_店长只能找自己管理分店的_总部能找所有人()
+    public async Task 店员能找同店和同群的人_公告群不算_店长能找管理分店的和同群的_总部能找所有人()
     {
         await using var scenario = await StartAsync();
 
@@ -40,12 +40,10 @@ public sealed class DirectTests
     }
 
     [Fact]
-    public async Task 店长发起私聊_管理的几家店都算_只能查看的店和同群的都不算()
+    public async Task 店长发起私聊_管理的几家店都算_只能查看的店不算_同群的可以()
     {
         await using var scenario = await StartAsync();
         await scenario.SyncAsync(ChatScenario.MultiStoreDirectory);
-        // 同在一个群也不行：店长的范围只看管理的分店。
-        await scenario.CreateGroupAsync("max", "mia", "uma", "noah");
         var max = scenario.As("max");
 
         Assert.Equal("ava eve liam mia noah zoe", await PeopleAsync(scenario, "max"));
@@ -59,11 +57,22 @@ public sealed class DirectTests
         await OpenAsync(scenario, "max", "liam");
         await OpenAsync(scenario, "max", "zoe");
 
+        // 同在一个群就能找，别店的人和总部也一样，但不告诉他 uma 是哪家店的；群解散了又不能。
+        var group = await scenario.CreateGroupAsync("max", "uma", "hq");
+        Assert.Equal("ava eve hq liam mia noah uma zoe", await PeopleAsync(scenario, "max"));
+        Assert.Empty(StoreNames(await PersonAsync(scenario, "max", "uma")));
+        await OpenAsync(scenario, "max", "uma");
+        // 能私聊不等于能拉人：拉人还是只限自己管理的分店。
+        var other = await scenario.CreateGroupAsync("max");
+        await max.FailAsync(
+            HttpMethod.Post, $"conversations/{other}/members", new { userGuids = new[] { "uma" } }, HttpStatusCode.Forbidden, "CHAT_FORBIDDEN");
+        Assert.Equal("eve hq max", await PeopleAsync(scenario, "uma"));
+        await scenario.As("hq").DeleteAsync($"conversations/{group}");
+        Assert.Equal("ava eve liam mia noah zoe", await PeopleAsync(scenario, "max"));
+
         // eve 还在 1003，但店长只拿得到自己管理的分店；总部照旧看得到全部。
         Assert.Equal(["Glendale"], StoreNames(await PersonAsync(scenario, "max", "eve")));
         Assert.Equal(["Bondi", "Glendale"], StoreNames(await PersonAsync(scenario, "hq", "eve")).Order());
-        // 店员照旧：同群的店长、别店的人都能找。
-        Assert.Equal("eve max mia noah", await PeopleAsync(scenario, "uma"));
     }
 
     [Fact]

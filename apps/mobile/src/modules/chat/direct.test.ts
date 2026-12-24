@@ -133,7 +133,7 @@ test("点头像能不能发消息：聊过的随时能进；名单没回来先�
   assert.equal(note("noAccess", MANAGER), "没开通群聊");
   // 店长和店员找不了的原因不一样，不能叫店长去「请店长帮忙」。
   assert.equal(note("outOfReach", STAFF), "只能找同店或同群的人。找别的店，请总部帮忙。");
-  assert.equal(note("outOfReach", MANAGER), "只能找自己管理的分店的人。");
+  assert.equal(note("outOfReach", MANAGER), "只能找自己管理的分店或同群的人。找别的店，请总部帮忙。");
   assert.notEqual(tEn(reachKeyOf(MANAGER)), reachKeyOf(MANAGER));
 });
 

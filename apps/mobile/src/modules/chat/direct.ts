@@ -46,7 +46,7 @@ export function messageStateOf(
   return people ? "outOfReach" : "ok";
 }
 
-/** 我只能找哪些人：店长是自己管理的分店，店员是同店和同群。 */
+/** 我只能找哪些人：店长是自己管理的分店和同群，店员是同店和同群。 */
 export const reachKeyOf = (me: Pick<ChatMe, "isAdmin" | "canManageMembers">): string =>
   isStoreManager(me) ? "direct.managedOnly" : "direct.outOfReach";
 

@@ -1,4 +1,4 @@
-// 发起私聊：点一个人就直接进聊天，没有「确定」。店员只列同店和同群的人；店长只列自己管理的分店的人，总部列所有人，都可以按分店筛。
+// 发起私聊：点一个人就直接进聊天，没有「确定」。店员只列同店和同群的人；店长只列自己管理的分店和同群的人，总部列所有人，都可以按分店筛。
 import { useMemo, useState } from "react";
 import { ActivityIndicator, FlatList, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useRouter } from "expo-router";
