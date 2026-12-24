@@ -331,6 +331,9 @@ function TalkButton({ phase, progress, blocked }: { phase: IntercomTalkPhase; pr
   return (
     <View
       {...(blocked ? {} : responder.panHandlers)}
+      // 触摸只落在这一层，不落在里面的图标和字上：按下后话筒会换成转圈，手指要是正按在话筒上，
+      // 被按的视图没了，松手的事件就丢了，松开以后还在说。
+      pointerEvents="box-only"
       accessible
       accessibilityRole="button"
       accessibilityLabel={t(blocked ? "intercom.panel.hold" : PHASE_LABELS[phase])}

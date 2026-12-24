@@ -3,7 +3,7 @@ import { useState, type ReactNode } from "react";
 import { Alert, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View } from "react-native";
 import { useRouter, type Href } from "expo-router";
 import { MaterialCommunityIcons } from "@expo/vector-icons";
-import { Button } from "react-native-paper";
+import { Button, Snackbar } from "react-native-paper";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { BusinessSheet } from "@/components/ui/BusinessSheet";
 import { useAppTranslation } from "@/shared/i18n/use-app-translation";
@@ -13,7 +13,7 @@ import { sortMembers } from "./directory";
 import { titleOf } from "./display";
 import { isConversationGone } from "./errors";
 import { GroupIconSheet } from "./group-icon-sheet";
-import { useChatCache, useMyGuid } from "./hooks";
+import { useCanDirect, useChatCache, useMyGuid } from "./hooks";
 import { IntercomSwitch } from "./intercom-views";
 import { ConversationPage, useAction } from "./manage-page";
 import { isSameUser } from "./messages";
@@ -21,6 +21,7 @@ import { buildChatAddMembersHref, buildChatMembersHref, CHAT_ROUTES, MAX_NAME_LE
 import { NoticeSheet } from "./translate-views";
 import type { ConversationDetail, ConversationSummary, MyConversationSettings } from "./types";
 import { ConversationAvatar, PersonAvatar } from "./ui";
+import { useNoAccessPeople, useOpenDirect } from "./use-direct";
 import { useRoomIntercom } from "./use-intercom";
 
 /** 首页只露几个人，其余点进去看。 */
@@ -40,6 +41,10 @@ function GroupInfo({ detail: { conversation, members, notice, permissions } }: {
   const { busy, run, toast } = useAction();
   const [editing, setEditing] = useState<"name" | "notice" | "icon" | null>(null);
   const intercom = useRoomIntercom(conversation);
+  // 点成员直接进私聊，和「全部成员」里一样。
+  const canDirect = useCanDirect();
+  const unreachable = useNoAccessPeople();
+  const { open: openDirect, errorKey, clearError } = useOpenDirect((href) => router.push(href));
 
   const { id, kind, isMember } = conversation;
   const isAnnouncement = kind === "announcement";
@@ -99,12 +104,25 @@ function GroupInfo({ detail: { conversation, members, notice, permissions } }: {
           <View style={styles.card}>
             {permissions.canAddMembers ? <Text style={[styles.hint, styles.cardHint]}>{t("info.memberHint")}</Text> : null}
             <View style={styles.people}>
-              {sortMembers(members).slice(0, SHOWN_MEMBERS).map((member) => (
-                <View key={member.userGuid} style={styles.person}>
-                  <PersonAvatar userGuid={member.userGuid} name={member.displayName} mine={isSameUser(member.userGuid, myGuid)} size={44} />
-                  <Text style={styles.personName} numberOfLines={1}>{member.displayName}</Text>
-                </View>
-              ))}
+              {sortMembers(members).slice(0, SHOWN_MEMBERS).map((member) => {
+                const mine = isSameUser(member.userGuid, myGuid);
+                const grey = !mine && unreachable.has(member.userGuid.toLowerCase());
+                const pressable = canDirect && !mine && !grey;
+                return (
+                  <Pressable
+                    key={member.userGuid}
+                    accessible={pressable}
+                    accessibilityRole={pressable ? "button" : undefined}
+                    accessibilityLabel={pressable ? t("direct.openChat", { name: member.displayName }) : undefined}
+                    disabled={!pressable}
+                    onPress={() => void openDirect(member.userGuid)}
+                    style={({ pressed }) => [styles.person, grey && styles.grey, pressed && styles.pressed]}
+                  >
+                    <PersonAvatar userGuid={member.userGuid} name={member.displayName} mine={mine} size={44} />
+                    <Text style={styles.personName} numberOfLines={1}>{member.displayName}</Text>
+                  </Pressable>
+                );
+              })}
               {permissions.canAddMembers ? (
                 <Pressable
                   accessibilityRole="button"
@@ -207,6 +225,7 @@ function GroupInfo({ detail: { conversation, members, notice, permissions } }: {
         )
       ) : null}
       {toast}
+      <Snackbar visible={errorKey !== null} duration={3000} onDismiss={clearError}>{errorKey ? t(errorKey) : ""}</Snackbar>
     </>
   );
 }
@@ -362,6 +381,7 @@ const styles = StyleSheet.create({
   link: { fontSize: 14, lineHeight: 20, fontWeight: "600", color: HB_COLORS.action },
   people: { flexDirection: "row", paddingHorizontal: HB_SPACING.xs, paddingVertical: HB_SPACING.sm },
   person: { width: `${100 / (SHOWN_MEMBERS + 1)}%`, alignItems: "center", gap: 4, paddingHorizontal: 2 },
+  grey: { opacity: 0.45 },
   personName: { maxWidth: "100%", fontSize: 12, lineHeight: 16, color: HB_COLORS.textSecondary },
   add: {
     width: 44,
