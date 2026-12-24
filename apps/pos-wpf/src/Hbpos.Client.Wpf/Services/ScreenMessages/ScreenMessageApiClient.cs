@@ -29,6 +29,8 @@ public interface IScreenMessageApiClient
 public sealed class ScreenMessageApiClient(HttpClient httpClient) : IScreenMessageApiClient
 {
     internal const string PendingPath = "api/v1/stores/current/screen-messages/pending";
+    /// <summary>告诉服务端本机会显示比对提醒的两张照片；没有这一项的旧版收不到这类消息。</summary>
+    internal const string CapabilitiesQuery = "?caps=face-hit";
     internal const string NotFoundErrorCode = "SCREEN_MESSAGE_NOT_FOUND";
 
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
@@ -40,10 +42,10 @@ public sealed class ScreenMessageApiClient(HttpClient httpClient) : IScreenMessa
         string? knownHash,
         CancellationToken cancellationToken = default)
     {
-        // 启动后第一次拉取指纹为空：不带参数，服务端一定回完整列表。
+        // 启动后第一次拉取指纹为空：不带指纹，服务端一定回完整列表。
         var query = string.IsNullOrWhiteSpace(knownHash)
-            ? string.Empty
-            : $"?knownHash={Uri.EscapeDataString(knownHash.Trim())}";
+            ? CapabilitiesQuery
+            : $"{CapabilitiesQuery}&knownHash={Uri.EscapeDataString(knownHash.Trim())}";
         using var response = await httpClient.GetAsync(PendingPath + query, cancellationToken);
         var envelope = await ReadEnvelopeAsync<PosScreenMessageSyncDto>(response, cancellationToken);
         EnsureSuccess(response, envelope);

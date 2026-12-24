@@ -29,6 +29,7 @@ public sealed class FaceMatchMaintenance(
     FaceUnwelcomeService unwelcomeService,
     INotificationPublisher notificationPublisher,
     IFaceMatchAudit audit,
+    FaceHitAlerts hitAlerts,
     TimeProvider timeProvider,
     ILogger<FaceMatchMaintenance> logger)
 {
@@ -54,7 +55,8 @@ public sealed class FaceMatchMaintenance(
     /// <summary>
     /// 命中任务自动确认（用户 2026-10-13 决定）：相似度达到或超过门店阈值（FaceStoreProfile.UnwelcomeAutoConfirmScore，
     /// 默认 90，0 = 关闭）的任务不再等人工复核，由系统直接标为 Confirmed（复核人记为 system，页面显示「自动确认」）。
-    /// 1. 只处理已经提示过店员（NotifiedAtUtc 非空）、仍待复核、没人判断过、命中图还在的任务——提示一定先发出去，自动确认只是替人结案；
+    /// 1. 只处理提示发出已满 30 分钟（<see cref="FaceHitAlerts.HandleWindow"/>，用户 2026-12-24 决定）、仍待复核、没人判断过、
+    ///    命中图还在的任务——先留时间给人判断，没人处理才替人结案；合并进来的命中不单独处理，跟随主任务的结论；
     /// 2. 条件更新（仍是 Pending 且没有复核人才写）：与人工复核并发时谁先写谁生效，不会覆盖人工结论；
     /// 3. 每个任务写一条审计（Result = auto:confirmed;min=阈值）；单条失败只记日志，下一轮重试；
     /// 4. 「已确认」只是任务状态：系统不会因此拒绝服务或通知警方。
@@ -64,10 +66,12 @@ public sealed class FaceMatchMaintenance(
     {
         var nowUtc = timeProvider.GetUtcNow().UtcDateTime;
         var pendingStatus = FaceMatchReviewStatus.Pending;
+        var notifiedBefore = nowUtc - FaceHitAlerts.HandleWindow;
         var tasks = await _db.Queryable<FaceMatchTask>()
             .Where(t => t.ReviewStatus == pendingStatus
                 && t.FirstReviewerId == null
-                && t.NotifiedAtUtc != null
+                && t.MergedIntoTaskId == null
+                && t.NotifiedAtUtc <= notifiedBefore
                 && t.ImageDeleteAtUtc > nowUtc)
             .OrderBy(t => t.CapturedAtUtc)
             .Take(BatchSize)
@@ -116,6 +120,7 @@ public sealed class FaceMatchMaintenance(
                 }
 
                 handled++;
+                await hitAlerts.OnConcludedAsync(task.TaskId, SystemActor.Name, cancellationToken);
                 await audit.WriteAsync(
                     SystemActor, FaceMatchAuditActions.TaskReview, task.StoreCode, task.TaskId,
                     $"auto:confirmed;min={threshold.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture)}",
@@ -636,11 +641,14 @@ public sealed class FaceMatchMaintenance(
 /// 2. 每条任务单独 try/catch，失败只记日志（不含内容）、下轮重试，不阻塞其他任务；
 /// 3. DedupeKey = unwelcome-hit:{TaskId}（撤回后同键不可再发，所以这里从不撤回）；
 /// 4. 文案固定且只用英文（用户 2026-10 的通知文案规则）："Possible match (similarity NN%). The score is not the probability that this is the same person; a reviewer must check it."，不含姓名与事件细节；
-/// 5. 没有接收人的任务在命中图到期前继续重试（也许稍后有人被授权）；已复核结束或图片已到期的任务直接标记已处理。
+/// 5. 没有接收人的任务在命中图到期前继续重试（也许稍后有人被授权）；已复核结束或图片已到期的任务直接标记已处理；
+/// 6. 离上一次拍到同一个人不超过 30 分钟的任务并入那一条，不再发通知（<see cref="FaceHitAlerts"/>）；
+/// 7. 门店打开了收银端照片时，先给本店收银设备生成照片提醒，再发手机通知；收银端失败不影响手机。
 /// </summary>
 public sealed class FaceHitNotifier(
     SqlSugarContext context,
     INotificationPublisher notificationPublisher,
+    FaceHitAlerts hitAlerts,
     TimeProvider timeProvider,
     ILogger<FaceHitNotifier> logger)
 {
@@ -673,7 +681,15 @@ public sealed class FaceHitNotifier(
             {
                 try
                 {
-                    var percent = (int)Math.Clamp(Math.Round(task.Score, MidpointRounding.AwayFromZero), 0, 100);
+                    // 按抓拍时间从早到晚逐条处理，所以同一批里后面的能并进前面刚提醒过的那条。
+                    if (await hitAlerts.FindMergeRootAsync(task, cancellationToken) is { } rootTaskId)
+                    {
+                        handled += await hitAlerts.MergeAsync(task, rootTaskId, cancellationToken) ? 1 : 0;
+                        continue;
+                    }
+
+                    await hitAlerts.ShowOnPosAsync(task, cancellationToken);
+                    var percent = FaceHitAlerts.ToPercent(task.Score);
                     var result = await notificationPublisher.PublishAsync(new NotificationPublishRequest
                     {
                         Type = AppNotificationTypes.FaceUnwelcomeHit,

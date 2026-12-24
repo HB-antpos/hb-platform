@@ -676,6 +676,125 @@ public sealed class ScreenMessageViewModelTests
         return bitmap;
     }
 
+    // ---- 名单比对提醒 ----
+
+    [Fact]
+    public async Task Face_hit_while_idle_shows_both_photos_and_never_offers_a_verdict()
+    {
+        var harness = new Harness();
+        var picture = CreatePicture();
+        harness.Service.ImageHandler = _ => Task.FromResult<ImageSource?>(picture);
+        harness.Service.EnqueueList(FaceHit("f1"));
+
+        await harness.ViewModel.PollAsync();
+
+        var vm = harness.ViewModel;
+        Assert.True(vm.IsCardVisible);
+        Assert.True(vm.IsFaceHit);
+        Assert.False(vm.IsPlainMessage);
+        Assert.Equal("疑似匹配，请核对照片", vm.TitleText);
+        Assert.Equal("发给本店全部收银设备", vm.SubtitleText);
+        Assert.Equal("相似度 97%", vm.SimilarityText);
+        Assert.Equal("12-09 14:07:48", vm.CaptureTimeText);
+        Assert.Equal("是不是同一个人，由店长在手机上判断", vm.FootNoteText);
+        Assert.Equal("确认后记录：Alice 在 POS_1013_0931 看到了", string.Concat(vm.AckNoticeSegments.Select(segment => segment.Text)));
+        Assert.Equal("ref", vm.ReferencePhoto?.Id);
+        Assert.Equal("cap", vm.CapturePhoto?.Id);
+        Assert.Same(picture, vm.CapturePhoto?.Source);
+
+        vm.OpenPhotoCommand.Execute(vm.CapturePhoto);
+        Assert.True(vm.IsImageViewerOpen);
+        Assert.Equal("cap", vm.CurrentImage?.Id);
+    }
+
+    [Fact]
+    public async Task Face_hit_during_a_sale_shows_neutral_text_and_does_not_download_the_photos()
+    {
+        var harness = new Harness();
+        harness.Shell.IsIdle = false;
+        harness.Service.EnqueueList(FaceHit("f1"));
+
+        await harness.ViewModel.PollAsync();
+
+        var vm = harness.ViewModel;
+        Assert.True(vm.IsStripVisible);
+        Assert.Equal("门店提醒", vm.StripTitleText);
+        Assert.Equal("14:07", vm.StripSenderText);
+        Assert.Equal("有一条提醒需要核对，方便时点开", vm.StripBodyText);
+        Assert.DoesNotContain("张图", vm.StripStatusText);
+        Assert.Equal("查看", vm.StripActionText);
+        Assert.False(vm.HasImages);
+        // 服务端每次读取都记一条「看过照片」：没显示就不能取。
+        Assert.Empty(harness.Service.ImageRequests);
+
+        vm.ExpandCommand.Execute(null);
+        Assert.True(vm.IsCardVisible);
+        Assert.Equal(["ref", "cap"], harness.Service.ImageRequests);
+
+        // 收起后照片立即从内存里丢掉。
+        vm.MinimizeCommand.Execute(null);
+        Assert.Empty(vm.Images);
+        Assert.Null(vm.CapturePhoto);
+        Assert.Null(vm.CurrentImage);
+    }
+
+    [Fact]
+    public async Task Face_hit_without_a_cashier_stays_a_strip_until_someone_signs_in()
+    {
+        var harness = new Harness();
+        harness.Shell.CurrentCashier = null;
+        harness.Service.EnqueueList(FaceHit("f1"));
+
+        await harness.ViewModel.PollAsync();
+
+        var vm = harness.ViewModel;
+        Assert.False(vm.IsCardVisible);
+        Assert.True(vm.IsStripVisible);
+        Assert.Equal("登录后查看", vm.StripActionText);
+        vm.ExpandCommand.Execute(null);
+        Assert.False(vm.IsCardVisible);
+        Assert.Empty(harness.Service.ImageRequests);
+
+        harness.Shell.CurrentCashier = new ScreenMessageCashier("C001", "Alice");
+        vm.Tick();
+        Assert.True(vm.IsCardVisible);
+        Assert.False(vm.IsStripVisible);
+    }
+
+    [Fact]
+    public async Task Face_hit_photo_that_failed_is_fetched_again_when_tapped()
+    {
+        var harness = new Harness();
+        harness.Service.EnqueueList(FaceHit("f1"));
+        await harness.ViewModel.PollAsync();
+        var vm = harness.ViewModel;
+        Assert.True(vm.ReferencePhoto?.IsFailed);
+
+        var picture = CreatePicture();
+        harness.Service.ImageHandler = _ => Task.FromResult<ImageSource?>(picture);
+        vm.OpenPhotoCommand.Execute(vm.ReferencePhoto);
+
+        Assert.Same(picture, vm.ReferencePhoto?.Source);
+        Assert.False(vm.IsImageViewerOpen);
+        Assert.Equal(["ref", "cap", "ref"], harness.Service.ImageRequests);
+    }
+
+    private static PosScreenMessageDto FaceHit(string id) => Message(id) with
+    {
+        Body = "Possible match. Please check the two photos.",
+        SenderName = "HB",
+        IsUrgent = true,
+        CreatedAtUtc = Now.AddSeconds(-10),
+        Kind = PosScreenMessageKinds.FaceHit,
+        ScorePercent = 97,
+        CapturedAtUtc = Now.AddSeconds(-12),
+        Images =
+        [
+            Image("ref") with { Role = PosScreenMessageImageRoles.Reference },
+            Image("cap") with { Role = PosScreenMessageImageRoles.Capture }
+        ]
+    };
+
     private sealed class Harness
     {
         public Harness(string cultureName = "zh-CN")

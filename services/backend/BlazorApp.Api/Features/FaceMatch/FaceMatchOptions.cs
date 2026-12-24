@@ -26,8 +26,24 @@ public sealed class FaceMatchOptions
     /// <summary>后台任务总开关（紧急停用用）；默认开启，但没有门店启用 / 没有管理凭据时各任务本身就是空转。</summary>
     public bool BackgroundEnabled { get; set; } = true;
 
-    /// <summary>后台任务节拍（秒）；小于 10 视为 10。</summary>
-    public int BackgroundTickSeconds { get; set; } = 60;
+    /// <summary>后台任务节拍（秒）；小于 10 视为 10。默认 10：命中提醒要尽快到手机和收银端，其它任务各有自己的间隔，不受影响。</summary>
+    public int BackgroundTickSeconds { get; set; } = 10;
+
+    /// <summary>收银端读取比对照片用的公开基址；必须来自配置，不能取请求 Host。</summary>
+    public string PosPhotoBaseUrl { get; set; } = DefaultPosPhotoBaseUrl;
+
+    public const string DefaultPosPhotoBaseUrl = "https://hotbargain.vip";
+
+    /// <summary>规范化后的基址（不带末尾斜杠）：必须是 https、没有路径与参数，否则用默认值。</summary>
+    public string ResolvePosPhotoBaseUrl() =>
+        Uri.TryCreate(PosPhotoBaseUrl?.Trim(), UriKind.Absolute, out var uri)
+        && uri.Scheme == Uri.UriSchemeHttps
+        && uri.AbsolutePath == "/"
+        && string.IsNullOrEmpty(uri.Query)
+        && string.IsNullOrEmpty(uri.Fragment)
+        && string.IsNullOrEmpty(uri.UserInfo)
+            ? uri.GetLeftPart(UriPartial.Authority)
+            : DefaultPosPhotoBaseUrl;
 }
 
 /// <summary>

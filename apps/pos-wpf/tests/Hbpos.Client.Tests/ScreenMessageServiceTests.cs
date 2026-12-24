@@ -56,7 +56,7 @@ public sealed class ScreenMessageServiceTests
         var request = Assert.Single(requests);
         Assert.Equal(HttpMethod.Get, request.Method);
         Assert.Equal("/api/v1/stores/current/screen-messages/pending", request.RequestUri?.AbsolutePath);
-        Assert.Equal(string.Empty, request.RequestUri?.Query);
+        Assert.Equal("?caps=face-hit", request.RequestUri?.Query);
         Assert.True(sync.Changed);
         Assert.Equal("abc123", sync.Hash);
         Assert.Equal(ServerTime, sync.ServerTimeUtc);
@@ -83,7 +83,7 @@ public sealed class ScreenMessageServiceTests
 
         var sync = await client.GetPendingAsync("abc123");
 
-        Assert.Equal("?knownHash=abc123", requested?.Query);
+        Assert.Equal("?caps=face-hit&knownHash=abc123", requested?.Query);
         Assert.False(sync.Changed);
         Assert.Null(sync.Messages);
     }

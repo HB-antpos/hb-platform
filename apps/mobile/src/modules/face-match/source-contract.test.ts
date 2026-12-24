@@ -196,20 +196,41 @@ function stripComments(source: string): string {
   for (const file of moduleFiles) {
     const code = stripComments(read(file));
     if (/fetchHitImage/.test(code)) {
-      assert.ok(/CaptureResultDetail\.tsx$|api-core\.ts$/.test(file), `${file} 不应读取命中图（只有详情在打开后按需读取）`);
+      assert.ok(/CaptureResultDetail\.tsx$|FaceHitAlertSheet\.tsx$|api-core\.ts$/.test(file), `${file} 不应读取命中图（只有详情和照片弹层在打开后按需读取）`);
     }
   }
   assert.ok(/scrubber\.wrap\(\(\) => faceMatchApi\.fetchHitImage\(/.test(detail), "命中图读取须经清理器");
   // 命中的名单参考照片：只有详情在打开后按需读取（经清理器、先问张数），需 referenceView；列表 / 钩子 / 其他页面都不碰
   for (const file of moduleFiles) {
     const code = stripComments(read(file));
-    if (/fetchHitReferenceImage|getHitDetail/.test(code)) {
-      assert.ok(/CaptureResultDetail\.tsx$|api-core\.ts$/.test(file), `${file} 不应读取命中参考照片（只有详情在打开后按需读取）`);
+    if (/fetchHitReferenceImage/.test(code)) {
+      assert.ok(/CaptureResultDetail\.tsx$|FaceHitAlertSheet\.tsx$|api-core\.ts$/.test(file), `${file} 不应读取命中参考照片（只有详情和照片弹层在打开后按需读取）`);
+    }
+    if (/getHitDetail/.test(code)) {
+      assert.ok(/CaptureResultDetail\.tsx$|FaceHitAlertHost\.tsx$|api-core\.ts$/.test(file), `${file} 不应读取命中详情`);
     }
   }
   assert.ok(/scrubber\.wrap\(\(\) => faceMatchApi\.fetchHitReferenceImage\(/.test(detail), "命中参考照片读取须经清理器");
   assert.ok(detail.includes("canViewHitReference(hasPermission)") && detail.includes("resolveHitReferenceTaskId("), "参考照片只给 referenceView（Hits.View / Review / Notify）");
   assert.ok(/targetPhotoCount <= 0\) return null/.test(detail), "参考照片张数为 0 时不请求、不显示");
+
+  // 照片弹层：与详情同一套约定；离开前台由宿主卸载，左边名单原始照片、右边当前抓拍，不显示姓名 / 类别 / 事件
+  {
+    const sheet = stripComments(sourceOf("FaceHitAlertSheet.tsx"));
+    const host = stripComments(sourceOf("FaceHitAlertHost.tsx"));
+    assert.ok(sheet.includes("source={{ uri: state.uri }}"));
+    assert.equal(/uri:\s*["'`]https?:/.test(sheet), false);
+    assert.ok(sheet.includes("createReviewImageScrubber()") && sheet.includes("scrubber.release()") && sheet.includes("session.dispose()"));
+    assert.ok(/scrubber\.wrap\(\(\) => faceMatchApi\.fetchHitImage\(/.test(sheet) && /scrubber\.wrap\(\(\) => faceMatchApi\.fetchHitReferenceImage\(/.test(sheet));
+    assert.ok(host.includes("if (!active || !enabled || !appActive) return null;"), "离开前台（含 inactive）当次渲染就卸载弹层");
+    assert.ok(host.includes("if (!detail.photoAlertEnabled) continue;"), "门店没开照片提醒不弹");
+    assert.equal(/<Image\b|useQuery|useMutation|useInfiniteQuery/.test(host) || /useQuery|useMutation|useInfiniteQuery/.test(sheet), false);
+    assert.equal(/displayName|recipients|categoryNote|evidenceRef|\.category\b|reviewedByName/.test(sheet + host), false);
+    assert.ok(sheet.indexOf('t("hitAlert.referenceTitle")') < sheet.indexOf('t("hitAlert.captureTitle")'), "左边是名单原始照片");
+    assert.equal(/<Modal\b/.test(sheet + host), false, "不用原生 Modal：iOS 上已有 Modal 时会弹不出来");
+    const shell = read(join(mobileRoot, "app/(shell)/_layout.tsx"));
+    assert.ok(shell.includes("<FaceHitAlertHost") && shell.includes('setAppActive(next === "active")'));
+  }
 
   // 名单条目「查看照片」（原图）：只有弹框在用户点开后按需读取（经清理器、关闭即丢弃）；卡片 / 列表 / 钩子都不读原图、不直接渲染图片。
   // 卡片头像只是 128px 缩略图：经 use-thumbnails 取、经 CaptureThumb 显示（见下面「条目卡片头像」一段）。
@@ -716,7 +737,7 @@ assert.equal(leaves(zh).length, leaves(en).length, "中英文键数量必须相�
 
 // 代码里用到的文案键
 const usedKeys = new Set<string>();
-const KEY_PREFIXES = /^(messages|states|tabs|hub|filters|disabled|errors|validation|unwelcome|form|photo|leave|review|settings|capture|timeline|hits|thumb|staffEnroll)\.[A-Za-z0-9_.]+$/;
+const KEY_PREFIXES = /^(messages|states|tabs|hub|filters|disabled|errors|validation|unwelcome|form|photo|leave|review|settings|capture|timeline|hits|hitAlert|thumb|staffEnroll)\.[A-Za-z0-9_.]+$/;
 for (const file of moduleFiles) {
   const code = stripComments(read(file));
   for (const match of code.matchAll(/["'`]([A-Za-z][A-Za-z0-9_.]*\.[A-Za-z0-9_.]+)["'`]/g)) {
@@ -727,7 +748,7 @@ for (const file of moduleFiles) {
 for (const kind of ["approve", "renew", "withdraw", "dispute"]) usedKeys.add(`unwelcome.${kind}.done`);
 for (const kind of ["notConfigured", "forbidden", "unauthorized", "gone", "missing", "failed"]) usedKeys.add(`review.imageErrors.${kind}`);
 for (const code of ["unsupportedType", "sourceTooLarge", "decodeFailed", "tooLarge", "tooMany"]) usedKeys.add(`photo.errors.${code}`);
-for (const key of ["evaluateMatch", "staffExclusionEnabled", "trafficDedupEnabled", "unwelcomeListEnabled"]) usedKeys.add(`settings.profile.fields.${key}`);
+for (const key of ["evaluateMatch", "staffExclusionEnabled", "trafficDedupEnabled", "unwelcomeListEnabled", "hitPhotoPhoneEnabled", "hitPhotoPosEnabled"]) usedKeys.add(`settings.profile.fields.${key}`);
 for (const code of FACE_MATCH_ERROR_CODES) usedKeys.add(`errors.codes.${code}`);
 for (const status of STATUS_ERROR_CODES) usedKeys.add(`errors.status.${status}`);
 for (const zone of PROFILE_TIME_ZONES) usedKeys.add(`settings.profile.timeZone.${zone}`);

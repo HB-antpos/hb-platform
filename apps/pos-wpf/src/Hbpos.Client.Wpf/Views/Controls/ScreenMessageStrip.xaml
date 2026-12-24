@@ -50,7 +50,7 @@
                                                  Margin="0,0,6,0"
                                                  VerticalAlignment="Center"
                                                  Foreground="White" />
-                        <TextBlock Text="{loc:Loc screenMessage.title}"
+                        <TextBlock Text="{Binding StripTitleText}"
                                    FontSize="14.5"
                                    FontWeight="Bold"
                                    Foreground="White"
@@ -91,7 +91,7 @@
                         CornerRadius="6"
                         Background="{DynamicResource PosInverseSurfaceBrush}"
                         VerticalAlignment="Center">
-                    <TextBlock Text="{loc:Loc screenMessage.strip.view}"
+                    <TextBlock Text="{Binding StripActionText}"
                                FontSize="13.5"
                                FontWeight="Bold"
                                Foreground="White"

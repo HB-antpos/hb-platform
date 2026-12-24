@@ -1,7 +1,7 @@
 // 门店人脸比对档案（手机只编辑一小部分字段）的纯逻辑。
 //
 // 关键约束：PUT /face-match/profiles/{storeCode} 是「整体替换」——请求体里没有的合规记录字段（PIA、告示日期、律师确认、
-// 跨境审查、培训日期、隐私联系人……）会被清空。所以请求体必须以服务端刚返回的档案为底，只覆盖手机可编辑的 8 个字段，
+// 跨境审查、培训日期、隐私联系人……）会被清空。所以请求体必须以服务端刚返回的档案为底，只覆盖手机可编辑的 10 个字段，
 // 其余 16 个字段原样带回（包括 null），绝不预填、不改写、不清空。
 import {
   ALLOWED_SUBJECTS_MAX_LENGTH,
@@ -16,13 +16,15 @@ import {
 import { normalizeText, type ValidationIssue } from "./entry-form";
 import type { FaceGateReport, FaceStoreProfile, FaceStoreProfileUpdateRequest } from "./types";
 
-/** 手机上可编辑的字段（运行模式 + 四个开关 + 命中自动确认阈值 + 允许拍摄对象 + 时区）。 */
+/** 手机上可编辑的字段（运行模式 + 六个开关 + 命中自动确认阈值 + 允许拍摄对象 + 时区）。 */
 export interface ProfileEditValues {
   mode: number;
   evaluateMatch: boolean;
   staffExclusionEnabled: boolean;
   trafficDedupEnabled: boolean;
   unwelcomeListEnabled: boolean;
+  hitPhotoPhoneEnabled: boolean;
+  hitPhotoPosEnabled: boolean;
   /** 输入框里的文本（避免数字输入框吞掉中间状态）：「0」= 不自动确认，否则 50–100、最多两位小数；空串 = 未填写（校验不通过）。 */
   unwelcomeAutoConfirmScore: string;
   /** 空串 = 未填写。 */
@@ -38,6 +40,8 @@ export const PROFILE_EDITABLE_FIELDS = [
   "staffExclusionEnabled",
   "trafficDedupEnabled",
   "unwelcomeListEnabled",
+  "hitPhotoPhoneEnabled",
+  "hitPhotoPosEnabled",
   "unwelcomeAutoConfirmScore",
   "allowedSubjects",
   "timeZoneId",
@@ -92,19 +96,23 @@ export function profileToEditValues(profile: FaceStoreProfile): ProfileEditValue
     staffExclusionEnabled: profile.staffExclusionEnabled,
     trafficDedupEnabled: profile.trafficDedupEnabled,
     unwelcomeListEnabled: profile.unwelcomeListEnabled,
+    hitPhotoPhoneEnabled: profile.hitPhotoPhoneEnabled,
+    hitPhotoPosEnabled: profile.hitPhotoPosEnabled,
     unwelcomeAutoConfirmScore: formatAutoConfirmScore(profile.unwelcomeAutoConfirmScore),
     allowedSubjects: profile.allowedSubjects ?? "",
     timeZoneId: profile.timeZoneId ?? "",
   };
 }
 
-/** 请求体里的全部字段名（24 个），用于测试「没有漏带、没有多带」。 */
+/** 请求体里的全部字段名（26 个），用于测试「没有漏带、没有多带」。 */
 export const PROFILE_REQUEST_KEYS = [
   "mode",
   "evaluateMatch",
   "staffExclusionEnabled",
   "trafficDedupEnabled",
   "unwelcomeListEnabled",
+  "hitPhotoPhoneEnabled",
+  "hitPhotoPosEnabled",
   "unwelcomeAutoConfirmScore",
   "allowedSubjects",
   "piaReference",
@@ -142,6 +150,8 @@ export function buildProfileUpdateRequest(
     staffExclusionEnabled: edits.staffExclusionEnabled,
     trafficDedupEnabled: edits.trafficDedupEnabled,
     unwelcomeListEnabled: edits.unwelcomeListEnabled,
+    hitPhotoPhoneEnabled: edits.hitPhotoPhoneEnabled,
+    hitPhotoPosEnabled: edits.hitPhotoPosEnabled,
     // 保存前已校验；万一文本不合法就发 null（服务端按「保持原值」处理），绝不把非法输入改写成别的数字。
     unwelcomeAutoConfirmScore: parseAutoConfirmScore(edits.unwelcomeAutoConfirmScore),
     allowedSubjects: normalizeText(edits.allowedSubjects),
@@ -181,6 +191,8 @@ export function isProfileDirty(profile: FaceStoreProfile, edits: ProfileEditValu
     original.staffExclusionEnabled !== edits.staffExclusionEnabled ||
     original.trafficDedupEnabled !== edits.trafficDedupEnabled ||
     original.unwelcomeListEnabled !== edits.unwelcomeListEnabled ||
+    original.hitPhotoPhoneEnabled !== edits.hitPhotoPhoneEnabled ||
+    original.hitPhotoPosEnabled !== edits.hitPhotoPosEnabled ||
     scoreChanged ||
     (normalizeText(original.allowedSubjects) ?? "") !== (normalizeText(edits.allowedSubjects) ?? "") ||
     original.timeZoneId !== edits.timeZoneId
@@ -245,6 +257,7 @@ export const GATE_FACET_LABEL_KEYS: Record<string, string> = {
   staffExclusion: "settings.gate.facets.staffExclusion",
   trafficDedup: "settings.gate.facets.trafficDedup",
   unwelcome: "settings.gate.facets.unwelcome",
+  posPhoto: "settings.gate.facets.posPhoto",
 };
 
 export interface GateRow {
@@ -279,12 +292,21 @@ export function countWarnings(rows: readonly GateRow[]): number {
   return rows.reduce((sum, row) => sum + row.warnings.length, 0);
 }
 
+const PROFILE_SWITCHES = [
+  "evaluateMatch",
+  "staffExclusionEnabled",
+  "trafficDedupEnabled",
+  "unwelcomeListEnabled",
+  "hitPhotoPhoneEnabled",
+  "hitPhotoPosEnabled",
+] as const;
+
 /** 本次保存相对服务端当前档案的变化摘要（用于保存前的确认框）。 */
 export interface ProfileChangeSummary {
   modeChanged: boolean;
   fromMode: number;
   toMode: number;
-  switchesChanged: ("evaluateMatch" | "staffExclusionEnabled" | "trafficDedupEnabled" | "unwelcomeListEnabled")[];
+  switchesChanged: (typeof PROFILE_SWITCHES)[number][];
   /** 切到 Match 或 Capture：会开始处理该店摄像机的真实抓拍，确认框要强调。 */
   startsProcessing: boolean;
   /** 命中自动确认阈值有改动：它决定哪些命中不再有人复核，确认框要写明「原值 → 新值」。没改（或文本不合法）为 null。 */
@@ -293,13 +315,12 @@ export interface ProfileChangeSummary {
 
 export function summarizeProfileChange(profile: FaceStoreProfile, edits: ProfileEditValues): ProfileChangeSummary {
   const original = profileToEditValues(profile);
-  const switches = ["evaluateMatch", "staffExclusionEnabled", "trafficDedupEnabled", "unwelcomeListEnabled"] as const;
   const nextScore = parseAutoConfirmScore(edits.unwelcomeAutoConfirmScore);
   return {
     modeChanged: original.mode !== edits.mode,
     fromMode: original.mode,
     toMode: edits.mode,
-    switchesChanged: switches.filter((key) => original[key] !== edits[key]),
+    switchesChanged: PROFILE_SWITCHES.filter((key) => original[key] !== edits[key]),
     startsProcessing:
       original.mode !== edits.mode && (edits.mode === PROFILE_MODE_CAPTURE || edits.mode === PROFILE_MODE_MATCH),
     autoConfirmChange:

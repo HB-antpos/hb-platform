@@ -17,6 +17,8 @@ export type ScreenMessageStripProps = Readonly<{
   ageMinutes: number;
   /** 点消息条任意位置：展开成大卡片。 */
   onExpand(): void;
+  /** 比对提醒但没人登录：提示条留着、点不开，登录后才显示照片。 */
+  signInRequired?: boolean;
 }>;
 
 /**
@@ -27,6 +29,7 @@ export type ScreenMessageStripProps = Readonly<{
 export function ScreenMessageStrip({
   ageMinutes,
   onExpand,
+  signInRequired = false,
   view,
 }: ScreenMessageStripProps) {
   usePosThemeVersion();
@@ -34,14 +37,21 @@ export function ScreenMessageStrip({
   // 没有 SafeAreaProvider 时（单独渲染、测试）取到 null，按 0 处理。
   const topInset = useContext(SafeAreaInsetsContext)?.top ?? 0;
   const { message } = view;
-  const body = toSingleLine(message.body);
+  // 比对提醒的提示条不写原因、不写照片张数：旁边可能站着顾客。
+  const isFaceHit = message.faceHit !== undefined;
+  const title = t(
+    isFaceHit ? "screenMessage.faceHit.stripTitle" : "screenMessage.title",
+  );
+  const body = isFaceHit
+    ? t("screenMessage.faceHit.stripBody")
+    : toSingleLine(message.body);
   const sentAt = formatScreenMessageClock(message.createdAtMs);
   const unconfirmed =
     ageMinutes < 1
       ? t("screenMessage.strip.unconfirmedJustNow")
       : t("screenMessage.strip.unconfirmed", { minutes: ageMinutes });
   const meta =
-    message.images.length > 0
+    !isFaceHit && message.images.length > 0
       ? `${t("screenMessage.strip.images", { count: message.images.length })} · ${unconfirmed}`
       : unconfirmed;
 
@@ -53,8 +63,9 @@ export function ScreenMessageStrip({
     >
       <PosPressable
         accessibilityHint={t("screenMessage.strip.hint")}
-        accessibilityLabel={`${t("screenMessage.title")}: ${body}`}
+        accessibilityLabel={`${title}: ${body}`}
         accessibilityRole="button"
+        disabled={signInRequired}
         focusable={false}
         onPress={onExpand}
         sound="navigate"
@@ -65,15 +76,21 @@ export function ScreenMessageStrip({
           <MaterialCommunityIcons
             accessible={false}
             color={posColors.onAccent}
-            name={message.isUrgent ? "alarm-light-outline" : "bullhorn-outline"}
+            name={
+              isFaceHit
+                ? "bell-outline"
+                : message.isUrgent
+                  ? "alarm-light-outline"
+                  : "bullhorn-outline"
+            }
             size={22}
           />
           <Text numberOfLines={1} style={styles.leadText}>
-            {t("screenMessage.title")}
+            {title}
           </Text>
         </View>
         <Text numberOfLines={1} style={styles.who} testID="screen-message-strip-who">
-          {`${message.senderName} ${sentAt}`}
+          {isFaceHit ? sentAt : `${message.senderName} ${sentAt}`}
         </Text>
         <Text numberOfLines={1} style={styles.body} testID="screen-message-strip-body">
           {body}
@@ -82,7 +99,13 @@ export function ScreenMessageStrip({
           {meta}
         </Text>
         <View style={styles.open}>
-          <Text style={styles.openText}>{t("screenMessage.strip.view")}</Text>
+          <Text style={styles.openText}>
+            {t(
+              signInRequired
+                ? "screenMessage.faceHit.signIn"
+                : "screenMessage.strip.view",
+            )}
+          </Text>
           <MaterialCommunityIcons
             accessible={false}
             color={posColors.onInverse}

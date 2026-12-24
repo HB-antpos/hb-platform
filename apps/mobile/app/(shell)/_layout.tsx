@@ -26,6 +26,7 @@ import { AppNavigationAccessProvider } from "@/modules/navigation/access-context
 import { FACE_HUB_ROUTE_NAME, shouldFetchFaceHitUnread } from "@/modules/navigation/face-hub";
 import { FACE_HIT_NOTIFICATION_TYPE, faceHitUnreadQueryKey } from "@/modules/face-match/hit-unread";
 import { FACE_MATCH_PERMISSIONS } from "@/modules/face-match/constants";
+import { FaceHitAlertHost } from "@/modules/face-match/FaceHitAlertHost";
 import { getUnreadCount } from "@/modules/notifications/api";
 import { fetchLogBadgeSummary } from "@/modules/legacy-employee-logs/api";
 import { legacyLogBadgeQueryKey, resolveLogBadgeLevel, shouldFetchLogBadge } from "@/modules/legacy-employee-logs/badge";
@@ -732,6 +733,14 @@ export default function ShellLayout() {
         />
         {/* 对讲：打完上班卡弹一次「开启对讲」，在哪个页面都能弹。没有对讲的包、没有群聊权限时什么都不画。 */}
         <IntercomPrompt />
+        {/* 名单比对成功：弹出「名单原始照片 / 当前抓拍照片」。换账号时按 key 重建，不带走上一个人的照片。 */}
+        <FaceHitAlertHost
+          key={userGuid ?? "none"}
+          enabled={faceHitUnreadEnabled}
+          appActive={appActive}
+          unreadCount={faceHitUnreadQuery.data ?? 0}
+          unreadSignal={faceHitUnreadQuery.dataUpdatedAt}
+        />
         {/* 多账号：账号切换器 / 重新登录面板 / 切换中遮罩；放在最后盖住底部导航栏，切换期间挡住所有操作。 */}
         <AccountSwitchHost />
       </View>

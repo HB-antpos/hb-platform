@@ -449,6 +449,7 @@ builder.Services.AddRateLimiter(MinorGuardianRateLimits.Configure);
 builder.Services.AddRateLimiter(PasswordResetRateLimits.Configure);
 // 客人在线小票匿名接口按可信 IP 限流（挡令牌枚举）。
 builder.Services.AddRateLimiter(PosReceiptRateLimits.Configure);
+builder.Services.AddRateLimiter(PosMessagePhotoRateLimits.Configure);
 builder.Services.AddRateLimiter(NetworkDiagnosticsRateLimits.Configure);
 builder.Services.AddRateLimiter(BrowserExtensionCaptureRateLimits.Configure);
 // 设备管家登记接口不带凭据，按可信客户端 IP 限流（挡开通码穷举）。
@@ -1417,6 +1418,7 @@ builder.Services.AddScoped<
     BlazorApp.Api.Features.FaceMatch.IFaceThumbnailService,
     BlazorApp.Api.Features.FaceMatch.FaceThumbnailService
 >();
+builder.Services.AddScoped<BlazorApp.Api.Features.FaceMatch.FaceHitAlerts>();
 builder.Services.AddScoped<BlazorApp.Api.Features.FaceMatch.FaceMatchMaintenance>();
 // 本地人脸特征库同步（docs/plans/2026-12-03-face-match-aws-self-hosted.md）：把名单库 / 员工库定期核对到人脸接收服务本机。
 // 没配 FaceMatch:Local:BaseUrl 与 AdminKey 时不发任何请求。请求带签名、不跟随重定向；放一个人要在对端算特征，时限两分钟。

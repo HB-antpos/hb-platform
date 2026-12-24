@@ -167,6 +167,7 @@ internal sealed class SchemaMigrationCoordinator
     internal const string AttendanceManagerOvertimeMigrationId = "20261222.001-attendance-manager-overtime";
     internal const string StoreLocationMigrationId = "20261222.002-store-location";
     internal const string ProductCaseCodeMigrationId = "20261223.001-product-case-code";
+    internal const string FaceHitPhotoAlertMigrationId = "20261224.001-face-hit-photo-alert";
     internal const string PosmMigrationId = "20260827.001-hbweb-posm-baseline";
     internal const string MobileDeviceActivationMigrationId =
         "20260831.001-mobile-device-activation";
@@ -718,6 +719,11 @@ internal sealed class SchemaMigrationCoordinator
             ProductCaseCodeMigrationId,
             static (runtime, cancellationToken) =>
                 runtime.ApplyProductCaseCodeAsync(cancellationToken)
+        ),
+        new(
+            FaceHitPhotoAlertMigrationId,
+            static (runtime, cancellationToken) =>
+                runtime.ApplyFaceHitPhotoAlertAsync(cancellationToken)
         ),
     ];
 

@@ -645,6 +645,70 @@ public sealed class ScreenMessageServiceTests
     }
 
     [Fact]
+    public async Task 名单比对提醒_只下发给声明支持的收银端_带相似度与两张照片各是什么_普通消息不受影响()
+    {
+        var harness = new Harness();
+        harness.Repository.Add(Message("hit", createdMinutesAgo: 2, isUrgent: true));
+        harness.Repository.Add(Message("normal", createdMinutesAgo: 1));
+        harness.Repository.FaceHits.Add(new ScreenMessageFaceHitRow("hit", 97, Now.AddMinutes(-3).UtcDateTime));
+        harness.Repository.Images.Add(new ScreenMessageImageRow("img-cap", "hit", "https://hb.example/c", null, null, 1));
+        harness.Repository.Images.Add(new ScreenMessageImageRow("img-ref", "hit", "https://hb.example/r", null, null, 0));
+        harness.Repository.Images.Add(new ScreenMessageImageRow("img-n", "normal", "https://cos.example/n", null, null, 0));
+
+        var old = await harness.Service.GetPendingAsync(Store, Device, DeviceSystems.Windows, null, CancellationToken.None);
+        Assert.Equal(["normal"], old.Messages!.Select(message => message.Id));
+        // 没下发就不能写「已下发」回执。
+        Assert.Null(harness.Repository.Receipt("hit", Device));
+
+        var sync = await harness.Service.GetPendingAsync(
+            Store, Device, DeviceSystems.Windows, null, CancellationToken.None, supportsFaceHit: true);
+        var hit = sync.Messages![0];
+        Assert.Equal((PosScreenMessageKinds.FaceHit, 97, Now.AddMinutes(-3)), (hit.Kind, hit.ScorePercent, hit.CapturedAtUtc));
+        Assert.Equal(["reference", "capture"], hit.Images.Select(image => image.Role));
+        var normal = sync.Messages[1];
+        Assert.Null(normal.Kind);
+        Assert.Null(normal.Images[0].Role);
+    }
+
+    [Fact]
+    public async Task 名单比对提醒_不占旧版收银端的十条名额()
+    {
+        var harness = new Harness();
+        for (var index = 0; index < ScreenMessageService.MaximumMessages; index++)
+        {
+            harness.Repository.Add(Message($"hit-{index}", createdMinutesAgo: 60 - index));
+            harness.Repository.FaceHits.Add(new ScreenMessageFaceHitRow($"hit-{index}", 95, Now.UtcDateTime));
+        }
+
+        harness.Repository.Add(Message("normal", createdMinutesAgo: 1));
+        var sync = await harness.Service.GetPendingAsync(Store, Device, DeviceSystems.Windows, null, CancellationToken.None);
+        Assert.Equal(["normal"], sync.Messages!.Select(message => message.Id));
+    }
+
+    [Fact]
+    public async Task 名单比对标记查不出来时_这次轮询失败_不把照片当普通消息下发()
+    {
+        var harness = new Harness();
+        harness.Repository.Add(Message("maybe-hit"));
+        harness.Repository.FailFaceHits = true;
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            harness.Service.GetPendingAsync(Store, Device, DeviceSystems.Windows, null, CancellationToken.None));
+    }
+
+    [Theory]
+    [InlineData(null, false)]
+    [InlineData("", false)]
+    [InlineData("other", false)]
+    [InlineData("other, face-hit", true)]
+    public async Task Controller_只有声明了能力才算支持名单比对提醒(string? caps, bool expected)
+    {
+        var service = new RecordingService { Sync = new PosScreenMessageSyncDto(false, EmptyHash, null, Now) };
+        await CreateController(service, Store, Device, DeviceSystems.Windows).Pending(null, CancellationToken.None, caps);
+        Assert.Equal(expected, service.SupportsFaceHit);
+    }
+
+    [Fact]
     public async Task Controller_确认找不到返回404和约定的错误码()
     {
         var service = new RecordingService
@@ -789,6 +853,8 @@ public sealed class ScreenMessageServiceTests
         private readonly Dictionary<(string MessageId, string DeviceCode), StoredReceipt> receipts = [];
 
         public List<ScreenMessageImageRow> Images { get; } = [];
+        public List<ScreenMessageFaceHitRow> FaceHits { get; } = [];
+        public bool FailFaceHits { get; set; }
         public List<ScreenMessageDeliveryWrite> Deliveries { get; } = [];
         public List<ScreenMessageAckWrite> Acks { get; } = [];
         public List<ScreenMessageClientWrite> ClientWrites { get; } = [];
@@ -868,6 +934,14 @@ public sealed class ScreenMessageServiceTests
                 .ToList();
             return Task.FromResult(rows);
         }
+
+        public Task<IReadOnlyList<ScreenMessageFaceHitRow>> GetFaceHitsAsync(
+            string storeCode,
+            DateTime nowUtc,
+            CancellationToken cancellationToken) =>
+            FailFaceHits
+                ? throw new InvalidOperationException("模拟查询失败")
+                : Task.FromResult<IReadOnlyList<ScreenMessageFaceHitRow>>(FaceHits);
 
         public Task MarkDeliveredAsync(ScreenMessageDeliveryWrite write, CancellationToken cancellationToken)
         {
@@ -956,6 +1030,7 @@ public sealed class ScreenMessageServiceTests
     {
         public PosScreenMessageSyncDto? Sync { get; init; }
         public PosScreenMessageAckLookupResult? Ack { get; init; }
+        public bool? SupportsFaceHit { get; private set; }
         public (string Store, string Device, string? System, string? KnownHash)? PendingCall { get; private set; }
         public (string Store, string Device, string? System, string? MessageId, PosScreenMessageAckRequest Request)? AckCall { get; private set; }
 
@@ -964,8 +1039,10 @@ public sealed class ScreenMessageServiceTests
             string deviceCode,
             string? deviceSystem,
             string? knownHash,
-            CancellationToken cancellationToken)
+            CancellationToken cancellationToken,
+            bool supportsFaceHit = false)
         {
+            SupportsFaceHit = supportsFaceHit;
             PendingCall = (storeCode, deviceCode, deviceSystem, knownHash);
             return Task.FromResult(Sync!);
         }
