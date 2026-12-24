@@ -8,6 +8,7 @@ import {
   dailyCloseBusinessDayScope,
   type DailyCloseIdentity,
 } from "./daily-close-domain";
+import { DAILY_CLOSE_RECENT_LIMIT, mergeArchives } from "./daily-close-history";
 
 import {
   AUD_CASH_DENOMINATIONS_CENTS,
@@ -49,7 +50,9 @@ export type DailyCloseStatusCode =
 
 export type DailyCloseState = Readonly<{
   access: DailyCloseAccess;
+  /** 主区显示什么：count 是点钞，history 是已保存的结果。打开某一天时按当天有没有归档决定。 */
   activePane: "count" | "history";
+  /** 当前打开那一天的全部归档，新的在前。 */
   archives: readonly DailyCloseArchive[];
   businessDate: string;
   busy: boolean;
@@ -58,11 +61,19 @@ export type DailyCloseState = Readonly<{
   counts: readonly DailyCloseDenominationCount[];
   kind: "idle" | "loading" | "ready" | "unauthorized" | "failed";
   notesSubtotalCents: number;
+  /** 左侧记录：不限日期，最近保存的若干份，新的在前。 */
+  recentArchives: readonly DailyCloseArchive[];
+  /** 左侧记录单独读取：它慢或失败都不影响当天日结。 */
+  recentStatus: "loading" | "ready" | "failed";
   /** 日结收尾后请求页面退回收银页（页面据此跳转，随后终端被锁定）；只会从 false 变 true 一次。 */
   returnToSales?: boolean;
   selectedArchive: DailyCloseArchive | null;
   statusCode: DailyCloseStatusCode | null;
   summary: DailyCloseSummary | null;
+  /** 按门店时区算的今天；每次读取时更新。 */
+  today: string;
+  /** 今天的汇总：正在看别的日期时，左侧「今天」那行仍要显示状态。 */
+  todaySummary: DailyCloseSummary | null;
   varianceCents: number;
   /** 当天已有归档、点钞又全是 0：等店员确认是否真要再存一份 $0（见 performSaveAndPrint）。 */
   zeroCountConfirmOpen?: boolean;
@@ -123,6 +134,16 @@ export class DailyClosePresenter {
   /** 本次会话已保存归档但小票没打成：补打成功后才允许自动锁定。 */
   private pendingAutoLockCloseId: string | null = null;
   private autoLockScheduled = false;
+  /** 已决定过主区显示什么的营业日：刷新同一天不得把正在点钞的店员切走。 */
+  private paneDecidedFor: string | null = null;
+  /** 点到一半去看别的日期时，已输入的张数按营业日留着；离开页面即丢弃。 */
+  private readonly drafts = new Map<
+    string,
+    readonly DailyCloseDenominationCount[]
+  >();
+  /** 本次会话保存的归档：最近记录的读取若早于保存开始，回来时要补上这几份。 */
+  private savedArchives: readonly DailyCloseArchive[] = [];
+  private recentRequest: Promise<void> | null = null;
 
   public constructor(private readonly options: DailyClosePresenterOptions) {
     this.access = resolveDailyCloseAccess(options.identity.permissions);
@@ -146,9 +167,13 @@ export class DailyClosePresenter {
       busy: false,
       ...totals,
       kind: this.access.canView ? "idle" : "unauthorized",
+      recentArchives: Object.freeze([]),
+      recentStatus: "loading",
       selectedArchive: null,
       statusCode: this.access.canView ? null : "permission-required",
       summary: null,
+      today: businessDateInTimeZone(options.now(), options.businessTimeZone),
+      todaySummary: null,
     });
   }
 
@@ -167,7 +192,21 @@ export class DailyClosePresenter {
     this.listeners.clear();
   }
 
+  /** 进入页面或点「刷新」：先读当天并立刻显示，再读左侧记录。 */
   public async load(): Promise<void> {
+    await this.loadDay();
+    await this.loadRecent();
+  }
+
+  /** 选日期或点左侧某一天：立即加载，不用再点刷新。已经打开的那一天不重复加载。 */
+  public async openBusinessDate(businessDate: string): Promise<void> {
+    if (businessDate === this.state.businessDate && this.state.summary) return;
+    if (!this.setBusinessDate(businessDate)) return;
+    await this.loadDay();
+    if (this.state.recentStatus !== "ready") await this.loadRecent();
+  }
+
+  private async loadDay(): Promise<void> {
     if (this.destroyed) return;
     if (!this.access.canView) {
       this.patch({
@@ -192,7 +231,11 @@ export class DailyClosePresenter {
       });
       return;
     }
-    this.patch({ kind: "loading", statusCode: null });
+    const today = businessDateInTimeZone(
+      this.options.now(),
+      this.options.businessTimeZone,
+    );
+    this.patch({ kind: "loading", statusCode: null, today });
     try {
       const [summary, archives] = await Promise.all([
         this.options.repository.summarize(scope),
@@ -211,12 +254,23 @@ export class DailyClosePresenter {
         ) ??
         archives[0] ??
         null;
+      // 只在第一次打开这一天时决定：已有归档就显示结果，不再摆一张空白点钞表；
+      // 有没点完的草稿则回到点钞。之后刷新保持店员当前所在的一侧。
+      const activePane =
+        this.paneDecidedFor === scope.businessDate
+          ? this.state.activePane
+          : archives.length > 0 && !hasCounts(this.state.counts)
+            ? "history"
+            : "count";
+      this.paneDecidedFor = scope.businessDate;
       this.patch({
+        activePane,
         archives: Object.freeze([...archives]),
         kind: "ready",
         selectedArchive,
         statusCode: null,
         summary,
+        ...(scope.businessDate === today ? { todaySummary: summary } : {}),
         ...countTotals(this.state.counts, summary.expectedCashCents),
       });
     } catch (error) {
@@ -230,6 +284,40 @@ export class DailyClosePresenter {
       });
       if (!this.isCurrentLoad(generation)) return;
       this.patch({ kind: "failed", statusCode: "load-failed" });
+    }
+  }
+
+  /** 左侧记录：同一时间只读一次；失败只影响左侧，不改动当天日结的状态。 */
+  private loadRecent(): Promise<void> {
+    if (this.destroyed || !this.access.canView) return Promise.resolve();
+    if (this.recentRequest) return this.recentRequest;
+    const request = this.performLoadRecent().finally(() => {
+      this.recentRequest = null;
+    });
+    this.recentRequest = request;
+    return request;
+  }
+
+  private async performLoadRecent(): Promise<void> {
+    try {
+      const archives = await this.options.repository.listArchives({
+        businessDate: null,
+        deviceCode: this.options.identity.deviceCode,
+        limit: DAILY_CLOSE_RECENT_LIMIT,
+        storeCode: this.options.identity.storeCode,
+      });
+      this.patch({
+        recentArchives: mergeArchives(archives, this.savedArchives),
+        recentStatus: "ready",
+      });
+    } catch (error) {
+      reportSwallowedError({
+        area: "daily-close",
+        action: "load-recent",
+        errorCode: "load-recent-failed",
+        error,
+      });
+      this.patch({ recentStatus: "failed" });
     }
   }
 
@@ -252,7 +340,16 @@ export class DailyClosePresenter {
       return true;
     }
     this.loadGeneration += 1;
-    const totals = countTotals(zeroCounts(), 0);
+    if (this.state.activePane === "count" && hasCounts(this.state.counts)) {
+      this.drafts.set(this.state.businessDate, this.state.counts);
+    } else {
+      this.drafts.delete(this.state.businessDate);
+    }
+    const totals = countTotals(
+      this.drafts.get(normalizedBusinessDate) ?? zeroCounts(),
+      0,
+    );
+    this.paneDecidedFor = null;
     this.patch({
       activePane: "count",
       archives: Object.freeze([]),
@@ -321,12 +418,36 @@ export class DailyClosePresenter {
     }
   }
 
-  public showCount(): void {
-    if (!this.destroyed) this.patch({ activePane: "count" });
+  /** 已日结的日期重新点钞：从 0 开始，保存时另存一份，原来的保留。 */
+  public startRecount(): void {
+    if (this.destroyed || this.state.busy) return;
+    if (!this.access.canSave) {
+      this.patch({ statusCode: "permission-required" });
+      return;
+    }
+    if (this.state.activePane === "count") return;
+    this.patch({
+      activePane: "count",
+      statusCode: null,
+      ...this.emptyCountTotals(),
+    });
   }
 
-  public showHistory(): void {
-    if (!this.destroyed) this.patch({ activePane: "history" });
+  /** 放弃这次重新点钞，回到已保存的结果；当天还没有归档时没有结果可回。 */
+  public cancelRecount(): void {
+    if (
+      this.destroyed ||
+      this.state.busy ||
+      this.state.archives.length === 0
+    ) {
+      return;
+    }
+    this.drafts.delete(this.state.businessDate);
+    this.patch({
+      activePane: "history",
+      statusCode: null,
+      ...this.emptyCountTotals(),
+    });
   }
 
   public selectArchive(closeId: string): void {
@@ -421,9 +542,12 @@ export class DailyClosePresenter {
           (candidate) => candidate.closeId !== archive.closeId,
         ),
       ].slice(0, this.historyLimit));
+      this.drafts.delete(archive.businessDate);
+      this.savedArchives = [archive, ...this.savedArchives];
       this.patch({
         activePane: "history",
         archives,
+        recentArchives: mergeArchives(this.state.recentArchives, [archive]),
         selectedArchive: archive,
         ...countTotals(zeroCounts(), summary.expectedCashCents),
       });
@@ -585,6 +709,13 @@ export class DailyClosePresenter {
     }
   }
 
+  private emptyCountTotals() {
+    return countTotals(
+      zeroCounts(),
+      this.state.summary?.expectedCashCents ?? 0,
+    );
+  }
+
   private isCurrentLoad(generation: number): boolean {
     return !this.destroyed && generation === this.loadGeneration;
   }
@@ -598,6 +729,10 @@ export class DailyClosePresenter {
 
 function zeroCounts(): readonly DailyCloseDenominationCount[] {
   return normalizeDailyCloseCounts([]);
+}
+
+function hasCounts(counts: readonly DailyCloseDenominationCount[]): boolean {
+  return counts.some((entry) => entry.quantity > 0);
 }
 
 function countTotals(

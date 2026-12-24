@@ -120,7 +120,6 @@ export function DailyCloseKeypad({
         tone="primary"
         trailingIcon="arrow-right"
       />
-      <Text style={styles.hint}>{dailyCloseText(locale, "count.hint")}</Text>
     </View>
   );
 }
@@ -219,11 +218,5 @@ const styles = createPosStyles((colors) => ({
   },
   keyLabelDisabled: {
     color: colors.disabledInk,
-  },
-  hint: {
-    color: colors.mutedInk,
-    fontSize: 11.5,
-    fontWeight: "600",
-    lineHeight: 15,
   },
 }));
