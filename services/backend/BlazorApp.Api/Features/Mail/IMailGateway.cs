@@ -13,12 +13,12 @@ public interface IMailGateway
     /// <summary>includeCustom=true 时，在系统文件夹后面再附上用户自己建的文件夹（Gmail 标签 / 公司邮箱的文件夹）。</summary>
     Task<IReadOnlyList<MailFolderDto>> ListFoldersAsync(MailCredentials credentials, bool includeCustom, CancellationToken cancellationToken);
 
-    /// <summary>新的在前；search 搜主题 / 发件人 / 收件人；offset 从 0 起。</summary>
+    /// <summary>新的在前；search 搜主题 / 发件人 / 收件人；filter 是 <see cref="MailListFilters"/> 里的值；offset 从 0 起。</summary>
     Task<MailListDto> ListAsync(
         MailCredentials credentials,
         string folderKey,
         string? search,
-        bool unreadOnly,
+        string filter,
         int offset,
         int limit,
         CancellationToken cancellationToken);
@@ -38,7 +38,8 @@ public interface IMailGateway
         int attachmentIndex,
         CancellationToken cancellationToken);
 
-    Task SetReadAsync(MailCredentials credentials, string folderKey, string uid, bool read, CancellationToken cancellationToken);
+    /// <summary>同一个文件夹里的一封或几封信一起标已读 / 未读：一次登录、一条 STORE 命令。</summary>
+    Task SetReadAsync(MailCredentials credentials, string folderKey, IReadOnlyList<string> uids, bool read, CancellationToken cancellationToken);
 
     /// <summary>移到「已删除」（可恢复）；不做永久删除。</summary>
     Task MoveToTrashAsync(MailCredentials credentials, string folderKey, string uid, CancellationToken cancellationToken);

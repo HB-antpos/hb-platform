@@ -22,6 +22,31 @@
   "search": {
     "placeholder": "搜索主题、发件人、收件人"
   },
+  "filter": {
+    "title": "筛选",
+    "all": "全部邮件",
+    "unread": "未读",
+    "read": "已读",
+    "flagged": "加了星标",
+    "attachments": "带附件",
+    "clear": "看全部邮件",
+    "short": {
+      "all": "全部",
+      "unread": "未读",
+      "read": "已读",
+      "flagged": "星标",
+      "attachments": "附件"
+    }
+  },
+  "select": {
+    "enter": "多选",
+    "title": "已选 {{count}} 封",
+    "all": "全选",
+    "none": "全不选",
+    "markRead": "标为已读",
+    "markUnread": "标为未读",
+    "failed": "标记失败"
+  },
   "states": {
     "noPermission": "没有使用邮件的权限",
     "noMailbox": "还没有可用的邮箱，请联系总部接入分店邮箱",
@@ -30,7 +55,8 @@
     "noResults": "没有找到匹配的邮件",
     "disabled": "这个邮箱已被总部停用",
     "authFailedStore": "分店邮箱登录失败",
-    "authFailedStoreHint": "邮箱密码可能被改过，请联系总部在网页后台「分店邮箱」里重新输入密码。"
+    "authFailedStoreHint": "邮箱密码可能被改过，请联系总部在网页后台「分店邮箱」里重新输入密码。",
+    "noFiltered": "这里没有「{{filter}}」的邮件"
   },
   "accounts": {
     "storeMailbox": "分店邮箱",
