@@ -255,8 +255,8 @@ export function buildDailyCloseReceipt(
 }
 
 /**
- * 现金单（对齐 WPF #478）：只含点钞面额明细、纸币/硬币合计与实盘金额，单独出一张纸随现金封存交接；
- * 不含销售汇总与长短款。日结单打完驱动会自动切纸，现金单作为第二个打印任务下发。
+ * 现金单（对齐 WPF）：点钞面额明细、纸币/硬币合计，加应有 / 实点 / 长短款三行对账，单独出一张纸随现金封存交接；
+ * 不含销售汇总。日结单打完驱动会自动切纸，现金单作为第二个打印任务下发。
  */
 export function buildDailyCloseCashSlip(
   input: DailyCloseReceiptInput,
@@ -319,11 +319,27 @@ export function buildDailyCloseCashSlip(
     ),
   );
   lines.push(separator(width));
+  lines.push(
+    twoColumns(
+      zh ? "应有现金/Expected" : "Cash Expected",
+      money(input.archive.expectedCashCents),
+      width,
+    ),
+  );
   emphasized.push(lines.length);
   lines.push(
     twoColumns(
       zh ? "实点现金/Cash Counted" : "Cash Counted",
       money(input.archive.countedCashCents),
+      width,
+    ),
+  );
+  // 差额直接取存档值，与日结单同源；平账也照印 $0.00，说明已经对过账。
+  emphasized.push(lines.length);
+  lines.push(
+    twoColumns(
+      cashVarianceLabel(input.archive.varianceCents, zh),
+      signedMoney(input.archive.varianceCents),
       width,
     ),
   );
@@ -785,6 +801,16 @@ function tenderLabel(
     return { cash: "Cash", card: "Card", voucher: "Voucher" }[method];
   }
   return { cash: "现金", card: "银行卡", voucher: "代金券" }[method];
+}
+
+/**
+ * 长短款标签：负为短款、正为长款、0 为平账。热敏纸没有颜色，靠文字加正负号区分；
+ * 状态写在左侧标签而不是金额列：58mm 的金额列只有 10 格，拼在一起会截断金额。
+ */
+function cashVarianceLabel(varianceCents: number, zh: boolean): string {
+  if (varianceCents < 0) return zh ? "短款/Cash Short" : "CASH SHORT";
+  if (varianceCents > 0) return zh ? "长款/Cash Over" : "CASH OVER";
+  return zh ? "平账/Cash Balanced" : "CASH BALANCED";
 }
 
 /** 分期行的方式标签；58mm 首列只有 8 格，过长由 columns 按宽度截断。 */

@@ -130,11 +130,36 @@ public sealed class DailyClosePrintingTests
         Assert.Contains(cashSlip.PreviewRows, row => row.Text == "WITH THE CASH" && row.IsCentered && row.IsEmphasized);
         Assert.Contains(cashSlip.PreviewRows, row => row.Text.StartsWith("Counted by:", StringComparison.Ordinal));
         Assert.Contains(cashSlip.PreviewRows, row => row.Text.StartsWith("Checked by:", StringComparison.Ordinal));
-        // 现金单只随现金交接，不含销售汇总与长短款。
+        // 现金单随现金交接：带应有 / 实点 / 长短款对账，不含销售汇总。
         Assert.DoesNotContain(cashSlip.PreviewRows, row => row.Text.StartsWith("Payment", StringComparison.Ordinal));
-        Assert.DoesNotContain(cashSlip.PreviewRows, row => row.Text.Contains("Cash Expected", StringComparison.Ordinal));
-        Assert.DoesNotContain(cashSlip.PreviewRows, row => row.Text.Contains("Cash Difference", StringComparison.Ordinal));
+        Assert.DoesNotContain(cashSlip.PreviewRows, row => row.Text.Contains("Net Amount", StringComparison.Ordinal));
         Assert.All(cashSlip.PreviewRows, row => Assert.True(row.Text.Length <= 42, $"Cash slip line exceeds 42 characters: {row.Text}"));
+    }
+
+    [Theory]
+    [InlineData(-1235, "CASH SHORT", "-$12.35")]
+    [InlineData(410, "CASH OVER", "+$4.10")]
+    [InlineData(0, "CASH BALANCED", "$0.00")]
+    public void Cash_slip_prints_expected_counted_and_short_over_rows(int differenceCents, string label, string amount)
+    {
+        // CreateArchive 的应有现金是 $280.00；按差额反推实点，三行金额才对得上。
+        var cashDifference = differenceCents / 100m;
+        var archive = CreateArchive() with
+        {
+            CountedCashAmount = 280m + cashDifference,
+            CashDifference = cashDifference
+        };
+
+        var rows = DailyCloseTextFormatter.BuildCashSlip(archive, ReceiptPrinterSettings.Default).PreviewRows.ToList();
+        var index = rows.FindIndex(row => row.Text.StartsWith(label, StringComparison.Ordinal));
+
+        Assert.True(index >= 2);
+        Assert.Equal(amount, rows[index].Text[label.Length..].Trim());
+        Assert.True(rows[index].IsEmphasized);
+        Assert.StartsWith("Cash Counted", rows[index - 1].Text, StringComparison.Ordinal);
+        Assert.StartsWith("Cash Expected", rows[index - 2].Text, StringComparison.Ordinal);
+        Assert.EndsWith(" $280.00", rows[index - 2].Text, StringComparison.Ordinal);
+        Assert.All(rows, row => Assert.True(row.Text.Length <= 42, $"Cash slip line exceeds 42 characters: {row.Text}"));
     }
 
     [Fact]
