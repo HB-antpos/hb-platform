@@ -17,7 +17,7 @@ public sealed record MainApiStore(string StoreCode, string StoreName);
 public sealed record MainApiUser(
     string UserGuid, string DisplayName, IReadOnlyList<MainApiUserStore> Stores, IReadOnlyList<string> Permissions, int Level = 0);
 
-/// <param name="IsPrimary">主分店。店长管理的分店只认主分店，与主后台同一口径。</param>
+/// <param name="IsPrimary">由他管理（后台界面上的「可管理」），一个人可以有好几家。店长的范围只认它，与主后台同一口径。</param>
 public sealed record MainApiUserStore(string StoreCode, bool IsPrimary);
 
 /// <summary>

@@ -37,6 +37,19 @@ internal sealed class ChatScenario : IAsyncDisposable
             User("zoe", "Zoe", ["1002"], [Use], 30),
         ]);
 
+    /// <summary>
+    /// 默认的六个人，加上第三家店 1003 = Bondi 和三个人：max 管理 1001、1002 两家店，1003 只能查看；
+    /// uma 只在 1003；eve 是 1002、1003 两家店的店员。
+    /// </summary>
+    public static MainApiDirectory MultiStoreDirectory { get; } = new(
+        [.. DefaultDirectory.Stores, new MainApiStore("1003", "Bondi")],
+        [
+            .. DefaultDirectory.Users,
+            new MainApiUser("max", "Max", [new("1001", true), new("1002", true), new("1003", false)], ManagerPermissions, 70),
+            new MainApiUser("uma", "Uma", [new("1003", false)], [Use, Call], 30),
+            new MainApiUser("eve", "Eve", [new("1002", false), new("1003", false)], [Use, Call], 30),
+        ]);
+
     public ChatTestDatabase Database { get; }
 
     public ChatApp App { get; }

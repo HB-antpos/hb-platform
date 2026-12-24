@@ -11,12 +11,14 @@ import type { useDirectoryStores, useDirectoryUsers } from "./hooks";
 import type { DirectoryUser } from "./types";
 import { ChatTag, Chip, PersonAvatar, SearchBox } from "./ui";
 
-export function MemberPicker({ users, stores, selected, storeCode, onChangeStore, onChange, header }: {
+export function MemberPicker({ users, stores, selected, storeCode, showStores, onChangeStore, onChange, header }: {
   users: ReturnType<typeof useDirectoryUsers>;
   stores: ReturnType<typeof useDirectoryStores>;
   selected: readonly string[];
   /** 正在看哪家店的人；为空是全部。 */
   storeCode: string | null;
+  /** 名字下面写不写是哪家店的：店长不写。 */
+  showStores: boolean;
   onChangeStore: (storeCode: string | null) => void;
   onChange: (selected: string[]) => void;
   /** 跟着列表一起滚的内容，新建群聊的群名称和门店放这里。 */
@@ -112,7 +114,7 @@ export function MemberPicker({ users, stores, selected, storeCode, onChangeStore
       ListEmptyComponent={renderEmpty}
       renderItem={({ item }) => {
         const checked = item.inConversation || selected.includes(item.userGuid);
-        const storeText = item.storeCodes.map((code) => storeNames.get(code) ?? code).join(t("listSeparator"));
+        const storeText = showStores ? item.storeCodes.map((code) => storeNames.get(code) ?? code).join(t("listSeparator")) : "";
         return (
           <Pressable
             accessibilityRole="checkbox"

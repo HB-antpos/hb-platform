@@ -1,6 +1,12 @@
 // 建群、拉人时选人的规则：按分店和姓名筛、全选本店、默认选谁。名单一次取全，都在本机算。
 import { isSameUser } from "./messages";
-import type { ConversationMember, DirectoryStore, DirectoryUser } from "./types";
+import type { ChatMe, ConversationMember, DirectoryStore, DirectoryUser } from "./types";
+
+/**
+ * 店长，不含总部。拉人只能拉自己管理的分店的人，私聊还能找同群的人（服务端判断），
+ * 选人列表上也不写每个人是哪家店的。
+ */
+export const isStoreManager = (me: Pick<ChatMe, "isAdmin" | "canManageMembers">): boolean => me.canManageMembers && !me.isAdmin;
 
 export interface DirectoryFilter {
   /** 为空是全部分店。 */

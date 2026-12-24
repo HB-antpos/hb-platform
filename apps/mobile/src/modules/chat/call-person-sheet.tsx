@@ -8,8 +8,8 @@ import { HB_COLORS, HB_RADIUS, HB_SPACING } from "@/shared/theme/tokens";
 import { canPick, personNoteKey, titleOfPeople, type CallKind } from "./call";
 import type { IconName } from "./call-parts";
 import type { CallPlan } from "./call-store";
-import { describeStores, MESSAGE_NOTE_KEYS, messageStateOf } from "./direct";
-import { useCanDirect, useConversations, useDirectPeople } from "./hooks";
+import { describeStores, messageNoteKey, messageStateOf } from "./direct";
+import { useCanDirect, useChatMe, useConversations, useDirectPeople } from "./hooks";
 import { isSameUser } from "./messages";
 import { useCallActions, useCallPeople, useCanCall } from "./use-call";
 import { useOpenDirect } from "./use-direct";
@@ -31,6 +31,7 @@ export function CallPersonSheet({ plan, callable = true, inDirect = false, onMen
   // 发消息只对一个人。几个人一起的通话记录没有这个按钮。
   const person = plan.people.length === 1 ? plan.people[0] : null;
   const canDirect = useCanDirect() && person !== null;
+  const me = useChatMe().data;
   const directPeople = useDirectPeople(canDirect).data;
   const conversations = useConversations().data;
   const messageState = person ? messageStateOf(person.userGuid, directPeople, conversations) : "ok";
@@ -50,7 +51,7 @@ export function CallPersonSheet({ plan, callable = true, inDirect = false, onMen
   const gone = plan.people.length === 1 && people !== undefined && !only;
   const blocked = gone || (only !== undefined && !canPick(only));
   const noteKey = gone ? "call.person.notInGroup" : only ? personNoteKey(only.state) : null;
-  const notes = [canCall ? noteKey : null, canMessage ? errorKey ?? MESSAGE_NOTE_KEYS[messageState] : null].filter((key) => key !== null);
+  const notes = [canCall ? noteKey : null, canMessage && me ? errorKey ?? messageNoteKey(messageState, me) : null].filter((key) => key !== null);
 
   const start = (kind: CallKind) => {
     onDismiss();
