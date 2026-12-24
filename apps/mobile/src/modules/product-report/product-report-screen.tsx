@@ -46,6 +46,8 @@ import {
 import {
   getCustomProductReportRange,
   getDefaultProductReportRange,
+  getProductReportCompareRange,
+  getProductReportHolidayRule,
   getProductReportQuickRange,
   isValidProductReportDateRange,
   type ProductReportQuickRangeKey,
@@ -59,6 +61,8 @@ import {
   type ReportSortField,
   type ReportSortValues,
 } from "@/modules/product-report/sorting";
+import { HolidayAlignRow } from "@/modules/reports/HolidayAlignRow";
+import { getHolidayAlignment } from "@/modules/reports/holiday-alignment";
 import { formatWholeMoney } from "@/modules/reports/format";
 import {
   getCashierEnabledStoreCodes,
@@ -143,6 +147,9 @@ interface ProductReportScreenProps {
   onRefreshFreshness?: () => Promise<unknown>;
   onRefreshReport?: () => Promise<unknown>;
   reportNavigationActionId?: number | null;
+  /** 「按节日对比同期」开关，两个报告页签共用，状态由报表中心持有。 */
+  holidayAligned: boolean;
+  onHolidayAlignedChange: (value: boolean) => void;
 }
 
 interface ProductPageSummary {
@@ -305,6 +312,8 @@ export function ProductReportScreen({
   onRefreshFreshness,
   onRefreshReport,
   reportNavigationActionId = null,
+  holidayAligned,
+  onHolidayAlignedChange,
 }: ProductReportScreenProps) {
   const { t } = useAppTranslation("common");
   const { height, width } = useWindowDimensions();
@@ -374,6 +383,9 @@ export function ProductReportScreen({
     () => (dateRangeValid ? getCustomProductReportRange(draftStartDate, draftEndDate) ?? range : range),
     [dateRangeValid, draftEndDate, draftStartDate, range]
   );
+  // 月和超过 7 天的区间没有节日对齐：开关行不显示，已打开的开关也不影响同期。
+  const holidayRowRule = dateRangeValid ? getProductReportHolidayRule(range.key, activeRange) : null;
+  const holidayRule = holidayAligned ? holidayRowRule : null;
 
   const storeOptionsQuery = useQuery({
     queryKey: ["product-report", "stores", accountIdentity],
@@ -400,13 +412,13 @@ export function ProductReportScreen({
   // 权限范围重验期间仍可展示同条件的完整快照；重验失败会同步关闭显示门槛。
   const snapshotQueryParams = useMemo(
     () => reportScopeValid && dateRangeValid && branchCodes.length > 0
-      ? buildProductReportDateQuery(activeRange, branchCodes) : null,
-    [activeRange, branchCodes, dateRangeValid, reportScopeValid],
+      ? buildProductReportDateQuery(activeRange, branchCodes, holidayRule) : null,
+    [activeRange, branchCodes, dateRangeValid, holidayRule, reportScopeValid],
   );
   const drilldownSnapshotQueryParams = useMemo(
     () => reportScopeValid && dateRangeValid
-      ? buildProductReportDateQuery(activeRange, cashierEnabledStoreCodes) : null,
-    [activeRange, cashierEnabledStoreCodes, dateRangeValid, reportScopeValid],
+      ? buildProductReportDateQuery(activeRange, cashierEnabledStoreCodes, holidayRule) : null,
+    [activeRange, cashierEnabledStoreCodes, dateRangeValid, holidayRule, reportScopeValid],
   );
 
   const queryParams = useMemo(
@@ -417,10 +429,10 @@ export function ProductReportScreen({
       && storeOptionsQuery.isSuccess
       && !storeOptionsQuery.isFetching
       && branchCodes.length > 0
-        ? buildProductReportDateQuery(activeRange, branchCodes)
+        ? buildProductReportDateQuery(activeRange, branchCodes, holidayRule)
         : null
     ),
-    [activeRange, branchCodes, dateRangeValid, storeOptionsQuery.isFetching, storeOptionsQuery.isSuccess],
+    [activeRange, branchCodes, dateRangeValid, holidayRule, storeOptionsQuery.isFetching, storeOptionsQuery.isSuccess],
   );
   // 三表联动：总营业额、分店中国货合计和「选中供应商在各分店」固定按全部收银启用分店取数，
   // 选中分店只在前端切片（汇总卡、占比分母），切换分店时不必重取；只有供应商表与商品明细跟随所选分店。
@@ -431,10 +443,10 @@ export function ProductReportScreen({
       && storeOptionsQuery.isSuccess
       && !storeOptionsQuery.isFetching
       && cashierEnabledStoreCodes.length > 0
-        ? buildProductReportDateQuery(activeRange, cashierEnabledStoreCodes)
+        ? buildProductReportDateQuery(activeRange, cashierEnabledStoreCodes, holidayRule)
         : null
     ),
-    [activeRange, cashierEnabledStoreCodes, dateRangeValid, storeOptionsQuery.isFetching, storeOptionsQuery.isSuccess],
+    [activeRange, cashierEnabledStoreCodes, dateRangeValid, holidayRule, storeOptionsQuery.isFetching, storeOptionsQuery.isSuccess],
   );
   useLayoutEffect(() => {
     if (reportNavigationActionId === null) return;
@@ -494,10 +506,10 @@ export function ProductReportScreen({
       && storeOptionsQuery.isSuccess
       && !storeOptionsQuery.isFetching
       && cashierEnabledStoreCodes.length > 0
-        ? buildProductReportDateQuery(activeRange, cashierEnabledStoreCodes)
+        ? buildProductReportDateQuery(activeRange, cashierEnabledStoreCodes, holidayRule)
         : null
     ),
-    [activeRange, cashierEnabledStoreCodes, dateRangeValid, storeOptionsQuery.isFetching, storeOptionsQuery.isSuccess],
+    [activeRange, cashierEnabledStoreCodes, dateRangeValid, holidayRule, storeOptionsQuery.isFetching, storeOptionsQuery.isSuccess],
   );
   const supplierFilterCodes = useMemo(
     () => (selectedSupplierCode ? [selectedSupplierCode] : undefined),
@@ -1536,6 +1548,13 @@ export function ProductReportScreen({
     setProductPage(1);
   };
 
+  const applyHolidayAligned = (next: boolean) => {
+    onHolidayAlignedChange(next);
+    // 换同期等同于换数据：同期有售的商品会增减，和改日期一样回到第 1 页。
+    setSupplierPage(1);
+    setProductPage(1);
+  };
+
   const applyKind = (nextKind: string) => {
     const next = nextKind as SupplierReportKind;
     setKind(next);
@@ -1854,6 +1873,14 @@ export function ProductReportScreen({
               />
             ))}
           </View>
+          {holidayRowRule ? (
+            <HolidayAlignRow
+              compare={getProductReportCompareRange(activeRange, holidayRule)}
+              alignment={holidayRule ? getHolidayAlignment(activeRange, holidayRule) : null}
+              value={holidayAligned}
+              onValueChange={applyHolidayAligned}
+            />
+          ) : null}
         </View>
 
         {/* 吸顶联动条：ScrollView 第 3 个直接子元素（LINKED_FILTER_BAR_INDEX），前面两个子元素不能增删。 */}

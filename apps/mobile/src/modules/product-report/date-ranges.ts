@@ -9,6 +9,7 @@ import {
   type RevenueCompareMode,
   type RevenuePeriodMode,
 } from "../reports/periods";
+import { getHolidayAlignment, getSpanDays, type HolidayAlignRule } from "../reports/holiday-alignment";
 
 export type ProductReportQuickRangeKey =
   | "today"
@@ -59,7 +60,28 @@ export function getProductReportQuickRange(
   return { key, ...getLastMonthRevenuePeriod(anchor) };
 }
 
-export function getProductReportCompareRange(range: ProductReportDateRange) {
+/**
+ * 「按节日对比同期」在商品报告里按哪种规则：单日按日，本周 / 上周和 2–7 天区间按周，其余（含本月 / 上月）返回 null。
+ * 必须传带快捷键的原始范围：月初点「本月」只有几天，不能误当成一周；周一点「本周」只有一天，仍按周。
+ */
+export function getProductReportHolidayRule(
+  key: ProductReportDateRange["key"],
+  range: Pick<ProductReportDateRange, "startDate" | "endDate">,
+): HolidayAlignRule | null {
+  if (key === "thisMonth" || key === "lastMonth") return null;
+  if (key === "thisWeek" || key === "lastWeek") return "week";
+  const days = getSpanDays(range);
+  return days === 1 ? "day" : days <= 7 ? "week" : null;
+}
+
+export function getProductReportCompareRange(
+  range: ProductReportDateRange,
+  holidayRule: HolidayAlignRule | null = null,
+) {
+  if (holidayRule) {
+    const { startDate, endDate } = getHolidayAlignment(range, holidayRule);
+    return { mode: range.mode, startDate, endDate };
+  }
   const compareMode: RevenueCompareMode =
     range.mode === "month"
       ? "lastYearSameMonth"
