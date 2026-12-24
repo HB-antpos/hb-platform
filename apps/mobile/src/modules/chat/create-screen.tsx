@@ -128,6 +128,7 @@ function CreateForm() {
         stores={stores}
         selected={selected}
         storeCode={filterStore}
+        showStores
         onChangeStore={setFilterStore}
         onChange={setPicked}
         header={form}
