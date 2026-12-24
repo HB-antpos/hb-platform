@@ -275,8 +275,8 @@ function PhotoSlot({
 
 const styles = StyleSheet.create({
   // 低于账号切换面板（900），高于页面与底部导航。
-  root: { ...StyleSheet.absoluteFill, zIndex: 800, elevation: 800, justifyContent: "flex-end" },
-  scrim: { ...StyleSheet.absoluteFill, backgroundColor: "rgba(16,24,40,0.45)" },
+  root: { ...StyleSheet.absoluteFillObject, zIndex: 800, elevation: 800, justifyContent: "flex-end" },
+  scrim: { ...StyleSheet.absoluteFillObject, backgroundColor: "rgba(16,24,40,0.45)" },
   sheet: {
     maxHeight: "92%",
     width: "100%",
@@ -311,5 +311,5 @@ const styles = StyleSheet.create({
   confirmTitle: { fontSize: 15, fontWeight: "700", color: HB_COLORS.textPrimary },
   actions: { flexDirection: "row", gap: HB_SPACING.xs },
   action: { flex: 1 },
-  zoom: { ...StyleSheet.absoluteFill, backgroundColor: "rgba(0,0,0,0.94)" },
+  zoom: { ...StyleSheet.absoluteFillObject, backgroundColor: "rgba(0,0,0,0.94)" },
 });
