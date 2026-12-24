@@ -228,6 +228,7 @@ const preview = normalizeAttendancePunchAdjustmentPreview({
   },
   WorkedMinutesDelta: 80,
   CandidateOvertimeMinutesDelta: 15,
+  OutsideScheduleMinutesDelta: 15,
   WouldAutoApprove: true,
   PreviewRevision: "preview-revision-1",
 });
@@ -237,6 +238,12 @@ assert.equal(preview.existingSession?.workedMinutes, 400);
 assert.equal(preview.proposedSession?.segments[0]?.segmentIndex, 1);
 assert.equal(preview.workedMinutesDelta, 80);
 assert.equal(preview.candidateOvertimeMinutesDelta, 15);
+assert.equal(preview.outsideScheduleMinutesDelta, 15);
+assert.equal(
+  normalizeAttendancePunchAdjustmentPreview({ isValid: true }).outsideScheduleMinutesDelta,
+  undefined,
+  "旧后端不返回时保持 undefined，预览隐藏这一行",
+);
 assert.equal(preview.wouldAutoApprove, true);
 assert.equal(preview.previewRevision, "preview-revision-1");
 

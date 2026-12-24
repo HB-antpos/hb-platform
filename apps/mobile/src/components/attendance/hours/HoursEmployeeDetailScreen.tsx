@@ -1,7 +1,7 @@
 // 工时统计·单人明细（设计图 B）：页头头像 + 姓名 + 类型，右侧 1 周 / 2 周；四个汇总格；按周分组每天一行。
 // 数据与列表页同一个接口、同一份缓存（全店结果里取这个人），所以从列表点进来不会再等一次。
 // 拆成路由外壳 HoursEmployeeDetailScreen（参数、守卫）与只收 props 的 HoursEmployeeDetailContent。
-import { useState } from "react";
+import { useCallback, useState } from "react";
 import { RefreshControl, ScrollView, StyleSheet, View } from "react-native";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useLocalSearchParams, useRouter } from "expo-router";
@@ -15,7 +15,7 @@ import {
   weekendHoursOf,
 } from "@/modules/attendance/payroll-hours";
 import { getPayrollHours, payrollHoursQueryKey } from "@/modules/attendance/payroll-hours-api";
-import type { PayrollHoursQuery } from "@/modules/attendance/payroll-hours-types";
+import type { PayrollHoursDay, PayrollHoursQuery } from "@/modules/attendance/payroll-hours-types";
 import { useAppTranslation } from "@/shared/i18n/use-app-translation";
 import { HB_COLORS, HB_SPACING } from "@/shared/theme/tokens";
 import { useAuthStore } from "@/store/auth-store";
@@ -45,6 +45,7 @@ export function HoursEmployeeDetailScreen() {
   const params = useLocalSearchParams<{ storeCode?: string; userGuid?: string; periodStart?: string; weeks?: string }>();
   const { t } = useAppTranslation(["attendanceHours", "common"]);
   const viewerGuid = useAuthStore((state) => state.user?.userGUID);
+  const canReviewAttendance = useAuthStore((state) => state.access.canReviewAttendance);
   const blocked = useHoursGuard();
   const goBack = () => (router.canGoBack() ? router.back() : router.replace("/(shell)/attendance-hours"));
   const storeCode = firstParam(params.storeCode);
@@ -59,6 +60,20 @@ export function HoursEmployeeDetailScreen() {
       initialPeriodStart={firstParam(params.periodStart)}
       initialWeeks={parseWeeksParam(params.weeks) ?? 1}
       onBack={goBack}
+      // 创建加班与审核考勤同一权限：没有时不传，行上只有标签、点不进去。
+      onOpenOvertime={
+        canReviewAttendance
+          ? ({ date, scheduleGuids, storeName }) => {
+              const store = { storeCode, ...(storeName ? { storeName } : {}) };
+              // 同一天有多个班可处理时先选班次。
+              if (scheduleGuids.length === 1) {
+                router.push({ pathname: "/(shell)/attendance-overtime", params: { ...store, scheduleGuid: scheduleGuids[0] } });
+              } else {
+                router.push({ pathname: "/(shell)/attendance-overtime-shifts", params: { ...store, userGuid, date } });
+              }
+            }
+          : undefined
+      }
     />
   );
 }
@@ -71,6 +86,7 @@ export interface HoursEmployeeDetailContentProps {
   /** 默认沿用列表页的周数。 */
   initialWeeks?: 1 | 2;
   onBack: () => void;
+  onOpenOvertime?: (target: { date: string; scheduleGuids: string[]; storeName?: string }) => void;
   /** 「今天」，只影响 2 周切回 1 周时看哪一周；预览截图时可固定。 */
   today?: string;
 }
@@ -81,6 +97,7 @@ export function HoursEmployeeDetailContent({
   initialPeriodStart,
   initialWeeks = 1,
   onBack,
+  onOpenOvertime,
   today = localToday(),
 }: HoursEmployeeDetailContentProps) {
   const { t, language } = useAppTranslation(["attendanceHours", "common"]);
@@ -96,6 +113,12 @@ export function HoursEmployeeDetailContent({
   });
   const report = hours.data;
   const employee = report?.employees.find((item) => item.userGuid.toLowerCase() === userGuid.toLowerCase());
+
+  const storeName = report?.storeName;
+  const openOvertime = useCallback(
+    (day: PayrollHoursDay, scheduleGuids: string[]) => onOpenOvertime?.({ date: day.date, scheduleGuids, storeName }),
+    [onOpenOvertime, storeName],
+  );
 
   const changeWeeks = (next: 1 | 2) => {
     if (next === weeks) return;
@@ -189,7 +212,7 @@ export function HoursEmployeeDetailContent({
                   <Text style={[styles.weekTotal, MONO]}>{t("summary.hours", { value: formatHours(group.totalHours) })}</Text>
                 </View>
                 {group.days.map((day) => (
-                  <HoursDayRow key={day.date} day={day} />
+                  <HoursDayRow key={day.date} day={day} onOpenOvertime={onOpenOvertime ? openOvertime : undefined} />
                 ))}
               </View>
             ))}

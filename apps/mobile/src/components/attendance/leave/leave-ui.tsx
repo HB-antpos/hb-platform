@@ -1,7 +1,7 @@
 // 申请假期各页共用的外框与小部件：返回页头、白底细边卡片、底部固定主按钮、日期格式、斜纹底（表示「不算」的日子）。
-import type { ReactNode } from "react";
+import type { ReactNode, Ref } from "react";
 import { useCallback } from "react";
-import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, View, type StyleProp, type ViewStyle } from "react-native";
+import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, View, type ScrollViewInstance, type StyleProp, type ViewStyle } from "react-native";
 import { MaterialCommunityIcons } from "@expo/vector-icons";
 import { Button, IconButton, Text } from "react-native-paper";
 import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
@@ -27,12 +27,15 @@ export function LeaveScreenFrame({
   children,
   footer,
   right,
+  scrollRef,
 }: {
   title: string;
   onBack: () => void;
   children: ReactNode;
   footer?: ReactNode;
   right?: ReactNode;
+  /** 页面要自己滚动内容时传，例如键盘弹出后把输入框露出来。 */
+  scrollRef?: Ref<ScrollViewInstance>;
 }) {
   const { t } = useAppTranslation("common");
   const insets = useSafeAreaInsets();
@@ -48,6 +51,7 @@ export function LeaveScreenFrame({
       {/* iOS 键盘弹起时把内容和底部按钮一起顶上去，备注框不被挡住。 */}
       <KeyboardAvoidingView style={styles.body} behavior={Platform.OS === "ios" ? "padding" : undefined}>
         <ScrollView
+          ref={scrollRef}
           contentContainerStyle={[styles.content, footer ? null : { paddingBottom: HB_SPACING.lg + insets.bottom }]}
           keyboardShouldPersistTaps="handled"
           showsVerticalScrollIndicator={false}
