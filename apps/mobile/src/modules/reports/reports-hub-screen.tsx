@@ -18,11 +18,24 @@ import {
   getPendingReportNavigationToken,
   markReportNavigationStart,
 } from "@/modules/reports/report-load-performance";
+import { useHolidayAlignStore } from "@/modules/reports/holiday-align-store";
 import { useAppTranslation } from "@/shared/i18n/use-app-translation";
+import { useAuthStore } from "@/store/auth-store";
 
 export function ReportsHubScreen() {
   const { t } = useAppTranslation("common");
   const [tab, setTab] = useState<ReportTab>("revenue");
+  // 「按节日对比同期」：两个页签共用，默认关闭，只在本次打开 App 期间保留。
+  const accountIdentity = useAuthStore((state) => state.isAuthenticated
+    ? state.user?.userGuid || state.user?.userGUID || ""
+    : "");
+  const holidayAlignedAccount = useHolidayAlignStore((state) => state.enabledAccount);
+  const setHolidayAlignedAccount = useHolidayAlignStore((state) => state.setEnabledAccount);
+  const holidayAligned = Boolean(accountIdentity) && holidayAlignedAccount === accountIdentity;
+  const setHolidayAligned = useCallback(
+    (enabled: boolean) => setHolidayAlignedAccount(enabled ? accountIdentity : null),
+    [accountIdentity, setHolidayAlignedAccount],
+  );
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [focusNavigationActionId, setFocusNavigationActionId] = useState<number | null>(null);
   const queryClient = useQueryClient();
@@ -134,11 +147,15 @@ export function ReportsHubScreen() {
             embedded
             freshnessLabel={freshnessLabel}
             reportNavigationActionId={focusNavigationActionId}
+            holidayAligned={holidayAligned}
+            onHolidayAlignedChange={setHolidayAligned}
             onRefreshReport={() => refreshController.refresh("revenue")}
           />
         : <ProductReportScreen
             embedded
             reportNavigationActionId={focusNavigationActionId}
+            holidayAligned={holidayAligned}
+            onHolidayAlignedChange={setHolidayAligned}
             onRefreshReport={() => refreshController.refresh("product")}
           />}
     </SafeAreaView>

@@ -228,6 +228,35 @@
       "week": "Week",
       "month": "Month"
     },
+    "holidayAlign": {
+      "title": "Match holidays to last year",
+      "compareDay": "LY {{weekday}} {{date}}",
+      "compareRange": "LY {{start}} to {{end}}",
+      "pairedDay": "LY {{weekday}} {{date}}",
+      "notes": {
+        "lastYearHoliday": "{{holiday}} last year",
+        "collision": "{{holiday}} last year",
+        "sameDay": "both on {{holiday}}",
+        "oneDayBefore": "1 day before {{holiday}}",
+        "daysBefore": "{{count}} days before {{holiday}}",
+        "oneWeekBefore": "about 1 week before {{holiday}}",
+        "weeksBefore": "about {{count}} weeks before {{holiday}}",
+        "week": "matched to {{holiday}}"
+      },
+      "holidays": {
+        "newYear": "New Year's Day",
+        "australiaDay": "Australia Day",
+        "valentinesDay": "Valentine's Day",
+        "goodFriday": "Good Friday",
+        "easterSaturday": "Easter Saturday",
+        "easter": "Easter",
+        "easterMonday": "Easter Monday",
+        "mothersDay": "Mother's Day",
+        "fathersDay": "Father's Day",
+        "halloween": "Halloween",
+        "christmas": "Christmas"
+      }
+    },
     "weekdaysShort": {
       "0": "Sun",
       "1": "Mon",

@@ -23,7 +23,7 @@ assert.match(
   "商品报告的分店多选必须受收银启用白名单约束",
 );
 assert.equal(
-  (source.match(/buildProductReportDateQuery\(activeRange, cashierEnabledStoreCodes\)/g) ?? []).length,
+  (source.match(/buildProductReportDateQuery\(activeRange, cashierEnabledStoreCodes, holidayRule\)/g) ?? []).length,
   3,
   "三表联动的全店数据、商品分店下钻及完整快照都必须显式限定在全部收银启用分店（供应商弹窗的全店范围由 allBranchQueryParams 传入）",
 );
@@ -858,3 +858,12 @@ assert.match(source, /productPage,\s*productPageSize,\s*productSortKey,\s*\] as 
 assert.match(source, /productPage,\s*productPageSize,\s*productSearch,\s*productSort,/, "商品明细请求必须带上所选每页条数");
 assert.match(source, /setProductPageSize\(size\); setProductPage\(1\)/, "切换商品明细每页条数回到第 1 页");
 assert.match(source, /setSupplierPageSize\(size\); setSupplierPage\(1\)/, "切换供应商每页条数回到第 1 页");
+
+// ===== 按节日对比同期 =====
+assert.doesNotMatch(
+  source,
+  /buildProductReportDateQuery\(activeRange, (?:branchCodes|cashierEnabledStoreCodes)\)/,
+  "所有查询都必须带上节日对齐规则，否则同一页各表的同期会不一致",
+);
+assert.match(source, /getProductReportHolidayRule\(range\.key, activeRange\)/, "规则必须看原始快捷键，activeRange 的 key 恒为 custom");
+assert.match(source, /\{holidayRowRule \? \(\s*<HolidayAlignRow/, "月和超过 7 天的区间不显示节日对比开关");

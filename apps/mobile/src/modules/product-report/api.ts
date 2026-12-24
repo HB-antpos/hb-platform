@@ -1,4 +1,5 @@
 import type { ProductReportDateRange } from "./date-ranges";
+import type { HolidayAlignRule } from "../reports/holiday-alignment";
 import { getDashboardCompareMode, getProductReportCompareRange } from "./date-ranges";
 import { PRODUCT_PAGE_SIZE } from "./pagination";
 import { DEFAULT_REPORT_SORT, isDefaultReportSort, type ReportSort } from "./sorting";
@@ -456,9 +457,11 @@ function buildBaseParams(query: ProductReportDateQuery) {
 
 export function buildProductReportDateQuery(
   range: ProductReportDateRange,
-  branchCodes?: string[]
+  branchCodes?: string[],
+  // 打开「按节日对比同期」时的对齐规则；null 沿用普通同期。
+  holidayRule: HolidayAlignRule | null = null,
 ): ProductReportDateQuery {
-  const compare = getProductReportCompareRange(range);
+  const compare = getProductReportCompareRange(range, holidayRule);
   return {
     startDate: range.startDate,
     endDate: range.endDate,
