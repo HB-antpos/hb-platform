@@ -2752,11 +2752,11 @@ public sealed class SalesDashboardReportRevenueTests : IDisposable
     [Fact]
     public async Task 移动端中国页签预热后三块默认视图均命中缓存且自动清理不清版本化条目()
     {
-        // 预热按悉尼业务日取今天/昨天，同期按 ISO 周同星期几；四个日期的三类统计都要处于同一 Fresh 版本。
+        // 预热按悉尼业务日取今天/昨天，同期按往前 364 天；四个日期的三类统计都要处于同一 Fresh 版本。
         var today = SalesStatisticsBusinessDate.GetBusinessDate(DateTimeOffset.UtcNow);
         var completedAt = DateTime.UtcNow;
         var dates = new[] { today, today.AddDays(-1) }
-            .SelectMany(date => new[] { date, MobileProductReportRange.LastYearSameIsoWeekday(date) })
+            .SelectMany(date => new[] { date, MobileProductReportRange.LastYearSameWeekday(date) })
             .Distinct()
             .ToList();
         var types = new[]
