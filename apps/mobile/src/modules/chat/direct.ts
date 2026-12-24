@@ -1,5 +1,6 @@
 // 私聊的规则和文字：对方是哪家店的、为什么发不了、选人页怎么排、点头像能不能「发消息」。纯计算。
 // 能找谁、能不能发都由服务端判断，这里只挑显示什么。
+import { isStoreManager } from "./directory";
 import type { ChatTranslate } from "./display";
 import { isSameUser } from "./messages";
 import type { ChatMe, ConversationDetail, ConversationSummary, DirectBlock, DirectPeer, DirectPerson, DirectStore } from "./types";
@@ -45,16 +46,23 @@ export function messageStateOf(
   return people ? "outOfReach" : "ok";
 }
 
-export const MESSAGE_NOTE_KEYS: Record<MessageState, string | null> = {
-  ok: null,
-  noAccess: "direct.noAccess",
-  outOfReach: "direct.outOfReach",
-};
+/** 我只能找哪些人：店长是自己管理的分店和同群，店员是同店和同群。 */
+export const reachKeyOf = (me: Pick<ChatMe, "isAdmin" | "canManageMembers">): string =>
+  isStoreManager(me) ? "direct.managedOnly" : "direct.outOfReach";
+
+/** 「发消息」点不了时写的原因；能点就是 null。 */
+export function messageNoteKey(state: MessageState, me: Pick<ChatMe, "isAdmin" | "canManageMembers">): string | null {
+  if (state === "ok") return null;
+  return state === "noAccess" ? "direct.noAccess" : reachKeyOf(me);
+}
 
 // ---- 选人页
 
-/** 店长和总部能找所有人，用分店筛；店员只有同店和同群的人，按这两类分段列出来。 */
-export const canFindAnyone = (me: Pick<ChatMe, "isAdmin" | "canManageMembers">): boolean => me.isAdmin || me.canManageMembers;
+/** 只有总部能找所有人。 */
+export const canFindAnyone = (me: Pick<ChatMe, "isAdmin">): boolean => me.isAdmin;
+
+/** 总部和店长是一份名单，用分店筛；店员只有同店和同群的人，按这两类分段列出来。 */
+export const filtersByStore = (me: Pick<ChatMe, "isAdmin" | "canManageMembers">): boolean => canFindAnyone(me) || isStoreManager(me);
 
 /** 名单里出现过的分店，筛选用。 */
 export function storesOfPeople(people: readonly DirectPerson[]): DirectStore[] {
@@ -84,10 +92,11 @@ export function buildPeopleRows(
     if (title !== null) rows.push({ type: "section", key, title, count: count ? items.length : null });
     rows.push(...items.map((person): PeopleRow => ({ type: "person", key: person.userGuid, person, note: noteOf(person) })));
   };
-  const stores = (person: DirectPerson) => describeStores(t, person);
+  // 店长的名单上不写每个人是哪家店的。
+  const stores = (person: DirectPerson) => (isStoreManager(me) ? "" : describeStores(t, person));
 
   const reachable = shown.filter((person) => person.canMessage);
-  if (canFindAnyone(me)) {
+  if (filtersByStore(me)) {
     add("all", null, reachable, stores);
   } else {
     /** 和我共同的第一家店；没有就是只在同一个群里。 */
@@ -101,7 +110,7 @@ export function buildPeopleRows(
   }
   // 没开通的排在最后，点不了；写明原因，免得以为是找不到。
   const blockedNote = (person: DirectPerson) =>
-    [canFindAnyone(me) ? stores(person) : "", t("direct.noAccess")].filter(Boolean).join(" · ");
+    [filtersByStore(me) ? stores(person) : "", t("direct.noAccess")].filter(Boolean).join(" · ");
   add("blocked", t("direct.sections.blocked"), shown.filter((person) => !person.canMessage), blockedNote, false);
   return rows;
 }

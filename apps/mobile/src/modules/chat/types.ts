@@ -172,7 +172,7 @@ export interface PinnedMessage {
 export interface ChatMe extends ChatPerson {
   /** 总部。只有总部能建群、改群名、解散群。 */
   isAdmin: boolean;
-  /** 店长及以上。 */
+  /** 店长及以上。单指店长用 directory.ts 的 isStoreManager。 */
   canManageMembers: boolean;
   storeCodes: string[];
   /** 能不能用私聊：服务端的总开关开着，而且我的分店开放了。旧版服务端不带，按不能算。 */
