@@ -6,12 +6,13 @@ import type {
   MailAttachment,
   MailDetail,
   MailFolder,
+  MailListFilter,
   MailPage,
   MailSendRequest,
   MailSummary,
 } from "./types";
 import type { TranslationTarget } from "@/modules/chat/translation";
-import { MAIL_PAGE_SIZE } from "./logic";
+import { chunkMailUids, MAIL_BULK_READ_MAX, MAIL_PAGE_SIZE } from "./logic";
 import type { EnglishLetter } from "./translation";
 
 const BASE_PATH = "/react/v1/mail";
@@ -82,6 +83,7 @@ function normalizeSummary(raw: unknown): MailSummary {
     preview: asString(item.preview),
     isRead: item.isRead === true,
     hasAttachments: item.hasAttachments === true,
+    isFlagged: item.isFlagged === true,
   };
 }
 
@@ -144,12 +146,30 @@ export async function fetchMailFolders(accountId: string): Promise<MailFolder[]>
   return normalizeMailFolders((await client.get(`${BASE_PATH}/accounts/${seg(accountId)}/folders`, { params: { custom: true } })).data);
 }
 
-export async function fetchMailMessages(accountId: string, folder: string, search: string, offset: number): Promise<MailPage> {
+export async function fetchMailMessages(
+  accountId: string,
+  folder: string,
+  search: string,
+  filter: MailListFilter,
+  offset: number,
+): Promise<MailPage> {
   const client = await getApiClient();
   const response = await client.get(`${BASE_PATH}/accounts/${seg(accountId)}/messages`, {
-    params: { folder, search: search || undefined, offset, limit: MAIL_PAGE_SIZE },
+    // 「全部」不传 filter，和旧版请求完全一样。
+    params: { folder, search: search || undefined, filter: filter === "all" ? undefined : filter, offset, limit: MAIL_PAGE_SIZE },
   });
   return normalizeMailPage(response.data);
+}
+
+/**
+ * 同一个文件夹里的几封信一起标已读 / 未读。后台一次最多收 MAIL_BULK_READ_MAX 封，
+ * 选得更多（全选后又往下翻了很多页）就分几批依次发。
+ */
+export async function markMailMessagesRead(accountId: string, folder: string, uids: readonly string[], read: boolean): Promise<void> {
+  const client = await getApiClient();
+  for (const batch of chunkMailUids(uids, MAIL_BULK_READ_MAX)) {
+    await client.post(`${BASE_PATH}/accounts/${seg(accountId)}/messages/read`, { folder, uids: batch, read });
+  }
 }
 
 /** 读一封信，服务端同时把它标成已读。 */

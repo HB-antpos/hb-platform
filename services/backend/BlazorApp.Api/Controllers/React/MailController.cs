@@ -105,10 +105,13 @@ public sealed class MailController : ControllerBase
         [FromQuery] string? folder,
         [FromQuery] string? search,
         [FromQuery] bool unreadOnly,
+        [FromQuery] string? filter,
         [FromQuery] int offset,
         [FromQuery] int limit,
         CancellationToken ct) =>
-        ToActionResult(await _service.ListAsync(await ResolveActorAsync(), accountId, folder, search, unreadOnly, offset, limit, ct));
+        // filter：all / unread / read / flagged / attachments；旧版 App 只传 unreadOnly。
+        ToActionResult(await _service.ListAsync(
+            await ResolveActorAsync(), accountId, folder, search, MailListFilters.Normalize(filter, unreadOnly), offset, limit, ct));
 
     /// <summary>读一封信（同时标已读）。</summary>
     [HttpGet("accounts/{accountId}/messages/{uid}")]
@@ -129,6 +132,11 @@ public sealed class MailController : ControllerBase
     [HttpPost("accounts/{accountId}/messages/{uid}/read")]
     public async Task<IActionResult> SetRead(string accountId, string uid, [FromQuery] string? folder, [FromQuery] bool read = true, CancellationToken ct = default) =>
         ToActionResult(await _service.SetReadAsync(await ResolveActorAsync(), accountId, folder, uid, read, ct));
+
+    /// <summary>同一个文件夹里的几封信一起标已读 / 未读（列表里多选后用）。</summary>
+    [HttpPost("accounts/{accountId}/messages/read")]
+    public async Task<IActionResult> SetReadMany(string accountId, [FromBody] MailBulkReadRequest? request, CancellationToken ct) =>
+        ToActionResult(await _service.SetReadManyAsync(await ResolveActorAsync(), accountId, request, ct));
 
     /// <summary>移到「已删除」（可恢复），不永久删除。</summary>
     [HttpPost("accounts/{accountId}/messages/{uid}/trash")]

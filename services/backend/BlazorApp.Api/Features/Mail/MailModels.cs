@@ -96,6 +96,27 @@ public static class MailFolderKeys
     }
 }
 
+/// <summary>
+/// 信件列表的筛选：全部 / 未读 / 已读 / 加了星标 / 带附件。都在邮件服务器上搜，分页和总数跟着筛选走。
+/// 旧版 App 只会传 unreadOnly=true，等同 unread。
+/// </summary>
+public static class MailListFilters
+{
+    public const string All = "all";
+    public const string Unread = "unread";
+    public const string Read = "read";
+    public const string Flagged = "flagged";
+    public const string Attachments = "attachments";
+
+    /// <summary>不认识的值当「全部」：新版 App 以后加了新筛选、后台还没跟上时，至少还能看到信。</summary>
+    public static string Normalize(string? filter, bool unreadOnly)
+    {
+        var value = filter?.Trim().ToLowerInvariant();
+        if (string.IsNullOrEmpty(value)) return unreadOnly ? Unread : All;
+        return value is Unread or Read or Flagged or Attachments ? value : All;
+    }
+}
+
 public sealed record MailAddressDto(string? Name, string Address);
 
 public sealed record MailSummaryDto(
@@ -106,7 +127,9 @@ public sealed record MailSummaryDto(
     DateTime? DateUtc,
     string Preview,
     bool IsRead,
-    bool HasAttachments);
+    bool HasAttachments,
+    /// <summary>加了星标（IMAP \Flagged；Gmail 的星标就是它）。</summary>
+    bool IsFlagged = false);
 
 public sealed record MailListDto(IReadOnlyList<MailSummaryDto> Items, int Total, bool HasMore);
 
@@ -194,6 +217,17 @@ public sealed class SendMailAttachment
     public string? ContentType { get; set; }
     public string? ContentBase64 { get; set; }
 }
+
+/// <summary>把同一个文件夹里的几封信一起标成已读 / 未读。</summary>
+public sealed class MailBulkReadRequest
+{
+    public string? Folder { get; set; }
+    public List<string>? Uids { get; set; }
+    public bool Read { get; set; } = true;
+}
+
+/// <summary>批量标记的结果：实际处理了几封（去重后）。</summary>
+public sealed record MailBulkReadResultDto(int Count);
 
 public sealed class MailPreferenceRequest
 {

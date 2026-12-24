@@ -6,22 +6,40 @@
 // - 有个人邮箱权限的，切换条末尾一直有「添加邮箱」，可以接多个；选中自己的邮箱时地址旁边有「移除」。
 // - 邮箱登录失败（密码被改）：个人邮箱就地重新输入密码；分店邮箱提示联系总部更新。
 // - 回到本页（读完信、发完信）会重读列表和文件夹未读数，也可以下拉刷新。
+// - 搜索框右边的「筛选」：未读 / 已读 / 星标 / 带附件，在邮件服务器上筛，翻页跟着筛选走；切文件夹时筛选保留。
+// - 多选：长按一封信、或点标题栏的多选按钮进入；底部换成「标为已读」「标为未读」。
+//   换邮箱、文件夹、筛选或搜索词都会退出多选：编号只在同一个文件夹里有效。
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { ActivityIndicator, Alert, FlatList, Linking, Pressable, RefreshControl, ScrollView, StyleSheet, TextInput as NativeTextInput, View } from "react-native";
+import { ActivityIndicator, Alert, BackHandler, FlatList, Linking, Pressable, RefreshControl, ScrollView, StyleSheet, TextInput as NativeTextInput, View } from "react-native";
 import { useFocusEffect, useRouter, type Href } from "expo-router";
-import { useQueryClient } from "@tanstack/react-query";
-import { Icon, Text } from "react-native-paper";
+import { useQueryClient, type InfiniteData } from "@tanstack/react-query";
+import { Icon, IconButton, Text } from "react-native-paper";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { OptionPickerSheet } from "@/components/ui/OptionPickerSheet";
 import { ActionButton, DeviceAgentBanner, DeviceAgentHeader, DeviceAgentLoading, DeviceAgentMessage, UnderlineTabs, deviceAgentStyles } from "@/modules/device-agent/ui";
 import { useAppTranslation } from "@/shared/i18n/use-app-translation";
 import { HB_COLORS, HB_RADIUS, HB_SPACING } from "@/shared/theme/tokens";
-import { connectPersonalMailbox, disconnectPersonalMailbox } from "./api";
+import { connectPersonalMailbox, disconnectPersonalMailbox, markMailMessagesRead } from "./api";
 import { isMailAddressUnsupported, isMailAuthFailed, resolveMailErrorMessage } from "./errors";
 import { useMailAccess, useMailAccounts, useMailFolders, useMailList } from "./hooks";
-import { describeMailAccount, describeMailFolder, displayMailSender, formatMailTime, GMAIL_APP_PASSWORD_URL, isGmailAddress, isGmailAppPassword, shortMailFolderName, splitMailAccounts, splitMailFolders } from "./logic";
+import {
+  applyMailReadState,
+  describeMailAccount,
+  describeMailFolder,
+  displayMailSender,
+  formatMailTime,
+  GMAIL_APP_PASSWORD_URL,
+  isGmailAddress,
+  isGmailAppPassword,
+  MAIL_LIST_FILTERS,
+  shortMailFolderName,
+  splitMailAccounts,
+  splitMailFolders,
+  summarizeMailSelection,
+  toggleMailSelection,
+} from "./logic";
 import { buildMailComposeHref, buildMailReadHref, mailKeys } from "./routes";
-import type { MailAccount, MailSummary } from "./types";
+import type { MailAccount, MailListFilter, MailPage, MailSummary } from "./types";
 
 const DEFAULT_FOLDERS = [
   { key: "inbox", name: "inbox", total: 0, unread: 0 },
@@ -43,18 +61,39 @@ export function MailListScreen() {
   const [removing, setRemoving] = useState(false);
   const [storePickerOpen, setStorePickerOpen] = useState(false);
   const [labelPickerOpen, setLabelPickerOpen] = useState(false);
+  const [filter, setFilter] = useState<MailListFilter>("all");
+  const [filterPickerOpen, setFilterPickerOpen] = useState(false);
+  // null = 没在多选；集合里是选中的信的编号。
+  const [selected, setSelected] = useState<Set<string> | null>(null);
+  const [bulkBusy, setBulkBusy] = useState(false);
 
   // 选中的邮箱：默认第一个（个人邮箱排在前面）；选中的邮箱被移除后回到第一个。
   const account: MailAccount | undefined = accounts.find((item) => item.id === selectedId) ?? accounts[0];
   const usable = account?.status === "active";
   const foldersQuery = useMailFolders(account?.id ?? "", usable);
-  const listQuery = useMailList(account?.id ?? "", folder, search, usable);
+  const listQuery = useMailList(account?.id ?? "", folder, search, filter, usable);
+  const selecting = selected !== null;
 
   // 搜索框停手 0.5 秒再查，避免每敲一个字就连一次邮件服务器。
   useEffect(() => {
     const handle = setTimeout(() => setSearch(searchInput.trim()), 500);
     return () => clearTimeout(handle);
   }, [searchInput]);
+
+  // 换了邮箱 / 文件夹 / 筛选 / 搜索词，选中的编号就对不上了，退出多选。
+  useEffect(() => {
+    setSelected(null);
+  }, [account?.id, folder, filter, search]);
+
+  // 安卓返回键在多选时先退出多选，不直接离开页面。
+  useEffect(() => {
+    if (!selecting) return undefined;
+    const subscription = BackHandler.addEventListener("hardwareBackPress", () => {
+      setSelected(null);
+      return true;
+    });
+    return () => subscription.remove();
+  }, [selecting]);
 
   useFocusEffect(
     useCallback(() => {
@@ -126,7 +165,71 @@ export function MailListScreen() {
     return merged;
   }, [listQuery.data]);
 
-  const header = <DeviceAgentHeader title={t("title")} onBack={goBack} onRefresh={() => void refresh()} refreshing={refreshing} />;
+  const selection = useMemo(() => summarizeMailSelection(items, selected ?? new Set()), [items, selected]);
+  const allSelected = selection.count > 0 && selection.count === items.length;
+
+  /**
+   * 把选中的信标成已读 / 未读：已经是这个状态的不发。成功后先改手机上的缓存（列表立刻变化），
+   * 再重读文件夹未读数；正在按已读 / 未读筛选时，再重读列表，让标完的信从列表里消失。
+   */
+  const markSelected = async (read: boolean) => {
+    if (!account || !selected) return;
+    const uids = items.filter((item) => selected.has(item.uid) && item.isRead !== read).map((item) => item.uid);
+    if (uids.length === 0) {
+      setSelected(null);
+      return;
+    }
+    setBulkBusy(true);
+    try {
+      await markMailMessagesRead(account.id, folder, uids, read);
+      const changed = new Set(uids);
+      // 编号只在同一个文件夹里有效，只改这个文件夹的列表缓存（各种搜索词、筛选下的都改）。
+      queryClient.setQueriesData<InfiniteData<MailPage>>(
+        { queryKey: [...mailKeys.lists(account.id), folder] },
+        (data) => (data ? { ...data, pages: applyMailReadState(data.pages, changed, read) } : data),
+      );
+      setSelected(null);
+      void queryClient.invalidateQueries({ queryKey: mailKeys.folders(account.id) });
+      if (filter === "unread" || filter === "read") {
+        void queryClient.invalidateQueries({ queryKey: mailKeys.list(account.id, folder, search, filter) });
+      }
+    } catch (error) {
+      Alert.alert(t("select.failed"), resolveMailErrorMessage(error, { t, language, fallbackKey: "mail:select.failed" }));
+    } finally {
+      setBulkBusy(false);
+    }
+  };
+
+  const canSelect = usable && !adding && items.length > 0;
+  const header = selecting ? (
+    <DeviceAgentHeader
+      title={t("select.title", { count: selection.count })}
+      onBack={() => setSelected(null)}
+      right={
+        <Pressable
+          accessibilityRole="button"
+          hitSlop={8}
+          onPress={() => setSelected(allSelected ? new Set() : new Set(items.map((item) => item.uid)))}
+          style={styles.headerAction}
+        >
+          <Text style={styles.headerActionText}>{allSelected ? t("select.none") : t("select.all")}</Text>
+        </Pressable>
+      }
+    />
+  ) : (
+    <DeviceAgentHeader
+      title={t("title")}
+      onBack={goBack}
+      right={
+        <View style={styles.headerIcons}>
+          {canSelect ? (
+            <IconButton icon="checkbox-multiple-marked-outline" size={22} accessibilityLabel={t("select.enter")} onPress={() => setSelected(new Set())} />
+          ) : null}
+          <IconButton icon="refresh" size={22} accessibilityLabel={t("common:actions.refresh")} disabled={refreshing} onPress={() => void refresh()} />
+        </View>
+      }
+    />
+  );
 
   if (!access.canView) {
     return (
@@ -186,6 +289,7 @@ export function MailListScreen() {
   // 有下拉又有自己的邮箱时，「添加邮箱」只留加号：常见手机宽度下长店名也能排在一行，切换时下面的列表不会上下跳。
   const compactAdd = storeAccounts.length > 0 && buttonAccounts.length > 0;
   const currentStore = adding ? undefined : storeAccounts.find((item) => item.id === account?.id);
+  const filtering = filter !== "all";
 
   return (
     <SafeAreaView style={deviceAgentStyles.screen} edges={["top", "left", "right", "bottom"]}>
@@ -287,6 +391,19 @@ export function MailListScreen() {
                 <Icon source="chevron-down" size={16} color={currentLabel ? HB_COLORS.white : HB_COLORS.textSecondary} />
               </Pressable>
             ) : null}
+            {/* 没筛选时只是一个图标，不和搜索框抢地方；筛选着时变蓝并写出筛的是什么。 */}
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={filtering ? `${t("filter.title")} ${t(`filter.${filter}`)}` : t("filter.title")}
+              accessibilityState={{ selected: filtering, expanded: filterPickerOpen }}
+              onPress={() => setFilterPickerOpen(true)}
+              style={[styles.filterChip, filtering && styles.accountChipActive]}
+            >
+              <Icon source="filter-variant" size={18} color={filtering ? HB_COLORS.white : HB_COLORS.textSecondary} />
+              {filtering ? (
+                <Text style={[styles.accountChipText, styles.accountChipTextActive]} numberOfLines={1}>{t(`filter.short.${filter}`)}</Text>
+              ) : null}
+            </Pressable>
           </View>
           {listQuery.isPending ? (
             <DeviceAgentLoading />
@@ -304,15 +421,45 @@ export function MailListScreen() {
               refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void refresh()} />}
               onEndReachedThreshold={0.4}
               onEndReached={() => { if (listQuery.hasNextPage && !listQuery.isFetchingNextPage) void listQuery.fetchNextPage(); }}
-              ListEmptyComponent={<Text style={styles.empty}>{search ? t("states.noResults") : t("states.emptyFolder")}</Text>}
+              ListEmptyComponent={
+                filtering ? (
+                  <View style={styles.emptyBox}>
+                    <Text style={styles.empty}>{t("states.noFiltered", { filter: t(`filter.${filter}`) })}</Text>
+                    <Pressable accessibilityRole="button" hitSlop={8} onPress={() => setFilter("all")}>
+                      <Text style={styles.clearFilter}>{t("filter.clear")}</Text>
+                    </Pressable>
+                  </View>
+                ) : (
+                  <Text style={styles.empty}>{search ? t("states.noResults") : t("states.emptyFolder")}</Text>
+                )
+              }
               ListFooterComponent={listQuery.isFetchingNextPage ? <ActivityIndicator color={HB_COLORS.action} style={styles.footer} /> : undefined}
-              renderItem={({ item }) => (
+              extraData={selected}
+              renderItem={({ item }) => {
+                const checked = selected?.has(item.uid) ?? false;
+                return (
                 <Pressable
-                  accessibilityRole="button"
-                  onPress={() => router.push(buildMailReadHref(account!.id, item.folder || folder, item.uid) as Href)}
-                  style={styles.row}
+                  accessibilityRole={selecting ? "checkbox" : "button"}
+                  accessibilityState={selecting ? { checked } : undefined}
+                  // 多选时点一下是勾选 / 取消；平时点开读信，长按进入多选并选中这一封。
+                  onPress={() =>
+                    selecting
+                      ? setSelected((current) => toggleMailSelection(current ?? new Set(), item.uid))
+                      : router.push(buildMailReadHref(account!.id, item.folder || folder, item.uid) as Href)
+                  }
+                  onLongPress={selecting ? undefined : () => setSelected(new Set([item.uid]))}
+                  delayLongPress={350}
+                  style={[styles.row, checked && styles.rowChecked]}
                 >
-                  <View style={[styles.dot, item.isRead && styles.dotRead]} />
+                  {selecting ? (
+                    <Icon
+                      source={checked ? "checkbox-marked-circle" : "checkbox-blank-circle-outline"}
+                      size={22}
+                      color={checked ? HB_COLORS.action : HB_COLORS.outline}
+                    />
+                  ) : (
+                    <View style={[styles.dot, item.isRead && styles.dotRead]} />
+                  )}
                   <View style={styles.rowBody}>
                     <View style={styles.rowTop}>
                       <Text style={[styles.sender, !item.isRead && styles.unread]} numberOfLines={1}>
@@ -324,22 +471,48 @@ export function MailListScreen() {
                       <Text style={[styles.subject, !item.isRead && styles.unread]} numberOfLines={1}>
                         {item.subject || t("noSubject")}
                       </Text>
+                      {item.isFlagged ? <Icon source="star" size={14} color={HB_COLORS.warning} /> : null}
                       {item.hasAttachments ? <Icon source="paperclip" size={14} color={HB_COLORS.textSecondary} /> : null}
                     </View>
                     {item.preview ? <Text style={styles.preview} numberOfLines={1}>{item.preview}</Text> : null}
                   </View>
                 </Pressable>
-              )}
+                );
+              }}
             />
           )}
-          <View style={styles.bottomBar}>
-            <ActionButton
-              label={t("actions.compose")}
-              icon="pencil-outline"
-              variant="primary"
-              onPress={() => router.push(buildMailComposeHref(account!.id, "new") as Href)}
-            />
-          </View>
+          {selecting ? (
+            // 选中的全是已读时「标为已读」置灰，全是未读时「标为未读」置灰；没选时两个都灰。
+            <View style={[styles.bottomBar, styles.bulkBar]}>
+              <View style={styles.bulkButton}>
+                <ActionButton
+                  label={t("select.markRead")}
+                  icon="email-open-outline"
+                  variant="primary"
+                  loading={bulkBusy}
+                  disabled={selection.unread === 0}
+                  onPress={() => void markSelected(true)}
+                />
+              </View>
+              <View style={styles.bulkButton}>
+                <ActionButton
+                  label={t("select.markUnread")}
+                  icon="email-mark-as-unread"
+                  disabled={bulkBusy || selection.read === 0}
+                  onPress={() => void markSelected(false)}
+                />
+              </View>
+            </View>
+          ) : (
+            <View style={styles.bottomBar}>
+              <ActionButton
+                label={t("actions.compose")}
+                icon="pencil-outline"
+                variant="primary"
+                onPress={() => router.push(buildMailComposeHref(account!.id, "new") as Href)}
+              />
+            </View>
+          )}
         </>
       )}
       <OptionPickerSheet
@@ -373,6 +546,18 @@ export function MailListScreen() {
           setFolder(key);
         }}
         onDismiss={() => setLabelPickerOpen(false)}
+      />
+      <OptionPickerSheet
+        visible={filterPickerOpen}
+        title={t("filter.title")}
+        cancelLabel={t("common:actions.cancel")}
+        options={MAIL_LIST_FILTERS.map((item) => ({ value: item.value, label: t(`filter.${item.value}`), icon: item.icon }))}
+        selectedValue={filter}
+        onSelect={(value) => {
+          setFilterPickerOpen(false);
+          setFilter(value as MailListFilter);
+        }}
+        onDismiss={() => setFilterPickerOpen(false)}
       />
     </SafeAreaView>
   );
@@ -500,9 +685,15 @@ const styles = StyleSheet.create({
   searchRow: { flex: 1, flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: HB_SPACING.sm, borderRadius: HB_RADIUS.surface, backgroundColor: HB_COLORS.white, borderWidth: 1, borderColor: HB_COLORS.outlineMuted },
   // 和搜索框一样高；选中长标签名时最多占四成宽，搜索框不会被挤没。
   labelChip: { flexDirection: "row", alignItems: "center", gap: 4, height: 40, maxWidth: "42%", paddingHorizontal: HB_SPACING.sm, borderRadius: HB_RADIUS.surface, borderWidth: 1, borderColor: HB_COLORS.outlineMuted, backgroundColor: HB_COLORS.white },
+  // 没筛选时是 40×40 的方块图标；筛选着时加上两三个字的名称。
+  filterChip: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 4, height: 40, minWidth: 40, paddingHorizontal: HB_SPACING.xs, borderRadius: HB_RADIUS.surface, borderWidth: 1, borderColor: HB_COLORS.outlineMuted, backgroundColor: HB_COLORS.white },
   searchInput: { flex: 1, height: 38, fontSize: 14, color: HB_COLORS.textPrimary },
+  headerIcons: { flexDirection: "row", alignItems: "center" },
+  headerAction: { paddingHorizontal: HB_SPACING.sm, paddingVertical: HB_SPACING.xs },
+  headerActionText: { fontSize: 15, fontWeight: "600", color: HB_COLORS.action },
   listContent: { paddingBottom: 96 },
   row: { flexDirection: "row", gap: HB_SPACING.xs, paddingHorizontal: HB_SPACING.sm, paddingVertical: HB_SPACING.sm, backgroundColor: HB_COLORS.white, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: HB_COLORS.outlineMuted },
+  rowChecked: { backgroundColor: "#EEF4FF" },
   dot: { width: 8, height: 8, borderRadius: 4, marginTop: 6, backgroundColor: HB_COLORS.action },
   dotRead: { backgroundColor: "transparent" },
   rowBody: { flex: 1, gap: 2 },
@@ -513,8 +704,12 @@ const styles = StyleSheet.create({
   unread: { fontWeight: "700" },
   preview: { fontSize: 12, color: HB_COLORS.textSecondary },
   empty: { textAlign: "center", color: HB_COLORS.textSecondary, paddingVertical: HB_SPACING.xl },
+  emptyBox: { alignItems: "center" },
+  clearFilter: { fontSize: 14, fontWeight: "600", color: HB_COLORS.action },
   footer: { paddingVertical: HB_SPACING.md },
   bottomBar: { position: "absolute", left: 0, right: 0, bottom: 0, padding: HB_SPACING.sm, backgroundColor: HB_COLORS.background, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: HB_COLORS.outlineMuted },
+  bulkBar: { flexDirection: "row", gap: HB_SPACING.xs },
+  bulkButton: { flex: 1 },
   problemBox: { padding: HB_SPACING.sm },
   connectScroll: { flex: 1 },
   connectCard: { margin: HB_SPACING.sm, padding: HB_SPACING.md, gap: HB_SPACING.sm, backgroundColor: HB_COLORS.white, borderRadius: HB_RADIUS.surface, borderWidth: 1, borderColor: HB_COLORS.outlineMuted },

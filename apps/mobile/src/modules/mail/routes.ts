@@ -1,5 +1,5 @@
 // 邮件子页面的路径与参数、react-query 键。纯字符串拼装，不依赖 expo-router。
-import type { MailComposeMode } from "./types";
+import type { MailComposeMode, MailListFilter } from "./types";
 
 export const MAIL_ROUTES = {
   home: "/mail",
@@ -36,7 +36,8 @@ export const mailKeys = {
   accounts: () => ["mail", "accounts"] as const,
   folders: (accountId: string) => ["mail", "folders", accountId] as const,
   lists: (accountId: string) => ["mail", "list", accountId] as const,
-  list: (accountId: string, folder: string, search: string) => ["mail", "list", accountId, folder, search] as const,
+  list: (accountId: string, folder: string, search: string, filter: MailListFilter = "all") =>
+    ["mail", "list", accountId, folder, search, filter] as const,
   detail: (accountId: string, folder: string, uid: string) => ["mail", "detail", accountId, folder, uid] as const,
   translation: (accountId: string, folder: string, uid: string) => ["mail", "translation", accountId, folder, uid] as const,
 };

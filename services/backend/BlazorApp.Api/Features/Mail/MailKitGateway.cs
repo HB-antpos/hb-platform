@@ -88,7 +88,7 @@ public sealed class MailKitGateway : IMailGateway
     }
 
     public async Task<MailListDto> ListAsync(
-        MailCredentials credentials, string folderKey, string? search, bool unreadOnly, int offset, int limit,
+        MailCredentials credentials, string folderKey, string? search, string filter, int offset, int limit,
         CancellationToken cancellationToken)
     {
         return await Guard(async () =>
@@ -97,7 +97,7 @@ public sealed class MailKitGateway : IMailGateway
             var folder = await RequireFolderAsync(client, folderKey, cancellationToken);
             await folder.OpenAsync(FolderAccess.ReadOnly, cancellationToken);
 
-            var query = unreadOnly ? SearchQuery.NotSeen : SearchQuery.All;
+            var query = FilterQuery(client, filter);
             var term = search?.Trim();
             if (!string.IsNullOrEmpty(term))
             {
@@ -130,7 +130,8 @@ public sealed class MailKitGateway : IMailGateway
                     s.Date.UtcDateTime == default ? null : s.Date.UtcDateTime,
                     Truncate(s.PreviewText, 140),
                     s.Flags?.HasFlag(MessageFlags.Seen) == true,
-                    s.Attachments.Any())).ToList();
+                    s.Attachments.Any(),
+                    s.Flags?.HasFlag(MessageFlags.Flagged) == true)).ToList();
             }
 
             return new MailListDto(items, ordered.Count, offset + page.Count < ordered.Count);
@@ -201,22 +202,18 @@ public sealed class MailKitGateway : IMailGateway
         });
     }
 
-    public async Task SetReadAsync(MailCredentials credentials, string folderKey, string uid, bool read, CancellationToken cancellationToken)
+    public async Task SetReadAsync(
+        MailCredentials credentials, string folderKey, IReadOnlyList<string> uids, bool read, CancellationToken cancellationToken)
     {
+        // 先把编号全部解析完再连服务器：有一个不对就整批不动，不会出现标了一半的情况。
+        var ids = ParseUids(uids);
+        if (ids.Count == 0) return;
         await Guard(async () =>
         {
             using var client = await OpenImapAsync(credentials, cancellationToken);
             var folder = await RequireFolderAsync(client, folderKey, cancellationToken);
             await folder.OpenAsync(FolderAccess.ReadWrite, cancellationToken);
-            var id = ParseUid(uid);
-            if (read)
-            {
-                await folder.AddFlagsAsync(id, MessageFlags.Seen, true, cancellationToken);
-            }
-            else
-            {
-                await folder.RemoveFlagsAsync(id, MessageFlags.Seen, true, cancellationToken);
-            }
+            await MarkSeenAsync(folder, ids, read, cancellationToken);
 
             return 0;
         });
@@ -423,6 +420,41 @@ public sealed class MailKitGateway : IMailGateway
 
         return await FindFolderAsync(client, key, cancellationToken)
             ?? throw new MailGatewayException(MailGatewayFailure.NotFound, "邮箱里没有这个文件夹");
+    }
+
+    /// <summary>
+    /// 列表筛选对应的 IMAP 搜索条件。「带附件」IMAP 没有标准写法：Gmail 用它自己的 has:attachment（和网页版一致）；
+    /// 公司邮箱（Dovecot）按信头 Content-Type 是 multipart/mixed 来找——带附件的信几乎都是这种格式，
+    /// 少数只有内嵌图片的信也会被算进来。
+    /// </summary>
+    internal static SearchQuery FilterQuery(IImapClient client, string filter) => filter switch
+    {
+        MailListFilters.Unread => SearchQuery.NotSeen,
+        MailListFilters.Read => SearchQuery.Seen,
+        MailListFilters.Flagged => SearchQuery.Flagged,
+        MailListFilters.Attachments => client.Capabilities.HasFlag(ImapCapabilities.GMailExt1)
+            ? SearchQuery.GMailRawSearch("has:attachment")
+            : SearchQuery.HeaderContains("Content-Type", "multipart/mixed"),
+        _ => SearchQuery.All,
+    };
+
+    /// <summary>几封信的编号一起解析、去重、从小到大排好（连号会被压成 3:5 这种区间，命令更短）；有一个不是合法编号就整批当「邮件不存在」。</summary>
+    internal static List<UniqueId> ParseUids(IReadOnlyList<string> uids) => uids.Select(ParseUid).Distinct().OrderBy(u => u.Id).ToList();
+
+    /// <summary>
+    /// 一条 UID STORE 带上全部编号打 / 去 \Seen；silent=true 不要服务器逐封回报新标记。
+    /// 已经被删掉或挪走的编号服务器会直接跳过，不算失败。
+    /// </summary>
+    internal static async Task MarkSeenAsync(IMailFolder folder, IList<UniqueId> ids, bool read, CancellationToken cancellationToken)
+    {
+        if (read)
+        {
+            await folder.AddFlagsAsync(ids, MessageFlags.Seen, true, cancellationToken);
+        }
+        else
+        {
+            await folder.RemoveFlagsAsync(ids, MessageFlags.Seen, true, cancellationToken);
+        }
     }
 
     private static UniqueId ParseUid(string uid) =>

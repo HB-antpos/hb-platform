@@ -21,10 +21,11 @@ public interface IMailService
     Task<ApiResponse<bool>> DisconnectPersonalAsync(MailActor actor, string? accountId, CancellationToken ct);
     Task<ApiResponse<MailAccountDto>> UpdatePreferenceAsync(MailActor actor, string? accountId, MailPreferenceRequest? request, CancellationToken ct);
     Task<ApiResponse<IReadOnlyList<MailFolderDto>>> ListFoldersAsync(MailActor actor, string? accountId, bool includeCustom, CancellationToken ct);
-    Task<ApiResponse<MailListDto>> ListAsync(MailActor actor, string? accountId, string? folder, string? search, bool unreadOnly, int offset, int limit, CancellationToken ct);
+    Task<ApiResponse<MailListDto>> ListAsync(MailActor actor, string? accountId, string? folder, string? search, string? filter, int offset, int limit, CancellationToken ct);
     Task<ApiResponse<MailDetailDto>> GetAsync(MailActor actor, string? accountId, string? folder, string? uid, CancellationToken ct);
     Task<ApiResponse<MailAttachmentContent>> GetAttachmentAsync(MailActor actor, string? accountId, string? folder, string? uid, int index, CancellationToken ct);
     Task<ApiResponse<bool>> SetReadAsync(MailActor actor, string? accountId, string? folder, string? uid, bool read, CancellationToken ct);
+    Task<ApiResponse<MailBulkReadResultDto>> SetReadManyAsync(MailActor actor, string? accountId, MailBulkReadRequest? request, CancellationToken ct);
     Task<ApiResponse<bool>> MoveToTrashAsync(MailActor actor, string? accountId, string? folder, string? uid, CancellationToken ct);
     Task<ApiResponse<MailSendResultDto>> SendAsync(MailActor actor, SendMailRequest? request, CancellationToken ct);
 }
@@ -39,6 +40,8 @@ public interface IMailService
 public sealed class MailService : IMailService
 {
     private const int MaxPageSize = 50;
+    // 批量标已读 / 未读一次最多几封：App 里「全选」只选已经翻出来的信，200 封够用，也免得一条 IMAP 命令过长。
+    public const int MaxBulkReadCount = 200;
     // 成功时间最多每 5 分钟写一次库，读信是高频操作，不必每次都更新。
     private static readonly TimeSpan SuccessTouchInterval = TimeSpan.FromMinutes(5);
 
@@ -278,12 +281,14 @@ public sealed class MailService : IMailService
         UseAccountAsync(actor, accountId, ct, (c, _) => _gateway.ListFoldersAsync(c, includeCustom, ct));
 
     public Task<ApiResponse<MailListDto>> ListAsync(
-        MailActor actor, string? accountId, string? folder, string? search, bool unreadOnly, int offset, int limit, CancellationToken ct)
+        MailActor actor, string? accountId, string? folder, string? search, string? filter, int offset, int limit, CancellationToken ct)
     {
         offset = Math.Max(0, offset);
         limit = limit is < 1 or > MaxPageSize ? 20 : limit;
+        // filter 由控制器先和旧参数 unreadOnly 合并好；这里再规整一次，不认识的值当「全部」。
+        var normalizedFilter = MailListFilters.Normalize(filter, false);
         return UseAccountAsync(actor, accountId, ct, (c, _) =>
-            _gateway.ListAsync(c, FolderKey(folder), search, unreadOnly, offset, limit, ct));
+            _gateway.ListAsync(c, FolderKey(folder), search, normalizedFilter, offset, limit, ct));
     }
 
     public Task<ApiResponse<MailDetailDto>> GetAsync(MailActor actor, string? accountId, string? folder, string? uid, CancellationToken ct) =>
@@ -297,9 +302,36 @@ public sealed class MailService : IMailService
     public Task<ApiResponse<bool>> SetReadAsync(MailActor actor, string? accountId, string? folder, string? uid, bool read, CancellationToken ct) =>
         UseAccountAsync(actor, accountId, ct, async (c, _) =>
         {
-            await _gateway.SetReadAsync(c, FolderKey(folder), uid ?? string.Empty, read, ct);
+            await _gateway.SetReadAsync(c, FolderKey(folder), [uid ?? string.Empty], read, ct);
             return true;
         });
+
+    /// <summary>同一个文件夹里的几封信一起标已读 / 未读。编号去重后最多 <see cref="MaxBulkReadCount"/> 封。</summary>
+    public Task<ApiResponse<MailBulkReadResultDto>> SetReadManyAsync(
+        MailActor actor, string? accountId, MailBulkReadRequest? request, CancellationToken ct)
+    {
+        var uids = (request?.Uids ?? [])
+            .Select(u => u?.Trim() ?? string.Empty)
+            .Where(u => u.Length > 0)
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
+        if (uids.Count == 0)
+        {
+            return Task.FromResult(Fail<MailBulkReadResultDto>("请先选择邮件", MailErrorCodes.InvalidRequest));
+        }
+
+        if (uids.Count > MaxBulkReadCount)
+        {
+            return Task.FromResult(Fail<MailBulkReadResultDto>($"一次最多处理 {MaxBulkReadCount} 封邮件", MailErrorCodes.InvalidRequest));
+        }
+
+        var read = request!.Read;
+        return UseAccountAsync(actor, accountId, ct, async (c, _) =>
+        {
+            await _gateway.SetReadAsync(c, FolderKey(request.Folder), uids, read, ct);
+            return new MailBulkReadResultDto(uids.Count);
+        });
+    }
 
     public Task<ApiResponse<bool>> MoveToTrashAsync(MailActor actor, string? accountId, string? folder, string? uid, CancellationToken ct) =>
         UseAccountAsync(actor, accountId, ct, async (c, _) =>
