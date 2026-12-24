@@ -103,6 +103,13 @@ android {
             // 不在 android/ 下另存副本，免得两端字体漂移。
             assets.srcDirs += ["$projectDir/../../plugins/printer-assets"]
         }
+        // Google Play 版（eas.json 的 play-store 配置）：叠加一层 Manifest 去掉安装 APK 的权限，
+        // 商店不允许 App 绕过它自行更新。其余构建不受影响。
+        if (System.getenv('HB_PLAY_STORE_BUILD') == 'true') {
+            release {
+                manifest.srcFile 'src/playStore/AndroidManifest.xml'
+            }
+        }
     }
     signingConfigs {
         debug {

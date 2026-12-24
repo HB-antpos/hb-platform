@@ -95,7 +95,7 @@ function resolveExpoConfig(env) {
 {
   const pkg = JSON.parse(read("package.json"));
   assert.equal(pkg.scripts["eas-build-post-install"], "node scripts/prepare-android-google-services.mjs");
-  assert.equal(pkg.scripts["eas-build-pre-install"], "node scripts/check-ios-review-build-config.mjs", "既有的 iOS 审核构建前置校验保持不变");
+  assert.equal(pkg.scripts["eas-build-pre-install"], "node scripts/check-ios-review-build-config.mjs && node scripts/check-play-store-build.mjs", "既有的 iOS 审核构建前置校验保持不变");
   assert.match(read(".gitignore"), /^google-services\.json$/m, "凭据文件必须被忽略");
   const tracked = execFileSync("git", ["ls-files", "--", "."], { cwd: projectRoot, encoding: "utf8" }).split("\n");
   const leaked = tracked.filter((file) => /google-services\.json$|GoogleService-Info\.plist$/.test(file));

@@ -164,10 +164,28 @@ async function run() {
     await render(false);
     appUpdateMutualExclusion.setOtaRequiredGate(false);
     assert.equal(current.phase, null);
+
+    // 商店版：热更新的 extra 仍写着「开启自安装」，但原生常量为 false 时不得检查、下载或弹安装提示。
+    const installerModule = require("../../../modules/hb-app-installer/src/HBAppInstallerModule");
+    installerModule.default = { selfUpdateSupported: false };
+    await render(true);
+    await act(async () => { current.retry(); });
+    assert.equal(operations.length, 5, "商店版不得自行下载 APK");
+    assert.equal(current.phase, null);
+    assert.equal(prompts.length, 1, "商店版不弹安装提示");
+    await render(false);
+    // 旧原生包有安装模块但没有该常量：行为不变，照常检查。
+    installerModule.default = { getDownloadDirectory: async () => "file:///cache" };
+    await render(true);
+    assert.equal(operations.length, 6, "旧原生包照常检查安装包");
+    await act(async () => { operations[5].resolve({ status: "not-available" }); });
+    await render(false);
+    installerModule.default = null;
+
     platform.OS = "ios";
     await render(true);
     assert.equal(current.phase, null, "iOS 不出现 APK 状态条");
-    assert.equal(operations.length, 5);
+    assert.equal(operations.length, 6);
   } finally {
     await act(async () => { root.unmount(); });
     console.warn = originalWarn;
