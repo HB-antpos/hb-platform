@@ -374,7 +374,10 @@
         "scores": "相似度",
         "hit": "不受欢迎命中",
         "faceCount": "人脸数",
-        "reviewStatus": "复核状态"
+        "reviewStatus": "复核状态",
+        "reviewedBy": "判断人",
+        "merged": "合并的抓拍",
+        "pos": "收银端确认已看到"
       },
       "hitSimilarity": "相似度 {{percent}}%",
       "notifyTitle": "通知发送情况",
@@ -388,7 +391,10 @@
       "hitImage": "命中图",
       "referenceImage": "名单参考照片",
       "readOnlyHint": "你有查看权限，没有复核权限。看到本人请按店内流程通知店长，不要自行处置。",
-      "addToList": "加入不受欢迎名单"
+      "addToList": "加入不受欢迎名单",
+      "mergedValue": "又拍到 {{times}} 次",
+      "lastCaptured": "最近一次 {{time}}",
+      "posNoAck": "已显示，还没有人确认"
     },
     "timeline": {
       "created": "命中任务已创建",
@@ -432,7 +438,9 @@
         "unwelcomeListEnabled": "启用不受欢迎人员名单",
         "unwelcomeAutoConfirmScore": "命中自动确认阈值（%）",
         "allowedSubjects": "允许拍摄对象",
-        "timeZoneId": "时区"
+        "timeZoneId": "时区",
+        "hitPhotoPhoneEnabled": "手机弹出两张照片",
+        "hitPhotoPosEnabled": "收银端弹出两张照片"
       },
       "hints": {
         "evaluateMatch": "只评估、不对外生效，需要 Capture 模式。",
@@ -441,7 +449,9 @@
         "unwelcomeList": "命中名单时提示店员并生成待人工复核的任务。缺的专项评估、律师确认、告示、培训等记录会显示为红色警告，不阻止启用；对真实顾客运行前必须补齐。",
         "unwelcomeAutoConfirmScore": "命中任务的相似度达到或超过这个值时，系统自动把任务标为“已确认”，不再需要人工复核（店员仍会收到提示；系统不会自动拒绝服务或通知警方）。填 0 表示不自动确认，默认 90。相似度不等于是同一个人的概率。",
         "allowedSubjects": "Capture 模式建议填写：说明镜头前只会出现哪些知情同意的人员（不填只给提示）。",
-        "timeZone": "留空则自动判断。当前生效时区：{{zone}}，所在州：{{jurisdiction}}。"
+        "timeZone": "留空则自动判断。当前生效时区：{{zone}}，所在州：{{jurisdiction}}。",
+        "hitPhotoPhone": "命中时，正在使用员工 App 的接收人会看到名单原始照片和当前抓拍照片。关闭后只更新未读数，手机推送照旧。",
+        "hitPhotoPos": "命中时，本店收银屏显示两张照片，收银员只确认已看到，不判断是不是本人。Match 模式下必须先补齐名单律师确认、告示日期、PIA 编号和员工培训日期，否则不能保存。"
       },
       "timeZone": {
         "auto": "自动判断",
@@ -480,7 +490,8 @@
         "match": "Match 模式（比对）",
         "staffExclusion": "员工排除",
         "trafficDedup": "顾客去重（唯一访客）",
-        "unwelcome": "不受欢迎人员名单"
+        "unwelcome": "不受欢迎人员名单",
+        "posPhoto": "收银端照片提醒"
       },
       "keys": {
         "mode": "运行模式",
@@ -676,5 +687,18 @@
       "noticeTooRecent": "通知日期距今不满 {{days}} 天，暂时不能登记。",
       "agreeRequired": "需要员工本人同意后才能登记。"
     }
+  },
+  "hitAlert": {
+    "title": "疑似匹配，请核对照片",
+    "banner": "有一条门店提醒需要核对",
+    "open": "查看",
+    "later": "稍后看",
+    "gotIt": "知道了",
+    "referenceTitle": "名单原始照片",
+    "captureTitle": "当前抓拍照片",
+    "notProbability": "不等于是同一个人的概率",
+    "viewOnly": "你可以查看，但不能提交判断。请让有复核权限的同事处理。",
+    "alreadyHandled": "这一条已经处理过了，结果可以在「人脸比对 · 命中」里看。",
+    "photoRetry": "照片没加载出来，点一下重试"
   }
 }

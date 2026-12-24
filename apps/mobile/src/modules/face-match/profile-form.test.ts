@@ -109,12 +109,12 @@ function fullProfile(overrides: Record<string, unknown> = {}): FaceStoreProfile 
   assert.equal(request.staffNoticeDate, null);
 }
 
-// 请求体恰好是 24 个字段：不多（不带 storeCode / gates 等只读字段），不少
+// 请求体恰好是 26 个字段：不多（不带 storeCode / gates 等只读字段），不少
 {
   const profile = fullProfile();
   const request = buildProfileUpdateRequest(profile, profileToEditValues(profile));
   assert.deepEqual(Object.keys(request).sort(), [...PROFILE_REQUEST_KEYS].sort());
-  assert.equal(PROFILE_REQUEST_KEYS.length, 24);
+  assert.equal(PROFILE_REQUEST_KEYS.length, 26);
   assert.equal("storeCode" in request, false);
   assert.equal("gates" in request, false);
   assert.equal("updatedAtUtc" in request, false);
@@ -137,6 +137,12 @@ function fullProfile(overrides: Record<string, unknown> = {}): FaceStoreProfile 
    *   反过来，员工 App 不能为了「对齐契约」去发送 engine：发什么值都会覆盖 Web 上的选择。
    */
   const OMITTED_BY_MOBILE_KEYS: readonly string[] = ["engine"];
+
+  /**
+   * 反过来，网页后台没有、只在员工 App 里设置的字段：命中照片提醒的两个开关。
+   * 后端同样是「省略 / null = 保持原值」，所以网页保存档案不会把它们关掉（下面核对后端可空）。
+   */
+  const OMITTED_BY_WEB_KEYS: readonly string[] = ["hitPhotoPhoneEnabled", "hitPhotoPosEnabled"];
 
   const webTypes = readFileSync(resolve(repoRoot, "apps/web/src/types/faceMatch.ts"), "utf8");
   const start = webTypes.indexOf("export interface FaceStoreProfileUpdateRequest");
@@ -174,10 +180,15 @@ function fullProfile(overrides: Record<string, unknown> = {}): FaceStoreProfile 
     assert.ok(backendType.endsWith("?"), `后端 ${key} 必须是可空类型（当前 ${backendType}），员工 App 省略它才不会改掉库里原值`);
   }
 
+  for (const key of OMITTED_BY_WEB_KEYS) {
+    assert.equal(webKeys.includes(key), false, `网页后台开始带 ${key} 了：从 OMITTED_BY_WEB_KEYS 删掉它`);
+    assert.ok((backendProps.find((prop) => prop.key === key)?.type ?? "").endsWith("?"), `后端 ${key} 必须可空`);
+  }
+
   // 除白名单外，字段必须与 Web、后端完全一致：不多不少
   const comparableWebKeys = webKeys.filter((key) => !OMITTED_BY_MOBILE_KEYS.includes(key));
   const comparableBackendKeys = backendKeys.filter((key) => !OMITTED_BY_MOBILE_KEYS.includes(key));
-  assert.deepEqual([...PROFILE_REQUEST_KEYS].sort(), [...comparableWebKeys].sort(), "移动端 PUT 请求体字段必须与 Web 完全一致");
+  assert.deepEqual([...PROFILE_REQUEST_KEYS].sort(), [...comparableWebKeys, ...OMITTED_BY_WEB_KEYS].sort(), "移动端 PUT 请求体字段必须与 Web 完全一致");
   assert.deepEqual([...PROFILE_REQUEST_KEYS].sort(), [...comparableBackendKeys].sort(), "移动端 PUT 请求体字段必须与后端契约完全一致");
 }
 
@@ -200,6 +211,8 @@ function fullProfile(overrides: Record<string, unknown> = {}): FaceStoreProfile 
     staffExclusionEnabled: false,
     trafficDedupEnabled: false,
     unwelcomeListEnabled: false,
+    hitPhotoPhoneEnabled: false,
+    hitPhotoPosEnabled: false,
     unwelcomeAutoConfirmScore: "90",
     allowedSubjects: "",
     timeZoneId: "",
@@ -250,6 +263,10 @@ assert.deepEqual(
   assert.equal(toMatch.modeChanged, true);
   assert.equal(toMatch.startsProcessing, true, "从关闭切到 Match 会开始处理真实抓拍，确认框要强调");
   assert.deepEqual(toMatch.switchesChanged, ["unwelcomeListEnabled"]);
+  const photoOn = { ...values, hitPhotoPosEnabled: true };
+  assert.equal(isProfileDirty(profile, photoOn), true);
+  assert.deepEqual(summarizeProfileChange(profile, photoOn).switchesChanged, ["hitPhotoPosEnabled"], "打开收银端照片要出现在保存确认里");
+  assert.equal(buildProfileUpdateRequest(profile, photoOn).hitPhotoPosEnabled, true);
   const toOff = summarizeProfileChange(fullProfile({ mode: 2 }), { ...profileToEditValues(fullProfile({ mode: 2 })), mode: 0 });
   assert.equal(toOff.startsProcessing, false, "关闭处理不需要额外强调");
   const unchanged = summarizeProfileChange(profile, values);

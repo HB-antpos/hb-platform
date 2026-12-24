@@ -47,6 +47,7 @@ import { SetStaffSheet } from "./SetStaffSheet";
 import type { ReviewImageState } from "./image-session";
 import { FACE_MATCH_PERMISSIONS } from "./constants";
 import { BAND_LABEL_KEYS } from "./review-logic";
+import type { FaceHitDetail } from "./types";
 import { FACE_SOFT, MONO, Notice, Tag } from "./ui";
 
 interface Props {
@@ -66,6 +67,8 @@ export function CaptureResultDetail({ result, storeLabel, onClose }: Props) {
   // 字节已拿到但系统解码失败（内容损坏）的图片槽位。
   const [broken, setBroken] = useState<ReadonlySet<CaptureImageSlot>>(() => new Set());
   const [zoomSlot, setZoomSlot] = useState<CaptureImageSlot | null>(null);
+  // 合并次数、判断人、收银端谁看到了：与参考照片张数同一个响应，不多发请求。
+  const [hitDetail, setHitDetail] = useState<FaceHitDetail | null>(null);
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
   // 「设为员工」覆盖层；提交中用 ref 记着，安卓返回键不打断提交。
@@ -92,6 +95,7 @@ export function CaptureResultDetail({ result, storeLabel, onClose }: Props) {
         reference: referenceTaskId
           ? async (signal) => {
               const detail = await faceMatchApi.getHitDetail(referenceTaskId, signal);
+              if (!signal.aborted) setHitDetail(detail);
               if (detail.targetPhotoCount <= 0) return null;
               return scrubber.wrap(() => faceMatchApi.fetchHitReferenceImage(referenceTaskId, 0, signal));
             }
@@ -251,6 +255,29 @@ export function CaptureResultDetail({ result, storeLabel, onClose }: Props) {
             {statusTag ? (
               <Row label={t("capture.detail.fields.reviewStatus")}>
                 <Tag label={t(statusTag.labelKey)} tone={statusTag.tone} icon={statusTag.icon ?? undefined} />
+              </Row>
+            ) : null}
+            {hitDetail?.reviewedByName ? (
+              <Row label={t("capture.detail.fields.reviewedBy")}>
+                <Text style={styles.value}>{hitDetail.reviewedByName}</Text>
+                {hitDetail.reviewedAtUtc ? <Text style={[styles.muted, MONO]}>{formatCaptureFullTime(hitDetail.reviewedAtUtc)}</Text> : null}
+              </Row>
+            ) : null}
+            {hitDetail && hitDetail.mergedCount > 0 ? (
+              <Row label={t("capture.detail.fields.merged")}>
+                <Text style={styles.value}>{t("capture.detail.mergedValue", { times: hitDetail.mergedCount })}</Text>
+                <Text style={[styles.muted, MONO]}>{t("capture.detail.lastCaptured", { time: formatCaptureFullTime(hitDetail.lastCapturedAtUtc) })}</Text>
+              </Row>
+            ) : null}
+            {hitDetail?.posShown ? (
+              <Row label={t("capture.detail.fields.pos")}>
+                {hitDetail.posAcks.length === 0 ? (
+                  <Text style={styles.value}>{t("capture.detail.posNoAck")}</Text>
+                ) : (
+                  hitDetail.posAcks.map((ack) => (
+                    <Text key={ack.deviceCode} style={styles.value}>{`${ack.cashierName ?? ack.deviceCode} · ${formatCaptureFullTime(ack.ackedAtUtc)}`}</Text>
+                  ))
+                )}
               </Row>
             ) : null}
           </View>

@@ -63,6 +63,10 @@ export interface FaceStoreProfileUpdateRequest {
   staffExclusionEnabled: boolean;
   trafficDedupEnabled: boolean;
   unwelcomeListEnabled: boolean;
+  /** 命中时员工 App 弹出两张照片；请求里省略 / null 表示保持原值（网页后台不带它）。 */
+  hitPhotoPhoneEnabled: boolean;
+  /** 命中时本店收银屏弹出两张照片；同上。 */
+  hitPhotoPosEnabled: boolean;
   /**
    * 名单命中自动确认阈值：0 = 不自动确认，50–100 = 阈值。请求里省略 / null 表示「保持库里原值」（旧版 App 不带它），
    * 本版 App 保存时始终带上用户填的数字；服务端返回的档案里一定是数字（见 FaceStoreProfile）。
@@ -403,13 +407,24 @@ export interface FaceHitSummary {
 }
 
 /**
- * GET /results/hits/{taskId}/detail 里 App 用到的部分：名单参考照片张数。
- * 后端还返回通知收件人（展示名）——App 不展示任何姓名，归一化时直接丢弃，不进内存与缓存。
+ * GET /results/hits/{taskId}/detail 里 App 用到的部分：名单参考照片张数，以及照片提醒的合并、判断和收银端查看情况。
+ * 后端还返回通知收件人（展示名）——App 不展示，归一化时直接丢弃，不进内存与缓存。名单上的人的姓名后端从不返回。
  */
 export interface FaceHitDetail {
   taskId: string;
   /** 名单条目参考照片的张数；条目已撤回 / 过期 / 照片已清空时为 0（此时不请求参考照片）。 */
   targetPhotoCount: number;
+  /** 这家店开了「员工 App 弹照片」；旧后端不返回，按没开处理。 */
+  photoAlertEnabled: boolean;
+  /** 之后 30 分钟内又拍到、并入这一条的次数。 */
+  mergedCount: number;
+  lastCapturedAtUtc: string | null;
+  /** 判断人；还没判断或由系统自动确认时为 null。 */
+  reviewedByName: string | null;
+  reviewedAtUtc: string | null;
+  posShown: boolean;
+  /** 收银端谁按过「确认已看到」（只表示看到，不是判断）。 */
+  posAcks: { deviceCode: string; cashierName: string | null; ackedAtUtc: string }[];
 }
 
 /** POST /notifications/read-all?type=face.unwelcome-hit 的返回：本次标记条数与该类型剩余未读数。 */
