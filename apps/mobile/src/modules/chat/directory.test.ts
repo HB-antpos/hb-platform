@@ -1,7 +1,7 @@
 // 选人规则，以及群信息、名单的解析。
 import assert from "node:assert/strict";
 import test from "node:test";
-import { defaultSelection, filterDirectory, isAllSelected, sortMembers, storesWithUsers, toggleAll } from "./directory";
+import { defaultSelection, filterDirectory, isAllSelected, isStoreManager, sortMembers, storesWithUsers, toggleAll } from "./directory";
 import { normalizeConversationDetail, normalizeDirectoryStores, normalizeDirectoryUsers, normalizeMe } from "./normalize";
 import { BEN, conversationOf, ME } from "./test-data";
 import type { DirectoryUser } from "./types";
@@ -18,6 +18,12 @@ test("按分店和姓名筛；分店只列有人的", () => {
   assert.deepEqual(names("1042", "BEN"), ["Ben"]);
   const stores = ["1028", "1013", "1042"].map((storeCode) => ({ storeCode, storeName: storeCode, hasStoreGroup: false }));
   assert.deepEqual(storesWithUsers(stores, users).map((store) => store.storeCode), ["1028", "1042"]);
+});
+
+test("店长不含总部：总部也有拉人权限，不能当成店长", () => {
+  assert.equal(isStoreManager({ isAdmin: false, canManageMembers: true }), true);
+  assert.equal(isStoreManager({ isAdmin: true, canManageMembers: true }), false);
+  assert.equal(isStoreManager({ isAdmin: false, canManageMembers: false }), false);
 });
 
 test("全选本店：已在群里的不选，别的店选好的不动，再点一次取消", () => {

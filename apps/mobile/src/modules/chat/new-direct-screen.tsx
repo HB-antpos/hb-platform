@@ -1,4 +1,4 @@
-// 发起私聊：点一个人就直接进聊天，没有「确定」。店员只列同店和同群的人，店长和总部列所有人，可以按分店筛。
+// 发起私聊：点一个人就直接进聊天，没有「确定」。店员只列同店和同群的人；店长只列自己管理的分店的人，总部列所有人，都可以按分店筛。
 import { useMemo, useState } from "react";
 import { ActivityIndicator, FlatList, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useRouter } from "expo-router";
@@ -8,7 +8,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { useAppTranslation } from "@/shared/i18n/use-app-translation";
 import { HB_COLORS, HB_SPACING } from "@/shared/theme/tokens";
-import { buildPeopleRows, canFindAnyone, storesOfPeople } from "./direct";
+import { buildPeopleRows, canFindAnyone, filtersByStore, reachKeyOf, storesOfPeople } from "./direct";
 import { chatErrorKey } from "./errors";
 import { useCanDirect, useChatAccess, useChatMe, useDirectPeople } from "./hooks";
 import { PlainPage } from "./manage-page";
@@ -36,8 +36,8 @@ function PeopleList({ me }: { me: ChatMe }) {
   const [keyword, setKeyword] = useState("");
   const [storeCode, setStoreCode] = useState<string | null>(null);
   const { open, errorKey, clearError } = useOpenDirect((href) => router.replace(href));
-  const everyone = canFindAnyone(me);
-  const stores = useMemo(() => (everyone ? storesOfPeople(people ?? []) : []), [everyone, people]);
+  const byStore = filtersByStore(me);
+  const stores = useMemo(() => (byStore ? storesOfPeople(people ?? []) : []), [byStore, people]);
   const rows = useMemo(() => buildPeopleRows(t, people ?? [], me, { storeCode, keyword }), [keyword, me, people, storeCode, t]);
 
   const renderEmpty = () => {
@@ -110,10 +110,10 @@ function PeopleList({ me }: { me: ChatMe }) {
           );
         }}
       />
-      {everyone ? null : (
+      {canFindAnyone(me) ? null : (
         <View style={[styles.footer, { paddingBottom: Math.max(insets.bottom, HB_SPACING.sm) }]}>
           <MaterialCommunityIcons name="information-outline" size={16} color={HB_COLORS.textSecondary} />
-          <Text style={styles.footerText}>{t("direct.outOfReach")}</Text>
+          <Text style={styles.footerText}>{t(reachKeyOf(me))}</Text>
         </View>
       )}
       <Snackbar visible={errorKey !== null} duration={3000} onDismiss={clearError}>{errorKey ? t(errorKey) : ""}</Snackbar>

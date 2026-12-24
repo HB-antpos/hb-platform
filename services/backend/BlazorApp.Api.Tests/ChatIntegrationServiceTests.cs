@@ -149,6 +149,19 @@ public sealed class ChatIntegrationServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task 目录_管理好几家店的店长_每一家都标成可管理()
+    {
+        _host.AddUser("boss", "Boss", "s-1002", "s-1003");
+        _host.Main.Updateable<UserStore>().SetColumns(link => link.IsPrimary == true)
+            .Where(link => link.UserGUID == "boss").ExecuteCommand();
+
+        // 群聊里店长的选人范围只看这个标记，少一家就少一家店的人。
+        Assert.Equal(
+            [new ChatDirectoryUserStoreDto("1002", true), new ChatDirectoryUserStoreDto("1003", true)],
+            (await Directory().GetUserAsync("boss", default)).User!.Stores);
+    }
+
+    [Fact]
     public async Task 目录_带角色等级_多个角色取最高_停用的角色不算_没角色是0()
     {
         _host.AddUser("boss", "Boss", "s-1002");

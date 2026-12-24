@@ -38,7 +38,7 @@ public sealed record DirectStore(string StoreCode, string StoreName);
 public sealed record DirectPeer(
     string UserGuid, string DisplayName, bool IsAdmin, bool IsManager, IReadOnlyList<DirectStore> Stores);
 
-/// <summary>私聊选人页上的一个人。前几项同 <see cref="DirectPeer"/>。</summary>
+/// <summary>私聊选人页上的一个人。前几项同 <see cref="DirectPeer"/>，但店长拿到的分店只有自己管理的那几家。</summary>
 /// <param name="CanMessage">false = 没开通群聊，列出来但选不了。</param>
 public sealed record DirectPerson(
     string UserGuid, string DisplayName, bool IsAdmin, bool IsManager, IReadOnlyList<DirectStore> Stores, bool CanMessage);

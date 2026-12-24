@@ -90,7 +90,7 @@ internal sealed class ChatDirectoryService(
                 user.UserGUID,
                 string.IsNullOrWhiteSpace(user.FullName) ? user.Username : user.FullName.Trim(),
                 storesByUser[user.UserGUID]
-                    // 同一家店有重复关联时合并，任意一条是主分店就算主分店。
+                    // 同一家店有重复关联时合并，任意一条是「可管理」就算可管理。
                     .GroupBy(row => row.StoreCode, StringComparer.OrdinalIgnoreCase)
                     .Select(group => new ChatDirectoryUserStoreDto(group.Key, group.Any(row => row.IsPrimary)))
                     .OrderBy(store => store.StoreCode, StringComparer.Ordinal)

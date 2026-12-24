@@ -11,8 +11,10 @@ import {
   canFindAnyone,
   describeDirectBlock,
   describeStores,
-  MESSAGE_NOTE_KEYS,
+  filtersByStore,
+  messageNoteKey,
   messageStateOf,
+  reachKeyOf,
   storesOfPeople,
 } from "./direct";
 import { describeLastMessage, titleOf } from "./display";
@@ -45,6 +47,7 @@ const linesOf = (rows: ReturnType<typeof buildPeopleRows>) =>
   );
 const STAFF = { isAdmin: false, canManageMembers: false, storeCodes: ["1028"] };
 const MANAGER = { isAdmin: false, canManageMembers: true, storeCodes: ["1028"] };
+const HEAD_OFFICE = { isAdmin: true, canManageMembers: true, storeCodes: [] };
 const ALL = { storeCode: null, keyword: "" };
 
 test("名字旁边的分店：一家写店名，好几家写第一家和总数，总部写总部", () => {
@@ -95,7 +98,7 @@ test("店员自己挂两家店：每个人只在第一家共同的店里出现�
   assert.equal(new Set(rows.map((row) => row.key)).size, rows.length, "每一行的编号不能重复");
 });
 
-test("店长和总部选人：所有人一份名单，右边写分店区分同名的人，能按分店筛", () => {
+test("总部和店长选人：一份名单，能按分店筛；总部右边写分店，店长不写", () => {
   const people = [
     personOf("1", "Emma", { stores: [GLENDALE] }),
     personOf("2", "Emma"),
@@ -103,12 +106,14 @@ test("店长和总部选人：所有人一份名单，右边写分店区分同�
     personOf("4", "Grace", { isAdmin: true, stores: [] }),
     personOf("5", "Emma", { canMessage: false }),
   ];
-  assert.equal(canFindAnyone(MANAGER) && canFindAnyone({ isAdmin: true, canManageMembers: false }), true);
-  assert.equal(canFindAnyone(STAFF), false);
-  assert.deepEqual(linesOf(buildPeopleRows(t, people, MANAGER, { storeCode: null, keyword: "emma" })), [
+  assert.deepEqual([HEAD_OFFICE, MANAGER, STAFF].map(canFindAnyone), [true, false, false]);
+  assert.deepEqual([HEAD_OFFICE, MANAGER, STAFF].map(filtersByStore), [true, true, false]);
+  assert.deepEqual(linesOf(buildPeopleRows(t, people, HEAD_OFFICE, { storeCode: null, keyword: "emma" })), [
     "Emma | Glendale", "Emma | Kotara", "Emma | Warners Bay 等 2 家店", "# 不能发消息", "Emma | Kotara · 没开通群聊",
   ]);
-  assert.deepEqual(linesOf(buildPeopleRows(t, people, MANAGER, { storeCode: "1020", keyword: "" })), ["Emma | Glendale"]);
+  assert.deepEqual(linesOf(buildPeopleRows(t, people, HEAD_OFFICE, { storeCode: "1020", keyword: "" })), ["Emma | Glendale"]);
+  assert.deepEqual(linesOf(buildPeopleRows(t, people, MANAGER, ALL)), ["Emma", "Emma", "Emma", "Grace", "# 不能发消息", "Emma | 没开通群聊"]);
+  assert.deepEqual(linesOf(buildPeopleRows(t, people, MANAGER, { storeCode: "1020", keyword: "" })), ["Emma"]);
   assert.deepEqual(storesOfPeople(people).map((store) => store.storeName), ["Glendale", "Kotara", "Warners Bay"]);
 });
 
@@ -120,8 +125,16 @@ test("点头像能不能发消息：聊过的随时能进；名单没回来先�
   assert.equal(messageStateOf("9", undefined, undefined), "ok");
   // 对方调走以后不在名单里了，但以前聊过；编号大小写不同也是同一个人。
   assert.equal(messageStateOf(BEN.userGuid.toUpperCase(), people, [directOf()]), "ok");
-  assert.equal(MESSAGE_NOTE_KEYS.ok, null);
-  for (const state of ["noAccess", "outOfReach"] as const) assert.ok(t(MESSAGE_NOTE_KEYS[state]!) !== MESSAGE_NOTE_KEYS[state]);
+  const note = (state: Parameters<typeof messageNoteKey>[0], me: typeof STAFF) => {
+    const key = messageNoteKey(state, me);
+    return key && t(key);
+  };
+  assert.equal(note("ok", STAFF), null);
+  assert.equal(note("noAccess", MANAGER), "没开通群聊");
+  // 店长和店员找不了的原因不一样，不能叫店长去「请店长帮忙」。
+  assert.equal(note("outOfReach", STAFF), "只能找同店或同群的人。找别的店，请总部帮忙。");
+  assert.equal(note("outOfReach", MANAGER), "只能找自己管理的分店的人。");
+  assert.notEqual(tEn(reachKeyOf(MANAGER)), reachKeyOf(MANAGER));
 });
 
 test("发不了的原因：每一种都有自己的话；不认识的新原因也说明发不了", () => {

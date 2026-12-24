@@ -21,13 +21,13 @@ public sealed class DirectTests
     // ------------------------------------------------------------------ 谁能找谁
 
     [Fact]
-    public async Task 店员能找同店和同群的人_公告群不算_店长和总部能找所有人()
+    public async Task 店员能找同店和同群的人_公告群不算_店长只能找自己管理分店的_总部能找所有人()
     {
         await using var scenario = await StartAsync();
 
         // 公司公告群里大家都在，但不能因此互相找到：zoe 是别的店的。
         Assert.Equal("ava mia", await PeopleAsync(scenario, "liam"));
-        Assert.Equal("ava hq liam noah zoe", await PeopleAsync(scenario, "mia"));
+        Assert.Equal("ava liam", await PeopleAsync(scenario, "mia"));
         Assert.Equal("ava liam mia noah zoe", await PeopleAsync(scenario, "hq"));
 
         // 进了同一个群就能找，群解散了或者有一个人退了就不能。
@@ -37,6 +37,60 @@ public sealed class DirectTests
         Assert.Equal("ava mia zoe", await PeopleAsync(scenario, "liam"));
         await scenario.As("hq").DeleteAsync($"conversations/{group}");
         Assert.Equal("ava mia", await PeopleAsync(scenario, "liam"));
+    }
+
+    [Fact]
+    public async Task 店长发起私聊_管理的几家店都算_只能查看的店和同群的都不算()
+    {
+        await using var scenario = await StartAsync();
+        await scenario.SyncAsync(ChatScenario.MultiStoreDirectory);
+        // 同在一个群也不行：店长的范围只看管理的分店。
+        await scenario.CreateGroupAsync("max", "mia", "uma", "noah");
+        var max = scenario.As("max");
+
+        Assert.Equal("ava eve liam mia noah zoe", await PeopleAsync(scenario, "max"));
+        Assert.Equal("ava liam max", await PeopleAsync(scenario, "mia"));
+        foreach (var target in new[] { "uma", "hq", "nobody" })
+        {
+            await max.FailAsync(HttpMethod.Post, "direct", new { userGuid = target }, HttpStatusCode.Forbidden, "CHAT_FORBIDDEN");
+        }
+
+        Assert.Equal(0L, await CountDirectAsync(scenario));
+        await OpenAsync(scenario, "max", "liam");
+        await OpenAsync(scenario, "max", "zoe");
+
+        // eve 还在 1003，但店长只拿得到自己管理的分店；总部照旧看得到全部。
+        Assert.Equal(["Glendale"], StoreNames(await PersonAsync(scenario, "max", "eve")));
+        Assert.Equal(["Bondi", "Glendale"], StoreNames(await PersonAsync(scenario, "hq", "eve")).Order());
+        // 店员照旧：同群的店长、别店的人都能找。
+        Assert.Equal("eve max mia noah", await PeopleAsync(scenario, "uma"));
+    }
+
+    [Fact]
+    public async Task 店长不再管理那家店_就找不到那家店的人_以前聊过的照常()
+    {
+        await using var scenario = await StartAsync();
+        await scenario.SyncAsync(ChatScenario.MultiStoreDirectory);
+        var talked = await OpenAsync(scenario, "max", "zoe");
+        await scenario.As("max").SayAsync(talked, "明天盘点");
+        await OpenAsync(scenario, "max", "noah");
+
+        // 1002 从「可管理」改成了「仅查看」。
+        await scenario.SyncAsync(ChatScenario.MultiStoreDirectory with
+        {
+            Users = ChatScenario.MultiStoreDirectory.Users
+                .Select(user => user.UserGuid == "max" ? user with { Stores = [new("1001", true), new("1002", false)] } : user).ToList(),
+        });
+
+        Assert.Equal("ava liam mia", await PeopleAsync(scenario, "max"));
+        // 只打开过、没说过话的不算聊过。
+        await scenario.As("max").FailAsync(
+            HttpMethod.Post, "direct", new { userGuid = "noah" }, HttpStatusCode.Forbidden, "CHAT_FORBIDDEN");
+        // 说过话的还在列表里，打得开，两边都能接着说。
+        Assert.Equal(talked, Assert.Single(await DirectsOfAsync(scenario, "max")).GetProperty("id").GetString());
+        Assert.Equal(talked, await OpenAsync(scenario, "max", "zoe"));
+        await scenario.As("max").SayAsync(talked, "改到后天");
+        await scenario.As("zoe").SayAsync(talked, "好的");
     }
 
     [Fact]
@@ -78,12 +132,12 @@ public sealed class DirectTests
     public async Task 说过话以后不再受限_只打开过没说话的还要看规则()
     {
         await using var scenario = await StartAsync();
-        // 总部找了别店的店员，店员能回，以后也能主动打开。
-        var direct = await OpenAsync(scenario, "noah", "liam");
+        // 总部找了店员，店员能回，以后也能主动打开。
+        var direct = await OpenAsync(scenario, "hq", "liam");
         await scenario.As("liam").FailAsync(
-            HttpMethod.Post, "direct", new { userGuid = "noah" }, HttpStatusCode.Forbidden, "CHAT_FORBIDDEN");
-        await scenario.As("noah").SayAsync(direct, "借两箱彩灯");
-        Assert.Equal(direct, await OpenAsync(scenario, "liam", "noah"));
+            HttpMethod.Post, "direct", new { userGuid = "hq" }, HttpStatusCode.Forbidden, "CHAT_FORBIDDEN");
+        await scenario.As("hq").SayAsync(direct, "借两箱彩灯");
+        Assert.Equal(direct, await OpenAsync(scenario, "liam", "hq"));
         await scenario.As("liam").SayAsync(direct, "好的");
         Assert.Equal(1L, await CountDirectAsync(scenario));
     }
@@ -424,7 +478,6 @@ public sealed class DirectTests
         Assert.True((await scenario.As("liam").GetAsync("me")).GetProperty("canDirect").GetBoolean());
         Assert.False((await scenario.As("zoe").GetAsync("me")).GetProperty("canDirect").GetBoolean());
         await scenario.As("noah").FailAsync(HttpMethod.Get, "direct/people", null, HttpStatusCode.Forbidden, "CHAT_FORBIDDEN");
-        // 店长本来能找所有人，试用期间也只看得到这家店的。
         Assert.Equal("ava liam", await PeopleAsync(scenario, "mia"));
         await scenario.As("mia").FailAsync(
             HttpMethod.Post, "direct", new { userGuid = "zoe" }, HttpStatusCode.Forbidden, "CHAT_FORBIDDEN");
@@ -580,6 +633,10 @@ public sealed class DirectTests
     private static async Task<string> PeopleAsync(ChatScenario scenario, string userGuid) =>
         string.Join(' ', (await scenario.As(userGuid).GetAsync("direct/people")).EnumerateArray()
             .Select(person => person.GetProperty("userGuid").GetString()).Order(StringComparer.Ordinal));
+
+    private static async Task<JsonElement> PersonAsync(ChatScenario scenario, string userGuid, string target) =>
+        (await scenario.As(userGuid).GetAsync("direct/people")).EnumerateArray()
+        .Single(person => person.GetProperty("userGuid").GetString() == target);
 
     private static async Task<List<JsonElement>> DirectsOfAsync(ChatScenario scenario, string userGuid, string query = "") =>
         (await scenario.As(userGuid).GetAsync($"conversations{query}")).EnumerateArray()

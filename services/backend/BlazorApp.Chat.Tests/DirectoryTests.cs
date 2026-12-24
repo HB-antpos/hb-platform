@@ -229,4 +229,28 @@ public sealed class DirectoryTests
             stores.Select(store => (store.GetProperty("storeCode").GetString()!, store.GetProperty("hasStoreGroup").GetBoolean())));
         await scenario.As("liam").FailAsync(HttpMethod.Get, "directory/users", null, HttpStatusCode.Forbidden, ChatErrorCodes.Forbidden);
     }
+
+    [Fact]
+    public async Task 选人_店长管理几家店就包含几家_只能查看的店不算_不告诉他别的分店()
+    {
+        await using var scenario = await ChatScenario.StartAsync();
+        await scenario.SyncAsync(ChatScenario.MultiStoreDirectory);
+        var max = scenario.As("max");
+
+        async Task<string> FindAsync(string query = "") => string.Join(' ', (await max.GetAsync($"directory/users{query}")).EnumerateArray()
+            .Select(user => user.GetProperty("userGuid").GetString()));
+        Assert.Equal("ava eve liam max mia noah zoe", await FindAsync());
+        Assert.Equal("eve max noah zoe", await FindAsync("?storeCode=1002"));
+        // 1003 他只能查看：按分店筛、按姓名搜都不出来，连同时在 1002 的 Eve 也不透露。
+        Assert.Equal("", await FindAsync("?storeCode=1003"));
+        Assert.Equal("", await FindAsync("?keyword=Uma"));
+        Assert.Equal("", await FindAsync("?keyword=HQ"));
+
+        static IEnumerable<string?> Codes(System.Text.Json.JsonElement users) =>
+            users.EnumerateArray().Single().GetProperty("storeCodes").EnumerateArray().Select(code => code.GetString());
+        Assert.Equal(["1002"], Codes(await max.GetAsync("directory/users?keyword=Eve")));
+        Assert.Equal(["1002", "1003"], Codes(await scenario.As("hq").GetAsync("directory/users?keyword=Eve")));
+        Assert.Equal(["1001", "1002"], (await max.GetAsync("directory/stores")).EnumerateArray()
+            .Select(store => store.GetProperty("storeCode").GetString()!).Order(StringComparer.Ordinal));
+    }
 }

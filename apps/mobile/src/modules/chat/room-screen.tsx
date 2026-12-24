@@ -255,7 +255,7 @@ function ChatRoom({ conversationId, onBack }: { conversationId: string; onBack: 
   // 公司公告群不能打电话。对方已经收不到、或者两边有一边不接收时，私聊里也没有电话按钮。
   const canCallHere =
     useCanCall() && conversation !== undefined && conversation.kind !== "announcement" && conversation.isMember && directBlock === null;
-  // 点群里的头像能弹出卡片：能打电话，或者能发消息。公告群里发言的都是总部，店员找不了，就不弹一张点不动的卡片。
+  // 点群里的头像能弹出卡片：能打电话，或者能发消息。公告群里发言的都是总部，店员和店长找不了，就不弹一张点不动的卡片。
   const me = useChatMe().data;
   const canMessageHere = useCanDirect() && me !== undefined && (conversation?.kind !== "announcement" || canFindAnyone(me));
   const opensPerson = !isDirect && (canCallHere || canMessageHere);

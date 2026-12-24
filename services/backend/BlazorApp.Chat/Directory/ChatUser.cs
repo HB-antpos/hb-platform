@@ -2,6 +2,9 @@ namespace BlazorApp.Chat.Directory;
 
 /// <summary>人员目录里的一个人。权限判断都集中在这里，接口和服务不各写一套。</summary>
 /// <param name="RoleLevel">主后台角色管理里的等级，多个角色取最高。禁言只能禁等级比自己低的人；主后台没给时是 0。</param>
+/// <param name="PrimaryStoreCodes">
+/// 他管理的全部分店，可能不止一家。主后台存的是 UserStore.IsPrimary，名字叫「主分店」，后台界面上就是「可管理」，店长角色也由它派生。
+/// </param>
 /// <param name="CanCall">能视频、语音通话，打和接都要有。</param>
 public sealed record ChatUser(
     string UserGuid,
@@ -26,8 +29,11 @@ public sealed record ChatUser(
     /// </summary>
     public bool IsSuperAdmin => IsAdmin && RoleLevel >= 100;
 
-    /// <summary>店长及以上。私聊里能找任何人，别人也不能关掉接收他的消息。</summary>
+    /// <summary>店长及以上。别人不能关掉接收他的私聊消息。</summary>
     public bool IsManager => IsAdmin || CanManageMembers;
+
+    /// <summary>店长，不含总部。选人、拉人、发起私聊都只限 <see cref="PrimaryStoreCodes"/> 这几家店的人。</summary>
+    public bool IsStoreManager => CanManageMembers && !IsAdmin;
 
     /// <summary>能不能管这个门店群（群公告、禁言、撤回别人的消息）：总部都能管，店长只管自己的主分店。</summary>
     public bool CanManageStoreGroupOf(string? storeCode) =>
