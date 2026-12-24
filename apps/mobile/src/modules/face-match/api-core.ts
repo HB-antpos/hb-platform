@@ -376,8 +376,8 @@ export function createFaceMatchApi(http: FaceMatchHttp) {
     },
 
     /**
-     * 命中详情补充信息：GET /results/hits/{taskId}/detail（不读图、不写审计）。只取参考照片张数；
-     * 响应里的收件人展示名在归一化时丢弃（App 不显示姓名）。结构化数据，不含图片字节。
+     * 命中详情补充信息：GET /results/hits/{taskId}/detail（不读图、不写审计）。取参考照片张数，以及合并次数、判断人、收银端查看情况；
+     * 响应里的收件人展示名在归一化时丢弃（App 不显示收件人）。结构化数据，不含图片字节。
      */
     async getHitDetail(taskId: string, signal?: AbortSignal): Promise<FaceHitDetail> {
       if (!IMAGE_PATH_TASK_ID.test(taskId)) failInvalidId();
