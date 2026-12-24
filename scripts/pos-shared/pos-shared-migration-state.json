@@ -745,10 +745,10 @@
     {
       "path": "features/receipts/daily-close-receipt.ts",
       "package": "pos-receipt-core",
-      "reason": "日结对齐 WPF #914：日结小票在应有现金前新增 Cash Rounding（现金进位）一行，应有现金取含进位的存档值；日结小票营业日期单独成块并加粗、保存日与营业日期不一致时追加核对提示，新增日结现金单（对齐 WPF #478）；日结回单有现金存入 / 取出时在应有现金前打印 Cash In（Change top-up / Other cash in）与 Cash Out（Safe drop / Paid out），没有记录时整段不打；对齐 WPF 日结条码：archiveBarcode 开启且 closeId 是 GUID 时，日结单与现金单的 Archive 行改印 8 位日结短码（GUID 前 8 位，与 WPF ShortArchiveId、Web shortGuid 同口径），其下新增 Code128 条码（80mm 3 点宽 / 58mm 退 2 点宽，高 80 点，放不下省略），缺省与非 GUID 的历史 closeId 保持原输出，不带条码时字节不变",
+      "reason": "日结对齐 WPF #914：日结小票在应有现金前新增 Cash Rounding（现金进位）一行，应有现金取含进位的存档值；日结小票营业日期单独成块并加粗、保存日与营业日期不一致时追加核对提示，新增日结现金单（对齐 WPF #478）；日结回单有现金存入 / 取出时在应有现金前打印 Cash In（Change top-up / Other cash in）与 Cash Out（Safe drop / Paid out），没有记录时整段不打；对齐 WPF 日结条码：archiveBarcode 开启且 closeId 是 GUID 时，日结单与现金单的 Archive 行改印 8 位日结短码（GUID 前 8 位，与 WPF ShortArchiveId、Web shortGuid 同口径），其下新增 Code128 条码（80mm 3 点宽 / 58mm 退 2 点宽，高 80 点，放不下省略），缺省与非 GUID 的历史 closeId 保持原输出，不带条码时字节不变；日结现金单新增应有 / 实点 / 长短款三行对账，短款 / 长款 / 平账用文字加正负号区分，差额取存档值，日结单不变",
       "baselineCanonicalRuntimeSha256": "bb57fd4e6d35bb7ee0915adf32f0e46462df76f70a7e087797e4451e05808f3b",
-      "canonicalRuntimeSha256": "416e86c9a63c49dfc497f4cdbd86a70fdc05ec25b1628355aeb0db22a36363ba",
-      "canonicalTypeSha256": "ec68755ede0b3b50307763227b432d9c20774c670938960f46a3cd3962f8623a",
+      "canonicalRuntimeSha256": "56f5c38bc519da7acbd77cac3ea2b58651b5079d615f4e851c1de9b72dceac36",
+      "canonicalTypeSha256": "235a768a0dacdbd4f87679c687cf6baa7b014f65126aed6f99bac1c190d9e02b",
       "behaviorTests": [
         {
           "workspace": "apps/pos-ipad",

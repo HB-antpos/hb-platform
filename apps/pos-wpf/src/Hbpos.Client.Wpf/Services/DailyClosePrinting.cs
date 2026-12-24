@@ -235,7 +235,7 @@ public static class DailyCloseTextFormatter
     }
 
     /// <summary>
-    /// 现金单：只含点钞明细与实盘合计，单独出纸后随现金封存交接。
+    /// 现金单：点钞明细，加应有 / 实点 / 长短款三行对账，单独出纸后随现金封存交接；不含销售汇总。
     /// </summary>
     public static ReceiptPrintDocument BuildCashSlip(
         DailyCloseArchive archive,
@@ -253,7 +253,14 @@ public static class DailyCloseTextFormatter
         AppendCashGroup(builder, "Coins", NormalizeCashGroup(archive.CashCounts, CashDenominationKind.Coin), archive.CoinSubtotal);
 
         builder.Separator();
+        builder.Text(FitTwoColumns("Cash Expected", Money(archive.Report.ExpectedCashAmount)));
         builder.Text(FitTwoColumns("Cash Counted", Money(archive.CountedCashAmount)), isEmphasized: true);
+        // 差额直接取存档值，与日结单同源；平账也照印 $0.00（不带正号），说明已经对过账。
+        builder.Text(
+            FitTwoColumns(
+                GetCashDifferenceLabel(archive.CashDifference),
+                archive.CashDifference == 0m ? Money(0m) : SignedMoney(archive.CashDifference)),
+            isEmphasized: true);
         builder.Separator();
         builder.Text("KEEP THIS SLIP", ReceiptPrintAlignment.Center, isEmphasized: true);
         builder.Text("WITH THE CASH", ReceiptPrintAlignment.Center, isEmphasized: true);
@@ -411,6 +418,19 @@ public static class DailyCloseTextFormatter
         {
             builder.Text(FitTwoColumns(label, Money(amount)));
         }
+    }
+
+    /// <summary>
+    /// 长短款标签：负为短款、正为长款、0 为平账。热敏纸没有颜色，靠文字加正负号区分。
+    /// </summary>
+    private static string GetCashDifferenceLabel(decimal cashDifference)
+    {
+        return cashDifference switch
+        {
+            < 0m => "CASH SHORT",
+            > 0m => "CASH OVER",
+            _ => "CASH BALANCED"
+        };
     }
 
     private static string GetCashSlipTitle(ReceiptPrintReason reason)
