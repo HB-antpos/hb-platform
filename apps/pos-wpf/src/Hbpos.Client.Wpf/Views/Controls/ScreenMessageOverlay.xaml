@@ -117,7 +117,7 @@
 
                         <StackPanel Grid.Column="1" Margin="14,0,16,0" VerticalAlignment="Center">
                             <StackPanel Orientation="Horizontal">
-                                <TextBlock Text="{loc:Loc screenMessage.title}"
+                                <TextBlock Text="{Binding TitleText}"
                                            FontSize="24"
                                            FontWeight="ExtraBold"
                                            Foreground="{DynamicResource PosTextBrush}"
@@ -181,7 +181,9 @@
                 </Border>
 
                 <!-- 正文与图片。正文很长时只在这一块里上下滚动，按钮始终留在屏幕内。 -->
-                <Grid Grid.Row="1" Margin="26,22">
+                <Grid Grid.Row="1"
+                      Margin="26,22"
+                      Visibility="{Binding IsPlainMessage, Converter={StaticResource BoolToVis}}">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*" />
                         <ColumnDefinition Width="Auto" />
@@ -287,6 +289,124 @@
                     </StackPanel>
                 </Grid>
 
+                <!-- 名单比对提醒：左边名单原始照片，右边当前抓拍照片，最右是相似度和怎么做。没有判断按钮。 -->
+                <Grid Grid.Row="1"
+                      Margin="26,20"
+                      AutomationProperties.AutomationId="ScreenMessageFaceHit"
+                      Visibility="{Binding IsFaceHit, Converter={StaticResource BoolToVis}}">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+
+                    <StackPanel Grid.Column="0" Width="240" Margin="0,0,20,0">
+                        <TextBlock Text="{loc:Loc screenMessage.faceHit.reference}"
+                                   FontSize="16"
+                                   FontWeight="Bold"
+                                   Foreground="{DynamicResource PosTextBrush}" />
+                        <Button Style="{StaticResource ScreenMessageButtonStyle}"
+                                Command="{Binding OpenPhotoCommand}"
+                                CommandParameter="{Binding ReferencePhoto}"
+                                Width="240"
+                                Height="300"
+                                Margin="0,8,0,8"
+                                HorizontalContentAlignment="Stretch"
+                                VerticalContentAlignment="Stretch"
+                                AutomationProperties.AutomationId="ScreenMessageReferencePhoto">
+                            <Grid>
+                                <Border CornerRadius="10" Background="{DynamicResource PosSurfaceMutedBrush}" />
+                                <TextBlock Text="{loc:Loc screenMessage.card.imageLoading}"
+                                           Style="{StaticResource ScreenMessageMutedTextStyle}"
+                                           HorizontalAlignment="Center"
+                                           Visibility="{Binding ReferencePhoto.IsLoading, Converter={StaticResource BoolToVis}, FallbackValue=Collapsed}" />
+                                <StackPanel VerticalAlignment="Center"
+                                            Margin="16,0"
+                                            Visibility="{Binding ReferencePhoto.IsFailed, Converter={StaticResource BoolToVis}, FallbackValue=Collapsed}">
+                                    <materialDesign:PackIcon Kind="Refresh"
+                                                             Width="36"
+                                                             Height="36"
+                                                             Margin="0,0,0,8"
+                                                             HorizontalAlignment="Center"
+                                                             Foreground="{DynamicResource PosMutedForegroundBrush}" />
+                                    <TextBlock Text="{loc:Loc screenMessage.faceHit.photoRetry}"
+                                               Style="{StaticResource ScreenMessageMutedTextStyle}"
+                                               TextAlignment="Center"
+                                               TextWrapping="Wrap" />
+                                </StackPanel>
+                                <Image Source="{Binding ReferencePhoto.Source}"
+                                       Stretch="Uniform"
+                                       RenderOptions.BitmapScalingMode="HighQuality" />
+                            </Grid>
+                        </Button>
+                        <TextBlock Text="{loc:Loc screenMessage.card.imageEnlarge}"
+                                   Style="{StaticResource ScreenMessageMutedTextStyle}" />
+                    </StackPanel>
+
+                    <StackPanel Grid.Column="1" Width="240" Margin="0,0,20,0">
+                        <TextBlock Text="{loc:Loc screenMessage.faceHit.capture}"
+                                   FontSize="16"
+                                   FontWeight="Bold"
+                                   Foreground="{DynamicResource PosTextBrush}" />
+                        <Button Style="{StaticResource ScreenMessageButtonStyle}"
+                                Command="{Binding OpenPhotoCommand}"
+                                CommandParameter="{Binding CapturePhoto}"
+                                Width="240"
+                                Height="300"
+                                Margin="0,8,0,8"
+                                HorizontalContentAlignment="Stretch"
+                                VerticalContentAlignment="Stretch"
+                                AutomationProperties.AutomationId="ScreenMessageCapturePhoto">
+                            <Grid>
+                                <Border CornerRadius="10" Background="{DynamicResource PosSurfaceMutedBrush}" />
+                                <TextBlock Text="{loc:Loc screenMessage.card.imageLoading}"
+                                           Style="{StaticResource ScreenMessageMutedTextStyle}"
+                                           HorizontalAlignment="Center"
+                                           Visibility="{Binding CapturePhoto.IsLoading, Converter={StaticResource BoolToVis}, FallbackValue=Collapsed}" />
+                                <StackPanel VerticalAlignment="Center"
+                                            Margin="16,0"
+                                            Visibility="{Binding CapturePhoto.IsFailed, Converter={StaticResource BoolToVis}, FallbackValue=Collapsed}">
+                                    <materialDesign:PackIcon Kind="Refresh"
+                                                             Width="36"
+                                                             Height="36"
+                                                             Margin="0,0,0,8"
+                                                             HorizontalAlignment="Center"
+                                                             Foreground="{DynamicResource PosMutedForegroundBrush}" />
+                                    <TextBlock Text="{loc:Loc screenMessage.faceHit.photoRetry}"
+                                               Style="{StaticResource ScreenMessageMutedTextStyle}"
+                                               TextAlignment="Center"
+                                               TextWrapping="Wrap" />
+                                </StackPanel>
+                                <Image Source="{Binding CapturePhoto.Source}"
+                                       Stretch="Uniform"
+                                       RenderOptions.BitmapScalingMode="HighQuality" />
+                            </Grid>
+                        </Button>
+                        <TextBlock Text="{Binding CaptureTimeText}"
+                                   Style="{StaticResource ScreenMessageMutedTextStyle}" />
+                    </StackPanel>
+
+                    <StackPanel Grid.Column="2" Margin="0,28,0,0">
+                        <TextBlock Text="{Binding SimilarityText}"
+                                   FontSize="24"
+                                   FontWeight="ExtraBold"
+                                   Foreground="{DynamicResource PosTextBrush}" />
+                        <TextBlock Text="{loc:Loc screenMessage.faceHit.notProbability}"
+                                   Style="{StaticResource ScreenMessageMutedTextStyle}"
+                                   TextWrapping="Wrap" />
+                        <TextBlock Text="{loc:Loc screenMessage.faceHit.instruction}"
+                                   Margin="0,20"
+                                   FontSize="18"
+                                   FontWeight="Bold"
+                                   LineHeight="28"
+                                   Foreground="{DynamicResource PosTextBrush}"
+                                   TextWrapping="Wrap" />
+                        <TextBlock Text="{loc:Loc screenMessage.faceHit.noRefusal}"
+                                   Style="{StaticResource ScreenMessageMutedTextStyle}"
+                                   TextWrapping="Wrap" />
+                    </StackPanel>
+                </Grid>
+
                 <!-- 按钮区。两个按钮都不接收键盘焦点。 -->
                 <Border Grid.Row="2"
                         Padding="26,16,26,20"
@@ -320,7 +440,7 @@
                                                FontWeight="Bold"
                                                Foreground="{DynamicResource PosTextBrush}"
                                                HorizontalAlignment="Center" />
-                                    <TextBlock Text="{loc:Loc screenMessage.card.laterHint}"
+                                    <TextBlock Text="{Binding LaterHintText}"
                                                Margin="0,3,0,0"
                                                FontSize="12.5"
                                                FontWeight="Medium"
@@ -404,7 +524,7 @@
                                        TextTrimming="CharacterEllipsis" />
                             <TextBlock Grid.Column="1"
                                        Margin="16,0,0,0"
-                                       Text="{loc:Loc screenMessage.card.cannotDismiss}"
+                                       Text="{Binding FootNoteText}"
                                        Style="{StaticResource ScreenMessageMutedTextStyle}" />
                         </Grid>
                     </StackPanel>

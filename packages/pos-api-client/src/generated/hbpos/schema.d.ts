@@ -5259,6 +5259,7 @@ export interface paths {
             parameters: {
                 query?: {
                     knownHash?: string;
+                    caps?: string;
                 };
                 header?: never;
                 path?: never;
@@ -8569,6 +8570,11 @@ export interface components {
             /** Format: date-time */
             expiresAtUtc?: string;
             images?: components["schemas"]["PosScreenMessageImageDto"][] | null;
+            kind?: string | null;
+            /** Format: int32 */
+            scorePercent?: number | null;
+            /** Format: date-time */
+            capturedAtUtc?: string | null;
         };
         PosScreenMessageImageDto: {
             id?: string | null;
@@ -8577,6 +8583,7 @@ export interface components {
             width?: number | null;
             /** Format: int32 */
             height?: number | null;
+            role?: string | null;
         };
         PosScreenMessageSyncDto: {
             changed?: boolean;

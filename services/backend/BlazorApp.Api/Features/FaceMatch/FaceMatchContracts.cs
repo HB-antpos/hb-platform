@@ -147,6 +147,12 @@ public sealed record FaceStoreProfileDto
     /// <summary>比对引擎：0 跟随接收服务配置（默认）、1 腾讯云、2 本地引擎。</summary>
     public int Engine { get; init; }
 
+    /// <summary>命中后员工 App 弹出两张照片。</summary>
+    public bool HitPhotoPhoneEnabled { get; init; }
+
+    /// <summary>命中后本店收银设备弹出两张照片。</summary>
+    public bool HitPhotoPosEnabled { get; init; }
+
     public string? AllowedSubjects { get; init; }
     public string? PiaReference { get; init; }
     public string? SignageInstalledOn { get; init; }
@@ -222,6 +228,12 @@ public sealed record FaceStoreProfileUpdateRequest
     /// 0 跟随接收服务配置、1 腾讯云、2 本地引擎。
     /// </summary>
     public int? Engine { get; init; }
+
+    /// <summary>命中后员工 App 弹照片：省略 / null = 保持库里原值（旧版页面的保存不带它）。</summary>
+    public bool? HitPhotoPhoneEnabled { get; init; }
+
+    /// <summary>命中后收银端弹照片：省略 / null = 保持库里原值；打开须补齐四项合规记录，否则 409。</summary>
+    public bool? HitPhotoPosEnabled { get; init; }
 
     public string? AllowedSubjects { get; init; }
     public string? PiaReference { get; init; }

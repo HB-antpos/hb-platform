@@ -21,7 +21,9 @@ public sealed class ScreenMessagesController(IScreenMessageService service) : Co
     [HttpGet("pending")]
     public async Task<ActionResult<ApiResult<PosScreenMessageSyncDto>>> Pending(
         [FromQuery] string? knownHash,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        // 收银端声明自己支持的消息种类，逗号分隔；旧版不带。
+        [FromQuery] string? caps = null)
     {
         var storeCode = User.FindFirstValue(DeviceAuthConstants.StoreCodeClaim);
         var deviceCode = User.FindFirstValue(DeviceAuthConstants.DeviceCodeClaim);
@@ -37,7 +39,8 @@ public sealed class ScreenMessagesController(IScreenMessageService service) : Co
             deviceCode,
             User.FindFirstValue(DeviceAuthConstants.DeviceSystemClaim),
             knownHash,
-            cancellationToken);
+            cancellationToken,
+            supportsFaceHit: caps?.Split(',', StringSplitOptions.TrimEntries).Contains(PosScreenMessageKinds.FaceHit) == true);
         return Ok(ApiResult<PosScreenMessageSyncDto>.Ok(sync));
     }
 

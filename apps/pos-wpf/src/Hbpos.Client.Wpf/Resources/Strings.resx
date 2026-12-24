@@ -2314,6 +2314,21 @@ Logged with reference {1}</value></data>
   <data name="screenMessage.card.imageEnlarge" xml:space="preserve"><value>Tap to enlarge</value></data>
   <data name="screenMessage.card.imageLoading" xml:space="preserve"><value>Loading image…</value></data>
   <data name="screenMessage.card.imageFailed" xml:space="preserve"><value>Image didn't download</value></data>
+  <data name="screenMessage.faceHit.title" xml:space="preserve"><value>Suspected match: check the photos</value></data>
+  <data name="screenMessage.faceHit.subtitle" xml:space="preserve"><value>Sent to every till in this store</value></data>
+  <data name="screenMessage.faceHit.reference" xml:space="preserve"><value>Original list photo</value></data>
+  <data name="screenMessage.faceHit.capture" xml:space="preserve"><value>Current capture</value></data>
+  <data name="screenMessage.faceHit.similarity" xml:space="preserve"><value>Similarity {0}%</value></data>
+  <data name="screenMessage.faceHit.notProbability" xml:space="preserve"><value>Not the probability of being the same person</value></data>
+  <data name="screenMessage.faceHit.instruction" xml:space="preserve"><value>Compare the two photos first. If you are not sure, tell the store manager.</value></data>
+  <data name="screenMessage.faceHit.noRefusal" xml:space="preserve"><value>The system never refuses service on its own.</value></data>
+  <data name="screenMessage.faceHit.laterHint" xml:space="preserve"><value>Hides the photos and moves to the status bar</value></data>
+  <data name="screenMessage.faceHit.ackNoticeCashier" xml:space="preserve"><value>Will be recorded: {0} saw this on {1}</value></data>
+  <data name="screenMessage.faceHit.note" xml:space="preserve"><value>The store manager decides on their phone</value></data>
+  <data name="screenMessage.faceHit.photoRetry" xml:space="preserve"><value>Photo did not load. Tap to retry</value></data>
+  <data name="screenMessage.faceHit.stripTitle" xml:space="preserve"><value>Store alert</value></data>
+  <data name="screenMessage.faceHit.stripBody" xml:space="preserve"><value>A store alert needs checking. Open it when convenient.</value></data>
+  <data name="screenMessage.faceHit.signIn" xml:space="preserve"><value>Sign in to view</value></data>
   <data name="screenMessage.strip.imageOne" xml:space="preserve"><value>1 image</value></data>
   <data name="screenMessage.strip.imageMany" xml:space="preserve"><value>{0} images</value></data>
   <data name="screenMessage.strip.view" xml:space="preserve"><value>View</value></data>

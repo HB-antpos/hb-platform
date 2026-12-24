@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using System.Globalization;
 using System.Windows.Media;
 using System.Windows.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
@@ -88,6 +89,8 @@ public sealed class ScreenMessageViewModel : ObservableObject, IDisposable
     // 服务器时间 - 本机时间：收银机时钟不准时，「N 分钟前」和到期判断仍按服务器时间算。
     private TimeSpan _serverClockOffset;
     private string? _currentMessageId;
+    // 图片已经按哪条消息加载；null = 没有加载。
+    private string? _imagesMessageId;
     private string? _holdMessageId;
     private long _holdStartedTimestamp;
     private int _currentImageIndex;
@@ -117,6 +120,16 @@ public sealed class ScreenMessageViewModel : ObservableObject, IDisposable
     private string _stripSenderText = string.Empty;
     private string _stripBodyText = string.Empty;
     private string _stripStatusText = string.Empty;
+    private bool _isFaceHit;
+    private string _titleText = string.Empty;
+    private string _laterHintText = string.Empty;
+    private string _footNoteText = string.Empty;
+    private string _similarityText = string.Empty;
+    private string _captureTimeText = string.Empty;
+    private string _stripTitleText = string.Empty;
+    private string _stripActionText = string.Empty;
+    private ScreenMessageImageItem? _referencePhoto;
+    private ScreenMessageImageItem? _capturePhoto;
 
     public ScreenMessageViewModel(
         IScreenMessageService service,
@@ -136,6 +149,7 @@ public sealed class ScreenMessageViewModel : ObservableObject, IDisposable
         MinimizeCommand = new RelayCommand(Minimize);
         ExpandCommand = new RelayCommand(Expand);
         OpenImageViewerCommand = new RelayCommand(OpenImageViewer);
+        OpenPhotoCommand = new RelayCommand<ScreenMessageImageItem>(OpenPhoto);
         CloseImageViewerCommand = new RelayCommand(() => IsImageViewerOpen = false);
         NextImageCommand = new RelayCommand(() => MoveImage(1));
         PreviousImageCommand = new RelayCommand(() => MoveImage(-1));
@@ -152,6 +166,9 @@ public sealed class ScreenMessageViewModel : ObservableObject, IDisposable
     public IRelayCommand ExpandCommand { get; }
 
     public IRelayCommand OpenImageViewerCommand { get; }
+
+    /// <summary>比对提醒：点某一张照片放大；没加载出来时点一下重新取。</summary>
+    public IRelayCommand<ScreenMessageImageItem> OpenPhotoCommand { get; }
 
     public IRelayCommand CloseImageViewerCommand { get; }
 
@@ -313,6 +330,81 @@ public sealed class ScreenMessageViewModel : ObservableObject, IDisposable
     {
         get => _stripStatusText;
         private set => SetProperty(ref _stripStatusText, value);
+    }
+
+    /// <summary>名单比对提醒：卡片中间换成并排的两张照片，提示条只写中性文字。</summary>
+    public bool IsFaceHit
+    {
+        get => _isFaceHit;
+        private set
+        {
+            if (SetProperty(ref _isFaceHit, value))
+            {
+                OnPropertyChanged(nameof(IsPlainMessage));
+            }
+        }
+    }
+
+    public bool IsPlainMessage => !_isFaceHit;
+
+    public string TitleText
+    {
+        get => _titleText;
+        private set => SetProperty(ref _titleText, value);
+    }
+
+    /// <summary>「先收银」按钮下面那行小字。</summary>
+    public string LaterHintText
+    {
+        get => _laterHintText;
+        private set => SetProperty(ref _laterHintText, value);
+    }
+
+    /// <summary>卡片右下角的说明。</summary>
+    public string FootNoteText
+    {
+        get => _footNoteText;
+        private set => SetProperty(ref _footNoteText, value);
+    }
+
+    public string SimilarityText
+    {
+        get => _similarityText;
+        private set => SetProperty(ref _similarityText, value);
+    }
+
+    /// <summary>抓拍时间（本机时区，MM-dd HH:mm:ss）。</summary>
+    public string CaptureTimeText
+    {
+        get => _captureTimeText;
+        private set => SetProperty(ref _captureTimeText, value);
+    }
+
+    public string StripTitleText
+    {
+        get => _stripTitleText;
+        private set => SetProperty(ref _stripTitleText, value);
+    }
+
+    /// <summary>消息条右侧按钮：「查看」；比对提醒但没人登录时是「登录后查看」。</summary>
+    public string StripActionText
+    {
+        get => _stripActionText;
+        private set => SetProperty(ref _stripActionText, value);
+    }
+
+    /// <summary>名单原始照片。</summary>
+    public ScreenMessageImageItem? ReferencePhoto
+    {
+        get => _referencePhoto;
+        private set => SetProperty(ref _referencePhoto, value);
+    }
+
+    /// <summary>当前抓拍照片。</summary>
+    public ScreenMessageImageItem? CapturePhoto
+    {
+        get => _capturePhoto;
+        private set => SetProperty(ref _capturePhoto, value);
     }
 
     /// <summary>当前这条消息被手动收起的次数（随确认回执上报）。</summary>
@@ -550,9 +642,16 @@ public sealed class ScreenMessageViewModel : ObservableObject, IDisposable
         }
     }
 
+    // 比对提醒没人登录时不显示照片：卡片不出现，只留中性的提示条。
+    private bool NeedsSignIn(PosScreenMessageDto? message) =>
+        IsFaceHitMessage(message) && _shell.CurrentCashier is null;
+
+    private static bool IsFaceHitMessage(PosScreenMessageDto? message) =>
+        string.Equals(message?.Kind, PosScreenMessageKinds.FaceHit, StringComparison.Ordinal);
+
     private void Expand()
     {
-        if (_board.Count > 0 && _board.Expand(_shell.IsIdle, _shell.IsCardPaymentInProgress))
+        if (_board.Count > 0 && !NeedsSignIn(_board.Current) && _board.Expand(_shell.IsIdle, _shell.IsCardPaymentInProgress))
         {
             Refresh();
         }
@@ -564,6 +663,28 @@ public sealed class ScreenMessageViewModel : ObservableObject, IDisposable
         {
             ResetHold();
             IsImageViewerOpen = true;
+        }
+    }
+
+    private void OpenPhoto(ScreenMessageImageItem? item)
+    {
+        var index = item is null ? -1 : Images.IndexOf(item);
+        if (index < 0)
+        {
+            return;
+        }
+
+        if (item!.IsFailed)
+        {
+            StartImageLoad(item);
+            return;
+        }
+
+        if (item.Source is not null)
+        {
+            _currentImageIndex = index;
+            RefreshImageState();
+            OpenImageViewer();
         }
     }
 
@@ -636,10 +757,13 @@ public sealed class ScreenMessageViewModel : ObservableObject, IDisposable
             ResetHold();
             IsAckFailed = false;
             IsImageViewerOpen = false;
-            ReloadImages(current);
         }
 
-        var form = current is null ? ScreenMessageForm.None : _board.Form;
+        var isFaceHit = IsFaceHitMessage(current);
+        var needsSignIn = NeedsSignIn(current);
+        var form = current is null
+            ? ScreenMessageForm.None
+            : needsSignIn ? ScreenMessageForm.Strip : _board.Form;
         if (form != ScreenMessageForm.Card)
         {
             // 卡片不在屏幕上时，按住计时和大图都收掉。
@@ -647,6 +771,16 @@ public sealed class ScreenMessageViewModel : ObservableObject, IDisposable
             IsImageViewerOpen = false;
         }
 
+        // 比对照片只在卡片显示期间才取、才留在内存；收成提示条、确认或撤掉就立即丢弃。
+        // 服务端每次读取都记一条「看过照片」，所以没显示卡片时也不能提前取。
+        var imagesOwner = isFaceHit && form != ScreenMessageForm.Card ? null : current;
+        if (!string.Equals(imagesOwner?.Id, _imagesMessageId, StringComparison.Ordinal))
+        {
+            _imagesMessageId = imagesOwner?.Id;
+            ReloadImages(imagesOwner);
+        }
+
+        IsFaceHit = isFaceHit;
         IsCardVisible = form == ScreenMessageForm.Card;
         IsStripVisible = form == ScreenMessageForm.Strip;
         UpdateTickTimer();
@@ -664,6 +798,8 @@ public sealed class ScreenMessageViewModel : ObservableObject, IDisposable
             StripSenderText = string.Empty;
             StripBodyText = string.Empty;
             StripStatusText = string.Empty;
+            SimilarityText = string.Empty;
+            CaptureTimeText = string.Empty;
             RefreshHoldButtonText();
             return;
         }
@@ -679,16 +815,27 @@ public sealed class ScreenMessageViewModel : ObservableObject, IDisposable
         IsUrgent = current.IsUrgent;
         HasQueue = _board.Count > 1;
         QueueText = HasQueue ? $"1 / {_board.Count}" : string.Empty;
-        SubtitleText = F(
-            current.TargetAllDevices ? "screenMessage.card.subtitleAll" : "screenMessage.card.subtitleThis",
-            sender);
+        SubtitleText = isFaceHit
+            ? T("screenMessage.faceHit.subtitle")
+            : F(
+                current.TargetAllDevices ? "screenMessage.card.subtitleAll" : "screenMessage.card.subtitleThis",
+                sender);
+        TitleText = T(isFaceHit ? "screenMessage.faceHit.title" : "screenMessage.title");
+        LaterHintText = T(isFaceHit ? "screenMessage.faceHit.laterHint" : "screenMessage.card.laterHint");
+        FootNoteText = T(isFaceHit ? "screenMessage.faceHit.note" : "screenMessage.card.cannotDismiss");
+        SimilarityText = isFaceHit && current.ScorePercent is { } score
+            ? F("screenMessage.faceHit.similarity", score)
+            : string.Empty;
+        CaptureTimeText = isFaceHit && current.CapturedAtUtc is { } capturedAt
+            ? TimeZoneInfo.ConvertTime(capturedAt, _time.LocalTimeZone).ToString("MM-dd HH:mm:ss", CultureInfo.InvariantCulture)
+            : string.Empty;
         SentTimeText = sentTime;
         AgeText = FormatDuration("screenMessage.age", age);
         BodyText = body;
 
         var deviceCode = _shell.DeviceCode;
         AckNoticeSegments = _shell.CurrentCashier is { } cashier && !string.IsNullOrWhiteSpace(cashier.Name)
-            ? SplitFormat(T("screenMessage.card.ackNoticeCashier"), cashier.Name.Trim(), deviceCode)
+            ? SplitFormat(T(isFaceHit ? "screenMessage.faceHit.ackNoticeCashier" : "screenMessage.card.ackNoticeCashier"), cashier.Name.Trim(), deviceCode)
             : SplitFormat(T("screenMessage.card.ackNoticeDevice"), deviceCode);
 
         StripSenderText = $"{sender} {sentTime}";
@@ -702,6 +849,15 @@ public sealed class ScreenMessageViewModel : ObservableObject, IDisposable
             1 => $"{T("screenMessage.strip.imageOne")} · {unconfirmed}",
             _ => $"{F("screenMessage.strip.imageMany", imageCount)} · {unconfirmed}"
         };
+        StripTitleText = T(isFaceHit ? "screenMessage.faceHit.stripTitle" : "screenMessage.title");
+        StripActionText = T(needsSignIn ? "screenMessage.faceHit.signIn" : "screenMessage.strip.view");
+        if (isFaceHit)
+        {
+            // 提示条不写原因、发送人和照片张数：旁边可能站着顾客。
+            StripSenderText = sentTime;
+            StripBodyText = T("screenMessage.faceHit.stripBody");
+            StripStatusText = unconfirmed;
+        }
 
         RefreshHoldButtonText();
         RefreshImageState();
@@ -829,6 +985,8 @@ public sealed class ScreenMessageViewModel : ObservableObject, IDisposable
         var count = Images.Count;
         HasImages = count > 0;
         HasMultipleImages = count > 1;
+        ReferencePhoto = Images.FirstOrDefault(item => item.Image.Role == PosScreenMessageImageRoles.Reference);
+        CapturePhoto = Images.FirstOrDefault(item => item.Image.Role == PosScreenMessageImageRoles.Capture);
         if (count == 0)
         {
             CurrentImage = null;

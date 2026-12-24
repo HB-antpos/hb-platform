@@ -444,6 +444,10 @@ internal interface ISchemaMigrationRuntime
 
     Task VerifyProductCaseCodeAsync(CancellationToken cancellationToken);
 
+    Task ApplyFaceHitPhotoAlertAsync(CancellationToken cancellationToken);
+
+    Task VerifyFaceHitPhotoAlertAsync(CancellationToken cancellationToken);
+
     Task ApplyMyobPayslipAsync(CancellationToken cancellationToken);
 
     Task VerifyMyobPayslipAsync(CancellationToken cancellationToken);
@@ -2751,6 +2755,28 @@ internal sealed class SqlServerSchemaMigrationRuntime : ISchemaMigrationRuntime
         await SqlServerSchemaMigrationStore.ExecuteReadOnlyBatchAsync(
             _mainDatabase.ConnectionString,
             ProductCaseCodeSchema.VerifySql,
+            _commandTimeoutSeconds,
+            cancellationToken
+        );
+    }
+
+    public async Task ApplyFaceHitPhotoAlertAsync(CancellationToken cancellationToken)
+    {
+        await SqlServerSchemaMigrationStore.ExecuteBatchAsync(
+            _mainDatabase.ConnectionString,
+            FaceHitPhotoAlertSchema.ApplySql,
+            _commandTimeoutSeconds,
+            cancellationToken
+        );
+        // 新列与新表通过校验后协调器才登记账本。
+        await VerifyFaceHitPhotoAlertAsync(cancellationToken);
+    }
+
+    public async Task VerifyFaceHitPhotoAlertAsync(CancellationToken cancellationToken)
+    {
+        await SqlServerSchemaMigrationStore.ExecuteReadOnlyBatchAsync(
+            _mainDatabase.ConnectionString,
+            FaceHitPhotoAlertSchema.VerifySql,
             _commandTimeoutSeconds,
             cancellationToken
         );

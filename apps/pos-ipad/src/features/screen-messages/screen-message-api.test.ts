@@ -27,7 +27,7 @@ function transportReturning(
   };
 }
 
-test("拉取：带上次的指纹；启动后第一次（空串）不带参数", async () => {
+test("拉取：带上次的指纹；启动后第一次（空串）不带指纹；每次都声明本机会显示比对照片", async () => {
   const { requests, transport } = transportReturning(() => ({
     success: true,
     data: {
@@ -45,7 +45,7 @@ test("拉取：带上次的指纹；启动后第一次（空串）不带参数",
     requests[0]?.url,
     "/api/v1/stores/current/screen-messages/pending",
   );
-  assert.equal(requests[0]?.params, undefined);
+  assert.deepEqual(requests[0]?.params, { caps: "face-hit" });
   assert.deepEqual(first, {
     changed: false,
     hash: "abc",
@@ -54,7 +54,7 @@ test("拉取：带上次的指纹；启动后第一次（空串）不带参数",
   });
 
   await api.fetchPending("abc");
-  assert.deepEqual(requests[1]?.params, { knownHash: "abc" });
+  assert.deepEqual(requests[1]?.params, { caps: "face-hit", knownHash: "abc" });
 });
 
 test("拉取结果整理成状态机用的结构，坏数据整条丢弃", () => {
@@ -183,4 +183,38 @@ test("确认：服务端返回 404 → gone；网关的 404、断网、其他错
       }),
     ).acknowledge("m1", input),
   );
+});
+
+test("比对提醒：带上相似度、抓拍时间和两张照片的标签；普通消息没有这些字段", () => {
+  const sync = normalizeScreenMessageSync({
+    changed: true,
+    hash: "h2",
+    messages: [
+      {
+        id: "f1",
+        body: "Possible match. Please check the two photos.",
+        createdAtUtc: "2026-12-24T03:32:00Z",
+        expiresAtUtc: "2026-12-24T04:02:00Z",
+        kind: "face-hit",
+        scorePercent: 97,
+        capturedAtUtc: "2026-12-24T03:31:48Z",
+        images: [
+          { id: "a", url: "https://files.example.test/a", role: "reference" },
+          { id: "b", url: "https://files.example.test/b", role: "capture" },
+          { id: "c", url: "https://files.example.test/c", role: "other" },
+        ],
+      },
+      { id: "m1", body: "x", createdAtUtc: "2026-12-24T03:32:00Z", kind: "future-kind" },
+    ],
+  });
+  const [faceHit, plain] = sync.messages ?? [];
+  assert.deepEqual(faceHit?.faceHit, {
+    scorePercent: 97,
+    capturedAtMs: Date.UTC(2026, 11, 24, 3, 31, 48),
+  });
+  assert.deepEqual(
+    faceHit?.images.map((image) => image.role),
+    ["reference", "capture", undefined],
+  );
+  assert.equal(plain && "faceHit" in plain, false);
 });

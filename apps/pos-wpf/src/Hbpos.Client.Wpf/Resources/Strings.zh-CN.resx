@@ -5550,6 +5550,21 @@
   <data name="screenMessage.card.imageEnlarge" xml:space="preserve"><value>点图放大</value></data>
   <data name="screenMessage.card.imageLoading" xml:space="preserve"><value>图片下载中…</value></data>
   <data name="screenMessage.card.imageFailed" xml:space="preserve"><value>图片没下载下来</value></data>
+  <data name="screenMessage.faceHit.title" xml:space="preserve"><value>疑似匹配，请核对照片</value></data>
+  <data name="screenMessage.faceHit.subtitle" xml:space="preserve"><value>发给本店全部收银设备</value></data>
+  <data name="screenMessage.faceHit.reference" xml:space="preserve"><value>名单原始照片</value></data>
+  <data name="screenMessage.faceHit.capture" xml:space="preserve"><value>当前抓拍照片</value></data>
+  <data name="screenMessage.faceHit.similarity" xml:space="preserve"><value>相似度 {0}%</value></data>
+  <data name="screenMessage.faceHit.notProbability" xml:space="preserve"><value>不等于是同一个人的概率</value></data>
+  <data name="screenMessage.faceHit.instruction" xml:space="preserve"><value>先看两张照片是不是同一个人。拿不准就告诉店长。</value></data>
+  <data name="screenMessage.faceHit.noRefusal" xml:space="preserve"><value>系统不会自动拒绝服务。</value></data>
+  <data name="screenMessage.faceHit.laterHint" xml:space="preserve"><value>照片收起，提醒缩到底部状态栏</value></data>
+  <data name="screenMessage.faceHit.ackNoticeCashier" xml:space="preserve"><value>确认后记录：{0} 在 {1} 看到了</value></data>
+  <data name="screenMessage.faceHit.note" xml:space="preserve"><value>是不是同一个人，由店长在手机上判断</value></data>
+  <data name="screenMessage.faceHit.photoRetry" xml:space="preserve"><value>照片没加载出来，点一下重试</value></data>
+  <data name="screenMessage.faceHit.stripTitle" xml:space="preserve"><value>门店提醒</value></data>
+  <data name="screenMessage.faceHit.stripBody" xml:space="preserve"><value>有一条提醒需要核对，方便时点开</value></data>
+  <data name="screenMessage.faceHit.signIn" xml:space="preserve"><value>登录后查看</value></data>
   <data name="screenMessage.strip.imageOne" xml:space="preserve"><value>1 张图</value></data>
   <data name="screenMessage.strip.imageMany" xml:space="preserve"><value>{0} 张图</value></data>
   <data name="screenMessage.strip.view" xml:space="preserve"><value>查看</value></data>

@@ -10,7 +10,25 @@ public sealed record PosScreenMessageImageDto(
     // 发送时由主后台签好的私有下载地址，有效期覆盖消息的显示截止时间；收银端直接下载，不带设备凭据。
     string Url,
     int? Width,
-    int? Height);
+    int? Height,
+    // 只有名单比对提醒才有：见 PosScreenMessageImageRoles。
+    string? Role = null);
+
+/// <summary>名单比对提醒里两张照片各是什么；收银端固定左边名单原始照片、右边当前抓拍照片。</summary>
+public static class PosScreenMessageImageRoles
+{
+    public const string Reference = "reference";
+    public const string Capture = "capture";
+}
+
+public static class PosScreenMessageKinds
+{
+    /// <summary>
+    /// 名单比对提醒：带两张人脸照片，只能放内存、不能上客显，没人登录或正在收银时不显示照片。
+    /// 只下发给在轮询参数 caps 里声明了同名能力的收银端，旧版收银端收不到。
+    /// </summary>
+    public const string FaceHit = "face-hit";
+}
 
 public sealed record PosScreenMessageDto(
     string Id,
@@ -21,7 +39,12 @@ public sealed record PosScreenMessageDto(
     bool TargetAllDevices,
     DateTimeOffset CreatedAtUtc,
     DateTimeOffset ExpiresAtUtc,
-    IReadOnlyList<PosScreenMessageImageDto> Images);
+    IReadOnlyList<PosScreenMessageImageDto> Images,
+    // 空 = 普通消息；见 PosScreenMessageKinds。以下三项只有名单比对提醒才有。
+    string? Kind = null,
+    // 相似度 0–100，不等于是同一个人的概率。
+    int? ScorePercent = null,
+    DateTimeOffset? CapturedAtUtc = null);
 
 /// <summary>
 /// 待确认消息的轮询响应。Changed 为 false 表示客户端手里的指纹已是最新，不带 Messages；

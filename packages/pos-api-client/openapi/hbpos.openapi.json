@@ -6454,6 +6454,13 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "caps",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -14526,6 +14533,20 @@
               "$ref": "#/components/schemas/PosScreenMessageImageDto"
             },
             "nullable": true
+          },
+          "kind": {
+            "type": "string",
+            "nullable": true
+          },
+          "scorePercent": {
+            "type": "integer",
+            "format": "int32",
+            "nullable": true
+          },
+          "capturedAtUtc": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
           }
         },
         "additionalProperties": false
@@ -14549,6 +14570,10 @@
           "height": {
             "type": "integer",
             "format": "int32",
+            "nullable": true
+          },
+          "role": {
+            "type": "string",
             "nullable": true
           }
         },

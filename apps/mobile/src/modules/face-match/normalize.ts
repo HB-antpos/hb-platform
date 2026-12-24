@@ -114,6 +114,8 @@ export function normalizeFaceStoreProfile(value: unknown): FaceStoreProfile {
     staffExclusionEnabled: raw.staffExclusionEnabled === true,
     trafficDedupEnabled: raw.trafficDedupEnabled === true,
     unwelcomeListEnabled: raw.unwelcomeListEnabled === true,
+    hitPhotoPhoneEnabled: raw.hitPhotoPhoneEnabled === true,
+    hitPhotoPosEnabled: raw.hitPhotoPosEnabled === true,
     // 缺失 / 非数字取默认 90（0 是合法值，表示关闭，必须原样保留）。
     unwelcomeAutoConfirmScore: asNullableNumber(raw.unwelcomeAutoConfirmScore) ?? AUTO_CONFIRM_SCORE_DEFAULT,
     allowedSubjects: asNullableString(raw.allowedSubjects),
@@ -348,7 +350,20 @@ export function normalizeFaceHitReadAllResult(value: unknown): FaceHitReadAllRes
 /** 命中详情补充信息：只取参考照片张数（收件人展示名等其余字段一律丢弃，App 不显示姓名）。 */
 export function normalizeFaceHitDetail(value: unknown): FaceHitDetail {
   const raw = asRecord(value);
-  return { taskId: asString(raw.taskId), targetPhotoCount: asCount(raw.targetPhotoCount) };
+  return {
+    taskId: asString(raw.taskId),
+    targetPhotoCount: asCount(raw.targetPhotoCount),
+    photoAlertEnabled: raw.photoAlertEnabled === true,
+    mergedCount: asCount(raw.mergedCount),
+    lastCapturedAtUtc: asNullableString(raw.lastCapturedAtUtc),
+    reviewedByName: asNullableString(raw.reviewedByName),
+    reviewedAtUtc: asNullableString(raw.reviewedAtUtc),
+    posShown: raw.posShown === true,
+    posAcks: (Array.isArray(raw.posAcks) ? raw.posAcks : []).map((entry) => {
+      const ack = asRecord(entry);
+      return { deviceCode: asString(ack.deviceCode), cashierName: asNullableString(ack.cashierName), ackedAtUtc: asString(ack.ackedAtUtc) };
+    }),
+  };
 }
 
 /** POST /results/hits/{taskId}/read 只返回 { unreadCount }。 */

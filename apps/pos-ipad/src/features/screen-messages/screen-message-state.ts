@@ -26,6 +26,14 @@ export type ScreenMessageImage = Readonly<{
   url: string;
   width: number | null;
   height: number | null;
+  /** 只有名单比对提醒才有：名单原始照片 / 当前抓拍照片。 */
+  role?: "reference" | "capture";
+}>;
+
+/** 名单比对提醒：卡片改为并排显示两张照片。 */
+export type ScreenMessageFaceHit = Readonly<{
+  scorePercent: number | null;
+  capturedAtMs: number | null;
 }>;
 
 export type ScreenMessage = Readonly<{
@@ -39,6 +47,8 @@ export type ScreenMessage = Readonly<{
   createdAtMs: number;
   expiresAtMs: number;
   images: readonly ScreenMessageImage[];
+  /** 有值 = 名单比对提醒；普通总部消息没有这一项。 */
+  faceHit?: ScreenMessageFaceHit;
 }>;
 
 export type ScreenMessageForm = "card" | "strip";
@@ -199,7 +209,7 @@ export function reduceScreenMessages(
         false,
       );
     case "tick":
-      return advance(state, event.nowMs, false);
+      return advance(dropExpiredFaceHits(state, event.nowMs), event.nowMs, false);
     case "minimize-pressed":
       return onMinimizePressed(state, event.nowMs);
     case "strip-pressed":
@@ -370,6 +380,29 @@ function onAckFinished(
           };
   }
   return advance(next, event.nowMs, false);
+}
+
+/**
+ * 比对提醒到期就在本机撤掉，不等下一次拉取：断网时也不能让人脸照片一直留在屏幕上。
+ * 普通消息仍由服务端决定什么时候不再下发。
+ */
+function dropExpiredFaceHits(
+  state: ScreenMessageState,
+  nowMs: number,
+): ScreenMessageState {
+  const serverNowMs = nowMs + state.clockOffsetMs;
+  return state.messages
+    .filter((message) => message.faceHit && message.expiresAtMs <= serverNowMs)
+    .reduce(
+      (current, message) =>
+        onAckFinished(current, {
+          type: "ack-finished",
+          nowMs,
+          id: message.id,
+          outcome: "gone",
+        }).state,
+      state,
+    );
 }
 
 /**

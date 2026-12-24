@@ -4,9 +4,15 @@ import { useTranslation } from "react-i18next";
 import { Image, ScrollView, StyleSheet, Text, View } from "react-native";
 
 import { HoldToConfirmButton } from "./hold-to-confirm-button";
+import {
+  loadedFaceHitImages,
+  ScreenMessageFaceHitBody,
+  useFaceHitPhotos,
+} from "./screen-message-face-hit-body";
 import { formatScreenMessageClock } from "./screen-message-format";
 import { ScreenMessageImageViewer } from "./screen-message-image-viewer";
-import type { ScreenMessageView } from "./screen-message-state";
+import type { ScreenMessagePhotoLoader } from "./screen-message-photo-loader";
+import type { ScreenMessageImage, ScreenMessageView } from "./screen-message-state";
 
 import { PosPressable } from "@/ui/controls/pos-pressable";
 import {
@@ -33,9 +39,12 @@ export type ScreenMessageCardProps = Readonly<{
   onMinimize(): void;
   /** 按住满 2 秒。 */
   onConfirm(): void;
+  /** 比对提醒取照片的办法；只有测试会换掉它。 */
+  loadPhoto?: ScreenMessagePhotoLoader;
 }>;
 
 const noop = () => undefined;
+const NO_IMAGES: readonly ScreenMessageImage[] = [];
 
 /**
  * 收银屏消息的大卡片：居中，带半透明遮罩。
@@ -51,6 +60,7 @@ export function ScreenMessageCard({
   ageMinutes,
   cashierName,
   deviceCode,
+  loadPhoto,
   onConfirm,
   onMinimize,
   view,
@@ -58,7 +68,15 @@ export function ScreenMessageCard({
   usePosThemeVersion();
   const { t } = useTranslation();
   const { message } = view;
-  const images = message.images;
+  const faceHit = message.faceHit ?? null;
+  const { photos, retry: retryPhotos } = useFaceHitPhotos(
+    faceHit ? message.images : NO_IMAGES,
+    loadPhoto,
+  );
+  // 比对提醒看大图时只用已经取到内存里的照片，绝不把下载地址交给图片组件。
+  const images = faceHit
+    ? loadedFaceHitImages(message.images, photos)
+    : message.images;
   const [imageIndex, setImageIndex] = useState(0);
   const [viewerOpen, setViewerOpen] = useState(false);
   const [failedIds, setFailedIds] = useState<ReadonlySet<string>>(
@@ -73,6 +91,9 @@ export function ScreenMessageCard({
   const safeIndex = Math.min(imageIndex, Math.max(images.length - 1, 0));
   const image = images[safeIndex] ?? null;
   const sending = view.ackStatus === "sending";
+  const laterHint = t(
+    faceHit ? "screenMessage.faceHit.laterHint" : "screenMessage.laterHint",
+  );
   const device = deviceCode ?? t("screenMessage.receipt.unknownDevice");
 
   return (
@@ -109,13 +130,15 @@ export function ScreenMessageCard({
               <MaterialCommunityIcons
                 accessible={false}
                 color={posColors.accent}
-                name="bullhorn-outline"
+                name={faceHit ? "account-alert-outline" : "bullhorn-outline"}
                 size={28}
               />
             </View>
             <View style={styles.who}>
               <View style={styles.titleRow}>
-                <Text style={styles.title}>{t("screenMessage.title")}</Text>
+                <Text style={styles.title}>
+                  {t(faceHit ? "screenMessage.faceHit.title" : "screenMessage.title")}
+                </Text>
                 {message.isUrgent ? (
                   <View style={styles.urgent} testID="screen-message-urgent">
                     <MaterialCommunityIcons
@@ -143,12 +166,14 @@ export function ScreenMessageCard({
                 style={styles.subtitle}
                 testID="screen-message-subtitle"
               >
-                {t(
-                  message.targetAllDevices
-                    ? "screenMessage.subtitle.allDevices"
-                    : "screenMessage.subtitle.thisDevice",
-                  { sender: message.senderName },
-                )}
+                {faceHit
+                  ? t("screenMessage.faceHit.subtitle")
+                  : t(
+                      message.targetAllDevices
+                        ? "screenMessage.subtitle.allDevices"
+                        : "screenMessage.subtitle.thisDevice",
+                      { sender: message.senderName },
+                    )}
               </Text>
             </View>
             <View style={styles.when}>
@@ -163,6 +188,20 @@ export function ScreenMessageCard({
             </View>
           </View>
 
+          {faceHit ? (
+            <ScreenMessageFaceHitBody
+              faceHit={faceHit}
+              images={message.images}
+              onOpen={(id) => {
+                setImageIndex(
+                  Math.max(images.findIndex((item) => item.id === id), 0),
+                );
+                setViewerOpen(true);
+              }}
+              onRetry={retryPhotos}
+              photos={photos}
+            />
+          ) : (
           <View style={styles.body}>
             {/* 正文最长 300 个字：超出卡片高度时在这一块里上下滑动，按钮始终留在屏幕内。 */}
             <ScrollView
@@ -254,11 +293,12 @@ export function ScreenMessageCard({
               </View>
             ) : null}
           </View>
+          )}
 
           <View style={styles.footer}>
             <View style={styles.actions}>
               <PosPressable
-                accessibilityHint={t("screenMessage.laterHint")}
+                accessibilityHint={laterHint}
                 accessibilityLabel={t("screenMessage.later")}
                 accessibilityRole="button"
                 accessibilityState={{ disabled: sending }}
@@ -287,7 +327,7 @@ export function ScreenMessageCard({
                   numberOfLines={2}
                   style={styles.laterHint}
                 >
-                  {t("screenMessage.laterHint")}
+                  {laterHint}
                 </Text>
               </PosPressable>
               <HoldToConfirmButton
@@ -309,7 +349,11 @@ export function ScreenMessageCard({
             ) : null}
             <View style={styles.foot}>
               <Text style={styles.footText} testID="screen-message-receipt">
-                {t("screenMessage.receipt.label")}
+                {t(
+                  faceHit
+                    ? "screenMessage.faceHit.receiptLabel"
+                    : "screenMessage.receipt.label",
+                )}
                 <Text style={styles.footStrong}>
                   {cashierName
                     ? t("screenMessage.receipt.cashier", {
@@ -320,7 +364,11 @@ export function ScreenMessageCard({
                 </Text>
               </Text>
               <Text style={[styles.footText, styles.footNote]}>
-                {t("screenMessage.dismissNote")}
+                {t(
+                  faceHit
+                    ? "screenMessage.faceHit.note"
+                    : "screenMessage.dismissNote",
+                )}
               </Text>
             </View>
           </View>

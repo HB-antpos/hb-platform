@@ -55,6 +55,8 @@ internal sealed class FaceMatchTestDatabase : IDisposable
             typeof(FaceTrafficBucket), typeof(FaceTrafficHourly), typeof(FaceMatchEvaluation),
             typeof(FaceUnwelcomeEntry), typeof(FaceMatchTask), typeof(FaceCaptureEvent),
             typeof(AppNotification), typeof(AppNotificationRecipient),
+            // 收银端照片提醒（迁移 20261209.001 与 20261224.001）。
+            typeof(PosScreenMessage), typeof(PosScreenMessageImage), typeof(PosScreenMessageReceipt), typeof(PosScreenMessageFaceHit),
             // 客流总览附带的营业额 / 客单数来自收银分时统计表，统计截至时刻来自统计发布状态表。
             typeof(HourlySalesStatistic), typeof(SalesStatisticRefreshState));
         // 与迁移 20261014.001-face-match 同名的过滤唯一索引：每个员工同时只能有一条有效登记。
@@ -318,6 +320,7 @@ internal sealed class FaceMatchTestHarness : IDisposable
     public FaceUnwelcomeService Unwelcome { get; }
     public FaceMatchMaintenance Maintenance { get; }
     public FaceHitNotifier Notifier { get; }
+    public FaceHitAlerts Alerts { get; }
 
     public static readonly FaceMatchActor Admin = new("admin-1", "admin.tester", IsAdmin: true);
 
@@ -333,10 +336,11 @@ internal sealed class FaceMatchTestHarness : IDisposable
         Profiles = new FaceStoreProfileService(ctx, Settings, Store, Audit, Time);
         Staff = new FaceStaffService(ctx, Library, Store, Settings, Audit, Time, Logs.CreateLogger<FaceStaffService>());
         Traffic = new FaceTrafficService(ctx, Time);
-        Unwelcome = new FaceUnwelcomeService(ctx, Library, Store, Settings, Audit, Time, Logs.CreateLogger<FaceUnwelcomeService>());
+        Alerts = new FaceHitAlerts(ctx, Store, Settings, Audit, Time, Logs.CreateLogger<FaceHitAlerts>());
+        Unwelcome = new FaceUnwelcomeService(ctx, Library, Store, Settings, Audit, Alerts, Time, Logs.CreateLogger<FaceUnwelcomeService>());
         Maintenance = new FaceMatchMaintenance(
-            ctx, Library, Store, Settings, Staff, Unwelcome, Publisher, Audit, Time, Logs.CreateLogger<FaceMatchMaintenance>());
-        Notifier = new FaceHitNotifier(ctx, Publisher, Time, Logs.CreateLogger<FaceHitNotifier>());
+            ctx, Library, Store, Settings, Staff, Unwelcome, Publisher, Audit, Alerts, Time, Logs.CreateLogger<FaceMatchMaintenance>());
+        Notifier = new FaceHitNotifier(ctx, Publisher, Alerts, Time, Logs.CreateLogger<FaceHitNotifier>());
     }
 
     public ISqlSugarClient Db => Database.Db;

@@ -448,3 +448,31 @@ test("「N 分钟前」按服务器时间校正，本机时钟不准也不会算
   );
   assert.equal(screenMessageAgeMinutes(view.message, T0 - 3_600_000, 0), 0);
 });
+
+test("比对提醒到期就在本机撤掉（断网也不留照片）；普通消息仍等服务端", () => {
+  const faceHit = { scorePercent: 97, capturedAtMs: T0 };
+  const shown = run([
+    {
+      type: "sync-received",
+      nowMs: T0,
+      changed: true,
+      hash: "h",
+      messages: [
+        message("f1", { faceHit, expiresAtMs: T0 + 60_000 }),
+        message("m1", { expiresAtMs: T0 + 60_000 }),
+      ],
+      serverTimeMs: T0,
+      idle: true,
+      cardBusy: false,
+    },
+    { type: "tick", nowMs: T0 + 59_000 },
+  ]).state;
+  assert.equal(selectScreenMessageView(shown)?.message.id, "f1");
+
+  const expired = run([{ type: "tick", nowMs: T0 + 60_000 }], shown).state;
+  assert.deepEqual(
+    expired.messages.map((item) => item.id),
+    ["m1"],
+  );
+  assert.equal(expired.dismissedIds.has("f1"), true);
+});

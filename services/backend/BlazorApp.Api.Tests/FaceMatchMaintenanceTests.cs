@@ -674,7 +674,7 @@ public sealed class FaceMatchMaintenanceTests : IDisposable
             new NoopDispatcher(),
             _h.Time,
             NullLogger<NotificationPublisher>.Instance);
-        var notifier = new FaceHitNotifier(ctx, realPublisher, _h.Time, NullLogger<FaceHitNotifier>.Instance);
+        var notifier = new FaceHitNotifier(ctx, realPublisher, _h.Alerts, _h.Time, NullLogger<FaceHitNotifier>.Instance);
         var task = SeedTask("face-match/hit/1013/a.jpg", deleteInDays: 7, score: 91m);
 
         Assert.Equal(1, await notifier.PublishPendingAsync(default));
@@ -770,12 +770,12 @@ public sealed class FaceMatchMaintenanceTests : IDisposable
         services.AddSingleton(sp => new FaceStaffService(
             _h.Database.Context, _h.Library, _h.Store, _h.Settings, sp.GetRequiredService<IFaceMatchAudit>(), clock, _h.Logs.CreateLogger<FaceStaffService>()));
         services.AddSingleton(sp => new FaceUnwelcomeService(
-            _h.Database.Context, _h.Library, _h.Store, _h.Settings, sp.GetRequiredService<IFaceMatchAudit>(), clock, _h.Logs.CreateLogger<FaceUnwelcomeService>()));
+            _h.Database.Context, _h.Library, _h.Store, _h.Settings, sp.GetRequiredService<IFaceMatchAudit>(), _h.Alerts, clock, _h.Logs.CreateLogger<FaceUnwelcomeService>()));
         services.AddSingleton(sp => new FaceMatchMaintenance(
             _h.Database.Context, _h.Library, _h.Store, _h.Settings, sp.GetRequiredService<FaceStaffService>(),
-            sp.GetRequiredService<FaceUnwelcomeService>(), _h.Publisher, sp.GetRequiredService<IFaceMatchAudit>(), clock,
+            sp.GetRequiredService<FaceUnwelcomeService>(), _h.Publisher, sp.GetRequiredService<IFaceMatchAudit>(), _h.Alerts, clock,
             _h.Logs.CreateLogger<FaceMatchMaintenance>()));
-        services.AddSingleton(sp => new FaceHitNotifier(_h.Database.Context, _h.Publisher, clock, _h.Logs.CreateLogger<FaceHitNotifier>()));
+        services.AddSingleton(sp => new FaceHitNotifier(_h.Database.Context, _h.Publisher, _h.Alerts, clock, _h.Logs.CreateLogger<FaceHitNotifier>()));
         // 任务⑧（分时客流投影）也在同一个调度里；这里的用例不关心它，但必须注册，否则它每次到点都会因缺依赖而记 Error。
         services.AddSingleton(sp => new FaceTrafficHourlyProjector(_h.Database.Context, clock, _h.Logs.CreateLogger<FaceTrafficHourlyProjector>()));
         var provider = services.BuildServiceProvider();
@@ -796,6 +796,10 @@ public sealed class FaceMatchMaintenanceTests : IDisposable
         // 先发提示（店员一定先收到），再自动确认。
         Assert.Equal(3, await _h.Notifier.PublishPendingAsync(default));
         Assert.Equal(3, _h.Publisher.Requests.Count);
+        // 提示发出不满 30 分钟：留给人判断，系统不抢先结案。
+        _h.Time.Now = _h.Time.Now.AddMinutes(29);
+        Assert.Equal(0, await _h.Maintenance.AutoConfirmHitsAsync(default));
+        _h.Time.Now = _h.Time.Now.AddMinutes(1);
         var handled = await _h.Maintenance.AutoConfirmHitsAsync(default);
 
         Assert.Equal(2, handled);   // 95 与恰好 90（达到即算）；89.99 不动
@@ -804,7 +808,7 @@ public sealed class FaceMatchMaintenanceTests : IDisposable
             var row = await LoadTask(id);
             Assert.Equal(FaceMatchReviewStatus.Confirmed, row.ReviewStatus);
             Assert.Equal(FaceMatchAuditActions.SystemActorId, row.FirstReviewerId);
-            Assert.Equal(FaceMatchTestDatabase.Now, row.FirstReviewedAtUtc);
+            Assert.Equal(FaceMatchTestDatabase.Now.AddMinutes(30), row.FirstReviewedAtUtc);
             Assert.Null(row.SecondReviewerId);
             Assert.Equal(FaceMatchTestDatabase.Now.AddDays(7), row.ImageDeleteAtUtc);   // 命中图按原保留策略保留
         }
@@ -835,6 +839,7 @@ public sealed class FaceMatchMaintenanceTests : IDisposable
         SeedProfile("1013", FaceStoreMode.Match, unwelcome: true);
         var task = SeedTask("face-match/hit/1013/a.jpg", deleteInDays: 7, score: 85m);
         await _h.Notifier.PublishPendingAsync(default);
+        _h.Time.Now = _h.Time.Now.AddMinutes(30);
 
         // 默认 90：85 不够。
         Assert.Equal(0, await _h.Maintenance.AutoConfirmHitsAsync(default));
@@ -843,6 +848,7 @@ public sealed class FaceMatchMaintenanceTests : IDisposable
         await SetAutoConfirmAsync(0m);
         var perfect = SeedTask("face-match/hit/1013/b.jpg", deleteInDays: 7, score: 100m);
         await _h.Notifier.PublishPendingAsync(default);
+        _h.Time.Now = _h.Time.Now.AddMinutes(30);
         Assert.Equal(0, await _h.Maintenance.AutoConfirmHitsAsync(default));
         Assert.Equal(FaceMatchReviewStatus.Pending, (await LoadTask(perfect)).ReviewStatus);
 
@@ -999,7 +1005,8 @@ public sealed class FaceMatchMaintenanceTests : IDisposable
     }
 
     private string SeedTask(
-        string imageKey, int deleteInDays, decimal score = 90m, byte status = FaceMatchReviewStatus.Pending, int capturedMinutesAgo = 5)
+        string imageKey, int deleteInDays, decimal score = 90m, byte status = FaceMatchReviewStatus.Pending, int capturedMinutesAgo = 5,
+        string? entryId = null)
     {
         var id = FaceMatchRules.NewId();
         _h.Db.Insertable(new FaceMatchTask
@@ -1008,7 +1015,8 @@ public sealed class FaceMatchMaintenanceTests : IDisposable
             StoreCode = "1013",
             CameraId = "cam-1",
             CapturedAtUtc = FaceMatchTestDatabase.Now.AddMinutes(-capturedMinutesAgo),
-            EntryId = new string('1', 32),
+            // 默认每条都是不同的人：同一个人 30 分钟内会合并，合并另有专门的测试。
+            EntryId = entryId ?? FaceMatchRules.NewId(),
             Score = score,
             ImageObjectKey = imageKey,
             ReviewStatus = status,

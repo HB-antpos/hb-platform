@@ -140,7 +140,7 @@ public sealed class FaceHitResultService(
             throw FaceMatchErrors.NotFound("任务");
         }
 
-        var targetPhotoCount = await CountTargetPhotosAsync(task.EntryId, cancellationToken);
+        var detail = await BuildDetailAsync(task, cancellationToken);
 
         // 命中通知：按去重键回查（与发布、已读、发送情况同一把键）。没有通知行 = 还没发 / 发布前任务已被处理：收件人为空、未撤回。
         var dedupeKey = FaceHitNotifier.DedupeKeyPrefix + task.TaskId;
@@ -151,7 +151,7 @@ public sealed class FaceHitResultService(
             .FirstAsync(cancellationToken);
         if (notification == null)
         {
-            return new FaceHitDetailDto { TaskId = task.TaskId, TargetPhotoCount = targetPhotoCount };
+            return detail;
         }
 
         var notificationId = notification.NotificationId;
@@ -175,10 +175,8 @@ public sealed class FaceHitResultService(
             names[user.UserGUID] = ToDisplayName(user.FullName, user.Username);
         }
 
-        return new FaceHitDetailDto
+        return detail with
         {
-            TaskId = task.TaskId,
-            TargetPhotoCount = targetPhotoCount,
             NotificationRevoked = notification.RevokedAtUtc != null,
             // 未读在前，再按展示名稳定排序（LINQ 排序是稳定的；最后按已读时间兜底，保证同名时顺序也固定）。
             Recipients = recipients
@@ -191,6 +189,58 @@ public sealed class FaceHitResultService(
                 .OrderBy(r => r.Read)
                 .ThenBy(r => r.DisplayName, StringComparer.OrdinalIgnoreCase)
                 .ThenBy(r => r.ReadAtUtc)
+                .ToList(),
+        };
+    }
+
+    /// <summary>与通知无关的部分：名单照片张数、合并情况、判断人、收银端谁看到了。</summary>
+    private async Task<FaceHitDetailDto> BuildDetailAsync(FaceMatchTask task, CancellationToken cancellationToken)
+    {
+        var taskId = task.TaskId;
+        var storeCode = task.StoreCode;
+        var merged = await _db.Queryable<FaceMatchTask>()
+            .Where(t => t.MergedIntoTaskId == taskId)
+            .Select(t => t.CapturedAtUtc)
+            .ToListAsync(cancellationToken);
+        var reviewerId = task.SecondReviewerId ?? task.FirstReviewerId;
+        var reviewed = task.ReviewStatus != FaceMatchReviewStatus.Pending;
+        var byPerson = reviewed && reviewerId != null && reviewerId != FaceMatchAuditActions.SystemActorId;
+        var names = byPerson
+            ? await FaceMatchErrors.LoadUserNamesAsync(_db, [reviewerId], cancellationToken)
+            : [];
+
+        // 收银端的提醒挂在主任务上，合并进来的那几条看到的是同一条。
+        var requestId = FaceHitAlerts.ClientRequestIdPrefix + (string.IsNullOrWhiteSpace(task.MergedIntoTaskId) ? taskId : task.MergedIntoTaskId);
+        var messageId = await _db.Queryable<PosScreenMessage>()
+            .Where(m => m.ClientRequestId == requestId)
+            .Select(m => m.Id)
+            .FirstAsync(cancellationToken);
+        var acks = messageId == null
+            ? []
+            : await _db.Queryable<PosScreenMessageReceipt>()
+                .Where(r => r.MessageId == messageId && r.AckedAtUtc != null)
+                .OrderBy(r => r.AckedAtUtc)
+                .ToListAsync(cancellationToken);
+
+        return new FaceHitDetailDto
+        {
+            TaskId = taskId,
+            TargetPhotoCount = await CountTargetPhotosAsync(task.EntryId, cancellationToken),
+            PhotoAlertEnabled = await _db.Queryable<FaceStoreProfile>()
+                .AnyAsync(p => p.StoreCode == storeCode && p.HitPhotoPhoneEnabled, cancellationToken),
+            MergedIntoTaskId = string.IsNullOrWhiteSpace(task.MergedIntoTaskId) ? null : task.MergedIntoTaskId,
+            MergedCount = merged.Count,
+            LastCapturedAtUtc = FaceMatchRules.AsUtc(merged.Append(task.CapturedAtUtc).Max()),
+            ReviewedByName = byPerson ? names.GetValueOrDefault(reviewerId!) ?? UnknownDisplayName : null,
+            ReviewedAtUtc = reviewed ? FaceMatchRules.AsUtc(task.SecondReviewedAtUtc ?? task.FirstReviewedAtUtc) : null,
+            PosShown = messageId != null,
+            PosAcks = acks
+                .Select(r => new FaceHitPosAckDto
+                {
+                    DeviceCode = r.DeviceCode.Trim(),
+                    CashierName = r.AckedByCashierName,
+                    AckedAtUtc = FaceMatchRules.AsUtc(r.AckedAtUtc!.Value),
+                })
                 .ToList(),
         };
     }

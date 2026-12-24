@@ -39,6 +39,9 @@ public sealed record ScreenMessageImageRow(
     int? Height,
     int SortOrder);
 
+/// <summary>哪条消息是名单比对提醒（由主后台生成），以及相似度和抓拍时间。</summary>
+public sealed record ScreenMessageFaceHitRow(string MessageId, int ScorePercent, DateTime CapturedAtUtc);
+
 /// <summary>第一次把消息下发给某台设备时写的回执。</summary>
 public sealed record ScreenMessageDeliveryWrite(
     string MessageId,
@@ -94,6 +97,15 @@ public interface IScreenMessageRepository
         IReadOnlyList<string> messageIds,
         CancellationToken cancellationToken);
 
+    /// <summary>
+    /// 本店近期消息里哪些是名单比对提醒。标记表由 HBweb 迁移 20261224.001-face-hit-photo-alert 创建，还没有时返回空。
+    /// 必须在取完候选消息之后再查，且不筛撤回状态：否则两次查询之间刚撤回的提醒会被当成普通消息下发。
+    /// </summary>
+    Task<IReadOnlyList<ScreenMessageFaceHitRow>> GetFaceHitsAsync(
+        string storeCode,
+        DateTime nowUtc,
+        CancellationToken cancellationToken);
+
     /// <summary>写「已下发」回执；这台设备对这条消息已有回执行时什么都不改。</summary>
     Task MarkDeliveredAsync(ScreenMessageDeliveryWrite write, CancellationToken cancellationToken);
 
@@ -118,7 +130,8 @@ public interface IScreenMessageService
         string deviceCode,
         string? deviceSystem,
         string? knownHash,
-        CancellationToken cancellationToken);
+        CancellationToken cancellationToken,
+        bool supportsFaceHit = false);
 
     Task<PosScreenMessageAckLookupResult> AckAsync(
         string storeCode,
@@ -204,7 +217,8 @@ public sealed class ScreenMessageService(
         string deviceCode,
         string? deviceSystem,
         string? knownHash,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool supportsFaceHit = false)
     {
         var now = clock.GetUtcNow();
         var store = storeCode?.Trim() ?? string.Empty;
@@ -223,6 +237,16 @@ public sealed class ScreenMessageService(
             .Where(candidate => ShouldDisplay(candidate, store, nowUtc))
             .OrderBy(candidate => candidate.CreatedAtUtc)
             .ThenBy(candidate => candidate.Id, StringComparer.Ordinal)
+            .ToList();
+
+        // 名单比对提醒带人脸照片，只给声明支持的收银端；旧版会用普通消息的样式显示照片，所以干脆不下发。
+        // 没有消息时不查（绝大多数轮询）。查询失败会让这次轮询失败：宁可晚一轮，也不能把照片当普通消息发出去。
+        var faceHits = visible.Count == 0
+            ? []
+            : (await repository.GetFaceHitsAsync(store, nowUtc, cancellationToken))
+                .ToDictionary(row => row.MessageId, StringComparer.OrdinalIgnoreCase);
+        visible = visible
+            .Where(candidate => supportsFaceHit || !faceHits.ContainsKey(candidate.Id))
             .Take(MaximumMessages)
             .ToList();
 
@@ -238,21 +262,29 @@ public sealed class ScreenMessageService(
             visible.Select(candidate => candidate.Id).ToList(),
             cancellationToken);
         var messages = visible
-            .Select(candidate => new PosScreenMessageDto(
-                candidate.Id,
-                candidate.Body,
-                candidate.IsUrgent,
-                candidate.SenderName,
-                candidate.TargetAllDevices,
-                AsUtc(candidate.CreatedAtUtc),
-                AsUtc(candidate.ExpiresAtUtc),
-                images
-                    .Where(image => string.Equals(image.MessageId, candidate.Id, StringComparison.OrdinalIgnoreCase)
-                                    && !string.IsNullOrWhiteSpace(image.DownloadUrl))
-                    .OrderBy(image => image.SortOrder)
-                    .ThenBy(image => image.Id, StringComparer.Ordinal)
-                    .Select(image => new PosScreenMessageImageDto(image.Id, image.DownloadUrl!, image.Width, image.Height))
-                    .ToList()))
+            .Select(candidate =>
+            {
+                var faceHit = faceHits.GetValueOrDefault(candidate.Id);
+                return new PosScreenMessageDto(
+                    candidate.Id,
+                    candidate.Body,
+                    candidate.IsUrgent,
+                    candidate.SenderName,
+                    candidate.TargetAllDevices,
+                    AsUtc(candidate.CreatedAtUtc),
+                    AsUtc(candidate.ExpiresAtUtc),
+                    images
+                        .Where(image => string.Equals(image.MessageId, candidate.Id, StringComparison.OrdinalIgnoreCase)
+                                        && !string.IsNullOrWhiteSpace(image.DownloadUrl))
+                        .OrderBy(image => image.SortOrder)
+                        .ThenBy(image => image.Id, StringComparer.Ordinal)
+                        .Select(image => new PosScreenMessageImageDto(
+                            image.Id, image.DownloadUrl!, image.Width, image.Height, faceHit is null ? null : RoleOf(image)))
+                        .ToList(),
+                    faceHit is null ? null : PosScreenMessageKinds.FaceHit,
+                    faceHit?.ScorePercent,
+                    faceHit is null ? null : AsUtc(faceHit.CapturedAtUtc));
+            })
             .ToList();
 
         // 第一次下发给本机才写回执（没有回执行的那几条）；之后的轮询不再写库。
@@ -358,6 +390,10 @@ public sealed class ScreenMessageService(
 
         return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(builder.ToString()))).ToLowerInvariant();
     }
+
+    // 与主后台生成时的约定一致：第 0 张是名单原始照片，第 1 张是当前抓拍照片。
+    private static string RoleOf(ScreenMessageImageRow image) =>
+        image.SortOrder == 0 ? PosScreenMessageImageRoles.Reference : PosScreenMessageImageRoles.Capture;
 
     // 手持机按设备系统精确识别；安卓平板是 AndroidTablet，不会被这里误伤。
     private static bool IsHandheld(string? deviceSystem)
@@ -531,6 +567,21 @@ public sealed class SqlSugarScreenMessageRepository(HbposSqlSugarContext dbConte
             WHERE 1 = 0
         """;
 
+    // 多留一小时、不筛撤回：候选消息先查，这里要覆盖到「两次查询之间刚撤回 / 刚过期」的那些。
+    internal const string FaceHitsSql = """
+        IF OBJECT_ID(N'[dbo].[PosScreenMessageFaceHit]', N'U') IS NOT NULL
+           AND OBJECT_ID(N'[dbo].[PosScreenMessage]', N'U') IS NOT NULL
+            SELECT f.[MessageId], f.[ScorePercent], f.[CapturedAtUtc]
+            FROM [dbo].[PosScreenMessage] AS m
+            INNER JOIN [dbo].[PosScreenMessageFaceHit] AS f ON f.[MessageId] = m.[Id]
+            WHERE m.[StoreCode] = @StoreCode
+              AND m.[ExpiresAtUtc] > DATEADD(hour, -1, @NowUtc)
+        ELSE
+            SELECT CAST(N'' AS nvarchar(36)) AS [MessageId], CAST(0 AS int) AS [ScorePercent],
+                   CAST(NULL AS datetime2) AS [CapturedAtUtc]
+            WHERE 1 = 0
+        """;
+
     // MERGE + HOLDLOCK：同一台设备并发的两次轮询只会插入一行；已有回执行时什么都不改（不覆盖第一次下发时间）。
     internal const string MarkDeliveredSql = """
         SET NOCOUNT ON;
@@ -653,6 +704,19 @@ public sealed class SqlSugarScreenMessageRepository(HbposSqlSugarContext dbConte
             .ToList();
     }
 
+    public async Task<IReadOnlyList<ScreenMessageFaceHitRow>> GetFaceHitsAsync(
+        string storeCode,
+        DateTime nowUtc,
+        CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var rows = await dbContext.MainDb.Ado.SqlQueryAsync<FaceHitRow>(
+            FaceHitsSql,
+            new SugarParameter("@StoreCode", storeCode),
+            new SugarParameter("@NowUtc", nowUtc) { DbType = System.Data.DbType.DateTime2 });
+        return rows.Select(row => new ScreenMessageFaceHitRow(row.MessageId, row.ScorePercent, row.CapturedAtUtc)).ToList();
+    }
+
     public async Task MarkDeliveredAsync(ScreenMessageDeliveryWrite write, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
@@ -726,6 +790,13 @@ public sealed class SqlSugarScreenMessageRepository(HbposSqlSugarContext dbConte
         public DateTime? DeviceDeliveredAtUtc { get; set; }
         public DateTime? DeviceAckedAtUtc { get; set; }
         public bool AnyDeviceAcked { get; set; }
+    }
+
+    private sealed class FaceHitRow
+    {
+        public string MessageId { get; set; } = string.Empty;
+        public int ScorePercent { get; set; }
+        public DateTime CapturedAtUtc { get; set; }
     }
 
     private sealed class ImageRow

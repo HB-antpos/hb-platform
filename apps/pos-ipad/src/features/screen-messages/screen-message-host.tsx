@@ -293,6 +293,8 @@ export function ScreenMessageHost({
 
   const view = authorized ? selectScreenMessageView(state) : null;
   if (!view) return null;
+  // 没人登录时不显示比对照片：只留中性的提示条，登录后按当前形态弹出。
+  const signInRequired = view.message.faceHit !== undefined && cashier === null;
   const ageMinutes = screenMessageAgeMinutes(
     view.message,
     nowMs,
@@ -305,7 +307,7 @@ export function ScreenMessageHost({
       style={styles.layer}
       testID="screen-message-layer"
     >
-      {view.form === "card" ? (
+      {view.form === "card" && !signInRequired ? (
         <ScreenMessageCard
           ageMinutes={ageMinutes}
           cashierName={cashier?.name ?? null}
@@ -320,6 +322,7 @@ export function ScreenMessageHost({
         <ScreenMessageStrip
           ageMinutes={ageMinutes}
           onExpand={expand}
+          signInRequired={signInRequired}
           view={view}
         />
       )}

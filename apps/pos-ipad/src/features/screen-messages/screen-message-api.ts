@@ -14,11 +14,16 @@ import {
  */
 const SCREEN_MESSAGES_PATH = "/api/v1/stores/current/screen-messages";
 
+/** 告诉服务端本机会显示比对提醒的两张照片；没有这一项的旧版收不到这类消息。 */
+const SCREEN_MESSAGE_CAPABILITIES = "face-hit";
+const FACE_HIT_KIND = "face-hit";
+
 type PosScreenMessageImageDto = Readonly<{
   id?: unknown;
   url?: unknown;
   width?: unknown;
   height?: unknown;
+  role?: unknown;
 }>;
 
 type PosScreenMessageDto = Readonly<{
@@ -30,6 +35,9 @@ type PosScreenMessageDto = Readonly<{
   createdAtUtc?: unknown;
   expiresAtUtc?: unknown;
   images?: unknown;
+  kind?: unknown;
+  scorePercent?: unknown;
+  capturedAtUtc?: unknown;
 }>;
 
 type PosScreenMessageSyncDto = Readonly<{
@@ -82,8 +90,11 @@ export class HbposScreenMessageApi implements ScreenMessagePort {
     >({
       method: "GET",
       url: `${SCREEN_MESSAGES_PATH}/pending`,
-      // 启动后第一次是空串：不带这个参数，服务端一定返回完整列表。
-      ...(knownHash ? { params: { knownHash } } : {}),
+      params: {
+        caps: SCREEN_MESSAGE_CAPABILITIES,
+        // 启动后第一次是空串：不带这个参数，服务端一定返回完整列表。
+        ...(knownHash ? { knownHash } : {}),
+      },
     });
     return normalizeScreenMessageSync(unwrapHbposEnvelope(response.data));
   }
@@ -154,6 +165,14 @@ function normalizeMessage(dto: PosScreenMessageDto | null): ScreenMessage | null
     createdAtMs,
     expiresAtMs: parseTime(dto.expiresAtUtc) ?? createdAtMs,
     images: Object.freeze(images),
+    ...(dto.kind === FACE_HIT_KIND
+      ? {
+          faceHit: {
+            scorePercent: positiveNumber(dto.scorePercent),
+            capturedAtMs: parseTime(dto.capturedAtUtc),
+          },
+        }
+      : {}),
   };
 }
 
@@ -170,6 +189,9 @@ function normalizeImage(
     url,
     width: positiveNumber(dto.width),
     height: positiveNumber(dto.height),
+    ...(dto.role === "reference" || dto.role === "capture"
+      ? { role: dto.role }
+      : {}),
   };
 }
 

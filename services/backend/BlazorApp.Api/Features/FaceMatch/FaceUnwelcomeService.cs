@@ -28,6 +28,7 @@ public sealed class FaceUnwelcomeService(
     IFaceMatchObjectStore objectStore,
     IFaceMatchSettingsProvider settingsProvider,
     IFaceMatchAudit audit,
+    FaceHitAlerts hitAlerts,
     TimeProvider timeProvider,
     ILogger<FaceUnwelcomeService> logger
 ) : IFaceUnwelcomeService
@@ -718,6 +719,12 @@ public sealed class FaceUnwelcomeService(
         }
 
         var task = await RequireTaskAsync(taskId, actor, cancellationToken);
+        if (!string.IsNullOrWhiteSpace(task.MergedIntoTaskId) && task.ReviewStatus == FaceMatchReviewStatus.Pending)
+        {
+            // 这一条已并入更早的命中：结论记在主任务上，同一个人只判断一次。
+            task = await RequireTaskAsync(task.MergedIntoTaskId, actor, cancellationToken);
+        }
+
         if (task.ReviewStatus != FaceMatchReviewStatus.Pending)
         {
             throw new FaceMatchException(409, "FACE_MATCH_TASK_CLOSED", "该任务已经复核结束。");
@@ -786,6 +793,7 @@ public sealed class FaceUnwelcomeService(
             throw new FaceMatchException(409, "FACE_MATCH_TASK_CHANGED", "任务刚刚被其他人复核，请刷新后重试。");
         }
 
+        await hitAlerts.OnConcludedAsync(task.TaskId, FaceMatchAudit.Sanitize(actor.Name, 100) ?? actor.Id, cancellationToken);
         await audit.WriteAsync(actor, FaceMatchAuditActions.TaskReview, task.StoreCode, task.TaskId, $"{step}:{verdict}", cancellationToken);
         return (await BuildTaskDtosAsync([task], actor, cancellationToken))[0];
     }
