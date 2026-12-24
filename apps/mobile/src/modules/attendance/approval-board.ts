@@ -113,16 +113,6 @@ export function shiftDateOnly(value: string, days: number) {
   return date.toISOString().slice(0, 10);
 }
 
-/** 批准分钟只能选 15 的倍数，且不超过候选加班（向下取整到 15）。 */
-export function listOvertimeMinuteOptions(candidateMinutes: number) {
-  const max = Math.max(0, Math.floor(candidateMinutes / 15) * 15);
-  return Array.from({ length: max / 15 + 1 }, (_, index) => index * 15);
-}
-
-export function defaultOvertimeMinutes(candidateMinutes: number) {
-  return Math.max(0, Math.floor(candidateMinutes / 15) * 15);
-}
-
 /** 时长统一写成「4h 04m」；不足 1 小时写「45m」。 */
 export function formatDurationMinutes(minutes: number) {
   const safe = Math.max(0, Math.round(minutes));

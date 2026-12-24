@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
 import {
   buildAttendanceApprovalReviewRequest,
+  getAttendanceApprovalErrorKey,
   getSupplementalAttendanceApprovalDetail,
   isKnownAttendanceApprovalSourceType,
   parsePublicHolidayPayHours,
+  shouldRefreshAfterApprovalError,
   validateAttendanceMealBreakApproval,
   validateAttendanceOvertimeApproval,
 } from "./attendance-approval";
@@ -97,11 +99,17 @@ assert.equal(
 assert.equal(
   validateAttendanceOvertimeApproval({
     candidateMinutes: 60,
-    approvedMinutes: 20,
+    approvedMinutes: 23,
     action: "approve",
-    remark: "Not supported",
+    remark: "Left at 5:23",
   }),
-  "invalidIncrement",
+  null,
+  "批准分钟精确到 1 分钟，不再要求 15 的倍数",
+);
+assert.equal(
+  validateAttendanceOvertimeApproval({ candidateMinutes: 60, approvedMinutes: 0, action: "approve", remark: "None" }),
+  "outOfRange",
+  "一分钟都不批应走拒绝",
 );
 assert.equal(
   validateAttendanceOvertimeApproval({
@@ -135,5 +143,11 @@ assert.equal(parsePublicHolidayPayHours("0"), null);
 assert.equal(parsePublicHolidayPayHours("24.5"), null);
 assert.equal(parsePublicHolidayPayHours("abc"), null);
 assert.equal(parsePublicHolidayPayHours(" "), null);
+
+// 旧加班待审被系统取消：有本地文案，并要刷新列表。
+assert.equal(getAttendanceApprovalErrorKey("OVERTIME_APPROVAL_STALE"), "approvals.board.overtimeStaleError");
+assert.equal(getAttendanceApprovalErrorKey("MISSING_CLOCK_OUT_RESOLVED"), undefined, "其他错误码沿用后端文案");
+assert.equal(getAttendanceApprovalErrorKey(undefined), undefined);
+assert.equal(shouldRefreshAfterApprovalError("OVERTIME_APPROVAL_STALE"), true, "旧加班待审已被系统取消，要刷新列表");
 
 console.log("attendance-approval.test.ts: ok");

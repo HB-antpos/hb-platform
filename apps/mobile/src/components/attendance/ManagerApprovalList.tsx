@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { Pressable, ScrollView, StyleSheet, View } from "react-native";
-import { ActivityIndicator, Icon, Text } from "react-native-paper";
+import { ActivityIndicator, Button, Icon, Text } from "react-native-paper";
 import {
   isKnownAttendanceApprovalSourceType,
   type KnownAttendanceApprovalSourceType,
@@ -66,6 +66,7 @@ export function ManagerApprovalList({
   onApprove,
   onReject,
   onMissingClockOutResolved,
+  onCreateOvertime,
 }: {
   approvals: AttendanceApproval[];
   reconcile?: AttendanceApprovalReconcileSummary;
@@ -87,6 +88,8 @@ export function ManagerApprovalList({
   onApprove: (payload: AttendanceApprovalPayload) => Promise<void>;
   onReject: (payload: AttendanceApprovalPayload) => Promise<void>;
   onMissingClockOutResolved: (message: string) => Promise<void> | void;
+  /** 打开「创建加班」选员工和班次；没有审核权限或没选门店时不传，不显示入口。 */
+  onCreateOvertime?: () => void;
 }) {
   const { t, language } = useAppTranslation(["attendance", "common"]);
   const { weekdayDate, tierRate, submittedLabel } = useApprovalDateLabels();
@@ -166,6 +169,11 @@ export function ManagerApprovalList({
 
   return (
     <View style={styles.root}>
+      {onCreateOvertime ? (
+        <Button mode="outlined" icon="plus" compact style={styles.createOvertime} contentStyle={styles.createOvertimeContent} onPress={onCreateOvertime}>
+          {t("managerOvertime.title")}
+        </Button>
+      ) : null}
       <View style={styles.tabs} accessibilityRole="tablist">
         {(["pending", "processed"] as const).map((key) => {
           const selected = tab === key;
@@ -360,6 +368,8 @@ const styles = StyleSheet.create({
   chipText: { color: HB_COLORS.textPrimary, fontVariant: ["tabular-nums"] },
   chipTextSelected: { color: HB_COLORS.white },
   chips: { gap: HB_SPACING.xs, paddingVertical: 2 },
+  createOvertime: { alignSelf: "flex-end", backgroundColor: HB_COLORS.white },
+  createOvertimeContent: { minHeight: 44, paddingHorizontal: HB_SPACING.xs },
   empty: { alignItems: "center", gap: HB_SPACING.xs, paddingVertical: HB_SPACING.lg },
   group: { gap: HB_SPACING.xs },
   groupHeader: { alignItems: "baseline", flexDirection: "row", justifyContent: "space-between", paddingHorizontal: 2, paddingTop: HB_SPACING.xs },

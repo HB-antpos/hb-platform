@@ -13,7 +13,6 @@ export type KnownAttendanceApprovalSourceType =
 
 export type OvertimeApprovalValidationError =
   | "outOfRange"
-  | "invalidIncrement"
   | "remarkRequired";
 
 const knownSourceTypes = new Set<KnownAttendanceApprovalSourceType>([
@@ -31,6 +30,20 @@ export function isKnownAttendanceApprovalSourceType(
   value: string,
 ): value is KnownAttendanceApprovalSourceType {
   return knownSourceTypes.has(value as KnownAttendanceApprovalSourceType);
+}
+
+/** 审核接口错误码 → 文案 key（attendance:approvals.board.*）；不认识的返回 undefined，沿用后端 message。 */
+const APPROVAL_ERROR_KEYS: Record<string, string> = {
+  OVERTIME_APPROVAL_STALE: "approvals.board.overtimeStaleError",
+};
+
+export function getAttendanceApprovalErrorKey(errorCode?: string) {
+  return errorCode ? APPROVAL_ERROR_KEYS[errorCode] : undefined;
+}
+
+/** 这些错误码表示后端已自动取消该待审：提示后要刷新列表，让卡片消失。 */
+export function shouldRefreshAfterApprovalError(errorCode?: string) {
+  return errorCode === "OVERTIME_APPROVAL_STALE";
 }
 
 export function getSupplementalAttendanceApprovalDetail(input: {
@@ -81,12 +94,12 @@ export function validateAttendanceOvertimeApproval(input: {
 }): OvertimeApprovalValidationError | null {
   if (
     !Number.isInteger(input.approvedMinutes)
-    || input.approvedMinutes < 0
+    // 批准至少 1 分钟；一分钟都不给就是拒绝。
+    || input.approvedMinutes < (input.action === "approve" ? 1 : 0)
     || input.approvedMinutes > input.candidateMinutes
   ) {
     return "outOfRange";
   }
-  if (input.approvedMinutes % 15 !== 0) return "invalidIncrement";
   if (
     (input.action === "reject" || input.approvedMinutes < input.candidateMinutes)
     && !input.remark?.trim()

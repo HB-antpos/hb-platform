@@ -99,6 +99,10 @@ import {
   validateAttendanceQrToken,
 } from "@/modules/attendance/attendance-qr";
 import {
+  getAttendanceApprovalErrorKey,
+  shouldRefreshAfterApprovalError,
+} from "@/modules/attendance/attendance-approval";
+import {
   createAttendanceQrScanSessionGate,
   type AttendanceQrScanSession,
 } from "@/modules/attendance/attendance-qr-scan-session";
@@ -619,6 +623,18 @@ export function AttendanceScreen({ mode = "combined" }: AttendanceScreenProps) {
       ),
   });
 
+  // 审核失败：认识的错误码给本地文案；后端已自动取消的旧加班待审（OVERTIME_APPROVAL_STALE）
+  // 顺手刷新列表，让卡片消失。
+  const handleApprovalError = (error: unknown) => {
+    const code = getAttendancePunchErrorCode(error);
+    const key = getAttendanceApprovalErrorKey(code);
+    showMessage(key ? t(key) : getErrorMessage(error, "messages.approvalFailed"));
+    if (shouldRefreshAfterApprovalError(code)) {
+      void queryClient.invalidateQueries({ queryKey: ["attendance", "approvals"] });
+      void invalidateEmployeeData();
+    }
+  };
+
   const approveMutation = useMutation({
     mutationFn: approveAttendanceApproval,
     onSuccess: async () => {
@@ -629,10 +645,7 @@ export function AttendanceScreen({ mode = "combined" }: AttendanceScreenProps) {
       await invalidateEmployeeData();
       showMessage(t("messages.approvalApproved"));
     },
-    onError: (error) =>
-      showMessage(
-        getErrorMessage(error, "messages.approvalFailed"),
-      ),
+    onError: (error) => handleApprovalError(error),
   });
 
   const rejectMutation = useMutation({
@@ -645,10 +658,7 @@ export function AttendanceScreen({ mode = "combined" }: AttendanceScreenProps) {
       await invalidateEmployeeData();
       showMessage(t("messages.approvalRejected"));
     },
-    onError: (error) =>
-      showMessage(
-        getErrorMessage(error, "messages.approvalFailed"),
-      ),
+    onError: (error) => handleApprovalError(error),
   });
 
   const createScheduleMutation = useMutation({
@@ -2068,6 +2078,15 @@ export function AttendanceScreen({ mode = "combined" }: AttendanceScreenProps) {
                     ]);
                     showMessage(message);
                   }}
+                  onCreateOvertime={
+                    canReviewAttendance && selectedStoreCode
+                      ? () =>
+                          router.push({
+                            pathname: "/(shell)/attendance-overtime-shifts",
+                            params: { storeCode: selectedStoreCode, ...(selectedStoreName ? { storeName: selectedStoreName } : {}) },
+                          })
+                      : undefined
+                  }
                 />
                 <Button
                   mode="outlined"

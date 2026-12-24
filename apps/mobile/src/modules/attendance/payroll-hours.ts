@@ -14,8 +14,10 @@ import {
   type RawRecord,
 } from "./raw-fields";
 import type {
+  PayrollDayOvertime,
   PayrollDayPending,
   PayrollDaySegment,
+  PayrollDayShift,
   PayrollHoursAlert,
   PayrollHoursDay,
   PayrollHoursEmployee,
@@ -257,6 +259,21 @@ export function resolveDayDisplay(day: PayrollHoursDay): PayrollDayDisplay {
   return { ...base, kind: "rest", hours: 0 };
 }
 
+/**
+ * 某天的加班提示：outsideMinutes 是「超出排班、不计薪」的提示，overtimeMinutes 是已计入工时的加班；
+ * scheduleGuids 是可以点进加班页的班次（有提示或已有记录）。旧后端没有 scheduleGuid，因此不可点。
+ */
+export function resolveDayOvertime(day: PayrollHoursDay): { outsideMinutes: number; overtimeMinutes: number; scheduleGuids: string[] } {
+  const shifts = day.shifts ?? [];
+  return {
+    outsideMinutes: shifts.reduce((sum, shift) => sum + (shift.suggestOvertime ? shift.outsideScheduleMinutes : 0), 0),
+    overtimeMinutes: shifts.reduce((sum, shift) => sum + shift.overtimeMinutes, 0),
+    scheduleGuids: shifts
+      .filter((shift) => shift.scheduleGuid && (shift.suggestOvertime || shift.overtimes.length > 0))
+      .map((shift) => shift.scheduleGuid),
+  };
+}
+
 /** 分档小计：平 · 六 · 日 · 公 · 假，只列非零项。 */
 export type TierPartKey = "weekday" | "saturday" | "sunday" | "publicHoliday" | "leave";
 
@@ -399,7 +416,7 @@ function normalizePending(raw: unknown): PayrollDayPending[] {
     .filter((item): item is PayrollDayPending => Boolean(item));
 }
 
-function normalizeSegments(raw: unknown): PayrollDaySegment[] | undefined {
+export function normalizePayrollSegments(raw: unknown): PayrollDaySegment[] | undefined {
   if (!Array.isArray(raw)) return undefined;
   return asRecordArray(raw)
     .map((item) => ({
@@ -409,6 +426,30 @@ function normalizeSegments(raw: unknown): PayrollDaySegment[] | undefined {
       isAutoClockOut: asBoolean(pick(item, "isAutoClockOut", "IsAutoClockOut", "isSystemAutoClockOut", "IsSystemAutoClockOut")),
     }))
     .filter((segment) => Boolean(segment.start));
+}
+
+export function normalizeOvertimeRecords(raw: unknown): PayrollDayOvertime[] {
+  return asRecordArray(raw)
+    .map((item) => ({
+      approvalGuid: asString(pick(item, "approvalGuid", "ApprovalGuid")),
+      minutes: asNumber(pick(item, "minutes", "Minutes")),
+      status: asString(pick(item, "status", "Status")),
+      reason: asOptionalString(pick(item, "reason", "Reason")),
+      createdByName: asOptionalString(pick(item, "createdByName", "CreatedByName")),
+      createdAt: asOptionalString(pick(item, "createdAt", "CreatedAt")),
+      isManagerCreated: asBoolean(pick(item, "isManagerCreated", "IsManagerCreated")),
+    }))
+    .filter((item) => Boolean(item.approvalGuid));
+}
+
+function normalizeDayShifts(raw: unknown): PayrollDayShift[] {
+  return asRecordArray(raw).map((item) => ({
+    scheduleGuid: asString(pick(item, "scheduleGuid", "ScheduleGuid")),
+    outsideScheduleMinutes: asNumber(pick(item, "outsideScheduleMinutes", "OutsideScheduleMinutes")),
+    overtimeMinutes: asNumber(pick(item, "overtimeMinutes", "OvertimeMinutes")),
+    suggestOvertime: asBoolean(pick(item, "suggestOvertime", "SuggestOvertime")),
+    overtimes: normalizeOvertimeRecords(pick(item, "overtimes", "Overtimes")),
+  }));
 }
 
 function normalizeDay(raw: RawRecord): PayrollHoursDay | undefined {
@@ -450,7 +491,8 @@ function normalizeDay(raw: RawRecord): PayrollHoursDay | undefined {
     holidayName: asOptionalString(pick(raw, "holidayName", "HolidayName")),
     isUnavailable: asBoolean(pick(raw, "isUnavailable", "IsUnavailable")),
     isScheduled: isScheduledRaw === undefined ? undefined : asBoolean(isScheduledRaw),
-    segments: normalizeSegments(pick(raw, "segments", "Segments")),
+    segments: normalizePayrollSegments(pick(raw, "segments", "Segments")),
+    shifts: normalizeDayShifts(pick(raw, "shifts", "Shifts")),
   };
 }
 

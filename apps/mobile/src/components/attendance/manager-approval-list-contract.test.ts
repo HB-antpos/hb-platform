@@ -28,8 +28,13 @@ assert.match(card, /validateAttendanceMealBreakApproval/);
 assert.match(card, /actions\.approveMealBreak/);
 assert.match(card, /approvals\.mealBreakDetail/);
 
-// 加班详情：分钟只能选 15 的倍数，少批 / 拒绝沿用原校验（必须写备注）。
-assert.match(overtime, /listOvertimeMinuteOptions\(candidate\)/);
+// 创建加班入口：没有审核权限或没选门店时不传回调，不显示按钮。
+assert.match(list, /\{onCreateOvertime \? \(/);
+assert.match(read("AttendanceScreen.tsx"), /onCreateOvertime=\{\s*canReviewAttendance && selectedStoreCode/);
+
+// 加班详情：精确到 1 分钟、上限是申请分钟，少批 / 拒绝沿用原校验（必须写备注），并显示申请原因。
+assert.match(overtime, /maxMinutes=\{candidate\}/);
+assert.match(overtime, /approval\.isManagerCreated && approval\.reviewRemark/);
 assert.match(overtime, /validateAttendanceOvertimeApproval/);
 assert.match(overtime, /approvedOvertimeMinutes: approvedMinutes/);
 

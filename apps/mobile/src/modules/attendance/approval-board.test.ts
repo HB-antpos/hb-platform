@@ -50,11 +50,6 @@ async function run() {
   assert.deepEqual(board.describeSubmittedAt("2026-10-16T23:30:00", now), { kind: "date", date: "10-17", time: "09:30" });
   assert.equal(board.describeSubmittedAt(undefined, now), undefined);
 
-  // 加班批准分钟：15 的倍数且不超过候选值。
-  assert.deepEqual(board.listOvertimeMinuteOptions(45), [0, 15, 30, 45]);
-  assert.deepEqual(board.listOvertimeMinuteOptions(49), [0, 15, 30, 45]);
-  assert.deepEqual(board.listOvertimeMinuteOptions(10), [0]);
-  assert.equal(board.defaultOvertimeMinutes(49), 45);
   assert.equal(board.formatDurationMinutes(244), "4h 04m");
   assert.equal(board.formatDurationMinutes(45), "45m");
 

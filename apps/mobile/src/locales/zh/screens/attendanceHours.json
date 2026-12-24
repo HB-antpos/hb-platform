@@ -100,7 +100,10 @@
     "auto": "自动",
     "otherStore": "另在 {{store}} {{hours}} h",
     "birthday": "生日",
-    "weekTitle": "第 {{week}} 周 · {{from}} ~ {{to}}"
+    "weekTitle": "第 {{week}} 周 · {{from}} ~ {{to}}",
+    "outsideSchedule": "超出排班 {{minutes}} 分，不计薪",
+    "overtime": "加班 {{minutes}} 分",
+    "openOvertimeA11y": "打开这天的加班"
   },
   "pending": {
     "late": "迟到待审",

@@ -114,6 +114,8 @@ export interface AttendanceSchedule {
   candidateOvertimeMinutes?: number;
   approvedOvertimeMinutes?: number;
   overtimeApprovalStatus?: string;
+  /** 打卡落在排班时段外的分钟，不计薪；旧后端不返回。 */
+  outsideScheduleMinutes?: number;
   /** 当天已批准请假的类型；有值表示员工请假，不计工时、不算缺卡。 */
   leaveType?: string;
   leaveGuid?: string;
@@ -287,6 +289,8 @@ export interface AttendanceAdjustmentPreview {
   proposedSession?: AttendanceScheduleSession;
   workedMinutesDelta: number;
   candidateOvertimeMinutesDelta: number;
+  /** 改卡后超出排班的分钟变化（不计薪，只提示）；旧后端不返回。 */
+  outsideScheduleMinutesDelta?: number;
   wouldAutoApprove: boolean;
   previewRevision?: string;
 }
@@ -555,6 +559,8 @@ export interface AttendanceApproval {
   submittedAt?: string;
   candidateOvertimeMinutes?: number;
   approvedOvertimeMinutes?: number;
+  /** 加班由店长创建：待审时 candidateOvertimeMinutes 是申请分钟、reviewRemark 是申请原因。 */
+  isManagerCreated?: boolean;
   adjustment?: AttendancePunchAdjustment;
   /** sourceType 为 MealBreak 时的用餐声明。 */
   mealClaim?: AttendanceMealClaim;
