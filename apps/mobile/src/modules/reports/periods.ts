@@ -48,30 +48,6 @@ function startOfWeek(date: Date) {
   return addDays(date, offset);
 }
 
-function getIsoWeekInfo(date: Date) {
-  const normalized = new Date(date.getFullYear(), date.getMonth(), date.getDate());
-  const day = (normalized.getDay() + 6) % 7;
-  normalized.setDate(normalized.getDate() + 3 - day);
-  const weekYear = normalized.getFullYear();
-  const weekOne = new Date(weekYear, 0, 4);
-  const week =
-    1 +
-    Math.round(
-      ((normalized.getTime() - weekOne.getTime()) / DAY_MS - 3 + ((weekOne.getDay() + 6) % 7)) / 7
-    );
-  return { weekYear, week, weekday: day + 1 };
-}
-
-function dateFromIsoWeek(weekYear: number, week: number, weekday: number) {
-  const weekOne = new Date(weekYear, 0, 4);
-  const weekOneStart = startOfWeek(weekOne);
-  return addDays(weekOneStart, (week - 1) * 7 + weekday - 1);
-}
-
-function getIsoWeeksInYear(weekYear: number) {
-  return getIsoWeekInfo(new Date(weekYear, 11, 28)).week;
-}
-
 function endOfMonth(date: Date) {
   return new Date(date.getFullYear(), date.getMonth() + 1, 0);
 }
@@ -207,21 +183,18 @@ export function getLastMonthRevenuePeriod(anchor = new Date()): RevenuePeriod {
   return { mode: "month", startDate: formatDateKey(start), endDate: formatDateKey(endOfMonth(start)) };
 }
 
+// 去年同期固定往前推 52 周整：星期几不变，也是离去年同一天最近的同星期几。
+// 不能按 ISO 周号去找去年：有第 53 周的年份（如 2026 年）之后一整年都会多退一周。
+// 后端 MobileProductReportRange 按同一规则预热缓存，两边要一起改。
+const LAST_YEAR_OFFSET_DAYS = 364;
+
 export function getLastYearSameWeekdayPeriod(period: RevenuePeriod): RevenuePeriod {
-  // 日报同比按去年同 ISO 周、同星期几取数。
-  return getLastYearIsoWeekPeriod(period);
+  return shiftPeriod(period, -LAST_YEAR_OFFSET_DAYS);
 }
 
 export function getLastYearIsoWeekPeriod(period: RevenuePeriod): RevenuePeriod {
-  const { weekYear, week, weekday } = getIsoWeekInfo(parseDateKey(period.startDate));
-  const compareWeekYear = weekYear - 1;
-  const compareWeek = Math.min(week, getIsoWeeksInYear(compareWeekYear));
-  const weekStart = dateFromIsoWeek(compareWeekYear, compareWeek, weekday);
-  return {
-    mode: period.mode,
-    startDate: formatDateKey(weekStart),
-    endDate: formatDateKey(addDays(weekStart, daysBetween(period.startDate, period.endDate) - 1)),
-  };
+  // 周报与日报同一规则；周一仍对周一，整周对整周。
+  return getLastYearSameWeekdayPeriod(period);
 }
 
 export function getLastYearSameMonthPeriod(period: RevenuePeriod): RevenuePeriod {
