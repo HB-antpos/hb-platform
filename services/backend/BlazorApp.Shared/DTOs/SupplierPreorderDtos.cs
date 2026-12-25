@@ -227,7 +227,7 @@ public sealed class SupplierPreorderFormDetailDto
     public int RemovedCount { get; set; }
 }
 
-/// <summary>新品图片转存进度：Total = 有原表图片地址的款数；Skipped = 有我方商品图不需要转存；Pending = 还没处理或失败后等重试。</summary>
+/// <summary>新品图片转存进度：Total = 原表有图片的款数（地址或直接贴在表里）；Skipped = 有我方商品图不需要转存；Pending = 还没处理或失败后等重试。</summary>
 public sealed class SupplierPreorderImageCopyStatusDto
 {
     public int Total { get; set; }

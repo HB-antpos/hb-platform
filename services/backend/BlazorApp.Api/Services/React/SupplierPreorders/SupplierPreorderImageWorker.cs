@@ -4,7 +4,7 @@ using BlazorApp.Api.Features.ProductDescriptions;
 namespace BlazorApp.Api.Services.React.SupplierPreorders;
 
 /// <summary>
-/// 新品图片转存 COS 的后台任务：有待办就一批接一批地处理（每批 30 张），没有就隔 2 分钟再看。
+/// 新品图片转存 COS 的后台任务：有待办就一批接一批地处理（每批 30 张，图嵌在原表里的一次一整张表），没有就隔 2 分钟再看。
 /// 状态都在 SupplierPreorderFormItem 的转存列里，进程重启不丢。配置 SupplierPreorders:ImageCopyEnabled = false 可关闭。
 /// </summary>
 public sealed class SupplierPreorderImageWorker : BackgroundService

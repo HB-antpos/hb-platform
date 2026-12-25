@@ -112,7 +112,7 @@ public sealed partial class SupplierPreorderService
         var summary = (await BuildSummariesAsync(new List<SupplierPreorderForm> { form }))[0];
         var items = await _db.Queryable<SupplierPreorderFormItem>()
             .Where(i => i.FormGuid == formGuid && i.IsActive)
-            .Select(i => new { i.MatchMethod, i.MatchNote, i.Category, i.ImageSourceUrl, i.ImageCopyStatus, i.ImageCopyAttempts })
+            .Select(i => new { i.MatchMethod, i.MatchNote, i.Category, i.ImageSourceUrl, i.SourceRowNo, i.ImageCopyStatus, i.ImageCopyAttempts })
             .ToListAsync();
         var detail = new SupplierPreorderFormDetailDto
         {
@@ -132,7 +132,11 @@ public sealed partial class SupplierPreorderService
         detail.Revision = form.Revision;
         detail.RevisedAtUtc = AsUtc(form.RevisedAtUtc);
         detail.RemovedCount = await _db.Queryable<SupplierPreorderFormItem>().CountAsync(i => i.FormGuid == formGuid && !i.IsActive);
-        var withImage = items.Where(i => !string.IsNullOrWhiteSpace(i.ImageSourceUrl)).ToList();
+        // 有图片要处理的：原表给了地址的，和图可能嵌在原表里的（没处理到之前不知道有没有图，处理完没图的不计）
+        var hasSourceFile = !string.IsNullOrEmpty(form.SourceFileGuid);
+        var withImage = items.Where(i => !string.IsNullOrWhiteSpace(i.ImageSourceUrl)
+                                         || (i.ImageCopyStatus is null ? hasSourceFile && i.SourceRowNo > 0 : i.ImageCopyStatus != SupplierPreorderImageCopyStatuses.NoImage))
+            .ToList();
         detail.ImageCopy = new SupplierPreorderImageCopyStatusDto
         {
             Total = withImage.Count,

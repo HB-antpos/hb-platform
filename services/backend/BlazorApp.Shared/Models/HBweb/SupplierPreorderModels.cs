@@ -190,7 +190,7 @@ public class SupplierPreorderFormItem
     [SugarColumn(Length = 500, IsNullable = true)]
     public string? ImageCosUrl { get; set; }
 
-    /// <summary>null 未处理 / Done 已转存 / Skipped 不需要（有我方商品图）/ Failed 失败（重试 3 次后停止）。</summary>
+    /// <summary>null 未处理 / Done 已转存 / Skipped 不需要（有我方商品图）/ Failed 失败（重试 3 次后停止）/ NoImage 没有图片地址、原表这一行也没贴图。</summary>
     [SugarColumn(Length = 20, IsNullable = true)]
     public string? ImageCopyStatus { get; set; }
 
@@ -492,6 +492,7 @@ public static class SupplierPreorderImageCopyStatuses
     public const string Done = "Done";
     public const string Skipped = "Skipped";
     public const string Failed = "Failed";
+    public const string NoImage = "NoImage";
 }
 
 /// <summary>参考商品来源：Auto 系统推荐（每次计算可换）；Manual 人工指定（系统不覆盖）；Cleared 人工清除（系统不再自动带上）。</summary>
