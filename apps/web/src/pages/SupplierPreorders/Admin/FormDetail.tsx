@@ -512,7 +512,7 @@ export default function SupplierPreorderFormDetailPage() {
   )
 }
 
-/** 新品图片转存 COS：已转存 / 不需要 / 处理中 / 失败（可重试）。没有原表图片地址时不显示。 */
+/** 新品图片转存 COS：已转存 / 不需要 / 处理中 / 失败（可重试）。原表没有图片时不显示。 */
 function ImageCopyBar({ detail, retrying, onRetry }: { detail: SupplierPreorderFormDetail; retrying: boolean; onRetry: () => void }) {
   const { t } = useTranslation()
   const copy = detail.imageCopy

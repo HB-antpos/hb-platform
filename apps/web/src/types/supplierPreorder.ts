@@ -202,7 +202,7 @@ export interface SupplierPreorderFormDetail {
   removedCount: number
 }
 
-/** 新品图片转存进度：total = 有原表图片地址的款数；skipped = 有我方商品图不需转存；pending = 待处理或失败后等重试 */
+/** 新品图片转存进度：total = 原表有图片的款数（地址或直接贴在表里）；skipped = 有我方商品图不需转存；pending = 待处理或失败后等重试 */
 export interface SupplierPreorderImageCopyStatus {
   total: number
   done: number

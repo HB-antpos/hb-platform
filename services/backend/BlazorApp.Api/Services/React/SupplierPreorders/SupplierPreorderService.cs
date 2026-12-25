@@ -352,7 +352,7 @@ public sealed partial class SupplierPreorderService : ISupplierPreorderService
         public SupplierPreorderColumnMappingDto Mapping { get; set; } = new();
     }
 
-    private static StoredMapping? ReadStoredMapping(string? json)
+    internal static StoredMapping? ReadStoredMapping(string? json)
     {
         if (string.IsNullOrWhiteSpace(json))
         {

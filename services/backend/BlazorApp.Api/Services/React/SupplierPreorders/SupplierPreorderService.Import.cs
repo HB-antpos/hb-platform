@@ -1,6 +1,7 @@
 using System.Text.Json;
 using BlazorApp.Shared.DTOs;
 using BlazorApp.Shared.Models;
+using ClosedXML.Excel;
 
 namespace BlazorApp.Api.Services.React.SupplierPreorders;
 
@@ -48,6 +49,7 @@ public sealed partial class SupplierPreorderService
         }
 
         await ApplyImportProfileAsync(result, localSupplierCode);
+        AddEmbeddedImageHints(result, bytes);
 
         // 原表暂存，建表时关联；顺手清理 3 天前没被用掉的暂存文件
         var file = new SupplierPreorderSourceFile
@@ -67,6 +69,47 @@ public sealed partial class SupplierPreorderService
 
         result.SourceFileGuid = file.FileGuid;
         return result;
+    }
+
+    /// <summary>图直接贴在表格里的（没有图片地址）校对页看不到，说明有几款、要不要改选「图片」列。读图出错不影响导入。</summary>
+    private void AddEmbeddedImageHints(SupplierPreorderParseResultDto result, byte[] workbook)
+    {
+        try
+        {
+            var imageColumn = result.SuggestedMapping.Image;
+            using var images = SupplierPreorderEmbeddedImages.Open(workbook, result.SheetName, result.HeaderRowNo, imageColumn);
+            var rows = SupplierPreorderItemRules.Normalize(result.Rows, result.SuggestedMapping).Where(r => r.ImageSourceUrl is null).ToList();
+            if (images.Columns.Count == 0 || rows.Count == 0)
+            {
+                return;
+            }
+
+            string ColumnName(int index)
+            {
+                var header = result.Columns.FirstOrDefault(c => c.Index == index)?.Header;
+                return $"{XLHelper.GetColumnLetterFromNumber(index + 1)} 列{(string.IsNullOrWhiteSpace(header) ? string.Empty : $"「{header}」")}";
+            }
+
+            var columns = string.Join("、", images.Columns.Select(ColumnName));
+            var count = rows.Count(r => images.Rows.Contains(r.RowNo));
+            if (count > 0)
+            {
+                result.Warnings.Add($"有 {count} 款的图片直接贴在表格里，校对时看不到；导入后系统会自动取出来，过几分钟就能在商品列表里看到。");
+            }
+
+            if (imageColumn is int selected && count == 0)
+            {
+                result.Warnings.Add($"「图片」选的是 {ColumnName(selected)}，那一列没有图；图贴在 {columns}，请在列映射里改选。");
+            }
+            else if (imageColumn is null && images.Columns.Count > 1)
+            {
+                result.Warnings.Add($"图片贴在 {columns}，请在列映射的「图片」里选要用的那一列；不选的话每款取最大的一张。");
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "读取原表内嵌图片失败，不影响导入：{FileName}", result.FileName);
+        }
     }
 
     public async Task<SupplierPreorderParseResultDto> ParsePastedAsync(SupplierPreorderParsePastedRequestDto request)

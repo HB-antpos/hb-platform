@@ -557,6 +557,7 @@
     <Compile Include="SupplierPreorderHistoryRulesTests.cs" />
     <Compile Include="SupplierPreorderHistorySqliteTests.cs" />
     <Compile Include="SupplierPreorderImageCopyTests.cs" />
+    <Compile Include="SupplierPreorderEmbeddedImagesTests.cs" />
     <Compile Include="SupplierPreorderRevisionTests.cs" />
     <Compile Include="PosApiEntryTests.cs" />
     <Compile Include="PosApiEntryUsageTests.cs" />
