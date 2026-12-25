@@ -1036,7 +1036,7 @@ public sealed class PlanogramTests : IDisposable
             .OrderBy(name => name, StringComparer.Ordinal)
             .ToArray();
         var contract = ControllerContract().Concat(PlanogramPlanTests.ControllerContract()).Concat(PlanogramPublishTests.ControllerContract())
-            .Concat(PlanogramBatchTests.ControllerContract())
+            .Concat(PlanogramBatchTests.ControllerContract()).Concat(PlanogramImageTests.ControllerContract())
             .Select(row => (string)row[0]).OrderBy(name => name, StringComparer.Ordinal).ToArray();
 
         Assert.Equal(contract, declared);
@@ -1119,21 +1119,22 @@ public sealed class PlanogramTests : IDisposable
         {
             UnitWeightG = 1, DefaultHookGuid = "h", Notes = "n",
             HookQtyOverrides = new Dictionary<string, int> { ["h"] = 1 },
+            DisplayImageUrl = "d", ImageCrop = new ProductImageCropDto(),
         };
         var item = new ProductSpecListItemDto
         {
-            EnglishName = "e", ProductImage = "i", CategoryName = "c", Grade = "A", WarehouseCategoryPath = "百货 > 收纳", Spec = spec, UpdatedAt = Now, UpdatedBy = "a",
+            EnglishName = "e", ProductImage = "i", CategoryName = "c", Grade = "A", WarehouseCategoryPath = "百货 > 收纳", Spec = spec, ImageRevision = "r", UpdatedAt = Now, UpdatedBy = "a",
         };
 
         Assert.Equal(
             Sorted(
                 "productCode", "widthMm", "heightMm", "depthMm", "hangHoleOffsetMm", "hangHoleType", "unitWeightG",
-                "defaultHookGuid", "hookQtyOverrides", "source", "notes"),
+                "defaultHookGuid", "hookQtyOverrides", "source", "notes", "displayImageUrl", "imageCrop", "imageStatus"),
             JsonKeys(spec));
         Assert.Equal(
             Sorted(
                 "productCode", "itemNumber", "barcode", "productName", "englishName", "productImage", "retailPrice",
-                "categoryName", "grade", "warehouseCategoryPath", "hasSpec", "referencedPlanCount", "spec", "updatedAt", "updatedBy"),
+                "categoryName", "grade", "warehouseCategoryPath", "hasSpec", "referencedPlanCount", "spec", "imageRevision", "updatedAt", "updatedBy"),
             JsonKeys(item));
     }
 

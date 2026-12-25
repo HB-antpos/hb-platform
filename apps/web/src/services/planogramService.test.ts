@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict'
+import { changedElsewhere } from '../pages/PosAdmin/Planogram/displayImage/imageSaveError'
 import { resolvePlanogramError } from '../pages/PosAdmin/Planogram/planogramLogic'
 import {
   archivePlan,
+  batchSaveProductImages,
   batchUpdateProductSpecs,
   createHookModel,
   createPlan,
@@ -18,6 +20,7 @@ import {
   importPlan,
   listAllHookModels,
   listHookModels,
+  listImageLastModified,
   listPlans,
   listPlanVersions,
   listProductSpecs,
@@ -29,9 +32,11 @@ import {
   publishPlan,
   restorePlan,
   savePlan,
+  saveProductImage,
   saveProductSpec,
   updateHookModel,
   updateShelfModel,
+  uploadDisplayImage,
   validatePlan,
 } from './planogramService'
 
@@ -42,11 +47,19 @@ const originalFetch = globalThis.fetch
 const requests: Captured[] = []
 let nextStatus = 200
 let nextBody: unknown = {}
+/** 图片用到的两个地址不在陈列图前缀下：查修改时间的接口、存储桶的直传地址。 */
+const LAST_MODIFIED_PATH = '/api/react/v1/product-images/versions/last-modified'
+const BUCKET_HOST = 'bucket.test'
+let bucketStatus = 200
 
 globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
   const url = new URL(String(input), 'http://localhost')
+  if (url.host === BUCKET_HOST) {
+    requests.push({ url, init })
+    return new Response('', { status: bucketStatus })
+  }
   // 失败请求会异步上报中心日志，这些请求不计入断言。
-  if (!url.pathname.startsWith(PLANOGRAM_API_BASE)) {
+  if (!url.pathname.startsWith(PLANOGRAM_API_BASE) && url.pathname !== LAST_MODIFIED_PATH) {
     return new Response('{}', { status: 200, headers: { 'content-type': 'application/json' } })
   }
   requests.push({ url, init })
@@ -626,6 +639,71 @@ try {
   }
   nextStatus = 200
 
+  // 12) 陈列图片：列表带出三个字段；图片筛选参数；单个 / 批量保存
+  const crop = { sourceUrl: 'https://img/a.jpg', sourceVersion: '1700000000', naturalWidth: 500, naturalHeight: 500, x: 0.1, y: 0.2, width: 0.3, height: 0.6, rotation: 90 }
+  const imageRow = { productCode: 'XD0001', retailPrice: 1, imageRevision: 'r1', spec: { productCode: 'XD0001', widthMm: 40, heightMm: 120, displayImageUrl: '', imageCrop: { ...crop, x: '0.1' }, imageStatus: 1 } }
+  ok({ items: [imageRow, { productCode: 'XD0002', spec: { productCode: 'XD0002', imageCrop: 'bad', imageStatus: 7 } }], total: 2 })
+  const reviewed = await listProductSpecs({ status: 'set', imageStatus: 0, usedInPlansOnly: true, sortByItemNumber: true, page: 1, pageSize: 15 })
+  assert.deepEqual(['imageStatus', 'usedInPlansOnly', 'sortByItemNumber'].map((key) => last().url.searchParams.get(key)), ['0', 'true', 'true'], '待校对是 0，不能被当成空值丢掉')
+  assert.deepEqual(reviewed.items[0].spec?.imageCrop, { ...crop, note: null }, '裁剪框的数字字符串转成数字')
+  assert.deepEqual([reviewed.items[0].spec?.displayImageUrl, reviewed.items[0].spec?.imageStatus], [null, 1])
+  assert.deepEqual([reviewed.items[1].spec?.imageCrop, reviewed.items[1].spec?.imageStatus], [null, 0], '不认识的状态按待校对')
+  assert.deepEqual(reviewed.items.map((item) => item.imageRevision), ['r1', null], '图片设置的版本标记')
+  await listProductSpecs({ status: 'set', page: 1, pageSize: 15 })
+  assert.deepEqual(['imageStatus', 'usedInPlansOnly', 'sortByItemNumber'].filter((key) => last().url.searchParams.has(key)), [], '没选就不传')
+
+  ok(imageRow)
+  const imageInput = { displayImageUrl: null, imageCrop: crop, imageStatus: 1 as const, imageRevision: 'r1' }
+  const savedImage = await saveProductImage('XD 01', imageInput)
+  assert.deepEqual([last().init?.method, last().url.pathname], ['PUT', '/api/react/v1/planogram/product-specs/XD%2001/image'])
+  assert.deepEqual(bodyOf(last()), imageInput)
+  assert.equal(savedImage.spec?.imageStatus, 1, '返回保存后的列表行')
+
+  ok({ saved: 1, items: [imageRow] })
+  const batchImages = [{ productCode: 'XD0001', imageCrop: crop, imageStatus: 1 as const, imageRevision: 'r1' }]
+  assert.equal((await batchSaveProductImages(batchImages)).length, 1)
+  assert.deepEqual([last().init?.method, last().url.pathname], ['POST', '/api/react/v1/planogram/product-specs/images/batch'])
+  assert.deepEqual(bodyOf(last()), { items: batchImages })
+  ok(null)
+  assert.deepEqual(await batchSaveProductImages(batchImages), [])
+
+  // 刚在别处改过：没有保存，带回这些商品现在的内容；别的错误没有
+  const failWith = async (body: unknown) => {
+    nextStatus = 400
+    nextBody = body
+    const error = await saveProductImage('XD0001', imageInput).then(() => null, (reason: unknown) => reason)
+    nextStatus = 200
+    return resolvePlanogramError(error)
+  }
+  const stale = await failWith({ success: false, message: '刚在别处改过', errorCode: 'PLANOGRAM_IMAGE_STALE', details: [{ ...imageRow, imageRevision: 'r2' }, null] })
+  assert.equal(stale.kind === 'error' && stale.key, 'planogram.errors.imageStale')
+  assert.deepEqual(changedElsewhere(stale).map((item) => [item.productCode, item.imageRevision, item.spec?.imageCrop?.x]), [['XD0001', 'r2', 0.1]])
+  assert.deepEqual(changedElsewhere(await failWith({ success: false, errorCode: 'PLANOGRAM_IMAGE_STALE' })), [], '没带内容也不能出错')
+  assert.deepEqual(changedElsewhere(await failWith({ success: false, errorCode: 'PLANOGRAM_NOT_FOUND', details: [imageRow] })), [])
+
+  // 13) 图片修改时间：现查时带 fresh
+  ok({ versions: { 'https://img/a.jpg': '1700000000' }, missing: ['https://img/b.jpg'] })
+  assert.deepEqual(await listImageLastModified(['https://img/a.jpg', 'https://img/b.jpg'], true), { versions: { 'https://img/a.jpg': '1700000000' }, missing: ['https://img/b.jpg'] })
+  assert.equal(last().url.pathname, LAST_MODIFIED_PATH)
+  assert.deepEqual(bodyOf(last()), { urls: ['https://img/a.jpg', 'https://img/b.jpg'], fresh: true })
+  ok(null)
+  assert.deepEqual(await listImageLastModified(['https://img/a.jpg']), { versions: {}, missing: [] })
+  assert.equal(bodyOf(last()).fresh, false)
+
+  // 14) 上传陈列专用图：先取签名，再把文件原样 PUT 到签名地址；签名里的请求头要带上，不能带登录信息
+  const file = new File(['image'], 'front.png', { type: 'image/png' })
+  ok({ uploadUrl: `https://${BUCKET_HOST}/planogram/display/1.png?sign=x`, imageUrl: `https://${BUCKET_HOST}/planogram/display/1.png`, headers: { 'Content-Type': 'image/png' } })
+  assert.equal(await uploadDisplayImage(file), `https://${BUCKET_HOST}/planogram/display/1.png`)
+  const [signed, put] = requests.slice(-2)
+  assert.equal(signed.url.pathname, '/api/react/v1/planogram/display-images/upload-signature')
+  assert.deepEqual(bodyOf(signed), { contentType: 'image/png', fileSize: 5 })
+  assert.deepEqual([put.url.href, put.init?.method, put.init?.body, put.init?.headers], [`https://${BUCKET_HOST}/planogram/display/1.png?sign=x`, 'PUT', file, { 'Content-Type': 'image/png' }])
+  bucketStatus = 403
+  await assert.rejects(uploadDisplayImage(file), /403/, '存储桶拒绝时要抛错，不能当成已上传')
+  ok({})
+  const before = requests.length
+  await assert.rejects(uploadDisplayImage(file), /empty/, '没拿到上传地址时不发直传请求')
+  assert.equal(requests.length, before + 1)
 
   console.log('planogramService.test: ok')
 } finally {

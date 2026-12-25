@@ -2130,6 +2130,8 @@ public sealed class PlanogramPublishSqlServerTests
             // 真实迁移建表脚本（含 UX_PlanogramVersion_Plan_Version），并跑一遍只读门禁。
             await database.ExecuteAsync(Data.SchemaMigrations.PlanogramSchema.ApplySql);
             await database.ExecuteAsync(Data.SchemaMigrations.PlanogramSchema.VerifySql);
+            await database.ExecuteAsync(Data.SchemaMigrations.PlanogramDisplayImageSchema.ApplySql);
+            await database.ExecuteAsync(Data.SchemaMigrations.PlanogramDisplayImageSchema.VerifySql);
             return database;
         }
 

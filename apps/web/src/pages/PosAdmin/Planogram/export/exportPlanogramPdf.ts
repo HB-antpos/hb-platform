@@ -6,6 +6,9 @@ import { PDF_PAGE_SELECTOR, type PdfPaperSpec } from './sheetLogic'
  * （html2canvas 2× → jsPDF，按纸张规格逐页写入；html2canvas / jspdf 在 printUtils 里动态 import，不进首屏，也不新增依赖）。
  */
 
+/** 截图时的放大倍数，与 printUtils 里 html2canvas 的 scale 一致：商品图按这个密度取才不糊。 */
+export const PDF_CAPTURE_SCALE = 2
+
 export interface GeneratePdfArgs {
   /** 装着全部页面的容器（已经挂到 document 里，页面渲染完成）。 */
   stage: HTMLElement

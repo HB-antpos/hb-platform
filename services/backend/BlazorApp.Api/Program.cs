@@ -874,7 +874,8 @@ builder.Services.AddScoped<BlazorApp.Api.Services.Myob.IMyobEmployeePaymentSourc
 builder.Services.AddScoped<BlazorApp.Api.Services.Myob.IMyobEmployeeSyncService, BlazorApp.Api.Services.Myob.MyobEmployeeSyncService>();
 builder.Services.AddScoped<BlazorApp.Api.Services.Myob.IMyobPayrollEmployerService, BlazorApp.Api.Services.Myob.MyobPayrollEmployerService>();
 builder.Services.AddScoped<BlazorApp.Api.Services.Myob.IMyobPayCategoryService, BlazorApp.Api.Services.Myob.MyobPayCategoryService>();
-// 商品陈列图（迁移 20261104.001-planogram 建表）：货架 / 挂钩型号、商品陈列参数与陈列方案（批 2）。
+// 商品陈列图（迁移 20261104.001-planogram 建表）：货架 / 挂钩型号、商品陈列参数与陈列方案（批 2），陈列专用图的上传签名。
+builder.Services.AddScoped<BlazorApp.Api.Services.Planogram.PlanogramDisplayImageService>();
 builder.Services.AddScoped<BlazorApp.Api.Services.Planogram.IPlanogramModelService, BlazorApp.Api.Services.Planogram.PlanogramModelService>();
 builder.Services.AddScoped<BlazorApp.Api.Services.Planogram.IProductDisplaySpecService, BlazorApp.Api.Services.Planogram.ProductDisplaySpecService>();
 builder.Services.AddScoped<BlazorApp.Api.Services.Planogram.IPlanogramPlanService, BlazorApp.Api.Services.Planogram.PlanogramPlanService>();

@@ -1,18 +1,22 @@
 import type { PlanogramDetailDto } from '../../../../types/planogram'
 import { validateLayout, type LayoutContext, type LayoutHook, type LayoutShelf, type LayoutSpec } from '../engine/geometry'
 import {
+  boxesInView,
   buildDropHint,
   buildSaveInput,
+  clampZoom,
   conflictLocateList,
   createDesignerItem,
   distributeRow,
   docFromDetail,
+  edgeScrollSpeed,
   findCopyRightSlot,
   findFirstFreeSlot,
   HISTORY_LIMIT,
   itemFootLabel,
   itemFootLabelPrint,
   nextLocateGuid,
+  nextZoomLevel,
   patchItem,
   pickHookForProduct,
   primaryConflict,
@@ -22,6 +26,7 @@ import {
   sameConflictSet,
   sortChecklistItems,
   wrapLabel,
+  zoomByWheel,
   type DesignerDoc,
   type DesignerItem,
 } from './designerLogic'
@@ -240,6 +245,7 @@ assertEqual(wrapLabel('abc', 4, 8, 2).length, 0, '连一个字都放不下时不
 
 // ---------- 其它小工具 ----------
 assertEqual(itemFootLabel('XD0001211', 15), '1211·×15', '货号后四位 + 每钩挂数（设计稿格式）')
+assertEqual(itemFootLabel('HB205-107', 6), '107·×6', '截出来开头是横杠时去掉')
 assertEqual(productColor('XD0001211'), productColor('XD0001211'), '同货号颜色稳定')
 assert(/^#[0-9a-f]{6}$/.test(productColor('anything')), '颜色是十六进制色值')
 
@@ -255,5 +261,33 @@ const unsorted = [
 assertEqual(sortChecklistItems(unsorted).map((item) => item.guid).join(','), 'b,a,c,d,e', '按 节 → 行 → 列 排序；完全相同位置保持原有先后（稳定）')
 assertEqual(unsorted[0].guid, 'e', '不改动传入的数组')
 assertEqual(sortChecklistItems([]).length, 0, '空数组')
+
+// ---------- 缩放：范围、档位、滚轮 ----------
+assertEqual(clampZoom(10), 25, '最小 25%')
+assertEqual(clampZoom(999), 400, '最大 400%')
+assertEqual(clampZoom(87.36), 87.4, '保留一位小数：适应算出来的不是整数')
+assertEqual(clampZoom(Number.NaN), 25, '算不出来时按最小')
+assertEqual(`${nextZoomLevel(87.4, -1)},${nextZoomLevel(87.4, 1)}`, '80,100', '不在档位上时跳到相邻档位')
+assertEqual(`${nextZoomLevel(100, -1)},${nextZoomLevel(100, 1)}`, '80,125', '在档位上时走下一档')
+assertEqual(nextZoomLevel(99.6, 1), 125, '界面显示 100% 时按 100% 算，点加号不会看着没反应')
+assertEqual(`${nextZoomLevel(25, -1)},${nextZoomLevel(400, 1)}`, '25,400', '到头就停住')
+assert(zoomByWheel(100, -5) > 100 && zoomByWheel(100, 5) < 100, '往上滚放大，往下滚缩小')
+assertEqual(zoomByWheel(100, -120), zoomByWheel(100, -20), '鼠标滚轮一格的数值很大，夹住后不会一格翻几倍')
+assertEqual(zoomByWheel(100, -1, 1), zoomByWheel(100, -16), '按行上报的滚轮换算成像素')
+assertEqual(zoomByWheel(400, -20), 400, '滚轮也不超过上限')
+
+// ---------- 画布上看得见哪些商品 ----------
+const viewBoxes = [0, 1, 2, 3].map((index) => ({ guid: `v${index}`, left: index * 300, top: 0, right: index * 300 + 100, bottom: 200 }))
+const inView = (scrollLeft: number, margin: number, scrollTop = 0) => [...boxesInView(viewBoxes, { scrollLeft, scrollTop, clientWidth: 350, clientHeight: 400 }, margin)].join(',')
+assertEqual(inView(0, 0), 'v0,v1', '露出一部分也算看得见')
+assertEqual(inView(0, 250), 'v0,v1,v2', '四周多算一圈')
+assertEqual(inView(500, 0), 'v2', '横向滚动以后只剩眼前的')
+assertEqual(inView(0, 0, 900), '', '滚到下面空的地方，一个都没有')
+
+// ---------- 拖到画布边缘自动滚动 ----------
+assertEqual(edgeScrollSpeed(400, 800), 0, '中间不滚')
+assert(edgeScrollSpeed(10, 800) < 0 && edgeScrollSpeed(790, 800) > 0, '靠近起点往回滚，靠近终点往前滚')
+assert(edgeScrollSpeed(2, 800) < edgeScrollSpeed(40, 800), '越靠边越快')
+assertEqual(edgeScrollSpeed(-1, 800) + edgeScrollSpeed(801, 800), 0, '指针已经出了画布就不滚')
 
 console.log('designerLogic.test: ok')

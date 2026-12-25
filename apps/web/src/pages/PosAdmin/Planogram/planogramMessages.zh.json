@@ -91,6 +91,20 @@
         "distribute": "整行均分",
         "remove": "删除"
       },
+      "fullscreen": {
+        "escExit": "退出",
+        "exit": "退出看图",
+        "hint": "Ctrl / ⌘ + 滚轮缩放 · 拖动平移 · 鼠标移到商品上看大图",
+        "hook": "挂钩",
+        "open": "全屏看图",
+        "package": "包装",
+        "perHook": "每钩",
+        "readOnly": "只读：这里不能拖动商品",
+        "realistic": "实景",
+        "realisticTip": "商品带阴影，货号印在价签上，更接近店里的样子",
+        "summary": "{{shelf}} · {{bays}} 节 · {{hooks}} 个挂钩 · {{units}} 件",
+        "units": "{{count}} 件"
+      },
       "hasUnsaved": "有未保存改动",
       "hint": {
         "arrangeInsertConflict": "插入后会与其他商品冲突，松手无效",
@@ -115,6 +129,15 @@
       },
       "hookOption": "{{name}} · 臂长 {{arm}}",
       "hookOptionInactive": "{{name}}（已停用）",
+      "images": {
+        "adjust": "调整图片",
+        "changed": "{{count}} 个图片已更换",
+        "changedTip": "确认之后图片又换过，原来的裁剪框不再使用。点这里在货架上逐个查看。",
+        "confirmed": "图片 <b>{{count}}</b> 已校对",
+        "pending": "<b>{{count}}</b> 待校对",
+        "replace": "<b>{{count}}</b> 需换图",
+        "review": "去校对"
+      },
       "increase": "增加{{name}}",
       "inspector": {
         "at": "节 {{bay}} · 列 {{col}} · 行 {{row}}",
@@ -153,6 +176,7 @@
       "legend": {
         "board": "板面 {{w}}×{{h}} mm / 节 · 孔距 {{pitch}} mm · {{cols}} 列 × {{rows}} 行",
         "conflict": "冲突 / 超出板面",
+        "controls": "Ctrl / ⌘ + 滚轮缩放 · 空格 + 拖动平移",
         "drop": "可放置（拖拽中）",
         "placed": "已放置",
         "selected": "选中"
@@ -231,6 +255,20 @@
       "narrow": "请在更宽屏幕上编辑：设计器需要至少 1100 px 的页面宽度，当前为只读预览。",
       "neverSaved": "尚未保存",
       "notFound": "找不到这个方案，可能已被删除",
+      "panels": {
+        "collapse": {
+          "inspector": "收起属性栏",
+          "library": "收起商品库"
+        },
+        "expand": {
+          "inspector": "展开属性栏",
+          "library": "展开商品库"
+        },
+        "name": {
+          "inspector": "属性栏",
+          "library": "商品库"
+        }
+      },
       "redo": "重做",
       "save": "保存",
       "saveAs": "另存为",
@@ -261,8 +299,15 @@
       "toolbar": {
         "aria": "设计器工具栏",
         "bays": "节数",
+        "codes": "货号",
         "conflictLocate": "冲突 {{count}} · 定位",
         "fit": "适应",
+        "fitBay": "整节宽",
+        "fitBayTip": "一节货架占满画布宽度，上下滚动查看",
+        "fitBoard": "整板",
+        "fitBoardTip": "整个货架都看得见",
+        "fitContent": "内容",
+        "fitContentTip": "把已放的商品放到最大",
         "holes": "孔位",
         "images": "商品图",
         "noConflict": "无冲突",
@@ -292,6 +337,7 @@
       "empty": "方案还没有任何商品，不能发布",
       "forbidden": "没有权限执行此操作",
       "hasConflicts": "方案还有冲突，请先解决再发布",
+      "imageStale": "图片刚在别处改过，没有保存，请看过最新的内容再确认",
       "importUnresolved": "导入文件里有编码在本环境找不到（货架 / 挂钩型号或商品），请先建立或修正后再导入",
       "modelInUse": "该型号已被陈列方案引用，不能删除，请改为停用",
       "modelLocked": "货架型号已被方案引用，外形与孔阵不能修改；请复制为新型号",
@@ -302,6 +348,7 @@
       "specInUse": "该商品的陈列参数已被方案引用，不能清除",
       "stale": "方案已被他人更新，请重新载入后再保存",
       "unknown": "操作失败，请稍后重试",
+      "uploadNotConfigured": "服务器没有配置图片存储，暂时不能上传",
       "validation": "填写内容不合法，请检查后重试"
     },
     "export": {
@@ -335,7 +382,7 @@
       "langEn": "English（门店用）",
       "langZh": "中文",
       "listAction": "导出 PDF",
-      "note": "版面图与执行清单按同一序号对应，门店照清单逐钩上货；商品实拍图经图片代理加载，勾选后导出会慢几秒。",
+      "note": "版面图与执行清单按同一序号对应，门店照清单逐钩上货；勾选商品实拍图后，导出会慢几秒。",
       "open": "导出 PDF",
       "paper": "纸张",
       "paperA3L": "A3 横向",
@@ -452,6 +499,115 @@
         "no": "无",
         "none": "无",
         "yes": "有"
+      }
+    },
+    "images": {
+      "adjust": "调整",
+      "confirm": "确认",
+      "confirmConfident": "确认把握大的 {{count}} 个",
+      "confirmedCount": "已确认 {{count}} 个",
+      "crop": {
+        "applySeries": "套用到同系列（{{prefix}}，{{count}} 个）",
+        "clearNote": "商品部分宽 {{px}} 像素，在货架上宽 {{mm}} mm。高清屏按一半算。",
+        "clearTo": "放大到 {{zoom}}% 以内清楚",
+        "confirmNext": "确认并下一个",
+        "confirmOnly": "只确认这一个",
+        "discardFile": "不用这张，换回原来的",
+        "fact": {
+          "clarity": "清晰度",
+          "image": "图片",
+          "ratio": "比例"
+        },
+        "fileSize": "图片不能超过 8 MB",
+        "fileType": "只能上传 JPG、PNG 或 WebP 图片",
+        "fileUnreadable": "这张图片打不开，请换一张",
+        "hint": "拖动框的边或角调整大小，拖动框内部移动位置。滚轮放大图片，按住空格拖动图片。",
+        "keys": {
+          "switch": "切换"
+        },
+        "narrower": "图里的商品比登记的包装更窄。不影响保存，建议核对包装尺寸 {{size}}。",
+        "next": "下一个",
+        "packageRatio": "按包装比例",
+        "prev": "上一个",
+        "preview": "放到货架上的效果",
+        "previewNote": "虚线框是登记的包装 {{size}}",
+        "ratioDiff": "相差 {{diff}}",
+        "ratioValue": "图里商品 {{image}} · 包装 {{package}}",
+        "replace": "标记为需换图",
+        "replacePlaceholder": "原因，例如：只有色卡（可以不写）",
+        "replaceSubmit": "标记",
+        "replaceTitle": "这张图不能用？",
+        "reset": "重置为系统建议",
+        "rotate": "旋转 90°",
+        "source": {
+          "dedicated": "陈列专用图",
+          "local": "新选的图（确认后上传）",
+          "original": "商品原图"
+        },
+        "title": "调整陈列图片",
+        "upload": "上传陈列专用图",
+        "useOriginal": "改回商品原图",
+        "wider": "图里的商品比登记的包装更宽。不影响保存，建议核对包装尺寸 {{size}}。"
+      },
+      "empty": "没有符合条件的商品。只有设了陈列参数的商品才会出现在这里",
+      "filter": {
+        "all": "全部",
+        "label": "图片状态",
+        "usedOnly": "只看方案里用到的"
+      },
+      "legend": {
+        "confident": "系统建议，把握大",
+        "unsure": "系统建议，把握不大"
+      },
+      "mismatch": "比例不符 {{diff}}",
+      "mismatchTip": "图里商品的宽高比和登记的包装尺寸对不上，建议核对包装尺寸",
+      "needsImage": "需要换图",
+      "noMore": "后面没有更多商品了",
+      "original": "原图 {{size}} 像素",
+      "package": "包装 {{size}} mm",
+      "pageAttention": "，其中 <b>{{count}}</b> 个要逐个看",
+      "pageSummary": "本页 <b>{{count}}</b> 个商品，<b>{{pending}}</b> 个待校对",
+      "pixels": "{{size}} 像素",
+      "problem": {
+        "failed": "图片打不开",
+        "missing": "图片不存在",
+        "none": "没有图片"
+      },
+      "reason": "原因：{{note}}",
+      "recognizing": "正在识别 {{count}} 张",
+      "series": {
+        "all": "全选",
+        "excluded": "不会套用：同系列里另外 {{count}} 个需要单独调整",
+        "foot": "确认后，设计器和 PDF 会用新的图。",
+        "footUnsnapped": "没贴上边的 {{count}} 个保留了参考框。效果没问题可以勾上一起确认，也可以之后单独调整。",
+        "packageNote": "虚线框是登记的包装",
+        "picked": "已选 {{count}} / {{total}}",
+        "reason": {
+          "dedicated": "已有陈列专用图"
+        },
+        "reference": "参考框",
+        "referenceNote": "{{item}} · 你刚才框的范围",
+        "scope": "货号前缀相同、原图都是 {{pixels}}，共 {{count}} 个",
+        "self": "参考商品",
+        "snap": "自动贴边",
+        "snapNote": "每张图里商品的位置和大小都差一点。打开后，系统会在参考框附近找商品的边缘；没有把握时保留参考框并标出来。",
+        "snapped": "已贴边",
+        "submit": "套用并确认 {{count}} 个",
+        "title": "套用到同系列",
+        "unsnapped": "没贴上边"
+      },
+      "state": {
+        "changed": "图片已更换",
+        "confirmed": "已确认",
+        "pending": "待校对",
+        "replace": "需换图"
+      },
+      "unsure": "把握不大",
+      "upload": "上传陈列图",
+      "view": {
+        "label": "视图",
+        "list": "列表",
+        "review": "图片校对"
       }
     },
     "models": {
@@ -818,7 +974,7 @@
         "title": "批量修改陈列参数"
       },
       "clear": "清除参数",
-      "clearConfirm": "清除后该商品会回到「未设参数」。确认清除？",
+      "clearConfirm": "清除后该商品会回到「未设参数」，裁剪框和陈列专用图也会一起清掉。确认清除？",
       "cleared": "已清除参数",
       "col": {
         "code": "货号 / 条码",

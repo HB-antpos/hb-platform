@@ -1,7 +1,16 @@
 import assert from 'node:assert/strict'
-import { loadOnePdfImage, loadPdfImages, PDF_IMAGE_MAX_BYTES, PDF_IMAGE_TIMEOUT_MS } from './sheetImages'
+import type { ProductDisplaySpecDto } from '../../../../types/planogram'
+import { resetImageLastModifiedForTest } from '../displayImage/imageLastModified'
+import { loadOnePdfImage, loadPdfImages, PDF_IMAGE_MAX_BYTES, PDF_IMAGE_TIMEOUT_MS, type PdfImageSource } from './sheetImages'
 
-// PDF 商品实拍图加载：候选地址依次尝试、每张图总时限（默认 8 秒）、并发、失败 / 超时回退（不拖垮整个导出）、调用方取消。
+// PDF 商品实拍图加载：候选地址依次尝试、每张图总时限（默认 8 秒）、并发、失败 / 超时回退（不拖垮整个导出）、调用方取消；
+// 校对过的图取裁好的，取不到时退回原图在页面里裁。
+
+const product = (productCode: string, productImage: string | null, spec: Partial<ProductDisplaySpecDto> = {}): PdfImageSource => ({
+  productCode,
+  productImage,
+  spec: { productCode, widthMm: 40, heightMm: 120, depthMm: 30, hangHoleOffsetMm: 10, hangHoleType: 1, hookQtyOverrides: {}, source: 1, ...spec },
+})
 
 assert.equal(PDF_IMAGE_TIMEOUT_MS, 8000, '单张图超时 8 秒')
 
@@ -77,11 +86,11 @@ const tracking = (async (input: RequestInfo | URL) => {
 const progress: number[] = []
 const result = await loadPdfImages(
   [
-    ...Array.from({ length: 10 }, (_, index) => ({ productCode: `P${index}`, productImage: `https://img.example/${index === 4 ? 'bad' : index}.png` })),
-    { productCode: 'NOIMG', productImage: null },
-    { productCode: 'BLANK', productImage: '  ' },
+    ...Array.from({ length: 10 }, (_, index) => product(`P${index}`, `https://img.example/${index === 4 ? 'bad' : index}.png`)),
+    product('NOIMG', null),
+    product('BLANK', '  '),
   ],
-  { concurrency: 3, candidatesOf: sameCandidates, fetcher: tracking, readBlob: toDataUrl, onProgress: (done) => progress.push(done) },
+  { pxPerMm: 1, concurrency: 3, candidatesOf: sameCandidates, fetcher: tracking, readBlob: toDataUrl, onProgress: (done) => progress.push(done) },
 )
 assert.equal(result.images.size, 9, '9 张成功')
 assert.deepEqual(result.failed, ['P4'], '只有失败的货号进 failed；没有图片地址的不算失败')
@@ -98,10 +107,53 @@ const cancelFetch = (async () => {
   controller.abort()
   return new Response(png(), { status: 200 })
 }) as typeof fetch
-const cancelled = await loadPdfImages(Array.from({ length: 6 }, (_, index) => ({ productCode: `C${index}`, productImage: `u${index}` })), { concurrency: 1, signal: controller.signal, candidatesOf: sameCandidates, fetcher: cancelFetch, readBlob: toDataUrl })
+const cancelled = await loadPdfImages(Array.from({ length: 6 }, (_, index) => product(`C${index}`, `u${index}`)), { pxPerMm: 1, concurrency: 1, signal: controller.signal, candidatesOf: sameCandidates, fetcher: cancelFetch, readBlob: toDataUrl })
 assert.ok(started2 <= 2, `取消后不再取剩下的图，实际开始了 ${started2} 张`)
 assert.ok(cancelled.images.size <= 1)
 
-assert.deepEqual((await loadPdfImages([], {})).failed, [], '没有商品：空结果')
+assert.deepEqual((await loadPdfImages([], { pxPerMm: 1 })).failed, [], '没有商品：空结果')
+
+// 8) 存储桶里的图：先取裁好、缩好的；取不到再取原图，在页面里裁
+const cos = 'https://hb-1250000000.cos.ap-shanghai.myqcloud.com/tube.jpg'
+const crop = { sourceUrl: cos, sourceVersion: '1700000000', naturalWidth: 1000, naturalHeight: 1000, x: 0.3, y: 0.05, width: 0.3, height: 0.9, rotation: 0 }
+const confirmed = product('TUBE', cos, { imageStatus: 1, imageCrop: crop })
+let requested: string[] = []
+/** 取一件商品，accepts 决定哪些地址能取到。 */
+async function loadTube(source: PdfImageSource, lastModified: string, accepts: (url: string) => boolean = () => true) {
+  requested = []
+  resetImageLastModifiedForTest({ fetcher: async (urls) => ({ versions: Object.fromEntries(urls.map((url) => [url, lastModified])), missing: [] }) })
+  const { images, failed } = await loadPdfImages([source], {
+    pxPerMm: 1.036,
+    candidatesOf: (url) => [`/proxy?url=${url}`],
+    fetcher: (async (input: RequestInfo | URL) => {
+      requested.push(String(input))
+      return accepts(String(input)) ? new Response(png(5), { status: 200 }) : new Response('x', { status: 403 })
+    }) as typeof fetch,
+    readBlob: toDataUrl,
+  })
+  return { picture: images.get(source.productCode), failed }
+}
+const croppedUrl = `${cos}?imageMogr2/cut/300x900x300x50/thumbnail/80x/format/webp&v=1700000000`
+
+const direct = await loadTube(confirmed, '1700000000')
+assert.deepEqual(requested, [croppedUrl], '一次就取到裁好的图，大小够印就行')
+assert.equal(direct.picture?.whole, false)
+assert.equal(direct.picture?.crop?.width, 0.3)
+
+const fallback = await loadTube(confirmed, '1700000000', (url) => url.startsWith('/proxy'))
+assert.deepEqual(requested, [croppedUrl, `/proxy?url=${cos}`], '裁好的取不到：退回原图')
+assert.equal(fallback.picture?.whole, true, '原图要在页面里裁')
+assert.ok(fallback.picture?.crop)
+
+assert.deepEqual((await loadTube(confirmed, '1700000000', () => false)).failed, ['TUBE'], '都取不到才算失败')
+
+// 9) 确认之后图片又换过：旧框不能用在新图上，取没裁剪的新图
+const changed = await loadTube(confirmed, '4000000000')
+assert.deepEqual(requested, [`${cos}?imageMogr2/thumbnail/125x125%3E/format/webp&v=4000000000`], '等修改时间查回来再取图')
+assert.equal(changed.picture?.crop, null)
+
+// 10) 换了陈列专用图：用专用图，不用商品原图
+await loadTube(product('TUBE', cos, { displayImageUrl: `${cos}-display.jpg` }), '1700000000')
+assert.ok(requested[0].startsWith(`${cos}-display.jpg?`))
 
 console.log('sheetImages.test: ok')

@@ -166,6 +166,44 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* 适应：内容 / 整节宽 / 整板（外观与旁边「吸附」的 antd Segmented 一致） */
+.planogram-designer-fit {
+  display: inline-flex;
+  padding: 2px;
+  border-radius: 6px;
+  background: #f5f5f5;
+}
+
+.planogram-designer-fit > button {
+  height: 22px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: rgba(0, 0, 0, 0.65);
+  font: inherit;
+  font-size: 13px;
+  line-height: 22px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.planogram-designer-fit > button:hover {
+  color: rgba(0, 0, 0, 0.88);
+}
+
+.planogram-designer-fit > button[aria-pressed='true'] {
+  background: #fff;
+  color: #1677ff;
+  font-weight: 500;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.12);
+}
+
+.planogram-designer-fit > button:focus-visible {
+  outline: 2px solid #1677ff;
+  outline-offset: -2px;
+}
+
 /* ---------- 工作区：左栏 / 画布 / 右栏 ---------- */
 
 .planogram-designer-work {
@@ -174,6 +212,62 @@
   gap: 12px;
   min-height: 0;
   min-width: 0;
+}
+
+/* 收起的面板只隐藏不卸载，搜索词、勾选和输入到一半的内容都留着 */
+.planogram-designer-library[hidden],
+.planogram-designer-right[hidden] {
+  display: none;
+}
+
+.planogram-designer-collapse,
+.planogram-designer-rail {
+  border: 1px solid #e7eaf0;
+  background: #fff;
+  color: #667085;
+  cursor: pointer;
+}
+
+.planogram-designer-collapse {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border-radius: 6px;
+  font-size: 10px;
+}
+
+/* 面板收起后留下的窄条，整条可点 */
+.planogram-designer-rail {
+  display: flex;
+  flex: 0 0 28px;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 0;
+  border-radius: 10px;
+  font: inherit;
+  font-size: 12px;
+}
+
+.planogram-designer-rail > span:last-child {
+  writing-mode: vertical-rl;
+  letter-spacing: 1px;
+}
+
+.planogram-designer-collapse:hover,
+.planogram-designer-rail:hover {
+  border-color: #91caff;
+  color: #1677ff;
+}
+
+.planogram-designer-collapse:focus-visible,
+.planogram-designer-rail:focus-visible {
+  outline: 2px solid #1677ff;
+  outline-offset: 1px;
 }
 
 .planogram-designer-library {
@@ -521,6 +615,20 @@
   color: #1677ff;
 }
 
+/* 校对过的商品图：只有商品本身，按它自己的比例 */
+.planogram-designer-cropped {
+  display: block;
+  flex: none;
+  border-radius: 3px;
+}
+
+/* 商品库里占的宽度固定，宽窄不同的商品文字才对得齐 */
+.planogram-designer-crop-thumb {
+  display: flex;
+  flex: none;
+  justify-content: center;
+}
+
 .planogram-designer-thumb {
   display: flex;
   flex: none;
@@ -612,6 +720,16 @@
 }
 
 .planogram-designer-item:active {
+  cursor: grabbing;
+}
+
+/* 平移：按住空格、或只读画面 */
+.planogram-designer-canvas-scroll.is-pannable {
+  cursor: grab;
+}
+
+.planogram-designer-canvas-scroll.is-panning,
+.planogram-designer-canvas-scroll.is-panning .planogram-designer-item {
   cursor: grabbing;
 }
 
@@ -743,6 +861,12 @@
   font-weight: 600;
 }
 
+.planogram-designer-right-end {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
 .planogram-designer-empty-note {
   margin: 0;
   color: #667085;
@@ -757,8 +881,17 @@
   margin-bottom: 6px;
 }
 
+/* 竖长的裁剪图旁边，文字从上往下排 */
+.planogram-designer-selected-head:has(> .planogram-designer-cropped) {
+  align-items: flex-start;
+}
+
 .planogram-designer-selected-text {
   min-width: 0;
+}
+
+.planogram-designer-adjust-image.ant-btn {
+  margin-top: 6px;
 }
 
 .planogram-designer-selected-name {
@@ -821,7 +954,9 @@
   grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 
-.planogram-designer-field-grid .ant-input-number {
+/* 带前缀的数字框外面还有一层 affix-wrapper，默认固定 90px，不一起改会冒出卡片 */
+.planogram-designer-field-grid .ant-input-number,
+.planogram-designer-field-grid .ant-input-number-affix-wrapper {
   width: 100%;
 }
 
@@ -878,6 +1013,29 @@
 .planogram-designer-stat {
   color: rgba(0, 0, 0, 0.45);
   font-size: 11px;
+}
+
+/* 图片校对进度 */
+.planogram-designer-image-progress {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 10px;
+  margin-top: 8px;
+  padding: 5px 8px;
+  border: 1px solid #d9f7be;
+  border-radius: 6px;
+  background: #f6ffed;
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.planogram-designer-image-progress b.is-todo {
+  color: #d46b08;
+}
+
+.planogram-designer-image-review.ant-btn {
+  margin-left: auto;
 }
 
 .planogram-designer-stat b {
@@ -957,6 +1115,185 @@
   border: 0;
 }
 
+/* ---------- 全屏看图：盖住整个页面（低于 antd 弹窗的 1000） ---------- */
+
+.planogram-designer-full {
+  position: fixed;
+  inset: 0;
+  z-index: 900;
+  display: flex;
+  flex-direction: column;
+  background: #eef0f4;
+}
+
+.planogram-designer-full-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  padding: 9px 16px;
+  border-bottom: 1px solid #e7eaf0;
+  background: #fff;
+}
+
+.planogram-designer-full-head .ant-tag {
+  margin-inline-end: 0;
+}
+
+.planogram-designer-full-name {
+  min-width: 0;
+  overflow: hidden;
+  font-size: 16px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.planogram-designer-full-summary {
+  color: #667085;
+  font-size: 13px;
+}
+
+.planogram-designer-full-tools {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin-left: auto;
+}
+
+.planogram-designer-full-esc {
+  color: #667085;
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.planogram-designer-full-esc kbd {
+  padding: 1px 6px;
+  border: 1px solid #d9d9d9;
+  border-bottom-width: 2px;
+  border-radius: 4px;
+  background: #fafafa;
+  font: inherit;
+  font-size: 12px;
+}
+
+.planogram-designer-full-body {
+  position: relative;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.planogram-designer-full .planogram-designer-canvas-scroll {
+  background: transparent;
+  overscroll-behavior: contain;
+}
+
+/* 货架比屏幕窄时居中（整板） */
+.planogram-designer-full .planogram-designer-canvas-inner {
+  margin: 0 auto;
+}
+
+.planogram-designer-full-hint,
+.planogram-designer-full-readonly {
+  position: absolute;
+  bottom: 20px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  font-size: 12px;
+  line-height: 1.5;
+  pointer-events: none;
+}
+
+.planogram-designer-full-hint {
+  left: 20px;
+  background: rgba(31, 31, 31, 0.86);
+  color: #fff;
+}
+
+.planogram-designer-full-readonly {
+  right: 28px;
+  background: #1677ff;
+  color: #fff;
+}
+
+/* 大图卡片：不接鼠标，免得盖住旁边的商品以后悬停来回跳 */
+.planogram-designer-full-card {
+  position: fixed;
+  z-index: 1;
+  display: flex;
+  gap: 16px;
+  width: 440px;
+  max-width: calc(100vw - 24px);
+  padding: 14px;
+  border-radius: 12px;
+  background: #fff;
+  box-shadow: 0 10px 36px rgba(0, 0, 0, 0.24);
+  pointer-events: none;
+}
+
+.planogram-designer-full-card-image {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 200px;
+  height: 260px;
+  border-radius: 8px;
+  background: #fff center / contain no-repeat;
+  font-size: 28px;
+  font-weight: 600;
+  object-fit: contain;
+}
+
+.planogram-designer-full-card-text {
+  flex: 1;
+  min-width: 0;
+}
+
+.planogram-designer-full-card-name {
+  margin-bottom: 2px;
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.planogram-designer-full-card-price {
+  margin: 6px 0 10px;
+  font-size: 24px;
+  font-weight: 700;
+  line-height: 1.2;
+  font-variant-numeric: tabular-nums;
+}
+
+.planogram-designer-full-card dl {
+  margin: 0;
+  font-size: 13px;
+}
+
+.planogram-designer-full-card dl > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 5px 0;
+  border-top: 1px solid #f0f0f0;
+}
+
+.planogram-designer-full-card dt {
+  flex: none;
+  color: #667085;
+}
+
+.planogram-designer-full-card dd {
+  min-width: 0;
+  margin: 0;
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+
 /* ---------- 窄屏：只读，只留页头 + 画布 ---------- */
 
 @media (max-width: 1099px) {
@@ -968,7 +1305,10 @@
     flex-direction: column;
   }
 
+  /* 画布要有固定高度、自己滚动：跟着内容长高的话，放大以后整页会被撑到几千像素 */
   .planogram-designer-canvas-card {
+    flex: none;
+    height: 70vh;
     min-height: 420px;
   }
 
@@ -982,7 +1322,10 @@
 @media (prefers-reduced-motion: reduce) {
   .planogram-designer *,
   .planogram-designer *::before,
-  .planogram-designer *::after {
+  .planogram-designer *::after,
+  .planogram-designer-full *,
+  .planogram-designer-full *::before,
+  .planogram-designer-full *::after {
     transition: none !important;
     animation: none !important;
   }

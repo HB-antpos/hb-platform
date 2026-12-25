@@ -4,20 +4,25 @@ import { useKeepAliveContext } from 'keepalive-for-react'
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useBlocker, useLocation, useNavigate, type BlockerFunction } from 'react-router-dom'
-import { duplicatePlan, exportPlan, getPlanVersion, listShelfModels, publishPlan } from '../../../../services/planogramService'
+import { duplicatePlan, exportPlan, getPlan, getPlanVersion, listShelfModels, publishPlan } from '../../../../services/planogramService'
 import type { PlanogramSnapshotDto, ProductSpecListItemDto } from '../../../../types/planogram'
+import { resolveDisplayImage } from '../displayImage/displayImage'
+import { getImageLastModified } from '../displayImage/imageLastModified'
+import { useDisplayImages, usePlanProducts } from '../displayImage/useDisplayImages'
 import { downloadTextFile } from '../export/downloadFile'
-import { extractConflictDetails, formatNumber, PLANOGRAM_PATH, planogramDesignerPath, planogramErrorText, resolvePlanogramError, type ResolvedPlanogramError } from '../planogramLogic'
+import { extractConflictDetails, formatNumber, imageReviewPath, PLANOGRAM_PATH, planogramDesignerPath, planogramErrorText, resolvePlanogramError, type ImageReviewFilter, type ResolvedPlanogramError } from '../planogramLogic'
 import { exportJsonFileName, stringifyExportFile } from '../transferLogic'
+import { useOnReturn } from '../useOnReturn'
 import { usePlanogramRequest } from '../usePlanogramRequest'
 import BoardCanvas, { type BoardCanvasHandle, type BoardCanvasLabels, type CanvasHintText, type CanvasSnapMode } from './BoardCanvas'
+import { useCanvasZoom, useFrameLoop } from './canvasHooks'
 import { conflictText, type ConflictTextEnv } from './conflictText'
 import DesignerHeader from './DesignerHeader'
 import DesignerToolbar from './DesignerToolbar'
+import FullscreenView from './FullscreenView'
 import {
   buildDropHint,
   buildLayoutContext,
-  clampZoom,
   createDesignerItem,
   DESIGNER_MIN_EDIT_WIDTH,
   distributeRow,
@@ -30,7 +35,6 @@ import {
   planBatchAdd,
   primaryConflict,
   sortChecklistItems,
-  ZOOM_STEP,
   type DropHint,
 } from './designerLogic'
 import {
@@ -47,13 +51,15 @@ import InspectorPanel from './InspectorPanel'
 import ProductLibraryPanel, { LibraryCardBody, type LibraryTab } from './ProductLibraryPanel'
 import { resolveHookQty } from '../engine/hookQty'
 import PublishModal, { type PublishConflictEntry } from './PublishModal'
+import { CollapsedRail, useCollapsedPanels } from './SidePanels'
 import VersionsDrawer from './VersionsDrawer'
 import { useDesignerLayout, type DisplayConflict } from './useDesignerLayout'
 import { selectDirty, useDesignerStore, useDesignerStoreApi } from './useDesignerStore'
 
-// 导出弹窗（含 PDF 页面 / 版面图打印模式 / 图片加载）和历史版本预览都是低频功能：独立异步块，设计器首次打开时不加载
+// 导出弹窗（含 PDF 页面 / 版面图打印模式 / 图片加载）、历史版本预览和图片裁剪都是低频功能：独立异步块，设计器首次打开时不加载
 const ExportPdfModal = lazy(() => import('../export/ExportPdfModal'))
 const VersionPreview = lazy(() => import('./VersionPreview'))
+const CropDialog = lazy(() => import('../displayImage/CropDialog'))
 
 // ---------------------------------------------------------------------------
 // 窄屏判断：< 1100 px 只读并提示（设计器需要三栏 + 画布，窄屏上拖拽与点选都不可靠）
@@ -201,18 +207,58 @@ export default function DesignerWorkspace({ canEdit, canManage, canView, onReloa
   }, [shelfRequest.data, storeApi])
 
   // ---- 视图选项 ----
-  const [zoom, setZoom] = useState(40)
+  const canvasRef = useRef<BoardCanvasHandle | null>(null)
+  // 每次打开都一样，不记忆：有商品时把商品范围放到最大，空方案看整板
+  const view = useCanvasZoom(canvasRef, doc.items.length > 0 ? 'content' : 'board')
   const [showHoles, setShowHoles] = useState(true)
   const [showRulers, setShowRulers] = useState(true)
   const [showTags, setShowTags] = useState(true)
   // 商品图：每次打开设计器都是开（不记忆上次的选择）
   const [showImages, setShowImages] = useState(true)
+  const [showCodes, setShowCodes] = useState(true)
   const [snapMode, setSnapMode] = useState<CanvasSnapMode>('hole')
+  const { collapsed, toggle: togglePanel } = useCollapsedPanels()
+  const [fullscreen, setFullscreen] = useState(false)
+  const closeFullscreen = useCallback(() => setFullscreen(false), [])
+  // ---- 商品图片：画布、右栏、全屏看图共用一份结果 ----
+  const displayImages = useDisplayImages(usePlanProducts(doc.items, specs))
+  /** 正在「调整图片」的商品。 */
+  const [cropCode, setCropCode] = useState<string | null>(null)
+  const closeCrop = useCallback(() => setCropCode(null), [])
+  /** 刚更新过的商品行，商品库照着换掉自己手里的旧行。 */
+  const [changedRows, setChangedRows] = useState<readonly ProductSpecListItemDto[]>([])
+  const handleRowsChanged = useCallback((rows: ProductSpecListItemDto[]) => {
+    // 图片跟着商品走，已经单独存好了：只更新商品资料，不算方案有改动
+    storeApi.getState().registerSpecs(rows)
+    setChangedRows(rows)
+  }, [storeApi])
+  // ---- 切到别的页签再回来 ----
+  const { active } = useKeepAliveContext()
+  // 全屏看图和裁剪弹窗都盖在整个页面上（挂在 body 下）：切走时一定要收掉，否则会挡住别的页面
+  useEffect(() => {
+    if (active) return
+    setFullscreen(false)
+    setCropCode(null)
+  }, [active])
+  // 最常见的是去校对页确认了图片再回来。取不到就先用手里的：之后拿旧内容去存图片，后端会核对出来、不保存
+  useOnReturn(active, () => {
+    getPlan(header.guid).then(
+      (detail) => {
+        storeApi.getState().refreshProducts(detail)
+        setChangedRows(detail.productSpecs)
+      },
+      () => undefined,
+    )
+  })
+  /** 商品库切回来重新取到的行：刚放上画布、还没保存进方案的商品，上面那次取不到，从这里更新。 */
+  const handleLibraryRefreshed = useCallback((rows: readonly ProductSpecListItemDto[]) => {
+    const { specs: known, registerSpecs } = storeApi.getState()
+    registerSpecs(rows.filter((row) => known[row.productCode]))
+  }, [storeApi])
   /** 多选「添加到方案」的落点预览（鼠标移到按钮上时）。 */
   const [batchPreview, setBatchPreview] = useState<CanvasPreviewBox[] | null>(null)
   const [libraryTab, setLibraryTab] = useState<LibraryTab>('products')
   const [announce, setAnnounce] = useState('')
-  const canvasRef = useRef<BoardCanvasHandle | null>(null)
   const rootRef = useRef<HTMLDivElement | null>(null)
 
   // 启用中的挂钩型号与「当前挂钩」（左栏选择，新放的商品没有默认挂钩时用它）
@@ -229,20 +275,6 @@ export default function DesignerWorkspace({ canEdit, canManage, canView, onReloa
     for (const item of doc.items) counts.set(item.productCode, (counts.get(item.productCode) ?? 0) + 1)
     return counts
   }, [doc.items])
-
-  // 首次载入后适应窗口（容器不可见 / 没有尺寸时 fitZoom 返回当前值，不改变缩放）
-  const fittedRef = useRef(false)
-  useEffect(() => {
-    if (fittedRef.current || !ctx) return undefined
-    const frame = window.requestAnimationFrame(() => {
-      const fit = canvasRef.current?.fitZoom()
-      if (fit !== undefined) {
-        fittedRef.current = true
-        setZoom(clampZoom(fit))
-      }
-    })
-    return () => window.cancelAnimationFrame(frame)
-  }, [ctx])
 
   const textEnv: ConflictTextEnv = useMemo(
     () => ({ bayCount: doc.bayCount, gapXMm: doc.gapXMm, gapYMm: doc.gapYMm, holeCols: shelf?.holeCols ?? 0, holeRows: shelf?.holeRows ?? 0 }),
@@ -559,12 +591,10 @@ export default function DesignerWorkspace({ canEdit, canManage, canView, onReloa
     setActiveDrag({ item, hookModelGuid: hookModelGuid ?? '' })
   }, [activeHooks, currentHookGuid, storeApi, trackPointer])
 
-  const handleDragMove = useCallback((event: DragMoveEvent) => {
+  /** 按指针位置重算落点虚影：指针移动、画布自动滚动后都调用。 */
+  const updateExternalHint = useCallback((pointer: { x: number; y: number }) => {
     const drag = dragRef.current
-    const activator = event.activatorEvent as PointerEvent | MouseEvent | TouchEvent | undefined
-    if (!drag || !drag.hookModelGuid || !activator || !layout.ctx) return
-    const start = 'clientX' in activator ? { x: activator.clientX, y: activator.clientY } : { x: activator.touches?.[0]?.clientX ?? 0, y: activator.touches?.[0]?.clientY ?? 0 }
-    const pointer = pointerRef.current ?? { x: start.x + event.delta.x, y: start.y + event.delta.y }
+    if (!drag || !drag.hookModelGuid || !layout.ctx) return
     const point = canvasRef.current?.clientToShelfPoint(pointer.x, pointer.y) ?? null
     let hint: DropHint | null = null
     let plan: ArrangePlan = NO_PLAN
@@ -581,6 +611,19 @@ export default function DesignerWorkspace({ canEdit, canManage, canView, onReloa
     setExternalHint(hint)
     setExternalPlan(plan)
   }, [ctxWithSpec, layout.ctx, layout.placed, storeApi])
+
+  const handleDragMove = useCallback((event: DragMoveEvent) => {
+    const activator = event.activatorEvent as PointerEvent | MouseEvent | TouchEvent | undefined
+    if (!activator) return
+    const start = 'clientX' in activator ? { x: activator.clientX, y: activator.clientY } : { x: activator.touches?.[0]?.clientX ?? 0, y: activator.touches?.[0]?.clientY ?? 0 }
+    updateExternalHint(pointerRef.current ?? { x: start.x + event.delta.x, y: start.y + event.delta.y })
+  }, [updateExternalHint])
+
+  // 默认画面只看得到货架的一部分：从商品库拖过来停在画布边缘时自动滚动，才能放到视野外的行
+  useFrameLoop(activeDrag !== null, () => {
+    const pointer = pointerRef.current
+    if (pointer && canvasRef.current?.edgeScroll(pointer.x, pointer.y)) updateExternalHint(pointer)
+  })
 
   const finishExternalDrag = useCallback(() => {
     window.removeEventListener('pointermove', trackPointer, true)
@@ -630,6 +673,8 @@ export default function DesignerWorkspace({ canEdit, canManage, canView, onReloa
   const handleKeyDown = useCallback((event: ReactKeyboardEvent<HTMLDivElement>) => {
     // 预览历史版本时设计器主体只是被隐藏：编辑快捷键（保存 / 撤销 / 删除 / 方向键）不能作用到隐藏的草稿上
     if (previewing) return
+    // 全屏看图、调整图片（包括它弹出的小窗）里的按键会沿组件树冒泡到这里，不能拿去删除 / 移动商品
+    if (fullscreen || cropCode) return
     const target = event.target as HTMLElement
     const mod = event.metaKey || event.ctrlKey
     const state = storeApi.getState()
@@ -678,7 +723,7 @@ export default function DesignerWorkspace({ canEdit, canManage, canView, onReloa
     state.moveItem(item.guid, { bayIndex: item.bayIndex, holeCol: col, holeRow: row })
     announceText(t('planogram.designer.messages.moved', { bay: item.bayIndex, col, row }))
     canvasRef.current?.scrollToItem(item.guid)
-  }, [announceText, handleRemove, hooks, previewing, readOnly, selectedGuid, shelf, storeApi, t])
+  }, [announceText, cropCode, fullscreen, handleRemove, hooks, previewing, readOnly, selectedGuid, shelf, storeApi, t])
 
   // ---- 保存 / 另存为 ----
   const showSaveError = useCallback((resolved: ResolvedPlanogramError) => {
@@ -894,14 +939,8 @@ export default function DesignerWorkspace({ canEdit, canManage, canView, onReloa
     return true
   }, [doc.items, selectedGuid, storeApi])
 
-  const handleZoomChange = useCallback((value: number) => setZoom(clampZoom(value)), [])
-  const handleZoomWheel = useCallback((direction: 1 | -1) => setZoom((current) => clampZoom(current + direction * ZOOM_STEP)), [])
-  const handleFit = useCallback(() => {
-    const fit = canvasRef.current?.fitZoom()
-    if (fit !== undefined) setZoom(clampZoom(fit))
-  }, [])
-
   const goSpecs = useCallback(() => navigate(`${PLANOGRAM_PATH}?tab=specs`), [navigate])
+  const goImageReview = useCallback((filter: ImageReviewFilter) => navigate(imageReviewPath({ filter, usedOnly: true })), [navigate])
   const goList = useCallback(() => navigate(PLANOGRAM_PATH), [navigate])
 
   return (
@@ -924,6 +963,7 @@ export default function DesignerWorkspace({ canEdit, canManage, canView, onReloa
         onBack={goList}
         onUndo={() => storeApi.getState().undo()}
         onRedo={() => storeApi.getState().redo()}
+        onFullscreen={() => setFullscreen(true)}
         onSaveAs={openSaveAs}
         onSave={() => void handleSave()}
         onPublish={startPublish}
@@ -939,22 +979,25 @@ export default function DesignerWorkspace({ canEdit, canManage, canView, onReloa
           shelfModels={shelfModels}
           shelfModelGuid={doc.shelfModelGuid}
           bayCount={doc.bayCount}
-          zoom={zoom}
+          zoom={view.zoom}
+          fitMode={view.fitMode}
           showHoles={showHoles}
           showRulers={showRulers}
           showTags={showTags}
           showImages={showImages}
+          showCodes={showCodes}
           snapMode={snapMode}
           conflictCount={layout.stats.conflictCount}
           readOnly={readOnly}
           onShelfChange={(guid) => storeApi.getState().setHeader({ shelfModelGuid: guid })}
           onBayCountChange={(count) => storeApi.getState().setHeader({ bayCount: count })}
-          onZoomChange={handleZoomChange}
-          onFit={handleFit}
+          onZoomStep={view.step}
+          onFit={view.fit}
           onToggle={(key, value) => {
             if (key === 'holes') setShowHoles(value)
             else if (key === 'rulers') setShowRulers(value)
             else if (key === 'images') setShowImages(value)
+            else if (key === 'codes') setShowCodes(value)
             else setShowTags(value)
           }}
           onSnapChange={setSnapMode}
@@ -963,8 +1006,11 @@ export default function DesignerWorkspace({ canEdit, canManage, canView, onReloa
         {/* autoScroll 关掉：它只会滚动拖动源所在的商品库列表（往画布拖时指针靠近列表上下沿，列表会自己滚走），对放到画布没有帮助 */}
         <DndContext sensors={sensors} autoScroll={false} onDragStart={handleDragStart} onDragMove={handleDragMove} onDragEnd={handleDragEnd} onDragCancel={finishExternalDrag}>
           <div className="planogram-designer-work">
+            {!narrow && collapsed.library ? <CollapsedRail panel="library" onToggle={togglePanel} /> : null}
             {narrow ? null : (
               <ProductLibraryPanel
+                collapsed={collapsed.library}
+                onToggle={togglePanel}
                 tab={libraryTab}
                 onTabChange={setLibraryTab}
                 hooks={activeHooks}
@@ -978,6 +1024,8 @@ export default function DesignerWorkspace({ canEdit, canManage, canView, onReloa
                 onAddMany={handleAddMany}
                 onPreviewMany={handlePreviewMany}
                 onGoSpecs={goSpecs}
+                changedRows={changedRows}
+                onRefreshed={handleLibraryRefreshed}
               />
             )}
             <div className="planogram-designer-canvas-card">
@@ -989,11 +1037,13 @@ export default function DesignerWorkspace({ canEdit, canManage, canView, onReloa
                 specs={specs}
                 conflictsByGuid={layout.conflictsByGuid}
                 selectedGuid={selectedGuid}
-                zoom={zoom}
+                zoom={view.zoom}
                 showHoles={showHoles}
                 showRulers={showRulers}
                 showTags={showTags}
                 showImages={showImages}
+                displayImages={displayImages}
+                showCodes={showCodes}
                 snapMode={snapMode}
                 readOnly={readOnly}
                 language={language}
@@ -1011,7 +1061,8 @@ export default function DesignerWorkspace({ canEdit, canManage, canView, onReloa
                 onCopyRight={handleCopyRight}
                 onDistribute={handleDistribute}
                 onRemove={handleRemove}
-                onZoomWheel={handleZoomWheel}
+                onZoomChange={view.onZoomChange}
+                onViewportResize={view.onViewportResize}
                 onTabSelect={handleTabSelect}
                 emptyText={shelfRequest.loading ? t('planogram.designer.canvas.loading') : t('planogram.designer.canvas.noShelf')}
               />
@@ -1029,18 +1080,35 @@ export default function DesignerWorkspace({ canEdit, canManage, canView, onReloa
                       cols: shelf.holeCols,
                       rows: shelf.holeRows,
                     })}
+                    {' · '}
+                    {t('planogram.designer.legend.controls')}
                   </span>
                 ) : null}
               </div>
             </div>
             {narrow ? null : (
-              <InspectorPanel layout={layout} readOnly={readOnly} language={language} onCopyRight={handleCopyRight} onDistribute={handleDistribute} onRemove={handleRemove} onLocate={locate} />
+              <InspectorPanel
+                layout={layout}
+                readOnly={readOnly}
+                language={language}
+                collapsed={collapsed.inspector}
+                onToggle={togglePanel}
+                onCopyRight={handleCopyRight}
+                onDistribute={handleDistribute}
+                onRemove={handleRemove}
+                onLocate={locate}
+                displayImages={displayImages}
+                canEditImages={canEdit}
+                onAdjustImage={setCropCode}
+                onReviewImages={goImageReview}
+              />
             )}
+            {!narrow && collapsed.inspector ? <CollapsedRail panel="inspector" onToggle={togglePanel} /> : null}
           </div>
           <DragOverlay dropAnimation={{ duration: 180 }}>
             {activeDrag ? (
               <div className="planogram-designer-card is-overlay">
-                <LibraryCardBody overlay info={{ item: activeDrag.item, language, qty: null, placed: 0 }} />
+                <LibraryCardBody overlay info={{ item: activeDrag.item, language, qty: null, placed: 0, image: resolveDisplayImage(activeDrag.item, getImageLastModified) }} />
               </div>
             ) : null}
           </DragOverlay>
@@ -1056,6 +1124,14 @@ export default function DesignerWorkspace({ canEdit, canManage, canView, onReloa
             onBack={() => setPreview(null)}
             onExportPdf={() => setExportTarget({ initialVersion: preview.version })}
           />
+        </Suspense>
+      ) : null}
+      {fullscreen ? (
+        <FullscreenView header={header} name={doc.name.trim() || t('planogram.designer.untitled')} layout={layout} specs={specs} displayImages={displayImages} hooks={hooks} language={language} labels={labels} onClose={closeFullscreen} />
+      ) : null}
+      {cropCode ? (
+        <Suspense fallback={null}>
+          <CropDialog row={specs[cropCode] ?? null} onRowsChanged={handleRowsChanged} onClose={closeCrop} />
         </Suspense>
       ) : null}
       <div className="planogram-designer-sr" role="status" aria-live="polite">{announce}</div>

@@ -38,6 +38,11 @@ const workspace = read(`${directory}/Designer/DesignerWorkspace.tsx`)
 const designerHeader = read(`${directory}/Designer/DesignerHeader.tsx`)
 const designerToolbar = read(`${directory}/Designer/DesignerToolbar.tsx`)
 const canvas = read(`${directory}/Designer/BoardCanvas.tsx`)
+const canvasHooks = read(`${directory}/Designer/canvasHooks.ts`)
+const zoomControls = read(`${directory}/Designer/ZoomControls.tsx`)
+const sidePanels = read(`${directory}/Designer/SidePanels.tsx`)
+const fullscreenView = read(`${directory}/Designer/FullscreenView.tsx`)
+const croppedThumb = read(`${directory}/Designer/CroppedThumb.tsx`)
 const library = read(`${directory}/Designer/ProductLibraryPanel.tsx`)
 const inspector = read(`${directory}/Designer/InspectorPanel.tsx`)
 const designerStore = read(`${directory}/Designer/useDesignerStore.ts`)
@@ -58,13 +63,14 @@ const pdfGenerate = read(`${directory}/export/exportPlanogramPdf.ts`)
 const pdfText = read(`${directory}/export/sheetText.ts`)
 const downloadFile = read(`${directory}/export/downloadFile.ts`)
 const transferLogic = read(`${directory}/transferLogic.ts`)
+const onReturn = read(`${directory}/useOnReturn.ts`)
 const pdfPagesCss = read(`${directory}/export/sheetPages.css`)
 const exportModalCss = read(`${directory}/export/exportModal.css`)
 const printUtilsSource = read('src/pages/Warehouse/StoreOrders/printUtils.ts')
 const batch3Sources = [publishModal, versionsDrawer, versionPreview, importModal, exportModal, printPages, pdfLogic, pdfImages, pdfGenerate, pdfText, downloadFile, transferLogic]
-const designerSources = [designerPage, workspace, designerHeader, designerToolbar, canvas, library, inspector, designerStore, designerLayout, designerLogic, conflictTextSource, publishModal, versionsDrawer, versionPreview]
+const designerSources = [designerPage, workspace, designerHeader, designerToolbar, canvas, canvasHooks, zoomControls, sidePanels, fullscreenView, croppedThumb, library, inspector, designerStore, designerLayout, designerLogic, conflictTextSource, publishModal, versionsDrawer, versionPreview]
 const planSources = [planList, newPlanModal, planListLogic, importModal]
-const tsxAndLogic = [page, logic, formParts, modelsTab, shelfList, shelfDrawer, hookList, hookDrawer, modelList, specList, specDrawer, ...planSources, ...designerSources, exportModal, printPages, pdfLogic, pdfImages, pdfGenerate, pdfText, downloadFile, transferLogic]
+const tsxAndLogic = [page, logic, onReturn, formParts, modelsTab, shelfList, shelfDrawer, hookList, hookDrawer, modelList, specList, specDrawer, ...planSources, ...designerSources, exportModal, printPages, pdfLogic, pdfImages, pdfGenerate, pdfText, downloadFile, transferLogic]
 // 附录 D：商品范围过滤（仓库分类 / 本地供应商分类 / 商品等级）与批量修改——纯逻辑 + 状态 hook（界面形态另行设计）
 const categoryFilterLogicSource = read(`${directory}/categoryFilter/categoryFilterLogic.ts`)
 const categoryFilterHookSource = read(`${directory}/categoryFilter/useCategoryFilter.ts`)
@@ -75,7 +81,16 @@ const filterControlsSource = read(`${directory}/categoryFilter/CategoryFilterCon
 const gradeTagSource = read(`${directory}/GradeTag.tsx`)
 const gradeDisplaySource = read(`${directory}/gradeDisplay.ts`)
 const appendixDSources = [categoryFilterLogicSource, categoryFilterHookSource, batchLogicSource, batchEditHookSource, batchModalSource, filterControlsSource, gradeTagSource, gradeDisplaySource]
-const allSources = [...tsxAndLogic, shelfPreview, hookPreview, dimPreview, engineQty, engineGrid, engineGeometry, ...appendixDSources]
+// 陈列图片：校对页、裁剪弹窗、取图与识别（方案 docs/plans/2026-12-25-planogram-display-batch1-plan.md）
+const imageSources: Record<string, string> = Object.fromEntries([
+  'ProductSpecs/ImageReview.tsx', 'ProductSpecs/ImageReviewCard.tsx', 'ProductSpecs/imageReviewLogic.ts',
+  'displayImage/CropDialog.tsx', 'displayImage/CropEditor.tsx', 'displayImage/CropStage.tsx', 'displayImage/cropFrame.ts', 'displayImage/displayImage.ts',
+  'displayImage/figures.tsx', 'displayImage/imageAnalysis.ts', 'displayImage/ImageFileButton.tsx', 'displayImage/imageLastModified.ts', 'displayImage/imagePixels.ts', 'displayImage/imageSaveError.ts',
+  'displayImage/ImageStateTag.tsx', 'displayImage/localImage.ts', 'displayImage/PackageImage.tsx', 'displayImage/SeriesApplyDialog.tsx', 'displayImage/seriesLogic.ts',
+  'displayImage/useAnalysisImages.ts', 'displayImage/useDisplayImages.ts',
+].map((path) => [path, read(`${directory}/${path}`)]))
+const imageCss = read(`${directory}/ProductSpecs/imageReview.css`) + read(`${directory}/displayImage/displayImage.css`)
+const allSources = [...tsxAndLogic, shelfPreview, hookPreview, dimPreview, engineQty, engineGrid, engineGeometry, ...appendixDSources, ...Object.values(imageSources)]
 
 // 数据：只经 planogramService 调用约定的接口（附录 A 前缀）
 assert(service.includes("'/api/react/v1/planogram'"), '服务必须请求 api/react/v1/planogram')
@@ -102,7 +117,7 @@ assert(planList.includes('reloadShelfModels()') && page.includes("if (tab === 'p
 
 // 权限：编辑类按 canEditPlanogram，型号维护 / 删除 / 清除参数按 canManagePlanogram；不按角色推断
 assert(page.includes('access.canEditPlanogram') && page.includes('access.canManagePlanogram'), '页面按 canEditPlanogram / canManagePlanogram 取权限')
-for (const source of tsxAndLogic) {
+for (const source of [...tsxAndLogic, ...Object.values(imageSources)]) {
   assert(!/hasRole\(|isAdmin|isStoreManager/.test(source), '页面不能按角色推断按钮显隐')
 }
 assert(shelfList.includes('createLabel={canManage ?') && hookList.includes('createLabel={canManage ?'), '「新建」按钮只对型号维护权限显示')
@@ -182,9 +197,9 @@ assert(shelfPreview.includes('useId'), '孔阵 pattern id 用 useId，同页多�
 function stripComments(source: string): string {
   return source.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:'"`])\/\/.*$/gm, '$1')
 }
-for (const [name, source] of [['index', page], ['logic', logic], ['formParts', formParts], ['modelsTab', modelsTab], ['shelfList', shelfList], ['shelfDrawer', shelfDrawer], ['hookList', hookList], ['hookDrawer', hookDrawer], ['modelList', modelList], ['specList', specList], ['specDrawer', specDrawer], ['shelfPreview', shelfPreview], ['hookPreview', hookPreview], ['dimPreview', dimPreview],
+for (const [name, source] of [['index', page], ['logic', logic], ['onReturn', onReturn], ['formParts', formParts], ['modelsTab', modelsTab], ['shelfList', shelfList], ['shelfDrawer', shelfDrawer], ['hookList', hookList], ['hookDrawer', hookDrawer], ['modelList', modelList], ['specList', specList], ['specDrawer', specDrawer], ['shelfPreview', shelfPreview], ['hookPreview', hookPreview], ['dimPreview', dimPreview],
   ['importModal', importModal], ['publishModal', publishModal], ['versionsDrawer', versionsDrawer], ['versionPreview', versionPreview], ['exportModal', exportModal], ['printPages', printPages], ['pdfLogic', pdfLogic], ['pdfImages', pdfImages], ['pdfGenerate', pdfGenerate], ['pdfText', pdfText], ['downloadFile', downloadFile], ['transferLogic', transferLogic],
-  ['planList', planList], ['newPlanModal', newPlanModal], ['planListLogic', planListLogic], ['designerPage', designerPage], ['workspace', workspace], ['designerHeader', designerHeader], ['designerToolbar', designerToolbar], ['canvas', canvas], ['library', library], ['inspector', inspector], ['designerStore', designerStore], ['designerLayout', designerLayout], ['designerLogic', designerLogic], ['conflictText', conflictTextSource], ['engineGeometry', engineGeometry]] as const) {
+  ['planList', planList], ['newPlanModal', newPlanModal], ['planListLogic', planListLogic], ['designerPage', designerPage], ['workspace', workspace], ['designerHeader', designerHeader], ['designerToolbar', designerToolbar], ['canvas', canvas], ['canvasHooks', canvasHooks], ['zoomControls', zoomControls], ['sidePanels', sidePanels], ['fullscreenView', fullscreenView], ['croppedThumb', croppedThumb], ['library', library], ['inspector', inspector], ['designerStore', designerStore], ['designerLayout', designerLayout], ['designerLogic', designerLogic], ['conflictText', conflictTextSource], ['engineGeometry', engineGeometry], ...Object.entries(imageSources)] as const) {
   const code = stripComments(source)
   const cjk = code.match(/[　-〿㐀-鿿＀-￯]+/g)
   assert(!cjk, `${name} 里不能写死中文文案：${cjk?.join(' / ')}`)
@@ -262,7 +277,24 @@ assert(workspace.includes('findCopyRightSlot(') && workspace.includes('distribut
 assert(workspace.includes("event.key === 'Delete'") && workspace.includes('ArrowLeft') && workspace.includes("closest('input, textarea, select"), 'Delete 与方向键移动一个孔位；输入框里按键不被抢走')
 assert(workspace.includes("mod && event.key.toLowerCase() === 'z'") && workspace.includes("mod && event.key.toLowerCase() === 's'"), '撤销 / 重做 / 保存快捷键')
 assert(workspace.includes('role="status" aria-live="polite"'), '键盘移动 / 添加后用 aria-live 播报')
-assert(designerToolbar.includes('MIN_ZOOM') && designerToolbar.includes('MAX_ZOOM') && designerLogic.includes('MIN_ZOOM = 25') && designerLogic.includes('MAX_ZOOM = 100'), '缩放 25%–100%')
+assert(zoomControls.includes('min={MIN_ZOOM}') && zoomControls.includes('max={MAX_ZOOM}') && designerLogic.includes('MIN_ZOOM = 25') && designerLogic.includes('MAX_ZOOM = 400'), '缩放 25%–400%')
+for (const [name, source] of [['工具栏', designerToolbar], ['全屏看图', fullscreenView], ['历史版本预览', versionPreview]] as const) {
+  assert(source.includes('<ZoomStepper') && source.includes('<FitButtons'), `${name}用同一套缩放 / 适应控件`)
+}
+for (const [name, source] of [['设计器', workspace], ['全屏看图', fullscreenView], ['历史版本预览', versionPreview]] as const) {
+  assert(/useCanvasZoom\(canvasRef, (doc|model)\.items\.length > 0 \? 'content' : 'board'\)/.test(source), `${name}打开时：有商品适应内容，空方案看整板`)
+}
+// 全屏看图：同一个画布的只读看图模式，不提供任何改动方案的入口；它的按键事件会冒泡到设计器，必须拦住
+assert(fullscreenView.includes('<BoardCanvas') && /\bplain\n/.test(fullscreenView) && /\breadOnly\n/.test(fullscreenView) && fullscreenView.includes('createPortal('), '全屏看图：只读看图模式，盖在整个页面上')
+assert(!/useDesignerStore|onArrange|onRejectArrange/.test(fullscreenView), '全屏看图不碰方案的编辑状态')
+assert(workspace.includes('if (fullscreen || cropCode) return'), '全屏看图、调整图片时设计器快捷键失效')
+// 盖在整个页面上的东西挂在 body 下，保活页面切走时不会跟着藏起来
+assert(/if \(active\) return\n\s+setFullscreen\(false\)\n\s+setCropCode\(null\)/.test(workspace), '切到别的页签时收掉全屏和裁剪弹窗')
+assert(/if \(!active\) setEditing\(null\)/.test(imageSources['ProductSpecs/ImageReview.tsx']), '校对页切走时收掉裁剪弹窗')
+assert(fullscreenView.includes("setAttribute('inert', '')") && fullscreenView.includes("removeAttribute('inert')") && fullscreenView.includes('opener?.focus('), '全屏时下面的页面不可操作，退出后还原并把焦点还回去')
+// 左右栏收起：只隐藏不卸载，记在浏览器里
+assert(library.includes('hidden={collapsed}') && inspector.includes('hidden={collapsed}') && designerCss.includes('.planogram-designer-library[hidden]'), '收起左右栏只隐藏，搜索词和输入到一半的内容还在')
+assert(sidePanels.includes('localStorage.getItem(STORAGE_KEY)') && sidePanels.includes('localStorage.setItem(STORAGE_KEY') && (sidePanels.match(/catch \{/g) ?? []).length === 2, '收起状态记在浏览器里，读写都容错')
 assert(designerToolbar.includes("t('planogram.designer.toolbar.snapHole')") && designerToolbar.includes("t('planogram.designer.toolbar.snapFree')"), '吸附：孔位 / 自由')
 assert(designerHeader.includes("t('planogram.designer.saveAs')") && designerHeader.includes('canEdit ?'), '另存为只对有编辑权限的账号显示')
 // 间距输入：方案信息里的左右 / 上下间距，范围 0–200
@@ -444,8 +476,32 @@ assert(canvas.includes('planDragArrange(') && workspace.includes('planDragArrang
 assert(workspace.includes('storeApi.getState().replaceItems(plan.items, draggedGuid)'), '对调 / 插入一次提交整份明细（一个撤销快照）')
 assert(canvas.includes("if (plan.kind === 'reject')") && workspace.includes('handleRejectArrange'), '放不下 / 会冲突时整次拒绝并提示原因')
 
+// ---------------------------------------------------------------------------
+// 陈列图片：校对页与裁剪弹窗
+// ---------------------------------------------------------------------------
+assert(page.includes('review={query.review}') && specList.includes('<ImageReview'), '图片校对是「商品陈列参数」页签里的另一种视图，状态写进地址栏')
+assert(imageSources['ProductSpecs/ImageReview.tsx'].includes('canEdit && confident.length > 0') && imageSources['ProductSpecs/ImageReviewCard.tsx'].includes('canEdit'), '没有编辑权限时校对页只能看')
+assert(imageSources['displayImage/CropEditor.tsx'].includes('loadImageLastModified([url], true)'), '画框前现查图片的修改时间：用缓存里的旧时间，刚存的框过几分钟就会被当成过期')
+assert(imageSources['displayImage/CropEditor.tsx'].includes("!event.repeat"), '按住回车不能一路把没看过的都确认掉')
+// 去别的页签改过再切回来：保活页面不会重新加载，三处都要自己重新取一遍，否则就是照着旧内容确认
+for (const [name, source] of [['设计器', workspace], ['商品库', library], ['校对页', imageSources['ProductSpecs/ImageReview.tsx']], ['方案列表', page]] as const) {
+  assert(source.includes('useOnReturn(active, '), `${name}：切回来要重新取数`)
+}
+for (const path of ['ProductSpecs/ImageReview.tsx', 'displayImage/CropEditor.tsx', 'displayImage/SeriesApplyDialog.tsx']) {
+  assert(imageSources[path].includes('reportImageSaveError('), `${path}：图片刚在别处改过时要换成最新的内容`)
+}
+assert(!/fetch\(/.test(imageSources['displayImage/CropEditor.tsx'] + imageSources['displayImage/localImage.ts']) && service.includes("planogramUrl('display-images/upload-signature')"), '陈列专用图只经服务层上传，存到哪由服务端决定（不会覆盖商品原图）')
+assert(!/outline\s*:\s*(none|0)/.test(imageCss), '不能去掉焦点轮廓')
+// 画布 / 全屏 / PDF 用同一套取图规则；版本预览保持没有商品图
+assert(workspace.includes('useDisplayImages(usePlanProducts(doc.items, specs))') && workspace.split('displayImages={displayImages}').length - 1 === 3, '方案里的图只算一次，画布、右栏、全屏共用')
+assert(pdfImages.includes('resolveDisplayImage(') && pdfImages.indexOf('await loadImageLastModified(') < pdfImages.indexOf('resolveDisplayImage(product'), 'PDF 先等图片修改时间查回来，再判断裁剪框有没有效')
+assert(canvas.indexOf('if (view) applyView(view)') < canvas.indexOf('useItemsInView(scrollRef') && canvas.includes('<PackageImage'), '先滚到目标位置，再量哪些商品看得见')
+assert(!versionPreview.includes('displayImages') && !versionPreview.includes('realistic'), '历史版本预览不显示商品图，也没有实景')
+assert(workspace.includes("lazy(() => import('../displayImage/CropDialog'))"), '裁剪弹窗用到才加载')
+assert(workspace.includes('canEditImages={canEdit}') && inspector.includes('spec && canEditImages'), '没有编辑权限时不能调整图片')
+
 // 全局契约（noAutomaticReload）会扫描 pages 下所有文件里的该字面量，所以这里拆开拼接。
-for (const source of [...allSources, css]) {
+for (const source of [...allSources, css, imageCss]) {
   assert(!source.includes(['window', 'location', 'reload'].join('.')), '页面不得自动 hard reload')
 }
 

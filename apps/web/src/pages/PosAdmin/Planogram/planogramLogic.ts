@@ -53,32 +53,61 @@ export const EMPTY_CELL = '—'
 
 export type PlanogramTab = 'plans' | 'specs' | 'models'
 export type ModelView = 'shelf' | 'hook'
+export type ImageReviewFilter = 'all' | 'pending' | 'confirmed' | 'replace'
+
+/** 「图片校对」的筛选：写进地址栏，设计器的「N 个待校对」才能直接跳到对应的结果。 */
+export interface ImageReviewQuery {
+  filter: ImageReviewFilter
+  /** 只看方案里用到的商品。 */
+  usedOnly: boolean
+}
 
 export interface PlanogramPageQuery {
   tab: PlanogramTab
   view: ModelView
+  /** 商品陈列参数页签正在用「图片校对」视图时才有；没有就是列表。 */
+  review?: ImageReviewQuery
 }
+
+export const DEFAULT_IMAGE_REVIEW: ImageReviewQuery = { filter: 'all', usedOnly: false }
+
+const IMAGE_REVIEW_FILTERS: readonly string[] = ['pending', 'confirmed', 'replace'] satisfies ImageReviewFilter[]
 
 /** 从地址栏参数还原页签；未知值回到默认（陈列方案 / 货架型号）。 */
 export function parsePlanogramSearch(search: string): PlanogramPageQuery {
   const params = new URLSearchParams(search.startsWith('?') ? search.slice(1) : search)
   const tab = params.get('tab')
-  return {
+  const query: PlanogramPageQuery = {
     tab: tab === 'models' ? 'models' : tab === 'specs' ? 'specs' : 'plans',
     view: params.get('view') === 'hook' ? 'hook' : 'shelf',
   }
+  if (query.tab === 'specs' && params.get('view') === 'images') {
+    const filter = params.get('image') ?? ''
+    query.review = { filter: IMAGE_REVIEW_FILTERS.includes(filter) ? (filter as ImageReviewFilter) : 'all', usedOnly: params.get('used') === '1' }
+  }
+  return query
 }
 
-/** 默认值（陈列方案）不写进地址栏，地址保持干净；只有「货架与挂钩型号」页签才带 view。 */
+/** 默认值（陈列方案）不写进地址栏，地址保持干净；只有「货架与挂钩型号」页签和「图片校对」视图才带 view。 */
 export function serializePlanogramQuery(query: PlanogramPageQuery): string {
   const params = new URLSearchParams()
   if (query.tab === 'specs') {
     params.set('tab', 'specs')
+    if (query.review) {
+      params.set('view', 'images')
+      if (query.review.filter !== 'all') params.set('image', query.review.filter)
+      if (query.review.usedOnly) params.set('used', '1')
+    }
   } else if (query.tab === 'models') {
     params.set('tab', 'models')
     if (query.view === 'hook') params.set('view', 'hook')
   }
   return params.toString()
+}
+
+/** 直接打开「图片校对」并带好筛选的地址。 */
+export function imageReviewPath(review: ImageReviewQuery): string {
+  return `${PLANOGRAM_PATH}?${serializePlanogramQuery({ tab: 'specs', view: 'shelf', review })}`
 }
 
 /** 型号抽屉的打开方式：新建 / 编辑（行内数据）/ 复制为新型号（带入行内数据，编码留空）。 */
@@ -132,6 +161,10 @@ const ERROR_CODE_KEYS: Record<string, string> = {
   PLANOGRAM_BATCH_TOO_MANY: 'planogram.errors.batchTooMany',
   PLANOGRAM_BATCH_EMPTY: 'planogram.errors.batchEmpty',
   PLANOGRAM_BATCH_CONFLICT: 'planogram.errors.batchConflict',
+  // 陈列图片：读取之后又在别处改过，没有保存
+  PLANOGRAM_IMAGE_STALE: 'planogram.errors.imageStale',
+  // 上传陈列专用图：服务器没有配置图片桶
+  COS_NOT_CONFIGURED: 'planogram.errors.uploadNotConfigured',
 }
 
 export interface FieldError {
@@ -256,6 +289,18 @@ export function parseIsoAsUtc(value: string): Date | null {
   const normalized = hasZone ? trimmed : `${trimmed.replace(' ', 'T')}Z`
   const date = new Date(normalized)
   return Number.isNaN(date.getTime()) ? null : date
+}
+
+/**
+ * 同一个商品的两份资料，留更新的那份。方案、商品库、校对页各取各的，保存又会带回一份：
+ * 后到的不一定更新（可能是保存之前就发出去的查询），不能谁后到就用谁。
+ */
+export function newerRow(known: ProductSpecListItemDto | undefined, incoming: ProductSpecListItemDto): ProductSpecListItemDto {
+  const before = parseIsoAsUtc(known?.updatedAt ?? '')
+  // 参数刚被清除的没有时间可比，就按最新的算
+  if (!known || !before || !incoming.hasSpec) return incoming
+  const after = parseIsoAsUtc(incoming.updatedAt ?? '')
+  return after && after >= before ? incoming : known
 }
 
 const SYDNEY_PARTS = new Intl.DateTimeFormat('en-AU', {

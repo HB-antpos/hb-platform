@@ -8,8 +8,9 @@ namespace BlazorApp.Api.Controllers.React
 {
     /// <summary>
     /// 商品陈列图（接口契约见 docs/plans/2026-11-04-planogram-shelf-display-designer.md 附录 A / B / C）：
-    /// 批 1 的货架型号、挂钩型号、商品陈列参数，批 2 的陈列方案（planograms/…），批 3 的发布、版本快照、JSON 导入导出。
-    /// 权限按方法区分：GET 一律 Planogram.View（含版本列表与历史版本）；商品参数保存、方案新建 / 保存 / 校验 / 复制、
+    /// 批 1 的货架型号、挂钩型号、商品陈列参数，批 2 的陈列方案（planograms/…），批 3 的发布、版本快照、JSON 导入导出；
+    /// 图片设置（裁剪框、校对状态、陈列专用图）见 docs/plans/2026-12-25-planogram-display-batch1-plan.md 第 4 节。
+    /// 权限按方法区分：GET 一律 Planogram.View（含版本列表与历史版本）；商品参数和图片设置的保存、方案新建 / 保存 / 校验 / 复制、
     /// 方案 JSON 导出 / 导入 Planogram.Edit；型号增改删、商品参数清除、方案发布 / 归档 / 恢复 / 删除 Planogram.Manage。
     /// Manage 隐含 Edit、Edit 隐含 View（Permissions.PermissionAliases，登录时展开进权限声明）。
     /// </summary>
@@ -104,7 +105,8 @@ namespace BlazorApp.Api.Controllers.React
         /// <summary>
         /// 商品参数列表（联 Product）；status：all / set / unset。附录 D.1 的过滤条件：数组用重复键
         /// （如 <c>warehouseCategoryGuids=a&amp;warehouseCategoryGuids=b</c>），空值 / 空白 / 重复会被忽略，分类各最多 200 个；
-        /// grades 取 A / B / C / D / none（未分级），多选取并集。
+        /// grades 取 A / B / C / D / none（未分级），多选取并集；imageStatus 取 0 待校对 / 1 已确认 / 2 需换图。
+        /// 默认按 ProductCode 排，sortByItemNumber=true 按货号排。
         /// </summary>
         [HttpGet("product-specs")]
         [Authorize(Policy = Permissions.Planogram.View)]
@@ -116,8 +118,11 @@ namespace BlazorApp.Api.Controllers.React
             [FromQuery] string[]? supplierCategoryGuids,
             [FromQuery] bool? supplierCategoryUnassignedOnly,
             [FromQuery] string[]? grades,
+            [FromQuery] int? imageStatus,
+            [FromQuery] bool? usedInPlansOnly,
             [FromQuery] int page = 1,
             [FromQuery] int pageSize = 20,
+            [FromQuery] bool sortByItemNumber = false,
             CancellationToken cancellationToken = default) =>
             ToResult(await _specs.ListAsync(
                 new ProductSpecFilterDto
@@ -129,10 +134,13 @@ namespace BlazorApp.Api.Controllers.React
                     SupplierCategoryGuids = supplierCategoryGuids?.ToList(),
                     SupplierCategoryUnassignedOnly = supplierCategoryUnassignedOnly,
                     Grades = grades?.ToList(),
+                    ImageStatus = imageStatus,
+                    UsedInPlansOnly = usedInPlansOnly,
                 },
                 page,
                 pageSize,
-                cancellationToken));
+                cancellationToken,
+                sortByItemNumber));
 
         /// <summary>
         /// 批量修改商品陈列参数（附录 D.2）。字面量路径 <c>product-specs/batch</c> 只有 POST；
@@ -164,6 +172,35 @@ namespace BlazorApp.Api.Controllers.React
         [Authorize(Policy = Permissions.Planogram.Manage)]
         public async Task<IActionResult> DeleteProductSpec(string productCode, CancellationToken cancellationToken) =>
             ToResult(await _specs.DeleteAsync(productCode, cancellationToken));
+
+        // ---------------------------------------------------------------- 图片设置（裁剪框、校对状态、陈列专用图）
+
+        /// <summary>保存单个商品的图片设置；尺寸等陈列参数不动。只写数据库，不碰存储桶。</summary>
+        [HttpPut("product-specs/{productCode}/image")]
+        [Authorize(Policy = Permissions.Planogram.Edit)]
+        public async Task<IActionResult> SaveProductImage(
+            string productCode,
+            [FromBody] ProductImageSettingsDto? input,
+            CancellationToken cancellationToken) =>
+            ToResult(await _specs.SaveImageAsync(
+                productCode, input ?? new ProductImageSettingsDto(), CurrentUserName(), cancellationToken));
+
+        /// <summary>批量保存裁剪框和校对状态（确认把握大的、同系列套用）：最多 500 个，一个事务，不动陈列专用图。</summary>
+        [HttpPost("product-specs/images/batch")]
+        [Authorize(Policy = Permissions.Planogram.Edit)]
+        public async Task<IActionResult> BatchSaveProductImages(
+            [FromBody] ProductImageBatchRequest? input,
+            CancellationToken cancellationToken) =>
+            ToResult(await _specs.BatchSaveImagesAsync(
+                input ?? new ProductImageBatchRequest(), CurrentUserName(), cancellationToken));
+
+        /// <summary>取陈列专用图的上传签名：页面只给文件类型和大小，存到哪由服务端决定，每次都是新地址。</summary>
+        [HttpPost("display-images/upload-signature")]
+        [Authorize(Policy = Permissions.Planogram.Edit)]
+        public IActionResult CreateDisplayImageUpload(
+            [FromBody] PlanogramImageUploadRequest? input,
+            [FromServices] PlanogramDisplayImageService displayImages) =>
+            ToResult(displayImages.CreateUploadSignature(input ?? new PlanogramImageUploadRequest()));
 
         // ---------------------------------------------------------------- 陈列方案（批 2）
 

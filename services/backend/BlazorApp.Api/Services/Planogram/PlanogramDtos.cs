@@ -62,6 +62,14 @@ public static class PlanogramErrorCodes
     /// 或更新的实际影响行数少于应更新行数（别人同时清除了参数）。整批已回滚，请重新预览后再执行。
     /// </summary>
     public const string BatchConflict = "PLANOGRAM_BATCH_CONFLICT";
+
+    // ---- 陈列图片
+
+    /// <summary>
+    /// 保存图片设置时 imageRevision 没带或对不上：这些商品的图片刚在别处改过，一个都没有保存。
+    /// <c>details</c> 是它们现在的列表行（<see cref="ProductSpecListItemDto"/>），前端直接换上，让人看过再确认。
+    /// </summary>
+    public const string ImageStale = "PLANOGRAM_IMAGE_STALE";
 }
 
 /// <summary>校验失败时 <c>details</c> 里的一项：<c>field</c> 用请求 JSON 的字段名（camelCase），前端据此标红对应输入框。</summary>
@@ -147,7 +155,10 @@ public sealed class HookModelDto
     public string? UpdatedBy { get; set; }
 }
 
-/// <summary>商品陈列参数；PUT 请求体与列表行里的 <c>spec</c> 共用。</summary>
+/// <summary>
+/// 商品陈列参数；PUT 请求体、列表行里的 <c>spec</c>、发布快照里的 <c>spec</c> 共用。
+/// 图片设置（displayImageUrl / imageCrop / imageStatus）在这里只读：保存参数时忽略请求里的值，要改走图片设置的接口。
+/// </summary>
 public sealed class ProductDisplaySpecDto
 {
     public string ProductCode { get; set; } = string.Empty;
@@ -169,6 +180,120 @@ public sealed class ProductDisplaySpecDto
     public int Source { get; set; } = 1;
 
     public string? Notes { get; set; }
+
+    /// <summary>陈列专用图地址；空 = 用商品原图。</summary>
+    public string? DisplayImageUrl { get; set; }
+
+    /// <summary>裁剪框；待校对时为空，需换图时只有图片地址、修改时间和原因。</summary>
+    public ProductImageCropDto? ImageCrop { get; set; }
+
+    /// <summary>0 待校对 / 1 已确认 / 2 需换图（<see cref="ProductImageStatus"/>）。</summary>
+    public int ImageStatus { get; set; }
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// 陈列用的图片：裁剪框、校对状态、陈列专用图（方案 docs/plans/2026-12-25-planogram-display-batch1-plan.md 第 3、4 节）
+// ---------------------------------------------------------------------------------------------------------------
+
+/// <summary>图片状态取值（ProductDisplaySpec.ImageStatus）。</summary>
+public static class ProductImageStatus
+{
+    /// <summary>待校对：没有裁剪框，画布和 PDF 按没裁剪的样子画。</summary>
+    public const int Pending = 0;
+
+    /// <summary>已确认：裁剪框经人看过，才用于画布和 PDF。</summary>
+    public const int Confirmed = 1;
+
+    /// <summary>需换图：这张图没法用（打不开、没有包装正面等）。</summary>
+    public const int NeedsReplacement = 2;
+}
+
+/// <summary>
+/// 裁剪框。坐标是占整张图宽高的比例（0～1），以摆正后的图为准（手机照片带方向信息，浏览器显示的就是摆正后的样子）。
+/// <c>sourceUrl</c> 和 <c>sourceVersion</c> 记着框是照着哪张图画的：有一样和现在的图对不上，框就不再生效，按待校对处理。
+/// 这个判断在前端做：数据库里的状态不会因为原图被换而自己改变。
+/// </summary>
+public sealed class ProductImageCropDto
+{
+    /// <summary>画框时用的图片地址（陈列专用图或商品原图）。</summary>
+    public string? SourceUrl { get; set; }
+
+    /// <summary>那张图在存储桶里的修改时间（Unix 秒）；查不到时为空，之后只比地址。</summary>
+    public string? SourceVersion { get; set; }
+
+    /// <summary>整张图的像素宽高，摆正后的。</summary>
+    public int? NaturalWidth { get; set; }
+    public int? NaturalHeight { get; set; }
+
+    public double? X { get; set; }
+    public double? Y { get; set; }
+    public double? Width { get; set; }
+    public double? Height { get; set; }
+
+    /// <summary>裁剪之后再顺时针转多少度：0 / 90 / 180 / 270。</summary>
+    public int Rotation { get; set; }
+
+    /// <summary>需换图的原因；已确认时不用。</summary>
+    public string? Note { get; set; }
+}
+
+/// <summary>保存单个商品的图片设置（PUT 语义：给的就是保存后的全部内容）。</summary>
+public sealed class ProductImageSettingsDto
+{
+    /// <summary>空 = 不用陈列专用图。只接受上传签名接口给出的地址。</summary>
+    public string? DisplayImageUrl { get; set; }
+
+    /// <summary>已确认时必填；待校对时忽略；需换图时只取图片地址、修改时间和原因。</summary>
+    public ProductImageCropDto? ImageCrop { get; set; }
+
+    public int ImageStatus { get; set; }
+
+    /// <summary>
+    /// 必填：读取时拿到的 <see cref="ProductSpecListItemDto.ImageRevision"/>，原样带回。
+    /// 没带也按过期处理：这里是整体覆盖，漏带字段的请求会把专用图和裁剪框一起清掉。
+    /// </summary>
+    public string? ImageRevision { get; set; }
+}
+
+/// <summary>批量保存图片设置里的一项。不带陈列专用图：批量只确认框或标记状态，不会动已经上传的图。</summary>
+public sealed class ProductImageBatchItemDto
+{
+    public string ProductCode { get; set; } = string.Empty;
+    public ProductImageCropDto? ImageCrop { get; set; }
+    public int ImageStatus { get; set; }
+
+    /// <summary>必填，同 <see cref="ProductImageSettingsDto.ImageRevision"/>；有一个对不上就整批不保存。</summary>
+    public string? ImageRevision { get; set; }
+}
+
+public sealed class ProductImageBatchRequest
+{
+    public List<ProductImageBatchItemDto>? Items { get; set; }
+}
+
+/// <summary>批量保存的结果：保存后的列表行，前端就地替换，不用整页重新加载。</summary>
+public sealed class ProductImageBatchResultDto
+{
+    public int Saved { get; set; }
+    public List<ProductSpecListItemDto> Items { get; set; } = new();
+}
+
+/// <summary>取陈列专用图上传签名：页面只给文件类型和大小，存到哪由服务端决定。</summary>
+public sealed class PlanogramImageUploadRequest
+{
+    public string? ContentType { get; set; }
+    public long FileSize { get; set; }
+}
+
+public sealed class PlanogramImageUploadSignatureDto
+{
+    /// <summary>带签名的上传地址，PUT 文件内容，请求头照 <see cref="Headers"/> 带。</summary>
+    public string UploadUrl { get; set; } = string.Empty;
+
+    /// <summary>上传成功后的公开地址，保存图片设置时填进 displayImageUrl。</summary>
+    public string ImageUrl { get; set; } = string.Empty;
+
+    public Dictionary<string, string> Headers { get; set; } = new();
 }
 
 /// <summary>商品陈列参数列表行（联 Product）。</summary>
@@ -198,6 +323,13 @@ public sealed class ProductSpecListItemDto
     public int ReferencedPlanCount { get; set; }
 
     public ProductDisplaySpecDto? Spec { get; set; }
+
+    /// <summary>
+    /// 图片设置的版本标记，保存图片设置时原样带回；没有陈列参数时为空。
+    /// 放在列表行而不是 <see cref="Spec"/> 里：那个结构也写进发布快照，快照里不需要它。
+    /// </summary>
+    public string? ImageRevision { get; set; }
+
     public DateTime? UpdatedAt { get; set; }
     public string? UpdatedBy { get; set; }
 }
@@ -239,6 +371,12 @@ public sealed class ProductSpecFilterDto
 
     /// <summary>商品等级：A / B / C / D / none（未分级），多选取并集；未知值报校验错误。</summary>
     public List<string>? Grades { get; set; }
+
+    /// <summary>图片状态（<see cref="ProductImageStatus"/>）；没有陈列参数的商品谈不上校对，选了任何一种都不包含它们。</summary>
+    public int? ImageStatus { get; set; }
+
+    /// <summary>只看陈列方案里用到的商品（归档方案可恢复，同样算用到）。</summary>
+    public bool? UsedInPlansOnly { get; set; }
 }
 
 /// <summary>批量修改的目标：<c>productCodes</c>（勾选的货号）与 <c>filter</c>（按当前筛选）二选一。</summary>

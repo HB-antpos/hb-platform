@@ -91,6 +91,20 @@
         "distribute": "Distribute row",
         "remove": "Delete"
       },
+      "fullscreen": {
+        "escExit": "to exit",
+        "exit": "Exit",
+        "hint": "Ctrl / ⌘ + scroll to zoom · Drag to pan · Hover a product for a larger image",
+        "hook": "Hook",
+        "open": "Full screen",
+        "package": "Pack",
+        "perHook": "Per hook",
+        "readOnly": "Read-only: products cannot be moved here",
+        "realistic": "Realistic",
+        "realisticTip": "Adds shadows and prints item numbers on the price tags, closer to the real shelf",
+        "summary": "{{shelf}} · {{bays}}-bay · {{hooks}} hooks · {{units}} pcs",
+        "units": "{{count}} pcs"
+      },
       "hasUnsaved": "Unsaved changes",
       "hint": {
         "arrangeInsertConflict": "Inserting would collide with other products; release to cancel",
@@ -115,6 +129,15 @@
       },
       "hookOption": "{{name}} · Arm {{arm}}",
       "hookOptionInactive": "{{name}} (inactive)",
+      "images": {
+        "adjust": "Adjust image",
+        "changed": "{{count}} replaced",
+        "changedTip": "These images were replaced after they were confirmed, so the old crop is no longer used. Click to step through them on the shelf.",
+        "confirmed": "Images: <b>{{count}}</b> confirmed",
+        "pending": "<b>{{count}}</b> to review",
+        "replace": "<b>{{count}}</b> need a new image",
+        "review": "Review"
+      },
       "increase": "Increase {{name}}",
       "inspector": {
         "at": "Bay {{bay}} · Col {{col}} · Row {{row}}",
@@ -153,6 +176,7 @@
       "legend": {
         "board": "Board {{w}}×{{h}} mm per bay · pitch {{pitch}} mm · {{cols}} cols × {{rows}} rows",
         "conflict": "Conflict / off board",
+        "controls": "Ctrl / ⌘ + scroll to zoom · Space + drag to pan",
         "drop": "Can place (while dragging)",
         "placed": "Placed",
         "selected": "Selected"
@@ -231,6 +255,20 @@
       "narrow": "Please edit on a wider screen: the designer needs a page width of at least 1100 px. This is a read-only preview.",
       "neverSaved": "Not saved yet",
       "notFound": "Plan not found; it may have been deleted",
+      "panels": {
+        "collapse": {
+          "inspector": "Collapse properties",
+          "library": "Collapse product library"
+        },
+        "expand": {
+          "inspector": "Expand properties",
+          "library": "Expand product library"
+        },
+        "name": {
+          "inspector": "Properties",
+          "library": "Product library"
+        }
+      },
       "redo": "Redo",
       "save": "Save",
       "saveAs": "Save as",
@@ -261,8 +299,15 @@
       "toolbar": {
         "aria": "Designer toolbar",
         "bays": "Bays",
+        "codes": "Item no.",
         "conflictLocate": "Conflicts {{count}} · Locate",
         "fit": "Fit",
+        "fitBay": "Bay",
+        "fitBayTip": "One bay fills the canvas width; scroll up and down",
+        "fitBoard": "Shelf",
+        "fitBoardTip": "Show the whole shelf",
+        "fitContent": "Products",
+        "fitContentTip": "Show the placed products as large as possible",
         "holes": "Holes",
         "images": "Photos",
         "noConflict": "No conflicts",
@@ -292,6 +337,7 @@
       "empty": "The plan has no products yet and cannot be published",
       "forbidden": "You do not have permission to do this.",
       "hasConflicts": "The plan still has conflicts; resolve them before publishing",
+      "imageStale": "Not saved: the image was just changed somewhere else. Check the latest version, then confirm again.",
       "importUnresolved": "Some codes in the file cannot be found here (shelf / hook models or products); create or fix them first, then import again",
       "modelInUse": "This model is used by planograms and cannot be deleted. Disable it instead.",
       "modelLocked": "This shelf model is used by plans, so its size and hole grid can't be changed. Copy it as a new model.",
@@ -302,6 +348,7 @@
       "specInUse": "This product's display spec is used by plans and can't be cleared.",
       "stale": "The plan was updated by someone else. Reload it before saving.",
       "unknown": "The operation failed. Please try again later.",
+      "uploadNotConfigured": "Image storage is not configured on the server, so uploads are unavailable",
       "validation": "Some values are invalid. Please check and try again."
     },
     "export": {
@@ -335,7 +382,7 @@
       "langEn": "English (for stores)",
       "langZh": "中文",
       "listAction": "Export PDF",
-      "note": "The planogram and checklist share the same numbers, so stores can set up hook by hook from the checklist. Product photos load through the image proxy and add a few seconds when selected.",
+      "note": "The planogram and checklist share the same numbers, so stores can set up hook by hook from the checklist. Including product photos adds a few seconds.",
       "open": "Export PDF",
       "paper": "Paper",
       "paperA3L": "A3 landscape",
@@ -452,6 +499,115 @@
         "no": "No",
         "none": "None",
         "yes": "Yes"
+      }
+    },
+    "images": {
+      "adjust": "Adjust",
+      "confirm": "Confirm",
+      "confirmConfident": "Confirm {{count}} reliable",
+      "confirmedCount": "{{count}} confirmed",
+      "crop": {
+        "applySeries": "Apply to series ({{prefix}}, {{count}})",
+        "clearNote": "The product is {{px}} px wide in the image and {{mm}} mm wide on the shelf. Halve this on high-DPI screens.",
+        "clearTo": "Sharp up to {{zoom}}% zoom",
+        "confirmNext": "Confirm and next",
+        "confirmOnly": "Confirm this one",
+        "discardFile": "Discard and go back to the previous image",
+        "fact": {
+          "clarity": "Sharpness",
+          "image": "Image",
+          "ratio": "Ratio"
+        },
+        "fileSize": "Images cannot be larger than 8 MB",
+        "fileType": "Only JPG, PNG or WebP images can be uploaded",
+        "fileUnreadable": "This image cannot be opened. Please choose another one",
+        "hint": "Drag an edge or corner to resize, drag inside the frame to move it. Scroll to zoom, hold Space and drag to pan.",
+        "keys": {
+          "switch": "Switch"
+        },
+        "narrower": "The product in the image is narrower than the registered pack. You can still save; please check the pack size ({{size}}).",
+        "next": "Next",
+        "packageRatio": "Match pack ratio",
+        "prev": "Previous",
+        "preview": "On the shelf",
+        "previewNote": "The dashed frame is the registered pack, {{size}}",
+        "ratioDiff": "{{diff}} off",
+        "ratioValue": "Image {{image}} · Pack {{package}}",
+        "replace": "Needs new image",
+        "replacePlaceholder": "Reason, e.g. colour swatch only (optional)",
+        "replaceSubmit": "Mark",
+        "replaceTitle": "Image not usable?",
+        "reset": "Reset to suggestion",
+        "rotate": "Rotate 90°",
+        "source": {
+          "dedicated": "Display image",
+          "local": "New image (uploaded when you confirm)",
+          "original": "Product image"
+        },
+        "title": "Adjust display image",
+        "upload": "Upload display image",
+        "useOriginal": "Go back to the product image",
+        "wider": "The product in the image is wider than the registered pack. You can still save; please check the pack size ({{size}})."
+      },
+      "empty": "No matching products. Only products with display specs appear here",
+      "filter": {
+        "all": "All",
+        "label": "Image status",
+        "usedOnly": "Used in plans only"
+      },
+      "legend": {
+        "confident": "Suggested, reliable",
+        "unsure": "Suggested, please check"
+      },
+      "mismatch": "Ratio off {{diff}}",
+      "mismatchTip": "The product shape in the image does not match the registered pack size. Please check the pack size",
+      "needsImage": "New image needed",
+      "noMore": "No more products",
+      "original": "Image {{size}} px",
+      "package": "Pack {{size}} mm",
+      "pageAttention": ", <b>{{count}}</b> need a closer look",
+      "pageSummary": "<b>{{count}}</b> products on this page, <b>{{pending}}</b> to review",
+      "pixels": "{{size}} px",
+      "problem": {
+        "failed": "Image cannot be opened",
+        "missing": "Image not found",
+        "none": "No image"
+      },
+      "reason": "Reason: {{note}}",
+      "recognizing": "Analysing {{count}} image(s)",
+      "series": {
+        "all": "Select all",
+        "excluded": "Not included: {{count}} other product(s) in this series need individual adjustment",
+        "foot": "Once confirmed, the designer and PDF use the new images.",
+        "footUnsnapped": "{{count}} without a matched edge keep the reference frame. Tick them if they look right, or adjust them later.",
+        "packageNote": "The dashed frame is the registered pack",
+        "picked": "{{count}} / {{total}} selected",
+        "reason": {
+          "dedicated": "Has its own display image"
+        },
+        "reference": "Reference frame",
+        "referenceNote": "{{item}} · the frame you just drew",
+        "scope": "Same item no. prefix, images all {{pixels}}, {{count}} in total",
+        "self": "Reference",
+        "snap": "Snap to edges",
+        "snapNote": "The product sits slightly differently in every image. When on, the system looks for the product edges near the reference frame, and keeps and flags the reference frame if unsure.",
+        "snapped": "Snapped",
+        "submit": "Apply and confirm {{count}}",
+        "title": "Apply to series",
+        "unsnapped": "No edge found"
+      },
+      "state": {
+        "changed": "Image replaced",
+        "confirmed": "Confirmed",
+        "pending": "To review",
+        "replace": "Needs new image"
+      },
+      "unsure": "Please check",
+      "upload": "Upload",
+      "view": {
+        "label": "View",
+        "list": "List",
+        "review": "Image review"
       }
     },
     "models": {
@@ -818,7 +974,7 @@
         "title": "Batch edit display specs"
       },
       "clear": "Clear specs",
-      "clearConfirm": "The product goes back to \"no specs\". Clear them?",
+      "clearConfirm": "The product goes back to \"no specs\", and its crop and display image are cleared too. Clear them?",
       "cleared": "Specs cleared",
       "col": {
         "code": "Item code / barcode",

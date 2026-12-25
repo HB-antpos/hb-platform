@@ -1,20 +1,33 @@
 /**
  * PDF 里的商品实拍图加载：勾选「商品实拍图」时，截图之前先把每张图取成 data URL（嵌进 SVG），
  * 这样 SVG 被 html2canvas 序列化成独立图片时图片还在（独立 SVG 图片不能再去加载外链），也不会污染 canvas（跨域）。
- * - 地址经 exportService.getImageDownloadCandidates 换成「同源直连 / image-proxy / 带缓存参数直连」候选，依次尝试；
+ * - 用哪张图、裁剪框还有没有效，和画布用同一套规则（displayImage.ts）；取图之前先等图片修改时间查回来，免得按失效的框裁；
+ * - 先取存储桶裁好、缩好的图：大小刚好够印，也允许跨域直接读；外链图或者没取到，再取原图；
+ * - 原图地址经 exportService.getImageDownloadCandidates 换成「同源直连 / image-proxy / 带缓存参数直连」候选，依次尝试；
  * - 每张图总共最多等 timeoutMs（默认 8 秒），超时 / 失败就放弃这张（页面回退成色块），不拖垮整个导出；
  * - 并发 concurrency 张（默认 6）同时取。
  */
+
+import type { PlanogramSnapshotProductDto } from '../../../../types/planogram'
+import {
+  canCropOnServer,
+  croppedImageUrl,
+  croppedPixelSize,
+  currentImageUrl,
+  placeInPackage,
+  resolveDisplayImage,
+  wholeImageUrl,
+  type DisplayImage,
+  type ItemPicture,
+} from '../displayImage/displayImage'
+import { getImageLastModified, loadImageLastModified } from '../displayImage/imageLastModified'
 
 export const PDF_IMAGE_TIMEOUT_MS = 8000
 export const PDF_IMAGE_CONCURRENCY = 6
 /** 单张图超过这个大小就不嵌（几 MB 的原图嵌进 SVG 会让截图慢得离谱）。 */
 export const PDF_IMAGE_MAX_BYTES = 4 * 1024 * 1024
 
-export interface PdfImageSource {
-  productCode: string
-  productImage?: string | null
-}
+export type PdfImageSource = Pick<PlanogramSnapshotProductDto, 'productCode' | 'productImage' | 'spec'>
 
 export interface PdfImageLoadOptions {
   timeoutMs?: number
@@ -29,10 +42,15 @@ export interface PdfImageLoadOptions {
   onProgress?: (done: number, total: number) => void
 }
 
+export interface PdfImagesLoadOptions extends PdfImageLoadOptions {
+  /** 包装的 1 mm 在成品里占多少像素：只取印得出来的大小。 */
+  pxPerMm: number
+}
+
 export interface PdfImageLoadResult {
-  /** 商品货号 → data URL。 */
-  images: Map<string, string>
-  /** 加载失败 / 超时的商品货号。 */
+  /** 商品编码 → 画在版面图上的图（地址是 data URL）。 */
+  images: Map<string, ItemPicture>
+  /** 加载失败 / 超时的商品编码。 */
   failed: string[]
 }
 
@@ -89,10 +107,34 @@ export async function loadOnePdfImage(url: string, options: PdfImageLoadOptions 
   return null
 }
 
+/** 存储桶裁好、缩好的图的地址，大小刚好够印。 */
+function processedImageUrl(url: string, image: DisplayImage, box: { width: number; height: number }): string {
+  if (!image.crop) return wholeImageUrl(url, Math.ceil(Math.max(box.width, box.height)), image.version)
+  const size = croppedPixelSize(image.crop)
+  return croppedImageUrl(url, image.crop, placeInPackage(size.width, size.height, { x: 0, y: 0, ...box }).width, image.version)
+}
+
+/** 取一件商品的图：先取处理好的，不行再取原图、在页面里裁；两次共用同一个时限。外链图存储桶处理不了，直接取原图。 */
+async function loadPicture(url: string, image: DisplayImage, { spec }: PdfImageSource, options: PdfImagesLoadOptions): Promise<ItemPicture | null> {
+  const timeoutMs = options.timeoutMs ?? PDF_IMAGE_TIMEOUT_MS
+  const started = Date.now()
+  if (canCropOnServer(url)) {
+    const processed = processedImageUrl(url, image, { width: spec.widthMm * options.pxPerMm, height: spec.heightMm * options.pxPerMm })
+    const href = await loadOnePdfImage(processed, { ...options, candidatesOf: () => [processed] })
+    if (href) return { href, whole: false, crop: image.crop }
+  }
+  const href = await loadOnePdfImage(url, { ...options, timeoutMs: timeoutMs - (Date.now() - started) })
+  return href ? { href, whole: true, crop: image.crop } : null
+}
+
 /** 并发取一批商品图；没有图片地址的商品直接跳过（不算失败）。 */
-export async function loadPdfImages(products: readonly PdfImageSource[], options: PdfImageLoadOptions = {}): Promise<PdfImageLoadResult> {
-  const targets = products.filter((product): product is PdfImageSource & { productImage: string } => Boolean(product.productImage?.trim()))
-  const images = new Map<string, string>()
+export async function loadPdfImages(products: readonly PdfImageSource[], options: PdfImagesLoadOptions): Promise<PdfImageLoadResult> {
+  await loadImageLastModified(products.map(currentImageUrl))
+  const targets = products.flatMap((product) => {
+    const image = resolveDisplayImage(product, getImageLastModified)
+    return image.url ? [{ product, image, url: image.url }] : []
+  })
+  const images = new Map<string, ItemPicture>()
   const failed: string[] = []
   let cursor = 0
   let done = 0
@@ -100,12 +142,12 @@ export async function loadPdfImages(products: readonly PdfImageSource[], options
 
   const worker = async () => {
     while (cursor < targets.length) {
-      const target = targets[cursor]
+      const { product, image, url } = targets[cursor]
       cursor += 1
       if (options.signal?.aborted) return
-      const dataUrl = await loadOnePdfImage(target.productImage.trim(), options)
-      if (dataUrl) images.set(target.productCode, dataUrl)
-      else failed.push(target.productCode)
+      const picture = await loadPicture(url, image, product, options)
+      if (picture) images.set(product.productCode, picture)
+      else failed.push(product.productCode)
       done += 1
       options.onProgress?.(done, targets.length)
     }

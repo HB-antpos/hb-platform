@@ -21,19 +21,38 @@ public sealed class ReactProductImageVersionsController(ProductImageVersionServi
         var urls = request?.Urls ?? new List<string?>();
         if (urls.Count > ProductImageVersionService.MaxUrlsPerRequest)
         {
-            return BadRequest(ApiResponse<ProductImageVersionsResult>.Error(
-                $"单次最多查询 {ProductImageVersionService.MaxUrlsPerRequest} 张图片",
-                "TOO_MANY_URLS"));
+            return TooManyUrls<ProductImageVersionsResult>();
         }
 
         var versions = await service.GetRecentVersionsAsync(urls);
         return Ok(ApiResponse<ProductImageVersionsResult>.OK(new ProductImageVersionsResult { Versions = versions }));
     }
+
+    /// <summary>每张图的修改时间，不限多久以前改的；陈列图用它判断「裁剪框确认之后原图换没换」。</summary>
+    [HttpPost("last-modified")]
+    public async Task<IActionResult> GetLastModified([FromBody] ProductImageVersionsRequest? request)
+    {
+        var urls = request?.Urls ?? new List<string?>();
+        if (urls.Count > ProductImageVersionService.MaxUrlsPerRequest)
+        {
+            return TooManyUrls<ProductImageLastModified>();
+        }
+
+        return Ok(ApiResponse<ProductImageLastModified>.OK(await service.GetLastModifiedAsync(urls, request?.Fresh == true)));
+    }
+
+    private BadRequestObjectResult TooManyUrls<T>() =>
+        BadRequest(ApiResponse<T>.Error(
+            $"单次最多查询 {ProductImageVersionService.MaxUrlsPerRequest} 张图片",
+            "TOO_MANY_URLS"));
 }
 
 public sealed class ProductImageVersionsRequest
 {
     public List<string?>? Urls { get; set; }
+
+    /// <summary>只对 last-modified 有效：不用 10 分钟的缓存，现查一次。</summary>
+    public bool Fresh { get; set; }
 }
 
 public sealed class ProductImageVersionsResult

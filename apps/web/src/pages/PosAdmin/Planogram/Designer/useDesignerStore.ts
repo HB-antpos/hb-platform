@@ -11,7 +11,7 @@ import type {
   ProductSpecListItemDto,
   ShelfModelDto,
 } from '../../../../types/planogram'
-import { resolvePlanogramError, type ResolvedPlanogramError } from '../planogramLogic'
+import { newerRow, resolvePlanogramError, type ResolvedPlanogramError } from '../planogramLogic'
 import {
   buildSaveInput,
   clampInt,
@@ -89,6 +89,8 @@ export interface DesignerActions {
   undo: () => void
   redo: () => void
   registerSpecs: (items: readonly ProductSpecListItemDto[]) => void
+  /** 切回本页时重新取到的方案：只更新商品资料，以及服务端按最新尺寸算的冲突 / 统计，不动正在编辑的内容。 */
+  refreshProducts: (detail: PlanogramDetailDto) => void
   setShelfModels: (models: readonly ShelfModelDto[]) => void
   setReadOnly: (readOnly: boolean) => void
   dismissStale: () => void
@@ -109,7 +111,7 @@ const COALESCE_WINDOW_MS = 1000
 function mergeSpecs(current: Record<string, ProductSpecListItemDto>, items: readonly ProductSpecListItemDto[]): Record<string, ProductSpecListItemDto> {
   if (items.length === 0) return current
   const next = { ...current }
-  for (const item of items) next[item.productCode] = item
+  for (const item of items) next[item.productCode] = newerRow(next[item.productCode], item)
   return next
 }
 
@@ -279,6 +281,17 @@ export function createDesignerStore(detail: PlanogramDetailDto, options: { readO
       registerSpecs: (items) => {
         const next = mergeSpecs(get().specs, items)
         if (next !== get().specs) set({ specs: next })
+      },
+
+      refreshProducts: (detail) => {
+        const current = get()
+        // rowVersion 不跟着换：别人刚存过新版的话，本地再保存仍要提示「已被他人更新」，也不能拿新版算的冲突配本地的内容
+        const sameVersion = detail.rowVersion === current.rowVersion
+        const fromSave = current.serverResult?.fromSave ?? false
+        set({
+          specs: mergeSpecs(current.specs, detail.productSpecs),
+          serverResult: sameVersion ? { doc: current.savedDoc, conflicts: detail.conflicts, stats: detail.stats, fromSave } : null,
+        })
       },
 
       setShelfModels: (models) => {

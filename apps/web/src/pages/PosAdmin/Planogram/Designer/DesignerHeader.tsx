@@ -1,4 +1,4 @@
-import { ArrowLeftOutlined, CloudUploadOutlined, CopyOutlined, EllipsisOutlined, FilePdfOutlined, HistoryOutlined, RedoOutlined, SaveOutlined, UndoOutlined } from '@ant-design/icons'
+import { ArrowLeftOutlined, CloudUploadOutlined, CopyOutlined, EllipsisOutlined, ExpandOutlined, FilePdfOutlined, HistoryOutlined, RedoOutlined, SaveOutlined, UndoOutlined } from '@ant-design/icons'
 import { Button, Dropdown, Tag, Tooltip } from 'antd'
 import { useTranslation } from 'react-i18next'
 import type { PlanogramListItemDto } from '../../../../types/planogram'
@@ -28,6 +28,8 @@ interface DesignerHeaderProps {
   onBack: () => void
   onUndo: () => void
   onRedo: () => void
+  /** 全屏看图（只读，谁能打开设计器谁就能用）。 */
+  onFullscreen: () => void
   onSaveAs: () => void
   onSave: () => void
   onPublish: () => void
@@ -49,12 +51,12 @@ export function StatusTag({ header }: { header: Pick<PlanogramListItemDto, 'stat
 
 /**
  * 设计器页头：返回、方案名 + 状态 / 版本标签、最后保存信息；
- * 右侧撤销 / 重做 / 另存为 / 版本 / 导出 PDF / 发布 / 保存 / 「⋯」（导出 JSON、版本、导出 PDF）。
+ * 右侧撤销 / 重做 / 全屏看图 / 另存为 / 版本 / 导出 PDF / 发布 / 保存 / 「⋯」（导出 JSON、版本、导出 PDF）。
  * 发布仅 Manage 且未归档；版本与导出 PDF 看查看权限；导出 JSON 看编辑权限。
  */
 export default function DesignerHeader(props: DesignerHeaderProps) {
   const { header, name, dirty, readOnly, canEdit, canView, canPublish, publishDisabledReason, previewing, canUndo, canRedo, saving, exportingJson } = props
-  const { onBack, onUndo, onRedo, onSaveAs, onSave, onPublish, onVersions, onExportPdf, onExportJson } = props
+  const { onBack, onUndo, onRedo, onFullscreen, onSaveAs, onSave, onPublish, onVersions, onExportPdf, onExportJson } = props
   const { t } = useTranslation()
   const title = name.trim() || t('planogram.designer.untitled')
   const status = planStatusView(header)
@@ -103,6 +105,7 @@ export default function DesignerHeader(props: DesignerHeaderProps) {
             </Tooltip>
           </>
         )}
+        {previewing ? null : <Button type="primary" ghost icon={<ExpandOutlined />} aria-haspopup="dialog" onClick={onFullscreen}>{t('planogram.designer.fullscreen.open')}</Button>}
         {canEdit && !previewing ? <Button icon={<CopyOutlined />} onClick={onSaveAs}>{t('planogram.designer.saveAs')}</Button> : null}
         {canView ? <Button icon={<HistoryOutlined />} onClick={onVersions}>{t('planogram.versions.button')}</Button> : null}
         {canView ? <Button icon={<FilePdfOutlined />} onClick={onExportPdf}>{t('planogram.export.button')}</Button> : null}
