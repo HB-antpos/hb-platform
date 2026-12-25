@@ -4,9 +4,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useTranslation } from 'react-i18next'
 import { getPlan, getPlanVersion, listPlanVersions } from '../../../../services/planogramService'
+import type { ItemPicture } from '../displayImage/displayImage'
 import { formatUpdatedAt, planogramErrorText, resolvePlanogramError } from '../planogramLogic'
 import { usePlanogramRequest } from '../usePlanogramRequest'
-import { downloadPlanogramPdf, printPlanogramPdf, waitForPrintStageReady } from './exportPlanogramPdf'
+import { downloadPlanogramPdf, PDF_CAPTURE_SCALE, printPlanogramPdf, waitForPrintStageReady } from './exportPlanogramPdf'
 import PlanogramPrintPages from './PlanogramPrintPages'
 import { loadPdfImages } from './sheetImages'
 import {
@@ -34,7 +35,7 @@ import './exportModal.css'
 
 /** 缩略图宽度（px）：把第 1 页按纸张等比缩到这个宽度。 */
 const THUMB_WIDTH = 276
-const NO_IMAGES: ReadonlyMap<string, string> = new Map()
+const NO_IMAGES: ReadonlyMap<string, ItemPicture> = new Map()
 
 interface ExportPdfModalProps {
   planGuid: string
@@ -51,7 +52,7 @@ interface ExportJob {
   model: PdfModel
   plan: PdfPlan
   options: PdfOptions
-  images: ReadonlyMap<string, string>
+  images: ReadonlyMap<string, ItemPicture>
   fileName: string
   failedImages: number
 }
@@ -131,11 +132,15 @@ export default function ExportPdfModal({ planGuid, planName, dirty = false, init
     const controller = new AbortController()
     abortRef.current = controller
     try {
-      let images: ReadonlyMap<string, string> = NO_IMAGES
+      let images: ReadonlyMap<string, ItemPicture> = NO_IMAGES
       let failedImages = 0
       if (options.board && options.images) {
         setPhase('images')
-        const result = await loadPdfImages(model.source.snapshot.products, { signal: controller.signal, onProgress: (done, total) => setProgress({ done, total }) })
+        const result = await loadPdfImages(model.source.snapshot.products, {
+          pxPerMm: plan.boardLayout.scale * PDF_CAPTURE_SCALE,
+          signal: controller.signal,
+          onProgress: (done, total) => setProgress({ done, total }),
+        })
         images = result.images
         failedImages = result.failed.length
       }

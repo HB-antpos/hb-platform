@@ -1,4 +1,5 @@
 import { renderToStaticMarkup } from 'react-dom/server'
+import type { ItemPicture } from '../displayImage/displayImage'
 import enMessages from '../planogramMessages.en.json'
 import zhMessages from '../planogramMessages.zh.json'
 import PlanogramPrintPages from './PlanogramPrintPages'
@@ -18,9 +19,9 @@ function count(haystack: string, needle: string) {
 const translate = createPdfTranslator(zhMessages as unknown as MessageTree, enMessages as unknown as MessageTree)
 const model = buildPdfModel(sourceFromDetail(fixtureDetail()))
 const options = (patch: Partial<PdfOptions> = {}): PdfOptions => ({ ...DEFAULT_PDF_OPTIONS, ...patch })
-const noImages = new Map<string, string>()
+const noImages = new Map<string, ItemPicture>()
 
-function render(patch: Partial<PdfOptions> = {}, overrides: { model?: PdfModel; images?: ReadonlyMap<string, string>; pageFilter?: (page: { pageNo: number }) => boolean } = {}) {
+function render(patch: Partial<PdfOptions> = {}, overrides: { model?: PdfModel; images?: ReadonlyMap<string, ItemPicture>; pageFilter?: (page: { pageNo: number }) => boolean } = {}) {
   const used = options(patch)
   const useModel = overrides.model ?? model
   const plan = planPdfPages(useModel, used)
@@ -77,7 +78,8 @@ assert(checklistOnly.plan.pageCount === 2 && !checklistOnly.html.includes('plano
 assert(checklistOnly.html.includes('第 1 页 / 共 2 页'), '只导清单页码从 1 开始')
 
 // ---------- 实拍图 ----------
-const images = new Map([[FIXTURE_PRODUCTS.p3.code, 'data:image/png;base64,AAAA'], [FIXTURE_PRODUCTS.p9.code, 'data:image/png;base64,BBBB']])
+const picture = (data: string): ItemPicture => ({ href: `data:image/png;base64,${data}`, whole: true, crop: null })
+const images = new Map([[FIXTURE_PRODUCTS.p3.code, picture('AAAA')], [FIXTURE_PRODUCTS.p9.code, picture('BBBB')]])
 const withImages = pagesOf(render({ images: true }, { images }).html)[0]
 // 剪刀 p3 在设计稿里出现 4 次（节 1 两次、节 2 两次），尺子 p9 1 次
 assert(count(withImages, '<image') === 5, `实拍图只画有图的商品：${count(withImages, '<image')}`)

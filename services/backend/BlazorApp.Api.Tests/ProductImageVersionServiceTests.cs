@@ -87,6 +87,97 @@ public sealed class ProductImageVersionServiceTests
     }
 
     [Fact]
+    public async Task GetLastModifiedAsync_很久没改过的也返回_文件不存在的单独列出_查不到的两边都没有()
+    {
+        var longAgo = Now.AddDays(-400);
+        var handler = new FakeCosHandler(new Dictionary<string, (HttpStatusCode, DateTimeOffset?)>
+        {
+            [$"{ShanghaiHost}/YW200/OLD.jpg"] = (HttpStatusCode.OK, longAgo),
+            [$"{ShanghaiHost}/YW200/NEW.jpg"] = (HttpStatusCode.OK, Now.AddMinutes(-5)),
+            [$"{ShanghaiHost}/YW200/GONE.jpg"] = (HttpStatusCode.NotFound, null),
+            [$"{ShanghaiHost}/YW200/BUSY.jpg"] = (HttpStatusCode.ServiceUnavailable, null),
+        });
+        var service = CreateService(handler, new MemoryCache(new MemoryCacheOptions()));
+
+        var result = await service.GetLastModifiedAsync(new[]
+        {
+            $"{ShanghaiHost}/YW200/OLD.jpg", $"{ShanghaiHost}/YW200/NEW.jpg", $"{ShanghaiHost}/YW200/GONE.jpg",
+            $"{ShanghaiHost}/YW200/GONE.jpg", $"{ShanghaiHost}/YW200/BUSY.jpg", "https://img.supplier.example.com/a.jpg", null,
+        });
+
+        Assert.Equal(
+            new Dictionary<string, string>
+            {
+                [$"{ShanghaiHost}/YW200/OLD.jpg"] = longAgo.ToUnixTimeSeconds().ToString(),
+                [$"{ShanghaiHost}/YW200/NEW.jpg"] = Now.AddMinutes(-5).ToUnixTimeSeconds().ToString(),
+            },
+            result.Versions);
+        Assert.Equal(new[] { $"{ShanghaiHost}/YW200/GONE.jpg" }, result.Missing);
+        Assert.DoesNotContain(handler.Requests.Keys, url => url.Contains("supplier.example.com"));
+
+        // 与只看 31 天的那个查询共用同一份缓存，不会对同一张图多发一次请求。
+        Assert.Equal(new[] { $"{ShanghaiHost}/YW200/NEW.jpg" }, (await service.GetRecentVersionsAsync(result.Versions.Keys)).Keys);
+        Assert.Equal(1, handler.Requests[$"{ShanghaiHost}/YW200/NEW.jpg"]);
+    }
+
+    [Fact]
+    public async Task GetLastModifiedAsync_现查时不用缓存_结果写回缓存()
+    {
+        var url = $"{ShanghaiHost}/YW200/A.jpg";
+        var objects = new Dictionary<string, (HttpStatusCode, DateTimeOffset?)> { [url] = (HttpStatusCode.OK, Now.AddDays(-100)) };
+        var handler = new FakeCosHandler(objects);
+        var controller = new ReactProductImageVersionsController(CreateService(handler, new MemoryCache(new MemoryCacheOptions())));
+        async Task<string> QueryAsync(bool fresh)
+        {
+            var ok = Assert.IsType<OkObjectResult>(await controller.GetLastModified(new ProductImageVersionsRequest { Urls = new List<string?> { url }, Fresh = fresh }));
+            return Assert.IsType<ApiResponse<ProductImageLastModified>>(ok.Value).Data!.Versions[url];
+        }
+
+        var before = await QueryAsync(fresh: false);
+        // 同名覆盖：地址没变，只有修改时间变了
+        objects[url] = (HttpStatusCode.OK, Now.AddMinutes(-1));
+
+        Assert.Equal(before, await QueryAsync(fresh: false));
+        var after = await QueryAsync(fresh: true);
+        Assert.Equal(Now.AddMinutes(-1).ToUnixTimeSeconds().ToString(), after);
+        Assert.Equal(after, await QueryAsync(fresh: false));
+        Assert.Equal(2, handler.Requests[url]);
+
+        // 现查时网络正好不通：先用几分钟内查到的，不能反过来把好好的缓存弄丢
+        objects[url] = (HttpStatusCode.ServiceUnavailable, null);
+        Assert.Equal(after, await QueryAsync(fresh: true));
+        Assert.Equal(after, await QueryAsync(fresh: false));
+        Assert.Equal(3, handler.Requests[url]);
+    }
+
+    [Fact]
+    public async Task GetLastModifiedAsync_现查失败又没有缓存_如实返回查不到_不会重复再等一次()
+    {
+        var url = $"{ShanghaiHost}/YW200/BUSY.jpg";
+        var handler = new FakeCosHandler(new Dictionary<string, (HttpStatusCode, DateTimeOffset?)> { [url] = (HttpStatusCode.ServiceUnavailable, null) });
+
+        var result = await CreateService(handler, new MemoryCache(new MemoryCacheOptions())).GetLastModifiedAsync(new[] { url }, fresh: true);
+
+        Assert.Empty(result.Versions);
+        Assert.Empty(result.Missing);
+        Assert.Equal(1, handler.Requests[url]);
+    }
+
+    [Fact]
+    public async Task Controller_修改时间查询_限制单次数量_空请求返回空结果()
+    {
+        var controller = new ReactProductImageVersionsController(CreateService(
+            new FakeCosHandler(new Dictionary<string, (HttpStatusCode, DateTimeOffset?)>()), new MemoryCache(new MemoryCacheOptions())));
+        var tooMany = Enumerable.Range(0, ProductImageVersionService.MaxUrlsPerRequest + 1).Select(i => (string?)$"{ShanghaiHost}/{i}.jpg").ToList();
+
+        Assert.IsType<BadRequestObjectResult>(await controller.GetLastModified(new ProductImageVersionsRequest { Urls = tooMany }));
+        var empty = Assert.IsType<OkObjectResult>(await controller.GetLastModified(null));
+        var payload = Assert.IsType<ApiResponse<ProductImageLastModified>>(empty.Value);
+        Assert.Empty(payload.Data!.Versions);
+        Assert.Empty(payload.Data.Missing);
+    }
+
+    [Fact]
     public async Task Controller_登录即可调用且限制单次数量()
     {
         Assert.NotNull(typeof(ReactProductImageVersionsController).GetCustomAttribute<AuthorizeAttribute>());

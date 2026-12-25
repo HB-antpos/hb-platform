@@ -635,6 +635,34 @@ namespace BlazorApp.Api.Services
             && !string.IsNullOrWhiteSpace(_settings.ImageBucketName)
             && !string.IsNullOrWhiteSpace(_settings.ImageRegion);
 
+        /// <summary>商品图片桶的公开地址前缀（以 / 结尾）；没配置齐全时为 null。</summary>
+        public string? ImageBucketBaseUrl =>
+            HasImageBucketConfiguration()
+                ? $"https://{_settings.ImageBucketName}.cos.{_settings.ImageRegion}.myqcloud.com/"
+                : null;
+
+        /// <summary>
+        /// 给浏览器直传商品图片桶用的签名。与 GetDirectUploadSignature（写主桶）分开，不影响现有调用方；
+        /// objectKey 必须由服务端生成，不能把页面传来的路径直接交进来，否则能盖掉商品原图。
+        /// </summary>
+        public DirectUploadSignature GetImageBucketUploadSignature(
+            string objectKey,
+            string contentType,
+            long expiresInSeconds
+        ) =>
+            new()
+            {
+                Url = GeneratePresignedPutUrl(
+                    objectKey,
+                    contentType,
+                    expiresInSeconds,
+                    _settings.ImageBucketName,
+                    _settings.ImageRegion
+                ),
+                ObjectKey = objectKey,
+                Headers = new Dictionary<string, string> { ["Content-Type"] = contentType },
+            };
+
         /// <summary>
         /// 服务端把一张图片写进商品图片桶，返回公开地址。与 UploadStreamAsync（写主桶）分开，不影响现有调用方。
         /// </summary>

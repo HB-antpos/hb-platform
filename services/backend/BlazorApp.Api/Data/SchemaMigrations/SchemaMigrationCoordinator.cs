@@ -168,6 +168,8 @@ internal sealed class SchemaMigrationCoordinator
     internal const string StoreLocationMigrationId = "20261222.002-store-location";
     internal const string ProductCaseCodeMigrationId = "20261223.001-product-case-code";
     internal const string FaceHitPhotoAlertMigrationId = "20261224.001-face-hit-photo-alert";
+    // 商品陈列图：陈列参数加陈列专用图、裁剪框、图片状态三列，要先于主 API 上线。
+    internal const string PlanogramDisplayImageMigrationId = "20261225.001-planogram-display-image";
     internal const string PosmMigrationId = "20260827.001-hbweb-posm-baseline";
     internal const string MobileDeviceActivationMigrationId =
         "20260831.001-mobile-device-activation";
@@ -724,6 +726,11 @@ internal sealed class SchemaMigrationCoordinator
             FaceHitPhotoAlertMigrationId,
             static (runtime, cancellationToken) =>
                 runtime.ApplyFaceHitPhotoAlertAsync(cancellationToken)
+        ),
+        new(
+            PlanogramDisplayImageMigrationId,
+            static (runtime, cancellationToken) =>
+                runtime.ApplyPlanogramDisplayImageAsync(cancellationToken)
         ),
     ];
 

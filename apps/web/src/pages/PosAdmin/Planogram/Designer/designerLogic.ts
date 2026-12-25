@@ -40,10 +40,11 @@ export const MAX_BAYS = 12
 /** 商品间距默认值（决策 #9）与输入范围。 */
 export const DEFAULT_GAP_MM = 10
 export const MAX_GAP_MM = 200
-/** 缩放范围（画布 1 mm = zoom px；100% 即 1 mm = 1 px）。 */
+/** 缩放范围（100% 即 1 mm = 1 px）。上限 400%：40 mm 宽的包装放大到 160 px，能看清包装上的字。 */
 export const MIN_ZOOM = 25
-export const MAX_ZOOM = 100
-export const ZOOM_STEP = 5
+export const MAX_ZOOM = 400
+/** 加减按钮走的固定档位；滚轮和触控板是连续缩放，不受档位限制。 */
+export const ZOOM_LEVELS: readonly number[] = [25, 33, 50, 67, 80, 100, 125, 150, 200, 300, 400]
 /** 设计器可编辑的最小页面宽度；更窄只读并提示（方案第 6 节 / 任务约定）。 */
 export const DESIGNER_MIN_EDIT_WIDTH = 1100
 
@@ -129,8 +130,42 @@ export function clampInt(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, Math.round(value)))
 }
 
+/** 缩放值保留一位小数：触控板捏合一次只变百分之零点几，取整会把低倍率时的小步长吞掉（怎么捏都不动）。显示时再取整。 */
 export function clampZoom(value: number): number {
-  return clampInt(value, MIN_ZOOM, MAX_ZOOM)
+  if (!Number.isFinite(value)) return MIN_ZOOM
+  return Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, Math.round(value * 10) / 10))
+}
+
+/** 加减按钮：跳到相邻档位。按显示出来的整数百分比比较，80.4% 显示成 80% 时按加号要到 100%，不会看起来没反应。 */
+export function nextZoomLevel(current: number, direction: 1 | -1): number {
+  const shown = Math.round(current)
+  if (direction === 1) return ZOOM_LEVELS.find((level) => level > shown) ?? MAX_ZOOM
+  return [...ZOOM_LEVELS].reverse().find((level) => level < shown) ?? MIN_ZOOM
+}
+
+const WHEEL_LINE_PX = 16
+/** 一次滚轮事件最多按这么多像素算：触控板一次几个像素，鼠标滚一格常见 100 以上，不封顶会一格跳好几倍。 */
+const WHEEL_MAX_PX = 20
+
+/** Ctrl / ⌘ + 滚轮（含触控板捏合）的连续缩放。系数 0.01 与浏览器把捏合换算成滚轮事件的比例一致，画面跟手。 */
+export function zoomByWheel(current: number, deltaY: number, deltaMode = 0): number {
+  // deltaMode 1 = 按行、2 = 按页（部分浏览器 / 鼠标）：换算成像素再封顶
+  const px = deltaMode === 0 ? deltaY : deltaY * WHEEL_LINE_PX
+  const delta = Math.min(WHEEL_MAX_PX, Math.max(-WHEEL_MAX_PX, px))
+  return clampZoom(current * Math.exp(-delta * 0.01))
+}
+
+/** 拖动时离画布边缘多近开始自动滚动，以及贴到边上时每帧滚多少（px）。 */
+const EDGE_SCROLL_ZONE_PX = 48
+const EDGE_SCROLL_MAX_PX = 14
+
+/** 拖动时的自动滚动速度（px / 帧）：负数往左 / 上，正数往右 / 下，越靠边越快；不在边缘返回 0。offset 是指针到画布起始边的距离。 */
+export function edgeScrollSpeed(offset: number, size: number): number {
+  const zone = Math.min(EDGE_SCROLL_ZONE_PX, size / 4)
+  if (offset < 0 || offset > size || zone <= 0) return 0
+  if (offset < zone) return -Math.ceil(((zone - offset) / zone) * EDGE_SCROLL_MAX_PX)
+  if (offset > size - zone) return Math.ceil(((offset - size + zone) / zone) * EDGE_SCROLL_MAX_PX)
+  return 0
 }
 
 // ---------------------------------------------------------------------------
@@ -281,6 +316,24 @@ export function conflictLocateList(conflicts: readonly Pick<ConflictDto, 'itemGu
     .filter((item) => errorGuids.has(item.guid))
     .sort((a, b) => a.bayIndex - b.bayIndex || a.holeRow - b.holeRow || a.holeCol - b.holeCol)
     .map((item) => item.guid)
+}
+
+/** 一件商品的包装在画布上占的范围（px）。 */
+export interface ItemBox {
+  guid: string
+  left: number
+  top: number
+  right: number
+  bottom: number
+}
+
+/** 画布可视区域里（四周多算 margin）有哪些商品。 */
+export function boxesInView(boxes: readonly ItemBox[], view: Pick<Element, 'scrollLeft' | 'scrollTop' | 'clientWidth' | 'clientHeight'>, margin: number): Set<string> {
+  const left = view.scrollLeft - margin
+  const top = view.scrollTop - margin
+  const right = view.scrollLeft + view.clientWidth + margin
+  const bottom = view.scrollTop + view.clientHeight + margin
+  return new Set(boxes.filter((box) => box.right >= left && box.left <= right && box.bottom >= top && box.top <= bottom).map((box) => box.guid))
 }
 
 /** 下一个要定位的条目：当前选中的不在列表里就取第一个，在列表里就取它后面一个（循环）。 */
@@ -631,7 +684,8 @@ export function estimateTextWidth(text: string, fontPx: number): number {
 
 /** 货号后四位 + 每钩挂数，画在商品包装底部（设计稿「1211·×15」）。 */
 export function itemFootLabel(code: string, qty: number): string {
-  return `${code.slice(-4)}·×${qty}`
+  // HB205-107 这类货号截出来是「-107」：开头的横杠没有信息，还占窄包装的宽度
+  return `${code.slice(-4).replace(/^[^0-9A-Za-z]+/, '')}·×${qty}`
 }
 
 /** 打印版（设计稿 print 模式「1211 ×15」）：中间是空格，不带间隔点。 */

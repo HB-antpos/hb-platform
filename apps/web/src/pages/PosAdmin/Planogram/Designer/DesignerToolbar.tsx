@@ -1,56 +1,38 @@
-import { CheckCircleOutlined, ExpandOutlined, MinusOutlined, PlusOutlined, WarningOutlined } from '@ant-design/icons'
+import { CheckCircleOutlined, WarningOutlined } from '@ant-design/icons'
 import { Button, Checkbox, Segmented, Select } from 'antd'
 import { useTranslation } from 'react-i18next'
 import type { ShelfModelDto } from '../../../../types/planogram'
-import type { CanvasSnapMode } from './BoardCanvas'
-import { MAX_BAYS, MAX_ZOOM, MIN_BAYS, MIN_ZOOM } from './designerLogic'
-
-/** 数字步进器：减号 / 当前值 / 加号，到头时对应按钮禁用。 */
-function Stepper({ value, label, display, min, max, disabled, onChange, step = 1 }: {
-  value: number
-  label: string
-  display: string
-  min: number
-  max: number
-  disabled?: boolean
-  onChange: (value: number) => void
-  step?: number
-}) {
-  const { t } = useTranslation()
-  return (
-    <span className="planogram-designer-stepper" role="group" aria-label={label}>
-      <button type="button" disabled={disabled || value <= min} aria-label={t('planogram.designer.decrease', { name: label })} onClick={() => onChange(Math.max(min, value - step))}><MinusOutlined aria-hidden="true" /></button>
-      <output aria-live="polite">{display}</output>
-      <button type="button" disabled={disabled || value >= max} aria-label={t('planogram.designer.increase', { name: label })} onClick={() => onChange(Math.min(max, value + step))}><PlusOutlined aria-hidden="true" /></button>
-    </span>
-  )
-}
+import type { CanvasSnapMode, FitMode } from './BoardCanvas'
+import { MAX_BAYS, MIN_BAYS } from './designerLogic'
+import { FitButtons, Stepper, ZoomStepper } from './ZoomControls'
 
 interface DesignerToolbarProps {
   shelfModels: readonly ShelfModelDto[]
   shelfModelGuid: string
   bayCount: number
   zoom: number
+  fitMode: FitMode | null
   showHoles: boolean
   showRulers: boolean
   showTags: boolean
   /** 商品方块里显示商品图（每次打开设计器都是开，不记忆）。 */
   showImages: boolean
+  showCodes: boolean
   snapMode: CanvasSnapMode
   conflictCount: number
   readOnly: boolean
   onShelfChange: (guid: string) => void
   onBayCountChange: (count: number) => void
-  onZoomChange: (zoom: number) => void
-  onFit: () => void
-  onToggle: (key: 'holes' | 'rulers' | 'tags' | 'images', value: boolean) => void
+  onZoomStep: (direction: 1 | -1) => void
+  onFit: (mode: FitMode) => void
+  onToggle: (key: 'holes' | 'rulers' | 'tags' | 'images' | 'codes', value: boolean) => void
   onSnapChange: (mode: CanvasSnapMode) => void
   onLocate: () => void
 }
 
 /** 工具栏：货架型号 / 节数 / 缩放 / 显示开关 / 吸附方式 / 冲突定位。切换货架或减少节数不会自动挪动商品，只会重新校验并标红。 */
 export default function DesignerToolbar(props: DesignerToolbarProps) {
-  const { shelfModels, shelfModelGuid, bayCount, zoom, showHoles, showRulers, showTags, showImages, snapMode, conflictCount, readOnly } = props
+  const { shelfModels, shelfModelGuid, bayCount, zoom, fitMode, showHoles, showRulers, showTags, showImages, showCodes, snapMode, conflictCount, readOnly } = props
   const { t } = useTranslation()
   return (
     <div className="planogram-designer-toolbar" role="toolbar" aria-label={t('planogram.designer.toolbar.aria')}>
@@ -64,17 +46,19 @@ export default function DesignerToolbar(props: DesignerToolbarProps) {
         options={shelfModels.map((model) => ({ value: model.guid, label: model.isActive ? model.name : t('planogram.designer.toolbar.shelfInactive', { name: model.name }) }))}
       />
       <span className="planogram-designer-toolbar-label">{t('planogram.designer.toolbar.bays')}</span>
-      <Stepper value={bayCount} label={t('planogram.designer.toolbar.bays')} display={String(bayCount)} min={MIN_BAYS} max={MAX_BAYS} disabled={readOnly} onChange={props.onBayCountChange} />
+      <Stepper value={bayCount} label={t('planogram.designer.toolbar.bays')} display={String(bayCount)} min={MIN_BAYS} max={MAX_BAYS} disabled={readOnly} onStep={(direction) => props.onBayCountChange(bayCount + direction)} />
       <span className="planogram-designer-vsep" aria-hidden="true" />
       <span className="planogram-designer-toolbar-label">{t('planogram.designer.toolbar.zoom')}</span>
-      <Stepper value={zoom} label={t('planogram.designer.toolbar.zoom')} display={`${zoom}%`} min={MIN_ZOOM} max={MAX_ZOOM} step={5} onChange={props.onZoomChange} />
-      <Button size="small" type="text" icon={<ExpandOutlined />} onClick={props.onFit}>{t('planogram.designer.toolbar.fit')}</Button>
+      <ZoomStepper zoom={zoom} onStep={props.onZoomStep} />
+      <span className="planogram-designer-toolbar-label">{t('planogram.designer.toolbar.fit')}</span>
+      <FitButtons fitMode={fitMode} onFit={props.onFit} />
       <span className="planogram-designer-vsep" aria-hidden="true" />
       <span className="planogram-designer-toolbar-label">{t('planogram.designer.toolbar.show')}</span>
       <Checkbox checked={showHoles} onChange={(event) => props.onToggle('holes', event.target.checked)}>{t('planogram.designer.toolbar.holes')}</Checkbox>
       <Checkbox checked={showRulers} onChange={(event) => props.onToggle('rulers', event.target.checked)}>{t('planogram.designer.toolbar.rulers')}</Checkbox>
       <Checkbox checked={showTags} onChange={(event) => props.onToggle('tags', event.target.checked)}>{t('planogram.designer.toolbar.tags')}</Checkbox>
       <Checkbox checked={showImages} onChange={(event) => props.onToggle('images', event.target.checked)}>{t('planogram.designer.toolbar.images')}</Checkbox>
+      <Checkbox checked={showCodes} onChange={(event) => props.onToggle('codes', event.target.checked)}>{t('planogram.designer.toolbar.codes')}</Checkbox>
       <span className="planogram-designer-vsep" aria-hidden="true" />
       <span className="planogram-designer-toolbar-label">{t('planogram.designer.toolbar.snap')}</span>
       <Segmented<CanvasSnapMode>

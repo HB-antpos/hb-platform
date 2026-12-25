@@ -14,10 +14,13 @@ import {
   hookFormToInput,
   hookToFormValues,
   hookToggleInput,
+  imageReviewPath,
   listHookQty,
+  newerRow,
   parseIsoAsUtc,
   parsePlanogramSearch,
   PLANOGRAM_DESIGNER_PATTERN,
+  PLANOGRAM_PATH,
   planogramDesignerPath,
   planogramErrorText,
   resolvePlanogramError,
@@ -60,7 +63,15 @@ assertEqual(serializePlanogramQuery({ tab: 'plans', view: 'hook' }), '', '陈列
 assertEqual(serializePlanogramQuery({ tab: 'specs', view: 'hook' }), 'tab=specs', '商品参数页签不带 view')
 assertEqual(serializePlanogramQuery({ tab: 'models', view: 'shelf' }), 'tab=models', '货架型号子页是默认，不带 view')
 assertEqual(serializePlanogramQuery({ tab: 'models', view: 'hook' }), 'tab=models&view=hook', '挂钩型号')
-for (const query of [{ tab: 'models', view: 'hook' }, { tab: 'models', view: 'shelf' }, { tab: 'specs', view: 'shelf' }, { tab: 'plans', view: 'shelf' }] as const) {
+assertDeepEqual(parsePlanogramSearch('?tab=specs&view=images'), { tab: 'specs', view: 'shelf', review: { filter: 'all', usedOnly: false } }, '图片校对视图：默认看全部')
+assertDeepEqual(parsePlanogramSearch('?tab=specs&view=images&image=x&used=yes'), { tab: 'specs', view: 'shelf', review: { filter: 'all', usedOnly: false } }, '图片校对的未知筛选回到默认')
+assertDeepEqual(parsePlanogramSearch('?tab=plans&view=images&image=pending'), { tab: 'plans', view: 'shelf' }, '别的页签不理会图片校对参数')
+assertEqual(serializePlanogramQuery({ tab: 'plans', view: 'shelf', review: { filter: 'pending', usedOnly: true } }), '', '切到别的页签后地址栏不留图片校对参数')
+assertEqual(imageReviewPath({ filter: 'pending', usedOnly: true }), `${PLANOGRAM_PATH}?tab=specs&view=images&image=pending&used=1`, '设计器跳到图片校对的地址')
+for (const query of [
+  { tab: 'models', view: 'hook' }, { tab: 'models', view: 'shelf' }, { tab: 'specs', view: 'shelf' }, { tab: 'plans', view: 'shelf' },
+  { tab: 'specs', view: 'shelf', review: { filter: 'all', usedOnly: false } }, { tab: 'specs', view: 'shelf', review: { filter: 'replace', usedOnly: true } },
+] as const) {
   assertDeepEqual(parsePlanogramSearch(serializePlanogramQuery(query)), query, '序列化再解析应还原')
 }
 
@@ -303,9 +314,25 @@ for (const [code, key] of [
   ['PLANOGRAM_STALE', 'planogram.errors.stale'],
   ['PLANOGRAM_ARCHIVED', 'planogram.errors.archived'],
   ['PLANOGRAM_NOT_DELETABLE', 'planogram.errors.notDeletable'],
+  ['PLANOGRAM_IMAGE_STALE', 'planogram.errors.imageStale'],
 ] as const) {
   const resolved = resolvePlanogramError({ status: 400, payload: { errorCode: code, message: '服务端中文' } })
   assert(resolved.kind === 'error' && resolved.key === key && resolved.code === code, `${code} → ${key}`)
 }
+
+// 同一个商品的两份资料留更新的那份：保存之前就发出去的查询，后到也不能把刚保存的盖回去
+const rowAt = (updatedAt: string | null, hasSpec = true) => ({ productCode: 'P', hasSpec, updatedAt }) as ProductSpecListItemDto
+const savedRow = rowAt('2026-12-25T03:00:00Z')
+for (const [incoming, takes, message] of [
+  [rowAt('2026-12-25T03:00:01Z'), true, '更新的换掉旧的'],
+  [rowAt('2026-12-25T02:59:59Z'), false, '更旧的不换'],
+  [rowAt('2026-12-25T03:00:00Z'), true, '一样新用后到的'],
+  [rowAt(null), false, '有参数却没有时间的是很早的资料'],
+  [rowAt(null, false), true, '参数已经被清除'],
+] as const) {
+  assertEqual(newerRow(savedRow, incoming), takes ? incoming : savedRow, message)
+}
+assertEqual(newerRow(undefined, savedRow), savedRow, '手里没有就用新到的')
+assertEqual(newerRow(rowAt(null), savedRow), savedRow, '手里的没有时间就用新到的')
 
 console.log('planogramLogic.test: ok')

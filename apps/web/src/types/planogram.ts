@@ -120,6 +120,65 @@ export interface ProductDisplaySpecDto {
   hookQtyOverrides: Record<string, number>
   source: PlanogramSpecSource
   notes?: string | null
+  /** 陈列专用图地址；空 = 用商品原图。 */
+  displayImageUrl?: string | null
+  /** 裁剪框；待校对时没有，需换图时只有图片地址、修改时间和原因。 */
+  imageCrop?: ProductImageCropDto | null
+  /** 缺省按待校对。 */
+  imageStatus?: ProductImageStatus
+}
+
+/** 图片状态：0 待校对 / 1 已确认 / 2 需换图。只有「已确认」的裁剪框才用于画布和 PDF。 */
+export type ProductImageStatus = 0 | 1 | 2
+export const PRODUCT_IMAGE_PENDING: ProductImageStatus = 0
+export const PRODUCT_IMAGE_CONFIRMED: ProductImageStatus = 1
+export const PRODUCT_IMAGE_NEEDS_REPLACEMENT: ProductImageStatus = 2
+
+/**
+ * 裁剪框：坐标是占整张图宽高的比例（0～1），以摆正后的图为准；rotation 是裁剪之后再顺时针转多少度。
+ * sourceUrl / sourceVersion 记着框是照着哪张图画的，和现在的图对不上时框就不再生效（判断见 displayImage/displayImage.ts）。
+ */
+export interface ProductImageCropDto {
+  sourceUrl?: string | null
+  /** 画框时那张图在存储桶里的修改时间（Unix 秒）；查不到时为空，之后只比地址。 */
+  sourceVersion?: string | null
+  naturalWidth?: number | null
+  naturalHeight?: number | null
+  x?: number | null
+  y?: number | null
+  width?: number | null
+  height?: number | null
+  rotation?: number
+  /** 需换图的原因。 */
+  note?: string | null
+}
+
+/** 保存单个商品的图片设置：给的就是保存后的全部内容，displayImageUrl 为空 = 不用陈列专用图。 */
+export interface ProductImageSettingsInput {
+  displayImageUrl: string | null
+  imageCrop: ProductImageCropDto | null
+  imageStatus: ProductImageStatus
+  /** 列表行上的 imageRevision 原样带回：和现在的对不上，说明图片刚在别处改过，后端不会保存。 */
+  imageRevision: string | null
+}
+
+/** 批量保存的一项：只确认框或标记状态，不会动已经上传的陈列专用图。 */
+export interface ProductImageBatchItemInput {
+  productCode: string
+  imageCrop: ProductImageCropDto | null
+  imageStatus: ProductImageStatus
+  /** 同 ProductImageSettingsInput.imageRevision；有一个对不上就整批不保存。 */
+  imageRevision: string | null
+}
+
+/** 一次批量保存最多的商品数，与后端 MaxImageBatchItems 一致。 */
+export const PRODUCT_IMAGE_BATCH_MAX = 500
+
+/** 上传陈列专用图的签名：PUT 到 uploadUrl（请求头照 headers 带），成功后把 imageUrl 填进 displayImageUrl。 */
+export interface DisplayImageUploadSignature {
+  uploadUrl: string
+  imageUrl: string
+  headers: Record<string, string>
 }
 
 /** 商品陈列参数列表行（联 Product）。 */
@@ -140,6 +199,8 @@ export interface ProductSpecListItemDto {
   hasSpec: boolean
   referencedPlanCount: number
   spec?: ProductDisplaySpecDto | null
+  /** 图片设置的版本标记，只跟图片状态、陈列专用图和裁剪框走；没有陈列参数的商品没有。 */
+  imageRevision?: string | null
   updatedAt?: string | null
   updatedBy?: string | null
 }
@@ -184,6 +245,12 @@ export interface ProductSpecScopeFilter {
 export interface ProductSpecListQuery extends ProductSpecScopeFilter {
   keyword?: string
   status: ProductSpecStatusFilter
+  /** 只看某种图片状态的；没有陈列参数的商品不算待校对。 */
+  imageStatus?: ProductImageStatus
+  /** 只看方案里用到的商品（归档方案也算）。 */
+  usedInPlansOnly?: boolean
+  /** 按货号排，同系列挨在一起；默认按内部商品编码排（编码是随机的）。 */
+  sortByItemNumber?: boolean
   page: number
   pageSize: number
 }

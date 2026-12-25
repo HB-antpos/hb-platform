@@ -1,13 +1,17 @@
-import { ColumnWidthOutlined, CopyOutlined, DeleteOutlined, QuestionCircleOutlined } from '@ant-design/icons'
+import { ColumnWidthOutlined, CopyOutlined, DeleteOutlined, QuestionCircleOutlined, ScissorOutlined } from '@ant-design/icons'
 import { Alert, Button, Input, InputNumber, Select, Tooltip } from 'antd'
-import { useTranslation } from 'react-i18next'
+import { Trans, useTranslation } from 'react-i18next'
 import ProductListImage from '../../../../components/ProductListImage'
 import type { HookModelDto, ProductSpecListItemDto } from '../../../../types/planogram'
+import type { DisplayImageState } from '../displayImage/displayImage'
+import type { DisplayImages } from '../displayImage/useDisplayImages'
 import { boardSize } from '../engine/holeGrid'
 import { resolveHookQty } from '../engine/hookQty'
-import { formatNumber } from '../planogramLogic'
+import { formatNumber, type ImageReviewFilter } from '../planogramLogic'
 import { conflictText, type ConflictTextEnv } from './conflictText'
-import { MAX_BAYS, MAX_GAP_MM, productColor, type DesignerItem, type Slot } from './designerLogic'
+import CroppedThumb from './CroppedThumb'
+import { MAX_BAYS, MAX_GAP_MM, nextLocateGuid, productColor, sortChecklistItems, type DesignerItem, type Slot } from './designerLogic'
+import { CollapseButton, type SidePanel } from './SidePanels'
 import type { DesignerLayout } from './useDesignerLayout'
 import { useDesignerStore } from './useDesignerStore'
 
@@ -15,10 +19,19 @@ interface InspectorPanelProps {
   layout: DesignerLayout
   readOnly: boolean
   language: string
+  /** 收起后面板只是隐藏，不卸载：输入到一半的内容还在。 */
+  collapsed: boolean
+  onToggle: (panel: SidePanel) => void
   onCopyRight: () => void
   onDistribute: () => void
   onRemove: () => void
   onLocate: (guid: string) => void
+  /** 方案里各商品的陈列图。 */
+  displayImages: DisplayImages
+  /** 能不能改图片：看编辑权限，不看方案是不是只读——图片跟着商品走，不属于方案内容。 */
+  canEditImages: boolean
+  onAdjustImage: (productCode: string) => void
+  onReviewImages: (filter: ImageReviewFilter) => void
 }
 
 function productName(info: ProductSpecListItemDto | undefined, code: string, language: string): string {
@@ -36,8 +49,57 @@ function Stat({ value, label, tone }: { value: string; label: string; tone?: 'da
   )
 }
 
+interface ImageProgressProps {
+  items: readonly DesignerItem[]
+  displayImages: DisplayImages
+  selectedGuid: string | null
+  canEdit: boolean
+  onLocate: (guid: string) => void
+  onReview: (filter: ImageReviewFilter) => void
+}
+
+/** 这个方案的图片校对到哪了，按不同商品数计；没有图片的也算待校对。 */
+function ImageProgress({ items, displayImages, selectedGuid, canEdit, onLocate, onReview }: ImageProgressProps) {
+  const { t } = useTranslation()
+  if (displayImages.size === 0) return null
+  const states = [...displayImages.values()].map((image) => image.state)
+  const count = (...wanted: DisplayImageState[]) => states.filter((state) => wanted.includes(state)).length
+  const pending = count('pending', 'none')
+  const replace = count('replace')
+  const changed = count('changed')
+  // 「图片已更换」在校对页里没有单独的筛选：直接在画布上一个个找过去，每个商品只停一次
+  const locateChanged = () => {
+    const codes = new Set<string>()
+    const guids = sortChecklistItems(items).filter((item) => {
+      if (displayImages.get(item.productCode)?.state !== 'changed' || codes.has(item.productCode)) return false
+      codes.add(item.productCode)
+      return true
+    }).map((item) => item.guid)
+    const next = nextLocateGuid(guids, selectedGuid)
+    if (next) onLocate(next)
+  }
+  return (
+    <div className="planogram-designer-image-progress">
+      <span><Trans i18nKey="planogram.designer.images.confirmed" values={{ count: count('confirmed') }} components={{ b: <b /> }} /></span>
+      {pending > 0 ? <span><Trans i18nKey="planogram.designer.images.pending" values={{ count: pending }} components={{ b: <b className="is-todo" /> }} /></span> : null}
+      {replace > 0 ? <span><Trans i18nKey="planogram.designer.images.replace" values={{ count: replace }} components={{ b: <b className="is-todo" /> }} /></span> : null}
+      {changed > 0 ? (
+        <Tooltip title={t('planogram.designer.images.changedTip')}>
+          <Button type="link" size="small" className="planogram-inline-link" onClick={locateChanged}>{t('planogram.designer.images.changed', { count: changed })}</Button>
+        </Tooltip>
+      ) : null}
+      {canEdit && pending + replace > 0 ? (
+        <Button type="link" size="small" className="planogram-inline-link planogram-designer-image-review" onClick={() => onReview(pending > 0 ? 'pending' : 'replace')}>
+          {t('planogram.designer.images.review')}
+        </Button>
+      ) : null}
+    </div>
+  )
+}
+
 /** 右栏：选中项属性 / 方案信息 / 统计与冲突清单。所有数字输入都是受控的，改动走 store（一次操作一个撤销快照）。 */
-export default function InspectorPanel({ layout, readOnly, language, onCopyRight, onDistribute, onRemove, onLocate }: InspectorPanelProps) {
+export default function InspectorPanel(props: InspectorPanelProps) {
+  const { layout, readOnly, language, collapsed, onToggle, onCopyRight, onDistribute, onRemove, onLocate, displayImages, canEditImages, onAdjustImage, onReviewImages } = props
   const { t } = useTranslation()
   const specs = useDesignerStore((state) => state.specs)
   const hooks = useDesignerStore((state) => state.hooks)
@@ -83,16 +145,17 @@ export default function InspectorPanel({ layout, readOnly, language, onCopyRight
           : t('planogram.designer.hookOptionInactive', { name: candidate.name }),
       }))
     const qtyAuto = resolved?.effective ?? 0
+    const uncropped = info?.productImage ? (
+      <ProductListImage src={info.productImage} size={38} radius={6} />
+    ) : (
+      <div className="planogram-designer-thumb" style={{ width: 38, height: 38, background: productColor(item.productCode) }}>
+        {productName(info, item.productCode, language).slice(0, 2)}
+      </div>
+    )
     return (
       <>
         <div className="planogram-designer-selected-head">
-          {info?.productImage ? (
-            <ProductListImage src={info.productImage} size={38} radius={6} />
-          ) : (
-            <div className="planogram-designer-thumb" style={{ width: 38, height: 38, background: productColor(item.productCode) }}>
-              {productName(info, item.productCode, language).slice(0, 2)}
-            </div>
-          )}
+          <CroppedThumb key={item.productCode} image={displayImages.get(item.productCode)} maxWidth={52} maxHeight={132} fallback={uncropped} />
           <div className="planogram-designer-selected-text">
             <div className="planogram-designer-selected-name">{productName(info, item.productCode, language)}</div>
             <div className="planogram-muted-text planogram-small planogram-mono">
@@ -102,6 +165,9 @@ export default function InspectorPanel({ layout, readOnly, language, onCopyRight
               <div className="planogram-muted-text planogram-small">
                 {t('planogram.designer.inspector.package', { w: formatNumber(spec.widthMm), h: formatNumber(spec.heightMm), t: formatNumber(spec.depthMm) })}
               </div>
+            ) : null}
+            {spec && canEditImages ? (
+              <Button size="small" icon={<ScissorOutlined />} className="planogram-designer-adjust-image" onClick={() => onAdjustImage(item.productCode)}>{t('planogram.designer.images.adjust')}</Button>
             ) : null}
           </div>
         </div>
@@ -197,11 +263,14 @@ export default function InspectorPanel({ layout, readOnly, language, onCopyRight
   }).filter((row): row is { guid: string; name: string; text: string; at: string } => row !== null)
 
   return (
-    <div className="planogram-designer-right">
+    <div className="planogram-designer-right" hidden={collapsed}>
       <section className="planogram-designer-card-box" aria-label={t('planogram.designer.inspector.selected')}>
         <h3>
           {t('planogram.designer.inspector.selected')}
-          {item ? <span className="planogram-muted-text planogram-small">{t('planogram.designer.inspector.at', { bay: item.bayIndex, col: item.holeCol, row: item.holeRow })}</span> : null}
+          <span className="planogram-designer-right-end">
+            {item ? <span className="planogram-muted-text planogram-small">{t('planogram.designer.inspector.at', { bay: item.bayIndex, col: item.holeCol, row: item.holeRow })}</span> : null}
+            <CollapseButton panel="inspector" onToggle={onToggle} />
+          </span>
         </h3>
         {renderSelected()}
       </section>
@@ -263,6 +332,7 @@ export default function InspectorPanel({ layout, readOnly, language, onCopyRight
           <Stat value={String(stats.conflictCount)} label={t('planogram.designer.stats.conflicts')} tone={stats.conflictCount > 0 ? 'danger' : undefined} />
           <Stat value={`$${formatNumber(stats.retailValue)}`} label={t('planogram.designer.stats.value')} />
         </div>
+        <ImageProgress items={doc.items} displayImages={displayImages} selectedGuid={selectedGuid} canEdit={canEditImages} onLocate={onLocate} onReview={onReviewImages} />
         {ctx && conflicts.some((entry) => entry.severity === 'warn') ? (
           <div className="planogram-field-note planogram-warn-text">{t('planogram.designer.stats.warnCount', { count: new Set(conflicts.filter((entry) => entry.severity === 'warn').map((entry) => entry.itemGuid)).size })}</div>
         ) : null}

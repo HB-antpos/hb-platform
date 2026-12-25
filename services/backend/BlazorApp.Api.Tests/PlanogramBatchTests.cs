@@ -1482,7 +1482,7 @@ public sealed class PlanogramBatchTests : IDisposable
 
         // 列表动作把重复键数组交给过滤：空值被忽略。
         var list = await controller.ListProductSpecs(
-            null, null, new[] { "W-ROOT", "" }, "200", null, null, new[] { "A" }, 1, 20, default);
+            null, null, new[] { "W-ROOT", "" }, "200", null, null, new[] { "A" }, null, null, 1, 20, default);
         var page = Assert.IsType<ApiResponse<PagedResult<ProductSpecListItemDto>>>(Assert.IsType<OkObjectResult>(list).Value);
         Assert.Equal(new[] { "P100" }, page.Data!.Items!.Select(item => item.ProductCode));
     }
@@ -1605,6 +1605,7 @@ public sealed class PlanogramBatchHttpTests : IDisposable
                     services.AddSingleton<IPlanogramModelService>(models);
                     services.AddSingleton<IProductDisplaySpecService>(specs);
                     services.AddSingleton<IPlanogramPlanService>(plans);
+                    services.AddSingleton(PlanogramImageTests.DisplayImages());
                     services.AddAuthentication("Test").AddScheme<AuthenticationSchemeOptions, HeaderAuthHandler>("Test", _ => { });
                     services.AddAuthorization();
                     services.AddSingleton<IAuthorizationPolicyProvider, PermissionPolicyProvider>();
@@ -1801,6 +1802,54 @@ public sealed class PlanogramBatchHttpTests : IDisposable
         Assert.Equal(HttpStatusCode.OK, result.Status);
         var data = result.Body.GetProperty("data");
         Assert.Equal((1, 1), (data.GetProperty("matched").GetInt32(), data.GetProperty("willCreate").GetInt32())); // 仅 P100
+    }
+
+    [Fact]
+    public async Task 图片设置_三个接口都要编辑权限_路由互不抢占_列表能按图片状态和方案里用到的筛选()
+    {
+        _db.Insertable(PlanogramBatchCatalog.Spec("P100")).ExecuteCommand();
+        _db.Insertable(PlanogramBatchCatalog.Spec("P101")).ExecuteCommand();
+        const string crop = """{"sourceUrl":"https://x/a.jpg","sourceVersion":null,"naturalWidth":500,"naturalHeight":500,"x":0.1,"y":2e-1,"width":0.5,"height":0.5,"rotation":0}""";
+        // 版本标记和页面一样从列表接口拿；两个商品都还没动过图片，标记相同。
+        var listed = (await SendAsync(HttpMethod.Get, "/product-specs?imageStatus=0", Viewer)).Body;
+        var revision = listed.GetProperty("data").GetProperty("items")[0].GetProperty("imageRevision").GetString();
+        var requests = new[]
+        {
+            (Method: HttpMethod.Put, Path: "/product-specs/P100/image", Body: $$"""{"imageStatus":1,"imageRevision":"{{revision}}","imageCrop":{{crop}}}"""),
+            (Method: HttpMethod.Post, Path: "/product-specs/images/batch",
+                Body: $$$"""{"items":[{"productCode":"P101","imageStatus":2,"imageRevision":"{{{revision}}}","imageCrop":{"note":"打不开"}}]}"""),
+            (Method: HttpMethod.Post, Path: "/display-images/upload-signature", Body: """{"contentType":"image/jpeg","fileSize":1024}"""),
+        };
+        foreach (var (method, path, body) in requests)
+        {
+            Assert.Equal(HttpStatusCode.Unauthorized, (await SendAsync(method, path, null, body)).Status);
+            Assert.Equal(HttpStatusCode.Forbidden, (await SendAsync(method, path, Viewer, body)).Status);
+            var allowed = await SendAsync(method, path, Editor, body);
+            Assert.True(allowed.Status == HttpStatusCode.OK, $"{path}: {allowed.Body}");
+        }
+
+        var saved = await _db.Queryable<ProductDisplaySpec>().OrderBy(spec => spec.ProductCode).ToListAsync();
+        Assert.Equal(new[] { 1, 2 }, saved.Select(spec => (int)spec.ImageStatus));
+        Assert.Equal("user-edit.name", saved[0].UpdatedBy);
+        Assert.Contains("\"y\":0.2,", saved[0].ImageCropJson); // 科学计数法也能读
+
+        // 同一份请求再发一次：版本标记已经旧了，返回 400、专门的错误码和现在的行。
+        foreach (var (method, path, body) in requests.Take(2))
+        {
+            var again = await SendAsync(method, path, Editor, body);
+            Assert.Equal((HttpStatusCode.BadRequest, PlanogramErrorCodes.ImageStale), (again.Status, ErrorCode(again.Body)));
+            var row = again.Body.GetProperty("details")[0];
+            Assert.NotEqual(0, row.GetProperty("spec").GetProperty("imageStatus").GetInt32());
+            Assert.NotEqual(revision, row.GetProperty("imageRevision").GetString());
+        }
+
+        _db.Insertable(new PlanogramItem { PlanogramGuid = "plan-1", ProductCode = "P101", HookModelGuid = "h", HoleCol = 1, HoleRow = 1 }).ExecuteCommand();
+        Assert.Equal(new[] { "P100" }, Codes((await SendAsync(HttpMethod.Get, "/product-specs?imageStatus=1", Viewer)).Body));
+        Assert.Equal(new[] { "P101" }, Codes((await SendAsync(HttpMethod.Get, "/product-specs?usedInPlansOnly=true", Viewer)).Body));
+        var invalid = await SendAsync(HttpMethod.Get, "/product-specs?imageStatus=9", Viewer);
+        Assert.Equal((HttpStatusCode.BadRequest, "imageStatus"), (invalid.Status, DetailFields(invalid.Body).Single()));
+        // 空请求体按空对象处理，得到明确的业务错误而不是 500。
+        Assert.Equal(PlanogramErrorCodes.BatchEmpty, ErrorCode((await SendAsync(HttpMethod.Post, "/product-specs/images/batch", Editor, "{}")).Body));
     }
 
     [Fact]
@@ -2064,6 +2113,131 @@ public sealed class PlanogramBatchSqlServerTests
         Assert.Equal((1199, 1), (retried.Data!.Updated, retried.Data.Skipped));
     }
 
+    [PlanogramSqlServerFact]
+    public async Task SQLServer_图片设置的迁移可重复执行_已有数据取默认值_旧版写法的插入不受影响()
+    {
+        await using var database = await IsolatedDatabase.CreateAsync();
+        // 旧版主 API 的 INSERT 不带新列：必须能写进去，状态取默认的「待校对」。
+        await database.ExecuteAsync(
+            "INSERT INTO [dbo].[ProductDisplaySpec] ([ProductCode],[WidthMm],[HeightMm],[DepthMm],[CreatedAt]) VALUES (N'P100', 1, 2, 3, SYSUTCDATETIME());");
+        await database.ExecuteAsync(Data.SchemaMigrations.PlanogramDisplayImageSchema.ApplySql);
+        await database.ExecuteAsync(Data.SchemaMigrations.PlanogramDisplayImageSchema.VerifySql);
+        // 建表迁移的只读门禁也要继续通过：多出来的列不算不符。
+        await database.ExecuteAsync(Data.SchemaMigrations.PlanogramSchema.VerifySql);
+
+        using var db = database.CreateClient();
+        var spec = db.Queryable<ProductDisplaySpec>().First();
+        Assert.Equal((0, null, null), ((int)spec.ImageStatus, spec.ImageCropJson, spec.DisplayImageUrl));
+
+        // 列被改短、默认值被删掉都要拦下来。
+        await database.ExecuteAsync("ALTER TABLE [dbo].[ProductDisplaySpec] DROP CONSTRAINT [DF_ProductDisplaySpec_ImageStatus];");
+        Assert.Equal(54447, (await Assert.ThrowsAsync<SqlException>(
+            () => database.ExecuteAsync(Data.SchemaMigrations.PlanogramDisplayImageSchema.VerifySql))).Number);
+        await database.ExecuteAsync("ALTER TABLE [dbo].[ProductDisplaySpec] ALTER COLUMN [ImageCropJson] nvarchar(1000) NULL;");
+        Assert.Equal(54446, (await Assert.ThrowsAsync<SqlException>(
+            () => database.ExecuteAsync(Data.SchemaMigrations.PlanogramDisplayImageSchema.VerifySql))).Number);
+    }
+
+    [PlanogramSqlServerFact]
+    public async Task SQLServer_图片设置_500个一次保存_筛选_清空_保存尺寸不冲掉裁剪框()
+    {
+        await using var database = await IsolatedDatabase.CreateAsync();
+        using var db = database.CreateClient();
+        var specs = new ProductDisplaySpecService(db, new FixedTime(Now), PlanogramImageTests.DisplayImages());
+        var codes = Enumerable.Range(1, 500).Select(i => $"Z{i:D4}").ToList();
+        db.Insertable(codes.Select(code => new Product { ProductCode = code, ProductName = "测试 " + code }).ToList()).PageSize(100).ExecuteCommand();
+        db.Insertable(codes.Select(code => PlanogramBatchCatalog.Spec(code)).ToList()).PageSize(100).ExecuteCommand();
+        db.Insertable(new PlanogramItem { PlanogramGuid = "plan-1", ProductCode = "Z0002", HookModelGuid = "h", HoleCol = 1, HoleRow = 1, SpecSnapshotJson = "{}" }).ExecuteCommand();
+        var untouched = ProductDisplaySpecService.ToImageRevision(new ProductDisplaySpec());
+
+        var saved = await specs.BatchSaveImagesAsync(new ProductImageBatchRequest
+        {
+            Items = codes.Select(code => new ProductImageBatchItemDto
+            {
+                ProductCode = code, ImageStatus = 1,
+                ImageCrop = PlanogramImageTests.Crop(url: $"https://b/YW200/{code}-停售.jpg", x: 0.123456),
+                ImageRevision = untouched,
+            }).ToList(),
+        }, Actor, default);
+
+        Assert.True(saved.Success, saved.Message);
+        Assert.Equal((500, 500), (saved.Data!.Saved, saved.Data.Items.Count));
+        var listed = await specs.ListAsync(new ProductSpecFilterDto { ImageStatus = 1 }, 1, 1, default, sortByItemNumber: true);
+        Assert.Equal(500, listed.Data!.Total);
+        Assert.Equal(
+            ("https://b/YW200/Z0001-停售.jpg", 0.123456, 0.7),
+            (listed.Data.Items![0].Spec!.ImageCrop!.SourceUrl, listed.Data.Items[0].Spec!.ImageCrop!.X, listed.Data.Items[0].Spec!.ImageCrop!.Height));
+        Assert.Equal(new[] { "Z0002" }, await CodesAsync(specs, new ProductSpecFilterDto { UsedInPlansOnly = true, ImageStatus = 1 }));
+
+        // 保存尺寸、批量改尺寸都不动裁剪框。
+        Assert.True((await specs.SaveAsync("Z0001", new ProductDisplaySpecDto { WidthMm = 7, HeightMm = 80, DepthMm = 9 }, Actor, default)).Success);
+        Assert.True((await specs.BatchUpdateAsync(ByFilter(new ProductSpecFilterDto { ImageStatus = 1 }, """{"depthMm":11}"""), Actor, default)).Success);
+        Assert.Equal(500, await db.Queryable<ProductDisplaySpec>().Where(spec => spec.ImageStatus == 1 && spec.ImageCropJson != null && spec.DepthMm == 11).CountAsync());
+
+        // 改回待校对：框清成 NULL，而不是空字符串。
+        var revision = (await specs.GetAsync("Z0001", default)).Data!.ImageRevision;
+        Assert.True((await specs.SaveImageAsync("Z0001", new ProductImageSettingsDto { ImageRevision = revision }, Actor, default)).Success);
+        Assert.Equal(1, await db.Queryable<ProductDisplaySpec>().Where(spec => spec.ImageStatus == 0 && spec.ImageCropJson == null).CountAsync());
+
+        // 一批里既有清空的也有带框的，而且清空的排在第一个：空值不能影响后面几行的写入。商品编号大小写不同也认得出来。
+        var mixed = (await specs.GetRowsByCodesAsync(new[] { "Z0003", "Z0004", "Z0005" })).Select((row, index) => new ProductImageBatchItemDto
+        {
+            ProductCode = row.ProductCode.ToLowerInvariant(), ImageStatus = index, ImageRevision = row.ImageRevision,
+            ImageCrop = PlanogramImageTests.Crop(url: "https://b/mixed.jpg", note: index == 2 ? "只有色卡" : null),
+        }).ToList();
+        var mixedSaved = await specs.BatchSaveImagesAsync(new ProductImageBatchRequest { Items = mixed }, Actor, default);
+        Assert.True(mixedSaved.Success, mixedSaved.Message);
+        Assert.Equal(
+            new[] { (0, null, null), (1, "https://b/mixed.jpg", null), (2, "https://b/mixed.jpg", (string?)"只有色卡") },
+            mixedSaved.Data!.Items.Select(row => (row.Spec!.ImageStatus, row.Spec.ImageCrop?.SourceUrl, row.Spec.ImageCrop?.Note)));
+        Assert.Null(db.Queryable<ProductDisplaySpec>().First(spec => spec.ProductCode == "Z0003").ImageCropJson);
+    }
+
+    [PlanogramSqlServerFact]
+    public async Task SQLServer_图片设置_两个人同时保存_后到的等前一个写完再核对_不会悄悄盖掉()
+    {
+        await using var database = await IsolatedDatabase.CreateAsync();
+        using var first = database.CreateClient();
+        using var second = database.CreateClient();
+        first.Insertable(new[] { "Z1", "Z2" }.Select(code => new Product { ProductCode = code, ProductName = "测试" }).ToList()).ExecuteCommand();
+        first.Insertable(new[] { "Z1", "Z2" }.Select(code => PlanogramBatchCatalog.Spec(code)).ToList()).ExecuteCommand();
+        var opened = ProductDisplaySpecService.ToImageRevision(new ProductDisplaySpec());
+        var specs = new ProductDisplaySpecService(second, new FixedTime(Now), PlanogramImageTests.DisplayImages());
+        var crop = PlanogramImageTests.Crop(url: "https://b/second.jpg");
+
+        async Task<(string? ErrorCode, object? Details)> SaveOneAsync()
+        {
+            var result = await specs.SaveImageAsync("Z1", new ProductImageSettingsDto { ImageStatus = 1, ImageCrop = crop, ImageRevision = opened }, "second", default);
+            return (result.ErrorCode, result.Details);
+        }
+
+        async Task<(string? ErrorCode, object? Details)> SaveBatchAsync()
+        {
+            var items = new List<ProductImageBatchItemDto> { new() { ProductCode = "Z2", ImageStatus = 1, ImageCrop = crop, ImageRevision = opened } };
+            var result = await specs.BatchSaveImagesAsync(new ProductImageBatchRequest { Items = items }, "second", default);
+            return (result.ErrorCode, result.Details);
+        }
+
+        foreach (var (code, save) in new (string, Func<Task<(string? ErrorCode, object? Details)>>)[] { ("Z1", SaveOneAsync), ("Z2", SaveBatchAsync) })
+        {
+            // 第一个人已经锁住这一行、读完了旧内容，还没写：这时第二个人点保存，必须等着。
+            await first.Ado.BeginTranAsync();
+            first.Queryable<ProductDisplaySpec>().With(SqlWith.UpdLock).First(spec => spec.ProductCode == code);
+            var saving = Task.Run(save);
+            Assert.NotSame(saving, await Task.WhenAny(saving, Task.Delay(TimeSpan.FromSeconds(1))));
+            await first.Ado.ExecuteCommandAsync(
+                "UPDATE [dbo].[ProductDisplaySpec] SET [ImageStatus] = 2, [ImageCropJson] = N'{\"note\":\"first\"}', [UpdatedBy] = N'first' WHERE [ProductCode] = @code",
+                new { code });
+            await first.Ado.CommitTranAsync();
+
+            var (errorCode, details) = await saving.WaitAsync(TimeSpan.FromSeconds(30));
+            Assert.Equal(PlanogramErrorCodes.ImageStale, errorCode);
+            Assert.Equal("first", Assert.Single(Assert.IsType<List<ProductSpecListItemDto>>(details)).Spec!.ImageCrop!.Note);
+            var stored = first.Queryable<ProductDisplaySpec>().First(spec => spec.ProductCode == code);
+            Assert.Equal((2, "first"), ((int)stored.ImageStatus, stored.UpdatedBy));
+        }
+    }
+
     // ================================================================ 真实库夹具
 
     private sealed class IsolatedDatabase : IAsyncDisposable
@@ -2096,6 +2270,8 @@ public sealed class PlanogramBatchSqlServerTests
             // 真实迁移脚本：陈列图 6 张表（含只读门禁）与本地供应商分类 3 张表。
             await database.ExecuteAsync(Data.SchemaMigrations.PlanogramSchema.ApplySql);
             await database.ExecuteAsync(Data.SchemaMigrations.PlanogramSchema.VerifySql);
+            await database.ExecuteAsync(Data.SchemaMigrations.PlanogramDisplayImageSchema.ApplySql);
+            await database.ExecuteAsync(Data.SchemaMigrations.PlanogramDisplayImageSchema.VerifySql);
             await database.ExecuteAsync(Data.SchemaMigrations.LocalSupplierCategorySchema.ApplySql);
             await database.ExecuteAsync(Data.SchemaMigrations.LocalSupplierCategorySchema.VerifySql);
             return database;

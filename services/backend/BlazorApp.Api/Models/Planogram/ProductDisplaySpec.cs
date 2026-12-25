@@ -6,7 +6,7 @@ namespace BlazorApp.Api.Models.Planogram;
 /// <summary>
 /// HBweb 库 dbo.ProductDisplaySpec：商品陈列参数，按 ProductCode（业务键）与 Product 一对一。
 /// 商品主档没有长宽高字段，所以单独建表，不动商品表。
-/// 表由迁移 20261104.001-planogram 创建，不进 tableTypes（启动不得代建表）。
+/// 表由迁移 20261104.001-planogram 创建，图片设置三列由 20261225.001-planogram-display-image 加上；不进 tableTypes（启动不得代建表）。
 /// </summary>
 [SugarTable("ProductDisplaySpec")]
 internal sealed class ProductDisplaySpec : BaseEntity
@@ -46,4 +46,17 @@ internal sealed class ProductDisplaySpec : BaseEntity
 
     [SugarColumn(Length = 500, IsNullable = true)]
     public string? Notes { get; set; }
+
+    // ---- 图片设置：只由「图片校对」的接口写，保存尺寸和批量改参数都不动这三列。
+
+    /// <summary>陈列专用图地址；空 = 用商品原图。</summary>
+    [SugarColumn(Length = 500, IsNullable = true)]
+    public string? DisplayImageUrl { get; set; }
+
+    /// <summary>裁剪框 JSON（<see cref="Services.Planogram.ProductImageCropDto"/>）；需换图时只存图片地址、修改时间和原因。</summary>
+    [SugarColumn(Length = 2000, IsNullable = true)]
+    public string? ImageCropJson { get; set; }
+
+    /// <summary>0 待校对 / 1 已确认 / 2 需换图。</summary>
+    public byte ImageStatus { get; set; }
 }

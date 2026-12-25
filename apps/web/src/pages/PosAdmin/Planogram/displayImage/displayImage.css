@@ -1,0 +1,526 @@
+/* 陈列用商品图片：原图加框、包装效果、裁剪弹窗、套用到同系列。校对页和设计器共用，颜色含义一致：
+   绿实线 = 已确认，绿虚线 = 系统建议把握大，橙虚线 = 系统建议把握不大，蓝 = 正在调整的框。 */
+
+.planogram-image-source,
+.planogram-image-package svg,
+.planogram-image-shelf {
+  display: block;
+}
+
+.planogram-image-source {
+  background: #fafafa;
+}
+
+.planogram-image-frame {
+  fill-opacity: 0.08;
+  stroke-width: 2.5;
+}
+
+.planogram-image-frame.is-confirmed {
+  fill: #52c41a;
+  stroke: #52c41a;
+}
+
+.planogram-image-frame.is-confident {
+  fill: #52c41a;
+  stroke: #52c41a;
+  stroke-dasharray: 6 4;
+}
+
+.planogram-image-frame.is-unsure {
+  fill: #fa8c16;
+  stroke: #fa8c16;
+  stroke-dasharray: 6 4;
+}
+
+.planogram-image-frame.is-reference {
+  fill: none;
+  stroke: #1677ff;
+}
+
+.planogram-image-package {
+  position: relative;
+  flex: none;
+}
+
+.planogram-image-package-frame {
+  fill: none;
+  stroke: #bfbfbf;
+  stroke-dasharray: 3 3;
+}
+
+.planogram-image-package-frame.is-problem {
+  fill: #fff1f0;
+  stroke: #ff4d4f;
+}
+
+/* ---------- 放到货架上的效果 ---------- */
+
+.planogram-image-shelf {
+  width: 100%;
+  height: auto;
+  border: 1px solid #f0f0f0;
+  border-radius: 8px;
+  background: #fff;
+}
+
+.planogram-image-hole {
+  fill: #d4d4d4;
+}
+
+.planogram-image-hook {
+  fill: #595959;
+}
+
+.planogram-image-shelf-frame {
+  fill: none;
+  stroke: #1677ff;
+  stroke-dasharray: 4 4;
+  stroke-opacity: 0.7;
+}
+
+.planogram-image-tag {
+  fill: #fff;
+  stroke: #8c8c8c;
+}
+
+.planogram-image-price {
+  fill: #1f1f1f;
+  font-weight: 700;
+  text-anchor: middle;
+  dominant-baseline: central;
+}
+
+/* ---------- 裁剪弹窗 ---------- */
+
+.planogram-crop-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  padding-right: 24px;
+}
+
+.planogram-crop-heading .ant-tag {
+  margin: 0;
+  font-weight: 400;
+}
+
+.planogram-crop-heading-name {
+  color: rgba(0, 0, 0, 0.65);
+  font-size: 14px;
+  font-weight: 400;
+}
+
+.planogram-crop-waiting {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  min-height: 320px;
+}
+
+.planogram-crop-body {
+  display: flex;
+  gap: 22px;
+  padding-top: 6px;
+}
+
+.planogram-crop-left {
+  flex: 1;
+  min-width: 0;
+}
+
+.planogram-crop-right {
+  flex: none;
+  width: 320px;
+}
+
+.planogram-crop-stage {
+  position: relative;
+  height: clamp(300px, 56vh, 620px);
+  overflow: hidden;
+  border-radius: 10px;
+  background: #262626;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+
+.planogram-crop-stage.is-empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: rgba(255, 255, 255, 0.85);
+  cursor: default;
+}
+
+.planogram-crop-stage svg {
+  display: block;
+}
+
+.planogram-crop-shade {
+  fill: #000;
+  fill-opacity: 0.52;
+}
+
+.planogram-crop-guide {
+  stroke: #fff;
+  stroke-opacity: 0.45;
+}
+
+.planogram-crop-frame {
+  fill: none;
+  stroke: #1677ff;
+  stroke-width: 2.5;
+}
+
+.planogram-crop-grip {
+  fill: #fff;
+  stroke: #1677ff;
+  stroke-width: 2;
+}
+
+.planogram-crop-hit {
+  fill: transparent;
+}
+
+.planogram-crop-hit[data-handle='move'] {
+  cursor: move;
+}
+
+.planogram-crop-hit[data-handle='n'],
+.planogram-crop-hit[data-handle='s'] {
+  cursor: ns-resize;
+}
+
+.planogram-crop-hit[data-handle='e'],
+.planogram-crop-hit[data-handle='w'] {
+  cursor: ew-resize;
+}
+
+.planogram-crop-hit[data-handle='nw'],
+.planogram-crop-hit[data-handle='se'] {
+  cursor: nwse-resize;
+}
+
+.planogram-crop-hit[data-handle='ne'],
+.planogram-crop-hit[data-handle='sw'] {
+  cursor: nesw-resize;
+}
+
+.planogram-crop-stage.is-panning .planogram-crop-hit {
+  cursor: grab;
+}
+
+.planogram-crop-size {
+  position: absolute;
+  padding: 0 8px;
+  border-radius: 5px;
+  background: #1677ff;
+  color: #fff;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  line-height: 24px;
+  pointer-events: none;
+  white-space: nowrap;
+}
+
+.planogram-crop-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.planogram-crop-divider {
+  width: 1px;
+  height: 20px;
+  background: #e5e5e5;
+}
+
+.planogram-crop-hint {
+  margin-top: 8px;
+  color: #667085;
+  font-size: 12px;
+}
+
+.planogram-crop-title {
+  margin-bottom: 8px;
+  font-weight: 600;
+}
+
+.planogram-crop-caption {
+  margin-top: 6px;
+  color: #667085;
+  font-size: 12px;
+}
+
+.planogram-crop-facts {
+  margin: 10px 0 0;
+  font-size: 13px;
+}
+
+.planogram-crop-facts > div:not(.ant-alert) {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 4px 0;
+}
+
+.planogram-crop-facts dt {
+  flex: none;
+  color: #667085;
+}
+
+.planogram-crop-facts dd {
+  margin: 0;
+  text-align: right;
+}
+
+.planogram-crop-facts dd .ant-tag {
+  margin: 0 0 0 6px;
+}
+
+.planogram-crop-facts .ant-alert {
+  padding: 6px 10px;
+  font-size: 12px;
+}
+
+.planogram-crop-back.ant-btn {
+  display: block;
+  height: auto;
+  margin-left: auto;
+  padding: 0;
+}
+
+.planogram-crop-note {
+  margin: 2px 0 0;
+  color: #667085;
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.planogram-crop-good {
+  color: #389e0d;
+}
+
+.planogram-crop-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 16px;
+  text-align: left;
+}
+
+.planogram-crop > .planogram-crop-footer {
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px solid #f0f0f0;
+}
+
+.planogram-crop-nav {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-variant-numeric: tabular-nums;
+}
+
+.planogram-crop-keys {
+  display: flex;
+  gap: 12px;
+  color: #667085;
+  font-size: 12px;
+}
+
+.planogram-crop-keys kbd {
+  padding: 0 6px;
+  border: 1px solid #d9d9d9;
+  border-bottom-width: 2px;
+  border-radius: 5px;
+  background: #fff;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11px;
+}
+
+.planogram-crop-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-left: auto;
+}
+
+.planogram-crop-replace {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 8px;
+  width: 260px;
+}
+
+/* ---------- 套用到同系列 ---------- */
+
+.planogram-series-body {
+  display: flex;
+  gap: 22px;
+  max-height: calc(100vh - 220px);
+  padding-top: 6px;
+  overflow-y: auto;
+}
+
+.planogram-series-side {
+  flex: none;
+  width: 260px;
+}
+
+.planogram-series-reference {
+  display: flex;
+  justify-content: center;
+  min-height: 260px;
+  padding: 12px;
+  border-radius: 10px;
+  background: #262626;
+}
+
+.planogram-series-reference .planogram-image-source {
+  background: transparent;
+}
+
+.planogram-series-snap {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 18px;
+  cursor: pointer;
+}
+
+.planogram-series-snap .planogram-crop-title {
+  margin: 0;
+}
+
+.planogram-series-main {
+  flex: 1;
+  min-width: 0;
+  /* 商品多出现滚动条时，别让它贴着卡片 */
+  padding-right: 6px;
+}
+
+.planogram-series-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  padding-bottom: 10px;
+  font-size: 13px;
+}
+
+.planogram-series-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  margin-left: auto;
+  font-size: 12px;
+}
+
+.planogram-series-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(108px, 1fr));
+  gap: 8px;
+}
+
+.planogram-series-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 8px 4px 6px;
+  border: 1px solid #ececec;
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+.planogram-series-card.is-missed {
+  border-color: #ffd591;
+  background: #fffbf0;
+}
+
+.planogram-series-card .ant-checkbox-wrapper {
+  position: absolute;
+  top: 4px;
+  left: 6px;
+  z-index: 1;
+}
+
+.planogram-series-card .planogram-image-package {
+  display: flex;
+  align-items: center;
+  height: 130px;
+}
+
+.planogram-series-code {
+  max-width: 100%;
+  margin-top: 4px;
+  overflow: hidden;
+  font-size: 11px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.planogram-series-state {
+  color: #389e0d;
+  font-size: 11px;
+}
+
+.planogram-series-state.is-warn {
+  color: #d46b08;
+}
+
+.planogram-series-excluded {
+  margin-top: 14px;
+  padding: 10px 14px;
+  border: 1px dashed #d9d9d9;
+  border-radius: 10px;
+  font-size: 13px;
+}
+
+.planogram-series-excluded-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 22px;
+  margin-top: 8px;
+}
+
+.planogram-series-excluded-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.planogram-series-excluded-item > span:last-child {
+  display: flex;
+  flex-direction: column;
+}
+
+@media (max-width: 900px) {
+  .planogram-crop-body,
+  .planogram-series-body {
+    flex-direction: column;
+  }
+
+  .planogram-crop-right,
+  .planogram-series-side {
+    width: 100%;
+  }
+
+  /* 预览图占满整行会比左边的原图还大 */
+  .planogram-image-shelf {
+    display: block;
+    max-width: 360px;
+  }
+
+  .planogram-crop-keys {
+    display: none;
+  }
+}

@@ -14,6 +14,9 @@ import {
 } from 'react'
 import type { ProductSpecListItemDto } from '../../../../types/planogram'
 import { toProductThumbnailUrl } from '../../../../utils/productImageThumbnail'
+import { cropImageSource, croppedPixelSize, placeInPackage, type ImageCrop, type ItemPicture, type PlacedRect } from '../displayImage/displayImage'
+import PackageImage from '../displayImage/PackageImage'
+import type { DisplayImages } from '../displayImage/useDisplayImages'
 import { boardSize } from '../engine/holeGrid'
 import {
   bayBoardOriginX,
@@ -25,16 +28,23 @@ import {
   type PlacedItem,
   type PlacementGeometry,
 } from '../engine/geometry'
+import { useBeforePaint, useFrameLoop, useInstantImage, useItemsInView } from './canvasHooks'
 import {
   buildDropHint,
+  clampInt,
+  clampZoom,
+  edgeScrollSpeed,
   estimateTextWidth,
   itemFootLabel,
   itemFootLabelPrint,
+  MAX_ZOOM,
   primaryConflict,
   productColor,
   wrapLabel,
+  zoomByWheel,
   type DesignerItem,
   type DropHint,
+  type ItemBox,
   type Slot,
 } from './designerLogic'
 import {
@@ -55,6 +65,7 @@ import type { DisplayConflict } from './useDesignerLayout'
  * 几何一律来自 engine/geometry.ts（与后端校验器同一套公式）；渲染方式借鉴设计稿 docs/design/planogram-20261104/plano.js：
  * 1 mm = zoom/100 px，价签顶 = 孔心 + 钩高 − 价签底边高于挂货臂 − 价签高。
  * 画布内拖动已放商品用 pointer capture（同 PricingStrategies/IntervalEditor 的写法）；从左栏拖入由外层 dnd-kit 驱动，经 externalHint 显示幽灵。
+ * 缩放数值由外层保存（见 canvasHooks 的 useCanvasZoom），「缩放以后看哪里」由画布负责：适应、指针中心缩放、拖动平移都在这里算滚动位置。
  */
 
 // ---------------------------------------------------------------------------
@@ -65,10 +76,15 @@ const RULER_LEFT = 34
 const RULER_TOP = 40
 const PLAIN_LEFT = 10
 const PLAIN_TOP = 24
-const PAD_RIGHT = 30
+/** 右侧只留一点：适应内容 / 整节宽时货架正好铺满画布，留多了会多出一条横向滚动条。 */
+const PAD_RIGHT = 10
 const PAD_BOTTOM = 14
 /** 指针移动超过这个距离才算拖动（否则只是点选）。 */
 const DRAG_THRESHOLD_PX = 4
+/** 拖动时指针在边缘停够这么久才开始自动滚动：从商品库拖进来会路过画布左边缘，不能一碰就滚。 */
+const EDGE_SCROLL_DELAY_MS = 250
+/** 两次滚轮事件相隔不超过这个时间算同一次缩放手势。 */
+const WHEEL_GESTURE_MS = 400
 
 const COLOR_STROKE = '#8c8c8c'
 /** 打印描边（设计稿 print 模式）：比屏幕稍深，黑白打印也清晰。 */
@@ -80,7 +96,7 @@ const COLOR_OK = '#52c41a'
 
 /** 商品图：屏幕上方块高度不足这个像素数时不加载图片（缩小到看不清时退回色块，也省流量）。 */
 export const CANVAS_IMAGE_MIN_PX = 28
-/** 商品图缩略图档位（COS 实时缩放的边长）：按方块显示尺寸 × 像素密度取最小够用的一档。 */
+/** 没裁剪的商品图的档位（COS 实时缩放的边长）：按方块显示尺寸 × 像素密度取最小够用的一档。裁剪图另按显示宽度取，见 croppedImageUrl。 */
 export const CANVAS_IMAGE_TIERS = [72, 160, 320] as const
 
 export function canvasImageTier(displayPx: number, devicePixelRatio = 1): number {
@@ -132,14 +148,92 @@ export function printMetrics(shelf: { bayWidthMm: number; totalHeightMm: number 
   }
 }
 
-/** 适应窗口：按可视区域算出能放下整个货架的最大缩放（取整百分比，夹在 25–100）。 */
-export function fitZoomFor(shelf: { bayWidthMm: number; totalHeightMm: number }, bayCount: number, viewport: { width: number; height: number }, showRulers: boolean): number {
-  const ox = showRulers ? RULER_LEFT : PLAIN_LEFT
-  const oy = showRulers ? RULER_TOP : PLAIN_TOP
-  const byWidth = (viewport.width - ox - PAD_RIGHT) / (shelf.bayWidthMm * bayCount)
-  const byHeight = (viewport.height - oy - PAD_BOTTOM) / shelf.totalHeightMm
-  const percent = Math.floor(Math.min(byWidth, byHeight) * 100)
-  return Math.min(100, Math.max(25, Number.isFinite(percent) ? percent : 25))
+// ---------------------------------------------------------------------------
+// 适应：内容 / 整节宽 / 整板
+// ---------------------------------------------------------------------------
+
+/** content = 已放商品的范围放到最大；bay = 一节货架占满画布宽度，上下滚动；board = 整个货架都看得见。 */
+export type FitMode = 'content' | 'bay' | 'board'
+
+/** 适应内容时左右和上方留的空白（mm）：约一个小包装的宽度，看得出旁边还有没有空位，上方的挂钩孔也在画面里。 */
+const FIT_CONTENT_MARGIN_MM = 75
+/** 下方只留一个孔距：再往下多半是空板面，留多了商品反而变小。 */
+const FIT_CONTENT_BOTTOM_MM = 25
+/** 适应内容最多放到 200%：只放了一两件商品时，不至于整屏只剩一个包装。 */
+const FIT_CONTENT_MAX_ZOOM = 200
+
+interface MmRect {
+  left: number
+  top: number
+  right: number
+  bottom: number
+}
+
+/** 已放商品的外接范围（mm，货架整体坐标，含价签）；没有能定位的商品时返回 null。传了 bayIndex 就只看那一节。 */
+function contentRect(shelf: LayoutContext['shelf'], placed: readonly PlacedItem[], bayIndex?: number): MmRect | null {
+  const rect: MmRect = { left: Infinity, top: Infinity, right: -Infinity, bottom: -Infinity }
+  for (const { item, geometry: g } of placed) {
+    if (!g || (bayIndex !== undefined && item.bayIndex !== bayIndex)) continue
+    const origin = bayBoardOriginX(shelf, item.bayIndex)
+    rect.left = Math.min(rect.left, origin + g.left)
+    rect.top = Math.min(rect.top, g.top)
+    rect.right = Math.max(rect.right, origin + g.right)
+    rect.bottom = Math.max(rect.bottom, g.bottom)
+  }
+  return rect.left < rect.right ? rect : null
+}
+
+export interface FitViewArgs {
+  mode: FitMode
+  shelf: LayoutContext['shelf']
+  bayCount: number
+  placed: readonly PlacedItem[]
+  /** 整节宽时对齐哪一节。 */
+  bayIndex?: number
+  /** 画布可视区域（px，含滚动条）。 */
+  viewport: { width: number; height: number }
+  /** 滚动条占的宽度（px）；悬浮滚动条是 0。 */
+  scrollbar?: number
+  showRulers: boolean
+}
+
+/** 适应：算出缩放百分比，以及缩放之后画布该滚到哪（px）。 */
+export function fitViewFor({ mode, shelf, bayCount, placed, bayIndex = 1, viewport, scrollbar = 0, showRulers }: FitViewArgs): { zoom: number; scrollLeft: number; scrollTop: number } {
+  const { ox, oy } = canvasMetrics(shelf, bayCount, 100, showRulers)
+  // 要放进画布的范围（mm）：缺省整板；内容 = 商品范围加一圈留白，不超出货架；整节宽 = 这一节，从最上面一件商品的上方看起
+  const target: MmRect = { left: 0, top: 0, right: shelf.bayWidthMm * bayCount, bottom: shelf.totalHeightMm }
+  const content = mode === 'board' ? null : contentRect(shelf, placed, mode === 'bay' ? bayIndex : undefined)
+  if (content) target.top = Math.max(0, content.top - FIT_CONTENT_MARGIN_MM)
+  if (mode === 'bay') {
+    target.left = (bayIndex - 1) * shelf.bayWidthMm
+    target.right = target.left + shelf.bayWidthMm
+  } else if (content) {
+    target.left = Math.max(0, content.left - FIT_CONTENT_MARGIN_MM)
+    target.right = Math.min(target.right, content.right + FIT_CONTENT_MARGIN_MM)
+    target.bottom = Math.min(target.bottom, content.bottom + FIT_CONTENT_BOTTOM_MM)
+  }
+  // 内容 / 整节宽多半要上下滚动：先把滚动条的宽度让出来，免得最右边一列被它盖住
+  const bar = mode === 'board' ? 0 : scrollbar
+  const free = { width: viewport.width - bar - ox - PAD_RIGHT, height: viewport.height - bar - oy - PAD_BOTTOM }
+  const byWidth = free.width / (target.right - target.left)
+  const byHeight = free.height / (target.bottom - target.top)
+  // 向下取到一位小数：四舍五入可能让画布比视口宽 1 px，多出一条横向滚动条
+  const percent = Math.floor((mode === 'bay' ? byWidth : Math.min(byWidth, byHeight)) * 1000) / 10
+  const zoom = Math.min(mode === 'content' ? FIT_CONTENT_MAX_ZOOM : MAX_ZOOM, clampZoom(percent))
+  const S = zoom / 100
+  // 放得下的方向居中，放不下的方向从范围的起点看起
+  const scrollTo = (start: number, end: number, size: number) => Math.max(0, start * S - Math.max(0, size - (end - start) * S) / 2)
+  return { zoom, scrollLeft: scrollTo(target.left, target.right, free.width), scrollTop: scrollTo(target.top, target.bottom, free.height) }
+}
+
+/** 滚动条占的宽度：Windows 约 15–17 px，macOS 悬浮滚动条是 0（接上鼠标后会变，所以每次现量）。 */
+function measureScrollbar(): number {
+  const probe = document.createElement('div')
+  probe.style.cssText = 'position:absolute;top:-100px;width:50px;height:50px;overflow:scroll;visibility:hidden'
+  document.body.appendChild(probe)
+  const size = probe.offsetWidth - probe.clientWidth
+  probe.remove()
+  return size
 }
 
 // ---------------------------------------------------------------------------
@@ -164,9 +258,22 @@ export interface BoardCanvasLabels {
 export interface BoardCanvasHandle {
   /** 屏幕坐标 → 货架整体坐标（mm，左端立柱外缘 / 板顶为 0）；指针在画布可视区域外时返回 null。 */
   clientToShelfPoint: (clientX: number, clientY: number) => { xMm: number; yMm: number } | null
-  /** 适应窗口：返回能放下整个货架的缩放百分比。 */
-  fitZoom: () => number
+  /**
+   * 适应：返回缩放百分比，由外层写回 zoom 后生效，滚动位置画布自己跟上；画布还没有尺寸时返回 null。
+   * keepRow = 画布尺寸变了自动重新适应：左右重新对齐，上下停在原来看的那一行。
+   */
+  fit: (mode: FitMode, keepRow: boolean) => number | null
+  /** 换缩放，视口中间那一点不动（加减按钮用；滚轮以指针为中心，画布自己处理）。 */
+  zoomTo: (zoom: number) => void
+  /** 拖动时指针停在画布边缘：往那边滚一小步（每帧调一次），返回有没有真的滚动。 */
+  edgeScroll: (clientX: number, clientY: number) => boolean
   scrollToItem: (guid: string) => void
+}
+
+/** 鼠标停在（触屏是点了）哪件商品上，以及它的包装在屏幕上的位置。 */
+export interface CanvasHover {
+  guid: string
+  rect: DOMRect
 }
 
 export type CanvasSnapMode = 'hole' | 'free'
@@ -219,6 +326,14 @@ interface BoardCanvasProps {
   previewBoxes?: readonly CanvasPreviewBox[] | null
   /** 商品方块里显示商品图（缺省不显示；设计器默认打开，历史版本预览不显示）。 */
   showImages?: boolean
+  /** 各商品用哪张图、裁剪框有没有效；不传就都用没裁剪的商品原图。 */
+  displayImages?: DisplayImages
+  /** 包装底部的「货号·×每钩」小标签（缺省显示）。 */
+  showCodes?: boolean
+  /** 实景画法（全屏看图）：裁剪图带阴影，货号印在价签上，不压住商品。 */
+  realistic?: boolean
+  /** 看图模式（全屏看图）：不画冲突 / 参数已变标记和选中手柄，只有一节时不写节标题，尽量接近实际陈列。 */
+  plain?: boolean
   describeHint: (hint: DropHint, plan: ArrangePlan) => CanvasHintText
   onSelect: (guid: string | null) => void
   onMoveItem: (guid: string, slot: Slot) => void
@@ -231,7 +346,11 @@ interface BoardCanvasProps {
   onCopyRight: () => void
   onDistribute: () => void
   onRemove: () => void
-  onZoomWheel: (direction: 1 | -1) => void
+  onZoomChange: (zoom: number) => void
+  /** 首次画出货架、货架尺寸或画布尺寸变了：外层按当前的适应方式重算缩放。 */
+  onViewportResize?: () => void
+  /** 鼠标移到商品上 / 移开；触屏没有悬停，点一下商品算移上去，点空白算移开。平移、滚动、缩放时按移开算。 */
+  onHoverItem?: (hover: CanvasHover | null) => void
   /** Tab / Shift+Tab 在画布里依次选中条目（到头后放行默认的焦点移动）。 */
   onTabSelect: (direction: 1 | -1) => boolean
   emptyText: string
@@ -343,13 +462,24 @@ export function buildItemViews({ ctx, items, specs, conflictsByGuid, conflictTex
   return result
 }
 
+/** 一件商品的包装在画布上的位置（px）。 */
+function packageRect(view: ItemView, m: CanvasMetrics): PlacedRect {
+  const width = view.specWidthMm * m.scale
+  return {
+    x: m.ox + (view.boardOriginMm + view.geometry.centerX) * m.scale - width / 2,
+    y: m.oy + view.geometry.productTop * m.scale,
+    width,
+    height: view.specHeightMm * m.scale,
+  }
+}
+
 /** 打印模式下一件商品的附加信息（序号气泡、价格开关、实拍图）；不传 = 交互模式。 */
 interface ItemPrintOptions {
   /** 清单序号；null = 不画气泡。 */
   number: number | null
   showPrice: boolean
-  /** 商品实拍图（data URL，已经加载完成）；null = 用白底。 */
-  image: string | null
+  /** 商品实拍图（地址是 data URL，已经加载完成）；null = 用白底。 */
+  image: ItemPicture | null
   lang: PrintLang
 }
 
@@ -363,14 +493,24 @@ interface ItemShapeProps {
   onPointerDown: (guid: string, event: ReactPointerEvent<SVGGElement>) => void
   /** 打印（PDF）模式：白底、描边略深、无选中手柄 / 交互 / 悬浮提示，价格与序号气泡按开关，冲突仍标红。 */
   print?: ItemPrintOptions
-  /** 交互画布的商品图（缩略图地址）；null = 画色块 + 名称。 */
+  /** 交互画布的商品图地址；null = 画色块 + 名称。与 ItemPicture 同义，拆开传是为了让 memo 能逐项比较。 */
   image?: string | null
-  /** 商品图加载失败：外层记下这个地址，之后退回色块。 */
+  imageWhole?: boolean
+  imageCrop?: ImageCrop | null
+  /** 商品图加载失败：外层记下这个地址，之后换没裁剪的图，再不行退回色块。 */
   onImageError?: (href: string) => void
+  /** 显示货号（缺省显示）：平时在包装底部，实景画法印在价签上。 */
+  showCode?: boolean
+  /** 实景画法：裁剪图用的阴影滤镜；不传就是平时的画法。 */
+  shadow?: string
+  /** 看图模式：不画冲突 / 参数已变标记，也不弹浏览器自带的文字提示。 */
+  plain?: boolean
 }
 
-const ItemShape = memo(function ItemShape({ view, selected, dragging, m, showTags, labels, onPointerDown, print, image, onImageError }: ItemShapeProps) {
+const ItemShape = memo(function ItemShape({ view, selected, dragging, m, showTags, labels, onPointerDown, print, image, imageWhole = false, imageCrop = null, onImageError, showCode = true, shadow, plain = false }: ItemShapeProps) {
   const S = m.scale
+  // 超过 100% 时字号和孔点的上限跟着放大，否则放得越大字显得越小；100% 以内和打印保持原来的画法
+  const grow = print ? 1 : Math.max(1, S)
   const { geometry: g, hook } = view
   const boardLeftPx = m.ox + view.boardOriginMm * S
   const cx = boardLeftPx + g.centerX * S
@@ -379,13 +519,22 @@ const ItemShape = memo(function ItemShape({ view, selected, dragging, m, showTag
   const x = cx - w / 2
   const y = m.oy + g.productTop * S
   // 打印字号取设计稿 plano.js 的值（中文 8.5 / 英文 7.5，纸上 1 px ≈ 0.34 mm，与缩放无关）；交互画布随缩放变化
-  const fs = print ? (print.lang === 'zh' ? 8.5 : 7.5) : Math.min(13, Math.max(6.5, 18.75 * S))
+  const fs = print ? (print.lang === 'zh' ? 8.5 : 7.5) : Math.min(13 * grow, Math.max(6.5, 18.75 * S))
 
-  const stroke = selected ? COLOR_SELECTED : view.hasError ? COLOR_ERROR : view.hasWarn ? COLOR_WARN : print ? COLOR_PRINT_STROKE : COLOR_STROKE
-  const strokeWidth = selected || view.hasError ? 2 : view.hasWarn ? 1.5 : print ? 0.9 : 1
+  const showError = view.hasError && !plain
+  const showWarn = view.hasWarn && !plain
+  const stroke = selected ? COLOR_SELECTED : showError ? COLOR_ERROR : showWarn ? COLOR_WARN : print ? COLOR_PRINT_STROKE : COLOR_STROKE
+  const strokeWidth = selected || showError ? 2 : showWarn ? 1.5 : print ? 0.9 : 1
 
   // 交互画布显示商品图时名称收起（悬浮提示 / 右栏里有名称），只留底部「货号·×每钩」；图片加载失败由外层退回色块 + 名称
   const interactiveImage = !print && Boolean(image) && !view.missing
+  // React 18 会给 SVG <image> 监听 load / error（react-dom 对 img / image / link 都挂了非冒泡监听）
+  const { href: shownImage, ...imageEvents } = useInstantImage(interactiveImage && image ? image : null, onImageError)
+  const picture: ItemPicture | null = print ? print.image : shownImage ? { href: shownImage, whole: imageWhole, crop: imageCrop } : null
+  const crop = picture?.crop ?? null
+  // 裁剪图就是商品本身，交互画布上直接铺满包装框：不衬白底，不描灰边（选中、冲突的边框画在图上面）。打印版保留包装描边
+  const bare = crop !== null && !print
+  const outlined = selected || showError || showWarn
   // 名称：按宽度折行，最多 3 行（高度不够就少画）；双语打印时先中文（最多 2 行）再英文（最多 2 行，小一号）
   const lineHeight = fs + 2
   const maxLines = Math.max(1, Math.min(3, Math.floor((h - fs * 2.6) / (fs + 2))))
@@ -409,7 +558,7 @@ const ItemShape = memo(function ItemShape({ view, selected, dragging, m, showTag
   const allLineCount = lines.length + secondaryLines.length
   const firstLineY = y + h / 2 + fs * 0.15 - ((allLineCount - 1) * lineHeight) / 2
 
-  const holeRadius = Math.min(3.2, Math.max(1.6, 2.2 * (S / 0.4)))
+  const holeRadius = Math.min(3.2 * grow, Math.max(1.6, 2.2 * (S / 0.4)))
   const hangW = Math.max(4, 15 * S)
   const hangH = Math.max(1.8, 5.5 * S)
 
@@ -417,7 +566,7 @@ const ItemShape = memo(function ItemShape({ view, selected, dragging, m, showTag
   const tagW = hook.tagWidthMm * S
   const tagH = hook.tagHeightMm * S
   const tagY = m.oy + (g.tagTop ?? 0) * S
-  const tagFont = print ? Math.min(11, Math.max(6.5, tagH * 0.62)) : Math.min(12, Math.max(5.5, tagH * 0.62))
+  const tagFont = print ? Math.min(11, Math.max(6.5, tagH * 0.62)) : Math.min(12 * grow, Math.max(5.5, tagH * 0.62))
 
   const badgeX = x + w
   const badgeY = y
@@ -436,36 +585,58 @@ const ItemShape = memo(function ItemShape({ view, selected, dragging, m, showTag
         specChanged: view.item.specChanged,
       })
   const footText = print ? itemFootLabelPrint(view.code, view.qty) : itemFootLabel(view.code, view.qty)
+  // 窄包装放不下就缩小字号（等宽字体一个字约 0.6 倍字号），不能冒出包装框压到旁边的商品；小于 6 px 看不清，干脆不画
+  const footFont = print ? 7 : Math.min(fs * 0.85, (w - 3) / (footText.length * 0.6))
+  // 实景画法把货号印在价签上，不压住商品；没有价签的挂钩才贴回包装底部
+  const realisticTag = Boolean(shadow) && tagVisible
+  const tagCodeFont = Math.min(Math.max(6.5, tagH * 0.235), (tagW - 4) / (view.code.length * 0.6))
+  const codeOnTag = realisticTag && showCode && tagCodeFont >= 6
+  const footVisible = showCode && !realisticTag && (print ? w >= 26 : footFont >= 6)
+  // 裁剪图上的货号只垫一个刚好包住文字的小标签，尽量少挡商品
+  const footPillW = Math.min(w, footText.length * footFont * 0.6 + 8)
   // 有实拍图时名称 / 货号底下垫一层半透明白条，保证文字压在图上也看得清
   const hasImage = Boolean(print?.image)
   const labelBackdropH = allLineCount * lineHeight + 4
 
   const body = (
     <>
-      {print ? null : <title>{title}</title>}
+      {print || plain ? null : <title>{title}</title>}
       {/* 挂钩两孔点（双钩两个，单钩一个） */}
       {Array.from({ length: view.holeSpanX }, (_, k) => (
         <circle key={k} cx={boardLeftPx + (g.holeX + k * view.holePitchXMm) * S} cy={m.oy + g.holeY * S} r={holeRadius} fill="#595959" />
       ))}
-      {/* 商品包装 */}
-      <rect x={x} y={y} width={w} height={h} rx={1.5} fill={print ? (view.hasError ? '#fff1f0' : '#fff') : interactiveImage ? '#fff' : view.fill} stroke={stroke} strokeWidth={strokeWidth} strokeDasharray={view.missing ? '4 3' : undefined} />
-      {print?.image ? <image href={print.image} x={x + 1} y={y + 1} width={Math.max(0, w - 2)} height={Math.max(0, h - 2)} preserveAspectRatio="xMidYMid meet" /> : null}
-      {interactiveImage && image ? (
+      {/* 商品包装。有裁剪图时是透明的：看不见，但点击、拖动和悬停定位都靠它，要一直是第一个矩形 */}
+      <rect x={x} y={y} width={w} height={h} rx={1.5} fill={bare ? 'transparent' : print ? (showError ? '#fff1f0' : '#fff') : interactiveImage ? '#fff' : view.fill} stroke={bare ? 'none' : stroke} strokeWidth={strokeWidth} strokeDasharray={view.missing ? '4 3' : undefined} />
+      {picture && crop ? (
+        // 阴影加在外层：页面里裁剪的图，框外的部分先被裁掉，影子才是商品的形状
+        <g filter={shadow}>
+          <PackageImage
+            href={picture.href}
+            whole={picture.whole}
+            crop={crop}
+            box={print ? { x: x + 1, y: y + 1, width: Math.max(0, w - 2), height: Math.max(0, h - 2) } : { x, y, width: w, height: h }}
+            pointerEvents="none"
+            {...(print ? undefined : imageEvents)}
+          />
+        </g>
+      ) : null}
+      {picture && !crop && print ? <image href={picture.href} x={x + 1} y={y + 1} width={Math.max(0, w - 2)} height={Math.max(0, h - 2)} preserveAspectRatio="xMidYMid meet" /> : null}
+      {picture && !crop && !print ? (
         <image
-          href={image}
+          href={picture.href}
           x={x + 1}
           y={y + 1}
           width={Math.max(0, w - 2)}
           height={Math.max(0, h - 2)}
           preserveAspectRatio="xMidYMid meet"
           pointerEvents="none"
-          // React 18 会给 SVG <image> 监听 error 事件（react-dom 对 img / image / link 都挂了非冒泡监听），此规则的白名单没列 image
-          // eslint-disable-next-line react/no-unknown-property
-          onError={() => onImageError?.(image)}
+          {...imageEvents}
         />
       ) : null}
-      {view.hasError ? <rect x={x - 1} y={y - 1} width={w + 2} height={h + 2} fill={COLOR_ERROR} opacity={0.12} pointerEvents="none" /> : null}
-      <rect x={cx - hangW / 2} y={y + 1.5} width={hangW} height={hangH} rx={1} fill="#fff" stroke="#999" strokeWidth={0.6} pointerEvents="none" />
+      {showError ? <rect x={x - 1} y={y - 1} width={w + 2} height={h + 2} fill={COLOR_ERROR} opacity={0.12} pointerEvents="none" /> : null}
+      {bare && outlined ? <rect x={x} y={y} width={w} height={h} rx={1.5} fill="none" stroke={stroke} strokeWidth={strokeWidth} pointerEvents="none" /> : null}
+      {/* 吊孔：裁剪图上本来就看得到，不再画 */}
+      {crop ? null : <rect x={cx - hangW / 2} y={y + 1.5} width={hangW} height={hangH} rx={1} fill="#fff" stroke="#999" strokeWidth={0.6} pointerEvents="none" />}
       {hasImage && allLineCount > 0 ? (
         <rect x={x + 1} y={firstLineY - fs - 1} width={Math.max(0, w - 2)} height={labelBackdropH} fill="#fff" opacity={0.78} />
       ) : null}
@@ -484,17 +655,19 @@ const ItemShape = memo(function ItemShape({ view, selected, dragging, m, showTag
         </text>
       ) : null}
       {/* 商品图上的货号标签垫一条半透明白底，压在图上也看得清 */}
-      {interactiveImage && w >= 26 ? (
-        <rect x={x + 1} y={y + h - fs * 0.85 - 6} width={Math.max(0, w - 2)} height={fs * 0.85 + 5} fill="#fff" opacity={0.82} pointerEvents="none" />
+      {interactiveImage && footVisible ? (
+        bare
+          ? <rect x={cx - footPillW / 2} y={y + h - footFont - 6} width={footPillW} height={footFont + 5} rx={(footFont + 5) / 2} fill="#fff" fillOpacity={0.9} stroke="#d9d9d9" strokeWidth={0.6} pointerEvents="none" />
+          : <rect x={x + 1} y={y + h - footFont - 6} width={Math.max(0, w - 2)} height={footFont + 5} fill="#fff" opacity={0.82} pointerEvents="none" />
       ) : null}
       {view.missing ? (
         <text x={cx} y={y + h / 2 + 3} fontSize={Math.max(9, fs)} textAnchor="middle" fill={COLOR_ERROR} pointerEvents="none">?</text>
-      ) : w >= 26 ? (
+      ) : footVisible ? (
         // 打印时序号气泡贴在左下角：窄框里居中的货号标签会被气泡盖住开头，改成靠右对齐并抬到气泡上方
         <text
           x={print && print.number !== null && w < 80 ? x + w - 2 : cx}
           y={print && print.number !== null && w < 80 ? y + h - 9 : y + h - 3}
-          fontSize={print ? 7 : fs * 0.85}
+          fontSize={footFont}
           textAnchor={print && print.number !== null && w < 80 ? 'end' : 'middle'}
           fill="rgba(0,0,0,.55)"
           fontFamily="Menlo, Consolas, monospace"
@@ -508,22 +681,33 @@ const ItemShape = memo(function ItemShape({ view, selected, dragging, m, showTag
         <g pointerEvents="none">
           <rect x={cx - tagW / 2} y={tagY} width={tagW} height={tagH} rx={1} fill="#fff" stroke="#8c8c8c" strokeWidth={0.7} />
           {tagW >= 18 && (!print || print.showPrice) ? (
-            <text x={cx} y={tagY + tagH - Math.max(1.5, tagH * 0.2)} fontSize={tagFont} textAnchor="middle" fontWeight={700} fill="#1f1f1f">
+            // 画布上价格在价签里上下居中（数字高约 0.72 倍字号），下面还要印货号时让出一行；打印保持原来的基线
+            <text
+              x={cx}
+              y={print ? tagY + tagH - Math.max(1.5, tagH * 0.2) : codeOnTag ? tagY + tagH * 0.56 : tagY + tagH / 2 + tagFont * 0.36}
+              fontSize={codeOnTag ? Math.min(tagFont, tagH * 0.5) : tagFont}
+              textAnchor="middle"
+              fontWeight={700}
+              fill="#1f1f1f"
+            >
               {`$${view.price.toFixed(2)}`}
             </text>
+          ) : null}
+          {codeOnTag ? (
+            <text x={cx} y={tagY + tagH * 0.88} fontSize={tagCodeFont} textAnchor="middle" fill="rgba(0,0,0,.6)" fontFamily="Menlo, Consolas, monospace">{view.code}</text>
           ) : null}
         </g>
       ) : null}
       {/* 序号气泡（仅打印）：与执行清单行号一一对应，贴在商品包装左下角 */}
       {print && print.number !== null ? <NumberBubble cx={x + 1} cy={y + h - 1} value={print.number} /> : null}
       {/* 冲突 / 参数已变徽标 */}
-      {view.hasError || view.hasWarn ? (
+      {showError || showWarn ? (
         <g pointerEvents="none">
-          <circle cx={badgeX} cy={badgeY} r={7} fill={view.hasError ? COLOR_ERROR : COLOR_WARN} stroke="#fff" strokeWidth={1} />
+          <circle cx={badgeX} cy={badgeY} r={7} fill={showError ? COLOR_ERROR : COLOR_WARN} stroke="#fff" strokeWidth={1} />
           <text x={badgeX} y={badgeY + 3.6} fontSize={10} fontWeight={700} textAnchor="middle" fill="#fff">!</text>
         </g>
       ) : null}
-      {!print && view.item.specChanged ? (
+      {!print && !plain && view.item.specChanged ? (
         <g pointerEvents="none">
           <circle cx={x} cy={badgeY} r={7} fill="#faad14" stroke="#fff" strokeWidth={1} />
           <text x={x} y={badgeY + 3.6} fontSize={10} fontWeight={700} textAnchor="middle" fill="#fff">↻</text>
@@ -568,24 +752,18 @@ function NumberBubble({ cx, cy, value }: { cx: number; cy: number; value: number
  * 选中状态不改变商品自身的 DOM 位置：如果为了「选中的画在最上面」去调整商品的绘制顺序，React 会移动 DOM 节点，
  * 浏览器会因此丢掉刚设置的 pointer capture，按下就拖会失效。
  */
-function SelectionOverlay({ view, m }: { view: ItemView; m: CanvasMetrics }) {
-  const S = m.scale
-  const g = view.geometry
-  const cx = m.ox + (view.boardOriginMm + g.centerX) * S
-  const w = view.specWidthMm * S
-  const h = view.specHeightMm * S
-  const x = cx - w / 2
-  const y = m.oy + g.productTop * S
-  const pillText = view.primaryText
+function SelectionOverlay({ view, m, plain }: { view: ItemView; m: CanvasMetrics; plain: boolean }) {
+  const { x, y, width: w, height: h } = packageRect(view, m)
+  const pillText = plain ? '' : view.primaryText
   const pillW = estimateTextWidth(pillText, 8.5) + 14
   return (
     <g pointerEvents="none" aria-hidden="true">
       <rect x={x} y={y} width={w} height={h} rx={1.5} fill="none" stroke={COLOR_SELECTED} strokeWidth={2} />
-      {[[x, y], [x + w, y], [x, y + h], [x + w, y + h]].map(([hx, hy], index) => (
+      {plain ? null : [[x, y], [x + w, y], [x, y + h], [x + w, y + h]].map(([hx, hy], index) => (
         <rect key={index} x={hx - 2.5} y={hy - 2.5} width={5} height={5} fill="#fff" stroke={COLOR_SELECTED} />
       ))}
       {pillText ? (
-        <g transform={`translate(${Math.max(2, x - 2)}, ${Math.max(2, Math.min(y, m.oy + g.top * S) - 18)})`}>
+        <g transform={`translate(${Math.max(2, x - 2)}, ${Math.max(2, Math.min(y, m.oy + view.geometry.top * m.scale) - 18)})`}>
           <rect width={pillW} height={14} rx={3} fill={view.hasError ? COLOR_ERROR : COLOR_WARN} />
           <text x={pillW / 2} y={10} fontSize={8.5} textAnchor="middle" fill="#fff">{pillText}</text>
         </g>
@@ -610,9 +788,12 @@ interface ShelfLayerProps {
   labels: Pick<BoardCanvasLabels, 'bayTitle' | 'base'>
   /** 打印模式：孔位列号 / 行号（行号按货架型号的行号起算方向转成显示编号）。 */
   printCoords?: { rowLabel: (row: number) => number }
+  /** 交互画布：超过 100% 时孔点跟着放大（打印不变）。 */
+  growHoles?: boolean
+  showTitles?: boolean
 }
 
-const ShelfLayer = memo(function ShelfLayer({ shelf, bayCount, bayFrom = 1, bayTo, m, showHoles, showRulers, labels, printCoords }: ShelfLayerProps) {
+const ShelfLayer = memo(function ShelfLayer({ shelf, bayCount, bayFrom = 1, bayTo, m, showHoles, showRulers, labels, printCoords, growHoles = false, showTitles = true }: ShelfLayerProps) {
   const rawId = useId()
   const patternId = `planogram-designer-holes-${rawId.replace(/[^a-zA-Z0-9_-]/g, '')}`
   const S = m.scale
@@ -627,7 +808,7 @@ const ShelfLayer = memo(function ShelfLayer({ shelf, bayCount, bayFrom = 1, bayT
   const pitchYPx = shelf.holePitchYMm * S
   // 孔太密（缩放后孔距小于 4 px）不画孔阵，避免整块变成灰糊
   const drawHoles = showHoles && pitchXPx >= 4 && pitchYPx >= 4 && shelf.holeCols > 0 && shelf.holeRows > 0
-  const holeR = Math.min(1.8, Math.max(0.9, pitchXPx * (printCoords ? 0.09 : 0.12)))
+  const holeR = Math.min(1.8 * (growHoles ? Math.max(1, S) : 1), Math.max(0.9, pitchXPx * (printCoords ? 0.09 : 0.12)))
   const baseY = m.oy + board.heightMm * S
   const uprightPx = shelf.uprightWidthMm * S
 
@@ -670,7 +851,7 @@ const ShelfLayer = memo(function ShelfLayer({ shelf, bayCount, bayFrom = 1, bayT
           ))}
         </g>
       ) : null}
-      {Array.from({ length: visibleBays }, (_, i) => {
+      {showTitles && Array.from({ length: visibleBays }, (_, i) => {
         const bay = bayFrom + i
         return (
           <text key={`t${bay}`} x={leftOfBay(bay) + (bayW * S) / 2} y={m.oy - 4} fontSize={printCoords ? 12 : 11} fontWeight={600} textAnchor="middle" fill="rgba(0,0,0,.75)">
@@ -850,6 +1031,9 @@ interface DragState {
   pointerId: number
   startClientX: number
   startClientY: number
+  /** 最近一次指针位置：指针停在边缘、画布自己滚动时，用它重算落点。 */
+  clientX: number
+  clientY: number
   /** 抓取点相对锚点孔心的偏移（mm）：拖动时用「指针 − 偏移」去吸附，所以抓在包装中间也不会一松手就跳位。 */
   grabDxMm: number
   grabDyMm: number
@@ -858,10 +1042,37 @@ interface DragState {
   lastKey: string | null
 }
 
+/** 平移：拖空白板面、按住空格拖；只读画面里拖哪儿都行。 */
+interface PanState {
+  pointerId: number
+  startClientX: number
+  startClientY: number
+  startLeft: number
+  startTop: number
+  moved: boolean
+  /** 按下时指针下面的商品，null = 空白处。没拖动就松手算单击：选中它 / 取消选中。 */
+  item: Element | null
+  /** 按着空格拖的：松手时不改选中。 */
+  byKey: boolean
+}
+
+interface ViewAnchor {
+  xMm: number
+  yMm: number
+  clientX: number
+  clientY: number
+}
+
+/** 新缩放画出来以后画布滚到哪：anchor = 让货架上这一点留在屏幕原位；position = 滚到指定像素。 */
+type PendingView = { kind: 'anchor'; anchor: ViewAnchor } | { kind: 'position'; left: number; top: number }
+
+const itemElementOf = (target: EventTarget): Element | null => (target instanceof Element ? target.closest('[data-item-guid]') : null)
+const itemGuidOf = (element: Element | null): string | null => element?.getAttribute('data-item-guid') ?? null
+
 const BoardCanvas = forwardRef<BoardCanvasHandle, BoardCanvasProps>(function BoardCanvas(props, ref) {
   const {
     ctx, items, placed, specs, conflictsByGuid, selectedGuid, zoom, showHoles, showRulers, showTags, readOnly, language, labels, conflictText,
-    externalHint, externalPlan, previewBoxes, showImages = false, describeHint, onSelect, onCopyRight, onDistribute, onRemove, emptyText,
+    externalHint, externalPlan, previewBoxes, showImages = false, displayImages, showCodes = true, realistic = false, plain = false, describeHint, onHoverItem, onCopyRight, onDistribute, onRemove, emptyText,
   } = props
   const latest = useRef(props)
   latest.current = props
@@ -869,10 +1080,12 @@ const BoardCanvas = forwardRef<BoardCanvasHandle, BoardCanvasProps>(function Boa
   const scrollRef = useRef<HTMLDivElement | null>(null)
   const svgRef = useRef<SVGSVGElement | null>(null)
   const dragRef = useRef<DragState | null>(null)
+  const panRef = useRef<PanState | null>(null)
   /** 画布内拖动的落点与对调 / 插入预览（两者成对更新）。 */
   const [dragPreview, setDragPreview] = useState<{ hint: DropHint; plan: ArrangePlan } | null>(null)
   const [draggingGuid, setDraggingGuid] = useState<string | null>(null)
-  // 加载失败的商品图地址：之后这些方块退回色块 + 名称（换缩放档位会换地址，再试一次）
+  const [panning, setPanning] = useState(false)
+  // 加载失败的商品图地址：裁剪图先换成没裁剪的图，也失败就退回色块 + 名称（换缩放档位会换地址，再试一次）
   const [failedImages, setFailedImages] = useState<ReadonlySet<string>>(() => new Set())
   const handleImageError = useCallback((href: string) => {
     setFailedImages((current) => (current.has(href) ? current : new Set(current).add(href)))
@@ -895,75 +1108,282 @@ const BoardCanvas = forwardRef<BoardCanvasHandle, BoardCanvasProps>(function Boa
   }, [views])
   const selectedView = useMemo(() => (selectedGuid ? views.find((view) => view.item.guid === selectedGuid) : undefined), [selectedGuid, views])
 
-  // ---- 对外句柄 ----
-  const clientToShelfPoint = useCallback((clientX: number, clientY: number) => {
+  // ---- 缩放以后看哪里：先记下目标，新缩放画出来后、绘制之前再滚过去 ----
+  /** 已经发出、可能还没画出来的缩放值：滚轮事件比渲染密，每次都要在上一次的结果上接着缩。 */
+  const liveZoom = useRef(zoom)
+  liveZoom.current = zoom
+  const pendingView = useRef<PendingView | null>(null)
+  const applyView = useCallback((view: PendingView) => {
     const scroll = scrollRef.current
     const svg = svgRef.current
     const m = latestMetrics.current
-    if (!scroll || !svg || !m) return null
-    const viewport = scroll.getBoundingClientRect()
-    if (clientX < viewport.left || clientX > viewport.right || clientY < viewport.top || clientY > viewport.bottom) return null
+    if (!scroll || !svg || !m) return
+    if (view.kind === 'position') {
+      scroll.scrollLeft = view.left
+      scroll.scrollTop = view.top
+      return
+    }
+    // 锚点现在画在哪、应该在哪，差多少就滚多少（画布比视口窄、被水平居中时也成立）
     const rect = svg.getBoundingClientRect()
-    return { xMm: (clientX - rect.left - m.ox) / m.scale, yMm: (clientY - rect.top - m.oy) / m.scale }
+    scroll.scrollLeft += rect.left + m.ox + view.anchor.xMm * m.scale - view.anchor.clientX
+    scroll.scrollTop += rect.top + m.oy + view.anchor.yMm * m.scale - view.anchor.clientY
+  }, [])
+  useBeforePaint(() => {
+    const view = pendingView.current
+    pendingView.current = null
+    if (view) applyView(view)
+  }, [applyView, metrics])
+
+  // 哪些裁剪图要取高清。量的是滚动后的画面，必须排在上面「滚到目标位置」的后面
+  const croppedBoxes = useMemo(() => {
+    const boxes: ItemBox[] = []
+    if (!metrics || !showImages) return boxes
+    for (const view of views) {
+      if (!displayImages?.get(view.item.productCode)?.crop) continue
+      const { x, y, width, height } = packageRect(view, metrics)
+      boxes.push({ guid: view.item.guid, left: x, top: y, right: x + width, bottom: y + height })
+    }
+    return boxes
+  }, [displayImages, metrics, showImages, views])
+  const inView = useItemsInView(scrollRef, croppedBoxes)
+  const shadowId = `planogram-designer-shadow-${useId().replace(/[^a-zA-Z0-9_-]/g, '')}`
+
+  /** 屏幕上这一点正对着货架的哪里。 */
+  const anchorAt = useCallback((clientX: number, clientY: number): ViewAnchor | null => {
+    const svg = svgRef.current
+    const m = latestMetrics.current
+    if (!svg || !m) return null
+    const rect = svg.getBoundingClientRect()
+    return { xMm: (clientX - rect.left - m.ox) / m.scale, yMm: (clientY - rect.top - m.oy) / m.scale, clientX, clientY }
+  }, [])
+
+  // ---- 对外句柄 ----
+  const clientToShelfPoint = useCallback((clientX: number, clientY: number) => {
+    const viewport = scrollRef.current?.getBoundingClientRect()
+    if (!viewport || clientX < viewport.left || clientX > viewport.right || clientY < viewport.top || clientY > viewport.bottom) return null
+    const point = anchorAt(clientX, clientY)
+    return point ? { xMm: point.xMm, yMm: point.yMm } : null
+  }, [anchorAt])
+
+  const edgeSince = useRef(0)
+  const edgeScroll = useCallback((clientX: number, clientY: number): boolean => {
+    const scroll = scrollRef.current
+    if (!scroll) return false
+    const rect = scroll.getBoundingClientRect()
+    const x = clientX - rect.left
+    const y = clientY - rect.top
+    const inside = x >= 0 && x <= scroll.clientWidth && y >= 0 && y <= scroll.clientHeight
+    const dx = inside ? edgeScrollSpeed(x, scroll.clientWidth) : 0
+    const dy = inside ? edgeScrollSpeed(y, scroll.clientHeight) : 0
+    if (dx === 0 && dy === 0) {
+      edgeSince.current = 0
+      return false
+    }
+    const now = performance.now()
+    if (edgeSince.current === 0) edgeSince.current = now
+    if (now - edgeSince.current < EDGE_SCROLL_DELAY_MS) return false
+    const { scrollLeft, scrollTop } = scroll
+    scroll.scrollLeft = scrollLeft + dx
+    scroll.scrollTop = scrollTop + dy
+    return scroll.scrollLeft !== scrollLeft || scroll.scrollTop !== scrollTop
   }, [])
 
   useImperativeHandle(
     ref,
     () => ({
       clientToShelfPoint,
-      fitZoom: () => {
-        const scroll = scrollRef.current
-        const current = latest.current
-        if (!scroll || !current.ctx) return current.zoom
-        return fitZoomFor(current.ctx.shelf, current.ctx.bayCount, { width: scroll.clientWidth, height: scroll.clientHeight }, current.showRulers)
-      },
-      scrollToItem: (guid: string) => {
+      edgeScroll,
+      fit: (mode, keepRow) => {
         const scroll = scrollRef.current
         const current = latest.current
         const m = latestMetrics.current
-        if (!scroll || !m || !current.ctx) return
-        const entry = current.placed.find((candidate) => candidate.item.guid === guid)
-        if (!entry?.geometry) return
-        const boardLeft = m.ox + bayBoardOriginX(current.ctx.shelf, entry.item.bayIndex) * m.scale
-        const left = boardLeft + entry.geometry.left * m.scale
-        const right = boardLeft + entry.geometry.right * m.scale
-        const top = m.oy + entry.geometry.top * m.scale
-        const bottom = m.oy + entry.geometry.bottom * m.scale
-        const inView = left >= scroll.scrollLeft && right <= scroll.scrollLeft + scroll.clientWidth && top >= scroll.scrollTop && bottom <= scroll.scrollTop + scroll.clientHeight
-        if (inView) return
-        // 瞬间滚动（不做平滑动画，尊重「减少动画」偏好）
-        scroll.scrollTo({ left: Math.max(0, left - (scroll.clientWidth - (right - left)) / 2), top: Math.max(0, top - (scroll.clientHeight - (bottom - top)) / 2) })
+        if (!scroll || !m || !current.ctx || scroll.offsetWidth === 0 || scroll.offsetHeight === 0) return null
+        const { shelf, bayCount } = current.ctx
+        // 整节宽对齐哪一节：选中商品所在的节；没选中时是视口中间那一节，货架宽度本来就全看得见时从第 1 节开始
+        const selected = current.items.find((item) => item.guid === current.selectedGuid)
+        const middle = m.width <= scroll.clientWidth ? 0 : (scroll.scrollLeft + scroll.clientWidth / 2 - m.ox) / m.scale / shelf.bayWidthMm
+        const view = fitViewFor({
+          mode,
+          shelf,
+          bayCount,
+          placed: current.placed,
+          bayIndex: clampInt(selected?.bayIndex ?? Math.floor(middle) + 1, 1, bayCount),
+          viewport: { width: scroll.offsetWidth, height: scroll.offsetHeight },
+          scrollbar: measureScrollbar(),
+          showRulers: current.showRulers,
+        })
+        const sameRow = scroll.scrollTop > 0 ? m.oy + ((scroll.scrollTop - m.oy) / m.scale) * (view.zoom / 100) : 0
+        const next: PendingView = { kind: 'position', left: view.scrollLeft, top: keepRow ? sameRow : view.scrollTop }
+        if (view.zoom === current.zoom) applyView(next)
+        else pendingView.current = next
+        return view.zoom
+      },
+      zoomTo: (next) => {
+        const scroll = scrollRef.current
+        if (!scroll || next === latest.current.zoom) return
+        const rect = scroll.getBoundingClientRect()
+        const anchor = anchorAt(rect.left + scroll.clientWidth / 2, rect.top + scroll.clientHeight / 2)
+        pendingView.current = anchor ? { kind: 'anchor', anchor } : null
+        latest.current.onZoomChange(next)
+      },
+      scrollToItem: (guid: string) => {
+        // 等这次改动画出来再滚：刚添加、刚移动的商品，新位置要下一帧才有
+        window.requestAnimationFrame(() => {
+          const scroll = scrollRef.current
+          const current = latest.current
+          const m = latestMetrics.current
+          if (!scroll || !m || !current.ctx) return
+          const entry = current.placed.find((candidate) => candidate.item.guid === guid)
+          if (!entry?.geometry) return
+          const boardLeft = m.ox + bayBoardOriginX(current.ctx.shelf, entry.item.bayIndex) * m.scale
+          const left = boardLeft + entry.geometry.left * m.scale
+          const right = boardLeft + entry.geometry.right * m.scale
+          const top = m.oy + entry.geometry.top * m.scale
+          const bottom = m.oy + entry.geometry.bottom * m.scale
+          const inView = left >= scroll.scrollLeft && right <= scroll.scrollLeft + scroll.clientWidth && top >= scroll.scrollTop && bottom <= scroll.scrollTop + scroll.clientHeight
+          if (inView) return
+          // 瞬间滚动（不做平滑动画，尊重「减少动画」偏好）
+          scroll.scrollTo({ left: Math.max(0, left - (scroll.clientWidth - (right - left)) / 2), top: Math.max(0, top - (scroll.clientHeight - (bottom - top)) / 2) })
+        })
       },
     }),
-    [clientToShelfPoint],
+    [anchorAt, applyView, clientToShelfPoint, edgeScroll],
   )
 
-  // ---- Ctrl / ⌘ + 滚轮缩放（需要非被动监听才能阻止页面缩放 / 滚动） ----
+  // ---- 首次画出货架、换货架 / 节数、开关标尺、画布尺寸变了 → 通知外层按当前的适应方式重算缩放 ----
+  const boardKey = ctx ? [ctx.shelf.bayWidthMm, ctx.shelf.totalHeightMm, ctx.bayCount, showRulers].join('/') : ''
+  useBeforePaint(() => {
+    if (boardKey) latest.current.onViewportResize?.()
+  }, [boardKey])
+  useEffect(() => {
+    const element = scrollRef.current
+    if (!element || typeof ResizeObserver === 'undefined') return undefined
+    let last = ''
+    let detached = false
+    const position = { left: 0, top: 0 }
+    const remember = () => {
+      position.left = element.scrollLeft
+      position.top = element.scrollTop
+    }
+    const observer = new ResizeObserver(() => {
+      // 保活页面切走时整个节点被移出文档：尺寸变成 0×0，浏览器也会丢掉滚动位置，切回来要自己滚回原处
+      if (element.offsetWidth === 0 || element.offsetHeight === 0) {
+        detached = true
+        return
+      }
+      if (detached) {
+        detached = false
+        element.scrollTo(position)
+      }
+      // 量带滚动条的外框：滚动条出现 / 消失不算尺寸变化，不会来回抖
+      const size = `${element.offsetWidth}x${element.offsetHeight}`
+      if (size === last) return
+      last = size
+      latest.current.onViewportResize?.()
+    })
+    element.addEventListener('scroll', remember, { passive: true })
+    observer.observe(element)
+    return () => {
+      element.removeEventListener('scroll', remember)
+      observer.disconnect()
+    }
+  }, [])
+
+  // ---- Ctrl / ⌘ + 滚轮（含触控板捏合）：以指针为中心缩放。需要非被动监听才能阻止页面缩放 / 滚动 ----
+  const wheelHold = useRef<{ anchor: ViewAnchor; at: number } | null>(null)
   useEffect(() => {
     const element = scrollRef.current
     if (!element) return undefined
     const onWheel = (event: WheelEvent) => {
-      if (!event.ctrlKey && !event.metaKey) return
+      if (!event.ctrlKey && !event.metaKey) {
+        wheelHold.current = null
+        return
+      }
       event.preventDefault()
-      latest.current.onZoomWheel(event.deltaY < 0 ? 1 : -1)
+      const next = zoomByWheel(liveZoom.current, event.deltaY, event.deltaMode)
+      if (next === liveZoom.current) return
+      // 滚动位置会被浏览器取整，连续缩放时每次都重新量锚点会慢慢漂走：指针没动就一直用开头量到的那一点
+      const held = wheelHold.current
+      const still = held !== null && held.anchor.clientX === event.clientX && held.anchor.clientY === event.clientY && event.timeStamp - held.at < WHEEL_GESTURE_MS
+      const anchor = still ? held.anchor : anchorAt(event.clientX, event.clientY)
+      wheelHold.current = anchor ? { anchor, at: event.timeStamp } : null
+      pendingView.current = anchor ? { kind: 'anchor', anchor } : null
+      liveZoom.current = next
+      latest.current.onZoomChange(next)
     }
     element.addEventListener('wheel', onWheel, { passive: false })
     return () => element.removeEventListener('wheel', onWheel)
+  }, [anchorAt])
+
+  // ---- 按住空格 = 平移（板面放满商品、没有空白可拖时用） ----
+  const spaceRef = useRef(false)
+  const [spaceHeld, setSpaceHeld] = useState(false)
+  useEffect(() => {
+    const hold = (held: boolean) => {
+      spaceRef.current = held
+      setSpaceHeld(held)
+    }
+    const onKeyDown = (event: KeyboardEvent) => {
+      const scroll = scrollRef.current
+      // 指针在画布上才算：在别处按空格照旧（翻页、点按钮、输入文字）
+      if (event.code !== 'Space' || event.ctrlKey || event.metaKey || event.altKey || !scroll?.matches(':hover')) return
+      const target = event.target
+      // 键盘正停在某个控件上（焦点框看得见，正在输入的输入框也算）时空格归它；鼠标点过按钮再到画布上按空格则归画布
+      if (target instanceof Element && target !== scroll && target !== document.body && target.matches(':focus-visible')) return
+      event.preventDefault()
+      if (!spaceRef.current) hold(true)
+    }
+    const onKeyUp = (event: KeyboardEvent) => {
+      if (event.code !== 'Space' || !spaceRef.current) return
+      event.preventDefault()
+      hold(false)
+    }
+    const release = () => hold(false)
+    window.addEventListener('keydown', onKeyDown)
+    window.addEventListener('keyup', onKeyUp)
+    window.addEventListener('blur', release)
+    return () => {
+      window.removeEventListener('keydown', onKeyDown)
+      window.removeEventListener('keyup', onKeyUp)
+      window.removeEventListener('blur', release)
+    }
   }, [])
+
+  // ---- 鼠标停在哪件商品上（全屏看图的大图卡片用） ----
+  const hoverRef = useRef<string | null>(null)
+  const reportHover = useCallback((element: Element | null) => {
+    const guid = itemGuidOf(element)
+    if (guid === hoverRef.current) return
+    hoverRef.current = guid
+    // 整组图形还包括上方的孔点和价签，位置按第一个矩形（包装）算
+    const pack = element?.querySelector('rect') ?? element
+    latest.current.onHoverItem?.(pack && guid ? { guid, rect: pack.getBoundingClientRect() } : null)
+  }, [])
+  /** 滚动、平移、缩放以后商品换了位置：先当作移开，鼠标再动时重新上报。 */
+  const clearHover = useCallback(() => {
+    hoverRef.current = null
+    latest.current.onHoverItem?.(null)
+  }, [])
+  useEffect(clearHover, [clearHover, metrics])
 
   // ---- 画布内拖动已放商品（pointer capture） ----
   const finishDrag = useCallback(() => {
     dragRef.current = null
+    panRef.current = null
+    edgeSince.current = 0
     setDragPreview(null)
     setDraggingGuid(null)
+    setPanning(false)
   }, [])
 
   const handleItemPointerDown = useCallback((guid: string, event: ReactPointerEvent<SVGGElement>) => {
-    event.stopPropagation()
     const current = latest.current
+    // 只读、或按着空格：在商品上拖也是平移，不拦事件，交给画布的 handlePointerDown
+    if (current.readOnly || spaceRef.current) return
+    event.stopPropagation()
     current.onSelect(guid)
     scrollRef.current?.focus({ preventScroll: true })
-    if (current.readOnly || event.button !== 0 || !current.ctx) return
+    if (event.button !== 0 || !current.ctx) return
     const entry = current.placed.find((candidate) => candidate.item.guid === guid)
     if (!entry?.geometry) return
     const point = clientToShelfPoint(event.clientX, event.clientY)
@@ -980,6 +1400,8 @@ const BoardCanvas = forwardRef<BoardCanvasHandle, BoardCanvasProps>(function Boa
       pointerId: event.pointerId,
       startClientX: event.clientX,
       startClientY: event.clientY,
+      clientX: event.clientX,
+      clientY: event.clientY,
       grabDxMm: point.xMm - anchorX,
       grabDyMm: point.yMm - entry.geometry.holeY,
       moved: false,
@@ -987,18 +1409,38 @@ const BoardCanvas = forwardRef<BoardCanvasHandle, BoardCanvasProps>(function Boa
     }
   }, [clientToShelfPoint])
 
-  const handlePointerMove = useCallback((event: ReactPointerEvent<SVGSVGElement>) => {
-    const drag = dragRef.current
-    const current = latest.current
-    if (!drag || !current.ctx || drag.pointerId !== event.pointerId) return
-    if (!drag.moved) {
-      if (Math.hypot(event.clientX - drag.startClientX, event.clientY - drag.startClientY) < DRAG_THRESHOLD_PX) return
-      drag.moved = true
-      setDraggingGuid(drag.guid)
+  /** 画布上的按下：没落在（可拖的）商品上时开始平移；没拖动就松手则算单击（选中 / 取消选中在松手时处理）。 */
+  const handlePointerDown = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
+    const scroll = event.currentTarget
+    // 只管板面：浮动工具条的按钮、滚动条上的按下不算
+    if (event.target !== scroll && !svgRef.current?.contains(event.target as Node)) return
+    const rect = scroll.getBoundingClientRect()
+    if (event.clientX - rect.left >= scroll.clientWidth || event.clientY - rect.top >= scroll.clientHeight) return
+    scroll.focus({ preventScroll: true })
+    if (event.button !== 0 || !event.isPrimary) return
+    try {
+      scroll.setPointerCapture(event.pointerId)
+    } catch {
+      return
     }
-    const point = clientToShelfPoint(event.clientX, event.clientY)
+    panRef.current = {
+      pointerId: event.pointerId,
+      startClientX: event.clientX,
+      startClientY: event.clientY,
+      startLeft: scroll.scrollLeft,
+      startTop: scroll.scrollTop,
+      moved: false,
+      item: itemElementOf(event.target),
+      byKey: spaceRef.current,
+    }
+  }, [])
+
+  /** 按最近一次指针位置重算拖动落点与对调 / 插入预览（指针移动、画布自动滚动后都调用）。 */
+  const previewDrag = useCallback((drag: DragState) => {
+    const current = latest.current
+    const point = clientToShelfPoint(drag.clientX, drag.clientY)
     const item = current.items.find((candidate) => candidate.guid === drag.guid)
-    if (!point || !item) {
+    if (!current.ctx || !point || !item) {
       drag.lastKey = null
       setDragPreview(null)
       return
@@ -1018,7 +1460,52 @@ const BoardCanvas = forwardRef<BoardCanvasHandle, BoardCanvasProps>(function Boa
     setDragPreview(hint ? { hint, plan: planDragArrange({ ctx: current.ctx, items: current.items, hint, dragged: item, isNew: false }) } : null)
   }, [clientToShelfPoint])
 
-  const handlePointerUp = useCallback((event: ReactPointerEvent<SVGSVGElement>) => {
+  const handlePointerMove = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
+    const pan = panRef.current
+    if (pan && pan.pointerId === event.pointerId) {
+      const dx = event.clientX - pan.startClientX
+      const dy = event.clientY - pan.startClientY
+      if (!pan.moved) {
+        if (Math.hypot(dx, dy) < DRAG_THRESHOLD_PX) return
+        pan.moved = true
+        setPanning(true)
+      }
+      event.currentTarget.scrollLeft = pan.startLeft - dx
+      event.currentTarget.scrollTop = pan.startTop - dy
+      return
+    }
+    const drag = dragRef.current
+    if (!drag) {
+      if (event.pointerType !== 'touch') reportHover(itemElementOf(event.target))
+      return
+    }
+    if (drag.pointerId !== event.pointerId) return
+    if (!drag.moved) {
+      if (Math.hypot(event.clientX - drag.startClientX, event.clientY - drag.startClientY) < DRAG_THRESHOLD_PX) return
+      drag.moved = true
+      setDraggingGuid(drag.guid)
+    }
+    drag.clientX = event.clientX
+    drag.clientY = event.clientY
+    previewDrag(drag)
+  }, [previewDrag, reportHover])
+
+  // 拖着商品停在画布边缘：每帧滚一点，落点按滚动后的画面重算
+  useFrameLoop(draggingGuid !== null, () => {
+    const drag = dragRef.current
+    if (drag && edgeScroll(drag.clientX, drag.clientY)) previewDrag(drag)
+  })
+
+  const handlePointerUp = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
+    const pan = panRef.current
+    if (pan && pan.pointerId === event.pointerId) {
+      panRef.current = null
+      setPanning(false)
+      if (pan.moved || pan.byKey) return
+      latest.current.onSelect(itemGuidOf(pan.item))
+      if (event.pointerType === 'touch') reportHover(pan.item)
+      return
+    }
     const drag = dragRef.current
     if (!drag || drag.pointerId !== event.pointerId) return
     const current = latest.current
@@ -1056,7 +1543,7 @@ const BoardCanvas = forwardRef<BoardCanvasHandle, BoardCanvasProps>(function Boa
     // 严格吸附：不可放就回弹（条目没动）；「自由」模式放到最近孔位，冲突之后标红
     if (hint.ok || current.snapMode === 'free') current.onMoveItem(item.guid, { bayIndex: hint.bayIndex, holeCol: hint.holeCol, holeRow: hint.holeRow })
     else current.onRejectMove(hint)
-  }, [clientToShelfPoint, finishDrag])
+  }, [clientToShelfPoint, finishDrag, reportHover])
 
   // Esc 取消正在进行的拖动
   useEffect(() => {
@@ -1085,14 +1572,21 @@ const BoardCanvas = forwardRef<BoardCanvasHandle, BoardCanvasProps>(function Boa
 
   // 商品图：按方块在屏幕上的尺寸取缩略图档位；太小、没有图、加载失败都退回色块
   const devicePixelRatio = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1
-  const imageOf = (view: ItemView): string | null => {
+  const pictureOf = (view: ItemView): ItemPicture | null => {
     if (!showImages || view.missing || !metrics) return null
-    const raw = specs[view.item.productCode]?.productImage?.trim()
+    const display = displayImages?.get(view.item.productCode)
+    const raw = display ? display.url : specs[view.item.productCode]?.productImage?.trim()
     if (!raw) return null
-    const heightPx = view.specHeightMm * metrics.scale
-    if (heightPx < CANVAS_IMAGE_MIN_PX) return null
-    const href = toProductThumbnailUrl(raw, canvasImageTier(Math.max(heightPx, view.specWidthMm * metrics.scale), devicePixelRatio))
-    return href && !failedImages.has(href) ? href : null
+    const box = packageRect(view, metrics)
+    if (box.height < CANVAS_IMAGE_MIN_PX) return null
+    if (display?.crop) {
+      const size = croppedPixelSize(display.crop)
+      const widthPx = inView.has(view.item.guid) ? placeInPackage(size.width, size.height, box).width * Math.max(1, devicePixelRatio) : 0
+      const source = cropImageSource(raw, display.crop, widthPx, display.version)
+      if (!failedImages.has(source.href)) return { ...source, crop: display.crop }
+    }
+    const href = toProductThumbnailUrl(raw, canvasImageTier(Math.max(box.height, box.width), devicePixelRatio), display?.version ?? undefined)
+    return href && !failedImages.has(href) ? { href, whole: false, crop: null } : null
   }
   const selectedEntry = selectedGuid ? placed.find((entry) => entry.item.guid === selectedGuid) : undefined
   const toolbar = useMemo(() => {
@@ -1101,19 +1595,24 @@ const BoardCanvas = forwardRef<BoardCanvasHandle, BoardCanvasProps>(function Boa
     const top = metrics.oy + selectedEntry.geometry.top * metrics.scale
     return { left: Math.max(4, Math.min(metrics.width - 190, cx - 90)), top: Math.max(2, top - 52) }
   }, [ctx, metrics, selectedEntry])
+  const cursorClass = panning ? ' is-panning' : spaceHeld || readOnly ? ' is-pannable' : ''
 
   return (
     <div
       ref={scrollRef}
-      className="planogram-designer-canvas-scroll"
+      className={`planogram-designer-canvas-scroll${cursorClass}`}
       tabIndex={0}
       role="group"
       aria-label={labels.group}
       onKeyDown={handleKeyDown}
-      onPointerDown={(event) => {
-        // 点在画布空白处：取消选中并把焦点放到画布（键盘方向键 / Delete 才作用于画布）
-        if (event.target === event.currentTarget) onSelect(null)
-      }}
+      onPointerDown={handlePointerDown}
+      onPointerMove={handlePointerMove}
+      onPointerUp={handlePointerUp}
+      onPointerCancel={finishDrag}
+      // 滚动、平移时画面在指针下面移动，pointermove 不一定会来：靠 over / leave / scroll 补上
+      onPointerOver={onHoverItem ? (event) => event.pointerType !== 'touch' && !panRef.current && reportHover(itemElementOf(event.target)) : undefined}
+      onPointerLeave={onHoverItem ? (event) => event.pointerType !== 'touch' && reportHover(null) : undefined}
+      onScroll={onHoverItem ? clearHover : undefined}
     >
       {ctx && metrics ? (
         <div className="planogram-designer-canvas-inner" style={{ width: metrics.width, height: metrics.height }}>
@@ -1123,32 +1622,41 @@ const BoardCanvas = forwardRef<BoardCanvasHandle, BoardCanvasProps>(function Boa
             width={metrics.width}
             height={metrics.height}
             viewBox={`0 0 ${metrics.width} ${metrics.height}`}
-            onPointerDown={() => {
-              onSelect(null)
-              scrollRef.current?.focus({ preventScroll: true })
-            }}
-            onPointerMove={handlePointerMove}
-            onPointerUp={handlePointerUp}
-            onPointerCancel={finishDrag}
           >
-            <ShelfLayer shelf={ctx.shelf} bayCount={ctx.bayCount} m={metrics} showHoles={showHoles} showRulers={showRulers} labels={labels} />
+            <ShelfLayer shelf={ctx.shelf} bayCount={ctx.bayCount} m={metrics} showHoles={showHoles} showRulers={showRulers} labels={labels} growHoles showTitles={!plain || ctx.bayCount > 1} />
+            {realistic ? (
+              <defs>
+                {/* 挂着的商品投在背板上的影子，按毫米算，跟着缩放变大小 */}
+                <filter id={shadowId} x="-20%" y="-10%" width="140%" height="125%">
+                  <feDropShadow dx="0" dy={2 * metrics.scale} stdDeviation={2.2 * metrics.scale} floodColor="#000" floodOpacity="0.22" />
+                </filter>
+              </defs>
+            ) : null}
             <g>
-              {ordered.map((view) => (
-                <ItemShape
-                  key={view.item.guid}
-                  view={view}
-                  selected={view.item.guid === selectedGuid}
-                  dragging={view.item.guid === draggingGuid || fadedGuids.has(view.item.guid)}
-                  m={metrics}
-                  showTags={showTags}
-                  labels={labels}
-                  onPointerDown={handleItemPointerDown}
-                  image={imageOf(view)}
-                  onImageError={handleImageError}
-                />
-              ))}
+              {ordered.map((view) => {
+                const picture = pictureOf(view)
+                return (
+                  <ItemShape
+                    key={view.item.guid}
+                    view={view}
+                    selected={view.item.guid === selectedGuid}
+                    dragging={view.item.guid === draggingGuid || fadedGuids.has(view.item.guid)}
+                    m={metrics}
+                    showTags={showTags}
+                    labels={labels}
+                    onPointerDown={handleItemPointerDown}
+                    image={picture?.href}
+                    imageWhole={picture?.whole}
+                    imageCrop={picture?.crop}
+                    onImageError={handleImageError}
+                    showCode={showCodes}
+                    shadow={realistic ? `url(#${shadowId})` : undefined}
+                    plain={plain}
+                  />
+                )
+              })}
             </g>
-            {selectedView ? <SelectionOverlay view={selectedView} m={metrics} /> : null}
+            {selectedView ? <SelectionOverlay view={selectedView} m={metrics} plain={plain} /> : null}
             {previewBoxes && previewBoxes.length > 0 ? <PreviewBoxesLayer boxes={previewBoxes} ctx={ctx} m={metrics} /> : null}
             {hint && arrangeBoxes.length > 0 ? <PreviewBoxesLayer boxes={arrangeBoxes} ctx={ctx} m={metrics} /> : null}
             {hint && insertLine ? <InsertLineLayer line={insertLine} ctx={ctx} m={metrics} ok={plan.kind === 'insert'} /> : null}
@@ -1190,8 +1698,8 @@ export interface BoardPrintProps {
   /** 1 mm 对应的像素数（由导出页按纸张 / 比例算出）。 */
   scale: number
   options: BoardPrintOptions
-  /** 商品货号 → 已加载好的实拍图（data URL）；没有的商品回退成白底。 */
-  images: ReadonlyMap<string, string>
+  /** 商品编码 → 已加载好的实拍图（地址是 data URL）；没有的商品回退成白底。 */
+  images: ReadonlyMap<string, ItemPicture>
   lang: PrintLang
   nameOf: BuildItemViewsArgs['nameOf']
   labels: BoardPrintLabels

@@ -1,14 +1,15 @@
-import { ArrowLeftOutlined, ExpandOutlined, FilePdfOutlined, MinusOutlined, PlusOutlined } from '@ant-design/icons'
+import { ArrowLeftOutlined, FilePdfOutlined } from '@ant-design/icons'
 import { Alert, Button } from 'antd'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { PlanogramSnapshotDto } from '../../../../types/planogram'
 import { buildPlaced } from '../engine/geometry'
 import { buildPdfModel, sourceFromSnapshot } from '../export/sheetLogic'
 import { formatUpdatedAt } from '../planogramLogic'
 import BoardCanvas, { type BoardCanvasHandle, type BoardCanvasLabels } from './BoardCanvas'
-import { clampZoom, MAX_ZOOM, MIN_ZOOM, ZOOM_STEP } from './designerLogic'
+import { useCanvasZoom } from './canvasHooks'
 import type { DisplayConflict } from './useDesignerLayout'
+import { FitButtons, ZoomStepper } from './ZoomControls'
 
 interface VersionPreviewProps {
   snapshot: PlanogramSnapshotDto
@@ -32,19 +33,10 @@ export default function VersionPreview({ snapshot, language, labels, conflictTex
   // 快照 → 画布输入：与 PDF 同一个模型（布局上下文、商品行、冲突、序号），不再另组一份
   const model = useMemo(() => buildPdfModel(sourceFromSnapshot(snapshot)), [snapshot])
   const placed = useMemo(() => (model.ctx ? buildPlaced(model.ctx, model.items) : []), [model])
-  const [zoom, setZoom] = useState(40)
   const [selectedGuid, setSelectedGuid] = useState<string | null>(null)
   const canvasRef = useRef<BoardCanvasHandle | null>(null)
-
-  const fit = useCallback(() => {
-    const value = canvasRef.current?.fitZoom()
-    if (value !== undefined) setZoom(clampZoom(value))
-  }, [])
-  // 首次显示后适应窗口（容器此刻必须可见，fitZoom 才有尺寸）
-  useEffect(() => {
-    const frame = window.requestAnimationFrame(fit)
-    return () => window.cancelAnimationFrame(frame)
-  }, [fit, snapshot])
+  // 默认视图与设计器一致：有商品时适应内容，空方案看整板
+  const view = useCanvasZoom(canvasRef, model.items.length > 0 ? 'content' : 'board')
 
   return (
     <div className="planogram-designer-preview">
@@ -62,12 +54,9 @@ export default function VersionPreview({ snapshot, language, labels, conflictTex
       />
       <div className="planogram-designer-toolbar" role="toolbar" aria-label={t('planogram.designer.toolbar.aria')}>
         <span className="planogram-designer-toolbar-label">{t('planogram.designer.toolbar.zoom')}</span>
-        <span className="planogram-designer-stepper" role="group" aria-label={t('planogram.designer.toolbar.zoom')}>
-          <button type="button" disabled={zoom <= MIN_ZOOM} aria-label={t('planogram.designer.decrease', { name: t('planogram.designer.toolbar.zoom') })} onClick={() => setZoom((value) => clampZoom(value - ZOOM_STEP))}><MinusOutlined aria-hidden="true" /></button>
-          <output aria-live="polite">{`${zoom}%`}</output>
-          <button type="button" disabled={zoom >= MAX_ZOOM} aria-label={t('planogram.designer.increase', { name: t('planogram.designer.toolbar.zoom') })} onClick={() => setZoom((value) => clampZoom(value + ZOOM_STEP))}><PlusOutlined aria-hidden="true" /></button>
-        </span>
-        <Button size="small" type="text" icon={<ExpandOutlined />} onClick={fit}>{t('planogram.designer.toolbar.fit')}</Button>
+        <ZoomStepper zoom={view.zoom} onStep={view.step} />
+        <span className="planogram-designer-toolbar-label">{t('planogram.designer.toolbar.fit')}</span>
+        <FitButtons fitMode={view.fitMode} onFit={view.fit} />
         <span className="planogram-designer-toolbar-end planogram-muted-text planogram-small">
           {t('planogram.versions.previewStats', { sku: snapshot.stats.skuCount, hooks: snapshot.stats.itemCount, units: snapshot.stats.unitCount })}
         </span>
@@ -81,7 +70,7 @@ export default function VersionPreview({ snapshot, language, labels, conflictTex
           specs={model.specs}
           conflictsByGuid={model.conflictsByGuid}
           selectedGuid={selectedGuid}
-          zoom={zoom}
+          zoom={view.zoom}
           showHoles
           showRulers
           showTags
@@ -98,7 +87,8 @@ export default function VersionPreview({ snapshot, language, labels, conflictTex
           onCopyRight={noop}
           onDistribute={noop}
           onRemove={noop}
-          onZoomWheel={(direction) => setZoom((value) => clampZoom(value + direction * ZOOM_STEP))}
+          onZoomChange={view.onZoomChange}
+          onViewportResize={view.onViewportResize}
           onTabSelect={() => false}
           emptyText={t('planogram.designer.canvas.noShelf')}
         />

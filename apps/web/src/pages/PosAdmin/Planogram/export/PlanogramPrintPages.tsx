@@ -1,6 +1,7 @@
 import { useMemo, type CSSProperties, type ReactNode } from 'react'
 import type { ProductSpecListItemDto } from '../../../../types/planogram'
 import { BoardPrintSvg, PRINT_FONT_FAMILY, type BoardPrintLabels } from '../Designer/BoardCanvas'
+import type { ItemPicture } from '../displayImage/displayImage'
 import { formatNumber } from '../planogramLogic'
 import {
   PAGE_MARGIN_TOP,
@@ -49,8 +50,8 @@ interface PrintPagesProps {
   model: PdfModel
   plan: PdfPlan
   options: PdfOptions
-  /** 商品货号 → 已加载好的实拍图 data URL（没勾选实拍图或加载失败的商品不在里面）。 */
-  images: ReadonlyMap<string, string>
+  /** 商品编码 → 已加载好的实拍图（没勾选实拍图或加载失败的商品不在里面）。 */
+  images: ReadonlyMap<string, ItemPicture>
   translate: PdfTranslate
   /** 只渲染满足条件的页（弹窗缩略图只要第 1 页）；缺省 = 全部。 */
   pageFilter?: (page: PdfPagePlan) => boolean

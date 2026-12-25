@@ -1,7 +1,8 @@
 import { renderToStaticMarkup } from 'react-dom/server'
 import type { ProductSpecListItemDto } from '../../../../types/planogram'
+import type { DisplayImage, ImageCrop, ItemPicture } from '../displayImage/displayImage'
 import { buildPlaced, validateLayout, type LayoutContext, type LayoutHook, type LayoutShelf, type LayoutSpec } from '../engine/geometry'
-import BoardCanvas, { BoardPrintSvg, buildItemViews, CANVAS_IMAGE_MIN_PX, canvasImageTier, canvasMetrics, fitZoomFor, printMetrics, type BoardCanvasLabels } from './BoardCanvas'
+import BoardCanvas, { BoardPrintSvg, buildItemViews, CANVAS_IMAGE_MIN_PX, canvasImageTier, canvasMetrics, fitViewFor, printMetrics, type BoardCanvasLabels } from './BoardCanvas'
 import { buildDropHint, conflictsByItem, createDesignerItem, DROP_CANDIDATE_GUID, type DesignerItem } from './designerLogic'
 import { planDragArrange, type ArrangePlan } from './dragArrange'
 
@@ -83,7 +84,7 @@ function render(overrides: Partial<Parameters<typeof BoardCanvas>[0]> = {}) {
       onCopyRight={noop}
       onDistribute={noop}
       onRemove={noop}
-      onZoomWheel={noop}
+      onZoomChange={noop}
       onTabSelect={() => false}
       emptyText="没有货架"
       {...overrides}
@@ -96,12 +97,37 @@ const metrics = canvasMetrics(shelf, 2, 40, true)
 assertEqual(metrics.scale, 0.4, '40% = 1 mm 对应 0.4 px')
 assertEqual(metrics.ox, 34, '带标尺时左留白 34')
 assertEqual(metrics.oy, 40, '带标尺时上留白 40')
-assertEqual(metrics.width, 34 + 1800 * 0.4 + 30, '宽 = 左留白 + 两节 × 900 × 0.4 + 右留白')
+assertEqual(metrics.width, 34 + 1800 * 0.4 + 10, '宽 = 左留白 + 两节 × 900 × 0.4 + 右留白')
 assertEqual(canvasMetrics(shelf, 2, 40, false).oy, 24, '不带标尺时上留白只留节标题')
-// 适应窗口：可视区 1000 × 600：宽度允许 (1000−34−30)/1800 = 0.52，高度允许 (600−40−14)/1200 = 0.455 → 取小者 45%
-assertEqual(fitZoomFor(shelf, 2, { width: 1000, height: 600 }, true), 45, '适应窗口按宽高中较小者取整')
-assertEqual(fitZoomFor(shelf, 2, { width: 100, height: 100 }, true), 25, '太小夹在 25%')
-assertEqual(fitZoomFor(shelf, 1, { width: 4000, height: 4000 }, true), 100, '太大夹在 100%')
+
+// ---------- 适应：内容 / 整节宽 / 整板 ----------
+const fitArgs = { shelf, bayCount: 2, placed, viewport: { width: 1000, height: 600 }, showRulers: true }
+const byGuid = (...guids: string[]) => placed.filter((entry) => guids.includes(entry.item.guid))
+// 整板：宽度允许 (1000−34−10)/1800 = 53.1%，高度允许 (600−40−14)/1200 = 45.5% → 取小者
+const fitBoard = fitViewFor({ ...fitArgs, mode: 'board' })
+assertEqual(fitBoard.zoom, 45.5, '整板按宽高中较小者')
+assertEqual(`${fitBoard.scrollLeft},${fitBoard.scrollTop}`, '0,0', '整板全看得见，不滚动')
+assertEqual(fitViewFor({ ...fitArgs, mode: 'board', viewport: { width: 100, height: 100 } }).zoom, 25, '太小夹在 25%')
+assertEqual(fitViewFor({ ...fitArgs, mode: 'board', bayCount: 1, viewport: { width: 4000, height: 4000 } }).zoom, 328.8, '整板可以超过 100%：(4000−54)/1200')
+assertEqual(fitViewFor({ ...fitArgs, mode: 'board', bayCount: 1, viewport: { width: 9000, height: 9000 } }).zoom, 400, '最大 400%')
+// 整节宽：一节 900 mm 占满宽度 (1000−44)/900 = 106.2%；第 2 节滚到它的左缘
+const fitBay = fitViewFor({ ...fitArgs, mode: 'bay', bayIndex: 2 })
+assertEqual(fitBay.zoom, 106.2, '整节宽只看宽度')
+assertEqual(Math.round(fitBay.scrollLeft), 956, '滚到第 2 节左缘：900 × 1.062')
+assertEqual(fitViewFor({ ...fitArgs, mode: 'bay', scrollbar: 15 }).zoom, 104.5, '有滚动条时先让出它的宽度，最右一列不会被盖住')
+// 内容：i1 在第 1 节、i2 在第 2 节，横向范围加两边各 75 mm 留白后占满宽度；没有定位的 i4 不参与
+const contentRight = 900 + 15 + (byGuid('i2')[0].geometry?.right ?? 0) + 75
+const contentLeft = 15 + (byGuid('i1')[0].geometry?.left ?? 0) - 75
+const fitContent = fitViewFor({ ...fitArgs, mode: 'content', placed: byGuid('i1', 'i2', 'i4') })
+assertEqual(fitContent.zoom, Math.floor((956 / (contentRight - contentLeft)) * 1000) / 10, '内容：商品范围加留白占满画布')
+assert(fitContent.zoom > fitBoard.zoom, '只用了上半截货架时，内容比整板大')
+assertEqual(fitContent.scrollTop, 0, '商品靠近板顶：从板顶看起')
+// 只放一件商品：画布再大也最多放到 200%，并滚到让它居中
+const fitSingle = fitViewFor({ ...fitArgs, mode: 'content', placed: byGuid('i2'), viewport: { width: 1600, height: 900 } })
+assertEqual(fitSingle.zoom, 200, '只有一件商品时不超过 200%')
+const singleCenter = (900 + 15 + (byGuid('i2')[0].geometry?.centerX ?? 0)) * 2 - fitSingle.scrollLeft
+assert(Math.abs(singleCenter - (1600 - 44) / 2) < 1, '单件商品横向居中')
+assertEqual(fitViewFor({ ...fitArgs, mode: 'content', placed: [] }).zoom, fitBoard.zoom, '还没有商品时，内容 = 整板')
 
 // ---------- 基本渲染 ----------
 const html = render()
@@ -112,7 +138,7 @@ assert(html.includes('节 1 · 900 mm') && html.includes('节 2 · 900 mm'), '�
 assert(html.includes('底板 · 深 300 mm'), '底板文字')
 assert(html.includes('<pattern'), '显示孔位时有孔阵 pattern')
 assert(html.includes('role="group"') && html.includes('aria-label="陈列画布"') && html.includes('tabindex="0"'), '画布可聚焦、有读屏标签')
-assert(html.includes('width="784"'), 'SVG 宽度与换算一致')
+assert(html.includes('width="764"'), 'SVG 宽度与换算一致')
 assert(html.includes('圆珠笔 10 支(XD0001202) 每钩 9'), '商品有读屏名称 + 每钩挂数（建议值 ⌊180 ÷ 20⌋ = 9）')
 // 价签：$3.50（圆珠笔）/ $2.50（笔记本）
 assert(html.includes('$3.50') && html.includes('$2.50'), '价签显示零售价')
@@ -171,6 +197,65 @@ assert(!render({ specs: withImages, showImages: false }).includes('<image'), '�
 const shortSpecs = { ...specs, PEN: { ...specs.PEN, heightMm: 100 } }
 const shortCtx: LayoutContext = { ...ctx, specs: shortSpecs }
 assert(!render({ ctx: shortCtx, specs: withImages, showImages: true, zoom: 25 }).includes('<image'), '方块太小（100 mm × 25% = 25 px）退回色块')
+
+// ---------- 校对过的图片：只画裁剪框里的商品，铺满包装框 ----------
+const crop: ImageCrop = { x: 0.25, y: 0.1, width: 0.4, height: 0.8, naturalWidth: 1000, naturalHeight: 1000, rotation: 0 }
+const penImage = (patch: Partial<DisplayImage> = {}) => new Map<string, DisplayImage>([['PEN', { url: cosImage, dedicated: false, state: 'confirmed', crop, version: '1700000000', ...patch }]])
+const shown = { specs: withImages, showImages: true }
+/** 一件商品的那段 SVG。 */
+const itemMarkup = (markup: string, guid: string) => markup.split('data-item-guid="').find((part) => part.startsWith(`${guid}"`)) ?? ''
+
+const croppedOn = render({ ...shown, displayImages: penImage(), selectedGuid: 'i2' })
+const pen1 = itemMarkup(croppedOn, 'i1')
+assert(pen1.includes(`${cosImage}?imageMogr2/cut/400x800x250x100/thumbnail/80x/format/webp&amp;v=1700000000`), '只取商品那一块；看不见（静态渲染量不出位置）时取最小档')
+assert(/<rect [^>]*fill="transparent" stroke="none"/.test(pen1) && pen1.indexOf('fill="transparent"') < pen1.indexOf('<image'), '不衬白底、不描边；透明的包装框还在，点击和悬停靠它')
+assert(!pen1.includes('stroke="#999"') && itemMarkup(imageOn, 'i1').includes('stroke="#999"'), '裁剪图上本来就有吊孔，不再画吊孔标记')
+assert(pen1.includes('1202·×9') && pen1.includes('stroke="#d9d9d9"') && !pen1.includes('opacity="0.82"'), '货号是贴在底部的小标签，不是整条白底')
+const pen3 = itemMarkup(croppedOn, 'i3')
+assert(pen3.lastIndexOf('stroke="#ff4d4f"') > pen3.indexOf('<image'), '冲突的红框画在图上面，不会被图盖住')
+const selectedPen = itemMarkup(render({ ...shown, displayImages: penImage(), selectedGuid: 'i1' }), 'i1')
+assert(selectedPen.indexOf('stroke="#1677ff"') > selectedPen.indexOf('<image'), '选中的蓝框也画在图上面')
+assert(render({ ...shown, displayImages: penImage({ url: 'https://supplier.example/pen.jpg', version: null }) }).includes('overflow="hidden"><image'), '外链图存储桶裁不了，在页面里裁')
+assertEqual(render({ ...shown, displayImages: penImage({ state: 'pending', crop: null, version: null }) }), imageOn, '没校对的商品和原来画得一模一样')
+const replaced = render({ ...shown, displayImages: penImage({ url: `${cosImage}-new.jpg`, dedicated: true, state: 'pending', crop: null }) })
+assert(replaced.includes(`${cosImage}-new.jpg?imageMogr2/thumbnail/160x160/format/webp&amp;v=1700000000`), '换了陈列专用图、还没校对：显示新图，地址带版本号')
+assert(!render({ specs: withImages, displayImages: penImage() }).includes('<image'), '关掉商品图时裁剪图也不画')
+
+// ---------- 实景画法 ----------
+const realistic = { ...shown, displayImages: penImage(), realistic: true, plain: true, readOnly: true, zoom: 150 }
+const real = render(realistic)
+const shadowId = real.match(/<filter id="([^"]+)"/)?.[1]
+assert(shadowId && count(real, `<g filter="url(#${shadowId})">`) === 2, '两支校对过的圆珠笔带阴影')
+assert(!itemMarkup(real, 'i2').includes('filter='), '没校对的商品是整张图或色块，不加阴影')
+assert(!croppedOn.includes('<filter') && !croppedOn.includes('filter='), '平时的画法没有阴影')
+assert(real.includes('>XD0001202</text>') && real.includes('>XD0001211</text>') && !real.includes('1202·×9'), '完整货号印在价签上，不压住商品')
+assert(!croppedOn.includes('>XD0001202</text>'), '平时价签上只有价格')
+const realNoCodes = render({ ...realistic, showCodes: false })
+assert(realNoCodes.includes('$3.50') && !realNoCodes.includes('>XD0001202</text>') && !realNoCodes.includes('1202·×9'), '关掉货号：价签只印价格')
+assert(render({ ...realistic, showTags: false }).includes('1202·×9'), '关掉价签：货号退回商品底部')
+const smallReal = render({ ...realistic, zoom: 40 })
+assert(!smallReal.includes('>XD0001202</text>') && !smallReal.includes('1202·×9') && smallReal.includes('$3.50'), '价签太小印不下货号：只印价格，也不改贴到商品上')
+
+// ---------- 100% 以上字号跟着放大 ----------
+// 价签字号：100% 时到上限 12；200% 时上限放宽到 24（26 mm 高的价签放得下），不会越放大字显得越小
+assert(render({ zoom: 100 }).includes('font-size="12"') && !render({ zoom: 100 }).includes('font-size="24"'), '100% 时价签字号上限 12')
+assert(render({ zoom: 200 }).includes('font-size="24"'), '200% 时价签字号上限跟着翻倍')
+
+// ---------- 货号标签不能比包装宽 ----------
+// 圆珠笔 90 mm 在 40% 时 36 px 宽：「1202·×9」7 个字符按包装宽度缩到 (36−3)/(7×0.6) = 7.86 px
+const footFonts = [...html.matchAll(/font-size="([\d.]+)"[^>]*font-family="Menlo[^>]*>1202·×9</g)].map((match) => Number(match[1]))
+assert(footFonts.length === 2 && footFonts.every((size) => size * 0.6 * 7 <= 36), '窄包装上的货号标签缩小到放得下')
+const thinSpecs = { ...specs, PEN: { ...specs.PEN, widthMm: 40 } }
+assert(!render({ ctx: { ...ctx, specs: thinSpecs } }).includes('1202·×9'), '包装只有 16 px 宽时字号小于 6 px，不画货号')
+
+// ---------- 货号开关与看图模式 ----------
+assert(html.includes('1202·×9') && !render({ showCodes: false }).includes('1202·×9'), '「货号」开关：默认显示，关掉后不画')
+const positioned = items.filter((entry) => entry.guid !== 'i4')
+const plainHtml = render({ plain: true, readOnly: true, items: positioned, selectedGuid: 'i1' })
+assert(render({ items: positioned }).includes('#ff4d4f') && !plainHtml.includes('#ff4d4f') && !plainHtml.includes('>!</text>'), '看图模式不标冲突（i3 越界也不标红）')
+assert(!plainHtml.includes('<title>') && plainHtml.includes('aria-label="圆珠笔 10 支(XD0001202)'), '看图模式不弹浏览器自带提示，读屏名称保留')
+assert(plainHtml.includes('stroke="#1677ff"') && count(plainHtml, 'fill="#fff" stroke="#1677ff"') === 0, '看图模式选中只有蓝框，没有手柄')
+assert(plainHtml.includes('节 2 · 900 mm') && !render({ plain: true, ctx: { ...ctx, bayCount: 1 }, items: [items[0]] }).includes('节 1 · 900 mm'), '看图模式只有一节时不写节标题')
 
 // ---------- 预览框 / 对调插入预览 ----------
 const batchBoxes = render({ previewBoxes: [{ key: 'b1', bayIndex: 1, leftMm: 400, topMm: 400, widthMm: 90, heightMm: 185, tone: 'ghost' }] })
@@ -258,9 +343,15 @@ assert(!renderPrint({ options: { bubbles: true, prices: true, coords: false } })
 const fromBase = renderPrint({ rowLabel: (row) => 41 - row + 1 })
 assert(fromBase.includes('>41</text>') === false || fromBase.includes('>36</text>'), '自底板起算时行号标签按倒数')
 // 实拍图：只画有图的商品，data URL 直接嵌入
-const printImages = renderPrint({ images: new Map([['PEN', 'data:image/png;base64,AAAA']]) })
+const printImage = (picture: Partial<ItemPicture> = {}) => new Map<string, ItemPicture>([['PEN', { href: 'data:image/png;base64,AAAA', whole: true, crop: null, ...picture }]])
+const printImages = renderPrint({ images: printImage() })
 assertEqual(count(printImages, '<image'), 2, '圆珠笔出现 2 次（i1、i3）→ 2 张图；其它商品没有图不画')
 assert(printImages.includes('href="data:image/png;base64,AAAA"'), '图片以 data URL 嵌入')
+const printCropped = renderPrint({ images: printImage({ whole: false, crop }) })
+assertEqual(count(printCropped, 'preserveAspectRatio="none"'), 2, '裁剪图铺满包装框')
+assertEqual(count(printCropped, 'stroke="#595959"'), count(printImages, 'stroke="#595959"'), '打印版保留包装描边')
+assertEqual(count(printCropped, 'stroke="#999"'), count(printImages, 'stroke="#999"') - 2, '裁剪图不画吊孔标记，其它商品照旧')
+assertEqual(count(renderPrint({ images: printImage({ crop }) }), 'overflow="hidden"'), 2, '拿到的是原图时在页面里裁')
 // 只画本页的节：第 2 节单独一页
 const bay2 = renderPrint({ bayFrom: 2, bayTo: 2 })
 assert(bay2.includes('节 2 · 900 mm') && !bay2.includes('节 1 · 900 mm'), '只画第 2 节的标题')

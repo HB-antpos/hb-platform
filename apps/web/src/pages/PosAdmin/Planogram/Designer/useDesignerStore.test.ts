@@ -233,8 +233,29 @@ try {
   const registry = createDesignerStore(makeDetail())
   registry.getState().registerSpecs([{ productCode: 'X', itemNumber: 'X', barcode: 'x', productName: 'x', retailPrice: 1, hasSpec: true, referencedPlanCount: 0, spec: null }])
   assertEqual(Object.keys(registry.getState().specs).join(','), 'X', '拖入过的商品参数登记进 store')
+  const specRow = (updatedAt: string, retailPrice: number) => ({ productCode: 'X', itemNumber: 'X', barcode: 'x', productName: 'x', retailPrice, hasSpec: true, referencedPlanCount: 0, spec: null, updatedAt })
+  registry.getState().registerSpecs([specRow('2026-12-25T03:00:00Z', 3)])
+  registry.getState().registerSpecs([specRow('2026-12-25T02:00:00Z', 2)])
+  assertEqual(registry.getState().specs.X.retailPrice, 3, '从商品库拖进来的旧资料不能盖掉刚保存的')
   registry.getState().setShelfModels([{ ...shelf, guid: 's2', name: '另一个' }])
   assertEqual(registry.getState().shelfModels.map((model) => model.guid).sort().join(','), 's1,s2', '货架目录合并：启用列表 + 当前方案在用的')
+
+  // ---------- 切到别的页签改过图片 / 尺寸再切回来：只更新商品资料，正在编辑的内容一点不动 ----------
+  const returning = createDesignerStore(makeDetail({ productSpecs: [specRow('2026-12-25T02:00:00Z', 2)] }))
+  returning.getState().setHeader({ name: '改了一半' })
+  const editing = returning.getState()
+  const warning = { itemGuid: 'a', code: 'OVERLOAD', severity: 'warn', message: 'm' } as const
+  editing.refreshProducts(makeDetail({ header: { ...makeDetail().header, name: '服务端的名称' }, productSpecs: [specRow('2026-12-25T03:00:00Z', 3)], conflicts: [warning] }))
+  assertEqual(returning.getState().specs.X.retailPrice, 3, '商品资料换成最新的')
+  assertEqual(returning.getState().doc, editing.doc, '编辑内容不变')
+  assertEqual(returning.getState().past, editing.past, '撤销记录不变')
+  assertEqual(selectDirty(returning.getState()), true, '没保存的改动还在')
+  assertEqual(returning.getState().serverResult?.doc, returning.getState().savedDoc, '服务端结果仍对应已保存的那一版')
+  assertEqual(returning.getState().serverResult?.conflicts.length, 1, '改过尺寸后冲突可能变了')
+  assertEqual(returning.getState().serverResult?.fromSave, false, '刚打开、还没保存过的，来源不变')
+  returning.getState().refreshProducts(makeDetail({ rowVersion: 'rv-other', conflicts: [warning, warning] }))
+  assertEqual(returning.getState().rowVersion, 'rv-1', '别人存过新版：本地再保存仍要提示已被更新')
+  assertEqual(returning.getState().serverResult, null, '新版算出来的冲突不能配本地的内容')
 
   // ---------- 批 3：发布成功只刷新服务端信息，不动编辑内容；发布时发现并发冲突标记 stale ----------
   const publishable = createDesignerStore(makeDetail())

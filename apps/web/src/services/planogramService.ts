@@ -1,6 +1,7 @@
 import type { ApiResponse } from '../types/api'
 import type {
   ConflictDto,
+  DisplayImageUploadSignature,
   HookModelDto,
   HookModelInput,
   ModelListQuery,
@@ -30,6 +31,10 @@ import type {
   PlanogramValidateResult,
   PlanogramVersionSummaryDto,
   ProductDisplaySpecDto,
+  ProductImageBatchItemInput,
+  ProductImageCropDto,
+  ProductImageSettingsInput,
+  ProductImageStatus,
   ProductSpecBatchChangedItem,
   ProductSpecBatchChangeValues,
   ProductSpecBatchRequest,
@@ -42,6 +47,7 @@ import type {
   ShelfModelInput,
 } from '../types/planogram'
 import { PLANOGRAM_GRADE_VALUES } from '../types/planogram'
+import { reportExternalFetchError } from '../utils/centerLogClient'
 import request, { unwrapApiData, unwrapPagedResult } from '../utils/request'
 
 /**
@@ -158,6 +164,24 @@ function normalizeOverrides(raw: unknown): Record<string, number> {
   return result
 }
 
+/** 裁剪框原样转类型，不在这里判断能不能用（字段不全、越界由 displayImage.ts 的 usableCrop 判断）。 */
+function normalizeImageCrop(raw: unknown): ProductImageCropDto | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+  const r = raw as Record<string, unknown>
+  return {
+    sourceUrl: nullableText(r.sourceUrl),
+    sourceVersion: nullableText(r.sourceVersion),
+    naturalWidth: nullableNum(r.naturalWidth),
+    naturalHeight: nullableNum(r.naturalHeight),
+    x: nullableNum(r.x),
+    y: nullableNum(r.y),
+    width: nullableNum(r.width),
+    height: nullableNum(r.height),
+    rotation: num(r.rotation),
+    note: nullableText(r.note),
+  }
+}
+
 export function normalizeProductSpec(raw: Partial<ProductDisplaySpecDto> | null | undefined): ProductDisplaySpecDto | null {
   if (!raw || typeof raw !== 'object') return null
   const r = raw as Record<string, unknown>
@@ -173,6 +197,9 @@ export function normalizeProductSpec(raw: Partial<ProductDisplaySpecDto> | null 
     hookQtyOverrides: normalizeOverrides(r.hookQtyOverrides),
     source: pick<PlanogramSpecSource>(r.source, [1, 2, 3], 1),
     notes: nullableText(r.notes),
+    displayImageUrl: nullableText(r.displayImageUrl),
+    imageCrop: normalizeImageCrop(r.imageCrop),
+    imageStatus: pick<ProductImageStatus>(r.imageStatus, [0, 1, 2], 0),
   }
 }
 
@@ -200,6 +227,7 @@ export function normalizeProductSpecItem(raw: Partial<ProductSpecListItemDto> | 
     hasSpec: typeof r.hasSpec === 'boolean' ? r.hasSpec : spec !== null,
     referencedPlanCount: num(r.referencedPlanCount),
     spec,
+    imageRevision: nullableText(r.imageRevision),
     updatedAt: nullableText(r.updatedAt),
     updatedBy: nullableText(r.updatedBy),
   }
@@ -335,6 +363,9 @@ export async function listProductSpecs(
       keyword: query.keyword?.trim() || undefined,
       status: query.status,
       ...productSpecScopeParams(query),
+      imageStatus: query.imageStatus,
+      usedInPlansOnly: query.usedInPlansOnly ? true : undefined,
+      sortByItemNumber: query.sortByItemNumber ? true : undefined,
       page: query.page,
       pageSize: query.pageSize,
     },
@@ -453,6 +484,73 @@ export async function deleteProductSpec(productCode: string): Promise<void> {
     method: 'DELETE',
   })
   unwrapApiData(payload)
+}
+
+// ---------------- 陈列用的图片：裁剪框、校对状态、陈列专用图 ----------------
+
+/**
+ * 保存单个商品的图片设置，返回保存后的列表行。没有陈列参数的商品返回 PLANOGRAM_NOT_FOUND；
+ * 图片刚在别处改过的返回 PLANOGRAM_IMAGE_STALE、不保存，details 是它现在的列表行（见 displayImage/imageSaveError.ts）。
+ */
+export async function saveProductImage(productCode: string, input: ProductImageSettingsInput): Promise<ProductSpecListItemDto> {
+  const payload = await request<Envelope<ProductSpecListItemDto>>(
+    planogramUrl(`product-specs/${encodeURIComponent(productCode)}/image`),
+    { method: 'PUT', data: input },
+  )
+  return normalizeProductSpecItem(unwrapApiData(payload))
+}
+
+/** 一次保存多个商品的裁剪框和状态（最多 PRODUCT_IMAGE_BATCH_MAX 个），要么全部成功要么一个都不改；返回保存后的列表行。 */
+export async function batchSaveProductImages(items: ProductImageBatchItemInput[]): Promise<ProductSpecListItemDto[]> {
+  const payload = await request<Envelope<{ items?: Partial<ProductSpecListItemDto>[] }>>(planogramUrl('product-specs/images/batch'), {
+    method: 'POST',
+    data: { items },
+  })
+  const saved = unwrapApiData(payload)?.items
+  return (Array.isArray(saved) ? saved : []).map(normalizeProductSpecItem)
+}
+
+/** 取陈列专用图的上传签名：存到哪由服务端决定，每次都是新地址，不会覆盖商品原图。 */
+export async function createDisplayImageUpload(contentType: string, fileSize: number): Promise<DisplayImageUploadSignature> {
+  const payload = await request<Envelope<DisplayImageUploadSignature>>(planogramUrl('display-images/upload-signature'), {
+    method: 'POST',
+    data: { contentType, fileSize },
+  })
+  const r = (unwrapApiData(payload) ?? {}) as unknown as Record<string, unknown>
+  return { uploadUrl: text(r.uploadUrl), imageUrl: text(r.imageUrl), headers: (r.headers ?? {}) as Record<string, string> }
+}
+
+/** 把文件直接传到存储桶，返回图片地址；商品资料要等保存图片设置之后才会用上它。 */
+export async function uploadDisplayImage(file: File): Promise<string> {
+  const signature = await createDisplayImageUpload(file.type, file.size)
+  if (!signature.uploadUrl || !signature.imageUrl) throw new Error('Upload URL is empty')
+  const report = (error: unknown, statusCode?: number) => {
+    // 上传失败的日志旁路发送：不等它，也不让它盖掉原来的错误
+    reportExternalFetchError({ url: signature.uploadUrl, method: 'PUT', statusCode, error })
+  }
+  const response = await fetch(signature.uploadUrl, { method: 'PUT', headers: signature.headers, body: file }).catch((error: unknown) => {
+    report(error)
+    throw error
+  })
+  if (!response.ok) {
+    const error = new Error(`Upload failed: ${response.status}`)
+    report(error, response.status)
+    throw error
+  }
+  return signature.imageUrl
+}
+
+/** 一次最多查这么多张图的修改时间，与后端 ProductImageVersionService.MaxUrlsPerRequest 一致。 */
+export const IMAGE_LAST_MODIFIED_BATCH_SIZE = 200
+
+/** 图片在存储桶里的修改时间（Unix 秒）；missing 是桶里已经没有的图。查不了的地址两边都不出现。fresh = 不用后端那 10 分钟缓存，现查一次。 */
+export async function listImageLastModified(urls: string[], fresh = false): Promise<{ versions: Record<string, string>; missing: string[] }> {
+  const payload = await request<Envelope<{ versions?: Record<string, string>; missing?: string[] }>>(
+    '/api/react/v1/product-images/versions/last-modified',
+    { method: 'POST', data: { urls, fresh } },
+  )
+  const result = unwrapApiData(payload)
+  return { versions: result?.versions ?? {}, missing: result?.missing ?? [] }
 }
 
 // ---------------- 陈列方案（批 2，附录 B.2） ----------------
