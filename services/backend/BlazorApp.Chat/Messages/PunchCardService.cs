@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using BlazorApp.Chat.Conversations;
 using BlazorApp.Chat.Database;
 using BlazorApp.Chat.Realtime;
@@ -11,6 +12,7 @@ namespace BlazorApp.Chat.Messages;
 /// <param name="Key">同一件事只收一张。</param>
 /// <param name="Event">clock_in、clock_out、not_clocked_in、meal_started、meal_ended。</param>
 /// <param name="Tone">打卡时间的颜色：on_time 绿、late 橘、very_late 红、neutral 灰；只有上下班才有。</param>
+/// <param name="Day">这个人当天的全部打卡，App 靠它把一天合成一张。旧版主后台不带，照收。</param>
 internal sealed record PunchCardRequest(
     string? Key,
     string? StoreCode,
@@ -21,11 +23,13 @@ internal sealed record PunchCardRequest(
     string? Time,
     string? EndTime,
     string? RosterStart,
-    string? RosterEnd)
+    string? RosterEnd,
+    PunchDay? Day = null)
 {
     public bool IsValid =>
         IsText(Key) && IsText(StoreCode) && IsText(UserGuid) && IsText(Name)
         && (RosterStart == null ? RosterEnd == null : IsClock(RosterStart) && IsClock(RosterEnd))
+        && Day is not { IsValid: false }
         && Event switch
         {
             "clock_in" or "clock_out" => Tone is "on_time" or "late" or "very_late" or "neutral" && IsClock(Time),
@@ -35,10 +39,53 @@ internal sealed record PunchCardRequest(
             _ => false,
         };
 
-    private static bool IsText(string? value) => !string.IsNullOrWhiteSpace(value) && value.Length <= 200;
+    internal static bool IsText(string? value) => !string.IsNullOrWhiteSpace(value) && value.Length <= 200;
 
-    private static bool IsClock(string? value) =>
+    internal static bool IsClock(string? value) =>
         TimeOnly.TryParseExact(value, "HH:mm", CultureInfo.InvariantCulture, DateTimeStyles.None, out _);
+}
+
+/// <summary>一个人在一家店一天的全部打卡。这里只检查格式，原样存进消息；怎么合并、怎么显示由 App 决定。</summary>
+/// <param name="Key">同一天的几条消息编号相同，App 只显示最新的一条。</param>
+internal sealed record PunchDay(string? Key, string? WorkDate, int UtcOffsetMinutes, PunchShift[]? Shifts, PunchMeal[]? Meals)
+{
+    /// <summary>一天打不了这么多次卡，多出来的一定是发错了。</summary>
+    internal const int MaxItems = 50;
+
+    [JsonIgnore]
+    public bool IsValid =>
+        PunchCardRequest.IsText(Key)
+        && DateOnly.TryParseExact(WorkDate, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out _)
+        && Math.Abs(UtcOffsetMinutes) <= 14 * 60
+        && Shifts is { Length: > 0 and <= MaxItems } && Shifts.All(shift => shift is { IsValid: true })
+        && Meals is { Length: <= MaxItems } && Meals.All(meal => meal is { IsValid: true });
+
+    internal static bool IsClockOrEmpty(string? value) => value == null || PunchCardRequest.IsClock(value);
+}
+
+/// <summary>一个班；没有排班时排班时间为空，没来的班没有 Segments。</summary>
+internal sealed record PunchShift(string? RosterStart, string? RosterEnd, PunchSegment[]? Segments)
+{
+    [JsonIgnore]
+    public bool IsValid =>
+        PunchDay.IsClockOrEmpty(RosterStart) && PunchDay.IsClockOrEmpty(RosterEnd) && (RosterStart == null) == (RosterEnd == null)
+        && Segments is { Length: <= PunchDay.MaxItems } && Segments.All(segment => segment is { IsValid: true });
+}
+
+/// <summary>一次上班到下班，至少有一头。early 是没到点就下班，排班结束后 App 才变橘色。</summary>
+internal sealed record PunchSegment(string? In, string? InTone, string? Out, string? OutTone)
+{
+    [JsonIgnore]
+    public bool IsValid =>
+        (In != null || Out != null)
+        && (In == null ? InTone == null : PunchCardRequest.IsClock(In) && InTone is "on_time" or "late" or "very_late" or "neutral")
+        && (Out == null ? OutTone == null : PunchCardRequest.IsClock(Out) && OutTone is "on_time" or "early" or "neutral");
+}
+
+internal sealed record PunchMeal(string? Start, string? End)
+{
+    [JsonIgnore]
+    public bool IsValid => PunchCardRequest.IsClock(Start) && PunchDay.IsClockOrEmpty(End);
 }
 
 /// <summary>把打卡卡片写进这家店的门店群。不推送、不算未读，也不动任何人的已读位置。</summary>
@@ -72,6 +119,7 @@ internal sealed class PunchCardService(NpgsqlDataSource dataSource, RealtimePubl
                 card.EndTime,
                 card.RosterStart,
                 card.RosterEnd,
+                card.Day,
             },
             MessageStore.Json);
         var seq = await MessageStore.NextSeqAsync(connection, conversationId, cancellationToken);

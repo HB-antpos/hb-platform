@@ -1,26 +1,34 @@
 // 聊天页一行一行怎么排：隔久了插时间，同一个人连着发的只在第一条显示头像和名字，已读人数只挂在连续几条的最后一条，
-// 连着的打卡卡片排成一组。
-import { isSameUser, visiblePending } from "./messages";
+// 连着的打卡卡片排成一组，同一个人同一天的只留最新一张。
+import { isSameUser, lastSeqOf, visiblePending } from "./messages";
+import { punchDayKey } from "./punch-day";
 import type { ChatMessage, PendingMessage } from "./types";
 
 export type RoomRow =
   | { type: "time"; key: string; at: string }
   /** 系统消息和已撤回的消息，居中一行灰字。 */
   | { type: "notice"; key: string; message: ChatMessage }
-  /** joined：上一行也是打卡卡片。 */
-  | { type: "punch"; key: string; message: ChatMessage; joined: boolean }
+  /** joined：上一行也是打卡卡片。partial：后面还有没加载的消息，这张不一定是当天最新的。 */
+  | { type: "punch"; key: string; message: ChatMessage; joined: boolean; partial: boolean }
   | { type: "message"; key: string; message: ChatMessage; mine: boolean; showSender: boolean; showReadCount: boolean }
   | { type: "pending"; key: string; pending: PendingMessage; showSender: boolean };
 
 const TIME_GAP_MS = 5 * 60_000;
 
-/** 从旧到新。pending 总在最后：它们还没有序号。 */
+/** 从旧到新。pending 总在最后：它们还没有序号。partial：这一段后面还有没加载的消息（从置顶跳到了以前）。 */
 export function buildRoomRows(
   messages: readonly ChatMessage[],
   pending: readonly PendingMessage[],
   myGuid: string,
+  partial = false,
 ): RoomRow[] {
   const rows: RoomRow[] = [];
+  // 每张卡最新的那条是哪条。每条都带着当天的全部打卡，前面的收起来不会少内容。
+  const latestPunch = new Map<string, number>();
+  for (const message of messages) {
+    const day = punchDayKey(message);
+    if (day) latestPunch.set(day, message.seq);
+  }
   let previousAt = Number.NEGATIVE_INFINITY;
   /** 上一条气泡是谁发的；中间隔了时间或系统消息就清空。 */
   let previousSender: string | null = null;
@@ -35,6 +43,9 @@ export function buildRoomRows(
   };
 
   for (const message of messages) {
+    const day = punchDayKey(message);
+    // 收起来的当作不存在：不占行，也不影响时间和头像怎么分段。
+    if (day && latestPunch.get(day) !== message.seq) continue;
     // 自己发的用客户端编号做键：从「发送中」变成正式消息时还是同一行，不会闪。
     const key = message.clientMessageId ?? message.id;
     if (message.kind === "punch") {
@@ -43,7 +54,7 @@ export function buildRoomRows(
       const joined = rows[rows.length - 1]?.type === "punch" && new Date(at).toDateString() === new Date(previousAt).toDateString();
       if (joined) previousAt = at;
       else pushTime(key, message.createdAt);
-      rows.push({ type: "punch", key, message, joined });
+      rows.push({ type: "punch", key, message, joined, partial });
       previousSender = null;
       continue;
     }
@@ -69,6 +80,21 @@ export function buildRoomRows(
     previousSender = myGuid.toLowerCase();
   }
   return rows;
+}
+
+/** 上次排好时加载到哪、有几行。 */
+export interface LoadedRows { firstSeq: number; lastSeq: number; count: number }
+
+export const loadedRowsOf = (messages: readonly ChatMessage[], rows: readonly RoomRow[]): LoadedRows =>
+  ({ firstSeq: messages[0]?.seq ?? 0, lastSeq: lastSeqOf(messages), count: rows.length });
+
+/**
+ * 刚加载的一页全是被收起来的打卡，一行都没多出来：列表高度没变，不会再叫我们加载，要自己接着往那一头翻。
+ */
+export function stalledSide(before: LoadedRows | null, after: LoadedRows): "older" | "newer" | null {
+  if (!before || before.firstSeq === 0 || after.count > before.count) return null;
+  if (after.firstSeq < before.firstSeq) return "older";
+  return after.lastSeq > before.lastSeq ? "newer" : null;
 }
 
 /** 某条消息排在第几行（跳到置顶的消息用）；这一段里没有返回 -1。「发送中」的还没有序号，不算。 */
