@@ -26,6 +26,7 @@ import type {
   PayrollHoursTotals,
   PayrollTierHours,
 } from "./payroll-hours-types";
+import { normalizeWorkTimeTrace } from "./work-time-review";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -209,6 +210,8 @@ export function pendingLabelKey(type: string): string {
       return "publicHolidayPay";
     case "NoShow":
       return "noShow";
+    case "WeeklyMakeup":
+      return "weeklyMakeup";
     default:
       return "other";
   }
@@ -455,6 +458,8 @@ function normalizeDayShifts(raw: unknown): PayrollDayShift[] {
     overtimeMinutes: asNumber(pick(item, "overtimeMinutes", "OvertimeMinutes")),
     suggestOvertime: asBoolean(pick(item, "suggestOvertime", "SuggestOvertime")),
     overtimes: normalizeOvertimeRecords(pick(item, "overtimes", "Overtimes")),
+    makeupMinutes: asNumber(pick(item, "makeupMinutes", "MakeupMinutes")),
+    workTime: normalizeWorkTimeTrace(pick(item, "workTime", "WorkTime")),
   }));
 }
 

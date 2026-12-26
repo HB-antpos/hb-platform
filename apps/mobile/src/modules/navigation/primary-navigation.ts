@@ -133,7 +133,7 @@ function resolveActivePrimaryKey(routeName: string | undefined): PrimaryNavigati
 // 设备管家的策略编辑底部是「未保存 N 处 / 核对并保存」栏；开通新平板的填写页底部是「生成开通码」按钮。
 // 收银屏消息的三个页面底部都是固定按钮（发新消息 / 发送到 N 台设备 / 撤回消息 · 再发一次），整个栈都不显示全局底栏。
 // 群聊的聊天页底部是输入栏；群聊列表仍显示全局底栏。
-const FULL_SCREEN_TASK_ROUTE_PREFIXES = ["/warehouse-picking", "/packing", "/warehouse-packing", "/attendance-leave", "/attendance-leave-paid", "/attendance-overtime", "/supplier-assistant", "/device-agent/policy", "/device-agent/enroll", "/pos-messages", "/mail", "/chat/room", "/chat/new", "/chat/info", "/chat/members", "/chat/add-members", "/chat/call-people", "/chat/calls", "/chat/call-check", "/chat/new-direct", "/chat/direct-info"] as const;
+const FULL_SCREEN_TASK_ROUTE_PREFIXES = ["/warehouse-picking", "/packing", "/warehouse-packing", "/attendance-leave", "/attendance-leave-paid", "/attendance-overtime", "/supplier-assistant", "/device-agent/policy", "/device-agent/enroll", "/pos-messages", "/mail", "/chat/room", "/chat/new", "/chat/info", "/chat/members", "/chat/add-members", "/chat/call-people", "/chat/calls", "/chat/call-check", "/chat/new-direct", "/chat/direct-info", "/chat/history"] as const;
 
 export function shouldHidePrimaryTabBar(pathname: string | null | undefined) {
   if (!pathname) return false;

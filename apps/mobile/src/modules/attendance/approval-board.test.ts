@@ -83,11 +83,6 @@ async function run() {
       clockOut: punch("2026-10-20T00:00", { punchGuid: "auto", punchType: "ClockOut", isSystemAutoClockOut: true }),
     }],
   } as unknown as AttendanceScheduleSession;
-  assert.deepEqual(board.resolveMissingClockOutTimes(missing), {
-    clockIn: 962,
-    autoClockOutPunchGuid: "auto",
-    autoClockOut: 1440,
-  });
   const fixed = board.buildApprovalTimeline(missing, { overrideLastClockOut: 1291 });
   assert.equal(fixed.segments[0].durationMinutes, 329);
   assert.equal(fixed.range.end, 1320, "只按填写时间算，轴到 22 点");
@@ -97,8 +92,6 @@ async function run() {
     "漏下班详情要把轴延伸到自动下班的 00:00",
   );
   assert.equal(fixed.segments[0].isAutoClockOut, true);
-  assert.equal(board.workDayMinutesToLocal("2026-10-19", 1291), "2026-10-19T21:31");
-  assert.equal(board.workDayMinutesToLocal("2026-10-19", 1445), "2026-10-20T00:05");
   assert.equal(board.clockToMinutes("21:30:00"), 1290);
 
   // 同一工作日按人合并：组顺序沿用传入顺序；组内按事件时间，上班异常 → 对应补卡 → 下班异常。
@@ -156,6 +149,13 @@ async function run() {
     assert.equal(board.buildPunchDayStrip([noShowMorning]), undefined);
     const groups = board.groupApprovalsByWorkDate([noShowMorning]);
     assert.deepEqual([groups[0].workDate, groups[0].tier], [day, "weekday"]);
+
+    // 整周补工时：归到那一周的周日，不和同一个人周日当天的审核并成一张卡。
+    const makeup = approval({ approvalGuid: "mk", sourceType: "WeeklyMakeup", applicantUserGuid: "u1", workDate: "2026-10-12", makeupWeekStart: "2026-10-12" });
+    const sunday = approval({ approvalGuid: "sun", sourceType: "Punch", applicantUserGuid: "u1", workDate: "2026-10-18" });
+    const [weekGroup, ...rest] = board.groupApprovalsByWorkDate([makeup, sunday]);
+    assert.deepEqual([weekGroup.workDate, weekGroup.items.length, rest.length], ["2026-10-18", 2, 0]);
+    assert.equal(board.groupApprovalsByPerson(weekGroup.items).length, 2);
   }
 }
 

@@ -18,6 +18,7 @@ import {
   applyOthersRead,
   applyRecall,
   combineRooms,
+  keepLatestPage,
   openWindowFromLoaded,
   openWindowFromPage,
   prependOlder,
@@ -84,6 +85,27 @@ test("重新同步：从已显示的第一条重取到最新，太旧时只取�
 
   const first = serverOf(60);
   assert.equal((await syncRoomMessages(first.fetchPage, undefined)).items.length, 50);
+});
+
+test("断线轮询：翻出来再多也只核对最近一页，前面的留着，不出现断开", async () => {
+  const server = serverOf(603);
+  const shown = roomOf(1, 600);
+  const recent = await syncRoomMessages(server.fetchPage, shown, true);
+  assert.deepEqual(server.calls.map((call) => call.afterSeq), [550], "一次请求，从最近 50 条的第一条取起");
+  assert.deepEqual([recent.items[0].seq, lastOf(recent), recent.hasOlder], [551, 603, true]);
+  const merged = combineRooms(shown, recent);
+  assert.deepEqual([merged.items.length, lastOf(merged), merged.hasOlder], [603, 603, false], "已经翻到最前的，仍然是最前");
+
+  const few = serverOf(12);
+  assert.equal((await syncRoomMessages(few.fetchPage, roomOf(1, 10), true)).hasOlder, false, "不满一页时和完整核对一样");
+  assert.deepEqual(few.calls.map((call) => call.afterSeq), [0]);
+});
+
+test("只留最新一页：裁掉的还能再翻，不满一页的原样不动", () => {
+  const kept = keepLatestPage(roomOf(1, 120));
+  assert.deepEqual([kept.items[0].seq, lastOf(kept), kept.items.length, kept.hasOlder], [71, 120, 50, true]);
+  const short = roomOf(1, 50);
+  assert.equal(keepLatestPage(short), short);
 });
 
 test("同步期间又有变化：两边合起来；接不上时以刚取到的为准", () => {

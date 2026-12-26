@@ -287,7 +287,7 @@ const styles = StyleSheet.create({
     backgroundColor: HB_COLORS.white,
   },
   chipSelected: { borderColor: HB_COLORS.brand, backgroundColor: "#EAF2FF" },
-  chipText: { fontSize: 14, lineHeight: 20, color: HB_COLORS.textSecondary },
+  chipText: { flexShrink: 1, fontSize: 14, lineHeight: 20, color: HB_COLORS.textSecondary },
   chipTextSelected: { color: HB_COLORS.action, fontWeight: "700" },
   pressed: { opacity: 0.6 },
   avatar: { borderRadius: HB_RADIUS.control, alignItems: "center", justifyContent: "center", overflow: "hidden" },

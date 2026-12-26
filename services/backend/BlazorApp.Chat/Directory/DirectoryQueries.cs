@@ -3,6 +3,7 @@ using Npgsql;
 
 namespace BlazorApp.Chat.Directory;
 
+/// <param name="StoreCodes">总部看到的是他的全部分店；店长看到的只有自己管理的那几家，按分店筛和「全选本店」要用。</param>
 /// <param name="IsManager">店长及以上。</param>
 /// <param name="InConversation">已经在指定的群里；没指定群时为 false。</param>
 public sealed record DirectoryUser(
@@ -11,7 +12,7 @@ public sealed record DirectoryUser(
 /// <param name="HasStoreGroup">已经建了门店群，不能再建。</param>
 public sealed record DirectoryStoreItem(string StoreCode, string StoreName, bool HasStoreGroup);
 
-/// <summary>建群、拉人时选人用。总部看得到全部，店长只看得到自己分店的，普通员工不能用。</summary>
+/// <summary>建群、拉人时选人用。总部看得到全部，店长只看得到自己管理的分店的，普通员工不能用。</summary>
 public sealed class DirectoryQueries(NpgsqlDataSource dataSource)
 {
     public async Task<IReadOnlyList<DirectoryUser>> GetUsersAsync(
@@ -28,9 +29,12 @@ public sealed class DirectoryQueries(NpgsqlDataSource dataSource)
                            WHERE m.conversation_id = $4::uuid AND m.user_guid = u.user_guid AND m.left_at IS NULL)
             FROM chat_user u
             CROSS JOIN LATERAL (SELECT ARRAY(SELECT s.store_code FROM chat_user_store s
-                                             WHERE s.user_guid = u.user_guid ORDER BY s.store_code) AS codes) stores
+                                             WHERE s.user_guid = u.user_guid
+                                               -- 店长只拿得到自己管理的分店，这个人还在别的哪家店不告诉他。
+                                               AND ($1::text[] IS NULL OR s.store_code = ANY ($1))
+                                             ORDER BY s.store_code) AS codes) stores
             WHERE u.is_enabled AND u.can_use
-              AND ($1::text[] IS NULL OR stores.codes && $1)
+              AND ($1::text[] IS NULL OR cardinality(stores.codes) > 0)
               AND ($2::text IS NULL OR $2 = ANY (stores.codes))
               AND ($3::text IS NULL OR u.display_name ILIKE $3)
             ORDER BY u.display_name, u.user_guid

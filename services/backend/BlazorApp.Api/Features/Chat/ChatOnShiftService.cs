@@ -59,13 +59,8 @@ internal sealed class ChatOnShiftService(
         // 打卡不缓存：打完下班卡，群聊服务马上来查就必须看到结果。
         var punches = enabled.Count == 0
             ? []
-            : await context.Db.Queryable<AttendancePunch>()
-                .Where(punch =>
-                    !punch.IsDeleted
-                    && enabledIds.Contains(punch.UserGuid)
-                    && punch.WorkDate >= from
-                    && punch.WorkDate < until)
-                .ToListAsync(cancellationToken);
+            : await AttendanceReactService.LoadWorkTimePunchesAsync(
+                context.Db, enabledIds, null, from, until, cancellationToken);
         var storeCodes = punches.Select(punch => punch.StoreCode).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         var stores = storeCodes.Count == 0
             ? []

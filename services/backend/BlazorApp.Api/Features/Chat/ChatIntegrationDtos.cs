@@ -33,7 +33,7 @@ public static class ChatTokenRejectReasons
 
 public sealed record ChatDirectoryStoreDto(string StoreCode, string StoreName);
 
-/// <param name="IsPrimary">主分店。店长能管理的分店只认主分店，与主后台店员管理同一口径。</param>
+/// <param name="IsPrimary">由他管理（后台界面上的「可管理」），一个人可以有好几家。店长的范围只认它，与主后台店员管理同一口径。</param>
 public sealed record ChatDirectoryUserStoreDto(string StoreCode, bool IsPrimary);
 
 /// <param name="Level">

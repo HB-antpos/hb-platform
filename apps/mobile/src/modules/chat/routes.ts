@@ -13,6 +13,7 @@ export const CHAT_ROUTES = {
   callCheck: "/chat/call-check",
   newDirect: "/chat/new-direct",
   directInfo: "/chat/direct-info",
+  history: "/chat/history",
 } as const;
 
 const CONVERSATION_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -36,6 +37,15 @@ export const buildChatMembersHref = withId(CHAT_ROUTES.members);
 export const buildChatAddMembersHref = withId(CHAT_ROUTES.addMembers);
 export const buildChatCallPeopleHref = withId(CHAT_ROUTES.callPeople);
 export const buildDirectInfoHref = withId(CHAT_ROUTES.directInfo);
+export const buildChatHistoryHref = withId(CHAT_ROUTES.history);
+/** 打开聊天页并跳到第几条。 */
+export const buildChatRoomAtHref = (conversationId: string, seq: number) => `${buildChatRoomHref(conversationId)}&seq=${seq}`;
+
+/** 同样按不可信输入处理：不是正整数就当没有。 */
+export function normalizeSeq(value: string | string[] | undefined): number | null {
+  const seq = Number(Array.isArray(value) ? value[0] : value);
+  return Number.isSafeInteger(seq) && seq > 0 ? seq : null;
+}
 
 /**
  * 键里带账号编号：退出登录和换账号会清空全部缓存，但正在路上的请求可能在清空之后才回来，
@@ -67,4 +77,6 @@ export const chatKeys = {
   translations: (userGuid: string, conversationId: string) => ["chat", userGuid, "translations", conversationId] as const,
   /** 跳到以前的消息时另开的那一段，只在本机内存里；撤回和已读事件会一并改它。 */
   history: (userGuid: string, conversationId: string) => ["chat", userGuid, "history", conversationId] as const,
+  /** 查找聊天记录：选的条件和找到的消息都放在它下面。 */
+  lookup: (userGuid: string, conversationId: string) => ["chat", userGuid, "lookup", conversationId] as const,
 };

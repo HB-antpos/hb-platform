@@ -19,7 +19,8 @@ import { normalizeCall, type CallInfo } from "./call";
 import { ACCOUNT_SESSION_CHANGED, ChatError, toChatError } from "./errors";
 import { createChatHttp, toChatBaseUrl, type ChatEntry, type ChatSession } from "./http";
 
-const chatAxios = axios.create({ timeout: 20_000 });
+// 数组写成 kinds=a&kinds=b。axios 默认写成 kinds[]=a，群聊服务认不出来，等于没筛。
+const chatAxios = axios.create({ timeout: 20_000, paramsSerializer: { indexes: null } });
 /** 本机联调时群聊服务的端口；线上走域名，不用它。 */
 const LOCAL_CHAT_PORT = process.env.EXPO_PUBLIC_CHAT_API_PORT?.trim() || "5005";
 

@@ -19,27 +19,23 @@ interface Bar {
 /**
  * 当天打卡时间轴：上排灰色＝排班，下排蓝色＝实际打卡段。
  * - mode="overtime"：实际段超出排班窗口的部分用橙色斜纹，一眼看出加班从哪来。
- * - mode="missingClockOut"：最后一段从店长填的下班时间到系统自动下班之间用红色竖虚线（不计薪）。
  */
 export function ApprovalTimelineBar({
   timeline,
   mode,
-  autoClockOutAt,
   scheduleLabel,
   actualLabel,
 }: {
   timeline: ApprovalTimeline;
   /** plain：只画排班与实际打卡段（打卡异常详情用）。 */
-  mode: "overtime" | "missingClockOut" | "plain";
-  /** 漏下班：系统自动下班的分钟（通常 1440 = 次日 00:00）。 */
-  autoClockOutAt?: number;
+  mode: "overtime" | "plain";
   scheduleLabel?: string;
   actualLabel?: string;
 }) {
   const { range, schedule } = timeline;
   const bars: Bar[] = [];
   for (const segment of timeline.segments) {
-    const end = segment.end ?? autoClockOutAt ?? segment.start;
+    const end = segment.end ?? segment.start;
     if (mode === "overtime" && schedule) {
       // 把每段拆成「排班前 / 排班内 / 排班后」三截，前后两截是候选加班。
       const inStart = Math.max(segment.start, schedule.start);
@@ -57,14 +53,6 @@ export function ApprovalTimelineBar({
       bars.push({ key: `${segment.number}`, start: segment.start, end, color: TIMELINE_COLORS.actual });
     }
   }
-  const last = timeline.segments[timeline.segments.length - 1];
-  if (mode === "missingClockOut" && last && autoClockOutAt !== undefined) {
-    const filledEnd = last.end ?? last.start;
-    if (autoClockOutAt > filledEnd) {
-      bars.push({ key: "auto", start: filledEnd, end: autoClockOutAt, color: TIMELINE_COLORS.auto, pattern: "dashed" });
-    }
-  }
-
   const renderBar = (bar: Bar) => {
     const left = timelinePercent(bar.start, range);
     const width = Math.max(0.8, timelinePercent(bar.end, range) - left);
