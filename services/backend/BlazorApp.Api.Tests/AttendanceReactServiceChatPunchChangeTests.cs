@@ -115,7 +115,7 @@ namespace BlazorApp.Api.Tests
         }
 
         [Fact]
-        public async Task 打卡变化通知_午夜自动下班补了卡才通知()
+        public async Task 打卡变化通知_次日凌晨仍没打下班卡的员工通知一次()
         {
             await SeedStoreScopeAsync();
             await SeedScheduleAsync();
@@ -124,8 +124,8 @@ namespace BlazorApp.Api.Tests
             _timeProvider.SetUtcNow(new DateTime(2026, 5, 18, 14, 30, 0, DateTimeKind.Utc));
             var service = CreateService("manager-user", "manager", "StoreManager");
 
-            Assert.Equal(1, await service.RunMidnightAutoClockOutAsync());
-            Assert.Equal(0, await service.RunMidnightAutoClockOutAsync());
+            Assert.Equal(1, await service.RunDayCloseReconcileAsync());
+            Assert.Equal(0, await service.RunDayCloseReconcileAsync());
 
             Assert.Equal(["staff-user"], probe.Users);
         }

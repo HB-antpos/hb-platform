@@ -8,7 +8,9 @@ import type {
   AttendanceHoursShiftDto,
   AttendanceOvertimeRecordDto,
   AttendanceTierHours,
+  AttendanceWorkTimeTraceDto,
 } from '../../../types/attendancePayroll'
+import { pairRawPunches } from '../AttendanceReview/workTimeResolveLogic'
 import { round2 } from './payrollLogic'
 
 export type TierKey = keyof AttendanceTierHours
@@ -98,6 +100,9 @@ export interface ShiftSegmentView {
   outSource: PunchSourceKind | null
   /** 上班打卡的收银机设备码。 */
   deviceCode: string | null
+  /** 上班 / 下班时间是店长改过的（不是员工打的卡），气泡里用蓝字。 */
+  startEdited: boolean
+  endEdited: boolean
 }
 
 export interface ShiftView {
@@ -117,9 +122,22 @@ export interface ShiftView {
   /** 加班记录；旧后端不返回时为空，此时只显示 overtimeMinutes。 */
   overtimes: AttendanceOvertimeRecordDto[]
   canCreateOvertime: boolean
+  scheduleGuid: string | null
+  /** 批准补工时后加在这个班的分钟。 */
+  makeupMinutes: number
+  /** 原始打卡配成的段：「09:12 — 17:01」，漏打的一边为 null；旧后端没有时为空数组。 */
+  rawPairs: { start: string | null; end: string | null }[]
+  /** 店长改过的时间与处理结果；旧后端没有时为 null。 */
+  workTime: AttendanceWorkTimeTraceDto | null
 }
 
-function segmentView(segment: AttendanceHoursSegmentDto): ShiftSegmentView {
+function rawPairsOf(trace?: AttendanceWorkTimeTraceDto | null): ShiftView['rawPairs'] {
+  return pairRawPunches(trace?.rawPunches ?? []).map((pair) => ({ start: pair.clockIn ?? null, end: pair.clockOut ?? null }))
+}
+
+function segmentView(segment: AttendanceHoursSegmentDto, trace?: AttendanceWorkTimeTraceDto | null): ShiftSegmentView {
+  const isEdited = (punchType: 'ClockIn' | 'ClockOut', time?: string | null) =>
+    Boolean(time) && (trace?.edits ?? []).some((edit) => edit.punchType === punchType && edit.time === time)
   const start = clockToMinutes(segment.start)
   let end = segment.end ? clockToMinutes(segment.end) : null
   if (start !== null && end !== null && end <= start) end += 1440
@@ -131,15 +149,19 @@ function segmentView(segment: AttendanceHoursSegmentDto): ShiftSegmentView {
     inSource: punchSourceKind(segment.inSource),
     outSource: punchSourceKind(segment.outSource),
     deviceCode: segment.deviceCode?.trim() || null,
+    startEdited: isEdited('ClockIn', segment.start),
+    endEdited: isEdited('ClockOut', segment.end),
   }
 }
 
 /** 一个排班的展示模型：排班窗口、各打卡段、偏差、用餐扣除。 */
 export function buildShiftView(shift: AttendanceHoursShiftDto): ShiftView {
-  const segments = shift.segments.map(segmentView)
+  const segments = shift.segments.map((segment) => segmentView(segment, shift.workTime))
+  const rawPairs = rawPairsOf(shift.workTime)
   return {
     scheduleText: shift.scheduleStart && shift.scheduleEnd ? `${shift.scheduleStart}–${shift.scheduleEnd}` : '',
-    missing: segments.length === 0,
+    // 打过卡、只是店长选了「不计工时」的班不算「一次卡都没打」
+    missing: segments.length === 0 && rawPairs.length === 0,
     segments,
     deviation: shiftDeviation(shift),
     workedMinutes: shift.workedMinutes,
@@ -150,6 +172,10 @@ export function buildShiftView(shift: AttendanceHoursShiftDto): ShiftView {
     outsideMinutes: shift.outsideScheduleMinutes ?? 0,
     overtimes: shift.overtimes ?? [],
     canCreateOvertime: shift.canCreateOvertime ?? false,
+    scheduleGuid: shift.scheduleGuid ?? null,
+    makeupMinutes: shift.makeupMinutes ?? 0,
+    rawPairs,
+    workTime: shift.workTime ?? null,
   }
 }
 
@@ -171,7 +197,7 @@ export function buildCellDetail(day: AttendanceHoursDayDto): CellDetailModel {
     shifts = [{
       scheduleText: '',
       missing: false,
-      segments: (day.segments ?? []).map(segmentView),
+      segments: (day.segments ?? []).map((segment) => segmentView(segment)),
       deviation: null,
       workedMinutes: 0,
       mealDeductionMinutes: 0,
@@ -181,6 +207,10 @@ export function buildCellDetail(day: AttendanceHoursDayDto): CellDetailModel {
       outsideMinutes: 0,
       overtimes: [],
       canCreateOvertime: false,
+      scheduleGuid: null,
+      makeupMinutes: 0,
+      rawPairs: [],
+      workTime: null,
     }]
   }
   const hasContent = shifts.length > 0

@@ -83,6 +83,8 @@ namespace BlazorApp.Shared.DTOs
         public int PaidMinutesAfter { get; set; }
         /// <summary>加班合计多于打卡超出排班的时间：只提示，不拦。</summary>
         public bool ExceedsPunch { get; set; }
+        /// <summary>保存后会失效、要重新审核的已批准补工时分钟（整周合计）；0 表示不受影响。只提示，不拦。</summary>
+        public int MakeupMinutesLost { get; set; }
         /// <summary>店长给自己创建又没有「审核本人申请」权限：保存后是待审，由别人批。</summary>
         public bool RequiresApproval { get; set; }
     }

@@ -23,6 +23,8 @@
     "listSeparator": "、",
     "tabs": {
       "hours": "工时统计",
+      "makeup": "每周补工时",
+      "lateness": "迟到早退记录",
       "pay": "工资表",
       "rates": "个人时薪表"
     },
@@ -328,7 +330,7 @@
       "buttonWithPending": "提交并锁定 · 还有 {{count}} 项待处理",
       "pendingTip": "本期待处理清零后才能提交",
       "confirmTitle": "提交并锁定本期？",
-      "confirmContent": "{{period}} 提交后，该店这一期的排班、打卡、补卡、审批、请假、时薪、备注都不能再改；要改得先解锁（单独权限，留记录）。",
+      "confirmContent": "{{period}} 提交后，该店这一期的排班、打卡、计入工时、审批、请假、时薪、备注都不能再改；要改得先解锁（单独权限，留记录）。",
       "done": "已提交并锁定",
       "failed": "提交失败",
       "locked": "已提交锁定"
@@ -365,10 +367,10 @@
       "employeePlaceholder": "选择员工（可搜索）",
       "zeroHours": "本期 0 h",
       "days": "日期（可多选；未来日期不可选）",
-      "daysHint": "绿色 = 当天已有打卡，请用「修改打卡」；补录只用于当天没有任何打卡的日子",
+      "daysHint": "绿色 = 当天已有打卡，请用「修改计入工时」；补录只用于当天没有任何打卡的日子",
       "dayState": {
         "future": "未来的日期不能补录",
-        "hasPunches": "这一天已有打卡或补录，请用「修改打卡」",
+        "hasPunches": "这一天已有打卡或补录，请用「修改计入工时」",
         "leave": "这一天是带薪假，不能补录"
       },
       "quickShift": "快捷班次",
@@ -443,7 +445,7 @@
       "restsOnHint": "员工这几天不上班：系统自动标「不能上班」，已有打卡的日子不能补录。",
       "restsOffHint": "员工照常上班：不标「不能上班」，年假小时数另外加算，不影响当天的打卡与工时。",
       "sickDays": "病假日期（只列「有排班、没打卡」的班，可多选）",
-      "sickNone": "该员工本期没有「有排班、没打卡」的班。病假要按排班补录：没排班请先在排班页排好，已打卡的班请用「修改打卡」。",
+      "sickNone": "该员工本期没有「有排班、没打卡」的班。病假要按排班补录：没排班请先在排班页排好，已打卡的班请用「修改计入工时」。",
       "pickEmployee": "先选择员工",
       "sickChip": "排 {{start}}–{{end}}",
       "range": "日期区间（周末和公共假期不计工时，只能选到今天）",
@@ -475,7 +477,7 @@
       "clockIn": "上班",
       "clockOut": "下班",
       "openEnd": "未下班",
-      "autoOut": "系统自动下班（24:00 不计薪）",
+      "autoOut": "没有下班卡，这段不计薪",
       "paid": "计薪工时",
       "deviation": "偏差",
       "meal": "用餐扣除",
@@ -502,7 +504,7 @@
         "pos": "收银机扫码",
         "adjusted": "店长修改",
         "manual": "补录",
-        "autoOut": "系统自动下班",
+        "autoOut": "没有下班卡",
         "app": "手机 App",
         "other": "其他"
       },
@@ -556,6 +558,68 @@
       "revokeConfirm": "撤销后这段加班不再计薪，确定吗？",
       "revoked": "加班已撤销，工时已更新",
       "revokeFailed": "撤销失败"
+    },
+    "workTime": {
+      "raw": "原始打卡",
+      "counted": "计入工时",
+      "notPunched": "未打卡",
+      "excluded": "这段不计工时",
+      "excludedShort": "不计工时",
+      "makeup": "补工时",
+      "makeupValue": "{{text}}，已含在计薪工时里",
+      "restore": "恢复按打卡计算",
+      "restoreConfirm": "恢复后会撤掉改过的时间和处理结果，相关审核要重新处理。确定吗？",
+      "restored": "已恢复按打卡计算，工时已更新"
+    },
+    "makeup": {
+      "rule": "一周内的迟到、早退，用同一周的早到、晚走补。已算加班的时间不能再用；可以补的要多于缺的，才能补。",
+      "minutes": "{{value}} 分钟",
+      "short": "迟到 + 早退",
+      "shortParts": "迟到 {{late}}，早退 {{earlyLeave}}",
+      "available": "早到 + 晚走（不含加班）",
+      "usedByOvertime": "已算加班",
+      "result": "结果",
+      "empty": "这段时间没有需要补工时的员工",
+      "status": {
+        "InProgress": "这一周还没结束",
+        "Pending": "可以补 {{minutes}} 分钟，待审核",
+        "Approved": "已批准，补 {{minutes}} 分钟",
+        "Declined": "不补，按打卡计算",
+        "NotEnough": "不够，按打卡计算",
+        "Equal": "正好相等，不能补，按打卡计算",
+        "NotStarted": "按旧规则处理过，不合计",
+        "Locked": "这一期已锁定，不能补"
+      }
+    },
+    "lateness": {
+      "rule": "按当时的排班和原始打卡记录。补工时、改计入工时、改排班都不会改变这里的记录。",
+      "allEmployees": "全部员工",
+      "summary": "迟到 {{late}} 次，早退 {{earlyLeave}} 次",
+      "date": "日期",
+      "type": "类型",
+      "late": "迟到",
+      "earlyLeave": "早退",
+      "schedule": "当时的排班",
+      "backfilled": "上线前的班，按现在的排班补记",
+      "duration": "时长",
+      "outcome": "后来怎么处理",
+      "outcomes": {
+        "MadeUp": "已补工时",
+        "Corrected": "改了计入工时",
+        "Pending": "待审核",
+        "ByPunch": "按打卡计算"
+      },
+      "empty": "这段时间没有迟到、早退",
+      "minorTitle": "小迟到、小早退",
+      "minorRule": "宽限以内的几分钟：只记录，不审核；工时照旧按打卡算，晚几分钟少几分钟。一周满 {{count}} 次标「经常」。",
+      "minorLate": "小迟到",
+      "minorEarlyLeave": "小早退",
+      "countMinutes": "{{count}} 次 · {{minutes}} 分钟",
+      "frequentLate": "经常小迟到",
+      "frequentEarlyLeave": "经常小早退",
+      "lateMinutes": "晚 {{minutes}} 分钟",
+      "earlyLeaveMinutes": "早 {{minutes}} 分钟",
+      "minorEmpty": "这段时间没有小迟到、小早退"
     }
   }
 }

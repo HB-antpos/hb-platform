@@ -36,6 +36,11 @@ import { PersonalNextShift } from "@/components/attendance/personal/PersonalNext
 import { PersonalWeekStrip } from "@/components/attendance/personal/PersonalWeekStrip";
 import { nextShiftAfter } from "@/modules/attendance/attendance-punch-hero";
 import { PunchAdjustmentCard } from "@/components/attendance/PunchAdjustmentCard";
+import { LatenessRecordsSheet } from "@/components/attendance/work-time/LatenessRecordsSheet";
+import { ShiftEndedNotice, type ShiftEndedInfo } from "@/components/attendance/work-time/ShiftEndedNotice";
+import { WeeklyMakeupSheet } from "@/components/attendance/work-time/WeeklyMakeupSheet";
+import { findEndedShift } from "@/modules/attendance/work-time-review";
+import { invalidateAfterWorkTimeChange } from "@/modules/attendance/work-time-review-api";
 import { ScheduleManagementCard } from "@/components/attendance/ScheduleManagementCard";
 import { TodayPunchCard } from "@/components/attendance/TodayPunchCard";
 import { MyRequestsPanel } from "@/components/attendance/MyRequestsPanel";
@@ -375,6 +380,9 @@ export function AttendanceScreen({ mode = "combined" }: AttendanceScreenProps) {
     [selectedDate],
   );
   const todayDate = useMemo(() => toDateString(new Date()), []);
+  const currentWeekStartDate = getWeekStartDate(todayDate);
+  const [personalSheet, setPersonalSheet] = useState<"makeup" | "lateness">();
+  const [shiftEndedInfo, setShiftEndedInfo] = useState<ShiftEndedInfo>();
 
   useEffect(() => {
     setSelectedStoreCode((current) => {
@@ -642,10 +650,8 @@ export function AttendanceScreen({ mode = "combined" }: AttendanceScreenProps) {
   const approveMutation = useMutation({
     mutationFn: approveAttendanceApproval,
     onSuccess: async () => {
-      await queryClient.invalidateQueries({
-        // 待审与已处理两个列表一起刷新。
-        queryKey: ["attendance", "approvals"],
-      });
+      // 待审与已处理两个列表，连同工时统计、补工时合计一起刷新。
+      await invalidateAfterWorkTimeChange(queryClient);
       await invalidateEmployeeData();
       showMessage(t("messages.approvalApproved"));
     },
@@ -655,10 +661,8 @@ export function AttendanceScreen({ mode = "combined" }: AttendanceScreenProps) {
   const rejectMutation = useMutation({
     mutationFn: rejectAttendanceApproval,
     onSuccess: async () => {
-      await queryClient.invalidateQueries({
-        // 待审与已处理两个列表一起刷新。
-        queryKey: ["attendance", "approvals"],
-      });
+      // 待审与已处理两个列表，连同工时统计、补工时合计一起刷新。
+      await invalidateAfterWorkTimeChange(queryClient);
       await invalidateEmployeeData();
       showMessage(t("messages.approvalRejected"));
     },
@@ -1164,9 +1168,10 @@ export function AttendanceScreen({ mode = "combined" }: AttendanceScreenProps) {
   const failAttendanceQrProcessing = (
     session: AttendanceQrScanSession,
     message: string,
+    silent = false,
   ) => {
     if (!attendanceScannerSessionGate.isActive(session)) return;
-    showMessage(message);
+    if (!silent) showMessage(message);
     attendanceScannerSessionGate.finishSubmitting(session);
     attendanceScannerSessionGate.invalidate();
     attendanceScannerSessionRef.current = null;
@@ -1366,11 +1371,22 @@ export function AttendanceScreen({ mode = "combined" }: AttendanceScreenProps) {
       // 提交失败不论会话是否还有效都要记：服务端业务失败是 HTTP 200，nginx 与后端日志都看不到。
       reportQrFailure("punch", error, { punchType: qrToday.nextPunchType });
       if (attendanceScannerSessionGate.isActive(session)) {
-        const errorKey = getAttendancePunchErrorKey(getAttendancePunchErrorCode(error), qrToday.nextPunchType);
+        const errorCode = getAttendancePunchErrorCode(error);
+        const errorKey = getAttendancePunchErrorKey(errorCode, qrToday.nextPunchType);
+        const shiftEnded = errorCode === "SHIFT_ENDED_NO_PUNCH";
         failAttendanceQrProcessing(
           session,
           errorKey ? t(errorKey) : getErrorMessage(error, "messages.punchFailed"),
+          // 整班没打卡、下班后才扫码：用整页说明代替一闪而过的提示条。
+          shiftEnded,
         );
+        if (shiftEnded) {
+          const now = new Date();
+          const scannedAt = `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
+          const shift = findEndedShift(qrToday, qrStore.storeCode, scannedAt);
+          setShiftEndedInfo({ scannedAt, schedule: shift ? `${shift.startTime}–${shift.endTime}` : undefined });
+          void invalidateEmployeeData();
+        }
       }
       return;
     }
@@ -1795,6 +1811,36 @@ export function AttendanceScreen({ mode = "combined" }: AttendanceScreenProps) {
                     </Card.Content>
                   </Card>
                 </View>
+                {/* 补工时进度和迟到早退记录：只在员工自己点开时看，不提醒、不推送。 */}
+                <View style={styles.personalLinks}>
+                  {([
+                    ["makeup", "calendar-sync-outline", selectedDate >= currentWeekStartDate ? "weeklyMakeup.title" : "weeklyMakeup.pastTitle"],
+                    ["lateness", "clock-alert-outline", "lateness.title"],
+                  ] as const).map(([key, icon, titleKey]) => (
+                    <Card
+                      key={key}
+                      mode="outlined"
+                      style={[styles.personalLeaveTile, styles.personalLinkTile]}
+                      onPress={() => setPersonalSheet(key)}
+                      accessibilityRole="button"
+                    >
+                      <Card.Content style={styles.personalLeaveContent}>
+                        <Icon source={icon} size={20} color={HB_COLORS.action} />
+                        <View style={styles.personalLeaveText}>
+                          <Text variant="titleSmall">{t(titleKey)}</Text>
+                        </View>
+                      </Card.Content>
+                    </Card>
+                  ))}
+                </View>
+                {personalSheet === "makeup" ? (
+                  <WeeklyMakeupSheet
+                    weekStart={employeeWeekStartDate}
+                    title={t(selectedDate >= currentWeekStartDate ? "weeklyMakeup.title" : "weeklyMakeup.pastTitle")}
+                    onDismiss={() => setPersonalSheet(undefined)}
+                  />
+                ) : null}
+                {personalSheet === "lateness" ? <LatenessRecordsSheet onDismiss={() => setPersonalSheet(undefined)} /> : null}
                 {nextShift && selectedDate === todayDate ? (
                   <PersonalNextShift schedule={nextShift} weekdayIndex={(new Date(`${nextShift.workDate.slice(0, 10)}T00:00:00Z`).getUTCDay() + 6) % 7} />
                 ) : null}
@@ -2076,13 +2122,7 @@ export function AttendanceScreen({ mode = "combined" }: AttendanceScreenProps) {
                   // 详情页要等提交结果决定是否关闭，所以用 mutateAsync；失败提示仍由 mutation 的 onError 统一弹出。
                   onApprove={async (payload) => { await approveMutation.mutateAsync(payload); }}
                   onReject={async (payload) => { await rejectMutation.mutateAsync(payload); }}
-                  onMissingClockOutResolved={async (message) => {
-                    await Promise.all([
-                      queryClient.invalidateQueries({ queryKey: ["attendance", "approvals"] }),
-                      queryClient.invalidateQueries({ queryKey: ["attendance", "managed", "records"] }),
-                    ]);
-                    showMessage(message);
-                  }}
+                  onResolved={showMessage}
                   onCreateOvertime={
                     canReviewAttendance && selectedStoreCode
                       ? () =>
@@ -2208,6 +2248,7 @@ export function AttendanceScreen({ mode = "combined" }: AttendanceScreenProps) {
         </SafeAreaView>
         </Modal>
       ) : null}
+      {shiftEndedInfo ? <ShiftEndedNotice info={shiftEndedInfo} onClose={() => setShiftEndedInfo(undefined)} /> : null}
       <Snackbar
         visible={snackbarVisible}
         onDismiss={() => setSnackbarVisible(false)}

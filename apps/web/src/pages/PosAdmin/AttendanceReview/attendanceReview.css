@@ -303,3 +303,219 @@
 .atr-outside-alert {
   margin-bottom: 8px;
 }
+
+/* 补工时要放一周的对照表，右侧详情加宽 */
+.atr-workbench.is-wide-detail {
+  grid-template-columns: minmax(0, 1fr) 560px;
+}
+
+/* 原始打卡（只读，灰底）与计入工时（可改）对照 */
+.atr-compare,
+.atr-makeup-table {
+  width: 100%;
+  border: 1px solid #f0f0f0;
+  border-radius: 6px;
+  border-collapse: separate;
+  border-spacing: 0;
+  overflow: hidden;
+  font-variant-numeric: tabular-nums;
+}
+
+.atr-compare th,
+.atr-compare td {
+  width: 50%;
+  padding: 8px 12px;
+  text-align: left;
+  border-bottom: 1px solid #f0f0f0;
+}
+
+.atr-compare th {
+  font-weight: 500;
+}
+
+.atr-compare tr:last-child td {
+  border-bottom: none;
+}
+
+.atr-compare th:first-child,
+.atr-compare .atr-compare-raw {
+  background: #f7f8fa;
+}
+
+.atr-raw-line {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: 6px;
+  background: #f7f8fa;
+  font-variant-numeric: tabular-nums;
+}
+
+.atr-not-punched,
+.atr-required {
+  color: #cf1322;
+}
+
+.atr-options.ant-radio-group {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+}
+
+.atr-option {
+  padding: 10px 12px;
+  border: 1px solid #d9d9d9;
+  border-radius: 6px;
+}
+
+.atr-option.is-active {
+  border-color: #1677ff;
+  background: #f5f9ff;
+}
+
+.atr-option.is-disabled {
+  background: #fafafa;
+}
+
+.atr-option .ant-radio-wrapper {
+  align-items: flex-start;
+  width: 100%;
+}
+
+.atr-option-title,
+.atr-option-note {
+  display: block;
+}
+
+.atr-option-title {
+  font-weight: 500;
+}
+
+.atr-option-note {
+  color: rgba(0, 0, 0, 0.55);
+}
+
+.atr-option-extra {
+  padding: 8px 0 2px 24px;
+}
+
+.atr-paid-change {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.atr-paid-change strong {
+  font-size: 18px;
+  font-variant-numeric: tabular-nums;
+}
+
+.atr-restore.ant-btn {
+  align-self: flex-start;
+}
+
+.atr-makeup-loading {
+  padding: 32px;
+  text-align: center;
+}
+
+.atr-makeup-table th,
+.atr-makeup-table td {
+  padding: 8px 10px;
+  text-align: left;
+  vertical-align: top;
+  border-bottom: 1px solid #f0f0f0;
+}
+
+.atr-makeup-table th {
+  background: #fafafa;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.atr-makeup-table tfoot td {
+  border-bottom: none;
+  font-weight: 600;
+}
+
+.atr-makeup-table .atr-num {
+  text-align: right;
+}
+
+.atr-makeup-short-text {
+  color: #cf1322;
+}
+
+.atr-makeup-available-text {
+  color: #237804;
+}
+
+.atr-makeup-track {
+  position: relative;
+  height: 10px;
+  margin: 6px 0 4px;
+}
+
+.atr-makeup-bar {
+  position: absolute;
+  top: 0;
+  height: 100%;
+  box-sizing: border-box;
+}
+
+.atr-makeup-work {
+  background: #1677ff;
+}
+
+.atr-makeup-short {
+  background: repeating-linear-gradient(135deg, #ff7875 0 3px, #fff1f0 3px 6px);
+}
+
+.atr-makeup-available {
+  background: #f6ffed;
+  border: 1.5px solid #389e0d;
+}
+
+.atr-makeup-overtime {
+  background: #f9f0ff;
+  border: 1.5px solid #722ed1;
+}
+
+.atr-makeup-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  font-size: 12px;
+  color: rgba(0, 0, 0, 0.55);
+}
+
+.atr-makeup-legend i {
+  display: inline-block;
+  width: 14px;
+  height: 8px;
+  margin-right: 4px;
+  box-sizing: border-box;
+}
+
+.atr-makeup-sum {
+  gap: 4px;
+}
+
+.atr-makeup-enough {
+  color: #237804;
+  font-weight: 500;
+}
+
+.atr-makeup-not-enough {
+  color: #ad6800;
+  font-weight: 500;
+}
+
+@media (max-width: 1200px) {
+  .atr-workbench.is-wide-detail {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

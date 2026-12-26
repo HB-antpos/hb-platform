@@ -2728,7 +2728,8 @@ IF COL_LENGTH(N'dbo.PricingStrategyDetail', N'StartRetailPrice') IS NOT NULL
         // 这些表不归本次迁移管，测试库里用 InitTables 现建。
         mainDb.CodeFirst.InitTables<User, Store, UserStore, Role>();
         mainDb.CodeFirst.InitTables<UserRole, SysRolePermission, SysUserPermission>();
-        mainDb.CodeFirst.InitTables<AttendancePunch, UserLoginRestriction>();
+        // 「在不在班」还要看店长录的计入工时，所以修改记录表也要有。
+        mainDb.CodeFirst.InitTables<AttendancePunch, AttendancePunchAdjustment, UserLoginRestriction>();
         mainDb.CodeFirst.InitTables<AppNotification, AppPushDelivery>();
         var now = new DateTimeOffset(2026, 12, 7, 2, 0, 0, TimeSpan.Zero);
         await mainDb.Insertable(new Store { StoreGUID = "g-1042", StoreCode = "1042", StoreName = "Glendale", TimeZoneId = "Australia/Sydney" })
@@ -6686,6 +6687,61 @@ IF COL_LENGTH(N'dbo.PricingStrategyDetail', N'StartRetailPrice') IS NOT NULL
         await ExecuteNonQueryAsync(main, "ALTER TABLE dbo.StoreLocation ALTER COLUMN Latitude float NOT NULL; ALTER TABLE dbo.StoreLocation DROP CONSTRAINT PK_StoreLocation;");
         Assert.Equal(53262, (await Assert.ThrowsAsync<SqlException>(() =>
             ExecuteNonQueryAsync(main, StoreLocationSchema.VerifySql))).Number);
+    }
+
+    [SchemaMigrationSqlServerFact]
+    public async Task 漏打卡审核改版_可重复执行_旧记录默认已插过修正卡_补工时一周一张_迟到记录一班一条()
+    {
+        await using var databases = await IsolatedSchemaDatabases.CreateAsync();
+        var main = databases.MainConnectionString;
+        await ExecuteNonQueryAsync(main, """
+            CREATE TABLE dbo.AttendancePunchAdjustment (Id int IDENTITY(1,1) PRIMARY KEY, AdjustmentGuid nvarchar(50) NOT NULL);
+            CREATE TABLE dbo.AttendanceApproval (Id int IDENTITY(1,1) PRIMARY KEY, ApprovalGuid nvarchar(50) NOT NULL,
+                ApplicantUserGuid nvarchar(50) NOT NULL, StoreCode nvarchar(50) NOT NULL);
+            INSERT dbo.AttendancePunchAdjustment (AdjustmentGuid) VALUES (N'old-1');
+            INSERT dbo.AttendanceApproval (ApprovalGuid, ApplicantUserGuid, StoreCode) VALUES (N'a-1', N'u', N's'), (N'a-2', N'u', N's');
+            """);
+        Assert.Equal(53290, (await Assert.ThrowsAsync<SqlException>(() =>
+            ExecuteNonQueryAsync(main, AttendanceWorkTimeReviewSchema.VerifySql))).Number);
+        for (var round = 0; round < 2; round++)
+        {
+            await ExecuteNonQueryAsync(main, AttendanceWorkTimeReviewSchema.ApplySql);
+            await ExecuteNonQueryAsync(main, AttendanceWorkTimeReviewSchema.VerifySql);
+        }
+        // 旧版主 API 插入时不带新列。
+        await ExecuteNonQueryAsync(main, "INSERT dbo.AttendancePunchAdjustment (AdjustmentGuid) VALUES (N'old-2');");
+        Assert.Equal(2, await ScalarIntAsync(main, "SELECT COUNT(*) FROM dbo.AttendancePunchAdjustment WHERE IsWorkTimeOnly = 0"));
+
+        // 其他类型的审核没有周，互不影响；同一员工、分店、周只能有一张补工时。
+        await ExecuteNonQueryAsync(main, "UPDATE dbo.AttendanceApproval SET MakeupWeekStart = '2026-12-14' WHERE ApprovalGuid = N'a-1';");
+        Assert.Equal(2601, (await Assert.ThrowsAsync<SqlException>(() => ExecuteNonQueryAsync(
+            main, "UPDATE dbo.AttendanceApproval SET MakeupWeekStart = '2026-12-14' WHERE ApprovalGuid = N'a-2';"))).Number);
+
+        using var db = new SqlSugar.SqlSugarClient(new SqlSugar.ConnectionConfig
+        {
+            ConnectionString = main,
+            DbType = SqlSugar.DbType.SqlServer,
+            IsAutoCloseConnection = true,
+            InitKeyType = SqlSugar.InitKeyType.Attribute,
+        });
+        BlazorApp.Shared.Models.AttendanceLatenessRecord Record(bool earlyLeave) => new()
+        {
+            StoreCode = "s", UserGuid = "u", ScheduleGuid = "sched", PunchGuid = "p", Minutes = 18, IsEarlyLeave = earlyLeave,
+            WorkDate = new DateTime(2026, 12, 15), ScheduleStartLocal = new DateTime(2026, 12, 15, 10, 0, 0),
+            ScheduleEndLocal = new DateTime(2026, 12, 15, 16, 0, 0), PunchTimeLocal = new DateTime(2026, 12, 15, 10, 18, 0),
+            CreatedAtUtc = new DateTime(2026, 12, 15, 14, 0, 0),
+        };
+        await db.Insertable(Record(false)).ExecuteCommandAsync();
+        await db.Insertable(Record(true)).ExecuteCommandAsync();
+        await Assert.ThrowsAnyAsync<Exception>(() => db.Insertable(Record(false)).ExecuteCommandAsync());
+        Assert.Equal(2, await db.Queryable<BlazorApp.Shared.Models.AttendanceLatenessRecord>().CountAsync());
+
+        await ExecuteNonQueryAsync(main, "DROP INDEX UX_AttendanceLatenessRecord_Schedule ON dbo.AttendanceLatenessRecord;");
+        Assert.Equal(53293, (await Assert.ThrowsAsync<SqlException>(() =>
+            ExecuteNonQueryAsync(main, AttendanceWorkTimeReviewSchema.VerifySql))).Number);
+        await ExecuteNonQueryAsync(main, "DROP INDEX UX_AttendanceApproval_MakeupWeek ON dbo.AttendanceApproval;");
+        Assert.Equal(53291, (await Assert.ThrowsAsync<SqlException>(() =>
+            ExecuteNonQueryAsync(main, AttendanceWorkTimeReviewSchema.VerifySql))).Number);
     }
 
     [SchemaMigrationSqlServerFact]

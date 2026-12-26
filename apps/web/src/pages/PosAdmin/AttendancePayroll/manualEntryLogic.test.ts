@@ -84,8 +84,15 @@ assert.equal(manualEntryCellKind(day({ hasSchedule: true, missingPunch: true, sc
 assert.equal(manualEntryCellKind(day(), { ...options, enabled: false }), 'none', '没权限 / 本期已锁定：没有任何入口')
 assert.equal(manualEntryCellKind(day({ date: '2026-11-21' }), options), 'none', '未来日期不能补')
 assert.equal(manualEntryCellKind(day({ date: '2026-11-20' }), options), 'addable', '今天可以补已发生的时间')
-assert.equal(manualEntryCellKind(day({ paidHours: 6, segments: [{ start: '09:00', end: '15:00' }] }), options), 'none', '已有打卡改走「修改打卡」')
+assert.equal(manualEntryCellKind(day({ paidHours: 6, segments: [{ start: '09:00', end: '15:00' }] }), options), 'none', '已有打卡改走「修改计入工时」')
 assert.equal(manualEntryCellKind(day({ paidHours: 3 }), options), 'none', '已有工时不补')
+// 打过上班卡、店长选了「这段不计工时」：没有计薪班段，但后端会拒绝补录
+const excludedDay = day({
+  hasSchedule: true, paidHours: 0,
+  shifts: [{ segments: [], workTime: { rawPunches: [{ punchGuid: 'p', punchType: 'ClockIn', time: '10:02' }], edits: [], isSegmentExcluded: true, canRestore: true } } as never],
+})
+assert.equal(manualEntryCellKind(excludedDay, options), 'none')
+assert.equal(manualEntryDayState(excludedDay, '2026-11-17', '2026-11-20'), 'hasPunches')
 assert.equal(
   manualEntryCellKind(day({ manualEntry: { reason: '忘记打卡', createdBy: 'sean' } }), options),
   'none',

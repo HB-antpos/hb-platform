@@ -77,7 +77,7 @@ namespace BlazorApp.Api.Tests
             await SeedScheduleAsync();
             await _db.Insertable(CreateStoredPunch("missing-in", "ClockIn", ReviewRoundWorkDate.AddHours(9)))
                 .ExecuteCommandAsync();
-            _timeProvider.SetUtcNow(new DateTime(2026, 5, 18, 9, 0, 0, DateTimeKind.Utc));
+            _timeProvider.SetUtcNow(new DateTime(2026, 5, 18, 14, 30, 0, DateTimeKind.Utc));
             var staff = CreateService("staff-user", "staff", "StoreStaff");
             Assert.True((await staff.GetMyTodayAsync(ReviewRoundWorkDate, "BRI")).Success);
             var pending = await _db.Queryable<AttendanceApproval>()
@@ -588,7 +588,7 @@ namespace BlazorApp.Api.Tests
             await SeedScheduleAsync();
             await _db.Insertable(CreateStoredPunch("restore-in", "ClockIn", ReviewRoundWorkDate.AddHours(9)))
                 .ExecuteCommandAsync();
-            _timeProvider.SetUtcNow(new DateTime(2026, 5, 18, 9, 0, 0, DateTimeKind.Utc));
+            _timeProvider.SetUtcNow(new DateTime(2026, 5, 18, 14, 30, 0, DateTimeKind.Utc));
             Assert.True((await CreateService("staff-user", "staff", "StoreStaff").GetMyTodayAsync(ReviewRoundWorkDate, "BRI")).Success);
             var manager = CreateService("admin-user", "admin", "Admin");
 
@@ -790,69 +790,59 @@ namespace BlazorApp.Api.Tests
         }
 
         // ---------------------------------------------------------------------------------
-        // 口径⑤：午夜自动下班
+        // 口径⑤：一天过完后的收尾（以前是午夜自动下班，现在不再补卡）
         // ---------------------------------------------------------------------------------
 
         [Fact]
-        public async Task 午夜自动下班_补系统下班卡_该段不计薪_生成漏下班_重复执行不重复补()
+        public async Task 次日凌晨_不补下班卡_只生成漏下班审核_重复执行不重复生成()
         {
             await SeedStoreScopeAsync();
             await SeedScheduleAsync();
             await _db.Insertable(CreateStoredPunch("night-in", "ClockIn", ReviewRoundWorkDate.AddHours(9)))
                 .ExecuteCommandAsync();
-            // Brisbane 2026-05-19 00:30。
-            _timeProvider.SetUtcNow(new DateTime(2026, 5, 18, 14, 30, 0, DateTimeKind.Utc));
             var service = CreateService("manager-user", "manager", "StoreManager");
 
-            Assert.Equal(1, await service.RunMidnightAutoClockOutAsync());
-            Assert.Equal(0, await service.RunMidnightAutoClockOutAsync());
+            // Brisbane 23:59：当天没过完，员工还可能回来打卡。
+            _timeProvider.SetUtcNow(new DateTime(2026, 5, 18, 13, 59, 59, DateTimeKind.Utc));
+            Assert.Equal(0, await service.RunDayCloseReconcileAsync());
+            Assert.True((await service.GetPendingApprovalsAsync(new AttendanceApprovalQueryDto { StoreCode = "BRI" })).Success);
+            Assert.False(await _db.Queryable<AttendanceApproval>().AnyAsync(item => item.SourceType == "MissingClockOut"));
 
-            var auto = await _db.Queryable<AttendancePunch>().SingleAsync(item => item.IsSystemAutoClockOut);
-            Assert.Equal("ClockOut", auto.PunchType);
-            Assert.Equal(new DateTime(2026, 5, 19), auto.PunchTimeLocal);
-            Assert.Equal(new DateTime(2026, 5, 18, 14, 0, 0), auto.PunchTimeUtc);
-            Assert.Equal(ReviewRoundWorkDate, auto.WorkDate);
-            Assert.Equal("schedule-1", auto.ScheduleGuid);
+            // Brisbane 次日 00:00 整。
+            _timeProvider.SetUtcNow(new DateTime(2026, 5, 18, 14, 0, 0, DateTimeKind.Utc));
+            Assert.Equal(1, await service.RunDayCloseReconcileAsync());
+            Assert.Equal(0, await service.RunDayCloseReconcileAsync());
+
+            Assert.Equal("night-in", (await _db.Queryable<AttendancePunch>().SingleAsync()).PunchGuid);
             Assert.Single(await _db.Queryable<AttendanceApproval>()
                 .Where(item => item.SourceType == "MissingClockOut" && item.ReviewStatus == "Pending")
                 .ToListAsync());
 
             var records = await service.GetAttendanceRecordsAsync(new AttendanceScheduleQueryDto { StoreCode = "BRI", Page = 1, PageSize = 20 });
             var schedule = Assert.Single(records.Data!.Items!);
-            Assert.Equal(0, schedule.WorkedMinutes);
             Assert.Equal(0, schedule.PaidMinutes);
             Assert.True(schedule.HasMissingClockOut);
             Assert.Equal("MissingClockOut", schedule.ScheduleState);
-            Assert.Equal(0, schedule.CandidateOvertimeMinutes);
-            Assert.True(schedule.Segments.Single().ClockOut!.IsSystemAutoClockOut);
         }
 
         [Fact]
-        public async Task 午夜之前或已下班_不补自动下班卡()
+        public async Task 次日凌晨_已下班的班不生成漏下班()
         {
             await SeedStoreScopeAsync();
             await SeedScheduleAsync();
-            await SeedScheduleAsync("closed", "BRI", "manager-user", ReviewRoundWorkDate, "Active");
             await _db.Insertable(new[]
             {
-                CreateStoredPunch("open-in", "ClockIn", ReviewRoundWorkDate.AddHours(9)),
-                CreateStoredPunchForSchedule("closed-in", "closed", "BRI", "manager-user", "ClockIn", ReviewRoundWorkDate.AddHours(9)),
-                CreateStoredPunchForSchedule("closed-out", "closed", "BRI", "manager-user", "ClockOut", ReviewRoundWorkDate.AddHours(17)),
+                CreateStoredPunch("closed-in", "ClockIn", ReviewRoundWorkDate.AddHours(9)),
+                CreateStoredPunch("closed-out", "ClockOut", ReviewRoundWorkDate.AddHours(17)),
             }).ExecuteCommandAsync();
-            var service = CreateService("manager-user", "manager", "StoreManager");
-
-            // Brisbane 23:30：还没到午夜。
-            _timeProvider.SetUtcNow(new DateTime(2026, 5, 18, 13, 30, 0, DateTimeKind.Utc));
-            Assert.Equal(0, await service.RunMidnightAutoClockOutAsync());
-
-            // 过了午夜：只补仍未闭合的那一段。
             _timeProvider.SetUtcNow(new DateTime(2026, 5, 18, 14, 5, 0, DateTimeKind.Utc));
-            Assert.Equal(1, await service.RunMidnightAutoClockOutAsync());
-            Assert.Equal("schedule-1", (await _db.Queryable<AttendancePunch>().SingleAsync(item => item.IsSystemAutoClockOut)).ScheduleGuid);
+
+            Assert.Equal(0, await CreateService("manager-user", "manager", "StoreManager").RunDayCloseReconcileAsync());
+            Assert.False(await _db.Queryable<AttendanceApproval>().AnyAsync());
         }
 
         [Fact]
-        public async Task 午夜自动下班开关关闭_不补卡()
+        public async Task 自动下班旧开关关着_漏下班照样生成()
         {
             await SeedStoreScopeAsync();
             await _db.Insertable(new AttendanceSettings { AutoClockOutAtMidnight = false, CreatedAt = DateTime.UtcNow })
@@ -862,21 +852,25 @@ namespace BlazorApp.Api.Tests
                 .ExecuteCommandAsync();
             _timeProvider.SetUtcNow(new DateTime(2026, 5, 18, 14, 30, 0, DateTimeKind.Utc));
 
-            Assert.Equal(0, await CreateService("manager-user", "manager", "StoreManager").RunMidnightAutoClockOutAsync());
-            Assert.Equal(0, await _db.Queryable<AttendancePunch>().CountAsync(item => item.IsSystemAutoClockOut));
+            Assert.Equal(1, await CreateService("manager-user", "manager", "StoreManager").RunDayCloseReconcileAsync());
+            Assert.True(await _db.Queryable<AttendanceApproval>().AnyAsync(item => item.SourceType == "MissingClockOut"));
         }
 
         [Fact]
-        public async Task 店长填实际下班时间_覆盖自动下班卡_漏下班结案且不再重开()
+        public async Task 旧的自动下班卡_店长填实际下班时间_漏下班结案且不再重开_自动卡保留不动()
         {
             await SeedStoreScopeAsync();
             await SeedScheduleAsync();
-            await _db.Insertable(CreateStoredPunch("night-in", "ClockIn", ReviewRoundWorkDate.AddHours(9)))
+            // 改版前系统补的 24:00 自动下班卡。
+            var auto = CreateStoredPunch("legacy-auto", "ClockOut", ReviewRoundWorkDate.AddDays(1));
+            auto.WorkDate = ReviewRoundWorkDate;
+            auto.IsSystemAutoClockOut = true;
+            auto.Source = "SystemAutoClockOut";
+            await _db.Insertable(new[] { CreateStoredPunch("night-in", "ClockIn", ReviewRoundWorkDate.AddHours(9)), auto })
                 .ExecuteCommandAsync();
             _timeProvider.SetUtcNow(new DateTime(2026, 5, 18, 14, 30, 0, DateTimeKind.Utc));
             var manager = CreateService("manager-user", "manager", "StoreManager");
-            Assert.Equal(1, await manager.RunMidnightAutoClockOutAsync());
-            var auto = await _db.Queryable<AttendancePunch>().SingleAsync(item => item.IsSystemAutoClockOut);
+            Assert.Equal(1, await manager.RunDayCloseReconcileAsync());
 
             var request = new CreateManagedAttendancePunchAdjustmentDto
             {
@@ -906,6 +900,7 @@ namespace BlazorApp.Api.Tests
             Assert.Equal(480, schedule.WorkedMinutes);
             Assert.False(schedule.HasMissingClockOut);
             Assert.Equal("Completed", schedule.ScheduleState);
+            Assert.True(await _db.Queryable<AttendancePunch>().AnyAsync(item => item.PunchGuid == "legacy-auto" && !item.IsDeleted));
         }
 
         [Fact]

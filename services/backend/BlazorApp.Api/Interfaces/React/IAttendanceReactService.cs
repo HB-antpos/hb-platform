@@ -16,8 +16,8 @@ namespace BlazorApp.Api.Interfaces.React
         Task<ApiResponse<bool>> DeleteScheduleAsync(string scheduleGuid);
         Task<ApiResponse<List<AttendanceScheduleDto>>> GetDeletedSchedulesAsync(AttendanceScheduleQueryDto query);
         Task<ApiResponse<AttendanceScheduleDto>> RestoreScheduleAsync(string scheduleGuid);
-        /// <summary>午夜自动下班（后台任务调用）：为门店时区已过 00:00 仍未闭合的班段补系统下班卡，返回补卡张数。</summary>
-        Task<int> RunMidnightAutoClockOutAsync(CancellationToken cancellationToken = default);
+        /// <summary>过完一天的收尾（后台任务调用）：门店次日 00:00 后生成漏下班审核、迟到早退记录和整周补工时，返回处理的排班数。</summary>
+        Task<int> RunDayCloseReconcileAsync(CancellationToken cancellationToken = default);
         /// <summary>整班未打卡（缺勤）待审的后台检测；返回本轮进入对账的排班数。</summary>
         Task<int> RunNoShowDetectionAsync(CancellationToken cancellationToken = default);
         /// <summary>后台每分钟调用：到点还没打上班卡的，往门店群发「未打卡」卡片；返回本轮发了几张（含重报）。</summary>
@@ -75,6 +75,15 @@ namespace BlazorApp.Api.Interfaces.React
         Task<ApiResponse<List<AttendanceApprovalDto>>> GetPendingApprovalsAsync(AttendanceApprovalQueryDto query);
         Task<ApiResponse<AttendanceApprovalDto>> ApproveAsync(string approvalGuid, ReviewAttendanceApprovalDto request);
         Task<ApiResponse<AttendanceApprovalDto>> RejectAsync(string approvalGuid, ReviewAttendanceApprovalDto request);
+        // 审核时修改计入工时、这段不计工时、转病假；原始打卡不动
+        Task<ApiResponse<AttendanceApprovalResolvePreviewDto>> PreviewApprovalResolutionAsync(string approvalGuid, ResolveAttendanceApprovalDto request);
+        Task<ApiResponse<AttendanceApprovalDto>> ResolveApprovalAsync(string approvalGuid, ResolveAttendanceApprovalDto request);
+        /// <summary>恢复按打卡计算（审核卡重新待处理），或把已处理的补工时重新打开。</summary>
+        Task<ApiResponse<bool>> RestoreManagedWorkTimeAsync(RestoreAttendanceWorkTimeDto request);
+        Task<ApiResponse<AttendanceLatenessReportDto>> GetManagedLatenessRecordsAsync(AttendanceLatenessQueryDto query);
+        Task<ApiResponse<AttendanceLatenessReportDto>> GetMyLatenessRecordsAsync(AttendanceLatenessQueryDto query);
+        Task<ApiResponse<List<AttendanceWeeklyMakeupDto>>> GetManagedWeeklyMakeupsAsync(AttendanceWeeklyMakeupQueryDto query);
+        Task<ApiResponse<List<AttendanceWeeklyMakeupDto>>> GetMyWeeklyMakeupsAsync(AttendanceWeeklyMakeupQueryDto query);
         Task<ApiResponse<List<AttendanceStoreHolidayDto>>> GetHolidaysAsync(AttendanceStoreHolidayQueryDto query);
         Task<ApiResponse<AttendanceStoreHolidayDto>> CreateHolidayAsync(CreateAttendanceStoreHolidayDto request);
         Task<ApiResponse<BatchUpsertAttendanceStoreHolidayResultDto>> BatchUpsertHolidaysAsync(BatchUpsertAttendanceStoreHolidayDto request);

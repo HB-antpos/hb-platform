@@ -18,20 +18,23 @@ export const REVIEW_CATEGORIES = [
   'PaidAnnual',
   'AnnualCashOut',
   'PublicHolidayPay',
+  'WeeklyMakeup',
 ] as const
 export type ReviewCategory = (typeof REVIEW_CATEGORIES)[number]
 
-/** 只有不需要填数的类型能批量：补卡、请假（不带薪）、打卡异常；加班、用餐、漏下班、缺勤和带薪类逐条处理。 */
+/** 只有不需要填数的类型能批量：改计入工时申请、请假（不带薪）、打卡异常；加班、用餐、漏下班、缺勤、补工时和带薪类逐条处理。 */
 const BATCHABLE_CATEGORIES: ReadonlySet<ReviewCategory> = new Set(['PunchAdjustment', 'Leave', 'Punch'])
 
 /** 系统生成的待处理，提交人显示「系统」。 */
-const SYSTEM_SOURCE_TYPES: ReadonlySet<string> = new Set(['MissingClockOut', 'NoShow', 'Punch', 'PublicHolidayPay'])
+const SYSTEM_SOURCE_TYPES: ReadonlySet<string> = new Set(['MissingClockOut', 'NoShow', 'Punch', 'PublicHolidayPay', 'WeeklyMakeup'])
 
 /**
- * 缺勤（整班未打卡）只能「确认缺勤」，没有驳回：员工其实来了就补录打卡、请假了就补录带薪假，后端会自动取消这条。
+ * 能不能「拒绝」：漏下班、缺勤和有排班的打卡异常都没有拒绝，只有「按打卡计算 / 确认缺勤」或改计入工时；
+ * 没有排班的打卡才是批准 / 拒绝。
  */
-export function canRejectCategory(category: ReviewCategory | 'Other'): boolean {
-  return category !== 'NoShow'
+export function canRejectItem(item: Pick<AttendanceApprovalDto, 'sourceType' | 'punch' | 'scheduleStartTime'>): boolean {
+  if (item.sourceType === 'NoShow' || item.sourceType === 'MissingClockOut') return false
+  return item.sourceType !== 'Punch' || !item.scheduleStartTime || item.punch?.status === 'NoSchedule'
 }
 
 export function getReviewCategory(item: Pick<AttendanceApprovalDto, 'sourceType' | 'leave'>): ReviewCategory | 'Other' {
@@ -257,12 +260,10 @@ export function paidHoursAfterOvertime(
 /**
  * 审核详情的当天时间线与工时：排班、现有班段、补卡批准后的班段与实际工时。
  * 后端没有「批准后」预览接口，补卡按「去掉被改的段原工时 + 新段工时」推算实际工时；计薪工时显示当前值，批准后以后端为准。
- * overrideClockOut：漏下班时店长填的实际下班时间（HH:mm），只改最后一段的结束。
  */
 export function buildDayPreviewFromRecord(
   record: AttendanceScheduleDto,
   approval: Pick<AttendanceApprovalDto, 'sourceType' | 'adjustment' | 'workDate'>,
-  overrideClockOut?: string,
 ): AttendanceApprovalDayPreviewDto {
   const segments = recordSegments(record)
   let replacedIndex = -1
@@ -289,11 +290,6 @@ export function buildDayPreviewFromRecord(
         : { start: target.start, end: requested }
     }
   }
-  if (approval.sourceType === 'MissingClockOut' && overrideClockOut && segments.length) {
-    replacedIndex = segments.length - 1
-    proposed = { start: segments[replacedIndex].start, end: overrideClockOut }
-    originalTime = segments[replacedIndex].isSystemAutoClockOut ? '00:00' : segments[replacedIndex].end
-  }
   const replaced = segments[replacedIndex]
   const workedMinutes = record.workedMinutes ?? segments.reduce((sum, segment) => sum + segment.durationMinutes, 0)
   const workedAfter = replaced && proposed
@@ -317,13 +313,6 @@ export function buildDayPreviewFromRecord(
       ? { segmentNumber: replaced.number, originalTime, isSystemAutoClockOut: replaced.isSystemAutoClockOut }
       : undefined,
   }
-}
-
-/** 漏下班：最后一段的系统自动下班卡（店长填实际时间时改这张；旧数据没有自动卡时补一张新的下班卡）。 */
-export function findAutoClockOutPunchGuid(record: AttendanceScheduleDto): string | undefined {
-  const segments = recordSegments(record)
-  const last = segments[segments.length - 1]
-  return last?.isSystemAutoClockOut ? last.clockOutGuid : undefined
 }
 
 /** 头像缩写：取前两个词首字母（Jack Nguyen → JN）。 */

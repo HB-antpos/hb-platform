@@ -235,18 +235,20 @@ namespace BlazorApp.Api.Services.React
                 || await _db.Queryable<AttendancePunch>().AnyAsync(item =>
                     !item.IsDeleted
                     && item.SupersedesPunchGuid != null
-                    && orphanGuids.Contains(item.SupersedesPunchGuid));
+                    && orphanGuids.Contains(item.SupersedesPunchGuid))
+                || await _db.Queryable<AttendancePunchAdjustment>().AnyAsync(item =>
+                    !item.IsDeleted
+                    && item.IsWorkTimeOnly
+                    && item.Status == AdjustmentStatusApplied
+                    && item.OriginalPunchGuid != null
+                    && orphanGuids.Contains(item.OriginalPunchGuid));
             if (touchedByAdjustment)
             {
                 return adoptedScheduleGuids;
             }
 
             var scheduleGuids = activeSchedules.Select(item => item.ScheduleGuid).ToList();
-            var working = await _db.Queryable<AttendancePunch>()
-                .Where(item => !item.IsDeleted
-                    && item.ScheduleGuid != null
-                    && scheduleGuids.Contains(item.ScheduleGuid))
-                .ToListAsync();
+            var working = await LoadWorkTimePunchesAsync(_db, scheduleGuids);
             var segmentLimit = await ResolveSegmentLimitAsync(userGuid, storeCode);
             var now = _timeProvider.GetUtcNow().UtcDateTime;
             // 本方法只处理一家店的一天，规则取一次即可；与当时扫码用的是同一份。

@@ -23,6 +23,8 @@
     "listSeparator": ", ",
     "tabs": {
       "hours": "Hours",
+      "makeup": "Weekly make-up",
+      "lateness": "Late & early records",
       "pay": "Pay sheet",
       "rates": "Pay rates"
     },
@@ -328,7 +330,7 @@
       "buttonWithPending": "Submit & lock · {{count}} pending",
       "pendingTip": "Clear all pending items for this period first",
       "confirmTitle": "Submit and lock this period?",
-      "confirmContent": "After submitting {{period}}, rosters, punches, punch fixes, approvals, leave, rates and notes for this store and period can no longer be changed until it is unlocked (separate permission, logged).",
+      "confirmContent": "After submitting {{period}}, rosters, punches, work time edits, approvals, leave, rates and notes for this store and period can no longer be changed until it is unlocked (separate permission, logged).",
       "done": "Submitted and locked",
       "failed": "Submit failed",
       "locked": "Submitted & locked"
@@ -365,10 +367,10 @@
       "employeePlaceholder": "Select an employee (searchable)",
       "zeroHours": "0 h this period",
       "days": "Dates (multi-select; future dates are disabled)",
-      "daysHint": "Green = already has punches, use “Edit punches”. Manual entry is only for days with no punches at all.",
+      "daysHint": "Green = already has punches, use “Edit work time”. Manual entry is only for days with no punches at all.",
       "dayState": {
         "future": "Future dates can't be added",
-        "hasPunches": "This day already has punches or a manual entry — use “Edit punches”",
+        "hasPunches": "This day already has punches or a manual entry — use “Edit work time”",
         "leave": "This day is paid leave"
       },
       "quickShift": "Quick shifts",
@@ -443,7 +445,7 @@
       "restsOnHint": "The employee is off on these days: they are marked unavailable automatically, and days that already have punches cannot be added.",
       "restsOffHint": "The employee works as usual: no unavailable mark; the annual-leave hours are added on top and do not affect that day's punches or hours.",
       "sickDays": "Sick days (only rostered shifts with no clock-in are listed; pick one or more)",
-      "sickNone": "No rostered-but-not-clocked shifts for this employee in this period. Sick leave follows the roster: roster the shift first, or use \"Edit punches\" for shifts that already have punches.",
+      "sickNone": "No rostered-but-not-clocked shifts for this employee in this period. Sick leave follows the roster: roster the shift first, or use \"Edit work time\" for shifts that already have punches.",
       "pickEmployee": "Pick an employee first",
       "sickChip": "Rostered {{start}}–{{end}}",
       "range": "Date range (weekends and public holidays carry no hours; up to today)",
@@ -475,7 +477,7 @@
       "clockIn": "In",
       "clockOut": "Out",
       "openEnd": "Not clocked out",
-      "autoOut": "Auto clock-out (24:00 not paid)",
+      "autoOut": "No clock-out, not paid",
       "paid": "Paid hours",
       "deviation": "Deviation",
       "meal": "Meal deduction",
@@ -502,7 +504,7 @@
         "pos": "POS QR scan",
         "adjusted": "Manager edit",
         "manual": "Manual entry",
-        "autoOut": "System auto clock-out",
+        "autoOut": "No clock-out",
         "app": "Mobile app",
         "other": "Other"
       },
@@ -556,6 +558,68 @@
       "revokeConfirm": "This overtime will no longer be paid. Undo it?",
       "revoked": "Overtime undone and hours updated",
       "revokeFailed": "Couldn't undo overtime"
+    },
+    "workTime": {
+      "raw": "Original punches",
+      "counted": "Work time",
+      "notPunched": "No punch",
+      "excluded": "Segment not paid",
+      "excludedShort": "Not paid",
+      "makeup": "Make-up",
+      "makeupValue": "{{text}}, included in paid hours",
+      "restore": "Go back to punches",
+      "restoreConfirm": "This removes the edited times and the decision, and the item needs review again. Continue?",
+      "restored": "Back to punches. Hours updated"
+    },
+    "makeup": {
+      "rule": "Late arrivals and early finishes can be made up with early starts and late finishes in the same week. Overtime can't be used again, and the time available must be more than the time short.",
+      "minutes": "{{value}} min",
+      "short": "Late + left early",
+      "shortParts": "Late {{late}}, left early {{earlyLeave}}",
+      "available": "Early start + late finish (no overtime)",
+      "usedByOvertime": "Paid as overtime",
+      "result": "Result",
+      "empty": "No one needs make-up time in this period",
+      "status": {
+        "InProgress": "Week in progress",
+        "Pending": "{{minutes}} min can be made up, waiting for review",
+        "Approved": "Approved, {{minutes}} min made up",
+        "Declined": "Not made up, paid by punches",
+        "NotEnough": "Not enough, paid by punches",
+        "Equal": "Exactly equal, can't be made up, paid by punches",
+        "NotStarted": "Handled under the old rules",
+        "Locked": "Period locked, can't be made up"
+      }
+    },
+    "lateness": {
+      "rule": "Recorded from the roster at the time and the original punches. Make-up time, work time edits and roster changes don't alter these records.",
+      "allEmployees": "All employees",
+      "summary": "{{late}} late, {{earlyLeave}} left early",
+      "date": "Date",
+      "type": "Type",
+      "late": "Late",
+      "earlyLeave": "Left early",
+      "schedule": "Roster at the time",
+      "backfilled": "Before launch, filled in from the current roster",
+      "duration": "Length",
+      "outcome": "What happened",
+      "outcomes": {
+        "MadeUp": "Made up",
+        "Corrected": "Work time edited",
+        "Pending": "Waiting for review",
+        "ByPunch": "Paid by punches"
+      },
+      "empty": "No late or early records in this period",
+      "minorTitle": "Minor late and early",
+      "minorRule": "A few minutes within the grace period. Recorded only, no review; hours still follow the punches. Marked \"often\" at {{count}} or more in a week.",
+      "minorLate": "Minor late",
+      "minorEarlyLeave": "Minor early",
+      "countMinutes": "{{count}} × · {{minutes}} min",
+      "frequentLate": "Often a bit late",
+      "frequentEarlyLeave": "Often leaves a bit early",
+      "lateMinutes": "{{minutes}} min late",
+      "earlyLeaveMinutes": "{{minutes}} min early",
+      "minorEmpty": "No minor records in this period"
     }
   }
 }

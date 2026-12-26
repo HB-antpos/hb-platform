@@ -358,6 +358,9 @@ export default function ManagerOvertimeDrawer({ target, storeOptions, onClose, o
               : t('managerOvertime.exceedsNoPunch')}
           />
         ) : null}
+        {ready?.makeupMinutesLost ? (
+          <Alert className="mot-alert" type="warning" showIcon message={t('managerOvertime.makeupLost', { text: label(ready.makeupMinutesLost) })} />
+        ) : null}
 
         <div className="mot-field">
           <label className="mot-label" htmlFor="manager-overtime-reason">{t('managerOvertime.reason')}</label>

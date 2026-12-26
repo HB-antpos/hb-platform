@@ -230,5 +230,6 @@ internal static class AttendancePunchProjection
         SupersedesPunchGuid = item.SupersedesPunchGuid,
         AdjustmentGuid = item.AdjustmentGuid,
         IsSystemAutoClockOut = item.IsSystemAutoClockOut,
+        IsWorkTimeOnly = item.PunchGuid.Equals(item.AdjustmentGuid, StringComparison.OrdinalIgnoreCase),
     };
 }

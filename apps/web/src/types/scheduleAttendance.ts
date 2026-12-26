@@ -2,6 +2,7 @@ import type { PagedResult } from './api'
 import type {
   AttendanceApprovalLeaveDetailDto,
   AttendanceApprovalPublicHolidayDto,
+  AttendanceWorkTimeTraceDto,
 } from './attendancePayroll'
 
 export type AttendanceScheduleStatus = 'Draft' | 'Active' | 'Cancelled'
@@ -16,7 +17,7 @@ export type AttendancePunchStatus =
   | 'PendingApproval'
   | 'Approved'
   | 'Rejected'
-export type AttendanceApprovalSourceType = 'Punch' | 'Leave' | 'PunchAdjustment' | 'Overtime' | 'MissingClockOut' | 'MealBreak' | 'PublicHolidayPay' | 'NoShow'
+export type AttendanceApprovalSourceType = 'Punch' | 'Leave' | 'PunchAdjustment' | 'Overtime' | 'MissingClockOut' | 'MealBreak' | 'PublicHolidayPay' | 'NoShow' | 'WeeklyMakeup'
 export type AttendanceReviewStatus = 'Pending' | 'Approved' | 'Rejected' | 'Cancelled'
 export type AttendanceScheduleState = 'NotStarted' | 'InProgress' | 'Completed' | 'MissingClockOut' | string
 export type AttendanceSegmentStatus = 'NotStarted' | 'Open' | 'Completed' | 'MissingClockOut' | string
@@ -102,6 +103,33 @@ export interface AttendanceScheduleDto {
   paidMinutes?: number
   /** 工资口径计薪分钟（与工时统计 / 工资表同算法）：排班内工时 + 已批加班 − 用餐扣除 + 已批加回；旧后端不返回。 */
   payrollPaidMinutes?: number
+  /** 批准补工时后加在这一天的分钟，已含在 payrollPaidMinutes 里。 */
+  makeupMinutes?: number
+  /** 原始打卡、店长改过的计入工时；没有打卡也没有改动时为空。 */
+  workTime?: AttendanceWorkTimeTraceDto
+}
+
+/** 审核卡的处理结果；待处理、已取消和其他类型为空。 */
+export type AttendanceApprovalResolution =
+  | 'ByPunch'
+  | 'WorkTimeEdited'
+  | 'SegmentExcluded'
+  | 'NoShowConfirmed'
+  | 'SickLeave'
+  | 'NotAbsent'
+  | 'MakeupApproved'
+  | 'MakeupDeclined'
+
+/** 打卡异常对应的那张卡；status 是当时的异常原因，不随审核结果变化。 */
+export interface AttendanceApprovalPunchDto {
+  punchGuid: string
+  punchType: AttendancePunchType
+  punchTimeLocal: string
+  status: string
+  lateMinutes?: number
+  earlyLeaveMinutes?: number
+  /** 第一次扫码已过班次一半，可能漏打了上班卡。 */
+  mayHaveMissedClockIn: boolean
 }
 
 /** 下班时的用餐声明：员工声明没休息时生成 MealBreak 审批。 */
@@ -245,6 +273,16 @@ export interface AttendanceApprovalDto {
   leave?: AttendanceApprovalLeaveDetailDto
   /** sourceType 为 PublicHolidayPay 时的公假与规则命中次数。 */
   publicHolidayPay?: AttendanceApprovalPublicHolidayDto
+  /** sourceType 为 Punch 时的打卡明细。 */
+  punch?: AttendanceApprovalPunchDto
+  /** 漏下班：最后一张上班卡的时间（HH:mm）。 */
+  lastClockInTime?: string
+  /** 缺勤：下班后才扫码、没有收卡的时间（分店当地时间）。 */
+  rejectedScanAtLocal?: string
+  /** 补工时：所在周的周一与分钟数。 */
+  makeupWeekStart?: string
+  makeupMinutes?: number
+  resolution?: AttendanceApprovalResolution
 }
 
 export interface ReviewAttendanceApprovalPayload {
@@ -417,11 +455,8 @@ export interface AttendanceSettingsDto {
   overtimeThresholdMinutes?: number
   employeeSegmentLimit?: number
   managerSegmentLimit?: number
-  autoClockOutAtMidnight?: boolean
   /** 整班未打卡（缺勤）是否生成待审给店长。 */
   noShowApprovalEnabled?: boolean
-  /** 排班结束后多少分钟仍零打卡算缺勤（15–720）。 */
-  noShowGraceMinutes?: number
 }
 
 export type SaveAttendanceSettingsPayload = Pick<
@@ -448,9 +483,7 @@ export type SaveAttendanceSettingsPayload = Pick<
   | 'overtimeThresholdMinutes'
   | 'employeeSegmentLimit'
   | 'managerSegmentLimit'
-  | 'autoClockOutAtMidnight'
   | 'noShowApprovalEnabled'
-  | 'noShowGraceMinutes'
 >>
 
 /** 五项考勤时间规则；null = 跟随全公司默认。 */

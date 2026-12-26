@@ -188,7 +188,11 @@ const pages = [
     // 考勤审核工作台：文案全部在页面级消息文件
     name: '考勤审核',
     keyPattern: /['"`](attendanceReview\.[A-Za-z0-9_.]+)['"`]/g,
-    sources: ['src/pages/PosAdmin/AttendanceReview/index.tsx'],
+    sources: [
+      'src/pages/PosAdmin/AttendanceReview/index.tsx',
+      'src/pages/PosAdmin/AttendanceReview/WorkTimeResolveDetail.tsx',
+      'src/pages/PosAdmin/AttendanceReview/WeeklyMakeupDetail.tsx',
+    ],
     messages: {
       zh: 'src/pages/PosAdmin/AttendanceReview/attendanceReviewMessages.zh.json',
       en: 'src/pages/PosAdmin/AttendanceReview/attendanceReviewMessages.en.json',
@@ -204,6 +208,8 @@ const pages = [
       'src/pages/PosAdmin/AttendancePayroll/index.tsx',
       'src/pages/PosAdmin/AttendancePayroll/HoursTab.tsx',
       'src/pages/PosAdmin/AttendancePayroll/HoursCellPopover.tsx',
+      'src/pages/PosAdmin/AttendancePayroll/WeeklyMakeupTab.tsx',
+      'src/pages/PosAdmin/AttendancePayroll/LatenessTab.tsx',
       'src/pages/PosAdmin/AttendancePayroll/PayTab.tsx',
       'src/pages/PosAdmin/AttendancePayroll/RatesTab.tsx',
       'src/pages/PosAdmin/AttendancePayroll/BirthdayRateReviewBanner.tsx',

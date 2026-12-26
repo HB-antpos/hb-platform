@@ -2,7 +2,12 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { normalizePayRate, normalizePayrollHours, normalizePayrollPay } from './attendancePayrollService'
-import { normalizeAttendanceApproval, normalizeAttendancePunch, normalizeAttendanceSettings } from './scheduleAttendanceService'
+import {
+  normalizeAttendanceApproval,
+  normalizeAttendancePunch,
+  normalizeAttendanceSettings,
+  normalizeAttendanceWorkTimeTrace,
+} from './scheduleAttendanceService'
 
 // 联调口径：字段按后端 AttendancePayrollDtos.cs / AttendanceDtos.cs 的 camelCase 返回，DateTime 截成 YYYY-MM-DD。
 
@@ -155,7 +160,9 @@ const settings = normalizeAttendanceSettings({
 assert.equal(settings.overtimeThresholdMinutes, 30)
 // 缺勤待审设置：兼容 PascalCase，false 也要保留（不能被当成「没传」丢掉）
 assert.equal(settings.noShowApprovalEnabled, false)
-assert.equal(settings.noShowGraceMinutes, 90)
+// 已不用的两项设置不带进页面，保存时也就不会提交
+assert.equal('noShowGraceMinutes' in settings, false)
+assert.equal('autoClockOutAtMidnight' in settings, false)
 assert.equal(settings.defaultPeriodWeeks, 2)
 assert.equal(settings.fortnightAnchorDate, '2026-10-05')
 assert.equal(settings.managerSegmentLimit, 6)
@@ -198,3 +205,35 @@ for (const route of [
 }
 
 console.log('attendancePayrollService.test: ok')
+
+// 漏打卡审核改版：新字段两种大小写都要带到页面，漏了列表摘要和详情就是空的
+{
+  const approval = normalizeAttendanceApproval({
+    ApprovalGuid: 'a', SourceType: 'WeeklyMakeup', SourceGuid: 'a', StoreCode: '1002', ApplicantUserGuid: 'u', Title: '', ReviewStatus: 'Approved',
+    MakeupWeekStart: '2026-12-21T00:00:00', MakeupMinutes: 58, Resolution: 'MakeupApproved',
+  })
+  assert.equal(approval.makeupWeekStart, '2026-12-21', '周起始只留日期')
+  assert.equal(approval.makeupMinutes, 58)
+  assert.equal(approval.resolution, 'MakeupApproved')
+  const punchCard = normalizeAttendanceApproval({
+    approvalGuid: 'b', sourceType: 'Punch', punch: { punchGuid: 'p', punchType: 'ClockIn', punchTimeLocal: '2026-12-22T13:42:00', status: 'Late', lateMinutes: 282, mayHaveMissedClockIn: true },
+  })
+  assert.equal(punchCard.punch?.mayHaveMissedClockIn, true)
+  assert.equal(punchCard.punch?.lateMinutes, 282)
+  assert.equal(normalizeAttendanceApproval({ sourceType: 'MissingClockOut', lastClockInTime: '13:33' }).lastClockInTime, '13:33')
+  assert.equal(normalizeAttendanceApproval({ sourceType: 'NoShow', rejectedScanAtLocal: '2026-12-22T15:34:00' }).rejectedScanAtLocal, '2026-12-22T15:34:00')
+  assert.deepEqual(
+    normalizeAttendanceWorkTimeTrace({ canRestore: true }),
+    { canRestore: true, isSegmentExcluded: false, rawPunches: [], edits: [] },
+    '缺数组时按空处理',
+  )
+  assert.equal(normalizeAttendanceWorkTimeTrace(null), undefined)
+
+  // 前端用到的字段名必须在后端 DTO 里存在
+  const backendWorkTime = readFileSync(join(process.cwd(), '../../services/backend/BlazorApp.Shared/DTOs/AttendanceWorkTimeReviewDtos.cs'), 'utf8')
+  for (const field of [
+    'RawPunches', 'Edits', 'OriginalTime', 'IsSegmentExcluded', 'ExcludedReason', 'CanRestore', 'PreviewRevision', 'PaidMinutesBefore', 'PaidMinutesAfter', 'MakeupMinutesLost',
+    'ShortMinutes', 'AvailableMinutes', 'MakeupMinutes', 'UsedByOvertimeMinutes', 'EarlyArrivalMinutes', 'LateDepartureMinutes', 'IsCompleted', 'Blockers', 'ReviewedByName',
+    'FrequentMinorCount', 'IsMinor', 'IsBackfilled', 'Outcome', 'CorrectionReason', 'CorrectedByName', 'IsFrequentMinorLate', 'IsFrequentMinorEarlyLeave',
+  ]) assert.match(backendWorkTime, new RegExp(`\\b${field}\\b`), `后端缺少字段 ${field}`)
+}

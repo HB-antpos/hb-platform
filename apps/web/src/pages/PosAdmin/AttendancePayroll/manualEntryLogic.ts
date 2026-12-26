@@ -98,18 +98,25 @@ export function pickHoursInView<T extends { periodStart: string; weeks: number }
   return hours.periodStart === periodStart && hours.weeks === weeks ? hours : null
 }
 
+/** 当天打过卡或补录过。店长选了「这段不计工时」的班没有计薪班段，但打过卡，同样不能补录。 */
+function hasPunchesOrEntry(day: AttendanceHoursDayDto): boolean {
+  return (day.segments?.length ?? 0) > 0
+    || Boolean(day.manualEntry)
+    || (day.shifts ?? []).some((shift) => (shift.workTime?.rawPunches.length ?? 0) > 0)
+}
+
 export type ManualEntryCellKind = 'missing' | 'addable' | 'none'
 
 /**
  * 工时统计格子能不能补录：
  * - 页面没开放（没权限 / 本期已锁定）→ none；未来日期 → none；
- * - 当天已有打卡 / 已补录 / 有带薪假标记 / 已有工时 → none（已有打卡改走「修改打卡」，补录不覆盖）；
+ * - 当天已有打卡 / 已补录 / 有带薪假标记 / 已有工时 → none（已有打卡改走「修改计入工时」，补录不覆盖）；
  * - 未打卡班 → missing（琥珀色「未打卡 ＋」，预填排班时间）；没排班也没打卡 → addable（悬停出现「＋ 补录」）。
  */
 export function manualEntryCellKind(day: AttendanceHoursDayDto, options: { enabled: boolean; today: string }): ManualEntryCellKind {
   if (!options.enabled) return 'none'
   if (day.date > options.today) return 'none'
-  if ((day.segments?.length ?? 0) > 0 || day.manualEntry) return 'none'
+  if (hasPunchesOrEntry(day)) return 'none'
   if (day.leave && day.leave.type !== 'AnnualCashOut') return 'none'
   if (day.missingPunch) return 'missing'
   if ((day.paidHours ?? 0) > 0) return 'none'
@@ -122,7 +129,7 @@ export type ManualEntryDayState = 'ok' | 'future' | 'hasPunches' | 'leave'
 export function manualEntryDayState(day: AttendanceHoursDayDto | undefined, date: string, today: string): ManualEntryDayState {
   if (date > today) return 'future'
   if (!day) return 'ok'
-  if ((day.segments?.length ?? 0) > 0 || day.manualEntry) return 'hasPunches'
+  if (hasPunchesOrEntry(day)) return 'hasPunches'
   if (day.leave && day.leave.type !== 'AnnualCashOut') return 'leave'
   return 'ok'
 }

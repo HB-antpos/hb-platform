@@ -1265,6 +1265,16 @@
 }
 .atp-cd-in { color: #389e0d; font-weight: 600; }
 .atp-cd-out { color: #cf1322; font-weight: 600; }
+/* 店长改过的计入工时：蓝字，和员工自己打的卡区分开 */
+.atp-cd-edited { color: #1677ff; font-weight: 600; }
+.atp-cd-raw {
+  margin-top: 2px;
+  padding: 5px 8px;
+  border-radius: 6px;
+  background: #f5f5f5;
+  font-variant-numeric: tabular-nums;
+}
+.atp-cd-raw .atp-cd-k { width: auto; }
 .atp-cd-open { color: #ad6800; font-weight: 600; }
 .atp-cd-dur { margin-left: auto; color: rgba(0, 0, 0, 0.55); }
 .atp-cd-seg-sub {
@@ -1332,4 +1342,9 @@
 .atp-bd-trigger:hover {
   text-decoration: underline dotted rgba(0, 0, 0, 0.35);
   text-underline-offset: 3px;
+}
+
+.atp-tab-note {
+  max-width: 720px;
+  color: rgba(0, 0, 0, 0.55);
 }
