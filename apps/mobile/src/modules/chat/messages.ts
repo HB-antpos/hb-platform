@@ -72,18 +72,31 @@ export function combineRooms(latest: RoomMessages | undefined, fetched: RoomMess
   };
 }
 
+/** 只留最新一页，前面的要看时再翻。本来就没超过一页的原样返回。 */
+export function keepLatestPage(room: RoomMessages): RoomMessages {
+  return room.items.length > MESSAGE_PAGE_SIZE ? { ...room, items: room.items.slice(-MESSAGE_PAGE_SIZE), hasOlder: true } : room;
+}
+
 /**
  * 第一次进群取最新一页。已经有消息时，从已显示的第一条重新取到最新：
  * 既补上断线期间缺的，也把断线期间的撤回带回来（撤回不会出现在「最后一条之后」里）。
+ *
+ * recentOnly：断线轮询每 5 秒一次，只从最近一页的第一条取起，翻出来再多也不整段重取。
+ * 更早的那些消息有没有撤回，等重新连上时的完整核对带回来。
  */
-export async function syncRoomMessages(fetchPage: FetchMessagePage, current: RoomMessages | undefined): Promise<RoomMessages> {
+export async function syncRoomMessages(
+  fetchPage: FetchMessagePage,
+  current: RoomMessages | undefined,
+  recentOnly = false,
+): Promise<RoomMessages> {
   if (current?.items.length) {
     const collected: ChatMessage[] = [];
-    let afterSeq = firstSeq(current.items) - 1;
+    const known = recentOnly ? keepLatestPage(current) : current;
+    let afterSeq = firstSeq(known.items) - 1;
     for (let index = 0; index < MAX_SYNC_PAGES; index += 1) {
       const page = await fetchPage({ afterSeq, limit: SYNC_PAGE_SIZE });
       collected.push(...page.items);
-      if (!page.hasMore || page.items.length === 0) return { items: collected, hasOlder: current.hasOlder };
+      if (!page.hasMore || page.items.length === 0) return { items: collected, hasOlder: known.hasOlder };
       afterSeq = lastSeqOf(page.items);
     }
   }
