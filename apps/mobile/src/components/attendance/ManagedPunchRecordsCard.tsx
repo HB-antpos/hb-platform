@@ -337,6 +337,8 @@ export function ManagedPunchRecordsCard({
             setEditing({ session: liveDetail, action });
             setDetailSession(undefined);
           }}
+          // 提示条在弹层下面，先收起明细再提示。
+          onMessage={(message) => { setDetailSession(undefined); onMessage(message); }}
           onDismiss={() => setDetailSession(undefined)}
         />
       ) : null}

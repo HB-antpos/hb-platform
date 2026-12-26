@@ -28,6 +28,7 @@ import { MissingClockOutDetail } from "./approvals/MissingClockOutDetail";
 import { NoShowDetail } from "./approvals/NoShowDetail";
 import { OvertimeReviewDetail } from "./approvals/OvertimeReviewDetail";
 import { SickLeaveReviewDetail } from "./approvals/SickLeaveReviewDetail";
+import { WeeklyMakeupDetail } from "./approvals/WeeklyMakeupDetail";
 import { useApprovalDateLabels } from "./approvals/use-approval-labels";
 
 type ApprovalFilter = "all" | KnownAttendanceApprovalSourceType;
@@ -39,6 +40,7 @@ const FILTER_TYPES: KnownAttendanceApprovalSourceType[] = [
   "Overtime",
   "MissingClockOut",
   "NoShow",
+  "WeeklyMakeup",
   "MealBreak",
   "Leave",
   "PublicHolidayPay",
@@ -48,7 +50,7 @@ const FILTER_TYPES: KnownAttendanceApprovalSourceType[] = [
 /**
  * 店长审核看板（移动端）：待审核 / 已处理两个页签。
  * 待审核顶部显示打开时对账新增了几条，列表按工作日分组（最近的在上），
- * 加班、漏下班、带薪病假、缺勤进整页详情处理，其余在卡片上一键处理。
+ * 加班、漏下班、带薪病假、缺勤、打卡异常、整周补工时进整页详情处理，其余在卡片上一键处理。
  */
 export function ManagerApprovalList({
   approvals,
@@ -67,7 +69,7 @@ export function ManagerApprovalList({
   emptyMessage,
   onApprove,
   onReject,
-  onMissingClockOutResolved,
+  onResolved,
   onCreateOvertime,
 }: {
   approvals: AttendanceApproval[];
@@ -80,7 +82,7 @@ export function ManagerApprovalList({
   canReview?: boolean;
   /** Attendance.Approval.ReviewSelf：可审本人申请（二次确认）。 */
   canReviewSelf?: boolean;
-  /** Attendance.Punch.AdjustManagedStore：漏下班补下班卡。 */
+  /** Attendance.Punch.AdjustManagedStore：录入或修改计入工时。 */
   canAdjustPunch?: boolean;
   currentUserGuid?: string;
   storeCode?: string;
@@ -89,7 +91,8 @@ export function ManagerApprovalList({
   emptyMessage?: string;
   onApprove: (payload: AttendanceApprovalPayload) => Promise<void>;
   onReject: (payload: AttendanceApprovalPayload) => Promise<void>;
-  onMissingClockOutResolved: (message: string) => Promise<void> | void;
+  /** 详情里录入计入工时 / 转病假 / 不计这段之后：弹提示，数据刷新由详情负责。 */
+  onResolved: (message: string) => void;
   /** 打开「创建加班」选员工和班次；没有审核权限或没选门店时不传，不显示入口。 */
   onCreateOvertime?: () => void;
 }) {
@@ -313,17 +316,29 @@ export function ManagerApprovalList({
           canAdjust={canAdjustPunch}
           isBusy={isBusy}
           onClose={() => setDetail(undefined)}
-          onReject={onReject}
-          onResolved={onMissingClockOutResolved}
+          onResolved={onResolved}
         />
       ) : null}
       {detail && detailApproval && detail.kind === "noShow" ? (
         <NoShowDetail
           approval={detailApproval}
           canReview={canReview && (!isSelfApproval(detailApproval, currentUserGuid) || canReviewSelf)}
+          canAdjust={canAdjustPunch}
           isBusy={isBusy}
           onClose={() => setDetail(undefined)}
           onApprove={onApprove}
+          onResolved={onResolved}
+        />
+      ) : null}
+      {detail && detailApproval && detail.kind === "weeklyMakeup" ? (
+        <WeeklyMakeupDetail
+          approval={detailApproval}
+          storeCode={storeCode}
+          canReview={canReview && (!isSelfApproval(detailApproval, currentUserGuid) || canReviewSelf)}
+          isBusy={isBusy}
+          onClose={() => setDetail(undefined)}
+          onApprove={onApprove}
+          onReject={onReject}
         />
       ) : null}
       {punchDetailApproval ? (
@@ -333,11 +348,13 @@ export function ManagerApprovalList({
           storeCode={storeCode}
           storeName={storeName}
           canReview={canReview && (!isSelfApproval(punchDetailApproval, currentUserGuid) || canReviewSelf)}
+          canAdjust={canAdjustPunch}
           processed={tab === "processed"}
           isBusy={isBusy}
           onClose={() => setPunchDetailGuid(undefined)}
           onApprove={onApprove}
           onReject={onReject}
+          onResolved={onResolved}
         />
       ) : null}
       {detail && detailApproval && detail.kind === "sickLeave" ? (

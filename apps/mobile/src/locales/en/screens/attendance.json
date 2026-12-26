@@ -101,7 +101,7 @@
       "segmentProgress": "{{completed}} / {{limit}} segments completed",
       "workedMinutes": "Worked {{minutes}} min",
       "breakMinutes": "Break {{minutes}} min",
-      "missingClockOut": "You haven't clocked out. Request a punch correction or contact your manager.",
+      "missingClockOut": "You haven't clocked out. Request a time change or contact your manager.",
       "segment": "Segment {{number}}",
       "clockIn": "In {{time}}",
       "clockOut": "Out {{time}}",
@@ -293,14 +293,14 @@
         "detail": "Leave request starting {{workDate}}"
       },
       "PunchAdjustment": {
-        "title": "Punch correction"
+        "title": "Time change request"
       },
       "Overtime": {
         "title": "Overtime approval"
       },
       "MissingClockOut": {
         "title": "Missing clock-out",
-        "detail": "Still clocked in after the rostered finish on {{workDate}}."
+        "detail": "No clock-out on {{workDate}}."
       },
       "NoShow": {
         "title": "No-show to confirm",
@@ -308,6 +308,9 @@
       },
       "MealBreak": {
         "title": "Missed meal break"
+      },
+      "WeeklyMakeup": {
+        "title": "Make-up time"
       }
     },
     "overtimeValidation": {
@@ -317,7 +320,7 @@
     "filterAll": "All",
     "filterA11y": "Filter approvals by type",
     "summary": {
-      "PunchAdjustment": "{{punchType}} correction {{time}}",
+      "PunchAdjustment": "{{punchType}} time change {{time}}",
       "Overtime": "Overtime {{minutes}} min",
       "Leave": "{{leaveType}} {{start}}–{{end}}",
       "Punch": "{{punchType}} exception",
@@ -326,8 +329,6 @@
     "shortDate": "{{day}}/{{month}}",
     "quickMinutes": "{{minutes}} min",
     "addRemark": "Add note",
-    "fixMissingClockOut": "Add clock-out",
-    "needsFix": "Needs fix",
     "mealBreakDetail": "Rostered meal breaks {{expected}}, recorded {{recorded}}",
     "mealBreakValidation": {
       "remarkRequired": "A review note is required to reject a missed meal break claim."
@@ -345,14 +346,15 @@
         "overtime_other": "{{count}} overtime"
       },
       "filters": {
-        "PunchAdjustment": "Corrections",
+        "PunchAdjustment": "Time change request",
         "Overtime": "Overtime",
         "MissingClockOut": "Missing clock-out",
         "NoShow": "No-show",
         "MealBreak": "Meal break",
         "Leave": "Leave",
         "Punch": "Punch",
-        "PublicHolidayPay": "Public holiday"
+        "PublicHolidayPay": "Public holiday",
+        "WeeklyMakeup": "Make-up time"
       },
       "weekdayDate": "{{weekday}} {{day}}/{{month}}",
       "weekdays": {
@@ -401,7 +403,7 @@
         "ClockIn": "Clock-in",
         "ClockOut": "Clock-out"
       },
-      "addPunchCard": "Add {{punch}} ",
+      "addPunchCard": "Enter {{punch}} ",
       "autoTime": "{{time}} auto",
       "reasonLine": "Reason: {{reason}}",
       "approve": "Approve",
@@ -409,8 +411,6 @@
       "overtimeApprovedLine": "{{candidate}} min requested, {{approved}} min approved",
       "openDetail": {
         "overtime": "Review timeline",
-        "missingClockOut": "Enter actual finish time",
-        "noShow": "Confirm no-show",
         "sickLeave": "Review certificate"
       },
       "result": {
@@ -449,46 +449,31 @@
       "storeTime": "Store time",
       "missingClockOut": {
         "title": "Missing clock-out",
-        "cardLine": "Clocked in {{time}}, auto clocked out at midnight",
-        "cardLineNoTime": "Auto clocked out at midnight",
-        "cardHint": "Enter the actual finish time to close this",
-        "alertTitle": "Auto clocked out at {{time}}",
-        "alertBody": "{{name}} clocked in at {{time}} on {{date}} but didn't scan out. Auto clock-out time isn't paid, so enter when they actually finished.",
-        "legend": "Blue: paid up to the time you enter. Red dashes: auto clock-out period (not paid).",
-        "actualTitle": "Actual finish time",
-        "reasonPlaceholder": "Reason (required), e.g. left after closing at 9:30 pm",
-        "reasonRequired": "Please add a reason first",
-        "previewReason": "Manager entered actual finish time",
-        "previewWorked": "Worked {{worked}} · meal break {{meal}} min",
-        "previewPaid": "Paid {{paid}}",
-        "previewPending": "Working out hours…",
-        "needsAdjustPermission": "You can't edit punches, so you can only choose “Don't pay this”.",
-        "exclude": "Don't pay this",
-        "resolve": "Clock out at {{time}} and close",
-        "resolved": "Clocked out at {{time}} and closed"
+        "cardLine": "Last clock-in {{time}}, no clock-out",
+        "cardLineNoTime": "No clock-out",
+        "reasonPlaceholder": "e.g. Checked the camera, left at 17:30",
+        "needsAdjustPermission": "You need permission to edit work time, so you can only choose “Don't pay this segment”",
+        "exclude": "Don't pay this segment",
+        "resolve": "Save finish {{time}}"
       },
       "noShow": {
         "title": "No-show",
-        "cardLine": "{{schedule}}, no clock-ins for the whole shift",
-        "cardLineNoSchedule": "Rostered but no clock-ins for the whole shift",
-        "cardHint": "Confirming pays this shift as 0 hours. If they did work, add their clock-ins instead",
+        "cardLine": "No punches for the whole shift",
         "confirmedLine": "No-show confirmed, shift paid as 0 hours",
-        "alertTitle": "No clock-ins for the whole shift",
-        "alertBody": "{{name}} was rostered on {{date}} ({{schedule}}) but never clocked in.",
-        "scheduleUnknown": "times unknown",
-        "shiftTitle": "Roster",
-        "dateLabel": "Date",
-        "scheduleLabel": "Rostered hours",
-        "punchLabel": "Clock-ins",
-        "punchNone": "None",
-        "explainTitle": "Check before confirming",
-        "explainZeroHours": "Confirming pays this shift as 0 hours. It can’t be rejected.",
-        "explainCameIn": "If they did come in, add their clock-ins.",
-        "explainLeave": "If they were on leave, add paid leave. Either way this no-show is cancelled automatically.",
-        "remarkPlaceholder": "Note (optional)",
         "confirm": "Confirm no-show",
         "resolvedError": "This shift now has clock-ins or leave, or the roster was removed, so the no-show was cancelled",
-        "rejectNotAllowed": "A no-show can’t be rejected. Add their clock-ins if they worked, or paid leave if they were off"
+        "rejectNotAllowed": "A no-show can’t be rejected. Enter their work time if they worked, or paid leave if they were off",
+        "rejectedScanLine": "First scan was after the shift ended ({{time}}), not accepted",
+        "rejectedScan": "Scanned at {{time}}, not accepted. The shift was over and there was no clock-in.",
+        "confirmHint": "Didn't work. This shift is 0 hours",
+        "enterHint": "Worked but didn't punch",
+        "sickHint": "Paid for the rostered time. Not available to casual staff",
+        "needsAdjustPermission": "You need permission to edit work time to enter times or change to sick leave",
+        "processedLine": {
+          "WorkTimeEdited": "Worked; work time entered",
+          "SickLeave": "Changed to paid sick leave",
+          "NotAbsent": "Not a no-show"
+        }
       },
       "sick": {
         "title": "Sick leave review",
@@ -546,7 +531,7 @@
         "locationNoAccuracy": "Location attached",
         "locationNone": "No location",
         "noSchedule": "No roster that day",
-        "coveredBy": "Approving punch fix {{index}} cancels this automatically",
+        "coveredBy": "Approving time change request {{index}} cancels this automatically",
         "employeeReason": "Reason from staff",
         "groupPending_one": "{{count}} pending",
         "groupPending_other": "{{count}} pending",
@@ -900,37 +885,37 @@
     }
   },
   "adjustment": {
-    "title": "Punch correction",
-    "employeeDescription": "Employees can request a missing or corrected punch within the last 2 days.",
-    "managerDescription": "Corrections to your own punches at stores you manage apply as soon as you confirm the preview.",
-    "outsideWindow": "This date is outside the 2-day window for staff corrections.",
-    "editingExisting": "Editing punch",
-    "selectExisting": "Select a punch to edit, or add a missing punch",
-    "selectSchedule": "Select the shift for this correction",
+    "title": "Time change request",
+    "employeeDescription": "Employees can ask to enter or change work time from the last 2 days. Original punches stay as they are.",
+    "managerDescription": "Changes to your own work time at stores you manage apply as soon as you confirm the preview.",
+    "outsideWindow": "This date is outside the 2-day window for staff requests.",
+    "editingExisting": "Changing time",
+    "selectExisting": "Select a time to change, or enter a missed one",
+    "selectSchedule": "Select the shift to change",
     "scheduleOption": "Shift {{number}} · {{start}}-{{end}}",
-    "addMissing": "Add missing punch",
-    "requestedTime": "Corrected time, phone's local time (YYYY-MM-DDTHH:mm)",
+    "addMissing": "Enter missed time",
+    "requestedTime": "Work time to use, phone's local time (YYYY-MM-DDTHH:mm)",
     "preview": "Preview changes",
     "previewTitle": "Review before saving",
     "previewWorked": "Worked: {{before}} → {{after}} min ({{delta}})",
-    "directApplyNotice": "Saving will apply this correction immediately.",
+    "directApplyNotice": "Saving applies this change immediately. Original punches stay as they are.",
     "pendingNotice": "Your manager needs to approve this request.",
     "saveDirect": "Save and apply",
-    "submitRequest": "Submit correction",
+    "submitRequest": "Submit request",
     "validation": {
-      "required": "Store, corrected time, and reason are required."
+      "required": "Store, time and reason are required."
     },
     "messages": {
-      "previewFailed": "Correction preview failed.",
-      "submitFailed": "Correction submission failed.",
-      "invalid": "This correction cannot be saved.",
+      "previewFailed": "Preview failed.",
+      "submitFailed": "Submission failed.",
+      "invalid": "This change cannot be saved.",
       "previewRevisionMissing": "The server preview did not include a revision. Run preview again before submitting."
     },
-    "entryHint": "Missed or wrong punch? Request a correction within 2 days",
-    "entryHintManager": "You can adjust punches, so your own corrections apply immediately",
-    "open": "Correct punch",
+    "entryHint": "Missed or wrong punch? Request a time change within 2 days",
+    "entryHintManager": "You can edit work time, so your own changes apply immediately",
+    "open": "Request time change",
     "sheetSubtitle": "{{date}} · {{store}}",
-    "punchTypeTitle": "Punch type",
+    "punchTypeTitle": "Which time",
     "time": "Time",
     "nextDay": "Next day",
     "reason": "Reason",
@@ -1010,14 +995,15 @@
     "AnnualCashOut": "Annual leave cash-out"
   },
   "sourceTypes": {
-    "Punch": "Punch",
+    "Punch": "Punch exception",
     "Leave": "Leave",
-    "PunchAdjustment": "Punch correction",
+    "PunchAdjustment": "Time change request",
     "Overtime": "Overtime",
     "MissingClockOut": "Missing clock-out",
     "NoShow": "No-show",
     "MealBreak": "Meal break",
-    "PublicHolidayPay": "Public holiday pay"
+    "PublicHolidayPay": "Public holiday pay",
+    "WeeklyMakeup": "Make-up time"
   },
   "statuses": {
     "Normal": "Normal",
@@ -1098,15 +1084,16 @@
     "holidaySaved": "Public holiday saved.",
     "holidayDeleted": "Public holiday deleted.",
     "holidaySyncSuccess": "Synced {{count}} public holidays.",
-    "adjustmentSubmitted": "Punch correction submitted.",
-    "adjustmentApplied": "Punch correction applied.",
+    "adjustmentSubmitted": "Time change request submitted.",
+    "adjustmentApplied": "Work time updated.",
     "mealBreakStarted": "Break started",
     "mealBreakEnded": "Break ended",
     "mealBreakFailed": "Something went wrong. Please try again.",
     "mealNoOpenSegment": "You are not clocked in, so a break cannot be started.",
     "mealNoOpenBreak": "There is no break in progress.",
     "mealBreakAlreadyOpen": "A break is already in progress. Refresh and try again.",
-    "mealClaimSubmitted": "{{punchType}} recorded. {{count}} missed meal break(s) sent to your manager; if approved, {{minutes}} minutes are added back."
+    "mealClaimSubmitted": "{{punchType}} recorded. {{count}} missed meal break(s) sent to your manager; if approved, {{minutes}} minutes are added back.",
+    "shiftEndedNoPunch": "This shift has ended, so you can't clock in"
   },
   "managedRecords": {
     "filterAll": "All {{count}}",
@@ -1128,17 +1115,17 @@
       "normal": "Normal",
       "onLeave": "On leave"
     },
-    "editTitle": "Edit punches",
+    "editTitle": "Edit work time",
     "viewTitle": "Punch details",
     "editSubtitle": "{{date}} · Shift {{start}}–{{end}}",
-    "selectHint": "Pick a punch to edit, or add a missing one",
-    "addMissing": "Add {{punchType}}",
+    "selectHint": "Pick a time to change, or enter a missed one. Original punches stay as they are",
+    "addMissing": "Enter {{punchType}}",
     "editing": "Editing",
     "auditNotice": "Applies immediately and records who changed it, the original value, and the reason",
-    "outsideWindow": "Only this week's punches can be edited; on Monday and Tuesday you can still edit last week",
-    "readOnly": "You can't adjust punches, so this view is read-only",
+    "outsideWindow": "Only this week's work time can be edited; on Monday and Tuesday you can still edit last week",
+    "readOnly": "You can't edit work time, so this view is read-only",
     "save": "Save changes",
-    "saved": "Punch updated",
+    "saved": "Work time updated",
     "loadFailed": "Couldn't load punch records",
     "groups": {
       "attention": "Needs action",
@@ -1148,10 +1135,10 @@
       "onLeave": "On leave"
     },
     "filterGroup": "{{label}} {{count}}",
-    "tapHint": "Tap a person to view, fill in or fix",
+    "tapHint": "Tap a person to view, enter or edit work time",
     "pendingBanner": "{{count}} pending item(s) this day — hours not counted yet",
     "openApprovals": "Approvals ›",
-    "windowNote": "Punches from this week (and last week until Tuesday) can be filled in or fixed here; changes apply immediately and are logged",
+    "windowNote": "Work time from this week (and last week until Tuesday) can be entered or edited here; changes apply immediately and are logged. Original punches stay as they are",
     "previousWeek": "Previous week",
     "nextWeek": "Next week",
     "dayHasException": "has issues",
@@ -1170,8 +1157,8 @@
     "mealDeducted": "Meal {{minutes}}m deducted",
     "working": "Working",
     "actions": {
-      "fillClockOut": "Add clock-out",
-      "fillPunches": "Add punches",
+      "fillClockOut": "Enter finish time",
+      "fillPunches": "Enter work time",
       "viewDetail": "Details",
       "pending": "{{count}} pending ›"
     },
@@ -1186,13 +1173,13 @@
       "notClockedOut": "Not clocked out yet",
       "missing": "Missing",
       "edit": "Edit",
-      "fill": "Add",
+      "fill": "Enter",
       "viaQr": "Scanned till QR code",
       "device": "Device {{code}}",
       "location": "Location ±{{meters}}m",
-      "pendingFix": "Punch fix pending: {{text}}",
+      "pendingFix": "Time change pending: {{text}}",
       "openApprovals": "Review ›",
-      "editPunches": "Edit punches",
+      "editPunches": "Edit work time",
       "addSegment": "Add a segment",
       "noSegments": "No punches for this shift yet",
       "close": "Close"
@@ -1285,12 +1272,12 @@
       }
     },
     "requests": {
-      "adjustmentTitle": "Correction · {{punchType}} {{time}}",
+      "adjustmentTitle": "Time change · {{punchType}} {{time}}",
       "leaveTitle": "{{leaveType}} · {{range}}",
       "applyLeave": "Request leave",
       "pending": "Pending",
       "done": "Closed",
-      "empty": "No corrections or leave requests yet",
+      "empty": "No time change or leave requests yet",
       "reviewedBy": "Reviewed by {{name}}",
       "reviewedWithRemark": "{{name}}: {{remark}}",
       "withdraw": "Withdraw",
@@ -1501,5 +1488,161 @@
       "previewFailed": "Couldn't work out paid hours. Try again",
       "revokeFailed": "Couldn't remove the overtime. Try again"
     }
+  },
+  "workTime": {
+    "raw": "Original punches",
+    "counted": "Work time",
+    "notPunched": "No punch",
+    "notCounted": "Not paid",
+    "clockIn": "Start",
+    "clockOut": "Finish",
+    "clockInTime": "Start time",
+    "clockOutTime": "Finish time",
+    "reason": "Reason",
+    "reasonRequired": "Reason (required)",
+    "reasonOptional": "Reason (optional)",
+    "editedTitle": "Work time edited by manager",
+    "handledBy": "Handled by",
+    "segmentExcluded": "This segment isn't paid",
+    "makeupLost": "Saving cancels {{minutes}} min of approved make-up time this week. It will need review again",
+    "checkScheduleEnd": "{{time}} is the rostered finish. Check and change it if needed.",
+    "countedFrom": "{{time}} is before the shift, so time counts from {{start}}.",
+    "dayPaid": "Paid hours for this shift",
+    "paid": "Paid hours",
+    "paidHours": "{{hours}} paid",
+    "enter": "Enter work time",
+    "edit": "Edit work time",
+    "editHint": "The punch stays at {{time}}",
+    "byPunch": "Pay by punches",
+    "saveRange": "Save {{start}}–{{end}}",
+    "toSickLeave": "Change to sick leave",
+    "toSickLeaveHours": "Change to sick leave {{hours}}",
+    "needsAdjustPermission": "You need permission to edit work time to change times",
+    "mayHaveMissedClockIn": "A clock-in may be missing. First clock-in at {{time}}, past the middle of the shift ({{middle}}).",
+    "mayHaveMissedLine": "First clock-in at {{time}}, an earlier one may be missing",
+    "restore": "Go back to punches",
+    "restoreConfirm": "This removes the edited times and the decision. The item will need review again.",
+    "restored": "Back to punches",
+    "messages": {
+      "saved": "Work time saved",
+      "excluded": "Segment excluded",
+      "sickLeave": "Changed to sick leave"
+    },
+    "hint": {
+      "missingClockOut": "Enter the finish time",
+      "noShow": "Confirm no-show, enter work time or change to sick leave",
+      "noShowCasual": "Confirm no-show or enter work time",
+      "punch": "Pay by punches or edit work time",
+      "weeklyMakeup": "Check each day, then approve or decline"
+    },
+    "resolution": {
+      "ByPunch": "Paid by punches",
+      "WorkTimeEdited": "Work time edited",
+      "SegmentExcluded": "Segment not paid",
+      "NoShowConfirmed": "No-show confirmed",
+      "SickLeave": "Changed to sick leave",
+      "NotAbsent": "Not a no-show",
+      "MakeupApproved": "Make-up approved",
+      "MakeupDeclined": "Not made up, paid by punches"
+    },
+    "errors": {
+      "stale": "Punches or the roster just changed. Hours were recalculated, so check them and save again",
+      "alreadyReviewed": "This was already reviewed. The list has been refreshed",
+      "required": "Enter the start and finish times",
+      "unchanged": "Times are unchanged. Change the start or finish to save.",
+      "range": "The finish must be after the start",
+      "invalidTime": "That time isn't valid. Enter it again",
+      "future": "The time can't be in the future",
+      "overlap": "This overlaps another shift or segment",
+      "reasonRequired": "Enter a reason",
+      "reasonTooLong": "Keep the reason to 400 characters",
+      "notSupported": "Work time can't be entered for this item",
+      "sickNotEligible": "Casual staff have no paid sick leave",
+      "sickPunched": "This shift has punches, so it can't be changed to sick leave",
+      "leaveOverlap": "There is already leave on this day",
+      "selfReview": "You can't review your own attendance",
+      "forbidden": "You don't have permission to do this",
+      "periodLocked": "This pay period is locked and can't be changed",
+      "nothingToRestore": "There is nothing to restore",
+      "useRevokeEntry": "This shift was created by a manual entry. Use “Undo entry” in the web admin",
+      "previewFailed": "Couldn't work out paid hours. Try again"
+    }
+  },
+  "weeklyMakeup": {
+    "title": "Make-up time this week",
+    "pastTitle": "Weekly make-up time",
+    "reviewTitle": "Make-up time",
+    "weekRange": "{{from}} – {{to}}",
+    "cardLine": "{{minutes}} min late/early this week can be made up",
+    "daily": "Each day",
+    "totals": "Week total",
+    "minutes": "{{minutes}} min",
+    "extra": "{{minutes}} min to use",
+    "short": "{{minutes}} min short",
+    "upcoming": "No punches yet",
+    "shortLine": "Late {{late}} + left early {{early}}",
+    "availableLine": "Early start {{arrival}} + late finish {{departure}}",
+    "usedByOvertime": "{{minutes}} min on {{date}} is already overtime, so it isn't included.",
+    "enough": "{{available}} is more than {{short}}, so it can be made up",
+    "weekLine": "{{short}} min late/early · {{available}} min to use",
+    "weekPaid": "Paid hours this week",
+    "blocked": "Review these items first, then approve: {{items}}",
+    "blockedCount": "Items to review first this week: {{count}}",
+    "recordsKept": "Late and early records don't change.",
+    "decline": "Don't make up",
+    "approve": "Approve {{minutes}} min",
+    "reopen": "Review again",
+    "reopenConfirm": "This removes the decision and recalculates the week from the latest punches.",
+    "reopened": "Reopened",
+    "loadFailed": "Couldn't load make-up time for this week",
+    "empty": "No shifts this week",
+    "needMore": "At least {{minutes}} more min needed. Once the extra time is more than the late and early time, a manager can approve it.",
+    "approvedNote": "{{name}} approved {{minutes}} min. Late and early records are kept.",
+    "includedInDay": "Includes {{minutes}} min make-up time",
+    "rules": "Early starts and late finishes count only from 15 min each time. Time paid as overtime can't be used. It can't carry over to next week.",
+    "status": {
+      "InProgress": "In progress",
+      "Pending": "Waiting for review",
+      "Approved": "Approved",
+      "Declined": "Not made up",
+      "NotEnough": "Not enough, paid by punches",
+      "Equal": "Exactly equal, paid by punches",
+      "NotStarted": "Nothing to make up",
+      "Locked": "Pay period locked"
+    },
+    "errors": {
+      "blocked": "Other items this week must be reviewed first",
+      "changed": "The week total just changed. Check it and try again",
+      "notEnough": "There is no longer enough extra time to approve this"
+    }
+  },
+  "lateness": {
+    "title": "Late and early records",
+    "late": "Late",
+    "earlyLeave": "Left early",
+    "minorLate": "Slightly late",
+    "minorEarlyLeave": "Left slightly early",
+    "countMinutes": "{{count}}× · {{minutes}} min",
+    "frequentLate": "Often slightly late",
+    "frequentEarlyLeave": "Often leaves slightly early",
+    "recordLine": "Rostered {{start}}–{{end}} · punched {{time}}",
+    "outcome": {
+      "MadeUp": "Made up",
+      "Corrected": "Work time edited",
+      "Pending": "Pending",
+      "ByPunch": "Paid by punches"
+    },
+    "loadFailed": "Couldn't load late and early records",
+    "empty": "No late or early records",
+    "note": "Slight ones are only recorded, not reviewed; {{count}} in a week shows as “often”. Records stay after make-up time or work time edits."
+  },
+  "shiftEnded": {
+    "description": "You have no clock-in today and the shift is over. It goes to your manager as a no-show for review.",
+    "schedule": "Shift",
+    "scannedAt": "Scanned at",
+    "status": "Status",
+    "waiting": "Waiting for manager",
+    "tellManager": "If you worked today, tell your manager your actual start and finish times so they can enter your work time.",
+    "ok": "OK"
   }
 }

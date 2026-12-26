@@ -186,6 +186,10 @@ export function OvertimeEditor({
       {shownPreview?.exceedsPunch ? (
         <LeaveNotice tone="warning" text={t("managerOvertime.exceedsPunch", { minutes: shownPreview.outsideScheduleMinutes })} />
       ) : null}
+      {/* 早到、晚走算成加班后，就不能再拿来补这一周的工时。 */}
+      {shownPreview && shownPreview.makeupMinutesLost > 0 ? (
+        <LeaveNotice tone="warning" text={t("workTime.makeupLost", { minutes: shownPreview.makeupMinutesLost })} />
+      ) : null}
       {preview.isError && validMinutes !== undefined ? (
         <LeaveNotice
           text={errorMessage(preview.error, "attendance:managerOvertime.errors.previewFailed")}

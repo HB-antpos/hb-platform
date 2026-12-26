@@ -39,16 +39,35 @@ assert.match(overtime, /approval\.isManagerCreated && approval\.reviewRemark/);
 assert.match(overtime, /validateAttendanceOvertimeApproval/);
 assert.match(overtime, /approvedOvertimeMinutes: approvedMinutes/);
 
-// 漏下班：步进器填时间、服务端预览计薪，保存前用真实原因重新预览拿版本号。
-assert.match(missing, /PunchTimeStepper/);
-assert.match(missing, /previewManagedAttendancePunchAdjustment\(payload\)/);
-assert.match(missing, /previewRevision: fresh\.previewRevision/);
+const punch = read("approvals/PunchReviewDetail.tsx");
+const makeup = read("approvals/WeeklyMakeupDetail.tsx");
+const resolveHook = read("work-time/use-approval-resolve.ts");
+
+// 录入计入工时：漏下班、缺勤、打卡异常都走审核的 resolve（先预览、带版本保存），不再调用改打卡的接口。
+for (const detail of [missing, noShow, punch]) {
+  assert.match(detail, /useApprovalResolve\(/);
+  assert.match(detail, /MakeupLostNotice/);
+  assert.doesNotMatch(detail, /adjustManagedAttendancePunch|previewManagedAttendancePunchAdjustment/);
+}
+assert.match(resolveHook, /previewRevision: override \? undefined : ready\?\.previewRevision/);
+assert.match(resolveHook, /"RESOLVE_PREVIEW_STALE"/);
+assert.match(missing, /action: "ExcludeSegment"/);
+assert.match(noShow, /action: "ConvertSickLeave"/);
+
+// 打卡异常：有排班的二选一；没有排班的仍是拒绝 / 批准。
+assert.match(punch, /workTime\.byPunch/);
+assert.match(punch, /submit\("reject"\)/);
+
+// 补工时：只有合计仍待审、没有别的待审时才能批准；「不补」走原拒绝接口。
+assert.match(makeup, /week\?\.status === "Pending" && !blocked/);
+assert.match(makeup, /onReject\(payload\)/);
+assert.match(list, /detail\.kind === "weeklyMakeup"/);
 
 // 病假：医嘱可点开大图；拒绝必须写原因。
 assert.match(sick, /maximumZoomScale/);
 assert.match(sick, /approvals\.board\.sick\.rejectReasonRequired/);
 
-// 缺勤：卡片进详情；详情只有「确认缺勤」（走批准），没有驳回入口；列表筛选认 NoShow。
+// 缺勤：卡片进详情；「确认缺勤」走批准，没有直接驳回的入口；列表筛选认 NoShow。
 assert.match(card, /item\.sourceType === "NoShow"\) return "noShow"/);
 assert.match(card, /canRejectAttendanceApproval\(item\.sourceType\)/);
 assert.match(list, /detail\.kind === "noShow"/);

@@ -1,45 +1,39 @@
-import { useEffect, useMemo, useRef, useState } from "react";
-import { StyleSheet, View } from "react-native";
-import { ActivityIndicator, Button, Icon, Text, TextInput } from "react-native-paper";
+// 漏下班处理：左边原始打卡只读，右边填计入工时的下班时间（默认排班结束，提示核实），原因必填。
+// 走审核的 resolve 接口：只改计入工时，不会补出一张下班卡；「这段不计」由后端按驳回结案。
+import { useState } from "react";
+import { StyleSheet } from "react-native";
+import { ActivityIndicator, Button, Text } from "react-native-paper";
 import { useQuery } from "@tanstack/react-query";
+import { getManagedAttendanceRecords } from "@/modules/attendance/api";
+import { clockToMinutes } from "@/modules/attendance/approval-board";
+import type { AttendanceApproval } from "@/modules/attendance/types";
 import {
-  createManagedAttendancePunchAdjustment,
-  getManagedAttendanceRecords,
-  previewManagedAttendancePunchAdjustment,
-} from "@/modules/attendance/api";
-import {
-  buildApprovalTimeline,
-  clockToMinutes,
-  formatClockMinutes,
-  formatDurationMinutes,
-  minutesFromWorkDay,
-  resolveMissingClockOutTimes,
-  workDayMinutesToLocal,
-} from "@/modules/attendance/approval-board";
-import {
-  buildAttendancePunchAdjustmentFingerprint,
-  buildAttendancePunchAdjustmentPayload,
-} from "@/modules/attendance/attendance-punch-adjustment";
-import type {
-  AttendanceAdjustmentPreview,
-  AttendanceApproval,
-  AttendanceApprovalPayload,
-  AttendanceManagedPunchAdjustmentPayload,
-} from "@/modules/attendance/types";
+  buildWorkTimeRows,
+  changedWorkTime,
+  clockPart,
+  currentWorkTime,
+  defaultWorkTimeDraft,
+  punchStoreClock,
+  validateWorkTimeDraft,
+  type WorkTimeDraft,
+  type WorkTimeRow,
+} from "@/modules/attendance/work-time-review";
 import { useAppTranslation } from "@/shared/i18n/use-app-translation";
-import { HB_COLORS, HB_SPACING } from "@/shared/theme/tokens";
-import { PunchTimeStepper } from "../AdjustmentFormControls";
-import { ApprovalTimelineBar } from "./ApprovalTimelineBar";
+import { HB_COLORS } from "@/shared/theme/tokens";
+import { LeaveNotice } from "../leave/leave-ui";
+import { useApprovalResolve } from "../work-time/use-approval-resolve";
+import {
+  ApprovalPersonHeader,
+  MakeupLostNotice,
+  PaidHoursCard,
+  ReasonCard,
+  TimeBox,
+  WorkTimeStepper,
+  WorkTimeTable,
+  type WorkTimeSide,
+} from "../work-time/work-time-ui";
 import { ApprovalDetailFrame, DetailCard } from "./approval-ui";
-import { useApprovalDateLabels } from "./use-approval-labels";
 
-const PREVIEW_DEBOUNCE_MS = 400;
-
-/**
- * 漏下班处理（午夜自动下班）：店长用步进器填实际下班时间 → 补一张下班卡并结案；
- * 「不计这段」＝拒绝该待处理（按 0 工时结案），必须写原因。
- * 计薪预览走服务端补卡预览，与最终保存同一套口径；提交时用最新表单重新预览拿版本号再保存。
- */
 export function MissingClockOutDetail({
   approval,
   storeCode,
@@ -47,22 +41,19 @@ export function MissingClockOutDetail({
   canAdjust,
   isBusy,
   onClose,
-  onReject,
   onResolved,
 }: {
   approval: AttendanceApproval;
   storeCode?: string;
   canReview: boolean;
-  /** Attendance.Punch.AdjustManagedStore：补下班卡需要。 */
+  /** 录入计入工时需要 Attendance.Punch.AdjustManagedStore；没有时只能选「这段不计」。 */
   canAdjust: boolean;
   isBusy: boolean;
   onClose: () => void;
-  onReject: (payload: AttendanceApprovalPayload) => Promise<void>;
-  /** 补卡成功：列表页刷新待审与员工数据。 */
-  onResolved: (message: string) => Promise<void> | void;
+  /** 处理完，或这张卡已被别人处理：列表页弹提示。 */
+  onResolved: (message: string) => void;
 }) {
   const { t } = useAppTranslation(["attendance", "common"]);
-  const { weekdayDate } = useApprovalDateLabels();
   const workDate = approval.workDate?.slice(0, 10) ?? "";
   const effectiveStore = storeCode ?? approval.storeCode;
   const recordsQuery = useQuery({
@@ -72,107 +63,78 @@ export function MissingClockOutDetail({
   });
   // 漏下班审批的 sourceGuid 是排班 GUID。
   const session = recordsQuery.data?.find((item) => item.scheduleGuid === approval.sourceGuid);
-  const times = useMemo(() => (session ? resolveMissingClockOutTimes(session) : undefined), [session]);
-  const autoClockOutAt = times?.autoClockOut ?? 1440;
-
-  const [clockOutLocal, setClockOutLocal] = useState("");
+  const segments = session?.segments ?? [];
+  const lastClockIn = punchStoreClock(segments[segments.length - 1]?.clockIn) ?? clockPart(approval.clockInTime);
+  const current: WorkTimeDraft = { clockIn: currentWorkTime(segments).clockIn ?? lastClockIn };
+  const scheduleEnd = clockPart(approval.scheduleEndTime ?? session?.endTime);
+  const scheduleStart = clockPart(approval.scheduleStartTime ?? session?.startTime);
+  // 排班结束早于最后一张上班卡时没法预填，留空让店长自己填。
+  const canPrefill = (clockToMinutes(scheduleEnd) ?? 0) > (clockToMinutes(lastClockIn) ?? 0);
+  const [edits, setEdits] = useState<WorkTimeDraft>({});
+  const draft: WorkTimeDraft = {
+    ...defaultWorkTimeDraft({ ...approval, scheduleEndTime: canPrefill ? scheduleEnd : undefined }, current),
+    ...edits,
+  };
+  const [side, setSide] = useState<WorkTimeSide>("clockOut");
   const [reason, setReason] = useState("");
-  const [error, setError] = useState("");
-  const [preview, setPreview] = useState<AttendanceAdjustmentPreview>();
-  const [submitting, setSubmitting] = useState(false);
-  const latestFingerprintRef = useRef("");
+  const [reasonError, setReasonError] = useState(false);
 
-  // 默认下班时间＝排班结束时间；拿到班次后只初始化一次。
-  useEffect(() => {
-    if (!session || clockOutLocal) return;
-    const scheduleEnd = clockToMinutes(session.endTime ?? approval.scheduleEndTime) ?? 17 * 60;
-    setClockOutLocal(workDayMinutesToLocal(workDate, scheduleEnd));
-  }, [approval.scheduleEndTime, clockOutLocal, session, workDate]);
+  // 打卡还没读到就不预览：先让店长看清原始打卡再算。
+  const invalidKey = recordsQuery.isLoading ? undefined : validateWorkTimeDraft(approval.sourceType, draft, current);
+  const request = canAdjust && !recordsQuery.isLoading && !invalidKey
+    ? { approvalGuid: approval.approvalGuid, action: "SetWorkTime" as const, ...changedWorkTime(draft, current) }
+    : undefined;
+  const resolve = useApprovalResolve(request);
+  const busy = isBusy || resolve.isSaving;
 
-  const clockOutMinutes = minutesFromWorkDay(clockOutLocal, workDate);
-  const timeline = useMemo(
-    () => (session
-      ? buildApprovalTimeline(session, { overrideLastClockOut: clockOutMinutes, extendRangeTo: autoClockOutAt })
-      : undefined),
-    [autoClockOutAt, clockOutMinutes, session],
-  );
-  // 补卡的原因：店长填写的原因；预览阶段还没填时用固定说明，保存前会按真实原因重新预览。
-  const buildPayload = (reasonText: string): AttendanceManagedPunchAdjustmentPayload => ({
-    ...buildAttendancePunchAdjustmentPayload({
-      storeCode: effectiveStore,
-      scheduleGuid: session?.scheduleGuid,
-      // 有系统自动下班卡就改它；旧数据没有自动卡就补一张新的下班卡。
-      originalPunchGuid: times?.autoClockOutPunchGuid,
-      punchType: "ClockOut",
-      requestedPunchTimeLocal: clockOutLocal,
-      reason: reasonText,
-    }),
-    userGuid: session?.userGuid ?? "",
-  });
-  const previewReason = reason.trim() || t("approvals.board.missingClockOut.previewReason");
-
-  useEffect(() => {
-    if (!session || !clockOutLocal || !canAdjust) return undefined;
-    const payload = buildPayload(previewReason);
-    const fingerprint = buildAttendancePunchAdjustmentFingerprint(payload);
-    latestFingerprintRef.current = fingerprint;
-    const timer = setTimeout(() => {
-      previewManagedAttendancePunchAdjustment(payload)
-        .then((result) => {
-          // 只采用与当前表单一致的预览，避免步进器连点时旧结果覆盖新结果。
-          if (latestFingerprintRef.current === fingerprint) setPreview(result);
-        })
-        .catch(() => {
-          if (latestFingerprintRef.current === fingerprint) setPreview(undefined);
-        });
-    }, PREVIEW_DEBOUNCE_MS);
-    return () => clearTimeout(timer);
-    // buildPayload 只依赖下列状态，按值触发即可。
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [canAdjust, clockOutLocal, previewReason, session?.scheduleGuid, times?.autoClockOutPunchGuid]);
-
-  const proposed = preview?.proposedSession;
-  const clockOutText = clockOutMinutes !== undefined ? formatClockMinutes(clockOutMinutes) : "--:--";
-
-  const handleResolve = async () => {
+  const submit = async (exclude: boolean) => {
     if (!reason.trim()) {
-      setError(t("approvals.board.missingClockOut.reasonRequired"));
+      setReasonError(true);
       return;
     }
-    if (!session) return;
-    setSubmitting(true);
-    try {
-      const payload = buildPayload(reason.trim());
-      const fresh = await previewManagedAttendancePunchAdjustment(payload);
-      if (!fresh.isValid || !fresh.previewRevision) {
-        setError(fresh.validationMessage || t("adjustment.messages.previewFailed"));
-        return;
-      }
-      await createManagedAttendancePunchAdjustment({ ...payload, previewRevision: fresh.previewRevision });
-      await onResolved(t("approvals.board.missingClockOut.resolved", { time: clockOutText }));
-      onClose();
-    } catch (submitError) {
-      setError(submitError instanceof Error ? submitError.message : t("adjustment.messages.submitFailed"));
-    } finally {
-      setSubmitting(false);
-    }
+    const result = await resolve.submit(
+      reason.trim(),
+      exclude ? { approvalGuid: approval.approvalGuid, action: "ExcludeSegment" } : undefined,
+    );
+    if (result.status === "failed") return;
+    onResolved(result.message
+      ?? (exclude ? t("workTime.messages.excluded") : t("workTime.messages.saved")));
+    onClose();
   };
 
-  const handleExclude = async () => {
-    if (!reason.trim()) {
-      setError(t("approvals.board.missingClockOut.reasonRequired"));
-      return;
-    }
-    try {
-      await onReject({ approvalGuid: approval.approvalGuid, remark: reason.trim() });
-      onClose();
-    } catch {
-      // 列表页统一提示失败，详情保持打开。
-    }
+  const rows: WorkTimeRow[] = segments.length
+    ? buildWorkTimeRows(segments, session?.workTime)
+    : [{ rawIn: current.clockIn, workIn: current.clockIn, isInEdited: false, isOutEdited: false }];
+  // 只有整班的第一个上班、最后一个下班能改，中间的段照打卡显示。
+  const renderWork = (row: WorkTimeRow, index: number) => {
+    // 当天打卡没读到时，不知道第一张上班卡是几点，只让填下班。
+    const editableIn = canReview && canAdjust && index === 0 && Boolean(session);
+    const editableOut = canReview && canAdjust && index === rows.length - 1;
+    return (
+      <>
+        <TimeBox
+          label={t("workTime.clockIn")}
+          value={index === 0 ? draft.clockIn : row.workIn}
+          active={editableIn && side === "clockIn"}
+          edited={row.isInEdited || (index === 0 && draft.clockIn !== current.clockIn)}
+          onPress={editableIn ? () => setSide("clockIn") : undefined}
+        />
+        <Text style={styles.dash}>–</Text>
+        <TimeBox
+          label={t("workTime.clockOut")}
+          value={index === rows.length - 1 ? draft.clockOut : row.workOut}
+          active={editableOut && side === "clockOut"}
+          edited={row.isOutEdited || index === rows.length - 1}
+          onPress={editableOut ? () => setSide("clockOut") : undefined}
+        />
+      </>
+    );
   };
-
-  const clockInText = times?.clockIn !== undefined ? formatClockMinutes(times.clockIn) : "--:--";
-  const busy = isBusy || submitting;
+  const startsEarly = scheduleStart && draft.clockIn && draft.clockIn < scheduleStart;
+  const hint = [
+    canAdjust && draft.clockOut && draft.clockOut === scheduleEnd ? t("workTime.checkScheduleEnd", { time: scheduleEnd }) : "",
+    startsEarly ? t("workTime.countedFrom", { time: draft.clockIn, start: scheduleStart }) : "",
+  ].filter(Boolean).join(" ");
 
   return (
     <ApprovalDetailFrame
@@ -183,112 +145,65 @@ export function MissingClockOutDetail({
       onClose={onClose}
       footer={canReview ? (
         <>
-          <Button mode="outlined" textColor={HB_COLORS.danger} style={[styles.secondaryButton, styles.rejectButton]} disabled={busy} onPress={() => void handleExclude()}>
+          <Button mode="outlined" textColor={HB_COLORS.danger} style={[styles.secondaryButton, styles.rejectButton]} disabled={busy} onPress={() => void submit(true)}>
             {t("approvals.board.missingClockOut.exclude")}
           </Button>
           <Button
             mode="contained"
             style={styles.primaryButton}
-            disabled={busy || !canAdjust || !session}
-            loading={submitting}
-            onPress={() => void handleResolve()}
+            disabled={busy || !resolve.ready}
+            loading={resolve.isSaving}
+            onPress={() => void submit(false)}
           >
-            {t("approvals.board.missingClockOut.resolve", { time: clockOutText })}
+            {t("approvals.board.missingClockOut.resolve", { time: draft.clockOut ?? "--:--" })}
           </Button>
         </>
       ) : undefined}
     >
-      <DetailCard tone="danger">
-        <View style={styles.alertRow}>
-          <Icon source="weather-night" size={22} color={HB_COLORS.danger} />
-          <View style={styles.alertBody}>
-            <Text variant="titleSmall" style={styles.alertTitle}>
-              {t("approvals.board.missingClockOut.alertTitle", { time: formatClockMinutes(autoClockOutAt) })}
-            </Text>
-            <Text variant="bodyMedium" style={styles.alertText}>
-              {t("approvals.board.missingClockOut.alertBody", {
-                name: approval.employeeName ?? "",
-                date: weekdayDate(workDate),
-                time: clockInText,
-              })}
-            </Text>
-          </View>
-        </View>
-      </DetailCard>
-
-      <DetailCard
-        title={t("approvals.board.dayPunches")}
-        aside={session ? t("approvals.board.scheduleWindow", {
-          start: session.startTime.slice(0, 5),
-          end: session.endTime.slice(0, 5),
-        }) : undefined}
-      >
-        {recordsQuery.isLoading ? <ActivityIndicator /> : null}
-        {timeline ? (
-          <>
-            <ApprovalTimelineBar timeline={timeline} mode="missingClockOut" autoClockOutAt={autoClockOutAt} />
-            <Text variant="bodySmall" style={styles.muted}>{t("approvals.board.missingClockOut.legend")}</Text>
-          </>
-        ) : !recordsQuery.isLoading ? (
-          <Text variant="bodySmall" style={styles.muted}>{t("approvals.board.timelineUnavailable")}</Text>
-        ) : null}
-      </DetailCard>
-
-      <DetailCard title={t("approvals.board.missingClockOut.actualTitle")} aside={t("approvals.board.storeTime")}>
-        {clockOutLocal ? (
-          <PunchTimeStepper
-            value={clockOutLocal}
+      <ApprovalPersonHeader approval={approval} />
+      {recordsQuery.isLoading ? <ActivityIndicator /> : <WorkTimeTable rows={rows} renderWork={renderWork} />}
+      {recordsQuery.isError ? (
+        <LeaveNotice tone="warning" text={t("managedRecords.loadFailed")} actionLabel={t("common:actions.retry")} onAction={() => void recordsQuery.refetch()} />
+      ) : null}
+      {canReview && canAdjust ? (
+        <DetailCard>
+          <WorkTimeStepper
             workDate={workDate}
-            onChange={(value) => { setClockOutLocal(value); setError(""); }}
+            draft={draft}
+            side={side}
+            fallback={lastClockIn}
+            onChange={(next) => { setEdits(next); resolve.clearSaveError(); }}
           />
-        ) : null}
-        <TextInput
-          mode="outlined"
-          dense
+        </DetailCard>
+      ) : null}
+      {hint ? <Text variant="bodySmall" style={styles.muted}>{hint}</Text> : null}
+      {!canAdjust ? <LeaveNotice tone="warning" text={t("approvals.board.missingClockOut.needsAdjustPermission")} /> : null}
+      {canReview ? (
+        <ReasonCard
           value={reason}
-          onChangeText={(value) => { setReason(value); setError(""); }}
           placeholder={t("approvals.board.missingClockOut.reasonPlaceholder")}
-          error={Boolean(error)}
-          maxLength={200}
+          error={reasonError ? t("workTime.errors.reasonRequired") : undefined}
+          disabled={busy}
+          onChange={(value) => { setReason(value); setReasonError(false); }}
         />
-        {error ? <Text variant="bodySmall" style={styles.error}>{error}</Text> : null}
-        {!canAdjust ? (
-          <Text variant="bodySmall" style={styles.warning}>{t("approvals.board.missingClockOut.needsAdjustPermission")}</Text>
-        ) : null}
-        <View style={styles.divider} />
-        <View style={styles.previewRow}>
-          <Text variant="bodyMedium" style={styles.previewText}>
-            {proposed
-              ? t("approvals.board.missingClockOut.previewWorked", {
-                worked: formatDurationMinutes(proposed.workedMinutes ?? 0),
-                meal: proposed.mealDeductionMinutes ?? 0,
-              })
-              : t("approvals.board.missingClockOut.previewPending")}
-          </Text>
-          {proposed?.paidMinutes !== undefined ? (
-            <Text variant="bodyMedium" style={styles.previewPaid}>
-              {t("approvals.board.missingClockOut.previewPaid", { paid: formatDurationMinutes(proposed.paidMinutes) })}
-            </Text>
-          ) : null}
-        </View>
-      </DetailCard>
+      ) : null}
+      {resolve.shown ? (
+        <PaidHoursCard label={t("workTime.dayPaid")} before={resolve.shown.paidMinutesBefore} after={resolve.shown.paidMinutesAfter} />
+      ) : null}
+      <MakeupLostNotice preview={resolve.shown} />
+      {invalidKey && canAdjust ? <LeaveNotice tone="warning" text={t(invalidKey)} /> : null}
+      {resolve.previewError ? (
+        <LeaveNotice text={resolve.previewError} actionLabel={t("common:actions.retry")} onAction={resolve.retryPreview} />
+      ) : null}
+      {resolve.saveError ? <LeaveNotice text={resolve.saveError} /> : null}
     </ApprovalDetailFrame>
   );
 }
 
 const styles = StyleSheet.create({
-  alertBody: { flex: 1, gap: 4 },
-  alertRow: { flexDirection: "row", gap: HB_SPACING.sm },
-  alertText: { color: HB_COLORS.danger },
-  alertTitle: { color: HB_COLORS.danger, fontWeight: "700" },
-  divider: { borderTopColor: HB_COLORS.outlineMuted, borderTopWidth: 1, borderStyle: "dashed" },
-  error: { color: HB_COLORS.danger },
+  dash: { color: HB_COLORS.textSecondary },
   muted: { color: HB_COLORS.textSecondary },
-  previewPaid: { color: HB_COLORS.textPrimary, fontVariant: ["tabular-nums"], fontWeight: "700" },
-  previewRow: { alignItems: "center", flexDirection: "row", justifyContent: "space-between" },
-  previewText: { color: HB_COLORS.textPrimary, flex: 1, fontVariant: ["tabular-nums"] },
   primaryButton: { flex: 1.8 },
   rejectButton: { borderColor: "#FDA29B" },
   secondaryButton: { flex: 1 },
-  warning: { color: HB_COLORS.warning },
 });
