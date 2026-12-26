@@ -63,6 +63,7 @@ import {
 } from "@/modules/attendance/attendance-punch-adjustment";
 import { buildAttendanceApprovalReviewRequest } from "@/modules/attendance/attendance-approval";
 import { asStringArray } from "@/modules/attendance/raw-fields";
+import { normalizeApprovalWorkTimeFields } from "@/modules/attendance/work-time-review";
 import { normalizeStoreWeek, type StoreWeek } from "@/modules/attendance/store-week";
 import {
   createAvailabilityBatch as runAvailabilityBatch,
@@ -483,6 +484,7 @@ function normalizeApproval(raw: ApiRecord): AttendanceApproval {
     leave: normalizeApprovalLeave(pick(raw, "leave", "Leave")),
     publicHolidayPay,
     punch: normalizeApprovalPunch(pick(raw, "punch", "Punch")),
+    ...normalizeApprovalWorkTimeFields(raw),
   };
 }
 
@@ -499,6 +501,7 @@ function normalizeApprovalPunch(value: unknown): AttendanceApprovalPunch | undef
     posDeviceCode: asOptionalString(pick(value, "posDeviceCode", "PosDeviceCode")),
     hasLocation: asBoolean(pick(value, "hasLocation", "HasLocation")),
     locationAccuracy: asOptionalNumber(pick(value, "locationAccuracy", "LocationAccuracy")),
+    mayHaveMissedClockIn: asBoolean(pick(value, "mayHaveMissedClockIn", "MayHaveMissedClockIn")),
   };
 }
 

@@ -1,46 +1,84 @@
 import { useState } from "react";
 import { StyleSheet, View } from "react-native";
-import { Button, Icon, Text, TextInput } from "react-native-paper";
+import { Button } from "react-native-paper";
 import type { AttendanceApproval, AttendanceApprovalPayload } from "@/modules/attendance/types";
+import {
+  canOfferSickLeave,
+  changedWorkTime,
+  clockPart,
+  defaultWorkTimeDraft,
+  validateWorkTimeDraft,
+  type WorkTimeDraft,
+} from "@/modules/attendance/work-time-review";
 import { useAppTranslation } from "@/shared/i18n/use-app-translation";
-import { HB_COLORS, HB_SPACING } from "@/shared/theme/tokens";
-import { ApprovalDetailFrame, DetailCard } from "./approval-ui";
-import { useApprovalDateLabels } from "./use-approval-labels";
+import { LeaveNotice } from "../leave/leave-ui";
+import { useApprovalResolve } from "../work-time/use-approval-resolve";
+import {
+  ApprovalPersonHeader,
+  hoursText,
+  MakeupLostNotice,
+  OptionCard,
+  PaidHoursCard,
+  RawPunchRow,
+  ReasonCard,
+  WorkTimeInputs,
+} from "../work-time/work-time-ui";
+import { ApprovalDetailFrame } from "./approval-ui";
+
+type NoShowChoice = "confirm" | "workTime" | "sickLeave";
 
 /**
- * 缺勤确认（有排班但整班一次卡都没打）：店长只能「确认缺勤」＝调批准接口，该班按 0 工时计。
- * 没有驳回：员工其实来了要去补录打卡、请假了要去补录带薪假，补录后后端会自动取消这条待审。
- * 批准时如果该班已有打卡 / 请假 / 排班已删，后端返回 NO_SHOW_RESOLVED，由列表页统一提示并刷新。
+ * 缺勤处理（有排班但整班一次卡都没打），三选一：
+ * 确认缺勤 = 走批准，按 0 工时计；录入计入工时 / 转病假 = 走 resolve，处理完这张卡结案。
+ * 临时工不能转病假，资格由后端判断。
  */
 export function NoShowDetail({
   approval,
   canReview,
+  canAdjust,
   isBusy,
   onClose,
   onApprove,
+  onResolved,
 }: {
   approval: AttendanceApproval;
   canReview: boolean;
+  /** 录入工时和转病假需要 Attendance.Punch.AdjustManagedStore；没有时只能确认缺勤。 */
+  canAdjust: boolean;
   isBusy: boolean;
   onClose: () => void;
   onApprove: (payload: AttendanceApprovalPayload) => Promise<void>;
+  onResolved: (message: string) => void;
 }) {
   const { t } = useAppTranslation(["attendance", "common"]);
-  const { weekdayDate } = useApprovalDateLabels();
-  const [remark, setRemark] = useState("");
+  // 不预选：三种结果差别很大，让店长自己选。没有录入权限时只剩确认缺勤。
+  const [choice, setChoice] = useState<NoShowChoice | undefined>(canAdjust ? undefined : "confirm");
+  const [draft, setDraft] = useState<WorkTimeDraft>(() => defaultWorkTimeDraft(approval, {}));
+  const [reason, setReason] = useState("");
+  const [reasonError, setReasonError] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const workDate = approval.workDate?.slice(0, 10) ?? "";
-  const start = approval.scheduleStartTime?.slice(0, 5);
-  const end = approval.scheduleEndTime?.slice(0, 5);
-  // 排班时段：信息行只写「10:00–18:00」，提示正文用「排班 10:00–18:00」。
-  const scheduleRange = start && end ? `${start}–${end}` : "--";
-  const schedule = start && end ? t("approvals.board.scheduleWindow", { start, end }) : t("approvals.board.noShow.scheduleUnknown");
-  const busy = isBusy || submitting;
+  const rejectedScan = clockPart(approval.rejectedScanAtLocal);
+
+  const invalidKey = choice === "workTime" ? validateWorkTimeDraft(approval.sourceType, draft, {}) : undefined;
+  const request = choice === "workTime" && !invalidKey
+    ? { approvalGuid: approval.approvalGuid, action: "SetWorkTime" as const, ...changedWorkTime(draft, {}) }
+    : choice === "sickLeave"
+      ? { approvalGuid: approval.approvalGuid, action: "ConvertSickLeave" as const }
+      : undefined;
+  const resolve = useApprovalResolve(request);
+  const busy = isBusy || submitting || resolve.isSaving;
+
+  const select = (next: NoShowChoice) => {
+    setChoice(next);
+    setReasonError(false);
+    resolve.clearSaveError();
+  };
 
   const handleConfirm = async () => {
     setSubmitting(true);
     try {
-      await onApprove({ approvalGuid: approval.approvalGuid, remark });
+      await onApprove({ approvalGuid: approval.approvalGuid, remark: reason });
       onClose();
     } catch {
       // 列表页统一提示失败；NO_SHOW_RESOLVED 时列表刷新后这条消失，详情随之关闭。
@@ -48,6 +86,25 @@ export function NoShowDetail({
       setSubmitting(false);
     }
   };
+
+  const handleResolve = async () => {
+    if (!reason.trim()) {
+      setReasonError(true);
+      return;
+    }
+    const result = await resolve.submit(reason.trim());
+    if (result.status === "failed") return;
+    onResolved(result.message ?? t(choice === "sickLeave" ? "workTime.messages.sickLeave" : "workTime.messages.saved"));
+    onClose();
+  };
+
+  const buttonLabel = choice === "workTime"
+    ? t("workTime.saveRange", { start: draft.clockIn ?? "--:--", end: draft.clockOut ?? "--:--" })
+    : choice === "sickLeave"
+      ? resolve.shown
+        ? t("workTime.toSickLeaveHours", { hours: hoursText(resolve.shown.paidMinutesAfter) })
+        : t("workTime.toSickLeave")
+      : t("approvals.board.noShow.confirm");
 
   return (
     <ApprovalDetailFrame
@@ -59,75 +116,84 @@ export function NoShowDetail({
       footer={canReview ? (
         <Button
           mode="contained"
-          icon="account-off-outline"
           style={styles.primaryButton}
-          disabled={busy}
-          loading={submitting}
-          onPress={() => void handleConfirm()}
+          disabled={busy || !choice || (choice !== "confirm" && !resolve.ready)}
+          loading={submitting || resolve.isSaving}
+          onPress={() => void (choice === "confirm" ? handleConfirm() : handleResolve())}
         >
-          {t("approvals.board.noShow.confirm")}
+          {buttonLabel}
         </Button>
       ) : undefined}
     >
-      <DetailCard tone="danger">
-        <View style={styles.alertRow}>
-          <Icon source="account-off-outline" size={22} color={HB_COLORS.danger} />
-          <View style={styles.alertBody}>
-            <Text variant="titleSmall" style={styles.alertTitle}>{t("approvals.board.noShow.alertTitle")}</Text>
-            <Text variant="bodyMedium" style={styles.alertText}>
-              {t("approvals.board.noShow.alertBody", {
-                name: approval.employeeName ?? "",
-                date: workDate ? weekdayDate(workDate) : "",
-                schedule,
-              })}
-            </Text>
-          </View>
-        </View>
-      </DetailCard>
+      <ApprovalPersonHeader approval={approval} />
+      <RawPunchRow />
+      {rejectedScan ? (
+        <LeaveNotice tone="warning" text={t("approvals.board.noShow.rejectedScan", { time: rejectedScan })} />
+      ) : null}
 
-      <DetailCard title={t("approvals.board.noShow.shiftTitle")} aside={approval.storeName ?? approval.storeCode}>
-        <View style={styles.infoRow}>
-          <Text variant="bodyMedium" style={styles.muted}>{t("approvals.board.noShow.dateLabel")}</Text>
-          <Text variant="bodyMedium" style={styles.value}>{workDate ? weekdayDate(workDate) : "--"}</Text>
-        </View>
-        <View style={styles.infoRow}>
-          <Text variant="bodyMedium" style={styles.muted}>{t("approvals.board.noShow.scheduleLabel")}</Text>
-          <Text variant="bodyMedium" style={styles.value}>{scheduleRange}</Text>
-        </View>
-        <View style={styles.infoRow}>
-          <Text variant="bodyMedium" style={styles.muted}>{t("approvals.board.noShow.punchLabel")}</Text>
-          <Text variant="bodyMedium" style={styles.dangerValue}>{t("approvals.board.noShow.punchNone")}</Text>
-        </View>
-      </DetailCard>
-
-      <DetailCard title={t("approvals.board.noShow.explainTitle")}>
-        <Text variant="bodyMedium" style={styles.bodyText}>{t("approvals.board.noShow.explainZeroHours")}</Text>
-        <Text variant="bodyMedium" style={styles.bodyText}>{t("approvals.board.noShow.explainCameIn")}</Text>
-        <Text variant="bodyMedium" style={styles.bodyText}>{t("approvals.board.noShow.explainLeave")}</Text>
-        {canReview ? (
-          <TextInput
-            mode="outlined"
-            dense
-            value={remark}
-            onChangeText={setRemark}
-            placeholder={t("approvals.board.noShow.remarkPlaceholder")}
-            maxLength={200}
+      {canReview ? (
+        <View style={styles.options} accessibilityRole="radiogroup">
+          <OptionCard
+            title={t("approvals.board.noShow.confirm")}
+            description={t("approvals.board.noShow.confirmHint")}
+            selected={choice === "confirm"}
+            disabled={busy}
+            onSelect={() => select("confirm")}
           />
-        ) : null}
-      </DetailCard>
+          <OptionCard
+            title={t("workTime.enter")}
+            description={t("approvals.board.noShow.enterHint")}
+            selected={choice === "workTime"}
+            disabled={busy || !canAdjust}
+            onSelect={() => select("workTime")}
+          >
+            <WorkTimeInputs
+              workDate={workDate}
+              draft={draft}
+              scheduleEnd={clockPart(approval.scheduleEndTime)}
+              disabled={busy}
+              onChange={(next) => { setDraft(next); resolve.clearSaveError(); }}
+            />
+          </OptionCard>
+          {canOfferSickLeave(approval.employmentType) ? (
+            <OptionCard
+              title={t("workTime.toSickLeave")}
+              description={t("approvals.board.noShow.sickHint")}
+              selected={choice === "sickLeave"}
+              disabled={busy || !canAdjust}
+              onSelect={() => select("sickLeave")}
+            />
+          ) : null}
+        </View>
+      ) : null}
+      {canReview && !canAdjust ? <LeaveNotice tone="warning" text={t("approvals.board.noShow.needsAdjustPermission")} /> : null}
+
+      {canReview && choice ? (
+        <ReasonCard
+          value={reason}
+          required={choice !== "confirm"}
+          error={reasonError ? t("workTime.errors.reasonRequired") : undefined}
+          disabled={busy}
+          onChange={(value) => { setReason(value); setReasonError(false); }}
+        />
+      ) : null}
+      {resolve.shown && choice === "workTime" ? (
+        <PaidHoursCard label={t("workTime.paid")} before={resolve.shown.paidMinutesBefore} after={resolve.shown.paidMinutesAfter} />
+      ) : null}
+      {resolve.shown && choice === "sickLeave" ? (
+        <PaidHoursCard label={t("leaveTypes.PaidSick")} after={resolve.shown.paidMinutesAfter} />
+      ) : null}
+      <MakeupLostNotice preview={resolve.shown} />
+      {invalidKey ? <LeaveNotice tone="warning" text={t(invalidKey)} /> : null}
+      {resolve.previewError ? (
+        <LeaveNotice text={resolve.previewError} actionLabel={t("common:actions.retry")} onAction={resolve.retryPreview} />
+      ) : null}
+      {resolve.saveError ? <LeaveNotice text={resolve.saveError} /> : null}
     </ApprovalDetailFrame>
   );
 }
 
 const styles = StyleSheet.create({
-  alertBody: { flex: 1, gap: 4 },
-  alertRow: { flexDirection: "row", gap: HB_SPACING.sm },
-  alertText: { color: HB_COLORS.danger },
-  alertTitle: { color: HB_COLORS.danger, fontWeight: "700" },
-  bodyText: { color: HB_COLORS.textPrimary },
-  dangerValue: { color: HB_COLORS.danger, fontWeight: "600" },
-  infoRow: { alignItems: "center", flexDirection: "row", justifyContent: "space-between" },
-  muted: { color: HB_COLORS.textSecondary },
+  options: { gap: 8 },
   primaryButton: { flex: 1 },
-  value: { color: HB_COLORS.textPrimary, fontVariant: ["tabular-nums"], fontWeight: "600" },
 });

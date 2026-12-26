@@ -101,7 +101,7 @@
       "segmentProgress": "已完成 {{completed}} / {{limit}} 段",
       "workedMinutes": "工时 {{minutes}} 分钟",
       "breakMinutes": "休息 {{minutes}} 分钟",
-      "missingClockOut": "检测到漏下班，请尽快补卡或联系店长。",
+      "missingClockOut": "没有下班卡，请申请改工时或联系店长。",
       "segment": "第 {{number}} 段",
       "clockIn": "上班 {{time}}",
       "clockOut": "下班 {{time}}",
@@ -293,14 +293,14 @@
         "detail": "{{workDate}} 开始的请假申请"
       },
       "PunchAdjustment": {
-        "title": "补卡申请"
+        "title": "改工时申请"
       },
       "Overtime": {
         "title": "加班审批"
       },
       "MissingClockOut": {
         "title": "漏下班待处理",
-        "detail": "{{workDate}} 排班结束后仍存在未闭合班段。"
+        "detail": "{{workDate}} 有上班卡，没有下班卡。"
       },
       "NoShow": {
         "title": "缺勤待确认",
@@ -308,6 +308,9 @@
       },
       "MealBreak": {
         "title": "用餐未休息加工时"
+      },
+      "WeeklyMakeup": {
+        "title": "补工时"
       }
     },
     "overtimeValidation": {
@@ -317,7 +320,7 @@
     "filterAll": "全部",
     "filterA11y": "按审核类型筛选",
     "summary": {
-      "PunchAdjustment": "补卡{{punchType}} {{time}}",
+      "PunchAdjustment": "改工时 · {{punchType}} {{time}}",
       "Overtime": "加班 {{minutes}} 分钟",
       "Leave": "{{leaveType}} {{start}}–{{end}}",
       "Punch": "打卡异常 · {{punchType}}",
@@ -326,8 +329,6 @@
     "shortDate": "{{month}}/{{day}}",
     "quickMinutes": "{{minutes}} 分",
     "addRemark": "添加备注",
-    "fixMissingClockOut": "补录下班",
-    "needsFix": "待补录",
     "mealBreakDetail": "排班用餐 {{expected}} 次，记录到 {{recorded}} 次",
     "mealBreakValidation": {
       "remarkRequired": "拒绝用餐加工时必须填写审核备注。"
@@ -345,14 +346,15 @@
         "overtime_other": "加班 {{count}} 条"
       },
       "filters": {
-        "PunchAdjustment": "补卡",
+        "PunchAdjustment": "改工时申请",
         "Overtime": "加班",
         "MissingClockOut": "漏下班",
         "NoShow": "缺勤",
         "MealBreak": "用餐",
         "Leave": "请假",
         "Punch": "打卡",
-        "PublicHolidayPay": "公假"
+        "PublicHolidayPay": "公假",
+        "WeeklyMakeup": "补工时"
       },
       "weekdayDate": "{{weekday}} {{month}}-{{day}}",
       "weekdays": {
@@ -401,7 +403,7 @@
         "ClockIn": "上班卡",
         "ClockOut": "下班卡"
       },
-      "addPunchCard": "补{{punch}} ",
+      "addPunchCard": "录入{{punch}} ",
       "autoTime": "{{time}} 自动",
       "reasonLine": "原因：{{reason}}",
       "approve": "批准",
@@ -409,8 +411,6 @@
       "overtimeApprovedLine": "申请 {{candidate}} 分钟，批准 {{approved}} 分钟",
       "openDetail": {
         "overtime": "看时间轴并审批",
-        "missingClockOut": "填实际下班时间",
-        "noShow": "确认缺勤",
         "sickLeave": "看医嘱并审批"
       },
       "result": {
@@ -449,46 +449,31 @@
       "storeTime": "门店时间",
       "missingClockOut": {
         "title": "漏下班",
-        "cardLine": "上班 {{time}}，系统已在 00:00 自动下班",
-        "cardLineNoTime": "系统已在 00:00 自动下班",
-        "cardHint": "请填写实际下班时间后处理",
-        "alertTitle": "系统已在 {{time}} 自动下班",
-        "alertBody": "{{name}} {{date}} 上班 {{time}} 后没有扫下班码。自动下班的时间不计薪，请填写实际下班时间。",
-        "legend": "蓝色：按填写的下班时间计；红虚线：自动下班补出的时段（不计）",
-        "actualTitle": "实际下班时间",
-        "reasonPlaceholder": "原因（必填），例如：员工说 21:30 关店后离开",
-        "reasonRequired": "请先写原因",
-        "previewReason": "店长按实际下班时间补卡",
-        "previewWorked": "工时 {{worked}} · 扣餐 {{meal}} 分",
-        "previewPaid": "计薪 {{paid}}",
-        "previewPending": "正在计算工时…",
-        "needsAdjustPermission": "你没有修改打卡的权限，只能选「不计这段」",
-        "exclude": "不计这段",
-        "resolve": "按 {{time}} 补下班并处理",
-        "resolved": "已按 {{time}} 补下班卡并结案"
+        "cardLine": "最后上班卡 {{time}}，没有下班卡",
+        "cardLineNoTime": "没有下班卡",
+        "reasonPlaceholder": "例如：看过监控，17:30 离店",
+        "needsAdjustPermission": "你没有「补录与修改计入工时」权限，只能选「这段不计工时」",
+        "exclude": "这段不计工时",
+        "resolve": "按 {{time}} 计入工时"
       },
       "noShow": {
-        "title": "缺勤确认",
-        "cardLine": "{{schedule}}，整班没有打卡",
-        "cardLineNoSchedule": "有排班但整班没有打卡",
-        "cardHint": "确认后该班按 0 工时计；员工其实来了请补录打卡",
+        "title": "缺勤",
+        "cardLine": "整班没有打卡",
         "confirmedLine": "已确认缺勤，该班按 0 工时计",
-        "alertTitle": "整班没有打卡",
-        "alertBody": "{{name}} {{date}} {{schedule}}，一次打卡都没有。",
-        "scheduleUnknown": "有排班",
-        "shiftTitle": "排班",
-        "dateLabel": "日期",
-        "scheduleLabel": "排班时段",
-        "punchLabel": "当天打卡",
-        "punchNone": "无",
-        "explainTitle": "确认前请核实",
-        "explainZeroHours": "确认后该班按 0 工时计，不能驳回。",
-        "explainCameIn": "员工其实来上班了：请补录打卡。",
-        "explainLeave": "员工请假了：请补录带薪假。补录后这条待审会自动取消。",
-        "remarkPlaceholder": "备注（可选）",
         "confirm": "确认缺勤",
         "resolvedError": "该班已有打卡、请假或排班已删除，这条缺勤待审已自动取消",
-        "rejectNotAllowed": "缺勤待审不能驳回；员工其实来了请补录打卡，请假了请补录带薪假"
+        "rejectNotAllowed": "缺勤不能直接驳回；员工来上班了请录入计入工时，请假了请登记带薪假",
+        "rejectedScanLine": "下班后才扫码（{{time}}），没有收卡",
+        "rejectedScan": "{{time}} 扫过码，没有收卡。当时已过下班时间，又没有上班卡。",
+        "confirmHint": "没来上班，这个班记 0 工时",
+        "enterHint": "来上班了，只是没打卡",
+        "sickHint": "按排班给带薪病假，临时员工不能转",
+        "needsAdjustPermission": "录入计入工时、转病假需要「补录与修改计入工时」权限",
+        "processedLine": {
+          "WorkTimeEdited": "来上班了，已录入计入工时",
+          "SickLeave": "已转为带薪病假",
+          "NotAbsent": "不是缺勤"
+        }
       },
       "sick": {
         "title": "病假审核",
@@ -537,7 +522,7 @@
         "line": "{{punch}} {{time}}",
         "source": {
           "PosQr": "扫收银台考勤码",
-          "ManualAdjustment": "店长补录",
+          "ManualAdjustment": "店长录入",
           "SystemAutoClockOut": "系统自动下班",
           "other": "打卡"
         },
@@ -546,7 +531,7 @@
         "locationNoAccuracy": "已带定位",
         "locationNone": "未带定位",
         "noSchedule": "当天没有排班",
-        "coveredBy": "批准第 {{index}} 条补卡后，这条会自动取消",
+        "coveredBy": "批准第 {{index}} 条改工时申请后，这条会自动取消",
         "employeeReason": "员工填写的原因",
         "groupPending_one": "{{count}} 项待审",
         "groupPending_other": "{{count}} 项待审",
@@ -900,37 +885,37 @@
     }
   },
   "adjustment": {
-    "title": "补卡与修改",
-    "employeeDescription": "普通员工可申请补录或修改最近 2 天的打卡。",
-    "managerDescription": "管理门店内的本人补卡会在预览确认后直接应用。",
-    "outsideWindow": "当前日期已超出普通员工 2 天补卡窗口。",
-    "editingExisting": "修改记录",
-    "selectExisting": "选择要修改的打卡，或新增漏打卡",
-    "selectSchedule": "选择补卡所属排班",
+    "title": "改工时申请",
+    "employeeDescription": "普通员工可申请录入或修改最近 2 天的计入工时，原始打卡不变。",
+    "managerDescription": "管理门店内改自己的计入工时，预览确认后直接生效。",
+    "outsideWindow": "当前日期已超出普通员工 2 天的申请期限。",
+    "editingExisting": "修改时间",
+    "selectExisting": "选择要改的时间，或录入漏打的那次",
+    "selectSchedule": "选择要改哪个班",
     "scheduleOption": "排班 {{number}} · {{start}}-{{end}}",
-    "addMissing": "新增漏打卡",
-    "requestedTime": "本机补卡时间（YYYY-MM-DDTHH:mm）",
+    "addMissing": "录入漏打的时间",
+    "requestedTime": "计入工时的时间（YYYY-MM-DDTHH:mm）",
     "preview": "预览变化",
     "previewTitle": "保存前预览",
     "previewWorked": "工时：{{before}} → {{after}} 分钟（{{delta}}）",
-    "directApplyNotice": "此次保存将直接应用。",
+    "directApplyNotice": "保存后直接生效，原始打卡不变。",
     "pendingNotice": "提交后将等待店长审核。",
     "saveDirect": "保存并直接应用",
-    "submitRequest": "提交补卡申请",
+    "submitRequest": "提交改工时申请",
     "validation": {
-      "required": "请填写分店、补卡时间和原因。"
+      "required": "请填写分店、时间和原因。"
     },
     "messages": {
-      "previewFailed": "补卡预览失败。",
-      "submitFailed": "补卡提交失败。",
-      "invalid": "当前补卡内容无法保存。",
+      "previewFailed": "预览失败。",
+      "submitFailed": "提交失败。",
+      "invalid": "当前内容无法保存。",
       "previewRevisionMissing": "服务端预览未返回版本号，请重新预览后再提交。"
     },
-    "entryHint": "漏打卡或时间打错，可申请 2 天内补卡",
-    "entryHintManager": "你有补卡修改权限，本人补卡保存后直接生效",
-    "open": "补卡",
+    "entryHint": "漏打卡或时间不对，可申请改 2 天内的计入工时",
+    "entryHintManager": "你有修改计入工时的权限，改自己的保存后直接生效",
+    "open": "改工时申请",
     "sheetSubtitle": "{{date}} · {{store}}",
-    "punchTypeTitle": "补卡类型",
+    "punchTypeTitle": "改哪个时间",
     "time": "时间",
     "nextDay": "次日",
     "reason": "原因",
@@ -1010,14 +995,15 @@
     "AnnualCashOut": "带薪年假 · 发放"
   },
   "sourceTypes": {
-    "Punch": "打卡",
+    "Punch": "打卡异常",
     "Leave": "请假",
-    "PunchAdjustment": "补卡",
+    "PunchAdjustment": "改工时申请",
     "Overtime": "加班",
     "MissingClockOut": "漏下班",
     "NoShow": "缺勤",
     "MealBreak": "用餐",
-    "PublicHolidayPay": "带薪公假"
+    "PublicHolidayPay": "带薪公假",
+    "WeeklyMakeup": "补工时"
   },
   "statuses": {
     "Normal": "正常",
@@ -1098,15 +1084,16 @@
     "holidaySaved": "公共假期已保存",
     "holidayDeleted": "公共假期已删除",
     "holidaySyncSuccess": "已同步 {{count}} 条公共假期",
-    "adjustmentSubmitted": "补卡申请已提交",
-    "adjustmentApplied": "补卡修改已直接应用",
+    "adjustmentSubmitted": "改工时申请已提交",
+    "adjustmentApplied": "计入工时已修改",
     "mealBreakStarted": "已开始休息",
     "mealBreakEnded": "已结束休息",
     "mealBreakFailed": "操作失败，请稍后重试",
     "mealNoOpenSegment": "当前没有进行中的班段，不能开始休息",
     "mealNoOpenBreak": "没有进行中的休息",
     "mealBreakAlreadyOpen": "休息已在进行中，请刷新后重试",
-    "mealClaimSubmitted": "{{punchType}}已记录；没休息 {{count}} 次已提交店长审核，批准后加回 {{minutes}} 分钟工时"
+    "mealClaimSubmitted": "{{punchType}}已记录；没休息 {{count}} 次已提交店长审核，批准后加回 {{minutes}} 分钟工时",
+    "shiftEndedNoPunch": "这个班已经结束，不能打卡"
   },
   "managedRecords": {
     "filterAll": "全部 {{count}}",
@@ -1128,17 +1115,17 @@
       "normal": "正常",
       "onLeave": "请假"
     },
-    "editTitle": "修改打卡",
+    "editTitle": "修改计入工时",
     "viewTitle": "打卡明细",
     "editSubtitle": "{{date}} · 班次 {{start}}–{{end}}",
-    "selectHint": "点选要修改的打卡，或补录缺失的打卡",
-    "addMissing": "补录{{punchType}}",
+    "selectHint": "点选要改的时间，或录入漏打的那次；原始打卡不变",
+    "addMissing": "录入{{punchType}}",
     "editing": "修改中",
     "auditNotice": "保存后直接生效，并记录修改人、原值和原因",
-    "outsideWindow": "只能修改本周的打卡；周一、周二仍可修改上周",
-    "readOnly": "你没有补卡修改权限，只能查看",
+    "outsideWindow": "只能修改本周的计入工时；周一、周二仍可修改上周",
+    "readOnly": "你没有修改计入工时的权限，只能查看",
     "save": "保存修改",
-    "saved": "打卡已修改",
+    "saved": "计入工时已修改",
     "loadFailed": "打卡记录加载失败",
     "groups": {
       "attention": "需处理",
@@ -1148,10 +1135,10 @@
       "onLeave": "请假"
     },
     "filterGroup": "{{label}} {{count}}",
-    "tapHint": "点人看明细、补录或修改",
+    "tapHint": "点人看明细、录入或修改计入工时",
     "pendingBanner": "这天有 {{count}} 项待审，工时还没算进去",
     "openApprovals": "去审核 ›",
-    "windowNote": "本周和上周（周二前）的打卡可以直接补录、修改，保存后立即生效并留痕",
+    "windowNote": "本周和上周（周二前）的计入工时可以直接录入、修改，保存后立即生效并留痕；原始打卡不变",
     "previousWeek": "上一周",
     "nextWeek": "下一周",
     "dayHasException": "有异常",
@@ -1170,8 +1157,8 @@
     "mealDeducted": "已扣用餐 {{minutes}}m",
     "working": "工作中",
     "actions": {
-      "fillClockOut": "补录下班时间",
-      "fillPunches": "补录上下班",
+      "fillClockOut": "录入下班时间",
+      "fillPunches": "录入计入工时",
       "viewDetail": "查看明细",
       "pending": "{{count}} 项待审 ›"
     },
@@ -1186,14 +1173,14 @@
       "notClockedOut": "还没下班",
       "missing": "缺卡",
       "edit": "修改",
-      "fill": "补录",
+      "fill": "录入",
       "viaQr": "扫收银台考勤码",
       "device": "设备 {{code}}",
       "location": "定位 ±{{meters}}m",
-      "pendingFix": "补卡待审：{{text}}",
+      "pendingFix": "改工时待审：{{text}}",
       "openApprovals": "审核 ›",
-      "editPunches": "修改打卡",
-      "addSegment": "新增一段打卡",
+      "editPunches": "修改计入工时",
+      "addSegment": "新增一段工时",
       "noSegments": "这一班还没有打卡",
       "close": "关闭"
     }
@@ -1285,12 +1272,12 @@
       }
     },
     "requests": {
-      "adjustmentTitle": "补卡 · {{punchType}} {{time}}",
+      "adjustmentTitle": "改工时 · {{punchType}} {{time}}",
       "leaveTitle": "{{leaveType}} · {{range}}",
       "applyLeave": "请假",
       "pending": "进行中",
       "done": "已处理",
-      "empty": "还没有补卡或请假申请",
+      "empty": "还没有改工时或请假申请",
       "reviewedBy": "{{name}} 已处理",
       "reviewedWithRemark": "{{name}}：{{remark}}",
       "withdraw": "撤回",
@@ -1302,7 +1289,7 @@
       },
       "days_one": "{{count}} 天",
       "days_other": "{{count}} 天",
-      "correctionHint": "忘打卡、打错时间",
+      "correctionHint": "漏打卡、时间不对",
       "leaveHint": "病假、年假、其他",
       "filterAll": "全部",
       "hoursAmount": "{{hours}} 小时",
@@ -1501,5 +1488,161 @@
       "previewFailed": "暂时算不出计薪工时，请重试",
       "revokeFailed": "撤销失败，请重试"
     }
+  },
+  "workTime": {
+    "raw": "原始打卡",
+    "counted": "计入工时",
+    "notPunched": "未打卡",
+    "notCounted": "不计工时",
+    "clockIn": "上班",
+    "clockOut": "下班",
+    "clockInTime": "上班时间",
+    "clockOutTime": "下班时间",
+    "reason": "原因",
+    "reasonRequired": "原因（必填）",
+    "reasonOptional": "原因（选填）",
+    "editedTitle": "店长修改了计入工时",
+    "handledBy": "处理人",
+    "segmentExcluded": "这段不计工时",
+    "makeupLost": "保存后，这一周已批准的补工时 {{minutes}} 分钟会失效，要重新审核",
+    "checkScheduleEnd": "{{time}} 是排班结束时间，请核实后修改。",
+    "countedFrom": "{{time}} 早于排班，从 {{start}} 算起。",
+    "dayPaid": "这个班计薪工时",
+    "paid": "计薪工时",
+    "paidHours": "计薪 {{hours}}",
+    "enter": "录入计入工时",
+    "edit": "修改计入工时",
+    "editHint": "打卡记录仍是 {{time}}",
+    "byPunch": "按打卡计算",
+    "saveRange": "按 {{start}}–{{end}} 计入工时",
+    "toSickLeave": "转病假",
+    "toSickLeaveHours": "转为病假 {{hours}}",
+    "needsAdjustPermission": "修改计入工时需要「补录与修改计入工时」权限",
+    "mayHaveMissedClockIn": "可能漏打上班卡：{{time}} 才打上班卡，已过班次一半（{{middle}}）。",
+    "mayHaveMissedLine": "{{time}} 才打上班卡，可能漏打",
+    "restore": "恢复按打卡计算",
+    "restoreConfirm": "恢复后会撤掉改过的时间和处理结果，这条要重新审核。",
+    "restored": "已恢复按打卡计算",
+    "messages": {
+      "saved": "已保存计入工时",
+      "excluded": "这段不计工时，已保存",
+      "sickLeave": "已转为病假"
+    },
+    "hint": {
+      "missingClockOut": "录入计入工时的下班时间",
+      "noShow": "确认缺勤、录入计入工时或转病假",
+      "noShowCasual": "确认缺勤或录入计入工时",
+      "punch": "按打卡计算或修改计入工时",
+      "weeklyMakeup": "看每日明细，批准或不补"
+    },
+    "resolution": {
+      "ByPunch": "按打卡计算",
+      "WorkTimeEdited": "改了计入工时",
+      "SegmentExcluded": "这段不计工时",
+      "NoShowConfirmed": "确认缺勤",
+      "SickLeave": "转为病假",
+      "NotAbsent": "不是缺勤",
+      "MakeupApproved": "批准补工时",
+      "MakeupDeclined": "不补，按打卡计算"
+    },
+    "errors": {
+      "stale": "打卡或排班刚有变动，已重新计算，请核对后再保存",
+      "alreadyReviewed": "这条已经处理过了，列表已刷新",
+      "required": "请填写上班和下班时间",
+      "unchanged": "时间和现在一样。改了上班或下班时间才能保存。",
+      "range": "下班时间要晚于上班时间",
+      "invalidTime": "时间不正确，请重新填写",
+      "future": "时间不能晚于现在",
+      "overlap": "和另一个班或另一段的时间重叠",
+      "reasonRequired": "请填写原因",
+      "reasonTooLong": "原因最多 400 字",
+      "notSupported": "这条不能录入计入工时",
+      "sickNotEligible": "临时员工没有带薪病假",
+      "sickPunched": "这个班已有打卡，不能转病假",
+      "leaveOverlap": "这天已有请假",
+      "selfReview": "不能审核自己的考勤",
+      "forbidden": "你没有权限做这个操作",
+      "periodLocked": "这个工资周期已锁定，不能修改",
+      "nothingToRestore": "没有可以恢复的修改",
+      "useRevokeEntry": "这个班是补录时新建的，请在网页后台用「撤销补录」",
+      "previewFailed": "算不出计薪工时，请稍后再试"
+    }
+  },
+  "weeklyMakeup": {
+    "title": "本周补工时",
+    "pastTitle": "整周补工时",
+    "reviewTitle": "补工时",
+    "weekRange": "{{from}} ~ {{to}}",
+    "cardLine": "整周迟到、早退 {{minutes}} 分钟，可以补上",
+    "daily": "每日明细",
+    "totals": "整周合计",
+    "minutes": "{{minutes}} 分钟",
+    "extra": "可以补 {{minutes}} 分",
+    "short": "缺 {{minutes}} 分",
+    "upcoming": "还没打卡",
+    "shortLine": "迟到 {{late}} + 早退 {{early}}",
+    "availableLine": "早到 {{arrival}} + 晚走 {{departure}}",
+    "usedByOvertime": "{{date}} 有 {{minutes}} 分钟已算加班，没有计入。",
+    "enough": "{{available}} 大于 {{short}}，可以补",
+    "weekLine": "迟到、早退 {{short}} 分 · 可以补 {{available}} 分",
+    "weekPaid": "全周计薪工时",
+    "blocked": "这一周还有没处理的审核，处理完才能批准：{{items}}",
+    "blockedCount": "这一周还有 {{count}} 项没处理，处理完才能补",
+    "recordsKept": "迟到早退记录不会因为补工时而改变。",
+    "decline": "不补，按打卡计算",
+    "approve": "批准补 {{minutes}} 分钟",
+    "reopen": "重新审核",
+    "reopenConfirm": "会撤掉这次的处理结果，再按最新打卡重新合计。",
+    "reopened": "已重新打开",
+    "loadFailed": "这一周的补工时加载失败",
+    "empty": "这一周没有排班",
+    "needMore": "还要多做 {{minutes}} 分钟以上，超过迟到、早退的时间，就可以由店长审核补上。",
+    "approvedNote": "{{name}} 已批准补 {{minutes}} 分钟。迟到、早退记录会保留。",
+    "includedInDay": "含补工时 {{minutes}} 分钟",
+    "rules": "早到或晚走每次满 15 分钟才算。算成加班的时间不能用来补。不能留到下周。",
+    "status": {
+      "InProgress": "进行中",
+      "Pending": "等店长审核",
+      "Approved": "已批准补工时",
+      "Declined": "不补，按打卡计算",
+      "NotEnough": "不够补，按打卡计算",
+      "Equal": "正好相等，不能补，按打卡计算",
+      "NotStarted": "没有需要补的",
+      "Locked": "工资周期已锁定"
+    },
+    "errors": {
+      "blocked": "这一周还有没处理的审核，处理完才能批准补工时",
+      "changed": "这一周的合计刚有变动，请核对后再处理",
+      "notEnough": "可以补的时间已经不够，不能批准"
+    }
+  },
+  "lateness": {
+    "title": "迟到早退记录",
+    "late": "迟到",
+    "earlyLeave": "早退",
+    "minorLate": "小迟到",
+    "minorEarlyLeave": "小早退",
+    "countMinutes": "{{count}} 次 · {{minutes}} 分钟",
+    "frequentLate": "经常小迟到",
+    "frequentEarlyLeave": "经常小早退",
+    "recordLine": "排班 {{start}}–{{end}} · 打卡 {{time}}",
+    "outcome": {
+      "MadeUp": "已补工时",
+      "Corrected": "改了计入工时",
+      "Pending": "待审核",
+      "ByPunch": "按打卡计算"
+    },
+    "loadFailed": "迟到早退记录加载失败",
+    "empty": "没有迟到早退记录",
+    "note": "小迟到、小早退只记录，不用审核；一周满 {{count}} 次标「经常」。补工时或修改计入工时后，记录会保留。"
+  },
+  "shiftEnded": {
+    "description": "你今天没有上班卡，现在也过了下班时间。这个班先按缺勤交给店长审核。",
+    "schedule": "排班",
+    "scannedAt": "扫码时间",
+    "status": "状态",
+    "waiting": "等店长处理",
+    "tellManager": "如果你今天上了班，请告诉店长实际的上下班时间，由店长录入计入工时。",
+    "ok": "知道了"
   }
 }

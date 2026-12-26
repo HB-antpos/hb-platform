@@ -7,11 +7,14 @@ import { formatClockMinutes, timelinePercent } from "@/modules/attendance/approv
 import { resolveAttendancePunchDisplayTime } from "@/modules/attendance/attendance-device-time";
 import { buildManagedDayAxis, type ManagedRecordIssue } from "@/modules/attendance/attendance-managed-records";
 import type { AttendanceApproval, AttendancePunch, AttendanceScheduleSession } from "@/modules/attendance/types";
+import { buildWorkTimeRows, hasWorkTimeChange } from "@/modules/attendance/work-time-review";
 import { useAppTranslation } from "@/shared/i18n/use-app-translation";
 import { HB_COLORS, HB_RADIUS, HB_SPACING } from "@/shared/theme/tokens";
 import { ATTENDANCE_STATUS_TONES } from "../AdjustmentFormControls";
 import { useApprovalDateLabels } from "../approvals/use-approval-labels";
 import type { ManagedPunchEditInitialAction } from "../ManagedPunchEditSheet";
+import { useRestoreWorkTime } from "../work-time/use-restore-work-time";
+import { WorkTimeEditNotes, WorkTimeTable } from "../work-time/work-time-ui";
 import { clockText, ISSUE_TONES, issueLabel, rowBars, rowHours, sessionAxisPoints } from "./managed-record-display";
 import { RecordTimeline } from "./RecordTimeline";
 
@@ -47,6 +50,7 @@ export function ManagedPunchDayDetail({
   pendingApprovals,
   onOpenApprovals,
   onEdit,
+  onMessage,
   onDismiss,
 }: {
   session: AttendanceScheduleSession;
@@ -60,10 +64,12 @@ export function ManagedPunchDayDetail({
   onOpenApprovals?: () => void;
   /** 打开修改弹层；不传 action = 按缺卡默认。 */
   onEdit: (action?: ManagedPunchEditInitialAction) => void;
+  onMessage: (message: string) => void;
   onDismiss: () => void;
 }) {
   const { t } = useAppTranslation(["attendance", "common"]);
   const { weekdayDate } = useApprovalDateLabels();
+  const restore = useRestoreWorkTime(onMessage);
   const workDate = session.workDate.slice(0, 10);
   const isToday = workDate === today;
   const options = { isToday, nowMinutes };
@@ -194,6 +200,18 @@ export function ManagedPunchDayDetail({
         })
       )}
 
+      {session.workTime && hasWorkTimeChange(session.workTime) ? (
+        <View style={styles.workTime}>
+          <WorkTimeTable rows={buildWorkTimeRows(session.segments, session.workTime)} />
+          <WorkTimeEditNotes trace={session.workTime} />
+          {canEdit && session.workTime.canRestore ? (
+            <Button mode="outlined" loading={restore.isPending} disabled={restore.isPending} onPress={() => restore.confirmSchedule(session.scheduleGuid)}>
+              {t("workTime.restore")}
+            </Button>
+          ) : null}
+        </View>
+      ) : null}
+
       {pendingApprovals.map((item) => {
         const text = item.adjustment
           ? `${t(`punchTypes.${item.adjustment.punchType}`, item.adjustment.punchType)} → ${clockText(item.adjustment.requestedPunchTimeLocal) ?? "--:--"}${item.adjustment.reason ? ` · ${item.adjustment.reason}` : ""}`
@@ -253,6 +271,7 @@ const styles = StyleSheet.create({
   pillText: { fontSize: 11, fontWeight: "700" },
   editButton: { borderColor: "#B2DDFF", borderRadius: 8, borderWidth: 1, paddingHorizontal: 10, paddingVertical: 4 },
   editText: { color: HB_COLORS.action, fontSize: 12.5, fontWeight: "600" },
+  workTime: { gap: HB_SPACING.sm, marginTop: HB_SPACING.sm },
   pending: {
     alignItems: "center",
     backgroundColor: "#EFF8FF",

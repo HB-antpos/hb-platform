@@ -158,6 +158,13 @@ assert.equal(getAttendanceApprovalErrorKey("OVERTIME_APPROVAL_STALE"), "approval
 assert.equal(shouldRefreshAfterApprovalError("OVERTIME_APPROVAL_STALE"), true, "旧加班待审已被系统取消，要刷新列表");
 assert.equal(shouldRefreshAfterApprovalError("NO_SHOW_RESOLVED"), true);
 assert.equal(shouldRefreshAfterApprovalError("NO_SHOW_REJECT_NOT_ALLOWED"), false);
+// 整周补工时：已知类型，「不补」走原拒绝接口；合计变了或被别的待审挡住要刷新列表。
+assert.equal(isKnownAttendanceApprovalSourceType("WeeklyMakeup"), true);
+assert.equal(canRejectAttendanceApproval("WeeklyMakeup"), true);
+for (const code of ["MAKEUP_BLOCKED", "MAKEUP_CHANGED", "MAKEUP_NOT_ENOUGH", "APPROVAL_ALREADY_REVIEWED"]) {
+  assert.ok(getAttendanceApprovalErrorKey(code), `${code} 要有本地文案`);
+  assert.equal(shouldRefreshAfterApprovalError(code), true);
+}
 assert.equal(buildAttendanceApprovalReviewRequest({ approvalGuid: "ns", remark: "" }).reviewRemark, undefined, "确认缺勤备注可空");
 
 console.log("attendance-approval.test.ts: ok");

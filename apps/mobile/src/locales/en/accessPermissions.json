@@ -108,8 +108,8 @@
       "description": "View the payroll sheet and individual pay rates for the stores you can access."
     },
     "Attendance.Punch.AdjustManagedStore": {
-      "name": "Adjust clock-ins for managed stores",
-      "description": "In the app, add or correct clock-ins and clock-outs for staff at the stores you manage, taking effect straight away (this week, or last week on Monday and Tuesday). Store managers also need this to fix their own missed clock-ins without approval."
+      "name": "Enter and edit work time for managed stores",
+      "description": "In the app, enter or edit work time for staff at the stores you manage, taking effect straight away; original punches stay as they are (this week, or last week on Monday and Tuesday). Store managers also need this to change their own work time without approval."
     },
     "Attendance.Punch.Self": {
       "name": "Clock in and out",

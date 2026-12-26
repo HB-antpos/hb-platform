@@ -105,19 +105,24 @@
     "weekTitle": "Week {{week}} · {{from}} – {{to}}",
     "outsideSchedule": "{{minutes}} min outside roster, not paid",
     "overtime": "Overtime {{minutes}} min",
-    "openOvertimeA11y": "Open overtime for this day"
+    "openOvertimeA11y": "Open overtime for this day",
+    "rawPunches": "Original punches {{punches}}",
+    "segmentExcluded": "Segment not paid",
+    "restoreWorkTime": "Go back to punches",
+    "makeup": "Make-up {{minutes}} min"
   },
   "pending": {
     "late": "Late – pending",
     "punch": "Clock-in pending",
-    "punchAdjustment": "Adjustment pending",
+    "punchAdjustment": "Time change pending",
     "overtime": "Overtime pending",
     "missingClockOut": "No clock-out – pending",
     "noShow": "No-show to confirm",
     "mealBreak": "Meal break pending",
     "leave": "Leave pending",
     "publicHolidayPay": "PH pay to confirm",
-    "other": "Pending"
+    "other": "Pending",
+    "weeklyMakeup": "Make-up time pending"
   },
   "legend": {
     "title": "Key",

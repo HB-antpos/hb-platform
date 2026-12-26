@@ -29,11 +29,13 @@ import {
   shiftProgress,
   shiftWindow,
 } from "@/modules/attendance/attendance-punch-hero";
+import { buildWorkTimeRows, hasWorkTimeChange } from "@/modules/attendance/work-time-review";
 import { useAppTranslation } from "@/shared/i18n/use-app-translation";
 import { HB_COLORS, HB_RADIUS, HB_SPACING } from "@/shared/theme/tokens";
 import { type AttendanceStatusTone, StatusPill } from "./AdjustmentFormControls";
 import { LocationUsageNotice } from "./LocationUsageNotice";
 import { LocationUsageSheet } from "./LocationUsageSheet";
+import { WorkTimeEditNotes, WorkTimeTable } from "./work-time/work-time-ui";
 
 function formatTime(value?: string) {
   if (!value) {
@@ -611,6 +613,19 @@ export function TodayPunchCard({
                     );
                   })}
                 </View>
+
+                {/* 店长改过计入工时：员工要能看到自己打的卡、按几点算、为什么改、谁改的。 */}
+                {session.workTime && hasWorkTimeChange(session.workTime) ? (
+                  <>
+                    <WorkTimeTable rows={buildWorkTimeRows(session.segments, session.workTime)} />
+                    <WorkTimeEditNotes trace={session.workTime} />
+                  </>
+                ) : null}
+                {(session.makeupMinutes ?? 0) > 0 ? (
+                  <Text variant="bodySmall" style={styles.muted}>
+                    {t("weeklyMakeup.includedInDay", { minutes: session.makeupMinutes })}
+                  </Text>
+                ) : null}
 
                 {/* 只有一个班次时，工时 / 休息 / 加班已在主卡片里实时显示，这里不再重复（后端汇总值不随时间走，会和主卡片矛盾）。 */}
                 {allSessions.length > 1 ? (

@@ -2896,6 +2896,27 @@ async function run() {
   assert.deepEqual(managedShift.overtimes, []);
   assert.equal(managedShift.paidMinutes, 450);
 
+  // 录入计入工时：预览 → 带版本保存 → 从待审消失；补工时批准后可以重新打开。
+  const attendanceBase = "/react/v1/attendance";
+  const noShowPath = `${attendanceBase}/approvals/review-approval-no-show/resolve`;
+  const workTime = { action: "SetWorkTime", clockInTime: "10:00", clockOutTime: "16:12" };
+  const resolvePreview = await overtimeRequest("POST", `${noShowPath}/preview`, workTime);
+  assert.deepEqual([resolvePreview.paidMinutesBefore, resolvePreview.paidMinutesAfter], [0, 330], "超出排班的时间不算");
+  await assert.rejects(() => overtimeRequest("POST", noShowPath, { ...workTime, previewRevision: resolvePreview.previewRevision }), /REASON_REQUIRED/);
+  await assert.rejects(() => overtimeRequest("POST", noShowPath, { ...workTime, reason: "Worked" }), /RESOLVE_PREVIEW_STALE/);
+  const resolvedNoShow = await overtimeRequest("POST", noShowPath, { ...workTime, reason: "Worked", previewRevision: resolvePreview.previewRevision });
+  assert.equal(resolvedNoShow.resolution, "WorkTimeEdited");
+  const pendingGuids = async () => (await overtimeRequest("GET", `${attendanceBase}/approvals/pending?storeCode=REV001`)).map((item: any) => item.approvalGuid);
+  assert.equal((await pendingGuids()).includes("review-approval-no-show"), false);
+  await overtimeRequest("POST", `${attendanceBase}/approvals/review-approval-makeup/approve`, {});
+  assert.equal((await pendingGuids()).includes("review-approval-makeup"), false);
+  assert.equal(await overtimeRequest("POST", `${attendanceBase}/managed/work-time/restore`, { approvalGuid: "review-approval-makeup" }), true);
+  assert.equal((await pendingGuids()).includes("review-approval-makeup"), true);
+  const [currentMakeup] = await overtimeRequest("GET", `${attendanceBase}/my/weekly-makeups`);
+  assert.equal(currentMakeup.status, "InProgress");
+  const latenessReport = await overtimeRequest("GET", `${attendanceBase}/my/lateness-records`);
+  assert.equal(latenessReport.weeks[0].isFrequentMinorLate, true);
+
   resetIosReviewAppRouteState(dataStore);
   const resetCart = await request("GET", "/react/v1/store-order/cart/REV001");
   assert.equal(

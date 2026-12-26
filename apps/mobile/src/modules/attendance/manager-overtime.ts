@@ -56,6 +56,8 @@ export interface ManagerOvertimePreview {
   exceedsPunch: boolean;
   /** 给自己创建又没有「审核本人申请」权限：保存后待审。 */
   requiresApproval: boolean;
+  /** 保存后会失效的已批准补工时分钟；0 表示不受影响。 */
+  makeupMinutesLost: number;
 }
 
 export interface SaveManagerOvertimePayload {
@@ -108,6 +110,7 @@ export function normalizeManagerOvertimePreview(payload: unknown): ManagerOverti
     paidMinutesAfter: asNumber(pick(raw, "paidMinutesAfter", "PaidMinutesAfter")),
     exceedsPunch: asBoolean(pick(raw, "exceedsPunch", "ExceedsPunch")),
     requiresApproval: asBoolean(pick(raw, "requiresApproval", "RequiresApproval")),
+    makeupMinutesLost: asNumber(pick(raw, "makeupMinutesLost", "MakeupMinutesLost")),
   };
 }
 

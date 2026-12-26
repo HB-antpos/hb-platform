@@ -105,19 +105,24 @@
     "weekTitle": "第 {{week}} 周 · {{from}} ~ {{to}}",
     "outsideSchedule": "超出排班 {{minutes}} 分，不计薪",
     "overtime": "加班 {{minutes}} 分",
-    "openOvertimeA11y": "打开这天的加班"
+    "openOvertimeA11y": "打开这天的加班",
+    "rawPunches": "原始打卡 {{punches}}",
+    "segmentExcluded": "这段不计工时",
+    "restoreWorkTime": "恢复按打卡计算",
+    "makeup": "补工时 {{minutes}} 分"
   },
   "pending": {
     "late": "迟到待审",
     "punch": "打卡待审",
-    "punchAdjustment": "补卡待审",
+    "punchAdjustment": "改工时待审",
     "overtime": "加班待审",
     "missingClockOut": "漏下班待审",
     "noShow": "缺勤待确认",
     "mealBreak": "扣餐待审",
     "leave": "请假待审",
     "publicHolidayPay": "公假待确认",
-    "other": "待审"
+    "other": "待审",
+    "weeklyMakeup": "补工时待审"
   },
   "legend": {
     "title": "图例",
