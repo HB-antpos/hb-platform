@@ -64,25 +64,10 @@ export default function AttendancePayrollSettingsFields() {
       <Row gutter={16}>
         {number('employeeSegmentLimit', 'posAdmin.scheduleAttendance.payrollSettings.employeeSegmentLimit', 1, 10, 'posAdmin.scheduleAttendance.payrollSettings.segmentsUnit')}
         {number('managerSegmentLimit', 'posAdmin.scheduleAttendance.payrollSettings.managerSegmentLimit', 1, 10, 'posAdmin.scheduleAttendance.payrollSettings.segmentsUnit')}
-        <Col xs={24}>
-          <Form.Item name="autoClockOutAtMidnight" label={t('posAdmin.scheduleAttendance.payrollSettings.autoClockOutAtMidnight')} tooltip={t('posAdmin.scheduleAttendance.payrollSettings.autoClockOutAtMidnightHint')} valuePropName="checked">
-            <Switch />
-          </Form.Item>
-        </Col>
-        {/* 缺勤待审：开关 + 宽限分钟（排班结束后多久仍零打卡才生成，15–720） */}
+        {/* 缺勤与漏下班固定在第二天凌晨生成，只留缺勤的开关 */}
         <Col xs={24} sm={12}>
           <Form.Item name="noShowApprovalEnabled" label={t('posAdmin.scheduleAttendance.payrollSettings.noShowApprovalEnabled')} tooltip={t('posAdmin.scheduleAttendance.payrollSettings.noShowApprovalEnabledHint')} valuePropName="checked">
             <Switch />
-          </Form.Item>
-        </Col>
-        <Col xs={24} sm={12}>
-          <Form.Item
-            name="noShowGraceMinutes"
-            label={t('posAdmin.scheduleAttendance.payrollSettings.noShowGraceMinutes')}
-            tooltip={t('posAdmin.scheduleAttendance.payrollSettings.noShowGraceMinutesHint')}
-            rules={[{ required: true }]}
-          >
-            <InputNumber min={15} max={720} precision={0} style={{ width: '100%' }} addonAfter={t('posAdmin.scheduleAttendance.payrollSettings.minutesUnit')} />
           </Form.Item>
         </Col>
       </Row>

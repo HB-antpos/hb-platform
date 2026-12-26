@@ -10,6 +10,7 @@ import type {
   AttendanceToday,
 } from "./types";
 import { normalizeAttendanceMealState } from "./attendance-meal-break";
+import { normalizeWorkTimeTrace } from "./work-time-review";
 
 type ApiRecord = Record<string, unknown>;
 
@@ -125,6 +126,7 @@ function normalizePunch(raw: ApiRecord, fallbackType?: AttendancePunchType): Att
     // 新字段 IsSystemAutoClockOut；兼容用打卡来源标记的写法。
     isSystemAutoClockOut: asBoolean(pick(raw, "isSystemAutoClockOut", "IsSystemAutoClockOut"))
       || /^system[-_ ]?auto/i.test(asString(pick(raw, "source", "Source"))),
+    isWorkTimeOnly: asBoolean(pick(raw, "isWorkTimeOnly", "IsWorkTimeOnly")),
   };
 }
 
@@ -250,6 +252,8 @@ function normalizeScheduleBase(raw: ApiRecord): AttendanceSchedule {
     outsideScheduleMinutes: asOptionalNumber(pick(raw, "outsideScheduleMinutes", "OutsideScheduleMinutes")),
     leaveType: asOptionalString(pick(raw, "leaveType", "LeaveType")),
     leaveGuid: asOptionalString(pick(raw, "leaveGuid", "LeaveGuid")),
+    makeupMinutes: asOptionalNumber(pick(raw, "makeupMinutes", "MakeupMinutes")),
+    workTime: normalizeWorkTimeTrace(pick(raw, "workTime", "WorkTime")),
     // 用餐与计薪工时：旧后端不返回时全部为 undefined，界面不出现用餐相关内容。
     mealBreakCount: asOptionalNumber(pick(raw, "mealBreakCount", "MealBreakCount")) ?? null,
     effectiveMealBreakCount: asOptionalNumber(pick(raw, "effectiveMealBreakCount", "EffectiveMealBreakCount")),

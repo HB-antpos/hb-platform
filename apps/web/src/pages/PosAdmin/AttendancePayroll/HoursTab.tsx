@@ -46,6 +46,8 @@ interface HoursTabProps {
     onOpen: (shift: AttendanceOvertimeShiftDto, editingGuid?: string) => void
     onRevoke: (approvalGuid: string) => Promise<void>
   }
+  /** 恢复按打卡计算：没有补录权限或本期已锁定时不传。 */
+  onRestoreWorkTime?: (scheduleGuid: string) => Promise<void>
   /** 从工资表点某一天跳过来：滚动到该员工该日的格子并闪一下；nonce 变化才重新触发。 */
   flashCell?: { userGuid: string; date: string; nonce: number } | null
 }
@@ -304,6 +306,8 @@ export default function HoursTab(props: HoursTabProps) {
 
     const restText = day.noShowConfirmed
       ? t('attendancePayroll.hours.noShow')
+      // 打过卡、店长选了「这段不计工时」：没有数字，但不能写成「休」
+      : day.shifts?.some((shift) => shift.workTime?.isSegmentExcluded) ? t('attendancePayroll.workTime.excludedShort')
       : day.isUnavailable ? t('attendancePayroll.hours.unavailable') : t('attendancePayroll.hours.rest')
     if (day.noShowConfirmed && value === null) classes.push('atp-cell-noshow')
     const flashKey = `${employee.userGuid}|${day.date}`
@@ -359,6 +363,7 @@ export default function HoursTab(props: HoursTabProps) {
                   onEdit: openOvertime,
                   onRevoke: props.overtime.onRevoke,
                 } : undefined}
+                onRestore={props.onRestoreWorkTime}
                 noCertificate={Boolean(manualLeaveGuid && day.leave?.type === 'PaidSick' && !day.leave.hasCertificate)}
                 onAddHours={entryKind === 'missing' ? openEntry : undefined}
                 onRevoke={manualEntry && manualTrace

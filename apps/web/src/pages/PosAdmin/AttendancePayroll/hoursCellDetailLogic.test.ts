@@ -151,3 +151,34 @@ assert.equal(breakdownMismatch(weekday, 16), false)
 assert.equal(breakdownMismatch(leave, 16), true, '年假核定与申请不同等情况：对不上就提示以表中数字为准')
 
 console.log('hoursCellDetailLogic tests passed')
+
+// ---------- 原始打卡与计入工时 ----------
+{
+  const edited = buildCellDetail(day({
+    shifts: [shift({
+      scheduleGuid: 's1',
+      segments: [{ start: '08:58', end: '12:31' }, { start: '13:33', end: '17:30' }],
+      makeupMinutes: 18,
+      workTime: {
+        rawPunches: [
+          { punchGuid: '1', punchType: 'ClockIn', time: '08:58' }, { punchGuid: '2', punchType: 'ClockOut', time: '12:31' }, { punchGuid: '3', punchType: 'ClockIn', time: '13:33' },
+        ],
+        edits: [{ punchType: 'ClockOut', time: '17:30', originalTime: null, reason: '看过监控', byName: 'May', at: '2026-11-18T09:00:00' }],
+        isSegmentExcluded: false,
+        canRestore: true,
+      },
+    })],
+  })).shifts[0]
+  assert.deepEqual(edited.rawPairs, [{ start: '08:58', end: '12:31' }, { start: '13:33', end: null }], '漏打的下班卡留空，不拿计入工时顶上')
+  assert.deepEqual(edited.segments.map((segment) => [segment.startEdited, segment.endEdited]), [[false, false], [false, true]], '只有店长改过的那个时间标成已修改')
+  assert.equal(edited.makeupMinutes, 18)
+  assert.equal(edited.scheduleGuid, 's1')
+  // 选了「不计工时」：没有计薪班段，但打过卡，不能提示「一次卡都没打」
+  const excluded = buildCellDetail(day({
+    shifts: [shift({ segments: [], workTime: { rawPunches: [{ punchGuid: '1', punchType: 'ClockIn', time: '09:00' }], edits: [], isSegmentExcluded: true, canRestore: true } })],
+  })).shifts[0]
+  assert.equal(excluded.missing, false)
+  // 旧接口没有这些字段
+  const legacy = buildCellDetail(day({ shifts: [shift()] })).shifts[0]
+  assert.deepEqual([legacy.rawPairs, legacy.workTime, legacy.makeupMinutes, legacy.scheduleGuid], [[], null, 0, null])
+}

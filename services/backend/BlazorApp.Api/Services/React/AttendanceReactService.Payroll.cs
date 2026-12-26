@@ -134,6 +134,10 @@ namespace BlazorApp.Api.Services.React
                 {
                     result[approval.ApprovalGuid] = (single.Value, single.Value);
                 }
+                else if (approval.SourceType == WeeklyMakeupSourceType && approval.MakeupWeekStart.HasValue)
+                {
+                    result[approval.ApprovalGuid] = (approval.MakeupWeekStart.Value.Date, approval.MakeupWeekStart.Value.Date.AddDays(6));
+                }
                 else if (approval.SourceType == "Leave" && leaveRanges.TryGetValue(approval.SourceGuid, out var range))
                 {
                     result[approval.ApprovalGuid] = range;
@@ -195,6 +199,21 @@ namespace BlazorApp.Api.Services.React
             public bool IsCompleted { get; init; }
             /// <summary>已生效与待审的加班记录（不含已取消 / 已拒绝）。</summary>
             public List<AttendanceApproval> Overtimes { get; init; } = new();
+            /// <summary>超过宽限的迟到、早退分钟；班次没完成（漏打卡、缺勤）为 0，那种不能用补工时补。</summary>
+            public int LateMinutes { get; init; }
+            public int EarlyLeaveMinutes { get; init; }
+            /// <summary>够「早到」「晚走」标记标准（默认 15 分钟）的分钟。</summary>
+            public int EarlyArrivalMinutes { get; init; }
+            public int LateDepartureMinutes { get; init; }
+            public int ShortMinutes => LateMinutes + EarlyLeaveMinutes;
+            public int AvailableMinutes => AvailableMakeupMinutes(EarlyArrivalMinutes, LateDepartureMinutes, Pay.OvertimeMinutes);
+            /// <summary>这一天最多能补多少：不超过缺的，补完也不超过按排班算满的计薪时长。</summary>
+            public int MakeupCapMinutes { get; init; }
+            /// <summary>已批准的整周补工时分到这一天的分钟；单独显示，不混进加班。</summary>
+            public int MakeupMinutes { get; init; }
+            public int PaidMinutes => Pay.PaidMinutes + MakeupMinutes;
+            /// <summary>员工真正扫过的卡，先后排序。</summary>
+            public List<AttendanceRawPunchDto> RawPunches { get; init; } = new();
             public int OutsideScheduleMinutes => Pay.OutsideScheduleMinutes;
             public bool SuggestOvertime =>
                 IsCompleted && Overtimes.Count == 0 && OutsideScheduleMinutes >= OutsideScheduleHintMinutes;
@@ -227,15 +246,38 @@ namespace BlazorApp.Api.Services.React
             AttendanceSettings settings,
             bool includePending)
         {
+            var result = await ComputeSchedulePayCoreAsync(schedules, settings, includePending);
+            foreach (var (scheduleGuid, minutes) in await LoadMakeupMinutesByScheduleAsync(schedules, settings, includePending))
+            {
+                if (result.TryGetValue(scheduleGuid, out var pay))
+                {
+                    result[scheduleGuid] = pay with { MakeupMinutes = minutes };
+                }
+            }
+            return result;
+        }
+
+        /// <summary>
+        /// 不含补工时的计薪（补工时要看整周，由上面的入口另外加）。
+        /// extraPunches 是还没保存的时间修改，只用于审核时预览。
+        /// </summary>
+        private async Task<Dictionary<string, SchedulePayResult>> ComputeSchedulePayCoreAsync(
+            List<AttendanceSchedule> schedules,
+            AttendanceSettings settings,
+            bool includePending,
+            IReadOnlyCollection<AttendancePunch>? extraPunches = null)
+        {
             var result = new Dictionary<string, SchedulePayResult>(StringComparer.OrdinalIgnoreCase);
             if (schedules.Count == 0)
             {
                 return result;
             }
             var scheduleGuids = schedules.Select(item => item.ScheduleGuid).Distinct().ToList();
-            var punches = await _db.Queryable<AttendancePunch>()
-                .Where(item => !item.IsDeleted && item.ScheduleGuid != null && scheduleGuids.Contains(item.ScheduleGuid))
-                .ToListAsync();
+            var punches = await LoadWorkTimePunchesAsync(_db, scheduleGuids);
+            if (extraPunches != null)
+            {
+                punches.AddRange(extraPunches);
+            }
             var overtimeApprovals = (await _db.Queryable<AttendanceApproval>()
                     .Where(item => !item.IsDeleted && item.SourceType == "Overtime" && scheduleGuids.Contains(item.SourceGuid))
                     .ToListAsync())
@@ -321,7 +363,9 @@ namespace BlazorApp.Api.Services.React
                     })
                     .ToList();
                 // 未打卡班：排班窗口已过去却一次打卡都没有（目前按 0 工时计），页面据此提示并可补录。
-                var schedulePunches = punches.Where(item => item.ScheduleGuid == schedule.ScheduleGuid).ToList();
+                var schedulePunches = punches
+                    .Where(item => string.Equals(item.ScheduleGuid, schedule.ScheduleGuid, StringComparison.OrdinalIgnoreCase))
+                    .ToList();
                 var missingPunch = schedulePunches.Count == 0 && windowEnd <= nowLocal;
                 // 手动补录留痕：补录打卡的 Source 是 ManualEntry，原因在打卡备注里。
                 var manualPunches = schedulePunches.Where(item => item.Source == ManualEntryPunchSource).ToList();
@@ -334,9 +378,27 @@ namespace BlazorApp.Api.Services.React
                         CreatedAt = manualPunches.Min(item => item.CreatedAt),
                         CreatedSchedule = schedule.Remark?.StartsWith(ManualEntryScheduleRemarkPrefix, StringComparison.Ordinal) == true,
                     };
+                // 只有上下班齐全的班参与整周补工时合计。
+                var completed = session.ScheduleState == "Completed";
+                var first = completed ? session.Segments[0].ClockIn : null;
+                var last = completed ? session.Segments[^1].ClockOut : null;
+                var scheduledMinutes = (int)(windowEnd - windowStart).TotalMinutes;
+                var fullPaidMinutes = scheduledMinutes - AttendanceMealBreakRules.DeductionMinutes(
+                    AttendanceMealBreakRules.EffectiveCount(schedule.MealBreakCount, schedule.StartTime, schedule.EndTime),
+                    scheduledMinutes);
                 result[schedule.ScheduleGuid] = new SchedulePayResult(schedule, pay, segmentDtos, missingPunch, manualEntry)
                 {
-                    IsCompleted = session.ScheduleState == "Completed",
+                    IsCompleted = completed,
+                    LateMinutes = first?.Status == "Late" ? first.LateMinutes ?? 0 : 0,
+                    EarlyLeaveMinutes = last?.Status == "EarlyLeave" ? last.EarlyLeaveMinutes ?? 0 : 0,
+                    EarlyArrivalMinutes = first?.Status == "Early" ? first.EarlyArrivalMinutes ?? 0 : 0,
+                    LateDepartureMinutes = last?.Status == "LateLeave" ? last.LateDepartureMinutes ?? 0 : 0,
+                    MakeupCapMinutes = Math.Clamp(
+                        fullPaidMinutes - (pay.InScheduleMinutes - pay.MealDeductionMinutes),
+                        0,
+                        (first?.Status == "Late" ? first.LateMinutes ?? 0 : 0)
+                            + (last?.Status == "EarlyLeave" ? last.EarlyLeaveMinutes ?? 0 : 0)),
+                    RawPunches = ToRawPunchDtos(schedulePunches),
                     Overtimes = approvals.Where(item => item.ReviewStatus is "Approved" or "Pending").ToList(),
                 };
             }
@@ -501,6 +563,7 @@ namespace BlazorApp.Api.Services.React
 
             // 加班的创建人可能不在本店名单里（区域经理 / 总部），姓名单独取。
             var overtimeCreatorNames = await ResolveUserDisplayNamesAsync(OvertimeCreatorGuids(schedulePay.Values));
+            var traces = await LoadWorkTimeTracesAsync(schedules.Select(item => item.ScheduleGuid).ToList());
             foreach (var pay in schedulePay.Values)
             {
                 if (!employeeMap.TryGetValue(pay.Schedule.UserGuid, out var employee)
@@ -510,7 +573,7 @@ namespace BlazorApp.Api.Services.React
                 }
                 employee.HasAnyData = true;
                 var bucket = PayrollCalculator.ResolveTier(day.Date, day.IsPublicHoliday);
-                AddPaidMinutes(day, bucket, pay.Pay.PaidMinutes);
+                AddPaidMinutes(day, bucket, pay.PaidMinutes);
                 day.HasSchedule = true;
                 day.IsScheduled = true;
                 day.Segments.AddRange(pay.Segments);
@@ -524,7 +587,9 @@ namespace BlazorApp.Api.Services.React
                     MealDeductionMinutes = pay.Pay.MealDeductionMinutes,
                     MealAddBackMinutes = pay.Pay.MealAddBackMinutes,
                     OvertimeMinutes = pay.Pay.OvertimeMinutes,
-                    PaidMinutes = pay.Pay.PaidMinutes,
+                    PaidMinutes = pay.PaidMinutes,
+                    MakeupMinutes = pay.MakeupMinutes,
+                    WorkTime = traces.GetValueOrDefault(pay.Schedule.ScheduleGuid) ?? new AttendanceWorkTimeTraceDto(),
                     Segments = pay.Segments,
                     ScheduleGuid = pay.Schedule.ScheduleGuid,
                     OutsideScheduleMinutes = pay.OutsideScheduleMinutes,
@@ -541,7 +606,7 @@ namespace BlazorApp.Api.Services.React
                     day.ScheduleEnd = pay.Schedule.EndTime.ToString(@"hh\:mm", CultureInfo.InvariantCulture);
                 }
                 day.ManualEntry ??= pay.ManualEntry;
-                employee.WorkItems.Add(new PayrollWorkItem(day.Date, bucket, pay.Pay.PaidMinutes));
+                employee.WorkItems.Add(new PayrollWorkItem(day.Date, bucket, pay.PaidMinutes));
             }
 
             foreach (var pay in otherPay.Values)
@@ -562,12 +627,12 @@ namespace BlazorApp.Api.Services.React
                     };
                     day.OtherStores.Add(existing);
                 }
-                existing.Hours = PayrollCalculator.Round2(existing.Hours + PayrollCalculator.RoundHours(pay.Pay.PaidMinutes));
+                existing.Hours = PayrollCalculator.Round2(existing.Hours + PayrollCalculator.RoundHours(pay.PaidMinutes));
                 if (mergeStores)
                 {
                     var bucket = PayrollCalculator.ResolveTier(day.Date, day.IsPublicHoliday);
-                    AddPaidMinutes(day, bucket, pay.Pay.PaidMinutes);
-                    employee.WorkItems.Add(new PayrollWorkItem(day.Date, bucket, pay.Pay.PaidMinutes));
+                    AddPaidMinutes(day, bucket, pay.PaidMinutes);
+                    employee.WorkItems.Add(new PayrollWorkItem(day.Date, bucket, pay.PaidMinutes));
                 }
             }
 
@@ -712,6 +777,11 @@ namespace BlazorApp.Api.Services.React
                 }
                 employee.PendingCount++;
                 employee.HasAnyData = true;
+                if (approval.SourceType == WeeklyMakeupSourceType)
+                {
+                    // 补工时是整周的：只计数，不给每天都挂一个待处理角标。
+                    continue;
+                }
                 for (var date = Max(range.From, periodStart); date <= Min(range.To, periodEnd); date = date.AddDays(1))
                 {
                     if (!employee.Days[date].Pending.Contains(approval.SourceType))
@@ -720,7 +790,7 @@ namespace BlazorApp.Api.Services.React
                     }
                 }
             }
-            foreach (var approval in approvedApprovals)
+            foreach (var approval in approvedApprovals.Where(item => item.SourceType != WeeklyMakeupSourceType))
             {
                 if (!approvalDates.TryGetValue(approval.ApprovalGuid, out var range)
                     || range.To < periodStart || range.From > periodEnd
@@ -802,7 +872,9 @@ namespace BlazorApp.Api.Services.React
             employee.PendingCount > 0
             || BuildTotals(employee).Total > 0
             // 只有「未打卡班」的人也要列出来，否则店长看不到该补录的人；已确认缺勤的也列出，格子显示「缺勤」。
-            || employee.Days.Values.Any(day => day.MissingPunch || day.NoShowConfirmed);
+            || employee.Days.Values.Any(day => day.MissingPunch || day.NoShowConfirmed
+                // 选了「这段不计工时」的班也要列出，否则没地方看原因、也没地方恢复。
+                || day.Shifts.Any(shift => shift.WorkTime.IsSegmentExcluded));
 
         /// <summary>生日已过多少天内仍提示「时薪没按新年龄更新」；超过就不再提示（避免历史生日永远挂着）。</summary>
         internal const int BirthdayRateReviewLookbackDays = 60;
@@ -973,8 +1045,8 @@ namespace BlazorApp.Api.Services.React
             }
             // 带薪公假确认在店长打开工时统计时生成；失败只记日志，不阻断统计。
             await GeneratePublicHolidayPayApprovalsAsync(storeCode, periodStart, periodStart.AddDays(weeks * 7 - 1));
-            // 缺勤待审同样在打开工时统计时补生成（回溯旧周靠这里）；失败只记日志。
-            await GenerateNoShowApprovalsForStorePeriodAsync(storeCode, periodStart, periodStart.AddDays(weeks * 7 - 1));
+            // 漏下班、缺勤、补工时待审同样在打开工时统计时补生成（回溯旧周靠这里）；失败只记日志。
+            await GenerateDayCloseReviewsForStorePeriodAsync(storeCode, periodStart, periodStart.AddDays(weeks * 7 - 1));
             var snapshot = await BuildPayrollSnapshotAsync(
                 storeCode, periodStart, weeks, query.IncludePending, query.MergeStores, onlyWithHours: true);
             var result = new AttendancePayrollHoursDto
@@ -1876,10 +1948,20 @@ namespace BlazorApp.Api.Services.React
             }
             var periodStart = request.PeriodStart.Date;
             var periodEnd = periodStart.AddDays(request.Weeks * 7 - 1);
+            // 最后一天没过完不能提交：当天的漏下班、缺勤要到次日 00:00 才生成，这一周的补工时也要等周日过完。
+            var storeToday = ConvertUtcToStoreLocal(
+                _timeProvider.GetUtcNow().UtcDateTime,
+                await ResolveStoreTimeZoneAsync(storeCode, null)).Date;
+            if (storeToday <= periodEnd)
+            {
+                return ApiResponse<AttendancePayPeriodDto>.Error(
+                    $"本期到 {periodEnd:MM-dd} 才结束，第二天才能提交",
+                    "PERIOD_NOT_FINISHED");
+            }
             // 提交前也补一次带薪公假确认，避免漏掉还没生成的待处理就锁了期。
             await GeneratePublicHolidayPayApprovalsAsync(storeCode, periodStart, periodEnd);
-            // 缺勤待审同理：提交前补一次，刚到点的缺勤也要先处理（新生成的会让 PendingCount > 0 挡住提交）。
-            await GenerateNoShowApprovalsForStorePeriodAsync(storeCode, periodStart, periodEnd);
+            // 漏下班、缺勤、补工时待审同理：新生成的会让 PendingCount > 0 挡住提交；这里失败必须报错，不能带着漏掉的待审锁期。
+            await GenerateDayCloseReviewsForStorePeriodAsync(storeCode, periodStart, periodEnd, mustSucceed: true);
             var snapshot = await BuildPayrollSnapshotAsync(storeCode, periodStart, request.Weeks, includePending: false, mergeStores: false);
             if (snapshot.PeriodStatus == PayPeriodStatusSubmitted)
             {

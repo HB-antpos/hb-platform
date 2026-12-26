@@ -1,0 +1,20 @@
+<!doctype html><html lang="zh"><head><meta charset="utf-8">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@tabler/icons-webfont@3.19.0/dist/tabler-icons.min.css">
+<link rel="stylesheet" href="common.css"><link rel="stylesheet" href="shell.css"><link rel="stylesheet" href="ot.css"><link rel="stylesheet" href="mp.css"><style>
+.body{display:block}.pg{padding:12px;display:flex;flex-direction:column;gap:9px;flex:1;overflow:hidden}.pg>*{flex:none}
+.card{background:var(--surface);border:1px solid var(--line2);border-radius:12px;padding:12px 13px;display:flex;flex-direction:column;gap:9px}
+.bar{padding:12px 14px 24px;background:var(--surface);border-top:1px solid var(--line2);display:flex;gap:10px}.bar .btn{flex:1;height:46px;font-size:15px}
+.dy{display:grid;grid-template-columns:42px 104px 1fr auto;font-size:13.5px;gap:6px;padding:7px 0;border-bottom:1px solid var(--line2);font-variant-numeric:tabular-nums}.dy:last-child{border:0}
+.red{color:var(--bad);font-weight:700}.ok{color:var(--ok);font-weight:700}
+</style></head><body><div class="canvas" style="width:1306px"><h1>迟到、早退按整周补工时 · 员工 App</h1>
+<div class="sub">和网页同一份样例：Mia，12-14 ~ 12-20 这一周。</div><div class="row" id="r"></div></div><script src="makeup.js"></script><script>
+const sb=t=>`<div class="sb"><span>${t}</span><span><i class="ti ti-wifi"></i><i class="ti ti-battery-3"></i></span></div>`;
+const bar=(t,x='')=>`<div class="appbar"><i class="ti ti-chevron-left"></i><div class="ttl">${t}</div>${x}</div>`;
+const dy=(n=9)=>`<div class="card" style="gap:0;padding:6px 13px">${DAYS.slice(0,n).map(([w,,r,a,b])=>`<div class="dy"><b>${w}</b><span class="k">${r}</span><span></span>${a?`<span class="red">缺 ${a} 分</span>`:`<span class="ok">多 ${b} 分</span>`}</div>`).join('')}</div>`;
+const rec=(d,t,m,o)=>`<div class="card" style="gap:4px"><div class="ln"><span><b>${d}</b> <span class="red">${t}</span></span><b>${m}</b></div><div class="ln"><span class="k">${o}</span><span class="pill p-ok">已补工时</span></div></div>`;
+const P=[['店长：整周补工时','9:41',bar('补工时','<span class="pill p-bad">待处理</span>')+`<div class="pg"><div class="card">${MIA}</div>${dy()}<div class="k" style="padding:0 3px">周五晚走的 30 分钟已算加班，没有计入。</div>${lns(['迟到 18 + 早退 40','58 分钟','d'],['早到 25 + 22，晚走 35','82 分钟'],['82 大于 58，可以补','58 分钟','g'])}<div class="inp" style="color:var(--t3);padding:10px 13px;border-radius:12px">备注（选填）</div><div class="card"><div class="ln"><span>全周计薪工时</span><span><span class="k">27.03 h → </span><b>28 h</b></span></div></div></div><div class="bar"><div class="btn">不补</div><div class="btn pri" style="flex:1.9">批准补 58 分钟</div></div>`,['<b>周一凌晨</b>合计上一周，够补才生成这张卡，一人一周最多一张。','这一周还有别的打卡审核没处理时，要先处理完。']],
+['员工：本周进度','18:20',bar('本周补工时')+`<div class="pg"><div class="card"><div class="k">周四 12-17，本周到现在</div>${lns(['迟到、早退合计','58 分钟','d'],['早到、晚走合计','25 分钟'])}</div><div class="inf" style="font-size:14.5px;line-height:1.65"><b>还要多做 34 分钟以上</b><br>周日前多做的时间超过迟到、早退的时间，就可以由店长审核补上。</div>${dy(3)}<div class="card"><b style="font-size:13px">要注意</b><div class="k" style="font-size:13.5px;line-height:1.7">早到或晚走每次满 15 分钟才算。<br>算成加班的时间不能用来补。<br>不能留到下周。</div></div></div>`,['员工自己打开看，<b>不推送提醒</b>。']],
+['员工：补上以后','10:10',bar('迟到早退记录')+`<div class="pg"><div class="card"><div class="k">12-14 ~ 12-20</div><div class="ln"><span>迟到</span><b>1 次 · 18 分钟</b></div><div class="ln"><span>早退</span><b>1 次 · 40 分钟</b></div><div class="ln"><span>小迟到、小早退 <span class="k">10 分钟以内</span></span><b>0 次</b></div></div>${rec('周二 12-15','迟到','18 分钟','排班 10:00，打卡 10:18')}${rec('周四 12-17','早退','40 分钟','排班 16:00，打卡 15:20')}<div class="inf">工时已由 Grace Lee 批准补上 58 分钟。迟到、早退记录会保留。</div></div>`,['补的是工时，<b>记录不会消失</b>，次数和分钟数都不变。','小迟到、小早退<b>只记录</b>，不用审核，也不算进补工时。']]];
+r.innerHTML=P.map(([c,t,b,n],i)=>`<div class="col"><div class="cap"><span>${'ABC'[i]}</span>${c}</div><div class="phone">${sb(t)}${b}</div><div class="notes"><ol>${n.map(x=>`<li>${x}</li>`).join('')}</ol></div></div>`).join('');
+document.documentElement.dataset.h=Math.ceil(document.querySelector('.canvas').getBoundingClientRect().height)
+</script></body></html>

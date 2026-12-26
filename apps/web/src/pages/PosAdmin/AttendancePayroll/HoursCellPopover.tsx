@@ -1,4 +1,4 @@
-import { CheckOutlined } from '@ant-design/icons'
+import { CheckOutlined, LockOutlined } from '@ant-design/icons'
 import { Button, Popconfirm } from 'antd'
 import dayjs from 'dayjs'
 import { useTranslation } from 'react-i18next'
@@ -31,12 +31,14 @@ interface CellDetailContentProps {
     onEdit: (shiftIndex: number, approvalGuid: string) => void
     onRevoke: (approvalGuid: string) => Promise<void>
   }
+  /** 恢复按打卡计算：撤掉这个班改过的时间和处理结果；没有补录权限 / 已锁定时不传。 */
+  onRestore?: (scheduleGuid: string) => Promise<void>
   /** 补录的病假没有医嘱。 */
   noCertificate?: boolean
 }
 
 export function CellDetailContent(props: CellDetailContentProps) {
-  const { employeeName, day, onAddHours, trace, onRevoke, revokeConfirmTitle, noCertificate, overtime } = props
+  const { employeeName, day, onAddHours, trace, onRevoke, revokeConfirmTitle, noCertificate, overtime, onRestore } = props
   const { t } = useTranslation()
   const model = buildCellDetail(day)
   const units = { hour: t('attendancePayroll.cellDetail.units.hour'), minute: t('attendancePayroll.cellDetail.units.minute') }
@@ -109,6 +111,47 @@ export function CellDetailContent(props: CellDetailContentProps) {
     )
   }
 
+  /** 店长改过的时间：谁、什么时候、为什么；能恢复时带「恢复按打卡计算」。 */
+  const renderWorkTimeTrail = (shift: ShiftView) => {
+    const workTime = shift.workTime
+    const scheduleGuid = shift.scheduleGuid
+    // 补录的班已经在下面显示补录留痕和撤销，不重复写一遍
+    if (!workTime || trace) return null
+    const canRestore = Boolean(workTime.canRestore && scheduleGuid && onRestore)
+    if (!workTime.edits.length && !workTime.isSegmentExcluded && !canRestore) return null
+    return (
+      <div className="atp-cd-note atp-cd-note-info">
+        {workTime.edits.map((edit) => (
+          <div key={`${edit.punchType}-${edit.at}`}>
+            <b>
+              {edit.punchType === 'ClockIn' ? t('attendancePayroll.cellDetail.clockIn') : t('attendancePayroll.cellDetail.clockOut')}
+              {' '}{edit.originalTime ?? t('attendancePayroll.workTime.notPunched')} → {edit.time}
+            </b>
+            <div className="atp-cd-seg-sub">
+              {[edit.byName, dayjs(edit.at).format('MM-DD HH:mm'), edit.reason].filter(Boolean).join(' · ')}
+            </div>
+          </div>
+        ))}
+        {workTime.isSegmentExcluded ? (
+          <div>
+            <b>{t('attendancePayroll.workTime.excluded')}</b>
+            {workTime.excludedReason ? <div className="atp-cd-seg-sub">{workTime.excludedReason}</div> : null}
+          </div>
+        ) : null}
+        {canRestore && scheduleGuid && onRestore ? (
+          <Popconfirm
+            title={t('attendancePayroll.workTime.restoreConfirm')}
+            okText={t('attendancePayroll.workTime.restore')}
+            cancelText={t('attendancePayroll.manualEntry.cancel')}
+            onConfirm={() => onRestore(scheduleGuid)}
+          >
+            <Button type="link" size="small" className="atp-cd-revoke">{t('attendancePayroll.workTime.restore')}</Button>
+          </Popconfirm>
+        ) : null}
+      </div>
+    )
+  }
+
   const leave = day.leave
   const holidayPay = day.publicHolidayPay
   const leaveLine = (() => {
@@ -137,6 +180,16 @@ export function CellDetailContent(props: CellDetailContentProps) {
           {shift.scheduleText ? (
             <div className="atp-cd-row"><span className="atp-cd-k">{t('attendancePayroll.cellDetail.schedule')}</span><span>{shift.scheduleText}</span></div>
           ) : null}
+          {shift.rawPairs.length ? (
+            <div className="atp-cd-row atp-cd-raw">
+              <span className="atp-cd-k"><LockOutlined /> {t('attendancePayroll.workTime.raw')}</span>
+              <span>
+                {shift.rawPairs
+                  .map((pair) => `${pair.start ?? t('attendancePayroll.workTime.notPunched')} — ${pair.end ?? t('attendancePayroll.workTime.notPunched')}`)
+                  .join('；')}
+              </span>
+            </div>
+          ) : null}
           {shift.missing ? (
             <div className="atp-cd-note atp-cd-note-warn">
               {t('attendancePayroll.cellDetail.missingText')}
@@ -146,14 +199,20 @@ export function CellDetailContent(props: CellDetailContentProps) {
             </div>
           ) : (
             <>
-              <div className="atp-cd-sec">{t('attendancePayroll.cellDetail.punches', { count: shift.segments.length })}</div>
+              {shift.segments.length || !shift.rawPairs.length ? (
+                <div className="atp-cd-sec">
+                  {shift.rawPairs.length
+                    ? t('attendancePayroll.workTime.counted')
+                    : t('attendancePayroll.cellDetail.punches', { count: shift.segments.length })}
+                </div>
+              ) : null}
               {shift.segments.map((segment, index) => (
                 <div className="atp-cd-seg" key={`${segment.start}-${index}`}>
                   <div className="atp-cd-seg-main">
-                    <span className="atp-cd-in">{t('attendancePayroll.cellDetail.clockIn')} {segment.start}</span>
+                    <span className={segment.startEdited ? 'atp-cd-edited' : 'atp-cd-in'}>{t('attendancePayroll.cellDetail.clockIn')} {segment.start}</span>
                     <span aria-hidden="true">→</span>
                     {segment.end
-                      ? <span className="atp-cd-out">{t('attendancePayroll.cellDetail.clockOut')} {segment.end}</span>
+                      ? <span className={segment.endEdited ? 'atp-cd-edited' : 'atp-cd-out'}>{t('attendancePayroll.cellDetail.clockOut')} {segment.end}</span>
                       : <span className="atp-cd-open">{t('attendancePayroll.cellDetail.openEnd')}</span>}
                     {segment.minutes !== null ? <span className="atp-cd-dur">{minutesLabel(segment.minutes, units)}</span> : null}
                   </div>
@@ -173,6 +232,12 @@ export function CellDetailContent(props: CellDetailContentProps) {
                   </span>
                 </div>
               ) : null}
+              {shift.makeupMinutes > 0 ? (
+                <div className="atp-cd-row">
+                  <span className="atp-cd-k">{t('attendancePayroll.workTime.makeup')}</span>
+                  <span>{t('attendancePayroll.workTime.makeupValue', { text: minutesLabel(shift.makeupMinutes, units) })}</span>
+                </div>
+              ) : null}
               {renderOvertime(shift, shiftIndex)}
               {/* 旧后端只有已批准分钟、没有加班记录 */}
               {shift.overtimes.length === 0 && shift.overtimeMinutes > 0 ? (
@@ -180,6 +245,7 @@ export function CellDetailContent(props: CellDetailContentProps) {
               ) : null}
             </>
           )}
+          {renderWorkTimeTrail(shift)}
         </div>
       ))}
 

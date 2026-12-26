@@ -13,7 +13,9 @@ import type {
   AttendanceOvertimeShiftDto,
   AttendanceOvertimeShiftQuery,
   SaveAttendanceOvertimePayload,
+  AttendanceApprovalResolvePreviewDto,
   AttendanceHoursResultDto,
+  AttendanceLatenessReportDto,
   AttendanceLeaveApprovalDto,
   AttendancePayCashBucketDto,
   AttendancePayPeriodStoreStatusDto,
@@ -21,6 +23,8 @@ import type {
   AttendancePayResultDto,
   AttendancePeriodKey,
   AttendancePeriodQuery,
+  AttendanceWeeklyMakeupDto,
+  ResolveAttendanceApprovalPayload,
   SaveAttendanceCashOverridePayload,
   SaveAttendanceLeaveApprovalPayload,
   SaveAttendancePayNotePayload,
@@ -38,6 +42,8 @@ import {
   approveAttendanceApproval,
   getAttendanceApprovals,
   getPendingAttendanceApprovals,
+  normalizeAttendanceApproval,
+  normalizeAttendanceWorkTimeTrace,
   rejectAttendanceApproval,
   unwrapAttendanceApiData,
 } from './scheduleAttendanceService'
@@ -72,6 +78,7 @@ export function normalizePayrollHours(value: unknown): AttendanceHoursResultDto 
       days: (employee.days ?? []).map((day) => ({
         ...day,
         date: dateOnly(day.date),
+        shifts: day.shifts?.map((shift) => ({ ...shift, workTime: normalizeAttendanceWorkTimeTrace(shift.workTime) })),
         pending: day.pending ?? [],
         approvedMarks: day.approvedMarks ?? [],
         otherStores: day.otherStores ?? [],
@@ -372,4 +379,69 @@ export async function saveAttendanceOvertime(payload: SaveAttendanceOvertimePayl
 
 export async function revokeAttendanceOvertime(approvalGuid: string): Promise<void> {
   unwrapAttendanceApiData(await request.post<ApiResponse<unknown>>(`${API_BASE}/managed/overtime/revoke`, { approvalGuid }))
+}
+
+// ===== 计入工时：审核时录入、恢复按打卡计算（员工的原始打卡一律不动）=====
+
+/** 预览：不写库，返回计薪前后分钟与版本号；原因可以先不填。 */
+export async function previewAttendanceApprovalResolution(
+  approvalGuid: string,
+  payload: ResolveAttendanceApprovalPayload,
+): Promise<AttendanceApprovalResolvePreviewDto> {
+  return unwrapAttendanceApiData<AttendanceApprovalResolvePreviewDto>(
+    await request.post<ApiResponse<unknown>>(`${API_BASE}/approvals/${encodeURIComponent(approvalGuid)}/resolve/preview`, payload),
+  )
+}
+
+/** 保存并结案；除「这段不计工时」外，payload.previewRevision 必须是刚预览返回的值。 */
+export async function resolveAttendanceApproval(
+  approvalGuid: string,
+  payload: ResolveAttendanceApprovalPayload,
+): Promise<AttendanceApprovalDto> {
+  return normalizeAttendanceApproval(unwrapAttendanceApiData(
+    await request.post<ApiResponse<unknown>>(`${API_BASE}/approvals/${encodeURIComponent(approvalGuid)}/resolve`, payload),
+  ))
+}
+
+/** 恢复按打卡计算（传班次），或把已处理的补工时重新打开（传审核卡）。 */
+export async function restoreAttendanceWorkTime(target: { scheduleGuid: string } | { approvalGuid: string }): Promise<void> {
+  unwrapAttendanceApiData(await request.post<ApiResponse<unknown>>(`${API_BASE}/managed/work-time/restore`, target))
+}
+
+// ===== 整周补工时、迟到早退记录 =====
+
+/** 只返回这几周有迟到、早退，或生成过补工时审核的员工。weekStart 传该周任意一天都可以。 */
+export async function getAttendanceWeeklyMakeups(params: {
+  storeCode: string
+  userGuid?: string
+  weekStart: string
+  weeks?: 1 | 2
+}): Promise<AttendanceWeeklyMakeupDto[]> {
+  const list = unwrapAttendanceApiData<AttendanceWeeklyMakeupDto[]>(
+    await request.get<ApiResponse<unknown>>(`${API_BASE}/managed/weekly-makeups`, { params }),
+  )
+  return (list ?? []).map((item) => ({
+    ...item,
+    weekStart: dateOnly(item.weekStart),
+    blockers: (item.blockers ?? []).map((blocker) => ({ ...blocker, workDate: dateOnly(blocker.workDate) })),
+    days: (item.days ?? []).map((day) => ({ ...day, workDate: dateOnly(day.workDate), rawPunches: day.rawPunches ?? [] })),
+  }))
+}
+
+export async function getAttendanceLatenessReport(params: {
+  storeCode: string
+  userGuid?: string
+  fromDate: string
+  toDate: string
+}): Promise<AttendanceLatenessReportDto> {
+  const data = unwrapAttendanceApiData<AttendanceLatenessReportDto>(
+    await request.get<ApiResponse<unknown>>(`${API_BASE}/managed/lateness-records`, { params }),
+  )
+  return {
+    ...data,
+    fromDate: dateOnly(data.fromDate),
+    toDate: dateOnly(data.toDate),
+    records: (data.records ?? []).map((record) => ({ ...record, workDate: dateOnly(record.workDate) })),
+    weeks: (data.weeks ?? []).map((week) => ({ ...week, weekStart: dateOnly(week.weekStart) })),
+  }
 }

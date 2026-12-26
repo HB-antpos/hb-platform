@@ -28,6 +28,7 @@
     "reasonPlaceholder": "e.g. Christmas container arrived late, stayed to unload",
     "paid": "Paid hours",
     "overLimit": "This shift can take {{text}} more at most",
+    "makeupLost": "This overtime uses the early or late time, so {{text}} of approved make-up time this week is cancelled and needs review again.",
     "exceedsPunch": "{{more}} more than punched (punches only went {{outside}} past the roster). Explain why in the reason.",
     "exceedsNoPunch": "Punches didn't go past the roster. Explain why in the reason.",
     "effectNow": "Takes effect straight away with no review. You can edit or undo it until the period is submitted.",

@@ -170,9 +170,8 @@ namespace BlazorApp.Api.Services.React
                     .Where(item => item.IsActive && !item.IsDeleted && userGuids.Contains(item.UserGUID))
                     .ToListAsync())
                 .ToDictionary(item => item.UserGUID, StringComparer.OrdinalIgnoreCase);
-            var punches = await _db.Queryable<AttendancePunch>()
-                .Where(item => !item.IsDeleted && item.WorkDate >= from && item.WorkDate < until && userGuids.Contains(item.UserGuid))
-                .ToListAsync();
+            // 店长已经录过上班时间的，也不再报「未打卡」。
+            var punches = await LoadWorkTimePunchesAsync(_db, userGuids, null, from, until);
             var leaves = await _db.Queryable<AttendanceLeaveRequest>()
                 .Where(item => !item.IsDeleted
                     && userGuids.Contains(item.UserGuid)

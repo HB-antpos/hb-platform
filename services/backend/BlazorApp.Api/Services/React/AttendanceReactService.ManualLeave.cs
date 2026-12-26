@@ -266,8 +266,7 @@ namespace BlazorApp.Api.Services.React
                 }
                 scheduleGuids = schedules.Select(item => item.ScheduleGuid).ToList();
                 // 与员工自己申请一致：已有打卡的班不能算病假（要么上班了，要么没来）。
-                var punched = await _db.Queryable<AttendancePunch>()
-                    .AnyAsync(item => !item.IsDeleted && item.ScheduleGuid != null && scheduleGuids.Contains(item.ScheduleGuid));
+                var punched = (await LoadScheduleGuidsWithWorkTimeAsync(scheduleGuids)).Count > 0;
                 if (punched)
                 {
                     return ManualLeaveContext.Error("已有打卡的排班不能补录病假", "SICK_LEAVE_SCHEDULE_PUNCHED");
@@ -348,12 +347,8 @@ namespace BlazorApp.Api.Services.React
             {
                 var workdays = days.Where(item => item.Hours > 0).Select(item => item.Date).ToList();
                 var dayEnd = end.AddDays(1);
-                var punchedDates = (await _db.Queryable<AttendancePunch>()
-                        .Where(item => !item.IsDeleted && item.UserGuid == userGuid && item.StoreCode == storeCode
-                            && item.WorkDate >= start && item.WorkDate < dayEnd)
-                        .Select(item => item.WorkDate)
-                        .ToListAsync())
-                    .Select(item => item.Date)
+                var punchedDates = (await LoadWorkTimePunchesAsync(_db, new[] { userGuid }, new[] { storeCode }, start, dayEnd))
+                    .Select(item => item.WorkDate.Date)
                     .Where(workdays.Contains)
                     .Distinct()
                     .OrderBy(item => item)

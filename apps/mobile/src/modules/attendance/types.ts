@@ -1,3 +1,5 @@
+import type { AttendanceWorkTimeTrace } from "./work-time-review";
+
 export type AttendancePunchType = "ClockIn" | "ClockOut";
 
 export type AttendanceVerificationDisplayStatus =
@@ -119,6 +121,10 @@ export interface AttendanceSchedule {
   /** 当天已批准请假的类型；有值表示员工请假，不计工时、不算缺卡。 */
   leaveType?: string;
   leaveGuid?: string;
+  /** 已批准的补工时里落在这个班的分钟；旧后端不返回。 */
+  makeupMinutes?: number;
+  /** 原始打卡、店长改过的计入工时；segments 是计入工时口径。旧后端不返回。 */
+  workTime?: AttendanceWorkTimeTrace;
   segments?: AttendancePunchSegment[];
 }
 
@@ -154,6 +160,8 @@ export interface AttendancePunch {
   lateDepartureMinutes?: number;
   /** 午夜系统自动补的下班卡（门店时区 24:00）；该自动时段不计薪（规格 0.1-5）。 */
   isSystemAutoClockOut?: boolean;
+  /** 店长录入的计入工时，不是员工扫的卡。 */
+  isWorkTimeOnly?: boolean;
   minorCompliance?: MinorEmploymentComplianceEvaluation;
   /** 打卡响应里的用餐声明：最后一次下班带了声明才有；声明没休息时 status 为 Pending。 */
   mealClaim?: AttendanceMealClaim;
@@ -548,7 +556,7 @@ export interface AttendanceLeaveAttachmentUploadResult {
 export interface AttendanceApproval {
   approvalGuid: string;
   sourceGuid: string;
-  sourceType: "Punch" | "Leave" | "PunchAdjustment" | "Overtime" | "MissingClockOut" | "MealBreak" | "PublicHolidayPay" | "NoShow" | string;
+  sourceType: "Punch" | "Leave" | "PunchAdjustment" | "Overtime" | "MissingClockOut" | "MealBreak" | "PublicHolidayPay" | "NoShow" | "WeeklyMakeup" | string;
   employeeName?: string;
   storeCode?: string;
   storeName?: string;
@@ -575,7 +583,7 @@ export interface AttendanceApproval {
   /** 当天排班窗口（门店本地 HH:mm）。 */
   scheduleStartTime?: string;
   scheduleEndTime?: string;
-  /** 漏下班：最后一段的上班时间（门店本地 HH:mm），卡片写「上班 16:02，系统已在 00:00 自动下班」。 */
+  /** 漏下班：最后一段的上班时间（门店本地 HH:mm），卡片写「最后上班卡 13:33，没有下班卡」。 */
   clockInTime?: string;
   /** 当天是公共假期时的名称（分组头显示公假时薪）。 */
   holidayName?: string;
@@ -590,6 +598,13 @@ export interface AttendanceApproval {
   publicHolidayPay?: AttendanceApprovalPublicHolidayPay;
   /** sourceType 为 Punch 时被审核的那次打卡（时间、异常原因与分钟数、打卡方式）；旧后端不返回。 */
   punch?: AttendanceApprovalPunch;
+  /** 缺勤：下班时间过后第一次扫码的门店本地时间；这次扫码没有收卡，只给店长参考。 */
+  rejectedScanAtLocal?: string;
+  /** 整周补工时：那一周的周一，以及这张卡要补的分钟。 */
+  makeupWeekStart?: string;
+  makeupMinutes?: number;
+  /** 已处理的结果：WorkTimeEdited / ByPunch / SegmentExcluded / NoShowConfirmed / SickLeave / NotAbsent / MakeupApproved / MakeupDeclined。 */
+  resolution?: string;
 }
 
 /** 全职 / 兼职公假当天没排班、但过去 N 周同一星期几排班够多次时生成的确认。 */
@@ -608,6 +623,8 @@ export interface AttendanceApprovalPunch {
   posDeviceCode?: string;
   hasLocation: boolean;
   locationAccuracy?: number;
+  /** 过了班次一半才打第一张上班卡：可能漏打。 */
+  mayHaveMissedClockIn?: boolean;
 }
 
 export interface AttendanceApprovalPublicHolidayPay {

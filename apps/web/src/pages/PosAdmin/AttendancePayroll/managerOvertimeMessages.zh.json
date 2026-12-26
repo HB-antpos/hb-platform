@@ -28,6 +28,7 @@
     "reasonPlaceholder": "例如：圣诞货柜晚到，留下收货",
     "paid": "计薪工时",
     "overLimit": "这个班次最多还能加 {{text}}",
+    "makeupLost": "这次加班会用掉早到、晚走的时间，这一周已批准的补工时 {{text}} 会失效，要重新审核。",
     "exceedsPunch": "比打卡多 {{more}}（打卡只超出 {{outside}}）。请在原因里写清楚。",
     "exceedsNoPunch": "打卡没有超出排班。请在原因里写清楚。",
     "effectNow": "创建后直接生效，不用再审核。周期提交前可以修改或撤销。",

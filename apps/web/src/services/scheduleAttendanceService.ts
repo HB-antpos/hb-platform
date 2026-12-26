@@ -28,6 +28,7 @@ import type {
   SyncAttendanceHolidayPayload,
   SyncAttendanceHolidayResult,
 } from '../types/scheduleAttendance'
+import type { AttendanceWorkTimeTraceDto } from '../types/attendancePayroll'
 import request, { RequestError } from '../utils/request'
 
 const API_BASE = '/api/react/v1/attendance'
@@ -122,6 +123,35 @@ export function normalizeAttendanceSchedule(value: unknown): AttendanceScheduleD
     pendingMealAddBackMinutes: readCompat<number>(source, 'pendingMealAddBackMinutes', 'PendingMealAddBackMinutes'),
     paidMinutes: readCompat<number>(source, 'paidMinutes', 'PaidMinutes'),
     payrollPaidMinutes: readCompat<number>(source, 'payrollPaidMinutes', 'PayrollPaidMinutes'),
+    makeupMinutes: readCompat<number>(source, 'makeupMinutes', 'MakeupMinutes'),
+    workTime: normalizeAttendanceWorkTimeTrace(readCompat<unknown>(source, 'workTime', 'WorkTime')),
+  }
+}
+
+/** 原始打卡与计入工时对照；缺数组时按空处理，页面不用逐处判空。 */
+export function normalizeAttendanceWorkTimeTrace(value: unknown): AttendanceWorkTimeTraceDto | undefined {
+  if (!value || typeof value !== 'object') return undefined
+  const source = value as AttendanceWorkTimeTraceDto
+  return {
+    ...source,
+    rawPunches: source.rawPunches ?? [],
+    edits: source.edits ?? [],
+    isSegmentExcluded: source.isSegmentExcluded === true,
+    canRestore: source.canRestore === true,
+  }
+}
+
+function normalizeAttendanceApprovalPunch(value: unknown): AttendanceApprovalDto['punch'] {
+  if (!value || typeof value !== 'object') return undefined
+  const source = asRecord(value)
+  return {
+    punchGuid: readCompat<string>(source, 'punchGuid', 'PunchGuid') ?? '',
+    punchType: readCompat<'ClockIn' | 'ClockOut'>(source, 'punchType', 'PunchType') ?? 'ClockIn',
+    punchTimeLocal: readCompat<string>(source, 'punchTimeLocal', 'PunchTimeLocal') ?? '',
+    status: readCompat<string>(source, 'status', 'Status') ?? '',
+    lateMinutes: readCompat<number>(source, 'lateMinutes', 'LateMinutes'),
+    earlyLeaveMinutes: readCompat<number>(source, 'earlyLeaveMinutes', 'EarlyLeaveMinutes'),
+    mayHaveMissedClockIn: readCompat<boolean>(source, 'mayHaveMissedClockIn', 'MayHaveMissedClockIn') === true,
   }
 }
 
@@ -232,6 +262,12 @@ export function normalizeAttendanceApproval(value: unknown): AttendanceApprovalD
     isManagerCreated: readCompat<boolean>(source, 'isManagerCreated', 'IsManagerCreated'),
     leave: normalizeAttendanceApprovalLeave(readCompat<unknown>(source, 'leave', 'Leave')),
     publicHolidayPay: normalizeAttendanceApprovalPublicHoliday(readCompat<unknown>(source, 'publicHolidayPay', 'PublicHolidayPay')),
+    punch: normalizeAttendanceApprovalPunch(readCompat<unknown>(source, 'punch', 'Punch')),
+    lastClockInTime: readCompat<string>(source, 'lastClockInTime', 'LastClockInTime'),
+    rejectedScanAtLocal: readCompat<string>(source, 'rejectedScanAtLocal', 'RejectedScanAtLocal'),
+    makeupWeekStart: readCompat<string>(source, 'makeupWeekStart', 'MakeupWeekStart')?.slice(0, 10),
+    makeupMinutes: readCompat<number>(source, 'makeupMinutes', 'MakeupMinutes'),
+    resolution: readCompat<AttendanceApprovalDto['resolution']>(source, 'resolution', 'Resolution'),
   }
 }
 
@@ -359,9 +395,7 @@ const PAYROLL_SETTING_KEYS = [
   'overtimeThresholdMinutes',
   'employeeSegmentLimit',
   'managerSegmentLimit',
-  'autoClockOutAtMidnight',
   'noShowApprovalEnabled',
-  'noShowGraceMinutes',
 ] as const satisfies readonly (keyof AttendanceSettingsDto)[]
 
 function normalizeAttendancePayrollSettings(source: UnknownRecord): Partial<AttendanceSettingsDto> {
@@ -669,21 +703,6 @@ export async function createMyAttendancePunchAdjustment(
   payload: SaveAttendancePunchAdjustmentPayload,
 ): Promise<AttendancePunchAdjustmentDto> {
   const response = await request.post<unknown>(MY_PUNCH_ADJUSTMENTS_ENDPOINT, payload)
-  return normalizeAttendancePunchAdjustment(unwrapAttendanceApiData(response))
-}
-
-/** 店长代员工补卡（漏下班填实际下班时间）：先 preview 拿 previewRevision，再原样提交。 */
-export async function previewManagedAttendancePunchAdjustment(
-  payload: SaveAttendancePunchAdjustmentPayload & { userGuid: string },
-): Promise<AttendancePunchAdjustmentPreviewDto> {
-  const response = await request.post<unknown>(`${API_BASE}/managed/punch-adjustments/preview`, payload)
-  return normalizeAttendancePunchAdjustmentPreview(unwrapAttendanceApiData(response))
-}
-
-export async function createManagedAttendancePunchAdjustment(
-  payload: SaveAttendancePunchAdjustmentPayload & { userGuid: string },
-): Promise<AttendancePunchAdjustmentDto> {
-  const response = await request.post<unknown>(`${API_BASE}/managed/punch-adjustments`, payload)
   return normalizeAttendancePunchAdjustment(unwrapAttendanceApiData(response))
 }
 

@@ -5,8 +5,9 @@ namespace BlazorApp.Api.Services.React
 {
     /// <summary>
     /// 整班未打卡（缺勤）待审，方案见 docs/plans/2026-11-25-no-show-shift-approval.md。
-    /// 排班结束 + 宽限分钟后仍一次卡都没打、也没有请假覆盖，就生成 SourceType = NoShow 的待审（SourceGuid = 排班）给店长；
-    /// 店长只能「确认缺勤」（批准），或去补录打卡 / 补录带薪假（自动取消）。待审计入工资期待处理数，清零前不能提交。
+    /// 排班那天过完（门店次日 00:00）仍一次卡都没打、也没有请假覆盖，就生成 SourceType = NoShow 的待审（SourceGuid = 排班）给店长；
+    /// 下班时间过后才第一次扫码的，扫码当场生成（见 AttendanceReactService.RejectedScan.cs）。
+    /// 店长三选一：确认缺勤（Approved）、录入计入工时或转病假（Rejected，表示「不是缺勤」）。待审计入工资期待处理数，清零前不能提交。
     /// 生成入口：后台定时任务（回看 2 天）、店长打开审核列表（近 14 天派生对账）、打开工时统计 / 提交工时（本期）。
     /// </summary>
     public partial class AttendanceReactService
@@ -33,8 +34,15 @@ namespace BlazorApp.Api.Services.React
         }
 
         /// <summary>
-        /// 到没到该判缺勤的时候（纯规则，便于单测）：开关打开、排班日不早于启用日、
-        /// 门店本地时间已过「排班结束 + 宽限分钟」。宽限按 15–720 夹紧，防止库里残留异常值。
+        /// 这一天过完了没有（纯规则）：门店本地日期已到次日，跨午夜的班还要等它结束。
+        /// 漏下班、缺勤、迟到早退记录的所有生成入口都用这一条，避免有的入口当天就生成。
+        /// </summary>
+        internal static bool IsWorkDayOver(AttendanceSchedule schedule, DateTime nowLocal) =>
+            nowLocal.Date > schedule.WorkDate.Date && nowLocal >= ResolveScheduleWindowEnd(schedule);
+
+        /// <summary>
+        /// 到没到该判缺勤的时候（纯规则，便于单测）：开关打开、排班日不早于启用日、这一天已过完。
+        /// 设置里的「缺勤宽限分钟」不再使用，列保留给旧版程序。
         /// </summary>
         internal static bool IsNoShowDue(AttendanceSchedule schedule, AttendanceSettings settings, DateTime nowLocal)
         {
@@ -42,8 +50,7 @@ namespace BlazorApp.Api.Services.React
             {
                 return false;
             }
-            var grace = Math.Clamp(settings.NoShowGraceMinutes, MinNoShowGraceMinutes, MaxNoShowGraceMinutes);
-            return nowLocal >= ResolveScheduleWindowEnd(schedule).AddMinutes(grace);
+            return IsWorkDayOver(schedule, nowLocal);
         }
 
         /// <summary>
@@ -109,10 +116,15 @@ namespace BlazorApp.Api.Services.React
                 && item.StoreCode == storeCode
                 && item.WorkDate >= workDate
                 && item.WorkDate < nextDay);
-            if (hasLoosePunch)
-            {
-                return true;
-            }
+            return hasLoosePunch || await IsScheduleOnLeaveAsync(schedule);
+        }
+
+        /// <summary>这个班有没有被待审或已批准的请假覆盖。</summary>
+        private async Task<bool> IsScheduleOnLeaveAsync(AttendanceSchedule schedule)
+        {
+            var workDate = schedule.WorkDate.Date;
+            var nextDay = workDate.AddDays(1);
+            var userGuid = schedule.UserGuid;
             var leaves = await _db.Queryable<AttendanceLeaveRequest>()
                 .Where(item => !item.IsDeleted
                     && item.UserGuid == userGuid
@@ -127,8 +139,7 @@ namespace BlazorApp.Api.Services.React
         private async Task<bool> IsScheduleStillNoShowAsync(AttendanceSchedule schedule)
         {
             var scheduleGuid = schedule.ScheduleGuid;
-            var hasSchedulePunch = await _db.Queryable<AttendancePunch>().AnyAsync(item =>
-                !item.IsDeleted && item.ScheduleGuid == scheduleGuid);
+            var hasSchedulePunch = (await LoadScheduleGuidsWithWorkTimeAsync(new[] { scheduleGuid })).Count > 0;
             return !hasSchedulePunch && !await HasNoShowExemptionAsync(schedule);
         }
 
@@ -148,7 +159,7 @@ namespace BlazorApp.Api.Services.React
                 await CancelPendingApprovalsAsync(NoShowSourceType, schedule.ScheduleGuid, NoShowResolvedRemark);
                 return;
             }
-            // 没到点：正常不会有待审（宽限调大的极端情况留给到点后的对账处理），直接跳过省查询。
+            // 当天没过完：直接跳过。当天就有的待审只会来自「下班后才扫码」，不能在这里取消。
             if (!IsNoShowDue(schedule, settings, nowLocal))
             {
                 return;
@@ -199,18 +210,19 @@ namespace BlazorApp.Api.Services.React
         }
 
         /// <summary>
-        /// 打开工时统计 / 提交工时前，给本店本期补生成缺勤待审（回溯旧周靠这里）。
-        /// 失败只记日志，不阻断统计；提交路径里新生成的待审会让 PendingCount &gt; 0，自然挡住提交。
+        /// 打开工时统计 / 提交工时前，给本店本期补生成漏下班、缺勤待审、迟到早退记录和补工时待审（回溯旧周靠这里）。
+        /// 打开统计时失败只记日志，不阻断统计；提交时（mustSucceed）失败直接报错，否则会漏掉待审就锁了期。
+        /// 新生成的待审会让 PendingCount &gt; 0，自然挡住提交。
         /// </summary>
-        private async Task GenerateNoShowApprovalsForStorePeriodAsync(string storeCode, DateTime periodStart, DateTime periodEnd)
+        private async Task GenerateDayCloseReviewsForStorePeriodAsync(
+            string storeCode,
+            DateTime periodStart,
+            DateTime periodEnd,
+            bool mustSucceed = false)
         {
             try
             {
                 var settings = await GetOrCreateSettingsModelAsync();
-                if (!settings.NoShowApprovalEnabled)
-                {
-                    return;
-                }
                 var from = Max(NoShowDetectionStartDate, periodStart.Date);
                 var until = periodEnd.Date.AddDays(1);
                 if (from >= until)
@@ -224,20 +236,22 @@ namespace BlazorApp.Api.Services.React
                         && item.WorkDate >= from
                         && item.WorkDate < until)
                     .ToListAsync();
-                var candidates = await FilterNoShowCandidatesAsync(
-                    schedules,
-                    settings,
-                    _timeProvider.GetUtcNow().UtcDateTime);
+                var nowUtc = _timeProvider.GetUtcNow().UtcDateTime;
+                var candidates = (await FilterDayCloseCandidatesAsync(schedules, settings, nowUtc)).Schedules
+                    .Concat(await FilterNoShowCandidatesAsync(schedules, settings, nowUtc))
+                    .DistinctBy(item => item.ScheduleGuid, StringComparer.OrdinalIgnoreCase)
+                    .ToList();
                 if (candidates.Count > 0)
                 {
                     await ReconcileDerivedApprovalsUnderEmployeeLocksAsync(candidates);
                 }
+                await ReconcileWeeklyMakeupsForStoresAsync(new[] { storeCode }, periodStart, periodEnd);
             }
-            catch (Exception exception)
+            catch (Exception exception) when (!mustSucceed)
             {
                 _logger.LogWarning(
                     exception,
-                    "工时统计前生成缺勤待审失败，统计照常返回: StoreCode={StoreCode}, PeriodStart={PeriodStart}",
+                    "工时统计前补生成待审失败，统计照常返回: StoreCode={StoreCode}, PeriodStart={PeriodStart}",
                     storeCode,
                     periodStart);
             }
@@ -252,9 +266,9 @@ namespace BlazorApp.Api.Services.React
             AttendanceSettings settings,
             DateTime nowUtc)
         {
-            if (schedules.Count == 0)
+            if (schedules.Count == 0 || !settings.NoShowApprovalEnabled)
             {
-                return schedules;
+                return new List<AttendanceSchedule>();
             }
             var timeZones = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             var due = new List<AttendanceSchedule>();
@@ -275,13 +289,7 @@ namespace BlazorApp.Api.Services.React
                 return due;
             }
             var dueGuids = due.Select(item => item.ScheduleGuid).ToList();
-            var punchedGuids = (await _db.Queryable<AttendancePunch>()
-                    .Where(item => !item.IsDeleted && item.ScheduleGuid != null && dueGuids.Contains(item.ScheduleGuid))
-                    .Select(item => item.ScheduleGuid)
-                    .ToListAsync())
-                .Where(item => item != null)
-                .Select(item => item!)
-                .ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var punchedGuids = await LoadScheduleGuidsWithWorkTimeAsync(dueGuids);
             var handledGuids = (await _db.Queryable<AttendanceApproval>()
                     .Where(item => !item.IsDeleted
                         && item.SourceType == NoShowSourceType

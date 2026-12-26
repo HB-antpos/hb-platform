@@ -121,7 +121,7 @@ namespace BlazorApp.Api.Services.React
                     EarlyOutsideMinutes = pay.Pay.EarlyOutsideMinutes,
                     LateOutsideMinutes = pay.Pay.LateOutsideMinutes,
                     OvertimeMinutes = pay.Pay.OvertimeMinutes,
-                    PaidMinutes = pay.Pay.PaidMinutes,
+                    PaidMinutes = pay.PaidMinutes,
                     CanCreateOvertime = pay.IsCompleted && !locked,
                     SuggestOvertime = pay.SuggestOvertime && !locked,
                     IsPeriodLocked = locked,
@@ -213,6 +213,9 @@ namespace BlazorApp.Api.Services.React
                     CreatedBy = _currentUserService.GetCurrentUsername(),
                 };
                 await _db.Insertable(created).ExecuteCommandAsync();
+                // 算成加班的早到、晚走不能再拿去补工时：重新合计，已批准的可能退回待审。
+                await ReconcileWeeklyMakeupAsync(
+                    context.Schedule.UserGuid, context.Schedule.StoreCode, GetWeekStart(context.Schedule.WorkDate));
                 await _db.Ado.CommitTranAsync();
             }
             catch (Exception exception) when (AttendancePunchPersistenceException.IsUniqueConstraintViolation(exception))
@@ -271,6 +274,10 @@ namespace BlazorApp.Api.Services.React
                     return PayPeriodLocked<bool>();
                 }
                 await CancelManagerOvertimeRowAsync(row, "已撤销");
+                if (schedule != null)
+                {
+                    await ReconcileWeeklyMakeupAsync(schedule.UserGuid, schedule.StoreCode, GetWeekStart(schedule.WorkDate));
+                }
                 await _db.Ado.CommitTranAsync();
             }
             catch
@@ -305,14 +312,15 @@ namespace BlazorApp.Api.Services.React
                 return ManagerOvertimeContext.Error(PeriodLockedMessage, PeriodLockedErrorCode);
             }
 
+            var settings = await GetOrCreateSettingsModelAsync();
             var pay = (await ComputeSchedulePayAsync(
                 new List<AttendanceSchedule> { schedule },
-                await GetOrCreateSettingsModelAsync(),
+                settings,
                 includePending: false))[schedule.ScheduleGuid];
             if (!pay.IsCompleted)
             {
                 return ManagerOvertimeContext.Error(
-                    "班次还没有完整的上下班打卡，请先补卡或等员工下班", "OVERTIME_SHIFT_INCOMPLETE");
+                    "班次还没有完整的上下班时间，请先录入计入工时或等员工下班", "OVERTIME_SHIFT_INCOMPLETE");
             }
 
             AttendanceApproval? replaced = null;
@@ -349,6 +357,14 @@ namespace BlazorApp.Api.Services.React
                 return ManagerOvertimeContext.Error("这个班次已有待审的加班，请修改那一条", "OVERTIME_PENDING_EXISTS");
             }
 
+            // 待审的加班还没生效，等批准时才占用早到、晚走的时间。
+            var makeupLost = requiresApproval
+                ? 0
+                : await EstimateMakeupLossAsync(
+                    schedule,
+                    item => (item.ShortMinutes, AvailableMakeupMinutes(
+                        item.EarlyArrivalMinutes, item.LateDepartureMinutes, approvedOther + request.Minutes)),
+                    settings);
             var preview = new AttendanceManagerOvertimePreviewDto
             {
                 ScheduleGuid = schedule.ScheduleGuid,
@@ -356,11 +372,13 @@ namespace BlazorApp.Api.Services.React
                 OutsideScheduleMinutes = pay.OutsideScheduleMinutes,
                 OtherOvertimeMinutes = other,
                 MaxMinutes = ManagerOvertimeMaxMinutes - other,
-                PaidMinutesBefore = pay.Pay.PaidMinutes,
+                PaidMinutesBefore = pay.PaidMinutes,
                 PaidMinutesAfter = Math.Max(
                     0,
                     pay.Pay.InScheduleMinutes + approvedOther + request.Minutes
-                        - pay.Pay.MealDeductionMinutes + pay.Pay.MealAddBackMinutes),
+                        - pay.Pay.MealDeductionMinutes + pay.Pay.MealAddBackMinutes)
+                    + (makeupLost > 0 ? 0 : pay.MakeupMinutes),
+                MakeupMinutesLost = makeupLost,
                 ExceedsPunch = other + request.Minutes > pay.OutsideScheduleMinutes,
                 RequiresApproval = requiresApproval,
             };
@@ -378,6 +396,7 @@ namespace BlazorApp.Api.Services.React
                 replaced?.ApprovalGuid ?? "new",
                 preview.PaidMinutesBefore,
                 preview.PaidMinutesAfter,
+                makeupLost,
                 requiresApproval);
             preview.PreviewRevision = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(revisionSource)));
             return ManagerOvertimeContext.OK(schedule, replaced, preview);

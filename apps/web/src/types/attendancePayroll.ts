@@ -85,6 +85,168 @@ export interface AttendanceHoursShiftDto {
   suggestOvertime?: boolean
   /** 这个班次上已生效与待审的加班记录。 */
   overtimes?: AttendanceOvertimeRecordDto[]
+  /** 批准补工时后加在这个班的分钟，已含在 paidMinutes 里。 */
+  makeupMinutes?: number
+  /** 原始打卡与店长改过的计入工时。 */
+  workTime?: AttendanceWorkTimeTraceDto | null
+}
+
+// ===== 原始打卡与计入工时 =====
+
+/** 员工真正扫过的一次卡，任何人都不能改；time 为分店当地 HH:mm。 */
+export interface AttendanceRawPunchDto {
+  punchGuid: string
+  punchType: 'ClockIn' | 'ClockOut'
+  time: string
+}
+
+/** 现在生效的一处「计入工时」修改。 */
+export interface AttendanceWorkTimeEditDto {
+  punchType: 'ClockIn' | 'ClockOut'
+  time: string
+  /** 对应的原始打卡时间；没打过这张卡为空。 */
+  originalTime?: string | null
+  reason?: string | null
+  byName?: string | null
+  at: string
+}
+
+export interface AttendanceWorkTimeTraceDto {
+  rawPunches: AttendanceRawPunchDto[]
+  edits: AttendanceWorkTimeEditDto[]
+  /** 漏打下班卡、店长选了「这段不计工时」。 */
+  isSegmentExcluded: boolean
+  excludedReason?: string | null
+  /** 有改过的时间或已处理的审核，可以「恢复按打卡计算」。 */
+  canRestore: boolean
+}
+
+/** 审核时的处理方式：修改计入工时 / 这段不计工时 / 转病假。 */
+export interface ResolveAttendanceApprovalPayload {
+  action: 'SetWorkTime' | 'ExcludeSegment' | 'ConvertSickLeave'
+  /** HH:mm；不改传 null。 */
+  clockInTime?: string | null
+  clockOutTime?: string | null
+  reason?: string
+  previewRevision?: string
+}
+
+export interface AttendanceApprovalResolvePreviewDto {
+  previewRevision: string
+  scheduleGuid: string
+  paidMinutesBefore: number
+  /** 转病假时是带薪病假分钟。 */
+  paidMinutesAfter: number
+  /** 保存后会失效的已批准补工时分钟；0 = 不受影响。 */
+  makeupMinutesLost: number
+}
+
+// ===== 整周补工时 =====
+
+export type AttendanceWeeklyMakeupStatus =
+  | 'InProgress'
+  | 'Pending'
+  | 'Approved'
+  | 'Declined'
+  | 'NotEnough'
+  | 'Equal'
+  | 'NotStarted'
+  | 'Locked'
+
+export interface AttendanceMakeupDayDto {
+  scheduleGuid: string
+  workDate: string
+  scheduleStart: string
+  scheduleEnd: string
+  rawPunches: AttendanceRawPunchDto[]
+  /** 计入工时的首次上班、最后下班 HH:mm。 */
+  workStart?: string | null
+  workEnd?: string | null
+  /** 上下班齐全才参与合计。 */
+  isCompleted: boolean
+  lateMinutes: number
+  earlyLeaveMinutes: number
+  earlyArrivalMinutes: number
+  lateDepartureMinutes: number
+  /** 早到、晚走里已经算成加班、不能再用的分钟。 */
+  usedByOvertimeMinutes: number
+  shortMinutes: number
+  availableMinutes: number
+  makeupMinutes: number
+}
+
+export interface AttendanceWeeklyMakeupDto {
+  approvalGuid?: string | null
+  storeCode: string
+  storeName?: string | null
+  userGuid: string
+  userName?: string | null
+  weekStart: string
+  status: AttendanceWeeklyMakeupStatus
+  shortMinutes: number
+  availableMinutes: number
+  makeupMinutes: number
+  /** 全周计薪分钟（不含请假）：不补 → 补。 */
+  paidMinutesBefore: number
+  paidMinutesAfter: number
+  /** 这一周还没处理完的其他审核；清零前不能批准。 */
+  blockers: { approvalGuid: string; sourceType: string; workDate: string }[]
+  days: AttendanceMakeupDayDto[]
+  reviewRemark?: string | null
+  reviewedByName?: string | null
+  reviewedAt?: string | null
+}
+
+// ===== 迟到早退记录 =====
+
+export interface AttendanceLatenessRecordDto {
+  recordGuid: string
+  storeCode: string
+  storeName?: string | null
+  userGuid: string
+  userName?: string | null
+  workDate: string
+  /** 当时的排班；之后改排班也不变。 */
+  scheduleStart: string
+  scheduleEnd: string
+  punchTime: string
+  minutes: number
+  isEarlyLeave: boolean
+  /** 宽限分钟以内的小迟到、小早退：只记录，不审核。 */
+  isMinor: boolean
+  /** 上线前的班补算的，排班后来改过的话可能和当时不同。 */
+  isBackfilled: boolean
+  outcome: 'MadeUp' | 'Corrected' | 'Pending' | 'ByPunch'
+  correctionReason?: string | null
+  correctedByName?: string | null
+}
+
+export interface AttendanceLatenessWeekDto {
+  storeCode: string
+  storeName?: string | null
+  userGuid: string
+  userName?: string | null
+  weekStart: string
+  lateCount: number
+  lateMinutes: number
+  earlyLeaveCount: number
+  earlyLeaveMinutes: number
+  minorLateCount: number
+  minorLateMinutes: number
+  minorEarlyLeaveCount: number
+  minorEarlyLeaveMinutes: number
+  isFrequentMinorLate: boolean
+  isFrequentMinorEarlyLeave: boolean
+}
+
+export interface AttendanceLatenessReportDto {
+  fromDate: string
+  toDate: string
+  /** 一周小迟到或小早退满几次标「经常」。 */
+  frequentMinorCount: number
+  records: AttendanceLatenessRecordDto[]
+  /** 每人每周的次数，按整周算，不受所选日期切断。 */
+  weeks: AttendanceLatenessWeekDto[]
 }
 
 // ===== 店长创建加班（GET managed/overtime/shifts，POST managed/overtime/preview | / | /revoke）=====
@@ -151,6 +313,8 @@ export interface AttendanceOvertimePreviewDto {
   exceedsPunch: boolean
   /** 店长给自己创建又没有「审核本人申请」权限：保存后待审。 */
   requiresApproval: boolean
+  /** 这次加班会用掉早到、晚走，使已批准的补工时失效的分钟；0 = 不受影响。 */
+  makeupMinutesLost?: number
 }
 
 export interface AttendanceHoursDayDto {

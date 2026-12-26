@@ -348,6 +348,46 @@ namespace BlazorApp.Api.Controllers.React
             [FromBody] ReviewAttendanceApprovalDto request
         ) => Ok(await _service.RejectAsync(approvalGuid, request));
 
+        // 审核时修改计入工时 / 转病假：接口要审核权限，服务层再查「修改打卡」权限。
+        [HttpPost("approvals/{approvalGuid}/resolve/preview")]
+        [Authorize(Policy = Permissions.Attendance.Approval.ReviewManagedStore)]
+        public async Task<IActionResult> PreviewApprovalResolution(
+            string approvalGuid,
+            [FromBody] ResolveAttendanceApprovalDto request
+        ) => Ok(await _service.PreviewApprovalResolutionAsync(approvalGuid, request));
+
+        [HttpPost("approvals/{approvalGuid}/resolve")]
+        [Authorize(Policy = Permissions.Attendance.Approval.ReviewManagedStore)]
+        public async Task<IActionResult> ResolveApproval(
+            string approvalGuid,
+            [FromBody] ResolveAttendanceApprovalDto request
+        ) => Ok(await _service.ResolveApprovalAsync(approvalGuid, request));
+
+        [HttpPost("managed/work-time/restore")]
+        [Authorize(Policy = Permissions.Attendance.Approval.ReviewManagedStore)]
+        public async Task<IActionResult> RestoreManagedWorkTime([FromBody] RestoreAttendanceWorkTimeDto request) =>
+            Ok(await _service.RestoreManagedWorkTimeAsync(request));
+
+        [HttpGet("managed/lateness-records")]
+        [Authorize(Policy = Permissions.Attendance.Punch.ViewManagedStore)]
+        public async Task<IActionResult> GetManagedLatenessRecords([FromQuery] AttendanceLatenessQueryDto query) =>
+            Ok(await _service.GetManagedLatenessRecordsAsync(query));
+
+        [HttpGet("my/lateness-records")]
+        [Authorize(Policy = Permissions.Attendance.Punch.Self)]
+        public async Task<IActionResult> GetMyLatenessRecords([FromQuery] AttendanceLatenessQueryDto query) =>
+            Ok(await _service.GetMyLatenessRecordsAsync(query));
+
+        [HttpGet("managed/weekly-makeups")]
+        [Authorize(Policy = Permissions.Attendance.Punch.ViewManagedStore)]
+        public async Task<IActionResult> GetManagedWeeklyMakeups([FromQuery] AttendanceWeeklyMakeupQueryDto query) =>
+            Ok(await _service.GetManagedWeeklyMakeupsAsync(query));
+
+        [HttpGet("my/weekly-makeups")]
+        [Authorize(Policy = Permissions.Attendance.Punch.Self)]
+        public async Task<IActionResult> GetMyWeeklyMakeups([FromQuery] AttendanceWeeklyMakeupQueryDto query) =>
+            Ok(await _service.GetMyWeeklyMakeupsAsync(query));
+
         [HttpGet("holidays")]
         [Authorize(Policy = Permissions.Attendance.Holiday.ViewStore)]
         public async Task<IActionResult> GetHolidays([FromQuery] AttendanceStoreHolidayQueryDto query) =>

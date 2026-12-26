@@ -22,7 +22,6 @@ import {
   Spin,
   Tabs,
   Tag,
-  TimePicker,
   Typography,
   message,
 } from 'antd'
@@ -40,9 +39,7 @@ import {
   type AttendanceReviewView,
 } from '../../../services/attendancePayrollService'
 import {
-  createManagedAttendancePunchAdjustment,
   getAttendanceRecords,
-  previewManagedAttendancePunchAdjustment,
   getAttendanceApprovals,
 } from '../../../services/scheduleAttendanceService'
 import { useAuthStore } from '../../../store/auth'
@@ -67,12 +64,11 @@ import {
   buildDayPreviewFromRecord,
   paidHoursAfterOvertime,
   buildTimelineModel,
-  canRejectCategory,
+  canRejectItem,
   canReviewItem,
   canSelectForBatch,
   countByCategory,
   describeSubmittedTime,
-  findAutoClockOutPunchGuid,
   getReviewCategory,
   initialsOf,
   isSelfRequest,
@@ -83,6 +79,9 @@ import {
   type PendingOverview,
   type ReviewCategory,
 } from './reviewLogic'
+import WeeklyMakeupDetail from './WeeklyMakeupDetail'
+import WorkTimeResolveDetail from './WorkTimeResolveDetail'
+import { isWorkTimeApproval } from './workTimeResolveLogic'
 import './attendanceReview.css'
 
 registerPageMessages({ zh: messagesZh, en: messagesEn })
@@ -99,13 +98,14 @@ const CATEGORY_COLORS: Record<ReviewCategory | 'Other', string> = {
   PaidAnnual: 'geekblue',
   AnnualCashOut: 'green',
   PublicHolidayPay: 'gold',
+  WeeklyMakeup: 'lime',
   Other: 'default',
 }
 
 const timeOf = (value?: string) => (value ? dayjs(value).format('HH:mm') : '--')
 
 /** 需要看当天打卡的审批类型：详情里画时间线、推算批准后工时。 */
-const DAY_RECORD_SOURCES = new Set(['PunchAdjustment', 'MissingClockOut', 'Overtime', 'MealBreak', 'Punch'])
+const DAY_RECORD_SOURCES = new Set(['PunchAdjustment', 'MissingClockOut', 'NoShow', 'Overtime', 'MealBreak', 'Punch'])
 
 /** 嵌在排班考勤页时由外层统一提供的筛选：分店来自左侧分店列表，日期范围与「考勤记录」共用。 */
 export interface AttendanceReviewSharedFilters {
@@ -154,7 +154,6 @@ export default function AttendanceReviewPage({ embedded = false, shared }: Atten
   const [remark, setRemark] = useState('')
   const [overtimeMinutes, setOvertimeMinutes] = useState<number | null>(null)
   const [paidHours, setPaidHours] = useState<number | null>(null)
-  const [clockOutTime, setClockOutTime] = useState<Dayjs | null>(null)
   const [submitting, setSubmitting] = useState(false)
   const [batchRejectOpen, setBatchRejectOpen] = useState(false)
   const [batchRemark, setBatchRemark] = useState('')
@@ -241,7 +240,6 @@ export default function AttendanceReviewPage({ embedded = false, shared }: Atten
     setRemark('')
     setOvertimeMinutes(selected?.candidateOvertimeMinutes ?? null)
     setPaidHours(selected?.publicHolidayPay?.suggestedHours ?? null)
-    setClockOutTime(null)
   }, [selected?.approvalGuid])
 
   // 选中条目的当天考勤记录（排班、班段、工时）：后端审批不带当天详情，按员工 + 工作日取 records；
@@ -261,30 +259,31 @@ export default function AttendanceReviewPage({ embedded = false, shared }: Atten
     })
       .then((result) => {
         if (dayRecordRequestRef.current !== requestId) return
-        // 漏下班的 sourceGuid 就是排班 GUID；其它类型取当天该员工的排班
-        const record = result.items.find((item) => item.scheduleGuid === selected.sourceGuid) ?? result.items[0] ?? null
-        setDayRecord(record)
-        if (record && selected.sourceType === 'MissingClockOut') {
-          // 实际下班时间默认 = 排班结束
-          const end = record.endTime?.slice(0, 5)
-          if (end) setClockOutTime(dayjs(`2000-01-01T${end}`))
-        }
+        // 漏下班、缺勤的 sourceGuid 就是排班 GUID，打卡异常按那张卡找到所在的班；其它类型取当天该员工的排班。
+        // 一天可能有两个班：这三类找不到对应的班就不显示，免得把另一个班的打卡当成这条的。
+        const byShift = result.items.find((item) => item.scheduleGuid === selected.sourceGuid
+          || (selected.punch && item.workTime?.rawPunches.some((punch) => punch.punchGuid === selected.punch?.punchGuid)))
+        setDayRecord(byShift ?? (isWorkTimeApproval(selected) && result.items.length > 1 ? null : result.items[0] ?? null))
       })
       .catch(() => undefined)
   }, [access.canViewAttendancePunches, selected?.approvalGuid])
 
   const dayPreview: AttendanceApprovalDayPreviewDto | undefined = useMemo(() => (
     selected && dayRecord
-      ? buildDayPreviewFromRecord(dayRecord, selected, selected.sourceType === 'MissingClockOut' ? clockOutTime?.format('HH:mm') : undefined)
+      ? buildDayPreviewFromRecord(dayRecord, selected)
       : undefined
-  ), [clockOutTime, dayRecord, selected])
+  ), [dayRecord, selected])
 
   const categoryLabel = (value: ReviewCategory | 'Other') => t(`attendanceReview.category.${value}`)
   const tierLabel = (item: AttendanceApprovalDto) => {
+    if (item.makeupWeekStart) return undefined
     const tier = tierOfWorkDate(item.workDate)
     return tier && tier !== 'weekday' ? t(`attendanceReview.tier.${tier}`) : undefined
   }
   const workDateLabel = (item: AttendanceApprovalDto) => {
+    if (item.makeupWeekStart) {
+      return `${dayjs(item.makeupWeekStart).format('MM-DD')} ~ ${dayjs(item.makeupWeekStart).add(6, 'day').format('MM-DD')}`
+    }
     if (item.leave && item.leave.startDate !== item.leave.endDate) {
       return `${dayjs(item.leave.startDate).format('MM-DD')} ~ ${dayjs(item.leave.endDate).format('MM-DD')}`
     }
@@ -315,14 +314,34 @@ export default function AttendanceReviewPage({ embedded = false, shared }: Atten
     let main: ReactNode = item.detail ?? ''
     let sub: ReactNode = null
     const category = getReviewCategory(item)
+    const scheduleText = item.scheduleStartTime
+      ? t('attendanceReview.detail.scheduleRange', { start: item.scheduleStartTime, end: item.scheduleEndTime ?? '' })
+      : ''
     if (category === 'MissingClockOut') {
-      main = t('attendanceReview.summary.missingClockOut')
-      sub = t('attendanceReview.summary.missingClockOutSub')
+      main = item.lastClockInTime
+        ? t('attendanceReview.summary.missingClockOutLast', { time: item.lastClockInTime })
+        : t('attendanceReview.summary.missingClockOut')
+      sub = scheduleText
     } else if (category === 'NoShow') {
-      main = item.scheduleStartTime
-        ? t('attendanceReview.summary.noShow', { start: item.scheduleStartTime, end: item.scheduleEndTime ?? '' })
-        : t('attendanceReview.summary.noShowNoSchedule')
-      sub = t('attendanceReview.summary.noShowSub')
+      main = item.rejectedScanAtLocal
+        ? t('attendanceReview.summary.noShowRejectedScan', { time: timeOf(item.rejectedScanAtLocal) })
+        : t('attendanceReview.summary.noShow')
+      sub = scheduleText
+    } else if (category === 'Punch' && item.punch) {
+      const time = timeOf(item.punch.punchTimeLocal)
+      if (item.punch.mayHaveMissedClockIn) {
+        main = t('attendanceReview.summary.punchMayMissed', { time })
+        sub = t('attendanceReview.summary.pastHalf', { schedule: scheduleText })
+      } else {
+        if (item.punch.status === 'Late') main = t('attendanceReview.summary.punchLate', { time, minutes: item.punch.lateMinutes ?? 0 })
+        else if (item.punch.status === 'EarlyLeave') main = t('attendanceReview.summary.punchEarlyLeave', { time, minutes: item.punch.earlyLeaveMinutes ?? 0 })
+        else if (item.punch.status === 'NoSchedule') main = t('attendanceReview.summary.punchNoSchedule', { time })
+        else main = t('attendanceReview.summary.punchDuplicate', { time })
+        sub = scheduleText
+      }
+    } else if (category === 'WeeklyMakeup') {
+      main = t('attendanceReview.summary.weeklyMakeup', { minutes: item.makeupMinutes ?? 0 })
+      sub = t('attendanceReview.summary.weeklyMakeupSub')
     } else if (category === 'PunchAdjustment' && item.adjustment) {
       const punchLabel = t(`attendanceReview.punchType.${item.adjustment.punchType ?? 'ClockIn'}`)
       main = (
@@ -435,7 +454,7 @@ export default function AttendanceReviewPage({ embedded = false, shared }: Atten
       render: (_: unknown, item: AttendanceApprovalDto) => (
         <Space direction="vertical" size={2}>
           <Tag color={item.reviewStatus === 'Approved' ? 'green' : item.reviewStatus === 'Rejected' ? 'red' : 'orange'}>
-            {t(`attendanceReview.status.${item.reviewStatus}`)}
+            {item.resolution ? t(`attendanceReview.resolution.${item.resolution}`) : t(`attendanceReview.status.${item.reviewStatus}`)}
           </Tag>
           {item.reviewerName ? <span className="atr-muted atr-small">{item.reviewerName}</span> : null}
         </Space>
@@ -491,48 +510,8 @@ export default function AttendanceReviewPage({ embedded = false, shared }: Atten
     return payload
   }
 
-  /**
-   * 漏下班「填实际下班时间」：店长代员工补一张下班卡（改掉系统午夜自动下班卡；旧数据没有自动卡就新增），
-   * 先 preview 拿 previewRevision 再原样提交；后端补卡成功后自动把这条漏下班以「已批准」结案，不再单独调 approve。
-   */
-  const closeMissingClockOut = async (item: AttendanceApprovalDto) => {
-    const workDate = item.workDate?.slice(0, 10)
-    if (!clockOutTime || !workDate) {
-      message.warning(t('attendanceReview.validation.clockOutRequired'))
-      return
-    }
-    const payload = {
-      storeCode: item.storeCode,
-      userGuid: item.applicantUserGuid,
-      scheduleGuid: item.sourceGuid,
-      originalPunchGuid: dayRecord ? findAutoClockOutPunchGuid(dayRecord) : undefined,
-      punchType: 'ClockOut' as const,
-      requestedPunchTimeLocal: `${workDate}T${clockOutTime.format('HH:mm')}:00`,
-      reason: remark.trim() || t('attendanceReview.detail.missingClockOutReason'),
-    }
-    setSubmitting(true)
-    try {
-      const preview = await previewManagedAttendancePunchAdjustment(payload)
-      if (!preview.isValid || !preview.previewRevision) {
-        message.error(preview.validationMessage || t('attendanceReview.messages.reviewFailed'))
-        return
-      }
-      await createManagedAttendancePunchAdjustment({ ...payload, previewRevision: preview.previewRevision })
-      message.success(t('attendanceReview.messages.missingClockOutClosed'))
-      finishHandled([item.approvalGuid])
-    } catch (error) {
-      message.error(error instanceof Error ? error.message : t('attendanceReview.messages.reviewFailed'))
-    } finally {
-      setSubmitting(false)
-    }
-  }
-
   const handleReview = async (action: 'approve' | 'reject') => {
     if (!selected) return
-    if (action === 'approve' && selected.sourceType === 'MissingClockOut') {
-      await closeMissingClockOut(selected)
-      return
-    }
     const payload = buildPayload(selected, action)
     if (!payload) return
     setSubmitting(true)
@@ -555,8 +534,17 @@ export default function AttendanceReviewPage({ embedded = false, shared }: Atten
 
   /** 批量只对勾选的可批量条目逐条调用（后端没有批量接口），失败的留在列表里。 */
   const runBatch = async (action: 'approve' | 'reject', reviewRemark?: string) => {
-    const targets = checkedGuids.filter((guid) => batchableGuids.includes(guid))
-    if (!targets.length) return
+    const selectedGuids = checkedGuids.filter((guid) => batchableGuids.includes(guid))
+    // 有排班的打卡异常没有「拒绝」：批量拒绝时跳过，留在列表里逐条处理
+    const targets = action === 'approve' ? selectedGuids : selectedGuids.filter((guid) => {
+      const item = items.find((candidate) => candidate.approvalGuid === guid)
+      return item !== undefined && canRejectItem(item)
+    })
+    const skipped = selectedGuids.length - targets.length
+    if (!targets.length) {
+      if (skipped) message.warning(t('attendanceReview.messages.batchRejectSkipped', { count: skipped }))
+      return
+    }
     setSubmitting(true)
     const handled: string[] = []
     let failed = 0
@@ -572,6 +560,7 @@ export default function AttendanceReviewPage({ embedded = false, shared }: Atten
     if (handled.length) finishHandled(handled)
     if (failed) message.warning(t('attendanceReview.messages.batchPartial', { done: handled.length, failed }))
     else message.success(t('attendanceReview.messages.batchDone', { count: handled.length }))
+    if (skipped) message.warning(t('attendanceReview.messages.batchRejectSkipped', { count: skipped }))
   }
 
   // ===== 详情 =====
@@ -620,18 +609,15 @@ export default function AttendanceReviewPage({ embedded = false, shared }: Atten
   }
 
   const renderChanges = (item: AttendanceApprovalDto, preview: AttendanceApprovalDayPreviewDto | undefined) => {
-    const punchType = item.sourceType === 'MissingClockOut' ? 'ClockOut' : item.adjustment?.punchType ?? 'ClockIn'
+    if (item.sourceType !== 'PunchAdjustment' || !item.adjustment) return null
+    const punchType = item.adjustment.punchType ?? 'ClockIn'
     const replaced = preview?.replaced
-    const after = item.sourceType === 'MissingClockOut'
-      ? clockOutTime?.format('HH:mm') ?? '--'
-      : timeOf(item.adjustment?.requestedPunchTimeLocal)
-    if (item.sourceType !== 'PunchAdjustment' && item.sourceType !== 'MissingClockOut') return null
-    if (item.sourceType === 'PunchAdjustment' && !item.adjustment) return null
+    const after = timeOf(item.adjustment.requestedPunchTimeLocal)
     const before = replaced?.originalTime
       ? replaced.isSystemAutoClockOut
         ? t('attendanceReview.detail.autoTime', { time: replaced.originalTime })
         : replaced.originalTime
-      : item.adjustment?.originalPunchTimeLocal
+      : item.adjustment.originalPunchTimeLocal
         ? timeOf(item.adjustment.originalPunchTimeLocal)
         : t('attendanceReview.detail.none')
     const rows = [{
@@ -639,8 +625,8 @@ export default function AttendanceReviewPage({ embedded = false, shared }: Atten
       before,
       after,
     }]
-    // 改的是系统午夜自动下班卡：批准后同日漏下班自动结案
-    if (replaced?.isSystemAutoClockOut || item.sourceType === 'MissingClockOut') {
+    // 旧数据里改的是系统午夜自动下班卡：批准后同日漏下班自动结案
+    if (replaced?.isSystemAutoClockOut) {
       rows.push({
         label: t('attendanceReview.detail.sameDayMissingClockOut'),
         before: t('attendanceReview.detail.pendingState'),
@@ -660,7 +646,7 @@ export default function AttendanceReviewPage({ embedded = false, shared }: Atten
             ))}
           </tbody>
         </table>
-        {item.adjustment?.reason ? (
+        {item.adjustment.reason ? (
           <div className="atr-muted atr-small">{t('attendanceReview.detail.reason', { reason: item.adjustment.reason })}</div>
         ) : null}
       </section>
@@ -686,39 +672,6 @@ export default function AttendanceReviewPage({ embedded = false, shared }: Atten
             <span className="atr-muted">{t('attendanceReview.detail.overtimeHint', { minutes: item.candidateOvertimeMinutes ?? 0 })}</span>
           </Space>
           {item.isManagerCreated && item.reviewRemark ? <div className="atr-muted">{t('attendanceReview.detail.reason', { reason: item.reviewRemark })}</div> : null}
-        </section>
-      )
-    }
-    if (category === 'MissingClockOut') {
-      return (
-        <section className="atr-section">
-          <strong>{t('attendanceReview.detail.actualClockOut')}</strong>
-          <Space wrap>
-            <TimePicker
-              format="HH:mm"
-              minuteStep={1}
-              value={clockOutTime}
-              disabled={!editable || !access.canAdjustAttendancePunches}
-              onChange={setClockOutTime}
-            />
-            <span className="atr-muted">{t('attendanceReview.detail.actualClockOutHint')}</span>
-          </Space>
-          {!access.canAdjustAttendancePunches ? (
-            <Alert type="info" showIcon className="atr-inline-alert" message={t('attendanceReview.detail.adjustPermissionRequired')} />
-          ) : null}
-        </section>
-      )
-    }
-    if (category === 'NoShow') {
-      // 缺勤只能确认；纠错走工时统计里的补录打卡 / 补录带薪假，保存后这条会被系统自动取消。
-      return (
-        <section className="atr-section">
-          <strong>{t('attendanceReview.detail.noShow')}</strong>
-          {item.scheduleStartTime ? (
-            <div>{t('attendanceReview.detail.scheduleRange', { start: item.scheduleStartTime, end: item.scheduleEndTime ?? '' })}</div>
-          ) : null}
-          <div>{t('attendanceReview.detail.noShowRule')}</div>
-          <Alert type="info" showIcon className="atr-inline-alert" message={t('attendanceReview.detail.noShowFixHint')} />
         </section>
       )
     }
@@ -807,11 +760,11 @@ export default function AttendanceReviewPage({ embedded = false, shared }: Atten
         </section>
       )
     }
-    if (category === 'Punch' && item.detail) {
+    if (category === 'Punch' && item.punch) {
       return (
         <section className="atr-section">
           <strong>{t('attendanceReview.detail.exception')}</strong>
-          <div>{item.detail}</div>
+          <div>{t('attendanceReview.summary.punchNoSchedule', { time: timeOf(item.punch.punchTimeLocal) })}</div>
         </section>
       )
     }
@@ -875,6 +828,35 @@ export default function AttendanceReviewPage({ embedded = false, shared }: Atten
     const index = visibleItems.findIndex((item) => item.approvalGuid === selected.approvalGuid)
     const category = getReviewCategory(selected)
     const preview = dayPreview
+    const previousButton = (
+      <Button disabled={index <= 0} onClick={() => setSelectedGuid(visibleItems[index - 1]?.approvalGuid)}>{t('attendanceReview.actions.previous')}</Button>
+    )
+    const nextButton = (
+      <Button disabled={index < 0 || index >= visibleItems.length - 1} onClick={() => setSelectedGuid(visibleItems[index + 1]?.approvalGuid)}>
+        {t('attendanceReview.actions.next')}
+      </Button>
+    )
+    const lockedNotice = self && !canReviewOwn && selected.reviewStatus === 'Pending'
+      ? <Alert type="info" showIcon icon={<LockOutlined />} message={t('attendanceReview.selfLockedDetail')} />
+      : null
+    // 改计入工时、补工时有自己的表单和按钮；key 换了就重置表单
+    const detailProps = {
+      approval: selected,
+      editable,
+      canAdjust: access.canAdjustAttendancePunches,
+      lockedNotice,
+      previousButton,
+      nextButton,
+      onHandled: (guid: string) => finishHandled([guid]),
+      onReload: () => void load(),
+    }
+    const ownDetail = category === 'WeeklyMakeup'
+      ? <WeeklyMakeupDetail key={selected.approvalGuid} {...detailProps} />
+      : isWorkTimeApproval(selected)
+        ? <WorkTimeResolveDetail key={selected.approvalGuid} {...detailProps} record={dayRecord} />
+        : null
+    const scheduleStart = preview?.scheduleStart ?? selected.scheduleStartTime
+    const scheduleEnd = preview?.scheduleEnd ?? selected.scheduleEndTime
     return (
       <div className="atr-detail">
         <div className="atr-detail-head">
@@ -884,7 +866,7 @@ export default function AttendanceReviewPage({ embedded = false, shared }: Atten
             <div className="atr-muted">
               {workDateLabel(selected)}
               {tierLabel(selected) ? `（${tierLabel(selected)}）` : ''}
-              {preview?.scheduleStart ? ` · ${t('attendanceReview.detail.scheduleRange', { start: preview.scheduleStart, end: preview.scheduleEnd })}` : ''}
+              {scheduleStart && category !== 'WeeklyMakeup' ? ` · ${t('attendanceReview.detail.scheduleRange', { start: scheduleStart, end: scheduleEnd ?? '' })}` : ''}
             </div>
           </div>
           <Space direction="vertical" size={4} align="end">
@@ -894,10 +876,9 @@ export default function AttendanceReviewPage({ embedded = false, shared }: Atten
             {self && canReviewOwn && selected.reviewStatus === 'Pending' ? <Tag color="purple">{t('attendanceReview.selfReviewTag')}</Tag> : null}
           </Space>
         </div>
+        {ownDetail ?? (<>
         <div className="atr-detail-body">
-          {self && !canReviewOwn && selected.reviewStatus === 'Pending' ? (
-            <Alert type="info" showIcon icon={<LockOutlined />} message={t('attendanceReview.selfLockedDetail')} />
-          ) : null}
+          {lockedNotice}
           {renderTimeline(preview)}
           {renderChanges(selected, preview)}
           {renderTypeSpecific(selected, editable)}
@@ -929,37 +910,28 @@ export default function AttendanceReviewPage({ embedded = false, shared }: Atten
           )}
         </div>
         <div className="atr-detail-foot">
-          <Button disabled={index <= 0} onClick={() => setSelectedGuid(visibleItems[index - 1]?.approvalGuid)}>{t('attendanceReview.actions.previous')}</Button>
+          {previousButton}
           {selected.reviewStatus === 'Pending' ? (
             <Space>
-              {canRejectCategory(category) ? (
+              {canRejectItem(selected) ? (
                 <Button danger disabled={!editable} loading={submitting} onClick={() => void handleReview('reject')}>
                   {category === 'PublicHolidayPay'
                     ? t('attendanceReview.actions.notApplicable')
-                    : category === 'MissingClockOut'
-                      ? t('attendanceReview.actions.excludeSegment')
-                      : t('attendanceReview.actions.reject')}
+                    : t('attendanceReview.actions.reject')}
                 </Button>
               ) : null}
               <Button
                 type="primary"
-                disabled={!editable || (category === 'MissingClockOut' && !access.canAdjustAttendancePunches)}
+                disabled={!editable}
                 loading={submitting}
                 onClick={() => void handleReview('approve')}
               >
-                {category === 'MissingClockOut'
-                  ? t('attendanceReview.actions.closeMissingClockOut')
-                  : category === 'NoShow'
-                    ? t('attendanceReview.actions.confirmNoShow')
-                    : t('attendanceReview.actions.approveNext')}
+                {t('attendanceReview.actions.approveNext')}
               </Button>
             </Space>
-          ) : (
-            <Button disabled={index < 0 || index >= visibleItems.length - 1} onClick={() => setSelectedGuid(visibleItems[index + 1]?.approvalGuid)}>
-              {t('attendanceReview.actions.next')}
-            </Button>
-          )}
+          ) : nextButton}
         </div>
+        </>)}
       </div>
     )
   }
@@ -1057,7 +1029,7 @@ export default function AttendanceReviewPage({ embedded = false, shared }: Atten
         setCategory('all')
       }} />
 
-      <div className="atr-workbench">
+      <div className={`atr-workbench${selected?.sourceType === 'WeeklyMakeup' ? ' is-wide-detail' : ''}`}>
         <div className="atr-list">
           <div className="atr-filter-bar">
             <Space wrap size={8}>

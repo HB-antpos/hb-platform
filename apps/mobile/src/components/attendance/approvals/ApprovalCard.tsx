@@ -9,6 +9,7 @@ import {
 } from "@/modules/attendance/attendance-approval";
 import { toAttendanceDeviceLocalTime } from "@/modules/attendance/attendance-device-time";
 import { isPaidLeaveType } from "@/modules/attendance/leave-types";
+import { approvalActionHintKey, approvalResolutionTag, clockPart, weekEndOf } from "@/modules/attendance/work-time-review";
 import type { AttendanceApproval, AttendanceApprovalPayload } from "@/modules/attendance/types";
 import { useAppTranslation } from "@/shared/i18n/use-app-translation";
 import { HB_COLORS, HB_RADIUS, HB_SPACING } from "@/shared/theme/tokens";
@@ -16,7 +17,7 @@ import type { AttendanceStatusTone } from "../AdjustmentFormControls";
 import { PersonAvatar, SELF_REVIEW_TONE, TypeTag } from "./approval-ui";
 import { punchClock, punchMetaLine, punchReason } from "./punch-labels";
 
-export type ApprovalDetailKind = "overtime" | "missingClockOut" | "sickLeave" | "noShow";
+export type ApprovalDetailKind = "overtime" | "missingClockOut" | "sickLeave" | "noShow" | "weeklyMakeup";
 
 const TYPE_TONES: Record<string, AttendanceStatusTone> = {
   MissingClockOut: "danger",
@@ -26,17 +27,19 @@ const TYPE_TONES: Record<string, AttendanceStatusTone> = {
   MealBreak: "success",
   Leave: "accent",
   Punch: "neutral",
+  WeeklyMakeup: "accent",
   PublicHolidayPay: "warning",
 };
 
 const LEAVE_RANGE_PATTERN = /^\s*(\d{4}-\d{2}-\d{2})\s*-\s*(\d{4}-\d{2}-\d{2})(?:\s*·\s*(.+))?$/;
 
-/** 卡片需要进详情处理的类型：加班（选分钟）、漏下班（填时间）、带薪病假（看医嘱）、缺勤（看说明后确认）。 */
+/** 卡片需要进详情处理的类型：加班（选分钟）、漏下班（填时间）、带薪病假（看医嘱）、缺勤（三选一）、补工时（看每日明细）。 */
 export function resolveApprovalDetailKind(item: AttendanceApproval): ApprovalDetailKind | undefined {
   if (item.sourceType === "Overtime") return "overtime";
   if (item.sourceType === "MissingClockOut") return "missingClockOut";
-  // 缺勤只有「确认缺勤」一个动作，进详情先看清后果（按 0 工时计）再确认。
+  // 缺勤要在「确认缺勤 / 录入计入工时 / 转病假」里选一个，都在详情里做。
   if (item.sourceType === "NoShow") return "noShow";
+  if (item.sourceType === "WeeklyMakeup") return "weeklyMakeup";
   if (item.sourceType === "Leave" && (item.leave?.leaveType ?? item.title) === "PaidSick") return "sickLeave";
   return undefined;
 }
@@ -98,6 +101,7 @@ export function ApprovalCard({
     suggestedHolidayHours !== undefined ? String(Number(suggestedHolidayHours.toFixed(2))) : "",
   );
   const detailKind = resolveApprovalDetailKind(item);
+  const actionHintKey = approvalActionHintKey(item);
   const leaveType = item.leave?.leaveType ?? (item.sourceType === "Leave" ? item.title : undefined);
   const selfReview = isSelf && canReviewSelf;
   const canAct = !processed && canReview && (!isSelf || canReviewSelf);
@@ -148,21 +152,32 @@ export function ApprovalCard({
               ? t("approvals.board.missingClockOut.cardLine", { time: item.clockInTime.slice(0, 5) })
               : t("approvals.board.missingClockOut.cardLineNoTime")}
           </Text>
-          {!processed ? <Text variant="bodyMedium" style={styles.bodySecondary}>{t("approvals.board.missingClockOut.cardHint")}</Text> : null}
         </>
       );
     }
     if (item.sourceType === "NoShow") {
+      const rejectedScan = clockPart(item.rejectedScanAtLocal);
+      // 已处理的按结果写：录入了工时、转病假、不算缺勤，都不能再写成「已确认缺勤」。
+      const line = processed
+        ? item.resolution === "WorkTimeEdited" || item.resolution === "SickLeave" || item.resolution === "NotAbsent"
+          ? t(`approvals.board.noShow.processedLine.${item.resolution}`)
+          : t("approvals.board.noShow.confirmedLine")
+        : rejectedScan
+          ? t("approvals.board.noShow.rejectedScanLine", { time: rejectedScan })
+          : t("approvals.board.noShow.cardLine");
+      return <Text variant="bodyLarge" style={styles.bodyLine}>{line}</Text>;
+    }
+    if (item.sourceType === "WeeklyMakeup") {
       return (
         <>
           <Text variant="bodyLarge" style={styles.bodyLine}>
-            {processed
-              ? t("approvals.board.noShow.confirmedLine")
-              : scheduleText
-                ? t("approvals.board.noShow.cardLine", { schedule: scheduleText })
-                : t("approvals.board.noShow.cardLineNoSchedule")}
+            {t("weeklyMakeup.cardLine", { minutes: item.makeupMinutes ?? 0 })}
           </Text>
-          {!processed ? <Text variant="bodyMedium" style={styles.bodySecondary}>{t("approvals.board.noShow.cardHint")}</Text> : null}
+          {item.makeupWeekStart ? (
+            <Text variant="bodyMedium" style={styles.bodySecondary}>
+              {t("weeklyMakeup.weekRange", { from: item.makeupWeekStart.slice(5), to: weekEndOf(item.makeupWeekStart).slice(5) })}
+            </Text>
+          ) : null}
         </>
       );
     }
@@ -273,6 +288,11 @@ export function ApprovalCard({
             <TypeTag label={reason.label} tone={reason.tone} />
           </View>
           <Text variant="bodySmall" style={styles.bodySecondary}>{punchMetaLine(punch, t)}</Text>
+          {punch.mayHaveMissedClockIn && !processed ? (
+            <Text variant="bodyMedium" style={styles.warningText}>
+              {t("workTime.mayHaveMissedLine", { time: punchClock(punch.punchTimeLocal) ?? "--:--" })}
+            </Text>
+          ) : null}
           {coveredByIndex !== undefined && !processed ? (
             <Text variant="bodySmall" style={styles.linkedText}>
               {`↳ ${t("approvals.board.punchInfo.coveredBy", { index: coveredByIndex })}`}
@@ -341,14 +361,17 @@ export function ApprovalCard({
       );
     }
     if (!canReview) return null;
+    // 要录入时间或看明细的：整张卡可点，这里只写一行「能做什么」，不放一键按钮。
+    if (actionHintKey) {
+      return (
+        <View style={[styles.hintRow, grouped ? styles.groupedIndent : null]}>
+          <Text variant="labelLarge" style={styles.hintText}>{t(actionHintKey)}</Text>
+          <Icon source="chevron-right" size={20} color={HB_COLORS.action} />
+        </View>
+      );
+    }
     if (detailKind) {
-      const icon = detailKind === "missingClockOut"
-        ? "clock-edit-outline"
-        : detailKind === "sickLeave"
-          ? "file-image-outline"
-          : detailKind === "noShow"
-            ? "account-off-outline"
-            : "chart-timeline-variant";
+      const icon = detailKind === "sickLeave" ? "file-image-outline" : "chart-timeline-variant";
       return (
         <Button mode="contained" icon={icon} disabled={isBusy} style={grouped ? styles.groupedIndent : undefined} onPress={() => onOpenDetail(detailKind)}>
           {t(`approvals.board.openDetail.${detailKind}`)}
@@ -393,10 +416,12 @@ export function ApprovalCard({
 
   const opensDetail = Boolean(detailKind) && !processed && !(isSelf && !canReviewSelf);
   const opensPunch = !detailKind && item.sourceType === "Punch" && Boolean(item.punch) && Boolean(onOpenPunchDetail);
+  // 后端给了处理结果就写结果（已改计入工时、转病假…），没有才写「已批准 / 已拒绝」。
+  const resolution = approvalResolutionTag(item.resolution);
   const submittedOrResult = processed ? (
     <TypeTag
-      label={t(`approvals.board.result.${statusKey}`, item.status)}
-      tone={statusKey === "approved" ? "success" : statusKey === "rejected" ? "danger" : "neutral"}
+      label={resolution ? t(resolution.key) : t(`approvals.board.result.${statusKey}`, item.status)}
+      tone={resolution?.tone ?? (statusKey === "approved" ? "success" : statusKey === "rejected" ? "danger" : "neutral")}
     />
   ) : (
     <Text variant="bodySmall" style={styles.submitted}>{submittedLabel}</Text>
@@ -492,6 +517,16 @@ const styles = StyleSheet.create({
   },
   dangerText: { color: HB_COLORS.danger },
   header: { alignItems: "flex-start", flexDirection: "row", gap: HB_SPACING.sm },
+  hintRow: {
+    alignItems: "center",
+    borderTopColor: HB_COLORS.outlineMuted,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    flexDirection: "row",
+    justifyContent: "space-between",
+    minHeight: 40,
+    paddingTop: HB_SPACING.xs,
+  },
+  hintText: { color: HB_COLORS.action, flex: 1 },
   hoursInput: { marginTop: HB_SPACING.xxs, width: 160 },
   // 合并卡里的一条：外层卡片负责边框与头像，这里只留编号行、正文与按钮。
   groupedItem: { gap: HB_SPACING.xs, paddingVertical: HB_SPACING.sm },
@@ -532,4 +567,5 @@ const styles = StyleSheet.create({
   struck: { color: HB_COLORS.textSecondary, textDecorationLine: "line-through" },
   subLine: { color: HB_COLORS.textSecondary },
   submitted: { color: HB_COLORS.textSecondary, fontVariant: ["tabular-nums"] },
+  warningText: { color: HB_COLORS.warning },
 });

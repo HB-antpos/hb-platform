@@ -99,7 +99,7 @@ namespace BlazorApp.Api.Tests
         }
 
         [Fact]
-        public async Task 午夜自动下班_手动补录_都不发卡片()
+        public async Task 次日凌晨收尾_手动补录_都不发卡片()
         {
             await SeedPayrollStoreAsync();
             var probe = UseChatPunchCardProbe();
@@ -108,7 +108,7 @@ namespace BlazorApp.Api.Tests
             await SeedScheduleAsync("card-auto", "BRI", "staff-user", CardDate, "Active");
             await _db.Insertable(CreateStoredPunchForSchedule("card-auto-in", "card-auto", "BRI", "staff-user", "ClockIn", CardDate.AddHours(9))).ExecuteCommandAsync();
             SetStoreLocalNow(CardDate.AddDays(1).AddMinutes(30));
-            Assert.Equal(1, await Manager().RunMidnightAutoClockOutAsync());
+            Assert.Equal(1, await Manager().RunDayCloseReconcileAsync());
 
             Assert.Empty(probe.Cards);
         }

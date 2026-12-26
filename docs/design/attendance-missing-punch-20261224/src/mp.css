@@ -1,0 +1,33 @@
+/* 漏打卡处理：网页与 App 设计图共用 */
+.ch{display:flex;flex-direction:column;gap:8px}
+.op{border:1px solid var(--line2);border-radius:9px;padding:10px 12px;font-size:13px;line-height:1.55;background:#fff}
+.op.on{border:2px solid var(--action);background:var(--accbg)}
+.op.no{background:var(--muted);color:var(--t2)}
+.op h4{font-size:14px;display:flex;align-items:center;gap:8px;font-weight:700}
+.op h4:before{content:"";box-sizing:border-box;width:15px;height:15px;border-radius:50%;border:1.5px solid var(--t3);background:#fff;flex:none}
+.op.on h4:before{border:5px solid var(--action)}
+.op.no h4:before{background:var(--line2)}
+.tt{display:flex;gap:8px;margin-top:9px}.tt>div{flex:1}
+.tt .inp{margin-top:3px;font-size:17px;font-weight:700;display:flex;justify-content:space-between;align-items:center;padding:7px 11px;color:var(--t1)}
+.tt .inp i{color:var(--t3);font-size:16px}
+.x{background:repeating-linear-gradient(135deg,#FDA29B 0 4px,#FEF3F2 4px 8px)}
+.n{border:1.5px dashed var(--ok);background:var(--okbg)}
+.bad{background:var(--badbg);color:var(--bad);border-radius:8px;padding:9px 11px;font-size:13px;line-height:1.55}
+/* 原始打卡（只读） / 计入工时（可改） 对照 */
+.cmp{border:1px solid var(--line2);border-radius:9px;overflow:hidden;font-size:13px;background:#fff}
+.cmp .r{display:grid;grid-template-columns:1fr 1.12fr}
+.cmp .r>div{padding:9px 11px;display:flex;align-items:center;gap:6px;font-variant-numeric:tabular-nums}
+.cmp .r>div:first-child{background:var(--muted);color:var(--t2);border-right:1px solid var(--line2)}
+.cmp .r+.r{border-top:1px solid var(--line2)}
+.cmp .hd>div{font-size:12.5px;font-weight:700;padding:7px 11px}
+.cmp .hd>div:first-child{color:var(--t2)}
+.cmp em{font-style:normal;color:var(--bad);font-weight:700}
+.f{border:1px solid var(--line2);border-radius:6px;padding:4px 8px;font-weight:600;color:var(--t1);background:#fff}
+.f.c{border:1.5px solid var(--action);background:var(--accbg);color:var(--action);font-weight:700}
+/* 补工时：缺的 / 多做的 / 计入 三行对照 */
+.mk{border:1px solid var(--line2);border-radius:8px;background:#fff;margin-top:9px;font-size:13px}
+.mk>div{display:flex;justify-content:space-between;padding:7px 11px;font-variant-numeric:tabular-nums}
+.mk>div+div{border-top:1px solid var(--line2)}
+.mk .g{color:var(--ok);background:var(--okbg);border-radius:0 0 8px 8px}
+.mk .d{color:var(--bad)}
+.mu{background:#A6F4C5;border:1px solid var(--ok)}.ot{background:#D9D6FE;border:1px solid #7A5AF8}

@@ -101,6 +101,10 @@ namespace BlazorApp.Shared.DTOs
         /// 未批准的加班、排班外的早到晚走都不计；审核台用它显示「计薪工时（现在）」，并据此推算批准加班后的值。
         /// </summary>
         public int PayrollPaidMinutes { get; set; }
+        /// <summary>已批准的整周补工时分到这一天的分钟；已含在 PayrollPaidMinutes 里。</summary>
+        public int MakeupMinutes { get; set; }
+        /// <summary>员工原始打卡、店长改过的时间和原因；Segments 是计入工时口径。</summary>
+        public AttendanceWorkTimeTraceDto WorkTime { get; set; } = new();
         /// <summary>用餐状态（休息横幅、计时、下班前确认）；仅「我的今日」接口且排班有用餐时返回。</summary>
         public AttendanceMealStateDto? Meal { get; set; }
         /// <summary>只读合规提醒；存在提醒时排班仍可保存和发布。</summary>
@@ -310,6 +314,8 @@ namespace BlazorApp.Shared.DTOs
         public string? AdjustmentGuid { get; set; }
         /// <summary>系统在门店时区 00:00 补的自动下班卡；它闭合的班段不计薪，等店长填实际下班时间。</summary>
         public bool IsSystemAutoClockOut { get; set; }
+        /// <summary>true：店长改过的计入工时，不是员工打的卡（PunchGuid 是修改记录的编号）。</summary>
+        public bool IsWorkTimeOnly { get; set; }
         public int? EarlyArrivalMinutes { get; set; }
         public int? LateMinutes { get; set; }
         public int? EarlyLeaveMinutes { get; set; }
@@ -488,6 +494,22 @@ namespace BlazorApp.Shared.DTOs
         public AttendanceApprovalPublicHolidayPayDto? PublicHolidayPay { get; set; }
         /// <summary>SourceType = Punch 时被审核的那次打卡：时间、异常原因与分钟数、打卡方式、设备与定位精度。</summary>
         public AttendanceApprovalPunchDto? Punch { get; set; }
+        /// <summary>SourceType = MissingClockOut：员工最后一次扫的上班卡，门店本地 HH:mm。</summary>
+        public string? LastClockInTime { get; set; }
+        /// <summary>SourceType = NoShow：FullTime / PartTime / Casual，没填为 null。只有全职、兼职能转病假。</summary>
+        public string? EmploymentType { get; set; }
+        /// <summary>SourceType = NoShow：下班时间过后才第一次扫码的时间。那次扫码不收卡，只作参考。</summary>
+        public DateTime? RejectedScanAtUtc { get; set; }
+        /// <summary>同上，门店本地时间。</summary>
+        public DateTime? RejectedScanAtLocal { get; set; }
+        /// <summary>SourceType = WeeklyMakeup：补的是哪一周（周一）、补多少分钟。</summary>
+        public DateTime? MakeupWeekStart { get; set; }
+        public int? MakeupMinutes { get; set; }
+        /// <summary>
+        /// 处理结果：ByPunch 按打卡计算 / WorkTimeEdited 改了计入工时 / SegmentExcluded 这段不计工时 /
+        /// NoShowConfirmed 确认缺勤 / SickLeave 转病假 / MakeupApproved 批准补工时 / MakeupDeclined 不补；其他类型或未处理为 null。
+        /// </summary>
+        public string? Resolution { get; set; }
         /// <summary>当天排班窗口（门店本地 HH:mm）：打卡异常 / 补卡 / 加班 / 漏下班能关联到排班时填。</summary>
         public string? ScheduleStartTime { get; set; }
         public string? ScheduleEndTime { get; set; }
@@ -505,6 +527,8 @@ namespace BlazorApp.Shared.DTOs
         public int? LateMinutes { get; set; }
         /// <summary>EarlyLeave：比排班结束早几分钟。</summary>
         public int? EarlyLeaveMinutes { get; set; }
+        /// <summary>Late 且第一次扫码已过班次中点：可能漏打了上班卡，提醒店长核实。</summary>
+        public bool MayHaveMissedClockIn { get; set; }
         /// <summary>打卡方式：PosQr（员工手机扫收银台考勤码）/ ManualAdjustment / SystemAutoClockOut 等。</summary>
         public string Source { get; set; } = string.Empty;
         /// <summary>扫的是哪台收银设备的考勤码。</summary>

@@ -689,13 +689,11 @@ namespace BlazorApp.Api.Services.React
                 )
                 .WhereIF(snapshotStoreCodes.Count > 0, item => snapshotStoreCodes.Contains(item.StoreCode))
                 .ToListAsync();
-            var punches = await _db.Queryable<AttendancePunch>()
-                .Where(item => !item.IsDeleted
-                    && item.UserGuid == userGuid
-                    && item.WorkDate >= today
-                    && item.WorkDate < tomorrow)
-                .WhereIF(snapshotStoreCodes.Count > 0, item => snapshotStoreCodes.Contains(item.StoreCode))
-                .ToListAsync();
+            // 快照为空（没有关联分店）时不限分店，与排班查询同口径。
+            var punches = (await LoadWorkTimePunchesAsync(
+                    _db, new[] { userGuid }, snapshotStoreCodes, today, tomorrow))
+                .OrderBy(item => item.PunchTimeUtc)
+                .ToList();
 
             var allScheduleDtos = schedules.Select(item => ToDto(item, userGuid)).ToList();
             var punchDtos = punches.Select(item => ToDto(item)).ToList();
@@ -1128,13 +1126,9 @@ namespace BlazorApp.Api.Services.React
                 scheduleSegmentLimit,
                 settings,
                 rules);
-            var sameDayUserPunches = await _db.Queryable<AttendancePunch>()
-                .Where(item =>
-                    !item.IsDeleted
-                    && item.UserGuid == userGuid
-                    && item.WorkDate >= workDate
-                    && item.WorkDate < workDate.AddDays(1))
-                .ToListAsync();
+            // 上班还是下班按计入工时口径判断：店长已经录过这一段，就不能再收一张同样的卡。
+            var sameDayUserPunches = await LoadWorkTimePunchesAsync(
+                _db, new[] { userGuid }, null, workDate, workDate.AddDays(1));
             var adjacentBusinessDayPunches = await GetAdjacentBusinessDayPunchesAsync(
                 userGuid,
                 workDate);
@@ -1151,6 +1145,23 @@ namespace BlazorApp.Api.Services.React
                 // 无排班：按「最后一张有效卡」判断上班 / 下班——最后一张是上班卡（还没下班）这次就是下班，否则是新的一段上班。
                 // 上限只拦「新开一段」；还没下班的那一段任何时候都允许下班，不会被上限卡住下不了班。
                 punchType = ResolveUnscheduledNextPunchType(todayPunches);
+                var endedSchedule = punchType == "ClockIn"
+                    ? await FindEndedShiftWithoutPunchAsync(
+                        storeCode, userGuid, workDate, punchLocal, todayPunches, settings)
+                    : null;
+                if (endedSchedule != null)
+                {
+                    // 下班时间已过才第一次扫码：不收卡，当场按缺勤生成审核卡。前面挂回打卡的改动也要一起提交，不能回滚。
+                    foreach (var adoptedScheduleGuid in adoptedScheduleGuids)
+                    {
+                        await ReconcileDerivedApprovalsForScheduleAsync(adoptedScheduleGuid);
+                    }
+                    await RegisterRejectedScanAsync(endedSchedule, punchUtc);
+                    await _db.Ado.CommitTranAsync();
+                    return ApiResponse<AttendancePunchDto>.Error(
+                        $"今天 {endedSchedule.StartTime:hh\\:mm}–{endedSchedule.EndTime:hh\\:mm} 的班已经结束，不能再打卡；已通知店长处理",
+                        ShiftEndedErrorCode);
+                }
                 if (punchType == "ClockIn"
                     && CountEffectiveStoreSegments(todayPunches) >= scheduleSegmentLimit)
                 {
@@ -1228,12 +1239,16 @@ namespace BlazorApp.Api.Services.React
                 return ApiResponse<AttendancePunchDto>.Error("当前没有排班，无法打卡", "NO_SCHEDULE");
             }
 
-            var latestPunch = todayPunches
+            // 并发判断只数员工真正打的卡：进锁前后张数的口径必须一致，店长录的时间不算。
+            var scannedPunches = todayPunches
+                .Where(item => !IsWorkTimePunch(item.PunchGuid, item.AdjustmentGuid))
+                .ToList();
+            var latestPunch = scannedPunches
                 .OrderByDescending(item => item.PunchTimeUtc)
                 .FirstOrDefault();
             if (latestPunch != null
                 && latestPunch.QrTokenId != tokenId
-                && todayPunches.Count > observedPunchCount)
+                && scannedPunches.Count > observedPunchCount)
             {
                 await _db.Ado.RollbackTranAsync();
                 return ApiResponse<AttendancePunchDto>.Error(
@@ -1276,7 +1291,7 @@ namespace BlazorApp.Api.Services.React
             {
                 await _db.Ado.RollbackTranAsync();
                 return ApiResponse<AttendancePunchDto>.Error(
-                    "该下班卡会与其他分店的已完成班段重叠，请通过补卡修正漏打记录",
+                    "该下班卡会与其他分店的已完成班段重叠，请联系店长录入漏打的时间",
                     "CROSS_STORE_PUNCH_OVERLAP");
             }
 
@@ -1297,7 +1312,7 @@ namespace BlazorApp.Api.Services.React
                 // 打卡恢复漏下班、覆盖早退边界等状态时，派生审批必须在本次员工锁内同步撤销或更新。
                 await ReconcileOvertimeApprovalAsync(schedule, updatedSession);
                 await ReconcileFinalPunchApprovalsAsync(schedule, updatedSession, settings);
-                await ReconcileMissingClockOutApprovalAsync(schedule, updatedSession);
+                await ReconcileMissingClockOutApprovalAsync(schedule, updatedSession, punchLocal);
             }
             // 刚挂回了打卡、但这次扫码没落在其上的排班：同样要在本次员工锁内对账（取消已过时的「未排班」待审等）。
             foreach (var adoptedScheduleGuid in adoptedScheduleGuids.Where(item =>
@@ -1682,7 +1697,7 @@ namespace BlazorApp.Api.Services.React
             if (string.IsNullOrWhiteSpace(request.PreviewRevision))
             {
                 return ApiResponse<AttendancePunchAdjustmentDto>.Error(
-                    "补卡预览已失效，请刷新后重新提交",
+                    "打卡或排班刚刚有变化，请重新预览后再提交",
                     "ADJUSTMENT_PREVIEW_STALE");
             }
 
@@ -1719,7 +1734,7 @@ namespace BlazorApp.Api.Services.React
                 {
                     await _db.Ado.RollbackTranAsync();
                     return ApiResponse<AttendancePunchAdjustmentDto>.Error(
-                        "补卡预览已失效，请刷新后重新提交",
+                        "打卡或排班刚刚有变化，请重新预览后再提交",
                         "ADJUSTMENT_PREVIEW_STALE");
                 }
                 context = lockedContext;
@@ -1729,9 +1744,8 @@ namespace BlazorApp.Api.Services.React
                     StoreCode = request.StoreCode.Trim(),
                     UserGuid = userGuid,
                     ScheduleGuid = context.Schedule!.ScheduleGuid,
-                    OriginalPunchGuid = string.IsNullOrWhiteSpace(request.OriginalPunchGuid)
-                        ? null
-                        : request.OriginalPunchGuid.Trim(),
+                    // 改过的时间点先记虚拟卡：生效时再换成最初那张原卡，避开「一张原卡一条修改」的唯一索引。
+                    OriginalPunchGuid = context.OriginalPunchGuid,
                     PunchType = NormalizePunchType(request.PunchType),
                     RequestedPunchTimeLocal = context.ProposedPunch!.PunchTimeLocal,
                     RequestedPunchTimeUtc = context.ProposedPunch!.PunchTimeUtc,
@@ -1749,9 +1763,7 @@ namespace BlazorApp.Api.Services.React
                 await _db.Insertable(adjustment).ExecuteCommandAsync();
                 if (context.Preview!.WouldAutoApprove)
                 {
-                    var appliedPunch = await ApplyPunchAdjustmentAsync(adjustment, context.ProposedPunch!);
-                    adjustment.AppliedPunchGuid = appliedPunch.PunchGuid;
-                    await _db.Updateable(adjustment).ExecuteCommandAsync();
+                    await ApplyWorkTimeAdjustmentAsync(adjustment, context.Schedule!.WorkDate, ManualAdjustmentPunchSource);
                     await ReconcileDerivedApprovalsForScheduleAsync(context.Schedule!.ScheduleGuid);
                 }
                 else
@@ -1769,7 +1781,7 @@ namespace BlazorApp.Api.Services.React
             {
                 await _db.Ado.RollbackTranAsync();
                 return ApiResponse<AttendancePunchAdjustmentDto>.Error(
-                    "同一原打卡记录已有待审或已生效补卡",
+                    "这张卡已有待审或已生效的修改",
                     "ADJUSTMENT_ALREADY_EXISTS");
             }
             catch
@@ -1792,7 +1804,7 @@ namespace BlazorApp.Api.Services.React
 
             return ApiResponse<AttendancePunchAdjustmentDto>.OK(
                 ToDto(adjustment!),
-                adjustment!.Status == "Applied" ? "补卡已直接生效" : "补卡申请已提交");
+                adjustment!.Status == "Applied" ? "计入工时已修改" : "改工时申请已提交");
         }
 
         public async Task<ApiResponse<AttendanceQrResolveDto>> ResolveAttendanceQrAsync(
@@ -2326,6 +2338,21 @@ namespace BlazorApp.Api.Services.React
                 .WhereIF(!string.IsNullOrWhiteSpace(query.Status), item => item.Status == query.Status!.Trim())
                 .OrderByDescending(item => item.PunchTimeUtc)
                 .ToListAsync();
+            // 店长改过的计入工时也列出来（IsWorkTimeOnly = true），页面和员工打的卡分开显示；它没有异常状态。
+            if (string.IsNullOrWhiteSpace(query.Status) || query.Status.Trim() == "Normal")
+            {
+                var workTimeRows = await _db.Queryable<AttendancePunchAdjustment>()
+                    .Where(item => !item.IsDeleted && item.IsWorkTimeOnly && item.Status == AdjustmentStatusApplied)
+                    .WhereIF(!string.IsNullOrWhiteSpace(query.StoreCode), item => item.StoreCode == query.StoreCode!.Trim())
+                    .WhereIF(string.IsNullOrWhiteSpace(query.StoreCode) && storeAccess.StoreCodes.Count > 0, item => storeAccess.StoreCodes.Contains(item.StoreCode))
+                    .WhereIF(!string.IsNullOrWhiteSpace(query.UserGuid), item => item.UserGuid == query.UserGuid!.Trim())
+                    .WhereIF(query.FromDate.HasValue, item => item.WorkDate >= query.FromDate!.Value.Date)
+                    .WhereIF(query.ToDate.HasValue, item => item.WorkDate <= query.ToDate!.Value.Date)
+                    .ToListAsync();
+                rows = rows.Concat(workTimeRows.Select(ToWorkTimePunch))
+                    .OrderByDescending(item => item.PunchTimeUtc)
+                    .ToList();
+            }
             var result = rows.Select(item => ToDto(item)).ToList();
             await PopulatePunchEmployeeNamesAsync(result);
             try
@@ -2481,6 +2508,9 @@ namespace BlazorApp.Api.Services.React
                 }
 
                 await ReconcileDerivedApprovalsUnderEmployeeLocksAsync(schedules);
+                var utcToday = nowUtc.Date;
+                await ReconcileWeeklyMakeupsForStoresAsync(
+                    storeCodes, utcToday.AddDays(-(PendingReviewReconcileDays - 1)), utcToday);
             }
             catch (Exception exception)
             {
@@ -2884,7 +2914,7 @@ namespace BlazorApp.Api.Services.React
                 if (adjustment == null)
                 {
                     return ApiResponse<AttendanceApprovalDto>.Error(
-                        "补卡申请不存在",
+                        "改工时申请不存在",
                         "ADJUSTMENT_NOT_FOUND");
                 }
             }
@@ -2895,7 +2925,7 @@ namespace BlazorApp.Api.Services.React
             var reviewedAt = _timeProvider.GetUtcNow().UtcDateTime;
             var updatedBy = _currentUserService.GetCurrentUsername();
             // 请假也进员工锁：与员工撤销请假（CancelMyLeaveRequestAsync）互斥。
-            var mutationResource = model.SourceType is "Punch" or "MissingClockOut" or "Overtime" or "PunchAdjustment" or "MealBreak" or "Leave" or NoShowSourceType
+            var mutationResource = model.SourceType is "Punch" or "MissingClockOut" or "Overtime" or "PunchAdjustment" or "MealBreak" or "Leave" or NoShowSourceType or WeeklyMakeupSourceType
                 ? AttendanceDailyMutationLock.BuildResource(
                     model.ApplicantUserGuid,
                     model.StoreCode,
@@ -2928,8 +2958,11 @@ namespace BlazorApp.Api.Services.React
                     var sourcePunch = await _db.Queryable<AttendancePunch>().FirstAsync(item =>
                         !item.IsDeleted && item.PunchGuid == model.SourceGuid);
                     var sourceWasSuperseded = sourcePunch != null
-                        && await _db.Queryable<AttendancePunch>().AnyAsync(item =>
-                            !item.IsDeleted && item.SupersedesPunchGuid == sourcePunch.PunchGuid);
+                        && (await _db.Queryable<AttendancePunch>().AnyAsync(item =>
+                                !item.IsDeleted && item.SupersedesPunchGuid == sourcePunch.PunchGuid)
+                            || await _db.Queryable<AttendancePunchAdjustment>().AnyAsync(item =>
+                                !item.IsDeleted && item.IsWorkTimeOnly && item.Status == AdjustmentStatusApplied
+                                && item.OriginalPunchGuid == sourcePunch.PunchGuid));
                     var settings = await GetOrCreateSettingsModelAsync();
                     if (sourcePunch != null && !sourceWasSuperseded
                         && string.IsNullOrWhiteSpace(sourcePunch.ScheduleGuid))
@@ -3011,12 +3044,12 @@ namespace BlazorApp.Api.Services.React
                 }
                 if (model.SourceType == NoShowSourceType)
                 {
-                    // 缺勤是事实确认：只能「确认缺勤」，没有驳回语义（要更正就补录打卡或补录带薪假，待审会自动取消）。
+                    // 这个接口只能「确认缺勤」；录入计入工时、转病假走 ResolveApprovalAsync，由它自己结案。
                     if (reviewStatus != "Approved")
                     {
                         await _db.Ado.RollbackTranAsync();
                         return ApiResponse<AttendanceApprovalDto>.Error(
-                            "缺勤待审不能驳回；员工其实来上班了请补录打卡，请假了请补录带薪假",
+                            "缺勤待审不能驳回；员工其实来上班了请录入计入工时，生病了请转病假",
                             "NO_SHOW_REJECT_NOT_ALLOWED");
                     }
                     var noShowSchedule = await _db.Queryable<AttendanceSchedule>().FirstAsync(item =>
@@ -3040,12 +3073,12 @@ namespace BlazorApp.Api.Services.React
                     {
                         await CancelPendingApprovalAsync(
                             model.ApprovalGuid,
-                            "补卡申请已失效，待审记录已自动取消");
+                            "改工时申请已失效，待审记录已自动取消");
                         await _db.Ado.CommitTranAsync();
                         // 事务已提交：审批已被系统取消，审批人手里的待办通知失效（撤回不会抛异常）。
                         await RevokeApprovalSubmittedNotificationsAsync(new[] { model.ApprovalGuid });
                         return ApiResponse<AttendanceApprovalDto>.Error(
-                            "补卡申请已失效，不能批准",
+                            "改工时申请已失效，不能批准",
                             "ADJUSTMENT_NOT_FOUND");
                     }
                 }
@@ -3099,7 +3132,7 @@ namespace BlazorApp.Api.Services.React
                         {
                             await _db.Ado.RollbackTranAsync();
                             return ApiResponse<AttendanceApprovalDto>.Error(
-                                "班次还没有完整的上下班打卡，请先补卡",
+                                "班次还没有完整的上下班时间，请先录入计入工时",
                                 "OVERTIME_SHIFT_INCOMPLETE");
                         }
                         var overtimeRows = await _db.Queryable<AttendanceApproval>()
@@ -3127,6 +3160,17 @@ namespace BlazorApp.Api.Services.React
                     }
                     // 备注列里已经存着申请原因，审核备注追加在后面，不能把原因盖掉。
                     reviewRemark = AppendOvertimeRemark(model.ReviewRemark, reviewRemark);
+                }
+                if (model.SourceType == WeeklyMakeupSourceType && reviewStatus == "Approved")
+                {
+                    // 锁内重新合计：这一周的打卡、加班刚被别人改过时，不能按旧数字批准。
+                    var makeupError = await ValidateWeeklyMakeupApprovalAsync(model);
+                    if (makeupError != null)
+                    {
+                        // 卡上的分钟可能已更新为最新合计，提交后让店长看到新数字再决定。
+                        await _db.Ado.CommitTranAsync();
+                        return makeupError;
+                    }
                 }
                 if (model.SourceType == "MealBreak")
                 {
@@ -3209,14 +3253,8 @@ namespace BlazorApp.Api.Services.React
                     }
                 }
 
-                if (model.SourceType == "Punch")
-                {
-                    await _db.Updateable<AttendancePunch>()
-                        .SetColumns(item => item.Status == reviewStatus)
-                        .Where(item => item.PunchGuid == model.SourceGuid)
-                        .ExecuteCommandAsync();
-                }
-                else if (model.SourceType == "Leave")
+                // 打卡异常的处理结果只记在审核卡上：原始打卡只读，审核不改它的状态。
+                if (model.SourceType == "Leave")
                 {
                     await _db.Updateable<AttendanceLeaveRequest>()
                         .SetColumns(item => item.Status == reviewStatus)
@@ -3263,16 +3301,25 @@ namespace BlazorApp.Api.Services.React
                     adjustment.ReviewedAt = reviewedAt;
                     if (reviewStatus == "Approved")
                     {
-                        var punch = await ApplyPunchAdjustmentAsync(
+                        await ApplyWorkTimeAdjustmentAsync(
                             adjustment,
-                            application!.ProposedPunch);
-                        adjustment.AppliedPunchGuid = punch.PunchGuid;
+                            application!.Schedule!.WorkDate,
+                            ManualAdjustmentPunchSource);
                     }
-                    await _db.Updateable(adjustment).ExecuteCommandAsync();
+                    else
+                    {
+                        await _db.Updateable(adjustment).ExecuteCommandAsync();
+                    }
                     if (reviewStatus == "Approved" && adjustment.ScheduleGuid != null)
                     {
                         await ReconcileOvertimeForScheduleAsync(adjustment.ScheduleGuid);
                     }
+                }
+                if (overtimeSchedule != null && reviewStatus == "Approved")
+                {
+                    // 刚批准的加班会占用早到、晚走的时间，已批准的补工时可能因此不够。
+                    await ReconcileWeeklyMakeupAsync(
+                        overtimeSchedule.UserGuid, overtimeSchedule.StoreCode, GetWeekStart(overtimeSchedule.WorkDate));
                 }
                 await _db.Ado.CommitTranAsync();
                 model.ReviewStatus = reviewStatus;
@@ -3288,7 +3335,7 @@ namespace BlazorApp.Api.Services.React
             {
                 await _db.Ado.RollbackTranAsync();
                 return ApiResponse<AttendanceApprovalDto>.Error(
-                    "补卡记录已被其他请求处理",
+                    "改工时申请已被其他人处理",
                     "ADJUSTMENT_CONFLICT");
             }
             catch
@@ -3459,6 +3506,15 @@ namespace BlazorApp.Api.Services.React
             await CancelPendingApprovalsAsync("Overtime", scheduleGuid, reason);
             await CancelPendingApprovalsAsync("MissingClockOut", scheduleGuid, reason);
             await CancelPendingApprovalsAsync(NoShowSourceType, scheduleGuid, reason);
+            if (invalidateManagerOvertime)
+            {
+                // 整个班被删除：这一周的缺和多都会变，已批准的补工时要重新合计。
+                var removed = await _db.Queryable<AttendanceSchedule>().FirstAsync(item => item.ScheduleGuid == scheduleGuid);
+                if (removed != null)
+                {
+                    await ReconcileWeeklyMakeupAsync(removed.UserGuid, removed.StoreCode, GetWeekStart(removed.WorkDate));
+                }
+            }
             var adjustmentGuids = await CancelPendingAdjustmentsForScheduleAsync(scheduleGuid, reason);
             var mealClaimGuids = await CancelMealClaimsForScheduleAsync(scheduleGuid, reason);
             return new CancelledScheduleSources(mealClaimGuids, adjustmentGuids);
@@ -3537,19 +3593,20 @@ namespace BlazorApp.Api.Services.React
             var session = await BuildWorkSessionAsync(schedule);
             await ReconcileOvertimeApprovalAsync(schedule, session);
             var settings = await GetOrCreateSettingsModelAsync();
+            var timeZone = await ResolveStoreTimeZoneAsync(schedule.StoreCode, null);
+            var nowLocal = ConvertUtcToStoreLocal(_timeProvider.GetUtcNow().UtcDateTime, timeZone);
             await ReconcileFinalPunchApprovalsAsync(schedule, session, settings);
-            await ReconcileMissingClockOutApprovalAsync(schedule, session);
+            await ReconcileMissingClockOutApprovalAsync(schedule, session, nowLocal);
             if (schedule.Status == "Active")
             {
                 // 补卡 / 手动补录打卡后这里会看到打卡，缺勤待审随之自动取消。
-                var hasSchedulePunches = await _db.Queryable<AttendancePunch>().AnyAsync(item =>
-                    !item.IsDeleted && item.ScheduleGuid == scheduleGuid);
-                var timeZone = await ResolveStoreTimeZoneAsync(schedule.StoreCode, null);
-                await ReconcileNoShowApprovalAsync(
-                    schedule,
-                    hasSchedulePunches,
-                    settings,
-                    ConvertUtcToStoreLocal(_timeProvider.GetUtcNow().UtcDateTime, timeZone));
+                var workTimePunches = await LoadWorkTimePunchesAsync(_db, new[] { scheduleGuid });
+                await ReconcileNoShowApprovalAsync(schedule, workTimePunches.Count > 0, settings, nowLocal);
+                await CloseOutWorkDayAsync(schedule, session, nowLocal);
+                await WriteLatenessRecordsAsync(
+                    new[] { schedule }, workTimePunches, await LoadTimingRuleBookAsync(settings));
+                // 改了计入工时，这一周缺多少、能用多少都会变。
+                await ReconcileWeeklyMakeupAsync(schedule.UserGuid, schedule.StoreCode, GetWeekStart(schedule.WorkDate));
             }
             else
             {
@@ -3566,9 +3623,7 @@ namespace BlazorApp.Api.Services.React
         private async Task<AttendanceWorkSessionDto> BuildWorkSessionAsync(
             AttendanceSchedule schedule)
         {
-            var punches = await _db.Queryable<AttendancePunch>()
-                .Where(item => !item.IsDeleted && item.ScheduleGuid == schedule.ScheduleGuid)
-                .ToListAsync();
+            var punches = await LoadWorkTimePunchesAsync(_db, new[] { schedule.ScheduleGuid });
             var settings = await GetOrCreateSettingsModelAsync();
             var timingBook = await LoadTimingRuleBookAsync(settings);
             var segmentLimit = await ResolveSegmentLimitAsync(schedule.UserGuid, schedule.StoreCode);
@@ -3629,7 +3684,8 @@ namespace BlazorApp.Api.Services.React
             var firstClockIn = session.Segments.FirstOrDefault()?.ClockIn;
             var finalClockOut = session.Segments.LastOrDefault(item => item.Status == "Final")?.ClockOut;
             return new[] { firstClockIn, finalClockOut }
-                .Where(item => item != null && RequiresApproval(item.Status, settings))
+                // 店长录入的时间已经是处理结果，不再为它生成打卡异常。
+                .Where(item => item != null && !item.IsWorkTimeOnly && RequiresApproval(item.Status, settings))
                 .Select(item => item!)
                 .GroupBy(item => item.PunchGuid, StringComparer.OrdinalIgnoreCase)
                 .Select(group => group.First())
@@ -3638,7 +3694,8 @@ namespace BlazorApp.Api.Services.React
 
         private async Task ReconcileMissingClockOutApprovalAsync(
             AttendanceSchedule schedule,
-            AttendanceWorkSessionDto session)
+            AttendanceWorkSessionDto session,
+            DateTime nowLocal)
         {
             if (!session.HasMissingClockOut)
             {
@@ -3646,6 +3703,12 @@ namespace BlazorApp.Api.Services.React
                     "MissingClockOut",
                     schedule.ScheduleGuid,
                     "漏下班状态已消除，待处理记录已自动取消");
+                return;
+            }
+            // 当天没过完员工还可能回来打下班卡，次日 00:00 之后才生成；已提交的工资期不再塞新待审。
+            if (!IsWorkDayOver(schedule, nowLocal)
+                || await IsPayPeriodLockedAsync(schedule.StoreCode, schedule.WorkDate))
+            {
                 return;
             }
             await CreatePendingApprovalAsync(
@@ -3671,7 +3734,7 @@ namespace BlazorApp.Api.Services.React
             }
             if (string.IsNullOrWhiteSpace(request.Reason))
             {
-                return PunchAdjustmentContext.Error("补卡原因不能为空", "REASON_REQUIRED");
+                return PunchAdjustmentContext.Error("原因不能为空", "REASON_REQUIRED");
             }
 
             var storeCode = request.StoreCode.Trim();
@@ -3744,7 +3807,7 @@ namespace BlazorApp.Api.Services.React
                 : await scheduleQuery.FirstAsync(item => item.ScheduleGuid == request.ScheduleGuid.Trim());
             if (schedule == null)
             {
-                return PunchAdjustmentContext.Error("补卡日期没有有效排班", "SCHEDULE_NOT_FOUND");
+                return PunchAdjustmentContext.Error("这一天没有有效排班", "SCHEDULE_NOT_FOUND");
             }
 
             var nowUtc = _timeProvider.GetUtcNow().UtcDateTime;
@@ -3771,7 +3834,7 @@ namespace BlazorApp.Api.Services.React
                     if (ageDays < 0 || ageDays > 2)
                     {
                         return PunchAdjustmentContext.Error(
-                            "非 Admin 员工只能申请两天内的补卡",
+                            "员工只能申请修改两天内的计入工时",
                             "ADJUSTMENT_WINDOW_EXPIRED");
                     }
                 }
@@ -3779,27 +3842,32 @@ namespace BlazorApp.Api.Services.React
             // 补卡只能补已经发生的打卡：本人、店长代补、Admin 所有路径一律禁止未来时间。
             if (requestedPunchTimeUtc > nowUtc)
             {
-                return PunchAdjustmentContext.Error("补卡时间不能晚于当前时间", "PUNCH_TIME_IN_FUTURE");
+                return PunchAdjustmentContext.Error("计入工时的时间不能晚于现在", "PUNCH_TIME_IN_FUTURE");
             }
 
+            // 计入工时口径：原始打卡 + 店长已改过的时间；同一处可以再改，新的一条顶替旧的。
+            var punches = await LoadWorkTimePunchesAsync(_db, new[] { schedule.ScheduleGuid });
             AttendancePunch? originalPunch = null;
             if (!string.IsNullOrWhiteSpace(request.OriginalPunchGuid))
             {
-                originalPunch = await _db.Queryable<AttendancePunch>().FirstAsync(item =>
-                    !item.IsDeleted
-                    && item.PunchGuid == request.OriginalPunchGuid.Trim()
-                    && item.UserGuid == userGuid
-                    && item.StoreCode == storeCode
-                    && item.ScheduleGuid == schedule.ScheduleGuid);
+                var target = await ResolveWorkTimeTargetAsync(request.OriginalPunchGuid.Trim());
+                var currentGuid = target.Previous?.AdjustmentGuid ?? target.RootPunchGuid;
+                originalPunch = punches.FirstOrDefault(item =>
+                    item.PunchGuid.Equals(currentGuid, StringComparison.OrdinalIgnoreCase)
+                    && item.UserGuid.Equals(userGuid, StringComparison.OrdinalIgnoreCase)
+                    && item.StoreCode.Equals(storeCode, StringComparison.OrdinalIgnoreCase));
                 if (originalPunch == null)
                 {
                     return PunchAdjustmentContext.Error("原打卡记录不存在", "PUNCH_NOT_FOUND");
                 }
 
+                // 待审的补卡可能是改过之前提的（记着原卡），也可能是改过之后提的（记着虚拟卡），两种都算。
+                var rootGuid = target.RootPunchGuid;
                 var existingAdjustment = await _db.Queryable<AttendancePunchAdjustment>().AnyAsync(item =>
                     !item.IsDeleted
-                    && item.OriginalPunchGuid == originalPunch.PunchGuid
-                    && (item.Status == "Pending" || item.Status == "Applied"));
+                    && item.OriginalPunchGuid != null
+                    && (item.OriginalPunchGuid == originalPunch.PunchGuid || item.OriginalPunchGuid == rootGuid)
+                    && (item.Status == "Pending" || (item.Status == "Applied" && !item.IsWorkTimeOnly)));
                 if (existingAdjustment)
                 {
                     return PunchAdjustmentContext.Error(
@@ -3807,17 +3875,12 @@ namespace BlazorApp.Api.Services.React
                         "ADJUSTMENT_ALREADY_EXISTS");
                 }
 
-                var alreadySuperseded = await _db.Queryable<AttendancePunch>().AnyAsync(item =>
-                    !item.IsDeleted && item.SupersedesPunchGuid == originalPunch.PunchGuid);
-                if (alreadySuperseded)
+                if (punches.Any(item => originalPunch.PunchGuid.Equals(item.SupersedesPunchGuid, StringComparison.OrdinalIgnoreCase)))
                 {
                     return PunchAdjustmentContext.Error("原打卡记录已被调整", "PUNCH_ALREADY_ADJUSTED");
                 }
             }
 
-            var punches = await _db.Queryable<AttendancePunch>()
-                .Where(item => !item.IsDeleted && item.ScheduleGuid == schedule.ScheduleGuid)
-                .ToListAsync();
             var segmentLimit = await ResolveSegmentLimitAsync(userGuid, storeCode);
             var proposedPunch = new AttendancePunch
             {
@@ -3831,7 +3894,7 @@ namespace BlazorApp.Api.Services.React
                 PunchTimeLocal = requestedPunchTimeLocal,
                 PunchTimeUtc = requestedPunchTimeUtc,
                 Status = "Normal",
-                Source = "ManualAdjustment",
+                Source = ManualAdjustmentPunchSource,
                 SupersedesPunchGuid = originalPunch?.PunchGuid,
             };
             var proposedPunches = punches.Append(proposedPunch).ToList();
@@ -3864,7 +3927,7 @@ namespace BlazorApp.Api.Services.React
             if (HasCrossScheduleOverlap(adjacentBusinessDayPunches))
             {
                 return PunchAdjustmentContext.Error(
-                    "补卡后与其他排班或分店的班段重叠",
+                    "改后的时间与其他排班或分店的班段重叠",
                     "PUNCH_TIME_OVERLAP");
             }
 
@@ -3888,6 +3951,7 @@ namespace BlazorApp.Api.Services.React
             return PunchAdjustmentContext.OK(
                 schedule,
                 proposedPunch,
+                originalPunch?.PunchGuid,
                 new AttendancePunchAdjustmentPreviewDto
                 {
                     IsValid = true,
@@ -3923,27 +3987,24 @@ namespace BlazorApp.Api.Services.React
             if (schedule == null)
             {
                 return PunchAdjustmentApplicationContext.Error(
-                    "补卡对应的排班已失效",
+                    "对应的排班已失效",
                     "SCHEDULE_NOT_FOUND");
             }
 
+            var schedulePunches = await LoadWorkTimePunchesAsync(_db, new[] { schedule.ScheduleGuid });
+            string? currentPunchGuid = null;
             if (!string.IsNullOrWhiteSpace(adjustment.OriginalPunchGuid))
             {
-                var originalExists = await _db.Queryable<AttendancePunch>().AnyAsync(item =>
-                    !item.IsDeleted
-                    && item.PunchGuid == adjustment.OriginalPunchGuid
-                    && item.ScheduleGuid == schedule.ScheduleGuid
-                    && item.UserGuid == adjustment.UserGuid
-                    && item.StoreCode == adjustment.StoreCode);
-                if (!originalExists)
+                // 提交之后店长可能又改过同一处：按现在生效的那张重新定位，批准后由这条顶替它。
+                var target = await ResolveWorkTimeTargetAsync(adjustment.OriginalPunchGuid);
+                currentPunchGuid = target.Previous?.AdjustmentGuid ?? target.RootPunchGuid;
+                if (!schedulePunches.Any(item => item.PunchGuid.Equals(currentPunchGuid, StringComparison.OrdinalIgnoreCase)))
                 {
                     return PunchAdjustmentApplicationContext.Error(
                         "原打卡记录不存在",
                         "PUNCH_NOT_FOUND");
                 }
-                var superseded = await _db.Queryable<AttendancePunch>().AnyAsync(item =>
-                    !item.IsDeleted && item.SupersedesPunchGuid == adjustment.OriginalPunchGuid);
-                if (superseded)
+                if (schedulePunches.Any(item => currentPunchGuid!.Equals(item.SupersedesPunchGuid, StringComparison.OrdinalIgnoreCase)))
                 {
                     return PunchAdjustmentApplicationContext.Error(
                         "原打卡记录已被调整",
@@ -3953,7 +4014,7 @@ namespace BlazorApp.Api.Services.React
                     !item.IsDeleted
                     && item.AdjustmentGuid != adjustment.AdjustmentGuid
                     && item.OriginalPunchGuid == adjustment.OriginalPunchGuid
-                    && (item.Status == "Pending" || item.Status == "Applied"));
+                    && (item.Status == "Pending" || (item.Status == "Applied" && !item.IsWorkTimeOnly)));
                 if (competingAdjustment)
                 {
                     return PunchAdjustmentApplicationContext.Error(
@@ -3975,13 +4036,10 @@ namespace BlazorApp.Api.Services.React
                 PunchTimeLocal = adjustment.RequestedPunchTimeLocal,
                 PunchTimeUtc = adjustment.RequestedPunchTimeUtc,
                 Status = "Normal",
-                Source = "ManualAdjustment",
-                SupersedesPunchGuid = adjustment.OriginalPunchGuid,
+                Source = ManualAdjustmentPunchSource,
+                SupersedesPunchGuid = currentPunchGuid,
                 AdjustmentGuid = adjustment.AdjustmentGuid,
             };
-            var schedulePunches = await _db.Queryable<AttendancePunch>()
-                .Where(item => !item.IsDeleted && item.ScheduleGuid == schedule.ScheduleGuid)
-                .ToListAsync();
             var segmentLimit = await ResolveSegmentLimitAsync(adjustment.UserGuid, adjustment.StoreCode);
             var sequenceValidation = ValidateEffectivePunchSequence(
                 schedulePunches.Append(proposedPunch).ToList(),
@@ -4016,52 +4074,11 @@ namespace BlazorApp.Api.Services.React
             if (HasCrossScheduleOverlap(adjacentBusinessDayPunches))
             {
                 return PunchAdjustmentApplicationContext.Error(
-                    "补卡后与其他排班或分店的班段重叠",
+                    "改后的时间与其他排班或分店的班段重叠",
                     "PUNCH_TIME_OVERLAP");
             }
 
             return PunchAdjustmentApplicationContext.OK(schedule, proposedPunch);
-        }
-
-        private async Task<AttendancePunch> ApplyPunchAdjustmentAsync(
-            AttendancePunchAdjustment adjustment,
-            AttendancePunch? preparedPunch = null)
-        {
-            var punch = preparedPunch ?? new AttendancePunch
-            {
-                PunchGuid = Guid.NewGuid().ToString(),
-                ScheduleGuid = adjustment.ScheduleGuid,
-                StoreCode = adjustment.StoreCode,
-                UserGuid = adjustment.UserGuid,
-                WorkDate = adjustment.RequestedPunchTimeLocal.Date,
-                StoreTimeZone = await ResolveStoreTimeZoneAsync(adjustment.StoreCode, null),
-                PunchType = adjustment.PunchType,
-                PunchTimeLocal = adjustment.RequestedPunchTimeLocal,
-                PunchTimeUtc = adjustment.RequestedPunchTimeUtc,
-                Status = "Normal",
-                Source = "ManualAdjustment",
-                SupersedesPunchGuid = adjustment.OriginalPunchGuid,
-            };
-            punch.AdjustmentGuid = adjustment.AdjustmentGuid;
-            punch.Remark = adjustment.Reason;
-            punch.CreatedAt = _timeProvider.GetUtcNow().UtcDateTime;
-            punch.CreatedBy = _currentUserService.GetCurrentUsername();
-            await _db.Insertable(punch).ExecuteCommandAsync();
-            if (!string.IsNullOrWhiteSpace(adjustment.OriginalPunchGuid))
-            {
-                // 覆盖原卡后，原异常卡的待审已不再有可批准的来源，必须与新卡同事务取消。
-                await CancelPendingApprovalsAsync(
-                    "Punch",
-                    adjustment.OriginalPunchGuid,
-                    "原打卡已被补卡覆盖，待审异常已自动取消");
-                var supersededAutoClockOut = await _db.Queryable<AttendancePunch>().AnyAsync(item =>
-                    item.PunchGuid == adjustment.OriginalPunchGuid && item.IsSystemAutoClockOut);
-                if (supersededAutoClockOut && !string.IsNullOrWhiteSpace(adjustment.ScheduleGuid))
-                {
-                    await CloseMissingClockOutAfterActualTimeAsync(adjustment);
-                }
-            }
-            return punch;
         }
 
         /// <summary>
@@ -4238,13 +4255,7 @@ namespace BlazorApp.Api.Services.React
             // 门店时区不同会使同一 UTC 班段落在相邻本地业务日；只查当天会漏掉重叠。
             var from = workDate.Date.AddDays(-1);
             var until = workDate.Date.AddDays(2);
-            return await _db.Queryable<AttendancePunch>()
-                .Where(item =>
-                    !item.IsDeleted
-                    && item.UserGuid == userGuid
-                    && item.WorkDate >= from
-                    && item.WorkDate < until)
-                .ToListAsync();
+            return await LoadWorkTimePunchesAsync(_db, new[] { userGuid }, null, from, until);
         }
 
         private static string ComputePunchAdjustmentPreviewRevision(
@@ -4450,11 +4461,7 @@ namespace BlazorApp.Api.Services.React
             }
 
             var scheduleGuids = rows.Select(item => item.ScheduleGuid).ToList();
-            var punches = await _db.Queryable<AttendancePunch>()
-                .Where(item => !item.IsDeleted
-                    && item.ScheduleGuid != null
-                    && scheduleGuids.Contains(item.ScheduleGuid))
-                .ToListAsync();
+            var punches = await LoadWorkTimePunchesAsync(_db, scheduleGuids);
             // 选择规则与「未排班打卡挂回」的重放共用同一个纯函数，保证两处口径永远一致。
             return SelectScheduleForPunch(rows, punches, workDate, localTime, segmentLimit, settings, rules);
         }
@@ -4908,11 +4915,7 @@ namespace BlazorApp.Api.Services.React
                                 .ToListAsync());
                         }
                         var activeGuids = activeSchedules.Select(item => item.ScheduleGuid).ToList();
-                        var lockedPunches = await _db.Queryable<AttendancePunch>()
-                            .Where(item => !item.IsDeleted
-                                && item.ScheduleGuid != null
-                                && activeGuids.Contains(item.ScheduleGuid))
-                            .ToListAsync();
+                        var lockedPunches = await LoadWorkTimePunchesAsync(_db, activeGuids);
                         var segmentLimitMap = await ResolveSegmentLimitMapAsync(activeSchedules);
                         foreach (var schedule in activeSchedules)
                         {
@@ -4929,7 +4932,7 @@ namespace BlazorApp.Api.Services.React
                                 settings.OvertimeThresholdMinutes);
                             await ReconcileOvertimeApprovalAsync(schedule, session);
                             await ReconcileFinalPunchApprovalsAsync(schedule, session, settings);
-                            await ReconcileMissingClockOutApprovalAsync(schedule, session);
+                            await ReconcileMissingClockOutApprovalAsync(schedule, session, nowLocal);
                             // 缺勤（整班零打卡）：用锁内重读（且已收编零散打卡）后的打卡判断。
                             await ReconcileNoShowApprovalAsync(
                                 schedule,
@@ -4939,7 +4942,16 @@ namespace BlazorApp.Api.Services.React
                                     StringComparison.OrdinalIgnoreCase)),
                                 settings,
                                 nowLocal);
+                            await CloseOutWorkDayAsync(schedule, session, nowLocal);
                         }
+                        await WriteLatenessRecordsAsync(activeSchedules, lockedPunches, timingBook);
+                    }
+                    foreach (var week in lockedSchedules
+                        .Concat(activeSchedules)
+                        .Select(item => (item.UserGuid, item.StoreCode, Week: GetWeekStart(item.WorkDate)))
+                        .Distinct())
+                    {
+                        await ReconcileWeeklyMakeupAsync(week.UserGuid, week.StoreCode, week.Week);
                     }
 
                     await _db.Ado.CommitTranAsync();
@@ -5013,13 +5025,13 @@ namespace BlazorApp.Api.Services.React
             }
 
             var scheduleGuids = schedules.Select(item => item.ScheduleGuid).Distinct().ToList();
-            var punches = knownPunches ?? await _db.Queryable<AttendancePunch>()
-                .Where(item => !item.IsDeleted && item.ScheduleGuid != null && scheduleGuids.Contains(item.ScheduleGuid))
-                .ToListAsync();
+            var punches = knownPunches ?? await LoadWorkTimePunchesAsync(_db, scheduleGuids);
             var settings = await GetOrCreateSettingsModelAsync();
             var timingBook = await LoadTimingRuleBookAsync(settings);
             var dtoMap = scheduleDtos.ToDictionary(item => item.ScheduleGuid, StringComparer.OrdinalIgnoreCase);
             var segmentLimitMap = await ResolveSegmentLimitMapAsync(schedules);
+            var makeupMinutes = await LoadMakeupMinutesByScheduleAsync(schedules, settings, includePending: false);
+            var traces = await LoadWorkTimeTracesAsync(scheduleGuids);
             var storeCodes = schedules.Select(item => item.StoreCode).Distinct().ToList();
             var stores = await _db.Queryable<Store>()
                 .Where(item => !item.IsDeleted && storeCodes.Contains(item.StoreCode))
@@ -5113,7 +5125,9 @@ namespace BlazorApp.Api.Services.React
                     session,
                     dto.ApprovedOvertimeMinutes,
                     dto.ApprovedMealAddBackMinutes);
-                dto.PayrollPaidMinutes = payrollDay.PaidMinutes;
+                dto.MakeupMinutes = makeupMinutes.GetValueOrDefault(schedule.ScheduleGuid);
+                dto.PayrollPaidMinutes = payrollDay.PaidMinutes + dto.MakeupMinutes;
+                dto.WorkTime = traces.GetValueOrDefault(schedule.ScheduleGuid) ?? new AttendanceWorkTimeTraceDto();
                 dto.OutsideScheduleMinutes = payrollDay.WorkedMinutes - payrollDay.InScheduleMinutes;
                 if (overtimeApprovals.Any(item => item.ReviewStatus == "Pending"))
                 {
@@ -5278,6 +5292,29 @@ namespace BlazorApp.Api.Services.React
                 : await _db.Queryable<AttendancePunch>()
                     .Where(item => originalPunchGuids.Contains(item.PunchGuid))
                     .ToListAsync();
+            // 要改的那个时间点如果店长已经改过，指向的是「计入工时」的修改记录，不在打卡表里。
+            var missingOriginals = originalPunchGuids
+                .Except(originalPunches.Select(item => item.PunchGuid), StringComparer.OrdinalIgnoreCase)
+                .ToList();
+            if (missingOriginals.Count > 0)
+            {
+                originalPunches.AddRange((await _db.Queryable<AttendancePunchAdjustment>()
+                        .Where(item => item.IsWorkTimeOnly && missingOriginals.Contains(item.AdjustmentGuid))
+                        .ToListAsync())
+                    .Select(ToWorkTimePunch));
+            }
+            var handledApprovalGuids = approvals
+                .Where(item => item.ReviewStatus is "Approved" or "Rejected")
+                .Select(item => item.ApprovalGuid)
+                .ToList();
+            var editedApprovalGuids = handledApprovalGuids.Count == 0
+                ? new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+                : (await _db.Queryable<AttendancePunchAdjustment>()
+                        .Where(item => item.ApprovalGuid != null && handledApprovalGuids.Contains(item.ApprovalGuid))
+                        .Select(item => item.ApprovalGuid)
+                        .ToListAsync())
+                    .Select(item => item!)
+                    .ToHashSet(StringComparer.OrdinalIgnoreCase);
             // 打卡异常 / 补卡关联的排班一起批量查，卡片要写「排班 10:00–18:00」并算迟到 / 早退分钟。
             scheduleGuids = scheduleGuids
                 .Concat(punches.Select(item => item.ScheduleGuid ?? string.Empty))
@@ -5305,8 +5342,28 @@ namespace BlazorApp.Api.Services.React
                 item => item.ScheduleGuid,
                 StringComparer.OrdinalIgnoreCase);
 
+            var sickLeaveScheduleGuids = await LoadSickLeaveScheduleGuidsAsync(approvals);
+            var lastClockIns = await LoadLastClockInTimesAsync(approvals);
+            var noShowUserGuids = approvals
+                .Where(item => item.SourceType.Equals(NoShowSourceType, StringComparison.OrdinalIgnoreCase))
+                .Select(item => item.ApplicantUserGuid)
+                .Distinct()
+                .ToList();
+            var employeeTypes = noShowUserGuids.Count == 0
+                ? new Dictionary<string, EmployeeType?>(StringComparer.OrdinalIgnoreCase)
+                : (await _db.Queryable<EmployeeProfile>()
+                        .Where(item => !item.IsDeleted && noShowUserGuids.Contains(item.UserGUID))
+                        .Select(item => new { item.UserGUID, item.EmployeeType })
+                        .ToListAsync())
+                    .GroupBy(item => item.UserGUID, StringComparer.OrdinalIgnoreCase)
+                    .ToDictionary(group => group.Key, group => (EmployeeType?)group.First().EmployeeType, StringComparer.OrdinalIgnoreCase);
             foreach (var approval in approvals)
             {
+                if (approval.SourceType.Equals(NoShowSourceType, StringComparison.OrdinalIgnoreCase))
+                {
+                    approval.EmploymentType = ToEmploymentTypeCode(employeeTypes.GetValueOrDefault(approval.ApplicantUserGuid));
+                }
+                approval.Resolution = ResolveApprovalResolution(approval, editedApprovalGuids, sickLeaveScheduleGuids);
                 if (userMap.TryGetValue(approval.ApplicantUserGuid, out var user))
                 {
                     approval.EmployeeName = string.IsNullOrWhiteSpace(user.FullName)
@@ -5341,7 +5398,7 @@ namespace BlazorApp.Api.Services.React
                     && adjustmentMap.TryGetValue(approval.SourceGuid, out var adjustment))
                 {
                     approval.WorkDate = adjustment.RequestedPunchTimeLocal.Date;
-                    approval.Title = "补卡申请";
+                    approval.Title = "改工时申请";
                     approval.Detail = $"{adjustment.PunchType} · {adjustment.RequestedPunchTimeLocal:yyyy-MM-dd HH:mm} · {adjustment.Reason}";
                     approval.Adjustment = ToDto(
                         adjustment,
@@ -5367,8 +5424,9 @@ namespace BlazorApp.Api.Services.React
                         approval.WorkDate = schedule.WorkDate;
                         ApplyApprovalScheduleWindow(approval, schedule);
                     }
-                    approval.Title = "漏下班待处理";
-                    approval.Detail = "排班结束后仍存在未闭合班段";
+                    approval.Title = "漏打下班卡";
+                    approval.LastClockInTime = lastClockIns.GetValueOrDefault(approval.SourceGuid);
+                    approval.Detail = "当天没有下班卡，请录入计入工时的下班时间";
                 }
                 else if (approval.SourceType.Equals(NoShowSourceType, StringComparison.OrdinalIgnoreCase))
                 {
@@ -5378,7 +5436,22 @@ namespace BlazorApp.Api.Services.React
                         ApplyApprovalScheduleWindow(approval, schedule);
                     }
                     approval.Title = "缺勤待确认";
-                    approval.Detail = "有排班但整班没有打卡";
+                    approval.Detail = approval.RejectedScanAtUtc.HasValue
+                        ? "下班时间过后才第一次扫码，没有收卡"
+                        : "有排班但整班没有打卡";
+                    if (approval.RejectedScanAtUtc.HasValue
+                        && storeMap.TryGetValue(approval.StoreCode, out var scanStore))
+                    {
+                        approval.RejectedScanAtLocal = ConvertUtcToStoreLocal(
+                            DateTime.SpecifyKind(approval.RejectedScanAtUtc.Value, DateTimeKind.Utc),
+                            ResolveStoreTimeZoneFromStore(scanStore) ?? DefaultStoreTimeZone);
+                    }
+                }
+                else if (approval.SourceType.Equals(WeeklyMakeupSourceType, StringComparison.OrdinalIgnoreCase))
+                {
+                    approval.WorkDate = approval.MakeupWeekStart;
+                    approval.Title = "补工时";
+                    approval.Detail = $"整周补 {approval.MakeupMinutes ?? 0} 分钟";
                 }
                 else if (approval.SourceType.Equals("MealBreak", StringComparison.OrdinalIgnoreCase))
                 {
@@ -5419,6 +5492,7 @@ namespace BlazorApp.Api.Services.React
         {
             int? lateMinutes = null;
             int? earlyLeaveMinutes = null;
+            var mayHaveMissedClockIn = false;
             if (schedule != null)
             {
                 var start = schedule.WorkDate.Date.Add(schedule.StartTime);
@@ -5430,6 +5504,8 @@ namespace BlazorApp.Api.Services.React
                 if (punch.Status == "Late")
                 {
                     lateMinutes = Math.Max(0, (int)Math.Floor((punch.PunchTimeLocal - start).TotalMinutes));
+                    // 第一次扫码已过班次中点（不扣用餐，正好中点不算）：多半是漏打了上班卡，提醒店长核实。
+                    mayHaveMissedClockIn = punch.PunchTimeLocal > start.AddTicks((end - start).Ticks / 2);
                 }
                 else if (punch.Status == "EarlyLeave")
                 {
@@ -5445,6 +5521,7 @@ namespace BlazorApp.Api.Services.React
                 Status = punch.Status,
                 LateMinutes = lateMinutes,
                 EarlyLeaveMinutes = earlyLeaveMinutes,
+                MayHaveMissedClockIn = mayHaveMissedClockIn,
                 Source = punch.Source,
                 PosDeviceCode = punch.PosDeviceCode,
                 HasLocation = punch.LocationLatitude.HasValue && punch.LocationLongitude.HasValue,
@@ -6000,10 +6077,13 @@ namespace BlazorApp.Api.Services.React
         private async Task<List<MinorEmploymentWorkItem>> BuildActualWorkItemsAsync(
             string userGuid, IReadOnlyCollection<string> stores, DateTime from, DateTime to, AttendancePunch? newPunch)
         {
-            var punches = await _db.Queryable<AttendancePunch>()
-                .Where(item => !item.IsDeleted && item.UserGuid == userGuid && stores.Contains(item.StoreCode)
-                    && item.WorkDate >= from && item.WorkDate < to)
-                .OrderBy(item => item.PunchTimeUtc).ToListAsync();
+            var loaded = stores.Count == 0
+                ? new List<AttendancePunch>()
+                : await LoadWorkTimePunchesAsync(_db, new[] { userGuid }, stores, from, to);
+            // 店长改过的时间点只算改后的那个，被顶替的原卡不能再算一遍。
+            var replacedGuids = loaded.Where(item => item.SupersedesPunchGuid != null)
+                .Select(item => item.SupersedesPunchGuid!).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var punches = loaded.Where(item => !replacedGuids.Contains(item.PunchGuid)).ToList();
             if (newPunch != null && !punches.Any(item => item.PunchGuid == newPunch.PunchGuid)) punches.Add(newPunch);
             var results = new List<MinorEmploymentWorkItem>();
             foreach (var group in punches.GroupBy(item => item.StoreCode, StringComparer.OrdinalIgnoreCase))
@@ -6173,6 +6253,7 @@ namespace BlazorApp.Api.Services.React
                 SupersedesPunchGuid = item.SupersedesPunchGuid,
                 AdjustmentGuid = item.AdjustmentGuid,
                 IsSystemAutoClockOut = item.IsSystemAutoClockOut,
+                IsWorkTimeOnly = IsWorkTimePunch(item.PunchGuid, item.AdjustmentGuid),
                 EmployeeName = employeeName,
                 StoreName = storeName,
                 ServerTimeUtc = serverTimeUtc,
@@ -6213,6 +6294,9 @@ namespace BlazorApp.Api.Services.React
             ApprovedOvertimeMinutes = item.ApprovedOvertimeMinutes,
             IsSelfReview = item.IsSelfReview,
             IsManagerCreated = item.IsManagerCreated,
+            RejectedScanAtUtc = item.RejectedScanAtUtc,
+            MakeupWeekStart = item.MakeupWeekStart,
+            MakeupMinutes = item.MakeupMinutes,
         };
 
         private static AttendancePunchAdjustmentDto ToDto(
@@ -6333,16 +6417,18 @@ namespace BlazorApp.Api.Services.React
             string? ErrorCode,
             AttendanceSchedule? Schedule,
             AttendancePunch? ProposedPunch,
+            string? OriginalPunchGuid,
             AttendancePunchAdjustmentPreviewDto? Preview)
         {
             public static PunchAdjustmentContext Error(string message, string? errorCode) =>
-                new(false, message, errorCode, null, null, null);
+                new(false, message, errorCode, null, null, null, null);
 
             public static PunchAdjustmentContext OK(
                 AttendanceSchedule schedule,
                 AttendancePunch proposedPunch,
+                string? originalPunchGuid,
                 AttendancePunchAdjustmentPreviewDto preview) =>
-                new(true, string.Empty, null, schedule, proposedPunch, preview);
+                new(true, string.Empty, null, schedule, proposedPunch, originalPunchGuid, preview);
         }
 
         private sealed record PunchAdjustmentApplicationContext(

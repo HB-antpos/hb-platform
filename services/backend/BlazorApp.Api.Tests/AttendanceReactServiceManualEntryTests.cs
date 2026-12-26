@@ -87,16 +87,16 @@ namespace BlazorApp.Api.Tests
             Assert.StartsWith("补录：", schedule.Remark);
             Assert.Equal(new TimeSpan(9, 0, 0), schedule.StartTime);
             Assert.Equal(new TimeSpan(15, 0, 0), schedule.EndTime);
-            var punches = await _db.Queryable<AttendancePunch>().OrderBy(item => item.PunchTimeUtc).ToListAsync();
+            // 打卡表只由员工扫码写入：补录一张卡都不加。
+            Assert.Empty(await _db.Queryable<AttendancePunch>().ToListAsync());
+            var punches = await WorkTimePunchesAsync(schedule.ScheduleGuid);
             Assert.Equal(new[] { "ClockIn", "ClockOut" }, punches.Select(item => item.PunchType).ToArray());
             Assert.All(punches, punch =>
             {
                 Assert.Equal("ManualEntry", punch.Source);
-                Assert.Equal(schedule.ScheduleGuid, punch.ScheduleGuid);
                 Assert.Equal("忘记打卡，已核对监控", punch.Remark);
-                Assert.False(string.IsNullOrWhiteSpace(punch.AdjustmentGuid));
             });
-            // 留痕：每个补录打卡对应一条已生效的补卡记录，申请人 = 审核人 = 操作的店长。
+            // 留痕：每个补录时间对应一条已生效的记录，申请人 = 审核人 = 操作的店长。
             var adjustments = await _db.Queryable<AttendancePunchAdjustment>().ToListAsync();
             Assert.Equal(2, adjustments.Count);
             Assert.All(adjustments, item =>
@@ -292,7 +292,7 @@ namespace BlazorApp.Api.Tests
         }
 
         [Fact]
-        public async Task 手动补录_撤销_补录新建的排班一并取消_打卡软删除_补卡记录标成已撤销()
+        public async Task 手动补录_撤销_补录新建的排班一并取消_不碰打卡表_补录记录标成已撤销()
         {
             await SeedPayrollStoreAsync();
             Assert.True((await SaveManualEntryAsync(Manager(), ManualEntryRequest())).Success);
@@ -303,8 +303,7 @@ namespace BlazorApp.Api.Tests
             });
 
             Assert.True(revoke.Success, $"{revoke.ErrorCode}: {revoke.Message}");
-            Assert.Empty(await _db.Queryable<AttendancePunch>().Where(item => !item.IsDeleted).ToListAsync());
-            Assert.Equal(2, (await _db.Queryable<AttendancePunch>().ToListAsync()).Count);
+            Assert.Empty(await _db.Queryable<AttendancePunch>().ToListAsync());
             var schedule = Assert.Single(await _db.Queryable<AttendanceSchedule>().ToListAsync());
             Assert.True(schedule.IsDeleted);
             Assert.Equal("Cancelled", schedule.Status);

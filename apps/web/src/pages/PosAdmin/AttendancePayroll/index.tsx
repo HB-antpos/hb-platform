@@ -21,6 +21,7 @@ import {
   getAttendancePayrollPay,
   getAttendancePayRates,
   revokeAttendanceManualEntry,
+  restoreAttendanceWorkTime,
   revokeAttendanceManualLeave,
   revokeAttendanceOvertime,
   submitAttendancePayPeriod,
@@ -47,6 +48,7 @@ import {
 import messagesEn from './attendancePayrollMessages.en.json'
 import messagesZh from './attendancePayrollMessages.zh.json'
 import HoursTab from './HoursTab'
+import LatenessTab from './LatenessTab'
 import ManualEntryDrawer, { type ManualEntryPreset } from './ManualEntryDrawer'
 import ManagerOvertimeDrawer, { type ManagerOvertimeTarget } from './ManagerOvertimeDrawer'
 import { manualEntryErrorText, pickHoursInView, type ManualEntryMode } from './manualEntryLogic'
@@ -57,12 +59,13 @@ import RatesTab from './RatesTab'
 import { exportPayrollWorkbook } from './payrollExport'
 import { PERIOD_PRESETS, birthdayRateReviews, isoWeekNumber, periodEnd, presetPeriodStart, shiftPeriod, type PeriodPreset } from './payrollLogic'
 import { useAttendanceStores } from './useAttendanceStores'
+import WeeklyMakeupTab from './WeeklyMakeupTab'
 import { usePayrollMyobPush } from './usePayrollMyobPush'
 import './attendancePayroll.css'
 
 registerPageMessages({ zh: messagesZh, en: messagesEn })
 
-type PayrollTabKey = 'hours' | 'pay' | 'rates'
+type PayrollTabKey = 'hours' | 'makeup' | 'lateness' | 'pay' | 'rates'
 
 // 快捷定位按钮文案：1 周统计期叫 上周 / 本周 / 下周；2 周统计期里「上周」会误导（实际是上一个两周期），改叫 上期 / 本期 / 下期。
 // 键名写成完整字面量，页面文案契约测试（pageMessagesContract）靠它静态核对键是否存在。
@@ -202,6 +205,8 @@ export default function AttendancePayrollPage() {
 
   useEffect(() => {
     if (activeTab === 'hours') void loadHours()
+    // 这两个页签自己取数，但翻期后的期起点由工时接口给出（两周期按后端对齐）
+    if (activeTab === 'makeup' || activeTab === 'lateness') void loadHours({ silent: true })
     if (activeTab === 'pay') void loadPay()
     if (activeTab === 'rates') {
       void loadRates()
@@ -339,6 +344,15 @@ export default function AttendancePayrollPage() {
       message.error(manualEntryErrorText(error, t('attendancePayroll.overtime.revokeFailed')))
     }
   }
+  const restoreWorkTime = async (scheduleGuid: string) => {
+    try {
+      await restoreAttendanceWorkTime({ scheduleGuid })
+      message.success(t('attendancePayroll.workTime.restored'))
+      reloadAfterManualEntry()
+    } catch (error) {
+      message.error(manualEntryErrorText(error, t('attendancePayroll.messages.actionFailed')))
+    }
+  }
   const revokeManualEntry = async (userGuid: string, date: string) => {
     if (!storeCode) return
     try {
@@ -406,6 +420,7 @@ export default function AttendancePayrollPage() {
 
   const handleExport = async () => {
     const storeName = storeOptions.find((option) => option.value === storeCode)?.label ?? storeCode ?? ''
+    if (activeTab === 'makeup' || activeTab === 'lateness') return
     if (!periodStart && activeTab !== 'rates') return
     try {
       await exportPayrollWorkbook({
@@ -455,7 +470,7 @@ export default function AttendancePayrollPage() {
     </>
   )
 
-  const lockControl = activeTab !== 'rates' && canViewPay ? (
+  const lockControl = (activeTab === 'hours' || activeTab === 'pay') && canViewPay ? (
     isSubmitted ? (
       <Space>
         <Tag color="green" icon={<LockOutlined />}>{t('attendancePayroll.submit.locked')}</Tag>
@@ -526,9 +541,18 @@ export default function AttendancePayrollPage() {
             onOpen: (shift, editingGuid) => setOvertimeTarget({ mode: 'shift', shift, editingGuid }),
             onRevoke: revokeOvertime,
           } : undefined}
+          onRestoreWorkTime={manualEntryEnabled ? restoreWorkTime : undefined}
           flashCell={flashCell}
         />
       ),
+    }, {
+      key: 'makeup',
+      label: t('attendancePayroll.tabs.makeup'),
+      children: activeTab === 'makeup' ? <WeeklyMakeupTab storeCode={storeCode} periodStart={periodStart} weeks={weeks} /> : null,
+    }, {
+      key: 'lateness',
+      label: t('attendancePayroll.tabs.lateness'),
+      children: activeTab === 'lateness' ? <LatenessTab storeCode={storeCode} periodStart={periodStart} weeks={weeks} /> : null,
     }] : []),
     ...(canViewPay ? [
       {
@@ -659,7 +683,9 @@ export default function AttendancePayrollPage() {
             {activeTab === 'rates' && canEdit && access.canBindMyobEmployees ? (
               <Button icon={<SyncOutlined />} disabled={!storeCode} onClick={() => setSyncOpen(true)}>{t('attendancePayroll.rates.sync.open')}</Button>
             ) : null}
-            <Button icon={<DownloadOutlined />} onClick={() => void handleExport()}>{t('attendancePayroll.exportExcel')}</Button>
+            {activeTab === 'makeup' || activeTab === 'lateness' ? null : (
+              <Button icon={<DownloadOutlined />} onClick={() => void handleExport()}>{t('attendancePayroll.exportExcel')}</Button>
+            )}
             {myobPushButton}
             {lockControl}
           </Space>

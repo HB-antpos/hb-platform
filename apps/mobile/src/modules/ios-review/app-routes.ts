@@ -83,6 +83,8 @@ interface ReviewAttendanceRouteState {
   punchResults: Map<string, JsonRecord>;
   /** 创建加班页的假班次；加班只存在这里，退出审核模式即清空。 */
   overtimeShifts?: JsonRecord[];
+  /** 整周补工时的假数据：上周待审、本周进行中。 */
+  weeklyMakeups?: JsonRecord[];
 }
 
 interface AppRouteStateHolder {
@@ -685,6 +687,7 @@ function createInitialState(now = new Date()): AppRouteState {
       status: "Pending",
       submittedAt: timestamp,
     },
+    ...createReviewWorkTimeApprovals(today, timestamp),
   ];
   const holidays = [
     {
@@ -3947,6 +3950,141 @@ function createReviewOvertimeShifts(today: string): JsonRecord[] {
   return [build(1, "17:45", 45), build(2, "17:00", 0)];
 }
 
+function shiftReviewDate(date: string, days: number) {
+  const value = new Date(`${date}T00:00:00Z`);
+  value.setUTCDate(value.getUTCDate() + days);
+  return toDateOnly(value);
+}
+
+/** 所在周的周一。 */
+function reviewWeekStart(date: string) {
+  return shiftReviewDate(date, -((new Date(`${date}T00:00:00Z`).getUTCDay() + 6) % 7));
+}
+
+/** 审核员能走通的两张卡：昨天缺勤（下班后才扫码）、上周补工时。 */
+function createReviewWorkTimeApprovals(today: string, submittedAt: string): JsonRecord[] {
+  const weekStart = shiftReviewDate(reviewWeekStart(today), -7);
+  const person = {
+    applicantUserGuid: "review-staff",
+    employeeName: "Demo Staff",
+    storeCode: "REV001",
+    storeName: "Demo Brisbane",
+    status: "Pending",
+    submittedAt,
+  };
+  return [
+    {
+      ...person,
+      approvalGuid: "review-approval-no-show",
+      sourceGuid: "review-no-show-schedule",
+      sourceType: "NoShow",
+      workDate: shiftReviewDate(today, -1),
+      title: "NoShow",
+      employmentType: "PartTime",
+      scheduleStartTime: "10:00",
+      scheduleEndTime: "16:00",
+      rejectedScanAtLocal: `${shiftReviewDate(today, -1)}T16:12:00`,
+    },
+    {
+      ...person,
+      approvalGuid: "review-approval-makeup",
+      sourceGuid: "review-approval-makeup",
+      sourceType: "WeeklyMakeup",
+      workDate: weekStart,
+      title: "WeeklyMakeup",
+      makeupWeekStart: weekStart,
+      makeupMinutes: 18,
+    },
+  ];
+}
+
+function createReviewWeeklyMakeups(today: string): JsonRecord[] {
+  const build = (weekStart: string, approvalGuid: string | null, status: string, lateDeparture: number): JsonRecord => {
+    const day = (offset: number, clockIn: string, clockOut: string, late: number, departure: number): JsonRecord => ({
+      scheduleGuid: `review-makeup-${weekStart}-${offset}`,
+      workDate: shiftReviewDate(weekStart, offset),
+      scheduleStart: "10:00",
+      scheduleEnd: "16:00",
+      rawPunches: [
+        { punchGuid: `review-makeup-in-${weekStart}-${offset}`, punchType: "ClockIn", time: clockIn },
+        { punchGuid: `review-makeup-out-${weekStart}-${offset}`, punchType: "ClockOut", time: clockOut },
+      ],
+      workStart: clockIn,
+      workEnd: clockOut,
+      isCompleted: true,
+      lateMinutes: late,
+      earlyLeaveMinutes: 0,
+      earlyArrivalMinutes: 0,
+      lateDepartureMinutes: departure,
+      usedByOvertimeMinutes: 0,
+      shortMinutes: late,
+      availableMinutes: departure,
+      makeupMinutes: 0,
+    });
+    const canMakeUp = lateDeparture > 18;
+    return {
+      approvalGuid,
+      storeCode: "REV001",
+      storeName: "Demo Brisbane",
+      userGuid: "review-staff",
+      userName: "Demo Staff",
+      weekStart,
+      status,
+      shortMinutes: 18,
+      availableMinutes: lateDeparture,
+      makeupMinutes: canMakeUp ? 18 : 0,
+      paidMinutesBefore: 642,
+      paidMinutesAfter: canMakeUp ? 660 : 642,
+      blockers: [],
+      days: [day(0, "10:18", "16:00", 18, 0), day(1, "10:00", lateDeparture === 30 ? "16:30" : "16:15", 0, lateDeparture)],
+    };
+  };
+  const weekStart = reviewWeekStart(today);
+  return [
+    build(shiftReviewDate(weekStart, -7), "review-approval-makeup", "Pending", 30),
+    build(weekStart, null, "InProgress", 15),
+  ];
+}
+
+/** 迟到早退记录：上周一次迟到（可补），再加三次小迟到，正好标「经常小迟到」。 */
+function createReviewLatenessReport(today: string): JsonRecord {
+  const weekStart = shiftReviewDate(reviewWeekStart(today), -7);
+  const person = { storeCode: "REV001", storeName: "Demo Brisbane", userGuid: "review-staff", userName: "Demo Staff" };
+  const record = (offset: number, minutes: number, outcome: string): JsonRecord => ({
+    ...person,
+    recordGuid: `review-lateness-${offset}`,
+    workDate: shiftReviewDate(weekStart, offset),
+    scheduleStart: "10:00",
+    scheduleEnd: "16:00",
+    punchTime: `10:${String(minutes).padStart(2, "0")}`,
+    minutes,
+    isEarlyLeave: false,
+    isMinor: minutes <= 10,
+    isBackfilled: false,
+    outcome,
+  });
+  return {
+    fromDate: shiftReviewDate(weekStart, -21),
+    toDate: today,
+    frequentMinorCount: 3,
+    records: [record(0, 18, "Pending"), record(2, 3, "ByPunch"), record(3, 2, "ByPunch"), record(4, 4, "ByPunch")],
+    weeks: [{
+      ...person,
+      weekStart,
+      lateCount: 1,
+      lateMinutes: 18,
+      earlyLeaveCount: 0,
+      earlyLeaveMinutes: 0,
+      minorLateCount: 3,
+      minorLateMinutes: 9,
+      minorEarlyLeaveCount: 0,
+      minorEarlyLeaveMinutes: 0,
+      isFrequentMinorLate: true,
+      isFrequentMinorEarlyLeave: false,
+    }],
+  };
+}
+
 function registerAttendanceRoutes(
   transport: ReviewTransport,
   dataStore: ReviewDataStore,
@@ -3964,6 +4102,11 @@ function registerAttendanceRoutes(
       attendanceRouteStates.set(current, routeState);
     }
     return routeState;
+  };
+  const weeklyMakeups = () => {
+    const routeState = attendanceState();
+    routeState.weeklyMakeups ??= createReviewWeeklyMakeups(state().today);
+    return routeState.weeklyMakeups;
   };
   register(transport, ["GET"], "/react/v1/attendance/my/today", ({ query }) => {
     const current = state();
@@ -4466,6 +4609,8 @@ function registerAttendanceRoutes(
       );
       if (approval) {
         approval.status = decision;
+        const makeup = weeklyMakeups().find((item) => item.approvalGuid === id);
+        if (makeup) makeup.status = decision === "Approved" ? "Approved" : "Declined";
         const leave = state().leaveRequests.find(
           (item) => item.leaveGuid === approval.sourceGuid,
         );
@@ -4482,6 +4627,65 @@ function registerAttendanceRoutes(
       return { data: { success: true } };
     },
   );
+  // 审核时录入计入工时 / 转病假：预览后带版本保存，保存即结案；只动审核模式内存。
+  const failWorkTime = (code: string): never => {
+    throw Object.assign(new Error(code), { code });
+  };
+  const previewResolve = (approvalGuid: string, payload: JsonRecord) => {
+    const approval = state().approvals.find((item) => item.approvalGuid === approvalGuid && item.status === "Pending")
+      ?? failWorkTime("APPROVAL_ALREADY_REVIEWED");
+    const minutesOf = (value: unknown) => {
+      const match = /^(\d{2}):(\d{2})$/.exec(String(value ?? ""));
+      return match ? Number(match[1]) * 60 + Number(match[2]) : failWorkTime("WORK_TIME_REQUIRED");
+    };
+    const start = minutesOf(payload.action === "ConvertSickLeave" ? approval.scheduleStartTime : payload.clockInTime);
+    const end = minutesOf(payload.action === "ConvertSickLeave" ? approval.scheduleEndTime : payload.clockOutTime);
+    if (end <= start) failWorkTime("INVALID_WORK_TIME_RANGE");
+    // 与后端一致：只算排班以内的时间，再扣 30 分钟用餐。
+    const inside = Math.min(end, minutesOf(approval.scheduleEndTime)) - Math.max(start, minutesOf(approval.scheduleStartTime));
+    return {
+      approval,
+      preview: {
+        previewRevision: `review-resolve-${approvalGuid}-${payload.action}-${start}-${end}`,
+        scheduleGuid: approval.sourceGuid,
+        paidMinutesBefore: 0,
+        paidMinutesAfter: Math.max(0, inside - 30),
+        makeupMinutesLost: 0,
+      },
+    };
+  };
+  register(transport, ["POST"], /^\/react\/v1\/attendance\/approvals\/([^/]+)\/resolve\/preview$/i, ({ body, match }) => ({
+    data: previewResolve(decodeURIComponent(match?.[1] ?? ""), asRecord(body)).preview,
+  }));
+  register(transport, ["POST"], /^\/react\/v1\/attendance\/approvals\/([^/]+)\/resolve$/i, ({ body, match }) => {
+    const payload = asRecord(body);
+    if (!String(payload.reason ?? "").trim()) failWorkTime("REASON_REQUIRED");
+    const { approval, preview } = previewResolve(decodeURIComponent(match?.[1] ?? ""), payload);
+    if (payload.previewRevision !== preview.previewRevision) failWorkTime("RESOLVE_PREVIEW_STALE");
+    approval.status = "Rejected";
+    approval.resolution = payload.action === "ConvertSickLeave" ? "SickLeave" : "WorkTimeEdited";
+    approval.reviewRemark = payload.reason;
+    return { data: clone(approval) };
+  });
+  register(transport, ["POST"], "/react/v1/attendance/managed/work-time/restore", ({ body }) => {
+    const { approvalGuid } = asRecord(body);
+    const makeup = weeklyMakeups().find((item) => approvalGuid && item.approvalGuid === approvalGuid)
+      ?? failWorkTime("NOTHING_TO_RESTORE");
+    makeup.status = "Pending";
+    const approval = state().approvals.find((item) => item.approvalGuid === approvalGuid);
+    if (approval) approval.status = "Pending";
+    return { data: true };
+  });
+  for (const scope of ["my", "managed"] as const) {
+    register(transport, ["GET"], `/react/v1/attendance/${scope}/weekly-makeups`, ({ query }) => {
+      const from = reviewWeekStart((query.get("weekStart")?.trim() || state().today).slice(0, 10));
+      const until = shiftReviewDate(from, 7 * (Number(query.get("weeks")) || 1));
+      return { data: clone(weeklyMakeups().filter((item) => String(item.weekStart) >= from && String(item.weekStart) < until)) };
+    });
+    register(transport, ["GET"], `/react/v1/attendance/${scope}/lateness-records`, () => ({
+      data: createReviewLatenessReport(state().today),
+    }));
+  }
   // 店长创建加班：审核账号有「审核管理分店考勤」权限，入口可见，四个接口都要能走通。
   const overtimeShifts = () => {
     const routeState = attendanceState();
@@ -4516,6 +4720,7 @@ function registerAttendanceRoutes(
         paidMinutesAfter: 450 + otherOvertimeMinutes + minutes,
         exceedsPunch: otherOvertimeMinutes + minutes > Number(shift.outsideScheduleMinutes),
         requiresApproval: false,
+        makeupMinutesLost: 0,
       },
     };
   };

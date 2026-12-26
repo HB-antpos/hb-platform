@@ -295,6 +295,8 @@ const ATTENDANCE_ERROR_KEYS: Record<string, string> = {
   ERR_NETWORK: "messages.qrNetworkRequired",
   ECONNABORTED: "messages.qrNetworkRequired",
   DAY_COMPLETE: "messages.qrDayComplete",
+  // 整班没打卡、过了下班时间才扫码：不收卡，已按缺勤交给店长。
+  SHIFT_ENDED_NO_PUNCH: "messages.shiftEndedNoPunch",
   PUNCH_TYPE_MISMATCH: "messages.punchTypeMismatch",
   QR_REQUIRED: "messages.qrRequired",
   // 当班开始/结束休息的错误码。

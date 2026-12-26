@@ -806,7 +806,7 @@ namespace BlazorApp.Api.Tests
 
             Assert.True(approved.Success, $"{approved.ErrorCode}: {approved.Message}");
             Assert.Equal("Applied", (await _db.Queryable<AttendancePunchAdjustment>().FirstAsync()).Status);
-            Assert.Equal(1, await _db.Queryable<AttendancePunch>().CountAsync(item => item.Source == "ManualAdjustment"));
+            Assert.Equal("ManualAdjustment", Assert.Single(await WorkTimePunchesAsync("schedule-1")).Source);
         }
 
         [Theory]

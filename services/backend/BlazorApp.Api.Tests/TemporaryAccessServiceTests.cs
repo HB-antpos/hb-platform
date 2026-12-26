@@ -249,7 +249,7 @@ internal sealed class TemporaryAccessTestHost : IDisposable
         Main = Open(_mainConnection);
         Main.CodeFirst.InitTables<User, Store, UserStore, Role>();
         Main.CodeFirst.InitTables<UserRole, SysRolePermission, SysUserPermission>();
-        Main.CodeFirst.InitTables<AttendancePunch, TemporaryAccessGrant>();
+        Main.CodeFirst.InitTables<AttendancePunch, AttendancePunchAdjustment, TemporaryAccessGrant>();
         Posm = Open(_posmConnection);
         Posm.CodeFirst.InitTables<SalesOrder>();
         // 日结表由 Hbpos.Api 建，实体的自增主键在 SQLite 上建不出来；这里只建闭店判断会读的列。
