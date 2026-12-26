@@ -2728,7 +2728,8 @@ IF COL_LENGTH(N'dbo.PricingStrategyDetail', N'StartRetailPrice') IS NOT NULL
         // 这些表不归本次迁移管，测试库里用 InitTables 现建。
         mainDb.CodeFirst.InitTables<User, Store, UserStore, Role>();
         mainDb.CodeFirst.InitTables<UserRole, SysRolePermission, SysUserPermission>();
-        mainDb.CodeFirst.InitTables<AttendancePunch, UserLoginRestriction>();
+        // 「在不在班」还要看店长录的计入工时，所以修改记录表也要有。
+        mainDb.CodeFirst.InitTables<AttendancePunch, AttendancePunchAdjustment, UserLoginRestriction>();
         mainDb.CodeFirst.InitTables<AppNotification, AppPushDelivery>();
         var now = new DateTimeOffset(2026, 12, 7, 2, 0, 0, TimeSpan.Zero);
         await mainDb.Insertable(new Store { StoreGUID = "g-1042", StoreCode = "1042", StoreName = "Glendale", TimeZoneId = "Australia/Sydney" })
