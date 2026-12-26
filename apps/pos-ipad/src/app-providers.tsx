@@ -34,7 +34,6 @@ import { NetworkStatusBridge } from "@/ui/shell/network-status-bridge";
 import { PeripheralStatusBridge } from "@/ui/shell/peripheral-status-bridge";
 import { PosViewportFit } from "@/ui/shell/pos-viewport-fit";
 import { PrinterStatusBridge } from "@/ui/shell/printer-status-bridge";
-import { RestartReminderBridge } from "@/ui/shell/restart-reminder-bridge";
 import { RuntimeStatusBridge } from "@/ui/shell/runtime-status-bridge";
 import { RuntimeWorkBridge } from "@/ui/shell/runtime-work-bridge";
 import { applyPosTheme, buildPosPaperTheme, type PosThemeId, usePosTheme, usePosThemeVersion } from "@/ui/theme";
@@ -92,8 +91,6 @@ export function AppProviders({ children }: PropsWithChildren) {
                 <PrinterStatusBridge />
                 <BleScannerStatusBridge />
                 <RuntimeStatusBridge />
-                {/* 设备连续运行 ≥7 天时，顶栏提示该重启一次（只提示、不打断收银）。 */}
-                <RestartReminderBridge />
                 <RuntimeWorkBridge />
                 <OperationAuthorizationModalBridge />
                 {/* iPad 竖屏 / 小窗口时按横屏尺寸排版再整体缩小；页面和下面几个浮层都在画布里，缩放一致。 */}
