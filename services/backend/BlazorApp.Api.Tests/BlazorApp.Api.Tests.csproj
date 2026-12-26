@@ -63,6 +63,7 @@
     <Compile Include="AttendanceReactServiceChatPunchChangeTests.cs" />
     <Compile Include="ChatPunchCardSenderTests.cs" />
     <Compile Include="AttendanceReactServiceChatPunchCardTests.cs" />
+    <Compile Include="AttendanceReactServiceChatPunchDayTests.cs" />
     <Compile Include="ChatRosterPinSenderTests.cs" />
     <Compile Include="AttendanceReactServiceChatRosterPinTests.cs" />
     <Compile Include="ExpoPushTestSupport.cs" />

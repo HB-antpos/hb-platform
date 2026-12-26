@@ -22,6 +22,10 @@ namespace BlazorApp.Api.Interfaces.React
         Task<int> RunNoShowDetectionAsync(CancellationToken cancellationToken = default);
         /// <summary>后台每分钟调用：到点还没打上班卡的，往门店群发「未打卡」卡片；返回本轮发了几张（含重报）。</summary>
         Task<int> SendNotClockedInCardsAsync(CancellationToken cancellationToken = default);
+        /// <summary>打卡卡片发出去之前，填上这个人当天的全部打卡；返回空表示不用发了（已经打了卡，不能再报「未打卡」）。</summary>
+        Task<ChatPunchCard?> AttachPunchDayAsync(ChatPunchCard card, CancellationToken cancellationToken = default);
+        /// <summary>把最近 30 分钟的打卡和用餐按原编号再报一遍，补上没发出去的；返回报了几张。</summary>
+        Task<int> ResendRecentPunchCardsAsync(CancellationToken cancellationToken = default);
         /// <summary>群聊门店群顶上的排班：这家店这一周现在已发布的全部班（已批准请假盖住的不在里面）。</summary>
         Task<ChatRosterWeek> BuildChatRosterWeekAsync(string storeCode, DateTime weekStart, CancellationToken cancellationToken = default);
         /// <summary>排班定时对账要发哪些：近 8 周用过排班的分店，各自的本周和下周（按门店当地日期）。</summary>

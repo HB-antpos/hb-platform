@@ -113,7 +113,16 @@
     "notClockedIn": "未打卡",
     "onMeal": "用餐中",
     "mealFrom": "{{time}} 开始",
-    "mealEnded": "用餐结束"
+    "mealEnded": "用餐结束",
+    "in": "上班",
+    "out": "下班",
+    "working": "上班中",
+    "eating": "用餐中",
+    "since": "{{time}} 起",
+    "missed": "未打卡",
+    "away": "中途离开 {{range}}",
+    "meal": "用餐 {{range}}",
+    "noRoster": "没有排班"
   },
   "roster": {
     "line": {

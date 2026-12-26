@@ -113,7 +113,16 @@
     "notClockedIn": "Not clocked in",
     "onMeal": "On meal break",
     "mealFrom": "Started {{time}}",
-    "mealEnded": "Break ended"
+    "mealEnded": "Break ended",
+    "in": "In",
+    "out": "Out",
+    "working": "On shift",
+    "eating": "On break",
+    "since": "{{time}}",
+    "missed": "Missed",
+    "away": "Away {{range}}",
+    "meal": "Meal {{range}}",
+    "noRoster": "Not rostered"
   },
   "roster": {
     "line": {
