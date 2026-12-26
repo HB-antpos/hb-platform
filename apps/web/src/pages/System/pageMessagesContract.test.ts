@@ -341,6 +341,10 @@ const pages = [
       'src/pages/PosAdmin/Planogram/Designer/ProductLibraryPanel.tsx',
       'src/pages/PosAdmin/Planogram/Designer/InspectorPanel.tsx',
       'src/pages/PosAdmin/Planogram/Designer/conflictText.ts',
+      // 价签内容：价格 / 销量切换、销量区间、下架 / 断货（全屏看图的大图卡片也用到这些键）
+      'src/pages/PosAdmin/Planogram/Designer/TagModeControl.tsx',
+      'src/pages/PosAdmin/Planogram/Designer/useTagInsights.ts',
+      'src/pages/PosAdmin/Planogram/Designer/FullscreenView.tsx',
       // 批 3：发布 / 版本历史 / 预览 / PDF 导出（页面与逻辑里的 planogram.pdf.* 键按导出语言取词）/ JSON 导入导出
       'src/pages/PosAdmin/Planogram/Designer/PublishModal.tsx',
       'src/pages/PosAdmin/Planogram/Designer/VersionsDrawer.tsx',

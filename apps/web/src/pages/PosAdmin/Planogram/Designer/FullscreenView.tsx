@@ -12,7 +12,10 @@ import BoardCanvas, { buildItemViews, type BoardCanvasHandle, type BoardCanvasLa
 import { useCanvasZoom } from './canvasHooks'
 import CroppedThumb from './CroppedThumb'
 import { StatusTag } from './DesignerHeader'
+import { tagToneOf, type TagMode, type TagTone } from './tagDisplay'
+import TagModeControl, { TagToneBadge, TagToneLegend } from './TagModeControl'
 import type { DesignerLayout } from './useDesignerLayout'
+import type { TagInsights } from './useTagInsights'
 import { FitButtons, ZoomStepper } from './ZoomControls'
 
 /** 大图卡片与商品之间、与屏幕边缘之间的距离（px）。 */
@@ -34,10 +37,14 @@ interface HoverCardProps {
   info: ProductSpecListItemDto | undefined
   image: DisplayImage | undefined
   hookName: string
+  /** 下架 / 断货；正常为 null。 */
+  tone: TagTone | null
+  /** 价签显示销量时，这个商品在所选区间的销量；没在看销量或还没取到为 null。 */
+  sales: number | null
 }
 
-/** 鼠标停在商品上时的大图卡片：大图、全名、货号、价格、包装尺寸、每钩数量、所在位置。 */
-function HoverCard({ rect, view, info, image, hookName }: HoverCardProps) {
+/** 鼠标停在商品上时的大图卡片：大图、全名、货号、价格（下架 / 断货标在旁边）、销量、包装尺寸、每钩数量、所在位置。 */
+function HoverCard({ rect, view, info, image, hookName, tone, sales }: HoverCardProps) {
   const { t } = useTranslation()
   const ref = useRef<HTMLDivElement | null>(null)
   const [broken, setBroken] = useState(false)
@@ -54,6 +61,7 @@ function HoverCard({ rect, view, info, image, hookName }: HoverCardProps) {
   const version = image?.version ?? undefined
   const spec = info?.spec
   const rows = [
+    sales !== null ? { label: t('planogram.designer.tag.salesRow'), value: t('planogram.designer.fullscreen.units', { count: sales }) } : null,
     spec ? { label: t('planogram.designer.fullscreen.package'), value: `${formatNumber(spec.widthMm)} × ${formatNumber(spec.heightMm)} × ${formatNumber(spec.depthMm)} mm` } : null,
     { label: t('planogram.designer.fullscreen.perHook'), value: t('planogram.designer.fullscreen.units', { count: view.qty }) },
     { label: t('planogram.designer.inspector.position'), value: t('planogram.designer.inspector.at', { bay: view.item.bayIndex, col: view.item.holeCol, row: view.item.holeRow }) },
@@ -82,7 +90,10 @@ function HoverCard({ rect, view, info, image, hookName }: HoverCardProps) {
       <div className="planogram-designer-full-card-text">
         <div className="planogram-designer-full-card-name">{view.name}</div>
         <div className="planogram-muted-text planogram-mono">{view.code}</div>
-        <div className="planogram-designer-full-card-price">{`$${view.price.toFixed(2)}`}</div>
+        <div className="planogram-designer-full-card-price">
+          {`$${view.price.toFixed(2)}`}
+          {tone ? <TagToneBadge tone={tone} /> : null}
+        </div>
         <dl>
           {rows.map((row) => (
             <div key={row.label}>
@@ -107,6 +118,8 @@ interface FullscreenViewProps {
   language: string
   /** 与设计器主画布同一套画布文案。 */
   labels: BoardCanvasLabels
+  /** 价签内容（价格 / 销量）和各商品的状态、销量：与设计器主画布共用一份，在这里改了退出后也保持。 */
+  tagInsights: TagInsights
   onClose: () => void
 }
 
@@ -115,7 +128,7 @@ interface FullscreenViewProps {
  * 用的是同一个 BoardCanvas（看图模式：没有标尺、冲突标记和编辑手柄），显示当前草稿，包括还没保存的改动。
  * 设计器主画布一直在下面原样挂着，所以退出后自然回到进入前的缩放和位置。
  */
-export default function FullscreenView({ header, name, layout, specs, displayImages, hooks, language, labels, onClose }: FullscreenViewProps) {
+export default function FullscreenView({ header, name, layout, specs, displayImages, hooks, language, labels, tagInsights, onClose }: FullscreenViewProps) {
   const { t } = useTranslation()
   const { ctx, doc, shelf, placed, stats, conflictsByGuid } = layout
   const rootRef = useRef<HTMLDivElement | null>(null)
@@ -129,13 +142,20 @@ export default function FullscreenView({ header, name, layout, specs, displayIma
   // 设计器画布的读屏说明讲的是移动 / 删除商品，这里只读，换成看图的操作说明
   const canvasLabels = useMemo(() => ({ ...labels, group: t('planogram.designer.fullscreen.hint') }), [labels, t])
 
+  // 销量区间的日期弹层开着时，Esc 只关弹层、不退出看图。弹层自己收到 Esc 就关了，所以要在捕获阶段、赶在它前面看「还开着没有」
+  const pickerOpen = useRef(false)
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') onClose()
+      if (event.key === 'Escape' && !pickerOpen.current) onClose()
     }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
+    window.addEventListener('keydown', onKey, true)
+    return () => window.removeEventListener('keydown', onKey, true)
   }, [onClose])
+  const changeTagMode = (mode: TagMode) => {
+    tagInsights.setMode(mode)
+    // 选了销量就是要看价签：价签关着的话顺手打开
+    if (mode === 'sales') setShowTags(true)
+  }
 
   useLayoutEffect(() => {
     const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null
@@ -197,6 +217,16 @@ export default function FullscreenView({ header, name, layout, specs, displayIma
           <Checkbox checked={showCodes} onChange={(event) => setShowCodes(event.target.checked)}>{t('planogram.designer.toolbar.codes')}</Checkbox>
           <Checkbox checked={showHoles} onChange={(event) => setShowHoles(event.target.checked)}>{t('planogram.designer.toolbar.holes')}</Checkbox>
           <span className="planogram-designer-vsep" aria-hidden="true" />
+          <TagModeControl
+            insights={tagInsights}
+            onModeChange={changeTagMode}
+            onPickerOpenChange={(open) => {
+              pickerOpen.current = open
+            }}
+          />
+          {/* 板上有下架 / 断货的商品才放图例：给别人看的画面，没有就不多占地方 */}
+          {tagInsights.hasTone ? <TagToneLegend /> : null}
+          <span className="planogram-designer-vsep" aria-hidden="true" />
           <span className="planogram-designer-full-esc"><kbd>Esc</kbd> {t('planogram.designer.fullscreen.escExit')}</span>
         </span>
       </div>
@@ -217,6 +247,7 @@ export default function FullscreenView({ header, name, layout, specs, displayIma
           displayImages={displayImages}
           showCodes={showCodes}
           realistic={realistic}
+          tagDisplays={tagInsights.displays}
           plain
           snapMode="hole"
           readOnly
@@ -248,6 +279,8 @@ export default function FullscreenView({ header, name, layout, specs, displayIma
           info={specs[hovered.item.productCode]}
           image={displayImages.get(hovered.item.productCode)}
           hookName={hooks.find((hook) => hook.guid === hovered.item.hookModelGuid)?.name ?? ''}
+          tone={tagToneOf(tagInsights.lookup.status.get(hovered.item.productCode))}
+          sales={tagInsights.mode === 'sales' ? tagInsights.lookup.sales.get(hovered.item.productCode) ?? null : null}
         />
       ) : null}
     </div>,

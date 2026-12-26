@@ -832,6 +832,57 @@
   margin-left: auto;
 }
 
+/* 价签内容：销量区间、下架 / 断货的图例和小标签（设计器工具栏、图例栏、全屏看图、右栏共用） */
+
+.planogram-designer-sales-range.ant-picker {
+  width: 232px;
+}
+
+.planogram-designer-tag-legend {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px 10px;
+  white-space: nowrap;
+}
+
+.planogram-designer-tag-legend i {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  margin-right: 4px;
+  border-radius: 2px;
+  vertical-align: -1px;
+}
+
+.planogram-designer-full-tools .planogram-designer-tag-legend {
+  color: #667085;
+  font-size: 13px;
+}
+
+/* 与价签同一个底色，颜色由组件按状态给；带文字，不只靠颜色 */
+.planogram-designer-tag-badge {
+  display: inline-block;
+  padding: 0 6px;
+  border-radius: 4px;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 18px;
+  white-space: nowrap;
+  vertical-align: middle;
+}
+
+.planogram-designer-full-card-price .planogram-designer-tag-badge {
+  margin-left: 10px;
+}
+
+.planogram-designer-selected-tag {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 8px;
+  margin-top: 2px;
+}
+
 /* ---------- 右栏 ---------- */
 
 .planogram-designer-right {

@@ -18,6 +18,9 @@ import type {
   PlanogramListQuery,
   PlanogramPaged,
   PlanogramProductGrade,
+  PlanogramProductInsightItemDto,
+  PlanogramProductInsightsDto,
+  PlanogramProductInsightsRequest,
   PlanogramProngCount,
   PlanogramRowNumberingFrom,
   PlanogramSaveInput,
@@ -27,6 +30,7 @@ import type {
   PlanogramSpecSource,
   PlanogramStatsDto,
   PlanogramStatus,
+  PlanogramSupplyStatus,
   PlanogramValidateInput,
   PlanogramValidateResult,
   PlanogramVersionSummaryDto,
@@ -484,6 +488,40 @@ export async function deleteProductSpec(productCode: string): Promise<void> {
     method: 'DELETE',
   })
   unwrapApiData(payload)
+}
+
+// ---------------- 价签附加信息：供货状态（下架 / 断货）、区间销量 ----------------
+
+/** 不认识的状态按正常算（不标色）：宁可少标，也不把正常商品标成下架。 */
+function normalizeSupplyStatus(value: unknown): PlanogramSupplyStatus {
+  return value === 'delisted' || value === 'outOfStock' ? value : 'normal'
+}
+
+export function normalizeProductInsights(raw: Partial<PlanogramProductInsightsDto> | null | undefined): PlanogramProductInsightsDto {
+  const r = (raw ?? {}) as Record<string, unknown>
+  return {
+    salesFrom: nullableText(r.salesFrom),
+    salesTo: nullableText(r.salesTo),
+    items: (Array.isArray(r.items) ? r.items : []).flatMap((entry): PlanogramProductInsightItemDto[] => {
+      const item = (entry ?? {}) as Record<string, unknown>
+      const productCode = text(item.productCode)
+      if (!productCode) return []
+      return [{ productCode, supplyStatus: normalizeSupplyStatus(item.supplyStatus), salesQuantity: nullableNum(item.salesQuantity) }]
+    }),
+  }
+}
+
+/**
+ * 陈列图价签用（权限 Planogram.View，只读）：一批商品现在的供货状态，给了区间再加上区间内全部门店的销售件数。
+ * 用 POST 只是因为一个方案最多 2000 个商品，编码放不进地址栏。
+ */
+export async function getProductInsights(input: PlanogramProductInsightsRequest, signal?: AbortSignal): Promise<PlanogramProductInsightsDto> {
+  const payload = await request<Envelope<PlanogramProductInsightsDto>>(planogramUrl('product-insights'), {
+    method: 'POST',
+    data: input,
+    signal,
+  })
+  return normalizeProductInsights(unwrapApiData(payload))
 }
 
 // ---------------- 陈列用的图片：裁剪框、校对状态、陈列专用图 ----------------

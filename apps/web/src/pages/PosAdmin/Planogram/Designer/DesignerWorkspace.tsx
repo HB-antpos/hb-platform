@@ -52,9 +52,11 @@ import ProductLibraryPanel, { LibraryCardBody, type LibraryTab } from './Product
 import { resolveHookQty } from '../engine/hookQty'
 import PublishModal, { type PublishConflictEntry } from './PublishModal'
 import { CollapsedRail, useCollapsedPanels } from './SidePanels'
+import { TagToneLegend } from './TagModeControl'
 import VersionsDrawer from './VersionsDrawer'
 import { useDesignerLayout, type DisplayConflict } from './useDesignerLayout'
 import { selectDirty, useDesignerStore, useDesignerStoreApi } from './useDesignerStore'
+import { useTagInsights } from './useTagInsights'
 
 // 导出弹窗（含 PDF 页面 / 版面图打印模式 / 图片加载）、历史版本预览和图片裁剪都是低频功能：独立异步块，设计器首次打开时不加载
 const ExportPdfModal = lazy(() => import('../export/ExportPdfModal'))
@@ -240,8 +242,12 @@ export default function DesignerWorkspace({ canEdit, canManage, canView, onReloa
     setFullscreen(false)
     setCropCode(null)
   }, [active])
+  // ---- 价签内容（价格 / 销量）与下架、断货底色：主画布、右栏、全屏看图共用一份；它不属于方案内容，只读方案也能切 ----
+  const tagInsights = useTagInsights(doc.items, active)
   // 最常见的是去校对页确认了图片再回来。取不到就先用手里的：之后拿旧内容去存图片，后端会核对出来、不保存
   useOnReturn(active, () => {
+    // 离开这段时间里商品可能在仓库那边下架 / 恢复了，销量也在涨：一起重新取
+    tagInsights.reload()
     getPlan(header.guid).then(
       (detail) => {
         storeApi.getState().refreshProducts(detail)
@@ -986,9 +992,15 @@ export default function DesignerWorkspace({ canEdit, canManage, canView, onReloa
           showTags={showTags}
           showImages={showImages}
           showCodes={showCodes}
+          tagInsights={tagInsights}
           snapMode={snapMode}
           conflictCount={layout.stats.conflictCount}
           readOnly={readOnly}
+          onTagModeChange={(mode) => {
+            tagInsights.setMode(mode)
+            // 选了销量就是要看价签：价签关着的话顺手打开
+            if (mode === 'sales') setShowTags(true)
+          }}
           onShelfChange={(guid) => storeApi.getState().setHeader({ shelfModelGuid: guid })}
           onBayCountChange={(count) => storeApi.getState().setHeader({ bayCount: count })}
           onZoomStep={view.step}
@@ -1044,6 +1056,7 @@ export default function DesignerWorkspace({ canEdit, canManage, canView, onReloa
                 showImages={showImages}
                 displayImages={displayImages}
                 showCodes={showCodes}
+                tagDisplays={tagInsights.displays}
                 snapMode={snapMode}
                 readOnly={readOnly}
                 language={language}
@@ -1071,6 +1084,7 @@ export default function DesignerWorkspace({ canEdit, canManage, canView, onReloa
                 <span><i className="is-selected" />{t('planogram.designer.legend.selected')}</span>
                 <span><i className="is-conflict" />{t('planogram.designer.legend.conflict')}</span>
                 <span><i className="is-ok" />{t('planogram.designer.legend.drop')}</span>
+                <TagToneLegend />
                 {shelf ? (
                   <span className="planogram-designer-legend-end">
                     {t('planogram.designer.legend.board', {
@@ -1098,6 +1112,7 @@ export default function DesignerWorkspace({ canEdit, canManage, canView, onReloa
                 onRemove={handleRemove}
                 onLocate={locate}
                 displayImages={displayImages}
+                tagInsights={tagInsights}
                 canEditImages={canEdit}
                 onAdjustImage={setCropCode}
                 onReviewImages={goImageReview}
@@ -1127,7 +1142,7 @@ export default function DesignerWorkspace({ canEdit, canManage, canView, onReloa
         </Suspense>
       ) : null}
       {fullscreen ? (
-        <FullscreenView header={header} name={doc.name.trim() || t('planogram.designer.untitled')} layout={layout} specs={specs} displayImages={displayImages} hooks={hooks} language={language} labels={labels} onClose={closeFullscreen} />
+        <FullscreenView header={header} name={doc.name.trim() || t('planogram.designer.untitled')} layout={layout} specs={specs} displayImages={displayImages} hooks={hooks} language={language} labels={labels} tagInsights={tagInsights} onClose={closeFullscreen} />
       ) : null}
       {cropCode ? (
         <Suspense fallback={null}>
