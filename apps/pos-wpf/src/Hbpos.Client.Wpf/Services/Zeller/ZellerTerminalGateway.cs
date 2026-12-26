@@ -15,6 +15,8 @@ namespace Hbpos.Client.Wpf.Services.Zeller;
 /// 3. 看门狗：扣款超过总时长，或收到「处理中」后超过 45 秒，先 cancel() 再等 3 秒；还不返回就放弃这次调用。
 /// 4. 放弃、抛异常、或者 SDK 返回了 OperationBusy / OperationResponseInvalid（说明它的内部状态已经乱了）之后，
 ///    在放开串行门之前先作废并重建 Terminal。重建只要几毫秒，不需要重新配对，也不需要先初始化。
+/// 5. SDK 返回 NetworkFailure 之后也作废（2026-12-26 门店 1025）：断网时创建的 Terminal 网页没加载成功，
+///    网络恢复后它仍一直报 NetworkFailure。作废后下一次调用会新建 Terminal、重新加载网页，不用重启收银端。
 /// 所以上层看到 Abandoned 时，Terminal 已经是新的了，可以马上按 reference 查询。
 /// </remarks>
 public sealed class ZellerTerminalGateway : IZellerTerminalGateway, IDisposable
@@ -62,7 +64,7 @@ public sealed class ZellerTerminalGateway : IZellerTerminalGateway, IDisposable
             new CallLimits(_options.InitialiseTimeout, null),
             progress: null,
             new CallEvidence(),
-            result => !result.IsPaired && IsBrokenSdkState(result.ErrorType),
+            result => result.IsPaired ? null : RecycleReasonFor(result.ErrorType),
             cancellationToken).ConfigureAwait(false);
         return ToPairingResult(run, "initialise");
     }
@@ -76,7 +78,7 @@ public sealed class ZellerTerminalGateway : IZellerTerminalGateway, IDisposable
             new CallLimits(null, null),
             progress: null,
             new CallEvidence(),
-            result => !result.IsPaired && IsBrokenSdkState(result.ErrorType),
+            result => result.IsPaired ? null : RecycleReasonFor(result.ErrorType),
             cancellationToken).ConfigureAwait(false);
         return ToPairingResult(run, "setup");
     }
@@ -94,7 +96,7 @@ public sealed class ZellerTerminalGateway : IZellerTerminalGateway, IDisposable
             new CallLimits(_options.TransactionTimeout, _options.AfterProcessingTimeout),
             progress,
             evidence,
-            LeavesBrokenSdkState,
+            RecycleReasonFor,
             cancellationToken).ConfigureAwait(false);
         return ToCallResult(run, evidence);
     }
@@ -112,7 +114,7 @@ public sealed class ZellerTerminalGateway : IZellerTerminalGateway, IDisposable
             new CallLimits(_options.TransactionTimeout, _options.AfterProcessingTimeout),
             progress,
             evidence,
-            LeavesBrokenSdkState,
+            RecycleReasonFor,
             cancellationToken).ConfigureAwait(false);
         return ToCallResult(run, evidence);
     }
@@ -126,7 +128,7 @@ public sealed class ZellerTerminalGateway : IZellerTerminalGateway, IDisposable
             new CallLimits(_options.QueryTimeout, null),
             progress: null,
             new CallEvidence(),
-            result => !result.Succeeded && IsBrokenSdkState(result.ErrorType),
+            result => result.Succeeded ? null : RecycleReasonFor(result.ErrorType),
             cancellationToken).ConfigureAwait(false);
 
         return run.Kind switch
@@ -181,7 +183,7 @@ public sealed class ZellerTerminalGateway : IZellerTerminalGateway, IDisposable
         CallLimits limits,
         IProgress<ZellerTerminalEvent>? progress,
         CallEvidence evidence,
-        Func<T, bool> leavesBrokenSdkState,
+        Func<T, string?> recycleReasonFor,
         CancellationToken cancellationToken)
     {
         // 中文注释：耗时计时从调用方发起的这一刻开始。串行门正被别的调用占着时，先记下占着它的是谁
@@ -222,7 +224,7 @@ public sealed class ZellerTerminalGateway : IZellerTerminalGateway, IDisposable
             {
                 RunKind.Abandoned => "the call was abandoned",
                 RunKind.Faulted => "the call faulted",
-                RunKind.Completed when leavesBrokenSdkState(run.Value!) => "the SDK reported a broken internal state",
+                RunKind.Completed => recycleReasonFor(run.Value!),
                 _ => null
             };
             // 中文注释：重建 Terminal 发生在放开串行门之前，它的耗时会算进下一次调用的 gateWaitMs，所以单独记一项。
@@ -482,11 +484,17 @@ public sealed class ZellerTerminalGateway : IZellerTerminalGateway, IDisposable
 
     // ───────────── 结果转换 ─────────────
 
-    private static bool IsBrokenSdkState(ZellerErrorType? errorType) =>
-        errorType is ZellerErrorType.OperationBusy or ZellerErrorType.OperationResponseInvalid;
+    /// <summary>这个错误之后要不要作废 Terminal：返回写进日志的原因，不用作废时返回 null。</summary>
+    private static string? RecycleReasonFor(ZellerErrorType? errorType) => errorType switch
+    {
+        ZellerErrorType.OperationBusy or ZellerErrorType.OperationResponseInvalid => "the SDK reported a broken internal state",
+        // 中文注释：只换掉 SDK 的窗口，不改这一笔的判定；扣款结果未知时仍按 reference 查询，绝不重发扣款。
+        ZellerErrorType.NetworkFailure => "the SDK could not reach Zeller",
+        _ => null
+    };
 
-    private static bool LeavesBrokenSdkState(ZellerCallResult result) =>
-        result.Outcome == ZellerCallOutcome.Error && IsBrokenSdkState(result.ErrorType);
+    private static string? RecycleReasonFor(ZellerCallResult result) =>
+        result.Outcome == ZellerCallOutcome.Error ? RecycleReasonFor(result.ErrorType) : null;
 
     private static ZellerCallResult ToCallResult(GatewayRun<ZellerCallResult> run, CallEvidence evidence)
     {
