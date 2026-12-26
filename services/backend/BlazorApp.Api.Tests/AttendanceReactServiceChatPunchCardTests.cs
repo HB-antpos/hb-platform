@@ -77,8 +77,8 @@ namespace BlazorApp.Api.Tests
             var name = await ChatNameAsync("staff-user");
             Assert.Equal(
                 [
-                    new ChatPunchCard($"punch:{punches[0].PunchGuid}", "BRI", "staff-user", name, "clock_in", "very_late", "09:10", null, "09:00", "17:00"),
-                    new ChatPunchCard($"punch:{punches[1].PunchGuid}", "BRI", "staff-user", name, "clock_out", "on_time", "17:22", null, "09:00", "17:00"),
+                    new ChatPunchCard($"punch:{punches[0].PunchGuid}", "BRI", "staff-user", name, "clock_in", "very_late", "09:10", null, "09:00", "17:00", CardDate),
+                    new ChatPunchCard($"punch:{punches[1].PunchGuid}", "BRI", "staff-user", name, "clock_out", "on_time", "17:22", null, "09:00", "17:00", CardDate),
                 ],
                 probe.Cards);
         }
@@ -136,8 +136,8 @@ namespace BlazorApp.Api.Tests
             var name = await ChatNameAsync("staff-user");
             Assert.Equal(
                 [
-                    new ChatPunchCard($"meal-start:{guid}", "BRI", "staff-user", name, "meal_started", Time: "13:00"),
-                    new ChatPunchCard($"meal-end:{guid}", "BRI", "staff-user", name, "meal_ended", Time: "13:00", EndTime: "13:30"),
+                    new ChatPunchCard($"meal-start:{guid}", "BRI", "staff-user", name, "meal_started", Time: "13:00", WorkDate: CardDate),
+                    new ChatPunchCard($"meal-end:{guid}", "BRI", "staff-user", name, "meal_ended", Time: "13:00", EndTime: "13:30", WorkDate: CardDate),
                 ],
                 probe.Cards);
         }
@@ -199,7 +199,7 @@ namespace BlazorApp.Api.Tests
 
             var expected = new ChatPunchCard(
                 "not-clocked-in:schedule-1", "BRI", "staff-user", await ChatNameAsync("staff-user"), "not_clocked_in",
-                RosterStart: "09:00", RosterEnd: "17:00");
+                RosterStart: "09:00", RosterEnd: "17:00", WorkDate: CardDate);
             Assert.Equal([expected, expected], probe.Cards);
         }
 
@@ -299,6 +299,12 @@ namespace BlazorApp.Api.Tests
             public bool IsEnabled { get; set; } = true;
 
             public List<ChatPunchCard> Cards { get; } = [];
+
+            public bool TakeResendRequest() => false;
+
+            public void RequestResend()
+            {
+            }
 
             public void Send(ChatPunchCard card)
             {

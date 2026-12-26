@@ -5,6 +5,7 @@ namespace BlazorApp.Api.Services.Background;
 
 /// <summary>
 /// 每分钟看一遍有没有到点还没打上班卡的人，往门店群发「未打卡」。规则在 AttendanceReactService.SendNotClockedInCardsAsync。
+/// 上次有卡片没发出去（包括刚重启），顺便把最近的打卡补报一遍。
 /// 打卡卡片的开关（ChatService:PunchCardsEnabled）关着时不查库。
 /// </summary>
 internal sealed class AttendanceNotClockedInWorker(
@@ -35,6 +36,20 @@ internal sealed class AttendanceNotClockedInWorker(
         if (!sender.IsEnabled)
         {
             return;
+        }
+
+        if (sender.TakeResendRequest())
+        {
+            try
+            {
+                using var scope = scopeFactory.CreateScope();
+                await scope.ServiceProvider.GetRequiredService<IAttendanceReactService>().ResendRecentPunchCardsAsync(cancellationToken);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+            {
+                sender.RequestResend();
+                logger.LogError(ex, "打卡卡片补报失败，下一分钟再试");
+            }
         }
 
         try

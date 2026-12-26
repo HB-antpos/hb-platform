@@ -61,7 +61,7 @@ import { describeMyMute, listMessageActions, muteRefreshDelay, type MessageActio
 import { MemberActionsSheet } from "./mute-views";
 import { PinBarView, PinListSheet } from "./pin-views";
 import { describePinBar, isPinFull, type PinBar } from "./pins";
-import { buildRoomRows, type RoomRow } from "./room-rows";
+import { buildRoomRows, loadedRowsOf, stalledSide, type LoadedRows, type RoomRow } from "./room-rows";
 import { describeRosterLine, seenOf, unseenChanges, type RosterChange } from "./roster";
 import { loadRosterSeen, markRosterSeen, useRosterSeen } from "./roster-seen";
 import { RosterRow, RosterSheet } from "./roster-views";
@@ -307,9 +307,14 @@ function ChatRoom({ conversationId, onBack }: { conversationId: string; onBack: 
   // 倒序列表：第一行在最下面。在看以前的一段时显示那一段，没发出去的消息先不显示（它们属于最新那头）。
   const past = jump.past;
   const rows = useMemo(
-    () => buildRoomRows((past ?? messages.data)?.items ?? [], past ? [] : pending ?? [], myGuid).reverse(),
+    () => buildRoomRows((past ?? messages.data)?.items ?? [], past ? [] : pending ?? [], myGuid, past?.hasNewer).reverse(),
     [messages.data, myGuid, past, pending],
   );
+  useLoadPastHiddenRows((past ?? messages.data)?.items, rows, jump.epoch, past ? jump.loadingOlder : loadingOlder, {
+    older: past ? jump.loadOlder : loadOlder,
+    // 连着最新的那份不用往后翻，新消息自己会来。
+    newer: past ? jump.loadNewer : undefined,
+  });
   useEffect(() => {
     rowsRef.current = rows;
   });
@@ -814,6 +819,29 @@ function useNewMessageHint(items: readonly ChatMessage[] | undefined, myGuid: st
     onScroll: (event: { nativeEvent: { contentOffset: { y: number } } }) =>
       setAway(event.nativeEvent.contentOffset.y > AWAY_FROM_BOTTOM),
   };
+}
+
+/** 翻出来的一页全是收起来的打卡卡片时接着翻，见 stalledSide。listKey：换了一段看，重新算起。 */
+function useLoadPastHiddenRows(
+  items: readonly ChatMessage[] | undefined,
+  rows: readonly RoomRow[],
+  listKey: number,
+  loading: boolean,
+  load: { older: () => unknown; newer?: () => unknown },
+) {
+  const loader = useRef(load);
+  useEffect(() => {
+    loader.current = load;
+  });
+  const previous = useRef<{ listKey: number; loaded: LoadedRows } | null>(null);
+  useEffect(() => {
+    // 还在加载时先不比：这时叫它再翻一页会被忽略。
+    if (!items || loading) return;
+    const loaded = loadedRowsOf(items, rows);
+    const side = stalledSide(previous.current?.listKey === listKey ? previous.current.loaded : null, loaded);
+    previous.current = { listKey, loaded };
+    if (side) void loader.current[side]?.();
+  }, [items, listKey, loading, rows]);
 }
 
 /**

@@ -116,8 +116,8 @@ test("接口路径、事件名、错误码、权限码和群聊服务一致", ()
   for (const event of systemEvents) assert.ok(serverFiles.includes(`"${event}"`), `群聊服务没有系统消息 ${event}`);
   // 打卡卡片的种类和颜色：主后台发的、群聊服务收的、这里认的要是同一套。
   const sent = [...backend("BlazorApp.Api/Features/Chat/ChatPunchCardSender.cs").matchAll(/public const string \w+ = "([a-z_]+)";/g)].map((match) => match[1]);
-  assert.equal(sent.length, 9);
-  const punch = read(join(moduleDir, "punch.ts"));
+  assert.equal(sent.length, 10);
+  const punch = read(join(moduleDir, "punch.ts")) + read(join(moduleDir, "punch-day.ts"));
   const received = backend("BlazorApp.Chat/Messages/PunchCardService.cs");
   for (const value of sent) {
     assert.ok(received.includes(`"${value}"`), `群聊服务不收打卡卡片 ${value}`);

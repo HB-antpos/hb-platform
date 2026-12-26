@@ -6,7 +6,7 @@ namespace BlazorApp.Api.Services.React
 {
     /// <summary>
     /// 打卡后在对应的门店群里发一张卡片：谁、上班 / 下班、几点、排班几点到几点。
-    /// 卡片上不写迟到早退，只用颜色区分；审核、排班备注、工时都不发。
+    /// 每张都带着这个人当天的全部打卡（见 ChatPunchDay），App 合成一张显示；审核、排班备注、工时都不发。
     /// 只发员工自己扫码打的卡和自己点的用餐；补卡、改卡、手动补录、午夜自动下班都不发。
     /// </summary>
     public partial class AttendanceReactService
@@ -55,12 +55,14 @@ namespace BlazorApp.Api.Services.React
         /// </summary>
         internal static bool IsNotClockedInDue(AttendanceSchedule schedule, AttendanceTimingRules rules, DateTime nowLocal)
         {
-            var dueAt = schedule.WorkDate.Date.Add(schedule.StartTime)
-                .AddMinutes(Math.Max(rules.SevereLateMinutes, rules.LateGraceMinutes));
+            var dueAt = ResolveNotClockedInDueAt(schedule, rules);
             return nowLocal >= dueAt
                 && nowLocal < dueAt.Add(NotClockedInWindow)
                 && nowLocal < ResolveScheduleWindowEnd(schedule);
         }
+
+        private static DateTime ResolveNotClockedInDueAt(AttendanceSchedule schedule, AttendanceTimingRules rules) =>
+            schedule.WorkDate.Date.Add(schedule.StartTime).AddMinutes(Math.Max(rules.SevereLateMinutes, rules.LateGraceMinutes));
 
         private void SendPunchCard(
             AttendancePunch punch,
@@ -82,7 +84,8 @@ namespace BlazorApp.Api.Services.React
                 ResolvePunchCardTone(schedule, punch.PunchType, punch.PunchTimeLocal.TimeOfDay, rules, isFirstClockIn),
                 ToClock(punch.PunchTimeLocal.TimeOfDay),
                 RosterStart: schedule == null ? null : ToClock(schedule.StartTime),
-                RosterEnd: schedule == null ? null : ToClock(schedule.EndTime)));
+                RosterEnd: schedule == null ? null : ToClock(schedule.EndTime),
+                WorkDate: punch.WorkDate));
         }
 
         /// <summary>开始用餐发「用餐中」，结束用餐再发一张带起止时间的。休息已经存好，这里出什么错都不能让员工看到失败。</summary>
@@ -106,7 +109,8 @@ namespace BlazorApp.Api.Services.React
                     ToChatName(employee),
                     ended ? ChatPunchCardEvents.MealEnded : ChatPunchCardEvents.MealStarted,
                     Time: Local(mealBreak.StartUtc),
-                    EndTime: ended ? Local(mealBreak.EndUtc!.Value) : null));
+                    EndTime: ended ? Local(mealBreak.EndUtc!.Value) : null,
+                    WorkDate: mealBreak.WorkDate));
             }
             catch (Exception exception)
             {
@@ -160,7 +164,7 @@ namespace BlazorApp.Api.Services.React
             var storeCodes = due.Select(item => item.StoreCode).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
             var since = from.AddDays(-AppPunchStoreLookbackDays);
             var appStores = (await _db.Queryable<AttendancePunch>()
-                    .Where(item => !item.IsDeleted && item.Source == "PosQr" && item.WorkDate >= since && storeCodes.Contains(item.StoreCode))
+                    .Where(item => !item.IsDeleted && item.Source == QrPunchSource && item.WorkDate >= since && storeCodes.Contains(item.StoreCode))
                     .Select(item => item.StoreCode)
                     .Distinct()
                     .ToListAsync())
@@ -189,23 +193,22 @@ namespace BlazorApp.Api.Services.React
                         && item.UserGuid.Equals(schedule.UserGuid, StringComparison.OrdinalIgnoreCase)
                         && item.StoreCode.Equals(schedule.StoreCode, StringComparison.OrdinalIgnoreCase))
                     .ToList();
-                // 打过这个班的卡、有还没挂上排班的卡（排班是后补的）、或者上一个班还没下班（人就在店里），都不算未打卡。
                 if (!appStores.Contains(schedule.StoreCode)
                     || !employees.TryGetValue(schedule.UserGuid, out var employee)
-                    || dayPunches.Any(item => item.ScheduleGuid == null || item.ScheduleGuid == schedule.ScheduleGuid)
-                    || ResolveUnscheduledNextPunchType(dayPunches) == "ClockOut"
+                    || HasTurnedUp(schedule.ScheduleGuid, dayPunches)
                     || IsScheduleCoveredByLeave(schedule, leaves))
                 {
                     continue;
                 }
                 _chatPunchCardSender.Send(new ChatPunchCard(
-                    $"not-clocked-in:{schedule.ScheduleGuid}",
+                    $"{NotClockedInKeyPrefix}{schedule.ScheduleGuid}",
                     schedule.StoreCode,
                     schedule.UserGuid,
                     ToChatName(employee),
                     ChatPunchCardEvents.NotClockedIn,
                     RosterStart: ToClock(schedule.StartTime),
-                    RosterEnd: ToClock(schedule.EndTime)));
+                    RosterEnd: ToClock(schedule.EndTime),
+                    WorkDate: schedule.WorkDate));
                 sent++;
             }
             return sent;

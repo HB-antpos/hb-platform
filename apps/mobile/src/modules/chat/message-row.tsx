@@ -18,6 +18,8 @@ import {
 import { splitMentions } from "./mentions";
 import { describePunchCard } from "./punch";
 import { PunchCardView } from "./punch-card";
+import { punchDayKey } from "./punch-day";
+import { PunchDayCardView } from "./punch-day-card";
 import type { RoomRow } from "./room-rows";
 import { TranslationNote } from "./translate-views";
 import type { MessageTranslation } from "./translation";
@@ -103,6 +105,7 @@ function renderRow(row: RoomRow, context: RoomRowContext, pinned: boolean, trans
       );
     }
     case "punch": {
+      if (punchDayKey(row.message)) return <PunchDayCardView t={t} message={row.message} partial={row.partial} joined={row.joined} />;
       const card = describePunchCard(t, row.message);
       return card ? <PunchCardView card={card} joined={row.joined} /> : <Text style={styles.center}>{t("kinds.unsupported")}</Text>;
     }
