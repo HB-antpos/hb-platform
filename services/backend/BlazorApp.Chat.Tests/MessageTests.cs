@@ -141,6 +141,55 @@ public sealed class MessageTests
     }
 
     [Fact]
+    public async Task 按日期_说话人_类型找聊天记录_可以一起用_能往前翻()
+    {
+        await using var scenario = await ChatScenario.StartAsync();
+        var group = await scenario.CreateGroupAsync("mia", "liam");
+        var (mia, liam) = (scenario.As("mia"), scenario.As("liam"));
+        // 第 1 条是建群的系统消息；2、4、6 是 mia 说的，3、5、7 是 liam 说的。
+        foreach (var seq in Enumerable.Range(2, 6))
+        {
+            await (seq % 2 == 0 ? mia : liam).SayAsync(group, $"第 {seq} 条");
+        }
+
+        // 悉尼 12-20 是 UTC 12-19 13:00 到 12-20 13:00：3 刚好在 0 点，6 刚好是第二天 0 点。
+        foreach (var (seq, at) in new[]
+                 {
+                     (1, "2026-12-18 00:00Z"), (2, "2026-12-19 12:59:59Z"), (3, "2026-12-19 13:00Z"), (4, "2026-12-20 01:00Z"),
+                     (5, "2026-12-20 12:59:59Z"), (6, "2026-12-20 13:00Z"), (7, "2026-12-21 01:00Z"),
+                 })
+        {
+            await scenario.Database.ExecuteAsync($"UPDATE message SET created_at = '{at}' WHERE conversation_id = '{group}' AND seq = {seq}");
+        }
+
+        const string day = "from=2026-12-20T00:00:00%2B11:00&to=2026-12-20T13:00:00.000Z";
+        Assert.Equal(("3,4,5", false), await FindAsync(day));
+        Assert.Equal(("3,5,7", false), await FindAsync("senderGuid=liam"));
+        Assert.Equal(("3,5", false), await FindAsync($"{day}&senderGuid=liam"));
+        Assert.Equal(("5,7", true), await FindAsync("senderGuid=liam&limit=2"));
+        Assert.Equal(("3", false), await FindAsync("senderGuid=liam&limit=2&beforeSeq=5"));
+        Assert.Equal(("", false), await FindAsync("senderGuid=zoe"));
+
+        // 只看图片：和说话人、日期一起用；撤回了的不再出现。
+        await scenario.Database.ExecuteAsync(
+            $"UPDATE message SET kind = 'image', body = NULL, payload = '{{}}' WHERE conversation_id = '{group}' AND seq IN (4, 5, 7)");
+        Assert.Equal(("4,5,7", false), await FindAsync("kinds=image"));
+        Assert.Equal(("5", false), await FindAsync($"kinds=image&senderGuid=liam&{day}"));
+        await scenario.Database.ExecuteAsync(
+            $"UPDATE message SET recalled_at = now(), payload = NULL WHERE conversation_id = '{group}' AND seq = 5");
+        Assert.Equal(("4,7", false), await FindAsync("kinds=image"));
+        // App 不选「图片」时传的是全部说话的类型，系统消息不在里面。
+        Assert.Equal(("2,3,4,6,7", false), await FindAsync("kinds=text&kinds=image"));
+
+        async Task<(string, bool)> FindAsync(string query)
+        {
+            var page = await mia.GetAsync($"conversations/{group}/messages?{query}");
+            return (string.Join(',', page.GetProperty("items").EnumerateArray().Select(item => item.GetProperty("seq").GetInt64())),
+                page.GetProperty("hasMore").GetBoolean());
+        }
+    }
+
+    [Fact]
     public async Task 引用和提到_撤回后内容_引用_提醒都看不到()
     {
         await using var scenario = await ChatScenario.StartAsync();

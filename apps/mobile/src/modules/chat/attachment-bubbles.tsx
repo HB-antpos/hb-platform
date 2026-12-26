@@ -12,11 +12,13 @@ import { useAttachmentUrl } from "./hooks";
 import { CHAT_COLORS } from "./ui";
 import { useVoicePlayer } from "./voice-player";
 
-export function ImageBubble({ t, attachment, label, onOpen, onLongPress }: {
+export function ImageBubble({ t, attachment, label, side, onOpen, onLongPress }: {
   t: ChatTranslate;
   attachment: AttachmentInfo;
   /** 读屏用：谁发的图片。 */
   label: string;
+  /** 固定成这么大的方块；不传就按图片原来的比例。 */
+  side?: number;
   onOpen: (uri: string) => void;
   onLongPress: () => void;
 }) {
@@ -27,7 +29,7 @@ export function ImageBubble({ t, attachment, label, onOpen, onLongPress }: {
   const [failedUri, setFailedUri] = useState<string | null>(null);
   const failed = remote.isError || (uri !== null && failedUri === uri);
   const gone = isAttachmentGone(remote.error);
-  const size = fitImage(attachment.width, attachment.height);
+  const size = side ? { width: side, height: side } : fitImage(attachment.width, attachment.height);
   return (
     <Pressable
       accessibilityRole="imagebutton"

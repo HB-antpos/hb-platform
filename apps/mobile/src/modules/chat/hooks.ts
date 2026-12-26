@@ -103,7 +103,9 @@ export function useChatRoom(conversationId: string) {
     enabled: Boolean(myGuid),
     queryFn: async ({ signal }) => {
       const latest = () => queryClient.getQueryData<RoomMessages>(messagesKey);
-      const fetched = await syncRoomMessages((query) => chatApi.messages(conversationId, query, signal), latest());
+      // 连不上实时通道时每 5 秒取一次，只核对最近一页；重新连上时会再完整核对一遍（session.ts）。
+      const recentOnly = useChatConnectionStore.getState().connection === "offline";
+      const fetched = await syncRoomMessages((query) => chatApi.messages(conversationId, query, signal), latest(), recentOnly);
       return combineRooms(latest(), fetched);
     },
     retry: retryUnlessAnswered,
@@ -111,6 +113,8 @@ export function useChatRoom(conversationId: string) {
     staleTime: 0,
     refetchInterval: shouldPoll ? ROOM_POLL_MS : false,
   });
+  // 要放在上面的 useQuery 后面：离开时按先后顺序清理，轮到这里时本页已经不算「还开着」。
+  useEffect(() => () => cache.trimMessages(conversationId), [cache, conversationId]);
 
   const outbox = useQuery<PendingMessage[]>({
     queryKey: chatKeys.outbox(myGuid, conversationId),
@@ -124,10 +128,14 @@ export function useChatRoom(conversationId: string) {
   const loadOlder = useCallback(async () => {
     const room = queryClient.getQueryData<RoomMessages>(messagesKey);
     if (loadingOlder || !room?.hasOlder || room.items.length === 0) return;
+    const first = room.items[0].seq;
     setLoadingOlder(true);
     try {
-      const page = await chatApi.messages(conversationId, { beforeSeq: room.items[0].seq, limit: MESSAGE_PAGE_SIZE });
-      queryClient.setQueryData<RoomMessages>(messagesKey, (current) => (current ? prependOlder(current, page) : current));
+      const page = await chatApi.messages(conversationId, { beforeSeq: first, limit: MESSAGE_PAGE_SIZE });
+      // 请求期间开头变了（离开聊天页时裁短了、断线太久换成了最新一页）：这一页接不上，作废。
+      queryClient.setQueryData<RoomMessages>(messagesKey, (current) =>
+        current?.items[0]?.seq === first ? prependOlder(current, page) : undefined,
+      );
     } catch {
       // 翻历史失败不打断聊天，再往上滑会重试。
     } finally {

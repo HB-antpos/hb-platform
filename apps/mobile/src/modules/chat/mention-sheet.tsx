@@ -9,8 +9,10 @@ import { ChatTag, PersonAvatar } from "./ui";
 /** 一个群最多 500 人，弹层里的列表不做虚拟化，所以只列前面一段，其余靠搜索。 */
 const MAX_SHOWN = 60;
 
-/** 输入 @ 以后弹出的选人。不含自己。 */
-export function MentionSheet({ members, onPick, onDismiss }: {
+/** 从群成员里选一个：输入 @ 以后（不含自己），或者按说话人找聊天记录。 */
+export function MentionSheet({ title, members, onPick, onDismiss }: {
+  /** 不传是「选择要 @ 的人」。 */
+  title?: string;
   members: ConversationMember[];
   onPick: (member: ConversationMember) => void;
   onDismiss: () => void;
@@ -23,7 +25,7 @@ export function MentionSheet({ members, onPick, onDismiss }: {
   }, [keyword, members]);
 
   return (
-    <BusinessSheet visible title={t("mention.title")} onDismiss={onDismiss} keepBelowStatusBar>
+    <BusinessSheet visible title={title ?? t("mention.title")} onDismiss={onDismiss} keepBelowStatusBar>
       <TextInput
         value={keyword}
         onChangeText={setKeyword}

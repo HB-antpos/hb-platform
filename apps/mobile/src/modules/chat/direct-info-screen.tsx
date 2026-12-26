@@ -11,7 +11,7 @@ import { titleOf } from "./display";
 import { useChatCache } from "./hooks";
 import { DangerButton, MySettingsRows, Row } from "./info-screen";
 import { ConversationPage, useAction } from "./manage-page";
-import { CHAT_ROUTES } from "./routes";
+import { buildChatHistoryHref, CHAT_ROUTES } from "./routes";
 import type { ConversationDetail } from "./types";
 import { ChatTag, ConversationAvatar } from "./ui";
 import { useCanTranslate } from "./use-translate";
@@ -61,6 +61,10 @@ function DirectInfo({ detail: { conversation, direct } }: { detail: Conversation
             </View>
             {stores ? <Text style={styles.hint}>{stores}</Text> : null}
           </View>
+        </View>
+
+        <View style={styles.card}>
+          <Row first label={t("history.title")} onPress={() => router.push(buildChatHistoryHref(id) as Href)} />
         </View>
 
         <View style={styles.card}>

@@ -373,6 +373,17 @@
     "dissolveTitle": "Close this group?",
     "dissolveHint": "No one will see this group any more. This can't be undone."
   },
+  "history": {
+    "title": "Find messages",
+    "date": "Date",
+    "sender": "Sender",
+    "pickSender": "Choose a sender",
+    "images": "Photos",
+    "range": "{{start}} to {{end}}",
+    "clear": "Clear {{name}} filter",
+    "clearAll": "Clear filters",
+    "noMatch": "No matching messages"
+  },
   "intercom": {
     "channel": "{{store}} intercom",
     "tag": "Intercom {{count}}",

@@ -1,7 +1,7 @@
 // 把实时事件和接口结果写进 react-query 缓存。列表页、聊天页、底部页签都读同一份缓存，所以只在这里改。
 import type { QueryClient } from "@tanstack/react-query";
 import { applyMyRead, applyNewMessage, applyRecallToList, mergeConversations } from "./conversations";
-import { appendMessage, applyOthersRead, applyRecall, isSameUser, type RoomMessages } from "./messages";
+import { appendMessage, applyOthersRead, applyRecall, isSameUser, keepLatestPage, type RoomMessages } from "./messages";
 import { normalizeConversationEvent, normalizeMessage, normalizeReadEvent, normalizeRecalledEvent } from "./normalize";
 import { removePin } from "./pins";
 import type { ChatEventName } from "./realtime";
@@ -53,6 +53,8 @@ export function createChatCache(queryClient: QueryClient, userGuid: string) {
       updateRoom(event.conversationId, (room) => applyRecall(room, event));
       // 撤回了，译文也不能留着；正在翻的那次回来以后认不上，也就不会再写进来。
       cache.setTranslation(event.conversationId, event.seq, null);
+      // 查找聊天记录的结果里也不能留着原文。
+      void refresh(chatKeys.lookup(userGuid, event.conversationId));
       // 撤回的是置顶消息：服务端会同时取消置顶，本机先从置顶里去掉，不等「群有变化」那次重取。
       queryClient.setQueryData<ConversationDetail>(chatKeys.detail(userGuid, event.conversationId), (current) =>
         current ? removePin(current, event.seq) : undefined,
@@ -109,11 +111,21 @@ export function createChatCache(queryClient: QueryClient, userGuid: string) {
       updateConversations((current) => current.filter((conversation) => conversation.id !== conversationId));
     },
 
+    /** 离开聊天页：翻出来的旧消息不留在内存里，5 分钟内再进来也只核对最新一页。同一个群还开着另一页时不动，免得它正看着的消息突然没了。 */
+    trimMessages(conversationId: string) {
+      const queryKey = chatKeys.messages(userGuid, conversationId);
+      if (queryClient.getQueryCache().find({ queryKey })?.getObserversCount()) return;
+      const room = queryClient.getQueryData<RoomMessages>(queryKey);
+      const kept = room && keepLatestPage(room);
+      if (kept !== room) queryClient.setQueryData(queryKey, kept);
+    },
+
     /** 删除了私聊的记录（在这台或另一台手机上）：本机已经取下来的消息、没发出去的也一起清掉。正开着的会重取，只剩新的。 */
     forgetMessages(conversationId: string) {
       for (const queryKey of [chatKeys.messages(userGuid, conversationId), chatKeys.history(userGuid, conversationId)]) {
         void queryClient.resetQueries({ queryKey });
       }
+      void queryClient.resetQueries({ queryKey: chatKeys.lookup(userGuid, conversationId) });
       cache.setPending(conversationId, () => []);
       queryClient.setQueryData<RoomTranslations>(chatKeys.translations(userGuid, conversationId), (current) => (current ? {} : undefined));
     },

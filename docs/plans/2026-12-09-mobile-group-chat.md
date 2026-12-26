@@ -367,7 +367,7 @@
 | 拉人、移人（店长及以上） | `POST conversations/{id}/members`、`DELETE conversations/{id}/members/{userGuid}` |
 | 我的免打扰、置顶 | `PATCH conversations/{id}/me` |
 | 退出群 | `POST conversations/{id}/leave` |
-| 取消息（往前翻、补缺口、群内搜索，`kinds` 只看照片或商品） | `GET conversations/{id}/messages` |
+| 取消息（往前翻、补缺口、群内搜索；`kinds` 只看照片或商品，`senderGuid` 只看某个人，`from` / `to` 只看某段时间） | `GET conversations/{id}/messages` |
 | 发消息 | `POST conversations/{id}/messages` |
 | 标已读 | `POST conversations/{id}/read` |
 | 撤回 | `POST messages/{id}/recall` |

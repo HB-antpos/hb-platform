@@ -128,8 +128,9 @@ internal static class ChatEndpoints
 
         conversation.MapGet("/messages", async (
             HttpContext http, MessageService service, Guid id, long? beforeSeq, long? afterSeq, int? limit, string? keyword,
-            string[]? kinds, CancellationToken ct) =>
-            ChatResponse.Ok(await service.GetPageAsync(http.GetChatUser(), id, beforeSeq, afterSeq, limit, keyword, kinds, ct)));
+            string[]? kinds, string? senderGuid, DateTimeOffset? from, DateTimeOffset? to, CancellationToken ct) =>
+            ChatResponse.Ok(await service.GetPageAsync(
+                http.GetChatUser(), id, beforeSeq, afterSeq, limit, new MessageFilter(keyword, kinds, senderGuid, from, to), ct)));
         conversation.MapPost("/messages", async (
             HttpContext http, MessageService service, Guid id, SendMessageRequest request, CancellationToken ct) =>
             ChatResponse.Ok(await service.SendAsync(http.GetChatUser(), id, request, ct)));

@@ -1,7 +1,7 @@
 // 实时事件怎么写进缓存，以及发送队列。用真的 QueryClient，事件用服务端的原始格式。
 import assert from "node:assert/strict";
 import test from "node:test";
-import { QueryClient } from "@tanstack/react-query";
+import { QueryClient, QueryObserver } from "@tanstack/react-query";
 import { createChatCache } from "./cache";
 import { ChatError } from "./errors";
 import type { RoomMessages, RoomWindow } from "./messages";
@@ -319,5 +319,38 @@ test("正在看以前的一段时：撤回、已读也改到那一段；新消�
   run.client.setQueryData<RoomWindow | null>(historyKey, null);
   run.cache.handleEvent("read", { conversationId: ROOM_ID, userGuid: BEN.userGuid, fromSeq: 3, toSeq: 6 });
   assert.equal(run.client.getQueryData(historyKey), null);
+  run.done();
+});
+
+test("离开聊天页：只留最新 50 条；同一个群还开着另一页时不动", () => {
+  const run = setup({ lastSeq: 120 });
+  // 只看有没有人开着，不真的去取。
+  const close = new QueryObserver(run.client, { queryKey: roomKey, enabled: false }).subscribe(() => undefined);
+  run.cache.trimMessages(ROOM_ID);
+  assert.equal(run.seqs().length, 120);
+
+  close();
+  run.cache.trimMessages(ROOM_ID);
+  assert.deepEqual([run.seqs()[0], run.seqs().length], [71, 50]);
+  assert.equal(run.client.getQueryData<RoomMessages>(roomKey)?.hasOlder, true, "裁掉的还能再翻");
+  // 裁完照常接新消息。
+  run.cache.handleEvent("message", messageOf(121));
+  assert.deepEqual([run.seqs()[0], run.seqs().at(-1)], [71, 121]);
+
+  run.cache.trimMessages("22222222-2222-2222-2222-222222222222");
+  assert.equal(run.client.getQueryData(chatKeys.messages(ME.userGuid, "22222222-2222-2222-2222-222222222222")), undefined, "没打开过的群不凭空多出一份");
+  run.done();
+});
+
+test("撤回后，查找聊天记录里的结果要重取；没打开过的不动", () => {
+  const run = setup({ lastSeq: 5 });
+  const lookupKey = [...chatKeys.lookup(ME.userGuid, ROOM_ID), "results"];
+  run.client.setQueryData(lookupKey, { pages: [] });
+  assert.equal(run.client.getQueryState(lookupKey)?.isInvalidated, false);
+  run.cache.handleEvent("messageRecalled", { conversationId: ROOM_ID, seq: 2, recalledAt: "2026-12-14T01:01:00Z", recalledBy: BEN });
+  assert.equal(run.client.getQueryState(lookupKey)?.isInvalidated, true);
+  // 删掉私聊记录：找到的消息一起清掉。
+  run.cache.forgetMessages(ROOM_ID);
+  assert.equal(run.client.getQueryData(lookupKey), undefined);
   run.done();
 });
