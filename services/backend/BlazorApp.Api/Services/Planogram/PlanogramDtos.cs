@@ -817,3 +817,56 @@ public static class PlanogramImportKinds
     public const string Hook = "hook";
     public const string Product = "product";
 }
+
+// ---------------------------------------------------------------------------------------------------------------
+// 价签附加信息：供货状态（下架 / 断货）与区间销量。只读，随时按当前数据算，不进方案、也不进发布快照。
+// ---------------------------------------------------------------------------------------------------------------
+
+/// <summary>商品现在的供货状态，陈列图上用价签底色表示（下架红、断货黄）。</summary>
+public static class PlanogramSupplyStatus
+{
+    /// <summary>正常：仓库在供货，或这个商品不归仓库供货（没有仓库商品记录）。</summary>
+    public const string Normal = "normal";
+
+    /// <summary>下架：商品主档已停用 / 已删除，或仓库已下架且没有登记「会补货」。</summary>
+    public const string Delisted = "delisted";
+
+    /// <summary>断货：仓库已下架，当前有效的供货说明是「会补货」（分店端显示「暂时缺货 · 计划补货」）。</summary>
+    public const string OutOfStock = "outOfStock";
+}
+
+/// <summary>
+/// 价签附加信息的请求体。<c>salesFrom</c> / <c>salesTo</c> 是营业日（yyyy-MM-dd，含两端），要么都给、要么都不给；
+/// 都不给时只返回供货状态，不查销量。
+/// </summary>
+public sealed class PlanogramProductInsightsRequest
+{
+    /// <summary>商品编码（ProductCode），最多 2000 个；空值与重复会被忽略。</summary>
+    public List<string>? ProductCodes { get; set; }
+
+    public string? SalesFrom { get; set; }
+    public string? SalesTo { get; set; }
+}
+
+public sealed class PlanogramProductInsightsDto
+{
+    /// <summary>这次销量用的区间，原样回显；没查销量时为 null。页面据此判断手里的数字是不是当前所选区间的。</summary>
+    public string? SalesFrom { get; set; }
+
+    public string? SalesTo { get; set; }
+
+    /// <summary>主档里查得到的商品各一条；查不到的编码不返回。</summary>
+    public List<PlanogramProductInsightItemDto> Items { get; set; } = new();
+}
+
+public sealed class PlanogramProductInsightItemDto
+{
+    /// <summary>与请求里的写法完全一致，页面可以直接按它对回去。</summary>
+    public string ProductCode { get; set; } = string.Empty;
+
+    /// <summary>见 <see cref="PlanogramSupplyStatus"/>。</summary>
+    public string SupplyStatus { get; set; } = PlanogramSupplyStatus.Normal;
+
+    /// <summary>区间内全部门店的销售件数（退货已扣，所以可能为负）；区间内没卖过是 0，没查销量是 null。</summary>
+    public int? SalesQuantity { get; set; }
+}

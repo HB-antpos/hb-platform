@@ -12,8 +12,11 @@ import { conflictText, type ConflictTextEnv } from './conflictText'
 import CroppedThumb from './CroppedThumb'
 import { MAX_BAYS, MAX_GAP_MM, nextLocateGuid, productColor, sortChecklistItems, type DesignerItem, type Slot } from './designerLogic'
 import { CollapseButton, type SidePanel } from './SidePanels'
+import { tagToneOf } from './tagDisplay'
+import { TagToneBadge } from './TagModeControl'
 import type { DesignerLayout } from './useDesignerLayout'
 import { useDesignerStore } from './useDesignerStore'
+import type { TagInsights } from './useTagInsights'
 
 interface InspectorPanelProps {
   layout: DesignerLayout
@@ -28,6 +31,8 @@ interface InspectorPanelProps {
   onLocate: (guid: string) => void
   /** 方案里各商品的陈列图。 */
   displayImages: DisplayImages
+  /** 各商品的下架 / 断货状态和所选区间的销量：选中项里用文字写出来，不只靠价签颜色。 */
+  tagInsights: TagInsights
   /** 能不能改图片：看编辑权限，不看方案是不是只读——图片跟着商品走，不属于方案内容。 */
   canEditImages: boolean
   onAdjustImage: (productCode: string) => void
@@ -99,7 +104,7 @@ function ImageProgress({ items, displayImages, selectedGuid, canEdit, onLocate, 
 
 /** 右栏：选中项属性 / 方案信息 / 统计与冲突清单。所有数字输入都是受控的，改动走 store（一次操作一个撤销快照）。 */
 export default function InspectorPanel(props: InspectorPanelProps) {
-  const { layout, readOnly, language, collapsed, onToggle, onCopyRight, onDistribute, onRemove, onLocate, displayImages, canEditImages, onAdjustImage, onReviewImages } = props
+  const { layout, readOnly, language, collapsed, onToggle, onCopyRight, onDistribute, onRemove, onLocate, displayImages, tagInsights, canEditImages, onAdjustImage, onReviewImages } = props
   const { t } = useTranslation()
   const specs = useDesignerStore((state) => state.specs)
   const hooks = useDesignerStore((state) => state.hooks)
@@ -145,6 +150,9 @@ export default function InspectorPanel(props: InspectorPanelProps) {
           : t('planogram.designer.hookOptionInactive', { name: candidate.name }),
       }))
     const qtyAuto = resolved?.effective ?? 0
+    const tone = tagToneOf(tagInsights.lookup.status.get(item.productCode))
+    // 只有价签在显示销量、并且这个商品的数已经取到时才写销量
+    const sales = tagInsights.mode === 'sales' ? tagInsights.lookup.sales.get(item.productCode) : undefined
     const uncropped = info?.productImage ? (
       <ProductListImage src={info.productImage} size={38} radius={6} />
     ) : (
@@ -161,6 +169,12 @@ export default function InspectorPanel(props: InspectorPanelProps) {
             <div className="planogram-muted-text planogram-small planogram-mono">
               {info?.itemNumber || item.productCode}{info ? ` · $${info.retailPrice.toFixed(2)}` : ''}
             </div>
+            {tone || sales !== undefined ? (
+              <div className="planogram-designer-selected-tag">
+                {tone ? <TagToneBadge tone={tone} /> : null}
+                {sales !== undefined ? <span className="planogram-muted-text planogram-small">{t('planogram.designer.tag.salesNote', { qty: formatNumber(sales) })}</span> : null}
+              </div>
+            ) : null}
             {spec ? (
               <div className="planogram-muted-text planogram-small">
                 {t('planogram.designer.inspector.package', { w: formatNumber(spec.widthMm), h: formatNumber(spec.heightMm), t: formatNumber(spec.depthMm) })}

@@ -5,6 +5,7 @@ import { buildPlaced, validateLayout, type LayoutContext, type LayoutHook, type 
 import BoardCanvas, { BoardPrintSvg, buildItemViews, CANVAS_IMAGE_MIN_PX, canvasImageTier, canvasMetrics, fitViewFor, printMetrics, type BoardCanvasLabels } from './BoardCanvas'
 import { buildDropHint, conflictsByItem, createDesignerItem, DROP_CANDIDATE_GUID, type DesignerItem } from './designerLogic'
 import { planDragArrange, type ArrangePlan } from './dragArrange'
+import type { TagDisplay } from './tagDisplay'
 
 // 画布渲染契约：用设计稿样例数据静态渲染（服务端渲染，不跑指针交互），核对关键几何、冲突标记、选中覆盖层、显示开关与只读。
 // 指针拖动 / 拖入 / 键盘交互在真实浏览器里验证（docs 里记录的目测），这里守住「渲染不崩 + 关键元素在」。
@@ -156,6 +157,42 @@ const noTags = render({ showTags: false })
 assert(!noTags.includes('$3.50') && !noTags.includes('$2.50'), '关闭价签后不画价格')
 // 缩放到 25%：孔距 25 mm × 0.25 = 6.25 px 仍画孔阵；再缩小到孔距 < 4 px 才省略（这里货架孔距固定 25，所以 25% 仍有）
 assert(render({ zoom: 25 }).includes('<pattern'), '25% 缩放仍画孔阵')
+
+// ---------- 价签内容：销量代替价格、下架红底 / 断货黄底 ----------
+assert(!html.includes('#cf1322') && !html.includes('#fadb14'), '不传价签显示时没有红 / 黄底色')
+assertEqual(count(html, 'fill="#fff" stroke="#8c8c8c" stroke-width="0.7"'), 3, '平时价签是白底灰边：i1、i2、i3 各一个，缺参数的 i4 没有价签')
+// 圆珠笔（i1、i3）：下架 + 显示销量；笔记本（i2）：断货、仍显示价格；缺参数的 i4 也下架
+const tagDisplays = new Map<string, TagDisplay>([
+  ['PEN', { text: '1280', tone: 'delisted', note: '下架 | 销量 1280 件' }],
+  ['NOTE', { text: null, tone: 'outOfStock', note: '断货' }],
+  ['GHOST', { text: '—', tone: 'delisted', note: '下架' }],
+])
+const tagged = render({ tagDisplays })
+assertEqual(count(tagged, '>1280</text>'), 2, '价签上的字换成销量（圆珠笔挂了两处）')
+assert(!tagged.includes('$3.50') && tagged.includes('$2.50'), '给了字的商品不再显示价格，没给字的照常显示零售价')
+assertEqual(count(tagged, 'fill="#cf1322" stroke="#a8071a"'), 2, '下架：红底深红边（缺参数的 i4 没有价签，不画）')
+assertEqual(count(tagged, 'fill="#fadb14" stroke="#d4b106"'), 1, '断货：黄底')
+assertEqual(count(tagged, 'fill="#fff" stroke="#8c8c8c" stroke-width="0.7"'), 0, '三个价签都换了底色')
+assertEqual(count(tagged, 'font-weight="700" fill="#fff">1280</text>'), 2, '红底上的字是白色')
+assert(tagged.includes('font-weight="700" fill="#1f1f1f">$2.50</text>'), '黄底上的字是深色')
+// 底色不是唯一的表达方式：状态和销量写进悬浮提示和读屏名称（各一份）
+assertEqual(count(tagged, '圆珠笔 10 支(XD0001202) 每钩 9 | 下架 | 销量 1280 件'), 2, 'i1：悬浮提示 + 读屏名称各一份')
+assertEqual(count(tagged, '冲突:OUT_OF_BOARD | 下架 | 销量 1280 件'), 2, 'i3 有冲突：状态接在冲突说明后面')
+assertEqual(count(tagged, '笔记本 A6(XD0001211) 每钩'), count(tagged, ' | 断货'), '笔记本的提示和读屏名称都带「断货」')
+assert(/data-item-guid="i4"[^>]*aria-label="[^"]* \| 下架"/.test(tagged), '缺参数的商品没有价签，状态仍写进读屏名称')
+// 关掉价签：底色跟着价签一起不画，读屏名称里还有
+const taggedNoTags = render({ tagDisplays, showTags: false })
+assert(!taggedNoTags.includes('#cf1322') && !taggedNoTags.includes('#fadb14') && !taggedNoTags.includes('>1280</text>'), '关闭价签后没有底色和销量')
+assert(taggedNoTags.includes('每钩 9 | 下架 | 销量 1280 件'), '关闭价签后读屏名称仍带状态')
+// 看图模式不弹浏览器自带提示，读屏名称保留
+const taggedPlain = render({ tagDisplays, plain: true, readOnly: true })
+assertEqual(count(taggedPlain, ' | 下架 | 销量 1280 件'), 2, '看图模式：只有读屏名称（两处圆珠笔），没有悬浮提示')
+assertEqual(count(taggedPlain, 'fill="#cf1322" stroke="#a8071a"'), 2, '看图模式同样有底色')
+// 实景画法把货号印在价签上：货号小字跟着换颜色
+const taggedRealistic = render({ tagDisplays, realistic: true, zoom: 120 })
+assert(taggedRealistic.includes('fill="#fff" font-family="Menlo, Consolas, monospace">XD0001202</text>'), '红底上的货号是白字')
+assert(taggedRealistic.includes('fill="rgba(0,0,0,.65)" font-family="Menlo, Consolas, monospace">XD0001211</text>'), '黄底上的货号是深色字')
+assert(render({ realistic: true, zoom: 120 }).includes('fill="rgba(0,0,0,.6)" font-family="Menlo, Consolas, monospace">XD0001202</text>'), '平时价签上的货号颜色不变')
 
 // ---------- 选中覆盖层 + 浮动工具条 ----------
 const selected = render({ selectedGuid: 'i1' })

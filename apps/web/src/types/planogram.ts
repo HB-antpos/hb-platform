@@ -604,3 +604,36 @@ export interface ProductSpecBatchResultDto {
   /** 改前改后明细：按货号排序取前 50 条，dryRun 与真正执行都返回。 */
   changedItems: ProductSpecBatchChangedItem[]
 }
+
+// ---------------------------------------------------------------------------
+// 价签附加信息：供货状态（下架 / 断货）与区间销量（POST product-insights，权限 Planogram.View，只读）
+// ---------------------------------------------------------------------------
+
+/**
+ * 商品现在的供货状态，陈列图上用价签底色表示：
+ * normal 正常（不标色）/ delisted 下架（红：仓库已下架，或商品已停用）/ outOfStock 断货（黄：仓库已下架但登记了会补货）。
+ */
+export type PlanogramSupplyStatus = 'normal' | 'delisted' | 'outOfStock'
+
+/** salesFrom / salesTo 是营业日（YYYY-MM-DD，含两端），要么都给、要么都不给；都不给就只要供货状态，不查销量。 */
+export interface PlanogramProductInsightsRequest {
+  /** 商品编码，最多 2000 个（一个方案的明细上限）。 */
+  productCodes: string[]
+  salesFrom?: string | null
+  salesTo?: string | null
+}
+
+export interface PlanogramProductInsightItemDto {
+  productCode: string
+  supplyStatus: PlanogramSupplyStatus
+  /** 区间内全部门店的销售件数（退货已扣，可能为负）；区间内没卖过是 0，没查销量是 null。 */
+  salesQuantity: number | null
+}
+
+export interface PlanogramProductInsightsDto {
+  /** 这次销量用的区间，原样回显；没查销量时为 null。用来判断手里的数字是不是当前所选区间的。 */
+  salesFrom: string | null
+  salesTo: string | null
+  /** 主档里查得到的商品各一条。 */
+  items: PlanogramProductInsightItemDto[]
+}

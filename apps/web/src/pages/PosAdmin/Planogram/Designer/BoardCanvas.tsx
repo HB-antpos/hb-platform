@@ -58,6 +58,7 @@ import {
   type CanvasPreviewBox,
   type PreviewTone,
 } from './dragArrange'
+import { TAG_TONE_COLORS, type TagDisplay, type TagTone } from './tagDisplay'
 import type { DisplayConflict } from './useDesignerLayout'
 
 /**
@@ -334,6 +335,8 @@ interface BoardCanvasProps {
   realistic?: boolean
   /** 看图模式（全屏看图）：不画冲突 / 参数已变标记和选中手柄，只有一节时不写节标题，尽量接近实际陈列。 */
   plain?: boolean
+  /** 各商品的价签要改的地方（销量代替价格、下架 / 断货底色），按商品编码取；不传 = 都照常显示零售价、白底。 */
+  tagDisplays?: ReadonlyMap<string, TagDisplay>
   describeHint: (hint: DropHint, plan: ArrangePlan) => CanvasHintText
   onSelect: (guid: string | null) => void
   onMoveItem: (guid: string, slot: Slot) => void
@@ -505,9 +508,15 @@ interface ItemShapeProps {
   shadow?: string
   /** 看图模式：不画冲突 / 参数已变标记，也不弹浏览器自带的文字提示。 */
   plain?: boolean
+  /** 价签上的字；不传 = 零售价。价签的三项都拆成字符串传，是为了让 memo 能逐项比较。 */
+  tagText?: string | null
+  /** 价签底色（下架红、断货黄）；不传 = 白底。 */
+  tagTone?: TagTone | null
+  /** 补进悬浮提示 / 读屏名称的话（状态、销量）：底色不是唯一的表达方式。 */
+  tagNote?: string
 }
 
-const ItemShape = memo(function ItemShape({ view, selected, dragging, m, showTags, labels, onPointerDown, print, image, imageWhole = false, imageCrop = null, onImageError, showCode = true, shadow, plain = false }: ItemShapeProps) {
+const ItemShape = memo(function ItemShape({ view, selected, dragging, m, showTags, labels, onPointerDown, print, image, imageWhole = false, imageCrop = null, onImageError, showCode = true, shadow, plain = false, tagText = null, tagTone = null, tagNote = '' }: ItemShapeProps) {
   const S = m.scale
   // 超过 100% 时字号和孔点的上限跟着放大，否则放得越大字显得越小；100% 以内和打印保持原来的画法
   const grow = print ? 1 : Math.max(1, S)
@@ -571,8 +580,8 @@ const ItemShape = memo(function ItemShape({ view, selected, dragging, m, showTag
   const badgeX = x + w
   const badgeY = y
 
-  // 悬浮 / 读屏标题只有交互画布用（打印是静态图形）
-  const title = print
+  // 悬浮 / 读屏标题只有交互画布用（打印是静态图形）；下架、断货和销量也写进去，不只靠价签颜色表达
+  const baseTitle = print
     ? ''
     : labels.itemTitle({
         name: view.name,
@@ -584,6 +593,8 @@ const ItemShape = memo(function ItemShape({ view, selected, dragging, m, showTag
         conflicts: view.conflictTexts,
         specChanged: view.item.specChanged,
       })
+  const title = baseTitle && tagNote ? `${baseTitle} | ${tagNote}` : baseTitle
+  const tagColor = tagTone ? TAG_TONE_COLORS[tagTone] : null
   const footText = print ? itemFootLabelPrint(view.code, view.qty) : itemFootLabel(view.code, view.qty)
   // 窄包装放不下就缩小字号（等宽字体一个字约 0.6 倍字号），不能冒出包装框压到旁边的商品；小于 6 px 看不清，干脆不画
   const footFont = print ? 7 : Math.min(fs * 0.85, (w - 3) / (footText.length * 0.6))
@@ -679,7 +690,7 @@ const ItemShape = memo(function ItemShape({ view, selected, dragging, m, showTag
       {/* 价签：挂钩的固定部件，压在商品顶边上（价签顶 = 孔心 + 钩高 − 价签底边高于挂货臂 − 价签高） */}
       {tagVisible ? (
         <g pointerEvents="none">
-          <rect x={cx - tagW / 2} y={tagY} width={tagW} height={tagH} rx={1} fill="#fff" stroke="#8c8c8c" strokeWidth={0.7} />
+          <rect x={cx - tagW / 2} y={tagY} width={tagW} height={tagH} rx={1} fill={tagColor?.fill ?? '#fff'} stroke={tagColor?.stroke ?? '#8c8c8c'} strokeWidth={0.7} />
           {tagW >= 18 && (!print || print.showPrice) ? (
             // 画布上价格在价签里上下居中（数字高约 0.72 倍字号），下面还要印货号时让出一行；打印保持原来的基线
             <text
@@ -688,13 +699,13 @@ const ItemShape = memo(function ItemShape({ view, selected, dragging, m, showTag
               fontSize={codeOnTag ? Math.min(tagFont, tagH * 0.5) : tagFont}
               textAnchor="middle"
               fontWeight={700}
-              fill="#1f1f1f"
+              fill={tagColor?.text ?? '#1f1f1f'}
             >
-              {`$${view.price.toFixed(2)}`}
+              {tagText ?? `$${view.price.toFixed(2)}`}
             </text>
           ) : null}
           {codeOnTag ? (
-            <text x={cx} y={tagY + tagH * 0.88} fontSize={tagCodeFont} textAnchor="middle" fill="rgba(0,0,0,.6)" fontFamily="Menlo, Consolas, monospace">{view.code}</text>
+            <text x={cx} y={tagY + tagH * 0.88} fontSize={tagCodeFont} textAnchor="middle" fill={tagColor?.subText ?? 'rgba(0,0,0,.6)'} fontFamily="Menlo, Consolas, monospace">{view.code}</text>
           ) : null}
         </g>
       ) : null}
@@ -1072,7 +1083,7 @@ const itemGuidOf = (element: Element | null): string | null => element?.getAttri
 const BoardCanvas = forwardRef<BoardCanvasHandle, BoardCanvasProps>(function BoardCanvas(props, ref) {
   const {
     ctx, items, placed, specs, conflictsByGuid, selectedGuid, zoom, showHoles, showRulers, showTags, readOnly, language, labels, conflictText,
-    externalHint, externalPlan, previewBoxes, showImages = false, displayImages, showCodes = true, realistic = false, plain = false, describeHint, onHoverItem, onCopyRight, onDistribute, onRemove, emptyText,
+    externalHint, externalPlan, previewBoxes, showImages = false, displayImages, showCodes = true, realistic = false, plain = false, tagDisplays, describeHint, onHoverItem, onCopyRight, onDistribute, onRemove, emptyText,
   } = props
   const latest = useRef(props)
   latest.current = props
@@ -1635,6 +1646,7 @@ const BoardCanvas = forwardRef<BoardCanvasHandle, BoardCanvasProps>(function Boa
             <g>
               {ordered.map((view) => {
                 const picture = pictureOf(view)
+                const tag = tagDisplays?.get(view.item.productCode)
                 return (
                   <ItemShape
                     key={view.item.guid}
@@ -1652,6 +1664,9 @@ const BoardCanvas = forwardRef<BoardCanvasHandle, BoardCanvasProps>(function Boa
                     showCode={showCodes}
                     shadow={realistic ? `url(#${shadowId})` : undefined}
                     plain={plain}
+                    tagText={tag?.text}
+                    tagTone={tag?.tone}
+                    tagNote={tag?.note}
                   />
                 )
               })}

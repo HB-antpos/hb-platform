@@ -295,6 +295,23 @@
         "warnCount": "{{count}} hook(s) over the load limit (warning only)"
       },
       "tabTitle": "Planogram · {{name}}",
+      "tag": {
+        "content": "Tag shows",
+        "delisted": "Delisted",
+        "delistedTip": "Delisted in the warehouse, or the product is inactive",
+        "legend": "Tag color",
+        "outOfStock": "Out of stock",
+        "outOfStockTip": "Delisted in the warehouse, restock planned",
+        "price": "Price",
+        "range": "Sales period, up to 3 years",
+        "recentMonths": "Last {{months}} mo",
+        "sales": "Sales",
+        "salesFailed": "Sales not loaded. Click to retry",
+        "salesNote": "{{qty}} sold",
+        "salesRow": "Sold",
+        "salesTip": "Sales = units sold across all stores in the selected period, net of returns",
+        "statusFailed": "Delisted / out-of-stock status not loaded. Click to retry"
+      },
       "titlePrefix": "Planogram: {{name}}",
       "toolbar": {
         "aria": "Designer toolbar",

@@ -49,6 +49,10 @@ const designerStore = read(`${directory}/Designer/useDesignerStore.ts`)
 const designerLayout = read(`${directory}/Designer/useDesignerLayout.ts`)
 const designerLogic = read(`${directory}/Designer/designerLogic.ts`)
 const conflictTextSource = read(`${directory}/Designer/conflictText.ts`)
+// 价签内容：价格 / 销量切换、销量区间、下架红底 / 断货黄底
+const tagDisplaySource = read(`${directory}/Designer/tagDisplay.ts`)
+const tagInsightsSource = read(`${directory}/Designer/useTagInsights.ts`)
+const tagModeControl = read(`${directory}/Designer/TagModeControl.tsx`)
 const designerCss = read(`${directory}/Designer/designer.css`)
 // 批 3：发布 / 版本 / 预览 / PDF 导出 / JSON 导入导出
 const publishModal = read(`${directory}/Designer/PublishModal.tsx`)
@@ -68,7 +72,7 @@ const pdfPagesCss = read(`${directory}/export/sheetPages.css`)
 const exportModalCss = read(`${directory}/export/exportModal.css`)
 const printUtilsSource = read('src/pages/Warehouse/StoreOrders/printUtils.ts')
 const batch3Sources = [publishModal, versionsDrawer, versionPreview, importModal, exportModal, printPages, pdfLogic, pdfImages, pdfGenerate, pdfText, downloadFile, transferLogic]
-const designerSources = [designerPage, workspace, designerHeader, designerToolbar, canvas, canvasHooks, zoomControls, sidePanels, fullscreenView, croppedThumb, library, inspector, designerStore, designerLayout, designerLogic, conflictTextSource, publishModal, versionsDrawer, versionPreview]
+const designerSources = [designerPage, workspace, designerHeader, designerToolbar, canvas, canvasHooks, zoomControls, sidePanels, fullscreenView, croppedThumb, library, inspector, designerStore, designerLayout, designerLogic, conflictTextSource, tagDisplaySource, tagInsightsSource, tagModeControl, publishModal, versionsDrawer, versionPreview]
 const planSources = [planList, newPlanModal, planListLogic, importModal]
 const tsxAndLogic = [page, logic, onReturn, formParts, modelsTab, shelfList, shelfDrawer, hookList, hookDrawer, modelList, specList, specDrawer, ...planSources, ...designerSources, exportModal, printPages, pdfLogic, pdfImages, pdfGenerate, pdfText, downloadFile, transferLogic]
 // 附录 D：商品范围过滤（仓库分类 / 本地供应商分类 / 商品等级）与批量修改——纯逻辑 + 状态 hook（界面形态另行设计）
@@ -199,7 +203,7 @@ function stripComments(source: string): string {
 }
 for (const [name, source] of [['index', page], ['logic', logic], ['onReturn', onReturn], ['formParts', formParts], ['modelsTab', modelsTab], ['shelfList', shelfList], ['shelfDrawer', shelfDrawer], ['hookList', hookList], ['hookDrawer', hookDrawer], ['modelList', modelList], ['specList', specList], ['specDrawer', specDrawer], ['shelfPreview', shelfPreview], ['hookPreview', hookPreview], ['dimPreview', dimPreview],
   ['importModal', importModal], ['publishModal', publishModal], ['versionsDrawer', versionsDrawer], ['versionPreview', versionPreview], ['exportModal', exportModal], ['printPages', printPages], ['pdfLogic', pdfLogic], ['pdfImages', pdfImages], ['pdfGenerate', pdfGenerate], ['pdfText', pdfText], ['downloadFile', downloadFile], ['transferLogic', transferLogic],
-  ['planList', planList], ['newPlanModal', newPlanModal], ['planListLogic', planListLogic], ['designerPage', designerPage], ['workspace', workspace], ['designerHeader', designerHeader], ['designerToolbar', designerToolbar], ['canvas', canvas], ['canvasHooks', canvasHooks], ['zoomControls', zoomControls], ['sidePanels', sidePanels], ['fullscreenView', fullscreenView], ['croppedThumb', croppedThumb], ['library', library], ['inspector', inspector], ['designerStore', designerStore], ['designerLayout', designerLayout], ['designerLogic', designerLogic], ['conflictText', conflictTextSource], ['engineGeometry', engineGeometry], ...Object.entries(imageSources)] as const) {
+  ['planList', planList], ['newPlanModal', newPlanModal], ['planListLogic', planListLogic], ['designerPage', designerPage], ['workspace', workspace], ['designerHeader', designerHeader], ['designerToolbar', designerToolbar], ['canvas', canvas], ['canvasHooks', canvasHooks], ['zoomControls', zoomControls], ['sidePanels', sidePanels], ['fullscreenView', fullscreenView], ['croppedThumb', croppedThumb], ['library', library], ['inspector', inspector], ['designerStore', designerStore], ['designerLayout', designerLayout], ['designerLogic', designerLogic], ['conflictText', conflictTextSource], ['tagDisplay', tagDisplaySource], ['tagInsights', tagInsightsSource], ['tagModeControl', tagModeControl], ['engineGeometry', engineGeometry], ...Object.entries(imageSources)] as const) {
   const code = stripComments(source)
   const cjk = code.match(/[　-〿㐀-鿿＀-￯]+/g)
   assert(!cjk, `${name} 里不能写死中文文案：${cjk?.join(' / ')}`)
@@ -499,6 +503,49 @@ assert(canvas.indexOf('if (view) applyView(view)') < canvas.indexOf('useItemsInV
 assert(!versionPreview.includes('displayImages') && !versionPreview.includes('realistic'), '历史版本预览不显示商品图，也没有实景')
 assert(workspace.includes("lazy(() => import('../displayImage/CropDialog'))"), '裁剪弹窗用到才加载')
 assert(workspace.includes('canEditImages={canEdit}') && inspector.includes('spec && canEditImages'), '没有编辑权限时不能调整图片')
+
+// ---------------------------------------------------------------------------
+// 价签内容：价格 / 销量切换、销量区间、下架红底 / 断货黄底
+// ---------------------------------------------------------------------------
+// 数据：供货状态和区间销量只经 service；只读的 POST（一个方案最多 2000 个商品，编码放不进地址栏）
+assert(service.includes("planogramUrl('product-insights')") && service.includes('export async function getProductInsights('), '供货状态和区间销量经 planogramService 取')
+assert(tagInsightsSource.includes('load: typeof getProductInsights = getProductInsights') && tagInsightsSource.includes('load({ productCodes, salesFrom, salesTo }, signal)') && tagInsightsSource.includes('usePlanogramRequest(') && tagInsightsSource.includes('useDebouncedValue(requestKey, REQUEST_DELAY_MS)'), '取数默认用 getProductInsights，走 usePlanogramRequest（换条件时取消上一次），连续操作防抖')
+// 纯逻辑单独一个文件，颜色和区间上限只在这里定义
+assert(!/from ['"](react|antd|react-i18next)['"]|services\//.test(tagDisplaySource), '价签显示的纯逻辑不依赖 React / antd / i18n / 接口（便于单测）')
+assert(tagDisplaySource.includes('DEFAULT_SALES_MONTHS = 12') && tagDisplaySource.includes('MAX_SALES_RANGE_DAYS = 1096'), '销量区间默认最近 12 个月，最长 3 年（与后端上限一致）')
+assert(tagDisplaySource.includes("delisted: { fill: '#cf1322'") && tagDisplaySource.includes("outOfStock: { fill: '#fadb14'"), '下架红底、断货黄底')
+for (const [name, source] of [['画布', canvas], ['价签控件', tagModeControl], ['全屏看图', fullscreenView], ['右栏', inspector], ['设计器', workspace]] as const) {
+  assert(!/#cf1322|#fadb14/i.test(source), `${name}里不另写下架 / 断货的颜色，统一取 TAG_TONE_COLORS`)
+}
+assert(canvas.includes('TAG_TONE_COLORS[tagTone]') && tagModeControl.includes('TAG_TONE_COLORS[tone]'), '画布、图例、小标签用同一组颜色')
+// 状态：每次打开设计器都是「价格 + 最近 12 个月」，不记忆；「今天」按悉尼时间
+assert(tagInsightsSource.includes("useState<TagMode>('price')") && tagInsightsSource.includes('recentMonthsRange(today, DEFAULT_SALES_MONTHS)') && !/localStorage|sessionStorage/.test(tagInsightsSource + tagModeControl), '价签默认显示价格，销量区间默认最近 12 个月，不记忆上次的选择')
+assert(tagInsightsSource.includes('formatSydneyIsoDate()'), '「今天」按悉尼时间算')
+assert(tagInsightsSource.includes("wantSales ? `${range.from}~${range.to}` : ''"), '价格模式只取供货状态，不查销量')
+assert(tagInsightsSource.includes('resolveInsightLookup(request.data, lastData, wantSales ? range : null)'), '销量只在回来的区间正好是所选区间时才显示；这次没取到时，底色沿用上一次取到的状态')
+// 接线：设计器只算一份（保活隐藏时不取），工具栏、主画布、右栏、全屏看图共用
+assert(workspace.includes('const tagInsights = useTagInsights(doc.items, active)'), '价签数据在设计器里只算一份，页签隐藏时不取')
+assert(workspace.split('tagInsights={tagInsights}').length - 1 === 3 && workspace.includes('tagDisplays={tagInsights.displays}'), '工具栏、右栏、全屏看图共用同一份；主画布接上价签显示')
+assert(/useOnReturn\(active, \(\) => \{[\s\S]{0,160}tagInsights\.reload\(\)/.test(workspace), '切回页签时重新取状态和销量（商品可能刚在仓库那边下架）')
+assert(designerToolbar.includes('<TagModeControl insights={tagInsights} onModeChange={props.onTagModeChange} />'), '工具栏有价签内容切换')
+assert(fullscreenView.includes('<TagModeControl') && fullscreenView.includes('tagDisplays={tagInsights.displays}'), '全屏看图同样能切换、同样显示')
+assert(workspace.includes("if (mode === 'sales') setShowTags(true)") && fullscreenView.includes("if (mode === 'sales') setShowTags(true)"), '切到销量时价签关着就顺手打开')
+// 区间：不能清空、不能选到今天以后、最长 3 年，带近几个月的快捷项；没取到可以重试
+assert(tagModeControl.includes('<DatePicker.RangePicker') && tagModeControl.includes('allowClear={false}') && tagModeControl.includes('SALES_RANGE_PRESET_MONTHS.map('), '销量区间用日期范围选择，带快捷项，不能清空')
+assert(tagModeControl.includes("date.isAfter(lastDay, 'day')") && tagModeControl.includes('>= MAX_SALES_RANGE_DAYS'), '区间不能选到今天以后，最长 3 年')
+assert(tagModeControl.includes('onClick={insights.reload}') && tagModeControl.includes("t('planogram.designer.tag.salesFailed')") && tagModeControl.includes("t('planogram.designer.tag.statusFailed')"), '没取到时说明并可以重试')
+// 全屏看图：日期弹层开着时 Esc 只关弹层。弹层自己不拦 Esc，所以要在捕获阶段先看
+assert(fullscreenView.includes("window.addEventListener('keydown', onKey, true)") && fullscreenView.includes("event.key === 'Escape' && !pickerOpen.current"), '全屏看图里日期弹层开着时，Esc 不退出看图')
+// 底色不是唯一的表达方式：图例、悬浮提示 / 读屏名称、大图卡片和右栏的文字标签
+assert(workspace.includes('<TagToneLegend />') && fullscreenView.includes('tagInsights.hasTone ? <TagToneLegend /> : null'), '设计器图例栏一直有价签底色图例；全屏看图只在有下架 / 断货商品时显示')
+assert(canvas.includes('const title = baseTitle && tagNote ? `${baseTitle} | ${tagNote}` : baseTitle'), '状态和销量写进商品的悬浮提示 / 读屏名称')
+assert(fullscreenView.includes('<TagToneBadge tone={tone} />') && inspector.includes('<TagToneBadge tone={tone} />'), '大图卡片和右栏选中项用文字标出下架 / 断货')
+// 历史版本预览和 PDF 保持原样：它们是当时发布的内容 / 给店里照着摆的图，不随现在的库存状态变
+assert(!/tagDisplays|tagInsights|TagModeControl/.test(versionPreview + printPages + pdfLogic + exportModal), '历史版本预览和 PDF 导出不带销量和底色')
+const tagMessages = (language: 'zh' | 'en') =>
+  (JSON.parse(read(`${directory}/planogramMessages.${language}.json`)) as { planogram: { designer: { tag: Record<string, string> } } }).planogram.designer.tag
+assert(tagMessages('zh').delisted === '下架' && tagMessages('zh').outOfStock === '断货' && tagMessages('zh').sales === '销量' && tagMessages('zh').price === '价格', '中文用词：下架 / 断货 / 销量 / 价格')
+assert(!/[㐀-鿿]/.test(JSON.stringify(tagMessages('en'))), '英文文案里没有中文')
 
 // 全局契约（noAutomaticReload）会扫描 pages 下所有文件里的该字面量，所以这里拆开拼接。
 for (const source of [...allSources, css, imageCss]) {

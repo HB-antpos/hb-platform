@@ -879,6 +879,8 @@ builder.Services.AddScoped<BlazorApp.Api.Services.Planogram.PlanogramDisplayImag
 builder.Services.AddScoped<BlazorApp.Api.Services.Planogram.IPlanogramModelService, BlazorApp.Api.Services.Planogram.PlanogramModelService>();
 builder.Services.AddScoped<BlazorApp.Api.Services.Planogram.IProductDisplaySpecService, BlazorApp.Api.Services.Planogram.ProductDisplaySpecService>();
 builder.Services.AddScoped<BlazorApp.Api.Services.Planogram.IPlanogramPlanService, BlazorApp.Api.Services.Planogram.PlanogramPlanService>();
+// 陈列图价签的附加信息：供货状态（下架 / 断货）与区间销量，只读。
+builder.Services.AddScoped<BlazorApp.Api.Services.Planogram.IPlanogramProductInsightService, BlazorApp.Api.Services.Planogram.PlanogramProductInsightService>();
 // 工资供数：与工资表同一个考勤服务实例（同一请求内共用同一个 DbContext / 缓存）。
 builder.Services.AddScoped<BlazorApp.Api.Services.Myob.IAttendancePayrollPushSource>(sp =>
     (BlazorApp.Api.Services.Myob.IAttendancePayrollPushSource)sp.GetRequiredService<IAttendanceReactService>());

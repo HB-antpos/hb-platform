@@ -16,6 +16,7 @@ import {
   exportPlan,
   getPlan,
   getPlanVersion,
+  getProductInsights,
   getProductSpec,
   importPlan,
   listAllHookModels,
@@ -27,6 +28,7 @@ import {
   listShelfModels,
   normalizePlanListItem,
   normalizeBatchResult,
+  normalizeProductInsights,
   PLANOGRAM_API_BASE,
   productSpecScopeParams,
   publishPlan,
@@ -704,6 +706,52 @@ try {
   const before = requests.length
   await assert.rejects(uploadDisplayImage(file), /empty/, '没拿到上传地址时不发直传请求')
   assert.equal(requests.length, before + 1)
+
+  // 15) 价签附加信息：POST（商品多，编码放不进地址栏），请求体原样带商品编码和销量区间
+  ok({
+    salesFrom: '2025-12-27',
+    salesTo: '2026-12-26',
+    items: [
+      { productCode: 'P1', supplyStatus: 'normal', salesQuantity: 1280 },
+      { productCode: 'P2', supplyStatus: 'delisted', salesQuantity: '0' },
+      { productCode: 'P3', supplyStatus: 'outOfStock', salesQuantity: -3 },
+    ],
+  })
+  const insightAbort = new AbortController()
+  const insights = await getProductInsights({ productCodes: ['P1', 'P2', 'P3'], salesFrom: '2025-12-27', salesTo: '2026-12-26' }, insightAbort.signal)
+  assert.equal(last().url.pathname, '/api/react/v1/planogram/product-insights')
+  assert.equal(last().url.search, '', '参数都在请求体里')
+  assert.equal(last().init?.method, 'POST')
+  assert.equal(last().init?.signal, insightAbort.signal, '换条件时能取消上一次请求')
+  assert.deepEqual(bodyOf(last()), { productCodes: ['P1', 'P2', 'P3'], salesFrom: '2025-12-27', salesTo: '2026-12-26' })
+  assert.deepEqual(insights, {
+    salesFrom: '2025-12-27',
+    salesTo: '2026-12-26',
+    items: [
+      { productCode: 'P1', supplyStatus: 'normal', salesQuantity: 1280 },
+      { productCode: 'P2', supplyStatus: 'delisted', salesQuantity: 0 },
+      { productCode: 'P3', supplyStatus: 'outOfStock', salesQuantity: -3 },
+    ],
+  }, '销量是 0 / 负数都照实带回（没卖过、退货多于销售）')
+  // 只要供货状态：不带区间，回来的销量是空
+  ok({ salesFrom: null, salesTo: null, items: [{ productCode: 'P1', supplyStatus: 'delisted', salesQuantity: null }] })
+  const statusOnly = await getProductInsights({ productCodes: ['P1'], salesFrom: null, salesTo: null })
+  assert.deepEqual(bodyOf(last()), { productCodes: ['P1'], salesFrom: null, salesTo: null })
+  assert.deepEqual(statusOnly, { salesFrom: null, salesTo: null, items: [{ productCode: 'P1', supplyStatus: 'delisted', salesQuantity: null }] })
+  // 兜底：不认识的状态按正常（宁可少标）；缺编码的条目丢掉；字段缺失不抛错
+  assert.deepEqual(
+    normalizeProductInsights({ items: [{ productCode: 'P1', supplyStatus: 'paused' }, { supplyStatus: 'delisted' }, null] } as never),
+    { salesFrom: null, salesTo: null, items: [{ productCode: 'P1', supplyStatus: 'normal', salesQuantity: null }] },
+  )
+  assert.deepEqual(normalizeProductInsights(null), { salesFrom: null, salesTo: null, items: [] })
+  assert.deepEqual(normalizeProductInsights({ salesFrom: '', items: 'x' } as never), { salesFrom: null, salesTo: null, items: [] })
+  // 区间不合法：后端返回校验错误，带着错误码抛出来（界面据此显示「没取到，点这里重试」）
+  nextStatus = 400
+  nextBody = { success: false, errorCode: 'PLANOGRAM_VALIDATION', message: '销量区间最长 3 年', details: [{ field: 'salesTo', message: '销量区间最长 3 年' }] }
+  await assert.rejects(getProductInsights({ productCodes: ['P1'], salesFrom: '2020-01-01', salesTo: '2026-12-26' }), (error: unknown) => {
+    const resolved = resolvePlanogramError(error)
+    return resolved.kind === 'error' && resolved.code === 'PLANOGRAM_VALIDATION' && resolved.fieldErrors[0]?.field === 'salesTo'
+  })
 
   console.log('planogramService.test: ok')
 } finally {

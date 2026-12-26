@@ -1037,6 +1037,7 @@ public sealed class PlanogramTests : IDisposable
             .ToArray();
         var contract = ControllerContract().Concat(PlanogramPlanTests.ControllerContract()).Concat(PlanogramPublishTests.ControllerContract())
             .Concat(PlanogramBatchTests.ControllerContract()).Concat(PlanogramImageTests.ControllerContract())
+            .Concat(PlanogramInsightTests.ControllerContract())
             .Select(row => (string)row[0]).OrderBy(name => name, StringComparer.Ordinal).ToArray();
 
         Assert.Equal(contract, declared);

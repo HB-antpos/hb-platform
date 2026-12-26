@@ -10,7 +10,8 @@ namespace BlazorApp.Api.Controllers.React
     /// 商品陈列图（接口契约见 docs/plans/2026-11-04-planogram-shelf-display-designer.md 附录 A / B / C）：
     /// 批 1 的货架型号、挂钩型号、商品陈列参数，批 2 的陈列方案（planograms/…），批 3 的发布、版本快照、JSON 导入导出；
     /// 图片设置（裁剪框、校对状态、陈列专用图）见 docs/plans/2026-12-25-planogram-display-batch1-plan.md 第 4 节。
-    /// 权限按方法区分：GET 一律 Planogram.View（含版本列表与历史版本）；商品参数和图片设置的保存、方案新建 / 保存 / 校验 / 复制、
+    /// 权限按方法区分：GET 一律 Planogram.View（含版本列表与历史版本），价签附加信息（product-insights，只读的 POST）也是 View；
+    /// 商品参数和图片设置的保存、方案新建 / 保存 / 校验 / 复制、
     /// 方案 JSON 导出 / 导入 Planogram.Edit；型号增改删、商品参数清除、方案发布 / 归档 / 恢复 / 删除 Planogram.Manage。
     /// Manage 隐含 Edit、Edit 隐含 View（Permissions.PermissionAliases，登录时展开进权限声明）。
     /// </summary>
@@ -201,6 +202,20 @@ namespace BlazorApp.Api.Controllers.React
             [FromBody] PlanogramImageUploadRequest? input,
             [FromServices] PlanogramDisplayImageService displayImages) =>
             ToResult(displayImages.CreateUploadSignature(input ?? new PlanogramImageUploadRequest()));
+
+        // ---------------------------------------------------------------- 价签附加信息（供货状态、区间销量）
+
+        /// <summary>
+        /// 陈列图价签用：一批商品现在的供货状态（下架 / 断货），以及某个营业日区间内全部门店的销售件数（给了区间才查）。
+        /// 只读，不写任何数据；用 POST 只是因为一个方案最多 2000 个商品，编码放不进查询串。
+        /// </summary>
+        [HttpPost("product-insights")]
+        [Authorize(Policy = Permissions.Planogram.View)]
+        public async Task<IActionResult> GetProductInsights(
+            [FromBody] PlanogramProductInsightsRequest? input,
+            [FromServices] IPlanogramProductInsightService insights,
+            CancellationToken cancellationToken) =>
+            ToResult(await insights.GetAsync(input ?? new PlanogramProductInsightsRequest(), cancellationToken));
 
         // ---------------------------------------------------------------- 陈列方案（批 2）
 

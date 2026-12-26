@@ -295,6 +295,23 @@
         "warnCount": "{{count}} 个挂钩超过承重（仅提示）"
       },
       "tabTitle": "陈列方案 · {{name}}",
+      "tag": {
+        "content": "价签内容",
+        "delisted": "下架",
+        "delistedTip": "仓库已下架，或商品已停用",
+        "legend": "价签底色",
+        "outOfStock": "断货",
+        "outOfStockTip": "仓库已下架，但登记了会补货",
+        "price": "价格",
+        "range": "销量统计区间，最长 3 年",
+        "recentMonths": "近 {{months}} 个月",
+        "sales": "销量",
+        "salesFailed": "销量没取到，点这里重试",
+        "salesNote": "销量 {{qty}} 件",
+        "salesRow": "销量",
+        "salesTip": "销量 = 所选区间内全部门店卖出的件数，退货已扣",
+        "statusFailed": "下架、断货状态没取到，点这里重试"
+      },
       "titlePrefix": "陈列方案：{{name}}",
       "toolbar": {
         "aria": "设计器工具栏",
