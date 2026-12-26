@@ -607,7 +607,7 @@ public sealed class ConversationService(
 
         if (!access.User.IsAdmin && people.Any(person => !person.StoreCodes.Any(access.User.PrimaryStoreCodes.Contains)))
         {
-            throw ChatException.Forbidden("只能拉自己分店的人");
+            throw ChatException.Forbidden("只能拉自己管理的分店的人");
         }
 
         // 从最新一条开始算已读，不然一进群就有几百条未读。本店的人默认置顶自己的门店群。

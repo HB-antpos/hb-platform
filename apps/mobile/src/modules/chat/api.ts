@@ -10,6 +10,7 @@ import {
   type CallRecordPage,
   type JoinedCall,
 } from "./call";
+import { HISTORY_PAGE_SIZE, type HistoryQuery } from "./history-filter";
 import type { ChatHttp } from "./http";
 import {
   normalizeIntercomMembers,
@@ -271,6 +272,12 @@ export function createChatApi(http: ChatHttp) {
       return normalizeMessagePage(
         await http({ method: "get", path: `${room(conversationId)}/messages`, params: { ...query }, signal }),
       );
+    },
+
+    /** 按条件找消息，从最新的往前翻。 */
+    async findMessages(conversationId: string, query: HistoryQuery, beforeSeq: number | null, signal?: AbortSignal): Promise<MessagePage> {
+      const params = { ...query, limit: HISTORY_PAGE_SIZE, ...(beforeSeq === null ? {} : { beforeSeq }) };
+      return normalizeMessagePage(await http({ method: "get", path: `${room(conversationId)}/messages`, params, signal }));
     },
 
     async presign(data: PresignRequest): Promise<UploadTicket> {

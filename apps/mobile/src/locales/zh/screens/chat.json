@@ -373,6 +373,17 @@
     "dissolveTitle": "解散这个群？",
     "dissolveHint": "所有人都看不到这个群了，不能恢复。"
   },
+  "history": {
+    "title": "查找聊天记录",
+    "date": "日期",
+    "sender": "说话人",
+    "pickSender": "选说话人",
+    "images": "图片",
+    "range": "{{start}} 至 {{end}}",
+    "clear": "去掉{{name}}条件",
+    "clearAll": "清空条件",
+    "noMatch": "没有符合条件的消息"
+  },
   "intercom": {
     "channel": "{{store}} 对讲",
     "tag": "对讲 {{count}} 人",

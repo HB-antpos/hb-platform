@@ -10,7 +10,8 @@ export type KnownAttendanceApprovalSourceType =
   | "MissingClockOut"
   | "MealBreak"
   | "PublicHolidayPay"
-  | "NoShow";
+  | "NoShow"
+  | "WeeklyMakeup";
 
 export type OvertimeApprovalValidationError =
   | "outOfRange"
@@ -25,8 +26,10 @@ const knownSourceTypes = new Set<KnownAttendanceApprovalSourceType>([
   "MealBreak",
   // 带薪公假确认（卡 B）：批准体带 approvedPaidHours，拒绝＝不适用。
   "PublicHolidayPay",
-  // 缺勤（有排班但整班没打卡）：只能「确认缺勤」，后端不允许驳回。
+  // 缺勤（有排班但整班没打卡）：确认缺勤走批准，录入工时 / 转病假走 resolve，后端不允许直接驳回。
   "NoShow",
+  // 整周补工时：批准走原批准接口，「不补」走原拒绝接口。
+  "WeeklyMakeup",
 ]);
 
 export function isKnownAttendanceApprovalSourceType(
@@ -45,15 +48,29 @@ const APPROVAL_ERROR_KEYS: Record<string, string> = {
   NO_SHOW_RESOLVED: "approvals.board.noShow.resolvedError",
   NO_SHOW_REJECT_NOT_ALLOWED: "approvals.board.noShow.rejectNotAllowed",
   OVERTIME_APPROVAL_STALE: "approvals.board.overtimeStaleError",
+  APPROVAL_ALREADY_REVIEWED: "workTime.errors.alreadyReviewed",
+  MAKEUP_BLOCKED: "weeklyMakeup.errors.blocked",
+  MAKEUP_CHANGED: "weeklyMakeup.errors.changed",
+  MAKEUP_NOT_ENOUGH: "weeklyMakeup.errors.notEnough",
 };
 
 export function getAttendanceApprovalErrorKey(errorCode?: string) {
   return errorCode ? APPROVAL_ERROR_KEYS[errorCode] : undefined;
 }
 
-/** 这些错误码表示后端已自动取消该待审：提示后要刷新列表，让卡片消失。 */
+/** 这些错误码表示待审已被取消、处理过或合计变了：提示后要刷新列表，按最新内容核对。 */
+const REFRESH_ERROR_CODES = new Set([
+  "NO_SHOW_RESOLVED",
+  "OVERTIME_APPROVAL_STALE",
+  "APPROVAL_ALREADY_REVIEWED",
+  "RESOLVE_PREVIEW_STALE",
+  "MAKEUP_BLOCKED",
+  "MAKEUP_CHANGED",
+  "MAKEUP_NOT_ENOUGH",
+]);
+
 export function shouldRefreshAfterApprovalError(errorCode?: string) {
-  return errorCode === "NO_SHOW_RESOLVED" || errorCode === "OVERTIME_APPROVAL_STALE";
+  return errorCode !== undefined && REFRESH_ERROR_CODES.has(errorCode);
 }
 
 export function getSupplementalAttendanceApprovalDetail(input: {

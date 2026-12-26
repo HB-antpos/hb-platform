@@ -40,6 +40,12 @@ public sealed record MessageDto(
 /// <param name="Text">文字的前 100 个字，或商品名称。</param>
 public sealed record ReplyDto(long Seq, string Kind, PersonDto? Sender, string? Text, bool Recalled);
 
+/// <summary>找聊天记录的条件，都可以不填，填了的要同时满足。</summary>
+/// <param name="Kinds">只看这几种消息；撤回了的不算。</param>
+/// <param name="From">从这一刻起（含）。「哪一天」由 App 按手机时区算好再传。</param>
+/// <param name="To">到这一刻为止（不含）。</param>
+public sealed record MessageFilter(string? Keyword, string[]? Kinds, string? SenderGuid, DateTimeOffset? From, DateTimeOffset? To);
+
 /// <summary>按序号从小到大。</summary>
 public sealed record MessagePage(IReadOnlyList<MessageDto> Items, bool HasMore);
 

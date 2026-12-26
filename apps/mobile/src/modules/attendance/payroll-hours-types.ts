@@ -1,6 +1,8 @@
 // 店长「工时统计」接口契约：GET payroll/hours?storeCode&periodStart&weeks&includePending&mergeStores
 // （规格第 2、3 节）。工时一律十进制小时、最多 2 位小数，由后端算好，前端只展示不重算。
 
+import type { AttendanceWorkTimeTrace } from "./work-time-review";
+
 /**
  * 工时页显示年龄角标 / 生日核对时薪的门槛：21 岁以下显示周岁（澳洲青少年时薪按年龄逐年变）。
  * 后端 ResolveMinorAge 也只在 21 岁以下才下发 ageYears；与新建员工的监护人门槛（16 岁）不是一回事。
@@ -64,6 +66,9 @@ export interface PayrollDayShift {
   /** 超出较多且还没有加班记录；门槛由后端定，前端不自己算。 */
   suggestOvertime: boolean;
   overtimes: PayrollDayOvertime[];
+  /** 已批准的补工时里落在这个班的分钟，已含在当天工时里。 */
+  makeupMinutes?: number;
+  workTime?: AttendanceWorkTimeTrace;
 }
 
 export interface PayrollHoursDay {

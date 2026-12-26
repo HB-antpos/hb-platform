@@ -232,7 +232,7 @@ assert.equal(shouldHidePrimaryTabBar("/pos-messagesx"), false, "只按完整路�
 assert.equal(shouldHidePrimaryTabBar("/pos-settings"), false, "收银端设置仍显示全局底栏");
 assert.equal(shouldHidePrimaryTabBar("/chat"), false, "群聊列表是一级页，显示全局底栏");
 assert.equal(shouldHidePrimaryTabBar("/chat/room"), true, "聊天页底部是输入栏，不显示全局底栏");
-for (const path of ["/chat/new", "/chat/info", "/chat/members", "/chat/add-members", "/chat/call-people", "/chat/calls", "/chat/call-check", "/chat/new-direct", "/chat/direct-info"]) {
+for (const path of ["/chat/new", "/chat/info", "/chat/members", "/chat/add-members", "/chat/call-people", "/chat/calls", "/chat/call-check", "/chat/new-direct", "/chat/direct-info", "/chat/history"]) {
   assert.equal(shouldHidePrimaryTabBar(path), true, `${path} 是群聊的二级页，不显示全局底栏`);
 }
 assert.equal(shouldHidePrimaryTabBar("/attendance-personal"), false, "我的考勤仍显示全局底栏");
