@@ -1,13 +1,14 @@
-// 打卡卡片：系统发的，居中显示，不挂在某个人的气泡上。只有谁、打卡时间、排班时间，状态全靠右边那一块的颜色。
+// 打卡卡片：系统发的，居中显示，不挂在某个人的气泡上。这里是一次打卡一张的旧样式，给以前的消息用；
+// 带着当天全部打卡的新消息用 punch-day-card.tsx。
 import { StyleSheet, Text, View } from "react-native";
 import { HB_COLORS, HB_RADIUS, HB_SPACING } from "@/shared/theme/tokens";
 import type { PunchCardText, PunchTone } from "./punch";
 import { PersonAvatar } from "./ui";
 
-/** 迟到和没来的用实色，一屏卡片里一眼看得到；正常的用浅底。 */
-const TONE_COLORS: Record<PunchTone, { backgroundColor: string; color: string }> = {
+/** 新旧两种卡片共用。迟到和没来的用实色，一屏卡片里一眼看得到；正常的用浅底。 */
+export const PUNCH_COLORS: Record<PunchTone, { backgroundColor: string; color: string }> = {
   onTime: { backgroundColor: "#D7F5E3", color: HB_COLORS.success },
-  late: { backgroundColor: "#E06000", color: HB_COLORS.white },
+  late: { backgroundColor: "#C75000", color: HB_COLORS.white },
   veryLate: { backgroundColor: "#C4161C", color: HB_COLORS.white },
   missing: { backgroundColor: "#FFD21F", color: "#3D2B00" },
   meal: { backgroundColor: "#DCE9FF", color: HB_COLORS.action },
@@ -16,10 +17,10 @@ const TONE_COLORS: Record<PunchTone, { backgroundColor: string; color: string }>
 
 /** joined：紧挨着上一张卡片，间距小一点，看起来是一组。 */
 export function PunchCardView({ card, joined }: { card: PunchCardText; joined: boolean }) {
-  const { backgroundColor, color } = TONE_COLORS[card.tone];
+  const { backgroundColor, color } = PUNCH_COLORS[card.tone];
   return (
-    <View style={[styles.row, joined && styles.rowJoined]}>
-      <View style={styles.card} accessible accessibilityLabel={[card.name, card.action, card.value, card.detail].filter(Boolean).join(", ")}>
+    <View style={[punchCardFrame.row, joined && punchCardFrame.rowJoined]}>
+      <View style={punchCardFrame.card} accessible accessibilityLabel={[card.name, card.action, card.value, card.detail].filter(Boolean).join(", ")}>
         <PersonAvatar muted userGuid="" name={card.name} />
         <View style={styles.texts}>
           <View style={styles.nameLine}>
@@ -37,7 +38,8 @@ export function PunchCardView({ card, joined }: { card: PunchCardText; joined: b
   );
 }
 
-const styles = StyleSheet.create({
+/** 卡片的外框，新旧两种一样宽。 */
+export const punchCardFrame = StyleSheet.create({
   row: { alignItems: "center", paddingHorizontal: HB_SPACING.sm, paddingTop: 12 },
   rowJoined: { paddingTop: 6 },
   card: {
@@ -53,6 +55,9 @@ const styles = StyleSheet.create({
     borderRadius: HB_RADIUS.surface,
     backgroundColor: HB_COLORS.white,
   },
+});
+
+const styles = StyleSheet.create({
   texts: { flex: 1, minWidth: 0, gap: 1 },
   nameLine: { flexDirection: "row", alignItems: "baseline", gap: 6 },
   name: { flexShrink: 1, fontSize: 15.5, lineHeight: 20, fontWeight: "700", color: HB_COLORS.textPrimary },
