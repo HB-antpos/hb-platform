@@ -40,7 +40,7 @@ public sealed class MessageService(
     /// 总部看自己不在的群时留记录。
     /// </summary>
     public async Task<MessagePage> GetPageAsync(
-        ChatUser user, Guid conversationId, long? beforeSeq, long? afterSeq, int? limit, string? keyword, string[]? kinds,
+        ChatUser user, Guid conversationId, long? beforeSeq, long? afterSeq, int? limit, MessageFilter filter,
         CancellationToken cancellationToken)
     {
         if (beforeSeq != null && afterSeq != null)
@@ -49,7 +49,8 @@ public sealed class MessageService(
         }
 
         var size = Math.Clamp(limit ?? 50, 1, MaxPageSize);
-        var text = ChatInput.Optional(keyword, 50, "搜索内容");
+        var text = ChatInput.Optional(filter.Keyword, 50, "搜索内容");
+        var sender = ChatInput.Optional(filter.SenderGuid, 100, "账号编号");
         await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
         var access = await ConversationAccess.LoadAsync(connection, conversationId, user, lockRow: false, cancellationToken);
         await access.RecordAdminViewAsync(connection, timeProvider.GetUtcNow(), cancellationToken);
@@ -65,14 +66,18 @@ public sealed class MessageService(
                    OR (msg.kind = 'product' AND (msg.payload ->> 'name' ILIKE $5 OR msg.payload ->> 'itemNumber' ILIKE $5)))
               AND ($6::text[] IS NULL OR (msg.kind = ANY ($6) AND msg.recalled_at IS NULL))
               AND msg.seq > $7
+              AND ($8::text IS NULL OR msg.sender_guid = $8)
+              AND ($9::timestamptz IS NULL OR msg.created_at >= $9) AND ($10::timestamptz IS NULL OR msg.created_at < $10)
             ORDER BY msg.seq {(afterSeq == null ? "DESC" : "ASC")}
             LIMIT {size + 1}
             """,
             [
                 conversationId, beforeSeq, afterSeq, text == null ? null : DatabaseExtensions.ToLikePattern(text),
-                kinds is { Length: > 0 } ? kinds : null,
+                filter.Kinds is { Length: > 0 } kinds ? kinds : null,
                 // 打卡当天临时进群的人看不到进群之前的消息。
                 access.VisibleAfterSeq,
+                // 数据库驱动只收 UTC 的时间。
+                sender, filter.From?.ToUniversalTime(), filter.To?.ToUniversalTime(),
             ],
             cancellationToken);
         var hasMore = messages.Count > size;

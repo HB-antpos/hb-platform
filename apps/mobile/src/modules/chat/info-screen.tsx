@@ -17,7 +17,7 @@ import { useCanDirect, useChatCache, useMyGuid } from "./hooks";
 import { IntercomSwitch } from "./intercom-views";
 import { ConversationPage, useAction } from "./manage-page";
 import { isSameUser } from "./messages";
-import { buildChatAddMembersHref, buildChatMembersHref, CHAT_ROUTES, MAX_NAME_LENGTH, MAX_NOTICE_LENGTH } from "./routes";
+import { buildChatAddMembersHref, buildChatHistoryHref, buildChatMembersHref, CHAT_ROUTES, MAX_NAME_LENGTH, MAX_NOTICE_LENGTH } from "./routes";
 import { NoticeSheet } from "./translate-views";
 import type { ConversationDetail, ConversationSummary, MyConversationSettings } from "./types";
 import { ConversationAvatar, PersonAvatar } from "./ui";
@@ -149,6 +149,7 @@ function GroupInfo({ detail: { conversation, members, notice, permissions } }: {
             value={notice ? notice.replace(/\s+/g, " ") : t("info.noNotice")}
             onPress={permissions.canManage || notice ? () => setEditing("notice") : undefined}
           />
+          <Row label={t("history.title")} onPress={() => router.push(buildChatHistoryHref(id) as Href)} />
         </View>
 
         {intercom.usable ? (

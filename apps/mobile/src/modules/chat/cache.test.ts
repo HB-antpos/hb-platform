@@ -341,3 +341,16 @@ test("离开聊天页：只留最新 50 条；同一个群还开着另一页时�
   assert.equal(run.client.getQueryData(chatKeys.messages(ME.userGuid, "22222222-2222-2222-2222-222222222222")), undefined, "没打开过的群不凭空多出一份");
   run.done();
 });
+
+test("撤回后，查找聊天记录里的结果要重取；没打开过的不动", () => {
+  const run = setup({ lastSeq: 5 });
+  const lookupKey = [...chatKeys.lookup(ME.userGuid, ROOM_ID), "results"];
+  run.client.setQueryData(lookupKey, { pages: [] });
+  assert.equal(run.client.getQueryState(lookupKey)?.isInvalidated, false);
+  run.cache.handleEvent("messageRecalled", { conversationId: ROOM_ID, seq: 2, recalledAt: "2026-12-14T01:01:00Z", recalledBy: BEN });
+  assert.equal(run.client.getQueryState(lookupKey)?.isInvalidated, true);
+  // 删掉私聊记录：找到的消息一起清掉。
+  run.cache.forgetMessages(ROOM_ID);
+  assert.equal(run.client.getQueryData(lookupKey), undefined);
+  run.done();
+});

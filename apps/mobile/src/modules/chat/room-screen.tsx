@@ -65,7 +65,7 @@ import { buildRoomRows, loadedRowsOf, stalledSide, type LoadedRows, type RoomRow
 import { describeRosterLine, seenOf, unseenChanges, type RosterChange } from "./roster";
 import { loadRosterSeen, markRosterSeen, useRosterSeen } from "./roster-seen";
 import { RosterRow, RosterSheet } from "./roster-views";
-import { buildChatInfoHref, buildDirectInfoHref, MAX_NOTICE_LENGTH, normalizeConversationId } from "./routes";
+import { buildChatInfoHref, buildDirectInfoHref, MAX_NOTICE_LENGTH, normalizeConversationId, normalizeSeq } from "./routes";
 import { setTranslateOn, useTranslatePrefs } from "./translate-prefs";
 import { NoticeSheet, useTranslateIntro } from "./translate-views";
 import { translationMenuOf, type TranslationTarget } from "./translation";
@@ -105,7 +105,7 @@ type Sheet =
 
 export function ChatRoomScreen() {
   const { t } = useAppTranslation("chat");
-  const params = useLocalSearchParams<{ id?: string }>();
+  const params = useLocalSearchParams<{ id?: string; seq?: string }>();
   const conversationId = normalizeConversationId(params.id);
   const myGuid = useMyGuid();
   const allowed = useChatAccess();
@@ -115,7 +115,7 @@ export function ChatRoomScreen() {
     <ChatPage>
       {allowed && conversationId ? (
         // 换群或换账号时整页重来，不留上一个群的草稿和滚动位置。
-        <ChatRoom key={`${myGuid}:${conversationId}`} conversationId={conversationId} onBack={goBack} />
+        <ChatRoom key={`${myGuid}:${conversationId}`} conversationId={conversationId} targetSeq={normalizeSeq(params.seq)} onBack={goBack} />
       ) : (
         <>
           <ChatHeader title={t("title")} onBack={goBack} />
@@ -126,7 +126,12 @@ export function ChatRoomScreen() {
   );
 }
 
-function ChatRoom({ conversationId, onBack }: { conversationId: string; onBack: () => void }) {
+function ChatRoom({ conversationId, targetSeq, onBack }: {
+  conversationId: string;
+  /** 从「查找聊天记录」点回来要跳到的那条。 */
+  targetSeq: number | null;
+  onBack: () => void;
+}) {
   const router = useRouter();
   const { t } = useAppTranslation(["chat", "common"]);
   const myGuid = useMyGuid();
@@ -212,6 +217,12 @@ function ChatRoom({ conversationId, onBack }: { conversationId: string; onBack: 
   const rowsRef = useRef<readonly RoomRow[]>([]);
   const jump = useMessageJump({ conversationId, listRef, rowsRef, onProblem: (error) => setToast(t(chatErrorKey(error))) });
   const { jumpTo } = jump;
+  useEffect(() => {
+    if (targetSeq === null) return;
+    // 用完就从地址里去掉，下次再点同一条才会再跳。
+    router.setParams({ seq: undefined });
+    void jumpTo(targetSeq);
+  }, [jumpTo, router, targetSeq]);
   const pinBar = describePinBar(t, detail.data, myGuid);
   const pins = detail.data?.pins;
   const pinnedSeqs = useMemo(() => new Set(pins?.map((pin) => pin.message.seq)), [pins]);

@@ -53,6 +53,8 @@ export function createChatCache(queryClient: QueryClient, userGuid: string) {
       updateRoom(event.conversationId, (room) => applyRecall(room, event));
       // 撤回了，译文也不能留着；正在翻的那次回来以后认不上，也就不会再写进来。
       cache.setTranslation(event.conversationId, event.seq, null);
+      // 查找聊天记录的结果里也不能留着原文。
+      void refresh(chatKeys.lookup(userGuid, event.conversationId));
       // 撤回的是置顶消息：服务端会同时取消置顶，本机先从置顶里去掉，不等「群有变化」那次重取。
       queryClient.setQueryData<ConversationDetail>(chatKeys.detail(userGuid, event.conversationId), (current) =>
         current ? removePin(current, event.seq) : undefined,
@@ -123,6 +125,7 @@ export function createChatCache(queryClient: QueryClient, userGuid: string) {
       for (const queryKey of [chatKeys.messages(userGuid, conversationId), chatKeys.history(userGuid, conversationId)]) {
         void queryClient.resetQueries({ queryKey });
       }
+      void queryClient.resetQueries({ queryKey: chatKeys.lookup(userGuid, conversationId) });
       cache.setPending(conversationId, () => []);
       queryClient.setQueryData<RoomTranslations>(chatKeys.translations(userGuid, conversationId), (current) => (current ? {} : undefined));
     },

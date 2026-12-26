@@ -17,7 +17,7 @@ import { GROUP_ICON_COLORS, GROUP_ICON_SYMBOLS, MAX_ICON_TEXT } from "./group-ic
 import { MUTE_DURATIONS, RECALL_WINDOW_MS } from "./mute";
 import { normalizeConversationDetail } from "./normalize";
 import { CHAT_EVENTS } from "./realtime";
-import { buildChatRoomHref, CHAT_ROUTE_NAME, CHAT_ROUTES, chatKeys, MAX_NAME_LENGTH, MAX_NOTICE_LENGTH, normalizeConversationId } from "./routes";
+import { buildChatRoomAtHref, buildChatRoomHref, CHAT_ROUTE_NAME, CHAT_ROUTES, chatKeys, MAX_NAME_LENGTH, MAX_NOTICE_LENGTH, normalizeConversationId, normalizeSeq } from "./routes";
 import { MAX_BODY_LENGTH } from "./sender";
 import { conversationOf, ROOM_ID } from "./test-data";
 import { MAX_TRANSLATE_LENGTH } from "./translation";
@@ -231,4 +231,7 @@ test("路由参数不可信：不是 guid 的不拼进请求", () => {
   for (const value of [undefined, "", "../me", `${ROOM_ID}/read`]) assert.equal(normalizeConversationId(value), null);
   assert.equal(buildChatRoomHref(ROOM_ID), `/chat/room?id=${ROOM_ID}`);
   assert.equal(chatKeys.messages("u1", ROOM_ID)[1], "u1", "缓存键带账号编号");
+  assert.equal(buildChatRoomAtHref(ROOM_ID, 7), `/chat/room?id=${ROOM_ID}&seq=7`);
+  assert.equal(normalizeSeq("7"), 7);
+  for (const value of [undefined, "", "0", "-1", "1.5", "abc"]) assert.equal(normalizeSeq(value), null, String(value));
 });
