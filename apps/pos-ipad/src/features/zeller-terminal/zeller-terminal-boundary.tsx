@@ -3,6 +3,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -11,6 +12,7 @@ import {
 import { View } from "react-native";
 
 import type { ZellerHideSdkUiControl } from "./zeller-hide-sdk-ui";
+import { createReconnectingZellerTerminal } from "./zeller-terminal-reconnect";
 
 import type { ZellerProbeTerminal } from "@/features/zeller-probe/zeller-probe-runner";
 import {
@@ -46,6 +48,9 @@ export type ZellerTerminalBoundaryValue = Readonly<{
   hideSdkUi?: ZellerHideSdkUiControl;
 }>;
 
+/** 重新加载 SDK 时等新客户端就绪的上限；正常只要一次渲染。到点也放行，不能让收款一直占着 SDK。 */
+const RELOAD_WAIT_MS = 3_000;
+
 const ZellerTerminalContext = createContext<ZellerTerminalBoundaryValue | null>(null);
 
 /**
@@ -78,6 +83,39 @@ export function ZellerTerminalBoundary({
   const [active, setActive] = useState(false);
   const [state, setState] = useState<ZellerTerminalBoundaryState>({ status: "idle" });
   const activate = useCallback(() => setActive(true), []);
+  // 换一代就重建 SDK 的 Provider；页面是它的兄弟节点，不会跟着重新挂载。
+  const [generation, setGeneration] = useState(0);
+  const client = useRef<ZellerProbeTerminal | null>(null);
+  const clientMounted = useRef<(() => void) | null>(null);
+
+  // 中文注释：SDK 的 useTerminal() 每次渲染都可能返回新对象，重新加载后更是换了一个。
+  // 所以对外只给一个身份不变的代理，方法调用时再转给当前最新的客户端。
+  const terminal = useMemo(
+    () =>
+      createReconnectingZellerTerminal({
+        current: () => {
+          if (client.current === null) throw new Error("Zeller SDK is not ready");
+          return client.current;
+        },
+        reload: () =>
+          new Promise<void>((resolve) => {
+            const finish = () => {
+              clearTimeout(timer);
+              clientMounted.current = null;
+              resolve();
+            };
+            const timer = setTimeout(finish, RELOAD_WAIT_MS);
+            clientMounted.current = finish;
+            setGeneration((value) => value + 1);
+          }),
+      }),
+    [],
+  );
+  const onClient = useCallback((next: ZellerProbeTerminal) => {
+    client.current = next;
+  }, []);
+  const onClientMounted = useCallback(() => clientMounted.current?.(), []);
+
   const value = useMemo<ZellerTerminalBoundaryValue>(
     () => ({
       state,
@@ -94,8 +132,16 @@ export function ZellerTerminalBoundary({
       <View style={styles.root}>
         {children}
         {active ? (
-          <ZellerSdkHost vendor={vendor}>
-            {(hostState) => <PublishHostState onChange={setState} state={hostState} />}
+          <ZellerSdkHost generation={generation} vendor={vendor}>
+            {(hostState) => (
+              <PublishHostState
+                onChange={setState}
+                onClient={onClient}
+                onClientMounted={onClientMounted}
+                state={hostState}
+                terminal={terminal}
+              />
+            )}
           </ZellerSdkHost>
         ) : null}
       </View>
@@ -104,43 +150,40 @@ export function ZellerTerminalBoundary({
 }
 
 /**
- * 把 SDK 的状态上报给 boundary。
+ * 把 SDK 的状态和当前客户端上报给 boundary。
  *
- * 中文注释：SDK 的 useTerminal() 每次渲染都可能返回新对象；如果原样上报，
+ * 中文注释：对外上报的是 boundary 给的固定代理，不是 SDK 每次渲染返回的新对象；原样上报的话，
  * 「上报 → boundary 重新渲染 → 又拿到新对象 → 再上报」会死循环。
- * 所以对外只给一个身份不变的代理，方法调用时再转给当前最新的客户端。
  */
 function PublishHostState({
   state,
+  terminal,
   onChange,
+  onClient,
+  onClientMounted,
 }: Readonly<{
   state: ZellerSdkHostState;
+  terminal: ZellerProbeTerminal;
   onChange: (state: ZellerTerminalBoundaryState) => void;
+  onClient: (client: ZellerProbeTerminal) => void;
+  /** SDK 的 Provider 每重建一次，就绪后调用一次。 */
+  onClientMounted: () => void;
 }>) {
-  const latest = useRef(state);
-  latest.current = state;
-
-  const stableTerminal = useMemo<ZellerProbeTerminal>(() => {
-    const current = (): ZellerProbeTerminal => {
-      if (latest.current.status !== "ready") throw new Error("Zeller SDK is not ready");
-      return latest.current.terminal;
-    };
-    return {
-      initialise: () => current().initialise(),
-      setup: () => current().setup(),
-      purchase: (options) => current().purchase(options),
-      refund: (options) => current().refund(options),
-      getTransactions: (options) => current().getTransactions(options),
-    };
-  }, []);
+  const client = state.status === "ready" ? state.terminal : null;
+  // 用 layout effect：必须早于下面的「就绪」上报，等待重新加载的调用拿到的才是新客户端。
+  useLayoutEffect(() => {
+    if (client) onClient(client);
+  }, [client, onClient]);
 
   const status = state.status;
   const reason = state.status === "failed" ? state.reason : null;
   useEffect(() => {
-    if (status === "ready") onChange({ status: "ready", terminal: stableTerminal });
-    else if (status === "failed") onChange({ status: "failed", reason: reason ?? "" });
+    if (status === "ready") {
+      onChange({ status: "ready", terminal });
+      onClientMounted();
+    } else if (status === "failed") onChange({ status: "failed", reason: reason ?? "" });
     else onChange({ status: "loading" });
-  }, [onChange, reason, stableTerminal, status]);
+  }, [onChange, onClientMounted, reason, status, terminal]);
 
   return null;
 }
