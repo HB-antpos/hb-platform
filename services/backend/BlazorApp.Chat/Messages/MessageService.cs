@@ -23,6 +23,9 @@ public sealed class MessageService(
     /// <summary>自己的消息只能在这段时间内撤回。App 的 mute.ts 和中英文提示里也写着同一个时限，要一起改。</summary>
     public static readonly TimeSpan RecallWindow = TimeSpan.FromMinutes(30);
 
+    /// <summary>问撤回时往前多看多久。</summary>
+    private static readonly TimeSpan ChangesOverlap = TimeSpan.FromMinutes(10);
+
     // 每人每 10 秒最多 20 条。服务是单实例，计数放内存就够；没人用的计数会自动清掉。
     private readonly PartitionedRateLimiter<string> _sendLimiter = PartitionedRateLimiter.Create<string, string>(userGuid =>
         RateLimitPartition.GetSlidingWindowLimiter(userGuid, _ => new SlidingWindowRateLimiterOptions
@@ -184,17 +187,22 @@ public sealed class MessageService(
         var readFrom = await MarkReadAsync(connection, conversationId, user.UserGuid, seq, cancellationToken);
         var recipients = await ConversationAccess.GetActiveMembersAsync(connection, conversationId, cancellationToken);
         var message = await MessageStore.GetAsync(connection, user.UserGuid, conversationId, seq, cancellationToken);
-        // 私聊里引用的那条，对方可能已经从自己这边删掉了，所以给他的那份按他看得到的另取，不带原文。
-        var forPeer = access.Direct is { } direct && request.ReplyToSeq != null
-            ? await MessageStore.GetAsync(connection, direct.PeerGuid, conversationId, seq, cancellationToken)
+        // 引用的那条有人看不到：私聊里对方已经从自己这边删掉了，或者打卡临时进群的人还没进群。给他们的那份另取，不带原文；
+        // App 会把收到的存在手机上，带了原文，那条以后撤回也通知不到他们。
+        var unseen = request.ReplyToSeq is { } quoted
+            ? (await connection.QueryAsync(
+                "SELECT user_guid FROM conversation_member WHERE conversation_id = $1 AND left_at IS NULL AND visible_after_seq >= $2",
+                [conversationId, quoted], reader => reader.GetString(0), cancellationToken)).Intersect(recipients).ToList()
+            : [];
+        var withoutQuote = unseen.Count > 0
+            ? await MessageStore.GetAsync(connection, unseen[0], conversationId, seq, cancellationToken)
             : null;
         await transaction.CommitAsync(cancellationToken);
 
-        realtime.Publish(
-            forPeer == null ? recipients : [user.UserGuid], ChatEvents.Message, message with { ReadCount = null });
-        if (forPeer != null)
+        realtime.Publish(recipients.Except(unseen).ToList(), ChatEvents.Message, message with { ReadCount = null });
+        if (withoutQuote != null)
         {
-            realtime.Publish([access.Direct!.PeerGuid], ChatEvents.Message, forPeer);
+            realtime.Publish(unseen, ChatEvents.Message, withoutQuote);
         }
 
         PublishRead(access, recipients, readFrom, seq);
@@ -226,6 +234,43 @@ public sealed class MessageService(
             [conversationId, user.UserGuid],
             reader => new MarkReadResult(reader.GetInt64(0), reader.GetInt64(1)),
             cancellationToken))!;
+    }
+
+    /// <summary>
+    /// 从 <paramref name="since"/> 起撤回了哪些，以及每个会话现在从哪一条起看得到。只看自己所在的会话，总部也一样：
+    /// 自己不在的群，App 不往手机上存。
+    /// </summary>
+    /// <param name="since">上次返回的 Cursor；第一次为空，只返回会话，不返回撤回。</param>
+    public async Task<MessageChanges> GetChangesAsync(ChatUser user, DateTimeOffset? since, CancellationToken cancellationToken)
+    {
+        // 撤回时间是开始处理时取的，提交要晚一点。下次往前多看一段，刚好卡在中间的才不会漏；同一条收到两次没有影响。
+        var cursor = timeProvider.GetUtcNow() - ChangesOverlap;
+        await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
+        var rows = await connection.QueryAsync(
+            """
+            SELECT c.id, m.visible_after_seq, msg.seq, msg.recalled_at, msg.recalled_by, recaller.display_name
+            FROM conversation_member m
+            JOIN conversation c ON c.id = m.conversation_id AND c.dissolved_at IS NULL AND ($2 OR c.kind <> 'direct')
+            LEFT JOIN message msg ON msg.conversation_id = c.id AND msg.recalled_at >= $3::timestamptz AND msg.seq > m.visible_after_seq
+            LEFT JOIN chat_user recaller ON recaller.user_guid = msg.recalled_by
+            WHERE m.user_guid = $1 AND m.left_at IS NULL
+            ORDER BY c.id, msg.seq
+            """,
+            [user.UserGuid, user.DirectScope != null, since?.ToUniversalTime()],
+            reader => (
+                Id: reader.GetGuid(0),
+                VisibleAfterSeq: reader.GetInt64(1),
+                Recalled: reader.IsDBNull(2)
+                    ? null
+                    : new RecalledMessage(
+                        reader.GetInt64(2), reader.GetFieldValue<DateTimeOffset>(3), new PersonDto(reader.GetString(4), reader.GetString(5)))),
+            cancellationToken);
+        return new MessageChanges(
+            cursor,
+            rows.GroupBy(row => (row.Id, row.VisibleAfterSeq))
+                .Select(group => new ConversationChanges(
+                    group.Key.Id, group.Key.VisibleAfterSeq, group.Select(row => row.Recalled).OfType<RecalledMessage>().ToList()))
+                .ToList());
     }
 
     /// <summary>自己的 30 分钟内能撤回；能管这个群的人不限时间，也能撤回别人的。重复撤回算成功。</summary>

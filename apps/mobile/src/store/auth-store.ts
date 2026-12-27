@@ -22,6 +22,7 @@ import {
 } from "@/modules/auth/login-diagnostics-runtime";
 import { stopAttendanceLocationTracking } from "@/modules/attendance/location-tracking-control";
 import { runCallLogoutHook } from "@/modules/chat/call-logout-hook";
+import { closeChatHistory, wipeChatHistory } from "@/modules/chat/local-history-teardown";
 import { runIntercomLogoutHook } from "@/modules/chat/intercom-logout-hook";
 import { runPushLogoutHook } from "@/modules/push/push-logout-hook";
 import {
@@ -34,6 +35,7 @@ import { useCartStore } from "@/store/cart-store";
 import { usePickerStore } from "@/modules/warehouse-picking/picker-store";
 import { useAppNavigationStore } from "@/modules/navigation/store";
 import { DeviceStorage } from "@/modules/device/storage";
+import { getFriendlyLoginErrorDescriptor } from "@/modules/auth/login-errors";
 import { closeOfflineCatalogRuntime } from "@/modules/product-maintenance/offline-catalog/offline-catalog-teardown";
 import { useDeviceStore } from "@/store/device-store";
 import {
@@ -278,6 +280,8 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       trace?.finish("success");
       void flushLoginDiagnostics();
     } catch (error) {
+      // 服务器明确说账号停用了：手机上可能还留着他的聊天记录，删掉。
+      if (getFriendlyLoginErrorDescriptor(error).key === "errors.accountUnavailable") void wipeChatHistory();
       // 失败在 Keychain 写入步骤：留标记，下次登录前强制清理（本次下面的清理若也失败，标记仍在）。
       if (isKeychainSuspectLoginFailure(trace?.lastCompletedStage(), error)) {
         await markKeychainDirty();
@@ -374,6 +378,8 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     const intercomClosed = runIntercomLogoutHook();
     // 通话也一样：正在打的挂掉，这台手机以后不再响上一个账号的来电。
     const callsClosed = runCallLogoutHook();
+    // 主动退出：手机上存的聊天记录全部删掉（最长 3 秒、永不抛错）。登录过期不走这里，只关上不删，见 performLocalSessionClear。
+    const chatHistoryWiped = wipeChatHistory();
     try {
       const rt = await SecureStorage.getRefreshToken();
       if (rt) {
@@ -383,6 +389,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       await pushUnregistered;
       await intercomClosed;
       await callsClosed;
+      await chatHistoryWiped;
       await get().clearLocalSession();
     }
   },
@@ -619,6 +626,8 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     // 释放离线目录：中止进行中的下载并关闭 SQLite，否则登出后仍持有句柄、
     // 仍在用新会话的设备头继续拉旧门店数据。
     void closeOfflineCatalogRuntime();
+    // 手机上存的聊天记录只关上：登录过期、启动时没网也走这里，同一个人登录回来接着用；换了人登录会先删掉。
+    void closeChatHistory();
     // 保留菜单缓存：它按 hardwareId + 账号 GUID 隔离，换账号或换绑都不会命中旧菜单，
     // 而纯设备模式冷启动会先经过这里再做设备校验，清掉就等于断网时没有商品查询入口。
     // 真正需要清除的是设备解绑与设备校验被拒，那两条路径在 device-store 里无参调用 reset()。
@@ -741,6 +750,8 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       useCartStore.getState().reset();
       usePickerStore.getState().clearPicker();
       void closeOfflineCatalogRuntime();
+      // 换账号：上一个账号存在手机上的聊天记录删掉，新账号的由它自己重新下载。
+      await wipeChatHistory();
       useAppNavigationStore.getState().reset({ keepMenuCache: true });
       // 分店选择按账号分 key 持久化（见 buildStoreSelectionStorageKey），切换账号只清内存态，
       // 不删持久化值，切回该账号时由 useStores 恢复到它之前选择的分店。

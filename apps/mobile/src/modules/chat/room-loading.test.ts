@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { QueryClient, QueryObserver } from "@tanstack/react-query";
 import { createChatCache } from "./cache";
+import { NO_HISTORY } from "./local-history";
 import type { RoomMessages } from "./messages";
 import { createRoomLoader, createRoomWarmer, roomMessagesOptions, WARM_ROOM_LIMIT } from "./room-loading";
 import { chatKeys } from "./routes";
@@ -108,8 +109,8 @@ function setupLoader({ isCurrent = () => true }: { isCurrent?: () => boolean } =
       return detailOf();
     },
   };
-  const cache = createChatCache(client, ME.userGuid);
-  const deps = { queryClient: client, api, myGuid: ME.userGuid, isOffline: () => false };
+  const cache = createChatCache(client, ME.userGuid, NO_HISTORY);
+  const deps = { queryClient: client, api, myGuid: ME.userGuid, isOffline: () => false, history: NO_HISTORY };
   const roomKey = chatKeys.messages(ME.userGuid, ROOM_ID);
   return {
     client,

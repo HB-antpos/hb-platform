@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { QueryClient, QueryObserver } from "@tanstack/react-query";
 import { createChatCache } from "./cache";
+import { NO_HISTORY } from "./local-history";
 import { ChatError } from "./errors";
 import type { RoomMessages, RoomWindow } from "./messages";
 import { chatKeys } from "./routes";
@@ -32,7 +33,7 @@ function setup({ lastSeq = 3 } = {}) {
   const isStale = (key: readonly unknown[]) => client.getQueryState(key)?.isInvalidated === true;
   return {
     client,
-    cache: createChatCache(client, ME.userGuid),
+    cache: createChatCache(client, ME.userGuid, NO_HISTORY),
     isStale,
     conversation: () => client.getQueryData<ConversationSummary[]>(listKey)![0],
     seqs: () => client.getQueryData<RoomMessages>(roomKey)!.items.map((message) => message.seq),

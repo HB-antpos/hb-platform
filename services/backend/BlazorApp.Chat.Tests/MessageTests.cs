@@ -227,13 +227,64 @@ public sealed class MessageTests
         // 对讲里临时进群的人就是这样：只看得到某个序号以后的。
         await scenario.Database.ExecuteAsync(
             $"UPDATE conversation_member SET visible_after_seq = 2 WHERE conversation_id = '{group}' AND user_guid = 'liam'");
+        await using var late = await ChatListener.ConnectAsync(scenario, "liam");
+        await using var early = await ChatListener.ConnectAsync(scenario, "ava");
         await scenario.As("mia").SayAsync(group, "就是这条", replyToSeq: 2);
+        // 实时推过去的也一样：App 会把它存在手机上。
+        Assert.Equal(JsonValueKind.Null, (await late.NextAsync("message")).GetProperty("replyTo").ValueKind);
+        Assert.Equal("他来之前说的", (await early.NextAsync("message")).GetProperty("replyTo").GetProperty("text").GetString());
 
         async Task<JsonElement> ReplyAsync(string userGuid) =>
             (await scenario.As(userGuid).GetAsync($"conversations/{group}/messages")).GetProperty("items").EnumerateArray().Last()
             .GetProperty("replyTo");
         Assert.Equal(JsonValueKind.Null, (await ReplyAsync("liam")).ValueKind);
         Assert.Equal("他来之前说的", (await ReplyAsync("ava")).GetProperty("text").GetString());
+    }
+
+    [Fact]
+    public async Task 离开期间的变化_只有自己在的会话_带撤回和看得到的起点()
+    {
+        await using var scenario = await ChatScenario.StartAsync(("Chat:Direct:Enabled", "true"));
+        var group = await scenario.CreateGroupAsync("mia", "liam");
+        var others = await scenario.CreateGroupAsync("mia", "ava");
+        var (mia, liam) = (scenario.As("mia"), scenario.As("liam"));
+        var early = await mia.SayAsync(group, "很早撤回的");
+        var late = await mia.SayAsync(group, "刚撤回的");
+        var hidden = await mia.SayAsync(others, "别的群撤回的");
+        foreach (var message in new[] { early, late, hidden })
+        {
+            await mia.PostAsync($"messages/{message.GetProperty("id").GetString()}/recall");
+        }
+
+        await scenario.Database.ExecuteAsync("UPDATE message SET recalled_at = recalled_at - interval '2 days' WHERE seq = 2");
+
+        // 第一次只拿起点。起点要比现在早：撤回时间是开始处理时取的，提交晚一点也不能漏。
+        var first = await liam.GetAsync("message-changes");
+        Assert.True(first.GetProperty("cursor").GetDateTimeOffset() < DateTimeOffset.UtcNow.AddMinutes(-9));
+        Assert.Empty(ChangesOf(first, group).GetProperty("recalled").EnumerateArray());
+
+        var changes = await liam.GetAsync($"message-changes?since={DateTimeOffset.UtcNow.AddDays(-1):yyyy-MM-ddTHH:mm:ssZ}");
+        var recalled = Assert.Single(ChangesOf(changes, group).GetProperty("recalled").EnumerateArray());
+        Assert.Equal((3L, "mia"), (recalled.GetProperty("seq").GetInt64(), recalled.GetProperty("recalledBy").GetProperty("userGuid").GetString()));
+        Assert.DoesNotContain(others, changes.ToString());
+        // 总部能看所有群，但自己不在的也不列：App 不往手机上存。
+        Assert.DoesNotContain(group, (await scenario.As("hq").GetAsync("message-changes")).ToString());
+
+        // 看不到的那一段，连「撤回过」也不带。
+        await scenario.Database.ExecuteAsync(
+            $"UPDATE conversation_member SET visible_after_seq = 3 WHERE conversation_id = '{group}' AND user_guid = 'liam'");
+        var partly = ChangesOf(await liam.GetAsync("message-changes?since=2026-01-01T00:00:00Z"), group);
+        Assert.Equal(3L, partly.GetProperty("visibleAfterSeq").GetInt64());
+        Assert.Empty(partly.GetProperty("recalled").EnumerateArray());
+
+        // 私聊也在里面；退了群、群解散了就不在了，App 据此删掉手机上的。
+        var direct = (await liam.PostAsync("direct", new { userGuid = "mia" })).GetProperty("conversation").GetProperty("id").GetString()!;
+        await liam.PostAsync($"conversations/{group}/leave");
+        var after = (await liam.GetAsync("message-changes")).ToString();
+        Assert.Contains(direct, after);
+        Assert.DoesNotContain(group, after);
+        await scenario.As("hq").DeleteAsync($"conversations/{others}");
+        Assert.DoesNotContain(others, (await mia.GetAsync("message-changes")).ToString());
     }
 
     [Fact]
@@ -311,4 +362,8 @@ public sealed class MessageTests
 
     private static async Task<long> UnreadAsync(ChatClient client, string conversationId) =>
         (await client.GetAsync($"conversations/{conversationId}")).GetProperty("conversation").GetProperty("unreadCount").GetInt64();
+
+    private static JsonElement ChangesOf(JsonElement changes, string conversationId) =>
+        changes.GetProperty("conversations").EnumerateArray()
+            .Single(item => item.GetProperty("conversationId").GetString() == conversationId);
 }

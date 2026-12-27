@@ -1,15 +1,16 @@
 // 一个会话的消息和群信息怎么取，以及在列表页提前取。网络、登录状态由 hooks.ts 传进来，方便单测。
 //
 // 慢在到服务器的来回，不在服务器：在列表页就把前几个会话取好，点进去先显示，后台照旧核对一遍。
-// 只放内存，不写进手机存储。提前取只读消息和群信息，绝不标已读。
+// 手机上存着的先显示（local-history.ts），再向服务器核对。提前取只读消息和群信息，绝不标已读。
 import type { QueryClient } from "@tanstack/react-query";
 import type { ChatApi } from "./api";
 import type { ChatCache } from "./cache";
 import { sortConversations } from "./conversations";
 import { retryUnlessAnswered } from "./errors";
-import { combineRooms, syncRoomMessages, type RoomMessages } from "./messages";
+import type { LocalHistory } from "./local-history";
+import { combineRooms, firstSeqOf, MESSAGE_PAGE_SIZE, prependOlder, syncRoomMessages, type RoomMessages } from "./messages";
 import { chatKeys } from "./routes";
-import type { ConversationDetail, ConversationSummary } from "./types";
+import type { ConversationDetail, ConversationSummary, MessagePage } from "./types";
 
 export const WARM_ROOM_LIMIT = 10;
 /** 同时最多取几个：留出连接给用户正在点的那一个。 */
@@ -21,17 +22,33 @@ export interface RoomLoadingDeps {
   myGuid: string;
   /** 连不上实时通道，正在靠轮询。 */
   isOffline: () => boolean;
+  /** 手机上存着的聊天记录。 */
+  history: Pick<LocalHistory, "latest" | "older" | "writer">;
+}
+
+/** 手机上只存自己在的群。还不知道在不在时先不存，之后会慢慢补上（local-history-sync.ts）。 */
+function isMemberOf({ queryClient, myGuid }: Pick<RoomLoadingDeps, "queryClient" | "myGuid">, conversationId: string): boolean {
+  const listed = queryClient.getQueryData<ConversationSummary[]>(chatKeys.conversations(myGuid));
+  return listed?.some((conversation) => conversation.id === conversationId && conversation.isMember) ?? false;
 }
 
 /** 聊天页和提前取用同一份：键一样，还在路上时点进去就接着等同一个请求。 */
-export function roomMessagesOptions({ queryClient, api, myGuid, isOffline }: RoomLoadingDeps, conversationId: string) {
+export function roomMessagesOptions(deps: RoomLoadingDeps, conversationId: string) {
+  const { queryClient, api, myGuid, isOffline, history } = deps;
   const queryKey = chatKeys.messages(myGuid, conversationId);
   return {
     queryKey,
     queryFn: async ({ signal }: { signal: AbortSignal }): Promise<RoomMessages> => {
       const latest = () => queryClient.getQueryData<RoomMessages>(queryKey);
+      const writer = history.writer(conversationId);
+      if (!latest()) {
+        const stored = await history.latest(conversationId);
+        // 读的时候可能已经退出登录、换了账号，请求作废就不能再写回去。时间写成很早以前：还没核对过，不算新的。
+        if (stored && !signal.aborted && !latest()) queryClient.setQueryData<RoomMessages>(queryKey, stored, { updatedAt: 1 });
+      }
       // 连不上实时通道时每 5 秒取一次，只核对最近一页；重新连上时会再完整核对一遍（session.ts）。
       const fetched = await syncRoomMessages((query) => api.messages(conversationId, query, signal), latest(), isOffline());
+      if (isMemberOf(deps, conversationId)) void writer.save(fetched.items, fetched.visibleFrom);
       return combineRooms(latest(), fetched);
     },
     retry: retryUnlessAnswered,
@@ -40,6 +57,45 @@ export function roomMessagesOptions({ queryClient, api, myGuid, isOffline }: Roo
     // 离开以后一直留在内存里，再进来马上能看到。退出登录会全部清空；离开后只留 50 条、不在群里了就丢掉，见 cache.ts。
     gcTime: Infinity,
   };
+}
+
+/**
+ * 往前翻一页。手机上有就马上显示，再向服务器核对这一页（已读人数、改过的名字）；没有才等服务器。
+ * 取失败会抛错；手机上有的那一页已经显示了，核对失败不算失败。
+ */
+export async function loadOlderMessages(deps: Omit<RoomLoadingDeps, "isOffline">, conversationId: string): Promise<void> {
+  const { queryClient, api, myGuid, history } = deps;
+  const queryKey = chatKeys.messages(myGuid, conversationId);
+  const room = queryClient.getQueryData<RoomMessages>(queryKey);
+  if (!room?.hasOlder || !room.items.length) return;
+  const first = firstSeqOf(room.items);
+  const update = (change: (current: RoomMessages) => RoomMessages | undefined) =>
+    queryClient.setQueryData<RoomMessages>(queryKey, (current) => (current ? change(current) : undefined));
+  // 等的时候开头变了（离开聊天页时裁短了、断线太久换成了最新一页）：这一页接不上，作废。
+  const prepend = (page: MessagePage) => update((current) => (firstSeqOf(current.items) === first ? prependOlder(current, page) : undefined));
+  const writer = history.writer(conversationId);
+  const fetchPage = async (limit: number) => {
+    const page = await api.messages(conversationId, { beforeSeq: first, limit });
+    // 没有更早的了：手机上比这一页还早的，都是已经看不到的。
+    const visibleFrom = page.hasMore ? undefined : page.items[0]?.seq ?? first;
+    if (isMemberOf(deps, conversationId)) void writer.save(page.items, visibleFrom);
+    return { page, visibleFrom };
+  };
+
+  const stored = await history.older(conversationId, first);
+  if (!stored) return void prepend((await fetchPage(MESSAGE_PAGE_SIZE)).page);
+  prepend(stored);
+  // 手机上那一页可能跳过了以前的打卡卡片，跨的序号比条数多，核对时要整段取回来。
+  void fetchPage(Math.max(MESSAGE_PAGE_SIZE, first - firstSeqOf(stored.items)))
+    .then(({ page, visibleFrom }) =>
+      // 这一页已经不在了（离开时裁掉了）就不用改。
+      update((current) =>
+        firstSeqOf(current.items) < first
+          ? combineRooms(current, { items: page.items, hasOlder: page.hasMore, ...(visibleFrom === undefined ? {} : { visibleFrom }) })
+          : undefined,
+      ),
+    )
+    .catch(() => undefined);
 }
 
 export function conversationDetailOptions({ api, myGuid }: Pick<RoomLoadingDeps, "api" | "myGuid">, conversationId: string) {

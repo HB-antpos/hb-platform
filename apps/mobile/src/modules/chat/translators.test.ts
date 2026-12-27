@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
 import { QueryClient } from "@tanstack/react-query";
 import { createChatCache } from "./cache";
+import { NO_HISTORY } from "./local-history";
 import { ChatError } from "./errors";
 import { ME, ROOM_ID } from "./test-data";
 import { describeDraft, NOTICE_SEQ, outgoingOf, PINYIN_DELAY_MS, TRANSLATE_DELAY_MS } from "./translation";
@@ -170,7 +171,7 @@ const CLOSED = new ChatError("CHAT_TRANSLATE_NOT_ALLOWED", 403);
 
 function setupMessages() {
   const client = new QueryClient();
-  const cache = createChatCache(client, ME.userGuid);
+  const cache = createChatCache(client, ME.userGuid, NO_HISTORY);
   const message = heldCalls<[string, number, string]>();
   const notice = heldCalls<[string, string]>();
   const problems: unknown[] = [];

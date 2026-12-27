@@ -49,6 +49,16 @@ public sealed record MessageFilter(string? Keyword, string[]? Kinds, string? Sen
 /// <summary>按序号从小到大。</summary>
 public sealed record MessagePage(IReadOnlyList<MessageDto> Items, bool HasMore);
 
+/// <summary>手机上存了聊天记录的 App 用：离开期间，已经存下的消息有哪些变化。</summary>
+/// <param name="Cursor">下次从这一刻起问。故意比现在早一点，见 <see cref="MessageService.GetChangesAsync"/>。</param>
+/// <param name="Conversations">我现在所在的全部会话，没有撤回的也列出来：不在里面的，手机上的记录要删掉。</param>
+public sealed record MessageChanges(DateTimeOffset Cursor, IReadOnlyList<ConversationChanges> Conversations);
+
+/// <param name="VisibleAfterSeq">只看得到这个序号之后的消息，更早的手机上也要删掉。</param>
+public sealed record ConversationChanges(Guid ConversationId, long VisibleAfterSeq, IReadOnlyList<RecalledMessage> Recalled);
+
+public sealed record RecalledMessage(long Seq, DateTimeOffset RecalledAt, PersonDto RecalledBy);
+
 public sealed record SendMessageRequest(
     string? ClientMessageId,
     string? Kind,

@@ -43,12 +43,33 @@ test("消息内容和令牌不落盘、不进日志", () => {
     // 落盘的只有「哪些语音听过了」（消息编号）、对讲的本机设置（手机编号、底部停在哪）
     // 「排班上次看到的样子」（每个班的短摘要，读不出谁几点上班）、「上次打开通话记录的时间」
     // 和翻译的设置（哪几个聊天开着、说明看过没有），没有内容和令牌。译文也是内容，只能在内存里。
-    const banned = ["console.", "reportApplicationLog", "SecureStore", "SecureStorage.set", "FileSystem", "AsyncStorage"];
-    for (const term of ["heard-voices.ts", "intercom-prefs.ts", "roster-seen.ts", "call-seen.ts", "translate-prefs.ts"].includes(name) ? banned.slice(0, -1) : banned) {
+    // 聊天文字只有 local-history-runtime.ts 能存，下一个测试管着它：先加密，密钥只限本机。
+    if (name === "local-history-runtime.ts") {
+      for (const term of ["console.", "reportApplicationLog", "SecureStorage.set", "FileSystem", "AsyncStorage"]) assert.equal(code.includes(term), false, term);
+      continue;
+    }
+    const banned = ["console.", "reportApplicationLog", "SecureStore", "SecureStorage.set", "FileSystem", "AsyncStorage", "expo-sqlite", "@/shared/db/expo"];
+    for (const term of ["heard-voices.ts", "intercom-prefs.ts", "roster-seen.ts", "call-seen.ts", "translate-prefs.ts"].includes(name) ? banned.filter((item) => item !== "AsyncStorage") : banned) {
       assert.equal(code.includes(term), false, `${name} 不应出现 ${term}`);
     }
   }
   assert.ok(allCode.includes("configureLogging(LogLevel.None)"), "SignalR 自己的日志也要关掉");
+});
+
+test("存在手机上的聊天文字：只有一处能存，必须加密；退出、换账号删掉，登录过期只关上", () => {
+  const runtime = sources.find((source) => source.name === "local-history-runtime.ts")!.code;
+  assert.ok(runtime.includes("aesEncryptAsync(") && runtime.includes("WHEN_UNLOCKED_THIS_DEVICE_ONLY"));
+  // 写库只有这一句，写进去的是加密后的内容。
+  const store = sources.find((source) => source.name === "local-history.ts")!.code;
+  assert.equal(store.match(/INTO history_segment/g)?.length, 1);
+  assert.match(store, /const sealed = await this\.cipher\.seal\(JSON\.stringify\(messages\)/);
+  const auth = stripComments(read(join(mobileRoot, "src/store/auth-store.ts")));
+  const bodyOf = (name: string) => auth.slice(auth.indexOf(`async ${name}(`)).split("\n  },\n")[0];
+  assert.match(bodyOf("logout"), /const chatHistoryWiped = wipeChatHistory\(\);[\s\S]*await chatHistoryWiped;[\s\S]*clearLocalSession/);
+  assert.match(bodyOf("activateAccountSession"), /await wipeChatHistory\(\);[\s\S]*SecureStorage\.setToken/);
+  assert.match(bodyOf("performLocalSessionClear"), /void closeChatHistory\(\)/);
+  assert.equal(bodyOf("performLocalSessionClear").includes("wipeChatHistory"), false);
+  assert.ok(read(join(mobileRoot, "app/(shell)/settings.tsx")).includes("<LocalHistorySetting />"));
 });
 
 test("接口路径、事件名、错误码、权限码和群聊服务一致", () => {
@@ -62,6 +83,7 @@ test("接口路径、事件名、错误码、权限码和群聊服务一致", ()
     'conversation.MapPost("/messages"',
     'conversation.MapPost("/read"',
     'v1.MapPost("/messages/{id:guid}/recall"',
+    'v1.MapGet("/message-changes"',
     'v1.MapGet("/directory/users"',
     'v1.MapGet("/directory/stores"',
     'v1.MapPost("/conversations"',
