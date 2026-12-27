@@ -52,12 +52,14 @@ async function run() {
   });
   mockModule("react-native-safe-area-context", { SafeAreaView: host("View") });
   mockModule("expo-status-bar", { StatusBar: () => null });
+  const CameraView = React.forwardRef((props: { onCameraReady: () => void }, ref) => {
+    React.useImperativeHandle(ref, () => ({ takePictureAsync: async () => ({ uri: "file://shot.jpg" }) }), []);
+    return React.createElement("Camera", props);
+  });
+  CameraView.displayName = "CameraView";
   mockModule("expo-camera", {
     useCameraPermissions: () => [{ granted: true, canAskAgain: true }, async () => undefined],
-    CameraView: React.forwardRef((props: { onCameraReady: () => void }, ref) => {
-      React.useImperativeHandle(ref, () => ({ takePictureAsync: async () => ({ uri: "file://shot.jpg" }) }), []);
-      return React.createElement("Camera", props);
-    }),
+    CameraView,
   });
   const router = { canGoBack: () => true, back: () => visits.push("back"), push: (href: string) => visits.push(href), replace: (href: string) => visits.push(href), dismissTo: (href: string) => visits.push(href) };
   mockModule("expo-router", { useRouter: () => router, useLocalSearchParams: () => ({ id: SUBMISSION }), useFocusEffect: () => undefined });
