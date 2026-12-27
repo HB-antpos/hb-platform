@@ -122,6 +122,7 @@ import { useStores } from "@/modules/shop/use-stores";
 import { useIsTemporaryRoute } from "@/modules/navigation/store";
 import { NETWORK_TEST_ROUTE, useNetworkTestAvailable } from "@/modules/network-test";
 import { CHAT_ROUTES } from "@/modules/chat/routes";
+import { LocalHistorySetting } from "@/modules/chat/local-history-setting";
 import { useCanCall } from "@/modules/chat/use-call";
 import { HB_COLORS, HB_RADIUS, HB_SPACING } from "@/shared/theme/tokens";
 
@@ -1328,6 +1329,7 @@ export default function Settings() {
               onPress={() => router.push("/privacy")}
               accessibilityLabel={t("privacy.openPolicy")}
             />
+            <LocalHistorySetting />
             {/* 数据权利说明默认折叠：英文约 190 字符，原先常驻首页占 3 行；展开后必须完整可读。 */}
             <SettingsRow
               divider

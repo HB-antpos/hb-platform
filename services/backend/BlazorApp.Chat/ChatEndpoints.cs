@@ -149,6 +149,9 @@ internal static class ChatEndpoints
             HttpContext http, TranslationService service, Guid id, TranslateDraftRequest request, CancellationToken ct) =>
             ChatResponse.Ok(await service.TranslateDraftAsync(http.GetChatUser(), id, request, ct)));
 
+        // 手机上存了聊天记录的 App 连上时来问：离开期间撤回了哪些、哪些已经看不到了。第一次不带 since。
+        v1.MapGet("/message-changes", async (HttpContext http, MessageService service, DateTimeOffset? since, CancellationToken ct) =>
+            ChatResponse.Ok(await service.GetChangesAsync(http.GetChatUser(), since, ct)));
         v1.MapPost("/messages/{id:guid}/recall", async (HttpContext http, MessageService service, Guid id, CancellationToken ct) =>
             ChatResponse.Ok(await service.RecallAsync(http.GetChatUser(), id, ct)));
 

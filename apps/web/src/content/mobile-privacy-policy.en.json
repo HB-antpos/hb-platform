@@ -1,10 +1,10 @@
 {
-  "policyVersion": "2026-12-22",
+  "policyVersion": "2026-12-28",
   "language": "en",
   "title": "Mobile App Privacy Policy",
   "subtitle": "Hot Bargain employee and store-device app",
   "effectiveDateLabel": "Effective date",
-  "effectiveDate": "22 December 2026",
+  "effectiveDate": "28 December 2026",
   "summary": "This policy explains how HOT BARGAIN INTERNATIONAL PTY LTD (we, us or our) handles personal information when employees and authorised store devices use this app. Please read it before using the app.",
   "organization": {
     "label": "Responsible entity",
@@ -104,6 +104,7 @@
       "paragraphs": [
         "We retain information according to business, employment, payroll, tax, audit, security and statutory record requirements. Information that is no longer needed is deleted or de-identified where practicable. The period varies by record category and applicable law.",
         "Chat text is kept for 12 months, and chat images and voice messages for 90 days. Call and intercom records are kept for 30 days. Backup copies may remain for up to a further 30 days. Text sent for translation is normally deleted by the translation provider within 30 days. We may keep specific records longer when needed for a complaint, investigation or legal requirement.",
+        "So that chats open faster and stay readable if the connection drops while you are using the app, the last 6 months of chat text is stored on your phone in encrypted form. Image and voice files are not included. This copy is deleted when you sign out or switch accounts. If your sign-in expires, it stays on the phone but can be seen only after signing in again with the same account. You can also clear it at any time in More settings in the app.",
         "We use access controls, transmission safeguards, audit logging and other reasonable measures appropriate to the sensitivity of the information. No storage or transmission method can guarantee absolute security."
       ],
       "items": []

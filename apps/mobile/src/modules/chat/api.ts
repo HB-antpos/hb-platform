@@ -10,6 +10,7 @@ import {
   type CallRecordPage,
   type JoinedCall,
 } from "./call";
+import { ChatError } from "./errors";
 import { HISTORY_PAGE_SIZE, type HistoryQuery } from "./history-filter";
 import type { ChatHttp } from "./http";
 import {
@@ -32,6 +33,7 @@ import {
   normalizeDirectoryUsers,
   normalizeMarkReadResult,
   normalizeMe,
+  normalizeMessageChanges,
   normalizeMessagePage,
   normalizeSentMessage,
   normalizeTranslation,
@@ -47,6 +49,7 @@ import type {
   DirectoryUser,
   DirectPerson,
   MarkReadResult,
+  MessageChanges,
   MessagePage,
   MuteMemberRequest,
   MyConversationSettings,
@@ -272,6 +275,15 @@ export function createChatApi(http: ChatHttp) {
       return normalizeMessagePage(
         await http({ method: "get", path: `${room(conversationId)}/messages`, params: { ...query }, signal }),
       );
+    },
+
+    /** 离开期间撤回了哪些、哪些看不到了。since 是上次返回的 cursor，第一次为空。 */
+    async messageChanges(since: string | null, signal?: AbortSignal): Promise<MessageChanges> {
+      const changes = normalizeMessageChanges(
+        await http({ method: "get", path: "/message-changes", params: since ? { since } : {}, signal }),
+      );
+      if (!changes) throw new ChatError("CHAT_SERVER_ERROR");
+      return changes;
     },
 
     /** 按条件找消息，从最新的往前翻。 */

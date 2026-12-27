@@ -16,6 +16,7 @@ import type {
   DirectPerson,
   MarkReadResult,
   MemberMute,
+  MessageChanges,
   MessageKind,
   MessagePage,
   MessageRecalledEvent,
@@ -316,6 +317,26 @@ export function normalizeRecalledEvent(value: unknown): MessageRecalledEvent | n
   return conversationId && seq !== null && recalledAt
     ? { conversationId, seq, recalledAt, recalledBy: normalizePerson(raw?.recalledBy) }
     : null;
+}
+
+/** 没有起点就不能用：不知道下次从哪里问起。返回空由调用方当作取失败。 */
+export function normalizeMessageChanges(value: unknown): MessageChanges | null {
+  const raw = asRaw(value);
+  const cursor = asText(raw?.cursor);
+  if (!cursor || !Array.isArray(raw?.conversations)) return null;
+  return {
+    cursor,
+    conversations: mapList(raw.conversations, (item) => {
+      const conversation = asRaw(item);
+      const conversationId = asText(conversation?.conversationId);
+      if (!conversationId) return null;
+      return {
+        conversationId,
+        visibleAfterSeq: asCount(conversation?.visibleAfterSeq) ?? 0,
+        recalled: mapList(conversation?.recalled, (entry) => normalizeRecalledEvent({ ...asRaw(entry), conversationId })),
+      };
+    }),
+  };
 }
 
 export function normalizeReadEvent(value: unknown): ReadEvent | null {

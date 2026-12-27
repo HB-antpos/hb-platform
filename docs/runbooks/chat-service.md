@@ -111,6 +111,8 @@ sudo docker tag hb-chat:local "hb-chat:rollback-$(date +%Y%m%d%H%M%S)"
 
 **回滚**：把回滚标签重新打成 `hb-chat:local`，再 `up -d --no-build chat`。表结构不跟着退，旧程序遇到更新的表结构允许启动，所以每个新迁移都必须保证上一版程序还能用：先加列，下一版再删列。
 
+**手机上存的聊天记录**（方案：`docs/plans/2026-12-27-chat-local-history-6m.md`）：要先跑迁移 `0009_message_recalled`（只加一个索引）、换群聊服务，App 才发热更新。App 每次连上会问 `GET /api/v1/message-changes`，接口不存在（404）时 App 就不在手机上存，已经存的也删掉，所以回滚群聊服务不用动 App。
+
 ## 7. 每晚备份
 
 `scripts/ops/chat/backup_chat_db.py`（只用 Python 标准库，3.10 以上）：导出 → 核对 → 传 COS 私有桶的 `db-backups/` → 删掉本机 7 天前的。COS 上保留 30 天，用桶的生命周期规则配，前缀 `db-backups/`。

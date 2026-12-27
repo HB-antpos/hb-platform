@@ -715,5 +715,13 @@
       "decline": "Don't translate"
     },
     "directHint": "If either of you translates a message, that message is sent to an outside AI service, which may keep it for up to 30 days."
+  },
+  "localHistory": {
+    "title": "Clear chat history on this phone",
+    "size": "Using {{size}} MB. Encrypted, kept for up to 6 months",
+    "empty": "No chat history is stored on this phone",
+    "confirmTitle": "Clear chat history on this phone?",
+    "confirmHint": "Messages on the server are not affected. The last 6 months of text will download again next time you open the app.",
+    "clear": "Clear"
   }
 }
