@@ -58,6 +58,13 @@ services:
       # 排班同步到门店群顶上那一行。默认关；名单留空 = 所有分店，先试一家店就只填那一家的分店代码。
       - ChatService__RosterPinEnabled=${CHAT_SERVICE_ROSTER_PIN_ENABLED:-false}
       - ChatService__RosterPinStoreCodes=${CHAT_SERVICE_ROSTER_PIN_STORE_CODES:-}
+      # 员工真实头像：现场拍 → 自动检查 → 店长审核（docs/plans/2026-12-27-mobile-real-avatar.md 第 14 节）。默认关。
+      # 分店代码用逗号隔开，留空 = 所有人，所以试用期间打开开关时必须同时填分店。
+      # STARTS_AT 是补头像期限的起点（如 2026-12-27T00:00:00+11:00），留空 = 没有期限，只提示。
+      - EmployeeAvatar__Enabled=${EMPLOYEE_AVATAR_ENABLED:-false}
+      - EmployeeAvatar__StoreCodes=${EMPLOYEE_AVATAR_STORE_CODES:-}
+      - EmployeeAvatar__StartsAt=${EMPLOYEE_AVATAR_STARTS_AT:-}
+      - EmployeeAvatar__DeadlineDays=${EMPLOYEE_AVATAR_DEADLINE_DAYS:-14}
       # MYOB 对接（阶段 0）：Client Id / Secret / 回调地址只从服务器 .env 注入，禁止写入仓库。
       # 三项任一为空时 MyobOptions.IsConfigured=false，Web 页只提示「未配置」，不影响其他功能；
       # RedirectUri 必须与 MYOB 开发者后台登记的完全一致（https://hotbargain.vip/api/myob/oauth/callback）。
