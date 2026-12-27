@@ -41,7 +41,7 @@ export function PunchDayCardView({ t, message, partial, joined }: {
     <View style={[punchCardFrame.row, joined && punchCardFrame.rowJoined]}>
       <View style={[punchCardFrame.card, styles.card]} accessible accessibilityLabel={spoken}>
         <View style={styles.top}>
-          <PersonAvatar muted userGuid="" name={card.name} />
+          <PersonAvatar muted userGuid={card.userGuid} name={card.name} />
           <View style={styles.texts}>
             <Text style={styles.name} numberOfLines={1} maxFontSizeMultiplier={1.3}>{card.name}</Text>
             {single ? (

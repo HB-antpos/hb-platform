@@ -24,7 +24,7 @@ export function OvertimeShiftCard({ shift, storeName }: { shift: ManagerOvertime
   return (
     <LeaveCard>
       <View style={styles.person}>
-        <PersonAvatar name={shift.userName} size={44} />
+        <PersonAvatar userGuid={shift.userGuid} name={shift.userName} size={44} />
         <View style={styles.personBody}>
           <Text variant="titleMedium" style={styles.name} numberOfLines={1}>{shift.userName ?? shift.userGuid}</Text>
           <Text variant="bodySmall" style={styles.muted} numberOfLines={1}>

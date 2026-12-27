@@ -44,6 +44,12 @@ const full = getProfileCompleteness({
 assert.equal(full.isComplete, true);
 assert.equal(full.percent, 100);
 
+// 开放了头像功能的人多算一项，只认审核通过的。
+const withoutAvatar = getProfileCompleteness({ phone: "0400" }, false);
+assert.equal(withoutAvatar.total, PROFILE_COMPLETENESS_ITEMS.length + 1);
+assert.equal(withoutAvatar.missing[0], "avatar");
+assert.equal(getProfileCompleteness({ phone: "0400" }, true).filled, 2);
+
 // 每一项都必须有文案键。
 for (const item of PROFILE_COMPLETENESS_ITEMS) {
   assert.ok(PROFILE_COMPLETENESS_LABEL_KEYS[item], `缺少 ${item} 的文案键`);

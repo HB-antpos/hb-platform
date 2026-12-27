@@ -105,7 +105,7 @@ export function OvertimeReviewDetail({
     >
       <DetailCard>
         <View style={styles.personRow}>
-          <PersonAvatar name={approval.employeeName} size={44} />
+          <PersonAvatar userGuid={approval.applicantUserGuid} name={approval.employeeName} size={44} />
           <View style={styles.personBody}>
             <Text variant="titleMedium" style={styles.strong} numberOfLines={1}>{approval.employeeName}</Text>
             <Text variant="bodySmall" style={styles.muted} numberOfLines={2}>

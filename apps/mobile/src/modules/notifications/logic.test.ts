@@ -93,6 +93,20 @@ for (const type of [
     `${type || "(空)"} 按未知类型兜底`,
   );
 }
+// 员工头像：待审的直接打开那一张，审核结果去个人信息页
+{
+  const submissionId = "0f8fad5b-d9cb-469f-a165-70867728950e";
+  assert.deepEqual(resolveNotificationTarget({ type: "approval.avatar-submitted", data: { submissionId } }, ALL_ACCESS), {
+    kind: "route",
+    routeName: "employee-avatar",
+    params: { href: `/(shell)/employee-avatar-review/${submissionId}` },
+  });
+  assert.deepEqual(resolveNotificationTarget({ type: "approval.avatar-decided", data: { submissionId } }, ALL_ACCESS), {
+    kind: "route",
+    routeName: "employee-avatar",
+    params: { href: "/(shell)/employee-profile" },
+  });
+}
 // 设备管家电池通知：能进设备管家才跳转；进不了只标已读
 {
   const deviceId = "0f3c2a9b8d7e6f5a4b3c2d1e0f9a8b7c";

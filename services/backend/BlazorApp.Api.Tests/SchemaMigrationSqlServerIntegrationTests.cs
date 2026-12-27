@@ -6745,6 +6745,52 @@ IF COL_LENGTH(N'dbo.PricingStrategyDetail', N'StartRetailPrice') IS NOT NULL
     }
 
     [SchemaMigrationSqlServerFact]
+    public async Task 员工头像新表_可重复执行_每人一条待审一条现行_只授店长_取消过的授权不加回_识别漂移()
+    {
+        await using var databases = await IsolatedSchemaDatabases.CreateAsync();
+        var main = databases.MainConnectionString;
+        async Task<int> ErrorAsync(string sql) =>
+            (await Assert.ThrowsAsync<SqlException>(() => ExecuteNonQueryAsync(main, sql))).Number;
+        Assert.Equal(53300, await ErrorAsync(EmployeeAvatarSubmissionSchema.VerifySql));
+        // 权限表不存在时也能跑，补建以后门禁要拦住缺码。
+        await ExecuteNonQueryAsync(main, EmployeeAvatarSubmissionSchema.ApplySql);
+        await ExecuteNonQueryAsync(main, EmployeeAvatarSubmissionSchema.VerifySql);
+
+        var db = databases.CreateMainContext().Db;
+        db.CodeFirst.InitTables<SysPermission, SysRolePermission, Role>();
+        Assert.Equal(53303, await ErrorAsync(EmployeeAvatarSubmissionSchema.VerifySql));
+        foreach (var name in new[] { "StoreManager", "店长", "StoreStaff" })
+        {
+            await db.Insertable(new Role { RoleGUID = name, RoleName = name, IsActive = true }).ExecuteCommandAsync();
+        }
+        await ExecuteNonQueryAsync(main, EmployeeAvatarSubmissionSchema.ApplySql);
+        const string grants = "SELECT COUNT(*) FROM dbo.HBwebSysRolePermissions WHERE PermissionCode = N'EmployeeProfiles.ReviewAvatarManagedStore'";
+        Assert.Equal(2, await ScalarIntAsync(main, grants));
+        await ExecuteNonQueryAsync(main, "UPDATE dbo.HBwebSysRolePermissions SET IsDeleted = 1;");
+        await ExecuteNonQueryAsync(main, EmployeeAvatarSubmissionSchema.ApplySql);
+        await ExecuteNonQueryAsync(main, EmployeeAvatarSubmissionSchema.VerifySql);
+        Assert.Equal(2, await ScalarIntAsync(main, grants));
+
+        // 实体和真实表对得上；同一个人第二条待审、第二条现行都写不进去，退回的不限。
+        EmployeeAvatarSubmission Row(string status) => new()
+        {
+            Id = Guid.NewGuid().ToString(), UserGUID = "u", Status = status, PhotoKey = "p", ThumbKey = "t",
+            AutoChecked = true, SubmittedAtUtc = new DateTime(2026, 12, 27),
+        };
+        foreach (var status in new[] { "Pending", "Approved", "Rejected", "Rejected" })
+        {
+            await db.Insertable(Row(status)).ExecuteCommandAsync();
+        }
+        await Assert.ThrowsAnyAsync<Exception>(() => db.Insertable(Row("Pending")).ExecuteCommandAsync());
+        await Assert.ThrowsAnyAsync<Exception>(() => db.Insertable(Row("Approved")).ExecuteCommandAsync());
+
+        await ExecuteNonQueryAsync(main, "DROP INDEX UX_EmployeeAvatarSubmission_Pending ON dbo.EmployeeAvatarSubmission;");
+        Assert.Equal(53302, await ErrorAsync(EmployeeAvatarSubmissionSchema.VerifySql));
+        await ExecuteNonQueryAsync(main, "ALTER TABLE dbo.EmployeeAvatarSubmission ALTER COLUMN RejectNote nvarchar(50) NULL;");
+        Assert.Equal(53301, await ErrorAsync(EmployeeAvatarSubmissionSchema.VerifySql));
+    }
+
+    [SchemaMigrationSqlServerFact]
     public async Task 外箱箱码件数新表_可重复执行_真实服务可记可改_识别漂移()
     {
         await using var databases = await IsolatedSchemaDatabases.CreateAsync();

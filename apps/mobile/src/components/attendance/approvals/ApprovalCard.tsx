@@ -455,7 +455,7 @@ export function ApprovalCard({
         </View>
       ) : (
       <View style={styles.header}>
-        <PersonAvatar name={item.employeeName} />
+        <PersonAvatar userGuid={item.applicantUserGuid} name={item.employeeName} />
         <View style={styles.headerBody}>
           <View style={styles.nameRow}>
             <Text variant="titleMedium" style={styles.name} numberOfLines={1}>

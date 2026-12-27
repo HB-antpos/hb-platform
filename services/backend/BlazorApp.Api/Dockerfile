@@ -24,6 +24,8 @@ COPY BlazorApp.Api/ ./BlazorApp.Api/
 COPY BlazorApp.Shared/ ./BlazorApp.Shared/
 # 邮件翻译和群聊翻译共用的几个源码文件（见 BlazorApp.Api.csproj）
 COPY BlazorApp.Chat/Translation/ ./BlazorApp.Chat/Translation/
+# 员工头像自动检查和人脸接收服务共用的找脸代码（见 BlazorApp.Api.csproj）
+COPY BlazorApp.FaceIngest/LocalEngine/YuNetDetector.cs ./BlazorApp.FaceIngest/LocalEngine/
 
 # 构建应用程序（Release模式，优化性能）
 # 先尝试 --no-restore，失败则自动回退到完整 restore

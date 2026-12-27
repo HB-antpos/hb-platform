@@ -185,6 +185,32 @@ namespace BlazorApp.Api.Services
             _timeProvider.GetUtcNow().UtcDateTime.AddSeconds(expiresInSeconds)
         );
 
+        /// <summary>
+        /// 同一个时间段内多次调用返回完全相同的签名地址，客户端才能按地址缓存图片（上面的签名每次都用当前时间，地址次次不同）。
+        /// 有效期从时间段开头算起、共两段：刚跨段前拿到的地址也至少还能用一整段。
+        /// </summary>
+        public string GetStableSignedDownloadUrl(string objectKey, TimeSpan window)
+        {
+            var seconds = (long)window.TotalSeconds;
+            var start = _timeProvider.GetUtcNow().ToUnixTimeSeconds() / seconds * seconds;
+            var host = $"{_settings.BucketName}.cos.{_settings.Region}.myqcloud.com";
+            var (headerList, httpHeaders) = BuildCosHeaderSignatureParts(
+                new Dictionary<string, string> { ["host"] = host }
+            );
+            var authorization = GenerateCosAuthorization(
+                "GET",
+                BuildCosCanonicalPath(objectKey),
+                "",
+                httpHeaders,
+                $"{start};{start + (2 * seconds)}",
+                _settings.SecretId,
+                _settings.SecretKey,
+                headerList,
+                ""
+            );
+            return $"https://{host}{BuildCosUrlPath(objectKey)}?{BuildCosAuthorizationQuery(authorization)}";
+        }
+
         public bool TryGetPublicObjectKey(string? url, out string objectKey)
         {
             objectKey = string.Empty;

@@ -203,6 +203,7 @@
     "title": "Profile completeness",
     "count": "{{filled}}/{{total}}",
     "missing": "Still missing: {{items}}",
+    "avatarPending": "Avatar (in review)",
     "complete": "Your profile is complete. Thank you."
   },
   "security": {
