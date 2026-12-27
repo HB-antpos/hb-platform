@@ -265,10 +265,17 @@ export function AppUpdateGateBridge() {
     setErrorKey(null);
   }, [presentation.key]);
 
+  // 推迟到点 / 下载失败放行结束后重新强制：目标没变，但上一轮留下的错误提示已经过时。
+  useEffect(() => {
+    if (presentation.requirement === "required") setErrorKey(null);
+  }, [presentation.requirement]);
+
   const performUpdate = useCallback(async () => {
     if (!updates || working) return;
     setWorking(true);
     setErrorKey(null);
+    // 强制更新装失败会先放行、改成可收起的小卡片：之前推迟过也要弹出来，让店员看到失败原因。
+    setDismissedKey(null);
     try {
       const result = await updates.performSelectedUpdate();
       if (result.action === "open-app-store") {
@@ -315,10 +322,13 @@ export function AppUpdateGateBridge() {
     setWorking(false);
   }, [backgroundEnabled, refreshBlockDecision, updates, working]);
 
-  const retryDownload = useCallback(() => {
+  const postpone = useCallback(() => {
+    if (!updates || working || !updates.postponeRequiredUpdate()) return;
+    // 推迟后与点过「稍后」的可选更新一样收起（安卓仍亮顶栏胶囊）；到点后重新强制，会再次弹出。
+    setDismissedKey(presentation.key);
+    setRevealedKey(null);
     setErrorKey(null);
-    updates?.retryBackgroundDownload();
-  }, [updates]);
+  }, [presentation.key, updates, working]);
 
   if (
     presentation.phase === "hidden" ||
@@ -339,7 +349,8 @@ export function AppUpdateGateBridge() {
     presentation.kind === "ota" &&
     presentation.phase === "prompt"
   ) {
-    // 安卓：可选 OTA 在后台自动下载，下载中 / 失败都只在顶栏胶囊上体现，不弹卡打断收银。
+    // 安卓：可选 OTA（含已推迟、下载失败先放行的强制 OTA）在后台自动下载，
+    // 下载中 / 失败都只在顶栏胶囊上体现，不弹卡打断收银。
     return null;
   }
   if (
@@ -371,16 +382,11 @@ export function AppUpdateGateBridge() {
   const restartPending = presentation.phase === "restart-pending";
   const canRestartNow =
     restartPending && updates !== null && updates.canRestartInProcess();
-  // 安卓后台下载：强制更新门上显示下载进度；失败时主按钮改为「重试下载」。
+  // 安卓后台下载：强制更新门上显示下载进度；失败会先放行收银，改由顶栏胶囊提示重试。
   const downloadingThis =
     backgroundEnabled &&
     !restartPending &&
     download.state === "downloading" &&
-    download.key === presentation.key;
-  const downloadFailedThis =
-    backgroundEnabled &&
-    !restartPending &&
-    download.state === "failed" &&
     download.key === presentation.key;
   // 店员从顶栏打开了卡片，但交易还没结束：先说明原因并禁用「立即重启」。
   const transactionBusy =
@@ -389,18 +395,15 @@ export function AppUpdateGateBridge() {
     !required &&
     applySafety === "transaction-busy";
   const visibleErrorKey: AppUpdateCopyKey | null =
-    errorKey ??
-    (transactionBusy
-      ? "error.notSafe"
-      : downloadFailedThis
-        ? "error.downloadFailed"
-        : null);
+    errorKey ?? (transactionBusy ? "error.notSafe" : null);
   const normalizedPath = normalizePathname(pathname);
   const preserveRecoveryAccess =
     required && RECOVERY_ACCESS_PATHS.has(normalizedPath);
   const docked =
     preserveRecoveryAccess && normalizedPath === RECOVERY_DOCK_PATH;
   const blocking = required && !preserveRecoveryAccess;
+  // 只有强制 OTA 有推迟次数；App Store 强制更新为 undefined，不显示推迟。
+  const postponesLeft = presentation.postponesLeft;
   const titleKey: AppUpdateCopyKey = restartPending
     ? canRestartNow
       ? "restartPending.restartTitle"
@@ -439,7 +442,13 @@ export function AppUpdateGateBridge() {
                 : "restartPending.body"
             ]
           : presentation.releaseMessage ??
-            copy[required ? "required.body" : "optional.body"]}
+            copy[
+              !required
+                ? "optional.body"
+                : postponesLeft
+                  ? "required.postponableBody"
+                  : "required.body"
+            ]}
       </Text>
       {downloadingThis ? (
         <AppUpdateDownloadProgress
@@ -459,9 +468,7 @@ export function AppUpdateGateBridge() {
 
   const primaryStyle = docked
     ? styles.dockedAction
-    : blocking
-      ? styles.blockingAction
-      : styles.fillAction;
+    : styles.fillAction;
   // 主按钮：这一层里唯一的主操作色按钮。执行中禁用并换成「正在更新…」/「正在重启…」。
   const primaryAction = restartPending ? (
     canRestartNow ? (
@@ -485,16 +492,6 @@ export function AppUpdateGateBridge() {
       size={blocking || docked ? "large" : "button"}
       style={primaryStyle}
       testID="app-update-action"
-      tone="primary"
-    />
-  ) : downloadFailedThis ? (
-    <PosButton
-      icon="refresh"
-      label={copy["action.retryDownload"]}
-      onPress={retryDownload}
-      size={blocking || docked ? "large" : "button"}
-      style={primaryStyle}
-      testID="app-update-retry-download"
       tone="primary"
     />
   ) : (
@@ -570,7 +567,7 @@ export function AppUpdateGateBridge() {
           <View style={styles.accent} />
           {message}
           {blocking ? (
-            // 强制更新：三个只读入口排成一行，主按钮单独占一行放在最下面。
+            // 强制更新：三个只读入口排成一行，推迟和主按钮在最下面一行（不能推迟时主按钮占满）。
             <View style={styles.blockingActions}>
               <View style={styles.entryRow}>
                 <PosButton
@@ -608,7 +605,30 @@ export function AppUpdateGateBridge() {
                   testID="app-update-registration-entry"
                 />
               </View>
-              {primaryAction}
+              {postponesLeft !== undefined ? (
+                <Text style={styles.hint} testID="app-update-postpones">
+                  {postponesLeft > 0
+                    ? copy["apk.postponesLeft"].replace(
+                        "{count}",
+                        String(postponesLeft),
+                      )
+                    : copy["required.noPostponesLeft"]}
+                </Text>
+              ) : null}
+              <View style={styles.entryRow}>
+                {postponesLeft ? (
+                  <PosButton
+                    disabled={working}
+                    label={copy["action.postpone"]}
+                    onPress={postpone}
+                    sound="navigate"
+                    style={styles.postponeAction}
+                    testID="app-update-postpone"
+                    tone="quiet"
+                  />
+                ) : null}
+                {primaryAction}
+              </View>
             </View>
           ) : (
             <View style={styles.actions}>
@@ -822,8 +842,14 @@ const styles = createPosStyles((colors) => ({
     flexDirection: "row",
     gap: 10,
   },
+  hint: {
+    color: colors.mutedInk,
+    fontSize: 13,
+    fontWeight: "700",
+    lineHeight: 18,
+  },
   laterAction: { minWidth: 120 },
+  postponeAction: { minWidth: 180 },
   fillAction: { flex: 1 },
-  blockingAction: { alignSelf: "stretch" },
   dockedAction: { flexShrink: 0, width: 240 },
 }));

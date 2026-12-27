@@ -1,4 +1,9 @@
 import {
+  DEFAULT_POSTPONE_INTERVAL_MS,
+  DEFAULT_POSTPONE_MAX_COUNT,
+  POSTPONE_TICK_MS,
+} from "./android-apk-update-service";
+import {
   decideAppUpdateRestart,
   type AppUpdateRefreshReason,
   type AppUpdateRestartDecision,
@@ -21,6 +26,7 @@ import {
 export type AppUpdatePresentation = Readonly<{
   key: string;
   kind: "none" | "native" | "ota";
+  /** 当前实际生效的要求：强制 OTA 在推迟期内、或下载失败放行期间按 optional 处理（key 不变）。 */
   requirement: "optional" | "required" | null;
   phase:
     | "unchecked"
@@ -33,6 +39,8 @@ export type AppUpdatePresentation = Readonly<{
   blocking: boolean;
   releaseMessage: string | null;
   appStoreUrl: string | null;
+  /** 还能推迟几次；只有正在强制的 OTA 才有值。 */
+  postponesLeft?: number;
 }>;
 
 export type AppUpdateActionResult =
@@ -78,6 +86,18 @@ export type AppUpdateRestartActionResult = Readonly<{
  * refreshed = 原生与 OTA 策略都已从远端刷新；stale = 有一边没连上（沿用内存 / 缓存），调度器据此快速重试。
  */
 export type AppUpdateTimerRefreshResult = "fresh" | "refreshed" | "stale";
+
+/**
+ * 这几种情况要人工恢复付款 / 退货才能解除，期间更新根本装不上：强制 OTA 先不停新单，
+ * 免得「既不能更新、又不能卖」。打印、上传、写库这类几秒就过的忙碌不在内，否则连续收银时永远停不下来。
+ */
+const UPDATE_IMPOSSIBLE_REASONS: ReadonlySet<
+  AppUpdateRestartDecision["reason"]
+> = new Set<AppUpdateRestartDecision["reason"]>([
+  "unresolved-payment",
+  "recovery-required",
+  "invalid-safety-snapshot",
+]);
 
 /** 定时器节拍抖动容差：略早于目标间隔的唤醒也视为到期（与 background-polling 一致）。 */
 const TIMER_REFRESH_TOLERANCE_MS = 1_000;
@@ -158,8 +178,12 @@ export type AppUpdateOrchestratorOptions = Readonly<{
     isInstallEnforced(): boolean;
     subscribe(listener: () => void): () => void;
   }>;
-  /** 只为测试注入时钟。 */
+  /** 强制 OTA「推迟」的间隔与次数（默认 30 分钟、最多 3 次，与强制安装 APK 一致）。 */
+  postpone?: Readonly<{ intervalMs?: number; maxCount?: number }>;
+  /** 只为测试注入时钟与推迟计时。 */
   now?: () => number;
+  setInterval?: (callback: () => void, delayMs: number) => unknown;
+  clearInterval?: (handle: unknown) => void;
 }>;
 
 type GateListener = (gate: NewTransactionGate) => void;
@@ -170,13 +194,26 @@ type BackgroundDownloadListener = (
 
 /**
  * 原生与 OTA 各自刷新、缓存和失败回退；这里只合并交易准入与用户展示优先级。
- * required 在已有交易未安全前仅阻止下一单，安全后才升级为全局阻断门。
+ * required 在已有交易未安全前仅阻止下一单，安全后才升级为全局阻断门（OTA 已下载好也一样要等）。
+ * 强制 OTA 可推迟有限次数；下载失败、或本机要先恢复付款 / 退货而更新不了时，先放行收银。
  */
 export class AppUpdateOrchestrator {
   private presentation: AppUpdatePresentation;
   private gate: NewTransactionGate;
   private safeSelectionKey: string | null = null;
   private safeForCompletion: boolean | null = null;
+  /** 当前强制目标最近一次安全核验没通过的原因。 */
+  private unsafeReason: AppUpdateRestartDecision["reason"] = null;
+  /** 下载失败、先放行收银的强制 OTA 目标；直到下载成功（iPad 为下次连上后台）才重新强制。 */
+  private failedOtaKey: string | null = null;
+  /** 强制 OTA 的推迟记录（按目标区分，只在本进程内有效，与强制安装 APK 一致）。 */
+  private otaPostponement: Readonly<{
+    key: string;
+    count: number;
+    at: number;
+    until: number;
+  }> | null = null;
+  private postponeTicker: unknown = null;
   /** 本进程已下载完成的 OTA 展示 key；同一目标不再重复安装，只提示重开。 */
   private downloadedOtaKey: string | null = null;
   private safetyInFlight: Promise<AppUpdatePresentation> | null = null;
@@ -260,7 +297,8 @@ export class AppUpdateOrchestrator {
     }
     if (
       this.presentation.requirement === "required" &&
-      this.presentation.kind === "ota"
+      this.presentation.kind === "ota" &&
+      !UPDATE_IMPOSSIBLE_REASONS.has(this.unsafeReason)
     ) {
       return requiredGate("ota-update");
     }
@@ -393,7 +431,7 @@ export class AppUpdateOrchestrator {
     if (selected.kind === "none") {
       return Object.freeze({ action: "none", reason: "no-update" });
     }
-    if (selected.phase === "restart-pending") {
+    if (this.isDownloadedOta(selected)) {
       // 已下载过：再点也只是等重开，不重复设置 channel 覆盖或下载。
       return Object.freeze({
         action: "ota",
@@ -441,25 +479,67 @@ export class AppUpdateOrchestrator {
           reason: "selection-changed",
         });
       }
-      const result = await this.options.ota.apply(
-        selectedOtaPolicy,
-        async () => {
-          if (!this.selectionMatches(selected, selectedOtaPolicy)) {
-            return "selection-changed";
-          }
-          const finalSafety = await this.readSafetyDecision();
-          if (!this.selectionMatches(selected, selectedOtaPolicy)) {
-            return "selection-changed";
-          }
-          return finalSafety.canRestart ? true : "restart-unsafe";
-        },
-      );
+      let result: ExpoOtaUpdateApplyResult;
+      try {
+        result = await this.options.ota.apply(
+          selectedOtaPolicy,
+          async () => {
+            if (!this.selectionMatches(selected, selectedOtaPolicy)) {
+              return "selection-changed";
+            }
+            const finalSafety = await this.readSafetyDecision();
+            if (!this.selectionMatches(selected, selectedOtaPolicy)) {
+              return "selection-changed";
+            }
+            return finalSafety.canRestart ? true : "restart-unsafe";
+          },
+        );
+      } catch (error) {
+        this.noteOtaDownloadFailed(selected.key);
+        throw error;
+      }
       if (result.state === "downloaded") {
-        this.downloadedOtaKey = selected.key;
+        this.noteOtaDownloaded(selected.key);
+        // 租约内刚核验过交易安全，不必再等下一轮核验才显示「请重启」。
+        this.safeSelectionKey = selected.key;
+        this.safeForCompletion = true;
+        this.unsafeReason = null;
         this.recompute();
+      } else if (
+        result.reason !== "selection-changed" &&
+        result.reason !== "restart-unsafe"
+      ) {
+        this.noteOtaDownloadFailed(selected.key);
       }
       return Object.freeze({ action: "ota", result });
     });
+  }
+
+  /**
+   * 强制 OTA 卡片上的「30 分钟后再提醒」：只在强制生效、还有次数、且没在安装 / 重启时有用，返回是否推迟成功。
+   * 推迟期间照常收银，到点后等当前交易收完再次要求更新。
+   */
+  public postponeRequiredUpdate(): boolean {
+    const selected = this.presentation;
+    if (
+      selected.kind !== "ota" ||
+      selected.requirement !== "required" ||
+      this.options.transition.isTransitionActive()
+    ) {
+      return false;
+    }
+    if (this.postponesLeft(selected.key) <= 0) return false;
+    const now = this.now();
+    this.otaPostponement = Object.freeze({
+      key: selected.key,
+      count: this.postponesUsed(selected.key) + 1,
+      at: now,
+      until:
+        now +
+        (this.options.postpone?.intervalMs ?? DEFAULT_POSTPONE_INTERVAL_MS),
+    });
+    this.recompute();
+    return true;
   }
 
   /** 当前原生包能否在 App 内重启来应用已下载的 OTA（决定提示卡给不给「立即重启」）。 */
@@ -559,6 +639,7 @@ export class AppUpdateOrchestrator {
     this.unsubscribeOta();
     this.unsubscribeTransition();
     this.unsubscribeApkRequirement();
+    this.stopPostponeTicker();
     this.gateListeners.clear();
     this.presentationListeners.clear();
     this.backgroundDownloadListeners.clear();
@@ -586,6 +667,10 @@ export class AppUpdateOrchestrator {
     if (isFreshRefreshResult(nativeResult) && isFreshRefreshResult(otaResult)) {
       this.lastFreshRefreshAt = startedAt;
     }
+    if (!this.options.backgroundDownload && isFreshRefreshResult(otaResult)) {
+      // iPad 不会自动重下：既然又连上后台了，就重新要求店员安装；再失败仍会先放行。
+      this.failedOtaKey = null;
+    }
     this.recompute();
     // 安卓后台下载失败后，启动 / 回到前台 / 网络恢复 / 定时检查时自动再试一次当前目标。
     this.retryBackgroundDownload();
@@ -607,6 +692,7 @@ export class AppUpdateOrchestrator {
     }
     this.safeSelectionKey = selected.key;
     this.safeForCompletion = decision.canRestart;
+    this.unsafeReason = decision.reason;
     this.recompute();
     return this.presentation;
   }
@@ -650,42 +736,113 @@ export class AppUpdateOrchestrator {
   }
 
   private recompute(): void {
-    const next = chooseAppUpdatePresentation(
-      this.options.native.getPolicy(),
-      this.options.ota.getPolicy(),
-      this.options.installedVersion,
+    const next = this.applyOtaEnforcement(
+      chooseAppUpdatePresentation(
+        this.options.native.getPolicy(),
+        this.options.ota.getPolicy(),
+        this.options.installedVersion,
+      ),
     );
-    if (next.key !== this.safeSelectionKey) {
+    const required = next.requirement === "required";
+    if (next.key !== this.safeSelectionKey || !required) {
+      // 推迟 / 放行期间 key 不变，也要清掉旧的「已安全」：到点时店员可能正在收下一单。
       this.safeSelectionKey = null;
       this.safeForCompletion = null;
+      this.unsafeReason = null;
     }
+    const blocking = required && this.safeForCompletion === true;
+    // 已下载的目标保持「请重开」。强制更新必须等当前交易收完才整页阻断：
+    // 安卓在后台下载，完成时可能正在收银，直接盖住会让店员既收不完单、又因车里有商品重启不了。
     this.presentation =
-      next.requirement === "required" &&
-      this.safeSelectionKey === next.key &&
-      this.safeForCompletion === true
-        ? Object.freeze({
-            ...next,
-            phase: "blocking",
-            blocking: true,
-          })
-        : next;
-    if (
-      this.presentation.kind === "ota" &&
-      this.presentation.key === this.downloadedOtaKey
-    ) {
-      // 已下载的目标保持「请重开」；强制更新仍全屏阻断，可选更新可收起。
-      this.presentation = Object.freeze({
-        ...this.presentation,
-        phase: "restart-pending",
-        blocking: this.presentation.requirement === "required",
-      });
-    }
+      this.isDownloadedOta(next) && (blocking || !required)
+        ? Object.freeze({ ...next, phase: "restart-pending", blocking })
+        : blocking
+          ? Object.freeze({ ...next, phase: "blocking", blocking })
+          : next;
     this.recomputeGate();
     for (const listener of this.gateListeners) this.notifyGate(listener);
     for (const listener of this.presentationListeners) {
       this.notifyPresentation(listener);
     }
     this.startBackgroundDownloadIfNeeded();
+  }
+
+  /** 强制 OTA 在推迟期内或下载失败后按可选更新处理（门禁随之打开）；否则带上剩余推迟次数。 */
+  private applyOtaEnforcement(
+    next: AppUpdatePresentation,
+  ): AppUpdatePresentation {
+    const requiredOta = next.kind === "ota" && next.requirement === "required";
+    const postponed = requiredOta && this.isOtaPostponed(next.key);
+    if (postponed) this.startPostponeTicker();
+    else this.stopPostponeTicker();
+    if (!requiredOta) return next;
+    if (postponed || this.failedOtaKey === next.key) {
+      return Object.freeze({
+        ...next,
+        requirement: "optional",
+        phase: "prompt",
+      });
+    }
+    return Object.freeze({
+      ...next,
+      postponesLeft: this.postponesLeft(next.key),
+    });
+  }
+
+  private isOtaPostponed(key: string): boolean {
+    const record = this.otaPostponement;
+    if (record?.key !== key) return false;
+    const now = this.now();
+    // 时钟回拨到推迟之前时视为推迟已结束，避免回拨后长期不再要求更新。
+    return now >= record.at && now < record.until;
+  }
+
+  private postponesUsed(key: string): number {
+    return this.otaPostponement?.key === key ? this.otaPostponement.count : 0;
+  }
+
+  private postponesLeft(key: string): number {
+    const maxCount =
+      this.options.postpone?.maxCount ?? DEFAULT_POSTPONE_MAX_COUNT;
+    return Math.max(0, maxCount - this.postponesUsed(key));
+  }
+
+  private startPostponeTicker(): void {
+    if (this.postponeTicker !== null) return;
+    const setTimer =
+      this.options.setInterval ??
+      ((callback: () => void, delayMs: number) =>
+        setInterval(callback, delayMs));
+    this.postponeTicker = setTimer(() => {
+      const record = this.otaPostponement;
+      if (!record || !this.isOtaPostponed(record.key)) this.recompute();
+    }, POSTPONE_TICK_MS);
+  }
+
+  private stopPostponeTicker(): void {
+    if (this.postponeTicker === null) return;
+    const clearTimer =
+      this.options.clearInterval ??
+      ((handle: unknown) =>
+        clearInterval(handle as ReturnType<typeof setInterval>));
+    clearTimer(this.postponeTicker);
+    this.postponeTicker = null;
+  }
+
+  private isDownloadedOta(presentation: AppUpdatePresentation): boolean {
+    return (
+      presentation.kind === "ota" && presentation.key === this.downloadedOtaKey
+    );
+  }
+
+  private noteOtaDownloaded(key: string): void {
+    this.downloadedOtaKey = key;
+    if (this.failedOtaKey === key) this.failedOtaKey = null;
+  }
+
+  private noteOtaDownloadFailed(key: string): void {
+    this.failedOtaKey = key;
+    this.recompute();
   }
 
   /**
@@ -702,9 +859,7 @@ export class AppUpdateOrchestrator {
       this.setBackgroundDownload(IDLE_BACKGROUND_DOWNLOAD);
     }
     if (this.backgroundDownloadInFlight) return;
-    if (selected.kind !== "ota" || selected.phase === "restart-pending") {
-      return;
-    }
+    if (selected.kind !== "ota" || this.isDownloadedOta(selected)) return;
     if (
       this.backgroundDownload.state === "failed" &&
       this.backgroundDownload.key === selected.key
@@ -773,7 +928,7 @@ export class AppUpdateOrchestrator {
       }
     }
     if (result?.state === "downloaded") {
-      this.downloadedOtaKey = key;
+      this.noteOtaDownloaded(key);
       this.setBackgroundDownload(IDLE_BACKGROUND_DOWNLOAD);
       this.recompute();
       return;
@@ -784,6 +939,7 @@ export class AppUpdateOrchestrator {
       return;
     }
     this.setBackgroundDownload(Object.freeze({ state: "failed", key }));
+    this.noteOtaDownloadFailed(key);
   }
 
   private setBackgroundDownload(next: AppUpdateBackgroundDownload): void {
@@ -961,7 +1117,8 @@ function samePresentation(
     left.phase === right.phase &&
     left.blocking === right.blocking &&
     left.releaseMessage === right.releaseMessage &&
-    left.appStoreUrl === right.appStoreUrl
+    left.appStoreUrl === right.appStoreUrl &&
+    left.postponesLeft === right.postponesLeft
   );
 }
 

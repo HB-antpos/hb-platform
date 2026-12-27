@@ -230,11 +230,11 @@ const DEFAULT_MINIMUM_CHECK_INTERVAL_MS = 30 * 60 * 1000;
 /** 下载失败后的自动重试退避：30、60、120 分钟封顶（每次重下约 186 MB）；手动重试不受限。 */
 const DOWNLOAD_RETRY_BASE_MS = 30 * 60 * 1000;
 const DOWNLOAD_RETRY_MAX_MS = 120 * 60 * 1000;
-/** 强制安装「推迟」的默认值：每次 30 分钟、同一安装包最多 3 次（与 WPF 一致）。 */
-const DEFAULT_POSTPONE_INTERVAL_MS = 30 * 60 * 1000;
-const DEFAULT_POSTPONE_MAX_COUNT = 3;
+/** 强制更新「推迟」的默认值：每次 30 分钟、同一目标最多 3 次（与 WPF 一致）；强制 OTA 共用。 */
+export const DEFAULT_POSTPONE_INTERVAL_MS = 30 * 60 * 1000;
+export const DEFAULT_POSTPONE_MAX_COUNT = 3;
 /** 推迟期间用短节拍检查是否到点，不挂 30 分钟的长定时器。 */
-const POSTPONE_TICK_MS = 60 * 1000;
+export const POSTPONE_TICK_MS = 60 * 1000;
 /** 与原生下载器上限一致；安卓平板正式包约 186 MB。 */
 const MAX_APK_SIZE_BYTES = 512 * 1024 * 1024;
 const MAX_VERSION_CODE = 2_100_000_000;

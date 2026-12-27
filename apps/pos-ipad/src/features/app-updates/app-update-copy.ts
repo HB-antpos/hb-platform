@@ -11,6 +11,9 @@ export const appUpdateEnglishCopy = {
     "You can update now or continue working and choose Later.",
   "required.body":
     "This terminal is safe to update. Sales pages stay locked until the update finishes.",
+  "required.postponableBody":
+    "The last sale is finished, so this terminal is ready to update. If you're busy, postpone it and HB POS will remind you later.",
+  "required.noPostponesLeft": "No postpones left. Update now to keep selling.",
   "action.openStore": "Open App Store",
   "action.installOta": "Install update",
   "action.working": "Updating…",
@@ -33,10 +36,7 @@ export const appUpdateEnglishCopy = {
   "error.restartFailed":
     "Restart failed. Swipe up from the bottom, close HB POS, then open it again.",
   "error.busy": "HB POS is syncing data. Try again in a few seconds.",
-  "error.downloadFailed":
-    "The download didn't finish. Check the network, then tap Retry download.",
   "action.downloading": "Downloading…",
-  "action.retryDownload": "Retry download",
   "progress.downloading": "Downloading the new version",
   "apk.title": "New HB POS installer downloaded",
   "apk.body":
@@ -96,6 +96,9 @@ export const appUpdateChineseCopy: Record<
   "required.otaTitle": "完成 HB POS 更新后才能继续",
   "optional.body": "可以立即更新，也可选择稍后并继续当前工作。",
   "required.body": "当前交易已安全收口，升级完成前业务页面保持锁定。",
+  "required.postponableBody":
+    "当前交易已经收完，可以更新了。正忙的话可以先推迟，稍后会再提醒。",
+  "required.noPostponesLeft": "推迟次数已用完，请现在更新后继续收银。",
   "action.openStore": "打开 App Store",
   "action.installOta": "安装更新",
   "action.working": "正在更新…",
@@ -115,9 +118,7 @@ export const appUpdateChineseCopy: Record<
   "action.restarting": "正在重启…",
   "error.restartFailed": "重启失败，请从屏幕底部上滑关闭 HB POS 后重新打开。",
   "error.busy": "正在同步数据，请稍等几秒再试。",
-  "error.downloadFailed": "下载没有完成，请检查网络后点「重试下载」。",
   "action.downloading": "正在下载…",
-  "action.retryDownload": "重试下载",
   "progress.downloading": "正在下载新版本",
   "apk.title": "新版安装包已下载好",
   "apk.body":

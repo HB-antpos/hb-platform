@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
+import type { AppUpdateRestartSafetySnapshot } from "./app-update-coordinator";
 import {
   AppUpdateOrchestrator,
   chooseAppUpdatePresentation,
@@ -1155,4 +1156,290 @@ test("安卓强制安装 APK：新包就绪时关闭新交易门禁（可继续�
 
   orchestrator.dispose();
   assert.equal(apkListeners.size, 0);
+});
+
+const flush = () => new Promise((resolve) => setImmediate(resolve));
+
+/** 强制 OTA 场景：可切换安全状态、可控时钟与推迟节拍。 */
+function requiredOtaHarness(
+  options: Readonly<{ android: boolean; ota?: FakeOta }>,
+) {
+  const MINUTE = 60 * 1_000;
+  const state = {
+    now: 1_000 * MINUTE,
+    snapshot: safeSnapshot() as AppUpdateRestartSafetySnapshot,
+    ticks: new Set<() => void>(),
+  };
+  const ota = options.ota ?? new FakeOta(otaRequired);
+  const native = new FakeNative(nativeEnabled);
+  const transition = configuredTransition();
+  const orchestrator = new AppUpdateOrchestrator({
+    installedVersion: "1.0.0",
+    native,
+    ota,
+    transition,
+    appStore: { async open() {} },
+    safety: { getSafetySnapshot: () => state.snapshot },
+    restart: { isAvailable: () => true, reload: async () => undefined },
+    reloadWatchdogMs: 5,
+    ...(options.android ? { backgroundDownload: {} } : {}),
+    now: () => state.now,
+    setInterval: (callback) => {
+      state.ticks.add(callback);
+      return callback;
+    },
+    clearInterval: (handle) => {
+      state.ticks.delete(handle as () => void);
+    },
+  });
+  return {
+    MINUTE,
+    native,
+    orchestrator,
+    ota,
+    state,
+    transition,
+    tick() {
+      for (const callback of [...state.ticks]) callback();
+    },
+  };
+}
+
+test("安卓强制 OTA：交易中途下载完不盖住当前交易，收完才整页要求重启，且能真的重启", async () => {
+  const { orchestrator, ota, state } = requiredOtaHarness({
+    android: true,
+    ota: new FakeOta(null),
+  });
+  state.snapshot = { ...safeSnapshot(), hasActiveCart: true };
+  let applies = 0;
+  ota.onApply = async (_policy, beforeDownload) => {
+    applies += 1;
+    assert.equal(await beforeDownload(), true);
+    return { state: "downloaded", reason: null };
+  };
+  ota.setPolicy(otaRequired);
+  await flush();
+  await orchestrator.refreshSafety();
+
+  // 车里还有商品：新单已停，但不整页盖住，店员能把这单收完。
+  assert.equal(applies, 1);
+  assert.equal(orchestrator.getPresentation().phase, "waiting-for-safe");
+  assert.equal(orchestrator.getPresentation().blocking, false);
+  assert.equal(orchestrator.getGate().canStartNewTransaction, false);
+
+  // 等待期间反复刷新不会把已下载好的目标再下一遍。
+  await orchestrator.refreshOnForeground();
+  await flush();
+  assert.equal(applies, 1);
+  assert.deepEqual(await orchestrator.performSelectedUpdate(), {
+    action: "ota",
+    result: { state: "downloaded", reason: null },
+  });
+  assert.equal(applies, 1);
+
+  state.snapshot = safeSnapshot();
+  await orchestrator.refreshSafety();
+  assert.equal(orchestrator.getPresentation().phase, "restart-pending");
+  assert.equal(orchestrator.getPresentation().blocking, true);
+  // 走到 reload（测试里进程不会被替换，由看门狗超时抛出），说明没有再被「车里有商品」拒绝。
+  await assert.rejects(
+    orchestrator.restartToApplyDownloadedUpdate(),
+    (error: unknown) =>
+      (error as Error & { code?: string }).code === "APP_UPDATE_RELOAD_TIMEOUT",
+  );
+  orchestrator.dispose();
+});
+
+test("强制 OTA 推迟：30 分钟内照常收银，到点等当前单收完再弹，最多 3 次", async () => {
+  for (const android of [true, false]) {
+    const { MINUTE, orchestrator, ota, state, tick } = requiredOtaHarness({
+      android,
+    });
+    ota.onApply = async () => ({ state: "downloaded", reason: null });
+    await orchestrator.refreshOnStartup();
+    await flush();
+    await orchestrator.refreshSafety();
+    const key = orchestrator.getPresentation().key;
+    assert.equal(orchestrator.getPresentation().blocking, true);
+
+    for (const left of [3, 2, 1]) {
+      assert.equal(orchestrator.getPresentation().postponesLeft, left);
+      assert.equal(orchestrator.postponeRequiredUpdate(), true);
+      // 推迟期内等同可选更新：门禁打开、不整页阻断；key 不变，界面才记得「刚推迟过」。
+      const postponed = orchestrator.getPresentation();
+      assert.equal(postponed.requirement, "optional");
+      assert.equal(postponed.blocking, false);
+      assert.equal(postponed.key, key);
+      assert.equal(orchestrator.getGate().canStartNewTransaction, true);
+      assert.equal(orchestrator.postponeRequiredUpdate(), false);
+
+      // 没到点：节拍和策略刷新都不会提前恢复强制。
+      state.now += 29 * MINUTE;
+      tick();
+      await orchestrator.refreshOnForeground();
+      assert.equal(orchestrator.getGate().canStartNewTransaction, true);
+
+      // 到点时正好在收银：只停下一单，不能沿用推迟前「已安全」的判定直接盖住当前单。
+      state.snapshot = { ...safeSnapshot(), hasActiveCart: true };
+      state.now += MINUTE;
+      tick();
+      assert.equal(orchestrator.getPresentation().phase, "waiting-for-safe");
+      assert.equal(orchestrator.getPresentation().blocking, false);
+      assert.equal(orchestrator.getGate().canStartNewTransaction, false);
+      assert.equal(state.ticks.size, 0);
+
+      state.snapshot = safeSnapshot();
+      await orchestrator.refreshSafety();
+      assert.equal(orchestrator.getPresentation().blocking, true);
+    }
+
+    assert.equal(orchestrator.getPresentation().postponesLeft, 0);
+    assert.equal(orchestrator.postponeRequiredUpdate(), false);
+    assert.equal(orchestrator.getGate().canStartNewTransaction, false);
+
+    // 后台改投新目标：重新计算次数。
+    ota.setPolicy(
+      Object.freeze({ ...otaRequired, policyVersion: "policy-next" }),
+    );
+    assert.equal(orchestrator.getPresentation().postponesLeft, 3);
+    orchestrator.dispose();
+  }
+});
+
+test("强制 OTA 推迟：时钟回拨视为推迟结束；关闭运行时停掉计时；安装 / 重启过程中不能推迟", async () => {
+  const { MINUTE, orchestrator, state, tick, transition } = requiredOtaHarness({
+    android: false,
+  });
+  await orchestrator.refreshSafety();
+  await transition.runTransition(async () => {
+    assert.equal(orchestrator.postponeRequiredUpdate(), false);
+  });
+  assert.equal(orchestrator.postponeRequiredUpdate(), true);
+  state.now -= 5 * MINUTE;
+  tick();
+  assert.equal(orchestrator.getPresentation().requirement, "required");
+
+  assert.equal(orchestrator.postponeRequiredUpdate(), true);
+  assert.equal(state.ticks.size, 1);
+  orchestrator.dispose();
+  assert.equal(state.ticks.size, 0);
+});
+
+test("安卓强制 OTA 下载失败：先放行收银；重试期间不再停单，下载成功后才重新强制", async () => {
+  const { orchestrator, ota } = requiredOtaHarness({
+    android: true,
+    ota: new FakeOta(null),
+  });
+  const attempts = [
+    deferred<{ state: "unavailable"; reason: "not-available" }>(),
+    deferred<{ state: "downloaded"; reason: null }>(),
+  ] as const;
+  let applies = 0;
+  ota.onApply = async () => attempts[applies++]!.promise;
+  ota.setPolicy(otaRequired);
+  await flush();
+  // 首次下载还没有结果：和原来一样先停新单。
+  assert.equal(orchestrator.getGate().canStartNewTransaction, false);
+
+  attempts[0].resolve({ state: "unavailable", reason: "not-available" });
+  await flush();
+  assert.equal(orchestrator.getBackgroundDownload().state, "failed");
+  assert.equal(orchestrator.getPresentation().requirement, "optional");
+  assert.equal(orchestrator.getGate().canStartNewTransaction, true);
+
+  // 下一次刷新自动重试：下载期间保持放行，不来回停单。
+  await orchestrator.refreshOnForeground();
+  assert.equal(applies, 2);
+  assert.equal(orchestrator.getBackgroundDownload().state, "downloading");
+  assert.equal(orchestrator.getGate().canStartNewTransaction, true);
+
+  attempts[1].resolve({ state: "downloaded", reason: null });
+  await flush();
+  assert.equal(orchestrator.getPresentation().requirement, "required");
+  assert.equal(orchestrator.getGate().canStartNewTransaction, false);
+  await orchestrator.refreshSafety();
+  assert.equal(orchestrator.getPresentation().phase, "restart-pending");
+  orchestrator.dispose();
+});
+
+test("iPad 强制 OTA 安装失败：先放行收银；下次成功连上后台再要求；因交易不安全被拒不算失败", async () => {
+  const { orchestrator, ota } = requiredOtaHarness({ android: false });
+  await orchestrator.refreshOnStartup();
+  assert.equal(orchestrator.getPresentation().phase, "blocking");
+
+  ota.onApply = async () => ({ state: "rejected", reason: "restart-unsafe" });
+  await orchestrator.performSelectedUpdate();
+  assert.equal(orchestrator.getPresentation().requirement, "required");
+
+  ota.onApply = async () => ({ state: "unavailable", reason: "not-available" });
+  await orchestrator.performSelectedUpdate();
+  assert.equal(orchestrator.getPresentation().requirement, "optional");
+  assert.equal(orchestrator.getGate().canStartNewTransaction, true);
+
+  // 还是连不上后台：继续放行。
+  ota.source = "memory";
+  await orchestrator.refreshOnForeground();
+  assert.equal(orchestrator.getGate().canStartNewTransaction, true);
+
+  ota.source = "remote";
+  await orchestrator.refreshOnForeground();
+  assert.equal(orchestrator.getPresentation().phase, "blocking");
+  assert.equal(orchestrator.getGate().canStartNewTransaction, false);
+
+  // 安装过程直接抛错同样放行，错误照常抛给界面。
+  ota.onApply = async () => {
+    throw new Error("native updates failed");
+  };
+  await assert.rejects(
+    orchestrator.performSelectedUpdate(),
+    /native updates failed/u,
+  );
+  assert.equal(orchestrator.getGate().canStartNewTransaction, true);
+  orchestrator.dispose();
+});
+
+test("强制 OTA：本机有付款 / 退货待恢复而更新不了时放行新单，恢复完再停单要求更新", async () => {
+  const { orchestrator, state } = requiredOtaHarness({ android: false });
+  const blockers: readonly Partial<AppUpdateRestartSafetySnapshot>[] = [
+    { hasUnresolvedPayment: true },
+    { hasRecoveryRequired: true },
+  ];
+  for (const blocker of blockers) {
+    state.snapshot = { ...safeSnapshot(), ...blocker };
+    await orchestrator.refreshSafety();
+    assert.equal(orchestrator.getPresentation().phase, "waiting-for-safe");
+    assert.equal(orchestrator.getGate().canStartNewTransaction, true);
+  }
+
+  // 打印小票、上传订单这类几秒就过的忙碌不放行，否则连续收银时永远停不下来。
+  const transient: readonly Partial<AppUpdateRestartSafetySnapshot>[] = [
+    { hasActiveCart: true },
+    { hasFulfilmentInFlight: true },
+    { hasSyncOrAuditInFlight: true },
+    { hasPendingDurableWrite: true },
+    { hasCatalogRefreshInFlight: true },
+  ];
+  for (const blocker of transient) {
+    state.snapshot = { ...safeSnapshot(), ...blocker };
+    await orchestrator.refreshSafety();
+    assert.equal(orchestrator.getGate().canStartNewTransaction, false);
+  }
+
+  state.snapshot = safeSnapshot();
+  await orchestrator.refreshSafety();
+  assert.equal(orchestrator.getPresentation().phase, "blocking");
+  orchestrator.dispose();
+});
+
+test("强制 OTA 的推迟不影响 App Store 强制更新", async () => {
+  const { native, orchestrator } = requiredOtaHarness({ android: false });
+  await orchestrator.refreshSafety();
+  assert.equal(orchestrator.postponeRequiredUpdate(), true);
+  native.setPolicy(nativeRequired);
+  assert.equal(orchestrator.getPresentation().kind, "native");
+  assert.equal(orchestrator.getPresentation().requirement, "required");
+  assert.equal(orchestrator.getPresentation().postponesLeft, undefined);
+  assert.equal(orchestrator.postponeRequiredUpdate(), false);
+  assert.equal(orchestrator.getGate().canStartNewTransaction, false);
+  orchestrator.dispose();
 });

@@ -307,7 +307,25 @@ function updateService(presentation: any): any {
     getBackgroundDownload: jest.fn(() => ({ state: "idle" })),
     subscribeBackgroundDownload: jest.fn(() => () => undefined),
     retryBackgroundDownload: jest.fn(),
+    postponeRequiredUpdate: jest.fn(() => true),
     readApplySafety: jest.fn(async () => ({ canRestart: true, reason: null })),
+  };
+}
+
+/** 让展示状态可由测试推送（模拟 orchestrator 推迟、放行或到点重新强制）。 */
+function livePresentation(updates: any, initial: any) {
+  let current = initial;
+  const listeners = new Set<(value: any) => void>();
+  updates.getPresentation.mockImplementation(() => current);
+  updates.subscribePresentation.mockImplementation(
+    (listener: (value: any) => void) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+  );
+  return (next: any) => {
+    current = Object.freeze(next);
+    for (const listener of listeners) listener(current);
   };
 }
 
@@ -512,7 +530,7 @@ test("安卓：重启被后台同步挡住时提示稍等几秒，而不是让�
   expect(screen.getByText("正在同步数据，请稍等几秒再试。")).toBeTruthy();
 });
 
-test("安卓强制更新：全屏门上显示下载进度与「正在下载…」；失败后主按钮改为「重试下载」", async () => {
+test("安卓强制更新：全屏门上显示下载进度与「正在下载…」；失败后先放行，改由顶栏胶囊重试", async () => {
   const required = Object.freeze({
     key: "ota:required:policy-42:update-id",
     kind: "ota",
@@ -527,6 +545,7 @@ test("安卓强制更新：全屏门上显示下载进度与「正在下载…�
     key: required.key,
     percent: 64,
   });
+  const pushPresentation = livePresentation(updates, required);
   mockRuntime = { services: { appUpdates: updates } };
 
   const screen = await render(<AppUpdateGateBridge />);
@@ -539,15 +558,21 @@ test("安卓强制更新：全屏门上显示下载进度与「正在下载…�
     screen.getByTestId("app-update-action").props.accessibilityState?.disabled,
   ).toBe(true);
 
+  // orchestrator 在下载失败时把强制降为可选（先放行收银）。
   await act(async () => {
     pushDownload({ state: "failed", key: required.key });
+    pushPresentation({
+      ...required,
+      requirement: "optional",
+      phase: "prompt",
+      blocking: false,
+    });
   });
-  expect(screen.queryByTestId("app-update-download-progress")).toBeNull();
-  expect(
-    screen.getByText("下载没有完成，请检查网络后点「重试下载」。"),
-  ).toBeTruthy();
+  expect(screen.queryByTestId("app-update-blocking-gate")).toBeNull();
+  expect(screen.queryByTestId("app-update-optional-prompt")).toBeNull();
+  expect(usePosShellStore.getState().appUpdate).toEqual({ state: "failed" });
   await act(async () => {
-    fireEvent.press(screen.getByTestId("app-update-retry-download"));
+    usePosShellStore.getState().appUpdatePress?.();
   });
   expect(updates.retryBackgroundDownload).toHaveBeenCalledTimes(1);
   expect(updates.performSelectedUpdate).not.toHaveBeenCalled();
@@ -758,4 +783,150 @@ test("reload 失败时提示改为上滑关闭后重开", async () => {
   expect(
     screen.getByText("重启失败，请从屏幕底部上滑关闭 HB POS 后重新打开。"),
   ).toBeTruthy();
+});
+
+const OTA_REQUIRED_BLOCKING = Object.freeze({
+  key: "ota:required:policy-42:update-id",
+  kind: "ota",
+  requirement: "required",
+  phase: "blocking",
+  blocking: true,
+  releaseMessage: null,
+  appStoreUrl: null,
+  postponesLeft: 3,
+});
+
+const OTA_REQUIRED_DEFERRED = Object.freeze({
+  ...OTA_REQUIRED_BLOCKING,
+  requirement: "optional",
+  phase: "prompt",
+  blocking: false,
+  postponesLeft: undefined,
+});
+
+test("强制 OTA：显示剩余次数并可「30 分钟后再提醒」，推迟后收起，到点重新整页弹出；次数用完只剩更新", async () => {
+  const updates = updateService(OTA_REQUIRED_BLOCKING);
+  const pushPresentation = livePresentation(updates, OTA_REQUIRED_BLOCKING);
+  updates.postponeRequiredUpdate.mockImplementation(() => {
+    pushPresentation(OTA_REQUIRED_DEFERRED);
+    return true;
+  });
+  mockRuntime = { services: { appUpdates: updates } };
+
+  const screen = await render(<AppUpdateGateBridge />);
+  expect(screen.getByText("还可以推迟 3 次。")).toBeTruthy();
+  expect(
+    screen.getByText(
+      "当前交易已经收完，可以更新了。正忙的话可以先推迟，稍后会再提醒。",
+    ),
+  ).toBeTruthy();
+  expect(screen.getByText("30 分钟后再提醒")).toBeTruthy();
+  await act(async () => {
+    fireEvent.press(screen.getByTestId("app-update-postpone"));
+    await Promise.resolve();
+  });
+  expect(updates.postponeRequiredUpdate).toHaveBeenCalledTimes(1);
+  expect(screen.queryByTestId("app-update-blocking-gate")).toBeNull();
+  expect(screen.queryByTestId("app-update-optional-prompt")).toBeNull();
+
+  await act(async () => {
+    pushPresentation({ ...OTA_REQUIRED_BLOCKING, postponesLeft: 0 });
+  });
+  expect(screen.getByTestId("app-update-blocking-gate")).toBeTruthy();
+  expect(screen.queryByTestId("app-update-postpone")).toBeNull();
+  expect(
+    screen.getByText("推迟次数已用完，请现在更新后继续收银。"),
+  ).toBeTruthy();
+  expect(screen.getByTestId("app-update-action")).toBeTruthy();
+});
+
+test("强制 OTA：安装过程中不能推迟；已下载等重启时仍可推迟", async () => {
+  const updates = updateService(OTA_REQUIRED_BLOCKING);
+  const pushPresentation = livePresentation(updates, OTA_REQUIRED_BLOCKING);
+  let finish: (value: any) => void = () => undefined;
+  updates.performSelectedUpdate.mockImplementation(
+    () => new Promise((resolve) => (finish = resolve)),
+  );
+  updates.canRestartInProcess.mockReturnValue(true);
+  mockRuntime = { services: { appUpdates: updates } };
+
+  const screen = await render(<AppUpdateGateBridge />);
+  await act(async () => {
+    fireEvent.press(screen.getByTestId("app-update-action"));
+  });
+  expect(
+    screen.getByTestId("app-update-postpone").props.accessibilityState
+      ?.disabled,
+  ).toBe(true);
+
+  await act(async () => {
+    pushPresentation({ ...OTA_REQUIRED_BLOCKING, phase: "restart-pending" });
+    finish({ action: "ota", result: { state: "downloaded", reason: null } });
+    await Promise.resolve();
+  });
+  expect(screen.getByTestId("app-update-restart")).toBeTruthy();
+  await act(async () => {
+    fireEvent.press(screen.getByTestId("app-update-postpone"));
+  });
+  expect(updates.postponeRequiredUpdate).toHaveBeenCalledTimes(1);
+});
+
+test("iPad 强制 OTA 装失败：整页放开，改成可收起的小卡片说明原因；重新强制时不留旧错误", async () => {
+  const updates = updateService(OTA_REQUIRED_BLOCKING);
+  const pushPresentation = livePresentation(updates, OTA_REQUIRED_BLOCKING);
+  // 先推迟过一次：失败后的小卡片不能因此被当成「已收起」而看不到。
+  updates.postponeRequiredUpdate.mockImplementation(() => {
+    pushPresentation(OTA_REQUIRED_DEFERRED);
+    return true;
+  });
+  updates.performSelectedUpdate.mockImplementation(async () => {
+    pushPresentation(OTA_REQUIRED_DEFERRED);
+    return {
+      action: "ota",
+      result: { state: "unavailable", reason: "not-available" },
+    };
+  });
+  mockRuntime = { services: { appUpdates: updates } };
+
+  const screen = await render(<AppUpdateGateBridge />);
+  await act(async () => {
+    fireEvent.press(screen.getByTestId("app-update-postpone"));
+  });
+  await act(async () => {
+    pushPresentation({ ...OTA_REQUIRED_BLOCKING, postponesLeft: 2 });
+  });
+  await act(async () => {
+    fireEvent.press(screen.getByTestId("app-update-action"));
+    await new Promise((resolve) => setImmediate(resolve));
+  });
+  expect(screen.queryByTestId("app-update-blocking-gate")).toBeNull();
+  await waitFor(() =>
+    expect(screen.getByTestId("app-update-optional-prompt")).toBeTruthy(),
+  );
+  const failure = "已验证的更新暂不可用，请检查网络后重试。";
+  expect(screen.getByText(failure)).toBeTruthy();
+  expect(screen.getByTestId("app-update-dismiss")).toBeTruthy();
+
+  await act(async () => {
+    pushPresentation({ ...OTA_REQUIRED_BLOCKING, postponesLeft: 2 });
+  });
+  expect(screen.getByTestId("app-update-blocking-gate")).toBeTruthy();
+  expect(screen.queryByText(failure)).toBeNull();
+});
+
+test("App Store 强制更新没有推迟入口", async () => {
+  const updates = updateService({
+    key: "native:required:2.0.0",
+    kind: "native",
+    requirement: "required",
+    phase: "blocking",
+    blocking: true,
+    releaseMessage: null,
+    appStoreUrl: "https://apps.apple.com/au/app/hb-pos/id123456789",
+  });
+  mockRuntime = { services: { appUpdates: updates } };
+  const screen = await render(<AppUpdateGateBridge />);
+  expect(screen.getByTestId("app-update-blocking-gate")).toBeTruthy();
+  expect(screen.queryByTestId("app-update-postpone")).toBeNull();
+  expect(screen.queryByTestId("app-update-postpones")).toBeNull();
 });
