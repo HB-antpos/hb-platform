@@ -210,9 +210,9 @@
 2. 部署群聊服务。
 3. 部署网页后台。
 4. 发员工 App 热更新（只有 1.0.18 这条线）。
-5. 主后台配置打开 1042，示例见 `services/backend/BlazorApp.Api/appsettings.EmployeeAvatar.example.json`。`StartsAt` 写开通那天。
+5. 主后台打开 1042：在服务器 `.env` 写 `EMPLOYEE_AVATAR_ENABLED=true`、`EMPLOYEE_AVATAR_STORE_CODES=1042`、`EMPLOYEE_AVATAR_STARTS_AT=<开通那天>`，再重建 `hb-api` 容器（映射在 `services/backend/docker-compose.yml`）。分店代码留空等于对所有人打开。
 
-退回：先关开关（删掉 `EmployeeAvatar` 配置并重启主后台），不要回滚镜像。关掉后：
+退回：先关开关（`.env` 里 `EMPLOYEE_AVATAR_ENABLED=false`，再重建 `hb-api` 容器），不要回滚镜像。关掉后：
 
 - 服务端不再给出任何头像，到期清理照常进行，本人仍能删自己的照片。
 - App 里已经显示的头像，要等手机下次去问才变回字母。
