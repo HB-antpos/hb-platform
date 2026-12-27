@@ -91,6 +91,29 @@ namespace BlazorApp.Api.Tests
             Assert.Equal(expected, PersonNameFormatter.ContainsCjk(value));
         }
 
+        [Theory]
+        [InlineData(" Ali ", "Alice", "Smith", "Alice Smith", "alice01", "Ali")]
+        [InlineData(null, "Alice", "Smith", "Alice Jane Smith", "alice01", "Alice S")]
+        [InlineData(" ", "Mary Ann", "van der Berg", "Mary Ann van der Berg", "mary", "Mary Ann V")]
+        // 没拆分姓名的老账号：从全名里取，姓首字母统一大写。
+        [InlineData(null, null, null, "Carla  lawrence", "carla", "Carla L")]
+        [InlineData(null, null, null, "Mary Jane Smith", "mary", "Mary S")]
+        // 取不出姓：照旧写全名；连全名都没有才用账号名，账号名不拆。
+        [InlineData(null, null, "Pan", "Pan", "pan01", "Pan")]
+        [InlineData(null, null, null, "Alice", "alice01", "Alice")]
+        [InlineData(null, null, null, "Alice (Kotara)", "alice01", "Alice (Kotara)")]
+        [InlineData(null, null, null, " ", "alice 01", "alice 01")]
+        [InlineData(null, null, null, null, null, "")]
+        // 中文名没有首字母，写全名；有昵称仍然用昵称。
+        [InlineData(null, "小明", "王", "王小明", "wang", "王小明")]
+        [InlineData(null, "Tom", "李", "李Tom", "tom", "李Tom")]
+        [InlineData("阿明", "小明", "王", "王小明", "wang", "阿明")]
+        public void ChatName_有昵称用昵称_没有用名加姓首字母(
+            string? nickname, string? given, string? family, string? full, string? username, string expected)
+        {
+            Assert.Equal(expected, PersonNameFormatter.ChatName(nickname, given, family, full, username));
+        }
+
         [Fact]
         public void ShortName_按昵称_名_全名_用户名取第一个非空()
         {

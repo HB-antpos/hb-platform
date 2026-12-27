@@ -48,6 +48,44 @@ namespace BlazorApp.Shared.Helper
         }
 
         /// <summary>
+        /// 群聊和私聊里显示的名字：有昵称用昵称；没有就用「名 + 姓的首字母」，例如 Austin W。
+        /// 没拆分姓名的老账号从全名里取第一个词和最后一个词；取不出姓（只有一个词、最后一段不是字母开头）就用全名。
+        /// 中日韩姓名没有首字母可取，照旧写全名。连全名都没有时用登录账号名，不拆。都为空返回空串。
+        /// </summary>
+        public static string ChatName(string? nickname, string? givenName, string? familyName, string? fullName, string? username)
+        {
+            var nick = Normalize(nickname);
+            if (nick is not null)
+            {
+                return nick;
+            }
+
+            var given = Normalize(givenName);
+            var family = Normalize(familyName);
+            var full = Normalize(fullName) ?? Compose(given, null, family);
+            if (full is null)
+            {
+                return Normalize(username) ?? string.Empty;
+            }
+
+            if (given is null || family is null)
+            {
+                var words = full.Split(' ');
+                if (words.Length < 2)
+                {
+                    return full;
+                }
+
+                given = words[0];
+                family = words[^1];
+            }
+
+            return ContainsCjk(given) || ContainsCjk(family) || !char.IsLetter(family[0])
+                ? full
+                : $"{given} {char.ToUpperInvariant(family[0])}";
+        }
+
+        /// <summary>
         /// 把一段文本规范化：Trim、折叠内部连续空白为单个空格；空白串返回 null。
         /// </summary>
         public static string? Normalize(string? value)
