@@ -7,7 +7,8 @@ import { checkIncomingCall, handleCallEvent, joinOngoingCall, registerCallDevice
 import { useCallStore, type CallPlan } from "./call-store";
 import { chatApi } from "./client";
 import { useChatConnectionStore } from "./connection-store";
-import { retryUnlessAnswered, useChatAccess, useChatMe, useMyGuid } from "./hooks";
+import { retryUnlessAnswered } from "./errors";
+import { useChatAccess, useChatMe, useMyGuid } from "./hooks";
 import { chatKeys } from "./routes";
 
 /** 能不能打电话：账号有权限，而且装的是带通话的安装包。为 false 时所有入口都不显示。 */

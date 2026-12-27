@@ -1,0 +1,25 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>打开聊天：现在和改后</title><style>
+/* 颜色取自 apps/mobile/src/shared/theme/tokens.ts */
+:root{--brand:#1677FF;--action:#0958D9;--bg:#F4F6F8;--text:#101828;--text2:#475467;--line:#E4E7EC;--ok:#067647;--warn:#B54708}
+*{box-sizing:border-box;margin:0;padding:0}body{width:1240px;background:#E9EDF2;padding:40px;font-family:-apple-system,"PingFang SC",sans-serif;color:var(--text)}
+h1{font-size:30px}.sub{font-size:17px;color:var(--text2);margin:8px 0 28px}
+.lane{background:#fff;border-radius:20px;padding:26px 28px;margin-bottom:24px}.lane h2{font-size:22px;margin-bottom:18px}.lane h2 span{font-size:16px;font-weight:600;margin-left:10px}
+.r{display:flex;align-items:center;justify-content:space-between}.step{width:300px;text-align:center}.t{font-size:18px;font-weight:700;margin-top:14px}.d{font-size:15px;line-height:22px;color:var(--text2);margin-top:4px;min-height:44px}
+.ar{font-size:15px;font-weight:700;color:var(--text2);text-align:center;width:90px}.ar b{display:block;font-size:34px;line-height:36px;font-weight:400}
+.p{width:236px;height:350px;margin:0 auto;border-radius:24px;border:1px solid #C3CAD4;background:var(--bg);overflow:hidden;text-align:left;display:flex;flex-direction:column}
+.h{height:46px;background:#fff;border-bottom:1px solid var(--line);display:flex;align-items:center;padding:0 14px;font-size:15px;font-weight:700}
+.c{display:flex;gap:10px;align-items:center;padding:10px 12px;background:#fff;border-bottom:1px solid var(--line);font-size:13px}.c.on{background:#EAF2FF}.c small{display:block;color:var(--text2);font-size:12px;margin-top:2px}.c em{margin-left:auto;font-style:normal;font-size:11px;font-weight:700;color:var(--ok);white-space:nowrap}
+.a{width:32px;height:32px;border-radius:8px;background:#D6E4FF;color:var(--action);display:grid;place-items:center;font-weight:700;font-size:13px;flex:none}
+.m{flex:1;display:flex;flex-direction:column;justify-content:flex-end;gap:10px;padding:12px}.b{max-width:165px;background:#fff;border:1px solid var(--line);border-radius:12px;padding:8px 11px;font-size:13px;line-height:18px;align-self:flex-start}.b.me{background:var(--action);border:0;color:#fff;align-self:flex-end}.b.new{outline:2px solid var(--brand)}
+.i{height:42px;background:#fff;border-top:1px solid var(--line);padding:8px 12px}.i div{height:26px;border-radius:13px;background:#F2F4F7}
+.s{flex:1;display:grid;place-items:center}.s div{width:34px;height:34px;border-radius:50%;border:4px solid #C9DBFA;border-top-color:var(--brand)}
+.n{font-size:15px;line-height:24px;color:var(--text2)}
+</style></head><body><h1>从会话列表点进一个聊天</h1><p class="sub">示意图，姓名和消息都是样例。绿色「已取好」只用来说明，手机上不会显示。</p><div id="x"></div><p class="n">秒数在澳洲家用宽带上测得，店里手机可能更慢。点推送进来的，第一批改动帮不到，仍会先看到转圈。</p><script>
+const I='<div class="i"><div></div></div>',H='<div class="h">‹　样例门店群</div>';
+const list=r=>`<div class="p"><div class="h">群聊</div>${[['店','样例门店群','明天谁早班？'],['M','Mia','好的，收到'],['L','Leo','到货了'],['仓','样例工作群','盘点改到周三']].map((a,i)=>`<div class="c ${i?'':'on'}"><div class="a">${a[0]}</div><div><b>${a[1]}</b><small>${a[2]}</small></div>${r?'<em>已取好</em>':''}</div>`).join('')}</div>`;
+const M='<div class="b">今天到了两箱货</div><div class="b me">我来收</div><div class="b">明天谁早班？</div>';
+const room=x=>`<div class="p">${H}<div class="m">${M}${x||''}</div>${I}</div>`,spin=`<div class="p">${H}<div class="s"><div></div></div>${I}</div>`;
+const step=(p,t,d)=>`<div class="step">${p}<div class="t">${t}</div><div class="d">${d}</div></div>`,ar=t=>`<div class="ar"><b>→</b>${t}</div>`;
+x.innerHTML=`<div class="lane"><h2>现在<span style="color:var(--warn)">点了才去取</span></h2><div class="r">${step(list(0),'点会话','手机里还没有消息')}${ar('')}${step(spin,'转圈','等手机和服务器来回一次')}${ar('0.2–0.5 秒')}${step(room(),'看到消息','离开 5 分钟后再进，又要重来')}</div></div>
+<div class="lane"><h2>改后<span style="color:var(--ok)">在列表页就提前取好</span></h2><div class="r">${step(list(1),'看列表时','后台取好前 10 个会话，不标已读')}${ar('点会话')}${step(room(),'直接看到消息','不用等网络，没有转圈')}${ar('后台核对')}${step(room('<div class="b new">我可以</div>'),'有新的就补上','新消息、撤回会自动更新')}</div></div>`;
+</script></body></html>

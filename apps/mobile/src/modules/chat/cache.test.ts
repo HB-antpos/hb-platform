@@ -15,6 +15,11 @@ const roomKey = chatKeys.messages(ME.userGuid, ROOM_ID);
 const detailKey = chatKeys.detail(ME.userGuid, ROOM_ID);
 const outboxKey = chatKeys.outbox(ME.userGuid, ROOM_ID);
 const historyKey = chatKeys.history(ME.userGuid, ROOM_ID);
+const OTHER_ID = "22222222-2222-2222-2222-222222222222";
+
+/** 当作聊天页开着：只占着这份消息，不真的去取。返回关掉它的函数。 */
+const openRoom = (client: QueryClient) =>
+  new QueryObserver(client, { queryKey: roomKey, enabled: false }).subscribe(() => undefined);
 
 function setup({ lastSeq = 3 } = {}) {
   const client = new QueryClient();
@@ -121,10 +126,54 @@ test("私聊不在列表里（还没说过话、列表没取回来）时，也�
   run.done();
 });
 
-test("被移出群：只从列表里去掉，正开着的聊天页先留着内容，由重取的结果提示", () => {
+test("被移出群：没开着的聊天页，消息和群信息一起清掉；别的群不动", () => {
   const run = setup();
+  const otherKey = chatKeys.messages(ME.userGuid, OTHER_ID);
+  run.client.setQueryData<RoomMessages>(otherKey, { items: [messageOf(1)], hasOlder: false });
+  run.cache.handleEvent("conversationRemoved", { conversationId: ROOM_ID });
+  assert.equal(run.client.getQueryData(roomKey), undefined);
+  assert.equal(run.client.getQueryData(detailKey), undefined);
+  assert.ok(run.client.getQueryData(otherKey));
+  run.done();
+});
+
+test("被移出群：正开着的聊天页先留着内容，由重取的结果提示；离开时再清掉", () => {
+  const run = setup();
+  const close = openRoom(run.client);
   run.cache.handleEvent("conversationRemoved", { conversationId: ROOM_ID });
   assert.deepEqual(run.seqs(), [1, 2, 3]);
+  close();
+  run.cache.trimMessages(ROOM_ID);
+  assert.equal(run.client.getQueryData(roomKey), undefined);
+  assert.equal(run.client.getQueryData(detailKey), undefined);
+  run.done();
+});
+
+test("断网期间被移出群：重新取到列表后，不在列表里的清掉；正开着的不动，没发出去的留着", () => {
+  const run = setup();
+  run.cache.setPending(ROOM_ID, () => [pendingOf("p1")]);
+  run.cache.dropUnlisted([conversationOf()]);
+  assert.deepEqual(run.seqs(), [1, 2, 3], "还在列表里的留着");
+
+  const close = openRoom(run.client);
+  run.cache.dropUnlisted([]);
+  assert.deepEqual(run.seqs(), [1, 2, 3]);
+  close();
+  run.cache.dropUnlisted([]);
+  assert.equal(run.client.getQueryData(roomKey), undefined);
+  assert.equal(run.client.getQueryData(detailKey), undefined);
+  assert.equal(run.pending().length, 1);
+  run.done();
+});
+
+test("没开着的聊天页：一直来新消息也只留最新 50 条", () => {
+  const run = setup({ lastSeq: 50 });
+  run.cache.handleEvent("message", messageOf(51));
+  assert.deepEqual([run.seqs()[0], run.seqs().length], [2, 50]);
+  const close = openRoom(run.client);
+  run.cache.handleEvent("message", messageOf(52));
+  assert.equal(run.seqs().length, 51, "正开着的不裁");
+  close();
   run.done();
 });
 
@@ -333,9 +382,9 @@ test("离开聊天页：只留最新 50 条；同一个群还开着另一页时�
   run.cache.trimMessages(ROOM_ID);
   assert.deepEqual([run.seqs()[0], run.seqs().length], [71, 50]);
   assert.equal(run.client.getQueryData<RoomMessages>(roomKey)?.hasOlder, true, "裁掉的还能再翻");
-  // 裁完照常接新消息。
+  // 裁完照常接新消息，仍然只留 50 条。
   run.cache.handleEvent("message", messageOf(121));
-  assert.deepEqual([run.seqs()[0], run.seqs().at(-1)], [71, 121]);
+  assert.deepEqual([run.seqs()[0], run.seqs().at(-1)], [72, 121]);
 
   run.cache.trimMessages("22222222-2222-2222-2222-222222222222");
   assert.equal(run.client.getQueryData(chatKeys.messages(ME.userGuid, "22222222-2222-2222-2222-222222222222")), undefined, "没打开过的群不凭空多出一份");

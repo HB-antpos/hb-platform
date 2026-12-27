@@ -22,6 +22,8 @@ export function createChatCache(queryClient: QueryClient, userGuid: string) {
       queryClient.setQueryData<RoomMessages>(queryKey, (current) => (current ? change(current) : undefined));
     }
   };
+  const isRoomOpen = (conversationId: string) =>
+    Boolean(queryClient.getQueryCache().find({ queryKey: chatKeys.messages(userGuid, conversationId) })?.getObserversCount());
   const refresh = (queryKey: readonly unknown[]) => queryClient.invalidateQueries({ queryKey });
 
   const cache = {
@@ -44,8 +46,10 @@ export function createChatCache(queryClient: QueryClient, userGuid: string) {
       if (!room) return;
       const next = appendMessage(room, message);
       // 中间缺了消息：重新同步，不硬接。
-      if (next) queryClient.setQueryData(roomKey, next);
-      else await refresh(roomKey);
+      if (!next) return refresh(roomKey);
+      queryClient.setQueryData(roomKey, next);
+      // 没开着的聊天页也一直留在内存里，来多少条都只留最新一页。
+      cache.trimMessages(message.conversationId);
     },
 
     /** 撤回接口返回的是完整的消息，直接替换；引用过它的消息也一起改。 */
@@ -111,13 +115,37 @@ export function createChatCache(queryClient: QueryClient, userGuid: string) {
       updateConversations((current) => current.filter((conversation) => conversation.id !== conversationId));
     },
 
-    /** 离开聊天页：翻出来的旧消息不留在内存里，5 分钟内再进来也只核对最新一页。同一个群还开着另一页时不动，免得它正看着的消息突然没了。 */
+    /**
+     * 离开聊天页：翻出来的旧消息不留在内存里，再进来只核对最新一页。同一个群还开着另一页时不动，免得它正看着的消息突然没了。
+     * 不在列表里的（刚被移出、刚退出，或者总部看的是自己不在的群）整份丢掉。
+     */
     trimMessages(conversationId: string) {
       const queryKey = chatKeys.messages(userGuid, conversationId);
-      if (queryClient.getQueryCache().find({ queryKey })?.getObserversCount()) return;
+      if (isRoomOpen(conversationId)) return;
+      if (getConversations() && !cache.getConversation(conversationId)) return cache.dropRoom(conversationId);
       const room = queryClient.getQueryData<RoomMessages>(queryKey);
       const kept = room && keepLatestPage(room);
       if (kept !== room) queryClient.setQueryData(queryKey, kept);
+    },
+
+    /** 已经不在这个群里：内存里的消息和群信息（里面有置顶的原文）都丢掉。正开着的先不动，由重取的结果提示，离开时再丢。 */
+    dropRoom(conversationId: string) {
+      if (isRoomOpen(conversationId)) return;
+      for (const queryKey of [chatKeys.messages(userGuid, conversationId), chatKeys.detail(userGuid, conversationId)]) {
+        // 只丢没有页面在用的；还在路上的请求一起取消，不会再写回来。
+        queryClient.removeQueries({ queryKey, exact: true, type: "inactive" });
+      }
+    },
+
+    /** 刚取回完整的列表：不在里面的会话，说明断网期间被移出或者解散了。 */
+    dropUnlisted(listed: readonly ConversationSummary[]) {
+      const kept = new Set(listed.map((conversation) => conversation.id));
+      for (const { queryKey } of queryClient.getQueryCache().findAll({ queryKey: chatKeys.all(userGuid) })) {
+        const [, , part, conversationId] = queryKey;
+        if ((part === "messages" || part === "detail") && typeof conversationId === "string" && !kept.has(conversationId)) {
+          cache.dropRoom(conversationId);
+        }
+      }
     },
 
     /** 删除了私聊的记录（在这台或另一台手机上）：本机已经取下来的消息、没发出去的也一起清掉。正开着的会重取，只剩新的。 */
@@ -168,6 +196,7 @@ export function createChatCache(queryClient: QueryClient, userGuid: string) {
           const detail = queryClient.getQueryData<ConversationDetail>(chatKeys.detail(userGuid, conversationId));
           if ((cache.getConversation(conversationId) ?? detail?.conversation)?.kind === "direct") cache.forgetMessages(conversationId);
           cache.removeConversation(conversationId);
+          cache.dropRoom(conversationId);
           // 正开着这个群的话，重取会得到「群不存在」，聊天页据此提示并退出。
           void refresh(chatKeys.detail(userGuid, conversationId));
           return;

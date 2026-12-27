@@ -71,12 +71,17 @@ test("同一条消息的两份：撤回不会变回来，已读人数不会变�
 });
 
 test("重新同步：从已显示的第一条重取到最新，太旧时只取最新一页", async () => {
-  const server = serverOf(130);
-  const synced = await syncRoomMessages(server.fetchPage, roomOf(10, 20, true));
-  assert.equal(synced.items[0].seq, 10);
-  assert.equal(synced.items[synced.items.length - 1].seq, 130);
-  assert.equal(synced.hasOlder, true);
+  // 往前翻过、不止一页的：一页页补齐，正在看的位置不丢。
+  const server = serverOf(180);
+  const synced = await syncRoomMessages(server.fetchPage, roomOf(10, 80, true));
+  assert.deepEqual([synced.items[0].seq, lastOf(synced), synced.hasOlder], [10, 180, true]);
   assert.deepEqual(server.calls.map((call) => call.afterSeq), [9, 109]);
+
+  // 只有一页、又缺得多的：最多两次来回就看到最新的。
+  const behind = serverOf(460);
+  const jumped = await syncRoomMessages(behind.fetchPage, roomOf(1, 50));
+  assert.deepEqual([jumped.items[0].seq, lastOf(jumped), jumped.hasOlder], [411, 460, true]);
+  assert.deepEqual(behind.calls.map((call) => call.afterSeq), [0, undefined]);
 
   const far = serverOf(2000);
   const latest = await syncRoomMessages(far.fetchPage, roomOf(1, 5));
@@ -85,6 +90,24 @@ test("重新同步：从已显示的第一条重取到最新，太旧时只取�
 
   const first = serverOf(60);
   assert.equal((await syncRoomMessages(first.fetchPage, undefined)).items.length, 50);
+});
+
+test("在另一台手机上删了私聊记录：核对时发现前面的看不到了，本机的也丢掉", async () => {
+  /** 前 visibleAfter 条已经看不到。 */
+  const trimmed = (total: number, visibleAfter: number): FetchMessagePage => {
+    const server = serverOf(total);
+    return (query) => server.fetchPage(query.afterSeq === undefined ? query : { ...query, afterSeq: Math.max(query.afterSeq, visibleAfter) });
+  };
+  const shown = roomOf(1, 50, true);
+  const synced = await syncRoomMessages(trimmed(51, 50), shown);
+  const merged = combineRooms(shown, synced);
+  assert.deepEqual([seqs(merged), merged.hasOlder], [[51], false]);
+  assert.equal("visibleFrom" in merged, false);
+
+  // 一条都不剩；请求期间刚到的那条要留下。
+  const empty = await syncRoomMessages(trimmed(50, 50), shown);
+  assert.deepEqual(seqs(combineRooms(shown, empty)), []);
+  assert.deepEqual(seqs(combineRooms(roomOf(1, 51), empty)), [51]);
 });
 
 test("断线轮询：翻出来再多也只核对最近一页，前面的留着，不出现断开", async () => {

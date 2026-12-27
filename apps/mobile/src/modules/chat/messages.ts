@@ -58,8 +58,18 @@ export function prependOlder<T extends RoomMessages>(room: T, page: MessagePage)
   return { ...room, items: mergeItems(page.items, room.items), hasOlder: page.hasMore };
 }
 
+/** 重新同步的结果。 */
+export interface SyncedRoom extends RoomMessages {
+  /** 比这一条更早的已经看不到了（在另一台手机上删了私聊记录，或者被移出后又拉回来），本机留着的也要丢掉。 */
+  visibleFrom?: number;
+}
+
 /** 请求期间列表可能又变了（来了新消息、往前翻了一页），把两边合起来；接不上时以刚取到的为准。 */
-export function combineRooms(latest: RoomMessages | undefined, fetched: RoomMessages): RoomMessages {
+export function combineRooms(current: RoomMessages | undefined, { visibleFrom, ...fetched }: SyncedRoom): RoomMessages {
+  const latest =
+    current && visibleFrom !== undefined
+      ? { ...current, items: current.items.filter((message) => message.seq >= visibleFrom), hasOlder: false }
+      : current;
   if (!latest?.items.length) return fetched;
   if (!fetched.items.length) return latest;
   const touching =
@@ -83,25 +93,37 @@ export function keepLatestPage(room: RoomMessages): RoomMessages {
  *
  * recentOnly：断线轮询每 5 秒一次，只从最近一页的第一条取起，翻出来再多也不整段重取。
  * 更早的那些消息有没有撤回，等重新连上时的完整核对带回来。
+ *
+ * 只有一页（没往前翻过）又缺得多时不一页页补：每补一页都是一次来回，直接换成最新一页更快看到新消息。
  */
 export async function syncRoomMessages(
   fetchPage: FetchMessagePage,
   current: RoomMessages | undefined,
   recentOnly = false,
-): Promise<RoomMessages> {
+): Promise<SyncedRoom> {
+  let visibleFrom: number | undefined;
   if (current?.items.length) {
     const collected: ChatMessage[] = [];
     const known = recentOnly ? keepLatestPage(current) : current;
     let afterSeq = firstSeq(known.items) - 1;
-    for (let index = 0; index < MAX_SYNC_PAGES; index += 1) {
+    const maxPages = current.items.length > MESSAGE_PAGE_SIZE ? MAX_SYNC_PAGES : 1;
+    for (let index = 0; index < maxPages; index += 1) {
       const page = await fetchPage({ afterSeq, limit: SYNC_PAGE_SIZE });
+      // 序号没有空号：要的是从已有的第一条起，回来的却更靠后（或者什么都没有），说明前面那段已经看不到了。
+      if (index === 0 && firstSeq(page.items) !== afterSeq + 1) {
+        visibleFrom = page.items.length ? firstSeq(page.items) : lastSeqOf(known.items) + 1;
+      }
       collected.push(...page.items);
-      if (!page.hasMore || page.items.length === 0) return { items: collected, hasOlder: known.hasOlder };
+      if (!page.hasMore || page.items.length === 0) {
+        return visibleFrom === undefined
+          ? { items: collected, hasOlder: known.hasOlder }
+          : { items: collected, hasOlder: false, visibleFrom };
+      }
       afterSeq = lastSeqOf(page.items);
     }
   }
   const page = await fetchPage({ limit: MESSAGE_PAGE_SIZE });
-  return { items: page.items, hasOlder: page.hasMore };
+  return { items: page.items, hasOlder: page.hasMore, ...(visibleFrom === undefined ? {} : { visibleFrom }) };
 }
 
 // ---- 跳到以前的消息（点置顶）。
