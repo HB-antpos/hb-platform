@@ -69,6 +69,8 @@ async function run() {
     Searchbar: host("Searchbar"),
     ActivityIndicator: host("ActivityIndicator"),
   });
+  // 头像照片要登录信息和接口，这里只看字母头像那一层。
+  mockModule(require.resolve("../employee-avatar/avatar-photo"), { AvatarPhoto: () => null });
   mockModule(require.resolve("../../shared/i18n/use-app-translation"), {
     useAppTranslation: () => ({ t: lookup, language: "zh" }),
   });

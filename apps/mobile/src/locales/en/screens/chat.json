@@ -673,6 +673,7 @@
       "title": "Chat info",
       "refuse": "Don't receive messages from {{name}}",
       "refuseHint": "Neither of you can send while this is on. Group chats aren't affected",
+      "openPhoto": "View photo of {{name}}",
       "whoCanSee": "Who can see this chat",
       "whoCanSeeHint": "Normally no one else can see this chat, including head office. The company can retrieve messages to handle a complaint or when required by law. Every retrieval is logged.",
       "delete": "Delete chat history",

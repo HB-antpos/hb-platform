@@ -456,6 +456,10 @@ internal interface ISchemaMigrationRuntime
 
     Task VerifyAttendanceWorkTimeReviewAsync(CancellationToken cancellationToken);
 
+    Task ApplyEmployeeAvatarSubmissionAsync(CancellationToken cancellationToken);
+
+    Task VerifyEmployeeAvatarSubmissionAsync(CancellationToken cancellationToken);
+
     Task ApplyMyobPayslipAsync(CancellationToken cancellationToken);
 
     Task VerifyMyobPayslipAsync(CancellationToken cancellationToken);
@@ -2829,6 +2833,28 @@ internal sealed class SqlServerSchemaMigrationRuntime : ISchemaMigrationRuntime
         await SqlServerSchemaMigrationStore.ExecuteReadOnlyBatchAsync(
             _mainDatabase.ConnectionString,
             AttendanceWorkTimeReviewSchema.VerifySql,
+            _commandTimeoutSeconds,
+            cancellationToken
+        );
+    }
+
+    public async Task ApplyEmployeeAvatarSubmissionAsync(CancellationToken cancellationToken)
+    {
+        await SqlServerSchemaMigrationStore.ExecuteBatchAsync(
+            _mainDatabase.ConnectionString,
+            EmployeeAvatarSubmissionSchema.ApplySql,
+            _commandTimeoutSeconds,
+            cancellationToken
+        );
+        // 新表、索引和权限码通过校验后协调器才登记账本。
+        await VerifyEmployeeAvatarSubmissionAsync(cancellationToken);
+    }
+
+    public async Task VerifyEmployeeAvatarSubmissionAsync(CancellationToken cancellationToken)
+    {
+        await SqlServerSchemaMigrationStore.ExecuteReadOnlyBatchAsync(
+            _mainDatabase.ConnectionString,
+            EmployeeAvatarSubmissionSchema.VerifySql,
             _commandTimeoutSeconds,
             cancellationToken
         );

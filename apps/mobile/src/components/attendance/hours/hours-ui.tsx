@@ -6,6 +6,7 @@ import { MaterialCommunityIcons } from "@expo/vector-icons";
 import { ActivityIndicator, Button, IconButton, Text } from "react-native-paper";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { avatarColor, employeeInitials } from "@/modules/attendance/payroll-hours";
+import { AvatarPhoto } from "@/modules/employee-avatar/avatar-photo";
 import { PatternFill } from "@/components/attendance/approvals/approval-ui";
 import { useAppTranslation } from "@/shared/i18n/use-app-translation";
 import { HB_COLORS, HB_RADIUS, HB_SPACING } from "@/shared/theme/tokens";
@@ -119,6 +120,7 @@ export function HoursAvatar({ name, seed, size = 32 }: { name: string; seed: str
       <Text style={[styles.avatarText, { fontSize: size * 0.38 }]} allowFontScaling={false}>
         {employeeInitials(name)}
       </Text>
+      <AvatarPhoto userGuid={seed} radius={size / 2} />
     </View>
   );
 }

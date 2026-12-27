@@ -191,6 +191,7 @@ namespace BlazorApp.Shared.Constants
             "DomesticPurchase.ViewSupplierName",
             "EmployeeProfiles.Edit",
             "EmployeeProfiles.EditManagedStore",
+            "EmployeeProfiles.ReviewAvatarManagedStore",
             "EmployeeProfiles.ReviewSensitiveManagedStore",
             "EmployeeProfiles.View",
             "EmployeeProfiles.ViewManagedStore",

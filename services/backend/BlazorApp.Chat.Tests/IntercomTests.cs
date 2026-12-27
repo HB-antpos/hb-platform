@@ -884,6 +884,34 @@ public sealed class IntercomTests
         return (response.StatusCode, await response.Content.ReadFromJsonAsync<JsonElement>());
     }
 
+    [Fact]
+    public async Task 主后台问能不能私聊_和选人页一致_密钥不对404()
+    {
+        await using var scenario = await ChatScenario.StartAsync(("Chat:Intercom:InternalKey", InternalKey), ("Chat:Direct:Enabled", "true"));
+        async Task<(HttpStatusCode, bool?)> AskAsync(string user, string target, string key = InternalKey)
+        {
+            using var http = scenario.App.CreateClient();
+            using var request = new HttpRequestMessage(HttpMethod.Post, "/internal/can-reach")
+            {
+                Content = JsonContent.Create(new { userGuid = user, targetUserGuid = target }),
+            };
+            request.Headers.TryAddWithoutValidation("X-Chat-Internal-Key", key);
+            using var response = await http.SendAsync(request);
+            return (response.StatusCode, response.IsSuccessStatusCode
+                ? (await response.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("allowed").GetBoolean() : null);
+        }
+
+        Assert.Equal((HttpStatusCode.OK, true), await AskAsync("liam", "mia"));
+        Assert.Equal((HttpStatusCode.OK, false), await AskAsync("liam", "zoe"));
+        Assert.Equal((HttpStatusCode.OK, true), await AskAsync("hq", "zoe"));
+        // 本地没有这个人、主后台又问不到：回 503，主后台按「不能」处理。
+        Assert.Equal((HttpStatusCode.ServiceUnavailable, null), await AskAsync("nobody", "mia"));
+        Assert.Equal((HttpStatusCode.NotFound, null), await AskAsync("liam", "mia", InternalKey + "x"));
+        Assert.Equal((HttpStatusCode.BadRequest, null), await AskAsync("liam", ""));
+        await scenario.CreateGroupAsync("liam", "zoe");
+        Assert.Equal((HttpStatusCode.OK, true), await AskAsync("liam", "zoe"));
+    }
+
     private static async Task<HttpStatusCode> NotifyAsync(ChatScenario scenario, string userGuid, string? key)
     {
         using var http = scenario.App.CreateClient();

@@ -840,6 +840,33 @@ builder.Services.AddHttpClient("minor-employment-documents");
 builder.Services.AddScoped<EmployeeProfileSensitiveChangeService>();
 builder.Services.AddScoped<EmployeeProfileManagedService>(); // 员工个人信息维护（Web / 移动端共用，按分店范围）
 builder.Services.AddScoped<EmployeeProfileMediaService>();
+// 员工真实头像：现场拍 → 自动检查 → 店长或管理员审核。配置节 EmployeeAvatar，默认关；
+// 表由迁移 20261227.001-employee-avatar-submission 创建，须先执行 --schema=migrate 再部署。
+builder.Services.Configure<BlazorApp.Api.Features.EmployeeAvatars.EmployeeAvatarOptions>(
+    builder.Configuration.GetSection(BlazorApp.Api.Features.EmployeeAvatars.EmployeeAvatarOptions.SectionName)
+);
+builder.Services.AddHttpClient(
+    BlazorApp.Api.Features.EmployeeAvatars.CosEmployeeAvatarStore.HttpClientName,
+    client => client.Timeout = TimeSpan.FromSeconds(30)
+);
+builder.Services.AddSingleton<
+    BlazorApp.Api.Features.EmployeeAvatars.IEmployeeAvatarPhotoInspector,
+    BlazorApp.Api.Features.EmployeeAvatars.EmployeeAvatarPhotoInspector
+>();
+builder.Services.AddScoped<
+    BlazorApp.Api.Features.EmployeeAvatars.IEmployeeAvatarStore,
+    BlazorApp.Api.Features.EmployeeAvatars.CosEmployeeAvatarStore
+>();
+builder.Services.AddScoped<
+    BlazorApp.Api.Features.EmployeeAvatars.IChatReachChecker,
+    BlazorApp.Api.Features.EmployeeAvatars.ChatReachChecker
+>();
+builder.Services.AddScoped<
+    BlazorApp.Api.Features.EmployeeAvatars.IEmployeeAvatarNotifier,
+    BlazorApp.Api.Features.EmployeeAvatars.EmployeeAvatarNotifier
+>();
+builder.Services.AddScoped<BlazorApp.Api.Features.EmployeeAvatars.EmployeeAvatarService>();
+builder.Services.AddHostedService<BlazorApp.Api.Features.EmployeeAvatars.EmployeeAvatarCleanupBackgroundService>();
 builder.Services.AddScoped<EmployeeCashierBarcodeService>();
 builder.Services.AddScoped<StoreUserCashierBarcodeService>();
 builder.Services.AddHostedService<EmployeeImageUploadCleanupBackgroundService>();

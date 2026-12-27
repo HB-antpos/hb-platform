@@ -172,6 +172,8 @@ internal sealed class SchemaMigrationCoordinator
     internal const string PlanogramDisplayImageMigrationId = "20261225.001-planogram-display-image";
     // 漏打卡审核改版：补卡记录加五列、审核加三列、新建迟到早退记录表，要先于主 API 上线。
     internal const string AttendanceWorkTimeReviewMigrationId = "20261226.001-attendance-work-time-review";
+
+    internal const string EmployeeAvatarSubmissionMigrationId = "20261227.001-employee-avatar-submission";
     internal const string PosmMigrationId = "20260827.001-hbweb-posm-baseline";
     internal const string MobileDeviceActivationMigrationId =
         "20260831.001-mobile-device-activation";
@@ -738,6 +740,11 @@ internal sealed class SchemaMigrationCoordinator
             AttendanceWorkTimeReviewMigrationId,
             static (runtime, cancellationToken) =>
                 runtime.ApplyAttendanceWorkTimeReviewAsync(cancellationToken)
+        ),
+        new(
+            EmployeeAvatarSubmissionMigrationId,
+            static (runtime, cancellationToken) =>
+                runtime.ApplyEmployeeAvatarSubmissionAsync(cancellationToken)
         ),
     ];
 

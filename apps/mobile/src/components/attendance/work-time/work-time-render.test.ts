@@ -54,6 +54,8 @@ async function run() {
   mockModule("react-native-safe-area-context", { SafeAreaProvider: host("View"), SafeAreaView: host("View"), useSafeAreaInsets: () => ({ top: 0, bottom: 20, left: 0, right: 0 }) });
   mockModule("@expo/vector-icons", { MaterialCommunityIcons: () => null });
   mockModule("expo-secure-store", { getItemAsync: async () => null, setItemAsync: async () => undefined, deleteItemAsync: async () => undefined });
+  // 头像照片要登录信息和接口，这里只看字母头像那一层。
+  mockModule(require.resolve("../../../modules/employee-avatar/avatar-photo"), { AvatarPhoto: () => null });
   mockModule(require.resolve("../../../shared/i18n/use-app-translation"), {
     useAppTranslation: () => ({ t, language: "zh" }),
   });
