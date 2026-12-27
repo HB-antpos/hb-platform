@@ -113,6 +113,8 @@ namespace BlazorApp.Shared.Constants
                 .Append(Permissions.DailyCloseRecords.View)
                 // 分店客流统计只有计数，默认给 StoreManager 与「店长」；与 20261130_SplitFacePermissions.sql 授予范围一致。
                 .Append(Permissions.StoreTraffic.View)
+                // 员工头像审核给 StoreManager 与「店长」；与迁移 20261227.001 的授予范围一致。
+                .Append(Permissions.EmployeeProfiles.ReviewAvatarManagedStore)
                 .ToList();
 
         private static IReadOnlyList<string> StoreManagerPermissionCodes { get; } =
@@ -144,6 +146,7 @@ namespace BlazorApp.Shared.Constants
                 Permissions.Users.EditStoreStaff,
                 Permissions.Users.ResetStoreStaffPassword,
                 Permissions.EmployeeProfiles.ReviewSensitiveManagedStore,
+                Permissions.EmployeeProfiles.ReviewAvatarManagedStore,
                 Permissions.Container.MobileNewProductsView,
                 Permissions.StoreTraffic.View,
             };
@@ -308,6 +311,7 @@ namespace BlazorApp.Shared.Constants
                 new(Permissions.EmployeeProfiles.ReviewSensitiveManagedStore, "审核管理分店员工敏感资料", "用户管理", "移动端员工敏感资料审核 - 审核管理分店内普通员工提交的敏感资料变更"),
                 new(Permissions.EmployeeProfiles.ViewManagedStore, "查看员工个人信息（管理分店）", "用户管理", "Web「员工个人信息维护」页面与用户管理「个人信息」页签、移动端「人员管理 > 资料」与人员详情 - 查看管理范围内员工的个人信息（银行 / 公积金 / 证件号脱敏）；管理员全部分店，店长限管理分店"),
                 new(Permissions.EmployeeProfiles.EditManagedStore, "维护员工个人信息（管理分店）", "用户管理", "Web 与移动端 - 修改管理范围内员工的手机、性别、地址等非敏感资料（改职位类型另需修改职位类型权限；银行 / 公积金 / 证件 / 生日仍走员工提交审核）"),
+                new(Permissions.EmployeeProfiles.ReviewAvatarManagedStore, "审核员工头像（管理分店）", "用户管理", "移动端「人员管理」与 Web 员工个人信息维护 - 审核员工提交的真实头像；管理员审全部，店长限管理分店的普通员工"),
                 new(Permissions.Roles.View, "查看角色", "角色管理", "Web 页面 /system/roles、/system/permissions 与移动端「角色」- 查看角色和权限配置"),
                 new(Permissions.Roles.Create, "创建角色", "角色管理", "Web 页面 /system/roles - 创建角色"),
                 new(Permissions.Roles.Edit, "编辑角色", "角色管理", "Web 页面 /system/roles - 编辑角色基础信息"),

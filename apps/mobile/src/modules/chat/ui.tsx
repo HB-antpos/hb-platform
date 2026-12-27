@@ -3,6 +3,7 @@ import type { ComponentProps, ReactNode } from "react";
 import { Pressable, StyleSheet, Text, TextInput, View } from "react-native";
 import { MaterialCommunityIcons } from "@expo/vector-icons";
 import { SafeAreaView } from "react-native-safe-area-context";
+import { AvatarPhoto } from "@/modules/employee-avatar/avatar-photo";
 import { useAppTranslation } from "@/shared/i18n/use-app-translation";
 import { HB_COLORS, HB_RADIUS, HB_SPACING } from "@/shared/theme/tokens";
 import { getEntityTone } from "@/shared/utils/entity-color";
@@ -122,7 +123,7 @@ export function Chip({ label, selected, role = "button", onPress, children }: {
 
 const MUTED_TONE = { backgroundColor: "#EEF0F3", textColor: HB_COLORS.textSecondary };
 
-/** 一个人的方形头像：名字首字，同一个人颜色固定；自己是蓝底白字；muted 是灰色，用在颜色另有含义的打卡卡片上。 */
+/** 一个人的方形头像：有审核通过的照片就显示照片，没有就是名字首字，同一个人颜色固定；自己是蓝底白字；muted 是灰色，用在颜色另有含义的打卡卡片上。 */
 export function PersonAvatar({ userGuid, name, mine = false, muted = false, size = 36 }: {
   userGuid: string;
   name: string;
@@ -149,6 +150,7 @@ export function PersonAvatar({ userGuid, name, mine = false, muted = false, size
       >
         {initialOf(name)}
       </Text>
+      <AvatarPhoto userGuid={userGuid} radius={large ? Math.round(size * 0.23) : styles.avatar.borderRadius} />
     </View>
   );
 }

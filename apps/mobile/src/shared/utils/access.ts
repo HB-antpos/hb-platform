@@ -77,6 +77,8 @@ export const PERMISSIONS = {
     // 数据范围（管理员全部分店 / 店长限管理分店、排除本人与受保护角色）由服务端强制，客户端只负责显示。
     ViewManagedStore: "EmployeeProfiles.ViewManagedStore",
     EditManagedStore: "EmployeeProfiles.EditManagedStore",
+    // 审核员工拍的本人半身照，看谁还没有头像。
+    ReviewAvatarManagedStore: "EmployeeProfiles.ReviewAvatarManagedStore",
   },
   Users: {
     View: "Users.View",

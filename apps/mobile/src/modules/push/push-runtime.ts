@@ -124,6 +124,7 @@ function navigateToPushTarget(target: PushTarget): void {
   else if (target.kind === "pos-messages") router.push(target.href as Href);
   // 群聊（未接来电、新消息）：路径由 chat/routes.ts 拼好。
   else if (target.kind === "chat") router.push(target.href as Href);
+  else if (target.kind === "employee-avatar") router.push(target.href as Href);
   else router.push("/(shell)/notifications");
 }
 

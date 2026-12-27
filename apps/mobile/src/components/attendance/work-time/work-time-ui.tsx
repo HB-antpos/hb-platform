@@ -37,7 +37,7 @@ export function ApprovalPersonHeader({ approval, dateText }: { approval: Attenda
   return (
     <DetailCard>
       <View style={styles.person}>
-        <PersonAvatar name={approval.employeeName} size={44} />
+        <PersonAvatar userGuid={approval.applicantUserGuid} name={approval.employeeName} size={44} />
         <View style={styles.personBody}>
           <View style={styles.inline}>
             <Text variant="titleMedium" style={styles.strong} numberOfLines={1}>{approval.employeeName}</Text>
