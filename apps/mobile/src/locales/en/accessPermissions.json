@@ -269,6 +269,10 @@
       "name": "Review sensitive employee changes",
       "description": "In the app, review sensitive profile changes submitted by staff at the stores you manage."
     },
+    "EmployeeProfiles.ReviewAvatarManagedStore": {
+      "name": "Review staff photos (managed stores)",
+      "description": "Review profile photos taken by staff and see who has none, under Staff > Photo review in the app and on the web profile maintenance page. Store managers review regular staff at the stores they manage. Admins review photos of managers and admins."
+    },
     "EmployeeProfiles.ViewManagedStore": {
       "name": "View staff profiles (managed stores)",
       "description": "View profile details for staff in your scope on the web profile maintenance page and under Staff > Profiles in the app. Bank, super and ID numbers are masked. Admins see all stores; store managers see the stores they manage."

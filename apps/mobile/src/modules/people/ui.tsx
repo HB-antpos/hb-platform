@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { Pressable, ScrollView, StyleSheet, View, type StyleProp, type ViewStyle } from "react-native";
 import { Icon, Text } from "react-native-paper";
+import { AvatarPhoto } from "@/modules/employee-avatar/avatar-photo";
 import { HB_COLORS, HB_RADIUS, HB_SPACING } from "@/shared/theme/tokens";
 import { quoteName } from "@/shared/i18n/punctuation";
 
@@ -49,7 +50,7 @@ export function PeopleTag({ label, tone = "gray", icon }: { label: string; tone?
   );
 }
 
-/** 圆形头像；停用账号置灰，`presence` 控制右下角状态点。 */
+/** 圆形头像：有审核通过的照片就显示照片，没有就是字母；`seed` 传用户编号。停用账号置灰，`presence` 控制右下角状态点。 */
 export function PersonAvatar({
   initials,
   seed,
@@ -68,6 +69,7 @@ export function PersonAvatar({
   return (
     <View style={[styles.avatar, { width: size, height: size, borderRadius: size / 2, backgroundColor: tone.bg }]}>
       <Text style={[styles.avatarText, { color: tone.fg, fontSize: Math.round(size * 0.38) }]}>{initials}</Text>
+      {disabled ? null : <AvatarPhoto userGuid={seed} radius={size / 2} />}
       {presence ? (
         <View style={[styles.presence, { backgroundColor: presence === "on" ? "#17B26A" : "#98A2B3" }]} />
       ) : null}

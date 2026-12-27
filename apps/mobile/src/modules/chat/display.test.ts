@@ -129,19 +129,19 @@ test("列表第二行", () => {
 test("打卡卡片：只有谁、打卡时间、排班时间；颜色照主后台给的；看不懂的不显示", () => {
   const card = (payload: Record<string, unknown>, translate = t) => describePunchCard(translate, punchOf(1, payload));
   assert.deepEqual(card({ event: "clock_in", tone: "late", time: "09:08", ...ROSTER }), {
-    name: "Ben", action: "上班", detail: "排班 09:00–17:30", value: "09:08", isTime: true, tone: "late",
+    userGuid: BEN.userGuid, name: "Ben", action: "上班", detail: "排班 09:00–17:30", value: "09:08", isTime: true, tone: "late",
   });
   assert.deepEqual(card({ event: "clock_out", tone: "neutral", time: "12:40", rosterStart: null, rosterEnd: null }), {
-    name: "Ben", action: "下班", detail: null, value: "12:40", isTime: true, tone: "neutral",
+    userGuid: BEN.userGuid, name: "Ben", action: "下班", detail: null, value: "12:40", isTime: true, tone: "neutral",
   });
   assert.deepEqual(card({ event: "not_clocked_in", ...ROSTER }), {
-    name: "Ben", action: null, detail: "排班 09:00–17:30", value: "未打卡", isTime: false, tone: "missing",
+    userGuid: BEN.userGuid, name: "Ben", action: null, detail: "排班 09:00–17:30", value: "未打卡", isTime: false, tone: "missing",
   });
   assert.deepEqual(card({ event: "meal_started", time: "12:31" }), {
-    name: "Ben", action: null, detail: "12:31 开始", value: "用餐中", isTime: false, tone: "meal",
+    userGuid: BEN.userGuid, name: "Ben", action: null, detail: "12:31 开始", value: "用餐中", isTime: false, tone: "meal",
   });
   assert.deepEqual(card({ event: "meal_ended", time: "12:31", endTime: "13:02" }), {
-    name: "Ben", action: null, detail: "12:31–13:02", value: "用餐结束", isTime: false, tone: "neutral",
+    userGuid: BEN.userGuid, name: "Ben", action: null, detail: "12:31–13:02", value: "用餐结束", isTime: false, tone: "neutral",
   });
   assert.equal(card({ event: "clock_in", tone: "very_late", time: "09:40", ...ROSTER }, tEn)?.detail, "Roster 09:00–17:30");
   assert.equal(card({ event: "以后新加的", time: "09:00" }), null);
