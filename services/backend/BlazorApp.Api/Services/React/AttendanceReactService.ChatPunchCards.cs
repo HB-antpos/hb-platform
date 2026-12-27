@@ -1,5 +1,6 @@
 using BlazorApp.Api.Features.Chat;
 using BlazorApp.Api.Services.Attendance;
+using BlazorApp.Shared.Helper;
 using BlazorApp.Shared.Models;
 
 namespace BlazorApp.Api.Services.React
@@ -213,9 +214,9 @@ namespace BlazorApp.Api.Services.React
             return sent;
         }
 
-        /// <summary>和群聊人员名单里的名字同一口径：有姓名用姓名，没有用账号名。</summary>
-        private static string ToChatName(User? employee) =>
-            string.IsNullOrWhiteSpace(employee?.FullName) ? employee?.Username ?? string.Empty : employee.FullName.Trim();
+        /// <summary>和群聊人员名单里的名字同一口径：昵称加姓的首字母，没有昵称用名。</summary>
+        private static string ToChatName(User? employee) => PersonNameFormatter.ChatName(
+            employee?.Nickname, employee?.GivenName, employee?.FamilyName, employee?.FullName, employee?.Username);
 
         private static string ToClock(TimeSpan time) => time.ToString(@"hh\:mm");
     }

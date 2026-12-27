@@ -6,6 +6,7 @@ using BlazorApp.Api.Features.Chat;
 using BlazorApp.Api.Services.Attendance;
 using BlazorApp.Api.Services.React;
 using BlazorApp.Shared.DTOs;
+using BlazorApp.Shared.Helper;
 using BlazorApp.Shared.Models;
 using SqlSugar;
 using Xunit;
@@ -284,7 +285,7 @@ namespace BlazorApp.Api.Tests
         private async Task<string> ChatNameAsync(string userGuid)
         {
             var user = await _db.Queryable<User>().FirstAsync(item => item.UserGUID == userGuid);
-            return string.IsNullOrWhiteSpace(user.FullName) ? user.Username : user.FullName;
+            return PersonNameFormatter.ChatName(user.Nickname, user.GivenName, user.FamilyName, user.FullName, user.Username);
         }
 
         private ChatPunchCardProbe UseChatPunchCardProbe()

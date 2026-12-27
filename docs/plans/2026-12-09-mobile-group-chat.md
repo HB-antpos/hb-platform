@@ -382,7 +382,7 @@
 | 接口 | 作用 |
 |---|---|
 | `POST api/internal/v1/chat/tokens/verify` | 确认一个登录令牌现在是否有效，返回账号编号、令牌种类、到期时间。走主后台现有的会话检查，不另写一套 |
-| `GET api/internal/v1/chat/directory` | 返回全部启用账号的姓名、分店、4 个群聊权限，以及启用的分店列表 |
+| `GET api/internal/v1/chat/directory` | 返回全部启用账号的显示名（昵称加姓的首字母，没有昵称用名）、分店、4 个群聊权限，以及启用的分店列表 |
 | `GET api/internal/v1/chat/directory/users/{userGuid}` | 单人刷新 |
 | `POST api/internal/v1/chat/push` | 给一批账号发一条「只推送、不进收件箱」的通知 |
 
