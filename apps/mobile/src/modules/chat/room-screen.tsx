@@ -135,7 +135,10 @@ function ChatRoom({ conversationId, targetSeq, onBack }: {
   const router = useRouter();
   const { t } = useAppTranslation(["chat", "common"]);
   const myGuid = useMyGuid();
-  const myName = useAuthStore((state) => state.user?.fullName || state.user?.username) ?? "";
+  // 自己头像上的字和别人看到的一致，所以用群聊里的名字；还没取到时先用登录账号的。
+  const accountName = useAuthStore((state) => state.user?.fullName || state.user?.username) ?? "";
+  const me = useChatMe().data;
+  const myName = me?.displayName || accountName;
   const { detail, messages, pending, loadOlder, loadingOlder, sender, recall } = useChatRoom(conversationId);
   const cache = useChatCache();
   useMarkRoomRead(conversationId, messages.data?.items);
@@ -267,7 +270,6 @@ function ChatRoom({ conversationId, targetSeq, onBack }: {
   const canCallHere =
     useCanCall() && conversation !== undefined && conversation.kind !== "announcement" && conversation.isMember && directBlock === null;
   // 点群里的头像能弹出卡片：能打电话，或者能发消息。公告群里发言的都是总部，店员和店长找不了，就不弹一张点不动的卡片。
-  const me = useChatMe().data;
   const canMessageHere = useCanDirect() && me !== undefined && (conversation?.kind !== "announcement" || canFindAnyone(me));
   const opensPerson = !isDirect && (canCallHere || canMessageHere);
 
