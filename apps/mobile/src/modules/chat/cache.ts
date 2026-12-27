@@ -1,17 +1,23 @@
 // 把实时事件和接口结果写进 react-query 缓存。列表页、聊天页、底部页签都读同一份缓存，所以只在这里改。
 import type { QueryClient } from "@tanstack/react-query";
+import type { LocalHistory } from "./local-history";
 import { applyMyRead, applyNewMessage, applyRecallToList, mergeConversations } from "./conversations";
-import { appendMessage, applyOthersRead, applyRecall, isSameUser, keepLatestPage, type RoomMessages } from "./messages";
+import { appendMessage, applyOthersRead, applyRecall, hasContentOf, isSameUser, keepLatestPage, type RoomMessages } from "./messages";
 import { normalizeConversationEvent, normalizeMessage, normalizeReadEvent, normalizeRecalledEvent } from "./normalize";
 import { removePin } from "./pins";
 import type { ChatEventName } from "./realtime";
 import { chatKeys } from "./routes";
 import type { MessageTranslation, RoomTranslations } from "./translation";
-import type { ChatMessage, ConversationDetail, ConversationSummary, PendingMessage } from "./types";
+import type { ChatMessage, ConversationDetail, ConversationSummary, MessageChanges, PendingMessage } from "./types";
 
 export type ChatCache = ReturnType<typeof createChatCache>;
 
-export function createChatCache(queryClient: QueryClient, userGuid: string) {
+/** history：手机上存着的聊天记录，内存里删掉的、撤回的，那边也要跟着改。 */
+export function createChatCache(
+  queryClient: QueryClient,
+  userGuid: string,
+  history: Pick<LocalHistory, "writer" | "recall" | "forget" | "keepOnly">,
+) {
   const conversationsKey = chatKeys.conversations(userGuid);
   const getConversations = () => queryClient.getQueryData<ConversationSummary[]>(conversationsKey);
   const updateConversations = (change: (current: ConversationSummary[]) => ConversationSummary[]) =>
@@ -41,6 +47,7 @@ export function createChatCache(queryClient: QueryClient, userGuid: string) {
         if (next) queryClient.setQueryData(conversationsKey, next);
         else void refresh(conversationsKey);
       }
+      if (cache.getConversation(message.conversationId)?.isMember) void history.writer(message.conversationId).save([message]);
       const roomKey = chatKeys.messages(userGuid, message.conversationId);
       const room = queryClient.getQueryData<RoomMessages>(roomKey);
       if (!room) return;
@@ -54,6 +61,7 @@ export function createChatCache(queryClient: QueryClient, userGuid: string) {
 
     /** 撤回接口返回的是完整的消息，直接替换；引用过它的消息也一起改。 */
     markRecalled(event: { conversationId: string; seq: number; recalledAt: string; recalledBy: ChatMessage["recalledBy"] }) {
+      history.recall(event.conversationId, [event]);
       updateRoom(event.conversationId, (room) => applyRecall(room, event));
       // 撤回了，译文也不能留着；正在翻的那次回来以后认不上，也就不会再写进来。
       cache.setTranslation(event.conversationId, event.seq, null);
@@ -67,6 +75,13 @@ export function createChatCache(queryClient: QueryClient, userGuid: string) {
       updateConversations((current) => applyRecallToList(current, event));
       // 撤回的正好是 @我 的那条：后面还有没有别的 @我，只有服务端知道。
       if (mentioned) void refresh(conversationsKey);
+    },
+
+    /** 重新连上时补来的撤回：很多是早就知道的，只改内存里还留着原文的。手机上存的由调用方改。 */
+    applyMissedRecalls(changes: MessageChanges["conversations"]) {
+      for (const { conversationId, recalled } of changes) {
+        for (const event of recalled) updateRoom(conversationId, (room) => (hasContentOf(room, event.seq) ? applyRecall(room, event) : room));
+      }
     },
 
     markMyRead(conversationId: string, seq: number) {
@@ -112,6 +127,7 @@ export function createChatCache(queryClient: QueryClient, userGuid: string) {
 
     /** 自己退群、解散群，或者被移出去。 */
     removeConversation(conversationId: string) {
+      history.forget(conversationId);
       updateConversations((current) => current.filter((conversation) => conversation.id !== conversationId));
     },
 
@@ -139,6 +155,7 @@ export function createChatCache(queryClient: QueryClient, userGuid: string) {
 
     /** 刚取回完整的列表：不在里面的会话，说明断网期间被移出或者解散了。 */
     dropUnlisted(listed: readonly ConversationSummary[]) {
+      history.keepOnly(listed.filter((conversation) => conversation.isMember).map((conversation) => conversation.id));
       const kept = new Set(listed.map((conversation) => conversation.id));
       for (const { queryKey } of queryClient.getQueryCache().findAll({ queryKey: chatKeys.all(userGuid) })) {
         const [, , part, conversationId] = queryKey;
@@ -150,6 +167,7 @@ export function createChatCache(queryClient: QueryClient, userGuid: string) {
 
     /** 删除了私聊的记录（在这台或另一台手机上）：本机已经取下来的消息、没发出去的也一起清掉。正开着的会重取，只剩新的。 */
     forgetMessages(conversationId: string) {
+      history.forget(conversationId);
       for (const queryKey of [chatKeys.messages(userGuid, conversationId), chatKeys.history(userGuid, conversationId)]) {
         void queryClient.resetQueries({ queryKey });
       }

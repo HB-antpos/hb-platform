@@ -2,7 +2,7 @@
 //
 // 服务端保证群内序号没有空号，所以列表始终是连续的一段。收到的序号对不上「最后一条 + 1」，就说明中间丢了，
 // 由调用方重新同步，不把断开的消息硬接上去。
-import type { ChatMessage, MessagePage, MessageRecalledEvent, PendingMessage, ReadEvent } from "./types";
+import type { ChatMessage, MessagePage, PendingMessage, ReadEvent, RecalledMessage } from "./types";
 
 export interface RoomMessages {
   /** 按序号从小到大，连续。 */
@@ -23,7 +23,7 @@ const MAX_SYNC_PAGES = 5;
 export const isSameUser = (left: string | null | undefined, right: string | null | undefined) =>
   Boolean(left && right && left.toLowerCase() === right.toLowerCase());
 
-const firstSeq = (items: readonly ChatMessage[]) => items[0]?.seq ?? 0;
+export const firstSeqOf = (items: readonly ChatMessage[]) => items[0]?.seq ?? 0;
 export const lastSeqOf = (items: readonly ChatMessage[]) => items[items.length - 1]?.seq ?? 0;
 
 /** 同一条消息的新旧两份：以新的为准，但撤回不会变回没撤回，已读人数不会变少（事件和接口返回可能先后颠倒）。 */
@@ -33,10 +33,12 @@ function mergeOne(current: ChatMessage, incoming: ChatMessage): ChatMessage {
     current.readCount === null || incoming.readCount === null
       ? incoming.readCount ?? current.readCount
       : Math.max(current.readCount, incoming.readCount);
-  return { ...incoming, readCount };
+  // 引用的那条已经撤回：晚到的旧内容里还带着原文，不能盖回来。
+  const replyTo = current.replyTo?.recalled ? current.replyTo : incoming.replyTo;
+  return { ...incoming, readCount, replyTo };
 }
 
-function mergeItems(current: readonly ChatMessage[], incoming: readonly ChatMessage[]): ChatMessage[] {
+export function mergeItems(current: readonly ChatMessage[], incoming: readonly ChatMessage[]): ChatMessage[] {
   const bySeq = new Map(current.map((message) => [message.seq, message]));
   for (const message of incoming) {
     const existing = bySeq.get(message.seq);
@@ -50,7 +52,7 @@ export function appendMessage(room: RoomMessages, message: ChatMessage): RoomMes
   const last = lastSeqOf(room.items);
   if (message.seq > last + 1) return null;
   // 比已加载的第一条还早：那一段还没翻到，翻到时自然会取。
-  if (message.seq < firstSeq(room.items)) return room;
+  if (message.seq < firstSeqOf(room.items)) return room;
   return { ...room, items: mergeItems(room.items, [message]) };
 }
 
@@ -73,12 +75,12 @@ export function combineRooms(current: RoomMessages | undefined, { visibleFrom, .
   if (!latest?.items.length) return fetched;
   if (!fetched.items.length) return latest;
   const touching =
-    firstSeq(fetched.items) <= lastSeqOf(latest.items) + 1 && firstSeq(latest.items) <= lastSeqOf(fetched.items) + 1;
+    firstSeqOf(fetched.items) <= lastSeqOf(latest.items) + 1 && firstSeqOf(latest.items) <= lastSeqOf(fetched.items) + 1;
   if (!touching) return { ...fetched, countedReads: latest.countedReads };
   return {
     ...latest,
     items: mergeItems(latest.items, fetched.items),
-    hasOlder: firstSeq(latest.items) < firstSeq(fetched.items) ? latest.hasOlder : fetched.hasOlder,
+    hasOlder: firstSeqOf(latest.items) < firstSeqOf(fetched.items) ? latest.hasOlder : fetched.hasOlder,
   };
 }
 
@@ -105,13 +107,13 @@ export async function syncRoomMessages(
   if (current?.items.length) {
     const collected: ChatMessage[] = [];
     const known = recentOnly ? keepLatestPage(current) : current;
-    let afterSeq = firstSeq(known.items) - 1;
+    let afterSeq = firstSeqOf(known.items) - 1;
     const maxPages = current.items.length > MESSAGE_PAGE_SIZE ? MAX_SYNC_PAGES : 1;
     for (let index = 0; index < maxPages; index += 1) {
       const page = await fetchPage({ afterSeq, limit: SYNC_PAGE_SIZE });
       // 序号没有空号：要的是从已有的第一条起，回来的却更靠后（或者什么都没有），说明前面那段已经看不到了。
-      if (index === 0 && firstSeq(page.items) !== afterSeq + 1) {
-        visibleFrom = page.items.length ? firstSeq(page.items) : lastSeqOf(known.items) + 1;
+      if (index === 0 && firstSeqOf(page.items) !== afterSeq + 1) {
+        visibleFrom = page.items.length ? firstSeqOf(page.items) : lastSeqOf(known.items) + 1;
       }
       collected.push(...page.items);
       if (!page.hasMore || page.items.length === 0) {
@@ -137,7 +139,7 @@ export interface RoomWindow extends RoomMessages {
 }
 
 const hasSeq = (items: readonly ChatMessage[], seq: number) =>
-  items.length > 0 && seq >= firstSeq(items) && seq <= lastSeqOf(items);
+  items.length > 0 && seq >= firstSeqOf(items) && seq <= lastSeqOf(items);
 
 /**
  * 已经加载过的一段里有目标：截到目标为止当窗口，不用再取。
@@ -167,13 +169,17 @@ export function appendNewer(current: RoomWindow, page: MessagePage): RoomWindow 
  * 接不上（中间还隔着没加载的）返回 null，由调用方去取。
  */
 export function takeNewerFromLive(live: RoomMessages | null | undefined, afterSeq: number, limit: number): MessagePage | null {
-  if (!live || !live.items.length || firstSeq(live.items) > afterSeq + 1) return null;
+  if (!live || !live.items.length || firstSeqOf(live.items) > afterSeq + 1) return null;
   const newer = live.items.filter((message) => message.seq > afterSeq);
   return { items: newer.slice(0, limit), hasMore: newer.length > limit };
 }
 
+/** 这一段里还留着第几条的原文：它自己，或者引用了它的。 */
+export const hasContentOf = (room: RoomMessages, seq: number) =>
+  room.items.some((message) => (message.seq === seq && !message.recalledAt) || (message.replyTo?.seq === seq && !message.replyTo.recalled));
+
 /** 原消息清空内容；引用过它的消息也不再显示原文。 */
-export function applyRecall<T extends RoomMessages>(room: T, event: Omit<MessageRecalledEvent, "conversationId">): T {
+export function applyRecall<T extends RoomMessages>(room: T, event: RecalledMessage): T {
   return {
     ...room,
     items: room.items.map((message) => {
