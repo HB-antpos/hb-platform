@@ -12,8 +12,9 @@ import { chatApi } from "./client";
 import { useChatConnectionStore } from "./connection-store";
 import { totalUnread } from "./conversations";
 import { isAttachmentGone, retryUnlessAnswered } from "./errors";
-import { lastSeqOf, MESSAGE_PAGE_SIZE, prependOlder, type RoomMessages } from "./messages";
-import { conversationDetailOptions, createRoomLoader, createRoomWarmer, roomMessagesOptions, type RoomLoadingDeps, type RoomWarmer } from "./room-loading";
+import { localHistoryOf } from "./local-history-runtime";
+import { lastSeqOf, type RoomMessages } from "./messages";
+import { conversationDetailOptions, createRoomLoader, createRoomWarmer, loadOlderMessages, roomMessagesOptions, type RoomLoadingDeps, type RoomWarmer } from "./room-loading";
 import { chatKeys } from "./routes";
 import { createChatSender } from "./sender";
 import type { ChatMessage, ConversationSummary, PendingMessage } from "./types";
@@ -35,13 +36,13 @@ export const useMyGuid = () => useAuthStore((state) => state.user?.userGUID) ?? 
 export function useChatCache() {
   const queryClient = useQueryClient();
   const myGuid = useMyGuid();
-  return useMemo(() => createChatCache(queryClient, myGuid), [queryClient, myGuid]);
+  return useMemo(() => createChatCache(queryClient, myGuid, localHistoryOf(myGuid)), [queryClient, myGuid]);
 }
 
 export const useShouldPoll = () => useChatConnectionStore((state) => state.foreground && state.connection === "offline");
 
 /** 几个页面同时用这份列表；靠实时事件更新，所以短时间内再打开不重取。 */
-function useConversationsOptions() {
+export function useConversationsOptions() {
   const myGuid = useMyGuid();
   const cache = useChatCache();
   return {
@@ -99,6 +100,7 @@ function useRoomLoadingDeps(): RoomLoadingDeps {
       api: chatApi,
       myGuid,
       isOffline: () => useChatConnectionStore.getState().connection === "offline",
+      history: localHistoryOf(myGuid),
     }),
     [myGuid, queryClient],
   );
@@ -168,22 +170,16 @@ export function useChatRoom(conversationId: string) {
 
   const [loadingOlder, setLoadingOlder] = useState(false);
   const loadOlder = useCallback(async () => {
-    const room = queryClient.getQueryData<RoomMessages>(messagesKey);
-    if (loadingOlder || !room?.hasOlder || room.items.length === 0) return;
-    const first = room.items[0].seq;
+    if (loadingOlder || !queryClient.getQueryData<RoomMessages>(messagesKey)?.hasOlder) return;
     setLoadingOlder(true);
     try {
-      const page = await chatApi.messages(conversationId, { beforeSeq: first, limit: MESSAGE_PAGE_SIZE });
-      // 请求期间开头变了（离开聊天页时裁短了、断线太久换成了最新一页）：这一页接不上，作废。
-      queryClient.setQueryData<RoomMessages>(messagesKey, (current) =>
-        current?.items[0]?.seq === first ? prependOlder(current, page) : undefined,
-      );
+      await loadOlderMessages(deps, conversationId);
     } catch {
       // 翻历史失败不打断聊天，再往上滑会重试。
     } finally {
       setLoadingOlder(false);
     }
-  }, [conversationId, loadingOlder, messagesKey, queryClient]);
+  }, [conversationId, deps, loadingOlder, messagesKey, queryClient]);
 
   const sender = useMemo(
     () =>

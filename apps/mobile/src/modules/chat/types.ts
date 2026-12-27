@@ -299,6 +299,16 @@ export interface MessageRecalledEvent {
   recalledAt: string;
 }
 
+export type RecalledMessage = Omit<MessageRecalledEvent, "conversationId">;
+
+/** 离开期间，已经存在手机上的消息有哪些变化。 */
+export interface MessageChanges {
+  /** 下次从这一刻起问。 */
+  cursor: string;
+  /** 我现在所在的全部会话；不在里面的，手机上的记录要删掉。 */
+  conversations: { conversationId: string; /** 只看得到这个序号之后的。 */ visibleAfterSeq: number; recalled: RecalledMessage[] }[];
+}
+
 /** 某人读到了新位置：自己发的、序号在 (fromSeq, toSeq] 之间的消息，已读人数各加一。 */
 export interface ReadEvent {
   conversationId: string;

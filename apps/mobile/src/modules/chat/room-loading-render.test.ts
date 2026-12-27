@@ -7,6 +7,7 @@ import React, { act } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { create } from "zustand";
 import { createChatCache } from "./cache";
+import { NO_HISTORY } from "./local-history";
 import { chatKeys } from "./routes";
 import { conversationOf, detailOf, ME, messageOf } from "./test-data";
 import type { ConversationSummary } from "./types";
@@ -30,6 +31,7 @@ test("列表页提前取好：点进去第一帧就有消息，不出现转圈",
   mockModule("expo-router", { useIsFocused: () => useRoute((state) => state.focused) });
   mockModule("expo-crypto", { randomUUID: () => "id" });
   mockModule(require.resolve("../../store/auth-store"), { useAuthStore: create(() => ({ user: { userGUID: ME.userGuid } })) });
+  mockModule(require.resolve("./local-history-runtime"), { localHistoryOf: () => NO_HISTORY });
   mockModule(require.resolve("./availability"), { isChatAvailable: true });
   mockModule(require.resolve("./attachment-files"), { uploadAttachment: async () => "", releaseAttachmentFile: () => undefined });
   const requests: string[] = [];
@@ -109,7 +111,7 @@ test("列表页提前取好：点进去第一帧就有消息，不出现转圈",
     act(async () => { root.render(React.createElement(QueryClientProvider, { client }, React.createElement(List), ...pages)); });
   await showPages(React.createElement(Room, { key: "room", id: "a" }), React.createElement(Info, { key: "info", id: "a" }));
   await wait(DELAY_MS * 2);
-  createChatCache(client, ME.userGuid).removeConversation("a");
+  createChatCache(client, ME.userGuid, NO_HISTORY).removeConversation("a");
   assert.ok(client.getQueryData(chatKeys.detail(ME.userGuid, "a")));
   await showPages();
   assert.equal(client.getQueryData(chatKeys.messages(ME.userGuid, "a")), undefined);
