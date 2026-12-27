@@ -1,6 +1,8 @@
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using BlazorApp.Chat.Conversations;
+using BlazorApp.Chat.Directory;
 using BlazorApp.Chat.Intercom;
 using BlazorApp.Chat.Messages;
 using BlazorApp.Chat.Roster;
@@ -17,6 +19,11 @@ internal static class InternalEndpoints
     public const string KeyHeader = "X-Chat-Internal-Key";
 
     internal sealed record OnShiftChangedRequest(string? UserGuid);
+
+    internal sealed record CanReachRequest(string? UserGuid, string? TargetUserGuid)
+    {
+        public bool IsValid => UserGuid is { Length: > 0 and <= 100 } && TargetUserGuid is { Length: > 0 and <= 100 };
+    }
 
     public static void Map(IEndpointRouteBuilder app)
     {
@@ -50,6 +57,22 @@ internal static class InternalEndpoints
             {
                 await services.GetRequiredService<RosterService>().ApplyAsync(request, ct);
                 return Results.Ok();
+            });
+
+        // 这个人能不能和那个人私聊。主后台用来判断能不能看对方的半身照片，规则只有这里一份。
+        MapPost<CanReachRequest>(
+            app,
+            "/internal/can-reach",
+            request => request.IsValid,
+            async (request, services, ct) =>
+            {
+                var user = await services.GetRequiredService<ChatUserProvider>().GetActiveUserAsync(request.UserGuid!, ct);
+                // 是否开放私聊平时由登录校验补上，这里没有经过登录，自己补。
+                var scope = user == null ? null : services.GetRequiredService<IOptions<ChatOptions>>().Value.Direct.ScopeFor(user);
+                var allowed = scope != null
+                    && await services.GetRequiredService<DirectService>()
+                        .CanReachAsync(user! with { DirectScope = scope }, request.TargetUserGuid!, ct);
+                return Results.Ok(new { allowed });
             });
     }
 
