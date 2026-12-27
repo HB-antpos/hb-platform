@@ -853,7 +853,7 @@ namespace BlazorApp.Api.Services
             }
             if (allowLegacyImageUrls)
             {
-                profile.AvatarUrl = Normalize(dto.AvatarUrl);
+                // 头像不能手填链接：只能由本人上传，请求里的 AvatarUrl 一律忽略，原来的保持不变。
                 if (string.IsNullOrWhiteSpace(profile.IdentityPhotoObjectKey))
                 {
                     // 历史记录仍允许管理端维护 URL；托管私有图只能通过专用媒体接口更改。

@@ -65,6 +65,9 @@ namespace BlazorApp.Shared.Constants
             // 数据范围随身份走：管理员全部分店，店长只限自己管理的分店；不含本人，不含管理员 / 店长 / 仓库经理。
             public const string ViewManagedStore = "EmployeeProfiles.ViewManagedStore";
             public const string EditManagedStore = "EmployeeProfiles.EditManagedStore";
+
+            // 审核员工提交的真实头像。管理员审全部；店长只审自己管理的分店里的普通员工，店长和管理员的由管理员审，谁都不能审自己。
+            public const string ReviewAvatarManagedStore = "EmployeeProfiles.ReviewAvatarManagedStore";
         }
 
         public static class Roles

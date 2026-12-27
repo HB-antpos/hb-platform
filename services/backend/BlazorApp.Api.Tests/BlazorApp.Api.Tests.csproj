@@ -148,6 +148,8 @@
     <Compile Include="PosMessageAckNotifierTests.cs" />
     <Compile Include="PosMessageServiceTests.cs" />
     <Compile Include="MailServiceTests.cs" />
+    <Compile Include="EmployeeAvatarServiceTests.cs" />
+    <Compile Include="EmployeeAvatarPhotoInspectorTests.cs" />
     <Compile Include="MailTranslationServiceTests.cs" />
     <Compile Include="MailTranslationTrialTests.cs" />
     <Compile Include="PosSettingsServiceTests.cs" />

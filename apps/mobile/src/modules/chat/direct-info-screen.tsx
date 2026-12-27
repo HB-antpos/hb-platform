@@ -1,8 +1,12 @@
 // 私聊信息：对方是谁、免打扰、置顶聊天、不接收对方的消息、谁能看到这里的内容、删除自己这边的记录。
-import { Alert, ScrollView, StyleSheet, Switch, Text, View } from "react-native";
+import { useState } from "react";
+import { Alert, Pressable, ScrollView, StyleSheet, Switch, Text, View } from "react-native";
 import { useRouter, type Href } from "expo-router";
 import { MaterialCommunityIcons } from "@expo/vector-icons";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { ImagePreviewModal } from "@/components/ui/ImagePreviewModal";
+import { employeeAvatarApi } from "@/modules/employee-avatar/api";
+import { useAvatarUrl } from "@/modules/employee-avatar/avatar-photo";
 import { useAppTranslation } from "@/shared/i18n/use-app-translation";
 import { HB_COLORS, HB_RADIUS, HB_SPACING } from "@/shared/theme/tokens";
 import { chatApi } from "./client";
@@ -31,6 +35,16 @@ function DirectInfo({ detail: { conversation, direct } }: { detail: Conversation
   const name = titleOf(t, conversation);
   const stores = peer ? describeStores(t, peer) : "";
   const canTranslate = useCanTranslate();
+  // 有照片的头像点开看半身大图；大图地址十分钟过期，每次点都重新取。
+  const hasPhoto = useAvatarUrl(peer?.userGuid) !== null;
+  const [photo, setPhoto] = useState<string | null>(null);
+  const openPhoto = () =>
+    void run(async () => {
+      const url = peer && (await employeeAvatarApi.getPhotoUrl(peer.userGuid));
+      // 刚好撤下或过期了：按失败提示，不静默没反应。
+      if (!url) throw new Error("Photo is no longer available.");
+      setPhoto(url);
+    });
 
   const confirmDelete = () =>
     Alert.alert(t("direct.info.deleteTitle", { name }), t("direct.info.deleteHint", { name }), [
@@ -52,7 +66,9 @@ function DirectInfo({ detail: { conversation, direct } }: { detail: Conversation
     <>
       <ScrollView contentContainerStyle={[styles.content, { paddingBottom: Math.max(insets.bottom, HB_SPACING.lg) }]}>
         <View style={[styles.card, styles.person]}>
-          <ConversationAvatar conversation={conversation} />
+          <Pressable accessibilityRole="imagebutton" accessibilityLabel={t("direct.info.openPhoto", { name })} disabled={!hasPhoto || busy} onPress={openPhoto}>
+            <ConversationAvatar conversation={conversation} />
+          </Pressable>
           <View style={styles.grow}>
             <View style={styles.nameLine}>
               <Text style={styles.name} numberOfLines={2}>{name}</Text>
@@ -93,6 +109,7 @@ function DirectInfo({ detail: { conversation, direct } }: { detail: Conversation
         <DangerButton label={t("direct.info.delete")} disabled={busy} onPress={confirmDelete} />
         <Text style={[styles.hint, styles.kept]}>{t("direct.info.kept")}</Text>
       </ScrollView>
+      {photo ? <ImagePreviewModal uri={photo} title={name} subtitle={stores} onClose={() => setPhoto(null)} /> : null}
       {toast}
     </>
   );

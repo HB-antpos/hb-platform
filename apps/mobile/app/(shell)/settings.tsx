@@ -83,6 +83,7 @@ import {
   resolveRoleTag,
   resolveRuntimeVersionLabel,
 } from "@/modules/settings/settings-summary";
+import { AvatarReminderCard } from "@/modules/employee-avatar/reminder-card";
 import { IdentityCard, SectionBlock, SettingsRow, StatusDotLabel, SummaryPill, ValueRow } from "@/modules/settings/ui";
 import { HoldTimeSlider } from "@/modules/floating-language/HoldTimeSlider";
 import { AddAccountView, useAccountSwitchActions, useAccountSwitchStore } from "@/modules/account-switch";
@@ -1415,12 +1416,15 @@ export default function Settings() {
             </Text>
           </View>
 
+          {identityKind === "account" && showProfileAction ? <AvatarReminderCard /> : null}
+
           {/* 名片：账号名片（含个人码二维码）/ 设备名片 / 未登录。个人码直接在首屏，点开仍是原来的弹层（放大、刷新、打印）。 */}
           <View testID="settings-group-account">
             {identityKind === "account" ? (
               <IdentityCard
                 testID="settings-identity"
                 initial={resolveAvatarInitial(identityName)}
+                avatarUserGuid={user?.userGUID}
                 name={identityName}
                 roleLabel={roleTag?.label}
                 roleExtra={roleTag?.extra}

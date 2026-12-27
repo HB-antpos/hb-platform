@@ -68,6 +68,8 @@ async function run() {
   });
   mockModule("react-native-safe-area-context", { SafeAreaView: host("SafeAreaView") });
   mockModule("@expo/vector-icons", { MaterialCommunityIcons: Object.assign(host("VectorIcon"), { glyphMap: {} }) });
+  // 头像照片要登录信息和接口，这里只看字母头像那一层。
+  mockModule(require.resolve("../employee-avatar/avatar-photo"), { AvatarPhoto: () => null });
   mockModule(require.resolve("../../shared/i18n/use-app-translation"), {
     useAppTranslation: (namespaces: string | string[]) => ({ t: translator(namespaces), language: "zh" }),
   });

@@ -1,6 +1,8 @@
 using BlazorApp.Api.Data;
+using BlazorApp.Api.Features.EmployeeAvatars;
 using BlazorApp.Shared.DTOs;
 using BlazorApp.Shared.Models;
+using Microsoft.Extensions.Options;
 
 namespace BlazorApp.Api.Services
 {
@@ -11,13 +13,15 @@ namespace BlazorApp.Api.Services
         private readonly TencentCloudUploadService _uploadService;
         private readonly ILogger<EmployeeProfileMediaService> _logger;
         private readonly EmployeeProfileSensitiveChangeService? _sensitiveChangeService;
+        private readonly IOptionsMonitor<EmployeeAvatarOptions>? _avatarOptions;
 
         public EmployeeProfileMediaService(
             SqlSugarContext context,
             ICurrentUserService currentUser,
             TencentCloudUploadService uploadService,
             ILogger<EmployeeProfileMediaService> logger,
-            EmployeeProfileSensitiveChangeService? sensitiveChangeService = null
+            EmployeeProfileSensitiveChangeService? sensitiveChangeService = null,
+            IOptionsMonitor<EmployeeAvatarOptions>? avatarOptions = null
         )
         {
             _context = context;
@@ -25,6 +29,7 @@ namespace BlazorApp.Api.Services
             _uploadService = uploadService;
             _logger = logger;
             _sensitiveChangeService = sensitiveChangeService;
+            _avatarOptions = avatarOptions;
         }
 
         public async Task<ApiResponse<DirectUploadSignature>> CreateUploadSignatureAsync(
@@ -43,6 +48,18 @@ namespace BlazorApp.Api.Services
                 return ApiResponse<DirectUploadSignature>.Error(
                     "仅支持不超过 5 MiB 的 JPEG、PNG 或 WebP 图片",
                     "INVALID_EMPLOYEE_IMAGE"
+                );
+            }
+
+            // 已经要求真实头像的账号不能再走这条旧路：它不检查、不审核，传完直接生效，还能从相册选。
+            if (kind == "avatar"
+                && _avatarOptions?.CurrentValue is { Enabled: true } avatarOptions
+                && await EmployeeAvatarScope.RequiredUsers(_context.Db, avatarOptions)
+                    .AnyAsync(user => user.UserGUID == userGuid))
+            {
+                return ApiResponse<DirectUploadSignature>.Error(
+                    "头像改为在新版 App 里现场拍摄，请退出 App 重新打开完成更新",
+                    "AVATAR_CAPTURE_REQUIRED"
                 );
             }
 

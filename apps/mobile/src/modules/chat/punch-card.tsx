@@ -21,7 +21,7 @@ export function PunchCardView({ card, joined }: { card: PunchCardText; joined: b
   return (
     <View style={[punchCardFrame.row, joined && punchCardFrame.rowJoined]}>
       <View style={punchCardFrame.card} accessible accessibilityLabel={[card.name, card.action, card.value, card.detail].filter(Boolean).join(", ")}>
-        <PersonAvatar muted userGuid="" name={card.name} />
+        <PersonAvatar muted userGuid={card.userGuid} name={card.name} />
         <View style={styles.texts}>
           <View style={styles.nameLine}>
             <Text style={styles.name} numberOfLines={1} maxFontSizeMultiplier={1.3}>{card.name}</Text>

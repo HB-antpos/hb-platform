@@ -59,6 +59,7 @@ const pages = [
     sources: [
       'src/pages/System/EmployeeProfiles/index.tsx',
       'src/pages/System/EmployeeProfiles/ManagedEmployeeProfileEditor.tsx',
+      'src/pages/System/EmployeeProfiles/AvatarReviewPanel.tsx',
     ],
     messages: {
       zh: 'src/pages/System/EmployeeProfiles/employeeProfilesMessages.zh.json',

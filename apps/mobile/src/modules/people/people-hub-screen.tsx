@@ -18,6 +18,7 @@ import { AdminUserList } from "@/modules/identity-admin/users-screen";
 import { PermissionsList } from "@/modules/identity-admin/permissions-screen";
 import { RolesList } from "@/modules/identity-admin/roles-screen";
 import { useIdentitySession } from "@/modules/identity-admin/user-hooks";
+import { AvatarReviewStrip, useAvatarReviewCounts } from "@/modules/employee-avatar/review-strip";
 import { StoreStaffList } from "@/modules/users/store-staff-list";
 import { ManagedProfileList } from "./profiles/managed-profile-list";
 import { useAppTranslation } from "@/shared/i18n/use-app-translation";
@@ -90,13 +91,23 @@ function PeopleHubContent() {
     else router.replace("/(shell)/workbench");
   }, [router]);
 
-  const tabBar = shouldShowHubTabBar(tabs) ? (
+  const avatarCounts = useAvatarReviewCounts();
+  const segments = shouldShowHubTabBar(tabs) ? (
     <SegmentTabs
       items={tabs.map((key) => ({ key, label: t(`people:hub.tabs.${key}`) }))}
       value={activeTab}
       onChange={selectTab}
     />
   ) : null;
+  // 有头像要审、或有人还缺头像时，页签下面多一条入口；没有审核权限的人看不到。
+  const tabBar = avatarCounts ? (
+    <>
+      {segments}
+      <AvatarReviewStrip counts={avatarCounts} />
+    </>
+  ) : (
+    segments
+  );
   const chrome: PeopleHubChrome = { tabBar, onBack: goBack };
 
   if (!tabs.length) {

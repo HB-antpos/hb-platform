@@ -115,7 +115,7 @@ export function OvertimeShiftPickerContent({
       {visible.map((shift) => (
         <Pressable key={shift.scheduleGuid} accessibilityRole="button" onPress={() => onOpenShift(shift)}>
           <LeaveCard style={styles.shift}>
-            <PersonAvatar name={shift.userName} />
+            <PersonAvatar userGuid={shift.userGuid} name={shift.userName} />
             <View style={styles.shiftBody}>
               <Text variant="titleMedium" style={styles.name} numberOfLines={1}>{shift.userName ?? shift.userGuid}</Text>
               <Text variant="bodySmall" style={styles.muted}>

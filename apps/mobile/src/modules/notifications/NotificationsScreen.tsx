@@ -90,6 +90,7 @@ function NotificationsContent({ onBack }: { onBack: () => void }) {
     else if (target.routeName === "device-agent-detail") router.push(buildDeviceAgentDetailHref(target.params.deviceId, target.params.tab) as Href);
     else if (target.routeName === "pos-message-detail") router.push(buildPosMessageDetailHref(target.params.messageId) as Href);
     else if (target.routeName === "pos-messages-list") router.push(POS_MESSAGES_ROUTES.home as Href);
+    else if (target.routeName === "employee-avatar") router.push(target.params.href as Href);
     else router.push(buildDeviceAgentListHref(target.params.filter) as Href);
   };
 

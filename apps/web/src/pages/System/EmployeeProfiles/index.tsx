@@ -39,6 +39,7 @@ import {
   getManagedEmployeeProfiles,
   saveAdminEmployeeProfile,
 } from '../../../services/employeeProfileService'
+import { getAvatarReviewSummary, getAvatarThumbnails } from '../../../services/employeeAvatarService'
 import { useAuthStore } from '../../../store/auth'
 import type {
   EmployeeEmploymentType,
@@ -53,6 +54,7 @@ import {
   runLatestGuardedRequest,
 } from '../../../utils/latestRequestGuard'
 import ManagedEmployeeProfileEditor from './ManagedEmployeeProfileEditor'
+import AvatarReviewPanel from './AvatarReviewPanel'
 import SensitiveChangeReviewPanel from './SensitiveChangeReviewPanel'
 import MinorEmploymentReviewPage from '../MinorEmploymentReview'
 import MinorGuardianLinkPanel from './MinorGuardianLinkPanel'
@@ -91,7 +93,6 @@ interface EmployeeProfileFormValues {
   hireDate?: Dayjs | null
   gender?: EmployeeProfileGender
   employmentType?: EmployeeEmploymentType
-  avatarUrl?: string
   identityId?: string
   identityType?: string
   identityPhotoUrl?: string
@@ -114,7 +115,6 @@ const PROFILE_FORM_FIELDS = [
   'employmentType',
   'gender',
   'address',
-  'avatarUrl',
   'bankBsb',
   'bankAccountNumber',
   'superannuationCompanyName',
@@ -187,7 +187,6 @@ function mapProfileToFormValues(profile: EmployeeProfileDetailDto): EmployeeProf
     hireDate: profile.hireDate ? dayjs(profile.hireDate) : null,
     gender: profile.gender,
     employmentType: profile.employmentType,
-    avatarUrl: profile.avatarUrl,
     identityId: profile.identityId,
     identityType: profile.identityType,
     identityPhotoUrl: profile.identityPhotoUrl,
@@ -230,6 +229,9 @@ export default function SystemEmployeeProfilesPage() {
   const [editLoading, setEditLoading] = useState(false)
   const [editingProfile, setEditingProfile] = useState<EmployeeProfileDetailDto | null>(null)
   const [pendingCount, setPendingCount] = useState(0)
+  const [avatarPendingCount, setAvatarPendingCount] = useState(0)
+  // 审核通过的小头像，键是小写的用户编号；没有照片、功能没开放时照旧显示字母。
+  const [avatarUrls, setAvatarUrls] = useState<Record<string, string>>({})
   // 「未成年用工合规」页签红点（未发送 / 链接过期 / 退回修改的人数）与「待审核」子页签（受控，供「去审核」跳转）。
   const [minorNeedsActionCount, setMinorNeedsActionCount] = useState(0)
   const [pendingSubTab, setPendingSubTab] = useState('sensitive')
@@ -242,7 +244,6 @@ export default function SystemEmployeeProfilesPage() {
   // 点击导航触发的程序化滚动期间暂停滚动联动：内容较短时只能滚到底，否则「滚到底选最后一项」会抢走刚点的高亮。
   const jumpLockUntilRef = useRef(0)
 
-  const avatarUrl = Form.useWatch('avatarUrl', form)
   const identityPhotoUrl = Form.useWatch('identityPhotoUrl', form)
 
   const employmentTypeOptions = useMemo(
@@ -336,6 +337,41 @@ export default function SystemEmployeeProfilesPage() {
     }
   }
 
+  // 按用户编号取：行键优先用档案编号，和头像对不上。
+  const avatarUrlOf = (profile: { userGUID?: string }) => avatarUrls[profile.userGUID?.toLowerCase() ?? '']
+
+  const loadAvatarPendingCount = async () => {
+    if (!canEditProfiles) {
+      return
+    }
+    try {
+      const summary = await getAvatarReviewSummary()
+      if (mountedRef.current) {
+        setAvatarPendingCount(summary.pendingCount)
+      }
+    } catch {
+      // 红点只是辅助信息，失败不打扰主页面。
+    }
+  }
+
+  useEffect(() => {
+    let cancelled = false
+    const userGuids = data.flatMap((item) => item.userGUID ?? [])
+    if (userGuids.length > 0) {
+      getAvatarThumbnails(userGuids)
+        .then((urls) => {
+          if (!cancelled) {
+            setAvatarUrls(urls)
+          }
+        })
+        // 取不到就显示字母，不打扰主页面。
+        .catch(() => undefined)
+    }
+    return () => {
+      cancelled = true
+    }
+  }, [data])
+
   // 页签内容懒渲染，红点数字要在进入页签前就有：挂载时单独取一次（与「待审核」同一门禁）。
   const loadMinorNeedsActionCount = async () => {
     if (!canEditProfiles) {
@@ -354,6 +390,7 @@ export default function SystemEmployeeProfilesPage() {
   useEffect(() => {
     void loadData({ page: 1, pageSize })
     void loadPendingCount()
+    void loadAvatarPendingCount()
     void loadMinorNeedsActionCount()
     // 筛选下拉由后端按调用者范围裁剪（店长只有管理分店，且不含上级角色）。
     void getManagedEmployeeProfileFilterOptions()
@@ -506,7 +543,6 @@ export default function SystemEmployeeProfilesPage() {
         ...hireDatePatch(values.hireDate, initialFormValuesRef.current?.hireDate),
         gender: values.gender,
         employmentType: values.employmentType,
-        avatarUrl: values.avatarUrl?.trim() || undefined,
         identityId: values.identityId?.trim() || undefined,
         identityType: values.identityType?.trim() || undefined,
         identityPhotoUrl: values.identityPhotoUrl?.trim() || undefined,
@@ -587,7 +623,7 @@ export default function SystemEmployeeProfilesPage() {
         const tone = getAvatarTone(getProfileKey(record) || displayName)
         return (
           <div className="sys-emp-who">
-            <Avatar size={34} src={record.avatarUrl || undefined} style={{ ...tone, flex: 'none', fontWeight: 600 }}>
+            <Avatar size={34} src={avatarUrlOf(record)} style={{ ...tone, flex: 'none', fontWeight: 600 }}>
               {getProfileInitials(record.displayName, record.username)}
             </Avatar>
             <div className="sys-emp-who-text">
@@ -756,8 +792,6 @@ export default function SystemEmployeeProfilesPage() {
     ? editingProfile.displayName || editingProfile.username || editingProfile.userGUID || editingProfile.id || ''
     : ''
   const editingIdentifier = editingProfile ? editingProfile.userGUID || editingProfile.userId || editingProfile.id || '' : ''
-  // 头像随「头像链接」输入实时预览；尚未触碰表单时用详情里的已保存值。
-  const headerAvatarUrl = avatarUrl !== undefined ? avatarUrl : editingProfile?.avatarUrl
   const sectionTitles: Record<SectionKey, string> = {
     basic: t('system.employeeProfiles.drawer.nav.basic'),
     bankSuper: t('system.employeeProfiles.drawer.nav.bankSuper'),
@@ -777,7 +811,10 @@ export default function SystemEmployeeProfilesPage() {
       subtitle={hasLoaded ? t('system.employeeProfiles.totalCount', { count: total }) : undefined}
       extra={
         canEditProfiles && pendingCount > 0 ? (
-          <Button className="sys-emp-pending-entry" icon={<LockOutlined />} onClick={() => setActiveTab('pending')}>
+          <Button className="sys-emp-pending-entry" icon={<LockOutlined />} onClick={() => {
+            setPendingSubTab('sensitive')
+            setActiveTab('pending')
+          }}>
             {t('system.employeeProfiles.pendingEntry', { count: pendingCount })}
             <ArrowRightOutlined />
           </Button>
@@ -909,7 +946,7 @@ export default function SystemEmployeeProfilesPage() {
               label: (
                 <Space size={6}>
                   {t('system.employeeProfiles.tabs.pending')}
-                  <Badge count={pendingCount} overflowCount={99} />
+                  <Badge count={pendingCount + avatarPendingCount} overflowCount={99} />
                 </Space>
               ),
               children: <Tabs
@@ -918,6 +955,16 @@ export default function SystemEmployeeProfilesPage() {
                 items={[
                   { key: 'sensitive', label: '敏感资料变更', children: <SensitiveChangeReviewPanel refreshPendingCount={loadPendingCount} /> },
                   { key: 'minor-employment', label: '未成年用工合规', children: <MinorEmploymentReviewPage /> },
+                  {
+                    key: 'avatar',
+                    label: (
+                      <Space size={6}>
+                        {t('system.employeeProfiles.avatar.tab')}
+                        <Badge count={avatarPendingCount} overflowCount={99} />
+                      </Space>
+                    ),
+                    children: <AvatarReviewPanel onPendingCountChange={setAvatarPendingCount} />,
+                  },
                 ]}
               />,
             }] : []),
@@ -937,7 +984,7 @@ export default function SystemEmployeeProfilesPage() {
             <div className="sys-emp-drawer-head">
               <Avatar
                 size={46}
-                src={managedEditingUser.avatarUrl || undefined}
+                src={avatarUrlOf(managedEditingUser)}
                 style={{ ...getAvatarTone(getProfileKey(managedEditingUser)), flex: 'none', fontWeight: 600 }}
               >
                 {getProfileInitials(managedEditingUser.displayName, managedEditingUser.username)}
@@ -983,7 +1030,7 @@ export default function SystemEmployeeProfilesPage() {
             <div className="sys-emp-drawer-head">
               <Avatar
                 size={46}
-                src={headerAvatarUrl || undefined}
+                src={avatarUrlOf(editingProfile)}
                 style={{ ...getAvatarTone(editingIdentifier || editingDisplayName), flex: 'none', fontWeight: 600 }}
               >
                 {getProfileInitials(editingProfile.displayName, editingProfile.username)}
@@ -1084,9 +1131,6 @@ export default function SystemEmployeeProfilesPage() {
                   </Form.Item>
                   <Form.Item className="sys-emp-span-all" name="address" label={t('system.employeeProfiles.address')}>
                     <Input.TextArea autoSize={{ minRows: 2, maxRows: 4 }} placeholder={t('system.employeeProfiles.placeholders.address')} />
-                  </Form.Item>
-                  <Form.Item className="sys-emp-span-all" name="avatarUrl" label={t('system.employeeProfiles.avatarUrl')}>
-                    <Input placeholder={t('system.employeeProfiles.placeholders.avatarUrl')} />
                   </Form.Item>
                 </div>
               </section>

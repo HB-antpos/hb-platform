@@ -8,6 +8,7 @@ import type { ChatMessage } from "./types";
 export type PunchTone = "onTime" | "late" | "veryLate" | "neutral" | "missing" | "meal";
 
 export interface PunchCardText {
+  userGuid: string;
   name: string;
   /** 上班 / 下班，跟在名字后面；未打卡和用餐没有。 */
   action: string | null;
@@ -27,7 +28,8 @@ export function describePunchCard(t: ChatTranslate, message: ChatMessage): Punch
     const value = message.payload?.[name];
     return typeof value === "string" ? value : "";
   };
-  const name = (message.payload?.person as { displayName?: string } | null | undefined)?.displayName || t("unknownPerson");
+  const person = message.payload?.person as { userGuid?: string; displayName?: string } | null | undefined;
+  const who = { userGuid: person?.userGuid ?? "", name: person?.displayName || t("unknownPerson") };
   const [time, endTime, start, end] = ["time", "endTime", "rosterStart", "rosterEnd"].map(field);
   const roster = start && end ? t("punch.roster", { start, end }) : null;
   switch (field("event")) {
@@ -35,14 +37,14 @@ export function describePunchCard(t: ChatTranslate, message: ChatMessage): Punch
     case "clock_out": {
       const tone = TONES[field("tone")];
       const action = field("event") === "clock_in" ? t("punch.clockIn") : t("punch.clockOut");
-      return tone && time ? { name, action, detail: roster, value: time, isTime: true, tone } : null;
+      return tone && time ? { ...who, action, detail: roster, value: time, isTime: true, tone } : null;
     }
     case "not_clocked_in":
-      return { name, action: null, detail: roster, value: t("punch.notClockedIn"), isTime: false, tone: "missing" };
+      return { ...who, action: null, detail: roster, value: t("punch.notClockedIn"), isTime: false, tone: "missing" };
     case "meal_started":
-      return { name, action: null, detail: t("punch.mealFrom", { time }), value: t("punch.onMeal"), isTime: false, tone: "meal" };
+      return { ...who, action: null, detail: t("punch.mealFrom", { time }), value: t("punch.onMeal"), isTime: false, tone: "meal" };
     case "meal_ended":
-      return { name, action: null, detail: `${time}–${endTime}`, value: t("punch.mealEnded"), isTime: false, tone: "neutral" };
+      return { ...who, action: null, detail: `${time}–${endTime}`, value: t("punch.mealEnded"), isTime: false, tone: "neutral" };
     default:
       return null;
   }

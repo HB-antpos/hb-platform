@@ -39,6 +39,9 @@ assert.deepEqual(resolvePushTarget("  face.unwelcome-hit  ", {}), { kind: "face-
 for (const type of ["approval.submitted", "approval.decided", "store.price_updates", "container.new_products", "system.test", "unknown.type"]) {
   assert.deepEqual(resolvePushTarget(type, { notificationId: "n1", type }), INBOX, `${type} 落到收件箱`);
 }
+// 员工头像：锁屏推送的 data 里没有照片编号，待审去列表，结果去个人信息页
+assert.deepEqual(resolvePushTarget("approval.avatar-submitted", { notificationId: "n1" }), { kind: "employee-avatar", href: "/(shell)/employee-avatar-review" });
+assert.deepEqual(resolvePushTarget("approval.avatar-decided", {}), { kind: "employee-avatar", href: "/(shell)/employee-profile" });
 // 前缀只认 "face."：不是 face 开头 / 只是包含 face 的类型不进合并页
 assert.deepEqual(resolvePushTarget("interface.changed", {}), INBOX);
 assert.deepEqual(resolvePushTarget("faces.x", {}), INBOX);

@@ -17,6 +17,7 @@ export interface PunchCell {
 }
 
 export interface PunchDayText {
+  userGuid: string;
   name: string;
   /** 一个班一段，最少一段。 */
   shifts: { roster: string; clockIn: PunchCell; clockOut: PunchCell }[];
@@ -133,8 +134,10 @@ export function describePunchDay(t: ChatTranslate, message: ChatMessage, now: nu
       return left && segment.in ? [range("punch.away", left, segment.in)] : [];
     }),
   );
+  const person = message.payload?.person as { userGuid?: string; displayName?: string } | null | undefined;
   return {
-    name: (message.payload?.person as { displayName?: string } | null | undefined)?.displayName || t("unknownPerson"),
+    userGuid: person?.userGuid ?? "",
+    name: person?.displayName || t("unknownPerson"),
     shifts,
     extras: [...away, ...day.meals.flatMap((meal) => (meal.end ? [range("punch.meal", meal.start, meal.end)] : []))],
     changesAt: changes.length > 0 ? Math.min(...changes) : null,
