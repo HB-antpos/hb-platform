@@ -1,6 +1,6 @@
 // 群聊页面用的数据和操作。列表、聊天页和底部页签读同一份缓存；实时事件写缓存在 session.ts。
 import * as Crypto from "expo-crypto";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useIsFocused } from "expo-router";
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useAuthStore } from "@/store/auth-store";
@@ -11,19 +11,16 @@ import { createChatCache } from "./cache";
 import { chatApi } from "./client";
 import { useChatConnectionStore } from "./connection-store";
 import { totalUnread } from "./conversations";
-import { ChatError, isAttachmentGone } from "./errors";
-import { combineRooms, lastSeqOf, MESSAGE_PAGE_SIZE, prependOlder, syncRoomMessages, type RoomMessages } from "./messages";
+import { isAttachmentGone, retryUnlessAnswered } from "./errors";
+import { lastSeqOf, MESSAGE_PAGE_SIZE, prependOlder, type RoomMessages } from "./messages";
+import { conversationDetailOptions, createRoomLoader, createRoomWarmer, roomMessagesOptions, type RoomLoadingDeps, type RoomWarmer } from "./room-loading";
 import { chatKeys } from "./routes";
 import { createChatSender } from "./sender";
-import type { ChatMessage, PendingMessage } from "./types";
+import type { ChatMessage, ConversationSummary, PendingMessage } from "./types";
 
 /** 没连上实时通道时退回轮询：列表 30 秒、正在看的群 5 秒。 */
 const LIST_POLL_MS = 30_000;
 const ROOM_POLL_MS = 5_000;
-
-/** 服务端已经明确回答的错误（没权限、群不存在）不用再试。 */
-export const retryUnlessAnswered = (count: number, error: unknown) =>
-  count < 1 && !(error instanceof ChatError && error.status !== null && error.status < 500);
 
 export function useChatAccess(): boolean {
   const isAuthenticated = useAuthStore((state) => state.isAuthenticated);
@@ -50,8 +47,12 @@ function useConversationsOptions() {
   return {
     queryKey: chatKeys.conversations(myGuid),
     enabled: Boolean(myGuid),
-    queryFn: async ({ signal }: { signal: AbortSignal }) =>
-      cache.mergeFetchedConversations(await chatApi.conversations("", signal)),
+    queryFn: async ({ signal }: { signal: AbortSignal }) => {
+      const fetched = await chatApi.conversations("", signal);
+      // 断网期间被移出、解散的群收不到通知，靠这里把留在内存里的消息清掉。
+      cache.dropUnlisted(fetched);
+      return cache.mergeFetchedConversations(fetched);
+    },
     retry: retryUnlessAnswered,
     staleTime: 30_000,
   };
@@ -89,28 +90,69 @@ export function useConversationSearch(keyword: string, includeOthers: boolean) {
   });
 }
 
+function useRoomLoadingDeps(): RoomLoadingDeps {
+  const queryClient = useQueryClient();
+  const myGuid = useMyGuid();
+  return useMemo(
+    () => ({
+      queryClient,
+      api: chatApi,
+      myGuid,
+      isOffline: () => useChatConnectionStore.getState().connection === "offline",
+    }),
+    [myGuid, queryClient],
+  );
+}
+
+/**
+ * 列表页开着、App 在前台时，把前几个会话的消息提前取好，点进去就不用等网络。
+ * 返回的函数在手指按到某一行时调用：还没取好的马上先取这一个。
+ */
+export function useWarmRooms(conversations: readonly ConversationSummary[] | undefined) {
+  const deps = useRoomLoadingDeps();
+  const cache = useChatCache();
+  const focused = useIsFocused();
+  const foreground = useChatConnectionStore((state) => state.foreground);
+  const active = focused && foreground && Boolean(deps.myGuid);
+  const warmer = useRef<RoomWarmer | null>(null);
+
+  useEffect(() => {
+    if (!active) return undefined;
+    const { queryClient, myGuid } = deps;
+    const current = createRoomWarmer({
+      loadedSeq: (id) => {
+        const room = queryClient.getQueryData<RoomMessages>(chatKeys.messages(myGuid, id));
+        return room ? lastSeqOf(room.items) : null;
+      },
+      load: createRoomLoader({ ...deps, cache, isCurrent: () => useAuthStore.getState().user?.userGUID === myGuid }),
+    });
+    warmer.current = current;
+    return () => {
+      current.stop();
+      warmer.current = null;
+    };
+  }, [active, cache, deps]);
+  // 要放在上面那段后面：回到列表页时先建好，再把现在的列表交给它。
+  useEffect(() => {
+    if (conversations) warmer.current?.update(conversations);
+  }, [active, cache, conversations, deps]);
+
+  return useCallback((conversation: ConversationSummary) => warmer.current?.press(conversation), []);
+}
+
 export function useChatRoom(conversationId: string) {
   const queryClient = useQueryClient();
   const myGuid = useMyGuid();
   const cache = useChatCache();
+  const deps = useRoomLoadingDeps();
   const shouldPoll = useShouldPoll();
   const messagesKey = useMemo(() => chatKeys.messages(myGuid, conversationId), [myGuid, conversationId]);
 
   const detail = useConversationDetail(conversationId);
 
   const messages = useQuery({
-    queryKey: messagesKey,
+    ...roomMessagesOptions(deps, conversationId),
     enabled: Boolean(myGuid),
-    queryFn: async ({ signal }) => {
-      const latest = () => queryClient.getQueryData<RoomMessages>(messagesKey);
-      // 连不上实时通道时每 5 秒取一次，只核对最近一页；重新连上时会再完整核对一遍（session.ts）。
-      const recentOnly = useChatConnectionStore.getState().connection === "offline";
-      const fetched = await syncRoomMessages((query) => chatApi.messages(conversationId, query, signal), latest(), recentOnly);
-      return combineRooms(latest(), fetched);
-    },
-    retry: retryUnlessAnswered,
-    // 全 App 默认 5 分钟内不重取；聊天页每次打开都要核对一遍。
-    staleTime: 0,
     refetchInterval: shouldPoll ? ROOM_POLL_MS : false,
   });
   // 要放在上面的 useQuery 后面：离开时按先后顺序清理，轮到这里时本页已经不算「还开着」。
@@ -250,13 +292,11 @@ export function useDirectoryStores() {
 /** 群信息；和聊天页读同一份缓存。 */
 export function useConversationDetail(conversationId: string) {
   const myGuid = useMyGuid();
-  return useQuery({
-    queryKey: chatKeys.detail(myGuid, conversationId),
-    enabled: Boolean(myGuid),
-    queryFn: ({ signal }) => chatApi.detail(conversationId, signal),
-    retry: retryUnlessAnswered,
-    staleTime: 30_000,
-  });
+  const cache = useChatCache();
+  const detail = useQuery({ ...conversationDetailOptions({ api: chatApi, myGuid }, conversationId), enabled: Boolean(myGuid) });
+  // 聊天页和它上面的群信息页谁先关不一定（退群时一起关），最后关的那个负责把已经不在的群清掉。要放在 useQuery 后面，同 useChatRoom。
+  useEffect(() => () => cache.trimMessages(conversationId), [cache, conversationId]);
+  return detail;
 }
 
 /**

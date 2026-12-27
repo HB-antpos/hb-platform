@@ -2,8 +2,9 @@
 import { useCallback, useMemo } from "react";
 import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
 import { chatApi } from "./client";
+import { retryUnlessAnswered } from "./errors";
 import { flattenHistory, NO_FILTER, nextHistoryCursor, toHistoryQuery, type HistoryFilter } from "./history-filter";
-import { retryUnlessAnswered, useMyGuid } from "./hooks";
+import { useMyGuid } from "./hooks";
 import { chatKeys } from "./routes";
 
 export function useHistoryFilter(conversationId: string) {

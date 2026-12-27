@@ -15,7 +15,7 @@ import { filterConversations, mentionedCount, sortConversations, totalUnread, un
 import { describeStores } from "./direct";
 import { describeLastMessage, describeListTime, isAnnouncementMatch, titleOf, type ChatTranslate } from "./display";
 import { chatErrorKey } from "./errors";
-import { useCanDirect, useChatAccess, useChatMe, useConversations, useConversationSearch, useMyGuid } from "./hooks";
+import { useCanDirect, useChatAccess, useChatMe, useConversations, useConversationSearch, useMyGuid, useWarmRooms } from "./hooks";
 import { intercomOnlineCountOf } from "./intercom";
 import { IntercomTag } from "./intercom-views";
 import { buildChatRoomHref, CHAT_ROUTES } from "./routes";
@@ -131,6 +131,7 @@ function ChatList() {
   }, [input]);
 
   const all = conversations.data;
+  const warmRoom = useWarmRooms(all);
   const items = useMemo(() => {
     if (!all) return [];
     // 搜索结果只用来决定显示哪些群；未读和最后一条消息用实时更新的那份。
@@ -206,6 +207,7 @@ function ChatList() {
             t={t}
             // 门店群后面显示有几个人开着对讲：在班的那家店，和自己在的其它门店群。
             intercomCount={intercomOnlineCountOf(intercom, item.id)}
+            onPressIn={() => warmRoom(item)}
             onPress={() => router.push(buildChatRoomHref(item.id) as Href)}
           />
         )}
@@ -220,6 +222,7 @@ function ConversationRow({
   now,
   t,
   intercomCount,
+  onPressIn,
   onPress,
 }: {
   conversation: ConversationSummary;
@@ -227,6 +230,7 @@ function ConversationRow({
   now: Date;
   t: ChatTranslate;
   intercomCount: number;
+  onPressIn: () => void;
   onPress: () => void;
 }) {
   const unread = unreadCountOf(conversation);
@@ -251,6 +255,7 @@ function ConversationRow({
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={label.filter(Boolean).join(", ")}
+      onPressIn={onPressIn}
       onPress={onPress}
       style={({ pressed }) => [styles.row, conversation.pinned && styles.rowPinned, pressed && styles.rowPressed]}
     >
