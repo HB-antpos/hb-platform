@@ -4,7 +4,8 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useAppTranslation } from "@/shared/i18n/use-app-translation";
 import { chatApi } from "./client";
 import { useChatConnectionStore } from "./connection-store";
-import { retryUnlessAnswered, useChatAccess, useMyGuid, useShouldPoll } from "./hooks";
+import { retryUnlessAnswered } from "./errors";
+import { useChatAccess, useMyGuid, useShouldPoll } from "./hooks";
 import {
   describeIntercomBar,
   intercomBarOnlineCount,

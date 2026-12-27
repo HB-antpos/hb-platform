@@ -15,6 +15,10 @@ export class ChatError extends Error {
   }
 }
 
+/** 服务端已经明确回答的错误（没权限、群不存在）不用再试。 */
+export const retryUnlessAnswered = (count: number, error: unknown) =>
+  count < 1 && !(error instanceof ChatError && error.status !== null && error.status < 500);
+
 export interface HttpFailure {
   status: number | null;
   data: unknown;
