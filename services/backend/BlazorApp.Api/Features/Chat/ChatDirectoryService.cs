@@ -14,7 +14,7 @@ public interface IChatDirectoryService
 
 /// <summary>
 /// 群聊服务用的人员目录：能用 App 的账号、姓名、所属分店、四个群聊权限和角色等级，以及启用的分店。
-/// 名字给的是显示用的（昵称，没有就是名加姓的首字母）；不给手机、邮箱等其他个人信息。目录只用来判断能不能用、选人时按分店筛，不决定谁在哪个群。
+/// 名字给的是显示用的（昵称加姓的首字母，没有昵称用名）；不给手机、邮箱等其他个人信息。目录只用来判断能不能用、选人时按分店筛，不决定谁在哪个群。
 /// </summary>
 internal sealed class ChatDirectoryService(
     SqlSugarContext context,

@@ -48,41 +48,34 @@ namespace BlazorApp.Shared.Helper
         }
 
         /// <summary>
-        /// 群聊和私聊里显示的名字：有昵称用昵称；没有就用「名 + 姓的首字母」，例如 Austin W。
-        /// 没拆分姓名的老账号从全名里取第一个词和最后一个词；取不出姓（只有一个词、最后一段不是字母开头）就用全名。
-        /// 中日韩姓名没有首字母可取，照旧写全名。连全名都没有时用登录账号名，不拆。都为空返回空串。
+        /// 群聊和私聊里显示的名字：昵称（没有就用名）+ 姓的首字母，例如 Tommy W。
+        /// 没拆分姓名的老账号从全名里取第一个词和最后一个词。取不出姓的首字母时（没填姓、最后一段不是字母开头、
+        /// 中日韩姓名）：有昵称只写昵称，没有昵称写全名。连全名都没有时用登录账号名，不拆。都为空返回空串。
         /// </summary>
         public static string ChatName(string? nickname, string? givenName, string? familyName, string? fullName, string? username)
         {
             var nick = Normalize(nickname);
-            if (nick is not null)
-            {
-                return nick;
-            }
-
             var given = Normalize(givenName);
             var family = Normalize(familyName);
             var full = Normalize(fullName) ?? Compose(given, null, family);
-            if (full is null)
+
+            // 全名只有一个词时分不清是名还是姓，不拿它当姓。
+            var words = full?.Split(' ') ?? [];
+            if (words.Length > 1)
             {
-                return Normalize(username) ?? string.Empty;
+                given ??= words[0];
+                family ??= words[^1];
             }
 
-            if (given is null || family is null)
+            var first = nick ?? given;
+            if (first is null || family is null || !char.IsLetter(family[0]) || ContainsCjk(first) || ContainsCjk(family))
             {
-                var words = full.Split(' ');
-                if (words.Length < 2)
-                {
-                    return full;
-                }
-
-                given = words[0];
-                family = words[^1];
+                return nick ?? full ?? Normalize(username) ?? string.Empty;
             }
 
-            return ContainsCjk(given) || ContainsCjk(family) || !char.IsLetter(family[0])
-                ? full
-                : $"{given} {char.ToUpperInvariant(family[0])}";
+            var suffix = $" {char.ToUpperInvariant(family[0])}";
+            // 有人把昵称直接填成「Ben C」，不再重复加一次。
+            return first.EndsWith(suffix, StringComparison.OrdinalIgnoreCase) ? first : first + suffix;
         }
 
         /// <summary>

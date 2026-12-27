@@ -214,7 +214,7 @@ namespace BlazorApp.Api.Services.React
             return sent;
         }
 
-        /// <summary>和群聊人员名单里的名字同一口径：有昵称用昵称，没有用名加姓的首字母。</summary>
+        /// <summary>和群聊人员名单里的名字同一口径：昵称加姓的首字母，没有昵称用名。</summary>
         private static string ToChatName(User? employee) => PersonNameFormatter.ChatName(
             employee?.Nickname, employee?.GivenName, employee?.FamilyName, employee?.FullName, employee?.Username);
 

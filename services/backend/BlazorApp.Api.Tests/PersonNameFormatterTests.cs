@@ -92,7 +92,15 @@ namespace BlazorApp.Api.Tests
         }
 
         [Theory]
-        [InlineData(" Ali ", "Alice", "Smith", "Alice Smith", "alice01", "Ali")]
+        [InlineData(" Ali ", "Alice", "Smith", "Alice Smith", "alice01", "Ali S")]
+        [InlineData("Ali", null, null, "Alice smith", "alice01", "Ali S")]
+        [InlineData("Ali", null, "Smith", "Smith", "alice01", "Ali S")]
+        // 昵称里已经带了姓首字母，不重复加。
+        [InlineData("Ali S", "Alice", "Smith", "Alice Smith", "alice01", "Ali S")]
+        // 有昵称但取不出姓：只写昵称。
+        [InlineData("Ali", "Alice", null, "Alice", "alice01", "Ali")]
+        [InlineData("Ali", null, null, "Alice (Kotara)", "alice01", "Ali")]
+        [InlineData("Ali", null, null, null, "alice01", "Ali")]
         [InlineData(null, "Alice", "Smith", "Alice Jane Smith", "alice01", "Alice S")]
         [InlineData(" ", "Mary Ann", "van der Berg", "Mary Ann van der Berg", "mary", "Mary Ann V")]
         // 没拆分姓名的老账号：从全名里取，姓首字母统一大写。
@@ -104,11 +112,12 @@ namespace BlazorApp.Api.Tests
         [InlineData(null, null, null, "Alice (Kotara)", "alice01", "Alice (Kotara)")]
         [InlineData(null, null, null, " ", "alice 01", "alice 01")]
         [InlineData(null, null, null, null, null, "")]
-        // 中文名没有首字母，写全名；有昵称仍然用昵称。
+        // 中文名没有首字母，写全名；有昵称只写昵称。
         [InlineData(null, "小明", "王", "王小明", "wang", "王小明")]
         [InlineData(null, "Tom", "李", "李Tom", "tom", "李Tom")]
         [InlineData("阿明", "小明", "王", "王小明", "wang", "阿明")]
-        public void ChatName_有昵称用昵称_没有用名加姓首字母(
+        [InlineData("Ming", "小明", "王", "王小明", "wang", "Ming")]
+        public void ChatName_昵称或名加姓首字母(
             string? nickname, string? given, string? family, string? full, string? username, string expected)
         {
             Assert.Equal(expected, PersonNameFormatter.ChatName(nickname, given, family, full, username));

@@ -119,7 +119,7 @@ public sealed class ChatIntegrationServiceTests : IDisposable
     // ------------------------------------------------------------------ 人员目录
 
     [Fact]
-    public async Task 目录_名字有昵称用昵称_没有用名加姓的首字母()
+    public async Task 目录_名字是昵称加姓的首字母_没有昵称用名()
     {
         _host.AddUser("boss", "Boss Middle Name", "s-1002");
         _host.Main.Updateable<User>()
@@ -129,7 +129,7 @@ public sealed class ChatIntegrationServiceTests : IDisposable
         Assert.Equal("Boss N", (await Directory().GetUserAsync("boss", default)).User!.DisplayName);
 
         _host.Main.Updateable<User>().SetColumns(user => user.Nickname == "Bossy").Where(user => user.UserGUID == "boss").ExecuteCommand();
-        Assert.Equal("Bossy", (await Directory().GetUserAsync("boss", default)).User!.DisplayName);
+        Assert.Equal("Bossy N", (await Directory().GetUserAsync("boss", default)).User!.DisplayName);
     }
 
     [Fact]
