@@ -26,6 +26,14 @@ public sealed class DirectService(
         return await QueryPeopleAsync(connection, user, null, cancellationToken);
     }
 
+    /// <summary>现在能不能和这个人发起私聊。不看以前聊没聊过：调离以后旧对话还在，但不再算能找的人。</summary>
+    public async Task<bool> CanReachAsync(ChatUser user, string targetGuid, CancellationToken cancellationToken)
+    {
+        RequireOpen(user);
+        await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
+        return (await QueryPeopleAsync(connection, user, targetGuid, cancellationToken)).Count > 0;
+    }
+
     /// <summary>
     /// 打开和某个人的私聊，没有就建一个。说过话的随时能打开，不管现在还是不是同店：对方停用了也看得到以前的内容。
     /// 建好时对方什么都不知道，发出第一条消息才出现在两个人的列表里。
