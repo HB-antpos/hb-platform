@@ -714,6 +714,8 @@ export async function listPlans(query: PlanogramListQuery, signal?: AbortSignal)
     params: {
       shelfModelGuid: query.shelfModelGuid || undefined,
       status: query.status,
+      // 只在为 true 时带上：不传 = 各状态都带（导入方案时的重名检查靠这个，已归档的也要算进去）
+      excludeArchived: query.excludeArchived ? true : undefined,
       keyword: query.keyword?.trim() || undefined,
       page: query.page,
       pageSize: query.pageSize,

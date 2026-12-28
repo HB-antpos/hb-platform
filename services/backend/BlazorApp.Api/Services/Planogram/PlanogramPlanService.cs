@@ -11,8 +11,13 @@ namespace BlazorApp.Api.Services.Planogram;
 
 public interface IPlanogramPlanService
 {
+    /// <summary>
+    /// 方案列表。<paramref name="excludeArchived"/> 为 true 时不带已归档的方案（方案列表页的默认视图）；
+    /// 它和 <paramref name="status"/> 是「并且」的关系。缺省 false = 各状态都带，原有调用方的结果不变。
+    /// </summary>
     Task<ApiResponse<PagedResult<PlanogramListItemDto>>> ListAsync(
-        string? shelfModelGuid, int? status, string? keyword, int page, int pageSize, CancellationToken cancellationToken);
+        string? shelfModelGuid, int? status, string? keyword, int page, int pageSize, CancellationToken cancellationToken,
+        bool excludeArchived = false);
 
     Task<ApiResponse<PlanogramDetailDto>> CreateAsync(
         PlanogramCreateRequest input, string actor, CancellationToken cancellationToken);
@@ -115,7 +120,8 @@ public sealed partial class PlanogramPlanService : IPlanogramPlanService
     // ================================================================ 列表
 
     public async Task<ApiResponse<PagedResult<PlanogramListItemDto>>> ListAsync(
-        string? shelfModelGuid, int? status, string? keyword, int page, int pageSize, CancellationToken cancellationToken)
+        string? shelfModelGuid, int? status, string? keyword, int page, int pageSize, CancellationToken cancellationToken,
+        bool excludeArchived = false)
     {
         if (status is not null && status is not (PlanogramStatus.Draft or PlanogramStatus.Published or PlanogramStatus.Archived))
         {
@@ -138,6 +144,14 @@ public sealed partial class PlanogramPlanService : IPlanogramPlanService
         {
             var wantedStatus = (byte)wanted;
             query = query.Where(plan => plan.Status == wantedStatus);
+        }
+
+        if (excludeArchived)
+        {
+            // 方案列表页的默认视图：归档的方案不再出现，只留草稿和已发布。
+            // 和 status 是「并且」的关系（同时传 status=2 就一条也查不到），所以一般只在没指定状态时用。
+            var archivedStatus = (byte)PlanogramStatus.Archived;
+            query = query.Where(plan => plan.Status != archivedStatus);
         }
 
         var key = keyword?.Trim();

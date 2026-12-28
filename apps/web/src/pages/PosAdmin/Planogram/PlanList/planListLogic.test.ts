@@ -1,4 +1,4 @@
-import { BAY_COUNT_RANGE, defaultCopyName, isPlanDeletable, NEW_PLAN_DEFAULTS, planRowActions, planStatusView, statusFilterToQuery } from './planListLogic'
+import { BAY_COUNT_RANGE, DEFAULT_PLAN_STATUS_FILTER, defaultCopyName, isPlanDeletable, NEW_PLAN_DEFAULTS, planRowActions, planStatusView, statusFilterToQuery } from './planListLogic'
 
 // 方案列表的纯逻辑：状态筛选映射、行操作可用性（权限 + 状态）、默认值。
 
@@ -8,10 +8,13 @@ function assertEqual<T>(actual: T, expected: T, message: string) {
   }
 }
 
-assertEqual(statusFilterToQuery('all'), undefined, '全部 = 不带 status 参数')
-assertEqual(statusFilterToQuery('draft'), 0, '草稿 = 0')
-assertEqual(statusFilterToQuery('published'), 1, '已发布 = 1')
-assertEqual(statusFilterToQuery('archived'), 2, '已归档 = 2')
+// 状态筛选 → 查询参数。默认「未归档」：已归档的方案默认不显示
+assertEqual(DEFAULT_PLAN_STATUS_FILTER, 'notArchived', '打开列表时的默认筛选是「未归档」')
+assertEqual(JSON.stringify(statusFilterToQuery('notArchived')), JSON.stringify({ excludeArchived: true }), '未归档 = 只带 excludeArchived（它跨草稿和已发布两个状态，不能用 status 表达）')
+assertEqual(JSON.stringify(statusFilterToQuery('all')), '{}', '全部 = status 和 excludeArchived 都不带，已归档的也在里面')
+assertEqual(JSON.stringify(statusFilterToQuery('draft')), JSON.stringify({ status: 0 }), '草稿 = 0')
+assertEqual(JSON.stringify(statusFilterToQuery('published')), JSON.stringify({ status: 1 }), '已发布 = 1')
+assertEqual(JSON.stringify(statusFilterToQuery('archived')), JSON.stringify({ status: 2 }), '已归档 = 2，不能再带 excludeArchived（两个条件是「并且」，会一条也查不到）')
 
 assertEqual(isPlanDeletable({ status: 0, publishedVersion: null }), true, '草稿且从未发布可以删')
 assertEqual(isPlanDeletable({ status: 0, publishedVersion: undefined }), true, '没有 publishedVersion 字段也算从未发布')

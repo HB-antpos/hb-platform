@@ -849,7 +849,7 @@
     "plans": {
       "archive": "Archive",
       "archiveConfirm": "Archive plan “{{name}}”?",
-      "archiveHint": "Archived plans are read-only and can be restored to a draft from the list at any time.",
+      "archiveHint": "Archived plans are read-only and hidden from the list by default. Switch the status filter to Archived to find them; they can be restored to a draft at any time.",
       "archived": "Plan archived",
       "col": {
         "counts": "Products / hooks & facings / units",
@@ -899,6 +899,7 @@
         "publishedDirty": "Published v{{version}} · unpublished changes",
         "publishedVersion": "Published v{{version}}"
       },
+      "statusNotArchived": "Not archived",
       "unpublishedTag": "Unpublished changes (published v{{version}})"
     },
     "publish": {

@@ -1,19 +1,31 @@
-import type { PlanogramListItemDto, PlanogramStatus } from '../../../../types/planogram'
+import type { PlanogramListItemDto, PlanogramListQuery, PlanogramStatus } from '../../../../types/planogram'
 
 /** 方案列表的纯逻辑：状态筛选、行操作的可用性规则、新建 / 另存为的默认值。 */
 
-export type PlanStatusFilter = 'all' | 'draft' | 'published' | 'archived'
+/**
+ * 列表的状态筛选。notArchived = 没归档的（草稿 + 已发布）；all = 各状态都带，已归档的也在里面。
+ */
+export type PlanStatusFilter = 'notArchived' | 'draft' | 'published' | 'archived' | 'all'
 
-export function statusFilterToQuery(filter: PlanStatusFilter): PlanogramStatus | undefined {
+/** 打开列表时的默认筛选：已归档的方案默认不显示，要看就把筛选切到「已归档」或「全部」。 */
+export const DEFAULT_PLAN_STATUS_FILTER: PlanStatusFilter = 'notArchived'
+
+/**
+ * 状态筛选 → 列表接口的查询参数。
+ * 「未归档」跨两个状态，后端的 status 一次只能指定一个，所以用 excludeArchived 表达；其余选项照旧只传 status。
+ */
+export function statusFilterToQuery(filter: PlanStatusFilter): Pick<PlanogramListQuery, 'status' | 'excludeArchived'> {
   switch (filter) {
+    case 'notArchived':
+      return { excludeArchived: true }
     case 'draft':
-      return 0
+      return { status: 0 }
     case 'published':
-      return 1
+      return { status: 1 }
     case 'archived':
-      return 2
+      return { status: 2 }
     default:
-      return undefined
+      return {}
   }
 }
 

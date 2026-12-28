@@ -410,6 +410,8 @@ export interface PlanogramDetailDto {
 export interface PlanogramListQuery {
   shelfModelGuid?: string
   status?: PlanogramStatus
+  /** true = 不带已归档的方案（方案列表页的默认视图）。和 status 是「并且」的关系；不传时各状态都带。 */
+  excludeArchived?: boolean
   keyword?: string
   page: number
   pageSize: number
