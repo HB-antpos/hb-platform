@@ -30,6 +30,7 @@ async function settle() {
 const moduleDirectory = dirname(fileURLToPath(import.meta.url));
 const hookPath = resolve(moduleDirectory, "use-punch-verification.ts");
 const capturePath = resolve(moduleDirectory, "attendance-location-capture.ts");
+const precisionPath = resolve(moduleDirectory, "location-precision.ts");
 
 const health = {
   calls: 0,
@@ -69,9 +70,16 @@ class TestRequiredLocationError extends Error {
   code = "LOCATION_REQUIRED";
 }
 
+// 与生产一致：「需要精确位置」继承「需要定位」，用来守住 hook 里先判精确、再判拒绝的顺序。
+class TestPreciseLocationRequiredError extends TestRequiredLocationError {
+  code = "LOCATION_PRECISE_REQUIRED";
+}
+
 const requiredLocation = {
   RequiredLocationError: TestRequiredLocationError,
+  PreciseLocationRequiredError: TestPreciseLocationRequiredError,
   isRequiredLocationError: (error: unknown) => error instanceof TestRequiredLocationError,
+  isPreciseLocationRequiredError: (error: unknown) => error instanceof TestPreciseLocationRequiredError,
   collectRequiredLocation: async () => ({
     locationLatitude: -27.47,
     locationLongitude: 153.02,
@@ -233,6 +241,7 @@ function evaluateModule(filename: string, source: string): any {
     const stub = stubs[specifier];
     if (stub) return stub;
     if (specifier === "./attendance-location-capture") return loadModule(capturePath);
+    if (specifier === "./location-precision") return loadModule(precisionPath);
     throw new Error(`Unexpected dependency in hook test: ${specifier}`);
   };
   const context = {
