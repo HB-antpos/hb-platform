@@ -79,6 +79,7 @@ import {
   type PendingOverview,
   type ReviewCategory,
 } from './reviewLogic'
+import ReviewStartModal from './ReviewStartModal'
 import WeeklyMakeupDetail from './WeeklyMakeupDetail'
 import WorkTimeResolveDetail from './WorkTimeResolveDetail'
 import { isWorkTimeApproval } from './workTimeResolveLogic'
@@ -158,6 +159,9 @@ export default function AttendanceReviewPage({ embedded = false, shared }: Atten
   const [batchRejectOpen, setBatchRejectOpen] = useState(false)
   const [batchRemark, setBatchRemark] = useState('')
   const [overtimeTarget, setOvertimeTarget] = useState<ManagerOvertimeTarget | null>(null)
+  const [reviewStartOpen, setReviewStartOpen] = useState(false)
+  // 起算日保存后取消的待审可能都在所选日期之外：本页条数不变，也要重算「范围外还有 N 条」和各店角标
+  const [overviewVersion, setOverviewVersion] = useState(0)
   const [dayRecord, setDayRecord] = useState<AttendanceScheduleDto | null>(null)
   const dayRecordRequestRef = useRef(0)
 
@@ -214,7 +218,7 @@ export default function AttendanceReviewPage({ embedded = false, shared }: Atten
     return () => {
       cancelled = true
     }
-  }, [onStorePendingCounts, pendingTotal, rangeFrom, rangeTo, storeCode, view])
+  }, [onStorePendingCounts, overviewVersion, pendingTotal, rangeFrom, rangeTo, storeCode, view])
 
   useEffect(() => {
     // 本人审批记录页签只给持 ReviewSelf 的人
@@ -987,6 +991,9 @@ export default function AttendanceReviewPage({ embedded = false, shared }: Atten
           >
             {t('attendanceReview.actions.createOvertime')}
           </Button>
+          {access.canEditAttendanceSettings ? (
+            <Button onClick={() => setReviewStartOpen(true)}>{t('attendanceReview.reviewStart.button')}</Button>
+          ) : null}
           <Input
             allowClear
             prefix={<SearchOutlined />}
@@ -1094,6 +1101,17 @@ export default function AttendanceReviewPage({ embedded = false, shared }: Atten
         </div>
         {renderDetail()}
       </div>
+
+      <ReviewStartModal
+        open={reviewStartOpen}
+        storeOptions={storeOptions}
+        defaultStoreCode={storeCode}
+        onClose={() => setReviewStartOpen(false)}
+        onSaved={() => {
+          setOverviewVersion((value) => value + 1)
+          void load()
+        }}
+      />
 
       <Modal
         open={batchRejectOpen}

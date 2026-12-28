@@ -286,6 +286,25 @@
       "reopen": "Review again",
       "reopenConfirm": "This removes the decision and recalculates the week from the latest punches.",
       "reopened": "Reopened"
+    },
+    "reviewStart": {
+      "button": "Review start date",
+      "title": "Store review start date",
+      "intro": "For shifts before the start date, the system no longer creates punch exception, missed clock-out, no-show or make-up hours reviews. Saving also cancels any of these four types still pending before the start date in the selected stores. Requests submitted by staff (time changes, leave, meal breaks) and overtime created by managers are not affected.",
+      "readOnly": "Only Admin can change the review start date.",
+      "stores": "Stores",
+      "storesPlaceholder": "Select stores",
+      "selectAll": "Select all",
+      "date": "Start date",
+      "dateHint": "Shifts on or after the start date are reviewed as usual. Clear the date and save to remove the start date; earlier no-shows and missed clock-outs will be created again at the next check.",
+      "current": "Stores with a start date",
+      "currentEmpty": "No store has a start date yet",
+      "save": "Save and cancel old reviews",
+      "clear": "Remove start date",
+      "saved": "Start date saved, {{count}} old pending reviews cancelled",
+      "cleared": "Start date removed",
+      "loadFailed": "Failed to load review start dates",
+      "saveFailed": "Failed to save the review start date"
     }
   }
 }

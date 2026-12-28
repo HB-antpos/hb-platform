@@ -271,9 +271,15 @@ namespace BlazorApp.Api.Services.React
                 return new List<AttendanceSchedule>();
             }
             var timeZones = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            var reviewStarts = await LoadReviewStartDatesAsync();
             var due = new List<AttendanceSchedule>();
             foreach (var schedule in schedules)
             {
+                // 早于分店审核起算日的班不会生成缺勤卡，预筛时就排除，免得每一轮都加锁空跑。
+                if (IsBeforeReviewStart(reviewStarts, schedule.StoreCode, schedule.WorkDate))
+                {
+                    continue;
+                }
                 if (!timeZones.TryGetValue(schedule.StoreCode, out var timeZone))
                 {
                     timeZone = await ResolveStoreTimeZoneAsync(schedule.StoreCode, null);

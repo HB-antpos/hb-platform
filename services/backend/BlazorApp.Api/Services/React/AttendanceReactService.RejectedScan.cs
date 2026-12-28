@@ -24,7 +24,10 @@ namespace BlazorApp.Api.Services.React
             AttendanceSettings settings)
         {
             // 缺勤审核关掉时没有卡可生成，拦下来员工就无处申诉，保持原来的「没有排班的打卡」。
-            if (!settings.NoShowApprovalEnabled || workDate < NoShowDetectionStartDate)
+            // 早于分店审核起算日同理：不会生成缺勤卡，就不能把这次扫码拦下来。
+            if (!settings.NoShowApprovalEnabled
+                || workDate < NoShowDetectionStartDate
+                || await IsBeforeReviewStartAsync(storeCode, workDate))
             {
                 return null;
             }

@@ -3363,6 +3363,12 @@ namespace BlazorApp.Api.Services.React
             int? candidateOvertimeMinutes = null
         )
         {
+            // 分店设了审核起算日：之前的工作日不再生成系统待审（打卡异常 / 漏下班 / 缺勤）。
+            if (await IsDerivedSourceBeforeReviewStartAsync(sourceType, sourceGuid, storeCode))
+            {
+                return;
+            }
+
             var exists = await BuildPendingApprovalExistenceQuery(
                 _db,
                 sourceType,

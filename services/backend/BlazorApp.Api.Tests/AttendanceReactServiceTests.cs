@@ -101,7 +101,12 @@ namespace BlazorApp.Api.Tests
                 ,typeof(UserLoginDeviceRecord)
                 // 迟到早退记录：生产由迁移 20261226.001 创建；测试库用 CodeFirst 建同样的表。
                 ,typeof(AttendanceLatenessRecord)
+                // 分店审核起算日：生产由迁移 20261228.002 创建；测试库用 CodeFirst 建同样的表。
+                ,typeof(AttendanceReviewStart)
             );
+            _db.Ado.ExecuteCommand(
+                "CREATE UNIQUE INDEX UX_Test_AttendanceReviewStart_StoreCode "
+                + "ON AttendanceReviewStart(StoreCode)");
             _db.Ado.ExecuteCommand(
                 "CREATE UNIQUE INDEX UX_Test_AttendanceLatenessRecord_Schedule "
                 + "ON AttendanceLatenessRecord(ScheduleGuid, IsEarlyLeave)");

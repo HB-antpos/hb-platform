@@ -95,6 +95,8 @@ namespace BlazorApp.Api.Interfaces.React
         Task<ApiResponse<AttendanceTimingRulesDto>> SaveTimingRuleAsync(SaveAttendanceTimingRuleDto request);
         Task<ApiResponse<AttendanceTimingRulesDto>> RestoreTimingRuleDefaultAsync(RestoreAttendanceTimingRuleDto request);
         Task<ApiResponse<AttendanceTimingRulesDto>> CancelScheduledTimingRuleAsync(string ruleGuid);
+        Task<ApiResponse<AttendanceReviewStartsDto>> GetReviewStartsAsync();
+        Task<ApiResponse<AttendanceReviewStartsDto>> SaveReviewStartAsync(SaveAttendanceReviewStartDto request);
 
         // 带薪假与工资（规格第 2 节）
         Task<ApiResponse<AttendanceLeaveOptionsDto>> GetMyLeaveOptionsAsync(string? storeCode);
