@@ -849,7 +849,7 @@
     "plans": {
       "archive": "归档",
       "archiveConfirm": "归档方案「{{name}}」？",
-      "archiveHint": "归档后方案只读，可随时在列表里恢复为草稿。",
+      "archiveHint": "归档后方案只读，默认不在列表里显示；把状态筛选切到「已归档」能找到它，可随时恢复为草稿。",
       "archived": "已归档",
       "col": {
         "counts": "商品 / 挂钩和面位 / 挂货",
@@ -899,6 +899,7 @@
         "publishedDirty": "已发布 v{{version}} · 有未发布修改",
         "publishedVersion": "已发布 v{{version}}"
       },
+      "statusNotArchived": "未归档",
       "unpublishedTag": "有未发布修改（已发布 v{{version}}）"
     },
     "publish": {

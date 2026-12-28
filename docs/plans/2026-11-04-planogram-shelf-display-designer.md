@@ -306,7 +306,7 @@ src/services/planogramService.ts
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| GET | `/planograms?shelfModelGuid&status&keyword&page&pageSize` | 列表，keyword 匹配名称与明细商品货号/名称 |
+| GET | `/planograms?shelfModelGuid&status&keyword&excludeArchived&page&pageSize` | 列表，keyword 匹配名称与明细商品货号/名称；`excludeArchived=true`（2026-12-29 追加）不带已归档的方案，和 `status` 是「并且」的关系，不传时各状态都带 |
 | POST | `/planograms` | 新建：`{name, notes?, shelfModelGuid, bayCount(1–12), gapXMm?(默认10), gapYMm?(默认10)}` → Detail（status=0、version=1） |
 | GET | `/planograms/{guid}` | Detail（读取时复算 conflicts 与 specChanged） |
 | PUT | `/planograms/{guid}` | 整体保存：`{name, notes?, shelfModelGuid, bayCount, gapXMm, gapYMm, items[], rowVersion}`；rowVersion 不一致返回 `PLANOGRAM_STALE`；items 整体替换；服务端复算 conflicts 写 conflictCount；**已发布(1)的方案被保存后 version+1、status 回到 0**；已归档(2)不可保存（`PLANOGRAM_ARCHIVED`）；明细上限 2000 条 |
@@ -314,6 +314,8 @@ src/services/planogramService.ts
 | POST | `/planograms/{guid}/duplicate` | `{name}` → 新 Detail（草稿，version=1，明细全复制，guid 全新） |
 | POST | `/planograms/{guid}/archive`、`/restore` | 归档/恢复为草稿 |
 | DELETE | `/planograms/{guid}` | 仅草稿且从未发布可删，否则 `PLANOGRAM_NOT_DELETABLE` |
+
+追加（2026-12-29，用户需求）：**已归档的方案默认不显示**。方案列表页的状态筛选改为「未归档 / 草稿 / 已发布 / 已归档 / 全部」，默认「未归档」（= `excludeArchived=true`，草稿 + 已发布）；要看已归档的，切到「已归档」或「全部」。接口不传 `excludeArchived` 时结果和原来一样（导入方案时的重名检查仍把已归档的算进去）。旧后端会忽略这个参数、照旧返回全部状态，所以后端和 Web 谁先上线都不报错，只是默认视图要等后端上线后才真正不带已归档的。
 
 批 2 同时补强批 1：商品参数清除、货架/挂钩型号删除遇到被方案引用时按 `PLANOGRAM_MODEL_IN_USE`/`PLANOGRAM_SPEC_IN_USE` 拒绝（批 1 的 `referencedPlanCount` 已是实际计数）；货架型号被已存在方案引用时，**不允许**改动 `bayWidthMm/totalHeightMm/uprightWidthMm/baseTopHeightMm/孔距/首孔边距/孔数`（返回 `PLANOGRAM_MODEL_LOCKED`，提示复制为新型号），停用与改名称/颜色不受限——避免已排版方案被悄悄改坏。
 

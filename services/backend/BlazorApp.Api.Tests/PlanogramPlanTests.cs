@@ -1062,6 +1062,41 @@ public sealed class PlanogramPlanTests : IDisposable
     }
 
     [Fact]
+    public async Task 列表_excludeArchived_不带已归档的方案_草稿和已发布都在_缺省时各状态都带()
+    {
+        var seed = await SeedModelsAsync();
+        var draft = await NewPlanAsync(seed, "草稿方案");
+        var published = await NewPlanAsync(seed, "已发布方案");
+        _db.Updateable<PlanogramHeader>().SetColumns(p => p.Status == (byte)1).SetColumns(p => p.PublishedVersion == 1)
+            .Where(p => p.Guid == published.Header.Guid).ExecuteCommand();
+        var archived = await NewPlanAsync(seed, "旧方案");
+        Assert.True((await _plans.ArchiveAsync(archived.Header.Guid, Actor, default)).Success);
+
+        // 缺省（不传 excludeArchived）：各状态都带，原有调用方看到的结果不变。
+        Assert.Equal(3, (await _plans.ListAsync(null, null, null, 1, 20, default)).Data!.Total);
+
+        // excludeArchived：只留草稿和已发布；合计条数也不把已归档的算进去，翻页才对得上。
+        var visible = (await _plans.ListAsync(null, null, null, 1, 20, default, excludeArchived: true)).Data!;
+        Assert.Equal(2, visible.Total);
+        Assert.Equal(
+            new[] { draft.Header.Guid, published.Header.Guid }.OrderBy(guid => guid, StringComparer.Ordinal),
+            visible.Items!.Select(item => item.Guid).OrderBy(guid => guid, StringComparer.Ordinal));
+
+        // 关键字只命中已归档的方案：默认视图里搜不到，不带这个参数才搜得到。
+        Assert.Empty((await _plans.ListAsync(null, null, "旧方案", 1, 20, default, excludeArchived: true)).Data!.Items!);
+        Assert.Equal(new[] { archived.Header.Guid }, (await _plans.ListAsync(null, null, "旧方案", 1, 20, default)).Data!.Items!.Select(item => item.Guid));
+
+        // 和 status 是「并且」的关系：草稿 / 已发布照常，已归档一条也没有。
+        Assert.Equal(1, (await _plans.ListAsync(null, PlanogramStatus.Draft, null, 1, 20, default, excludeArchived: true)).Data!.Total);
+        Assert.Equal(1, (await _plans.ListAsync(null, PlanogramStatus.Published, null, 1, 20, default, excludeArchived: true)).Data!.Total);
+        Assert.Equal(0, (await _plans.ListAsync(null, PlanogramStatus.Archived, null, 1, 20, default, excludeArchived: true)).Data!.Total);
+
+        // 恢复为草稿之后，又回到默认视图里。
+        Assert.True((await _plans.RestoreAsync(archived.Header.Guid, Actor, default)).Success);
+        Assert.Equal(3, (await _plans.ListAsync(null, null, null, 1, 20, default, excludeArchived: true)).Data!.Total);
+    }
+
+    [Fact]
     public async Task 列表_冲突数是现算的_商品参数改动后列表上的冲突数跟着变()
     {
         var seed = await SeedModelsAsync();
@@ -1242,6 +1277,11 @@ public sealed class PlanogramPlanTests : IDisposable
         Assert.IsType<OkObjectResult>(duplicated);
         var archived = await controller.ArchivePlan(detail.Header.Guid, default);
         Assert.Equal("carol", Assert.IsType<ApiResponse<PlanogramListItemDto>>(Assert.IsType<OkObjectResult>(archived).Value).Data!.UpdatedBy);
+        // 归档之后：带 excludeArchived=true 的列表（方案列表页的默认视图）里只剩副本；不带时两条都在。
+        var visible = await controller.ListPlans(null, null, null, 1, 20, excludeArchived: true);
+        Assert.Equal(1, Assert.IsType<ApiResponse<PagedResult<PlanogramListItemDto>>>(Assert.IsType<OkObjectResult>(visible).Value).Data!.Total);
+        var everything = await controller.ListPlans(null, null, null, 1, 20);
+        Assert.Equal(2, Assert.IsType<ApiResponse<PagedResult<PlanogramListItemDto>>>(Assert.IsType<OkObjectResult>(everything).Value).Data!.Total);
         Assert.IsType<OkObjectResult>(await controller.RestorePlan(detail.Header.Guid, default));
         // 草稿且从未发布：可删；再删一次方案已不存在 -> 400 + NOT_FOUND。
         Assert.IsType<OkObjectResult>(await controller.DeletePlan(detail.Header.Guid, default));

@@ -285,6 +285,13 @@ try {
   assert.equal(last().url.searchParams.has('status'), false, '不筛状态时不传 status')
   assert.equal(last().url.searchParams.has('keyword'), false)
   assert.equal(last().url.searchParams.has('shelfModelGuid'), false)
+  assert.equal(last().url.searchParams.has('excludeArchived'), false, '没要求时不传 excludeArchived：各状态都带（导入时的重名检查要把已归档的也算进去）')
+  // 方案列表页的默认视图：不带已归档的
+  await listPlans({ excludeArchived: true, page: 1, pageSize: 20 })
+  assert.equal(last().url.searchParams.get('excludeArchived'), 'true', '默认视图传 excludeArchived=true')
+  assert.equal(last().url.searchParams.has('status'), false, '「未归档」跨草稿和已发布，不传 status')
+  await listPlans({ excludeArchived: false, page: 1, pageSize: 20 })
+  assert.equal(last().url.searchParams.has('excludeArchived'), false, 'false 不传，和原来的请求一样')
 
   // 8) 详情：header 嵌套（后端实际形态）与平铺（附录文字的另一种读法）都能解析；缺字段兜底
   const detailRaw = {

@@ -944,6 +944,17 @@
     margin-left: 0;
   }
 
+  /* 方案列表的状态筛选有五项，英文在手机宽度下比筛选栏还宽：限制在筛选栏以内，放不下的部分在控件里左右滑动，不把页面撑出去 */
+  .planogram-plan-status-filter.ant-segmented {
+    max-width: 100%;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
+  .planogram-plan-status-filter.ant-segmented::-webkit-scrollbar {
+    display: none;
+  }
+
   .planogram-grid.is-3 {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }

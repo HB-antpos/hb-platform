@@ -224,6 +224,11 @@ for (const word of ['Bay', 'Col', 'Row', 'Hook', 'Per hook']) {
 // ---------------------------------------------------------------------------
 assert(planList.includes("from '../../../../services/planogramService'") && planList.includes('listPlans(query, signal)'), '列表只经 planogramService 取数')
 assert(planList.includes('effectivePage(paging, filterKey)') && planList.includes('SEARCH_DEBOUNCE_MS'), '列表搜索防抖、筛选变化回到第 1 页')
+assert(
+  planList.includes('useState<PlanStatusFilter>(DEFAULT_PLAN_STATUS_FILTER)') && planListLogic.includes("DEFAULT_PLAN_STATUS_FILTER: PlanStatusFilter = 'notArchived'")
+    && planList.includes('...statusFilterToQuery(status)') && planList.includes("value: 'archived'") && planList.includes("value: 'all'"),
+  '已归档的方案默认不显示（默认筛选「未归档」）；要看可以切到「已归档」或「全部」',
+)
 assert(planList.includes('shelfModelGuid: shelfGuid') && !/storeCode|StoreCode|分店/i.test(stripComments(planList + planListLogic)), '方案不绑定分店：只有货架型号 / 状态 / 关键字筛选，没有分店筛选')
 assert(planList.includes('planRowActions(row, { canEdit, canManage, canView })'), '行操作按权限与状态决定（planRowActions）')
 assert(planList.includes("t('planogram.plans.conflictTag'") && planList.includes('<Tag color="red"'), '「冲突 N」用红色标签')

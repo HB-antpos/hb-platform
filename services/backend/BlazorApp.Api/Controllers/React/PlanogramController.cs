@@ -239,7 +239,10 @@ namespace BlazorApp.Api.Controllers.React
 
         // ---------------------------------------------------------------- 陈列方案（批 2）
 
-        /// <summary>方案列表；status：0 草稿 / 1 已发布 / 2 已归档；keyword 匹配名称与明细商品货号 / 名称。</summary>
+        /// <summary>
+        /// 方案列表；status：0 草稿 / 1 已发布 / 2 已归档；keyword 匹配名称与明细商品货号 / 名称。
+        /// excludeArchived=true 不带已归档的方案（方案列表页的默认视图）；不传时各状态都带，和原来一样。
+        /// </summary>
         [HttpGet("planograms")]
         [Authorize(Policy = Permissions.Planogram.View)]
         public async Task<IActionResult> ListPlans(
@@ -248,8 +251,9 @@ namespace BlazorApp.Api.Controllers.React
             [FromQuery] string? keyword,
             [FromQuery] int page = 1,
             [FromQuery] int pageSize = 20,
+            [FromQuery] bool excludeArchived = false,
             CancellationToken cancellationToken = default) =>
-            ToResult(await _plans.ListAsync(shelfModelGuid, status, keyword, page, pageSize, cancellationToken));
+            ToResult(await _plans.ListAsync(shelfModelGuid, status, keyword, page, pageSize, cancellationToken, excludeArchived));
 
         [HttpPost("planograms")]
         [Authorize(Policy = Permissions.Planogram.Edit)]
