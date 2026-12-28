@@ -19,9 +19,9 @@ export interface SalesRange {
 
 /** 销量区间最长多少天（3 年），与后端的上限一致。 */
 export const MAX_SALES_RANGE_DAYS = 1096
-/** 默认区间：最近 12 个月。 */
+/** 默认区间：最近 12 个月，到昨天为止（见 recentMonthsRange）。 */
 export const DEFAULT_SALES_MONTHS = 12
-/** 区间快捷项：最近几个月。 */
+/** 区间快捷项：最近几个月，同样到昨天为止。 */
 export const SALES_RANGE_PRESET_MONTHS = [1, 3, 6, 12, 24] as const
 
 /** 销量还在取 / 没取到时价签上显示的占位。 */
@@ -77,9 +77,14 @@ export function shiftIsoMonths(date: string, months: number): string {
   return toIso(Date.UTC(first.getUTCFullYear(), first.getUTCMonth(), Math.min(source.getUTCDate(), lastDay)))
 }
 
-/** 到今天为止的最近 N 个月（含今天）：今天 2026-12-26、12 个月 → 2025-12-27 ～ 2026-12-26。 */
+/**
+ * 到昨天为止的最近 N 个月（不含今天）：今天 2026-12-26、12 个月 → 2025-12-26 ～ 2026-12-25。
+ * 今天的销量还没统计完，算进去不准；默认区间和快捷项都截止到前一天，要看今天可以在日历里手动选。
+ * 起始日从截止日往回推（不是从今天）：今天 3 月 31 日、1 个月 → 3 月 1 日 ～ 3 月 30 日。
+ */
 export function recentMonthsRange(today: string, months: number): SalesRange {
-  return { from: shiftIsoDays(shiftIsoMonths(today, -months), 1), to: today }
+  const to = shiftIsoDays(today, -1)
+  return { from: shiftIsoDays(shiftIsoMonths(to, -months), 1), to }
 }
 
 /** 区间有几天（含两端）；日期不合法或起止颠倒时为 0。 */
@@ -173,6 +178,88 @@ export function buildTagDisplays({ codes, mode, lookup, loading, labels }: Build
     if (text === null && tone === null) continue
     const note = [tone ? labels.status(tone) : '', mode === 'sales' && quantity !== undefined ? labels.sales(quantity) : ''].filter(Boolean).join(' | ')
     result.set(code, { text, tone, note })
+  }
+  return result
+}
+
+// ---------------------------------------------------------------------------
+// 销量排名徽章：商品的销量在本方案的商品里排在前百分之几，前 30% 分三档标出来
+// ---------------------------------------------------------------------------
+
+/** 排名分三档：销量排在本方案商品的前 10%、前 10%～20%、前 20%～30%；值就是这一档到前百分之几为止（是百分比，不是名次）。 */
+export type SalesRankTier = 10 | 20 | 30
+
+export const SALES_RANK_TIERS: readonly SalesRankTier[] = [10, 20, 30]
+
+/**
+ * 三档的底色和字色，画布上的徽章、图例、右栏的小标签用同一组。
+ * 避开已经有含义的颜色（下架红、断货黄、选中蓝、冲突红、警告橙）：紫、青、橄榄绿，三种色相互相隔开 80 度以上。
+ * 白字对比度约 6.9 / 5.1 / 5.0，都高于正文要求的 4.5。
+ */
+export const SALES_RANK_COLORS: Readonly<Record<SalesRankTier, { fill: string; text: string }>> = {
+  10: { fill: '#722ed1', text: '#fff' },
+  20: { fill: '#007a85', text: '#fff' },
+  30: { fill: '#5b7a00', text: '#fff' },
+}
+
+/** 徽章上的字：带百分号，免得被当成「前 10 名」。 */
+export function salesRankLabel(tier: SalesRankTier): string {
+  return `TOP ${tier}%`
+}
+
+/**
+ * 第几名落在哪一档：排在它前面的商品不到全部商品的 10% / 20% / 30%，就分别是前 10%、前 20%、前 30%；再往后不标。
+ * 也就是前 10% 取到第 ⌈商品数 × 10%⌉ 名：49 个商品取 5 个，10 个取 1 个，3 个也取 1 个——销量第 1 名总在第一档。
+ * 用整数比较，不写 total × 0.1：浮点里 30 × 0.1 是 3.0000000000000004，向上取整会多取一名。
+ */
+export function salesRankTierOf(rank: number, total: number): SalesRankTier | null {
+  if (!(rank >= 1) || !(total >= rank)) return null
+  return SALES_RANK_TIERS.find((tier) => (rank - 1) * 100 < total * tier) ?? null
+}
+
+/** 一个商品的销量排名。 */
+export interface SalesRank {
+  /** 第几名，从 1 起；销量相同的并列，后面的名次顺延（1、2、2、4）。 */
+  rank: number
+  /** 一起排的商品数（百分比的底数）：方案里用到的全部商品，没卖出过的也算在内。 */
+  total: number
+  tier: SalesRankTier
+  /** 补进悬浮提示 / 读屏名称的话：颜色不能是唯一的表达方式。 */
+  note: string
+}
+
+export const EMPTY_SALES_RANKS: ReadonlyMap<string, SalesRank> = new Map()
+
+/**
+ * 方案里的商品按销量排名，只留销量排在前 30% 的。
+ * - 同一个商品挂了几个钩只算一个；
+ * - 百分比的底数是方案里用到的全部商品，没卖出过的也算在内；
+ * - 卖出过才排：区间内一件没卖（0）、退货多于销售（负数）、销量还没取到的都不排，也就没有徽章；
+ * - 销量相同的并列同一个名次，所以某一档可能比算出来的多几个——并列的商品不该一个有徽章一个没有。
+ */
+export function buildSalesRanks(
+  codes: readonly string[],
+  sales: ReadonlyMap<string, number>,
+  note: (rank: number, tier: SalesRankTier, total: number) => string,
+): Map<string, SalesRank> {
+  const unique = new Set(codes)
+  const total = unique.size
+  const sold: { code: string; quantity: number }[] = []
+  for (const code of unique) {
+    const quantity = sales.get(code)
+    if (quantity !== undefined && quantity > 0) sold.push({ code, quantity })
+  }
+  // 销量相同的名次一样；再按编码排只是让每次算出来的先后顺序一致
+  sold.sort((a, b) => b.quantity - a.quantity || (a.code < b.code ? -1 : a.code > b.code ? 1 : 0))
+  const result = new Map<string, SalesRank>()
+  let rank = 0
+  for (const [index, entry] of sold.entries()) {
+    // 和上一个销量不同才换名次：名次 = 排在前面的商品数 + 1
+    if (index === 0 || entry.quantity !== sold[index - 1].quantity) rank = index + 1
+    const tier = salesRankTierOf(rank, total)
+    // 名次只增不减，到这里以后的都在前 30% 以外
+    if (tier === null) break
+    result.set(entry.code, { rank, total, tier, note: note(rank, tier, total) })
   }
   return result
 }

@@ -17,6 +17,7 @@ import { deckRowItems, findDeck, MAX_BAYS, MAX_GAP_MM, nextLocateGuid, productCo
 import { CollapseButton, type SidePanel } from './SidePanels'
 import ProductQuickActions from './ProductQuickActions'
 import { tagToneOf } from './tagDisplay'
+import { SalesRankBadge } from './TagModeControl'
 import type { DesignerLayout } from './useDesignerLayout'
 import { useDesignerStore } from './useDesignerStore'
 import type { TagInsights } from './useTagInsights'
@@ -212,8 +213,10 @@ export default function InspectorPanel(props: InspectorPanelProps) {
       }))
     const qtyAuto = resolved?.effective ?? 0
     const tone = tagToneOf(tagInsights.lookup.status.get(item.productCode))
-    // 只有价签在显示销量、并且这个商品的数已经取到时才写销量
-    const sales = tagInsights.mode === 'sales' ? tagInsights.lookup.sales.get(item.productCode) : undefined
+    // 手里有这个商品的销量才写：价签在显示销量、或者开着销量排名时才会去查，并且要已经取到
+    const sales = tagInsights.lookup.sales.get(item.productCode)
+    // 在本方案里的销量排名（销量排在前 30% 的才有）
+    const rank = tagInsights.ranks.get(item.productCode)
     const uncropped = info?.productImage ? (
       <ProductListImage src={info.productImage} size={38} radius={6} />
     ) : (
@@ -229,9 +232,11 @@ export default function InspectorPanel(props: InspectorPanelProps) {
           <div className="planogram-muted-text planogram-small planogram-mono">
             {info?.itemNumber || item.productCode}{info ? ` · $${info.retailPrice.toFixed(2)}` : ''}
           </div>
-          {tone || sales !== undefined ? (
+          {tone || rank || sales !== undefined ? (
             <div className="planogram-designer-selected-tag">
               {tone ? <TagToneBadge tone={tone} /> : null}
+              {rank ? <SalesRankBadge rank={rank} /> : null}
+              {rank ? <span className="planogram-muted-text planogram-small">{t('planogram.designer.tag.rankPlace', { rank: rank.rank, total: rank.total })}</span> : null}
               {sales !== undefined ? <span className="planogram-muted-text planogram-small">{t('planogram.designer.tag.salesNote', { qty: formatNumber(sales) })}</span> : null}
             </div>
           ) : null}

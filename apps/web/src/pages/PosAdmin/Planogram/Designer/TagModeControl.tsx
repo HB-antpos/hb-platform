@@ -1,9 +1,20 @@
 import { LoadingOutlined, ReloadOutlined } from '@ant-design/icons'
-import { Button, DatePicker, Segmented, Tooltip } from 'antd'
+import { Button, Checkbox, DatePicker, Segmented, Tooltip } from 'antd'
 import dayjs from 'dayjs'
 import { useTranslation } from 'react-i18next'
 import { SUPPLY_STATUS_TEXT } from '../supplyStatusDisplay'
-import { MAX_SALES_RANGE_DAYS, recentMonthsRange, SALES_RANGE_PRESET_MONTHS, TAG_TONE_COLORS, type TagMode, type TagTone } from './tagDisplay'
+import {
+  MAX_SALES_RANGE_DAYS,
+  recentMonthsRange,
+  SALES_RANGE_PRESET_MONTHS,
+  SALES_RANK_COLORS,
+  SALES_RANK_TIERS,
+  salesRankLabel,
+  TAG_TONE_COLORS,
+  type SalesRank,
+  type TagMode,
+  type TagTone,
+} from './tagDisplay'
 import type { TagInsights } from './useTagInsights'
 
 const ISO_DATE = 'YYYY-MM-DD'
@@ -18,13 +29,15 @@ interface TagModeControlProps {
 }
 
 /**
- * 「价签内容」一组控件：价格 / 销量切换；选销量时多一个统计区间（默认最近 12 个月，带近几个月的快捷项）。
+ * 「价签内容」一组控件：价格 / 销量切换、销量排名徽章的开关；用得到销量时多一个统计区间（默认最近 12 个月，带近几个月的快捷项，都到昨天为止）。
  * 设计器工具栏和全屏看图的工具条都用它，外层是横排的弹性容器，所以这里直接返回几个并排的子项。
  */
 export default function TagModeControl({ insights, onModeChange, onPickerOpenChange }: TagModeControlProps) {
   const { t } = useTranslation()
-  const { mode, range, today, loading, failed } = insights
+  const { mode, range, today, loading, failed, showRanks } = insights
   const lastDay = dayjs(today)
+  // 价签显示销量、或者开着销量排名时才用得到统计区间：两样东西按同一个区间算
+  const usesSales = mode === 'sales' || showRanks
   return (
     <>
       <span className="planogram-designer-toolbar-label">{t('planogram.designer.tag.content')}</span>
@@ -40,7 +53,10 @@ export default function TagModeControl({ insights, onModeChange, onPickerOpenCha
           ]}
         />
       </Tooltip>
-      {mode === 'sales' ? (
+      <Tooltip title={t('planogram.designer.tag.ranksTip')}>
+        <Checkbox checked={showRanks} onChange={(event) => insights.setShowRanks(event.target.checked)}>{t('planogram.designer.tag.ranks')}</Checkbox>
+      </Tooltip>
+      {usesSales ? (
         <DatePicker.RangePicker
           size="small"
           className="planogram-designer-sales-range"
@@ -50,7 +66,7 @@ export default function TagModeControl({ insights, onModeChange, onPickerOpenCha
             const preset = recentMonthsRange(today, months)
             return { label: t('planogram.designer.tag.recentMonths', { months }), value: [dayjs(preset.from), dayjs(preset.to)] }
           })}
-          // 不能选到今天（悉尼）以后；选了一头以后，另一头最多离它 3 年
+          // 不能选到今天（悉尼）以后：默认区间和快捷项只到昨天，今天要在日历里手动选；选了一头以后，另一头最多离它 3 年
           disabledDate={(date, info) => date.isAfter(lastDay, 'day') || Boolean(info.from && Math.abs(date.diff(info.from, 'day')) >= MAX_SALES_RANGE_DAYS)}
           onChange={(value) => {
             if (!value?.[0] || !value[1]) return
@@ -64,10 +80,36 @@ export default function TagModeControl({ insights, onModeChange, onPickerOpenCha
       ) : null}
       {failed ? (
         <Button size="small" type="text" danger icon={<ReloadOutlined />} onClick={insights.reload}>
-          {mode === 'sales' ? t('planogram.designer.tag.salesFailed') : t('planogram.designer.tag.statusFailed')}
+          {insights.salesFailed ? t('planogram.designer.tag.salesFailed') : t('planogram.designer.tag.statusFailed')}
         </Button>
       ) : null}
     </>
+  )
+}
+
+/** 销量排名徽章的图例：三档各一种颜色。鼠标停在上面说明是销量排在前百分之几。 */
+export function SalesRankLegend() {
+  const { t } = useTranslation()
+  return (
+    <span className="planogram-designer-tag-legend">
+      {t('planogram.designer.tag.ranks')}
+      {SALES_RANK_TIERS.map((tier) => (
+        <span key={tier} title={t('planogram.designer.tag.rankTier', { top: tier })}>
+          <i style={{ background: SALES_RANK_COLORS[tier].fill }} />
+          {salesRankLabel(tier)}
+        </span>
+      ))}
+    </span>
+  )
+}
+
+/** 销量排名的小标签（右栏选中项用）：和画布上的徽章同一个颜色、同一行字，鼠标停在上面说明是第几名。 */
+export function SalesRankBadge({ rank }: { rank: SalesRank }) {
+  const color = SALES_RANK_COLORS[rank.tier]
+  return (
+    <span className="planogram-designer-rank-badge" style={{ background: color.fill, color: color.text }} title={rank.note}>
+      {salesRankLabel(rank.tier)}
+    </span>
   )
 }
 
