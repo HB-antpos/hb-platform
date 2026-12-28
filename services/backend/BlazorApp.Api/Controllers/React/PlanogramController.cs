@@ -10,7 +10,8 @@ namespace BlazorApp.Api.Controllers.React
     /// 商品陈列图（接口契约见 docs/plans/2026-11-04-planogram-shelf-display-designer.md 附录 A / B / C）：
     /// 批 1 的货架型号、挂钩型号、商品陈列参数，批 2 的陈列方案（planograms/…），批 3 的发布、版本快照、JSON 导入导出；
     /// 图片设置（裁剪框、校对状态、陈列专用图）见 docs/plans/2026-12-25-planogram-display-batch1-plan.md 第 4 节。
-    /// 权限按方法区分：GET 一律 Planogram.View（含版本列表与历史版本），价签附加信息（product-insights，只读的 POST）也是 View；
+    /// 权限按方法区分：GET 一律 Planogram.View（含版本列表与历史版本），价签附加信息（product-insights）和定价现状
+    /// （product-pricing）这两个只读的 POST 也是 View；
     /// 商品参数和图片设置的保存、方案新建 / 保存 / 校验 / 复制、
     /// 方案 JSON 导出 / 导入 Planogram.Edit；型号增改删、商品参数清除、方案发布 / 归档 / 恢复 / 删除 Planogram.Manage。
     /// Manage 隐含 Edit、Edit 隐含 View（Permissions.PermissionAliases，登录时展开进权限声明）。
@@ -219,6 +220,22 @@ namespace BlazorApp.Api.Controllers.React
             [FromServices] IPlanogramProductInsightService insights,
             CancellationToken cancellationToken) =>
             ToResult(await insights.GetAsync(input ?? new PlanogramProductInsightsRequest(), cancellationToken));
+
+        // ---------------------------------------------------------------- 定价现状（设计器里就地改价 / 打折 / 改等级之前看的）
+
+        /// <summary>
+        /// 陈列图设计器用：一批商品的定价现状——主档零售价（价签上的数字）、仓库零售价、建议折扣、等级、
+        /// 各启用分店的现价分布和未完成的价格任务数。只读，不写任何数据。
+        /// 真正的修改不走这个控制器：改价、建议折扣、改等级分别调用仓库商品、价格任务、商品等级各自现成的接口，
+        /// 权限（按角色）、审计和分店价格任务都跟原入口完全一样，所以这里不需要、也不应该再加写接口。
+        /// </summary>
+        [HttpPost("product-pricing")]
+        [Authorize(Policy = Permissions.Planogram.View)]
+        public async Task<IActionResult> GetProductPricing(
+            [FromBody] PlanogramProductPricingRequest? input,
+            [FromServices] IPlanogramProductPricingService pricing,
+            CancellationToken cancellationToken) =>
+            ToResult(await pricing.GetAsync(input ?? new PlanogramProductPricingRequest(), cancellationToken));
 
         // ---------------------------------------------------------------- 陈列方案（批 2）
 

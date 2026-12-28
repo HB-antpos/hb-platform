@@ -50,6 +50,7 @@
     "localSupplierInvoice": "Supplier invoice",
     "domesticImport": "China purchasing import",
     "storeOrderImportPriceVariance": "Order price variance",
+    "planogram": "Planogram",
     "dataSync": "HQ data sync",
     "container": "Container",
     "domesticProduct": "China purchasing product",

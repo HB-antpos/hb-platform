@@ -908,6 +908,8 @@ builder.Services.AddScoped<BlazorApp.Api.Services.Planogram.IProductDisplaySpecS
 builder.Services.AddScoped<BlazorApp.Api.Services.Planogram.IPlanogramPlanService, BlazorApp.Api.Services.Planogram.PlanogramPlanService>();
 // 陈列图价签的附加信息：供货状态（下架 / 断货）与区间销量，只读。
 builder.Services.AddScoped<BlazorApp.Api.Services.Planogram.IPlanogramProductInsightService, BlazorApp.Api.Services.Planogram.PlanogramProductInsightService>();
+// 陈列图设计器里就地改价 / 打折 / 改等级之前看的定价现状，只读；修改仍走仓库商品、价格任务、商品等级各自的原接口。
+builder.Services.AddScoped<BlazorApp.Api.Services.Planogram.IPlanogramProductPricingService, BlazorApp.Api.Services.Planogram.PlanogramProductPricingService>();
 // 工资供数：与工资表同一个考勤服务实例（同一请求内共用同一个 DbContext / 缓存）。
 builder.Services.AddScoped<BlazorApp.Api.Services.Myob.IAttendancePayrollPushSource>(sp =>
     (BlazorApp.Api.Services.Myob.IAttendancePayrollPushSource)sp.GetRequiredService<IAttendanceReactService>());

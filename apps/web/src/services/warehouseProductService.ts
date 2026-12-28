@@ -317,12 +317,18 @@ export interface WarehouseRetailPriceSyncOptions {
   generateTasks?: boolean
 }
 
-// 同步分店价 / 生成任务两个开关只对零售价（oemPrice）补丁有意义，其它补丁在类型上就禁止携带。
+/**
+ * 改零售价时可以带的发起来源，写进商品修改记录和分店价格任务的「来源」。
+ * 不带 = 仓库商品页；商品陈列图设计器里就地改价带 Planogram。后端只认名单里的值，其它一律按仓库商品页记。
+ */
+export type WarehouseProductPatchSource = 'Planogram'
+
+// 同步分店价 / 生成任务两个开关和发起来源只对零售价（oemPrice）补丁有意义，其它补丁在类型上就禁止携带。
 export type PatchWarehouseProductPayload =
-  | { minOrderQuantity: number; domesticPrice?: never; importPrice?: never; oemPrice?: never; syncStoreRetailPrices?: never; generateTasks?: never }
-  | { minOrderQuantity?: never; domesticPrice: number; importPrice?: never; oemPrice?: never; syncStoreRetailPrices?: never; generateTasks?: never }
-  | { minOrderQuantity?: never; domesticPrice?: never; importPrice: number; oemPrice?: never; syncStoreRetailPrices?: never; generateTasks?: never }
-  | ({ minOrderQuantity?: never; domesticPrice?: never; importPrice?: never; oemPrice: number } & WarehouseRetailPriceSyncOptions)
+  | { minOrderQuantity: number; domesticPrice?: never; importPrice?: never; oemPrice?: never; syncStoreRetailPrices?: never; generateTasks?: never; source?: never }
+  | { minOrderQuantity?: never; domesticPrice: number; importPrice?: never; oemPrice?: never; syncStoreRetailPrices?: never; generateTasks?: never; source?: never }
+  | { minOrderQuantity?: never; domesticPrice?: never; importPrice: number; oemPrice?: never; syncStoreRetailPrices?: never; generateTasks?: never; source?: never }
+  | ({ minOrderQuantity?: never; domesticPrice?: never; importPrice?: never; oemPrice: number; source?: WarehouseProductPatchSource } & WarehouseRetailPriceSyncOptions)
 
 export interface BatchToggleWarehouseProductsActivePayload {
   productCodes: string[]
@@ -1184,6 +1190,10 @@ export async function patchWarehouseProduct(
       : {}),
     ...(payload.oemPrice !== undefined && payload.generateTasks !== undefined
       ? { GenerateTasks: payload.generateTasks }
+      : {}),
+    // 发起来源同样只跟零售价补丁一起发送；不带时后端按仓库商品页记，请求体和以前一样。
+    ...(payload.oemPrice !== undefined && payload.source !== undefined
+      ? { Source: payload.source }
       : {}),
   }, { onResponse: requestOptions.onResponse })
 }
