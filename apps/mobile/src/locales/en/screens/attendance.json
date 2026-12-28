@@ -1059,6 +1059,7 @@
     "qrStoreForbidden": "You don't have attendance access for this store.",
     "qrGpsRequired": "Your current precise GPS location is needed to clock in or out.",
     "qrGpsTimeout": "Location timed out. Move somewhere with a better signal and scan again. Your punch has not been submitted.",
+    "qrPunchInterrupted": "This punch was not finished. The app was closed or the screen locked before your location was confirmed, so nothing was submitted. Tap \"Scan again\" and keep the app open until you see the result.",
     "qrPreciseLocationRequired": "Precise location is off for HB. Turn on \"Use precise location\" in Settings and scan again. Your punch has not been submitted.",
     "qrNetworkRequired": "Your phone must be online to submit a QR punch.",
     "qrCameraPermissionRequired": "Camera access is required to scan the attendance QR code.",
