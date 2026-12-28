@@ -996,7 +996,7 @@ public sealed class PlanogramPublishTests : IDisposable
 
     [Theory]
     [InlineData(0)]
-    [InlineData(2)]
+    [InlineData(3)]
     [InlineData(-1)]
     public async Task 导入_formatVersion不认识_返回PLANOGRAM_VALIDATION_且指向formatVersion字段(int formatVersion)
     {
@@ -1305,7 +1305,7 @@ public sealed class PlanogramPublishTests : IDisposable
     public void JSON契约_快照_导出文件_版本列表_发布请求_字段名与附录C完全一致()
     {
         Assert.Equal(
-            Sorted("version", "publishedAt", "publishedBy", "plan", "shelfModel", "hookModels", "products", "items", "stats"),
+            Sorted("version", "publishedAt", "publishedBy", "plan", "shelfModel", "hookModels", "products", "items", "decks", "stats"),
             JsonKeys(new PlanogramSnapshotDto()));
         Assert.Equal(Sorted("guid", "name", "notes", "bayCount", "gapXMm", "gapYMm"), JsonKeys(new PlanogramSnapshotPlanDto()));
         Assert.Equal(
@@ -1316,13 +1316,13 @@ public sealed class PlanogramPublishTests : IDisposable
             JsonKeys(new PlanogramVersionSummaryDto()));
         Assert.Equal(Sorted("rowVersion"), JsonKeys(new PlanogramPublishRequest()));
 
-        Assert.Equal(Sorted("formatVersion", "exportedAt", "plan", "shelfModelCode", "items"), JsonKeys(new PlanogramExportDto()));
+        Assert.Equal(Sorted("formatVersion", "exportedAt", "plan", "shelfModelCode", "items", "decks"), JsonKeys(new PlanogramExportDto()));
         Assert.Equal(Sorted("name", "notes", "bayCount", "gapXMm", "gapYMm"), JsonKeys(new PlanogramExportPlanDto()));
         Assert.Equal(
-            Sorted("bayIndex", "productCode", "hookModelCode", "holeCol", "holeRow", "perHookQty"),
+            Sorted("bayIndex", "itemType", "productCode", "hookModelCode", "holeCol", "holeRow", "perHookQty"),
             JsonKeys(new PlanogramExportItemDto()));
         // 导入请求体 = 导出文件 + 可选的 name。
-        Assert.Equal(Sorted("formatVersion", "exportedAt", "plan", "shelfModelCode", "items", "name"), JsonKeys(new PlanogramImportRequest()));
+        Assert.Equal(Sorted("formatVersion", "exportedAt", "plan", "shelfModelCode", "items", "decks", "name"), JsonKeys(new PlanogramImportRequest()));
         Assert.Equal(Sorted("kind", "code"), JsonKeys(new PlanogramImportUnresolvedDto("hook", "x")));
     }
 

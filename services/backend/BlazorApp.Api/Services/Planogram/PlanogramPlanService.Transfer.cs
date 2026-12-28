@@ -8,6 +8,7 @@ namespace BlazorApp.Api.Services.Planogram;
 
 /// <summary>
 /// 批 3（附录 C）：方案 JSON 导出 / 导入。文件里用货架 / 挂钩型号编码和商品货号（不带 guid），便于跨环境搬运。
+/// 二期起文件里多了层板清单 <c>decks</c> 和明细的 <c>itemType</c>（层板商品没有挂钩型号编码）。
 /// 导入只做「按编码解析 + 换成 guid」，之后整个走保存路径的 <see cref="PrepareAsync"/> 校验与冲突复算，不另写一套规则。
 /// </summary>
 public sealed partial class PlanogramPlanService
@@ -37,9 +38,14 @@ public sealed partial class PlanogramPlanService
         var hookCodes = hookRows.ToDictionary(hook => hook.Guid, hook => hook.Code, StringComparer.OrdinalIgnoreCase);
 
         var exported = new List<PlanogramExportItemDto>(items.Count);
+        var hasDeckItems = false;
         foreach (var item in items)
         {
-            if (!hookCodes.TryGetValue(item.HookModelGuid, out var hookCode))
+            // 层板商品没有挂钩型号，导出时 hookModelCode 留空。
+            var onDeck = item.ItemType == PlanogramItemTypes.Deck;
+            hasDeckItems |= onDeck;
+            var hookCode = string.Empty;
+            if (!onDeck && !hookCodes.TryGetValue(item.HookModelGuid, out hookCode!))
             {
                 // 挂钩型号被引用时不允许删除，走到这里只可能是直连库造成的脏数据：明确报错，不导出残缺文件。
                 return ApiResponse<PlanogramExportDto>.Error(
@@ -49,6 +55,7 @@ public sealed partial class PlanogramPlanService
             exported.Add(new PlanogramExportItemDto
             {
                 BayIndex = item.BayIndex,
+                ItemType = onDeck ? PlanogramItemTypes.Deck : PlanogramItemTypes.Hook,
                 ProductCode = item.ProductCode,
                 HookModelCode = hookCode,
                 HoleCol = item.HoleCol,
@@ -57,9 +64,12 @@ public sealed partial class PlanogramPlanService
             });
         }
 
+        // 只有挂钩商品的方案仍然导出成版本 1（旧环境也能导入）；带层板内容的才是版本 2。
+        var decks = ParseDecks(header.DecksJson);
+        var hasDeckContent = hasDeckItems || decks.Count > 0;
         return ApiResponse<PlanogramExportDto>.OK(new PlanogramExportDto
         {
-            FormatVersion = PlanogramExportFormat.CurrentVersion,
+            FormatVersion = hasDeckContent ? PlanogramExportFormat.CurrentVersion : PlanogramExportFormat.HookOnlyVersion,
             ExportedAt = _time.GetUtcNow().UtcDateTime,
             Plan = new PlanogramExportPlanDto
             {
@@ -71,6 +81,7 @@ public sealed partial class PlanogramPlanService
             },
             ShelfModelCode = shelf.Code,
             Items = exported,
+            Decks = hasDeckContent ? decks : null,
         });
     }
 
@@ -81,11 +92,11 @@ public sealed partial class PlanogramPlanService
     {
         // 1) 文件格式：版本不认识就不再往下看（别的字段含义可能已经变了）。
         var errors = new PlanogramFieldErrors();
-        if (input.FormatVersion != PlanogramExportFormat.CurrentVersion)
+        if (!PlanogramExportFormat.IsSupported(input.FormatVersion))
         {
             errors.Add(
                 "formatVersion",
-                $"不认识的导出格式版本 {input.FormatVersion}，当前只支持 {PlanogramExportFormat.CurrentVersion}");
+                $"不认识的导出格式版本 {input.FormatVersion}，当前只支持 {PlanogramExportFormat.HookOnlyVersion} 和 {PlanogramExportFormat.CurrentVersion}");
             return errors.ToFailure<PlanogramDetailDto>();
         }
 
@@ -134,7 +145,9 @@ public sealed partial class PlanogramPlanService
             hooksByCode.TryAdd(hook.Code, hook);
         }
 
+        // 层板商品没有挂钩型号：它的 hookModelCode 不参与解析（写了也不在这里报找不到，交给保存校验报「必须留空」）。
         var hookCodesInFile = fileItems
+            .Where(item => item?.ItemType != PlanogramItemTypes.Deck)
             .Select(item => (item?.HookModelCode ?? string.Empty).Trim())
             .Where(code => code.Length > 0)
             .Distinct(StringComparer.OrdinalIgnoreCase)
@@ -184,20 +197,24 @@ public sealed partial class PlanogramPlanService
             {
                 item ??= new PlanogramExportItemDto();
                 var hookCode = (item.HookModelCode ?? string.Empty).Trim();
+                var onDeck = item.ItemType == PlanogramItemTypes.Deck;
                 return new PlanogramItemDto
                 {
                     Guid = string.Empty,
                     BayIndex = item.BayIndex,
                     Face = 0,
-                    ItemType = 1,
+                    ItemType = item.ItemType,
                     ProductCode = item.ProductCode ?? string.Empty,
-                    HookModelGuid = hooksByCode.TryGetValue(hookCode, out var hook) ? hook.Guid : string.Empty,
+                    // 层板商品原样带过去：留空就通过，写了编码会被保存校验拦下（错误位置映射回 hookModelCode）。
+                    HookModelGuid = onDeck ? hookCode : hooksByCode.TryGetValue(hookCode, out var hook) ? hook.Guid : string.Empty,
                     HoleCol = item.HoleCol,
                     HoleRow = item.HoleRow,
                     PerHookQty = item.PerHookQty,
                     SortOrder = index,
                 };
             }).ToList(),
+            // 一期导出的文件没有 decks：按没有层板处理（不能传 null —— 保存路径里 null 的意思是「沿用原有层板」）。
+            Decks = input.Decks ?? new List<PlanogramDeckDto>(),
         };
 
         var planGuid = UuidHelper.GenerateUuid7();
@@ -222,6 +239,7 @@ public sealed partial class PlanogramPlanService
             GapYMm = plan.GapYMm,
             ShelfModelGuid = plan.Shelf.Guid,
             BayCount = plan.BayCount,
+            DecksJson = SerializeDecks(plan.Decks),
             Status = PlanogramStatus.Draft,
             Version = 1,
             ConflictCount = layout.Stats.ConflictCount,

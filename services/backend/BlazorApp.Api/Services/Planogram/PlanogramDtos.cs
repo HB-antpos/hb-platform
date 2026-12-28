@@ -513,7 +513,17 @@ public static class PlanogramSeverity
     public const string Warn = "warn";
 }
 
-/// <summary>冲突代码（附录 B.1，前后端一致）。</summary>
+/// <summary>明细的条目类型（<c>PlanogramItem.ItemType</c>）。</summary>
+public static class PlanogramItemTypes
+{
+    /// <summary>挂在挂钩上的商品（一钩一行）。</summary>
+    public const int Hook = 1;
+
+    /// <summary>摆在层板或底板上的商品（一个面位一行）。</summary>
+    public const int Deck = 2;
+}
+
+/// <summary>冲突代码（附录 B.1 + docs/plans/2026-12-28-planogram-deck-items.md 第 3 节，前后端一致）。</summary>
 public static class PlanogramConflictCodes
 {
     public const string BayOutOfRange = "BAY_OUT_OF_RANGE";
@@ -525,6 +535,18 @@ public static class PlanogramConflictCodes
     public const string EdgeGap = "EDGE_GAP";
     public const string Overlap = "OVERLAP";
     public const string Overload = "OVERLOAD";
+
+    /// <summary>层板商品所在的行没有层板。</summary>
+    public const string DeckMissing = "DECK_MISSING";
+
+    /// <summary>层板商品排到右边放不下。</summary>
+    public const string DeckOverflow = "DECK_OVERFLOW";
+
+    /// <summary>层板商品太高，顶到上一层层板或板顶。</summary>
+    public const string DeckHeadroom = "DECK_HEADROOM";
+
+    /// <summary>挂着的商品被层板挡住。</summary>
+    public const string DeckBlocked = "DECK_BLOCKED";
 }
 
 /// <summary>一条冲突。成对冲突（HOOK_HOLE_CLASH / OVERLAP）每个条目各报一条，<c>otherItemGuid</c> 指向对方。</summary>
@@ -597,8 +619,10 @@ public sealed class PlanogramListItemDto
 }
 
 /// <summary>
-/// 方案明细（一钩一行）。同一个 DTO 既用于响应也用于 PUT 请求体：
-/// 请求里 <c>specChanged</c> 被忽略；<c>guid</c> 为空时由服务端生成；<c>face</c> 恒 0、<c>itemType</c> 恒 1（二期才放开）。
+/// 方案明细（挂钩商品一钩一行，层板商品一个面位一行）。同一个 DTO 既用于响应也用于 PUT 请求体：
+/// 请求里 <c>specChanged</c> 被忽略；<c>guid</c> 为空时由服务端生成；<c>face</c> 恒 0。
+/// <c>itemType</c>：1 挂钩商品（缺省）；2 层板商品 —— <c>hookModelGuid</c> 必须为空，
+/// <c>holeRow</c> = 所在层板的行（0 = 底板），<c>holeCol</c> = 在这一层上左起第几个，<c>perHookQty</c> = 这个面位摆几件。
 /// </summary>
 public sealed class PlanogramItemDto
 {
@@ -608,19 +632,41 @@ public sealed class PlanogramItemDto
     public int BayIndex { get; set; } = 1;
 
     public int Face { get; set; }
-    public int ItemType { get; set; } = 1;
+    public int ItemType { get; set; } = PlanogramItemTypes.Hook;
     public string ProductCode { get; set; } = string.Empty;
     public string HookModelGuid { get; set; } = string.Empty;
     public int HoleCol { get; set; }
     public int HoleRow { get; set; }
 
-    /// <summary>每钩挂数；null = 按规则（规格覆盖 &gt; 建议值）。</summary>
+    /// <summary>每钩挂数；null = 按规则（规格覆盖 &gt; 建议值）。层板商品：每面位件数，null = 1。</summary>
     public int? PerHookQty { get; set; }
 
     public int SortOrder { get; set; }
 
     /// <summary>只读：保存时的商品尺寸快照与当前参数不一致（「参数已变」提示）。</summary>
     public bool SpecChanged { get; set; }
+}
+
+/// <summary>
+/// 方案里的一块层板：属于第 <c>bayIndex</c> 节，上表面对齐第 <c>holeRow</c> 行孔（自板顶起 1），厚 <c>thicknessMm</c>（含前沿价签条）。
+/// 同一节同一行最多一块。底板每节都有，不在这个清单里（层板商品用 <c>holeRow = 0</c> 表示摆在底板上）。
+/// </summary>
+public sealed class PlanogramDeckDto
+{
+    public int BayIndex { get; set; } = 1;
+    public int HoleRow { get; set; }
+    public int ThicknessMm { get; set; } = PlanogramDeckDefaults.ThicknessMm;
+}
+
+/// <summary>层板的取值范围。</summary>
+public static class PlanogramDeckDefaults
+{
+    public const int ThicknessMm = 30;
+    public const int MinThicknessMm = 1;
+    public const int MaxThicknessMm = 200;
+
+    /// <summary>一个方案最多多少块层板（12 节 × 每节 20 块）。</summary>
+    public const int MaxDecks = 240;
 }
 
 /// <summary>方案详情：设计器一次拿齐。<c>header</c> 是嵌套对象，<c>rowVersion</c> 在顶层。</summary>
@@ -632,6 +678,9 @@ public sealed class PlanogramDetailDto
     public string RowVersion { get; set; } = string.Empty;
 
     public List<PlanogramItemDto> Items { get; set; } = new();
+
+    /// <summary>方案里的层板（按节、行排序）；没有层板是空数组。</summary>
+    public List<PlanogramDeckDto> Decks { get; set; } = new();
     public ShelfModelDto ShelfModel { get; set; } = new();
 
     /// <summary>全部启用的挂钩型号 + 本方案引用到的停用型号。</summary>
@@ -661,6 +710,7 @@ public sealed class PlanogramCreateRequest
 /// <summary>
 /// 整体保存请求（PUT）；校验请求（POST validate）复用同一个类，<c>rowVersion</c> / <c>name</c> / <c>notes</c> 在校验时被忽略。
 /// <c>gapXMm / gapYMm / items</c> 必填（缺省不当 0 处理，直接报校验错误，避免误清空）。
+/// <c>decks</c> 可以缺省：缺省 = 保留方案原有的层板（不认识层板的旧版页面保存时不会把层板清掉），空数组 = 清空。
 /// </summary>
 public sealed class PlanogramSaveRequest
 {
@@ -671,6 +721,7 @@ public sealed class PlanogramSaveRequest
     public int? GapXMm { get; set; }
     public int? GapYMm { get; set; }
     public List<PlanogramItemDto>? Items { get; set; }
+    public List<PlanogramDeckDto>? Decks { get; set; }
     public string? RowVersion { get; set; }
 }
 
@@ -753,13 +804,25 @@ public sealed class PlanogramSnapshotDto
     /// <summary>发布时的明细；<c>specChanged</c> 在历史版本里没有意义，恒为 false。</summary>
     public List<PlanogramItemDto> Items { get; set; } = new();
 
+    /// <summary>发布时的层板；一期发布的快照里没有这个字段，读出来是空数组。</summary>
+    public List<PlanogramDeckDto> Decks { get; set; } = new();
+
     public PlanogramStatsDto Stats { get; set; } = new();
 }
 
-/// <summary>导出文件格式版本。</summary>
+/// <summary>
+/// 导出文件格式版本。只有挂钩商品的方案仍然导出成 1（旧环境也能导入）；
+/// 带层板或层板商品的导出成 2（旧环境会明确报「不认识的版本」，而不是把层板悄悄丢掉）。导入两个版本都认。
+/// </summary>
 public static class PlanogramExportFormat
 {
-    public const int CurrentVersion = 1;
+    /// <summary>一期格式：只有挂钩商品。</summary>
+    public const int HookOnlyVersion = 1;
+
+    /// <summary>二期格式：多了 <c>decks</c> 和 <c>items[].itemType</c>。</summary>
+    public const int CurrentVersion = 2;
+
+    public static bool IsSupported(int version) => version is HookOnlyVersion or CurrentVersion;
 }
 
 /// <summary>导出文件里的方案头。导入时缺省的间距按 10 处理（与新建一致）。</summary>
@@ -772,10 +835,14 @@ public sealed class PlanogramExportPlanDto
     public int? GapYMm { get; set; }
 }
 
-/// <summary>导出文件里的明细：用型号编码而不是 guid，便于跨环境搬运。</summary>
+/// <summary>
+/// 导出文件里的明细：用型号编码而不是 guid，便于跨环境搬运。
+/// <c>itemType</c> 缺省 1（挂钩商品）；2 = 层板商品，没有 <c>hookModelCode</c>，<c>holeRow / holeCol</c> 的含义见 <see cref="PlanogramItemDto"/>。
+/// </summary>
 public sealed class PlanogramExportItemDto
 {
     public int BayIndex { get; set; } = 1;
+    public int ItemType { get; set; } = PlanogramItemTypes.Hook;
     public string ProductCode { get; set; } = string.Empty;
     public string HookModelCode { get; set; } = string.Empty;
     public int HoleCol { get; set; }
@@ -787,8 +854,8 @@ public sealed class PlanogramExportItemDto
 public class PlanogramExportDto
 {
     /// <summary>
-    /// 文件格式版本，当前 1。不设默认值：导入时文件里缺这个字段就按 0 处理（不认识的版本），而不是悄悄当成 1；
-    /// 导出时由服务端显式写入 <see cref="PlanogramExportFormat.CurrentVersion"/>。
+    /// 文件格式版本（1 或 2，见 <see cref="PlanogramExportFormat"/>）。不设默认值：导入时文件里缺这个字段就按 0 处理（不认识的版本），
+    /// 而不是悄悄当成 1；导出时由服务端显式写入。
     /// </summary>
     public int FormatVersion { get; set; }
     public DateTime ExportedAt { get; set; }
@@ -800,6 +867,9 @@ public class PlanogramExportDto
 
     /// <summary>导入时缺省 = 校验错误（没有明细请传空数组）；导出恒有值。</summary>
     public List<PlanogramExportItemDto>? Items { get; set; }
+
+    /// <summary>层板清单；缺省 = 没有层板（一期导出的文件里没有这个字段）。</summary>
+    public List<PlanogramDeckDto>? Decks { get; set; }
 }
 
 /// <summary>导入请求体 = 导出文件内容，另可带 <c>name</c> 覆盖方案名称。</summary>

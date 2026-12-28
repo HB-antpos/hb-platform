@@ -193,7 +193,7 @@ public sealed partial class PlanogramPlanService
             PlanogramErrorCodes.AlreadyPublished);
 
     /// <summary>
-    /// 把「刚复算过的详情」固化成快照：头、所用货架 / 挂钩型号、每个商品发布时刻的名称 / 英文名 / 图片 / 零售价与陈列参数、明细、统计。
+    /// 把「刚复算过的详情」固化成快照：头、所用货架 / 挂钩型号、每个商品发布时刻的名称 / 英文名 / 图片 / 零售价与陈列参数、明细、层板、统计。
     /// 挂钩型号只留方案用到的；明细的 specChanged 对历史版本没有意义，清成 false。
     /// </summary>
     private static PlanogramSnapshotDto BuildSnapshot(
@@ -245,6 +245,9 @@ public sealed partial class PlanogramPlanService
                 SortOrder = item.SortOrder,
                 SpecChanged = false,
             }).ToList(),
+            Decks = detail.Decks
+                .Select(deck => new PlanogramDeckDto { BayIndex = deck.BayIndex, HoleRow = deck.HoleRow, ThicknessMm = deck.ThicknessMm })
+                .ToList(),
             Stats = detail.Stats,
         };
     }
@@ -342,6 +345,7 @@ public sealed partial class PlanogramPlanService
         snapshot.HookModels ??= new List<HookModelDto>();
         snapshot.Products ??= new List<PlanogramSnapshotProductDto>();
         snapshot.Items ??= new List<PlanogramItemDto>();
+        snapshot.Decks ??= new List<PlanogramDeckDto>();
         snapshot.Stats ??= new PlanogramStatsDto();
         return snapshot;
     }

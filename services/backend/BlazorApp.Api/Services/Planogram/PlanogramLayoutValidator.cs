@@ -48,7 +48,11 @@ public sealed record LayoutSpecInput(
     IReadOnlyDictionary<string, int>? HookQtyOverrides,
     decimal RetailPrice);
 
-/// <summary>一个挂钩条目（一钩一行）。</summary>
+/// <summary>
+/// 一个条目。挂钩商品（<c>ItemType = 1</c>）一钩一行；
+/// 层板商品（<c>ItemType = 2</c>）一个面位一行：<c>HookModelGuid</c> 为空，<c>HoleRow</c> = 所在层板的行（0 = 底板），
+/// <c>HoleCol</c> = 在这一层上左起第几个（只用来排先后），<c>PerHookQty</c> = 这个面位摆几件（空 = 1）。
+/// </summary>
 public sealed record LayoutItemInput(
     string Guid,
     int BayIndex,
@@ -56,7 +60,11 @@ public sealed record LayoutItemInput(
     string HookModelGuid,
     int HoleCol,
     int HoleRow,
-    int? PerHookQty);
+    int? PerHookQty,
+    int ItemType = PlanogramItemTypes.Hook);
+
+/// <summary>一块层板：上表面对齐第 <c>HoleRow</c> 行孔，向下占 <c>ThicknessMm</c>，横向占满板面。</summary>
+public sealed record LayoutDeckInput(int BayIndex, int HoleRow, decimal ThicknessMm);
 
 /// <summary>商品间距：左右 / 上下（mm）。</summary>
 public sealed record LayoutGaps(int XMm, int YMm);
@@ -83,6 +91,13 @@ public sealed class PlanogramLayoutResult
 /// - BAY_OUT_OF_RANGE 只报告，不阻止该条目继续按自己的节号参与后续判定；
 /// - 缺参数 / 缺挂钩型号的条目不参与任何后续判定（含承重与统计里的件数 / 金额 / 占板）；
 /// - HOLE_OUT_OF_RANGE 的条目不再参与「几何判定」（占孔冲突、板边、重叠），但承重（OVERLOAD）与统计仍照常计算。
+///
+/// 层板摆放（二期，docs/plans/2026-12-28-planogram-deck-items.md 第 3 节）：
+/// - 层板商品不用挂钩：不判 HOOK_MODEL_MISSING / HOLE_OUT_OF_RANGE / HOOK_HOLE_CLASH / OUT_OF_BOARD / EDGE_GAP / OVERLOAD；
+/// - 它的位置是算出来的：同一支撑面上按（HoleCol, 输入顺序）从左到右挨着排，间隔一个左右间距，底边落在支撑面上；
+/// - 所在行没有层板 → DECK_MISSING（不再参与几何判定，统计照常）；排到右边放不下 → DECK_OVERFLOW；
+///   顶到上一层层板或板顶 → DECK_HEADROOM；挂着的商品压到层板 → DECK_BLOCKED；
+/// - OVERLAP 对两类商品一视同仁。没有层板、没有层板商品时，结果与一期逐条相同。
 /// </summary>
 public static class PlanogramLayoutValidator
 {
@@ -124,19 +139,24 @@ public static class PlanogramLayoutValidator
         return SuggestPerHookQty(hook, spec);
     }
 
+    /// <summary>层板商品一个面位摆几件：条目上填了就用它，没填（或小于 1）按 1 件。</summary>
+    public static int ResolveDeckFacingQty(LayoutItemInput item) => item.PerHookQty is >= 1 ? item.PerHookQty.Value : 1;
+
     public static PlanogramLayoutResult Validate(
         LayoutShelfInput shelf,
         IReadOnlyDictionary<string, LayoutHookInput> hooks,
         IReadOnlyDictionary<string, LayoutSpecInput> specs,
         IReadOnlyList<LayoutItemInput> items,
         int bayCount,
-        LayoutGaps gaps)
+        LayoutGaps gaps,
+        IReadOnlyList<LayoutDeckInput>? decks = null)
     {
         var boardW = shelf.BoardWidthMm;
         var boardH = shelf.BoardHeightMm;
         var gapX = (decimal)gaps.XMm;
         var gapY = (decimal)gaps.YMm;
         var sink = new ConflictSink(items);
+        var surfaces = DeckSurfaces.Build(shelf, decks);
 
         // ① BAY_OUT_OF_RANGE：节号不在 1..bayCount。只报告，不排除。
         for (var i = 0; i < items.Count; i++)
@@ -149,12 +169,16 @@ public static class PlanogramLayoutValidator
         }
 
         // ② 缺商品参数 / 缺挂钩型号（停用的型号仍在字典里，不算缺失）。缺失的条目不再参与后续判定。
-        var resolved = new List<Placed>(items.Count);
+        //    层板商品不用挂钩，只看有没有陈列参数。
+        var resolved = new List<HookPlaced>(items.Count);
+        var resolvedOnDeck = new List<DeckPlaced>();
         for (var i = 0; i < items.Count; i++)
         {
             var item = items[i];
+            var onDeck = item.ItemType == PlanogramItemTypes.Deck;
             var hasSpec = specs.TryGetValue(item.ProductCode, out var spec);
-            var hasHook = hooks.TryGetValue(item.HookModelGuid, out var hook);
+            LayoutHookInput? hook = null;
+            var hasHook = onDeck || hooks.TryGetValue(item.HookModelGuid, out hook);
             if (!hasSpec)
             {
                 sink.Add(PlanogramConflictCodes.ProductSpecMissing, PlanogramSeverity.Error, i, null,
@@ -167,14 +191,23 @@ public static class PlanogramLayoutValidator
                     "挂钩型号不存在");
             }
 
-            if (hasSpec && hasHook)
+            if (!hasSpec || !hasHook)
             {
-                resolved.Add(new Placed(i, item, hook!, spec!));
+                continue;
+            }
+
+            if (onDeck)
+            {
+                resolvedOnDeck.Add(new DeckPlaced(i, item, spec!));
+            }
+            else
+            {
+                resolved.Add(new HookPlaced(i, item, hook!, spec!));
             }
         }
 
         // ③ HOLE_OUT_OF_RANGE：锚点孔位或占孔区间超出孔阵。该条目不再参与几何判定。
-        var geometric = new List<Placed>(resolved.Count);
+        var geometric = new List<HookPlaced>(resolved.Count);
         foreach (var placed in resolved)
         {
             var item = placed.Item;
@@ -191,6 +224,33 @@ public static class PlanogramLayoutValidator
 
             placed.CalculateGeometry(shelf);
             geometric.Add(placed);
+        }
+
+        // ③ 续 DECK_MISSING：层板商品所在的行没有层板（底板 = 第 0 行，每节都有）。该条目不再参与几何判定。
+        var onDeckGeometric = new List<DeckPlaced>(resolvedOnDeck.Count);
+        foreach (var placed in resolvedOnDeck)
+        {
+            var surfaceY = surfaces.SurfaceTop(placed.Item.BayIndex, placed.Item.HoleRow, boardH);
+            if (surfaceY is null)
+            {
+                sink.Add(PlanogramConflictCodes.DeckMissing, PlanogramSeverity.Error, placed.Index, null,
+                    $"第 {placed.Item.HoleRow} 行没有层板");
+                continue;
+            }
+
+            placed.StandOn(surfaceY.Value);
+            onDeckGeometric.Add(placed);
+        }
+
+        // 层板商品的横向位置：同一支撑面上按（左起顺序, 输入顺序）从左到右挨着排，第一件离板面左边一个左右间距。
+        foreach (var group in onDeckGeometric.GroupBy(placed => (placed.Item.BayIndex, placed.Item.HoleRow)))
+        {
+            var cursor = gapX;
+            foreach (var placed in group.OrderBy(placed => placed.Item.HoleCol).ThenBy(placed => placed.Index))
+            {
+                placed.PlaceAt(cursor);
+                cursor = placed.Right + gapX;
+            }
         }
 
         // ④ HOOK_HOLE_CLASH：同一节内两个条目占孔区间在行、列上都相交。成对报，每个条目各一条。
@@ -234,8 +294,43 @@ public static class PlanogramLayoutValidator
             }
         }
 
-        // ⑦ OVERLAP：同一节内两矩形各向外扩半个间距后相交面积 > 0（即净间隙 < 间距）。成对报。
-        foreach (var (a, b) in FindOverlapPairs(geometric, gapX, gapY))
+        // ⑥a DECK_OVERFLOW：层板商品排到右边放不下（右边要留一个左右间距）。
+        foreach (var placed in onDeckGeometric)
+        {
+            if (placed.Right > boardW - gapX + Tolerance)
+            {
+                sink.Add(PlanogramConflictCodes.DeckOverflow, PlanogramSeverity.Error, placed.Index, null,
+                    "这一层放不下了，超出了层板右边");
+            }
+        }
+
+        // ⑥b DECK_HEADROOM：层板商品顶到上一层层板的下表面或板顶（上方要留一个上下间距）。
+        foreach (var placed in onDeckGeometric)
+        {
+            var ceiling = surfaces.CeilingAbove(placed.Item.BayIndex, placed.SurfaceY);
+            if (placed.Top < ceiling + gapY - Tolerance)
+            {
+                var room = Math.Max(0m, placed.SurfaceY - ceiling - gapY);
+                sink.Add(PlanogramConflictCodes.DeckHeadroom, PlanogramSeverity.Error, placed.Index, null,
+                    $"商品高 {placed.Spec.HeightMm} mm，这一层最多放得下 {Format(room)} mm 高");
+            }
+        }
+
+        // ⑥c DECK_BLOCKED：挂着的商品压到层板，或离层板不到一个上下间距（层板横向占满板面，只看纵向）。
+        foreach (var placed in geometric)
+        {
+            if (surfaces.Blocks(placed.Item.BayIndex, placed.Top, placed.Bottom, gapY))
+            {
+                sink.Add(PlanogramConflictCodes.DeckBlocked, PlanogramSeverity.Error, placed.Index, null,
+                    "挂着的商品被层板挡住了（或离层板不到上下间距）");
+            }
+        }
+
+        // ⑦ OVERLAP：同一节内两矩形各向外扩半个间距后相交面积 > 0（即净间隙 < 间距）。成对报。挂钩商品与层板商品一起判。
+        var boxes = new List<Placed>(geometric.Count + onDeckGeometric.Count);
+        boxes.AddRange(geometric);
+        boxes.AddRange(onDeckGeometric);
+        foreach (var (a, b) in FindOverlapPairs(boxes, gapX, gapY))
         {
             var message = $"与另一个商品的间距不足（要求左右 {Format(gapX)} mm、上下 {Format(gapY)} mm）";
             sink.Add(PlanogramConflictCodes.Overlap, PlanogramSeverity.Error, a.Index, b.Index, message);
@@ -264,7 +359,7 @@ public static class PlanogramLayoutValidator
         return new PlanogramLayoutResult
         {
             Conflicts = sink.Conflicts,
-            Stats = ComputeStats(items, resolved, bayCount, boardW, boardH, sink.ErrorItemCount),
+            Stats = ComputeStats(items, resolved, resolvedOnDeck, bayCount, boardW, boardH, sink.ErrorItemCount),
             Truncated = sink.Truncated,
         };
     }
@@ -274,10 +369,12 @@ public static class PlanogramLayoutValidator
     /// <summary>
     /// 统计口径（附录 B.1 第 6 条）：itemCount / skuCount 覆盖全部条目；
     /// unitCount / retailValue / fillPercent 只统计参数与型号都在的条目（缺失的算不出件数与尺寸）。
+    /// 层板商品只要有陈列参数就统计：件数取每面位件数，占板面积同样按宽 × 高。
     /// </summary>
     private static PlanogramStatsDto ComputeStats(
         IReadOnlyList<LayoutItemInput> items,
-        List<Placed> resolved,
+        List<HookPlaced> resolved,
+        List<DeckPlaced> resolvedOnDeck,
         int bayCount,
         decimal boardW,
         decimal boardH,
@@ -289,6 +386,14 @@ public static class PlanogramLayoutValidator
         foreach (var placed in resolved)
         {
             var qty = ResolvePerHookQty(placed.Item, placed.Hook, placed.Spec);
+            unitCount += qty;
+            retailValue += qty * placed.Spec.RetailPrice;
+            productArea += (decimal)placed.Spec.WidthMm * placed.Spec.HeightMm;
+        }
+
+        foreach (var placed in resolvedOnDeck)
+        {
+            var qty = ResolveDeckFacingQty(placed.Item);
             unitCount += qty;
             retailValue += qty * placed.Spec.RetailPrice;
             productArea += (decimal)placed.Spec.WidthMm * placed.Spec.HeightMm;
@@ -313,9 +418,9 @@ public static class PlanogramLayoutValidator
     // ---------------------------------------------------------------- 成对判定（按节分组 + 扫描线，避免 O(n²)）
 
     /// <summary>占孔区间相交的条目对（同节）。按「左端列」排序后扫描，列区间不再相交即停止。</summary>
-    private static List<(Placed A, Placed B)> FindClashPairs(List<Placed> geometric)
+    private static List<(HookPlaced A, HookPlaced B)> FindClashPairs(List<HookPlaced> geometric)
     {
-        var pairs = new List<(Placed, Placed)>();
+        var pairs = new List<(HookPlaced, HookPlaced)>();
         foreach (var group in geometric.GroupBy(placed => placed.Item.BayIndex))
         {
             var sorted = group.OrderBy(placed => placed.ColFrom).ThenBy(placed => placed.Index).ToList();
@@ -361,43 +466,54 @@ public static class PlanogramLayoutValidator
         return SortPairs(pairs);
     }
 
-    private static (Placed, Placed) Ordered(Placed a, Placed b) => a.Index <= b.Index ? (a, b) : (b, a);
+    private static (T, T) Ordered<T>(T a, T b)
+        where T : Placed => a.Index <= b.Index ? (a, b) : (b, a);
 
     /// <summary>成对结果按输入顺序排序，保证输出稳定（便于测试与前端对照）。</summary>
-    private static List<(Placed A, Placed B)> SortPairs(List<(Placed, Placed)> pairs) =>
-        pairs.OrderBy(pair => pair.Item1.Index).ThenBy(pair => pair.Item2.Index).ToList();
+    private static List<(T A, T B)> SortPairs<T>(List<(T, T)> pairs)
+        where T : Placed => pairs.OrderBy(pair => pair.Item1.Index).ThenBy(pair => pair.Item2.Index).ToList();
 
     private static string Format(decimal value) => value.ToString("0.##", CultureInfo.InvariantCulture);
 
     // ---------------------------------------------------------------- 内部类型
 
-    /// <summary>参数与挂钩型号都存在的条目 + 它的占孔区间与占位矩形（几何有效时才计算矩形）。</summary>
-    private sealed class Placed
+    /// <summary>参数齐全的条目 + 它的占位矩形（几何有效时才有矩形）。挂钩商品与层板商品各有一个子类。</summary>
+    private abstract class Placed
     {
-        public Placed(int index, LayoutItemInput item, LayoutHookInput hook, LayoutSpecInput spec)
+        protected Placed(int index, LayoutItemInput item, LayoutSpecInput spec)
         {
             Index = index;
             Item = item;
-            Hook = hook;
             Spec = spec;
+        }
+
+        public int Index { get; }
+        public LayoutItemInput Item { get; }
+        public LayoutSpecInput Spec { get; }
+        public decimal Left { get; protected set; }
+        public decimal Right { get; protected set; }
+        public decimal Top { get; protected set; }
+        public decimal Bottom { get; protected set; }
+    }
+
+    /// <summary>参数与挂钩型号都存在的挂钩商品 + 它的占孔区间与占位矩形（几何有效时才计算矩形）。</summary>
+    private sealed class HookPlaced : Placed
+    {
+        public HookPlaced(int index, LayoutItemInput item, LayoutHookInput hook, LayoutSpecInput spec)
+            : base(index, item, spec)
+        {
+            Hook = hook;
             ColFrom = item.HoleCol;
             ColTo = item.HoleCol + hook.HoleSpanX - 1;
             RowFrom = item.HoleRow;
             RowTo = item.HoleRow + hook.HoleSpanY - 1;
         }
 
-        public int Index { get; }
-        public LayoutItemInput Item { get; }
         public LayoutHookInput Hook { get; }
-        public LayoutSpecInput Spec { get; }
         public int ColFrom { get; }
         public int ColTo { get; }
         public int RowFrom { get; }
         public int RowTo { get; }
-        public decimal Left { get; private set; }
-        public decimal Right { get; private set; }
-        public decimal Top { get; private set; }
-        public decimal Bottom { get; private set; }
 
         /// <summary>
         /// 占位矩形（B.1 第 1～4 条）：
@@ -423,6 +539,128 @@ public static class PlanogramLayoutValidator
                 var tagTop = holeY + Hook.DropMm - Hook.TagBottomAboveArmMm - Hook.TagHeightMm;
                 Top = Math.Min(productTop, tagTop);
             }
+        }
+    }
+
+    /// <summary>有陈列参数的层板商品：底边落在支撑面上，横向位置由同一层的先后顺序决定。</summary>
+    private sealed class DeckPlaced : Placed
+    {
+        public DeckPlaced(int index, LayoutItemInput item, LayoutSpecInput spec)
+            : base(index, item, spec)
+        {
+        }
+
+        /// <summary>所在支撑面（层板上表面 / 底板）的 y。</summary>
+        public decimal SurfaceY { get; private set; }
+
+        public void StandOn(decimal surfaceY)
+        {
+            SurfaceY = surfaceY;
+            Bottom = surfaceY;
+            Top = surfaceY - Spec.HeightMm;
+        }
+
+        public void PlaceAt(decimal left)
+        {
+            Left = left;
+            Right = left + Spec.WidthMm;
+        }
+    }
+
+    /// <summary>
+    /// 各节的有效层板。有效 = 行号在孔阵 1..HoleRows 内；同一节同一行出现多块只认第一块。
+    /// 上表面 y = 首孔边距 + (行 − 1) × 孔距Y，下表面 = 上表面 + 厚度。底板不在这里：它每节都有，y 恒为板面高。
+    /// </summary>
+    private sealed class DeckSurfaces
+    {
+        private readonly Dictionary<int, List<(int Row, decimal Top, decimal Bottom)>> _byBay = new();
+
+        public static DeckSurfaces Build(LayoutShelfInput shelf, IReadOnlyList<LayoutDeckInput>? decks)
+        {
+            var result = new DeckSurfaces();
+            if (decks is null)
+            {
+                return result;
+            }
+
+            var seen = new HashSet<(int Bay, int Row)>();
+            foreach (var deck in decks)
+            {
+                if (deck is null || deck.HoleRow < 1 || deck.HoleRow > shelf.HoleRows || !seen.Add((deck.BayIndex, deck.HoleRow)))
+                {
+                    continue;
+                }
+
+                if (!result._byBay.TryGetValue(deck.BayIndex, out var list))
+                {
+                    list = new List<(int, decimal, decimal)>();
+                    result._byBay[deck.BayIndex] = list;
+                }
+
+                var top = shelf.FirstHoleTopMm + (deck.HoleRow - 1) * shelf.HolePitchYMm;
+                list.Add((deck.HoleRow, top, top + Math.Max(0m, deck.ThicknessMm)));
+            }
+
+            return result;
+        }
+
+        /// <summary>支撑面的 y：第 0 行是底板（板面底边）；其它行要有有效层板，否则 null。</summary>
+        public decimal? SurfaceTop(int bayIndex, int holeRow, decimal boardHeight)
+        {
+            if (holeRow == 0)
+            {
+                return boardHeight;
+            }
+
+            if (_byBay.TryGetValue(bayIndex, out var list))
+            {
+                foreach (var deck in list)
+                {
+                    if (deck.Row == holeRow)
+                    {
+                        return deck.Top;
+                    }
+                }
+            }
+
+            return null;
+        }
+
+        /// <summary>某个支撑面上方的「天花板」：同节里上表面更高的层板的下表面取最低的一个（y 最大），没有就是板顶 0。</summary>
+        public decimal CeilingAbove(int bayIndex, decimal surfaceY)
+        {
+            var ceiling = 0m;
+            if (_byBay.TryGetValue(bayIndex, out var list))
+            {
+                foreach (var deck in list)
+                {
+                    if (deck.Top < surfaceY - Tolerance && deck.Bottom > ceiling)
+                    {
+                        ceiling = deck.Bottom;
+                    }
+                }
+            }
+
+            return ceiling;
+        }
+
+        /// <summary>纵向区间 [top, bottom] 是否压到同节的某块层板，或与它的净间隙小于上下间距。</summary>
+        public bool Blocks(int bayIndex, decimal top, decimal bottom, decimal gapY)
+        {
+            if (!_byBay.TryGetValue(bayIndex, out var list))
+            {
+                return false;
+            }
+
+            foreach (var deck in list)
+            {
+                if (Math.Max(top, deck.Top) - Math.Min(bottom, deck.Bottom) < gapY - Tolerance)
+                {
+                    return true;
+                }
+            }
+
+            return false;
         }
     }
 
