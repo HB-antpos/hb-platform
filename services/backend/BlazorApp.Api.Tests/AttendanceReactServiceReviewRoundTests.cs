@@ -904,6 +904,88 @@ namespace BlazorApp.Api.Tests
         }
 
         [Fact]
+        public async Task 旧的自动下班卡_员工先提交的补下班卡_批准后顶替自动卡_漏下班结案()
+        {
+            await SeedStoreScopeAsync();
+            await SeedScheduleAsync();
+            await _db.Insertable(CreateStoredPunch("night-in", "ClockIn", ReviewRoundWorkDate.AddHours(9)))
+                .ExecuteCommandAsync();
+            // 员工当天 17:30 发现忘打下班卡，申请补一张 17:00 的下班卡；这时还没有自动卡，申请不指向任何原卡。
+            _timeProvider.SetUtcNow(new DateTime(2026, 5, 18, 7, 30, 0, DateTimeKind.Utc));
+            var submitted = await SubmitPunchAdjustmentAfterPreviewAsync(
+                CreateService("staff-user", "staff", "StoreStaff"),
+                new CreateAttendancePunchAdjustmentDto
+                {
+                    StoreCode = "BRI",
+                    ScheduleGuid = "schedule-1",
+                    PunchType = "ClockOut",
+                    RequestedPunchTimeUtc = new DateTimeOffset(2026, 5, 18, 7, 0, 0, TimeSpan.Zero),
+                    Reason = "忘记打下班卡",
+                });
+            Assert.True(submitted.Success, $"{submitted.ErrorCode}: {submitted.Message}");
+            Assert.Equal("Pending", submitted.Data!.Status);
+
+            // 改版前系统在当晚零点补的 24:00 自动下班卡，晚于员工的申请。
+            var auto = CreateStoredPunch("legacy-auto", "ClockOut", ReviewRoundWorkDate.AddDays(1));
+            auto.WorkDate = ReviewRoundWorkDate;
+            auto.IsSystemAutoClockOut = true;
+            auto.Source = "SystemAutoClockOut";
+            await _db.Insertable(auto).ExecuteCommandAsync();
+            _timeProvider.SetUtcNow(new DateTime(2026, 5, 18, 14, 30, 0, DateTimeKind.Utc));
+            var manager = CreateService("manager-user", "manager", "StoreManager");
+            Assert.Equal(1, await manager.RunDayCloseReconcileAsync());
+
+            var approval = await _db.Queryable<AttendanceApproval>().SingleAsync(item => item.SourceType == "PunchAdjustment");
+            var reviewed = await manager.ApproveAsync(approval.ApprovalGuid, new ReviewAttendanceApprovalDto());
+
+            Assert.True(reviewed.Success, $"{reviewed.ErrorCode}: {reviewed.Message}");
+            // 申请落到自动卡这个时间点上：自动卡留着不动，计入工时按实际 9–17。
+            var adjustment = await _db.Queryable<AttendancePunchAdjustment>().SingleAsync();
+            Assert.Equal("Applied", adjustment.Status);
+            Assert.Equal("legacy-auto", adjustment.OriginalPunchGuid);
+            Assert.True(await _db.Queryable<AttendancePunch>().AnyAsync(item => item.PunchGuid == "legacy-auto" && !item.IsDeleted));
+            var missing = await _db.Queryable<AttendanceApproval>().SingleAsync(item => item.SourceType == "MissingClockOut");
+            Assert.Equal("Approved", missing.ReviewStatus);
+            var records = await manager.GetAttendanceRecordsAsync(new AttendanceScheduleQueryDto { StoreCode = "BRI", Page = 1, PageSize = 20 });
+            var schedule = Assert.Single(records.Data!.Items!);
+            Assert.Equal(480, schedule.WorkedMinutes);
+            Assert.False(schedule.HasMissingClockOut);
+            Assert.Equal("Completed", schedule.ScheduleState);
+        }
+
+        [Fact]
+        public async Task 员工自己已打下班卡_之前提交的补下班卡申请_批准仍被拦()
+        {
+            await SeedStoreScopeAsync();
+            await SeedScheduleAsync();
+            await _db.Insertable(CreateStoredPunch("night-in", "ClockIn", ReviewRoundWorkDate.AddHours(9)))
+                .ExecuteCommandAsync();
+            _timeProvider.SetUtcNow(new DateTime(2026, 5, 18, 7, 30, 0, DateTimeKind.Utc));
+            var submitted = await SubmitPunchAdjustmentAfterPreviewAsync(
+                CreateService("staff-user", "staff", "StoreStaff"),
+                new CreateAttendancePunchAdjustmentDto
+                {
+                    StoreCode = "BRI",
+                    ScheduleGuid = "schedule-1",
+                    PunchType = "ClockOut",
+                    RequestedPunchTimeUtc = new DateTimeOffset(2026, 5, 18, 7, 0, 0, TimeSpan.Zero),
+                    Reason = "忘记打下班卡",
+                });
+            Assert.True(submitted.Success, $"{submitted.ErrorCode}: {submitted.Message}");
+            // 提交后员工又自己扫码打了下班卡：这张是真实打卡，不能被申请悄悄顶替。
+            await _db.Insertable(CreateStoredPunch("real-out", "ClockOut", ReviewRoundWorkDate.AddHours(18)))
+                .ExecuteCommandAsync();
+
+            var approval = await _db.Queryable<AttendanceApproval>().SingleAsync(item => item.SourceType == "PunchAdjustment");
+            var reviewed = await CreateService("manager-user", "manager", "StoreManager")
+                .ApproveAsync(approval.ApprovalGuid, new ReviewAttendanceApprovalDto());
+
+            Assert.False(reviewed.Success);
+            Assert.Equal("INVALID_PUNCH_SEQUENCE", reviewed.ErrorCode);
+            Assert.Equal("Pending", (await _db.Queryable<AttendancePunchAdjustment>().SingleAsync()).Status);
+        }
+
+        [Fact]
         public void 计算器_自动下班卡闭合的段_不计时长_视为漏下班_不定稿不算加班()
         {
             var schedule = new AttendanceSchedule

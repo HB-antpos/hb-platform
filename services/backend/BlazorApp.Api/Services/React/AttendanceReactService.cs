@@ -3998,6 +3998,17 @@ namespace BlazorApp.Api.Services.React
             }
 
             var schedulePunches = await LoadWorkTimePunchesAsync(_db, new[] { schedule.ScheduleGuid });
+            // 旧版系统零点才补自动下班卡：员工在那之前提交的「新加一张下班卡」不指向任何原卡，
+            // 到审核时这个班最后一张已经是自动卡，直接追加会变成一上两下、批不了。
+            // 这里把申请落到自动卡这个时间点上，批准后由它顶替自动卡并结掉漏下班，
+            // 与店长「填实际下班时间」同一口径，也和审核页的预览一致。只认还没被顶替的系统自动卡，员工自己打的下班卡不动。
+            if (string.IsNullOrWhiteSpace(adjustment.OriginalPunchGuid)
+                && adjustment.PunchType.Equals("ClockOut", StringComparison.OrdinalIgnoreCase)
+                && EffectivePunches(schedulePunches).LastOrDefault()
+                    is { PunchType: "ClockOut", IsSystemAutoClockOut: true } legacyAutoClockOut)
+            {
+                adjustment.OriginalPunchGuid = legacyAutoClockOut.PunchGuid;
+            }
             string? currentPunchGuid = null;
             if (!string.IsNullOrWhiteSpace(adjustment.OriginalPunchGuid))
             {
