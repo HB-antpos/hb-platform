@@ -5,6 +5,9 @@ export interface AttendanceLocationFix {
 
 interface LocationSubscription { remove(): void }
 
+// 等定位的计时器比约定晚这么多才触发，说明等待期间 JS 没在运行（App 被切到后台或锁屏）。
+const INTERRUPTED_SLACK_MS = 5_000;
+
 // 只保留当前扫码会话内的实时定位；关闭、超时及迟到回调均不能把旧坐标带到下一次打卡。
 export function createAttendanceLocationCapture(options: {
   watch: (
@@ -79,9 +82,15 @@ export function createAttendanceLocationCapture(options: {
       if (terminalError) return Promise.reject(terminalError);
       if (latest && fresh(latest)) return Promise.resolve(latest);
       const pending = new Promise<AttendanceLocationFix>((resolve, reject) => {
-        const timer = setTimeout(() => fail(Object.assign(
-          new Error("LOCATION_TIMEOUT"), { code: "LOCATION_TIMEOUT" },
-        )), timeoutMs);
+        const waitStartedAt = now();
+        const timer = setTimeout(() => {
+          // 关键逻辑：App 在前台时计时器一定在 timeoutMs 前后到点。晚了很多才触发，
+          // 是员工扫完码就切走或锁屏、回来时才补触发——这不是信号问题，要单独报出来。
+          const code = now() - waitStartedAt > timeoutMs + INTERRUPTED_SLACK_MS
+            ? "LOCATION_INTERRUPTED"
+            : "LOCATION_TIMEOUT";
+          fail(Object.assign(new Error(code), { code }));
+        }, timeoutMs);
         waiters.add({ resolve, reject, timer });
       });
       prewarm();

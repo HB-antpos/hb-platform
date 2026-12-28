@@ -1059,6 +1059,7 @@
     "qrStoreForbidden": "你没有二维码所属门店的考勤权限",
     "qrGpsRequired": "打卡需要当前精确 GPS 位置",
     "qrGpsTimeout": "获取当前位置超时，请移到信号较好的位置后重新扫码。此次尚未提交打卡。",
+    "qrPunchInterrupted": "这次打卡没有完成：位置还没确认，App 就被切走或锁屏了，打卡尚未提交。请点“重新扫描”，并保持 App 打开直到看到结果。",
     "qrPreciseLocationRequired": "HB 只拿到了大致位置。请在系统设置里打开“使用确切位置”后重新扫码。此次尚未提交打卡。",
     "qrNetworkRequired": "手机必须联网后才能提交扫码打卡",
     "qrCameraPermissionRequired": "扫码打卡需要相机权限",

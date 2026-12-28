@@ -143,6 +143,8 @@ test("守卫：所有上报属性名都避开后端敏感片段，否则值会�
       networkStatus: "d",
       networkVerification: "e",
     },
+    stageMs: { resolve: 1, today: 2, location: 3, punch: 4 },
+    appAway: { count: 1, inactiveMs: 2, backgroundMs: 3 },
   });
   for (const key of Object.keys(item.properties)) {
     const normalized = key.replace(/[^A-Za-z0-9]/g, "").toLowerCase();
@@ -236,4 +238,30 @@ test("源码契约：扫码打卡每个失败阶段都有上报点，且不把�
   }
   // 进入打卡页补传一次。
   assert.ok(source.includes("flushPunchDiagnostics()"));
+});
+
+test("各阶段耗时和离开前台的读数进入诊断属性，未知阶段不上报", () => {
+  const item = build({
+    stage: "locating",
+    outcome: "failed",
+    reason: "gpsRequired",
+    elapsedMs: 131803,
+    stageMs: { resolve: 412.6, today: 388, location: 131002, refresh: 9 } as never,
+    appAway: { count: 1, inactiveMs: 310, backgroundMs: 121500.4 },
+  });
+  assert.equal(item.properties.resolveMs, 413);
+  assert.equal(item.properties.todayMs, 388);
+  assert.equal(item.properties.locationMs, 131002);
+  assert.equal("punchMs" in item.properties, false, "没走到的阶段不上报");
+  assert.equal("refreshMs" in item.properties, false, "白名单外的阶段不上报");
+  assert.equal(item.properties.awayCount, 1);
+  assert.equal(item.properties.awayInactiveMs, 310);
+  assert.equal(item.properties.awayBackgroundMs, 121500);
+});
+
+test("没带耗时和离开前台读数的旧调用不多出属性", () => {
+  const item = build({ stage: "resolve", outcome: "failed" });
+  for (const key of ["resolveMs", "todayMs", "locationMs", "punchMs", "awayCount", "awayInactiveMs", "awayBackgroundMs"]) {
+    assert.equal(key in item.properties, false, key);
+  }
 });
