@@ -124,6 +124,8 @@ const KNOWN_INITIATOR_SOURCES = new Set([
   'StoreOrderImportPriceVariance',
   // 商品管理「同步到分店」（后端 ProductStoreSyncService.PriceTaskSource）。
   'ProductSync',
+  // 商品陈列图设计器里就地改价 / 设建议折扣（后端 WarehouseProductPatchDto.PlanogramSource）。
+  'Planogram',
 ])
 
 /** 来源代码 → 展示名；未知代码原样显示，避免后端新增来源时页面出现空白。 */

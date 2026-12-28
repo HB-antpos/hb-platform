@@ -78,6 +78,7 @@ import ProductLibraryPanel, { LibraryCardBody, type LibraryTab } from './Product
 import { isDeckItem, pointToBoard, type LayoutContext } from '../engine/geometry'
 import { resolveHookQty } from '../engine/hookQty'
 import PublishModal, { type PublishConflictEntry } from './PublishModal'
+import { useProductRowsChanged } from './ProductActionsHost'
 import { CollapsedRail, useCollapsedPanels } from './SidePanels'
 import { TagToneLegend } from './TagModeControl'
 import VersionsDrawer from './VersionsDrawer'
@@ -264,6 +265,8 @@ export default function DesignerWorkspace({ canEdit, canManage, canView, onReloa
     storeApi.getState().registerSpecs(rows)
     setChangedRows(rows)
   }, [storeApi])
+  // 右栏「零售价和等级」卡片改了价格 / 等级之后，也走这条回写（商品库跟着换掉旧行）
+  useProductRowsChanged(handleRowsChanged)
   // ---- 切到别的页签再回来 ----
   const { active } = useKeepAliveContext()
   // 全屏看图和裁剪弹窗都盖在整个页面上（挂在 body 下）：切走时一定要收掉，否则会挡住别的页面
