@@ -358,6 +358,30 @@ assertEqual(planDragArrange({ ctx, items: [], hint: { ...hintAt(20), geometry: n
   assertEqual([...boxes.keys()].join(','), 'b', '只给有位置的层板商品：挂钩商品、所在行没有层板的、缺参数的都不在结果里')
   assertEqual(JSON.stringify(boxes.get('b')), JSON.stringify({ bayIndex: 1, leftMm: 120, topMm: 350, widthMm: 100, heightMm: 150 }), '包装矩形（板面坐标）')
   assertEqual(deckBoxesIn(deckCtx, mixed, []).size, 0, '没有要找的条目')
+
+  // ---- 平放：拖动、换位都保持平放；虚线框按叠起来的那一条画 ----
+  // 商品 P 厚 20：平放叠 3 件高 60。a 10～110、f 120～220（440～500）、c 230～330
+  const flat = (guid: string, order: number, qty: number | null): DesignerItem =>
+    createDesignerItem({ guid, productCode: 'P', hookModelGuid: '', itemType: 3, bayIndex: 1, holeCol: order, holeRow: 20, perHookQty: qty })
+  const flatRow = [onDeck('a', 1), flat('f', 2, 3), onDeck('c', 3)]
+  assertEqual(JSON.stringify(deckBoxesIn(deckCtx, flatRow, ['f']).get('f')), JSON.stringify({ bayIndex: 1, leftMm: 120, topMm: 440, widthMm: 100, heightMm: 60 }), '平放商品的虚线框 = 叠起来的那一条')
+  // 把 f 拖到最前面（指针在 a 的中线 60 左边）
+  const flatHint = buildDropHint(deckCtx, buildPlaced(deckCtx, flatRow), { xMm: 15 + 30, yMm: 480 }, { productCode: 'P', hookModelGuid: '', itemType: 3, perHookQty: 3 }, 'f')
+  assert(flatHint !== null && flatHint.itemType === 3 && flatHint.ok, '平放的落点带着平放的摆法')
+  assertEqual(`${flatHint.holeCol}|${flatHint.geometry?.left}～${flatHint.geometry?.right}|${flatHint.geometry?.top}`, '1|10～110|440', '落点的占位是叠起来的那一条（高 60）')
+  const flatMove = planDragArrange({ ctx: deckCtx, items: flatRow, hint: flatHint, dragged: flatRow[1], isNew: false })
+  assertEqual(itemsOf(flatMove).map((entry) => `${entry.guid}:${entry.itemType}:${entry.holeCol}`).join(' '), 'a:2:2 f:3:1 c:2:3', '换位后平放的还是平放，立放的还是立放')
+  // 从商品库拖进来一件平放的：新条目是平放
+  const newFlatHint = buildDropHint(deckCtx, buildPlaced(deckCtx, row), { xMm: 15 + 400, yMm: 480 }, { productCode: 'P', hookModelGuid: '', itemType: 3 })
+  assert(newFlatHint !== null && newFlatHint.ok, '能放')
+  const newFlat = planDragArrange({
+    ctx: deckCtx,
+    items: row,
+    hint: newFlatHint,
+    dragged: createDesignerItem({ guid: DROP_CANDIDATE_GUID, productCode: 'P', hookModelGuid: '', itemType: 3, bayIndex: newFlatHint.bayIndex, holeCol: newFlatHint.holeCol, holeRow: newFlatHint.holeRow }),
+    isNew: true,
+  })
+  assertEqual(itemsOf(newFlat).map((entry) => `${entry.guid === DROP_CANDIDATE_GUID ? 'new' : entry.guid}:${entry.itemType}:${entry.holeCol}`).join(' '), 'a:2:1 b:2:2 c:2:3 new:3:4', '拖进来的平放商品排在最后，是平放')
 }
 
 console.log('dragArrange.test: ok')

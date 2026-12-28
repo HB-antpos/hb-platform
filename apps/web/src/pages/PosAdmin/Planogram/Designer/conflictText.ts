@@ -26,6 +26,8 @@ const CONFLICT_KEYS: Record<string, string> = {
 const OVERLOAD_DETAIL_KEY = 'planogram.designer.conflict.OVERLOAD_DETAIL'
 /** 层板净高不够：本地复算知道商品多高、这一层能放多高，直接把两个数字写出来。 */
 const DECK_HEADROOM_DETAIL_KEY = 'planogram.designer.conflict.DECK_HEADROOM_DETAIL'
+/** 平放的商品：说的是平放之后占的高（包装厚 × 叠的件数），不是包装高。 */
+const DECK_HEADROOM_FLAT_DETAIL_KEY = 'planogram.designer.conflict.DECK_HEADROOM_FLAT_DETAIL'
 
 export interface ConflictTextEnv {
   bayCount: number
@@ -49,7 +51,7 @@ export function conflictText(
     return t(OVERLOAD_DETAIL_KEY, { qty: detail.qty, total: formatNumber(detail.totalKg), limit: formatNumber(detail.limitKg) })
   }
   if (conflict.code === 'DECK_HEADROOM' && detail?.height !== undefined && detail.room !== undefined) {
-    return t(DECK_HEADROOM_DETAIL_KEY, { height: formatNumber(detail.height), room: formatNumber(detail.room) })
+    return t(detail.flat ? DECK_HEADROOM_FLAT_DETAIL_KEY : DECK_HEADROOM_DETAIL_KEY, { height: formatNumber(detail.height), room: formatNumber(detail.room) })
   }
   const key = CONFLICT_KEYS[conflict.code] ?? 'planogram.designer.conflict.UNKNOWN'
   return t(key, {

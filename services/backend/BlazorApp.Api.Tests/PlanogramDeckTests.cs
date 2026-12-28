@@ -284,13 +284,13 @@ public sealed class PlanogramDeckTests : IDisposable
             DeckItem("d", "P100", row: 20, col: 2, qty: 0),
             DeckItem("e", "P100", row: 0, col: 1));
         request.Items![0].HookModelGuid = seed.Hook.Guid;
-        request.Items![4].ItemType = 3;
+        request.Items![4].ItemType = 9;
 
         var result = await _plans.SaveAsync(plan.Header.Guid, request, Actor, default);
 
         Assert.False(result.Success);
         Assert.Equal(PlanogramErrorCodes.Validation, result.ErrorCode);
-        // 最后一条 itemType = 3 不认识：按挂钩商品往下查，所以还会报「挂钩型号不能为空」。
+        // 最后一条 itemType = 9 不认识：按挂钩商品往下查，所以还会报「挂钩型号不能为空」。
         Assert.Equal(
             new[] { "items[0].hookModelGuid", "items[1].holeRow", "items[2].holeCol", "items[3].perHookQty", "items[4].hookModelGuid", "items[4].itemType" },
             Fields(result.Details));
@@ -534,5 +534,130 @@ public sealed class PlanogramDeckTests : IDisposable
         Assert.Equal(PlanogramErrorCodes.Validation, rejected.ErrorCode);
         Assert.Equal(new[] { "decks[1].holeRow", "items[0].hookModelCode", "items[1].hookModelCode" }, Fields(rejected.Details));
         Assert.Equal(1, await _db.Queryable<PlanogramHeader>().CountAsync());
+    }
+
+    // ================================================================ 平放（itemType = 3）
+
+    /// <summary>平放的层板商品：字段和层板商品一样，只是 itemType = 3，perHookQty = 叠几件。</summary>
+    private static PlanogramItemDto FlatItem(string guid, string product, int row, int col, int bay = 1, int? qty = null, int sort = 0)
+    {
+        var item = DeckItem(guid, product, row, col, bay, qty, sort);
+        item.ItemType = PlanogramItemTypes.DeckFlat;
+        return item;
+    }
+
+    [Fact]
+    public async Task 平放_矮层里立着放不下的平放放得下_叠多了才报净高不够_件数按叠的件数()
+    {
+        var seed = await SeedModelsAsync();
+        var plan = await NewPlanAsync(seed);
+        // 第 5 行的层板占 125–155，第 8 行的上表面在 200：这一层净高 45，再留上下间距 10，只放得下 35 高。
+        var decks = new List<PlanogramDeckDto> { Deck(1, 5), Deck(1, 8) };
+        var request = SaveRequest(plan, decks,
+            FlatItem("flat1", "P100", row: 8, col: 1),           // 厚 30 × 1 件 = 30，放得下
+            FlatItem("flat2", "P100", row: 8, col: 2, qty: 2),   // 厚 30 × 2 件 = 60，放不下
+            DeckItem("stand", "P100", row: 8, col: 3),           // 立着放高 180，放不下
+            FlatItem("flat3", "P200", row: 0, col: 1, qty: 3));  // 底板上叠 3 件
+
+        var result = await _plans.ValidateAsync(plan.Header.Guid, request, default);
+
+        Assert.True(result.Success, result.Message);
+        Assert.Equal(
+            new[] { (PlanogramConflictCodes.DeckHeadroom, "flat2"), (PlanogramConflictCodes.DeckHeadroom, "stand") },
+            Codes(result.Data!.Conflicts));
+        // 提示里说的是平放之后占的高，不是包装高。
+        var flatMessage = result.Data.Conflicts.Single(conflict => conflict.ItemGuid == "flat2").Message;
+        Assert.Contains("平放后高 60 mm", flatMessage);
+        Assert.Contains("35 mm", flatMessage);
+        Assert.Contains("商品高 180 mm", result.Data.Conflicts.Single(conflict => conflict.ItemGuid == "stand").Message);
+        Assert.Equal(1 + 2 + 1 + 3, result.Data.Stats.UnitCount);
+    }
+
+    [Fact]
+    public async Task 平放_保存后读回来仍是平放_库里没有挂钩型号_复制和发布快照都带着()
+    {
+        var seed = await SeedModelsAsync();
+        var plan = await NewPlanAsync(seed);
+        var decks = new List<PlanogramDeckDto> { Deck(1, 5), Deck(1, 8) };
+
+        var saved = await SaveOkAsync(plan, decks,
+            FlatItem("flat1", "P100", row: 8, col: 1),
+            FlatItem("flat2", "P200", row: 8, col: 2, sort: 1),
+            FlatItem("flat3", "P200", row: 0, col: 1, qty: 3, sort: 2),
+            DeckItem("stand", "P100", row: 0, col: 2, sort: 3));
+
+        Assert.Empty(saved.Conflicts);
+        Assert.Equal(3, saved.Items.Count(item => item.ItemType == PlanogramItemTypes.DeckFlat));
+        Assert.Equal(PlanogramItemTypes.Deck, saved.Items.Single(item => item.Guid == "stand").ItemType);
+        Assert.Equal(1 + 1 + 3 + 1, saved.Stats.UnitCount);
+        Assert.Equal(4.5m + 2.99m + 3 * 2.99m + 4.5m, saved.Stats.RetailValue);
+
+        var rows = await _db.Queryable<PlanogramItem>().Where(item => item.PlanogramGuid == plan.Header.Guid).ToListAsync();
+        Assert.Equal(3, rows.Count(row => row.ItemType == PlanogramItemTypes.DeckFlat));
+        Assert.All(rows, row => Assert.Equal(string.Empty, row.HookModelGuid));
+
+        var copy = (await _plans.DuplicateAsync(plan.Header.Guid, new PlanogramDuplicateRequest { Name = "平放副本" }, Actor, default)).Data!;
+        Assert.Equal(3, copy.Items.Count(item => item.ItemType == PlanogramItemTypes.DeckFlat));
+        Assert.Empty(copy.Conflicts);
+
+        var published = await _plans.PublishAsync(plan.Header.Guid, PlanogramPublishTests.PublishRequest(saved), "boss", default);
+        Assert.True(published.Success, published.Message + " " + JsonSerializer.Serialize(published.Details));
+        var snapshot = (await _plans.GetVersionAsync(plan.Header.Guid, 1, default)).Data!;
+        Assert.Equal(3, snapshot.Items.Count(item => item.ItemType == PlanogramItemTypes.DeckFlat));
+        Assert.Equal(1 + 1 + 3 + 1, snapshot.Stats.UnitCount);
+    }
+
+    [Fact]
+    public async Task 平放_字段规则和层板商品一样_不认识的类型仍然拦下()
+    {
+        var seed = await SeedModelsAsync();
+        var plan = await NewPlanAsync(seed);
+        var request = SaveRequest(plan, new List<PlanogramDeckDto> { Deck(1, 20) },
+            FlatItem("a", "P100", row: 20, col: 1),
+            FlatItem("b", "P100", row: -1, col: 1),
+            FlatItem("c", "P100", row: 20, col: 0),
+            FlatItem("d", "P100", row: 20, col: 2, qty: 0),
+            FlatItem("e", "P100", row: 0, col: 1));
+        request.Items![0].HookModelGuid = seed.Hook.Guid;
+        request.Items![4].ItemType = 4;
+
+        var result = await _plans.SaveAsync(plan.Header.Guid, request, Actor, default);
+
+        Assert.Equal(PlanogramErrorCodes.Validation, result.ErrorCode);
+        Assert.Equal(
+            new[] { "items[0].hookModelGuid", "items[1].holeRow", "items[2].holeCol", "items[3].perHookQty", "items[4].hookModelGuid", "items[4].itemType" },
+            Fields(result.Details));
+        Assert.Empty(await _db.Queryable<PlanogramItem>().Where(item => item.PlanogramGuid == plan.Header.Guid).ToListAsync());
+    }
+
+    [Fact]
+    public async Task 平放_导出带着类型3_导出再导入仍是平放()
+    {
+        var seed = await SeedModelsAsync();
+        var plan = await NewPlanAsync(seed);
+        await SaveOkAsync(plan, new List<PlanogramDeckDto> { Deck(1, 5), Deck(1, 8) },
+            FlatItem("flat1", "P100", row: 8, col: 1),
+            FlatItem("flat2", "P200", row: 0, col: 1, qty: 3, sort: 1),
+            DeckItem("stand", "P100", row: 0, col: 2, sort: 2));
+
+        var file = (await _plans.ExportAsync(plan.Header.Guid, default)).Data!;
+
+        // 版本号不升：#1848 的旧环境导入时会被保存校验明确拦下（itemType 不认识），不会悄悄当成立放。
+        Assert.Equal(2, file.FormatVersion);
+        Assert.Equal(
+            new[] { PlanogramItemTypes.DeckFlat, PlanogramItemTypes.DeckFlat, PlanogramItemTypes.Deck },
+            file.Items!.Select(item => item.ItemType).ToArray());
+        Assert.All(file.Items!, item => Assert.Equal(string.Empty, item.HookModelCode));
+
+        var uploaded = JsonSerializer.Deserialize<PlanogramImportRequest>(
+            JsonSerializer.Serialize(file, PlanogramPublishTests.WebJson), PlanogramPublishTests.WebJson)!;
+        uploaded.Name = "导入的平放方案";
+        var imported = await _plans.ImportAsync(uploaded, Actor, default);
+
+        Assert.True(imported.Success, imported.Message + " " + JsonSerializer.Serialize(imported.Details));
+        Assert.Equal(2, imported.Data!.Items.Count(item => item.ItemType == PlanogramItemTypes.DeckFlat));
+        Assert.Equal(1, imported.Data.Items.Count(item => item.ItemType == PlanogramItemTypes.Deck));
+        Assert.Empty(imported.Data.Conflicts);
+        Assert.Equal(1 + 3 + 1, imported.Data.Stats.UnitCount);
     }
 }

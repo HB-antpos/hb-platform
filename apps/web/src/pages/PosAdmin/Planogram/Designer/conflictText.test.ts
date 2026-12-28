@@ -69,4 +69,17 @@ const texts = (rows: number[]) => validateLayout(ctx, rows.map((row, index) => o
 assertEqual(texts([20]), 'i0:商品高 600 mm，这一层最多能放 490 mm 高', '层板上放不下：引擎给的两个数字原样写进文案')
 assertEqual(texts([30]), 'i0:这一行没有层板（层板被删掉或移走了）', '所在行没有层板')
 
+// ---------- 平放的商品：说的是平放之后占的高，不是包装高 ----------
+assertEqual(conflictText(zh, { code: 'DECK_HEADROOM', detail: { height: 40, room: 35, flat: 1 } }, env), '平放后高 40 mm，这一层最多能放 35 mm 高', '平放')
+assertEqual(conflictText(en, { code: 'DECK_HEADROOM', detail: { height: 40, room: 35, flat: 1 } }, env), 'Laid flat it is 40 mm high; this shelf board fits up to 35 mm', '平放 · 英文')
+assertEqual(conflictText(zh, { code: 'DECK_HEADROOM', detail: { height: 40, flat: 1 } }, env), '商品太高，顶到上一层层板或板顶（上方要留 12.5 mm）', '平放但 detail 不完整：退回通用说法')
+// 第 17 行再加一块层板（425～455）：第 20 行这一层净高 = 500 − 455 − 10 = 35。商品厚 100，平放 1 件就是 100
+const lowCtx: LayoutContext = { ...ctx, decks: [{ bayIndex: 1, holeRow: 17, thicknessMm: 30 }, { bayIndex: 1, holeRow: 20, thicknessMm: 30 }] }
+const flatOn20 = createDesignerItem({ guid: 'f', productCode: 'TALL', hookModelGuid: '', itemType: 3, bayIndex: 1, holeCol: 1, holeRow: 20 })
+assertEqual(
+  validateLayout(lowCtx, [flatOn20]).conflicts.map((entry) => conflictText(zh, entry, localEnv)).join(' | '),
+  '平放后高 100 mm，这一层最多能放 35 mm 高',
+  '引擎给的平放冲突直接出平放的文案',
+)
+
 console.log('conflictText.test: ok')

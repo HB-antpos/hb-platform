@@ -184,6 +184,9 @@ public sealed class PlanogramPlanTests : IDisposable
         Assert.True(cases.Count(element => element.TryGetProperty("decks", out _)) >= 6);
         Assert.Contains(cases, element => element.GetProperty("items").EnumerateArray()
             .Any(item => item.TryGetProperty("itemType", out var itemType) && itemType.GetInt32() == PlanogramItemTypes.Deck));
+        // 平放（itemType = 3）的用例也得有：它的占位高是「包装厚 × 件数，最少 30」，和立放不是一套数。
+        Assert.Contains(cases, element => element.GetProperty("items").EnumerateArray()
+            .Any(item => item.TryGetProperty("itemType", out var itemType) && itemType.GetInt32() == PlanogramItemTypes.DeckFlat));
     }
 
     [Theory]
@@ -671,7 +674,7 @@ public sealed class PlanogramPlanTests : IDisposable
             Item("q", "P100", seed.Hook.Guid, 9, 3, qty: 0),
             Item("", "", seed.Hook.Guid, 10, 3));
         request.Items![4].Face = 1;
-        request.Items![4].ItemType = 3; // 只认 1（挂钩商品）和 2（层板商品）
+        request.Items![4].ItemType = 9; // 只认 1（挂钩商品）、2（层板商品）、3（平放的层板商品）
 
         var result = await _plans.SaveAsync(plan.Header.Guid, request, Actor, default);
 

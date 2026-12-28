@@ -302,16 +302,22 @@ export interface PlanogramListItemDto {
   updatedBy?: string | null
 }
 
-/** 明细的条目类型：1 挂在挂钩上（一钩一行）；2 摆在层板 / 底板上（一个面位一行）。 */
+/** 明细的条目类型：1 挂在挂钩上（一钩一行）；2 摆在层板 / 底板上（一个面位一行）；3 平放在层板 / 底板上（一叠一行）。 */
 export const PLANOGRAM_ITEM_TYPE_HOOK = 1
 export const PLANOGRAM_ITEM_TYPE_DECK = 2
-export type PlanogramItemType = typeof PLANOGRAM_ITEM_TYPE_HOOK | typeof PLANOGRAM_ITEM_TYPE_DECK
+/** 平放的层板商品：字段同层板商品，正面图上占的高 = 包装厚 × 叠的件数（有下限）。 */
+export const PLANOGRAM_ITEM_TYPE_DECK_FLAT = 3
+export type PlanogramItemType = typeof PLANOGRAM_ITEM_TYPE_HOOK | typeof PLANOGRAM_ITEM_TYPE_DECK | typeof PLANOGRAM_ITEM_TYPE_DECK_FLAT
+/** 摆在层板 / 底板上的两种摆法：立放、平放。 */
+export type PlanogramDeckItemType = typeof PLANOGRAM_ITEM_TYPE_DECK | typeof PLANOGRAM_ITEM_TYPE_DECK_FLAT
 
 /**
  * 方案明细。face 恒 0。
  * 挂钩商品（itemType 1）：一钩一行；perHookQty 为 null = 按规则（规格覆盖 > 建议值）。
  * 层板商品（itemType 2）：一个面位一行；hookModelGuid 为空串，holeRow = 所在层板的行（0 = 底板），
  * holeCol = 在这一层上左起第几个，perHookQty = 这个面位摆几件（null = 1）。
+ * 平放的层板商品（itemType 3）：字段同上，perHookQty = 这一叠摞几件（null = 1）；
+ * 正面图上它占「包装宽 × max(30, 包装厚 × 件数)」，不是包装宽 × 高。
  */
 export interface PlanogramItemDto {
   guid: string
@@ -505,7 +511,7 @@ export interface PlanogramSnapshotDto {
   stats: PlanogramStatsDto
 }
 
-/** 方案导出文件的明细：用型号编码和商品货号，不带 guid。itemType 缺省 1；层板商品（2）没有 hookModelCode。 */
+/** 方案导出文件的明细：用型号编码和商品货号，不带 guid。itemType 缺省 1；层板商品（2 立放、3 平放）没有 hookModelCode。 */
 export interface PlanogramExportItemDto {
   bayIndex: number
   itemType?: PlanogramItemType
@@ -536,7 +542,7 @@ export interface PlanogramImportUnresolvedItem {
   code: string
 }
 
-/** 导出格式版本：1 = 只有挂钩商品；2 = 带层板（decks）和层板商品（items[].itemType = 2）。导入两个都认。 */
+/** 导出格式版本：1 = 只有挂钩商品；2 = 带层板（decks）和层板商品（items[].itemType = 2 立放、3 平放）。导入两个都认。 */
 export const PLANOGRAM_EXPORT_FORMAT_VERSION = 1
 export const PLANOGRAM_EXPORT_FORMAT_VERSION_DECKS = 2
 export const PLANOGRAM_EXPORT_FORMAT_VERSIONS: readonly number[] = [PLANOGRAM_EXPORT_FORMAT_VERSION, PLANOGRAM_EXPORT_FORMAT_VERSION_DECKS]

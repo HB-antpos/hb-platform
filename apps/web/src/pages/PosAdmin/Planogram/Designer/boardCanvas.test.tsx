@@ -469,6 +469,21 @@ const deckRealSmall = itemMarkup(render({ ...deckArgs, realistic: true, zoom: 40
 assert(deckRealSmall.includes('$3.50') && !deckRealSmall.includes('>XD0001202</text>'), '实景 · 缩小：层板价签只印价格')
 const deckRealBig = itemMarkup(render({ ...deckArgs, realistic: true, zoom: 100 }), 'd1')
 assert(deckRealBig.includes('$3.50') && deckRealBig.includes('>XD0001202</text>'), '实景 · 100%：层板价签上价格和货号两行都印')
+// 两行都印的时候不能叠在一起：货号的字顶（基线 − 0.73 × 字号）要落在价格基线下面，至少空 1 px
+const deckTagLineGap = (markup: string): number | null => {
+  const price = /<text x="[^"]*" y="([^"]*)" font-size="[^"]*"[^>]*>\$3\.50<\/text>/.exec(markup)
+  const code = /<text x="[^"]*" y="([^"]*)" font-size="([^"]*)"[^>]*>XD0001202<\/text>/.exec(markup)
+  return price && code ? Number(code[1]) - 0.73 * Number(code[2]) - Number(price[1]) : null
+}
+// 53% 是片材架「适应内容」的缩放（26 mm → 13.8 px）：以前这一档两行叠在一起，现在只印价格；到 70%（18.2 px）才印两行
+for (const zoom of [53, 60, 69]) {
+  const markup = itemMarkup(render({ ...deckArgs, realistic: true, zoom }), 'd1')
+  assert(markup.includes('$3.50') && !markup.includes('>XD0001202</text>'), `实景 · ${zoom}%：层板价签放不下两行，只印价格`)
+}
+for (const zoom of [70, 85, 100, 150]) {
+  const gap = deckTagLineGap(itemMarkup(render({ ...deckArgs, realistic: true, zoom }), 'd1'))
+  assert(gap !== null && gap >= 1, `实景 · ${zoom}%：价格和货号两行都印，而且不叠在一起（空 ${gap?.toFixed(2)} px）`)
+}
 // 悬浮提示知道这是层板商品：行 = 层板所在的行（0 = 底板），列 = 左起第几个
 const deckTitled = render({ ...deckArgs, labels: deckLabels })
 assert(deckTitled.includes('层板:XD0001202:20:1') && deckTitled.includes('层板:XD0001211:20:2') && deckTitled.includes('层板:XD0001202:0:1'), '层板商品的标题拿到 onDeck + 所在层 + 左起顺序')
@@ -520,5 +535,67 @@ assertEqual(count(deckPrint, 'fill="#e0e0e0" stroke="#595959" stroke-width="0.9"
 for (const forbidden of ['data-deck-key', 'data-item-guid', 'role="button"', 'tabindex', 'class="planogram-designer', 'aria-label', 'aria-pressed', '<title>']) assert(!deckPrint.includes(forbidden), `打印版的层板没有交互属性：${forbidden}`)
 assertEqual(count(deckPrint, 'r="6.5" fill="#1f1f1f"'), 4, '层板商品同样有序号气泡')
 assert(!renderPrint({ ctx: deckCtx, items: deckItems, conflictsByGuid: deckConflicts, numbers: deckNumbers, bayFrom: 2, bayTo: 2 }).includes('fill="#e0e0e0"'), '第 2 节那一页没有第 1 节的层板')
+
+// ---------- 平放：包装框是叠起来的那一条，图片压扁铺满 ----------
+// 圆珠笔厚 20、笔记本厚 12。f1：圆珠笔平放 1 件（不到 30 按 30 画）；f2：笔记本平放叠 5 件（12 × 5 = 60）；u1：圆珠笔立着摆
+const flatItem = (guid: string, productCode: string, order: number, qty?: number): DesignerItem =>
+  createDesignerItem({ guid, productCode, hookModelGuid: '', itemType: 3, bayIndex: 1, holeCol: order, holeRow: 20, perHookQty: qty })
+const flatItems = [flatItem('f1', 'PEN', 1), flatItem('f2', 'NOTE', 2, 5), deckItem('u1', 'PEN', 1, 3, 20)]
+const flatPlaced = buildPlaced(deckCtx, flatItems)
+const flatConflicts = conflictsByItem(validateLayout(deckCtx, flatItems).conflicts)
+assertEqual(flatConflicts.size, 0, '三件都放得下')
+const flatArgs = { ctx: deckCtx, items: flatItems, placed: flatPlaced, conflictsByGuid: flatConflicts }
+const flatViews = buildItemViews({ ctx: deckCtx, items: flatItems, specs: specRows, conflictsByGuid: flatConflicts, conflictText: (conflict) => conflict.code, nameOf: printNames })
+const flatBox = (guid: string) => {
+  const view = flatViews.find((candidate) => candidate.item.guid === guid)
+  assert(view, `${guid} 有条目视图`)
+  return `${view.flat}|${view.specWidthMm}x${view.specHeightMm}|${view.geometry.left}～${view.geometry.right}|${view.geometry.productTop}～${view.geometry.bottom}|×${view.qty}`
+}
+assertEqual(flatBox('f1'), 'true|90x30|10～100|470～500|×1', 'f1：宽还是包装宽，高按 30；底边落在层板上')
+assertEqual(flatBox('f2'), 'true|110x60|110～220|440～500|×5', 'f2：高 = 厚 12 × 5 件；件数是这一叠的件数')
+assertEqual(flatBox('u1'), 'false|90x185|230～320|315～500|×1', 'u1：立着摆的还是包装宽 × 高')
+assert(views.every((view) => !view.flat) && deckViews.every((view) => !view.flat), '挂钩商品和立放的层板商品都不是平放')
+assertEqual(JSON.stringify(flatViews[0].tag), JSON.stringify({ widthMm: 80, heightMm: 26, topMm: 502 }), '平放的商品价签同样贴在层板前沿')
+
+// 40%：f1 那一条 90 × 30 mm = 36 × 12 px；f2 110 × 60 mm = 44 × 24 px；u1 90 × 185 mm = 36 × 74 px
+const flatHtml = render(flatArgs)
+assert(itemMarkup(flatHtml, 'f1').includes('width="36" height="12" rx="1.5"'), 'f1 的包装框是 36 × 12 的一条')
+assert(itemMarkup(flatHtml, 'f2').includes('width="44" height="24" rx="1.5"'), 'f2 的包装框是 44 × 24 的一条')
+assert(itemMarkup(flatHtml, 'u1').includes('width="36" height="74" rx="1.5"'), '立着摆的包装框不变')
+assert(!itemMarkup(flatHtml, 'f1').includes('<tspan') && !itemMarkup(flatHtml, 'f2').includes('<tspan') && itemMarkup(flatHtml, 'u1').includes('<tspan'), '条带里放不下名称就不印（免得字压出框外），立着摆的照常印')
+assert(itemMarkup(flatHtml, 'f1').includes('圆珠笔 10 支(XD0001202)') && itemMarkup(flatHtml, 'f2').includes('笔记本 A6(XD0001211)'), '名称还在悬浮提示 / 读屏名称里')
+assert(itemMarkup(flatHtml, 'f1').includes('1202·×1') && itemMarkup(flatHtml, 'f2').includes('1211·×5'), '货号和这一叠的件数印在条带里')
+assert(itemMarkup(flatHtml, 'f1').includes('$3.50') && !itemMarkup(flatHtml, 'f1').includes('<circle') && !itemMarkup(flatHtml, 'f1').includes('stroke="#999"'), '平放的商品同样有前沿价签，没有挂钩孔点和吊孔')
+// 100%：f2 那一叠 60 px 高，印得下一行名称；f1 只有 30 px，仍印不下
+const flatBig = render({ ...flatArgs, zoom: 100 })
+assert(itemMarkup(flatBig, 'f2').includes('<tspan') && !itemMarkup(flatBig, 'f1').includes('<tspan'), '放大以后够高的那一叠印名称')
+
+// 商品图：平放的一条又宽又矮，够不够大按宽判断（36 px ≥ 28，虽然只有 12 px 高）；没校对的整张图压扁铺满
+const flatImages = render({ ...flatArgs, ...shown })
+assert(itemMarkup(flatImages, 'f1').includes('<image') && itemMarkup(flatImages, 'f1').includes('preserveAspectRatio="none"'), '平放的整张图压扁铺满那一条')
+assert(itemMarkup(flatImages, 'u1').includes('preserveAspectRatio="xMidYMid meet"'), '立着摆的整张图仍等比放在包装框里')
+assert(!itemMarkup(flatImages, 'f1').includes('1202·×1'), '12 px 高的条带放不下货号小标签（要 6.4 + 6 px）：不印，免得标签冒出条带')
+assert(itemMarkup(render({ ...flatArgs, ...shown, zoom: 50 }), 'f1').includes('1202·×1'), '50% 时条带 15 px 高，货号小标签放得下')
+assert(!itemMarkup(render({ ...flatArgs, ...shown, zoom: 25 }), 'f1').includes('<image'), '条带只有 22.5 px 宽时退回色块')
+// 校对过的图（裁剪框 400 × 800 px）：立着摆等比放进 36 × 74 的框（36 × 72）；平放的不按比例，铺满 36 × 12 的整条
+const flatCropped = render({ ...flatArgs, ...shown, displayImages: penImage() })
+assert(itemMarkup(flatCropped, 'f1').includes('width="36" height="12" preserveAspectRatio="none"'), '平放：裁剪图铺满整条')
+assert(itemMarkup(flatCropped, 'u1').includes('width="36" height="72" preserveAspectRatio="none"'), '立放：裁剪图等比')
+const flatExternal = itemMarkup(render({ ...flatArgs, ...shown, displayImages: penImage({ url: 'https://supplier.example/pen.jpg', version: null }) }), 'f1')
+assert(flatExternal.includes('viewBox="0 0 400 800" preserveAspectRatio="none" overflow="hidden"'), '外链图在页面里裁：裁出来的那一块同样压扁铺满')
+
+// 拖到层板上的虚影：按落点的占位画（笔记本平放叠 5 件 = 110 × 60 mm → 44 × 24 px），不是整张包装（155 mm 高）
+const flatHint = buildDropHint(deckCtx, flatPlaced, { xMm: 15 + 400, yMm: 480 }, { productCode: 'NOTE', hookModelGuid: '', itemType: 3, perHookQty: 5 })
+assert(flatHint !== null && isDeckHint(flatHint) && flatHint.ok && flatHint.itemType === 3, '平放的落点')
+assertEqual(`${flatHint.holeCol}|${flatHint.geometry?.left}～${flatHint.geometry?.right}|${flatHint.geometry?.productTop}`, '4|330～440|440', '排在 u1 后面，高 60')
+assert(render({ ...flatArgs, externalHint: flatHint }).includes('width="44" height="24" rx="1.5" fill="#f6ffed"'), '虚影是一条，不是整张包装')
+
+// 打印版：同一组占位。比例 0.5：f1 45 × 15 px，图片四周各让 1 px
+const flatNumbers = new Map([['f1', 1], ['f2', 2], ['u1', 3]])
+const flatPrint = renderPrint({ ctx: deckCtx, items: flatItems, conflictsByGuid: flatConflicts, numbers: flatNumbers, images: printImage() })
+assertEqual(count(flatPrint, 'r="6.5" fill="#1f1f1f"'), 3, '平放的商品同样有序号气泡')
+assert(flatPrint.includes('width="43" height="13" preserveAspectRatio="none"'), '打印版：平放的整张图压扁铺满那一条')
+assertEqual(count(flatPrint, 'preserveAspectRatio="xMidYMid meet"'), 1, '打印版：立着摆的整张图仍等比')
+assert(renderPrint({ ctx: deckCtx, items: flatItems, conflictsByGuid: flatConflicts, numbers: flatNumbers, images: printImage({ whole: false, crop }) }).includes('width="43" height="13" preserveAspectRatio="none"'), '打印版：平放的裁剪图铺满整条')
 
 console.log('boardCanvas.test: ok')

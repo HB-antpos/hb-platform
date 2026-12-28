@@ -827,12 +827,13 @@ public sealed partial class PlanogramPlanService : IPlanogramPlanService
                 ItemError(index, "face", "face 目前只能是 0（单面）");
             }
 
-            if (dto.ItemType is not (PlanogramItemTypes.Hook or PlanogramItemTypes.Deck))
+            if (!PlanogramItemTypes.IsKnown(dto.ItemType))
             {
-                ItemError(index, "itemType", "itemType 只能是 1（挂钩商品）或 2（层板商品）");
+                ItemError(index, "itemType", "itemType 只能是 1（挂钩商品）、2（层板商品）或 3（平放的层板商品）");
             }
 
-            var onDeck = dto.ItemType == PlanogramItemTypes.Deck;
+            // 立放、平放的层板商品字段规则完全一样：不用挂钩，行 = 所在层板，列 = 左起第几个。
+            var onDeck = PlanogramItemTypes.IsOnDeck(dto.ItemType);
 
             if (Math.Abs((long)dto.BayIndex) > MaxCoordinate)
             {
@@ -921,7 +922,7 @@ public sealed partial class PlanogramPlanService : IPlanogramPlanService
         }
 
         var hooks = await QueryChunkedAsync(
-            prepared.Where(item => item.ItemType != PlanogramItemTypes.Deck).Select(item => item.HookModelGuid).ToList(),
+            prepared.Where(item => !PlanogramItemTypes.IsOnDeck(item.ItemType)).Select(item => item.HookModelGuid).ToList(),
             async chunk => await _db.Queryable<PlanogramHookModel>().Where(hook => chunk.Contains(hook.Guid)).Select(hook => hook.Guid).ToListAsync());
         var canonicalHooks = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         foreach (var hookGuid in hooks)
@@ -943,9 +944,9 @@ public sealed partial class PlanogramPlanService : IPlanogramPlanService
                 ItemError(index, "productCode", $"商品「{item.ProductCode}」不存在");
             }
 
-            if (item.ItemType == PlanogramItemTypes.Deck)
+            if (PlanogramItemTypes.IsOnDeck(item.ItemType))
             {
-                // 层板商品没有挂钩型号，不查。
+                // 层板商品（立放、平放）没有挂钩型号，不查。
             }
             else if (canonicalHooks.TryGetValue(item.HookModelGuid, out var canonicalHook))
             {

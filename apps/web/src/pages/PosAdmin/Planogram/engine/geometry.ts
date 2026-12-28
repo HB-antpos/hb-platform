@@ -62,9 +62,9 @@ export interface LayoutItem {
   holeCol: number
   /** 挂钩商品：锚点孔位行；层板商品：所在层板的行（0 = 底板）。 */
   holeRow: number
-  /** 挂钩商品：每钩挂数；层板商品：这个面位摆几件（没填按 1）。 */
+  /** 挂钩商品：每钩挂数；层板商品：这个面位摆几件（平放的是叠几件；没填按 1）。 */
   perHookQty?: number | null
-  /** 1 挂钩商品（缺省）；2 层板商品。 */
+  /** 1 挂钩商品（缺省）；2 层板商品（立放）；3 平放的层板商品。 */
   itemType?: PlanogramItemType
 }
 
@@ -78,8 +78,33 @@ export interface LayoutDeck {
 /** 底板在层板商品 holeRow 里的写法：每节都有，上表面就是板面底边。 */
 export const BASE_DECK_ROW = 0
 
+/** 是不是摆在层板 / 底板上的商品（立放 2、平放 3）：这两种都不用挂钩，孔位行列的含义也一样。 */
 export function isDeckItem(item: Pick<LayoutItem, 'itemType'>): boolean {
-  return item.itemType === 2
+  return item.itemType === 2 || item.itemType === 3
+}
+
+/** 是不是平放的层板商品（正面朝上、宽边朝前，正面图上看到的是它的侧边）。 */
+export function isFlatItem(item: Pick<LayoutItem, 'itemType'>): boolean {
+  return item.itemType === 3
+}
+
+/**
+ * 平放的商品在正面图上最少画多高（mm）。片材、卡纸这类商品单件只有一两毫米厚，厚度常常也没登记，
+ * 按真实厚度画就是一条看不见的线，所以给一个下限。必须与后端 PlanogramLayoutValidator.FlatMinHeightMm 相同。
+ */
+export const FLAT_MIN_HEIGHT_MM = 30
+
+/**
+ * 层板商品在正面图上占的宽和高。立放：包装宽 × 包装高。
+ * 平放：宽 = 包装宽，高 = 包装厚 × 叠的件数，不到 FLAT_MIN_HEIGHT_MM 按它算。
+ * 排位、放不下、净高、重叠、占用率和画布上的包装框都用这一组宽高，立放和平放走同一套规则。
+ */
+export function deckFootprint(
+  spec: Pick<LayoutSpec, 'widthMm' | 'heightMm' | 'depthMm'>,
+  item: Pick<LayoutItem, 'itemType' | 'perHookQty'>,
+): { widthMm: number; heightMm: number } {
+  if (!isFlatItem(item)) return { widthMm: spec.widthMm, heightMm: spec.heightMm }
+  return { widthMm: spec.widthMm, heightMm: Math.max(FLAT_MIN_HEIGHT_MM, spec.depthMm * resolveDeckFacingQty(item)) }
 }
 
 export interface LayoutGaps {
@@ -104,7 +129,7 @@ export interface LayoutContext {
 // ---------------------------------------------------------------------------
 
 /** 冲突的补充数字（界面文案插值用；后端不返回，本地复算时才有）。 */
-export type ConflictDetail = Partial<Record<'bayIndex' | 'bayCount' | 'col' | 'row' | 'spanX' | 'spanY' | 'cols' | 'rows' | 'needX' | 'needY' | 'clearX' | 'clearY' | 'qty' | 'totalKg' | 'limitKg' | 'height' | 'room', number>>
+export type ConflictDetail = Partial<Record<'bayIndex' | 'bayCount' | 'col' | 'row' | 'spanX' | 'spanY' | 'cols' | 'rows' | 'needX' | 'needY' | 'clearX' | 'clearY' | 'qty' | 'totalKg' | 'limitKg' | 'height' | 'room' | 'flat', number>>
 
 export interface LayoutConflict extends ConflictDto {
   code: PlanogramConflictCode
@@ -295,17 +320,20 @@ function blockedByDeck(surfaces: DeckSurfaceIndex, bayIndex: number, top: number
   return (surfaces.get(bayIndex) ?? []).some((surface) => Math.max(top, surface.top) - Math.min(bottom, surface.bottom) < gapYMm - LAYOUT_TOLERANCE_MM)
 }
 
-/** 层板商品的占位：底边落在支撑面上，左边缘由同一层的先后顺序决定；没有挂钩和价签臂。 */
-export function computeDeckPlacement(spec: Pick<LayoutSpec, 'widthMm' | 'heightMm'>, left: number, surfaceY: number): PlacementGeometry {
-  const top = surfaceY - spec.heightMm
-  const centerX = left + spec.widthMm / 2
+/**
+ * 层板商品的占位：底边落在支撑面上，左边缘由同一层的先后顺序决定；没有挂钩和价签臂。
+ * size 是正面图上占的宽高（见 deckFootprint），不是包装参数本身：平放的商品占的高是叠起来的厚度。
+ */
+export function computeDeckPlacement(size: { widthMm: number; heightMm: number }, left: number, surfaceY: number): PlacementGeometry {
+  const top = surfaceY - size.heightMm
+  const centerX = left + size.widthMm / 2
   return {
     holeX: centerX,
     holeY: surfaceY,
     centerX,
-    effectiveWidth: spec.widthMm,
+    effectiveWidth: size.widthMm,
     left,
-    right: left + spec.widthMm,
+    right: left + size.widthMm,
     top,
     bottom: surfaceY,
     productTop: top,
@@ -342,7 +370,7 @@ function placeDeckItems(
     if (surfaceY === null) continue
     let cursor = ctx.gaps.gapXMm
     for (const draft of [...group].sort(compareDeckOrder)) {
-      const geometry = computeDeckPlacement(draft.spec, cursor, surfaceY)
+      const geometry = computeDeckPlacement(deckFootprint(draft.spec, draft.item), cursor, surfaceY)
       result.set(draft.index, { surfaceY, geometry })
       cursor = geometry.right + ctx.gaps.gapXMm
     }
@@ -504,7 +532,9 @@ export function computeStats(ctx: LayoutContext, items: readonly LayoutItem[], p
     const qty = resolvePlacedQty(entry)
     unitCount += qty
     retailValue += qty * entry.spec.retailPrice
-    productArea += entry.spec.widthMm * entry.spec.heightMm
+    // 占用率按正面图上占的面积算：平放的商品只占叠起来的那一条，不是整张包装
+    const size = entry.kind === 'deck' ? deckFootprint(entry.spec, entry.item) : entry.spec
+    productArea += size.widthMm * size.heightMm
   }
   const board = boardSize(ctx.shelf)
   const boardArea = board.widthMm * board.heightMm * ctx.bayCount
@@ -611,8 +641,9 @@ export function validateLayout(ctx: LayoutContext, items: readonly LayoutItem[])
     const ceiling = deckCeilingAbove(surfaces, entry.item.bayIndex, entry.surfaceY!)
     if (entry.geometry!.top < ceiling + gaps.gapYMm - LAYOUT_TOLERANCE_MM) {
       add(entry.index, conflict('DECK_HEADROOM', 'error', entry.item.guid, 'Product is too tall for this shelf board', undefined, {
-        height: entry.spec.heightMm,
+        height: deckFootprint(entry.spec, entry.item).heightMm,
         room: Math.max(0, entry.surfaceY! - ceiling - gaps.gapYMm),
+        ...(isFlatItem(entry.item) ? { flat: 1 } : {}),
       }))
     }
   }
@@ -742,17 +773,19 @@ function checkDeckPlacement(ctx: LayoutContext, others: readonly PlacedItem[], c
   const sameSurface = (entry: PlacedItem) => entry.kind === 'deck' && entry.item.bayIndex === candidate.bayIndex && entry.item.holeRow === candidate.holeRow
   let left = ctx.gaps.gapXMm
   for (const other of others) {
-    if (sameSurface(other) && other.item.holeCol <= candidate.holeCol) left += other.spec.widthMm + ctx.gaps.gapXMm
+    if (sameSurface(other) && other.item.holeCol <= candidate.holeCol) left += deckFootprint(other.spec, other.item).widthMm + ctx.gaps.gapXMm
   }
-  const geometry = computeDeckPlacement(spec, left, surfaceY)
+  const footprint = deckFootprint(spec, candidate)
+  const geometry = computeDeckPlacement(footprint, left, surfaceY)
   if (geometry.right > boardSize(ctx.shelf).widthMm - ctx.gaps.gapXMm + LAYOUT_TOLERANCE_MM) {
     conflicts.push(conflict('DECK_OVERFLOW', 'error', candidate.guid, 'This shelf board has no room left'))
   }
   const ceiling = deckCeilingAbove(surfaces, candidate.bayIndex, surfaceY)
   if (geometry.top < ceiling + ctx.gaps.gapYMm - LAYOUT_TOLERANCE_MM) {
     conflicts.push(conflict('DECK_HEADROOM', 'error', candidate.guid, 'Product is too tall for this shelf board', undefined, {
-      height: spec.heightMm,
+      height: footprint.heightMm,
       room: Math.max(0, surfaceY - ceiling - ctx.gaps.gapYMm),
+      ...(isFlatItem(candidate) ? { flat: 1 } : {}),
     }))
   }
   // 同一层的其它商品不会和它重叠（挨着排的），而且它们在 others 里的位置是没有候选时算的，不能拿来比

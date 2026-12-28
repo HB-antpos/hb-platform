@@ -7,9 +7,12 @@ import {
   computeDeckPlacement,
   computePlacement,
   deckCeilingAbove,
+  deckFootprint,
   deckSurfaceY,
+  FLAT_MIN_HEIGHT_MM,
   isDeckItem,
   isDeckPlaced,
+  isFlatItem,
   isHoleInRange,
   isHookPlaced,
   pointToBoard,
@@ -87,6 +90,7 @@ function contextOf(testCase: FixtureCase): LayoutContext {
 const deckCases = fixture.cases.filter((testCase) => testCase.decks !== undefined)
 assert(deckCases.length >= 6, `带层板的夹具用例不应少于 6 个，实际 ${deckCases.length}`)
 assert(deckCases.some((testCase) => testCase.items.some(isDeckItem)), '夹具里要有层板商品（itemType = 2）')
+assert(deckCases.some((testCase) => testCase.items.some(isFlatItem)), '夹具里要有平放的层板商品（itemType = 3）')
 const fixtureCodes = new Set(fixture.cases.flatMap((testCase) => testCase.expectedConflicts.map((c) => c.code)))
 for (const code of ['DECK_MISSING', 'DECK_OVERFLOW', 'DECK_HEADROOM', 'DECK_BLOCKED']) {
   assert(fixtureCodes.has(code), `夹具没有覆盖冲突代码 ${code}`)
@@ -321,5 +325,54 @@ assertEqual(tall.conflicts[0].detail?.room, 490, 'DECK_HEADROOM 带这一层最�
 // 挂钩候选压到层板
 const blocked = checkPlacement(deckCtx, others, { guid: 'new', bayIndex: 1, productCode: 'card', hookModelGuid: 'h', holeCol: 20, holeRow: 14, perHookQty: null })
 assertEqual(blocked.conflicts.map((c) => c.code).join(','), 'DECK_BLOCKED', '挂在第 14 行：商品底 575 压到 500–530 的层板')
+
+// ---------------------------------------------------------------------------
+// ⑥ 平放：占位的宽 = 包装宽，高 = max(30, 包装厚 × 叠的件数)（手算；货架和层板同 ⑤）
+// ---------------------------------------------------------------------------
+assertEqual(FLAT_MIN_HEIGHT_MM, 30, '平放最少画 30 mm 高（后端 FlatMinHeightMm 是同一个数）')
+assert(isDeckItem({ itemType: 3 }) && isFlatItem({ itemType: 3 }), '平放的也是层板商品')
+assert(isDeckItem({ itemType: 2 }) && !isFlatItem({ itemType: 2 }), '立放的层板商品不是平放')
+assert(!isDeckItem({}) && !isFlatItem({}) && !isDeckItem({ itemType: 1 }) && !isFlatItem({ itemType: 1 }), '挂钩商品两个都不是')
+const sheetSize = { widthMm: 400, heightMm: 600, depthMm: 0 }
+const cardSize = { widthMm: 210, heightMm: 297, depthMm: 2 }
+const footprintText = (size: typeof sheetSize, itemType: 2 | 3, perHookQty: number | null) => {
+  const footprint = deckFootprint(size, { itemType, perHookQty })
+  return `${footprint.widthMm}x${footprint.heightMm}`
+}
+assertEqual(footprintText(sheetSize, 2, null), '400x600', '立放：包装宽 × 包装高')
+assertEqual(footprintText(sheetSize, 3, null), '400x30', '平放、包装厚没登记：按 30')
+assertEqual(footprintText(sheetSize, 3, 99), '400x30', '厚没登记时叠多少件都是 30')
+assertEqual(footprintText(cardSize, 3, null), '210x30', '平放 1 件厚 2：不到 30 按 30')
+assertEqual(footprintText(cardSize, 3, 15), '210x30', '厚 2 × 15 件 = 30')
+assertEqual(footprintText(cardSize, 3, 16), '210x32', '厚 2 × 16 件 = 32')
+assertEqual(footprintText(cardSize, 3, 0), '210x30', '件数 0 视为没填（1 件）')
+assertEqual(footprintText(cardSize, 2, 16), '210x297', '立放的件数是前后摆几件，不影响正面图上的占位')
+
+// 立放和平放混着排在同一层：都按各自的占位宽从左到右排，底边都落在支撑面上
+const flatMixed: LayoutItem[] = [
+  { guid: 'u', itemType: 2, bayIndex: 1, productCode: 'box', hookModelGuid: '', holeCol: 1, holeRow: 20, perHookQty: null },
+  { guid: 'f', itemType: 3, bayIndex: 1, productCode: 'box', hookModelGuid: '', holeCol: 2, holeRow: 20, perHookQty: 2 },
+  { guid: 'g', itemType: 3, bayIndex: 1, productCode: 'card', hookModelGuid: '', holeCol: 3, holeRow: 20, perHookQty: null },
+]
+const [placedU, placedF, placedG] = buildPlaced(deckCtx, flatMixed)
+assert(isDeckPlaced(placedF) && isDeckPlaced(placedG), '平放的也按层板商品排位')
+assertEqual(`${placedU.geometry?.left}～${placedU.geometry?.right}|${placedU.geometry?.top}`, '10～210|200', '立放的盒子：高 300')
+assertEqual(`${placedF.geometry?.left}～${placedF.geometry?.right}|${placedF.geometry?.top}～${placedF.geometry?.bottom}`, '220～420|340～500', '平放叠 2 件的盒子：宽还是 200，高 = 厚 80 × 2 = 160')
+assertEqual(`${placedG.geometry?.left}～${placedG.geometry?.right}|${placedG.geometry?.top}`, '430～520|470', '平放的卡片（厚 20）：按 30 画')
+assertEqual(resolvePlacedQty(placedF), 2, '平放的件数 = 叠的件数')
+const flatWhole = validateLayout(deckCtx, flatMixed)
+assertEqual(flatWhole.conflicts.length, 0, '三件都放得下')
+// 占用率按占位面积：200 × 300 + 200 × 160 + 90 × 30 = 94700；板面 870 × 1050 = 913500 → 10.37% → 10
+assertEqual(`${flatWhole.stats.unitCount}|${flatWhole.stats.fillPercent}`, '4|10', '件数 1 + 2 + 1；占用率按平放后的那一条算')
+
+// 矮层：第 17 行再加一块层板（425～455），第 20 行这一层净高 = 500 − 455 − 10 = 35
+const lowCtx: LayoutContext = { ...deckCtx, decks: [{ bayIndex: 1, holeRow: 17, thicknessMm: 30 }, { bayIndex: 1, holeRow: 20, thicknessMm: 30 }] }
+const cardOnLow = (perHookQty: number | null, itemType: 2 | 3 = 3): LayoutItem => ({ guid: 'new', itemType, bayIndex: 1, productCode: 'card', hookModelGuid: '', holeCol: 1, holeRow: 20, perHookQty })
+const headroomText = (conflicts: readonly { code: string; detail?: { height?: number; room?: number; flat?: number } }[]) =>
+  conflicts.map((c) => `${c.code}|${c.detail?.height}|${c.detail?.room}|${c.detail?.flat}`).join(',')
+assertEqual(checkPlacement(lowCtx, [], cardOnLow(null)).ok, true, '平放 1 件（按 30 画）放得下')
+assertEqual(headroomText(checkPlacement(lowCtx, [], cardOnLow(null, 2)).conflicts), 'DECK_HEADROOM|185|35|undefined', '同一件商品立着放不下；立放的冲突不带 flat 标记')
+assertEqual(headroomText(checkPlacement(lowCtx, [], cardOnLow(2)).conflicts), 'DECK_HEADROOM|40|35|1', '平放叠 2 件（40）也放不下：带平放后的高和 flat 标记')
+assertEqual(headroomText(validateLayout(lowCtx, [cardOnLow(2)]).conflicts), 'DECK_HEADROOM|40|35|1', '整体校验给出同样的数字')
 
 console.log('geometry.test: ok')

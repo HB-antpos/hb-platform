@@ -25,8 +25,10 @@ import {
   compareDeckOrder,
   computeDeckPlacement,
   computePlacement,
+  deckFootprint,
   isDeckItem,
   isDeckPlaced,
+  isFlatItem,
   lookupRecord,
   resolveDeckFacingQty,
   resolveDeckSurfaces,
@@ -425,8 +427,12 @@ const DECK_TAG_MAX_HEIGHT_MM = 26
 const DECK_TAG_INSET_MM = 2
 /** 板太薄、价签矮到这个像素数以下就只画底色，不印字。 */
 const DECK_TAG_MIN_TEXT_PX = 6
-/** 实景画法把货号印在价格下面：层板前沿的价签矮（最高 26 mm），不到这个像素数放不下两行，只印价格（约 50% 缩放以下）。 */
-const DECK_TAG_MIN_TWO_LINES_PX = 13
+/**
+ * 实景画法把货号印在价格下面：层板前沿的价签矮（最高 26 mm），不到这个像素数放不下两行，只印价格（约 70% 缩放以下）。
+ * 两行的位置按签高的比例定（价格基线 0.56、货号基线 0.88），货号字号最小 6.5 px：签高 18 px 时两行之间才空得出 1 px，
+ * 再矮货号就贴到价格上，15 px 以下是叠在一起的（片材架「适应内容」正好是 53% → 13.8 px）。
+ */
+const DECK_TAG_MIN_TWO_LINES_PX = 18
 
 /** 价签在板面坐标里的位置（mm）；横向以包装中线（挂钩商品是挂钩中线）为中心。 */
 export interface ItemTag {
@@ -461,6 +467,8 @@ export interface ItemView {
   fill: string
   /** 摆在层板 / 底板上的商品：不用挂钩，没有孔点、吊孔和价签臂。 */
   onDeck: boolean
+  /** 平放的层板商品：包装框是叠起来的那一条（specHeightMm 不是包装高），商品图压扁铺满这一条。 */
+  flat: boolean
   /** 价签：挂钩商品是价签臂上的那张，层板商品贴在托着它的那块板的前沿；没有就是 null。 */
   tag: ItemTag | null
 }
@@ -523,7 +531,7 @@ function deckSlotsOf(ctx: LayoutContext, items: readonly DesignerItem[]): Map<st
   for (const { item } of rest) {
     const edge = edgeOf(item)
     const key = rowKey(item)
-    const geometry = computeDeckPlacement(lookupRecord(ctx.specs, item.productCode) ?? FALLBACK_SPEC, (cursors.get(key) ?? 0) + ctx.gaps.gapXMm, edge.top)
+    const geometry = computeDeckPlacement(deckFootprint(lookupRecord(ctx.specs, item.productCode) ?? FALLBACK_SPEC, item), (cursors.get(key) ?? 0) + ctx.gaps.gapXMm, edge.top)
     slots.set(item.guid, { geometry, edgeTop: edge.top, edgeBottom: edge.bottom })
     cursors.set(key, geometry.right)
   }
@@ -556,6 +564,8 @@ export function buildItemViews({ ctx, items, specs, conflictsByGuid, conflictTex
     const hook = onDeck ? undefined : ctx.hooks[item.hookModelGuid]
     const missing = !spec || (!onDeck && !hook)
     const usedSpec = spec ?? FALLBACK_SPEC
+    // 包装框的大小：挂钩商品和立放的层板商品是包装宽 × 高；平放的是叠起来的那一条（和引擎排位用的是同一组数）
+    const boxSize = onDeck ? deckFootprint(usedSpec, item) : usedSpec
     const usedHook = onDeck ? NO_HOOK : hook ?? FALLBACK_HOOK
     const geometry = deckSlot ? deckSlot.geometry : computePlacement(ctx.shelf, usedHook, usedSpec, item.holeCol, item.holeRow)
     const tag: ItemTag | null = deckSlot
@@ -571,8 +581,8 @@ export function buildItemViews({ ctx, items, specs, conflictsByGuid, conflictTex
       item,
       geometry,
       hook: usedHook,
-      specWidthMm: usedSpec.widthMm,
-      specHeightMm: usedSpec.heightMm,
+      specWidthMm: boxSize.widthMm,
+      specHeightMm: boxSize.heightMm,
       boardOriginMm: bayBoardOriginX(ctx.shelf, item.bayIndex),
       holePitchXMm: ctx.shelf.holePitchXMm,
       holeSpanX: usedHook.holeSpanX,
@@ -590,6 +600,7 @@ export function buildItemViews({ ctx, items, specs, conflictsByGuid, conflictTex
       conflictTexts: conflicts.map((entry) => conflictText(entry)),
       fill: missing ? '#f5f5f5' : productColor(item.productCode),
       onDeck,
+      flat: onDeck && isFlatItem(item),
       tag,
     })
   }
@@ -678,9 +689,11 @@ const ItemShape = memo(function ItemShape({ view, selected, dragging, m, showTag
   // 名称：按宽度折行，最多 3 行（高度不够就少画）；双语打印时先中文（最多 2 行）再英文（最多 2 行，小一号）
   const lineHeight = fs + 2
   const maxLines = Math.max(1, Math.min(3, Math.floor((h - fs * 2.6) / (fs + 2))))
+  // 平放的商品只有一条那么高：放不下「名称 + 货号」时不印名称（名称在悬浮提示、右栏和清单里都有），免得字压出框外
+  const nameFits = !view.flat || Math.floor((h - fs * 2.6) / (fs + 2)) >= 1
   let lines: string[] = []
   let secondaryLines: string[] = []
-  if (!view.missing && !interactiveImage) {
+  if (!view.missing && !interactiveImage && nameFits) {
     if (print && view.secondaryName) {
       // 双语：先中文（最多一半行数）再英文（小一号）；框太矮放不下两行时只印主名称，不硬挤（挤了会压住货号标签）
       const budget = Math.min(4, Math.floor((h - fs * 2.6) / (fs + 2)))
@@ -741,7 +754,9 @@ const ItemShape = memo(function ItemShape({ view, selected, dragging, m, showTag
   // 层板商品的价签不比包装宽，窄包装的价签可能比价格文字还窄（粗体数字一个约 0.6 倍字号）：放不下就只画底色，不让字冒出去压到旁边的价签。
   // 挂钩的价签架是固定宽度，沿用原来的 18 px 下限。
   const tagLabelFits = !view.onDeck || (tagH >= DECK_TAG_MIN_TEXT_PX && tagW >= tagLabel.length * tagLabelFont * 0.6)
-  const footVisible = showCode && !realisticTag && (print ? w >= 26 : footFont >= 6)
+  // 平放的那一条比一行字还矮时，货号也不印（实景画法下货号在价签上）。
+  // 压在商品图上时货号外面还垫着一圈小标签（比字高 5 px），要多留 3 px，不然标签会冒出条带
+  const footVisible = showCode && !realisticTag && (print ? w >= 26 : footFont >= 6) && (!view.flat || h >= footFont + (interactiveImage ? 6 : 3))
   // 裁剪图上的货号只垫一个刚好包住文字的小标签，尽量少挡商品
   const footPillW = Math.min(w, footText.length * footFont * 0.6 + 8)
   // 有实拍图时名称 / 货号底下垫一层半透明白条，保证文字压在图上也看得清
@@ -765,12 +780,14 @@ const ItemShape = memo(function ItemShape({ view, selected, dragging, m, showTag
             whole={picture.whole}
             crop={crop}
             box={print ? { x: x + 1, y: y + 1, width: Math.max(0, w - 2), height: Math.max(0, h - 2) } : { x, y, width: w, height: h }}
+            stretch={view.flat}
             pointerEvents="none"
             {...(print ? undefined : imageEvents)}
           />
         </g>
       ) : null}
-      {picture && !crop && print ? <image href={picture.href} x={x + 1} y={y + 1} width={Math.max(0, w - 2)} height={Math.max(0, h - 2)} preserveAspectRatio="xMidYMid meet" /> : null}
+      {/* 没校对过的图：立放的整张等比放在白底中间；平放的压扁铺满那一条（等比缩进去只剩一个看不清的小点） */}
+      {picture && !crop && print ? <image href={picture.href} x={x + 1} y={y + 1} width={Math.max(0, w - 2)} height={Math.max(0, h - 2)} preserveAspectRatio={view.flat ? 'none' : 'xMidYMid meet'} /> : null}
       {picture && !crop && !print ? (
         <image
           href={picture.href}
@@ -778,7 +795,7 @@ const ItemShape = memo(function ItemShape({ view, selected, dragging, m, showTag
           y={y + 1}
           width={Math.max(0, w - 2)}
           height={Math.max(0, h - 2)}
-          preserveAspectRatio="xMidYMid meet"
+          preserveAspectRatio={view.flat ? 'none' : 'xMidYMid meet'}
           pointerEvents="none"
           {...imageEvents}
         />
@@ -1250,8 +1267,9 @@ function HintLayer({ hint, text, ctx, m, showRulers, fill, canvasWidth }: HintLa
   const stroke = text.ok ? COLOR_OK : COLOR_ERROR
   const boardLeftPx = m.ox + bayBoardOriginX(ctx.shelf, hint.bayIndex) * S
   const cx = boardLeftPx + g.centerX * S
-  const w = spec.widthMm * S
-  const h = spec.heightMm * S
+  // 层板商品的虚影按落点算出的占位画（平放的是一条，不是整张包装）；挂钩商品的占位含价签，包装框仍按包装宽高
+  const w = (onDeck ? g.right - g.left : spec.widthMm) * S
+  const h = (onDeck ? g.productBottom - g.productTop : spec.heightMm) * S
   const x = cx - w / 2
   const y = m.oy + g.productTop * S
   const holeY = m.oy + g.holeY * S
@@ -2023,10 +2041,13 @@ const BoardCanvas = forwardRef<BoardCanvasHandle, BoardCanvasProps>(function Boa
     const raw = display ? display.url : specs[view.item.productCode]?.productImage?.trim()
     if (!raw) return null
     const box = packageRect(view, metrics)
-    if (box.height < CANVAS_IMAGE_MIN_PX) return null
+    // 平放的是一条又宽又矮的色带，看的是颜色：按宽判断够不够大（按高的话缩小一点整架就都退回色块了）
+    if ((view.flat ? box.width : box.height) < CANVAS_IMAGE_MIN_PX) return null
     if (display?.crop) {
       const size = croppedPixelSize(display.crop)
-      const widthPx = inView.has(view.item.guid) ? placeInPackage(size.width, size.height, box).width * Math.max(1, devicePixelRatio) : 0
+      // 平放的图压扁铺满整条：要的就是整条的宽
+      const shownWidth = view.flat ? box.width : placeInPackage(size.width, size.height, box).width
+      const widthPx = inView.has(view.item.guid) ? shownWidth * Math.max(1, devicePixelRatio) : 0
       const source = cropImageSource(raw, display.crop, widthPx, display.version)
       if (!failedImages.has(source.href)) return { ...source, crop: display.crop }
     }

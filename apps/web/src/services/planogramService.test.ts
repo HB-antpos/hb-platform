@@ -318,6 +318,17 @@ try {
   assert.equal(nested.items[1].itemType, 1, '没带 itemType 的按挂钩商品（1）')
   assert.deepEqual([nested.items[2].itemType, nested.items[2].hookModelGuid, nested.items[2].holeRow, nested.items[2].perHookQty], [2, '', 20, 3], '层板商品：itemType 2、没有挂钩、行号转数字')
   assert.deepEqual(nested.decks, [{ bayIndex: 1, holeRow: 20, thicknessMm: 30 }, { bayIndex: 2, holeRow: 12, thicknessMm: 30 }], '层板清单：字符串转数字，没写厚度按 30')
+  // 平放的层板商品（itemType 3）原样读出来；不认识的类型按挂钩商品（1）
+  ok({
+    ...detailRaw,
+    header: { guid: 'p1', name: '片材架', shelfModelGuid: 's1', shelfModelName: '单面 900', bayCount: 2, gapXMm: 10, gapYMm: 10, status: 0, version: 1 },
+    items: [
+      { guid: 'f1', bayIndex: 1, itemType: 3, productCode: 'XD3', hookModelGuid: '', holeCol: 1, holeRow: 20, perHookQty: 12, sortOrder: 0 },
+      { guid: 'f2', bayIndex: 1, itemType: 9, productCode: 'XD3', hookModelGuid: 'h1', holeCol: 2, holeRow: 3, sortOrder: 1 },
+    ],
+  })
+  const flatItemsDetail = await getPlan('p1')
+  assert.deepEqual(flatItemsDetail.items.map((entry) => [entry.itemType, entry.hookModelGuid, entry.perHookQty]), [[3, '', 12], [1, 'h1', null]], '平放 = itemType 3，叠的件数照读；不认识的 9 按挂钩商品')
   assert.equal(nested.shelfModel.holeCols, 33)
   assert.equal(nested.hookModels[0].tagBottomAboveArmMm, 10, '缺价签底边高度按默认 10')
   assert.equal(nested.productSpecs[0].retailPrice, 2.5)
@@ -519,6 +530,11 @@ try {
   assert.equal(exportedDecks.formatVersion, 2)
   assert.deepEqual(exportedDecks.decks, [{ bayIndex: 1, holeRow: 20, thicknessMm: 30 }])
   assert.deepEqual(exportedDecks.items[0], { bayIndex: 1, itemType: 2, productCode: 'XD3', hookModelCode: '', holeCol: 1, holeRow: 20, perHookQty: 3 })
+  // 17c) 平放的层板商品：itemType 3 原样带出，格式版本还是 2
+  ok({ formatVersion: 2, exportedAt: '2026-12-28T02:00:00Z', plan: { name: 'C', bayCount: 1, gapXMm: 10, gapYMm: 5 }, shelfModelCode: 'S', decks: [{ bayIndex: 1, holeRow: 20, thicknessMm: 30 }], items: [{ bayIndex: 1, itemType: 3, productCode: 'XD3', hookModelCode: '', holeCol: 1, holeRow: 20, perHookQty: 12 }] })
+  const exportedFlat = await exportPlan('p3')
+  assert.equal(exportedFlat.formatVersion, 2)
+  assert.deepEqual(exportedFlat.items[0], { bayIndex: 1, itemType: 3, productCode: 'XD3', hookModelCode: '', holeCol: 1, holeRow: 20, perHookQty: 12 })
 
   // 18) 导入 JSON：POST planograms/import，请求体 = 导出文件 + 可选 name；返回新草稿详情
   ok({ header: { guid: 'new1', name: '改名后', status: 0, version: 1 }, rowVersion: 'rv', items: [], conflicts: [] })

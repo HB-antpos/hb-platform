@@ -289,7 +289,9 @@ interface ProductLibraryPanelProps {
   onCurrentHookChange: (guid: string) => void
   /** 「层板摆放」：新放的商品摆到层板 / 底板上，不用挂钩（也不看商品自己的默认挂钩）。 */
   placeOnDeck: boolean
-  onPlaceOnDeckChange: (placeOnDeck: boolean) => void
+  /** 「层板平放」：摆到层板 / 底板上，并且是平放的（只在 placeOnDeck 时有意义）。 */
+  placeFlat: boolean
+  onPlaceOnDeckChange: (placeOnDeck: boolean, flat?: boolean) => void
   placedCounts: ReadonlyMap<string, number>
   /** 页面只读：卡片不能拖，也没有「＋」。 */
   readOnly: boolean
@@ -307,11 +309,12 @@ interface ProductLibraryPanelProps {
   onRefreshed: (rows: readonly ProductSpecListItemDto[]) => void
 }
 
-/** 「当前挂钩」下拉里「层板摆放」那一项的值（不是挂钩型号的 guid）。 */
+/** 「当前挂钩」下拉里「层板摆放」「层板平放」两项的值（不是挂钩型号的 guid）。 */
 const ON_DECK_OPTION = '__on-deck__'
+const ON_DECK_FLAT_OPTION = '__on-deck-flat__'
 
 export default function ProductLibraryPanel(props: ProductLibraryPanelProps) {
-  const { collapsed, onToggle, tab, onTabChange, hooks, currentHookGuid, onCurrentHookChange, placeOnDeck, onPlaceOnDeckChange, placedCounts, readOnly, canEdit, language, onAdd, onAddMany, onPreviewMany, onGoSpecs, changedRows, onRefreshed } = props
+  const { collapsed, onToggle, tab, onTabChange, hooks, currentHookGuid, onCurrentHookChange, placeOnDeck, placeFlat, onPlaceOnDeckChange, placedCounts, readOnly, canEdit, language, onAdd, onAddMany, onPreviewMany, onGoSpecs, changedRows, onRefreshed } = props
   const { t, i18n } = useTranslation()
   const [keywordDraft, setKeywordDraft] = useState('')
   const [status, setStatus] = useState<LibraryStatus>('set')
@@ -553,15 +556,20 @@ export default function ProductLibraryPanel(props: ProductLibraryPanelProps) {
         <Select
           size="small"
           className="planogram-designer-hook-select"
-          value={placeOnDeck ? ON_DECK_OPTION : currentHookGuid ?? undefined}
-          onChange={(value) => (value === ON_DECK_OPTION ? onPlaceOnDeckChange(true) : pickHook(value))}
+          value={placeOnDeck ? (placeFlat ? ON_DECK_FLAT_OPTION : ON_DECK_OPTION) : currentHookGuid ?? undefined}
+          onChange={(value) => {
+            if (value === ON_DECK_OPTION) onPlaceOnDeckChange(true, false)
+            else if (value === ON_DECK_FLAT_OPTION) onPlaceOnDeckChange(true, true)
+            else pickHook(value)
+          }}
           disabled={readOnly}
           aria-label={t('planogram.designer.library.currentHook')}
           placeholder={t('planogram.designer.library.noHooks')}
           options={[
             ...hooks.map((hook) => ({ value: hook.guid, label: t('planogram.designer.hookOption', { name: hook.name, arm: formatNumber(hook.armLengthMm) }) })),
-            // 不挂的商品：摆到层板 / 底板上
+            // 不挂的商品：摆到层板 / 底板上（立着放），或者平放（片材、卡纸这类一层一叠的）
             { value: ON_DECK_OPTION, label: t('planogram.designer.library.onDeck') },
+            { value: ON_DECK_FLAT_OPTION, label: t('planogram.designer.library.onDeckFlat') },
           ]}
         />
       </div>

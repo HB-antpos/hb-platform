@@ -10,7 +10,7 @@ import {
   type PlacedItem,
   type PlacementGeometry,
 } from '../engine/geometry'
-import { deckRowItems, isDeckHint, placeOnDeck, type DeckTarget, type DesignerItem, type DropHint, type Slot } from './designerLogic'
+import { deckItemTypeOf, deckRowItems, isDeckHint, placeOnDeck, type DeckTarget, type DesignerItem, type DropHint, type Slot } from './designerLogic'
 
 /**
  * 拖拽时的「对调 / 插入」判定与重排（纯函数，不依赖 React；设计图 docs/design/planogram-20261104/designer-enhance）。
@@ -485,7 +485,8 @@ function planDeckArrange(args: { ctx: LayoutContext; items: readonly DesignerIte
   }
 
   const row = deckRowItems(items, target, dragged.guid)
-  const placedItem: DesignerItem = { ...dragged, itemType: 2, hookModelGuid: '', bayIndex: target.bayIndex, holeRow: target.holeRow, holeCol: target.index + 1 }
+  // 立放 / 平放跟着落点提示走：拖已有的商品保持它原来的摆法，从商品库拖进来的按左栏选的方式
+  const placedItem: DesignerItem = { ...dragged, itemType: deckItemTypeOf(hint), hookModelGuid: '', bayIndex: target.bayIndex, holeRow: target.holeRow, holeCol: target.index + 1 }
   const next = placeOnDeck(items, placedItem, target)
   const before = new Map(items.map((item) => [item.guid, item]))
   const moves: ArrangeMove[] = [{ guid: dragged.guid, role: 'dragged', from: current ? slotOf(current) : null, to: slotOf(placedItem) }]
@@ -549,12 +550,13 @@ export function deckBoxesIn(ctx: LayoutContext, items: readonly DesignerItem[], 
   if (wanted.size === 0) return boxes
   for (const entry of buildPlaced(ctx, items)) {
     if (!wanted.has(entry.item.guid) || !entry.geometry || isHookPlaced(entry)) continue
+    // 占位就是包装框：平放的商品框高是叠起来的厚度，不是包装高
     boxes.set(entry.item.guid, {
       bayIndex: entry.item.bayIndex,
       leftMm: entry.geometry.left,
       topMm: entry.geometry.productTop,
-      widthMm: entry.spec.widthMm,
-      heightMm: entry.spec.heightMm,
+      widthMm: entry.geometry.right - entry.geometry.left,
+      heightMm: entry.geometry.productBottom - entry.geometry.productTop,
     })
   }
   return boxes
