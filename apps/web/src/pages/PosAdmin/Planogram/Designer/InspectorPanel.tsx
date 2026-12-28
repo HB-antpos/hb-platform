@@ -2,15 +2,17 @@ import { ColumnWidthOutlined, CopyOutlined, DeleteOutlined, QuestionCircleOutlin
 import { Alert, Button, Input, InputNumber, Select, Tooltip } from 'antd'
 import { Trans, useTranslation } from 'react-i18next'
 import ProductListImage from '../../../../components/ProductListImage'
-import type { HookModelDto, ProductSpecListItemDto } from '../../../../types/planogram'
+import { PLANOGRAM_DECK_THICKNESS_MAX_MM, PLANOGRAM_DECK_THICKNESS_MIN_MM, type HookModelDto, type PlanogramDeckDto, type ProductSpecListItemDto } from '../../../../types/planogram'
 import type { DisplayImageState } from '../displayImage/displayImage'
 import type { DisplayImages } from '../displayImage/useDisplayImages'
+import { deckCeilingAbove, isDeckItem, resolveDeckFacingQty, resolveDeckSurfaces } from '../engine/geometry'
 import { boardSize } from '../engine/holeGrid'
 import { resolveHookQty } from '../engine/hookQty'
 import { formatNumber, type ImageReviewFilter } from '../planogramLogic'
 import { conflictText, type ConflictTextEnv } from './conflictText'
 import CroppedThumb from './CroppedThumb'
-import { MAX_BAYS, MAX_GAP_MM, nextLocateGuid, productColor, sortChecklistItems, type DesignerItem, type Slot } from './designerLogic'
+import { deckItemAt } from './deckText'
+import { deckRowItems, findDeck, MAX_BAYS, MAX_GAP_MM, nextLocateGuid, productColor, sortChecklistItems, type DeckRef, type DesignerItem, type Slot } from './designerLogic'
 import { CollapseButton, type SidePanel } from './SidePanels'
 import { tagToneOf } from './tagDisplay'
 import { TagToneBadge } from './TagModeControl'
@@ -27,7 +29,12 @@ interface InspectorPanelProps {
   onToggle: (panel: SidePanel) => void
   onCopyRight: () => void
   onDistribute: () => void
+  /** 删除选中的商品；选中的是层板时删层板（连同上面的商品）。 */
   onRemove: () => void
+  /** 把选中的层板移到另一节 / 另一行（右栏数字框）。 */
+  onMoveDeck: (to: DeckRef) => void
+  /** 改选中层板的厚度（mm）。 */
+  onDeckThickness: (thicknessMm: number) => void
   onLocate: (guid: string) => void
   /** 方案里各商品的陈列图。 */
   displayImages: DisplayImages
@@ -102,13 +109,14 @@ function ImageProgress({ items, displayImages, selectedGuid, canEdit, onLocate, 
   )
 }
 
-/** 右栏：选中项属性 / 方案信息 / 统计与冲突清单。所有数字输入都是受控的，改动走 store（一次操作一个撤销快照）。 */
+/** 右栏：选中项（商品或层板）属性 / 方案信息 / 统计与冲突清单。所有数字输入都是受控的，改动走 store（一次操作一个撤销快照）。 */
 export default function InspectorPanel(props: InspectorPanelProps) {
-  const { layout, readOnly, language, collapsed, onToggle, onCopyRight, onDistribute, onRemove, onLocate, displayImages, tagInsights, canEditImages, onAdjustImage, onReviewImages } = props
+  const { layout, readOnly, language, collapsed, onToggle, onCopyRight, onDistribute, onRemove, onMoveDeck, onDeckThickness, onLocate, displayImages, tagInsights, canEditImages, onAdjustImage, onReviewImages } = props
   const { t } = useTranslation()
   const specs = useDesignerStore((state) => state.specs)
   const hooks = useDesignerStore((state) => state.hooks)
   const selectedGuid = useDesignerStore((state) => state.selectedGuid)
+  const selectedDeck = useDesignerStore((state) => state.selectedDeck)
   const setHeader = useDesignerStore((state) => state.setHeader)
   const patchItem = useDesignerStore((state) => state.patchItem)
   const moveItem = useDesignerStore((state) => state.moveItem)
@@ -118,6 +126,10 @@ export default function InspectorPanel(props: InspectorPanelProps) {
   const info = item ? specs[item.productCode] : undefined
   const hook: HookModelDto | undefined = item ? hooks.find((candidate) => candidate.guid === item.hookModelGuid) : undefined
   const entry = item ? layout.placed.find((candidate) => candidate.item.guid === item.guid) : undefined
+  // 选中的层板（和选中的商品互斥）
+  const deck = selectedDeck ? findDeck(doc.decks, selectedDeck) : undefined
+  // 摆在层板 / 底板上的面位数：有的话和挂钩分开报
+  const deckFacings = doc.items.filter(isDeckItem).length
   const env: ConflictTextEnv = {
     bayCount: doc.bayCount,
     gapXMm: doc.gapXMm,
@@ -131,12 +143,60 @@ export default function InspectorPanel(props: InspectorPanelProps) {
     moveItem(item.guid, { bayIndex: slot.bayIndex ?? item.bayIndex, holeCol: slot.holeCol ?? item.holeCol, holeRow: slot.holeRow ?? item.holeRow }, { coalesce: true })
   }
 
+  // ---------- 选中的层板 ----------
+  const renderDeck = (target: PlanogramDeckDto) => {
+    const surfaces = ctx ? resolveDeckSurfaces(ctx.shelf, ctx.decks) : null
+    const surface = surfaces?.get(target.bayIndex)?.find((candidate) => candidate.holeRow === target.holeRow)
+    // 上方净高：到上一层层板的下表面（没有就到板顶）；摆上去的商品还要再留出上下间距
+    const room = surfaces && surface ? surface.top - deckCeilingAbove(surfaces, target.bayIndex, surface.top) : null
+    const count = deckRowItems(doc.items, target).length
+    return (
+      <>
+        <div className="planogram-designer-field is-block" role="group" aria-label={t('planogram.designer.inspector.position')}>
+          <span className="planogram-designer-field-grid is-2">
+            <InputNumber size="small" min={1} max={Math.max(1, doc.bayCount)} precision={0} disabled={readOnly} value={target.bayIndex} prefix={<span className="planogram-unit">{t('planogram.designer.inspector.bay')}</span>} aria-label={t('planogram.designer.inspector.bay')} onChange={(value) => value !== null && onMoveDeck({ bayIndex: value, holeRow: target.holeRow })} />
+            <InputNumber size="small" min={1} max={Math.max(1, shelf?.holeRows ?? 1)} precision={0} disabled={readOnly} value={target.holeRow} prefix={<span className="planogram-unit">{t('planogram.designer.inspector.row')}</span>} aria-label={t('planogram.designer.inspector.row')} onChange={(value) => value !== null && onMoveDeck({ bayIndex: target.bayIndex, holeRow: value })} />
+          </span>
+        </div>
+        <div className="planogram-designer-field">
+          <span className="planogram-designer-field-label">{t('planogram.designer.inspector.deckThickness')}</span>
+          <InputNumber
+            size="small"
+            className="planogram-designer-field-control"
+            min={PLANOGRAM_DECK_THICKNESS_MIN_MM}
+            max={PLANOGRAM_DECK_THICKNESS_MAX_MM}
+            precision={0}
+            disabled={readOnly}
+            value={target.thicknessMm}
+            suffix={<span className="planogram-unit">mm</span>}
+            aria-label={t('planogram.designer.inspector.deckThickness')}
+            onChange={(value) => value !== null && onDeckThickness(value)}
+          />
+        </div>
+        <div className="planogram-designer-hint">
+          {room !== null ? (
+            <div>{t('planogram.designer.inspector.deckInfo', { room: formatNumber(room), fit: formatNumber(Math.max(0, room - doc.gapYMm)), count })}</div>
+          ) : null}
+          <div>{t('planogram.designer.inspector.deckHint')}</div>
+        </div>
+        {readOnly ? null : (
+          <div className="planogram-designer-actions">
+            <Button size="small" danger icon={<DeleteOutlined />} onClick={onRemove} className="planogram-designer-actions-end">{t('planogram.designer.inspector.deckRemove')}</Button>
+          </div>
+        )}
+      </>
+    )
+  }
+
   // ---------- 选中项 ----------
   const renderSelected = () => {
+    if (deck) return renderDeck(deck)
     if (!item) {
       return <p className="planogram-designer-empty-note">{t('planogram.designer.inspector.emptyHint')}</p>
     }
     const spec = info?.spec
+    // 摆在层板 / 底板上的商品：不用挂钩、没有孔位，位置由这一层的先后顺序决定
+    const onDeck = isDeckItem(item)
     const resolved = hook && spec ? resolveHookQty(hook, spec.depthMm, spec.hookQtyOverrides) : null
     const itemConflicts = conflictsByGuid.get(item.guid) ?? []
     const geometry = entry?.geometry
@@ -160,32 +220,80 @@ export default function InspectorPanel(props: InspectorPanelProps) {
         {productName(info, item.productCode, language).slice(0, 2)}
       </div>
     )
+    const head = (
+      <div className="planogram-designer-selected-head">
+        <CroppedThumb key={item.productCode} image={displayImages.get(item.productCode)} maxWidth={52} maxHeight={132} fallback={uncropped} />
+        <div className="planogram-designer-selected-text">
+          <div className="planogram-designer-selected-name">{productName(info, item.productCode, language)}</div>
+          <div className="planogram-muted-text planogram-small planogram-mono">
+            {info?.itemNumber || item.productCode}{info ? ` · $${info.retailPrice.toFixed(2)}` : ''}
+          </div>
+          {tone || sales !== undefined ? (
+            <div className="planogram-designer-selected-tag">
+              {tone ? <TagToneBadge tone={tone} /> : null}
+              {sales !== undefined ? <span className="planogram-muted-text planogram-small">{t('planogram.designer.tag.salesNote', { qty: formatNumber(sales) })}</span> : null}
+            </div>
+          ) : null}
+          {spec ? (
+            <div className="planogram-muted-text planogram-small">
+              {t('planogram.designer.inspector.package', { w: formatNumber(spec.widthMm), h: formatNumber(spec.heightMm), t: formatNumber(spec.depthMm) })}
+            </div>
+          ) : null}
+          {spec && canEditImages ? (
+            <Button size="small" icon={<ScissorOutlined />} className="planogram-designer-adjust-image" onClick={() => onAdjustImage(item.productCode)}>{t('planogram.designer.images.adjust')}</Button>
+          ) : null}
+        </div>
+      </div>
+    )
+    const changedAlert = item.specChanged ? <Alert className="planogram-designer-mini-alert" type="warning" showIcon message={t('planogram.designer.inspector.specChanged')} /> : null
+    const conflictList = itemConflicts.length > 0 ? (
+      <ul className="planogram-designer-conflict-list is-inline">
+        {itemConflicts.map((conflict, index) => (
+          <li key={`${conflict.code}-${conflict.otherItemGuid ?? ''}-${index}`} className={conflict.severity === 'error' ? 'is-error' : 'is-warn'}>
+            {conflictText(t, conflict, env)}
+          </li>
+        ))}
+      </ul>
+    ) : null
+    if (onDeck) {
+      return (
+        <>
+          {head}
+          {changedAlert}
+          <div className="planogram-designer-field">
+            <span className="planogram-designer-field-label">{t('planogram.designer.inspector.perFacing')}</span>
+            <InputNumber
+              size="small"
+              className="planogram-designer-field-control"
+              min={1}
+              max={999}
+              precision={0}
+              disabled={readOnly}
+              value={item.perHookQty}
+              placeholder="1"
+              aria-label={t('planogram.designer.inspector.perFacing')}
+              onChange={(value) => patchItem(item.guid, { perHookQty: value === null ? null : Math.max(1, Math.round(value)) })}
+            />
+          </div>
+          <div className="planogram-designer-hint">
+            <div>{deckItemAt(t, item)}</div>
+            <div>{spec ? t('planogram.designer.inspector.perFacingNote', { count: resolveDeckFacingQty(item) }) : t('planogram.designer.inspector.deckItemNoSpec')}</div>
+            <div>{t('planogram.designer.inspector.deckItemHint')}</div>
+          </div>
+          {conflictList}
+          {readOnly ? null : (
+            <div className="planogram-designer-actions">
+              <Button size="small" icon={<CopyOutlined />} onClick={onCopyRight}>{t('planogram.designer.float.copyRight')}</Button>
+              <Button size="small" danger icon={<DeleteOutlined />} onClick={onRemove} className="planogram-designer-actions-end">{t('planogram.designer.float.remove')}</Button>
+            </div>
+          )}
+        </>
+      )
+    }
     return (
       <>
-        <div className="planogram-designer-selected-head">
-          <CroppedThumb key={item.productCode} image={displayImages.get(item.productCode)} maxWidth={52} maxHeight={132} fallback={uncropped} />
-          <div className="planogram-designer-selected-text">
-            <div className="planogram-designer-selected-name">{productName(info, item.productCode, language)}</div>
-            <div className="planogram-muted-text planogram-small planogram-mono">
-              {info?.itemNumber || item.productCode}{info ? ` · $${info.retailPrice.toFixed(2)}` : ''}
-            </div>
-            {tone || sales !== undefined ? (
-              <div className="planogram-designer-selected-tag">
-                {tone ? <TagToneBadge tone={tone} /> : null}
-                {sales !== undefined ? <span className="planogram-muted-text planogram-small">{t('planogram.designer.tag.salesNote', { qty: formatNumber(sales) })}</span> : null}
-              </div>
-            ) : null}
-            {spec ? (
-              <div className="planogram-muted-text planogram-small">
-                {t('planogram.designer.inspector.package', { w: formatNumber(spec.widthMm), h: formatNumber(spec.heightMm), t: formatNumber(spec.depthMm) })}
-              </div>
-            ) : null}
-            {spec && canEditImages ? (
-              <Button size="small" icon={<ScissorOutlined />} className="planogram-designer-adjust-image" onClick={() => onAdjustImage(item.productCode)}>{t('planogram.designer.images.adjust')}</Button>
-            ) : null}
-          </div>
-        </div>
-        {item.specChanged ? <Alert className="planogram-designer-mini-alert" type="warning" showIcon message={t('planogram.designer.inspector.specChanged')} /> : null}
+        {head}
+        {changedAlert}
         <div className="planogram-designer-field">
           <span className="planogram-designer-field-label">{t('planogram.designer.inspector.hook')}</span>
           <Select
@@ -247,15 +355,7 @@ export default function InspectorPanel(props: InspectorPanelProps) {
             </div>
           ) : null}
         </div>
-        {itemConflicts.length > 0 ? (
-          <ul className="planogram-designer-conflict-list is-inline">
-            {itemConflicts.map((conflict, index) => (
-              <li key={`${conflict.code}-${conflict.otherItemGuid ?? ''}-${index}`} className={conflict.severity === 'error' ? 'is-error' : 'is-warn'}>
-                {conflictText(t, conflict, env)}
-              </li>
-            ))}
-          </ul>
-        ) : null}
+        {conflictList}
         {readOnly ? null : (
           <div className="planogram-designer-actions">
             <Button size="small" icon={<CopyOutlined />} onClick={onCopyRight}>{t('planogram.designer.float.copyRight')}</Button>
@@ -273,16 +373,20 @@ export default function InspectorPanel(props: InspectorPanelProps) {
     const target = doc.items.find((candidate) => candidate.guid === guid)
     const list = conflictsByGuid.get(guid) ?? []
     const first = list.find((candidate) => candidate.severity === 'error') ?? list[0]
-    return target && first ? { guid, name: productName(specs[target.productCode], target.productCode, language), text: conflictText(t, first, env), at: `${target.bayIndex}·${target.holeCol}·${target.holeRow}` } : null
-  }).filter((row): row is { guid: string; name: string; text: string; at: string } => row !== null)
+    if (!target || !first) return null
+    // 层板商品写「第几行层板 · 左起第几个」，挂钩商品写「节·列·行」
+    const where = isDeckItem(target) ? deckItemAt(t, target) : t('planogram.designer.stats.conflictAt', { at: `${target.bayIndex}·${target.holeCol}·${target.holeRow}` })
+    return { guid, name: productName(specs[target.productCode], target.productCode, language), text: conflictText(t, first, env), where }
+  }).filter((row): row is { guid: string; name: string; text: string; where: string } => row !== null)
 
   return (
     <div className="planogram-designer-right" hidden={collapsed}>
-      <section className="planogram-designer-card-box" aria-label={t('planogram.designer.inspector.selected')}>
+      <section className="planogram-designer-card-box" aria-label={deck ? t('planogram.designer.inspector.deck') : t('planogram.designer.inspector.selected')}>
         <h3>
-          {t('planogram.designer.inspector.selected')}
+          {deck ? t('planogram.designer.inspector.deck') : t('planogram.designer.inspector.selected')}
           <span className="planogram-designer-right-end">
-            {item ? <span className="planogram-muted-text planogram-small">{t('planogram.designer.inspector.at', { bay: item.bayIndex, col: item.holeCol, row: item.holeRow })}</span> : null}
+            {/* 挂钩商品在标题右边写孔位；层板商品的位置文字长，写在下面 */}
+            {item && !deck && !isDeckItem(item) ? <span className="planogram-muted-text planogram-small">{t('planogram.designer.inspector.at', { bay: item.bayIndex, col: item.holeCol, row: item.holeRow })}</span> : null}
             <CollapseButton panel="inspector" onToggle={onToggle} />
           </span>
         </h3>
@@ -340,7 +444,8 @@ export default function InspectorPanel(props: InspectorPanelProps) {
         <h3>{t('planogram.designer.stats.title')}</h3>
         <div className="planogram-designer-stats">
           <Stat value={String(stats.skuCount)} label={t('planogram.designer.stats.sku')} />
-          <Stat value={String(stats.itemCount)} label={t('planogram.designer.stats.hooks')} />
+          <Stat value={String(stats.itemCount - deckFacings)} label={t('planogram.designer.stats.hooks')} />
+          {deckFacings > 0 ? <Stat value={String(deckFacings)} label={t('planogram.designer.stats.deckFacings')} /> : null}
           <Stat value={String(stats.unitCount)} label={t('planogram.designer.stats.units')} />
           <Stat value={`${stats.fillPercent}%`} label={t('planogram.designer.stats.fill')} />
           <Stat value={String(stats.conflictCount)} label={t('planogram.designer.stats.conflicts')} tone={stats.conflictCount > 0 ? 'danger' : undefined} />
@@ -356,7 +461,7 @@ export default function InspectorPanel(props: InspectorPanelProps) {
               <li key={row.guid}>
                 <button type="button" onClick={() => onLocate(row.guid)}>
                   <span className="planogram-designer-conflict-name">{row.name}</span>
-                  <span className="planogram-muted-text planogram-small">{t('planogram.designer.stats.conflictAt', { at: row.at })} · {row.text}</span>
+                  <span className="planogram-muted-text planogram-small">{row.where} · {row.text}</span>
                 </button>
               </li>
             ))}

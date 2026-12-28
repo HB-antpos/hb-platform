@@ -39,8 +39,8 @@ export function useDesignerLayout(): DesignerLayout {
 
   const shelf = useMemo(() => shelfModels.find((model) => model.guid === doc.shelfModelGuid) ?? null, [doc.shelfModelGuid, shelfModels])
   const ctx = useMemo(
-    () => buildLayoutContext({ shelf, hooks, specs, bayCount: doc.bayCount, gapXMm: doc.gapXMm, gapYMm: doc.gapYMm }),
-    [doc.bayCount, doc.gapXMm, doc.gapYMm, hooks, shelf, specs],
+    () => buildLayoutContext({ shelf, hooks, specs, bayCount: doc.bayCount, gapXMm: doc.gapXMm, gapYMm: doc.gapYMm, decks: doc.decks }),
+    [doc.bayCount, doc.decks, doc.gapXMm, doc.gapYMm, hooks, shelf, specs],
   )
   const placed = useMemo(() => (ctx ? buildPlaced(ctx, doc.items) : []), [ctx, doc.items])
   const local = useMemo(() => (ctx ? validateLayout(ctx, doc.items) : null), [ctx, doc.items])

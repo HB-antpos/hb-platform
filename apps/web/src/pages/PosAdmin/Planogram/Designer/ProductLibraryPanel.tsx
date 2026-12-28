@@ -111,7 +111,7 @@ function withRows(items: ProductSpecListItemDto[], rows: readonly ProductSpecLis
 interface CardInfo {
   item: ProductSpecListItemDto
   language: string
-  /** 按默认挂钩（没有就按左栏当前挂钩）算出的每钩挂数；没有可用挂钩时为 null。 */
+  /** 按默认挂钩（没有就按左栏当前挂钩）算出的每钩挂数；没有可用挂钩、或选了「层板摆放」时为 null。 */
   qty: number | null
   placed: number
   /** 陈列图；校对过的显示裁剪后的样子。 */
@@ -278,6 +278,9 @@ interface ProductLibraryPanelProps {
   hooks: readonly HookModelDto[]
   currentHookGuid: string | null
   onCurrentHookChange: (guid: string) => void
+  /** 「层板摆放」：新放的商品摆到层板 / 底板上，不用挂钩（也不看商品自己的默认挂钩）。 */
+  placeOnDeck: boolean
+  onPlaceOnDeckChange: (placeOnDeck: boolean) => void
   placedCounts: ReadonlyMap<string, number>
   /** 页面只读：卡片不能拖，也没有「＋」。 */
   readOnly: boolean
@@ -295,8 +298,11 @@ interface ProductLibraryPanelProps {
   onRefreshed: (rows: readonly ProductSpecListItemDto[]) => void
 }
 
+/** 「当前挂钩」下拉里「层板摆放」那一项的值（不是挂钩型号的 guid）。 */
+const ON_DECK_OPTION = '__on-deck__'
+
 export default function ProductLibraryPanel(props: ProductLibraryPanelProps) {
-  const { collapsed, onToggle, tab, onTabChange, hooks, currentHookGuid, onCurrentHookChange, placedCounts, readOnly, canEdit, language, onAdd, onAddMany, onPreviewMany, onGoSpecs, changedRows, onRefreshed } = props
+  const { collapsed, onToggle, tab, onTabChange, hooks, currentHookGuid, onCurrentHookChange, placeOnDeck, onPlaceOnDeckChange, placedCounts, readOnly, canEdit, language, onAdd, onAddMany, onPreviewMany, onGoSpecs, changedRows, onRefreshed } = props
   const { t, i18n } = useTranslation()
   const [keywordDraft, setKeywordDraft] = useState('')
   const [status, setStatus] = useState<LibraryStatus>('set')
@@ -308,6 +314,11 @@ export default function ProductLibraryPanel(props: ProductLibraryPanelProps) {
   const library = useProductLibrary(keyword, status, scope)
   const displayImages = useDisplayImages(library.items)
   const hooksByGuid = new Map(hooks.map((hook) => [hook.guid, hook]))
+  // 选一个挂钩型号 = 回到挂钩方式；选「层板摆放」只切换方式，原来选的挂钩留着
+  const pickHook = (guid: string) => {
+    onPlaceOnDeckChange(false)
+    onCurrentHookChange(guid)
+  }
 
   // ---- 多选：按勾选顺序保存整行参数（翻页 / 换筛选后已选仍保留），上限 LIBRARY_SELECT_LIMIT ----
   const [selection, setSelection] = useState<ProductSpecListItemDto[]>([])
@@ -381,7 +392,7 @@ export default function ProductLibraryPanel(props: ProductLibraryPanelProps) {
   })()
 
   const cardInfo = (item: ProductSpecListItemDto): CardInfo => {
-    const guid = pickHookForProduct(item.spec?.defaultHookGuid, hooks, currentHookGuid)
+    const guid = placeOnDeck ? null : pickHookForProduct(item.spec?.defaultHookGuid, hooks, currentHookGuid)
     const hook = guid ? hooksByGuid.get(guid) : undefined
     const qty = hook && item.spec ? resolveHookQty(hook, item.spec.depthMm, item.spec.hookQtyOverrides).effective : null
     return { item, language, qty, placed: placedCounts.get(item.productCode) ?? 0, image: displayImages.get(item.productCode) }
@@ -531,12 +542,16 @@ export default function ProductLibraryPanel(props: ProductLibraryPanelProps) {
         <Select
           size="small"
           className="planogram-designer-hook-select"
-          value={currentHookGuid ?? undefined}
-          onChange={onCurrentHookChange}
-          disabled={readOnly || hooks.length === 0}
+          value={placeOnDeck ? ON_DECK_OPTION : currentHookGuid ?? undefined}
+          onChange={(value) => (value === ON_DECK_OPTION ? onPlaceOnDeckChange(true) : pickHook(value))}
+          disabled={readOnly}
           aria-label={t('planogram.designer.library.currentHook')}
           placeholder={t('planogram.designer.library.noHooks')}
-          options={hooks.map((hook) => ({ value: hook.guid, label: t('planogram.designer.hookOption', { name: hook.name, arm: formatNumber(hook.armLengthMm) }) }))}
+          options={[
+            ...hooks.map((hook) => ({ value: hook.guid, label: t('planogram.designer.hookOption', { name: hook.name, arm: formatNumber(hook.armLengthMm) }) })),
+            // 不挂的商品：摆到层板 / 底板上
+            { value: ON_DECK_OPTION, label: t('planogram.designer.library.onDeck') },
+          ]}
         />
       </div>
     </div>
@@ -548,7 +563,7 @@ export default function ProductLibraryPanel(props: ProductLibraryPanelProps) {
       <div className="planogram-designer-library-list" role="radiogroup" aria-label={t('planogram.designer.library.currentHook')}>
         {hooks.length === 0 ? <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t('planogram.spec.hookTable.empty')} /> : null}
         {hooks.map((hook) => {
-          const selected = hook.guid === currentHookGuid
+          const selected = !placeOnDeck && hook.guid === currentHookGuid
           return (
             <button
               key={hook.guid}
@@ -557,7 +572,7 @@ export default function ProductLibraryPanel(props: ProductLibraryPanelProps) {
               aria-checked={selected}
               disabled={readOnly}
               className={`planogram-designer-hook-card${selected ? ' is-selected' : ''}`}
-              onClick={() => onCurrentHookChange(hook.guid)}
+              onClick={() => pickHook(hook.guid)}
             >
               <span className="planogram-designer-hook-name">{hook.name}</span>
               <span className="planogram-designer-card-meta planogram-mono">{hook.code}</span>

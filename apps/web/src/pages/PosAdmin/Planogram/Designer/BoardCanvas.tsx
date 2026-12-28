@@ -19,9 +19,19 @@ import PackageImage from '../displayImage/PackageImage'
 import type { DisplayImages } from '../displayImage/useDisplayImages'
 import { boardSize } from '../engine/holeGrid'
 import {
+  BASE_DECK_ROW,
   bayBoardOriginX,
+  buildPlaced,
+  compareDeckOrder,
+  computeDeckPlacement,
   computePlacement,
+  isDeckItem,
+  isDeckPlaced,
+  lookupRecord,
+  resolveDeckFacingQty,
+  resolveDeckSurfaces,
   resolvePerHookQty,
+  type DeckSurface,
   type LayoutContext,
   type LayoutHook,
   type LayoutSpec,
@@ -33,15 +43,21 @@ import {
   buildDropHint,
   clampInt,
   clampZoom,
+  deckRowItems,
   edgeScrollSpeed,
   estimateTextWidth,
+  isDeckHint,
   itemFootLabel,
   itemFootLabelPrint,
   MAX_ZOOM,
+  planDeckMove,
   primaryConflict,
   productColor,
+  sameDeckRef,
   wrapLabel,
   zoomByWheel,
+  type DeckMovePlan,
+  type DeckRef,
   type DesignerItem,
   type DropHint,
   type ItemBox,
@@ -62,10 +78,11 @@ import { TAG_TONE_COLORS, type TagDisplay, type TagTone } from './tagDisplay'
 import type { DisplayConflict } from './useDesignerLayout'
 
 /**
- * 设计器画布（纯 SVG，按毫米等比绘制）：节 / 立柱 / 底板 / 孔阵 / 标尺 / 挂钩两孔点 / 价签 / 商品包装 / 冲突红框与徽标 / 选中手柄与浮动工具条。
+ * 设计器画布（纯 SVG，按毫米等比绘制）：节 / 立柱 / 底板 / 层板 / 孔阵 / 标尺 / 挂钩两孔点 / 价签 / 商品包装 / 冲突红框与徽标 / 选中手柄与浮动工具条。
  * 几何一律来自 engine/geometry.ts（与后端校验器同一套公式）；渲染方式借鉴设计稿 docs/design/planogram-20261104/plano.js：
  * 1 mm = zoom/100 px，价签顶 = 孔心 + 钩高 − 价签底边高于挂货臂 − 价签高。
  * 画布内拖动已放商品用 pointer capture（同 PricingStrategies/IntervalEditor 的写法）；从左栏拖入由外层 dnd-kit 驱动，经 externalHint 显示幽灵。
+ * 层板横着占满一节，只能上下拖（换到另一行孔）；摆在层板 / 底板上的商品不吸附孔位，从左到右挨着排，位置由引擎 buildPlaced 给出。
  * 缩放数值由外层保存（见 canvasHooks 的 useCanvasZoom），「缩放以后看哪里」由画布负责：适应、指针中心缩放、拖动平移都在这里算滚动位置。
  */
 
@@ -247,13 +264,21 @@ export interface CanvasHintText {
   line2?: string
 }
 
+/** 层板拖到目标行的结果里能提交的那一种（移过去以后没有多出冲突）。 */
+export type DeckMoveCommit = Extract<DeckMovePlan, { kind: 'move' }>
+/** 层板放不了的原因：那一行已经有层板（occupied）；会压到商品或别的层板（blocked）。 */
+export type DeckMoveBlock = 'occupied' | 'blocked'
+
 export interface BoardCanvasLabels {
   group: string
   bayTitle: (bay: number, widthMm: number) => string
   base: string
   specChanged: string
   float: { aria: string; copyRight: string; distribute: string; remove: string }
-  itemTitle: (args: { name: string; code: string; qty: number; bay: number; col: number; row: number; conflicts: string[]; specChanged: boolean }) => string
+  /** onDeck = 摆在层板 / 底板上的商品：col 是这一层左起第几个，row 是层板所在的行（0 = 底板）。 */
+  itemTitle: (args: { name: string; code: string; qty: number; bay: number; col: number; row: number; conflicts: string[]; specChanged: boolean; onDeck: boolean }) => string
+  /** 层板的悬浮提示 / 读屏名称；count = 上面摆了几个商品。 */
+  deckTitle: (args: { bay: number; row: number; thicknessMm: number; count: number }) => string
 }
 
 export interface BoardCanvasHandle {
@@ -269,6 +294,8 @@ export interface BoardCanvasHandle {
   /** 拖动时指针停在画布边缘：往那边滚一小步（每帧调一次），返回有没有真的滚动。 */
   edgeScroll: (clientX: number, clientY: number) => boolean
   scrollToItem: (guid: string) => void
+  /** 刚加的、刚用键盘或右栏移走的层板不在画面里时滚过去。 */
+  scrollToDeck: (deck: DeckRef) => void
 }
 
 /** 鼠标停在（触屏是点了）哪件商品上，以及它的包装在屏幕上的位置。 */
@@ -310,6 +337,8 @@ interface BoardCanvasProps {
   specs: Readonly<Record<string, ProductSpecListItemDto>>
   conflictsByGuid: ReadonlyMap<string, DisplayConflict[]>
   selectedGuid: string | null
+  /** 选中的层板（和 selectedGuid 互斥）。 */
+  selectedDeck?: DeckRef | null
   zoom: number
   showHoles: boolean
   showRulers: boolean
@@ -338,7 +367,15 @@ interface BoardCanvasProps {
   /** 各商品的价签要改的地方（销量代替价格、下架 / 断货底色），按商品编码取；不传 = 都照常显示零售价、白底。 */
   tagDisplays?: ReadonlyMap<string, TagDisplay>
   describeHint: (hint: DropHint, plan: ArrangePlan) => CanvasHintText
+  /** 拖动层板时说明气泡里的字；不传就只画虚影。 */
+  describeDeckMove?: (to: DeckRef, state: 'ok' | DeckMoveBlock) => CanvasHintText
   onSelect: (guid: string | null) => void
+  /** 点了一块层板；不传 = 层板不能选中、不能拖（历史版本预览、全屏看图）。 */
+  onSelectDeck?: (deck: DeckRef) => void
+  /** 上下拖动层板，松手在能放的一行（to）：外层一次提交层板清单和跟着走的商品（一个撤销快照），并把选中项换成新位置。 */
+  onMoveDeck?: (from: DeckRef, to: DeckRef, plan: DeckMoveCommit) => void
+  /** 层板拖到放不了的一行就松手：外层提示原因，什么都不改。 */
+  onRejectDeckMove?: (reason: DeckMoveBlock, to: DeckRef) => void
   onMoveItem: (guid: string, slot: Slot) => void
   /** 松手时落点不可放（严格吸附模式）：外层提示原因，条目回到原位。 */
   onRejectMove: (hint: DropHint) => void
@@ -376,6 +413,22 @@ const FALLBACK_HOOK: LayoutHook = {
   holeSpanX: 2,
   holeSpanY: 1,
 }
+/** 层板商品不用挂钩：不画孔点、吊孔和价签臂。 */
+const NO_HOOK: LayoutHook = { ...FALLBACK_HOOK, dropMm: 0, holeSpanX: 0 }
+/** 层板商品的价签贴在托着它的那块板的前沿：最大 52 × 26 mm，不比包装宽（相邻的不会叠在一起）、不比板厚。 */
+const DECK_TAG_MAX_WIDTH_MM = 52
+const DECK_TAG_MAX_HEIGHT_MM = 26
+/** 价签离板的上沿留一点边（板薄到留不下时上下居中）。 */
+const DECK_TAG_INSET_MM = 2
+/** 板太薄、价签矮到这个像素数以下就只画底色，不印字。 */
+const DECK_TAG_MIN_TEXT_PX = 6
+
+/** 价签在板面坐标里的位置（mm）；横向以包装中线（挂钩商品是挂钩中线）为中心。 */
+export interface ItemTag {
+  widthMm: number
+  heightMm: number
+  topMm: number
+}
 
 export interface ItemView {
   item: DesignerItem
@@ -401,6 +454,10 @@ export interface ItemView {
   primaryText: string
   conflictTexts: string[]
   fill: string
+  /** 摆在层板 / 底板上的商品：不用挂钩，没有孔点、吊孔和价签臂。 */
+  onDeck: boolean
+  /** 价签：挂钩商品是价签臂上的那张，层板商品贴在托着它的那块板的前沿；没有就是 null。 */
+  tag: ItemTag | null
 }
 
 function displayName(info: ProductSpecListItemDto | undefined, code: string, language: string): string {
@@ -419,6 +476,63 @@ export interface BuildItemViewsArgs {
   nameOf: (info: ProductSpecListItemDto | undefined, code: string) => PrintName
 }
 
+/** 层板商品在画布上的位置，以及托着它的那块板的前沿（上沿 = 支撑面，下沿 = 板的下表面；画价签用）。 */
+interface DeckSlot {
+  geometry: PlacementGeometry
+  edgeTop: number
+  edgeBottom: number
+}
+
+/**
+ * 层板商品画在哪：参数齐全、所在行有层板（或在底板上）的，直接用引擎排好的位置（与校验、落点提示同一份）；
+ * 缺参数、或所在行没有层板的，引擎不给位置：接在这一层已排好的商品右边，按占位尺寸依次排开，让它仍然看得见、点得到。
+ */
+function deckSlotsOf(ctx: LayoutContext, items: readonly DesignerItem[]): Map<string, DeckSlot> {
+  const slots = new Map<string, DeckSlot>()
+  if (!items.some(isDeckItem)) return slots
+  const { shelf } = ctx
+  const surfaces = resolveDeckSurfaces(shelf, ctx.decks)
+  const boardBottom = boardSize(shelf).heightMm
+  const edgeOf = (item: { bayIndex: number; holeRow: number }): { top: number; bottom: number } => {
+    if (item.holeRow === BASE_DECK_ROW) return { top: boardBottom, bottom: boardBottom + shelf.baseTopHeightMm }
+    const deck = surfaces.get(item.bayIndex)?.find((surface) => surface.holeRow === item.holeRow)
+    if (deck) return { top: deck.top, bottom: deck.bottom }
+    // 这一行没有层板（DECK_MISSING）：按这一行孔的高度画；行号不在孔阵里的画到底板上
+    const top = item.holeRow >= 1 && item.holeRow <= shelf.holeRows ? shelf.firstHoleTopMm + (item.holeRow - 1) * shelf.holePitchYMm : boardBottom
+    return { top, bottom: top }
+  }
+  const rowKey = (item: { bayIndex: number; holeRow: number }) => `${item.bayIndex}:${item.holeRow}`
+  // 每一层已经排到哪了（最右一件的右边缘）
+  const cursors = new Map<string, number>()
+  for (const entry of buildPlaced(ctx, items)) {
+    if (!isDeckPlaced(entry) || !entry.geometry) continue
+    const edge = edgeOf(entry.item)
+    const key = rowKey(entry.item)
+    slots.set(entry.item.guid, { geometry: entry.geometry, edgeTop: edge.top, edgeBottom: edge.bottom })
+    cursors.set(key, Math.max(cursors.get(key) ?? 0, entry.geometry.right))
+  }
+  const rest = items
+    .map((item, index) => ({ item, index }))
+    .filter((entry) => isDeckItem(entry.item) && !slots.has(entry.item.guid))
+    .sort((a, b) => a.item.bayIndex - b.item.bayIndex || a.item.holeRow - b.item.holeRow || compareDeckOrder(a, b))
+  for (const { item } of rest) {
+    const edge = edgeOf(item)
+    const key = rowKey(item)
+    const geometry = computeDeckPlacement(lookupRecord(ctx.specs, item.productCode) ?? FALLBACK_SPEC, (cursors.get(key) ?? 0) + ctx.gaps.gapXMm, edge.top)
+    slots.set(item.guid, { geometry, edgeTop: edge.top, edgeBottom: edge.bottom })
+    cursors.set(key, geometry.right)
+  }
+  return slots
+}
+
+/** 层板商品的价签：贴在托着它的那块板的前沿上，离上沿留一点边。没有板托着（DECK_MISSING）时不画。 */
+function deckTagOf(spec: Pick<LayoutSpec, 'widthMm'>, slot: DeckSlot): ItemTag | null {
+  const edge = slot.edgeBottom - slot.edgeTop
+  if (edge <= 0) return null
+  const heightMm = Math.min(edge, DECK_TAG_MAX_HEIGHT_MM)
+  return { widthMm: Math.min(spec.widthMm, DECK_TAG_MAX_WIDTH_MM), heightMm, topMm: slot.edgeTop + Math.min(DECK_TAG_INSET_MM, (edge - heightMm) / 2) }
+}
+
 /**
  * 条目视图模型：几何（computePlacement，与后端校验器同一套公式）+ 显示名 / 冲突 / 填充色。
  * 设计器画布与 PDF 打印共用这一个函数，所以两边的占位几何、冲突标记完全一致，不存在第二份几何。
@@ -426,15 +540,24 @@ export interface BuildItemViewsArgs {
 export function buildItemViews({ ctx, items, specs, conflictsByGuid, conflictText, nameOf }: BuildItemViewsArgs): ItemView[] {
   if (!ctx) return []
   const result: ItemView[] = []
+  // 层板商品的位置取决于同一层的其它商品，不能一件一件单独算：整份明细先排一次
+  const deckSlots = deckSlotsOf(ctx, items)
   for (const item of items) {
     if (item.bayIndex < 1 || item.bayIndex > ctx.bayCount) continue
     const info = specs[item.productCode]
     const spec = ctx.specs[item.productCode]
-    const hook = ctx.hooks[item.hookModelGuid]
-    const missing = !spec || !hook
+    const deckSlot = deckSlots.get(item.guid)
+    const onDeck = deckSlot !== undefined
+    const hook = onDeck ? undefined : ctx.hooks[item.hookModelGuid]
+    const missing = !spec || (!onDeck && !hook)
     const usedSpec = spec ?? FALLBACK_SPEC
-    const usedHook = hook ?? FALLBACK_HOOK
-    const geometry = computePlacement(ctx.shelf, usedHook, usedSpec, item.holeCol, item.holeRow)
+    const usedHook = onDeck ? NO_HOOK : hook ?? FALLBACK_HOOK
+    const geometry = deckSlot ? deckSlot.geometry : computePlacement(ctx.shelf, usedHook, usedSpec, item.holeCol, item.holeRow)
+    const tag: ItemTag | null = deckSlot
+      ? deckTagOf(usedSpec, deckSlot)
+      : usedHook.hasPriceTagArm && geometry.tagTop !== null
+        ? { widthMm: usedHook.tagWidthMm, heightMm: usedHook.tagHeightMm, topMm: geometry.tagTop }
+        : null
     const conflicts = conflictsByGuid.get(item.guid) ?? []
     const errors = conflicts.filter((entry) => entry.severity === 'error')
     const primary = primaryConflict(conflicts)
@@ -452,7 +575,8 @@ export function buildItemViews({ ctx, items, specs, conflictsByGuid, conflictTex
       secondaryName: name.secondary,
       code: info?.itemNumber || item.productCode,
       price: info?.retailPrice ?? 0,
-      qty: spec && hook ? resolvePerHookQty(item, hook, spec) : 0,
+      // 件数：挂钩商品是每钩挂数，层板商品是每面位件数
+      qty: onDeck ? (spec ? resolveDeckFacingQty(item) : 0) : spec && hook ? resolvePerHookQty(item, hook, spec) : 0,
       missing,
       conflicts,
       hasError: errors.length > 0,
@@ -460,6 +584,8 @@ export function buildItemViews({ ctx, items, specs, conflictsByGuid, conflictTex
       primaryText: primary ? conflictText(primary) : '',
       conflictTexts: conflicts.map((entry) => conflictText(entry)),
       fill: missing ? '#f5f5f5' : productColor(item.productCode),
+      onDeck,
+      tag,
     })
   }
   return result
@@ -520,7 +646,7 @@ const ItemShape = memo(function ItemShape({ view, selected, dragging, m, showTag
   const S = m.scale
   // 超过 100% 时字号和孔点的上限跟着放大，否则放得越大字显得越小；100% 以内和打印保持原来的画法
   const grow = print ? 1 : Math.max(1, S)
-  const { geometry: g, hook } = view
+  const { geometry: g, tag } = view
   const boardLeftPx = m.ox + view.boardOriginMm * S
   const cx = boardLeftPx + g.centerX * S
   const w = view.specWidthMm * S
@@ -571,10 +697,11 @@ const ItemShape = memo(function ItemShape({ view, selected, dragging, m, showTag
   const hangW = Math.max(4, 15 * S)
   const hangH = Math.max(1.8, 5.5 * S)
 
-  const tagVisible = (print ? true : showTags) && hook.hasPriceTagArm && g.tagTop !== null && !view.missing
-  const tagW = hook.tagWidthMm * S
-  const tagH = hook.tagHeightMm * S
-  const tagY = m.oy + (g.tagTop ?? 0) * S
+  // 价签在哪由条目视图算好：挂钩商品在价签臂上，层板商品贴在托着它的那块板的前沿
+  const tagVisible = (print ? true : showTags) && tag !== null && !view.missing
+  const tagW = (tag?.widthMm ?? 0) * S
+  const tagH = (tag?.heightMm ?? 0) * S
+  const tagY = m.oy + (tag?.topMm ?? 0) * S
   const tagFont = print ? Math.min(11, Math.max(6.5, tagH * 0.62)) : Math.min(12 * grow, Math.max(5.5, tagH * 0.62))
 
   const badgeX = x + w
@@ -592,6 +719,7 @@ const ItemShape = memo(function ItemShape({ view, selected, dragging, m, showTag
         row: view.item.holeRow,
         conflicts: view.conflictTexts,
         specChanged: view.item.specChanged,
+        onDeck: view.onDeck,
       })
   const title = baseTitle && tagNote ? `${baseTitle} | ${tagNote}` : baseTitle
   const tagColor = tagTone ? TAG_TONE_COLORS[tagTone] : null
@@ -612,7 +740,7 @@ const ItemShape = memo(function ItemShape({ view, selected, dragging, m, showTag
   const body = (
     <>
       {print || plain ? null : <title>{title}</title>}
-      {/* 挂钩两孔点（双钩两个，单钩一个） */}
+      {/* 挂钩两孔点（双钩两个，单钩一个；摆在层板上的商品没有） */}
       {Array.from({ length: view.holeSpanX }, (_, k) => (
         <circle key={k} cx={boardLeftPx + (g.holeX + k * view.holePitchXMm) * S} cy={m.oy + g.holeY * S} r={holeRadius} fill="#595959" />
       ))}
@@ -646,8 +774,8 @@ const ItemShape = memo(function ItemShape({ view, selected, dragging, m, showTag
       ) : null}
       {showError ? <rect x={x - 1} y={y - 1} width={w + 2} height={h + 2} fill={COLOR_ERROR} opacity={0.12} pointerEvents="none" /> : null}
       {bare && outlined ? <rect x={x} y={y} width={w} height={h} rx={1.5} fill="none" stroke={stroke} strokeWidth={strokeWidth} pointerEvents="none" /> : null}
-      {/* 吊孔：裁剪图上本来就看得到，不再画 */}
-      {crop ? null : <rect x={cx - hangW / 2} y={y + 1.5} width={hangW} height={hangH} rx={1} fill="#fff" stroke="#999" strokeWidth={0.6} pointerEvents="none" />}
+      {/* 吊孔：裁剪图上本来就看得到，不再画；摆在层板上的商品不挂，也不画 */}
+      {crop || view.onDeck ? null : <rect x={cx - hangW / 2} y={y + 1.5} width={hangW} height={hangH} rx={1} fill="#fff" stroke="#999" strokeWidth={0.6} pointerEvents="none" />}
       {hasImage && allLineCount > 0 ? (
         <rect x={x + 1} y={firstLineY - fs - 1} width={Math.max(0, w - 2)} height={labelBackdropH} fill="#fff" opacity={0.78} />
       ) : null}
@@ -687,11 +815,11 @@ const ItemShape = memo(function ItemShape({ view, selected, dragging, m, showTag
           {footText}
         </text>
       ) : null}
-      {/* 价签：挂钩的固定部件，压在商品顶边上（价签顶 = 孔心 + 钩高 − 价签底边高于挂货臂 − 价签高） */}
+      {/* 价签：挂钩的固定部件，压在商品顶边上（价签顶 = 孔心 + 钩高 − 价签底边高于挂货臂 − 价签高）；层板商品的贴在层板前沿 */}
       {tagVisible ? (
         <g pointerEvents="none">
           <rect x={cx - tagW / 2} y={tagY} width={tagW} height={tagH} rx={1} fill={tagColor?.fill ?? '#fff'} stroke={tagColor?.stroke ?? '#8c8c8c'} strokeWidth={0.7} />
-          {tagW >= 18 && (!print || print.showPrice) ? (
+          {tagW >= 18 && (!view.onDeck || tagH >= DECK_TAG_MIN_TEXT_PX) && (!print || print.showPrice) ? (
             // 画布上价格在价签里上下居中（数字高约 0.72 倍字号），下面还要印货号时让出一行；打印保持原来的基线
             <text
               x={cx}
@@ -931,8 +1059,161 @@ const ShelfLayer = memo(function ShelfLayer({ shelf, bayCount, bayFrom = 1, bayT
 })
 
 // ---------------------------------------------------------------------------
+// 层板
+// ---------------------------------------------------------------------------
+
+const COLOR_DECK = '#e0e0e0'
+const COLOR_DECK_STROKE = '#a6a6a6'
+/** 层板薄的时候不好点：可点区域至少这么高（px）。 */
+const DECK_MIN_HIT_PX = 8
+
+const deckKeyOf = (deck: { bayIndex: number; holeRow: number }): string => `${deck.bayIndex}:${deck.holeRow}`
+
+/** 一块层板的上下表面（板面坐标）；不是有效层板（行号不在孔阵里、同节同行重复）时返回 null。 */
+function deckSurfaceOf(ctx: LayoutContext, deck: DeckRef): DeckSurface | null {
+  return resolveDeckSurfaces(ctx.shelf, ctx.decks).get(deck.bayIndex)?.find((surface) => surface.holeRow === deck.holeRow) ?? null
+}
+
+/** 层板上表面在 topMm（板面坐标）时对齐第几行孔；行号夹在孔阵里。 */
+function deckRowAt(shelf: LayoutContext['shelf'], topMm: number, fallbackRow: number): number {
+  if (!(shelf.holePitchYMm > 0) || shelf.holeRows < 1) return fallbackRow
+  return clampInt(Math.round((topMm - shelf.firstHoleTopMm) / shelf.holePitchYMm) + 1, 1, shelf.holeRows)
+}
+
+interface DeckLayerProps {
+  ctx: LayoutContext
+  /** 和条目用同一份换算（打印时已经左移到本页第一节的起点）。 */
+  m: CanvasMetrics
+  /** 只画 bayFrom..bayTo 这几节（PDF 一页画几节）；缺省 = 全部。 */
+  bayFrom?: number
+  bayTo?: number
+  /** 各层板上摆了几个商品（键 = 节:行），写进悬浮提示。 */
+  counts?: ReadonlyMap<string, number>
+  selected?: DeckRef | null
+  /** 正在拖的那一块：原位置淡化。 */
+  dragging?: DeckRef | null
+  /** 悬浮提示 / 读屏名称；不传就不带（打印、看图模式）。 */
+  title?: BoardCanvasLabels['deckTitle']
+  /** 不传 = 静态图形：不能选中、不能拖（只读、打印）。 */
+  onPointerDown?: (deck: DeckRef, event: ReactPointerEvent<SVGGElement>) => void
+  print?: boolean
+}
+
+/** 方案里的层板：横着占满一节的板面，上表面对齐所在行的孔，向下画出厚度。画在商品下面一层。 */
+const DeckLayer = memo(function DeckLayer({ ctx, m, bayFrom = 1, bayTo, counts, selected = null, dragging = null, title, onPointerDown, print = false }: DeckLayerProps) {
+  const surfaces = useMemo(() => resolveDeckSurfaces(ctx.shelf, ctx.decks), [ctx.decks, ctx.shelf])
+  if (surfaces.size === 0) return null
+  const S = m.scale
+  const width = boardSize(ctx.shelf).widthMm * S
+  const lastBay = Math.min(ctx.bayCount, bayTo ?? ctx.bayCount)
+  const bays = Array.from({ length: Math.max(0, lastBay - bayFrom + 1) }, (_, i) => bayFrom + i)
+  return (
+    <g>
+      {bays.flatMap((bay) =>
+        (surfaces.get(bay) ?? []).map((surface) => {
+          const deck: DeckRef = { bayIndex: bay, holeRow: surface.holeRow }
+          const key = deckKeyOf(deck)
+          const x = m.ox + bayBoardOriginX(ctx.shelf, bay) * S
+          const y = m.oy + surface.top * S
+          const height = Math.max(2, (surface.bottom - surface.top) * S)
+          const isSelected = sameDeckRef(selected, deck)
+          const board = (
+            <rect
+              x={x}
+              y={y}
+              width={width}
+              height={height}
+              fill={COLOR_DECK}
+              stroke={isSelected ? COLOR_SELECTED : print ? COLOR_PRINT_STROKE : COLOR_DECK_STROKE}
+              strokeWidth={isSelected ? 2 : print ? 0.9 : 1}
+            />
+          )
+          const label = title ? title({ bay, row: surface.holeRow, thicknessMm: surface.bottom - surface.top, count: counts?.get(key) ?? 0 }) : ''
+          if (!onPointerDown) {
+            return (
+              <g key={key}>
+                {label ? <title>{label}</title> : null}
+                {board}
+              </g>
+            )
+          }
+          const pad = Math.max(0, (DECK_MIN_HIT_PX - height) / 2)
+          return (
+            <g
+              key={key}
+              data-deck-key={key}
+              role="button"
+              aria-label={label}
+              aria-pressed={isSelected}
+              className="planogram-designer-deck"
+              opacity={sameDeckRef(dragging, deck) ? 0.4 : 1}
+              onPointerDown={(event) => onPointerDown(deck, event)}
+            >
+              {label ? <title>{label}</title> : null}
+              {pad > 0 ? <rect x={x} y={y - pad} width={width} height={height + pad * 2} fill="transparent" /> : null}
+              {board}
+            </g>
+          )
+        }),
+      )}
+    </g>
+  )
+})
+
+// ---------------------------------------------------------------------------
 // 拖拽幽灵（落点提示）
 // ---------------------------------------------------------------------------
+
+const HINT_FONT = 9
+
+function hintBubbleSize(text: CanvasHintText): { width: number; height: number } {
+  const w1 = estimateTextWidth(text.line1, HINT_FONT)
+  const w2 = text.line2 ? estimateTextWidth(text.line2, HINT_FONT - 0.5) : 0
+  return { width: Math.max(w1, w2) + 18, height: text.line2 ? 32 : 20 }
+}
+
+/** 落点说明气泡：第一行是结论（绿 / 红），第二行是补充。 */
+function HintBubble({ text, x, y, width, height }: { text: CanvasHintText; x: number; y: number; width: number; height: number }) {
+  return (
+    <g transform={`translate(${x}, ${y})`}>
+      <rect width={width} height={height} rx={5} fill="#1f1f1f" opacity={0.92} />
+      <text x={9} y={13} fontSize={HINT_FONT} fontWeight={600} fill={text.ok ? '#73d13d' : '#ff7875'}>{text.line1}</text>
+      {text.line2 ? <text x={9} y={26} fontSize={HINT_FONT - 0.5} fill="rgba(255,255,255,.78)">{text.line2}</text> : null}
+    </g>
+  )
+}
+
+interface DeckGhostLayerProps {
+  to: DeckRef
+  thicknessMm: number
+  ok: boolean
+  text: CanvasHintText | null
+  /** 指针的横向位置（货架整体坐标）：说明气泡跟着它放。 */
+  xMm: number
+  ctx: LayoutContext
+  m: CanvasMetrics
+  showRulers: boolean
+  canvasWidth: number
+}
+
+/** 拖动层板时的虚影：目标行上一条虚线层板（能放绿色、不能放红色）+ 说明气泡。 */
+function DeckGhostLayer({ to, thicknessMm, ok, text, xMm, ctx, m, showRulers, canvasWidth }: DeckGhostLayerProps) {
+  const S = m.scale
+  const { shelf } = ctx
+  const x = m.ox + bayBoardOriginX(shelf, to.bayIndex) * S
+  const y = m.oy + (shelf.firstHoleTopMm + (to.holeRow - 1) * shelf.holePitchYMm) * S
+  const stroke = ok ? COLOR_OK : COLOR_ERROR
+  const bubble = text ? hintBubbleSize(text) : null
+  return (
+    <g pointerEvents="none" aria-hidden="true">
+      <rect x={x} y={y} width={boardSize(shelf).widthMm * S} height={Math.max(3, thicknessMm * S)} fill={ok ? '#f6ffed' : '#fff1f0'} stroke={stroke} strokeWidth={1.5} strokeDasharray="4 3" opacity={0.92} />
+      {showRulers ? <rect x={m.ox - 16} y={y - 4} width={8} height={8} rx={2} fill={stroke} opacity={0.7} /> : null}
+      {text && bubble ? (
+        <HintBubble text={text} x={Math.max(2, Math.min(m.ox + xMm * S + 12, canvasWidth - bubble.width - 2))} y={Math.max(2, y - bubble.height - 6)} width={bubble.width} height={bubble.height} />
+      ) : null}
+    </g>
+  )
+}
 
 interface HintLayerProps {
   hint: DropHint
@@ -949,9 +1230,11 @@ function HintLayer({ hint, text, ctx, m, showRulers, fill, canvasWidth }: HintLa
   const g = hint.geometry
   if (!g) return null
   const S = m.scale
-  const hookModel = ctx.hooks[hint.hookModelGuid]
+  // 落在层板 / 底板上的不用挂钩：不画孔圈和价签臂，标尺上标的是包装的左右范围和所在的那一层
+  const onDeck = isDeckHint(hint)
+  const hookModel = onDeck ? null : ctx.hooks[hint.hookModelGuid]
   const spec = ctx.specs[hint.productCode]
-  if (!hookModel || !spec) return null
+  if (!spec || (!onDeck && !hookModel)) return null
   // 颜色跟着提示文字的结论走：对调 / 插入时虚影仍是绿色（松手有效），放不下时是红色
   const stroke = text.ok ? COLOR_OK : COLOR_ERROR
   const boardLeftPx = m.ox + bayBoardOriginX(ctx.shelf, hint.bayIndex) * S
@@ -963,36 +1246,30 @@ function HintLayer({ hint, text, ctx, m, showRulers, fill, canvasWidth }: HintLa
   const holeY = m.oy + g.holeY * S
   const pitchPx = ctx.shelf.holePitchXMm * S
 
-  const fs = 9
-  const w1 = estimateTextWidth(text.line1, fs)
-  const w2 = text.line2 ? estimateTextWidth(text.line2, fs - 0.5) : 0
-  const bubbleW = Math.max(w1, w2) + 18
-  const bubbleH = text.line2 ? 32 : 20
-  const bubbleRight = x + w + 10 + bubbleW <= canvasWidth
-  const bubbleX = bubbleRight ? x + w + 10 : Math.max(2, x - 10 - bubbleW)
+  const bubble = hintBubbleSize(text)
+  const bubbleRight = x + w + 10 + bubble.width <= canvasWidth
+  const bubbleX = bubbleRight ? x + w + 10 : Math.max(2, x - 10 - bubble.width)
   const bubbleY = Math.max(2, y + 8)
 
   return (
     <g pointerEvents="none" aria-hidden="true">
-      {Array.from({ length: hookModel.holeSpanX }, (_, k) => (
+      {hookModel ? Array.from({ length: hookModel.holeSpanX }, (_, k) => (
         <circle key={k} cx={boardLeftPx + (g.holeX + k * ctx.shelf.holePitchXMm) * S} cy={holeY} r={4} fill="none" stroke={stroke} strokeWidth={1.5} />
-      ))}
+      )) : null}
       <rect x={x} y={y} width={w} height={h} rx={1.5} fill={text.ok ? '#f6ffed' : '#fff1f0'} stroke={stroke} strokeWidth={1.5} strokeDasharray="4 3" opacity={0.92} />
       <rect x={x + 2} y={y + 2} width={Math.max(0, w - 4)} height={Math.max(0, h - 4)} rx={1} fill={fill} opacity={0.35} />
-      {hookModel.hasPriceTagArm && g.tagTop !== null ? (
+      {hookModel && hookModel.hasPriceTagArm && g.tagTop !== null ? (
         <rect x={cx - (hookModel.tagWidthMm * S) / 2} y={m.oy + g.tagTop * S} width={hookModel.tagWidthMm * S} height={hookModel.tagHeightMm * S} fill="#fff" stroke={stroke} strokeWidth={0.8} strokeDasharray="2 2" />
       ) : null}
       {showRulers ? (
         <g opacity={0.7}>
-          <rect x={boardLeftPx + (g.holeX - ctx.shelf.holePitchXMm / 2) * S} y={m.oy - 22} width={pitchPx * hookModel.holeSpanX} height={8} rx={2} fill={stroke} />
+          {hookModel
+            ? <rect x={boardLeftPx + (g.holeX - ctx.shelf.holePitchXMm / 2) * S} y={m.oy - 22} width={pitchPx * hookModel.holeSpanX} height={8} rx={2} fill={stroke} />
+            : <rect x={x} y={m.oy - 22} width={w} height={8} rx={2} fill={stroke} />}
           <rect x={m.ox - 16} y={holeY - 4} width={8} height={8} rx={2} fill={stroke} />
         </g>
       ) : null}
-      <g transform={`translate(${bubbleX}, ${bubbleY})`}>
-        <rect width={bubbleW} height={bubbleH} rx={5} fill="#1f1f1f" opacity={0.92} />
-        <text x={9} y={13} fontSize={fs} fontWeight={600} fill={text.ok ? '#73d13d' : '#ff7875'}>{text.line1}</text>
-        {text.line2 ? <text x={9} y={26} fontSize={fs - 0.5} fill="rgba(255,255,255,.78)">{text.line2}</text> : null}
-      </g>
+      <HintBubble text={text} x={bubbleX} y={bubbleY} width={bubble.width} height={bubble.height} />
     </g>
   )
 }
@@ -1053,6 +1330,35 @@ interface DragState {
   lastKey: string | null
 }
 
+/** 上下拖动一块层板。 */
+interface DeckDragState {
+  deck: DeckRef
+  pointerId: number
+  startClientX: number
+  startClientY: number
+  clientX: number
+  clientY: number
+  /** 抓取点相对层板上表面的偏移（mm）：抓在板的中间也不会一动就跳半行。 */
+  grabDyMm: number
+  moved: boolean
+  /** 上一次算预览时的目标行：行没变就不重算。 */
+  lastRow: number | null
+}
+
+/** 拖动层板时的预览：要移到哪一行、能不能放；same = 还在原来那一行。 */
+interface DeckDragPreview {
+  to: DeckRef
+  /** 算这次预览时指针的横向位置（货架整体坐标）。 */
+  xMm: number
+  state: 'same' | 'ok' | DeckMoveBlock
+}
+
+function deckMoveState(plan: DeckMovePlan): DeckDragPreview['state'] {
+  if (plan.kind === 'noop') return 'same'
+  if (plan.kind === 'occupied') return 'occupied'
+  return plan.ok ? 'ok' : 'blocked'
+}
+
 /** 平移：拖空白板面、按住空格拖；只读画面里拖哪儿都行。 */
 interface PanState {
   pointerId: number
@@ -1082,8 +1388,8 @@ const itemGuidOf = (element: Element | null): string | null => element?.getAttri
 
 const BoardCanvas = forwardRef<BoardCanvasHandle, BoardCanvasProps>(function BoardCanvas(props, ref) {
   const {
-    ctx, items, placed, specs, conflictsByGuid, selectedGuid, zoom, showHoles, showRulers, showTags, readOnly, language, labels, conflictText,
-    externalHint, externalPlan, previewBoxes, showImages = false, displayImages, showCodes = true, realistic = false, plain = false, tagDisplays, describeHint, onHoverItem, onCopyRight, onDistribute, onRemove, emptyText,
+    ctx, items, placed, specs, conflictsByGuid, selectedGuid, selectedDeck = null, zoom, showHoles, showRulers, showTags, readOnly, language, labels, conflictText,
+    externalHint, externalPlan, previewBoxes, showImages = false, displayImages, showCodes = true, realistic = false, plain = false, tagDisplays, describeHint, describeDeckMove, onHoverItem, onSelectDeck, onCopyRight, onDistribute, onRemove, emptyText,
   } = props
   const latest = useRef(props)
   latest.current = props
@@ -1091,10 +1397,14 @@ const BoardCanvas = forwardRef<BoardCanvasHandle, BoardCanvasProps>(function Boa
   const scrollRef = useRef<HTMLDivElement | null>(null)
   const svgRef = useRef<SVGSVGElement | null>(null)
   const dragRef = useRef<DragState | null>(null)
+  const deckDragRef = useRef<DeckDragState | null>(null)
   const panRef = useRef<PanState | null>(null)
   /** 画布内拖动的落点与对调 / 插入预览（两者成对更新）。 */
   const [dragPreview, setDragPreview] = useState<{ hint: DropHint; plan: ArrangePlan } | null>(null)
   const [draggingGuid, setDraggingGuid] = useState<string | null>(null)
+  /** 正在上下拖动的层板，以及它要移到哪一行、能不能放。 */
+  const [draggingDeck, setDraggingDeck] = useState<DeckRef | null>(null)
+  const [deckPreview, setDeckPreview] = useState<DeckDragPreview | null>(null)
   const [panning, setPanning] = useState(false)
   // 加载失败的商品图地址：裁剪图先换成没裁剪的图，也失败就退回色块 + 名称（换缩放档位会换地址，再试一次）
   const [failedImages, setFailedImages] = useState<ReadonlySet<string>>(() => new Set())
@@ -1257,6 +1567,26 @@ const BoardCanvas = forwardRef<BoardCanvasHandle, BoardCanvasProps>(function Boa
           scroll.scrollTo({ left: Math.max(0, left - (scroll.clientWidth - (right - left)) / 2), top: Math.max(0, top - (scroll.clientHeight - (bottom - top)) / 2) })
         })
       },
+      scrollToDeck: (deck: DeckRef) => {
+        // 等这次改动画出来再滚（同 scrollToItem）
+        window.requestAnimationFrame(() => {
+          const scroll = scrollRef.current
+          const current = latest.current
+          const m = latestMetrics.current
+          if (!scroll || !m || !current.ctx) return
+          const surface = deckSurfaceOf(current.ctx, deck)
+          if (!surface) return
+          const boardLeft = m.ox + bayBoardOriginX(current.ctx.shelf, deck.bayIndex) * m.scale
+          const boardRight = boardLeft + boardSize(current.ctx.shelf).widthMm * m.scale
+          const top = m.oy + surface.top * m.scale
+          const bottom = m.oy + surface.bottom * m.scale
+          // 层板横着占满一节：这一节有一部分看得见就不左右滚；上下要整块看得见，否则滚到视口中间
+          const left = boardRight > scroll.scrollLeft && boardLeft < scroll.scrollLeft + scroll.clientWidth ? scroll.scrollLeft : Math.max(0, boardLeft - m.ox)
+          const visible = top >= scroll.scrollTop && bottom <= scroll.scrollTop + scroll.clientHeight
+          if (visible && left === scroll.scrollLeft) return
+          scroll.scrollTo({ left, top: visible ? scroll.scrollTop : Math.max(0, (top + bottom - scroll.clientHeight) / 2) })
+        })
+      },
     }),
     [anchorAt, applyView, clientToShelfPoint, edgeScroll],
   )
@@ -1380,10 +1710,13 @@ const BoardCanvas = forwardRef<BoardCanvasHandle, BoardCanvasProps>(function Boa
   // ---- 画布内拖动已放商品（pointer capture） ----
   const finishDrag = useCallback(() => {
     dragRef.current = null
+    deckDragRef.current = null
     panRef.current = null
     edgeSince.current = 0
     setDragPreview(null)
     setDraggingGuid(null)
+    setDeckPreview(null)
+    setDraggingDeck(null)
     setPanning(false)
   }, [])
 
@@ -1418,6 +1751,54 @@ const BoardCanvas = forwardRef<BoardCanvasHandle, BoardCanvasProps>(function Boa
       moved: false,
       lastKey: null,
     }
+  }, [clientToShelfPoint])
+
+  // ---- 上下拖动层板（同样用 pointer capture；选中只改描边，不动 DOM 位置） ----
+  const handleDeckPointerDown = useCallback((deck: DeckRef, event: ReactPointerEvent<SVGGElement>) => {
+    const current = latest.current
+    // 只读、或按着空格：在层板上拖也是平移，不拦事件，交给画布的 handlePointerDown
+    if (current.readOnly || spaceRef.current || !current.onSelectDeck) return
+    event.stopPropagation()
+    current.onSelectDeck(deck)
+    scrollRef.current?.focus({ preventScroll: true })
+    if (event.button !== 0 || !current.ctx) return
+    const surface = deckSurfaceOf(current.ctx, deck)
+    const point = clientToShelfPoint(event.clientX, event.clientY)
+    if (!surface || !point) return
+    try {
+      event.currentTarget.setPointerCapture(event.pointerId)
+    } catch {
+      // 合成事件 / 指针已失效时没法捕获：放弃拖动，只保留选中
+      return
+    }
+    deckDragRef.current = {
+      deck,
+      pointerId: event.pointerId,
+      startClientX: event.clientX,
+      startClientY: event.clientY,
+      clientX: event.clientX,
+      clientY: event.clientY,
+      grabDyMm: point.yMm - surface.top,
+      moved: false,
+      lastRow: null,
+    }
+  }, [clientToShelfPoint])
+
+  /** 按最近一次指针位置重算层板要移到哪一行（指针移动、画布自动滚动后都调用）。 */
+  const previewDeckDrag = useCallback((drag: DeckDragState) => {
+    const current = latest.current
+    const point = clientToShelfPoint(drag.clientX, drag.clientY)
+    if (!current.ctx || !point) {
+      drag.lastRow = null
+      setDeckPreview(null)
+      return
+    }
+    const row = deckRowAt(current.ctx.shelf, point.yMm - drag.grabDyMm, drag.deck.holeRow)
+    if (row === drag.lastRow) return
+    drag.lastRow = row
+    // 行变了才重算：移之前、移之后各要整体校验一遍，指针每动一下都算没必要
+    const to: DeckRef = { bayIndex: drag.deck.bayIndex, holeRow: row }
+    setDeckPreview({ to, xMm: point.xMm, state: deckMoveState(planDeckMove(current.ctx, current.items, drag.deck, to)) })
   }, [clientToShelfPoint])
 
   /** 画布上的按下：没落在（可拖的）商品上时开始平移；没拖动就松手则算单击（选中 / 取消选中在松手时处理）。 */
@@ -1456,19 +1837,19 @@ const BoardCanvas = forwardRef<BoardCanvasHandle, BoardCanvasProps>(function Boa
       setDragPreview(null)
       return
     }
-    // 指针移出画布可视区域时没有提示（松手即取消）；在画布内用「指针 − 抓取偏移」吸附最近孔位
+    // 指针移出画布可视区域时没有提示（松手即取消）；在画布内用「指针 − 抓取偏移」吸附最近孔位（层板商品是落到下面最近的一层）
     const hint = buildDropHint(
       current.ctx,
       current.placed,
       { xMm: point.xMm - drag.grabDxMm, yMm: point.yMm - drag.grabDyMm },
-      { productCode: item.productCode, hookModelGuid: item.hookModelGuid, perHookQty: item.perHookQty },
+      { productCode: item.productCode, hookModelGuid: item.hookModelGuid, perHookQty: item.perHookQty, itemType: item.itemType },
       item.guid,
     )
     const key = hint ? `${hint.bayIndex}/${hint.holeCol}/${hint.holeRow}` : null
     if (key === drag.lastKey) return
     drag.lastKey = key
     // 落点变了才重算对调 / 插入（重排要逐个校验被挪动的商品，指针每动一下都算没必要）
-    setDragPreview(hint ? { hint, plan: planDragArrange({ ctx: current.ctx, items: current.items, hint, dragged: item, isNew: false }) } : null)
+    setDragPreview(hint ? { hint, plan: planDragArrange({ ctx: current.ctx, items: current.items, hint, dragged: item, isNew: false, force: current.snapMode === 'free' }) } : null)
   }, [clientToShelfPoint])
 
   const handlePointerMove = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
@@ -1485,6 +1866,19 @@ const BoardCanvas = forwardRef<BoardCanvasHandle, BoardCanvasProps>(function Boa
       event.currentTarget.scrollTop = pan.startTop - dy
       return
     }
+    const deckDrag = deckDragRef.current
+    if (deckDrag) {
+      if (deckDrag.pointerId !== event.pointerId) return
+      if (!deckDrag.moved) {
+        if (Math.hypot(event.clientX - deckDrag.startClientX, event.clientY - deckDrag.startClientY) < DRAG_THRESHOLD_PX) return
+        deckDrag.moved = true
+        setDraggingDeck(deckDrag.deck)
+      }
+      deckDrag.clientX = event.clientX
+      deckDrag.clientY = event.clientY
+      previewDeckDrag(deckDrag)
+      return
+    }
     const drag = dragRef.current
     if (!drag) {
       if (event.pointerType !== 'touch') reportHover(itemElementOf(event.target))
@@ -1499,12 +1893,14 @@ const BoardCanvas = forwardRef<BoardCanvasHandle, BoardCanvasProps>(function Boa
     drag.clientX = event.clientX
     drag.clientY = event.clientY
     previewDrag(drag)
-  }, [previewDrag, reportHover])
+  }, [previewDeckDrag, previewDrag, reportHover])
 
-  // 拖着商品停在画布边缘：每帧滚一点，落点按滚动后的画面重算
-  useFrameLoop(draggingGuid !== null, () => {
+  // 拖着商品 / 层板停在画布边缘：每帧滚一点，落点按滚动后的画面重算
+  useFrameLoop(draggingGuid !== null || draggingDeck !== null, () => {
     const drag = dragRef.current
     if (drag && edgeScroll(drag.clientX, drag.clientY)) previewDrag(drag)
+    const deckDrag = deckDragRef.current
+    if (deckDrag && edgeScroll(deckDrag.clientX, deckDrag.clientY)) previewDeckDrag(deckDrag)
   })
 
   const handlePointerUp = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
@@ -1515,6 +1911,21 @@ const BoardCanvas = forwardRef<BoardCanvasHandle, BoardCanvasProps>(function Boa
       if (pan.moved || pan.byKey) return
       latest.current.onSelect(itemGuidOf(pan.item))
       if (event.pointerType === 'touch') reportHover(pan.item)
+      return
+    }
+    const deckDrag = deckDragRef.current
+    if (deckDrag) {
+      if (deckDrag.pointerId !== event.pointerId) return
+      const current = latest.current
+      // 用抬起那一刻的指针重新算一次目标行与结果，不依赖上一次 move 的状态
+      const point = deckDrag.moved && current.ctx ? clientToShelfPoint(event.clientX, event.clientY) : null
+      const to: DeckRef | null = point && current.ctx ? { bayIndex: deckDrag.deck.bayIndex, holeRow: deckRowAt(current.ctx.shelf, point.yMm - deckDrag.grabDyMm, deckDrag.deck.holeRow) } : null
+      const move = to && current.ctx ? planDeckMove(current.ctx, current.items, deckDrag.deck, to) : null
+      finishDrag()
+      if (!to || !move || move.kind === 'noop') return
+      // 拖动时移过去会多出冲突就整次拒绝（层板回到原位）；想硬放可以用方向键或右栏改行，放下后标红
+      if (move.kind === 'move' && move.ok) current.onMoveDeck?.(deckDrag.deck, to, move)
+      else current.onRejectDeckMove?.(move.kind === 'occupied' ? 'occupied' : 'blocked', to)
       return
     }
     const drag = dragRef.current
@@ -1531,15 +1942,16 @@ const BoardCanvas = forwardRef<BoardCanvasHandle, BoardCanvasProps>(function Boa
           current.ctx,
           current.placed,
           { xMm: point.xMm - drag.grabDxMm, yMm: point.yMm - drag.grabDyMm },
-          { productCode: item.productCode, hookModelGuid: item.hookModelGuid, perHookQty: item.perHookQty },
+          { productCode: item.productCode, hookModelGuid: item.hookModelGuid, perHookQty: item.perHookQty, itemType: item.itemType },
           item.guid,
         )
-        if (hint) plan = planDragArrange({ ctx: current.ctx, items: current.items, hint, dragged: item, isNew: false })
+        // 自由吸附：层板商品放下去会出冲突也照放（之后标红），和挂钩商品的自由吸附一个意思
+        if (hint) plan = planDragArrange({ ctx: current.ctx, items: current.items, hint, dragged: item, isNew: false, force: current.snapMode === 'free' })
       }
     }
     finishDrag()
     if (!hint || !item) return
-    // 压住了别的商品：对调 / 插入（或放不下时整次拒绝）；没压住才按原来的普通移动处理
+    // 压住了别的商品：对调 / 插入（或放不下时整次拒绝）；没压住才按原来的普通移动处理。层板商品一律走插入，不会落到普通移动
     if (plan.kind === 'noop') return
     if (plan.kind === 'swap' || plan.kind === 'insert') {
       current.onArrange?.(plan, item.guid)
@@ -1556,15 +1968,15 @@ const BoardCanvas = forwardRef<BoardCanvasHandle, BoardCanvasProps>(function Boa
     else current.onRejectMove(hint)
   }, [clientToShelfPoint, finishDrag, reportHover])
 
-  // Esc 取消正在进行的拖动
+  // Esc 取消正在进行的拖动（商品或层板）
   useEffect(() => {
-    if (!draggingGuid) return undefined
+    if (!draggingGuid && !draggingDeck) return undefined
     const onKey = (event: KeyboardEvent) => {
       if (event.key === 'Escape') finishDrag()
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [draggingGuid, finishDrag])
+  }, [draggingDeck, draggingGuid, finishDrag])
 
   // Tab / Shift+Tab：在画布里依次选中条目，到头后放行默认的焦点移动
   const handleKeyDown = useCallback((event: ReactKeyboardEvent<HTMLDivElement>) => {
@@ -1579,7 +1991,18 @@ const BoardCanvas = forwardRef<BoardCanvasHandle, BoardCanvasProps>(function Boa
   // 对调 / 插入预览：被挪动的商品原位置淡化，新位置画虚线框；插入点画竖线
   const arrangeBoxes = useMemo(() => (ctx ? arrangePreviewBoxes(ctx, items, plan) : []), [ctx, items, plan])
   const fadedGuids = useMemo(() => arrangeFadedGuids(plan), [plan])
-  const insertLine = plan.kind === 'insert' || plan.kind === 'reject' ? plan.line : null
+  // 层板商品的虚影本身就画在最终位置上（挨着左边那件），不用再画「插到这里」的竖线
+  const insertLine = (plan.kind === 'insert' || plan.kind === 'reject') && !plan.onDeck ? plan.line : null
+  // 各层板上摆了几个商品（悬浮提示用）；拖动层板时，摆在它上面的商品一起淡化（松手后它们跟着层板走）
+  const deckCounts = useMemo(() => {
+    const counts = new Map<string, number>()
+    for (const item of items) {
+      if (isDeckItem(item)) counts.set(deckKeyOf(item), (counts.get(deckKeyOf(item)) ?? 0) + 1)
+    }
+    return counts
+  }, [items])
+  const deckFadedGuids = useMemo(() => new Set(draggingDeck ? deckRowItems(items, draggingDeck).map((item) => item.guid) : []), [draggingDeck, items])
+  const draggingSurface = ctx && draggingDeck ? deckSurfaceOf(ctx, draggingDeck) : null
 
   // 商品图：按方块在屏幕上的尺寸取缩略图档位；太小、没有图、加载失败都退回色块
   const devicePixelRatio = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1
@@ -1643,6 +2066,15 @@ const BoardCanvas = forwardRef<BoardCanvasHandle, BoardCanvasProps>(function Boa
                 </filter>
               </defs>
             ) : null}
+            <DeckLayer
+              ctx={ctx}
+              m={metrics}
+              counts={deckCounts}
+              selected={selectedDeck}
+              dragging={draggingDeck}
+              title={plain ? undefined : labels.deckTitle}
+              onPointerDown={readOnly || !onSelectDeck ? undefined : handleDeckPointerDown}
+            />
             <g>
               {ordered.map((view) => {
                 const picture = pictureOf(view)
@@ -1652,7 +2084,7 @@ const BoardCanvas = forwardRef<BoardCanvasHandle, BoardCanvasProps>(function Boa
                     key={view.item.guid}
                     view={view}
                     selected={view.item.guid === selectedGuid}
-                    dragging={view.item.guid === draggingGuid || fadedGuids.has(view.item.guid)}
+                    dragging={view.item.guid === draggingGuid || fadedGuids.has(view.item.guid) || deckFadedGuids.has(view.item.guid)}
                     m={metrics}
                     showTags={showTags}
                     labels={labels}
@@ -1676,12 +2108,26 @@ const BoardCanvas = forwardRef<BoardCanvasHandle, BoardCanvasProps>(function Boa
             {hint && arrangeBoxes.length > 0 ? <PreviewBoxesLayer boxes={arrangeBoxes} ctx={ctx} m={metrics} /> : null}
             {hint && insertLine ? <InsertLineLayer line={insertLine} ctx={ctx} m={metrics} ok={plan.kind === 'insert'} /> : null}
             {hint ? <HintLayer hint={hint} text={describeHint(hint, plan)} ctx={ctx} m={metrics} showRulers={showRulers} fill={hintFill} canvasWidth={metrics.width} /> : null}
+            {draggingSurface && deckPreview && deckPreview.state !== 'same' ? (
+              <DeckGhostLayer
+                to={deckPreview.to}
+                thicknessMm={draggingSurface.bottom - draggingSurface.top}
+                ok={deckPreview.state === 'ok'}
+                text={describeDeckMove ? describeDeckMove(deckPreview.to, deckPreview.state) : null}
+                xMm={deckPreview.xMm}
+                ctx={ctx}
+                m={metrics}
+                showRulers={showRulers}
+                canvasWidth={metrics.width}
+              />
+            ) : null}
           </svg>
           {/* 拖动中（画布内拖动或从商品库拖入）不显示浮动工具条，免得盖住落点提示 */}
           {toolbar && !readOnly && !draggingGuid && !externalHint ? (
             <div className="planogram-designer-float" style={{ left: toolbar.left, top: toolbar.top }} role="toolbar" aria-label={labels.float.aria}>
               <button type="button" onClick={onCopyRight}><CopyOutlined aria-hidden="true" /> {labels.float.copyRight}</button>
-              <button type="button" onClick={onDistribute}><ColumnWidthOutlined aria-hidden="true" /> {labels.float.distribute}</button>
+              {/* 整行均分是按孔位排的，只对挂着的商品有意义；摆在层板上的本来就是挨着排的 */}
+              {selectedEntry && isDeckPlaced(selectedEntry) ? null : <button type="button" onClick={onDistribute}><ColumnWidthOutlined aria-hidden="true" /> {labels.float.distribute}</button>}
               <button type="button" className="is-danger" onClick={onRemove} aria-label={labels.float.remove} title={labels.float.remove}><DeleteOutlined aria-hidden="true" /></button>
             </div>
           ) : null}
@@ -1762,6 +2208,8 @@ export function BoardPrintSvg(props: BoardPrintProps) {
         labels={labels}
         printCoords={options.coords ? { rowLabel } : undefined}
       />
+      {/* 层板：和条目一样按整个货架的坐标画，只画本页这几节 */}
+      <DeckLayer ctx={ctx} m={itemMetrics} bayFrom={bayFrom} bayTo={lastBay} print />
       <g>
         {ordered.map((view) => (
           <ItemShape

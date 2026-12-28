@@ -19,7 +19,7 @@ import type {
 import { sanitizeFileNamePart } from '../../../Warehouse/StoreOrders/printUtils'
 import type { PdfPageFormat } from '../../../Warehouse/StoreOrders/printUtils'
 import { formatSydneyIsoDate } from '../../../../utils/sydneyDate'
-import { resolvePerHookQty, validateLayout, type LayoutConflict, type LayoutContext } from '../engine/geometry'
+import { BASE_DECK_ROW, isDeckItem, resolveDeckFacingQty, resolvePerHookQty, validateLayout, type LayoutConflict, type LayoutContext } from '../engine/geometry'
 import { buildLayoutContext, conflictsByItem, sortChecklistItems, wrapLabel, type DesignerItem } from '../Designer/designerLogic'
 import { formatMoney, formatMoneyTotal, formatUpdatedAt } from '../planogramLogic'
 
@@ -203,6 +203,7 @@ export function sourceFromDetail(detail: PlanogramDetailDto): PdfSource {
     hookModels: detail.hookModels.filter((hook) => usedHooks.has(hook.guid)),
     products: detail.productSpecs.map(snapshotProductFromRow).filter((product): product is PlanogramSnapshotProductDto => product !== null),
     items: detail.items,
+    decks: detail.decks ?? [],
     stats: detail.stats,
   }
   return {
@@ -223,13 +224,17 @@ export function displayRowNumber(shelf: Pick<ShelfModelDto, 'rowNumberingFrom' |
   return shelf.rowNumberingFrom === 2 ? shelf.holeRows - row + 1 : row
 }
 
+/** 清单行摆在哪里：hook 挂在挂钩上；deck 摆在层板上；base 摆在底板上。 */
+export type PdfRowSurface = 'hook' | 'deck' | 'base'
+
 export interface PdfRow {
   /** 清单序号（节 → 行 → 列排序后的 1..N）。 */
   no: number
   itemGuid: string
   bay: number
+  /** 挂钩商品：孔位列；层板 / 底板上的商品：这一层左起第几个。 */
   col: number
-  /** 显示行号（见 displayRowNumber）。 */
+  /** 显示行号（见 displayRowNumber）；层板商品是所在层板的行，底板上的恒为 0。 */
   row: number
   /** 货号（没有货号时用商品编码）。 */
   code: string
@@ -244,11 +249,14 @@ export interface PdfRow {
   total: number
   price: number
   hasError: boolean
+  /** 摆在哪里。层板 / 底板上的商品没有挂钩（hookName、hookCode 为空），perHook 是每面位件数。 */
+  surface: PdfRowSurface
 }
 
 export interface PdfRowGroup {
   bay: number
   row: number
+  surface: PdfRowSurface
   rows: PdfRow[]
 }
 
@@ -267,8 +275,10 @@ export interface PdfModel {
   errorCount: number
   warnCount: number
   stats: PlanogramStatsDto
-  /** 每节挂钩数（节号 → 个数）。 */
+  /** 每节挂钩数（节号 → 个数）；只数挂钩商品。 */
   hooksPerBay: Array<{ bay: number; count: number }>
+  /** 摆在层板 / 底板上的商品数（一面位算一个）。 */
+  deckItemCount: number
   /** 主要挂钩型号（用得最多的）与型号种数，页眉「挂钩 …」用。 */
   mainHook: HookModelDto | null
   hookKinds: number
@@ -310,6 +320,7 @@ function modelItemFrom(item: PlanogramSnapshotDto['items'][number]): DesignerIte
     perHookQty: item.perHookQty,
     // 导出的是固化 / 已保存版本，「参数已变」标记对它没有意义
     specChanged: false,
+    ...(item.itemType === 2 ? { itemType: 2 as const } : {}),
   }
 }
 
@@ -348,6 +359,7 @@ export function buildPdfModel(source: PdfSource): PdfModel {
     bayCount: snapshot.plan.bayCount,
     gapXMm: snapshot.plan.gapXMm,
     gapYMm: snapshot.plan.gapYMm,
+    decks: snapshot.decks ?? [],
   })
   const conflicts = ctx ? validateLayout(ctx, items).conflicts : []
   const conflictsByGuid = conflictsByItem(conflicts)
@@ -360,17 +372,20 @@ export function buildPdfModel(source: PdfSource): PdfModel {
     const no = index + 1
     numbers.set(item.guid, no)
     const info = specs[item.productCode]
-    const hook = hooksByGuid.get(item.hookModelGuid)
+    const onDeck = isDeckItem(item)
+    const surface: PdfRowSurface = !onDeck ? 'hook' : item.holeRow === BASE_DECK_ROW ? 'base' : 'deck'
+    const hook = onDeck ? undefined : hooksByGuid.get(item.hookModelGuid)
     const layoutSpec = ctx?.specs[item.productCode]
-    const layoutHook = ctx?.hooks[item.hookModelGuid]
-    const perHook = layoutSpec && layoutHook ? resolvePerHookQty(item, layoutHook, layoutSpec) : 0
+    const layoutHook = onDeck ? undefined : ctx?.hooks[item.hookModelGuid]
+    // 层板 / 底板上的商品：每面位件数（有陈列参数就算）；挂钩商品：每钩挂数（参数和挂钩型号都在才算）
+    const perHook = !layoutSpec ? 0 : onDeck ? resolveDeckFacingQty(item) : layoutHook ? resolvePerHookQty(item, layoutHook, layoutSpec) : 0
     const names = productNames(info, item.productCode)
     return {
       no,
       itemGuid: item.guid,
       bay: item.bayIndex,
       col: item.holeCol,
-      row: displayRowNumber(snapshot.shelfModel, item.holeRow),
+      row: surface === 'base' ? 0 : displayRowNumber(snapshot.shelfModel, item.holeRow),
       code: info?.itemNumber || item.productCode,
       barcode: info?.barcode ?? '',
       nameZh: names.zh,
@@ -381,23 +396,26 @@ export function buildPdfModel(source: PdfSource): PdfModel {
       total: perHook,
       price: info?.retailPrice ?? 0,
       hasError: errorItemGuids.has(item.guid),
+      surface,
     }
   })
 
-  // 分组：同一节、同一行挂孔为一组（自上而下上货），组内已按列排序
+  // 分组：同一节、同一行挂孔（或同一块层板 / 底板）为一组（自上而下上货），组内已按列排序
   const groups: PdfRowGroup[] = []
   for (const row of rows) {
     const last = groups[groups.length - 1]
-    if (last && last.bay === row.bay && last.row === row.row) last.rows.push(row)
-    else groups.push({ bay: row.bay, row: row.row, rows: [row] })
+    if (last && last.bay === row.bay && last.row === row.row && last.surface === row.surface) last.rows.push(row)
+    else groups.push({ bay: row.bay, row: row.row, surface: row.surface, rows: [row] })
   }
 
+  // 挂钩数、主要挂钩型号只看挂钩商品：层板 / 底板上的商品不用挂钩
+  const hookItems = items.filter((item) => !isDeckItem(item))
   const perBay = new Map<number, number>()
-  for (const item of items) perBay.set(item.bayIndex, (perBay.get(item.bayIndex) ?? 0) + 1)
+  for (const item of hookItems) perBay.set(item.bayIndex, (perBay.get(item.bayIndex) ?? 0) + 1)
   const hooksPerBay = [...perBay.entries()].sort((a, b) => a[0] - b[0]).map(([bay, count]) => ({ bay, count }))
 
   const hookUse = new Map<string, number>()
-  for (const item of items) hookUse.set(item.hookModelGuid, (hookUse.get(item.hookModelGuid) ?? 0) + 1)
+  for (const item of hookItems) hookUse.set(item.hookModelGuid, (hookUse.get(item.hookModelGuid) ?? 0) + 1)
   const topHookGuid = [...hookUse.entries()].sort((a, b) => b[1] - a[1])[0]?.[0]
 
   return {
@@ -414,6 +432,7 @@ export function buildPdfModel(source: PdfSource): PdfModel {
     warnCount: new Set(conflicts.filter((conflict) => conflict.severity === 'warn').map((conflict) => conflict.itemGuid)).size,
     stats: snapshot.stats,
     hooksPerBay,
+    deckItemCount: items.length - hookItems.length,
     mainHook: topHookGuid ? hooksByGuid.get(topHookGuid) ?? null : null,
     hookKinds: hookUse.size,
     englishFallbackUsed: rows.some((row) => row.nameEn === null),
@@ -730,7 +749,7 @@ export function checklistColumns(options: Pick<PdfOptions, 'barcode' | 'checkCol
 }
 
 export type ChecklistEntry =
-  | { kind: 'group'; bay: number; row: number }
+  | { kind: 'group'; bay: number; row: number; surface: PdfRowSurface }
   | { kind: 'row'; row: PdfRow }
 
 export interface ChecklistLayout {
@@ -826,7 +845,7 @@ export function paginateChecklist(
         needHeader = true
       }
       if (needHeader) {
-        cursor.column.push({ kind: 'group', bay: group.bay, row: group.row })
+        cursor.column.push({ kind: 'group', bay: group.bay, row: group.row, surface: group.surface })
         cursor.used += layout.groupHeight
         needHeader = false
       }
@@ -975,8 +994,10 @@ export function countErrorItems(conflicts: readonly Pick<ConflictDto, 'itemGuid'
   return new Set(conflicts.filter((conflict) => conflict.severity === 'error').map((conflict) => conflict.itemGuid)).size
 }
 
-/** 清单里「节 / 行」分组标题文案。 */
-export function groupTitle(text: PdfText, bay: number, row: number): string {
+/** 清单里「节 / 行」分组标题文案：挂孔行、某一行的层板、底板各一种说法。 */
+export function groupTitle(text: PdfText, bay: number, row: number, surface: PdfRowSurface = 'hook'): string {
+  if (surface === 'base') return text.joined('planogram.pdf.checklist.groupBase', { bay })
+  if (surface === 'deck') return text.joined('planogram.pdf.checklist.groupDeck', { bay, row })
   return text.joined('planogram.pdf.checklist.group', { bay, row })
 }
 

@@ -1,5 +1,5 @@
-import { CheckCircleOutlined, WarningOutlined } from '@ant-design/icons'
-import { Button, Checkbox, Segmented, Select } from 'antd'
+import { CheckCircleOutlined, PlusOutlined, WarningOutlined } from '@ant-design/icons'
+import { Button, Checkbox, Segmented, Select, Tooltip } from 'antd'
 import { useTranslation } from 'react-i18next'
 import type { ShelfModelDto } from '../../../../types/planogram'
 import type { CanvasSnapMode, FitMode } from './BoardCanvas'
@@ -29,6 +29,8 @@ interface DesignerToolbarProps {
   onTagModeChange: (mode: TagMode) => void
   onShelfChange: (guid: string) => void
   onBayCountChange: (count: number) => void
+  /** 加一块层板（摆放不挂的商品用）；加在哪一节、哪一行由外层决定。 */
+  onAddDeck: () => void
   onZoomStep: (direction: 1 | -1) => void
   onFit: (mode: FitMode) => void
   onToggle: (key: 'holes' | 'rulers' | 'tags' | 'images' | 'codes', value: boolean) => void
@@ -36,7 +38,7 @@ interface DesignerToolbarProps {
   onLocate: () => void
 }
 
-/** 工具栏：货架型号 / 节数 / 缩放 / 显示开关 / 价签内容 / 吸附方式 / 冲突定位。切换货架或减少节数不会自动挪动商品，只会重新校验并标红。 */
+/** 工具栏：货架型号 / 节数 / 加层板 / 缩放 / 显示开关 / 价签内容 / 吸附方式 / 冲突定位。切换货架或减少节数不会自动挪动商品，只会重新校验并标红。 */
 export default function DesignerToolbar(props: DesignerToolbarProps) {
   const { shelfModels, shelfModelGuid, bayCount, zoom, fitMode, showHoles, showRulers, showTags, showImages, showCodes, tagInsights, snapMode, conflictCount, readOnly } = props
   const { t } = useTranslation()
@@ -53,6 +55,9 @@ export default function DesignerToolbar(props: DesignerToolbarProps) {
       />
       <span className="planogram-designer-toolbar-label">{t('planogram.designer.toolbar.bays')}</span>
       <Stepper value={bayCount} label={t('planogram.designer.toolbar.bays')} display={String(bayCount)} min={MIN_BAYS} max={MAX_BAYS} disabled={readOnly} onStep={(direction) => props.onBayCountChange(bayCount + direction)} />
+      <Tooltip title={t('planogram.designer.toolbar.addDeckTip')}>
+        <Button size="small" icon={<PlusOutlined />} disabled={readOnly} onClick={props.onAddDeck}>{t('planogram.designer.toolbar.addDeck')}</Button>
+      </Tooltip>
       <span className="planogram-designer-vsep" aria-hidden="true" />
       <span className="planogram-designer-toolbar-label">{t('planogram.designer.toolbar.zoom')}</span>
       <ZoomStepper zoom={zoom} onStep={props.onZoomStep} />

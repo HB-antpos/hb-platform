@@ -48,8 +48,23 @@ assert.deepEqual(parseImportFile(JSON.stringify({ ...valid, plan: undefined }), 
 assert.deepEqual(parseImportFile(JSON.stringify({ ...valid, shelfModelCode: undefined }), 100), { ok: false, reason: 'notPlanogram' }, '缺货架编码')
 assert.deepEqual(parseImportFile(JSON.stringify({ ...valid, items: 'x' }), 100), { ok: false, reason: 'notPlanogram' }, '明细不是数组')
 // 格式版本不在这里拒绝（后端校验），但能提前判断
-const future = parseImportFile(JSON.stringify({ ...valid, formatVersion: 2 }), 100)
+const future = parseImportFile(JSON.stringify({ ...valid, formatVersion: 3 }), 100)
 assert.ok(future.ok && !isSupportedFormatVersion(future.file), '不认识的格式版本：解析通过，弹窗里提示并禁用导入')
+// 版本 2 = 带层板的文件：层板清单和层板商品（itemType 2，没有挂钩型号编码）原样读出来
+const withDecks = parseImportFile(JSON.stringify({
+  ...valid,
+  formatVersion: 2,
+  decks: [{ bayIndex: 1, holeRow: 20, thicknessMm: 30 }, { bayIndex: 2, holeRow: 12 }],
+  items: [...valid.items, { bayIndex: 1, itemType: 2, productCode: 'P9', hookModelCode: '', holeCol: 1, holeRow: 20, perHookQty: 3 }],
+}), 100)
+assert.ok(withDecks.ok && isSupportedFormatVersion(withDecks.file), '版本 2（带层板）是认识的格式')
+if (withDecks.ok) {
+  assert.deepEqual(withDecks.file.decks, [{ bayIndex: 1, holeRow: 20, thicknessMm: 30 }, { bayIndex: 2, holeRow: 12, thicknessMm: 30 }], '层板没写厚度按 30')
+  const deckItem = withDecks.file.items[withDecks.file.items.length - 1]
+  assert.deepEqual(deckItem, { bayIndex: 1, itemType: 2, productCode: 'P9', hookModelCode: '', holeCol: 1, holeRow: 20, perHookQty: 3 })
+  assert.ok(withDecks.file.items.slice(0, -1).every((item) => !('itemType' in item)), '挂钩商品不写 itemType，和一期的文件一样')
+}
+if (ok.ok) assert.ok(!('decks' in ok.file), '没有层板的文件不带 decks 键')
 const noVersion = parseImportFile(JSON.stringify({ ...valid, formatVersion: undefined }), 100)
 assert.ok(noVersion.ok && noVersion.file.formatVersion === 0 && !isSupportedFormatVersion(noVersion.file), '缺 formatVersion 按 0（不认识）处理，不悄悄当成 1')
 

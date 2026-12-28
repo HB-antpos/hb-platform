@@ -3,7 +3,7 @@ import type { ProductSpecListItemDto } from '../../../../types/planogram'
 import type { DisplayImage, ImageCrop, ItemPicture } from '../displayImage/displayImage'
 import { buildPlaced, validateLayout, type LayoutContext, type LayoutHook, type LayoutShelf, type LayoutSpec } from '../engine/geometry'
 import BoardCanvas, { BoardPrintSvg, buildItemViews, CANVAS_IMAGE_MIN_PX, canvasImageTier, canvasMetrics, fitViewFor, printMetrics, type BoardCanvasLabels } from './BoardCanvas'
-import { buildDropHint, conflictsByItem, createDesignerItem, DROP_CANDIDATE_GUID, type DesignerItem } from './designerLogic'
+import { buildDropHint, conflictsByItem, createDesignerItem, DROP_CANDIDATE_GUID, isDeckHint, type DesignerItem } from './designerLogic'
 import { planDragArrange, type ArrangePlan } from './dragArrange'
 import type { TagDisplay } from './tagDisplay'
 
@@ -56,6 +56,7 @@ const labels: BoardCanvasLabels = {
   specChanged: '参数已变',
   float: { aria: '快捷操作', copyRight: '向右复制', distribute: '整行均分', remove: '删除' },
   itemTitle: ({ name, code, qty, conflicts }) => [`${name}(${code}) 每钩 ${qty}`, ...conflicts].join(' | '),
+  deckTitle: ({ bay, row, thicknessMm, count: itemCount }) => `节 ${bay} 第 ${row} 行层板 厚 ${thicknessMm} 摆 ${itemCount}`,
 }
 
 const noop = () => undefined
@@ -402,5 +403,111 @@ assertEqual(views[0].name, '圆珠笔 10 支', '主显示名')
 assertEqual(views[0].secondaryName, 'Ballpoint Pen 10pk', '双语时的第二行')
 assertEqual(views[0].qty, 9, '每钩挂数与设计器一致（建议值 ⌊180 ÷ 20⌋）')
 assert(views[2].hasError && views[3].hasError, '越界 / 缺参数条目 hasError')
+
+// ---------- 层板：层板本身 + 摆在层板 / 底板上的商品 ----------
+// 方案里没有层板时，层板这一层什么都不输出（上面所有用例都是这样）
+assert(!html.includes('data-deck-key') && !html.includes('fill="#e0e0e0"') && !printHtml.includes('fill="#e0e0e0"'), '没有层板的方案：画布和打印版都不多出任何元素')
+
+const deckItem = (guid: string, productCode: string, bayIndex: number, order: number, row: number, perFacingQty?: number): DesignerItem =>
+  createDesignerItem({ guid, productCode, hookModelGuid: '', itemType: 2, bayIndex, holeCol: order, holeRow: row, perHookQty: perFacingQty })
+// 第 1 节第 20 行有一块 30 mm 厚的层板：上表面 = 25 + 19 × 25 = 500，下表面 = 530
+const deckCtx: LayoutContext = { ...ctx, decks: [{ bayIndex: 1, holeRow: 20, thicknessMm: 30 }] }
+// d1 / d2 挨着摆在层板上；d3 摆在第 2 节底板上，一个面位 3 件；d4 所在的第 30 行没有层板（DECK_MISSING）
+const deckItems = [deckItem('d1', 'PEN', 1, 1, 20), deckItem('d2', 'NOTE', 1, 2, 20), deckItem('d3', 'PEN', 2, 1, 0, 3), deckItem('d4', 'NOTE', 1, 1, 30)]
+const deckPlaced = buildPlaced(deckCtx, deckItems)
+const deckConflicts = conflictsByItem(validateLayout(deckCtx, deckItems).conflicts)
+assertEqual([...deckConflicts.keys()].join(','), 'd4', '只有 d4 有冲突')
+assertEqual(deckConflicts.get('d4')?.[0]?.code, 'DECK_MISSING', 'd4 所在的行没有层板')
+const deckArgs = { ctx: deckCtx, items: deckItems, placed: deckPlaced, conflictsByGuid: deckConflicts }
+
+// 条目视图：位置用引擎排好的那一份（从左到右挨着排，底边落在支撑面上）
+const deckViews = buildItemViews({ ctx: deckCtx, items: deckItems, specs: specRows, conflictsByGuid: deckConflicts, conflictText: (conflict) => conflict.code, nameOf: printNames })
+const deckView = (guid: string) => {
+  const view = deckViews.find((candidate) => candidate.item.guid === guid)
+  assert(view, `${guid} 有条目视图`)
+  return view
+}
+assertEqual(deckViews.length, 4, '4 个层板商品都有视图（没有层板托着的也画出来）')
+assert(deckViews.every((view) => view.onDeck && view.holeSpanX === 0), '层板商品不用挂钩：没有孔点')
+assertEqual(`${deckView('d1').geometry.left},${deckView('d1').geometry.right},${deckView('d1').geometry.productTop},${deckView('d1').geometry.bottom}`, '10,100,315,500', 'd1：离左边一个间距，底边在层板上表面')
+assertEqual(`${deckView('d2').geometry.left},${deckView('d2').geometry.right},${deckView('d2').geometry.productTop}`, '110,220,345', 'd2：挨着 d1，中间隔一个间距')
+assertEqual(deckView('d3').geometry.bottom, 1050, 'd3 在底板上：底边 = 板面高')
+assertEqual(`${deckView('d1').qty},${deckView('d3').qty}`, '1,3', '件数 = 每面位件数（不填按 1）')
+// 价签贴在托着它的那块板的前沿：最大 52 × 26，离板的上沿 2 mm；没有板托着就不画
+assertEqual(JSON.stringify(deckView('d1').tag), JSON.stringify({ widthMm: 52, heightMm: 26, topMm: 502 }), '层板商品的价签贴在层板前沿')
+assertEqual(deckView('d3').tag?.topMm, 1052, '底板上的商品：价签贴在底板前沿')
+assert(deckView('d4').tag === null && deckView('d4').hasError, '没有层板托着：不画价签，标红')
+assertEqual(`${deckView('d4').geometry.left},${deckView('d4').geometry.bottom}`, '10,750', '没有层板托着的商品画在它那一行孔的高度上（25 + 29 × 25），仍然看得见、点得到')
+
+// 可编辑：层板是可以选中、上下拖的按钮
+const deckLabels: BoardCanvasLabels = { ...labels, itemTitle: ({ code, onDeck, col, row }) => `${onDeck ? '层板' : '挂钩'}:${code}:${row}:${col}` }
+const deckHtml = render({ ...deckArgs, onSelectDeck: noop })
+assertEqual(count(deckHtml, 'data-deck-key='), 1, '一块层板一个可点的图形')
+assert(deckHtml.includes('data-deck-key="1:20"') && deckHtml.includes('class="planogram-designer-deck"'), '层板带节:行的标识和专用的鼠标样式')
+// 40% 缩放：x = 34 + 15 × 0.4，y = 40 + 500 × 0.4，宽 = 870 × 0.4，高 = 30 × 0.4
+assert(deckHtml.includes('<rect x="40" y="240" width="348" height="12" fill="#e0e0e0" stroke="#a6a6a6" stroke-width="1"'), '层板横着占满一节的板面，上表面对齐第 20 行孔，向下画出厚度')
+assertEqual(count(deckHtml, '节 1 第 20 行层板 厚 30 摆 2'), 2, '层板的悬浮提示 + 读屏名称：位置、厚度、上面摆了几个')
+assert(/data-deck-key="1:20"[^>]*aria-pressed="false"/.test(deckHtml), '没选中的层板')
+assert(deckHtml.indexOf('data-deck-key=') < deckHtml.indexOf('data-item-guid='), '层板画在商品下面一层')
+for (const guid of ['d1', 'd2', 'd3', 'd4']) assert(deckHtml.includes(`data-item-guid="${guid}"`), `${guid} 在画布上`)
+const d1Markup = itemMarkup(deckHtml, 'd1')
+assert(!d1Markup.includes('<circle') && !d1Markup.includes('stroke="#999"'), '层板商品不画挂钩孔点和吊孔')
+assert(d1Markup.includes('$3.50') && itemMarkup(deckHtml, 'd3').includes('$3.50'), '层板 / 底板前沿的价签印价格')
+assert(itemMarkup(deckHtml, 'd4').includes('stroke="#ff4d4f"') && deckHtml.includes('冲突:DECK_MISSING'), '没有层板托着的商品标红，原因进读屏名称')
+assert(!itemMarkup(deckHtml, 'd4').includes('$2.50'), '没有层板托着的商品不画价签')
+// 层板太薄（10 mm × 0.4 = 4 px）：价签只剩底色，不印字
+const thinDeck = render({ ...deckArgs, ctx: { ...deckCtx, decks: [{ bayIndex: 1, holeRow: 20, thicknessMm: 10 }] } })
+assert(!itemMarkup(thinDeck, 'd1').includes('$3.50') && itemMarkup(thinDeck, 'd1').includes('stroke="#8c8c8c" stroke-width="0.7"'), '层板太薄时价签不印字')
+// 悬浮提示知道这是层板商品：行 = 层板所在的行（0 = 底板），列 = 左起第几个
+const deckTitled = render({ ...deckArgs, labels: deckLabels })
+assert(deckTitled.includes('层板:XD0001202:20:1') && deckTitled.includes('层板:XD0001211:20:2') && deckTitled.includes('层板:XD0001202:0:1'), '层板商品的标题拿到 onDeck + 所在层 + 左起顺序')
+assert(render({ labels: deckLabels }).includes('挂钩:XD0001202:3:5'), '挂钩商品的标题不受影响')
+
+// 选中层板：蓝色描边；和选中商品互不影响
+const deckSelected = render({ ...deckArgs, onSelectDeck: noop, selectedDeck: { bayIndex: 1, holeRow: 20 } })
+assert(/data-deck-key="1:20"[^>]*aria-pressed="true"/.test(deckSelected), '选中的层板 aria-pressed')
+assert(deckSelected.includes('fill="#e0e0e0" stroke="#1677ff" stroke-width="2"'), '选中的层板蓝色描边')
+assert(!render({ ...deckArgs, onSelectDeck: noop, selectedDeck: { bayIndex: 2, holeRow: 20 } }).includes('stroke="#1677ff"'), '选中的不是这一块：不描蓝边')
+// 选中层板上的商品：有浮动工具条，但没有「整行均分」（那是按孔位排的）
+const deckItemSelected = render({ ...deckArgs, onSelectDeck: noop, selectedGuid: 'd1' })
+assert(deckItemSelected.includes('role="toolbar"') && deckItemSelected.includes('向右复制') && !deckItemSelected.includes('整行均分'), '层板商品的浮动工具条没有整行均分')
+assertEqual(count(deckItemSelected, 'fill="#fff" stroke="#1677ff"'), 4, '层板商品选中同样画 4 个角手柄')
+assert(!render({ ...deckArgs, onSelectDeck: noop, selectedGuid: 'd4' }).includes('role="toolbar"'), '没有层板托着的商品没有占位几何，不显示浮动工具条')
+
+// 只读 / 没传 onSelectDeck：层板是静态图形（看得见，不能选不能拖）
+for (const [name, markup] of [['只读', render({ ...deckArgs, onSelectDeck: noop, readOnly: true })], ['没传 onSelectDeck', render(deckArgs)]] as const) {
+  assert(!markup.includes('data-deck-key') && !markup.includes('planogram-designer-deck'), `${name}：层板不可点`)
+  assert(markup.includes('fill="#e0e0e0" stroke="#a6a6a6"') && markup.includes('节 1 第 20 行层板 厚 30 摆 2'), `${name}：层板照画，悬浮提示还在`)
+}
+// 看图模式：不弹浏览器自带提示
+const deckPlain = render({ ...deckArgs, plain: true, readOnly: true })
+assert(deckPlain.includes('fill="#e0e0e0"') && !deckPlain.includes('<title>') && !deckPlain.includes('第 20 行层板'), '看图模式的层板没有悬浮提示')
+
+// 拖到层板上：落在指针下面最近的一层，按指针的左右位置插进去（指针 = 包装底边中点）
+// 指针在板面 x = 105（d1 中线 55 的右边、d2 中线 165 的左边）、y = 480：笔记本落在第 20 行层板上，插到 d1 和 d2 之间
+const deckHint = buildDropHint(deckCtx, deckPlaced, { xMm: 15 + 105, yMm: 480 }, { productCode: 'NOTE', hookModelGuid: '', itemType: 2 })
+assert(deckHint !== null && isDeckHint(deckHint) && deckHint.ok, '能算出层板上的落点')
+assertEqual(`${deckHint.bayIndex}:${deckHint.holeRow}:${deckHint.holeCol}`, '1:20:2', '落在第 1 节第 20 行层板，左起第 2 个')
+const deckPlan = planDragArrange({
+  ctx: deckCtx,
+  items: deckItems,
+  hint: deckHint,
+  dragged: createDesignerItem({ guid: DROP_CANDIDATE_GUID, productCode: 'NOTE', hookModelGuid: '', itemType: 2, bayIndex: deckHint.bayIndex, holeCol: deckHint.holeCol, holeRow: deckHint.holeRow }),
+  isNew: true,
+})
+assert(deckPlan.kind === 'insert' && deckPlan.onDeck === true && deckPlan.shiftCount === 1, '插到中间：d2 后移')
+const deckHintHtml = render({ ...deckArgs, externalHint: deckHint, externalPlan: deckPlan, describeHint: () => ({ ok: true, line1: '✓ 可放置 层板', line2: '后移 1 个' }) })
+assert(deckHintHtml.includes('✓ 可放置 层板') && deckHintHtml.includes('stroke-dasharray="4 3"'), '层板落点：气泡文字 + 虚线幽灵框')
+assert(deckHintHtml.includes('fill="#e6f4ff"'), '被后移的 d2 在新位置画蓝色虚线框')
+assert(/data-item-guid="d2"[^>]*opacity="0.4"/.test(deckHintHtml) && /data-item-guid="d1"[^>]*opacity="1"/.test(deckHintHtml), '被挪动的 d2 原位置淡化，d1 不动')
+assert(!deckHintHtml.includes('width="3"'), '层板落点不画「插到这里」的竖线：虚影本身就在最终位置上')
+
+// 打印版：层板是不带交互属性的静态图形，只画本页的节
+const deckNumbers = new Map([['d1', 1], ['d2', 2], ['d3', 3], ['d4', 4]])
+const deckPrint = renderPrint({ ctx: deckCtx, items: deckItems, conflictsByGuid: deckConflicts, numbers: deckNumbers })
+assertEqual(count(deckPrint, 'fill="#e0e0e0" stroke="#595959" stroke-width="0.9"'), 1, '打印版画层板（深一点的描边）')
+for (const forbidden of ['data-deck-key', 'data-item-guid', 'role="button"', 'tabindex', 'class="planogram-designer', 'aria-label', 'aria-pressed', '<title>']) assert(!deckPrint.includes(forbidden), `打印版的层板没有交互属性：${forbidden}`)
+assertEqual(count(deckPrint, 'r="6.5" fill="#1f1f1f"'), 4, '层板商品同样有序号气泡')
+assert(!renderPrint({ ctx: deckCtx, items: deckItems, conflictsByGuid: deckConflicts, numbers: deckNumbers, bayFrom: 2, bayTo: 2 }).includes('fill="#e0e0e0"'), '第 2 节那一页没有第 1 节的层板')
 
 console.log('boardCanvas.test: ok')

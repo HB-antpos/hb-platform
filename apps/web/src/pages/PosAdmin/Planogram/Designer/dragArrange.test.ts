@@ -1,11 +1,12 @@
 import { buildPlaced, computePlacement, validateLayout, type LayoutContext, type LayoutHook, type LayoutShelf, type LayoutSpec } from '../engine/geometry'
-import { createDesignerItem, planBatchAdd, type DesignerItem, type DropHint } from './designerLogic'
+import { buildDropHint, createDesignerItem, DROP_CANDIDATE_GUID, planBatchAdd, type DesignerItem, type DropHint } from './designerLogic'
 import {
   arrangeFadedGuids,
   arrangePreviewBoxes,
   ARRANGE_INSERT_RATE,
   ARRANGE_SWAP_RATE,
   decideArrange,
+  deckBoxesIn,
   overlapRate,
   planDragArrange,
   ratePercent,
@@ -252,6 +253,111 @@ assertEqual(planDragArrange({ ctx, items: [], hint: { ...hintAt(20), geometry: n
   assert(crowdedOutcomes.some((outcome) => outcome.status === 'noRoom'), '一节放满后其余记为 noRoom')
   const twoBays = planBatchAdd(ctx, [], crowded)
   assert(twoBays.some((outcome) => outcome.status === 'ok' && outcome.slot.bayIndex === 2), '本节放满会接着放到下一节')
+}
+
+// =====================================================================
+// 拖到层板 / 底板上：不看重叠率，直接按落点（哪一层的第几个）重排
+// =====================================================================
+// 第 1 节第 20 行有一块 30 mm 层板（上表面 500）；底板面 1050。商品高 150，从左到右挨着排：a 10～110、b 120～220、c 230～330。
+{
+  const deck20 = { bayIndex: 1, holeRow: 20, thicknessMm: 30 }
+  const deckCtx: LayoutContext = { ...ctx, specs: { ...ctx.specs, TALL: { ...spec(100), heightMm: 600 } }, decks: [deck20] }
+  const onDeck = (guid: string, order: number, productCode = 'P', row = 20, bayIndex = 1): DesignerItem =>
+    createDesignerItem({ guid, productCode, hookModelGuid: '', itemType: 2, bayIndex, holeCol: order, holeRow: row })
+  const where = (items: readonly DesignerItem[]) => items.map((entry) => `${entry.guid}@${entry.bayIndex}:${entry.holeRow}:${entry.holeCol}`).join(' ')
+  /** 真实的层板落点：指针 = 包装底边中点（x 是这一节板面里的位置）。 */
+  const dropAt = (items: readonly DesignerItem[], x: number, y: number, productCode = 'P', ignoreGuid?: string) => {
+    const hint = buildDropHint(deckCtx, buildPlaced(deckCtx, items), { xMm: 15 + x, yMm: y }, { productCode, hookModelGuid: '', itemType: 2 }, ignoreGuid)
+    assert(hint !== null, '能算出层板落点')
+    return hint
+  }
+  const candidate = (hint: DropHint, productCode = 'P') =>
+    createDesignerItem({ guid: DROP_CANDIDATE_GUID, productCode, hookModelGuid: '', itemType: 2, bayIndex: hint.bayIndex, holeCol: hint.holeCol, holeRow: hint.holeRow })
+  const moveText = (plan: ArrangePlan) => {
+    assert(plan.kind === 'insert', `应当是插入，实际是 ${plan.kind}`)
+    return plan.moves.map((move) => `${move.guid}:${move.role}:${move.from ? `${move.from.holeRow}.${move.from.holeCol}` : '-'}>${move.to.bayIndex}.${move.to.holeRow}.${move.to.holeCol}`).join(' ')
+  }
+  const row = [onDeck('a', 1), onDeck('b', 2), onDeck('c', 3)]
+
+  // ---- 新商品插到 a 和 b 之间 ----
+  const midHint = dropAt(row, 115, 480)
+  const mid = planDragArrange({ ctx: deckCtx, items: row, hint: midHint, dragged: candidate(midHint), isNew: true })
+  assert(mid.kind === 'insert' && mid.onDeck === true && mid.position === 'between', '指针过了 a 的中线、没到 b 的中线：插到中间')
+  assertEqual(`${mid.shiftCount},${mid.wrapCount},${mid.targets.length}`, '2,0,0', '后移 2 个；层板上不换行，也没有「压住了谁」')
+  assertEqual(where(mid.items), `a@1:20:1 b@1:20:3 c@1:20:4 ${DROP_CANDIDATE_GUID}@1:20:2`, '新商品排第 2 个，后面的依次后移')
+  assertEqual(moveText(mid), `${DROP_CANDIDATE_GUID}:dragged:->1.20.2 b:shift:20.2>1.20.3 c:shift:20.3>1.20.4`, '挪动清单：被拖的 + 被挤到后面的')
+  assertEqual(JSON.stringify(mid.line), JSON.stringify({ bayIndex: 1, xMm: 115, topMm: 350, bottomMm: 500 }), '插入线在新位置左边缘外侧半个间距处')
+  assertEqual(validateLayout(deckCtx, mid.items).stats.conflictCount, 0, '插入后没有冲突')
+  // 预览：被后移的 b、c 在新位置画框（按重排后的整份明细算），原位置淡化
+  const midBoxes = arrangePreviewBoxes(deckCtx, row, mid)
+  assertEqual(midBoxes.map((box) => `${box.key}:${box.tone}:${box.bayIndex}:${box.leftMm},${box.topMm},${box.widthMm},${box.heightMm}`).join(' '), 'arrange-b:shift:1:230,350,100,150 arrange-c:shift:1:340,350,100,150', '后移的两件在新位置画蓝色虚线框')
+  assertEqual([...arrangeFadedGuids(mid)].join(','), 'b,c', '后移的两件原位置淡化')
+
+  // ---- 接在最后 / 插到最前 / 空的一层 ----
+  const endHint = dropAt(row, 400, 480)
+  const end = planDragArrange({ ctx: deckCtx, items: row, hint: endHint, dragged: candidate(endHint), isNew: true })
+  assert(end.kind === 'insert' && end.position === 'after' && end.shiftCount === 0, '指针在所有商品右边：接在最后，谁也不用动')
+  assertEqual(moveText(end), `${DROP_CANDIDATE_GUID}:dragged:->1.20.4`, '只有被拖的那一件')
+  assertEqual(arrangePreviewBoxes(deckCtx, row, end).length, 0, '没有被挪动的商品：不画预览框')
+  const frontHint = dropAt(row, 20, 480)
+  const front = planDragArrange({ ctx: deckCtx, items: row, hint: frontHint, dragged: candidate(frontHint), isNew: true })
+  assert(front.kind === 'insert' && front.position === 'before' && front.shiftCount === 3, '指针在 a 的中线左边：插到最前，3 个都后移')
+  const baseHint = dropAt(row, 400, 900)
+  const onBase = planDragArrange({ ctx: deckCtx, items: row, hint: baseHint, dragged: candidate(baseHint), isNew: true })
+  assert(onBase.kind === 'insert' && onBase.position === 'after' && onBase.shiftCount === 0, '底板上还没有商品：直接放下')
+  assertEqual(where(onBase.items).split(' ').pop(), `${DROP_CANDIDATE_GUID}@1:0:1`, '落在底板（第 0 行）的第 1 个')
+
+  // ---- 拖动已经在层板上的商品 ----
+  // c 拖到最前（落点和「去掉 c 以后」的邻居比）
+  const reorderHint = dropAt(row, 20, 480, 'P', 'c')
+  const reorder = planDragArrange({ ctx: deckCtx, items: row, hint: reorderHint, dragged: row[2], isNew: false })
+  assertEqual(where(itemsOf(reorder)), 'a@1:20:2 b@1:20:3 c@1:20:1', '同一层里换先后：明细里的位置不变，只改顺序号')
+  assertEqual(moveText(reorder), 'c:dragged:20.3>1.20.1 a:shift:20.1>1.20.2 b:shift:20.2>1.20.3', '被拖的带原位置')
+  assert(reorder.kind === 'insert' && reorder.shiftCount === 2, '后移 2 个')
+  // b 拖回自己原来的位置
+  assertEqual(planDragArrange({ ctx: deckCtx, items: row, hint: dropAt(row, 170, 480, 'P', 'b'), dragged: row[1], isNew: false }).kind, 'noop', '放回原位：什么都不做')
+  // a 从层板拖到底板：原来那一层收拢（往前移的不算「后移」）
+  const toBaseHint = dropAt(row, 100, 900, 'P', 'a')
+  const toBase = planDragArrange({ ctx: deckCtx, items: row, hint: toBaseHint, dragged: row[0], isNew: false })
+  assertEqual(where(itemsOf(toBase)), 'a@1:0:1 b@1:20:1 c@1:20:2', '换层：a 到底板，层板上剩下的收拢')
+  assertEqual(moveText(toBase), 'a:dragged:20.1>1.0.1 b:shift:20.2>1.20.1 c:shift:20.3>1.20.2', '收拢过来的也在挪动清单里（预览时原位置淡化、新位置画框）')
+  assert(toBase.kind === 'insert' && toBase.shiftCount === 0, '目标层没有被挤到后面的')
+  assertEqual(arrangePreviewBoxes(deckCtx, row, toBase).map((box) => `${box.key}:${box.leftMm}`).join(' '), 'arrange-b:10 arrange-c:120', '收拢后的新位置')
+
+  // ---- 放不下：拒绝，原因分三种 ----
+  // 300 + 300 + 200 已经排到 830：再往最前面插一件 100 宽的，最后一件被挤到 740～940（板面只到 860）
+  const full = [onDeck('w3a', 1, 'W3'), onDeck('w3b', 2, 'W3'), onDeck('w2', 3, 'W2')]
+  assertEqual(validateLayout(deckCtx, full).stats.conflictCount, 0, '排满的这一层本身是干净的')
+  const fullHint = dropAt(full, 20, 480)
+  assert(!fullHint.ok && fullHint.conflicts[0].code === 'DECK_OVERFLOW', '落点自己带着放不下的原因')
+  const noRoom = planDragArrange({ ctx: deckCtx, items: full, hint: fullHint, dragged: candidate(fullHint), isNew: true })
+  assert(noRoom.kind === 'reject' && noRoom.action === 'insert' && noRoom.reason === 'noRoom' && noRoom.onDeck === true && noRoom.targets.length === 0, '这一层排不下：拒绝')
+  assert(noRoom.line !== null, '拒绝时仍给出落点位置')
+  // 「自由」吸附：放下去出冲突也照放（之后标红）
+  const forced = planDragArrange({ ctx: deckCtx, items: full, hint: fullHint, dragged: candidate(fullHint), isNew: true, force: true })
+  assert(forced.kind === 'insert' && forced.shiftCount === 3, '自由吸附：照样插入')
+  assertEqual(validateLayout(deckCtx, itemsOf(forced)).conflicts.map((entry) => `${entry.itemGuid}:${entry.code}`).join(','), 'w2:DECK_OVERFLOW', '放下以后被挤出去的那件标红')
+  // 600 高的商品放到层板上：顶到板顶
+  const tallHint = dropAt([], 100, 480, 'TALL')
+  const tooTall = planDragArrange({ ctx: deckCtx, items: [], hint: tallHint, dragged: candidate(tallHint, 'TALL'), isNew: true })
+  assert(tooTall.kind === 'reject' && tooTall.reason === 'tooTall', '净高不够：拒绝')
+  // 层板上方挂着一件商品（底边 465）：摆在它正下方的商品（顶边 350）会和它重叠
+  const hanging = [item('h', 2, 11)]
+  assertEqual(validateLayout(deckCtx, hanging).stats.conflictCount, 0, '挂着的商品离层板够远，本身没有冲突')
+  const underHint = dropAt(hanging, 60, 480)
+  assert(!underHint.ok && underHint.conflicts.some((entry) => entry.code === 'OVERLAP' && entry.otherItemGuid === 'h'), '和挂着的商品重叠')
+  const clash = planDragArrange({ ctx: deckCtx, items: hanging, hint: underHint, dragged: candidate(underHint), isNew: true })
+  assert(clash.kind === 'reject' && clash.reason === 'conflict', '挤到别的商品：拒绝')
+  // 落点没有几何（理论上不会出现）：也是拒绝，没有位置可画
+  const blind = planDragArrange({ ctx: deckCtx, items: row, hint: { ...midHint, geometry: null }, dragged: candidate(midHint), isNew: true })
+  assert(blind.kind === 'reject' && blind.line === null, '没有几何的层板落点不会被当成普通移动')
+
+  // ---- 预览框：层板商品的位置要按整份明细算 ----
+  const mixed = [...row, item('hook', 20, 2), onDeck('orphan', 1, 'P', 30), onDeck('ghost', 4, 'NOPE')]
+  const boxes = deckBoxesIn(deckCtx, mixed, ['b', 'hook', 'orphan', 'ghost', 'nobody'])
+  assertEqual([...boxes.keys()].join(','), 'b', '只给有位置的层板商品：挂钩商品、所在行没有层板的、缺参数的都不在结果里')
+  assertEqual(JSON.stringify(boxes.get('b')), JSON.stringify({ bayIndex: 1, leftMm: 120, topMm: 350, widthMm: 100, heightMm: 150 }), '包装矩形（板面坐标）')
+  assertEqual(deckBoxesIn(deckCtx, mixed, []).size, 0, '没有要找的条目')
 }
 
 console.log('dragArrange.test: ok')
