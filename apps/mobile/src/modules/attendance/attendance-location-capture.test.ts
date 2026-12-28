@@ -106,3 +106,30 @@ test("预热权限失败被收敛，采集时返回原始错误", async () => {
   await assert.rejects(capture.capture(), (error) => error === denied);
   capture.dispose();
 });
+
+test("计时器明显晚于约定才触发时报「被打断」，不当成信号不好的超时", async () => {
+  let now = 1_000;
+  const capture = createAttendanceLocationCapture({
+    now: () => now,
+    timeoutMs: 15,
+    watch: async () => ({ remove() {} }),
+  });
+  const pending = capture.capture();
+  // 模拟员工扫完码就锁屏：JS 停摆 2 分钟，回到前台时计时器才补触发。
+  now += 120_000;
+  await assert.rejects(pending, { code: "LOCATION_INTERRUPTED" });
+  // 同一次采集之后也保持这个结论，不能变回超时。
+  await assert.rejects(capture.capture(), { code: "LOCATION_INTERRUPTED" });
+});
+
+test("计时器按时触发时仍是普通超时", async () => {
+  let now = 1_000;
+  const capture = createAttendanceLocationCapture({
+    now: () => now,
+    timeoutMs: 15,
+    watch: async () => ({ remove() {} }),
+  });
+  const pending = capture.capture();
+  now += 15;
+  await assert.rejects(pending, { code: "LOCATION_TIMEOUT" });
+});
