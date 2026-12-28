@@ -16,10 +16,11 @@ import {
   toSupplierCascaderValue,
   withGrades,
   withSupplierCascader,
+  withSupplyStatuses,
   withWarehouseCategories,
 } from './categoryFilterLogic'
 
-// 商品范围过滤的纯逻辑（附录 D.1 + 商品等级）：状态 → 查询参数、隐藏供应商 200、供应商级联（复用商品管理页语义）、等级多选、树数据。
+// 商品范围过滤的纯逻辑（附录 D.1 + 商品等级 + 上下架）：状态 → 查询参数、隐藏供应商 200、供应商级联（复用商品管理页语义）、等级与上下架多选、树数据。
 
 const UNASSIGNED = '__unassigned__'
 
@@ -42,6 +43,15 @@ assert.deepEqual(g1.grades, ['A', 'B', 'none'], '只认 A/B/C/D/none，去重，
 assert.deepEqual(toScopeFilter(g1), { grades: ['A', 'B', 'none'] })
 assert.equal(withGrades(g1, ['A', 'none', 'B']), g1, '同一组等级无论点选顺序都得到同一状态')
 assert.deepEqual(withGrades(g1, ['d']).grades, [], '小写 d 不是合法取值（等级字母大写）')
+
+// ---------- 上下架（normal / delisted / outOfStock，多选取并集） ----------
+const p1 = withSupplyStatuses(empty, ['outOfStock', 'delisted', 'gone', 'delisted', ''])
+assert.deepEqual(p1.supplyStatuses, ['delisted', 'outOfStock'], '只认三种状态，去重，按 上架→下架→断货 的固定顺序')
+assert.deepEqual(toScopeFilter(p1), { supplyStatuses: ['delisted', 'outOfStock'] })
+assert.equal(withSupplyStatuses(p1, ['outOfStock', 'delisted']), p1, '同一组状态无论点选顺序都返回原对象（不触发重新请求）')
+assert.equal(countActiveFilters(p1), 1, '选几种都只算一组条件')
+assert.deepEqual(toScopeFilter(withSupplyStatuses(p1, [])), {}, '清空后不再带该条件')
+assert.notEqual(scopeFilterKey(toScopeFilter(p1)), scopeFilterKey({}), '上下架参与请求键：换了就重新取数、回第 1 页')
 
 // ---------- 供应商级联：隐藏 200，复用商品管理页的级联语义 ----------
 const s1 = withSupplierCascader(empty, ['S1'])
@@ -71,24 +81,26 @@ const hidden = withSupplierCascader(s2, ['200', 'wh-x'])
 assert.equal(hidden.supplierCode, undefined, '200 不会成为供应商条件')
 assert.deepEqual(toScopeFilter(hidden), {})
 
-// 三类条件互不影响
-const combined = withGrades(withWarehouseCategories(s2, ['wh-a']), ['C'])
+// 四类条件互不影响
+const combined = withSupplyStatuses(withGrades(withWarehouseCategories(s2, ['wh-a']), ['C']), ['delisted'])
 assert.deepEqual(toScopeFilter(combined), {
   warehouseCategoryGuids: ['wh-a'],
   localSupplierCode: 'S1',
   supplierCategoryGuids: ['child-2'],
   grades: ['C'],
+  supplyStatuses: ['delisted'],
 })
-assert.equal(countActiveFilters(combined), 3, '仓库分类 / 供应商分类 / 等级各算 1 组')
+assert.equal(countActiveFilters(combined), 4, '仓库分类 / 供应商分类 / 等级 / 上下架各算 1 组')
 const changedSupplier = withSupplierCascader(combined, ['S2'])
 assert.deepEqual(changedSupplier.warehouseCategoryGuids, ['wh-a'], '换供应商不动仓库分类')
 assert.deepEqual(changedSupplier.grades, ['C'], '换供应商不动等级')
-assert.equal(countActiveFilters(withSupplierCascader(combined, undefined)), 2)
+assert.deepEqual(changedSupplier.supplyStatuses, ['delisted'], '换供应商不动上下架')
+assert.equal(countActiveFilters(withSupplierCascader(combined, undefined)), 3)
 
 // ---------- 请求键：选择顺序无关 ----------
 assert.equal(
-  scopeFilterKey({ warehouseCategoryGuids: ['b', 'a'], grades: ['B', 'A'] }),
-  scopeFilterKey({ warehouseCategoryGuids: ['a', 'b'], grades: ['A', 'B'] }),
+  scopeFilterKey({ warehouseCategoryGuids: ['b', 'a'], grades: ['B', 'A'], supplyStatuses: ['outOfStock', 'delisted'] }),
+  scopeFilterKey({ warehouseCategoryGuids: ['a', 'b'], grades: ['A', 'B'], supplyStatuses: ['delisted', 'outOfStock'] }),
   '数组顺序不同的同一组条件键相同',
 )
 assert.notEqual(scopeFilterKey({ localSupplierCode: 'S1' }), scopeFilterKey({ localSupplierCode: 'S2' }))
@@ -120,6 +132,7 @@ assert.deepEqual(toBatchFilter({ keyword: '  笔 ', status: 'all' }, toScopeFilt
   supplierCategoryGuids: [],
   supplierCategoryUnassignedOnly: false,
   grades: [],
+  supplyStatuses: [],
 }, '空条件给固定形状：空数组 / null / false')
 assert.deepEqual(toBatchFilter({ status: 'unset' }, toScopeFilter(combined)), {
   keyword: '',
@@ -129,7 +142,8 @@ assert.deepEqual(toBatchFilter({ status: 'unset' }, toScopeFilter(combined)), {
   supplierCategoryGuids: ['child-2'],
   supplierCategoryUnassignedOnly: false,
   grades: ['C'],
-})
+  supplyStatuses: ['delisted'],
+}, '上下架条件要跟着进批量目标：漏带的话会改到没显示出来的商品')
 
 // ---------- 仓库分类树 → TreeSelect 数据 ----------
 const warehouse: WarehouseCategoryNode[] = [
@@ -191,6 +205,7 @@ assert.equal(failed[0].children?.[1].kind, 'retry', '加载失败给可点的重
     supplierCategoryLabel: (code: string, guid: string) => (code === 'S1' && guid === 'child-2' ? '文具 / 笔' : undefined),
     unassigned: '未归类',
     gradeLabel: (grade: string) => (grade === 'none' ? '未分级' : grade),
+    supplyLabel: (status: string) => ({ normal: '上架', delisted: '下架', outOfStock: '断货' } as Record<string, string>)[status],
     more: (count: number) => `等 ${count} 项`,
   }
   assert.deepEqual(buildFilterChips(empty, lookups), [], '没有条件没有标签')
@@ -202,11 +217,12 @@ assert.equal(failed[0].children?.[1].kind, 'retry', '加载失败给可点的重
   assert.deepEqual(buildFilterChips(withSupplierCascader(empty, ['S1', UNASSIGNED]), lookups), [{ id: 'supplier', label: 'Kmart / 未归类' }])
   assert.deepEqual(buildFilterChips(withSupplierCascader(empty, ['S9']), lookups), [{ id: 'supplier', label: 'S9' }], '查不到名称时退回编码')
   assert.deepEqual(buildFilterChips(withGrades(empty, ['none', 'B', 'A']), lookups), [{ id: 'grades', label: 'A、B、未分级' }])
-  assert.deepEqual(buildFilterChips(combined, lookups).map((chip) => chip.id), ['warehouse', 'supplier', 'grades'], '三组条件各一个标签')
+  assert.deepEqual(buildFilterChips(withSupplyStatuses(empty, ['outOfStock', 'delisted']), lookups), [{ id: 'supply', label: '下架、断货' }])
+  assert.deepEqual(buildFilterChips(combined, lookups).map((chip) => chip.id), ['warehouse', 'supplier', 'grades', 'supply'], '四组条件各一个标签')
 
   // 「按当前筛选」的目标 → 列表查询：只带有值的条件
   assert.deepEqual(batchFilterToQuery(toBatchFilter({ keyword: '笔', status: 'all' }, toScopeFilter(combined)), { status: 'set', page: 1, pageSize: 1 }), {
-    keyword: '笔', status: 'set', warehouseCategoryGuids: ['wh-a'], localSupplierCode: 'S1', supplierCategoryGuids: ['child-2'], grades: ['C'], page: 1, pageSize: 1,
+    keyword: '笔', status: 'set', warehouseCategoryGuids: ['wh-a'], localSupplierCode: 'S1', supplierCategoryGuids: ['child-2'], grades: ['C'], supplyStatuses: ['delisted'], page: 1, pageSize: 1,
   })
   assert.deepEqual(batchFilterToQuery(toBatchFilter({ status: 'all' }, {}), { status: 'set', page: 1, pageSize: 1 }), { keyword: undefined, status: 'set', page: 1, pageSize: 1 }, '空条件')
 }

@@ -14,9 +14,10 @@ import type {
   ProductSpecListQuery,
   ProductSpecStatusFilter,
 } from '../../../../types/planogram'
-import { GradeChips, SupplierCategorySelect, WarehouseCategorySelect } from '../categoryFilter/CategoryFilterControls'
+import { GradeChips, SupplierCategorySelect, SupplyStatusChips, WarehouseCategorySelect } from '../categoryFilter/CategoryFilterControls'
 import { scopeFilterKey, toBatchFilter } from '../categoryFilter/categoryFilterLogic'
 import { useCategoryFilter } from '../categoryFilter/useCategoryFilter'
+import { tagToneOf } from '../Designer/tagDisplay'
 import GradeTag from '../GradeTag'
 import {
   DEFAULT_IMAGE_REVIEW,
@@ -35,6 +36,8 @@ import {
   type ImageReviewQuery,
   type PagingState,
 } from '../planogramLogic'
+import { SUPPLY_STATUS_TEXT } from '../supplyStatusDisplay'
+import TagToneBadge from '../TagToneBadge'
 import { useDebouncedValue, usePlanogramRequest } from '../usePlanogramRequest'
 import BatchEditModal from './BatchEditModal'
 import {
@@ -77,9 +80,9 @@ interface BatchSession {
 }
 
 /**
- * 商品陈列参数：一排筛选条（搜索 / 状态 / 仓库分类 / 本地供应商分类 / 等级 / 清除）+ 列表（带缩略图）+ 右侧抽屉编辑；
+ * 商品陈列参数：一排筛选条（搜索 / 状态 / 仓库分类 / 本地供应商分类 / 等级 / 上下架 / 清除）+ 列表（带缩略图）+ 右侧抽屉编辑；
  * 有编辑权限时多一列勾选（跨页保留，最多 2000 个）和蓝色操作条，可「批量修改参数」（已选）或「按当前筛选的全部 N 个批量修改」。
- * 「图片校对」是同一批商品的另一种视图（ImageReview），共用搜索和分类 / 等级筛选。
+ * 「图片校对」是同一批商品的另一种视图（ImageReview），共用搜索和分类 / 等级 / 上下架筛选。
  */
 export default function ProductSpecs({ canEdit, canManage, hooks, hooksReady, hooksFailed, onReloadHooks, review, onReviewChange }: ProductSpecsProps) {
   const { t, i18n } = useTranslation()
@@ -226,6 +229,16 @@ export default function ProductSpecs({ canEdit, canManage, hooks, hooksReady, ho
         render: (_: unknown, row) => <GradeTag grade={row.grade} />,
       },
       {
+        // 下架 / 断货用与价签同色的小标签，上架只写灰字，免得满屏标签；接口没给状态时写「—」
+        title: t('planogram.supply.label'),
+        key: 'supply',
+        render: (_: unknown, row) => {
+          const tone = tagToneOf(row.supplyStatus)
+          if (tone) return <TagToneBadge tone={tone} />
+          return <span className="planogram-muted-text">{row.supplyStatus ? t(SUPPLY_STATUS_TEXT[row.supplyStatus].label) : EMPTY_CELL}</span>
+        },
+      },
+      {
         // 仓库分类完整路径（「 > 」分隔）按原样显示，过长省略并在悬浮里给全路径
         title: t('planogram.spec.col.warehouse'),
         key: 'warehouse',
@@ -338,6 +351,10 @@ export default function ProductSpecs({ canEdit, canManage, hooks, hooksReady, ho
       <div className="planogram-filter-grades">
         <span className="planogram-filter-caption">{t('planogram.grade.label')}</span>
         <GradeChips filter={categoryFilter} />
+      </div>
+      <div className="planogram-filter-grades">
+        <span className="planogram-filter-caption">{t('planogram.supply.label')}</span>
+        <SupplyStatusChips filter={categoryFilter} />
       </div>
       <Button type="link" className="planogram-filter-clear" icon={<FilterOutlined />} disabled={!hasAnyFilter} onClick={clearAllFilters}>
         {t('planogram.categoryFilter.clear')}

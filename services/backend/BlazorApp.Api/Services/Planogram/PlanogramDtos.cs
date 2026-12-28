@@ -322,6 +322,12 @@ public sealed class ProductSpecListItemDto
     /// <summary>被多少个陈列方案引用（按方案明细计数，同一方案多行只算一次）。</summary>
     public int ReferencedPlanCount { get; set; }
 
+    /// <summary>
+    /// 现在的供货状态（<see cref="PlanogramSupplyStatus"/>），与价签底色同一套规则。
+    /// 只读：与 <see cref="Grade"/> 一样按当前页商品小查询回填。
+    /// </summary>
+    public string SupplyStatus { get; set; } = PlanogramSupplyStatus.Normal;
+
     public ProductDisplaySpecDto? Spec { get; set; }
 
     /// <summary>
@@ -371,6 +377,12 @@ public sealed class ProductSpecFilterDto
 
     /// <summary>商品等级：A / B / C / D / none（未分级），多选取并集；未知值报校验错误。</summary>
     public List<string>? Grades { get; set; }
+
+    /// <summary>
+    /// 供货状态（<see cref="PlanogramSupplyStatus"/>）：normal 上架 / delisted 下架 / outOfStock 断货，多选取并集；
+    /// 不选或三种全选等于不过滤，未知值报校验错误。
+    /// </summary>
+    public List<string>? SupplyStatuses { get; set; }
 
     /// <summary>图片状态（<see cref="ProductImageStatus"/>）；没有陈列参数的商品谈不上校对，选了任何一种都不包含它们。</summary>
     public int? ImageStatus { get; set; }
@@ -833,6 +845,8 @@ public static class PlanogramSupplyStatus
 
     /// <summary>断货：仓库已下架，当前有效的供货说明是「会补货」（分店端显示「暂时缺货 · 计划补货」）。</summary>
     public const string OutOfStock = "outOfStock";
+
+    public static readonly string[] All = { Normal, Delisted, OutOfStock };
 }
 
 /// <summary>

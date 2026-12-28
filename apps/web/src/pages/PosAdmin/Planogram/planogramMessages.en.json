@@ -191,7 +191,7 @@
         "currentHook": "Current hook",
         "dims": "{{w}}×{{h}}×{{t}}",
         "dragAria": "Drag {{name}} onto the canvas, or press Enter to add it to the first free spot",
-        "emptyFiltered": "No products match the chosen categories / grades. Adjust or clear them.",
+        "emptyFiltered": "No products match the filters. Adjust or clear them.",
         "emptySet": "No products have display specs yet. Add them in the Product display specs tab first.",
         "filter": "Filter",
         "filterClear": "Clear",
@@ -1086,6 +1086,11 @@
       "unsetRow": "No display specs · cannot be used in the designer"
     },
     "subtitle": "Package sizes, per-hook quantities and the shelf and hook models that make planograms accurate to the millimetre",
+    "supply": {
+      "label": "Listing",
+      "normal": "Listed",
+      "normalTip": "Supplied by the warehouse, or not a warehouse item"
+    },
     "tabs": {
       "models": "Shelf & hook models",
       "plans": "Planograms",

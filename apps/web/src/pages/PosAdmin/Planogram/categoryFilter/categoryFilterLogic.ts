@@ -2,19 +2,22 @@
  * 商品陈列图「商品范围过滤」的纯逻辑（商品陈列参数列表、设计器商品库、批量修改「按当前筛选」共用，附录 D.1）。
  * 不依赖 React / antd，便于单元测试；状态 hook 在 useCategoryFilter.ts，控件形态另行设计。
  *
- * 过滤条件三组：
+ * 过滤条件四组：
  * - 仓库分类（多选，服务端展开含全部子分类）；
  * - 本地供应商分类（供应商 → 分类级联，含「未归类」伪叶子）。**隐藏供应商 200**：200 的分类就是仓库分类，已由「仓库分类」覆盖；
- * - 商品等级（A / B / C / D / none=未分级，多选取并集）。
+ * - 商品等级（A / B / C / D / none=未分级，多选取并集）；
+ * - 供货状态（上架 / 下架 / 断货，多选取并集），与价签底色同一套规则。
  *
  * 供应商级联复用商品管理页的纯函数（supplierCategoryFilter.ts / supplierCategoryOptions.ts），语义与商品列表一致；
- * 这里不复制其逻辑，只在外面包一层「隐藏 200 + 多选仓库分类 + 等级」。
+ * 这里不复制其逻辑，只在外面包一层「隐藏 200 + 多选仓库分类 + 等级 + 供货状态」。
  */
 import type { WarehouseCategoryNode } from '../../../../services/warehouseCategoryService'
 import { HOT_BARGAIN_SUPPLIER_CODE } from '../../../../types/localSupplierCategory'
 import {
   PLANOGRAM_GRADE_VALUES,
+  PLANOGRAM_SUPPLY_STATUS_VALUES,
   type PlanogramProductGrade,
+  type PlanogramSupplyStatus,
   type ProductSpecBatchFilter,
   type ProductSpecListQuery,
   type ProductSpecScopeFilter,
@@ -47,6 +50,8 @@ export interface ProductFilterState {
   supplierCategoryUnassignedOnly: boolean
   /** 商品等级（取并集）；已按 A→D→none 的固定顺序排好。 */
   grades: PlanogramProductGrade[]
+  /** 供货状态（取并集）；已按 上架→下架→断货 的固定顺序排好。 */
+  supplyStatuses: PlanogramSupplyStatus[]
 }
 
 export function createEmptyFilterState(): ProductFilterState {
@@ -56,6 +61,7 @@ export function createEmptyFilterState(): ProductFilterState {
     supplierCategoryGuid: undefined,
     supplierCategoryUnassignedOnly: false,
     grades: [],
+    supplyStatuses: [],
   }
 }
 
@@ -82,6 +88,13 @@ export function withGrades(state: ProductFilterState, grades: readonly string[])
   const wanted = new Set<string>(grades)
   const next = PLANOGRAM_GRADE_VALUES.filter((grade) => wanted.has(grade))
   return sameList(next, state.grades) ? state : { ...state, grades: next }
+}
+
+/** 供货状态多选变更：只认上架 / 下架 / 断货，去重，并按固定顺序排列。 */
+export function withSupplyStatuses(state: ProductFilterState, statuses: readonly string[]): ProductFilterState {
+  const wanted = new Set<string>(statuses)
+  const next = PLANOGRAM_SUPPLY_STATUS_VALUES.filter((status) => wanted.has(status))
+  return sameList(next, state.supplyStatuses) ? state : { ...state, supplyStatuses: next }
 }
 
 /**
@@ -142,7 +155,7 @@ export function toSupplierCascaderValue(
  * 状态 → 过滤条件（附录 D.1 的字段名）。**只输出有值的条件**：没选的条件不出现，请求键与查询串都保持干净。
  * - 仓库分类 → warehouseCategoryGuids；
  * - 选了供应商 → localSupplierCode；选了该供应商下的某个分类 → supplierCategoryGuids=[guid]；选了「未归类」→ supplierCategoryUnassignedOnly=true；
- * - 等级 → grades。
+ * - 等级 → grades；供货状态 → supplyStatuses。
  */
 export function toScopeFilter(state: ProductFilterState): ProductSpecScopeFilter {
   const filter: ProductSpecScopeFilter = {}
@@ -153,6 +166,7 @@ export function toScopeFilter(state: ProductFilterState): ProductSpecScopeFilter
     else if (state.supplierCategoryGuid) filter.supplierCategoryGuids = [state.supplierCategoryGuid]
   }
   if (state.grades.length > 0) filter.grades = [...state.grades]
+  if (state.supplyStatuses.length > 0) filter.supplyStatuses = [...state.supplyStatuses]
   return filter
 }
 
@@ -164,14 +178,16 @@ export function scopeFilterKey(filter: ProductSpecScopeFilter): string {
     c: [...(filter.supplierCategoryGuids ?? [])].sort(),
     u: filter.supplierCategoryUnassignedOnly === true,
     g: [...(filter.grades ?? [])].sort(),
+    p: [...(filter.supplyStatuses ?? [])].sort(),
   })
 }
 
-/** 已生效的条件组数（用于「筛选」按钮上的条数）：仓库分类 / 供应商分类 / 等级，每组最多算 1。 */
+/** 已生效的条件组数（用于「筛选」按钮上的条数）：仓库分类 / 供应商分类 / 等级 / 供货状态，每组最多算 1。 */
 export function countActiveFilters(state: ProductFilterState): number {
   return (state.warehouseCategoryGuids.length > 0 ? 1 : 0)
     + (state.supplierCode ? 1 : 0)
     + (state.grades.length > 0 ? 1 : 0)
+    + (state.supplyStatuses.length > 0 ? 1 : 0)
 }
 
 export function hasActiveFilter(state: ProductFilterState): boolean {
@@ -191,6 +207,7 @@ export function toBatchFilter(
     supplierCategoryGuids: [...(scope.supplierCategoryGuids ?? [])],
     supplierCategoryUnassignedOnly: scope.supplierCategoryUnassignedOnly === true,
     grades: [...(scope.grades ?? [])],
+    supplyStatuses: [...(scope.supplyStatuses ?? [])],
   }
 }
 
@@ -270,7 +287,7 @@ export function buildSupplierCascaderOptions(input: {
 // 生效条件的标签（设计器商品库「可逐个删除的条件标签」）
 // ---------------------------------------------------------------------------
 
-export type FilterChipId = 'warehouse' | 'supplier' | 'grades'
+export type FilterChipId = 'warehouse' | 'supplier' | 'grades' | 'supply'
 
 export interface FilterChip {
   id: FilterChipId
@@ -288,6 +305,8 @@ export interface FilterChipLookups {
   unassigned: string
   /** 等级 → 简短名（A / B / 未分级）。 */
   gradeLabel: (grade: PlanogramProductGrade) => string
+  /** 供货状态 → 上架 / 下架 / 断货。 */
+  supplyLabel: (status: PlanogramSupplyStatus) => string
   /** 仓库分类选了多个时的省略写法：「手工、圣诞 等 3 项」里的「等 N 项」。 */
   more: (count: number) => string
 }
@@ -296,7 +315,7 @@ export interface FilterChipLookups {
  * 状态 → 条件标签（每组条件一个标签，可单独删除）：
  * - 仓库分类：前两个名称用「、」连接，多于两个时追加「等 N 项」；
  * - 供应商分类：「供应商 / 分类路径」，只选供应商时只有供应商名，「未归类」写成「供应商 / 未归类」；
- * - 等级：「A、B、未分级」。
+ * - 等级：「A、B、未分级」；供货状态：「下架、断货」。
  */
 export function buildFilterChips(state: ProductFilterState, lookups: FilterChipLookups): FilterChip[] {
   const chips: FilterChip[] = []
@@ -317,6 +336,9 @@ export function buildFilterChips(state: ProductFilterState, lookups: FilterChipL
   if (state.grades.length > 0) {
     chips.push({ id: 'grades', label: state.grades.map((grade) => lookups.gradeLabel(grade)).join('、') })
   }
+  if (state.supplyStatuses.length > 0) {
+    chips.push({ id: 'supply', label: state.supplyStatuses.map((status) => lookups.supplyLabel(status)).join('、') })
+  }
   return chips
 }
 
@@ -333,6 +355,7 @@ export function batchFilterToQuery(
     ...(filter.supplierCategoryGuids.length > 0 ? { supplierCategoryGuids: filter.supplierCategoryGuids } : {}),
     ...(filter.supplierCategoryUnassignedOnly ? { supplierCategoryUnassignedOnly: true } : {}),
     ...(filter.grades.length > 0 ? { grades: filter.grades } : {}),
+    ...(filter.supplyStatuses.length > 0 ? { supplyStatuses: filter.supplyStatuses } : {}),
     page: override.page,
     pageSize: override.pageSize,
   }

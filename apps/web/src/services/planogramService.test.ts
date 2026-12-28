@@ -520,10 +520,10 @@ try {
   assert.ok(unresolved.kind === 'error' && unresolved.code === 'PLANOGRAM_IMPORT_UNRESOLVED' && Array.isArray(unresolved.details) && unresolved.details.length === 2, '缺失编码的 details 带出')
   nextStatus = 200
 
-  // 19) 商品陈列参数列表的范围过滤（附录 D.1 + 商品等级）：数组用重复键，空条件不出现，等级只认 A/B/C/D/none
+  // 19) 商品陈列参数列表的范围过滤（附录 D.1 + 商品等级 + 上下架）：数组用重复键，空条件不出现，等级、上下架只认固定取值
   ok({ items: [], total: 0, page: 1, pageSize: 20 })
   await listProductSpecs({ status: 'all', page: 1, pageSize: 20 })
-  for (const name of ['warehouseCategoryGuids', 'localSupplierCode', 'supplierCategoryGuids', 'supplierCategoryUnassignedOnly', 'grades']) {
+  for (const name of ['warehouseCategoryGuids', 'localSupplierCode', 'supplierCategoryGuids', 'supplierCategoryUnassignedOnly', 'grades', 'supplyStatuses']) {
     assert.equal(last().url.searchParams.has(name), false, `没选条件时不带 ${name}`)
   }
   await listProductSpecs({
@@ -534,6 +534,7 @@ try {
     supplierCategoryGuids: ['cat-1'],
     supplierCategoryUnassignedOnly: false,
     grades: ['A', 'none', 'Z' as never, 'A'],
+    supplyStatuses: ['delisted', 'outOfStock', 'gone' as never, 'delisted'],
     page: 2,
     pageSize: 50,
   })
@@ -542,6 +543,7 @@ try {
   assert.deepEqual(last().url.searchParams.getAll('supplierCategoryGuids'), ['cat-1'])
   assert.equal(last().url.searchParams.has('supplierCategoryUnassignedOnly'), false, 'false 不出现在查询串里')
   assert.deepEqual(last().url.searchParams.getAll('grades'), ['A', 'none'], '等级重复键：只认 A/B/C/D/none，去重')
+  assert.deepEqual(last().url.searchParams.getAll('supplyStatuses'), ['delisted', 'outOfStock'], '上下架重复键：只认三种状态，去重')
   assert.equal(last().url.searchParams.get('keyword'), '笔')
   assert.equal(last().url.searchParams.get('status'), 'set')
   assert.equal(last().url.searchParams.get('page'), '2')
@@ -549,7 +551,7 @@ try {
   await listProductSpecs({ status: 'unset', localSupplierCode: 'S1', supplierCategoryUnassignedOnly: true, page: 1, pageSize: 20 })
   assert.equal(last().url.searchParams.get('supplierCategoryUnassignedOnly'), 'true')
   assert.deepEqual(productSpecScopeParams({}), {
-    warehouseCategoryGuids: undefined, localSupplierCode: undefined, supplierCategoryGuids: undefined, supplierCategoryUnassignedOnly: undefined, grades: undefined,
+    warehouseCategoryGuids: undefined, localSupplierCode: undefined, supplierCategoryGuids: undefined, supplierCategoryUnassignedOnly: undefined, grades: undefined, supplyStatuses: undefined,
   })
 
   // 20) 批量修改：POST product-specs/batch，请求体原样提交；响应数字兜底、跳过明细归一化
@@ -560,11 +562,11 @@ try {
     createMissing: false,
     dryRun: true,
   }
-  // 列表行新增字段：等级只认 A～D（大小写不敏感，其余为 null）、仓库分类路径按原样
+  // 列表行新增字段：等级只认 A～D（大小写不敏感，其余为 null）、仓库分类路径按原样、供货状态
   ok({
     items: [
-      { productCode: 'G1', productName: 'a', retailPrice: 1, grade: 'b', warehouseCategoryPath: '百货 > 收纳 > 收纳盒', itemNumber: 'HB038-158' },
-      { productCode: 'G2', productName: 'b', retailPrice: 1, grade: 'none', warehouseCategoryPath: null },
+      { productCode: 'G1', productName: 'a', retailPrice: 1, grade: 'b', warehouseCategoryPath: '百货 > 收纳 > 收纳盒', itemNumber: 'HB038-158', supplyStatus: 'delisted' },
+      { productCode: 'G2', productName: 'b', retailPrice: 1, grade: 'none', warehouseCategoryPath: null, supplyStatus: 'normal' },
       { productCode: 'G3', productName: 'c', retailPrice: 1, grade: 'E' },
     ],
     total: 3, page: 1, pageSize: 20,
@@ -573,6 +575,7 @@ try {
   assert.deepEqual(graded.items.map((item) => item.grade), ['B', null, null], '等级字母归一化成大写，其余为 null（未分级）')
   assert.equal(graded.items[0].warehouseCategoryPath, '百货 > 收纳 > 收纳盒', '仓库分类路径按原样（分隔符「 > 」）')
   assert.equal(graded.items[1].warehouseCategoryPath, null)
+  assert.deepEqual(graded.items.map((item) => item.supplyStatus), ['delisted', 'normal', null], '供货状态按原样；接口没给是 null，不能当成上架')
   assert.equal(graded.items[0].itemNumber, 'HB038-158')
 
   ok({
@@ -608,7 +611,7 @@ try {
   assert.equal(preview.changedItems[1].before, null, 'create 的 before 恒为 null')
   assert.equal(preview.changedItems[1].after.hangHoleType, 2)
   const filterBatch = {
-    target: { filter: { keyword: '', status: 'all' as const, warehouseCategoryGuids: ['wh-a'], localSupplierCode: null, supplierCategoryGuids: [], supplierCategoryUnassignedOnly: false, grades: ['A' as const] } },
+    target: { filter: { keyword: '', status: 'all' as const, warehouseCategoryGuids: ['wh-a'], localSupplierCode: null, supplierCategoryGuids: [], supplierCategoryUnassignedOnly: false, grades: ['A' as const], supplyStatuses: ['delisted' as const] } },
     patch: { hangHoleType: 1 as const },
     createMissing: true,
     dryRun: false,

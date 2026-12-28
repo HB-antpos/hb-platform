@@ -106,7 +106,8 @@ namespace BlazorApp.Api.Controllers.React
         /// <summary>
         /// 商品参数列表（联 Product）；status：all / set / unset。附录 D.1 的过滤条件：数组用重复键
         /// （如 <c>warehouseCategoryGuids=a&amp;warehouseCategoryGuids=b</c>），空值 / 空白 / 重复会被忽略，分类各最多 200 个；
-        /// grades 取 A / B / C / D / none（未分级），多选取并集；imageStatus 取 0 待校对 / 1 已确认 / 2 需换图。
+        /// grades 取 A / B / C / D / none（未分级），多选取并集；supplyStatuses 取 normal 上架 / delisted 下架 / outOfStock 断货，
+        /// 多选取并集；imageStatus 取 0 待校对 / 1 已确认 / 2 需换图。
         /// 默认按 ProductCode 排，sortByItemNumber=true 按货号排。
         /// </summary>
         [HttpGet("product-specs")]
@@ -119,6 +120,7 @@ namespace BlazorApp.Api.Controllers.React
             [FromQuery] string[]? supplierCategoryGuids,
             [FromQuery] bool? supplierCategoryUnassignedOnly,
             [FromQuery] string[]? grades,
+            [FromQuery] string[]? supplyStatuses,
             [FromQuery] int? imageStatus,
             [FromQuery] bool? usedInPlansOnly,
             [FromQuery] int page = 1,
@@ -135,6 +137,7 @@ namespace BlazorApp.Api.Controllers.React
                     SupplierCategoryGuids = supplierCategoryGuids?.ToList(),
                     SupplierCategoryUnassignedOnly = supplierCategoryUnassignedOnly,
                     Grades = grades?.ToList(),
+                    SupplyStatuses = supplyStatuses?.ToList(),
                     ImageStatus = imageStatus,
                     UsedInPlansOnly = usedInPlansOnly,
                 },

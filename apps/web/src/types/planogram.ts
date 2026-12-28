@@ -196,6 +196,8 @@ export interface ProductSpecListItemDto {
   grade?: PlanogramGradeLetter | null
   /** 仓库分类完整路径，分隔符「 > 」（如「手工 > 纸品 > 皱纹纸」），没有仓库分类为 null；按原样显示。 */
   warehouseCategoryPath?: string | null
+  /** 现在的供货状态（上架 / 下架 / 断货），与价签底色同一套规则；只读。接口没给时是 null，不当成上架。 */
+  supplyStatus?: PlanogramSupplyStatus | null
   hasSpec: boolean
   referencedPlanCount: number
   spec?: ProductDisplaySpecDto | null
@@ -232,7 +234,8 @@ export type PlanogramGradeLetter = Exclude<PlanogramProductGrade, typeof PLANOGR
  * - warehouseCategoryGuids：仓库分类，服务端按分类树展开含全部子分类；
  * - localSupplierCode：单个本地供应商；
  * - supplierCategoryGuids：本地供应商分类（含子分类）；supplierCategoryUnassignedOnly：只看「未归类」；
- * - grades：商品等级（11-04 追加，协调人口头补充，附录 D 稍后补）。
+ * - grades：商品等级（11-04 追加，协调人口头补充，附录 D 稍后补）；
+ * - supplyStatuses：供货状态（上架 / 下架 / 断货），多选取并集，与价签底色同一套规则。
  */
 export interface ProductSpecScopeFilter {
   warehouseCategoryGuids?: string[]
@@ -240,6 +243,7 @@ export interface ProductSpecScopeFilter {
   supplierCategoryGuids?: string[]
   supplierCategoryUnassignedOnly?: boolean
   grades?: PlanogramProductGrade[]
+  supplyStatuses?: PlanogramSupplyStatus[]
 }
 
 export interface ProductSpecListQuery extends ProductSpecScopeFilter {
@@ -505,6 +509,7 @@ export interface ProductSpecBatchFilter {
   supplierCategoryGuids: string[]
   supplierCategoryUnassignedOnly: boolean
   grades: PlanogramProductGrade[]
+  supplyStatuses: PlanogramSupplyStatus[]
 }
 
 /** 二选一：勾选的货号（≤ 2000），或按当前筛选。 */
@@ -610,10 +615,12 @@ export interface ProductSpecBatchResultDto {
 // ---------------------------------------------------------------------------
 
 /**
- * 商品现在的供货状态，陈列图上用价签底色表示：
- * normal 正常（不标色）/ delisted 下架（红：仓库已下架，或商品已停用）/ outOfStock 断货（黄：仓库已下架但登记了会补货）。
+ * 商品现在的供货状态，陈列图上用价签底色表示，商品列表和商品库按它筛选：
+ * normal 上架（不标色；不归仓库供货的商品也算）/ delisted 下架（红：仓库已下架，或商品已停用）/
+ * outOfStock 断货（黄：仓库已下架但登记了会补货）。
  */
-export type PlanogramSupplyStatus = 'normal' | 'delisted' | 'outOfStock'
+export const PLANOGRAM_SUPPLY_STATUS_VALUES = ['normal', 'delisted', 'outOfStock'] as const
+export type PlanogramSupplyStatus = (typeof PLANOGRAM_SUPPLY_STATUS_VALUES)[number]
 
 /** salesFrom / salesTo 是营业日（YYYY-MM-DD，含两端），要么都给、要么都不给；都不给就只要供货状态，不查销量。 */
 export interface PlanogramProductInsightsRequest {

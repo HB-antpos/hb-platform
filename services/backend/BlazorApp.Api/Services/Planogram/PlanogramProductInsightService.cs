@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Linq.Expressions;
 using BlazorApp.Api.Data;
 using BlazorApp.Shared.DTOs;
 using BlazorApp.Shared.Models;
@@ -83,7 +84,7 @@ public sealed class PlanogramProductInsightService : IPlanogramProductInsightSer
             return ApiResponse<PlanogramProductInsightsDto>.OK(result);
         }
 
-        var statuses = await LoadSupplyStatusesAsync(codes, cancellationToken);
+        var statuses = await LoadSupplyStatusesAsync(_db, codes, cancellationToken);
         var known = codes.Where(statuses.ContainsKey).ToList();
         var sales = range is null ? null : await LoadSalesAsync(known, range.Value, cancellationToken);
 
@@ -180,9 +181,67 @@ public sealed class PlanogramProductInsightService : IPlanogramProductInsightSer
             : PlanogramSupplyStatus.Delisted;
     }
 
-    /// <summary>返回「请求里的编码 → 供货状态」；主档里查不到的编码不在结果里。</summary>
-    private async Task<Dictionary<string, string>> LoadSupplyStatusesAsync(
-        IReadOnlyList<string> codes, CancellationToken cancellationToken)
+    /// <summary>
+    /// 上面这套规则的查询写法：只留供货状态在 <paramref name="statuses"/> 里的商品（多选取并集）。
+    /// 改规则时两处要一起改，测试会拿筛选结果和列表行上的状态逐个比对。
+    /// 传进来的查询必须已经排除停用、已删除的商品：它们一律算下架，这里只看仓库，不再判断主档。
+    /// <para>
+    /// 每种选法都只用一个 EXISTS / NOT EXISTS（选两种就是「不是第三种」）。不要改成几段条件用 OR 相连：
+    /// SQL Server 遇到 OR 相连的 EXISTS 没法整批比对，线上十几万商品选「下架 + 断货」60 秒都没查完。
+    /// </para>
+    /// </summary>
+    internal static ISugarQueryable<Product> WhereSupplyStatusIn(
+        ISugarQueryable<Product> query, IReadOnlyCollection<string> statuses)
+    {
+        // 选了上架：去掉没选的那几种；没选上架：只留选中的那几种。
+        var exclude = statuses.Contains(PlanogramSupplyStatus.Normal);
+        var delisted = statuses.Contains(PlanogramSupplyStatus.Delisted) != exclude;
+        var outOfStock = statuses.Contains(PlanogramSupplyStatus.OutOfStock) != exclude;
+        var willRestock = WarehouseProductSupplyPlans.WillRestock;
+
+        Expression<Func<Product, bool>> match;
+        if (delisted && outOfStock)
+        {
+            // 下架和断货一起：仓库已下架的都算，不用看供货说明。
+            match = product => SqlFunc.Subqueryable<WarehouseProduct>()
+                .Where(row => row.ProductCode == product.ProductCode && row.IsDeleted == false && row.IsActive == false)
+                .Any();
+        }
+        else if (delisted)
+        {
+            // 下架：仓库已下架，并且当前有效的说明不是「会补货」（或没登记说明）。
+            match = product => SqlFunc.Subqueryable<WarehouseProduct>()
+                .Where(row => row.ProductCode == product.ProductCode && row.IsDeleted == false && row.IsActive == false
+                    && SqlFunc.Subqueryable<WarehouseProductSupplyNotice>()
+                        .Where(notice => notice.ProductCode == row.ProductCode && notice.ClosedAtUtc == null && notice.SupplyPlan == willRestock)
+                        .NotAny())
+                .Any();
+        }
+        else if (outOfStock)
+        {
+            // 断货：仓库已下架，并且当前有效的说明是「会补货」。
+            match = product => SqlFunc.Subqueryable<WarehouseProduct>()
+                .Where(row => row.ProductCode == product.ProductCode && row.IsDeleted == false && row.IsActive == false
+                    && SqlFunc.Subqueryable<WarehouseProductSupplyNotice>()
+                        .Where(notice => notice.ProductCode == row.ProductCode && notice.ClosedAtUtc == null && notice.SupplyPlan == willRestock)
+                        .Any())
+                .Any();
+        }
+        else
+        {
+            // 一种没选、或三种全选：不筛选。
+            return query;
+        }
+
+        return query.Where(exclude ? Expression.Lambda<Func<Product, bool>>(Expression.Not(match.Body), match.Parameters) : match);
+    }
+
+    /// <summary>
+    /// 返回「请求里的编码 → 供货状态」；主档里查不到的编码不在结果里。
+    /// 价签接口和商品行（列表、方案详情）共用这一份取数。
+    /// </summary>
+    internal static async Task<Dictionary<string, string>> LoadSupplyStatusesAsync(
+        ISqlSugarClient db, IReadOnlyList<string> codes, CancellationToken cancellationToken)
     {
         // SQL Server 默认排序规则不分大小写，这里的字典也不分，保证库里查得到的都能对回请求里的写法。
         var available = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
@@ -194,7 +253,7 @@ public sealed class PlanogramProductInsightService : IPlanogramProductInsightSer
             cancellationToken.ThrowIfCancellationRequested();
             var batch = chunk.ToList();
 
-            var products = await _db.Queryable<Product>()
+            var products = await db.Queryable<Product>()
                 .Where(product => batch.Contains(product.ProductCode!))
                 .Select(product => new { product.ProductCode, product.IsActive, product.IsDeleted })
                 .ToListAsync(cancellationToken);
@@ -203,7 +262,7 @@ public sealed class PlanogramProductInsightService : IPlanogramProductInsightSer
                 available.TryAdd(product.ProductCode!, product.IsActive && !product.IsDeleted);
             }
 
-            var warehouseRows = await _db.Queryable<WarehouseProduct>()
+            var warehouseRows = await db.Queryable<WarehouseProduct>()
                 .Where(row => batch.Contains(row.ProductCode) && row.IsDeleted == false)
                 .Select(row => new { row.ProductCode, row.IsActive })
                 .ToListAsync(cancellationToken);
@@ -220,7 +279,7 @@ public sealed class PlanogramProductInsightService : IPlanogramProductInsightSer
             }
 
             // 同一商品同时最多一条未关闭的说明（表上有「未关闭 + 商品」的唯一索引），所以直接按商品取，不用再挑。
-            var notices = await _db.Queryable<WarehouseProductSupplyNotice>()
+            var notices = await db.Queryable<WarehouseProductSupplyNotice>()
                 .Where(notice => offShelf.Contains(notice.ProductCode) && notice.ClosedAtUtc == null)
                 .Select(notice => new { notice.ProductCode, notice.SupplyPlan })
                 .ToListAsync(cancellationToken);

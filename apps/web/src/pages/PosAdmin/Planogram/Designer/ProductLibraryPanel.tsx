@@ -7,7 +7,7 @@ import { useTranslation } from 'react-i18next'
 import ProductListImage from '../../../../components/ProductListImage'
 import { listProductSpecs } from '../../../../services/planogramService'
 import type { HookModelDto, ProductSpecListItemDto, ProductSpecScopeFilter } from '../../../../types/planogram'
-import { GradeChips, SupplierCategorySelect, WarehouseCategorySelect } from '../categoryFilter/CategoryFilterControls'
+import { GradeChips, SupplierCategorySelect, SupplyStatusChips, WarehouseCategorySelect } from '../categoryFilter/CategoryFilterControls'
 import { scopeFilterKey } from '../categoryFilter/categoryFilterLogic'
 import { useCategoryFilter } from '../categoryFilter/useCategoryFilter'
 import type { DisplayImage } from '../displayImage/displayImage'
@@ -15,11 +15,13 @@ import { useDisplayImages } from '../displayImage/useDisplayImages'
 import GradeTag from '../GradeTag'
 import { resolveHookQty } from '../engine/hookQty'
 import { FILTER_DEBOUNCE_MS, formatNumber, newerRow, planogramErrorText, resolvePlanogramError, SEARCH_DEBOUNCE_MS } from '../planogramLogic'
+import TagToneBadge from '../TagToneBadge'
 import { useOnReturn } from '../useOnReturn'
 import { useDebouncedValue } from '../usePlanogramRequest'
 import CroppedThumb from './CroppedThumb'
 import { pickHookForProduct, productColor } from './designerLogic'
 import { CollapseButton, type SidePanel } from './SidePanels'
+import { tagToneOf } from './tagDisplay'
 
 /** 左栏商品库每页条数。 */
 const LIBRARY_PAGE_SIZE = 30
@@ -134,6 +136,12 @@ function Thumb({ item, size, image }: { item: ProductSpecListItemDto; size: numb
   return <span className="planogram-designer-crop-thumb" style={{ width: size }}><CroppedThumb image={image} maxWidth={size} maxHeight={size + 10} fallback={uncropped} /></span>
 }
 
+/** 卡片上的小标签：商品等级，以及下架 / 断货（上架的不标）。 */
+function CardTags({ item }: { item: ProductSpecListItemDto }) {
+  const tone = tagToneOf(item.supplyStatus)
+  return <><GradeTag grade={item.grade} />{tone ? <> <TagToneBadge tone={tone} /></> : null}</>
+}
+
 /** 卡片的静态外观：列表里的卡片与拖动时跟手的 DragOverlay 共用。 */
 export function LibraryCardBody({ info, overlay }: { info: CardInfo; overlay?: boolean }) {
   const { t } = useTranslation()
@@ -152,8 +160,8 @@ export function LibraryCardBody({ info, overlay }: { info: CardInfo; overlay?: b
               !overlay && info.qty !== null && info.qty > 0 ? t('planogram.designer.library.perHook', { count: info.qty }) : null,
               !overlay ? t('planogram.designer.library.placed', { count: info.placed }) : null,
             ].filter(Boolean).join(' · ')}
-            {/* 商品等级小标签（拖动时跟手的卡片不画，保持紧凑） */}
-            {overlay ? null : <> <GradeTag grade={item.grade} /></>}
+            {/* 商品等级、下架 / 断货小标签（拖动时跟手的卡片不画，保持紧凑） */}
+            {overlay ? null : <> <CardTags item={item} /></>}
           </div>
         ) : null}
       </div>
@@ -190,7 +198,8 @@ function LibraryCard({ info, disabled, onAdd, onGoSpecs, canEdit, selectedOrder,
         <Thumb item={item} size={38} />
         <div className="planogram-designer-card-text">
           <div className="planogram-designer-card-name">{cardName(item, info.language)}</div>
-          <div className="planogram-designer-card-meta planogram-mono">{item.itemNumber || item.productCode} <GradeTag grade={item.grade} /></div>
+          {/* 等宽字体只给货号：整行加 planogram-mono 就不换行了，放不下的小标签会被截掉 */}
+          <div className="planogram-designer-card-meta"><span className="planogram-mono">{item.itemNumber || item.productCode}</span> <CardTags item={item} /></div>
           <div className="planogram-designer-card-meta planogram-warn-text">
             {t('planogram.designer.library.unset')}
             {canEdit ? <> · <Button type="link" size="small" className="planogram-inline-link" onClick={onGoSpecs}>{t('planogram.designer.library.addSpec')}</Button></> : null}
@@ -399,7 +408,7 @@ export default function ProductLibraryPanel(props: ProductLibraryPanelProps) {
             value={keywordDraft}
             onChange={(event) => setKeywordDraft(event.target.value)}
           />
-          {/* 「筛选」按钮 + 弹层：有条件时按钮高亮并显示条数；弹层里是仓库分类 / 本地供应商分类 / 商品等级 */}
+          {/* 「筛选」按钮 + 弹层：有条件时按钮高亮并显示条数；弹层里是仓库分类 / 本地供应商分类 / 商品等级 / 上下架 */}
           <Popover
             trigger="click"
             placement="bottomLeft"
@@ -418,6 +427,8 @@ export default function ProductLibraryPanel(props: ProductLibraryPanelProps) {
                 <SupplierCategorySelect filter={categoryFilter} variant="popover" />
                 <div className="planogram-filter-pop-label">{t('planogram.grade.title')}</div>
                 <GradeChips filter={categoryFilter} size="sm" />
+                <div className="planogram-filter-pop-label">{t('planogram.supply.label')}</div>
+                <SupplyStatusChips filter={categoryFilter} size="sm" />
                 <div className="planogram-filter-pop-foot">
                   <span className="planogram-muted-text planogram-small" aria-live="polite">
                     {library.loading ? '…' : t('planogram.designer.library.matchCount', { count: library.total })}
