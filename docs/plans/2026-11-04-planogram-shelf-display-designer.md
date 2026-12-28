@@ -415,6 +415,14 @@ src/services/planogramService.ts
   - 设计器商品库 = **方案 a「筛选」按钮 + 弹层**（`3-designer-library.png` 左）：仓库分类、本地供应商分类、商品等级，弹层底部显示符合数、清除、完成；有条件时按钮高亮显示条数，列表上方显示可逐个删除的条件标签。
   - 方案 3「表格内批量录入（每行值不同）」本次不做。
 
+### D.5 追加：上下架过滤（2026-12-28）
+
+- 过滤新增 `supplyStatuses[]`：取值 `normal`（上架）/ `delisted`（下架）/ `outOfStock`（断货），多选取并集；不选或三种全选等于不过滤，未知值报校验错误（字段 `supplyStatuses`）。列表、图片校对、设计器商品库与批量修改的 `target.filter` 都支持。
+- 规则与价签底色是同一套（`PlanogramProductInsightService`）：仓库商品 `IsActive = 0` 为下架；下架但当前有效的供货说明是「会补货」为断货；其余为上架，没有仓库商品记录的（不归仓库供货）也算上架，不看库存数量。
+- `ProductSpecListItemDto` 增加只读 `supplyStatus`。它是现在的状态，所以放在列表行上，不放进 `spec`（`spec` 会写进发布快照）。
+- 已停用、已删除的商品本来就不在列表里，因此列表里的「下架」都是仓库下架。
+- 上线顺序：先后端、后 Web。旧后端会忽略不认识的 `supplyStatuses`，列表会显示全部商品，「按当前筛选」批量修改也会按全部商品算。
+
 ## 附录 E：设计器增强——商品图开关、多选添加、拖拽对调 / 插入（11-04 追加，用户需求）
 
 纯前端改动（`apps/web`），无接口、无迁移、无新权限码。设计图在 `docs/design/planogram-20261104/designer-enhance/`（`1-image-toggle.png`、`2-multi-select.png`、`3-drag-rules.png`、`4-drag-cases.png`）。

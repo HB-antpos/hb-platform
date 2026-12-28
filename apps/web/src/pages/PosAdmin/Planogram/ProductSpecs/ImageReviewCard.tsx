@@ -2,10 +2,12 @@ import { ArrowRightOutlined, CheckOutlined, UploadOutlined } from '@ant-design/i
 import { Button, Spin, Tooltip } from 'antd'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import { tagToneOf } from '../Designer/tagDisplay'
 import { ASPECT_WARNING_DIFF, cropAspectDifference, formatAspectDifference, wholeImageUrl } from '../displayImage/displayImage'
 import { PackageFigure, SourceFigure } from '../displayImage/figures'
 import ImageFileButton from '../displayImage/ImageFileButton'
 import ImageStateTag from '../displayImage/ImageStateTag'
+import TagToneBadge from '../TagToneBadge'
 import type { ReviewItem } from './imageReviewLogic'
 
 /** 左边原图的边长，右边效果最大的宽高（像素）。 */
@@ -40,6 +42,7 @@ export default function ImageReviewCard({ item, canEdit, saving, onConfirm, onRe
       : item.problem === 'failed' || failed ? t('planogram.images.problem.failed') : null
   const needsUpload = status === 'none' || status === 'broken' || status === 'replace'
   const note = status === 'replace' ? row.spec.imageCrop?.note : null
+  const tone = tagToneOf(row.supplyStatus)
 
   return (
     <article className={`planogram-review-card is-${status}`} aria-label={code}>
@@ -80,7 +83,10 @@ export default function ImageReviewCard({ item, canEdit, saving, onConfirm, onRe
           </span>
         ) : null}
       </div>
-      <div className="planogram-review-name" title={row.englishName || row.productName}>{row.englishName || row.productName}</div>
+      <div className="planogram-review-name" title={row.englishName || row.productName}>
+        {tone ? <><TagToneBadge tone={tone} /> </> : null}
+        {row.englishName || row.productName}
+      </div>
       <div className="planogram-review-meta">
         {note ? t('planogram.images.reason', { note }) : (
           <>

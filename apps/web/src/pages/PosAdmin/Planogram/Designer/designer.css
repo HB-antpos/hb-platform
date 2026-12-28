@@ -865,19 +865,7 @@
   font-size: 13px;
 }
 
-/* 与价签同一个底色，颜色由组件按状态给；带文字，不只靠颜色 */
-.planogram-designer-tag-badge {
-  display: inline-block;
-  padding: 0 6px;
-  border-radius: 4px;
-  font-size: 12px;
-  font-weight: 600;
-  line-height: 18px;
-  white-space: nowrap;
-  vertical-align: middle;
-}
-
-.planogram-designer-full-card-price .planogram-designer-tag-badge {
+.planogram-designer-full-card-price .planogram-tone-badge {
   margin-left: 10px;
 }
 

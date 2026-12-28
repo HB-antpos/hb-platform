@@ -6,6 +6,7 @@ using System.Text.Encodings.Web;
 using System.Text.Json;
 using BlazorApp.Api.Authorization;
 using BlazorApp.Api.Controllers.React;
+using BlazorApp.Api.Data;
 using BlazorApp.Api.Interfaces;
 using BlazorApp.Api.Models.Planogram;
 using BlazorApp.Api.Services;
@@ -24,6 +25,7 @@ using Microsoft.AspNetCore.TestHost;
 using Microsoft.Data.SqlClient;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Moq;
 using SqlSugar;
@@ -47,6 +49,15 @@ namespace BlazorApp.Api.Tests;
 ///   P202 供应商 240 · 仓库 W-GRAND   · 未归属 · 无等级
 ///   P203 供应商 240 · 仓库 无        · 归属登记在供应商 243 名下（HQ 改过供应商，视为未归类） · 无等级
 ///   P300 供应商 243 · 仓库 无        · 归属 T-ROOT  · 等级 A
+/// 仓库上下架（决定供货状态；没写的商品没有仓库商品记录，算上架）：
+///   P100 上架                          → 上架
+///   P101 下架，没登记说明               → 下架
+///   P102 下架，登记了会补货             → 断货
+///   P104 下架，会补货的说明已关闭        → 下架
+///   P105 下架，登记的是不再供应          → 下架
+///   P200 下架，但仓库记录已软删          → 上架
+///   P201 上架，会补货的说明忘了关         → 上架
+///   P202 下架，不再供应已关闭、现为会补货 → 断货
 /// 不会出现在列表里：P900（已停用）、P901（已软删）。
 /// 仓库分类树：W-ROOT → W-CHILD1 → W-GRAND；W-ROOT → W-CHILD2；W-OTHER 独立；W-DELETED（已软删）挂在 W-ROOT 下。
 /// 供应商分类树：240 的 S-ROOT → S-CHILD；243 的 T-ROOT。
@@ -63,7 +74,7 @@ internal static class PlanogramBatchCatalog
     {
         typeof(PlanogramShelfModel), typeof(PlanogramHookModel), typeof(ProductDisplaySpec),
         typeof(PlanogramHeader), typeof(PlanogramItem), typeof(PlanogramVersion),
-        typeof(Product), typeof(ProductCategory), typeof(ProductGrade), typeof(WarehouseCategory),
+        typeof(Product), typeof(ProductCategory), typeof(ProductGrade), typeof(WarehouseCategory), typeof(WarehouseProduct),
         typeof(LocalSupplierCategory), typeof(LocalSupplierCategoryProductAssignment),
     };
 
@@ -133,6 +144,29 @@ internal static class PlanogramBatchCatalog
             Grade("P100", "A"), Grade("P101", "B"), Grade("P102", "C"), Grade("P105", "E"),
             Grade("P200", "D"), Grade("P201", "A", deleted: true), Grade("P300", "A"), Grade("P900", "A"),
         }).ExecuteCommand();
+
+        WarehouseProduct Stock(string code, bool active, bool deleted = false) =>
+            new() { ProductCode = code, IsActive = active, IsDeleted = deleted };
+        db.Insertable(new List<WarehouseProduct>
+        {
+            Stock("P100", active: true), Stock("P101", active: false), Stock("P102", active: false),
+            Stock("P104", active: false), Stock("P105", active: false), Stock("P200", active: false, deleted: true),
+            Stock("P201", active: true), Stock("P202", active: false), Stock("P900", active: true),
+        }).ExecuteCommand();
+
+        // 供货说明表的主键是 long 自增，SQLite 上不能用 InitTables，走它自己的建表脚本（SQL Server 上同一个入口建真实结构）。
+        WarehouseProductSupplyNoticeSchemaMigrator.EnsureAsync(db, NullLogger.Instance).GetAwaiter().GetResult();
+        void Notice(string code, string plan, bool closed = false) => db.Insertable(new WarehouseProductSupplyNotice
+        {
+            ProductCode = code, SupplyPlan = plan, CreatedAtUtc = SeedTime, UpdatedAtUtc = SeedTime,
+            ClosedAtUtc = closed ? SeedTime.AddDays(1) : null,
+        }).ExecuteCommand();
+        Notice("P102", WarehouseProductSupplyPlans.WillRestock);
+        Notice("P104", WarehouseProductSupplyPlans.WillRestock, closed: true);
+        Notice("P105", WarehouseProductSupplyPlans.Discontinued);
+        Notice("P201", WarehouseProductSupplyPlans.WillRestock);
+        Notice("P202", WarehouseProductSupplyPlans.Discontinued, closed: true);
+        Notice("P202", WarehouseProductSupplyPlans.WillRestock);
     }
 
     public static ProductDisplaySpec Spec(
@@ -212,7 +246,7 @@ public sealed class PlanogramBatchTests : IDisposable
 
     private static ProductSpecFilterDto Filter(
         string? keyword = null, string? status = null, string[]? warehouse = null, string? supplier = null,
-        string[]? supplierCategories = null, bool? unassigned = null, string[]? grades = null) => new()
+        string[]? supplierCategories = null, bool? unassigned = null, string[]? grades = null, string[]? supply = null) => new()
     {
         Keyword = keyword,
         Status = status,
@@ -221,6 +255,7 @@ public sealed class PlanogramBatchTests : IDisposable
         SupplierCategoryGuids = supplierCategories?.ToList(),
         SupplierCategoryUnassignedOnly = unassigned,
         Grades = grades?.ToList(),
+        SupplyStatuses = supply?.ToList(),
     };
 
     private async Task<string[]> ListCodesAsync(ProductSpecFilterDto filter, int pageSize = 100)
@@ -380,6 +415,91 @@ public sealed class PlanogramBatchTests : IDisposable
         Assert.False(unknown.Success);
         Assert.Equal(PlanogramErrorCodes.Validation, unknown.ErrorCode);
         Assert.Contains(FieldErrors(unknown.Details), error => error.Field == "grades");
+    }
+
+    [Fact]
+    public async Task 过滤_供货状态_上架下架断货_多选并集_全选等于不筛_未知值报错()
+    {
+        Assert.Equal(PlanogramBatchCatalog.Codes("P101", "P104", "P105"), await ListCodesAsync(Filter(supply: new[] { "delisted" })));
+        Assert.Equal(PlanogramBatchCatalog.Codes("P102", "P202"), await ListCodesAsync(Filter(supply: new[] { "outOfStock" })));
+        // 上架包括不归仓库供货的商品（没有仓库记录：P103 / P203 / P300；仓库记录已软删：P200）。
+        Assert.Equal(
+            PlanogramBatchCatalog.Codes("P100", "P103", "P200", "P201", "P203", "P300"),
+            await ListCodesAsync(Filter(supply: new[] { "normal" })));
+        Assert.Equal(
+            PlanogramBatchCatalog.Codes("P101", "P102", "P104", "P105", "P202"),
+            await ListCodesAsync(Filter(supply: new[] { "delisted", "outOfStock" })));
+        // 大小写、首尾空白不敏感，空值忽略（重复键 supplyStatuses= 的情形）。
+        Assert.Equal(PlanogramBatchCatalog.Codes("P102", "P202"), await ListCodesAsync(Filter(supply: new[] { " OUTOFSTOCK ", "", " " })));
+        // 一个没选、三种全选：都不过滤。
+        Assert.Equal(PlanogramBatchCatalog.ActiveCodes, await ListCodesAsync(Filter(supply: new[] { "", " " })));
+        Assert.Equal(PlanogramBatchCatalog.ActiveCodes, await ListCodesAsync(Filter(supply: new[] { "normal", "delisted", "outOfStock" })));
+
+        var unknown = await _specs.ListAsync(Filter(supply: new[] { "delisted", "soldOut" }), 1, 20, default);
+        Assert.False(unknown.Success);
+        Assert.Equal(PlanogramErrorCodes.Validation, unknown.ErrorCode);
+        Assert.Contains(FieldErrors(unknown.Details), error => error.Field == "supplyStatuses");
+    }
+
+    [Fact]
+    public async Task 过滤_供货状态_任意组合的筛选结果都和列表行上的状态一致()
+    {
+        // 筛选（查询条件）和行上的状态（取回后判断）是同一套规则的两种写法：八种选法逐个比对，只改一处就会红。
+        var rows = (await _specs.ListAsync(Filter(), 1, 100, default)).Data!.Items!;
+        Assert.Equal(
+            new[] { "delisted", "normal", "outOfStock" },
+            rows.Select(row => row.SupplyStatus).Distinct().OrderBy(status => status, StringComparer.Ordinal));
+        for (var mask = 0; mask < 8; mask++)
+        {
+            var picked = PlanogramSupplyStatus.All.Where((_, index) => (mask & (1 << index)) != 0).ToArray();
+            var expected = rows
+                .Where(row => picked.Length == 0 || picked.Contains(row.SupplyStatus))
+                .Select(row => row.ProductCode)
+                .ToArray();
+            Assert.Equal(expected, await ListCodesAsync(Filter(supply: picked)));
+        }
+    }
+
+    [Fact]
+    public void 过滤_供货状态_查询条件里不能有OR()
+    {
+        // OR 相连的 EXISTS 在线上十几万商品时 60 秒都查不完，测试库数据少看不出来，所以直接看生成的 SQL。
+        for (var mask = 1; mask < 7; mask++)
+        {
+            var picked = PlanogramSupplyStatus.All.Where((_, index) => (mask & (1 << index)) != 0).ToArray();
+            var sql = PlanogramProductInsightService.WhereSupplyStatusIn(_db.Queryable<Product>(), picked).ToSql().Key;
+            Assert.Contains("EXISTS", sql, StringComparison.OrdinalIgnoreCase);
+            Assert.False(System.Text.RegularExpressions.Regex.IsMatch(sql, @"\bOR\b", System.Text.RegularExpressions.RegexOptions.IgnoreCase), sql);
+        }
+    }
+
+    [Fact]
+    public async Task 过滤_供货状态_可与其他条件组合_计数作用在过滤之后()
+    {
+        SeedSpec(PlanogramBatchCatalog.Spec("P101"));
+        SeedSpec(PlanogramBatchCatalog.Spec("P102"));
+
+        Assert.Equal(new[] { "P101" }, await ListCodesAsync(Filter(status: "set", supply: new[] { "delisted" })));
+        Assert.Equal(new[] { "P202" }, await ListCodesAsync(Filter(supplier: "240", supply: new[] { "outOfStock" })));
+        // 等级和供货状态各自是「或」，两组之间是「并且」：不能因为其中一组选了多个就放宽另一组。
+        Assert.Equal(
+            PlanogramBatchCatalog.Codes("P104", "P202"),
+            await ListCodesAsync(Filter(grades: new[] { "A", "none" }, supply: new[] { "delisted", "outOfStock" })));
+
+        var page = await _specs.ListAsync(Filter(supply: new[] { "delisted" }), 2, 2, default);
+        Assert.Equal(3, page.Data!.Total);
+        Assert.Equal(new[] { "P105" }, page.Data.Items!.Select(item => item.ProductCode));
+    }
+
+    [Fact]
+    public async Task 列表行带只读供货状态_单个读取和方案里的停用商品同样带()
+    {
+        var rows = (await _specs.ListAsync(Filter(), 1, 100, default)).Data!.Items!.ToDictionary(item => item.ProductCode, item => item.SupplyStatus);
+
+        Assert.Equal(("normal", "delisted", "outOfStock"), (rows["P100"], rows["P101"], rows["P102"]));
+        Assert.Equal("outOfStock", (await _specs.GetAsync("P202", default)).Data!.SupplyStatus);
+        // 方案里已有的商品后来被停用：列表里看不到它，方案详情仍会取它的行，算下架（仓库还上架也一样）。
+        Assert.Equal("delisted", Assert.Single(await _specs.GetRowsByCodesAsync(new[] { "P900" })).SupplyStatus);
     }
 
     [Fact]
@@ -585,6 +705,29 @@ public sealed class PlanogramBatchTests : IDisposable
         // 供应商分类子树。
         var tree = await RunOkAsync(ByFilter(Filter(supplierCategories: new[] { "S-ROOT" }), """{"notes":"x"}""", dryRun: true));
         Assert.Equal(2, tree.Matched);
+    }
+
+    [Fact]
+    public async Task 批量_按筛选_带供货状态条件_真正执行也只改匹配的商品()
+    {
+        // 上架 P100、下架 P101、断货 P102 都设好参数：只筛「下架」批量改，另外两个不能被动到。
+        foreach (var code in new[] { "P100", "P101", "P102" })
+        {
+            SeedSpec(PlanogramBatchCatalog.Spec(code));
+        }
+
+        var filter = Filter(status: "set", supply: new[] { "delisted" });
+        var preview = await RunOkAsync(ByFilter(filter, """{"widthMm":70}""", dryRun: true));
+        Assert.Equal((1, 1), (preview.Matched, preview.WillUpdate));
+
+        var executed = await RunOkAsync(ByFilter(filter, """{"widthMm":70}"""));
+        Assert.Equal((1, 1), (executed.Matched, executed.Updated));
+        Assert.Equal((120, 70, 120), (LoadSpec("P100")!.WidthMm, LoadSpec("P101")!.WidthMm, LoadSpec("P102")!.WidthMm));
+
+        // 不认识的状态整批不执行，错误带上筛选里的字段名。
+        var unknown = await _specs.BatchUpdateAsync(ByFilter(Filter(supply: new[] { "gone" }), """{"widthMm":80}"""), Actor, default);
+        Assert.Equal(PlanogramErrorCodes.Validation, unknown.ErrorCode);
+        Assert.Contains(FieldErrors(unknown.Details), error => error.Field == "target.filter.supplyStatuses");
     }
 
     [Fact]
@@ -1444,7 +1587,7 @@ public sealed class PlanogramBatchTests : IDisposable
         var parameters = typeof(PlanogramController).GetMethod(nameof(PlanogramController.ListProductSpecs))!
             .GetParameters().ToDictionary(parameter => parameter.Name!);
 
-        foreach (var name in new[] { "warehouseCategoryGuids", "supplierCategoryGuids", "grades" })
+        foreach (var name in new[] { "warehouseCategoryGuids", "supplierCategoryGuids", "grades", "supplyStatuses" })
         {
             Assert.Equal(typeof(string[]), parameters[name].ParameterType);
             Assert.NotNull(parameters[name].GetCustomAttribute<FromQueryAttribute>());
@@ -1482,7 +1625,7 @@ public sealed class PlanogramBatchTests : IDisposable
 
         // 列表动作把重复键数组交给过滤：空值被忽略。
         var list = await controller.ListProductSpecs(
-            null, null, new[] { "W-ROOT", "" }, "200", null, null, new[] { "A" }, null, null, 1, 20, default);
+            null, null, new[] { "W-ROOT", "" }, "200", null, null, new[] { "A", "B" }, new[] { "normal", "" }, null, null, 1, 20, default);
         var page = Assert.IsType<ApiResponse<PagedResult<ProductSpecListItemDto>>>(Assert.IsType<OkObjectResult>(list).Value);
         Assert.Equal(new[] { "P100" }, page.Data!.Items!.Select(item => item.ProductCode));
     }
@@ -1719,6 +1862,15 @@ public sealed class PlanogramBatchHttpTests : IDisposable
         var paths = rows.Body.GetProperty("data").GetProperty("items").EnumerateArray()
             .ToDictionary(item => item.GetProperty("productCode").GetString()!, item => item.GetProperty("warehouseCategoryPath").GetString());
         Assert.Equal(new Dictionary<string, string?> { ["P100"] = "百货 > 收纳 > 收纳盒", ["P200"] = "文具", ["P300"] = null }, paths);
+
+        // 供货状态：重复键多选取并集、空值忽略，状态随行返回。
+        var supply = await SendAsync(HttpMethod.Get, "/product-specs?supplyStatuses=delisted&supplyStatuses=outOfStock&supplyStatuses=&localSupplierCode=200", Viewer);
+        Assert.Equal(HttpStatusCode.OK, supply.Status);
+        var statuses = supply.Body.GetProperty("data").GetProperty("items").EnumerateArray()
+            .ToDictionary(item => item.GetProperty("productCode").GetString()!, item => item.GetProperty("supplyStatus").GetString());
+        Assert.Equal(
+            new Dictionary<string, string?> { ["P101"] = "delisted", ["P102"] = "outOfStock", ["P104"] = "delisted", ["P105"] = "delisted" },
+            statuses);
     }
 
     [Fact]
@@ -1728,6 +1880,10 @@ public sealed class PlanogramBatchHttpTests : IDisposable
         Assert.Equal(HttpStatusCode.BadRequest, unknown.Status);
         Assert.Equal(PlanogramErrorCodes.Validation, ErrorCode(unknown.Body));
         Assert.Contains("grades", DetailFields(unknown.Body));
+
+        var unknownSupply = await SendAsync(HttpMethod.Get, "/product-specs?supplyStatuses=gone", Viewer);
+        Assert.Equal(HttpStatusCode.BadRequest, unknownSupply.Status);
+        Assert.Contains("supplyStatuses", DetailFields(unknownSupply.Body));
 
         var query = string.Join("&", Enumerable.Range(1, 201).Select(i => $"warehouseCategoryGuids=NO-SUCH-{i}"));
         var tooMany = await SendAsync(HttpMethod.Get, "/product-specs?" + query, Viewer);
@@ -1802,6 +1958,11 @@ public sealed class PlanogramBatchHttpTests : IDisposable
         Assert.Equal(HttpStatusCode.OK, result.Status);
         var data = result.Body.GetProperty("data");
         Assert.Equal((1, 1), (data.GetProperty("matched").GetInt32(), data.GetProperty("willCreate").GetInt32())); // 仅 P100
+
+        // 同样的条件再加「下架」：P100 是上架的，一个都不匹配。
+        var delisted = await SendAsync(HttpMethod.Post, "/product-specs/batch", Editor, body.Replace("\"grades\":[\"A\"]", "\"grades\":[\"A\"],\"supplyStatuses\":[\"delisted\"]"));
+        Assert.Equal(HttpStatusCode.BadRequest, delisted.Status);
+        Assert.Equal(PlanogramErrorCodes.BatchEmpty, ErrorCode(delisted.Body));
     }
 
     [Fact]
@@ -1946,6 +2107,34 @@ public sealed class PlanogramBatchSqlServerTests
         Assert.Equal(
             ("百货 > 收纳 > 收纳盒", "文具", null),
             (rows["P100"].WarehouseCategoryPath, rows["P200"].WarehouseCategoryPath, rows["P103"].WarehouseCategoryPath));
+    }
+
+    [PlanogramSqlServerFact]
+    public async Task SQLServer_供货状态过滤_与SQLite同一组预期_任意组合都和行上的状态一致()
+    {
+        await using var database = await IsolatedDatabase.CreateAsync();
+        using var db = database.CreateClient();
+        PlanogramBatchCatalog.Seed(db);
+        var specs = new ProductDisplaySpecService(db, new FixedTime(Now));
+
+        var rows = (await specs.ListAsync(new ProductSpecFilterDto(), 1, 100, default)).Data!.Items!;
+        Assert.Equal(PlanogramBatchCatalog.Codes("P101", "P104", "P105"), rows.Where(row => row.SupplyStatus == "delisted").Select(row => row.ProductCode));
+        Assert.Equal(PlanogramBatchCatalog.Codes("P102", "P202"), rows.Where(row => row.SupplyStatus == "outOfStock").Select(row => row.ProductCode));
+        for (var mask = 0; mask < 8; mask++)
+        {
+            var picked = PlanogramSupplyStatus.All.Where((_, index) => (mask & (1 << index)) != 0).ToList();
+            Assert.Equal(
+                rows.Where(row => picked.Count == 0 || picked.Contains(row.SupplyStatus)).Select(row => row.ProductCode),
+                await CodesAsync(specs, new ProductSpecFilterDto { SupplyStatuses = picked }));
+        }
+
+        // 和「有没有参数」、等级这些子查询条件叠在一起，分页计数仍作用在过滤之后。
+        db.Insertable(PlanogramBatchCatalog.Spec("P104")).ExecuteCommand();
+        db.Insertable(PlanogramBatchCatalog.Spec("P202")).ExecuteCommand();
+        var paged = await specs.ListAsync(
+            new ProductSpecFilterDto { Status = "set", Grades = new() { "A", "none" }, SupplyStatuses = new() { "delisted", "outOfStock" } }, 2, 1, default);
+        Assert.Equal(2, paged.Data!.Total);
+        Assert.Equal(new[] { "P202" }, paged.Data.Items!.Select(item => item.ProductCode));
     }
 
     [PlanogramSqlServerFact]
@@ -2317,7 +2506,7 @@ public sealed class PlanogramBatchSqlServerTests
             var database = new IsolatedDatabase(server, name, connectionString);
             using (var db = database.CreateClient())
             {
-                db.CodeFirst.InitTables(typeof(Product), typeof(ProductCategory), typeof(ProductGrade), typeof(WarehouseCategory));
+                db.CodeFirst.InitTables(typeof(Product), typeof(ProductCategory), typeof(ProductGrade), typeof(WarehouseCategory), typeof(WarehouseProduct));
             }
 
             // 真实迁移脚本：陈列图 6 张表（含只读门禁）与本地供应商分类 3 张表。

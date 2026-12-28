@@ -2,15 +2,12 @@ import { LoadingOutlined, ReloadOutlined } from '@ant-design/icons'
 import { Button, DatePicker, Segmented, Tooltip } from 'antd'
 import dayjs from 'dayjs'
 import { useTranslation } from 'react-i18next'
+import { SUPPLY_STATUS_TEXT } from '../supplyStatusDisplay'
 import { MAX_SALES_RANGE_DAYS, recentMonthsRange, SALES_RANGE_PRESET_MONTHS, TAG_TONE_COLORS, type TagMode, type TagTone } from './tagDisplay'
 import type { TagInsights } from './useTagInsights'
 
 const ISO_DATE = 'YYYY-MM-DD'
 const TONES: readonly TagTone[] = ['delisted', 'outOfStock']
-const TONE_TEXT = {
-  delisted: { label: 'planogram.designer.tag.delisted', tip: 'planogram.designer.tag.delistedTip' },
-  outOfStock: { label: 'planogram.designer.tag.outOfStock', tip: 'planogram.designer.tag.outOfStockTip' },
-} as const
 
 interface TagModeControlProps {
   insights: TagInsights
@@ -81,22 +78,11 @@ export function TagToneLegend() {
     <span className="planogram-designer-tag-legend">
       {t('planogram.designer.tag.legend')}
       {TONES.map((tone) => (
-        <span key={tone} title={t(TONE_TEXT[tone].tip)}>
+        <span key={tone} title={t(SUPPLY_STATUS_TEXT[tone].tip)}>
           <i style={{ background: TAG_TONE_COLORS[tone].fill }} />
-          {t(TONE_TEXT[tone].label)}
+          {t(SUPPLY_STATUS_TEXT[tone].label)}
         </span>
       ))}
-    </span>
-  )
-}
-
-/** 下架 / 断货的小标签（大图卡片、右栏选中项）：和价签同一个底色，带文字，不只靠颜色。 */
-export function TagToneBadge({ tone }: { tone: TagTone }) {
-  const { t } = useTranslation()
-  const color = TAG_TONE_COLORS[tone]
-  return (
-    <span className="planogram-designer-tag-badge" style={{ background: color.fill, color: color.text }} title={t(TONE_TEXT[tone].tip)}>
-      {t(TONE_TEXT[tone].label)}
     </span>
   )
 }

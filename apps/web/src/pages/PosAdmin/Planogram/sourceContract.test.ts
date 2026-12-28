@@ -84,7 +84,11 @@ const batchModalSource = read(`${directory}/ProductSpecs/BatchEditModal.tsx`)
 const filterControlsSource = read(`${directory}/categoryFilter/CategoryFilterControls.tsx`)
 const gradeTagSource = read(`${directory}/GradeTag.tsx`)
 const gradeDisplaySource = read(`${directory}/gradeDisplay.ts`)
-const appendixDSources = [categoryFilterLogicSource, categoryFilterHookSource, batchLogicSource, batchEditHookSource, batchModalSource, filterControlsSource, gradeTagSource, gradeDisplaySource]
+// 上下架：下架 / 断货小标签和各状态的叫法，陈列参数页与设计器共用
+const toneBadgeSource = read(`${directory}/TagToneBadge.tsx`)
+const supplyDisplaySource = read(`${directory}/supplyStatusDisplay.ts`)
+const imageReviewCardSource = read(`${directory}/ProductSpecs/ImageReviewCard.tsx`)
+const appendixDSources = [categoryFilterLogicSource, categoryFilterHookSource, batchLogicSource, batchEditHookSource, batchModalSource, filterControlsSource, gradeTagSource, gradeDisplaySource, toneBadgeSource, supplyDisplaySource]
 // 陈列图片：校对页、裁剪弹窗、取图与识别（方案 docs/plans/2026-12-25-planogram-display-batch1-plan.md）
 const imageSources: Record<string, string> = Object.fromEntries([
   'ProductSpecs/ImageReview.tsx', 'ProductSpecs/ImageReviewCard.tsx', 'ProductSpecs/imageReviewLogic.ts',
@@ -405,7 +409,7 @@ assert(planList.includes('navigate(planogramDesignerPath(detail.header.guid))'),
 // 附录 D：商品范围过滤与批量修改的数据约定
 assert(service.includes("planogramUrl('product-specs/batch')") && /method: 'POST',\s*data: input,\s*signal/.test(service), '批量修改：POST product-specs/batch，经 planogramService')
 assert(/\.\.\.productSpecScopeParams\(query\)/.test(service), '列表查询的范围过滤条件统一由 productSpecScopeParams 转成查询参数（数组用重复键）')
-assert(service.includes('PLANOGRAM_GRADE_VALUES') && service.includes('cleanGradeList('), '等级只认 A/B/C/D/none')
+assert(service.includes('cleanKnownList(filter.grades, PLANOGRAM_GRADE_VALUES)') && service.includes('cleanKnownList(filter.supplyStatuses, PLANOGRAM_SUPPLY_STATUS_VALUES)'), '等级只认 A/B/C/D/none，上下架只认 normal/delisted/outOfStock')
 for (const source of [categoryFilterLogicSource, batchLogicSource]) {
   assert(!/from ['"](react|antd|react-i18next)['"]/.test(source) && !source.includes('antd/'), '过滤 / 批量的纯逻辑文件不依赖 React / antd / i18n 实例（便于单测）')
 }
@@ -454,12 +458,22 @@ assert(filterControlsSource.includes("variant === 'bar' ? ' is-warehouse' : ''")
 assert(/\.planogram-filter-select\.is-warehouse\s*\{\s*width:\s*\d+px;/.test(css), '仓库分类多选必须固定宽度，不能只靠 min-width 让宽度随标签变化')
 assert(css.slice(css.indexOf('@media (max-width: 767px)')).includes('.planogram-filter-select.is-warehouse'), '窄屏下仓库分类多选仍要撑满一行，不能被固定宽度盖掉')
 assert(gradeDisplaySource.includes("from '../../../types/productGrade'") && gradeDisplaySource.includes('PRODUCT_GRADE_CONFIG'), '等级颜色复用 PRODUCT_GRADE_CONFIG')
-assert(!/#[0-9a-fA-F]{6}/.test(gradeTagSource + filterControlsSource), '等级颜色不在组件里另写死')
+assert(!/#[0-9a-fA-F]{6}/.test(gradeTagSource + filterControlsSource + toneBadgeSource), '等级、下架 / 断货的颜色不在组件里另写死')
+
+// 上下架：能筛的地方（陈列参数列表、图片校对、设计器商品库）都有控件，也都看得到状态
+assert(specList.includes('<SupplyStatusChips filter={categoryFilter} />') && library.includes('<SupplyStatusChips filter={categoryFilter} size="sm" />'), '陈列参数页（图片校对共用同一组控件）和设计器商品库都能按上下架筛选')
+for (const [name, source] of [['陈列参数列表', specList], ['图片校对卡片', imageReviewCardSource], ['设计器商品库', library]] as const) {
+  assert(source.includes('.supplyStatus)') && source.includes('<TagToneBadge tone={tone} />'), `${name}标出下架 / 断货`)
+}
+// 小标签单独一个文件：陈列参数页不能因为它把设计器的价签控件（带日期选择器）和样式一起带进来
+assert(!/TagModeControl|designer\.css|from 'dayjs'/.test(specList + imageReviewCardSource + toneBadgeSource + filterControlsSource), '列表页只引用小标签，不带进设计器的价签控件')
+assert(css.includes('.planogram-tone-badge {') && !designerCss.includes('\n.planogram-tone-badge {'), '小标签样式放在两个页面都会加载的 planogram.css')
 
 assert(library.includes('...scope, page') && library.includes('useCategoryFilter(') && library.includes('<Popover') && library.includes('categoryFilter.chips.map('), '设计器商品库：筛选条件进入商品库请求；「筛选」按钮 + 弹层；可逐个删除的条件标签')
 assert(library.includes('categoryFilter.hasActive') && library.includes("'planogram.designer.library.emptyFiltered'") && library.includes("'planogram.designer.library.emptySet'"), '空结果文案区分「没有符合条件的商品」与「还没设置陈列参数」')
 assert(library.includes('useDraggable') && library.includes('onClick={() => onAdd(item)}') && library.includes('LibraryStatus'), '拖拽、「+」添加、「已设参数 / 全部」切换保持不变')
 assert(library.includes('GradeTag') && library.includes("planogram.designer.library.matchCount"), '商品卡片加等级小标签；弹层底部显示符合数')
+assert(!/planogram-designer-card-meta planogram-mono[^\n]*<CardTags/.test(library), '小标签不放进不换行的货号行：左栏窄，放不下时「断货」会被截掉')
 
 // ---------------------------------------------------------------------------
 // 设计器增强：商品图开关 / 多选添加 / 拖拽对调与插入（设计图 docs/design/planogram-20261104/designer-enhance）

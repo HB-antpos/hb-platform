@@ -239,7 +239,7 @@ try {
   assert.equal(api().state.depth.value, 20, '输入保留')
 
   // ---------- 超过 2000：不发请求 ----------
-  await reset(batchTargetFromFilter({ keyword: '', status: 'all', warehouseCategoryGuids: [], localSupplierCode: null, supplierCategoryGuids: [], supplierCategoryUnassignedOnly: false, grades: [] }, 2001))
+  await reset(batchTargetFromFilter({ keyword: '', status: 'all', warehouseCategoryGuids: [], localSupplierCode: null, supplierCategoryGuids: [], supplierCategoryUnassignedOnly: false, grades: [], supplyStatuses: [] }, 2001))
   api().setField('width', { enabled: true, value: 70 })
   await settle(3)
   assert.equal(api().tooMany, true)
@@ -249,7 +249,7 @@ try {
   assert.equal(api().confirmBlock, 'tooMany')
 
   // ---------- 按筛选的请求体带 filter ----------
-  await reset(batchTargetFromFilter({ keyword: '笔', status: 'unset', warehouseCategoryGuids: ['wh-a'], localSupplierCode: 'S1', supplierCategoryGuids: [], supplierCategoryUnassignedOnly: true, grades: ['none'] }, 40))
+  await reset(batchTargetFromFilter({ keyword: '笔', status: 'unset', warehouseCategoryGuids: ['wh-a'], localSupplierCode: 'S1', supplierCategoryGuids: [], supplierCategoryUnassignedOnly: true, grades: ['none'], supplyStatuses: ['delisted'] }, 40))
   api().setField('width', { enabled: true, value: 70 })
   api().setField('height', { enabled: true, value: 150 })
   api().setField('depth', { enabled: true, value: 25 })
@@ -261,6 +261,7 @@ try {
   assert.equal(filterBody.createMissing, true)
   assert.ok('filter' in filterBody.target && !('productCodes' in filterBody.target), '按筛选只带 filter')
   assert.deepEqual('filter' in filterBody.target && filterBody.target.filter.grades, ['none'])
+  assert.deepEqual('filter' in filterBody.target && filterBody.target.filter.supplyStatuses, ['delisted'])
 
   // ---------- 卸载：在途响应不再更新状态、请求被中止 ----------
   await reset()

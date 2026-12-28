@@ -39,7 +39,8 @@ public sealed class PlanogramDeckTests : IDisposable
         _db.CodeFirst.InitTables(
             typeof(PlanogramShelfModel), typeof(PlanogramHookModel), typeof(ProductDisplaySpec),
             typeof(PlanogramHeader), typeof(PlanogramItem), typeof(PlanogramVersion),
-            typeof(Product), typeof(ProductCategory), typeof(ProductGrade));
+            // 方案详情里的商品行带上下架状态，要查仓库商品表（和 PlanogramPlanTests 的夹具同一组表）
+            typeof(Product), typeof(ProductCategory), typeof(ProductGrade), typeof(WarehouseProduct));
         _db.Ado.ExecuteCommand("CREATE UNIQUE INDEX UX_PlanogramVersion_Plan_Version ON PlanogramVersion (PlanogramGuid, Version)");
         var time = new FixedTime(Now);
         _models = new PlanogramModelService(_db, time);

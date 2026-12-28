@@ -401,7 +401,7 @@
   margin-bottom: 12px;
 }
 
-/* ---------- 附录 D：商品范围过滤（仓库分类 / 本地供应商分类 / 等级）与批量修改 ---------- */
+/* ---------- 附录 D：商品范围过滤（仓库分类 / 本地供应商分类 / 等级 / 上下架）与批量修改 ---------- */
 
 .planogram-filter-select {
   min-width: 210px;
@@ -465,7 +465,7 @@
   color: #cf1322;
 }
 
-/* 等级多选标签：圆点是等级主色，选中态与主色系一致（蓝底蓝字）；按钮元素，键盘可用 */
+/* 等级、上下架的多选标签：圆点是各自的颜色，选中态与主色系一致（蓝底蓝字）；按钮元素，键盘可用 */
 .planogram-grade-chips {
   display: inline-flex;
   flex-wrap: wrap;
@@ -547,6 +547,18 @@
   border-color: #d9d9d9;
   background: #fafafa;
   color: #8c8c8c;
+}
+
+/* 下架 / 断货小标签：与价签同一个底色，颜色由组件按状态给；带文字，不只靠颜色 */
+.planogram-tone-badge {
+  display: inline-block;
+  padding: 0 6px;
+  border-radius: 4px;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 18px;
+  white-space: nowrap;
+  vertical-align: middle;
 }
 
 .planogram-item-no {
