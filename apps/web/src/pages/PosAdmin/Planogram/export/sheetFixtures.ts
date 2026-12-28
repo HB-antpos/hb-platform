@@ -1,4 +1,4 @@
-import type { HookModelDto, PlanogramDetailDto, PlanogramItemDto, PlanogramSnapshotDto, ProductSpecListItemDto, ShelfModelDto } from '../../../../types/planogram'
+import type { HookModelDto, PlanogramDeckDto, PlanogramDetailDto, PlanogramItemDto, PlanogramSnapshotDto, ProductSpecListItemDto, ShelfModelDto } from '../../../../types/planogram'
 
 /**
  * PDF 测试夹具：取自设计稿 05-pdf.html / plano.js（2 节 900×1200 单面洞洞板、双钩带价签 200、12 个商品、51 个挂钩）。
@@ -92,6 +92,8 @@ export interface FixtureDetailOptions {
   withoutEnglish?: string[]
   gap?: number
   shelf?: Partial<ShelfModelDto>
+  /** 方案里的层板；缺省没有。 */
+  decks?: PlanogramDeckDto[]
 }
 
 /** 设计稿样例的方案详情（getPlan 的返回形状）。 */
@@ -109,6 +111,7 @@ export function fixtureDetail(options: FixtureDetailOptions = {}): PlanogramDeta
     },
     rowVersion: '2026-11-03T14:30:00.0000000Z',
     items,
+    decks: options.decks ?? [],
     shelfModel: { ...FIXTURE_SHELF, ...options.shelf },
     hookModels: [FIXTURE_HOOK],
     productSpecs: fixtureProductRows({ withoutEnglish: options.withoutEnglish }),
@@ -133,6 +136,7 @@ export function fixtureSnapshot(options: FixtureDetailOptions = {}): PlanogramSn
         : [],
     ),
     items: detail.items,
+    decks: detail.decks,
     stats: detail.stats,
   }
 }

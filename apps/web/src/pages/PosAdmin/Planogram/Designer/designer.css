@@ -723,13 +723,19 @@
   cursor: grabbing;
 }
 
+/* 层板：只能上下拖（换到另一行孔） */
+.planogram-designer-deck {
+  cursor: ns-resize;
+}
+
 /* 平移：按住空格、或只读画面 */
 .planogram-designer-canvas-scroll.is-pannable {
   cursor: grab;
 }
 
 .planogram-designer-canvas-scroll.is-panning,
-.planogram-designer-canvas-scroll.is-panning .planogram-designer-item {
+.planogram-designer-canvas-scroll.is-panning .planogram-designer-item,
+.planogram-designer-canvas-scroll.is-panning .planogram-designer-deck {
   cursor: grabbing;
 }
 

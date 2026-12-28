@@ -1,18 +1,28 @@
 import type {
   ConflictDto,
   HookModelDto,
+  PlanogramDeckDto,
   PlanogramDetailDto,
   PlanogramItemInput,
+  PlanogramItemType,
   PlanogramSaveInput,
   ProductSpecListItemDto,
   ShelfModelDto,
 } from '../../../../types/planogram'
+import { PLANOGRAM_DECK_THICKNESS_MM } from '../../../../types/planogram'
 import {
+  BASE_DECK_ROW,
   buildPlaced,
   checkPlacement,
+  compareDeckOrder,
+  isDeckItem,
+  isHookPlaced,
+  lookupRecord,
   pointToBoard,
+  resolveDeckSurfaces,
   snapAnchorToPoint,
   validateLayout,
+  type HookPlacedItem,
   type LayoutConflict,
   type LayoutContext,
   type LayoutHook,
@@ -21,6 +31,7 @@ import {
   type PlacedItem,
   type PlacementGeometry,
 } from '../engine/geometry'
+import { boardSize } from '../engine/holeGrid'
 
 /**
  * 设计器的纯逻辑（不依赖 React / 请求）：文档模型、撤销栈、条目增删改、向右复制、整行均分、拖拽落点判定、冲突定位等。
@@ -58,7 +69,7 @@ export interface DesignerItem extends LayoutItem {
   specChanged: boolean
 }
 
-/** 可撤销的整份编辑内容：头字段 + 明细。items 数组按不可变方式更新，快照只是引用，很便宜。 */
+/** 可撤销的整份编辑内容：头字段 + 明细 + 层板。数组都按不可变方式更新，快照只是引用，很便宜。 */
 export interface DesignerDoc {
   name: string
   notes: string
@@ -67,6 +78,8 @@ export interface DesignerDoc {
   gapXMm: number
   gapYMm: number
   items: readonly DesignerItem[]
+  /** 方案里的层板（按节、行排序；同一节同一行最多一块）。底板每节都有，不在这里。 */
+  decks: readonly PlanogramDeckDto[]
 }
 
 export function docFromDetail(detail: PlanogramDetailDto): DesignerDoc {
@@ -81,6 +94,8 @@ export function docFromDetail(detail: PlanogramDetailDto): DesignerDoc {
       holeRow: item.holeRow,
       perHookQty: item.perHookQty,
       specChanged: item.specChanged === true,
+      // 挂钩商品不带这个字段（和一期的数据形状一样），层板商品才标 2
+      ...(item.itemType === 2 ? { itemType: 2 as const } : {}),
     }))
   return {
     name: detail.header.name,
@@ -89,19 +104,22 @@ export function docFromDetail(detail: PlanogramDetailDto): DesignerDoc {
     bayCount: detail.header.bayCount,
     gapXMm: detail.header.gapXMm,
     gapYMm: detail.header.gapYMm,
-    items,
+    // 每一层的左起顺序整理成 1..n：之后的插入、换位都按「第几个」算
+    items: renumberDeckItems(items),
+    decks: normalizeDecks(detail.decks ?? []),
   }
 }
 
-/** 保存请求体：明细 sortOrder 按当前顺序重排；specChanged 不提交。 */
+/** 保存请求体：明细 sortOrder 按当前顺序重排；specChanged 不提交。层板每次都带（空数组 = 没有层板）。 */
 export function buildSaveInput(doc: DesignerDoc, rowVersion: string): PlanogramSaveInput {
   const items = doc.items.map<PlanogramItemInput>((item, index) => ({
     guid: item.guid,
     bayIndex: item.bayIndex,
     face: 0,
-    itemType: 1,
+    itemType: isDeckItem(item) ? 2 : 1,
     productCode: item.productCode,
-    hookModelGuid: item.hookModelGuid,
+    // 层板商品不用挂钩：后端要求这里是空串
+    hookModelGuid: isDeckItem(item) ? '' : item.hookModelGuid,
     holeCol: item.holeCol,
     holeRow: item.holeRow,
     perHookQty: item.perHookQty,
@@ -115,6 +133,7 @@ export function buildSaveInput(doc: DesignerDoc, rowVersion: string): PlanogramS
     gapXMm: doc.gapXMm,
     gapYMm: doc.gapYMm,
     items,
+    decks: normalizeDecks(doc.decks).map((deck) => ({ ...deck })),
     rowVersion,
   }
 }
@@ -182,22 +201,27 @@ export function newItemGuid(): string {
 
 export function createDesignerItem(params: {
   productCode: string
+  /** 层板商品传空串。 */
   hookModelGuid: string
   bayIndex: number
   holeCol: number
   holeRow: number
   perHookQty?: number | null
   guid?: string
+  /** 2 = 摆在层板 / 底板上；缺省是挂钩商品。 */
+  itemType?: PlanogramItemType
 }): DesignerItem {
+  const onDeck = params.itemType === 2
   return {
     guid: params.guid ?? newItemGuid(),
     bayIndex: params.bayIndex,
     productCode: params.productCode,
-    hookModelGuid: params.hookModelGuid,
+    hookModelGuid: onDeck ? '' : params.hookModelGuid,
     holeCol: params.holeCol,
     holeRow: params.holeRow,
     perHookQty: params.perHookQty ?? null,
     specChanged: false,
+    ...(onDeck ? { itemType: 2 as const } : {}),
   }
 }
 
@@ -268,6 +292,8 @@ export function buildLayoutContext(args: {
   bayCount: number
   gapXMm: number
   gapYMm: number
+  /** 方案里的层板；缺省 = 没有层板。 */
+  decks?: readonly PlanogramDeckDto[]
 }): LayoutContext | null {
   if (!args.shelf) return null
   const hooks: Record<string, LayoutHook> = {}
@@ -277,21 +303,41 @@ export function buildLayoutContext(args: {
     const layoutSpec = toLayoutSpec(item)
     if (layoutSpec) specs[code] = layoutSpec
   }
-  return { shelf: args.shelf, hooks, specs, bayCount: args.bayCount, gaps: { gapXMm: args.gapXMm, gapYMm: args.gapYMm } }
+  return { shelf: args.shelf, hooks, specs, bayCount: args.bayCount, gaps: { gapXMm: args.gapXMm, gapYMm: args.gapYMm }, decks: args.decks ?? [] }
 }
 
 // ---------------------------------------------------------------------------
 // 清单顺序（设计器 Tab 选择、PDF 序号气泡 / 执行清单共用同一个排序）
 // ---------------------------------------------------------------------------
 
+type ChecklistOrderKey = { bayIndex: number; holeRow: number; holeCol: number; itemType?: PlanogramItemType }
+
+/** 清单里的「行」：摆在底板上的商品（第 0 行）在每一节的最下面，排在这一节所有行之后。 */
+function checklistRow(item: { holeRow: number; itemType?: PlanogramItemType }): number {
+  return isDeckItem(item) && item.holeRow === BASE_DECK_ROW ? Number.MAX_SAFE_INTEGER : item.holeRow
+}
+
+/**
+ * 「节 → 行 → 列」的先后。同一节同一行里，摆在这一行层板上的排在挂在这一行孔上的前面：
+ * 层板上的商品站在这一行孔位线以上、挂着的垂在以下；而且两种的「列」单位不同（左起第几个 / 孔位列号），不能混着比，
+ * 否则两种会交叉排列，清单里同一个分组标题就会出现两次。
+ */
+function compareChecklistOrder(a: ChecklistOrderKey, b: ChecklistOrderKey): number {
+  return a.bayIndex - b.bayIndex
+    || checklistRow(a) - checklistRow(b)
+    || Number(!isDeckItem(a)) - Number(!isDeckItem(b))
+    || a.holeCol - b.holeCol
+}
+
 /**
  * 执行清单顺序：按「节 → 行 → 列」排序（自上而下、自左而右上货），完全相同时保持原有先后（稳定）。
+ * 层板商品的「行」是所在层板的行、「列」是左起第几个；底板排在这一节最后。
  * PDF 的序号 = 排序后的 1..N；设计器里 Tab 切换选中项的顺序也用它，所以画布上看到的顺序与清单序号一致。
  */
-export function sortChecklistItems<T extends { bayIndex: number; holeRow: number; holeCol: number }>(items: readonly T[]): T[] {
+export function sortChecklistItems<T extends ChecklistOrderKey>(items: readonly T[]): T[] {
   return items
     .map((item, index) => ({ item, index }))
-    .sort((a, b) => a.item.bayIndex - b.item.bayIndex || a.item.holeRow - b.item.holeRow || a.item.holeCol - b.item.holeCol || a.index - b.index)
+    .sort((a, b) => compareChecklistOrder(a.item, b.item) || a.index - b.index)
     .map((entry) => entry.item)
 }
 
@@ -314,7 +360,7 @@ export function conflictLocateList(conflicts: readonly Pick<ConflictDto, 'itemGu
   const errorGuids = new Set(conflicts.filter((entry) => entry.severity === 'error').map((entry) => entry.itemGuid))
   return items
     .filter((item) => errorGuids.has(item.guid))
-    .sort((a, b) => a.bayIndex - b.bayIndex || a.holeRow - b.holeRow || a.holeCol - b.holeCol)
+    .sort(compareChecklistOrder)
     .map((item) => item.guid)
 }
 
@@ -364,9 +410,13 @@ const CONFLICT_PRIORITY: readonly string[] = [
   'PRODUCT_SPEC_MISSING',
   'HOOK_MODEL_MISSING',
   'HOLE_OUT_OF_RANGE',
+  'DECK_MISSING',
   'HOOK_HOLE_CLASH',
   'OUT_OF_BOARD',
   'EDGE_GAP',
+  'DECK_OVERFLOW',
+  'DECK_HEADROOM',
+  'DECK_BLOCKED',
   'OVERLAP',
   'OVERLOAD',
 ]
@@ -391,13 +441,23 @@ export function primaryConflict<T extends Pick<ConflictDto, 'code' | 'severity'>
 
 export interface DropHint {
   bayIndex: number
+  /** 挂钩商品：吸附到的孔位列；层板商品：落在这一层的左起第几个。 */
   holeCol: number
+  /** 挂钩商品：吸附到的孔位行；层板商品：落在哪一层（0 = 底板）。 */
   holeRow: number
   ok: boolean
   conflicts: LayoutConflict[]
   geometry: PlacementGeometry | null
   productCode: string
+  /** 层板商品是空串。 */
   hookModelGuid: string
+  /** 2 = 落在层板 / 底板上；缺省是挂钩商品。 */
+  itemType?: PlanogramItemType
+}
+
+/** 落点是不是在层板 / 底板上。 */
+export function isDeckHint(hint: Pick<DropHint, 'itemType'>): boolean {
+  return hint.itemType === 2
 }
 
 /** 拖拽候选条目的占位 guid（不会真的进 items）。 */
@@ -412,9 +472,11 @@ export function buildDropHint(
   ctx: LayoutContext,
   placed: readonly PlacedItem[],
   point: { xMm: number; yMm: number },
-  target: { productCode: string; hookModelGuid: string; perHookQty?: number | null },
+  target: { productCode: string; hookModelGuid: string; perHookQty?: number | null; itemType?: PlanogramItemType },
   ignoreGuid?: string,
 ): DropHint | null {
+  // 层板商品不吸附孔位：落到指针下面最近的支撑面，按指针的左右位置插进这一层
+  if (target.itemType === 2) return buildDeckDropHint(ctx, placed, point, target, ignoreGuid)
   const hook = ctx.hooks[target.hookModelGuid]
   const spec = ctx.specs[target.productCode]
   if (!hook || !spec) return null
@@ -460,7 +522,8 @@ export interface Slot {
 export function findCopyRightSlot(ctx: LayoutContext, items: readonly DesignerItem[], guid: string): Slot | null {
   const placed = buildPlaced(ctx, items)
   const source = placed.find((entry) => entry.item.guid === guid)
-  if (!source || !source.geometry) return null
+  // 只对挂钩商品：层板商品的「向右复制」是在它后面插一个同款（见 placeOnDeck）
+  if (!source || !isHookPlaced(source) || !source.geometry) return null
   const { shelf, gaps } = ctx
   const pitch = shelf.holePitchXMm
   const half = ((source.hook.holeSpanX - 1) * pitch) / 2
@@ -497,6 +560,8 @@ export interface BatchAddEntry {
   productCode: string
   /** 没有可用挂钩时为 null（该条记为 noHook）。 */
   hookModelGuid: string | null
+  /** 摆到层板 / 底板上（不用挂钩）。 */
+  onDeck?: boolean
 }
 
 export type BatchAddOutcome =
@@ -512,11 +577,23 @@ export function planBatchAdd(
   ctx: LayoutContext,
   items: readonly DesignerItem[],
   entries: readonly BatchAddEntry[],
-  options: { limit?: number; makeGuid?: (index: number) => string } = {},
+  options: { limit?: number; makeGuid?: (index: number) => string; preferredDeck?: DeckRef | null } = {},
 ): BatchAddOutcome[] {
   const limit = options.limit ?? MAX_PLAN_ITEMS
   const current: DesignerItem[] = [...items]
+  // 层板摆放：从指定的那一层开始，放满了接着往下一层、下一节放
+  let preferred = options.preferredDeck ?? null
   return entries.map<BatchAddOutcome>((entry, index) => {
+    if (entry.onDeck) {
+      if (current.length >= limit) return { status: 'tooMany' }
+      const target = findDeckAppendTarget(ctx, current, entry.productCode, preferred)
+      if (!target) return { status: 'noRoom' }
+      const slot: Slot = { bayIndex: target.bayIndex, holeCol: target.index + 1, holeRow: target.holeRow }
+      const item = createDesignerItem({ productCode: entry.productCode, hookModelGuid: '', itemType: 2, ...slot, guid: options.makeGuid?.(index) })
+      current.push(item)
+      preferred = { bayIndex: target.bayIndex, holeRow: target.holeRow }
+      return { status: 'ok', slot, item }
+    }
     if (!entry.hookModelGuid) return { status: 'noHook' }
     if (current.length >= limit) return { status: 'tooMany' }
     const slot = findFirstFreeSlot(ctx, current, { productCode: entry.productCode, hookModelGuid: entry.hookModelGuid })
@@ -544,8 +621,10 @@ export type DistributeResult =
 export function distributeRow(ctx: LayoutContext, items: readonly DesignerItem[], guid: string): DistributeResult {
   const placed = buildPlaced(ctx, items)
   const anchor = placed.find((entry) => entry.item.guid === guid)
-  if (!anchor || !anchor.geometry) return { ok: false, reason: 'invalid' }
+  // 只对挂钩商品：层板上的商品本来就是挨着排的，没有「均分」
+  if (!anchor || !isHookPlaced(anchor) || !anchor.geometry) return { ok: false, reason: 'invalid' }
   const row = placed
+    .filter(isHookPlaced)
     .filter((entry) => entry.geometry !== null && entry.item.bayIndex === anchor.item.bayIndex && entry.item.holeRow === anchor.item.holeRow)
     .sort((a, b) => a.geometry!.centerX - b.geometry!.centerX || a.index - b.index)
   if (row.length < 2) return { ok: false, reason: 'tooFew' }
@@ -554,11 +633,11 @@ export function distributeRow(ctx: LayoutContext, items: readonly DesignerItem[]
   const pitch = shelf.holePitchXMm
   const boardW = shelf.bayWidthMm - shelf.uprightWidthMm
   const EPS = 1e-9
-  const half = (entry: PlacedItem) => ((entry.hook.holeSpanX - 1) * pitch) / 2
-  const width = (entry: PlacedItem) => entry.geometry!.effectiveWidth
-  const centerAt = (entry: PlacedItem, col: number) => shelf.firstHoleLeftMm + (col - 1) * pitch + half(entry)
-  const minColFor = (entry: PlacedItem, leftBound: number) => Math.max(1, Math.ceil((leftBound + width(entry) / 2 - half(entry) - shelf.firstHoleLeftMm) / pitch - EPS) + 1)
-  const maxColFor = (entry: PlacedItem, rightBound: number) =>
+  const half = (entry: HookPlacedItem) => ((entry.hook.holeSpanX - 1) * pitch) / 2
+  const width = (entry: HookPlacedItem) => entry.geometry!.effectiveWidth
+  const centerAt = (entry: HookPlacedItem, col: number) => shelf.firstHoleLeftMm + (col - 1) * pitch + half(entry)
+  const minColFor = (entry: HookPlacedItem, leftBound: number) => Math.max(1, Math.ceil((leftBound + width(entry) / 2 - half(entry) - shelf.firstHoleLeftMm) / pitch - EPS) + 1)
+  const maxColFor = (entry: HookPlacedItem, rightBound: number) =>
     Math.min(shelf.holeCols - entry.hook.holeSpanX + 1, Math.floor((rightBound - width(entry) / 2 - half(entry) - shelf.firstHoleLeftMm) / pitch + EPS) + 1)
 
   const totalWidth = row.reduce((sum, entry) => sum + width(entry), 0)
@@ -605,6 +684,306 @@ export function distributeRow(ctx: LayoutContext, items: readonly DesignerItem[]
   const after = validateLayout(ctx, next).stats.conflictCount
   if (after > before) return { ok: false, reason: 'conflict' }
   return { ok: true, items: next, moved }
+}
+
+// ---------------------------------------------------------------------------
+// 层板（方案头上的清单）：增、删、移
+// ---------------------------------------------------------------------------
+
+/** 一块层板的位置：同一节同一行最多一块，所以（节, 行）就是它的身份。 */
+export interface DeckRef {
+  bayIndex: number
+  holeRow: number
+}
+
+export function sameDeckRef(a: DeckRef | null | undefined, b: DeckRef | null | undefined): boolean {
+  return Boolean(a && b) && a!.bayIndex === b!.bayIndex && a!.holeRow === b!.holeRow
+}
+
+/** 层板清单整理：按节、行排序；同一节同一行重复的只留第一块（与引擎「只认第一块」一致）。 */
+export function normalizeDecks(decks: readonly PlanogramDeckDto[]): PlanogramDeckDto[] {
+  const seen = new Set<string>()
+  const result: PlanogramDeckDto[] = []
+  for (const deck of decks) {
+    const key = `${deck.bayIndex}:${deck.holeRow}`
+    if (seen.has(key)) continue
+    seen.add(key)
+    result.push(deck)
+  }
+  return result.sort((a, b) => a.bayIndex - b.bayIndex || a.holeRow - b.holeRow)
+}
+
+export function findDeck(decks: readonly PlanogramDeckDto[], ref: DeckRef): PlanogramDeckDto | undefined {
+  return decks.find((deck) => sameDeckRef(deck, ref))
+}
+
+/** 是不是摆在这块层板（或这一节的底板）上的商品。 */
+function onDeckRef(item: LayoutItem, ref: DeckRef): boolean {
+  return isDeckItem(item) && item.bayIndex === ref.bayIndex && item.holeRow === ref.holeRow
+}
+
+/** error 级冲突的「条目 | 代码 | 对方」：用来比较一次改动前后多出了哪些冲突。 */
+function errorKey(conflict: Pick<ConflictDto, 'itemGuid' | 'code' | 'otherItemGuid'>): string {
+  return `${conflict.itemGuid}|${conflict.code}|${conflict.otherItemGuid ?? ''}`
+}
+
+function errorKeySet(conflicts: readonly LayoutConflict[]): Set<string> {
+  return new Set(conflicts.filter((entry) => entry.severity === 'error').map(errorKey))
+}
+
+/** 改动之后多出来的 error（改动前就有的不算）。 */
+function introducedErrors(before: ReadonlySet<string>, after: readonly LayoutConflict[]): LayoutConflict[] {
+  return after.filter((entry) => entry.severity === 'error' && !before.has(errorKey(entry)))
+}
+
+/**
+ * 新加一块层板放在第几行：这一节里最大的空档（板顶 → 各层板 → 底板）的正中间；
+ * 那一行会让已有商品多出冲突（压到挂着的商品、顶到下面一层的商品）时，往两边找最近的不出冲突的行。
+ * 这一节每一行都有层板了返回 null。
+ */
+export function suggestDeckRow(ctx: LayoutContext, items: readonly LayoutItem[], bayIndex: number): number | null {
+  const { shelf } = ctx
+  if (shelf.holeRows < 1) return null
+  const surfaces = [...(resolveDeckSurfaces(shelf, ctx.decks).get(bayIndex) ?? [])].sort((a, b) => a.top - b.top)
+  const taken = new Set(surfaces.map((surface) => surface.holeRow))
+  const boardH = boardSize(shelf).heightMm
+  let gap = { from: 0, to: boardH }
+  let widest = -1
+  let from = 0
+  for (const surface of [...surfaces, { top: boardH, bottom: boardH }]) {
+    if (surface.top - from > widest) {
+      widest = surface.top - from
+      gap = { from, to: surface.top }
+    }
+    from = surface.bottom
+  }
+  const middle = Math.round(((gap.from + gap.to) / 2 - shelf.firstHoleTopMm) / shelf.holePitchYMm) + 1
+  const target = clampInt(middle, 1, shelf.holeRows)
+  const rows = Array.from({ length: shelf.holeRows }, (_, index) => index + 1)
+    .filter((row) => !taken.has(row))
+    .sort((a, b) => Math.abs(a - target) - Math.abs(b - target) || a - b)
+  if (rows.length === 0) return null
+  const before = errorKeySet(validateLayout(ctx, items).conflicts)
+  for (const row of rows) {
+    const next: LayoutContext = { ...ctx, decks: [...(ctx.decks ?? []), { bayIndex, holeRow: row, thicknessMm: PLANOGRAM_DECK_THICKNESS_MM }] }
+    if (introducedErrors(before, validateLayout(next, items).conflicts).length === 0) return row
+  }
+  return rows[0]
+}
+
+/** 删掉一块层板，连同摆在它上面的商品（一次改动，撤销一步都回来）。没有这块层板时原样返回。 */
+export function removeDeck(
+  decks: readonly PlanogramDeckDto[],
+  items: readonly DesignerItem[],
+  ref: DeckRef,
+): { decks: readonly PlanogramDeckDto[]; items: readonly DesignerItem[]; removedItems: number } {
+  if (!findDeck(decks, ref)) return { decks, items, removedItems: 0 }
+  const kept = items.filter((item) => !onDeckRef(item, ref))
+  return { decks: decks.filter((deck) => !sameDeckRef(deck, ref)), items: kept.length === items.length ? items : kept, removedItems: items.length - kept.length }
+}
+
+export type DeckMovePlan =
+  /** 没动，或者找不到要移的那块层板。 */
+  | { kind: 'noop' }
+  /** 目标位置（同一节同一行）已经有层板。 */
+  | { kind: 'occupied' }
+  /** ok = 移过去以后没有多出冲突；不 ok 也给出结果，由调用方决定放不放（键盘、右栏照放并标红，拖动时拒绝）。 */
+  | { kind: 'move'; decks: PlanogramDeckDto[]; items: readonly DesignerItem[]; ok: boolean }
+
+/** 把一块层板移到另一行 / 另一节：摆在上面的商品跟着走。 */
+export function planDeckMove(ctx: LayoutContext, items: readonly DesignerItem[], from: DeckRef, to: DeckRef): DeckMovePlan {
+  const decks = ctx.decks ?? []
+  const source = findDeck(decks, from)
+  if (!source || sameDeckRef(from, to)) return { kind: 'noop' }
+  if (findDeck(decks, to)) return { kind: 'occupied' }
+  const nextDecks = normalizeDecks(decks.map((deck) => (sameDeckRef(deck, from) ? { ...deck, bayIndex: to.bayIndex, holeRow: to.holeRow } : deck)))
+  // 目标行上原来有没层板托着的商品时，两拨商品合在一层：重新编一次左起顺序
+  const nextItems = renumberDeckItems(items.map((item) => (onDeckRef(item, from) ? { ...item, bayIndex: to.bayIndex, holeRow: to.holeRow } : item)))
+  const before = errorKeySet(validateLayout(ctx, items).conflicts)
+  const after = validateLayout({ ...ctx, decks: nextDecks }, nextItems).conflicts
+  return { kind: 'move', decks: nextDecks, items: nextItems, ok: introducedErrors(before, after).length === 0 }
+}
+
+// ---------------------------------------------------------------------------
+// 层板商品：同一层上的先后、插入、追加
+// ---------------------------------------------------------------------------
+
+/** 某个支撑面上的层板商品，按左起顺序。 */
+export function deckRowItems<T extends LayoutItem>(items: readonly T[], ref: DeckRef, excludeGuid?: string): T[] {
+  return items
+    .map((item, index) => ({ item, index }))
+    .filter((entry) => onDeckRef(entry.item, ref) && entry.item.guid !== excludeGuid)
+    .sort(compareDeckOrder)
+    .map((entry) => entry.item)
+}
+
+/** 把每个支撑面上的层板商品重新编号成 1..n（先后不变）。没有变化时返回原数组引用。 */
+export function renumberDeckItems<T extends LayoutItem>(items: readonly T[]): readonly T[] {
+  const groups = new Map<string, Array<{ item: T; index: number }>>()
+  items.forEach((item, index) => {
+    if (!isDeckItem(item)) return
+    const key = `${item.bayIndex}:${item.holeRow}`
+    const list = groups.get(key)
+    if (list) list.push({ item, index })
+    else groups.set(key, [{ item, index }])
+  })
+  const colByIndex = new Map<number, number>()
+  for (const group of groups.values()) {
+    group.sort(compareDeckOrder).forEach((entry, order) => {
+      if (entry.item.holeCol !== order + 1) colByIndex.set(entry.index, order + 1)
+    })
+  }
+  if (colByIndex.size === 0) return items
+  return items.map((item, index) => {
+    const col = colByIndex.get(index)
+    return col === undefined ? item : { ...item, holeCol: col }
+  })
+}
+
+export interface DeckTarget extends DeckRef {
+  /** 放在这一层的第几个位置，0 起（= 它左边有几件）。 */
+  index: number
+}
+
+/**
+ * 把一件商品放到某个支撑面的第 index 个位置：已经在方案里的先从原位置拿掉（原来那一层自动收拢），
+ * 目标那一层它后面的商品依次后移；新商品追加到明细末尾。返回新的明细数组。
+ */
+export function placeOnDeck<T extends LayoutItem>(items: readonly T[], item: T, target: DeckTarget): readonly T[] {
+  const row = deckRowItems(items, target, item.guid)
+  const index = Math.min(row.length, Math.max(0, Math.round(target.index)))
+  const order = new Map<string, number>()
+  row.forEach((entry, position) => order.set(entry.guid, position < index ? position + 1 : position + 2))
+  const placed = { ...item, itemType: 2, hookModelGuid: '', bayIndex: target.bayIndex, holeRow: target.holeRow, holeCol: index + 1 } as T
+  let found = false
+  const next = items.map((current) => {
+    if (current.guid === item.guid) {
+      found = true
+      return placed
+    }
+    const col = order.get(current.guid)
+    return col !== undefined && col !== current.holeCol ? { ...current, holeCol: col } : current
+  })
+  return renumberDeckItems(found ? next : [...next, placed])
+}
+
+/** 这一节里，某个高度下方最近的支撑面（层板上表面或底板）。y 是板面坐标。 */
+export function deckSurfaceBelow(ctx: LayoutContext, bayIndex: number, y: number): { holeRow: number; y: number } {
+  let best = { holeRow: BASE_DECK_ROW, y: boardSize(ctx.shelf).heightMm }
+  for (const surface of resolveDeckSurfaces(ctx.shelf, ctx.decks).get(bayIndex) ?? []) {
+    if (surface.top >= y && surface.top < best.y) best = { holeRow: surface.holeRow, y: surface.top }
+  }
+  return best
+}
+
+/** 一节里的全部支撑面，自上而下；底板（第 0 行）在最后。 */
+export function deckSurfacesOfBay(ctx: LayoutContext, bayIndex: number): DeckRef[] {
+  const decks = [...(resolveDeckSurfaces(ctx.shelf, ctx.decks).get(bayIndex) ?? [])].sort((a, b) => a.top - b.top)
+  return [...decks.map((surface) => ({ bayIndex, holeRow: surface.holeRow })), { bayIndex, holeRow: BASE_DECK_ROW }]
+}
+
+/**
+ * 「＋」/ 多选添加：给一个商品找能追加到末尾的支撑面。从 preferred（选中的那一层）开始，
+ * 放不下就按「节 → 自上而下、底板最后」接着找；都放不下返回 null。
+ */
+export function findDeckAppendTarget(ctx: LayoutContext, items: readonly LayoutItem[], productCode: string, preferred?: DeckRef | null): DeckTarget | null {
+  if (!lookupRecord(ctx.specs, productCode)) return null
+  const all: DeckRef[] = []
+  for (let bay = 1; bay <= ctx.bayCount; bay += 1) all.push(...deckSurfacesOfBay(ctx, bay))
+  const start = preferred ? all.findIndex((surface) => sameDeckRef(surface, preferred)) : -1
+  const order = start > 0 ? [...all.slice(start), ...all.slice(0, start)] : all
+  const placed = buildPlaced(ctx, items)
+  for (const surface of order) {
+    const row = deckRowItems(items, surface)
+    const candidate: LayoutItem = {
+      guid: DROP_CANDIDATE_GUID,
+      bayIndex: surface.bayIndex,
+      productCode,
+      hookModelGuid: '',
+      holeCol: row.length + 1,
+      holeRow: surface.holeRow,
+      perHookQty: null,
+      itemType: 2,
+    }
+    // 追加到末尾不会挤动别的商品，只看它自己放不放得下
+    if (checkPlacement(ctx, placed, candidate).ok) return { ...surface, index: row.length }
+  }
+  return null
+}
+
+/**
+ * 一件层板商品放到某个位置以后，方案里多出了哪些 error：它自己的 error 全算（哪怕原位置就有），
+ * 别的商品只算新多出来的（同一层后面的被挤出板面、挤到挂着的商品上）。空数组 = 可以放。
+ * 别的商品多出来的冲突记在这件商品名下（otherItemGuid 指向那件商品），界面上能直接说明原因。
+ */
+export function deckPlacementConflicts(ctx: LayoutContext, items: readonly LayoutItem[], next: readonly LayoutItem[], guid: string): LayoutConflict[] {
+  const before = errorKeySet(validateLayout(ctx, items).conflicts)
+  const after = validateLayout(ctx, next).conflicts.filter((entry) => entry.severity === 'error')
+  const own = after.filter((entry) => entry.itemGuid === guid)
+  const seen = new Set(own.map((entry) => entry.code))
+  const pushed: LayoutConflict[] = []
+  for (const entry of introducedErrors(before, after)) {
+    // 成对冲突的另一半已经在它自己名下了
+    if (entry.itemGuid === guid || entry.otherItemGuid === guid || seen.has(entry.code)) continue
+    seen.add(entry.code)
+    pushed.push({ ...entry, itemGuid: guid, otherItemGuid: entry.itemGuid })
+  }
+  return [...own, ...pushed]
+}
+
+/** 上一次算出的层板落点：指针在同一个位置上移动时直接复用，不必每次指针事件都整体校验两遍。 */
+let lastDeckHint: { key: string; placed: readonly PlacedItem[]; shelf: LayoutContext['shelf']; decks: LayoutContext['decks']; spec: LayoutSpec; hint: DropHint } | null = null
+
+/**
+ * 层板商品的落点。point 是包装底边中点（货架整体坐标）：包装中心在哪一层的上方就落到哪一层，
+ * 这一层里中线在指针左边的商品有几件就插在第几个。可放 = 放进去以后没有多出 error（见 deckPlacementConflicts）。
+ */
+function buildDeckDropHint(
+  ctx: LayoutContext,
+  placed: readonly PlacedItem[],
+  point: { xMm: number; yMm: number },
+  target: { productCode: string; perHookQty?: number | null },
+  ignoreGuid?: string,
+): DropHint | null {
+  const spec = lookupRecord(ctx.specs, target.productCode)
+  if (!spec) return null
+  const board = pointToBoard(ctx.shelf, ctx.bayCount, point.xMm, point.yMm)
+  const surface = deckSurfaceBelow(ctx, board.bayIndex, board.y - spec.heightMm / 2)
+  const ref: DeckRef = { bayIndex: board.bayIndex, holeRow: surface.holeRow }
+  // 和现在画面上的位置比（被拖的那件不算）：拖过邻居的中线才换位，和列表拖动排序一样
+  const index = placed.filter((entry) => entry.geometry !== null && entry.item.guid !== ignoreGuid && onDeckRef(entry.item, ref) && entry.geometry.centerX < board.x).length
+  const guid = ignoreGuid ?? DROP_CANDIDATE_GUID
+  const key = [guid, target.productCode, ref.bayIndex, ref.holeRow, index, ctx.bayCount, ctx.gaps.gapXMm, ctx.gaps.gapYMm].join('|')
+  if (lastDeckHint && lastDeckHint.key === key && lastDeckHint.placed === placed && lastDeckHint.shelf === ctx.shelf && lastDeckHint.decks === ctx.decks && lastDeckHint.spec === spec) {
+    return lastDeckHint.hint
+  }
+
+  const items = placed.map((entry) => entry.item)
+  const existing = ignoreGuid ? items.find((item) => item.guid === ignoreGuid) : undefined
+  const candidate: LayoutItem = {
+    ...(existing ?? { guid, productCode: target.productCode, perHookQty: target.perHookQty ?? null }),
+    bayIndex: ref.bayIndex,
+    holeRow: ref.holeRow,
+    holeCol: index + 1,
+    hookModelGuid: '',
+    itemType: 2,
+  }
+  const next = placeOnDeck(items, candidate, { ...ref, index })
+  const conflicts = deckPlacementConflicts(ctx, items, next, guid)
+  const geometry = buildPlaced(ctx, next).find((entry) => entry.item.guid === guid)?.geometry ?? null
+  const hint: DropHint = {
+    bayIndex: ref.bayIndex,
+    holeCol: index + 1,
+    holeRow: ref.holeRow,
+    ok: conflicts.length === 0,
+    conflicts,
+    geometry,
+    productCode: target.productCode,
+    hookModelGuid: '',
+    itemType: 2,
+  }
+  lastDeckHint = { key, placed, shelf: ctx.shelf, decks: ctx.decks, spec, hint }
+  return hint
 }
 
 // ---------------------------------------------------------------------------

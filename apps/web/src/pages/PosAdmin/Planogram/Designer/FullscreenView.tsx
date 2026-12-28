@@ -7,11 +7,13 @@ import type { HookModelDto, PlanogramListItemDto, ProductSpecListItemDto } from 
 import { toProductThumbnailUrl } from '../../../../utils/productImageThumbnail'
 import type { DisplayImage } from '../displayImage/displayImage'
 import type { DisplayImages } from '../displayImage/useDisplayImages'
+import { isDeckItem } from '../engine/geometry'
 import { formatNumber } from '../planogramLogic'
 import TagToneBadge from '../TagToneBadge'
 import BoardCanvas, { buildItemViews, type BoardCanvasHandle, type BoardCanvasLabels, type CanvasHover, type ItemView } from './BoardCanvas'
 import { useCanvasZoom } from './canvasHooks'
 import CroppedThumb from './CroppedThumb'
+import { deckItemAt } from './deckText'
 import { StatusTag } from './DesignerHeader'
 import { tagToneOf, type TagMode, type TagTone } from './tagDisplay'
 import TagModeControl, { TagToneLegend } from './TagModeControl'
@@ -44,7 +46,7 @@ interface HoverCardProps {
   sales: number | null
 }
 
-/** 鼠标停在商品上时的大图卡片：大图、全名、货号、价格（下架 / 断货标在旁边）、销量、包装尺寸、每钩数量、所在位置。 */
+/** 鼠标停在商品上时的大图卡片：大图、全名、货号、价格（下架 / 断货标在旁边）、销量、包装尺寸、每钩（层板商品是每面位）数量、所在位置。 */
 function HoverCard({ rect, view, info, image, hookName, tone, sales }: HoverCardProps) {
   const { t } = useTranslation()
   const ref = useRef<HTMLDivElement | null>(null)
@@ -64,8 +66,11 @@ function HoverCard({ rect, view, info, image, hookName, tone, sales }: HoverCard
   const rows = [
     sales !== null ? { label: t('planogram.designer.tag.salesRow'), value: t('planogram.designer.fullscreen.units', { count: sales }) } : null,
     spec ? { label: t('planogram.designer.fullscreen.package'), value: `${formatNumber(spec.widthMm)} × ${formatNumber(spec.heightMm)} × ${formatNumber(spec.depthMm)} mm` } : null,
-    { label: t('planogram.designer.fullscreen.perHook'), value: t('planogram.designer.fullscreen.units', { count: view.qty }) },
-    { label: t('planogram.designer.inspector.position'), value: t('planogram.designer.inspector.at', { bay: view.item.bayIndex, col: view.item.holeCol, row: view.item.holeRow }) },
+    { label: view.onDeck ? t('planogram.designer.fullscreen.perFacing') : t('planogram.designer.fullscreen.perHook'), value: t('planogram.designer.fullscreen.units', { count: view.qty }) },
+    {
+      label: t('planogram.designer.inspector.position'),
+      value: view.onDeck ? deckItemAt(t, view.item) : t('planogram.designer.inspector.at', { bay: view.item.bayIndex, col: view.item.holeCol, row: view.item.holeRow }),
+    },
     hookName ? { label: t('planogram.designer.fullscreen.hook'), value: hookName } : null,
   ].filter((row): row is { label: string; value: string } => row !== null)
   return (
@@ -181,16 +186,19 @@ export default function FullscreenView({ header, name, layout, specs, displayIma
     const item = hover ? doc.items.find((candidate) => candidate.guid === hover.guid) : undefined
     if (!item) return null
     const english = language.toLowerCase().startsWith('en')
-    const [itemView] = buildItemViews({
+    const views = buildItemViews({
       ctx,
-      items: [item],
+      // 层板商品的位置和价签取决于同一层的其它商品：要拿整份明细来算；挂钩商品只算它自己就够
+      items: isDeckItem(item) ? doc.items : [item],
       specs,
       conflictsByGuid,
       conflictText: noText,
       nameOf: (info, code) => ({ primary: (english && info?.englishName) || info?.productName || code, secondary: null }),
     })
-    return itemView ?? null
+    return views.find((candidate) => candidate.item.guid === item.guid) ?? null
   }, [conflictsByGuid, ctx, doc.items, hover, language, specs])
+  // 摆在层板 / 底板上的面位数：有的话和挂钩分开报
+  const deckFacings = useMemo(() => doc.items.filter(isDeckItem).length, [doc.items])
 
   return createPortal(
     <div ref={rootRef} className="planogram-designer-full" role="dialog" aria-modal="true" aria-label={t('planogram.designer.fullscreen.open')}>
@@ -201,7 +209,9 @@ export default function FullscreenView({ header, name, layout, specs, displayIma
         {header.status !== 1 && header.status !== 2 ? <Tag>{`v${header.version}`}</Tag> : null}
         {shelf ? (
           <span className="planogram-designer-full-summary">
-            {t('planogram.designer.fullscreen.summary', { shelf: shelf.name, bays: doc.bayCount, hooks: stats.itemCount, units: stats.unitCount })}
+            {deckFacings > 0
+              ? t('planogram.designer.fullscreen.summaryDecks', { shelf: shelf.name, bays: doc.bayCount, hooks: stats.itemCount - deckFacings, facings: deckFacings, units: stats.unitCount })
+              : t('planogram.designer.fullscreen.summary', { shelf: shelf.name, bays: doc.bayCount, hooks: stats.itemCount, units: stats.unitCount })}
           </span>
         ) : null}
         <span className="planogram-designer-full-tools">

@@ -292,7 +292,9 @@ try {
     items: [
       { guid: 'i2', bayIndex: 1, face: 0, itemType: 1, productCode: 'XD1', hookModelGuid: 'h1', holeCol: '5', holeRow: 3, perHookQty: 0, sortOrder: 2 },
       { guid: 'i1', bayIndex: 1, productCode: 'XD2', hookModelGuid: 'h1', holeCol: 9, holeRow: 3, perHookQty: 12, sortOrder: 1, specChanged: true },
+      { guid: 'i3', bayIndex: 1, itemType: 2, productCode: 'XD3', hookModelGuid: '', holeCol: 1, holeRow: '20', perHookQty: 3, sortOrder: 3 },
     ],
+    decks: [{ bayIndex: 1, holeRow: '20', thicknessMm: 30 }, { bayIndex: '2', holeRow: 12 }],
     shelfModel: { guid: 's1', code: 'G1', name: '单面 900', bayWidthMm: 900, totalHeightMm: 1200, uprightWidthMm: 30, baseTopHeightMm: 150, holePitchXMm: 25, holePitchYMm: 25, firstHoleLeftMm: 25, firstHoleTopMm: 25, holeCols: 33, holeRows: 41 },
     hookModels: [{ guid: 'h1', code: 'H1', name: '双钩', prongCount: 2, hasPriceTagArm: true, armLengthMm: 200, dropMm: 50, tipReserveMm: 20, tagWidthMm: 52, tagHeightMm: 26 }],
     productSpecs: [{ productCode: 'XD1', productName: '胶棒', retailPrice: '2.5', hasSpec: true, spec: { productCode: 'XD1', widthMm: 70, heightMm: 150, depthMm: 25 } }],
@@ -306,14 +308,16 @@ try {
   assert.equal(nested.header.guid, 'p1')
   assert.equal(nested.header.version, 1)
   assert.equal(nested.rowVersion, '2026-11-04T00:12:00.0000000Z', 'rowVersion 原样保留（字符串，不转数字）')
-  assert.equal(nested.items.length, 2)
+  assert.equal(nested.items.length, 3)
   assert.equal(nested.items[0].holeCol, 5, '字符串孔位转数字')
   assert.equal(nested.items[0].perHookQty, null, '每钩挂数 0 视为没填（null = 按规则）')
   assert.equal(nested.items[1].perHookQty, 12)
   assert.equal(nested.items[1].specChanged, true)
   assert.equal(nested.items[0].specChanged, false, '缺 specChanged 按 false')
   assert.equal(nested.items[1].face, 0, 'face 恒 0')
-  assert.equal(nested.items[1].itemType, 1, 'itemType 恒 1')
+  assert.equal(nested.items[1].itemType, 1, '没带 itemType 的按挂钩商品（1）')
+  assert.deepEqual([nested.items[2].itemType, nested.items[2].hookModelGuid, nested.items[2].holeRow, nested.items[2].perHookQty], [2, '', 20, 3], '层板商品：itemType 2、没有挂钩、行号转数字')
+  assert.deepEqual(nested.decks, [{ bayIndex: 1, holeRow: 20, thicknessMm: 30 }, { bayIndex: 2, holeRow: 12, thicknessMm: 30 }], '层板清单：字符串转数字，没写厚度按 30')
   assert.equal(nested.shelfModel.holeCols, 33)
   assert.equal(nested.hookModels[0].tagBottomAboveArmMm, 10, '缺价签底边高度按默认 10')
   assert.equal(nested.productSpecs[0].retailPrice, 2.5)
@@ -331,6 +335,7 @@ try {
   ok({})
   const blank = await getPlan('p3')
   assert.deepEqual(blank.items, [], '缺 items 给空数组')
+  assert.deepEqual(blank.decks, [], '老后端没有 decks 字段：给空数组')
   assert.deepEqual(blank.conflicts, [])
   assert.equal(blank.header.bayCount, 1)
   assert.equal(blank.stats.conflictCount, 0)
@@ -346,13 +351,17 @@ try {
   // 10) 整体保存：PUT + rowVersion；校验：POST validate（不带 rowVersion）
   const saveBody = {
     name: '新方案', notes: null, shelfModelGuid: 's1', bayCount: 2, gapXMm: 10, gapYMm: 10, rowVersion: 'rv1',
-    items: [{ guid: 'i1', bayIndex: 1, face: 0 as const, itemType: 1 as const, productCode: 'XD1', hookModelGuid: 'h1', holeCol: 5, holeRow: 3, perHookQty: null, sortOrder: 0 }],
+    items: [
+      { guid: 'i1', bayIndex: 1, face: 0 as const, itemType: 1 as const, productCode: 'XD1', hookModelGuid: 'h1', holeCol: 5, holeRow: 3, perHookQty: null, sortOrder: 0 },
+      { guid: 'i2', bayIndex: 1, face: 0 as const, itemType: 2 as const, productCode: 'XD3', hookModelGuid: '', holeCol: 1, holeRow: 20, perHookQty: 3, sortOrder: 1 },
+    ],
+    decks: [{ bayIndex: 1, holeRow: 20, thicknessMm: 30 }],
   }
   ok({ ...detailRaw, header: { guid: 'p9', name: '新方案', shelfModelGuid: 's1', shelfModelName: '单面 900', bayCount: 2, gapXMm: 10, gapYMm: 10, status: 0, version: 2 } })
   const saved = await savePlan('p9', saveBody)
   assert.equal(last().init?.method, 'PUT')
   assert.equal(last().url.pathname, '/api/react/v1/planogram/planograms/p9')
-  assert.deepEqual(bodyOf(last()), saveBody, '保存请求体原样提交（含 rowVersion）')
+  assert.deepEqual(bodyOf(last()), saveBody, '保存请求体原样提交（含 rowVersion、层板清单和层板商品）')
   assert.equal(saved.header.version, 2)
 
   ok({ conflicts: [{ itemGuid: 'i1', code: 'EDGE_GAP', severity: 'error', message: 'x' }], stats: { itemCount: 1, skuCount: 1, unitCount: 9, retailValue: 31.5, fillPercent: 1, conflictCount: 1 } })
@@ -457,7 +466,11 @@ try {
       { productCode: 'A', itemNumber: 'XD1', barcode: '93', productName: '笔', englishName: 'Pen', productImage: 'https://img/x.png', retailPrice: '3.5', spec: { productCode: 'A', widthMm: 90, heightMm: 185, depthMm: 20, hookQtyOverrides: { h1: '9' } } },
       { productCode: 'BROKEN', productName: '没有规格的脏数据' },
     ],
-    items: [{ guid: 'i1', bayIndex: 1, productCode: 'A', hookModelGuid: 'h1', holeCol: 2, holeRow: 3, perHookQty: 0, sortOrder: 0 }],
+    items: [
+      { guid: 'i1', bayIndex: 1, productCode: 'A', hookModelGuid: 'h1', holeCol: 2, holeRow: 3, perHookQty: 0, sortOrder: 0 },
+      { guid: 'i2', bayIndex: 1, itemType: 2, productCode: 'A', hookModelGuid: '', holeCol: 1, holeRow: 0, perHookQty: 2, sortOrder: 1 },
+    ],
+    decks: [{ bayIndex: 1, holeRow: 20, thicknessMm: '45' }],
     stats: { itemCount: 1, skuCount: 1, unitCount: 9, retailValue: 31.5, fillPercent: 4, conflictCount: 0 },
   })
   const snapshot = await getPlanVersion('p1', 2)
@@ -472,10 +485,12 @@ try {
   assert.equal(snapshot.products[0].spec.hookQtyOverrides.h1, 9, '规格覆盖值转数字')
   assert.equal(snapshot.products[0].spec.productCode, 'A')
   assert.equal(snapshot.items[0].perHookQty, null, '每钩挂数 0 视为「没填」')
+  assert.deepEqual([snapshot.items[1].itemType, snapshot.items[1].holeRow, snapshot.items[1].perHookQty], [2, 0, 2], '快照里的层板商品（第 0 行 = 底板）')
+  assert.deepEqual(snapshot.decks, [{ bayIndex: 1, holeRow: 20, thicknessMm: 45 }], '快照带层板清单')
   assert.equal(snapshot.stats.retailValue, 31.5)
   ok({})
   const emptySnapshot = await getPlanVersion('p1', 1)
-  assert.deepEqual([emptySnapshot.products.length, emptySnapshot.items.length, emptySnapshot.hookModels.length], [0, 0, 0], '空对象也给出安全的空数组')
+  assert.deepEqual([emptySnapshot.products.length, emptySnapshot.items.length, emptySnapshot.hookModels.length, emptySnapshot.decks.length], [0, 0, 0, 0], '空对象也给出安全的空数组（一期发布的快照没有层板）')
   assert.equal(emptySnapshot.plan.gapXMm, 10, '缺间距按默认 10')
   nextStatus = 400
   nextBody = { success: false, message: '快照已损坏', errorCode: 'PLANOGRAM_SNAPSHOT_INVALID' }
@@ -497,6 +512,13 @@ try {
   assert.equal(exported.shelfModelCode, 'S')
   assert.equal(exported.items[0].hookModelCode, 'H')
   assert.equal('perHookQty' in exported.items[0], false, 'null 的每钩挂数不写进文件')
+  assert.deepEqual(['itemType' in exported.items[0], 'decks' in exported], [false, false], '只有挂钩商品的文件：不带 itemType、decks（和一期导出的一样）')
+  // 17b) 带层板的导出文件：格式版本 2，层板清单和层板商品原样带出
+  ok({ formatVersion: 2, exportedAt: '2026-12-28T01:00:00Z', plan: { name: 'B', bayCount: 1, gapXMm: 10, gapYMm: 10 }, shelfModelCode: 'S', decks: [{ bayIndex: 1, holeRow: 20, thicknessMm: 30 }], items: [{ bayIndex: 1, itemType: 2, productCode: 'XD3', hookModelCode: '', holeCol: 1, holeRow: 20, perHookQty: 3 }] })
+  const exportedDecks = await exportPlan('p2')
+  assert.equal(exportedDecks.formatVersion, 2)
+  assert.deepEqual(exportedDecks.decks, [{ bayIndex: 1, holeRow: 20, thicknessMm: 30 }])
+  assert.deepEqual(exportedDecks.items[0], { bayIndex: 1, itemType: 2, productCode: 'XD3', hookModelCode: '', holeCol: 1, holeRow: 20, perHookQty: 3 })
 
   // 18) 导入 JSON：POST planograms/import，请求体 = 导出文件 + 可选 name；返回新草稿详情
   ok({ header: { guid: 'new1', name: '改名后', status: 0, version: 1 }, rowVersion: 'rv', items: [], conflicts: [] })

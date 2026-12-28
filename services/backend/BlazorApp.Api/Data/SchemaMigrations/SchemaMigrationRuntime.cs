@@ -460,6 +460,10 @@ internal interface ISchemaMigrationRuntime
 
     Task VerifyEmployeeAvatarSubmissionAsync(CancellationToken cancellationToken);
 
+    Task ApplyPlanogramDecksAsync(CancellationToken cancellationToken);
+
+    Task VerifyPlanogramDecksAsync(CancellationToken cancellationToken);
+
     Task ApplyMyobPayslipAsync(CancellationToken cancellationToken);
 
     Task VerifyMyobPayslipAsync(CancellationToken cancellationToken);
@@ -2855,6 +2859,28 @@ internal sealed class SqlServerSchemaMigrationRuntime : ISchemaMigrationRuntime
         await SqlServerSchemaMigrationStore.ExecuteReadOnlyBatchAsync(
             _mainDatabase.ConnectionString,
             EmployeeAvatarSubmissionSchema.VerifySql,
+            _commandTimeoutSeconds,
+            cancellationToken
+        );
+    }
+
+    public async Task ApplyPlanogramDecksAsync(CancellationToken cancellationToken)
+    {
+        await SqlServerSchemaMigrationStore.ExecuteBatchAsync(
+            _mainDatabase.ConnectionString,
+            PlanogramDecksSchema.ApplySql,
+            _commandTimeoutSeconds,
+            cancellationToken
+        );
+        // 新列通过校验后协调器才登记账本。
+        await VerifyPlanogramDecksAsync(cancellationToken);
+    }
+
+    public async Task VerifyPlanogramDecksAsync(CancellationToken cancellationToken)
+    {
+        await SqlServerSchemaMigrationStore.ExecuteReadOnlyBatchAsync(
+            _mainDatabase.ConnectionString,
+            PlanogramDecksSchema.VerifySql,
             _commandTimeoutSeconds,
             cancellationToken
         );

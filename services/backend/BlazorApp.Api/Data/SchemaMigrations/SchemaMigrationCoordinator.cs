@@ -174,6 +174,8 @@ internal sealed class SchemaMigrationCoordinator
     internal const string AttendanceWorkTimeReviewMigrationId = "20261226.001-attendance-work-time-review";
 
     internal const string EmployeeAvatarSubmissionMigrationId = "20261227.001-employee-avatar-submission";
+    // 商品陈列图：方案头加层板清单一列（DecksJson），要先于主 API 上线。
+    internal const string PlanogramDecksMigrationId = "20261228.001-planogram-decks";
     internal const string PosmMigrationId = "20260827.001-hbweb-posm-baseline";
     internal const string MobileDeviceActivationMigrationId =
         "20260831.001-mobile-device-activation";
@@ -745,6 +747,11 @@ internal sealed class SchemaMigrationCoordinator
             EmployeeAvatarSubmissionMigrationId,
             static (runtime, cancellationToken) =>
                 runtime.ApplyEmployeeAvatarSubmissionAsync(cancellationToken)
+        ),
+        new(
+            PlanogramDecksMigrationId,
+            static (runtime, cancellationToken) =>
+                runtime.ApplyPlanogramDecksAsync(cancellationToken)
         ),
     ];
 

@@ -348,6 +348,7 @@ const pages = [
       'src/pages/PosAdmin/Planogram/Designer/ProductLibraryPanel.tsx',
       'src/pages/PosAdmin/Planogram/Designer/InspectorPanel.tsx',
       'src/pages/PosAdmin/Planogram/Designer/conflictText.ts',
+      'src/pages/PosAdmin/Planogram/Designer/deckText.ts',
       // 价签内容：价格 / 销量切换、销量区间、下架 / 断货（全屏看图的大图卡片也用到这些键）
       'src/pages/PosAdmin/Planogram/Designer/TagModeControl.tsx',
       'src/pages/PosAdmin/Planogram/Designer/useTagInsights.ts',

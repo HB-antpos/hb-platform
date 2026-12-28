@@ -129,11 +129,17 @@ public sealed class PlanogramPlanTests : IDisposable
         e.GetProperty("hookQtyOverrides").EnumerateObject().ToDictionary(p => p.Name, p => p.Value.GetInt32()),
         e.GetProperty("retailPrice").GetDecimal());
 
+    // itemType 缺省 = 1（挂钩商品）：一期的用例都没有这个字段。
     private static LayoutItemInput ParseItem(JsonElement e) => new(
         e.GetProperty("guid").GetString()!, e.GetProperty("bayIndex").GetInt32(), e.GetProperty("productCode").GetString()!,
         e.GetProperty("hookModelGuid").GetString()!, e.GetProperty("holeCol").GetInt32(), e.GetProperty("holeRow").GetInt32(),
-        e.GetProperty("perHookQty").ValueKind == JsonValueKind.Null ? null : e.GetProperty("perHookQty").GetInt32());
+        e.GetProperty("perHookQty").ValueKind == JsonValueKind.Null ? null : e.GetProperty("perHookQty").GetInt32(),
+        e.TryGetProperty("itemType", out var itemType) ? itemType.GetInt32() : PlanogramItemTypes.Hook);
 
+    private static LayoutDeckInput ParseDeck(JsonElement e) => new(
+        e.GetProperty("bayIndex").GetInt32(), e.GetProperty("holeRow").GetInt32(), e.GetProperty("thicknessMm").GetDecimal());
+
+    // decks 缺省 = 没有层板：一期的用例都没有这个字段，直接传 null 走「不带层板」的老路径。
     private static PlanogramLayoutResult RunFixtureCase(JsonElement fixtureCase) =>
         PlanogramLayoutValidator.Validate(
             ParseShelf(fixtureCase.GetProperty("shelf")),
@@ -143,7 +149,8 @@ public sealed class PlanogramPlanTests : IDisposable
             fixtureCase.GetProperty("bayCount").GetInt32(),
             new LayoutGaps(
                 fixtureCase.GetProperty("gaps").GetProperty("gapXMm").GetInt32(),
-                fixtureCase.GetProperty("gaps").GetProperty("gapYMm").GetInt32()));
+                fixtureCase.GetProperty("gaps").GetProperty("gapYMm").GetInt32()),
+            fixtureCase.TryGetProperty("decks", out var decks) ? decks.EnumerateArray().Select(ParseDeck).ToList() : null);
 
     /// <summary>冲突排序键：(code, itemGuid, otherItemGuid 缺省为空, severity)。</summary>
     private static (string Code, string ItemGuid, string Other, string Severity) ConflictKey(string code, string itemGuid, string? other, string severity) =>
@@ -166,10 +173,17 @@ public sealed class PlanogramPlanTests : IDisposable
             PlanogramConflictCodes.BayOutOfRange, PlanogramConflictCodes.ProductSpecMissing, PlanogramConflictCodes.HookModelMissing,
             PlanogramConflictCodes.HoleOutOfRange, PlanogramConflictCodes.HookHoleClash, PlanogramConflictCodes.OutOfBoard,
             PlanogramConflictCodes.EdgeGap, PlanogramConflictCodes.Overlap, PlanogramConflictCodes.Overload,
+            PlanogramConflictCodes.DeckMissing, PlanogramConflictCodes.DeckOverflow, PlanogramConflictCodes.DeckHeadroom,
+            PlanogramConflictCodes.DeckBlocked,
         })
         {
             Assert.Contains(code, covered);
         }
+
+        // 层板用例至少要有一批：带 decks 的、带层板商品（itemType = 2）的都得有，免得夹具被改回只测挂钩。
+        Assert.True(cases.Count(element => element.TryGetProperty("decks", out _)) >= 6);
+        Assert.Contains(cases, element => element.GetProperty("items").EnumerateArray()
+            .Any(item => item.TryGetProperty("itemType", out var itemType) && itemType.GetInt32() == PlanogramItemTypes.Deck));
     }
 
     [Theory]
@@ -657,7 +671,7 @@ public sealed class PlanogramPlanTests : IDisposable
             Item("q", "P100", seed.Hook.Guid, 9, 3, qty: 0),
             Item("", "", seed.Hook.Guid, 10, 3));
         request.Items![4].Face = 1;
-        request.Items![4].ItemType = 2;
+        request.Items![4].ItemType = 3; // 只认 1（挂钩商品）和 2（层板商品）
 
         var result = await _plans.SaveAsync(plan.Header.Guid, request, Actor, default);
 
@@ -1266,8 +1280,9 @@ public sealed class PlanogramPlanTests : IDisposable
     public void JSON契约_方案详情顶层字段_header嵌套_rowVersion在顶层()
     {
         Assert.Equal(
-            Sorted("header", "rowVersion", "items", "shelfModel", "hookModels", "productSpecs", "conflicts", "stats"),
+            Sorted("header", "rowVersion", "items", "decks", "shelfModel", "hookModels", "productSpecs", "conflicts", "stats"),
             JsonKeys(new PlanogramDetailDto()));
+        Assert.Equal(Sorted("bayIndex", "holeRow", "thicknessMm"), JsonKeys(new PlanogramDeckDto()));
     }
 
     [Fact]
@@ -1275,7 +1290,7 @@ public sealed class PlanogramPlanTests : IDisposable
     {
         Assert.Equal(Sorted("name", "notes", "shelfModelGuid", "bayCount", "gapXMm", "gapYMm"), JsonKeys(new PlanogramCreateRequest()));
         Assert.Equal(
-            Sorted("name", "notes", "shelfModelGuid", "bayCount", "gapXMm", "gapYMm", "items", "rowVersion"),
+            Sorted("name", "notes", "shelfModelGuid", "bayCount", "gapXMm", "gapYMm", "items", "decks", "rowVersion"),
             JsonKeys(new PlanogramSaveRequest()));
         Assert.Equal(Sorted("name"), JsonKeys(new PlanogramDuplicateRequest()));
     }
@@ -1294,6 +1309,8 @@ public sealed class PlanogramPlanTests : IDisposable
         Assert.Null(save.GapXMm);
         Assert.Null(save.GapYMm);
         Assert.Null(save.Items);
+        // 没带 decks（不认识层板的旧版页面）读出来是 null，保存时据此沿用方案原有的层板。
+        Assert.Null(save.Decks);
         Assert.Null(save.RowVersion);
 
         var create = JsonSerializer.Deserialize<PlanogramCreateRequest>("{\"name\":\"x\",\"shelfModelGuid\":\"s\",\"bayCount\":2}", WebJson)!;

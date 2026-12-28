@@ -7,6 +7,7 @@ import type {
   ModelListQuery,
   PlanogramConflictSeverity,
   PlanogramCreateInput,
+  PlanogramDeckDto,
   PlanogramDetailDto,
   PlanogramExportDto,
   PlanogramExportItemDto,
@@ -14,6 +15,7 @@ import type {
   PlanogramHangHoleType,
   PlanogramImportInput,
   PlanogramItemDto,
+  PlanogramItemType,
   PlanogramListItemDto,
   PlanogramListQuery,
   PlanogramPaged,
@@ -49,7 +51,7 @@ import type {
   ShelfModelDto,
   ShelfModelInput,
 } from '../types/planogram'
-import { PLANOGRAM_GRADE_VALUES, PLANOGRAM_SUPPLY_STATUS_VALUES } from '../types/planogram'
+import { PLANOGRAM_DECK_THICKNESS_MM, PLANOGRAM_GRADE_VALUES, PLANOGRAM_SUPPLY_STATUS_VALUES } from '../types/planogram'
 import { reportExternalFetchError } from '../utils/centerLogClient'
 import request, { unwrapApiData, unwrapPagedResult } from '../utils/request'
 
@@ -633,7 +635,8 @@ export function normalizePlanItem(raw: Partial<PlanogramItemDto> | null | undefi
     guid: text(r.guid),
     bayIndex: num(r.bayIndex, 1),
     face: 0,
-    itemType: 1,
+    // 1 挂钩商品（缺省，一期的数据都没有别的值）；2 层板商品
+    itemType: pick<PlanogramItemType>(r.itemType, [1, 2], 1),
     productCode: text(r.productCode),
     hookModelGuid: text(r.hookModelGuid),
     holeCol: num(r.holeCol),
@@ -673,6 +676,16 @@ function asArray<R>(value: unknown): R[] {
   return Array.isArray(value) ? (value as R[]) : []
 }
 
+/** 一块层板。只做字段兜底，不判对错：行号、厚度合不合法由后端校验（导入文件也走这里）。 */
+export function normalizeDeck(raw: Partial<PlanogramDeckDto> | null | undefined): PlanogramDeckDto {
+  const r = (raw ?? {}) as Record<string, unknown>
+  return {
+    bayIndex: num(r.bayIndex, 1),
+    holeRow: num(r.holeRow),
+    thicknessMm: num(r.thicknessMm, PLANOGRAM_DECK_THICKNESS_MM),
+  }
+}
+
 /**
  * 详情归一化。契约是 { header: {...}, rowVersion, items, shelfModel, hookModels, productSpecs, conflicts, stats }；
  * 为稳妥也兼容「header 字段直接平铺在顶层」的写法（附录 B.2 文字是「header(同 ListItem 字段) + rowVersion + …」，两种读法都说得通）。
@@ -684,6 +697,8 @@ export function normalizePlanDetail(raw: Partial<PlanogramDetailDto> | null | un
     header: normalizePlanListItem(headerSource),
     rowVersion: text(r.rowVersion),
     items: asArray<Partial<PlanogramItemDto>>(r.items).map(normalizePlanItem),
+    // 老版本后端没有这个字段：按没有层板处理
+    decks: asArray<Partial<PlanogramDeckDto>>(r.decks).map(normalizeDeck),
     shelfModel: normalizeShelfModel(r.shelfModel as Partial<ShelfModelDto> | undefined),
     hookModels: asArray<Partial<HookModelDto>>(r.hookModels).map(normalizeHookModel),
     productSpecs: asArray<Partial<ProductSpecListItemDto>>(r.productSpecs).map(normalizeProductSpecItem),
@@ -852,6 +867,8 @@ export function normalizeSnapshot(raw: Partial<PlanogramSnapshotDto> | null | un
       .map(normalizeSnapshotProduct)
       .filter((product): product is PlanogramSnapshotProductDto => product !== null),
     items: asArray<Partial<PlanogramItemDto>>(r.items).map(normalizePlanItem),
+    // 一期发布的快照里没有层板
+    decks: asArray<Partial<PlanogramDeckDto>>(r.decks).map(normalizeDeck),
     stats: normalizePlanStats(r.stats as Partial<PlanogramStatsDto> | undefined),
   }
 }
@@ -868,8 +885,11 @@ export async function getPlanVersion(guid: string, version: number, signal?: Abo
 function normalizeExportItem(raw: Partial<PlanogramExportItemDto> | null | undefined): PlanogramExportItemDto {
   const r = (raw ?? {}) as Record<string, unknown>
   const perHookQty = nullableNum(r.perHookQty)
+  // 缺省 1（挂钩商品）不写进文件；别的值原样带上，认不认由后端判
+  const itemType = num(r.itemType, 1)
   return {
     bayIndex: num(r.bayIndex, 1),
+    ...(itemType !== 1 ? { itemType: itemType as PlanogramItemType } : {}),
     productCode: text(r.productCode),
     hookModelCode: text(r.hookModelCode),
     holeCol: num(r.holeCol),
@@ -895,6 +915,8 @@ export function normalizeExportFile(raw: Partial<PlanogramExportDto> | null | un
     },
     shelfModelCode: text(r.shelfModelCode),
     items: asArray<Partial<PlanogramExportItemDto>>(r.items).map(normalizeExportItem),
+    // 没有层板就不带这个键：只有挂钩商品的文件和一期导出的一模一样
+    ...(Array.isArray(r.decks) && r.decks.length > 0 ? { decks: (r.decks as Partial<PlanogramDeckDto>[]).map(normalizeDeck) } : {}),
   }
 }
 

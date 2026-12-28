@@ -1,5 +1,5 @@
-import type { PlanogramDetailDto, ShelfModelDto } from '../../../../types/planogram'
-import { HISTORY_LIMIT, createDesignerItem } from './designerLogic'
+import type { PlanogramDetailDto, PlanogramItemDto, ShelfModelDto } from '../../../../types/planogram'
+import { HISTORY_LIMIT, createDesignerItem, findDeck, removeDeck } from './designerLogic'
 import { createDesignerStore, selectDirty } from './useDesignerStore'
 
 // 设计器 store：撤销 / 重做 / dirty / 合并快照 / 只读守卫 / 保存（成功、失败、并发冲突、保存途中又改了）。
@@ -42,6 +42,7 @@ function makeDetail(overrides: Partial<PlanogramDetailDto> = {}): PlanogramDetai
       { guid: 'a', bayIndex: 1, face: 0, itemType: 1, productCode: 'PEN', hookModelGuid: 'H', holeCol: 3, holeRow: 2, perHookQty: null, sortOrder: 0 },
       { guid: 'b', bayIndex: 1, face: 0, itemType: 1, productCode: 'PEN', hookModelGuid: 'H', holeCol: 9, holeRow: 2, perHookQty: null, sortOrder: 1, specChanged: true },
     ],
+    decks: [],
     shelfModel: shelf,
     hookModels: [],
     productSpecs: [],
@@ -278,6 +279,143 @@ try {
   assertEqual(publishable.getState().stale, true, '发布遇到 PLANOGRAM_STALE：标记方案已被他人更新')
   publishable.getState().dismissStale()
   assertEqual(publishable.getState().stale, false, '可以关闭提示继续看当前内容')
+
+  // =====================================================================
+  // 层板：选中互斥、层板和明细一起替换、删层板商品后重排、保存
+  // =====================================================================
+  const deck20 = { bayIndex: 1, holeRow: 20, thicknessMm: 30 }
+  const deck8 = { bayIndex: 2, holeRow: 8, thicknessMm: 30 }
+  const deckRow = (guid: string, order: number, perHookQty: number | null, sortOrder: number): PlanogramItemDto =>
+    ({ guid, bayIndex: 1, face: 0, itemType: 2, productCode: 'PEN', hookModelGuid: '', holeCol: order, holeRow: 20, perHookQty, sortOrder })
+  /** 第 1 节第 20 行一块层板，上面摆着 d1、d2、d3（d3 一个面位 4 件）；另有两个挂着的商品 a、b。 */
+  const deckDetail = () => makeDetail({ decks: [deck20], items: [...makeDetail().items, deckRow('d1', 1, null, 2), deckRow('d2', 2, null, 3), deckRow('d3', 3, 4, 4)] })
+  const onDeckOrder = (items: readonly { guid: string; itemType?: number; holeCol: number }[]) => items.filter((entry) => entry.itemType === 2).map((entry) => `${entry.guid}:${entry.holeCol}`).join(',')
+  const selection = (current: { selectedGuid: string | null; selectedDeck: unknown }) => `${current.selectedGuid}|${JSON.stringify(current.selectedDeck)}`
+
+  const decked = createDesignerStore(deckDetail())
+  assertEqual(decked.getState().doc.decks.length, 1, '载入层板清单')
+  assertEqual(onDeckOrder(decked.getState().doc.items), 'd1:1,d2:2,d3:3', '载入层板上的商品')
+  assertEqual(selection(decked.getState()), 'null|null', '刚载入什么都没选')
+
+  // ---------- 选中：条目和层板互斥 ----------
+  decked.getState().select('a')
+  decked.getState().selectDeck(deck20)
+  assertEqual(selection(decked.getState()), 'null|{"bayIndex":1,"holeRow":20}', '选中层板：只记（节, 行），条目让出选中状态')
+  const sameSelection = decked.getState()
+  decked.getState().selectDeck({ bayIndex: 1, holeRow: 20 })
+  assertEqual(decked.getState(), sameSelection, '再选同一块层板不产生新状态（不触发重渲染）')
+  decked.getState().select('d1')
+  assertEqual(selection(decked.getState()), 'd1|null', '选中条目：层板让出选中状态')
+  decked.getState().selectDeck(null)
+  assertEqual(decked.getState().selectedGuid, 'd1', '取消选中层板不动条目')
+  assertEqual(decked.getState().past.length, 0, '选中不进撤销栈')
+  assertEqual(selectDirty(decked.getState()), false, '选中不算改动')
+
+  // ---------- 加层板：一个撤销快照，顺手选中它 ----------
+  const itemsBefore = decked.getState().doc.items
+  decked.getState().replaceLayout({ decks: [...decked.getState().doc.decks, deck8] }, { selectDeck: deck8 })
+  state = decked.getState()
+  assertEqual(state.doc.decks.length, 2, '加了一块层板')
+  assertEqual(state.doc.items, itemsBefore, '没给明细：明细原样（同一个引用）')
+  assertEqual(state.past.length, 1, '一个撤销快照')
+  assertEqual(selection(state), 'null|{"bayIndex":2,"holeRow":8}', '选中新加的层板，条目取消选中')
+  assertEqual(selectDirty(state), true, '有改动')
+  decked.getState().undo()
+  assertEqual(decked.getState().doc.decks.length, 1, '撤销：新加的层板没了')
+  assertEqual(decked.getState().selectedDeck, null, '被撤销掉的层板不再选中')
+  assertEqual(selectDirty(decked.getState()), false, '撤销回保存点不脏')
+  decked.getState().redo()
+  assertEqual(decked.getState().doc.decks.length, 2, '重做：层板回来')
+
+  // ---------- 删层板连同上面的商品：层板和明细一起换，只占一个快照 ----------
+  decked.getState().selectDeck(deck20)
+  const pastBeforeRemove = decked.getState().past.length
+  const removed = removeDeck(decked.getState().doc.decks, decked.getState().doc.items, deck20)
+  decked.getState().replaceLayout({ decks: removed.decks, items: removed.items }, { selectDeck: null })
+  state = decked.getState()
+  assertEqual(`${state.doc.decks.length}|${state.doc.items.map((entry) => entry.guid).join(',')}`, '1|a,b', '层板和上面的 3 个商品一起删掉')
+  assertEqual(state.past.length, pastBeforeRemove + 1, '只占一个撤销快照')
+  assertEqual(state.selectedDeck, null, '删掉的层板取消选中')
+  decked.getState().undo()
+  assertEqual(`${decked.getState().doc.decks.length}|${decked.getState().doc.items.length}`, '2|5', '撤销一次：层板和商品一起回来')
+
+  // ---------- 没有变化：不产生快照，但选中照样生效 ----------
+  const quiet = decked.getState()
+  decked.getState().replaceLayout({ decks: quiet.doc.decks }, { selectDeck: deck20 })
+  assertEqual(decked.getState().past.length, quiet.past.length, '层板和明细都没变：不进撤销栈')
+  assertEqual(decked.getState().doc, quiet.doc, '文档还是同一个')
+  assertEqual(selection(decked.getState()), 'null|{"bayIndex":1,"holeRow":20}', '选中照样生效')
+
+  // ---------- 右栏数字框里连续改厚度：合并成一个快照 ----------
+  const withThickness = (thicknessMm: number) => decked.getState().doc.decks.map((deck) => (deck.bayIndex === 1 && deck.holeRow === 20 ? { ...deck, thicknessMm } : deck))
+  const pastBeforeThickness = decked.getState().past.length
+  decked.getState().replaceLayout({ decks: withThickness(3) }, { coalesce: 'deck-thickness' })
+  decked.getState().replaceLayout({ decks: withThickness(35) }, { coalesce: 'deck-thickness' })
+  assertEqual(decked.getState().past.length, pastBeforeThickness + 1, '连续改厚度只占一个快照')
+  assertEqual(findDeck(decked.getState().doc.decks, deck20)?.thicknessMm, 35, '厚度是最后一次输入的值')
+  decked.getState().replaceLayout({ decks: withThickness(40) }, { coalesce: 'deck-move' })
+  assertEqual(decked.getState().past.length, pastBeforeThickness + 2, '换了一种操作：另起一个快照')
+  decked.getState().undo(); decked.getState().undo()
+  assertEqual(findDeck(decked.getState().doc.decks, deck20)?.thicknessMm, 30, '撤销两次回到改厚度之前')
+  assertEqual(JSON.stringify(decked.getState().selectedDeck), '{"bayIndex":1,"holeRow":20}', '层板还在：撤销后保持选中')
+
+  // ---------- 减少节数：选中的层板所在那一节不在画面上了就取消选中；层板本身留着 ----------
+  decked.getState().selectDeck(deck8)
+  decked.getState().setHeader({ bayCount: 1 })
+  assertEqual(decked.getState().selectedDeck, null, '第 2 节不在画面上了：取消选中')
+  assertEqual(decked.getState().doc.decks.length, 2, '层板留在方案里（加回节数还在）')
+  decked.getState().setHeader({ bayCount: 2 })
+
+  // ---------- 删层板商品：这一层后面的依次补上来 ----------
+  decked.getState().select('d1')
+  decked.getState().removeItem('d1')
+  state = decked.getState()
+  assertEqual(onDeckOrder(state.doc.items), 'd2:1,d3:2', '后面的顺序号依次前移')
+  assertEqual(state.selectedGuid, null, '删掉的条目取消选中')
+  decked.getState().undo()
+  assertEqual(onDeckOrder(decked.getState().doc.items), 'd1:1,d2:2,d3:3', '撤销：顺序号也回去')
+  const hookOnly = createDesignerStore(makeDetail())
+  hookOnly.getState().removeItem('a')
+  assertEqual(hookOnly.getState().doc.items.map((entry) => `${entry.guid}:${entry.holeCol}`).join(','), 'b:9', '没有层板商品时删除和以前一样')
+
+  // ---------- 添加 / 整体替换明细时的选中 ----------
+  decked.getState().selectDeck(deck20)
+  decked.getState().addItem(createDesignerItem({ guid: 'd4', productCode: 'PEN', hookModelGuid: '', itemType: 2, bayIndex: 1, holeCol: 4, holeRow: 20 }))
+  assertEqual(selection(decked.getState()), 'd4|null', '添加条目后选中它，层板取消选中')
+  decked.getState().selectDeck(deck20)
+  decked.getState().replaceItems(decked.getState().doc.items.filter((entry) => entry.guid !== 'd4'), null)
+  assertEqual(selection(decked.getState()), 'null|{"bayIndex":1,"holeRow":20}', '整体替换明细但不选条目：层板的选中状态不动')
+  decked.getState().replaceItems(decked.getState().doc.items, 'd2')
+  assertEqual(selection(decked.getState()), 'd2|null', '整体替换并选中条目：层板取消选中')
+
+  // ---------- 只读守卫 ----------
+  const lockedDecks = createDesignerStore(deckDetail(), { readOnly: true })
+  lockedDecks.getState().replaceLayout({ decks: [], items: [] }, { selectDeck: deck20 })
+  assertEqual(`${lockedDecks.getState().doc.decks.length}|${lockedDecks.getState().doc.items.length}|${lockedDecks.getState().selectedDeck}`, '1|5|null', '只读时拒绝改层板，也不改选中')
+
+  // ---------- 保存：请求带层板清单，层板商品标 itemType 2、不带挂钩 ----------
+  captured.length = 0
+  responder = () => savedResponse(2, 'rv-2', { decks: [deck20, deck8], items: deckDetail().items })
+  const savingDecks = createDesignerStore(deckDetail())
+  savingDecks.getState().replaceLayout({ decks: [...savingDecks.getState().doc.decks, deck8] })
+  const deckOutcome = await savingDecks.getState().save()
+  assertEqual(deckOutcome.kind, 'ok', '带层板的方案保存成功')
+  assertEqual(JSON.stringify(captured[0].body?.decks), JSON.stringify([deck20, deck8]), '请求带层板清单')
+  assertEqual(
+    captured[0].body?.items.map((entry: any) => `${entry.guid}:${entry.itemType}:${entry.hookModelGuid}:${entry.holeRow}:${entry.holeCol}:${entry.perHookQty}`).join(' '),
+    'a:1:H:2:3:null b:1:H:2:9:null d1:2::20:1:null d2:2::20:2:null d3:2::20:3:4',
+    '层板商品 itemType 2、挂钩空串、每面位件数照传；挂钩商品和以前一样',
+  )
+  assertEqual(selectDirty(savingDecks.getState()), false, '保存后不脏')
+  assertEqual(savingDecks.getState().doc.decks.length, 2, '保存后层板还在')
+  // 清空层板也要明确发出去（空数组 = 清空；不带这个字段 = 旧前端，服务端保留原有层板）
+  captured.length = 0
+  responder = () => savedResponse(3, 'rv-3', { items: makeDetail().items })
+  const cleared = removeDeck(savingDecks.getState().doc.decks, savingDecks.getState().doc.items, deck20)
+  savingDecks.getState().replaceLayout({ decks: removeDeck(cleared.decks, cleared.items, deck8).decks, items: cleared.items })
+  assertEqual((await savingDecks.getState().save()).kind, 'ok', '清空层板后保存成功')
+  assert(Array.isArray(captured[0].body?.decks) && captured[0].body?.decks.length === 0, '层板清空后请求里是空数组，不是省略')
+  assertEqual(captured[0].body?.items.length, 2, '层板上的商品跟着删掉了')
 
   console.log('useDesignerStore.test: ok')
 } finally {

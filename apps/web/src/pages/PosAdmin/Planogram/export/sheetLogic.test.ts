@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import type { PlanogramItemDto } from '../../../../types/planogram'
 import enMessages from '../planogramMessages.en.json'
 import zhMessages from '../planogramMessages.zh.json'
 import { fixtureDetail, fixtureItems, fixtureSnapshot, FIXTURE_HOOK, FIXTURE_PRODUCTS } from './sheetFixtures'
@@ -29,13 +30,19 @@ import {
   formatMoney,
   formatMoneyTotal,
   formatPdfDate,
+  groupTitle,
+  hasDeckContent,
   hasPdfContent,
   interpolateMessage,
+  legendExtraLines,
   localizedModelName,
   lookupMessage,
   makePdfText,
   normalizePdfFileName,
   pageFrameOf,
+  pdfContentKind,
+  positionCellText,
+  surfaceCellLines,
   paginateChecklist,
   PDF_PAPERS,
   planPdfPages,
@@ -439,5 +446,144 @@ assert.equal(formatMoney(1291.5), '$1,291.50')
 assert.equal(formatMoney(-7.5), '-$7.50')
 assert.equal(formatMoneyTotal(1291), '$1,291', '整数金额不带小数（设计稿「$1 291」）')
 assert.equal(formatMoneyTotal(1291.5), '$1,291.50')
+
+// ---------------------------------------------------------------------------
+// 9) 层板 / 底板上的商品
+// ---------------------------------------------------------------------------
+// 节 1：第 3 行挂着两把剪刀（底边 280）；第 20 行一块 30 mm 层板（500～530），上面摆两本便利贴（高 105）；底板上一台订书机。节 2：底板上一把尺子。
+const deckPlan = [{ bayIndex: 1, holeRow: 20, thicknessMm: 30 }]
+const onDeck = (guid: string, bayIndex: number, row: number, order: number, pid: string, perHookQty: number | null): PlanogramItemDto => ({
+  guid, bayIndex, face: 0, itemType: 2, productCode: FIXTURE_PRODUCTS[pid].code, hookModelGuid: '', holeCol: order, holeRow: row, perHookQty, sortOrder: 0,
+})
+// 故意乱序：清单顺序只看位置，不看明细里的先后
+const deckItems: PlanogramItemDto[] = [
+  onDeck('base-2', 2, 0, 1, 'p9', null),
+  onDeck('base-1', 1, 0, 1, 'p12', 2),
+  onDeck('deck-b', 1, 20, 2, 'p5', null),
+  ...fixtureItems(2),
+  onDeck('deck-a', 1, 20, 1, 'p5', 3),
+]
+const deckDetail = fixtureDetail({ items: deckItems, decks: deckPlan })
+const deckSource = sourceFromDetail(deckDetail)
+assert.deepEqual(deckSource.snapshot.decks, deckPlan, '当前保存版：层板清单进了快照形状')
+assert.deepEqual(deckSource.snapshot.hookModels.map((hook) => hook.guid), [FIXTURE_HOOK.guid], '层板商品不带挂钩，不影响「方案用到的挂钩型号」')
+assert.deepEqual(sourceFromSnapshot(fixtureSnapshot({ items: deckItems, decks: deckPlan })).snapshot.decks, deckPlan, '已发布版本：层板清单来自发布快照')
+const deckModel = buildPdfModel(deckSource)
+assert.deepEqual(deckModel.ctx?.decks, deckPlan, '布局上下文带层板（版面图按它画层板、算位置）')
+assert.equal(deckModel.errorCount, 0, '这份样例没有冲突')
+assert.deepEqual(
+  deckModel.rows.map((row) => [row.no, row.itemGuid, row.surface, row.bay, row.row, row.col, row.perHook, row.total, row.hookName, row.hookCode]),
+  [
+    [1, 'item-01', 'hook', 1, 3, 2, 12, 12, '双钩带价签 200', 'HK-D-PT-200'],
+    [2, 'item-02', 'hook', 1, 3, 7, 12, 12, '双钩带价签 200', 'HK-D-PT-200'],
+    [3, 'deck-a', 'deck', 1, 20, 1, 3, 3, '', ''],
+    [4, 'deck-b', 'deck', 1, 20, 2, 1, 1, '', ''],
+    [5, 'base-1', 'base', 1, 0, 1, 2, 2, '', ''],
+    [6, 'base-2', 'base', 2, 0, 1, 1, 1, '', ''],
+  ],
+  '自上而下：挂着的 → 层板上的（左起）→ 底板上的，再到下一节；层板商品没有挂钩，每钩一栏是每面位件数（不填按 1）',
+)
+assert.deepEqual(deckModel.items.map((item) => item.itemType ?? 1), [2, 2, 2, 1, 1, 2], '模型里的条目保留「摆放」标记（版面图靠它区分）')
+assert.deepEqual(
+  deckModel.groups.map((group) => [group.bay, group.row, group.surface, group.rows.length]),
+  [[1, 3, 'hook', 2], [1, 20, 'deck', 2], [1, 0, 'base', 1], [2, 0, 'base', 1]],
+  '分组：一行挂孔、一块层板、每节的底板各成一组',
+)
+assert.deepEqual(deckModel.hooksPerBay, [{ bay: 1, count: 2 }], '每节挂钩数只数挂钩商品')
+assert.equal(deckModel.deckItemCount, 4, '层板 / 底板上的面位数')
+assert.equal(deckModel.hookKinds, 1, '挂钩型号种数只看挂钩商品')
+assert.equal(deckModel.mainHook?.guid, FIXTURE_HOOK.guid)
+assert.equal(model.deckItemCount, 0, '只有挂钩商品的方案：面位数 0')
+assert.ok(model.rows.every((row) => row.surface === 'hook') && model.groups.every((group) => group.surface === 'hook'), '只有挂钩商品的方案：行和分组都是挂钩')
+
+// 同一节同一行既有层板商品又有挂在这一行孔上的（这种版面会报冲突，但带冲突也能导出）：
+// 分成两组、不交叉（层板商品的「列」是左起第几个，不能和孔位列号混着比），层板上的在前
+const hookAt20 = (guid: string, holeCol: number): PlanogramItemDto => ({ ...fixtureItems(1)[0], guid, bayIndex: 2, holeCol, holeRow: 20 })
+const sameRow = buildPdfModel(sourceFromDetail(fixtureDetail({
+  items: [hookAt20('hook-9', 9), onDeck('on-2', 2, 20, 2, 'p5', null), hookAt20('hook-1', 1), onDeck('on-1', 2, 20, 1, 'p5', null)],
+  decks: [{ bayIndex: 2, holeRow: 20, thicknessMm: 30 }],
+})))
+assert.deepEqual(sameRow.rows.map((row) => row.itemGuid), ['on-1', 'on-2', 'hook-1', 'hook-9'], '两种不交叉')
+assert.deepEqual(sameRow.groups.map((group) => [group.bay, group.row, group.surface, group.rows.length]), [[2, 20, 'deck', 2], [2, 20, 'hook', 2]], '行号相同也不并成一组，每种只出现一次')
+
+// 分组标题：挂孔行、某一行的层板、底板各一种说法
+assert.equal(groupTitle(zhText, 1, 3), '节 1 · 第 3 行挂孔', '不传位置类型 = 挂孔（和以前一样）')
+assert.equal(groupTitle(zhText, 1, 20, 'deck'), '节 1 · 第 20 行层板')
+assert.equal(groupTitle(zhText, 2, 0, 'base'), '节 2 · 底板')
+assert.equal(groupTitle(enText, 1, 20, 'deck'), 'Bay 1 · shelf board on row 20')
+assert.equal(groupTitle(enText, 2, 0, 'base'), 'Bay 2 · base shelf')
+assert.equal(groupTitle(biText, 2, 0, 'base'), '节 2 · 底板 / Bay 2 · base shelf')
+
+// 行号起算 = 自底板：层板的行号和挂孔一样倒着数；底板恒为 0
+const deckFromBase = buildPdfModel(sourceFromDetail(fixtureDetail({ items: deckItems, decks: deckPlan, shelf: { rowNumberingFrom: 2 } })))
+assert.deepEqual(deckFromBase.rows.map((row) => row.row), [39, 39, 22, 22, 0, 0], '自底板起算：第 20 行层板显示为第 22 行')
+
+// 清单分页：分组标题带着位置类型，被栏切开时重复的标题也一样
+const deckPages = paginateChecklist(deckModel.groups, layoutZh)
+assert.equal(deckPages.length, 1)
+assert.deepEqual(
+  deckPages[0].columns.flat().map((entry) => (entry.kind === 'group' ? `${entry.surface}:${entry.bay}:${entry.row}` : `#${entry.row.no}`)),
+  ['hook:1:3', '#1', '#2', 'deck:1:20', '#3', '#4', 'base:1:0', '#5', 'base:2:0', '#6'],
+  '分组标题和数据行的先后',
+)
+const manyOnBase = Array.from({ length: 40 }, (_, index) => onDeck(`m${index}`, 1, 0, index + 1, 'p7', null))
+const splitPages = paginateChecklist(buildPdfModel(sourceFromDetail(fixtureDetail({ items: manyOnBase }))).groups, layoutZh)
+const splitTitles = splitPages.flatMap((page) => page.columns.map((column) => column[0])).map((entry) => (entry.kind === 'group' ? entry.surface : 'row'))
+assert.ok(splitTitles.length >= 2 && splitTitles.every((surface) => surface === 'base'), '同一组（底板）被栏切开：每一栏顶部重复的标题仍是底板')
+assert.equal(planPdfPages(deckModel, options()).rowCount, 6, '整体分页的行数含层板 / 底板上的商品')
+
+// 只有层板 / 底板商品的方案：没有挂钩可统计
+const deckOnly = buildPdfModel(sourceFromDetail(fixtureDetail({ items: deckItems.filter((item) => item.itemType === 2), decks: deckPlan })))
+assert.deepEqual(deckOnly.hooksPerBay, [], '没有挂钩')
+assert.ok(deckOnly.mainHook === null && deckOnly.hookKinds === 0, '没有主要挂钩型号')
+assert.equal(deckOnly.deckItemCount, 4)
+assert.equal(deckOnly.source.snapshot.hookModels.length, 0, '快照里不带用不到的挂钩型号')
+
+// 方案里摆的是什么：打印页按它取舍和挂钩有关的文字
+const boardsOnly = buildPdfModel(sourceFromDetail(fixtureDetail({ items: fixtureItems(2), decks: deckPlan })))
+assert.equal(pdfContentKind(model), 'hook', '只有挂钩商品')
+assert.equal(pdfContentKind(emptyModel), 'hook', '还没有商品：按只有挂钩商品处理（输出和以前一样）')
+assert.equal(pdfContentKind(deckModel), 'mixed', '两种都有')
+assert.equal(pdfContentKind(deckOnly), 'deck', '只有层板 / 底板上的商品')
+assert.equal(pdfContentKind(boardsOnly), 'hook', '加了层板但上面还没摆商品：仍算只有挂钩商品')
+assert.deepEqual([model, emptyModel, deckModel, deckOnly, boardsOnly].map(hasDeckContent), [false, false, true, true, true], '有层板或有摆放的商品，图例里就要交代层板')
+const baseOnly = buildPdfModel(sourceFromDetail(fixtureDetail({ items: [onDeck('b', 1, 0, 1, 'p12', null)] })))
+assert.ok(hasDeckContent(baseOnly) && pdfContentKind(baseOnly) === 'deck', '只在底板上摆了商品（没加层板）也算')
+assert.deepEqual(
+  [model, emptyModel, deckModel, deckOnly, boardsOnly].map(legendExtraLines),
+  [0, 0, 1, 0, 1],
+  '图例多出的行数：有层板多一行；只有层板 / 底板上的商品时「层板」顶替「价签架」那一行，不多占',
+)
+
+// 图例多一行：A4 纵向下方说明栏加高，版面图相应让出高度；说明栏在右侧的纸张不受影响
+assert.deepEqual([bottomPanelHeight('zh', 1), bottomPanelHeight('en', 1), bottomPanelHeight('bi', 1)], [127, 151, 223], '多一行：中文 / 英文 +15，双语 +27（每项两行）')
+assert.deepEqual([bottomPanelHeight('zh', 0), bottomPanelHeight('zh', -1), bottomPanelHeight('zh', 2)], [112, 112, 142], '不多不加；负数按 0；多几行加几行')
+assert.ok(computeBoardLayout(a4p, shelf, 2, 'auto', 'zh', 1).scale < computeBoardLayout(a4p, shelf, 2, 'auto', 'zh').scale, 'A4 纵向（高度受限）：说明栏加高，版面图略小')
+assert.equal(computeBoardLayout(a4p, shelf, 2, 'auto', 'zh', 0).scale, a4pAuto.scale, '不多行时比例不变')
+assert.equal(computeBoardLayout(a3, shelf, 2, 'auto', 'zh', 1).scale, auto2.scale, 'A3 横向说明栏在右侧：比例不受影响')
+const a4pOptions = options({ paper: 'a4-portrait' })
+assert.ok(planPdfPages(deckModel, a4pOptions).boardLayout.scale < planPdfPages(deckOnly, a4pOptions).boardLayout.scale, '整体分页：两种都有的方案图例多一行，比只有层板商品的略小')
+assert.equal(planPdfPages(deckOnly, a4pOptions).boardLayout.scale, planPdfPages(model, a4pOptions).boardLayout.scale, '只有层板商品的方案和只有挂钩商品的方案比例一样')
+
+// 页眉：只有层板 / 底板上的商品时不写「挂钩 —」；两种都有仍写挂钩
+assert.deepEqual(buildHeaderInfo(deckOnly, zhText).meta, ['货架 单面洞洞板 900×1200 · 白 · 2 节', '版本 v3 · 已发布 2026-11-04', '制图 admin'], '只有层板商品：页眉不写挂钩')
+assert.equal(buildHeaderInfo(deckModel, zhText).meta[1], '挂钩 双钩带价签 200', '两种都有：照常写主要挂钩')
+assert.equal(buildHeaderInfo(emptyModel, zhText).meta[1], '挂钩 —', '空方案和以前一样')
+assert.equal(buildHeaderInfo(deckOnly, enText).meta.some((part) => part.startsWith('Hook')), false, '英文版同样不写')
+
+// 清单单元格：位置、摆在哪里
+assert.deepEqual(deckModel.rows.map(positionCellText), ['2 / 3', '7 / 3', '1', '2', '1', '1'], '挂钩商品写「列 / 行」；层板 / 底板上的只写左起第几个（哪一层在分组标题里）')
+assert.deepEqual(surfaceCellLines(zhText, 'deck'), { lines: ['层板'], secondary: [] })
+assert.deepEqual(surfaceCellLines(zhText, 'base'), { lines: ['底板'], secondary: [] })
+assert.deepEqual(surfaceCellLines(enText, 'deck'), { lines: ['Shelf board'], secondary: [] })
+assert.deepEqual(surfaceCellLines(biText, 'base'), { lines: ['底板'], secondary: ['Base shelf'] }, '双语：英文放副行（和挂钩列的型号编码同一种排法）')
+
+// 冲突：所在行没有层板 / 排不下，清单行标 hasError（导出会在图上标红）
+const orphan = buildPdfModel(sourceFromDetail(fixtureDetail({ items: [onDeck('orphan', 1, 30, 1, 'p5', null)], decks: deckPlan })))
+assert.deepEqual(orphan.conflicts.map((conflict) => conflict.code), ['DECK_MISSING'], '第 30 行没有层板')
+assert.deepEqual(orphan.rows.map((row) => [row.surface, row.row, row.hasError]), [['deck', 30, true]], '仍按「第 30 行层板」列在清单里，并标红')
+// 没有陈列参数的商品：每面位件数算不出来（0），和挂钩商品缺参数时一样
+const unknown = buildPdfModel(sourceFromDetail(fixtureDetail({ items: [{ ...onDeck('unknown', 1, 20, 1, 'p5', 6), productCode: 'NOPE' }], decks: deckPlan })))
+assert.deepEqual(unknown.rows.map((row) => [row.code, row.perHook, row.total, row.hasError]), [['NOPE', 0, 0, true]], '没有参数：件数 0 并标红')
 
 console.log('sheetLogic.test: ok')

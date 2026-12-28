@@ -5,7 +5,14 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, useS
 import { useTranslation } from 'react-i18next'
 import { useBlocker, useLocation, useNavigate, type BlockerFunction } from 'react-router-dom'
 import { duplicatePlan, exportPlan, getPlan, getPlanVersion, listShelfModels, publishPlan } from '../../../../services/planogramService'
-import type { PlanogramSnapshotDto, ProductSpecListItemDto } from '../../../../types/planogram'
+import {
+  PLANOGRAM_DECK_THICKNESS_MAX_MM,
+  PLANOGRAM_DECK_THICKNESS_MIN_MM,
+  PLANOGRAM_DECK_THICKNESS_MM,
+  PLANOGRAM_MAX_DECKS,
+  type PlanogramSnapshotDto,
+  type ProductSpecListItemDto,
+} from '../../../../types/planogram'
 import { resolveDisplayImage } from '../displayImage/displayImage'
 import { getImageLastModified } from '../displayImage/imageLastModified'
 import { useDisplayImages, usePlanProducts } from '../displayImage/useDisplayImages'
@@ -14,30 +21,49 @@ import { extractConflictDetails, formatNumber, imageReviewPath, PLANOGRAM_PATH, 
 import { exportJsonFileName, stringifyExportFile } from '../transferLogic'
 import { useOnReturn } from '../useOnReturn'
 import { usePlanogramRequest } from '../usePlanogramRequest'
-import BoardCanvas, { type BoardCanvasHandle, type BoardCanvasLabels, type CanvasHintText, type CanvasSnapMode } from './BoardCanvas'
+import BoardCanvas, { type BoardCanvasHandle, type BoardCanvasLabels, type CanvasHintText, type CanvasSnapMode, type DeckMoveBlock, type DeckMoveCommit } from './BoardCanvas'
 import { useCanvasZoom, useFrameLoop } from './canvasHooks'
 import { conflictText, type ConflictTextEnv } from './conflictText'
+import { deckItemAt } from './deckText'
 import DesignerHeader from './DesignerHeader'
 import DesignerToolbar from './DesignerToolbar'
 import FullscreenView from './FullscreenView'
 import {
   buildDropHint,
   buildLayoutContext,
+  clampInt,
   createDesignerItem,
+  deckPlacementConflicts,
+  deckRowItems,
+  deckSurfaceBelow,
+  deckSurfacesOfBay,
   DESIGNER_MIN_EDIT_WIDTH,
   distributeRow,
   DROP_CANDIDATE_GUID,
   findCopyRightSlot,
+  findDeck,
+  findDeckAppendTarget,
   findFirstFreeSlot,
+  isDeckHint,
   MAX_PLAN_ITEMS,
   nextLocateGuid,
+  normalizeDecks,
   pickHookForProduct,
+  placeOnDeck,
   planBatchAdd,
+  planDeckMove,
   primaryConflict,
+  removeDeck,
   sortChecklistItems,
+  suggestDeckRow,
+  type BatchAddEntry,
+  type DeckRef,
+  type DeckTarget,
+  type DesignerItem,
   type DropHint,
 } from './designerLogic'
 import {
+  deckBoxesIn,
   planDragArrange,
   productBoxAt,
   ratePercent,
@@ -49,6 +75,7 @@ import {
 } from './dragArrange'
 import InspectorPanel from './InspectorPanel'
 import ProductLibraryPanel, { LibraryCardBody, type LibraryTab } from './ProductLibraryPanel'
+import { isDeckItem, pointToBoard, type LayoutContext } from '../engine/geometry'
 import { resolveHookQty } from '../engine/hookQty'
 import PublishModal, { type PublishConflictEntry } from './PublishModal'
 import { CollapsedRail, useCollapsedPanels } from './SidePanels'
@@ -152,6 +179,8 @@ interface ActiveDrag {
 }
 
 const NO_PLAN: ArrangePlan = { kind: 'none' }
+/** 右栏数字框里连续改层板的行号时，「那一行已经有层板」的提示只留一条。 */
+const DECK_MESSAGE_KEY = 'planogram-deck-move'
 
 function sameHint(a: DropHint | null, b: DropHint | null): boolean {
   if (a === b) return true
@@ -169,6 +198,7 @@ export default function DesignerWorkspace({ canEdit, canManage, canView, onReloa
   const header = useDesignerStore((state) => state.header)
   const doc = useDesignerStore((state) => state.doc)
   const selectedGuid = useDesignerStore((state) => state.selectedGuid)
+  const selectedDeck = useDesignerStore((state) => state.selectedDeck)
   const specs = useDesignerStore((state) => state.specs)
   const hooks = useDesignerStore((state) => state.hooks)
   const shelfModels = useDesignerStore((state) => state.shelfModels)
@@ -275,6 +305,8 @@ export default function DesignerWorkspace({ canEdit, canManage, canView, onReloa
     // 默认：第一个双钩带价签的型号（设计图的默认），没有就取第一个启用的
     return (activeHooks.find((hook) => hook.prongCount === 2 && hook.hasPriceTagArm) ?? activeHooks[0])?.guid ?? null
   }, [activeHooks, currentHookPick])
+  // 「层板摆放」：左栏「当前挂钩」选了它以后，新放的商品摆到层板 / 底板上，不用挂钩（每次打开设计器都是挂钩方式，不记忆）
+  const [placeOnDeckMode, setPlaceOnDeckMode] = useState(false)
 
   const placedCounts = useMemo(() => {
     const counts = new Map<string, number>()
@@ -306,12 +338,16 @@ export default function DesignerWorkspace({ canEdit, canManage, canView, onReloa
       distribute: t('planogram.designer.float.distribute'),
       remove: t('planogram.designer.float.remove'),
     },
-    itemTitle: ({ name, code, qty, bay, col, row, conflicts, specChanged }) =>
+    itemTitle: ({ name, code, qty, bay, col, row, conflicts, specChanged, onDeck }) =>
       [
-        t('planogram.designer.canvas.itemTitle', { name, code, qty, bay, col, row }),
+        // 层板商品：col 是这一层左起第几个，row 是层板所在的行（0 = 底板）
+        onDeck
+          ? t('planogram.designer.deck.itemTitle', { name, code, qty, at: deckItemAt(t, { bayIndex: bay, holeRow: row, holeCol: col }) })
+          : t('planogram.designer.canvas.itemTitle', { name, code, qty, bay, col, row }),
         ...conflicts,
         specChanged ? t('planogram.designer.inspector.specChanged') : '',
       ].filter(Boolean).join(' | '),
+    deckTitle: ({ bay, row, thicknessMm, count }) => t('planogram.designer.deck.title', { bay, row, thickness: formatNumber(thicknessMm), count }),
   }), [shelf?.baseDepthMm, t])
 
   const announceText = useCallback((text: string) => setAnnounce(text), [])
@@ -319,8 +355,8 @@ export default function DesignerWorkspace({ canEdit, canManage, canView, onReloa
   // ---- 构造一个包含「新商品参数」的临时布局上下文：新商品的参数还没进 store，拖入判定与找空位要先算它 ----
   const ctxWithSpec = useCallback((item: ProductSpecListItemDto) => {
     if (!shelf) return null
-    return buildLayoutContext({ shelf, hooks, specs: { ...specs, [item.productCode]: item }, bayCount: doc.bayCount, gapXMm: doc.gapXMm, gapYMm: doc.gapYMm })
-  }, [doc.bayCount, doc.gapXMm, doc.gapYMm, hooks, shelf, specs])
+    return buildLayoutContext({ shelf, hooks, specs: { ...specs, [item.productCode]: item }, bayCount: doc.bayCount, gapXMm: doc.gapXMm, gapYMm: doc.gapYMm, decks: doc.decks })
+  }, [doc.bayCount, doc.decks, doc.gapXMm, doc.gapYMm, hooks, shelf, specs])
 
   // ---- 新增 / 复制 / 均分 / 删除 ----
   const addProduct = useCallback((item: ProductSpecListItemDto, slot: { bayIndex: number; holeCol: number; holeRow: number }, hookModelGuid: string, perHookQty: number | null = null) => {
@@ -333,11 +369,42 @@ export default function DesignerWorkspace({ canEdit, canManage, canView, onReloa
     return true
   }, [storeApi, t])
 
+  /** 层板摆放时新商品先往哪一层放：选中的层板，或选中的层板商品所在的那一层；都没有就从第 1 节最上面一层找起。 */
+  const preferredDeck = useCallback((): DeckRef | null => {
+    const state = storeApi.getState()
+    if (state.selectedDeck) return state.selectedDeck
+    const selected = state.selectedGuid ? state.doc.items.find((candidate) => candidate.guid === state.selectedGuid) : undefined
+    return selected && isDeckItem(selected) ? { bayIndex: selected.bayIndex, holeRow: selected.holeRow } : null
+  }, [storeApi])
+
   /** 左栏「＋」/ 回车：放到第一个能放下的空位（不依赖拖拽，键盘用户也能用）。 */
   const handleAdd = useCallback((item: ProductSpecListItemDto) => {
     if (readOnly) return
-    const hookModelGuid = pickHookForProduct(item.spec?.defaultHookGuid, activeHooks, currentHookGuid)
     const context = ctxWithSpec(item)
+    if (placeOnDeckMode) {
+      // 层板摆放：接在选中的那一层最后面；那一层放不下就往下一层、下一节找
+      const state = storeApi.getState()
+      if (!context) {
+        message.warning(t('planogram.designer.messages.noShelf'))
+        return
+      }
+      if (state.doc.items.length >= MAX_PLAN_ITEMS) {
+        message.warning(t('planogram.designer.messages.tooManyItems', { count: MAX_PLAN_ITEMS }))
+        return
+      }
+      const target = findDeckAppendTarget(context, state.doc.items, item.productCode, preferredDeck())
+      if (!target) {
+        message.warning(t('planogram.designer.messages.noDeckRoom'))
+        return
+      }
+      const created = createDesignerItem({ productCode: item.productCode, hookModelGuid: '', itemType: 2, bayIndex: target.bayIndex, holeCol: target.index + 1, holeRow: target.holeRow })
+      state.registerSpecs([item])
+      state.replaceItems(placeOnDeck(state.doc.items, created, target), created.guid)
+      announceText(t('planogram.designer.messages.addedOnDeck', { name: itemLabel(item, item.productCode), at: deckItemAt(t, created) }))
+      canvasRef.current?.scrollToItem(created.guid)
+      return
+    }
+    const hookModelGuid = pickHookForProduct(item.spec?.defaultHookGuid, activeHooks, currentHookGuid)
     if (!hookModelGuid || !context) {
       message.warning(t('planogram.designer.messages.noHook'))
       return
@@ -351,19 +418,18 @@ export default function DesignerWorkspace({ canEdit, canManage, canView, onReloa
       announceText(t('planogram.designer.messages.added', { name: itemLabel(item, item.productCode), bay: slot.bayIndex, col: slot.holeCol, row: slot.holeRow }))
       canvasRef.current?.scrollToItem(storeApi.getState().selectedGuid ?? '')
     }
-  }, [activeHooks, addProduct, announceText, ctxWithSpec, currentHookGuid, doc.items, itemLabel, readOnly, storeApi, t])
+  }, [activeHooks, addProduct, announceText, ctxWithSpec, currentHookGuid, doc.items, itemLabel, placeOnDeckMode, preferredDeck, readOnly, storeApi, t])
 
   // ---- 多选添加：按勾选顺序逐个找第一个空位（与单个「＋」同一规则），整批一次撤销 ----
   const batchContext = useCallback((list: readonly ProductSpecListItemDto[]) => {
     if (!shelf) return null
     const merged: Record<string, ProductSpecListItemDto> = { ...specs }
     for (const item of list) merged[item.productCode] = item
-    return buildLayoutContext({ shelf, hooks, specs: merged, bayCount: doc.bayCount, gapXMm: doc.gapXMm, gapYMm: doc.gapYMm })
-  }, [doc.bayCount, doc.gapXMm, doc.gapYMm, hooks, shelf, specs])
-  const batchEntries = useCallback((list: readonly ProductSpecListItemDto[]) => list.map((item) => ({
-    productCode: item.productCode,
-    hookModelGuid: pickHookForProduct(item.spec?.defaultHookGuid, activeHooks, currentHookGuid),
-  })), [activeHooks, currentHookGuid])
+    return buildLayoutContext({ shelf, hooks, specs: merged, bayCount: doc.bayCount, gapXMm: doc.gapXMm, gapYMm: doc.gapYMm, decks: doc.decks })
+  }, [doc.bayCount, doc.decks, doc.gapXMm, doc.gapYMm, hooks, shelf, specs])
+  const batchEntries = useCallback((list: readonly ProductSpecListItemDto[]) => list.map<BatchAddEntry>((item) => (placeOnDeckMode
+    ? { productCode: item.productCode, hookModelGuid: null, onDeck: true }
+    : { productCode: item.productCode, hookModelGuid: pickHookForProduct(item.spec?.defaultHookGuid, activeHooks, currentHookGuid) })), [activeHooks, currentHookGuid, placeOnDeckMode])
 
   const handlePreviewMany = useCallback((list: readonly ProductSpecListItemDto[] | null) => {
     const context = list && list.length > 0 && !readOnly ? batchContext(list) : null
@@ -371,13 +437,17 @@ export default function DesignerWorkspace({ canEdit, canManage, canView, onReloa
       setBatchPreview(null)
       return
     }
-    const outcomes = planBatchAdd(context, storeApi.getState().doc.items, batchEntries(list), { makeGuid: (index) => `preview-${index}` })
+    const current = storeApi.getState().doc.items
+    const outcomes = planBatchAdd(context, current, batchEntries(list), { makeGuid: (index) => `preview-${index}`, preferredDeck: preferredDeck() })
+    const added = outcomes.flatMap((outcome) => (outcome.status === 'ok' ? [outcome.item] : []))
+    // 层板商品的位置取决于同一层的其它商品：按「都加完以后」的整份明细算
+    const deckBoxes = deckBoxesIn(context, [...current, ...added], added.filter(isDeckItem).map((item) => item.guid))
     setBatchPreview(outcomes.flatMap((outcome, index) => {
       if (outcome.status !== 'ok') return []
-      const box = productBoxAt(context, outcome.item, outcome.slot)
+      const box = isDeckItem(outcome.item) ? deckBoxes.get(outcome.item.guid) : productBoxAt(context, outcome.item, outcome.slot)
       return box ? [{ ...box, key: `batch-${index}`, tone: 'ghost' as const }] : []
     }))
-  }, [batchContext, batchEntries, readOnly, storeApi])
+  }, [batchContext, batchEntries, preferredDeck, readOnly, storeApi])
 
   const handleAddMany = useCallback((list: readonly ProductSpecListItemDto[]): string[] => {
     setBatchPreview(null)
@@ -385,12 +455,12 @@ export default function DesignerWorkspace({ canEdit, canManage, canView, onReloa
     if (readOnly || list.length === 0) return all
     const context = batchContext(list)
     const entries = batchEntries(list)
-    if (!context || entries.every((entry) => !entry.hookModelGuid)) {
+    if (!context || entries.every((entry) => !entry.onDeck && !entry.hookModelGuid)) {
       message.warning(t('planogram.designer.messages.noHook'))
       return all
     }
     const state = storeApi.getState()
-    const outcomes = planBatchAdd(context, state.doc.items, entries)
+    const outcomes = planBatchAdd(context, state.doc.items, entries, { preferredDeck: preferredDeck() })
     const added = outcomes.flatMap((outcome) => (outcome.status === 'ok' ? [outcome.item] : []))
     const remaining = list.filter((_, index) => outcomes[index].status !== 'ok').map((item) => item.productCode)
     if (added.length === 0) {
@@ -428,12 +498,31 @@ export default function DesignerWorkspace({ canEdit, canManage, canView, onReloa
     announceText(text)
     window.requestAnimationFrame(() => canvasRef.current?.scrollToItem(added[0].guid))
     return remaining
-  }, [announceText, batchContext, batchEntries, readOnly, storeApi, t])
+  }, [announceText, batchContext, batchEntries, preferredDeck, readOnly, storeApi, t])
 
   const handleCopyRight = useCallback(() => {
     if (readOnly || !ctx || !selectedGuid) return
     const source = doc.items.find((item) => item.guid === selectedGuid)
     if (!source) return
+    if (isDeckItem(source)) {
+      // 摆在层板上的商品：紧挨着在它后面再摆一个同款，这一层后面的依次后移
+      if (doc.items.length >= MAX_PLAN_ITEMS) {
+        message.warning(t('planogram.designer.messages.tooManyItems', { count: MAX_PLAN_ITEMS }))
+        return
+      }
+      const index = deckRowItems(doc.items, source).findIndex((item) => item.guid === source.guid) + 1
+      const copy = createDesignerItem({ productCode: source.productCode, hookModelGuid: '', itemType: 2, bayIndex: source.bayIndex, holeCol: index + 1, holeRow: source.holeRow, perHookQty: source.perHookQty })
+      const next = placeOnDeck(doc.items, copy, { bayIndex: source.bayIndex, holeRow: source.holeRow, index })
+      // 放进去以后这一层排不下、净高不够或把后面的挤出去：不复制
+      if (deckPlacementConflicts(ctx, doc.items, next, copy.guid).length > 0) {
+        message.warning(t('planogram.designer.messages.copyOnDeckNone'))
+        return
+      }
+      storeApi.getState().replaceItems(next, copy.guid)
+      announceText(t('planogram.designer.messages.copiedOnDeck', { at: deckItemAt(t, copy) }))
+      canvasRef.current?.scrollToItem(copy.guid)
+      return
+    }
     const slot = findCopyRightSlot(ctx, doc.items, selectedGuid)
     if (!slot) {
       message.warning(t('planogram.designer.messages.copyRightNone'))
@@ -469,10 +558,130 @@ export default function DesignerWorkspace({ canEdit, canManage, canView, onReloa
   }, [announceText, ctx, doc.items, readOnly, selectedGuid, storeApi, t])
 
   const handleRemove = useCallback(() => {
-    if (readOnly || !selectedGuid) return
-    storeApi.getState().removeItem(selectedGuid)
+    if (readOnly) return
+    const state = storeApi.getState()
+    if (state.selectedDeck) {
+      // 选中的是层板：连同摆在上面的商品一起删（一个撤销快照，撤销一步都回来）
+      const result = removeDeck(state.doc.decks, state.doc.items, state.selectedDeck)
+      if (result.decks === state.doc.decks) return
+      state.replaceLayout({ decks: result.decks, items: result.items }, { selectDeck: null })
+      const text = result.removedItems > 0
+        ? t('planogram.designer.messages.deckRemovedWithItems', { count: result.removedItems })
+        : t('planogram.designer.messages.deckRemoved')
+      // 带着商品一起删的要明说，免得没注意到
+      if (result.removedItems > 0) message.info(text)
+      announceText(text)
+      return
+    }
+    if (!selectedGuid) return
+    state.removeItem(selectedGuid)
     announceText(t('planogram.designer.messages.removed'))
   }, [announceText, readOnly, selectedGuid, storeApi, t])
+
+  // ---- 层板：加、移、改厚度（删除走上面的 handleRemove） ----
+  /** 画面正中间是第几节：什么都没选时，新层板加在正在看的那一节。 */
+  const visibleBay = useCallback(() => {
+    if (!ctx) return 1
+    const rect = rootRef.current?.querySelector('.planogram-designer-canvas-scroll')?.getBoundingClientRect()
+    const point = rect ? canvasRef.current?.clientToShelfPoint(rect.left + rect.width / 2, rect.top + rect.height / 2) : null
+    return point ? pointToBoard(ctx.shelf, ctx.bayCount, point.xMm, point.yMm).bayIndex : 1
+  }, [ctx])
+
+  const handleAddDeck = useCallback(() => {
+    if (readOnly || !ctx) return
+    const state = storeApi.getState()
+    if (state.doc.decks.length >= PLANOGRAM_MAX_DECKS) {
+      message.warning(t('planogram.designer.messages.deckTooMany', { count: PLANOGRAM_MAX_DECKS }))
+      return
+    }
+    // 加在选中的层板 / 商品所在的那一节；什么都没选时加在画面正中间的那一节。行号取这一节最大空档的正中间
+    const selected = state.selectedGuid ? state.doc.items.find((item) => item.guid === state.selectedGuid) : undefined
+    const bayIndex = clampInt(state.selectedDeck?.bayIndex ?? selected?.bayIndex ?? visibleBay(), 1, state.doc.bayCount)
+    const holeRow = suggestDeckRow(ctx, state.doc.items, bayIndex)
+    if (holeRow === null) {
+      message.warning(t('planogram.designer.messages.deckNoRow'))
+      return
+    }
+    const deck = { bayIndex, holeRow, thicknessMm: PLANOGRAM_DECK_THICKNESS_MM }
+    state.replaceLayout({ decks: normalizeDecks([...state.doc.decks, deck]) }, { selectDeck: deck })
+    announceText(t('planogram.designer.messages.deckAdded', { bay: bayIndex, row: holeRow }))
+    canvasRef.current?.scrollToDeck(deck)
+  }, [announceText, ctx, readOnly, storeApi, t, visibleBay])
+
+  /** 把一块层板移到另一行 / 另一节（方向键、右栏）：会压到商品也照移，之后标红；那里已经有层板就不动。 */
+  const moveDeckTo = useCallback((from: DeckRef, to: DeckRef, coalesce?: string) => {
+    if (readOnly || !ctx) return
+    const state = storeApi.getState()
+    // 层板清单以 store 里最新的为准：连按方向键时，上一次移动可能还没重新渲染
+    const context: LayoutContext = { ...ctx, decks: state.doc.decks }
+    const plan = planDeckMove(context, state.doc.items, from, to)
+    if (plan.kind === 'noop') return
+    if (plan.kind === 'occupied') {
+      message.open({ key: DECK_MESSAGE_KEY, type: 'warning', content: t('planogram.designer.messages.deckOccupied') })
+      return
+    }
+    state.replaceLayout({ decks: plan.decks, items: plan.items }, { selectDeck: to, coalesce })
+    announceText(t('planogram.designer.hint.deckRow', { row: to.holeRow }))
+    canvasRef.current?.scrollToDeck(to)
+  }, [announceText, ctx, readOnly, storeApi, t])
+
+  /** 右栏数字框改选中层板的节 / 行：连续输入合并成一个撤销快照。 */
+  const handleInspectorMoveDeck = useCallback((to: DeckRef) => {
+    const from = storeApi.getState().selectedDeck
+    if (from) moveDeckTo(from, to, 'deck-move')
+  }, [moveDeckTo, storeApi])
+
+  const handleDeckThickness = useCallback((thicknessMm: number) => {
+    if (readOnly) return
+    const state = storeApi.getState()
+    const deck = state.selectedDeck ? findDeck(state.doc.decks, state.selectedDeck) : undefined
+    const value = clampInt(thicknessMm, PLANOGRAM_DECK_THICKNESS_MIN_MM, PLANOGRAM_DECK_THICKNESS_MAX_MM)
+    if (!deck || deck.thicknessMm === value) return
+    state.replaceLayout({ decks: state.doc.decks.map((candidate) => (candidate === deck ? { ...candidate, thicknessMm: value } : candidate)) }, { coalesce: 'deck-thickness' })
+  }, [readOnly, storeApi])
+
+  // 画布上拖动层板：松手在能放的一行才会到这里（放不了的走 handleRejectDeckMove）
+  const handleDragDeck = useCallback((_from: DeckRef, to: DeckRef, plan: DeckMoveCommit) => {
+    storeApi.getState().replaceLayout({ decks: plan.decks, items: plan.items }, { selectDeck: to })
+    announceText(t('planogram.designer.hint.deckRow', { row: to.holeRow }))
+  }, [announceText, storeApi, t])
+
+  const handleRejectDeckMove = useCallback((reason: DeckMoveBlock) => {
+    message.warning(t(reason === 'occupied' ? 'planogram.designer.messages.deckOccupied' : 'planogram.designer.messages.deckMoveConflict'))
+  }, [t])
+
+  const describeDeckMove = useCallback((to: DeckRef, state: 'ok' | DeckMoveBlock): CanvasHintText => {
+    if (state === 'ok') return { ok: true, line1: `✓ ${t('planogram.designer.hint.deckRow', { row: to.holeRow })}` }
+    if (state === 'occupied') return { ok: false, line1: `✕ ${t('planogram.designer.messages.deckOccupied')}` }
+    return { ok: false, line1: `✕ ${t('planogram.designer.hint.deckRowBlocked', { row: to.holeRow })}` }
+  }, [t])
+
+  /** 方向键移动摆在层板上的商品：← → 和同一层的邻居换位，↑ ↓ 换到上一层 / 下一层（接在最后）。放下去有冲突也照放，之后标红。 */
+  const moveDeckItemByKey = useCallback((item: DesignerItem, dx: number, dy: number) => {
+    if (!ctx) return
+    const state = storeApi.getState()
+    let target: DeckTarget
+    if (dx !== 0) {
+      const row = deckRowItems(state.doc.items, item)
+      const index = row.findIndex((candidate) => candidate.guid === item.guid) + dx
+      if (index < 0 || index >= row.length) return
+      target = { bayIndex: item.bayIndex, holeRow: item.holeRow, index }
+    } else {
+      const context: LayoutContext = { ...ctx, decks: state.doc.decks }
+      const surfaces = deckSurfacesOfBay(context, item.bayIndex)
+      const at = surfaces.findIndex((surface) => surface.holeRow === item.holeRow)
+      let next: DeckRef | undefined
+      if (at >= 0) next = surfaces[at + dy]
+      // 所在的那一行没有层板（层板被删了）：只能往下，落到下面最近的一层
+      else if (dy > 0) next = { bayIndex: item.bayIndex, holeRow: deckSurfaceBelow(context, item.bayIndex, context.shelf.firstHoleTopMm + (item.holeRow - 1) * context.shelf.holePitchYMm).holeRow }
+      if (!next) return
+      target = { ...next, index: deckRowItems(state.doc.items, next).length }
+    }
+    const items = placeOnDeck(state.doc.items, item, target)
+    state.replaceItems(items, item.guid)
+    announceText(t('planogram.designer.messages.movedOnDeck', { at: deckItemAt(t, items.find((candidate) => candidate.guid === item.guid) ?? item) }))
+    canvasRef.current?.scrollToItem(item.guid)
+  }, [announceText, ctx, storeApi, t])
 
   // ---- 冲突定位 ----
   const locate = useCallback((guid?: string) => {
@@ -501,15 +710,28 @@ export default function DesignerWorkspace({ canEdit, canManage, canView, onReloa
     plan.wrapCount > 0 ? t('planogram.designer.hint.wrapCount', { count: plan.wrapCount }) : null,
   ].filter(Boolean).join(t('planogram.designer.hint.partSep')), [t])
   const rejectArrangeText = useCallback((plan: ArrangeRejectPlan, key: 'hint' | 'messages') => {
+    if (plan.onDeck) {
+      // 摆到层板上放不了：这一层排不下 / 净高不够 / 挤到别的商品
+      if (plan.reason === 'noRoom') return t(key === 'hint' ? 'planogram.designer.hint.deckNoRoom' : 'planogram.designer.messages.deckNoRoom')
+      if (plan.reason === 'tooTall') return t(key === 'hint' ? 'planogram.designer.hint.deckTooTall' : 'planogram.designer.messages.deckTooTall')
+      return t(key === 'hint' ? 'planogram.designer.hint.deckConflict' : 'planogram.designer.messages.deckConflict')
+    }
     if (plan.reason === 'noRoom') return t(`planogram.designer.${key}.arrangeNoRoom`)
     return t(plan.action === 'swap' ? `planogram.designer.${key}.arrangeSwapConflict` : `planogram.designer.${key}.arrangeInsertConflict`)
   }, [t])
 
-  const handleArrange = useCallback((plan: ArrangeCommitPlan, draggedGuid: string) => {
+  const handleArrange = useCallback((plan: ArrangeCommitPlan, draggedGuid: string, added = false) => {
     const draggedName = nameOfGuid(draggedGuid)
     let text: string
     if (plan.kind === 'swap') {
       text = t('planogram.designer.messages.swapped', { a: draggedName, b: nameOfGuid(plan.target.guid) })
+    } else if (plan.onDeck) {
+      // 摆到层板 / 底板上：说清楚落在哪一层的第几个（added = 从商品库新拖进来的）
+      const moved = plan.items.find((item) => item.guid === draggedGuid)
+      const at = moved ? deckItemAt(t, moved) : ''
+      text = added && moved
+        ? t('planogram.designer.messages.addedOnDeck', { name: itemLabel(storeApi.getState().specs[moved.productCode], moved.productCode), at })
+        : t('planogram.designer.messages.movedOnDeck', { at })
     } else {
       const summary = insertSummary(plan)
       text = [t('planogram.designer.messages.inserted', { name: draggedName }), summary].filter(Boolean).join(t('planogram.designer.hint.partSep'))
@@ -518,7 +740,7 @@ export default function DesignerWorkspace({ canEdit, canManage, canView, onReloa
     announceText(text)
     // 有商品被换到下一行时明确提示（不在视线里，容易没注意到）
     if (plan.kind === 'insert' && plan.wrapCount > 0) message.info(text)
-  }, [announceText, insertSummary, nameOfGuid, storeApi, t])
+  }, [announceText, insertSummary, itemLabel, nameOfGuid, storeApi, t])
 
   const handleRejectArrange = useCallback((plan: ArrangeRejectPlan) => {
     message.warning(rejectArrangeText(plan, 'messages'))
@@ -526,6 +748,29 @@ export default function DesignerWorkspace({ canEdit, canManage, canView, onReloa
 
   // ---- 落点提示文案 ----
   const describeHint = useCallback((hint: DropHint, plan: ArrangePlan = NO_PLAN): CanvasHintText => {
+    if (isDeckHint(hint)) {
+      // 落在层板 / 底板上：没有孔位，说的是「哪一层的左起第几个」
+      const at = deckItemAt(t, hint)
+      if (plan.kind === 'noop') return { ok: true, line1: `↺ ${t('planogram.designer.hint.noop')}` }
+      if (plan.kind === 'reject') return { ok: false, line1: `✕ ${rejectArrangeText(plan, 'hint')}`, line2: at }
+      if (!hint.ok) {
+        // 「自由」吸附：放下去有冲突也照放（之后标红），气泡如实说明
+        const primary = primaryConflict(hint.conflicts)
+        return { ok: false, line1: `✕ ${t('planogram.designer.hint.free')}  ${at}`, line2: primary ? conflictText(t, primary, textEnv) : undefined }
+      }
+      const dragging = dragRef.current?.item
+      const info = specs[hint.productCode] ?? (dragging?.productCode === hint.productCode ? dragging : undefined)
+      const spec = info?.spec
+      return {
+        ok: true,
+        line1: `✓ ${t('planogram.designer.hint.ok')}  ${at}`,
+        line2: [
+          itemLabel(info, hint.productCode),
+          spec ? `${formatNumber(spec.widthMm)}×${formatNumber(spec.heightMm)}` : null,
+          plan.kind === 'insert' && plan.shiftCount > 0 ? t('planogram.designer.hint.shiftCount', { count: plan.shiftCount }) : null,
+        ].filter(Boolean).join(' · '),
+      }
+    }
     if (plan.kind === 'swap') {
       return { ok: true, line1: `⇄ ${t('planogram.designer.hint.swap', { target: targetsText([plan.target]) })}`, line2: t('planogram.designer.hint.swapDetail') }
     }
@@ -575,7 +820,8 @@ export default function DesignerWorkspace({ canEdit, canManage, canView, onReloa
   const [activeDrag, setActiveDrag] = useState<ActiveDrag | null>(null)
   const [externalHint, setExternalHint] = useState<DropHint | null>(null)
   const [externalPlan, setExternalPlan] = useState<ArrangePlan | null>(null)
-  const dragRef = useRef<{ item: ProductSpecListItemDto; hookModelGuid: string | null; hint: DropHint | null; plan: ArrangePlan } | null>(null)
+  // onDeck = 拖起来的时候左栏选的是「层板摆放」：这件商品落到层板 / 底板上，不用挂钩
+  const dragRef = useRef<{ item: ProductSpecListItemDto; hookModelGuid: string | null; onDeck: boolean; hint: DropHint | null; plan: ArrangePlan } | null>(null)
   // 拖动期间的真实指针位置：dnd-kit 给的 delta 会把拖动源所在列表的滚动量也算进去（列表一滚，「起点 + delta」就偏了），
   // 所以在捕获阶段直接记录 pointermove 的坐标，换算画布落点只用它
   const pointerRef = useRef<{ x: number; y: number } | null>(null)
@@ -587,36 +833,39 @@ export default function DesignerWorkspace({ canEdit, canManage, canView, onReloa
   const handleDragStart = useCallback((event: DragStartEvent) => {
     const item = (event.active.data.current as { item?: ProductSpecListItemDto } | undefined)?.item
     if (!item) return
-    const hookModelGuid = pickHookForProduct(item.spec?.defaultHookGuid, activeHooks, currentHookGuid)
-    dragRef.current = { item, hookModelGuid, hint: null, plan: NO_PLAN }
+    const hookModelGuid = placeOnDeckMode ? null : pickHookForProduct(item.spec?.defaultHookGuid, activeHooks, currentHookGuid)
+    dragRef.current = { item, hookModelGuid, onDeck: placeOnDeckMode, hint: null, plan: NO_PLAN }
     const activator = event.activatorEvent as PointerEvent | MouseEvent | null
     pointerRef.current = activator && 'clientX' in activator ? { x: activator.clientX, y: activator.clientY } : null
     window.addEventListener('pointermove', trackPointer, true)
     // 画布按 store 里的商品参数画落点虚影：还没放过的新商品要先登记参数，否则虚影画不出来（只登记目录，不进明细、不算改动）
     storeApi.getState().registerSpecs([item])
     setActiveDrag({ item, hookModelGuid: hookModelGuid ?? '' })
-  }, [activeHooks, currentHookGuid, storeApi, trackPointer])
+  }, [activeHooks, currentHookGuid, placeOnDeckMode, storeApi, trackPointer])
 
   /** 按指针位置重算落点虚影：指针移动、画布自动滚动后都调用。 */
   const updateExternalHint = useCallback((pointer: { x: number; y: number }) => {
     const drag = dragRef.current
-    if (!drag || !drag.hookModelGuid || !layout.ctx) return
+    if (!drag || (!drag.onDeck && !drag.hookModelGuid) || !layout.ctx) return
     const point = canvasRef.current?.clientToShelfPoint(pointer.x, pointer.y) ?? null
     let hint: DropHint | null = null
     let plan: ArrangePlan = NO_PLAN
     const context = point ? ctxWithSpec(drag.item) : null
-    if (point && context) hint = buildDropHint(context, layout.placed, point, { productCode: drag.item.productCode, hookModelGuid: drag.hookModelGuid })
+    const hookModelGuid = drag.hookModelGuid ?? ''
+    const itemType = drag.onDeck ? (2 as const) : undefined
+    // 层板摆放：落到指针下面最近的一层，按指针的左右位置插进去（指针 = 包装底边中点）
+    if (point && context) hint = buildDropHint(context, layout.placed, point, { productCode: drag.item.productCode, hookModelGuid, itemType })
     if (sameHint(drag.hint, hint)) return
     // 新商品压住已放的商品：一律按插入处理（预览用占位 guid，松手时再用真正的 guid 重算一次）
     if (hint && context) {
-      const candidate = createDesignerItem({ productCode: drag.item.productCode, hookModelGuid: drag.hookModelGuid, bayIndex: hint.bayIndex, holeCol: hint.holeCol, holeRow: hint.holeRow, guid: DROP_CANDIDATE_GUID })
-      plan = planDragArrange({ ctx: context, items: storeApi.getState().doc.items, hint, dragged: candidate, isNew: true })
+      const candidate = createDesignerItem({ productCode: drag.item.productCode, hookModelGuid, itemType, bayIndex: hint.bayIndex, holeCol: hint.holeCol, holeRow: hint.holeRow, guid: DROP_CANDIDATE_GUID })
+      plan = planDragArrange({ ctx: context, items: storeApi.getState().doc.items, hint, dragged: candidate, isNew: true, force: snapMode === 'free' })
     }
     drag.hint = hint
     drag.plan = plan
     setExternalHint(hint)
     setExternalPlan(plan)
-  }, [ctxWithSpec, layout.ctx, layout.placed, storeApi])
+  }, [ctxWithSpec, layout.ctx, layout.placed, snapMode, storeApi])
 
   const handleDragMove = useCallback((event: DragMoveEvent) => {
     const activator = event.activatorEvent as PointerEvent | MouseEvent | TouchEvent | undefined
@@ -644,7 +893,7 @@ export default function DesignerWorkspace({ canEdit, canManage, canView, onReloa
     const drag = dragRef.current
     const hint = drag?.hint ?? null
     finishExternalDrag()
-    if (!drag || !hint || !drag.hookModelGuid || readOnly) return
+    if (!drag || !hint || (!drag.onDeck && !drag.hookModelGuid) || readOnly) return
     if (drag.plan.kind === 'reject') {
       handleRejectArrange(drag.plan)
       return
@@ -655,16 +904,18 @@ export default function DesignerWorkspace({ canEdit, canManage, canView, onReloa
         return
       }
       const context = ctxWithSpec(drag.item)
-      const created = createDesignerItem({ productCode: drag.item.productCode, hookModelGuid: drag.hookModelGuid, bayIndex: hint.bayIndex, holeCol: hint.holeCol, holeRow: hint.holeRow })
-      const plan = context ? planDragArrange({ ctx: context, items: storeApi.getState().doc.items, hint, dragged: created, isNew: true }) : NO_PLAN
+      const created = createDesignerItem({ productCode: drag.item.productCode, hookModelGuid: drag.hookModelGuid ?? '', itemType: drag.onDeck ? 2 : undefined, bayIndex: hint.bayIndex, holeCol: hint.holeCol, holeRow: hint.holeRow })
+      const plan = context ? planDragArrange({ ctx: context, items: storeApi.getState().doc.items, hint, dragged: created, isNew: true, force: snapMode === 'free' }) : NO_PLAN
       if (plan.kind === 'insert') {
         storeApi.getState().registerSpecs([drag.item])
-        handleArrange(plan, created.guid)
+        handleArrange(plan, created.guid, true)
       } else if (plan.kind === 'reject') {
         handleRejectArrange(plan)
       }
       return
     }
+    // 层板摆放只有「插入」和「放不了」两种结果，走不到下面按孔位放的那一段
+    if (drag.onDeck || !drag.hookModelGuid) return
     // 严格吸附：不可放就回弹并提示原因；「自由」模式放到最近孔位，冲突之后标红
     if (!hint.ok && snapMode === 'hole') {
       handleRejectMove(hint)
@@ -708,6 +959,21 @@ export default function DesignerWorkspace({ canEdit, canManage, canView, onReloa
       state.select(null)
       return
     }
+    const deck = state.selectedDeck
+    if (deck) {
+      // 选中的是层板：Delete 连同上面的商品一起删；↑ ↓ 上下移一行（摆在上面的商品跟着走）
+      if (event.key === 'Delete' || event.key === 'Backspace') {
+        event.preventDefault()
+        handleRemove()
+        return
+      }
+      const step = event.key === 'ArrowUp' ? -1 : event.key === 'ArrowDown' ? 1 : 0
+      if (step === 0 || !shelf) return
+      event.preventDefault()
+      const holeRow = deck.holeRow + step
+      if (holeRow >= 1 && holeRow <= shelf.holeRows) moveDeckTo(deck, { bayIndex: deck.bayIndex, holeRow })
+      return
+    }
     if (!selectedGuid) return
     if (event.key === 'Delete' || event.key === 'Backspace') {
       event.preventDefault()
@@ -719,6 +985,11 @@ export default function DesignerWorkspace({ canEdit, canManage, canView, onReloa
     event.preventDefault()
     const item = state.doc.items.find((candidate) => candidate.guid === selectedGuid)
     if (!item) return
+    if (isDeckItem(item)) {
+      // 摆在层板上的商品没有孔位：左右是换先后，上下是换层
+      moveDeckItemByKey(item, delta[0], delta[1])
+      return
+    }
     const hook = hooks.find((candidate) => candidate.guid === item.hookModelGuid)
     const maxCol = shelf.holeCols - (hook?.holeSpanX ?? 1) + 1
     const maxRow = shelf.holeRows - (hook?.holeSpanY ?? 1) + 1
@@ -729,7 +1000,7 @@ export default function DesignerWorkspace({ canEdit, canManage, canView, onReloa
     state.moveItem(item.guid, { bayIndex: item.bayIndex, holeCol: col, holeRow: row })
     announceText(t('planogram.designer.messages.moved', { bay: item.bayIndex, col, row }))
     canvasRef.current?.scrollToItem(item.guid)
-  }, [announceText, cropCode, fullscreen, handleRemove, hooks, previewing, readOnly, selectedGuid, shelf, storeApi, t])
+  }, [announceText, cropCode, fullscreen, handleRemove, hooks, moveDeckItemByKey, moveDeckTo, previewing, readOnly, selectedGuid, shelf, storeApi, t])
 
   // ---- 保存 / 另存为 ----
   const showSaveError = useCallback((resolved: ResolvedPlanogramError) => {
@@ -843,7 +1114,7 @@ export default function DesignerWorkspace({ canEdit, canManage, canView, onReloa
           const entries = conflicts.map<PublishConflictEntry>((conflict) => {
             const item = doc.items.find((candidate) => candidate.guid === conflict.itemGuid)
             const name = item ? itemLabel(specs[item.productCode], item.productCode) : conflict.itemGuid
-            const position = item ? t('planogram.designer.hint.at', { bay: item.bayIndex, col: item.holeCol, row: item.holeRow }) : ''
+            const position = !item ? '' : isDeckItem(item) ? deckItemAt(t, item) : t('planogram.designer.hint.at', { bay: item.bayIndex, col: item.holeCol, row: item.holeRow })
             return { guid: conflict.itemGuid, title: position ? `${name} · ${position}` : name, reason: conflictLabel(conflict) }
           })
           setPublishFailure({ total: Math.max(entries.length, 1), entries })
@@ -1003,6 +1274,7 @@ export default function DesignerWorkspace({ canEdit, canManage, canView, onReloa
           }}
           onShelfChange={(guid) => storeApi.getState().setHeader({ shelfModelGuid: guid })}
           onBayCountChange={(count) => storeApi.getState().setHeader({ bayCount: count })}
+          onAddDeck={handleAddDeck}
           onZoomStep={view.step}
           onFit={view.fit}
           onToggle={(key, value) => {
@@ -1028,6 +1300,8 @@ export default function DesignerWorkspace({ canEdit, canManage, canView, onReloa
                 hooks={activeHooks}
                 currentHookGuid={currentHookGuid}
                 onCurrentHookChange={setCurrentHookPick}
+                placeOnDeck={placeOnDeckMode}
+                onPlaceOnDeckChange={setPlaceOnDeckMode}
                 placedCounts={placedCounts}
                 readOnly={readOnly}
                 canEdit={canEdit}
@@ -1049,6 +1323,7 @@ export default function DesignerWorkspace({ canEdit, canManage, canView, onReloa
                 specs={specs}
                 conflictsByGuid={layout.conflictsByGuid}
                 selectedGuid={selectedGuid}
+                selectedDeck={selectedDeck}
                 zoom={view.zoom}
                 showHoles={showHoles}
                 showRulers={showRulers}
@@ -1066,7 +1341,11 @@ export default function DesignerWorkspace({ canEdit, canManage, canView, onReloa
                 externalPlan={externalPlan}
                 previewBoxes={batchPreview}
                 describeHint={describeHint}
+                describeDeckMove={describeDeckMove}
                 onSelect={(guid) => storeApi.getState().select(guid)}
+                onSelectDeck={(deck) => storeApi.getState().selectDeck(deck)}
+                onMoveDeck={handleDragDeck}
+                onRejectDeckMove={handleRejectDeckMove}
                 onMoveItem={handleMoveItem}
                 onRejectMove={handleRejectMove}
                 onArrange={handleArrange}
@@ -1110,6 +1389,8 @@ export default function DesignerWorkspace({ canEdit, canManage, canView, onReloa
                 onCopyRight={handleCopyRight}
                 onDistribute={handleDistribute}
                 onRemove={handleRemove}
+                onMoveDeck={handleInspectorMoveDeck}
+                onDeckThickness={handleDeckThickness}
                 onLocate={locate}
                 displayImages={displayImages}
                 tagInsights={tagInsights}

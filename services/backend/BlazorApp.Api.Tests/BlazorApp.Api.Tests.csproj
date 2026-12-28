@@ -588,6 +588,7 @@
     <Compile Include="PlanogramBatchTests.cs" />
     <Compile Include="PlanogramImageTests.cs" />
     <Compile Include="PlanogramInsightTests.cs" />
+    <Compile Include="PlanogramDeckTests.cs" />
     <Compile Include="StaffNotificationTemplateLogicTests.cs" />
     <Compile Include="StaffNotificationServiceTests.cs" />
   </ItemGroup>

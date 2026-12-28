@@ -2328,6 +2328,59 @@ public sealed class PlanogramBatchSqlServerTests
     }
 
     [PlanogramSqlServerFact]
+    public async Task SQLServer_层板清单的迁移可重复执行_旧版写法的插入不受影响_列被改掉或删掉都拦下来()
+    {
+        await using var database = await IsolatedDatabase.CreateAsync();
+        // 旧版主 API 的 INSERT 不带新列：必须能写进去，层板清单取 NULL。
+        await database.ExecuteAsync(
+            "INSERT INTO [dbo].[Planogram] ([Guid],[Name],[ShelfModelGuid],[CreatedAt]) VALUES (N'plan-decks', N'旧版写入的方案', N'shelf-1', SYSUTCDATETIME());");
+        // 夹具建库时已经执行过一遍；再执行两遍也不报错，已有的行原样不动。
+        await database.ExecuteAsync(Data.SchemaMigrations.PlanogramDecksSchema.ApplySql);
+        await database.ExecuteAsync(Data.SchemaMigrations.PlanogramDecksSchema.ApplySql);
+        await database.ExecuteAsync(Data.SchemaMigrations.PlanogramDecksSchema.VerifySql);
+        // 建表迁移的只读门禁也要继续通过：多出来的列不算不符。
+        await database.ExecuteAsync(Data.SchemaMigrations.PlanogramSchema.VerifySql);
+
+        using var db = database.CreateClient();
+        async Task<int> CountPlanAsync(string where) =>
+            Convert.ToInt32(await db.Ado.GetScalarAsync($"SELECT COUNT(*) FROM [dbo].[Planogram] WHERE [Guid] = N'plan-decks' AND {where}"));
+        async Task<int> VerifyErrorAsync() =>
+            (await Assert.ThrowsAsync<SqlException>(
+                () => database.ExecuteAsync(Data.SchemaMigrations.PlanogramDecksSchema.VerifySql))).Number;
+
+        Assert.Equal(1, await CountPlanAsync("[DecksJson] IS NULL"));
+
+        // nvarchar(max)：超过 4000 个字符也原样存得下。
+        await database.ExecuteAsync(
+            "UPDATE [dbo].[Planogram] SET [DecksJson] = REPLICATE(CONVERT(nvarchar(max), N'层'), 9000) WHERE [Guid] = N'plan-decks';");
+        Assert.Equal(1, await CountPlanAsync("LEN([DecksJson]) = 9000"));
+        await database.ExecuteAsync("UPDATE [dbo].[Planogram] SET [DecksJson] = N'[]' WHERE [Guid] = N'plan-decks';");
+
+        // 列被改成定长、换了类型、改成不可空，都要拦下来；改回去就放行。
+        foreach (var drifted in new[] { "nvarchar(4000) NULL", "varchar(max) NULL", "nvarchar(max) NOT NULL" })
+        {
+            await database.ExecuteAsync($"ALTER TABLE [dbo].[Planogram] ALTER COLUMN [DecksJson] {drifted};");
+            Assert.Equal(54449, await VerifyErrorAsync());
+            await database.ExecuteAsync("ALTER TABLE [dbo].[Planogram] ALTER COLUMN [DecksJson] nvarchar(max) NULL;");
+            await database.ExecuteAsync(Data.SchemaMigrations.PlanogramDecksSchema.VerifySql);
+        }
+
+        // 列被删掉同样拦下来；重新执行迁移补回来，方案这一行还在，层板清单回到 NULL。
+        await database.ExecuteAsync("ALTER TABLE [dbo].[Planogram] DROP COLUMN [DecksJson];");
+        Assert.Equal(54449, await VerifyErrorAsync());
+        await database.ExecuteAsync(Data.SchemaMigrations.PlanogramDecksSchema.ApplySql);
+        await database.ExecuteAsync(Data.SchemaMigrations.PlanogramDecksSchema.VerifySql);
+        Assert.Equal(1, await CountPlanAsync("[DecksJson] IS NULL"));
+
+        // 方案表不存在（建表迁移还没跑）：迁移和只读门禁都报前置表缺失，迁移不会自己去建表。
+        await database.ExecuteAsync("DROP TABLE [dbo].[Planogram];");
+        Assert.Equal(54448, await VerifyErrorAsync());
+        Assert.Equal(54448, (await Assert.ThrowsAsync<SqlException>(
+            () => database.ExecuteAsync(Data.SchemaMigrations.PlanogramDecksSchema.ApplySql))).Number);
+        Assert.Equal(0, Convert.ToInt32(await db.Ado.GetScalarAsync("SELECT COUNT(*) FROM sys.tables WHERE [name] = N'Planogram' AND [schema_id] = SCHEMA_ID(N'dbo')")));
+    }
+
+    [PlanogramSqlServerFact]
     public async Task SQLServer_图片设置_500个一次保存_筛选_清空_保存尺寸不冲掉裁剪框()
     {
         await using var database = await IsolatedDatabase.CreateAsync();
@@ -2461,6 +2514,8 @@ public sealed class PlanogramBatchSqlServerTests
             await database.ExecuteAsync(Data.SchemaMigrations.PlanogramSchema.VerifySql);
             await database.ExecuteAsync(Data.SchemaMigrations.PlanogramDisplayImageSchema.ApplySql);
             await database.ExecuteAsync(Data.SchemaMigrations.PlanogramDisplayImageSchema.VerifySql);
+            await database.ExecuteAsync(Data.SchemaMigrations.PlanogramDecksSchema.ApplySql);
+            await database.ExecuteAsync(Data.SchemaMigrations.PlanogramDecksSchema.VerifySql);
             await database.ExecuteAsync(Data.SchemaMigrations.LocalSupplierCategorySchema.ApplySql);
             await database.ExecuteAsync(Data.SchemaMigrations.LocalSupplierCategorySchema.VerifySql);
             return database;

@@ -302,12 +302,22 @@ export interface PlanogramListItemDto {
   updatedBy?: string | null
 }
 
-/** 方案明细（一钩一行）。face 恒 0、itemType 恒 1（二期才放开）；perHookQty 为 null = 按规则（规格覆盖 > 建议值）。 */
+/** 明细的条目类型：1 挂在挂钩上（一钩一行）；2 摆在层板 / 底板上（一个面位一行）。 */
+export const PLANOGRAM_ITEM_TYPE_HOOK = 1
+export const PLANOGRAM_ITEM_TYPE_DECK = 2
+export type PlanogramItemType = typeof PLANOGRAM_ITEM_TYPE_HOOK | typeof PLANOGRAM_ITEM_TYPE_DECK
+
+/**
+ * 方案明细。face 恒 0。
+ * 挂钩商品（itemType 1）：一钩一行；perHookQty 为 null = 按规则（规格覆盖 > 建议值）。
+ * 层板商品（itemType 2）：一个面位一行；hookModelGuid 为空串，holeRow = 所在层板的行（0 = 底板），
+ * holeCol = 在这一层上左起第几个，perHookQty = 这个面位摆几件（null = 1）。
+ */
 export interface PlanogramItemDto {
   guid: string
   bayIndex: number
   face: 0
-  itemType: 1
+  itemType: PlanogramItemType
   productCode: string
   hookModelGuid: string
   holeCol: number
@@ -318,7 +328,24 @@ export interface PlanogramItemDto {
   specChanged?: boolean
 }
 
-/** 附录 B.1 的冲突代码（前后端一致）。 */
+/**
+ * 方案里的一块层板：属于第 bayIndex 节，上表面对齐第 holeRow 行孔（自板顶起 1），厚 thicknessMm（含前沿价签条）。
+ * 同一节同一行最多一块。底板每节都有，不在清单里（层板商品用 holeRow = 0 表示摆在底板上）。
+ */
+export interface PlanogramDeckDto {
+  bayIndex: number
+  holeRow: number
+  thicknessMm: number
+}
+
+/** 层板厚度的缺省值与范围（与后端 PlanogramDeckDefaults 一致）。 */
+export const PLANOGRAM_DECK_THICKNESS_MM = 30
+export const PLANOGRAM_DECK_THICKNESS_MIN_MM = 1
+export const PLANOGRAM_DECK_THICKNESS_MAX_MM = 200
+/** 一个方案最多多少块层板。 */
+export const PLANOGRAM_MAX_DECKS = 240
+
+/** 附录 B.1 + 二期层板摆放（docs/plans/2026-12-28-planogram-deck-items.md 第 3 节）的冲突代码（前后端一致）。 */
 export const PLANOGRAM_CONFLICT_CODES = [
   'BAY_OUT_OF_RANGE',
   'PRODUCT_SPEC_MISSING',
@@ -329,6 +356,10 @@ export const PLANOGRAM_CONFLICT_CODES = [
   'EDGE_GAP',
   'OVERLAP',
   'OVERLOAD',
+  'DECK_MISSING',
+  'DECK_OVERFLOW',
+  'DECK_HEADROOM',
+  'DECK_BLOCKED',
 ] as const
 export type PlanogramConflictCode = (typeof PLANOGRAM_CONFLICT_CODES)[number]
 export type PlanogramConflictSeverity = 'error' | 'warn'
@@ -358,6 +389,8 @@ export interface PlanogramDetailDto {
   /** 乐观并发令牌：保存时原样带回；不一致返回 PLANOGRAM_STALE。 */
   rowVersion: string
   items: PlanogramItemDto[]
+  /** 方案里的层板（按节、行排序）；没有层板是空数组。 */
+  decks: PlanogramDeckDto[]
   shelfModel: ShelfModelDto
   /** 全部启用的挂钩型号 + 本方案引用到的停用型号。 */
   hookModels: HookModelDto[]
@@ -390,7 +423,10 @@ export interface PlanogramCreateInput {
 /** PUT / validate 请求里的明细：specChanged 不提交。 */
 export type PlanogramItemInput = Omit<PlanogramItemDto, 'specChanged'>
 
-/** 整体保存（PUT）请求体；校验（POST validate）用同一结构但不带 rowVersion。 */
+/**
+ * 整体保存（PUT）请求体；校验（POST validate）用同一结构但不带 rowVersion。
+ * decks 每次都带（空数组 = 清空层板）；后端对「没带 decks」的理解是沿用原有层板，那是给旧版页面留的。
+ */
 export interface PlanogramSaveInput {
   name: string
   notes?: string | null
@@ -399,6 +435,7 @@ export interface PlanogramSaveInput {
   gapXMm: number
   gapYMm: number
   items: PlanogramItemInput[]
+  decks: PlanogramDeckDto[]
   rowVersion: string
 }
 export type PlanogramValidateInput = Omit<PlanogramSaveInput, 'rowVersion'>
@@ -463,12 +500,15 @@ export interface PlanogramSnapshotDto {
   hookModels: HookModelDto[]
   products: PlanogramSnapshotProductDto[]
   items: PlanogramItemDto[]
+  /** 发布时的层板；一期发布的快照里没有这个字段，读出来是空数组。 */
+  decks: PlanogramDeckDto[]
   stats: PlanogramStatsDto
 }
 
-/** 方案导出文件的明细：用型号编码和商品货号，不带 guid。 */
+/** 方案导出文件的明细：用型号编码和商品货号，不带 guid。itemType 缺省 1；层板商品（2）没有 hookModelCode。 */
 export interface PlanogramExportItemDto {
   bayIndex: number
+  itemType?: PlanogramItemType
   productCode: string
   hookModelCode: string
   holeCol: number
@@ -483,6 +523,8 @@ export interface PlanogramExportDto {
   plan: { name: string; notes?: string | null; bayCount: number; gapXMm: number; gapYMm: number }
   shelfModelCode: string
   items: PlanogramExportItemDto[]
+  /** 层板清单；一期导出的文件里没有。 */
+  decks?: PlanogramDeckDto[] | null
 }
 
 /** 导入请求体 = 导出文件内容，另可带 name 覆盖方案名称。 */
@@ -494,7 +536,10 @@ export interface PlanogramImportUnresolvedItem {
   code: string
 }
 
+/** 导出格式版本：1 = 只有挂钩商品；2 = 带层板（decks）和层板商品（items[].itemType = 2）。导入两个都认。 */
 export const PLANOGRAM_EXPORT_FORMAT_VERSION = 1
+export const PLANOGRAM_EXPORT_FORMAT_VERSION_DECKS = 2
+export const PLANOGRAM_EXPORT_FORMAT_VERSIONS: readonly number[] = [PLANOGRAM_EXPORT_FORMAT_VERSION, PLANOGRAM_EXPORT_FORMAT_VERSION_DECKS]
 
 // ---------------------------------------------------------------------------
 // 附录 D.2：商品陈列参数批量修改 POST /product-specs/batch（权限 Planogram.Edit）
