@@ -455,7 +455,7 @@ export function hasDeckContent(model: Pick<PdfModel, 'deckItemCount' | 'source'>
 
 /**
  * 图例比「只有挂钩商品」时多出几行：有层板就多一行「层板」。
- * 只有层板 / 底板上的商品时不多占：「层板」这一行顶替了用不上的「价签架」那一行。
+ * 只有层板 / 底板上的商品时不多占：用不上的「挂孔位置」「价签架」两行都不写，「层板」只占其中一行的位置。
  */
 export function legendExtraLines(model: Pick<PdfModel, 'items' | 'deckItemCount' | 'source'>): number {
   return hasDeckContent(model) && pdfContentKind(model) !== 'deck' ? 1 : 0

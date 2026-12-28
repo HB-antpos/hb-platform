@@ -272,6 +272,7 @@ assert(!deckBoard.includes('价签架') && deckBoard.includes('▬ 层板（商�
 assert(deckBoard.includes('商品 12 种 · 层板面位 4 个') && !deckBoard.includes('挂钩 0 个') && deckBoard.includes('陈列 433 件'), '合计：只写面位数')
 assert(deckBoard.includes('1. 先按清单把层板装到所写的孔行') && deckBoard.includes('2. 自左向右摆放，价格以系统为准') && deckBoard.includes('3. 拍照回传至方案「执行记录」'), '上货要点换成层板的说法')
 assert(!deckBoard.includes('核对挂钩型号') && !deckBoard.includes('价签架朝外'), '不再提挂钩型号 / 价签架')
+assert(!deckBoard.includes('挂孔位置') && mixedBoard.includes('● 挂孔位置'), '图例：只有层板商品时版面图上没有孔点，不写「挂孔位置」；有挂钩商品时照写')
 assert(count(deckBoard, DECK_RECT) === 1 && count(deckBoard, 'r="6.5" fill="#1f1f1f"') === 4, '版面图：1 块层板、4 个序号气泡')
 const deckList = deckOnly[1]
 assert(!deckList.includes('孔位：列 / 行') && !deckList.includes('每钩挂数 = 单钩陈列量'), '右上角不写挂钩的两句')

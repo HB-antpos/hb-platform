@@ -181,8 +181,8 @@ function BoardPage({ model, plan, options, images, translate, page, text }: Boar
           <span className="pdfp-badge">1</span>
           <span><TextLines lines={text.line('planogram.pdf.legend.number')} /></span>
         </div>
-        <TextLines lines={text.line('planogram.pdf.legend.holes')} />
-        {/* 只有层板 / 底板上的商品时没有挂钩，也就没有价签架：这一行让给「层板」 */}
+        {/* 只有层板 / 底板上的商品时没有挂钩：版面图上没有孔点和价签架，这两行不写，位置让给「层板」 */}
+        {kind === 'deck' ? null : <TextLines lines={text.line('planogram.pdf.legend.holes')} />}
         {kind === 'deck' ? null : <TextLines lines={text.line('planogram.pdf.legend.tag', tagSize)} />}
         {showDeckLegend ? <TextLines lines={text.line('planogram.pdf.legend.deck')} /> : null}
         <TextLines lines={text.line(kind === 'deck' ? 'planogram.pdf.legend.boxDeck' : 'planogram.pdf.legend.box')} />

@@ -433,8 +433,9 @@ assertEqual(`${deckView('d1').geometry.left},${deckView('d1').geometry.right},${
 assertEqual(`${deckView('d2').geometry.left},${deckView('d2').geometry.right},${deckView('d2').geometry.productTop}`, '110,220,345', 'd2：挨着 d1，中间隔一个间距')
 assertEqual(deckView('d3').geometry.bottom, 1050, 'd3 在底板上：底边 = 板面高')
 assertEqual(`${deckView('d1').qty},${deckView('d3').qty}`, '1,3', '件数 = 每面位件数（不填按 1）')
-// 价签贴在托着它的那块板的前沿：最大 52 × 26，离板的上沿 2 mm；没有板托着就不画
-assertEqual(JSON.stringify(deckView('d1').tag), JSON.stringify({ widthMm: 52, heightMm: 26, topMm: 502 }), '层板商品的价签贴在层板前沿')
+// 价签贴在托着它的那块板的前沿：最大 80 × 26（和挂钩的价签架同宽，A3 打印才印得出价格），离板的上沿 2 mm；没有板托着就不画
+assertEqual(JSON.stringify(deckView('d1').tag), JSON.stringify({ widthMm: 80, heightMm: 26, topMm: 502 }), '层板商品的价签贴在层板前沿')
+assert(deckViews.every((view) => !view.tag || view.tag.widthMm <= view.geometry.right - view.geometry.left), '价签不比包装宽：相邻商品的价签不会叠在一起')
 assertEqual(deckView('d3').tag?.topMm, 1052, '底板上的商品：价签贴在底板前沿')
 assert(deckView('d4').tag === null && deckView('d4').hasError, '没有层板托着：不画价签，标红')
 assertEqual(`${deckView('d4').geometry.left},${deckView('d4').geometry.bottom}`, '10,750', '没有层板托着的商品画在它那一行孔的高度上（25 + 29 × 25），仍然看得见、点得到')
@@ -458,6 +459,16 @@ assert(!itemMarkup(deckHtml, 'd4').includes('$2.50'), '没有层板托着的商�
 // 层板太薄（10 mm × 0.4 = 4 px）：价签只剩底色，不印字
 const thinDeck = render({ ...deckArgs, ctx: { ...deckCtx, decks: [{ bayIndex: 1, holeRow: 20, thicknessMm: 10 }] } })
 assert(!itemMarkup(thinDeck, 'd1').includes('$3.50') && itemMarkup(thinDeck, 'd1').includes('stroke="#8c8c8c" stroke-width="0.7"'), '层板太薄时价签不印字')
+// 包装很窄（46 mm × 0.4 = 18.4 px，过了 18 px 的下限）：价签比「$3.50」这几个字（5 × 6.45 × 0.6 ≈ 19.3 px）还窄，只画底色，不让字冒出去压到旁边的价签
+const narrowCtx: LayoutContext = { ...deckCtx, specs: { ...specs, PEN: { ...specs.PEN, widthMm: 46 } } }
+const narrowDeck = render({ ...deckArgs, ctx: narrowCtx, placed: buildPlaced(narrowCtx, deckItems) })
+assert(!itemMarkup(narrowDeck, 'd1').includes('$3.50') && itemMarkup(narrowDeck, 'd1').includes('stroke="#8c8c8c" stroke-width="0.7"'), '层板商品的价签比价格文字还窄：只画底色')
+assert(itemMarkup(narrowDeck, 'd2').includes('$2.50'), '同一层里够宽的价签照常印价格')
+// 实景画法把货号印在价签上：层板前沿的价签只有 26 mm 高，缩小到放不下两行（40% → 10.4 px）时只印价格，不把货号叠在价格上
+const deckRealSmall = itemMarkup(render({ ...deckArgs, realistic: true, zoom: 40 }), 'd1')
+assert(deckRealSmall.includes('$3.50') && !deckRealSmall.includes('>XD0001202</text>'), '实景 · 缩小：层板价签只印价格')
+const deckRealBig = itemMarkup(render({ ...deckArgs, realistic: true, zoom: 100 }), 'd1')
+assert(deckRealBig.includes('$3.50') && deckRealBig.includes('>XD0001202</text>'), '实景 · 100%：层板价签上价格和货号两行都印')
 // 悬浮提示知道这是层板商品：行 = 层板所在的行（0 = 底板），列 = 左起第几个
 const deckTitled = render({ ...deckArgs, labels: deckLabels })
 assert(deckTitled.includes('层板:XD0001202:20:1') && deckTitled.includes('层板:XD0001211:20:2') && deckTitled.includes('层板:XD0001202:0:1'), '层板商品的标题拿到 onDeck + 所在层 + 左起顺序')

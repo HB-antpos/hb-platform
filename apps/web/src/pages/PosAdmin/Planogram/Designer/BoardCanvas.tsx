@@ -415,13 +415,18 @@ const FALLBACK_HOOK: LayoutHook = {
 }
 /** 层板商品不用挂钩：不画孔点、吊孔和价签臂。 */
 const NO_HOOK: LayoutHook = { ...FALLBACK_HOOK, dropMm: 0, holeSpanX: 0 }
-/** 层板商品的价签贴在托着它的那块板的前沿：最大 52 × 26 mm，不比包装宽（相邻的不会叠在一起）、不比板厚。 */
-const DECK_TAG_MAX_WIDTH_MM = 52
+/**
+ * 层板商品的价签贴在托着它的那块板的前沿：最大 80 × 26 mm，不比包装宽（相邻的不会叠在一起）、不比板厚。
+ * 宽度上限取 80：和挂钩的价签架同宽（门店用的是同一种价签纸）；再窄的话 A3 打印（约 0.31 px/mm）和整板缩放下价签不足 18 px，印不出价格。
+ */
+const DECK_TAG_MAX_WIDTH_MM = 80
 const DECK_TAG_MAX_HEIGHT_MM = 26
 /** 价签离板的上沿留一点边（板薄到留不下时上下居中）。 */
 const DECK_TAG_INSET_MM = 2
 /** 板太薄、价签矮到这个像素数以下就只画底色，不印字。 */
 const DECK_TAG_MIN_TEXT_PX = 6
+/** 实景画法把货号印在价格下面：层板前沿的价签矮（最高 26 mm），不到这个像素数放不下两行，只印价格（约 50% 缩放以下）。 */
+const DECK_TAG_MIN_TWO_LINES_PX = 13
 
 /** 价签在板面坐标里的位置（mm）；横向以包装中线（挂钩商品是挂钩中线）为中心。 */
 export interface ItemTag {
@@ -729,7 +734,13 @@ const ItemShape = memo(function ItemShape({ view, selected, dragging, m, showTag
   // 实景画法把货号印在价签上，不压住商品；没有价签的挂钩才贴回包装底部
   const realisticTag = Boolean(shadow) && tagVisible
   const tagCodeFont = Math.min(Math.max(6.5, tagH * 0.235), (tagW - 4) / (view.code.length * 0.6))
-  const codeOnTag = realisticTag && showCode && tagCodeFont >= 6
+  const codeOnTag = realisticTag && showCode && tagCodeFont >= 6 && (!view.onDeck || tagH >= DECK_TAG_MIN_TWO_LINES_PX)
+  // 价签上的字和它的字号（下面画的时候用同一组值）
+  const tagLabel = tagText ?? `$${view.price.toFixed(2)}`
+  const tagLabelFont = codeOnTag ? Math.min(tagFont, tagH * 0.5) : tagFont
+  // 层板商品的价签不比包装宽，窄包装的价签可能比价格文字还窄（粗体数字一个约 0.6 倍字号）：放不下就只画底色，不让字冒出去压到旁边的价签。
+  // 挂钩的价签架是固定宽度，沿用原来的 18 px 下限。
+  const tagLabelFits = !view.onDeck || (tagH >= DECK_TAG_MIN_TEXT_PX && tagW >= tagLabel.length * tagLabelFont * 0.6)
   const footVisible = showCode && !realisticTag && (print ? w >= 26 : footFont >= 6)
   // 裁剪图上的货号只垫一个刚好包住文字的小标签，尽量少挡商品
   const footPillW = Math.min(w, footText.length * footFont * 0.6 + 8)
@@ -819,17 +830,17 @@ const ItemShape = memo(function ItemShape({ view, selected, dragging, m, showTag
       {tagVisible ? (
         <g pointerEvents="none">
           <rect x={cx - tagW / 2} y={tagY} width={tagW} height={tagH} rx={1} fill={tagColor?.fill ?? '#fff'} stroke={tagColor?.stroke ?? '#8c8c8c'} strokeWidth={0.7} />
-          {tagW >= 18 && (!view.onDeck || tagH >= DECK_TAG_MIN_TEXT_PX) && (!print || print.showPrice) ? (
+          {tagW >= 18 && tagLabelFits && (!print || print.showPrice) ? (
             // 画布上价格在价签里上下居中（数字高约 0.72 倍字号），下面还要印货号时让出一行；打印保持原来的基线
             <text
               x={cx}
               y={print ? tagY + tagH - Math.max(1.5, tagH * 0.2) : codeOnTag ? tagY + tagH * 0.56 : tagY + tagH / 2 + tagFont * 0.36}
-              fontSize={codeOnTag ? Math.min(tagFont, tagH * 0.5) : tagFont}
+              fontSize={tagLabelFont}
               textAnchor="middle"
               fontWeight={700}
               fill={tagColor?.text ?? '#1f1f1f'}
             >
-              {tagText ?? `$${view.price.toFixed(2)}`}
+              {tagLabel}
             </text>
           ) : null}
           {codeOnTag ? (
