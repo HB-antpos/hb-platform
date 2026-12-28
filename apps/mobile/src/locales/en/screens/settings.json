@@ -383,6 +383,7 @@
     "refreshFailedTitle": "Refresh failed",
     "refreshFailedMessage": "Failed to refresh the device status. Please try again later.",
     "locationRequiredMessage": "Device login requires your current precise location. Allow location access and try again.",
+    "preciseLocationRequiredMessage": "Precise location is off for HB. In Settings, open Permissions > Location and turn on \"Use precise location\", then try again.",
     "unbindDeviceTitle": "Unbind this device",
     "unbindDeviceMessage": "This clears the local device session and marks the backend device record as unregistered. Continue?",
     "rebindDeviceTitle": "Rebind device",

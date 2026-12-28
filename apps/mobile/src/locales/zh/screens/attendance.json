@@ -205,6 +205,8 @@
   "locationPermission": {
     "title": "需要定位权限",
     "description": "打卡需要定位权限。请前往系统设置授权后重试。",
+    "preciseTitle": "需要打开确切位置",
+    "preciseDescription": "HB 现在只能拿到大致位置，无法确认你在门店。请在系统设置的“权限 > 位置信息”里打开“使用确切位置”，然后重新扫码。",
     "openSettingsFailed": "无法打开系统设置，请手动打开“设置”并允许 HB 使用定位。"
   },
   "week": {
@@ -1057,6 +1059,7 @@
     "qrStoreForbidden": "你没有二维码所属门店的考勤权限",
     "qrGpsRequired": "打卡需要当前精确 GPS 位置",
     "qrGpsTimeout": "获取当前位置超时，请移到信号较好的位置后重新扫码。此次尚未提交打卡。",
+    "qrPreciseLocationRequired": "HB 只拿到了大致位置。请在系统设置里打开“使用确切位置”后重新扫码。此次尚未提交打卡。",
     "qrNetworkRequired": "手机必须联网后才能提交扫码打卡",
     "qrCameraPermissionRequired": "扫码打卡需要相机权限",
     "qrDayComplete": "今天的上班和下班打卡均已完成",
