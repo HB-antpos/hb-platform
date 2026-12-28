@@ -129,6 +129,7 @@ async function collectVerificationState(options: {
   const preciseRequired = isPreciseLocationRequiredError(locationResult.reason);
   const denied = !preciseRequired && isRequiredLocationError(locationResult.reason);
   const timedOut = locationResult.reason?.code === "LOCATION_TIMEOUT";
+  const interrupted = locationResult.reason?.code === "LOCATION_INTERRUPTED";
 
   return {
     checkedAt,
@@ -136,7 +137,9 @@ async function collectVerificationState(options: {
       status: denied ? "permissionDenied" : "unavailable",
       reason: denied
         ? "permissionDenied"
-        : preciseRequired ? "preciseRequired" : timedOut ? "timeout" : "unknown",
+        : preciseRequired
+          ? "preciseRequired"
+          : interrupted ? "interrupted" : timedOut ? "timeout" : "unknown",
       permissionStatus: denied ? "denied" : "unavailable",
     },
     network,

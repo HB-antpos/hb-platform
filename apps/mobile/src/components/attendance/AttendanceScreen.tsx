@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Alert,
+  AppState,
   Linking,
   Modal,
   RefreshControl,
@@ -121,6 +122,7 @@ import {
   type AttendanceMealCheckAnswer,
 } from "@/modules/attendance/attendance-meal-break";
 import { createAttendanceQrPerformance } from "@/modules/attendance/attendance-qr-performance";
+import { createAppAwayTracker } from "@/modules/attendance/app-away-tracker";
 import { stopAttendanceLocationTracking } from "@/modules/attendance/location-tracking";
 import { syncForegroundShiftLocationContext } from "@/modules/attendance/foreground-shift-location-runtime";
 import { readHttpStatus, type PunchDiagnosticEvent } from "@/modules/attendance/punch-diagnostics";
@@ -320,6 +322,12 @@ export function AttendanceScreen({ mode = "combined" }: AttendanceScreenProps) {
     attendanceScannerSessionGateRef.current = createAttendanceQrScanSessionGate();
   }
   const attendanceScannerSessionGate = attendanceScannerSessionGateRef.current;
+  // 诊断：记下扫码打卡期间 App 离开前台的次数和时长（每次扫码开始时清零）。
+  const [appAwayTracker] = useState(createAppAwayTracker);
+  useEffect(() => {
+    const subscription = AppState.addEventListener("change", (next) => appAwayTracker.onChange(next));
+    return () => subscription.remove();
+  }, [appAwayTracker]);
 
   useEffect(() => () => {
     attendanceScannerSessionGate.invalidate();
@@ -1213,6 +1221,7 @@ export function AttendanceScreen({ mode = "combined" }: AttendanceScreenProps) {
     const timing = createAttendanceQrPerformance();
     // 诊断上报：失败发生在哪个阶段、业务错误码、HTTP 状态；严禁带入二维码 token、打卡授权凭证与请求体。
     const scanStartedAtMs = Date.now();
+    appAwayTracker.reset(AppState.currentState ?? "active");
     const reportQrFailure = (
       stage: PunchDiagnosticEvent["stage"],
       error: unknown,
@@ -1224,6 +1233,8 @@ export function AttendanceScreen({ mode = "combined" }: AttendanceScreenProps) {
       httpStatus: readHttpStatus(error),
       errorMessage: error instanceof Error ? error.message : undefined,
       elapsedMs: Date.now() - scanStartedAtMs,
+      stageMs: timing.durations(),
+      appAway: appAwayTracker.snapshot(),
       ...extra,
     });
     try {
@@ -1321,12 +1332,17 @@ export function AttendanceScreen({ mode = "combined" }: AttendanceScreenProps) {
     if (preparation.status !== "ready") {
       // 诊断：定位准备没通过（GPS / 网络），连同当时系统给出的权限读数一起上报。
       const failedVerification = latestVerification;
+      // 耗时和离开前台的读数要在失败这一刻取，不能等权限读数的异步回来再取。
+      const locatingStageMs = timing.durations();
+      const locatingAppAway = appAwayTracker.snapshot();
       void readLocationPermissionSnapshot().then((permissionAfter) => reportPunchDiagnostic({
         stage: "locating",
         outcome: "failed",
         reason: preparation.status,
         punchType: qrToday.nextPunchType,
         elapsedMs: Date.now() - scanStartedAtMs,
+        stageMs: locatingStageMs,
+        appAway: locatingAppAway,
         permissionAfter,
         ...(failedVerification
           ? {
@@ -1340,6 +1356,13 @@ export function AttendanceScreen({ mode = "combined" }: AttendanceScreenProps) {
             }
           : {}),
       }));
+      if (preparation.status === "gpsRequired"
+          && latestVerification?.location.reason === "interrupted") {
+        // 员工扫完码、定位还没拿到就切走或锁屏了：打卡没有提交，授权凭证也已过期。
+        // 回到扫码界面并把原因写在上面，点「重新扫描」即可重来，不能只弹一句「信号不好」。
+        failAttendanceQrReturnToScanner(session, t("messages.qrPunchInterrupted"));
+        return;
+      }
       const preciseRequired = preparation.status === "gpsRequired"
         && latestVerification?.location.reason === "preciseRequired";
       if (preciseRequired) {
