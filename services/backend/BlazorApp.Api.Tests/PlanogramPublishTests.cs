@@ -2132,6 +2132,8 @@ public sealed class PlanogramPublishSqlServerTests
             await database.ExecuteAsync(Data.SchemaMigrations.PlanogramSchema.VerifySql);
             await database.ExecuteAsync(Data.SchemaMigrations.PlanogramDisplayImageSchema.ApplySql);
             await database.ExecuteAsync(Data.SchemaMigrations.PlanogramDisplayImageSchema.VerifySql);
+            await database.ExecuteAsync(Data.SchemaMigrations.PlanogramDecksSchema.ApplySql);
+            await database.ExecuteAsync(Data.SchemaMigrations.PlanogramDecksSchema.VerifySql);
             return database;
         }
 
