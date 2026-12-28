@@ -451,6 +451,16 @@ namespace BlazorApp.Api.Controllers.React
         public async Task<IActionResult> CancelScheduledTimingRule(string ruleGuid) =>
             Ok(await _service.CancelScheduledTimingRuleAsync(ruleGuid));
 
+        // 分店审核起算日：能看审核列表的人可以查看（服务层只返回自己管理的分店），修改由服务层限定 Admin。
+        [HttpGet("settings/review-starts")]
+        [Authorize(Policy = Permissions.Attendance.Approval.ViewManagedStore)]
+        public async Task<IActionResult> GetReviewStarts() => Ok(await _service.GetReviewStartsAsync());
+
+        [HttpPut("settings/review-starts")]
+        [Authorize(Policy = Permissions.Attendance.Settings.Edit)]
+        public async Task<IActionResult> SaveReviewStart([FromBody] SaveAttendanceReviewStartDto request) =>
+            Ok(await _service.SaveReviewStartAsync(request));
+
         // ---- 工时统计与工资（规格第 2 节）；工资三项权限默认谁都没有，Edit / Unlock 不隐含 View ----
 
         [HttpGet("payroll/hours")]

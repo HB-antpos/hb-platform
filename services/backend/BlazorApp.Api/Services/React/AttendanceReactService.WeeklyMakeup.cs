@@ -179,7 +179,8 @@ namespace BlazorApp.Api.Services.React
         private async Task ReconcileWeeklyMakeupAsync(string userGuid, string storeCode, DateTime weekStart)
         {
             weekStart = weekStart.Date;
-            if (weekStart < WeeklyMakeupStartDate)
+            // 周一早于分店审核起算日的那一周不合计：那一周前几天的迟到早退没有审核过，合计出来也不准。
+            if (weekStart < WeeklyMakeupStartDate || await IsBeforeReviewStartAsync(storeCode, weekStart))
             {
                 return;
             }
@@ -272,6 +273,7 @@ namespace BlazorApp.Api.Services.React
             {
                 openStores[storeCode] = ConvertUtcToStoreLocal(nowUtc, await ResolveStoreTimeZoneAsync(storeCode, null));
             }
+            var reviewStarts = await LoadReviewStartDatesAsync();
             for (var weekStart = Max(WeeklyMakeupStartDate, GetWeekStart(from)); weekStart <= to.Date; weekStart = weekStart.AddDays(7))
             {
                 var week = weekStart;
@@ -279,6 +281,12 @@ namespace BlazorApp.Api.Services.React
                 if (closedStores.Count == 0)
                 {
                     break;
+                }
+                // 早于分店审核起算日的周不合计。这里不能 break：后面的周可能已经过了起算日。
+                closedStores = closedStores.Where(item => !IsBeforeReviewStart(reviewStarts, item, week)).ToList();
+                if (closedStores.Count == 0)
+                {
+                    continue;
                 }
                 foreach (var (userGuid, storeCode) in await FindStaleMakeupsAsync(closedStores, week))
                 {

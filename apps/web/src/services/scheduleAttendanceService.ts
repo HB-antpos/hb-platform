@@ -11,6 +11,7 @@ import type {
   AttendancePunchAdjustmentDto,
   AttendancePunchAdjustmentPreviewDto,
   AttendanceQuery,
+  AttendanceReviewStartsDto,
   AttendanceScheduleDto,
   AttendanceSettingsDto,
   AttendanceStoreHolidayDto,
@@ -22,6 +23,7 @@ import type {
   BatchUpsertAttendanceHolidayResult,
   ReviewAttendanceApprovalPayload,
   SaveAttendanceHolidayPayload,
+  SaveAttendanceReviewStartPayload,
   SaveAttendanceSchedulePayload,
   SaveAttendanceSettingsPayload,
   SaveAttendancePunchAdjustmentPayload,
@@ -688,6 +690,35 @@ export async function restoreAttendanceTimingDefault(payload: AttendanceTimingRu
 
 export async function cancelAttendanceTimingRule(ruleGuid: string): Promise<AttendanceTimingRulesDto> {
   return normalizeAttendanceTimingRules(unwrapAttendanceApiData(await request.delete<unknown>(`${API_BASE}/settings/timing-rules/${encodeURIComponent(ruleGuid)}`)))
+}
+
+/** 后端的日期带时间部分，这里统一截成 YYYY-MM-DD；缺字段时给空列表，页面不用再判空。 */
+export function normalizeAttendanceReviewStarts(value: unknown): AttendanceReviewStartsDto {
+  const source = asRecord(value)
+  const stores = Array.isArray(source.stores) ? source.stores : []
+  return {
+    canEdit: source.canEdit === true,
+    cancelledCount: typeof source.cancelledCount === 'number' ? source.cancelledCount : 0,
+    stores: stores.map((item) => {
+      const store = asRecord(item)
+      return {
+        storeCode: String(store.storeCode ?? ''),
+        storeName: typeof store.storeName === 'string' ? store.storeName : undefined,
+        startDate: String(store.startDate ?? '').slice(0, 10),
+        updatedBy: typeof store.updatedBy === 'string' ? store.updatedBy : undefined,
+        updatedAt: typeof store.updatedAt === 'string' ? store.updatedAt : undefined,
+      }
+    }),
+  }
+}
+
+export async function getAttendanceReviewStarts(): Promise<AttendanceReviewStartsDto> {
+  return normalizeAttendanceReviewStarts(unwrapAttendanceApiData(await request.get<unknown>(`${API_BASE}/settings/review-starts`)))
+}
+
+/** 保存分店审核起算日；后端同时取消这些分店起算日之前的系统待审核，条数在 cancelledCount。 */
+export async function saveAttendanceReviewStart(payload: SaveAttendanceReviewStartPayload): Promise<AttendanceReviewStartsDto> {
+  return normalizeAttendanceReviewStarts(unwrapAttendanceApiData(await request.put<unknown>(`${API_BASE}/settings/review-starts`, payload)))
 }
 
 export async function getMyAttendancePunchAdjustments(

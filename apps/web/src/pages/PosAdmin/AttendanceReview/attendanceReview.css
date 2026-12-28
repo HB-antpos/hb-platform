@@ -519,3 +519,47 @@
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+/* 审核起算日弹窗：字段标题一行（右侧可放「全选」）、已设置的分店列表 */
+.atr-start-field {
+  margin-bottom: 16px;
+}
+
+.atr-start-label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 24px;
+  margin-bottom: 4px;
+  font-weight: 500;
+}
+
+.atr-start-hint {
+  margin-top: 4px;
+}
+
+.atr-start-list {
+  max-height: 180px;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+  border: 1px solid rgba(0, 0, 0, 0.06);
+  border-radius: 6px;
+}
+
+.atr-start-list li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 96px);
+  gap: 12px;
+  align-items: baseline;
+  padding: 6px 12px;
+}
+
+.atr-start-list li + li {
+  border-top: 1px solid rgba(0, 0, 0, 0.06);
+}
+
+.atr-start-date {
+  font-variant-numeric: tabular-nums;
+}

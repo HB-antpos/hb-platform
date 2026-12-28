@@ -193,6 +193,7 @@ const pages = [
       'src/pages/PosAdmin/AttendanceReview/index.tsx',
       'src/pages/PosAdmin/AttendanceReview/WorkTimeResolveDetail.tsx',
       'src/pages/PosAdmin/AttendanceReview/WeeklyMakeupDetail.tsx',
+      'src/pages/PosAdmin/AttendanceReview/ReviewStartModal.tsx',
     ],
     messages: {
       zh: 'src/pages/PosAdmin/AttendanceReview/attendanceReviewMessages.zh.json',

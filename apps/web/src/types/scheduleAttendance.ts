@@ -530,3 +530,27 @@ export interface AttendanceTimingRuleTarget {
 }
 
 export type AttendancePagedResult<T> = PagedResult<T>
+
+/** 一家分店的审核起算日：之前的排班不再生成系统待审核（打卡异常 / 漏下班 / 缺勤 / 补工时）。 */
+export interface AttendanceReviewStartDto {
+  storeCode: string
+  storeName?: string
+  /** YYYY-MM-DD */
+  startDate: string
+  updatedBy?: string
+  updatedAt?: string
+}
+
+export interface AttendanceReviewStartsDto {
+  /** 只有 Admin 能改，以后端为准 */
+  canEdit: boolean
+  stores: AttendanceReviewStartDto[]
+  /** 保存时一并取消的旧待审核条数；查询时为 0 */
+  cancelledCount: number
+}
+
+export interface SaveAttendanceReviewStartPayload {
+  storeCodes: string[]
+  /** YYYY-MM-DD；null = 清除起算日 */
+  startDate: string | null
+}

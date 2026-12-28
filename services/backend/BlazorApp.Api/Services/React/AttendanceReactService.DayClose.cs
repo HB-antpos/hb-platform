@@ -109,9 +109,12 @@ namespace BlazorApp.Api.Services.React
             var candidateGuids = (await BuildMissingLatenessRecordsAsync(closedSchedules, punches, timingBook))
                 .Select(item => item.ScheduleGuid)
                 .ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var reviewStarts = await LoadReviewStartDatesAsync();
             foreach (var (schedule, nowLocal) in closed)
             {
-                if (handledGuids.Contains(schedule.ScheduleGuid))
+                // 早于分店审核起算日的班不生成漏下班卡；该写的迟到早退记录（上面已收进候选）照常写。
+                if (handledGuids.Contains(schedule.ScheduleGuid)
+                    || IsBeforeReviewStart(reviewStarts, schedule.StoreCode, schedule.WorkDate))
                 {
                     continue;
                 }

@@ -882,4 +882,31 @@ namespace BlazorApp.Shared.DTOs
         /// <summary>设过单独规则（含待生效、已恢复默认）的分店，只含当前账号管得到的。</summary>
         public List<AttendanceTimingRuleScopeDto> Stores { get; set; } = new();
     }
+
+    /// <summary>一家分店的考勤审核起算日：这一天之前的工作日不再生成系统待审核。</summary>
+    public class AttendanceReviewStartDto
+    {
+        public string StoreCode { get; set; } = string.Empty;
+        public string StoreName { get; set; } = string.Empty;
+        public DateTime StartDate { get; set; }
+        public string? UpdatedBy { get; set; }
+        public DateTime UpdatedAt { get; set; }
+    }
+
+    public class AttendanceReviewStartsDto
+    {
+        /// <summary>只有 Admin 能改。</summary>
+        public bool CanEdit { get; set; }
+        /// <summary>设了起算日的分店，只含当前账号管得到的；没设的分店不在里面。</summary>
+        public List<AttendanceReviewStartDto> Stores { get; set; } = new();
+        /// <summary>只在保存后有值：这次一并取消了多少条起算日之前的系统待审核。</summary>
+        public int CancelledCount { get; set; }
+    }
+
+    public class SaveAttendanceReviewStartDto
+    {
+        public List<string> StoreCodes { get; set; } = new();
+        /// <summary>空 = 清除这些分店的起算日（不再限制）。</summary>
+        public DateTime? StartDate { get; set; }
+    }
 }

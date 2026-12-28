@@ -208,6 +208,7 @@
     <Compile Include="AttendanceReactServiceNoShowTests.cs" />
     <Compile Include="AttendanceReactServiceWorkTimeReviewTests.cs" />
     <Compile Include="AttendanceReactServiceTimingRuleTests.cs" />
+    <Compile Include="AttendanceReactServiceReviewStartTests.cs" />
     <Compile Include="AttendanceApproverResolverTests.cs" />
     <Compile Include="AttendanceMealBreakRulesTests.cs" />
     <Compile Include="AutoPricingServiceTests.cs" />
