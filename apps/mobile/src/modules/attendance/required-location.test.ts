@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { collectOptionalLoginLocationAttempt } from "./optional-login-location";
+import { isApproximateLocationOnly } from "./location-precision";
 
 type Deferred<T> = {
   promise: Promise<T>;
@@ -235,4 +236,32 @@ test("可选定位失败时保留登录所需设备上下文", () => {
     source,
     /Location\.getCurrentPositionAsync\(\{ accuracy: Location\.Accuracy\.High \}\)/,
   );
+});
+
+test("只有安卓的大致位置才算「只有大致位置」", () => {
+  assert.equal(isApproximateLocationOnly({ status: "granted", android: { accuracy: "coarse" } }), true);
+  assert.equal(isApproximateLocationOnly({ status: "granted", android: { accuracy: "fine" } }), false);
+  // iOS 与旧安卓没有 android.accuracy，不能误判。
+  assert.equal(isApproximateLocationOnly({ status: "granted" }), false);
+  // 没授权由「需要定位」那条路处理，不归这里。
+  assert.equal(isApproximateLocationOnly({ status: "denied", android: { accuracy: "none" } }), false);
+  assert.equal(isApproximateLocationOnly(undefined), false);
+});
+
+test("必需定位在只有大致位置时报需要精确位置，不去取模糊坐标", () => {
+  const source = readFileSync(
+    join(dirname(fileURLToPath(import.meta.url)), "required-location.ts"),
+    "utf8",
+  );
+  const body = source.slice(
+    source.indexOf("export async function collectRequiredLocation"),
+    source.indexOf("export async function getAttendanceDeviceContext"),
+  );
+  const guard = body.indexOf("isApproximateLocationOnly(permission)");
+  const position = body.indexOf("Location.getCurrentPositionAsync");
+  assert.ok(guard > 0, "collectRequiredLocation 必须检查是否只有大致位置");
+  assert.ok(body.slice(guard, position).includes("throw new PreciseLocationRequiredError()"));
+  assert.ok(guard < position, "检查必须在取坐标之前");
+  // 新错误必须继承「需要定位」，没单独处理它的调用方才不会当成未知故障。
+  assert.match(source, /class PreciseLocationRequiredError extends RequiredLocationError/);
 });
