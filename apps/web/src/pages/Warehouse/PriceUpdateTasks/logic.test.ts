@@ -58,7 +58,7 @@ const t = (key: string, options?: Record<string, unknown>) => {
 }
 
 // ---------- 来源映射（契约第 1 节） ----------
-for (const code of ['WarehouseProducts', 'MobileWarehouse', 'BatchUpdate', 'WarehouseAutoSync', 'LocalSupplierInvoice', 'DomesticImport', 'StoreOrderImportPriceVariance', 'ProductSync']) {
+for (const code of ['WarehouseProducts', 'MobileWarehouse', 'BatchUpdate', 'WarehouseAutoSync', 'LocalSupplierInvoice', 'DomesticImport', 'StoreOrderImportPriceVariance', 'ProductSync', 'Planogram']) {
   assertEqual(resolveInitiatorSourceLabel(code, null, t), `sources.${code}`, `${code} 应映射到对应文案`)
 }
 assertEqual(resolveInitiatorSourceLabel('StoreSync', '1001', t), 'sources.StoreSyncWithStore{"store":"1001"}', 'StoreSync 应带来源分店代码')

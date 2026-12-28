@@ -1,0 +1,169 @@
+/* 选中商品的就地操作：右栏「零售价和等级」卡片、「改价 / 打折」弹窗。
+   单独一个样式文件，由这两个组件自己引入；卡片的外框、标题、每一行沿用 designer.css 里右栏卡片的现成样式。 */
+
+/* 标题右边的问号和标题文字对齐在一条线上 */
+.planogram-designer-product-actions h3 {
+  align-items: center;
+}
+
+/* 价格数字和「改价 / 打折」按钮之间留开一点（这个类原本用在紧挨着的两个数字框上，间距只有 4px） */
+.planogram-designer-product-actions .planogram-designer-field-pair {
+  gap: 8px;
+}
+
+.planogram-designer-undo.ant-btn {
+  margin-left: 8px;
+}
+
+.planogram-price-heading {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 8px;
+  max-width: calc(100% - 32px);
+}
+
+.planogram-price-heading .planogram-mono {
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.planogram-price-heading-name {
+  min-width: 0;
+  color: #667085;
+  font-size: 13px;
+  font-weight: 400;
+  overflow-wrap: anywhere;
+}
+
+/* 弹窗内容：整体不超过屏幕（做法同批量修改弹窗）。太高时上半部分自己滚动，保存前预告和「保存」留在屏幕里。
+   200 = 弹窗离顶 40 + 标题和按钮区约 116 + 底部留白约 44 */
+.planogram-price-layout {
+  display: flex;
+  flex-direction: column;
+  max-height: calc(100vh - 200px);
+}
+
+.planogram-price-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  padding-right: 4px;
+  overflow-y: auto;
+}
+
+.planogram-price-waiting {
+  min-height: 160px;
+}
+
+.planogram-price-now {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 12px;
+  padding: 12px;
+  border-radius: 8px;
+  background: #f7f8fa;
+}
+
+.planogram-price-now-figures {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  margin: 0;
+}
+
+.planogram-price-now-figures dt {
+  color: #667085;
+  font-size: 12px;
+}
+
+.planogram-price-now-figures dd {
+  margin: 2px 0 0;
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.planogram-price-now-row {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.planogram-price-now-label {
+  flex: none;
+  min-width: 64px;
+  color: #667085;
+  font-size: 12px;
+}
+
+.planogram-price-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  min-width: 0;
+}
+
+.planogram-price-chips .ant-tag {
+  margin: 0;
+  background: #fff;
+}
+
+.planogram-price-input.ant-input-number,
+.planogram-price-input.ant-input-number-affix-wrapper {
+  width: 180px;
+}
+
+.planogram-price-sync {
+  margin: 4px 0 12px;
+  padding: 10px 12px;
+  border: 1px solid #e7eaf0;
+  border-radius: 8px;
+}
+
+.planogram-price-notes {
+  margin: 8px 0 0;
+  padding-left: 18px;
+  color: rgba(0, 0, 0, 0.65);
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.planogram-price-notes li.is-warn {
+  color: #d46b08;
+}
+
+.planogram-price-discount {
+  display: grid;
+  grid-template-columns: 180px minmax(0, 1fr);
+  column-gap: 24px;
+  align-items: start;
+}
+
+.planogram-price-discounted {
+  display: inline-block;
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 32px;
+}
+
+.planogram-price-preview.ant-alert {
+  flex: none;
+  margin-top: 12px;
+}
+
+/* 预告下面另起一行的补充说明（原入口那句话不改，补充的另起一行） */
+.planogram-price-preview-note {
+  display: block;
+  margin-top: 2px;
+  font-weight: 500;
+}
+
+@media (max-width: 767px) {
+  .planogram-price-now-figures {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .planogram-price-discount {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

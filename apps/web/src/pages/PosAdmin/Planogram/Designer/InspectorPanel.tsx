@@ -15,6 +15,7 @@ import CroppedThumb from './CroppedThumb'
 import { deckItemAt } from './deckText'
 import { deckRowItems, findDeck, MAX_BAYS, MAX_GAP_MM, nextLocateGuid, productColor, sortChecklistItems, type DeckRef, type DesignerItem, type Slot } from './designerLogic'
 import { CollapseButton, type SidePanel } from './SidePanels'
+import ProductQuickActions from './ProductQuickActions'
 import { tagToneOf } from './tagDisplay'
 import type { DesignerLayout } from './useDesignerLayout'
 import { useDesignerStore } from './useDesignerStore'
@@ -392,6 +393,7 @@ export default function InspectorPanel(props: InspectorPanelProps) {
         </h3>
         {renderSelected()}
       </section>
+      <ProductQuickActions info={info} />
 
       <section className="planogram-designer-card-box" aria-label={t('planogram.designer.inspector.plan')}>
         <h3>{t('planogram.designer.inspector.plan')}</h3>

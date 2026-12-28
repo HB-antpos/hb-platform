@@ -50,6 +50,7 @@
     "localSupplierInvoice": "供应商发票",
     "domesticImport": "国内商品导入",
     "storeOrderImportPriceVariance": "订货价差",
+    "planogram": "商品陈列图",
     "dataSync": "总部数据同步",
     "container": "货柜",
     "domesticProduct": "国内采购商品",

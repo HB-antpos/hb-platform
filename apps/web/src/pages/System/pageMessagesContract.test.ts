@@ -353,6 +353,11 @@ const pages = [
       'src/pages/PosAdmin/Planogram/Designer/TagModeControl.tsx',
       'src/pages/PosAdmin/Planogram/Designer/useTagInsights.ts',
       'src/pages/PosAdmin/Planogram/Designer/FullscreenView.tsx',
+      // 选中商品的就地操作：右栏的「零售价和等级」卡片、「改价 / 打折」弹窗
+      'src/pages/PosAdmin/Planogram/Designer/ProductQuickActions.tsx',
+      'src/pages/PosAdmin/Planogram/Designer/ProductPriceDialog.tsx',
+      'src/pages/PosAdmin/Planogram/Designer/productActions.ts',
+      'src/pages/PosAdmin/Planogram/Designer/productPricingLogic.ts',
       // 批 3：发布 / 版本历史 / 预览 / PDF 导出（页面与逻辑里的 planogram.pdf.* 键按导出语言取词）/ JSON 导入导出
       'src/pages/PosAdmin/Planogram/Designer/PublishModal.tsx',
       'src/pages/PosAdmin/Planogram/Designer/VersionsDrawer.tsx',
