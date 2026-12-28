@@ -8,6 +8,7 @@ import {
   collectOptionalLoginLocationAttempt,
   type OptionalLoginLocationBridge,
 } from "./optional-login-location";
+import { isApproximateLocationOnly } from "./location-precision";
 
 const IOS_REVIEW_HARDWARE_ID = "ios-review-device";
 
@@ -17,6 +18,18 @@ export class RequiredLocationError extends Error {
   constructor(message = "Location permission is required") {
     super(message);
     this.name = "RequiredLocationError";
+  }
+}
+
+/**
+ * 系统只给了「大致位置」（安卓「使用确切位置」关闭）。
+ * 继承 RequiredLocationError：没单独处理它的调用方仍按「需要定位」兜住，行为与未授权一致。
+ */
+export class PreciseLocationRequiredError extends RequiredLocationError {
+  constructor(message = "Precise location is required") {
+    super(message);
+    this.name = "PreciseLocationRequiredError";
+    this.code = "LOCATION_PRECISE_REQUIRED";
   }
 }
 
@@ -63,6 +76,10 @@ export function isRequiredLocationError(error: unknown) {
   return error instanceof RequiredLocationError;
 }
 
+export function isPreciseLocationRequiredError(error: unknown) {
+  return error instanceof PreciseLocationRequiredError;
+}
+
 export async function collectRequiredLocation(): Promise<CapturedLocationPayload> {
   if (isIosReviewSessionActive()) {
     // 审核模式使用稳定的 Brisbane 演示坐标，不请求系统定位权限。
@@ -77,6 +94,11 @@ export async function collectRequiredLocation(): Promise<CapturedLocationPayload
   const permission = await Location.requestForegroundPermissionsAsync();
   if (permission.status !== "granted") {
     throw new RequiredLocationError();
+  }
+  // 关键逻辑：已有大致位置时，上面这次申请就是系统的「改为确切位置」弹框；
+  // 用户没改就不能继续——否则会把公里级的模糊坐标当成登录审计位置存下来。
+  if (isApproximateLocationOnly(permission)) {
+    throw new PreciseLocationRequiredError();
   }
 
   // 登录和打卡是审计动作，必须用当前精确坐标，不能复用旧缓存。

@@ -89,7 +89,7 @@ import { HoldTimeSlider } from "@/modules/floating-language/HoldTimeSlider";
 import { AddAccountView, useAccountSwitchActions, useAccountSwitchStore } from "@/modules/account-switch";
 import { signOutAll, signOutCurrent } from "@/modules/account-switch/account-switch-service";
 import { normalizeGuid } from "@/modules/account-switch/vault";
-import { isRequiredLocationError } from "@/modules/attendance/required-location";
+import { isPreciseLocationRequiredError, isRequiredLocationError } from "@/modules/attendance/required-location";
 import {
   buildAppUpdateInfoRows,
   formatAppPackageVersion,
@@ -1044,7 +1044,9 @@ export default function Settings() {
     } catch (error) {
       Alert.alert(
         t("dialogs.refreshFailedTitle"),
-        isRequiredLocationError(error)
+        isPreciseLocationRequiredError(error)
+          ? t("dialogs.preciseLocationRequiredMessage")
+          : isRequiredLocationError(error)
           ? t("dialogs.locationRequiredMessage")
           : getErrorMessage(error, "dialogs.refreshFailedMessage")
       );
