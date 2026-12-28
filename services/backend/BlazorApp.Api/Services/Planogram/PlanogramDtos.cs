@@ -533,6 +533,18 @@ public static class PlanogramItemTypes
 
     /// <summary>摆在层板或底板上的商品（一个面位一行）。</summary>
     public const int Deck = 2;
+
+    /// <summary>
+    /// 平放在层板或底板上的商品（一个面位一行，其余字段与 <see cref="Deck"/> 相同）：正面朝上、宽边朝前，
+    /// 正面图上看到的是它的侧边 —— 宽 = 包装宽，高 = 包装厚 × 叠的件数（厚没登记或太薄时按最小高度画）。
+    /// </summary>
+    public const int DeckFlat = 3;
+
+    /// <summary>是不是摆在层板 / 底板上的（立放或平放）。这两种都不用挂钩，孔位行列的含义也相同。</summary>
+    public static bool IsOnDeck(int itemType) => itemType is Deck or DeckFlat;
+
+    /// <summary>是不是认识的条目类型。</summary>
+    public static bool IsKnown(int itemType) => itemType is Hook or Deck or DeckFlat;
 }
 
 /// <summary>冲突代码（附录 B.1 + docs/plans/2026-12-28-planogram-deck-items.md 第 3 节，前后端一致）。</summary>
@@ -634,7 +646,8 @@ public sealed class PlanogramListItemDto
 /// 方案明细（挂钩商品一钩一行，层板商品一个面位一行）。同一个 DTO 既用于响应也用于 PUT 请求体：
 /// 请求里 <c>specChanged</c> 被忽略；<c>guid</c> 为空时由服务端生成；<c>face</c> 恒 0。
 /// <c>itemType</c>：1 挂钩商品（缺省）；2 层板商品 —— <c>hookModelGuid</c> 必须为空，
-/// <c>holeRow</c> = 所在层板的行（0 = 底板），<c>holeCol</c> = 在这一层上左起第几个，<c>perHookQty</c> = 这个面位摆几件。
+/// <c>holeRow</c> = 所在层板的行（0 = 底板），<c>holeCol</c> = 在这一层上左起第几个，<c>perHookQty</c> = 这个面位摆几件；
+/// 3 平放的层板商品 —— 字段含义同 2，<c>perHookQty</c> = 叠几件。
 /// </summary>
 public sealed class PlanogramItemDto
 {
@@ -849,7 +862,7 @@ public sealed class PlanogramExportPlanDto
 
 /// <summary>
 /// 导出文件里的明细：用型号编码而不是 guid，便于跨环境搬运。
-/// <c>itemType</c> 缺省 1（挂钩商品）；2 = 层板商品，没有 <c>hookModelCode</c>，<c>holeRow / holeCol</c> 的含义见 <see cref="PlanogramItemDto"/>。
+/// <c>itemType</c> 缺省 1（挂钩商品）；2 = 层板商品、3 = 平放的层板商品，都没有 <c>hookModelCode</c>，<c>holeRow / holeCol</c> 的含义见 <see cref="PlanogramItemDto"/>。
 /// </summary>
 public sealed class PlanogramExportItemDto
 {

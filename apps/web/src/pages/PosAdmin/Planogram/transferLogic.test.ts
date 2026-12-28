@@ -65,6 +65,15 @@ if (withDecks.ok) {
   assert.ok(withDecks.file.items.slice(0, -1).every((item) => !('itemType' in item)), '挂钩商品不写 itemType，和一期的文件一样')
 }
 if (ok.ok) assert.ok(!('decks' in ok.file), '没有层板的文件不带 decks 键')
+// 平放的层板商品（itemType 3）同样原样读出来；格式版本不升，还是 2
+const withFlat = parseImportFile(JSON.stringify({
+  ...valid,
+  formatVersion: 2,
+  decks: [{ bayIndex: 1, holeRow: 20, thicknessMm: 30 }],
+  items: [{ bayIndex: 1, itemType: 3, productCode: 'P9', hookModelCode: '', holeCol: 1, holeRow: 20, perHookQty: 12 }],
+}), 100)
+assert.ok(withFlat.ok && isSupportedFormatVersion(withFlat.file), '带平放商品的文件仍是版本 2')
+if (withFlat.ok) assert.deepEqual(withFlat.file.items[0], { bayIndex: 1, itemType: 3, productCode: 'P9', hookModelCode: '', holeCol: 1, holeRow: 20, perHookQty: 12 })
 const noVersion = parseImportFile(JSON.stringify({ ...valid, formatVersion: undefined }), 100)
 assert.ok(noVersion.ok && noVersion.file.formatVersion === 0 && !isSupportedFormatVersion(noVersion.file), '缺 formatVersion 按 0（不认识）处理，不悄悄当成 1')
 

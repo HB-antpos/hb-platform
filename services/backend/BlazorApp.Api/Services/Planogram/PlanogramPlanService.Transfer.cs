@@ -42,7 +42,7 @@ public sealed partial class PlanogramPlanService
         foreach (var item in items)
         {
             // 层板商品没有挂钩型号，导出时 hookModelCode 留空。
-            var onDeck = item.ItemType == PlanogramItemTypes.Deck;
+            var onDeck = PlanogramItemTypes.IsOnDeck(item.ItemType);
             hasDeckItems |= onDeck;
             var hookCode = string.Empty;
             if (!onDeck && !hookCodes.TryGetValue(item.HookModelGuid, out hookCode!))
@@ -55,7 +55,8 @@ public sealed partial class PlanogramPlanService
             exported.Add(new PlanogramExportItemDto
             {
                 BayIndex = item.BayIndex,
-                ItemType = onDeck ? PlanogramItemTypes.Deck : PlanogramItemTypes.Hook,
+                // 层板商品原样带出立放 (2) / 平放 (3)，导回来才不会把平放的变成立放。
+                ItemType = onDeck ? item.ItemType : PlanogramItemTypes.Hook,
                 ProductCode = item.ProductCode,
                 HookModelCode = hookCode,
                 HoleCol = item.HoleCol,
@@ -147,7 +148,7 @@ public sealed partial class PlanogramPlanService
 
         // 层板商品没有挂钩型号：它的 hookModelCode 不参与解析（写了也不在这里报找不到，交给保存校验报「必须留空」）。
         var hookCodesInFile = fileItems
-            .Where(item => item?.ItemType != PlanogramItemTypes.Deck)
+            .Where(item => item is null || !PlanogramItemTypes.IsOnDeck(item.ItemType))
             .Select(item => (item?.HookModelCode ?? string.Empty).Trim())
             .Where(code => code.Length > 0)
             .Distinct(StringComparer.OrdinalIgnoreCase)
@@ -197,7 +198,7 @@ public sealed partial class PlanogramPlanService
             {
                 item ??= new PlanogramExportItemDto();
                 var hookCode = (item.HookModelCode ?? string.Empty).Trim();
-                var onDeck = item.ItemType == PlanogramItemTypes.Deck;
+                var onDeck = PlanogramItemTypes.IsOnDeck(item.ItemType);
                 return new PlanogramItemDto
                 {
                     Guid = string.Empty,

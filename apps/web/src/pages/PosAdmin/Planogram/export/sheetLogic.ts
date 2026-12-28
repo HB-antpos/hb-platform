@@ -19,7 +19,7 @@ import type {
 import { sanitizeFileNamePart } from '../../../Warehouse/StoreOrders/printUtils'
 import type { PdfPageFormat } from '../../../Warehouse/StoreOrders/printUtils'
 import { formatSydneyIsoDate } from '../../../../utils/sydneyDate'
-import { BASE_DECK_ROW, isDeckItem, resolveDeckFacingQty, resolvePerHookQty, validateLayout, type LayoutConflict, type LayoutContext } from '../engine/geometry'
+import { BASE_DECK_ROW, isDeckItem, isFlatItem, resolveDeckFacingQty, resolvePerHookQty, validateLayout, type LayoutConflict, type LayoutContext } from '../engine/geometry'
 import { buildLayoutContext, conflictsByItem, sortChecklistItems, wrapLabel, type DesignerItem } from '../Designer/designerLogic'
 import { formatMoney, formatMoneyTotal, formatUpdatedAt } from '../planogramLogic'
 
@@ -251,6 +251,8 @@ export interface PdfRow {
   hasError: boolean
   /** 摆在哪里。层板 / 底板上的商品没有挂钩（hookName、hookCode 为空），perHook 是每面位件数。 */
   surface: PdfRowSurface
+  /** 平放在层板 / 底板上（一层一叠的片材、卡纸）：「挂钩」一栏写「层板·平放」，perHook 是这一叠的件数。 */
+  flat: boolean
 }
 
 export interface PdfRowGroup {
@@ -320,7 +322,8 @@ function modelItemFrom(item: PlanogramSnapshotDto['items'][number]): DesignerIte
     perHookQty: item.perHookQty,
     // 导出的是固化 / 已保存版本，「参数已变」标记对它没有意义
     specChanged: false,
-    ...(item.itemType === 2 ? { itemType: 2 as const } : {}),
+    // 层板商品原样带上摆法（2 立放、3 平放）：版面图和清单都要分得出来
+    ...(isDeckItem(item) ? { itemType: isFlatItem(item) ? (3 as const) : (2 as const) } : {}),
   }
 }
 
@@ -397,6 +400,7 @@ export function buildPdfModel(source: PdfSource): PdfModel {
       price: info?.retailPrice ?? 0,
       hasError: errorItemGuids.has(item.guid),
       surface,
+      flat: onDeck && isFlatItem(item),
     }
   })
 
@@ -758,9 +762,11 @@ export function positionCellText(row: Pick<PdfRow, 'col' | 'row' | 'surface'>): 
   return row.surface === 'hook' ? `${row.col} / ${row.row}` : String(row.col)
 }
 
-/** 层板 / 底板上的商品不用挂钩：「挂钩」一栏写摆在哪里（层板 / 底板）；双语时英文放副行。 */
-export function surfaceCellLines(text: PdfText, surface: Exclude<PdfRowSurface, 'hook'>): CellLines {
-  const lines = text.line(surface === 'base' ? 'planogram.pdf.checklist.onBase' : 'planogram.pdf.checklist.onDeck')
+/** 层板 / 底板上的商品不用挂钩：「挂钩」一栏写摆在哪里（层板 / 底板），平放的再写明「平放」；双语时英文放副行。 */
+export function surfaceCellLines(text: PdfText, surface: Exclude<PdfRowSurface, 'hook'>, flat = false): CellLines {
+  const lines = flat
+    ? text.line(surface === 'base' ? 'planogram.pdf.checklist.onBaseFlat' : 'planogram.pdf.checklist.onDeckFlat')
+    : text.line(surface === 'base' ? 'planogram.pdf.checklist.onBase' : 'planogram.pdf.checklist.onDeck')
   return { lines: lines.slice(0, 1), secondary: lines.slice(1) }
 }
 

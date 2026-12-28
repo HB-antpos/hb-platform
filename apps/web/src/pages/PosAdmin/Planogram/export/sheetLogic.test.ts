@@ -586,4 +586,27 @@ assert.deepEqual(orphan.rows.map((row) => [row.surface, row.row, row.hasError]),
 const unknown = buildPdfModel(sourceFromDetail(fixtureDetail({ items: [{ ...onDeck('unknown', 1, 20, 1, 'p5', 6), productCode: 'NOPE' }], decks: deckPlan })))
 assert.deepEqual(unknown.rows.map((row) => [row.code, row.perHook, row.total, row.hasError]), [['NOPE', 0, 0, true]], '没有参数：件数 0 并标红')
 
+// ---------- 平放（itemType 3）：清单照常列，「挂钩」一栏写明是平放；每钩一栏 = 这一叠的件数 ----------
+// 便利贴厚 30：平放叠 4 件高 120；订书机厚 40：平放 1 件高 40
+const flatItems: PlanogramItemDto[] = [
+  { ...onDeck('flat-a', 1, 20, 1, 'p5', 4), itemType: 3 },
+  onDeck('up-b', 1, 20, 2, 'p5', null),
+  { ...onDeck('flat-base', 1, 0, 1, 'p12', null), itemType: 3 },
+]
+const flatModel = buildPdfModel(sourceFromDetail(fixtureDetail({ items: flatItems, decks: deckPlan })))
+assert.equal(flatModel.errorCount, 0, '平放的样例没有冲突')
+assert.deepEqual(
+  flatModel.rows.map((row) => [row.itemGuid, row.surface, row.flat, row.perHook, row.total]),
+  [['flat-a', 'deck', true, 4, 4], ['up-b', 'deck', false, 1, 1], ['flat-base', 'base', true, 1, 1]],
+  '平放的行带 flat 标记；件数 = 这一叠的件数（不填按 1）',
+)
+assert.deepEqual(flatModel.items.map((item) => item.itemType ?? 1), [3, 2, 3], '模型里的条目保留平放标记（版面图按它画成一条）')
+assert.ok(deckModel.rows.every((row) => !row.flat) && model.rows.every((row) => !row.flat), '立放的层板商品和挂钩商品都不是平放')
+assert.equal(flatModel.deckItemCount, 3, '平放的也算层板面位')
+assert.deepEqual(surfaceCellLines(zhText, 'deck', true), { lines: ['层板·平放'], secondary: [] })
+assert.deepEqual(surfaceCellLines(zhText, 'base', true), { lines: ['底板·平放'], secondary: [] })
+assert.deepEqual(surfaceCellLines(enText, 'deck', true), { lines: ['Shelf board · flat'], secondary: [] })
+assert.deepEqual(surfaceCellLines(biText, 'base', true), { lines: ['底板·平放'], secondary: ['Base shelf · flat'] }, '双语：英文放副行')
+assert.deepEqual(surfaceCellLines(zhText, 'deck', false), surfaceCellLines(zhText, 'deck'), '不传就是立放')
+
 console.log('sheetLogic.test: ok')

@@ -7,6 +7,7 @@ import {
   clampZoom,
   conflictLocateList,
   createDesignerItem,
+  deckItemTypeOf,
   deckPlacementConflicts,
   deckRowItems,
   deckSurfaceBelow,
@@ -513,5 +514,71 @@ assertEqual(planBatchAdd(deckCtx, [], [{ productCode: 'BOX', hookModelGuid: null
 assertEqual(planBatchAdd(deckCtx, [], [{ productCode: 'NOPE', hookModelGuid: null, onDeck: true }, { productCode: 'HUGE', hookModelGuid: null, onDeck: true }, { productCode: 'PEN', hookModelGuid: null }]).map((outcome) => outcome.status).join(','), 'noRoom,noRoom,noHook', '没有参数 / 哪一层都放不下：noRoom；挂钩方式没有挂钩：noHook')
 const mixedBatch = planBatchAdd(deckCtx, [], [{ productCode: 'PEN', hookModelGuid: 'H' }, { productCode: 'PEN', hookModelGuid: null, onDeck: true }], { makeGuid })
 assertEqual(mixedBatch.map((outcome) => (outcome.status === 'ok' ? outcome.item.itemType ?? 1 : outcome.status)).join(','), '1,2', '同一批里挂钩和层板两种方式可以混着来')
+
+// =====================================================================
+// 平放：层板商品的另一种摆法（itemType = 3）。占位宽 = 包装宽，高 = max(30, 包装厚 × 叠的件数)
+// =====================================================================
+const flatOn = (guid: string, bayIndex: number, order: number, row: number, productCode = 'PEN', qty?: number): DesignerItem =>
+  createDesignerItem({ guid, productCode, hookModelGuid: 'H', itemType: 3, bayIndex, holeCol: order, holeRow: row, perHookQty: qty })
+
+// ---------- 数据形状 ----------
+const flatSample = flatOn('f', 1, 1, 20)
+assertEqual(`${flatSample.itemType}|${flatSample.hookModelGuid}|`, '3||', '平放的商品 itemType = 3，同样不带挂钩')
+assertEqual(`${deckItemTypeOf(flatSample)},${deckItemTypeOf(deckSample)},${deckItemTypeOf(item('h', 1, 3, 2))}`, '3,2,2', '摆法：平放 3、立放 2；挂着的商品放到层板上默认立着')
+
+// ---------- 打开、保存：平放的还是平放 ----------
+const flatDoc = docFromDetail({
+  ...deckDetail,
+  items: [
+    { guid: 'x', bayIndex: 1, face: 0, itemType: 3, productCode: 'PEN', hookModelGuid: '', holeCol: 1, holeRow: 20, perHookQty: 12, sortOrder: 0 },
+    { guid: 'y', bayIndex: 1, face: 0, itemType: 2, productCode: 'PEN', hookModelGuid: '', holeCol: 2, holeRow: 20, perHookQty: null, sortOrder: 1 },
+  ],
+} as unknown as PlanogramDetailDto)
+assertEqual(flatDoc.items.map((entry) => entry.itemType).join(','), '3,2', '打开方案：平放和立放各自保留')
+assertEqual(buildSaveInput(flatDoc, 'rv-3').items.map((entry) => `${entry.itemType}|${entry.hookModelGuid}|${entry.perHookQty}`).join(' '), '3||12 2||null', '保存：平放的存 3，叠的件数照传')
+
+// ---------- 换位 / 换层：摆法跟着商品走 ----------
+const flatRow = [flatOn('fa', 1, 1, 20), onDeck('ub', 1, 2, 20)]
+const flatMoved = placeOnDeck(flatRow, flatRow[0], { bayIndex: 2, holeRow: 0, index: 0 })
+assertEqual(`${flatMoved[0].itemType}@${flatMoved[0].bayIndex}:${flatMoved[0].holeRow}:${flatMoved[0].holeCol}`, '3@2:0:1', '平放的商品换到别的层仍是平放')
+assertEqual(placeOnDeck(flatRow, flatRow[1], { bayIndex: 2, holeRow: 0, index: 0 })[1].itemType, 2, '立放的换层后仍是立放')
+
+// ---------- 「＋」添加：平放的矮，立着放不下的矮层它放得下 ----------
+// 第 17 行再加一块层板（425～455）：第 20 行这一层净高 = 500 − 455 − 10 = 35。圆珠笔立着高 185；平放（厚 20）按 30 画
+const lowCtx: LayoutContext = { ...deckCtx, decks: [{ bayIndex: 1, holeRow: 17, thicknessMm: 30 }, deck20] }
+assertEqual(JSON.stringify(findDeckAppendTarget(lowCtx, [], 'PEN', deck20)), JSON.stringify({ bayIndex: 1, holeRow: 0, index: 0 }), '立放：这一层净高不够，接着往下一层找')
+assertEqual(JSON.stringify(findDeckAppendTarget(lowCtx, [], 'PEN', deck20, 3)), JSON.stringify({ bayIndex: 1, holeRow: 20, index: 0 }), '平放：矮层也放得下')
+
+// ---------- 放下去以后多出了哪些冲突：平放说的是「平放后的高」 ----------
+const flatTwo = flatOn('t2', 1, 1, 20, 'PEN', 2)
+const flatTooHigh = deckPlacementConflicts(lowCtx, [], placeOnDeck([], flatTwo, { ...deck20, index: 0 }), 't2')
+assertEqual(flatTooHigh.map((entry) => `${entry.code}:${entry.detail?.height}:${entry.detail?.room}:${entry.detail?.flat}`).join(','), 'DECK_HEADROOM:40:35:1', '平放叠 2 件高 40，这一层只有 35：净高不够，并标明是平放后的高')
+assertEqual(deckPlacementConflicts(lowCtx, [], placeOnDeck([], flatOn('t1', 1, 1, 20), { ...deck20, index: 0 }), 't1').length, 0, '平放 1 件放得下')
+
+// ---------- 拖到层板上的落点：占位是叠起来的那一条 ----------
+// 盒子 b1 在 10～410（中线 210）。平放的圆珠笔叠 2 件高 40：包装中心 = 指针 y − 20
+const flatTarget = { productCode: 'PEN', hookModelGuid: '', itemType: 3 as const, perHookQty: 2 }
+const dropFlat = buildDropHint(deckCtx, placedBox, { xMm: 15 + 300, yMm: 480 }, flatTarget)
+assert(dropFlat !== null && isDeckHint(dropFlat) && dropFlat.ok, '平放的落点也是层板落点')
+assertEqual(
+  `${dropFlat.itemType}|${dropFlat.holeRow}:${dropFlat.holeCol}|${dropFlat.geometry?.left}～${dropFlat.geometry?.right}|${dropFlat.geometry?.top}～${dropFlat.geometry?.bottom}`,
+  '3|20:2|420～510|460～500',
+  '落点带着平放的摆法；占位宽是包装宽 90，高是叠起来的 40',
+)
+// 同一个位置换成立放：不能复用平放那一次的结果
+const dropUpright = buildDropHint(deckCtx, placedBox, { xMm: 15 + 300, yMm: 480 }, deckTarget)
+assertEqual(`${dropUpright?.itemType}|${dropUpright?.geometry?.top}`, '2|315', '立放的落点：高 185')
+// 包装中心看的是占位的高：指针在层板下面 15 mm（y = 515）时，平放的那一条（高 30）中心在 500，还落在层板上；立放的（高 185）中心在 422.5，也在层板上
+assertEqual(buildDropHint(deckCtx, placedBox, { xMm: 15 + 300, yMm: 535 }, { ...flatTarget, perHookQty: null })?.holeRow, 0, '指针再往下（y = 535）：平放的中心 520 已经在层板下面，落到底板')
+assertEqual(buildDropHint(deckCtx, placedBox, { xMm: 15 + 300, yMm: 535 }, deckTarget)?.holeRow, 20, '同一个指针位置，立放的中心 442.5 还在层板上方')
+
+// ---------- 多选添加：层板平放 ----------
+const flatBatch = planBatchAdd(lowCtx, [], [{ productCode: 'PEN', hookModelGuid: null, onDeck: true, flat: true }, { productCode: 'PEN', hookModelGuid: null, onDeck: true }], { makeGuid, preferredDeck: deck20 })
+assertEqual(
+  flatBatch.map((outcome) => (outcome.status === 'ok' ? `${outcome.item.itemType}@${outcome.slot.bayIndex}:${outcome.slot.holeRow}:${outcome.slot.holeCol}` : outcome.status)).join(' '),
+  '3@1:20:1 2@1:0:1',
+  '平放的放进矮层；同一批里立放的这一层放不下，接着往底板上放',
+)
+assertEqual(errorCodes(lowCtx, flatBatch.flatMap((outcome) => (outcome.status === 'ok' ? [outcome.item] : []))), '', '加完没有冲突')
 
 console.log('designerLogic.test: ok')

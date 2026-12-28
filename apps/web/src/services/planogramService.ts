@@ -635,8 +635,8 @@ export function normalizePlanItem(raw: Partial<PlanogramItemDto> | null | undefi
     guid: text(r.guid),
     bayIndex: num(r.bayIndex, 1),
     face: 0,
-    // 1 挂钩商品（缺省，一期的数据都没有别的值）；2 层板商品
-    itemType: pick<PlanogramItemType>(r.itemType, [1, 2], 1),
+    // 1 挂钩商品（缺省，一期的数据都没有别的值）；2 层板商品；3 平放的层板商品
+    itemType: pick<PlanogramItemType>(r.itemType, [1, 2, 3], 1),
     productCode: text(r.productCode),
     hookModelGuid: text(r.hookModelGuid),
     holeCol: num(r.holeCol),

@@ -417,6 +417,23 @@ try {
   assert(Array.isArray(captured[0].body?.decks) && captured[0].body?.decks.length === 0, '层板清空后请求里是空数组，不是省略')
   assertEqual(captured[0].body?.items.length, 2, '层板上的商品跟着删掉了')
 
+  // ---------- 摆法：立放改平放算一次改动，能撤销；保存时带 itemType 3 ----------
+  captured.length = 0
+  responder = () => savedResponse(4, 'rv-4', { decks: [deck20], items: deckDetail().items })
+  const posing = createDesignerStore(deckDetail())
+  const poseOf = (guid: string) => posing.getState().doc.items.find((entry) => entry.guid === guid)?.itemType
+  posing.getState().patchItem('d3', { itemType: 3 })
+  assertEqual(`${poseOf('d3')}|${poseOf('d2')}|${selectDirty(posing.getState())}`, '3|2|true', '右栏把 d3 改成平放：只改这一件，算改动')
+  posing.getState().undo()
+  assertEqual(`${poseOf('d3')}|${selectDirty(posing.getState())}`, '2|false', '撤销：回到立放')
+  posing.getState().redo()
+  assertEqual((await posing.getState().save()).kind, 'ok', '带平放商品的方案保存成功')
+  assertEqual(
+    captured[0].body?.items.map((entry: any) => `${entry.guid}:${entry.itemType}:${entry.hookModelGuid}:${entry.perHookQty}`).join(' '),
+    'a:1:H:null b:1:H:null d1:2::null d2:2::null d3:3::4',
+    '平放的存 itemType 3、挂钩空串，叠的件数照传；别的商品不变',
+  )
+
   console.log('useDesignerStore.test: ok')
 } finally {
   globalThis.fetch = originalFetch

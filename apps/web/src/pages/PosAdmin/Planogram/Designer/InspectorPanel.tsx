@@ -5,7 +5,7 @@ import ProductListImage from '../../../../components/ProductListImage'
 import { PLANOGRAM_DECK_THICKNESS_MAX_MM, PLANOGRAM_DECK_THICKNESS_MIN_MM, type HookModelDto, type PlanogramDeckDto, type ProductSpecListItemDto } from '../../../../types/planogram'
 import type { DisplayImageState } from '../displayImage/displayImage'
 import type { DisplayImages } from '../displayImage/useDisplayImages'
-import { deckCeilingAbove, isDeckItem, resolveDeckFacingQty, resolveDeckSurfaces } from '../engine/geometry'
+import { deckCeilingAbove, deckFootprint, isDeckItem, isFlatItem, resolveDeckFacingQty, resolveDeckSurfaces } from '../engine/geometry'
 import { boardSize } from '../engine/holeGrid'
 import { resolveHookQty } from '../engine/hookQty'
 import { formatNumber, type ImageReviewFilter } from '../planogramLogic'
@@ -256,12 +256,35 @@ export default function InspectorPanel(props: InspectorPanelProps) {
       </ul>
     ) : null
     if (onDeck) {
+      // 平放：正面看到的是叠起来的那一条，件数是「这一叠摞几件」；立放：件数是「一个面位里前后摆几件」
+      const flat = isFlatItem(item)
+      const qtyLabel = flat ? t('planogram.designer.inspector.perStack') : t('planogram.designer.inspector.perFacing')
+      const qtyNote = !spec
+        ? t('planogram.designer.inspector.deckItemNoSpec')
+        : flat
+          ? t('planogram.designer.inspector.perStackNote', { count: resolveDeckFacingQty(item), height: formatNumber(deckFootprint(spec, item).heightMm) })
+          : t('planogram.designer.inspector.perFacingNote', { count: resolveDeckFacingQty(item) })
       return (
         <>
           {head}
           {changedAlert}
           <div className="planogram-designer-field">
-            <span className="planogram-designer-field-label">{t('planogram.designer.inspector.perFacing')}</span>
+            <span className="planogram-designer-field-label">{t('planogram.designer.inspector.deckPose')}</span>
+            <Select
+              size="small"
+              className="planogram-designer-field-control is-wide"
+              disabled={readOnly}
+              value={flat ? 3 : 2}
+              aria-label={t('planogram.designer.inspector.deckPose')}
+              options={[
+                { value: 2, label: t('planogram.designer.inspector.deckPoseUpright') },
+                { value: 3, label: t('planogram.designer.inspector.deckPoseFlat') },
+              ]}
+              onChange={(value) => patchItem(item.guid, { itemType: value === 3 ? 3 : 2 })}
+            />
+          </div>
+          <div className="planogram-designer-field">
+            <span className="planogram-designer-field-label">{qtyLabel}</span>
             <InputNumber
               size="small"
               className="planogram-designer-field-control"
@@ -271,13 +294,13 @@ export default function InspectorPanel(props: InspectorPanelProps) {
               disabled={readOnly}
               value={item.perHookQty}
               placeholder="1"
-              aria-label={t('planogram.designer.inspector.perFacing')}
+              aria-label={qtyLabel}
               onChange={(value) => patchItem(item.guid, { perHookQty: value === null ? null : Math.max(1, Math.round(value)) })}
             />
           </div>
           <div className="planogram-designer-hint">
             <div>{deckItemAt(t, item)}</div>
-            <div>{spec ? t('planogram.designer.inspector.perFacingNote', { count: resolveDeckFacingQty(item) }) : t('planogram.designer.inspector.deckItemNoSpec')}</div>
+            <div>{qtyNote}</div>
             <div>{t('planogram.designer.inspector.deckItemHint')}</div>
           </div>
           {conflictList}

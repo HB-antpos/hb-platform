@@ -52,6 +52,7 @@ public sealed record LayoutSpecInput(
 /// 一个条目。挂钩商品（<c>ItemType = 1</c>）一钩一行；
 /// 层板商品（<c>ItemType = 2</c>）一个面位一行：<c>HookModelGuid</c> 为空，<c>HoleRow</c> = 所在层板的行（0 = 底板），
 /// <c>HoleCol</c> = 在这一层上左起第几个（只用来排先后），<c>PerHookQty</c> = 这个面位摆几件（空 = 1）。
+/// 平放的层板商品（<c>ItemType = 3</c>）字段相同，只是正面图上占的高不是包装高，见 <see cref="PlanogramLayoutValidator.DeckFootprint"/>。
 /// </summary>
 public sealed record LayoutItemInput(
     string Guid,
@@ -142,6 +143,28 @@ public static class PlanogramLayoutValidator
     /// <summary>层板商品一个面位摆几件：条目上填了就用它，没填（或小于 1）按 1 件。</summary>
     public static int ResolveDeckFacingQty(LayoutItemInput item) => item.PerHookQty is >= 1 ? item.PerHookQty.Value : 1;
 
+    /// <summary>
+    /// 平放的商品在正面图上最少画多高（mm）。片材、卡纸这类商品单件只有一两毫米厚，厚度常常也没登记，
+    /// 按真实厚度画就是一条看不见的线，所以给一个下限。前端 engine/geometry.ts 的 FLAT_MIN_HEIGHT_MM 必须与它相同。
+    /// </summary>
+    public const int FlatMinHeightMm = 30;
+
+    /// <summary>
+    /// 层板商品在正面图上占的宽和高。立放：包装宽 × 包装高。
+    /// 平放（正面朝上、宽边朝前）：宽 = 包装宽，高 = 包装厚 × 叠的件数，不到 <see cref="FlatMinHeightMm"/> 按它算。
+    /// 排位、放不下、净高、重叠、占用率都用这一组宽高，立放和平放走同一套规则。
+    /// </summary>
+    public static (decimal WidthMm, decimal HeightMm) DeckFootprint(LayoutItemInput item, LayoutSpecInput spec)
+    {
+        if (item.ItemType != PlanogramItemTypes.DeckFlat)
+        {
+            return (spec.WidthMm, spec.HeightMm);
+        }
+
+        var stackHeight = (decimal)spec.DepthMm * ResolveDeckFacingQty(item);
+        return (spec.WidthMm, Math.Max(FlatMinHeightMm, stackHeight));
+    }
+
     public static PlanogramLayoutResult Validate(
         LayoutShelfInput shelf,
         IReadOnlyDictionary<string, LayoutHookInput> hooks,
@@ -175,7 +198,7 @@ public static class PlanogramLayoutValidator
         for (var i = 0; i < items.Count; i++)
         {
             var item = items[i];
-            var onDeck = item.ItemType == PlanogramItemTypes.Deck;
+            var onDeck = PlanogramItemTypes.IsOnDeck(item.ItemType);
             var hasSpec = specs.TryGetValue(item.ProductCode, out var spec);
             LayoutHookInput? hook = null;
             var hasHook = onDeck || hooks.TryGetValue(item.HookModelGuid, out hook);
@@ -312,7 +335,9 @@ public static class PlanogramLayoutValidator
             {
                 var room = Math.Max(0m, placed.SurfaceY - ceiling - gapY);
                 sink.Add(PlanogramConflictCodes.DeckHeadroom, PlanogramSeverity.Error, placed.Index, null,
-                    $"商品高 {placed.Spec.HeightMm} mm，这一层最多放得下 {Format(room)} mm 高");
+                    placed.Item.ItemType == PlanogramItemTypes.DeckFlat
+                        ? $"平放后高 {Format(placed.FootprintHeightMm)} mm，这一层最多放得下 {Format(room)} mm 高"
+                        : $"商品高 {placed.Spec.HeightMm} mm，这一层最多放得下 {Format(room)} mm 高");
             }
         }
 
@@ -396,7 +421,7 @@ public static class PlanogramLayoutValidator
             var qty = ResolveDeckFacingQty(placed.Item);
             unitCount += qty;
             retailValue += qty * placed.Spec.RetailPrice;
-            productArea += (decimal)placed.Spec.WidthMm * placed.Spec.HeightMm;
+            productArea += placed.FootprintWidthMm * placed.FootprintHeightMm;
         }
 
         var boardArea = boardW * boardH * bayCount;
@@ -548,7 +573,14 @@ public static class PlanogramLayoutValidator
         public DeckPlaced(int index, LayoutItemInput item, LayoutSpecInput spec)
             : base(index, item, spec)
         {
+            (FootprintWidthMm, FootprintHeightMm) = DeckFootprint(item, spec);
         }
+
+        /// <summary>正面图上占的宽（立放、平放都是包装宽）。</summary>
+        public decimal FootprintWidthMm { get; }
+
+        /// <summary>正面图上占的高（立放 = 包装高；平放 = 叠起来的厚度，有下限）。</summary>
+        public decimal FootprintHeightMm { get; }
 
         /// <summary>所在支撑面（层板上表面 / 底板）的 y。</summary>
         public decimal SurfaceY { get; private set; }
@@ -557,13 +589,13 @@ public static class PlanogramLayoutValidator
         {
             SurfaceY = surfaceY;
             Bottom = surfaceY;
-            Top = surfaceY - Spec.HeightMm;
+            Top = surfaceY - FootprintHeightMm;
         }
 
         public void PlaceAt(decimal left)
         {
             Left = left;
-            Right = left + Spec.WidthMm;
+            Right = left + FootprintWidthMm;
         }
     }
 

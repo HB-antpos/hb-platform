@@ -363,7 +363,7 @@ function ChecklistTable({
                     // 层板 / 底板上的商品不用挂钩，这一栏写摆在哪里
                     return (
                       <td key={key} className="is-lines is-hook">
-                        <CellText cell={row.surface === 'hook' ? hookCellLines(text.lang, row, columnWidths.hook) : surfaceCellLines(text, row.surface)} />
+                        <CellText cell={row.surface === 'hook' ? hookCellLines(text.lang, row, columnWidths.hook) : surfaceCellLines(text, row.surface, row.flat)} />
                       </td>
                     )
                   case 'perHook':

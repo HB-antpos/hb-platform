@@ -2,6 +2,7 @@ import type {
   ConflictDto,
   HookModelDto,
   PlanogramDeckDto,
+  PlanogramDeckItemType,
   PlanogramDetailDto,
   PlanogramItemInput,
   PlanogramItemType,
@@ -15,7 +16,9 @@ import {
   buildPlaced,
   checkPlacement,
   compareDeckOrder,
+  deckFootprint,
   isDeckItem,
+  isFlatItem,
   isHookPlaced,
   lookupRecord,
   pointToBoard,
@@ -94,8 +97,8 @@ export function docFromDetail(detail: PlanogramDetailDto): DesignerDoc {
       holeRow: item.holeRow,
       perHookQty: item.perHookQty,
       specChanged: item.specChanged === true,
-      // 挂钩商品不带这个字段（和一期的数据形状一样），层板商品才标 2
-      ...(item.itemType === 2 ? { itemType: 2 as const } : {}),
+      // 挂钩商品不带这个字段（和一期的数据形状一样），层板商品才标：立放 2、平放 3
+      ...(isDeckItem(item) ? { itemType: deckItemTypeOf(item) } : {}),
     }))
   return {
     name: detail.header.name,
@@ -116,7 +119,7 @@ export function buildSaveInput(doc: DesignerDoc, rowVersion: string): PlanogramS
     guid: item.guid,
     bayIndex: item.bayIndex,
     face: 0,
-    itemType: isDeckItem(item) ? 2 : 1,
+    itemType: isDeckItem(item) ? deckItemTypeOf(item) : 1,
     productCode: item.productCode,
     // 层板商品不用挂钩：后端要求这里是空串
     hookModelGuid: isDeckItem(item) ? '' : item.hookModelGuid,
@@ -208,10 +211,10 @@ export function createDesignerItem(params: {
   holeRow: number
   perHookQty?: number | null
   guid?: string
-  /** 2 = 摆在层板 / 底板上；缺省是挂钩商品。 */
+  /** 2 = 摆在层板 / 底板上（立放）；3 = 平放在层板 / 底板上；缺省是挂钩商品。 */
   itemType?: PlanogramItemType
 }): DesignerItem {
-  const onDeck = params.itemType === 2
+  const onDeck = isDeckItem(params)
   return {
     guid: params.guid ?? newItemGuid(),
     bayIndex: params.bayIndex,
@@ -221,8 +224,13 @@ export function createDesignerItem(params: {
     holeRow: params.holeRow,
     perHookQty: params.perHookQty ?? null,
     specChanged: false,
-    ...(onDeck ? { itemType: 2 as const } : {}),
+    ...(onDeck ? { itemType: deckItemTypeOf(params) } : {}),
   }
+}
+
+/** 层板商品的摆法：平放 (3) 还是立放 (2)。挂钩商品放到层板上时默认立着，所以也返回立放。 */
+export function deckItemTypeOf(item: Pick<LayoutItem, 'itemType'>): PlanogramDeckItemType {
+  return isFlatItem(item) ? 3 : 2
 }
 
 export function patchItem(items: readonly DesignerItem[], guid: string, patch: Partial<Omit<DesignerItem, 'guid'>>): readonly DesignerItem[] {
@@ -451,13 +459,13 @@ export interface DropHint {
   productCode: string
   /** 层板商品是空串。 */
   hookModelGuid: string
-  /** 2 = 落在层板 / 底板上；缺省是挂钩商品。 */
+  /** 2 / 3 = 落在层板 / 底板上（立放 / 平放）；缺省是挂钩商品。 */
   itemType?: PlanogramItemType
 }
 
 /** 落点是不是在层板 / 底板上。 */
 export function isDeckHint(hint: Pick<DropHint, 'itemType'>): boolean {
-  return hint.itemType === 2
+  return isDeckItem(hint)
 }
 
 /** 拖拽候选条目的占位 guid（不会真的进 items）。 */
@@ -476,7 +484,7 @@ export function buildDropHint(
   ignoreGuid?: string,
 ): DropHint | null {
   // 层板商品不吸附孔位：落到指针下面最近的支撑面，按指针的左右位置插进这一层
-  if (target.itemType === 2) return buildDeckDropHint(ctx, placed, point, target, ignoreGuid)
+  if (isDeckItem(target)) return buildDeckDropHint(ctx, placed, point, target, ignoreGuid)
   const hook = ctx.hooks[target.hookModelGuid]
   const spec = ctx.specs[target.productCode]
   if (!hook || !spec) return null
@@ -562,6 +570,8 @@ export interface BatchAddEntry {
   hookModelGuid: string | null
   /** 摆到层板 / 底板上（不用挂钩）。 */
   onDeck?: boolean
+  /** 平放（只在 onDeck 时有意义）。 */
+  flat?: boolean
 }
 
 export type BatchAddOutcome =
@@ -586,10 +596,11 @@ export function planBatchAdd(
   return entries.map<BatchAddOutcome>((entry, index) => {
     if (entry.onDeck) {
       if (current.length >= limit) return { status: 'tooMany' }
-      const target = findDeckAppendTarget(ctx, current, entry.productCode, preferred)
+      const itemType: PlanogramDeckItemType = entry.flat ? 3 : 2
+      const target = findDeckAppendTarget(ctx, current, entry.productCode, preferred, itemType)
       if (!target) return { status: 'noRoom' }
       const slot: Slot = { bayIndex: target.bayIndex, holeCol: target.index + 1, holeRow: target.holeRow }
-      const item = createDesignerItem({ productCode: entry.productCode, hookModelGuid: '', itemType: 2, ...slot, guid: options.makeGuid?.(index) })
+      const item = createDesignerItem({ productCode: entry.productCode, hookModelGuid: '', itemType, ...slot, guid: options.makeGuid?.(index) })
       current.push(item)
       preferred = { bayIndex: target.bayIndex, holeRow: target.holeRow }
       return { status: 'ok', slot, item }
@@ -848,13 +859,14 @@ export interface DeckTarget extends DeckRef {
 /**
  * 把一件商品放到某个支撑面的第 index 个位置：已经在方案里的先从原位置拿掉（原来那一层自动收拢），
  * 目标那一层它后面的商品依次后移；新商品追加到明细末尾。返回新的明细数组。
+ * 平放的商品挪过去仍是平放，其余（立放的、原来挂着的）都是立放。
  */
 export function placeOnDeck<T extends LayoutItem>(items: readonly T[], item: T, target: DeckTarget): readonly T[] {
   const row = deckRowItems(items, target, item.guid)
   const index = Math.min(row.length, Math.max(0, Math.round(target.index)))
   const order = new Map<string, number>()
   row.forEach((entry, position) => order.set(entry.guid, position < index ? position + 1 : position + 2))
-  const placed = { ...item, itemType: 2, hookModelGuid: '', bayIndex: target.bayIndex, holeRow: target.holeRow, holeCol: index + 1 } as T
+  const placed = { ...item, itemType: deckItemTypeOf(item), hookModelGuid: '', bayIndex: target.bayIndex, holeRow: target.holeRow, holeCol: index + 1 } as T
   let found = false
   const next = items.map((current) => {
     if (current.guid === item.guid) {
@@ -885,8 +897,15 @@ export function deckSurfacesOfBay(ctx: LayoutContext, bayIndex: number): DeckRef
 /**
  * 「＋」/ 多选添加：给一个商品找能追加到末尾的支撑面。从 preferred（选中的那一层）开始，
  * 放不下就按「节 → 自上而下、底板最后」接着找；都放不下返回 null。
+ * itemType：立放 (2) 还是平放 (3) —— 平放的矮，立着放不下的矮层它放得下。
  */
-export function findDeckAppendTarget(ctx: LayoutContext, items: readonly LayoutItem[], productCode: string, preferred?: DeckRef | null): DeckTarget | null {
+export function findDeckAppendTarget(
+  ctx: LayoutContext,
+  items: readonly LayoutItem[],
+  productCode: string,
+  preferred?: DeckRef | null,
+  itemType: PlanogramDeckItemType = 2,
+): DeckTarget | null {
   if (!lookupRecord(ctx.specs, productCode)) return null
   const all: DeckRef[] = []
   for (let bay = 1; bay <= ctx.bayCount; bay += 1) all.push(...deckSurfacesOfBay(ctx, bay))
@@ -903,7 +922,7 @@ export function findDeckAppendTarget(ctx: LayoutContext, items: readonly LayoutI
       holeCol: row.length + 1,
       holeRow: surface.holeRow,
       perHookQty: null,
-      itemType: 2,
+      itemType,
     }
     // 追加到末尾不会挤动别的商品，只看它自己放不放得下
     if (checkPlacement(ctx, placed, candidate).ok) return { ...surface, index: row.length }
@@ -942,18 +961,21 @@ function buildDeckDropHint(
   ctx: LayoutContext,
   placed: readonly PlacedItem[],
   point: { xMm: number; yMm: number },
-  target: { productCode: string; perHookQty?: number | null },
+  target: { productCode: string; perHookQty?: number | null; itemType?: PlanogramItemType },
   ignoreGuid?: string,
 ): DropHint | null {
   const spec = lookupRecord(ctx.specs, target.productCode)
   if (!spec) return null
   const board = pointToBoard(ctx.shelf, ctx.bayCount, point.xMm, point.yMm)
-  const surface = deckSurfaceBelow(ctx, board.bayIndex, board.y - spec.heightMm / 2)
+  // 立放还是平放跟着这件商品自己走（拖已有的看它原来的摆法，从商品库拖进来看左栏选的方式）
+  const itemType = deckItemTypeOf(target)
+  const footprint = deckFootprint(spec, { itemType, perHookQty: target.perHookQty })
+  const surface = deckSurfaceBelow(ctx, board.bayIndex, board.y - footprint.heightMm / 2)
   const ref: DeckRef = { bayIndex: board.bayIndex, holeRow: surface.holeRow }
   // 和现在画面上的位置比（被拖的那件不算）：拖过邻居的中线才换位，和列表拖动排序一样
   const index = placed.filter((entry) => entry.geometry !== null && entry.item.guid !== ignoreGuid && onDeckRef(entry.item, ref) && entry.geometry.centerX < board.x).length
   const guid = ignoreGuid ?? DROP_CANDIDATE_GUID
-  const key = [guid, target.productCode, ref.bayIndex, ref.holeRow, index, ctx.bayCount, ctx.gaps.gapXMm, ctx.gaps.gapYMm].join('|')
+  const key = [guid, target.productCode, itemType, target.perHookQty ?? '', ref.bayIndex, ref.holeRow, index, ctx.bayCount, ctx.gaps.gapXMm, ctx.gaps.gapYMm].join('|')
   if (lastDeckHint && lastDeckHint.key === key && lastDeckHint.placed === placed && lastDeckHint.shelf === ctx.shelf && lastDeckHint.decks === ctx.decks && lastDeckHint.spec === spec) {
     return lastDeckHint.hint
   }
@@ -966,7 +988,7 @@ function buildDeckDropHint(
     holeRow: ref.holeRow,
     holeCol: index + 1,
     hookModelGuid: '',
-    itemType: 2,
+    itemType,
   }
   const next = placeOnDeck(items, candidate, { ...ref, index })
   const conflicts = deckPlacementConflicts(ctx, items, next, guid)
@@ -980,7 +1002,7 @@ function buildDeckDropHint(
     geometry,
     productCode: target.productCode,
     hookModelGuid: '',
-    itemType: 2,
+    itemType,
   }
   lastDeckHint = { key, placed, shelf: ctx.shelf, decks: ctx.decks, spec, hint }
   return hint

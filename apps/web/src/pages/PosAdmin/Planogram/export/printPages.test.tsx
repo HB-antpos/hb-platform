@@ -300,4 +300,19 @@ assert(
   '说明栏加高的那部分由版面图让出（比例略小），不会压到页脚',
 )
 
+// ---- 平放的商品：清单里写明「平放」 ----
+const flatStanding: PlanogramItemDto[] = [
+  { ...onDeck('flat-a', 1, 20, 1, 'p5', 4), itemType: 3 },
+  onDeck('up-b', 1, 20, 2, 'p5', null),
+  { ...onDeck('flat-base', 1, 0, 1, 'p12', null), itemType: 3 },
+]
+const flatPages = pagesOf(render({}, { model: buildPdfModel(sourceFromDetail(fixtureDetail({ items: flatStanding, decks: deckPlan }))) }).html)
+assert(flatPages.length === 2, '版面图 1 页 + 清单 1 页')
+const flatList = flatPages[1]
+assert(count(flatList, `${HOOK_CELL}<div>层板·平放</div></td>`) === 1 && count(flatList, `${HOOK_CELL}<div>底板·平放</div></td>`) === 1, '平放的在挂钩一栏写「层板·平放」「底板·平放」')
+assert(count(flatList, `${HOOK_CELL}<div>层板</div></td>`) === 1, '同一层立着摆的仍写「层板」')
+assert(flatList.includes(`${HOOK_CELL}<div>层板·平放</div></td><td class="is-c">4</td><td class="is-c"><b>4</b></td>`), '每钩一栏 = 这一叠的件数（4 件）')
+assert(count(flatPages[0], 'r="6.5" fill="#1f1f1f"') === 3, '版面图上三件都有序号气泡')
+assert(!mixedList.includes('平放'), '没有平放商品的方案：清单里不出现「平放」')
+
 console.log('printPages.test: ok')
