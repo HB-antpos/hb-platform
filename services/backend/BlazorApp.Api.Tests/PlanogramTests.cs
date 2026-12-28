@@ -45,7 +45,7 @@ public sealed class PlanogramTests : IDisposable
         _db.CodeFirst.InitTables(
             typeof(PlanogramShelfModel), typeof(PlanogramHookModel), typeof(ProductDisplaySpec),
             typeof(PlanogramHeader), typeof(PlanogramItem), typeof(PlanogramVersion),
-            typeof(Product), typeof(ProductCategory), typeof(ProductGrade));
+            typeof(Product), typeof(ProductCategory), typeof(ProductGrade), typeof(WarehouseProduct));
         _models = new PlanogramModelService(_db, new FixedTime(Now));
         _specs = new ProductDisplaySpecService(_db, new FixedTime(Now));
         _plans = new PlanogramPlanService(_db, new FixedTime(Now));
@@ -1135,7 +1135,7 @@ public sealed class PlanogramTests : IDisposable
         Assert.Equal(
             Sorted(
                 "productCode", "itemNumber", "barcode", "productName", "englishName", "productImage", "retailPrice",
-                "categoryName", "grade", "warehouseCategoryPath", "hasSpec", "referencedPlanCount", "spec", "imageRevision", "updatedAt", "updatedBy"),
+                "categoryName", "grade", "warehouseCategoryPath", "hasSpec", "referencedPlanCount", "supplyStatus", "spec", "imageRevision", "updatedAt", "updatedBy"),
             JsonKeys(item));
     }
 

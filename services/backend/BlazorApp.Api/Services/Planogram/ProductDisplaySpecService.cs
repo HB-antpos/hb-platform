@@ -126,7 +126,7 @@ public sealed partial class ProductDisplaySpecService : IProductDisplaySpecServi
 
     /// <summary>
     /// 把过滤条件翻译成 Product 单表查询（列表与批量修改「按当前筛选」共用）。
-    /// 条件不合法（状态、等级取值，分类 GUID 超过上限）时把错误收进 <paramref name="errors"/> 并返回 null。
+    /// 条件不合法（状态、等级、供货状态取值，分类 GUID 超过上限）时把错误收进 <paramref name="errors"/> 并返回 null。
     /// </summary>
     private async Task<ISugarQueryable<Product>?> BuildFilteredQueryAsync(ProductSpecFilterDto filter, PlanogramFieldErrors errors)
     {
@@ -144,6 +144,7 @@ public sealed partial class ProductDisplaySpecService : IProductDisplaySpecServi
         var warehouseGuids = NormalizeCategoryGuids(filter.WarehouseCategoryGuids, "warehouseCategoryGuids", "仓库分类", errors);
         var supplierCategoryGuids = NormalizeCategoryGuids(filter.SupplierCategoryGuids, "supplierCategoryGuids", "供应商分类", errors);
         var (gradeLetters, includeNoGrade) = NormalizeGrades(filter.Grades, errors);
+        var supplyStatuses = NormalizeSupplyStatuses(filter.SupplyStatuses, errors);
         if (filter.ImageStatus is < ProductImageStatus.Pending or > ProductImageStatus.NeedsReplacement)
         {
             errors.Add("imageStatus", "图片状态只能是 0（待校对）、1（已确认）或 2（需换图）");
@@ -250,7 +251,8 @@ public sealed partial class ProductDisplaySpecService : IProductDisplaySpecServi
                     .NotAny());
         }
 
-        return query;
+        // 供货状态（上架 / 下架 / 断货）：规则和价签底色在同一处定义。
+        return PlanogramProductInsightService.WhereSupplyStatusIn(query, supplyStatuses);
     }
 
     /// <summary>分类 GUID 归一化：去空白、去空值、去重（不分大小写）；超过上限报校验错误。</summary>
@@ -309,6 +311,31 @@ public sealed partial class ProductDisplaySpecService : IProductDisplaySpecServi
         }
 
         return (letters, includeNone);
+    }
+
+    /// <summary>供货状态过滤值归一化：不分大小写，空白值忽略；出现其他取值报校验错误（字段 supplyStatuses）。</summary>
+    private static HashSet<string> NormalizeSupplyStatuses(IEnumerable<string>? raw, PlanogramFieldErrors errors)
+    {
+        var statuses = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var value in raw ?? Enumerable.Empty<string>())
+        {
+            if (string.IsNullOrWhiteSpace(value))
+            {
+                continue;
+            }
+
+            var known = PlanogramSupplyStatus.All.FirstOrDefault(
+                status => string.Equals(status, value.Trim(), StringComparison.OrdinalIgnoreCase));
+            if (known is null)
+            {
+                errors.Add("supplyStatuses", "供货状态只能是 normal（上架）、delisted（下架）或 outOfStock（断货）");
+                return statuses;
+            }
+
+            statuses.Add(known);
+        }
+
+        return statuses;
     }
 
     public async Task<ApiResponse<ProductSpecListItemDto>> GetAsync(string productCode, CancellationToken cancellationToken)
@@ -612,6 +639,9 @@ public sealed partial class ProductDisplaySpecService : IProductDisplaySpecServi
             .ToList();
         var warehousePaths = await ProductSupplierCategoryProjection.LoadWarehousePathsAsync(_db, warehouseGuids);
 
+        // 供货状态：和价签底色共用同一份取数，列表里标的「下架 / 断货」与画布上的颜色才不会对不上。
+        var supplyStatuses = await PlanogramProductInsightService.LoadSupplyStatusesAsync(_db, codes, CancellationToken.None);
+
         return products.Select(product =>
         {
             var code = product.ProductCode!;
@@ -635,6 +665,7 @@ public sealed partial class ProductDisplaySpecService : IProductDisplaySpecServi
                     : null,
                 HasSpec = spec is not null,
                 ReferencedPlanCount = referenceCounts.GetValueOrDefault(code),
+                SupplyStatus = supplyStatuses.GetValueOrDefault(code, PlanogramSupplyStatus.Normal),
                 Spec = spec is null ? null : ToDto(spec),
                 ImageRevision = spec is null ? null : ToImageRevision(spec),
                 UpdatedAt = spec?.UpdatedAt,

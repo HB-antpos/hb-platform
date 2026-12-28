@@ -24,7 +24,7 @@ interface ImageReviewProps {
   scope: ProductSpecScopeFilter
   review: ImageReviewQuery
   onReviewChange: (review: ImageReviewQuery) => void
-  /** 搜索框和分类 / 等级筛选与列表视图共用，由外面传入。 */
+  /** 搜索框和分类 / 等级 / 上下架筛选与列表视图共用，由外面传入。 */
   searchInput: ReactNode
   scopeControls: ReactNode
 }

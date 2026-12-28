@@ -17,7 +17,6 @@ import type {
   PlanogramListItemDto,
   PlanogramListQuery,
   PlanogramPaged,
-  PlanogramProductGrade,
   PlanogramProductInsightItemDto,
   PlanogramProductInsightsDto,
   PlanogramProductInsightsRequest,
@@ -50,7 +49,7 @@ import type {
   ShelfModelDto,
   ShelfModelInput,
 } from '../types/planogram'
-import { PLANOGRAM_GRADE_VALUES } from '../types/planogram'
+import { PLANOGRAM_GRADE_VALUES, PLANOGRAM_SUPPLY_STATUS_VALUES } from '../types/planogram'
 import { reportExternalFetchError } from '../utils/centerLogClient'
 import request, { unwrapApiData, unwrapPagedResult } from '../utils/request'
 
@@ -227,6 +226,8 @@ export function normalizeProductSpecItem(raw: Partial<ProductSpecListItemDto> | 
     categoryName: nullableText(r.categoryName),
     grade: normalizeGradeLetter(r.grade),
     warehouseCategoryPath: nullableText(r.warehouseCategoryPath),
+    // 接口没给就是「不知道」（列表显示「—」），不能说成上架
+    supplyStatus: nullableText(r.supplyStatus) === null ? null : normalizeSupplyStatus(r.supplyStatus),
     // hasSpec 缺失时以 spec 是否存在为准，避免已设参数的行被显示成「补充参数」。
     hasSpec: typeof r.hasSpec === 'boolean' ? r.hasSpec : spec !== null,
     referencedPlanCount: num(r.referencedPlanCount),
@@ -334,11 +335,10 @@ function cleanStringList(values: readonly string[] | undefined): string[] | unde
   return result.length > 0 ? result : undefined
 }
 
-/** 等级列表：只认 A / B / C / D / none，去重；其余丢掉。 */
-function cleanGradeList(values: readonly PlanogramProductGrade[] | undefined): PlanogramProductGrade[] | undefined {
+/** 固定取值的列表（等级、供货状态）：只认 known 里的，去重；其余丢掉。 */
+function cleanKnownList<T extends string>(values: readonly T[] | undefined, known: readonly T[]): T[] | undefined {
   if (!values) return undefined
-  const known = new Set<string>(PLANOGRAM_GRADE_VALUES)
-  const result = [...new Set(values)].filter((value) => known.has(value))
+  const result = [...new Set(values)].filter((value) => known.includes(value))
   return result.length > 0 ? result : undefined
 }
 
@@ -352,7 +352,8 @@ export function productSpecScopeParams(filter: ProductSpecScopeFilter) {
     localSupplierCode: filter.localSupplierCode?.trim() || undefined,
     supplierCategoryGuids: cleanStringList(filter.supplierCategoryGuids),
     supplierCategoryUnassignedOnly: filter.supplierCategoryUnassignedOnly ? true : undefined,
-    grades: cleanGradeList(filter.grades),
+    grades: cleanKnownList(filter.grades, PLANOGRAM_GRADE_VALUES),
+    supplyStatuses: cleanKnownList(filter.supplyStatuses, PLANOGRAM_SUPPLY_STATUS_VALUES),
   }
 }
 
