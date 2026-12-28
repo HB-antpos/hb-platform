@@ -1,4 +1,5 @@
 import { renderToStaticMarkup } from 'react-dom/server'
+import type { PlanogramItemDto } from '../../../../types/planogram'
 import type { ItemPicture } from '../displayImage/displayImage'
 import enMessages from '../planogramMessages.en.json'
 import zhMessages from '../planogramMessages.zh.json'
@@ -204,5 +205,98 @@ assert(count(first.html, 'class="planogram-pdf-page"') === 1 && first.plan.pageC
 const emptyModel = buildPdfModel(sourceFromDetail(fixtureDetail({ items: [] })))
 const empty = render({}, { model: emptyModel })
 assert(empty.plan.pageCount === 2 && empty.html.includes('这个方案还没有商品'), '空方案：版面图 + 一页空清单')
+
+// ---------- 层板 / 底板上的商品 ----------
+// 节 1：第 3 行挂着两把剪刀；第 20 行一块 30 mm 层板，上面摆两本便利贴；底板上一台订书机。节 2：底板上一把尺子。
+const deckPlan = [{ bayIndex: 1, holeRow: 20, thicknessMm: 30 }]
+const onDeck = (guid: string, bayIndex: number, row: number, order: number, pid: string, perHookQty: number | null): PlanogramItemDto => ({
+  guid, bayIndex, face: 0, itemType: 2, productCode: FIXTURE_PRODUCTS[pid].code, hookModelGuid: '', holeCol: order, holeRow: row, perHookQty, sortOrder: 0,
+})
+const standing = [onDeck('deck-a', 1, 20, 1, 'p5', 3), onDeck('deck-b', 1, 20, 2, 'p5', null), onDeck('base-1', 1, 0, 1, 'p12', 2), onDeck('base-2', 2, 0, 1, 'p9', null)]
+const mixedModel = buildPdfModel(sourceFromDetail(fixtureDetail({ items: [...fixtureItems(2), ...standing], decks: deckPlan })))
+const deckOnlyModel = buildPdfModel(sourceFromDetail(fixtureDetail({ items: standing, decks: deckPlan })))
+const DECK_RECT = 'fill="#e0e0e0" stroke="#595959" stroke-width="0.9"'
+const HOOK_CELL = '<td class="is-lines is-hook">'
+
+// 只有挂钩商品的方案：输出里没有任何层板相关的内容（上面的断言已经逐项核对过原有文字）
+assert(!html.includes('层板') && !html.includes(DECK_RECT), '只有挂钩商品：没有层板图形 / 图例 / 说明')
+assert(!en.join('').includes('helf board') && !bi.join('').includes('层板'), '英文 / 双语同样没有')
+
+// ---- 两种都有（中文） ----
+const mixed = pagesOf(render({}, { model: mixedModel }).html)
+assert(mixed.length === 2, '版面图 1 页 + 清单 1 页')
+const mixedBoard = mixed[0]
+assert(count(mixedBoard, DECK_RECT) === 1, '版面图上画出第 1 节那块层板（打印线条）')
+assert(count(mixedBoard, 'r="6.5" fill="#1f1f1f"') === 6, '6 个序号气泡：挂着的和摆着的都有')
+assert(mixedBoard.includes('▭ 价签架') && mixedBoard.includes('▬ 层板（商品摆在上面）') && mixedBoard.includes('方格内：名称 / 货号末 4 位 × 每钩挂数'), '图例：价签架和层板都写')
+assert(mixedBoard.indexOf('▭ 价签架') < mixedBoard.indexOf('▬ 层板') && mixedBoard.indexOf('▬ 层板') < mixedBoard.indexOf('方格内'), '「层板」排在价签架之后、方格说明之前')
+assert(mixedBoard.includes('商品 12 种 · 挂钩 2 个 · 层板面位 4 个') && mixedBoard.includes('陈列 433 件 · 零售总值'), '合计：挂钩数和面位数分开写，件数不再叫「挂货」')
+assert(mixedBoard.includes('挂钩 双钩带价签 200') && mixedBoard.includes('1. 先按清单核对挂钩型号与孔位'), '页眉和要点照常写挂钩')
+const mixedList = mixed[1]
+for (const title of ['节 1 · 第 3 行挂孔', '节 1 · 第 20 行层板', '节 1 · 底板', '节 2 · 底板']) assert(mixedList.includes(`>${title}</td>`), `分组标题 ${title}`)
+assert(mixedList.indexOf('节 1 · 第 3 行挂孔') < mixedList.indexOf('节 1 · 第 20 行层板') && mixedList.indexOf('节 1 · 第 20 行层板') < mixedList.indexOf('节 1 · 底板'), '自上而下：挂孔 → 层板 → 底板')
+assert(mixedList.includes('>2 / 3<') && mixedList.includes('>7 / 3<'), '挂钩商品仍写「列 / 行」')
+assert(!mixedList.includes('/ 20<') && !mixedList.includes('/ 0<'), '层板 / 底板上的商品不写「列 / 行」')
+// 一行的开头：序号徽标 → 节 → 位置
+const rowStart = (no: number, bay: number, pos: string) => `<span class="pdfp-badge">${no}</span></td><td class="is-c">${bay}</td><td class="is-c">${pos}</td>`
+assert(mixedList.includes(rowStart(3, 1, '1')) && mixedList.includes(rowStart(4, 1, '2')), '层板上的两件：左起第 1、第 2 个')
+assert(mixedList.includes(rowStart(5, 1, '1')) && mixedList.includes(rowStart(6, 2, '1')), '两节底板上各一件')
+assert(count(mixedList, `${HOOK_CELL}<div>层板</div></td>`) === 2 && count(mixedList, `${HOOK_CELL}<div>底板</div></td>`) === 2, '挂钩一栏写摆在哪里')
+assert(count(mixedList, `${HOOK_CELL}<div>双钩带价签 200</div></td>`) === 2, '挂钩商品照常写挂钩名称')
+assert(mixedList.includes(`${HOOK_CELL}<div>层板</div></td><td class="is-c">3</td><td class="is-c"><b>3</b></td>`), '每钩一栏 = 每面位件数（3 件）')
+assert(mixedList.includes('<b>2</b>挂钩') && mixedList.includes('<b>4</b>层板面位') && mixedList.includes('节 1：2 钩'), '合计行：挂钩 2、层板面位 4，每节挂钩数只数挂钩')
+assert(mixedList.includes('孔位：列 / 行（双钩取左脚所在孔）') && mixedList.includes('<div>层板 / 底板上的商品：左起第几个，每钩一栏 = 每面位件数</div>'), '右上角说明：挂钩的两句之外再加一句层板的')
+
+// ---- 两种都有（英文 / 双语） ----
+const mixedEn = pagesOf(render({ lang: 'en' }, { model: mixedModel }).html)
+assert(mixedEn[0].includes('▬ Shelf board (products on top)') && mixedEn[0].includes('12 products · 2 hooks · 4 shelf facings'), '英文图例 / 合计')
+assert(mixedEn[1].includes('>Bay 1 · shelf board on row 20</td>') && mixedEn[1].includes('>Bay 2 · base shelf</td>'), '英文分组标题')
+assert(count(mixedEn[1], `${HOOK_CELL}<div>Shelf board</div></td>`) === 2 && count(mixedEn[1], `${HOOK_CELL}<div>Base shelf</div></td>`) === 2, '英文挂钩一栏')
+assert(mixedEn[1].includes('<b>4</b>shelf facings') && mixedEn[1].includes('<div>On shelf boards: position from the left; Per hook = units per facing</div>'), '英文合计行 / 右上角说明')
+assert(!mixedEn.join('').includes('层板') && !mixedEn.join('').includes('底板'), '英文版不夹带中文')
+const mixedBi = pagesOf(render({ lang: 'bi' }, { model: mixedModel }).html)
+assert(mixedBi[0].includes('<div>▬ 层板（商品摆在上面）</div><div class="is-secondary">▬ Shelf board (products on top)</div>'), '双语图例：中文一行、英文一行')
+assert(mixedBi[1].includes('>节 1 · 第 20 行层板 / Bay 1 · shelf board on row 20</td>'), '双语分组标题')
+assert(mixedBi[1].includes(`${HOOK_CELL}<div>层板</div><div class="is-secondary">Shelf board</div></td>`), '双语挂钩一栏：中文 + 英文两行')
+assert(
+  mixedBi[1].includes('<div>层板 / 底板上的商品：左起第几个，每钩一栏 = 每面位件数</div><div>On shelf boards: position from the left; Per hook = units per facing</div>'),
+  '双语右上角说明：层板这一句中英文各占一行（拼成一句会折成三行）',
+)
+
+// ---- 只有层板 / 底板上的商品 ----
+const deckOnly = pagesOf(render({}, { model: deckOnlyModel }).html)
+const deckBoard = deckOnly[0]
+assert(deckBoard.includes('货架 单面洞洞板 900×1200 · 白 · 2 节') && deckBoard.includes('版本 v3 · 已发布 2026-11-04'), '页眉：货架 / 版本')
+assert(!deckBoard.includes('挂钩 —') && !deckBoard.includes('挂钩 双钩'), '页眉不写挂钩（方案里没有）')
+assert(!deckBoard.includes('价签架') && deckBoard.includes('▬ 层板（商品摆在上面）') && deckBoard.includes('方格内：名称 / 货号末 4 位 × 件数'), '图例：没有价签架，「层板」顶替它；方格说明不提「每钩」')
+assert(deckBoard.includes('商品 12 种 · 层板面位 4 个') && !deckBoard.includes('挂钩 0 个') && deckBoard.includes('陈列 433 件'), '合计：只写面位数')
+assert(deckBoard.includes('1. 先按清单把层板装到所写的孔行') && deckBoard.includes('2. 自左向右摆放，价格以系统为准') && deckBoard.includes('3. 拍照回传至方案「执行记录」'), '上货要点换成层板的说法')
+assert(!deckBoard.includes('核对挂钩型号') && !deckBoard.includes('价签架朝外'), '不再提挂钩型号 / 价签架')
+assert(count(deckBoard, DECK_RECT) === 1 && count(deckBoard, 'r="6.5" fill="#1f1f1f"') === 4, '版面图：1 块层板、4 个序号气泡')
+const deckList = deckOnly[1]
+assert(!deckList.includes('孔位：列 / 行') && !deckList.includes('每钩挂数 = 单钩陈列量'), '右上角不写挂钩的两句')
+assert(deckList.includes('<div>层板 / 底板上的商品：左起第几个，每钩一栏 = 每面位件数</div>'), '只写层板这一句')
+assert(!deckList.includes('</b>挂钩') && deckList.includes('<b>4</b>层板面位'), '合计行不写「0 挂钩」')
+assert(!deckList.includes('行挂孔') && deckList.includes('>节 1 · 第 20 行层板</td>'), '没有挂孔分组')
+const deckOnlyEn = pagesOf(render({ lang: 'en' }, { model: deckOnlyModel }).html)
+assert(!deckOnlyEn[0].includes('Hook:') && !deckOnlyEn[0].includes('Price tag holder'), '英文页眉 / 图例同样不提挂钩和价签架')
+assert(deckOnlyEn[0].includes('12 products · 4 shelf facings') && deckOnlyEn[0].includes('1. Fit shelf boards on the hole rows listed') && deckOnlyEn[0].includes('Box: name / last 4 of code × qty'), '英文合计 / 要点 / 方格说明')
+
+// ---- 加了层板但上面还没摆商品：图例交代层板，其余和只有挂钩商品时一样 ----
+const boardsOnly = pagesOf(render({}, { model: buildPdfModel(sourceFromDetail(fixtureDetail({ items: fixtureItems(2), decks: deckPlan }))) }).html)
+assert(count(boardsOnly[0], DECK_RECT) === 1 && boardsOnly[0].includes('▬ 层板（商品摆在上面）') && boardsOnly[0].includes('▭ 价签架'), '空层板也画出来，图例里有')
+assert(boardsOnly[0].includes('商品 12 种 · 挂钩 2 个') && !boardsOnly[0].includes('层板面位') && boardsOnly[0].includes('挂货 433 件'), '合计不变')
+assert(!boardsOnly[1].includes('层板'), '清单里没有层板的内容')
+
+// ---- A4 纵向：图例多一行，下方说明栏加高 ----
+const panelHeight = (page: string) => /pdfp-panel-wrap is-bottom" style="[^"]*height:(\d+)px/.exec(page)?.[1]
+assert(panelHeight(a4p[0]) === '112' && panelHeight(a4pEn[0]) === '136' && panelHeight(a4pBi[0]) === '196', '只有挂钩商品：说明栏高度不变')
+const a4pMixed = (lang: PdfOptions['lang']) => pagesOf(render({ paper: 'a4-portrait', lang }, { model: mixedModel }).html)[0]
+assert(panelHeight(a4pMixed('zh')) === '127' && panelHeight(a4pMixed('en')) === '151' && panelHeight(a4pMixed('bi')) === '223', '两种都有：图例多一行「层板」，说明栏相应加高')
+assert(panelHeight(pagesOf(render({ paper: 'a4-portrait' }, { model: deckOnlyModel }).html)[0]) === '112', '只有层板商品：「层板」顶替「价签架」，不加高')
+assert(
+  render({ paper: 'a4-portrait' }, { model: mixedModel }).plan.boardLayout.scale < render({ paper: 'a4-portrait' }, { model: deckOnlyModel }).plan.boardLayout.scale,
+  '说明栏加高的那部分由版面图让出（比例略小），不会压到页脚',
+)
 
 console.log('printPages.test: ok')

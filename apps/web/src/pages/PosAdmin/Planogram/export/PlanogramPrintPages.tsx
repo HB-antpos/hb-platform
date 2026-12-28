@@ -21,11 +21,16 @@ import {
   formatMoney,
   formatMoneyTotal,
   groupTitle,
+  hasDeckContent,
   hookCellLines,
+  legendExtraLines,
   makePdfText,
   pageFrameOf,
+  pdfContentKind,
+  positionCellText,
   printNameFor,
   productCellLines,
+  surfaceCellLines,
   type BoardPagePlan,
   type CellLines,
   type ChecklistColumnKey,
@@ -135,6 +140,17 @@ function BoardPage({ model, plan, options, images, translate, page, text }: Boar
   const rowLabel = useMemo(() => (row: number) => displayRowNumber(shelf, row), [shelf])
   const printOptions = useMemo(() => ({ bubbles: options.bubbles, prices: options.prices, coords: options.coords }), [options.bubbles, options.coords, options.prices])
 
+  // 方案里摆的是什么（只有挂钩商品 / 只有层板和底板上的商品 / 两种都有）：图例、合计、要点里和挂钩有关的文字据此取舍
+  const kind = pdfContentKind(model)
+  const showDeckLegend = hasDeckContent(model)
+  const hookCount = Math.max(0, model.stats.itemCount - model.deckItemCount)
+  const productsLine =
+    kind === 'hook'
+      ? text.line('planogram.pdf.totals.products', { sku: model.stats.skuCount, hooks: model.stats.itemCount })
+      : kind === 'deck'
+        ? text.line('planogram.pdf.totals.productsDeckOnly', { sku: model.stats.skuCount, facings: model.deckItemCount })
+        : text.line('planogram.pdf.totals.productsDecks', { sku: model.stats.skuCount, hooks: hookCount, facings: model.deckItemCount })
+
   const hook = model.mainHook
   const tagText = hook?.hasPriceTagArm ? formatNumber(hook.tagWidthMm) : '—'
   const tagSize = { w: tagText, h: hook?.hasPriceTagArm ? formatNumber(hook.tagHeightMm) : '—' }
@@ -166,20 +182,22 @@ function BoardPage({ model, plan, options, images, translate, page, text }: Boar
           <span><TextLines lines={text.line('planogram.pdf.legend.number')} /></span>
         </div>
         <TextLines lines={text.line('planogram.pdf.legend.holes')} />
-        <TextLines lines={text.line('planogram.pdf.legend.tag', tagSize)} />
-        <TextLines lines={text.line('planogram.pdf.legend.box')} />
+        {/* 只有层板 / 底板上的商品时没有挂钩，也就没有价签架：这一行让给「层板」 */}
+        {kind === 'deck' ? null : <TextLines lines={text.line('planogram.pdf.legend.tag', tagSize)} />}
+        {showDeckLegend ? <TextLines lines={text.line('planogram.pdf.legend.deck')} /> : null}
+        <TextLines lines={text.line(kind === 'deck' ? 'planogram.pdf.legend.boxDeck' : 'planogram.pdf.legend.box')} />
         {model.errorCount > 0 ? <TextLines lines={text.line('planogram.pdf.legend.conflict')} className="is-conflict" /> : null}
       </section>
       <section>
         <div className="pdfp-panel-title">{text.joined('planogram.pdf.totals.title')}</div>
-        <TextLines lines={text.line('planogram.pdf.totals.products', { sku: model.stats.skuCount, hooks: model.stats.itemCount })} />
-        <TextLines lines={text.line('planogram.pdf.totals.units', { units: model.stats.unitCount, retail: formatMoneyTotal(model.stats.retailValue) })} />
+        <TextLines lines={productsLine} />
+        <TextLines lines={text.line(kind === 'hook' ? 'planogram.pdf.totals.units' : 'planogram.pdf.totals.unitsAll', { units: model.stats.unitCount, retail: formatMoneyTotal(model.stats.retailValue) })} />
         <TextLines lines={text.line('planogram.pdf.totals.fill', { fill: model.stats.fillPercent })} />
       </section>
       <section>
         <div className="pdfp-panel-title">{text.joined('planogram.pdf.tips.title')}</div>
-        <TextLines lines={text.line('planogram.pdf.tips.t1')} />
-        <TextLines lines={text.line('planogram.pdf.tips.t2')} />
+        <TextLines lines={text.line(kind === 'deck' ? 'planogram.pdf.tips.t1Deck' : 'planogram.pdf.tips.t1')} />
+        <TextLines lines={text.line(kind === 'deck' ? 'planogram.pdf.tips.t2Deck' : 'planogram.pdf.tips.t2')} />
         <TextLines lines={text.line('planogram.pdf.tips.t3')} />
       </section>
     </div>
@@ -221,7 +239,7 @@ function BoardPage({ model, plan, options, images, translate, page, text }: Boar
         ) : null}
       </div>
       {bottomPanel ? (
-        <div className="pdfp-panel-wrap is-bottom" style={{ left: PAGE_MARGIN_X, right: PAGE_MARGIN_X, bottom: frame.heightPx - footerTop(frame, lang) + 8, height: bottomPanelHeight(lang) }}>{panel}</div>
+        <div className="pdfp-panel-wrap is-bottom" style={{ left: PAGE_MARGIN_X, right: PAGE_MARGIN_X, bottom: frame.heightPx - footerTop(frame, lang) + 8, height: bottomPanelHeight(lang, legendExtraLines(model)) }}>{panel}</div>
       ) : (
         <div className="pdfp-panel-wrap" style={{ left: panelLeft, width: panelWidth, top: frame.contentTop + 22 }}>{panel}</div>
       )}
@@ -316,7 +334,7 @@ function ChecklistTable({
           if (entry.kind === 'group') {
             return (
               <tr key={`g${index}`} className="grp" style={{ height: groupHeight }}>
-                <td colSpan={columns.length}>{groupTitle(text, entry.bay, entry.row)}</td>
+                <td colSpan={columns.length}>{groupTitle(text, entry.bay, entry.row, entry.surface)}</td>
               </tr>
             )
           }
@@ -330,7 +348,7 @@ function ChecklistTable({
                   case 'bay':
                     return <td key={key} className="is-c">{row.bay}</td>
                   case 'pos':
-                    return <td key={key} className="is-c">{`${row.col} / ${row.row}`}</td>
+                    return <td key={key} className="is-c">{positionCellText(row)}</td>
                   case 'code':
                     return <td key={key} className="is-mono">{row.code}</td>
                   case 'barcode':
@@ -341,8 +359,13 @@ function ChecklistTable({
                       ? <td key={key}><div>{row.nameZh}</div></td>
                       : <td key={key} className="is-lines"><CellText cell={productCellLines(text.lang, row, productWidth)} /></td>
                   case 'hook':
-                    // 挂钩名称里常有臂长等区分信息（「… 200」与「… 250」），截断会看不出差别：最多折两行；双语版再加一行型号编码
-                    return <td key={key} className="is-lines is-hook"><CellText cell={hookCellLines(text.lang, row, columnWidths.hook)} /></td>
+                    // 挂钩名称里常有臂长等区分信息（「… 200」与「… 250」），截断会看不出差别：最多折两行；双语版再加一行型号编码。
+                    // 层板 / 底板上的商品不用挂钩，这一栏写摆在哪里
+                    return (
+                      <td key={key} className="is-lines is-hook">
+                        <CellText cell={row.surface === 'hook' ? hookCellLines(text.lang, row, columnWidths.hook) : surfaceCellLines(text, row.surface)} />
+                      </td>
+                    )
                   case 'perHook':
                     return <td key={key} className="is-c">{row.perHook}</td>
                   case 'total':
@@ -371,12 +394,18 @@ function ChecklistPage({ model, plan, options, page, text }: ChecklistPageProps)
   const name = snapshot.plan.name
   const nextPage = plan.pages.find((candidate) => candidate.kind === 'checklist' && candidate.pageNo === page.pageNo + 1) as ChecklistPagePlan | undefined
   const lastRowNo = model.rows.length
+  const kind = pdfContentKind(model)
+  const hookCount = Math.max(0, model.stats.itemCount - model.deckItemCount)
 
-  // 页眉右侧：孔位说明 + 每钩挂数说明；左侧：排序说明 + 版本
+  // 页眉右侧：孔位说明 + 每钩挂数说明；左侧：排序说明 + 版本。
+  // 有商品摆在层板 / 底板上时，再说明这类商品的位置和件数怎么读（双语各占一行，不拼成一长句）；方案里只有这类商品时，挂钩那两句用不上，不写
   const header = {
     title: text.joined('planogram.pdf.checklist.title', { name }),
     meta: [text.joined('planogram.pdf.checklist.order'), text.joined('planogram.pdf.checklist.version', { version: snapshot.version })],
-    right: [text.joined('planogram.pdf.checklist.position'), text.joined('planogram.pdf.checklist.perHookNote')],
+    right: [
+      ...(kind === 'deck' ? [] : [text.joined('planogram.pdf.checklist.position'), text.joined('planogram.pdf.checklist.perHookNote')]),
+      ...(kind === 'hook' ? [] : text.line('planogram.pdf.checklist.positionDeck')),
+    ],
   }
   const footNotes = [text.joined('planogram.pdf.checklist.footNote')]
   if (model.englishFallbackUsed && lang !== 'zh') footNotes.push(text.joined('planogram.pdf.checklist.noEnglish'))
@@ -386,7 +415,8 @@ function ChecklistPage({ model, plan, options, page, text }: ChecklistPageProps)
       <PageHeader compact={false} title={header.title} meta={header.meta} platform="" right={header.right} top={PAGE_MARGIN_TOP} />
       <div className="pdfp-summary" style={{ left: PAGE_MARGIN_X, right: PAGE_MARGIN_X, top: checklistSummaryTop(frame, lang) }}>
         <span><b>{model.stats.skuCount}</b>{text.joined('planogram.pdf.checklist.products')}</span>
-        <span><b>{model.stats.itemCount}</b>{text.joined('planogram.pdf.checklist.hooks')}</span>
+        {kind === 'deck' ? null : <span><b>{hookCount}</b>{text.joined('planogram.pdf.checklist.hooks')}</span>}
+        {model.deckItemCount > 0 ? <span><b>{model.deckItemCount}</b>{text.joined('planogram.pdf.checklist.facings')}</span> : null}
         <span><b>{model.stats.unitCount}</b>{text.joined('planogram.pdf.checklist.units')}</span>
         <span><b>{formatMoneyTotal(model.stats.retailValue)}</b>{text.joined('planogram.pdf.checklist.retail')}</span>
         <span className="is-muted">{model.hooksPerBay.map((entry) => text.joined('planogram.pdf.checklist.bayHooks', { bay: entry.bay, count: entry.count })).join(' · ')}</span>

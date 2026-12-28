@@ -723,8 +723,9 @@
       },
       "legend": {
         "box": "Box: name / last 4 of code × qty per hook",
+        "boxDeck": "Box: name / last 4 of code × qty",
         "conflict": "Red box = conflict (fix before publishing)",
-        "deck": "▬ Shelf board: products stand on it, side by side",
+        "deck": "▬ Shelf board (products on top)",
         "holes": "● Peg holes (double prong = 2)",
         "number": "No. = checklist line",
         "tag": "▭ Price tag holder {{w}}×{{h}}",
@@ -747,7 +748,9 @@
       "scale": "Scale approx. 1 : {{ratio}} · unit mm",
       "tips": {
         "t1": "1. Check hook type & hole position against the checklist",
+        "t1Deck": "1. Fit shelf boards on the hole rows listed",
         "t2": "2. Price tag faces out; system price prevails",
+        "t2Deck": "2. Place left to right; system price prevails",
         "t3": "3. Photograph and upload to the plan's \"Execution log\"",
         "title": "Set-up notes"
       },
@@ -755,9 +758,11 @@
       "totals": {
         "fill": "Board fill {{fill}}%",
         "products": "{{sku}} products · {{hooks}} hooks",
+        "productsDeckOnly": "{{sku}} products · {{facings}} shelf facings",
         "productsDecks": "{{sku}} products · {{hooks}} hooks · {{facings}} shelf facings",
         "title": "Totals",
-        "units": "{{units}} units · retail value {{retail}}"
+        "units": "{{units}} units · retail value {{retail}}",
+        "unitsAll": "{{units}} units · retail value {{retail}}"
       },
       "validation": {
         "conflicts": "Validation: {{count}} conflict(s) marked red on the plan (resolve before publishing)",

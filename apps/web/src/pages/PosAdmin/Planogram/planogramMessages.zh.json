@@ -723,8 +723,9 @@
       },
       "legend": {
         "box": "方格内：名称 / 货号末 4 位 × 每钩挂数",
+        "boxDeck": "方格内：名称 / 货号末 4 位 × 件数",
         "conflict": "红框 = 冲突（发布前须解决）",
-        "deck": "▬ 层板：商品摆在上面，从左到右挨着排",
+        "deck": "▬ 层板（商品摆在上面）",
         "holes": "● 挂孔位置（双钩占 2 孔）",
         "number": "序号 = 执行清单行号",
         "tag": "▭ 价签架 {{w}}×{{h}}",
@@ -747,7 +748,9 @@
       "scale": "比例约 1 : {{ratio}} · 单位 mm",
       "tips": {
         "t1": "1. 先按清单核对挂钩型号与孔位",
+        "t1Deck": "1. 先按清单把层板装到所写的孔行",
         "t2": "2. 价签架朝外，价格以系统为准",
+        "t2Deck": "2. 自左向右摆放，价格以系统为准",
         "t3": "3. 拍照回传至方案「执行记录」",
         "title": "上货要点"
       },
@@ -755,9 +758,11 @@
       "totals": {
         "fill": "板面利用 {{fill}}%",
         "products": "商品 {{sku}} 种 · 挂钩 {{hooks}} 个",
+        "productsDeckOnly": "商品 {{sku}} 种 · 层板面位 {{facings}} 个",
         "productsDecks": "商品 {{sku}} 种 · 挂钩 {{hooks}} 个 · 层板面位 {{facings}} 个",
         "title": "合计",
-        "units": "挂货 {{units}} 件 · 零售总值 {{retail}}"
+        "units": "挂货 {{units}} 件 · 零售总值 {{retail}}",
+        "unitsAll": "陈列 {{units}} 件 · 零售总值 {{retail}}"
       },
       "validation": {
         "conflicts": "校验：有 {{count}} 处冲突，已在图上标红（发布前须解决）",

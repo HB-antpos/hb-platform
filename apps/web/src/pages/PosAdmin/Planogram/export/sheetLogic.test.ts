@@ -31,13 +31,18 @@ import {
   formatMoneyTotal,
   formatPdfDate,
   groupTitle,
+  hasDeckContent,
   hasPdfContent,
   interpolateMessage,
+  legendExtraLines,
   localizedModelName,
   lookupMessage,
   makePdfText,
   normalizePdfFileName,
   pageFrameOf,
+  pdfContentKind,
+  positionCellText,
+  surfaceCellLines,
   paginateChecklist,
   PDF_PAPERS,
   planPdfPages,
@@ -533,6 +538,45 @@ assert.deepEqual(deckOnly.hooksPerBay, [], '没有挂钩')
 assert.ok(deckOnly.mainHook === null && deckOnly.hookKinds === 0, '没有主要挂钩型号')
 assert.equal(deckOnly.deckItemCount, 4)
 assert.equal(deckOnly.source.snapshot.hookModels.length, 0, '快照里不带用不到的挂钩型号')
+
+// 方案里摆的是什么：打印页按它取舍和挂钩有关的文字
+const boardsOnly = buildPdfModel(sourceFromDetail(fixtureDetail({ items: fixtureItems(2), decks: deckPlan })))
+assert.equal(pdfContentKind(model), 'hook', '只有挂钩商品')
+assert.equal(pdfContentKind(emptyModel), 'hook', '还没有商品：按只有挂钩商品处理（输出和以前一样）')
+assert.equal(pdfContentKind(deckModel), 'mixed', '两种都有')
+assert.equal(pdfContentKind(deckOnly), 'deck', '只有层板 / 底板上的商品')
+assert.equal(pdfContentKind(boardsOnly), 'hook', '加了层板但上面还没摆商品：仍算只有挂钩商品')
+assert.deepEqual([model, emptyModel, deckModel, deckOnly, boardsOnly].map(hasDeckContent), [false, false, true, true, true], '有层板或有摆放的商品，图例里就要交代层板')
+const baseOnly = buildPdfModel(sourceFromDetail(fixtureDetail({ items: [onDeck('b', 1, 0, 1, 'p12', null)] })))
+assert.ok(hasDeckContent(baseOnly) && pdfContentKind(baseOnly) === 'deck', '只在底板上摆了商品（没加层板）也算')
+assert.deepEqual(
+  [model, emptyModel, deckModel, deckOnly, boardsOnly].map(legendExtraLines),
+  [0, 0, 1, 0, 1],
+  '图例多出的行数：有层板多一行；只有层板 / 底板上的商品时「层板」顶替「价签架」那一行，不多占',
+)
+
+// 图例多一行：A4 纵向下方说明栏加高，版面图相应让出高度；说明栏在右侧的纸张不受影响
+assert.deepEqual([bottomPanelHeight('zh', 1), bottomPanelHeight('en', 1), bottomPanelHeight('bi', 1)], [127, 151, 223], '多一行：中文 / 英文 +15，双语 +27（每项两行）')
+assert.deepEqual([bottomPanelHeight('zh', 0), bottomPanelHeight('zh', -1), bottomPanelHeight('zh', 2)], [112, 112, 142], '不多不加；负数按 0；多几行加几行')
+assert.ok(computeBoardLayout(a4p, shelf, 2, 'auto', 'zh', 1).scale < computeBoardLayout(a4p, shelf, 2, 'auto', 'zh').scale, 'A4 纵向（高度受限）：说明栏加高，版面图略小')
+assert.equal(computeBoardLayout(a4p, shelf, 2, 'auto', 'zh', 0).scale, a4pAuto.scale, '不多行时比例不变')
+assert.equal(computeBoardLayout(a3, shelf, 2, 'auto', 'zh', 1).scale, auto2.scale, 'A3 横向说明栏在右侧：比例不受影响')
+const a4pOptions = options({ paper: 'a4-portrait' })
+assert.ok(planPdfPages(deckModel, a4pOptions).boardLayout.scale < planPdfPages(deckOnly, a4pOptions).boardLayout.scale, '整体分页：两种都有的方案图例多一行，比只有层板商品的略小')
+assert.equal(planPdfPages(deckOnly, a4pOptions).boardLayout.scale, planPdfPages(model, a4pOptions).boardLayout.scale, '只有层板商品的方案和只有挂钩商品的方案比例一样')
+
+// 页眉：只有层板 / 底板上的商品时不写「挂钩 —」；两种都有仍写挂钩
+assert.deepEqual(buildHeaderInfo(deckOnly, zhText).meta, ['货架 单面洞洞板 900×1200 · 白 · 2 节', '版本 v3 · 已发布 2026-11-04', '制图 admin'], '只有层板商品：页眉不写挂钩')
+assert.equal(buildHeaderInfo(deckModel, zhText).meta[1], '挂钩 双钩带价签 200', '两种都有：照常写主要挂钩')
+assert.equal(buildHeaderInfo(emptyModel, zhText).meta[1], '挂钩 —', '空方案和以前一样')
+assert.equal(buildHeaderInfo(deckOnly, enText).meta.some((part) => part.startsWith('Hook')), false, '英文版同样不写')
+
+// 清单单元格：位置、摆在哪里
+assert.deepEqual(deckModel.rows.map(positionCellText), ['2 / 3', '7 / 3', '1', '2', '1', '1'], '挂钩商品写「列 / 行」；层板 / 底板上的只写左起第几个（哪一层在分组标题里）')
+assert.deepEqual(surfaceCellLines(zhText, 'deck'), { lines: ['层板'], secondary: [] })
+assert.deepEqual(surfaceCellLines(zhText, 'base'), { lines: ['底板'], secondary: [] })
+assert.deepEqual(surfaceCellLines(enText, 'deck'), { lines: ['Shelf board'], secondary: [] })
+assert.deepEqual(surfaceCellLines(biText, 'base'), { lines: ['底板'], secondary: ['Base shelf'] }, '双语：英文放副行（和挂钩列的型号编码同一种排法）')
 
 // 冲突：所在行没有层板 / 排不下，清单行标 hasError（导出会在图上标红）
 const orphan = buildPdfModel(sourceFromDetail(fixtureDetail({ items: [onDeck('orphan', 1, 30, 1, 'p5', null)], decks: deckPlan })))

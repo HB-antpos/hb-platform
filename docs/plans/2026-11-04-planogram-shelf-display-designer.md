@@ -274,6 +274,8 @@ src/services/planogramService.ts
 
 ### B.1 几何规则（前端 `engine/geometry.ts` 与后端 `PlanogramLayoutValidator` 必须逐条一致，共用 `apps/web/src/pages/PosAdmin/Planogram/engine/fixtures/layout-cases.json`）
 
+> 层板和摆在层板 / 底板上的商品（`ItemType = 2`）的数据、几何规则、判定顺序、接口和 PDF 写法，见 `docs/plans/2026-12-28-planogram-deck-items.md`。本节只讲挂钩商品。
+
 坐标系：每一节（bay）独立，原点为该节「板面」左上角；板面宽 `boardW = bayWidthMm − uprightWidthMm`，板面高 `boardH = totalHeightMm − baseTopHeightMm`；x 向右、y 向下，单位 mm，浮点比较容差 0.001。各节之间不互通，商品不能跨节。
 
 1. 孔心：`x(col) = firstHoleLeftMm + (col − 1) × holePitchXMm`，`y(row) = firstHoleTopMm + (row − 1) × holePitchYMm`（col、row 均从 1 起，行号始终自板顶，`rowNumberingFrom` 只影响显示）。
