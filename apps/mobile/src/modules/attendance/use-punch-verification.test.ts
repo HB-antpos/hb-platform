@@ -39,7 +39,8 @@ const health = {
 const location = {
   watchCalls: 0,
   requestPermissionCalls: 0,
-  getForegroundPermissionsAsync: () => Promise.resolve({ status: "granted" }),
+  getForegroundPermissionsAsync: (): Promise<{ status: string; android?: { accuracy: string } }> =>
+    Promise.resolve({ status: "granted" }),
   requestForegroundPermissionsAsync: () => {
     location.requestPermissionCalls += 1;
     return Promise.resolve({ status: "granted" });
@@ -346,5 +347,45 @@ test("页面 blur 后进行中的 refresh 结果不能回写旧 verification", a
   assert.equal(runtime.current.verification.network.status, "available");
   assert.equal(location.watchCalls, watchCallsBeforeRefresh,
     "失焦后的 refresh 不能重新启动定位 watch");
+  runtime.unmount();
+});
+
+test("只有大致位置且用户不改成确切位置时，立即报 preciseRequired 而不是等到超时", async () => {
+  resetFakes();
+  const coarse = { status: "granted", android: { accuracy: "coarse" } };
+  location.getForegroundPermissionsAsync = () => Promise.resolve(coarse);
+  location.requestForegroundPermissionsAsync = () => {
+    location.requestPermissionCalls += 1;
+    return Promise.resolve(coarse);
+  };
+  const runtime = createRuntime();
+  await settle();
+
+  const startedAt = Date.now();
+  const result = await runtime.current.refreshVerification({ networkVerified: true });
+
+  assert.equal(result.location.status, "unavailable");
+  assert.equal(result.location.reason, "preciseRequired");
+  assert.equal(location.requestPermissionCalls, 1, "要再申请一次，让系统弹出改为确切位置的选择");
+  assert.ok(Date.now() - startedAt < 2000, "不能去等 10 秒的定位超时");
+  runtime.unmount();
+});
+
+test("只有大致位置但用户在系统弹框里改成确切位置后，正常取到坐标", async () => {
+  resetFakes();
+  location.getForegroundPermissionsAsync = () =>
+    Promise.resolve({ status: "granted", android: { accuracy: "coarse" } });
+  location.requestForegroundPermissionsAsync = () => {
+    location.requestPermissionCalls += 1;
+    return Promise.resolve({ status: "granted", android: { accuracy: "fine" } });
+  };
+  const runtime = createRuntime();
+  await settle();
+
+  const result = await runtime.current.refreshVerification({ networkVerified: true });
+
+  assert.equal(location.requestPermissionCalls, 1);
+  assert.equal(result.location.status, "available");
+  assert.equal(result.location.reason, "captured");
   runtime.unmount();
 });

@@ -25,6 +25,8 @@ export type AttendanceVerificationReason =
   | "permissionDenied"
   | "networkUnreachable"
   | "timeout"
+  /** 系统只给了大致位置（安卓「使用确切位置」关闭），需要用户改成精确位置。 */
+  | "preciseRequired"
   | "unknown";
 
 export type AttendancePunchStatus =

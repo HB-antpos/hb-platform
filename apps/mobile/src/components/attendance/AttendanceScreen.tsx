@@ -1128,10 +1128,11 @@ export function AttendanceScreen({ mode = "combined" }: AttendanceScreenProps) {
     });
   }, [showMessage, t]);
 
-  const showLocationPermissionSettingsPrompt = useCallback(() => {
+  const showLocationPermissionSettingsPrompt = useCallback((kind: "denied" | "precise" = "denied") => {
+    // precise：权限已给但只有大致位置，文案要指到系统设置里的「使用确切位置」开关。
     Alert.alert(
-      t("locationPermission.title"),
-      t("locationPermission.description"),
+      t(kind === "precise" ? "locationPermission.preciseTitle" : "locationPermission.title"),
+      t(kind === "precise" ? "locationPermission.preciseDescription" : "locationPermission.description"),
       [
         {
           text: t("common:actions.cancel"),
@@ -1339,15 +1340,22 @@ export function AttendanceScreen({ mode = "combined" }: AttendanceScreenProps) {
             }
           : {}),
       }));
-      if (preparation.status === "gpsRequired"
+      const preciseRequired = preparation.status === "gpsRequired"
+        && latestVerification?.location.reason === "preciseRequired";
+      if (preciseRequired) {
+        // 只有大致位置：引导去系统设置打开「使用确切位置」，不能让员工以为是信号问题。
+        showLocationPermissionSettingsPrompt("precise");
+      } else if (preparation.status === "gpsRequired"
           && latestVerification?.location.status === "permissionDenied") {
         // 前台定位被拒绝时，同样引导用户前往系统设置恢复授权。
         showLocationPermissionSettingsPrompt();
       }
       const messageKey = preparation.status === "gpsRequired"
-        ? latestVerification?.location.reason === "timeout"
-          ? "messages.qrGpsTimeout"
-          : "messages.qrGpsRequired"
+        ? preciseRequired
+          ? "messages.qrPreciseLocationRequired"
+          : latestVerification?.location.reason === "timeout"
+            ? "messages.qrGpsTimeout"
+            : "messages.qrGpsRequired"
         : "messages.qrNetworkRequired";
       failAttendanceQrProcessing(session, t(messageKey));
       return;

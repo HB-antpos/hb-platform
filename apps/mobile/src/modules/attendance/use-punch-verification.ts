@@ -18,6 +18,21 @@ import { reviewAwareFetch } from "@/modules/ios-review/network";
 
 const NETWORK_CHECK_TIMEOUT_MS = 5000;
 
+/** 系统只给了「大致位置」：坐标被模糊到公里级且很少刷新，等不到本次扫码的新坐标。 */
+export class PreciseLocationRequiredError extends Error {
+  code = "LOCATION_PRECISE_REQUIRED";
+
+  constructor(message = "Precise location is required") {
+    super(message);
+    this.name = "PreciseLocationRequiredError";
+  }
+}
+
+// 安卓 12 起用户可以只给「大致位置」，此时 expo 仍返回 granted，必须另看 android.accuracy。
+function isApproximateOnly(permission: Location.LocationPermissionResponse) {
+  return permission.status === "granted" && permission.android?.accuracy === "coarse";
+}
+
 const DEFAULT_VERIFICATION_STATE: AttendancePunchVerificationState = {
   checkedAt: undefined,
   location: {
@@ -123,13 +138,16 @@ async function collectVerificationState(options: {
   }
 
   const denied = isRequiredLocationError(locationResult.reason);
+  const preciseRequired = locationResult.reason?.code === "LOCATION_PRECISE_REQUIRED";
   const timedOut = locationResult.reason?.code === "LOCATION_TIMEOUT";
 
   return {
     checkedAt,
     location: {
       status: denied ? "permissionDenied" : "unavailable",
-      reason: denied ? "permissionDenied" : timedOut ? "timeout" : "unknown",
+      reason: denied
+        ? "permissionDenied"
+        : preciseRequired ? "preciseRequired" : timedOut ? "timeout" : "unknown",
       permissionStatus: denied ? "denied" : "unavailable",
     },
     network,
@@ -182,6 +200,17 @@ export function usePunchVerification() {
       if (!isActive()) throw new Error("LOCATION_CANCELLED");
       if (permission.status !== "granted") throw new RequiredLocationError();
       // 权限交互结束后重新开始本次采集，不能复用授权前的坐标。
+      prewarmLocation();
+    }
+    if (isApproximateOnly(permission)) {
+      // 关键逻辑：只有大致位置时不要去等定位（必然超时，还会误导成「信号不好」）。
+      // 再申请一次，系统会弹「改为确切位置」；用户不改或系统不再弹，就明确报需要精确位置。
+      permission = await Location.requestForegroundPermissionsAsync();
+      if (!isActive()) throw new Error("LOCATION_CANCELLED");
+      if (permission.status !== "granted" || isApproximateOnly(permission)) {
+        throw new PreciseLocationRequiredError();
+      }
+      // 升级为精确位置后重新开始采集，丢掉按大致位置注册的订阅。
       prewarmLocation();
     }
     if (!locationCaptureRef.current) prewarmLocation();
