@@ -28,7 +28,7 @@ import { conflictText, type ConflictTextEnv } from './conflictText'
 import { deckItemAt } from './deckText'
 import DesignerHeader from './DesignerHeader'
 import DesignerToolbar from './DesignerToolbar'
-import FullscreenView from './FullscreenView'
+import FullscreenView, { type FullscreenEditor } from './FullscreenView'
 import {
   buildDropHint,
   buildLayoutContext,
@@ -181,6 +181,9 @@ interface ActiveDrag {
   hookModelGuid: string
 }
 
+/** 编辑快捷键用到的按键信息：React 的合成事件和浏览器的原生事件都满足（全屏看图给的是原生事件）。 */
+type EditKeyEvent = Pick<KeyboardEvent, 'key' | 'metaKey' | 'ctrlKey' | 'shiftKey' | 'altKey' | 'target' | 'preventDefault'>
+
 const NO_PLAN: ArrangePlan = { kind: 'none' }
 /** 右栏数字框里连续改层板的行号时，「那一行已经有层板」的提示只留一条。 */
 const DECK_MESSAGE_KEY = 'planogram-deck-move'
@@ -255,6 +258,12 @@ export default function DesignerWorkspace({ canEdit, canManage, canView, onReloa
   const { collapsed, toggle: togglePanel } = useCollapsedPanels()
   const [fullscreen, setFullscreen] = useState(false)
   const closeFullscreen = useCallback(() => setFullscreen(false), [])
+  // 全屏看图里是「编辑」还是「看图」：打开页面时是编辑，改过以后在这个页面里一直记着
+  const [fullscreenEditing, setFullscreenEditing] = useState(true)
+  /** 全屏里那块画布的句柄；全屏关着时是 null。 */
+  const fullCanvasRef = useRef<BoardCanvasHandle | null>(null)
+  /** 眼下看得见的那块画布：全屏开着是全屏里的，否则是主画布。移动、复制之后要把画面滚到那件商品上，滚的得是这一块。 */
+  const shownCanvas = useCallback(() => fullCanvasRef.current ?? canvasRef.current, [])
   // ---- 商品图片：画布、右栏、全屏看图共用一份结果 ----
   const displayImages = useDisplayImages(usePlanProducts(doc.items, specs))
   /** 正在「调整图片」的商品。 */
@@ -533,7 +542,7 @@ export default function DesignerWorkspace({ canEdit, canManage, canView, onReloa
       }
       storeApi.getState().replaceItems(next, copy.guid)
       announceText(t('planogram.designer.messages.copiedOnDeck', { at: deckItemAt(t, copy) }))
-      canvasRef.current?.scrollToItem(copy.guid)
+      shownCanvas()?.scrollToItem(copy.guid)
       return
     }
     const slot = findCopyRightSlot(ctx, doc.items, selectedGuid)
@@ -545,9 +554,9 @@ export default function DesignerWorkspace({ canEdit, canManage, canView, onReloa
     if (!info) return
     if (addProduct(info, slot, source.hookModelGuid, source.perHookQty)) {
       announceText(t('planogram.designer.messages.copied', { bay: slot.bayIndex, col: slot.holeCol, row: slot.holeRow }))
-      canvasRef.current?.scrollToItem(storeApi.getState().selectedGuid ?? '')
+      shownCanvas()?.scrollToItem(storeApi.getState().selectedGuid ?? '')
     }
-  }, [addProduct, announceText, ctx, doc.items, readOnly, selectedGuid, specs, storeApi, t])
+  }, [addProduct, announceText, ctx, doc.items, readOnly, selectedGuid, shownCanvas, specs, storeApi, t])
 
   const handleDistribute = useCallback(() => {
     if (readOnly || !ctx || !selectedGuid) return
@@ -570,6 +579,29 @@ export default function DesignerWorkspace({ canEdit, canManage, canView, onReloa
     announceText(t('planogram.designer.messages.distributed', { count: result.moved }))
   }, [announceText, ctx, doc.items, readOnly, selectedGuid, storeApi, t])
 
+  /** 全屏看图里删了东西：弹一条带「撤销」的提示。那里没有右栏和清单可以对照，误删了要一眼看得出、一步收得回。 */
+  const offerUndoRemove = useCallback((text: string) => {
+    const afterDoc = storeApi.getState().doc
+    const key = `planogram-remove-${Date.now()}`
+    // 只在删除之后没有别的改动时才撤销，避免撤掉后来的编辑（和整批添加的「撤销」一个做法）
+    const undoRemove = () => {
+      const current = storeApi.getState()
+      if (current.doc === afterDoc) current.undo()
+      message.destroy(key)
+    }
+    message.open({
+      key,
+      type: 'info',
+      duration: 6,
+      content: (
+        <span>
+          {text}
+          <Button type="link" size="small" className="planogram-inline-link planogram-designer-undo" onClick={undoRemove}>{t('planogram.designer.messages.batchUndo')}</Button>
+        </span>
+      ),
+    })
+  }, [storeApi, t])
+
   const handleRemove = useCallback(() => {
     if (readOnly) return
     const state = storeApi.getState()
@@ -581,15 +613,23 @@ export default function DesignerWorkspace({ canEdit, canManage, canView, onReloa
       const text = result.removedItems > 0
         ? t('planogram.designer.messages.deckRemovedWithItems', { count: result.removedItems })
         : t('planogram.designer.messages.deckRemoved')
-      // 带着商品一起删的要明说，免得没注意到
-      if (result.removedItems > 0) message.info(text)
+      // 带着商品一起删的要明说，免得没注意到；全屏里一律提示，并带「撤销」
+      if (fullscreen) offerUndoRemove(text)
+      else if (result.removedItems > 0) message.info(text)
       announceText(text)
       return
     }
     if (!selectedGuid) return
+    const removed = state.doc.items.find((item) => item.guid === selectedGuid)
     state.removeItem(selectedGuid)
     announceText(t('planogram.designer.messages.removed'))
-  }, [announceText, readOnly, selectedGuid, storeApi, t])
+    if (fullscreen && removed) {
+      // 说清楚拿掉的是哪一件（货号 + 名称）：这是从方案里拿掉，商品资料不受影响
+      const info = state.specs[removed.productCode]
+      const code = info?.itemNumber || removed.productCode
+      offerUndoRemove(t('planogram.designer.fullscreen.removed', { name: info ? `${code} ${itemLabel(info, removed.productCode)}` : code }))
+    }
+  }, [announceText, fullscreen, itemLabel, offerUndoRemove, readOnly, selectedGuid, storeApi, t])
 
   // ---- 层板：加、移、改厚度（删除走上面的 handleRemove） ----
   /** 画面正中间是第几节：什么都没选时，新层板加在正在看的那一节。 */
@@ -635,8 +675,8 @@ export default function DesignerWorkspace({ canEdit, canManage, canView, onReloa
     }
     state.replaceLayout({ decks: plan.decks, items: plan.items }, { selectDeck: to, coalesce })
     announceText(t('planogram.designer.hint.deckRow', { row: to.holeRow }))
-    canvasRef.current?.scrollToDeck(to)
-  }, [announceText, ctx, readOnly, storeApi, t])
+    shownCanvas()?.scrollToDeck(to)
+  }, [announceText, ctx, readOnly, shownCanvas, storeApi, t])
 
   /** 右栏数字框改选中层板的节 / 行：连续输入合并成一个撤销快照。 */
   const handleInspectorMoveDeck = useCallback((to: DeckRef) => {
@@ -693,8 +733,8 @@ export default function DesignerWorkspace({ canEdit, canManage, canView, onReloa
     const items = placeOnDeck(state.doc.items, item, target)
     state.replaceItems(items, item.guid)
     announceText(t('planogram.designer.messages.movedOnDeck', { at: deckItemAt(t, items.find((candidate) => candidate.guid === item.guid) ?? item) }))
-    canvasRef.current?.scrollToItem(item.guid)
-  }, [announceText, ctx, storeApi, t])
+    shownCanvas()?.scrollToItem(item.guid)
+  }, [announceText, ctx, shownCanvas, storeApi, t])
 
   // ---- 冲突定位 ----
   const locate = useCallback((guid?: string) => {
@@ -940,11 +980,8 @@ export default function DesignerWorkspace({ canEdit, canManage, canView, onReloa
   }, [addProduct, announceText, ctxWithSpec, finishExternalDrag, handleArrange, handleRejectArrange, handleRejectMove, itemLabel, readOnly, snapMode, storeApi, t])
 
   // ---- 键盘：方向键移动一个孔位、Delete 删除、撤销重做、保存 ----
-  const handleKeyDown = useCallback((event: ReactKeyboardEvent<HTMLDivElement>) => {
-    // 预览历史版本时设计器主体只是被隐藏：编辑快捷键（保存 / 撤销 / 删除 / 方向键）不能作用到隐藏的草稿上
-    if (previewing) return
-    // 全屏看图、调整图片（包括它弹出的小窗）里的按键会沿组件树冒泡到这里，不能拿去删除 / 移动商品
-    if (fullscreen || cropCode) return
+  /** 编辑快捷键本身。主画布的按键经下面的 handleKeyDown 过来；全屏看图在「编辑」时自己从窗口上接到按键，直接交给它。 */
+  const handleEditKey = useCallback((event: EditKeyEvent) => {
     const target = event.target as HTMLElement
     const mod = event.metaKey || event.ctrlKey
     const state = storeApi.getState()
@@ -1012,8 +1049,15 @@ export default function DesignerWorkspace({ canEdit, canManage, canView, onReloa
     if (col < 1 || row < 1 || col > maxCol || row > maxRow) return
     state.moveItem(item.guid, { bayIndex: item.bayIndex, holeCol: col, holeRow: row })
     announceText(t('planogram.designer.messages.moved', { bay: item.bayIndex, col, row }))
-    canvasRef.current?.scrollToItem(item.guid)
-  }, [announceText, cropCode, fullscreen, handleRemove, hooks, moveDeckItemByKey, moveDeckTo, previewing, readOnly, selectedGuid, shelf, storeApi, t])
+    shownCanvas()?.scrollToItem(item.guid)
+  }, [announceText, handleRemove, hooks, moveDeckItemByKey, moveDeckTo, readOnly, selectedGuid, shelf, shownCanvas, storeApi, t])
+  const handleKeyDown = useCallback((event: ReactKeyboardEvent<HTMLDivElement>) => {
+    // 预览历史版本时设计器主体只是被隐藏：编辑快捷键（保存 / 撤销 / 删除 / 方向键）不能作用到隐藏的草稿上
+    if (previewing) return
+    // 全屏看图、调整图片（包括它弹出的小窗）里的按键会沿组件树冒泡到这里，不能拿去删除 / 移动商品
+    if (fullscreen || cropCode) return
+    handleEditKey(event)
+  }, [cropCode, fullscreen, handleEditKey, previewing])
 
   // ---- 保存 / 另存为 ----
   const showSaveError = useCallback((resolved: ResolvedPlanogramError) => {
@@ -1225,13 +1269,49 @@ export default function DesignerWorkspace({ canEdit, canManage, canView, onReloa
     const next = index < 0 ? (direction === 1 ? 0 : order.length - 1) : index + direction
     if (next < 0 || next >= order.length) return false
     storeApi.getState().select(order[next].guid)
-    canvasRef.current?.scrollToItem(order[next].guid)
+    shownCanvas()?.scrollToItem(order[next].guid)
     return true
-  }, [doc.items, selectedGuid, storeApi])
+  }, [doc.items, selectedGuid, shownCanvas, storeApi])
 
   const goSpecs = useCallback(() => navigate(`${PLANOGRAM_PATH}?tab=specs`), [navigate])
   const goImageReview = useCallback((filter: ImageReviewFilter) => navigate(imageReviewPath({ filter, usedOnly: true })), [navigate])
   const goList = useCallback(() => navigate(PLANOGRAM_PATH), [navigate])
+
+  // ---- 全屏看图里直接改：交给它的是主画布用的同一批处理函数，改的是同一份草稿、同一个撤销记录 ----
+  // 只读的方案（没有编辑权限 / 已归档 / 窄屏）不给，全屏里就只能看
+  const fullscreenEditor: FullscreenEditor | undefined = fullscreen && !readOnly ? {
+    editing: fullscreenEditing,
+    onEditingChange: setFullscreenEditing,
+    canvas: {
+      selectedGuid,
+      selectedDeck,
+      snapMode,
+      conflictText: conflictLabel,
+      describeHint,
+      describeDeckMove,
+      onSelect: (guid) => storeApi.getState().select(guid),
+      onSelectDeck: (deck) => storeApi.getState().selectDeck(deck),
+      onMoveDeck: handleDragDeck,
+      onRejectDeckMove: handleRejectDeckMove,
+      onMoveItem: handleMoveItem,
+      onRejectMove: handleRejectMove,
+      onArrange: handleArrange,
+      onRejectArrange: handleRejectArrange,
+      onCopyRight: handleCopyRight,
+      onDistribute: handleDistribute,
+      onRemove: handleRemove,
+      onTabSelect: handleTabSelect,
+    },
+    onKeyDown: handleEditKey,
+    canUndo,
+    canRedo,
+    dirty,
+    saving: saveStatus === 'saving',
+    onUndo: () => storeApi.getState().undo(),
+    onRedo: () => storeApi.getState().redo(),
+    onSave: () => void handleSave(),
+    announce,
+  } : undefined
 
   return (
     <div ref={rootRef} className="planogram-designer" onKeyDown={handleKeyDown}>
@@ -1439,7 +1519,7 @@ export default function DesignerWorkspace({ canEdit, canManage, canView, onReloa
         </Suspense>
       ) : null}
       {fullscreen ? (
-        <FullscreenView header={header} name={doc.name.trim() || t('planogram.designer.untitled')} layout={layout} specs={specs} displayImages={displayImages} hooks={hooks} language={language} labels={labels} tagInsights={tagInsights} onClose={closeFullscreen} />
+        <FullscreenView header={header} name={doc.name.trim() || t('planogram.designer.untitled')} layout={layout} specs={specs} displayImages={displayImages} hooks={hooks} language={language} labels={labels} tagInsights={tagInsights} canvasRef={fullCanvasRef} editor={fullscreenEditor} onClose={closeFullscreen} />
       ) : null}
       {cropCode ? (
         <Suspense fallback={null}>
