@@ -84,6 +84,11 @@ namespace BlazorApp.Api.Tests
             Assert.True(result.Success, result.Message);
             var byGuid = result.Data!.ToDictionary(item => item.PunchGuid);
             Assert.Equal(2, byGuid["shared-in"].SharedDeviceAccountCount);
+            // 名单要能直接认出是谁：打卡人在前，姓名口径与员工列一致。
+            Assert.Equal(
+                new[] { "staff-user", "manager-user" },
+                byGuid["shared-in"].SharedDeviceAccounts!.Select(item => item.UserGuid));
+            Assert.All(byGuid["shared-in"].SharedDeviceAccounts!, item => Assert.False(string.IsNullOrWhiteSpace(item.EmployeeName)));
             Assert.Null(byGuid["own-in"].SharedDeviceAccountCount);
             // 旧版 App 打的卡没有设备 ID：证据不足，不标记。
             Assert.Null(byGuid["legacy-in"].SharedDeviceAccountCount);
@@ -127,6 +132,7 @@ namespace BlazorApp.Api.Tests
             // 先确认今日视图里确实有这条带设备 ID 的打卡，避免对空集合的断言空转。
             Assert.Contains(result.Data!.Punches, punch => punch.PunchGuid == "shared-in");
             Assert.All(result.Data.Punches, punch => Assert.Null(punch.SharedDeviceAccountCount));
+            Assert.All(result.Data.Punches, punch => Assert.Null(punch.SharedDeviceAccounts));
         }
 
         private async Task SeedDeviceFlagLoginsAsync()

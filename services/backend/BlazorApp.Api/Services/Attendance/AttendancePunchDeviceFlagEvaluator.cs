@@ -32,10 +32,10 @@ public static class AttendancePunchDeviceFlagEvaluator
         DateTime LoginAtUtc);
 
     /// <summary>
-    /// 纯规则：返回该设备在打卡时刻之前出现过的不同账号数（含打卡人自己）；
+    /// 纯规则：返回该设备在打卡时刻之前出现过的不同账号（打卡人自己排第一，其余按最近登录时间倒序）；
     /// 不足 2 个、没有设备 ID、或这是门店登记设备（设备登录）时返回 null，表示不标记。
     /// </summary>
-    public static int? CountSharedAccounts(
+    public static IReadOnlyList<string>? FindSharedAccounts(
         string? punchUserGuid,
         string? deviceId,
         DateTime punchTimeUtc,
@@ -49,10 +49,9 @@ public static class AttendancePunchDeviceFlagEvaluator
 
         var windowStart = punchTimeUtc - LookBack;
         var windowEnd = punchTimeUtc + ClockSkewTolerance;
-        var accounts = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
-        {
-            punchUserGuid.Trim(),
-        };
+        var punchUser = punchUserGuid.Trim();
+        // 除打卡人之外的账号 → 窗口内最近一次登录时间（排序用）。
+        var otherAccounts = new Dictionary<string, DateTime>(StringComparer.OrdinalIgnoreCase);
 
         foreach (var login in deviceLogins)
         {
@@ -73,16 +72,30 @@ public static class AttendancePunchDeviceFlagEvaluator
                 && string.Equals(login.LoginSource, AppLoginSource, StringComparison.Ordinal)
                 && !string.IsNullOrWhiteSpace(login.UserGuid))
             {
-                accounts.Add(login.UserGuid.Trim());
+                var account = login.UserGuid.Trim();
+                if (!string.Equals(account, punchUser, StringComparison.OrdinalIgnoreCase)
+                    && (!otherAccounts.TryGetValue(account, out var latest) || login.LoginAtUtc > latest))
+                {
+                    otherAccounts[account] = login.LoginAtUtc;
+                }
             }
         }
 
-        return accounts.Count >= 2 ? accounts.Count : null;
+        return otherAccounts.Count == 0
+            ? null
+            : otherAccounts
+                .OrderByDescending(item => item.Value)
+                .ThenBy(item => item.Key, StringComparer.OrdinalIgnoreCase)
+                .Select(item => item.Key)
+                .Prepend(punchUser)
+                .ToList();
     }
 
     /// <summary>
-    /// 批量给打卡 DTO 填 <see cref="AttendancePunchDto.SharedDeviceAccountCount"/>。
-    /// 只查一次登录记录（按设备 ID 分批 IN 查询，走 IX_UserLoginDeviceRecord_Hardware_LoginAt 索引）。
+    /// 批量给打卡 DTO 填 <see cref="AttendancePunchDto.SharedDeviceAccountCount"/> 与
+    /// <see cref="AttendancePunchDto.SharedDeviceAccounts"/>。
+    /// 只查一次登录记录（按设备 ID 分批 IN 查询，走 IX_UserLoginDeviceRecord_Hardware_LoginAt 索引）；
+    /// 有打卡被标记时再查一次用户表补姓名。
     /// </summary>
     public static async Task PopulateAsync(
         ISqlSugarClient db,
@@ -107,7 +120,7 @@ public static class AttendancePunchDeviceFlagEvaluator
         foreach (var chunk in hardwareIds.Chunk(QueryChunkSize))
         {
             var ids = chunk.ToList();
-            // 设备登录不受回看窗口限制（见 CountSharedAccounts），所以窗口条件用 OR 放行它。
+            // 设备登录不受回看窗口限制（见 FindSharedAccounts），所以窗口条件用 OR 放行它。
             var rows = await db.Queryable<UserLoginDeviceRecord>()
                 .Where(item => !item.IsDeleted
                     && item.HardwareId != null
@@ -135,11 +148,46 @@ public static class AttendancePunchDeviceFlagEvaluator
                 continue;
             }
 
-            punch.SharedDeviceAccountCount = CountSharedAccounts(
+            var accounts = FindSharedAccounts(
                 punch.UserGuid,
                 punch.DeviceId,
                 punch.PunchTimeUtc,
                 logins);
+            punch.SharedDeviceAccountCount = accounts?.Count;
+            punch.SharedDeviceAccounts = accounts?
+                .Select(userGuid => new AttendanceSharedDeviceAccountDto { UserGuid = userGuid })
+                .ToList();
+        }
+
+        // 标记先填好再补姓名：用户表查询出错时由调用方记日志，标记和账号数仍然保留。
+        await PopulateAccountNamesAsync(
+            db,
+            candidates.SelectMany(item => item.SharedDeviceAccounts ?? []).ToList());
+    }
+
+    /// <summary>按 UserGuid 补账号姓名；已删除、已离职、其它分店的账号也要能认出是谁，所以不过滤状态和分店。</summary>
+    private static async Task PopulateAccountNamesAsync(
+        ISqlSugarClient db,
+        IReadOnlyCollection<AttendanceSharedDeviceAccountDto> accounts)
+    {
+        var byUser = accounts.ToLookup(item => item.UserGuid, StringComparer.OrdinalIgnoreCase);
+        foreach (var chunk in byUser.Select(group => group.Key).Chunk(QueryChunkSize))
+        {
+            var ids = chunk.ToList();
+            var users = await db.Queryable<User>()
+                .Where(item => ids.Contains(item.UserGUID))
+                .Select(item => new { item.UserGUID, item.Username, item.FullName, item.GivenName, item.Nickname })
+                .ToListAsync();
+            foreach (var user in users)
+            {
+                foreach (var account in byUser[user.UserGUID])
+                {
+                    // 全名口径与打卡列表的员工列一致：没填全名用登录名。
+                    account.EmployeeName = string.IsNullOrWhiteSpace(user.FullName) ? user.Username : user.FullName.Trim();
+                    account.EmployeeNickname = string.IsNullOrWhiteSpace(user.Nickname) ? null : user.Nickname.Trim();
+                    account.EmployeeGivenName = string.IsNullOrWhiteSpace(user.GivenName) ? null : user.GivenName.Trim();
+                }
+            }
         }
     }
 }

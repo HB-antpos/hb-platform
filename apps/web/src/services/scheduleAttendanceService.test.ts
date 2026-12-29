@@ -93,6 +93,21 @@ assertEqual(
   2,
   '应兼容 camelCase 的共用设备账号数',
 )
+assertEqual(punch.sharedDeviceAccounts, undefined, '后端没返回共用设备账号名单时应保持为空')
+assertEqual(
+  JSON.stringify(normalizeAttendancePunch({
+    punchGuid: 'punch-shared',
+    sharedDeviceAccounts: [
+      { userGuid: 'user-a', employeeName: 'Ming Li', employeeNickname: 'Leo', employeeGivenName: 'Ming' },
+      { UserGuid: 'user-b', EmployeeName: 'Fang Wang' },
+    ],
+  }).sharedDeviceAccounts),
+  JSON.stringify([
+    { userGuid: 'user-a', userName: 'Ming Li', userNickname: 'Leo', userGivenName: 'Ming' },
+    { userGuid: 'user-b', userName: 'Fang Wang' },
+  ]),
+  '共用设备账号名单应兼容两种大小写并保持后端顺序',
+)
 
 const approval = normalizeAttendanceApproval({
   ApprovalGuid: 'approval-1',
