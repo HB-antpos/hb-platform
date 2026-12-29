@@ -37,7 +37,22 @@ RUN dotnet build "BlazorApp.Api.csproj" -c Release -o /app/build --no-restore ||
 
 # 发布应用程序（生成运行时所需的所有文件）
 FROM build AS publish
-RUN dotnet publish "BlazorApp.Api.csproj" -c Release -o /app/publish --no-restore
+# 这个镜像只在 Linux 上跑。发布不限定平台时，NuGet 包会把每个操作系统的原生库都放进 runtimes/，
+# 单是 Microsoft.ML.OnnxRuntime 的 iOS、安卓、Windows、macOS 版本就有约 300MB，在 Linux 上永远不会被加载。
+# 发布完把「明确不是 Linux」的平台目录删掉。要点：
+# - 和 publish 写在同一个 RUN 里，这样构建缓存里也不会留着那 300MB；
+# - 只按操作系统前缀删，linux-*、unix 等一律保留，以后换 ARM 服务器或新加别的原生库都不用改这里；
+# - 运行时只按当前平台去找原生库，别的平台的目录不在了不影响启动和加载。
+RUN dotnet publish "BlazorApp.Api.csproj" -c Release -o /app/publish --no-restore && \
+    if [ -d /app/publish/runtimes ]; then \
+        echo "runtimes before prune: $(du -sm /app/publish/runtimes | cut -f1) MB" && \
+        find /app/publish/runtimes -mindepth 1 -maxdepth 1 -type d \
+            \( -name 'win*' -o -name 'osx*' -o -name 'ios*' -o -name 'android*' \
+               -o -name 'maccatalyst*' -o -name 'tvos*' -o -name 'browser*' \) \
+            -exec rm -rf {} + && \
+        echo "runtimes after prune: $(du -sm /app/publish/runtimes | cut -f1) MB" && \
+        ls /app/publish/runtimes; \
+    fi
 
 # 运行时阶段 - 使用轻量级运行时镜像
 FROM mcr.microsoft.com/dotnet/aspnet:9.0 AS final
