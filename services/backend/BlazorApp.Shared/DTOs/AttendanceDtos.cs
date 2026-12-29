@@ -268,6 +268,16 @@ namespace BlazorApp.Shared.DTOs
         public string? Status { get; set; }
     }
 
+    /// <summary>登录过同一台打卡手机的账号；姓名三项的口径与打卡列表的员工列一致，页面按「昵称 / 全名」开关显示。</summary>
+    public class AttendanceSharedDeviceAccountDto
+    {
+        public string UserGuid { get; set; } = string.Empty;
+        /// <summary>全名；没填全名时是登录名。账号在用户表里查不到时为空。</summary>
+        public string? EmployeeName { get; set; }
+        public string? EmployeeNickname { get; set; }
+        public string? EmployeeGivenName { get; set; }
+    }
+
     public class AttendancePunchDto
     {
         public string PunchGuid { get; set; } = string.Empty;
@@ -286,6 +296,11 @@ namespace BlazorApp.Shared.DTOs
         /// 2 及以上表示可能有人登录同事账号替人打卡，只是复核线索不是违规结论；空表示没有标记。
         /// </summary>
         public int? SharedDeviceAccountCount { get; set; }
+        /// <summary>
+        /// 共用设备标记对应的账号名单（打卡人自己排第一，其余按最近登录时间倒序），条数与 <see cref="SharedDeviceAccountCount"/> 一致。
+        /// 没有标记时为空；员工自己的视图恒为空，不能让员工看到还有谁登录过。
+        /// </summary>
+        public List<AttendanceSharedDeviceAccountDto>? SharedDeviceAccounts { get; set; }
         public double? LocationLatitude { get; set; }
         public double? LocationLongitude { get; set; }
         public double? LocationAccuracy { get; set; }

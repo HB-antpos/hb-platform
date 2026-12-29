@@ -209,8 +209,12 @@ assert(recordColumnsSource.includes('buildAttendanceMealPaySummary(record)'), '�
     pageSource.includes('getSharedDeviceAccountCount(record)') && pageSource.includes("t('posAdmin.scheduleAttendance.deviceFlag.shared')"),
     '共用设备标记必须经 getSharedDeviceAccountCount 判定（≥2 才显示），文案走多语言',
   )
+  assert(
+    pageSource.includes('record.sharedDeviceAccounts.map(') && pageSource.includes('resolveEmployeeDisplay(account.userGuid, account)'),
+    '共用设备提示要列出账号，叫法与员工列共用 resolveEmployeeDisplay',
+  )
   const deviceFlagKeys = (file: string) => Object.keys(JSON.parse(readFileSync(path.resolve(process.cwd(), 'src/pages/PosAdmin/ScheduleAttendance', file), 'utf8')).posAdmin.scheduleAttendance.deviceFlag)
-  for (const key of ['shared', 'sharedTip']) {
+  for (const key of ['shared', 'sharedTip', 'sharedAccounts', 'sharedAccountName']) {
     assert(
       deviceFlagKeys('scheduleAttendanceMessages.zh.json').includes(key) && deviceFlagKeys('scheduleAttendanceMessages.en.json').includes(key),
       `共用设备文案 ${key} 中英文都要有`,

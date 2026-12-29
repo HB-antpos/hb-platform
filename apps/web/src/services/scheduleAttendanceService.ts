@@ -14,6 +14,7 @@ import type {
   AttendanceReviewStartsDto,
   AttendanceScheduleDto,
   AttendanceSettingsDto,
+  AttendanceSharedDeviceAccountDto,
   AttendanceStoreHolidayDto,
   AttendanceTimingRuleScopeDto,
   AttendanceTimingRulesDto,
@@ -174,8 +175,19 @@ function normalizeAttendanceMealClaim(value: unknown): AttendanceMealClaimDto | 
   }
 }
 
+function normalizeSharedDeviceAccount(value: unknown): AttendanceSharedDeviceAccountDto {
+  const source = asRecord(value)
+  return {
+    userGuid: readCompat<string>(source, 'userGuid', 'UserGuid') ?? '',
+    userName: readCompat<string>(source, 'employeeName', 'EmployeeName'),
+    userNickname: readCompat<string>(source, 'employeeNickname', 'EmployeeNickname'),
+    userGivenName: readCompat<string>(source, 'employeeGivenName', 'EmployeeGivenName'),
+  }
+}
+
 export function normalizeAttendancePunch(value: unknown): AttendancePunchDto {
   const source = asRecord(value)
+  const sharedDeviceAccounts = readCompat<unknown>(source, 'sharedDeviceAccounts', 'SharedDeviceAccounts')
   return {
     punchGuid: readCompat<string>(source, 'punchGuid', 'PunchGuid') ?? '',
     scheduleGuid: readCompat<string>(source, 'scheduleGuid', 'ScheduleGuid'),
@@ -194,6 +206,7 @@ export function normalizeAttendancePunch(value: unknown): AttendancePunchDto {
     status: readCompat<AttendancePunchDto['status']>(source, 'status', 'Status') ?? 'Normal',
     deviceId: readCompat<string>(source, 'deviceId', 'DeviceId'),
     sharedDeviceAccountCount: readCompat<number>(source, 'sharedDeviceAccountCount', 'SharedDeviceAccountCount'),
+    sharedDeviceAccounts: Array.isArray(sharedDeviceAccounts) ? sharedDeviceAccounts.map(normalizeSharedDeviceAccount) : undefined,
     source: readCompat<string>(source, 'source', 'Source'),
     remark: readCompat<string>(source, 'remark', 'Remark'),
     locationLatitude: readCompat<number>(source, 'locationLatitude', 'LocationLatitude'),

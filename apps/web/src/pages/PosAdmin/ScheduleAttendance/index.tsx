@@ -1063,11 +1063,34 @@ export default function ScheduleAttendancePage() {
 
   // 共用设备标记：同一台手机近期登录过多个账号，提示店长核实是否有人登录同事账号代打卡。
   // 只是复核线索，不改打卡状态、不拦截；账号数不足 2 或后端没返回时不显示。
+  // 提示里逐个列出账号，叫法与员工列一致（跟「昵称 / 全名」开关走，括号里补另一种叫法）。
   const sharedDeviceTag = (record: AttendancePunchDto) => {
     const accountCount = getSharedDeviceAccountCount(record)
     if (accountCount === undefined) return null
     return (
-      <Tooltip title={t('posAdmin.scheduleAttendance.deviceFlag.sharedTip', { count: accountCount })}>
+      <Tooltip
+        title={(
+          <>
+            <div>{t('posAdmin.scheduleAttendance.deviceFlag.sharedTip', { count: accountCount })}</div>
+            {record.sharedDeviceAccounts?.length ? (
+              <div style={{ marginTop: 8 }}>
+                <div>{t('posAdmin.scheduleAttendance.deviceFlag.sharedAccounts')}</div>
+                {record.sharedDeviceAccounts.map((account) => {
+                  const display = resolveEmployeeDisplay(account.userGuid, account)
+                  return (
+                    <div key={account.userGuid}>
+                      {'• '}
+                      {display.alt
+                        ? t('posAdmin.scheduleAttendance.deviceFlag.sharedAccountName', { name: display.primary, alt: display.alt.name })
+                        : display.primary}
+                    </div>
+                  )
+                })}
+              </div>
+            ) : null}
+          </>
+        )}
+      >
         <Tag color="orange" icon={<WarningOutlined />}>
           {t('posAdmin.scheduleAttendance.deviceFlag.shared')}
         </Tag>
@@ -1567,6 +1590,20 @@ export default function ScheduleAttendancePage() {
     segment.match ? <mark key={index}>{segment.text}</mark> : <span key={index}>{segment.text}</span>
   ))
 
+  // 某个人当前该显示什么名字：员工列和「共用设备」提示共用，保证同一个人两处叫法一致。
+  const resolveEmployeeDisplay = (
+    guid: string,
+    record: { userName?: string; userNickname?: string; userGivenName?: string },
+  ) => resolveEmployeeCell({
+    userGuid: guid,
+    mode: staffNameMode,
+    source: rosterByGuid.get(guid),
+    nicknameName: rosterNicknameNames.get(guid),
+    recordName: record.userName,
+    recordNickname: record.userNickname,
+    recordGivenName: record.userGivenName,
+  })
+
   // 员工列：第一行显示名（昵称 / 全名跟开关走），第二行灰字补另一种叫法；完整 GUID 收进悬停提示并可复制。
   // 名单里的人按名单显示（含重名区分）；名单外的人（如管理员在店里打卡、已离职）用记录自带的昵称 / 名 / 全名，
   // 打卡接口会带回这三项；名单里没有、记录也没带名字的人才显示 GUID 前 8 位。
@@ -1580,15 +1617,7 @@ export default function ScheduleAttendancePage() {
   }) => {
     const guid = record.userGuid || record.applicantUserGuid
     if (!guid) return <Typography.Text type="secondary">--</Typography.Text>
-    const display = resolveEmployeeCell({
-      userGuid: guid,
-      mode: staffNameMode,
-      source: rosterByGuid.get(guid),
-      nicknameName: rosterNicknameNames.get(guid),
-      recordName: record.userName || record.applicantName,
-      recordNickname: record.userNickname,
-      recordGivenName: record.userGivenName,
-    })
+    const display = resolveEmployeeDisplay(guid, { ...record, userName: record.userName || record.applicantName })
     return (
       <Tooltip
         mouseLeaveDelay={0.2}
