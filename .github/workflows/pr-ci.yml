@@ -49,6 +49,14 @@ concurrency:
   group: pr-ci-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+env:
+  # 拉代码卡死时尽快放弃：传输速度连续 60 秒低于 1 MB/s 就由 git 自己中止，actions/checkout 自带的重试接手
+  # （最多 3 次，间隔 10～20 秒）。不设时 git fetch 会一直挂到作业超时，一个作业卡死就让整轮失败、
+  # PR 被踢出合并队列（2026-12-29 当天 10 轮队列检查败了 5 轮）。
+  # 近 10 天 1600 多次正常拉取最长 26 秒，其中服务器打包时约 10 秒没有数据，都碰不到这个阈值。
+  GIT_HTTP_LOW_SPEED_LIMIT: '1000000'
+  GIT_HTTP_LOW_SPEED_TIME: '60'
+
 jobs:
   plan:
     name: PR CI / plan
@@ -117,7 +125,12 @@ jobs:
       # 现有 Node 测试把“本地日”定义为 Brisbane；限制在 Node lane，避免改变原生/.NET runner。
       TZ: Australia/Brisbane
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      # 占位条目没有代码要跑，不拉代码：每少一次拉取，就少一处能卡死整轮的地方。其余四个平台矩阵同理。
+      - name: 没有选中 Node 组件时直接通过
+        if: matrix.component == 'noop'
+        run: echo 'linux_node=noop'
+      - if: matrix.component != 'noop'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           # 共享迁移门禁直接复核固定基线的归属与语义；双端 lane 必须取得完整历史。
           fetch-depth: ${{ (matrix.component == 'pos-ipad' || matrix.component == 'pos-handheld') && '0' || '1' }}
@@ -141,6 +154,7 @@ jobs:
           --state '.artifacts/quality-baseline/${{ matrix.component }}.state.json'
       - name: 执行 Node 组件门禁
         id: verify
+        if: matrix.component != 'noop'
         env:
           # @zeller-public/*（Zeller 刷卡 SDK）只在 Zeller 私有 npm 源上，根 .npmrc 从这个变量取令牌。
           # 值是 Zeller 开发者文档公开的只读令牌，存在仓库 Secret 里不进代码；npm 缓存命中时不会访问私有源。
@@ -193,7 +207,11 @@ jobs:
     runs-on: ${{ matrix.runner }}
     timeout-minutes: ${{ matrix.timeout }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - name: 没有选中 .NET 组件时直接通过
+        if: matrix.component == 'noop'
+        run: echo 'linux_dotnet=noop'
+      - if: matrix.component != 'noop'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - if: matrix.component != 'noop'
         uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73
         with:
@@ -211,6 +229,7 @@ jobs:
           --lane backend --state .artifacts/quality-baseline/backend.state.json
       - name: 执行 .NET 组件门禁
         id: verify
+        if: matrix.component != 'noop'
         env:
           # pos-contract 会在仓库根 npm ci，需要 Zeller 私有 npm 源的令牌（见 Node 组件门禁的说明）。
           ZELLER_NPM_TOKEN: ${{ secrets.ZELLER_NPM_TOKEN }}
@@ -254,7 +273,11 @@ jobs:
     runs-on: ${{ matrix.runner }}
     timeout-minutes: ${{ matrix.timeout }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - name: 没有选中 WPF 组件时直接通过
+        if: matrix.component == 'noop'
+        run: echo 'windows=noop'
+      - if: matrix.component != 'noop'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - name: 检测预装 .NET SDK 与 .NET 8 运行时
         id: sdk
         if: matrix.component != 'noop'
@@ -302,6 +325,7 @@ jobs:
           ZELLER_NUGET_TOKEN: ${{ secrets.ZELLER_NUGET_TOKEN }}
         run: ./scripts/ci/check-zeller-feed.ps1
       - name: 构建并测试 WPF
+        if: matrix.component != 'noop'
         shell: pwsh
         env:
           # WPF 客户端引用 Zeller.PaymentsSdk，只能从 Zeller 私有源下载（apps/pos-wpf/NuGet.config）。
@@ -340,7 +364,11 @@ jobs:
     env:
       CI_PROFILE: ${{ needs.plan.outputs.profile }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - name: 没有选中 Apple 原生组件时直接通过
+        if: matrix.component == 'noop'
+        run: echo 'macos=noop'
+      - if: matrix.component != 'noop'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - if: matrix.component != 'noop'
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
         with:
@@ -350,6 +378,7 @@ jobs:
             package-lock.json
             apps/supplier-order-extension/package-lock.json
       - name: 构建并测试 Apple 原生组件
+        if: matrix.component != 'noop'
         shell: bash
         env:
           # 仓库根 npm ci 需要 Zeller 私有 npm 源的令牌（见 Node 组件门禁的说明）。
@@ -383,7 +412,11 @@ jobs:
     env:
       CI_PROFILE: ${{ needs.plan.outputs.profile }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - name: 没有选中 Android 原生模块时直接通过
+        if: matrix.component == 'noop'
+        run: echo 'android=noop'
+      - if: matrix.component != 'noop'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - if: matrix.component != 'noop'
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
         with:
@@ -408,6 +441,7 @@ jobs:
         with:
           cache-read-only: ${{ github.ref_name != 'main' }}
       - name: 构建并测试 Android 原生模块
+        if: matrix.component != 'noop'
         shell: bash
         env:
           # 仓库根 npm ci 需要 Zeller 私有 npm 源的令牌（见 Node 组件门禁的说明）。
@@ -443,7 +477,9 @@ jobs:
       CI_SCHEMA_SQL_CONTAINER_NAME: hbweb-schema-sql-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.shard }}
       HBWEB_SCHEMA_SQLSERVER_TEST_CONNECTION: Server=localhost,1433;User Id=sa;Password=HbCi_2026!Safe_Only;Encrypt=False;TrustServerCertificate=True;Connect Timeout=30
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      # 非 Backend PR 只走下面的占位输出，不需要代码，同样不拉。
+      - if: ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group') && contains(fromJSON(needs.plan.outputs.components), 'backend') }}
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - name: 非 Backend PR 无需运行真实 Schema SQL
         if: ${{ !(github.event_name == 'pull_request' || github.event_name == 'merge_group') || !contains(fromJSON(needs.plan.outputs.components), 'backend') }}
         run: echo 'schema_sql=noop'
@@ -554,7 +590,8 @@ jobs:
       - schema_sql
       - quality_report
     runs-on: ubuntu-24.04
-    timeout-minutes: 1
+    # 平时约 20 秒。拉代码每卡死一次多花约 80 秒（60 秒中止 + 最多 20 秒等待），4 分钟与 plan 一样能容纳两次。
+    timeout-minutes: 4
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
@@ -656,7 +693,8 @@ jobs:
       - weekly_sql
       - weekly_performance
     runs-on: ubuntu-24.04
-    timeout-minutes: 1
+    # 与 required 相同：容纳拉代码卡死后的重试。
+    timeout-minutes: 4
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
