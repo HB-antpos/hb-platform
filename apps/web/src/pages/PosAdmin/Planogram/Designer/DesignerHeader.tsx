@@ -28,7 +28,7 @@ interface DesignerHeaderProps {
   onBack: () => void
   onUndo: () => void
   onRedo: () => void
-  /** 全屏看图（只读，谁能打开设计器谁就能用）。 */
+  /** 全屏看图（谁能打开设计器谁就能用；方案能改的话，在里面也能拖动、删除、改价）。 */
   onFullscreen: () => void
   onSaveAs: () => void
   onSave: () => void

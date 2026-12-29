@@ -11,6 +11,7 @@ import {
   useState,
   type KeyboardEvent as ReactKeyboardEvent,
   type PointerEvent as ReactPointerEvent,
+  type ReactNode,
 } from 'react'
 import type { ProductSpecListItemDto } from '../../../../types/planogram'
 import { toProductThumbnailUrl } from '../../../../utils/productImageThumbnail'
@@ -279,6 +280,8 @@ export interface BoardCanvasLabels {
   float: { aria: string; copyRight: string; distribute: string; remove: string }
   /** onDeck = 摆在层板 / 底板上的商品：col 是这一层左起第几个，row 是层板所在的行（0 = 底板）。 */
   itemTitle: (args: { name: string; code: string; qty: number; bay: number; col: number; row: number; conflicts: string[]; specChanged: boolean; onDeck: boolean }) => string
+  /** true = 鼠标停在商品上时不弹浏览器自带的文字提示（外层自己画了悬停卡片，同一件商品不弹两份）；读屏名称照旧。 */
+  hideItemTip?: boolean
   /** 层板的悬浮提示 / 读屏名称；count = 上面摆了几个商品。 */
   deckTitle: (args: { bay: number; row: number; thicknessMm: number; count: number }) => string
 }
@@ -388,6 +391,8 @@ interface BoardCanvasProps {
   onCopyRight: () => void
   onDistribute: () => void
   onRemove: () => void
+  /** 浮动工具条最前面多放的按钮（全屏看图里的「改价 / 打折」）；不传 = 只有复制、均分、删除。 */
+  floatExtra?: ReactNode
   onZoomChange: (zoom: number) => void
   /** 首次画出货架、货架尺寸或画布尺寸变了：外层按当前的适应方式重算缩放。 */
   onViewportResize?: () => void
@@ -634,7 +639,7 @@ interface ItemShapeProps {
   dragging: boolean
   m: CanvasMetrics
   showTags: boolean
-  labels: Pick<BoardCanvasLabels, 'itemTitle' | 'specChanged'>
+  labels: Pick<BoardCanvasLabels, 'itemTitle' | 'specChanged' | 'hideItemTip'>
   onPointerDown: (guid: string, event: ReactPointerEvent<SVGGElement>) => void
   /** 打印（PDF）模式：白底、描边略深、无选中手柄 / 交互 / 悬浮提示，价格与序号气泡按开关，冲突仍标红。 */
   print?: ItemPrintOptions
@@ -765,7 +770,7 @@ const ItemShape = memo(function ItemShape({ view, selected, dragging, m, showTag
 
   const body = (
     <>
-      {print || plain ? null : <title>{title}</title>}
+      {print || plain || labels.hideItemTip ? null : <title>{title}</title>}
       {/* 挂钩两孔点（双钩两个，单钩一个；摆在层板上的商品没有） */}
       {Array.from({ length: view.holeSpanX }, (_, k) => (
         <circle key={k} cx={boardLeftPx + (g.holeX + k * view.holePitchXMm) * S} cy={m.oy + g.holeY * S} r={holeRadius} fill="#595959" />
@@ -1729,12 +1734,12 @@ const BoardCanvas = forwardRef<BoardCanvasHandle, BoardCanvasProps>(function Boa
     const pack = element?.querySelector('rect') ?? element
     latest.current.onHoverItem?.(pack && guid ? { guid, rect: pack.getBoundingClientRect() } : null)
   }, [])
-  /** 滚动、平移、缩放以后商品换了位置：先当作移开，鼠标再动时重新上报。 */
+  /** 滚动、平移、缩放，或者方案里的商品变了（拖动、删除、撤销）以后，商品换了位置：先当作移开，鼠标再动时重新上报。 */
   const clearHover = useCallback(() => {
     hoverRef.current = null
     latest.current.onHoverItem?.(null)
   }, [])
-  useEffect(clearHover, [clearHover, metrics])
+  useEffect(clearHover, [clearHover, items, metrics])
 
   // ---- 画布内拖动已放商品（pointer capture） ----
   const finishDrag = useCallback(() => {
@@ -2055,12 +2060,20 @@ const BoardCanvas = forwardRef<BoardCanvasHandle, BoardCanvasProps>(function Boa
     return href && !failedImages.has(href) ? { href, whole: false, crop: null } : null
   }
   const selectedEntry = selectedGuid ? placed.find((entry) => entry.item.guid === selectedGuid) : undefined
+  // 工具条里多放了按钮（floatExtra）就不是原来的宽度了：画出来以后量一下，按量到的宽度居中、不超出画布。没多放时一直是 0，位置照旧
+  const floatRef = useRef<HTMLDivElement | null>(null)
+  const [floatWidth, setFloatWidth] = useState(0)
+  useBeforePaint(() => {
+    setFloatWidth(props.floatExtra ? floatRef.current?.offsetWidth ?? 0 : 0)
+  })
   const toolbar = useMemo(() => {
     if (!selectedEntry?.geometry || !ctx || !metrics) return null
     const cx = metrics.ox + (bayBoardOriginX(ctx.shelf, selectedEntry.item.bayIndex) + selectedEntry.geometry.centerX) * metrics.scale
     const top = metrics.oy + selectedEntry.geometry.top * metrics.scale
-    return { left: Math.max(4, Math.min(metrics.width - 190, cx - 90)), top: Math.max(2, top - 52) }
-  }, [ctx, metrics, selectedEntry])
+    // 只有复制、均分、删除三个按钮时按 180 px 宽算
+    const width = floatWidth || 180
+    return { left: Math.max(4, Math.min(metrics.width - width - 10, cx - width / 2)), top: Math.max(2, top - 52) }
+  }, [ctx, floatWidth, metrics, selectedEntry])
   const cursorClass = panning ? ' is-panning' : spaceHeld || readOnly ? ' is-pannable' : ''
 
   return (
@@ -2156,7 +2169,8 @@ const BoardCanvas = forwardRef<BoardCanvasHandle, BoardCanvasProps>(function Boa
           </svg>
           {/* 拖动中（画布内拖动或从商品库拖入）不显示浮动工具条，免得盖住落点提示 */}
           {toolbar && !readOnly && !draggingGuid && !externalHint ? (
-            <div className="planogram-designer-float" style={{ left: toolbar.left, top: toolbar.top }} role="toolbar" aria-label={labels.float.aria}>
+            <div ref={floatRef} className="planogram-designer-float" style={{ left: toolbar.left, top: toolbar.top }} role="toolbar" aria-label={labels.float.aria}>
+              {props.floatExtra}
               <button type="button" onClick={onCopyRight}><CopyOutlined aria-hidden="true" /> {labels.float.copyRight}</button>
               {/* 整行均分是按孔位排的，只对挂着的商品有意义；摆在层板上的本来就是挨着排的 */}
               {selectedEntry && isDeckPlaced(selectedEntry) ? null : <button type="button" onClick={onDistribute}><ColumnWidthOutlined aria-hidden="true" /> {labels.float.distribute}</button>}

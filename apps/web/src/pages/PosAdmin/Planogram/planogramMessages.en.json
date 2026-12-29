@@ -106,10 +106,16 @@
         "remove": "Delete"
       },
       "fullscreen": {
+        "editHint": "Drag a product to move it · Delete removes it · Ctrl + Z undoes · Hold Space and drag to pan · Ctrl / ⌘ + scroll to zoom",
+        "escDeselect": "to deselect",
         "escExit": "to exit",
         "exit": "Exit",
         "hint": "Ctrl / ⌘ + scroll to zoom · Drag to pan · Hover a product for a larger image",
         "hook": "Hook",
+        "mode": "View or edit",
+        "modeEdit": "Edit",
+        "modeTip": "Edit: move and remove products or change prices right here. View: look only, so nothing gets dragged by accident",
+        "modeView": "View",
         "open": "Full screen",
         "package": "Pack",
         "perFacing": "Per facing",
@@ -117,9 +123,11 @@
         "readOnly": "Read-only: products cannot be moved here",
         "realistic": "Realistic",
         "realisticTip": "Adds shadows and prints item numbers on the price tags, closer to the real shelf",
+        "removed": "Removed {{name}} from this plan",
         "summary": "{{shelf}} · {{bays}}-bay · {{hooks}} hooks · {{units}} pcs",
         "summaryDecks": "{{shelf}} · {{bays}}-bay · {{hooks}} hooks · {{facings}} shelf facings · {{units}} pcs",
-        "units": "{{count}} pcs"
+        "units": "{{count}} pcs",
+        "viewOnly": "View only · Switch to Edit above to move, reprice or remove products"
       },
       "hasUnsaved": "Unsaved changes",
       "hint": {

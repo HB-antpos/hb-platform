@@ -202,6 +202,21 @@ assertEqual(count(selected, 'fill="#fff" stroke="#1677ff"'), 4, '选中覆盖层
 assert(selected.includes('role="toolbar"') && selected.includes('向右复制') && selected.includes('整行均分'), '可编辑时显示浮动工具条')
 assert(!render({ selectedGuid: 'i1', readOnly: true }).includes('role="toolbar"'), '只读时不显示浮动工具条')
 assert(!render({ selectedGuid: 'i4' }).includes('role="toolbar"'), '没有占位几何（缺参数）的条目不显示浮动工具条')
+// 工具条的位置：没多放按钮时和原来一样（按 180 px 宽居中，不超出画布）
+const floatLeft = Math.max(4, Math.min(metrics.width - 190, metrics.ox + (15 + (byGuid('i1')[0].geometry?.centerX ?? 0)) * metrics.scale - 90))
+assert(selected.includes(`left:${floatLeft}px`), '没多放按钮时浮动工具条的位置不变')
+// 外层往工具条最前面多放的按钮（全屏看图里的「改价 / 打折」）：排在复制前面；不传、只读、没选中时都不出现
+const priceButton = <button type="button">改价 / 打折</button>
+const withExtra = render({ selectedGuid: 'i1', floatExtra: priceButton })
+assert(withExtra.includes('改价 / 打折') && withExtra.indexOf('改价 / 打折') < withExtra.indexOf('向右复制'), '多放的按钮在工具条最前面')
+assert(withExtra.includes('向右复制') && withExtra.includes('整行均分') && withExtra.includes('aria-label="删除"'), '多放按钮以后复制、均分、删除都还在')
+assert(!selected.includes('改价 / 打折'), '不传就只有复制、均分、删除')
+assert(!render({ selectedGuid: 'i1', readOnly: true, floatExtra: priceButton }).includes('改价 / 打折'), '只读时多放的按钮也不出现')
+assert(!render({ floatExtra: priceButton }).includes('改价 / 打折'), '没选中商品时没有工具条，多放的按钮也不出现')
+// 外层自己画悬停卡片时（全屏看图的编辑模式）：不弹浏览器自带提示；读屏名称、冲突标记、选中手柄都照旧
+const noTip = render({ selectedGuid: 'i1', labels: { ...labels, hideItemTip: true } })
+assert(!noTip.includes('<title>') && noTip.includes('aria-label="圆珠笔 10 支(XD0001202)'), '不弹自带提示时读屏名称保留')
+assert(noTip.includes('#ff4d4f') && noTip.includes('>!</text>') && count(noTip, 'fill="#fff" stroke="#1677ff"') === 4, '不弹自带提示不等于看图模式：冲突照常标红，选中有手柄')
 // 选中不改变商品的 DOM 顺序（否则浏览器会丢掉 pointer capture）：选中前后 data-item-guid 的出现顺序一致
 const order = (markup: string) => [...markup.matchAll(/data-item-guid="([^"]+)"/g)].map((match) => match[1]).join(',')
 assertEqual(order(selected), order(html), '选中不重排商品 DOM')

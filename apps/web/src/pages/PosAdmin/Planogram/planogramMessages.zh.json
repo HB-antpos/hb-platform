@@ -106,10 +106,16 @@
         "remove": "删除"
       },
       "fullscreen": {
+        "editHint": "拖动商品换位置 · Delete 删除 · Ctrl + Z 撤销 · 按住空格拖动平移 · Ctrl / ⌘ + 滚轮缩放",
+        "escDeselect": "取消选中",
         "escExit": "退出",
         "exit": "退出看图",
         "hint": "Ctrl / ⌘ + 滚轮缩放 · 拖动平移 · 鼠标移到商品上看大图",
         "hook": "挂钩",
+        "mode": "看图还是编辑",
+        "modeEdit": "编辑",
+        "modeTip": "编辑：直接在这里拖动、删除商品，改价 / 打折。看图：只看不改，不会误拖商品",
+        "modeView": "看图",
         "open": "全屏看图",
         "package": "包装",
         "perFacing": "每面位",
@@ -117,9 +123,11 @@
         "readOnly": "只读：这里不能拖动商品",
         "realistic": "实景",
         "realisticTip": "商品带阴影，货号印在价签上，更接近店里的样子",
+        "removed": "已从方案里拿掉 {{name}}",
         "summary": "{{shelf}} · {{bays}} 节 · {{hooks}} 个挂钩 · {{units}} 件",
         "summaryDecks": "{{shelf}} · {{bays}} 节 · {{hooks}} 个挂钩 · {{facings}} 个层板面位 · {{units}} 件",
-        "units": "{{count}} 件"
+        "units": "{{count}} 件",
+        "viewOnly": "只看不改 · 要拖动、改价、删除，点上方的「编辑」"
       },
       "hasUnsaved": "有未保存改动",
       "hint": {

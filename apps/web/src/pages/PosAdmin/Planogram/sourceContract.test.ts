@@ -297,10 +297,43 @@ for (const [name, source] of [['工具栏', designerToolbar], ['全屏看图', f
 for (const [name, source] of [['设计器', workspace], ['全屏看图', fullscreenView], ['历史版本预览', versionPreview]] as const) {
   assert(/useCanvasZoom\(canvasRef, (doc|model)\.items\.length > 0 \? 'content' : 'board'\)/.test(source), `${name}打开时：有商品适应内容，空方案看整板`)
 }
-// 全屏看图：同一个画布的只读看图模式，不提供任何改动方案的入口；它的按键事件会冒泡到设计器，必须拦住
-assert(fullscreenView.includes('<BoardCanvas') && /\bplain\n/.test(fullscreenView) && /\breadOnly\n/.test(fullscreenView) && fullscreenView.includes('createPortal('), '全屏看图：只读看图模式，盖在整个页面上')
-assert(!/useDesignerStore|onArrange|onRejectArrange/.test(fullscreenView), '全屏看图不碰方案的编辑状态')
+// 全屏看图：同一个画布，底子是只读的看图模式；方案能改时设计器给它一个 editor，「编辑」时把主画布的选中项和处理函数盖到画布上。
+// 它的按键事件会冒泡到设计器，必须拦住（编辑时的快捷键由它自己从窗口上接，再交给设计器）
+assert(fullscreenView.includes('<BoardCanvas') && /\bplain\n/.test(fullscreenView) && /\breadOnly\n/.test(fullscreenView) && fullscreenView.includes('createPortal('), '全屏看图：底子是只读看图模式，盖在整个页面上')
+assert(!/useDesignerStore/.test(fullscreenView), '全屏看图自己不碰方案的编辑状态，要改都经设计器给的 editor')
+assert(
+  fullscreenView.includes('const editProps = editing && editor ? { ...editor.canvas, plain: false, readOnly: false,') && fullscreenView.includes('{...editProps}'),
+  '全屏看图：只有「编辑」时才把选中项和处理函数盖到画布上',
+)
+assert(workspace.includes('= fullscreen && !readOnly ? {') && workspace.includes('editor={fullscreenEditor}'), '只读的方案（没有编辑权限 / 已归档 / 窄屏）不给 editor，全屏里只能看')
+assert(
+  /onMoveItem: handleMoveItem,[\s\S]*?onArrange: handleArrange,[\s\S]*?onRemove: handleRemove,[\s\S]*?onKeyDown: handleEditKey,/.test(workspace),
+  '全屏里拖动、删除、快捷键用的是主画布的同一批处理函数',
+)
 assert(workspace.includes('if (fullscreen || cropCode) return'), '全屏看图、调整图片时设计器快捷键失效')
+assert(
+  fullscreenView.includes('if (document.querySelector(OPEN_MODAL)) return')
+  && fullscreenView.includes('current.canvas.onSelect(null)')
+  && fullscreenView.includes("if (current?.editing && event.key !== 'Escape' && event.target instanceof Element) current.onKeyDown(event)"),
+  '全屏编辑：弹窗开着时按键归弹窗；Esc 先取消选中、再按才退出；其余快捷键交给设计器',
+)
+assert(
+  fullscreenView.includes('productActions.access.canChangePrice || productActions.access.canChangeDiscount')
+  && fullscreenView.includes('productActions.editPrice(priceCode)')
+  && fullscreenView.includes('floatExtra: priceButton')
+  && canvas.includes('{props.floatExtra}'),
+  '全屏编辑：选中商品的工具条里有「改价 / 打折」，入口和门禁与右栏那张卡片相同',
+)
+assert(workspace.includes('if (fullscreen && removed)') && workspace.includes('if (current.doc === afterDoc) current.undo()'), '全屏里删除商品后的提示带「撤销」；之后有别的改动就不撤')
+assert(fullscreenView.includes('hideItemTip: true') && canvas.includes('print || plain || labels.hideItemTip ? null : <title>'), '全屏编辑时商品信息看大图卡片，不再弹浏览器自带提示')
+assert(
+  fullscreenView.includes("className={editor.dirty ? undefined : 'planogram-designer-full-placeholder'}")
+  && fullscreenView.includes('disabled={!editing || !editor.canUndo}')
+  && fullscreenView.includes('planogram-designer-full-esc-stack')
+  && /\.planogram-designer-full-placeholder \{\n {2}visibility: hidden;\n\}/.test(designerCss)
+  && designerCss.includes('.planogram-designer-full-edit + .planogram-designer-full-tools {'),
+  '全屏编辑：顶栏的宽度不随操作变化（「未保存」、撤销重做、Esc 提示一直占着位置），拖动、删除之后顶栏不换行、画布不会重新适应；显示选项固定另起一行',
+)
 // 盖在整个页面上的东西挂在 body 下，保活页面切走时不会跟着藏起来
 assert(/if \(active\) return\n\s+setFullscreen\(false\)\n\s+setCropCode\(null\)/.test(workspace), '切到别的页签时收掉全屏和裁剪弹窗')
 assert(/if \(!active\) setEditing\(null\)/.test(imageSources['ProductSpecs/ImageReview.tsx']), '校对页切走时收掉裁剪弹窗')

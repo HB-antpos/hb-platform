@@ -787,6 +787,15 @@
   outline-offset: -2px;
 }
 
+/* 工具条里把「改价 / 打折」（改的是商品资料）和复制、均分、删除（改的是方案）隔开的竖线 */
+.planogram-designer-float-sep {
+  flex: none;
+  width: 1px;
+  height: 14px;
+  margin: 0 2px;
+  background: rgba(255, 255, 255, 0.28);
+}
+
 .planogram-designer-float button.is-danger {
   color: #ff7875;
 }
@@ -1199,6 +1208,19 @@
   font-size: 13px;
 }
 
+/* 方案能改时才有的一组：「未保存」标记、「看图 / 编辑」开关、撤销重做、保存。靠右，和下面一排显示选项分开 */
+.planogram-designer-full-edit {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+
+/* 占着位置但看不见（读屏也不读）：顶栏的宽度不随操作变化，就不会在操作中途换行、带着画布重新适应 */
+.planogram-designer-full-placeholder {
+  visibility: hidden;
+}
+
 .planogram-designer-full-tools {
   display: inline-flex;
   flex-wrap: wrap;
@@ -1207,10 +1229,26 @@
   margin-left: auto;
 }
 
+/* 有编辑那一组时，显示选项固定另起一行：保存按钮在各种窗口宽度下都在右上角，不会落到顶部提示条（删除后的「撤销」提示）正下方被盖住 */
+.planogram-designer-full-edit + .planogram-designer-full-tools {
+  flex-basis: 100%;
+  justify-content: flex-end;
+}
+
 .planogram-designer-full-esc {
   color: #667085;
   font-size: 13px;
   white-space: nowrap;
+}
+
+/* 「Esc 取消选中」和「Esc 退出」叠在同一格里靠右放，宽度按长的那句 */
+.planogram-designer-full-esc-stack {
+  display: inline-grid;
+  justify-items: end;
+}
+
+.planogram-designer-full-esc-stack > span {
+  grid-area: 1 / 1;
 }
 
 .planogram-designer-full-esc kbd {
@@ -1337,6 +1375,16 @@
   margin: 0;
   text-align: right;
   overflow-wrap: anywhere;
+}
+
+/* 编辑时卡片最下面列出这件商品放得有问题的原因 */
+.planogram-designer-full-card-conflicts {
+  margin: 0;
+  padding: 6px 0 0 16px;
+  border-top: 1px solid #f0f0f0;
+  color: #cf1322;
+  font-size: 12px;
+  line-height: 1.5;
 }
 
 /* ---------- 窄屏：只读，只留页头 + 画布 ---------- */
