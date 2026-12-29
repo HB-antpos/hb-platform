@@ -124,7 +124,7 @@ export interface AccessControl {
   canEditPricing: boolean
   canManagePromotions: boolean
   canEditPromotions: boolean
-  /** 商品陈列图页签：Planogram.View（Edit / Manage 隐含查看）。 */
+  /** 商品陈列图页面（「仓库管理」下的独立菜单项）：Planogram.View（Edit / Manage 隐含查看）。 */
   canViewPlanogram: boolean
   /** 维护商品陈列参数、建改陈列方案：Planogram.Edit（Manage 隐含）。 */
   canEditPlanogram: boolean

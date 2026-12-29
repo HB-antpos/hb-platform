@@ -612,7 +612,7 @@ namespace BlazorApp.Shared.Constants
             public const string Edit = "PricingStrategy.Edit";
         }
 
-        // 商品陈列图（方案 docs/plans/2026-11-04-planogram-shelf-display-designer.md 第 8 节）：Web「商品与价格」合并页的页签。
+        // 商品陈列图（方案 docs/plans/2026-11-04-planogram-shelf-display-designer.md 第 8 节）：Web「仓库管理」下的独立菜单项（地址仍是 /pos-admin/planograms）。
         // 默认不授予任何角色，由管理员在生产手动授权（迁移 20261104.001-planogram 入库）；PermissionAliases 设 Manage ⊇ Edit ⊇ View。
         public static class Planogram
         {

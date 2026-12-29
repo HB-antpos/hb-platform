@@ -196,10 +196,11 @@ const ADMIN_ENTRY_RULES: readonly AdminEntryRule[] = [
       access.hasPermission(P.Myob.PayslipViewManagedStore) || access.hasPermission(P.Myob.PayslipViewAllStores),
   },
   {
-    // 商品陈列图（「商品与价格」合并页的页签）：只有 Planogram.* 之一的账号也要能进入后台；放在 MYOB / 工资单入口之后，组合权限用户沿用原默认入口。
+    // 商品陈列图（「仓库管理」下的独立菜单项，地址仍是 /pos-admin/planograms）：只有 Planogram.* 之一的账号也要能进入后台；
+    // 放在 MYOB / 工资单入口之后，组合权限用户沿用原默认入口。它已不是「商品与价格」合并页的页签，所以不再放行合并页地址。
     // 后端 Permissions 的 Manage ⊇ Edit ⊇ View 在登录时已展开，这里三个码都判一次，只拿到精确码时也不漏。
     defaultPath: '/pos-admin/planograms',
-    targetPrefixes: ['/pos-admin/planograms', '/pos-admin/products-pricing'],
+    targetPrefixes: ['/pos-admin/planograms'],
     canAccess: (access) =>
       access.hasPermission(P.Planogram.View) ||
       access.hasPermission(P.Planogram.Edit) ||

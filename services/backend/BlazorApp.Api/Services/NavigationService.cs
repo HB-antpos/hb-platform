@@ -134,6 +134,10 @@ namespace BlazorApp.Api.Services
                     new() { Path = "/warehouse/categories",   TitleKey = "menu.categories",        Icon = "TagsOutlined",       Permission = Permissions.Warehouse.ManageCategories },
                     new() { Path = "/warehouse/locations",    TitleKey = "menu.warehouseLocations", Icon = "EnvironmentOutlined", Permission = Permissions.Warehouse.ManageLocations },
                     new() { Path = "/warehouse/product-grade-management", TitleKey = "menu.productGradeManagement", Icon = "TrophyOutlined", Permission = Permissions.Warehouse.ManageProducts },
+                    // 商品陈列图：菜单放在「仓库管理」下（排在最后），地址仍是 /pos-admin/planograms，书签和设计器地址都不变。
+                    // 只认 Planogram.View，Edit / Manage 经 PermissionAliases 满足。仓库员工的受限菜单（BuildWarehouseStaffMenu）是写死的白名单，不包含这一项。
+                    // 这一行和 Web 本地路由必须同时存在：后端缺它时，有陈列图权限的账号会整棵退回本地菜单。
+                    new() { Path = "/pos-admin/planograms", TitleKey = "menu.planogram", Icon = "PictureOutlined", Permission = Permissions.Planogram.View },
                 },
             },
             new()
@@ -191,10 +195,10 @@ namespace BlazorApp.Api.Services
                 Children = new List<NavigationMenuDto>
                 {
                     new() { Path = "/pos-admin/suppliers",              TitleKey = "menu.suppliers",              Icon = "ShopOutlined",               Permission = Permissions.AustralianSuppliers.View },
-                    // 商品与价格：商品管理 / 分店商品价格 / 自动价格策略 / 促销管理 / 商品陈列图。
-                    // 商品陈列图是该合并页的第 5 个页签（路径 /pos-admin/planograms，menu.planogram），不单独成菜单项；
-                    // Planogram.View 由 Edit / Manage 经 PermissionAliases 满足，所以这里只列 View。
-                    new() { Path = "/pos-admin/products-pricing",      TitleKey = "menu.groupProductsPricing",   Icon = "AppstoreOutlined",           AnyPermissions = new List<string> { Permissions.PosProducts.View, Permissions.StoreProducts.View, Permissions.PricingStrategy.View, Permissions.Promotions.View, Permissions.Planogram.View } },
+                    // 商品与价格：商品管理 / 分店商品价格 / 自动价格策略 / 促销管理。
+                    // 商品陈列图已搬到「仓库管理」下成为独立菜单项，这里不能再列 Planogram.View：
+                    // 否则只有陈列图权限的账号会看到一个点进去是无权限页的「商品与价格」。
+                    new() { Path = "/pos-admin/products-pricing",      TitleKey = "menu.groupProductsPricing",   Icon = "AppstoreOutlined",           AnyPermissions = new List<string> { Permissions.PosProducts.View, Permissions.StoreProducts.View, Permissions.PricingStrategy.View, Permissions.Promotions.View } },
                     // 结算与现金：日结记录（独立权限码，分店范围由查询接口收口）/ Linkly 结算记录（仅管理员）/ 现金管理（店长只见关联分店）。
                     new() { Path = "/pos-admin/settlement-cash",       TitleKey = "menu.groupSettlementCash",    Icon = "MoneyCollectOutlined",       AnyPermissions = new List<string> { Permissions.DailyCloseRecords.View, Permissions.Cash.OverviewView } },
                     new() { Path = "/pos-admin/advertisements",        TitleKey = "menu.advertisements",         Icon = "PictureOutlined",            Permission = Permissions.Advertisements.View },

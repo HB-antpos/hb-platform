@@ -30,7 +30,7 @@ export function effectivePage(paging: PagingState, filterKey: string): number {
   return paging.filterKey === filterKey ? paging.page : 1
 }
 
-/** 页面路由：本页是「商品与价格」合并页的页签，地址写进地址栏时只在本页激活且地址确实是本页时才同步。 */
+/** 页面路由：本页是「仓库管理」下的独立菜单项（地址没有跟着改），地址写进地址栏时只在本页激活且地址确实是本页时才同步。 */
 export const PLANOGRAM_PATH = '/pos-admin/planograms'
 /** 设计器子页面（批 2）：不进菜单，只从方案列表「打开」进入；每个方案一个页签（保活缓存键 = 路径）。 */
 export const PLANOGRAM_DESIGNER_PATTERN = '/pos-admin/planograms/:guid/design'
