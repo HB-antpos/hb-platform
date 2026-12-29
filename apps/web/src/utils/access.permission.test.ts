@@ -1928,8 +1928,8 @@ assertEqual(
   '店长的考勤权限不能看位置异常',
 )
 
-// 商品陈列图（「商品与价格」合并页的页签）：Manage ⊇ Edit ⊇ View；新权限默认不授予任何角色，管理员放行；
-// 只有它的账号也能进后台、登录落到该页签；从角色菜单授予时只补 Planogram.View，不连带授予工作台。
+// 商品陈列图（「仓库管理」下的独立菜单项，地址仍是 /pos-admin/planograms）：Manage ⊇ Edit ⊇ View；新权限默认不授予任何角色，管理员放行；
+// 只有它的账号也能进后台、登录落到该页面；从角色菜单授予时只补 Planogram.View，不连带授予工作台。
 assertEqual(P.Planogram.View, 'Planogram.View', '前端权限码需与后端 Permissions.Planogram.View 一致')
 assertEqual(P.Planogram.Edit, 'Planogram.Edit', '前端权限码需与后端 Permissions.Planogram.Edit 一致')
 assertEqual(P.Planogram.Manage, 'Planogram.Manage', '前端权限码需与后端 Permissions.Planogram.Manage 一致')
@@ -1958,11 +1958,13 @@ assertEqual(planogramManage.canViewPosProducts, false, 'Manage 不连带商品�
 assertEqual(planogramManage.canManagePricing, false, 'Manage 不连带价格策略')
 assertEqual(planogramManage.canAccessDashboard, false, 'Manage 不连带工作台')
 assertEqual(planogramView.canAccessAdminShell, true, '只有陈列图权限也应能进入后台')
-assertEqual(getDefaultWebPath(planogramView), '/pos-admin/planograms', '只有陈列图权限时默认落到该页签')
-for (const target of ['/pos-admin/planograms', '/pos-admin/planograms?tab=models&view=hook', '/pos-admin/products-pricing']) {
+assertEqual(getDefaultWebPath(planogramView), '/pos-admin/planograms', '只有陈列图权限时默认落到该页面')
+for (const target of ['/pos-admin/planograms', '/pos-admin/planograms?tab=models&view=hook']) {
   assertEqual(resolveAuthorizedWebTarget(target, planogramView), target, `${target} 应放行`)
 }
-assertEqual(resolveAuthorizedWebTarget('/pos-admin/promotions', planogramView), undefined, '陈列图权限不放行同一合并页里的其他页签地址')
+// 陈列图已搬出「商品与价格」合并页：合并页菜单地址和里面的页签地址都不因陈列图权限放行。
+assertEqual(resolveAuthorizedWebTarget('/pos-admin/products-pricing', planogramView), undefined, '陈列图权限不再放行「商品与价格」合并页地址')
+assertEqual(resolveAuthorizedWebTarget('/pos-admin/promotions', planogramView), undefined, '陈列图权限不放行「商品与价格」里的页签地址')
 assertEqual(resolveAuthorizedWebTarget('/pos-admin/local-supplier-invoices', planogramView), undefined, '陈列图权限不放行其他后台页面')
 assertEqual(resolveAuthorizedWebTarget('/pos-admin/planograms', planogramNobody), undefined, '无权限不放行')
 assertEqual(resolveAuthorizedWebTarget('/pos-admin/planograms', planogramAdmin), '/pos-admin/planograms', '管理员放行')
@@ -1974,7 +1976,15 @@ const planogramOnlyPreview = buildWebRoleMenuPreview(planogramView, translate, {
 const planogramMenu = findWebMenuNode(planogramOnlyPreview, '/pos-admin/planograms')
 assertEqual(planogramMenu?.visible, true, '菜单预览应显示商品陈列图')
 assertEqual(planogramMenu?.permissionCodes.join(','), P.Planogram.View, '菜单只承载 Planogram.View')
-assertEqual(findWebMenuNode(planogramOnlyPreview, '/pos-admin/products-pricing')?.visible, true, '陈列图点亮「商品与价格」合并页')
+const planogramPreviewWarehouse = findWebMenuNode(planogramOnlyPreview, '/warehouse')
+assertEqual(planogramPreviewWarehouse?.visible, true, '陈列图点亮「仓库管理」分组')
+assertEqual(
+  (planogramPreviewWarehouse?.children ?? []).some((child) => child.path === '/pos-admin/planograms'),
+  true,
+  '菜单预览里商品陈列图挂在「仓库管理」下',
+)
+assertEqual(findWebMenuNode(planogramOnlyPreview, '/warehouse/products')?.visible, false, '陈列图权限不点亮仓库管理里的其他页面')
+assertEqual(findWebMenuNode(planogramOnlyPreview, '/pos-admin/products-pricing')?.visible, false, '陈列图不再点亮「商品与价格」合并页')
 assertEqual(getAccessKeyPermissionCodes('canViewPlanogram').join(','), P.Planogram.View, '访问键映射到 Planogram.View')
 assertEqual(findWebMenuNode(planogramOnlyPreview, '/pos-admin/products')?.visible, false, '陈列图权限不点亮商品维护页签')
 const planogramAddPreview = buildWebRoleMenuPreview(buildAccess(createCurrentUser({ permissions: [] })), translate, {

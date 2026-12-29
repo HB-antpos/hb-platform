@@ -208,7 +208,7 @@ export const P = {
     View: 'PricingStrategy.View',
     Edit: 'PricingStrategy.Edit',
   },
-  // 商品陈列图（「商品与价格」页内页签）：看方案 / 参数 / 型号、维护商品陈列参数、维护货架与挂钩型号并发布方案；
+  // 商品陈列图（「仓库管理」下的独立菜单项）：看方案 / 参数 / 型号、维护商品陈列参数、维护货架与挂钩型号并发布方案；
   // 与后端 Permissions.Planogram.* 一致，后端 PermissionAliases 设 Manage ⊇ Edit ⊇ View（新权限默认不授予任何角色，Admin 靠角色放行）。
   Planogram: {
     View: 'Planogram.View',

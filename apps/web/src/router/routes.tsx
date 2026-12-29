@@ -290,8 +290,6 @@ const PRODUCTS_PRICING_NAV_GROUP: NavGroupDefinition = {
     { path: '/pos-admin/store-product-price', title: 'menu.storeProductPrice', accessKey: 'canManageStoreProducts', keepAlive: true, element: <PosAdminStoreProductPricePage /> },
     { path: '/pos-admin/pricing-strategies', title: 'menu.pricingStrategies', accessKey: 'canManagePricing', keepAlive: true, element: <PosAdminPricingStrategiesPage /> },
     { path: '/pos-admin/promotions', title: 'menu.promotions', accessKey: 'canManagePromotions', keepAlive: true, element: <PosAdminPromotionsPage /> },
-    // 商品陈列图：Planogram.View（Edit / Manage 隐含）；页内页签与按钮再按 canEditPlanogram / canManagePlanogram 显隐。保活：切走再回来保留页签、筛选与分页。
-    { path: '/pos-admin/planograms', title: 'menu.planogram', accessKey: 'canViewPlanogram', keepAlive: true, element: <PosAdminPlanogramPage /> },
   ],
 }
 
@@ -742,6 +740,35 @@ export const appRoutes: AppRouteItem[] = [
         },
         element: <ProductGradeManagementPage />,
       },
+      {
+        // 商品陈列图：菜单放在「仓库管理」下（排在最后），地址仍是 /pos-admin/planograms，
+        // 书签、已打开的方案页签和设计器地址都不变；菜单挂在哪个分组下只由路由树的父节点决定，和地址前缀无关。
+        // Planogram.View 即可进入（Edit / Manage 隐含 View）；页内页签与按钮再按 canEditPlanogram / canManagePlanogram 显隐。
+        // 保活：切走再回来保留页签、筛选与分页。仓库员工的受限菜单是写死的白名单，不包含这一项。
+        path: '/pos-admin/planograms',
+        meta: {
+          title: 'menu.planogram',
+          icon: 'PictureOutlined',
+          keepAlive: true,
+          accessKey: 'canViewPlanogram',
+        },
+        element: <PosAdminPlanogramPage />,
+      },
+      {
+        // 陈列方案设计器：从「商品陈列图」的方案列表「打开」进入，不进菜单；每个方案一个页签（保活缓存键 = 路径），
+        // 方案 guid 在页面里经保活路由上下文读取。查看权限即可进入（只读），编辑能力页内再按 canEditPlanogram 控制。
+        // 跟着「商品陈列图」挂在「仓库管理」下：打开设计器时展开仓库管理、高亮商品陈列图。
+        path: '/pos-admin/planograms/:guid/design',
+        meta: {
+          title: 'menu.planogramDesigner',
+          hidden: true,
+          keepAlive: true,
+          accessKey: 'canViewPlanogram',
+          activeMenu: '/pos-admin/planograms',
+          dynamicTitle: () => i18n.t('menu.planogramDesigner'),
+        },
+        element: <PosAdminPlanogramDesignerPage />,
+      },
     ],
   },
   {
@@ -1009,20 +1036,6 @@ export const appRoutes: AppRouteItem[] = [
           activeMenu: '/pos-admin/operation-logs',
         },
         element: <Navigate to="/pos-admin/operation-logs?source=legacy" replace />,
-      },
-      {
-        // 陈列方案设计器：从「商品陈列图」的方案列表「打开」进入，不进菜单；每个方案一个页签（保活缓存键 = 路径），
-        // 方案 guid 在页面里经保活路由上下文读取。查看权限即可进入（只读），编辑能力页内再按 canEditPlanogram 控制。
-        path: '/pos-admin/planograms/:guid/design',
-        meta: {
-          title: 'menu.planogramDesigner',
-          hidden: true,
-          keepAlive: true,
-          accessKey: 'canViewPlanogram',
-          activeMenu: PRODUCTS_PRICING_NAV_GROUP.path,
-          dynamicTitle: () => i18n.t('menu.planogramDesigner'),
-        },
-        element: <PosAdminPlanogramDesignerPage />,
       },
       {
         path: '/pos-admin/linkly-settlements/:id',
@@ -1379,18 +1392,42 @@ export function getAffixTabs(): TabItem[] {
     }))
 }
 
+const navGroupPaths = new Set(NAV_GROUPS.map((group) => group.path))
+
 /**
- * 本地存储里的旧页签归一化：合并前按单页地址存的页签（如 /system/users）改成所属合并页的 key，
- * 同 key 只留第一个，避免升级后出现两个指向同一合并页的顶部页签。
+ * 本地存储里的旧页签归一化，两个方向都要管：
+ * - 并入合并页：合并前按单页地址存的页签（如 /system/users）改成所属合并页的 key；
+ * - 搬出合并页：页签是按合并页存的（key 是合并页地址），但它记住的地址后来成了独立页面
+ *   （商品陈列图从「商品与价格」移到「仓库管理」），改回按自己的地址登记。不改的话，这个页签会顶着合并页的 key
+ *   显示独立页面的标题，之后点合并页菜单还会复用它，出现「标题是商品陈列图、内容是商品与价格」的页签。
+ *   记住的地址解析不到页面、或者现在只是跳转用的旧地址时不动它。
+ * 同 key 只留第一个，避免升级后出现两个指向同一页面的顶部页签。
  */
 export function normalizePersistedTabs(tabs: TabItem[]): TabItem[] {
   const seen = new Set<string>()
   const result: TabItem[] = []
   for (const tab of tabs) {
-    const navGroup = resolveRoute(tab.path)?.meta.navGroup
-    const next = navGroup
-      ? { ...tab, key: navGroup, routePath: navGroup, title: i18n.t(titleMap.get(navGroup) ?? tab.title), keepAlive: true }
-      : tab
+    const route = resolveRoute(tab.path)
+    const navGroup = route?.meta.navGroup
+    let next = tab
+    if (navGroup) {
+      next = { ...tab, key: navGroup, routePath: navGroup, title: i18n.t(titleMap.get(navGroup) ?? tab.title), keepAlive: true }
+    } else if (
+      route &&
+      navGroupPaths.has(tab.key) &&
+      // 只做跳转的旧地址（如考勤审核旧地址）不单独登记：toTabItem 也不给它生成页签，单独登记会多出一个点了就跳走的页签。
+      // 保持原样即可，下次打开所属合并页时 ensureTab 会按 key 复用这个页签并纠正地址。
+      !(isValidElement(route.element) && REDIRECT_ELEMENT_TYPES.has(route.element.type))
+    ) {
+      // 与 toTabItem 给独立页面生成的页签同口径：key 是地址，routePath 是路由模式，标题和保活按路由自己的设置。
+      next = {
+        ...tab,
+        key: tab.path,
+        routePath: route.path,
+        title: route.meta.dynamicTitle?.(route.params) || i18n.t(route.meta.title),
+        keepAlive: route.meta.keepAlive,
+      }
+    }
     if (seen.has(next.key)) continue
     seen.add(next.key)
     result.push(next)

@@ -228,6 +228,8 @@ const webMenuPreviewRoutes: WebMenuPreviewRoute[] = [
       { path: '/warehouse/categories', title: 'menu.categories', accessKey: 'canManageWarehouseCategories' },
       { path: '/warehouse/locations', title: 'menu.warehouseLocations', accessKey: 'canManageWarehouseLocations' },
       { path: '/warehouse/product-grade-management', title: 'menu.productGradeManagement', accessKey: 'canManageWarehouseProducts' },
+      // 商品陈列图：菜单在「仓库管理」下（排在最后），地址仍是 /pos-admin/planograms；与 routes.tsx、后端 FullMenu 一致。
+      { path: '/pos-admin/planograms', title: 'menu.planogram', accessKey: 'canViewPlanogram' },
     ],
   },
   {
@@ -269,7 +271,6 @@ const webMenuPreviewRoutes: WebMenuPreviewRoute[] = [
           { path: '/pos-admin/store-product-price', title: 'menu.storeProductPrice', accessKey: 'canManageStoreProducts' },
           { path: '/pos-admin/pricing-strategies', title: 'menu.pricingStrategies', accessKey: 'canManagePricing' },
           { path: '/pos-admin/promotions', title: 'menu.promotions', accessKey: 'canManagePromotions' },
-          { path: '/pos-admin/planograms', title: 'menu.planogram', accessKey: 'canViewPlanogram' },
         ],
       },
       {

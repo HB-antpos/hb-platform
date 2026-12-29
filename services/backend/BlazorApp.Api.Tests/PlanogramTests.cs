@@ -961,31 +961,108 @@ public sealed class PlanogramTests : IDisposable
     [InlineData(Permissions.Planogram.View)]
     [InlineData(Permissions.Planogram.Edit)]
     [InlineData(Permissions.Planogram.Manage)]
-    public void 导航_三个权限任一都能进后台并点亮商品与价格合并页(string permission)
+    public void 导航_三个权限任一都能进后台_左侧只有仓库管理下的商品陈列图(string permission)
     {
         var service = new NavigationService();
         var user = new ClaimsPrincipal(new ClaimsIdentity(new[] { new Claim("permission", permission) }, "TestAuth"));
 
         var menu = service.BuildMenu(user);
 
-        var posAdmin = Assert.Single(menu, item => item.Path == "/pos-admin");
-        var group = Assert.Single(posAdmin.Children!, item => item.Path == "/pos-admin/products-pricing");
-        Assert.Equal("menu.groupProductsPricing", group.TitleKey);
-        Assert.Contains(Permissions.Planogram.View, group.AnyPermissions!);
-        // 只有陈列图权限的账号看不到数据看板菜单。
-        Assert.DoesNotContain(menu, item => item.Path == "/dashboard");
+        // 商品陈列图是「仓库管理」下的独立菜单项，地址仍是 /pos-admin/planograms；只有陈列图权限时整棵菜单就这一项。
+        var warehouse = Assert.Single(menu);
+        Assert.Equal("/warehouse", warehouse.Path);
+        var planogram = Assert.Single(warehouse.Children!);
+        Assert.Equal("/pos-admin/planograms", planogram.Path);
+        Assert.Equal("menu.planogram", planogram.TitleKey);
+        Assert.Equal("PictureOutlined", planogram.Icon);
+        // 入口只认 View：Edit / Manage 经 PermissionAliases 满足，不另外列出。
+        Assert.Equal(Permissions.Planogram.View, planogram.Permission);
+        Assert.Null(planogram.AnyPermissions);
     }
 
     [Fact]
-    public void 导航_没有陈列图权限时商品与价格合并页不因它出现()
+    public void 导航_管理员的仓库管理里商品陈列图排在最后_紧跟商品等级管理()
     {
         var service = new NavigationService();
-        var user = new ClaimsPrincipal(new ClaimsIdentity(new[] { new Claim("permission", Permissions.Dashboard.View) }, "TestAuth"));
+        var user = new ClaimsPrincipal(new ClaimsIdentity(new[] { new Claim(ClaimTypes.Role, "Admin") }, "TestAuth"));
 
         var menu = service.BuildMenu(user);
 
-        var posAdmin = menu.SingleOrDefault(item => item.Path == "/pos-admin");
-        Assert.True(posAdmin?.Children is null || posAdmin.Children.All(item => item.Path != "/pos-admin/products-pricing"));
+        var warehouse = Assert.Single(menu, item => item.Path == "/warehouse");
+        var paths = warehouse.Children!.Select(item => item.Path).ToArray();
+        Assert.Equal("/pos-admin/planograms", paths[^1]);
+        Assert.Equal("/warehouse/product-grade-management", paths[^2]);
+        // 全菜单只登记一次：收银管理下不再有它。
+        Assert.Equal(1, menu.SelectMany(item => item.Children ?? new List<NavigationMenuDto>()).Count(item => item.Path == "/pos-admin/planograms"));
+    }
+
+    [Fact]
+    public void 导航_商品与价格合并页不再因陈列图权限出现_商品价格类权限仍能点亮它()
+    {
+        var service = new NavigationService();
+        // 价格策略权限单独一个过不了「能不能拿后台菜单」的总闸（HasBackendNavigationAccess），所以配上工作台权限。
+        var user = new ClaimsPrincipal(new ClaimsIdentity(
+            new[]
+            {
+                new Claim("permission", Permissions.Dashboard.View),
+                new Claim("permission", Permissions.PricingStrategy.View),
+            },
+            "TestAuth"));
+
+        var menu = service.BuildMenu(user);
+
+        var posAdmin = Assert.Single(menu, item => item.Path == "/pos-admin");
+        var group = Assert.Single(posAdmin.Children!, item => item.Path == "/pos-admin/products-pricing");
+        Assert.Equal("menu.groupProductsPricing", group.TitleKey);
+        // 陈列图已搬到「仓库管理」：合并页入口不能再列 Planogram.View，否则只有该权限的账号会看到一个点进去是无权限页的入口。
+        Assert.DoesNotContain(Permissions.Planogram.View, group.AnyPermissions!);
+        // 商品价格类权限不连带商品陈列图：整棵菜单里都找不到它，也不会因它多出「仓库管理」。
+        Assert.DoesNotContain(menu, item => item.Path == "/warehouse");
+        Assert.DoesNotContain(
+            menu.SelectMany(item => item.Children ?? new List<NavigationMenuDto>()),
+            item => item.Path == "/pos-admin/planograms");
+    }
+
+    [Fact]
+    public void 导航_没有陈列图权限时仓库管理下不出现商品陈列图()
+    {
+        var service = new NavigationService();
+        var user = new ClaimsPrincipal(new ClaimsIdentity(
+            new[]
+            {
+                new Claim("permission", Permissions.Dashboard.View),
+                new Claim("permission", Permissions.Warehouse.ManageProducts),
+            },
+            "TestAuth"));
+
+        var menu = service.BuildMenu(user);
+
+        var warehouse = Assert.Single(menu, item => item.Path == "/warehouse");
+        Assert.Contains(warehouse.Children!, item => item.Path == "/warehouse/product-grade-management");
+        Assert.DoesNotContain(warehouse.Children!, item => item.Path == "/pos-admin/planograms");
+    }
+
+    [Fact]
+    public void 导航_仓库员工角色即使有陈列图权限_受限菜单里也不出现商品陈列图()
+    {
+        var service = new NavigationService();
+        var user = new ClaimsPrincipal(new ClaimsIdentity(
+            new[]
+            {
+                new Claim(ClaimTypes.Role, "WarehouseStaff"),
+                new Claim("permission", Permissions.Warehouse.ManageOrders),
+                new Claim("permission", Permissions.Planogram.View),
+            },
+            "TestAuth"));
+
+        var menu = service.BuildMenu(user);
+
+        // 仓库员工的菜单是写死的白名单（分店订货 + 仓库打包），往「仓库管理」下加菜单项不会进这个白名单。
+        var warehouse = Assert.Single(menu);
+        Assert.Equal("/warehouse", warehouse.Path);
+        Assert.Equal(
+            new[] { "/warehouse/store-orders", "/warehouse/packing" },
+            warehouse.Children!.Select(item => item.Path).ToArray());
     }
 
     public static IEnumerable<object[]> ControllerContract()
