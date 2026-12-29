@@ -24,6 +24,7 @@ import { useDebouncedValue, usePlanogramRequest } from '../usePlanogramRequest'
 import { MAX_IMPORT_BYTES, parseImportFile } from '../transferLogic'
 import ImportPlanModal from './ImportPlanModal'
 import NewPlanModal from './NewPlanModal'
+import PlanCover from './PlanCover'
 import { DEFAULT_PLAN_STATUS_FILTER, defaultCopyName, planRowActions, planStatusView, statusFilterToQuery, type PlanStatusFilter } from './planListLogic'
 
 // 导出 PDF 弹窗（含 PDF 页面与版面图打印模式）是低频功能：独立异步块，方案列表首次打开时不加载
@@ -162,14 +163,20 @@ export default function PlanList({ canView = true, canEdit, canManage, refreshSi
     }
   }
 
+  // 这一页有缩略图才给它留位置：全是空方案，或者接口还没有这个字段时，不摆一列空框
+  const hasCover = request.data?.items.some((row) => row.cover) ?? false
+
   const columns = useMemo<ColumnsType<PlanogramListItemDto>>(() => [
     {
       title: t('planogram.plans.col.plan'),
       key: 'plan',
       render: (_: unknown, row) => (
-        <div>
-          <div className="planogram-plan-name">{row.name}</div>
-          {row.notes ? <div className="planogram-muted-text planogram-small planogram-clamp">{row.notes}</div> : null}
+        <div className="planogram-plan-cell">
+          {hasCover ? <PlanCover cover={row.cover} /> : null}
+          <div>
+            <div className="planogram-plan-name">{row.name}</div>
+            {row.notes ? <div className="planogram-muted-text planogram-small planogram-clamp">{row.notes}</div> : null}
+          </div>
         </div>
       ),
     },
@@ -291,7 +298,7 @@ export default function PlanList({ canView = true, canEdit, canManage, refreshSi
         )
       },
     },
-  ], [busyGuid, canEdit, canManage, canView, openPlan, runMutation, t])
+  ], [busyGuid, canEdit, canManage, canView, hasCover, openPlan, runMutation, t])
 
   const data = request.data
   const errorText = useMemo(() => {

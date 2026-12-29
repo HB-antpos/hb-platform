@@ -70,11 +70,17 @@ public sealed record LayoutDeckInput(int BayIndex, int HoleRow, decimal Thicknes
 /// <summary>商品间距：左右 / 上下（mm）。</summary>
 public sealed record LayoutGaps(int XMm, int YMm);
 
+/// <summary>一件商品的包装在所在节板面上的位置（mm，不含价签）；<c>ItemIndex</c> 是它在输入条目里的下标。</summary>
+public sealed record LayoutPackageBox(int ItemIndex, decimal Left, decimal Top, decimal Width, decimal Height);
+
 /// <summary>校验结果：冲突列表 + 统计。</summary>
 public sealed class PlanogramLayoutResult
 {
     public List<ConflictDto> Conflicts { get; init; } = new();
     public PlanogramStatsDto Stats { get; init; } = new();
+
+    /// <summary>算得出位置的商品（方案列表的缩略图用）；缺参数、孔位越界、所在行没有层板的不在里面。</summary>
+    public List<LayoutPackageBox> PackageBoxes { get; init; } = new();
 
     /// <summary>冲突条数过多时只返回前 <see cref="PlanogramLayoutValidator.MaxConflictsReturned"/> 条；统计里的冲突条目数仍是完整的。</summary>
     public bool Truncated { get; init; }
@@ -385,9 +391,23 @@ public static class PlanogramLayoutValidator
         {
             Conflicts = sink.Conflicts,
             Stats = ComputeStats(items, resolved, resolvedOnDeck, bayCount, boardW, boardH, sink.ErrorItemCount),
+            PackageBoxes = boxes.ConvertAll(ToPackageBox),
             Truncated = sink.Truncated,
         };
     }
+
+    /// <summary>
+    /// 正面图上画出来的包装。挂钩商品要从占位矩形里去掉价签：价签只会让占位左右对称地变宽、顶边变高，所以包装居中、贴底边；
+    /// 层板商品的占位里没有价签，占位就是包装（平放的是叠起来的那一条，见 <see cref="DeckFootprint"/>）。
+    /// </summary>
+    private static LayoutPackageBox ToPackageBox(Placed placed) => placed is DeckPlaced
+        ? new(placed.Index, placed.Left, placed.Top, placed.Right - placed.Left, placed.Bottom - placed.Top)
+        : new(
+            placed.Index,
+            (placed.Left + placed.Right - placed.Spec.WidthMm) / 2m,
+            placed.Bottom - placed.Spec.HeightMm,
+            placed.Spec.WidthMm,
+            placed.Spec.HeightMm);
 
     // ---------------------------------------------------------------- 统计
 

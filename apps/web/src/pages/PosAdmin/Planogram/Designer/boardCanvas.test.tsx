@@ -2,7 +2,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import type { ProductSpecListItemDto } from '../../../../types/planogram'
 import type { DisplayImage, ImageCrop, ItemPicture } from '../displayImage/displayImage'
 import { buildPlaced, validateLayout, type LayoutContext, type LayoutHook, type LayoutShelf, type LayoutSpec } from '../engine/geometry'
-import BoardCanvas, { BoardPrintSvg, buildItemViews, CANVAS_IMAGE_MIN_PX, canvasImageTier, canvasMetrics, fitViewFor, printMetrics, type BoardCanvasLabels } from './BoardCanvas'
+import BoardCanvas, { BoardPrintSvg, buildItemViews, CANVAS_IMAGE_MIN_PX, canvasImageTier, canvasMetrics, fitViewFor, leftGaps, printMetrics, printTagContents, type BoardCanvasLabels } from './BoardCanvas'
 import { buildDropHint, conflictsByItem, createDesignerItem, DROP_CANDIDATE_GUID, isDeckHint, type DesignerItem } from './designerLogic'
 import { planDragArrange, type ArrangePlan } from './dragArrange'
 import type { SalesRank, TagDisplay } from './tagDisplay'
@@ -244,7 +244,7 @@ assertEqual(count(imageOn, '<image'), 2, '开启商品图：圆珠笔出现 2 �
 assert(imageOn.includes(`${cosImage}?imageMogr2/thumbnail/160x160/format/webp`), '用 COS 缩略图（74 px 高的方块取 160 档）')
 assert(count(imageOn, '<tspan') < count(html, '<tspan'), '显示商品图时名称收起（读屏标题里仍有名称）')
 assert(imageOn.includes('圆珠笔 10 支(XD0001202)'), '悬浮 / 读屏标题保留名称')
-assert(!render({ specs: withImages }).includes('<image'), '默认（不传）不显示商品图：历史版本预览不受影响')
+assert(!render({ specs: withImages }).includes('<image'), '默认（不传）不显示商品图')
 assert(!render({ specs: withImages, showImages: false }).includes('<image'), '关闭商品图：只画色块')
 // 185 mm 高的圆珠笔在 25% 时约 46 px，仍显示；把高度换算成 < 28 px 的缩放不存在（最小 25%），所以用一个矮商品验证阈值
 const shortSpecs = { ...specs, PEN: { ...specs.PEN, heightMm: 100 } }
@@ -537,7 +537,12 @@ for (const forbidden of ['data-item-guid', 'role="button"', 'tabindex', 'class="
 assert(!printHtml.includes('#1677ff" stroke-width') && !printHtml.includes('stroke="#1677ff"'), '没有选中手柄')
 assertEqual(count(printHtml, 'r="6.5" fill="#1f1f1f"'), 4, '序号气泡：每个商品一个（含有冲突的）')
 for (const n of [1, 2, 3, 4]) assert(printHtml.includes(`>${n}</text>`), `气泡序号 ${n}`)
-assert(printHtml.includes('1202 ×9'), '打印版货号标签：「1202 ×9」（不是设计器的「1202·×9」）')
+// 货号从全到短：放得下就印完整货号，窄了先省「× 件数」，再窄才印末四位
+assertEqual(count(printHtml, '>XD0001202</text>'), 2, '45 px 宽的包装：印完整货号')
+assertEqual(count(renderPrint({ scale: 0.4 }), '>1202 ×9</text>'), 2, '36 px 宽：末四位 × 件数')
+assertEqual(count(renderPrint({ scale: 0.3 }), '>1202</text>'), 2, '27 px 宽：只印末四位')
+const printLarge = renderPrint({ scale: 1 })
+assertEqual(count(printLarge, '>XD0001202 ×9</text>'), 2, '放大图：完整货号 × 件数，印在价签上')
 assert(printHtml.includes('$3.50') && printHtml.includes('$2.50'), '价签价格')
 assert(count(printHtml, '#ff4d4f') >= 2, '冲突商品在打印版里仍标红')
 assert(printHtml.includes('fill="#1677ff"'), '孔位列号 / 行号（蓝色）')
@@ -556,8 +561,13 @@ assertEqual(count(printImages, '<image'), 2, '圆珠笔出现 2 次（i1、i3）
 assert(printImages.includes('href="data:image/png;base64,AAAA"'), '图片以 data URL 嵌入')
 const printCropped = renderPrint({ images: printImage({ whole: false, crop }) })
 assertEqual(count(printCropped, 'preserveAspectRatio="none"'), 2, '裁剪图铺满包装框')
-assertEqual(count(printCropped, 'stroke="#595959"'), count(printImages, 'stroke="#595959"'), '打印版保留包装描边')
-assertEqual(count(printCropped, 'stroke="#999"'), count(printImages, 'stroke="#999"') - 2, '裁剪图不画吊孔标记，其它商品照旧')
+for (const [name, markup] of [['没裁剪的照片', printImages], ['裁剪图', printCropped]] as const) {
+  assertEqual(count(markup, 'stroke="#bfbfbf" stroke-width="0.6"'), 1, `${name}：外面描一圈浅灰边，白包装才看得出多大（i3 有冲突，仍描红）`)
+  assertEqual(count(markup, 'stroke="#999"'), count(printHtml, 'stroke="#999"') - 2, `${name}：不画吊孔标记，其它商品照旧`)
+  assert(!markup.includes('>圆珠笔') && printHtml.includes('>圆珠笔') && markup.includes('>笔记本'), `${name}：不把名称压在照片上，没有照片的照写`)
+  assertEqual(count(markup, '>XD0001202</text>'), 0, `${name}：标了序号就不再贴货号，按序号去清单里查`)
+}
+assertEqual(count(renderPrint({ images: printImage(), options: { bubbles: false, prices: true, coords: true } }), '>XD0001202 ×9</text>'), 2, '不标序号时，照片上要有货号才认得出')
 assertEqual(count(renderPrint({ images: printImage({ crop }) }), 'overflow="hidden"'), 2, '拿到的是原图时在页面里裁')
 // 只画本页的节：第 2 节单独一页
 const bay2 = renderPrint({ bayFrom: 2, bayTo: 2 })
@@ -705,6 +715,39 @@ for (const forbidden of ['data-deck-key', 'data-item-guid', 'role="button"', 'ta
 assertEqual(count(deckPrint, 'r="6.5" fill="#1f1f1f"'), 4, '层板商品同样有序号气泡')
 assert(!renderPrint({ ctx: deckCtx, items: deckItems, conflictsByGuid: deckConflicts, numbers: deckNumbers, bayFrom: 2, bayTo: 2 }).includes('fill="#e0e0e0"'), '第 2 节那一页没有第 1 节的层板')
 
+// ---------- 打印版：序号圆点放哪 ----------
+const BUBBLE = /<circle cx="([\d.]+)" cy="([\d.]+)" r="([\d.]+)" fill="#1f1f1f"/g
+const bubblesIn = (markup: string) => [...markup.matchAll(BUBBLE)].map((match) => ({ at: match.index, cx: Number(match[1]), cy: Number(match[2]), r: Number(match[3]) }))
+// 商品先全部画完再画圆点：排得紧时，下一排的挂钩孔、价签正好落在上一排商品的底边上
+for (const [name, markup] of [['没有照片', printHtml], ['有照片', printCropped], ['层板', deckPrint]] as const) {
+  const bubbles = bubblesIn(markup)
+  assertEqual(bubbles.length, 4, `${name}：4 个圆点`)
+  for (const shape of ['fill="#595959"', 'stroke="#8c8c8c"', '<image']) assert(markup.lastIndexOf(shape) < bubbles[0].at, `${name}：圆点在最上面，不会被 ${shape} 盖住`)
+}
+// i1 的包装：左 = 36 + 孔心 137.5 × 0.5 − 22.5 + 立柱 7.5，底 = 44 + 孔心 75 − 10 + 185 再缩一半
+const [plainBubble] = bubblesIn(printHtml)
+const [photoBubble] = bubblesIn(printCropped)
+const i1Left = plainBubble.cx - 1
+const i1Bottom = plainBubble.cy + 1
+assertEqual(photoBubble.cx, i1Left - photoBubble.r - 1, '有照片、左边空着：圆点整个在包装外面，不挡照片')
+assertEqual(photoBubble.cy, i1Bottom - photoBubble.r, '底边和包装对齐')
+assert(bubblesIn(renderPrint({ numbers: new Map([['i1', 100]]) }))[0].r > plainBubble.r, '三位数的圆点大一点')
+assert(bubblesIn(printLarge)[0].r > plainBubble.r, '图放大，圆点跟着大一点')
+
+// 圆点能占的空隙：同一节里、同一高度上，到左边最近的包装或价签
+const gapItems = [item('a', 'PEN', 1, 5, 3), item('b', 'PEN', 1, 10, 3), item('c', 'PEN', 1, 5, 20), item('d', 'PEN', 2, 5, 3)]
+const gapViews = buildItemViews({ ctx, items: gapItems, specs: specRows, conflictsByGuid: new Map(), conflictText: () => '', nameOf: printNames })
+const gaps = leftGaps(gapViews, 30)
+assertEqual(gaps.get('b'), 35, 'b 到 a：隔 5 个孔（125 mm）减去包装宽 90 mm')
+for (const guid of ['a', 'c', 'd']) assertEqual(gaps.get(guid), Infinity, `${guid}：左边没有东西（别的排、别的节不算）`)
+
+// 图例按价签上印得下什么来写
+const contents = (scale: number, guid = 'a') => JSON.stringify(printTagContents(gapViews.find((view) => view.item.guid === guid)!, scale))
+assertEqual(contents(0.3), '{"price":false,"code":false}', '价签太小：什么都印不下')
+assertEqual(contents(0.5), '{"price":true,"code":false}', '先保证价格')
+assertEqual(contents(1), '{"price":true,"code":true}', '放大图：价格和货号都印得下')
+assertEqual(JSON.stringify(printTagContents(views[3], 1)), '{"price":false,"code":false}', '缺参数的商品没有价签')
+
 // ---------- 平放：包装框是叠起来的那一条，图片压扁铺满 ----------
 // 圆珠笔厚 20、笔记本厚 12。f1：圆珠笔平放 1 件（不到 30 按 30 画）；f2：笔记本平放叠 5 件（12 × 5 = 60）；u1：圆珠笔立着摆
 const flatItem = (guid: string, productCode: string, order: number, qty?: number): DesignerItem =>
@@ -765,7 +808,7 @@ const flatPrint = renderPrint({ ctx: deckCtx, items: flatItems, conflictsByGuid:
 assertEqual(count(flatPrint, 'r="6.5" fill="#1f1f1f"'), 3, '平放的商品同样有序号气泡')
 assert(flatPrint.includes('width="43" height="13" preserveAspectRatio="none"'), '打印版：平放的整张图压扁铺满那一条')
 assertEqual(count(flatPrint, 'preserveAspectRatio="xMidYMid meet"'), 1, '打印版：立着摆的整张图仍等比')
-assert(renderPrint({ ctx: deckCtx, items: flatItems, conflictsByGuid: flatConflicts, numbers: flatNumbers, images: printImage({ whole: false, crop }) }).includes('width="43" height="13" preserveAspectRatio="none"'), '打印版：平放的裁剪图铺满整条')
+assert(renderPrint({ ctx: deckCtx, items: flatItems, conflictsByGuid: flatConflicts, numbers: flatNumbers, images: printImage({ whole: false, crop }) }).includes('width="45" height="15" preserveAspectRatio="none"'), '打印版：平放的裁剪图铺满整条')
 
 // ---------- 销量排名徽章贴在平放的条带上：条带再矮，徽章也不冒到下面的层板前沿上 ----------
 // 圆珠笔（f1、u1）前 10%，笔记本（f2）前 20%

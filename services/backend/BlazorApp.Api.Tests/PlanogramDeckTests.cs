@@ -126,6 +126,21 @@ public sealed class PlanogramDeckTests : IDisposable
         PlanogramPublishTests.Item(prefix + "h1", "P100", hookGuid, 20, 2, sort: 3),
     };
 
+    [Fact]
+    public async Task 列表_缩略图_层板商品按摆放的位置画()
+    {
+        var seed = await SeedModelsAsync();
+        var plan = await NewPlanAsync(seed);
+        await SaveOkAsync(plan, new List<PlanogramDeckDto> { Deck(1, 20) }, DeckItem("d1", "P100", row: 20, col: 1), DeckItem("d2", "P200", row: 20, col: 2, sort: 1));
+
+        var cover = (await _plans.ListAsync(null, null, null, 1, 50, default)).Data!.Items!.Single(row => row.Guid == plan.Header.Guid).Cover!;
+
+        // 挨着摆：P100 宽 120，隔一个左右间距 10 是 P200；底边都落在层板上
+        Assert.Equal(new[] { (120d, 180d), (100d, 180d) }, cover.Items.Select(item => (item.Width, item.Height)));
+        Assert.Equal(130, cover.Items[1].X - cover.Items[0].X, 6);
+        Assert.Equal(cover.Items[0].Y, cover.Items[1].Y);
+    }
+
     // ================================================================ 保存与读取
 
     [Fact]
@@ -571,6 +586,24 @@ public sealed class PlanogramDeckTests : IDisposable
         Assert.Contains("35 mm", flatMessage);
         Assert.Contains("商品高 180 mm", result.Data.Conflicts.Single(conflict => conflict.ItemGuid == "stand").Message);
         Assert.Equal(1 + 2 + 1 + 3, result.Data.Stats.UnitCount);
+    }
+
+    [Fact]
+    public async Task 平放_列表缩略图只画叠起来的那一条_并标出是平放()
+    {
+        var seed = await SeedModelsAsync();
+        var plan = await NewPlanAsync(seed);
+        await SaveOkAsync(plan, new List<PlanogramDeckDto> { Deck(1, 20) }, FlatItem("f1", "P100", row: 20, col: 1, qty: 3), DeckItem("d2", "P200", row: 20, col: 2, sort: 1));
+
+        var cover = (await _plans.ListAsync(null, null, null, 1, 50, default)).Data!.Items!.Single(row => row.Guid == plan.Header.Guid).Cover!;
+
+        // P100 是 120 × 180 × 30：平放叠 3 件 = 120 宽、90 高的一条，不是立起来的 180；旁边立着的不变，底边都落在层板上
+        var flat = Assert.Single(cover.Items, item => item.Flat);
+        var standing = Assert.Single(cover.Items, item => !item.Flat);
+        Assert.Equal((120d, 90d), (flat.Width, flat.Height));
+        Assert.Equal((100d, 180d), (standing.Width, standing.Height));
+        Assert.Equal(standing.Y + standing.Height, flat.Y + flat.Height, 6);
+        Assert.Equal(130, standing.X - flat.X, 6);
     }
 
     [Fact]

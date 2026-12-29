@@ -640,6 +640,37 @@ public sealed class PlanogramListItemDto
 
     public DateTime? UpdatedAt { get; set; }
     public string? UpdatedBy { get; set; }
+
+    /// <summary>列表缩略图的内容；方案里没有能画的商品时为空，详情里的 <c>header</c> 不带。</summary>
+    public PlanogramCoverDto? Cover { get; set; }
+}
+
+/// <summary>
+/// 方案列表的缩略图：取货架上商品最密的一块，给出里面每件商品的位置和图片，由前端画。
+/// 位置以这一块的左上角为原点，单位 mm；只露出一部分的商品会超出边界，由前端裁掉。
+/// </summary>
+public sealed class PlanogramCoverDto
+{
+    public double WidthMm { get; set; }
+    public double HeightMm { get; set; }
+    public List<PlanogramCoverItemDto> Items { get; set; } = new();
+}
+
+/// <summary>缩略图里的一件商品；图片字段的含义同 <see cref="ProductDisplaySpecDto"/>，用哪张图、裁剪框还有没有效由前端判断。</summary>
+public sealed class PlanogramCoverItemDto
+{
+    public double X { get; set; }
+    public double Y { get; set; }
+    public double Width { get; set; }
+    public double Height { get; set; }
+
+    /// <summary>平放在层板上：图要压扁铺满这一条，不能等比缩进去。</summary>
+    public bool Flat { get; set; }
+
+    public string? ProductImage { get; set; }
+    public string? DisplayImageUrl { get; set; }
+    public ProductImageCropDto? ImageCrop { get; set; }
+    public int ImageStatus { get; set; }
 }
 
 /// <summary>

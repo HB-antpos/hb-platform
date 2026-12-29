@@ -1,14 +1,18 @@
-import { DownloadOutlined, PrinterOutlined, WarningOutlined } from '@ant-design/icons'
-import { Alert, Button, Checkbox, Input, Modal, Segmented, Select, Spin, message } from 'antd'
+import { DownloadOutlined, PictureOutlined, PrinterOutlined, WarningOutlined } from '@ant-design/icons'
+import { Alert, Button, Checkbox, Input, Modal, Segmented, Select, Spin, Tooltip, message } from 'antd'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useTranslation } from 'react-i18next'
 import { getPlan, getPlanVersion, listPlanVersions } from '../../../../services/planogramService'
-import type { ItemPicture } from '../displayImage/displayImage'
+import { cropImageSource, wholeImageUrl, type DisplayImage, type ItemPicture } from '../displayImage/displayImage'
+import { useDisplayImages } from '../displayImage/useDisplayImages'
+import { isFlatItem } from '../engine/geometry'
 import { formatUpdatedAt, planogramErrorText, resolvePlanogramError } from '../planogramLogic'
 import { usePlanogramRequest } from '../usePlanogramRequest'
-import { downloadPlanogramPdf, PDF_CAPTURE_SCALE, printPlanogramPdf, waitForPrintStageReady } from './exportPlanogramPdf'
+import { closeupExtents } from './CloseupBoard'
+import { downloadPlanogramPdf, downloadPosterImages, drawingZoom, PDF_CAPTURE_SCALE, printPlanogramPdf, waitForPrintStageReady } from './exportPlanogramPdf'
 import PlanogramPrintPages from './PlanogramPrintPages'
+import PosterImages, { POSTER_CLASS, POSTER_PIXEL_RATIO, POSTER_PX_PER_MM } from './PosterImages'
 import { loadPdfImages } from './sheetImages'
 import {
   buildHeaderPreviewLine,
@@ -21,11 +25,15 @@ import {
   pageFrameOf,
   PDF_PAPERS,
   planPdfPages,
+  posterFileName,
   sourceFromDetail,
   sourceFromSnapshot,
+  suggestPaper,
+  type PdfBoardStyle,
   type PdfLang,
   type PdfModel,
   type PdfOptions,
+  type PdfPagePlan,
   type PdfPaper,
   type PdfPlan,
   type PdfScaleMode,
@@ -35,7 +43,15 @@ import './exportModal.css'
 
 /** 缩略图宽度（px）：把第 1 页按纸张等比缩到这个宽度。 */
 const THUMB_WIDTH = 276
+/** 缩略图里一件商品只有几十像素宽，取最小的一档图就够。 */
+const PREVIEW_IMAGE_PX = 80
 const NO_IMAGES: ReadonlyMap<string, ItemPicture> = new Map()
+
+/** 缩略图直接用图片网址，不必像出图那样先把图片全部取下来。 */
+function previewPicture({ url, crop, version }: DisplayImage): ItemPicture | null {
+  if (!url) return null
+  return crop ? { ...cropImageSource(url, crop, PREVIEW_IMAGE_PX, version), crop } : { href: wholeImageUrl(url, PREVIEW_IMAGE_PX, version), whole: true, crop: null }
+}
 
 interface ExportPdfModalProps {
   planGuid: string
@@ -47,12 +63,16 @@ interface ExportPdfModalProps {
   onClose: () => void
 }
 
+/** 下载 PDF / 打印 PDF / 下载成品图（每节一张图片）。 */
+type ExportMode = 'download' | 'print' | 'poster'
+
 interface ExportJob {
-  mode: 'download' | 'print'
+  mode: ExportMode
   model: PdfModel
   plan: PdfPlan
   options: PdfOptions
   images: ReadonlyMap<string, ItemPicture>
+  thumbs: ReadonlyMap<string, ItemPicture>
   fileName: string
   failedImages: number
 }
@@ -60,7 +80,7 @@ interface ExportJob {
 type Phase = 'idle' | 'images' | 'render'
 
 /**
- * 导出版面图 PDF 弹窗（设计图 04）：导出版本 / 纸张 / 比例 / 内容 / 语言 / 页眉预览 / 文件名 + 右侧第 1 页缩略图与合计；「下载 PDF」「打印」。
+ * 导出版面图 PDF 弹窗（设计图 04）：导出版本 / 纸张 / 版面 / 内容 / 语言 / 页眉预览 / 文件名 + 右侧第 1 页缩略图与合计；「下载成品图」「打印」「下载 PDF」。
  * 页面 DOM 与缩略图是同一个 PlanogramPrintPages；出图时把全部页面挂到屏幕外容器，交给 printUtils 的分页 PDF（html2canvas / jspdf 动态加载，不进首屏）。
  * 数据来源统一是发布快照形状：已发布版本取 getPlanVersion；「当前已保存版本」取 getPlan 再组装成同形状。
  */
@@ -96,9 +116,25 @@ export default function ExportPdfModal({ planGuid, planName, dirty = false, init
   }, [activeRequest.error, language, t])
 
   // ---- 选项 ----
-  const [options, setOptions] = useState<PdfOptions>(DEFAULT_PDF_OPTIONS)
-  const patch = useCallback((next: Partial<PdfOptions>) => setOptions((current) => ({ ...current, ...next })), [])
-  const plan = useMemo(() => (model ? planPdfPages(model, options) : null), [model, options])
+  const [chosen, setChosen] = useState<PdfOptions>(DEFAULT_PDF_OPTIONS)
+  const patch = useCallback((next: Partial<PdfOptions>) => setChosen((current) => ({ ...current, ...next })), [])
+  const extents = useMemo(() => (model ? closeupExtents(model) : []), [model])
+  // 没选过纸张时，方向跟着方案走（换版本、换版面都会重算）；选过就一直用选的
+  const [paperChosen, setPaperChosen] = useState(false)
+  const options = useMemo<PdfOptions>(
+    () => (model && !paperChosen ? { ...chosen, paper: suggestPaper(model, chosen, extents) } : chosen),
+    [chosen, extents, model, paperChosen],
+  )
+  const plan = useMemo(() => (model ? planPdfPages(model, options, extents) : null), [extents, model, options])
+  const products = useMemo(() => (model ? Object.values(model.specs) : []), [model])
+  const displayImages = useDisplayImages(products)
+  const previewImages = useMemo(() => {
+    if (!options.images) return NO_IMAGES
+    return new Map([...displayImages].flatMap(([code, image]) => {
+      const picture = previewPicture(image)
+      return picture ? [[code, picture] as const] : []
+    }))
+  }, [displayImages, options.images])
   const text = useMemo(() => makePdfText(options.lang, translatePdf), [options.lang])
   const headerLine = useMemo(() => (model ? buildHeaderPreviewLine(model, text) : ''), [model, text])
 
@@ -111,7 +147,7 @@ export default function ExportPdfModal({ planGuid, planName, dirty = false, init
   const fileName = fileNameDraft ?? defaultFileName
 
   // ---- 出图 ----
-  const [busy, setBusy] = useState<null | 'download' | 'print'>(null)
+  const [busy, setBusy] = useState<null | ExportMode>(null)
   const [phase, setPhase] = useState<Phase>('idle')
   const [progress, setProgress] = useState<{ done: number; total: number } | null>(null)
   const [job, setJob] = useState<ExportJob | null>(null)
@@ -126,27 +162,32 @@ export default function ExportPdfModal({ planGuid, planName, dirty = false, init
     setProgress(null)
   }, [])
 
-  const runExport = async (mode: 'download' | 'print') => {
-    if (!model || !plan || busy || !hasPdfContent(options)) return
+  const runExport = async (mode: ExportMode) => {
+    if (!model || !plan || busy || (mode !== 'poster' && !hasPdfContent(options))) return
     setBusy(mode)
     const controller = new AbortController()
     abortRef.current = controller
     try {
       let images: ReadonlyMap<string, ItemPicture> = NO_IMAGES
+      let thumbs: ReadonlyMap<string, ItemPicture> = NO_IMAGES
       let failedImages = 0
-      if (options.board && options.images) {
+      if (options.images) {
         setPhase('images')
+        // 只导清单时不画版面图，取小图就够
+        const boardScale = options.board ? (plan.closeup ?? plan.boardLayout).scale : 0
         const result = await loadPdfImages(model.source.snapshot.products, {
-          pxPerMm: plan.boardLayout.scale * PDF_CAPTURE_SCALE,
+          pxPerMm: mode === 'poster' ? POSTER_PX_PER_MM : boardScale * PDF_CAPTURE_SCALE * drawingZoom(plan.boardPageCount),
+          flatCodes: new Set(model.items.filter(isFlatItem).map((item) => item.productCode)),
           signal: controller.signal,
           onProgress: (done, total) => setProgress({ done, total }),
         })
         images = result.images
+        thumbs = result.thumbs
         failedImages = result.failed.length
       }
       if (controller.signal.aborted) return
       setPhase('render')
-      setJob({ mode, model, plan, options, images, fileName: normalizePdfFileName(fileName, defaultFileName), failedImages })
+      setJob({ mode, model, plan, options, images, thumbs, fileName: normalizePdfFileName(fileName, defaultFileName), failedImages })
     } catch {
       message.error(t('planogram.export.errors.generate'))
       finish()
@@ -167,7 +208,10 @@ export default function ExportPdfModal({ planGuid, planName, dirty = false, init
           layoutNotReadyErrorMessage: tRef.current('planogram.export.errors.notReady'),
           createCanvasContextErrorMessage: tRef.current('planogram.export.errors.canvas'),
         }
-        if (job.mode === 'download') {
+        if (job.mode === 'poster') {
+          const count = await downloadPosterImages(stage, `.${POSTER_CLASS}`, POSTER_PIXEL_RATIO, (bay) => posterFileName(job.fileName, bay))
+          if (!cancelled) message.success(tRef.current('planogram.export.posterDone', { count }))
+        } else if (job.mode === 'download') {
           await downloadPlanogramPdf({ ...args, fileName: job.fileName })
           if (!cancelled) message.success(tRef.current('planogram.export.downloaded', { name: job.fileName }))
         } else {
@@ -211,15 +255,25 @@ export default function ExportPdfModal({ planGuid, planName, dirty = false, init
   const contentMissing = !hasPdfContent(options)
   const blockedByDirty = dirty && versions.length === 0 && !versionsRequest.loading
   const canExport = Boolean(model && plan) && !contentMissing && !blockedByDirty && !busy
+  // 成品图和勾选的 PDF 内容无关，只要有商品可画
+  const canExportPoster = extents.length > 0 && !blockedByDirty && !busy
 
-  const boardRange = plan && plan.boardPageCount > 0 ? [1, plan.boardPageCount] : null
-  const checklistRange = plan && plan.checklistPageCount > 0 ? [plan.boardPageCount + 1, plan.pageCount] : null
-  const rangeText = (key: 'board' | 'checklist', range: number[]) => {
-    const one = range[0] === range[1]
-    if (key === 'board') return one ? t('planogram.export.previewBoardOne', { page: range[0] }) : t('planogram.export.previewBoard', { from: range[0], to: range[1] })
-    return one
-      ? t('planogram.export.previewChecklistOne', { page: range[0], rows: plan?.rowCount ?? 0 })
-      : t('planogram.export.previewChecklist', { from: range[0], to: range[1], rows: plan?.rowCount ?? 0 })
+  /** 每一种页各是第几页到第几页。 */
+  const pageLine = (kind: PdfPagePlan['kind']): string | null => {
+    const numbers = plan?.pages.filter((page) => page.kind === kind).map((page) => page.pageNo) ?? []
+    if (numbers.length === 0) return null
+    const [from, to] = [numbers[0], numbers[numbers.length - 1]]
+    const rows = plan?.rowCount ?? 0
+    switch (kind) {
+      case 'overview':
+        return t('planogram.export.previewOverview', { page: from })
+      case 'closeup':
+        return from === to ? t('planogram.export.previewCloseupOne', { page: from }) : t('planogram.export.previewCloseup', { from, to })
+      case 'board':
+        return from === to ? t('planogram.export.previewBoardOne', { page: from }) : t('planogram.export.previewBoard', { from, to })
+      default:
+        return from === to ? t('planogram.export.previewChecklistOne', { page: from, rows }) : t('planogram.export.previewChecklist', { from, to, rows })
+    }
   }
 
   const busyText = phase === 'images' ? t('planogram.export.progressImages', { done: progress?.done ?? 0, total: progress?.total ?? 0 }) : t('planogram.export.progressRender')
@@ -242,6 +296,9 @@ export default function ExportPdfModal({ planGuid, planName, dirty = false, init
             ) : null}
           </span>
           <Button onClick={handleCancel}>{t('planogram.common.cancel')}</Button>
+          <Tooltip title={t('planogram.export.posterHint')}>
+            <Button icon={<PictureOutlined />} disabled={!canExportPoster} loading={busy === 'poster'} onClick={() => void runExport('poster')}>{t('planogram.export.poster')}</Button>
+          </Tooltip>
           <Button icon={<PrinterOutlined />} disabled={!canExport} loading={busy === 'print'} onClick={() => void runExport('print')}>{t('planogram.export.print')}</Button>
           <Button type="primary" icon={<DownloadOutlined />} disabled={!canExport} loading={busy === 'download'} onClick={() => void runExport('download')}>{t('planogram.export.download')}</Button>
         </div>
@@ -269,33 +326,61 @@ export default function ExportPdfModal({ planGuid, planName, dirty = false, init
             <span className="planogram-export-label">{t('planogram.export.paper')}</span>
             <Segmented<PdfPaper>
               value={options.paper}
-              onChange={(value) => patch({ paper: value })}
+              onChange={(value) => {
+                setPaperChosen(true)
+                patch({ paper: value })
+              }}
               disabled={Boolean(busy)}
               aria-label={t('planogram.export.paper')}
               options={[
                 { label: t('planogram.export.paperA3L'), value: 'a3-landscape' },
+                { label: t('planogram.export.paperA3P'), value: 'a3-portrait' },
                 { label: t('planogram.export.paperA4L'), value: 'a4-landscape' },
                 { label: t('planogram.export.paperA4P'), value: 'a4-portrait' },
               ]}
             />
           </div>
+          {model && !paperChosen ? (
+            <div className="planogram-export-row is-note">
+              <span className="planogram-export-label" />
+              <span className="planogram-export-muted">{t('planogram.export.paperSuggested')}</span>
+            </div>
+          ) : null}
 
           <div className="planogram-export-row">
-            <span className="planogram-export-label">{t('planogram.export.scale')}</span>
-            <Segmented<PdfScaleMode>
-              value={options.scale}
-              onChange={(value) => patch({ scale: value })}
+            <span className="planogram-export-label">{t('planogram.export.layout')}</span>
+            <Segmented<PdfBoardStyle>
+              value={options.boardStyle}
+              onChange={(value) => patch({ boardStyle: value })}
               disabled={Boolean(busy) || !options.board}
-              aria-label={t('planogram.export.scale')}
+              aria-label={t('planogram.export.layout')}
               options={[
-                { label: options.scale === 'auto' && plan ? t('planogram.export.scaleAuto', { ratio: plan.boardLayout.ratio }) : t('planogram.export.scaleAutoShort'), value: 'auto' },
-                { label: t('planogram.export.scale5'), value: '1:5' },
-                { label: t('planogram.export.scale10'), value: '1:10' },
+                { label: t('planogram.export.layoutCloseup'), value: 'closeup' },
+                { label: t('planogram.export.layoutWhole'), value: 'whole' },
               ]}
             />
-            {plan && options.board ? <span className="planogram-export-muted">{t('planogram.export.baysPerPage', { count: plan.boardLayout.baysPerPage })}</span> : null}
+            {plan?.closeup && options.board ? <span className="planogram-export-muted">{t('planogram.export.layoutCloseupInfo', { ratio: plan.closeup.ratio })}</span> : null}
           </div>
-          {plan && options.board && plan.boardLayout.adjusted ? (
+
+          {/* 放大图的比例是自动算的；整架画在一页上才需要选 */}
+          {options.boardStyle === 'whole' ? (
+            <div className="planogram-export-row">
+              <span className="planogram-export-label">{t('planogram.export.scale')}</span>
+              <Segmented<PdfScaleMode>
+                value={options.scale}
+                onChange={(value) => patch({ scale: value })}
+                disabled={Boolean(busy) || !options.board}
+                aria-label={t('planogram.export.scale')}
+                options={[
+                  { label: options.scale === 'auto' && plan ? t('planogram.export.scaleAuto', { ratio: plan.boardLayout.ratio }) : t('planogram.export.scaleAutoShort'), value: 'auto' },
+                  { label: t('planogram.export.scale5'), value: '1:5' },
+                  { label: t('planogram.export.scale10'), value: '1:10' },
+                ]}
+              />
+              {plan && options.board ? <span className="planogram-export-muted">{t('planogram.export.baysPerPage', { count: plan.boardLayout.baysPerPage })}</span> : null}
+            </div>
+          ) : null}
+          {plan && options.board && options.boardStyle === 'whole' && plan.boardLayout.adjusted ? (
             <div className="planogram-export-row is-note">
               <span className="planogram-export-label" />
               <span className="planogram-export-warn">{t('planogram.export.scaleAdjusted', { ratio: plan.boardLayout.ratio })}</span>
@@ -310,7 +395,7 @@ export default function ExportPdfModal({ planGuid, planName, dirty = false, init
               <Checkbox checked={options.bubbles} disabled={Boolean(busy) || !options.board} onChange={(event) => patch({ bubbles: event.target.checked })}>{t('planogram.export.contentBubbles')}</Checkbox>
               <Checkbox checked={options.prices} disabled={Boolean(busy) || !options.board} onChange={(event) => patch({ prices: event.target.checked })}>{t('planogram.export.contentPrices')}</Checkbox>
               <Checkbox checked={options.coords} disabled={Boolean(busy) || !options.board} onChange={(event) => patch({ coords: event.target.checked })}>{t('planogram.export.contentCoords')}</Checkbox>
-              <Checkbox checked={options.images} disabled={Boolean(busy) || !options.board} onChange={(event) => patch({ images: event.target.checked })}>{t('planogram.export.contentImages')}</Checkbox>
+              <Checkbox checked={options.images} disabled={Boolean(busy)} onChange={(event) => patch({ images: event.target.checked })}>{t('planogram.export.contentImages')}</Checkbox>
               <Checkbox checked={options.barcode} disabled={Boolean(busy) || !options.checklist} onChange={(event) => patch({ barcode: event.target.checked })}>{t('planogram.export.contentBarcode')}</Checkbox>
               <Checkbox checked={options.checkColumn} disabled={Boolean(busy) || !options.checklist} onChange={(event) => patch({ checkColumn: event.target.checked })}>{t('planogram.export.contentCheck')}</Checkbox>
             </div>
@@ -365,7 +450,7 @@ export default function ExportPdfModal({ planGuid, planName, dirty = false, init
             {model && plan && plan.pageCount > 0 ? (
               <div className="planogram-export-thumb" style={{ width: THUMB_WIDTH, height: firstFrame.heightPx * thumbScale }} aria-hidden="true">
                 <div style={{ width: firstFrame.widthPx, height: firstFrame.heightPx, transform: `scale(${thumbScale})`, transformOrigin: 'top left' }}>
-                  <PlanogramPrintPages model={model} plan={plan} options={options} images={NO_IMAGES} translate={translatePdf} pageFilter={(page) => page.pageNo === 1} />
+                  <PlanogramPrintPages model={model} plan={plan} options={options} images={previewImages} translate={translatePdf} pageFilter={(page) => page.pageNo === 1} />
                 </div>
               </div>
             ) : (
@@ -376,8 +461,10 @@ export default function ExportPdfModal({ planGuid, planName, dirty = false, init
           </div>
           {plan ? (
             <div className="planogram-export-preview-card is-plain">
-              {boardRange ? <div>{rangeText('board', boardRange)}</div> : null}
-              {checklistRange ? <div>{rangeText('checklist', checklistRange)}</div> : null}
+              {(['overview', 'closeup', 'board', 'checklist'] as const).map((kind) => {
+                const line = pageLine(kind)
+                return line ? <div key={kind}>{line}</div> : null
+              })}
             </div>
           ) : null}
           {model ? (
@@ -398,7 +485,9 @@ export default function ExportPdfModal({ planGuid, planName, dirty = false, init
       {job
         ? createPortal(
             <div ref={stageRef} className="planogram-pdf-stage" aria-hidden="true">
-              <PlanogramPrintPages model={job.model} plan={job.plan} options={job.options} images={job.images} translate={translatePdf} />
+              {job.mode === 'poster'
+                ? <PosterImages model={job.model} options={job.options} images={job.images} translate={translatePdf} />
+                : <PlanogramPrintPages model={job.model} plan={job.plan} options={job.options} images={job.images} thumbs={job.thumbs} translate={translatePdf} zoom={drawingZoom(job.plan.boardPageCount)} />}
             </div>,
             document.body,
           )

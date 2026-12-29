@@ -24,20 +24,18 @@
   box-sizing: border-box;
 }
 
-/* ---- 页头 ---- */
+/* ---- 页头（标题字号、说明写哪几段都在逻辑里定，见 fitHeadTitle、fitHeadMeta；改这里的字号和间距要一起改） ---- */
 .planogram-pdf-page .pdfp-head {
   position: absolute;
   display: flex;
-  justify-content: space-between;
   align-items: flex-start;
   gap: 16px;
-  padding-bottom: 8px;
+  padding-bottom: 6px;
   border-bottom: 2px solid #1f1f1f;
 }
 
 .planogram-pdf-page .pdfp-head h1 {
   margin: 0;
-  font-size: 20px;
   font-weight: 700;
   line-height: 1.25;
   color: #1f1f1f;
@@ -52,8 +50,20 @@
   color: #444;
 }
 
+.planogram-pdf-page .pdfp-position {
+  font-weight: 700;
+  color: #1f1f1f;
+}
+
 .planogram-pdf-page .pdfp-head-left {
+  flex: 1;
   min-width: 0;
+}
+
+/* 放大图页头右边的小定位图 */
+.planogram-pdf-page .pdfp-head-aside {
+  flex: none;
+  line-height: 0;
 }
 
 .planogram-pdf-page .pdfp-head-right {
@@ -189,10 +199,7 @@
 /* ---- 页脚 ---- */
 .planogram-pdf-page .pdfp-foot {
   position: absolute;
-  display: flex;
-  justify-content: space-between;
-  align-items: flex-start;
-  gap: 16px;
+  overflow: hidden;
   padding-top: 6px;
   border-top: 1px solid #d9d9d9;
   font-size: 10.5px;
@@ -201,40 +208,15 @@
   white-space: nowrap;
 }
 
-.planogram-pdf-page .pdfp-foot-left {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.planogram-pdf-page .pdfp-foot-note + .pdfp-foot-note {
-  margin-left: 14px;
-}
-
-.planogram-pdf-page .pdfp-foot-right {
-  flex: none;
-}
-
-/* 英文 / 双语页脚：左右两块各自最多折两行（高度 38），文案不再被省略号 / 裁切吃掉 */
+/* 英文 / 双语的说明更长，允许折行（高度 38，窄页面 52） */
 .planogram-pdf-page .pdfp-foot.is-multiline {
   line-height: 1.3;
   white-space: normal;
-  overflow: hidden;
 }
 
-.planogram-pdf-page .pdfp-foot.is-multiline .pdfp-foot-left {
-  flex: 1;
-  overflow: visible;
-  text-overflow: clip;
-}
-
-.planogram-pdf-page .pdfp-foot.is-multiline .pdfp-foot-note {
-  display: inline-block;
-}
-
-.planogram-pdf-page .pdfp-foot.is-multiline .pdfp-foot-right {
-  max-width: 44%;
-  text-align: right;
+/* 间距留在每句后面：折到下一行的那句才不会往里缩 */
+.planogram-pdf-page .pdfp-foot-note {
+  margin-right: 14px;
 }
 
 .planogram-pdf-page .pdfp-brand {
@@ -319,14 +301,23 @@
   white-space: nowrap;
 }
 
+.planogram-pdf-page .pdfp-table.is-bi th > .is-secondary {
+  /* 双语表头的英文不折行，窄的几列（Notes、Per hook）用 10 px 写不下 */
+  font-size: 9px;
+}
+
 .planogram-pdf-page .pdfp-table.is-en th > div {
-  /* 英文单语表头允许折成两行（表头行高 26 放得下两行 10px）：不同机器的字体宽度不一样，宁可折行也不截断 */
+  /* 英文单语表头允许折成两行（表头行高 26 放得下两行 10px）：不同机器的字体宽度不一样，宁可折行也不截断。
+     行距收紧后一裁就切掉 y 的下半截，所以不裁 */
+  overflow: visible;
   white-space: normal;
   line-height: 1.1;
 }
 
-/* 商品名 / 挂钩名：文字已在逻辑里按列宽折好行（最多 2 行、超出加「…」），这里每行单独一个 div，只管字号与行高 */
+/* 商品名 / 挂钩名：文字已在逻辑里按列宽折好行（最多 2 行、超出加「…」），这里每行单独一个 div，只管字号与行高。
+   行距收得紧，一行一行裁切会切掉 g、y 的下半截，所以这里不裁，超宽的由单元格自己裁 */
 .planogram-pdf-page .pdfp-table td.is-lines > div {
+  overflow: visible;
   font-size: 10.5px;
   line-height: 1.15;
 }
@@ -346,6 +337,21 @@
 
 .planogram-pdf-page .pdfp-table .is-c {
   text-align: center;
+}
+
+/* 序号和商品图用满整个格子：三位数的序号圆点比「#」列只窄一点 */
+.planogram-pdf-page .pdfp-table td.is-no,
+.planogram-pdf-page .pdfp-table td.is-photo {
+  padding: 0;
+  text-align: center;
+}
+
+.planogram-pdf-page .pdfp-photo {
+  display: inline-block;
+  background-position: center;
+  background-repeat: no-repeat;
+  background-size: contain;
+  vertical-align: middle;
 }
 
 .planogram-pdf-page .pdfp-table .is-mono {

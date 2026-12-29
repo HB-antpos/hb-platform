@@ -27,19 +27,25 @@ public sealed class ReactImageProxyControllerTests
         var compactBoardAuthorize = typeof(ReactImageProxyController)
             .GetMethod(nameof(ReactImageProxyController.GetCompactSalesBoard))!
             .GetCustomAttribute<AuthorizeAttribute>();
+        var planogramAuthorize = typeof(ReactImageProxyController)
+            .GetMethod(nameof(ReactImageProxyController.GetPlanogram))!
+            .GetCustomAttribute<AuthorizeAttribute>();
 
         Assert.NotNull(controllerAuthorize);
         Assert.Equal("Admin,WarehouseManager,WarehouseStaff", warehouseAuthorize?.Roles);
         Assert.Equal(Permissions.SalesDashboard.SalesDetailView, salesAuthorize?.Policy);
         Assert.Equal(Permissions.SalesDashboard.CompactBoardView, compactBoardAuthorize?.Policy);
+        Assert.Equal(Permissions.Planogram.View, planogramAuthorize?.Policy);
     }
 
     [Theory]
     [InlineData("https://hotbargain-yw-2023-1300114625.cos.ap-shanghai.myqcloud.com/a.jpg", true)]
     [InlineData("https://hb-sales-2019-1300114625.cos.ap-singapore.myqcloud.com/a.jpg", true)]
+    [InlineData("https://www.dats.com.au/images/ProductImages/500/70695.jpg", true)]
+    [InlineData("https://dats.com.au.evil.example/a.jpg", false)]
     [InlineData("https://img.supplier.example.com/a.jpg", false)]
     [InlineData("https://localhost/a.jpg", false)]
-    public void IsAllowedImageHost_AllowsOnlyConfiguredCosHosts(string url, bool expected)
+    public void IsAllowedImageHost_AllowsOnlyConfiguredHosts(string url, bool expected)
     {
         var actual = InvokePrivateStatic<bool>("IsAllowedImageHost", new Uri(url));
 

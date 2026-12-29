@@ -67,7 +67,8 @@ public interface IPlanogramPlanService
 /// 权限在控制器按方法区分（GET 为 Planogram.View，保存 / 校验 / 复制为 Planogram.Edit，归档 / 恢复 / 删除为 Planogram.Manage），
 /// 这里不判断权限；方案不绑定分店，也不接分店范围服务。
 /// 几何与统计全部交给 <see cref="PlanogramLayoutValidator"/>（纯函数，与前端共用同一份夹具）。
-/// 批 3（发布 / 版本快照 / 导入导出，附录 C）拆在同一个 partial 类的 Publish.cs / Transfer.cs 里，共用本文件的保存校验与查询辅助。
+/// 批 3（发布 / 版本快照 / 导入导出，附录 C）拆在同一个 partial 类的 Publish.cs / Transfer.cs 里，共用本文件的保存校验与查询辅助；
+/// 列表缩略图的取景在 Cover.cs。
 /// </summary>
 public sealed partial class PlanogramPlanService : IPlanogramPlanService
 {
@@ -1072,12 +1073,13 @@ public sealed partial class PlanogramPlanService : IPlanogramPlanService
 
     // ================================================================ 查询辅助
 
-    /// <summary>商品参数 / 挂钩型号 / 零售价三张查询表（按需批量加载，键不区分大小写）。</summary>
+    /// <summary>商品参数 / 挂钩型号 / 零售价和商品图几张查询表（按需批量加载，键不区分大小写）。</summary>
     private sealed class LayoutLookups
     {
         public Dictionary<string, ProductDisplaySpec> Specs { get; } = new(StringComparer.OrdinalIgnoreCase);
         public Dictionary<string, PlanogramHookModel> Hooks { get; } = new(StringComparer.OrdinalIgnoreCase);
         public Dictionary<string, decimal> Prices { get; } = new(StringComparer.OrdinalIgnoreCase);
+        public Dictionary<string, string?> ProductImages { get; } = new(StringComparer.OrdinalIgnoreCase);
         public Dictionary<string, LayoutHookInput> HookInputs { get; } = new(StringComparer.OrdinalIgnoreCase);
         public Dictionary<string, LayoutSpecInput> SpecInputs { get; } = new(StringComparer.OrdinalIgnoreCase);
     }
@@ -1102,15 +1104,16 @@ public sealed partial class PlanogramPlanService : IPlanogramPlanService
             lookups.Hooks[hook.Guid] = hook;
         }
 
-        // 零售价只取两列，避免把商品主档的宽行整个读出来。
+        // 只取用得到的三列，避免把商品主档的宽行整个读出来。
         var priceRows = await QueryChunkedAsync(codes,
             async chunk => await _db.Queryable<Product>()
                 .Where(product => chunk.Contains(product.ProductCode!))
-                .Select(product => new Product { ProductCode = product.ProductCode, RetailPrice = product.RetailPrice })
+                .Select(product => new Product { ProductCode = product.ProductCode, RetailPrice = product.RetailPrice, ProductImage = product.ProductImage })
                 .ToListAsync());
         foreach (var row in priceRows)
         {
             lookups.Prices.TryAdd(row.ProductCode!, row.RetailPrice ?? 0m);
+            lookups.ProductImages.TryAdd(row.ProductCode!, row.ProductImage);
         }
 
         foreach (var (guid, hook) in lookups.Hooks)
@@ -1265,7 +1268,10 @@ public sealed partial class PlanogramPlanService : IPlanogramPlanService
                 });
             }
 
-            return ToListItem(header, shelf.Name, Evaluate(header, shelf, items, lookups).Stats);
+            var layout = Evaluate(header, shelf, items, lookups);
+            var row = ToListItem(header, shelf.Name, layout.Stats);
+            row.Cover = BuildCover(items, layout.PackageBoxes, lookups);
+            return row;
         }).ToList();
     }
 

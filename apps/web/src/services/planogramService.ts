@@ -6,6 +6,7 @@ import type {
   HookModelInput,
   ModelListQuery,
   PlanogramConflictSeverity,
+  PlanogramCoverDto,
   PlanogramCreateInput,
   PlanogramDeckDto,
   PlanogramDetailDto,
@@ -600,6 +601,25 @@ function normalizeStatus(value: unknown): PlanogramStatus {
   return pick<PlanogramStatus>(value, [0, 1, 2], 0)
 }
 
+/** 缩略图；没有、或者字段不全时返回 null，列表里就不画。 */
+export function normalizePlanCover(raw: Partial<PlanogramCoverDto> | null | undefined): PlanogramCoverDto | null {
+  const r = (raw ?? {}) as Record<string, unknown>
+  const widthMm = num(r.widthMm)
+  const heightMm = num(r.heightMm)
+  const items = asArray<Record<string, unknown>>(r.items).map((item) => ({
+    x: num(item.x),
+    y: num(item.y),
+    width: num(item.width),
+    height: num(item.height),
+    flat: item.flat === true,
+    productImage: nullableText(item.productImage),
+    displayImageUrl: nullableText(item.displayImageUrl),
+    imageCrop: normalizeImageCrop(item.imageCrop),
+    imageStatus: pick<ProductImageStatus>(item.imageStatus, [0, 1, 2], 0),
+  }))
+  return widthMm > 0 && heightMm > 0 && items.length > 0 ? { widthMm, heightMm, items } : null
+}
+
 export function normalizePlanListItem(raw: Partial<PlanogramListItemDto> | null | undefined): PlanogramListItemDto {
   const r = (raw ?? {}) as Record<string, unknown>
   return {
@@ -625,6 +645,7 @@ export function normalizePlanListItem(raw: Partial<PlanogramListItemDto> | null 
     hasUnpublishedChanges: r.hasUnpublishedChanges === true,
     updatedAt: nullableText(r.updatedAt),
     updatedBy: nullableText(r.updatedBy),
+    cover: normalizePlanCover(r.cover as Partial<PlanogramCoverDto> | undefined),
   }
 }
 
