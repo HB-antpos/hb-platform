@@ -76,7 +76,7 @@ import {
   type CanvasPreviewBox,
   type PreviewTone,
 } from './dragArrange'
-import { TAG_TONE_COLORS, type TagDisplay, type TagTone } from './tagDisplay'
+import { SALES_RANK_COLORS, salesRankLabel, TAG_TONE_COLORS, type SalesRank, type SalesRankTier, type TagDisplay, type TagTone } from './tagDisplay'
 import type { DisplayConflict } from './useDesignerLayout'
 
 /**
@@ -368,6 +368,8 @@ interface BoardCanvasProps {
   plain?: boolean
   /** 各商品的价签要改的地方（销量代替价格、下架 / 断货底色），按商品编码取；不传 = 都照常显示零售价、白底。 */
   tagDisplays?: ReadonlyMap<string, TagDisplay>
+  /** 各商品在本方案里的销量排名（销量排在前 30% 的才有），按商品编码取；不传 = 不画排名徽章（历史版本预览、PDF）。 */
+  salesRanks?: ReadonlyMap<string, SalesRank>
   describeHint: (hint: DropHint, plan: ArrangePlan) => CanvasHintText
   /** 拖动层板时说明气泡里的字；不传就只画虚影。 */
   describeDeckMove?: (to: DeckRef, state: 'ok' | DeckMoveBlock) => CanvasHintText
@@ -433,6 +435,13 @@ const DECK_TAG_MIN_TEXT_PX = 6
  * 再矮货号就贴到价格上，15 px 以下是叠在一起的（片材架「适应内容」正好是 53% → 13.8 px）。
  */
 const DECK_TAG_MIN_TWO_LINES_PX = 18
+/**
+ * 销量排名徽章上的字有多宽（按字号的倍数算，粗体）：完整的「TOP 10%」和地方窄时的「10%」。
+ * 取的是量到的最宽值：苹果系统字体字号越小字越宽，7 px 时「TOP 30%」是 4.97 个字宽、「30%」是 2.48 个字宽；
+ * Segoe UI、微软雅黑、Roboto、Arial 的粗体都比它窄，换一种系统字体也不会冒出色块。
+ */
+const RANK_LABEL_EM = 5
+const RANK_SHORT_LABEL_EM = 2.5
 
 /** 价签在板面坐标里的位置（mm）；横向以包装中线（挂钩商品是挂钩中线）为中心。 */
 export interface ItemTag {
@@ -654,11 +663,13 @@ interface ItemShapeProps {
   tagText?: string | null
   /** 价签底色（下架红、断货黄）；不传 = 白底。 */
   tagTone?: TagTone | null
-  /** 补进悬浮提示 / 读屏名称的话（状态、销量）：底色不是唯一的表达方式。 */
+  /** 补进悬浮提示 / 读屏名称的话（状态、销量、销量排名）：底色和徽章颜色不是唯一的表达方式。 */
   tagNote?: string
+  /** 销量排名在哪一档（销量排在前 10% / 20% / 30%）；不传 = 不画徽章。只传档位这一个数，memo 才能逐项比较。 */
+  rankTier?: SalesRankTier | null
 }
 
-const ItemShape = memo(function ItemShape({ view, selected, dragging, m, showTags, labels, onPointerDown, print, image, imageWhole = false, imageCrop = null, onImageError, showCode = true, shadow, plain = false, tagText = null, tagTone = null, tagNote = '' }: ItemShapeProps) {
+const ItemShape = memo(function ItemShape({ view, selected, dragging, m, showTags, labels, onPointerDown, print, image, imageWhole = false, imageCrop = null, onImageError, showCode = true, shadow, plain = false, tagText = null, tagTone = null, tagNote = '', rankTier = null }: ItemShapeProps) {
   const S = m.scale
   // 超过 100% 时字号和孔点的上限跟着放大，否则放得越大字显得越小；100% 以内和打印保持原来的画法
   const grow = print ? 1 : Math.max(1, S)
@@ -763,6 +774,31 @@ const ItemShape = memo(function ItemShape({ view, selected, dragging, m, showTag
   const hasImage = Boolean(print?.image)
   const labelBackdropH = allLineCount * lineHeight + 4
 
+  // 销量排名徽章贴在包装左上角：价签在顶边正中、货号在底边正中，左上角平时空着。打印不画。
+  const rankColor = rankTier !== null && !print ? SALES_RANK_COLORS[rankTier] : null
+  const rankFont = Math.min(10 * grow, Math.max(7, 16 * S))
+  // 徽章离包装左右两边各留 2 px；左上角有「参数已变」徽标（半径 7）时再往右让开
+  const rankInset = 2 + (!plain && view.item.specChanged ? 7 : 0)
+  const rankRoom = w - rankInset - 2
+  const rankX = x + rankInset
+  // 一种画法（text 为空是色点）的大小和位置。带字的徽章按字宽算，字两头各留 3 px。
+  // 价签压在包装顶边上、正好挡在徽章的位置时，徽章挪到价签下面；包装太矮挪不下去就留在原处（徽章画在价签之后，不会被盖住）
+  const placeRank = (text: string) => {
+    // 色点最大 8 px。包装比它还矮时跟着缩小、上下各留 1 px（最小 5 px，再小看不清是哪一档）：
+    // 平放的片材缩到 33% 以下只有七八个像素高，照 8 px 画会冒到下面的层板前沿上
+    const height = text ? rankFont + 4 : Math.max(5, Math.min(8, rankRoom, h - 2))
+    const width = text ? rankFont * (text.length > 3 ? RANK_LABEL_EM : RANK_SHORT_LABEL_EM) + 6 : height
+    // 平时离包装顶边 2 px；包装矮到留不出 2 px 时上下居中
+    const top = y + Math.max(0, Math.min(2, (h - height) / 2))
+    const blocked = tagVisible && cx - tagW / 2 < rankX + width && tagY < top + height && tagY + tagH > top
+    return { text, width, height, top: blocked && tagY + tagH + 2 + height <= y + h ? tagY + tagH + 2 : top }
+  }
+  // 放得下写「TOP 10%」，窄一点只写「10%」，再窄只画一个色点：缩到一屏几节时也分得出三档。包装矮到带字的徽章会盖掉一半时也只画色点
+  const rankLabel = rankTier === null || h < (rankFont + 4) * 2 ? '' : rankRoom >= rankFont * RANK_LABEL_EM + 6 ? salesRankLabel(rankTier) : rankRoom >= rankFont * RANK_SHORT_LABEL_EM + 6 ? `${rankTier}%` : ''
+  const rankLabeled = placeRank(rankLabel)
+  // 没有商品图时包装正中写着名称：带字的徽章碰得到名称第一行就退成色点（名称比徽章上的字要紧，名次在悬浮提示和右栏里也有）
+  const rank = rankLabel && allLineCount > 0 && rankLabeled.top + rankLabeled.height + 1 > firstLineY - fs ? placeRank('') : rankLabeled
+
   const body = (
     <>
       {print || plain ? null : <title>{title}</title>}
@@ -862,6 +898,15 @@ const ItemShape = memo(function ItemShape({ view, selected, dragging, m, showTag
           ) : null}
           {codeOnTag ? (
             <text x={cx} y={tagY + tagH * 0.88} fontSize={tagCodeFont} textAnchor="middle" fill={tagColor?.subText ?? 'rgba(0,0,0,.6)'} fontFamily="Menlo, Consolas, monospace">{view.code}</text>
+          ) : null}
+        </g>
+      ) : null}
+      {/* 销量排名徽章：圆角色块 + 白字，放不下字时是一个色点；白边让它压在深色的商品图上也分得开 */}
+      {rankColor ? (
+        <g pointerEvents="none" data-rank-tier={rankTier}>
+          <rect x={rankX} y={rank.top} width={rank.width} height={rank.height} rx={rank.height / 2} fill={rankColor.fill} stroke="#fff" strokeWidth={1} />
+          {rank.text ? (
+            <text x={rankX + rank.width / 2} y={rank.top + rank.height / 2 + rankFont * 0.36} fontSize={rankFont} fontWeight={700} textAnchor="middle" fill={rankColor.text}>{rank.text}</text>
           ) : null}
         </g>
       ) : null}
@@ -1418,7 +1463,7 @@ const itemGuidOf = (element: Element | null): string | null => element?.getAttri
 const BoardCanvas = forwardRef<BoardCanvasHandle, BoardCanvasProps>(function BoardCanvas(props, ref) {
   const {
     ctx, items, placed, specs, conflictsByGuid, selectedGuid, selectedDeck = null, zoom, showHoles, showRulers, showTags, readOnly, language, labels, conflictText,
-    externalHint, externalPlan, previewBoxes, showImages = false, displayImages, showCodes = true, realistic = false, plain = false, tagDisplays, describeHint, describeDeckMove, onHoverItem, onSelectDeck, onCopyRight, onDistribute, onRemove, emptyText,
+    externalHint, externalPlan, previewBoxes, showImages = false, displayImages, showCodes = true, realistic = false, plain = false, tagDisplays, salesRanks, describeHint, describeDeckMove, onHoverItem, onSelectDeck, onCopyRight, onDistribute, onRemove, emptyText,
   } = props
   const latest = useRef(props)
   latest.current = props
@@ -2111,6 +2156,7 @@ const BoardCanvas = forwardRef<BoardCanvasHandle, BoardCanvasProps>(function Boa
               {ordered.map((view) => {
                 const picture = pictureOf(view)
                 const tag = tagDisplays?.get(view.item.productCode)
+                const rank = salesRanks?.get(view.item.productCode)
                 return (
                   <ItemShape
                     key={view.item.guid}
@@ -2130,7 +2176,9 @@ const BoardCanvas = forwardRef<BoardCanvasHandle, BoardCanvasProps>(function Boa
                     plain={plain}
                     tagText={tag?.text}
                     tagTone={tag?.tone}
-                    tagNote={tag?.note}
+                    // 排名的说明和价签的说明拼成一句：都是字符串，值没变就不会让这个商品重画
+                    tagNote={rank ? [tag?.note, rank.note].filter(Boolean).join(' | ') : tag?.note}
+                    rankTier={rank?.tier}
                   />
                 )
               })}

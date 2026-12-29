@@ -877,6 +877,17 @@
   margin-top: 2px;
 }
 
+/* 销量排名的小标签：和画布上的徽章一样是圆角色块，颜色由档位决定（见 tagDisplay.ts） */
+.planogram-designer-rank-badge {
+  display: inline-block;
+  padding: 0 7px;
+  border-radius: 9px;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 18px;
+  white-space: nowrap;
+}
+
 /* ---------- 右栏 ---------- */
 
 .planogram-designer-right {
@@ -1336,6 +1347,8 @@
   min-width: 0;
   margin: 0;
   text-align: right;
+  /* 销量排名的值是两行（档位一行、名次一行）：值里的换行照着换 */
+  white-space: pre-line;
   overflow-wrap: anywhere;
 }
 

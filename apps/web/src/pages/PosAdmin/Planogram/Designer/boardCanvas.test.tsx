@@ -5,7 +5,7 @@ import { buildPlaced, validateLayout, type LayoutContext, type LayoutHook, type 
 import BoardCanvas, { BoardPrintSvg, buildItemViews, CANVAS_IMAGE_MIN_PX, canvasImageTier, canvasMetrics, fitViewFor, printMetrics, type BoardCanvasLabels } from './BoardCanvas'
 import { buildDropHint, conflictsByItem, createDesignerItem, DROP_CANDIDATE_GUID, isDeckHint, type DesignerItem } from './designerLogic'
 import { planDragArrange, type ArrangePlan } from './dragArrange'
-import type { TagDisplay } from './tagDisplay'
+import type { SalesRank, TagDisplay } from './tagDisplay'
 
 // 画布渲染契约：用设计稿样例数据静态渲染（服务端渲染，不跑指针交互），核对关键几何、冲突标记、选中覆盖层、显示开关与只读。
 // 指针拖动 / 拖入 / 键盘交互在真实浏览器里验证（docs 里记录的目测），这里守住「渲染不崩 + 关键元素在」。
@@ -294,6 +294,160 @@ assert(render({ items: positioned }).includes('#ff4d4f') && !plainHtml.includes(
 assert(!plainHtml.includes('<title>') && plainHtml.includes('aria-label="圆珠笔 10 支(XD0001202)'), '看图模式不弹浏览器自带提示，读屏名称保留')
 assert(plainHtml.includes('stroke="#1677ff"') && count(plainHtml, 'fill="#fff" stroke="#1677ff"') === 0, '看图模式选中只有蓝框，没有手柄')
 assert(plainHtml.includes('节 2 · 900 mm') && !render({ plain: true, ctx: { ...ctx, bayCount: 1 }, items: [items[0]] }).includes('节 1 · 900 mm'), '看图模式只有一节时不写节标题')
+
+// ---------- 销量排名徽章：TOP 10% / TOP 20% / TOP 30%（销量排在本方案商品的前百分之几） ----------
+assert(!html.includes('data-rank-tier'), '不传销量排名时不画徽章（历史版本预览不受影响）')
+// 方案里 40 个商品：圆珠笔（i1、i3）第 1 名是前 10%，笔记本（i2）第 6 名是前 20%，缺参数的 i4 第 11 名是前 30%
+const salesRanks = new Map<string, SalesRank>([
+  ['PEN', { rank: 1, total: 40, tier: 10, note: '本方案 40 个商品里销量第 1 名（前 10%）' }],
+  ['NOTE', { rank: 6, total: 40, tier: 20, note: '本方案 40 个商品里销量第 6 名（前 20%）' }],
+  ['GHOST', { rank: 11, total: 40, tier: 30, note: '本方案 40 个商品里销量第 11 名（前 30%）' }],
+])
+/** 一件商品的包装框和它的排名徽章：位置大小、底色、上面的字。 */
+const rankBadge = (markup: string, guid: string) => {
+  const part = itemMarkup(markup, guid)
+  const box = part.match(/<rect x="([\d.]+)" y="([\d.]+)" width="([\d.]+)" height="([\d.]+)" rx="1.5"/)
+  const badge = part.match(/<g pointer-events="none" data-rank-tier="(\d+)"><rect x="([\d.]+)" y="([\d.]+)" width="([\d.]+)" height="([\d.]+)" rx="([\d.]+)" fill="(#[0-9a-f]{6})" stroke="#fff" stroke-width="1"><\/rect>(?:<text [^>]*font-size="([\d.]+)"[^>]*fill="(#[0-9a-f]{3,6})">([^<]*)<\/text>)?<\/g>/)
+  if (!box || !badge) return null
+  const [x, y, w, h] = box.slice(1, 5).map(Number)
+  return {
+    tier: Number(badge[1]),
+    // 相对包装左上角的位置
+    dx: Number(badge[2]) - x,
+    dy: Number(badge[3]) - y,
+    w: Number(badge[4]),
+    h: Number(badge[5]),
+    rx: Number(badge[6]),
+    fill: badge[7],
+    font: badge[8] === undefined ? null : Number(badge[8]),
+    textFill: badge[9] ?? null,
+    text: badge[10] ?? '',
+    boxW: w,
+    boxH: h,
+  }
+}
+const near = (actual: number, expected: number) => Math.abs(actual - expected) < 1e-6
+
+const ranked = render({ salesRanks })
+assertEqual(count(ranked, 'data-rank-tier="10"'), 2, '圆珠笔挂了两处：两个前 10% 的徽章')
+assertEqual(count(ranked, 'data-rank-tier="20"'), 1, '笔记本一个前 20% 的徽章')
+assertEqual(count(ranked, 'data-rank-tier="30"'), 1, '缺参数的商品照样标（它也卖出过）')
+// 三档三种颜色：紫、青、橄榄绿，白字
+assertEqual(count(ranked, 'fill="#722ed1" stroke="#fff"'), 2, '前 10% 紫底白边')
+assertEqual(count(ranked, 'fill="#007a85" stroke="#fff"'), 1, '前 20% 青底')
+assertEqual(count(ranked, 'fill="#5b7a00" stroke="#fff"'), 1, '前 30% 橄榄绿底')
+// 40% 时字号 7：「TOP 10%」要 7 × 5 + 6 = 41 px，36 px 宽的圆珠笔、44 px 宽的笔记本都放不下，只写「10%」「20%」（7 × 2.5 + 6 = 23.5 px）。
+// 百分号不省：光写「10」会被当成第 10 名
+assertEqual(count(ranked, '>10%</text>'), 2, '40% 时圆珠笔写「10%」')
+assertEqual(count(ranked, '>20%</text>'), 1, '40% 时笔记本写「20%」')
+assert(!ranked.includes('>TOP '), '40% 时放不下「TOP」')
+const pen1Badge = rankBadge(ranked, 'i1')
+assert(pen1Badge !== null, 'i1 有徽章')
+assertEqual(pen1Badge.text, '10%', 'i1 徽章上的字')
+assertEqual(pen1Badge.font, 7, '字号不小于 7')
+assertEqual(pen1Badge.textFill, '#fff', '白字')
+assert(near(pen1Badge.dx, 2) && near(pen1Badge.dy, 2), `徽章在包装左上角里面 2 px（实际 ${pen1Badge.dx}, ${pen1Badge.dy}）`)
+assert(near(pen1Badge.w, 23.5) && near(pen1Badge.h, 11) && near(pen1Badge.rx, 5.5), '圆角色块：高 7 + 4 = 11，两头是半圆')
+assert(pen1Badge.dx + pen1Badge.w <= pen1Badge.boxW - 2 + 1e-6, '徽章不冒出包装右边')
+// 缺参数的商品按 60 mm 宽画（40% 时 24 px），连「30%」也放不下：只画色点
+const ghostBadge = rankBadge(ranked, 'i4')
+assert(ghostBadge !== null && ghostBadge.text === '' && near(ghostBadge.w, 8) && ghostBadge.fill === '#5b7a00', '缺参数的商品：橄榄绿色点')
+// 放得下就写全：70% 时字号 10，圆珠笔 63 px 宽，「TOP 10%」（10 × 5 + 6 = 56 px）放得下
+const rankedWide = render({ salesRanks, zoom: 70 })
+const widePen = rankBadge(rankedWide, 'i1')
+assert(widePen !== null && widePen.text === 'TOP 10%' && widePen.font === 10, `70% 时写「TOP 10%」（实际 ${widePen?.text}）`)
+assert(near(widePen.w, 56) && near(widePen.h, 14) && near(widePen.rx, 7), '写全时徽章宽 56、高 14')
+assert(widePen.dx + widePen.w <= widePen.boxW - 2 + 1e-6, '写全时也不冒出包装右边')
+assertEqual(count(rankedWide, '>TOP 10%</text>'), 2, '两处圆珠笔都写「TOP 10%」')
+assertEqual(count(rankedWide, '>TOP 20%</text>'), 1, '笔记本写「TOP 20%」')
+assertEqual(rankBadge(rankedWide, 'i4')?.text, '30%', '缺参数的商品 70% 时 42 px 宽：写「30%」')
+// 徽章画在价签后面（压在价签上面），不挡指针
+const pen1Ranked = itemMarkup(ranked, 'i1')
+assert(pen1Ranked.indexOf('data-rank-tier') > pen1Ranked.indexOf('$3.50'), '徽章画在价签之后')
+// 颜色不是唯一的表达方式：第几名、前百分之几写进悬浮提示和读屏名称
+assertEqual(count(ranked, '圆珠笔 10 支(XD0001202) 每钩 9 | 本方案 40 个商品里销量第 1 名（前 10%）'), 2, 'i1：悬浮提示 + 读屏名称各一份')
+assertEqual(count(ranked, '冲突:OUT_OF_BOARD | 本方案 40 个商品里销量第 1 名（前 10%）'), 2, 'i3 有冲突：名次接在冲突说明后面')
+assert(/data-item-guid="i2"[^>]*aria-label="[^"]* \| 本方案 40 个商品里销量第 6 名（前 20%）"/.test(ranked), '笔记本的读屏名称带名次')
+// 和下架 / 销量一起：状态、销量在前，名次在后
+const rankedTagged = render({ salesRanks, tagDisplays })
+assertEqual(count(rankedTagged, '每钩 9 | 下架 | 销量 1280 件 | 本方案 40 个商品里销量第 1 名（前 10%）'), 2, '价签说明在前，名次在后')
+assertEqual(count(rankedTagged, 'fill="#cf1322" stroke="#a8071a"'), 2, '下架的红底不受徽章影响')
+assertEqual(count(rankedTagged, 'data-rank-tier="10"'), 2, '下架的商品也标排名（卖得好却下架了，正要看见）')
+// 徽章和价签开关无关
+const rankedNoTags = render({ salesRanks, showTags: false })
+assertEqual(count(rankedNoTags, 'data-rank-tier='), 4, '关掉价签：徽章还在')
+assert(!rankedNoTags.includes('$3.50'), '关掉价签：价格不画')
+// 再窄只画色点：25% 时圆珠笔 22.5 px 宽，连「10%」（要 23.5 + 两边各 2）也放不下。这里圆珠笔显示商品图（包装上不写名称）
+const rankedSmall = render({ salesRanks, zoom: 25, ...shown })
+const smallPen = rankBadge(rankedSmall, 'i1')
+assert(smallPen !== null, '25% 时徽章还在')
+assertEqual(smallPen.text, '', '放不下「10%」：只画色点')
+assert(near(smallPen.w, 8) && near(smallPen.h, 8) && near(smallPen.rx, 4), '色点是 8 px 的圆')
+assertEqual(smallPen.fill, '#722ed1', '色点的颜色就是这一档的颜色')
+assert(['i1', 'i2', 'i3', 'i4'].every((guid) => rankBadge(rankedSmall, guid)?.text === ''), '25% 时四个徽章都只画色点：缩到一屏几节也分得出三档')
+assertEqual(rankBadge(rankedSmall, 'i2')?.fill, '#007a85', '笔记本的色点是前 20% 的颜色')
+// 包装本身窄也一样：圆珠笔改成 40 mm 宽，40% 时 16 px
+const rankedThin = rankBadge(render({ salesRanks, ctx: { ...ctx, specs: thinSpecs } }), 'i1')
+assert(rankedThin !== null, '16 px 宽的包装也有标记')
+assertEqual(rankedThin.text, '', '放不下字：只画色点')
+assert(near(rankedThin.w, 8) && near(rankedThin.h, 8) && near(rankedThin.rx, 4), '色点是 8 px 的圆')
+assertEqual(rankedThin.fill, '#722ed1', '色点的颜色就是这一档的颜色')
+assert(rankedThin.dx + rankedThin.w <= rankedThin.boxW - 2 + 1e-6, '色点不冒出包装')
+// 包装太矮（徽章会盖掉一半以上）：也只画色点。圆珠笔改成 50 mm 高，40% 时 20 px，不到徽章高 11 的两倍
+const rankedShort = rankBadge(render({ salesRanks, ctx: { ...ctx, specs: { ...specs, PEN: { ...specs.PEN, heightMm: 50 } } } }), 'i1')
+assert(rankedShort !== null && rankedShort.text === '' && near(rankedShort.h, 8), '矮包装只画色点，不盖住商品')
+// 没有商品图时包装正中写着名称：带字的徽章会压住名称第一行，只画色点（名称比徽章上的字要紧，名次在悬浮提示里）。
+// 圆珠笔改成 100 mm 高（40% 时 40 px）：显示商品图时包装上不写名称，照常写「10%」；不显示商品图时名称顶到了徽章的位置
+const squatArgs = { salesRanks, ctx: shortCtx, items: positioned, placed: buildPlaced(shortCtx, positioned) }
+const squatShown = render({ ...squatArgs, ...shown })
+assert(itemMarkup(squatShown, 'i1').includes('<image'), '40 px 高的圆珠笔显示商品图')
+assertEqual(rankBadge(squatShown, 'i1')?.text, '10%', '显示商品图：照常写字')
+const squatNamed = rankBadge(render(squatArgs), 'i1')
+assert(squatNamed !== null && squatNamed.text === '' && near(squatNamed.w, 8) && near(squatNamed.h, 8), `不显示商品图、名称顶到了徽章的位置：只画色点（实际 ${squatNamed?.text}）`)
+assertEqual(squatNamed.fill, '#722ed1', '色点的颜色还是这一档的')
+assertEqual(pen1Badge.text, '10%', '185 mm 高的圆珠笔名称在包装中间、离徽章够远：照常写字')
+// 放大到 200%：字号跟着放大到 20，徽章 20 × 5 + 6 = 106 宽、24 高
+const rankedBig = rankBadge(render({ salesRanks, zoom: 200 }), 'i1')
+assert(rankedBig !== null && rankedBig.text === 'TOP 10%' && rankedBig.font === 20, '200% 时字号上限跟着翻倍')
+assert(near(rankedBig.w, 106) && near(rankedBig.h, 24), '200% 时徽章跟着放大')
+// 价签压在包装顶边上、正好挡在徽章的位置：徽章挪到价签下面。
+// 价签底边高于挂货臂 0 mm → 价签底比包装顶低 10 mm（40% 时 4 px），徽章从包装顶下 2 px 挪到价签底下 2 px（= 6 px）
+const lowTagCtx: LayoutContext = { ...ctx, hooks: { H: { ...hook, tagBottomAboveArmMm: 0 } } }
+const lowTag = render({ salesRanks, ctx: lowTagCtx, items: positioned, placed: buildPlaced(lowTagCtx, positioned) })
+const lowTagBadge = rankBadge(lowTag, 'i1')
+assert(lowTagBadge !== null && near(lowTagBadge.dy, 6), `价签挡住时徽章挪到价签下面（实际 ${lowTagBadge?.dy}）`)
+assert(near(lowTagBadge.dx, 2) && lowTagBadge.text === '10%', '左右位置不变，字照写')
+// 关掉价签就没有东西挡：回到左上角
+const lowTagHidden = rankBadge(render({ salesRanks, ctx: lowTagCtx, items: positioned, placed: buildPlaced(lowTagCtx, positioned), showTags: false }), 'i1')
+assert(lowTagHidden !== null && near(lowTagHidden.dy, 2), '关掉价签：徽章回到左上角')
+// 挪到价签下面以后才碰到名称：也退成色点（色点同样被价签挡着，留在价签下面）。
+// 圆珠笔改成 135 mm 高（40% 时 54 px）、不显示商品图：名称两行，第一行顶边在包装顶下约 15.9 px。
+// 徽章在左上角时底边在 13 px，碰不到；被价签挤下去以后底边在 17 px，碰到了
+const midSpecs = { ...specs, PEN: { ...specs.PEN, heightMm: 135 } }
+const midCtx: LayoutContext = { ...ctx, specs: midSpecs }
+const midLowCtx: LayoutContext = { ...lowTagCtx, specs: midSpecs }
+const midBadge = rankBadge(render({ salesRanks, ctx: midCtx, items: positioned, placed: buildPlaced(midCtx, positioned) }), 'i1')
+assert(midBadge !== null && midBadge.text === '10%' && near(midBadge.dy, 2), `价签没挡着：徽章在左上角，离名称够远，照常写字（实际 ${midBadge?.text} @ ${midBadge?.dy}）`)
+const midLowBadge = rankBadge(render({ salesRanks, ctx: midLowCtx, items: positioned, placed: buildPlaced(midLowCtx, positioned) }), 'i1')
+assert(midLowBadge !== null && midLowBadge.text === '' && near(midLowBadge.h, 8), `挤到价签下面会压住名称：退成色点（实际 ${midLowBadge?.text} 高 ${midLowBadge?.h}）`)
+assert(near(midLowBadge.dy, 6) && near(midLowBadge.dx, 2), `色点留在价签下面（实际 ${midLowBadge.dy}）`)
+// 左上角有「参数已变」徽标（半径 7）：徽章往右让开 7 px；70% 时 63 px 宽的圆珠笔就放不下「TOP 10%」了（9 + 56 + 2 > 63），改写「10%」
+const changedItems = [{ ...items[0], specChanged: true }, items[1]]
+const changed = render({ salesRanks, zoom: 70, items: changedItems, placed: buildPlaced(ctx, changedItems) })
+const changedBadge = rankBadge(changed, 'i1')
+assert(changed.includes('>↻</text>'), '参数已变的徽标在')
+assert(changedBadge !== null && near(changedBadge.dx, 9), '徽章让开「参数已变」徽标')
+assertEqual(changedBadge.text, '10%', '让开以后放不下「TOP 10%」：只写「10%」，不冒出包装')
+assert(near(changedBadge.w, 31), '「10%」的徽章宽 10 × 2.5 + 6 = 31')
+assert(changedBadge.dx + changedBadge.w <= changedBadge.boxW - 2 + 1e-6, '让开以后也不冒出包装右边')
+// 看图模式（全屏）：徽章照画，不弹浏览器自带提示，读屏名称里有名次；看图模式不画「参数已变」徽标，徽章也不用让
+const rankedPlain = render({ salesRanks, zoom: 70, plain: true, readOnly: true, items: changedItems, placed: buildPlaced(ctx, changedItems) })
+assertEqual(count(rankedPlain, 'data-rank-tier='), 2, '看图模式同样有徽章')
+assert(!rankedPlain.includes('<title>') && rankedPlain.includes(' | 本方案 40 个商品里销量第 1 名（前 10%）"'), '看图模式：名次只进读屏名称')
+const plainBadge = rankBadge(rankedPlain, 'i1')
+assert(plainBadge !== null && near(plainBadge.dx, 2) && plainBadge.text === 'TOP 10%', '看图模式不画「参数已变」，徽章不用让')
+// 徽章不改变商品的 DOM 顺序（否则拖动时浏览器会丢掉 pointer capture）
+assertEqual(order(ranked), order(html), '加了徽章不重排商品 DOM')
 
 // ---------- 预览框 / 对调插入预览 ----------
 const batchBoxes = render({ previewBoxes: [{ key: 'b1', bayIndex: 1, leftMm: 400, topMm: 400, widthMm: 90, heightMm: 185, tone: 'ghost' }] })
@@ -597,5 +751,41 @@ assertEqual(count(flatPrint, 'r="6.5" fill="#1f1f1f"'), 3, '平放的商品同�
 assert(flatPrint.includes('width="43" height="13" preserveAspectRatio="none"'), '打印版：平放的整张图压扁铺满那一条')
 assertEqual(count(flatPrint, 'preserveAspectRatio="xMidYMid meet"'), 1, '打印版：立着摆的整张图仍等比')
 assert(renderPrint({ ctx: deckCtx, items: flatItems, conflictsByGuid: flatConflicts, numbers: flatNumbers, images: printImage({ whole: false, crop }) }).includes('width="43" height="13" preserveAspectRatio="none"'), '打印版：平放的裁剪图铺满整条')
+
+// ---------- 销量排名徽章贴在平放的条带上：条带再矮，徽章也不冒到下面的层板前沿上 ----------
+// 圆珠笔（f1、u1）前 10%，笔记本（f2）前 20%
+/** 徽章离条带底边还剩多少（负数 = 冒出去了）。 */
+const flatSpare = (badge: NonNullable<ReturnType<typeof rankBadge>>) => badge.boxH - (badge.dy + badge.h)
+// 40%：f1 那一条 12 px 高，8 px 的色点放得下，还在顶边下 2 px
+const flatRank = render({ ...flatArgs, salesRanks })
+const flatRankF1 = rankBadge(flatRank, 'f1')
+assert(flatRankF1 !== null && flatRankF1.text === '' && near(flatRankF1.h, 8) && near(flatRankF1.dy, 2), `40% 时 12 px 高的条带：8 px 的色点，位置不变（实际 ${flatRankF1?.h} @ ${flatRankF1?.dy}）`)
+assert(near(flatSpare(flatRankF1), 2), '40% 时色点离条带底边 2 px')
+// f2 那一叠 24 px 高，带字的徽章（高 11）盖不到一半：照常写字；44 px 宽放不下「TOP 20%」，写「20%」。立着摆的 u1 不受影响
+const flatRankF2 = rankBadge(flatRank, 'f2')
+assert(flatRankF2 !== null && flatRankF2.text === '20%' && near(flatRankF2.h, 11) && near(flatRankF2.dy, 2), `24 px 高的一叠写「20%」（实际 ${flatRankF2?.text} 高 ${flatRankF2?.h}）`)
+assertEqual(flatRankF2.fill, '#007a85', '前 20% 的颜色')
+assertEqual(rankBadge(flatRank, 'u1')?.text, '10%', '立着摆的照常写字')
+// 25%（最小缩放）：f1 那一条只有 7.5 px 高，比 8 px 的色点还矮——色点缩到 5.5 px、上下各留 1 px
+const flatRankTiny = rankBadge(render({ ...flatArgs, salesRanks, zoom: 25 }), 'f1')
+assert(flatRankTiny !== null && flatRankTiny.text === '', '25% 时条带上只画色点')
+assert(near(flatRankTiny.h, 5.5) && near(flatRankTiny.w, 5.5) && near(flatRankTiny.rx, 2.75), `色点跟着条带缩小，还是圆的（实际 ${flatRankTiny.w} × ${flatRankTiny.h}）`)
+assert(near(flatRankTiny.dy, 1) && near(flatSpare(flatRankTiny), 1), `色点在条带里上下居中，不冒到层板上（实际离顶 ${flatRankTiny.dy}、离底 ${flatSpare(flatRankTiny)}）`)
+assertEqual(flatRankTiny.fill, '#722ed1', '缩小的色点还是这一档的颜色')
+// 33%：9.9 px 高，色点 7.9 px，同样上下各留 1 px
+const flatRankLow = rankBadge(render({ ...flatArgs, salesRanks, zoom: 33 }), 'f1')
+assert(flatRankLow !== null && near(flatRankLow.h, 7.9) && near(flatRankLow.dy, 1) && near(flatSpare(flatRankLow), 1), `33% 时色点 7.9 px（实际 ${flatRankLow?.h} @ ${flatRankLow?.dy}）`)
+// 各档缩放下平放的两条都不冒出条带（上、下、右三边）
+for (const zoom of [25, 33, 40, 50, 67, 80, 100, 150, 200, 400]) {
+  const markup = render({ ...flatArgs, salesRanks, zoom })
+  for (const guid of ['f1', 'f2']) {
+    const badge = rankBadge(markup, guid)
+    assert(badge !== null, `${zoom}% 时 ${guid} 有徽章`)
+    assert(badge.dy >= 0 && flatSpare(badge) >= -1e-6 && badge.dx + badge.w <= badge.boxW - 2 + 1e-6, `${zoom}% 时 ${guid} 的徽章在条带里面（离顶 ${badge.dy}、离底 ${flatSpare(badge)}）`)
+  }
+}
+// 放大到 100%：f1 那一条 90 × 30 px，够高（≥ 徽章高 14 的两倍）也够宽，写「TOP 10%」
+const flatRankBig = rankBadge(render({ ...flatArgs, salesRanks, zoom: 100 }), 'f1')
+assert(flatRankBig !== null && flatRankBig.text === 'TOP 10%' && near(flatRankBig.dy, 2), `100% 时条带上写「TOP 10%」（实际 ${flatRankBig?.text}）`)
 
 console.log('boardCanvas.test: ok')

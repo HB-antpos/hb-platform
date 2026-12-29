@@ -528,7 +528,7 @@ assert(workspace.includes('canEditImages={canEdit}') && inspector.includes('spec
 // ---------------------------------------------------------------------------
 // 数据：供货状态和区间销量只经 service；只读的 POST（一个方案最多 2000 个商品，编码放不进地址栏）
 assert(service.includes("planogramUrl('product-insights')") && service.includes('export async function getProductInsights('), '供货状态和区间销量经 planogramService 取')
-assert(tagInsightsSource.includes('load: typeof getProductInsights = getProductInsights') && tagInsightsSource.includes('load({ productCodes, salesFrom, salesTo }, signal)') && tagInsightsSource.includes('usePlanogramRequest(') && tagInsightsSource.includes('useDebouncedValue(requestKey, REQUEST_DELAY_MS)'), '取数默认用 getProductInsights，走 usePlanogramRequest（换条件时取消上一次），连续操作防抖')
+assert(tagInsightsSource.includes('load: typeof getProductInsights = getProductInsights') && tagInsightsSource.includes('load({ productCodes, salesFrom, salesTo }, signal)') && tagInsightsSource.split('usePlanogramRequest(').length - 1 === 2 && tagInsightsSource.includes('useDebouncedValue(statusKey, REQUEST_DELAY_MS)') && tagInsightsSource.includes('useDebouncedValue(salesKey, REQUEST_DELAY_MS)'), '取数默认用 getProductInsights，走 usePlanogramRequest（换条件时取消上一次），连续操作防抖；供货状态和销量各一个请求')
 // 纯逻辑单独一个文件，颜色和区间上限只在这里定义
 assert(!/from ['"](react|antd|react-i18next)['"]|services\//.test(tagDisplaySource), '价签显示的纯逻辑不依赖 React / antd / i18n / 接口（便于单测）')
 assert(tagDisplaySource.includes('DEFAULT_SALES_MONTHS = 12') && tagDisplaySource.includes('MAX_SALES_RANGE_DAYS = 1096'), '销量区间默认最近 12 个月，最长 3 年（与后端上限一致）')
@@ -537,11 +537,16 @@ for (const [name, source] of [['画布', canvas], ['价签控件', tagModeContro
   assert(!/#cf1322|#fadb14/i.test(source), `${name}里不另写下架 / 断货的颜色，统一取 TAG_TONE_COLORS`)
 }
 assert(canvas.includes('TAG_TONE_COLORS[tagTone]') && tagModeControl.includes('TAG_TONE_COLORS[tone]'), '画布、图例、小标签用同一组颜色')
-// 状态：每次打开设计器都是「价格 + 最近 12 个月」，不记忆；「今天」按悉尼时间
+// 状态：每次打开设计器都是「价格 + 最近 12 个月（到昨天为止）」，不记忆；「今天」按悉尼时间
 assert(tagInsightsSource.includes("useState<TagMode>('price')") && tagInsightsSource.includes('recentMonthsRange(today, DEFAULT_SALES_MONTHS)') && !/localStorage|sessionStorage/.test(tagInsightsSource + tagModeControl), '价签默认显示价格，销量区间默认最近 12 个月，不记忆上次的选择')
 assert(tagInsightsSource.includes('formatSydneyIsoDate()'), '「今天」按悉尼时间算')
-assert(tagInsightsSource.includes("wantSales ? `${range.from}~${range.to}` : ''"), '价格模式只取供货状态，不查销量')
-assert(tagInsightsSource.includes('resolveInsightLookup(request.data, lastData, wantSales ? range : null)'), '销量只在回来的区间正好是所选区间时才显示；这次没取到时，底色沿用上一次取到的状态')
+// 默认区间和快捷项都到昨天为止（今天的销量还没统计完），两处用同一个算法；起始日从截止日往回推
+assert(tagDisplaySource.includes('const to = shiftIsoDays(today, -1)') && tagDisplaySource.includes('return { from: shiftIsoDays(shiftIsoMonths(to, -months), 1), to }') && tagModeControl.includes('recentMonthsRange(today, months)'), '销量区间默认和快捷项都截止到前一天，不含今天')
+// 供货状态和销量分两个请求：销量查的统计表营业时段每半小时整天重写一次，赶上了要等；供货状态（红 / 黄底色）不能跟着等
+assert(tagInsightsSource.includes("load({ productCodes: (settledStatusKey ?? '').split('\\n'), salesFrom: null, salesTo: null }, signal)"), '取供货状态的请求不带区间：不查销量，不受统计表刷新拖累')
+assert(tagInsightsSource.includes("const wantSales = mode === 'sales' || showRanks") && tagInsightsSource.includes('const salesKey = codesKey && wantSales ? `${range.from}~${range.to}\\n${codesKey}` : null'), '价签显示价格、销量排名也关着时不查销量')
+assert(tagInsightsSource.includes('resolveInsightLookup(statusRequest.data, lastStatus, null).status') && tagInsightsSource.includes('indexInsights(salesRequest.data, range).sales'), '销量只在回来的区间正好是所选区间时才算数；这次没取到供货状态时，底色沿用上一次取到的')
+assert(tagInsightsSource.includes('loading: salesLoading,') && tagInsightsSource.includes('failed: statusFailed || salesFailed,') && tagInsightsSource.includes('salesFailed,'), '价签上的「…」只跟销量请求走；哪一个没取到都给重试，并说明没取到的是不是销量')
 // 接线：设计器只算一份（保活隐藏时不取），工具栏、主画布、右栏、全屏看图共用
 assert(workspace.includes('const tagInsights = useTagInsights(doc.items, active)'), '价签数据在设计器里只算一份，页签隐藏时不取')
 assert(workspace.split('tagInsights={tagInsights}').length - 1 === 3 && workspace.includes('tagDisplays={tagInsights.displays}'), '工具栏、右栏、全屏看图共用同一份；主画布接上价签显示')
@@ -549,9 +554,9 @@ assert(/useOnReturn\(active, \(\) => \{[\s\S]{0,160}tagInsights\.reload\(\)/.tes
 assert(designerToolbar.includes('<TagModeControl insights={tagInsights} onModeChange={props.onTagModeChange} />'), '工具栏有价签内容切换')
 assert(fullscreenView.includes('<TagModeControl') && fullscreenView.includes('tagDisplays={tagInsights.displays}'), '全屏看图同样能切换、同样显示')
 assert(workspace.includes("if (mode === 'sales') setShowTags(true)") && fullscreenView.includes("if (mode === 'sales') setShowTags(true)"), '切到销量时价签关着就顺手打开')
-// 区间：不能清空、不能选到今天以后、最长 3 年，带近几个月的快捷项；没取到可以重试
+// 区间：不能清空、不能选到今天以后（默认只到昨天，今天可以手动选）、最长 3 年，带近几个月的快捷项；没取到可以重试
 assert(tagModeControl.includes('<DatePicker.RangePicker') && tagModeControl.includes('allowClear={false}') && tagModeControl.includes('SALES_RANGE_PRESET_MONTHS.map('), '销量区间用日期范围选择，带快捷项，不能清空')
-assert(tagModeControl.includes("date.isAfter(lastDay, 'day')") && tagModeControl.includes('>= MAX_SALES_RANGE_DAYS'), '区间不能选到今天以后，最长 3 年')
+assert(tagModeControl.includes('const lastDay = dayjs(today)') && tagModeControl.includes("date.isAfter(lastDay, 'day')") && tagModeControl.includes('>= MAX_SALES_RANGE_DAYS'), '区间不能选到今天以后（今天仍可手动选），最长 3 年')
 assert(tagModeControl.includes('onClick={insights.reload}') && tagModeControl.includes("t('planogram.designer.tag.salesFailed')") && tagModeControl.includes("t('planogram.designer.tag.statusFailed')"), '没取到时说明并可以重试')
 // 全屏看图：日期弹层开着时 Esc 只关弹层。弹层自己不拦 Esc，所以要在捕获阶段先看
 assert(fullscreenView.includes("window.addEventListener('keydown', onKey, true)") && fullscreenView.includes("event.key === 'Escape' && !pickerOpen.current"), '全屏看图里日期弹层开着时，Esc 不退出看图')
@@ -559,12 +564,51 @@ assert(fullscreenView.includes("window.addEventListener('keydown', onKey, true)"
 assert(workspace.includes('<TagToneLegend />') && fullscreenView.includes('tagInsights.hasTone ? <TagToneLegend /> : null'), '设计器图例栏一直有价签底色图例；全屏看图只在有下架 / 断货商品时显示')
 assert(canvas.includes('const title = baseTitle && tagNote ? `${baseTitle} | ${tagNote}` : baseTitle'), '状态和销量写进商品的悬浮提示 / 读屏名称')
 assert(fullscreenView.includes('<TagToneBadge tone={tone} />') && inspector.includes('<TagToneBadge tone={tone} />'), '大图卡片和右栏选中项用文字标出下架 / 断货')
-// 历史版本预览和 PDF 保持原样：它们是当时发布的内容 / 给店里照着摆的图，不随现在的库存状态变
-assert(!/tagDisplays|tagInsights|TagModeControl/.test(versionPreview + printPages + pdfLogic + exportModal), '历史版本预览和 PDF 导出不带销量和底色')
+// 历史版本预览和 PDF 保持原样：它们是当时发布的内容 / 给店里照着摆的图，不随现在的库存状态和销量变
+assert(!/tagDisplays|tagInsights|TagModeControl|salesRanks|SalesRank/.test(versionPreview + printPages + pdfLogic + exportModal), '历史版本预览和 PDF 导出不带销量、底色和销量排名')
 const tagMessages = (language: 'zh' | 'en') =>
   (JSON.parse(read(`${directory}/planogramMessages.${language}.json`)) as { planogram: { designer: { tag: Record<string, string> } } }).planogram.designer.tag
 assert(tagMessages('zh').delisted === '下架' && tagMessages('zh').outOfStock === '断货' && tagMessages('zh').sales === '销量' && tagMessages('zh').price === '价格', '中文用词：下架 / 断货 / 销量 / 价格')
 assert(!/[㐀-鿿]/.test(JSON.stringify(tagMessages('en'))), '英文文案里没有中文')
+
+// ---------------------------------------------------------------------------
+// 销量排名徽章：商品在本方案里按销量排名，销量排在前 10% / 20% / 30% 的标 TOP 10% / TOP 20% / TOP 30%，三档三种颜色
+// ---------------------------------------------------------------------------
+// 分档、颜色、怎么排都在纯逻辑里；画布、图例、右栏的小标签用同一组颜色，别处不另写
+assert(tagDisplaySource.includes('export const SALES_RANK_TIERS: readonly SalesRankTier[] = [10, 20, 30]') && tagDisplaySource.includes('export function buildSalesRanks('), '销量排名三档：前 10%、前 20%、前 30%；怎么排是纯逻辑')
+// 档位是百分比不是名次：排在前面的商品不到全部商品的 10% / 20% / 30%。用整数比较，不拿商品数去乘 0.1（浮点会多取一名）
+assert(tagDisplaySource.includes('SALES_RANK_TIERS.find((tier) => (rank - 1) * 100 < total * tier)'), '按百分比分档，整数比较')
+assert(tagDisplaySource.includes('const total = unique.size') && tagDisplaySource.includes('salesRankTierOf(rank, total)'), '百分比的底数是方案里用到的全部商品（去重），没卖出过的也算在内')
+assert(tagDisplaySource.includes("10: { fill: '#722ed1'") && tagDisplaySource.includes("20: { fill: '#007a85'") && tagDisplaySource.includes("30: { fill: '#5b7a00'"), '三档三种颜色：紫、青、橄榄绿')
+for (const [name, source] of [['画布', canvas], ['价签控件', tagModeControl], ['全屏看图', fullscreenView], ['右栏', inspector], ['设计器', workspace], ['设计器样式', designerCss]] as const) {
+  assert(!/#722ed1|#007a85|#5b7a00/i.test(source), `${name}里不另写销量排名的颜色，统一取 SALES_RANK_COLORS`)
+}
+assert(canvas.includes('SALES_RANK_COLORS[rankTier]') && tagModeControl.includes('SALES_RANK_COLORS[tier].fill') && tagModeControl.includes('SALES_RANK_COLORS[rank.tier]'), '画布、图例、小标签用同一组颜色')
+assert(canvas.includes('salesRankLabel(rankTier)') && tagModeControl.split('salesRankLabel(').length - 1 === 2 && fullscreenView.includes('salesRankLabel(rank.tier)'), '徽章上的字（TOP 10% / 20% / 30%）只在一处拼')
+assert(tagDisplaySource.includes('return `TOP ${tier}%`') && canvas.includes('`${rankTier}%`'), '徽章上的字带百分号（地方窄时写「10%」）：光写数字会被当成第几名')
+// 状态：每次打开设计器都显示销量排名，不记忆；排名在方案里用到的全部商品之间排
+assert(tagInsightsSource.includes('const [showRanks, setShowRanks] = useState(true)'), '销量排名默认显示（不记忆上次的选择，见上面对 localStorage 的断言）')
+assert(tagInsightsSource.includes("showRanks ? buildSalesRanks(codes, sales, (rank, tier, total) => t('planogram.designer.tag.rankNote', { rank, top: tier, total })) : EMPTY_SALES_RANKS"), '排名按方案里的全部商品和所选区间的销量算；关掉就一个都不标')
+// 开关和统计区间：和价格 / 销量切换放在一组，开着销量排名时也要能选区间
+assert(tagModeControl.includes('<Checkbox checked={showRanks} onChange={(event) => insights.setShowRanks(event.target.checked)}>') && tagModeControl.includes("t('planogram.designer.tag.ranksTip')"), '工具栏和全屏看图都有销量排名开关，并说明怎么排')
+assert(tagModeControl.includes("const usesSales = mode === 'sales' || showRanks") && tagModeControl.includes('{usesSales ? ('), '价签显示销量或开着销量排名时都显示统计区间')
+// 接线：主画布和全屏看图画徽章；徽章贴在包装左上角，打印不画，不挡指针
+assert(workspace.includes('salesRanks={tagInsights.ranks}') && fullscreenView.includes('salesRanks={tagInsights.ranks}'), '主画布和全屏看图都画销量排名徽章')
+assert(canvas.includes('const rankColor = rankTier !== null && !print ? SALES_RANK_COLORS[rankTier] : null') && canvas.includes('<g pointerEvents="none" data-rank-tier={rankTier}>'), '打印不画徽章；徽章不挡点击和拖动')
+assert(canvas.includes('rankTier={rank?.tier}') && !/rank=\{rank\}|salesRank=\{/.test(canvas), '传给商品图形的是档位这个数字，不是对象（否则 memo 比较每次都不相等，整板重画）')
+// 颜色不是唯一的表达方式：图例、悬浮提示 / 读屏名称、右栏和大图卡片里的文字
+assert(canvas.includes("tagNote={rank ? [tag?.note, rank.note].filter(Boolean).join(' | ') : tag?.note}"), '名次写进商品的悬浮提示 / 读屏名称')
+assert(workspace.includes('{tagInsights.showRanks ? <SalesRankLegend /> : null}') && fullscreenView.includes('{tagInsights.ranks.size > 0 ? <SalesRankLegend /> : null}'), '开着销量排名时图例栏说明三种颜色；全屏看图只在有徽章时显示')
+assert(inspector.includes('<SalesRankBadge rank={rank} />') && inspector.includes("t('planogram.designer.tag.rankPlace', { rank: rank.rank, total: rank.total })") && fullscreenView.includes("t('planogram.designer.tag.rankPlace', { rank: rank.rank, total: rank.total })"), '右栏选中项和大图卡片写出第几名、一共几个商品')
+assert(designerCss.includes('.planogram-designer-rank-badge {'), '右栏的排名小标签有样式')
+for (const language of ['zh', 'en'] as const) {
+  const messages = tagMessages(language)
+  for (const key of ['rankNote', 'rankPlace', 'rankTier', 'ranks', 'ranksTip']) assert(Boolean(messages[key]), `${language} 文案缺 planogram.designer.tag.${key}`)
+  assert(messages.rankNote.includes('{{rank}}') && messages.rankNote.includes('{{total}}') && messages.rankPlace.includes('{{rank}}') && messages.rankPlace.includes('{{total}}'), `${language} 排名文案带名次和商品数`)
+  assert(messages.rankNote.includes('{{top}}%') && messages.rankTier.includes('{{top}}%') && !/\{\{from\}\}|\{\{to\}\}/.test(messages.rankTier), `${language} 档位写成百分比，不写第几名到第几名`)
+  assert(['TOP 10%', 'TOP 20%', 'TOP 30%'].every((label) => messages.ranksTip.includes(label)), `${language} 开关的说明写明三档各是前百分之几`)
+}
+assert(tagMessages('zh').ranks === '销量排名' && tagMessages('zh').rankNote === '本方案 {{total}} 个商品里销量第 {{rank}} 名（前 {{top}}%）', '中文用词：销量排名 / 本方案 N 个商品里销量第 X 名（前 10%）')
 
 // 全局契约（noAutomaticReload）会扫描 pages 下所有文件里的该字面量，所以这里拆开拼接。
 for (const source of [...allSources, css, imageCss]) {

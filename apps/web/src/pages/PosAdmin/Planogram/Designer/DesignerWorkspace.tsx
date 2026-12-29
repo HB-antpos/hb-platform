@@ -82,7 +82,7 @@ import { resolveHookQty } from '../engine/hookQty'
 import PublishModal, { type PublishConflictEntry } from './PublishModal'
 import { useProductRowsChanged } from './ProductActionsHost'
 import { CollapsedRail, useCollapsedPanels } from './SidePanels'
-import { TagToneLegend } from './TagModeControl'
+import { SalesRankLegend, TagToneLegend } from './TagModeControl'
 import VersionsDrawer from './VersionsDrawer'
 import { useDesignerLayout, type DisplayConflict } from './useDesignerLayout'
 import { selectDirty, useDesignerStore, useDesignerStoreApi } from './useDesignerStore'
@@ -1346,6 +1346,7 @@ export default function DesignerWorkspace({ canEdit, canManage, canView, onReloa
                 displayImages={displayImages}
                 showCodes={showCodes}
                 tagDisplays={tagInsights.displays}
+                salesRanks={tagInsights.ranks}
                 snapMode={snapMode}
                 readOnly={readOnly}
                 language={language}
@@ -1378,6 +1379,7 @@ export default function DesignerWorkspace({ canEdit, canManage, canView, onReloa
                 <span><i className="is-conflict" />{t('planogram.designer.legend.conflict')}</span>
                 <span><i className="is-ok" />{t('planogram.designer.legend.drop')}</span>
                 <TagToneLegend />
+                {tagInsights.showRanks ? <SalesRankLegend /> : null}
                 {shelf ? (
                   <span className="planogram-designer-legend-end">
                     {t('planogram.designer.legend.board', {

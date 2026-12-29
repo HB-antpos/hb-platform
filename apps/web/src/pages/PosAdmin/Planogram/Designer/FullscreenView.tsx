@@ -15,8 +15,8 @@ import { useCanvasZoom } from './canvasHooks'
 import CroppedThumb from './CroppedThumb'
 import { deckItemAt } from './deckText'
 import { StatusTag } from './DesignerHeader'
-import { tagToneOf, type TagMode, type TagTone } from './tagDisplay'
-import TagModeControl, { TagToneLegend } from './TagModeControl'
+import { salesRankLabel, tagToneOf, type SalesRank, type TagMode, type TagTone } from './tagDisplay'
+import TagModeControl, { SalesRankLegend, TagToneLegend } from './TagModeControl'
 import type { DesignerLayout } from './useDesignerLayout'
 import type { TagInsights } from './useTagInsights'
 import { FitButtons, ZoomStepper } from './ZoomControls'
@@ -42,12 +42,14 @@ interface HoverCardProps {
   hookName: string
   /** 下架 / 断货；正常为 null。 */
   tone: TagTone | null
-  /** 价签显示销量时，这个商品在所选区间的销量；没在看销量或还没取到为 null。 */
+  /** 这个商品在所选区间的销量（价签显示销量、或者开着销量排名时才有）；没查销量或还没取到为 null。 */
   sales: number | null
+  /** 这个商品在本方案里的销量排名；销量排在前 30% 以外、没开销量排名为 null。 */
+  rank: SalesRank | null
 }
 
-/** 鼠标停在商品上时的大图卡片：大图、全名、货号、价格（下架 / 断货标在旁边）、销量、包装尺寸、每钩（层板商品是每面位）数量、所在位置。 */
-function HoverCard({ rect, view, info, image, hookName, tone, sales }: HoverCardProps) {
+/** 鼠标停在商品上时的大图卡片：大图、全名、货号、价格（下架 / 断货标在旁边）、销量和销量排名、包装尺寸、每钩（层板商品是每面位）数量、所在位置。 */
+function HoverCard({ rect, view, info, image, hookName, tone, sales, rank }: HoverCardProps) {
   const { t } = useTranslation()
   const ref = useRef<HTMLDivElement | null>(null)
   const [broken, setBroken] = useState(false)
@@ -65,6 +67,8 @@ function HoverCard({ rect, view, info, image, hookName, tone, sales }: HoverCard
   const spec = info?.spec
   const rows = [
     sales !== null ? { label: t('planogram.designer.tag.salesRow'), value: t('planogram.designer.fullscreen.units', { count: sales }) } : null,
+    // 档位和名次一行放不下，固定分成两行（值里的换行由样式 white-space: pre-line 照着换）
+    rank ? { label: t('planogram.designer.tag.ranks'), value: `${salesRankLabel(rank.tier)}\n${t('planogram.designer.tag.rankPlace', { rank: rank.rank, total: rank.total })}` } : null,
     spec ? { label: t('planogram.designer.fullscreen.package'), value: `${formatNumber(spec.widthMm)} × ${formatNumber(spec.heightMm)} × ${formatNumber(spec.depthMm)} mm` } : null,
     { label: view.onDeck ? t('planogram.designer.fullscreen.perFacing') : t('planogram.designer.fullscreen.perHook'), value: t('planogram.designer.fullscreen.units', { count: view.qty }) },
     {
@@ -235,8 +239,9 @@ export default function FullscreenView({ header, name, layout, specs, displayIma
               pickerOpen.current = open
             }}
           />
-          {/* 板上有下架 / 断货的商品才放图例：给别人看的画面，没有就不多占地方 */}
+          {/* 板上有下架 / 断货的商品才放图例：给别人看的画面，没有就不多占地方；销量排名的图例也是有徽章才放 */}
           {tagInsights.hasTone ? <TagToneLegend /> : null}
+          {tagInsights.ranks.size > 0 ? <SalesRankLegend /> : null}
           <span className="planogram-designer-vsep" aria-hidden="true" />
           <span className="planogram-designer-full-esc"><kbd>Esc</kbd> {t('planogram.designer.fullscreen.escExit')}</span>
         </span>
@@ -259,6 +264,7 @@ export default function FullscreenView({ header, name, layout, specs, displayIma
           showCodes={showCodes}
           realistic={realistic}
           tagDisplays={tagInsights.displays}
+          salesRanks={tagInsights.ranks}
           plain
           snapMode="hole"
           readOnly
@@ -291,7 +297,8 @@ export default function FullscreenView({ header, name, layout, specs, displayIma
           image={displayImages.get(hovered.item.productCode)}
           hookName={hooks.find((hook) => hook.guid === hovered.item.hookModelGuid)?.name ?? ''}
           tone={tagToneOf(tagInsights.lookup.status.get(hovered.item.productCode))}
-          sales={tagInsights.mode === 'sales' ? tagInsights.lookup.sales.get(hovered.item.productCode) ?? null : null}
+          sales={tagInsights.lookup.sales.get(hovered.item.productCode) ?? null}
+          rank={tagInsights.ranks.get(hovered.item.productCode) ?? null}
         />
       ) : null}
     </div>,
