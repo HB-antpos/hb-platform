@@ -1111,6 +1111,76 @@ public sealed class PlanogramPlanTests : IDisposable
         Assert.Equal(0, (await _db.Queryable<PlanogramHeader>().FirstAsync(p => p.Guid == plan.Header.Guid)).ConflictCount);
     }
 
+    private async Task<PlanogramCoverDto?> CoverAsync(PlanogramDetailDto plan) =>
+        (await _plans.ListAsync(null, null, null, 1, 100, default)).Data!.Items!.Single(row => row.Guid == plan.Header.Guid).Cover;
+
+    [Fact]
+    public async Task 列表_缩略图_给出商品包装的位置和图片设置_价签不算在内_详情不带()
+    {
+        var seed = await SeedModelsAsync();
+        await _db.Updateable<Product>().SetColumns(p => p.ProductImage == "https://img.test/p100.jpg").Where(p => p.ProductCode == "P100").ExecuteCommandAsync();
+        await _db.Updateable<ProductDisplaySpec>()
+            .SetColumns(spec => new ProductDisplaySpec
+            {
+                DisplayImageUrl = "https://img.test/display.jpg",
+                ImageCropJson = "{\"sourceUrl\":\"https://img.test/display.jpg\",\"naturalWidth\":800,\"naturalHeight\":600,\"x\":0.1,\"y\":0.2,\"width\":0.5,\"height\":0.6,\"rotation\":90}",
+                ImageStatus = ProductImageStatus.Confirmed,
+            })
+            .Where(spec => spec.ProductCode == "P100").ExecuteCommandAsync();
+        var plan = await NewPlanAsync(seed);
+        var saved = await SaveOkAsync(plan, TwoCleanItems(seed.Hook.Guid));
+        Assert.Null(saved.Header.Cover);
+
+        var cover = (await CoverAsync(plan))!;
+
+        // 两件 120 × 180，左右相隔 200：240 宽只看得全一件，放到 300 × 200 两件都露出一半以上；上下比商品多 20，居中。
+        Assert.Equal((300d, 200d), (cover.WidthMm, cover.HeightMm));
+        Assert.Equal(
+            new[] { (0d, 10d, 120d, 180d), (200d, 10d, 120d, 180d) },
+            cover.Items.Select(item => (item.X, item.Y, item.Width, item.Height)));
+        Assert.All(cover.Items, item =>
+        {
+            Assert.Equal("https://img.test/p100.jpg", item.ProductImage);
+            Assert.Equal("https://img.test/display.jpg", item.DisplayImageUrl);
+            Assert.Equal(ProductImageStatus.Confirmed, item.ImageStatus);
+            Assert.Equal((800, 0.5, 90), (item.ImageCrop!.NaturalWidth!.Value, item.ImageCrop.Width!.Value, item.ImageCrop.Rotation));
+        });
+    }
+
+    [Fact]
+    public async Task 列表_缩略图_取第一个有商品的节里最密的一块()
+    {
+        var seed = await SeedModelsAsync();
+        var plan = await NewPlanAsync(seed, bayCount: 3);
+        // 第 1 节空着；第 2 节左上角孤零零一件，下面两排六件挨着；第 3 节还有一件
+        var cluster = new[] { 5, 10, 15 }.SelectMany(col => new[] { 20, 29 }.Select(row => Item($"c{col}-{row}", "P100", seed.Hook.Guid, col, row, bay: 2)));
+        await SaveOkAsync(plan, cluster
+            .Append(Item("alone", "P200", seed.Hook.Guid, 5, 3, bay: 2))
+            .Append(Item("next", "P200", seed.Hook.Guid, 5, 3, bay: 3))
+            .ToArray());
+
+        var cover = (await CoverAsync(plan))!;
+
+        Assert.Equal(6, cover.Items.Count);
+        Assert.All(cover.Items, item => Assert.Equal(120, item.Width));
+        Assert.Equal(1.5, cover.WidthMm / cover.HeightMm, 6);
+    }
+
+    [Fact]
+    public async Task 列表_缩略图_没有能画的商品时为空_叠在一起的条目只返回有限个()
+    {
+        var seed = await SeedModelsAsync();
+        var empty = await NewPlanAsync(seed, "空方案");
+        var missing = await NewPlanAsync(seed, "没有参数");
+        await SaveOkAsync(missing, Item("m", "P300", seed.Hook.Guid, 5, 3));
+        var stacked = await NewPlanAsync(seed, "叠在一起");
+        await SaveOkAsync(stacked, Enumerable.Range(0, 60).Select(i => Item($"s{i}", "P100", seed.Hook.Guid, 5, 3)).ToArray());
+
+        Assert.Null(await CoverAsync(empty));
+        Assert.Null(await CoverAsync(missing));
+        Assert.Equal(40, (await CoverAsync(stacked))!.Items.Count);
+    }
+
     // ---------------------------------------------------------------- 批 1 补强：被引用保护
 
     [Fact]
@@ -1307,8 +1377,12 @@ public sealed class PlanogramPlanTests : IDisposable
         Assert.Equal(
             Sorted("guid", "name", "notes", "shelfModelGuid", "shelfModelName", "bayCount", "gapXMm", "gapYMm", "status", "version",
                 "publishedVersion", "publishedAt", "itemCount", "skuCount", "unitCount", "fillPercent", "conflictCount",
-                "hasUnpublishedChanges", "updatedAt", "updatedBy"),
+                "hasUnpublishedChanges", "updatedAt", "updatedBy", "cover"),
             JsonKeys(new PlanogramListItemDto()));
+        Assert.Equal(Sorted("widthMm", "heightMm", "items"), JsonKeys(new PlanogramCoverDto()));
+        Assert.Equal(
+            Sorted("x", "y", "width", "height", "flat", "productImage", "displayImageUrl", "imageCrop", "imageStatus"),
+            JsonKeys(new PlanogramCoverItemDto()));
         Assert.Equal(
             Sorted("guid", "bayIndex", "face", "itemType", "productCode", "hookModelGuid", "holeCol", "holeRow", "perHookQty", "sortOrder", "specChanged"),
             JsonKeys(new PlanogramItemDto()));

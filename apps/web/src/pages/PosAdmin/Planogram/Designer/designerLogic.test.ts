@@ -16,6 +16,7 @@ import {
   docFromDetail,
   DROP_CANDIDATE_GUID,
   edgeScrollSpeed,
+  estimateNameWidth,
   findCopyRightSlot,
   findDeck,
   findDeckAppendTarget,
@@ -261,6 +262,10 @@ assertEqual(clipped.length, 2, '超出最大行数截断')
 assert(clipped[1].endsWith('…'), '末行加省略号')
 assertEqual(wrapLabel('Superlongwordwithoutspaces', 30, 8, 3).length > 1, true, '超长单词按字符截成多行')
 assertEqual(wrapLabel('abc', 4, 8, 2).length, 0, '连一个字都放不下时不画文字')
+// 大写字母和 m、w 更宽：分开估，折好的行才不会伸到框外压住旁边的商品
+assertEqual(['胶棒', 'ab', 'AB', 'mw', 'MW'].map((text) => estimateNameWidth(text, 100).toFixed(1)).join('|'), '200.0|112.0|134.4|168.0|190.4', '逐字估宽')
+assertEqual(wrapLabel('Decoration Clip On', 90, 8, 3).join('|'), 'Decoration Clip On', '大小写混排放得下一行')
+assertEqual(wrapLabel('DECORATION CLIP ON', 90, 8, 3).join('|'), 'DECORATION CLIP|ON', '同样的字全大写就要折行')
 
 // ---------- 其它小工具 ----------
 assertEqual(itemFootLabel('XD0001211', 15), '1211·×15', '货号后四位 + 每钩挂数（设计稿格式）')
@@ -270,6 +275,7 @@ assert(/^#[0-9a-f]{6}$/.test(productColor('anything')), '颜色是十六进制�
 
 // ---------- 批 3：清单顺序（设计器 Tab 选择与 PDF 序号共用） ----------
 assertEqual(itemFootLabelPrint('XD0001211', 15), '1211 ×15', '打印版货号后四位 + 空格 + ×每钩（设计稿 print 模式）')
+assertEqual(itemFootLabelPrint('XD0001211', 0), '1211', '没填厚度、件数算不出来：不印 ×0')
 const unsorted = [
   { guid: 'e', bayIndex: 2, holeRow: 3, holeCol: 2 },
   { guid: 'c', bayIndex: 1, holeRow: 13, holeCol: 2 },

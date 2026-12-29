@@ -66,15 +66,20 @@ const pdfImages = read(`${directory}/export/sheetImages.ts`)
 const pdfGenerate = read(`${directory}/export/exportPlanogramPdf.ts`)
 const pdfText = read(`${directory}/export/sheetText.ts`)
 const downloadFile = read(`${directory}/export/downloadFile.ts`)
+// 第二批：放大图怎么分页、怎么画，高清成品图，方案列表的缩略图
+const closeupLayout = read(`${directory}/export/closeupLayout.ts`)
+const closeupBoard = read(`${directory}/export/CloseupBoard.tsx`)
+const posterImages = read(`${directory}/export/PosterImages.tsx`)
+const planCover = read(`${directory}/PlanList/PlanCover.tsx`)
 const transferLogic = read(`${directory}/transferLogic.ts`)
 const onReturn = read(`${directory}/useOnReturn.ts`)
 const pdfPagesCss = read(`${directory}/export/sheetPages.css`)
 const exportModalCss = read(`${directory}/export/exportModal.css`)
 const printUtilsSource = read('src/pages/Warehouse/StoreOrders/printUtils.ts')
-const batch3Sources = [publishModal, versionsDrawer, versionPreview, importModal, exportModal, printPages, pdfLogic, pdfImages, pdfGenerate, pdfText, downloadFile, transferLogic]
+const batch3Sources = [publishModal, versionsDrawer, versionPreview, importModal, exportModal, printPages, closeupLayout, closeupBoard, posterImages, pdfLogic, pdfImages, pdfGenerate, pdfText, downloadFile, transferLogic]
 const designerSources = [designerPage, workspace, designerHeader, designerToolbar, canvas, canvasHooks, zoomControls, sidePanels, fullscreenView, croppedThumb, library, inspector, designerStore, designerLayout, designerLogic, conflictTextSource, tagDisplaySource, tagInsightsSource, tagModeControl, publishModal, versionsDrawer, versionPreview]
-const planSources = [planList, newPlanModal, planListLogic, importModal]
-const tsxAndLogic = [page, logic, onReturn, formParts, modelsTab, shelfList, shelfDrawer, hookList, hookDrawer, modelList, specList, specDrawer, ...planSources, ...designerSources, exportModal, printPages, pdfLogic, pdfImages, pdfGenerate, pdfText, downloadFile, transferLogic]
+const planSources = [planList, planCover, newPlanModal, planListLogic, importModal]
+const tsxAndLogic = [page, logic, onReturn, formParts, modelsTab, shelfList, shelfDrawer, hookList, hookDrawer, modelList, specList, specDrawer, ...planSources, ...designerSources, exportModal, printPages, closeupLayout, closeupBoard, posterImages, pdfLogic, pdfImages, pdfGenerate, pdfText, downloadFile, transferLogic]
 // 附录 D：商品范围过滤（仓库分类 / 本地供应商分类 / 商品等级）与批量修改——纯逻辑 + 状态 hook（界面形态另行设计）
 const categoryFilterLogicSource = read(`${directory}/categoryFilter/categoryFilterLogic.ts`)
 const categoryFilterHookSource = read(`${directory}/categoryFilter/useCategoryFilter.ts`)
@@ -413,7 +418,9 @@ assert(printUtilsSource.includes('export interface PdfPageFormat') && printUtils
 assert(workspace.includes("lazy(() => import('../export/ExportPdfModal'))") && planList.includes("lazy(() => import('../export/ExportPdfModal'))") && workspace.includes("lazy(() => import('./VersionPreview'))"), '导出弹窗 / 版本预览是独立异步块，不进设计器 / 列表首次加载')
 assert(!page.includes('./export/') && !page.includes('PlanogramPrintPages'), '方案页入口不直接引用 PDF 页面代码')
 assert(printPages.includes('BoardPrintSvg') && canvas.includes('export function BoardPrintSvg') && canvas.includes('export function buildItemViews') && canvas.includes('print?: ItemPrintOptions'), '版面图打印模式复用 BoardCanvas 的渲染函数（几何同一套），不另写一份')
-assert(!/computePlacement\(|holeCenter\(/.test(printPages + pdfLogic), 'PDF 页面与逻辑里不重写几何')
+assert(!/computePlacement\(|holeCenter\(/.test(printPages + pdfLogic + closeupLayout + posterImages), 'PDF 页面与逻辑里不重写几何')
+assert(closeupBoard.includes("import { holeCenter } from '../engine/holeGrid'") && closeupBoard.includes('<PrintItems') && closeupBoard.includes('<ShelfLayer') && closeupBoard.includes('buildItemViews({'), '放大图和画布用同一套图层与几何，只决定画哪一块')
+assert(posterImages.includes('<CloseupSvg'), '成品图和 PDF 的放大图是同一套画法')
 assert(pdfLogic.includes('sortChecklistItems(items)') && workspace.includes('sortChecklistItems(doc.items)'), '序号 = 节 → 行 → 列排序，设计器与 PDF 共用同一个排序函数')
 assert(pdfLogic.includes('PDF_PAGE_SELECTOR') && pdfPagesCss.includes('.planogram-pdf-page') && printPages.includes('className="planogram-pdf-page"'), '页面根元素 .planogram-pdf-page')
 assert(!/var\(--|prefers-color-scheme|\.dark/.test(pdfPagesCss), '打印页样式不依赖应用的 CSS 变量 / 暗色主题（永远白底黑字）')
@@ -421,16 +428,19 @@ assert(pdfPagesCss.includes('background: #fff'), '打印页白底')
 assert(exportModal.includes("pageFilter={(page) => page.pageNo === 1}") && exportModal.includes('createPortal(') && exportModal.includes('planogram-pdf-stage'), '缩略图只渲染第 1 页；出图时才把全部页面挂到屏幕外容器')
 assert(exportModalCss.includes('.planogram-pdf-stage') && /left:\s*-\d{4,}px/.test(exportModalCss), '出图容器在屏幕外')
 assert(exportModal.includes('tRef.current') && exportModal.includes('abortRef.current?.abort()'), '界面语言变化不会重启出图；关闭弹窗中止图片加载')
-assert(exportModal.includes('DEFAULT_PDF_OPTIONS') && pdfLogic.includes("paper: 'a3-landscape'") && pdfLogic.includes("scale: 'auto'") && pdfLogic.includes("lang: 'zh'") && pdfLogic.includes('images: false') && pdfLogic.includes('barcode: false') && pdfLogic.includes('checkColumn: false'), '导出默认：A3 横向 / 自动适配 / 中文；实拍图、条码、检查栏默认不勾')
+assert(exportModal.includes('DEFAULT_PDF_OPTIONS') && pdfLogic.includes("paper: 'a3-landscape'") && pdfLogic.includes("scale: 'auto'") && pdfLogic.includes("lang: 'zh'") && pdfLogic.includes("boardStyle: 'closeup'") && pdfLogic.includes('images: true') && pdfLogic.includes('barcode: false') && pdfLogic.includes('checkColumn: false'), '导出默认：放大图、带实拍图、A3、中文；条码、检查栏默认不勾')
+assert(exportModal.includes('suggestPaper(model, chosen, extents)') && exportModal.includes('setPaperChosen(true)'), '纸张方向跟着方案走，用户选过就一直用选的')
 assert(exportModal.includes('disabled: dirty') && exportModal.includes("t('planogram.export.dirtyHint')"), '有未保存改动时「当前已保存版本」置灰并提示先保存')
 assert(exportModal.includes("t('planogram.export.conflictWarn'") && printPages.includes("'planogram.pdf.validation.conflicts'"), '有冲突时弹窗提示「导出会在图上标红」，PDF 校验行写明冲突数')
 assert(exportModal.includes('buildPdfFileName(') && exportModal.includes('normalizePdfFileName('), '文件名按 Planogram_<方案>_v<版本>_<语言>_<日期>.pdf 生成且可编辑')
 // 实拍图：经图片代理（getImageDownloadCandidates）、8 秒超时、回退色块
 assert(pdfImages.includes('getImageDownloadCandidates') && pdfImages.includes("import('../../../../services/exportService')") && pdfImages.includes('PDF_IMAGE_TIMEOUT_MS = 8000'), '实拍图经 exportService.getImageDownloadCandidates（image-proxy）加载，超时 8 秒')
 assert(exportModal.includes('loadPdfImages(') && exportModal.includes('setJob(') && exportModal.indexOf('loadPdfImages(') < exportModal.indexOf('setJob({ mode'), '等图片加载完再渲染页面 / 截图')
+assert(pdfImages.includes("PLANOGRAM_IMAGE_PROXY = '/api/react/v1/image-proxy/planogram'"), '代取图片走陈列图自己的地址：有陈列图权限就能取，不要求仓库角色')
+assert((pdfGenerate.match(/withLightStage\(/g) ?? []).length === 3, '下载、打印、生成 Blob 三条路都先让出图容器变轻（几百件商品的方案否则要好几分钟）')
 // 英文用词与文案：PDF 文案全部来自 planogram.pdf.*，按导出语言取词
 assert(pdfText.includes('createPdfTranslator(') && pdfText.includes('planogramMessages.en.json') && pdfText.includes('planogramMessages.zh.json'), 'PDF 按导出语言取词（读消息文件，与界面语言无关）')
-assert(!/useTranslation|i18n\.t\(/.test(printPages + pdfLogic), 'PDF 页面不用界面语言的 t()')
+assert(!/useTranslation|i18n\.t\(/.test(printPages + pdfLogic + closeupBoard + posterImages), 'PDF 页面、成品图不用界面语言的 t()')
 const zhPdf = JSON.stringify((JSON.parse(read(`${directory}/planogramMessages.zh.json`)) as { planogram: { pdf: unknown } }).planogram.pdf)
 const enPdf = JSON.stringify((JSON.parse(read(`${directory}/planogramMessages.en.json`)) as { planogram: { pdf: unknown } }).planogram.pdf)
 for (const word of ['Bay', 'Col/Row', 'Hook', 'Per hook']) assert(enPdf.includes(word), `英文 PDF 文案用 ${word}`)
@@ -521,7 +531,6 @@ assert(!stripComments(dragArrangeSource).match(/[\u3000-\u303f\u3400-\u9fff\uff0
 assert(workspace.includes('const [showImages, setShowImages] = useState(true)') && !/localStorage|sessionStorage/.test(workspace), '商品图默认开，每次打开设计器都恢复成开（不记忆上次的选择）')
 assert(designerToolbar.includes("t('planogram.designer.toolbar.images')") && workspace.includes('showImages={showImages}'), '工具栏「商品图」开关接到画布')
 assert(canvas.includes('toProductThumbnailUrl(') && canvas.includes('CANVAS_IMAGE_MIN_PX') && canvas.includes('onImageError'), '画布商品图用 COS 缩略图；方块太小 / 没有图 / 加载失败都退回色块')
-assert(!versionPreview.includes('showImages'), '历史版本预览不显示商品图（画布缺省关闭）')
 assert(library.includes('LIBRARY_SELECT_LIMIT') && library.includes('onAddMany(selection)') && library.includes('onPreviewMany(selection)'), '商品库多选：上限、添加到方案、移到按钮上预览落点')
 assert(library.includes("t('planogram.designer.library.selectAll')") && library.includes('event.shiftKey'), '全选当前列表；Shift 整段选')
 assert(workspace.includes('planBatchAdd(') && designerLogic.includes('findFirstFreeSlot(ctx, current'), '多选添加逐个找第一个空位（与单个「＋」同一规则）')
@@ -548,11 +557,13 @@ for (const path of ['ProductSpecs/ImageReview.tsx', 'displayImage/CropEditor.tsx
 }
 assert(!/fetch\(/.test(imageSources['displayImage/CropEditor.tsx'] + imageSources['displayImage/localImage.ts']) && service.includes("planogramUrl('display-images/upload-signature')"), '陈列专用图只经服务层上传，存到哪由服务端决定（不会覆盖商品原图）')
 assert(!/outline\s*:\s*(none|0)/.test(imageCss), '不能去掉焦点轮廓')
-// 画布 / 全屏 / PDF 用同一套取图规则；版本预览保持没有商品图
+// 画布 / 全屏 / 版本预览 / PDF / 列表缩略图用同一套取图规则
 assert(workspace.includes('useDisplayImages(usePlanProducts(doc.items, specs))') && workspace.split('displayImages={displayImages}').length - 1 === 3, '方案里的图只算一次，画布、右栏、全屏共用')
 assert(pdfImages.includes('resolveDisplayImage(') && pdfImages.indexOf('await loadImageLastModified(') < pdfImages.indexOf('resolveDisplayImage(product'), 'PDF 先等图片修改时间查回来，再判断裁剪框有没有效')
 assert(canvas.indexOf('if (view) applyView(view)') < canvas.indexOf('useItemsInView(scrollRef') && canvas.includes('<PackageImage'), '先滚到目标位置，再量哪些商品看得见')
-assert(!versionPreview.includes('displayImages') && !versionPreview.includes('realistic'), '历史版本预览不显示商品图，也没有实景')
+assert(versionPreview.includes('useDisplayImages(useMemo(() => Object.values(model.specs), [model]))') && versionPreview.includes('showImages\n') && versionPreview.includes('displayImages={displayImages}') && !versionPreview.includes('realistic'), '历史版本预览也显示商品图（用快照里的图片设置），没有实景')
+assert(planCover.includes('resolveDisplayImage(') && !/useImageLastModified|loadImageLastModified/.test(planCover), '列表缩略图按同一套规则取图，但不为它再去查图片修改时间')
+assert(planCover.includes("loading: 'lazy'") && planCover.includes('aria-hidden="true"'), '缩略图滚到才加载；只是装饰，读屏不念')
 assert(workspace.includes("lazy(() => import('../displayImage/CropDialog'))"), '裁剪弹窗用到才加载')
 assert(workspace.includes('canEditImages={canEdit}') && inspector.includes('spec && canEditImages'), '没有编辑权限时不能调整图片')
 

@@ -277,6 +277,24 @@ export const PLANOGRAM_STATUS_DRAFT: PlanogramStatus = 0
 export const PLANOGRAM_STATUS_PUBLISHED: PlanogramStatus = 1
 export const PLANOGRAM_STATUS_ARCHIVED: PlanogramStatus = 2
 
+/** 缩略图里的一件商品：位置（mm，以这一块的左上角为原点，只露出一部分的会超出边界）和图片设置。 */
+export interface PlanogramCoverItemDto extends Pick<ProductDisplaySpecDto, 'displayImageUrl' | 'imageCrop' | 'imageStatus'> {
+  x: number
+  y: number
+  width: number
+  height: number
+  /** 平放在层板上：图压扁铺满这一条。 */
+  flat: boolean
+  productImage?: string | null
+}
+
+/** 方案列表的缩略图：货架上商品最密的一块。取哪一块由后端定，这里只管画。 */
+export interface PlanogramCoverDto {
+  widthMm: number
+  heightMm: number
+  items: PlanogramCoverItemDto[]
+}
+
 /** 方案列表行；同时是详情里的 header。 */
 export interface PlanogramListItemDto {
   guid: string
@@ -300,6 +318,8 @@ export interface PlanogramListItemDto {
   hasUnpublishedChanges: boolean
   updatedAt?: string | null
   updatedBy?: string | null
+  /** 列表缩略图；方案里没有能画的商品时为空，详情里的 header 不带。 */
+  cover?: PlanogramCoverDto | null
 }
 
 /** 明细的条目类型：1 挂在挂钩上（一钩一行）；2 摆在层板 / 底板上（一个面位一行）；3 平放在层板 / 底板上（一叠一行）。 */

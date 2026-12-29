@@ -1036,8 +1036,7 @@ function charWidth(char: string): number {
 export function wrapLabel(text: string, maxWidthPx: number, fontPx: number, maxLines: number): string[] {
   const clean = text.trim()
   if (!clean || maxLines < 1 || maxWidthPx < fontPx) return []
-  const widthOf = (value: string) => [...value].reduce((sum, char) => sum + charWidth(char) * fontPx, 0)
-  const fits = (value: string) => widthOf(value) <= maxWidthPx
+  const fits = (value: string) => estimateNameWidth(value, fontPx) <= maxWidthPx
 
   const tokens: Array<{ text: string; spaceBefore: boolean }> = []
   for (const match of clean.matchAll(/[\u3000-\u303f\u3400-\u9fff\uff00-\uffef]|[^\s\u3000-\u303f\u3400-\u9fff\uff00-\uffef]+/gu)) {
@@ -1083,13 +1082,19 @@ export function estimateTextWidth(text: string, fontPx: number): number {
   return [...text].reduce((sum, char) => sum + charWidth(char) * fontPx, 0)
 }
 
+/** 估算商品名的宽度：大写字母比平均宽两成，m、w 不论大小写再宽五成。折行、截短都按它算，写出来才不会伸到框外、被裁掉最后一个字。 */
+export function estimateNameWidth(text: string, fontPx: number): number {
+  const extra = (char: string) => (/[A-Z]/.test(char) ? 0.2 : 0) + (/[mw]/i.test(char) ? 0.5 : 0)
+  return [...text].reduce((sum, char) => sum + charWidth(char) * (1 + extra(char)) * fontPx, 0)
+}
+
 /** 货号后四位 + 每钩挂数，画在商品包装底部（设计稿「1211·×15」）。 */
 export function itemFootLabel(code: string, qty: number): string {
   // HB205-107 这类货号截出来是「-107」：开头的横杠没有信息，还占窄包装的宽度
   return `${code.slice(-4).replace(/^[^0-9A-Za-z]+/, '')}·×${qty}`
 }
 
-/** 打印版（设计稿 print 模式「1211 ×15」）：中间是空格，不带间隔点。 */
+/** 打印版（设计稿 print 模式「1211 ×15」）：中间是空格，不带间隔点；件数算不出来（没填厚度）时只写货号。 */
 export function itemFootLabelPrint(code: string, qty: number): string {
-  return `${code.slice(-4)} ×${qty}`
+  return qty > 0 ? `${code.slice(-4)} ×${qty}` : code.slice(-4)
 }

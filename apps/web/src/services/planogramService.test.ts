@@ -435,6 +435,21 @@ try {
   ok({ header: { guid: 'p1', name: 'A', status: 0, version: 3, publishedVersion: 2, hasUnpublishedChanges: true }, rowVersion: 'rv', items: [], conflicts: [] })
   assert.equal((await getPlan('p1')).header.hasUnpublishedChanges, true, '详情 header 里也带上')
 
+  // 13b) 列表缩略图 cover：旧后端没有这个字段、空方案都给 null；脏数据按没有图处理
+  const coverItem = { x: -12, y: 30.5, width: 60, height: 150, productImage: 'https://img/a.jpg', imageStatus: 2 }
+  const coverOf = (cover: unknown) => normalizePlanListItem({ guid: 'p', cover } as Parameters<typeof normalizePlanListItem>[0]).cover
+  assert.equal(coverOf(undefined), null, '旧后端没有这个字段')
+  assert.equal(coverOf({ widthMm: 240, heightMm: 160, items: [] }), null, '一件商品都没有：没有缩略图')
+  assert.equal(coverOf({ widthMm: 0, heightMm: 160, items: [coverItem] }), null, '宽是 0 没法算比例')
+  assert.deepEqual(coverOf({ widthMm: 240, heightMm: 160, items: [{ ...coverItem, flat: true }, {}] }), {
+    widthMm: 240,
+    heightMm: 160,
+    items: [
+      { ...coverItem, flat: true, displayImageUrl: null, imageCrop: null },
+      { x: 0, y: 0, width: 0, height: 0, flat: false, productImage: null, displayImageUrl: null, imageCrop: null, imageStatus: 0 },
+    ],
+  }, '位置可以是负数（露出一半的商品）；后端省略的空字段补成 null，没说平放就是立着')
+
   // 14) 发布：POST planograms/{guid}/publish，请求体 { rowVersion }，返回详情
   ok({ header: { guid: 'p1', name: 'A', status: 1, version: 3, publishedVersion: 3, publishedAt: '2026-11-04T01:00:00Z' }, rowVersion: 'rv-2', items: [], conflicts: [] })
   const published = await publishPlan('p/1', 'rv-1')

@@ -1,14 +1,19 @@
 import { renderToStaticMarkup } from 'react-dom/server'
 import type { PlanogramItemDto } from '../../../../types/planogram'
 import type { ItemPicture } from '../displayImage/displayImage'
+import { holeCenter } from '../engine/holeGrid'
 import enMessages from '../planogramMessages.en.json'
 import zhMessages from '../planogramMessages.zh.json'
+import { closeupExtents, CloseupSvg, OverviewSvg, printViews } from './CloseupBoard'
+import { drawingZoom } from './exportPlanogramPdf'
 import PlanogramPrintPages from './PlanogramPrintPages'
+import PosterImages, { POSTER_CLASS } from './PosterImages'
 import { fixtureDetail, fixtureItems, FIXTURE_PRODUCTS } from './sheetFixtures'
 import { buildPdfModel, createPdfTranslator, DEFAULT_PDF_OPTIONS, planPdfPages, sourceFromDetail, type MessageTree, type PdfModel, type PdfOptions } from './sheetLogic'
 
 // PDF 页面 DOM 渲染契约：用设计稿样例数据静态渲染（服务端渲染），核对页数、版面图 SVG（气泡 / 价格 / 孔位号 / 实拍图 / 冲突标红）、
 // 执行清单（分组 / 列 / 双语 / 英文名回退星号）、页脚页码。出图 / 打印由真实浏览器验证（目测与真实 PDF 栅格对照）。
+// 前面大半用「整架一页、不带照片」的版式作回归基线；默认版式（放大图、整架图、带照片的清单）在最后。
 
 function assert(condition: unknown, message: string): asserts condition {
   if (!condition) throw new Error(message)
@@ -19,17 +24,25 @@ function count(haystack: string, needle: string) {
 
 const translate = createPdfTranslator(zhMessages as unknown as MessageTree, enMessages as unknown as MessageTree)
 const model = buildPdfModel(sourceFromDetail(fixtureDetail()))
-const options = (patch: Partial<PdfOptions> = {}): PdfOptions => ({ ...DEFAULT_PDF_OPTIONS, ...patch })
+const options = (patch: Partial<PdfOptions> = {}): PdfOptions => ({ ...DEFAULT_PDF_OPTIONS, boardStyle: 'whole', images: false, ...patch })
 const noImages = new Map<string, ItemPicture>()
 
-function render(patch: Partial<PdfOptions> = {}, overrides: { model?: PdfModel; images?: ReadonlyMap<string, ItemPicture>; pageFilter?: (page: { pageNo: number }) => boolean } = {}) {
+interface RenderOverrides {
+  model?: PdfModel
+  images?: ReadonlyMap<string, ItemPicture>
+  thumbs?: ReadonlyMap<string, ItemPicture>
+  pageFilter?: (page: { pageNo: number }) => boolean
+  zoom?: number
+}
+
+function render(patch: Partial<PdfOptions> = {}, overrides: RenderOverrides = {}) {
   const used = options(patch)
   const useModel = overrides.model ?? model
-  const plan = planPdfPages(useModel, used)
+  const plan = planPdfPages(useModel, used, closeupExtents(useModel))
   return {
     plan,
     html: renderToStaticMarkup(
-      <PlanogramPrintPages model={useModel} plan={plan} options={used} images={overrides.images ?? noImages} translate={translate} pageFilter={overrides.pageFilter} />,
+      <PlanogramPrintPages model={useModel} plan={plan} options={used} images={overrides.images ?? noImages} thumbs={overrides.thumbs} translate={translate} pageFilter={overrides.pageFilter} zoom={overrides.zoom} />,
     ),
   }
 }
@@ -85,7 +98,7 @@ const withImages = pagesOf(render({ images: true }, { images }).html)[0]
 // 剪刀 p3 在设计稿里出现 4 次（节 1 两次、节 2 两次），尺子 p9 1 次
 assert(count(withImages, '<image') === 5, `实拍图只画有图的商品：${count(withImages, '<image')}`)
 assert(withImages.includes('href="data:image/png;base64,AAAA"'), '图片以 data URL 嵌入（独立 SVG 图片不能再加载外链）')
-assert(count(board, '<image') === 0, '默认不印实拍图')
+assert(count(board, '<image') === 0, '不勾实拍图：图上没有照片')
 
 // ---------- 执行清单（中文） ----------
 const list1 = pages[1]
@@ -125,7 +138,7 @@ assert(en[1].includes('HK-D-PT-200'), '清单挂钩列用型号编码')
 
 const bi = pagesOf(render({ lang: 'bi' }).html)
 const zhList1 = () => pages[1]
-assert(bi[0].includes('商品陈列图 · 文具挂板 A1 / Planogram · 文具挂板 A1'), '双语标题')
+assert(bi[0].includes('>商品陈列图 / Planogram · 文具挂板 A1<'), '双语标题：方案名只写一遍')
 assert(bi[0].includes('图例') && bi[0].includes('Legend'), '双语图例：中文一行、英文一行')
 assert(bi[0].includes('class="is-secondary"') || bi[0].includes('is-secondary'), '英文行是次要样式')
 assert(bi[1].includes('>节</div>') && bi[1].includes('>Bay</div>'), '双语列名：中文 + 英文两行')
@@ -136,20 +149,18 @@ assert(bi[1].includes('第 1 页 / 共 3 页 / Page 1 / 3') || bi[0].includes('�
 // ---------- 英文 / 双语清单：商品名折行不截断、表头可折行、页脚两行 ----------
 assert(en[1].includes('<table class="pdfp-table is-latin-head is-en"'), '英文表格带 is-en：表头允许折行（不同机器字体宽度不同，宁可折行也不截断）')
 assert(bi[1].includes('<table class="pdfp-table is-latin-head is-bi"') && !bi[1].includes('is-en'), '双语表头是固定两行（中文 + 英文），不折行；带 is-bi 收紧行距')
-assert(en[1].includes('<td class="is-lines"><div>Ballpoint Pen</div><div>10pk</div></td>'), '英文商品名放不下一行：折成两行「Ballpoint Pen / 10pk」，而不是被截成「Ballpoint Pen 10p」')
-assert(en[1].includes('<td class="is-lines"><div>Correction Tape</div><div>2pk</div></td>') || en[2].includes('<td class="is-lines"><div>Correction Tape</div><div>2pk</div></td>'), '「Correction Tape 2pk」完整显示')
+assert(en[1].includes('<td class="is-lines"><div>Ballpoint Pen 10pk</div></td>') && en.join('').includes('<td class="is-lines"><div>Correction Tape 2pk</div></td>'), '英文商品名完整显示，不会被截成「Ballpoint Pen 10p」')
 assert(en[1].includes('<td class="is-lines"><div>Scissors 170mm</div></td>'), '放得下的名字仍是一行')
 assert(en[1].includes('<td class="is-lines is-hook"><div>HK-D-PT-200</div></td>'), '英文版挂钩列只放型号编码')
-assert(!zhList1().includes('is-lines"><div>剪刀'), '中文版商品名单元格不变（普通 td，不走折行逻辑）')
-assert(zhList1().includes('<td><div>剪刀 170mm</div></td>'), '中文版商品名：一个 div 一整段（与以前一致）')
+assert(zhList1().includes('<td class="is-lines"><div>剪刀 170mm</div></td>'), '中文版商品名：放得下就是一行')
 assert(bi[1].includes('<td class="is-lines"><div>剪刀 170mm</div><div class="is-secondary">Scissors 170mm</div></td>'), '双语商品名：中文一行、英文一行')
 assert(bi[1].includes('<td class="is-lines is-hook"><div>双钩带价签 200</div><div class="is-secondary">HK-D-PT-200</div></td>'), '双语挂钩列：名称 + 型号编码两行')
 // 页脚：英文 / 双语两行（高度 38 + is-multiline），中文单行（高度 24，版面与以前一致）
 assert(en[0].includes('class="pdfp-foot is-multiline"') && en[0].includes('height:38px'), '英文版页脚允许两行')
 assert(bi[0].includes('class="pdfp-foot is-multiline"') && bi[2].includes('class="pdfp-foot is-multiline"'), '双语版每页页脚都允许两行')
 assert(pages[0].includes('class="pdfp-foot"') && pages[0].includes('height:24px') && !pages[0].includes('is-multiline'), '中文版页脚仍是单行 24')
-assert(!pages[0].includes('pdfp-brand') && pages[0].includes('class="pdfp-foot-right"'), '中文版品牌行仍在页脚右侧')
-assert(en[0].includes('class="pdfp-foot-right"') && !en[0].includes('pdfp-brand'), 'A3 横向英文版：品牌行在页脚右侧（宽页面放得下）')
+assert([...pages, ...en, ...bi].every((page) => count(page, 'class="pdfp-brand"') === 1 && count(page, 'class="pdfp-pageno"') === 1), '每页最下面一行：左边品牌行、右边页码，说明占满上面整行')
+assert(pages[0].includes('hotbargain.vip · 商品陈列图 · 文具挂板 A1 · v3') && en[0].includes('hotbargain.vip · Planogram · 文具挂板 A1 · v3'), '品牌行写方案名和版本')
 assert(en[0].includes('Validation: no overflow · no overlap · gap ≥ 0 / 0 mm (published v3 passed)'), '英文页脚校验行文案完整')
 
 // ---------- 英文名缺失：回退中文名 + 星号 + 页脚说明 ----------
@@ -185,10 +196,9 @@ assert(a4p[2].includes('width:861px;height:1218px') && count(a4p[2], '<table') =
 
 const a4pEn = pagesOf(render({ paper: 'a4-portrait', lang: 'en' }).html)
 const a4pBi = pagesOf(render({ paper: 'a4-portrait', lang: 'bi' }).html)
-assert(a4pEn[0].includes('height:52px') && a4pEn[0].includes('class="pdfp-brand"') && !a4pEn[0].includes('class="pdfp-foot-right"'), 'A4 纵向英文版面图页：页脚 52（三行），品牌行挪到页码那一行')
-assert(a4pBi[0].includes('height:52px') && a4pBi[0].includes('class="pdfp-brand"'), 'A4 纵向双语版面图页同上')
+assert(a4pEn[0].includes('height:52px') && a4pBi[0].includes('height:52px'), 'A4 纵向英文 / 双语版面图页：页脚 52（三行）')
 assert(a4pBi[0].includes('校验：无越界 · 无重叠 · 间距 ≥ 0 / 0 mm（发布版 v3 已通过） / Validation: no overflow · no overlap · gap ≥ 0 / 0 mm (published v3 passed)'), 'A4 纵向双语校验行中英文都完整保留（不再只留中文）')
-assert(a4pEn[2].includes('height:38px') && a4pEn[2].includes('class="pdfp-foot-right"'), 'A4 纵向的清单页（861 宽）仍是两行页脚、品牌在右侧')
+assert(a4pEn[2].includes('height:38px'), 'A4 纵向的清单页（861 宽）仍是两行页脚')
 
 // A4 纵向双语清单页：页头折 4 行以上，合计行下移到 152、表格下移到 208（实测页头底边 144），不再压在页头上；英文 / 中文位置不变
 const a4pBiChecklist = a4pBi.find((page) => page.includes('data-page-kind="checklist"')) ?? ''
@@ -228,7 +238,7 @@ assert(mixed.length === 2, '版面图 1 页 + 清单 1 页')
 const mixedBoard = mixed[0]
 assert(count(mixedBoard, DECK_RECT) === 1, '版面图上画出第 1 节那块层板（打印线条）')
 assert(count(mixedBoard, 'r="6.5" fill="#1f1f1f"') === 6, '6 个序号气泡：挂着的和摆着的都有')
-assert(mixedBoard.includes('▭ 价签架') && mixedBoard.includes('▬ 层板（商品摆在上面）') && mixedBoard.includes('方格内：名称 / 货号末 4 位 × 每钩挂数'), '图例：价签架和层板都写')
+assert(mixedBoard.includes('▭ 价签架') && mixedBoard.includes('▬ 层板（商品摆在上面）') && mixedBoard.includes('方格内：名称 / 货号 × 每钩挂数（窄的只写末 4 位）'), '图例：价签架和层板都写')
 assert(mixedBoard.indexOf('▭ 价签架') < mixedBoard.indexOf('▬ 层板') && mixedBoard.indexOf('▬ 层板') < mixedBoard.indexOf('方格内'), '「层板」排在价签架之后、方格说明之前')
 assert(mixedBoard.includes('商品 12 种 · 挂钩 2 个 · 层板面位 4 个') && mixedBoard.includes('陈列 433 件 · 零售总值'), '合计：挂钩数和面位数分开写，件数不再叫「挂货」')
 assert(mixedBoard.includes('挂钩 双钩带价签 200') && mixedBoard.includes('1. 先按清单核对挂钩型号与孔位'), '页眉和要点照常写挂钩')
@@ -268,9 +278,10 @@ const deckOnly = pagesOf(render({}, { model: deckOnlyModel }).html)
 const deckBoard = deckOnly[0]
 assert(deckBoard.includes('货架 单面洞洞板 900×1200 · 白 · 2 节') && deckBoard.includes('版本 v3 · 已发布 2026-11-04'), '页眉：货架 / 版本')
 assert(!deckBoard.includes('挂钩 —') && !deckBoard.includes('挂钩 双钩'), '页眉不写挂钩（方案里没有）')
-assert(!deckBoard.includes('价签架') && deckBoard.includes('▬ 层板（商品摆在上面）') && deckBoard.includes('方格内：名称 / 货号末 4 位 × 件数'), '图例：没有价签架，「层板」顶替它；方格说明不提「每钩」')
+assert(!deckBoard.includes('价签架') && deckBoard.includes('▬ 层板（商品摆在上面）') && deckBoard.includes('方格内：名称 / 货号 × 件数（窄的只写末 4 位）'), '图例：没有价签架，「层板」顶替它；方格说明不提「每钩」')
 assert(deckBoard.includes('商品 12 种 · 层板面位 4 个') && !deckBoard.includes('挂钩 0 个') && deckBoard.includes('陈列 433 件'), '合计：只写面位数')
-assert(deckBoard.includes('1. 先按清单把层板装到所写的孔行') && deckBoard.includes('2. 自左向右摆放，价格以系统为准') && deckBoard.includes('3. 拍照回传至方案「执行记录」'), '上货要点换成层板的说法')
+assert(deckBoard.includes('1. 先按清单把层板装到所写的孔行') && deckBoard.includes('2. 自左向右摆放，价格以系统为准'), '上货要点换成层板的说法')
+assert(![html, deckBoard, mixedBoard, en.join('')].some((text) => text.includes('执行记录') || /execution log|photograph/i.test(text)), '「拍照回传至执行记录」的功能还没做，不印')
 assert(!deckBoard.includes('核对挂钩型号') && !deckBoard.includes('价签架朝外'), '不再提挂钩型号 / 价签架')
 assert(!deckBoard.includes('挂孔位置') && mixedBoard.includes('● 挂孔位置'), '图例：只有层板商品时版面图上没有孔点，不写「挂孔位置」；有挂钩商品时照写')
 assert(count(deckBoard, DECK_RECT) === 1 && count(deckBoard, 'r="6.5" fill="#1f1f1f"') === 4, '版面图：1 块层板、4 个序号气泡')
@@ -281,7 +292,7 @@ assert(!deckList.includes('</b>挂钩') && deckList.includes('<b>4</b>层板面�
 assert(!deckList.includes('行挂孔') && deckList.includes('>节 1 · 第 20 行层板</td>'), '没有挂孔分组')
 const deckOnlyEn = pagesOf(render({ lang: 'en' }, { model: deckOnlyModel }).html)
 assert(!deckOnlyEn[0].includes('Hook:') && !deckOnlyEn[0].includes('Price tag holder'), '英文页眉 / 图例同样不提挂钩和价签架')
-assert(deckOnlyEn[0].includes('12 products · 4 shelf facings') && deckOnlyEn[0].includes('1. Fit shelf boards on the hole rows listed') && deckOnlyEn[0].includes('Box: name / last 4 of code × qty'), '英文合计 / 要点 / 方格说明')
+assert(deckOnlyEn[0].includes('12 products · 4 shelf facings') && deckOnlyEn[0].includes('1. Fit shelf boards on the hole rows listed') && deckOnlyEn[0].includes('Box: name / code × qty (last 4 if narrow)'), '英文合计 / 要点 / 方格说明')
 
 // ---- 加了层板但上面还没摆商品：图例交代层板，其余和只有挂钩商品时一样 ----
 const boardsOnly = pagesOf(render({}, { model: buildPdfModel(sourceFromDetail(fixtureDetail({ items: fixtureItems(2), decks: deckPlan }))) }).html)
@@ -300,6 +311,98 @@ assert(
   '说明栏加高的那部分由版面图让出（比例略小），不会压到页脚',
 )
 
+// ---------------------------------------------------------------------------
+// 默认版式：整架图 + 放大图（只画有商品的部分）+ 带照片的清单
+// ---------------------------------------------------------------------------
+assert(DEFAULT_PDF_OPTIONS.boardStyle === 'closeup' && DEFAULT_PDF_OPTIONS.images, '默认就是放大图、带照片')
+const CLOSEUP: Partial<PdfOptions> = { boardStyle: 'closeup', images: true }
+// 大图画在版面图上，小图给整架图和清单：两批地址不同，看得出各处用的是哪一批
+const thumbs = new Map([[FIXTURE_PRODUCTS.p3.code, picture('aaaa')], [FIXTURE_PRODUCTS.p9.code, picture('bbbb')]])
+const defaultPages = pagesOf(render(CLOSEUP, { images, thumbs }).html)
+const kindOf = (page: string) => /data-page-kind="(\w+)"/.exec(page)?.[1]
+assert(defaultPages.map(kindOf).join(' ') === 'overview closeup closeup closeup closeup checklist checklist', '整架图 1 页 → 放大图 4 页 → 清单 2 页')
+const [overview, ...rest] = defaultPages
+const closeups = rest.slice(0, 4)
+
+// ---- 整架图：标出每张放大图画的是哪一块 ----
+for (const page of [2, 3, 4, 5]) assert(count(overview, `>第 ${page} 页</text>`) === 1, `蓝框上写着第 ${page} 页`)
+assert(overview.includes('蓝框 = 放大图在第几页') && !overview.includes('● 挂孔位置') && !overview.includes('<circle'), '图例说明蓝框；整架图缩得小，不画孔和序号')
+assert(overview.includes('商品 12 种 · 挂钩 52 个') && overview.includes('上货要点'), '合计和要点写在整架图这一页')
+assert(count(overview, 'base64,aaaa') === 4 && !overview.includes('base64,AAAA'), '整架图用小图')
+
+// ---- 放大图 ----
+const BUBBLE = /<circle [^>]*fill="#1f1f1f"[^>]*><\/circle><text [^>]*>(\d+)<\/text>/g
+const bubblesOf = (page: string) => [...page.matchAll(BUBBLE)].map((match) => Number(match[1]))
+assert(closeups.flatMap(bubblesOf).join() === Array.from({ length: 52 }, (_, index) => index + 1).join(), '序号 1～52 各出现一次，按页接着往下排')
+assert(closeups[0].includes('>节 1 · 行 3—21<') && closeups[1].includes('>节 1 · 行 23—41<') && closeups[2].includes('>节 2 · 行 3—23<'), '页头写明这一页画的是哪一节、哪几行')
+assert(closeups.every((page) => page.includes('只画有商品的部分') && page.includes('pdfp-head-aside')), '页头有比例和小定位图')
+assert(closeups.every((page) => !page.includes('pdfp-panel')), '图例和合计已经在整架图那一页，不重复')
+assert(closeups[0].includes('base64,AAAA') && !closeups[0].includes('base64,aaaa'), '放大图用大图')
+assert(!closeups[0].includes('>剪刀') && closeups[0].includes('>圆珠笔 10 支<'), '有照片的不写名称；没有照片的写名称')
+assert(closeups[0].includes('>XD0001203 ×12<') && closeups[0].includes('>$4.00<'), '价签上印零售价、完整货号 × 件数')
+assert(!closeups[0].includes('opacity="0.35"') && !closeups[0].includes('淡色的商品画在别的页上'), '这一页没有别的页的商品')
+assert(closeups[2].includes('opacity="0.35"') && closeups[2].includes('淡色的商品画在别的页上'), '露出一部分的、画在别的页上的商品：画淡，页脚说明')
+for (const page of closeups) {
+  const firstBubble = page.search(BUBBLE)
+  assert(page.lastIndexOf('fill="#595959"') < firstBubble && page.lastIndexOf('>$') < firstBubble && page.lastIndexOf('<image') < firstBubble, '序号画在最上面：排得紧时不会被下一排的挂钩孔、价签盖住')
+}
+const quiet = pagesOf(render({ ...CLOSEUP, bubbles: false, coords: false, prices: false }).html)[1]
+assert(bubblesOf(quiet).length === 0 && !quiet.includes('>$') && quiet.includes('价签 = 货号 × 件数') && !quiet.includes('序号 = 执行清单行号'), '关掉序号和价格：图上没有，页脚说明跟着变')
+assert(!quiet.includes('<g aria-hidden="true" font-size="8" fill="#1677ff"><text'), '关掉孔位号')
+
+// ---- 清单带照片 ----
+const photoLists = defaultPages.slice(5)
+assert(photoLists[0].includes('>图</div>') && count(photoLists.join(''), '<td class="is-photo">') === 52, '序号后面多一列图')
+assert(count(photoLists.join(''), 'class="pdfp-photo"') === 5 && count(photoLists.join(''), 'base64,aaaa') === 4 && !photoLists.join('').includes('base64,AAAA'), '有图的才画，用小图')
+assert(!list1.includes('is-photo') && !list1.includes('>图</div>'), '不勾实拍图：清单没有这一列')
+const defaultEn = pagesOf(render({ ...CLOSEUP, lang: 'en' }).html)
+assert(defaultEn[5].includes('<td class="is-lines"><div>Ballpoint Pen</div><div>10pk</div></td>'), '多了一列图，英文名放不下一行就折两行，不会被截成「Ballpoint Pen 10p」')
+const visibleText = (html: string) => html.replace(/<[^>]+>/g, '|')
+assert(!/[\u3400-\u9fff]/.test(visibleText(defaultEn.join('')).split('文具挂板 A1').join('')), '英文版除了方案名，一个中文字都没有')
+assert(defaultEn[0].includes('Blue frame = page of the close-up') && defaultEn[0].includes('>Page 2</text>') && defaultEn[1].includes('>Bay 1 · rows 3–21<'), '英文整架图 / 放大图')
+
+// ---- 只有一张放大图：没有整架图，图例和合计画在图下面，页脚不重复 ----
+const single = pagesOf(render(CLOSEUP, { model: buildPdfModel(sourceFromDetail(fixtureDetail({ items: fixtureItems(2) }))) }).html)
+assert(single.map(kindOf).join(' ') === 'closeup checklist', '一页放大图 + 清单')
+assert(single[0].includes('pdfp-panel-wrap is-bottom') && single[0].includes('● 挂孔位置') && single[0].includes('商品 12 种 · 挂钩 2 个'), '图例、合计在图下面')
+assert(count(single[0], '价签 = 零售价、货号 × 件数') === 1 && count(single[0], '序号 = 执行清单行号') === 1, '同一句话不在页脚再写一遍')
+
+// ---- 冲突：放大图上照样标红 ----
+const conflictCloseup = pagesOf(render(CLOSEUP, { model: conflictModel }).html)[0]
+assert(kindOf(conflictCloseup) === 'closeup' && conflictCloseup.includes('stroke="#ff4d4f"') && conflictCloseup.includes('校验：有 2 处冲突，已在图上标红（发布前须解决）'), '红框和页脚的冲突数')
+
+// ---- 没填厚度的商品算不出件数：写「—」，不印 0 ----
+const noDepthDetail = fixtureDetail({ items: fixtureItems(2) })
+const noDepthModel = buildPdfModel(sourceFromDetail({ ...noDepthDetail, productSpecs: noDepthDetail.productSpecs.map((row) => ({ ...row, spec: row.spec ? { ...row.spec, depthMm: 0, hookQtyOverrides: {} } : row.spec })) }))
+assert(noDepthModel.rows.every((row) => row.perHook === 0), '没有厚度：件数算不出来')
+for (const patch of [CLOSEUP, {}]) {
+  const [drawing, list] = pagesOf(render(patch, { model: noDepthModel }).html)
+  assert(!/×\s?0</.test(drawing) && drawing.includes('1203<'), '图上只写货号，不写 ×0')
+  assert(count(list, '<td class="is-c">—</td><td class="is-c"><b>—</b></td>') === 2, '清单的每钩、合计写「—」')
+}
+
+// ---- 出图时画图的页整页放大，清单页不放大；页数太多就不放大 ----
+assert([1, 10, 11, 40].map(drawingZoom).join() === '1.5,1.5,1,1', '超过 10 页不放大，免得文件太大')
+const zoomed = pagesOf(render(CLOSEUP, { zoom: 1.5 }).html)
+assert(zoomed.slice(0, 5).every((page) => page.includes('width:1827px;height:1291.5px') && page.includes('width:1218px;height:861px;transform:scale(1.5)')), '整架图、放大图：页面放大 1.5 倍，内容跟着放大，纸张比例不变')
+assert(zoomed.slice(5).every((page) => page.includes('width:1218px;height:861px') && !page.includes('transform:scale')), '清单页不变')
+
+// ---------- 高清成品图：有商品的每一节一张 ----------
+const postersOf = (patch: Partial<PdfOptions>, target: PdfModel = model) =>
+  renderToStaticMarkup(<PosterImages model={target} options={options({ ...CLOSEUP, ...patch })} images={images} translate={translate} />)
+    .split(`<svg class="${POSTER_CLASS}" `)
+    .slice(1)
+const posters = postersOf({})
+assert(posters.length === 2 && posters[0].startsWith('data-bay="1"') && posters[1].startsWith('data-bay="2"'), '2 节 2 张')
+assert(posters.every((poster) => poster.includes('>商品陈列图 · 文具挂板 A1<') && poster.includes('>版本 v3 · 已发布 2026-11-04<')) && posters[1].includes('>节 2<'), '标题、第几节、版本写在图里，转发以后还看得出是哪份')
+assert(posters.every((poster) => bubblesOf(poster).length === 0 && !poster.includes('fill="#1677ff"><text')), '不标序号和孔位号')
+assert(count(posters.join(''), '>$') === 52 && count(posters.join(''), 'base64,AAAA') === 4, '52 件商品都画了，用大图')
+assert(!postersOf({ prices: false }).join('').includes('>$'), '价格开关一样管用')
+assert(postersOf({ lang: 'en' })[0].includes('>Planogram · 文具挂板 A1<') && postersOf({ lang: 'en' })[0].includes('>Bay 1<'), '跟着导出语言')
+const secondBayOnly = buildPdfModel(sourceFromDetail(fixtureDetail({ items: fixtureItems(2).map((item) => ({ ...item, bayIndex: 2 })) })))
+assert(postersOf({}, secondBayOnly).length === 1 && postersOf({}, secondBayOnly)[0].startsWith('data-bay="2"'), '空着的节不出图')
+assert(postersOf({}, emptyModel).length === 0, '空方案没有图')
+
 // ---- 平放的商品：清单里写明「平放」 ----
 const flatStanding: PlanogramItemDto[] = [
   { ...onDeck('flat-a', 1, 20, 1, 'p5', 4), itemType: 3 },
@@ -314,5 +417,78 @@ assert(count(flatList, `${HOOK_CELL}<div>层板</div></td>`) === 1, '同一层�
 assert(flatList.includes(`${HOOK_CELL}<div>层板·平放</div></td><td class="is-c">4</td><td class="is-c"><b>4</b></td>`), '每钩一栏 = 这一叠的件数（4 件）')
 assert(count(flatPages[0], 'r="6.5" fill="#1f1f1f"') === 3, '版面图上三件都有序号气泡')
 assert(!mixedList.includes('平放'), '没有平放商品的方案：清单里不出现「平放」')
+
+// ---- 整架图：平放的照片压扁铺满那一条，立着、挂着的照旧等比 ----
+const overviewFlat = pagesOf(render(CLOSEUP, { images, thumbs, model: buildPdfModel(sourceFromDetail(fixtureDetail({ items: [...fixtureItems(), { ...onDeck('flat-p3', 2, 0, 1, 'p3', 1), itemType: 3 }] }))) }).html)[0]
+assert(kindOf(overviewFlat) === 'overview' && count(overviewFlat, 'base64,aaaa') === 5, '剪刀 4 件挂着、1 件平放在底板上')
+assert(count(overviewFlat, 'preserveAspectRatio="none"') === 1, '只有平放的那件压扁')
+
+// ---------- 窄货架（片材架）：几节并排画在一页 ----------
+const rackModel = buildPdfModel(
+  sourceFromDetail(
+    fixtureDetail({
+      bayCount: 3,
+      shelf: { bayWidthMm: 450, holeCols: 16 },
+      decks: [1, 2, 3].map((bayIndex) => ({ bayIndex, holeRow: 20, thicknessMm: 30 })),
+      items: [1, 2, 3].flatMap((bay): PlanogramItemDto[] => [{ ...onDeck(`rack-${bay}-a`, bay, 20, 1, 'p3', 2), itemType: 3 }, onDeck(`rack-${bay}-b`, bay, 20, 2, 'p5', null)]),
+    }),
+  ),
+)
+const rack = pagesOf(render(CLOSEUP, { images, model: rackModel }).html)
+assert(rack.map(kindOf).join(' ') === 'closeup checklist', '三节并在一页放大图里，不用整架图')
+for (const bay of [1, 2, 3]) assert(count(rack[0], `>节 ${bay}</text>`) === 1, `图上面写着节 ${bay}`)
+assert(/>节 1—3 · 行 \d+—\d+</.test(rack[0]) && bubblesOf(rack[0]).join() === '1,2,3,4,5,6', '页头写节 1—3；三节的商品都在这一页')
+assert(count(rack[0], DECK_RECT) === 3 && count(rack[0], 'preserveAspectRatio="none"') === 3, '三块层板都画了，平放的照片压扁铺满')
+assert(!closeups.some((page) => page.includes('>节 1</text>') || page.includes('>节 2</text>')), '一页只有一节时节号写在页头，图上面不重复')
+const rackEn = pagesOf(render({ ...CLOSEUP, lang: 'en' }, { model: rackModel }).html)[0]
+assert(/>Bay 1–3 · rows \d+–\d+</.test(rackEn) && rackEn.includes('>Bay 2</text>'), '英文版')
+const rackPosters = postersOf({}, rackModel)
+// 节数多时整架图要换排：并排的几节正好跨在换排的地方，两排各框自己那几节（1 mm 画 0.1 px，框线两边各让 1 px）
+assert(rackModel.ctx, '有货架')
+const wrapped = renderToStaticMarkup(
+  <OverviewSvg
+    ctx={rackModel.ctx}
+    views={printViews(rackModel, 'zh')}
+    layout={{ scale: 0.1, ratio: 29, width: 92, height: 280, baysPerRow: 2, rowHeight: 140, panel: 'side' }}
+    frames={[{ window: { bayFrom: 1, bayTo: 3, left: 5, right: 1345, top: 400, bottom: 1000, guids: new Set() }, label: '第 2 页' }]}
+    images={noImages}
+    bayLabel={String}
+  />,
+)
+assert(count(wrapped, '>第 2 页</text>') === 2 && wrapped.includes('width="87.5" height="58" fill="none"') && wrapped.includes('width="42.5" height="58" fill="none"'), '两排都有蓝框')
+assert(rackPosters.length === 3 && rackPosters.every((poster, index) => poster.startsWith(`data-bay="${index + 1}"`) && poster.includes(`>节 ${index + 1}<`)), '成品图仍是一节一张')
+
+// 「整架一页」画窄货架：一节画出来比双语说明还窄，换成短的写法，不会两头被切掉、相邻两节叠在一起
+const narrowWhole = (lang: PdfOptions['lang'], paper: PdfOptions['paper']) => pagesOf(render({ lang, paper, checklist: false }, { model: rackModel }).html)[0]
+const narrowBi = narrowWhole('bi', 'a4-portrait')
+assert(narrowBi.includes('>节 1 / Bay 1</text>') && !narrowBi.includes('450 mm / Bay 1'), '双语：节标题放不下时不写宽度')
+assert(narrowBi.includes('>底板 / Base shelf</text>') && !narrowBi.includes('mm deep'), '双语：底板说明放不下时不写深度')
+assert(narrowWhole('zh', 'a3-landscape').includes('>节 1 · 450 mm</text>'), '放得下就照写全')
+
+// 放大图的下沿：底板只截到一小条时不写说明（免得露出半截字）；最后一行的行号贴着边也写得全
+const rackCtx = rackModel.ctx
+const cutAt = (bottom: number) =>
+  renderToStaticMarkup(
+    <CloseupSvg
+      ctx={rackCtx}
+      views={[]}
+      window={{ bayFrom: 1, bayTo: 1, left: 0, right: 450, top: 600, bottom, guids: new Set() }}
+      scale={0.5}
+      numbers={null}
+      prices
+      rowLabel={(row) => row}
+      images={noImages}
+      lang="zh"
+      baseLabel="底板说明"
+      bayLabel={String}
+    />,
+  )
+const { totalHeightMm, baseTopHeightMm } = rackCtx.shelf
+assert(cutAt(totalHeightMm).includes('底板说明') && !cutAt(totalHeightMm - baseTopHeightMm + 20).includes('底板说明'), '整条底板都在图里才写说明')
+// 这个比例每 5 行写一个行号：1、6……31
+const lastRow = cutAt(holeCenter(rackCtx.shelf, 1, 31).y)
+assert(lastRow.includes('>31</text>'), '图正好截到第 31 行')
+const lastRowY = Math.max(...[...lastRow.matchAll(/ y="([\d.]+)" text-anchor="end"/g)].map((match) => Number(match[1])))
+assert(lastRowY > 0 && lastRowY <= Number(/ height="([\d.]+)"/.exec(lastRow)?.[1]) - 1, '最后一行的行号没有伸出图外')
 
 console.log('printPages.test: ok')

@@ -381,7 +381,47 @@
 
 /* ---------- 陈列方案列表（批 2） ---------- */
 
+.planogram-plan-cell {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+/* 宽要和 PlanCover.tsx 的 COVER_WIDTH 一样；底色固定用白的，商品图多半是白底 */
+.planogram-plan-cover {
+  position: relative;
+  flex: none;
+  box-sizing: content-box;
+  width: 96px;
+  height: 64px;
+  overflow: hidden;
+  border: 1px solid #e7eaf0;
+  border-radius: 6px;
+  background: #ffffff;
+}
+
+.planogram-plan-cover img,
+.planogram-plan-cover-crop,
+.planogram-plan-cover-blank {
+  position: absolute;
+  max-width: none;
+}
+
+.planogram-plan-cover img.is-whole {
+  object-fit: contain;
+}
+
+.planogram-plan-cover-crop {
+  overflow: hidden;
+}
+
+.planogram-plan-cover-blank {
+  background: #eef1f6;
+}
+
+/* 长名称折行，别把后面几列挤到看不见 */
 .planogram-plan-name {
+  max-width: 380px;
   font-weight: 600;
 }
 

@@ -3,6 +3,7 @@ import { Alert, Button } from 'antd'
 import { useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { PlanogramSnapshotDto } from '../../../../types/planogram'
+import { useDisplayImages } from '../displayImage/useDisplayImages'
 import { buildPlaced } from '../engine/geometry'
 import { buildPdfModel, sourceFromSnapshot } from '../export/sheetLogic'
 import { formatUpdatedAt } from '../planogramLogic'
@@ -33,6 +34,7 @@ export default function VersionPreview({ snapshot, language, labels, conflictTex
   // 快照 → 画布输入：与 PDF 同一个模型（布局上下文、商品行、冲突、序号），不再另组一份
   const model = useMemo(() => buildPdfModel(sourceFromSnapshot(snapshot)), [snapshot])
   const placed = useMemo(() => (model.ctx ? buildPlaced(model.ctx, model.items) : []), [model])
+  const displayImages = useDisplayImages(useMemo(() => Object.values(model.specs), [model]))
   const [selectedGuid, setSelectedGuid] = useState<string | null>(null)
   const canvasRef = useRef<BoardCanvasHandle | null>(null)
   // 默认视图与设计器一致：有商品时适应内容，空方案看整板
@@ -74,6 +76,8 @@ export default function VersionPreview({ snapshot, language, labels, conflictTex
           showHoles
           showRulers
           showTags
+          showImages
+          displayImages={displayImages}
           snapMode="hole"
           readOnly
           language={language}

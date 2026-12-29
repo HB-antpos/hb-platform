@@ -110,6 +110,8 @@ const WHEEL_GESTURE_MS = 400
 const COLOR_STROKE = '#8c8c8c'
 /** 打印描边（设计稿 print 模式）：比屏幕稍深，黑白打印也清晰。 */
 const COLOR_PRINT_STROKE = '#595959'
+/** 打印的照片外面描的浅边。 */
+const COLOR_PRINT_PHOTO_STROKE = '#bfbfbf'
 const COLOR_SELECTED = '#1677ff'
 const COLOR_ERROR = '#ff4d4f'
 const COLOR_WARN = '#fa8c16'
@@ -359,7 +361,7 @@ interface BoardCanvasProps {
   externalPlan?: ArrangePlan | null
   /** 外层给的额外虚线预览框（多选「添加到方案」的落点预览）。 */
   previewBoxes?: readonly CanvasPreviewBox[] | null
-  /** 商品方块里显示商品图（缺省不显示；设计器默认打开，历史版本预览不显示）。 */
+  /** 商品方块里显示商品图（缺省不显示；设计器和历史版本预览都打开）。 */
   showImages?: boolean
   /** 各商品用哪张图、裁剪框有没有效；不传就都用没裁剪的商品原图。 */
   displayImages?: DisplayImages
@@ -622,7 +624,7 @@ export function buildItemViews({ ctx, items, specs, conflictsByGuid, conflictTex
 }
 
 /** 一件商品的包装在画布上的位置（px）。 */
-function packageRect(view: ItemView, m: CanvasMetrics): PlacedRect {
+export function packageRect(view: ItemView, m: CanvasMetrics): PlacedRect {
   const width = view.specWidthMm * m.scale
   return {
     x: m.ox + (view.boardOriginMm + view.geometry.centerX) * m.scale - width / 2,
@@ -632,14 +634,96 @@ function packageRect(view: ItemView, m: CanvasMetrics): PlacedRect {
   }
 }
 
-/** 打印模式下一件商品的附加信息（序号气泡、价格开关、实拍图）；不传 = 交互模式。 */
-interface ItemPrintOptions {
-  /** 清单序号；null = 不画气泡。 */
+/** 打印模式下一件商品的附加信息（序号圆点、价格开关、实拍图）；不传 = 交互模式。 */
+export interface ItemPrintOptions {
+  /** 清单序号；null = 不画圆点。 */
   number: number | null
+  /** 包装左边的空隙（mm，见 leftGaps）：圆点放在左下角外面，空隙小就居中压在空隙上，尽量不挡商品。 */
+  leftGapMm: number
   showPrice: boolean
-  /** 商品实拍图（地址是 data URL，已经加载完成）；null = 用白底。 */
+  /** 商品实拍图；null = 白底加名称。 */
   image: ItemPicture | null
   lang: PrintLang
+  /** 这件商品画在别的页上，这一页只是露出一部分：画淡一点。 */
+  faded?: boolean
+}
+
+/** 打印的货号最小用到多大的字（px）；还放不下就不印。 */
+const PRINT_MIN_CODE_FONT = 5
+
+/** 打印的货号从全到短的写法：窄了先省「× 件数」。件数算不出来（没填厚度）时不写，免得印成 ×0。 */
+function printCodeTexts(code: string, qty: number): string[] {
+  return qty > 0 ? [`${code} ×${qty}`, code] : [code]
+}
+
+/** 挑第一个放得下的写法（等宽字体一个字约 0.6 倍字号），都放不下返回 null。 */
+function fitPrintCode(texts: readonly string[], widthPx: number, maxFont: number): { text: string; font: number } | null {
+  for (const text of texts) {
+    const font = Math.min(maxFont, widthPx / (text.length * 0.6))
+    if (font >= PRINT_MIN_CODE_FONT) return { text, font }
+  }
+  return null
+}
+
+/** 打印：价签上印的货号（价格下面那一行）；没有价签、价签太小时返回 null。 */
+function printTagCode({ code, qty, tag }: Pick<ItemView, 'code' | 'qty' | 'tag'>, scale: number): { text: string; font: number } | null {
+  return tag ? fitPrintCode(printCodeTexts(code, qty), tag.widthMm * scale - 4, Math.min(9, tag.heightMm * scale * 0.3)) : null
+}
+
+/** 价签够不够大写零售价：太窄、太矮字就看不清，只画价签本身。 */
+function tagFitsPrice({ onDeck }: Pick<ItemView, 'onDeck'>, widthPx: number, heightPx: number): boolean {
+  return widthPx >= 18 && (!onDeck || heightPx >= DECK_TAG_MIN_TEXT_PX)
+}
+
+/** 按这个比例打印时，这件商品的价签上印得下什么：图例据此写明去哪里看价格和货号。 */
+export function printTagContents(view: ItemView, scale: number): { price: boolean; code: boolean } {
+  const { tag } = view
+  if (!tag || view.missing) return { price: false, code: false }
+  return { price: tagFitsPrice(view, tag.widthMm * scale, tag.heightMm * scale), code: printTagCode(view, scale) !== null }
+}
+
+interface Bubble {
+  cx: number
+  cy: number
+  r: number
+  font: number
+  value: number
+}
+
+/**
+ * 打印的序号圆点画在哪、多大；不标序号时返回 null。
+ * 大小：纸上直径约 4.5 mm，图放大时跟着大一点，三位数再大一点。
+ * 位置：有照片时在包装左下角外面，居中压在和左边商品之间的空隙上，尽量不挡照片，最左边的不越出画面；没有照片的方框就压在它自己的角上。
+ */
+function bubbleOf(view: ItemView, m: CanvasMetrics, { number, leftGapMm, image }: ItemPrintOptions): Bubble | null {
+  if (number === null) return null
+  const { x, y, height } = packageRect(view, m)
+  const grow = Math.min(1.2, Math.max(1, m.scale / 0.6))
+  const [r, font] = number >= 100 ? [8 * grow, 6 * grow] : [6.5 * grow, 7 * grow]
+  return image
+    ? { cx: Math.max(r + 0.5, x - Math.min(r + 1, (leftGapMm * m.scale) / 2)), cy: y + height - r, r, font, value: number }
+    : { cx: x + 1, cy: y + height - 1, r, font, value: number }
+}
+
+/**
+ * 每件商品的包装，到同一节里左边最近一件（包装或价签）还有多少空隙（mm），序号圆点按它放。
+ * 只看包装底边往上 bandMm 这一段，那是圆点会占到的高度；左边没有东西就是 Infinity。
+ */
+export function leftGaps(views: readonly ItemView[], bandMm: number): Map<string, number> {
+  const boxes = views.flatMap((view) => {
+    const { item, geometry: g, tag } = view
+    const box = (width: number, top: number, bottom: number) => ({ guid: item.guid, bay: item.bayIndex, left: g.centerX - width / 2, right: g.centerX + width / 2, top, bottom })
+    return [box(view.specWidthMm, g.productTop, g.productBottom), ...(tag ? [box(tag.widthMm, tag.topMm, tag.topMm + tag.heightMm)] : [])]
+  })
+  return new Map(
+    views.map(({ item, geometry: g, specWidthMm }) => {
+      const left = g.centerX - specWidthMm / 2
+      const rights = boxes
+        .filter((box) => box.guid !== item.guid && box.bay === item.bayIndex && box.left < left && box.bottom > g.productBottom - bandMm && box.top < g.productBottom)
+        .map((box) => box.right)
+      return [item.guid, Math.max(0, left - Math.max(-Infinity, ...rights))]
+    }),
+  )
 }
 
 interface ItemShapeProps {
@@ -685,13 +769,14 @@ const ItemShape = memo(function ItemShape({ view, selected, dragging, m, showTag
   const h = view.specHeightMm * S
   const x = cx - w / 2
   const y = m.oy + g.productTop * S
-  // 打印字号取设计稿 plano.js 的值（中文 8.5 / 英文 7.5，纸上 1 px ≈ 0.34 mm，与缩放无关）；交互画布随缩放变化
-  const fs = print ? (print.lang === 'zh' ? 8.5 : 7.5) : Math.min(13 * grow, Math.max(6.5, 18.75 * S))
+  // 打印字号取设计稿 plano.js 的值（中文 8.5 / 英文 7.5，纸上 1 px ≈ 0.34 mm），放大图里最多再大四成；交互画布随缩放变化
+  const fs = print ? (print.lang === 'zh' ? 8.5 : 7.5) * Math.min(1.4, Math.max(1, S / 0.6)) : Math.min(13 * grow, Math.max(6.5, 18.75 * S))
 
   const showError = view.hasError && !plain
   const showWarn = view.hasWarn && !plain
-  const stroke = selected ? COLOR_SELECTED : showError ? COLOR_ERROR : showWarn ? COLOR_WARN : print ? COLOR_PRINT_STROKE : COLOR_STROKE
-  const strokeWidth = selected || showError ? 2 : showWarn ? 1.5 : print ? 0.9 : 1
+  const baseStroke = print ? (print.image ? COLOR_PRINT_PHOTO_STROKE : COLOR_PRINT_STROKE) : COLOR_STROKE
+  const stroke = selected ? COLOR_SELECTED : showError ? COLOR_ERROR : showWarn ? COLOR_WARN : baseStroke
+  const strokeWidth = selected || showError ? 2 : showWarn ? 1.5 : print ? (print.image ? 0.6 : 0.9) : 1
 
   // 交互画布显示商品图时名称收起（悬浮提示 / 右栏里有名称），只留底部「货号·×每钩」；图片加载失败由外层退回色块 + 名称
   const interactiveImage = !print && Boolean(image) && !view.missing
@@ -699,9 +784,11 @@ const ItemShape = memo(function ItemShape({ view, selected, dragging, m, showTag
   const { href: shownImage, ...imageEvents } = useInstantImage(interactiveImage && image ? image : null, onImageError)
   const picture: ItemPicture | null = print ? print.image : shownImage ? { href: shownImage, whole: imageWhole, crop: imageCrop } : null
   const crop = picture?.crop ?? null
-  // 裁剪图就是商品本身，交互画布上直接铺满包装框：不衬白底，不描灰边（选中、冲突的边框画在图上面）。打印版保留包装描边
-  const bare = crop !== null && !print
-  const outlined = selected || showError || showWarn
+  // 裁剪图就是商品本身，直接铺满包装框：不衬白底，不描灰边（选中、冲突的边框画在图上面）
+  const bare = crop !== null
+  // 打印版在照片外面描一圈很浅的边：白包装印在白纸上才看得出有多大
+  const printedPhoto = Boolean(print && picture)
+  const outlined = selected || showError || showWarn || printedPhoto
   // 名称：按宽度折行，最多 3 行（高度不够就少画）；双语打印时先中文（最多 2 行）再英文（最多 2 行，小一号）
   const lineHeight = fs + 2
   const maxLines = Math.max(1, Math.min(3, Math.floor((h - fs * 2.6) / (fs + 2))))
@@ -709,7 +796,8 @@ const ItemShape = memo(function ItemShape({ view, selected, dragging, m, showTag
   const nameFits = !view.flat || Math.floor((h - fs * 2.6) / (fs + 2)) >= 1
   let lines: string[] = []
   let secondaryLines: string[] = []
-  if (!view.missing && !interactiveImage && nameFits) {
+  // 有实拍图就不写名称：照片已经说明是什么商品，名称压在上面反而挡住（清单里有名称）
+  if (!view.missing && !interactiveImage && !printedPhoto && nameFits) {
     if (print && view.secondaryName) {
       // 双语：先中文（最多一半行数）再英文（小一号）；框太矮放不下两行时只印主名称，不硬挤（挤了会压住货号标签）
       const budget = Math.min(4, Math.floor((h - fs * 2.6) / (fs + 2)))
@@ -736,7 +824,7 @@ const ItemShape = memo(function ItemShape({ view, selected, dragging, m, showTag
   const tagW = (tag?.widthMm ?? 0) * S
   const tagH = (tag?.heightMm ?? 0) * S
   const tagY = m.oy + (tag?.topMm ?? 0) * S
-  const tagFont = print ? Math.min(11, Math.max(6.5, tagH * 0.62)) : Math.min(12 * grow, Math.max(5.5, tagH * 0.62))
+  const tagFont = print ? Math.min(16, Math.max(6.5, tagH * 0.62)) : Math.min(12 * grow, Math.max(5.5, tagH * 0.62))
 
   const badgeX = x + w
   const badgeY = y
@@ -757,27 +845,40 @@ const ItemShape = memo(function ItemShape({ view, selected, dragging, m, showTag
       })
   const title = baseTitle && tagNote ? `${baseTitle} | ${tagNote}` : baseTitle
   const tagColor = tagTone ? TAG_TONE_COLORS[tagTone] : null
-  const footText = print ? itemFootLabelPrint(view.code, view.qty) : itemFootLabel(view.code, view.qty)
+  // 打印的序号圆点由 PrintItems 统一画，这里只给它让位置：货号写在圆点右边，右边再让出一点给下一件商品的圆点
+  const bubble = print ? bubbleOf(view, m, print) : null
+  const [footLeft, footRight] = bubble ? [bubble.r + 1.5, 4] : [1.5, 1.5]
+  const footRoom = w - footLeft - footRight
+  const footX = x + footLeft + footRoom / 2
+  // 打印尽量印完整货号；没有照片的方框太窄时才改印末四位（图例里有说明），照片上不印截短的货号，免得认错商品
+  const shortCodes = printedPhoto ? [] : [itemFootLabelPrint(view.code, view.qty), view.code.slice(-4)]
+  const footText = print
+    ? fitPrintCode([...printCodeTexts(view.code, view.qty), ...shortCodes], footRoom, 7)?.text ?? ''
+    : itemFootLabel(view.code, view.qty)
   // 窄包装放不下就缩小字号（等宽字体一个字约 0.6 倍字号），不能冒出包装框压到旁边的商品；小于 6 px 看不清，干脆不画
-  const footFont = print ? 7 : Math.min(fs * 0.85, (w - 3) / (footText.length * 0.6))
+  const footFont = Math.min(print ? 7 : fs * 0.85, footRoom / (footText.length * 0.6))
   // 实景画法把货号印在价签上，不压住商品；没有价签的挂钩才贴回包装底部
   const realisticTag = Boolean(shadow) && tagVisible
-  const tagCodeFont = Math.min(Math.max(6.5, tagH * 0.235), (tagW - 4) / (view.code.length * 0.6))
-  const codeOnTag = realisticTag && showCode && tagCodeFont >= 6 && (!view.onDeck || tagH >= DECK_TAG_MIN_TWO_LINES_PX)
+  const printedCode = print && tagVisible ? printTagCode(view, S) : null
+  const tagCodeFont = printedCode ? printedCode.font : Math.min(Math.max(6.5, tagH * 0.235), (tagW - 4) / (view.code.length * 0.6))
+  const codeOnTag = print ? printedCode !== null : realisticTag && showCode && tagCodeFont >= 6 && (!view.onDeck || tagH >= DECK_TAG_MIN_TWO_LINES_PX)
   // 价签上的字和它的字号（下面画的时候用同一组值）
   const tagLabel = tagText ?? `$${view.price.toFixed(2)}`
-  const tagLabelFont = codeOnTag ? Math.min(tagFont, tagH * 0.5) : tagFont
+  const tagLabelRoom = codeOnTag ? Math.min(tagFont, tagH * 0.5) : tagFont
+  // 打印的窄价签：价格太长就缩小，不冒出价签
+  const tagLabelFont = print ? Math.min(tagLabelRoom, (tagW - 2) / (tagLabel.length * 0.6)) : tagLabelRoom
   // 层板商品的价签不比包装宽，窄包装的价签可能比价格文字还窄（粗体数字一个约 0.6 倍字号）：放不下就只画底色，不让字冒出去压到旁边的价签。
   // 挂钩的价签架是固定宽度，沿用原来的 18 px 下限。
-  const tagLabelFits = !view.onDeck || (tagH >= DECK_TAG_MIN_TEXT_PX && tagW >= tagLabel.length * tagLabelFont * 0.6)
+  const tagLabelFits = tagFitsPrice(view, tagW, tagH) && (!view.onDeck || tagW >= tagLabel.length * tagLabelFont * 0.6)
+  // 打印时价签印不下货号的，才贴在包装底部；照片上已经标了序号的也不贴（按序号去清单里查），少挡商品
+  const numberedPhoto = bubble !== null && printedPhoto
   // 平放的那一条比一行字还矮时，货号也不印（实景画法下货号在价签上）。
   // 压在商品图上时货号外面还垫着一圈小标签（比字高 5 px），要多留 3 px，不然标签会冒出条带
-  const footVisible = showCode && !realisticTag && (print ? w >= 26 : footFont >= 6) && (!view.flat || h >= footFont + (interactiveImage ? 6 : 3))
+  const footFits = !view.flat || h >= footFont + (interactiveImage || printedPhoto ? 6 : 3)
+  const footVisible = showCode && footText !== '' && !realisticTag && !codeOnTag && !numberedPhoto && (Boolean(print) || footFont >= 6) && footFits
   // 裁剪图上的货号只垫一个刚好包住文字的小标签，尽量少挡商品
   const footPillW = Math.min(w, footText.length * footFont * 0.6 + 8)
-  // 有实拍图时名称 / 货号底下垫一层半透明白条，保证文字压在图上也看得清
-  const hasImage = Boolean(print?.image)
-  const labelBackdropH = allLineCount * lineHeight + 4
+  const footPill = (interactiveImage || printedPhoto) && footVisible
 
   // 销量排名徽章贴在包装左上角：价签在顶边正中、货号在底边正中，左上角平时空着。打印不画。
   const rankColor = rankTier !== null && !print ? SALES_RANK_COLORS[rankTier] : null
@@ -812,7 +913,7 @@ const ItemShape = memo(function ItemShape({ view, selected, dragging, m, showTag
         <circle key={k} cx={boardLeftPx + (g.holeX + k * view.holePitchXMm) * S} cy={m.oy + g.holeY * S} r={holeRadius} fill="#595959" />
       ))}
       {/* 商品包装。有裁剪图时是透明的：看不见，但点击、拖动和悬停定位都靠它，要一直是第一个矩形 */}
-      <rect x={x} y={y} width={w} height={h} rx={1.5} fill={bare ? 'transparent' : print ? (showError ? '#fff1f0' : '#fff') : interactiveImage ? '#fff' : view.fill} stroke={bare ? 'none' : stroke} strokeWidth={strokeWidth} strokeDasharray={view.missing ? '4 3' : undefined} />
+      <rect x={x} y={y} width={w} height={h} rx={bare ? 0 : 1.5} fill={bare ? 'transparent' : print ? (showError ? '#fff1f0' : '#fff') : interactiveImage ? '#fff' : view.fill} stroke={bare ? 'none' : stroke} strokeWidth={strokeWidth} strokeDasharray={view.missing ? '4 3' : undefined} />
       {picture && crop ? (
         // 阴影加在外层：页面里裁剪的图，框外的部分先被裁掉，影子才是商品的形状
         <g filter={shadow}>
@@ -820,7 +921,7 @@ const ItemShape = memo(function ItemShape({ view, selected, dragging, m, showTag
             href={picture.href}
             whole={picture.whole}
             crop={crop}
-            box={print ? { x: x + 1, y: y + 1, width: Math.max(0, w - 2), height: Math.max(0, h - 2) } : { x, y, width: w, height: h }}
+            box={{ x, y, width: w, height: h }}
             stretch={view.flat}
             pointerEvents="none"
             {...(print ? undefined : imageEvents)}
@@ -842,12 +943,9 @@ const ItemShape = memo(function ItemShape({ view, selected, dragging, m, showTag
         />
       ) : null}
       {showError ? <rect x={x - 1} y={y - 1} width={w + 2} height={h + 2} fill={COLOR_ERROR} opacity={0.12} pointerEvents="none" /> : null}
-      {bare && outlined ? <rect x={x} y={y} width={w} height={h} rx={1.5} fill="none" stroke={stroke} strokeWidth={strokeWidth} pointerEvents="none" /> : null}
-      {/* 吊孔：裁剪图上本来就看得到，不再画；摆在层板上的商品不挂，也不画 */}
-      {crop || view.onDeck ? null : <rect x={cx - hangW / 2} y={y + 1.5} width={hangW} height={hangH} rx={1} fill="#fff" stroke="#999" strokeWidth={0.6} pointerEvents="none" />}
-      {hasImage && allLineCount > 0 ? (
-        <rect x={x + 1} y={firstLineY - fs - 1} width={Math.max(0, w - 2)} height={labelBackdropH} fill="#fff" opacity={0.78} />
-      ) : null}
+      {bare && outlined ? <rect x={x} y={y} width={w} height={h} rx={printedPhoto ? 0 : 1.5} fill="none" stroke={stroke} strokeWidth={strokeWidth} pointerEvents="none" /> : null}
+      {/* 吊孔：裁剪图上本来就看得到，不再画；打印的照片上也不画；摆在层板上的商品不挂，也不画 */}
+      {crop || printedPhoto || view.onDeck ? null : <rect x={cx - hangW / 2} y={y + 1.5} width={hangW} height={hangH} rx={1} fill="#fff" stroke="#999" strokeWidth={0.6} pointerEvents="none" />}
       {lines.length > 0 ? (
         <text fontSize={fs} textAnchor="middle" fill="rgba(0,0,0,.8)" pointerEvents="none">
           {lines.map((line, index) => (
@@ -863,7 +961,7 @@ const ItemShape = memo(function ItemShape({ view, selected, dragging, m, showTag
         </text>
       ) : null}
       {/* 商品图上的货号标签垫一条半透明白底，压在图上也看得清 */}
-      {interactiveImage && footVisible ? (
+      {footPill ? (
         bare
           ? <rect x={cx - footPillW / 2} y={y + h - footFont - 6} width={footPillW} height={footFont + 5} rx={(footFont + 5) / 2} fill="#fff" fillOpacity={0.9} stroke="#d9d9d9" strokeWidth={0.6} pointerEvents="none" />
           : <rect x={x + 1} y={y + h - footFont - 6} width={Math.max(0, w - 2)} height={footFont + 5} fill="#fff" opacity={0.82} pointerEvents="none" />
@@ -871,13 +969,12 @@ const ItemShape = memo(function ItemShape({ view, selected, dragging, m, showTag
       {view.missing ? (
         <text x={cx} y={y + h / 2 + 3} fontSize={Math.max(9, fs)} textAnchor="middle" fill={COLOR_ERROR} pointerEvents="none">?</text>
       ) : footVisible ? (
-        // 打印时序号气泡贴在左下角：窄框里居中的货号标签会被气泡盖住开头，改成靠右对齐并抬到气泡上方
         <text
-          x={print && print.number !== null && w < 80 ? x + w - 2 : cx}
-          y={print && print.number !== null && w < 80 ? y + h - 9 : y + h - 3}
+          x={footX}
+          y={y + h - 3}
           fontSize={footFont}
-          textAnchor={print && print.number !== null && w < 80 ? 'end' : 'middle'}
-          fill="rgba(0,0,0,.55)"
+          textAnchor="middle"
+          fill={print ? 'rgba(0,0,0,.75)' : 'rgba(0,0,0,.55)'}
           fontFamily="Menlo, Consolas, monospace"
           pointerEvents="none"
         >
@@ -888,11 +985,11 @@ const ItemShape = memo(function ItemShape({ view, selected, dragging, m, showTag
       {tagVisible ? (
         <g pointerEvents="none">
           <rect x={cx - tagW / 2} y={tagY} width={tagW} height={tagH} rx={1} fill={tagColor?.fill ?? '#fff'} stroke={tagColor?.stroke ?? '#8c8c8c'} strokeWidth={0.7} />
-          {tagW >= 18 && tagLabelFits && (!print || print.showPrice) ? (
-            // 画布上价格在价签里上下居中（数字高约 0.72 倍字号），下面还要印货号时让出一行；打印保持原来的基线
+          {tagLabelFits && (!print || print.showPrice) ? (
+            // 价格在价签里上下居中（数字高约 0.72 倍字号），下面还要印货号时让出一行
             <text
               x={cx}
-              y={print ? tagY + tagH - Math.max(1.5, tagH * 0.2) : codeOnTag ? tagY + tagH * 0.56 : tagY + tagH / 2 + tagFont * 0.36}
+              y={codeOnTag ? tagY + tagH * 0.56 : tagY + tagH / 2 + tagLabelFont * 0.36}
               fontSize={tagLabelFont}
               textAnchor="middle"
               fontWeight={700}
@@ -902,7 +999,16 @@ const ItemShape = memo(function ItemShape({ view, selected, dragging, m, showTag
             </text>
           ) : null}
           {codeOnTag ? (
-            <text x={cx} y={tagY + tagH * 0.88} fontSize={tagCodeFont} textAnchor="middle" fill={tagColor?.subText ?? 'rgba(0,0,0,.6)'} fontFamily="Menlo, Consolas, monospace">{view.code}</text>
+            <text
+              x={cx}
+              y={print && !print.showPrice ? tagY + tagH / 2 + tagCodeFont * 0.36 : tagY + tagH * 0.88}
+              fontSize={tagCodeFont}
+              textAnchor="middle"
+              fill={tagColor?.subText ?? (print ? 'rgba(0,0,0,.8)' : 'rgba(0,0,0,.6)')}
+              fontFamily="Menlo, Consolas, monospace"
+            >
+              {printedCode ? printedCode.text : view.code}
+            </text>
           ) : null}
         </g>
       ) : null}
@@ -915,8 +1021,6 @@ const ItemShape = memo(function ItemShape({ view, selected, dragging, m, showTag
           ) : null}
         </g>
       ) : null}
-      {/* 序号气泡（仅打印）：与执行清单行号一一对应，贴在商品包装左下角 */}
-      {print && print.number !== null ? <NumberBubble cx={x + 1} cy={y + h - 1} value={print.number} /> : null}
       {/* 冲突 / 参数已变徽标 */}
       {showError || showWarn ? (
         <g pointerEvents="none">
@@ -935,7 +1039,7 @@ const ItemShape = memo(function ItemShape({ view, selected, dragging, m, showTag
   )
 
   // 打印模式没有交互：不带 role / 读屏标签 / 指针事件，只是一组静态图形
-  if (print) return <g opacity={dragging ? 0.4 : 1}>{body}</g>
+  if (print) return <g opacity={print.faded ? 0.35 : 1}>{body}</g>
   return (
     <g
       data-item-guid={view.item.guid}
@@ -951,14 +1055,11 @@ const ItemShape = memo(function ItemShape({ view, selected, dragging, m, showTag
   )
 })
 
-/** 序号气泡：黑底白字的圆（设计稿 r=6.5、字号 7）；三位数时放大一点、字号缩小。 */
-function NumberBubble({ cx, cy, value }: { cx: number; cy: number; value: number }) {
-  const digits = String(value).length
-  const r = digits >= 3 ? 8 : 6.5
-  const font = digits >= 3 ? 6 : 7
+/** 序号圆点（仅打印）：与执行清单行号一一对应。黑底白字，外面一圈白边，压在深色照片的边上也看得清。 */
+function NumberBubble({ cx, cy, r, font, value }: Bubble) {
   return (
     <g pointerEvents="none">
-      <circle cx={cx} cy={cy} r={r} fill="#1f1f1f" />
+      <circle cx={cx} cy={cy} r={r} fill="#1f1f1f" stroke="#fff" strokeWidth={0.8} />
       <text x={cx} y={cy + font * 0.35} fontSize={font} textAnchor="middle" fill="#fff" fontWeight={600}>{value}</text>
     </g>
   )
@@ -1010,7 +1111,7 @@ interface ShelfLayerProps {
   showTitles?: boolean
 }
 
-const ShelfLayer = memo(function ShelfLayer({ shelf, bayCount, bayFrom = 1, bayTo, m, showHoles, showRulers, labels, printCoords, growHoles = false, showTitles = true }: ShelfLayerProps) {
+export const ShelfLayer = memo(function ShelfLayer({ shelf, bayCount, bayFrom = 1, bayTo, m, showHoles, showRulers, labels, printCoords, growHoles = false, showTitles = true }: ShelfLayerProps) {
   const rawId = useId()
   const patternId = `planogram-designer-holes-${rawId.replace(/[^a-zA-Z0-9_-]/g, '')}`
   const S = m.scale
@@ -1084,9 +1185,9 @@ const ShelfLayer = memo(function ShelfLayer({ shelf, bayCount, bayFrom = 1, bayT
           <g key={`b${bay}`}>
             <rect x={left} y={m.oy} width={board.widthMm * S} height={board.heightMm * S} fill="#fff" stroke="#d9d9d9" />
             {drawHoles ? (
+              // 底纹从坐标原点开始铺，所以把原点移到第一个孔的格子上；直接写 x / y 的话，灰色孔点会和挂钩占的孔错开
               <rect
-                x={left + (shelf.firstHoleLeftMm - shelf.holePitchXMm / 2) * S}
-                y={m.oy + (shelf.firstHoleTopMm - shelf.holePitchYMm / 2) * S}
+                transform={`translate(${left + (shelf.firstHoleLeftMm - shelf.holePitchXMm / 2) * S} ${m.oy + (shelf.firstHoleTopMm - shelf.holePitchYMm / 2) * S})`}
                 width={shelf.holeCols * pitchXPx}
                 height={shelf.holeRows * pitchYPx}
                 fill={`url(#${patternId})`}
@@ -1178,7 +1279,7 @@ interface DeckLayerProps {
 }
 
 /** 方案里的层板：横着占满一节的板面，上表面对齐所在行的孔，向下画出厚度。画在商品下面一层。 */
-const DeckLayer = memo(function DeckLayer({ ctx, m, bayFrom = 1, bayTo, counts, selected = null, dragging = null, title, onPointerDown, print = false }: DeckLayerProps) {
+export const DeckLayer = memo(function DeckLayer({ ctx, m, bayFrom = 1, bayTo, counts, selected = null, dragging = null, title, onPointerDown, print = false }: DeckLayerProps) {
   const surfaces = useMemo(() => resolveDeckSurfaces(ctx.shelf, ctx.decks), [ctx.decks, ctx.shelf])
   if (surfaces.size === 0) return null
   const S = m.scale
@@ -2275,12 +2376,8 @@ export function BoardPrintSvg(props: BoardPrintProps) {
     () => buildItemViews({ ctx, items: pageItems, specs, conflictsByGuid, conflictText: () => '', nameOf }),
     [conflictsByGuid, ctx, nameOf, pageItems, specs],
   )
-  // 绘制顺序：普通 → 有冲突（后画的在上面，红框不被盖住），与设计器一致
-  const ordered = useMemo(() => {
-    const rank = (view: ItemView) => (view.hasError || view.hasWarn ? 1 : 0)
-    return [...views].sort((a, b) => rank(a) - rank(b))
-  }, [views])
-  const itemLabels = useMemo(() => ({ itemTitle: () => '', specChanged: '' }), [])
+  const ordered = useMemo(() => printOrder(views), [views])
+  const gaps = useMemo(() => leftGaps(views, 14 / scale), [scale, views])
   return (
     <svg
       className="planogram-pdf-board-svg"
@@ -2304,31 +2401,49 @@ export function BoardPrintSvg(props: BoardPrintProps) {
       />
       {/* 层板：和条目一样按整个货架的坐标画，只画本页这几节 */}
       <DeckLayer ctx={ctx} m={itemMetrics} bayFrom={bayFrom} bayTo={lastBay} print />
-      <g>
-        {ordered.map((view) => (
-          <ItemShape
-            key={view.item.guid}
-            view={view}
-            selected={false}
-            dragging={false}
-            m={itemMetrics}
-            showTags
-            labels={itemLabels}
-            onPointerDown={noopPointerDown}
-            print={{
-              number: options.bubbles ? numbers.get(view.item.guid) ?? null : null,
-              showPrice: options.prices,
-              image: images.get(view.item.productCode) ?? null,
-              lang,
-            }}
-          />
-        ))}
-      </g>
+      <PrintItems
+        m={itemMetrics}
+        entries={ordered.map((view) => ({
+          view,
+          print: {
+            number: options.bubbles ? numbers.get(view.item.guid) ?? null : null,
+            leftGapMm: gaps.get(view.item.guid) ?? Infinity,
+            showPrice: options.prices,
+            image: images.get(view.item.productCode) ?? null,
+            lang,
+          },
+        }))}
+      />
     </svg>
   )
 }
 
 const noopPointerDown = () => undefined
+const PRINT_ITEM_LABELS: Pick<BoardCanvasLabels, 'itemTitle' | 'specChanged'> = { itemTitle: () => '', specChanged: '' }
+
+/**
+ * 打印版的一批商品：和画布同一套画法，没有任何交互。
+ * 序号圆点等商品都画完再画：排得紧时，下一排的挂钩孔正好落在上一排商品的底边上，跟着商品一起画会被孔盖住。
+ */
+export function PrintItems({ entries, m }: { entries: ReadonlyArray<{ view: ItemView; print: ItemPrintOptions }>; m: CanvasMetrics }) {
+  return (
+    <>
+      {entries.map(({ view, print }) => (
+        <ItemShape key={view.item.guid} view={view} selected={false} dragging={false} m={m} showTags labels={PRINT_ITEM_LABELS} onPointerDown={noopPointerDown} print={print} />
+      ))}
+      {entries.map(({ view, print }) => {
+        const bubble = bubbleOf(view, m, print)
+        return bubble ? <NumberBubble key={view.item.guid} {...bubble} /> : null
+      })}
+    </>
+  )
+}
+
+/** 打印的先后：没有冲突的先画，有冲突的后画，红框才不会被旁边的商品盖住（与设计器一致）。 */
+export function printOrder(views: readonly ItemView[]): ItemView[] {
+  const rank = (view: ItemView) => (view.hasError || view.hasWarn ? 1 : 0)
+  return [...views].sort((a, b) => rank(a) - rank(b))
+}
 
 /** 打印字体栈（设计稿 plano.js 同一串）：覆盖 macOS / Windows / Linux 的中文无衬线字体。 */
 export const PRINT_FONT_FAMILY = '-apple-system, BlinkMacSystemFont, "PingFang SC", "Segoe UI", Roboto, "Helvetica Neue", Arial, "Microsoft YaHei", sans-serif'
