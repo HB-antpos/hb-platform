@@ -178,3 +178,26 @@ public sealed class PosScreenMessageClient
     [SugarColumn(IsNullable = false, ColumnDataType = "datetime2")]
     public DateTime LastSeenAtUtc { get; set; }
 }
+
+/// <summary>
+/// 标明一条收银屏消息是「名单比对提醒」（迁移 20261224.001-face-hit-photo-alert）。这类消息由系统生成：
+/// 图片 SortOrder 0 = 名单原始照片、1 = 当前抓拍照片；不进员工 App 的消息列表，确认后也不推送给发送人；
+/// 只下发给认识它的新版收银端。
+/// </summary>
+[SugarTable("PosScreenMessageFaceHit")]
+public sealed class PosScreenMessageFaceHit
+{
+    [SugarColumn(IsPrimaryKey = true, IsNullable = false, Length = 36)]
+    public string MessageId { get; set; } = string.Empty;
+
+    /// <summary>对应的命中任务 FaceMatchTask.TaskId。</summary>
+    [SugarColumn(IsNullable = false, Length = 32)]
+    public string TaskId { get; set; } = string.Empty;
+
+    /// <summary>相似度 0–100，不是「同一个人的概率」。</summary>
+    [SugarColumn(IsNullable = false)]
+    public int ScorePercent { get; set; }
+
+    [SugarColumn(IsNullable = false, ColumnDataType = "datetime2")]
+    public DateTime CapturedAtUtc { get; set; }
+}

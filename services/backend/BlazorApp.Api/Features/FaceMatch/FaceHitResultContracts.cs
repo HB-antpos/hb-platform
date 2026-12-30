@@ -142,6 +142,37 @@ public sealed record FaceHitDetailDto
 
     /// <summary>通知收件人；没有通知行（还没发 / 发布前已被处理）= 空数组。未读在前，再按展示名排序。</summary>
     public IReadOnlyList<FaceHitRecipientDto> Recipients { get; init; } = [];
+
+    /// <summary>这家店打开了「员工 App 弹照片」；关着时 App 前台不弹窗，只更新未读数。</summary>
+    public bool PhotoAlertEnabled { get; init; }
+
+    /// <summary>这一条已并入的更早那条命中；自己就是主任务时为 null。</summary>
+    public string? MergedIntoTaskId { get; init; }
+
+    /// <summary>之后 30 分钟内又拍到、并入这一条的次数。</summary>
+    public int MergedCount { get; init; }
+
+    /// <summary>最近一次拍到的时间；没有合并时等于自己的抓拍时间。</summary>
+    public DateTime LastCapturedAtUtc { get; init; }
+
+    /// <summary>判断人的展示名；还没判断、或由系统自动确认时为 null。</summary>
+    public string? ReviewedByName { get; init; }
+
+    public DateTime? ReviewedAtUtc { get; init; }
+
+    /// <summary>收银端照片提醒是否发出过；没开开关时为 false。</summary>
+    public bool PosShown { get; init; }
+
+    /// <summary>收银端谁按过「确认已看到」（只表示看到，不是判断），按时间从早到晚。</summary>
+    public IReadOnlyList<FaceHitPosAckDto> PosAcks { get; init; } = [];
+}
+
+/// <summary>收银端的一次「确认已看到」。</summary>
+public sealed record FaceHitPosAckDto
+{
+    public string DeviceCode { get; init; } = string.Empty;
+    public string? CashierName { get; init; }
+    public DateTime AckedAtUtc { get; init; }
 }
 
 public interface IFaceHitResultService

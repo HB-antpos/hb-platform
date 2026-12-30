@@ -23,12 +23,20 @@ internal static class FaceMatchErrors
     public static FaceMatchException ImageGone() =>
         new(404, "FACE_MATCH_IMAGE_GONE", "图片不存在或已被清理。");
 
+    /// <summary>参考照片用不了：腾讯云质量检查没过，或自建引擎一张可用的人脸都没检出。</summary>
+    public static FaceMatchException PhotoUnusable() =>
+        new(422, "FACE_MATCH_PHOTO_UNUSABLE", "有照片无法使用（没有检测到人脸、过小、模糊或质量不达标），请更换后重试。");
+
+    /// <summary>门店用自建引擎，但它现在连不上（夜间关机 / 故障），退回腾讯云检查时照片又被拒：照片未必有问题，等它恢复再批准。</summary>
+    public static FaceMatchException LocalEngineOffline() =>
+        new(503, "FACE_MATCH_LOCAL_ENGINE_OFFLINE", "自建识别服务现在连不上（可能在夜间关机时段），腾讯云又没有接受这些照片；请等它恢复后再批准。");
+
     public static FaceMatchException FromLibrary(FaceLibraryException ex) => ex.Kind switch
     {
         FaceLibraryFailureKind.Disabled => new(503, "FACE_MATCH_DISABLED", "人脸比对功能尚未开启（地域或腾讯云管理凭据未配置）。"),
         FaceLibraryFailureKind.Auth => new(502, "FACE_MATCH_TENCENT_AUTH", "腾讯云拒绝了请求，请联系管理员检查管理子账号、权限策略与账号状态。"),
         FaceLibraryFailureKind.RateLimited => new(503, "FACE_MATCH_TENCENT_BUSY", "腾讯云人脸库繁忙，请稍后重试。"),
-        FaceLibraryFailureKind.InvalidImage => new(422, "FACE_MATCH_PHOTO_UNUSABLE", "有照片无法使用（没有检测到人脸、过小、模糊或质量不达标），请更换后重试。"),
+        FaceLibraryFailureKind.InvalidImage => PhotoUnusable(),
         FaceLibraryFailureKind.LimitExceeded => new(409, "FACE_MATCH_TENCENT_LIMIT", "已超过腾讯云人脸库的数量上限。"),
         FaceLibraryFailureKind.AlreadyExists => new(409, "FACE_MATCH_TENCENT_CONFLICT", "腾讯云人脸库里已存在相同编号的记录，请稍后重试。"),
         FaceLibraryFailureKind.NotFound => new(409, "FACE_MATCH_TENCENT_CONFLICT", "腾讯云人脸库里找不到对应记录，请稍后重试。"),

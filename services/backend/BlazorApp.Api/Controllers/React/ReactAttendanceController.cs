@@ -213,6 +213,31 @@ namespace BlazorApp.Api.Controllers.React
             [FromBody] RevokeAttendanceManualLeaveDto request
         ) => Ok(await _service.RevokeManagedManualLeaveAsync(request));
 
+        // 加班由店长主动创建，保存即生效；权限与审核考勤相同。
+        [HttpGet("managed/overtime/shifts")]
+        [Authorize(Policy = Permissions.Attendance.Approval.ReviewManagedStore)]
+        public async Task<IActionResult> GetManagedOvertimeShifts(
+            [FromQuery] AttendanceOvertimeShiftQueryDto query
+        ) => Ok(await _service.GetManagedOvertimeShiftsAsync(query));
+
+        [HttpPost("managed/overtime/preview")]
+        [Authorize(Policy = Permissions.Attendance.Approval.ReviewManagedStore)]
+        public async Task<IActionResult> PreviewManagedOvertime(
+            [FromBody] SaveAttendanceManagerOvertimeDto request
+        ) => Ok(await _service.PreviewManagedOvertimeAsync(request));
+
+        [HttpPost("managed/overtime")]
+        [Authorize(Policy = Permissions.Attendance.Approval.ReviewManagedStore)]
+        public async Task<IActionResult> SaveManagedOvertime(
+            [FromBody] SaveAttendanceManagerOvertimeDto request
+        ) => Ok(await _service.SaveManagedOvertimeAsync(request));
+
+        [HttpPost("managed/overtime/revoke")]
+        [Authorize(Policy = Permissions.Attendance.Approval.ReviewManagedStore)]
+        public async Task<IActionResult> RevokeManagedOvertime(
+            [FromBody] RevokeAttendanceManagerOvertimeDto request
+        ) => Ok(await _service.RevokeManagedOvertimeAsync(request));
+
         [HttpPost("qr/resolve")]
         [Authorize(Policy = Permissions.Attendance.Punch.Self)]
         public async Task<IActionResult> ResolveQr([FromBody] AttendanceQrResolveRequestDto request) =>
@@ -293,6 +318,12 @@ namespace BlazorApp.Api.Controllers.React
         public async Task<IActionResult> GetPunches([FromQuery] AttendancePunchQueryDto query) =>
             Ok(await _service.GetPunchesAsync(query));
 
+        // 打卡位置异常报告只给管理员：复用「查看全部考勤管理」，管理员自动拥有，店长没有。
+        [HttpGet("location-anomalies")]
+        [Authorize(Policy = Permissions.Attendance.Admin.View)]
+        public async Task<IActionResult> GetLocationAnomalies([FromQuery] AttendanceLocationAnomalyQueryDto query) =>
+            Ok(await _service.GetLocationAnomaliesAsync(query));
+
         [HttpGet("approvals")]
         [Authorize(Policy = Permissions.Attendance.Approval.ViewManagedStore)]
         public async Task<IActionResult> GetApprovals([FromQuery] AttendanceApprovalQueryDto query) =>
@@ -316,6 +347,46 @@ namespace BlazorApp.Api.Controllers.React
             string approvalGuid,
             [FromBody] ReviewAttendanceApprovalDto request
         ) => Ok(await _service.RejectAsync(approvalGuid, request));
+
+        // 审核时修改计入工时 / 转病假：接口要审核权限，服务层再查「修改打卡」权限。
+        [HttpPost("approvals/{approvalGuid}/resolve/preview")]
+        [Authorize(Policy = Permissions.Attendance.Approval.ReviewManagedStore)]
+        public async Task<IActionResult> PreviewApprovalResolution(
+            string approvalGuid,
+            [FromBody] ResolveAttendanceApprovalDto request
+        ) => Ok(await _service.PreviewApprovalResolutionAsync(approvalGuid, request));
+
+        [HttpPost("approvals/{approvalGuid}/resolve")]
+        [Authorize(Policy = Permissions.Attendance.Approval.ReviewManagedStore)]
+        public async Task<IActionResult> ResolveApproval(
+            string approvalGuid,
+            [FromBody] ResolveAttendanceApprovalDto request
+        ) => Ok(await _service.ResolveApprovalAsync(approvalGuid, request));
+
+        [HttpPost("managed/work-time/restore")]
+        [Authorize(Policy = Permissions.Attendance.Approval.ReviewManagedStore)]
+        public async Task<IActionResult> RestoreManagedWorkTime([FromBody] RestoreAttendanceWorkTimeDto request) =>
+            Ok(await _service.RestoreManagedWorkTimeAsync(request));
+
+        [HttpGet("managed/lateness-records")]
+        [Authorize(Policy = Permissions.Attendance.Punch.ViewManagedStore)]
+        public async Task<IActionResult> GetManagedLatenessRecords([FromQuery] AttendanceLatenessQueryDto query) =>
+            Ok(await _service.GetManagedLatenessRecordsAsync(query));
+
+        [HttpGet("my/lateness-records")]
+        [Authorize(Policy = Permissions.Attendance.Punch.Self)]
+        public async Task<IActionResult> GetMyLatenessRecords([FromQuery] AttendanceLatenessQueryDto query) =>
+            Ok(await _service.GetMyLatenessRecordsAsync(query));
+
+        [HttpGet("managed/weekly-makeups")]
+        [Authorize(Policy = Permissions.Attendance.Punch.ViewManagedStore)]
+        public async Task<IActionResult> GetManagedWeeklyMakeups([FromQuery] AttendanceWeeklyMakeupQueryDto query) =>
+            Ok(await _service.GetManagedWeeklyMakeupsAsync(query));
+
+        [HttpGet("my/weekly-makeups")]
+        [Authorize(Policy = Permissions.Attendance.Punch.Self)]
+        public async Task<IActionResult> GetMyWeeklyMakeups([FromQuery] AttendanceWeeklyMakeupQueryDto query) =>
+            Ok(await _service.GetMyWeeklyMakeupsAsync(query));
 
         [HttpGet("holidays")]
         [Authorize(Policy = Permissions.Attendance.Holiday.ViewStore)]
@@ -379,6 +450,16 @@ namespace BlazorApp.Api.Controllers.React
         [Authorize(Policy = Permissions.Attendance.Settings.Edit)]
         public async Task<IActionResult> CancelScheduledTimingRule(string ruleGuid) =>
             Ok(await _service.CancelScheduledTimingRuleAsync(ruleGuid));
+
+        // 分店审核起算日：能看审核列表的人可以查看（服务层只返回自己管理的分店），修改由服务层限定 Admin。
+        [HttpGet("settings/review-starts")]
+        [Authorize(Policy = Permissions.Attendance.Approval.ViewManagedStore)]
+        public async Task<IActionResult> GetReviewStarts() => Ok(await _service.GetReviewStartsAsync());
+
+        [HttpPut("settings/review-starts")]
+        [Authorize(Policy = Permissions.Attendance.Settings.Edit)]
+        public async Task<IActionResult> SaveReviewStart([FromBody] SaveAttendanceReviewStartDto request) =>
+            Ok(await _service.SaveReviewStartAsync(request));
 
         // ---- 工时统计与工资（规格第 2 节）；工资三项权限默认谁都没有，Edit / Unlock 不隐含 View ----
 

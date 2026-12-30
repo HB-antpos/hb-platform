@@ -93,6 +93,13 @@ public sealed class PosMessageAckNotifier
                     continue;
                 }
 
+                if (PosMessageRules.IsFaceHitRequestId(message.ClientRequestId))
+                {
+                    // 名单比对提醒由系统生成，没有发送人可推；谁看到了在命中详情里看。
+                    await MarkNotifiedAsync(group, cancellationToken);
+                    continue;
+                }
+
                 published += message.AckMode == PosMessageAckModes.Any
                     ? await NotifyAnyAsync(message, group.ToList(), cancellationToken)
                     : await NotifyEachAsync(message, group.ToList(), cancellationToken);

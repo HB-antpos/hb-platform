@@ -40,8 +40,8 @@ namespace BlazorApp.Shared.DTOs
         /// <summary>计薪分钟数：已闭合班段与排班窗口的重叠 − 扣餐；超出窗口的部分不在其中。</summary>
         public int PaidMinutes { get; set; }
         public decimal PaidHours { get; set; }
-        /// <summary>超出排班窗口的加班候选分钟数；保存后进「待审批」，批准前不计薪。</summary>
-        public int CandidateOvertimeMinutes { get; set; }
+        /// <summary>落在排班窗口外的实际分钟数，不计薪；需要计薪由店长另行创建加班。</summary>
+        public int OutsideScheduleMinutes { get; set; }
     }
 
     public class AttendanceManualEntryResultDto
@@ -50,7 +50,7 @@ namespace BlazorApp.Shared.DTOs
         public bool CreatedSchedule { get; set; }
         public int PunchCount { get; set; }
         public decimal PaidHours { get; set; }
-        public int CandidateOvertimeMinutes { get; set; }
+        public int OutsideScheduleMinutes { get; set; }
     }
 
     /// <summary>撤销某员工某天的补录：删除补录打卡，并取消由补录新建的排班。</summary>

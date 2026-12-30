@@ -3,6 +3,7 @@ using BlazorApp.Api.Services.StoreCash;
 using BlazorApp.Shared.DTOs;
 using BlazorApp.Shared.Models;
 using Microsoft.AspNetCore.Http;
+using BlazorApp.Api.Services.React;
 
 namespace BlazorApp.Api.Features.TemporaryAccess;
 
@@ -154,15 +155,8 @@ internal sealed class TemporaryAccessService(
         var from = StoreCashClock.ToColumn(today);
         var until = from.AddDays(1);
         // 打卡不缓存：打完下班卡的下一个请求就必须失效。
-        var punches = await context.Db.Queryable<AttendancePunch>()
-            .Where(punch =>
-                !punch.IsDeleted
-                && punch.UserGuid == userGuid
-                && punch.StoreCode == store.StoreCode
-                && punch.WorkDate >= from
-                && punch.WorkDate < until
-            )
-            .ToListAsync();
+        var punches = await AttendanceReactService.LoadWorkTimePunchesAsync(
+            context.Db, new[] { userGuid }, new[] { store.StoreCode }, from, until);
         return (await OnShiftRule.EvaluateAsync(punches, store, today, closingStatusReader)).Status;
     }
 

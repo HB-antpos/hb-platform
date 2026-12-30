@@ -1,3 +1,4 @@
+using BlazorApp.Api.Utils;
 using System.Data.Common;
 using System.Diagnostics;
 using System.Linq;
@@ -712,6 +713,24 @@ namespace BlazorApp.Api.Services.React
                         .Select(p => p.ProductCode)
                         .Take(limit)
                         .ToListAsync();
+                }
+
+                if (codes.Count == 0)
+                {
+                    // 都没有才换写法再找：iOS 相机去掉的前导 0，或外箱箱码换算出的单件条码。
+                    foreach (var barcode in BarcodeVariants.GetLookupFallbacks(keyword))
+                    {
+                        codes = await _context
+                            .Db.Queryable<Product>()
+                            .Where(p => p.ProductCode != null && p.Barcode == barcode)
+                            .Select(p => p.ProductCode)
+                            .Take(limit)
+                            .ToListAsync();
+                        if (codes.Count > 0)
+                        {
+                            break;
+                        }
+                    }
                 }
             }
             catch (Exception ex)

@@ -1,6 +1,7 @@
 using System.Security.Claims;
 using BlazorApp.Api.Data;
 using BlazorApp.Api.Features.ProductInsights;
+using BlazorApp.Api.Features.TemporaryAccess;
 using BlazorApp.Api.Interfaces;
 using BlazorApp.Shared.Constants;
 using BlazorApp.Shared.DTOs;
@@ -168,9 +169,14 @@ public sealed class SeasonalProductInsightsController(
         {
             return (false, null, "读取当前角色权限失败");
         }
+        // 靠店长临时授权进来的店员只能以授权的那家店查询；null = 正式权限，范围不变。
+        var temporaryStoreCodes = TemporaryAccessRequest.FindStoreCodes(
+            HttpContext,
+            Permissions.SeasonalProductInsights.View
+        );
         if (StoreProductInsightsController.HasElevatedStoreAccess(snapshot.Data.RoleNames))
         {
-            return (true, null, string.Empty);
+            return (true, temporaryStoreCodes?.ToList(), string.Empty);
         }
 
         cancellationToken.ThrowIfCancellationRequested();
@@ -179,6 +185,12 @@ public sealed class SeasonalProductInsightsController(
             .Where((userStore, store) => userStore.UserGUID == userGuid && !userStore.IsDeleted && !store.IsDeleted)
             .Select((userStore, store) => store.StoreCode)
             .ToListAsync();
+        if (temporaryStoreCodes != null)
+        {
+            storeCodes = storeCodes
+                .Where(code => temporaryStoreCodes.Contains(code, StringComparer.OrdinalIgnoreCase))
+                .ToList();
+        }
         return (true, storeCodes, string.Empty);
     }
 

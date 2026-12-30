@@ -393,6 +393,16 @@ public sealed record FaceAuditItemDto
 
 // ---------- 不受欢迎人员名单 ----------
 
+/// <summary>条目已生效、但需要提示操作人的情况（<see cref="FaceUnwelcomeEntryDto.ActivationNotices"/> 的取值）。</summary>
+public static class FaceUnwelcomeActivationNotices
+{
+    /// <summary>自建引擎已收下，腾讯云没有收下：门店切回腾讯云引擎时认不出这个人。</summary>
+    public const string TencentBackupMissing = "tencent-backup-missing";
+
+    /// <summary>部分参考照片自建引擎用不了（其余照片已生效）。</summary>
+    public const string PhotosRejected = "photos-rejected";
+}
+
 /// <summary>名单条目。不含姓名、不含照片本身；照片只能经 reference 内容接口并排查看（仅 Review 权限）。</summary>
 public sealed record FaceUnwelcomeEntryDto
 {
@@ -431,6 +441,18 @@ public sealed record FaceUnwelcomeEntryDto
     public bool ExpiringSoon { get; init; }
 
     public int DaysToExpiry { get; init; }
+
+    /// <summary>
+    /// 只在批准 / 续期的响应里有值：条目已经生效，但有需要让操作人知道的事（见 <see cref="FaceUnwelcomeActivationNotices"/>）。
+    /// 列表与其他响应恒为空。
+    /// </summary>
+    public IReadOnlyList<string> ActivationNotices { get; init; } = [];
+
+    /// <summary>
+    /// 条目生效中，但自建引擎核对时发现参考照片里一张可用的人脸都没有：用自建引擎的门店认不出这个人，要换照片重新提交。
+    /// 来自核对任务的进程内记录，主后台重启后要等下一轮核对才会重新出现。
+    /// </summary>
+    public bool LocalPhotosUnusable { get; init; }
 
     /// <summary>当前登录人是否可以批准（持有 Approve 权限、不是提交人、尚未批准过、条目仍是 Pending）。</summary>
     public bool CanApprove { get; init; }

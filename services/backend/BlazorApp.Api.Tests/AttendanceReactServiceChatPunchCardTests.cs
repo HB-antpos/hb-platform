@@ -6,6 +6,7 @@ using BlazorApp.Api.Features.Chat;
 using BlazorApp.Api.Services.Attendance;
 using BlazorApp.Api.Services.React;
 using BlazorApp.Shared.DTOs;
+using BlazorApp.Shared.Helper;
 using BlazorApp.Shared.Models;
 using SqlSugar;
 using Xunit;
@@ -77,8 +78,8 @@ namespace BlazorApp.Api.Tests
             var name = await ChatNameAsync("staff-user");
             Assert.Equal(
                 [
-                    new ChatPunchCard($"punch:{punches[0].PunchGuid}", "BRI", "staff-user", name, "clock_in", "very_late", "09:10", null, "09:00", "17:00"),
-                    new ChatPunchCard($"punch:{punches[1].PunchGuid}", "BRI", "staff-user", name, "clock_out", "on_time", "17:22", null, "09:00", "17:00"),
+                    new ChatPunchCard($"punch:{punches[0].PunchGuid}", "BRI", "staff-user", name, "clock_in", "very_late", "09:10", null, "09:00", "17:00", CardDate),
+                    new ChatPunchCard($"punch:{punches[1].PunchGuid}", "BRI", "staff-user", name, "clock_out", "on_time", "17:22", null, "09:00", "17:00", CardDate),
                 ],
                 probe.Cards);
         }
@@ -99,7 +100,7 @@ namespace BlazorApp.Api.Tests
         }
 
         [Fact]
-        public async Task 午夜自动下班_手动补录_都不发卡片()
+        public async Task 次日凌晨收尾_手动补录_都不发卡片()
         {
             await SeedPayrollStoreAsync();
             var probe = UseChatPunchCardProbe();
@@ -108,7 +109,7 @@ namespace BlazorApp.Api.Tests
             await SeedScheduleAsync("card-auto", "BRI", "staff-user", CardDate, "Active");
             await _db.Insertable(CreateStoredPunchForSchedule("card-auto-in", "card-auto", "BRI", "staff-user", "ClockIn", CardDate.AddHours(9))).ExecuteCommandAsync();
             SetStoreLocalNow(CardDate.AddDays(1).AddMinutes(30));
-            Assert.Equal(1, await Manager().RunMidnightAutoClockOutAsync());
+            Assert.Equal(1, await Manager().RunDayCloseReconcileAsync());
 
             Assert.Empty(probe.Cards);
         }
@@ -136,8 +137,8 @@ namespace BlazorApp.Api.Tests
             var name = await ChatNameAsync("staff-user");
             Assert.Equal(
                 [
-                    new ChatPunchCard($"meal-start:{guid}", "BRI", "staff-user", name, "meal_started", Time: "13:00"),
-                    new ChatPunchCard($"meal-end:{guid}", "BRI", "staff-user", name, "meal_ended", Time: "13:00", EndTime: "13:30"),
+                    new ChatPunchCard($"meal-start:{guid}", "BRI", "staff-user", name, "meal_started", Time: "13:00", WorkDate: CardDate),
+                    new ChatPunchCard($"meal-end:{guid}", "BRI", "staff-user", name, "meal_ended", Time: "13:00", EndTime: "13:30", WorkDate: CardDate),
                 ],
                 probe.Cards);
         }
@@ -199,7 +200,7 @@ namespace BlazorApp.Api.Tests
 
             var expected = new ChatPunchCard(
                 "not-clocked-in:schedule-1", "BRI", "staff-user", await ChatNameAsync("staff-user"), "not_clocked_in",
-                RosterStart: "09:00", RosterEnd: "17:00");
+                RosterStart: "09:00", RosterEnd: "17:00", WorkDate: CardDate);
             Assert.Equal([expected, expected], probe.Cards);
         }
 
@@ -284,7 +285,7 @@ namespace BlazorApp.Api.Tests
         private async Task<string> ChatNameAsync(string userGuid)
         {
             var user = await _db.Queryable<User>().FirstAsync(item => item.UserGUID == userGuid);
-            return string.IsNullOrWhiteSpace(user.FullName) ? user.Username : user.FullName;
+            return PersonNameFormatter.ChatName(user.Nickname, user.GivenName, user.FamilyName, user.FullName, user.Username);
         }
 
         private ChatPunchCardProbe UseChatPunchCardProbe()
@@ -299,6 +300,12 @@ namespace BlazorApp.Api.Tests
             public bool IsEnabled { get; set; } = true;
 
             public List<ChatPunchCard> Cards { get; } = [];
+
+            public bool TakeResendRequest() => false;
+
+            public void RequestResend()
+            {
+            }
 
             public void Send(ChatPunchCard card)
             {

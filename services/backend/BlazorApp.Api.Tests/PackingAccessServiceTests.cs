@@ -155,6 +155,32 @@ public sealed class PackingAccessServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task 重新开箱权限_店长和管理员自动有_店员要单独授_只管分店不管总仓_也不变成主管()
+    {
+        var plain = (await ResolveAsync(User("u-staff"), PackingPermissions(Permissions.StorePacking.Use))).Operator!;
+        var granted = (await ResolveAsync(
+            User("u-staff"),
+            PackingPermissions(Permissions.StorePacking.Use, Permissions.StorePacking.Reopen, Permissions.Warehouse.Packing)
+        )).Operator!;
+        var manager = (await ResolveAsync(User("u-mgr", role: "StoreManager"), PackingPermissions(Permissions.StorePacking.Use))).Operator!;
+        var admin = (await ResolveAsync(User("u-admin", role: Permissions.SuperAdminRoleNames[0]), PackingPermissions())).Operator!;
+        // 只有开箱权限、没有打包权限：连打包都进不去。
+        var reopenOnly = await ResolveAsync(User("u-staff"), PackingPermissions(Permissions.StorePacking.Reopen));
+
+        Assert.False(plain.CanReopenAt("1013"));
+        Assert.True(granted.CanReopenAt("1013"));
+        Assert.False(granted.CanReopenAt(PackOwners.Warehouse));
+        Assert.False(granted.CanReopenAt("1030"));
+        Assert.False(granted.IsManager);
+        Assert.False(granted.IsManagerOf("1013"));
+        Assert.True(manager.CanReopenAt("1013"));
+        Assert.True(manager.CanReopenAt("1020"));
+        Assert.All(admin.Owners, owner => Assert.True(admin.CanReopenAt(owner.Code)));
+        Assert.Null(reopenOnly.Operator);
+        Assert.Equal(403, reopenOnly.StatusCode);
+    }
+
+    [Fact]
     public async Task 只有分店打包权限的店长_不会因为店长角色在总仓成为主管()
     {
         // 以前店长角色不管有没有总仓地点都算 IsManager；现在 IsManager 只表示「在自己能操作的某个地点是主管」。

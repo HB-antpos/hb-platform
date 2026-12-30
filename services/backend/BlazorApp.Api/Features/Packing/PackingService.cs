@@ -7,7 +7,8 @@ namespace BlazorApp.Api.Features.Packing;
 public interface IPackingService
 {
     // 箱
-    Task<PackingResult<PackingCartonListDto>> ListCartonsAsync(PackingOperator op, string? ownerCode, string? filter, string? keyword, bool mine);
+    /// <summary>take：最多取几只，不传为 200，上限 1000（「加载更多」用）；空箱标筛选不受它影响。</summary>
+    Task<PackingResult<PackingCartonListDto>> ListCartonsAsync(PackingOperator op, string? ownerCode, string? filter, string? keyword, bool mine, int? take = null);
 
     Task<PackingResult<PackingCartonDetailDto>> CreateCartonAsync(PackingOperator op, PackingCreateCartonRequestDto request);
 
@@ -31,6 +32,9 @@ public interface IPackingService
     Task<PackingResult<PackingCartonDetailDto>> SealCartonAsync(PackingOperator op, string cartonGuid, PackingSealRequestDto request);
 
     Task<PackingResult<PackingCartonDetailDto>> ReopenCartonAsync(PackingOperator op, string cartonGuid);
+
+    /// <summary>照一只已封箱的箱建若干只一样的新箱，直接已封箱（见 PackingService.CopyCarton.cs）。</summary>
+    Task<PackingResult<PackingCopyCartonsDto>> CopyCartonAsync(PackingOperator op, string cartonGuid, PackingCopyCartonRequestDto request);
 
     Task<PackingResult<PackingCartonDetailDto>> VoidCartonAsync(PackingOperator op, string cartonGuid);
 
@@ -89,7 +93,8 @@ public interface IPackingService
     // 识别、查询、主数据
     Task<PackingResult<PackingResolveDto>> ResolveCodeAsync(PackingOperator op, string? code);
 
-    Task<PackingResult<PackingLocateDto>> LocateProductAsync(PackingOperator op, string? ownerCode, string? code, bool allStores);
+    /// <summary>productCode：一码多品时界面选定的商品，不传时按码识别并取第一个。</summary>
+    Task<PackingResult<PackingLocateDto>> LocateProductAsync(PackingOperator op, string? ownerCode, string? code, bool allStores, string? productCode = null);
 
     Task<PackingResult<List<PackingEventDto>>> ListEventsAsync(PackingOperator op, int targetType, string targetGuid);
 
@@ -152,6 +157,9 @@ internal sealed partial class PackingService(
     internal const string PalletPrefix = "PL";
     internal const string LocationPrefix = "LC";
     private const int MaxListItems = 200;
+
+    /// <summary>箱列表「加载更多」的上限：再多该用搜索，不该一直往下翻。</summary>
+    private const int MaxCartonListTake = 1000;
     private const int MaxPiecesPerItem = 100000;
 
     /// <summary>箱 / 托盘备注的最大长度，与数据库列宽一致。</summary>
@@ -171,7 +179,8 @@ internal sealed partial class PackingService(
         string? ownerCode,
         string? filter,
         string? keyword,
-        bool mine
+        bool mine,
+        int? take = null
     )
     {
         var owner = RequireOwner(op, ownerCode);
@@ -269,13 +278,23 @@ internal sealed partial class PackingService(
             }
         }
 
-        // 空箱标按箱号升序（同批连续、好对照打印的标签），一次最多 BlankLimit 只；其它筛选仍是最近更新的 MaxListItems 只。
+        // 空箱标按箱号升序（同批连续、好对照打印的标签），一次最多 BlankLimit 只；其它筛选按最近更新排，默认取 MaxListItems 只。
+        // 批量复制的箱更新时间完全相同，再按箱号排，保证每次刷新顺序不变。
+        var limit = isBlankFilter ? BlankLimit : Math.Clamp(take ?? MaxListItems, 1, MaxCartonListTake);
+        var countQuery = query.Clone();
         var cartons = isBlankFilter
-            ? await query.OrderBy(carton => carton.CartonNo, OrderByType.Asc).Take(BlankLimit).ToListAsync()
-            : await query.OrderBy(carton => carton.UpdatedAtUtc, OrderByType.Desc).Take(MaxListItems).ToListAsync();
+            ? await query.OrderBy(carton => carton.CartonNo, OrderByType.Asc).Take(limit).ToListAsync()
+            : await query
+                .OrderBy(carton => carton.UpdatedAtUtc, OrderByType.Desc)
+                .OrderBy(carton => carton.CartonNo, OrderByType.Desc)
+                .Take(limit)
+                .ToListAsync();
+        // 没取满就是全部了，不用再数一遍。
+        var totalCount = cartons.Count < limit ? cartons.Count : await countQuery.CountAsync();
         return PackingResult<PackingCartonListDto>.Ok(new PackingCartonListDto
         {
-            Items = await BuildCartonSummariesAsync(cartons),
+            Items = await BuildCartonSummariesAsync(cartons, withCover: true),
+            TotalCount = totalCount,
             BlankCount = blankCount,
             PackingCount = packingCount,
             StoredCount = storedCount,
@@ -386,6 +405,13 @@ internal sealed partial class PackingService(
         }
 
         var scanned = await ResolveScannedProductAsync(request.Code, request.ProductCode, ownerCode);
+        if (string.IsNullOrWhiteSpace(request.ProductCode) && scanned.IsCaseCode)
+        {
+            // 还没更新的旧版 App 扫到箱码会直接按 1 件或一个中包提交：拦下来，不能把一箱记成 1 件。
+            // 新版 App 先查、让人输件数，再带 productCode 提交，不会走到这里。
+            return CartonFail(409, PackingErrorCodes.CaseCodeNeedsQuantity, "这是外箱箱码，请扫单件条码，或更新 App 后输入件数");
+        }
+
         if (scanned.ErrorCode != null)
         {
             return PackingResult<PackingCartonDetailDto>.Fail(
@@ -459,6 +485,7 @@ internal sealed partial class PackingService(
             Product = product.ToCandidate(),
             MiddlePackageQuantity = product.MiddlePackageQuantity,
             QuantityInCarton = existing?.Quantity ?? 0,
+            IsCaseCode = scanned.IsCaseCode,
         });
     }
 
@@ -481,15 +508,7 @@ internal sealed partial class PackingService(
             }
 
             // 清空不能撤销：把清掉的货号和件数写进操作记录，误操作时还能照着补回来。
-            var itemNumbers = (await LoadProductsAsync(items.Select(item => item.ProductCode).ToList()))
-                .ToDictionary(product => product.ProductCode, product => product.ItemNumber);
-            var cleared = string.Join(
-                "、",
-                items
-                    .OrderByDescending(item => item.Quantity)
-                    .ThenBy(item => item.ProductCode, StringComparer.Ordinal)
-                    .Select(item => $"{itemNumbers.GetValueOrDefault(item.ProductCode) ?? item.ProductCode} × {item.Quantity}")
-            );
+            var cleared = await DescribeItemsAsync(items);
             var now = UtcNow();
             await _db.Deleteable<PackCartonItem>().Where(item => item.CartonGUID == cartonGuid).ExecuteCommandAsync();
             await TouchCartonAsync(carton!, op, now);
@@ -497,7 +516,7 @@ internal sealed partial class PackingService(
                 PackTargetTypes.Carton,
                 cartonGuid,
                 PackEventActions.ItemChanged,
-                Truncate($"清空箱内商品 {items.Count} 品 {items.Sum(item => (long)item.Quantity)} 件：{cleared}", 400),
+                $"清空箱内商品 {cleared}",
                 op,
                 now
             );
@@ -716,11 +735,6 @@ internal sealed partial class PackingService(
 
     public async Task<PackingResult<PackingCartonDetailDto>> ReopenCartonAsync(PackingOperator op, string cartonGuid)
     {
-        if (!op.IsManager)
-        {
-            return CartonFail(403, PackingErrorCodes.NotAllowed, "只有店长或仓库经理可以重新开箱");
-        }
-
         return await ExecuteInTransactionAsync(async () =>
         {
             var carton = await LockCartonAsync(cartonGuid);
@@ -730,10 +744,10 @@ internal sealed partial class PackingService(
                 return denied;
             }
 
-            // 主管身份按箱所属地点判断：店长在总仓的箱上不算主管。
-            if (!op.IsManagerOf(carton!.OwnerCode))
+            // 能不能开按箱所属地点判断：分店看店长或单独授的重新开箱权限，总仓只看仓库主管。
+            if (!op.CanReopenAt(carton!.OwnerCode))
             {
-                return CartonFail(403, PackingErrorCodes.NotAllowed, "只有店长或仓库经理可以重新开箱");
+                return CartonFail(403, PackingErrorCodes.NotAllowed, "你没有重新开箱的权限，请找店长或仓库经理");
             }
 
             if (carton.Status != PackCartonStatuses.Sealed)
@@ -754,7 +768,16 @@ internal sealed partial class PackingService(
             carton.SealedByName = null;
             MarkUpdated(carton, op, now);
             await _db.Updateable(carton).ExecuteCommandAsync();
-            await AddEventAsync(PackTargetTypes.Carton, carton.CartonGUID, PackEventActions.Reopened, null, op, now);
+            // 开箱后可以随意增减：把开箱前的商品数量记下来，事后能对出改了什么。
+            var items = await _db.Queryable<PackCartonItem>().Where(item => item.CartonGUID == cartonGuid).ToListAsync();
+            await AddEventAsync(
+                PackTargetTypes.Carton,
+                carton.CartonGUID,
+                PackEventActions.Reopened,
+                items.Count == 0 ? null : $"开箱前 {await DescribeItemsAsync(items)}",
+                op,
+                now
+            );
             return PackingResult<PackingCartonDetailDto>.Ok(await BuildCartonDetailAsync(carton, null));
         });
     }
@@ -865,6 +888,18 @@ internal sealed partial class PackingService(
                 .Where(item => item.CartonGUID == carton.CartonGUID && item.ActivatedAtUtc == null)
                 .ExecuteCommandAsync();
         }
+    }
+
+    /// <summary>把箱内商品写成一句话留在操作记录里：「2 品 16 件：HB1 × 10、HB2 × 6」，件数多的在前。</summary>
+    private async Task<string> DescribeItemsAsync(List<PackCartonItem> items)
+    {
+        var itemNumbers = (await LoadProductsAsync(items.Select(item => item.ProductCode).ToList()))
+            .ToDictionary(product => product.ProductCode, product => product.ItemNumber);
+        var lines = items
+            .OrderByDescending(item => item.Quantity)
+            .ThenBy(item => item.ProductCode, StringComparer.Ordinal)
+            .Select(item => $"{itemNumbers.GetValueOrDefault(item.ProductCode) ?? item.ProductCode} × {item.Quantity}");
+        return $"{items.Count} 品 {items.Sum(item => (long)item.Quantity)} 件：{string.Join("、", lines)}";
     }
 
     private async Task TouchCartonAsync(PackCarton carton, PackingOperator op, DateTime now)

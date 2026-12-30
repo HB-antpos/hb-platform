@@ -545,9 +545,17 @@ internal static class WarehousePickingQueries
             return product;
         }
 
-        // iOS 相机会把 0 开头的 EAN-13 去成 12 位：精确无结果才回退前导 0 的另一种写法。
-        var variant = BarcodeVariants.GetLeadingZeroVariant(code);
-        return variant == null ? null : await LookupProductByExactCodeAsync(db, variant);
+        // 精确无结果才回退：iOS 相机会把 0 开头的 EAN-13 去成 12 位；外箱箱码换算成单件条码。
+        foreach (var variant in BarcodeVariants.GetLookupFallbacks(code))
+        {
+            product = await LookupProductByExactCodeAsync(db, variant);
+            if (product != null)
+            {
+                return product;
+            }
+        }
+
+        return null;
     }
 
     private static async Task<WarehousePickingCodeLookupDto?> LookupProductByExactCodeAsync(

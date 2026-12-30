@@ -92,7 +92,7 @@ namespace BlazorApp.Api.Tests
             var probe = UseChatRosterPinProbe();
             var service = CreateService("admin-user", "admin", "Admin");
             await _db.Insertable(new User { UserGUID = "admin-user", Username = "admin", FullName = " Ada Admin " }).ExecuteCommandAsync();
-            var actor = new ChatRosterActor("admin-user", "Ada Admin");
+            var actor = new ChatRosterActor("admin-user", "Ada A");
 
             var published = await service.PublishWeekAsync(new PublishAttendanceWeekDto { StoreCode = "BRI", WeekStartDate = RosterWeek });
             Assert.True(published.Success, $"{published.ErrorCode}: {published.Message}");

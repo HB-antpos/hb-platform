@@ -232,14 +232,8 @@ namespace BlazorApp.Api.Services.React
                 return null;
             }
 
-            var punches = await _db.Queryable<AttendancePunch>()
-                .Where(item =>
-                    !item.IsDeleted
-                    && item.UserGuid == userGuid
-                    && item.StoreCode == storeCode
-                    && item.WorkDate >= workDate
-                    && item.WorkDate < workDate.AddDays(1))
-                .ToListAsync();
+            var punches = await LoadWorkTimePunchesAsync(
+                _db, new[] { userGuid }, new[] { storeCode }, workDate, workDate.AddDays(1));
             var settings = await GetOrCreateSettingsModelAsync();
             var timingBook = await LoadTimingRuleBookAsync(settings);
             var segmentLimit = await ResolveSegmentLimitAsync(userGuid, storeCode);
@@ -445,10 +439,8 @@ namespace BlazorApp.Api.Services.React
                     && item.Status == "Active"
                     && item.ScheduleGuid == claim!.ScheduleGuid);
                 var clockOutAlive = scheduleAlive
-                    && await _db.Queryable<AttendancePunch>().AnyAsync(item =>
-                        !item.IsDeleted
-                        && item.ScheduleGuid == claim!.ScheduleGuid
-                        && item.PunchType == "ClockOut");
+                    && (await LoadWorkTimePunchesAsync(_db, new[] { claim!.ScheduleGuid }))
+                        .Any(item => item.PunchType == "ClockOut");
                 stale = !clockOutAlive;
             }
 

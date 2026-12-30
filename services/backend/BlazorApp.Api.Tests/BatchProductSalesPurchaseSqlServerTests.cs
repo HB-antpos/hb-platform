@@ -28,7 +28,9 @@ public sealed partial class BatchProductSalesAnalysisSqlServerIntegrationTests
         Assert.Equal(
             [("P1", "S1", 24m, 12m), ("P1", "S2", 6m, 0m), ("P2", "S1", 0m, 5m)],
             rows);
-        Assert.Equal(["S1", "S2"], response.Data.StoreCodes);
+        // 有效分店范围只保证「是哪几家」、不保证先后：Store 的主键是随机 GUID，查询不排序时
+        // SQL Server 按主键顺序返回，S1、S2 谁在前每次都可能不同，所以排好序再比。
+        Assert.Equal(["S1", "S2"], response.Data.StoreCodes!.Order(StringComparer.Ordinal).ToList());
         Assert.Equal(["P1", "P2", "P3"], response.Data.ProductCodes);
     }
 

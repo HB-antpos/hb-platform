@@ -38,6 +38,9 @@ internal static class ExpoPushContent
     /// <summary>敏感类型推送的通用正文。</summary>
     internal const string GenericBody = "You have a new notification. Open the app to view it.";
 
+    /// <summary>名单比对提醒的正文：只说店里有提醒，不提照片、比对、相似度与门店。</summary>
+    internal const string FaceHitBody = "Store alert. Open the app to view it.";
+
     /// <summary><c>data</c> 的 UTF-8 序列化大小上限（Expo 单条消息总上限 4096 字节）。</summary>
     internal const int MaxDataBytes = 4096;
 
@@ -58,6 +61,11 @@ internal static class ExpoPushContent
     {
         var sensitive = options.IsSensitiveType(notification.Type);
         var (title, body) = ResolveText(sensitive, notification.Title, notification.Body);
+        if (sensitive && notification.Type == AppNotificationTypes.FaceUnwelcomeHit)
+        {
+            body = FaceHitBody;
+        }
+
         return new ExpoPushMessage(
             To: token,
             Title: title,

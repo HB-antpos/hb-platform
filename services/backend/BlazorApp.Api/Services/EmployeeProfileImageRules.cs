@@ -1,4 +1,5 @@
 using System.Text.RegularExpressions;
+using BlazorApp.Api.Security;
 using SixLabors.ImageSharp;
 
 namespace BlazorApp.Api.Services
@@ -93,7 +94,8 @@ namespace BlazorApp.Api.Services
             }
             try
             {
-                var info = Image.Identify(bytes, out var identifiedFormat);
+                // 读图一律走 UntrustedImage：只认 JPEG / PNG / WebP，其它格式这里就返回 null（格式也是 null）。
+                var info = UntrustedImage.Identify(bytes, out var identifiedFormat);
                 var maximumEdge = string.Equals(kind, "avatar", StringComparison.OrdinalIgnoreCase)
                     ? 1024
                     : 2048;
@@ -106,7 +108,7 @@ namespace BlazorApp.Api.Services
                     || info.Height > maximumEdge
                     || (long)info.Width * info.Height > maximumPixels
                     || !string.Equals(
-                        identifiedFormat.DefaultMimeType,
+                        identifiedFormat?.DefaultMimeType,
                         contentType,
                         StringComparison.OrdinalIgnoreCase
                     )
@@ -116,7 +118,7 @@ namespace BlazorApp.Api.Services
                 }
 
                 // 关键逻辑：Identify 只看头部，仍需完整解码一次，拒绝伪造 magic 或截断图片。
-                using var image = Image.Load(bytes, out var decodedFormat);
+                using var image = UntrustedImage.Load(bytes, out var decodedFormat);
                 return string.Equals(
                     decodedFormat.DefaultMimeType,
                     contentType,

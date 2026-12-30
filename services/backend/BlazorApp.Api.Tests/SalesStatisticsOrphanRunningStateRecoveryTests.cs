@@ -268,7 +268,10 @@ public sealed class SalesStatisticsOrphanRunningStateRecoverySqlServerTests
                 Assert.Equal(SalesStatisticRefreshStatus.Running, await ReadStatusAsync(db));
             }
 
-            // 持锁连接关闭即释放 session 锁，模拟执行者进程已消失。
+            // 持锁连接关闭后 session 锁随之释放，模拟执行者进程已消失。
+            // 但关连接只是客户端断开，服务器要稍后才清理会话并放锁；紧接着回收偶尔还会探到锁、
+            // 返回 0（CI 2026-12-19 因此失败过一次），所以先等到锁确实放掉再断言。
+            await WaitForDateLockReleasedAsync(databaseConnectionString);
             Assert.Equal(1, await recovery.RecoverAsync(DateTime.UtcNow, CancellationToken.None));
             Assert.Equal(SalesStatisticRefreshStatus.Failed, await ReadStatusAsync(db));
         }
@@ -286,6 +289,27 @@ public sealed class SalesStatisticsOrphanRunningStateRecoverySqlServerTests
             .Where(state => state.StatisticType == SalesStatisticType.SupplierSales)
             .Select(state => state.Status)
             .SingleAsync();
+
+    /// <summary>
+    /// 等日期会话锁真正释放，最多 30 秒。探测方式与回收逻辑相同：APPLOCK_TEST 返回 1 表示现在拿得到锁。
+    /// </summary>
+    private static async Task WaitForDateLockReleasedAsync(string connectionString)
+    {
+        var deadline = DateTime.UtcNow.AddSeconds(30);
+        await using var connection = new SqlConnection(connectionString);
+        await connection.OpenAsync();
+        while (true)
+        {
+            await using var command = connection.CreateCommand();
+            command.CommandText = "SELECT APPLOCK_TEST(N'public', @resource, N'Exclusive', N'Session');";
+            command.Parameters.AddWithValue("@resource", SalesStatisticsDateExecutionGuard.GetLockResource(OrphanDate));
+            if (Convert.ToInt32(await command.ExecuteScalarAsync()) == 1)
+                return;
+
+            Assert.True(DateTime.UtcNow < deadline, "持锁连接关闭 30 秒后，日期会话锁仍未释放。");
+            await Task.Delay(50);
+        }
+    }
 
     private static string BuildConnectionString(string baseConnectionString, string databaseName) =>
         new SqlConnectionStringBuilder(baseConnectionString) { InitialCatalog = databaseName }.ConnectionString;

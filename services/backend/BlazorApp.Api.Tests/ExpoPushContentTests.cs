@@ -52,7 +52,11 @@ public sealed class ExpoPushContentTests
         var message = ExpoPushContent.Build(Notification(type), Token, new ExpoPushOptions(), Now);
 
         Assert.Equal("HB", message.Title);
-        Assert.Equal("You have a new notification. Open the app to view it.", message.Body);
+        Assert.Equal(
+            type == AppNotificationTypes.FaceUnwelcomeHit
+                ? "Store alert. Open the app to view it."
+                : "You have a new notification. Open the app to view it.",
+            message.Body);
         Assert.Equal(2, message.Data.Count);
         Assert.Equal("0123456789abcdef0123456789abcdef", message.Data["notificationId"]);
         Assert.Equal(type, message.Data["type"]);

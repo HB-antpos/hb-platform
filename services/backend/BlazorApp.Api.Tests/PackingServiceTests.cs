@@ -303,6 +303,72 @@ public sealed class PackingServiceTests : IDisposable
         Assert.Equal(404, (await service.SetPalletRemarkAsync(Pete, own.PalletGuid, "第三方店")).StatusCode);
     }
 
+    // ---- 外箱箱码 ----
+
+    [Fact]
+    public async Task 外箱箱码_查得到商品并标明是箱码_直接扫入被拦_输件数后带商品编码能装入()
+    {
+        var service = CreateService();
+        var carton = await CartonWithAsync(service, Lily, ("HB23817", 12));
+
+        var looked = await service.LookupForCartonAsync(Lily, carton.CartonGuid, "19345678123452", null);
+        Assert.True(looked.Success, looked.Message);
+        Assert.Equal("P-MUG", looked.Data!.Product!.ProductCode);
+        Assert.True(looked.Data.IsCaseCode);
+        Assert.Equal(12, looked.Data.QuantityInCarton);
+        Assert.False((await service.LookupForCartonAsync(Lily, carton.CartonGuid, "9345678123455", null)).Data!.IsCaseCode);
+
+        // 旧版 App 扫到就按 1 件提交：拦下来，箱里件数不变。
+        var legacy = await service.ScanIntoCartonAsync(Lily, carton.CartonGuid, Scan("19345678123452"));
+        Assert.Equal(409, legacy.StatusCode);
+        Assert.Equal(PackingErrorCodes.CaseCodeNeedsQuantity, legacy.ErrorCode);
+        Assert.Equal(12, (await service.GetCartonAsync(Lily, carton.CartonGuid)).Data!.PieceCount);
+
+        var packed = await service.ScanIntoCartonAsync(
+            Lily, carton.CartonGuid, new PackingScanRequestDto { ProductCode = "P-MUG", Quantity = 24 });
+        Assert.Equal(36, Assert.Single(packed.Data!.Items).Quantity);
+
+        // 查商品在哪只箱：扫箱码也找得到。
+        var located = await service.LocateProductAsync(Lily, "1013", "19345678123452", false);
+        Assert.Equal("P-MUG", located.Data!.Product!.ProductCode);
+    }
+
+    [Fact]
+    public async Task 外箱箱码_箱码自己登记成商品条码时按普通条码装入_对应多个商品时选定后仍标明是箱码()
+    {
+        var service = CreateService();
+        var carton = (await service.CreateCartonAsync(Lily, new PackingCreateCartonRequestDto())).Data!;
+        await SeedBarcodeAsync("P-OWN-14", "19300000000023");
+        await SeedBarcodeAsync("P-UNIT", "9300000000026");
+
+        var own = await service.ScanIntoCartonAsync(Lily, carton.CartonGuid, Scan("19300000000023"));
+        Assert.True(own.Success, own.Message);
+        Assert.Equal("P-OWN-14", Assert.Single(own.Data!.Items).ProductCode);
+
+        await SeedBarcodeAsync("P-TWIN-A", "9333527854094");
+        await SeedBarcodeAsync("P-TWIN-B", "9333527854094");
+        // 旧版 App 不能靠「选商品」绕过去按 1 件装。
+        Assert.Equal(
+            PackingErrorCodes.CaseCodeNeedsQuantity,
+            (await service.ScanIntoCartonAsync(Lily, carton.CartonGuid, Scan("19333527854091"))).ErrorCode);
+        var twins = await service.LookupForCartonAsync(Lily, carton.CartonGuid, "19333527854091", null);
+        Assert.Equal(PackingErrorCodes.CodeAmbiguous, twins.ErrorCode);
+        Assert.Equal(2, twins.Data!.Candidates!.Count);
+        var picked = await service.LookupForCartonAsync(Lily, carton.CartonGuid, "19333527854091", "P-TWIN-B");
+        Assert.Equal("P-TWIN-B", picked.Data!.Product!.ProductCode);
+        Assert.True(picked.Data.IsCaseCode);
+    }
+
+    private Task<int> SeedBarcodeAsync(string productCode, string barcode) =>
+        _db.Insertable(new Product
+        {
+            UUID = $"uuid-{productCode}",
+            ProductCode = productCode,
+            ProductName = productCode,
+            ItemNumber = $"NO-{productCode}",
+            Barcode = barcode,
+        }).ExecuteCommandAsync();
+
     // ---- 只查不装、清空 ----
 
     [Fact]
@@ -312,7 +378,7 @@ public sealed class PackingServiceTests : IDisposable
         var carton = await CartonWithAsync(service, Lily, ("HB23817", 12));
         _time.Advance(TimeSpan.FromMinutes(1));
 
-        var existing = await service.LookupForCartonAsync(Tom, carton.CartonGuid, "9345678123457", null);
+        var existing = await service.LookupForCartonAsync(Tom, carton.CartonGuid, "9345678123455", null);
         Assert.True(existing.Success, existing.Message);
         Assert.Equal("P-MUG", existing.Data!.Product!.ProductCode);
         Assert.Equal("Ceramic Mug 350ml", existing.Data.Product.ProductName);
@@ -407,7 +473,7 @@ public sealed class PackingServiceTests : IDisposable
         var service = CreateService();
         var carton = (await service.CreateCartonAsync(Lily, new PackingCreateCartonRequestDto())).Data!;
 
-        await service.ScanIntoCartonAsync(Lily, carton.CartonGuid, Scan("9345678123457"));
+        await service.ScanIntoCartonAsync(Lily, carton.CartonGuid, Scan("9345678123455"));
         _time.Advance(TimeSpan.FromSeconds(5));
         await service.ScanIntoCartonAsync(Lily, carton.CartonGuid, Scan("HB24102", 12));
         _time.Advance(TimeSpan.FromSeconds(5));
@@ -574,6 +640,206 @@ public sealed class PackingServiceTests : IDisposable
             events.Data!.Select(item => item.Action)
         );
         Assert.Equal("Morgan", events.Data![0].OperatorName);
+    }
+
+    [Fact]
+    public async Task 重新开箱开托_单独授了权限的店员在自己分店可以开_总仓不行_也不会因此变成主管()
+    {
+        var service = CreateService();
+        // PackingAccessService 给出的样子：分店带 CanReopen，总仓只看主管。
+        var opener = new PackingOperator(
+            "u-order",
+            "Olive",
+            false,
+            false,
+            new[] { Sunnybank with { CanManage = false, CanReopen = true }, Warehouse with { CanManage = false } }
+        );
+        var storeCarton = await SealedCartonAsync(service, Lily, ("HB23817", 2));
+        var warehouseCarton = await SealedCartonAsync(service, Wendy, ("HB24102", 6));
+        var otherStoreCarton = await SealedCartonAsync(service, Ian, ("HB24102", 6));
+        var pallet = (await service.CreatePalletAsync(Lily, new PackingCreatePalletRequestDto())).Data!;
+        var onPallet = await SealedCartonAsync(service, Lily, ("HB23817", 1));
+        await service.AddCartonToPalletAsync(Lily, pallet.PalletGuid, new PackingAddCartonRequestDto { Code = onPallet.CartonNo });
+        await service.SealPalletAsync(Lily, pallet.PalletGuid, new PackingSealRequestDto());
+
+        var onStore = await service.ReopenCartonAsync(opener, storeCarton.CartonGuid);
+        var onWarehouse = await service.ReopenCartonAsync(opener, warehouseCarton.CartonGuid);
+        var onOtherStore = await service.ReopenCartonAsync(opener, otherStoreCarton.CartonGuid);
+        var palletReopened = await service.ReopenPalletAsync(opener, pallet.PalletGuid);
+        var allStores = await service.LocateProductAsync(opener, "1013", "HB23817", true);
+
+        Assert.True(onStore.Success, onStore.Message);
+        Assert.Equal(PackCartonStatuses.Packing, onStore.Data!.Status);
+        Assert.Equal(PackingErrorCodes.NotAllowed, onWarehouse.ErrorCode);
+        // 别的分店的箱连存在都不告诉。
+        Assert.Equal(404, onOtherStore.StatusCode);
+        Assert.True(palletReopened.Success, palletReopened.Message);
+        Assert.Equal(403, allStores.StatusCode);
+    }
+
+    [Fact]
+    public async Task 重新开箱_操作记录写明开箱前的商品数量_件数多的在前()
+    {
+        var service = CreateService();
+        var carton = await SealedCartonAsync(service, Lily, ("HB24102", 6), ("HB23817", 24));
+
+        await service.ReopenCartonAsync(SunnyManager, carton.CartonGuid);
+        await service.SetCartonItemQuantityAsync(Lily, carton.CartonGuid, "P-MUG", 20);
+        var events = (await service.ListEventsAsync(Lily, PackTargetTypes.Carton, carton.CartonGuid)).Data!;
+
+        var reopened = Assert.Single(events, item => item.Action == PackEventActions.Reopened);
+        Assert.Equal("开箱前 2 品 30 件：HB23817 × 24、HB24102 × 6", reopened.Detail);
+        Assert.Equal("Morgan", reopened.OperatorName);
+    }
+
+    // ---- 复制箱 ----
+
+    private static PackingCopyCartonRequestDto Copy(int count, int type = PackDestinationTypes.Local, string? code = null, Guid? requestId = null) => new()
+    {
+        Count = count,
+        DestinationType = type,
+        DestinationCode = code,
+        ClientRequestId = requestId ?? Guid.NewGuid(),
+    };
+
+    [Fact]
+    public async Task 复制箱_商品数量备注重量照抄_直接已封箱_新箱号_不带位置托盘和订货单_去向以请求为准()
+    {
+        var service = CreateService();
+        // 只有总仓的箱能关联订货单，用总仓的箱才验得到「订货单不带过去」。
+        var wes = Staff("u-wes", "Wes", Warehouse);
+        var source = await BuildCartonAsync(
+            service,
+            Wendy,
+            new PackingCreateCartonRequestDto { DestinationType = PackDestinationTypes.Store, DestinationCode = "1013", OrderGuid = "order-1" },
+            new[] { ("HB23817", 24), ("HB24102", 6) }
+        );
+        await service.SealCartonAsync(Wendy, source.CartonGuid, new PackingSealRequestDto { WeightKg = 7.5m });
+        await service.SetCartonRemarkAsync(Wendy, source.CartonGuid, "易碎");
+        await service.SetCartonLocationAsync(Wendy, source.CartonGuid, "2000000000031");
+        _time.Advance(TimeSpan.FromMinutes(5));
+
+        var copied = await service.CopyCartonAsync(wes, source.CartonGuid, Copy(3));
+
+        Assert.True(copied.Success, copied.Message);
+        Assert.False(copied.Data!.Duplicate);
+        Assert.Equal(source.CartonNo, copied.Data.SourceCartonNo);
+        Assert.Equal(new[] { "BX2611130002", "BX2611130003", "BX2611130004" }, copied.Data.Cartons.Select(carton => carton.CartonNo));
+        foreach (var summary in copied.Data.Cartons)
+        {
+            var carton = (await service.GetCartonAsync(Wendy, summary.CartonGuid)).Data!;
+            Assert.Equal(PackCartonStatuses.Sealed, carton.Status);
+            Assert.Equal(new[] { ("P-CANDLE", 6), ("P-MUG", 24) }, carton.Items.Select(item => (item.ProductCode, item.Quantity)).Order());
+            Assert.Equal(PackDestinationTypes.Local, carton.Destination.DestinationType);
+            Assert.Equal("易碎", carton.Remark);
+            Assert.Equal(7.5m, carton.WeightKg);
+            Assert.Equal("Wes", carton.CreatedByName);
+            Assert.Equal("Wes", carton.SealedByName);
+            Assert.Null(carton.LocationCode);
+            Assert.Null(carton.PalletGuid);
+            Assert.Null(carton.OrderGuid);
+            Assert.Equal(0, carton.LabelPrintCount);
+            var created = Assert.Single((await service.ListEventsAsync(Wendy, PackTargetTypes.Carton, summary.CartonGuid)).Data!);
+            Assert.Equal((PackEventActions.Created, $"复制自 {source.CartonNo}，直接封箱"), (created.Action, created.Detail));
+        }
+
+        // 原箱一点没动。
+        var unchanged = (await service.GetCartonAsync(Wendy, source.CartonGuid)).Data!;
+        Assert.Equal((PackDestinationTypes.Store, "A-03", "Wendy"), (unchanged.Destination.DestinationType, unchanged.LocationCode, unchanged.UpdatedByName));
+
+        // 新箱和普通箱没有区别：能再复制、能发出。
+        var again = await service.CopyCartonAsync(Wendy, copied.Data.Cartons[0].CartonGuid, Copy(1, PackDestinationTypes.Store, "1030"));
+        Assert.Equal("Perth", Assert.Single(again.Data!.Cartons).Destination.Name);
+        Assert.True((await service.DispatchCartonAsync(Wendy, again.Data.Cartons[0].CartonGuid)).Success);
+    }
+
+    [Fact]
+    public async Task 复制箱_同一请求编号重放返回同一批_原箱后来开箱或改只数也不多建_换编号才再建()
+    {
+        var service = CreateService();
+        var source = await SealedCartonAsync(service, Lily, ("HB23817", 4));
+        var requestId = Guid.NewGuid();
+
+        var first = await service.CopyCartonAsync(Lily, source.CartonGuid, Copy(2, requestId: requestId));
+        await service.ReopenCartonAsync(SunnyManager, source.CartonGuid);
+        var replay = await service.CopyCartonAsync(Lily, source.CartonGuid, Copy(5, requestId: requestId));
+        var newRequestWhileOpen = await service.CopyCartonAsync(Lily, source.CartonGuid, Copy(1));
+        await service.SealCartonAsync(Lily, source.CartonGuid, new PackingSealRequestDto());
+        var newRequest = await service.CopyCartonAsync(Lily, source.CartonGuid, Copy(1));
+
+        Assert.True(replay.Success, replay.Message);
+        Assert.True(replay.Data!.Duplicate);
+        Assert.Equal(first.Data!.Cartons.Select(carton => carton.CartonNo), replay.Data.Cartons.Select(carton => carton.CartonNo));
+        Assert.Equal(PackingErrorCodes.CartonNotSealed, newRequestWhileOpen.ErrorCode);
+        Assert.Single(newRequest.Data!.Cartons);
+        // 原箱 1 + 第一次 2 + 换编号 1。
+        Assert.Equal(4, await _db.Queryable<PackCarton>().CountAsync());
+    }
+
+    [Fact]
+    public async Task 复制箱_只数超限_缺请求编号_去向不对_别的分店_已发出的箱都不建()
+    {
+        var service = CreateService();
+        var source = await SealedCartonAsync(service, Lily, Dest(PackDestinationTypes.Store, "1020"), ("HB23817", 4));
+
+        var zero = await service.CopyCartonAsync(Lily, source.CartonGuid, Copy(0));
+        var tooMany = await service.CopyCartonAsync(Lily, source.CartonGuid, Copy(PackingService.MaxCopyCartons + 1));
+        var noRequestId = await service.CopyCartonAsync(Lily, source.CartonGuid, Copy(1, requestId: Guid.Empty));
+        var toSelf = await service.CopyCartonAsync(Lily, source.CartonGuid, Copy(1, PackDestinationTypes.Store, "1013"));
+        var otherStore = await service.CopyCartonAsync(Ian, source.CartonGuid, Copy(1));
+        var missing = await service.CopyCartonAsync(Lily, "no-such-carton", Copy(1));
+        await service.DispatchCartonAsync(Lily, source.CartonGuid);
+        var dispatched = await service.CopyCartonAsync(Lily, source.CartonGuid, Copy(1));
+
+        Assert.Equal(PackingErrorCodes.QuantityOutOfRange, zero.ErrorCode);
+        Assert.Equal(PackingErrorCodes.QuantityOutOfRange, tooMany.ErrorCode);
+        Assert.Equal(PackingErrorCodes.InvalidRequest, noRequestId.ErrorCode);
+        Assert.Equal(PackingErrorCodes.DestinationInvalid, toSelf.ErrorCode);
+        Assert.Equal(404, otherStore.StatusCode);
+        Assert.Equal(404, missing.StatusCode);
+        Assert.False(dispatched.Success);
+        Assert.Equal(1, await _db.Queryable<PackCarton>().CountAsync());
+    }
+
+    // ---- 箱列表：代表商品、加载更多 ----
+
+    [Fact]
+    public async Task 箱列表_带件数最多的那款商品_空箱没有_明细接口不带()
+    {
+        var service = CreateService();
+        var mixed = await SealedCartonAsync(service, Lily, ("HB24102", 6), ("HB23817", 24));
+        var empty = (await service.CreateCartonAsync(Lily, new PackingCreateCartonRequestDto())).Data!;
+
+        var list = (await service.ListCartonsAsync(Lily, null, "all", null, false)).Data!;
+
+        var mixedRow = Assert.Single(list.Items, item => item.CartonGuid == mixed.CartonGuid);
+        Assert.Equal(("P-MUG", "HB23817", "Ceramic Mug 350ml", "9345678123455"),
+            (mixedRow.CoverProduct!.ProductCode, mixedRow.CoverProduct.ItemNumber, mixedRow.CoverProduct.ProductName, mixedRow.CoverProduct.Barcode));
+        Assert.Equal((2, 30), (mixedRow.SkuCount, mixedRow.PieceCount));
+        Assert.Null(Assert.Single(list.Items, item => item.CartonGuid == empty.CartonGuid).CoverProduct);
+    }
+
+    [Fact]
+    public async Task 箱列表_take控制取几只_总数按当前筛选算_同一时间建的箱顺序固定()
+    {
+        var service = CreateService();
+        var source = await SealedCartonAsync(service, Lily, ("HB23817", 4));
+        // 一次复制 5 只：更新时间完全相同，靠箱号定顺序。
+        await service.CopyCartonAsync(Lily, source.CartonGuid, Copy(5));
+        await service.CreateCartonAsync(Lily, new PackingCreateCartonRequestDto());
+
+        var firstTwo = (await service.ListCartonsAsync(Lily, null, "stored", null, false, take: 2)).Data!;
+        var firstFour = (await service.ListCartonsAsync(Lily, null, "stored", null, false, take: 4)).Data!;
+        var all = (await service.ListCartonsAsync(Lily, null, "stored", null, false)).Data!;
+        var clamped = (await service.ListCartonsAsync(Lily, null, "stored", null, false, take: 0)).Data!;
+
+        Assert.Equal((2, 6), (firstTwo.Items.Count, firstTwo.TotalCount));
+        Assert.Equal((4, 6), (firstFour.Items.Count, firstFour.TotalCount));
+        // 加大 take 只是往后接，前面的不变。
+        Assert.Equal(firstTwo.Items.Select(item => item.CartonNo), firstFour.Items.Take(2).Select(item => item.CartonNo));
+        Assert.Equal((6, 6), (all.Items.Count, all.TotalCount));
+        Assert.Equal(all.Items.Select(item => item.CartonNo).OrderDescending(), all.Items.Select(item => item.CartonNo));
+        Assert.Single(clamped.Items);
     }
 
     [Fact]
@@ -1089,9 +1355,9 @@ public sealed class PackingServiceTests : IDisposable
         var voided = await CartonWithAsync(service, Lily, ("HB23817", 99));
         await service.VoidCartonAsync(Lily, voided.CartonGuid);
 
-        var staff = await service.LocateProductAsync(Lily, null, "9345678123457", false);
-        var allByStaff = await service.LocateProductAsync(Lily, null, "9345678123457", true);
-        var allByManager = await service.LocateProductAsync(SunnyManager, null, "9345678123457", true);
+        var staff = await service.LocateProductAsync(Lily, null, "9345678123455", false);
+        var allByStaff = await service.LocateProductAsync(Lily, null, "9345678123455", true);
+        var allByManager = await service.LocateProductAsync(SunnyManager, null, "9345678123455", true);
         var receiver = await service.LocateProductAsync(Pete, null, "HB23817", false);
         var missing = await service.LocateProductAsync(Lily, null, "NOPE", false);
 
@@ -1122,13 +1388,55 @@ public sealed class PackingServiceTests : IDisposable
         await service.AddCartonToPalletAsync(Wendy, pallet.PalletGuid, new PackingAddCartonRequestDto { Code = carton.CartonNo });
         await service.SetPalletLocationAsync(Wendy, pallet.PalletGuid, "2000000000031");
 
-        var located = await service.LocateProductAsync(Wendy, null, "9345678123457", false);
+        var located = await service.LocateProductAsync(Wendy, null, "9345678123455", false);
 
         var row = Assert.Single(located.Data!.Rows);
         Assert.Equal("A-03", row.LocationCode);
         Assert.Equal(pallet.PalletNo, row.PalletNo);
         Assert.Equal(340, located.Data.StockQuantity);
         Assert.Equal(48, located.Data.PackingQuantity);
+    }
+
+    [Fact]
+    public async Task 位置查询_一码多品先按第一个查并带回候选_选定商品再查就只认那一个()
+    {
+        var service = CreateService();
+        // 货号重复：两个不同商品共用一个货号，门店按货号查时要能选。
+        await _db.Updateable<Product>().SetColumns(item => item.ItemNumber == "73085")
+            .Where(item => item.ProductCode == "P-MUG" || item.ProductCode == "P-CANDLE").ExecuteCommandAsync();
+        var mugCarton = await SealedCartonAsync(service, Lily, ("9345678123455", 4));
+        var candleCarton = await SealedCartonAsync(service, Lily, ("9345678241023", 9));
+
+        var first = (await service.LocateProductAsync(Lily, null, "73085", false)).Data!;
+        var mug = (await service.LocateProductAsync(Lily, null, "73085", false, "P-MUG")).Data!;
+        var candle = (await service.LocateProductAsync(Lily, null, "73085", false, "P-CANDLE")).Data!;
+        var unknown = await service.LocateProductAsync(Lily, null, "73085", false, "P-NOPE");
+        var single = (await service.LocateProductAsync(Lily, null, "9345678123455", false)).Data!;
+
+        Assert.Equal(new[] { "P-CANDLE", "P-MUG" }, first.Candidates!.Select(item => item.ProductCode).Order());
+        Assert.Contains(first.Candidates!, item => item.ProductCode == first.Product.ProductCode);
+        Assert.Equal((mugCarton.CartonNo, 4), (Assert.Single(mug.Rows).CartonNo, mug.PackedQuantity));
+        Assert.Equal((candleCarton.CartonNo, 9), (Assert.Single(candle.Rows).CartonNo, candle.PackedQuantity));
+        Assert.Null(mug.Candidates);
+        Assert.Equal(404, unknown.StatusCode);
+        Assert.Null(single.Candidates);
+        Assert.False(single.IsCaseCode);
+    }
+
+    [Fact]
+    public async Task 位置查询_扫外箱箱码换算成单件商品_并标明是箱码()
+    {
+        var service = CreateService();
+        await SeedBarcodeAsync("P-UNIT", "9333527854094");
+        var carton = await SealedCartonAsync(service, Lily, ("9333527854094", 12));
+
+        var located = (await service.LocateProductAsync(Lily, null, "19333527854091", false)).Data!;
+        var picked = (await service.LocateProductAsync(Lily, null, "19333527854091", false, "P-UNIT")).Data!;
+
+        Assert.Equal("P-UNIT", located.Product.ProductCode);
+        Assert.True(located.IsCaseCode);
+        Assert.Equal(carton.CartonNo, Assert.Single(located.Rows).CartonNo);
+        Assert.True(picked.IsCaseCode);
     }
 
     // ---- 存放位置、运输公司、识别 ----
@@ -1236,7 +1544,7 @@ public sealed class PackingServiceTests : IDisposable
 
         var cartonResolved = await service.ResolveCodeAsync(Lily, $" {carton.CartonNo.ToLowerInvariant()} ");
         var palletResolved = await service.ResolveCodeAsync(Lily, pallet.PalletNo);
-        var product = await service.ResolveCodeAsync(Lily, "9345678123457");
+        var product = await service.ResolveCodeAsync(Lily, "9345678123455");
         var unknownCarton = await service.ResolveCodeAsync(Lily, "BX0000000000");
 
         Assert.Equal("carton", cartonResolved.Data!.Kind);
@@ -1803,7 +2111,7 @@ public sealed class PackingServiceTests : IDisposable
         }).ExecuteCommand();
         _db.Insertable(new List<Product>
         {
-            ProductRow("P-MUG", "HB23817", "9345678123457", "Ceramic Mug 350ml", middlePack: 12),
+            ProductRow("P-MUG", "HB23817", "9345678123455", "Ceramic Mug 350ml", middlePack: 12),
             ProductRow("P-CANDLE", "HB24102", "9345678241023", "Scented Candle 200g", middlePack: 6),
             ProductRow("P-PLANT", "HB21960", "0936012345678", "Artificial Plant", middlePack: null),
             ProductRow("P-DUP-A", "HB30001", "DUP-CODE", "Duplicate A", middlePack: null),

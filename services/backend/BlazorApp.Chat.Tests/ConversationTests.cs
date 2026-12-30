@@ -72,6 +72,22 @@ public sealed class ConversationTests
     }
 
     [Fact]
+    public async Task 店长拉人_管理的几家店都能拉_混进一个别店的就整批不拉()
+    {
+        await using var scenario = await ChatScenario.StartAsync();
+        await scenario.SyncAsync(ChatScenario.MultiStoreDirectory);
+        var group = await scenario.CreateGroupAsync("max", "hq");
+        var path = $"conversations/{group}/members";
+
+        // uma 在 1003，max 对那家店只能查看。
+        await scenario.As("max").FailAsync(
+            HttpMethod.Post, path, new { userGuids = new[] { "liam", "uma" } }, HttpStatusCode.Forbidden, ChatErrorCodes.Forbidden);
+        var detail = await scenario.As("max").PostAsync(path, new { userGuids = new[] { "liam", "zoe" } });
+        Assert.Equal(["HQ", "Liam", "Max", "Zoe"], detail.GetProperty("members").EnumerateArray()
+            .Select(member => member.GetProperty("displayName").GetString()!).Order(StringComparer.Ordinal));
+    }
+
+    [Fact]
     public async Task 店长拉人_只能拉自己分店的_而且自己要在群里()
     {
         await using var scenario = await ChatScenario.StartAsync();

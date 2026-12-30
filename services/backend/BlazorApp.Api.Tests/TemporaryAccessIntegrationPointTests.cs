@@ -4,6 +4,8 @@ using AutoMapper;
 using BlazorApp.Api.Authorization;
 using BlazorApp.Api.Controllers;
 using BlazorApp.Api.Controllers.React;
+using BlazorApp.Api.Features.ProductInsights;
+using BlazorApp.Api.Features.StoreOrders.ProductHistory.Infrastructure;
 using BlazorApp.Api.Features.TemporaryAccess;
 using BlazorApp.Api.Interfaces;
 using BlazorApp.Api.Interfaces.React;
@@ -129,6 +131,98 @@ public sealed class TemporaryAccessIntegrationPointTests : IDisposable
         await permanent.GetPriceUpdateTaskStoreSummaries();
         Assert.Equal(["1002", "1003"], summaryScope!.Order());
         Assert.IsType<OkObjectResult>(await permanent.GetPriceUpdateTaskCount("1003"));
+    }
+
+    [Fact]
+    public async Task 自动价更新_靠临时权限放行时只能改授权的那家店_返回里没有进货价()
+    {
+        // 接口在「价格更新」的临时放行前缀下，不用另外授权。
+        Assert.Equal(
+            "price-updates",
+            TemporaryAccessFeatures.FindForRequest(
+                Permissions.StoreProducts.PriceUpdates,
+                "/api/react/v1/store-product-maintenance/price-update-tasks/apply-auto-price")?.Key);
+
+        var service = new Mock<IStoreProductMaintenanceReactService>();
+        List<string>? scope = null;
+        service
+            .Setup(item => item.ApplyAutoPriceAsync(It.IsAny<ApplyStoreProductAutoPriceDto>(), It.IsAny<string>(), It.IsAny<List<string>?>()))
+            .Callback<ApplyStoreProductAutoPriceDto, string, List<string>?>((_, _, stores) => scope = stores)
+            .ReturnsAsync(() => ApiResponse<StoreProductStorePriceDto>.OK(Detail().StorePrice!));
+        // 只有「价格更新」放行，正式的 StoreProducts.View 没有：这就是临时授权的店员。
+        var authorization = new Mock<IAuthorizationService>();
+        authorization
+            .Setup(item => item.AuthorizeAsync(It.IsAny<ClaimsPrincipal>(), It.IsAny<object?>(), It.IsAny<string>()))
+            .ReturnsAsync((ClaimsPrincipal _, object? _, string permission) =>
+                permission == Permissions.StoreProducts.PriceUpdates ? AuthorizationResult.Success() : AuthorizationResult.Failed());
+        var controller = ProductController(
+            priceTasks: Mock.Of<IStorePriceUpdateTaskService>(),
+            temporaryStores: ["1002"],
+            service: service,
+            authorization: authorization.Object);
+
+        var saved = Data<StoreProductStorePriceDto>(await controller.ApplyAutoPrice(new() { ProductCode = "P1", StoreCode = "1002" }));
+        Assert.Equal(["1002"], scope!);
+        Assert.Equal(9.9m, saved.RetailPrice);
+        Assert.Null(saved.PurchasePrice);
+        Assert.Null(saved.Rate);
+        Assert.Null(saved.StrategyRuleLabel);
+
+        // 账号也关联 1003，但没在那里授权。
+        Assert.IsType<ForbidResult>(await controller.ApplyAutoPrice(new() { ProductCode = "P1", StoreCode = "1003" }));
+        service.Verify(
+            item => item.ApplyAutoPriceAsync(It.IsAny<ApplyStoreProductAutoPriceDto>(), It.IsAny<string>(), It.IsAny<List<string>?>()),
+            Times.Once);
+    }
+
+    [Theory]
+    // 靠临时权限进来：只能查授权的 1002；全店角色也一样收窄。
+    [InlineData("StoreStaff", true, false)]
+    [InlineData("WarehouseStaff", true, false)]
+    // 正式权限的范围不变：店员关联 1002 和 1003。
+    [InlineData("StoreStaff", false, true)]
+    public async Task 季节商品_靠临时权限放行时只能查授权的那家店(string role, bool temporary, bool canQueryOtherStore)
+    {
+        var roleService = new Mock<IRoleService>();
+        roleService
+            .Setup(service => service.GetUserPermissionSnapshotAsync("staff"))
+            .ReturnsAsync(ApiResponse<UserPermissionSnapshotDto>.OK(new UserPermissionSnapshotDto { RoleNames = [role] }));
+        using var provider = new ServiceCollection()
+            .AddSingleton(new ProductSalesHistoryQueryStore(
+                _host.MainContext,
+                NullLogger<ProductSalesHistoryQueryStore>.Instance,
+                _host.TimeProvider))
+            .BuildServiceProvider();
+        var controllerContext = ControllerContext(Principal());
+        if (temporary)
+        {
+            TemporaryAccessRequest.Record(
+                controllerContext.HttpContext,
+                Permissions.SeasonalProductInsights.View,
+                ["1002"]);
+        }
+        var controller = new SeasonalProductInsightsController(
+            new SeasonalProductInsightQueryService(_host.MainContext, provider),
+            roleService.Object,
+            _host.MainContext,
+            NullLogger<SeasonalProductInsightsController>.Instance)
+        {
+            ControllerContext = controllerContext,
+        };
+
+        // 分店校验在日期校验之前：故意给错的日期，返回 400 就说明这家店通过了分店校验。
+        Task<IActionResult> Query(string storeCode) =>
+            controller.GetStoreInsight(storeCode, "P1", "bad", "bad", null, null, default);
+        Assert.IsType<BadRequestObjectResult>(await Query("1002"));
+        var other = await Query("1003");
+        if (canQueryOtherStore)
+        {
+            Assert.IsType<BadRequestObjectResult>(other);
+        }
+        else
+        {
+            Assert.IsType<ForbidResult>(other);
+        }
     }
 
     [Theory]
@@ -269,10 +363,12 @@ public sealed class TemporaryAccessIntegrationPointTests : IDisposable
         bool authorized = true,
         string role = "StoreStaff",
         IStorePriceUpdateTaskService? priceTasks = null,
-        string[]? temporaryStores = null
+        string[]? temporaryStores = null,
+        Mock<IStoreProductMaintenanceReactService>? service = null,
+        IAuthorizationService? authorization = null
     )
     {
-        var service = new Mock<IStoreProductMaintenanceReactService>();
+        service ??= new Mock<IStoreProductMaintenanceReactService>();
         service
             .Setup(item => item.ScanLabelAsync(It.IsAny<StoreProductLookupRequestDto>(), It.IsAny<List<string>?>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(() => ApiResponse<StoreProductScanLabelResultDto>.OK(new() { Detail = Detail() }));
@@ -305,7 +401,7 @@ public sealed class TemporaryAccessIntegrationPointTests : IDisposable
             Mock.Of<IMapper>(),
             _host.MainContext,
             NullLogger<ReactStoreProductMaintenanceController>.Instance,
-            Authorization(authorized),
+            authorization ?? Authorization(authorized),
             priceTasks)
         {
             ControllerContext = controllerContext,

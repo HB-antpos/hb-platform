@@ -1,6 +1,9 @@
 using System.Net;
 using System.Text.Json;
 using BlazorApp.Api.Features.Chat;
+using BlazorApp.Api.Interfaces.React;
+using BlazorApp.Api.Services.Background;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Moq;
@@ -77,14 +80,116 @@ public sealed class ChatPunchCardSenderTests
         Assert.Equal(2, handler.Requests.Count);
     }
 
-    private static ChatPunchCardSender Create(
-        HttpMessageHandler handler, string? baseUrl = "http://10.0.0.5:5005/", string? key = "secret", bool switchedOn = true)
+    [Fact]
+    public async Task 发之前才填当天的打卡_重试时重新读一遍()
     {
+        var reads = 0;
+        var handler = new Handler(2, attempt => attempt == 1 ? HttpStatusCode.ServiceUnavailable : HttpStatusCode.OK);
+        using var sender = Create(handler, attach: card => card with { Day = DayOf(++reads) });
+
+        await sender.DeliverAsync(Card with { WorkDate = new DateTime(2026, 12, 26) }, default);
+
+        Assert.Equal(["09:01", "09:02"], handler.Requests.Select(item =>
+            item.Body.GetProperty("day").GetProperty("shifts")[0].GetProperty("segments")[0].GetProperty("in").GetString()));
+        Assert.Equal(
+            """{"key":"1013|staff|2026-12-26","workDate":"2026-12-26","utcOffsetMinutes":600,"shifts":[{"rosterStart":"09:00","rosterEnd":"17:30","segments":[{"in":"09:02","inTone":"on_time","out":null,"outTone":null}]}],"meals":[{"start":"12:31","end":null}]}""",
+            handler.Requests[1].Body.GetProperty("day").GetRawText());
+        Assert.False(handler.Requests[1].Body.TryGetProperty("workDate", out _));
+
+        static ChatPunchDay DayOf(int minute) => new(
+            "1013|staff|2026-12-26", "2026-12-26", 600,
+            [new ChatPunchShift("09:00", "17:30", [new ChatPunchSegment($"09:0{minute}", "on_time", null, null)])],
+            [new ChatPunchMeal("12:31", null)]);
+    }
+
+    [Fact]
+    public async Task 排队时已经打了卡_未打卡就不发了()
+    {
+        var handler = new Handler(1, _ => HttpStatusCode.OK);
+        using var sender = Create(handler, attach: _ => null);
+
+        await sender.DeliverAsync(Card, default);
+
+        Assert.Empty(handler.Requests);
+    }
+
+    [Fact]
+    public async Task 当天的打卡读不出来_再试两次_最后照旧发单独一张()
+    {
+        var reads = 0;
+        var handler = new Handler(1, _ => HttpStatusCode.OK);
+        using var sender = Create(handler, attach: _ => throw new InvalidOperationException($"第 {++reads} 次"));
+
+        await sender.DeliverAsync(Card, default);
+
+        Assert.Equal(3, reads);
+        Assert.False(Assert.Single(handler.Requests).Body.TryGetProperty("day", out _));
+    }
+
+    [Fact]
+    public async Task 刚启动_或者有卡片没发出去_要补报一次_内容不对的不用()
+    {
+        var status = HttpStatusCode.OK;
+        using var sender = Create(new Handler(100, _ => status));
+        Assert.True(sender.TakeResendRequest());
+        Assert.False(sender.TakeResendRequest());
+
+        await sender.DeliverAsync(Card, default);
+        status = HttpStatusCode.BadRequest;
+        await sender.DeliverAsync(Card, default);
+        Assert.False(sender.TakeResendRequest());
+
+        status = HttpStatusCode.ServiceUnavailable;
+        await sender.DeliverAsync(Card, default);
+        // 前面的还排着队：先不补报，标记留着。
+        sender.Send(Card);
+        Assert.False(sender.TakeResendRequest());
+        await sender.StartAsync(default);
+        await sender.StopAsync(default);
+        Assert.True(sender.TakeResendRequest());
+    }
+
+    [Fact]
+    public async Task 每分钟的检查_要补报时才补报_没做成下一分钟再来()
+    {
+        var sender = new Mock<IChatPunchCardSender>();
+        sender.SetupGet(item => item.IsEnabled).Returns(true);
+        sender.SetupSequence(item => item.TakeResendRequest()).Returns(true).Returns(true).Returns(false);
+        var attendance = new Mock<IAttendanceReactService>();
+        attendance.SetupSequence(item => item.ResendRecentPunchCardsAsync(It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new InvalidOperationException("库连不上"))
+            .ReturnsAsync(2);
+        using var services = new ServiceCollection().AddSingleton(attendance.Object).BuildServiceProvider();
+        using var worker = new AttendanceNotClockedInWorker(
+            services.GetRequiredService<IServiceScopeFactory>(), sender.Object, NullLogger<AttendanceNotClockedInWorker>.Instance);
+
+        for (var minute = 0; minute < 3; minute++)
+        {
+            await worker.RunOnceAsync(default);
+        }
+
+        sender.Verify(item => item.RequestResend(), Times.Once);
+        attendance.Verify(item => item.ResendRecentPunchCardsAsync(It.IsAny<CancellationToken>()), Times.Exactly(2));
+        attendance.Verify(item => item.SendNotClockedInCardsAsync(It.IsAny<CancellationToken>()), Times.Exactly(3));
+    }
+
+    private static ChatPunchCardSender Create(
+        HttpMessageHandler handler,
+        string? baseUrl = "http://10.0.0.5:5005/",
+        string? key = "secret",
+        bool switchedOn = true,
+        Func<ChatPunchCard, ChatPunchCard?>? attach = null)
+    {
+        // 默认照原样返回：没有当天内容，发出去的和以前一样。
+        var attendance = new Mock<IAttendanceReactService>();
+        attendance.Setup(item => item.AttachPunchDayAsync(It.IsAny<ChatPunchCard>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((ChatPunchCard card, CancellationToken _) => attach == null ? card : attach(card));
+        var services = new ServiceCollection().AddSingleton(attendance.Object).BuildServiceProvider();
         var options = new Mock<IOptionsMonitor<ChatServiceOptions>>();
         options.SetupGet(item => item.CurrentValue)
             .Returns(new ChatServiceOptions { BaseUrl = baseUrl, InternalKey = key, PunchCardsEnabled = switchedOn });
         return new ChatPunchCardSender(
-            new PushStubHttpClientFactory(handler), options.Object, NullLogger<ChatPunchCardSender>.Instance)
+            services.GetRequiredService<IServiceScopeFactory>(), new PushStubHttpClientFactory(handler), options.Object, NullLogger<ChatPunchCardSender>.Instance)
         {
             RetryDelays = [TimeSpan.Zero, TimeSpan.Zero],
         };
