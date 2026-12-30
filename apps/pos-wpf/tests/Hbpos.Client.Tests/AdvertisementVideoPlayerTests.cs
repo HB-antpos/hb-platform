@@ -1,4 +1,5 @@
 using System.Windows;
+using System.Windows.Threading;
 using System.Xml.Linq;
 using Hbpos.Client.Wpf.Views.Screens;
 
@@ -116,6 +117,63 @@ public sealed class AdvertisementVideoPlayerTests
         // 全屏右上角的互换按钮压在广告区上；视频由原生子窗口播放时必须挖洞，否则按钮被盖住、店员无法互换屏幕。
         Assert.Equal("True", button.Attribute(views + "AdvertisementVideoAirspace.KeepAboveVideo")?.Value);
         Assert.NotNull(button.Attribute(views + "AdvertisementVideoAirspace.CornerRadius"));
+    }
+
+    [Fact]
+    public async Task Video_thread_runs_actions_in_order_without_blocking_the_caller()
+    {
+        var thread = new AdvertisementVideoThread();
+        using var release = new ManualResetEventSlim();
+        var order = new List<string>();
+        var threadIds = new HashSet<int>();
+        var done = new TaskCompletionSource<ApartmentState>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        thread.Post(() =>
+        {
+            release.Wait(AsyncTestWaitSupport.DefaultTimeout);
+            threadIds.Add(Environment.CurrentManagedThreadId);
+            order.Add("close-previous");
+        });
+        // 前一个动作还卡着时 Post 也必须立刻返回；若会等待，这里走不到 release.Set()。
+        thread.Post(() => throw new InvalidOperationException("one failing advertisement must not stop the thread"));
+        thread.Post(() =>
+        {
+            threadIds.Add(Environment.CurrentManagedThreadId);
+            order.Add("open-next");
+            done.SetResult(Thread.CurrentThread.GetApartmentState());
+        });
+        Assert.False(done.Task.IsCompleted);
+        release.Set();
+
+        Assert.Equal(ApartmentState.STA, await done.Task.WaitAsync(AsyncTestWaitSupport.DefaultTimeout));
+        Assert.Equal(["close-previous", "open-next"], order);
+        Assert.Single(threadIds);
+    }
+
+    [Fact]
+    public async Task Video_thread_does_not_start_the_next_action_while_the_current_one_pumps_messages()
+    {
+        var thread = new AdvertisementVideoThread();
+        var order = new List<string>();
+        var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        thread.Post(() =>
+        {
+            order.Add("close-begin");
+            thread.Post(() =>
+            {
+                order.Add("open-next");
+                done.SetResult();
+            });
+            // 模拟播放器关闭时在内部继续处理消息：优先级更低的退出请求执行到时，上面排队的动作一定已经被分发过。
+            var frame = new DispatcherFrame();
+            Dispatcher.CurrentDispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() => frame.Continue = false));
+            Dispatcher.PushFrame(frame);
+            order.Add("close-end");
+        });
+
+        await done.Task.WaitAsync(AsyncTestWaitSupport.DefaultTimeout);
+        Assert.Equal(["close-begin", "close-end", "open-next"], order);
     }
 
     private static string FindRepoRoot()
