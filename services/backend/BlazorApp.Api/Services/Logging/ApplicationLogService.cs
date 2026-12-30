@@ -404,17 +404,42 @@ namespace BlazorApp.Api.Services.Logging
         public async Task<int> CleanupExpiredLogsAsync(DateTime nowUtc)
         {
             var result = await CleanupExpiredLogsAsync(nowUtc, new ApplicationLogCleanupSettings());
+            // 这个简化重载只返回删除行数、带不出失败明细：有条目失败时照旧抛异常，
+            // 调用方不会把「有一部分没清掉」误当成全部成功。
+            if (result.Failures.Count > 0)
+                throw new AggregateException(
+                    "中心日志过期清理有条目失败",
+                    result.Failures.Select(failure => failure.Exception)
+                );
+
             return result.Deleted;
         }
 
         /// <summary>
+        /// 每个项目一次运行里最多处理的日志级别种数。正常只有几种（Information / Warning / Error…）；
+        /// 超过说明有客户端在乱传级别，记一条警告后只处理排在前面的这些，避免清理任务被无限多的级别拖住。
+        /// </summary>
+        internal const int MaxLevelsPerProject = 64;
+
+        /// <summary>
         /// 分批清理各项目已过保留期的中心日志。
-        /// 设计要点（生产 ApplicationLog 表约 70GB，曾因清理不生效写满磁盘）：
+        /// 设计要点（生产 ApplicationLog 表两次因清理不生效而膨胀：2026-12-02 约 70GB 写满磁盘；
+        /// 2026-12-27 起清理每小时都超时，三天多积压 800 多万行）：
         /// 1) 截止时间在运行开始时按项目只算一次，运行期间不再漂移；
-        /// 2) 走带索引的 TimestampUtc 范围条件，不再对无索引的 CreatedAt 做 44GB 聚集索引全表扫描；
-        /// 3) 每批 ≤4000 行 + ROWLOCK，避免 9 个索引触发锁升级后阻塞日志写入；
-        /// 4) 多项目轮流各删一批，防止体量最大的项目耗尽时长上限、饿死其他项目；
-        /// 5) 有总时长上限，超时即停，剩余过期日志留给下一次运行继续。
+        /// 2) 按「项目 + 级别」逐段清理，每段从最老的开始删：删除条件和顺序与索引
+        ///    IX_ApplicationLog_Project_Level_Time (ProjectCode, Level, TimestampUtc) 完全对齐，
+        ///    每条语句都是一次范围定位，读多少行只取决于要删多少行，和别的项目积压多少无关。
+        ///    旧写法只给项目和时间：SQL Server 按最大项目的参数编出「顺着时间索引从最老的往后走、逐行回表看是不是本项目」
+        ///    的执行计划并一直复用；小项目用它时要把其他项目的过期行全翻一遍，积压一多就超过 60 秒超时，
+        ///    超时又让积压更多，自己恢复不了；
+        /// 3) 每批 ≤4000 行 + ROWLOCK，一批删完就放锁，不长时间挡住日志写入
+        ///    （2026-12-31 在本机 SQL Server 2022 上按生产的 9 个索引实测：表上没有别的会话时，一批 2000 行只拿行锁，
+        ///    一批 3000 行以上仍会升级成整表锁、持续到这一批结束，新旧写法都一样；这是原有行为，本次没有改批量大小）；
+        /// 4) 各条目轮流各删一批，防止体量最大的条目耗尽时长上限、饿死其他条目；
+        /// 5) 一个条目失败只跳过它自己（本次不再重试），其他条目照常清理，每个条目每次运行至少被尝试一次
+        ///    （旧写法任何一批失败整轮就结束，排在第一的小项目一超时，所有项目都不再清理）。
+        ///    这里故意不设「失败几次就整轮收手」：那样排在前面的几个条目一失败，后面的大项目又轮不到了；
+        /// 6) 有总时长上限，超时即停，剩余过期日志留给下一次运行继续。
         /// </summary>
         public async Task<ApplicationLogCleanupResult> CleanupExpiredLogsAsync(
             DateTime nowUtc,
@@ -436,9 +461,11 @@ namespace BlazorApp.Api.Services.Logging
                     },
                 };
 
-            // 每个项目一个「待清理」条目：截止时间运行开始时固定。
+            var failures = new List<ApplicationLogCleanupFailure>();
+
+            // 每个「项目 + 级别」一个「待清理」条目：截止时间运行开始时固定。
             // 注意：Enabled=false 的项目也要清理（停用后历史日志同样占磁盘），与旧行为一致。
-            var pending = new List<(string ProjectCode, DateTime Cutoff)>();
+            var pending = new List<(string ProjectCode, string Level, DateTime Cutoff)>();
             foreach (var project in projects)
             {
                 var projectCode = NormalizeProjectCode(project.ProjectCode);
@@ -446,8 +473,24 @@ namespace BlazorApp.Api.Services.Logging
                     // 空白项目码不能形成有效清理条件，必须安全跳过。
                     continue;
 
+                cancellationToken.ThrowIfCancellationRequested();
                 var retentionDays = project.RetentionDays ?? _options.DefaultRetentionDays;
-                pending.Add((projectCode, nowUtc.AddDays(-retentionDays)));
+                var cutoff = nowUtc.AddDays(-retentionDays);
+
+                IReadOnlyList<string> levels;
+                try
+                {
+                    levels = await ListProjectLevelsAsync(projectCode);
+                }
+                catch (Exception ex) when (!IsCancellation(ex, cancellationToken))
+                {
+                    // 连有哪些级别都列不出来：这个项目本次整个跳过，其他项目继续。
+                    failures.Add(new ApplicationLogCleanupFailure(projectCode, null, ex));
+                    continue;
+                }
+
+                foreach (var level in levels)
+                    pending.Add((projectCode, level, cutoff));
             }
 
             var deleted = 0;
@@ -456,12 +499,25 @@ namespace BlazorApp.Api.Services.Logging
 
             while (pending.Count > 0 && !hitTimeLimit)
             {
-                // 一轮：每个未清完的项目各删一批；删不满一批说明该项目已清完，移出待清理列表。
+                // 一轮：每个未清完的条目各删一批；删不满一批说明该条目已清完，移出待清理列表。
                 for (var i = 0; i < pending.Count;)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
-                    var (projectCode, cutoff) = pending[i];
-                    var affected = await DeleteExpiredBatchAsync(projectCode, cutoff, batchSize);
+                    var (projectCode, level, cutoff) = pending[i];
+
+                    int affected;
+                    try
+                    {
+                        affected = await DeleteExpiredBatchAsync(projectCode, level, cutoff, batchSize);
+                    }
+                    catch (Exception ex) when (!IsCancellation(ex, cancellationToken))
+                    {
+                        // 这个条目本次不再重试（下一小时再来），其他条目照常清理。
+                        failures.Add(new ApplicationLogCleanupFailure(projectCode, level, ex));
+                        pending.RemoveAt(i);
+                        continue;
+                    }
+
                     batchCount++;
                     deleted += affected;
 
@@ -477,47 +533,136 @@ namespace BlazorApp.Api.Services.Logging
                         await Task.Delay(settings.BatchPause, cancellationToken);
                 }
 
-                // 时长上限只在轮次边界检查：保证每次运行里每个项目至少推进一批，
-                // 体量最大的项目不会因为先处理而把时长用光、让后面的项目一直轮不到。
+                // 时长上限只在轮次边界检查：保证每次运行里每个条目至少被尝试一批，
+                // 体量最大的条目不会因为先处理而把时长用光、让后面的条目一直轮不到；
+                // 前面的条目失败（比如各等了一次超时）也不会让后面的条目这一次轮空。
                 if (pending.Count > 0 && stopwatch.Elapsed >= settings.MaxDuration)
                     hitTimeLimit = true;
             }
 
             stopwatch.Stop();
-            return new ApplicationLogCleanupResult(deleted, batchCount, hitTimeLimit, stopwatch.Elapsed);
+            return new ApplicationLogCleanupResult(deleted, batchCount, hitTimeLimit, stopwatch.Elapsed)
+            {
+                Failures = failures,
+            };
+        }
+
+        /// <summary>停机（令牌已取消）引发的取消不算清理失败，必须原样抛出去让后台任务退出。</summary>
+        private static bool IsCancellation(Exception exception, CancellationToken cancellationToken) =>
+            exception is OperationCanceledException && cancellationToken.IsCancellationRequested;
+
+        /// <summary>
+        /// 列出某项目在表里实际存在的日志级别（按数据库的排序规则去重、升序）。
+        /// 每次只取「比上一个更大的第一个级别」：在 (ProjectCode, Level, TimestampUtc) 索引上是一次定位。
+        /// 不用 DISTINCT / GROUP BY —— 那会把该项目的整段索引扫一遍（生产上 hbpos_win 这一段约 2GB）。
+        /// 级别也不能写死成固定清单：客户端上报的级别只做了格式校验，写死会让清单之外的级别永远清不掉。
+        /// </summary>
+        private async Task<IReadOnlyList<string>> ListProjectLevelsAsync(string projectCode)
+        {
+            var isSqlServer = _db.CurrentConnectionConfig.DbType == DbType.SqlServer;
+            var levels = new List<string>();
+            string? afterLevel = null;
+
+            while (true)
+            {
+                var parameters = afterLevel == null
+                    ? new[] { new SugarParameter("@projectCode", projectCode) }
+                    : new[]
+                    {
+                        new SugarParameter("@projectCode", projectCode),
+                        new SugarParameter("@afterLevel", afterLevel),
+                    };
+                var rows = await _db.Ado.SqlQueryAsync<string>(
+                    BuildNextLevelSql(isSqlServer, hasLowerBound: afterLevel != null),
+                    parameters
+                );
+                // Level 列不允许为空；没有结果行 = 这个项目没有更多级别了。
+                var next = rows.FirstOrDefault();
+                if (next == null)
+                    break;
+
+                if (levels.Count >= MaxLevelsPerProject)
+                {
+                    _logger.LogWarning(
+                        "中心日志项目 {ProjectCode} 的日志级别超过 {MaxLevels} 种，本次只清理排在前面的 {MaxLevels} 种；请检查是否有客户端在上报异常的级别值",
+                        projectCode,
+                        MaxLevelsPerProject,
+                        MaxLevelsPerProject
+                    );
+                    break;
+                }
+
+                levels.Add(next);
+                afterLevel = next;
+            }
+
+            return levels;
         }
 
         /// <summary>
-        /// 删除一个项目的一批过期日志，返回实际删除行数。
+        /// 删除一个项目某个级别里最老的一批过期日志，返回实际删除行数。
         /// 同时要求 TimestampUtc 与服务端接收时间 CreatedAt 都早于截止时间：
-        /// TimestampUtc 有索引负责定位范围；CreatedAt 条件保留旧语义——
+        /// 项目、级别、TimestampUtc 三个条件由索引定位范围；CreatedAt 条件保留旧语义——
         /// 离线后补传的老日志（客户端时间很旧、服务端刚收到）不会一入库就被清掉。
         /// </summary>
         private async Task<int> DeleteExpiredBatchAsync(
             string projectCode,
+            string level,
             DateTime cutoff,
             int batchSize
         )
         {
             // 显式指定 DateTime，避免被推断成 datetime2 后让列侧发生隐式转换、索引无法 seek。
+            // 项目码和级别按字符串传（nvarchar），与列类型一致，同样不会让列侧发生转换。
             var parameters = new[]
             {
                 new SugarParameter("@projectCode", projectCode),
+                new SugarParameter("@level", level),
                 new SugarParameter("@cutoff", cutoff, System.Data.DbType.DateTime),
                 new SugarParameter("@batchSize", batchSize),
             };
 
-            // SQL Server：DELETE TOP (n) + ROWLOCK。其他库（测试用 SQLite）不支持 TOP / 表提示，改用子查询 LIMIT。
-            var sql = _db.CurrentConnectionConfig.DbType == DbType.SqlServer
-                ? "DELETE TOP (@batchSize) FROM [dbo].[ApplicationLog] WITH (ROWLOCK) "
-                    + "WHERE [ProjectCode] = @projectCode AND [TimestampUtc] < @cutoff AND [CreatedAt] < @cutoff"
-                : "DELETE FROM ApplicationLog WHERE Id IN ("
-                    + "SELECT Id FROM ApplicationLog "
-                    + "WHERE ProjectCode = @projectCode AND TimestampUtc < @cutoff AND CreatedAt < @cutoff "
-                    + "LIMIT @batchSize)";
-
+            var sql = BuildDeleteExpiredBatchSql(_db.CurrentConnectionConfig.DbType == DbType.SqlServer);
             return await _db.Ado.ExecuteCommandAsync(sql, parameters);
         }
+
+        /// <summary>
+        /// 取某项目「下一个」日志级别的语句。SQL Server 用 TOP (1)，其他库（测试用 SQLite）用 LIMIT 1。
+        /// </summary>
+        internal static string BuildNextLevelSql(bool isSqlServer, bool hasLowerBound) =>
+            isSqlServer
+                ? "SELECT TOP (1) [Level] FROM [dbo].[ApplicationLog] WHERE [ProjectCode] = @projectCode"
+                    + (hasLowerBound ? " AND [Level] > @afterLevel" : string.Empty)
+                    + " ORDER BY [Level]"
+                : "SELECT Level FROM ApplicationLog WHERE ProjectCode = @projectCode"
+                    + (hasLowerBound ? " AND Level > @afterLevel" : string.Empty)
+                    + " ORDER BY Level LIMIT 1";
+
+        /// <summary>
+        /// 分批删除语句：每次删掉这个项目、这个级别里最老的一批过期行。
+        /// SQL Server：先在公共表表达式里按时间取前 n 行（带 ROWLOCK），再删掉取到的这些行；
+        /// 其他库（测试用 SQLite）不支持 TOP / 表提示，改用子查询 LIMIT。
+        /// 两点缺一不可：
+        /// 1) 条件同时带 ProjectCode、Level 的等值和 TimestampUtc 的范围，才能在
+        ///    IX_ApplicationLog_Project_Level_Time 上直接定位；少了 Level 就退回按时间索引逐行回表的老问题；
+        /// 2) 按 TimestampUtc 排序。项目和级别固定时这个顺序正好就是索引顺序，不需要额外排序；
+        ///    而不带排序的 DELETE TOP 允许数据库「随便找够 n 行就行」，积压大的时候它会改成从头扫整张表
+        ///    （2026-12-31 按生产规模的统计信息实测如此），这个执行计划一旦留在缓存里，
+        ///    轮到没几行可删的项目就要把整张表扫完——同一类毛病换个方向再犯一次。
+        /// </summary>
+        internal static string BuildDeleteExpiredBatchSql(bool isSqlServer) =>
+            isSqlServer
+                ? "WITH [expired] AS ("
+                    + "SELECT TOP (@batchSize) [Id] FROM [dbo].[ApplicationLog] WITH (ROWLOCK) "
+                    + "WHERE [ProjectCode] = @projectCode AND [Level] = @level "
+                    + "AND [TimestampUtc] < @cutoff AND [CreatedAt] < @cutoff "
+                    + "ORDER BY [TimestampUtc]) "
+                    + "DELETE FROM [expired]"
+                : "DELETE FROM ApplicationLog WHERE Id IN ("
+                    + "SELECT Id FROM ApplicationLog "
+                    + "WHERE ProjectCode = @projectCode AND Level = @level "
+                    + "AND TimestampUtc < @cutoff AND CreatedAt < @cutoff "
+                    + "ORDER BY TimestampUtc LIMIT @batchSize)";
 
         public ApplicationLogIngestItemDto CreateBackendLogItem(
             string category,

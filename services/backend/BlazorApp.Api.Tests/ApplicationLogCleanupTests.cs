@@ -13,6 +13,8 @@ namespace BlazorApp.Api.Tests;
 /// 中心日志过期清理：分批删除（ApplicationLogService）与调度（ApplicationLogCleanupService）。
 /// 背景：2026-12-02 生产 ApplicationLog 表写满磁盘，原因是清理任务先睡 24 小时、重启即重置，
 /// 且单条 DELETE 按无索引的 CreatedAt 全表扫描 + 单大事务，超时后要再等 24 小时。
+/// 2026-12-27 起清理又每小时都超时：删除语句只给项目和时间，数据库沿用按最大项目编出的执行计划，
+/// 小项目要翻完所有项目的过期行；且任何一批失败整轮就结束。现在按「项目 + 级别」清理，失败互不连累。
 /// </summary>
 public class ApplicationLogCleanupTests : IDisposable
 {
@@ -280,10 +282,48 @@ public class ApplicationLogCleanupTests : IDisposable
     }
 
     [Fact]
-    public async Task SqlServer方言_生成TOP加ROWLOCK分批删除并按TimestampUtc过滤()
+    public void SqlServer方言_删除语句带项目级别时间条件并按时间排序_与索引完全对齐()
     {
-        // 生产是 SQL Server，本机 SQLite 走的是另一条分支，这里单独锁住 SQL Server 语句的关键形状。
-        // 连接字符串指向不可达地址：只关心执行前捕获到的 SQL，连接失败是预期的。
+        // 生产是 SQL Server，本机 SQLite 走的是另一条分支，这里单独锁住 SQL Server 语句的形状。
+        var sql = ApplicationLogService.BuildDeleteExpiredBatchSql(isSqlServer: true);
+
+        Assert.Equal(
+            "WITH [expired] AS ("
+                + "SELECT TOP (@batchSize) [Id] FROM [dbo].[ApplicationLog] WITH (ROWLOCK) "
+                // 项目、级别等值 + 时间范围，三者缺一就没法在 (ProjectCode, Level, TimestampUtc) 索引上直接定位。
+                + "WHERE [ProjectCode] = @projectCode AND [Level] = @level "
+                + "AND [TimestampUtc] < @cutoff AND [CreatedAt] < @cutoff "
+                // 按时间排序 = 顺着索引从最老的开始取；去掉它，数据库就可以改成扫整张表凑够行数。
+                + "ORDER BY [TimestampUtc]) "
+                + "DELETE FROM [expired]",
+            sql
+        );
+    }
+
+    [Fact]
+    public void SqlServer方言_列级别语句每次只取下一个级别_不做去重扫描()
+    {
+        var first = ApplicationLogService.BuildNextLevelSql(isSqlServer: true, hasLowerBound: false);
+        var next = ApplicationLogService.BuildNextLevelSql(isSqlServer: true, hasLowerBound: true);
+
+        Assert.Equal(
+            "SELECT TOP (1) [Level] FROM [dbo].[ApplicationLog] WHERE [ProjectCode] = @projectCode ORDER BY [Level]",
+            first
+        );
+        Assert.Equal(
+            "SELECT TOP (1) [Level] FROM [dbo].[ApplicationLog] WHERE [ProjectCode] = @projectCode"
+                + " AND [Level] > @afterLevel ORDER BY [Level]",
+            next
+        );
+        // DISTINCT / GROUP BY 会把这个项目的整段索引扫一遍。
+        Assert.DoesNotContain("DISTINCT", first + next, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("GROUP BY", first + next, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task SqlServer连不上_不抛异常_每个项目各报告一次失败()
+    {
+        // 连接字符串指向不可达地址：每个项目的第一条语句（列级别）都会失败。
         using var sqlServerDb = new SqlSugarClient(
             new ConnectionConfig
             {
@@ -296,19 +336,268 @@ public class ApplicationLogCleanupTests : IDisposable
         sqlServerDb.Aop.OnLogExecuting = (sql, _) => captured.Add(sql);
         var service = new ApplicationLogService(
             sqlServerDb,
-            Options.Create(new ApplicationLoggingOptions { Projects = [Project("hbpos_win", 7)] }),
+            Options.Create(
+                new ApplicationLoggingOptions { Projects = [Project("HBBBackend", 7), Project("hbpos_win", 7)] }
+            ),
             NullLogger<ApplicationLogService>.Instance
         );
 
-        await Assert.ThrowsAnyAsync<Exception>(
-            () => service.CleanupExpiredLogsAsync(Now, Settings(batchSize: 4000))
+        var result = await service.CleanupExpiredLogsAsync(Now, Settings(batchSize: 4000));
+
+        Assert.Equal(0, result.Deleted);
+        Assert.Equal(0, result.BatchCount);
+        Assert.Equal(["HBBBackend", "hbpos_win"], result.Failures.Select(x => x.ProjectCode));
+        Assert.All(result.Failures, x => Assert.Null(x.Level));
+        // 列不出级别就不会去发删除语句。
+        Assert.Equal(2, captured.Count);
+        Assert.All(captured, sql => Assert.StartsWith("SELECT TOP (1) [Level]", sql, StringComparison.Ordinal));
+    }
+
+    // ───────────────────────── 按级别清理与失败隔离 ─────────────────────────
+
+    [Fact]
+    public async Task 同一项目多个级别_各级别的过期行都清掉_未过期行保留()
+    {
+        await InsertAsync("hbpos_win", 3, Now.AddDays(-8), traceId: "info-old", level: "Information");
+        await InsertAsync("hbpos_win", 2, Now.AddDays(-8), traceId: "warn-old", level: "Warning");
+        await InsertAsync("hbpos_win", 4, Now.AddDays(-8), traceId: "error-old", level: "Error");
+        await InsertAsync("hbpos_win", 1, Now.AddDays(-1), traceId: "info-new", level: "Information");
+        await InsertAsync("hbpos_win", 1, Now.AddDays(-1), traceId: "error-new", level: "Error");
+        var service = CreateService(Project("hbpos_win", 7));
+
+        var result = await service.CleanupExpiredLogsAsync(Now, Settings(batchSize: 2));
+
+        Assert.Equal(9, result.Deleted);
+        Assert.Empty(result.Failures);
+        // 三个级别轮流各删一批：Error 2 + 2 + 0，Information 2 + 1，Warning 2 + 0。
+        Assert.Equal(7, result.BatchCount);
+        var remaining = (await _db.Queryable<ApplicationLog>().ToListAsync())
+            .Select(x => x.TraceId)
+            .OrderBy(x => x, StringComparer.Ordinal);
+        Assert.Equal(["error-new", "info-new"], remaining);
+    }
+
+    [Fact]
+    public async Task 客户端自定义的级别_不在标准清单里也照样清理()
+    {
+        // 外部客户端上报的级别只做格式校验，可能是任意合法标识符；清理不能只认固定的几种。
+        await InsertAsync("HbwebExpo", 1, Now.AddDays(-8), level: "warn");
+        await InsertAsync("HbwebExpo", 1, Now.AddDays(-8), level: "Fatal");
+        await InsertAsync("HbwebExpo", 1, Now.AddDays(-8), level: "app.custom-level/1");
+        await InsertAsync("HbwebExpo", 1, Now.AddDays(-8), level: "0");
+        var service = CreateService(Project("HbwebExpo", 7));
+
+        var result = await service.CleanupExpiredLogsAsync(Now, Settings(batchSize: 10));
+
+        Assert.Equal(4, result.Deleted);
+        Assert.Empty(result.Failures);
+        Assert.Equal(0, await _db.Queryable<ApplicationLog>().CountAsync());
+    }
+
+    [Fact]
+    public async Task 项目没有任何日志_不执行删除语句()
+    {
+        await InsertAsync("hbpos_win", 1, Now.AddDays(-1));
+        var executed = new List<string>();
+        _db.Aop.OnLogExecuting = (sql, _) => executed.Add(sql);
+        var service = CreateService(Project("hbpos_handheld", 30));
+
+        var result = await service.CleanupExpiredLogsAsync(Now, Settings(batchSize: 10));
+
+        Assert.Equal(0, result.Deleted);
+        Assert.Equal(0, result.BatchCount);
+        Assert.Empty(result.Failures);
+        Assert.NotEmpty(executed);
+        Assert.DoesNotContain(executed, IsDelete);
+    }
+
+    [Fact]
+    public async Task 某个项目的删除失败_其他项目照常清理_结果里写明失败项()
+    {
+        // 复现 2026-12-27 的局面：排在第一的小项目一失败，以前整轮就结束，后面的大项目一行都不删。
+        await InsertAsync("HBBBackend", 2, Now.AddDays(-8), traceId: "backend", level: "Warning");
+        await InsertAsync("hbpos_win", 5, Now.AddDays(-8), traceId: "win", level: "Information");
+        await InsertAsync("hbpos_api", 3, Now.AddDays(-8), traceId: "api", level: "Error");
+        FailStatements((sql, parameters) => IsDelete(sql) && HasParameter(parameters, "@projectCode", "HBBBackend"));
+        var service = CreateService(Project("HBBBackend", 7), Project("hbpos_win", 7), Project("hbpos_api", 7));
+
+        var result = await service.CleanupExpiredLogsAsync(Now, Settings(batchSize: 2));
+
+        Assert.Equal(8, result.Deleted);
+        var failure = Assert.Single(result.Failures);
+        Assert.Equal("HBBBackend", failure.ProjectCode);
+        Assert.Equal("Warning", failure.Level);
+        Assert.IsType<TimeoutException>(failure.Exception);
+        var remaining = await _db.Queryable<ApplicationLog>().ToListAsync();
+        Assert.Equal(2, remaining.Count);
+        Assert.All(remaining, x => Assert.Equal("backend", x.TraceId));
+    }
+
+    [Fact]
+    public async Task 同一项目某个级别失败_该项目其他级别照常清理()
+    {
+        await InsertAsync("hbpos_win", 2, Now.AddDays(-8), traceId: "info", level: "Information");
+        await InsertAsync("hbpos_win", 2, Now.AddDays(-8), traceId: "warn", level: "Warning");
+        FailStatements((sql, parameters) => IsDelete(sql) && HasParameter(parameters, "@level", "Information"));
+        var service = CreateService(Project("hbpos_win", 7));
+
+        var result = await service.CleanupExpiredLogsAsync(Now, Settings(batchSize: 10));
+
+        Assert.Equal(2, result.Deleted);
+        var failure = Assert.Single(result.Failures);
+        Assert.Equal(("hbpos_win", "Information"), (failure.ProjectCode, failure.Level));
+        var remaining = await _db.Queryable<ApplicationLog>().ToListAsync();
+        Assert.Equal(2, remaining.Count);
+        Assert.All(remaining, x => Assert.Equal("info", x.TraceId));
+    }
+
+    [Fact]
+    public async Task 列不出级别的项目_整个项目本次跳过_其他项目照常清理()
+    {
+        await InsertAsync("HBBBackend", 2, Now.AddDays(-8), traceId: "backend");
+        await InsertAsync("hbpos_win", 3, Now.AddDays(-8), traceId: "win");
+        FailStatements((sql, parameters) => !IsDelete(sql) && HasParameter(parameters, "@projectCode", "HBBBackend"));
+        var service = CreateService(Project("HBBBackend", 7), Project("hbpos_win", 7));
+
+        var result = await service.CleanupExpiredLogsAsync(Now, Settings(batchSize: 10));
+
+        Assert.Equal(3, result.Deleted);
+        var failure = Assert.Single(result.Failures);
+        Assert.Equal("HBBBackend", failure.ProjectCode);
+        Assert.Null(failure.Level);
+        var remaining = await _db.Queryable<ApplicationLog>().ToListAsync();
+        Assert.Equal(2, remaining.Count);
+        Assert.All(remaining, x => Assert.Equal("backend", x.TraceId));
+    }
+
+    [Fact]
+    public async Task 排在前面的条目全部失败_后面的大项目照样清理()
+    {
+        // 生产上小项目排在前面、体量最大的 hbpos_win 排第四。前面不管失败多少个，都不能让它这一次轮空。
+        await InsertAsync("HBBBackend", 1, Now.AddDays(-8), traceId: "small", level: "Error");
+        await InsertAsync("HBBBackend", 1, Now.AddDays(-8), traceId: "small", level: "Warning");
+        await InsertAsync("hbweb_rv", 1, Now.AddDays(-8), traceId: "small", level: "Error");
+        await InsertAsync("hbweb_rv", 1, Now.AddDays(-8), traceId: "small", level: "Warning");
+        await InsertAsync("HbwebExpo", 1, Now.AddDays(-8), traceId: "small", level: "Information");
+        await InsertAsync("HbwebExpo", 1, Now.AddDays(-8), traceId: "small", level: "Warning");
+        await InsertAsync("hbpos_win", 5, Now.AddDays(-8), traceId: "big", level: "Information");
+        FailStatements((sql, parameters) => IsDelete(sql) && !HasParameter(parameters, "@projectCode", "hbpos_win"));
+        var service = CreateService(
+            Project("HBBBackend", 7),
+            Project("hbweb_rv", 7),
+            Project("HbwebExpo", 7),
+            Project("hbpos_win", 7)
         );
 
-        var sql = Assert.Single(captured);
-        Assert.Contains("DELETE TOP (@batchSize)", sql, StringComparison.Ordinal);
-        Assert.Contains("WITH (ROWLOCK)", sql, StringComparison.Ordinal);
-        Assert.Contains("[TimestampUtc] < @cutoff", sql, StringComparison.Ordinal);
-        Assert.DoesNotContain("LIMIT", sql, StringComparison.Ordinal);
+        var result = await service.CleanupExpiredLogsAsync(Now, Settings(batchSize: 2));
+
+        Assert.Equal(5, result.Deleted);
+        Assert.Equal(6, result.Failures.Count);
+        Assert.DoesNotContain(result.Failures, x => x.ProjectCode == "hbpos_win");
+        var remaining = await _db.Queryable<ApplicationLog>().ToListAsync();
+        Assert.Equal(6, remaining.Count);
+        Assert.All(remaining, x => Assert.Equal("small", x.TraceId));
+    }
+
+    [Fact]
+    public async Task 每批从最老的开始删()
+    {
+        await InsertAsync("hbpos_win", 1, Now.AddDays(-8), traceId: "d8");
+        await InsertAsync("hbpos_win", 1, Now.AddDays(-10), traceId: "d10");
+        await InsertAsync("hbpos_win", 1, Now.AddDays(-9), traceId: "d9");
+        await InsertAsync("hbpos_win", 1, Now.AddDays(-11), traceId: "d11");
+        var service = CreateService(Project("hbpos_win", 7));
+        // 时长上限为 0：只跑第一轮，也就是只删一批。
+        var oneBatch = Settings(batchSize: 2, max: TimeSpan.Zero);
+
+        var result = await service.CleanupExpiredLogsAsync(Now, oneBatch);
+
+        Assert.Equal(2, result.Deleted);
+        Assert.True(result.HitTimeLimit);
+        var remaining = (await _db.Queryable<ApplicationLog>().ToListAsync())
+            .Select(x => x.TraceId)
+            .OrderBy(x => x, StringComparer.Ordinal);
+        Assert.Equal(["d8", "d9"], remaining);
+    }
+
+    [Fact]
+    public async Task 级别种类超过上限_只清理排在前面的并记警告_下次运行接着清()
+    {
+        var total = ApplicationLogService.MaxLevelsPerProject + 2;
+        for (var i = 0; i < total; i++)
+            await InsertAsync("HbwebExpo", 1, Now.AddDays(-8), traceId: $"lv-{i:000}", level: $"L{i:000}");
+        var logger = new CapturingLogger<ApplicationLogService>();
+        var service = CreateService(new ApplicationLoggingOptions { Projects = [Project("HbwebExpo", 7)] }, logger);
+
+        var first = await service.CleanupExpiredLogsAsync(Now, Settings(batchSize: 10));
+
+        Assert.Equal(ApplicationLogService.MaxLevelsPerProject, first.Deleted);
+        Assert.Empty(first.Failures);
+        var warning = Assert.Single(logger.Entries, e => e.Level == LogLevel.Warning);
+        Assert.Contains("HbwebExpo", warning.Message);
+        var remaining = (await _db.Queryable<ApplicationLog>().ToListAsync())
+            .Select(x => x.TraceId)
+            .OrderBy(x => x, StringComparer.Ordinal);
+        Assert.Equal([$"lv-{total - 2:000}", $"lv-{total - 1:000}"], remaining);
+
+        // 前面的级别清空后不再占名额，剩下的两种下一次运行就轮到了。
+        var second = await service.CleanupExpiredLogsAsync(Now, Settings(batchSize: 10));
+        Assert.Equal(2, second.Deleted);
+        Assert.Equal(0, await _db.Queryable<ApplicationLog>().CountAsync());
+    }
+
+    [Fact]
+    public async Task 运行中途停机_抛出取消异常_不当成清理失败吞掉()
+    {
+        await InsertAsync("hbpos_win", 3, Now.AddDays(-8));
+        var service = CreateService(Project("hbpos_win", 7));
+        using var cts = new CancellationTokenSource();
+        // 第一批删除发出去的同时触发停机：这一批照常做完，之后不再继续。
+        _db.Aop.OnLogExecuting = (sql, _) =>
+        {
+            if (IsDelete(sql))
+                cts.Cancel();
+        };
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(
+            () => service.CleanupExpiredLogsAsync(Now, Settings(batchSize: 1), cts.Token)
+        );
+
+        Assert.Equal(2, await _db.Queryable<ApplicationLog>().CountAsync());
+    }
+
+    [Fact]
+    public async Task 语句因停机被取消_原样抛出取消异常()
+    {
+        await InsertAsync("hbpos_win", 3, Now.AddDays(-8));
+        var service = CreateService(Project("hbpos_win", 7));
+        using var cts = new CancellationTokenSource();
+        _db.Aop.OnLogExecuting = (sql, _) =>
+        {
+            if (!IsDelete(sql))
+                return;
+            cts.Cancel();
+            throw new OperationCanceledException(cts.Token);
+        };
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(
+            () => service.CleanupExpiredLogsAsync(Now, Settings(batchSize: 10), cts.Token)
+        );
+
+        Assert.Equal(3, await _db.Queryable<ApplicationLog>().CountAsync());
+    }
+
+    [Fact]
+    public async Task 简化重载_有条目失败时抛异常_不把部分失败当成功()
+    {
+        await InsertAsync("hbpos_win", 2, Now.AddDays(-8));
+        FailStatements((sql, _) => IsDelete(sql));
+        var service = CreateService(Project("hbpos_win", 7));
+
+        var error = await Assert.ThrowsAsync<AggregateException>(() => service.CleanupExpiredLogsAsync(Now));
+
+        Assert.IsType<TimeoutException>(Assert.Single(error.InnerExceptions));
+        Assert.Equal(2, await _db.Queryable<ApplicationLog>().CountAsync());
     }
 
     // ───────────────────────── 调度 ─────────────────────────
@@ -389,6 +678,37 @@ public class ApplicationLogCleanupTests : IDisposable
         );
     }
 
+    [Fact]
+    public async Task 调度_部分失败_记警告写明失败的项目和级别_其余照常清理()
+    {
+        await InsertAsync("HBBBackend", 2, Now.AddDays(-8), traceId: "backend", level: "Warning");
+        await InsertAsync("hbpos_win", 3, Now.AddDays(-8), traceId: "win");
+        FailStatements((sql, parameters) => IsDelete(sql) && HasParameter(parameters, "@projectCode", "HBBBackend"));
+        var logger = new CapturingLogger<ApplicationLogCleanupService>();
+        var worker = new ApplicationLogCleanupService(
+            new CountingScopeFactory(BuildProvider(Project("HBBBackend", 7), Project("hbpos_win", 7))),
+            logger,
+            initialDelay: TimeSpan.FromMilliseconds(20),
+            interval: TimeSpan.FromHours(1),
+            new ApplicationLogCleanupSettings()
+        );
+
+        await worker.StartAsync(CancellationToken.None);
+        await WaitUntilAsync(() => Task.FromResult(logger.Entries.Any(e => e.Level == LogLevel.Warning)));
+        await worker.StopAsync(CancellationToken.None);
+
+        // 一条警告里写清：几项失败、是哪个项目的哪个级别、其余删了多少。
+        var warning = Assert.Single(logger.Entries, e => e.Level == LogLevel.Warning);
+        Assert.Contains("1 项失败", warning.Message);
+        Assert.Contains("HBBBackend/Warning", warning.Message);
+        Assert.Contains("删除 3 条", warning.Message);
+        Assert.IsType<TimeoutException>(warning.Exception);
+        Assert.DoesNotContain(logger.Entries, e => e.Level == LogLevel.Information);
+        var remaining = await _pollDb.Queryable<ApplicationLog>().ToListAsync();
+        Assert.Equal(2, remaining.Count);
+        Assert.All(remaining, x => Assert.Equal("backend", x.TraceId));
+    }
+
     // ───────────────────────── 配置 ─────────────────────────
 
     [Fact]
@@ -423,8 +743,10 @@ public class ApplicationLogCleanupTests : IDisposable
     private ApplicationLogService CreateService(params ApplicationLoggingProjectOptions[] projects) =>
         CreateService(new ApplicationLoggingOptions { Projects = projects.ToList() });
 
-    private ApplicationLogService CreateService(ApplicationLoggingOptions options) =>
-        new(_db, Options.Create(options), NullLogger<ApplicationLogService>.Instance);
+    private ApplicationLogService CreateService(
+        ApplicationLoggingOptions options,
+        ILogger<ApplicationLogService>? logger = null
+    ) => new(_db, Options.Create(options), logger ?? NullLogger<ApplicationLogService>.Instance);
 
     private ServiceProvider BuildProvider(params ApplicationLoggingProjectOptions[] projects)
     {
@@ -438,13 +760,31 @@ public class ApplicationLogCleanupTests : IDisposable
         return services.BuildServiceProvider();
     }
 
-    /// <summary>批量插入 <paramref name="count"/> 条日志；createdAt 缺省等于 timestampUtc。</summary>
+    /// <summary>
+    /// 让命中条件的语句在执行前抛超时异常，模拟数据库语句超时。
+    /// SqlSugar 在真正执行语句之前调用这个钩子，抛出的异常会原样从执行方法里抛出来。
+    /// </summary>
+    private void FailStatements(Func<string, SugarParameter[], bool> shouldFail) =>
+        _db.Aop.OnLogExecuting = (sql, parameters) =>
+        {
+            if (shouldFail(sql, parameters))
+                throw new TimeoutException("模拟语句超时");
+        };
+
+    private static bool IsDelete(string sql) =>
+        sql.TrimStart().StartsWith("DELETE", StringComparison.OrdinalIgnoreCase);
+
+    private static bool HasParameter(SugarParameter[] parameters, string name, string value) =>
+        parameters.Any(p => p.ParameterName == name && Equals(p.Value, value));
+
+    /// <summary>批量插入 <paramref name="count"/> 条日志；createdAt 缺省等于 timestampUtc，级别缺省 Error。</summary>
     private async Task InsertAsync(
         string projectCode,
         int count,
         DateTime timestampUtc,
         DateTime? createdAt = null,
-        string traceId = "t"
+        string traceId = "t",
+        string level = "Error"
     )
     {
         var rows = Enumerable
@@ -455,7 +795,7 @@ public class ApplicationLogCleanupTests : IDisposable
                 ProjectName = projectCode,
                 Environment = "Test",
                 SourceType = "POS",
-                Level = "Error",
+                Level = level,
                 Category = "Test",
                 Message = $"msg-{i}",
                 TraceId = traceId,

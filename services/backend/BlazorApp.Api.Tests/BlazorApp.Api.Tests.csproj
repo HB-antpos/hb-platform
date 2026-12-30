@@ -466,6 +466,7 @@
     <Compile Include="ApplicationLogQueueTests.cs" />
     <Compile Include="ApplicationLogBackgroundServiceTests.cs" />
     <Compile Include="ApplicationLogCleanupTests.cs" />
+    <Compile Include="ApplicationLogCleanupSqlServerTests.cs" />
     <Compile Include="ServiceApiTokenAuthenticationHandlerTests.cs" />
     <Compile Include="ServiceApiTokenServiceTests.cs" />
     <Compile Include="PerformanceBaselineCoreTests.cs" />
