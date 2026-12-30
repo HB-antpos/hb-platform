@@ -132,7 +132,7 @@ jobs:
         if: matrix.lane == 'backend'
         uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73
         with:
-          dotnet-version: 9.0.314
+          dotnet-version: 10.0.405
 
       - name: 安装 Node.js
         if: matrix.lane != 'backend'

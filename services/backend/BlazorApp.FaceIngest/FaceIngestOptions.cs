@@ -152,7 +152,7 @@ internal sealed class FaceIngestCameraOptions
     /// （例如手写成 <c>"Enabled": 1</c> / <c>"yes"</c> / <c>null</c>），校验看不到它：启动不失败、热更新也不记 Error，
     /// 那台摄像机只会静默变成 401。
     /// </summary>
-    public string? Enabled { get; set; }
+    public string? Enabled { get; set; } = "true";
 
     /// <summary>备注（安装位置等），仅供人看。</summary>
     public string? Note { get; set; }

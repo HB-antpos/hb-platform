@@ -1,7 +1,9 @@
 <Project Sdk="Microsoft.NET.Sdk.Web">
 
   <PropertyGroup>
-    <TargetFramework>net9.0</TargetFramework>
+    <TargetFramework>net10.0</TargetFramework>
+    <!-- 固定 C# 13，别删：net10.0 默认的 C# 14 会让 SqlSugar 查询报错或悄悄查错数，原因和放开条件见 scripts/ci/dotnet-lang-version.mjs -->
+    <LangVersion>13</LangVersion>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <RootNamespace>BlazorApp.FaceIngest</RootNamespace>
