@@ -22,6 +22,11 @@ export interface PackOwner {
   code: string;
   name: string;
   isWarehouse: boolean;
+  /**
+   * 在这个地点能不能重新开箱 / 开托：店长、管理员，或单独授了「分店重新开箱」权限的店员。
+   * 旧后端没有这个字段、以及「可发往的地点」候选里为空，这时按是不是店长判断。
+   */
+  canReopen?: boolean | null;
 }
 
 export interface PackScope {
@@ -88,6 +93,8 @@ export interface PackCartonSummary {
   /** 标签已成功打印的次数；0 = 还没打印。 */
   labelPrintCount: number;
   labelPrintedAtUtc: string | null;
+  /** 箱里件数最多的那款商品，首页卡片显示它的图和品名；只有箱列表接口带，空箱和旧后端为 null。 */
+  coverProduct: PackProductCandidate | null;
 }
 
 export interface PackCartonItem {
@@ -140,6 +147,15 @@ export interface PackCartonList {
   incomingCount: number;
   /** 还没启用的空箱标张数（packingCount 已不含它们）；旧后端没有该字段为 null，据此隐藏批量箱标入口。 */
   blankCount: number | null;
+  /** 符合当前筛选和关键字的总箱数，比 items 多就能「加载更多」；旧后端没有该字段为 null，不显示加载更多。 */
+  totalCount: number | null;
+}
+
+/** 复制箱的结果：新箱已封箱，按箱号升序；duplicate=true 表示同一个请求号重放，返回之前建好的那几只。 */
+export interface PackCopyResult {
+  sourceCartonNo: string;
+  duplicate: boolean;
+  cartons: PackCartonSummary[];
 }
 
 export interface PackPalletSummary {
@@ -282,6 +298,10 @@ export interface PackLocateRow {
 
 export interface PackLocateResult {
   product: PackProductCandidate;
+  /** 这个码对应多个商品时的全部候选（含 product）；只有一个商品时为空数组。 */
+  candidates: PackProductCandidate[];
+  /** 扫的是外箱箱码，已换算成这个商品。 */
+  isCaseCode: boolean;
   middlePackageQuantity: number | null;
   packingQuantity: number | null;
   /** 仅总仓有意义：现有仓库库存，用来对照；打包不改它。 */

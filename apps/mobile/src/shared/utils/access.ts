@@ -161,6 +161,8 @@ export const PERMISSIONS = {
   StorePacking: {
     // 分店打包：入口由后端菜单控制，这里只用来判断账号有没有正式权限。
     Use: "StorePacking.Use",
+    // 重新开箱 / 开托：按钮显不显示看打包范围接口的 canReopen（店长、管理员自动有），这里登记给权限管理用。
+    Reopen: "StorePacking.Reopen",
   },
   Warehouse: {
     // 仓库商品管理：Web「价格变更任务」页撤销未完成任务的后端策略就是它，移动端撤销入口沿用同一权限。

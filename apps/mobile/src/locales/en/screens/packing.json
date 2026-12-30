@@ -69,7 +69,14 @@
     "blankPrintedNoTime": "Blank label · printed {{count}}×",
     "blankNotPrinted": "Blank label · not printed yet",
     "blankUnused": "Unused",
-    "selectCarton": "Select {{cartonNo}}"
+    "selectCarton": "Select {{cartonNo}}",
+    "itemsMore": "· {{count}} SKU",
+    "empty": "No products yet · {{destination}}"
+  },
+  "gallery": {
+    "title": "Products in this carton",
+    "subtitle": "{{cartonNo}} · {{sku}} SKU · {{pieces}} pcs",
+    "open": "View photos of the {{count}} products in this carton"
   },
   "carton": {
     "title": "Carton"
@@ -77,9 +84,9 @@
   "home": {
     "title": "Store packing",
     "titleWarehouse": "Warehouse packing",
-    "scanPlaceholder": "Scan a carton or pallet label to open it",
-    "cameraTitle": "Scan a carton or pallet label",
-    "unknownCode": "{{code}} is not a carton or pallet number",
+    "scanPlaceholder": "Scan carton, pallet or barcode, or type item no.",
+    "cameraTitle": "Scan a carton label, pallet label or product barcode",
+    "unknownCode": "{{code}} not found: not a carton, a pallet or a product",
     "printerConnected": "Printer connected",
     "printerDisconnected": "Printer not connected",
     "statPacking": "Packing",
@@ -118,7 +125,10 @@
     "batchHint": "{{count}} still unused",
     "batchHintEmpty": "Pre-print blank labels",
     "filterBlank": "Blank {{count}}",
-    "selectHint": "Long-press any carton to select several and reprint labels in one go."
+    "selectHint": "Long-press any carton to select several and reprint labels in one go.",
+    "shownCount": "Showing {{shown}} of {{total}} cartons",
+    "loadMore": "Load more",
+    "loadMoreLimit": "Only the 1000 most recently changed cartons are shown here. Use the filters or search for older ones."
   },
   "incoming": {
     "from": "From {{name}}",
@@ -130,6 +140,7 @@
   },
   "destination": {
     "subtitle": "You can leave it empty and set it before dispatch.",
+    "defaultLocalHint": "Kept in store by default. Change it to send the goods elsewhere.",
     "typeLabel": "Destination type",
     "typeLocal": "Keep in store",
     "typeLocalWarehouse": "In warehouse",
@@ -274,6 +285,9 @@
   },
   "sealed": {
     "title": "Carton sealed",
+    "items": "Products in this carton",
+    "expandItems": "Show {{count}} more",
+    "collapseItems": "Show less",
     "next": "Next",
     "noLocation": "No storage location",
     "onPallet": "Pallet {{palletNo}}",
@@ -309,10 +323,39 @@
     "reprinted": "Label sent to the printer",
     "reopen": "Reopen carton",
     "reopenTitle": "Reopen this carton?",
-    "reopenBody": "After reopening you can add or remove products. The carton number stays and the old label remains valid. Needs a store manager and is logged.",
-    "reopenManagerOnly": "Only a store manager can reopen a carton",
+    "reopenBody": "After reopening you can add or remove products. The carton number stays and the old label remains valid. Your name, the time and the contents before reopening are recorded.",
+    "reopenDenied": "You do not have permission to reopen cartons. Ask a store manager.",
     "reopenOnPalletHint": "A carton on a pallet cannot be reopened. Remove it from the pallet first.",
-    "reopenManagerNote": "Reopening a carton needs a store manager"
+    "barCopy": "Copy",
+    "barReprint": "Reprint",
+    "barReopen": "Reopen"
+  },
+  "copy": {
+    "title": "Copy this carton",
+    "subtitle": "Same products and quantities as {{cartonNo}}, with new carton numbers",
+    "contents": "{{sku}} SKU, {{pieces}} pcs",
+    "destinationTitle": "Where are the copies going",
+    "count": "How many copies",
+    "countDecrease": "One carton less",
+    "countIncrease": "One carton more",
+    "countValue": "Copy {{count}} cartons",
+    "labelsEach": "Labels per carton",
+    "note": "New cartons are sealed straight away. The note is copied. Storage location and pallet are not.",
+    "noteWithWeight": "New cartons are sealed straight away. The note and weight are copied. Storage location and pallet are not.",
+    "copyOnly": "Copy only",
+    "copyAndPrint": "Copy & print {{count}}",
+    "doneTitle": "Copied: {{count}}",
+    "doneSubtitle": "Each has {{contents}}. Tap a carton number to open it.",
+    "duplicate": "These cartons were already created a moment ago. Nothing was created twice.",
+    "rowSealed": "Sealed · {{contents}}",
+    "labelPrinted": "Label printed",
+    "labelWaiting": "Waiting",
+    "labelFailed": "Label did not print. The carton was created.",
+    "reprint": "Reprint",
+    "printLabel": "Print",
+    "reprintAll": "Reprint all ({{count}})",
+    "again": "Copy again",
+    "done": "Done"
   },
   "readonly": {
     "outgoing": "Dispatched. Waiting for {{target}} to scan and receive. It can no longer be changed here.",
@@ -362,8 +405,8 @@
     "putToLocation": "Storage location",
     "reopen": "Reopen pallet",
     "reopenTitle": "Reopen this pallet?",
-    "reopenBody": "After reopening you can add or remove cartons. The pallet number stays. Needs a store manager.",
-    "reopenManagerOnly": "Only a store manager can reopen a pallet",
+    "reopenBody": "After reopening you can add or remove cartons. The pallet number stays. Your name and the time are recorded.",
+    "reopenDenied": "You do not have permission to reopen pallets. Ask a store manager.",
     "dispatch": "Dispatch",
     "dispatchHint": "Send to {{target}} as one pallet; they scan to receive",
     "dispatchTitle": "Dispatch the whole pallet?",
@@ -434,11 +477,16 @@
   },
   "locate": {
     "title": "Product location",
-    "placeholder": "Scan product barcode / enter item number",
+    "placeholder": "Scan barcode or case code, or type item no.",
     "cameraTitle": "Scan product barcode",
     "idleTitle": "Find where a packed product is",
-    "idleHint": "Scan a product barcode or enter an item number to list quantity and destination: kept here, in transit, received by them",
+    "idleHint": "Scan a product barcode or a case code, or enter an item number, to list quantity and destination: kept here, in transit, received by them",
     "notFound": "No product found for {{code}}",
+    "caseCode": "You scanned a case code. Showing the product inside.",
+    "pickItemTitle": "{{count}} products share this item number",
+    "pickItemHint": "Item number {{code}}. Choose one.",
+    "pickCodeTitle": "{{count}} products match this code",
+    "pickCodeHint": "{{code}}. Choose one.",
     "allStores": "Show all stores",
     "packedTotal": "Packed total",
     "spread": "Spread",

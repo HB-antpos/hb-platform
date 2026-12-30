@@ -3,6 +3,7 @@ import {
   ENTRY_STATUS_FILTERS,
   INCIDENT_CATEGORY_OPTIONS,
   REVIEW_STATUS_FILTERS,
+  activationNoticeKeys,
   buildListParams,
   canRetryEntryPhoto,
   canViewEntryPhotos,
@@ -298,6 +299,13 @@ async function runPhotoSessionTests() {
     assert.equal(session.getStates().size, 0);
   }
 }
+
+// 生效提示：按后端顺序映射成文案键，不认识的值忽略
+assert.deepEqual(activationNoticeKeys({ activationNotices: [] }), []);
+assert.deepEqual(activationNoticeKeys({ activationNotices: ["tencent-backup-missing", "future-code", "photos-rejected"] }), [
+  "unwelcome.activationNotices.tencentBackupMissing",
+  "unwelcome.activationNotices.photosRejected",
+]);
 
 runPhotoSessionTests().then(
   () => console.log("entries-logic.test.ts: ok"),
