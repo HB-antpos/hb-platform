@@ -1,8 +1,8 @@
 using System.Text.RegularExpressions;
+using BlazorApp.Api.Security;
 using BlazorApp.Api.Services.StoreCash;
 using BlazorApp.Shared.DTOs;
 using BlazorApp.Shared.Models;
-using SixLabors.ImageSharp;
 
 namespace BlazorApp.Api.Services.PosMessages;
 
@@ -256,7 +256,8 @@ internal static class PosMessageRules
             return null;
         }
 
-        var info = Image.Identify(bytes, out _);
+        // 和上面的校验用同一套受限解码器（UntrustedImage），不走 ImageSharp 的默认配置。
+        var info = UntrustedImage.Identify(bytes);
         return info is null ? null : (info.Width, info.Height);
     }
 }

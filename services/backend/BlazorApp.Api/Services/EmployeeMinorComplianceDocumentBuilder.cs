@@ -1,6 +1,7 @@
 using System.Globalization;
 using iTextSharp.text;
 using iTextSharp.text.pdf;
+using BlazorApp.Api.Security;
 using BlazorApp.Api.Services.Pdf;
 
 namespace BlazorApp.Api.Services;
@@ -89,7 +90,9 @@ public static partial class EmployeeMinorComplianceDocumentBuilder
         var height = System.Buffers.Binary.BinaryPrimitives.ReadInt32BigEndian(bytes.AsSpan(20, 4));
         if (width is < 50 or > 2000 || height is < 20 or > 1000)
             throw new ArgumentException("签名图片尺寸无效", nameof(data));
-        using var decoded = SixLabors.ImageSharp.Image.Load<SixLabors.ImageSharp.PixelFormats.Rgba32>(bytes);
+        // 这个入口不用登录（监护人凭签署链接提交），读图必须走 UntrustedImage：PNG 不读附带信息，
+        // 否则 130 字节的畸形 PNG 就能让处理线程一直空转不返回。
+        using var decoded = UntrustedImage.Load<SixLabors.ImageSharp.PixelFormats.Rgba32>(bytes);
         var ink = 0;
         for (var y = 0; y < decoded.Height; y++)
         for (var x = 0; x < decoded.Width; x++)
