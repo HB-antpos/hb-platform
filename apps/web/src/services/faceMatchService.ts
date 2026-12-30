@@ -340,6 +340,8 @@ export function normalizeFaceUnwelcomeEntry(value: unknown): FaceUnwelcomeEntry 
     daysToExpiry: asNumber(raw.daysToExpiry),
     canApprove: raw.canApprove === true,
     cleanupPending: raw.cleanupPending === true,
+    activationNotices: asStringArray(raw.activationNotices),
+    localPhotosUnusable: raw.localPhotosUnusable === true,
     // 续期：能否续期只认服务端的 canRenew；renewableUntilUtc 只有「已到期、照片还留着等续期」的条目才有值。
     // 老后端没有这两个字段时按「不能续期 / 不在保留期内」处理。
     canRenew: raw.canRenew === true,

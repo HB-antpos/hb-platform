@@ -184,6 +184,8 @@ export function normalizeFaceUnwelcomeEntry(value: unknown): FaceUnwelcomeEntry 
     // 能否批准只认服务端的 canApprove（含提交人 ≠ 批准人、管理员可自批等规则），App 不自己推断。
     canApprove: raw.canApprove === true,
     cleanupPending: raw.cleanupPending === true,
+    activationNotices: asStringArray(raw.activationNotices),
+    localPhotosUnusable: raw.localPhotosUnusable === true,
     // 能否续期同样只认服务端（权限、状态、保留期、腾讯云侧是否已停用完毕都在服务端判定）。
     canRenew: raw.canRenew === true,
     renewableUntilUtc: asNullableString(raw.renewableUntilUtc),

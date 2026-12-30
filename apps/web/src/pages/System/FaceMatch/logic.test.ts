@@ -43,6 +43,7 @@ import {
   RESULT_DECISION_VALUES,
   REVIEW_STEP_HINT_KEYS,
   TARGET_NOTE_KEYS,
+  activationNoticeKeys,
   buildConsentInput,
   buildHitNotificationBody,
   buildNotifyTimeline,
@@ -350,13 +351,20 @@ assert.equal(classifyFaceMatchError(new Error('network')), GENERIC_ERROR_KEY)
 assert.equal(classifyFaceMatchError(undefined), GENERIC_ERROR_KEY)
 for (const key of Object.values(FACE_MATCH_ERROR_KEYS)) assert.ok(key.startsWith('faceMatch.errors.FACE_MATCH_'))
 
+// 生效提示：按后端顺序映射成文案键，不认识的值忽略
+assert.deepEqual(activationNoticeKeys({ activationNotices: [] }), [])
+assert.deepEqual(activationNoticeKeys({ activationNotices: ['tencent-backup-missing', 'future-code', 'photos-rejected'] }), [
+  'faceMatch.unwelcome.activationNotices.tencentBackupMissing',
+  'faceMatch.unwelcome.activationNotices.photosRejected',
+])
+
 // 后端真实使用的错误码（HTTP 状态）：登记表必须与之一致，不多不少；已被替换的旧码不得残留
 const REAL_ERROR_CODES = [
   'FACE_MATCH_DISABLED', 'FACE_MATCH_STORE_NOT_CONFIGURED',
   'FACE_MATCH_FORBIDDEN', 'FACE_MATCH_STORE_FORBIDDEN', 'FACE_MATCH_STORE_INVALID', 'FACE_MATCH_STORE_NOT_FOUND',
   'FACE_MATCH_FIELD_INVALID', 'FACE_MATCH_NOT_FOUND', 'FACE_MATCH_GATE_NOT_MET',
   'FACE_MATCH_CONSENT_WITHDRAWN', 'FACE_MATCH_NSW_NOTICE_REQUIRED', 'FACE_MATCH_NSW_NOTICE_TOO_RECENT',
-  'FACE_MATCH_ENROLLMENT_EXISTS', 'FACE_MATCH_PHOTO_UNUSABLE', 'FACE_MATCH_WITHDRAW_PENDING',
+  'FACE_MATCH_ENROLLMENT_EXISTS', 'FACE_MATCH_PHOTO_UNUSABLE', 'FACE_MATCH_LOCAL_ENGINE_OFFLINE', 'FACE_MATCH_WITHDRAW_PENDING',
   'FACE_MATCH_TENCENT_AUTH', 'FACE_MATCH_TENCENT_BUSY', 'FACE_MATCH_TENCENT_LIMIT', 'FACE_MATCH_TENCENT_CONFLICT',
   'FACE_MATCH_TENCENT_UNAVAILABLE', 'FACE_MATCH_TENCENT_ERROR',
   'FACE_MATCH_ENTRY_NOT_PENDING', 'FACE_MATCH_APPROVER_IS_SUBMITTER', 'FACE_MATCH_ALREADY_APPROVED_BY_YOU',

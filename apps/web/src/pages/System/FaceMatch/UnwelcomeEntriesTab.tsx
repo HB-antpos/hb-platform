@@ -20,6 +20,7 @@ import {
   ENTRY_STATUS_LABEL_KEYS,
   INCIDENT_CATEGORY_LABEL_KEYS,
   PAGE_SIZE,
+  activationNoticeKeys,
   canViewEntryPhotos,
   canWithdrawEntry,
   collectEntryThumbnailIds,
@@ -85,6 +86,11 @@ export default function UnwelcomeEntriesTab({ context }: { context: FaceMatchTab
       return next
     })
 
+  // 条目已生效但有要留意的事（腾讯云没收下备份 / 部分照片用不了）：成功提示之外再给一条停留更久的提醒。
+  const showActivationNotices = (entry: FaceUnwelcomeEntry) => {
+    for (const key of activationNoticeKeys(entry)) void message.warning(t(key), 10)
+  }
+
   // 批准：二次确认；需要多位批准人的条目（非管理员提交的 Other）会提示还需要另一位不同的批准人，管理员一人批准即可生效。
   const approve = (entry: FaceUnwelcomeEntry) => {
     modal.confirm({
@@ -95,8 +101,9 @@ export default function UnwelcomeEntriesTab({ context }: { context: FaceMatchTab
       onOk: async () => {
         setBusy(entry.entryId, true)
         try {
-          await approveUnwelcomeEntry(entry.entryId)
+          const approved = await approveUnwelcomeEntry(entry.entryId)
           void message.success(t('faceMatch.unwelcome.approve.done'))
+          showActivationNotices(approved)
           entries.reload()
         } catch (error) {
           void message.error(describeError(error))
@@ -157,6 +164,12 @@ export default function UnwelcomeEntriesTab({ context }: { context: FaceMatchTab
                 <Tag color="orange" style={{ marginInlineEnd: 0, ...NUMERIC_STYLE }}>
                   {t('faceMatch.unwelcome.renewableUntil', { date: formatDateTime(record.renewableUntilUtc).slice(0, 10) })}
                 </Tag>
+              </Tooltip>
+            ) : null}
+            {/* 状态是生效中，但自建识别服务用不了这组照片：实际认不出这个人，不能只显示「生效中」。 */}
+            {record.localPhotosUnusable ? (
+              <Tooltip title={t('faceMatch.unwelcome.localPhotosUnusableTip')}>
+                <Tag color="red" style={{ marginInlineEnd: 0 }}>{t('faceMatch.unwelcome.localPhotosUnusable')}</Tag>
               </Tooltip>
             ) : null}
             {/* 条目已失效但腾讯云侧人员 / 参考照片还没删干净：提示后台仍在清理（不是已经删除完毕）。 */}
@@ -319,8 +332,9 @@ export default function UnwelcomeEntriesTab({ context }: { context: FaceMatchTab
           key={renewEntry.entryId}
           entry={renewEntry}
           describeError={describeError}
-          onRenewed={() => {
+          onRenewed={(renewed) => {
             void message.success(t('faceMatch.unwelcome.renew.done'))
+            showActivationNotices(renewed)
             entries.reload()
           }}
           onClose={() => setRenewEntry(null)}

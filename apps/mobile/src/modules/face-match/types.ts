@@ -148,6 +148,10 @@ export interface FaceUnwelcomeEntry {
   canApprove: boolean;
   /** 已撤回 / 已过期，但腾讯云人员或参考照片还没删除干净（后台会继续清理）。到期后保留期内照片是有意留着的，不算清理中。 */
   cleanupPending: boolean;
+  /** 只在批准 / 续期的响应里有值：条目已生效，但有要让操作人知道的事（取值见 entries-logic 的 ACTIVATION_NOTICE_KEYS）。 */
+  activationNotices: string[];
+  /** 生效中，但自建识别服务从参考照片里检不出人脸：用自建识别的门店认不出这个人，要换照片重新提交。 */
+  localPhotosUnusable: boolean;
   /** 当前登录人现在能否续期（服务端判定：持批准权限，且条目生效中，或到期后仍在保留期内并已停用完毕）。App 不自己推断。 */
   canRenew: boolean;
   /** 到期后保留期的截止时刻：只有「已到期、参考照片还留着等续期」的条目才有；过了这个时刻照片被删，只能重新提交。 */

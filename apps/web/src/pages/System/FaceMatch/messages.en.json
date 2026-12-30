@@ -63,6 +63,7 @@
       "FACE_MATCH_NSW_NOTICE_TOO_RECENT": "For NSW store staff the written notice must be at least 14 days before consent was signed.",
       "FACE_MATCH_ENROLLMENT_EXISTS": "This staff member already has a valid enrolment. Withdraw it before enrolling again.",
       "FACE_MATCH_PHOTO_UNUSABLE": "A photo cannot be used (no clear single front-facing face detected, or quality is too low). Use different photos.",
+      "FACE_MATCH_LOCAL_ENGINE_OFFLINE": "The self-hosted recognition service cannot be reached right now (it may be shut down overnight) and Tencent Cloud did not accept these photos. Approve again once it is back",
       "FACE_MATCH_WITHDRAW_PENDING": "Deletion at Tencent Cloud did not finish, so the enrolment is still valid. Try the withdrawal again later.",
       "FACE_MATCH_TENCENT_AUTH": "Tencent Cloud authentication failed. Ask an administrator to check the admin credentials.",
       "FACE_MATCH_TENCENT_BUSY": "Tencent Cloud is busy. Try again later.",
@@ -435,6 +436,12 @@
       },
       "cleanupPending": "Cleanup pending",
       "cleanupPendingTip": "The entry is inactive, but the person at Tencent Cloud or the reference photos are not fully deleted yet; the system will keep cleaning up.",
+      "localPhotosUnusable": "Photos unusable",
+      "localPhotosUnusableTip": "The self-hosted recognition service found no face in the reference photos, so stores using it will not recognise this person. Withdraw the entry and resubmit it with clear front-facing photos.",
+      "activationNotices": {
+        "tencentBackupMissing": "The entry is active. Tencent Cloud did not accept these photos: self-hosted recognition is unaffected, but this person would not be recognised if the store switches back to Tencent Cloud.",
+        "photosRejected": "The entry is active, but no face was found in some photos so they are not used. The remaining photos are matched as usual."
+      },
       "thumb": {
         "alt": "Entry reference photo thumbnail",
         "unavailable": "Reference photo unavailable right now",

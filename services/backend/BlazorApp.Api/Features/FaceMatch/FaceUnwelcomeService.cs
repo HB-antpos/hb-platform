@@ -10,8 +10,10 @@ namespace BlazorApp.Api.Features.FaceMatch;
 /// 2. 证据引用必填、到期日必填且上限 12 个月；
 /// 3. 非管理员：提交人 ≠ 批准人；<b>管理员一个人批准即可生效（2026-10-13 用户决定）</b>：可以批准自己提交的条目，
 ///    Other 类别也只需一位管理员批准，自批 / 单人批准在审计里留痕（Result 为 active;self-approved / active;admin-solo）。
-///    批准后才在腾讯云建人，且至少一个生效门店已开启名单（UnwelcomeListEnabled，只看这个开关；
+///    批准后才把照片放进人脸库，且至少一个生效门店已开启名单（UnwelcomeListEnabled，只看这个开关；
 ///    专项评估 / 律师确认等记录缺口在门店档案里是警告，不在这里拦截）——开关没开之前，照片只留在私有桶里，不会发往腾讯云；
+///    <b>照片能不能用由门店实际使用的引擎说了算（2026-12-30 用户决定）</b>：生效门店全部用自建引擎时，自建引擎收下即生效，
+///    腾讯云照样尝试写一份（留着能切回去），失败只提示；其余情况仍以腾讯云为准。自建引擎连不上时退回腾讯云的规则；
 /// 4. 撤回 / 到期：先把状态改成 Withdrawn / Expired（接收端只用 Active 条目，立即停止匹配），再 DeletePerson 并删参考照片，
 ///    删不干净的由后台任务重试（照片键清空即清理完成的标志）；
 ///    <b>到期后的宽限期（2026-12-03 用户决定）</b>：生效过的条目到期时照旧立即 DeletePerson（停止比对），但参考照片在私有桶里
@@ -25,6 +27,8 @@ namespace BlazorApp.Api.Features.FaceMatch;
 public sealed class FaceUnwelcomeService(
     SqlSugarContext context,
     IFaceLibrary library,
+    IFaceLocalLibraryClient localLibrary,
+    FaceLocalLibrarySyncState localState,
     IFaceMatchObjectStore objectStore,
     IFaceMatchSettingsProvider settingsProvider,
     IFaceMatchAudit audit,
@@ -43,6 +47,17 @@ public sealed class FaceUnwelcomeService(
 
     /// <summary>缩略图响应里回显编号的最大长度（非法的超长输入不原样回显）。</summary>
     private const int MaxEchoIdLength = 64;
+
+    /// <summary>
+    /// 批准时先探一下自建引擎在不在：它的机器夜间关机，关着时连接会一直挂起，不能让批准的人等到客户端的两分钟时限。
+    /// </summary>
+    private static readonly TimeSpan LocalProbeTimeout = TimeSpan.FromSeconds(8);
+
+    /// <summary>探到之后，上传照片并在对端逐张算特征的时限（最多 5 张）。</summary>
+    private static readonly TimeSpan LocalStoreTimeout = TimeSpan.FromSeconds(30);
+
+    /// <summary>审计结果后缀：条目已生效，但腾讯云没有收下（切回腾讯云引擎前按它找出要补的人）。Result 列最长 32 位。</summary>
+    internal const string NoTencentAuditSuffix = ";no-tencent";
 
     private readonly ISqlSugarClient _db = context.Db;
 
@@ -228,6 +243,7 @@ public sealed class FaceUnwelcomeService(
         var needed = adminSolo ? 1 : policyNeeded;
         var done = ApprovalsDone(entry);
         var names = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        IReadOnlyList<string> notices = [];
 
         if (done + 1 < needed)
         {
@@ -249,30 +265,32 @@ public sealed class FaceUnwelcomeService(
         }
         else
         {
-            await ActivateAsync(entry, actor, nowUtc, cancellationToken);
+            var enrollment = await ActivateAsync(entry, actor, nowUtc, cancellationToken);
+            notices = enrollment.Notices;
             // 审计留痕：自批、管理员单人批准 Other 类别（本应两位）都要看得出来。Result 列最长 32 位。
             var approvalResult = selfApproval
                 ? "active;self-approved"
                 : adminSolo && policyNeeded > 1 && done == 0 ? "active;admin-solo" : "active";
-            await audit.WriteAsync(actor, FaceMatchAuditActions.EntryApprove, null, entry.EntryId, approvalResult, cancellationToken);
+            await audit.WriteAsync(
+                actor, FaceMatchAuditActions.EntryApprove, null, entry.EntryId, approvalResult + enrollment.AuditSuffix, cancellationToken);
         }
 
         await FillNamesAsync(names, [entry], cancellationToken);
-        return ToDto(entry, names, actor, canApprove: false);
+        return ToDto(entry, names, actor, canApprove: false) with { ActivationNotices = notices };
     }
 
     /// <summary>
-    /// 最后一位批准人通过：读私有桶里的参考照片 → 腾讯云建人 → 条目改 Active。
-    /// 没有任何生效门店开启名单（UnwelcomeListEnabled）时拒绝（开关没开就不把照片发往境外）；DB 更新失败或被并发改动时回滚腾讯云人员。
+    /// 最后一位批准人通过：读私有桶里的参考照片 → 放进人脸库（见 <see cref="EnrollPersonAsync"/>）→ 条目改 Active。
+    /// 没有任何生效门店开启名单（UnwelcomeListEnabled）时拒绝（开关没开就不把照片发往境外）；DB 更新失败或被并发改动时回滚刚建的人员。
     /// </summary>
-    private async Task ActivateAsync(FaceUnwelcomeEntry entry, FaceMatchActor actor, DateTime nowUtc, CancellationToken cancellationToken)
+    private async Task<LibraryEnrollment> ActivateAsync(FaceUnwelcomeEntry entry, FaceMatchActor actor, DateTime nowUtc, CancellationToken cancellationToken)
     {
-        var keys = await RequireActivationReadyAsync(entry, cancellationToken);
+        var source = await RequireActivationReadyAsync(entry, cancellationToken);
 
-        var personCreated = false;
+        var enrollment = new LibraryEnrollment();
         try
         {
-            await CreateLibraryPersonAsync(entry, keys, () => personCreated = true, cancellationToken);
+            await EnrollPersonAsync(entry, source, enrollment, replaceExisting: false, cancellationToken);
 
             var isSecond = entry.ApprovedBy != null;
             // 表达式里只放局部变量：SqlSugar 会把方法调用 / 三元表达式翻译成 SQL。
@@ -323,23 +341,20 @@ public sealed class FaceUnwelcomeService(
 
             entry.ReviewDueAtUtc = ReviewDue(entry.ExpiresAtUtc, nowUtc);
             entry.ActivatedAtUtc = nowUtc;
+            return enrollment;
         }
         catch (Exception ex) when (ex is FaceLibraryException or FaceMatchStoreException or FaceMatchException)
         {
-            if (personCreated)
-            {
-                await TryDeletePersonAsync(entry.TencentPersonId);
-            }
-
+            await RollbackEnrollmentAsync(entry, enrollment);
             throw ConvertActivationFailure(ex);
         }
     }
 
     /// <summary>
     /// 入名单（批准生效 / 到期后续期）的前置条件：功能开启、腾讯云可用、私有桶已配置、至少一个生效门店开启了名单、参考照片还在。
-    /// 返回参考照片的对象键。
+    /// 返回参考照片的对象键，以及照片能不能用由谁说了算。
     /// </summary>
-    private async Task<IReadOnlyList<string>> RequireActivationReadyAsync(FaceUnwelcomeEntry entry, CancellationToken cancellationToken)
+    private async Task<ActivationSource> RequireActivationReadyAsync(FaceUnwelcomeEntry entry, CancellationToken cancellationToken)
     {
         var settings = settingsProvider.Resolved;
         if (!settings.Enabled || !library.IsAvailable)
@@ -355,8 +370,9 @@ public sealed class FaceUnwelcomeService(
         var scope = FaceMatchRules.SplitStoreScope(entry.StoreScope);
         var enabledStores = await _db.Queryable<FaceStoreProfile>()
             .Where(p => scope.Contains(p.StoreCode) && p.UnwelcomeListEnabled)
-            .AnyAsync(cancellationToken);
-        if (!enabledStores)
+            .Select(p => new { p.StoreCode, p.Engine })
+            .ToListAsync(cancellationToken);
+        if (enabledStores.Count == 0)
         {
             throw new FaceMatchException(
                 409, "FACE_MATCH_UNWELCOME_NOT_ENABLED",
@@ -369,26 +385,136 @@ public sealed class FaceUnwelcomeService(
             throw FaceMatchErrors.ImageGone();
         }
 
-        return keys;
+        // 只要有一家店用的不是自建引擎（腾讯云，或「跟随接收服务配置」——这里看不到那份配置），就仍以腾讯云为准：
+        // 否则条目显示已生效，那家店却比对不到这个人。
+        return new ActivationSource(keys, enabledStores.All(p => p.Engine == FaceStoreEngine.Local));
+    }
+
+    /// <summary>生效前的准备结果：参考照片的对象键；<paramref name="LocalDecides"/> 为 true 表示照片能不能用由自建引擎说了算。</summary>
+    private sealed record ActivationSource(IReadOnlyList<string> Keys, bool LocalDecides);
+
+    /// <summary>一次放库的进度：后续任何一步失败时据此回滚；成功后据此给操作人提示、写审计。</summary>
+    private sealed class LibraryEnrollment
+    {
+        public bool TencentCreated { get; set; }
+        public bool LocalStored { get; set; }
+        public bool LocalRejectedSome { get; set; }
+
+        /// <summary>自建引擎已收下、腾讯云没有建出这个人。</summary>
+        public bool TencentBackupMissing => LocalStored && !TencentCreated;
+
+        public string AuditSuffix => TencentBackupMissing ? NoTencentAuditSuffix : string.Empty;
+
+        public IReadOnlyList<string> Notices =>
+        [
+            .. TencentBackupMissing ? new[] { FaceUnwelcomeActivationNotices.TencentBackupMissing } : [],
+            .. LocalRejectedSome ? new[] { FaceUnwelcomeActivationNotices.PhotosRejected } : [],
+        ];
     }
 
     /// <summary>
-    /// 读私有桶里的参考照片并在腾讯云名单库建人（第 1 张建人，其余追加人脸）。人员一建出来就回调 onPersonCreated，
-    /// 调用方据此在后续任何一步失败时回滚（删掉这个人员）。有一张照片没通过腾讯云的人脸检测就整体失败。
+    /// 把参考照片放进人脸库。以腾讯云为准的条目：腾讯云收下才算数（自建那份由 <see cref="FaceLocalLibrarySync"/> 每分钟核对补上）。
+    /// 以自建引擎为准的条目：
+    /// 1. 自建引擎一张可用的人脸都没检出 → 照片不可用，也不再把照片发往腾讯云；
+    /// 2. 自建引擎收下 → 腾讯云尽力写一份，失败只记日志和提示，不影响生效；
+    /// 3. 自建引擎连不上 → 退回「腾讯云收下才算数」（自建那份等它恢复后由核对任务补上），夜间关机时段照样能批准。
     /// </summary>
-    private async Task CreateLibraryPersonAsync(
-        FaceUnwelcomeEntry entry, IReadOnlyList<string> keys, Action onPersonCreated, CancellationToken cancellationToken)
+    private async Task EnrollPersonAsync(
+        FaceUnwelcomeEntry entry, ActivationSource source, LibraryEnrollment enrollment, bool replaceExisting, CancellationToken cancellationToken)
     {
         var images = new List<byte[]>();
-        foreach (var key in keys)
+        foreach (var key in source.Keys)
         {
             images.Add(await objectStore.ReadAsync(key, FaceMatchRules.MaxImageBytes, cancellationToken));
+        }
+
+        if (!source.LocalDecides)
+        {
+            await CreateTencentPersonAsync(entry, images, enrollment, replaceExisting, cancellationToken);
+            return;
+        }
+
+        var localAccepted = await TryStoreLocallyAsync(entry, source.Keys, images, enrollment, cancellationToken);
+        try
+        {
+            await CreateTencentPersonAsync(entry, images, enrollment, replaceExisting, cancellationToken);
+        }
+        catch (FaceLibraryException ex) when (localAccepted)
+        {
+            logger.LogWarning(
+                "名单条目已由自建引擎收下，腾讯云备份未完成: Entry={EntryId}, Kind={Kind}, Code={Code}", entry.EntryId, ex.Kind, ex.Code);
+        }
+        catch (FaceLibraryException ex) when (ex.Kind == FaceLibraryFailureKind.InvalidImage)
+        {
+            // 自建引擎没机会看这些照片，不能告诉用户「照片不可用」。
+            throw FaceMatchErrors.LocalEngineOffline();
+        }
+    }
+
+    /// <summary>
+    /// 让自建引擎当场收下这个人。返回 true = 已收下；false = 连不上（没配置 / 关机 / 超时 / 鉴权失败）；
+    /// 一张可用的人脸都没有时抛「照片不可用」。同步标签与核对任务一致，条目生效后核对任务不会重传。
+    /// 条目此刻还没生效也不要紧：接收端命中后只认 Active 条目，核对任务也会把多出来的人删掉。
+    /// </summary>
+    private async Task<bool> TryStoreLocallyAsync(
+        FaceUnwelcomeEntry entry, IReadOnlyList<string> keys, IReadOnlyList<byte[]> images, LibraryEnrollment enrollment, CancellationToken cancellationToken)
+    {
+        if (!localLibrary.IsConfigured)
+        {
+            return false;
+        }
+
+        FaceLocalLibraryPutResult result;
+        try
+        {
+            using (var probe = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken))
+            {
+                probe.CancelAfter(LocalProbeTimeout);
+                await localLibrary.ListAsync(FaceMatchRules.UnwelcomeGroupId, probe.Token);
+            }
+
+            using var store = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            store.CancelAfter(LocalStoreTimeout);
+            result = await localLibrary.PutPersonAsync(
+                FaceMatchRules.UnwelcomeGroupId, entry.TencentPersonId, FaceLocalLibrarySync.BuildTag(keys), images, store.Token);
+        }
+        catch (Exception ex) when (ex is FaceLocalLibraryException
+            || (ex is OperationCanceledException && !cancellationToken.IsCancellationRequested))
+        {
+            logger.LogWarning(
+                "名单条目入库时自建引擎不可用，改以腾讯云为准: Entry={EntryId}, Code={Code}",
+                entry.EntryId, ex is FaceLocalLibraryException local ? local.Code : "timeout");
+            return false;
+        }
+
+        if (!result.Stored)
+        {
+            throw FaceMatchErrors.PhotoUnusable();
+        }
+
+        localState.Forget(FaceMatchRules.UnwelcomeGroupId, entry.TencentPersonId);
+        enrollment.LocalStored = true;
+        enrollment.LocalRejectedSome = result.RejectedPhotoIndexes.Count > 0;
+        return true;
+    }
+
+    /// <summary>
+    /// 在腾讯云名单库建人（第 1 张建人，其余追加人脸）。有一张照片没通过腾讯云的人脸检测就抛出；
+    /// 人员一建出来就记进 <paramref name="enrollment"/>，调用方据此回滚。
+    /// </summary>
+    private async Task CreateTencentPersonAsync(
+        FaceUnwelcomeEntry entry, IReadOnlyList<byte[]> images, LibraryEnrollment enrollment, bool replaceExisting, CancellationToken cancellationToken)
+    {
+        if (replaceExisting)
+        {
+            // 兜底：上一次续期失败后回滚没删掉的人员会让 CreatePerson 报「人员已存在」；先删一次（不存在视为成功）让续期可以重试。
+            await library.DeletePersonAsync(entry.TencentPersonId, cancellationToken);
         }
 
         await library.EnsureGroupAsync(FaceMatchRules.UnwelcomeGroupId, FaceMatchRules.UnwelcomeGroupId, cancellationToken);
         await library.CreatePersonAsync(
             FaceMatchRules.UnwelcomeGroupId, entry.TencentPersonId, entry.EntryId, images[0], cancellationToken);
-        onPersonCreated();
+        enrollment.TencentCreated = true;
         if (images.Count > 1)
         {
             var created = await library.CreateFacesAsync(entry.TencentPersonId, images.Skip(1).ToList(), cancellationToken);
@@ -397,6 +523,31 @@ public sealed class FaceUnwelcomeService(
                 throw new FaceLibraryException(
                     FaceLibraryFailureKind.InvalidImage, "PartialFaces", "部分参考照片没有通过腾讯云的人脸检测。");
             }
+        }
+    }
+
+    /// <summary>条目没能生效：把刚放进两边人脸库的人员删掉。</summary>
+    private async Task RollbackEnrollmentAsync(FaceUnwelcomeEntry entry, LibraryEnrollment enrollment)
+    {
+        if (enrollment.TencentCreated)
+        {
+            await TryDeletePersonAsync(entry.TencentPersonId);
+        }
+
+        if (!enrollment.LocalStored)
+        {
+            return;
+        }
+
+        try
+        {
+            using var timeout = new CancellationTokenSource(LocalProbeTimeout);
+            await localLibrary.DeletePersonAsync(FaceMatchRules.UnwelcomeGroupId, entry.TencentPersonId, timeout.Token);
+        }
+        catch (Exception ex) when (ex is FaceLocalLibraryException or OperationCanceledException)
+        {
+            // 不用人工处理：条目不是 Active，接收端不会认；核对任务下一轮会把这个多出来的人删掉。
+            logger.LogWarning("名单入库失败后回滚自建引擎人员未完成，由核对任务清理: Entry={EntryId}", entry.EntryId);
         }
     }
 
@@ -443,6 +594,7 @@ public sealed class FaceUnwelcomeService(
         }
 
         string result;
+        IReadOnlyList<string> notices = [];
         if (entry.Status == FaceUnwelcomeEntryStatus.Active)
         {
             // 生效中：只改到期日。条件更新只认「仍是 Active」——后台任务刚把它停用（Expired）时这里更新不到，
@@ -471,8 +623,9 @@ public sealed class FaceUnwelcomeService(
                     409, "FACE_MATCH_ENTRY_CLEANUP_IN_PROGRESS", "条目刚到期，系统正在停用它，请几分钟后再续期。");
             }
 
-            await ReactivateAsync(entry, newExpiresAtUtc, nowUtc, cancellationToken);
-            result = "reactivated";
+            var enrollment = await ReactivateAsync(entry, newExpiresAtUtc, nowUtc, cancellationToken);
+            notices = enrollment.Notices;
+            result = "reactivated" + enrollment.AuditSuffix;
         }
         else
         {
@@ -486,24 +639,22 @@ public sealed class FaceUnwelcomeService(
         var names = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         await FillNamesAsync(names, [entry], cancellationToken);
         // 能调用到这里的人一定持有 Approve（控制器策略），返回值里的 canApprove / canRenew 按持有计算。
-        return ToDto(entry, names, actor, canApprove: true);
+        return ToDto(entry, names, actor, canApprove: true) with { ActivationNotices = notices };
     }
 
     /// <summary>
-    /// 到期后续期：重新在腾讯云建人 → 条目恢复 Active 并写新到期日。条件更新要求条目仍是「已到期、人员已删、照片还在」，
+    /// 到期后续期：重新把照片放进人脸库 → 条目恢复 Active 并写新到期日。条件更新要求条目仍是「已到期、人员已删、照片还在」，
     /// 更新不到（期间被撤回 / 被别人续期 / 照片被清理）或任何一步失败都回滚刚建的人员。
     /// </summary>
-    private async Task ReactivateAsync(
+    private async Task<LibraryEnrollment> ReactivateAsync(
         FaceUnwelcomeEntry entry, DateTime newExpiresAtUtc, DateTime nowUtc, CancellationToken cancellationToken)
     {
-        var keys = await RequireActivationReadyAsync(entry, cancellationToken);
+        var source = await RequireActivationReadyAsync(entry, cancellationToken);
 
-        var personCreated = false;
+        var enrollment = new LibraryEnrollment();
         try
         {
-            // 兜底：上一次续期失败后回滚没删掉的人员会让 CreatePerson 报「人员已存在」；先删一次（不存在视为成功）让续期可以重试。
-            await library.DeletePersonAsync(entry.TencentPersonId, cancellationToken);
-            await CreateLibraryPersonAsync(entry, keys, () => personCreated = true, cancellationToken);
+            await EnrollPersonAsync(entry, source, enrollment, replaceExisting: true, cancellationToken);
 
             // 表达式里只放局部变量：SqlSugar 会把方法调用翻译成 SQL；清空可空列用值为 null 的局部变量（生成参数化的 NULL）。
             var reviewDue = ReviewDue(newExpiresAtUtc, nowUtc);
@@ -534,14 +685,11 @@ public sealed class FaceUnwelcomeService(
             entry.ReviewDueAtUtc = reviewDue;
             entry.ActivatedAtUtc = nowUtc;
             entry.PersonDeletedAtUtc = null;
+            return enrollment;
         }
         catch (Exception ex) when (ex is FaceLibraryException or FaceMatchStoreException or FaceMatchException)
         {
-            if (personCreated)
-            {
-                await TryDeletePersonAsync(entry.TencentPersonId);
-            }
-
+            await RollbackEnrollmentAsync(entry, enrollment);
             throw ConvertActivationFailure(ex);
         }
     }
@@ -1428,6 +1576,9 @@ public sealed class FaceUnwelcomeService(
             StatusName = FaceMatchRules.EntryStatusName(e.Status),
             PhotoCount = photoKeys.Count,
             DisputeNote = e.DisputeNote,
+            // 自建引擎关机时批准的条目是按腾讯云的结论生效的，等它开机核对时仍可能一张都用不了：必须让人在页面上看见。
+            LocalPhotosUnusable = active
+                && localState.IsRejected(FaceMatchRules.UnwelcomeGroupId, e.TencentPersonId, FaceLocalLibrarySync.BuildTag(photoKeys)),
             ExpiringSoon = active && e.ExpiresAtUtc - nowUtc <= TimeSpan.FromDays(FaceMatchRules.ExpiryReminderDays),
             DaysToExpiry = daysToExpiry,
             // 管理员一个人批准即可生效：不排除自己提交的，也不排除自己已批准过一次的；非管理员两条都排除。

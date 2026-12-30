@@ -88,6 +88,7 @@
     <Compile Include="FaceStaffTests.cs" />
     <Compile Include="FaceUnwelcomeTests.cs" />
     <Compile Include="FaceUnwelcomeRenewalTests.cs" />
+    <Compile Include="FaceUnwelcomeLocalEngineTests.cs" />
     <Compile Include="FaceCaptureResultServiceTests.cs" />
     <Compile Include="FaceMatchHitResultServiceTests.cs" />
     <Compile Include="FaceCaptureThumbnailServiceTests.cs" />

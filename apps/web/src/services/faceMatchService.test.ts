@@ -166,6 +166,8 @@ const entryPayload = {
   daysToExpiry: 12,
   canApprove: true,
   cleanupPending: true,
+  activationNotices: ['tencent-backup-missing', 7],
+  localPhotosUnusable: true,
   canRenew: true,
   renewableUntilUtc: '2027-10-31T00:00:00Z',
 }
@@ -475,6 +477,11 @@ try {
   assert.equal(entries.items[0].approvalsNeeded, 2)
   assert.equal(entries.items[0].cleanupPending, true, '清理未完成标志')
   assert.equal(normalizeFaceUnwelcomeEntry({}).cleanupPending, false, '缺字段按没有待清理处理')
+  // 生效提示与「照片用不了」：老后端没有这两个字段时按没有提示处理
+  assert.deepEqual(entries.items[0].activationNotices, ['tencent-backup-missing'], '生效提示只保留字符串')
+  assert.equal(entries.items[0].localPhotosUnusable, true)
+  assert.deepEqual(normalizeFaceUnwelcomeEntry({}).activationNotices, [])
+  assert.equal(normalizeFaceUnwelcomeEntry({}).localPhotosUnusable, false)
   // 续期字段：canRenew 只认布尔 true；renewableUntilUtc 只认非空字符串；老后端没有这两个字段按「不能续期 / 不在保留期内」
   assert.equal(entries.items[0].canRenew, true, '能否续期以服务端为准')
   assert.equal(entries.items[0].renewableUntilUtc, '2027-10-31T00:00:00Z')
@@ -512,7 +519,8 @@ try {
   assert.equal(lastCall().init?.method, 'POST')
   assert.ok(lastCall().init?.body instanceof FormData)
 
-  await approveUnwelcomeEntry('E1')
+  const approved = await approveUnwelcomeEntry('E1')
+  assert.deepEqual(approved.activationNotices, ['tencent-backup-missing'], '批准的响应带生效提示')
   assert.equal(lastCall().url, '/api/react/v1/face-match/unwelcome/entries/E1/approve')
   assert.equal(lastCall().init?.body, undefined)
   await withdrawUnwelcomeEntry('E1', 'mistake')

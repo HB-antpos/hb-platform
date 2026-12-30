@@ -770,7 +770,7 @@ public sealed class FaceMatchMaintenanceTests : IDisposable
         services.AddSingleton(sp => new FaceStaffService(
             _h.Database.Context, _h.Library, _h.Store, _h.Settings, sp.GetRequiredService<IFaceMatchAudit>(), clock, _h.Logs.CreateLogger<FaceStaffService>()));
         services.AddSingleton(sp => new FaceUnwelcomeService(
-            _h.Database.Context, _h.Library, _h.Store, _h.Settings, sp.GetRequiredService<IFaceMatchAudit>(), _h.Alerts, clock, _h.Logs.CreateLogger<FaceUnwelcomeService>()));
+            _h.Database.Context, _h.Library, _h.Local, _h.LocalState, _h.Store, _h.Settings, sp.GetRequiredService<IFaceMatchAudit>(), _h.Alerts, clock, _h.Logs.CreateLogger<FaceUnwelcomeService>()));
         services.AddSingleton(sp => new FaceMatchMaintenance(
             _h.Database.Context, _h.Library, _h.Store, _h.Settings, sp.GetRequiredService<FaceStaffService>(),
             sp.GetRequiredService<FaceUnwelcomeService>(), _h.Publisher, sp.GetRequiredService<IFaceMatchAudit>(), _h.Alerts, clock,
