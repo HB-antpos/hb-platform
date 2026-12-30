@@ -60,6 +60,7 @@
       "FACE_MATCH_NOT_FOUND": "没有找到对应的记录，或你无权操作它",
       "FACE_MATCH_GATE_NOT_MET": "启用前置条件未满足：请先补全下方列出的缺项后再保存（合规记录缺口只是警告，不在此列）",
       "FACE_MATCH_PHOTO_UNUSABLE": "照片无法使用（没有检测到清晰的单人正脸，或质量不合格），请更换照片",
+      "FACE_MATCH_LOCAL_ENGINE_OFFLINE": "自建识别服务现在连不上（可能在夜间关机时段），腾讯云又没有接受这些照片。请等它恢复后再批准",
       "FACE_MATCH_TENCENT_AUTH": "腾讯云认证失败，请联系管理员检查管理凭据",
       "FACE_MATCH_TENCENT_BUSY": "腾讯云繁忙，请稍后重试",
       "FACE_MATCH_TENCENT_LIMIT": "已达到腾讯云人员或人脸数量上限，请联系管理员",
@@ -128,6 +129,11 @@
     "empty": "没有名单条目",
     "expiringSoon": "{{days}} 天后到期",
     "cleanupPending": "清理中",
+    "localPhotosUnusable": "照片用不了，自建识别认不出",
+    "activationNotices": {
+      "tencentBackupMissing": "已生效。腾讯云没有收下这组照片：现在用自建识别不受影响，以后切回腾讯云时会认不出这个人。",
+      "photosRejected": "已生效，但有照片检不出人脸，没有用上；其余照片照常比对。"
+    },
     "renewableUntil": "可续期至 {{date}}",
     "category": {
       "violence": "暴力或威胁（员工或顾客）",

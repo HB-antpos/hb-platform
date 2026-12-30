@@ -12,6 +12,8 @@ const INITIATOR_SOURCE_KEYS: Record<string, string> = {
   LocalSupplierInvoice: "sources.localSupplierInvoice",
   DomesticImport: "sources.domesticImport",
   StoreOrderImportPriceVariance: "sources.storeOrderImportPriceVariance",
+  // Web 后台「商品陈列图」设计器里就地改价 / 设建议折扣。
+  Planogram: "sources.planogram",
 };
 
 export function resolveInitiatorSourceLabel(

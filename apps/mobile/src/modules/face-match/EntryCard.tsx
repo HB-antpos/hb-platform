@@ -103,6 +103,8 @@ export function EntryCard({
         {isEntryInRenewalGrace(entry) ? (
           <Tag tone="warning" icon="history" label={t("unwelcome.renewableUntil", { date: formatLocalDate(entry.renewableUntilUtc) })} />
         ) : null}
+        {/* 状态是已生效，但自建识别服务用不了这组照片：实际认不出这个人，不能只显示「已生效」。 */}
+        {entry.localPhotosUnusable ? <Tag tone="danger" icon="account-alert-outline" label={t("unwelcome.localPhotosUnusable")} /> : null}
         {/* 条目已失效但腾讯云侧人员 / 参考照片还没删干净：提示后台仍在清理（不是已经删除完毕）。 */}
         {entry.cleanupPending ? <Tag tone="info" icon="broom" label={t("unwelcome.cleanupPending")} /> : null}
       </View>

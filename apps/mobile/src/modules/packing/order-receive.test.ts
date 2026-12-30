@@ -56,6 +56,7 @@ function summary(overrides: Partial<PackCartonSummary> & Pick<PackCartonSummary,
     activatedAtUtc: null,
     labelPrintCount: 0,
     labelPrintedAtUtc: null,
+    coverProduct: null,
     ...overrides,
   };
 }

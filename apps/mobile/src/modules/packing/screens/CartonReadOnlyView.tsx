@@ -3,7 +3,6 @@ import { ScrollView, StyleSheet, View } from "react-native";
 import { Button, Text } from "react-native-paper";
 import { useRouter } from "expo-router";
 import { MaterialCommunityIcons } from "@expo/vector-icons";
-import { ProductThumb } from "@/modules/warehouse-picking/components/ProductThumb";
 import { useAppTranslation } from "@/shared/i18n/use-app-translation";
 import { printErrorDetail } from "../packing-errors";
 import { formatLocalTime, type ViewMode } from "../packing-logic";
@@ -11,6 +10,7 @@ import { usePackPreferences } from "../pack-preferences";
 import { printCartonLabel } from "../pack-print";
 import { usePackRoutes } from "../use-pack-side";
 import type { PackCartonDetail } from "../types";
+import { PackProductRow } from "../components/ProductViews";
 import { destinationText } from "../components/destination-text";
 import { KeyValueRow, PACK_COLORS, SectionTitle, packStyles } from "../components/pack-ui";
 
@@ -96,21 +96,7 @@ export function CartonReadOnlyView({
       <SectionTitle title={t("pack.items")} right={t("counts.skuPieces", { sku: carton.skuCount, pieces: carton.pieceCount })} />
       <View style={packStyles.cardList}>
         {carton.items.map((item, index) => (
-          <View key={item.productCode} style={[styles.itemRow, index > 0 ? styles.itemDivider : null]}>
-            <ProductThumb uri={item.productImage} size={40} />
-            <View style={styles.itemMid}>
-              <Text numberOfLines={1} style={styles.itemName}>
-                {item.productName || item.productCode}
-              </Text>
-              <Text numberOfLines={1} style={styles.itemCodes}>
-                {item.itemNumber || item.productCode}
-              </Text>
-            </View>
-            <Text style={styles.itemQty}>
-              {item.quantity}
-              <Text style={styles.itemUnit}>{` ${t("counts.unitPcs")}`}</Text>
-            </Text>
-          </View>
+          <PackProductRow key={item.productCode} product={item} quantity={item.quantity} divider={index > 0} />
         ))}
       </View>
 
@@ -146,11 +132,4 @@ const styles = StyleSheet.create({
   infoCard: { flexDirection: "row", alignItems: "center", gap: 10, backgroundColor: PACK_COLORS.infoBg, borderColor: PACK_COLORS.infoBorder },
   doneCard: { flexDirection: "row", alignItems: "center", gap: 10, backgroundColor: PACK_COLORS.successBg, borderColor: PACK_COLORS.successBorder },
   bannerText: { flex: 1, fontSize: 14, lineHeight: 20, fontWeight: "600", color: PACK_COLORS.ink },
-  itemRow: { minHeight: 56, flexDirection: "row", alignItems: "center", gap: 10, paddingVertical: 6 },
-  itemDivider: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: PACK_COLORS.outlineMuted },
-  itemMid: { flex: 1, minWidth: 0 },
-  itemName: { fontSize: 14, lineHeight: 20, fontWeight: "600", color: PACK_COLORS.ink },
-  itemCodes: { fontFamily: "monospace", fontSize: 12, lineHeight: 17, color: PACK_COLORS.textSecondary },
-  itemQty: { fontSize: 17, fontWeight: "700", color: PACK_COLORS.ink, fontVariant: ["tabular-nums"] },
-  itemUnit: { fontSize: 12, fontWeight: "400", color: PACK_COLORS.textSecondary },
 });

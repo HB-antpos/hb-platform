@@ -1041,6 +1041,10 @@
       "name": "Pack cartons and pallets (store)",
       "description": "In the app and on the web (Packing), store staff scan items into cartons, seal and print carton labels, build pallets, keep stock in the store, send cartons to other stores or the warehouse, receive deliveries by scanning, and look up where an item is. Limited to the stores the user belongs to."
     },
+    "StorePacking.Reopen": {
+      "name": "Reopen cartons (store)",
+      "description": "In the app and on the web (Store packing), reopen a sealed carton to add or remove products, or reopen a sealed pallet. The carton and pallet numbers stay the same, and the person and time are recorded. Limited to the stores the user belongs to; also needs Pack cartons and pallets (store). Store managers and administrators have it automatically."
+    },
     "Warehouse.StartPicking": {
       "name": "Start picking on print",
       "description": "Web page /warehouse/store-order/picking/:id - printing or downloading the picking sheet moves the order from Submitted to Picking. Granted separately from order editing; not included with Manage warehouse."

@@ -8,6 +8,7 @@ import {
   normalizeCartonDetail,
   normalizeCartonList,
   normalizeCartonLookup,
+  normalizeCopy,
   normalizeDestinations,
   normalizeIncoming,
   normalizeLabelsPrinted,
@@ -52,15 +53,17 @@ export async function fetchDestinations(ownerCode: string, signal?: AbortSignal)
 
 // ---- 箱 ----
 
+/** take：最多返回前几只（最近改动的在前），「加载更多」就是加大它重新取；不传由后端定默认值。 */
 export async function fetchCartons(
   ownerCode: string,
   filter: CartonFilter,
   keyword: string,
   mine: boolean,
   signal?: AbortSignal,
+  take?: number,
 ) {
   const response = await apiClient.get(`${BASE}/cartons`, {
-    params: { ownerCode, filter, keyword: keyword.trim() || undefined, mine: mine || undefined },
+    params: { ownerCode, filter, keyword: keyword.trim() || undefined, mine: mine || undefined, take },
     signal,
   });
   return normalizeCartonList(response.data);
@@ -127,10 +130,22 @@ export async function sealCarton(cartonGuid: string, weightKg: number | null) {
   return normalizeCartonDetail(response.data);
 }
 
-/** 重新开箱：只有店长 / 仓库经理 / 管理员可以，店员返回 403 PACKING_NOT_ALLOWED。 */
+/** 重新开箱：店长 / 仓库经理 / 管理员，或在本店有「分店重新开箱」权限的店员；其他人返回 403 PACKING_NOT_ALLOWED。 */
 export async function reopenCarton(cartonGuid: string) {
   const response = await apiClient.post(carton(cartonGuid, "/reopen"), {});
   return normalizeCartonDetail(response.data);
+}
+
+/**
+ * 复制箱：照一只已封箱的箱建 count 只商品、数量一样的新箱（1..20），直接已封箱。
+ * 同一个 clientRequestId 重放返回之前建好的那几只（duplicate=true），网络超时后可以放心重试。
+ */
+export async function copyCarton(
+  cartonGuid: string,
+  input: PackDestinationRequest & { count: number; clientRequestId: string },
+) {
+  const response = await apiClient.post(carton(cartonGuid, "/copy"), input);
+  return normalizeCopy(response.data);
 }
 
 export async function voidCarton(cartonGuid: string) {
@@ -320,10 +335,19 @@ export async function resolvePackCode(code: string) {
   return normalizeResolve(response.data);
 }
 
-/** allStores 只有店长 / 管理员可用，否则 403。 */
-export async function locateProduct(ownerCode: string, code: string, allStores: boolean, signal?: AbortSignal) {
+/**
+ * 按条码 / 外箱箱码 / 货号查商品放在哪些箱和托盘。allStores 只有店长 / 管理员可用，否则 403。
+ * 一个码对应多个商品时返回里带 candidates，选定后连同 productCode 再查一次。
+ */
+export async function locateProduct(
+  ownerCode: string,
+  code: string,
+  allStores: boolean,
+  signal?: AbortSignal,
+  productCode?: string | null,
+) {
   const response = await apiClient.get(`${BASE}/locate`, {
-    params: { ownerCode, code, allStores: allStores || undefined },
+    params: { ownerCode, code, allStores: allStores || undefined, productCode: productCode || undefined },
     signal,
   });
   return normalizeLocate(response.data);

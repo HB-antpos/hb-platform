@@ -315,3 +315,16 @@ export function mergePages<T>(pages: readonly Pick<FaceMatchPage<T>, "items">[],
   }
   return merged;
 }
+
+// ───────────── 条目生效后的提示 ─────────────
+
+/** 条目已生效、但要提醒操作人的情况（后端 FaceUnwelcomeActivationNotices）→ 文案键；不认识的值忽略。 */
+export const ACTIVATION_NOTICE_KEYS: Record<string, string> = {
+  "tencent-backup-missing": "unwelcome.activationNotices.tencentBackupMissing",
+  "photos-rejected": "unwelcome.activationNotices.photosRejected",
+};
+
+/** 批准 / 续期响应里的提示 → 文案键（按后端顺序）。 */
+export function activationNoticeKeys(entry: Pick<FaceUnwelcomeEntry, "activationNotices">): string[] {
+  return entry.activationNotices.map((code) => ACTIVATION_NOTICE_KEYS[code]).filter((key): key is string => Boolean(key));
+}

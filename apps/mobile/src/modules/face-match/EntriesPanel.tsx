@@ -19,6 +19,7 @@ import { faceMatchApi } from "./api";
 import { describeRowThumbnail, type ThumbDisplay } from "./capture-logic";
 import {
   ENTRY_STATUS_FILTERS,
+  activationNoticeKeys,
   collectEntryThumbnailTargets,
   planEntryThumbnail,
   resolveEntryActions,
@@ -59,6 +60,7 @@ export function EntriesPanel({ config, stores }: { config: FaceMatchConfig; stor
   const [photoEntry, setPhotoEntry] = useState<FaceUnwelcomeEntry | null>(null);
   const [actionError, setActionError] = useState<string | undefined>();
   const [snack, setSnack] = useState("");
+  const [snackHasNotice, setSnackHasNotice] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const { query, items, refresh } = useUnwelcomeEntries(entryStatusFromFilter(statusKey), storeCode, true);
   const writeBlocked = isWriteBlocked(config);
@@ -71,10 +73,13 @@ export function EntriesPanel({ config, stores }: { config: FaceMatchConfig; stor
       if (kind === "withdraw") return faceMatchApi.withdrawEntry(entry.entryId, text ?? "");
       return faceMatchApi.setDisputeNote(entry.entryId, text ?? "");
     },
-    onSuccess: async (_result, input) => {
+    onSuccess: async (result, input) => {
       setAction(null);
       setActionError(undefined);
-      setSnack(t(`unwelcome.${input.kind}.done`));
+      // 条目已生效但有要留意的事（腾讯云没收下备份 / 部分照片用不了）：接在成功提示后面一起显示。
+      const notices = activationNoticeKeys(result);
+      setSnackHasNotice(notices.length > 0);
+      setSnack([`unwelcome.${input.kind}.done`, ...notices].map((key) => t(key)).join("\n"));
       await invalidate();
     },
     onError: async (error) => {
@@ -281,7 +286,7 @@ export function EntriesPanel({ config, stores }: { config: FaceMatchConfig; stor
         onDispute={(entry, text) => run({ kind: "dispute", entry, text })}
       />
       {photoEntry ? <EntryPhotosModal entry={photoEntry} onClose={() => setPhotoEntry(null)} /> : null}
-      <Snackbar visible={snack !== ""} onDismiss={() => setSnack("")} duration={3000}>
+      <Snackbar visible={snack !== ""} onDismiss={() => setSnack("")} duration={snackHasNotice ? 10000 : 3000}>
         {snack}
       </Snackbar>
     </View>

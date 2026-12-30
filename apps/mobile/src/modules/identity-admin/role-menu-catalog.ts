@@ -29,6 +29,8 @@ const WEB_MENU: MenuSource[] = ([
   ["/warehouse/categories", "Categories", "分类管理", ["Warehouse.ManageCategories"]],
   ["/warehouse/locations", "Locations", "库位管理", ["Warehouse.ManageLocations"]],
   ["/warehouse/product-grade-management", "Product grades", "商品等级", ["Warehouse.ManageProducts"]],
+  // 商品陈列图是 Web「仓库管理」下的独立菜单项（地址仍是 /pos-admin/planograms）；与后端 FullMenu 一致，入口只认 Planogram.View（Edit / Manage 经后端别名自动满足）。
+  ["/pos-admin/planograms", "Planograms", "商品陈列图", ["Planogram.View"]],
   ["/domestic-purchase/china-suppliers", "China suppliers", "国内供应商", ["DomesticPurchase.ManageSuppliers"]],
   ["/domestic-purchase/domestic-products", "Domestic products", "国内商品", ["Products.View"]],
   ["/domestic-purchase/prefix-code-management", "Prefix codes", "前缀编码", ["DomesticPurchase.ManagePrefixCodes"]],
@@ -50,8 +52,6 @@ const WEB_MENU: MenuSource[] = ([
   ["/pos-admin/store-product-price", "Store product prices", "分店商品价格", ["StoreProducts.View"]],
   ["/pos-admin/pricing-strategies", "Pricing strategies", "定价策略", ["PricingStrategy.View"]],
   ["/pos-admin/promotions", "Promotions", "促销管理", ["Promotions.View"]],
-  // 商品陈列图是「商品与价格」合并页的页签；与后端 FullMenu 一致，入口只认 Planogram.View（Edit / Manage 经后端别名自动满足）。
-  ["/pos-admin/planograms", "Planograms", "商品陈列图", ["Planogram.View"]],
   ["/pos-admin/advertisements", "Advertisements", "广告管理", ["Advertisements.View"]],
   ["/pos-admin/cash-register-users", "Cashier barcodes", "收银用户", ["Store.ManageOperations"]],
   ["/pos-admin/operation-logs", "Operation logs", "操作日志", ["Permissions.PosTerminal.Audit.View"]],

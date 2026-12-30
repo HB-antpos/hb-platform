@@ -271,11 +271,11 @@ export function PalletScreen({ palletGuid }: { palletGuid: string }) {
           reopenPallet(pallet.palletGuid)
             .then(apply)
             .catch((error: unknown) => {
-              // 403：只有仓库经理 / 管理员可以重新开托。
+              // 403：打开页面以后权限被收回了；按钮本来只对有权限的人显示。
               const info = readPackingError(error);
               setSnackbar(
                 info.status === 403 || info.code === "PACKING_NOT_ALLOWED"
-                  ? t("palletSealed.reopenManagerOnly")
+                  ? t("palletSealed.reopenDenied")
                   : packingErrorMessage(error, t, language),
               );
             })
@@ -609,16 +609,18 @@ export function PalletScreen({ palletGuid }: { palletGuid: string }) {
                 >
                   {t("sealed.reprint")}
                 </Button>
-                <Button
-                  mode="outlined"
-                  icon="lock-open-variant-outline"
-                  disabled={saving}
-                  onPress={reopen}
-                  style={[packStyles.button, packStyles.flex]}
-                  contentStyle={packStyles.buttonContent}
-                >
-                  {t("palletSealed.reopen")}
-                </Button>
+                {scope.canReopenAt(pallet.ownerCode) ? (
+                  <Button
+                    mode="outlined"
+                    icon="lock-open-variant-outline"
+                    disabled={saving}
+                    onPress={reopen}
+                    style={[packStyles.button, packStyles.flex]}
+                    contentStyle={packStyles.buttonContent}
+                  >
+                    {t("palletSealed.reopen")}
+                  </Button>
+                ) : null}
               </View>
             )}
           </View>
