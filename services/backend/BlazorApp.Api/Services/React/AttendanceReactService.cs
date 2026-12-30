@@ -501,6 +501,7 @@ namespace BlazorApp.Api.Services.React
             if (result.MinorCompliance != null)
                 await RecordMinorEmploymentEvaluationAsync(model.UserGuid, model.StoreCode, model.ScheduleGuid, "schedule_updated", result.MinorCompliance);
             await NotifyChatRosterChangedAsync(model.StoreCode, previousWorkDate, model.WorkDate);
+            UpdateChatPunchDays(model.StoreCode, (model.UserGuid, previousWorkDate), (model.UserGuid, model.WorkDate));
             return ApiResponse<AttendanceScheduleDto>.OK(result, "排班已更新");
         }
 
@@ -555,6 +556,10 @@ namespace BlazorApp.Api.Services.React
                 }
             }
             await NotifyChatRosterChangedAsync(storeCode, weekStart);
+            if (affected > 0)
+            {
+                UpdateChatPunchDays(storeCode, publishedSchedules.Select(item => (item.UserGuid, item.WorkDate)).ToArray());
+            }
             return ApiResponse<int>.OK(affected, findings.Count == 0
                 ? "排班已发布"
                 : $"排班已发布；保留 {findings.Count} 条未成年用工提醒");
@@ -629,6 +634,7 @@ namespace BlazorApp.Api.Services.React
             // 走到这里事务已提交；撤回推送在事务之外，失败只记日志。
             await RevokeCancelledScheduleSourceNotificationsAsync(cancelledSources);
             await NotifyChatRosterChangedAsync(model.StoreCode, model.WorkDate);
+            UpdateChatPunchDays(model.StoreCode, (model.UserGuid, model.WorkDate));
             return ApiResponse<bool>.OK(true, "排班已取消");
         }
 

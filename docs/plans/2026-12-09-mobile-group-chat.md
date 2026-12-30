@@ -599,6 +599,7 @@ App 里的开关只管显示，能不能听、能不能说由服务端决定。
 | `POST`、`GET intercom/rt/talk/{编号}/audio` | 传声音、取声音 |
 | `POST /internal/on-shift-changed` | 主后台通知「这个人打卡有变化」。只收主服务器内网来的，另带共享密钥，Nginx 不对外转发；密钥没配或不对一律 404 |
 | `POST /internal/punch-card` | 主后台发来一张打卡卡片，写进这家店的门店群；不推送、不算未读，同一个编号只收一次，没有门店群就不发。校验和上面一样。设计图和颜色规则见 `docs/design/mobile-chat-punch-card-20261215/` |
+| `POST /internal/punch-day` | 改了排班：主后台发来一个人一天的新内容，就地换掉这家店门店群里他那天最新的打卡卡片，不加新消息；没有卡片或内容没变就什么都不做。校验和上面一样 |
 
 上面四个用登录令牌，`intercom/rt/` 下面的用对讲令牌（请求头 `Authorization: Intercom …`），两种不能混用。
 

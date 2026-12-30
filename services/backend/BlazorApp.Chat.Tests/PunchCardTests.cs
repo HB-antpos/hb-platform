@@ -224,6 +224,109 @@ public sealed class PunchCardTests
         Assert.Equal(1L, await scenario.Database.ScalarAsync<long>("SELECT count(*) FROM message WHERE kind = 'punch'"));
     }
 
+    [Fact]
+    public async Task 改了排班_最新那张就地换内容_序号位置不动_不加新消息不算未读()
+    {
+        await using var scenario = await StartAsync();
+        var group = await scenario.CreateStoreGroupAsync("mia", "liam", "ava");
+        await PostAsync(scenario, WithDay("punch:1", RosterDay("19:00")));
+        await PostAsync(scenario, WithDay("punch:2", RosterDay("19:00")));
+        await PostAsync(scenario, WithDay("punch:other", RosterDay("19:00", key: "1001|zoe|2026-12-31")));
+        await scenario.As("liam").SayAsync(group, "早");
+        // 后来才进群的人看不到以前的卡片，变了也不推给他。
+        await scenario.Database.ExecuteAsync("UPDATE conversation_member SET visible_after_seq = 4 WHERE user_guid = 'ava'");
+        var before = await MessagesAsync();
+        var unread = await UnreadAsync();
+        await using var listener = await ChatListener.ConnectAsync(scenario, "mia");
+        await using var newcomer = await ChatListener.ConnectAsync(scenario, "ava");
+
+        Assert.Equal(HttpStatusCode.OK, await PostDayAsync(scenario, RosterDay("17:30")));
+
+        var pushed = await listener.NextAsync("message");
+        Assert.Equal((3, "17:30"), (pushed.GetProperty("seq").GetInt64(), RosterEnd(pushed)));
+        var after = await MessagesAsync();
+        Assert.Equal(before.Select(Identity), after.Select(Identity));
+        Assert.Equal(["19:00", "17:30", "19:00"], after.Where(item => item.GetProperty("kind").GetString() == "punch").Select(RosterEnd));
+        // 只换当天内容，谁、几点打的卡都还在。
+        Assert.Equal("clock_in", after[2].GetProperty("payload").GetProperty("event").GetString());
+        Assert.Equal(unread, await UnreadAsync());
+
+        // 内容一样、没有卡片、没有门店群：都算处理完了，什么都不推。
+        Assert.Equal(HttpStatusCode.OK, await PostDayAsync(scenario, RosterDay("17:30")));
+        Assert.Equal(HttpStatusCode.OK, await PostDayAsync(scenario, RosterDay("17:30", key: "1001|nobody|2026-12-31")));
+        Assert.Equal(HttpStatusCode.OK, await PostDayAsync(scenario, RosterDay("12:00"), storeCode: "1002"));
+        await scenario.As("liam").SayAsync(group, "价签打好了");
+        Assert.Equal("text", (await listener.NextAsync("message")).GetProperty("kind").GetString());
+        Assert.Equal("text", (await newcomer.NextAsync("message")).GetProperty("kind").GetString());
+
+        async Task<long> UnreadAsync() => (await FindAsync(scenario, "mia", group)).GetProperty("unreadCount").GetInt64();
+
+        async Task<List<JsonElement>> MessagesAsync() =>
+            (await scenario.As("mia").GetAsync($"conversations/{group}/messages?limit=50")).GetProperty("items").EnumerateArray().ToList();
+
+        static (long, string?, string?) Identity(JsonElement item) =>
+            (item.GetProperty("seq").GetInt64(), item.GetProperty("id").GetString(), item.GetProperty("createdAt").GetString());
+
+        static string? RosterEnd(JsonElement item) =>
+            item.GetProperty("payload").GetProperty("day").GetProperty("shifts")[0].GetProperty("rosterEnd").GetString();
+    }
+
+    [Fact]
+    public async Task 上班时间改晚了_未打卡撤下_到点还没来能再报一次()
+    {
+        await using var scenario = await StartAsync();
+        var group = await scenario.CreateStoreGroupAsync("mia");
+        Assert.Equal(HttpStatusCode.OK, await PostAsync(scenario, NotClockedIn("09:00")));
+        Assert.Equal(HttpStatusCode.OK, await PostAsync(scenario, NotClockedIn("09:00")));
+        Assert.Equal(1L, await CountAsync());
+
+        Assert.Equal(HttpStatusCode.OK, await PostDayAsync(scenario, NoShift));
+        var withdrawn = (await FindAsync(scenario, "mia", group)).GetProperty("lastMessage");
+        Assert.Equal((2, 0), (
+            withdrawn.GetProperty("seq").GetInt64(), withdrawn.GetProperty("payload").GetProperty("day").GetProperty("shifts").GetArrayLength()));
+
+        Assert.Equal(HttpStatusCode.OK, await PostAsync(scenario, NotClockedIn("12:00")));
+        Assert.Equal(HttpStatusCode.OK, await PostAsync(scenario, NotClockedIn("12:00")));
+        Assert.Equal(2L, await CountAsync());
+        Assert.Equal(3, (await FindAsync(scenario, "mia", group)).GetProperty("lastSeq").GetInt64());
+
+        Task<long> CountAsync() => scenario.Database.ScalarAsync<long>("SELECT count(*) FROM message WHERE kind = 'punch'");
+
+        static JsonObject NotClockedIn(string start)
+        {
+            var card = WithDay("not-clocked-in:s-1", RosterDay("17:30", start, segments: "[]"));
+            (card["event"], card["tone"], card["time"], card["rosterStart"]) = ("not_clocked_in", null, null, start);
+            return card;
+        }
+    }
+
+    [Fact]
+    public async Task 改排班的内容不对回400_密钥不对404_新卡片仍然不能是空的()
+    {
+        await using var scenario = await StartAsync();
+        await scenario.CreateStoreGroupAsync("mia");
+
+        Assert.Equal(HttpStatusCode.NotFound, await PostDayAsync(scenario, RosterDay("17:30"), secret: null));
+        Assert.Equal(HttpStatusCode.NotFound, await PostDayAsync(scenario, "{}", secret: Key + "x"));
+        Assert.Equal(HttpStatusCode.BadRequest, await PostDayAsync(scenario, "null"));
+        Assert.Equal(HttpStatusCode.BadRequest, await PostDayAsync(scenario, "{}"));
+        Assert.Equal(HttpStatusCode.BadRequest, await PostDayAsync(scenario, RosterDay("5:30 pm")));
+        Assert.Equal(HttpStatusCode.BadRequest, await PostDayAsync(scenario, RosterDay("17:30"), storeCode: " "));
+        Assert.Equal(HttpStatusCode.BadRequest, await PostAsync(scenario, WithDay("punch:1", NoShift)));
+    }
+
+    private const string DayKey = "1001|liam|2026-12-31";
+
+    /// <summary>没有班可写。</summary>
+    private const string NoShift = $$"""{"key":"{{DayKey}}","workDate":"2026-12-31","utcOffsetMinutes":600,"shifts":[],"meals":[]}""";
+
+    private static string RosterDay(
+        string end, string start = "09:00", string key = DayKey, string segments = """[{"in":"08:54","inTone":"on_time","out":null,"outTone":null}]""") =>
+        $$"""{"key":"{{key}}","workDate":"2026-12-31","utcOffsetMinutes":600,"shifts":[{"rosterStart":"{{start}}","rosterEnd":"{{end}}","segments":{{segments}}}],"meals":[]}""";
+
+    private static Task<HttpStatusCode> PostDayAsync(ChatScenario scenario, string day, string storeCode = "1001", string? secret = Key) =>
+        PostAsync(scenario, new JsonObject { ["storeCode"] = storeCode, ["day"] = JsonNode.Parse(day) }, secret, "/internal/punch-day");
+
     private static JsonObject WithDay(string key, string day)
     {
         var card = JsonSerializer.SerializeToNode(ClockIn(key))!.AsObject();
@@ -241,10 +344,10 @@ public sealed class PunchCardTests
     private static async Task<JsonElement> FindAsync(ChatScenario scenario, string userGuid, string group) =>
         (await scenario.As(userGuid).GetAsync("conversations")).EnumerateArray().Single(item => item.GetProperty("id").GetString() == group);
 
-    private static async Task<HttpStatusCode> PostAsync(ChatScenario scenario, object card, string? key = Key)
+    private static async Task<HttpStatusCode> PostAsync(ChatScenario scenario, object card, string? key = Key, string path = "/internal/punch-card")
     {
         using var http = scenario.App.CreateClient();
-        using var request = new HttpRequestMessage(HttpMethod.Post, "/internal/punch-card") { Content = JsonContent.Create(card) };
+        using var request = new HttpRequestMessage(HttpMethod.Post, path) { Content = JsonContent.Create(card) };
         if (key != null)
         {
             request.Headers.TryAddWithoutValidation("X-Chat-Internal-Key", key);

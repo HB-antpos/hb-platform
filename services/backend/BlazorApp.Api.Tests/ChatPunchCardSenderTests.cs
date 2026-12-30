@@ -127,6 +127,40 @@ public sealed class ChatPunchCardSenderTests
     }
 
     [Fact]
+    public async Task 改排班_走换内容的地址_没有班可写也发_和卡片排同一个队()
+    {
+        var handler = new Handler(2, _ => HttpStatusCode.OK);
+        using var sender = Create(handler, attach: card => card with { Day = new ChatPunchDay("k", "2026-12-26", 600, [], []) });
+        await sender.StartAsync(default);
+
+        sender.Send(Card);
+        sender.Send(ChatPunchCard.ForDayUpdate("1013", "staff", new DateTime(2026, 12, 26, 9, 0, 0)));
+        await handler.Done.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        await sender.StopAsync(default);
+
+        Assert.Equal(
+            ["http://10.0.0.5:5005/internal/punch-card", "http://10.0.0.5:5005/internal/punch-day"], handler.Requests.Select(item => item.Url));
+        var update = handler.Requests[1];
+        Assert.Equal(("secret", "1013"), (update.Key, update.Body.GetProperty("storeCode").GetString()));
+        Assert.Equal(
+            """{"key":"k","workDate":"2026-12-26","utcOffsetMinutes":600,"shifts":[],"meals":[]}""", update.Body.GetProperty("day").GetRawText());
+        Assert.False(update.Body.TryGetProperty("isDayUpdate", out _));
+    }
+
+    [Fact]
+    public async Task 改排班_当天内容读不出来_试完就算了_不发空的()
+    {
+        var reads = 0;
+        var handler = new Handler(1, _ => HttpStatusCode.OK);
+        using var sender = Create(handler, attach: _ => throw new InvalidOperationException($"第 {++reads} 次"));
+
+        await sender.DeliverAsync(ChatPunchCard.ForDayUpdate("1013", "staff", new DateTime(2026, 12, 26)), default);
+
+        Assert.Equal(3, reads);
+        Assert.Empty(handler.Requests);
+    }
+
+    [Fact]
     public async Task 刚启动_或者有卡片没发出去_要补报一次_内容不对的不用()
     {
         var status = HttpStatusCode.OK;

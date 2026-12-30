@@ -2,7 +2,7 @@
 import type { QueryClient } from "@tanstack/react-query";
 import type { LocalHistory } from "./local-history";
 import { applyMyRead, applyNewMessage, applyRecallToList, mergeConversations } from "./conversations";
-import { appendMessage, applyOthersRead, applyRecall, hasContentOf, isSameUser, keepLatestPage, type RoomMessages } from "./messages";
+import { appendMessage, applyOthersRead, applyRecall, hasContentOf, isSameUser, keepLatestPage, mergeItems, type RoomMessages } from "./messages";
 import { normalizeConversationEvent, normalizeMessage, normalizeReadEvent, normalizeRecalledEvent } from "./normalize";
 import { removePin } from "./pins";
 import type { ChatEventName } from "./realtime";
@@ -48,6 +48,10 @@ export function createChatCache(
         else void refresh(conversationsKey);
       }
       if (cache.getConversation(message.conversationId)?.isMember) void history.writer(message.conversationId).save([message]);
+      // 改了排班，打卡卡片会用原来的序号再来一次：跳到以前的消息时另开的那一段里有它，也要换掉。
+      queryClient.setQueryData<RoomMessages>(chatKeys.history(userGuid, message.conversationId), (current) =>
+        current?.items.some((item) => item.seq === message.seq) ? { ...current, items: mergeItems(current.items, [message]) } : undefined,
+      );
       const roomKey = chatKeys.messages(userGuid, message.conversationId);
       const room = queryClient.getQueryData<RoomMessages>(roomKey);
       if (!room) return;
