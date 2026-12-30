@@ -807,6 +807,302 @@ public sealed class ReceiptReturnsWorkflowServiceTests
         Assert.Equal(new DateTimeOffset(2025, 11, 2, 0, 0, 0, TimeSpan.Zero), keywordQuery.SoldFrom);
     }
 
+    // ---- 退货金额取整对齐（W2-1）：退货单价四舍五入后 × 数量不能超过原行实收，否则服务端永久拒收 ----
+
+    [Fact]
+    public void ReconcileWithRemainingAmount_WhenRoundedUnitPriceOvershoots_SplitsRemainderSoTotalEqualsOriginal()
+    {
+        // 3 件 $5.00 的促销行：单价 round(5/3, 2) = 1.67，3 × 1.67 = 5.01 > 5.00。
+        var pending = CreatePendingReturn(quantity: 3m, unitPrice: 1.67m, remainingAmount: 5.00m, remainingQuantity: 3m);
+
+        var segments = ReceiptReturnsWorkflowService.ReconcileWithRemainingAmount(pending);
+
+        Assert.Equal(2, segments.Count);
+        Assert.Equal((2m, 1.67m), (segments[0].Quantity, segments[0].UnitPrice));
+        Assert.Equal((1m, 1.66m), (segments[1].Quantity, segments[1].UnitPrice));
+        Assert.Equal(pending.ReturnSourceKey, segments[0].ReturnSourceKey);
+        Assert.Equal(pending.ReturnSourceKey + ReceiptReturnsWorkflowService.RoundingRemainderKeySuffix, segments[1].ReturnSourceKey);
+        Assert.Equal(5.00m, SumAmount(segments));
+    }
+
+    [Fact]
+    public void ReconcileWithRemainingAmount_WhenRoundedUnitPriceUndershoots_RefundsTheFullRemainder()
+    {
+        // 3 件 $4.96：单价 1.65，3 × 1.65 = 4.95，整行退完要把最后 1 分也退给顾客。
+        var pending = CreatePendingReturn(quantity: 3m, unitPrice: 1.65m, remainingAmount: 4.96m, remainingQuantity: 3m);
+
+        var segments = ReceiptReturnsWorkflowService.ReconcileWithRemainingAmount(pending);
+
+        Assert.Equal(4.96m, SumAmount(segments));
+        Assert.Equal(3m, segments.Sum(segment => segment.Quantity));
+    }
+
+    [Fact]
+    public void ReconcileWithRemainingAmount_WhenPartialReturnStaysWithinRemainder_IsUnchanged()
+    {
+        // 3 件里只退 1 件：1.67 ≤ 剩余 5.00，不需要调整。
+        var pending = CreatePendingReturn(quantity: 1m, unitPrice: 1.67m, remainingAmount: 5.00m, remainingQuantity: 3m);
+
+        var segments = ReceiptReturnsWorkflowService.ReconcileWithRemainingAmount(pending);
+
+        Assert.Same(pending, Assert.Single(segments));
+    }
+
+    [Fact]
+    public void ReconcileWithRemainingAmount_WhenLastUnitWouldExceedRemainder_LowersItsPrice()
+    {
+        // 此前已分两次各退 1 件 1.67（共 3.34），最后 1 件只剩 1.66 可退。
+        var pending = CreatePendingReturn(quantity: 1m, unitPrice: 1.67m, remainingAmount: 1.66m, remainingQuantity: 1m);
+
+        var segment = Assert.Single(ReceiptReturnsWorkflowService.ReconcileWithRemainingAmount(pending));
+
+        Assert.Equal(1m, segment.Quantity);
+        Assert.Equal(1.66m, segment.UnitPrice);
+    }
+
+    [Fact]
+    public void ReconcileWithRemainingAmount_WhenDivisibleOrNoReceiptInfo_IsUnchanged()
+    {
+        var divisible = CreatePendingReturn(quantity: 2m, unitPrice: 5m, remainingAmount: 10m, remainingQuantity: 2m);
+        var noReceipt = CreatePendingReturn(quantity: 3m, unitPrice: 1.67m, remainingAmount: null, remainingQuantity: null);
+
+        Assert.Same(divisible, Assert.Single(ReceiptReturnsWorkflowService.ReconcileWithRemainingAmount(divisible)));
+        Assert.Same(noReceipt, Assert.Single(ReceiptReturnsWorkflowService.ReconcileWithRemainingAmount(noReceipt)));
+    }
+
+    [Fact]
+    public void AddReturnLinesToCart_WhenWholePromotionLineIsReturned_CartTotalEqualsOriginalLineAmount()
+    {
+        var cart = new PosCartService();
+        var localRepository = new FakeLocalOrderRepository([]);
+        var service = new ReceiptReturnsWorkflowService(
+            new FakeReceiptQueryService(localRepository),
+            localRepository,
+            null,
+            new LocalSellableItemIndex(),
+            cart);
+
+        service.AddReturnLinesToCart(
+            [CreatePendingReturn(quantity: 3m, unitPrice: 1.67m, remainingAmount: 5.00m, remainingQuantity: 3m)]);
+
+        Assert.Equal(2, cart.Lines.Count);
+        Assert.Equal(-5.00m, cart.Lines.Sum(line => line.ActualAmount));
+        Assert.Equal(3m, cart.Lines.Sum(line => line.Quantity));
+    }
+
+    [Fact]
+    public async Task LookupOrderAsync_CalculatesRemainingAmountFromPreviousReturnRecords()
+    {
+        var orderGuid = Guid.NewGuid();
+        var lineGuid = Guid.NewGuid();
+        var remote = new FakeRemoteOrderHistoryService
+        {
+            ReturnContext = new OrderReturnContextDto(
+                CreateRemoteOrder(orderGuid, lineGuid, quantity: 3m, actualAmount: 5.00m),
+                [
+                    new OrderReturnRecordDto(
+                        Guid.NewGuid(), Guid.NewGuid(), orderGuid, lineGuid, "SKU-001", "REF-001",
+                        1m, 1.67m, "C01", DateTimeOffset.UtcNow)
+                ])
+        };
+        var service = CreateService(remote);
+
+        var result = await service.LookupOrderAsync(CreateOnlineSession(), orderGuid.ToString("D"));
+
+        var line = Assert.Single(Assert.IsType<ReceiptReturnOrder>(result.Order).Lines);
+        Assert.Equal(1.67m, line.ReturnedAmount);
+        Assert.Equal(3.33m, line.RemainingAmount);
+        Assert.Equal(2m, line.AvailableQuantity);
+    }
+
+    // ---- 分次退同一小票行（W2-1 续）：合并后总额不超过、整行退完精确等于原行实收减已退 ----
+
+    [Theory]
+    // 3 件实收 $5.00，单价取整 round(5/3)=1.67，分三/两次退：合并后整行必须精确等于 5.00，不是 3×1.67=5.01。
+    [InlineData(new[] { 1.0, 1.0, 1.0 })]
+    [InlineData(new[] { 1.0, 2.0 })]
+    [InlineData(new[] { 2.0, 1.0 })]
+    [InlineData(new[] { 3.0 })]
+    public void IncrementalReturns_WholeLineAcrossConfirms_CartTotalEqualsOriginalLineAmount(double[] confirmQuantities)
+    {
+        var (service, cart, orderGuid, lineGuid) = CreateReturnCartFixture();
+
+        foreach (var quantity in confirmQuantities)
+        {
+            ConfirmReturn(service, cart, orderGuid, lineGuid, (decimal)quantity, 1.67m, remainingAmount: 5.00m, remainingQuantity: 3m);
+        }
+
+        Assert.Equal(5.00m, CartReturnAmount(cart, orderGuid, lineGuid));
+        Assert.Equal(3m, CartReturnQuantity(cart, orderGuid, lineGuid));
+        // 任一中间步骤都不得超过剩余；整行退完必须精确等于剩余。
+        Assert.True(CartReturnAmount(cart, orderGuid, lineGuid) <= 5.00m);
+    }
+
+    [Fact]
+    public void IncrementalReturns_PartialStepNeverExceedsRemaining()
+    {
+        var (service, cart, orderGuid, lineGuid) = CreateReturnCartFixture();
+
+        // 先退 1 件：1.67 ≤ 5.00，不超。
+        ConfirmReturn(service, cart, orderGuid, lineGuid, 1m, 1.67m, 5.00m, 3m);
+        Assert.Equal(1.67m, CartReturnAmount(cart, orderGuid, lineGuid));
+
+        // 再退 1 件：累计 2 件 3.34 ≤ 5.00，仍不超（还没退完，不强行对齐到 5.00）。
+        ConfirmReturn(service, cart, orderGuid, lineGuid, 1m, 1.67m, 5.00m, 3m);
+        Assert.Equal(3.34m, CartReturnAmount(cart, orderGuid, lineGuid));
+        Assert.Equal(2m, CartReturnQuantity(cart, orderGuid, lineGuid));
+    }
+
+    [Fact]
+    public void IncrementalReturns_WithExistingServerReturns_StopsAtRemainingAmount()
+    {
+        // 服务端已退 1 件（原行 3 件 $5.00，已退 1.67，剩余 2 件 3.33）；再分两次各退 1 件。
+        var (service, cart, orderGuid, lineGuid) = CreateReturnCartFixture();
+
+        ConfirmReturn(service, cart, orderGuid, lineGuid, 1m, 1.67m, remainingAmount: 3.33m, remainingQuantity: 2m);
+        ConfirmReturn(service, cart, orderGuid, lineGuid, 1m, 1.67m, remainingAmount: 3.33m, remainingQuantity: 2m);
+
+        Assert.Equal(3.33m, CartReturnAmount(cart, orderGuid, lineGuid));
+        Assert.Equal(2m, CartReturnQuantity(cart, orderGuid, lineGuid));
+    }
+
+    [Fact]
+    public void IncrementalReturns_AfterRemovingASplitLine_RebuildsToExactTotal()
+    {
+        var (service, cart, orderGuid, lineGuid) = CreateReturnCartFixture();
+
+        // 退 2 件（3.34），再退 1 件 → 整行退完重算成 2×1.67 + 1×1.66 = 5.00。
+        ConfirmReturn(service, cart, orderGuid, lineGuid, 2m, 1.67m, 5.00m, 3m);
+        ConfirmReturn(service, cart, orderGuid, lineGuid, 1m, 1.67m, 5.00m, 3m);
+        Assert.Equal(5.00m, CartReturnAmount(cart, orderGuid, lineGuid));
+
+        // 移除拆出来的余数行（1×1.66），购物车只剩 2×1.67 = 3.34。
+        var remainder = cart.Lines.Single(line => line.IsReturnLine && line.Quantity == 1m && line.UnitPrice == 1.66m);
+        Assert.True(cart.RemoveLine(remainder));
+        Assert.Equal(3.34m, CartReturnAmount(cart, orderGuid, lineGuid));
+
+        // 再退 1 件：按当前购物车（2 件 3.34）重算累计 3 件，整行退完仍精确回到 5.00。
+        ConfirmReturn(service, cart, orderGuid, lineGuid, 1m, 1.67m, 5.00m, 3m);
+        Assert.Equal(5.00m, CartReturnAmount(cart, orderGuid, lineGuid));
+        Assert.Equal(3m, CartReturnQuantity(cart, orderGuid, lineGuid));
+    }
+
+    [Fact]
+    public void ReturnLinesAreLocked_CannotBeManuallyIncreasedOrDecreased()
+    {
+        // 退货行是锁定行（CartLine.IsLocked => IsReturnLine），收银台的加 / 减号对它一律无效。
+        // 这正是分次退货取整安全的前提：拆行后的退货行不会被 + 号手动加数量而把 2×1.67 变成 3×1.67=5.01，
+        // 要调整只能整行移除后重退（走重建路径）。这里锁死这一不变量，防止以后有人给退货行放开 +/-。
+        var (service, cart, orderGuid, lineGuid) = CreateReturnCartFixture();
+
+        ConfirmReturn(service, cart, orderGuid, lineGuid, 3m, 1.67m, 5.00m, 3m);
+        var mainSegment = cart.Lines.Single(line => line.IsReturnLine && line.Quantity == 2m && line.UnitPrice == 1.67m);
+
+        Assert.False(cart.IncreaseLine(mainSegment));
+        Assert.False(cart.DecreaseLine(mainSegment));
+        Assert.Equal(5.00m, CartReturnAmount(cart, orderGuid, lineGuid));
+        Assert.Equal(3m, CartReturnQuantity(cart, orderGuid, lineGuid));
+    }
+
+    [Fact]
+    public void IncrementalReturns_SurviveSuspendAndRestore()
+    {
+        var (service, cart, orderGuid, lineGuid) = CreateReturnCartFixture();
+
+        // 先退 1 件后挂单。
+        ConfirmReturn(service, cart, orderGuid, lineGuid, 1m, 1.67m, 5.00m, 3m);
+        var snapshot = cart.CreateSnapshot();
+
+        // 在新的购物车上恢复挂单：退货行（数量/单价/来源键/原单行）应原样还原。
+        var restoredCart = new PosCartService();
+        restoredCart.RestoreSnapshot(snapshot);
+        Assert.Equal(1.67m, CartReturnAmount(restoredCart, orderGuid, lineGuid));
+
+        // 恢复后继续退剩下 2 件，整行退完仍精确等于 5.00。
+        var restoredService = CreateServiceBoundToCart(restoredCart);
+        ConfirmReturn(restoredService, restoredCart, orderGuid, lineGuid, 2m, 1.67m, 5.00m, 3m);
+        Assert.Equal(5.00m, CartReturnAmount(restoredCart, orderGuid, lineGuid));
+        Assert.Equal(3m, CartReturnQuantity(restoredCart, orderGuid, lineGuid));
+    }
+
+    private static (ReceiptReturnsWorkflowService service, PosCartService cart, Guid orderGuid, Guid lineGuid) CreateReturnCartFixture()
+    {
+        var cart = new PosCartService();
+        return (CreateServiceBoundToCart(cart), cart, Guid.NewGuid(), Guid.NewGuid());
+    }
+
+    private static ReceiptReturnsWorkflowService CreateServiceBoundToCart(PosCartService cart)
+    {
+        var localRepository = new FakeLocalOrderRepository([]);
+        return new ReceiptReturnsWorkflowService(
+            new FakeReceiptQueryService(localRepository),
+            localRepository,
+            null,
+            new LocalSellableItemIndex(),
+            cart);
+    }
+
+    // 模拟一次「确认加入购物车」：InCart 数量/金额按当前购物车里该原单行已有的退货实时统计，
+    // 口径与 ReceiptReturnsViewModel.CountReturnQuantityInCart / CountReturnAmountInCart 一致。
+    private static void ConfirmReturn(
+        ReceiptReturnsWorkflowService service,
+        PosCartService cart,
+        Guid orderGuid,
+        Guid lineGuid,
+        decimal quantity,
+        decimal unitPrice,
+        decimal remainingAmount,
+        decimal remainingQuantity)
+    {
+        var inCartQuantity = CartReturnQuantity(cart, orderGuid, lineGuid);
+        var inCartAmount = CartReturnAmount(cart, orderGuid, lineGuid);
+        service.AddReturnLinesToCart(
+        [
+            new PendingReturnLine(
+                "S001", "SKU-001", "REF-001", "Milk", "690001", "ITEM-001", null,
+                quantity, unitPrice, PriceSourceKind.ProductBase, "Base", "receipt:order:line",
+                orderGuid, lineGuid, remainingAmount, remainingQuantity, inCartQuantity, inCartAmount),
+        ]);
+    }
+
+    private static decimal CartReturnAmount(PosCartService cart, Guid orderGuid, Guid lineGuid) =>
+        cart.Lines
+            .Where(line => line.IsReturnLine && line.OriginalOrderGuid == orderGuid && line.OriginalOrderLineGuid == lineGuid)
+            .Sum(line => Math.Abs(line.ActualAmount));
+
+    private static decimal CartReturnQuantity(PosCartService cart, Guid orderGuid, Guid lineGuid) =>
+        cart.Lines
+            .Where(line => line.IsReturnLine && line.OriginalOrderGuid == orderGuid && line.OriginalOrderLineGuid == lineGuid)
+            .Sum(line => line.Quantity);
+
+    private static PendingReturnLine CreatePendingReturn(
+        decimal quantity,
+        decimal unitPrice,
+        decimal? remainingAmount,
+        decimal? remainingQuantity)
+    {
+        return new PendingReturnLine(
+            "S001",
+            "SKU-001",
+            "REF-001",
+            "Milk",
+            "690001",
+            "ITEM-001",
+            null,
+            quantity,
+            unitPrice,
+            PriceSourceKind.ProductBase,
+            "Base",
+            "receipt:order:line",
+            Guid.NewGuid(),
+            Guid.NewGuid(),
+            remainingAmount,
+            remainingQuantity);
+    }
+
+    private static decimal SumAmount(IEnumerable<PendingReturnLine> lines) =>
+        lines.Sum(line => decimal.Round(line.Quantity * line.UnitPrice, 2, MidpointRounding.AwayFromZero));
+
     private static ReceiptReturnsWorkflowService CreateService(
         IRemoteOrderHistoryService? remote = null,
         FakeLocalOrderRepository? localRepository = null,
