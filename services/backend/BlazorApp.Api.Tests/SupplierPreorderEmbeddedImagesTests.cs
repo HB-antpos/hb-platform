@@ -180,6 +180,31 @@ public sealed class SupplierPreorderEmbeddedImagesTests
         Assert.Empty(plain.Rows);
     }
 
+    [Fact]
+    public async Task 表里嵌的其它格式和畸形图片_按读不出来处理_不卡住_好的那几行照常出图()
+    {
+        // 只认 JPEG / PNG / WebP（见 UntrustedImage）：嵌在表里的 GIF、BMP、TIFF 这一行按「读不出来」记失败，
+        // 不再把文件交给已停止维护的解码器；同一张表里别的行不受影响。
+        foreach (var (name, bytes) in UntrustedImageTestSupport.OtherFormats(20, 20))
+        {
+            using var other = OpenSheet(media: ("other", bytes), drawings: new[] { Picture("other", 2.1, 2.9), Picture("red", 3.1, 3.9) });
+            var ex = Assert.Throws<ProductImageFetchException>(() => other.RenderJpeg(2));
+            Assert.True(ex.Message == "原表里的图片读不出来", $"{name}: {ex.Message}");
+            Assert.Equal("red", ColorOf(other, 3));
+        }
+
+        // 公告里的 BigTIFF（24 字节）：以前在识别阶段就空转不返回。
+        using var stalling = OpenSheet(media: ("stall", UntrustedImageTestSupport.BigTiffWithHugeEntryCount()), drawings: new[] { Picture("stall", 2.1, 2.9) });
+        await Assert.ThrowsAsync<ProductImageFetchException>(() => UntrustedImageTestSupport.WithinBudgetAsync(() => stalling.RenderJpeg(2)));
+
+        // 带畸形文字块的 PNG：图片本身是好的，照常出图，只是不能再卡住。
+        using var blue = new Image<Rgb24>(20, 20, Palette["blue"]);
+        var media = UntrustedImageTestSupport.PngWithStallingLegacyExif(Png(blue));
+        using var legacy = OpenSheet(media: ("legacy", media), drawings: new[] { Picture("legacy", 2.1, 2.9) });
+        Assert.NotNull(await UntrustedImageTestSupport.WithinBudgetAsync(() => legacy.RenderJpeg(2)));
+        Assert.Equal("blue", ColorOf(legacy, 2));
+    }
+
     // ---------------- 造表 ----------------
 
     private static SupplierPreorderEmbeddedImages Open(params string[] drawings) => OpenSheet(drawings: drawings);

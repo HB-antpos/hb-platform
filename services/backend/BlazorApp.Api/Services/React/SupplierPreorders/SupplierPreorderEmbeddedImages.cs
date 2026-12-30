@@ -3,6 +3,7 @@ using System.IO.Compression;
 using System.Xml;
 using System.Xml.Linq;
 using BlazorApp.Api.Features.ProductDescriptions;
+using BlazorApp.Api.Security;
 using SixLabors.ImageSharp;
 using SixLabors.ImageSharp.Formats.Jpeg;
 using SixLabors.ImageSharp.Processing;
@@ -90,13 +91,15 @@ public sealed class SupplierPreorderEmbeddedImages : IDisposable
 
     private static byte[] Render(byte[] media, Picture picture)
     {
-        var info = Image.Identify(media);
+        // 图片是别人做的 Excel 里带进来的，读图一律走 UntrustedImage：只认 JPEG / PNG / WebP。
+        // 表里嵌的 GIF、BMP、TIFF 会在下面 Load 时按「读不出来」处理（只影响那一行的图，不影响导入其它行）。
+        var info = UntrustedImage.Identify(media);
         if (info is not null && (long)info.Width * info.Height > MaxDecodedPixels)
         {
             throw new NotSupportedException("图片尺寸过大");
         }
 
-        using var image = Image.Load(media);
+        using var image = UntrustedImage.Load(media);
         // Excel 只认图形上的旋转，不看照片自带的方向；留着方向信息浏览器会再转一次
         image.Metadata.ExifProfile = null;
         image.Mutate(context =>

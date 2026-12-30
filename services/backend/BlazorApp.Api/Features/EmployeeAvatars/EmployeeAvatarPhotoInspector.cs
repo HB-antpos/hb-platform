@@ -1,3 +1,4 @@
+using BlazorApp.Api.Security;
 using BlazorApp.FaceIngest.LocalEngine;
 using Microsoft.Extensions.Options;
 using SixLabors.ImageSharp;
@@ -99,7 +100,8 @@ internal sealed class EmployeeAvatarPhotoInspector(
         try
         {
             // 先只看头部：几百 KB 的文件也可能声明极大的尺寸，超过上限的不解码。
-            var info = Image.Identify(content);
+            // 读图一律走 UntrustedImage：只认 JPEG / PNG / WebP，畸形的 TIFF、BMP 在这里就被当成「不是图片」。
+            var info = UntrustedImage.Identify(content);
             if (info == null || Math.Min(info.Width, info.Height) < MinimumEdge
                 || Math.Max(info.Width, info.Height) > MaximumSourceEdge
                 || (long)info.Width * info.Height > MaximumSourcePixels)
@@ -107,7 +109,7 @@ internal sealed class EmployeeAvatarPhotoInspector(
                 return null;
             }
 
-            var image = Image.Load<Bgr24>(content);
+            var image = UntrustedImage.Load<Bgr24>(content);
             // 手机照片靠 EXIF 标方向，先转正再找脸；缩到工作尺寸，检测和裁切都用这一张。
             image.Mutate(static context => context.AutoOrient());
             if (Math.Max(image.Width, image.Height) > WorkingEdge)

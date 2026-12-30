@@ -509,6 +509,30 @@ public class ProductImageDescriptionTests
         Assert.Equal("不是可识别的图片", ex.Message);
     }
 
+    [Fact]
+    public async Task FetchAsync_其它格式和畸形图片_按不是图片处理_不卡住()
+    {
+        // 只认 JPEG / PNG / WebP（见 UntrustedImage）：供应商外链偶尔给的 GIF、BMP、TIFF 按「不是可识别的图片」处理，
+        // 调用方会退回文字翻译或把这一张记成失败，不再把文件交给已停止维护的解码器。
+        foreach (var (name, bytes) in UntrustedImageTestSupport.OtherFormats())
+        {
+            var fetcher = CreateFetcher(new CapturingHandler(bytes, "application/octet-stream"));
+            var ex = await Assert.ThrowsAsync<ProductImageFetchException>(() => fetcher.FetchAsync(ImageUrl, CancellationToken.None));
+            Assert.True(ex.Message == "不是可识别的图片", $"{name}: {ex.Message}");
+        }
+
+        // 公告里的 BigTIFF（24 字节）：以前在识别阶段就空转不返回。
+        var bigTiff = CreateFetcher(new CapturingHandler(UntrustedImageTestSupport.BigTiffWithHugeEntryCount(), "image/tiff"));
+        await Assert.ThrowsAsync<ProductImageFetchException>(() =>
+            UntrustedImageTestSupport.WithinBudgetAsync(() => bigTiff.FetchAsync(ImageUrl, CancellationToken.None)));
+
+        // 带畸形文字块的 PNG：图片本身是好的，照常转成 JPEG，只是不能再卡住。
+        var png = UntrustedImageTestSupport.PngWithStallingLegacyExif(UntrustedImageTestSupport.ValidPng(8, 6));
+        var legacy = CreateFetcher(new CapturingHandler(png, "image/png"));
+        var payload = await UntrustedImageTestSupport.WithinBudgetAsync(() => legacy.FetchAsync(ImageUrl, CancellationToken.None));
+        Assert.Equal("image/jpeg", payload.MediaType);
+    }
+
     [Theory]
     [InlineData("file:///etc/passwd")]
     [InlineData("not a url")]
