@@ -417,6 +417,8 @@ for (const [name, text] of Object.entries(files)) {
   assert(!/error\.message|\.message\b[^(]*\}/.test(text.replace(/message\.(success|error|warning)/g, '')), `${name} 不得直接展示错误对象的消息文本`)
 }
 assert(f('UnwelcomeEntriesTab.tsx').includes('record.cleanupPending'), '名单条目列表要提示「清理中」')
+assert(f('UnwelcomeEntriesTab.tsx').includes('record.localPhotosUnusable'), '自建识别服务用不了照片的生效条目要在列表里标出来')
+assert((f('UnwelcomeEntriesTab.tsx').match(/showActivationNotices\((approved|renewed)\)/g) ?? []).length === 2, '批准与续期成功后都要显示生效提示')
 
 // ───────── 写入类操作都有二次确认 ─────────
 assert((f('StaffDetailDrawer.tsx').match(/<ReasonModal/g) ?? []).length === 2, '撤回同意与撤回登记都用原因弹框二次确认')

@@ -119,6 +119,13 @@ import {
   assert.equal(entry.approvalsDone, 1);
   assert.equal(normalizeFaceUnwelcomeEntry({ canApprove: "true" }).canApprove, false, "canApprove 只认布尔 true");
   assert.equal(normalizeFaceUnwelcomeEntry({}).cleanupPending, false);
+  // 生效提示与「照片用不了」：老后端没有这两个字段时按没有提示处理
+  assert.deepEqual(normalizeFaceUnwelcomeEntry({}).activationNotices, []);
+  assert.equal(normalizeFaceUnwelcomeEntry({}).localPhotosUnusable, false);
+  assert.deepEqual(
+    normalizeFaceUnwelcomeEntry({ activationNotices: ["tencent-backup-missing", 7], localPhotosUnusable: true }).activationNotices,
+    ["tencent-backup-missing"],
+  );
   // 续期：能否续期只认服务端的布尔 true；保留期截止时刻缺失 / 空串都是 null
   assert.equal(entry.canRenew, false);
   assert.equal(entry.renewableUntilUtc, null);

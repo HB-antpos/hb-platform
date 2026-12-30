@@ -63,6 +63,7 @@
       "FACE_MATCH_NSW_NOTICE_TOO_RECENT": "NSW 门店员工的书面通知日期距签署同意不足 14 天，不能登记",
       "FACE_MATCH_ENROLLMENT_EXISTS": "该员工已有有效登记，请先撤回后再重新登记",
       "FACE_MATCH_PHOTO_UNUSABLE": "照片无法使用（没有检测到清晰的单人正脸，或质量不合格），请更换照片",
+      "FACE_MATCH_LOCAL_ENGINE_OFFLINE": "自建识别服务现在连不上（可能在夜间关机时段），腾讯云又没有接受这些照片。请等它恢复后再批准",
       "FACE_MATCH_WITHDRAW_PENDING": "腾讯云侧删除没有完成，登记仍然有效，请稍后重试撤回",
       "FACE_MATCH_TENCENT_AUTH": "腾讯云认证失败，请联系管理员检查管理凭据",
       "FACE_MATCH_TENCENT_BUSY": "腾讯云繁忙，请稍后重试",
@@ -435,6 +436,12 @@
       },
       "cleanupPending": "清理中",
       "cleanupPendingTip": "条目已失效，但腾讯云侧人员或参考照片还没有删除干净，系统会继续清理。",
+      "localPhotosUnusable": "照片用不了",
+      "localPhotosUnusableTip": "自建识别服务从参考照片里检不出人脸，用自建识别的门店认不出这个人。请撤回后换清晰的正脸照片重新提交。",
+      "activationNotices": {
+        "tencentBackupMissing": "已生效。腾讯云没有收下这组照片：现在用自建识别不受影响，以后切回腾讯云时会认不出这个人。",
+        "photosRejected": "已生效，但有照片检不出人脸，没有用上；其余照片照常比对。"
+      },
       "thumb": {
         "alt": "条目参考照片缩略图",
         "unavailable": "参考照片暂时读不到",

@@ -60,6 +60,7 @@
       "FACE_MATCH_NOT_FOUND": "The record was not found, or you don't have access to it.",
       "FACE_MATCH_GATE_NOT_MET": "Enablement prerequisites not met: fill in the missing items listed below, then save (missing compliance records are only warnings and are not listed here).",
       "FACE_MATCH_PHOTO_UNUSABLE": "A photo cannot be used (no clear single front-facing face detected, or quality is too low). Use different photos.",
+      "FACE_MATCH_LOCAL_ENGINE_OFFLINE": "The self-hosted recognition service cannot be reached right now (it may be shut down overnight) and Tencent Cloud did not accept these photos. Approve again once it is back",
       "FACE_MATCH_TENCENT_AUTH": "Tencent Cloud authentication failed. Ask an admin to check the admin credentials.",
       "FACE_MATCH_TENCENT_BUSY": "Tencent Cloud is busy. Try again later.",
       "FACE_MATCH_TENCENT_LIMIT": "The Tencent Cloud person or face limit has been reached. Contact an admin.",
@@ -128,6 +129,11 @@
     "empty": "No list entries",
     "expiringSoon": "Expires in {{days}} days",
     "cleanupPending": "Cleaning up",
+    "localPhotosUnusable": "Photos unusable, not recognised",
+    "activationNotices": {
+      "tencentBackupMissing": "The entry is active. Tencent Cloud did not accept these photos: self-hosted recognition is unaffected, but this person would not be recognised if the store switches back to Tencent Cloud.",
+      "photosRejected": "The entry is active, but no face was found in some photos so they are not used. The remaining photos are matched as usual."
+    },
     "renewableUntil": "Renewable until {{date}}",
     "category": {
       "violence": "Violence or threats (staff or customers)",

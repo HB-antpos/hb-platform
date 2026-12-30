@@ -349,6 +349,19 @@ export function countWarnings(rows: readonly GateRow[]): number {
   return rows.reduce((sum, row) => sum + row.warnings.length, 0)
 }
 
+// ───────────── 条目生效后的提示 ─────────────
+
+/** 条目已生效、但要提醒操作人的情况（后端 FaceUnwelcomeActivationNotices）→ 文案键；不认识的值忽略。 */
+export const ACTIVATION_NOTICE_KEYS: Record<string, string> = {
+  'tencent-backup-missing': 'faceMatch.unwelcome.activationNotices.tencentBackupMissing',
+  'photos-rejected': 'faceMatch.unwelcome.activationNotices.photosRejected',
+}
+
+/** 批准 / 续期响应里的提示 → 文案键（按后端顺序）。 */
+export function activationNoticeKeys(entry: Pick<FaceUnwelcomeEntry, 'activationNotices'>): string[] {
+  return entry.activationNotices.map((code) => ACTIVATION_NOTICE_KEYS[code]).filter((key): key is string => Boolean(key))
+}
+
 // ───────────── 错误分类 ─────────────
 
 /**
@@ -370,6 +383,7 @@ export const FACE_MATCH_ERROR_KEYS: Record<string, string> = {
   FACE_MATCH_NSW_NOTICE_TOO_RECENT: 'faceMatch.errors.FACE_MATCH_NSW_NOTICE_TOO_RECENT',
   FACE_MATCH_ENROLLMENT_EXISTS: 'faceMatch.errors.FACE_MATCH_ENROLLMENT_EXISTS',
   FACE_MATCH_PHOTO_UNUSABLE: 'faceMatch.errors.FACE_MATCH_PHOTO_UNUSABLE',
+  FACE_MATCH_LOCAL_ENGINE_OFFLINE: 'faceMatch.errors.FACE_MATCH_LOCAL_ENGINE_OFFLINE',
   FACE_MATCH_WITHDRAW_PENDING: 'faceMatch.errors.FACE_MATCH_WITHDRAW_PENDING',
   FACE_MATCH_TENCENT_AUTH: 'faceMatch.errors.FACE_MATCH_TENCENT_AUTH',
   FACE_MATCH_TENCENT_BUSY: 'faceMatch.errors.FACE_MATCH_TENCENT_BUSY',

@@ -24,7 +24,7 @@ interface RenewEntryModalProps {
   /** 错误 → 文案（调用方负责翻译，统一经 describeFaceMatchError）。 */
   describeError: (error: unknown) => string
   /** 续期成功后通知列表刷新。 */
-  onRenewed: () => void
+  onRenewed: (renewed: FaceUnwelcomeEntry) => void
   onClose: () => void
 }
 
@@ -56,8 +56,7 @@ export default function RenewEntryModal({ entry, describeError, onRenewed, onClo
     setSubmitting(true)
     setErrorText(null)
     try {
-      await renewUnwelcomeEntry(entry.entryId, expiryToUtcIso(expiresOn))
-      onRenewed()
+      onRenewed(await renewUnwelcomeEntry(entry.entryId, expiryToUtcIso(expiresOn)))
       onClose()
     } catch (error) {
       setErrorText(describeError(error))

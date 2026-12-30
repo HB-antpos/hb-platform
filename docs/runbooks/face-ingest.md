@@ -1029,7 +1029,24 @@ sqlcmd -S <主库地址> -d HBweb -U <管理员账号> -I -b -i services/backend
 - 证据引用必填（事件记录编号或警方报告编号，不填个人隐私细节）；到期日必填，**上限 12 个月**；到期前 30 天提醒复核；生效门店至少一个，非管理员只能为自己所属门店提交。
 - 流程：提交（Manage）→ 参考照片存私有桶 `face-match/unwelcome/{entryId}/`，**此时不会调用腾讯云** → 批准（Approve；非管理员须提交人 ≠ 批准人，**管理员一个人批准即可生效，可批准自己提交的条目，自批 / 单人批准在审计里记 `active;self-approved` / `active;admin-solo`**；命中后的复核另行规定（见 16.6，现在一个人就够）**不受影响**）→
   最后一位批准人通过时才读出参考照片、创建 `unwelcome` 人员库（幂等）并建人，条目变 Active。**批准要求至少一个生效门店已开启名单（`UnwelcomeListEnabled`，只看这个开关；专项评估 / 律师确认等记录缺口在门店档案里是警告，不在批准时拦截），否则 409 `FACE_MATCH_UNWELCOME_NOT_ENABLED`——开关没开，照片不会发往腾讯云。**
-- **从抓拍直接提交（2026-12-03 起，手机端抓拍详情「加入不受欢迎名单」）**：`POST unwelcome/entries` 可选带 `sourceCaptureId` + `sourceImageId`，服务端把这条抓拍的**人脸小图**复制为第 1 张参考照片（背景大图、别的抓拍的图一律 404），另需 `FaceCapture.Images.View`，门店范围与看图审计照常；总张数仍是 1–5，提交审计结果记 `category=N;capture`。其余规则（证据引用、到期日、批准）不变。抓拍图较小或模糊时，批准那一步可能被腾讯云的质量检查拒绝，此时撤回后改用清晰照片重新提交。
+- **照片能不能用由门店实际使用的引擎说了算（2026-12-30 用户决定；批准与到期后续期同一套规则）**。条目的生效门店里，开了名单的门店**全部**选「本地引擎」（`FaceStoreProfile.Engine = 2`）时：
+  - 先让自建引擎当场入库：一张可用人脸都没有 → 422 `FACE_MATCH_PHOTO_UNUSABLE`，也不再把照片发往腾讯云；部分照片用不了 → 照样生效，页面提示；
+  - 自建引擎收下后，腾讯云仍尽力写一份备份（供切回腾讯云用），**失败不影响生效**：页面提示一次，审计结果带后缀 `;no-tencent`；
+  - 自建引擎连不上（夜间关机、故障，探测 8 秒）→ 退回「腾讯云收下才生效」，自建那份开机后由每分钟的核对任务补上；腾讯云也不收 → 503 `FACE_MATCH_LOCAL_ENGINE_OFFLINE`，等开机后再批准；
+  - 关机时批准的条目，开机核对若发现照片一张都用不了，名单列表会标红「照片用不了」（进程内记录，主后台重启后等下一轮核对重新出现）。
+  - 只要有一家店用腾讯云或「跟随接收服务配置」，就仍以腾讯云为准。员工登记照不在这套规则里，仍要过腾讯云的质量检查。
+  - **把门店从自建引擎切回腾讯云之前**，先查出没有腾讯云备份的生效条目，这些人切回去后认不出来，要换清晰照片重新提交：
+    ```sql
+    SELECT e.EntryId, e.StoreScope, e.ExpiresAtUtc
+    FROM dbo.FaceUnwelcomeEntry e
+    CROSS APPLY (
+        SELECT TOP (1) a.Result FROM dbo.FaceAuditLog a
+        WHERE a.TargetRef = e.EntryId
+          AND (a.Action = 'unwelcome.entry.approve' OR (a.Action = 'unwelcome.entry.renew' AND a.Result LIKE 'reactivated%'))
+        ORDER BY a.AuditId DESC) last
+    WHERE e.Status = 1 AND last.Result LIKE '%;no-tencent';
+    ```
+- **从抓拍直接提交（2026-12-03 起，手机端抓拍详情「加入不受欢迎名单」）**：`POST unwelcome/entries` 可选带 `sourceCaptureId` + `sourceImageId`，服务端把这条抓拍的**人脸小图**复制为第 1 张参考照片（背景大图、别的抓拍的图一律 404），另需 `FaceCapture.Images.View`，门店范围与看图审计照常；总张数仍是 1–5，提交审计结果记 `category=N;capture`。其余规则（证据引用、到期日、批准）不变。抓拍图较小或模糊时，批准那一步可能被拒绝（以腾讯云为准的门店看它的质量检查，自建引擎的门店只看能否检出人脸），此时撤回后改用清晰照片重新提交。
 - **从抓拍设为员工（2026-12-03 起，手机端抓拍详情「设为员工」）**：`POST enrollments/from-capture`（JSON：`userGuid`、`consentId`、`captureId`、`imageId`），需要 `FaceMatch.Manage` + `FaceCapture.Images.View`，服务端复制这条抓拍的人脸小图。没有有效登记时用它建登记（抓拍来源**最少 1 张**，网页上传仍是 3–5 张）；已有有效登记时追加到现有登记（每人最多 5 张，`consentId` 可省，沿用原同意记录；审计结果 `face-added;capture`，新建为 `ok;capture`）。**同意要求不变**：手机上缺同意时由店长在员工在场时记录一份电子同意（版本号、NSW 通知日期照旧校验），这份记录没有扫描件，证据只是店长的录入；纸质同意仍在网页上录。抓拍图较小或模糊时腾讯云会当场拒绝（`FACE_MATCH_PHOTO_UNUSABLE`），已记下的同意保留，换一条清晰抓拍重试即可。
 - 撤回 / 到期：**先把状态改成 Withdrawn / Expired**（接收端只用 Active 条目，立即停止匹配），再 `DeletePerson` 并删参考照片；删不干净的（条目上 `cleanupPending=true`）由后台任务④继续重试，参考照片键清空即清理完成。
 - **到期后的宽限期与续期（2026-12-03 用户决定，迁移 `20261203.001-face-unwelcome-renewal`）**：
