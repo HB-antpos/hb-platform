@@ -27,6 +27,13 @@ export function packRoutes(side: PackSide) {
     /** 打包入口（首页）。 */
     home: shell as Href,
     locate: `${shell}/locate` as Href,
+    /** 商品位置页并直接按这个码查（首页扫到商品条码 / 箱码、输入货号）；productCode：一码多品时已经选定的那个。 */
+    locateCode(code: string, productCode?: string | null) {
+      return {
+        pathname: `${shell}/locate`,
+        params: productCode ? { code, productCode } : { code },
+      } as unknown as Href;
+    },
     /** 批量创建空箱标页 / 最近批次列表页。 */
     batchNew: `${shell}/batch/new` as Href,
     batchList: `${shell}/batch` as Href,

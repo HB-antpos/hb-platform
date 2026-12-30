@@ -468,6 +468,10 @@ internal interface ISchemaMigrationRuntime
 
     Task VerifyAttendanceReviewStartAsync(CancellationToken cancellationToken);
 
+    Task ApplyStorePackingReopenPermissionAsync(CancellationToken cancellationToken);
+
+    Task VerifyStorePackingReopenPermissionAsync(CancellationToken cancellationToken);
+
     Task ApplyMyobPayslipAsync(CancellationToken cancellationToken);
 
     Task VerifyMyobPayslipAsync(CancellationToken cancellationToken);
@@ -2907,6 +2911,27 @@ internal sealed class SqlServerSchemaMigrationRuntime : ISchemaMigrationRuntime
         await SqlServerSchemaMigrationStore.ExecuteReadOnlyBatchAsync(
             _mainDatabase.ConnectionString,
             AttendanceReviewStartSchema.VerifySql,
+            _commandTimeoutSeconds,
+            cancellationToken
+        );
+    }
+
+    public async Task ApplyStorePackingReopenPermissionAsync(CancellationToken cancellationToken)
+    {
+        await SqlServerSchemaMigrationStore.ExecuteBatchAsync(
+            _mainDatabase.ConnectionString,
+            StorePackingReopenPermissionSchema.ApplySql,
+            _commandTimeoutSeconds,
+            cancellationToken
+        );
+        await VerifyStorePackingReopenPermissionAsync(cancellationToken);
+    }
+
+    public async Task VerifyStorePackingReopenPermissionAsync(CancellationToken cancellationToken)
+    {
+        await SqlServerSchemaMigrationStore.ExecuteReadOnlyBatchAsync(
+            _mainDatabase.ConnectionString,
+            StorePackingReopenPermissionSchema.VerifySql,
             _commandTimeoutSeconds,
             cancellationToken
         );

@@ -250,6 +250,8 @@ namespace BlazorApp.Shared.Constants
             // 扫码打包拆成两个入口：「仓库打包」（Warehouse.Packing）与「分店打包」（StorePacking.Use），移动端与 Web 都有。
             "Warehouse.Packing",
             "StorePacking.Use",
+            // 分店打包里的「重新开箱 / 重新开托」，移动端与 Web 都有。
+            "StorePacking.Reopen",
         };
 
         private static readonly IReadOnlyDictionary<string, PermissionSurface> Registered = BuildRegistry();

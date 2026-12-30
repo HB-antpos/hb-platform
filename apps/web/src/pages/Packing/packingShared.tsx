@@ -23,8 +23,10 @@ export interface PackingPageContextValue {
   owner: PackOwner
   ownerCode: string
   isWarehouse: boolean
-  /** 店长 / 仓库经理 / 管理员：才能重新开箱 / 开托、维护存放位置、查看全部分店。 */
+  /** 店长 / 仓库经理 / 管理员：才能维护存放位置、查看全部分店。 */
   isManager: boolean
+  /** 在当前地点能不能重新开箱 / 开托：店长、管理员，或单独授了「分店重新开箱」的店员。 */
+  canReopen: boolean
   /** 管理员：才能修改 / 停用运输公司。 */
   isAdmin: boolean
   /** 可选作去向的其他分店（不含当前地点）；来自 packing/destinations 接口，加载失败时为空。 */

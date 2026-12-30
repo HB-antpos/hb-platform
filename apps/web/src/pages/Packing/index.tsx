@@ -21,7 +21,7 @@ import CartonDrawer from './CartonDrawer'
 import CartonsTab from './CartonsTab'
 import LocateTab from './LocateTab'
 import LocationsTab from './LocationsTab'
-import { PACK_OWNER_STORAGE_KEY, resolveInitialOwnerCode } from './packingLogic'
+import { PACK_OWNER_STORAGE_KEY, canReopenAt, resolveInitialOwnerCode } from './packingLogic'
 import packingMessagesEn from './packingMessages.en.json'
 import packingMessagesZh from './packingMessages.zh.json'
 import { PackingPageContext, showPackingError } from './packingShared'
@@ -129,6 +129,7 @@ function PackingWorkspace({ scope, ownerCode }: WorkspaceProps) {
       ownerCode,
       isWarehouse: owner.isWarehouse,
       isManager: scope.isManager,
+      canReopen: canReopenAt(owner, scope.isManager),
       isAdmin: scope.isAdmin,
       stores,
       warehouseSelectable,

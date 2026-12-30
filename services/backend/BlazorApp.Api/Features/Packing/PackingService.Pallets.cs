@@ -394,11 +394,6 @@ internal sealed partial class PackingService
 
     public async Task<PackingResult<PackingPalletDetailDto>> ReopenPalletAsync(PackingOperator op, string palletGuid)
     {
-        if (!op.IsManager)
-        {
-            return PalletFail(403, PackingErrorCodes.NotAllowed, "只有店长或仓库经理可以重新开托");
-        }
-
         return await ExecuteInTransactionAsync(async () =>
         {
             var pallet = await LockPalletAsync(palletGuid);
@@ -408,10 +403,10 @@ internal sealed partial class PackingService
                 return denied;
             }
 
-            // 主管身份按托盘所属地点判断：店长在总仓的托盘上不算主管。
-            if (!op.IsManagerOf(pallet!.OwnerCode))
+            // 和重新开箱同一条规则，按托盘所属地点判断：箱在已封的托盘上时要先开托，两个权限分开没有意义。
+            if (!op.CanReopenAt(pallet!.OwnerCode))
             {
-                return PalletFail(403, PackingErrorCodes.NotAllowed, "只有店长或仓库经理可以重新开托");
+                return PalletFail(403, PackingErrorCodes.NotAllowed, "你没有重新开托的权限，请找店长或仓库经理");
             }
 
             if (pallet.Status != PackPalletStatuses.Sealed)

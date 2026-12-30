@@ -178,6 +178,8 @@ internal sealed class SchemaMigrationCoordinator
     internal const string PlanogramDecksMigrationId = "20261228.001-planogram-decks";
     // 分店考勤审核起算日：新建一张空表，要先于主 API 上线。
     internal const string AttendanceReviewStartMigrationId = "20261228.002-attendance-review-start";
+    // 分店打包「重新开箱」单独授权：只有一个权限码，不建表，不授予任何角色。
+    internal const string StorePackingReopenPermissionMigrationId = "20261230.001-store-packing-reopen-permission";
     internal const string PosmMigrationId = "20260827.001-hbweb-posm-baseline";
     internal const string MobileDeviceActivationMigrationId =
         "20260831.001-mobile-device-activation";
@@ -759,6 +761,11 @@ internal sealed class SchemaMigrationCoordinator
             AttendanceReviewStartMigrationId,
             static (runtime, cancellationToken) =>
                 runtime.ApplyAttendanceReviewStartAsync(cancellationToken)
+        ),
+        new(
+            StorePackingReopenPermissionMigrationId,
+            static (runtime, cancellationToken) =>
+                runtime.ApplyStorePackingReopenPermissionAsync(cancellationToken)
         ),
     ];
 

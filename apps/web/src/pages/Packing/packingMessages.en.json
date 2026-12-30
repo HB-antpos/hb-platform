@@ -150,8 +150,8 @@
       "locationItemSaved": "Location saved"
     },
     "note": {
-      "reopenCarton": "To add or remove items, reopen the carton first (managers only), then scan its number at the packing station to continue.",
-      "reopenPallet": "To add or remove cartons, reopen the pallet first (managers only).",
+      "reopenCarton": "To add or remove items, reopen the carton first, then scan its number at the packing station to continue. The carton number stays, and your name and the time are recorded.",
+      "reopenPallet": "To add or remove cartons, reopen the pallet first. The pallet number stays, and your name and the time are recorded.",
       "reprintAfterDestination": "The destination is printed on the label. Reprint it after the change.",
       "cartonInTransit": "This carton has been dispatched and can no longer be edited. It arrives once the receiver scans it.",
       "cartonReceived": "This carton has been received by the other side and is now theirs. View only.",

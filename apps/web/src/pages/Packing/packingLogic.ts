@@ -53,6 +53,11 @@ export function resolveInitialOwnerCode(owners: PackOwner[], saved: string | nul
   return (matched ?? owners[0]).code
 }
 
+/** 在这个地点能不能重新开箱 / 开托：以服务端按地点给的 canReopen 为准；旧后端没给时按是不是店长。 */
+export function canReopenAt(owner: PackOwner, isManager: boolean): boolean {
+  return owner.canReopen ?? isManager
+}
+
 // ---- 去向 ----
 
 /** 去向表单值：箱和托盘共用。 */
@@ -67,6 +72,14 @@ export interface PackDestinationValue {
 }
 
 export const UNASSIGNED_DESTINATION: PackDestinationValue = { destinationType: PACK_DESTINATION_TYPE.Unassigned }
+
+/**
+ * 新建箱 / 托盘时去向的初值：分店默认「本店存放」（绝大多数箱就放在本店，发给别处再改），总仓仍从「未指定」开始。
+ * 批量空箱标不用这个：标签上的 TO 要留横线手写。
+ */
+export function newUnitDestination(isWarehouse: boolean): PackDestinationValue {
+  return isWarehouse ? UNASSIGNED_DESTINATION : { destinationType: PACK_DESTINATION_TYPE.Local }
+}
 
 export function destinationToValue(destination?: PackDestination | null): PackDestinationValue {
   if (!destination) {

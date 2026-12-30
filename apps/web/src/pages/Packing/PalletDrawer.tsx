@@ -66,7 +66,7 @@ interface HeaderDraft {
  */
 export default function PalletDrawer({ palletGuid, onClose }: PalletDrawerProps) {
   const { t } = useTranslation()
-  const { ownerCode, isWarehouse, isManager, notifyChanged, openCarton } = usePackingPage()
+  const { ownerCode, isWarehouse, canReopen, notifyChanged, openCarton } = usePackingPage()
   const problemText = useDestinationProblemText()
   const [pallet, setPallet] = useState<PackPalletDetail | null>(null)
   const [events, setEvents] = useState<PackEvent[]>([])
@@ -107,7 +107,7 @@ export default function PalletDrawer({ palletGuid, onClose }: PalletDrawerProps)
     void listPackPalletEvents(detail.palletGuid).then(setEvents).catch(() => undefined)
   }
 
-  /** 执行一个会改动托盘的操作；失败时照实提示后端原因（如 403「只有店长或仓库经理可以重新开托」）。 */
+  /** 执行一个会改动托盘的操作；失败时照实提示后端原因（如 403「没有重新开托的权限」）。 */
   const act = async (action: () => Promise<PackPalletDetail>, successText?: string): Promise<PackPalletDetail | null> => {
     setActing(true)
     try {
@@ -334,7 +334,7 @@ export default function PalletDrawer({ palletGuid, onClose }: PalletDrawerProps)
                 </Button>
               </Popconfirm>
             ) : null}
-            {isSealed && !readOnly && isManager ? (
+            {isSealed && !readOnly && canReopen ? (
               <Popconfirm
                 title={t('packingUi.confirm.reopenPallet')}
                 okText={t('common.confirm')}
@@ -513,7 +513,7 @@ export default function PalletDrawer({ palletGuid, onClose }: PalletDrawerProps)
               <Typography.Paragraph type="secondary" className="wh-packing-drawer-note">
                 {t('packingUi.note.palletReceived')}
               </Typography.Paragraph>
-            ) : isSealed && isManager ? (
+            ) : isSealed && canReopen ? (
               <Typography.Paragraph type="secondary" className="wh-packing-drawer-note">
                 {t('packingUi.note.reopenPallet')}
               </Typography.Paragraph>

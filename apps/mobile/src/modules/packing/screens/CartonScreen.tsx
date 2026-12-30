@@ -255,6 +255,7 @@ export function CartonScreen({ cartonGuid, justActivated = false }: { cartonGuid
           focused={focused && !destinationVisible && !remarkVisible}
           notice={sealNotice}
           isManager={scope.isManager}
+          canReopen={scope.canReopenAt(carton.ownerCode)}
           onApply={(next) => {
             setSealNotice(null);
             apply(next);

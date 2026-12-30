@@ -2594,6 +2594,31 @@ IF COL_LENGTH(N'dbo.PricingStrategyDetail', N'StartRetailPrice') IS NOT NULL
     }
 
     [SchemaMigrationSqlServerFact]
+    public async Task 分店重新开箱权限码_权限表不存在也能跑_只入库一次_缺码或被软删都会被门禁拦住()
+    {
+        await using var databases = await IsolatedSchemaDatabases.CreateAsync();
+        var main = databases.MainConnectionString;
+        async Task AssertVerifyFailsAsync() => Assert.Equal(53310, (await Assert.ThrowsAsync<SqlException>(
+            () => ExecuteNonQueryAsync(main, StorePackingReopenPermissionSchema.VerifySql))).Number);
+
+        await ExecuteNonQueryAsync(main, StorePackingReopenPermissionSchema.ApplySql);
+        await ExecuteNonQueryAsync(main, StorePackingReopenPermissionSchema.VerifySql);
+
+        var mainDb = databases.CreateMainContext().Db;
+        mainDb.CodeFirst.InitTables<SysPermission>();
+        await AssertVerifyFailsAsync();
+
+        await ExecuteNonQueryAsync(main, StorePackingReopenPermissionSchema.ApplySql);
+        await ExecuteNonQueryAsync(main, StorePackingReopenPermissionSchema.ApplySql);
+        await ExecuteNonQueryAsync(main, StorePackingReopenPermissionSchema.VerifySql);
+        var row = Assert.Single(await mainDb.Queryable<SysPermission>().ToListAsync());
+        Assert.Equal(("StorePacking.Reopen", "分店管理"), (row.Code, row.Category));
+
+        await ExecuteNonQueryAsync(main, "UPDATE dbo.HbwebSysPermissions SET IsDeleted = 1 WHERE Code = N'StorePacking.Reopen';");
+        await AssertVerifyFailsAsync();
+    }
+
+    [SchemaMigrationSqlServerFact]
     public async Task 邮件迁移_三张表约束与索引真实生效_可重复执行_权限码补齐_结构漂移被门禁拦住()
     {
         await using var databases = await IsolatedSchemaDatabases.CreateAsync();

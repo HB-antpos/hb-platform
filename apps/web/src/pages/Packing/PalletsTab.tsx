@@ -10,7 +10,7 @@ import type { PackPalletFilter, PackPalletList, PackPalletSummary } from '../../
 
 import { DestinationModal } from './DestinationSelect'
 import type { PackDestinationValue } from './packingLogic'
-import { UNASSIGNED_DESTINATION, destinationToRequest, formatPackTime, palletStateKind } from './packingLogic'
+import { destinationToRequest, formatPackTime, newUnitDestination, palletStateKind } from './packingLogic'
 import { DestinationText, ReceivedPlace, StateTag, showPackingError, usePackingPage } from './packingShared'
 import { buildPalletLabelFields, printPackLabels } from './packLabel'
 
@@ -19,7 +19,7 @@ const EMPTY_LIST: PackPalletList = { items: [], buildingCount: 0, storedCount: 0
 /** 托盘列表：全部 / 组托中 / 本地存放 / 已发出，关键字筛选、新建托盘；点开详情抽屉管理箱清单、封托、发出。 */
 export default function PalletsTab({ active }: { active: boolean }) {
   const { t } = useTranslation()
-  const { ownerCode, openPallet, dataVersion, notifyChanged } = usePackingPage()
+  const { ownerCode, isWarehouse, openPallet, dataVersion, notifyChanged } = usePackingPage()
   const [filter, setFilter] = useState<PackPalletFilter>('all')
   const [keyword, setKeyword] = useState('')
   const [list, setList] = useState<PackPalletList>(EMPTY_LIST)
@@ -212,7 +212,7 @@ export default function PalletsTab({ active }: { active: boolean }) {
       <DestinationModal
         open={createOpen}
         title={t('packingUi.action.newPallet')}
-        initialValue={UNASSIGNED_DESTINATION}
+        initialValue={newUnitDestination(isWarehouse)}
         onCancel={() => setCreateOpen(false)}
         onSubmit={submitCreate}
       />
