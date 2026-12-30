@@ -114,7 +114,11 @@ public sealed record PendingReturnLine(
     Guid? OriginalOrderLineGuid,
     // 按小票退货时才有：原行还可退的金额与数量，用来保证本次退款不超过原行实收（无小票/开放价退货为 null）。
     decimal? RemainingReturnAmount = null,
-    decimal? RemainingReturnQuantity = null);
+    decimal? RemainingReturnQuantity = null,
+    // 同一原单行此前已「确认加入购物车」但尚未上传的退货数量与金额（服务端退货记录里还没有）。
+    // 分多次退同一行时，取整要按累计数量重算，否则按来源键合并后沿用首行单价会把总额多算几分。
+    decimal InCartReturnQuantity = 0m,
+    decimal InCartReturnAmount = 0m);
 
 public sealed class ReceiptReturnsWorkflowService(
     IReceiptQueryService receiptQueryService,
@@ -377,29 +381,55 @@ public sealed class ReceiptReturnsWorkflowService(
         IReadOnlyList<OrderReturnPaymentCapacityDto>? paymentCapacities = null)
     {
         var added = new List<CartLine>();
-        foreach (var pending in lines.SelectMany(line => ReconcileWithRemainingAmount(line)))
+        foreach (var pending in lines)
         {
-            added.Add(cart.AddReturnLine(new ReturnCartLineRequest(
-                pending.StoreCode,
-                pending.ProductCode,
-                pending.ReferenceCode,
-                pending.DisplayName,
-                pending.LookupCode,
-                pending.ItemNumber,
-                pending.ProductImage,
-                pending.Quantity,
-                pending.UnitPrice,
-                pending.PriceSource,
-                pending.PriceSourceLabel,
-                pending.ReturnSourceKey,
-                pending.OriginalOrderGuid,
-                pending.OriginalOrderLineGuid)));
+            // 按累计数量（已入车 + 本次）算出该原单行应有的退货拆行。
+            var segments = ReconcileWithRemainingAmount(pending);
+            var requests = segments.Select(ToReturnCartLineRequest).ToList();
+
+            if (pending.RemainingReturnAmount is > 0m &&
+                pending.InCartReturnQuantity > 0m &&
+                pending.OriginalOrderGuid is not null &&
+                pending.OriginalOrderLineGuid is not null)
+            {
+                // 分次退同一原单行：此前已有确认入车的退货行，按来源键合并会沿用首行单价
+                // （3 件 $5 分三次退会并成 3×1.67 = 5.01，上传被服务端整单拒收），
+                // 这里按累计数量整体重建该行的退货拆行，总额精确等于目标金额。
+                added.AddRange(cart.ReplaceReturnLinesForOriginalLine(
+                    pending.OriginalOrderGuid,
+                    pending.OriginalOrderLineGuid,
+                    requests));
+            }
+            else
+            {
+                foreach (var request in requests)
+                {
+                    added.Add(cart.AddReturnLine(request));
+                }
+            }
         }
 
         cart.AddReturnPaymentCapacities(paymentCapacities ?? []);
         LogReturnPaymentCapacities("return cart capacities added", paymentCapacities ?? []);
         return added;
     }
+
+    private static ReturnCartLineRequest ToReturnCartLineRequest(PendingReturnLine pending) =>
+        new(
+            pending.StoreCode,
+            pending.ProductCode,
+            pending.ReferenceCode,
+            pending.DisplayName,
+            pending.LookupCode,
+            pending.ItemNumber,
+            pending.ProductImage,
+            pending.Quantity,
+            pending.UnitPrice,
+            pending.PriceSource,
+            pending.PriceSourceLabel,
+            pending.ReturnSourceKey,
+            pending.OriginalOrderGuid,
+            pending.OriginalOrderLineGuid);
 
     /// <summary>余数行的来源键后缀：与主行区分开，避免购物车按来源键把两行合并回去。</summary>
     internal const string RoundingRemainderKeySuffix = "#remainder";
@@ -408,13 +438,15 @@ public sealed class ReceiptReturnsWorkflowService(
     /// 退货单价是「原行实收 ÷ 原数量」四舍五入到分，乘回数量后可能比原行实收多 1~几分
     /// （例：3 件 $5 的促销行，1.67 × 3 = 5.01）。服务端逐行校验「已退金额 + 本次 ≤ 原行实收」，
     /// 多出的一分会让整张退货单被永久拒收，而钱已经退给顾客了。
-    /// 这里在入购物车前把金额对齐：
+    /// 这里按「累计数量（此前已确认入车 + 本次）」对齐金额：
     /// 1) 一次退完剩余数量 → 正好退回剩余金额（既不多退，也不因取整少退）；
-    /// 2) 只退一部分 → 本次金额不得超过剩余金额。
+    /// 2) 只退一部分 → 累计金额不得超过剩余金额。
     /// 做法是把目标金额按「分」均摊到每件：total 分 ÷ 数量，商 = 每件基础分，余数 = 多收 1 分的件数，
     /// 于是最多拆成「余数件 × (基础+1 分)」+「其余件 × 基础分」两行，总额精确等于目标金额。
     /// 数量和单价是挂单/恢复/落库都会保留的字段，不依赖折扣字段（快照恢复退货行时不还原折扣），
     /// 所以拆行比用一分钱折扣补差更稳。
+    /// 分多次退同一行时，入购物车前必须按累计数量整体重建该行的退货拆行（见 AddReturnLinesToCart），
+    /// 否则按来源键合并会沿用首行单价，分三次各退 1 件仍会并成 3×1.67 = 5.01。
     /// 无小票退货、开放价退货没有 Remaining 信息，原样返回。
     /// </summary>
     internal static IReadOnlyList<PendingReturnLine> ReconcileWithRemainingAmount(PendingReturnLine pending)
@@ -427,28 +459,63 @@ public sealed class ReceiptReturnsWorkflowService(
             return [pending];
         }
 
-        var grossAmount = RoundCurrency(pending.Quantity * pending.UnitPrice);
-        var returnsEverythingLeft = pending.RemainingReturnQuantity is { } remainingQuantity &&
-            pending.Quantity >= remainingQuantity;
-        var targetAmount = returnsEverythingLeft ? remainingAmount : Math.Min(grossAmount, remainingAmount);
-        if (targetAmount == grossAmount)
+        var inCartQuantity = Math.Max(0m, pending.InCartReturnQuantity);
+        var cumulativeQuantity = inCartQuantity + pending.Quantity;
+        var targetAmount = ComputeReturnTargetAmount(
+            pending.UnitPrice,
+            cumulativeQuantity,
+            pending.RemainingReturnQuantity,
+            remainingAmount);
+
+        // 没有已入车的退货、且本次金额本就对得上（含可整除）：保持原样，不做无谓拆行，行为与旧版一致。
+        if (inCartQuantity == 0m && targetAmount == RoundCurrency(pending.Quantity * pending.UnitPrice))
         {
             return [pending];
         }
 
-        // 购物车数量必须是正整数；非整数（不应出现）不拆，保持原样交给服务端校验。
-        if (pending.Quantity != decimal.Truncate(pending.Quantity))
+        return BuildReturnSegments(pending, cumulativeQuantity, targetAmount);
+    }
+
+    /// <summary>
+    /// 给定累计退货数量，算出该原单行在购物车里应有的退货总额：
+    /// 一次退完剩余数量 → 剩余金额；否则取「单价乘回累计数量」与剩余金额的较小值（不超过剩余）。
+    /// </summary>
+    internal static decimal ComputeReturnTargetAmount(
+        decimal unitPrice,
+        decimal cumulativeQuantity,
+        decimal? remainingQuantity,
+        decimal remainingAmount)
+    {
+        var grossAmount = RoundCurrency(cumulativeQuantity * unitPrice);
+        var returnsEverythingLeft = remainingQuantity is { } quantityLeft && cumulativeQuantity >= quantityLeft;
+        return returnsEverythingLeft ? remainingAmount : Math.Min(grossAmount, remainingAmount);
+    }
+
+    /// <summary>
+    /// 把 totalQuantity 件按「分」均摊到目标金额 targetAmount，最多拆成两段：
+    /// 「余数件 ×（基础+1 分）」+「其余件 × 基础分」，两段总额精确等于 targetAmount。
+    /// 第一段沿用原来源键，第二段加 #remainder 后缀，避免购物车按来源键把两段合并回去。
+    /// </summary>
+    internal static IReadOnlyList<PendingReturnLine> BuildReturnSegments(
+        PendingReturnLine pending,
+        decimal totalQuantity,
+        decimal targetAmount)
+    {
+        // 购物车数量必须是正整数、金额必须为正；非整数（不应出现）或金额非正时不拆，交给服务端校验。
+        if (totalQuantity <= 0m ||
+            totalQuantity != decimal.Truncate(totalQuantity) ||
+            targetAmount <= 0m)
         {
-            return [pending];
+            return [pending with { Quantity = totalQuantity }];
         }
 
-        var quantity = decimal.ToInt64(pending.Quantity);
+        var quantity = decimal.ToInt64(totalQuantity);
         var targetCents = decimal.ToInt64(RoundCurrency(targetAmount) * 100m);
         var baseCents = targetCents / quantity;
         if (baseCents <= 0)
         {
             // 目标金额不足每件 1 分：无法用 2 位小数的单价表达，保持原样，不在这里编造金额。
-            return [pending];
+            return [pending with { Quantity = totalQuantity }];
         }
 
         var extraCentUnits = targetCents % quantity;
