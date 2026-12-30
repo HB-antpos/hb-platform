@@ -215,7 +215,7 @@ jobs:
       - if: matrix.component != 'noop'
         uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73
         with:
-          dotnet-version: 9.0.314
+          dotnet-version: 10.0.405
       - if: matrix.component == 'pos-contract'
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
         with:
@@ -283,7 +283,7 @@ jobs:
         if: matrix.component != 'noop'
         shell: pwsh
         run: |
-          # global.json 允许 9.0.314 按 latestPatch 前滚；windows-2025 镜像预装的 9.0.3xx SDK 与 .NET 8 运行时
+          # global.json 允许 10.0.405 按 latestPatch 前滚；windows-2025 镜像预装的 10.0.4xx SDK 与 .NET 8 运行时
           # 齐全时直接复用，省掉每个分片约 1 分钟的两套 SDK 下载；缺任一项才交给 setup-dotnet 安装。
           $install = 'true'
           try {
@@ -292,7 +292,7 @@ jobs:
             $runtimes = @(& dotnet --list-runtimes 2>$null)
             $missing = @('Microsoft.NETCore.App', 'Microsoft.WindowsDesktop.App', 'Microsoft.AspNetCore.App') |
               Where-Object { $name = $_; -not ($runtimes | Where-Object { $_ -like "$name 8.*" }) }
-            if ($sdkExit -eq 0 -and "$sdk" -match '^9\.0\.3\d\d$' -and -not $missing) {
+            if ($sdkExit -eq 0 -and "$sdk" -match '^10\.0\.4\d\d$' -and -not $missing) {
               $install = 'false'
             }
           } catch {
@@ -305,7 +305,7 @@ jobs:
         with:
           dotnet-version: |
             8.0.x
-            9.0.314
+            10.0.405
       - name: 恢复 NuGet 包缓存
         id: nuget_cache
         if: matrix.component != 'noop'
@@ -486,7 +486,7 @@ jobs:
       - if: ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group') && contains(fromJSON(needs.plan.outputs.components), 'backend') }}
         uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73
         with:
-          dotnet-version: 9.0.314
+          dotnet-version: 10.0.405
       - name: 启动隔离 SQL Server
         if: ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group') && contains(fromJSON(needs.plan.outputs.components), 'backend') }}
         run: >-
@@ -650,7 +650,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73
         with:
-          dotnet-version: 9.0.314
+          dotnet-version: 10.0.405
       - name: 运行独立 SQL Server 集成测试
         run: ./scripts/ci/run-weekly-sql.sh
       - name: 上传 Weekly SQL 结果
@@ -672,7 +672,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73
         with:
-          dotnet-version: 9.0.314
+          dotnet-version: 10.0.405
       - name: 采集性能测试结果
         run: ./scripts/ci/run-weekly-performance.sh
       - name: 上传 Weekly 性能结果

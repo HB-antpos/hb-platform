@@ -145,8 +145,15 @@ public sealed class ChatPunchCardSenderTests
         sender.Send(Card);
         Assert.False(sender.TakeResendRequest());
         await sender.StartAsync(default);
+        // .NET 10 起后台任务整段在线程池里跑，StartAsync 返回时排着的那张未必已经取走：等它取走再看标记（最多等 5 秒）。
+        var resend = false;
+        for (var attempt = 0; attempt < 500 && !(resend = sender.TakeResendRequest()); attempt++)
+        {
+            await Task.Delay(10);
+        }
+
         await sender.StopAsync(default);
-        Assert.True(sender.TakeResendRequest());
+        Assert.True(resend);
     }
 
     [Fact]
