@@ -112,6 +112,7 @@
     "saved": "Product information saved.",
     "saveFailed": "Save failed.",
     "finishCurrentAction": "Saving or printing is in progress. Please wait before leaving.",
+    "printWaitForSave": "Saving the price. Print again once it is saved.",
     "emptyStorePrice": "There is no store price record for this product.",
     "emptyPrompt": "Enter a barcode, item no. or product code to start.",
     "cameraTip": "Align the barcode with the centre of the frame.",
@@ -143,6 +144,7 @@
     "discountAutoPrintFailed": "The regular label printed, but the discount label failed to print.",
     "discountPrintUnavailable": "This product has no discount data to print.",
     "clearancePrintUnavailable": "This product has no clearance data to print.",
+    "autoPriceChanged": "The auto price just changed again. Scan the product again.",
     "autoPricingAppliedPrinted": "Auto price updated {{from}} → {{to}}, label printed"
   },
   "lookup": {
@@ -390,8 +392,23 @@
     "description": "The automatic retail price for {{name}} ({{code}}) has changed.",
     "currentRetail": "Current retail: {{value}}",
     "nextRetail": "New retail: {{value}}",
-    "discountHint": "Confirm to update the retail price and refresh the regular label.",
-    "confirm": "Update price and label"
+    "askManager": "Ask a manager to update it. Until then, the till and labels use the current price.",
+    "labelHeading": "Label for Save & print",
+    "labelShort": {
+      "product": "Reg",
+      "small": "Small",
+      "discount": "Disc",
+      "bigDiscount": "Large"
+    },
+    "labelName": {
+      "product": "Regular label",
+      "small": "Small label",
+      "discount": "Discount label",
+      "bigDiscount": "Large label"
+    },
+    "willPrint": "Prints {{count}} × {{label}} after saving",
+    "saveOnly": "Save only",
+    "saveAndPrint": "Save & print"
   },
   "warehousePriceSync": {
     "currentPriceUnavailable": "The current store price could not be verified. Scan again before printing.",
@@ -411,6 +428,9 @@
     "previewFailed": "Couldn't check the warehouse price",
     "confirmFailed": "Warehouse retail price update failed. Try again.",
     "conflict": "Prices have changed. The latest values are now shown, so please confirm again."
+  },
+  "viewOnly": {
+    "editingUnavailable": "Temporary access is view only. You can't change prices, barcodes or product details."
   },
   "offline": {
     "bannerTitle": "Offline mode · Data updated {{time}}",
@@ -558,6 +578,10 @@
       "christmas": "Christmas",
       "halloween": "Halloween"
     },
+    "orientations": {
+      "portrait": "Portrait",
+      "landscape": "Landscape"
+    },
     "lowInkHint": "White paper, black text, with colour only in the heading and short rule. Turn off the logo if preferred.",
     "unavailable": {
       "multibuy": "no active multi-buy promotion",
@@ -572,7 +596,7 @@
       "go": "Print"
     },
     "summary": {
-      "sizeCount": "{{size}} × {{count}}",
+      "sizeCount": "{{size}} {{orientation}} × {{count}}",
       "imposedPages": "{{count}} A4 page(s) combined",
       "pages": "{{count}} page(s)"
     },
@@ -582,10 +606,12 @@
       "kindLabel": "Type",
       "styleLabel": "Style",
       "sizeLabel": "Size",
-      "previewSize": "{{size}} actual size",
+      "orientationLabel": "Layout",
+      "previewSize": "{{size}} {{orientation}} · actual size",
       "previewMm": "{{width}} × {{height}} mm",
       "previewImpose": "{{count}} per A4 sheet when combined",
       "previewImposeA4": "One per A4 page",
+      "previewImposeA3": "When combined, prints on {{sheets}} A4 sheets that are trimmed and joined; finished size about {{width}} × {{height}} mm",
       "previewHint": "Live preview updates as you edit; the PDF is final",
       "titleLabel": "English name (printed)",
       "titlePlaceholder": "e.g. Stainless Steel Vacuum Flask",
@@ -655,11 +681,13 @@
       "title": "Posters to print",
       "subtitle": "{{count}} poster(s) · {{pages}}",
       "clear": "Clear",
-      "imposeTitle": "Print small sizes on A4 sheets",
-      "imposeDescription": "2 × A5 / 4 × A6 / 8 × A7 per page, with cut marks",
-      "groupTitle": "{{size}} · {{count}}",
+      "imposeTitle": "Combine onto A4 sheets",
+      "imposeDescription": "On: 2 × A5 / 4 × A6 / 8 × A7 per page, with cut marks; A3 prints on 2 A4 sheets to trim and glue together. Off: one poster per page; A3 comes out as one full A3 page (for an A3 printer or print shop).",
+      "groupTitle": "{{size}} {{orientation}} × {{count}}",
       "groupImposed": "{{count}} A4 page(s)",
+      "groupImposedA3": "{{count}} A4 page(s) to join",
       "groupPages": "{{count}} page(s)",
+      "groupPagesA3": "{{count}} A3 page(s)",
       "itemNumber": "Item no. {{value}}",
       "remove": "Remove",
       "removed": "Removed 1 poster",

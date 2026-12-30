@@ -6,14 +6,16 @@
     "error": "Failed to load"
   },
   "terminals": {
-    "mobile": "Staff app",
+    "mobile": "Mobile staff app",
     "ipad": "iPad POS",
+    "android-pad": "Android Pad POS",
     "handheld": "Handheld POS",
     "wpf": "WPF POS"
   },
   "terminalSubtitles": {
     "mobile": "iOS · Android · OTA",
     "ipad": "iOS · OTA",
+    "android-pad": "Android APK · OTA",
     "handheld": "Android · iOS · OTA",
     "wpf": "Windows installer · Production / Preview"
   },
@@ -24,6 +26,8 @@
     "mobile-android-ota": "OTA · Android",
     "ipad-ios-native": "iOS native",
     "ipad-ios-ota": "OTA update",
+    "android-pad-android-native": "Android native",
+    "android-pad-android-ota": "OTA update",
     "handheld-android-native": "Android native",
     "handheld-ios-native": "iOS native",
     "handheld-android-ota": "OTA · Android",

@@ -83,6 +83,7 @@ const fullMenu = [
   "promotions",
   "reports",
   "attendance-personal",
+  "chat",
   "attendance-management",
   "users",
   "employee-profile-review",
@@ -114,6 +115,12 @@ assert.deepEqual(
       active: false,
     },
     {
+      key: "chat",
+      targetRouteName: "chat",
+      labelKey: "tabs.chat",
+      active: false,
+    },
+    {
       key: "reports",
       targetRouteName: "reports",
       labelKey: "tabs.reports",
@@ -126,12 +133,12 @@ assert.deepEqual(
       active: false,
     },
   ],
-  "全权限账号必须按工作台、扫码查询、打卡、报表、我的顺序显示五项"
+  "全权限账号必须按工作台、扫码查询、打卡、群聊、报表、我的顺序显示六项"
 );
 assert.equal(
   accountPrimaryItems.every((item) => typeof item.icon === "string" && item.icon.length > 0),
   true,
-  "五个一级入口必须都声明图标"
+  "六个一级入口必须都声明图标"
 );
 assert.match(
   accountPrimaryItems[2]?.icon ?? "",
@@ -139,7 +146,7 @@ assert.match(
   "打卡入口必须使用时钟语义图标"
 );
 assert.equal(
-  accountPrimaryItems[3]?.icon,
+  accountPrimaryItems[4]?.icon,
   "chart-box-outline",
   "报表入口必须使用清晰的报表语义图标"
 );
@@ -212,6 +219,22 @@ assert.equal(shouldHidePrimaryTabBar("/packing/receive-order"), true, "按订单
 assert.equal(shouldHidePrimaryTabBar("/warehouse"), false, "仓库页等其它页面仍显示全局底栏");
 assert.equal(shouldHidePrimaryTabBar("/warehouse-pickingx"), false, "只按完整路径段匹配，避免误伤相似路由");
 assert.equal(shouldHidePrimaryTabBar("/attendance-leave-paid"), true, "带薪假申请页底部有固定提交按钮，不显示全局底栏");
+assert.equal(shouldHidePrimaryTabBar("/attendance-overtime"), true, "加班页底部有固定按钮，不显示全局底栏");
+assert.equal(shouldHidePrimaryTabBar("/attendance-overtime-shifts"), false, "选班次页没有底部按钮，仍显示全局底栏");
+assert.equal(shouldHidePrimaryTabBar("/device-agent/policy"), true, "策略编辑底部是保存栏，不显示全局底栏");
+assert.equal(shouldHidePrimaryTabBar("/device-agent/policy/kiosk"), true, "策略分类页同样不显示全局底栏");
+assert.equal(shouldHidePrimaryTabBar("/device-agent/enroll"), true, "开通新平板底部是「生成开通码」按钮，不显示全局底栏");
+assert.equal(shouldHidePrimaryTabBar("/device-agent"), false, "设备管家列表仍显示全局底栏");
+assert.equal(shouldHidePrimaryTabBar("/pos-messages"), true, "收银屏消息记录底部是「发新消息」按钮，不显示全局底栏");
+assert.equal(shouldHidePrimaryTabBar("/pos-messages/new"), true, "写消息底部是「发送到 N 台设备」按钮，不显示全局底栏");
+assert.equal(shouldHidePrimaryTabBar("/pos-messages/detail"), true, "消息详情底部是「撤回消息 / 再发一次」，不显示全局底栏");
+assert.equal(shouldHidePrimaryTabBar("/pos-messagesx"), false, "只按完整路径段匹配，避免误伤相似路由");
+assert.equal(shouldHidePrimaryTabBar("/pos-settings"), false, "收银端设置仍显示全局底栏");
+assert.equal(shouldHidePrimaryTabBar("/chat"), false, "群聊列表是一级页，显示全局底栏");
+assert.equal(shouldHidePrimaryTabBar("/chat/room"), true, "聊天页底部是输入栏，不显示全局底栏");
+for (const path of ["/chat/new", "/chat/info", "/chat/members", "/chat/add-members", "/chat/call-people", "/chat/calls", "/chat/call-check", "/chat/new-direct", "/chat/direct-info", "/chat/history"]) {
+  assert.equal(shouldHidePrimaryTabBar(path), true, `${path} 是群聊的二级页，不显示全局底栏`);
+}
 assert.equal(shouldHidePrimaryTabBar("/attendance-personal"), false, "我的考勤仍显示全局底栏");
 assert.equal(
   compactPrimaryItems("legacy-employee-logs", [...fullMenu, "legacy-employee-logs"])[0]?.active,
@@ -254,12 +277,17 @@ assert.equal(
   "考勤管理页也必须高亮打卡，而不是改变打卡的个人考勤目标"
 );
 assert.equal(
-  compactPrimaryItems("reports", fullMenu)[3]?.active,
+  compactPrimaryItems("chat", fullMenu)[3]?.active,
+  true,
+  "群聊列表和聊天页必须高亮群聊"
+);
+assert.equal(
+  compactPrimaryItems("reports", fullMenu)[4]?.active,
   true,
   "报表中心必须高亮独立的报表入口"
 );
 assert.equal(
-  compactPrimaryItems("employee-profile", fullMenu)[4]?.active,
+  compactPrimaryItems("employee-profile", fullMenu)[5]?.active,
   true,
   "个人资料页必须高亮我的"
 );
@@ -347,7 +375,7 @@ const devicePrimaryItems = compactPrimaryItems(
 assert.deepEqual(
   devicePrimaryItems.map((item) => item.key),
   ["workbench", "scan", "me"],
-  "设备模式即使收到个人考勤和报表菜单，也必须完全隐藏两个入口"
+  "设备模式即使收到个人考勤、群聊和报表菜单，也必须完全隐藏这几个入口"
 );
 assert.equal(
   devicePrimaryItems.find((item) => item.key === "scan")?.active,
@@ -361,7 +389,7 @@ const attendanceUnavailableItems = compactPrimaryItems(
 );
 assert.deepEqual(
   attendanceUnavailableItems.map((item) => item.key),
-  ["workbench", "scan", "reports", "me"],
+  ["workbench", "scan", "chat", "reports", "me"],
   "只有考勤管理权限但没有个人考勤菜单时，不得显示个人打卡入口"
 );
 
@@ -387,8 +415,13 @@ const reportsUnavailableItems = compactPrimaryItems(
 );
 assert.deepEqual(
   reportsUnavailableItems.map((item) => item.key),
-  ["workbench", "scan", "attendance", "me"],
+  ["workbench", "scan", "attendance", "chat", "me"],
   "没有报表菜单时必须完全隐藏报表入口"
+);
+assert.equal(
+  compactPrimaryItems("workbench", fullMenu.filter((routeName) => routeName !== "chat")).some((item) => item.key === "chat"),
+  false,
+  "没有群聊菜单（没权限，或旧安装包）时必须完全隐藏群聊入口"
 );
 
 const orderAccountItems = compactPrimaryItems("workbench", [
@@ -932,9 +965,13 @@ assert.equal(
     assert.equal(resolvePrimaryTabBadge(key, { faceHitUnreadCount: 5 }), null, `${key} 页签不挂黑名单命中徽标`);
   }
 
+  assert.deepEqual(resolvePrimaryTabBadge("chat", { faceHitUnreadCount: 5, chatUnreadCount: 120 }), { count: 120, text: "99+" }, "群聊页签只看未读消息数");
+  assert.equal(resolvePrimaryTabBadge("chat", { faceHitUnreadCount: 5 }), null, "黑名单命中不算到群聊上");
+  assert.equal(resolvePrimaryTabBadge("workbench", { faceHitUnreadCount: 0, chatUnreadCount: 8 }), null, "未读消息不算到工作台上");
+
   // 底栏源码：徽标样式按设计稿（红底 #D92D20、白字 11px 加粗、白色 1.5px 描边、最小 18×18），无障碍标签带数字，中英文案齐全
   const tabBar = readFileSync(resolve(dirname(fileURLToPath(import.meta.url)), "../../components/navigation/PrimaryTabBar.tsx"), "utf8");
-  assert.ok(tabBar.includes("resolvePrimaryTabBadge(item.key, { faceHitUnreadCount })"));
+  assert.ok(tabBar.includes("resolvePrimaryTabBadge(item.key, { faceHitUnreadCount, chatUnreadCount })"));
   assert.ok(tabBar.includes('"tabs.unreadHitsLabel"') && tabBar.includes("count: badge.count"), "无障碍标签带上真实数字");
   assert.ok(/backgroundColor:\s*"#D92D20"/.test(tabBar) && /borderWidth:\s*1\.5/.test(tabBar) && /minWidth:\s*18/.test(tabBar) && /fontSize:\s*11/.test(tabBar));
   const zhCommon = JSON.parse(readFileSync(resolve(localeRoot, "zh/common.json"), "utf8"));

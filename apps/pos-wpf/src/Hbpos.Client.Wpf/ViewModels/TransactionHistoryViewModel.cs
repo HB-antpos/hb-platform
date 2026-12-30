@@ -178,6 +178,11 @@ public sealed partial class TransactionHistoryViewModel : ObservableObject, ISca
     private readonly IReceiptPrinterSettingsStore? _receiptPrinterSettingsStore;
     private readonly Func<Task>? _onSuspendedOrderRecalledAsync;
     private readonly Func<InstallmentOrderSummary, Task>? _continueInstallmentPaymentAsync;
+
+    /// <summary>
+    /// 修改分期商品行保存成功后自动出一张最新的分期小票（由主界面提供）。没有提供时不打印。
+    /// </summary>
+    public Func<Guid, Task>? PrintInstallmentReceiptAsync { get; set; }
     private readonly Action? _returnToPos;
     private readonly ILocalizationService? _localization;
     private readonly ICashierSessionContext _cashierSessionContext;
@@ -433,6 +438,9 @@ public sealed partial class TransactionHistoryViewModel : ObservableObject, ISca
         RefreshSourceOptions(TransactionHistorySource.LocalOrders);
 
         LoadCommand = new AsyncRelayCommand(ExecuteLoadCommandAsync);
+        ClearKeywordFilterCommand = new AsyncRelayCommand(ClearKeywordFilterAsync);
+        // 列表条数变了，筛选条上的「共 N 条」要跟着变。
+        Orders.CollectionChanged += (_, _) => OnPropertyChanged(nameof(KeywordFilterBannerText));
         ReturnToPosCommand = new RelayCommand(ReturnToPos, CanReturnToPos);
         RecallSelectedCommand = new AsyncRelayCommand(RecallSelectedAsync, CanRecallSelected);
         RecallOrderCommand = new AsyncRelayCommand<HistoryOrderListItem>(RecallOrderAsync, CanRecallOrder);
@@ -971,6 +979,52 @@ public sealed partial class TransactionHistoryViewModel : ObservableObject, ISca
 
     public string SearchHintText => T("history.search");
 
+    // ---- 关键词筛选提示 ----
+    // 收银员忘了查询框里还留着关键词时，会把「列表变少 / 变空」当成故障；这里提供三层可见提示：
+    // ① 查询框本身（输入框里有字就高亮）；② 列表上方的筛选条（按「上一次实际生效」的关键词显示条数）；③ 行内命中文字。
+
+    /// <summary>查询框里当前有输入（含尚未回车生效的）：用于查询框高亮。</summary>
+    public bool HasSearchKeyword => !string.IsNullOrWhiteSpace(SearchText);
+
+    /// <summary>上一次查询真正用的关键词（已 Trim）；没有关键词为 null。筛选条与行内高亮都以它为准。</summary>
+    [ObservableProperty]
+    private string? _appliedKeyword;
+
+    public bool IsKeywordFilterBannerVisible => !string.IsNullOrEmpty(AppliedKeyword);
+
+    public string KeywordFilterLabel => T("history.keywordFilterLabel");
+
+    public string KeywordFilterClearLabel => T("history.keywordFilterClear");
+
+    /// <summary>筛选条文字：有结果显示条数，结果为空时改成「没有匹配」。</summary>
+    public string KeywordFilterBannerText => string.IsNullOrEmpty(AppliedKeyword)
+        ? string.Empty
+        : Orders.Count == 0
+            ? string.Format(CultureInfo.CurrentCulture, T("history.keywordFilterEmpty"), AppliedKeyword)
+            : string.Format(CultureInfo.CurrentCulture, T("history.keywordFilterBanner"), AppliedKeyword, Orders.Count);
+
+    partial void OnSearchTextChanged(string value)
+    {
+        OnPropertyChanged(nameof(HasSearchKeyword));
+    }
+
+    partial void OnAppliedKeywordChanged(string? value)
+    {
+        OnPropertyChanged(nameof(IsKeywordFilterBannerVisible));
+        OnPropertyChanged(nameof(KeywordFilterBannerText));
+    }
+
+    /// <summary>
+    /// 清掉关键词并立即重查。不走 LoadCommand：它的扫码去重以查询框文字为键，清空不是扫码。
+    /// </summary>
+    public IAsyncRelayCommand ClearKeywordFilterCommand { get; private set; } = null!;
+
+    private Task ClearKeywordFilterAsync()
+    {
+        SearchText = string.Empty;
+        return LoadAsync();
+    }
+
     public string ReceiptPreviewLabel => T("success.receiptPreview");
 
     public string ReprintLabel => T("history.reprint");
@@ -993,6 +1047,8 @@ public sealed partial class TransactionHistoryViewModel : ObservableObject, ISca
         try
         {
             StatusMessage = string.Empty;
+            // 记下本次查询实际使用的关键词：筛选条 / 行内高亮跟着「已生效」的关键词走，而不是还在输入的文字。
+            AppliedKeyword = NormalizeKeyword(SearchText);
             if (SelectedSource == TransactionHistorySource.HeldOrders)
             {
                 // 挂单列表由本地/远端分阶段更新，不能在远端完成后再用旧返回值整表覆盖。
@@ -1062,17 +1118,57 @@ public sealed partial class TransactionHistoryViewModel : ObservableObject, ISca
     }
 
     /// <summary>
-    /// 收银页“取回”入口：直接落在挂单（Held）页签的本机范围，日期回到当天。
+    /// 收银页「历史」入口（今天有挂单时）：直接落在挂单（Held）页签的本机范围，日期回到当天，关键词清空。
     /// </summary>
-    public Task ShowSuspendedOrdersAsync(CancellationToken cancellationToken = default)
+    /// <param name="fallbackToOtherScopeWhenLocalEmpty">
+    /// 本机范围没有挂单（挂单都在别的收银机上）时，自动切到「非本机」，免得收银员看到空列表却看得到角标数字。
+    /// 只切一次，且只在本机范围真的为空时才切。
+    /// </param>
+    public async Task ShowSuspendedOrdersAsync(
+        CancellationToken cancellationToken = default,
+        bool fallbackToOtherScopeWhenLocalEmpty = false)
     {
         ResetDateRangeToToday();
+        ClearKeywordForEntry();
         _suppressSourceAutoLoad = true;
         SelectedSourceOption = SourceOptions.First(x => x.Source == TransactionHistorySource.HeldOrders);
         _suppressSourceAutoLoad = false;
         // 上次离开时已停在挂单页签则不会触发来源变更回调，这里显式回到本机范围。
         ResetHeldScopeToLocal();
+        await LoadAsync(cancellationToken);
+
+        if (fallbackToOtherScopeWhenLocalEmpty &&
+            !cancellationToken.IsCancellationRequested &&
+            SelectedHeldScope == HeldOrderViewScope.Local &&
+            SelectedSource == TransactionHistorySource.HeldOrders &&
+            Orders.Count == 0)
+        {
+            // SetHeldScope 会自行取消旧加载并重新加载「非本机」。
+            SetHeldScope(HeldOrderViewScope.Other);
+        }
+    }
+
+    /// <summary>
+    /// 收银页「历史」入口（今天没有挂单时）：落在「本地」订单页签，日期回到当天，关键词清空。
+    /// 历史页视图模型常驻复用，上次离开时可能停在别的页签，这里显式切回本地。
+    /// </summary>
+    public Task ShowLocalOrdersAsync(CancellationToken cancellationToken = default)
+    {
+        ResetDateRangeToToday();
+        ClearKeywordForEntry();
+        _suppressSourceAutoLoad = true;
+        SelectedSourceOption = SourceOptions.First(x => x.Source == TransactionHistorySource.LocalOrders);
+        _suppressSourceAutoLoad = false;
         return LoadAsync(cancellationToken);
+    }
+
+    /// <summary>
+    /// 每次进入历史页都清空订单查询关键词（视图模型常驻，不清会把上次的筛选带进来）。
+    /// 只在「导航进入」时调用；扫码把条码填进查询框走的是页内路径，不经过这里。
+    /// </summary>
+    public void ClearKeywordForEntry()
+    {
+        SearchText = string.Empty;
     }
 
     /// <summary>
@@ -1083,7 +1179,10 @@ public sealed partial class TransactionHistoryViewModel : ObservableObject, ISca
     public void ResetDateRangeToToday()
     {
         var today = _timeProvider.GetLocalNow().Date;
-        DateFrom = today;
+        // 视图模型常驻复用：上次离开时若停在 Lay-by 页签，再进入仍按 Lay-by 的默认「最近 60 天」。
+        DateFrom = SelectedSource == TransactionHistorySource.InstallmentOrders
+            ? today.AddDays(-(InstallmentDefaultRangeDays - 1))
+            : today;
         DateTo = today;
         // 跨夜后最早可选日期也跟着往后挪一天。
         OnPropertyChanged(nameof(EarliestSelectableDate));
@@ -1124,6 +1223,13 @@ public sealed partial class TransactionHistoryViewModel : ObservableObject, ISca
 
     partial void OnSelectedSourceOptionChanged(HistorySourceOption? value)
     {
+        // 来源列表被清空重建时 value 为 null，不算切换；只在来源真的变了才套用默认筛选。
+        if (value is not null && value.Source != _defaultsAppliedForSource)
+        {
+            _defaultsAppliedForSource = value.Source;
+            ApplySourceDefaults(value.Source);
+        }
+
         if (value?.Source == TransactionHistorySource.HeldOrders)
         {
             // 每次进入挂单页都从本机开始，避免沿用上次离开时的非本机页签。
@@ -1416,6 +1522,46 @@ public sealed partial class TransactionHistoryViewModel : ObservableObject, ISca
     // 两端互相收拢时会再次触发变更回调，用它挡住递归。
     private bool _isAdjustingDateRange;
 
+    /// <summary>Lay-by 页签默认查最近 60 天（含今天），同时也是该页签日期跨度的上限。</summary>
+    private const int InstallmentDefaultRangeDays = 60;
+
+    private static bool IsWithinInstallmentSpan(DateTime from, DateTime to) =>
+        (to.Date - from.Date).Days + 1 <= InstallmentDefaultRangeDays;
+
+    // 上一次已套用默认值的来源。语言切换会重建来源列表并再次触发来源变更回调，
+    // 不记录的话会把收银员当前选的终端 / 日期冲回默认值。
+    private TransactionHistorySource _defaultsAppliedForSource = TransactionHistorySource.LocalOrders;
+
+    /// <summary>
+    /// 切到某个来源页签时套用该页签的默认筛选：
+    /// Online 与 Lay-by 默认查「全部收银机」；Lay-by 默认查最近 60 天；
+    /// 离开 Lay-by 回到其他页签时，若日期跨度超过 1 个日历月就回到当天，免得被订单查询窗口规则拒绝。
+    /// </summary>
+    private void ApplySourceDefaults(TransactionHistorySource source)
+    {
+        if (source is TransactionHistorySource.RemoteOrders or TransactionHistorySource.InstallmentOrders)
+        {
+            var allTerminals = TerminalOptions.FirstOrDefault(option => option.DeviceCode is null);
+            if (allTerminals is not null)
+            {
+                SelectedTerminalOption = allTerminals;
+            }
+        }
+
+        var today = _timeProvider.GetLocalNow().Date;
+        if (source == TransactionHistorySource.InstallmentOrders)
+        {
+            DateFrom = today.AddDays(-(InstallmentDefaultRangeDays - 1));
+            DateTo = today;
+        }
+        else if (DateFrom is { } from && DateTo is { } to &&
+                 !OrderQueryWindowRules.IsWithinSpan(from, to, OrderQueryWindowRules.DefaultMaxSpanMonths))
+        {
+            DateFrom = today;
+            DateTo = today;
+        }
+    }
+
     /// <summary>
     /// 查询区间最长 1 个日历月（含首尾，规则见 OrderQueryWindowRules，与 POS API 一致）：收银员改了一端导致超出时，
     /// 把另一端收拢到 1 个月内，而不是等查询被服务端拒绝；开始晚于结束时另一端跟着对齐到同一天。
@@ -1430,6 +1576,8 @@ public sealed partial class TransactionHistoryViewModel : ObservableObject, ISca
         }
 
         var spanMonths = OrderQueryWindowRules.DefaultMaxSpanMonths;
+        // 中文注释：Lay-by 页签查的是分期单的更新时间，不走订单查询的 1 个月窗口，跨度上限放宽为 60 天；其余页签仍是 1 个日历月。
+        var installmentSource = SelectedSource == TransactionHistorySource.InstallmentOrders;
         DateTime? adjustedFrom = null;
         DateTime? adjustedTo = null;
         if (from.Date > to.Date)
@@ -1443,18 +1591,24 @@ public sealed partial class TransactionHistoryViewModel : ObservableObject, ISca
                 adjustedFrom = to.Date;
             }
         }
-        else if (!OrderQueryWindowRules.IsWithinSpan(from, to, spanMonths))
+        else if (installmentSource
+            ? !IsWithinInstallmentSpan(from, to)
+            : !OrderQueryWindowRules.IsWithinSpan(from, to, spanMonths))
         {
             if (changedFrom)
             {
-                // 改的是开始日期：结束日期收到「开始 + 1 个月 − 1 天」，但不越过今天（日期控件不允许未来日期）。
-                var latestTo = OrderQueryWindowRules.DefaultToDate(from, spanMonths);
+                // 改的是开始日期：结束日期收到跨度内最晚一天，但不越过今天（日期控件不允许未来日期）。
+                var latestTo = installmentSource
+                    ? from.Date.AddDays(InstallmentDefaultRangeDays - 1)
+                    : OrderQueryWindowRules.DefaultToDate(from, spanMonths);
                 var today = _timeProvider.GetLocalNow().Date;
                 adjustedTo = latestTo > today && today >= from.Date ? today : latestTo;
             }
             else
             {
-                adjustedFrom = OrderQueryWindowRules.DefaultFromDate(to, spanMonths);
+                adjustedFrom = installmentSource
+                    ? to.Date.AddDays(-(InstallmentDefaultRangeDays - 1))
+                    : OrderQueryWindowRules.DefaultFromDate(to, spanMonths);
             }
         }
 
@@ -3951,6 +4105,28 @@ public sealed partial class TransactionHistoryViewModel : ObservableObject, ISca
         }
     }
 
+    // 中文注释：修改已经保存，商品和余额都变了，自动出一张新的分期小票给客人替换旧的。
+    // 打印慢或失败不能把保存结果改成失败：只记日志，可在交易记录补打。
+    private async Task PrintInstallmentReceiptAfterAmendAsync(Guid installmentGuid)
+    {
+        if (PrintInstallmentReceiptAsync is null)
+        {
+            return;
+        }
+
+        try
+        {
+            await PrintInstallmentReceiptAsync(installmentGuid);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException and not StackOverflowException)
+        {
+            LogHistoryWarning(
+                $"installment receipt auto print failed installmentGuid={installmentGuid:D} error={ex.GetType().Name}",
+                installmentGuid.ToString("D"),
+                ex);
+        }
+    }
+
     private async Task ApplyInstallmentAmendResultAsync(
         HistoryOrderListItem orderSnapshot,
         LocalInstallmentOrder baseline,
@@ -3973,6 +4149,7 @@ public sealed partial class TransactionHistoryViewModel : ObservableObject, ISca
                 await RefreshOrderAfterAmendAsync(orderSnapshot, result.Summary);
                 ShowInstallmentEditorNotice(message, isError: false);
                 StatusMessage = message;
+                await PrintInstallmentReceiptAfterAmendAsync(installmentGuid);
                 return;
             }
 
@@ -4620,6 +4797,9 @@ public sealed partial class TransactionHistoryViewModel : ObservableObject, ISca
         OnPropertyChanged(nameof(PageLabel));
         OnPropertyChanged(nameof(TitleText));
         OnPropertyChanged(nameof(SearchHintText));
+        OnPropertyChanged(nameof(KeywordFilterLabel));
+        OnPropertyChanged(nameof(KeywordFilterClearLabel));
+        OnPropertyChanged(nameof(KeywordFilterBannerText));
         OnPropertyChanged(nameof(ReceiptPreviewLabel));
         OnPropertyChanged(nameof(ReprintLabel));
         OnPropertyChanged(nameof(RefundLabel));
@@ -4760,6 +4940,10 @@ public sealed partial class TransactionHistoryViewModel : ObservableObject, ISca
             "history.held.deletePending" => "Deletion is pending; choose Delete to retry.",
             "history.held.remoteUnavailable" => "Remote held orders unavailable: {0}",
             "history.held.unavailable" => "Shared held orders are not configured on this terminal.",
+            "history.keywordFilterLabel" => "ORDER LOOKUP · FILTERING",
+            "history.keywordFilterBanner" => "Filtered by \"{0}\" · {1} found",
+            "history.keywordFilterEmpty" => "No records match \"{0}\"",
+            "history.keywordFilterClear" => "Clear filter",
             "Customer" => "Customer",
             "Phone" => "Phone",
             "Total" => "Total",

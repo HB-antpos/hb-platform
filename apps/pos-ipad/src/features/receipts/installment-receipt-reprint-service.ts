@@ -13,6 +13,7 @@ import type { FrozenReceiptReprintSettings } from "@hb/pos-receipt-core/features
 import type { RenderedReturnReceipt } from "@hb/pos-receipt-core/features/receipts/return-receipt-renderer";
 
 import type { PreparedLastReceiptReprint } from "@hb/pos-domain/features/fulfilment/fulfilment-service";
+import { reportSwallowedError } from "@/core/logging/swallowed-error-log";
 import type {
   InstallmentDetails,
   InstallmentPayment,
@@ -64,88 +65,143 @@ export class InstallmentReceiptReprintPreparationService {
       }
 
       const details = await this.options.installments.getDetails(installmentGuid);
-      if (
-        !details ||
-        details.installmentGuid !== installmentGuid ||
-        details.storeCode !== this.options.trustedStoreCode ||
-        details.deviceCode !== this.options.trustedDeviceCode ||
-        !isInstallmentReceiptReprintEligible(details)
-      ) {
-        return null;
-      }
-
-      // 中文注释：详情核验通过后才读取并冻结本次动作的打印机、纸张、语言和门店抬头。
-      const settings = await this.options.settings.getFrozenReceiptSettings();
-      if (!isValidSettings(settings)) return null;
-
-      const recordedPayments = details.payments
-        .filter((payment) => payment.status === "Recorded")
-        .slice()
-        .sort((left, right) => left.recordedAtIso.localeCompare(right.recordedAtIso));
-      const document = buildSaleReceiptDocument({
-        locale: settings.locale,
-        paper: settings.paper,
-        store: {
-          ...settings.store,
-          brandName: settings.store.brandName.trim() || details.storeCode,
-        },
-        orderNumber: details.installmentNumber,
-        orderGuid: details.installmentGuid,
-        orderDisplay: details.installmentNumber,
-        // 中文注释：顶部加分期单号末 8 位条码（对齐 WPF #1207），扫它即可在分期中心定位；完整单号仍印在「Order:」行。
-        orderBarcode: receiptOrderShortCode(details.installmentNumber),
-        soldAtIso: details.createdAtIso,
-        cashierName: details.cashierName,
-        storeCode: details.storeCode,
-        deviceCode: details.deviceCode,
-        lines: details.lines.map((line) => ({
-          name: line.displayName,
-          lookupCode: line.lookupCode || line.itemNumber || line.productCode,
-          quantity: line.quantity,
-          discountCents: line.discountCents,
-          totalCents: line.actualAmountCents,
-        })),
-        subtotalCents: details.totalCents,
-        discountCents: 0,
-        totalCents: details.totalCents,
-        tenders: recordedPayments.map((payment) => ({
-          method: payment.method,
-          amountCents: payment.amountCents,
-          reference: safePaymentReference(payment) ?? null,
-        })),
-        cashChangeCents: null,
-        statusText: statusText(details),
+      if (!details || details.installmentGuid !== installmentGuid) return null;
+      return await this.render(details, {
         isReprint: true,
-        includeMachineCodes: true,
-        printedAtIso: this.options.nowIso(),
-        extraInfoLines: installmentInfoLines(details, recordedPayments),
-        // 中文注释：分期条款只印在进行中的分期上；未带条款时与原小票字节一致。
-        // 条款正文：总部下发了可打印的自定义正文就用它（标题固定为 LAY-BY TERMS），
-        // 否则（未定制、全空白、不合规被丢弃）逐字打印内置默认文案。
-        ...(shouldPrintInstallmentTerms(details)
-          ? {
-              termsBlock: resolveReceiptTermsBlock(
-                INSTALLMENT_RECEIPT_TERMS,
-                settings.installmentTerms,
-              ),
-            }
-          : {}),
+        appendRefundVouchers: true,
       });
-
-      const receiptBytes = documentToEscPosBytes(document);
-      const voucherBytes = details.status === "Cancelled"
-        ? await this.refundVoucherBytes(installmentGuid, details.installmentNumber, settings.printerId)
-        : null;
-      return {
-        orderGuid: installmentGuid,
-        externalOrderGuid: installmentGuid,
-        receiptBytes: voucherBytes ? concatBytes(receiptBytes, voucherBytes) : receiptBytes,
-        printerId: settings.printerId,
-      };
-    } catch {
+    } catch (error) {
+      // 补打准备失败调用方只拿到 null（界面「打印失败」）；记下是远程、格式还是渲染出错。
+      reportSwallowedError({
+        area: "receipt",
+        action: "installment-reprint-prepare",
+        error,
+        context: { installmentGuid },
+      });
       // 中文注释：任一远程、格式或渲染事实不可验证时都不创建耐久打印任务。
       return null;
     }
+  }
+
+  /**
+   * 分期动作（新建首付、还款、取消、作废）刚提交成功后的自动出票：直接用服务端这次返回的
+   * 分期事实渲染，不再多请求一次；票面不带重打标记，也不追加退款券券面。
+   * 其余校验（门店、金额一致性、打印机设置）与补打完全相同，任何一项不成立都返回 null。
+   */
+  public async prepareAutomatic(
+    details: InstallmentDetails,
+  ): Promise<PreparedLastReceiptReprint | null> {
+    try {
+      if (
+        !isExactText(details.installmentGuid) ||
+        !isExactText(this.options.trustedStoreCode) ||
+        !isExactText(this.options.trustedDeviceCode)
+      ) {
+        return null;
+      }
+      return await this.render(details, {
+        isReprint: false,
+        appendRefundVouchers: false,
+      });
+    } catch (error) {
+      // 自动出票准备失败只是不出这张票（可在分期管理里补打）；记下原因。
+      reportSwallowedError({
+        area: "receipt",
+        action: "installment-auto-print-prepare",
+        error,
+        context: { installmentGuid: details.installmentGuid },
+      });
+      return null;
+    }
+  }
+
+  private async render(
+    details: InstallmentDetails,
+    mode: Readonly<{ isReprint: boolean; appendRefundVouchers: boolean }>,
+  ): Promise<PreparedLastReceiptReprint | null> {
+    // 中文注释：这里只卡「同门店」，不再要求分期单由本机创建。分期常在 A 机开单、B 机续付，
+    // 续付完成页必须能给顾客补打（2026-12-02 POS_1042_0047 续付 POS_1042_2007 开的单，因设备码不一致
+    // 静默返回 null → 页面只报「小票打印失败」）。「分期管理」页是否显示补打按钮仍由
+    // production-installment-runtime 的 canReprint（要求设备码一致）决定，其显示规则不变；
+    // 其余校验（GUID、权限、金额一致性、门店）保持 fail closed，仍从服务端重新读取事实。
+    if (
+      details.storeCode !== this.options.trustedStoreCode ||
+      !isInstallmentReceiptReprintEligible(details)
+    ) {
+      return null;
+    }
+
+    // 中文注释：详情核验通过后才读取并冻结本次动作的打印机、纸张、语言和门店抬头。
+    const settings = await this.options.settings.getFrozenReceiptSettings();
+    if (!isValidSettings(settings)) return null;
+
+    const recordedPayments = details.payments
+      .filter((payment) => payment.status === "Recorded")
+      .slice()
+      .sort((left, right) => left.recordedAtIso.localeCompare(right.recordedAtIso));
+    const document = buildSaleReceiptDocument({
+      locale: settings.locale,
+      paper: settings.paper,
+      store: {
+        ...settings.store,
+        brandName: settings.store.brandName.trim() || details.storeCode,
+      },
+      orderNumber: details.installmentNumber,
+      orderGuid: details.installmentGuid,
+      orderDisplay: details.installmentNumber,
+      // 中文注释：顶部加分期单号末 8 位条码（对齐 WPF #1207），扫它即可在分期中心定位；完整单号仍印在「Order:」行。
+      orderBarcode: receiptOrderShortCode(details.installmentNumber),
+      soldAtIso: details.createdAtIso,
+      cashierName: details.cashierName,
+      storeCode: details.storeCode,
+      deviceCode: details.deviceCode,
+      lines: details.lines.map((line) => ({
+        name: line.displayName,
+        lookupCode: line.lookupCode || line.itemNumber || line.productCode,
+        quantity: line.quantity,
+        discountCents: line.discountCents,
+        totalCents: line.actualAmountCents,
+      })),
+      subtotalCents: details.totalCents,
+      discountCents: 0,
+      totalCents: details.totalCents,
+      tenders: recordedPayments.map((payment) => ({
+        method: payment.method,
+        amountCents: payment.amountCents,
+        reference: safePaymentReference(payment) ?? null,
+      })),
+      // 中文注释：只印最近一笔已入账付款的现金实收 / 找零（见 latestCashSettlement）。
+      ...latestCashSettlement(recordedPayments),
+      statusText: statusText(details),
+      // 自动出的第一张不带重打标记；手动补打才带。
+      isReprint: mode.isReprint,
+      includeMachineCodes: true,
+      printedAtIso: this.options.nowIso(),
+      extraInfoLines: installmentInfoLines(details, recordedPayments),
+      // 中文注释：分期条款只印在进行中的分期上；未带条款时与原小票字节一致。
+      // 条款正文：总部下发了可打印的自定义正文就用它（标题固定为 LAY-BY TERMS），
+      // 否则（未定制、全空白、不合规被丢弃）逐字打印内置默认文案。
+      ...(shouldPrintInstallmentTerms(details)
+        ? {
+            termsBlock: resolveReceiptTermsBlock(
+              INSTALLMENT_RECEIPT_TERMS,
+              settings.installmentTerms,
+            ),
+          }
+        : {}),
+    });
+
+    const receiptBytes = documentToEscPosBytes(document);
+    // 自动出票时券面由取消流程另行入队（一张独立任务），这里不再追加，避免出两遍。
+    const voucherBytes = mode.appendRefundVouchers && details.status === "Cancelled"
+      ? await this.refundVoucherBytes(details.installmentGuid, details.installmentNumber, settings.printerId)
+      : null;
+    return {
+      orderGuid: details.installmentGuid,
+      externalOrderGuid: details.installmentGuid,
+      receiptBytes: voucherBytes ? concatBytes(receiptBytes, voucherBytes) : receiptBytes,
+      printerId: settings.printerId,
+    };
   }
 
   // 退款券材料缺失（如跨机取消）或打印机不一致时只补打分期小票，不因券面阻断补打。
@@ -158,7 +214,14 @@ export class InstallmentReceiptReprintPreparationService {
     try {
       const rendered = await this.options.refundVouchers.renderVouchers(installmentGuid, orderLabel);
       return rendered && rendered.printerId === printerId ? rendered.receiptBytes : null;
-    } catch {
+    } catch (error) {
+      // 退款券渲染失败时只补打分期小票、券面静默缺失；记下原因。
+      reportSwallowedError({
+        area: "receipt",
+        action: "installment-refund-voucher-render",
+        error,
+        context: { installmentGuid },
+      });
       return null;
     }
   }
@@ -178,6 +241,30 @@ function concatBytes(first: Uint8Array, second: Uint8Array): Uint8Array {
  */
 function shouldPrintInstallmentTerms(details: InstallmentDetails): boolean {
   return details.status === "Active" && !details.pickupInfo;
+}
+
+/**
+ * 分期小票只印「最近一笔已入账付款」的现金实收 / 找零：小票反映的是刚发生的这次收款，
+ * 更早几笔的找零对顾客没有意义。付款已按入账时间升序排好，最近一笔在最后，
+ * 所以这两行正好紧跟在它的付款行后面。
+ * 最近一笔不是正数现金、或服务端没有存过找零（旧单、旧版本）时返回 null，小票与原来逐字节一致。
+ */
+function latestCashSettlement(
+  recordedPayments: readonly InstallmentPayment[],
+): Readonly<{ cashChangeCents: number | null; cashTenderedCents: number | null }> {
+  const latest = recordedPayments[recordedPayments.length - 1];
+  if (
+    !latest ||
+    latest.method !== "cash" ||
+    latest.amountCents <= 0 ||
+    latest.cashChangeCents === undefined
+  ) {
+    return { cashChangeCents: null, cashTenderedCents: null };
+  }
+  return {
+    cashChangeCents: latest.cashChangeCents,
+    cashTenderedCents: latest.cashTenderedCents ?? null,
+  };
 }
 
 function installmentInfoLines(

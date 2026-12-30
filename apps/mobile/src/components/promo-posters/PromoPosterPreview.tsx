@@ -8,17 +8,20 @@ import {
   formatPosterValidity,
   splitPosterPrice,
 } from "@/modules/promo-posters/logic";
-import type { PromoPosterKind, PromoPosterSize, PromoPosterStyle } from "@/modules/promo-posters/types";
+import type { PromoPosterKind, PromoPosterOrientation, PromoPosterSize, PromoPosterStyle } from "@/modules/promo-posters/types";
 
 /**
  * 海报实时预览：用 RN View/Text 近似还原后端 PDF 的五种风格。
  * 做法：按设计稿的像素尺寸（A4 = 794 × 1123）排版，再整体 scale 到目标宽度，
  * 这样各尺寸的字号比例与设计稿一致；字体用系统自带的窄体/粗体近似，最终以 PDF 为准。
+ * A3 与 A4 共用设计稿参数（后端同样把 A4 稿整体放大到 A3）；横版把设计稿宽高互换，左栏放文字、右栏放价格。
  */
 export interface PromoPosterPreviewData {
   kind: PromoPosterKind;
   style: PromoPosterStyle;
   size: PromoPosterSize;
+  /** 横版 / 竖版，未传按竖版。 */
+  orientation?: PromoPosterOrientation;
   title: string;
   itemNumber: string;
   /** 价格无效时为 null，预览显示占位。 */
@@ -37,6 +40,8 @@ interface PromoPosterPreviewProps {
   data: PromoPosterPreviewData;
   /** 预览宽度（dp），高度按纸张比例自动计算。 */
   width: number;
+  /** A3 拼版时在中缝画一条虚线，提示两张 A4 的拼接位置。 */
+  showSeam?: boolean;
 }
 
 // ---------------------------------------------------------------- 设计稿常量（gen.py / posters_b.py）
@@ -48,10 +53,13 @@ const INK = "#17181A";
 const GREY = "#475467";
 const LINE = "#D0D5DD";
 const LOGO_NAVY = "#1D3A8A";
+/** A3 拼版中缝提示线（只在预览里画，PDF 不印）。 */
+const SEAM = "#1570EF";
 
 /** 经典风格各尺寸参数：m 白边、b 框线、pad 内边距、bpy/bpx 横幅内边距、K 新品标签、n 品名字号、P 价格字号上限、wz 补充信息字号、f 页脚字号。 */
 const CLASSIC_SIZES = {
   A4: { w: 794, h: 1123, m: 23, b: 4, pad: 36, bpy: 22, bpx: 28, K: 150, n: 60, P: 430, wz: 34, f: 17, fpy: 12, gap: 18, sh: 18, lg: 50, short: false },
+  A3: { w: 794, h: 1123, m: 23, b: 4, pad: 36, bpy: 22, bpx: 28, K: 150, n: 60, P: 430, wz: 34, f: 17, fpy: 12, gap: 18, sh: 18, lg: 50, short: false },
   A5: { w: 559, h: 794, m: 19, b: 3, pad: 24, bpy: 15, bpx: 20, K: 104, n: 40, P: 290, wz: 25, f: 13, fpy: 9, gap: 12, sh: 13, lg: 36, short: false },
   A6: { w: 397, h: 559, m: 19, b: 3, pad: 16, bpy: 11, bpx: 14, K: 72, n: 27, P: 200, wz: 18, f: 12, fpy: 7, gap: 8, sh: 10, lg: 28, short: false },
   A7: { w: 280, h: 397, m: 15, b: 2, pad: 12, bpy: 8, bpx: 10, K: 50, n: 18, P: 138, wz: 14, f: 12, fpy: 6, gap: 5, sh: 7, lg: 22, short: true },
@@ -60,6 +68,7 @@ const CLASSIC_SIZES = {
 /** 现代风格各尺寸参数：R 色块圆角、fp 色块内边距、wcap 标题字号上限、pr 面板圆角、S 贴纸直径、info 补充信息字号。 */
 const MODERN_SIZES = {
   A4: { w: 794, h: 1123, m: 23, R: 32, fp: 24, wcap: 190, pad: 32, pr: 24, n: 50, P: 380, S: 176, f: 16, lg: 40, gap: 20, info: 30, short: false },
+  A3: { w: 794, h: 1123, m: 23, R: 32, fp: 24, wcap: 190, pad: 32, pr: 24, n: 50, P: 380, S: 176, f: 16, lg: 40, gap: 20, info: 30, short: false },
   A5: { w: 559, h: 794, m: 19, R: 24, fp: 17, wcap: 134, pad: 22, pr: 18, n: 35, P: 265, S: 124, f: 13, lg: 28, gap: 14, info: 21, short: false },
   A6: { w: 397, h: 559, m: 19, R: 18, fp: 12, wcap: 95, pad: 15, pr: 14, n: 24, P: 185, S: 88, f: 12, lg: 22, gap: 10, info: 15, short: false },
   A7: { w: 280, h: 397, m: 15, R: 12, fp: 9, wcap: 66, pad: 11, pr: 10, n: 17, P: 128, S: 62, f: 12, lg: 18, gap: 7, info: 12, short: true },
@@ -68,23 +77,32 @@ const MODERN_SIZES = {
 /** 省彩墨版仅标题和短线着色；参数与 LowInkPosterPainter 保持一致。 */
 const LOW_INK_SIZES = {
   A4: { w: 794, h: 1123, m: 44, lg: 40, label: 76, n: 52, P: 340, info: 28, f: 17, gap: 18 },
+  A3: { w: 794, h: 1123, m: 44, lg: 40, label: 76, n: 52, P: 340, info: 28, f: 17, gap: 18 },
   A5: { w: 559, h: 794, m: 32, lg: 30, label: 54, n: 37, P: 240, info: 20, f: 13, gap: 13 },
   A6: { w: 397, h: 559, m: 24, lg: 23, label: 38, n: 26, P: 168, info: 15, f: 11, gap: 9 },
   A7: { w: 280, h: 397, m: 19, lg: 18, label: 27, n: 19, P: 116, info: 12, f: 10, gap: 7 },
 } as const;
 
-type ClassicSize = (typeof CLASSIC_SIZES)[PromoPosterSize];
-type ModernSize = (typeof MODERN_SIZES)[PromoPosterSize];
-type LowInkSize = (typeof LOW_INK_SIZES)[PromoPosterSize];
+/** 把 as const 的字面量放宽成 number / boolean，横版交换宽高后仍是同一类型。 */
+type Widen<T> = { [K in keyof T]: T[K] extends number ? number : T[K] extends boolean ? boolean : T[K] };
+type ClassicSize = Widen<(typeof CLASSIC_SIZES)["A4"]>;
+type ModernSize = Widen<(typeof MODERN_SIZES)["A4"]>;
+type LowInkSize = Widen<(typeof LOW_INK_SIZES)["A4"]>;
 
 // 节日款沿用后端 A4-A7 比例和页脚高度；独立参数便于后端微调时同步，不复用旧风格的颜色布局。
 const SEASONAL_SIZES = {
   A4: { w: 794, h: 1123, m: 23, pad: 36, band: 146, n: 60, P: 430, wz: 34, f: 17, fpy: 12, gap: 18, lg: 50, short: false },
+  A3: { w: 794, h: 1123, m: 23, pad: 36, band: 146, n: 60, P: 430, wz: 34, f: 17, fpy: 12, gap: 18, lg: 50, short: false },
   A5: { w: 559, h: 794, m: 19, pad: 24, band: 100, n: 40, P: 290, wz: 25, f: 13, fpy: 9, gap: 12, lg: 36, short: false },
   A6: { w: 397, h: 559, m: 19, pad: 16, band: 70, n: 27, P: 200, wz: 18, f: 12, fpy: 7, gap: 8, lg: 28, short: false },
   A7: { w: 280, h: 397, m: 15, pad: 12, band: 50, n: 18, P: 138, wz: 14, f: 12, fpy: 6, gap: 5, lg: 22, short: true },
 } as const;
-type SeasonalSize = (typeof SEASONAL_SIZES)[PromoPosterSize];
+type SeasonalSize = Widen<(typeof SEASONAL_SIZES)["A4"]>;
+
+/** 横版：设计稿宽高互换，其余参数沿用同尺寸竖版（与后端 `t with { W = t.H, H = t.W }` 一致）。 */
+function orient<T extends { w: number; h: number }>(z: T, landscape: boolean): T {
+  return landscape ? { ...z, w: z.h, h: z.w } : z;
+}
 
 const LOW_INK_THEME: Record<PromoPosterKind, { label: string; color: string }> = {
   special: { label: "SPECIAL", color: "#C6222A" },
@@ -285,9 +303,10 @@ const CLASSIC_BAND: Record<Exclude<PromoPosterKind, "new">, { word: string; bg: 
   clearance: { word: "CLEARANCE", bg: YELLOW, fg: INK, em: 4.6 },
 };
 
-function ClassicBand({ kind, z }: { kind: Exclude<PromoPosterKind, "new">; z: ClassicSize }) {
+function ClassicBand({ kind, z, width }: { kind: Exclude<PromoPosterKind, "new">; z: ClassicSize; width?: number }) {
   const band = CLASSIC_BAND[kind];
-  const available = z.w - 2 * z.m - 2 * z.b - 2 * z.bpx;
+  // width：横幅所在栏宽；竖版为通栏，横版只占左栏
+  const available = (width ?? z.w - 2 * z.m - 2 * z.b) - 2 * z.bpx;
   const fontSize = Math.floor((available / band.em) * 0.95);
   // 自动缩放的文字使用字体自然行高，避免 iOS 将大标题压缩到不可见。
   return (
@@ -377,17 +396,24 @@ function WasText({ value, fontSize, strikeColor, color, lower }: { value: number
   );
 }
 
-function ClassicPoster({ data, z }: { data: PromoPosterPreviewData; z: ClassicSize }) {
+function ClassicPoster({ data, z, landscape }: { data: PromoPosterPreviewData; z: ClassicSize; landscape: boolean }) {
   const border = data.kind === "new" ? GREEN : data.kind === "clearance" ? INK : RED;
   const inner = z.w - 2 * z.m - 2 * z.b - 2 * z.pad;
   const saving = savingOf(data);
+  const lines = footerLines(data, z.short);
+  // 横版：两栏以正中为界，价格只在右栏；价格高度上限按「正文区 − 内边距」估算（与后端 PaintLandscape 一致）。
+  const colW = (z.w - 2 * z.m - 2 * z.b) / 2;
+  const priceWidth = landscape ? colW - 2 * z.pad : inner;
+  const footerHeight = 2 * z.fpy + Math.max(z.lg, lines.length * round(z.f * 1.3) + 2 * (lines.length - 1)) + 1;
+  const bodyHeight = z.h - 2 * z.m - 2 * z.b - (data.kind === "clearance" ? 2 * z.sh : 0) - footerHeight;
+  const maxP = landscape ? (bodyHeight - z.pad - round(z.pad * 0.8)) / 0.8 : Infinity;
   let top: ReactNode = null;
   let priceBlock: ReactNode = null;
   const info: ReactNode[] = [];
 
   if (data.kind === "multibuy") {
     const digits = priceWidthDigits(data.price) + String(data.quantity ?? 1).length;
-    const size = Math.min(round(z.P * 0.78), Math.floor((inner / (1.1 + CONDENSED_EM * digits)) * 0.97));
+    const size = Math.min(round(z.P * 0.78), maxP, Math.floor((priceWidth / (1.1 + CONDENSED_EM * digits)) * 0.97));
     priceBlock = (
       <DealPrice quantity={data.quantity ?? null} value={data.price} size={size} color={RED} forText="FOR" forColor={RED} forStyle={FONT_CONDENSED} />
     );
@@ -403,7 +429,7 @@ function ClassicPoster({ data, z }: { data: PromoPosterPreviewData; z: ClassicSi
       );
     }
   } else if (data.kind === "clearance") {
-    const size = fitPriceSize(data.price, inner, round(z.P * 0.88), 0.2);
+    const size = fitPriceSize(data.price, priceWidth, Math.min(round(z.P * 0.88), maxP), 0.2);
     const nowSize = Math.max(12, round(size * 0.15));
     priceBlock = (
       <View style={[styles.row, { alignItems: "center" }]}>
@@ -418,41 +444,78 @@ function ClassicPoster({ data, z }: { data: PromoPosterPreviewData; z: ClassicSi
     if (data.wasPrice) info.push(<WasText key="was" value={data.wasPrice} fontSize={z.wz} strikeColor={RED} color={INK} />);
     if (saving) info.push(<Pill key="off" text={`${saving.percent}% OFF`} fontSize={z.wz} bg={INK} fg={YELLOW} />);
   } else if (data.kind === "new") {
-    priceBlock = <BigPrice value={data.price} size={fitPriceSize(data.price, inner, round(z.P * 1.2))} color={INK} underlineCents />;
+    priceBlock = <BigPrice value={data.price} size={fitPriceSize(data.price, priceWidth, Math.min(round(z.P * 1.2), maxP))} color={INK} underlineCents />;
   } else {
-    priceBlock = <BigPrice value={data.price} size={fitPriceSize(data.price, inner, z.P)} color={RED} underlineCents />;
+    priceBlock = <BigPrice value={data.price} size={fitPriceSize(data.price, priceWidth, Math.min(z.P, maxP))} color={RED} underlineCents />;
     if (saving && data.wasPrice) info.push(<WasText key="was" value={data.wasPrice} fontSize={z.wz} strikeColor={RED} color={INK} />);
     if (saving) info.push(<Pill key="save" text={`SAVE ${formatPosterMoney(saving.amount)}`} fontSize={z.wz} bg={INK} fg="#FFFFFF" />);
   }
 
-  const lines = footerLines(data, z.short);
+  // 横版品名最多三行（A7 两行），竖版两行
+  const title = (
+    <Text numberOfLines={landscape && !z.short ? 3 : 2} style={[FONT_BOLD, textStyle(z.n, 1.1), { color: data.title.trim() ? INK : LINE }]}>
+      {displayTitle(data)}
+    </Text>
+  );
+  const infoRow = info.length > 0 ? <View style={[styles.row, styles.wrap, { alignItems: "center", gap: Math.max(6, round(z.wz * 0.45)) }]}>{info}</View> : null;
+  const stripes = data.kind === "clearance" ? <Stripes z={z} /> : null;
+  const footer = (
+    <View style={[styles.row, { alignItems: "center", justifyContent: "space-between", gap: 8, paddingVertical: z.fpy, paddingHorizontal: z.pad, borderTopWidth: 1, borderTopColor: LINE }]}>
+      {data.showLogo !== false ? <Wordmark height={z.lg} /> : null}
+      <View style={{ alignItems: "flex-end", gap: 2, flex: 1 }}>
+        {lines.map((line) => (
+          <Text key={line} numberOfLines={1} style={[FONT_BOLD, textStyle(z.f, 1.3), { color: GREY }]}>
+            {line}
+          </Text>
+        ))}
+      </View>
+    </View>
+  );
+
+  if (landscape) {
+    // NEW 标签整体缩到左栏放得下（按窄体字宽估算，对应后端 FitNewHead）
+    const newK = Math.min(z.K, Math.floor((colW - 2 * z.pad - 2.2 * z.bpx) / 3.29));
+    return (
+      <View style={{ width: z.w, height: z.h, padding: z.m, backgroundColor: "#FFFFFF" }}>
+        <View style={{ flex: 1, borderWidth: z.b, borderColor: border, overflow: "hidden" }}>
+          {stripes}
+          <View style={[styles.row, { flex: 1 }]}>
+            <View style={{ width: colW }}>
+              {data.kind === "new" ? <ClassicNewHead z={{ ...z, K: newK }} /> : <ClassicBand kind={data.kind} z={z} width={colW} />}
+              <View style={{ flex: 1, gap: z.gap, paddingTop: z.pad, paddingHorizontal: z.pad, paddingBottom: round(z.pad * 0.8) }}>
+                {title}
+                {top}
+                <View style={styles.flexSpacer} />
+                {infoRow}
+              </View>
+            </View>
+            <View style={{ width: colW, justifyContent: "center", paddingTop: z.pad, paddingHorizontal: z.pad, paddingBottom: round(z.pad * 0.8) }}>
+              {priceBlock}
+            </View>
+          </View>
+          {footer}
+          {stripes}
+        </View>
+      </View>
+    );
+  }
+
   return (
     <View style={{ width: z.w, height: z.h, padding: z.m, backgroundColor: "#FFFFFF" }}>
       <View style={{ flex: 1, borderWidth: z.b, borderColor: border, overflow: "hidden" }}>
-        {data.kind === "clearance" ? <Stripes z={z} /> : null}
+        {stripes}
         {data.kind === "new" ? <ClassicNewHead z={z} /> : <ClassicBand kind={data.kind} z={z} />}
         <View style={{ flex: 1, gap: z.gap, paddingTop: z.pad, paddingHorizontal: z.pad, paddingBottom: round(z.pad * 0.8) }}>
-          <Text numberOfLines={2} style={[FONT_BOLD, textStyle(z.n, 1.1), { color: data.title.trim() ? INK : LINE }]}>
-            {displayTitle(data)}
-          </Text>
+          {title}
           {top}
           <View style={styles.flexSpacer} />
           <View style={{ gap: Math.max(6, round(z.gap * 0.8)) }}>
             {priceBlock}
-            {info.length > 0 ? <View style={[styles.row, styles.wrap, { alignItems: "center", gap: Math.max(6, round(z.wz * 0.45)) }]}>{info}</View> : null}
+            {infoRow}
           </View>
         </View>
-        <View style={[styles.row, { alignItems: "center", justifyContent: "space-between", gap: 8, paddingVertical: z.fpy, paddingHorizontal: z.pad, borderTopWidth: 1, borderTopColor: LINE }]}>
-          {data.showLogo !== false ? <Wordmark height={z.lg} /> : null}
-          <View style={{ alignItems: "flex-end", gap: 2, flex: 1 }}>
-            {lines.map((line) => (
-              <Text key={line} numberOfLines={1} style={[FONT_BOLD, textStyle(z.f, 1.3), { color: GREY }]}>
-                {line}
-              </Text>
-            ))}
-          </View>
-        </View>
-        {data.kind === "clearance" ? <Stripes z={z} /> : null}
+        {footer}
+        {stripes}
       </View>
     </View>
   );
@@ -490,10 +553,22 @@ function Sticker({ z, bg, fg, small, big, bigFirst }: { z: ModernSize; bg: strin
   );
 }
 
-function ModernPoster({ data, z }: { data: PromoPosterPreviewData; z: ModernSize }) {
+function ModernPoster({ data, z, landscape }: { data: PromoPosterPreviewData; z: ModernSize; landscape: boolean }) {
   const theme = MODERN_THEME[data.kind];
   const saving = savingOf(data);
-  const inner = z.w - 2 * z.m - 2 * z.fp - 2 * z.pad;
+  const lines = footerLines(data, z.short);
+  const frameWidth = z.w - 2 * z.m - 2 * z.fp;
+  const inner = frameWidth - 2 * z.pad;
+  // 横版：白色面板分左右两栏、价格在右栏；标题字只占左栏宽，贴纸仍在右上角（与后端 PaintLandscape 一致）。
+  const colW = frameWidth / 2;
+  const hasSticker = data.kind === "new" || saving !== null;
+  const landscapeWordSize = Math.min(z.wcap, Math.floor(((colW - z.pad) / (theme.word.length * 0.58)) * 0.97));
+  const priceWidth = landscape ? colW - 2 * z.pad : inner;
+  const rowHeight = Math.max(0.84 * landscapeWordSize, hasSticker ? z.S - round(z.gap + z.pad * 0.85) : 0);
+  const footerHeight = Math.max(z.lg + 2 * round(z.lg * 0.12), lines.length * round(z.f * 1.25) + 2 * (lines.length - 1));
+  const maxP = landscape
+    ? (z.h - 2 * z.m - 2 * z.fp - round(z.fp * 0.15) - rowHeight - 2 * z.gap - footerHeight - 2 * z.pad) / 0.8
+    : Infinity;
   let sticker: ReactNode = null;
   let priceBlock: ReactNode;
   let info: ReactNode = null;
@@ -502,7 +577,7 @@ function ModernPoster({ data, z }: { data: PromoPosterPreviewData; z: ModernSize
 
   if (data.kind === "multibuy") {
     const digits = priceWidthDigits(data.price) + String(data.quantity ?? 1).length;
-    const size = Math.min(round(z.P * 0.92), Math.floor((inner / (1.0 + CONDENSED_EM * digits)) * 0.97));
+    const size = Math.min(round(z.P * 0.92), maxP, Math.floor((priceWidth / (1.0 + CONDENSED_EM * digits)) * 0.97));
     priceBlock = (
       <DealPrice quantity={data.quantity ?? null} value={data.price} size={size} color={theme.price} forText="for" forColor="#E25A00" forStyle={FONT_HEAVY} />
     );
@@ -516,7 +591,7 @@ function ModernPoster({ data, z }: { data: PromoPosterPreviewData; z: ModernSize
       );
     }
   } else {
-    priceBlock = <BigPrice value={data.price} size={fitPriceSize(data.price, inner, z.P)} color={theme.price} underlineCents={false} />;
+    priceBlock = <BigPrice value={data.price} size={fitPriceSize(data.price, priceWidth, Math.min(z.P, maxP))} color={theme.price} underlineCents={false} />;
     if (data.kind === "new") {
       info = <Text style={infoStyle}>just arrived</Text>;
       sticker = <Sticker z={z} bg={theme.stickerBg} fg={theme.stickerFg} small="in store" big="NOW" />;
@@ -533,10 +608,15 @@ function ModernPoster({ data, z }: { data: PromoPosterPreviewData; z: ModernSize
     }
   }
 
-  const lines = footerLines(data, z.short);
-  const frameWidth = z.w - 2 * z.m - 2 * z.fp;
   // 标题按「色块宽度 − 贴纸宽度」估算字号，上限 wcap；实际再由 adjustsFontSizeToFit 缩到一行放下。
-  const wordSize = Math.min(z.wcap, Math.floor(((frameWidth - (sticker ? z.S * 1.08 : 0)) / (theme.word.length * 0.58)) * 0.97));
+  const wordSize = landscape
+    ? landscapeWordSize
+    : Math.min(z.wcap, Math.floor(((frameWidth - (sticker ? z.S * 1.08 : 0)) / (theme.word.length * 0.58)) * 0.97));
+  const title = (
+    <Text numberOfLines={landscape && !z.short ? 3 : 2} style={[FONT_BOLD, textStyle(z.n, 1.08), { color: data.title.trim() ? INK : LINE, letterSpacing: -z.n * 0.01 }]}>
+      {displayTitle(data)}
+    </Text>
+  );
   return (
     <View style={{ width: z.w, height: z.h, padding: z.m, backgroundColor: "#FFFFFF" }}>
       <View style={{ flex: 1, backgroundColor: theme.bg, borderRadius: z.R, padding: z.fp, overflow: "hidden" }}>
@@ -551,15 +631,25 @@ function ModernPoster({ data, z }: { data: PromoPosterPreviewData; z: ModernSize
           </Text>
           {sticker}
         </View>
-        <View style={{ flex: 1, backgroundColor: "#FFFFFF", borderRadius: z.pr, padding: z.pad, gap: z.gap, zIndex: 1 }}>
-          <Text numberOfLines={2} style={[FONT_BOLD, textStyle(z.n, 1.08), { color: data.title.trim() ? INK : LINE, letterSpacing: -z.n * 0.01 }]}>
-            {displayTitle(data)}
-          </Text>
-          {mix}
-          <View style={styles.flexSpacer} />
-          {priceBlock}
-          {info}
-        </View>
+        {landscape ? (
+          <View style={[styles.row, { flex: 1, backgroundColor: "#FFFFFF", borderRadius: z.pr, padding: z.pad, gap: 2 * z.pad, zIndex: 1 }]}>
+            <View style={{ flex: 1, gap: z.gap }}>
+              {title}
+              {mix}
+              <View style={styles.flexSpacer} />
+              {info}
+            </View>
+            <View style={{ flex: 1, justifyContent: "center" }}>{priceBlock}</View>
+          </View>
+        ) : (
+          <View style={{ flex: 1, backgroundColor: "#FFFFFF", borderRadius: z.pr, padding: z.pad, gap: z.gap, zIndex: 1 }}>
+            {title}
+            {mix}
+            <View style={styles.flexSpacer} />
+            {priceBlock}
+            {info}
+          </View>
+        )}
         <View style={[styles.row, { alignItems: "center", justifyContent: "space-between", gap: 8, marginTop: z.gap }]}>
           {data.showLogo !== false ? (
             <View style={{ backgroundColor: "#FFFFFF", borderRadius: round(z.lg * 0.25), paddingHorizontal: round(z.lg * 0.25), paddingVertical: round(z.lg * 0.12) }}>
@@ -581,25 +671,94 @@ function ModernPoster({ data, z }: { data: PromoPosterPreviewData; z: ModernSize
 
 // ---------------------------------------------------------------- 省彩墨风格
 
-function LowInkPoster({ data, z }: { data: PromoPosterPreviewData; z: LowInkSize }) {
+function LowInkPoster({ data, z, landscape }: { data: PromoPosterPreviewData; z: LowInkSize; landscape: boolean }) {
   const theme = LOW_INK_THEME[data.kind];
   const available = z.w - 2 * z.m;
   const saving = savingOf(data);
   const multi = data.kind === "multibuy";
   const hasSaving = saving !== null && saving.amount > 0;
-  const priceSize = Math.min(fitPriceSize(data.price, available, z.P), z.h * 0.23);
+  const short = data.size === "A7";
   const info = multi
     ? [data.unitPrice ? `${formatPosterMoney(data.unitPrice)} EACH` : "", hasSaving ? `SAVE ${formatPosterMoney(saving.amount)} WHEN YOU BUY ${data.quantity}` : ""]
     : hasSaving && data.wasPrice
       ? [`WAS ${formatPosterMoney(data.wasPrice)}`, `SAVE ${formatPosterMoney(saving.amount)}`]
       : [];
+  const infoLines = info.filter(Boolean);
+  const condition = multi ? data.mixAndMatch ? `MIX & MATCH ANY ${data.quantity ?? "-"}` : `FOR ${data.quantity ?? "-"} ITEMS` : "EACH";
   const validity = data.kind === "clearance"
     ? "While stocks last"
     : data.kind === "new"
-      ? data.inStoreSince ? `In store since ${formatPosterDay(data.inStoreSince, data.size !== "A7")}` : ""
-      : formatPosterValidity(data.validFrom, data.validTo, data.size === "A7");
-  const field = (top: number) => ({ position: "absolute" as const, left: z.m, top, width: available });
+      ? data.inStoreSince ? `In store since ${formatPosterDay(data.inStoreSince, !short)}` : ""
+      : formatPosterValidity(data.validFrom, data.validTo, short);
+  const field = (top: number, width = available) => ({ position: "absolute" as const, left: z.m, top, width });
+  const bottomRow = (
+    <View style={{ position: "absolute", left: z.m, right: z.m, bottom: z.m, flexDirection: "row", alignItems: "flex-end", gap: z.gap }}>
+      {data.showLogo !== false ? <Wordmark height={z.lg} /> : null}
+      <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.65}
+        style={[FONT_BOLD, textStyle(z.f, 1.2), { color: "#000000", flex: 1, textAlign: "right" }]}>
+        {data.itemNumber ? `Item ${data.itemNumber}` : ""}
+      </Text>
+    </View>
+  );
 
+  if (landscape) {
+    // 横版：左栏标签、品名、补充信息；右栏「3 FOR」+ 价格 + 条件整组垂直居中；页脚通栏（与后端 PaintLandscape 一致）
+    const gutter = z.m * 0.8;
+    const leftWidth = z.w / 2 - gutter - z.m;
+    const priceLeft = z.w / 2 + gutter;
+    const priceWidth = z.w - z.m - priceLeft;
+    const lineY = z.m + 1.3 * z.label + z.gap;
+    const dividerY = z.h - z.m - z.lg - 1.2 * z.f - 1.5 * z.gap;
+    const infoTop = dividerY - z.gap - infoLines.length * 1.25 * z.info;
+    const qtySize = z.info * 1.5;
+    const qtyHeight = multi ? 1.1 * qtySize + z.gap : 0;
+    const conditionHeight = z.gap + 1.1 * z.info;
+    const areaBottom = dividerY - z.gap;
+    const priceSize = Math.min(fitPriceSize(data.price, priceWidth, z.P), areaBottom - z.m - qtyHeight - conditionHeight);
+    const blockTop = (z.m + areaBottom - (qtyHeight + priceSize + conditionHeight)) / 2;
+    const right = (top: number) => ({ position: "absolute" as const, left: priceLeft, top, width: priceWidth });
+    return (
+      <View style={{ width: z.w, height: z.h, backgroundColor: "#FFFFFF" }}>
+        <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.5}
+          style={[FONT_BOLD, textStyle(z.label), field(z.m, leftWidth), { color: theme.color, letterSpacing: z.label * 0.04 }]}>
+          {theme.label}
+        </Text>
+        <View style={{ ...field(lineY, leftWidth * 0.3), height: Math.max(1.5, z.f * 0.12), backgroundColor: theme.color }} />
+        <Text numberOfLines={short ? 2 : 3} style={[FONT_BOLD, textStyle(z.n, 1.15), field(lineY + 2 * z.gap, leftWidth), { color: "#000000" }]}>
+          {displayTitle(data)}
+        </Text>
+        <View style={field(infoTop, leftWidth)}>
+          {infoLines.map((line) => (
+            <Text key={line} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7}
+              style={[FONT_BOLD, textStyle(z.info, 1.25), { color: "#000000" }]}>{line}</Text>
+          ))}
+        </View>
+        {multi ? (
+          <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.5} style={[FONT_BOLD, textStyle(qtySize, 1.1), right(blockTop), { color: "#000000" }]}>
+            {data.quantity ?? "-"} FOR
+          </Text>
+        ) : null}
+        <View style={right(blockTop + qtyHeight)}>
+          <BigPrice value={data.price} size={priceSize} color="#000000" underlineCents={false} />
+        </View>
+        <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7}
+          style={[FONT_BOLD, textStyle(z.info, 1.1), right(blockTop + qtyHeight + priceSize + z.gap), { color: "#000000" }]}>
+          {condition}
+        </Text>
+        <View style={{ ...field(dividerY), height: 1, backgroundColor: "#000000" }} />
+        <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8}
+          style={[FONT_BOLD, textStyle(z.f, 1.2), field(dividerY + 0.9 * z.gap), { color: "#000000" }]}>{validity}</Text>
+        {bottomRow}
+      </View>
+    );
+  }
+
+  // 竖版各块按页高比例定位。A3 竖版拆成上下两张 A4、中缝在页高 50%：
+  // 价格区整体移到中缝下方，条件、补充信息和页脚依次下移（与后端 LowInkPosterPainter.RowsOf 一致）。
+  const rows = data.size === "A3"
+    ? { price: 0.53, cap: 0.22, condition: 0.76, info: 0.795, divider: 0.875, validity: 0.89 }
+    : { price: 0.46, cap: 0.23, condition: 0.70, info: 0.75, divider: 0.835, validity: 0.85 };
+  const priceSize = Math.min(fitPriceSize(data.price, available, z.P), z.h * rows.cap);
   return (
     <View style={{ width: z.w, height: z.h, backgroundColor: "#FFFFFF" }}>
       <Text style={[FONT_BOLD, textStyle(z.label), field(z.m), { color: theme.color, letterSpacing: z.label * 0.04 }]}>
@@ -615,29 +774,23 @@ function LowInkPoster({ data, z }: { data: PromoPosterPreviewData; z: LowInkSize
           {data.quantity ?? "-"} FOR
         </Text>
       ) : null}
-      <View style={field(z.h * 0.46)}>
+      <View style={field(z.h * rows.price)}>
         <BigPrice value={data.price} size={priceSize} color="#000000" underlineCents={false} />
       </View>
       <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7}
-        style={[FONT_BOLD, textStyle(z.info), field(z.h * 0.70), { color: "#000000" }]}>
-        {multi ? data.mixAndMatch ? `MIX & MATCH ANY ${data.quantity ?? "-"}` : `FOR ${data.quantity ?? "-"} ITEMS` : "EACH"}
+        style={[FONT_BOLD, textStyle(z.info), field(z.h * rows.condition), { color: "#000000" }]}>
+        {condition}
       </Text>
-      <View style={field(z.h * 0.75)}>
-        {info.filter(Boolean).map((line) => (
+      <View style={field(z.h * rows.info)}>
+        {infoLines.map((line) => (
           <Text key={line} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7}
             style={[FONT_BOLD, textStyle(z.info, 1.25), { color: "#000000" }]}>{line}</Text>
         ))}
       </View>
-      <View style={{ ...field(z.h * 0.835), height: 1, backgroundColor: "#000000" }} />
+      <View style={{ ...field(z.h * rows.divider), height: 1, backgroundColor: "#000000" }} />
       <Text numberOfLines={2} adjustsFontSizeToFit minimumFontScale={0.8}
-        style={[FONT_BOLD, textStyle(z.f, 1.2), field(z.h * 0.85), { color: "#000000" }]}>{validity}</Text>
-      <View style={{ position: "absolute", left: z.m, right: z.m, bottom: z.m, flexDirection: "row", alignItems: "flex-end", gap: z.gap }}>
-        {data.showLogo !== false ? <Wordmark height={z.lg} /> : null}
-        <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.65}
-          style={[FONT_BOLD, textStyle(z.f, 1.2), { color: "#000000", flex: 1, textAlign: "right" }]}>
-          {data.itemNumber ? `Item ${data.itemNumber}` : ""}
-        </Text>
-      </View>
+        style={[FONT_BOLD, textStyle(z.f, 1.2), field(z.h * rows.validity), { color: "#000000" }]}>{validity}</Text>
+      {bottomRow}
     </View>
   );
 }
@@ -646,9 +799,45 @@ function seasonalStripHeight(t: SeasonalSize) {
   return t.w >= 700 ? 92 : t.w >= 500 ? 76 : t.w >= 390 ? 60 : 42;
 }
 
+/** 节日装饰带的位置与缩放（与后端 SeasonalPosterLayout.Strip 一致）；图形按 axisX + axisW × 比例横向定位。 */
+interface SeasonalStrip {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  lineLeft: number;
+  lineRight: number;
+  lineY: number;
+  mid: number;
+  s: number;
+  axisX: number;
+  axisW: number;
+}
+
+/** 竖版：标题色条下方通栏，图形按整页宽度比例定位、按装饰带高度缩放。 */
+function portraitStrip(t: SeasonalSize): SeasonalStrip {
+  const stripH = seasonalStripHeight(t);
+  const stripTop = t.m + 10 + t.band + 3;
+  return {
+    x: t.m + 4, y: stripTop, w: t.w - 2 * t.m - 8, h: stripH - 6,
+    lineLeft: t.m + 10, lineRight: t.w - t.m - 10, lineY: stripTop + stripH - 8,
+    mid: stripTop + stripH * 0.5, s: (stripH - 8) / 42, axisX: 0, axisW: t.w,
+  };
+}
+
+/** 横版：右上角、与标题色条同高，图形按装饰带宽度比例定位，缩放同时受高度和宽度限制。 */
+function landscapeStrip(t: SeasonalSize, x: number, top: number, width: number): SeasonalStrip {
+  return {
+    x, y: top, w: width, h: t.band,
+    lineLeft: x + 6, lineRight: x + width - 6, lineY: top + t.band - 4,
+    mid: top + t.band / 2, s: Math.min((t.band - 8) / 42, width / 160), axisX: x, axisW: width,
+  };
+}
+
 /** 浅色节日底纹先于文字绘制，与后端 PDF 使用相同的定位和尺寸。 */
-function SeasonalBackground({ halloween, size: t, footerTop }: { halloween: boolean; size: SeasonalSize; footerTop: number }) {
-  const titleTop = t.m + 10 + t.band + seasonalStripHeight(t) + t.pad;
+function SeasonalBackground({ halloween, size: t, footerTop, titleTop: titleTopOverride }: { halloween: boolean; size: SeasonalSize; footerTop: number; titleTop?: number }) {
+  // 横版没有通栏装饰带，由调用方传入品名顶部
+  const titleTop = titleTopOverride ?? t.m + 10 + t.band + seasonalStripHeight(t) + t.pad;
   const webColor = "#E8D4B9";
   const snowColor = "#C9E0D1";
   const web = (originX: number, originY: number, radius: number, lowerLeft: boolean, key: string) => {
@@ -694,10 +883,10 @@ function SeasonalBackground({ halloween, size: t, footerTop }: { halloween: bool
 }
 
 /** 主节日图形完整收在标题与品名之间的独立装饰带。 */
-function SeasonalDecor({ halloween, size: t }: { halloween: boolean; size: SeasonalSize }) {
-  const stripH = seasonalStripHeight(t);
+function SeasonalDecor({ halloween, size: t, strip }: { halloween: boolean; size: SeasonalSize; strip: SeasonalStrip }) {
   // 与后端 SeasonalPosterLayout 共用装饰带缩放比例，所有图形均落在底色内。
-  const s = (stripH - 8) / 42;
+  const s = strip.s;
+  const at = (fraction: number) => strip.axisX + strip.axisW * fraction;
   const red = "#C6222A";
   const green = "#176447";
   const ink = "#181818";
@@ -705,9 +894,7 @@ function SeasonalDecor({ halloween, size: t }: { halloween: boolean; size: Seaso
   const snow = "#FFFDF7";
   const paper = "#FFF9EE";
   const orange = "#F57616";
-  const headerTop = t.m + 10;
-  const stripTop = headerTop + t.band + 3;
-  const headerMid = stripTop + stripH * 0.5;
+  const headerMid = strip.mid;
 
   const pumpkin = (px: number, py: number) => (
     <G>
@@ -789,23 +976,23 @@ function SeasonalDecor({ halloween, size: t }: { halloween: boolean; size: Seaso
 
   return (
     <Svg pointerEvents="none" width={t.w} height={t.h} style={StyleSheet.absoluteFill}>
-      <Rect x={t.m + 4} y={stripTop} width={t.w - 2 * t.m - 8} height={stripH - 6} rx={5} fill={halloween ? "#FFE8CA" : "#F0F7EF"} />
-      <Line x1={t.m + 10} y1={stripTop + stripH - 8} x2={t.w - t.m - 10} y2={stripTop + stripH - 8} stroke={halloween ? orange : gold} strokeWidth={halloween ? 1.5 : 1.4} />
+      <Rect x={strip.x} y={strip.y} width={strip.w} height={strip.h} rx={5} fill={halloween ? "#FFE8CA" : "#F0F7EF"} />
+      <Line x1={strip.lineLeft} y1={strip.lineY} x2={strip.lineRight} y2={strip.lineY} stroke={halloween ? orange : gold} strokeWidth={halloween ? 1.5 : 1.4} />
       {halloween ? <>
-        {pumpkin(t.w * 0.16, headerMid)}
-        {spider(t.w * 0.36, headerMid)}
-        {skull(t.w * 0.61, headerMid)}
-        <Polygon points={batPoints.map(([x, y]) => `${t.w * 0.84 + x * s},${headerMid + y * s}`).join(" ")} fill={ink} />
+        {pumpkin(at(0.16), headerMid)}
+        {spider(at(0.36), headerMid)}
+        {skull(at(0.61), headerMid)}
+        <Polygon points={batPoints.map(([x, y]) => `${at(0.84) + x * s},${headerMid + y * s}`).join(" ")} fill={ink} />
       </> : <>
-        {santa(t.w * 0.19, headerMid)}
-        {train(t.w * 0.5, headerMid + 4 * s)}
-        {tree(t.w * 0.81, headerMid)}
+        {santa(at(0.19), headerMid)}
+        {train(at(0.5), headerMid + 4 * s)}
+        {tree(at(0.81), headerMid)}
       </>}
     </Svg>
   );
 }
 
-function SeasonalPoster({ data, z }: { data: PromoPosterPreviewData; z: SeasonalSize }) {
+function SeasonalPoster({ data, z, landscape }: { data: PromoPosterPreviewData; z: SeasonalSize; landscape: boolean }) {
   const halloween = data.style === "halloween";
   const red = "#C6222A";
   const green = "#176447";
@@ -836,40 +1023,105 @@ function SeasonalPoster({ data, z }: { data: PromoPosterPreviewData; z: Seasonal
       ? `WAS ${formatPosterMoney(data.wasPrice)}   ${data.kind === "clearance" ? `${saving.percent}% OFF` : `SAVE ${formatPosterMoney(saving.amount)}`}`
       : "EACH";
   // 两位件数与角分同时计入宽度；字体仍沿用现有 iOS 防裁切处理。
-  const dealSize = Math.min(cap, Math.floor(inner * 0.97 / (1.1 + CONDENSED_EM * (priceWidthDigits(data.price) + String(data.quantity ?? "-").length))));
-  const priceSize = data.kind === "multibuy" ? dealSize : fitPriceSize(data.price, inner, cap);
+  const dealSizeFor = (width: number, limit: number) =>
+    Math.min(limit, Math.floor(width * 0.97 / (1.1 + CONDENSED_EM * (priceWidthDigits(data.price) + String(data.quantity ?? "-").length))));
+  const priceSizeFor = (width: number, limit: number) => (data.kind === "multibuy" ? dealSizeFor(width, limit) : fitPriceSize(data.price, width, limit));
+  const priceNode = (size: number) =>
+    data.kind === "multibuy"
+      ? <DealPrice quantity={data.quantity ?? null} value={data.price} size={size} color={priceColor} forText="FOR" forColor={priceColor} forStyle={FONT_CONDENSED} underlineCents />
+      : <BigPrice value={data.price} size={size} color={priceColor} underlineCents />;
   const lines = footerLines(data, z.short, false);
   const footerWidth = inner - 3.5 * z.lg - z.gap;
   const footerTextTop = footerTop + z.fpy + (footerContentH - lines.length * lineH) / 2;
-  return (
-    <View style={{ width: z.w, height: z.h, backgroundColor: halloween ? "#FFF9EE" : "#FFFDF7" }}>
-      <View style={{ position: "absolute", left: z.m / 2, top: z.m / 2, width: z.w - z.m, height: z.h - z.m, borderWidth: Math.max(2, z.m / 7), borderColor: accent }} />
-      <View style={{ position: "absolute", left: z.m, top: headerTop, width: z.w - 2 * z.m, height: z.band, paddingHorizontal: z.pad, backgroundColor: bandBg, justifyContent: "center" }}>
-      <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.5} style={[FONT_CONDENSED, { fontSize: Math.min(z.band * 0.88, inner * 0.96 / (word.length * CONDENSED_EM)), color: bandFg, textAlign: "center", includeFontPadding: false }]}>{word}</Text>
-      </View>
-      <SeasonalBackground halloween={halloween} size={z} footerTop={footerTop} />
-      <Text numberOfLines={2} style={[FONT_BOLD, textStyle(z.n, 1.1), { position: "absolute", left, top: titleTop, width: inner, color: data.title.trim() ? ink : LINE }]}>{displayTitle(data)}</Text>
-      {hasMix ? <Text numberOfLines={1} style={[FONT_BOLD, textStyle(z.wz, 1.2), { position: "absolute", left, top: mixTop, color: ink }]}>{`Mix & match any ${data.quantity ?? "-"}`}</Text> : null}
-      <View style={{ position: "absolute", left, bottom: z.h - priceBottom, width: inner }}>
-        {data.kind === "multibuy"
-          ? <DealPrice quantity={data.quantity ?? null} value={data.price} size={priceSize} color={priceColor} forText="FOR" forColor={priceColor} forStyle={FONT_CONDENSED} underlineCents />
-          : <BigPrice value={data.price} size={priceSize} color={priceColor} underlineCents />}
-      </View>
-      <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.1} style={[FONT_BOLD, textStyle(z.wz, 1.25), { position: "absolute", left, top: infoTop, width: inner, color: ink }]}>{info}</Text>
+  const paper = halloween ? "#FFF9EE" : "#FFFDF7";
+  const frame = <View style={{ position: "absolute", left: z.m / 2, top: z.m / 2, width: z.w - z.m, height: z.h - z.m, borderWidth: Math.max(2, z.m / 7), borderColor: accent }} />;
+  const titleColor = data.title.trim() ? ink : LINE;
+  const footer = (
+    <>
       <View style={{ position: "absolute", left, top: footerTop, width: inner, height: 1, backgroundColor: halloween ? "#E9D8BF" : "#D7A928" }} />
       <View style={{ position: "absolute", left, top: footerTop + z.fpy + (footerContentH - z.lg) / 2, width: 3.5 * z.lg, height: z.lg }}>
         {data.showLogo !== false ? <Wordmark height={z.lg} /> : null}
       </View>
       {lines.map((line, i) => <Text key={`${i}-${line}`} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.1} style={[FONT_BOLD, textStyle(z.f, 1.25), { position: "absolute", right: left, top: footerTextTop + i * lineH, width: footerWidth, textAlign: "right", color: ink }]}>{line}</Text>)}
-      <SeasonalDecor halloween={halloween} size={z} />
+    </>
+  );
+
+  if (landscape) {
+    // 横版：左上类型色条、右上同高的节日装饰带；左栏品名 / Mix & match / 说明，右栏价格垂直居中；页脚通栏。
+    // 两栏以正中为界、各留一个内边距（与后端 SeasonalPosterLayout.PaintLandscape 一致）。
+    const center = z.w / 2;
+    const headerW = center - z.pad / 2 - z.m;
+    const landscapeTitleTop = headerTop + z.band + z.pad;
+    const leftW = center - z.pad - left;
+    const priceLeft = center + z.pad;
+    const priceW = z.w - z.m - z.pad - priceLeft;
+    const areaBottom = footerTop - z.pad;
+    const landscapePrice = priceSizeFor(priceW, Math.min(z.P, (areaBottom - landscapeTitleTop) / 0.8));
+    const stripX = center + z.pad / 2;
+    return (
+      <View style={{ width: z.w, height: z.h, backgroundColor: paper }}>
+        {frame}
+        <View style={{ position: "absolute", left: z.m, top: headerTop, width: headerW, height: z.band, paddingHorizontal: z.pad, backgroundColor: bandBg, justifyContent: "center" }}>
+          <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.5} style={[FONT_CONDENSED, { fontSize: Math.min(z.band * 0.88, (headerW - 2 * z.pad) * 0.96 / (word.length * CONDENSED_EM)), color: bandFg, textAlign: "center", includeFontPadding: false }]}>{word}</Text>
+        </View>
+        <SeasonalBackground halloween={halloween} size={z} footerTop={footerTop} titleTop={landscapeTitleTop} />
+        <View style={{ position: "absolute", left, top: landscapeTitleTop, width: leftW, gap: z.gap }}>
+          <Text numberOfLines={z.short ? 2 : 3} style={[FONT_BOLD, textStyle(z.n, 1.1), { color: titleColor }]}>{displayTitle(data)}</Text>
+          {hasMix ? <Text numberOfLines={1} style={[FONT_BOLD, textStyle(z.wz, 1.2), { color: ink }]}>{`Mix & match any ${data.quantity ?? "-"}`}</Text> : null}
+        </View>
+        <View style={{ position: "absolute", left: priceLeft, top: landscapeTitleTop, width: priceW, height: areaBottom - landscapeTitleTop, justifyContent: "center" }}>
+          {priceNode(landscapePrice)}
+        </View>
+        <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.1} style={[FONT_BOLD, textStyle(z.wz, 1.25), { position: "absolute", left, top: infoTop, width: leftW, color: ink }]}>{info}</Text>
+        {footer}
+        <SeasonalDecor halloween={halloween} size={z} strip={landscapeStrip(z, stripX, headerTop, z.w - z.m - stripX)} />
+      </View>
+    );
+  }
+
+  return (
+    <View style={{ width: z.w, height: z.h, backgroundColor: paper }}>
+      {frame}
+      <View style={{ position: "absolute", left: z.m, top: headerTop, width: z.w - 2 * z.m, height: z.band, paddingHorizontal: z.pad, backgroundColor: bandBg, justifyContent: "center" }}>
+      <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.5} style={[FONT_CONDENSED, { fontSize: Math.min(z.band * 0.88, inner * 0.96 / (word.length * CONDENSED_EM)), color: bandFg, textAlign: "center", includeFontPadding: false }]}>{word}</Text>
+      </View>
+      <SeasonalBackground halloween={halloween} size={z} footerTop={footerTop} />
+      <Text numberOfLines={2} style={[FONT_BOLD, textStyle(z.n, 1.1), { position: "absolute", left, top: titleTop, width: inner, color: titleColor }]}>{displayTitle(data)}</Text>
+      {hasMix ? <Text numberOfLines={1} style={[FONT_BOLD, textStyle(z.wz, 1.2), { position: "absolute", left, top: mixTop, color: ink }]}>{`Mix & match any ${data.quantity ?? "-"}`}</Text> : null}
+      <View style={{ position: "absolute", left, bottom: z.h - priceBottom, width: inner }}>
+        {priceNode(priceSizeFor(inner, cap))}
+      </View>
+      <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.1} style={[FONT_BOLD, textStyle(z.wz, 1.25), { position: "absolute", left, top: infoTop, width: inner, color: ink }]}>{info}</Text>
+      {footer}
+      <SeasonalDecor halloween={halloween} size={z} strip={portraitStrip(z)} />
     </View>
   );
 }
 
 // ---------------------------------------------------------------- 入口
 
-function PromoPosterPreviewComponent({ data, width }: PromoPosterPreviewProps) {
-  const base = data.style === "christmas" || data.style === "halloween" ? SEASONAL_SIZES[data.size] : data.style === "low-ink" ? LOW_INK_SIZES[data.size] : data.style === "modern" ? MODERN_SIZES[data.size] : CLASSIC_SIZES[data.size];
+function baseSizeOf(style: PromoPosterStyle, size: PromoPosterSize): { w: number; h: number } {
+  return style === "christmas" || style === "halloween" ? SEASONAL_SIZES[size] : style === "low-ink" ? LOW_INK_SIZES[size] : style === "modern" ? MODERN_SIZES[size] : CLASSIC_SIZES[size];
+}
+
+/** A3 拼版时两张 A4 的拼接位置：竖版在页高一半处横向、横版在页宽一半处纵向（与后端拆页的中缝一致）。 */
+function A3Seam({ width, height, landscape }: { width: number; height: number; landscape: boolean }) {
+  const unit = Math.max(width, height) / 1123;
+  const dash = `${round(18 * unit)} ${round(12 * unit)}`;
+  return (
+    <Svg pointerEvents="none" width={width} height={height} style={StyleSheet.absoluteFill}>
+      {landscape ? (
+        <Line x1={width / 2} y1={0} x2={width / 2} y2={height} stroke={SEAM} strokeWidth={4 * unit} strokeDasharray={dash} />
+      ) : (
+        <Line x1={0} y1={height / 2} x2={width} y2={height / 2} stroke={SEAM} strokeWidth={4 * unit} strokeDasharray={dash} />
+      )}
+    </Svg>
+  );
+}
+
+function PromoPosterPreviewComponent({ data, width, showSeam = false }: PromoPosterPreviewProps) {
+  const landscape = data.orientation === "landscape";
+  const base = orient(baseSizeOf(data.style, data.size), landscape);
   const scale = width / base.w;
   const height = round(base.h * scale);
   return (
@@ -877,14 +1129,15 @@ function PromoPosterPreviewComponent({ data, width }: PromoPosterPreviewProps) {
       {/* 按设计稿像素排版后整体缩放；transformOrigin 左上角，外框裁掉多余的布局尺寸 */}
       <View style={{ width: base.w, height: base.h, transform: [{ scale }], transformOrigin: "top left" }}>
         {data.style === "christmas" || data.style === "halloween" ? (
-          <SeasonalPoster data={data} z={SEASONAL_SIZES[data.size]} />
+          <SeasonalPoster data={data} z={orient<SeasonalSize>(SEASONAL_SIZES[data.size], landscape)} landscape={landscape} />
         ) : data.style === "low-ink" ? (
-          <LowInkPoster data={data} z={LOW_INK_SIZES[data.size]} />
+          <LowInkPoster data={data} z={orient<LowInkSize>(LOW_INK_SIZES[data.size], landscape)} landscape={landscape} />
         ) : data.style === "modern" ? (
-          <ModernPoster data={data} z={MODERN_SIZES[data.size]} />
+          <ModernPoster data={data} z={orient<ModernSize>(MODERN_SIZES[data.size], landscape)} landscape={landscape} />
         ) : (
-          <ClassicPoster data={data} z={CLASSIC_SIZES[data.size]} />
+          <ClassicPoster data={data} z={orient<ClassicSize>(CLASSIC_SIZES[data.size], landscape)} landscape={landscape} />
         )}
+        {showSeam && data.size === "A3" ? <A3Seam width={base.w} height={base.h} landscape={landscape} /> : null}
       </View>
     </View>
   );
@@ -892,10 +1145,10 @@ function PromoPosterPreviewComponent({ data, width }: PromoPosterPreviewProps) {
 
 export const PromoPosterPreview = memo(PromoPosterPreviewComponent);
 
-/** 纸张宽高比（所有 A 系列一致，按设计稿像素取）。 */
-export function promoPosterAspectRatio(style: PromoPosterStyle, size: PromoPosterSize) {
-  const base = style === "christmas" || style === "halloween" ? SEASONAL_SIZES[size] : style === "low-ink" ? LOW_INK_SIZES[size] : style === "modern" ? MODERN_SIZES[size] : CLASSIC_SIZES[size];
-  return base.h / base.w;
+/** 纸张宽高比（所有 A 系列一致，按设计稿像素取）；横版为竖版的倒数。 */
+export function promoPosterAspectRatio(style: PromoPosterStyle, size: PromoPosterSize, orientation: PromoPosterOrientation = "portrait") {
+  const base = baseSizeOf(style, size);
+  return orientation === "landscape" ? base.w / base.h : base.h / base.w;
 }
 
 const styles = StyleSheet.create({

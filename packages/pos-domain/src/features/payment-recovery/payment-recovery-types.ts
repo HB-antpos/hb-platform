@@ -46,6 +46,11 @@ export type PaymentRecoveryRecord = Readonly<{
   receiptReference: string | null;
   /** 终端批准但实扣金额与订单不符时的实扣分值（M34）；否则为 null。 */
   terminalAmountMismatchCents?: number | null;
+  /**
+   * 手动刷卡（顾客在独立刷卡机上刷卡、收银员在 POS 里登记确认）的记录才为 true，其余不带该字段。
+   * 这类记录没有支付方可查：页面须显示强提示，且不开放任何「人工核实付款」入口。
+   */
+  manualCard?: true;
   lines: readonly PaymentRecoveryLine[];
   events: readonly PaymentRecoveryEvent[];
 }>;

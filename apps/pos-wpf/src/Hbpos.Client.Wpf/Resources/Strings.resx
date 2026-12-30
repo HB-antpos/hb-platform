@@ -340,6 +340,11 @@
   <data name="success.newTransaction" xml:space="preserve"><value>New Transaction</value></data>
   <data name="success.card.scanToContinue" xml:space="preserve"><value>Scan the next item to start a new sale</value></data>
   <data name="success.card.close" xml:space="preserve"><value>Close</value></data>
+  <data name="success.card.showReceiptQr" xml:space="preserve"><value>Show receipt QR</value></data>
+  <data name="success.card.hideReceiptQr" xml:space="preserve"><value>Hide receipt QR</value></data>
+  <data name="success.card.receiptQrShowing" xml:space="preserve"><value>Receipt QR is showing on the customer display</value></data>
+  <data name="success.card.receiptQrDisplayOff" xml:space="preserve"><value>Customer display is off. Turn it on to show the receipt QR.</value></data>
+  <data name="success.card.receiptQrUnavailable" xml:space="preserve"><value>Could not prepare the receipt QR. Please try again.</value></data>
   <data name="success.card.refundComplete" xml:space="preserve"><value>Refund complete</value></data>
   <data name="success.card.change" xml:space="preserve"><value>Change</value></data>
   <data name="success.card.giveToCustomer" xml:space="preserve"><value>Give to customer</value></data>
@@ -435,6 +440,14 @@
   <data name="customer.servedBy" xml:space="preserve"><value>Served by</value></data>
   <data name="customer.readyForPayment" xml:space="preserve"><value>Ready for Payment</value></data>
   <data name="customer.insertOrTap" xml:space="preserve"><value>Insert or tap card</value></data>
+  <data name="customer.totalPaid" xml:space="preserve"><value>Total Paid</value></data>
+  <data name="customer.paymentComplete" xml:space="preserve"><value>Payment complete</value></data>
+  <data name="customer.change" xml:space="preserve"><value>Change</value></data>
+  <data name="customer.thankYou" xml:space="preserve"><value>Thank you for shopping with us</value></data>
+  <data name="customer.receiptQr.badge" xml:space="preserve"><value>E-RECEIPT</value></data>
+  <data name="customer.receiptQr.title" xml:space="preserve"><value>Scan for your receipt</value></data>
+  <data name="customer.receiptQr.subtitle" xml:space="preserve"><value>View or save it on your phone</value></data>
+  <data name="customer.receiptQr.receiptNumber" xml:space="preserve"><value>Receipt</value></data>
   <data name="customerDisplay.window.opened" xml:space="preserve"><value>Customer display opened on the second display.</value></data>
   <data name="customerDisplay.window.openedNormal" xml:space="preserve"><value>Customer display opened in a normal window on the second display.</value></data>
   <data name="customerDisplay.window.openedFullscreen" xml:space="preserve"><value>Customer display opened full screen on the second display.</value></data>
@@ -810,6 +823,10 @@
   <data name="history.held.deleteFailed" xml:space="preserve"><value>The held sale was not deleted.</value></data>
   <data name="history.held.deleteOnlineRequired" xml:space="preserve"><value>This shared held sale must be cancelled while online.</value></data>
   <data name="history.held.deletePending" xml:space="preserve"><value>Deletion is pending; choose Delete to retry.</value></data>
+  <data name="history.keywordFilterLabel" xml:space="preserve"><value>ORDER LOOKUP · FILTERING</value></data>
+  <data name="history.keywordFilterBanner" xml:space="preserve"><value>Filtered by "{0}" · {1} found</value></data>
+  <data name="history.keywordFilterEmpty" xml:space="preserve"><value>No records match "{0}"</value></data>
+  <data name="history.keywordFilterClear" xml:space="preserve"><value>Clear filter</value></data>
   <data name="history.held.remoteUnavailable" xml:space="preserve"><value>Remote held orders unavailable: {0}</value></data>
   <data name="history.held.unavailable" xml:space="preserve"><value>Shared held orders are not configured on this terminal.</value></data>
   <data name="history.installment.paid" xml:space="preserve"><value>Paid</value></data>
@@ -1549,6 +1566,13 @@
   <data name="dailyClose.status.reportChanged" xml:space="preserve"><value>Sales changed while counting. Figures were refreshed and nothing was saved - check Expected Cash and the difference, then save again.</value></data>
   <data name="dailyClose.status.draftPreserved" xml:space="preserve"><value>Daily close draft preserved. Select Continue Daily Close when you are ready.</value></data>
   <data name="dailyClose.status.draftDiscarded" xml:space="preserve"><value>Daily close draft discarded.</value></data>
+  <data name="dailyClose.status.staleDraftDiscarded" xml:space="preserve"><value>An unsaved daily close draft for {0:d}, opened on an earlier day, was discarded. The business date is back to today.</value></data>
+  <data name="dailyClose.status.saveCancelled" xml:space="preserve"><value>Daily close not saved. Check the business date.</value></data>
+  <data name="dailyClose.saveConfirm.title" xml:space="preserve"><value>Check the business date</value></data>
+  <data name="dailyClose.saveConfirm.action" xml:space="preserve"><value>Save anyway</value></data>
+  <data name="dailyClose.saveConfirm.notToday" xml:space="preserve"><value>You are saving the daily close for {0:d}, but today is {1:d}.</value></data>
+  <data name="dailyClose.saveConfirm.alreadySaved" xml:space="preserve"><value>The daily close for {0:d} was already saved {1} time(s) on this terminal (latest {2}). Saving again adds another record.</value></data>
+  <data name="dailyClose.saveConfirm.question" xml:space="preserve"><value>Check the business date before saving. Save anyway?</value></data>
   <data name="dailyClose.status.draftIdentityChanged" xml:space="preserve"><value>The daily close draft was discarded because the store, terminal, or cashier changed.</value></data>
   <data name="cardRecovery.center.value.unknown" xml:space="preserve"><value>Unknown</value></data>
   <data name="cardRecovery.center.type.sale" xml:space="preserve"><value>Card sale</value></data>
@@ -2242,4 +2266,78 @@ Logged with reference {2}</value></data>
   <data name="cashMovement.error.deviceNotRegistered" xml:space="preserve"><value>This till is not registered.</value></data>
   <data name="dailyClose.cashIn" xml:space="preserve"><value>Cash in</value></data>
   <data name="dailyClose.cashOut" xml:space="preserve"><value>Cash out</value></data>
+  <data name="success.card.soldAtFormat" xml:space="preserve">
+    <value>MMM dd, yyyy HH:mm</value>
+  </data>
+  <data name="hibernate.countdown.title" xml:space="preserve"><value>Hibernating this POS soon</value></data>
+  <data name="hibernate.countdown.subtitle" xml:space="preserve"><value>You can cancel at any time before the countdown ends</value></data>
+  <data name="hibernate.countdown.seconds" xml:space="preserve"><value>seconds left</value></data>
+  <data name="hibernate.countdown.body" xml:space="preserve"><value>Before hibernating, the POS checks nothing is in progress and saves local data. It wakes up automatically on schedule and returns to where it was.</value></data>
+  <data name="hibernate.countdown.cancel" xml:space="preserve"><value>Cancel hibernate</value></data>
+  <data name="hibernate.action.now" xml:space="preserve"><value>Hibernate now</value></data>
+  <data name="hibernate.working.title" xml:space="preserve"><value>Hibernating…</value></data>
+  <data name="hibernate.working.subtitle" xml:space="preserve"><value>Saving data. Please do not use the POS</value></data>
+  <data name="hibernate.working.body" xml:space="preserve"><value>Uploading remaining records and saving local data. The POS will then hibernate and wake up on schedule.</value></data>
+  <data name="hibernate.blocked.title" xml:space="preserve"><value>Can't hibernate right now</value></data>
+  <data name="hibernate.blocked.subtitle" xml:space="preserve"><value>{0} item(s) need attention first. The POS did not hibernate</value></data>
+  <data name="hibernate.blocked.note" xml:space="preserve"><value>After sorting out the items above, tap Check again to continue the hibernate test.</value></data>
+  <data name="hibernate.failed.title" xml:space="preserve"><value>Hibernate didn't work</value></data>
+  <data name="hibernate.failed.subtitle" xml:space="preserve"><value>The POS did not hibernate and is still ready to use</value></data>
+  <data name="hibernate.failed.body" xml:space="preserve"><value>This PC may not have hibernation turned on, or may not support timed wake-up. Please send the code below to support.</value></data>
+  <data name="hibernate.failed.detail" xml:space="preserve"><value>code={0}
+Logged with reference {1}</value></data>
+  <data name="settings.hibernateTest.title" xml:space="preserve"><value>Hibernate test (wakes in about 2 minutes)</value></data>
+  <data name="settings.hibernateTest.help" xml:space="preserve"><value>Try this on the PC before turning on overnight hibernate: after the safety check and a 60-second countdown it really hibernates and should wake up by itself in about 2 minutes. If it doesn't, this PC can't do timed wake-up, so leave overnight hibernate off for it.</value></data>
+  <data name="settings.hibernateTest.button" xml:space="preserve"><value>Hibernate test</value></data>
+  <data name="screenMessage.title" xml:space="preserve"><value>Head office message</value></data>
+  <data name="screenMessage.urgent" xml:space="preserve"><value>Urgent</value></data>
+  <data name="screenMessage.sender.fallback" xml:space="preserve"><value>Head office</value></data>
+  <data name="screenMessage.card.subtitleAll" xml:space="preserve"><value>{0} sent this to every till in this store</value></data>
+  <data name="screenMessage.card.subtitleThis" xml:space="preserve"><value>{0} sent this to this till</value></data>
+  <data name="screenMessage.age.justNow" xml:space="preserve"><value>Just now</value></data>
+  <data name="screenMessage.age.minutes" xml:space="preserve"><value>{0} min ago</value></data>
+  <data name="screenMessage.age.hours" xml:space="preserve"><value>{0} h ago</value></data>
+  <data name="screenMessage.age.days" xml:space="preserve"><value>{0} d ago</value></data>
+  <data name="screenMessage.unconfirmed.justNow" xml:space="preserve"><value>Just in, not confirmed yet</value></data>
+  <data name="screenMessage.unconfirmed.minutes" xml:space="preserve"><value>{0} min without confirmation</value></data>
+  <data name="screenMessage.unconfirmed.hours" xml:space="preserve"><value>{0} h without confirmation</value></data>
+  <data name="screenMessage.unconfirmed.days" xml:space="preserve"><value>{0} d without confirmation</value></data>
+  <data name="screenMessage.card.later" xml:space="preserve"><value>Serve first</value></data>
+  <data name="screenMessage.card.laterHint" xml:space="preserve"><value>Moves to the status bar. It won't go away.</value></data>
+  <data name="screenMessage.card.hold" xml:space="preserve"><value>Hold 2 seconds to confirm you've seen it</value></data>
+  <data name="screenMessage.card.holding" xml:space="preserve"><value>Keep holding…</value></data>
+  <data name="screenMessage.card.confirming" xml:space="preserve"><value>Confirming…</value></data>
+  <data name="screenMessage.card.ackFailed" xml:space="preserve"><value>No connection. Try again shortly.</value></data>
+  <data name="screenMessage.card.ackNoticeCashier" xml:space="preserve"><value>The sender will see: {0} saw this on {1}</value></data>
+  <data name="screenMessage.card.ackNoticeDevice" xml:space="preserve"><value>The sender will see: {0} has seen this</value></data>
+  <data name="screenMessage.card.cannotDismiss" xml:space="preserve"><value>Esc, Enter and tapping outside won't close this</value></data>
+  <data name="screenMessage.card.imageEnlarge" xml:space="preserve"><value>Tap to enlarge</value></data>
+  <data name="screenMessage.card.imageLoading" xml:space="preserve"><value>Loading image…</value></data>
+  <data name="screenMessage.card.imageFailed" xml:space="preserve"><value>Image didn't download</value></data>
+  <data name="screenMessage.faceHit.title" xml:space="preserve"><value>Suspected match: check the photos</value></data>
+  <data name="screenMessage.faceHit.subtitle" xml:space="preserve"><value>Sent to every till in this store</value></data>
+  <data name="screenMessage.faceHit.reference" xml:space="preserve"><value>Original list photo</value></data>
+  <data name="screenMessage.faceHit.capture" xml:space="preserve"><value>Current capture</value></data>
+  <data name="screenMessage.faceHit.similarity" xml:space="preserve"><value>Similarity {0}%</value></data>
+  <data name="screenMessage.faceHit.notProbability" xml:space="preserve"><value>Not the probability of being the same person</value></data>
+  <data name="screenMessage.faceHit.instruction" xml:space="preserve"><value>Compare the two photos first. If you are not sure, tell the store manager.</value></data>
+  <data name="screenMessage.faceHit.noRefusal" xml:space="preserve"><value>The system never refuses service on its own.</value></data>
+  <data name="screenMessage.faceHit.laterHint" xml:space="preserve"><value>Hides the photos and moves to the status bar</value></data>
+  <data name="screenMessage.faceHit.ackNoticeCashier" xml:space="preserve"><value>Will be recorded: {0} saw this on {1}</value></data>
+  <data name="screenMessage.faceHit.note" xml:space="preserve"><value>The store manager decides on their phone</value></data>
+  <data name="screenMessage.faceHit.photoRetry" xml:space="preserve"><value>Photo did not load. Tap to retry</value></data>
+  <data name="screenMessage.faceHit.stripTitle" xml:space="preserve"><value>Store alert</value></data>
+  <data name="screenMessage.faceHit.stripBody" xml:space="preserve"><value>A store alert needs checking. Open it when convenient.</value></data>
+  <data name="screenMessage.faceHit.signIn" xml:space="preserve"><value>Sign in to view</value></data>
+  <data name="screenMessage.strip.imageOne" xml:space="preserve"><value>1 image</value></data>
+  <data name="screenMessage.strip.imageMany" xml:space="preserve"><value>{0} images</value></data>
+  <data name="screenMessage.strip.view" xml:space="preserve"><value>View</value></data>
+  <data name="pos.status.serverUnreachable" xml:space="preserve"><value>Server down</value></data>
+  <data name="pos.status.noNetwork" xml:space="preserve"><value>No network</value></data>
+  <data name="payment.link.notice.noNetwork" xml:space="preserve"><value>No network: cash or manual card only.</value></data>
+  <data name="payment.link.notice.noNetworkCardKept" xml:space="preserve"><value>No network: vouchers and Lay-by are unavailable.</value></data>
+  <data name="payment.link.notice.serverUnreachable" xml:space="preserve"><value>Server down: vouchers and Lay-by are unavailable. Cash and card still work.</value></data>
+  <data name="payment.link.notice.serverUnreachableCard" xml:space="preserve"><value>Server down: {0}, vouchers and Lay-by are unavailable. Use cash or manual card.</value></data>
+  <data name="payment.link.status.noNetwork" xml:space="preserve"><value>No network. This payment method is unavailable for now. Use another payment method.</value></data>
+  <data name="payment.link.status.serverUnreachable" xml:space="preserve"><value>Server connection lost. This payment method is unavailable for now. Use another payment method.</value></data>
 </root>

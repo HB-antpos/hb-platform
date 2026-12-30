@@ -8,6 +8,7 @@ import type {
   PaymentProvider,
   PaymentProviderResult,
 } from "@/core/contracts";
+import { reportSwallowedError } from "@/core/logging/swallowed-error-log";
 import {
   LinklyCloudBackendApi,
   LinklyCloudBackendProvider,
@@ -21,6 +22,7 @@ import {
   SquarePaymentAdapter,
   type SquareTerminalConfiguration,
 } from "@/features/payments/square/square-payment-adapter";
+import type { SquareDirectGateway } from "@/features/payments/square/direct";
 import {
   VoucherHbposApi,
   VoucherPaymentAdapter,
@@ -73,7 +75,10 @@ export type PaymentProviderConfigurationBlocker =
   | "VOUCHER_CONFIGURATION_LOAD_FAILED"
   | "MANUAL_CARD_CONFIGURATION_DISABLED"
   | "MANUAL_CARD_CONFIGURATION_LOAD_FAILED"
-  | "PAYMENT_PROVIDER_UNKNOWN";
+  | "PAYMENT_PROVIDER_UNKNOWN"
+  // 配置没问题，只是此刻的联网状态用不了：连不上我们的服务器 / 设备没有网络。
+  | "SERVER_UNREACHABLE"
+  | "NETWORK_UNAVAILABLE";
 
 export type PaymentProviderAvailability = Readonly<{
   provider: PaymentProvider;
@@ -214,6 +219,8 @@ export type PaymentProviderRegistryDependencies = Readonly<{
   linklyTerminalSelection?: LinklyTerminalSelectionPort;
   /** Zeller 终端来源；缺省用界面层登记的进程内登记处。测试可注入。 */
   zellerTerminals?: ZellerTerminalSource;
+  /** Square 直连；缺省全部走 POS API。只影响 Square 适配器，其他支付方式仍用原来的网络层。 */
+  squareDirect?: Pick<SquareDirectGateway, "wrap" | "referenceForNewAttempt"> | undefined;
 }>;
 
 export async function createConfiguredPaymentProviderRegistry(
@@ -229,14 +236,18 @@ export async function createConfiguredPaymentProviderRegistry(
   const squareConfiguration = normalizeSquareConfiguration(square);
   if (squareConfiguration.kind === "configured") {
     const frozen = Object.freeze(squareConfiguration.value);
+    const { squareDirect } = dependencies;
     entries.set(
       "square",
       configured(
         "square",
         new SquarePaymentAdapter(
-          dependencies.transport,
+          squareDirect?.wrap(dependencies.transport) ?? dependencies.transport,
           async (): Promise<SquareTerminalConfiguration> => frozen,
           frozen.environment,
+          squareDirect
+            ? { referenceForNewAttempt: (attemptId) => squareDirect.referenceForNewAttempt(attemptId) }
+            : {},
         ),
       ),
     );
@@ -311,7 +322,14 @@ type Loaded<T> =
 async function safelyLoad<T>(load: () => Promise<T>): Promise<Loaded<T>> {
   try {
     return { kind: "loaded", value: await load() };
-  } catch {
+  } catch (error) {
+    // 配置读取失败会让对应付款方式被拦成 *_CONFIGURATION_LOAD_FAILED（付款页不可选）；
+    // 调用栈能看出是哪个 provider 的配置，原始异常交给中心日志。
+    reportSwallowedError({
+      area: "payment",
+      action: "load-provider-configuration",
+      error,
+    });
     return { kind: "failed" };
   }
 }

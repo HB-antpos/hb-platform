@@ -174,6 +174,19 @@ export class HbPrinterNativeAdapter implements PrinterPort, CashDrawerPort {
     });
   }
 
+  /**
+   * 只转发原生 printerStatus（连接状态）事件，不把 printerError 折算成 failed：
+   * 顶栏这类常驻指示只表达「连没连上」，一次扫描或写入失败不应让它一直挂着「故障」。
+   */
+  subscribeConnection(listener: (status: PrinterStatus) => void): () => void {
+    return this.bridge.subscribe((event) => {
+      if (event.type === "status") {
+        this.transientStatus = null;
+        listener(toPrinterStatus(event));
+      }
+    });
+  }
+
   subscribeNative(listener: (event: PrinterNativeEvent) => void): () => void {
     return this.bridge.subscribe((event) => {
       if (event.type === "status") {

@@ -1,12 +1,19 @@
 {
   "title": "App 安装",
-  "subtitle": "扫码安装 HB 最新正式版",
+  "subtitle": "选择要安装的设备，扫码或把链接发过去",
+  "targetPicker": "选择要安装的设备",
+  "targets": {
+    "mobile": { "name": "员工 App", "device": "手机" },
+    "androidTablet": { "name": "安卓平板 POS", "device": "门店平板" },
+    "wpf": { "name": "WPF 收银端", "device": "Windows 电脑" }
+  },
   "actions": {
     "back": "返回",
     "retry": "重试",
     "openHere": "在本机打开",
     "copy": "复制链接",
-    "share": "分享"
+    "share": "分享",
+    "sendToComputer": "发送到电脑"
   },
   "platforms": { "ios": "iOS", "android": "Android" },
   "labels": {
@@ -14,13 +21,31 @@
     "build": "Build {{build}}",
     "iosSource": "App Store 正式版",
     "androidSource": "安卓正式版 APK",
+    "tabletSource": "安卓平板 POS 正式版 APK",
+    "wpfSource": "WPF 收银端安装程序",
     "verifiedAt": "上架核验 {{time}}",
     "builtAt": "构建完成 {{time}}",
-    "size": "安装包 {{size}}"
+    "size": "安装包 {{size}}",
+    "wpfTarget": "生产渠道目标版本",
+    "publishedAt": "建版时间",
+    "fileSize": "安装包",
+    "requirements": "系统要求",
+    "windowsRequirement": "Windows 10 / 11 · 64 位",
+    "typeInBrowser": "在门店电脑的浏览器地址栏输入",
+    "autoDownload": "打开后自动下载当前正式版安装程序（.exe）",
+    "afterInstall": "装好之后"
   },
   "hints": {
     "ios": "用 iPhone 相机扫码，跳转 App Store 安装或更新。",
-    "android": "用安卓手机浏览器或相机扫码下载 APK，首次安装需允许「安装未知应用」。"
+    "android": "用安卓手机浏览器或相机扫码下载 APK，首次安装需允许「安装未知应用」。",
+    "androidTablet": "用门店安卓平板的相机或浏览器扫码下载。安装包较大，请先连 Wi‑Fi；首次安装需允许「安装未知应用」。",
+    "wpfUnsigned": "安装程序未做商业签名，Windows 可能提示「Windows 已保护你的电脑」：点「更多信息」→「仍要运行」即可。"
+  },
+  "steps": {
+    "tabletRegister": "打开 HB POS，在注册页完成设备注册（需要时用 Web 后台签发的「安卓平板」开通码）",
+    "tabletUpdates": "以后的更新会自动下载，不用再来这里装",
+    "wpfRegister": "首次启动在注册页完成设备注册（需要时用 Web 后台签发的「Windows」开通码）",
+    "wpfUpdates": "以后按更新策略自动更新，不用再来这里装"
   },
   "messages": {
     "notAllowed": "没有 App 安装页权限，请联系管理员授权",
@@ -31,6 +56,8 @@
     "loading": "正在加载…",
     "loadFailed": "加载失败",
     "iosEmpty": "暂无已上架的 iOS 版本",
-    "androidEmpty": "暂无可下载的安卓正式版"
+    "androidEmpty": "暂无可下载的安卓正式版",
+    "tabletEmpty": "暂无可下载的安卓平板 POS 正式版",
+    "wpfEmpty": "暂无可下载的 WPF 收银端安装程序"
   }
 }

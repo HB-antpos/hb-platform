@@ -11,8 +11,13 @@ namespace BlazorApp.Api.Services.Planogram;
 
 public interface IPlanogramPlanService
 {
+    /// <summary>
+    /// 方案列表。<paramref name="excludeArchived"/> 为 true 时不带已归档的方案（方案列表页的默认视图）；
+    /// 它和 <paramref name="status"/> 是「并且」的关系。缺省 false = 各状态都带，原有调用方的结果不变。
+    /// </summary>
     Task<ApiResponse<PagedResult<PlanogramListItemDto>>> ListAsync(
-        string? shelfModelGuid, int? status, string? keyword, int page, int pageSize, CancellationToken cancellationToken);
+        string? shelfModelGuid, int? status, string? keyword, int page, int pageSize, CancellationToken cancellationToken,
+        bool excludeArchived = false);
 
     Task<ApiResponse<PlanogramDetailDto>> CreateAsync(
         PlanogramCreateRequest input, string actor, CancellationToken cancellationToken);
@@ -62,7 +67,8 @@ public interface IPlanogramPlanService
 /// 权限在控制器按方法区分（GET 为 Planogram.View，保存 / 校验 / 复制为 Planogram.Edit，归档 / 恢复 / 删除为 Planogram.Manage），
 /// 这里不判断权限；方案不绑定分店，也不接分店范围服务。
 /// 几何与统计全部交给 <see cref="PlanogramLayoutValidator"/>（纯函数，与前端共用同一份夹具）。
-/// 批 3（发布 / 版本快照 / 导入导出，附录 C）拆在同一个 partial 类的 Publish.cs / Transfer.cs 里，共用本文件的保存校验与查询辅助。
+/// 批 3（发布 / 版本快照 / 导入导出，附录 C）拆在同一个 partial 类的 Publish.cs / Transfer.cs 里，共用本文件的保存校验与查询辅助；
+/// 列表缩略图的取景在 Cover.cs。
 /// </summary>
 public sealed partial class PlanogramPlanService : IPlanogramPlanService
 {
@@ -115,7 +121,8 @@ public sealed partial class PlanogramPlanService : IPlanogramPlanService
     // ================================================================ 列表
 
     public async Task<ApiResponse<PagedResult<PlanogramListItemDto>>> ListAsync(
-        string? shelfModelGuid, int? status, string? keyword, int page, int pageSize, CancellationToken cancellationToken)
+        string? shelfModelGuid, int? status, string? keyword, int page, int pageSize, CancellationToken cancellationToken,
+        bool excludeArchived = false)
     {
         if (status is not null && status is not (PlanogramStatus.Draft or PlanogramStatus.Published or PlanogramStatus.Archived))
         {
@@ -138,6 +145,14 @@ public sealed partial class PlanogramPlanService : IPlanogramPlanService
         {
             var wantedStatus = (byte)wanted;
             query = query.Where(plan => plan.Status == wantedStatus);
+        }
+
+        if (excludeArchived)
+        {
+            // 方案列表页的默认视图：归档的方案不再出现，只留草稿和已发布。
+            // 和 status 是「并且」的关系（同时传 status=2 就一条也查不到），所以一般只在没指定状态时用。
+            var archivedStatus = (byte)PlanogramStatus.Archived;
+            query = query.Where(plan => plan.Status != archivedStatus);
         }
 
         var key = keyword?.Trim();
@@ -254,7 +269,7 @@ public sealed partial class PlanogramPlanService : IPlanogramPlanService
             return StaleFailure<PlanogramDetailDto>();
         }
 
-        var outcome = await PrepareAsync(input, guid, header.ShelfModelGuid, requireName: true);
+        var outcome = await PrepareAsync(input, guid, header.ShelfModelGuid, requireName: true, header.DecksJson);
         if (string.IsNullOrWhiteSpace(input.RowVersion))
         {
             outcome.Errors.Add("rowVersion", "rowVersion 不能为空（取自读取方案时返回的 rowVersion）");
@@ -280,6 +295,7 @@ public sealed partial class PlanogramPlanService : IPlanogramPlanService
         header.BayCount = plan.BayCount;
         header.GapXMm = plan.GapXMm;
         header.GapYMm = plan.GapYMm;
+        header.DecksJson = SerializeDecks(plan.Decks);
         header.ConflictCount = layout.Stats.ConflictCount;
         header.LastValidatedAt = now;
         header.UpdatedAt = now;
@@ -312,6 +328,7 @@ public sealed partial class PlanogramPlanService : IPlanogramPlanService
                 it.BayCount,
                 it.GapXMm,
                 it.GapYMm,
+                it.DecksJson,
                 it.Status,
                 it.Version,
                 it.ConflictCount,
@@ -369,7 +386,7 @@ public sealed partial class PlanogramPlanService : IPlanogramPlanService
         }
 
         // 名称 / 备注 / rowVersion 与校验无关，不检查。
-        var outcome = await PrepareAsync(input, guid, header.ShelfModelGuid, requireName: false);
+        var outcome = await PrepareAsync(input, guid, header.ShelfModelGuid, requireName: false, header.DecksJson);
         if (outcome.Errors.Any || outcome.Plan is null)
         {
             return outcome.Errors.ToFailure<PlanogramValidateResultDto>();
@@ -422,6 +439,7 @@ public sealed partial class PlanogramPlanService : IPlanogramPlanService
             GapYMm = source.GapYMm,
             ShelfModelGuid = source.ShelfModelGuid,
             BayCount = source.BayCount,
+            DecksJson = source.DecksJson,
             Status = PlanogramStatus.Draft,
             Version = 1,
             ConflictCount = conflictCount,
@@ -576,19 +594,23 @@ public sealed partial class PlanogramPlanService : IPlanogramPlanService
     // ================================================================ 请求校验（保存 / 校验共用）
 
     private sealed record PreparedItem(
-        string Guid, int BayIndex, string ProductCode, string HookModelGuid, int HoleCol, int HoleRow, int? PerHookQty, int SortOrder);
+        string Guid, int BayIndex, string ProductCode, string HookModelGuid, int HoleCol, int HoleRow, int? PerHookQty, int SortOrder,
+        int ItemType = PlanogramItemTypes.Hook);
 
     private sealed record PreparedPlan(
-        string Name, string? Notes, PlanogramShelfModel Shelf, int BayCount, int GapXMm, int GapYMm, List<PreparedItem> Items);
+        string Name, string? Notes, PlanogramShelfModel Shelf, int BayCount, int GapXMm, int GapYMm, List<PreparedItem> Items,
+        List<PlanogramDeckDto> Decks);
 
     private sealed record PrepareOutcome(PlanogramFieldErrors Errors, PreparedPlan? Plan);
 
     /// <summary>
     /// 校验并归一化请求：节数 1–12、间距 0–200、货架存在（换成别的货架时必须启用）、
-    /// 明细 ≤ 2000 条且 productCode 必须存在于 Product、hookModelGuid 必须存在、guid 不重复也不能是别的方案的明细。
+    /// 明细 ≤ 2000 条且 productCode 必须存在于 Product、hookModelGuid 必须存在（层板商品必须留空）、guid 不重复也不能是别的方案的明细。
     /// 节号 / 孔位越界不在这里拒绝，而是由几何校验作为冲突返回（减少节数、换货架后要能带着红标继续保存）。
+    /// 层板清单：请求里没带就沿用 <paramref name="currentDecksJson"/>（方案原有的层板），带了就逐块校验。
     /// </summary>
-    private async Task<PrepareOutcome> PrepareAsync(PlanogramSaveRequest input, string planGuid, string? currentShelfGuid, bool requireName)
+    private async Task<PrepareOutcome> PrepareAsync(
+        PlanogramSaveRequest input, string planGuid, string? currentShelfGuid, bool requireName, string? currentDecksJson = null)
     {
         var errors = new PlanogramFieldErrors();
         var name = string.Empty;
@@ -603,14 +625,129 @@ public sealed partial class PlanogramPlanService : IPlanogramPlanService
         var gapX = RequiredGap(errors, "gapXMm", "左右间距", input.GapXMm);
         var gapY = RequiredGap(errors, "gapYMm", "上下间距", input.GapYMm);
         var shelf = await ResolveShelfAsync(input.ShelfModelGuid, currentShelfGuid, errors);
+        var decks = PrepareDecks(input.Decks, currentDecksJson, errors);
         var items = await PrepareItemsAsync(input.Items, planGuid, errors);
         if (errors.Any || shelf is null)
         {
             return new PrepareOutcome(errors, null);
         }
 
-        return new PrepareOutcome(errors, new PreparedPlan(name, notes, shelf, input.BayCount, gapX, gapY, items));
+        return new PrepareOutcome(errors, new PreparedPlan(name, notes, shelf, input.BayCount, gapX, gapY, items, decks));
     }
+
+    // ================================================================ 层板清单
+
+    /// <summary>
+    /// 请求里的层板清单：没带（不认识层板的旧版页面）就沿用方案原有的，带了就逐块校验并按（节, 行）排序。
+    /// 行号超出货架孔阵不在这里拒绝（换了孔少的货架之后要能带着红标继续保存），几何校验会把它当作「没有这块层板」。
+    /// </summary>
+    private static List<PlanogramDeckDto> PrepareDecks(List<PlanogramDeckDto>? decks, string? currentDecksJson, PlanogramFieldErrors errors)
+    {
+        if (decks is null)
+        {
+            return ParseDecks(currentDecksJson);
+        }
+
+        if (decks.Count > PlanogramDeckDefaults.MaxDecks)
+        {
+            errors.Add("decks", $"一个方案最多 {PlanogramDeckDefaults.MaxDecks} 块层板，当前 {decks.Count} 块");
+            return new List<PlanogramDeckDto>();
+        }
+
+        var prepared = new List<PlanogramDeckDto>(decks.Count);
+        var seen = new HashSet<(int Bay, int Row)>();
+        for (var index = 0; index < decks.Count; index++)
+        {
+            var deck = decks[index];
+            var label = $"第 {index + 1} 块层板";
+            if (deck is null)
+            {
+                errors.Add($"decks[{index}]", $"{label}不能为空");
+                continue;
+            }
+
+            if (deck.BayIndex < 1 || deck.BayIndex > MaxBayCount)
+            {
+                errors.Add($"decks[{index}].bayIndex", $"{label}：节号必须在 1～{MaxBayCount} 之间");
+            }
+
+            if (deck.HoleRow < 1 || deck.HoleRow > MaxCoordinate)
+            {
+                errors.Add($"decks[{index}].holeRow", $"{label}：所在的行必须从 1 开始，且不能超出合理范围");
+            }
+            else if (!seen.Add((deck.BayIndex, deck.HoleRow)))
+            {
+                errors.Add($"decks[{index}].holeRow", $"{label}：第 {deck.BayIndex} 节第 {deck.HoleRow} 行已经有一块层板");
+            }
+
+            if (deck.ThicknessMm < PlanogramDeckDefaults.MinThicknessMm || deck.ThicknessMm > PlanogramDeckDefaults.MaxThicknessMm)
+            {
+                errors.Add(
+                    $"decks[{index}].thicknessMm",
+                    $"{label}：厚度必须在 {PlanogramDeckDefaults.MinThicknessMm}～{PlanogramDeckDefaults.MaxThicknessMm} mm 之间");
+            }
+
+            prepared.Add(new PlanogramDeckDto { BayIndex = deck.BayIndex, HoleRow = deck.HoleRow, ThicknessMm = deck.ThicknessMm });
+        }
+
+        return OrderDecks(prepared);
+    }
+
+    /// <summary>
+    /// 读库里的层板清单。空、不是 JSON、单块数据不合法（节号 / 行号小于 1、同节同行重复）的都跳过：
+    /// 读方案不能因为一块脏层板就整个打不开；厚度超出范围的收回到范围内。
+    /// </summary>
+    internal static List<PlanogramDeckDto> ParseDecks(string? decksJson)
+    {
+        var result = new List<PlanogramDeckDto>();
+        if (string.IsNullOrWhiteSpace(decksJson))
+        {
+            return result;
+        }
+
+        List<PlanogramDeckDto?>? parsed;
+        try
+        {
+            parsed = JsonSerializer.Deserialize<List<PlanogramDeckDto?>>(decksJson, LayoutJsonRead);
+        }
+        catch (JsonException)
+        {
+            return result;
+        }
+
+        if (parsed is null)
+        {
+            return result;
+        }
+
+        var seen = new HashSet<(int Bay, int Row)>();
+        foreach (var deck in parsed)
+        {
+            if (deck is null || deck.BayIndex < 1 || deck.HoleRow < 1 || !seen.Add((deck.BayIndex, deck.HoleRow)))
+            {
+                continue;
+            }
+
+            result.Add(new PlanogramDeckDto
+            {
+                BayIndex = deck.BayIndex,
+                HoleRow = deck.HoleRow,
+                ThicknessMm = Math.Clamp(deck.ThicknessMm, PlanogramDeckDefaults.MinThicknessMm, PlanogramDeckDefaults.MaxThicknessMm),
+            });
+        }
+
+        return OrderDecks(result);
+    }
+
+    /// <summary>写库用的层板清单 JSON；没有层板存 null（列可空，绝大多数方案没有层板）。</summary>
+    private static string? SerializeDecks(IReadOnlyCollection<PlanogramDeckDto> decks) =>
+        decks.Count == 0 ? null : JsonSerializer.Serialize(decks, SnapshotJson);
+
+    private static List<PlanogramDeckDto> OrderDecks(IEnumerable<PlanogramDeckDto> decks) =>
+        decks.OrderBy(deck => deck.BayIndex).ThenBy(deck => deck.HoleRow).ToList();
+
+    private static List<LayoutDeckInput> ToLayoutDecks(IEnumerable<PlanogramDeckDto> decks) =>
+        decks.Select(deck => new LayoutDeckInput(deck.BayIndex, deck.HoleRow, deck.ThicknessMm)).ToList();
 
     private static int RequiredGap(PlanogramFieldErrors errors, string field, string label, int? value)
     {
@@ -705,10 +842,13 @@ public sealed partial class PlanogramPlanService : IPlanogramPlanService
                 ItemError(index, "face", "face 目前只能是 0（单面）");
             }
 
-            if (dto.ItemType != 1)
+            if (!PlanogramItemTypes.IsKnown(dto.ItemType))
             {
-                ItemError(index, "itemType", "itemType 目前只能是 1（挂钩商品）");
+                ItemError(index, "itemType", "itemType 只能是 1（挂钩商品）、2（层板商品）或 3（平放的层板商品）");
             }
+
+            // 立放、平放的层板商品字段规则完全一样：不用挂钩，行 = 所在层板，列 = 左起第几个。
+            var onDeck = PlanogramItemTypes.IsOnDeck(dto.ItemType);
 
             if (Math.Abs((long)dto.BayIndex) > MaxCoordinate)
             {
@@ -736,7 +876,26 @@ public sealed partial class PlanogramPlanService : IPlanogramPlanService
             }
 
             var hookGuid = (dto.HookModelGuid ?? string.Empty).Trim();
-            if (hookGuid.Length == 0)
+            if (onDeck)
+            {
+                // 层板商品：不用挂钩；holeRow 是所在层板的行（0 = 底板），holeCol 是这一层上左起第几个。
+                // 行号有没有对应的层板不在这里判（那是冲突 DECK_MISSING），这里只挡没有意义的值。
+                if (hookGuid.Length > 0)
+                {
+                    ItemError(index, "hookModelGuid", "层板商品不用挂钩，挂钩型号必须留空");
+                }
+
+                if (dto.HoleRow < 0)
+                {
+                    ItemError(index, "holeRow", "层板商品所在的行不能小于 0（0 表示底板）");
+                }
+
+                if (dto.HoleCol < 1)
+                {
+                    ItemError(index, "holeCol", "层板商品的左起顺序必须从 1 开始");
+                }
+            }
+            else if (hookGuid.Length == 0)
             {
                 ItemError(index, "hookModelGuid", "挂钩型号不能为空");
             }
@@ -747,11 +906,13 @@ public sealed partial class PlanogramPlanService : IPlanogramPlanService
 
             if (dto.PerHookQty is { } qty && (qty < 1 || qty > MaxPerHookQty))
             {
-                ItemError(index, "perHookQty", $"每钩挂数必须在 1～{MaxPerHookQty} 之间（留空表示按规则）");
+                ItemError(index, "perHookQty", onDeck
+                    ? $"每面位件数必须在 1～{MaxPerHookQty} 之间（留空表示 1 件）"
+                    : $"每钩挂数必须在 1～{MaxPerHookQty} 之间（留空表示按规则）");
             }
 
             prepared.Add(new PreparedItem(
-                itemGuid, dto.BayIndex, productCode, hookGuid, dto.HoleCol, dto.HoleRow, dto.PerHookQty, dto.SortOrder));
+                itemGuid, dto.BayIndex, productCode, hookGuid, dto.HoleCol, dto.HoleRow, dto.PerHookQty, dto.SortOrder, dto.ItemType));
         }
 
         if (reported > MaxReportedItemErrors)
@@ -776,7 +937,7 @@ public sealed partial class PlanogramPlanService : IPlanogramPlanService
         }
 
         var hooks = await QueryChunkedAsync(
-            prepared.Select(item => item.HookModelGuid).ToList(),
+            prepared.Where(item => !PlanogramItemTypes.IsOnDeck(item.ItemType)).Select(item => item.HookModelGuid).ToList(),
             async chunk => await _db.Queryable<PlanogramHookModel>().Where(hook => chunk.Contains(hook.Guid)).Select(hook => hook.Guid).ToListAsync());
         var canonicalHooks = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         foreach (var hookGuid in hooks)
@@ -798,7 +959,11 @@ public sealed partial class PlanogramPlanService : IPlanogramPlanService
                 ItemError(index, "productCode", $"商品「{item.ProductCode}」不存在");
             }
 
-            if (canonicalHooks.TryGetValue(item.HookModelGuid, out var canonicalHook))
+            if (PlanogramItemTypes.IsOnDeck(item.ItemType))
+            {
+                // 层板商品（立放、平放）没有挂钩型号，不查。
+            }
+            else if (canonicalHooks.TryGetValue(item.HookModelGuid, out var canonicalHook))
             {
                 item = item with { HookModelGuid = canonicalHook };
             }
@@ -838,10 +1003,10 @@ public sealed partial class PlanogramPlanService : IPlanogramPlanService
         shelf.HoleCols, shelf.HoleRows);
 
     private static LayoutItemInput ToLayoutItem(PreparedItem item) => new(
-        item.Guid, item.BayIndex, item.ProductCode, item.HookModelGuid, item.HoleCol, item.HoleRow, item.PerHookQty);
+        item.Guid, item.BayIndex, item.ProductCode, item.HookModelGuid, item.HoleCol, item.HoleRow, item.PerHookQty, item.ItemType);
 
     private static LayoutItemInput ToLayoutItem(PlanogramItem item) => new(
-        item.Guid, item.BayIndex, item.ProductCode, item.HookModelGuid, item.HoleCol, item.HoleRow, item.PerHookQty);
+        item.Guid, item.BayIndex, item.ProductCode, item.HookModelGuid, item.HoleCol, item.HoleRow, item.PerHookQty, item.ItemType);
 
     /// <summary>保存时的商品尺寸快照：宽 / 高 / 厚 + 吊孔偏移（吊孔偏移也决定商品在钩上的位置）。</summary>
     private sealed record SpecSnapshot(int WidthMm, int HeightMm, int DepthMm, int HangHoleOffsetMm);
@@ -861,7 +1026,7 @@ public sealed partial class PlanogramPlanService : IPlanogramPlanService
             PlanogramGuid = planGuid,
             BayIndex = item.BayIndex,
             Face = 0,
-            ItemType = 1,
+            ItemType = (byte)item.ItemType,
             ProductCode = item.ProductCode,
             HookModelGuid = item.HookModelGuid,
             HoleCol = item.HoleCol,
@@ -908,12 +1073,13 @@ public sealed partial class PlanogramPlanService : IPlanogramPlanService
 
     // ================================================================ 查询辅助
 
-    /// <summary>商品参数 / 挂钩型号 / 零售价三张查询表（按需批量加载，键不区分大小写）。</summary>
+    /// <summary>商品参数 / 挂钩型号 / 零售价和商品图几张查询表（按需批量加载，键不区分大小写）。</summary>
     private sealed class LayoutLookups
     {
         public Dictionary<string, ProductDisplaySpec> Specs { get; } = new(StringComparer.OrdinalIgnoreCase);
         public Dictionary<string, PlanogramHookModel> Hooks { get; } = new(StringComparer.OrdinalIgnoreCase);
         public Dictionary<string, decimal> Prices { get; } = new(StringComparer.OrdinalIgnoreCase);
+        public Dictionary<string, string?> ProductImages { get; } = new(StringComparer.OrdinalIgnoreCase);
         public Dictionary<string, LayoutHookInput> HookInputs { get; } = new(StringComparer.OrdinalIgnoreCase);
         public Dictionary<string, LayoutSpecInput> SpecInputs { get; } = new(StringComparer.OrdinalIgnoreCase);
     }
@@ -922,7 +1088,7 @@ public sealed partial class PlanogramPlanService : IPlanogramPlanService
     {
         var lookups = new LayoutLookups();
         var codes = productCodes.Distinct(StringComparer.Ordinal).ToList();
-        var guids = hookGuids.Distinct(StringComparer.Ordinal).ToList();
+        var guids = hookGuids.Where(guid => !string.IsNullOrEmpty(guid)).Distinct(StringComparer.Ordinal).ToList();
 
         var specRows = await QueryChunkedAsync(codes,
             async chunk => await _db.Queryable<ProductDisplaySpec>().Where(spec => chunk.Contains(spec.ProductCode)).ToListAsync());
@@ -938,15 +1104,16 @@ public sealed partial class PlanogramPlanService : IPlanogramPlanService
             lookups.Hooks[hook.Guid] = hook;
         }
 
-        // 零售价只取两列，避免把商品主档的宽行整个读出来。
+        // 只取用得到的三列，避免把商品主档的宽行整个读出来。
         var priceRows = await QueryChunkedAsync(codes,
             async chunk => await _db.Queryable<Product>()
                 .Where(product => chunk.Contains(product.ProductCode!))
-                .Select(product => new Product { ProductCode = product.ProductCode, RetailPrice = product.RetailPrice })
+                .Select(product => new Product { ProductCode = product.ProductCode, RetailPrice = product.RetailPrice, ProductImage = product.ProductImage })
                 .ToListAsync());
         foreach (var row in priceRows)
         {
             lookups.Prices.TryAdd(row.ProductCode!, row.RetailPrice ?? 0m);
+            lookups.ProductImages.TryAdd(row.ProductCode!, row.ProductImage);
         }
 
         foreach (var (guid, hook) in lookups.Hooks)
@@ -971,13 +1138,15 @@ public sealed partial class PlanogramPlanService : IPlanogramPlanService
     private static PlanogramLayoutResult Evaluate(PreparedPlan plan, LayoutLookups lookups) =>
         PlanogramLayoutValidator.Validate(
             ToShelfInput(plan.Shelf), lookups.HookInputs, lookups.SpecInputs,
-            plan.Items.Select(ToLayoutItem).ToList(), plan.BayCount, new LayoutGaps(plan.GapXMm, plan.GapYMm));
+            plan.Items.Select(ToLayoutItem).ToList(), plan.BayCount, new LayoutGaps(plan.GapXMm, plan.GapYMm),
+            ToLayoutDecks(plan.Decks));
 
     private static PlanogramLayoutResult Evaluate(
         PlanogramHeader header, PlanogramShelfModel shelf, IReadOnlyList<PlanogramItem> items, LayoutLookups lookups) =>
         PlanogramLayoutValidator.Validate(
             ToShelfInput(shelf), lookups.HookInputs, lookups.SpecInputs,
-            items.Select(ToLayoutItem).ToList(), header.BayCount, new LayoutGaps(header.GapXMm, header.GapYMm));
+            items.Select(ToLayoutItem).ToList(), header.BayCount, new LayoutGaps(header.GapXMm, header.GapYMm),
+            ToLayoutDecks(ParseDecks(header.DecksJson)));
 
     private static async Task<List<T>> QueryChunkedAsync<T>(IReadOnlyCollection<string> keys, Func<List<string>, Task<List<T>>> query)
     {
@@ -1052,6 +1221,7 @@ public sealed partial class PlanogramPlanService : IPlanogramPlanService
             Header = ToListItem(header, shelf.Name, layout.Stats),
             RowVersion = ToRowVersion(header.UpdatedAt),
             Items = itemDtos,
+            Decks = ParseDecks(header.DecksJson),
             ShelfModel = shelfDto,
             HookModels = await _models.GetHookModelDtosForPlanAsync(items.Select(item => item.HookModelGuid).ToList()),
             ProductSpecs = await _specs.GetRowsByCodesAsync(items.Select(item => item.ProductCode).ToList()),
@@ -1098,7 +1268,10 @@ public sealed partial class PlanogramPlanService : IPlanogramPlanService
                 });
             }
 
-            return ToListItem(header, shelf.Name, Evaluate(header, shelf, items, lookups).Stats);
+            var layout = Evaluate(header, shelf, items, lookups);
+            var row = ToListItem(header, shelf.Name, layout.Stats);
+            row.Cover = BuildCover(items, layout.PackageBoxes, lookups);
+            return row;
         }).ToList();
     }
 

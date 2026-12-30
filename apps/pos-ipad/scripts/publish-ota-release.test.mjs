@@ -4,6 +4,7 @@ import test from "node:test";
 
 import {
   EAS_CLI_VERSION,
+  POS_IPAD_ANDROID_RELEASE_CHANNEL_PREFIX,
   POS_IPAD_PRODUCTION_CHANNEL,
   POS_IPAD_RELEASE_CHANNEL_PREFIX,
   buildEasChannelCreateCommand,
@@ -83,6 +84,7 @@ test("按 EAS 真实数组结构解析 iOS update/group，branch 不冒充 relea
   assert.deepEqual(parseEasUpdateOutput(jsonOutput), {
     updateGroupId: groupId,
     iosUpdateId,
+    androidUpdateId: "",
     channel: "",
     runtimeVersion: currentRuntimeVersion,
     gitCommitHash: "abcdef1234567890",
@@ -99,6 +101,7 @@ test("按 EAS 真实数组结构解析 iOS update/group，branch 不冒充 relea
     {
       updateGroupId: "",
       iosUpdateId: "",
+      androidUpdateId: "",
       channel: "",
       runtimeVersion: "",
       gitCommitHash: "",
@@ -1020,4 +1023,148 @@ test("stdin token 仅允许单行有限 JWT，TTY、超长与环境变量冲突�
       ),
     /4096/,
   );
+});
+
+// ---- 安卓平板（--platform android） ----
+
+const androidUpdateId = "423e4567-e89b-42d3-a456-426614174000";
+const androidReleaseChannel = `${POS_IPAD_ANDROID_RELEASE_CHANNEL_PREFIX}20261201-a`;
+// 同一组里同时有 iOS 与安卓两条 update 时，只取本次平台的那条。
+const mixedJsonOutput = JSON.stringify([
+  {
+    id: iosUpdateId,
+    createdAt: "2026-12-01T01:02:03.000Z",
+    group: groupId,
+    runtimeVersion: currentRuntimeVersion,
+    platform: "ios",
+    gitCommitHash: "abcdef1234567890",
+  },
+  {
+    id: androidUpdateId,
+    createdAt: "2026-12-01T01:02:03.000Z",
+    group: groupId,
+    runtimeVersion: currentRuntimeVersion,
+    platform: "android",
+    gitCommitHash: "abcdef1234567890",
+  },
+]);
+
+test("安卓平板：只解析 android update，登记 payload 显式带 platform 与 androidUpdateId、不带 iosUpdateId", () => {
+  const parsed = parseEasUpdateOutput(mixedJsonOutput, "android");
+  assert.equal(parsed.androidUpdateId, androidUpdateId);
+  assert.equal(parsed.iosUpdateId, "");
+  assert.equal(parseEasUpdateOutput(mixedJsonOutput).iosUpdateId, iosUpdateId);
+  assert.equal(parseEasUpdateOutput(mixedJsonOutput).androidUpdateId, "");
+
+  const payload = buildOtaReleasePayload(
+    parsed,
+    {
+      platform: "android",
+      runtimeVersion: currentRuntimeVersion,
+      releaseChannel: androidReleaseChannel,
+    },
+    "2026-12-01T02:00:00.000Z",
+  );
+  assert.deepEqual(payload, {
+    platform: "android",
+    updateGroupId: groupId,
+    androidUpdateId,
+    channel: androidReleaseChannel,
+    runtimeVersion: currentRuntimeVersion,
+    gitCommitHash: "abcdef1234567890",
+    dashboardUrl: null,
+    publishedAtUtc: "2026-12-01T01:02:03.000Z",
+    isRollback: false,
+    rollbackOfReleaseId: null,
+  });
+  assert.equal("iosUpdateId" in payload, false);
+});
+
+test("安卓平板：eas update 用 --platform android，channel 前缀按平台互斥", () => {
+  const options = {
+    platform: "android",
+    runtimeVersion: currentRuntimeVersion,
+    message: "安卓平板修复",
+    releaseChannel: androidReleaseChannel,
+  };
+  assert.deepEqual(buildEasUpdateCommand(options, liveEnvironment).args.slice(0, 8), [
+    `eas-cli@${EAS_CLI_VERSION}`,
+    "update",
+    "--channel",
+    androidReleaseChannel,
+    "--platform",
+    "android",
+    "--message",
+    "安卓平板修复",
+  ]);
+  assert.deepEqual(
+    buildEasChannelCreateCommand(options, liveEnvironment).args.slice(0, 3),
+    [`eas-cli@${EAS_CLI_VERSION}`, "channel:create", androidReleaseChannel],
+  );
+
+  // 安卓用普通前缀、iPad 用安卓前缀、平台取值非法，都在 EAS 之前拒绝。
+  assert.throws(
+    () => buildEasUpdateCommand({ ...options, releaseChannel }, liveEnvironment),
+    /安卓平板的 --release-channel 必须以/u,
+  );
+  assert.throws(
+    () =>
+      buildEasUpdateCommand(
+        { ...options, platform: undefined, releaseChannel: androidReleaseChannel },
+        liveEnvironment,
+      ),
+    /iPad 的 --release-channel 不能以/u,
+  );
+  assert.throws(
+    () => buildEasUpdateCommand({ ...options, platform: "web" }, liveEnvironment),
+    /--platform 只能是 ios 或 android/u,
+  );
+});
+
+test("CLI 解析 --platform；缺省仍是 iPad", () => {
+  assert.equal(
+    parsePublishOtaArgs([
+      "--platform",
+      "android",
+      "--runtime-version",
+      currentRuntimeVersion,
+    ]).platform,
+    "android",
+  );
+  assert.equal(
+    parsePublishOtaArgs(["--runtime-version", currentRuntimeVersion]).platform,
+    undefined,
+  );
+});
+
+test("安卓平板 dry-run 零网络零 EAS，打印安卓登记 payload", async () => {
+  const logs = [];
+  const result = await runPublishPosIpadOtaRelease(
+    {
+      dryRun: true,
+      platform: "android",
+      runtimeVersion: currentRuntimeVersion,
+      releaseChannel: androidReleaseChannel,
+      message: "安卓平板修复",
+      mockOutputFile: "mock.json",
+    },
+    {
+      environment: { EXPO_PUBLIC_HBPOS_EAS_PROJECT_ID: projectId },
+      logger: { log: (line) => logs.push(line) },
+      readMockOutputFn: async () => mixedJsonOutput,
+      runCommandFn: async () => {
+        throw new Error("dry-run must not run EAS");
+      },
+      registerOtaReleaseFn: async () => {
+        throw new Error("dry-run must not register");
+      },
+      preflightOtaReleaseFn: async () => {
+        throw new Error("dry-run must not preflight");
+      },
+    },
+  );
+  assert.equal(result.dryRun, true);
+  assert.equal(result.payload.platform, "android");
+  assert.equal(result.payload.androidUpdateId, androidUpdateId);
+  assert.ok(logs.some((line) => line.includes("平台：android")));
 });

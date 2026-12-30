@@ -76,6 +76,8 @@ function resetAudioMock() {
   mockAudioPlayer.__emitStatus.mockReset();
   module.exports.setAudioModeAsync.mockReset();
   module.exports.setAudioModeAsync.mockResolvedValue(undefined);
+  module.exports.setIsAudioActiveAsync.mockReset();
+  module.exports.setIsAudioActiveAsync.mockResolvedValue(undefined);
   module.exports.createAudioPlayer.mockReset();
   module.exports.createAudioPlayer.mockImplementation(createMockAudioPlayer);
 }
@@ -86,5 +88,6 @@ module.exports = {
   __resetAudioMock: resetAudioMock,
   createAudioPlayer: jest.fn(createMockAudioPlayer),
   setAudioModeAsync: jest.fn().mockResolvedValue(undefined),
+  setIsAudioActiveAsync: jest.fn().mockResolvedValue(undefined),
   useAudioPlayer: jest.fn(() => mockAudioPlayer),
 };

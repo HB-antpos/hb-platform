@@ -44,6 +44,8 @@
 }
 ```
 
+`deviceRegistrationId`、`storeCode`、`deviceCode` 每次读取时按设备当前的 POSM 登记解析（与公司通讯录同一套规则，含开通码换店的完整 Rebind 链），不依赖收银端对账把安装快照更新过来；`keyword` 和 `storeCode` 筛选也按解析后的值比对，`total` 是筛选后的总数。解析不出、且安装快照记下的那条登记已停用或已不存在的行（设备停用，或安卓平板换店后留下的旧行）不返回，也不计入 `total`：这种设备通讯录不收、密码也读不了；只是不返回，不改数据，登记重新启用后会自动回来。解析不出但那条登记仍启用的行，以及 POSM 暂时查不了时的全部行，沿用安装快照里的值照常返回。读取不改写快照，登记 ID 的迁移仍只在 `prepare` 核对操作号后进行。
+
 `onlineStatus` 只有 `online`、`offline`、`never`。服务端接收心跳时间在最近 60 秒内为 `online`；没有任何成功心跳为 `never`；曾经心跳但已超过 60 秒为 `offline`。`isStale` 表示持久化快照已经超过 60 秒，供 UI 区分旧状态。`serviceStatus` 只有 `notInstalled`、`running`、`stopped`、`starting`、`stopping`、`checkFailed`。
 
 ### 管理员读取密码
@@ -198,6 +200,17 @@ POS 端还必须从原始 `Authorization: Bearer <deviceAuthorizationCode>` 重�
    REMOTE_MAINTENANCE_AGENT_FILE=<status-agent 实际文件名>
    REMOTE_MAINTENANCE_AGENT_SHA256=<status-agent 实际 SHA-256>
    REMOTE_MAINTENANCE_AGENT_SIZE=<status-agent 实际字节数>
+   # 安卓平板 POS「远程协助」安装包（可选）。不发布安卓包就整组不写；右侧是构建产物 android-artifact.json 的字段。
+   REMOTE_MAINTENANCE_ANDROID_VERSION=<Version>
+   REMOTE_MAINTENANCE_ANDROID_VERSION_CODE=<VersionCode>
+   REMOTE_MAINTENANCE_ANDROID_VERSION_NAME=<VersionName>
+   REMOTE_MAINTENANCE_ANDROID_FILE=<FileName>
+   REMOTE_MAINTENANCE_ANDROID_SHA256=<Sha256>
+   REMOTE_MAINTENANCE_ANDROID_SIZE=<SizeBytes>
+   REMOTE_MAINTENANCE_ANDROID_PACKAGE_NAME=<PackageName，必须是 com.hbweb.rustdesk>
+   REMOTE_MAINTENANCE_ANDROID_CERT_SHA256=<SigningCertificateSha256>
+   # 安卓平板登记 RustDesk ID / 固定密码并进公司地址簿（android-register）的总开关，默认关；先在 1042 验证再打开。
+   REMOTE_MAINTENANCE_ANDROID_REGISTRATION_ENABLED=false
 
    # POS API（apps/pos-wpf/docker-compose.hotbargain.yml）
    REMOTE_MAINTENANCE_ENABLED=false
@@ -205,6 +218,10 @@ POS 端还必须从原始 `Authorization: Bearer <deviceAuthorizationCode>` 重�
    ```
 
    `RemoteMaintenance__IdServer`、`RemoteMaintenance__RelayServer`、`RemoteMaintenance__HeartbeatBaseUrl`、`RemoteMaintenance__ArtifactRootPath` 及默认阈值已由 Compose 明确设置。中心的 `DataProtection__KeysPath=/app/App_Data/DataProtectionKeys` 必须继续挂载原有持久 key ring；POS API 的 `hbpos-api-data-protection-keys` 是独立 ring，不要为了共享 `InterApiKey` 而互换或删除任何 key ring。
+
+   安卓包的 APK 同样放进 `/www/HBWeb/remote-maintenance/artifacts`，文件名与 `REMOTE_MAINTENANCE_ANDROID_FILE` 一致。`android-artifact.json` 里的 `RendezvousServer` 与 `SourceCommit` 不用配置，但要确认 `RendezvousServer` 就是中心下发的 ID 服务器主机（公司版 APK 把它编译进了安装包）。改完 `.env` 只需重建 `hb-api` 容器；清单任何一项不符时只有安卓接口返回 `REMOTE_MAINTENANCE_ANDROID_NOT_READY`，Windows 远程维护不受影响。
+
+   **设备管家试点包（可选）。** 要先在少数门店试新版公司版 RustDesk 时，把新 APK 也放进同一目录，再按上面同样的九项填 `REMOTE_MAINTENANCE_ANDROID_PILOT_VERSION`、`_PILOT_VERSION_CODE`、`_PILOT_VERSION_NAME`、`_PILOT_FILE`、`_PILOT_SHA256`、`_PILOT_SIZE`、`_PILOT_PACKAGE_NAME`、`_PILOT_CERT_SHA256`，重建 `hb-api`。校验规则与正式包相同；只有设备管家策略里「RustDesk 试点门店」的受管平板、且试点包 versionCode 高于正式包时才会装它，收银 App 引导安装和远程维护清单仍只用正式包。试点通过后把正式包那一组换成新包、清空试点那一组即可；安卓不能降级，试点门店不会因此退回旧版。策略里还可以给 RustDesk 单独设升级时间段，覆盖升级只在时间段内进行（会断开正在进行的远程协助），全新安装不受限。
 5. **先只读检查，确有缺失才迁移并复验。** 两端仍关闭时，用与 API 完全相同的受保护连接配置先执行只读检查：
 
    ```sh

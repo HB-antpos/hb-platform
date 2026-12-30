@@ -92,7 +92,8 @@ public sealed class AdvertisementControllerTests
         var apiResult = Assert.IsType<ApiResult<AdvertisementPlaybackResponse>>(ok.Value);
         Assert.True(apiResult.Success);
         Assert.Same(expected, apiResult.Data);
-        Assert.Equal(("S01", 15), service.LastRequest);
+        // 设备类型与编号来自设备认证声明，不来自请求参数。
+        Assert.Equal(("S01", "AndroidTablet", "POS-01", 15), service.LastRequest);
     }
 
     [Fact]
@@ -150,7 +151,8 @@ public sealed class AdvertisementControllerTests
         [
             new Claim(DeviceAuthConstants.StoreCodeClaim, storeCode),
             new Claim(DeviceAuthConstants.DeviceCodeClaim, deviceCode),
-            new Claim(DeviceAuthConstants.HardwareIdClaim, "HW-001")
+            new Claim(DeviceAuthConstants.HardwareIdClaim, "HW-001"),
+            new Claim(DeviceAuthConstants.DeviceSystemClaim, DeviceSystems.AndroidTablet)
         ], DeviceAuthConstants.Scheme);
 
         controller.ControllerContext = new ControllerContext
@@ -167,14 +169,16 @@ public sealed class AdvertisementControllerTests
         public AdvertisementPlaybackResponse Response { get; init; } =
             new("S01", DateTimeOffset.UnixEpoch, []);
 
-        public (string StoreCode, int Take)? LastRequest { get; private set; }
+        public (string StoreCode, string? DeviceSystem, string? DeviceCode, int Take)? LastRequest { get; private set; }
 
         public Task<AdvertisementPlaybackResponse> GetActiveAsync(
             string storeCode,
+            string? deviceSystem,
+            string? deviceCode,
             int take,
             CancellationToken cancellationToken)
         {
-            LastRequest = (storeCode, take);
+            LastRequest = (storeCode, deviceSystem, deviceCode, take);
             return Task.FromResult(Response);
         }
     }

@@ -111,6 +111,10 @@ namespace BlazorApp.Shared.Constants
         private static IReadOnlyList<string> StoreManagerChineseAliasPermissionCodes { get; } =
             StoreManagerAliasPermissionCodes
                 .Append(Permissions.DailyCloseRecords.View)
+                // 分店客流统计只有计数，默认给 StoreManager 与「店长」；与 20261130_SplitFacePermissions.sql 授予范围一致。
+                .Append(Permissions.StoreTraffic.View)
+                // 员工头像审核给 StoreManager 与「店长」；与迁移 20261227.001 的授予范围一致。
+                .Append(Permissions.EmployeeProfiles.ReviewAvatarManagedStore)
                 .ToList();
 
         private static IReadOnlyList<string> StoreManagerPermissionCodes { get; } =
@@ -142,7 +146,9 @@ namespace BlazorApp.Shared.Constants
                 Permissions.Users.EditStoreStaff,
                 Permissions.Users.ResetStoreStaffPassword,
                 Permissions.EmployeeProfiles.ReviewSensitiveManagedStore,
+                Permissions.EmployeeProfiles.ReviewAvatarManagedStore,
                 Permissions.Container.MobileNewProductsView,
+                Permissions.StoreTraffic.View,
             };
 
         public static IReadOnlyList<string> PosTerminalLineDiscountPermissionCodes { get; } =
@@ -298,12 +304,14 @@ namespace BlazorApp.Shared.Constants
                 new(Permissions.Users.CreateStoreStaff, "新建本店店员", "用户管理", "移动端「员工列表」- 为本人主分店新建店员账号（不含 Web 全局用户管理）"),
                 new(Permissions.Users.EditStoreStaff, "编辑本店店员", "用户管理", "移动端「员工列表」- 编辑、停用本人主分店店员并管理其个人码（不含 Web 全局用户管理）"),
                 new(Permissions.Users.ResetStoreStaffPassword, "重置本店店员密码", "用户管理", "移动端「员工列表」- 重置本人主分店店员密码并要求其首次登录改密（不含 Web 全局用户管理）"),
+                new(Permissions.Users.GrantTemporaryAccess, "授予店员临时权限", "用户管理", "移动端「人员管理 > 人员详情」- 给所管理分店的店员授予或收回上班期间的临时功能（扫码查询、价格更新、分店打包）"),
                 new(Permissions.EmployeeProfiles.View, "查看员工个人信息", "用户管理", "Web 页面 /system/employee-profiles 与移动端「员工资料」- 查看员工个人信息列表与详情"),
                 new(Permissions.EmployeeProfiles.Edit, "维护员工个人信息", "用户管理", "移动端「员工资料」编辑本人资料；Web 页面 /system/employee-profiles 后台编辑另需管理员角色 - 维护身份、银行、养老金、地址等资料"),
                 new(Permissions.EmployeeProfiles.EditPositionType, "修改职位类型", "用户管理", "个人信息 - 修改全职、兼职、临时工等职位类型，保存时仍需维护员工个人信息权限"),
                 new(Permissions.EmployeeProfiles.ReviewSensitiveManagedStore, "审核管理分店员工敏感资料", "用户管理", "移动端员工敏感资料审核 - 审核管理分店内普通员工提交的敏感资料变更"),
                 new(Permissions.EmployeeProfiles.ViewManagedStore, "查看员工个人信息（管理分店）", "用户管理", "Web「员工个人信息维护」页面与用户管理「个人信息」页签、移动端「人员管理 > 资料」与人员详情 - 查看管理范围内员工的个人信息（银行 / 公积金 / 证件号脱敏）；管理员全部分店，店长限管理分店"),
                 new(Permissions.EmployeeProfiles.EditManagedStore, "维护员工个人信息（管理分店）", "用户管理", "Web 与移动端 - 修改管理范围内员工的手机、性别、地址等非敏感资料（改职位类型另需修改职位类型权限；银行 / 公积金 / 证件 / 生日仍走员工提交审核）"),
+                new(Permissions.EmployeeProfiles.ReviewAvatarManagedStore, "审核员工头像（管理分店）", "用户管理", "移动端「人员管理」与 Web 员工个人信息维护 - 审核员工提交的真实头像；管理员审全部，店长限管理分店的普通员工"),
                 new(Permissions.Roles.View, "查看角色", "角色管理", "Web 页面 /system/roles、/system/permissions 与移动端「角色」- 查看角色和权限配置"),
                 new(Permissions.Roles.Create, "创建角色", "角色管理", "Web 页面 /system/roles - 创建角色"),
                 new(Permissions.Roles.Edit, "编辑角色", "角色管理", "Web 页面 /system/roles - 编辑角色基础信息"),
@@ -331,6 +339,21 @@ namespace BlazorApp.Shared.Constants
                 // 现金管理五个码仅注册，不写入角色模板：涉及现金流水，由管理员显式授予；入库由版本号迁移 20261008.001 幂等完成。
                 new(Permissions.PosSettings.View, "查看收银端设置", "POS 管理", "Web 页面 /system/pos-settings 与员工 App「收银端设置」- 查看全局、门店、设备的收银端设置与设备应用情况"),
                 new(Permissions.PosSettings.Manage, "管理收银端设置", "POS 管理", "Web 页面 /system/pos-settings 与员工 App「收银端设置」- 修改全局、门店、设备的收银端设置并下发到收银机"),
+                // 收银屏消息两个码仅注册，不写入角色模板；入库由版本号迁移 20261209.001 幂等完成，名称 / 描述须与迁移保持一致。
+                new(Permissions.PosMessages.View, "查看收银屏消息", "POS 管理", "员工 App「收银屏消息」- 查看发给门店收银设备的消息和每台设备的回执"),
+                new(Permissions.PosMessages.Send, "发送收银屏消息", "POS 管理", "员工 App「收银屏消息」- 给门店收银设备发送、撤回消息"),
+                // 群聊五个码仅注册，不写入角色模板；入库由版本号迁移 20261214.001 幂等完成，名称 / 描述须与迁移保持一致。
+                new(Permissions.Chat.Use, "使用群聊", "群聊", "员工 App「群聊」- 查看自己所在的群，收发消息"),
+                new(Permissions.Chat.ManageMembers, "管理群聊成员", "群聊", "员工 App「群聊」- 在自己所在的群里拉人、移人；店长只能拉自己管理的分店的人"),
+                new(Permissions.Chat.ManageStoreGroup, "管理本店门店群", "群聊", "员工 App「群聊」- 管理本店的门店群：发群公告、设置全员禁言、撤回别人的消息"),
+                new(Permissions.Chat.Admin, "管理全部群聊", "群聊", "员工 App「群聊」- 建群、解散群，在公告群发言，查看和管理所有群；不能远程听门店对讲"),
+                new(Permissions.Chat.Intercom, "使用门店对讲", "群聊", "员工 App「群聊」- 打卡上班后在本店门店群里使用对讲，需同时拥有「使用群聊」"),
+                // 通话的码由版本号迁移 20261216.001 入库。
+                new(Permissions.Chat.Call, "视频和语音通话", "群聊", "员工 App「群聊」- 和同一个群里的人打视频、语音电话，也能接到别人打来的；双方都要有，需同时拥有「使用群聊」"),
+                // 邮件三个码仅注册，不写入角色模板；入库由版本号迁移 20261216.002 幂等完成，名称 / 描述须与迁移保持一致。
+                new(Permissions.Mail.StoreUse, "使用分店邮箱", "邮件", "员工 App「邮件」- 查看、回复、发送自己所管分店的分店邮箱；店长只限主分店"),
+                new(Permissions.Mail.PersonalUse, "使用个人工作邮箱", "邮件", "员工 App「邮件」- 接入并使用自己的公司工作邮箱，只有本人看得到"),
+                new(Permissions.Mail.Manage, "管理分店邮箱", "邮件", "网页后台「分店邮箱」- 接入、停用分店邮箱，查看发信记录；看不到邮件正文和个人邮箱"),
                 new(Permissions.Cash.OverviewView, "查看现金管理", "分店财务", "移动端「现金」- 查看分店现金池余额、按日明细、存款与现金支出记录；店长只限自己关联的分店"),
                 new(Permissions.Cash.DepositCreate, "登记存银行", "分店财务", "移动端「现金」- 登记现金存银行并上传存单、选择纳入现金池的日结、录入期初现金与盘点"),
                 new(Permissions.Cash.ExpenseCreate, "录入现金支出", "分店财务", "移动端「现金」- 录入现金工资、现金购物、T2 与其他现金支出，录入即生效"),
@@ -441,16 +464,21 @@ namespace BlazorApp.Shared.Constants
                 new(Permissions.LegacyEmployeeLogs.Review, "核查员工操作日志异常", "POS 审计", "Web 页面 /pos-admin/operation-logs 与移动端「员工操作日志」- 对老收银、新收银命中异常规则的操作标记确认正常或需跟进，并可撤销"),
                 // 日结记录只读查询；不能挂在 PosTerminal.* 下（会被当作收银机权限下发）。仅授予店长，管理员按需在角色管理里再授。
                 new(Permissions.DailyCloseRecords.View, "查看日结记录", "POS 日结", "Web 页面 /pos-admin/daily-closes 与员工 App「日结记录」- 按管理的分店查看 WPF、手持、iPad 的日结记录与现金盘点明细"),
-                // 人脸抓拍摄像机管理：只登记权限，不写任何角色模板；Admin 角色靠角色放行。入库靠 20261013_AddFaceCameraManagePermission.sql。
-                new(Permissions.FaceCapture.Cameras.Manage, "管理人脸抓拍摄像机", "系统管理", "Web 页面 /system/face-cameras - 新增、编辑、停用人脸抓拍摄像机，重新生成 token，查看最近抓拍记录（仅元数据，不含图片）"),
-                // 查看人脸抓拍图片：敏感生物识别信息，与上面的管理权限分开授予、不挂任何角色模板；入库靠 20261013_AddFaceCaptureImagesViewPermission.sql。
-                new(Permissions.FaceCapture.Images.View, "查看人脸抓拍图片", "系统管理", "Web 页面 /system/face-cameras「最近抓拍」- 查看人脸抓拍的人脸图与背景图（敏感生物识别信息，每次查看都会记审计日志；需同时拥有管理人脸抓拍摄像机权限才能进入该页面）"),
-                // 门店人脸比对服务：五个码互相独立、都不挂任何角色模板（Admin 角色靠角色放行）；入库靠 20261014_AddFaceMatchPermissions.sql。
-                new(Permissions.FaceMatch.Manage, "管理人脸比对", "系统管理", "Web 页面 /system/face-match - 维护门店人脸比对档案与启用前置条件、记录员工同意、登记与撤回员工登记照、查看人脸比对审计（敏感生物识别信息）"),
-                new(Permissions.FaceMatch.Traffic.View, "查看人脸比对客流统计", "系统管理", "Web 页面 /system/face-match「客流统计」- 查看按门店汇总的抓拍、员工、唯一访客（估算）、重复、低质量计数（只有计数，没有任何生物信息）"),
-                new(Permissions.FaceMatch.Unwelcome.Manage, "管理不受欢迎人员名单", "系统管理", "Web 页面 /system/face-match「不受欢迎人员名单」- 提交、查看、撤回不受欢迎人员名单条目并上传参考照片（敏感生物识别信息）"),
-                new(Permissions.FaceMatch.Unwelcome.Approve, "批准不受欢迎人员名单条目", "系统管理", "Web 页面 /system/face-match「不受欢迎人员名单」- 批准条目入名单；批准人必须不同于提交人，「其他」类别需要两位不同的批准人"),
-                new(Permissions.FaceMatch.Unwelcome.Review, "复核不受欢迎人员名单命中", "系统管理", "Web 页面 /system/face-match「复核任务」- 接收所属门店的疑似命中提示，并排查看现场抓拍与参考照片，判断是否为同一个人（敏感生物识别信息，每次查看都会记审计）"),
+                // 人脸相关权限统一归「人脸比对」分类（2026-11-30 拆分，迁移 20261130_SplitFacePermissions.sql 同步分类、名称与说明）。
+                // 都不挂任何角色模板（Admin 角色靠角色放行），由管理员按需授予；名称 / 描述须与迁移保持一致。
+                // 人脸抓拍摄像机管理：入库靠 20261013_AddFaceCameraManagePermission.sql。
+                new(Permissions.FaceCapture.Cameras.Manage, "管理人脸抓拍摄像机", "人脸比对", "Web 页面 /system/face-cameras - 新增、编辑、停用人脸抓拍摄像机，重新生成 token，查看最近抓拍记录（仅元数据，不含图片）"),
+                // 查看人脸抓拍图片：敏感生物识别信息，与上面的管理权限分开授予；入库靠 20261013_AddFaceCaptureImagesViewPermission.sql。
+                new(Permissions.FaceCapture.Images.View, "查看人脸抓拍图片", "人脸比对", "Web 页面 /system/face-cameras「最近抓拍」- 查看人脸抓拍的人脸图与背景图（敏感生物识别信息，每次查看都会记审计日志；需同时拥有管理人脸抓拍摄像机权限才能进入该页面）"),
+                new(Permissions.FaceMatch.Manage, "管理员工人脸登记", "人脸比对", "Web 页面 /system/face-match - 记录员工同意、登记与撤回员工登记照、查看人脸比对审计（敏感生物识别信息）；门店档案改由「管理人脸比对设置」负责"),
+                new(Permissions.FaceMatch.Settings.Manage, "管理人脸比对设置", "人脸比对", "Web 页面 /system/face-match「门店档案」与移动端「人脸比对 → 设置」- 维护门店运行模式、各项开关、命中自动确认阈值、允许拍摄对象、时区与合规记录，执行启用前置检查"),
+                new(Permissions.FaceMatch.Unwelcome.Manage, "管理不受欢迎人员名单", "人脸比对", "Web 页面 /system/face-match「不受欢迎人员名单」- 提交、查看、撤回不受欢迎人员名单条目并上传参考照片（敏感生物识别信息）"),
+                new(Permissions.FaceMatch.Unwelcome.Approve, "批准不受欢迎人员名单条目", "人脸比对", "Web 页面 /system/face-match「不受欢迎人员名单」- 批准条目入名单；批准人必须不同于提交人，「其他」类别需要两位不同的批准人"),
+                new(Permissions.FaceMatch.Unwelcome.Hits.View, "查看不受欢迎命中", "人脸比对", "Web 页面 /system/face-match「命中」与移动端「人脸比对 → 命中」- 只读查看所属分店的命中列表与详情（现场抓拍 + 名单参考照片，不显示姓名与事件细节；敏感生物识别信息，每次看图都会记审计）"),
+                new(Permissions.FaceMatch.Unwelcome.Notify, "接收不受欢迎命中通知", "人脸比对", "移动端推送与通知中心 - 所属分店出现疑似命中时接收提醒并显示红色数字；已包含查看不受欢迎命中"),
+                new(Permissions.FaceMatch.Unwelcome.Review, "复核不受欢迎命中", "人脸比对", "Web 页面 /system/face-match「复核任务」与移动端命中详情 - 并排查看现场抓拍与参考照片，判断是否为同一个人（敏感生物识别信息，每次查看都会记审计）；已包含查看不受欢迎命中"),
+                // 分店客流统计：只有计数，归「报表」；取代已下线的 FaceMatch.Traffic.View。
+                new(Permissions.StoreTraffic.View, "查看分店客流统计", "报表", "Web 页面 /pos-admin/store-traffic 与移动端「分店客流」- 查看所属分店的进店人次、员工、估算访客等计数（只有计数，没有任何照片或生物信息）"),
                 new(Permissions.Promotions.View, "查看促销", "促销管理", "Web 页面 /pos-admin/promotions 与移动端「促销」- 查看促销活动"),
                 // 全局促销的写接口额外要求 Admin 角色，属有意设计；分店促销仅需本权限。
                 new(Permissions.Promotions.Edit, "编辑促销", "促销管理", "Web 页面 /pos-admin/promotions - 编辑分店促销；全局促销的新增、修改、删除、启停另需管理员角色"),
@@ -469,6 +497,19 @@ namespace BlazorApp.Shared.Constants
                 new(Permissions.DeviceRegistration.ActivationCodes.Manage, "管理设备开通码", "系统管理", "Web 页面 /system/device-registration - 为可管理分店创建和撤销一次性 POS 设备开通码"),
                 // Mobile 设备绑定可直接继承目标账号权限，必须与 POS 开通码使用独立的高敏权限。
                 new(Permissions.DeviceRegistration.MobileActivationCodes.Manage, "管理移动端设备开通码", "系统管理", "Web 页面 /system/device-registration - 为指定账号创建和撤销一次性 Mobile 设备开通码"),
+                // 仅注册权限，不写入任何角色模板；入库由迁移 20261206.001-device-agent-command 幂等完成，名称 / 描述须与迁移 ApplySql 保持一致。
+                new(Permissions.DeviceRegistration.DeviceAgent.ResetLockPassword, "重置受管平板锁屏密码", "系统管理", "Web 页面 /system/device-agent - 远程清空受管安卓平板的锁屏密码（店员忘记密码时使用）"),
+                // 仅注册权限，不写入任何角色模板；入库由迁移 20261206.002-device-agent-location 幂等完成，名称 / 描述须与迁移 ApplySql 保持一致。
+                new(Permissions.DeviceRegistration.DeviceAgent.ViewLocation, "查看受管平板位置", "系统管理", "Web 页面 /system/device-agent - 查看受管安卓平板上报的位置、所连 Wi-Fi 与公网 IP（查找设备）"),
+                new(Permissions.DeviceRegistration.DeviceAgent.FindDevice, "查找受管平板", "系统管理", "Web 页面 /system/device-agent - 让受管安卓平板立即定位、远程响铃或停止响铃（查找设备）"),
+                // 仅注册权限，不写入任何角色模板；入库由迁移 20261206.004-device-agent-photo 幂等完成，名称 / 描述须与迁移 ApplySql 保持一致。
+                new(Permissions.DeviceRegistration.DeviceAgent.TakePhoto, "远程拍照（受管平板）", "系统管理", "Web 页面 /system/device-agent - 让受管安卓平板前后摄像头各拍一张照片（查找设备，须填理由，每台每 24 小时最多 3 次）"),
+                new(Permissions.DeviceRegistration.DeviceAgent.ViewPhoto, "查看受管平板远程照片", "系统管理", "Web 页面 /system/device-agent - 查看、下载、保全或删除受管安卓平板的远程照片（查找设备）"),
+                // 仅注册权限，不写入任何角色模板；入库由迁移 20261207.001-device-agent-lost-mode 幂等完成，名称 / 描述须与迁移 ApplySql 保持一致。
+                new(Permissions.DeviceRegistration.DeviceAgent.LostMode, "丢失模式（受管平板）", "系统管理", "Web 页面 /system/device-agent - 把受管安卓平板标记为丢失（锁屏、留言、高频定位）、查看丢失案件、标记已找回"),
+                new(Permissions.DeviceRegistration.DeviceAgent.ViewLostPin, "查看丢失平板解锁 PIN", "系统管理", "Web 页面 /system/device-agent - 查看丢失案件的平板解锁 PIN，每次查看都会记录"),
+                // 仅注册权限，不写入任何角色模板；入库由迁移 20261206.005-device-agent-battery-alert 幂等完成，名称 / 描述须与迁移 ApplySql 保持一致。
+                new(Permissions.DeviceRegistration.DeviceAgent.BatteryAlert, "接收受管平板电池提醒", "系统管理", "移动端推送与通知中心 - 接收受管安卓平板的电池异常每日汇总与告警推送（只发总部，默认不授给任何角色）"),
                 new(Permissions.LocalPurchase.View, "查看本地进货", "本地进货管理", "Web 页面 /pos-admin/local-supplier-invoices 与移动端「进货单」- 查看分店进货单"),
                 new(Permissions.LocalPurchase.MobileView, "移动端查看澳洲进货", "本地进货管理", "移动端「进货单」- 查看已授权分店的澳洲进货单列表与详情"),
                 new(Permissions.LocalPurchase.Edit, "编辑本地进货", "本地进货管理", "Web 页面 /pos-admin/local-supplier-invoices - 新增、编辑、提交和维护分店进货单"),

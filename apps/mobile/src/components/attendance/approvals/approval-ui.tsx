@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import { Modal, ScrollView, StyleSheet, View } from "react-native";
 import { IconButton, Text } from "react-native-paper";
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
+import { AvatarPhoto } from "@/modules/employee-avatar/avatar-photo";
 import { useAppTranslation } from "@/shared/i18n/use-app-translation";
 import { HB_COLORS, HB_RADIUS, HB_SPACING } from "@/shared/theme/tokens";
 import { ATTENDANCE_STATUS_TONES, StatusPill, type AttendanceStatusTone } from "../AdjustmentFormControls";
@@ -42,10 +43,12 @@ export function avatarColor(name?: string) {
   return AVATAR_PALETTE[hash % AVATAR_PALETTE.length];
 }
 
-export function PersonAvatar({ name, size = 40 }: { name?: string; size?: number }) {
+/** 给了 userGuid 就显示审核通过的头像照片，没有照片仍是字母。 */
+export function PersonAvatar({ name, userGuid, size = 40 }: { name?: string; userGuid?: string; size?: number }) {
   return (
     <View style={[styles.avatar, { backgroundColor: avatarColor(name), borderRadius: size / 2, height: size, width: size }]}>
       <Text style={[styles.avatarText, { fontSize: size * 0.36 }]} numberOfLines={1}>{getAvatarInitials(name)}</Text>
+      <AvatarPhoto userGuid={userGuid} radius={size / 2} />
     </View>
   );
 }
@@ -197,7 +200,7 @@ const styles = StyleSheet.create({
   },
   frameTitle: { color: HB_COLORS.textPrimary, flex: 1, fontWeight: "700" },
   muted: { color: HB_COLORS.textSecondary },
-  patternClip: { ...StyleSheet.absoluteFillObject, overflow: "hidden" },
+  patternClip: { ...StyleSheet.absoluteFill, overflow: "hidden" },
   patternRow: { flexDirection: "row", height: "100%" },
   tag: { borderRadius: 6, paddingHorizontal: 6, paddingVertical: 1 },
   tagText: { fontWeight: "600" },

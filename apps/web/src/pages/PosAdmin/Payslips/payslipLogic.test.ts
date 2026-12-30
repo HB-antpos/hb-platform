@@ -1,12 +1,18 @@
 import assert from 'node:assert/strict'
 
-import type { MyobPayslipCompanyStatus, MyobPayslipRow } from '../../../types/myobPayslip'
+import type { MyobPayslipCompanyStatus, MyobPayslipRow, MyobPayslipSyncCompanyResult } from '../../../types/myobPayslip'
+
+import { isoWeekNumber } from '../AttendancePayroll/payrollLogic'
 
 import {
-  PAYSLIP_DEFAULT_PRESET,
+  PAYSLIP_DATE_BASES,
+  PAYSLIP_DEFAULT_DATE_BASIS,
+  PAYSLIP_DEFAULT_PRESETS,
   PAYSLIP_MAX_RANGE_DAYS,
+  PAYSLIP_PRESETS,
   addDays,
   allCompaniesFailed,
+  buildPayslipCompanyNotices,
   classifyPayslipError,
   firstFailureKind,
   formatHours,
@@ -15,24 +21,85 @@ import {
   formatPaperMoney,
   formatPaperNumber,
   formatPayslipPeriod,
+  formatPayslipWeeks,
   inclusiveDays,
   isSameEmailAddress,
   isUnassignedPlacement,
   isValidEmailAddress,
+  latestPayslipDate,
   buildPayslipPdfFilename,
+  canStepPayslipWeek,
   matchPayslipPreset,
   mergePayslipStoreOptions,
   paperLineCells,
   payslipRowKey,
+  payslipPresetStep,
+  payslipPresetWeek,
+  payslipRangeWeek,
+  payslipWeekSpan,
   resolvePayslipPreset,
+  stepPayslipWeek,
+  summarizePayslipSync,
   sydneyToday,
   validatePayslipRange,
 } from './payslipLogic'
 
 // ───────────────────────── 日期预设 ─────────────────────────
 
-// 默认预设：最近一周（今天往前 7 天，含首尾 8 天）；前端请求总是显式带区间，不依赖后端缺省的 90 天。
-assert.equal(PAYSLIP_DEFAULT_PRESET, 'lastWeek')
+// 默认按上班日期筛上周；切到发薪日期默认本周。前端请求总是显式带区间，不依赖后端缺省的 90 天。
+assert.equal(PAYSLIP_DEFAULT_DATE_BASIS, 'period')
+assert.deepEqual([...PAYSLIP_DATE_BASES], ['period', 'payment'])
+assert.deepEqual(PAYSLIP_DEFAULT_PRESETS, { period: 'previousWeek', payment: 'currentWeek' })
+
+// 上周 / 本周 / 下周：周一到周日。2026-12-17 是周四；周一、周日当天都算在本周里。
+for (const today of ['2026-12-14', '2026-12-17', '2026-12-20']) {
+  assert.deepEqual(resolvePayslipPreset('previousWeek', today), { from: '2026-12-07', to: '2026-12-13' }, today)
+  assert.deepEqual(resolvePayslipPreset('currentWeek', today), { from: '2026-12-14', to: '2026-12-20' }, today)
+  assert.deepEqual(resolvePayslipPreset('nextWeek', today), { from: '2026-12-21', to: '2026-12-27' }, today)
+  // 日期框必须能选到「下周」的终点。
+  assert.equal(latestPayslipDate(today), resolvePayslipPreset('nextWeek', today).to)
+}
+// 跨年的一周
+assert.deepEqual(resolvePayslipPreset('previousWeek', '2027-01-04'), { from: '2026-12-28', to: '2027-01-03' })
+// 按钮上的周号：平时连续，跨年时上周是第 53 周、本周从第 1 周重新数
+const presetWeeks = (today: string) => PAYSLIP_PRESETS.slice(0, 3).map((preset) => payslipPresetWeek(preset, today))
+assert.deepEqual(presetWeeks('2026-12-17'), [50, 51, 52])
+assert.deepEqual(presetWeeks('2027-01-04'), [53, 1, 2])
+assert.equal(matchPayslipPreset('2026-12-07', '2026-12-13', '2026-12-17'), 'previousWeek')
+assert.equal(matchPayslipPreset('2026-12-14', '2026-12-20', '2026-12-17'), 'currentWeek')
+
+// 上一周 / 下一周：占 previousWeek / nextWeek 的位置，以当前显示的那一周为基准翻页
+assert.deepEqual(PAYSLIP_PRESETS.map(payslipPresetStep), [-1, null, 1, null, null, null, null, null])
+{
+  const today = '2026-12-17'
+  // 默认显示上周（第 50 周）：上一周是第 49 周、下一周是第 51 周
+  const prev = stepPayslipWeek('2026-12-07', '2026-12-13', -1, today)
+  const next = stepPayslipWeek('2026-12-07', '2026-12-13', 1, today)
+  assert.deepEqual(prev, { from: '2026-11-30', to: '2026-12-06' })
+  assert.deepEqual(next, { from: '2026-12-14', to: '2026-12-20' })
+  assert.deepEqual([payslipRangeWeek(prev), payslipRangeWeek(next)], [49, 51])
+  // 连着点上一周：一周一周往前翻，能翻过年
+  let week = { from: '2026-12-07', to: '2026-12-13' }
+  for (let i = 0; i < 50; i += 1) {
+    week = stepPayslipWeek(week.from, week.to, -1, today)
+  }
+  assert.deepEqual(week, { from: '2025-12-22', to: '2025-12-28' })
+  assert.equal(payslipRangeWeek(week), 52)
+  // 不是整周（最近两周、财年、自定义的半周）时以本周为基准，也就是日历上的上周 / 下周
+  for (const [from, to] of [['2026-12-03', '2026-12-17'], ['2026-07-01', '2026-12-17'], ['2026-12-08', '2026-12-14'], ['2026-12-07', '2026-12-20']]) {
+    assert.deepEqual(stepPayslipWeek(from, to, -1, today), resolvePayslipPreset('previousWeek', today), `${from}~${to}`)
+    assert.deepEqual(stepPayslipWeek(from, to, 1, today), resolvePayslipPreset('nextWeek', today), `${from}~${to}`)
+  }
+  // 区间不完整时也退回本周为基准，不会算出非法日期
+  assert.deepEqual(stepPayslipWeek('', '', 1, today), resolvePayslipPreset('nextWeek', today))
+  // 往后最多翻到下周：显示本周时还能点下一周，显示下周时下一周置灰
+  assert.equal(canStepPayslipWeek(stepPayslipWeek('2026-12-14', '2026-12-20', 1, today), today), true)
+  assert.equal(canStepPayslipWeek(stepPayslipWeek('2026-12-21', '2026-12-27', 1, today), today), false)
+  // 往前没有下限
+  assert.equal(canStepPayslipWeek(stepPayslipWeek('2026-12-21', '2026-12-27', -1, today), today), true)
+}
+
+// 最近一周：今天往前 7 天（含首尾 8 天），不是上周。
 assert.deepEqual(resolvePayslipPreset('lastWeek', '2026-11-02'), { from: '2026-10-26', to: '2026-11-02' })
 assert.deepEqual(resolvePayslipPreset('lastWeek', '2026-10-29'), { from: '2026-10-22', to: '2026-10-29' })
 assert.deepEqual(resolvePayslipPreset('last3Months', '2026-10-29'), { from: '2026-07-31', to: '2026-10-29' })
@@ -49,7 +116,7 @@ assert.deepEqual(resolvePayslipPreset('lastFinancialYear', '2026-07-01'), { from
 
 // 所有预设都不超过后端单次区间上限。
 for (const today of ['2026-01-01', '2026-06-30', '2026-07-01', '2026-10-29', '2026-12-31']) {
-  for (const preset of ['lastWeek', 'last2Weeks', 'last3Months', 'thisFinancialYear', 'lastFinancialYear'] as const) {
+  for (const preset of PAYSLIP_PRESETS) {
     const range = resolvePayslipPreset(preset, today)
     assert.equal(validatePayslipRange(range.from, range.to), 'ok', `${preset} @ ${today}`)
   }
@@ -99,6 +166,30 @@ assert.equal(formatPayslipPeriod('2025-12-29', '2026-01-11'), '2025-12-29 ~ 2026
 assert.equal(formatPayslipPeriod(null, null), '—')
 assert.equal(formatPayslipPeriod('2026-10-06', null), '2026-10-06 ~ —')
 
+// 年周：按工资周期（上班日期）算 ISO 周，周一为第一天。
+assert.deepEqual(payslipWeekSpan('2026-12-07', '2026-12-13'), { year: 2026, week: 50, endYear: 2026, endWeek: 50 })
+assert.deepEqual(payslipWeekSpan('2026-11-30', '2026-12-06'), { year: 2026, week: 49, endYear: 2026, endWeek: 49 })
+// 跨年周：年份跟着周四走，整周都是 2026 年第 53 周，下一周才是 2027 年第 1 周。
+assert.deepEqual(payslipWeekSpan('2026-12-28', '2027-01-03'), { year: 2026, week: 53, endYear: 2026, endWeek: 53 })
+assert.deepEqual(payslipWeekSpan('2025-12-29', '2026-01-04'), { year: 2026, week: 1, endYear: 2026, endWeek: 1 })
+assert.deepEqual(payslipWeekSpan('2026-12-28', '2027-01-10'), { year: 2026, week: 53, endYear: 2027, endWeek: 1 })
+// 只有一端有日期时按那一端算；都没有返回 null。
+assert.deepEqual(payslipWeekSpan('2026-12-07', null), { year: 2026, week: 50, endYear: 2026, endWeek: 50 })
+assert.deepEqual(payslipWeekSpan(null, '2026-12-13'), { year: 2026, week: 50, endYear: 2026, endWeek: 50 })
+assert.equal(payslipWeekSpan(null, null), null)
+// 周号必须与「工时与工资」页签同一口径：逐日对照三年（含 53 周的 2026 年）。
+for (let date = '2025-01-01'; date <= '2027-12-31'; date = addDays(date, 1)) {
+  assert.equal(payslipWeekSpan(date, date)?.week, isoWeekNumber(date), date)
+}
+
+// 文案：单周 / 同年多周 / 跨年各选一个键。
+const weekKey = (start: string | null, end: string | null) => formatPayslipWeeks((key) => key, start, end)
+assert.equal(weekKey('2026-12-07', '2026-12-13'), 'payslips.weeks.single')
+assert.equal(weekKey('2026-11-30', '2026-12-13'), 'payslips.weeks.range')
+assert.equal(weekKey('2026-12-28', '2027-01-03'), 'payslips.weeks.single')
+assert.equal(weekKey('2026-12-28', '2027-01-10'), 'payslips.weeks.acrossYears')
+assert.equal(weekKey(null, null), '')
+
 // ───────────────────────── 行与归类 ─────────────────────────
 
 function row(overrides: Partial<MyobPayslipRow> = {}): MyobPayslipRow {
@@ -141,9 +232,24 @@ assert.equal(classifyPayslipError('MYOB_API_CALL_FAILED', '无法连接 MYOB 服
 assert.equal(classifyPayslipError('MYOB_API_CALL_FAILED', '连接 MYOB 服务超时'), 'unavailable')
 assert.equal(classifyPayslipError('MYOB_API_CALL_FAILED', 'MYOB 工资单报表接口返回 404'), 'other')
 assert.equal(classifyPayslipError(null, null), 'other')
+// 本地还没有这家公司的数据（首次同步没完成）：单独一类，不当作 MYOB 出错（即使消息里碰巧有状态码）。
+assert.equal(classifyPayslipError('MYOB_PAYSLIP_SYNC_PENDING', null), 'syncPending')
+assert.equal(classifyPayslipError('MYOB_PAYSLIP_SYNC_PENDING', '返回 503'), 'syncPending')
 
 function status(overrides: Partial<MyobPayslipCompanyStatus>): MyobPayslipCompanyStatus {
-  return { connectionGuid: 'c', connectionName: 'C', ok: true, count: 1, errorCode: null, errorMessage: null, ...overrides }
+  return {
+    connectionGuid: 'c',
+    connectionName: 'C',
+    ok: true,
+    count: 1,
+    errorCode: null,
+    errorMessage: null,
+    lastSyncedAt: '2026-11-17T02:00:00.0000000Z',
+    syncing: false,
+    historyIncomplete: false,
+    syncError: null,
+    ...overrides,
+  }
 }
 assert.equal(allCompaniesFailed([]), false) // 没有公司不算「全部失败」
 assert.equal(allCompaniesFailed([status({}), status({ ok: false })]), false) // 一家成功就照常显示
@@ -153,6 +259,49 @@ assert.equal(
   'unavailable',
 )
 assert.equal(firstFailureKind([status({})]), 'other')
+assert.equal(firstFailureKind([status({ ok: false, errorCode: 'MYOB_PAYSLIP_SYNC_PENDING' })]), 'syncPending')
+
+// ───────────────────────── 同步状态提示 ─────────────────────────
+
+// 一切正常的公司没有提示（不打扰）。
+assert.deepEqual(buildPayslipCompanyNotices([status({}), status({ connectionGuid: 'c2' })]), [])
+
+const pending = status({ connectionGuid: 'p', connectionName: 'Pending', ok: false, count: 0, errorCode: 'MYOB_PAYSLIP_SYNC_PENDING', lastSyncedAt: null })
+// 本地没数据：正在同步 > 等待首次同步（带上次失败原因的归类）> 其它失败。
+assert.deepEqual(
+  buildPayslipCompanyNotices([{ ...pending, syncing: true }]).map((notice) => notice.kind),
+  ['syncing'],
+)
+const waiting = buildPayslipCompanyNotices([{ ...pending, syncError: 'MYOB 工资单报表接口返回 401' }])
+assert.deepEqual(waiting.map((notice) => [notice.kind, notice.errorKind]), [['pending', 'reauth']])
+assert.deepEqual(buildPayslipCompanyNotices([pending]).map((notice) => [notice.kind, notice.errorKind]), [['pending', 'other']])
+assert.deepEqual(
+  buildPayslipCompanyNotices([status({ ok: false, errorCode: 'MYOB_API_CALL_FAILED', errorMessage: '返回 503' })]).map((notice) => [notice.kind, notice.errorKind]),
+  [['failed', 'unavailable']],
+)
+
+// 有数据：同步失败（仍显示旧数据）> 历史没回填完 > 正在同步；每家最多一条。
+const stale = buildPayslipCompanyNotices([status({ syncError: 'MYOB 工资单报表接口返回 503', historyIncomplete: true, syncing: true })])
+assert.deepEqual(stale.map((notice) => [notice.kind, notice.errorKind, notice.lastSyncedAt]), [['staleAfterFailure', 'unavailable', '2026-11-17T02:00:00.0000000Z']])
+assert.deepEqual(buildPayslipCompanyNotices([status({ historyIncomplete: true, syncing: true })]).map((notice) => notice.kind), ['historyIncomplete'])
+assert.deepEqual(buildPayslipCompanyNotices([status({ syncing: true })]).map((notice) => notice.kind), ['syncing'])
+
+// ───────────────────────── 手动同步结果汇总 ─────────────────────────
+
+function synced(overrides: Partial<MyobPayslipSyncCompanyResult>): MyobPayslipSyncCompanyResult {
+  return { connectionGuid: 'c', connectionName: 'C', status: 'Synced', errorCode: null, errorMessage: null, backfilled: false, inserted: 0, updated: 0, removed: 0, ...overrides }
+}
+// 任何一家失败 → failed（点名失败的公司）；其次有公司正在别处同步 → busy；全部在冷却内 → recent。
+assert.deepEqual(summarizePayslipSync({ companies: [synced({ inserted: 3 }), synced({ connectionName: 'Aus', status: 'Failed' })] }), { kind: 'failed', names: ['Aus'] })
+assert.deepEqual(summarizePayslipSync({ companies: [synced({ connectionName: 'Inv', status: 'Busy' }), synced({})] }), { kind: 'busy', names: ['Inv'] })
+assert.deepEqual(summarizePayslipSync({ companies: [synced({ status: 'Skipped' }), synced({ status: 'Skipped' })] }), { kind: 'recent' })
+assert.deepEqual(summarizePayslipSync({ companies: [] }), { kind: 'recent' })
+// 成功的几家都没变化 → upToDate；否则累计新增 / 更新 / 撤销（Skipped 的不计）。
+assert.deepEqual(summarizePayslipSync({ companies: [synced({}), synced({ status: 'Skipped', inserted: 9 })] }), { kind: 'upToDate' })
+assert.deepEqual(
+  summarizePayslipSync({ companies: [synced({ inserted: 130, backfilled: true }), synced({ updated: 2, removed: 1 }), synced({ status: 'Skipped', inserted: 9 })] }),
+  { kind: 'done', inserted: 130, updated: 2, removed: 1 },
+)
 
 // ───────────────────────── 分店下拉 ─────────────────────────
 

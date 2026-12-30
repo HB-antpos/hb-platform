@@ -254,6 +254,7 @@ test("bootstrap EAS 命令只接受当前 environment 固定 channel，仍固定
     "ios",
     "--message",
   ]);
+  assert.deepEqual(update.args.slice(-2), ["--environment", "preview"]);
   assert.equal(update.env.HBWEB_API_TOKEN, undefined);
   assert.equal(update.env.EXPO_TOKEN, "expo-auth-remains");
   assert.equal(buildEasChannelViewCommand(options, liveEnvironment).args[2], "preview");
@@ -290,6 +291,8 @@ test("EAS 命令固定 CLI/平台/channel/runtime 并剔除所有后台凭据", 
     "修复订货流程",
     "--json",
     "--non-interactive",
+    "--environment",
+    "production",
   ]);
   assert.equal(command.env.EXPO_PUBLIC_APP_BUILD_PROFILE, "production");
   assert.equal(command.env.EXPO_PUBLIC_RUNTIME_VERSION, "1.0.2");

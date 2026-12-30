@@ -23,6 +23,7 @@ const AdminLayout = lazy(loadAdminLayout)
 const ShopLayout = lazy(loadShopLayout)
 // 员工 App 下载短链（短信里的 hotbargain.vip/app）：独立代码块，不进首屏。
 const AppDownloadPage = lazy(() => import('./pages/AppDownload'))
+const WpfDownloadPage = lazy(() => import('./pages/WpfDownload'))
 const BrowserExtensionPrivacyPage = lazy(() => import('./pages/BrowserExtensionPrivacy'))
 const HbSupplierOrderSupportPage = lazy(() => import('./pages/HbSupplierOrderSupport'))
 const MobilePrivacyPage = lazy(() => import('./pages/MobilePrivacy'))
@@ -115,6 +116,10 @@ function AppBootstrap() {
       <Route
         path="/app"
         element={<RouteLoadBoundary resetKey="app-download"><AppDownloadPage /></RouteLoadBoundary>}
+      />
+      <Route
+        path="/wpf"
+        element={<RouteLoadBoundary resetKey="wpf-download"><WpfDownloadPage /></RouteLoadBoundary>}
       />
       <Route
         path="/r/:token"

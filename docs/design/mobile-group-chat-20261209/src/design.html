@@ -1,0 +1,816 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>员工 App 群聊设计稿</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@mdi/font@7.4.47/css/materialdesignicons.min.css">
+<style>
+  /* 颜色、间距、圆角全部取自 apps/mobile/src/shared/theme/tokens.ts，不新增品牌色 */
+  :root {
+    --brand: #1677FF; --action: #0958D9; --bg: #F4F6F8; --surface: #FCFCFD; --muted: #F2F4F7;
+    --text: #101828; --text2: #475467; --outline: #D0D5DD; --outline2: #E4E7EC;
+    --success: #067647; --warning: #B54708; --danger: #B42318; --hit: #D92D20;
+    --soft-accent: #EAF2FF; --soft-success: #ECFDF3; --soft-warning: #FFFAEB; --soft-danger: #FEF3F2;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { font-family: -apple-system, "PingFang SC", "Helvetica Neue", sans-serif; color: var(--text); background: #E9EDF2; width: 2179px; -webkit-font-smoothing: antialiased; }
+  .board { padding: 44px 56px 48px; }
+  .board-head { display: flex; align-items: baseline; gap: 16px; margin-bottom: 28px; }
+  .board-head h1 { font-size: 30px; font-weight: 700; letter-spacing: .5px; }
+  .board-head p { font-size: 15px; color: var(--text2); }
+  .row { display: flex; gap: 48px; align-items: flex-start; }
+  .col { width: 375px; flex: none; }
+  .cap { margin-top: 18px; display: flex; gap: 10px; }
+  .cap b { flex: none; width: 26px; height: 26px; border-radius: 13px; background: var(--text); color: #fff; font-size: 14px; display: grid; place-items: center; }
+  .cap h3 { font-size: 17px; font-weight: 700; line-height: 26px; }
+  .cap p { font-size: 13.5px; line-height: 20px; color: var(--text2); margin-top: 2px; }
+
+  .phone { width: 375px; height: 812px; border-radius: 38px; overflow: hidden; background: var(--bg); display: flex; flex-direction: column; border: 1px solid #C3CAD4; box-shadow: 0 10px 30px rgba(16,24,40,.10); position: relative; }
+  .status { height: 44px; flex: none; padding: 0 28px 0 32px; display: flex; align-items: center; justify-content: space-between; font-size: 15px; font-weight: 600; }
+  .status i { font-size: 16px; margin-left: 4px; }
+  .hdr { height: 48px; flex: none; display: flex; align-items: center; padding-right: 4px; }
+  .hdr .ib { width: 48px; height: 48px; display: grid; place-items: center; font-size: 24px; color: var(--text); flex: none; }
+  .hdr .tt { flex: 1; min-width: 0; }
+  .hdr .tt h2 { font-size: 16px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .hdr .tt span { display: block; font-size: 12px; color: var(--text2); margin-top: 1px; }
+  .hdr .txt { font-size: 15px; padding: 0 14px; color: var(--text2); }
+  .hdr .txt.on { color: var(--action); font-weight: 700; }
+  .body { flex: 1; min-height: 0; overflow: hidden; position: relative; display: flex; flex-direction: column; }
+  .home { height: 22px; flex: none; display: grid; place-items: center; background: var(--surface); }
+  .home::after { content: ""; width: 128px; height: 5px; border-radius: 3px; background: #101828; opacity: .85; }
+
+  /* 底部一级导航：与 PrimaryTabBar 一致，多一项「群聊」 */
+  .tabbar { flex: none; display: flex; background: var(--surface); border-top: 1px solid var(--outline); padding-top: 6px; }
+  .tabbar div { flex: 1; text-align: center; font-size: 11px; color: var(--text2); position: relative; padding-bottom: 4px; }
+  .tabbar i { display: block; font-size: 23px; line-height: 26px; }
+  .tabbar .on { color: var(--action); font-weight: 700; }
+  .tabbar .on i { color: var(--brand); }
+  .tabbar .num { position: absolute; top: -2px; left: 50%; margin-left: 6px; min-width: 17px; height: 17px; padding: 0 4px; border-radius: 9px; background: var(--hit); color: #fff; font-size: 10.5px; font-weight: 700; line-height: 17px; border: 0; }
+
+  .search { margin: 4px 16px 10px; height: 40px; border-radius: 8px; background: #fff; border: 1px solid var(--outline2); display: flex; align-items: center; gap: 8px; padding: 0 12px; color: var(--text2); font-size: 14px; flex: none; }
+  .search i { font-size: 19px; }
+  .chips { display: flex; gap: 8px; padding: 0 16px 10px; flex: none; }
+  .chip { height: 32px; padding: 0 12px; border-radius: 16px; border: 1px solid var(--outline); background: #fff; font-size: 13px; color: var(--text2); display: flex; align-items: center; gap: 6px; }
+  .chip.on { background: var(--soft-accent); border-color: var(--brand); color: var(--action); font-weight: 700; }
+  .chip em { font-style: normal; min-width: 16px; height: 16px; border-radius: 8px; background: var(--hit); color: #fff; font-size: 10.5px; font-weight: 700; display: grid; place-items: center; padding: 0 4px; }
+
+  /* 头像：圆角方块 + 姓名首字母，不放照片 */
+  .av { width: 44px; height: 44px; border-radius: 10px; flex: none; display: grid; place-items: center; font-size: 16px; font-weight: 700; }
+  .av.s { width: 36px; height: 36px; border-radius: 8px; font-size: 14px; }
+  .av i { font-size: 22px; }
+  .a1 { background: var(--soft-accent); color: var(--action); }
+  .a2 { background: var(--soft-success); color: var(--success); }
+  .a3 { background: var(--soft-warning); color: var(--warning); }
+  .a4 { background: #EEF0F3; color: var(--text2); }
+  .a5 { background: var(--action); color: #fff; }
+  .av.grid { display: grid; grid-template-columns: 1fr 1fr; gap: 2px; padding: 3px; background: #E4E7EC; }
+  .av.grid u { text-decoration: none; border-radius: 4px; font-size: 9.5px; display: grid; place-items: center; }
+
+  .list { background: #fff; border-top: 1px solid var(--outline2); flex: 1; min-height: 0; }
+  .conv { display: flex; gap: 12px; padding: 11px 16px; align-items: center; position: relative; }
+  .conv + .conv::before { content: ""; position: absolute; left: 72px; right: 0; top: 0; border-top: 1px solid var(--outline2); }
+  .conv.pin { background: #F8FAFC; }
+  .conv .mid { flex: 1; min-width: 0; }
+  .conv .l1 { display: flex; align-items: center; gap: 6px; }
+  .conv .l1 h4 { font-size: 15.5px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex-shrink: 1; min-width: 0; }
+  .conv .l2 { font-size: 13px; color: var(--text2); margin-top: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .conv .l2 b { color: var(--hit); font-weight: 600; }
+  .conv .rt { flex: none; text-align: right; align-self: stretch; display: flex; flex-direction: column; align-items: flex-end; justify-content: space-between; padding: 1px 0; }
+  .conv .rt time { font-size: 12px; color: var(--text2); }
+  .badge { min-width: 19px; height: 19px; border-radius: 10px; background: var(--hit); color: #fff; font-size: 11.5px; font-weight: 700; display: grid; place-items: center; padding: 0 5px; }
+  .dot { width: 9px; height: 9px; border-radius: 5px; background: #98A2B3; margin: 5px 5px 5px 0; }
+  .rt .mdi { font-size: 15px; color: #98A2B3; }
+  .tag { font-size: 11px; font-weight: 600; padding: 2px 6px; border-radius: 5px; flex: none; white-space: nowrap; }
+  .t-info { background: var(--soft-accent); color: var(--action); }
+  .t-warn { background: var(--soft-warning); color: var(--warning); }
+  .t-ok { background: var(--soft-success); color: var(--success); }
+  .t-n { background: var(--muted); color: var(--text2); }
+
+  /* 聊天页 */
+  .pinbar { flex: none; margin: 0 12px 6px; padding: 8px 10px; border-radius: 8px; background: var(--soft-warning); color: var(--warning); font-size: 13px; display: flex; align-items: center; gap: 8px; }
+  .pinbar span { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .pinbar i { font-size: 17px; }
+  .msgs { flex: 1; min-height: 0; overflow: hidden; padding: 4px 12px 8px; display: flex; flex-direction: column; gap: 12px; justify-content: flex-end; }
+  .sep { align-self: center; font-size: 12px; color: var(--text2); }
+  .sys { align-self: center; font-size: 12px; color: var(--text2); background: #E9EDF2; padding: 4px 10px; border-radius: 10px; }
+  .m { display: flex; gap: 8px; align-items: flex-start; max-width: 100%; }
+  .m .w { max-width: 262px; min-width: 0; }
+  .m .who { font-size: 12px; color: var(--text2); margin-bottom: 4px; display: flex; align-items: center; gap: 6px; }
+  .bub { background: #fff; border: 1px solid var(--outline2); border-radius: 4px 12px 12px 12px; padding: 9px 12px; font-size: 15px; line-height: 22px; display: inline-block; }
+  .bub .at { color: var(--action); font-weight: 600; }
+  .m.me { flex-direction: row-reverse; }
+  .m.me .w { display: flex; flex-direction: column; align-items: flex-end; }
+  .m.me .bub { background: var(--action); border-color: var(--action); color: #fff; border-radius: 12px 4px 12px 12px; }
+  .read { font-size: 11.5px; color: var(--text2); margin-top: 4px; }
+  .quote { font-size: 12.5px; line-height: 18px; color: var(--text2); border-left: 3px solid var(--outline); padding-left: 8px; margin-bottom: 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 220px; }
+  .photo { width: 190px; height: 112px; border-radius: 4px 12px 12px 12px; border: 1px solid var(--outline2); background: #DDE3EA; position: relative; overflow: hidden; }
+  /* 货架照片占位：三层隔板 + 色块，表示「这里是一张照片」 */
+  .photo s { position: absolute; left: 0; right: 0; height: 5px; background: #B6C0CC; }
+  .photo u { position: absolute; bottom: 0; width: 20px; border-radius: 3px 3px 0 0; }
+  .photo .lbl { position: absolute; right: 6px; bottom: 6px; font-size: 11px; color: #fff; background: rgba(16,24,40,.55); padding: 1px 6px; border-radius: 8px; }
+  .pcard { width: 250px; background: #fff; border: 1px solid var(--outline2); border-radius: 12px 4px 12px 12px; padding: 10px; }
+  .pcard .top { display: flex; gap: 10px; }
+  .pcard .img { width: 56px; height: 56px; border-radius: 8px; background: var(--soft-warning); color: var(--warning); display: grid; place-items: center; font-size: 28px; flex: none; }
+  .pcard h5 { font-size: 14px; font-weight: 600; line-height: 19px; }
+  .pcard .no { font-size: 12px; color: var(--text2); margin-top: 3px; font-variant-numeric: tabular-nums; }
+  .pcard .kv { display: flex; margin-top: 10px; padding-top: 9px; border-top: 1px solid var(--outline2); }
+  .pcard .kv div { flex: 1; font-size: 11.5px; color: var(--text2); }
+  .pcard .kv b { display: block; font-size: 15px; color: var(--text); font-variant-numeric: tabular-nums; margin-top: 2px; }
+  .pcard .kv b.low { color: var(--danger); }
+  .composer { flex: none; background: var(--surface); border-top: 1px solid var(--outline2); padding: 8px 8px 8px 6px; display: flex; align-items: center; gap: 4px; }
+  .composer > i { width: 40px; height: 40px; display: grid; place-items: center; font-size: 25px; color: var(--text2); flex: none; }
+  .composer .inp { flex: 1; min-height: 40px; border-radius: 8px; background: #fff; border: 1px solid var(--outline); padding: 9px 12px; font-size: 15px; line-height: 20px; color: #98A2B3; }
+  .composer .inp.filled { color: var(--text); border-color: var(--brand); }
+  .composer .inp .at { color: var(--action); font-weight: 600; }
+  .composer .inp .caret { display: inline-block; width: 2px; height: 18px; background: var(--brand); vertical-align: -3px; margin-left: 1px; }
+  .composer .inp > i { float: right; font-size: 21px; line-height: 20px; color: var(--text2); margin-right: -4px; }
+  .composer .send { width: 40px; height: 40px; border-radius: 8px; background: var(--action); color: #fff; display: grid; place-items: center; font-size: 20px; flex: none; }
+  .composer > i.act { color: var(--action); }
+  .panel { flex: none; background: var(--surface); border-top: 1px solid var(--outline2); padding: 18px 12px 12px; display: grid; grid-template-columns: repeat(4, 1fr); row-gap: 18px; }
+  .panel div { text-align: center; font-size: 12px; color: var(--text2); line-height: 16px; }
+  .panel i { width: 56px; height: 56px; border-radius: 12px; background: #fff; border: 1px solid var(--outline2); display: grid; place-items: center; font-size: 26px; color: var(--text); margin: 0 auto 7px; }
+  .panel .biz i { background: var(--soft-accent); border-color: #C6DCFF; color: var(--action); }
+  .panel small { display: block; font-size: 10.5px; color: #98A2B3; }
+
+  /* 新建群聊 */
+  .field { margin: 4px 16px 12px; background: #fff; border: 1px solid var(--outline2); border-radius: 12px; padding: 10px 14px; flex: none; }
+  .field label { font-size: 12px; color: var(--text2); }
+  .field div { font-size: 16px; font-weight: 600; margin-top: 3px; }
+  .field.two { display: flex; gap: 14px; }
+  .field.two .f { flex: 1; margin: 0; font-weight: 400; min-width: 0; white-space: nowrap; }
+  .field.two .f:first-child { flex: 0 0 104px; border-right: 1px solid var(--outline2); }
+  .field.two .f i { font-size: 17px; color: var(--text2); margin-left: 4px; }
+  .picked { display: flex; gap: 8px; padding: 0 16px 12px; flex: none; }
+  .picked span { height: 30px; padding: 0 6px 0 10px; border-radius: 15px; background: var(--soft-accent); color: var(--action); font-size: 13px; font-weight: 600; display: flex; align-items: center; gap: 4px; }
+  .picked i { font-size: 15px; opacity: .7; }
+  .sect { font-size: 12.5px; color: var(--text2); padding: 7px 16px; background: var(--bg); display: flex; justify-content: space-between; }
+  .sect a { color: var(--action); font-weight: 600; }
+  .mem { display: flex; align-items: center; gap: 12px; padding: 9px 16px; background: #fff; position: relative; }
+  .mem + .mem::before { content: ""; position: absolute; left: 64px; right: 0; top: 0; border-top: 1px solid var(--outline2); }
+  .mem .nm { flex: 1; min-width: 0; font-size: 15px; display: flex; align-items: center; gap: 6px; }
+  .mem .ck { font-size: 24px; color: var(--outline); }
+  .mem .ck.on { color: var(--action); }
+  .cta { flex: none; padding: 10px 16px; background: var(--surface); border-top: 1px solid var(--outline2); }
+  .cta button { width: 100%; height: 46px; border: 0; border-radius: 8px; background: var(--action); color: #fff; font-size: 16px; font-weight: 700; font-family: inherit; }
+
+  /* 群聊信息 */
+  .card { margin: 0 16px 10px; background: #fff; border-radius: 12px; border: 1px solid var(--outline2); flex: none; }
+  .ginfo { padding: 14px; display: flex; gap: 12px; align-items: center; }
+  .ginfo h4 { font-size: 17px; font-weight: 700; }
+  .ginfo p { font-size: 12.5px; color: var(--text2); margin-top: 4px; }
+  .note { margin: 0 14px 14px; padding: 8px 10px; border-radius: 8px; background: var(--soft-accent); color: var(--action); font-size: 12.5px; line-height: 18px; display: flex; gap: 8px; }
+  .note i { font-size: 16px; }
+  .ct { display: flex; justify-content: space-between; padding: 12px 14px 0; font-size: 13px; color: var(--text2); }
+  .ct a { color: var(--action); font-weight: 600; }
+  .people { display: grid; grid-template-columns: repeat(6, 1fr); gap: 10px 0; padding: 12px 8px 14px; }
+  .people > div { text-align: center; font-size: 11.5px; color: var(--text2); }
+  .people .av { margin: 0 auto 5px; width: 40px; height: 40px; }
+  .people .add { border: 1px dashed var(--outline); background: #fff; color: var(--text2); }
+  .rowi { display: flex; align-items: center; gap: 10px; padding: 0 14px; min-height: 50px; font-size: 15px; position: relative; }
+  .rowi + .rowi::before { content: ""; position: absolute; left: 14px; right: 0; top: 0; border-top: 1px solid var(--outline2); }
+  .rowi span { flex: 1; min-width: 0; }
+  .rowi em { font-style: normal; font-size: 13px; color: var(--text2); max-width: 170px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .rowi > i { font-size: 20px; color: #98A2B3; }
+  .sw { width: 46px; height: 28px; border-radius: 14px; background: #D0D5DD; position: relative; flex: none; }
+  .sw::after { content: ""; position: absolute; top: 3px; left: 3px; width: 22px; height: 22px; border-radius: 11px; background: #fff; }
+  .sw.on { background: var(--action); }
+  .sw.on::after { left: 21px; }
+  .foot { text-align: center; font-size: 12.5px; color: var(--text2); padding: 0 24px; line-height: 17px; }
+
+  /* ===== 对讲：并在门店群聊天页里，没有单独页面 ===== */
+  .sec { display: flex; align-items: baseline; gap: 14px; margin: 0 0 20px; }
+  .sec h2 { font-size: 21px; font-weight: 700; }
+  .sec p { font-size: 14px; color: var(--text2); }
+  .row + .sec { margin-top: 44px; }
+  .row + .row { margin-top: 40px; }
+
+  .wave { display: inline-flex; align-items: center; gap: 3px; height: 20px; }
+  .wave u { width: 3px; border-radius: 2px; background: currentColor; }
+  /* 打卡页（背景）与底部弹层 */
+  .hero { margin: 4px 16px 10px; border-radius: 20px; background: var(--success); color: #fff; padding: 16px; flex: none; }
+  .hero .t { display: flex; justify-content: space-between; align-items: center; font-size: 12.5px; }
+  .hero .t b { background: rgba(255,255,255,.18); border-radius: 10px; padding: 3px 9px; font-size: 12px; }
+  .hero .c { font-size: 46px; font-weight: 800; letter-spacing: -1px; margin-top: 8px; }
+  .hero .c small { font-size: 20px; letter-spacing: 0; opacity: .85; }
+  .hero .go { height: 48px; border-radius: 24px; background: #fff; color: var(--success); font-size: 16px; font-weight: 800; display: flex; align-items: center; justify-content: center; gap: 6px; margin-top: 14px; }
+  .mask { position: absolute; inset: 0; z-index: 5; background: rgba(16,24,40,.45); display: flex; flex-direction: column; justify-content: flex-end; }
+  .sheet { background: var(--surface); border-radius: 20px 20px 0 0; padding: 10px 20px 0; }
+  .sheet .grab { width: 36px; height: 4px; border-radius: 2px; background: var(--outline); margin: 0 auto 14px; }
+  .sheet .okl { display: flex; align-items: center; gap: 8px; background: var(--soft-success); color: var(--success); font-size: 13.5px; font-weight: 600; border-radius: 8px; padding: 9px 12px; }
+  .sheet .okl i { font-size: 18px; }
+  .sheet h3 { font-size: 21px; font-weight: 700; margin-top: 18px; }
+  .sheet ul { list-style: none; margin: 12px 0 18px; }
+  .sheet li { display: flex; gap: 10px; align-items: center; font-size: 14.5px; line-height: 21px; padding: 6px 0; }
+  .sheet li i { font-size: 21px; color: var(--action); }
+  .sheet button { width: 100%; height: 48px; border: 0; border-radius: 8px; background: var(--action); color: #fff; font-size: 16px; font-weight: 700; font-family: inherit; }
+  .sheet button.sec2 { background: transparent; color: var(--text2); font-weight: 600; margin-top: 4px; }
+  .sheet .tiny { text-align: center; font-size: 12px; color: var(--text2); padding: 6px 0 12px; }
+
+  /* 锁屏示意：系统界面由系统画，这里只表达「上面有什么」 */
+  .phone.lock { background: #1D2939; color: #fff; }
+  .lock .home { background: transparent; }
+  .lock .home::after { background: #fff; }
+  .demo { align-self: center; flex: none; font-size: 12px; font-weight: 600; background: #FEF0C7; color: #7A2E0E; border-radius: 10px; padding: 4px 10px; display: flex; align-items: center; gap: 5px; }
+  .lkt { text-align: center; padding-top: 34px; }
+  .lkt span { font-size: 17px; font-weight: 600; opacity: .9; }
+  .lkt b { display: block; font-size: 84px; font-weight: 600; line-height: 92px; letter-spacing: -2px; }
+  .lkt.and { text-align: left; padding: 40px 28px 0; }
+  .lkt.and b { font-weight: 400; font-size: 76px; line-height: 84px; }
+  .ptcard { margin: 0 12px 20px; border-radius: 24px; background: #344054; padding: 16px; }
+  .ptcard .h { display: flex; gap: 12px; align-items: center; }
+  .ptcard .h .av { width: 52px; height: 52px; border-radius: 26px; font-size: 26px; }
+  .ptcard h4 { font-size: 17px; font-weight: 700; }
+  .ptcard p { font-size: 14px; color: #D0D5DD; margin-top: 3px; display: flex; align-items: center; gap: 7px; }
+  .ptcard .bt { display: flex; justify-content: space-around; margin-top: 18px; }
+  .ptcard .bt div { text-align: center; font-size: 13px; }
+  .ptcard .bt i { width: 60px; height: 60px; border-radius: 30px; display: grid; place-items: center; font-size: 28px; margin: 0 auto 6px; background: #475467; }
+  .ptcard .bt .go i { background: var(--brand); }
+  .tips { margin: 0 16px 18px; font-size: 12.5px; line-height: 19px; color: #D0D5DD; }
+  .tips div { display: flex; gap: 8px; padding: 4px 0; }
+  .tips i { font-size: 16px; color: #98A2B3; }
+  .ntf { margin: 26px 12px 0; border-radius: 20px; background: #F2F4F7; color: var(--text); padding: 14px 16px 6px; }
+  .ntf .a { display: flex; align-items: center; gap: 7px; font-size: 12px; color: var(--text2); }
+  .ntf .a i { font-size: 16px; color: var(--action); }
+  .ntf h4 { font-size: 16px; font-weight: 700; margin-top: 8px; }
+  .ntf p { font-size: 14px; color: var(--text2); margin-top: 3px; }
+  .ntf .ac { display: flex; gap: 30px; margin-top: 4px; }
+  .ntf .ac span { font-size: 14.5px; font-weight: 700; color: var(--action); padding: 12px 0; }
+
+  /* 群聊信息页多了一行对讲开关，行高从 50 收到 44，一屏放得下 */
+  [data-n="5"] .rowi { min-height: 44px; }
+
+  /* 聊天页顶部的对讲状态条：显示状态，右边就是总开关 */
+  .icbar { flex: none; margin: 0 12px 6px; padding: 0 8px 0 10px; height: 42px; border-radius: 8px; background: var(--soft-success); color: var(--success); font-size: 13.5px; font-weight: 600; display: flex; align-items: center; gap: 8px; }
+  .icbar > span.t { flex: 1; min-width: 0; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .icbar > i { font-size: 19px; }
+  .icbar.me { background: var(--soft-accent); color: var(--action); }
+  .icbar.off { background: #E9EDF2; color: var(--text2); }
+  .icbar a { color: var(--action); font-weight: 700; padding: 0 4px; }
+  .icbar .sw { transform: scale(.86); transform-origin: right center; }
+  .composer .walk { width: 40px; height: 40px; border-radius: 8px; background: var(--soft-success); color: var(--success); display: grid; place-items: center; font-size: 22px; flex: none; }
+  .composer .walk.off { background: var(--muted); color: #98A2B3; }
+
+  /* 底部对讲面板：和「+」面板同一种做法，换掉输入栏，上面的聊天记录不动 */
+  .pp { flex: none; background: var(--surface); border-top: 1px solid var(--outline2); padding: 14px 20px 10px; }
+  .pp .r { display: flex; align-items: center; justify-content: space-between; }
+  .pp .sd { width: 64px; text-align: center; font-size: 12px; color: var(--text2); }
+  .pp .sd i { width: 48px; height: 48px; border-radius: 24px; background: #fff; border: 1px solid var(--outline2); color: var(--text); display: grid; place-items: center; font-size: 23px; margin: 0 auto 6px; }
+  .pp .tip { text-align: center; font-size: 12.5px; color: var(--text2); margin-top: 8px; font-variant-numeric: tabular-nums; }
+  .halo { width: 156px; height: 156px; border-radius: 78px; display: grid; place-items: center; background: #E6EEFB; position: relative; flex: none; }
+  .halo .btn { width: 128px; height: 128px; border-radius: 64px; background: #fff; border: 1px solid #C6DCFF; color: var(--action); display: flex; flex-direction: column; align-items: center; justify-content: center; font-size: 16px; font-weight: 800; z-index: 1; }
+  .halo .btn i { font-size: 40px; line-height: 46px; }
+  /* 我在说：外圈按已用时间走一圈（12 / 30 秒 = 40%） */
+  .halo.me { background: conic-gradient(var(--brand) 0 40%, #C6DCFF 40% 100%); }
+  .halo.me::before { content: ""; position: absolute; inset: 6px; border-radius: 50%; background: var(--surface); }
+  .halo.me .btn { background: var(--action); border-color: var(--action); color: #fff; }
+  .halo.busy { background: #E9EDF2; }
+  .halo.busy .btn { background: var(--muted); border-color: var(--outline2); color: #667085; }
+  .toast { align-self: center; flex: none; background: #344054; color: #fff; font-size: 13px; line-height: 19px; padding: 8px 14px; border-radius: 10px; text-align: center; margin-bottom: 10px; }
+  /* 语音消息 */
+  .voice { display: inline-flex; align-items: center; gap: 10px; }
+  .voice > i { font-size: 24px; line-height: 22px; color: var(--action); }
+  .voice .wave { color: #98A2B3; }
+  .voice b { font-size: 14px; font-variant-numeric: tabular-nums; }
+  .vrow { display: flex; align-items: center; gap: 8px; }
+  .vrow .new { width: 8px; height: 8px; border-radius: 4px; background: var(--hit); }
+  .m.me .voice > i { color: #fff; }
+  .m.me .voice .wave { color: #C6DCFF; }
+  .rec { align-self: center; flex: none; width: 236px; background: #344054; color: #fff; border-radius: 16px; padding: 16px 16px 14px; text-align: center; margin-bottom: 14px; }
+  .rec .wave { height: 30px; gap: 4px; }
+  .rec b { display: block; font-size: 22px; font-variant-numeric: tabular-nums; margin-top: 6px; }
+  .rec span.d { display: block; font-size: 12.5px; line-height: 19px; color: #D0D5DD; margin-top: 4px; }
+  .composer .hold { flex: 1; height: 40px; border-radius: 8px; background: var(--soft-accent); border: 1px solid var(--brand); color: var(--action); font-size: 15px; font-weight: 700; display: grid; place-items: center; margin-right: 4px; }
+  .push { margin: 0 12px 8px; border-radius: 18px; background: #F2F4F7; color: var(--text); padding: 11px 14px 12px; }
+  .push .a { display: flex; justify-content: space-between; font-size: 12px; color: var(--text2); }
+  .push h4 { font-size: 15px; font-weight: 700; margin-top: 4px; }
+  .push p { font-size: 14px; line-height: 20px; margin-top: 2px; }
+  .sheet .mem { background: transparent; padding: 9px 0; }
+  .sheet .mem + .mem::before { left: 48px; }
+  .sheet .mem em { font-style: normal; font-size: 13px; color: var(--text2); }
+  .sheet .mem em.on { color: var(--success); font-weight: 600; }
+  .sheet .mem.dim .av, .sheet .mem.dim .nm { opacity: .5; }
+  .sheet .sub { font-size: 13px; color: var(--text2); margin: 4px 0 8px; }
+</style>
+</head>
+<body>
+<div class="board">
+  <div class="board-head">
+    <h1>员工 App · 群聊设计稿</h1>
+    <p>375 × 812 · 沿用现有配色和页面框架 · 群聊是底部页签 · 对讲直接在门店群里用，没有单独页面</p>
+  </div>
+  <div class="sec"><h2>群聊</h2><p>文字、语音、图片、商品和订货单卡片；管理员建群，店长及以上拉人；门店群多一个对讲</p></div>
+  <div class="row">
+
+    <!-- 1 会话列表 -->
+    <div class="col" data-n="1">
+      <div class="phone">
+        <div class="status"><span>9:41</span><span><i class="mdi mdi-signal"></i><i class="mdi mdi-wifi"></i><i class="mdi mdi-battery"></i></span></div>
+        <div class="hdr">
+          <div class="tt" style="padding-left:16px"><h2>群聊</h2></div>
+        </div>
+        <div class="body">
+          <div class="search"><i class="mdi mdi-magnify"></i>搜索群名、成员</div>
+          <div class="chips">
+            <div class="chip on">全部</div>
+            <div class="chip">未读<em>18</em></div>
+            <div class="chip">@我<em>1</em></div>
+          </div>
+          <div class="list">
+            <div class="conv pin">
+              <div class="av a5"><i class="mdi mdi-bullhorn-outline"></i></div>
+              <div class="mid">
+                <div class="l1"><h4>公司公告</h4><span class="tag t-warn">公告</span></div>
+                <div class="l2">总部：圣诞季营业时间与陈列要求已发布</div>
+              </div>
+              <div class="rt"><time>10:32</time><span class="badge">1</span></div>
+            </div>
+            <div class="conv pin">
+              <div class="av a1"><i class="mdi mdi-storefront-outline"></i></div>
+              <div class="mid">
+                <div class="l1"><h4>Kotara 门店群</h4><span class="tag t-info">门店</span><span class="tag t-ok"><i class="mdi mdi-radio-handheld"></i> 对讲 4 人</span></div>
+                <div class="l2"><b>[有人@我]</b> Mia：@Liam 好的，价签也重打一下</div>
+              </div>
+              <div class="rt"><time>10:18</time><span class="badge">5</span></div>
+            </div>
+            <div class="conv">
+              <div class="av grid"><u class="a1">M</u><u class="a2">O</u><u class="a3">E</u><u class="a4">L</u></div>
+              <div class="mid">
+                <div class="l1"><h4>店长群</h4></div>
+                <div class="l2">Olivia：[图片]</div>
+              </div>
+              <div class="rt"><time>09:47</time><span class="badge">12</span></div>
+            </div>
+            <div class="conv">
+              <div class="av a1"><i class="mdi mdi-storefront-outline"></i></div>
+              <div class="mid">
+                <div class="l1"><h4>Glendale 门店群</h4><span class="tag t-info">门店</span></div>
+                <div class="l2">Noah：[商品] 圣诞彩灯 20m 暖白</div>
+              </div>
+              <div class="rt"><time>昨天</time><span style="display:flex;align-items:center"><i class="mdi mdi-bell-off-outline"></i><span class="dot" style="margin:0 0 0 6px"></span></span></div>
+            </div>
+            <div class="conv">
+              <div class="av grid"><u class="a3">E</u><u class="a1">J</u><u class="a4">S</u><u class="a2">L</u></div>
+              <div class="mid">
+                <div class="l1"><h4>仓库发货群</h4></div>
+                <div class="l2">Ethan：今天两车，Warners Bay 下午到</div>
+              </div>
+              <div class="rt"><time>昨天</time><span></span></div>
+            </div>
+            <div class="conv">
+              <div class="av grid"><u class="a2">A</u><u class="a3">M</u><u class="a1">L</u><u class="a4">+4</u></div>
+              <div class="mid">
+                <div class="l1"><h4>圣诞陈列小组</h4></div>
+                <div class="l2">你：收到，下午拍照发群里</div>
+              </div>
+              <div class="rt"><time>周一</time><span></span></div>
+            </div>
+            <div class="conv">
+              <div class="av a1"><i class="mdi mdi-storefront-outline"></i></div>
+              <div class="mid">
+                <div class="l1"><h4>Wallsend 门店群</h4><span class="tag t-info">门店</span></div>
+                <div class="l2">Ava：明天早班有人能换吗？</div>
+              </div>
+              <div class="rt"><time>周一</time><span></span></div>
+            </div>
+          </div>
+        </div>
+        <div class="tabbar">
+          <div><i class="mdi mdi-view-dashboard-outline"></i>工作台</div>
+          <div><i class="mdi mdi-barcode-scan"></i>扫码查询</div>
+          <div><i class="mdi mdi-clock-outline"></i>打卡</div>
+          <div class="on"><i class="mdi mdi-forum-outline"></i>群聊<span class="num">18</span></div>
+          <div><i class="mdi mdi-chart-box-outline"></i>报表</div>
+          <div><i class="mdi mdi-account-circle-outline"></i>Liam</div>
+        </div>
+        <div class="home"></div>
+      </div>
+      <div class="cap"><b>1</b><div><h3>群聊列表</h3><p>底部页签进入，红色数字是未读数，不算免打扰的群。公告和本店群置顶。管理员右上角多一个建群按钮。</p></div></div>
+    </div>
+
+    <!-- 2 聊天 -->
+    <div class="col" data-n="2">
+      <div class="phone">
+        <div class="status"><span>9:41</span><span><i class="mdi mdi-signal"></i><i class="mdi mdi-wifi"></i><i class="mdi mdi-battery"></i></span></div>
+        <div class="hdr">
+          <div class="ib"><i class="mdi mdi-chevron-left"></i></div>
+          <div class="tt"><h2>Kotara 门店群</h2><span>18 人 · 门店群</span></div>
+          <div class="ib"><i class="mdi mdi-dots-horizontal"></i></div>
+        </div>
+        <div class="body">
+          <div class="pinbar"><i class="mdi mdi-bullhorn-outline"></i><span>群公告：12 月 15 日起延长营业到 21:00</span><i class="mdi mdi-chevron-right"></i></div>
+          <div class="icbar"><i class="mdi mdi-radio-handheld"></i><span class="t">对讲已开 · 4 人在线</span><div class="sw on"></div></div>
+          <div class="msgs">
+            <div class="sep">今天 09:12</div>
+            <div class="m">
+              <div class="av s a3">N</div>
+              <div class="w">
+                <div class="who">Noah</div>
+                <div class="photo">
+                  <s style="top:32px"></s><s style="top:70px"></s>
+                  <u style="left:14px;bottom:80px;height:24px;background:#8FA3B8"></u><u style="left:40px;bottom:80px;height:18px;background:#C9A227"></u><u style="left:66px;bottom:80px;height:26px;background:#8FA3B8"></u>
+                  <u style="left:14px;bottom:42px;height:26px;background:#C0553F"></u><u style="left:40px;bottom:42px;height:32px;background:#8FA3B8"></u>
+                  <u style="left:120px;bottom:42px;height:20px;background:#C9A227"></u>
+                  <u style="left:14px;bottom:0;height:30px;background:#8FA3B8"></u><u style="left:40px;bottom:0;height:36px;background:#5D8A66"></u><u style="left:66px;bottom:0;height:24px;background:#C0553F"></u><u style="left:146px;bottom:0;height:32px;background:#8FA3B8"></u>
+                  <span class="lbl">照片</span>
+                </div>
+                <div class="bub" style="margin-top:6px">3 号货架彩灯快没了，能补吗？</div>
+              </div>
+            </div>
+            <div class="m me">
+              <div class="av s a5">L</div>
+              <div class="w">
+                <div class="pcard">
+                  <div class="top">
+                    <div class="img"><i class="mdi mdi-string-lights"></i></div>
+                    <div><h5>圣诞彩灯 20m 暖白</h5><div class="no">货号 XM-20418</div></div>
+                  </div>
+                  <div class="kv">
+                    <div>零售价<b>$12.99</b></div>
+                    <div>本店库存<b class="low">6</b></div>
+                    <div>仓库库存<b>240</b></div>
+                  </div>
+                </div>
+                <div class="bub" style="margin-top:6px">仓库还有 240，我下午订货补上。</div>
+                <div class="read">12 人已读</div>
+              </div>
+            </div>
+            <div class="m">
+              <div class="av s a2">M</div>
+              <div class="w">
+                <div class="who">Mia<span class="tag t-ok">店长</span></div>
+                <div class="bub"><div class="quote">Liam：仓库还有 240，我下午订货补上。</div><span class="at">@Liam</span> 好的，价签也重打一下</div>
+              </div>
+            </div>
+          </div>
+          <div class="composer">
+            <i class="mdi mdi-plus-circle-outline"></i>
+            <div class="inp">发消息<i class="mdi mdi-microphone-outline"></i></div>
+            <div class="walk"><i class="mdi mdi-radio-handheld"></i></div>
+          </div>
+        </div>
+        <div class="home"></div>
+      </div>
+      <div class="cap"><b>2</b><div><h3>门店群 · 打字</h3><p>顶上一条是对讲状态和开关。输入框里的话筒录语音消息，留在群里；右边的对讲机是实时说话，不留记录。开始打字后，右边变成发送。</p></div></div>
+    </div>
+
+    <!-- 3 加号面板 -->
+    <div class="col" data-n="3">
+      <div class="phone">
+        <div class="status"><span>9:41</span><span><i class="mdi mdi-signal"></i><i class="mdi mdi-wifi"></i><i class="mdi mdi-battery"></i></span></div>
+        <div class="hdr">
+          <div class="ib"><i class="mdi mdi-chevron-left"></i></div>
+          <div class="tt"><h2>Kotara 门店群</h2><span>18 人 · 门店群</span></div>
+          <div class="ib"><i class="mdi mdi-dots-horizontal"></i></div>
+        </div>
+        <div class="body">
+          <div class="icbar"><i class="mdi mdi-radio-handheld"></i><span class="t">对讲已开 · 4 人在线</span><div class="sw on"></div></div>
+          <div class="msgs">
+            <div class="m">
+              <div class="av s a3">N</div>
+              <div class="w">
+                <div class="who">Noah</div>
+                <div class="bub">3 号货架彩灯快没了，能补吗？</div>
+              </div>
+            </div>
+            <div class="m me">
+              <div class="av s a5">L</div>
+              <div class="w">
+                <div class="bub">仓库还有 240，我下午订货补上。</div>
+                <div class="read">12 人已读</div>
+              </div>
+            </div>
+            <div class="m">
+              <div class="av s a2">M</div>
+              <div class="w">
+                <div class="who">Mia<span class="tag t-ok">店长</span></div>
+                <div class="bub"><div class="quote">Liam：仓库还有 240，我下午订货补上。</div><span class="at">@Liam</span> 好的，价签也重打一下</div>
+              </div>
+            </div>
+            <div class="sys">Mia 把 Ava 拉进了群聊</div>
+          </div>
+          <div class="composer">
+            <i class="mdi mdi-close-circle-outline act"></i>
+            <div class="inp filled"><span class="at">@Mia</span> 价签打好了<span class="caret"></span></div>
+            <div class="send"><i class="mdi mdi-send"></i></div>
+          </div>
+          <div class="panel">
+            <div><i class="mdi mdi-image-outline"></i>相册</div>
+            <div><i class="mdi mdi-camera-outline"></i>拍照</div>
+            <div class="biz"><i class="mdi mdi-barcode-scan"></i>扫码发商品</div>
+            <div class="biz"><i class="mdi mdi-text-box-search-outline"></i>按货号选商品</div>
+            <div class="biz"><i class="mdi mdi-clipboard-list-outline"></i>订货单</div>
+            <div><i class="mdi mdi-bullhorn-outline"></i>发公告<small>店长可用</small></div>
+            <div><i class="mdi mdi-at"></i>提醒成员</div>
+          </div>
+        </div>
+        <div class="home"></div>
+      </div>
+      <div class="cap"><b>3</b><div><h3>「+」面板</h3><p>蓝色三项接现有功能：扫码或按货号把商品发进群，带价格和库存；订货单发进群，点开直接看单。</p></div></div>
+    </div>
+
+    <!-- 4 新建群聊 -->
+    <div class="col" data-n="4">
+      <div class="phone">
+        <div class="status"><span>9:41</span><span><i class="mdi mdi-signal"></i><i class="mdi mdi-wifi"></i><i class="mdi mdi-battery"></i></span></div>
+        <div class="hdr">
+          <div class="txt">取消</div>
+          <div class="tt" style="text-align:center"><h2>新建群聊</h2></div>
+          <div class="txt on">完成</div>
+        </div>
+        <div class="body">
+          <div class="chips"><div class="chip on"><i class="mdi mdi-storefront-outline"></i>门店群</div><div class="chip"><i class="mdi mdi-account-group-outline"></i>普通群</div></div>
+          <div class="field two"><div class="f"><label>门店</label><div>Kotara<i class="mdi mdi-chevron-down"></i></div></div><div class="f"><label>群名称</label><div>Kotara 门店群</div></div></div>
+          <div class="picked">
+            <span>Mia<i class="mdi mdi-close"></i></span>
+            <span>Ava<i class="mdi mdi-close"></i></span>
+            <span>Noah<i class="mdi mdi-close"></i></span>
+          </div>
+          <div class="search" style="margin-top:0"><i class="mdi mdi-magnify"></i>搜索姓名</div>
+          <div class="chips">
+            <div class="chip">全部分店</div>
+            <div class="chip on">Kotara</div>
+            <div class="chip">Glendale</div>
+            <div class="chip">Wallsend</div>
+          </div>
+          <div style="flex:1;min-height:0;overflow:hidden">
+            <div class="sect"><span>Kotara · 18 人</span><a>全选本店</a></div>
+            <div class="mem"><div class="av s a2">M</div><div class="nm">Mia<span class="tag t-ok">店长</span></div><i class="mdi mdi-checkbox-marked-circle ck on"></i></div>
+            <div class="mem"><div class="av s a1">A</div><div class="nm">Ava</div><i class="mdi mdi-checkbox-marked-circle ck on"></i></div>
+            <div class="mem"><div class="av s a3">N</div><div class="nm">Noah</div><i class="mdi mdi-checkbox-marked-circle ck on"></i></div>
+            <div class="mem"><div class="av s a4">C</div><div class="nm">Chloe</div><i class="mdi mdi-checkbox-blank-circle-outline ck"></i></div>
+            <div class="mem"><div class="av s a1">J</div><div class="nm">Jack<span class="tag t-n">兼职</span></div><i class="mdi mdi-checkbox-blank-circle-outline ck"></i></div>
+            <div class="mem"><div class="av s a3">S</div><div class="nm">Sophie</div><i class="mdi mdi-checkbox-blank-circle-outline ck"></i></div>
+            <div class="mem"><div class="av s a2">R</div><div class="nm">Ryan</div><i class="mdi mdi-checkbox-blank-circle-outline ck"></i></div>
+          </div>
+          <div class="cta"><button>创建群聊（3 人）</button></div>
+        </div>
+        <div class="home"></div>
+      </div>
+      <div class="cap"><b>4</b><div><h3>新建群聊</h3><p>只有管理员能建群。门店群要选门店，一家店一个，有对讲；普通群没有。拉人用同样的选人列表。</p></div></div>
+    </div>
+
+    <!-- 5 群聊信息 -->
+    <div class="col" data-n="5">
+      <div class="phone">
+        <div class="status"><span>9:41</span><span><i class="mdi mdi-signal"></i><i class="mdi mdi-wifi"></i><i class="mdi mdi-battery"></i></span></div>
+        <div class="hdr">
+          <div class="ib"><i class="mdi mdi-chevron-left"></i></div>
+          <div class="tt"><h2>群聊信息</h2></div>
+          <div style="width:48px"></div>
+        </div>
+        <div class="body">
+          <div class="card">
+            <div class="ginfo">
+              <div class="av a1"><i class="mdi mdi-storefront-outline"></i></div>
+              <div><h4>Kotara 门店群</h4><p>门店群 · 18 人</p></div>
+            </div>
+            <div class="note"><i class="mdi mdi-information-outline"></i><span>店长及以上可以拉人、移人。调走的人会标出来，不会自动移出。</span></div>
+          </div>
+          <div class="card">
+            <div class="ct"><span>群成员</span><a>查看全部 18 人</a></div>
+            <div class="people">
+              <div><div class="av a2">M</div>Mia</div>
+              <div><div class="av a5">L</div>Liam</div>
+              <div><div class="av a3">N</div>Noah</div>
+              <div><div class="av a1">A</div>Ava</div>
+              <div><div class="av a4">C</div>Chloe</div>
+              <div><div class="av add"><i class="mdi mdi-plus"></i></div>拉人</div>
+            </div>
+          </div>
+          <div class="card">
+            <div class="rowi"><span>群公告</span><em>12 月 15 日起延长营业到 21:00</em><i class="mdi mdi-chevron-right"></i></div>
+            <div class="rowi"><span>查找聊天记录</span><i class="mdi mdi-chevron-right"></i></div>
+            <div class="rowi"><span>照片和商品</span><i class="mdi mdi-chevron-right"></i></div>
+          </div>
+          <div class="card">
+            <div class="rowi"><span>对讲</span><em>上班时可用</em><div class="sw on"></div></div>
+            <div class="rowi"><span>消息免打扰</span><div class="sw"></div></div>
+            <div class="rowi"><span>置顶聊天</span><div class="sw on"></div></div>
+          </div>
+          <div class="card">
+            <div class="rowi"><span>全员禁言</span><em>店长可设</em><div class="sw"></div></div>
+            <div class="rowi"><span>群管理员</span><em>Mia</em><i class="mdi mdi-chevron-right"></i></div>
+          </div>
+          <div class="foot">门店群不能退出；普通群这里是红色的「退出群聊」。</div>
+        </div>
+        <div class="home"></div>
+      </div>
+      <div class="cap"><b>5</b><div><h3>群聊信息</h3><p>「拉人」只有店长及以上看得到。对讲开关和聊天页顶上的是同一个。免打扰只管消息，不管对讲。</p></div></div>
+    </div>
+
+  </div>
+
+  <div class="sec"><h2>在门店群里对讲</h2><p>打卡上班后可用，下班自动关闭；员工随时能关、能开；锁屏也能听和说</p></div>
+  <div class="row">
+
+    <!-- 6 打卡后提示开启对讲 -->
+    <div class="col" data-n="6">
+      <div class="phone">
+        <div class="status"><span>8:58</span><span><i class="mdi mdi-signal"></i><i class="mdi mdi-wifi"></i><i class="mdi mdi-battery"></i></span></div>
+        <div class="hdr"><div class="tt" style="padding-left:16px"><h2>打卡</h2></div></div>
+        <div class="body">
+          <div class="hero"><div class="t"><b>工作中</b><span>08:58 上班 · Kotara</span></div><div class="c">0:00 <small>已工作</small></div><div class="go"><i class="mdi mdi-qrcode-scan"></i>扫码下班</div></div>
+          <div class="card"><div class="rowi"><span>今天班次</span><em>09:00 – 17:30</em></div></div>
+        </div>
+        <div class="mask"><div class="sheet">
+          <div class="grab"></div>
+          <div class="okl"><i class="mdi mdi-check-circle"></i>打卡成功 · Kotara · 08:58</div>
+          <h3>开启 Kotara 对讲？</h3>
+          <ul>
+            <li><i class="mdi mdi-microphone"></i>在门店群里按住说话，同事马上听到</li>
+            <li><i class="mdi mdi-lock-outline"></i>锁屏也能听和说</li>
+            <li><i class="mdi mdi-clock-outline"></i>打下班卡自动关闭，上班时也能随时关</li>
+          </ul>
+          <button>开启对讲</button>
+          <button class="sec2">这次不开</button>
+          <div class="tiny">第一次开启时，手机会询问麦克风权限</div>
+          <div class="home"></div>
+        </div></div>
+      </div>
+      <div class="cap"><b>6</b><div><h3>打卡后提示开启</h3><p>打卡成功才弹，一张上班卡只弹一次。点「开启对讲」后直接进本店门店群，停在第 7 屏。</p></div></div>
+    </div>
+
+    <!-- 7 门店群：对讲待机 -->
+    <div class="col" data-n="7">
+      <div class="phone">
+        <div class="status"><span>9:41</span><span><i class="mdi mdi-signal"></i><i class="mdi mdi-wifi"></i><i class="mdi mdi-battery"></i></span></div>
+        <div class="hdr"><div class="ib"><i class="mdi mdi-chevron-left"></i></div><div class="tt"><h2>Kotara 门店群</h2><span>18 人 · 门店群</span></div><div class="ib"><i class="mdi mdi-dots-horizontal"></i></div></div>
+        <div class="body"><div class="pinbar"><i class="mdi mdi-bullhorn-outline"></i><span>群公告：12 月 15 日起延长营业到 21:00</span><i class="mdi mdi-chevron-right"></i></div><div class="icbar"><i class="mdi mdi-radio-handheld"></i><span class="t">对讲已开 · 4 人在线</span><div class="sw on"></div></div><div class="msgs"><div class="sep">今天 09:12</div><div class="m"><div class="av s a3">N</div><div class="w"><div class="who">Noah</div><div class="bub">3 号货架彩灯快没了，能补吗？</div></div></div><div class="m me"><div class="av s a5">L</div><div class="w"><div class="bub">仓库还有 240，我下午订货补上。</div><div class="read">12 人已读</div></div></div><div class="m"><div class="av s a2">M</div><div class="w"><div class="who">Mia<span class="tag t-ok">店长</span></div><div class="bub"><div class="quote">Liam：仓库还有 240，我下午订货补上。</div><span class="at">@Liam</span> 好的，价签也重打一下</div></div></div></div><div class="pp"><div class="r"><div class="sd"><i class="mdi mdi-keyboard-outline"></i>打字</div><div class="halo"><div class="btn"><i class="mdi mdi-microphone"></i>按住说话</div></div><div class="sd"><i class="mdi mdi-account-group-outline"></i>在线 4</div></div><div class="tip">松开结束 · 一次最多 30 秒</div></div></div>
+        <div class="home"></div>
+      </div>
+      <div class="cap"><b>7</b><div><h3>门店群 · 对讲</h3><p>底部换成按住说话，上面的聊天记录照常看。左边回到打字，右边看谁在线。</p></div></div>
+    </div>
+
+    <!-- 8 门店群：我在说 -->
+    <div class="col" data-n="8">
+      <div class="phone">
+        <div class="status"><span>9:41</span><span><i class="mdi mdi-signal"></i><i class="mdi mdi-wifi"></i><i class="mdi mdi-battery"></i></span></div>
+        <div class="hdr"><div class="ib"><i class="mdi mdi-chevron-left"></i></div><div class="tt"><h2>Kotara 门店群</h2><span>18 人 · 门店群</span></div><div class="ib"><i class="mdi mdi-dots-horizontal"></i></div></div>
+        <div class="body"><div class="pinbar"><i class="mdi mdi-bullhorn-outline"></i><span>群公告：12 月 15 日起延长营业到 21:00</span><i class="mdi mdi-chevron-right"></i></div><div class="icbar me"><span class="wave"><u style="height:8px"></u><u style="height:14px"></u><u style="height:20px"></u><u style="height:12px"></u><u style="height:17px"></u><u style="height:9px"></u></span><span class="t">我在说 0:12 / 0:30</span><div class="sw on"></div></div><div class="msgs"><div class="sep">今天 09:12</div><div class="m"><div class="av s a3">N</div><div class="w"><div class="who">Noah</div><div class="bub">3 号货架彩灯快没了，能补吗？</div></div></div><div class="m me"><div class="av s a5">L</div><div class="w"><div class="bub">仓库还有 240，我下午订货补上。</div><div class="read">12 人已读</div></div></div><div class="m"><div class="av s a2">M</div><div class="w"><div class="who">Mia<span class="tag t-ok">店长</span></div><div class="bub"><div class="quote">Liam：仓库还有 240，我下午订货补上。</div><span class="at">@Liam</span> 好的，价签也重打一下</div></div></div></div><div class="pp"><div class="r"><div class="sd"><i class="mdi mdi-keyboard-outline"></i>打字</div><div class="halo me"><div class="btn"><i class="mdi mdi-microphone"></i>松开结束</div></div><div class="sd"><i class="mdi mdi-account-group-outline"></i>在线 4</div></div><div class="tip">还剩 18 秒 · 3 人在听</div></div></div>
+        <div class="home"></div>
+      </div>
+      <div class="cap"><b>8</b><div><h3>门店群 · 我在说</h3><p>外圈走时间，松开或满 30 秒就结束。同时只能一人说，其他人的按钮会变灰。</p></div></div>
+    </div>
+
+    <!-- 9 门店群：别人在说 -->
+    <div class="col" data-n="9">
+      <div class="phone">
+        <div class="status"><span>9:41</span><span><i class="mdi mdi-signal"></i><i class="mdi mdi-wifi"></i><i class="mdi mdi-battery"></i></span></div>
+        <div class="hdr"><div class="ib"><i class="mdi mdi-chevron-left"></i></div><div class="tt"><h2>Kotara 门店群</h2><span>18 人 · 门店群</span></div><div class="ib"><i class="mdi mdi-dots-horizontal"></i></div></div>
+        <div class="body"><div class="pinbar"><i class="mdi mdi-bullhorn-outline"></i><span>群公告：12 月 15 日起延长营业到 21:00</span><i class="mdi mdi-chevron-right"></i></div><div class="icbar"><span class="wave"><u style="height:8px"></u><u style="height:14px"></u><u style="height:20px"></u><u style="height:12px"></u><u style="height:17px"></u><u style="height:9px"></u></span><span class="t">Mia 正在说 0:05</span><div class="sw on"></div></div><div class="msgs"><div class="sep">今天 09:12</div><div class="m"><div class="av s a3">N</div><div class="w"><div class="who">Noah</div><div class="bub">3 号货架彩灯快没了，能补吗？</div></div></div><div class="m me"><div class="av s a5">L</div><div class="w"><div class="bub">仓库还有 240，我下午订货补上。</div><div class="read">12 人已读</div></div></div><div class="m"><div class="av s a2">M</div><div class="w"><div class="who">Mia<span class="tag t-ok">店长</span></div><div class="bub"><div class="quote">Liam：仓库还有 240，我下午订货补上。</div><span class="at">@Liam</span> 好的，价签也重打一下</div></div></div></div><div class="pp"><div class="r"><div class="sd"><i class="mdi mdi-keyboard-outline"></i>打字</div><div class="halo busy"><div class="btn"><i class="mdi mdi-microphone-off"></i>请稍等</div></div><div class="sd"><i class="mdi mdi-account-group-outline"></i>在线 4</div></div><div class="tip">Mia 说完再按</div></div></div>
+        <div class="home"></div>
+      </div>
+      <div class="cap"><b>9</b><div><h3>门店群 · 别人在说</h3><p>按钮变灰，顶上写明谁在说、说了多久。对方说完，按钮立刻恢复。</p></div></div>
+    </div>
+
+    <!-- 10 门店群：边打字边听 -->
+    <div class="col" data-n="10">
+      <div class="phone">
+        <div class="status"><span>9:41</span><span><i class="mdi mdi-signal"></i><i class="mdi mdi-wifi"></i><i class="mdi mdi-battery"></i></span></div>
+        <div class="hdr"><div class="ib"><i class="mdi mdi-chevron-left"></i></div><div class="tt"><h2>Kotara 门店群</h2><span>18 人 · 门店群</span></div><div class="ib"><i class="mdi mdi-dots-horizontal"></i></div></div>
+        <div class="body"><div class="pinbar"><i class="mdi mdi-bullhorn-outline"></i><span>群公告：12 月 15 日起延长营业到 21:00</span><i class="mdi mdi-chevron-right"></i></div><div class="icbar"><span class="wave"><u style="height:8px"></u><u style="height:14px"></u><u style="height:20px"></u><u style="height:12px"></u><u style="height:17px"></u><u style="height:9px"></u></span><span class="t">Mia 正在说 0:05</span><div class="sw on"></div></div><div class="msgs"><div class="sep">今天 09:12</div><div class="m"><div class="av s a3">N</div><div class="w"><div class="who">Noah</div><div class="bub">3 号货架彩灯快没了，能补吗？</div></div></div><div class="m me"><div class="av s a5">L</div><div class="w"><div class="bub">仓库还有 240，我下午订货补上。</div><div class="read">12 人已读</div></div></div><div class="m"><div class="av s a2">M</div><div class="w"><div class="who">Mia<span class="tag t-ok">店长</span></div><div class="bub"><div class="quote">Liam：仓库还有 240，我下午订货补上。</div><span class="at">@Liam</span> 好的，价签也重打一下</div></div></div></div><div class="composer"><i class="mdi mdi-plus-circle-outline"></i><div class="inp filled">价签打好了<span class="caret"></span></div><div class="send"><i class="mdi mdi-send"></i></div></div></div>
+        <div class="home"></div>
+      </div>
+      <div class="cap"><b>10</b><div><h3>边打字边听</h3><p>打字时照样听得到，顶上显示谁在说。切到别的页面、锁屏也继续听。</p></div></div>
+    </div>
+
+  </div>
+  <div class="row">
+
+    <!-- 11 苹果手机锁屏（示意） -->
+    <div class="col" data-n="11">
+      <div class="phone lock">
+        <div class="status"><span>9:41</span><span><i class="mdi mdi-signal"></i><i class="mdi mdi-wifi"></i><i class="mdi mdi-battery"></i></span></div>
+        <div class="demo"><i class="mdi mdi-information-outline"></i>苹果系统界面 · 示意</div>
+        <div class="lkt"><span>12月14日 星期一</span><b>9:41</b></div>
+        <div style="flex:1"></div>
+        <div class="tips"><div><i class="mdi mdi-check"></i>App 能定的：频道名称、频道图片、说话人名字</div><div><i class="mdi mdi-close"></i>App 改不了的：按钮、颜色、位置，也藏不掉「离开」</div></div>
+        <div class="ptcard"><div class="h"><div class="av a1"><i class="mdi mdi-storefront-outline"></i></div><div><h4>Kotara 门店群</h4><p><span class="wave"><u style="height:8px"></u><u style="height:14px"></u><u style="height:20px"></u><u style="height:12px"></u><u style="height:17px"></u><u style="height:9px"></u></span>Mia 正在说</p></div></div><div class="bt"><div><i class="mdi mdi-close"></i>离开</div><div class="go"><i class="mdi mdi-microphone"></i>说话</div></div></div>
+        <div class="home"></div>
+      </div>
+      <div class="cap"><b>11</b><div><h3>苹果手机锁屏</h3><p>示意图，以系统实际样子为准。点「离开」等于员工自己关闭对讲。</p></div></div>
+    </div>
+
+    <!-- 12 安卓手机锁屏（示意） -->
+    <div class="col" data-n="12">
+      <div class="phone lock">
+        <div class="status"><span>9:41</span><span><i class="mdi mdi-signal"></i><i class="mdi mdi-wifi"></i><i class="mdi mdi-battery"></i></span></div>
+        <div class="demo"><i class="mdi mdi-information-outline"></i>安卓系统界面 · 示意</div>
+        <div class="lkt and"><b>9:41</b><span>12月14日 周一</span></div>
+        <div class="ntf"><div class="a"><i class="mdi mdi-radio-handheld"></i>HB · 对讲</div><h4>Kotara 门店群 · 对讲已开</h4><p>在线 4 人 · 现在没人说话</p><div class="ac"><span>说话</span><span>关闭对讲</span></div></div>
+        <div style="flex:1"></div>
+        <div class="tips"><div><i class="mdi mdi-check"></i>App 能定的：标题、说明文字、两个按钮</div><div><i class="mdi mdi-close"></i>App 改不了的：外观，以及手机是否设成锁屏不显示通知</div><div><i class="mdi mdi-gesture-tap"></i>通知按钮不能按住：点「说话」开始，再点一次结束</div></div>
+        <div class="home"></div>
+      </div>
+      <div class="cap"><b>12</b><div><h3>安卓手机锁屏</h3><p>示意图，各品牌样子不同。对讲开着时一直有这条通知，点它进门店群。</p></div></div>
+    </div>
+
+    <!-- 13 谁在线 -->
+    <div class="col" data-n="13">
+      <div class="phone">
+        <div class="status"><span>9:41</span><span><i class="mdi mdi-signal"></i><i class="mdi mdi-wifi"></i><i class="mdi mdi-battery"></i></span></div>
+        <div class="hdr"><div class="ib"><i class="mdi mdi-chevron-left"></i></div><div class="tt"><h2>Kotara 门店群</h2><span>18 人 · 门店群</span></div><div class="ib"><i class="mdi mdi-dots-horizontal"></i></div></div>
+        <div class="body"><div class="pinbar"><i class="mdi mdi-bullhorn-outline"></i><span>群公告：12 月 15 日起延长营业到 21:00</span><i class="mdi mdi-chevron-right"></i></div><div class="icbar"><i class="mdi mdi-radio-handheld"></i><span class="t">对讲已开 · 4 人在线</span><div class="sw on"></div></div><div class="msgs"><div class="sep">今天 09:12</div><div class="m"><div class="av s a3">N</div><div class="w"><div class="who">Noah</div><div class="bub">3 号货架彩灯快没了，能补吗？</div></div></div><div class="m me"><div class="av s a5">L</div><div class="w"><div class="bub">仓库还有 240，我下午订货补上。</div><div class="read">12 人已读</div></div></div><div class="m"><div class="av s a2">M</div><div class="w"><div class="who">Mia<span class="tag t-ok">店长</span></div><div class="bub"><div class="quote">Liam：仓库还有 240，我下午订货补上。</div><span class="at">@Liam</span> 好的，价签也重打一下</div></div></div></div><div class="pp"><div class="r"><div class="sd"><i class="mdi mdi-keyboard-outline"></i>打字</div><div class="halo"><div class="btn"><i class="mdi mdi-microphone"></i>按住说话</div></div><div class="sd"><i class="mdi mdi-account-group-outline"></i>在线 4</div></div><div class="tip">松开结束 · 一次最多 30 秒</div></div></div>
+        <div class="home"></div>
+        <div class="mask"><div class="sheet">
+          <div class="grab"></div>
+          <h3 style="margin-top:4px">对讲在线 4 人</h3>
+          <div class="sub">今天在 Kotara 打卡上班的同事</div>
+          <div class="mem"><div class="av s a2">M</div><div class="nm">Mia<span class="tag t-ok">店长</span></div><em class="on">在线</em></div>
+          <div class="mem"><div class="av s a5">L</div><div class="nm">Liam（我）</div><em class="on">在线</em></div>
+          <div class="mem"><div class="av s a3">N</div><div class="nm">Noah</div><em class="on">在线</em></div>
+          <div class="mem"><div class="av s a1">A</div><div class="nm">Ava</div><em class="on">在线</em></div>
+          <div class="mem dim"><div class="av s a4">C</div><div class="nm">Chloe</div><em>没开对讲</em></div>
+          <div class="tiny" style="padding:14px 0 10px"><i class="mdi mdi-volume-high"></i> 没接耳机时外放，接上耳机走耳机</div>
+          <div class="home"></div>
+        </div></div>
+      </div>
+      <div class="cap"><b>13</b><div><h3>谁在线</h3><p>在第 7 屏点「在线 4」弹出。只列今天在这家店打卡上班的人，没开对讲的也看得到。</p></div></div>
+    </div>
+
+    <!-- 14 员工自己关闭后 -->
+    <div class="col" data-n="14">
+      <div class="phone">
+        <div class="status"><span>11:20</span><span><i class="mdi mdi-signal"></i><i class="mdi mdi-wifi"></i><i class="mdi mdi-battery"></i></span></div>
+        <div class="hdr"><div class="ib"><i class="mdi mdi-chevron-left"></i></div><div class="tt"><h2>Kotara 门店群</h2><span>18 人 · 门店群</span></div><div class="ib"><i class="mdi mdi-dots-horizontal"></i></div></div>
+        <div class="body"><div class="pinbar"><i class="mdi mdi-bullhorn-outline"></i><span>群公告：12 月 15 日起延长营业到 21:00</span><i class="mdi mdi-chevron-right"></i></div><div class="icbar off"><i class="mdi mdi-radio-handheld"></i><span class="t">对讲已关 · 3 人在线</span><div class="sw"></div></div><div class="msgs"><div class="sep">今天 09:12</div><div class="m"><div class="av s a3">N</div><div class="w"><div class="who">Noah</div><div class="bub">3 号货架彩灯快没了，能补吗？</div></div></div><div class="m me"><div class="av s a5">L</div><div class="w"><div class="bub">仓库还有 240，我下午订货补上。</div><div class="read">12 人已读</div></div></div><div class="m"><div class="av s a2">M</div><div class="w"><div class="who">Mia<span class="tag t-ok">店长</span></div><div class="bub"><div class="quote">Liam：仓库还有 240，我下午订货补上。</div><span class="at">@Liam</span> 好的，价签也重打一下</div></div></div></div><div class="toast">对讲已关闭，这次上班不再弹提示</div><div class="composer"><i class="mdi mdi-plus-circle-outline"></i><div class="inp">发消息<i class="mdi mdi-microphone-outline"></i></div><div class="walk off"><i class="mdi mdi-radio-handheld"></i></div></div></div>
+        <div class="home"></div>
+      </div>
+      <div class="cap"><b>14</b><div><h3>自己关闭后</h3><p>拨开关就关，群聊照常用。想再用，拨回开关或点右下角对讲机按钮，立即打开。</p></div></div>
+    </div>
+
+    <!-- 15 下班后不可用 -->
+    <div class="col" data-n="15">
+      <div class="phone">
+        <div class="status"><span>17:32</span><span><i class="mdi mdi-signal"></i><i class="mdi mdi-wifi"></i><i class="mdi mdi-battery"></i></span></div>
+        <div class="hdr"><div class="ib"><i class="mdi mdi-chevron-left"></i></div><div class="tt"><h2>Kotara 门店群</h2><span>18 人 · 门店群</span></div><div class="ib"><i class="mdi mdi-dots-horizontal"></i></div></div>
+        <div class="body"><div class="pinbar"><i class="mdi mdi-bullhorn-outline"></i><span>群公告：12 月 15 日起延长营业到 21:00</span><i class="mdi mdi-chevron-right"></i></div><div class="icbar off"><i class="mdi mdi-radio-handheld"></i><span class="t">对讲 · 打卡上班后可用</span><a>去打卡</a></div><div class="msgs"><div class="sep">今天 09:12</div><div class="m"><div class="av s a3">N</div><div class="w"><div class="who">Noah</div><div class="bub">3 号货架彩灯快没了，能补吗？</div></div></div><div class="m me"><div class="av s a5">L</div><div class="w"><div class="bub">仓库还有 240，我下午订货补上。</div><div class="read">12 人已读</div></div></div><div class="m"><div class="av s a2">M</div><div class="w"><div class="who">Mia<span class="tag t-ok">店长</span></div><div class="bub"><div class="quote">Liam：仓库还有 240，我下午订货补上。</div><span class="at">@Liam</span> 好的，价签也重打一下</div></div></div></div><div class="toast">你 17:30 打了下班卡，对讲已自动关闭</div><div class="composer"><i class="mdi mdi-plus-circle-outline"></i><div class="inp">发消息<i class="mdi mdi-microphone-outline"></i></div><div class="send" style="opacity:.35"><i class="mdi mdi-send"></i></div></div></div>
+        <div class="home"></div>
+      </div>
+      <div class="cap"><b>15</b><div><h3>下班后不可用</h3><p>打下班卡、门店日结或到 24:00 自动关。只停对讲，群聊下班后还能看、能发。</p></div></div>
+    </div>
+
+  </div>
+  <div class="sec"><h2>语音消息和推送</h2><p>语音消息随时能发，不用打卡；推送直接显示消息内容</p></div>
+  <div class="row">
+
+    <!-- 16 录语音消息 -->
+    <div class="col" data-n="16">
+      <div class="phone">
+        <div class="status"><span>9:41</span><span><i class="mdi mdi-signal"></i><i class="mdi mdi-wifi"></i><i class="mdi mdi-battery"></i></span></div>
+        <div class="hdr"><div class="ib"><i class="mdi mdi-chevron-left"></i></div><div class="tt"><h2>Kotara 门店群</h2><span>18 人 · 门店群</span></div><div class="ib"><i class="mdi mdi-dots-horizontal"></i></div></div>
+        <div class="body">
+          <div class="pinbar"><i class="mdi mdi-bullhorn-outline"></i><span>群公告：12 月 15 日起延长营业到 21:00</span><i class="mdi mdi-chevron-right"></i></div>
+          <div class="icbar"><i class="mdi mdi-radio-handheld"></i><span class="t">对讲已开 · 4 人在线</span><div class="sw on"></div></div>
+          <div class="msgs">
+            <div class="sep">今天 09:12</div>
+            <div class="m"><div class="av s a3">N</div><div class="w"><div class="who">Noah</div><div class="vrow"><div class="bub"><span class="voice"><i class="mdi mdi-play-circle"></i><span class="wave"><u style="height:6px"></u><u style="height:12px"></u><u style="height:18px"></u><u style="height:9px"></u><u style="height:15px"></u><u style="height:20px"></u><u style="height:11px"></u><u style="height:16px"></u><u style="height:7px"></u><u style="height:13px"></u></span><b>0:08</b></span></div><span class="new"></span></div></div></div>
+            <div class="m me"><div class="av s a5">L</div><div class="w"><div class="bub"><span class="voice"><i class="mdi mdi-play-circle"></i><span class="wave"><u style="height:9px"></u><u style="height:16px"></u><u style="height:7px"></u><u style="height:13px"></u><u style="height:19px"></u><u style="height:10px"></u></span><b>0:04</b></span></div><div class="read">12 人已读</div></div></div>
+            <div class="m"><div class="av s a2">M</div><div class="w"><div class="who">Mia<span class="tag t-ok">店长</span></div><div class="bub"><span class="at">@Liam</span> 好的，价签也重打一下</div></div></div>
+          </div>
+          <div class="rec"><span class="wave"><u style="height:10px"></u><u style="height:18px"></u><u style="height:28px"></u><u style="height:14px"></u><u style="height:24px"></u><u style="height:30px"></u><u style="height:16px"></u><u style="height:22px"></u><u style="height:12px"></u><u style="height:26px"></u><u style="height:18px"></u><u style="height:10px"></u></span><b>0:12 / 1:00</b><span class="d">上滑取消<br>录音时听不到对讲</span></div>
+          <div class="composer"><i class="mdi mdi-keyboard-outline"></i><div class="hold">松开发送</div></div>
+        </div>
+        <div class="home"></div>
+      </div>
+      <div class="cap"><b>16</b><div><h3>录语音消息</h3><p>点输入框里的话筒，按住录、松开发，最长 1 分钟。消息留在群里，点一下播放，没听过的带红点。</p></div></div>
+    </div>
+
+    <!-- 17 推送 -->
+    <div class="col" data-n="17">
+      <div class="phone lock">
+        <div class="status"><span>9:41</span><span><i class="mdi mdi-signal"></i><i class="mdi mdi-wifi"></i><i class="mdi mdi-battery"></i></span></div>
+        <div class="demo"><i class="mdi mdi-information-outline"></i>手机系统界面 · 示意</div>
+        <div class="lkt"><span>12月14日 星期一</span><b>9:41</b></div>
+        <div style="flex:1"></div>
+        <div class="push"><div class="a"><span>HB</span><span>现在</span></div><h4>Kotara 门店群</h4><p>Mia 提到了你：好的，价签也重打一下</p></div>
+        <div class="push"><div class="a"><span>HB</span><span>3 分钟前</span></div><h4>仓库发货群</h4><p>Ethan：[语音 8 秒]</p></div>
+        <div class="push"><div class="a"><span>HB</span><span>10 分钟前</span></div><h4>公司公告</h4><p>总部：圣诞季营业时间与陈列要求已发布</p></div>
+        <div class="tips" style="margin-top:10px"><div><i class="mdi mdi-eye-off-outline"></i>不想让旁人看到，可在手机设置里关掉通知预览</div></div>
+        <div class="home"></div>
+      </div>
+      <div class="cap"><b>17</b><div><h3>推送带内容</h3><p>标题是群名，正文是谁说了什么；图片、语音、商品写成方括号。发出去的推送，撤回消息也收不回来。</p></div></div>
+    </div>
+
+  </div>
+</div>
+<script>
+  // ?only=N 只出第 N 张单屏图；并把内容高度写进 DOM，供 --dump-dom 读取后定截图高度
+  const only = new URLSearchParams(location.search).get("only");
+  if (only) {
+    document.querySelector(".board-head").style.display = "none";
+    document.querySelectorAll(".sec").forEach((e) => { e.style.display = "none"; });
+    document.querySelectorAll(".col").forEach((c) => { if (c.dataset.n !== only) c.style.display = "none"; });
+    // 整行都不显示的也藏掉，并去掉行距，否则后两行的单屏图顶部会多出空白
+    document.querySelectorAll(".row").forEach((r) => { r.style.marginTop = "0"; if (!r.querySelector(`[data-n="${only}"]`)) r.style.display = "none"; });
+    document.body.style.width = "487px";
+  }
+  document.fonts.ready.then(() => {
+    const over = [...document.querySelectorAll(".phone .body, .list")].map((e) => e.scrollHeight - e.clientHeight)
+      .concat([...document.querySelectorAll(".msgs")].map((e) => Math.round(e.getBoundingClientRect().top - e.firstElementChild.getBoundingClientRect().top)));
+    document.body.setAttribute("data-h", document.body.offsetHeight);
+    document.body.setAttribute("data-overflow", over.join(","));
+  });
+</script>
+</body>
+</html>

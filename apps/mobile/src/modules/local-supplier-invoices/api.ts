@@ -162,7 +162,11 @@ export function buildInvoiceGridRequest(query: InvoiceGridQuery): GridRequest {
   const storeFilter = storeCode
     ? { filterType: "text" as const, type: "equals", filter: storeCode }
     : null;
-  const supplierFilter = textFilter(query.filters?.supplierCode);
+  const supplierCode = query.filters?.supplierCode?.trim();
+  // 供应商编码必须精确匹配：用「包含」时选 250 会把 SP2501030001、SP2502280001 等别家的单一起带出来。
+  const supplierFilter = supplierCode
+    ? { filterType: "text" as const, type: "equals", filter: supplierCode }
+    : null;
   const invoiceFilter = textFilter(query.filters?.invoiceNo);
   const productFilter = textFilter(query.filters?.productKeyword);
   const inboundStatus = query.filters?.inboundStatus;

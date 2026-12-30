@@ -1,0 +1,6 @@
+{
+  "name": "hb-spp-scanner",
+  "version": "0.1.0",
+  "description": "HB POS Android tablet classic Bluetooth (SPP) barcode scanner transport",
+  "private": true
+}

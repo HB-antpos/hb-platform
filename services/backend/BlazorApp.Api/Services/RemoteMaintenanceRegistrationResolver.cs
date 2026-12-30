@@ -8,13 +8,14 @@ using BlazorApp.Shared.Models.POSM;
 namespace BlazorApp.Api.Services;
 
 /// <summary>
-/// 将远程维护快照解析到当前仍可证明的 Windows POS 注册行。
+/// 将远程维护快照解析到当前仍可证明的 POS 注册行：Windows 收银机，以及直接匹配的安卓平板 POS。
 /// </summary>
 public static class RemoteMaintenanceRegistrationResolver
 {
     private const int EnabledDeviceStatus = 1;
     private const string PosDeviceType = "POS";
     private const string WindowsDeviceSystem = "Windows";
+    private const string AndroidTabletDeviceSystem = "AndroidTablet";
     private const int QueryBatchSize = 1000;
     private const string RebindKind = "Rebind";
 
@@ -185,10 +186,16 @@ public static class RemoteMaintenanceRegistrationResolver
         IReadOnlyList<RegistrationRow> rows)
     {
         var latest = rows[^1];
-        return latest.Id == snapshot.DeviceRegistrationId && IsEnabledWindowsPos(latest)
+        // 安卓平板 POS 只走直接匹配（该硬件最新一条注册仍是快照登记的那条且启用）；改绑证明链仍只认 Windows。
+        return latest.Id == snapshot.DeviceRegistrationId && (IsEnabledWindowsPos(latest) || IsEnabledAndroidTabletPos(latest))
             ? latest
             : null;
     }
+
+    private static bool IsEnabledAndroidTabletPos(RegistrationRow row) =>
+        row.Status == EnabledDeviceStatus
+        && string.Equals(Normalize(row.DeviceType), PosDeviceType, StringComparison.OrdinalIgnoreCase)
+        && string.Equals(Normalize(row.DeviceSystem), AndroidTabletDeviceSystem, StringComparison.OrdinalIgnoreCase);
 
     private static RebindResolution? ResolveThroughRebind(
         RemoteMaintenanceDevice snapshot,

@@ -8,6 +8,9 @@ export type AdvertisementMediaType = 'Image' | 'Video'
  */
 export type AdvertisementOrientation = 'Landscape' | 'Portrait' | 'Any'
 
+/** 有客显、会播广告的收银端；手持端不播广告，不能作为投放目标。 */
+export type AdvertisementDeviceSystem = 'Windows' | 'AndroidTablet' | 'iPadOS'
+
 export interface AdvertisementStoreItemDto {
   storeCode: string
   storeName?: string
@@ -18,6 +21,17 @@ export interface AdvertisementStoreOptionDto {
   storeCode: string
   storeName?: string | null
   brandName?: string | null
+}
+
+/** 「指定单台」选择器的选项（GET /api/react/v1/advertisements/device-options），只含启用中的设备。 */
+export interface AdvertisementDeviceOptionDto {
+  deviceCode: string
+  deviceSystem: AdvertisementDeviceSystem
+  storeCode: string
+  storeName?: string | null
+  remarks?: string | null
+  /** UTC，带 Z。 */
+  lastHeartbeatAt?: string | null
 }
 
 export interface AdvertisementListDto {
@@ -36,6 +50,9 @@ export interface AdvertisementListDto {
   /** 素材像素宽高，旧数据或读取失败时为 null。 */
   mediaWidth?: number | null
   mediaHeight?: number | null
+  /** 投放设备：按类型或指定单台，二选一；都为空 = 全部设备。service 层把缺省兜底为空数组。 */
+  targetDeviceSystems: AdvertisementDeviceSystem[]
+  targetDeviceCodes: string[]
   effectiveStart: string
   effectiveEnd: string
   isEnabled: boolean
@@ -59,6 +76,9 @@ export interface CreateAdvertisementDto {
   /** 素材像素宽高：两者要么都有、要么都为 null。 */
   mediaWidth: number | null
   mediaHeight: number | null
+  /** 两项都必须传：服务端把「两项都不传」当作旧客户端、保持原值，漏传会导致改不回「全部设备」。 */
+  targetDeviceSystems: AdvertisementDeviceSystem[]
+  targetDeviceCodes: string[]
   effectiveStart: string
   effectiveEnd: string
   isEnabled: boolean
@@ -101,6 +121,8 @@ export interface AdvertisementPayloadInput {
   orientation?: AdvertisementOrientation | string | null
   mediaWidth?: number | null
   mediaHeight?: number | null
+  targetDeviceSystems?: AdvertisementDeviceSystem[]
+  targetDeviceCodes?: string[]
   effectiveStart: string | { toISOString: () => string }
   effectiveEnd: string | { toISOString: () => string }
   isEnabled?: boolean

@@ -1,16 +1,16 @@
 import { MaterialCommunityIcons } from "@expo/vector-icons";
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useTranslation } from "react-i18next";
 import {
   ActivityIndicator,
   Keyboard,
   Linking,
   Modal,
+  Platform,
   ScrollView,
   StyleSheet,
   Text,
   View,
-  useWindowDimensions,
   type StyleProp,
   type ViewStyle,
 } from "react-native";
@@ -25,6 +25,21 @@ import {
 } from "@hb/pos-api-client/transport-failover";
 
 import { useApiEntrySettings } from "./api-entry-settings";
+import { BleScannerCard } from "./ble-scanner-settings";
+import {
+  ConnectionTiles,
+  PeripheralTabs,
+  SetupSteps,
+  type ConnectionTile,
+  type PeripheralTabId,
+  type PeripheralTabOption,
+} from "./peripheral-connection-ui";
+import { SppScannerCard } from "./spp-scanner-settings";
+import {
+  RemoteAssistCard,
+  type RemoteAssistInstallAuditHandler,
+} from "./remote-assist-settings";
+import { ScanRepeatWindowControl } from "./scan-repeat-window-control";
 import {
   resolveSettingsLocale,
   settingsText,
@@ -54,11 +69,16 @@ import {
   HidScannerCapture,
   type HidScannerRouter,
 } from "@/core/peripherals/scanner";
+import type { BleScannerStatus } from "@/core/peripherals/scanner/ble/ble-scanner-controller";
+import type { BleScannerService } from "@/core/peripherals/scanner/ble/ble-scanner-service";
+import type { ScanRepeatWindowSetting } from "@/core/peripherals/scanner/scan-repeat-window-setting";
+import { isPausedForSerial } from "@/core/peripherals/scanner/spp/pause-ble-while-serial";
 import {
   DEFAULT_LOCAL_HBPOS_API_BASE_URL,
   DEFAULT_REMOTE_HBPOS_API_BASE_URL,
 } from "@hb/pos-domain/core/security/pos-api-addresses";
 import type { CatalogRefreshState } from "@/features/catalog/catalog-refresh-coordinator";
+import type { RemoteAssistService } from "@/features/remote-assist/remote-assist-service";
 import { CameraScannerModal } from "@/features/scanner-camera/camera-scanner-modal";
 import { zellerSettingsText } from "@/features/zeller-terminal/zeller-settings-copy";
 import { ZellerSettingsPanel } from "@/features/zeller-terminal/zeller-settings-panel";
@@ -76,6 +96,7 @@ import {
 import { PosPill, type PosPillTone } from "@/ui/controls/pos-pill";
 import { PosPressable } from "@/ui/controls/pos-pressable";
 import { PosSegmented } from "@/ui/controls/pos-segmented";
+import type { SquareDirectView } from "@/features/payments/square/direct";
 import { PosSwitch } from "@/ui/controls/pos-switch";
 import {
   POS_SETTING_KEYS,
@@ -88,6 +109,8 @@ import {
 import { PosPageHeader, PosScreenFrame } from "@/ui/shell/pos-screen-frame";
 import { usePosShellStore } from "@/ui/shell/pos-shell-store";
 import { PosThemePicker } from "@/ui/shell/pos-theme-picker";
+import { usePosViewport } from "@/ui/shell/pos-viewport-fit";
+import { useScannerCaptureStatusReporter } from "@/ui/shell/scanner-capture-status";
 import {
   createPosStyles,
   posColors,
@@ -118,6 +141,7 @@ export type SettingsScreenPresenter = Pick<
   | "requestAppRestart"
   | "requestCatalogReset"
   | "requestDeviceReregistration"
+  | "requestForcedDeviceReregistration"
   | "previewDeviceReregistration"
   | "requestDeviceRegistrationReset"
   | "requestEnableZeller"
@@ -167,6 +191,12 @@ export type SettingsScreenPresenter = Pick<
   | "testPrinter"
   | "testScanner"
 > &
+  // 可选：远程协助安装结束后记员工审计；旧替身 / 其它运行时可不提供。
+  Partial<Pick<SettingsPresenter, "recordRemoteMaintenanceInstall">> &
+  // 可选：「客显小票二维码」开关；旧替身不提供时点开关不产生动作。
+  Partial<Pick<SettingsPresenter, "setCustomerDisplayReceiptQrEnabled">> &
+  // 可选：「直接连接 Square」；没接直连的运行时不显示这一块。
+  Partial<Pick<SettingsPresenter, "refreshSquareDirect" | "setSquareDirectEnabled">> &
   Readonly<{ getState(): SettingsState }>;
 
 type SettingsScreenProps = Readonly<{
@@ -179,12 +209,22 @@ type SettingsScreenProps = Readonly<{
   onOpenSyncHistory?(): void;
   presenter: SettingsScreenPresenter;
   scanner?: HidScannerRouter;
+  /** BLE 扫码枪服务；旧原生包（没有 ble-plx）不传，外设页不显示蓝牙扫码枪卡片。 */
+  bleScanner?: BleScannerService;
+  /** 经典蓝牙串口扫码枪服务；只有带原生模块的安卓平板传入，iPad 与旧安卓包不显示该卡片。 */
+  sppScanner?: BleScannerService;
+  /** 扫码枪重复读码过滤窗口；不传（测试桩、旧组合根）则外设页不显示「扫码枪重复读码过滤」卡片。 */
+  scanRepeatWindow?: ScanRepeatWindowSetting;
+  /** 安卓平板「远程协助」（公司版 RustDesk）；iPad 不传，不显示「远程协助」页签。 */
+  remoteAssist?: RemoteAssistService;
 }>;
 
 const NAV_ITEMS: readonly Readonly<{
   icon: PosIconName;
   label: SettingsCopyKey;
   pane: SettingsPane;
+  /** 只在安卓平板显示（组合根注入了远程协助服务）；其余页签始终显示。 */
+  requiresRemoteAssist?: boolean;
 }>[] = [
   { pane: "general", label: "navigation.general", icon: "cog-outline" },
   {
@@ -198,6 +238,12 @@ const NAV_ITEMS: readonly Readonly<{
     icon: "printer-outline",
   },
   { pane: "device", label: "navigation.device", icon: "tablet" },
+  {
+    pane: "remote-assist",
+    label: "navigation.remoteAssist",
+    icon: "remote-desktop",
+    requiresRemoteAssist: true,
+  },
   { pane: "hardware", label: "navigation.hardware", icon: "test-tube" },
 ];
 
@@ -230,11 +276,15 @@ const SETTINGS_COMPACT_NAVIGATION_WIDTH = 1100;
  */
 export function SettingsScreen({
   apiEntry,
+  bleScanner,
+  sppScanner,
   locale: localeOverride,
   onBack,
   onOpenNetworkCheck,
   onOpenSyncHistory,
   presenter,
+  remoteAssist,
+  scanRepeatWindow,
   scanner,
 }: SettingsScreenProps) {
   usePosThemeVersion();
@@ -250,14 +300,18 @@ export function SettingsScreen({
       void presenter.load();
     }
   }, [presenter]);
+  // 清除设备注册确认框要扫员工条码：期间设置页让出租约，由确认框自己申请并接收
+  //（captureDialogBarcode）。让出而不是叠放，避免两个 effect 的先后顺序决定码归谁。
+  const confirmationAwaitsScan =
+    state.confirmation?.kind === "reset-device-registration";
   useEffect(() => {
-    if (!scanner) return undefined;
-    scanner.pushContext("dialog");
-    return () => {
-      scanner.popContext();
-    };
-  }, [scanner]);
-  const setScannerStatus = usePosShellStore((current) => current.setScanner);
+    if (!scanner || confirmationAwaitsScan) return undefined;
+    // 用租约而不是 push/pop：卸载顺序与其他弹窗交错时也只释放自己这一层；
+    // BLE 扫码枪也靠「栈顶是租约」判断设置页在收码（交给「等待一次扫码」）。
+    return scanner.acquireContext("dialog");
+  }, [confirmationAwaitsScan, scanner]);
+  // 与收银等页面共用顶栏扫码状态的汇总登记，页面切换时谁先谁后清理都不会互相覆盖。
+  const setScannerStatus = useScannerCaptureStatusReporter();
   const { i18n } = useTranslation();
   const locale =
     localeOverride ??
@@ -266,9 +320,9 @@ export function SettingsScreen({
     key: SettingsCopyKey,
     values?: Readonly<Record<string, string | number>>,
   ) => settingsText(locale, key, values);
-  const { width: windowWidth } = useWindowDimensions();
-  const modernPayments = state.activePane === "payments" &&
-    state.linklySetup?.terminals.value?.lineManagementSupported === true;
+  // 用缩放前的排版尺寸分档：iPad 竖屏 / 小窗口时整套界面按横屏尺寸排版再缩小，分档要跟实际排版一致。
+  const { width: windowWidth } = usePosViewport();
+  const modernPayments = state.activePane === "payments" && usesPaymentTabs(state);
   const interactionLocked = state.busy || state.confirmation !== null;
   const cancelConfirmation = (): void => {
     if (state.busy) return;
@@ -321,7 +375,9 @@ export function SettingsScreen({
             ]}
           >
             <Text style={styles.navigationTitle}>{t("navigation.title")}</Text>
-            {NAV_ITEMS.map((item) => (
+            {NAV_ITEMS.filter(
+              (item) => !item.requiresRemoteAssist || remoteAssist !== undefined,
+            ).map((item) => (
               <SectionNavButton
                 disabled={interactionLocked}
                 icon={item.icon}
@@ -387,11 +443,15 @@ export function SettingsScreen({
             {state.kind === "ready" ? (
               <SettingsPaneContent
                 apiEntry={apiEntry}
+                bleScanner={bleScanner}
+                sppScanner={sppScanner}
+                remoteAssist={remoteAssist}
                 locale={locale}
                 onBack={onBack}
                 onOpenNetworkCheck={onOpenNetworkCheck}
                 onOpenSyncHistory={onOpenSyncHistory}
                 presenter={presenter}
+                scanRepeatWindow={scanRepeatWindow}
                 scanner={scanner}
                 state={state}
               />
@@ -432,6 +492,9 @@ export function SettingsScreen({
               onConfirm={(employeeBarcode) =>
                 void presenter.confirmDangerousAction(employeeBarcode)
               }
+              scanner={scanner}
+              squareDirectPendingClaimCount={state.squareDirect?.pendingClaimCount ?? 0}
+              squareDirectPendingCount={state.squareDirect?.pendingCount ?? 0}
               storeCode={state.device.storeCode}
               deviceCode={state.device.deviceCode}
             />
@@ -487,15 +550,23 @@ export function SettingsUnavailableScreen({
 
 function SettingsPaneContent({
   apiEntry,
+  bleScanner,
+  sppScanner,
   locale,
   onBack,
   onOpenNetworkCheck,
   onOpenSyncHistory,
   presenter,
+  remoteAssist,
+  scanRepeatWindow,
   scanner,
   state,
 }: Readonly<{
   apiEntry: ApiEntrySettingsController | undefined;
+  bleScanner: BleScannerService | undefined;
+  sppScanner: BleScannerService | undefined;
+  remoteAssist: RemoteAssistService | undefined;
+  scanRepeatWindow: ScanRepeatWindowSetting | undefined;
   locale: SettingsLocale;
   onBack: (() => void) | undefined;
   onOpenNetworkCheck: (() => void) | undefined;
@@ -512,7 +583,15 @@ function SettingsPaneContent({
       );
     case "peripherals":
       return (
-        <PeripheralsPane locale={locale} presenter={presenter} state={state} />
+        <PeripheralsPane
+          bleScanner={bleScanner}
+          sppScanner={sppScanner}
+          locale={locale}
+          presenter={presenter}
+          scanRepeatWindow={scanRepeatWindow}
+          scanner={scanner}
+          state={state}
+        />
       );
     case "device":
       return (
@@ -522,6 +601,27 @@ function SettingsPaneContent({
           onOpenSyncHistory={onOpenSyncHistory}
           presenter={presenter}
           scanner={scanner}
+          state={state}
+        />
+      );
+    case "remote-assist":
+      // 没有服务（iPad）时导航里没有这个页签；万一状态里残留该分区，回落到总览而不是空白页。
+      return remoteAssist ? (
+        <RemoteAssistPane
+          locale={locale}
+          onInstallAudit={
+            presenter.recordRemoteMaintenanceInstall
+              ? (audit) => presenter.recordRemoteMaintenanceInstall!(audit)
+              : undefined
+          }
+          service={remoteAssist}
+        />
+      ) : (
+        <GeneralPane
+          apiEntry={apiEntry}
+          locale={locale}
+          onOpenNetworkCheck={onOpenNetworkCheck}
+          presenter={presenter}
           state={state}
         />
       );
@@ -1082,6 +1182,19 @@ function CatalogRefreshStatus({
   );
 }
 
+/**
+ * 支付页用页签布局（Square / Linkly / Zeller）还是旧布局。
+ * 只有服务器明确答复不支持线路管理，或没有权限、不加载线路时才用旧布局。
+ * 线路还没取到（加载中、断网、服务器连不上）不等于不支持：断网时页面要和联网时一样，
+ * 而且 Zeller 不经过我们的服务器，不能因为 Linkly 线路取不到就连页签都没有。
+ */
+function usesPaymentTabs(state: SettingsState): boolean {
+  const terminals = state.linklySetup?.terminals;
+  if (!terminals || !state.access.canConfigurePayments) return false;
+  if (terminals.value) return terminals.value.lineManagementSupported === true;
+  return terminals.kind !== "ready";
+}
+
 function PaymentsPane({
   locale,
   presenter,
@@ -1095,19 +1208,19 @@ function PaymentsPane({
   const [squarePicker, setSquarePicker] = useState<
     "device" | "location" | null
   >(null);
-  const modernLayout = state.linklySetup?.terminals.value?.lineManagementSupported === true;
+  const modernLayout = usesPaymentTabs(state);
   // 查看配置与启用支付分开，未配对线路也能进入管理页。
   const [providerPanel, setProviderPanel] = useState<PaymentProviderPanel>(
     state.paymentProviderDraft ?? "linkly",
   );
-  // Zeller 页签只在 App 根上提供了 Zeller 终端、并且当前构建开放时出现（正式版暂不开放），只接进页签式布局。
+  // Zeller 页签只在 App 根上提供了 Zeller 终端时出现（所有构建都开放，含正式版），只接进页签式布局。
   const zellerBoundary = useZellerTerminalBoundary();
   const zeller = zellerBoundary?.settingsTabAvailable ? zellerBoundary : null;
   const zellerPanelOpen = zeller !== null && modernLayout && providerPanel === "zeller";
   const providerTabs: readonly PaymentProviderPanel[] =
     zeller !== null ? ["square", "linkly", "zeller"] : ["square", "linkly"];
   // Square / Linkly 的环境切换与启用按钮只认这两家；停在 Zeller 页签时这些控件不显示。
-  // Zeller 页签不可用（例如正式版）而当前通道是 zeller 时，回落到 Linkly 面板，不留空白。
+  // Zeller 页签不可用（例如根上没有 Zeller 终端）而当前通道是 zeller 时，回落到 Linkly 面板，不留空白。
   const cardProviderPanel: "square" | "linkly" = providerPanel === "zeller" ? "linkly" : providerPanel;
   // Zeller SDK 只在第一次打开 Zeller 页签时才加载，不打开的人不受影响。
   const activateZeller = zeller?.activate;
@@ -1196,6 +1309,10 @@ function PaymentsPane({
         <PaneHint
           text={t(modernLayout ? "payments.manageSubtitle" : "payments.subtitle")}
         />
+        {/* 缺「设置支付终端」权限时整块控件灰显，且不加载 Linkly 线路、退回旧布局（没有 Zeller 页签）；明说原因，免得当成故障。 */}
+        {!state.access.canConfigurePayments ? (
+          <PaymentsPermissionNotice text={t("payments.noPermission")} />
+        ) : null}
         {catalogRefreshRunning ? (
           <CatalogBusyNotice text={t("payments.catalogBusy")} />
         ) : null}
@@ -1547,6 +1664,15 @@ function PaymentsPane({
                   </>
                 )}
               </View>
+              {state.squareDirect ? (
+                <SquareDirectSection
+                  disabled={disabled || catalogRefreshRunning}
+                  locale={locale}
+                  presenter={presenter}
+                  squareActive={state.paymentProvider === "square"}
+                  view={state.squareDirect}
+                />
+              ) : null}
               <View style={styles.actionRow}>
                 <ActionButton
                   disabled={squareRuntimeDisabled}
@@ -1794,6 +1920,110 @@ function SquareSummaryMetric({
   );
 }
 
+/** 「直接连接 Square」：关着时只有一行开关，打开后才显示状态；即点即存，不进支付设置草稿。 */
+function SquareDirectSection({
+  disabled,
+  locale,
+  presenter,
+  squareActive,
+  view,
+}: Readonly<{
+  disabled: boolean;
+  locale: SettingsLocale;
+  presenter: SettingsScreenPresenter;
+  /** 看已保存的通道，不看草稿：没在用 Square 时没有环境可以领授权。 */
+  squareActive: boolean;
+  view: SquareDirectView;
+}>) {
+  usePosThemeVersion();
+  const t = (
+    key: SettingsCopyKey,
+    values?: Readonly<Record<string, string | number>>,
+  ) => settingsText(locale, key, values);
+  // 已经打开的任何时候都能关掉。
+  const switchDisabled =
+    disabled || (!view.enabled && (!view.supported || !squareActive));
+  return (
+    <View style={styles.squareDeviceCodeSection} testID="settings-square-direct">
+      <View style={styles.switchRowGroup}>
+        <View style={styles.switchRow}>
+          <View style={styles.switchCopy}>
+            <Text style={styles.switchLabel}>{t("square.direct")}</Text>
+            <Text style={styles.switchHint} testID="settings-square-direct-hint">
+              {t(
+                !view.supported
+                  ? "square.directUnsupported"
+                  : !squareActive
+                    ? "square.directSaveFirst"
+                    : "square.directHint",
+              )}
+            </Text>
+          </View>
+          <PosSwitch
+            accessibilityLabel={t("square.direct")}
+            accessibilityRole="switch"
+            accessibilityState={{ checked: view.enabled, disabled: switchDisabled }}
+            disabled={switchDisabled}
+            onValueChange={(enabled) => void presenter.setSquareDirectEnabled?.(enabled)}
+            style={styles.settingSwitch}
+            testID="settings-square-direct-switch"
+            {...switchTint()}
+            value={view.enabled}
+          />
+        </View>
+      </View>
+      {view.enabled || view.pendingCount > 0 || view.pendingClaimCount > 0 ? (
+        <View style={styles.squareSummaryRow}>
+          {view.enabled ? (
+            <>
+              <SquareSummaryMetric
+                label={t("square.directStore")}
+                testID="settings-square-direct-store"
+                value={t(
+                  view.serverState === "enabled"
+                    ? "square.directStoreEnabled"
+                    : view.serverState === "disabled"
+                      ? "square.directStoreDisabled"
+                      : "square.directStoreUnknown",
+                )}
+              />
+              <SquareSummaryMetric
+                label={t("square.directValidUntil")}
+                testID="settings-square-direct-valid-until"
+                value={
+                  view.credentialValidUntilIso
+                    ? compactDate(view.credentialValidUntilIso)
+                    : t("square.directNoAccess")
+                }
+              />
+            </>
+          ) : null}
+          <SquareSummaryMetric
+            label={t("square.directPending")}
+            testID="settings-square-direct-pending"
+            value={t(
+              view.pendingClaimCount > 0 ? "square.directPendingBoth" : "square.directPendingCount",
+              { count: view.pendingCount, refunds: view.pendingClaimCount },
+            )}
+          />
+        </View>
+      ) : null}
+      {view.enabled ? (
+        <View style={styles.actionRow}>
+          <ActionButton
+            disabled={disabled || !squareActive}
+            icon="refresh"
+            label={t("square.directCheck")}
+            onPress={() => void presenter.refreshSquareDirect?.()}
+            testID="settings-square-direct-check"
+            tone="quiet"
+          />
+        </View>
+      ) : null}
+    </View>
+  );
+}
+
 function LinklySetupCard({
   disabled,
   locale,
@@ -1829,7 +2059,9 @@ function LinklySetupCard({
   if (!setup) return null;
   const health = setup.health.value;
   const terminalSnapshot = setup.terminals.value;
-  const lineManagementSupported = terminalSnapshot?.lineManagementSupported === true;
+  const lineManagementSupported = usesPaymentTabs(state);
+  // 页签布局下线路还没取到：显示原因，不能说成「没有可用的刷卡机」。
+  const terminalsPending = lineManagementSupported && terminalSnapshot === null;
   const currentDeviceCode = state.device.deviceCode.trim();
   const pairTerminal = terminalSnapshot?.terminals.find(
     (terminal) => terminal.terminalId === pairTerminalId,
@@ -1932,7 +2164,7 @@ function LinklySetupCard({
         {lineManagementSupported ? (
           <View style={styles.linklyStatusCopy}>
             <Text style={styles.metricLabel}>{t("linkly.backendReady")}</Text>
-            <Text style={styles.linklyStatusValue} testID="settings-linkly-backend-ready">{terminalSnapshot?.selectedTerminalId ? healthStatus : t("linkly.noLocalSelection")}</Text>
+            <Text style={styles.linklyStatusValue} testID="settings-linkly-backend-ready">{terminalsPending || terminalSnapshot?.selectedTerminalId ? healthStatus : t("linkly.noLocalSelection")}</Text>
           </View>
         ) : null}
         <ActionButton
@@ -2110,6 +2342,12 @@ function LinklySetupCard({
             );
           })}
         </View>
+      ) : terminalsPending ? (
+        setup.terminals.kind === "failed" ? (
+          <Text style={styles.fieldHint} testID="settings-linkly-terminals-unavailable">
+            {t("linkly.terminalsUnavailable")}
+          </Text>
+        ) : null
       ) : (
         <Text style={styles.fieldHint}>{t("linkly.noTerminals")}</Text>
       )}
@@ -2925,13 +3163,203 @@ function ReceiptStoreProfileCard({
   );
 }
 
+type ScannerConnection = "hid" | "ble" | "spp";
+type PrinterConnection = "usb" | "ble" | "spp";
+
+/**
+ * 小票打印机三种连接方式的图标与文案。打印机只保存一台，
+ * 设备 ID 的前缀（usb: / spp: / 其余）决定当前用的是哪一种。
+ */
+const PRINTER_CONNECTIONS: Readonly<
+  Record<
+    PrinterConnection,
+    Readonly<{
+      icon: PosIconName;
+      name: SettingsCopyKey;
+      tag: string;
+      idleDetail: SettingsCopyKey;
+      search: SettingsCopyKey;
+      pickerTitle: SettingsCopyKey;
+      pickerHint: SettingsCopyKey;
+      scanning: SettingsCopyKey;
+      noneFound: SettingsCopyKey;
+      steps: readonly [SettingsCopyKey, SettingsCopyKey, SettingsCopyKey];
+    }>
+  >
+> = {
+  usb: {
+    icon: "usb",
+    name: "connection.usb",
+    tag: "USB",
+    idleDetail: "printerPanel.idle.usb",
+    search: "printerPanel.search.usb",
+    pickerTitle: "printer.picker.title.usb",
+    pickerHint: "printer.picker.hint.usb",
+    scanning: "printer.picker.scanning.usb",
+    noneFound: "printer.picker.none.usb",
+    steps: [
+      "printerPanel.step.usb.1",
+      "printerPanel.step.usb.2",
+      "printerPanel.step.usb.3",
+    ],
+  },
+  ble: {
+    icon: "bluetooth",
+    name: "connection.ble",
+    tag: "BLE",
+    idleDetail: "printerPanel.idle.ble",
+    search: "printerPanel.search.ble",
+    pickerTitle: "printer.picker.title.ble",
+    pickerHint: "printer.picker.hint.ble",
+    scanning: "printer.picker.scanning.ble",
+    noneFound: "printer.picker.none.ble",
+    steps: [
+      "printerPanel.step.ble.1",
+      "printerPanel.step.ble.2",
+      "printerPanel.step.ble.3",
+    ],
+  },
+  spp: {
+    icon: "bluetooth-transfer",
+    name: "connection.classic",
+    tag: "SPP",
+    idleDetail: "printerPanel.idle.classic",
+    search: "printerPanel.search.classic",
+    pickerTitle: "printer.picker.title.classic",
+    pickerHint: "printer.picker.hint.classic",
+    scanning: "printer.picker.scanning.classic",
+    noneFound: "printer.picker.none.classic",
+    steps: [
+      "printerPanel.step.classic.1",
+      "printerPanel.step.classic.2",
+      "printerPanel.step.classic.3",
+    ],
+  },
+};
+
+const PRINTER_CONNECTION_ORDER: readonly PrinterConnection[] = [
+  "usb",
+  "ble",
+  "spp",
+];
+
+/** 设备 ID 前缀 → 连接方式：usb: 是 USB，spp: 是经典蓝牙串口，其余（含 iPad 的系统 UUID）是低功耗蓝牙。 */
+function printerConnectionOfId(
+  peripheralId: string | null,
+): PrinterConnection | null {
+  const id = peripheralId?.trim().toLowerCase() ?? "";
+  if (!id) return null;
+  if (id.startsWith("usb:")) return "usb";
+  return id.startsWith("spp:") ? "spp" : "ble";
+}
+
+/** 扫描结果的 transport → 连接方式；未知取值（旧原生包只回 bluetooth）按低功耗蓝牙处理。 */
+function printerConnectionOfTransport(transport: string): PrinterConnection {
+  if (transport === "usb") return "usb";
+  return transport === "bluetooth-classic" ? "spp" : "ble";
+}
+
+/** 磁贴上放不下完整设备 ID，只留尾部 8 位。 */
+function shortPeripheralId(peripheralId: string): string {
+  const id = peripheralId.trim();
+  return id.length > 14 ? `…${id.slice(-8)}` : id;
+}
+
+/** 磁贴上的扫码枪状态用短词（卡片标题旁仍是完整说法，例如「休眠中，按扳机唤醒」）。 */
+const SCANNER_TILE_STATE_COPY: Readonly<
+  Record<BleScannerStatus["state"], SettingsCopyKey>
+> = {
+  "not-paired": "connection.notSetUp",
+  disconnected: "connection.state.disconnected",
+  connecting: "connection.state.connecting",
+  learning: "connection.state.connecting",
+  ready: "connection.state.connected",
+  sleeping: "connection.state.sleeping",
+  reconnecting: "connection.state.reconnecting",
+  "bluetooth-off": "connection.state.bluetoothOff",
+  unauthorized: "connection.state.unauthorized",
+  unsupported: "connection.state.unavailable",
+};
+
+function scannerTileTone(state: BleScannerStatus["state"]): PosPillTone {
+  switch (state) {
+    case "ready":
+      return "good";
+    case "connecting":
+    case "learning":
+      return "info";
+    case "reconnecting":
+    case "disconnected":
+      return "warning";
+    case "bluetooth-off":
+    case "unauthorized":
+      return "danger";
+    default:
+      return "neutral";
+  }
+}
+
+/** 已保存的扫码枪需要人处理：手动断开 / 蓝牙关了 / 未授权 / 重连太久 / 电量低。 */
+function scannerNeedsAttention(status: BleScannerStatus | null): boolean {
+  if (!status?.saved) return false;
+  return (
+    status.attention ||
+    status.state === "disconnected" ||
+    status.state === "bluetooth-off" ||
+    status.state === "unauthorized"
+  );
+}
+
+/** 已保存的扫码枪当前能用（休眠按扳机即醒，也算）。 */
+function scannerLinked(status: BleScannerStatus | null): boolean {
+  if (!status?.saved) return false;
+  return (
+    status.state === "ready" ||
+    status.state === "sleeping" ||
+    status.state === "learning"
+  );
+}
+
+/**
+ * 订阅扫码枪服务的状态。服务不存在（iPad 没有串口模块、旧原生包没有 BLE）时恒为 null。
+ * 用 state + effect 而不是 useSyncExternalStore：两种服务的 getStatus 不保证每次返回同一个对象。
+ */
+function useOptionalScannerStatus(
+  service: BleScannerService | undefined,
+): BleScannerStatus | null {
+  const [status, setStatus] = useState<BleScannerStatus | null>(
+    () => service?.getStatus() ?? null,
+  );
+  useEffect(() => {
+    if (!service) {
+      setStatus(null);
+      return undefined;
+    }
+    setStatus(service.getStatus());
+    return service.subscribeStatus(setStatus);
+  }, [service]);
+  return status;
+}
+
+/**
+ * 「外设」分区：顶部二级页签（扫码枪 / 打印机 / 客显），页签里按连接方式分磁贴，
+ * 点哪块磁贴下面只显示那一种连接方式的详情卡——低功耗蓝牙、经典蓝牙串口、USB 不再混在一起。
+ */
 function PeripheralsPane({
+  bleScanner,
+  sppScanner,
   locale,
   presenter,
+  scanRepeatWindow,
+  scanner,
   state,
 }: Readonly<{
+  bleScanner: BleScannerService | undefined;
+  sppScanner: BleScannerService | undefined;
   locale: SettingsLocale;
   presenter: SettingsScreenPresenter;
+  scanRepeatWindow: ScanRepeatWindowSetting | undefined;
+  scanner: HidScannerRouter | undefined;
   state: SettingsState;
 }>) {
   usePosThemeVersion();
@@ -2939,15 +3367,197 @@ function PeripheralsPane({
     key: SettingsCopyKey,
     values?: Readonly<Record<string, string | number>>,
   ) => settingsText(locale, key, values);
+  const interactionLocked = state.busy || state.confirmation !== null;
   const printerDisabled =
-    state.busy ||
-    state.confirmation !== null ||
-    !state.access.canConfigurePrinter;
+    interactionLocked || !state.access.canConfigurePrinter;
   const displayDisabled =
-    state.busy ||
-    state.confirmation !== null ||
-    !state.access.canManageCustomerDisplay;
+    interactionLocked || !state.access.canManageCustomerDisplay;
+  // 「客显小票二维码」：总部设置视图里有这一项（本构建支持该功能）才显示；
+  // 开关值与锁定状态都取视图里的生效值。在线被总部锁定时灰显，离线可临时修改。
+  const receiptQrSetting =
+    state.posSettings?.items.find(
+      (item) => item.key === POS_SETTING_KEYS.customerDisplayReceiptQr,
+    ) ?? null;
+  const receiptQrDisabled =
+    displayDisabled || receiptQrSetting?.isLocked === true;
+  const scannerTestDisabled = interactionLocked || !state.access.canTestScanner;
+  // 标题旁的连接标签跟顶栏同源（实时）；快照里的 printerStatus 断电、拔线后会停在旧值。
+  const printerStatus = useLivePrinterStatus();
+  const bleStatus = useOptionalScannerStatus(bleScanner);
+  const sppStatus = useOptionalScannerStatus(sppScanner);
+  // USB 小票打印机与经典蓝牙串口只有安卓平板支持；iPad 上对应磁贴灰掉并写明「仅安卓平板支持」。
+  const androidTablet = Platform.OS === "android";
+
+  const [tab, setTab] = useState<PeripheralTabId>("scanner");
+
+  // ---- 扫码枪：键盘模式、低功耗蓝牙、经典蓝牙串口是三条互相独立的通道，可以并存 ----
+  // 进入页签默认选中有已保存扫码枪的那一种；同一把双模枪正在走串口时 BLE 是停用的，优先落在经典蓝牙上。
+  const [scannerConnection, setScannerConnection] =
+    useState<ScannerConnection>(() => {
+      const bleSaved = bleScanner?.getStatus().saved != null;
+      const sppSaved = sppScanner?.getStatus().saved != null;
+      const blePaused =
+        bleScanner !== undefined && isPausedForSerial(bleScanner);
+      if (bleSaved && !(blePaused && sppSaved)) return "ble";
+      return sppSaved ? "spp" : "hid";
+    });
+  // 同一把双模枪正在走串口时 BLE 链路是故意停着的，不算「断开」。
+  const blePausedForSerial =
+    bleScanner !== undefined &&
+    bleStatus?.saved != null &&
+    isPausedForSerial(bleScanner);
+  const scannerTileDetail = (status: BleScannerStatus): string => {
+    if (!status.saved) return t("connection.nothingSaved");
+    const name =
+      status.saved.alias ??
+      (status.saved.name || t("bleScanner.pair.unnamed"));
+    return status.batteryLevel === null
+      ? name
+      : `${name} · ${status.batteryLevel}%`;
+  };
+  const scannerTiles: ConnectionTile<ScannerConnection>[] = [
+    {
+      id: "hid",
+      icon: "keyboard-outline",
+      name: t("connection.keyboard"),
+      tag: "USB / HID",
+      pill: {
+        label: hardwareStatusText(locale, state.hardware.scannerStatus),
+        tone: hardwareStatusTone(state.hardware.scannerStatus),
+      },
+      detail: t("connection.noSetupNeeded"),
+    },
+  ];
+  if (bleScanner && bleStatus) {
+    scannerTiles.push({
+      id: "ble",
+      icon: "bluetooth",
+      name: t("connection.ble"),
+      tag: "BLE",
+      pill: blePausedForSerial
+        ? { label: t("connection.paused"), tone: "neutral" }
+        : {
+            label: t(SCANNER_TILE_STATE_COPY[bleStatus.state]),
+            tone: scannerTileTone(bleStatus.state),
+          },
+      detail: scannerTileDetail(bleStatus),
+    });
+  }
+  if (sppScanner && sppStatus) {
+    scannerTiles.push({
+      id: "spp",
+      icon: "bluetooth-transfer",
+      name: t("connection.classic"),
+      tag: "SPP",
+      pill: {
+        label: t(SCANNER_TILE_STATE_COPY[sppStatus.state]),
+        tone: scannerTileTone(sppStatus.state),
+      },
+      detail: scannerTileDetail(sppStatus),
+    });
+  } else if (!androidTablet) {
+    scannerTiles.push({
+      id: "spp",
+      icon: "bluetooth-transfer",
+      name: t("connection.classic"),
+      tag: "SPP",
+      pill: { label: t("connection.androidOnly"), tone: "neutral" },
+      unavailable: true,
+    });
+  }
+
+  // ---- 打印机：只保存一台，设备 ID 前缀决定在用的是哪种连接方式 ----
+  const idConnection = printerConnectionOfId(state.printer.peripheralId);
+  // iPad 只有低功耗蓝牙：不管 ID 写成什么前缀都算在这一种上。
+  const savedPrinterConnection: PrinterConnection | null =
+    idConnection === null ? null : androidTablet ? idConnection : "ble";
+  const [printerConnection, setPrinterConnection] =
+    useState<PrinterConnection>(savedPrinterConnection ?? "ble");
+  // 手输设备 ID 改了前缀（例如 ble: 改成 usb:）或在弹窗里连上了另一种连接方式的打印机时，
+  // 选中的磁贴跟过去；否则详情卡会因为「在用的不是这一种」把输入框换成替换提示。
+  useEffect(() => {
+    if (savedPrinterConnection) setPrinterConnection(savedPrinterConnection);
+  }, [savedPrinterConnection]);
+  const hasSavedPrinter = savedPrinterConnection !== null;
+  const viewingOtherConnection =
+    hasSavedPrinter && savedPrinterConnection !== printerConnection;
+  const printerMeta = PRINTER_CONNECTIONS[printerConnection];
+  const printerSteps = printerMeta.steps.map((key) => t(key));
+  const printerIdIcon: PosIconName = idConnection === "usb" ? "usb" : "bluetooth";
+  const printerTiles: ConnectionTile<PrinterConnection>[] =
+    PRINTER_CONNECTION_ORDER.map((connection): ConnectionTile<PrinterConnection> => {
+      const meta = PRINTER_CONNECTIONS[connection];
+      const unavailable = !androidTablet && connection !== "ble";
+      const inUse = savedPrinterConnection === connection;
+      return {
+        id: connection,
+        icon: meta.icon,
+        name: t(meta.name),
+        tag: meta.tag,
+        pill: unavailable
+          ? { label: t("connection.androidOnly"), tone: "neutral" }
+          : inUse
+            ? {
+                label: hardwareStatusText(locale, printerStatus),
+                tone: hardwareStatusTone(printerStatus),
+              }
+            : {
+                label: t(
+                  hasSavedPrinter ? "connection.notUsed" : "connection.notSetUp",
+                ),
+                tone: "neutral",
+              },
+        detail: inUse
+          ? shortPeripheralId(state.printer.peripheralId ?? "")
+          : t(meta.idleDetail),
+        unavailable,
+      };
+    });
+
+  // ---- 页签上的状态圆点 ----
+  const scannerAttention =
+    (!blePausedForSerial && scannerNeedsAttention(bleStatus)) ||
+    scannerNeedsAttention(sppStatus);
+  const scannerGood =
+    state.hardware.scannerStatus === "ready" ||
+    scannerLinked(bleStatus) ||
+    scannerLinked(sppStatus);
+  const displayStatus: string = state.externalDisplay.status;
+  const tabOptions: readonly PeripheralTabOption[] = [
+    {
+      id: "scanner",
+      icon: "barcode-scan",
+      label: t("peripherals.tab.scanner"),
+      dot: scannerAttention ? "attention" : scannerGood ? "good" : null,
+    },
+    {
+      id: "printer",
+      icon: "printer-outline",
+      label: t("peripherals.tab.printer"),
+      dot: !hasSavedPrinter
+        ? null
+        : printerStatus === "connected"
+          ? "good"
+          : printerStatus === "disconnected"
+            ? "attention"
+            : null,
+    },
+    {
+      id: "display",
+      icon: "monitor",
+      label: t("peripherals.tab.display"),
+      dot:
+        state.externalDisplay.enabled &&
+        (displayStatus === "connected" || displayStatus === "ready")
+          ? "good"
+          : null,
+    },
+  ];
+
+  // ---- 打印机搜索弹窗：一次只列一种连接方式 ----
   const [printerPickerVisible, setPrinterPickerVisible] = useState(false);
+  const [printerPickerConnection, setPrinterPickerConnection] =
+    useState<PrinterConnection>("ble");
   const [printerPickerStatus, setPrinterPickerStatus] = useState<
     "connecting" | "ready" | "scanning"
   >("ready");
@@ -2959,8 +3569,13 @@ function PeripheralsPane({
   const printerPickerBusy = printerPickerStatus !== "ready";
   const printerPickerPermissionRequired =
     printerPickerError === "printer-bluetooth-permission-required";
+  // 只有安卓原生层会拒绝未配对的经典蓝牙打印机。
+  const printerPickerPairingRequired =
+    printerPickerError === "printer-pairing-required";
+  const printerPickerMeta = PRINTER_CONNECTIONS[printerPickerConnection];
 
-  const scanPrinterDevices = async () => {
+  const scanPrinterDevices = async (connection: PrinterConnection) => {
+    setPrinterPickerConnection(connection);
     setPrinterPickerVisible(true);
     setPrinterPickerStatus("scanning");
     setPrinterPickerDevices(Object.freeze([]));
@@ -2968,7 +3583,15 @@ function PeripheralsPane({
     await presenter.scanPrinters();
     const nextState = presenter.getState();
     if (nextState.statusCode === "printer-scan-finished") {
-      setPrinterPickerDevices(nextState.printerDevices);
+      // 原生层一次扫描会同时回 USB、低功耗蓝牙和经典蓝牙；这里只留当前连接方式的。
+      setPrinterPickerDevices(
+        Object.freeze(
+          nextState.printerDevices.filter(
+            (device) =>
+              printerConnectionOfTransport(device.transport) === connection,
+          ),
+        ),
+      );
     } else {
       setPrinterPickerError(nextState.statusCode);
     }
@@ -2985,218 +3608,397 @@ function PeripheralsPane({
       setPrinterPickerVisible(false);
       return;
     }
+    // 连接失败：设备列表留着，失败原因显示在列表上方，可以直接再点一次。
     setPrinterPickerError(nextStatus);
   };
 
   const closePrinterPicker = () => {
     if (!printerPickerBusy) setPrinterPickerVisible(false);
   };
+
+  const printerSearchButton = (
+    <ActionButton
+      disabled={printerDisabled}
+      icon="printer-search"
+      label={t(printerMeta.search)}
+      onPress={() => void scanPrinterDevices(printerConnection)}
+      testID="settings-printer-scan"
+      // 还没有打印机、或正在看另一种连接方式时，搜索是这张卡的第一步，用蓝色强调；
+      // 橙色主按钮留给底部的「保存」。
+      tone={hasSavedPrinter && !viewingOtherConnection ? "secondary" : "accent"}
+    />
+  );
+  const printerOpenBluetoothButton =
+    printerConnection === "spp" ? (
+      <ActionButton
+        icon="open-in-new"
+        label={t("action.openBluetoothSettings")}
+        onPress={() => void openAndroidBluetoothSettings()}
+        testID="settings-printer-panel-open-bluetooth-settings"
+      />
+    ) : null;
+
   return (
     <View style={styles.pane} testID="settings-pane-content-peripherals">
-      <PosKeyboardAwareScrollView
-        contentContainerStyle={styles.content}
-        style={styles.contentScroll}
-        testID="settings-content-scroll"
-      >
-        <PaneHint text={t("peripherals.subtitle")} />
-        <SectionCard
-          title={t("peripherals.printer")}
-          titleAccessory={
-            <PosPill
-              label={hardwareStatusText(locale, state.hardware.printerStatus)}
-              testID="settings-printer-status"
-              tone={hardwareStatusTone(state.hardware.printerStatus)}
-            />
-          }
+      <PeripheralTabs
+        disabled={interactionLocked}
+        onChange={setTab}
+        options={tabOptions}
+        value={tab}
+      />
+
+      {tab === "scanner" ? (
+        <PosKeyboardAwareScrollView
+          contentContainerStyle={styles.content}
+          style={styles.contentScroll}
+          testID="settings-content-scroll"
         >
-          {/* 第一行：打印 / 钱箱开关，纸宽与小票语言二选一。 */}
-          <View style={styles.printerOptionRow}>
-            <View style={styles.inlineSwitch}>
-              <Text style={styles.switchLabel}>{t("peripherals.printing")}</Text>
-              <PosSwitch
-                accessibilityLabel={t("peripherals.printing")}
-                accessibilityRole="switch"
-                accessibilityState={{
-                  checked: state.printer.printEnabled,
-                  disabled: printerDisabled,
-                }}
-                disabled={printerDisabled}
-                onValueChange={(enabled) => presenter.setPrinterEnabled(enabled)}
-                style={styles.settingSwitch}
-                testID="settings-printer-enabled"
-                {...switchTint()}
-                value={state.printer.printEnabled}
-              />
-            </View>
-            <View style={styles.inlineSwitch}>
-              <Text style={styles.switchLabel}>{t("peripherals.drawer")}</Text>
-              <PosSwitch
-                accessibilityLabel={t("peripherals.drawer")}
-                accessibilityRole="switch"
-                accessibilityState={{
-                  checked: state.printer.drawerEnabled,
-                  disabled: printerDisabled,
-                }}
-                disabled={printerDisabled}
-                onValueChange={(enabled) => presenter.setDrawerEnabled(enabled)}
-                style={styles.settingSwitch}
-                testID="settings-drawer-enabled"
-                {...switchTint()}
-                value={state.printer.drawerEnabled}
-              />
-            </View>
-            <PosSegmented<ReceiptPaper>
+          <ConnectionTiles<ScannerConnection>
+            accessibilityLabel={t("connection.scannerLabel")}
+            disabled={interactionLocked}
+            onChange={setScannerConnection}
+            testIDPrefix="settings-scanner-connection"
+            tiles={scannerTiles}
+            value={scannerConnection}
+          />
+          {scannerConnection === "ble" && bleScanner ? (
+            // 低功耗蓝牙扫码枪；旧原生包没有 BLE 服务时没有这块磁贴。
+            <BleScannerCard
               disabled={printerDisabled}
-              onChange={(paper) => presenter.setPrinterPaper(paper)}
-              options={[
-                { value: "80mm", label: "80mm", testID: "settings-printer-paper-80mm" },
-                { value: "58mm", label: "58mm", testID: "settings-printer-paper-58mm" },
-              ]}
-              style={styles.printerOptionSegment}
-              testID="settings-printer-paper"
-              value={state.printer.paper}
+              guided
+              locale={locale}
+              router={scanner}
+              service={bleScanner}
+              testDisabled={scannerTestDisabled}
             />
-            <PosSegmented<ReceiptLocale>
+          ) : scannerConnection === "spp" && sppScanner ? (
+            // 安卓平板的经典蓝牙串口扫码枪；没有原生模块时没有这块磁贴（iPad 上是灰的）。
+            <SppScannerCard
               disabled={printerDisabled}
-              onChange={(printerLocale) =>
-                presenter.setPrinterLocale(printerLocale)
-              }
-              options={[
-                {
-                  value: "en",
-                  label: t("printer.locale.en"),
-                  testID: "settings-printer-locale-en",
-                },
-                {
-                  value: "zh-CN",
-                  label: t("printer.locale.zhCN"),
-                  testID: "settings-printer-locale-zh-CN",
-                },
-              ]}
-              style={styles.printerOptionSegment}
-              testID="settings-printer-locale"
-              value={state.printer.locale}
+              locale={locale}
+              router={scanner}
+              service={sppScanner}
+              testDisabled={scannerTestDisabled}
             />
-          </View>
-          {/* 第二行：设备 ID、扫描附近设备、保存。 */}
-          <View style={styles.cardRow}>
-            <View
-              style={[
-                styles.inputFrame,
-                printerDisabled && styles.inputFrameDisabled,
-              ]}
+          ) : (
+            <KeyboardScannerCard
+              locale={locale}
+              onTest={() => void presenter.testScanner()}
+              scanner={scanner}
+              showDualModeNote={bleScanner !== undefined}
+              state={state}
+              testDisabled={scannerTestDisabled}
+            />
+          )}
+
+          {/* 重复读码过滤对三种连接方式都生效：固定在页签底部，切磁贴时一直在。
+              设备级外设设置，权限与打印机 / 蓝牙扫码枪卡片一致。 */}
+          {scanRepeatWindow ? (
+            <SectionCard>
+              <ScanRepeatWindowControl
+                disabled={printerDisabled}
+                locale={locale}
+                scopeLabel={t("peripherals.scanRepeatWindowScope")}
+                setting={scanRepeatWindow}
+              />
+            </SectionCard>
+          ) : null}
+        </PosKeyboardAwareScrollView>
+      ) : null}
+
+      {tab === "printer" ? (
+        <>
+          <PosKeyboardAwareScrollView
+            contentContainerStyle={styles.content}
+            style={styles.contentScroll}
+            testID="settings-content-scroll"
+          >
+            <ConnectionTiles<PrinterConnection>
+              accessibilityLabel={t("connection.printerLabel")}
+              disabled={interactionLocked}
+              onChange={setPrinterConnection}
+              testIDPrefix="settings-printer-connection"
+              tiles={printerTiles}
+              value={printerConnection}
+            />
+
+            {viewingOtherConnection && savedPrinterConnection ? (
+              // 在用的是另一种连接方式：这里只给「怎么换过来」，测试按钮留在在用的那张卡上。
+              <SectionCard
+                testID="settings-printer-connection-unused"
+                title={t("printerPanel.title", {
+                  connection: t(printerMeta.name),
+                })}
+                titleAccessory={
+                  <PosPill label={t("connection.notUsed")} tone="neutral" />
+                }
+              >
+                <View
+                  style={[styles.noticeBanner, styles.noticeBannerWarning]}
+                  testID="settings-printer-replace-notice"
+                >
+                  <MaterialCommunityIcons
+                    accessible={false}
+                    color={posColors.yellowInk}
+                    name="swap-horizontal"
+                    size={18}
+                  />
+                  <Text style={styles.noticeBannerText}>
+                    {t("printerPanel.replaceNotice", {
+                      current: `${t(PRINTER_CONNECTIONS[savedPrinterConnection].name)} · ${shortPeripheralId(state.printer.peripheralId ?? "")}`,
+                    })}
+                  </Text>
+                </View>
+                <SetupSteps
+                  current={printerConnection === "spp" ? 0 : undefined}
+                  steps={printerSteps}
+                  testID="settings-printer-steps"
+                />
+                <View style={styles.actionRow}>
+                  {printerOpenBluetoothButton}
+                  {printerSearchButton}
+                </View>
+              </SectionCard>
+            ) : (
+              <SectionCard
+                testID="settings-printer-connection-card"
+                title={t("printerPanel.title", {
+                  connection: t(printerMeta.name),
+                })}
+                titleAccessory={
+                  <PosPill
+                    label={
+                      hasSavedPrinter
+                        ? hardwareStatusText(locale, printerStatus)
+                        : t("printerPanel.noneSaved")
+                    }
+                    testID="settings-printer-status"
+                    tone={
+                      hasSavedPrinter
+                        ? hardwareStatusTone(printerStatus)
+                        : "neutral"
+                    }
+                  />
+                }
+              >
+                {hasSavedPrinter ? null : (
+                  <SetupSteps
+                    current={printerConnection === "spp" ? 0 : undefined}
+                    steps={printerSteps}
+                    testID="settings-printer-steps"
+                  />
+                )}
+                {/* 第一行：设备 ID（仍可手输）和只搜这一种连接方式的搜索按钮。 */}
+                <View style={styles.cardRow}>
+                  <View
+                    style={[
+                      styles.inputFrame,
+                      printerDisabled && styles.inputFrameDisabled,
+                    ]}
+                  >
+                    <MaterialCommunityIcons
+                      accessible={false}
+                      color={posColors.mutedInk}
+                      name={printerIdIcon}
+                      size={24}
+                      testID="settings-printer-id-icon"
+                    />
+                    <Text style={styles.inputFramePrefix}>
+                      {t("field.peripheralId")}
+                    </Text>
+                    <PosKeyboardAwareTextInput
+                      accessibilityLabel={t("field.printerPeripheralId")}
+                      autoCapitalize="none"
+                      autoCorrect={false}
+                      editable={!printerDisabled}
+                      onChangeText={(value) =>
+                        presenter.setPrinterPeripheralId(value)
+                      }
+                      placeholder={t("printerPanel.idPlaceholder")}
+                      placeholderTextColor={posColors.placeholder}
+                      style={styles.inputFrameField}
+                      testID="settings-printer-id"
+                      value={state.printer.peripheralId ?? ""}
+                    />
+                  </View>
+                  {hasSavedPrinter ? null : printerOpenBluetoothButton}
+                  {printerSearchButton}
+                </View>
+                {/* 第二行：两个测试；清除靠右单放，和常用按钮隔开。 */}
+                <View style={styles.actionRow}>
+                  <ActionButton
+                    disabled={printerDisabled}
+                    icon="printer-check"
+                    label={t("peripherals.testPrint")}
+                    onPress={() => void presenter.testPrinter()}
+                    testID="settings-printer-test"
+                  />
+                  <ActionButton
+                    disabled={
+                      printerDisabled ||
+                      !state.printer.peripheralId ||
+                      !state.printer.drawerEnabled
+                    }
+                    icon="archive-arrow-up-outline"
+                    label={t("peripherals.testDrawer")}
+                    onPress={() => void presenter.testCashDrawer()}
+                    testID="settings-drawer-test"
+                  />
+                  <View style={styles.actionSpacer} />
+                  <ActionButton
+                    disabled={printerDisabled || !state.printer.peripheralId}
+                    icon="printer-off-outline"
+                    label={t("peripherals.clearSavedPrinter")}
+                    onPress={() => void presenter.clearSavedPrinter()}
+                    testID="settings-printer-clear-saved"
+                    tone="danger"
+                  />
+                </View>
+              </SectionCard>
+            )}
+
+            {/* 打印 / 钱箱开关，纸宽与小票语言二选一：和「怎么连」分开成一张卡。
+                「自动打印」管刷卡付款、现金存取的自动出票；退款、分期、礼券、日结的小票一律出票，
+                不归它管。它也不管手动重打，现金付款本来也不自动出票；标题下的说明把这个范围写清楚。 */}
+            <SectionCard
+              hint={t("peripherals.receiptOptionsHint")}
+              title={t("peripherals.receiptOptions")}
             >
-              <MaterialCommunityIcons
-                accessible={false}
-                color={posColors.mutedInk}
-                name="bluetooth"
-                size={24}
-              />
-              <Text style={styles.inputFramePrefix}>
-                {t("field.peripheralId")}
-              </Text>
-              <PosKeyboardAwareTextInput
-                accessibilityLabel={t("field.printerPeripheralId")}
-                autoCapitalize="none"
-                autoCorrect={false}
-                editable={!printerDisabled}
-                onChangeText={(value) => presenter.setPrinterPeripheralId(value)}
-                style={styles.inputFrameField}
-                testID="settings-printer-id"
-                value={state.printer.peripheralId ?? ""}
-              />
-            </View>
-            <ActionButton
+              <View style={styles.printerOptionRow}>
+                <View style={styles.inlineSwitch}>
+                  <Text style={styles.switchLabel}>
+                    {t("peripherals.printing")}
+                  </Text>
+                  <PosSwitch
+                    accessibilityLabel={t("peripherals.printing")}
+                    accessibilityRole="switch"
+                    accessibilityState={{
+                      checked: state.printer.printEnabled,
+                      disabled: printerDisabled,
+                    }}
+                    disabled={printerDisabled}
+                    onValueChange={(enabled) =>
+                      presenter.setPrinterEnabled(enabled)
+                    }
+                    style={styles.settingSwitch}
+                    testID="settings-printer-enabled"
+                    {...switchTint()}
+                    value={state.printer.printEnabled}
+                  />
+                </View>
+                <View style={styles.inlineSwitch}>
+                  <Text style={styles.switchLabel}>
+                    {t("peripherals.drawer")}
+                  </Text>
+                  <PosSwitch
+                    accessibilityLabel={t("peripherals.drawer")}
+                    accessibilityRole="switch"
+                    accessibilityState={{
+                      checked: state.printer.drawerEnabled,
+                      disabled: printerDisabled,
+                    }}
+                    disabled={printerDisabled}
+                    onValueChange={(enabled) =>
+                      presenter.setDrawerEnabled(enabled)
+                    }
+                    style={styles.settingSwitch}
+                    testID="settings-drawer-enabled"
+                    {...switchTint()}
+                    value={state.printer.drawerEnabled}
+                  />
+                </View>
+                <PosSegmented<ReceiptPaper>
+                  disabled={printerDisabled}
+                  onChange={(paper) => presenter.setPrinterPaper(paper)}
+                  options={[
+                    {
+                      value: "80mm",
+                      label: "80mm",
+                      testID: "settings-printer-paper-80mm",
+                    },
+                    {
+                      value: "58mm",
+                      label: "58mm",
+                      testID: "settings-printer-paper-58mm",
+                    },
+                  ]}
+                  style={styles.printerOptionSegment}
+                  testID="settings-printer-paper"
+                  value={state.printer.paper}
+                />
+                <PosSegmented<ReceiptLocale>
+                  disabled={printerDisabled}
+                  onChange={(printerLocale) =>
+                    presenter.setPrinterLocale(printerLocale)
+                  }
+                  options={[
+                    {
+                      value: "en",
+                      label: t("printer.locale.en"),
+                      testID: "settings-printer-locale-en",
+                    },
+                    {
+                      value: "zh-CN",
+                      label: t("printer.locale.zhCN"),
+                      testID: "settings-printer-locale-zh-CN",
+                    },
+                  ]}
+                  style={styles.printerOptionSegment}
+                  testID="settings-printer-locale"
+                  value={state.printer.locale}
+                />
+              </View>
+            </SectionCard>
+
+            <ReceiptStoreProfileCard
               disabled={printerDisabled}
-              icon="bluetooth-connect"
-              label={t("peripherals.scanPrinters")}
-              onPress={() => void scanPrinterDevices()}
-              testID="settings-printer-scan"
+              locale={locale}
+              presenter={presenter}
+              state={state}
             />
+          </PosKeyboardAwareScrollView>
+
+          {/* 开关、纸宽、语言、设备 ID、门店资料是同一份草稿、一次保存：
+              保存固定在页签底部，不随上面的内容滚动（同付款设置的底部操作条）。 */}
+          <View style={styles.paneFooter} testID="settings-printer-footer">
+            <Text style={styles.paneFooterNote}>
+              {t("peripherals.saveNote")}
+            </Text>
             <ActionButton
               disabled={printerDisabled}
               icon="content-save-outline"
               label={t("action.save")}
               onPress={() => void presenter.savePrinterSettings()}
+              size="button"
+              style={styles.paneFooterButton}
               testID="settings-printer-save"
+              tone="primary"
             />
           </View>
-          {/* 第三行：两个测试与清除。 */}
-          <View style={styles.actionRow}>
-            <ActionButton
-              disabled={printerDisabled}
-              fill
-              icon="printer-check"
-              label={t("peripherals.testPrint")}
-              onPress={() => void presenter.testPrinter()}
-              testID="settings-printer-test"
-            />
-            <ActionButton
-              disabled={
-                printerDisabled ||
-                !state.printer.peripheralId ||
-                !state.printer.drawerEnabled
-              }
-              fill
-              icon="archive-arrow-up-outline"
-              label={t("peripherals.testDrawer")}
-              onPress={() => void presenter.testCashDrawer()}
-              testID="settings-drawer-test"
-            />
-            <ActionButton
-              disabled={printerDisabled || !state.printer.peripheralId}
-              fill
-              icon="printer-off-outline"
-              label={t("peripherals.clearSavedPrinter")}
-              onPress={() => void presenter.clearSavedPrinter()}
-              testID="settings-printer-clear-saved"
-              tone="danger"
-            />
-          </View>
-        </SectionCard>
+        </>
+      ) : null}
 
-        <ReceiptStoreProfileCard
-          disabled={printerDisabled}
-          locale={locale}
-          presenter={presenter}
-          state={state}
-        />
-
-        {/* 扫描器和客显各一条：状态在左，操作在右。 */}
-        <View style={styles.cardColumns}>
-          <SectionCard style={styles.columnCard}>
+      {tab === "display" ? (
+        <PosKeyboardAwareScrollView
+          contentContainerStyle={styles.content}
+          style={styles.contentScroll}
+          testID="settings-content-scroll"
+        >
+          <SectionCard testID="settings-display-card">
             <View style={styles.deviceLine}>
               <View style={styles.deviceLineCopy}>
-                <Text style={styles.cardTitle}>{t("peripherals.scanner")}</Text>
-                <Text style={styles.deviceLineStatus}>
-                  {t("label.status", {
-                    status: hardwareStatusText(locale, state.hardware.scannerStatus),
-                  })}
-                </Text>
-              </View>
-              <ActionButton
-                disabled={
-                  state.busy ||
-                  state.confirmation !== null ||
-                  !state.access.canTestScanner
-                }
-                icon="barcode-scan"
-                label={t("peripherals.captureOneScan")}
-                onPress={() => void presenter.testScanner()}
-                testID="settings-scanner-test"
-              />
-            </View>
-          </SectionCard>
-          <SectionCard style={styles.columnCard}>
-            <View style={styles.deviceLine}>
-              <View style={styles.deviceLineCopy}>
-                <Text style={styles.cardTitle}>
-                  {t("peripherals.externalDisplay")}
-                </Text>
-                <Text style={styles.deviceLineStatus}>
-                  {t("label.status", {
-                    status: hardwareStatusText(locale, state.externalDisplay.status),
-                  })}
+                <View style={styles.cardTitleRow}>
+                  <Text style={styles.cardTitle}>
+                    {t("peripherals.externalDisplay")}
+                  </Text>
+                  <PosPill
+                    label={hardwareStatusText(locale, displayStatus)}
+                    testID="settings-display-status"
+                    tone={hardwareStatusTone(displayStatus)}
+                  />
+                </View>
+                <Text style={styles.cardHint}>
+                  {t("peripherals.displayHint")}
                 </Text>
               </View>
               <View style={styles.inlineSwitch}>
@@ -3227,8 +4029,72 @@ function PeripheralsPane({
               />
             </View>
           </SectionCard>
-        </View>
-      </PosKeyboardAwareScrollView>
+
+          {receiptQrSetting ? (
+            <SectionCard testID="settings-display-receipt-qr-card">
+              {/* 与「通用」分区的开关行同一套容器：行容器横向排布，开关行占满整行。 */}
+              <View style={styles.switchRowGroup}>
+                <View style={styles.switchRow}>
+                  <View style={styles.switchCopy}>
+                    <Text style={styles.switchLabel}>
+                      {t("peripherals.receiptQr")}
+                    </Text>
+                    <Text style={styles.switchHint}>
+                      {t("peripherals.receiptQrHint")}
+                    </Text>
+                    {/* 总部管理的项：来源标签；离线改过再打「临时修改」标签（与付款方式开关同一套表现）。 */}
+                    {receiptQrSetting.isManaged ? (
+                      <View style={styles.posSettingsTags}>
+                        <PosPill
+                          label={t("posSettings.managedBy", {
+                            source: posSettingSourceLabel(
+                              locale,
+                              receiptQrSetting.source,
+                            ),
+                          })}
+                          testID="settings-display-receipt-qr-managed"
+                          tone="info"
+                        />
+                        {receiptQrSetting.isOfflineOverride ? (
+                          <PosPill
+                            label={t("posSettings.offlineOverride")}
+                            testID="settings-display-receipt-qr-override"
+                            tone="warning"
+                          />
+                        ) : null}
+                      </View>
+                    ) : null}
+                    {receiptQrSetting.isManaged && !receiptQrSetting.isLocked ? (
+                      <Text
+                        style={styles.posSettingsOfflineHint}
+                        testID="settings-display-receipt-qr-offline-hint"
+                      >
+                        {t("posSettings.offlineEditable")}
+                      </Text>
+                    ) : null}
+                  </View>
+                  <PosSwitch
+                    accessibilityLabel={t("peripherals.receiptQr")}
+                    accessibilityRole="switch"
+                    accessibilityState={{
+                      checked: receiptQrSetting.value,
+                      disabled: receiptQrDisabled,
+                    }}
+                    disabled={receiptQrDisabled}
+                    onValueChange={(enabled) =>
+                      void presenter.setCustomerDisplayReceiptQrEnabled?.(enabled)
+                    }
+                    style={styles.settingSwitch}
+                    testID="settings-display-receipt-qr"
+                    {...switchTint()}
+                    value={receiptQrSetting.value}
+                  />
+                </View>
+              </View>
+            </SectionCard>
+          ) : null}
+        </PosKeyboardAwareScrollView>
+      ) : null}
 
       <Modal
         animationType="fade"
@@ -3252,10 +4118,10 @@ function PeripheralsPane({
               testID="settings-printer-picker-header"
             >
               <Text style={styles.printerPickerTitle}>
-                {t("printer.pickerTitle")}
+                {t(printerPickerMeta.pickerTitle)}
               </Text>
               <Text style={styles.printerPickerHint}>
-                {t("printer.pickerHint")}
+                {t(printerPickerMeta.pickerHint)}
               </Text>
             </View>
 
@@ -3265,98 +4131,179 @@ function PeripheralsPane({
                 <Text style={styles.printerPickerProgressText}>
                   {t(
                     printerPickerStatus === "scanning"
-                      ? "printer.scanning"
+                      ? printerPickerMeta.scanning
                       : "printer.connecting",
                   )}
                 </Text>
               </View>
-            ) : printerPickerError ? (
-              <View style={styles.printerPickerErrorBody}>
-                <Text style={styles.printerPickerError}>
-                  {statusCopy(locale, printerPickerError)}
-                </Text>
-                {printerPickerPermissionRequired ? (
-                  <>
-                    <Text style={styles.printerPickerPermissionHint}>
-                      {t("printer.bluetoothPermissionHint")}
-                    </Text>
-                    <View style={styles.printerPickerPermissionAction}>
-                      <ActionButton
-                        icon="open-in-new"
-                        label={t("action.openSystemSettings")}
-                        onPress={() => void Linking.openSettings()}
-                        testID="settings-printer-open-system-settings"
-                      />
-                    </View>
-                  </>
-                ) : null}
-              </View>
             ) : (
-              <ScrollView
-                contentContainerStyle={styles.printerPickerBody}
-                style={styles.printerPickerScroll}
-                testID="settings-printer-device-list"
-              >
-                {printerPickerDevices.length === 0 ? (
-                  <Text style={styles.printerPickerEmpty}>
-                    {t("printer.noneFound")}
-                  </Text>
-                ) : (
-                  printerPickerDevices.map((device) => (
-                    <View
-                      key={device.id}
-                      style={styles.deviceRow}
-                      testID={`settings-printer-device-${device.id}`}
-                    >
-                      <View style={styles.deviceIdentity}>
-                        <View style={styles.deviceDetailRow}>
-                          <Text style={styles.deviceFieldLabel}>
-                            {t("printer.deviceName")}
-                          </Text>
-                          <View style={styles.deviceNameRow}>
-                            <Text
-                              style={styles.deviceName}
-                              testID={`settings-printer-device-name-${device.id}`}
-                            >
-                              {device.name}
-                            </Text>
-                            {device.preferred ? (
-                              <Text
-                                style={styles.preferredPrinterTag}
-                                testID={`settings-printer-preferred-${device.id}`}
-                              >
-                                {t("printer.preferredN160")}
-                              </Text>
-                            ) : null}
-                          </View>
-                        </View>
-                        <View style={styles.deviceDetailRow}>
-                          <Text style={styles.deviceFieldLabel}>
-                            {t("printer.deviceAddress")}
-                          </Text>
-                          <Text
-                            style={styles.deviceMeta}
-                            testID={`settings-printer-device-address-${device.id}`}
-                          >
-                            {device.id}
-                          </Text>
-                        </View>
-                        <Text style={styles.deviceTransport}>
-                          {device.transport}
+              <>
+                {printerPickerError ? (
+                  <View
+                    style={
+                      printerPickerDevices.length > 0
+                        ? styles.printerPickerErrorAboveList
+                        : styles.printerPickerErrorBody
+                    }
+                    testID="settings-printer-picker-error"
+                  >
+                    <Text style={styles.printerPickerError}>
+                      {statusCopy(locale, printerPickerError)}
+                    </Text>
+                    {printerPickerPermissionRequired ? (
+                      <>
+                        <Text style={styles.printerPickerPermissionHint}>
+                          {t("printer.bluetoothPermissionHint")}
                         </Text>
+                        <View style={styles.printerPickerPermissionAction}>
+                          <ActionButton
+                            icon="open-in-new"
+                            label={t("action.openSystemSettings")}
+                            onPress={() => void Linking.openSettings()}
+                            testID="settings-printer-open-system-settings"
+                          />
+                        </View>
+                      </>
+                    ) : null}
+                    {printerPickerPairingRequired ? (
+                      <>
+                        <Text style={styles.printerPickerPermissionHint}>
+                          {t("printer.pairingRequiredHint")}
+                        </Text>
+                        <View style={styles.printerPickerPermissionAction}>
+                          <ActionButton
+                            icon="open-in-new"
+                            label={t("action.openBluetoothSettings")}
+                            onPress={() => void openAndroidBluetoothSettings()}
+                            testID="settings-printer-open-bluetooth-settings"
+                          />
+                        </View>
+                      </>
+                    ) : null}
+                    {printerPickerError === "printer-connect-failed" ? (
+                      <Text style={styles.printerPickerPermissionHint}>
+                        {t("printer.connectFailedHint")}
+                      </Text>
+                    ) : null}
+                  </View>
+                ) : null}
+                {/* 扫描本身失败（没有任何设备）时只显示错误；连接失败时列表留着。 */}
+                {printerPickerError && printerPickerDevices.length === 0 ? null : (
+                  <ScrollView
+                    contentContainerStyle={styles.printerPickerBody}
+                    style={styles.printerPickerScroll}
+                    testID="settings-printer-device-list"
+                  >
+                    {printerPickerDevices.length === 0 ? (
+                      <View style={styles.printerPickerEmptyBody}>
+                        <Text style={styles.printerPickerEmpty}>
+                          {t(printerPickerMeta.noneFound)}
+                        </Text>
+                        {printerPickerConnection === "spp" ? (
+                          <ActionButton
+                            icon="open-in-new"
+                            label={t("action.openBluetoothSettings")}
+                            onPress={() => void openAndroidBluetoothSettings()}
+                            testID="settings-printer-empty-open-bluetooth-settings"
+                          />
+                        ) : null}
                       </View>
-                      <ActionButton
-                        disabled={printerPickerBusy}
-                        icon="bluetooth-connect"
-                        label={t("action.connect")}
-                        onPress={() => void connectPrinterDevice(device.id)}
-                        testID={`settings-printer-connect-${device.id}`}
-                        tone="accent"
-                      />
-                    </View>
-                  ))
+                    ) : (
+                      printerPickerDevices.map((device) => {
+                        const classic =
+                          printerConnectionOfTransport(device.transport) ===
+                          "spp";
+                        // 经典蓝牙必须先在系统里配对：没配对的不给「连接」，直接给去蓝牙设置的入口。
+                        const unpaired = classic && device.paired === false;
+                        return (
+                          <View
+                            key={device.id}
+                            style={styles.deviceRow}
+                            testID={`settings-printer-device-${device.id}`}
+                          >
+                            <View style={styles.deviceIdentity}>
+                              <View style={styles.deviceDetailRow}>
+                                <Text style={styles.deviceFieldLabel}>
+                                  {t("printer.deviceName")}
+                                </Text>
+                                <View style={styles.deviceNameRow}>
+                                  <Text
+                                    style={styles.deviceName}
+                                    testID={`settings-printer-device-name-${device.id}`}
+                                  >
+                                    {device.name}
+                                  </Text>
+                                  {device.preferred ? (
+                                    <Text
+                                      style={styles.preferredPrinterTag}
+                                      testID={`settings-printer-preferred-${device.id}`}
+                                    >
+                                      {t("printer.preferredN160")}
+                                    </Text>
+                                  ) : null}
+                                  {classic && device.paired !== undefined ? (
+                                    <PosPill
+                                      label={t(
+                                        device.paired
+                                          ? "printer.paired"
+                                          : "printer.notPaired",
+                                      )}
+                                      testID={`settings-printer-device-pairing-${device.id}`}
+                                      tone={device.paired ? "good" : "warning"}
+                                    />
+                                  ) : null}
+                                </View>
+                              </View>
+                              <View style={styles.deviceDetailRow}>
+                                <Text style={styles.deviceFieldLabel}>
+                                  {t("printer.deviceAddress")}
+                                </Text>
+                                <Text
+                                  style={styles.deviceMeta}
+                                  testID={`settings-printer-device-address-${device.id}`}
+                                >
+                                  {device.id}
+                                </Text>
+                              </View>
+                              {unpaired ? (
+                                <Text style={styles.devicePairHint}>
+                                  {t("printer.notPairedHint")}
+                                </Text>
+                              ) : null}
+                            </View>
+                            {unpaired ? (
+                              <ActionButton
+                                disabled={printerPickerBusy}
+                                icon="open-in-new"
+                                label={t("action.openBluetoothSettings")}
+                                onPress={() =>
+                                  void openAndroidBluetoothSettings()
+                                }
+                                testID={`settings-printer-pair-${device.id}`}
+                              />
+                            ) : (
+                              <ActionButton
+                                disabled={printerPickerBusy}
+                                icon={
+                                  device.transport === "usb"
+                                    ? "usb"
+                                    : "bluetooth-connect"
+                                }
+                                label={t("action.connect")}
+                                onPress={() =>
+                                  void connectPrinterDevice(device.id)
+                                }
+                                testID={`settings-printer-connect-${device.id}`}
+                                tone="accent"
+                              />
+                            )}
+                          </View>
+                        );
+                      })
+                    )}
+                  </ScrollView>
                 )}
-              </ScrollView>
+              </>
             )}
 
             <View
@@ -3372,9 +4319,9 @@ function PeripheralsPane({
               />
               <ActionButton
                 disabled={printerPickerBusy}
-                icon="bluetooth-connect"
-                label={t("peripherals.scanPrinters")}
-                onPress={() => void scanPrinterDevices()}
+                icon="printer-search"
+                label={t("printer.picker.searchAgain")}
+                onPress={() => void scanPrinterDevices(printerPickerConnection)}
                 testID="settings-printer-picker-rescan"
               />
             </View>
@@ -3385,8 +4332,146 @@ function PeripheralsPane({
   );
 }
 
+/**
+ * 键盘模式（USB / 蓝牙 HID）扫码枪：不需要在应用里配对，这里只显示状态、说明和一次测试读码。
+ * 测试读到的码（已打码）与「硬件测试」分区同源。
+ */
+function KeyboardScannerCard({
+  locale,
+  onTest,
+  scanner,
+  showDualModeNote,
+  state,
+  testDisabled,
+}: Readonly<{
+  locale: SettingsLocale;
+  onTest(): void;
+  scanner: HidScannerRouter | undefined;
+  /** 本机带低功耗蓝牙扫码枪时才提醒「同一把枪不要两种模式都开」。 */
+  showDualModeNote: boolean;
+  state: SettingsState;
+  testDisabled: boolean;
+}>) {
+  usePosThemeVersion();
+  const t = (key: SettingsCopyKey) => settingsText(locale, key);
+  const reportCaptureStatus = useScannerCaptureStatusReporter();
+  return (
+    <SectionCard
+      hint={t("keyboardScanner.hint")}
+      testID="settings-keyboard-scanner-card"
+      title={t("keyboardScanner.title")}
+      titleAccessory={
+        <PosPill
+          label={hardwareStatusText(locale, state.hardware.scannerStatus)}
+          testID="settings-scanner-status"
+          tone={hardwareStatusTone(state.hardware.scannerStatus)}
+        />
+      }
+    >
+      {/* 「等待一次扫码」要靠它收键盘模式扫码枪的按键。只随本卡片挂载：切到蓝牙磁贴、打印机或客显页签就释放，
+          不和蓝牙测试面板自带的捕获冲突，也不抢其他输入框的焦点。 */}
+      {scanner ? (
+        <HidScannerCapture
+          active={state.confirmation === null}
+          onCaptureStatusChange={reportCaptureStatus}
+          scanner={scanner}
+        />
+      ) : null}
+      <View style={styles.factRow}>
+        <MaterialCommunityIcons
+          accessible={false}
+          color={posColors.mutedInk}
+          name="usb"
+          size={22}
+        />
+        <View style={styles.factCopy}>
+          <Text style={styles.factTitle}>{t("keyboardScanner.usbTitle")}</Text>
+          <Text style={styles.cardHint}>{t("keyboardScanner.usbText")}</Text>
+        </View>
+      </View>
+      <View style={styles.factRow}>
+        <MaterialCommunityIcons
+          accessible={false}
+          color={posColors.mutedInk}
+          name="bluetooth"
+          size={22}
+        />
+        <View style={styles.factCopy}>
+          <Text style={styles.factTitle}>{t("keyboardScanner.hidTitle")}</Text>
+          <Text style={styles.cardHint}>{t("keyboardScanner.hidText")}</Text>
+        </View>
+      </View>
+      <View style={styles.actionRow}>
+        <ActionButton
+          disabled={testDisabled}
+          icon="barcode-scan"
+          label={t("peripherals.captureOneScan")}
+          onPress={onTest}
+          testID="settings-scanner-test"
+          tone="primary"
+        />
+        <View style={styles.lastScanBlock}>
+          <Text style={styles.fieldLabel}>
+            {t("keyboardScanner.lastTestScan")}
+          </Text>
+          <Text
+            style={styles.lastScanValue}
+            testID="settings-scanner-last-test-scan"
+          >
+            {state.hardware.lastScannerValue ?? "—"}
+          </Text>
+        </View>
+      </View>
+      {showDualModeNote ? (
+        <View style={[styles.noticeBanner, styles.noticeBannerInfo]}>
+          <MaterialCommunityIcons
+            accessible={false}
+            color={posColors.blue}
+            name="keyboard-outline"
+            size={18}
+          />
+          <Text style={styles.noticeBannerText}>
+            {t("keyboardScanner.dualModeNote")}
+          </Text>
+        </View>
+      ) : null}
+    </SectionCard>
+  );
+}
+
 type ReceiptPaper = SettingsState["printer"]["paper"];
 type ReceiptLocale = SettingsState["printer"]["locale"];
+
+/**
+ * 「远程协助」独立页签（只在安卓平板显示）：卡片本体与行为不变，只是不再挤在「设备注册」里。
+ * 卡片自己在挂载时加载状态、回到前台时刷新，所以切走再切回来会重新检查一次。
+ */
+function RemoteAssistPane({
+  locale,
+  onInstallAudit,
+  service,
+}: Readonly<{
+  locale: SettingsLocale;
+  onInstallAudit: RemoteAssistInstallAuditHandler | undefined;
+  service: RemoteAssistService;
+}>) {
+  usePosThemeVersion();
+  return (
+    <View style={styles.pane} testID="settings-pane-content-remote-assist">
+      <PosKeyboardAwareScrollView
+        contentContainerStyle={styles.content}
+        style={styles.contentScroll}
+        testID="settings-content-scroll"
+      >
+        <RemoteAssistCard
+          locale={locale}
+          onInstallAudit={onInstallAudit}
+          service={service}
+        />
+      </PosKeyboardAwareScrollView>
+    </View>
+  );
+}
 
 function DevicePane({
   locale,
@@ -3544,6 +4629,7 @@ function DevicePane({
               failed={state.deviceReregistrationPreflight.kind === "failed"}
               locale={locale}
               onBack={onBack}
+              onForce={() => presenter.requestForcedDeviceReregistration()}
               onOpenSyncHistory={onOpenSyncHistory}
               onRecheck={() => void presenter.requestDeviceReregistration()}
             />
@@ -3636,6 +4722,7 @@ function DeviceReregistrationBlockers({
   failed,
   locale,
   onBack,
+  onForce,
   onOpenSyncHistory,
   onRecheck,
 }: Readonly<{
@@ -3644,6 +4731,8 @@ function DeviceReregistrationBlockers({
   failed: boolean;
   locale: SettingsLocale;
   onBack: (() => void) | undefined;
+  /** 「强行换店」：只在确有本地阻断（非检查失败）时显示，点了先弹二次确认。 */
+  onForce?: (() => void) | undefined;
   onOpenSyncHistory: (() => void) | undefined;
   onRecheck(): void;
 }>) {
@@ -3748,6 +4837,16 @@ function DeviceReregistrationBlockers({
           onPress={onRecheck}
           testID="settings-reregister-recheck"
         />
+        {!failed && blockers.length > 0 && onForce ? (
+          <ActionButton
+            disabled={disabled}
+            icon="alert-octagon-outline"
+            label={t("device.blockers.force")}
+            onPress={onForce}
+            testID="settings-reregister-force"
+            tone="danger"
+          />
+        ) : null}
       </View>
     </View>
   );
@@ -3764,6 +4863,7 @@ function HardwarePane({
 }>) {
   usePosThemeVersion();
   const t = (key: SettingsCopyKey) => settingsText(locale, key);
+  const printerStatus = useLivePrinterStatus();
   return (
     <View style={styles.pane} testID="settings-pane-content-hardware">
       <PosKeyboardAwareScrollView
@@ -3783,8 +4883,8 @@ function HardwarePane({
             }
             icon="printer-outline"
             onPress={() => void presenter.testPrinter()}
-            status={state.hardware.printerStatus}
-            statusText={hardwareStatusText(locale, state.hardware.printerStatus)}
+            status={printerStatus}
+            statusText={hardwareStatusText(locale, printerStatus)}
             testID="settings-hardware-printer"
             title={t("peripherals.printer")}
           />
@@ -3837,6 +4937,9 @@ function ConfirmationCard({
   locale,
   onCancel,
   onConfirm,
+  scanner,
+  squareDirectPendingClaimCount,
+  squareDirectPendingCount,
   storeCode,
   deviceCode,
 }: Readonly<{
@@ -3845,13 +4948,33 @@ function ConfirmationCard({
   locale: SettingsLocale;
   onCancel(): void;
   onConfirm(employeeBarcode?: string): void;
+  scanner: HidScannerRouter | undefined;
+  /** 直接退给顾客、总部还没确认的笔数。 */
+  squareDirectPendingClaimCount: number;
+  /** 直连收了款、还没向总部登记归属的笔数。 */
+  squareDirectPendingCount: number;
   storeCode: string;
   deviceCode: string;
 }>) {
   usePosThemeVersion();
   const requiresEmployeeScan =
     confirmation.kind === "reset-device-registration";
+  // 强行换店：确认框列出将被跳过的本机业务，并把「检查会阻断」的通用说明换成跳过后果。
+  const forcedBlockers =
+    confirmation.kind === "reregister-device" && confirmation.force
+      ? confirmation.force.blockers
+      : null;
   const [employeeBarcode, setEmployeeBarcode] = useState("");
+  // 蓝牙扫码枪不经过键盘，打不进下面的员工条码框：等待扫码期间登记接收器，把整码填进输入框；
+  // 仍由收银员点「确认」执行，扫码本身不触发清除注册。
+  const busyRef = useRef(busy);
+  busyRef.current = busy;
+  useEffect(() => {
+    if (!scanner || !requiresEmployeeScan) return undefined;
+    return scanner.captureDialogBarcode((value) => {
+      if (!busyRef.current) setEmployeeBarcode(value);
+    });
+  }, [requiresEmployeeScan, scanner]);
   const submit = (): void => {
     const scannedBarcode = employeeBarcode.trim();
     if (requiresEmployeeScan) {
@@ -3902,12 +5025,67 @@ function ConfirmationCard({
             )}
           </Text>
         ) : null}
-        <Text style={styles.confirmationBody}>
+        {/* 只提醒不阻断：总部关开关超过 24 小时后这些收款永远登记不上，阻断会让设备一直换不了店。 */}
+        {squareDirectPendingCount > 0 &&
+        (confirmation.kind === "reregister-device" ||
+          confirmation.kind === "reset-device-registration") ? (
+          <Text
+            style={styles.confirmationBody}
+            testID="settings-square-direct-pending-warning"
+          >
+            {settingsText(locale, "confirmation.squareDirectPending", {
+              count: squareDirectPendingCount,
+            })}
+          </Text>
+        ) : null}
+        {squareDirectPendingClaimCount > 0 &&
+        (confirmation.kind === "reregister-device" ||
+          confirmation.kind === "reset-device-registration") ? (
+          <Text
+            style={styles.confirmationBody}
+            testID="settings-square-direct-claims-warning"
+          >
+            {settingsText(locale, "confirmation.squareDirectClaims", {
+              count: squareDirectPendingClaimCount,
+            })}
+          </Text>
+        ) : null}
+        {forcedBlockers ? (
+          <View testID="settings-reregister-force-skipped">
+            <Text style={styles.confirmationBody}>
+              {settingsText(locale, "confirmation.forceSkipped")}
+            </Text>
+            {forcedBlockers.map((blocker) => (
+              <Text
+                key={blocker.code}
+                style={styles.confirmationBody}
+                testID={`settings-reregister-force-skipped-${blocker.code}`}
+              >
+                {`• ${settingsText(
+                  locale,
+                  DEVICE_REREGISTRATION_BLOCKER_COPY[blocker.code].label,
+                )}  ${
+                  blocker.kind === "count"
+                    ? settingsText(locale, "device.blockers.count", {
+                        count: blocker.count,
+                      })
+                    : settingsText(locale, "device.blockers.inProgress")
+                }`}
+              </Text>
+            ))}
+          </View>
+        ) : null}
+        <Text
+          style={styles.confirmationBody}
+          testID={forcedBlockers ? "settings-reregister-force-warning" : undefined}
+        >
           {settingsText(
             locale,
             requiresEmployeeScan
               ? "confirmation.resetDeviceBody"
-              : "confirmation.body",
+              : forcedBlockers
+                ? "confirmation.forceReregisterWarning"
+                : "confirmation.body",
           )}
         </Text>
         {requiresEmployeeScan ? (
@@ -3944,7 +5122,11 @@ function ConfirmationCard({
             disabled={busy || (requiresEmployeeScan && !employeeBarcode.trim())}
             label={settingsText(
               locale,
-              busy ? "action.checking" : "action.confirm",
+              busy
+                ? "action.checking"
+                : forcedBlockers
+                  ? "action.forceReregister"
+                  : "action.confirm",
             )}
             onPress={submit}
             size="button"
@@ -4268,6 +5450,30 @@ function CatalogBusyNotice({ text }: Readonly<{ text: string }>) {
   );
 }
 
+/**
+ * 当前登录员工没有 Permissions.PosTerminal.Settings.PaymentTerminal 时的常驻说明。
+ * 中文注释：这种情况下支付区所有控件禁用，presenter 也不会读取 Linkly 线路，页面退回旧布局、没有 Zeller 页签；
+ * 只变灰不说原因，收银员会以为 App 坏了（11-30 安卓平板上 staff 账号就是这样被问到的）。
+ * 与目录更新提示同一套横幅样式；权限随登录会话固定，所以不需要 live region。
+ */
+function PaymentsPermissionNotice({ text }: Readonly<{ text: string }>) {
+  usePosThemeVersion();
+  return (
+    <View
+      style={[styles.statusBanner, styles.statusInfo]}
+      testID="settings-payments-no-permission"
+    >
+      <MaterialCommunityIcons
+        accessible={false}
+        color={posColors.yellow}
+        name="lock-outline"
+        size={22}
+      />
+      <Text style={styles.statusText}>{text}</Text>
+    </View>
+  );
+}
+
 function StatusBanner({
   locale,
   statusCode,
@@ -4310,6 +5516,18 @@ function hardwareStatusText(locale: SettingsLocale, status: string): string {
     unavailable: "hardware.unavailable",
   };
   return statusKey[status] ? settingsText(locale, statusKey[status]) : status;
+}
+
+/**
+ * 小票打印机的实时连接状态，与顶栏「打印机」胶囊同源：PrinterStatusBridge 订阅
+ * printerStatus.observeStatus 后写入 shell store。只读 store、不碰打印机端口，
+ * 因此不会为此提前加载原生模块（iOS 加载即弹蓝牙授权框）。
+ * 映射与设置快照一致：ready → 已连接，unavailable → 不可用，其余（断开 / 连接中 / 失败）→ 未连接。
+ */
+function useLivePrinterStatus(): SettingsState["hardware"]["printerStatus"] {
+  const printer = usePosShellStore((current) => current.printer);
+  if (printer === "ready") return "connected";
+  return printer === "unavailable" ? "unavailable" : "disconnected";
 }
 
 /** 硬件状态对应的标签颜色：已连接 / 就绪为绿色，断开为红色，其余（不可用、未知）中性。 */
@@ -4526,6 +5744,15 @@ function confirmationTitle(
   }
 }
 
+/** 打开系统蓝牙设置页；个别安卓 ROM 不支持该 Intent 时退回应用详情页。 */
+async function openAndroidBluetoothSettings(): Promise<void> {
+  try {
+    await Linking.sendIntent("android.settings.BLUETOOTH_SETTINGS");
+  } catch {
+    await Linking.openSettings();
+  }
+}
+
 function statusCopy(
   locale: SettingsLocale,
   statusCode: SettingsStatusCode,
@@ -4560,15 +5787,19 @@ function isSuccessStatus(statusCode: SettingsStatusCode): boolean {
     "receipt-profile-synced",
     "receipt-profile-up-to-date",
     "scanner-test-passed",
+    "square-direct-off",
+    "square-direct-on",
   ].includes(statusCode);
 }
 
+/** 按设备本地时区显示 `YYYY-MM-DD HH:mm`，与顶栏时钟一致；传入与保存的值仍是 UTC。 */
 function compactDate(value: string | null): string {
   if (!value) return "—";
   const parsed = new Date(value);
-  return Number.isNaN(parsed.valueOf())
-    ? value
-    : parsed.toISOString().replace("T", " ").slice(0, 16);
+  if (Number.isNaN(parsed.valueOf())) return value;
+  // 不用 toLocaleString：各平台 Intl 输出格式不一，这里固定拼成与原来相同的版式。
+  const pad = (part: number) => String(part).padStart(2, "0");
+  return `${parsed.getFullYear()}-${pad(parsed.getMonth() + 1)}-${pad(parsed.getDate())} ${pad(parsed.getHours())}:${pad(parsed.getMinutes())}`;
 }
 
 function formatPercent(percent: number): string {
@@ -4727,6 +5958,49 @@ const styles = createPosStyles((colors) => ({
     flexDirection: "row",
     flexWrap: "wrap",
     gap: 10,
+  },
+  // 把危险操作（清除、忘记）推到行尾，和常用按钮隔开；行宽不够折行时它自己收成 0。
+  actionSpacer: { flexGrow: 1 },
+  // 卡片里的提示条：黄色 = 需要留意，蓝色 = 说明。
+  noticeBanner: {
+    alignItems: "center",
+    borderRadius: posRadius.medium,
+    borderWidth: 1,
+    flexDirection: "row",
+    gap: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+  },
+  noticeBannerWarning: {
+    backgroundColor: colors.yellowSoft,
+    borderColor: colors.yellowBorder,
+  },
+  noticeBannerInfo: {
+    backgroundColor: colors.blueSoft,
+    borderColor: colors.blueBorder,
+  },
+  noticeBannerText: {
+    color: colors.ink,
+    flex: 1,
+    fontSize: 13,
+    fontWeight: "600",
+    lineHeight: 19,
+  },
+  // 键盘模式扫码枪卡片：图标 + 标题 + 一句说明。
+  factRow: {
+    alignItems: "center",
+    flexDirection: "row",
+    gap: 12,
+    minHeight: 44,
+  },
+  factCopy: { flex: 1, gap: 1, minWidth: 0 },
+  factTitle: { color: colors.ink, fontSize: 15, fontWeight: "800" },
+  lastScanBlock: { gap: 2, marginLeft: 6 },
+  lastScanValue: {
+    color: colors.ink,
+    fontFamily: "Courier",
+    fontSize: 20,
+    fontWeight: "800",
   },
   sectionCopy: {
     color: colors.mutedInk,
@@ -5479,6 +6753,9 @@ const styles = createPosStyles((colors) => ({
     padding: 12,
   },
   printerPickerErrorBody: { minHeight: 92 },
+  // 连接失败时错误在上、设备列表在下，可以直接重试。
+  printerPickerErrorAboveList: { marginBottom: 12 },
+  printerPickerEmptyBody: { alignItems: "center", gap: 4, paddingBottom: 16 },
   printerPickerPermissionHint: {
     color: colors.mutedInk,
     fontSize: 14,
@@ -5543,9 +6820,12 @@ const styles = createPosStyles((colors) => ({
     fontSize: 13,
     fontWeight: "600",
   },
-  deviceTransport: {
-    color: colors.mutedInk,
-    fontSize: 12,
+  // 未配对的经典蓝牙打印机：与上面两行的数值列对齐（标签列宽 172 + 间距 8）。
+  devicePairHint: {
+    color: colors.yellowInk,
+    fontSize: 12.5,
+    fontWeight: "700",
+    lineHeight: 18,
     marginLeft: 180,
     marginTop: 2,
   },

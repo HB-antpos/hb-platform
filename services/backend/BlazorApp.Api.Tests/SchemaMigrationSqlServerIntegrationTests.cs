@@ -2,6 +2,8 @@ using BlazorApp.Api.Data;
 using BlazorApp.Api.Data.SchemaMigrations;
 using BlazorApp.Api.Services;
 using BlazorApp.Api.Services.HelpFaq;
+using MyobModels = BlazorApp.Api.Models.Myob;
+using MyobSvc = BlazorApp.Api.Services.Myob;
 using BlazorApp.Api.Services.StoreReceiptProfiles;
 using BlazorApp.Shared.Models;
 using BlazorApp.Shared.Models.POSM;
@@ -123,6 +125,28 @@ IF COL_LENGTH(N'dbo.PricingStrategyDetail', N'StartRetailPrice') IS NOT NULL
             databases.MainConnectionString,
             SqlServerSchemaMigrationRuntime.MainHistoryTable,
             SchemaMigrationCoordinator.AttendanceLocationSampleBatchMigrationId
+        );
+        // iPad OTA 覆盖层新表：全新库经显式迁移建表并登记账本。
+        await AssertHistoryTableAsync(
+            databases.MainConnectionString,
+            SqlServerSchemaMigrationRuntime.MainHistoryTable,
+            SchemaMigrationCoordinator.PosIpadOtaAssignmentMigrationId
+        );
+        // 工资表公假 / 带薪假现金金额手填新表：全新库经显式迁移建表并登记账本。
+        await AssertHistoryTableAsync(
+            databases.MainConnectionString,
+            SqlServerSchemaMigrationRuntime.MainHistoryTable,
+            SchemaMigrationCoordinator.AttendancePayCashOverrideMigrationId
+        );
+        await AssertHistoryTableAsync(
+            databases.MainConnectionString,
+            SqlServerSchemaMigrationRuntime.MainHistoryTable,
+            SchemaMigrationCoordinator.AttendanceOvertimeThresholdMigrationId
+        );
+        await AssertHistoryTableAsync(
+            databases.MainConnectionString,
+            SqlServerSchemaMigrationRuntime.MainHistoryTable,
+            SchemaMigrationCoordinator.AttendanceNoShowApprovalMigrationId
         );
     }
 
@@ -892,6 +916,141 @@ IF COL_LENGTH(N'dbo.PricingStrategyDetail', N'StartRetailPrice') IS NOT NULL
         var mismatch = await Assert.ThrowsAsync<SqlException>(() =>
             ExecuteNonQueryAsync(databases.MainConnectionString, EmployeeProfileSensitiveBirthdaySchema.VerifySql));
         Assert.Equal(51862, mismatch.Number);
+    }
+
+    [SchemaMigrationSqlServerFact]
+    public async Task iPadOTA覆盖层表_可重复执行_约束与过滤唯一索引生效_签名门禁识别漂移()
+    {
+        await using var databases = await IsolatedSchemaDatabases.CreateAsync();
+        var conn = databases.MainConnectionString;
+
+        // 表不存在：Verify 抛 54700；Apply 建表后 Verify 通过，重复 Apply 不报错也不丢数据。
+        var missing = await Assert.ThrowsAsync<SqlException>(() =>
+            ExecuteNonQueryAsync(conn, PosIpadOtaAssignmentSchema.VerifySql));
+        Assert.Equal(54700, missing.Number);
+        await ExecuteNonQueryAsync(conn, PosIpadOtaAssignmentSchema.ApplySql);
+        await ExecuteNonQueryAsync(conn, PosIpadOtaAssignmentSchema.VerifySql);
+
+        const string insertPrefix = """
+            INSERT dbo.PosIpadOtaAssignment
+                (Id, Environment, TargetType, StoreGuid, DeviceRegistrationId, ReleaseId, ForceUpdate, Enabled, PolicyVersion, CreatedAt)
+            VALUES
+            """;
+        await ExecuteNonQueryAsync(conn, insertPrefix + " (NEWID(), N'production', N'store', N'store-1', NULL, NEWID(), 0, 1, 1, SYSUTCDATETIME());");
+        await ExecuteNonQueryAsync(conn, insertPrefix + " (NEWID(), N'production', N'device', NULL, 7, NEWID(), 0, 1, 2, SYSUTCDATETIME());");
+        await ExecuteNonQueryAsync(conn, PosIpadOtaAssignmentSchema.ApplySql);
+        await ExecuteNonQueryAsync(conn, """
+            IF (SELECT COUNT(*) FROM dbo.PosIpadOtaAssignment) <> 2
+                THROW 54790, 'Existing assignment rows were lost.', 1;
+            """);
+
+        // CHECK：目标类型非法 / 分店行带设备号 / 设备行缺设备号都被拒绝。
+        foreach (var bad in new[]
+        {
+            " (NEWID(), N'production', N'other', N'store-9', NULL, NEWID(), 0, 1, 11, SYSUTCDATETIME());",
+            " (NEWID(), N'production', N'store', N'store-9', 9, NEWID(), 0, 1, 12, SYSUTCDATETIME());",
+            " (NEWID(), N'production', N'device', NULL, NULL, NEWID(), 0, 1, 13, SYSUTCDATETIME());",
+            " (NEWID(), N'production', N'device', N'store-9', 9, NEWID(), 0, 1, 14, SYSUTCDATETIME());",
+        })
+        {
+            await Assert.ThrowsAsync<SqlException>(() => ExecuteNonQueryAsync(conn, insertPrefix + bad));
+        }
+
+        // 过滤唯一索引：同分店 / 同设备第二条启用行被拒绝；停用或已删除行不占位；PolicyVersion 同环境唯一。
+        await Assert.ThrowsAsync<SqlException>(() => ExecuteNonQueryAsync(conn,
+            insertPrefix + " (NEWID(), N'production', N'store', N'store-1', NULL, NEWID(), 0, 1, 21, SYSUTCDATETIME());"));
+        await Assert.ThrowsAsync<SqlException>(() => ExecuteNonQueryAsync(conn,
+            insertPrefix + " (NEWID(), N'production', N'device', NULL, 7, NEWID(), 0, 1, 22, SYSUTCDATETIME());"));
+        await ExecuteNonQueryAsync(conn,
+            insertPrefix + " (NEWID(), N'production', N'store', N'store-1', NULL, NEWID(), 0, 0, 23, SYSUTCDATETIME());");
+        await ExecuteNonQueryAsync(conn,
+            insertPrefix + " (NEWID(), N'staging', N'store', N'store-1', NULL, NEWID(), 0, 1, 1, SYSUTCDATETIME());");
+        await Assert.ThrowsAsync<SqlException>(() => ExecuteNonQueryAsync(conn,
+            insertPrefix + " (NEWID(), N'production', N'store', N'store-2', NULL, NEWID(), 0, 1, 1, SYSUTCDATETIME());"));
+
+        // 漂移：列签名 → 54701；缺 CHECK → 54703；缺索引 → 54704。每次修复后 Verify 须恢复通过。
+        await ExecuteNonQueryAsync(conn, "ALTER TABLE dbo.PosIpadOtaAssignment ALTER COLUMN Note nvarchar(100) NULL;");
+        var column = await Assert.ThrowsAsync<SqlException>(() => ExecuteNonQueryAsync(conn, PosIpadOtaAssignmentSchema.VerifySql));
+        Assert.Equal(54701, column.Number);
+        await ExecuteNonQueryAsync(conn, "ALTER TABLE dbo.PosIpadOtaAssignment ALTER COLUMN Note nvarchar(200) NULL;");
+        await ExecuteNonQueryAsync(conn, PosIpadOtaAssignmentSchema.VerifySql);
+
+        await ExecuteNonQueryAsync(conn, "ALTER TABLE dbo.PosIpadOtaAssignment DROP CONSTRAINT CK_PosIpadOtaAssignment_Target;");
+        var check = await Assert.ThrowsAsync<SqlException>(() => ExecuteNonQueryAsync(conn, PosIpadOtaAssignmentSchema.VerifySql));
+        Assert.Equal(54703, check.Number);
+
+        await ExecuteNonQueryAsync(conn, "DROP INDEX UX_PosIpadOtaAssignment_Store ON dbo.PosIpadOtaAssignment;");
+        await ExecuteNonQueryAsync(conn, """
+            ALTER TABLE dbo.PosIpadOtaAssignment ADD CONSTRAINT CK_PosIpadOtaAssignment_Target
+                CHECK (([TargetType] = N'store' AND [StoreGuid] IS NOT NULL AND [DeviceRegistrationId] IS NULL)
+                    OR ([TargetType] = N'device' AND [StoreGuid] IS NULL AND [DeviceRegistrationId] IS NOT NULL));
+            """);
+        var index = await Assert.ThrowsAsync<SqlException>(() => ExecuteNonQueryAsync(conn, PosIpadOtaAssignmentSchema.VerifySql));
+        Assert.Equal(54704, index.Number);
+
+        // 同名但过滤条件不对的索引同样判不兼容；重新 Apply 补回缺失索引。
+        await ExecuteNonQueryAsync(conn, """
+            CREATE UNIQUE NONCLUSTERED INDEX UX_PosIpadOtaAssignment_Store
+                ON dbo.PosIpadOtaAssignment (Environment, StoreGuid) WHERE [Enabled] = 1 AND [IsDeleted] = 0;
+            """);
+        var filter = await Assert.ThrowsAsync<SqlException>(() => ExecuteNonQueryAsync(conn, PosIpadOtaAssignmentSchema.VerifySql));
+        Assert.Equal(54704, filter.Number);
+        await ExecuteNonQueryAsync(conn, "DROP INDEX UX_PosIpadOtaAssignment_Store ON dbo.PosIpadOtaAssignment;");
+        await ExecuteNonQueryAsync(conn, PosIpadOtaAssignmentSchema.ApplySql);
+        await ExecuteNonQueryAsync(conn, PosIpadOtaAssignmentSchema.VerifySql);
+    }
+
+    [SchemaMigrationSqlServerFact]
+    public async Task 工资手填现金金额表_缺前置表报54800_可重复执行不丢数据_唯一索引拦重复_签名门禁识别漂移()
+    {
+        await using var databases = await IsolatedSchemaDatabases.CreateAsync();
+        var conn = databases.MainConnectionString;
+
+        // 前置：工资周期表（由考勤工资迁移创建）不存在时，Apply 明确报 54800，而不是建出一张孤立的表。
+        var noPrerequisite = await Assert.ThrowsAsync<SqlException>(() =>
+            ExecuteNonQueryAsync(conn, AttendancePayCashOverrideSchema.ApplySql));
+        Assert.Equal(54800, noPrerequisite.Number);
+        await ExecuteNonQueryAsync(conn, "CREATE TABLE dbo.AttendancePayPeriod (PeriodGuid nvarchar(50) NOT NULL PRIMARY KEY);");
+
+        // 表不存在：Verify 抛 54801；Apply 建表后 Verify 通过。
+        var missing = await Assert.ThrowsAsync<SqlException>(() =>
+            ExecuteNonQueryAsync(conn, AttendancePayCashOverrideSchema.VerifySql));
+        Assert.Equal(54801, missing.Number);
+        await ExecuteNonQueryAsync(conn, AttendancePayCashOverrideSchema.ApplySql);
+        await ExecuteNonQueryAsync(conn, AttendancePayCashOverrideSchema.VerifySql);
+
+        const string insertPrefix = """
+            INSERT dbo.AttendancePayPeriodCashOverride
+                (OverrideGuid, StoreCode, PeriodStart, Weeks, UserGuid, Bucket, Amount, SystemAmount, UpdatedAt)
+            VALUES
+            """;
+        await ExecuteNonQueryAsync(conn, insertPrefix + " (N'o-1', N'1002', '2026-11-16', 1, N'u-1', N'PublicHoliday', 240.00, 212.80, SYSUTCDATETIME());");
+
+        // 重复执行不得丢失已有手填记录。
+        await ExecuteNonQueryAsync(conn, AttendancePayCashOverrideSchema.ApplySql);
+        await ExecuteNonQueryAsync(conn, """
+            IF (SELECT COUNT(*) FROM dbo.AttendancePayPeriodCashOverride) <> 1
+                THROW 51880, 'Existing cash override row was lost.', 1;
+            """);
+
+        // 同一人同一期同一档只能有一条；换一档（Leave）可以。
+        await Assert.ThrowsAsync<SqlException>(() =>
+            ExecuteNonQueryAsync(conn, insertPrefix + " (N'o-2', N'1002', '2026-11-16', 1, N'u-1', N'PublicHoliday', 1.00, 1.00, SYSUTCDATETIME());"));
+        await ExecuteNonQueryAsync(conn, insertPrefix + " (N'o-3', N'1002', '2026-11-16', 1, N'u-1', N'Leave', 250.00, 224.00, SYSUTCDATETIME());");
+
+        // 签名门禁：金额列精度漂移 → 54802；还原后通过。
+        await ExecuteNonQueryAsync(conn, "ALTER TABLE dbo.AttendancePayPeriodCashOverride ALTER COLUMN Amount decimal(8,2) NOT NULL;");
+        var column = await Assert.ThrowsAsync<SqlException>(() => ExecuteNonQueryAsync(conn, AttendancePayCashOverrideSchema.VerifySql));
+        Assert.Equal(54802, column.Number);
+        await ExecuteNonQueryAsync(conn, "ALTER TABLE dbo.AttendancePayPeriodCashOverride ALTER COLUMN Amount decimal(10,2) NOT NULL;");
+        await ExecuteNonQueryAsync(conn, AttendancePayCashOverrideSchema.VerifySql);
+
+        // 签名门禁：唯一索引被删 → 54803；Apply 补回后通过。
+        await ExecuteNonQueryAsync(conn, "DROP INDEX UX_AttendancePayPeriodCashOverride_Store_Period_User_Bucket ON dbo.AttendancePayPeriodCashOverride;");
+        var index = await Assert.ThrowsAsync<SqlException>(() => ExecuteNonQueryAsync(conn, AttendancePayCashOverrideSchema.VerifySql));
+        Assert.Equal(54803, index.Number);
+        await ExecuteNonQueryAsync(conn, AttendancePayCashOverrideSchema.ApplySql);
+        await ExecuteNonQueryAsync(conn, AttendancePayCashOverrideSchema.VerifySql);
     }
 
     [SchemaMigrationSqlServerFact]
@@ -2165,6 +2324,667 @@ IF COL_LENGTH(N'dbo.PricingStrategyDetail', N'StartRetailPrice') IS NOT NULL
     }
 
     [SchemaMigrationSqlServerFact]
+    public async Task 临时权限授权表_可重复执行不丢数据_权限码只入库一次_到期不能早于授予_并识别漂移()
+    {
+        await using var databases = await IsolatedSchemaDatabases.CreateAsync();
+        var main = databases.MainConnectionString;
+        async Task AssertVerifyFailsAsync(int expectedNumber) => Assert.Equal(expectedNumber, (await Assert.ThrowsAsync<SqlException>(
+            () => ExecuteNonQueryAsync(main, TemporaryAccessGrantSchema.VerifySql))).Number);
+
+        await AssertVerifyFailsAsync(54995);
+        // 权限表不存在时迁移照样能跑（只是不插权限）。
+        await ExecuteNonQueryAsync(main, TemporaryAccessGrantSchema.ApplySql);
+        await ExecuteNonQueryAsync(main, """
+            CREATE TABLE dbo.HbwebSysPermissions
+            (
+                Id nvarchar(36) NOT NULL PRIMARY KEY, Code nvarchar(200) NOT NULL, Name nvarchar(200) NOT NULL,
+                Category nvarchar(100) NULL, Description nvarchar(1000) NULL, CreatedAt datetime2 NOT NULL,
+                CreatedBy nvarchar(max) NULL, UpdatedAt datetime2 NULL, UpdatedBy nvarchar(max) NULL, IsDeleted bit NOT NULL
+            );
+            """);
+
+        // 实体与表对得上：用 SqlSugar 真写一行再读回来。
+        var mainDb = databases.CreateMainContext().Db;
+        await mainDb.Insertable(new BlazorApp.Shared.Models.TemporaryAccessGrant
+        {
+            GrantGuid = "grant-1",
+            UserGuid = "user-1",
+            StoreCode = "1042",
+            FeatureKey = "product-query",
+            ValidFrom = new DateTime(2026, 12, 7),
+            ExpiresOn = new DateTime(2026, 12, 9),
+            GrantedAtUtc = new DateTime(2026, 12, 7, 1, 2, 3),
+            GrantedByUserGuid = "manager-1",
+            GrantedByName = "Manager",
+        }).ExecuteCommandAsync();
+        await ExecuteNonQueryAsync(main, TemporaryAccessGrantSchema.ApplySql);
+        await ExecuteNonQueryAsync(main, TemporaryAccessGrantSchema.ApplySql);
+        await ExecuteNonQueryAsync(main, TemporaryAccessGrantSchema.VerifySql);
+        var stored = Assert.Single(await mainDb.Queryable<BlazorApp.Shared.Models.TemporaryAccessGrant>()
+            .Where(grant => grant.UserGuid == "user-1" && grant.ExpiresOn >= new DateTime(2026, 12, 9))
+            .ToListAsync());
+        Assert.Equal(new DateTime(2026, 12, 9), stored.ExpiresOn);
+        Assert.Null(stored.RevokedAtUtc);
+        Assert.Equal(1, await mainDb.Ado.GetIntAsync(
+            "SELECT COUNT(*) FROM dbo.HbwebSysPermissions WHERE Code = N'Users.GrantTemporaryAccess' AND IsDeleted = 0"));
+
+        // 到期早于授予写不进去（547 = 违反约束）。
+        Assert.Equal(547, (await Assert.ThrowsAsync<SqlException>(() => ExecuteNonQueryAsync(main, """
+            INSERT dbo.TemporaryAccessGrant (GrantGuid, UserGuid, StoreCode, FeatureKey, ValidFrom, ExpiresOn, GrantedAtUtc, GrantedByUserGuid, GrantedByName)
+            VALUES (N'grant-2', N'user-1', N'1042', N'packing', '2026-12-07', '2026-12-06', SYSUTCDATETIME(), N'm', N'm');
+            """))).Number);
+
+        // 索引、约束和列宽漂移都被门禁识别；索引丢了重跑迁移能补回。
+        await ExecuteNonQueryAsync(main, "DROP INDEX IX_TemporaryAccessGrant_User ON dbo.TemporaryAccessGrant;");
+        await AssertVerifyFailsAsync(54997);
+        await ExecuteNonQueryAsync(main, TemporaryAccessGrantSchema.ApplySql);
+        await ExecuteNonQueryAsync(main, TemporaryAccessGrantSchema.VerifySql);
+        await ExecuteNonQueryAsync(main, "ALTER TABLE dbo.TemporaryAccessGrant DROP CONSTRAINT CK_TemporaryAccessGrant_Dates;");
+        await AssertVerifyFailsAsync(54997);
+        await ExecuteNonQueryAsync(main, "ALTER TABLE dbo.TemporaryAccessGrant ALTER COLUMN FeatureKey nvarchar(20) NOT NULL;");
+        await AssertVerifyFailsAsync(54996);
+    }
+
+    [SchemaMigrationSqlServerFact]
+    public async Task 收银屏消息五张表_可重复执行不丢数据_幂等键过滤唯一_权限码只入库一次_并识别漂移()
+    {
+        await using var databases = await IsolatedSchemaDatabases.CreateAsync();
+        var main = databases.MainConnectionString;
+        async Task AssertVerifyFailsAsync(int expectedNumber) => Assert.Equal(expectedNumber, (await Assert.ThrowsAsync<SqlException>(
+            () => ExecuteNonQueryAsync(main, PosScreenMessageSchema.VerifySql))).Number);
+
+        await AssertVerifyFailsAsync(53210);
+        // 权限表不存在时迁移照样能跑（只是不插权限）。
+        await ExecuteNonQueryAsync(main, PosScreenMessageSchema.ApplySql);
+        await ExecuteNonQueryAsync(main, PosScreenMessageSchema.VerifySql);
+        await ExecuteNonQueryAsync(main, """
+            CREATE TABLE dbo.HbwebSysPermissions
+            (
+                Id nvarchar(36) NOT NULL PRIMARY KEY, Code nvarchar(200) NOT NULL, Name nvarchar(200) NOT NULL,
+                Category nvarchar(100) NULL, Description nvarchar(1000) NULL, CreatedAt datetime2 NOT NULL,
+                CreatedBy nvarchar(max) NULL, UpdatedAt datetime2 NULL, UpdatedBy nvarchar(max) NULL, IsDeleted bit NOT NULL
+            );
+            """);
+        // 权限表在、权限码还没入库：门禁拦住。
+        await AssertVerifyFailsAsync(53215);
+
+        // 实体与表对得上：五个实体都用 SqlSugar 真写一行再读回来。
+        var mainDb = databases.CreateMainContext().Db;
+        var sentAt = new DateTime(2026, 12, 9, 3, 0, 0);
+        await mainDb.Insertable(new BlazorApp.Shared.Models.PosScreenMessage
+        {
+            Id = "m-1",
+            StoreCode = "1042",
+            TargetAllDevices = false,
+            Body = "今天下班前把促销牌换掉",
+            IsUrgent = true,
+            AckMode = "any",
+            ExpiresAtUtc = sentAt.AddHours(10),
+            SenderUserId = "user-1",
+            SenderName = "Amy",
+            CreatedAtUtc = sentAt,
+            ClientRequestId = "req-1",
+        }).ExecuteCommandAsync();
+        await mainDb.Insertable(new BlazorApp.Shared.Models.PosScreenMessageDevice { MessageId = "m-1", DeviceCode = "POS_1042_0001" })
+            .ExecuteCommandAsync();
+        await mainDb.Insertable(new BlazorApp.Shared.Models.PosScreenMessageImage
+        {
+            Id = "i-1",
+            ObjectKey = "pos-messages/202612/i1.jpg",
+            ContentType = "image/jpeg",
+            SizeBytes = 5L * 1024 * 1024,
+            SortOrder = 0,
+            UploadedBy = "user-1",
+            CreatedAtUtc = sentAt,
+        }).ExecuteCommandAsync();
+        // 回执由 POS API 写：不带 MinimizeCount / SenderNotifiedAtUtc 也能插入，默认 0 / NULL。
+        await ExecuteNonQueryAsync(main, """
+            INSERT dbo.PosScreenMessageReceipt (MessageId, DeviceCode, StoreCode, DeviceSystem, DeliveredAtUtc)
+            VALUES (N'm-1', N'POS_1042_0001', N'1042', N'Windows', '2026-12-09T03:05:00');
+            """);
+        await mainDb.Insertable(new BlazorApp.Shared.Models.PosScreenMessageClient
+        {
+            DeviceCode = "POS_1042_0001",
+            StoreCode = "1042",
+            DeviceSystem = "Windows",
+            AppVersion = "1.0.121",
+            FirstSeenAtUtc = sentAt,
+            LastSeenAtUtc = sentAt,
+        }).ExecuteCommandAsync();
+
+        await ExecuteNonQueryAsync(main, PosScreenMessageSchema.ApplySql);
+        await ExecuteNonQueryAsync(main, PosScreenMessageSchema.ApplySql);
+        await ExecuteNonQueryAsync(main, PosScreenMessageSchema.VerifySql);
+
+        var message = await mainDb.Queryable<BlazorApp.Shared.Models.PosScreenMessage>().SingleAsync();
+        Assert.Equal(sentAt.AddHours(10), message.ExpiresAtUtc);
+        Assert.Null(message.RevokedAtUtc);
+        Assert.True(message.IsUrgent);
+        var receipt = await mainDb.Queryable<BlazorApp.Shared.Models.PosScreenMessageReceipt>().SingleAsync();
+        Assert.Equal(0, receipt.MinimizeCount);
+        Assert.Null(receipt.AckedAtUtc);
+        Assert.Null(receipt.SenderNotifiedAtUtc);
+        Assert.Equal(5L * 1024 * 1024, (await mainDb.Queryable<BlazorApp.Shared.Models.PosScreenMessageImage>().SingleAsync()).SizeBytes);
+        Assert.Equal("POS_1042_0001", (await mainDb.Queryable<BlazorApp.Shared.Models.PosScreenMessageDevice>().SingleAsync()).DeviceCode);
+        Assert.Equal("1.0.121", (await mainDb.Queryable<BlazorApp.Shared.Models.PosScreenMessageClient>().SingleAsync()).AppVersion);
+        Assert.Equal(2, await mainDb.Ado.GetIntAsync(
+            "SELECT COUNT(*) FROM dbo.HbwebSysPermissions WHERE Code IN (N'PosMessages.View', N'PosMessages.Send') AND IsDeleted = 0"));
+        Assert.Equal(1, await mainDb.Ado.GetIntAsync(
+            "SELECT COUNT(*) FROM dbo.HbwebSysPermissions WHERE Code = N'PosMessages.Send' AND Category = N'POS 管理' AND Name = N'发送收银屏消息'"));
+
+        // 服务里的两种条件更新在真 SQL Server 上也成立：认领图片（MessageId IS NULL 才能挂）、撤回（只记第一次）。
+        DateTime? expiresAt = sentAt.AddHours(11);
+        Assert.Equal(1, await mainDb.Updateable<BlazorApp.Shared.Models.PosScreenMessageImage>()
+            .SetColumns(item => new BlazorApp.Shared.Models.PosScreenMessageImage
+            {
+                MessageId = "m-1",
+                DownloadUrl = "https://example.invalid/i1.jpg",
+                DownloadUrlExpiresAtUtc = expiresAt,
+            })
+            .Where(item => item.Id == "i-1" && item.MessageId == null)
+            .ExecuteCommandAsync());
+        Assert.Equal(0, await mainDb.Updateable<BlazorApp.Shared.Models.PosScreenMessageImage>()
+            .SetColumns(item => new BlazorApp.Shared.Models.PosScreenMessageImage { MessageId = "m-2" })
+            .Where(item => item.Id == "i-1" && item.MessageId == null)
+            .ExecuteCommandAsync());
+
+        // 发送幂等：同一个 ClientRequestId 第二条写不进去（2601 = 唯一索引冲突）；为空的可以有多条。
+        const string insertMessage = """
+            INSERT dbo.PosScreenMessage (Id, StoreCode, TargetAllDevices, Body, IsUrgent, AckMode, ExpiresAtUtc, SenderUserId, SenderName, CreatedAtUtc, ClientRequestId)
+            VALUES (N'{0}', N'1042', 1, N'x', 0, N'{1}', SYSUTCDATETIME(), N'u', N'u', SYSUTCDATETIME(), {2});
+            """;
+        Assert.Equal(2601, (await Assert.ThrowsAsync<SqlException>(
+            () => ExecuteNonQueryAsync(main, string.Format(insertMessage, "m-2", "each", "N'req-1'")))).Number);
+        await ExecuteNonQueryAsync(main, string.Format(insertMessage, "m-3", "each", "NULL"));
+        await ExecuteNonQueryAsync(main, string.Format(insertMessage, "m-4", "any", "NULL"));
+        // 确认方式只能是 any / each（547 = 违反约束）。
+        Assert.Equal(547, (await Assert.ThrowsAsync<SqlException>(
+            () => ExecuteNonQueryAsync(main, string.Format(insertMessage, "m-5", "all", "NULL")))).Number);
+        // 同一条消息同一台设备只有一行回执（2627 = 主键冲突）。
+        Assert.Equal(2627, (await Assert.ThrowsAsync<SqlException>(() => ExecuteNonQueryAsync(main, """
+            INSERT dbo.PosScreenMessageReceipt (MessageId, DeviceCode, StoreCode, DeliveredAtUtc)
+            VALUES (N'm-1', N'POS_1042_0001', N'1042', SYSUTCDATETIME());
+            """))).Number);
+
+        // 索引、约束、列宽、权限码漂移都被门禁识别；索引丢了重跑迁移能补回，数据不丢。
+        await ExecuteNonQueryAsync(main, "DROP INDEX IX_PosScreenMessageReceipt_Notify ON dbo.PosScreenMessageReceipt;");
+        await AssertVerifyFailsAsync(53214);
+        await ExecuteNonQueryAsync(main, PosScreenMessageSchema.ApplySql);
+        await ExecuteNonQueryAsync(main, PosScreenMessageSchema.VerifySql);
+        // 幂等索引被换成不带过滤条件的普通索引：同样拦住。
+        await ExecuteNonQueryAsync(main, """
+            DROP INDEX UX_PosScreenMessage_ClientRequestId ON dbo.PosScreenMessage;
+            CREATE NONCLUSTERED INDEX UX_PosScreenMessage_ClientRequestId ON dbo.PosScreenMessage (ClientRequestId);
+            """);
+        await AssertVerifyFailsAsync(53214);
+        await ExecuteNonQueryAsync(main, """
+            SET QUOTED_IDENTIFIER ON;
+            DROP INDEX UX_PosScreenMessage_ClientRequestId ON dbo.PosScreenMessage;
+            CREATE UNIQUE NONCLUSTERED INDEX UX_PosScreenMessage_ClientRequestId ON dbo.PosScreenMessage (ClientRequestId) WHERE ClientRequestId IS NOT NULL;
+            """);
+        await ExecuteNonQueryAsync(main, PosScreenMessageSchema.VerifySql);
+        await ExecuteNonQueryAsync(main, "UPDATE dbo.HbwebSysPermissions SET IsDeleted = 1 WHERE Code = N'PosMessages.View';");
+        await AssertVerifyFailsAsync(53215);
+        await ExecuteNonQueryAsync(main, "UPDATE dbo.HbwebSysPermissions SET IsDeleted = 0 WHERE Code = N'PosMessages.View';");
+        await ExecuteNonQueryAsync(main, "ALTER TABLE dbo.PosScreenMessage DROP CONSTRAINT CK_PosScreenMessage_AckMode;");
+        await AssertVerifyFailsAsync(53213);
+        await ExecuteNonQueryAsync(main, "ALTER TABLE dbo.PosScreenMessage ADD CONSTRAINT CK_PosScreenMessage_AckMode CHECK (AckMode IN (N'any', N'each'));");
+        await ExecuteNonQueryAsync(main, PosScreenMessageSchema.VerifySql);
+        await ExecuteNonQueryAsync(main, """
+            ALTER TABLE dbo.PosScreenMessageClient DROP CONSTRAINT PK_PosScreenMessageClient;
+            ALTER TABLE dbo.PosScreenMessageClient ADD CONSTRAINT PK_PosScreenMessageClient PRIMARY KEY CLUSTERED (DeviceCode, StoreCode);
+            """);
+        await AssertVerifyFailsAsync(53212);
+        await ExecuteNonQueryAsync(main, "ALTER TABLE dbo.PosScreenMessageImage ALTER COLUMN DownloadUrl nvarchar(500) NULL;");
+        await AssertVerifyFailsAsync(53211);
+        Assert.Equal(3, await mainDb.Ado.GetIntAsync("SELECT COUNT(*) FROM dbo.PosScreenMessage"));
+    }
+
+    [SchemaMigrationSqlServerFact]
+    public async Task 群聊权限码_权限表不存在也能跑_只入库一次_缺码或被软删都会被门禁拦住()
+    {
+        await using var databases = await IsolatedSchemaDatabases.CreateAsync();
+        var main = databases.MainConnectionString;
+        async Task AssertVerifyFailsAsync() => Assert.Equal(53220, (await Assert.ThrowsAsync<SqlException>(
+            () => ExecuteNonQueryAsync(main, ChatPermissionSchema.VerifySql))).Number);
+
+        await ExecuteNonQueryAsync(main, ChatPermissionSchema.ApplySql);
+        await ExecuteNonQueryAsync(main, ChatPermissionSchema.VerifySql);
+
+        var mainDb = databases.CreateMainContext().Db;
+        mainDb.CodeFirst.InitTables<SysPermission>();
+        await AssertVerifyFailsAsync();
+
+        await ExecuteNonQueryAsync(main, ChatPermissionSchema.ApplySql);
+        await ExecuteNonQueryAsync(main, ChatPermissionSchema.ApplySql);
+        await ExecuteNonQueryAsync(main, ChatPermissionSchema.VerifySql);
+        var rows = await mainDb.Queryable<SysPermission>().ToListAsync();
+        Assert.Equal(
+            ["Chat.Admin", "Chat.Intercom", "Chat.ManageMembers", "Chat.ManageStoreGroup", "Chat.Use"],
+            rows.Select(row => row.Code).Order(StringComparer.Ordinal));
+        Assert.All(rows, row => Assert.Equal("群聊", row.Category));
+
+        await ExecuteNonQueryAsync(main, "UPDATE dbo.HbwebSysPermissions SET IsDeleted = 1 WHERE Code = N'Chat.Intercom';");
+        await AssertVerifyFailsAsync();
+    }
+
+    [SchemaMigrationSqlServerFact]
+    public async Task 群聊通话权限码_权限表不存在也能跑_只入库一次_缺码或被软删都会被门禁拦住()
+    {
+        await using var databases = await IsolatedSchemaDatabases.CreateAsync();
+        var main = databases.MainConnectionString;
+        async Task AssertVerifyFailsAsync() => Assert.Equal(53222, (await Assert.ThrowsAsync<SqlException>(
+            () => ExecuteNonQueryAsync(main, ChatCallPermissionSchema.VerifySql))).Number);
+
+        await ExecuteNonQueryAsync(main, ChatCallPermissionSchema.ApplySql);
+        await ExecuteNonQueryAsync(main, ChatCallPermissionSchema.VerifySql);
+
+        var mainDb = databases.CreateMainContext().Db;
+        mainDb.CodeFirst.InitTables<SysPermission>();
+        await AssertVerifyFailsAsync();
+
+        await ExecuteNonQueryAsync(main, ChatCallPermissionSchema.ApplySql);
+        await ExecuteNonQueryAsync(main, ChatCallPermissionSchema.ApplySql);
+        await ExecuteNonQueryAsync(main, ChatCallPermissionSchema.VerifySql);
+        var row = Assert.Single(await mainDb.Queryable<SysPermission>().ToListAsync());
+        Assert.Equal(("Chat.Call", "群聊"), (row.Code, row.Category));
+
+        await ExecuteNonQueryAsync(main, "UPDATE dbo.HbwebSysPermissions SET IsDeleted = 1 WHERE Code = N'Chat.Call';");
+        await AssertVerifyFailsAsync();
+    }
+
+    [SchemaMigrationSqlServerFact]
+    public async Task 邮件迁移_三张表约束与索引真实生效_可重复执行_权限码补齐_结构漂移被门禁拦住()
+    {
+        await using var databases = await IsolatedSchemaDatabases.CreateAsync();
+        var main = databases.MainConnectionString;
+        async Task<int> VerifyErrorAsync() => (await Assert.ThrowsAsync<SqlException>(
+            () => ExecuteNonQueryAsync(main, MailAccountSchema.VerifySql))).Number;
+        async Task<int> InsertErrorAsync(string sql) => (await Assert.ThrowsAsync<SqlException>(
+            () => ExecuteNonQueryAsync(main, sql))).Number;
+
+        Assert.Equal(53240, await VerifyErrorAsync());
+
+        // 权限表不存在时迁移也能跑（权限码部分跳过），再补建权限表后门禁要拦住缺码。
+        await ExecuteNonQueryAsync(main, MailAccountSchema.ApplySql);
+        await ExecuteNonQueryAsync(main, MailAccountSchema.VerifySql);
+        var mainDb = databases.CreateMainContext().Db;
+        mainDb.CodeFirst.InitTables<SysPermission>();
+        Assert.Equal(53245, await VerifyErrorAsync());
+        await ExecuteNonQueryAsync(main, MailAccountSchema.ApplySql);
+        await ExecuteNonQueryAsync(main, MailAccountSchema.ApplySql);
+        await ExecuteNonQueryAsync(main, MailAccountSchema.VerifySql);
+        var rows = await mainDb.Queryable<SysPermission>().ToListAsync();
+        Assert.Equal(["Mail.Manage", "Mail.PersonalUse", "Mail.StoreUse"], rows.Select(r => r.Code).Order(StringComparer.Ordinal));
+        Assert.All(rows, row => Assert.Equal("邮件", row.Category));
+
+        const string columns = "[Id],[Kind],[StoreCode],[OwnerUserGuid],[Address],[EncryptedPassword],[Status],[CreatedAtUtc],[CreatedBy],[UpdatedAtUtc],[UpdatedBy]";
+        string Insert(string id, string kind, string? store, string? owner, string address, string status = "active") =>
+            $"INSERT INTO dbo.MailAccount ({columns}) VALUES (N'{id}',N'{kind}',{(store is null ? "NULL" : $"N'{store}'")}," +
+            $"{(owner is null ? "NULL" : $"N'{owner}'")},N'{address}',N'enc',N'{status}',SYSUTCDATETIME(),N't',SYSUTCDATETIME(),N't');";
+        await ExecuteNonQueryAsync(main, Insert("a1", "store", "S001", null, "s001@x.com"));
+        await ExecuteNonQueryAsync(main, Insert("a2", "personal", null, "u1", "amy@x.com"));
+        // 唯一：同一家店 / 同一个人 / 同一个地址（不区分大小写）都只能一条；kind 与归属字段必须对得上；状态只能是三值之一。
+        Assert.Equal(2601, await InsertErrorAsync(Insert("a3", "store", "S001", null, "other@x.com")));
+        Assert.Equal(2601, await InsertErrorAsync(Insert("a4", "personal", null, "u1", "other@x.com")));
+        Assert.Equal(2601, await InsertErrorAsync(Insert("a5", "store", "S002", null, "S001@X.com")));
+        Assert.Equal(547, await InsertErrorAsync(Insert("a6", "store", null, "u2", "n1@x.com")));
+        Assert.Equal(547, await InsertErrorAsync(Insert("a7", "personal", "S009", null, "n2@x.com")));
+        Assert.Equal(547, await InsertErrorAsync(Insert("a8", "store", "S003", null, "n3@x.com", "weird")));
+
+        string Job(string id, string request) =>
+            "INSERT INTO dbo.MailSendJob ([Id],[AccountId],[ClientRequestId],[SenderUserGuid],[SenderName],[ToAddresses],[Subject]," +
+            "[AttachmentCount],[Status],[SentCopySaved],[CreatedAtUtc]) " +
+            $"VALUES (N'{id}',N'a1',N'{request}',N'u1',N'Amy',N'b@x.com',N'Hi',0,N'sending',0,SYSUTCDATETIME());";
+        await ExecuteNonQueryAsync(main, Job("j1", "req-1"));
+        Assert.Equal(2601, await InsertErrorAsync(Job("j2", "req-1"))); // 发送幂等由数据库兜底
+        await ExecuteNonQueryAsync(main, Job("j3", "req-2"));
+
+        // 结构漂移：丢掉发送幂等索引 / 少一列，门禁都要拦住。
+        await ExecuteNonQueryAsync(main, "DROP INDEX UX_MailSendJob_Request ON dbo.MailSendJob;");
+        Assert.Equal(53244, await VerifyErrorAsync());
+        await ExecuteNonQueryAsync(main, MailAccountSchema.ApplySql);
+        await ExecuteNonQueryAsync(main, MailAccountSchema.VerifySql);
+        await ExecuteNonQueryAsync(main, "ALTER TABLE dbo.MailAccountPreference DROP COLUMN [Signature];");
+        Assert.Equal(53241, await VerifyErrorAsync());
+    }
+
+    [SchemaMigrationSqlServerFact]
+    public async Task 邮件一人多邮箱迁移_已有数据不动_可重复执行_旧版门禁照样通过()
+    {
+        await using var databases = await IsolatedSchemaDatabases.CreateAsync();
+        var main = databases.MainConnectionString;
+        async Task<int> ErrorAsync(string sql) => (await Assert.ThrowsAsync<SqlException>(
+            () => ExecuteNonQueryAsync(main, sql))).Number;
+        string Insert(string id, string owner, string address) =>
+            "INSERT INTO dbo.MailAccount ([Id],[Kind],[OwnerUserGuid],[Address],[EncryptedPassword],[Status],[CreatedAtUtc],[CreatedBy],[UpdatedAtUtc],[UpdatedBy]) " +
+            $"VALUES (N'{id}',N'personal',N'{owner}',N'{address}',N'enc',N'active',SYSUTCDATETIME(),N't',SYSUTCDATETIME(),N't');";
+
+        // 生产现状：先只有旧迁移，一个人只能有一条。
+        await ExecuteNonQueryAsync(main, MailAccountSchema.ApplySql);
+        await ExecuteNonQueryAsync(main, Insert("a1", "u1", "amy@x.com"));
+        Assert.Equal(2601, await ErrorAsync(Insert("a2", "u1", "amy2@x.com")));
+        Assert.Equal(53246, await ErrorAsync(MailMultiPersonalSchema.VerifySql));
+
+        await ExecuteNonQueryAsync(main, MailMultiPersonalSchema.ApplySql);
+        await ExecuteNonQueryAsync(main, MailMultiPersonalSchema.ApplySql);
+        await ExecuteNonQueryAsync(main, MailMultiPersonalSchema.VerifySql);
+
+        // 同一个人可以接第二个；同一个地址仍然只能接一次，换个人也不行。
+        await ExecuteNonQueryAsync(main, Insert("a2", "u1", "amy2@x.com"));
+        Assert.Equal(2601, await ErrorAsync(Insert("a3", "u1", "amy@x.com")));
+        Assert.Equal(2601, await ErrorAsync(Insert("a4", "u2", "amy@x.com")));
+
+        // 有人接了两个以后，上一版主 API 的启动门禁仍然通过；旧迁移重跑也不会把索引改回去。
+        await ExecuteNonQueryAsync(main, MailAccountSchema.VerifySql);
+        await ExecuteNonQueryAsync(main, MailAccountSchema.ApplySql);
+        await ExecuteNonQueryAsync(main, MailMultiPersonalSchema.VerifySql);
+    }
+
+    [SchemaMigrationSqlServerFact]
+    public async Task 邮件分店共用邮箱迁移_已有数据不动_可重复执行_旧版门禁照样通过()
+    {
+        await using var databases = await IsolatedSchemaDatabases.CreateAsync();
+        var main = databases.MainConnectionString;
+        async Task<int> ErrorAsync(string sql) => (await Assert.ThrowsAsync<SqlException>(
+            () => ExecuteNonQueryAsync(main, sql))).Number;
+        string Store(string id, string store, string address) =>
+            "INSERT INTO dbo.MailAccount ([Id],[Kind],[StoreCode],[Address],[EncryptedPassword],[Status],[CreatedAtUtc],[CreatedBy],[UpdatedAtUtc],[UpdatedBy]) " +
+            $"VALUES (N'{id}',N'store',N'{store}',N'{address}',N'enc',N'active',SYSUTCDATETIME(),N't',SYSUTCDATETIME(),N't');";
+        string Personal(string id, string owner, string address) =>
+            "INSERT INTO dbo.MailAccount ([Id],[Kind],[OwnerUserGuid],[Address],[EncryptedPassword],[Status],[CreatedAtUtc],[CreatedBy],[UpdatedAtUtc],[UpdatedBy]) " +
+            $"VALUES (N'{id}',N'personal',N'{owner}',N'{address}',N'enc',N'active',SYSUTCDATETIME(),N't',SYSUTCDATETIME(),N't');";
+
+        // 生产现状：前两个邮件迁移都跑过，同一个地址只能有一条。
+        await ExecuteNonQueryAsync(main, MailAccountSchema.ApplySql);
+        await ExecuteNonQueryAsync(main, MailMultiPersonalSchema.ApplySql);
+        await ExecuteNonQueryAsync(main, Store("s1", "1013", "orion@x.com"));
+        Assert.Equal(2601, await ErrorAsync(Store("s2", "1042", "orion@x.com")));
+        Assert.Equal(53247, await ErrorAsync(MailStoreSharedAddressSchema.VerifySql));
+
+        await ExecuteNonQueryAsync(main, MailStoreSharedAddressSchema.ApplySql);
+        await ExecuteNonQueryAsync(main, MailStoreSharedAddressSchema.ApplySql);
+        await ExecuteNonQueryAsync(main, MailStoreSharedAddressSchema.VerifySql);
+
+        // 两家店可以共用一个地址，个人邮箱也可以和分店同地址；同一家店、同一个人仍然只能有一条。
+        await ExecuteNonQueryAsync(main, Store("s2", "1042", "orion@x.com"));
+        await ExecuteNonQueryAsync(main, Personal("p1", "u1", "orion@x.com"));
+        Assert.Equal(2601, await ErrorAsync(Store("s3", "1013", "other@x.com")));
+        Assert.Equal(2601, await ErrorAsync(Personal("p2", "u1", "orion@x.com")));
+
+        // 有共用地址以后，旧迁移的门禁照样通过；旧迁移重跑也不会把索引改回去。
+        await ExecuteNonQueryAsync(main, MailAccountSchema.VerifySql);
+        await ExecuteNonQueryAsync(main, MailMultiPersonalSchema.VerifySql);
+        await ExecuteNonQueryAsync(main, MailAccountSchema.ApplySql);
+        await ExecuteNonQueryAsync(main, MailStoreSharedAddressSchema.VerifySql);
+    }
+
+    [SchemaMigrationSqlServerFact]
+    public async Task 群聊内部接口_真实SQLServer_目录_权限_在班_推送清理的查询都能执行()
+    {
+        await using var databases = await IsolatedSchemaDatabases.CreateAsync();
+        var context = databases.CreateMainContext();
+        var mainDb = context.Db;
+        // 这些表不归本次迁移管，测试库里用 InitTables 现建。
+        mainDb.CodeFirst.InitTables<User, Store, UserStore, Role>();
+        mainDb.CodeFirst.InitTables<UserRole, SysRolePermission, SysUserPermission>();
+        // 「在不在班」还要看店长录的计入工时，所以修改记录表也要有。
+        mainDb.CodeFirst.InitTables<AttendancePunch, AttendancePunchAdjustment, UserLoginRestriction>();
+        mainDb.CodeFirst.InitTables<AppNotification, AppPushDelivery>();
+        var now = new DateTimeOffset(2026, 12, 7, 2, 0, 0, TimeSpan.Zero);
+        await mainDb.Insertable(new Store { StoreGUID = "g-1042", StoreCode = "1042", StoreName = "Glendale", TimeZoneId = "Australia/Sydney" })
+            .ExecuteCommandAsync();
+        foreach (var id in new[] { "mia", "boss", "blocked" })
+        {
+            await mainDb.Insertable(new User { UserGUID = id, Username = id, FullName = id.ToUpperInvariant() }).ExecuteCommandAsync();
+            await mainDb.Insertable(new UserStore { UserGUID = id, StoreGUID = "g-1042", IsPrimary = id == "boss" }).ExecuteCommandAsync();
+        }
+
+        await mainDb.Insertable(new UserLoginRestriction { UserGUID = "blocked", RestrictedAtUtc = now.UtcDateTime }).ExecuteCommandAsync();
+        await mainDb.Insertable(new Role { RoleGUID = "r-1", RoleName = "StoreManager" }).ExecuteCommandAsync();
+        await mainDb.Insertable(new UserRole { UserGUID = "boss", RoleGUID = "r-1" }).ExecuteCommandAsync();
+        await mainDb.Insertable(new SysRolePermission { RoleGuid = "r-1", PermissionCode = "Chat.ManageMembers" }).ExecuteCommandAsync();
+        foreach (var code in new[] { "chat.use", "Chat.Intercom" })
+        {
+            await mainDb.Insertable(new SysUserPermission { UserGuid = "mia", PermissionCode = code }).ExecuteCommandAsync();
+        }
+
+        await mainDb.Insertable(new AttendancePunch
+        {
+            PunchGuid = "in-1",
+            UserGuid = "mia",
+            StoreCode = "1042",
+            WorkDate = new DateTime(2026, 12, 7),
+            PunchType = "ClockIn",
+            PunchTimeLocal = new DateTime(2026, 12, 7, 9, 0, 0),
+            PunchTimeUtc = new DateTime(2026, 12, 6, 22, 0, 0),
+        }).ExecuteCommandAsync();
+
+        var accounts = new BlazorApp.Api.Features.Chat.ChatAccountReader(context);
+        var clock = new PushTestClock(now.UtcDateTime);
+        var directory = await new BlazorApp.Api.Features.Chat.ChatDirectoryService(context, accounts, clock).GetDirectoryAsync(default);
+        Assert.Equal(["boss", "mia"], directory.Users.Select(user => user.UserGuid));
+        Assert.Equal(["Chat.ManageMembers"], directory.Users[0].Permissions);
+        Assert.True(Assert.Single(directory.Users[0].Stores).IsPrimary);
+        Assert.Equal(["Chat.Use"], directory.Users[1].Permissions);
+
+        // 收银库是空库、读不到订单表时按「没闭店」处理，正好一起验证。
+        var closing = new BlazorApp.Api.Features.TemporaryAccess.StoreClosingStatusReader(
+            databases.CreatePosmContext(),
+            new Microsoft.Extensions.Caching.Memory.MemoryCache(new Microsoft.Extensions.Caching.Memory.MemoryCacheOptions()),
+            NullLogger<BlazorApp.Api.Features.TemporaryAccess.StoreClosingStatusReader>.Instance);
+        var onShift = await new BlazorApp.Api.Features.Chat.ChatOnShiftService(context, accounts, closing, clock)
+            .QueryAsync(["mia", "boss", "blocked"], default);
+        Assert.Equal([true, false, false], onShift.Select(row => row.OnShift));
+        Assert.Equal(("1042", "in-1", true), (onShift[0].StoreCode, onShift[0].ClockInPunchGuid, onShift[0].HasIntercomPermission));
+        Assert.False(onShift[2].AccountEnabled);
+
+        foreach (var (id, type, days) in new[] { ("old", AppNotificationTypes.ChatMessage, -8), ("new", AppNotificationTypes.ChatMessage, -6), ("other", AppNotificationTypes.Test, -8) })
+        {
+            var createdAt = now.UtcDateTime.AddDays(days);
+            await mainDb.Insertable(new AppNotification { NotificationId = id, Type = type, Title = "t", Body = "b", CreatedAtUtc = createdAt, CreatedBy = "test" })
+                .ExecuteCommandAsync();
+            await mainDb.Insertable(new AppPushDelivery { DeliveryId = $"d-{id}", NotificationId = id, PushDeviceId = "p", UserGUID = "mia", NextAttemptAtUtc = createdAt, CreatedAtUtc = createdAt })
+                .ExecuteCommandAsync();
+        }
+
+        var sender = new BlazorApp.Api.Features.Notifications.ExpoPushSender(
+            context,
+            new PushStubHttpClientFactory(new PushStubHandler(PushStubHandler.OkTicketsFor)),
+            new PushOptionsMonitor(new BlazorApp.Api.Features.Notifications.ExpoPushOptions()),
+            clock,
+            NullLogger<BlazorApp.Api.Features.Notifications.ExpoPushSender>.Instance);
+        Assert.Equal(1, await sender.CleanupChatMessagesAsync(default));
+        Assert.Equal(["new", "other"], (await mainDb.Queryable<AppNotification>().Select(row => row.NotificationId).ToListAsync()).Order());
+        Assert.Equal(["d-new", "d-other"], (await mainDb.Queryable<AppPushDelivery>().Select(row => row.DeliveryId).ToListAsync()).Order());
+    }
+
+    [SchemaMigrationSqlServerFact]
+    public async Task 收银屏消息服务_真实SQLServer_并发重复提交只落一条_列表筛选_撤回_确认后只推一次()
+    {
+        await using var databases = await IsolatedSchemaDatabases.CreateAsync();
+        var main = databases.MainConnectionString;
+        await ExecuteNonQueryAsync(main, PosScreenMessageSchema.ApplySql);
+        var mainDb = databases.CreateMainContext().Db;
+        var posmDb = databases.CreatePosmContext().Db;
+        // 分店表和设备登记表不归这次迁移管，测试库里用 InitTables 现建。
+        mainDb.CodeFirst.InitTables<Store>();
+        posmDb.CodeFirst.InitTables<POSM_设备注册信息表>();
+        await mainDb.Insertable(new Store { StoreGUID = "g-1042", StoreCode = "1042", StoreName = "Glendale", TimeZoneId = "Australia/Sydney" })
+            .ExecuteCommandAsync();
+        foreach (var (code, system) in new[] { ("POS_1042_0001", "Windows"), ("POS_1042_0002", "AndroidTablet") })
+        {
+            await posmDb.Insertable(new POSM_设备注册信息表
+            {
+                设备硬件识别码 = $"hw-{code}",
+                系统设备编号 = code,
+                分店代码 = "1042",
+                设备类型 = "POS",
+                设备系统 = system,
+                设备状态 = 1,
+                设备授权码 = "auth",
+            }).ExecuteCommandAsync();
+        }
+
+        var storage = new TencentCloudUploadService(
+            Microsoft.Extensions.Options.Options.Create(new BlazorApp.Api.Models.TencentCloudSettings
+            {
+                SecretId = "id",
+                SecretKey = "key",
+                BucketName = "bucket",
+                Region = "region",
+            }),
+            NullLogger<TencentCloudUploadService>.Instance,
+            new HttpClient());
+        // 每次新建一套上下文 = 各用各的数据库连接，和线上每个请求一个作用域一样。
+        BlazorApp.Api.Services.PosMessages.PosMessageService CreateService() => new(
+            databases.CreateMainContext(),
+            databases.CreatePosmContext(),
+            storage,
+            TimeProvider.System,
+            NullLogger<BlazorApp.Api.Services.PosMessages.PosMessageService>.Instance);
+        var manager = new BlazorApp.Api.Services.PosMessages.PosMessageActor("user-1", "amy", "Amy Chen", false, ["1042"], true);
+        BlazorApp.Shared.DTOs.SendPosMessageRequest Request(string clientRequestId, string ackMode) => new()
+        {
+            ClientRequestId = clientRequestId,
+            StoreCode = "1042",
+            TargetAllDevices = true,
+            Body = "今天下班前把促销牌换掉",
+            AckMode = ackMode,
+            Expiry = "24h",
+        };
+
+        // 同一个 clientRequestId 六路并发提交：过滤唯一索引只放进一条，其余五路都拿到同一条消息，没有一路报错。
+        // 主库连接默认带 WITH (NOLOCK)：幂等检查如果脏读，会读到别的请求还没提交、马上被唯一索引拒掉的行，
+        // 把一条不存在的消息当成功返回——这里专门防它（服务里这几张表一律读已提交）。
+        var results = await Task.WhenAll(Enumerable.Range(0, 6)
+            .Select(_ => Task.Run(() => CreateService().SendAsync(manager, Request("req-race", "any"), default))));
+        Assert.All(results, result => Assert.True(result.Success, result.Message));
+        var messageId = Assert.Single(results.Select(result => result.Data!.Id).Distinct());
+        Assert.Equal(1, await mainDb.Ado.GetIntAsync("SELECT COUNT(*) FROM dbo.PosScreenMessage"));
+        Assert.Equal(2, results[0].Data!.Counts.Total);
+        Assert.Equal("active", results[0].Data!.Status);
+
+        var second = await CreateService().SendAsync(manager, Request("req-2", "each"), default);
+        Assert.True(second.Success, second.Message);
+
+        // POS API 写回执：第一条消息在一台设备上被确认。
+        await ExecuteNonQueryAsync(main, $"""
+            INSERT dbo.PosScreenMessageReceipt (MessageId, DeviceCode, StoreCode, DeviceSystem, DeliveredAtUtc, AckedAtUtc, AckedByCashierName)
+            VALUES (N'{messageId}', N'POS_1042_0001', N'1042', N'Windows', SYSUTCDATETIME(), SYSUTCDATETIME(), N'Bob');
+            INSERT dbo.PosScreenMessageReceipt (MessageId, DeviceCode, StoreCode, DeviceSystem, DeliveredAtUtc)
+            VALUES (N'{messageId}', N'POS_1042_0002', N'1042', N'AndroidTablet', SYSUTCDATETIME());
+            """);
+        var detail = (await CreateService().GetAsync(manager, messageId, default)).Data!;
+        Assert.Equal("acked", detail.Status);
+        Assert.Equal(["acked", "dismissedByPeer"], detail.Receipts.Select(item => item.State));
+        Assert.Equal("Bob", detail.Receipts[0].AckedByCashierName);
+        Assert.Equal("Glendale", detail.StoreName);
+
+        // 列表：显示中 / 已结束在真 SQL Server 上的筛选与计数；撤回后进「已结束」。
+        var active = (await CreateService().ListAsync(manager, "active", null, 1, 20, default)).Data!;
+        Assert.Equal([second.Data!.Id], active.Items.Select(item => item.Id));
+        var revoked = await CreateService().RevokeAsync(manager, second.Data.Id, default);
+        Assert.True(revoked.Success, revoked.Message);
+        Assert.Equal("revoked", revoked.Data!.Status);
+        var ended = (await CreateService().ListAsync(manager, "ended", null, 1, 20, default)).Data!;
+        Assert.Equal(2, ended.Total);
+        Assert.Equal(
+            new[] { messageId, second.Data.Id }.Order(),
+            ended.Items.Select(item => item.Id).Order());
+        Assert.Empty((await CreateService().ListAsync(manager, "active", null, 1, 20, default)).Data!.Items);
+        Assert.Equal(2, (await CreateService().ListAsync(manager, null, "1042", 1, 1, default)).Data!.Total);
+        Assert.Equal(
+            BlazorApp.Api.Services.PosMessages.PosMessageErrorCodes.Forbidden,
+            (await CreateService().GetAsync(manager with { StoreCodes = ["9999"] }, messageId, default)).ErrorCode);
+
+        // 确认后推送给发送人：any 模式只推一次，推完写标记，再跑不重复。
+        var publisher = new PosMessageRecordingPublisher();
+        BlazorApp.Api.Services.PosMessages.PosMessageAckNotifier CreateNotifier() => new(
+            databases.CreateMainContext(),
+            publisher,
+            TimeProvider.System,
+            NullLogger<BlazorApp.Api.Services.PosMessages.PosMessageAckNotifier>.Instance);
+        Assert.Equal(1, await CreateNotifier().RunOnceAsync(default));
+        Assert.Equal(0, await CreateNotifier().RunOnceAsync(default));
+        var notification = Assert.Single(publisher.Requests);
+        Assert.Equal($"pos-message:ack:{messageId}", notification.DedupeKey);
+        Assert.Equal(["user-1"], notification.Audience.UserGuids);
+        Assert.Equal("POS_1042_0001", notification.Data!["deviceCode"]);
+        Assert.Equal(1, await mainDb.Ado.GetIntAsync(
+            "SELECT COUNT(*) FROM dbo.PosScreenMessageReceipt WHERE SenderNotifiedAtUtc IS NOT NULL"));
+    }
+
+    private sealed class PosMessageRecordingPublisher : BlazorApp.Api.Features.Notifications.INotificationPublisher
+    {
+        public List<BlazorApp.Api.Features.Notifications.NotificationPublishRequest> Requests { get; } = new();
+
+        public Task<BlazorApp.Api.Features.Notifications.NotificationPublishResult> PublishAsync(
+            BlazorApp.Api.Features.Notifications.NotificationPublishRequest request,
+            CancellationToken cancellationToken = default)
+        {
+            Requests.Add(request);
+            return Task.FromResult(new BlazorApp.Api.Features.Notifications.NotificationPublishResult(
+                Guid.NewGuid().ToString("N"), 1, Deduplicated: false));
+        }
+
+        public Task<bool> RevokeAsync(string dedupeKey, CancellationToken cancellationToken = default) =>
+            Task.FromResult(false);
+    }
+
+    [SchemaMigrationSqlServerFact]
+    public async Task 客显广告投放设备表_可重复执行_旧版POS的InitTables不影响_二选一约束_并识别漂移()
+    {
+        await using var databases = await IsolatedSchemaDatabases.CreateAsync();
+        var main = databases.MainConnectionString;
+        async Task AssertVerifyFailsAsync(int expectedNumber) => Assert.Equal(expectedNumber, (await Assert.ThrowsAsync<SqlException>(
+            () => ExecuteNonQueryAsync(main, AdvertisementDeviceTargetSchema.VerifySql))).Number);
+
+        await AssertVerifyFailsAsync(54990);
+        await ExecuteNonQueryAsync(main, AdvertisementDeviceTargetSchema.ApplySql);
+        await ExecuteNonQueryAsync(main, AdvertisementDeviceTargetSchema.ApplySql);
+        await ExecuteNonQueryAsync(main, AdvertisementDeviceTargetSchema.VerifySql);
+
+        var mainDb = databases.CreateMainContext().Db;
+        mainDb.CodeFirst.InitTables<BlazorApp.Shared.Models.HBweb.Advertisement, BlazorApp.Shared.Models.HBweb.AdvertisementStore>();
+        await mainDb.Insertable(new BlazorApp.Shared.Models.HBweb.AdvertisementDeviceTarget
+        {
+            AdvertisementId = "ad-1",
+            TargetDeviceSystems = ",AndroidTablet,",
+        }).ExecuteCommandAsync();
+
+        // 这就是投放设备不能做成广告表列的原因：SqlSugar 的 InitTables 会删掉实体里没有的列。
+        await ExecuteNonQueryAsync(main, "ALTER TABLE dbo.Advertisement ADD UnknownToPosApi nvarchar(100) NULL;");
+        // 旧版 POS API 重启或回滚时只对这两张表跑 InitTables，独立表与已存的投放设备都不受影响。
+        mainDb.CodeFirst.InitTables<BlazorApp.Shared.Models.HBweb.Advertisement, BlazorApp.Shared.Models.HBweb.AdvertisementStore>();
+        await ExecuteNonQueryAsync(main, """
+            IF COL_LENGTH(N'dbo.Advertisement', N'UnknownToPosApi') IS NOT NULL
+                THROW 54993, 'InitTables no longer drops unknown columns; revisit why device targets live in their own table.', 1;
+            IF (SELECT TargetDeviceSystems FROM dbo.AdvertisementDeviceTarget WHERE AdvertisementId = N'ad-1') <> N',AndroidTablet,'
+                THROW 54994, 'POS API InitTables must not touch device targets.', 1;
+            """);
+        await ExecuteNonQueryAsync(main, AdvertisementDeviceTargetSchema.VerifySql);
+
+        // 类型与单台恰好填一个：都填或都空都写不进去（547 = 违反约束）。
+        foreach (var values in new[] { "N',Windows,', N',POS_1,'", "NULL, NULL" })
+        {
+            Assert.Equal(547, (await Assert.ThrowsAsync<SqlException>(() => ExecuteNonQueryAsync(
+                main,
+                $"INSERT INTO dbo.AdvertisementDeviceTarget VALUES (N'ad-2', {values});"))).Number);
+        }
+
+        // 列宽、约束与主键漂移都被门禁识别。
+        await ExecuteNonQueryAsync(main, "ALTER TABLE dbo.AdvertisementDeviceTarget DROP CONSTRAINT CK_AdvertisementDeviceTarget_Mode;");
+        await AssertVerifyFailsAsync(54992);
+        await ExecuteNonQueryAsync(main, "ALTER TABLE dbo.AdvertisementDeviceTarget ALTER COLUMN TargetDeviceCodes nvarchar(2000) NULL;");
+        await AssertVerifyFailsAsync(54991);
+        await ExecuteNonQueryAsync(main, "DROP TABLE dbo.AdvertisementDeviceTarget;");
+        await ExecuteNonQueryAsync(main, AdvertisementDeviceTargetSchema.ApplySql);
+        await ExecuteNonQueryAsync(main, "ALTER TABLE dbo.AdvertisementDeviceTarget DROP CONSTRAINT PK_AdvertisementDeviceTarget;");
+        await AssertVerifyFailsAsync(54992);
+    }
+
+    [SchemaMigrationSqlServerFact]
     public async Task 通知平台两张表_可重复执行_幂等键唯一且允许多个空值_并识别漂移()
     {
         await using var databases = await IsolatedSchemaDatabases.CreateAsync();
@@ -2801,6 +3621,1154 @@ IF COL_LENGTH(N'dbo.PricingStrategyDetail', N'StartRetailPrice') IS NOT NULL
     }
 
     [SchemaMigrationSqlServerFact]
+    public async Task 名单续期两列_缺条目表报52840_可重复执行_存量条目两列为空且不丢数据_并识别列漂移()
+    {
+        await using var databases = await IsolatedSchemaDatabases.CreateAsync();
+        var main = databases.MainConnectionString;
+
+        // 条目表还没建（face-match 迁移未执行）：迁移与门禁都明确报 52840，而不是静默跳过。
+        var noTable = await Assert.ThrowsAsync<SqlException>(() =>
+            ExecuteNonQueryAsync(main, FaceUnwelcomeRenewalSchema.ApplySql));
+        Assert.Equal(52840, noTable.Number);
+        var noTableVerify = await Assert.ThrowsAsync<SqlException>(() =>
+            ExecuteNonQueryAsync(main, FaceUnwelcomeRenewalSchema.VerifySql));
+        Assert.Equal(52840, noTableVerify.Number);
+
+        // 先建条目表，放一条「迁移前就存在」的生效条目；列还不存在时门禁报 52841。
+        await ExecuteNonQueryAsync(main, FaceCaptureSchema.ApplySql);
+        await ExecuteNonQueryAsync(main, FaceMatchSchema.ApplySql);
+        await ExecuteNonQueryAsync(main, """
+            INSERT dbo.FaceUnwelcomeEntry
+                (EntryId, TencentPersonId, IncidentCategory, EvidenceRef, StoreScope, SubmittedBy, SubmittedAtUtc,
+                 ReviewDueAtUtc, ExpiresAtUtc, Status, PhotoObjectKeysJson)
+            VALUES
+                ('0123456789abcdef0123456789abcdef', 'uw_0123456789abcdef0123456789abcdef', 0, N'INC-1', N'1042', N'u1',
+                 SYSUTCDATETIME(), SYSUTCDATETIME(), DATEADD(DAY, 60, SYSUTCDATETIME()), 1,
+                 N'["face-match/unwelcome/0123456789abcdef0123456789abcdef/0.jpg"]');
+            """);
+        var noColumn = await Assert.ThrowsAsync<SqlException>(() =>
+            ExecuteNonQueryAsync(main, FaceUnwelcomeRenewalSchema.VerifySql));
+        Assert.Equal(52841, noColumn.Number);
+
+        // 执行迁移：存量条目两列都是 NULL、其它列原样；可重复执行，不改已写入的值。
+        await ExecuteNonQueryAsync(main, FaceUnwelcomeRenewalSchema.ApplySql);
+        await ExecuteNonQueryAsync(main, FaceUnwelcomeRenewalSchema.VerifySql);
+        await ExecuteNonQueryAsync(main, """
+            IF (SELECT COUNT(*) FROM dbo.FaceUnwelcomeEntry
+                WHERE EntryId = '0123456789abcdef0123456789abcdef' AND Status = 1 AND EvidenceRef = N'INC-1'
+                  AND ActivatedAtUtc IS NULL AND PersonDeletedAtUtc IS NULL) <> 1
+                THROW 52849, 'Existing entry was lost or the new columns are not NULL.', 1;
+            UPDATE dbo.FaceUnwelcomeEntry SET ActivatedAtUtc = '2026-12-01T00:00:00'
+            WHERE EntryId = '0123456789abcdef0123456789abcdef';
+            """);
+        await ExecuteNonQueryAsync(main, FaceUnwelcomeRenewalSchema.ApplySql);
+        await ExecuteNonQueryAsync(main, FaceUnwelcomeRenewalSchema.VerifySql);
+        await ExecuteNonQueryAsync(main, """
+            IF (SELECT COUNT(*) FROM dbo.FaceUnwelcomeEntry
+                WHERE EntryId = '0123456789abcdef0123456789abcdef' AND ActivatedAtUtc = '2026-12-01T00:00:00') <> 1
+                THROW 52849, 'Re-running the migration changed an existing value.', 1;
+            """);
+
+        // 列被改类型（datetime2 → datetime）报 52841；改回后通过。
+        await ExecuteNonQueryAsync(main, "ALTER TABLE dbo.FaceUnwelcomeEntry ALTER COLUMN PersonDeletedAtUtc datetime NULL;");
+        var drift = await Assert.ThrowsAsync<SqlException>(() =>
+            ExecuteNonQueryAsync(main, FaceUnwelcomeRenewalSchema.VerifySql));
+        Assert.Equal(52841, drift.Number);
+        await ExecuteNonQueryAsync(main, "ALTER TABLE dbo.FaceUnwelcomeEntry ALTER COLUMN PersonDeletedAtUtc datetime2 NULL;");
+        await ExecuteNonQueryAsync(main, FaceUnwelcomeRenewalSchema.VerifySql);
+    }
+
+    [SchemaMigrationSqlServerFact]
+    public async Task 门店档案引擎列_缺档案表报52850_旧行得到默认0_可重复执行不改已有值_只接受0到2_并识别列漂移()
+    {
+        await using var databases = await IsolatedSchemaDatabases.CreateAsync();
+        var main = databases.MainConnectionString;
+
+        // 档案表还没建（face-match 迁移未执行）：迁移与门禁都明确报 52850，而不是静默跳过。
+        var noTable = await Assert.ThrowsAsync<SqlException>(() =>
+            ExecuteNonQueryAsync(main, FaceStoreProfileEngineSchema.ApplySql));
+        Assert.Equal(52850, noTable.Number);
+        var noTableVerify = await Assert.ThrowsAsync<SqlException>(() =>
+            ExecuteNonQueryAsync(main, FaceStoreProfileEngineSchema.VerifySql));
+        Assert.Equal(52850, noTableVerify.Number);
+
+        // 先建档案表，放一行「迁移前就存在」的档案；列还不存在时门禁报 52851。
+        await ExecuteNonQueryAsync(main, FaceCaptureSchema.ApplySql);
+        await ExecuteNonQueryAsync(main, FaceMatchSchema.ApplySql);
+        await ExecuteNonQueryAsync(main, "INSERT dbo.FaceStoreProfile (StoreCode, Mode) VALUES (N'1013', 2);");
+        var noColumn = await Assert.ThrowsAsync<SqlException>(() =>
+            ExecuteNonQueryAsync(main, FaceStoreProfileEngineSchema.VerifySql));
+        Assert.Equal(52851, noColumn.Number);
+
+        // 执行迁移：旧行得到默认 0（跟随接收服务配置）、其它列原样；可重复执行，不改已有值。
+        await ExecuteNonQueryAsync(main, FaceStoreProfileEngineSchema.ApplySql);
+        await ExecuteNonQueryAsync(main, FaceStoreProfileEngineSchema.VerifySql);
+        await ExecuteNonQueryAsync(main, """
+            IF (SELECT COUNT(*) FROM dbo.FaceStoreProfile WHERE StoreCode = N'1013' AND Mode = 2 AND Engine = 0) <> 1
+                THROW 52859, 'Existing row was lost or did not get the default 0.', 1;
+            UPDATE dbo.FaceStoreProfile SET Engine = 2 WHERE StoreCode = N'1013';
+            """);
+        await ExecuteNonQueryAsync(main, FaceStoreProfileEngineSchema.ApplySql);
+        await ExecuteNonQueryAsync(main, FaceStoreProfileEngineSchema.VerifySql);
+        await ExecuteNonQueryAsync(main, """
+            IF (SELECT Engine FROM dbo.FaceStoreProfile WHERE StoreCode = N'1013') <> 2
+                THROW 52859, 'Re-running the migration changed an existing value.', 1;
+            """);
+
+        // 不带这一列的插入（旧版主后台的写法）取默认 0；约束只接受 0 / 1 / 2。
+        await ExecuteNonQueryAsync(main, "INSERT dbo.FaceStoreProfile (StoreCode) VALUES (N'1042');");
+        await ExecuteNonQueryAsync(main, """
+            IF (SELECT Engine FROM dbo.FaceStoreProfile WHERE StoreCode = N'1042') <> 0
+                THROW 52859, 'Insert without the column did not get the default 0.', 1;
+            """);
+        var outOfRange = await Assert.ThrowsAsync<SqlException>(() =>
+            ExecuteNonQueryAsync(main, "UPDATE dbo.FaceStoreProfile SET Engine = 3 WHERE StoreCode = N'1042';"));
+        Assert.Equal(547, outOfRange.Number);
+
+        // 列变成可空报 52851；改回后通过。
+        await ExecuteNonQueryAsync(main, "ALTER TABLE dbo.FaceStoreProfile ALTER COLUMN Engine tinyint NULL;");
+        var nullable = await Assert.ThrowsAsync<SqlException>(() =>
+            ExecuteNonQueryAsync(main, FaceStoreProfileEngineSchema.VerifySql));
+        Assert.Equal(52851, nullable.Number);
+        await ExecuteNonQueryAsync(main, "ALTER TABLE dbo.FaceStoreProfile ALTER COLUMN Engine tinyint NOT NULL;");
+        await ExecuteNonQueryAsync(main, FaceStoreProfileEngineSchema.VerifySql);
+    }
+
+    [SchemaMigrationSqlServerFact]
+    public async Task 设备管家三张表_缺表报54930_可重复执行不丢数据_未删除行唯一_并识别列与索引漂移()
+    {
+        await using var databases = await IsolatedSchemaDatabases.CreateAsync();
+        var main = databases.MainConnectionString;
+
+        // 迁移没执行：只读门禁明确报 54930。
+        var missing = await Assert.ThrowsAsync<SqlException>(() =>
+            ExecuteNonQueryAsync(main, DeviceAgentSchema.VerifySql));
+        Assert.Equal(54930, missing.Number);
+
+        await ExecuteNonQueryAsync(main, DeviceAgentSchema.ApplySql);
+        await ExecuteNonQueryAsync(main, DeviceAgentSchema.VerifySql);
+
+        // 各放一行（不带 IsDeleted，取默认 0），重复执行迁移不丢数据。
+        await ExecuteNonQueryAsync(main, """
+            INSERT dbo.DeviceAgentPolicy (Id, PolicyKey, PolicyVersion, DocumentJson, CreatedAt)
+            VALUES (NEWID(), N'android-pad', 1, N'{}', SYSUTCDATETIME());
+            INSERT dbo.DeviceAgentEnrollmentToken (Id, TokenHash, StoreCode, ExpiresAtUtc, CreatedAt)
+            VALUES (NEWID(), REPLICATE(N'a', 64), N'1042', SYSUTCDATETIME(), SYSUTCDATETIME());
+            INSERT dbo.DeviceAgentDevice (Id, DeviceId, KeyHash, StoreCode, EnrolledAtUtc, EnrollmentTokenId, CreatedAt)
+            VALUES (NEWID(), REPLICATE(N'0', 32), REPLICATE(N'b', 64), N'1042', SYSUTCDATETIME(), NEWID(), SYSUTCDATETIME());
+            """);
+        await ExecuteNonQueryAsync(main, DeviceAgentSchema.ApplySql);
+        await ExecuteNonQueryAsync(main, DeviceAgentSchema.VerifySql);
+        await ExecuteNonQueryAsync(main, """
+            IF (SELECT COUNT(*) FROM dbo.DeviceAgentPolicy WHERE IsDeleted = 0) <> 1
+               OR (SELECT COUNT(*) FROM dbo.DeviceAgentEnrollmentToken WHERE IsDeleted = 0) <> 1
+               OR (SELECT COUNT(*) FROM dbo.DeviceAgentDevice WHERE IsDeleted = 0) <> 1
+                THROW 54939, 'Re-running the migration lost rows or IsDeleted did not default to 0.', 1;
+            """);
+
+        // 未删除的行按键唯一：同一个策略键、同一个开通码哈希、同一个设备编号都插不进第二行。
+        foreach (var duplicateInsert in new[]
+        {
+            "INSERT dbo.DeviceAgentPolicy (Id, PolicyKey, PolicyVersion, DocumentJson, CreatedAt) VALUES (NEWID(), N'android-pad', 1, N'{}', SYSUTCDATETIME());",
+            "INSERT dbo.DeviceAgentEnrollmentToken (Id, TokenHash, StoreCode, ExpiresAtUtc, CreatedAt) VALUES (NEWID(), REPLICATE(N'a', 64), N'1012', SYSUTCDATETIME(), SYSUTCDATETIME());",
+            "INSERT dbo.DeviceAgentDevice (Id, DeviceId, KeyHash, StoreCode, EnrolledAtUtc, EnrollmentTokenId, CreatedAt) VALUES (NEWID(), REPLICATE(N'0', 32), REPLICATE(N'c', 64), N'1012', SYSUTCDATETIME(), NEWID(), SYSUTCDATETIME());",
+        })
+        {
+            var duplicate = await Assert.ThrowsAsync<SqlException>(() => ExecuteNonQueryAsync(main, duplicateInsert));
+            Assert.Equal(2601, duplicate.Number);
+        }
+
+        // 列被改短报 54931；改回后通过。
+        await ExecuteNonQueryAsync(main, "ALTER TABLE dbo.DeviceAgentDevice ALTER COLUMN RevokedBy nvarchar(50) NULL;");
+        var columnDrift = await Assert.ThrowsAsync<SqlException>(() =>
+            ExecuteNonQueryAsync(main, DeviceAgentSchema.VerifySql));
+        Assert.Equal(54931, columnDrift.Number);
+        await ExecuteNonQueryAsync(main, "ALTER TABLE dbo.DeviceAgentDevice ALTER COLUMN RevokedBy nvarchar(100) NULL;");
+        await ExecuteNonQueryAsync(main, DeviceAgentSchema.VerifySql);
+
+        // 唯一索引被删报 54932；重新执行迁移会补回来。
+        await ExecuteNonQueryAsync(main, "DROP INDEX [UX_DeviceAgentEnrollmentToken_TokenHash] ON dbo.DeviceAgentEnrollmentToken;");
+        var indexDrift = await Assert.ThrowsAsync<SqlException>(() =>
+            ExecuteNonQueryAsync(main, DeviceAgentSchema.VerifySql));
+        Assert.Equal(54932, indexDrift.Number);
+        await ExecuteNonQueryAsync(main, DeviceAgentSchema.ApplySql);
+        await ExecuteNonQueryAsync(main, DeviceAgentSchema.VerifySql);
+    }
+
+    [SchemaMigrationSqlServerFact]
+    public async Task 设备管家指令表_缺表报54933_可重复执行不丢数据_编号自增_权限码只入库一次_并识别列与索引漂移()
+    {
+        await using var databases = await IsolatedSchemaDatabases.CreateAsync();
+        var main = databases.MainConnectionString;
+
+        var missing = await Assert.ThrowsAsync<SqlException>(() =>
+            ExecuteNonQueryAsync(main, DeviceAgentCommandSchema.VerifySql));
+        Assert.Equal(54933, missing.Number);
+
+        // 权限表不存在时迁移照样能跑（只是不插权限）。
+        await ExecuteNonQueryAsync(main, DeviceAgentCommandSchema.ApplySql);
+        await ExecuteNonQueryAsync(main, DeviceAgentCommandSchema.VerifySql);
+
+        // 放一张与生产同形的权限表（只含迁移要写的列），再跑两遍：权限行只有一条，名称与种子一致。
+        await ExecuteNonQueryAsync(main, """
+            CREATE TABLE dbo.HbwebSysPermissions
+            (
+                Id nvarchar(36) NOT NULL PRIMARY KEY, Code nvarchar(200) NOT NULL, Name nvarchar(200) NOT NULL,
+                Category nvarchar(100) NULL, Description nvarchar(1000) NULL, CreatedAt datetime2 NOT NULL,
+                CreatedBy nvarchar(max) NULL, UpdatedAt datetime2 NULL, UpdatedBy nvarchar(max) NULL, IsDeleted bit NOT NULL
+            );
+            """);
+        const string insertCommand = """
+            INSERT dbo.DeviceAgentCommand
+                (DeviceRowId, DeviceId, StoreCode, CommandType, Status, RequestedBy, RequestedAtUtc, ExpiresAtUtc, CreatedAt)
+            VALUES (NEWID(), REPLICATE(N'a', 32), N'1042', N'reset_lock_password', N'Pending', N'admin',
+                    SYSUTCDATETIME(), DATEADD(hour, 24, SYSUTCDATETIME()), SYSUTCDATETIME());
+            """;
+        await ExecuteNonQueryAsync(main, insertCommand);
+        await ExecuteNonQueryAsync(main, DeviceAgentCommandSchema.ApplySql);
+        await ExecuteNonQueryAsync(main, DeviceAgentCommandSchema.ApplySql);
+        await ExecuteNonQueryAsync(main, insertCommand);
+        await ExecuteNonQueryAsync(main, DeviceAgentCommandSchema.VerifySql);
+        await ExecuteNonQueryAsync(main, """
+            IF (SELECT COUNT(*) FROM dbo.DeviceAgentCommand WHERE IsDeleted = 0) <> 2
+               OR (SELECT MIN(CommandId) FROM dbo.DeviceAgentCommand) <> 1
+               OR (SELECT MAX(CommandId) FROM dbo.DeviceAgentCommand) <> 2
+                THROW 54939, 'Re-running the migration lost rows, IsDeleted did not default to 0, or CommandId is not increasing.', 1;
+            IF (SELECT COUNT(*) FROM dbo.HbwebSysPermissions
+                WHERE Code = N'DeviceRegistration.DeviceAgent.ResetLockPassword'
+                  AND Name = N'重置受管平板锁屏密码' AND Category = N'系统管理' AND IsDeleted = 0) <> 1
+                THROW 54939, 'The permission row is missing or duplicated.', 1;
+            """);
+
+        // 列被改窄：只读门禁报 54934。
+        await ExecuteNonQueryAsync(main, "ALTER TABLE dbo.DeviceAgentCommand ALTER COLUMN ResultDetail nvarchar(50) NULL;");
+        var columnDrift = await Assert.ThrowsAsync<SqlException>(() =>
+            ExecuteNonQueryAsync(main, DeviceAgentCommandSchema.VerifySql));
+        Assert.Equal(54934, columnDrift.Number);
+        await ExecuteNonQueryAsync(main, "ALTER TABLE dbo.DeviceAgentCommand ALTER COLUMN ResultDetail nvarchar(200) NULL;");
+        await ExecuteNonQueryAsync(main, DeviceAgentCommandSchema.VerifySql);
+
+        // 索引被删：只读门禁报 54935，重跑迁移补回。
+        await ExecuteNonQueryAsync(main, "DROP INDEX [IX_DeviceAgentCommand_Device] ON dbo.DeviceAgentCommand;");
+        var indexDrift = await Assert.ThrowsAsync<SqlException>(() =>
+            ExecuteNonQueryAsync(main, DeviceAgentCommandSchema.VerifySql));
+        Assert.Equal(54935, indexDrift.Number);
+        await ExecuteNonQueryAsync(main, DeviceAgentCommandSchema.ApplySql);
+        await ExecuteNonQueryAsync(main, DeviceAgentCommandSchema.VerifySql);
+    }
+
+    [SchemaMigrationSqlServerFact]
+    public async Task 设备管家位置表_缺表报54936_可重复执行不丢数据_编号自增_两个权限码只入库一次_并识别列与索引漂移()
+    {
+        await using var databases = await IsolatedSchemaDatabases.CreateAsync();
+        var main = databases.MainConnectionString;
+
+        var missing = await Assert.ThrowsAsync<SqlException>(() =>
+            ExecuteNonQueryAsync(main, DeviceAgentLocationSchema.VerifySql));
+        Assert.Equal(54936, missing.Number);
+
+        // 权限表不存在时迁移照样能跑（只是不插权限）。
+        await ExecuteNonQueryAsync(main, DeviceAgentLocationSchema.ApplySql);
+        await ExecuteNonQueryAsync(main, DeviceAgentLocationSchema.VerifySql);
+
+        await ExecuteNonQueryAsync(main, """
+            CREATE TABLE dbo.HbwebSysPermissions
+            (
+                Id nvarchar(36) NOT NULL PRIMARY KEY, Code nvarchar(200) NOT NULL, Name nvarchar(200) NOT NULL,
+                Category nvarchar(100) NULL, Description nvarchar(1000) NULL, CreatedAt datetime2 NOT NULL,
+                CreatedBy nvarchar(max) NULL, UpdatedAt datetime2 NULL, UpdatedBy nvarchar(max) NULL, IsDeleted bit NOT NULL
+            );
+            """);
+        const string insertLocation = """
+            INSERT dbo.DeviceAgentLocation (DeviceRowId, DeviceId, StoreCode, Reason, ReceivedAtUtc, Latitude, Longitude, CreatedAt)
+            VALUES (NEWID(), REPLICATE(N'a', 32), N'1042', N'periodic', SYSUTCDATETIME(), -33.8688, 151.2093, SYSUTCDATETIME());
+            """;
+        await ExecuteNonQueryAsync(main, insertLocation);
+        await ExecuteNonQueryAsync(main, DeviceAgentLocationSchema.ApplySql);
+        await ExecuteNonQueryAsync(main, DeviceAgentLocationSchema.ApplySql);
+        await ExecuteNonQueryAsync(main, insertLocation);
+        await ExecuteNonQueryAsync(main, DeviceAgentLocationSchema.VerifySql);
+        await ExecuteNonQueryAsync(main, """
+            IF (SELECT COUNT(*) FROM dbo.DeviceAgentLocation WHERE IsDeleted = 0 AND IsStale = 0) <> 2
+               OR (SELECT MIN(Id) FROM dbo.DeviceAgentLocation) <> 1
+               OR (SELECT MAX(Id) FROM dbo.DeviceAgentLocation) <> 2
+                THROW 54939, 'Re-running the migration lost rows, defaults are wrong, or Id is not increasing.', 1;
+            IF (SELECT COUNT(*) FROM dbo.HbwebSysPermissions
+                WHERE Code = N'DeviceRegistration.DeviceAgent.ViewLocation'
+                  AND Name = N'查看受管平板位置' AND Category = N'系统管理' AND IsDeleted = 0) <> 1
+               OR (SELECT COUNT(*) FROM dbo.HbwebSysPermissions
+                WHERE Code = N'DeviceRegistration.DeviceAgent.FindDevice'
+                  AND Name = N'查找受管平板' AND Category = N'系统管理' AND IsDeleted = 0) <> 1
+                THROW 54939, 'A permission row is missing or duplicated.', 1;
+            """);
+
+        // 列被改窄：只读门禁报 54937。
+        await ExecuteNonQueryAsync(main, "ALTER TABLE dbo.DeviceAgentLocation ALTER COLUMN WifiSsid nvarchar(32) NULL;");
+        var columnDrift = await Assert.ThrowsAsync<SqlException>(() =>
+            ExecuteNonQueryAsync(main, DeviceAgentLocationSchema.VerifySql));
+        Assert.Equal(54937, columnDrift.Number);
+        await ExecuteNonQueryAsync(main, "ALTER TABLE dbo.DeviceAgentLocation ALTER COLUMN WifiSsid nvarchar(64) NULL;");
+        await ExecuteNonQueryAsync(main, DeviceAgentLocationSchema.VerifySql);
+
+        // 索引被删：只读门禁报 54938，重跑迁移补回。
+        await ExecuteNonQueryAsync(main, "DROP INDEX [IX_DeviceAgentLocation_Device] ON dbo.DeviceAgentLocation;");
+        var indexDrift = await Assert.ThrowsAsync<SqlException>(() =>
+            ExecuteNonQueryAsync(main, DeviceAgentLocationSchema.VerifySql));
+        Assert.Equal(54938, indexDrift.Number);
+        await ExecuteNonQueryAsync(main, DeviceAgentLocationSchema.ApplySql);
+        await ExecuteNonQueryAsync(main, DeviceAgentLocationSchema.VerifySql);
+    }
+
+    [SchemaMigrationSqlServerFact]
+    public async Task 设备管家电池三张表_缺表报54940_可重复执行不丢数据_复合主键去重_告警编号自增_并识别列与索引漂移()
+    {
+        await using var databases = await IsolatedSchemaDatabases.CreateAsync();
+        var main = databases.MainConnectionString;
+
+        var missing = await Assert.ThrowsAsync<SqlException>(() =>
+            ExecuteNonQueryAsync(main, DeviceAgentBatterySchema.VerifySql));
+        Assert.Equal(54940, missing.Number);
+
+        await ExecuteNonQueryAsync(main, DeviceAgentBatterySchema.ApplySql);
+        await ExecuteNonQueryAsync(main, DeviceAgentBatterySchema.VerifySql);
+        const string insertRows = """
+            DECLARE @device uniqueidentifier = '7a0c1d1e-0000-4000-8000-000000000001';
+            INSERT dbo.DeviceAgentBatterySample (DeviceRowId, Seq, SampledAtUtc, ReceivedAtUtc, Level, TemperatureDeciC)
+            SELECT @device, ISNULL(MAX(Seq), 0) + 1, SYSUTCDATETIME(), SYSUTCDATETIME(), 87, 345
+            FROM dbo.DeviceAgentBatterySample WHERE DeviceRowId = @device;
+            INSERT dbo.DeviceAgentBatteryAlert (DeviceRowId, DeviceId, StoreCode, AlertType, Severity, OpenedAtUtc, LastSeenAtUtc, CreatedAt)
+            VALUES (@device, REPLICATE(N'a', 32), N'1042', N'OVERHEAT', 2, SYSUTCDATETIME(), SYSUTCDATETIME(), SYSUTCDATETIME());
+            """;
+        await ExecuteNonQueryAsync(main, insertRows);
+        await ExecuteNonQueryAsync(main, DeviceAgentBatterySchema.ApplySql);
+        await ExecuteNonQueryAsync(main, DeviceAgentBatterySchema.ApplySql);
+        await ExecuteNonQueryAsync(main, insertRows);
+        await ExecuteNonQueryAsync(main, """
+            INSERT dbo.DeviceAgentBatteryDaily (DeviceRowId, StatDate, SampleCount, PluggedMinutes, MinutesAtOrAbove42C,
+                MinutesAtOrAbove45C, PluggedNotChargingMinutes, ComputedAtUtc)
+            VALUES ('7a0c1d1e-0000-4000-8000-000000000001', '2026-12-04', 288, 1440, 0, 0, 0, SYSUTCDATETIME());
+            """);
+        await ExecuteNonQueryAsync(main, DeviceAgentBatterySchema.VerifySql);
+        await ExecuteNonQueryAsync(main, """
+            IF (SELECT COUNT(*) FROM dbo.DeviceAgentBatterySample) <> 2
+               OR (SELECT COUNT(*) FROM dbo.DeviceAgentBatteryAlert WHERE IsDeleted = 0 AND ClosedAtUtc IS NULL) <> 2
+               OR (SELECT MIN(Id) FROM dbo.DeviceAgentBatteryAlert) <> 1
+               OR (SELECT MAX(Id) FROM dbo.DeviceAgentBatteryAlert) <> 2
+               OR (SELECT COUNT(*) FROM dbo.DeviceAgentBatteryDaily) <> 1
+                THROW 54949, 'Re-running the migration lost rows, defaults are wrong, or Id is not increasing.', 1;
+            """);
+
+        // 同一台同一个 seq 只能有一行：管家重发样本时靠主键去重。
+        var duplicate = await Assert.ThrowsAsync<SqlException>(() => ExecuteNonQueryAsync(main, """
+            INSERT dbo.DeviceAgentBatterySample (DeviceRowId, Seq, SampledAtUtc, ReceivedAtUtc)
+            VALUES ('7a0c1d1e-0000-4000-8000-000000000001', 1, SYSUTCDATETIME(), SYSUTCDATETIME());
+            """));
+        Assert.Equal(2627, duplicate.Number);
+
+        // 列被改：三张表各自报 54941 / 54944 / 54947；改回后门禁通过。
+        foreach (var (drift, restore, code) in new[]
+        {
+            ("ALTER TABLE dbo.DeviceAgentBatterySample ALTER COLUMN TemperatureDeciC int NULL;",
+                "ALTER TABLE dbo.DeviceAgentBatterySample ALTER COLUMN TemperatureDeciC smallint NULL;", 54941),
+            ("ALTER TABLE dbo.DeviceAgentBatteryDaily ALTER COLUMN LastCycleCount bigint NULL;",
+                "ALTER TABLE dbo.DeviceAgentBatteryDaily ALTER COLUMN LastCycleCount int NULL;", 54944),
+            ("ALTER TABLE dbo.DeviceAgentBatteryAlert ALTER COLUMN Detail nvarchar(200) NULL;",
+                "ALTER TABLE dbo.DeviceAgentBatteryAlert ALTER COLUMN Detail nvarchar(400) NULL;", 54947),
+        })
+        {
+            await ExecuteNonQueryAsync(main, drift);
+            var columnDrift = await Assert.ThrowsAsync<SqlException>(() =>
+                ExecuteNonQueryAsync(main, DeviceAgentBatterySchema.VerifySql));
+            Assert.Equal(code, columnDrift.Number);
+            await ExecuteNonQueryAsync(main, restore);
+            await ExecuteNonQueryAsync(main, DeviceAgentBatterySchema.VerifySql);
+        }
+
+        // 索引被删：报 54942 / 54948，重跑迁移补回。
+        foreach (var (drop, code) in new[]
+        {
+            ("DROP INDEX [IX_DeviceAgentBatterySample_Time] ON dbo.DeviceAgentBatterySample;", 54942),
+            ("DROP INDEX [IX_DeviceAgentBatteryAlert_Device] ON dbo.DeviceAgentBatteryAlert;", 54948),
+        })
+        {
+            await ExecuteNonQueryAsync(main, drop);
+            var indexDrift = await Assert.ThrowsAsync<SqlException>(() =>
+                ExecuteNonQueryAsync(main, DeviceAgentBatterySchema.VerifySql));
+            Assert.Equal(code, indexDrift.Number);
+            await ExecuteNonQueryAsync(main, DeviceAgentBatterySchema.ApplySql);
+            await ExecuteNonQueryAsync(main, DeviceAgentBatterySchema.VerifySql);
+        }
+    }
+
+    [SchemaMigrationSqlServerFact]
+    public async Task 设备管家远程照片两张表_缺表报54950_可重复执行不丢数据_同一指令同一镜头只收一张_两个权限码只入库一次_并识别列与索引漂移()
+    {
+        await using var databases = await IsolatedSchemaDatabases.CreateAsync();
+        var main = databases.MainConnectionString;
+
+        var missing = await Assert.ThrowsAsync<SqlException>(() =>
+            ExecuteNonQueryAsync(main, DeviceAgentPhotoSchema.VerifySql));
+        Assert.Equal(54950, missing.Number);
+
+        // 权限表不存在时迁移照样能跑（只是不插权限）。
+        await ExecuteNonQueryAsync(main, DeviceAgentPhotoSchema.ApplySql);
+        await ExecuteNonQueryAsync(main, DeviceAgentPhotoSchema.VerifySql);
+
+        await ExecuteNonQueryAsync(main, """
+            CREATE TABLE dbo.HbwebSysPermissions
+            (
+                Id nvarchar(36) NOT NULL PRIMARY KEY, Code nvarchar(200) NOT NULL, Name nvarchar(200) NOT NULL,
+                Category nvarchar(100) NULL, Description nvarchar(1000) NULL, CreatedAt datetime2 NOT NULL,
+                CreatedBy nvarchar(max) NULL, UpdatedAt datetime2 NULL, UpdatedBy nvarchar(max) NULL, IsDeleted bit NOT NULL
+            );
+            """);
+        const string insertRows = """
+            DECLARE @device uniqueidentifier = '7a0c1d1e-0000-4000-8000-0000000000aa';
+            DECLARE @next bigint = (SELECT COUNT(*) + 1 FROM dbo.DeviceAgentPhoto);
+            INSERT dbo.DeviceAgentPhoto (PhotoGuid, CommandId, DeviceRowId, DeviceId, StoreCode, Lens, ReceivedAtUtc,
+                Width, Height, Bytes, Sha256, ObjectKey, ExpiresAtUtc, CreatedAt)
+            VALUES (NEWID(), @next, @device, REPLICATE(N'a', 32), N'1042', N'front', SYSUTCDATETIME(),
+                1600, 1200, 234567, REPLICATE(N'0', 64), N'device-agent/photos/x.jpg', DATEADD(day, 30, SYSUTCDATETIME()), SYSUTCDATETIME());
+            INSERT dbo.DeviceAgentPhotoEvent (AtUtc, EventType, Actor, CommandId, PhotoId, DeviceRowId, StoreCode)
+            VALUES (SYSUTCDATETIME(), N'UPLOADED', N'device-agent', @next, SCOPE_IDENTITY(), @device, N'1042');
+            """;
+        await ExecuteNonQueryAsync(main, insertRows);
+        await ExecuteNonQueryAsync(main, DeviceAgentPhotoSchema.ApplySql);
+        await ExecuteNonQueryAsync(main, DeviceAgentPhotoSchema.ApplySql);
+        await ExecuteNonQueryAsync(main, insertRows);
+        await ExecuteNonQueryAsync(main, DeviceAgentPhotoSchema.VerifySql);
+        await ExecuteNonQueryAsync(main, """
+            IF (SELECT COUNT(*) FROM dbo.DeviceAgentPhoto WHERE IsDeleted = 0 AND IsDark = 0) <> 2
+               OR (SELECT MIN(Id) FROM dbo.DeviceAgentPhoto) <> 1
+               OR (SELECT MAX(Id) FROM dbo.DeviceAgentPhoto) <> 2
+               OR (SELECT COUNT(*) FROM dbo.DeviceAgentPhotoEvent) <> 2
+                THROW 54959, 'Re-running the migration lost rows, defaults are wrong, or Id is not increasing.', 1;
+            IF (SELECT COUNT(*) FROM dbo.HbwebSysPermissions
+                WHERE Code = N'DeviceRegistration.DeviceAgent.TakePhoto'
+                  AND Name = N'远程拍照（受管平板）' AND Category = N'系统管理' AND IsDeleted = 0) <> 1
+               OR (SELECT COUNT(*) FROM dbo.HbwebSysPermissions
+                WHERE Code = N'DeviceRegistration.DeviceAgent.ViewPhoto'
+                  AND Name = N'查看受管平板远程照片' AND Category = N'系统管理' AND IsDeleted = 0) <> 1
+                THROW 54959, 'A permission row is missing or duplicated.', 1;
+            """);
+
+        // 同一指令同一镜头的第二张被唯一索引拒绝（平板重传并发时靠它兜底）。
+        var duplicate = await Assert.ThrowsAsync<SqlException>(() => ExecuteNonQueryAsync(main, """
+            INSERT dbo.DeviceAgentPhoto (PhotoGuid, CommandId, DeviceRowId, DeviceId, StoreCode, Lens, ReceivedAtUtc,
+                Width, Height, Bytes, Sha256, ObjectKey, ExpiresAtUtc, CreatedAt)
+            VALUES (NEWID(), 1, NEWID(), REPLICATE(N'a', 32), N'1042', N'front', SYSUTCDATETIME(),
+                1, 1, 1, REPLICATE(N'0', 64), N'k', SYSUTCDATETIME(), SYSUTCDATETIME());
+            """));
+        Assert.Equal(2601, duplicate.Number);
+
+        // 列被改：两张表各自报 54951 / 54954；改回后门禁通过。
+        foreach (var (drift, restore, code) in new[]
+        {
+            ("ALTER TABLE dbo.DeviceAgentPhoto ALTER COLUMN ObjectKey nvarchar(200) NOT NULL;",
+                "ALTER TABLE dbo.DeviceAgentPhoto ALTER COLUMN ObjectKey nvarchar(300) NOT NULL;", 54951),
+            ("ALTER TABLE dbo.DeviceAgentPhotoEvent ALTER COLUMN Detail nvarchar(100) NULL;",
+                "ALTER TABLE dbo.DeviceAgentPhotoEvent ALTER COLUMN Detail nvarchar(200) NULL;", 54954),
+        })
+        {
+            await ExecuteNonQueryAsync(main, drift);
+            var columnDrift = await Assert.ThrowsAsync<SqlException>(() =>
+                ExecuteNonQueryAsync(main, DeviceAgentPhotoSchema.VerifySql));
+            Assert.Equal(code, columnDrift.Number);
+            await ExecuteNonQueryAsync(main, restore);
+            await ExecuteNonQueryAsync(main, DeviceAgentPhotoSchema.VerifySql);
+        }
+
+        // 索引被删：报 54952 / 54955，重跑迁移补回。
+        foreach (var (drop, code) in new[]
+        {
+            ("DROP INDEX [UX_DeviceAgentPhoto_Command] ON dbo.DeviceAgentPhoto;", 54952),
+            ("DROP INDEX [IX_DeviceAgentPhotoEvent_Command] ON dbo.DeviceAgentPhotoEvent;", 54955),
+        })
+        {
+            await ExecuteNonQueryAsync(main, drop);
+            var indexDrift = await Assert.ThrowsAsync<SqlException>(() =>
+                ExecuteNonQueryAsync(main, DeviceAgentPhotoSchema.VerifySql));
+            Assert.Equal(code, indexDrift.Number);
+            await ExecuteNonQueryAsync(main, DeviceAgentPhotoSchema.ApplySql);
+            await ExecuteNonQueryAsync(main, DeviceAgentPhotoSchema.VerifySql);
+        }
+
+        // 唯一索引被改成非唯一：同样报 54952，重跑迁移不会自动修（索引名还在），要人工处理。
+        await ExecuteNonQueryAsync(main, """
+            DROP INDEX [UX_DeviceAgentPhoto_PhotoGuid] ON dbo.DeviceAgentPhoto;
+            CREATE NONCLUSTERED INDEX [UX_DeviceAgentPhoto_PhotoGuid] ON dbo.DeviceAgentPhoto ([PhotoGuid]);
+            """);
+        var notUnique = await Assert.ThrowsAsync<SqlException>(() =>
+            ExecuteNonQueryAsync(main, DeviceAgentPhotoSchema.VerifySql));
+        Assert.Equal(54952, notUnique.Number);
+    }
+
+    [SchemaMigrationSqlServerFact]
+    public async Task 设备管家电池提醒权限码_缺行报54960_可重复执行只入库一次_不授予任何角色_软删除也不重复插入()
+    {
+        await using var databases = await IsolatedSchemaDatabases.CreateAsync();
+        var main = databases.MainConnectionString;
+
+        // 权限表不存在时：迁移照样能跑（只是不插），门禁也不拦（没有可校验的表）。
+        await ExecuteNonQueryAsync(main, DeviceAgentBatteryAlertSchema.ApplySql);
+        await ExecuteNonQueryAsync(main, DeviceAgentBatteryAlertSchema.VerifySql);
+
+        await ExecuteNonQueryAsync(main, """
+            CREATE TABLE dbo.HbwebSysPermissions
+            (
+                Id nvarchar(36) NOT NULL PRIMARY KEY, Code nvarchar(200) NOT NULL, Name nvarchar(200) NOT NULL,
+                Category nvarchar(100) NULL, Description nvarchar(1000) NULL, CreatedAt datetime2 NOT NULL,
+                CreatedBy nvarchar(max) NULL, UpdatedAt datetime2 NULL, UpdatedBy nvarchar(max) NULL, IsDeleted bit NOT NULL
+            );
+            CREATE TABLE dbo.HbwebSysRolePermissions
+            (
+                Id nvarchar(36) NOT NULL PRIMARY KEY, RoleGuid nvarchar(36) NOT NULL, PermissionCode nvarchar(200) NOT NULL,
+                IsDeleted bit NOT NULL
+            );
+            """);
+
+        // 权限表在、行不在：只读门禁报 54960。
+        var missing = await Assert.ThrowsAsync<SqlException>(() =>
+            ExecuteNonQueryAsync(main, DeviceAgentBatteryAlertSchema.VerifySql));
+        Assert.Equal(54960, missing.Number);
+
+        await ExecuteNonQueryAsync(main, DeviceAgentBatteryAlertSchema.ApplySql);
+        await ExecuteNonQueryAsync(main, DeviceAgentBatteryAlertSchema.ApplySql);
+        await ExecuteNonQueryAsync(main, DeviceAgentBatteryAlertSchema.VerifySql);
+        await ExecuteNonQueryAsync(main, """
+            IF (SELECT COUNT(*) FROM dbo.HbwebSysPermissions
+                WHERE Code = N'DeviceRegistration.DeviceAgent.BatteryAlert'
+                  AND Name = N'接收受管平板电池提醒' AND Category = N'系统管理' AND IsDeleted = 0
+                  AND CreatedBy = N'SchemaMigration') <> 1
+               OR (SELECT COUNT(*) FROM dbo.HbwebSysPermissions) <> 1
+               OR (SELECT COUNT(*) FROM dbo.HbwebSysRolePermissions) <> 0
+                THROW 54961, 'The permission row is missing, duplicated, or was granted to a role.', 1;
+            """);
+
+        // 有人软删除了这一行：重跑迁移不会再插一行（按 Code 判断），门禁也照样通过（与 ApplySql 同一口径）。
+        await ExecuteNonQueryAsync(main, "UPDATE dbo.HbwebSysPermissions SET IsDeleted = 1;");
+        await ExecuteNonQueryAsync(main, DeviceAgentBatteryAlertSchema.ApplySql);
+        await ExecuteNonQueryAsync(main, DeviceAgentBatteryAlertSchema.VerifySql);
+        await ExecuteNonQueryAsync(main, """
+            IF (SELECT COUNT(*) FROM dbo.HbwebSysPermissions) <> 1
+                THROW 54961, 'Re-running the migration inserted a duplicate permission row.', 1;
+            """);
+    }
+
+    [SchemaMigrationSqlServerFact]
+    public async Task 设备管家单台锁机设置_缺设备表报54970_四列可重复加且不动存量行_修改记录表可重复建_并识别列与索引漂移()
+    {
+        await using var databases = await IsolatedSchemaDatabases.CreateAsync();
+        var main = databases.MainConnectionString;
+
+        var missingDevice = await Assert.ThrowsAsync<SqlException>(() =>
+            ExecuteNonQueryAsync(main, DeviceAgentKioskOverrideSchema.ApplySql));
+        Assert.Equal(54970, missingDevice.Number);
+
+        await ExecuteNonQueryAsync(main, DeviceAgentSchema.ApplySql);
+        var missingTable = await Assert.ThrowsAsync<SqlException>(() =>
+            ExecuteNonQueryAsync(main, DeviceAgentKioskOverrideSchema.VerifySql));
+        Assert.Equal(54971, missingTable.Number);
+
+        // 加列前就登记好的平板：迁移只加可空列，这一行照旧，四列为空（= 跟随策略）。
+        await ExecuteNonQueryAsync(main, """
+            INSERT dbo.DeviceAgentDevice (Id, DeviceId, KeyHash, StoreCode, EnrolledAtUtc, EnrollmentTokenId, CreatedAt, IsDeleted)
+            VALUES ('7a0c1d1e-0000-4000-8000-0000000000bb', REPLICATE(N'b', 32), REPLICATE(N'0', 64), N'1042',
+                    SYSUTCDATETIME(), NEWID(), SYSUTCDATETIME(), 0);
+            """);
+        await ExecuteNonQueryAsync(main, DeviceAgentKioskOverrideSchema.ApplySql);
+        await ExecuteNonQueryAsync(main, DeviceAgentKioskOverrideSchema.ApplySql);
+        await ExecuteNonQueryAsync(main, DeviceAgentKioskOverrideSchema.VerifySql);
+        await ExecuteNonQueryAsync(main, """
+            IF (SELECT COUNT(*) FROM dbo.DeviceAgentDevice
+                WHERE KioskOverride IS NULL AND KioskOverrideNote IS NULL
+                  AND KioskOverrideChangedAtUtc IS NULL AND KioskOverrideChangedBy IS NULL) <> 1
+                THROW 54979, N'existing device row changed', 1;
+            INSERT dbo.DeviceAgentKioskOverrideChange (DeviceRowId, DeviceId, StoreCode, FromMode, ToMode, ChangedBy, ChangedAtUtc, CreatedAt)
+            VALUES ('7a0c1d1e-0000-4000-8000-0000000000bb', REPLICATE(N'b', 32), N'1042', N'follow', N'lock', N'admin',
+                    SYSUTCDATETIME(), SYSUTCDATETIME());
+            """);
+        await ExecuteNonQueryAsync(main, DeviceAgentKioskOverrideSchema.ApplySql);
+        await ExecuteNonQueryAsync(main, """
+            IF (SELECT COUNT(*) FROM dbo.DeviceAgentKioskOverrideChange) <> 1
+                THROW 54979, N'change rows lost', 1;
+            """);
+
+        foreach (var (drift, code) in new (string, int)[]
+        {
+            ("ALTER TABLE dbo.DeviceAgentDevice ALTER COLUMN KioskOverride nvarchar(20) NULL;", 54972),
+            ("ALTER TABLE dbo.DeviceAgentKioskOverrideChange ALTER COLUMN Note nvarchar(100) NULL;", 54972),
+        })
+        {
+            await ExecuteNonQueryAsync(main, drift);
+            var columnDrift = await Assert.ThrowsAsync<SqlException>(() =>
+                ExecuteNonQueryAsync(main, DeviceAgentKioskOverrideSchema.VerifySql));
+            Assert.Equal(code, columnDrift.Number);
+        }
+
+        await ExecuteNonQueryAsync(main, """
+            ALTER TABLE dbo.DeviceAgentDevice ALTER COLUMN KioskOverride nvarchar(10) NULL;
+            ALTER TABLE dbo.DeviceAgentKioskOverrideChange ALTER COLUMN Note nvarchar(200) NULL;
+            """);
+        await ExecuteNonQueryAsync(main, DeviceAgentKioskOverrideSchema.VerifySql);
+
+        await ExecuteNonQueryAsync(main, "DROP INDEX [IX_DeviceAgentKioskOverrideChange_Device] ON dbo.DeviceAgentKioskOverrideChange;");
+        var indexDrift = await Assert.ThrowsAsync<SqlException>(() =>
+            ExecuteNonQueryAsync(main, DeviceAgentKioskOverrideSchema.VerifySql));
+        Assert.Equal(54973, indexDrift.Number);
+        await ExecuteNonQueryAsync(main, DeviceAgentKioskOverrideSchema.ApplySql);
+        await ExecuteNonQueryAsync(main, DeviceAgentKioskOverrideSchema.VerifySql);
+    }
+
+    [SchemaMigrationSqlServerFact]
+    public async Task 设备管家丢失模式_缺位置表报54980_可重复执行不动存量行_一台只能一个开着的案件_两个权限码只入库一次_并识别列与索引漂移()
+    {
+        await using var databases = await IsolatedSchemaDatabases.CreateAsync();
+        var main = databases.MainConnectionString;
+
+        var missingLocation = await Assert.ThrowsAsync<SqlException>(() =>
+            ExecuteNonQueryAsync(main, DeviceAgentLostModeSchema.ApplySql));
+        Assert.Equal(54980, missingLocation.Number);
+
+        await ExecuteNonQueryAsync(main, DeviceAgentLocationSchema.ApplySql);
+        var missingCase = await Assert.ThrowsAsync<SqlException>(() =>
+            ExecuteNonQueryAsync(main, DeviceAgentLostModeSchema.VerifySql));
+        Assert.Equal(54981, missingCase.Number);
+
+        // 加列前就有的位置行：迁移只加可空列，这一行照旧，不属于任何案件。权限表不存在时迁移照样能跑。
+        await ExecuteNonQueryAsync(main, """
+            INSERT dbo.DeviceAgentLocation (DeviceRowId, DeviceId, StoreCode, Reason, ReceivedAtUtc, CreatedAt)
+            VALUES (NEWID(), REPLICATE(N'b', 32), N'1042', N'periodic', SYSUTCDATETIME(), SYSUTCDATETIME());
+            """);
+        await ExecuteNonQueryAsync(main, DeviceAgentLostModeSchema.ApplySql);
+        await ExecuteNonQueryAsync(main, DeviceAgentLostModeSchema.VerifySql);
+        // 位置表自己的门禁不受新列影响（老迁移的校验在新库上仍要通过）。
+        await ExecuteNonQueryAsync(main, DeviceAgentLocationSchema.VerifySql);
+
+        await ExecuteNonQueryAsync(main, """
+            CREATE TABLE dbo.HbwebSysPermissions
+            (
+                Id nvarchar(36) NOT NULL PRIMARY KEY, Code nvarchar(200) NOT NULL, Name nvarchar(200) NOT NULL,
+                Category nvarchar(100) NULL, Description nvarchar(1000) NULL, CreatedAt datetime2 NOT NULL,
+                CreatedBy nvarchar(max) NULL, UpdatedAt datetime2 NULL, UpdatedBy nvarchar(max) NULL, IsDeleted bit NOT NULL
+            );
+            """);
+        const string insertOpenCase = """
+            INSERT dbo.DeviceAgentLostCase (DeviceRowId, DeviceId, StoreCode, IsOpen, Status, ReasonCode, ContactPhone, Message, Rev, MarkedBy, MarkedAtUtc, CreatedAt)
+            VALUES ('7a0c1d1e-0000-4000-8000-0000000000cc', REPLICATE(N'c', 32), N'1042', 1, N'OPEN', N'STOLEN', N'1300 123 456', N'Lost', 1,
+                    N'admin', SYSUTCDATETIME(), SYSUTCDATETIME());
+            """;
+        await ExecuteNonQueryAsync(main, insertOpenCase);
+        await ExecuteNonQueryAsync(main, DeviceAgentLostModeSchema.ApplySql);
+        await ExecuteNonQueryAsync(main, DeviceAgentLostModeSchema.ApplySql);
+        await ExecuteNonQueryAsync(main, DeviceAgentLostModeSchema.VerifySql);
+        await ExecuteNonQueryAsync(main, """
+            IF (SELECT COUNT(*) FROM dbo.DeviceAgentLostCase
+                WHERE AutoPhoto = 0 AND ReconnectCount = 0 AND ReconnectUnacknowledged = 0 AND LastLocationSeq = 0 AND IsDeleted = 0) <> 1
+               OR (SELECT COUNT(*) FROM dbo.DeviceAgentLocation WHERE LostCaseId IS NULL) <> 1
+                THROW 54989, 'Re-running the migration lost rows, or defaults are wrong.', 1;
+            IF (SELECT COUNT(*) FROM dbo.HbwebSysPermissions
+                WHERE Code = N'DeviceRegistration.DeviceAgent.LostMode'
+                  AND Name = N'丢失模式（受管平板）' AND Category = N'系统管理' AND IsDeleted = 0) <> 1
+               OR (SELECT COUNT(*) FROM dbo.HbwebSysPermissions
+                WHERE Code = N'DeviceRegistration.DeviceAgent.ViewLostPin'
+                  AND Name = N'查看丢失平板解锁 PIN' AND Category = N'系统管理' AND IsDeleted = 0) <> 1
+               OR (SELECT COUNT(*) FROM dbo.HbwebSysPermissions) <> 2
+                THROW 54989, 'A permission row is missing or duplicated.', 1;
+            """);
+
+        // 同一台平板第二个开着的案件被过滤唯一索引拒绝；前一个结案之后可以再开。
+        var duplicate = await Assert.ThrowsAsync<SqlException>(() => ExecuteNonQueryAsync(main, insertOpenCase));
+        Assert.Equal(2601, duplicate.Number);
+        await ExecuteNonQueryAsync(main, "UPDATE dbo.DeviceAgentLostCase SET IsOpen = 0, Status = N'CLOSED';");
+        await ExecuteNonQueryAsync(main, insertOpenCase);
+
+        foreach (var (drift, restore, code) in new[]
+        {
+            ("ALTER TABLE dbo.DeviceAgentLostCase ALTER COLUMN Message nvarchar(100) NOT NULL;",
+                "ALTER TABLE dbo.DeviceAgentLostCase ALTER COLUMN Message nvarchar(200) NOT NULL;", 54982),
+            ("ALTER TABLE dbo.DeviceAgentLostEvent ALTER COLUMN Detail nvarchar(200) NULL;",
+                "ALTER TABLE dbo.DeviceAgentLostEvent ALTER COLUMN Detail nvarchar(400) NULL;", 54985),
+            ("DROP INDEX [IX_DeviceAgentLocation_LostCase] ON dbo.DeviceAgentLocation; ALTER TABLE dbo.DeviceAgentLocation ALTER COLUMN LostCaseId int NULL;",
+                "ALTER TABLE dbo.DeviceAgentLocation ALTER COLUMN LostCaseId bigint NULL;", 54987),
+        })
+        {
+            await ExecuteNonQueryAsync(main, drift);
+            var columnDrift = await Assert.ThrowsAsync<SqlException>(() =>
+                ExecuteNonQueryAsync(main, DeviceAgentLostModeSchema.VerifySql));
+            Assert.Equal(code, columnDrift.Number);
+            await ExecuteNonQueryAsync(main, restore);
+            // 位置表那一项连索引也删了，重跑迁移补回。
+            await ExecuteNonQueryAsync(main, DeviceAgentLostModeSchema.ApplySql);
+            await ExecuteNonQueryAsync(main, DeviceAgentLostModeSchema.VerifySql);
+        }
+
+        foreach (var (drop, code) in new[]
+        {
+            ("DROP INDEX [UX_DeviceAgentLostCase_OpenDevice] ON dbo.DeviceAgentLostCase;", 54983),
+            ("DROP INDEX [IX_DeviceAgentLostEvent_Case] ON dbo.DeviceAgentLostEvent;", 54986),
+            ("DROP INDEX [IX_DeviceAgentLocation_LostCase] ON dbo.DeviceAgentLocation;", 54988),
+        })
+        {
+            await ExecuteNonQueryAsync(main, drop);
+            var indexDrift = await Assert.ThrowsAsync<SqlException>(() =>
+                ExecuteNonQueryAsync(main, DeviceAgentLostModeSchema.VerifySql));
+            Assert.Equal(code, indexDrift.Number);
+            await ExecuteNonQueryAsync(main, DeviceAgentLostModeSchema.ApplySql);
+            await ExecuteNonQueryAsync(main, DeviceAgentLostModeSchema.VerifySql);
+        }
+
+        // 唯一索引的过滤条件丢了：「一台最多一个开着的案件」会变成「一台一辈子只能丢一次」，门禁要拦。
+        await ExecuteNonQueryAsync(main, """
+            DELETE dbo.DeviceAgentLostCase WHERE IsOpen = 0;
+            DROP INDEX [UX_DeviceAgentLostCase_OpenDevice] ON dbo.DeviceAgentLostCase;
+            CREATE UNIQUE NONCLUSTERED INDEX [UX_DeviceAgentLostCase_OpenDevice] ON dbo.DeviceAgentLostCase ([DeviceRowId]);
+            """);
+        var notFiltered = await Assert.ThrowsAsync<SqlException>(() =>
+            ExecuteNonQueryAsync(main, DeviceAgentLostModeSchema.VerifySql));
+        Assert.Equal(54983, notFiltered.Number);
+    }
+
+    [SchemaMigrationSqlServerFact]
+    public async Task 设备管家服务_在迁移建出的真表上走通登记_认证_保存策略_心跳_远程拍照_丢失模式_吊销()
+    {
+        await using var databases = await IsolatedSchemaDatabases.CreateAsync();
+        var main = databases.MainConnectionString;
+        await ExecuteNonQueryAsync(main, DeviceAgentSchema.ApplySql);
+        await ExecuteNonQueryAsync(main, DeviceAgentCommandSchema.ApplySql);
+        await ExecuteNonQueryAsync(main, DeviceAgentLocationSchema.ApplySql);
+        await ExecuteNonQueryAsync(main, DeviceAgentBatterySchema.ApplySql);
+        await ExecuteNonQueryAsync(main, DeviceAgentPhotoSchema.ApplySql);
+        await ExecuteNonQueryAsync(main, DeviceAgentKioskOverrideSchema.ApplySql);
+        await ExecuteNonQueryAsync(main, DeviceAgentLostModeSchema.ApplySql);
+
+        // 三张设备管家表用迁移脚本建（与生产一致），实体映射对不上真表时这里就会报错；门店表按现有做法由 CodeFirst 建。
+        using var db = new SqlSugar.SqlSugarClient(
+            new SqlSugar.ConnectionConfig
+            {
+                ConnectionString = main,
+                DbType = SqlSugar.DbType.SqlServer,
+                IsAutoCloseConnection = true,
+                InitKeyType = SqlSugar.InitKeyType.Attribute,
+            });
+        db.CodeFirst.InitTables(typeof(BlazorApp.Shared.Models.Store), typeof(BlazorApp.Shared.Models.HBweb.MobileAppBuild));
+        await db.Insertable(new BlazorApp.Shared.Models.Store { StoreCode = "1042", StoreName = "Test Store" }).ExecuteCommandAsync();
+        var service = new BlazorApp.Api.Services.DeviceAgent.DeviceAgentService(
+            db,
+            new NoRustdeskArtifact(),
+            new NoAgentArtifact(),
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<BlazorApp.Api.Services.DeviceAgent.DeviceAgentService>.Instance);
+
+        var token = await service.CreateEnrollmentTokenAsync(
+            new BlazorApp.Api.Services.DeviceAgent.DeviceAgentCreateEnrollmentTokenRequest { StoreCode = "1042" },
+            "admin");
+        Assert.True(token.Success, token.Message);
+        using var snapshot = System.Text.Json.JsonDocument.Parse(
+            """{"manufacturer":"LENOVO","model":"TB375FC","sdkInt":36,"agentVersionCode":3,"isDeviceOwner":true}""");
+        var enrolled = await service.EnrollAsync(new BlazorApp.Api.Services.DeviceAgent.DeviceAgentEnrollRequest
+        {
+            Token = token.Data!.Token,
+            Device = snapshot.RootElement.Clone(),
+        });
+        Assert.True(enrolled.Success, enrolled.Message);
+        // 开通码的原子占用在 SQL Server 上同样只成功一次。
+        var again = await service.EnrollAsync(
+            new BlazorApp.Api.Services.DeviceAgent.DeviceAgentEnrollRequest { Token = token.Data.Token });
+        Assert.Equal(BlazorApp.Api.Services.DeviceAgent.DeviceAgentErrorCodes.EnrollTokenUsed, again.ErrorCode);
+
+        var device = await service.AuthenticateAsync(enrolled.Data!.DeviceId, enrolled.Data.DeviceKey);
+        Assert.NotNull(device);
+        Assert.Equal("1042", device!.StoreCode);
+        Assert.Null(await service.AuthenticateAsync(enrolled.Data.DeviceId, enrolled.Data.DeviceKey + "x"));
+
+        // 保存策略会在事务里取应用锁（sp_getapplock），只有真 SQL Server 走得到这条路径。
+        var document = new BlazorApp.Api.Services.DeviceAgent.DeviceAgentPolicyDocument
+        {
+            SystemUpdate = new BlazorApp.Api.Services.DeviceAgent.DeviceAgentSystemUpdatePolicy { Type = "windowed", StartMinutes = 120, EndMinutes = 300 },
+            Restrictions = ["no_safe_boot"],
+        };
+        var saved = await service.SavePolicyAsync(
+            new BlazorApp.Api.Services.DeviceAgent.DeviceAgentSavePolicyRequest { ExpectedPolicyVersion = 0, Document = document },
+            "admin");
+        Assert.True(saved.Success, saved.Message);
+        Assert.Equal(1, saved.Data!.PolicyVersion);
+        var stale = await service.SavePolicyAsync(
+            new BlazorApp.Api.Services.DeviceAgent.DeviceAgentSavePolicyRequest { ExpectedPolicyVersion = 0, Document = document },
+            "admin");
+        Assert.Equal(BlazorApp.Api.Services.DeviceAgent.DeviceAgentErrorCodes.PolicyVersionConflict, stale.ErrorCode);
+        document.Restrictions = ["no_safe_boot", "no_add_user"];
+        var changed = await service.SavePolicyAsync(
+            new BlazorApp.Api.Services.DeviceAgent.DeviceAgentSavePolicyRequest { ExpectedPolicyVersion = 1, Document = document },
+            "admin");
+        Assert.Equal(2, changed.Data!.PolicyVersion);
+
+        var policy = await service.GetDevicePolicyAsync(device);
+        Assert.True(policy.Success, policy.Message);
+        Assert.Equal(2, policy.Data!.PolicyVersion);
+        Assert.Empty(policy.Data.Apps);
+        Assert.Equal(120, policy.Data.SystemUpdate.StartMinutes);
+
+        using var heartbeat = System.Text.Json.JsonDocument.Parse(
+            """{"agentVersionCode":4,"appliedPolicyVersion":2,"apps":[],"policyProblems":[],"sentAtMs":1}""");
+        Assert.True((await service.RecordHeartbeatAsync(device, heartbeat.RootElement.Clone())).Success);
+        var listed = Assert.Single((await service.ListDevicesAsync()).Data!);
+        Assert.Equal(2, listed.AppliedPolicyVersion);
+        Assert.Equal(4, listed.AgentVersionCode);
+        Assert.Equal("LENOVO", listed.Manufacturer);
+        Assert.NotNull(listed.LastHeartbeatAtUtc);
+        Assert.NotNull(listed.LastHeartbeat);
+
+        // 重置锁屏密码在真表上走一遍：下达（自增编号由数据库分配）→ 随策略下发 → 心跳回报 → 结案。
+        Assert.False(listed.CanResetLockPassword);
+        using var tokenActive = System.Text.Json.JsonDocument.Parse(
+            """{"lockReset":{"tokenRegistered":true,"tokenActive":true}}""");
+        Assert.True((await service.RecordHeartbeatAsync(device, tokenActive.RootElement.Clone())).Success);
+        var requested = await service.RequestLockPasswordResetAsync(enrolled.Data.DeviceId, "admin");
+        Assert.True(requested.Success, requested.Message);
+        var commandId = requested.Data!.LatestLockResetCommand!.CommandId;
+        Assert.Equal(1, commandId);
+        var delivered = Assert.Single((await service.GetDevicePolicyAsync(device)).Data!.Commands);
+        Assert.Equal(commandId, delivered.Id);
+        using var done = System.Text.Json.JsonDocument.Parse(
+            $$"""{"lockReset":{"tokenRegistered":true,"tokenActive":true},"lastCommandId":{{commandId}},"commandResults":[{"id":{{commandId}},"outcome":"DONE"}]}""");
+        Assert.True((await service.RecordHeartbeatAsync(device, done.RootElement.Clone())).Success);
+        var afterReset = Assert.Single((await service.ListDevicesAsync()).Data!);
+        Assert.Equal(BlazorApp.Api.Services.DeviceAgent.DeviceAgentCommandStatuses.Done, afterReset.LatestLockResetCommand!.Status);
+        Assert.NotNull(afterReset.LatestLockResetCommand.DeliveredAtUtc);
+        Assert.NotNull(afterReset.LatestLockResetCommand.FinishedAtUtc);
+        Assert.Empty((await service.GetDevicePolicyAsync(device)).Data!.Commands);
+        var second = await service.RequestLockPasswordResetAsync(enrolled.Data.DeviceId, "admin");
+        Assert.Equal(2, second.Data!.LatestLockResetCommand!.CommandId);
+
+        // 查找设备在真表上走一遍：打开策略 → 心跳带位置（写一行）→ 下定位 / 响铃 → 停止响铃撤回没送到的响铃 → 查位置历史。
+        document.FindDevice = new BlazorApp.Api.Services.DeviceAgent.DeviceAgentFindDevicePolicy
+        {
+            Enabled = true,
+            StoreCodes = ["1042"],
+        };
+        Assert.True((await service.SavePolicyAsync(
+            new BlazorApp.Api.Services.DeviceAgent.DeviceAgentSavePolicyRequest { ExpectedPolicyVersion = 2, Document = document },
+            "admin")).Success);
+        Assert.True((await service.GetDevicePolicyAsync(device)).Data!.FindDevice.Enabled);
+        using var located = System.Text.Json.JsonDocument.Parse("""
+            {"location":{"reason":"periodic","latitude":-33.8688,"longitude":151.2093,"accuracyMeters":35,"provider":"fused",
+             "capturedAtMs":1796000000000,"stale":false,"error":null,"wifi":{"ssid":"HB-Store","bssid":"aa:bb:cc:dd:ee:01"},
+             "battery":{"percent":87,"charging":true}}}
+            """);
+        Assert.True((await service.RecordHeartbeatAsync(device, located.RootElement.Clone(), "203.0.113.9")).Success);
+        var locate = await service.RequestFindDeviceCommandAsync(
+            enrolled.Data.DeviceId, BlazorApp.Api.Services.DeviceAgent.DeviceAgentCommandTypes.Locate, "admin");
+        Assert.True(locate.Success, locate.Message);
+        Assert.Equal(3, locate.Data!.LatestFindCommand!.CommandId);
+        Assert.True((await service.RequestFindDeviceCommandAsync(
+            enrolled.Data.DeviceId, BlazorApp.Api.Services.DeviceAgent.DeviceAgentCommandTypes.Ring, "admin")).Success);
+        Assert.True((await service.RequestFindDeviceCommandAsync(
+            enrolled.Data.DeviceId, BlazorApp.Api.Services.DeviceAgent.DeviceAgentCommandTypes.StopRing, "admin")).Success);
+        Assert.Equal(
+            new[] { "reset_lock_password", "locate", "stop_ring" },
+            (await service.GetDevicePolicyAsync(device)).Data!.Commands.Select(command => command.Type));
+        var history = await service.GetLocationHistoryAsync(enrolled.Data.DeviceId, 7);
+        var row = Assert.Single(history.Data!.Items);
+        Assert.Equal(-33.8688, row.Latitude);
+        Assert.Equal("aa:bb:cc:dd:ee:01", row.WifiBssid);
+        Assert.Equal("203.0.113.9", row.ClientIp);
+        var findListed = Assert.Single((await service.ListDevicesAsync()).Data!);
+        Assert.True(findListed.CanFindDevice);
+        Assert.False(findListed.LastHeartbeat!.Value.TryGetProperty("location", out _));
+
+        // 电池监控在真表上走一遍：心跳带样本（两次 ≥ 50 ℃ 开过热告警）→ 列表带告警 → 曲线接口 → 每日任务
+        // （SQL Server 上清理走 DELETE TOP 分批，只有真库走得到）→ 30 天前的样本、90 天前的位置被清掉。
+        var nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        using var battery = System.Text.Json.JsonDocument.Parse($$"""
+            {"sentAtMs":{{nowMs}},"battery":{"schema":1,"current":{"level":80,"cycleCount":850},"unavailable":{},
+             "samples":{"fields":["seq","atMs","level","status","plugged","temperatureDeciC","voltageMv","health","chargingState","thermalStatus"],
+             "rows":[[1,{{nowMs - 300_000}},80,2,1,510,4100,2,1,0],[2,{{nowMs}},80,2,1,520,4100,2,1,0]],"dropped":0} } }
+            """);
+        Assert.True((await service.RecordHeartbeatAsync(device, battery.RootElement.Clone())).Success);
+        Assert.True((await service.RecordHeartbeatAsync(device, battery.RootElement.Clone())).Success);
+        var batteryListed = Assert.Single((await service.ListDevicesAsync()).Data!);
+        Assert.True(batteryListed.BatteryReporting);
+        Assert.Equal(
+            BlazorApp.Api.Services.DeviceAgent.DeviceAgentBatteryAlertTypes.Overheat,
+            Assert.Single(batteryListed.BatteryAlerts).AlertType);
+        var batteryHistory = await service.GetBatteryHistoryAsync(enrolled.Data.DeviceId, 1);
+        Assert.True(batteryHistory.Success, batteryHistory.Message);
+        Assert.Equal(2, batteryHistory.Data!.Samples.Count);
+        await ExecuteNonQueryAsync(main, $"""
+            INSERT dbo.DeviceAgentBatterySample (DeviceRowId, Seq, SampledAtUtc, ReceivedAtUtc)
+            VALUES ('{device.Id}', 999, DATEADD(day, -31, SYSUTCDATETIME()), DATEADD(day, -31, SYSUTCDATETIME()));
+            INSERT dbo.DeviceAgentLocation (DeviceRowId, DeviceId, StoreCode, Reason, ReceivedAtUtc, CreatedAt)
+            VALUES (NEWID(), REPLICATE(N'b', 32), N'1042', N'periodic', DATEADD(day, -91, SYSUTCDATETIME()), SYSUTCDATETIME());
+            """);
+        var daily = await service.RunBatteryDailyAsync(CancellationToken.None);
+        Assert.Equal(1, daily.SamplesPurged);
+        Assert.Equal(1, daily.LocationsPurged);
+        Assert.Equal(1, daily.AlertsOpenedOrUpdated);
+        Assert.Equal(2, (await service.GetBatteryHistoryAsync(enrolled.Data.DeviceId, 7)).Data!.Samples.Count);
+        Assert.Single((await service.GetLocationHistoryAsync(enrolled.Data.DeviceId, 7)).Data!.Items);
+
+        // 远程拍照在真表上走一遍：打开拍照子开关 → 心跳带 camera → 下指令（指令与 REQUESTED 审计同一事务）→ 上传两次
+        // （第二次回原编号）→ 预检（次数、在不在门店）→ 列表 / 取图 / 保全 / 删除 → 到期清理；PhotoGuid、bigint 编号都走真类型。
+        document.FindDevice.Photo = new BlazorApp.Api.Services.DeviceAgent.DeviceAgentFindDevicePhotoPolicy
+        {
+            Enabled = true,
+            StoreCodes = ["1042"],
+        };
+        Assert.True((await service.SavePolicyAsync(
+            new BlazorApp.Api.Services.DeviceAgent.DeviceAgentSavePolicyRequest { ExpectedPolicyVersion = 3, Document = document },
+            "admin")).Success);
+        var photoStore = new InMemoryDeviceAgentPhotoStore();
+        var photoService = new BlazorApp.Api.Services.DeviceAgent.DeviceAgentService(
+            db,
+            new NoRustdeskArtifact(),
+            new NoAgentArtifact(),
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<BlazorApp.Api.Services.DeviceAgent.DeviceAgentService>.Instance,
+            photoStore: photoStore);
+        Assert.True((await photoService.GetDevicePolicyAsync(device)).Data!.FindDevice.Photo.Enabled);
+        using var camera = System.Text.Json.JsonDocument.Parse("""
+            {"camera":{"permission":"GRANTED","lenses":{"front":true,"back":true},"disabledByPolicy":false,
+             "toggleLocked":true,"pendingUploads":0,"lastCapture":null}}
+            """);
+        Assert.True((await photoService.RecordHeartbeatAsync(device, camera.RootElement.Clone())).Success);
+        var photoRequested = await photoService.RequestPhotoCommandAsync(
+            enrolled.Data.DeviceId,
+            new BlazorApp.Api.Services.DeviceAgent.DeviceAgentPhotoRequest { ReasonCode = "NOT_FOUND_IN_STORE", Acknowledged = true },
+            "admin",
+            "203.0.113.9");
+        Assert.True(photoRequested.Success, photoRequested.Message);
+        var photoCommandId = photoRequested.Data!.LatestPhotoCommand!.CommandId;
+        Assert.Equal(
+            BlazorApp.Api.Services.DeviceAgent.DeviceAgentErrorCodes.CommandPending,
+            (await photoService.RequestPhotoCommandAsync(
+                enrolled.Data.DeviceId,
+                new BlazorApp.Api.Services.DeviceAgent.DeviceAgentPhotoRequest { ReasonCode = "SUSPECTED_STOLEN", Acknowledged = true },
+                "admin")).ErrorCode);
+        byte[] jpeg =
+        [
+            0xFF, 0xD8, 0xFF, 0xC0, 0x00, 0x11, 0x08, 0x04, 0xB0, 0x06, 0x40, 0x03,
+            0x01, 0x22, 0x00, 0x02, 0x11, 0x01, 0x03, 0x11, 0x01, 0xFF, 0xD9,
+        ];
+        var uploaded = await photoService.RecordPhotoUploadAsync(device, photoCommandId, "front", jpeg, null, "false");
+        Assert.True(uploaded.Success, uploaded.Message);
+        var reupload = await photoService.RecordPhotoUploadAsync(device, photoCommandId, "front", jpeg, null, "false");
+        Assert.True(reupload.Data!.Duplicate);
+        Assert.Equal(uploaded.Data!.PhotoId, reupload.Data.PhotoId);
+        var precheck = (await photoService.GetPhotoPrecheckAsync(enrolled.Data.DeviceId)).Data!;
+        Assert.Equal(2, precheck.QuotaRemaining);
+        Assert.True(precheck.CommandPending);
+        Assert.Equal("STORE", precheck.Network);
+        var photoListed = Assert.Single((await photoService.ListDevicesAsync()).Data!);
+        Assert.True(photoListed.CanTakePhoto);
+        Assert.Equal(1, photoListed.LatestPhotoUploadedCount);
+        var photoGroup = Assert.Single((await photoService.GetPhotoListAsync(enrolled.Data.DeviceId, 30)).Data!.Groups);
+        Assert.Equal("NOT_FOUND_IN_STORE", photoGroup.ReasonCode);
+        var listedPhoto = Assert.Single(photoGroup.Photos);
+        Assert.Equal((1600, 1200), (listedPhoto.Width, listedPhoto.Height));
+        var photoId = listedPhoto.PhotoId.ToString();
+        Assert.Equal(jpeg, (await photoService.GetPhotoContentAsync(photoId, download: false, "admin")).Data!.Bytes);
+        var reason = new BlazorApp.Api.Services.DeviceAgent.DeviceAgentPhotoActionRequest { Reason = "交给警方备案" };
+        Assert.True((await photoService.SetPhotoHoldAsync(photoId, true, reason, "admin")).Data!.Held);
+        Assert.Equal(
+            BlazorApp.Api.Services.DeviceAgent.DeviceAgentErrorCodes.PhotoHeld,
+            (await photoService.DeletePhotoAsync(photoId, reason, "admin")).ErrorCode);
+        Assert.False((await photoService.SetPhotoHoldAsync(photoId, false, reason, "admin")).Data!.Held);
+        Assert.Equal("DELETED", (await photoService.DeletePhotoAsync(photoId, reason, "admin")).Data!.State);
+        Assert.Empty(photoStore.Objects);
+        Assert.Equal(new BlazorApp.Api.Services.DeviceAgent.DeviceAgentPhotoPurgeResult(0, 0), await photoService.PurgeExpiredPhotosAsync(CancellationToken.None));
+        Assert.Equal(1, (await photoService.GetPhotoListAsync(enrolled.Data.DeviceId, 30)).Data!.Groups[0].ViewCount);
+
+        // 第 2 期拍照审计明细：在 SQL Server 上分页（OFFSET/FETCH + COUNT）、操作人 LOWER() 比较、
+        // 平板「编号或序列号」的 OR 条件、按平板 IN 筛都能正确翻译（编号故意传大写，走按小写比的那一支）。
+        // admin 的事件：REQUESTED / VIEWED / HELD / UNHELD / DELETED 共 5 条（被拒的删除不记）。
+        var auditPage = await photoService.GetPhotoEventsAsync(new BlazorApp.Api.Services.DeviceAgent.DeviceAgentPhotoEventQuery
+        {
+            DeviceId = enrolled.Data.DeviceId.ToUpperInvariant(),
+            Actor = "ADMIN",
+            Page = 2,
+            PageSize = 2,
+        });
+        Assert.True(auditPage.Success, auditPage.Message);
+        Assert.Equal(5, auditPage.Data!.Total);
+        Assert.Equal(2, auditPage.Data.Items.Count);
+        Assert.All(auditPage.Data.Items, item => Assert.Equal(("admin", enrolled.Data.DeviceId), (item.Actor, item.DeviceId)));
+        var uploadedEvent = Assert.Single((await photoService.GetPhotoEventsAsync(new BlazorApp.Api.Services.DeviceAgent.DeviceAgentPhotoEventQuery
+        {
+            EventType = "uploaded",
+            CommandId = photoCommandId,
+        })).Data!.Items);
+        Assert.Equal(("device-agent", uploaded.Data.PhotoId, "front"), (uploadedEvent.Actor, uploadedEvent.PhotoId!.Value, uploadedEvent.Lens));
+
+        // 设备级锁机在真表上走一遍：设成强制锁机（更新四列 + 自增编号的修改记录，同一个事务）→ 列表与记录都读得回来。
+        var forced = await service.SetKioskOverrideAsync(
+            enrolled.Data.DeviceId,
+            new BlazorApp.Api.Services.DeviceAgent.DeviceAgentSetKioskOverrideRequest { Mode = "lock", Note = "测试机" },
+            "admin");
+        Assert.True(forced.Success, forced.Message);
+        Assert.Equal("lock", Assert.Single((await service.ListDevicesAsync()).Data!).KioskOverride);
+        var overrideHistory = Assert.Single((await service.GetKioskOverrideHistoryAsync(enrolled.Data.DeviceId)).Data!);
+        Assert.Equal(1, overrideHistory.Id);
+        Assert.Equal(("follow", "lock", "测试机"), (overrideHistory.FromMode, overrideHistory.ToMode, overrideHistory.Note));
+
+        // 丢失模式在真表上走一遍：两人同时标记只成一个（过滤唯一索引 2601）→ 策略带 PIN → 平板确认 → 补传位置并去重 →
+        // 断线重连（条件 UPDATE 抢占）→ 已找回 → 平板确认结案、清 PIN → 到期清理（DELETE TOP 分批）。
+        var lostClock = new AdjustableTimeProvider();
+        var lostService = new BlazorApp.Api.Services.DeviceAgent.DeviceAgentService(
+            db,
+            new NoRustdeskArtifact(),
+            new NoAgentArtifact(),
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<BlazorApp.Api.Services.DeviceAgent.DeviceAgentService>.Instance,
+            lostClock,
+            photoStore: photoStore,
+            lostPinProtector: BlazorApp.Api.Security.DeviceAgentLostPinProtector.Create(
+                new Microsoft.AspNetCore.DataProtection.EphemeralDataProtectionProvider()));
+        static System.Text.Json.JsonElement LostHeartbeat(string lostMode)
+        {
+            using var parsed = System.Text.Json.JsonDocument.Parse(
+                $$"""{"lockReset":{"tokenRegistered":true,"tokenActive":true},"lostMode":{{lostMode}} }""");
+            return parsed.RootElement.Clone();
+        }
+
+        Assert.True((await lostService.RecordHeartbeatAsync(device, LostHeartbeat("""{"state":"NONE","userUnlocked":true}"""), "203.0.113.9")).Success);
+        var markRequest = new BlazorApp.Api.Services.DeviceAgent.DeviceAgentMarkLostRequest
+        {
+            ReasonCode = "STOLEN",
+            ContactPhone = "1300 123 456",
+            Message = "This tablet has been reported lost.",
+            SerialLast4 = enrolled.Data.DeviceId[^4..],
+            Acknowledged = true,
+            AcknowledgedInStore = true,
+        };
+        lostClock.BeforeRead = () =>
+        {
+            lostClock.BeforeRead = null;
+            db.Ado.ExecuteCommand($"""
+                INSERT dbo.DeviceAgentLostCase (DeviceRowId, DeviceId, StoreCode, IsOpen, Status, ReasonCode, ContactPhone, Message, Rev, MarkedBy, MarkedAtUtc, CreatedAt)
+                VALUES ('{device.Id}', '{device.DeviceId}', N'1042', 1, N'OPEN', N'STOLEN', N'1300 123 456', N'Lost', 1, N'other', SYSUTCDATETIME(), SYSUTCDATETIME());
+                """);
+        };
+        Assert.Equal(
+            BlazorApp.Api.Services.DeviceAgent.DeviceAgentErrorCodes.LostModeActive,
+            (await lostService.MarkLostAsync(enrolled.Data.DeviceId, markRequest, "admin")).ErrorCode);
+        await ExecuteNonQueryAsync(main, "DELETE dbo.DeviceAgentLostCase;");
+
+        var marked = await lostService.MarkLostAsync(enrolled.Data.DeviceId, markRequest, "admin", "203.0.113.20");
+        Assert.True(marked.Success, marked.Message);
+        var lostCaseId = marked.Data!.CaseId;
+        var lostWire = (await lostService.GetDevicePolicyAsync(device, "198.51.100.7")).Data!.LostMode;
+        Assert.True(lostWire.Active);
+        Assert.Matches("^[0-9]{8}$", lostWire.Pin);
+        Assert.Equal(lostWire.Pin, (await lostService.GetLostCasePinAsync(lostCaseId, "admin")).Data!.Pin);
+        Assert.True((await lostService.RecordHeartbeatAsync(
+            device,
+            LostHeartbeat($$"""{"state":"ACTIVE","caseId":{{lostCaseId}},"rev":1,"userUnlocked":true,"pinApplied":true,"lockedAtMs":{{nowMs}} }"""),
+            "198.51.100.7")).Success);
+        Assert.Null((await lostService.GetDevicePolicyAsync(device, "198.51.100.7")).Data!.LostMode.Pin);
+        using var lostPoints = System.Text.Json.JsonDocument.Parse($$"""
+            {"caseId":{{lostCaseId}},"points":[
+              {"seq":1,"capturedAtMs":{{nowMs - 3_600_000}},"latitude":-33.86,"longitude":151.2,"accuracyMeters":12.5,"provider":"fused","stale":false},
+              {"seq":2,"capturedAtMs":{{nowMs}},"errorCode":"NO_FIX","wifiSsid":"x","wifiBssid":"bb:bb:bb:bb:bb:02"}]}
+            """);
+        Assert.Equal(2, (await lostService.RecordLostLocationsAsync(device, lostPoints.RootElement.Clone(), "198.51.100.7")).Data!.AckSeq);
+        Assert.Equal(2, (await lostService.RecordLostLocationsAsync(device, lostPoints.RootElement.Clone(), "198.51.100.7")).Data!.AckSeq);
+        Assert.Equal(2, (await lostService.GetLostCaseLocationsAsync(lostCaseId)).Data!.Items.Count);
+
+        lostClock.Offset = TimeSpan.FromMinutes(30);
+        Assert.True((await lostService.GetDevicePolicyAsync(device, "198.51.100.7")).Success);
+        var reconnectedCase = Assert.Single((await lostService.GetLostCasesAsync(null, null)).Data!);
+        Assert.Equal((1, true), (reconnectedCase.ReconnectCount, reconnectedCase.ReconnectUnacknowledged));
+        Assert.True((await lostService.AcknowledgeLostCaseAsync(lostCaseId, "admin")).Success);
+        Assert.True((await lostService.EditLostCaseAsync(
+            lostCaseId,
+            new BlazorApp.Api.Services.DeviceAgent.DeviceAgentEditLostCaseRequest { ContactPhone = "1300 123 456", Message = "Reward offered" },
+            "admin")).Success);
+        Assert.Equal(2, (await lostService.GetLostCaseAsync(lostCaseId)).Data!.Rev);
+        Assert.Equal(lostCaseId, Assert.Single((await lostService.ListDevicesAsync()).Data!).LostCase!.CaseId);
+
+        Assert.True((await lostService.MarkLostCaseFoundAsync(
+            lostCaseId,
+            new BlazorApp.Api.Services.DeviceAgent.DeviceAgentLostFoundRequest { ReasonCode = "FOUND", Note = "在仓库找到" },
+            "admin")).Success);
+        Assert.False((await lostService.GetDevicePolicyAsync(device, "198.51.100.7")).Data!.LostMode.Active);
+        Assert.True((await lostService.RecordHeartbeatAsync(
+            device,
+            LostHeartbeat($$"""{"state":"NONE","userUnlocked":true,"releasedCaseId":{{lostCaseId}},"pinCleared":true}"""),
+            "203.0.113.9")).Success);
+        var closedCase = (await lostService.GetLostCaseAsync(lostCaseId)).Data!;
+        Assert.Equal(("CLOSED", false), (closedCase.Status, closedCase.PinAvailable));
+        Assert.Contains(closedCase.Events, item => item.EventType == "PIN_VIEWED");
+        await ExecuteNonQueryAsync(main, $"""
+            IF (SELECT COUNT(*) FROM dbo.DeviceAgentLostCase WHERE Id = {lostCaseId} AND PinCipher IS NULL AND IsOpen = 0) <> 1
+                THROW 54989, 'The PIN was not erased on close.', 1;
+            """);
+        lostClock.Offset = TimeSpan.FromDays(89);
+        await lostService.RunBatteryDailyAsync(CancellationToken.None);
+        Assert.Equal(2, (await lostService.GetLostCaseLocationsAsync(lostCaseId)).Data!.Items.Count);
+        lostClock.Offset = TimeSpan.FromDays(92);
+        await lostService.RunBatteryDailyAsync(CancellationToken.None);
+        Assert.Empty((await lostService.GetLostCaseLocationsAsync(lostCaseId)).Data!.Items);
+
+        var revoked = await service.RevokeDeviceAsync(enrolled.Data.DeviceId, "admin");
+        Assert.NotNull(revoked.Data!.RevokedAtUtc);
+        Assert.Null(await service.AuthenticateAsync(enrolled.Data.DeviceId, enrolled.Data.DeviceKey));
+
+        // 服务写完之后表结构仍与迁移一致（SqlSugar 没有偷偷改列）。
+        await ExecuteNonQueryAsync(main, DeviceAgentSchema.VerifySql);
+        await ExecuteNonQueryAsync(main, DeviceAgentCommandSchema.VerifySql);
+        await ExecuteNonQueryAsync(main, DeviceAgentLocationSchema.VerifySql);
+        await ExecuteNonQueryAsync(main, DeviceAgentBatterySchema.VerifySql);
+        await ExecuteNonQueryAsync(main, DeviceAgentPhotoSchema.VerifySql);
+        await ExecuteNonQueryAsync(main, DeviceAgentKioskOverrideSchema.VerifySql);
+        await ExecuteNonQueryAsync(main, DeviceAgentLostModeSchema.VerifySql);
+    }
+
+    /// <summary>系统时间加一个可调的偏移；读时间之前可以先插进一步，模拟另一个人抢在前面。</summary>
+    private sealed class AdjustableTimeProvider : TimeProvider
+    {
+        public TimeSpan Offset { get; set; }
+
+        public Action? BeforeRead { get; set; }
+
+        public override DateTimeOffset GetUtcNow()
+        {
+            BeforeRead?.Invoke();
+            return DateTimeOffset.UtcNow + Offset;
+        }
+    }
+
+    private sealed class NoRustdeskArtifact : BlazorApp.Api.Services.DeviceAgent.IDeviceAgentRustdeskArtifactProvider
+    {
+        public BlazorApp.Api.Services.DeviceAgent.DeviceAgentRustdeskArtifact? Get() => null;
+    }
+
+    private sealed class NoAgentArtifact : BlazorApp.Api.Services.DeviceAgent.IDeviceAgentSelfArtifactProvider
+    {
+        public BlazorApp.Api.Services.DeviceAgent.DeviceAgentSelfArtifact? Get() => null;
+    }
+
+    /// <summary>远程照片的内存存储：集成测试只验真表，不连 COS。</summary>
+    private sealed class InMemoryDeviceAgentPhotoStore : BlazorApp.Api.Services.DeviceAgent.IDeviceAgentPhotoStore
+    {
+        public Dictionary<string, byte[]> Objects { get; } = new(StringComparer.Ordinal);
+
+        public bool IsConfigured => true;
+
+        public Task<BlazorApp.Shared.DTOs.ApiResponse<string>> SaveAsync(string objectKey, byte[] bytes, CancellationToken cancellationToken = default)
+        {
+            Objects[objectKey] = bytes;
+            return Task.FromResult(BlazorApp.Shared.DTOs.ApiResponse<string>.OK(objectKey));
+        }
+
+        public Task<BlazorApp.Shared.DTOs.ApiResponse<byte[]>> ReadAsync(string objectKey, CancellationToken cancellationToken = default) =>
+            Task.FromResult(BlazorApp.Shared.DTOs.ApiResponse<byte[]>.OK(Objects[objectKey]));
+
+        public Task<BlazorApp.Shared.DTOs.ApiResponse<bool>> DeleteAsync(string objectKey, CancellationToken cancellationToken = default)
+        {
+            Objects.Remove(objectKey);
+            return Task.FromResult(BlazorApp.Shared.DTOs.ApiResponse<bool>.OK(true));
+        }
+    }
+
+    [SchemaMigrationSqlServerFact]
     public async Task App推送设备与发件箱_可重复执行_活动令牌过滤唯一_同通知同设备只入箱一次_并识别列键与过滤条件漂移()
     {
         await using var databases = await IsolatedSchemaDatabases.CreateAsync();
@@ -3247,6 +5215,91 @@ IF COL_LENGTH(N'dbo.PricingStrategyDetail', N'StartRetailPrice') IS NOT NULL
     }
 
     [SchemaMigrationSqlServerFact]
+    public async Task 安卓原生策略作用域_可重复执行_存量行默认all_目标二选一约束生效且签名门禁识别漂移()
+    {
+        await using var databases = await IsolatedSchemaDatabases.CreateAsync();
+
+        // 前置表（20261005.002）不存在时：迁移与门禁都报错，不会建出悬空的目标表。
+        var noPolicyTable = await Assert.ThrowsAsync<SqlException>(() =>
+            ExecuteNonQueryAsync(databases.MainConnectionString, AndroidNativeUpdatePolicyScopeSchema.ApplySql));
+        Assert.Equal(51894, noPolicyTable.Number);
+
+        await ExecuteNonQueryAsync(databases.MainConnectionString, MobileAndroidNativeUpdatePolicySchema.ApplySql);
+        // 先有一行存量策略：加列后它必须是 all，行为不变。
+        await ExecuteNonQueryAsync(databases.MainConnectionString, """
+            INSERT dbo.MobileAndroidNativeUpdatePolicy
+                (Id, PolicyKey, Enabled, MinimumSupportedBuildNumber, PolicyVersion, CreatedAt)
+            VALUES (NEWID(), N'pos-ipad-android', 1, 11, 1, SYSUTCDATETIME());
+            """);
+
+        var missing = await Assert.ThrowsAsync<SqlException>(() =>
+            ExecuteNonQueryAsync(databases.MainConnectionString, AndroidNativeUpdatePolicyScopeSchema.VerifySql));
+        Assert.Equal(51894, missing.Number);
+
+        await ExecuteNonQueryAsync(databases.MainConnectionString, AndroidNativeUpdatePolicyScopeSchema.ApplySql);
+        await ExecuteNonQueryAsync(databases.MainConnectionString, AndroidNativeUpdatePolicyScopeSchema.VerifySql);
+        // 重复执行是空操作，且不丢存量行。
+        await ExecuteNonQueryAsync(databases.MainConnectionString, AndroidNativeUpdatePolicyScopeSchema.ApplySql);
+        await ExecuteNonQueryAsync(databases.MainConnectionString, AndroidNativeUpdatePolicyScopeSchema.VerifySql);
+        await ExecuteNonQueryAsync(databases.MainConnectionString, """
+            IF (SELECT COUNT(*) FROM dbo.MobileAndroidNativeUpdatePolicy
+                WHERE PolicyKey = N'pos-ipad-android' AND TargetScope = N'all' AND MinimumSupportedBuildNumber = 11) <> 1
+                THROW 51898, 'Existing android policy row was lost or not defaulted to all.', 1;
+            """);
+
+        // 作用域只允许 all / stores / devices。
+        var badScope = await Assert.ThrowsAsync<SqlException>(() =>
+            ExecuteNonQueryAsync(databases.MainConnectionString, """
+                UPDATE dbo.MobileAndroidNativeUpdatePolicy SET TargetScope = N'everyone';
+                """));
+        Assert.Equal(547, badScope.Number);
+
+        // 目标行：门店与设备二选一，缺一或两者都有都被 CHECK 拒绝。
+        await ExecuteNonQueryAsync(databases.MainConnectionString, """
+            DECLARE @p uniqueidentifier = (SELECT TOP 1 Id FROM dbo.MobileAndroidNativeUpdatePolicy);
+            INSERT dbo.MobileAndroidNativeUpdatePolicyTarget (Id, PolicyId, TargetType, StoreGuid, CreatedAt)
+                VALUES (NEWID(), @p, N'store', N'3c3f9d3a-0000-4000-8000-000000000001', SYSUTCDATETIME());
+            INSERT dbo.MobileAndroidNativeUpdatePolicyTarget (Id, PolicyId, TargetType, DeviceRegistrationId, CreatedAt)
+                VALUES (NEWID(), @p, N'device', 42, SYSUTCDATETIME());
+            """);
+        // 每个元组列顺序：Id, PolicyId, TargetType, StoreGuid, DeviceRegistrationId, CreatedAt。
+        foreach (var invalid in new[]
+        {
+            "(NEWID(), @p, N'store', NULL, NULL, SYSUTCDATETIME())",
+            "(NEWID(), @p, N'device', NULL, NULL, SYSUTCDATETIME())",
+            "(NEWID(), @p, N'store', N'g', 7, SYSUTCDATETIME())",
+            "(NEWID(), @p, N'other', N'g', NULL, SYSUTCDATETIME())",
+        })
+        {
+            var rejected = await Assert.ThrowsAsync<SqlException>(() =>
+                ExecuteNonQueryAsync(databases.MainConnectionString, $"""
+                    DECLARE @p uniqueidentifier = (SELECT TOP 1 Id FROM dbo.MobileAndroidNativeUpdatePolicy);
+                    INSERT dbo.MobileAndroidNativeUpdatePolicyTarget
+                        (Id, PolicyId, TargetType, StoreGuid, DeviceRegistrationId, CreatedAt)
+                    VALUES {invalid};
+                    """));
+            Assert.Equal(547, rejected.Number);
+        }
+
+        // 签名漂移：目标表列长度 → 51896；目标表 CHECK / PolicyId 过滤索引缺失 → 51897。
+        await ExecuteNonQueryAsync(databases.MainConnectionString, """
+            ALTER TABLE dbo.MobileAndroidNativeUpdatePolicyTarget DROP CONSTRAINT CK_MobileAndroidNativeUpdatePolicyTarget_Target;
+            ALTER TABLE dbo.MobileAndroidNativeUpdatePolicyTarget ALTER COLUMN StoreGuid nvarchar(50) NULL;
+            """);
+        var targetColumn = await Assert.ThrowsAsync<SqlException>(() =>
+            ExecuteNonQueryAsync(databases.MainConnectionString, AndroidNativeUpdatePolicyScopeSchema.VerifySql));
+        Assert.Equal(51896, targetColumn.Number);
+
+        await ExecuteNonQueryAsync(databases.MainConnectionString, """
+            ALTER TABLE dbo.MobileAndroidNativeUpdatePolicyTarget ALTER COLUMN StoreGuid nvarchar(100) NULL;
+            DROP INDEX [IX_MobileAndroidNativeUpdatePolicyTarget_PolicyId] ON dbo.MobileAndroidNativeUpdatePolicyTarget;
+            """);
+        var constraintOrIndex = await Assert.ThrowsAsync<SqlException>(() =>
+            ExecuteNonQueryAsync(databases.MainConnectionString, AndroidNativeUpdatePolicyScopeSchema.VerifySql));
+        Assert.Equal(51897, constraintOrIndex.Number);
+    }
+
+    [SchemaMigrationSqlServerFact]
     public async Task 供应商分类三表_可重复执行且签名门禁识别漂移()
     {
         await using var databases = await IsolatedSchemaDatabases.CreateAsync();
@@ -3294,26 +5347,26 @@ IF COL_LENGTH(N'dbo.PricingStrategyDetail', N'StartRetailPrice') IS NOT NULL
             runtime.VerifyHelpFaqAsync(CancellationToken.None));
         Assert.NotNull(missing);
 
-        // 首次：建表 + 灌入 11 组 / 48 问（收银端 28 + 移动端 20），全部已发布。
+        // 首次：建表 + 灌入 19 组 / 82 问（收银端 29 + 大屏平板 29 + 移动端 24），全部已发布。
         await runtime.ApplyHelpFaqAsync(CancellationToken.None);
         await runtime.VerifyHelpFaqAsync(CancellationToken.None);
-        Assert.Equal(11, await ScalarIntAsync(databases.MainConnectionString, "SELECT COUNT(*) FROM dbo.HelpFaqGroup"));
-        Assert.Equal(48, await ScalarIntAsync(databases.MainConnectionString, "SELECT COUNT(*) FROM dbo.HelpFaqQuestion"));
-        Assert.Equal(48, await ScalarIntAsync(databases.MainConnectionString,
+        Assert.Equal(19, await ScalarIntAsync(databases.MainConnectionString, "SELECT COUNT(*) FROM dbo.HelpFaqGroup"));
+        Assert.Equal(82, await ScalarIntAsync(databases.MainConnectionString, "SELECT COUNT(*) FROM dbo.HelpFaqQuestion"));
+        Assert.Equal(82, await ScalarIntAsync(databases.MainConnectionString,
             "SELECT COUNT(*) FROM dbo.HelpFaqQuestion WHERE Status = N'Published' AND Version = 1 AND PublishedAt IS NOT NULL AND DraftJson IS NULL AND IsDeleted = 0 AND CreatedBy = N'system-seed' AND UpdatedBy = N'system-seed'"));
-        Assert.Equal(28, await ScalarIntAsync(databases.MainConnectionString,
+        Assert.Equal(29, await ScalarIntAsync(databases.MainConnectionString,
             "SELECT COUNT(*) FROM dbo.HelpFaqQuestion q JOIN dbo.HelpFaqGroup g ON g.GroupGUID = q.GroupGUID WHERE g.Tab = N'pos'"));
 
         // 重复执行：表非空直接跳过，行数不变（不重复灌入）。
         await runtime.ApplyHelpFaqAsync(CancellationToken.None);
-        Assert.Equal(11, await ScalarIntAsync(databases.MainConnectionString, "SELECT COUNT(*) FROM dbo.HelpFaqGroup"));
-        Assert.Equal(48, await ScalarIntAsync(databases.MainConnectionString, "SELECT COUNT(*) FROM dbo.HelpFaqQuestion"));
+        Assert.Equal(19, await ScalarIntAsync(databases.MainConnectionString, "SELECT COUNT(*) FROM dbo.HelpFaqGroup"));
+        Assert.Equal(82, await ScalarIntAsync(databases.MainConnectionString, "SELECT COUNT(*) FROM dbo.HelpFaqQuestion"));
 
         // 管理员删掉某题后再次执行迁移也不会补回（只要两表任一非空就跳过，绝不覆盖线上编辑）。
         await ExecuteNonQueryAsync(databases.MainConnectionString,
             "UPDATE dbo.HelpFaqQuestion SET IsDeleted = 1 WHERE Code = N'remove'");
         await runtime.ApplyHelpFaqAsync(CancellationToken.None);
-        Assert.Equal(48, await ScalarIntAsync(databases.MainConnectionString, "SELECT COUNT(*) FROM dbo.HelpFaqQuestion"));
+        Assert.Equal(82, await ScalarIntAsync(databases.MainConnectionString, "SELECT COUNT(*) FROM dbo.HelpFaqQuestion"));
         Assert.Equal(1, await ScalarIntAsync(databases.MainConnectionString,
             "SELECT COUNT(*) FROM dbo.HelpFaqQuestion WHERE Code = N'remove' AND IsDeleted = 1"));
         await ExecuteNonQueryAsync(databases.MainConnectionString,
@@ -3328,8 +5381,9 @@ IF COL_LENGTH(N'dbo.PricingStrategyDetail', N'StartRetailPrice') IS NOT NULL
                 new Microsoft.Extensions.Caching.Memory.MemoryCacheOptions()),
             NullLogger<HelpFaqPublicService>.Instance);
         var snapshot = await service.GetPublishedAsync();
-        Assert.Equal(28, snapshot.Data.Tabs.Pos.Sum(g => g.Questions.Count));
-        Assert.Equal(20, snapshot.Data.Tabs.Mobile.Sum(g => g.Questions.Count));
+        Assert.Equal(29, snapshot.Data.Tabs.Pos.Sum(g => g.Questions.Count));
+        Assert.Equal(29, snapshot.Data.Tabs.Tablet.Sum(g => g.Questions.Count));
+        Assert.Equal(24, snapshot.Data.Tabs.Mobile.Sum(g => g.Questions.Count));
         Assert.DoesNotContain("secret", System.Text.Json.JsonSerializer.Serialize(snapshot.Data), StringComparison.Ordinal);
 
         // Code 全局唯一：重复锚点必须被数据库拒绝。
@@ -3375,12 +5429,12 @@ IF COL_LENGTH(N'dbo.PricingStrategyDetail', N'StartRetailPrice') IS NOT NULL
             SqlServerSchemaMigrationRuntime.MainHistoryTable,
             SchemaMigrationCoordinator.HelpFaqMigrationId
         );
-        Assert.Equal(48, await ScalarIntAsync(databases.MainConnectionString, "SELECT COUNT(*) FROM dbo.HelpFaqQuestion"));
+        Assert.Equal(82, await ScalarIntAsync(databases.MainConnectionString, "SELECT COUNT(*) FROM dbo.HelpFaqQuestion"));
         Assert.True((await coordinator.CheckAsync(CancellationToken.None)).Success);
 
         // 再次迁移：账本已登记，整步跳过，不重复灌入。
         Assert.True((await coordinator.MigrateAsync(CancellationToken.None)).Success);
-        Assert.Equal(48, await ScalarIntAsync(databases.MainConnectionString, "SELECT COUNT(*) FROM dbo.HelpFaqQuestion"));
+        Assert.Equal(82, await ScalarIntAsync(databases.MainConnectionString, "SELECT COUNT(*) FROM dbo.HelpFaqQuestion"));
 
         // 实体不在 tableTypes：全新库基线不会抢先用 CodeFirst 建出签名不符的 FAQ 表（迁移成功即证明）。
     }
@@ -4492,6 +6546,529 @@ IF COL_LENGTH(N'dbo.PricingStrategyDetail', N'StartRetailPrice') IS NOT NULL
         Assert.Equal(54485, dropped.Number);
         await ExecuteNonQueryAsync(main, PackBlankCartonsSchema.ApplySql);
         await ExecuteNonQueryAsync(main, PackBlankCartonsSchema.VerifySql);
+    }
+
+    [SchemaMigrationSqlServerFact]
+    public async Task 箱和托盘加最新修改人_可重复执行_旧数据只按时间完全相等补人_对不上留空_识别缺列和漂移()
+    {
+        await using var databases = await IsolatedSchemaDatabases.CreateAsync();
+        var main = databases.MainConnectionString;
+        await ExecuteNonQueryAsync(main, PackingSchema.ApplySql);
+        await ExecuteNonQueryAsync(main, PackBlankCartonsSchema.ApplySql);
+        var missing = await Assert.ThrowsAsync<SqlException>(() =>
+            ExecuteNonQueryAsync(main, PackUpdatedBySchema.VerifySql));
+        Assert.Equal(53221, missing.Number);
+
+        // c-new 没改过；c-item 最后一次是扫商品；c-event 最后一次是封箱；c-ship 随整托发出；c-unknown 查不出是谁。
+        await ExecuteNonQueryAsync(main, """
+            DECLARE @created datetime2 = '2026-12-01T01:00:00.1234567', @updated datetime2 = '2026-12-02T02:00:00.7654321';
+            INSERT dbo.PackCarton
+                (CartonGUID, CartonNo, Status, OwnerCode, OriginCode, OriginName, DestinationType, CreatedAtUtc, CreatedByUserGuid, CreatedByName, UpdatedAtUtc, DispatchedAtUtc, DispatchedByName)
+            VALUES
+                (N'c-new', N'BX2612010001', 1, N'1013', N'1013', N'Sunnybank', 0, @created, N'u-1', N'Lily', @created, NULL, NULL),
+                (N'c-item', N'BX2612010002', 1, N'1013', N'1013', N'Sunnybank', 0, @created, N'u-1', N'Lily', @updated, NULL, NULL),
+                (N'c-event', N'BX2612010003', 2, N'1013', N'1013', N'Sunnybank', 0, @created, N'u-1', N'Lily', @updated, NULL, NULL),
+                (N'c-ship', N'BX2612010004', 3, N'1013', N'1013', N'Sunnybank', 2, @created, N'u-1', N'Lily', @updated, @updated, N'Dan'),
+                (N'c-unknown', N'BX2612010005', 1, N'1013', N'1013', N'Sunnybank', 0, @created, N'u-1', N'Lily', @updated, NULL, NULL);
+            INSERT dbo.PackCartonItem (CartonGUID, ProductCode, Quantity, UpdatedAtUtc, UpdatedByName)
+            VALUES (N'c-item', N'P-1', 1, @created, N'Lily'), (N'c-item', N'P-2', 1, @updated, N'Tom'), (N'c-unknown', N'P-1', 1, @created, N'Lily');
+            INSERT dbo.PackPallet
+                (PalletGUID, PalletNo, Status, OwnerCode, OriginCode, OriginName, DestinationType, CreatedAtUtc, CreatedByUserGuid, CreatedByName, UpdatedAtUtc)
+            VALUES
+                (N'p-new', N'PL261201001', 1, N'1013', N'1013', N'Sunnybank', 0, @created, N'u-1', N'Lily', @created),
+                (N'p-event', N'PL261201002', 2, N'1013', N'1013', N'Sunnybank', 0, @created, N'u-1', N'Lily', @updated);
+            INSERT dbo.PackEvent (EventGUID, TargetType, TargetGUID, [Action], Detail, OperatorUserGuid, OperatorName, CreatedAtUtc)
+            VALUES
+                (N'e-1', 1, N'c-new', 1, NULL, N'u-1', N'Lily', @created),
+                (N'e-2', 1, N'c-event', 4, NULL, N'u-2', N'Tom', @updated),
+                (N'e-3', 2, N'p-event', 4, NULL, N'u-3', N'Morgan', @updated);
+            """);
+
+        await ExecuteNonQueryAsync(main, PackUpdatedBySchema.ApplySql);
+        await ExecuteNonQueryAsync(main, PackUpdatedBySchema.VerifySql);
+        Assert.Equal(1, await ScalarIntAsync(main, "SELECT COUNT(*) FROM dbo.PackCarton WHERE CartonGUID = N'c-item' AND UpdatedByName = N'Tom'"));
+        Assert.Equal(1, await ScalarIntAsync(main, "SELECT COUNT(*) FROM dbo.PackCarton WHERE CartonGUID = N'c-event' AND UpdatedByName = N'Tom'"));
+        Assert.Equal(1, await ScalarIntAsync(main, "SELECT COUNT(*) FROM dbo.PackCarton WHERE CartonGUID = N'c-ship' AND UpdatedByName = N'Dan'"));
+        Assert.Equal(2, await ScalarIntAsync(main, "SELECT COUNT(*) FROM dbo.PackCarton WHERE CartonGUID IN (N'c-new', N'c-unknown') AND UpdatedByName IS NULL"));
+        Assert.Equal(1, await ScalarIntAsync(main, "SELECT COUNT(*) FROM dbo.PackPallet WHERE PalletGUID = N'p-event' AND UpdatedByName = N'Morgan'"));
+        Assert.Equal(1, await ScalarIntAsync(main, "SELECT COUNT(*) FROM dbo.PackPallet WHERE PalletGUID = N'p-new' AND UpdatedByName IS NULL"));
+        // 更新时间没被碰过。
+        Assert.Equal(4, await ScalarIntAsync(main, "SELECT COUNT(*) FROM dbo.PackCarton WHERE UpdatedAtUtc = '2026-12-02T02:00:00.7654321'"));
+
+        // 重跑不覆盖已有的修改人。
+        await ExecuteNonQueryAsync(main, "UPDATE dbo.PackCarton SET UpdatedByName = N'Keep' WHERE CartonGUID = N'c-item';");
+        await ExecuteNonQueryAsync(main, PackUpdatedBySchema.ApplySql);
+        await ExecuteNonQueryAsync(main, PackUpdatedBySchema.VerifySql);
+        Assert.Equal(1, await ScalarIntAsync(main, "SELECT COUNT(*) FROM dbo.PackCarton WHERE CartonGUID = N'c-item' AND UpdatedByName = N'Keep'"));
+        // 更早的两个打包迁移的校验不受新增列影响。
+        await ExecuteNonQueryAsync(main, PackingSchema.VerifySql);
+        await ExecuteNonQueryAsync(main, PackBlankCartonsSchema.VerifySql);
+
+        // 列长漂移、缺列都识别得出；重跑迁移补回缺列。
+        await ExecuteNonQueryAsync(main, "ALTER TABLE dbo.PackPallet ALTER COLUMN UpdatedByName nvarchar(50) NULL;");
+        var drift = await Assert.ThrowsAsync<SqlException>(() =>
+            ExecuteNonQueryAsync(main, PackUpdatedBySchema.VerifySql));
+        Assert.Equal(53221, drift.Number);
+        await ExecuteNonQueryAsync(main, "ALTER TABLE dbo.PackPallet DROP COLUMN UpdatedByName;");
+        await ExecuteNonQueryAsync(main, PackUpdatedBySchema.ApplySql);
+        await ExecuteNonQueryAsync(main, PackUpdatedBySchema.VerifySql);
+    }
+
+    [SchemaMigrationSqlServerFact]
+    public async Task 店长创建加班标记列_已有行默认0_可重复执行_旧版插入不带该列也能写()
+    {
+        await using var databases = await IsolatedSchemaDatabases.CreateAsync();
+        var main = databases.MainConnectionString;
+        await ExecuteNonQueryAsync(main, """
+            CREATE TABLE dbo.AttendanceApproval (Id int IDENTITY(1,1) PRIMARY KEY, ApprovalGuid nvarchar(50) NOT NULL);
+            INSERT dbo.AttendanceApproval (ApprovalGuid) VALUES (N'old-1');
+            """);
+        Assert.Equal(53250, (await Assert.ThrowsAsync<SqlException>(() =>
+            ExecuteNonQueryAsync(main, AttendanceManagerOvertimeSchema.VerifySql))).Number);
+        for (var round = 0; round < 2; round++)
+        {
+            await ExecuteNonQueryAsync(main, AttendanceManagerOvertimeSchema.ApplySql);
+            await ExecuteNonQueryAsync(main, AttendanceManagerOvertimeSchema.VerifySql);
+        }
+        // 回滚到旧版主 API 时，插入语句不带这一列，走默认值。
+        await ExecuteNonQueryAsync(main, "INSERT dbo.AttendanceApproval (ApprovalGuid) VALUES (N'old-2');");
+        Assert.Equal(2, await ScalarIntAsync(main, "SELECT COUNT(*) FROM dbo.AttendanceApproval WHERE IsManagerCreated = 0"));
+
+        // 全新库由基线按实体建表：列已经在、但没有默认值，迁移要把默认值补上。
+        await ExecuteNonQueryAsync(main, "ALTER TABLE dbo.AttendanceApproval DROP CONSTRAINT DF_AttendanceApproval_IsManagerCreated;");
+        Assert.Equal(53250, (await Assert.ThrowsAsync<SqlException>(() =>
+            ExecuteNonQueryAsync(main, AttendanceManagerOvertimeSchema.VerifySql))).Number);
+        for (var round = 0; round < 2; round++)
+        {
+            await ExecuteNonQueryAsync(main, AttendanceManagerOvertimeSchema.ApplySql);
+            await ExecuteNonQueryAsync(main, AttendanceManagerOvertimeSchema.VerifySql);
+        }
+    }
+
+    [SchemaMigrationSqlServerFact]
+    public async Task 分店位置新表_可重复执行_真实实体可存可改_识别漂移()
+    {
+        await using var databases = await IsolatedSchemaDatabases.CreateAsync();
+        var main = databases.MainConnectionString;
+        Assert.Equal(53260, (await Assert.ThrowsAsync<SqlException>(() =>
+            ExecuteNonQueryAsync(main, StoreLocationSchema.VerifySql))).Number);
+        for (var round = 0; round < 2; round++)
+        {
+            await ExecuteNonQueryAsync(main, StoreLocationSchema.ApplySql);
+            await ExecuteNonQueryAsync(main, StoreLocationSchema.VerifySql);
+        }
+        Assert.Equal(0, await ScalarIntAsync(main, "SELECT COUNT(*) FROM dbo.StoreLocation"));
+
+        // 用真实服务写两次：同一家店只有一行，经纬度精度不丢。
+        await ExecuteNonQueryAsync(main, """
+            CREATE TABLE dbo.Store (StoreGUID nvarchar(50) NOT NULL PRIMARY KEY, IsDeleted bit NOT NULL);
+            INSERT dbo.Store (StoreGUID, IsDeleted) VALUES (N's-1', 0);
+            """);
+        using var db = new SqlSugar.SqlSugarClient(new SqlSugar.ConnectionConfig
+        {
+            ConnectionString = main,
+            DbType = SqlSugar.DbType.SqlServer,
+            IsAutoCloseConnection = true,
+            InitKeyType = SqlSugar.InitKeyType.Attribute,
+        });
+        var service = new BlazorApp.Api.Services.StoreLocations.StoreLocationService(db, TimeProvider.System);
+        foreach (var latitude in new[] { -27.4, -27.4697707 })
+        {
+            var saved = await service.SetAsync(
+                "s-1", new BlazorApp.Shared.DTOs.SetStoreLocationDto { Latitude = latitude, Longitude = 153.0251235 }, "alice");
+            Assert.True(saved.Success, saved.Message);
+        }
+        var row = Assert.Single((await service.GetAllAsync()).Data!);
+        Assert.Equal((-27.4697707, 153.0251235, "alice"), (row.Latitude, row.Longitude, row.UpdatedBy));
+
+        await ExecuteNonQueryAsync(main, "ALTER TABLE dbo.StoreLocation ALTER COLUMN Latitude real NOT NULL;");
+        Assert.Equal(53261, (await Assert.ThrowsAsync<SqlException>(() =>
+            ExecuteNonQueryAsync(main, StoreLocationSchema.VerifySql))).Number);
+        await ExecuteNonQueryAsync(main, "ALTER TABLE dbo.StoreLocation ALTER COLUMN Latitude float NOT NULL; ALTER TABLE dbo.StoreLocation DROP CONSTRAINT PK_StoreLocation;");
+        Assert.Equal(53262, (await Assert.ThrowsAsync<SqlException>(() =>
+            ExecuteNonQueryAsync(main, StoreLocationSchema.VerifySql))).Number);
+    }
+
+    [SchemaMigrationSqlServerFact]
+    public async Task 漏打卡审核改版_可重复执行_旧记录默认已插过修正卡_补工时一周一张_迟到记录一班一条()
+    {
+        await using var databases = await IsolatedSchemaDatabases.CreateAsync();
+        var main = databases.MainConnectionString;
+        await ExecuteNonQueryAsync(main, """
+            CREATE TABLE dbo.AttendancePunchAdjustment (Id int IDENTITY(1,1) PRIMARY KEY, AdjustmentGuid nvarchar(50) NOT NULL);
+            CREATE TABLE dbo.AttendanceApproval (Id int IDENTITY(1,1) PRIMARY KEY, ApprovalGuid nvarchar(50) NOT NULL,
+                ApplicantUserGuid nvarchar(50) NOT NULL, StoreCode nvarchar(50) NOT NULL);
+            INSERT dbo.AttendancePunchAdjustment (AdjustmentGuid) VALUES (N'old-1');
+            INSERT dbo.AttendanceApproval (ApprovalGuid, ApplicantUserGuid, StoreCode) VALUES (N'a-1', N'u', N's'), (N'a-2', N'u', N's');
+            """);
+        Assert.Equal(53290, (await Assert.ThrowsAsync<SqlException>(() =>
+            ExecuteNonQueryAsync(main, AttendanceWorkTimeReviewSchema.VerifySql))).Number);
+        for (var round = 0; round < 2; round++)
+        {
+            await ExecuteNonQueryAsync(main, AttendanceWorkTimeReviewSchema.ApplySql);
+            await ExecuteNonQueryAsync(main, AttendanceWorkTimeReviewSchema.VerifySql);
+        }
+        // 旧版主 API 插入时不带新列。
+        await ExecuteNonQueryAsync(main, "INSERT dbo.AttendancePunchAdjustment (AdjustmentGuid) VALUES (N'old-2');");
+        Assert.Equal(2, await ScalarIntAsync(main, "SELECT COUNT(*) FROM dbo.AttendancePunchAdjustment WHERE IsWorkTimeOnly = 0"));
+
+        // 其他类型的审核没有周，互不影响；同一员工、分店、周只能有一张补工时。
+        await ExecuteNonQueryAsync(main, "UPDATE dbo.AttendanceApproval SET MakeupWeekStart = '2026-12-14' WHERE ApprovalGuid = N'a-1';");
+        Assert.Equal(2601, (await Assert.ThrowsAsync<SqlException>(() => ExecuteNonQueryAsync(
+            main, "UPDATE dbo.AttendanceApproval SET MakeupWeekStart = '2026-12-14' WHERE ApprovalGuid = N'a-2';"))).Number);
+
+        using var db = new SqlSugar.SqlSugarClient(new SqlSugar.ConnectionConfig
+        {
+            ConnectionString = main,
+            DbType = SqlSugar.DbType.SqlServer,
+            IsAutoCloseConnection = true,
+            InitKeyType = SqlSugar.InitKeyType.Attribute,
+        });
+        BlazorApp.Shared.Models.AttendanceLatenessRecord Record(bool earlyLeave) => new()
+        {
+            StoreCode = "s", UserGuid = "u", ScheduleGuid = "sched", PunchGuid = "p", Minutes = 18, IsEarlyLeave = earlyLeave,
+            WorkDate = new DateTime(2026, 12, 15), ScheduleStartLocal = new DateTime(2026, 12, 15, 10, 0, 0),
+            ScheduleEndLocal = new DateTime(2026, 12, 15, 16, 0, 0), PunchTimeLocal = new DateTime(2026, 12, 15, 10, 18, 0),
+            CreatedAtUtc = new DateTime(2026, 12, 15, 14, 0, 0),
+        };
+        await db.Insertable(Record(false)).ExecuteCommandAsync();
+        await db.Insertable(Record(true)).ExecuteCommandAsync();
+        await Assert.ThrowsAnyAsync<Exception>(() => db.Insertable(Record(false)).ExecuteCommandAsync());
+        Assert.Equal(2, await db.Queryable<BlazorApp.Shared.Models.AttendanceLatenessRecord>().CountAsync());
+
+        await ExecuteNonQueryAsync(main, "DROP INDEX UX_AttendanceLatenessRecord_Schedule ON dbo.AttendanceLatenessRecord;");
+        Assert.Equal(53293, (await Assert.ThrowsAsync<SqlException>(() =>
+            ExecuteNonQueryAsync(main, AttendanceWorkTimeReviewSchema.VerifySql))).Number);
+        await ExecuteNonQueryAsync(main, "DROP INDEX UX_AttendanceApproval_MakeupWeek ON dbo.AttendanceApproval;");
+        Assert.Equal(53291, (await Assert.ThrowsAsync<SqlException>(() =>
+            ExecuteNonQueryAsync(main, AttendanceWorkTimeReviewSchema.VerifySql))).Number);
+    }
+
+    [SchemaMigrationSqlServerFact]
+    public async Task 员工头像新表_可重复执行_每人一条待审一条现行_只授店长_取消过的授权不加回_识别漂移()
+    {
+        await using var databases = await IsolatedSchemaDatabases.CreateAsync();
+        var main = databases.MainConnectionString;
+        async Task<int> ErrorAsync(string sql) =>
+            (await Assert.ThrowsAsync<SqlException>(() => ExecuteNonQueryAsync(main, sql))).Number;
+        Assert.Equal(53300, await ErrorAsync(EmployeeAvatarSubmissionSchema.VerifySql));
+        // 权限表不存在时也能跑，补建以后门禁要拦住缺码。
+        await ExecuteNonQueryAsync(main, EmployeeAvatarSubmissionSchema.ApplySql);
+        await ExecuteNonQueryAsync(main, EmployeeAvatarSubmissionSchema.VerifySql);
+
+        var db = databases.CreateMainContext().Db;
+        db.CodeFirst.InitTables<SysPermission, SysRolePermission, Role>();
+        Assert.Equal(53303, await ErrorAsync(EmployeeAvatarSubmissionSchema.VerifySql));
+        foreach (var name in new[] { "StoreManager", "店长", "StoreStaff" })
+        {
+            await db.Insertable(new Role { RoleGUID = name, RoleName = name, IsActive = true }).ExecuteCommandAsync();
+        }
+        await ExecuteNonQueryAsync(main, EmployeeAvatarSubmissionSchema.ApplySql);
+        const string grants = "SELECT COUNT(*) FROM dbo.HBwebSysRolePermissions WHERE PermissionCode = N'EmployeeProfiles.ReviewAvatarManagedStore'";
+        Assert.Equal(2, await ScalarIntAsync(main, grants));
+        await ExecuteNonQueryAsync(main, "UPDATE dbo.HBwebSysRolePermissions SET IsDeleted = 1;");
+        await ExecuteNonQueryAsync(main, EmployeeAvatarSubmissionSchema.ApplySql);
+        await ExecuteNonQueryAsync(main, EmployeeAvatarSubmissionSchema.VerifySql);
+        Assert.Equal(2, await ScalarIntAsync(main, grants));
+
+        // 实体和真实表对得上；同一个人第二条待审、第二条现行都写不进去，退回的不限。
+        EmployeeAvatarSubmission Row(string status) => new()
+        {
+            Id = Guid.NewGuid().ToString(), UserGUID = "u", Status = status, PhotoKey = "p", ThumbKey = "t",
+            AutoChecked = true, SubmittedAtUtc = new DateTime(2026, 12, 27),
+        };
+        foreach (var status in new[] { "Pending", "Approved", "Rejected", "Rejected" })
+        {
+            await db.Insertable(Row(status)).ExecuteCommandAsync();
+        }
+        await Assert.ThrowsAnyAsync<Exception>(() => db.Insertable(Row("Pending")).ExecuteCommandAsync());
+        await Assert.ThrowsAnyAsync<Exception>(() => db.Insertable(Row("Approved")).ExecuteCommandAsync());
+
+        await ExecuteNonQueryAsync(main, "DROP INDEX UX_EmployeeAvatarSubmission_Pending ON dbo.EmployeeAvatarSubmission;");
+        Assert.Equal(53302, await ErrorAsync(EmployeeAvatarSubmissionSchema.VerifySql));
+        await ExecuteNonQueryAsync(main, "ALTER TABLE dbo.EmployeeAvatarSubmission ALTER COLUMN RejectNote nvarchar(50) NULL;");
+        Assert.Equal(53301, await ErrorAsync(EmployeeAvatarSubmissionSchema.VerifySql));
+    }
+
+    [SchemaMigrationSqlServerFact]
+    public async Task 外箱箱码件数新表_可重复执行_真实服务可记可改_识别漂移()
+    {
+        await using var databases = await IsolatedSchemaDatabases.CreateAsync();
+        var main = databases.MainConnectionString;
+        Assert.Equal(53270, (await Assert.ThrowsAsync<SqlException>(() =>
+            ExecuteNonQueryAsync(main, ProductCaseCodeSchema.VerifySql))).Number);
+        for (var round = 0; round < 2; round++)
+        {
+            await ExecuteNonQueryAsync(main, ProductCaseCodeSchema.ApplySql);
+            await ExecuteNonQueryAsync(main, ProductCaseCodeSchema.VerifySql);
+        }
+
+        using var db = new SqlSugar.SqlSugarClient(new SqlSugar.ConnectionConfig
+        {
+            ConnectionString = main,
+            DbType = SqlSugar.DbType.SqlServer,
+            IsAutoCloseConnection = true,
+            InitKeyType = SqlSugar.InitKeyType.Attribute,
+        });
+        var service = new BlazorApp.Api.Services.ProductCaseCodes.ProductCaseCodeService(db, TimeProvider.System);
+        foreach (var pieces in new[] { 24, 48 })
+        {
+            var saved = await service.SetAsync(
+                "19333527854091", new BlazorApp.Shared.DTOs.SetProductCaseCodeDto { PiecesPerCase = pieces }, "alice");
+            Assert.True(saved.Success, saved.Message);
+        }
+        Assert.Equal(1, await ScalarIntAsync(main, "SELECT COUNT(*) FROM dbo.ProductCaseCode"));
+        var row = (await service.GetAsync("19333527854091")).Data!;
+        Assert.Equal((48, "alice"), (row.PiecesPerCase!.Value, row.UpdatedBy));
+
+        await ExecuteNonQueryAsync(main, "ALTER TABLE dbo.ProductCaseCode ALTER COLUMN PiecesPerCase bigint NOT NULL;");
+        Assert.Equal(53271, (await Assert.ThrowsAsync<SqlException>(() =>
+            ExecuteNonQueryAsync(main, ProductCaseCodeSchema.VerifySql))).Number);
+        await ExecuteNonQueryAsync(main, "ALTER TABLE dbo.ProductCaseCode ALTER COLUMN PiecesPerCase int NOT NULL; ALTER TABLE dbo.ProductCaseCode DROP CONSTRAINT PK_ProductCaseCode;");
+        Assert.Equal(53272, (await Assert.ThrowsAsync<SqlException>(() =>
+            ExecuteNonQueryAsync(main, ProductCaseCodeSchema.VerifySql))).Number);
+    }
+
+    [SchemaMigrationSqlServerFact]
+    public async Task 考勤时间规则新表_可重复执行_同店同日只有一版有效_公司默认四项必填_实体读写一致_识别漂移()
+    {
+        await using var databases = await IsolatedSchemaDatabases.CreateAsync();
+        var main = databases.MainConnectionString;
+        Assert.Equal(53230, (await Assert.ThrowsAsync<SqlException>(() =>
+            ExecuteNonQueryAsync(main, AttendanceTimingRuleSchema.VerifySql))).Number);
+        for (var round = 0; round < 2; round++)
+        {
+            await ExecuteNonQueryAsync(main, AttendanceTimingRuleSchema.ApplySql);
+            await ExecuteNonQueryAsync(main, AttendanceTimingRuleSchema.VerifySql);
+        }
+        // 「严重迟到」是后加的列：没加之前要报错，加完可重复执行；下面的实体读写要用到它。
+        Assert.Equal(53232, (await Assert.ThrowsAsync<SqlException>(() =>
+            ExecuteNonQueryAsync(main, AttendanceSevereLateSchema.VerifySql))).Number);
+        for (var round = 0; round < 2; round++)
+        {
+            await ExecuteNonQueryAsync(main, AttendanceSevereLateSchema.ApplySql);
+            await ExecuteNonQueryAsync(main, AttendanceSevereLateSchema.VerifySql);
+        }
+        Assert.Equal(0, await ScalarIntAsync(main, "SELECT COUNT(*) FROM dbo.AttendanceTimingRule"));
+
+        // 用真实实体写读一次：列名、类型、软删过滤都要对得上。
+        using var db = new SqlSugar.SqlSugarClient(new SqlSugar.ConnectionConfig
+        {
+            ConnectionString = main,
+            DbType = SqlSugar.DbType.SqlServer,
+            IsAutoCloseConnection = true,
+            InitKeyType = SqlSugar.InitKeyType.Attribute,
+        });
+        var effectiveDate = new DateTime(2026, 12, 20);
+        BlazorApp.Shared.Models.AttendanceTimingRule Rule(string store) => new()
+        {
+            StoreCode = store,
+            EffectiveDate = effectiveDate,
+            LateGraceMinutes = 8,
+            SevereLateMinutes = 25,
+            UpdatedAt = null,
+        };
+        await db.Insertable(Rule("1013")).ExecuteCommandAsync();
+        var saved = await db.Queryable<BlazorApp.Shared.Models.AttendanceTimingRule>()
+            .Where(item => !item.IsDeleted && item.EffectiveDate == effectiveDate)
+            .SingleAsync();
+        Assert.Equal((8, 25), (saved.LateGraceMinutes, saved.SevereLateMinutes));
+        Assert.Null(saved.EarlyLeaveGraceMinutes);
+
+        Assert.Equal(2601, (await Assert.ThrowsAsync<SqlException>(() =>
+            db.Insertable(Rule("1013")).ExecuteCommandAsync())).Number);
+        await ExecuteNonQueryAsync(main, "UPDATE dbo.AttendanceTimingRule SET IsDeleted = 1;");
+        await db.Insertable(Rule("1013")).ExecuteCommandAsync();
+        // 公司默认缺项 → CHECK 约束 547。
+        Assert.Equal(547, (await Assert.ThrowsAsync<SqlException>(() =>
+            db.Insertable(Rule(string.Empty)).ExecuteCommandAsync())).Number);
+
+        await ExecuteNonQueryAsync(main, "DROP INDEX UX_AttendanceTimingRule_Scope_EffectiveDate ON dbo.AttendanceTimingRule;");
+        Assert.Equal(53231, (await Assert.ThrowsAsync<SqlException>(() =>
+            ExecuteNonQueryAsync(main, AttendanceTimingRuleSchema.VerifySql))).Number);
+        await ExecuteNonQueryAsync(main, AttendanceTimingRuleSchema.ApplySql);
+        await ExecuteNonQueryAsync(main, AttendanceTimingRuleSchema.VerifySql);
+    }
+
+    [SchemaMigrationSqlServerFact]
+    public async Task MYOB工资单本地快照两张表_新表_可重复执行_公司加工资单键唯一_识别缺表列漂移和缺索引()
+    {
+        await using var databases = await IsolatedSchemaDatabases.CreateAsync();
+        var main = databases.MainConnectionString;
+
+        // 什么都没建：缺快照表 → 54500。
+        var missing = await Assert.ThrowsAsync<SqlException>(() =>
+            ExecuteNonQueryAsync(main, MyobPayslipSnapshotSchema.VerifySql));
+        Assert.Equal(54500, missing.Number);
+
+        // 新建、可重复执行。
+        await ExecuteNonQueryAsync(main, MyobPayslipSnapshotSchema.ApplySql);
+        await ExecuteNonQueryAsync(main, MyobPayslipSnapshotSchema.VerifySql);
+        await ExecuteNonQueryAsync(main, MyobPayslipSnapshotSchema.ApplySql);
+        await ExecuteNonQueryAsync(main, MyobPayslipSnapshotSchema.VerifySql);
+
+        // 同一公司的同一张单（SlipKey 相同）只能有一行；另一家公司可以有同样的 SlipKey。
+        await ExecuteNonQueryAsync(main, """
+            INSERT dbo.MyobPayslipSnapshot
+                (SnapshotGuid, ConnectionGuid, SlipKey, EmployeeUid, PaymentDate, LinesJson, ContentHash, FirstSeenAt, UpdatedAt)
+            VALUES (N's-1', N'conn-a', N'key-1', N'card-1', '2026-11-13', N'[]', N'hash-1', SYSUTCDATETIME(), SYSUTCDATETIME());
+            INSERT dbo.MyobPayslipSnapshot
+                (SnapshotGuid, ConnectionGuid, SlipKey, EmployeeUid, PaymentDate, LinesJson, ContentHash, FirstSeenAt, UpdatedAt)
+            VALUES (N's-2', N'conn-b', N'key-1', N'card-1', '2026-11-13', N'[]', N'hash-1', SYSUTCDATETIME(), SYSUTCDATETIME());
+            """);
+        var duplicate = await Assert.ThrowsAsync<SqlException>(() => ExecuteNonQueryAsync(main, """
+            INSERT dbo.MyobPayslipSnapshot
+                (SnapshotGuid, ConnectionGuid, SlipKey, EmployeeUid, PaymentDate, LinesJson, ContentHash, FirstSeenAt, UpdatedAt)
+            VALUES (N's-3', N'conn-a', N'key-1', N'card-1', '2026-11-13', N'[]', N'hash-1', SYSUTCDATETIME(), SYSUTCDATETIME());
+            """));
+        Assert.Equal(2601, duplicate.Number);
+
+        // 同步状态一家公司一行（主键）。
+        await ExecuteNonQueryAsync(main, "INSERT dbo.MyobPayslipSyncState (ConnectionGuid) VALUES (N'conn-a');");
+        var duplicateState = await Assert.ThrowsAsync<SqlException>(() =>
+            ExecuteNonQueryAsync(main, "INSERT dbo.MyobPayslipSyncState (ConnectionGuid) VALUES (N'conn-a');"));
+        Assert.Equal(2627, duplicateState.Number);
+
+        // 列类型漂移 → 54501；改回后通过。
+        await ExecuteNonQueryAsync(main, "ALTER TABLE dbo.MyobPayslipSnapshot ALTER COLUMN GrossPay float NULL;");
+        var drift = await Assert.ThrowsAsync<SqlException>(() =>
+            ExecuteNonQueryAsync(main, MyobPayslipSnapshotSchema.VerifySql));
+        Assert.Equal(54501, drift.Number);
+        await ExecuteNonQueryAsync(main, "ALTER TABLE dbo.MyobPayslipSnapshot ALTER COLUMN GrossPay decimal(18,2) NULL;");
+        await ExecuteNonQueryAsync(main, MyobPayslipSnapshotSchema.VerifySql);
+
+        // 缺区间索引 → 54503；重跑迁移补回。
+        await ExecuteNonQueryAsync(main, "DROP INDEX IX_MyobPayslipSnapshot_Connection_PaymentDate ON dbo.MyobPayslipSnapshot;");
+        var noIndex = await Assert.ThrowsAsync<SqlException>(() =>
+            ExecuteNonQueryAsync(main, MyobPayslipSnapshotSchema.VerifySql));
+        Assert.Equal(54503, noIndex.Number);
+        await ExecuteNonQueryAsync(main, MyobPayslipSnapshotSchema.ApplySql);
+        await ExecuteNonQueryAsync(main, MyobPayslipSnapshotSchema.VerifySql);
+
+        // 缺同步状态表 → 54504；重跑迁移补回。
+        await ExecuteNonQueryAsync(main, "DROP TABLE dbo.MyobPayslipSyncState;");
+        var noState = await Assert.ThrowsAsync<SqlException>(() =>
+            ExecuteNonQueryAsync(main, MyobPayslipSnapshotSchema.VerifySql));
+        Assert.Equal(54504, noState.Number);
+        await ExecuteNonQueryAsync(main, MyobPayslipSnapshotSchema.ApplySql);
+        await ExecuteNonQueryAsync(main, MyobPayslipSnapshotSchema.VerifySql);
+    }
+
+    [SchemaMigrationSqlServerFact]
+    public async Task MYOB工资单同步_真实SQLServer_批量落库不超参数上限_类型往返_对账_并发同步只有一个拿到租约()
+    {
+        await using var databases = await IsolatedSchemaDatabases.CreateAsync();
+        var main = databases.MainConnectionString;
+        await ExecuteNonQueryAsync(main, MyobPayslipSnapshotSchema.ApplySql);
+
+        static SqlSugar.SqlSugarClient NewClient(string connectionString) =>
+            new(new SqlSugar.ConnectionConfig
+            {
+                ConnectionString = connectionString,
+                DbType = SqlSugar.DbType.SqlServer,
+                IsAutoCloseConnection = true,
+                InitKeyType = SqlSugar.InitKeyType.Attribute,
+            });
+        static string Card(int index) => $"00000000-0000-0000-0000-{index:D12}";
+
+        var paymentDate = new DateTime(2026, 11, 13);
+        MyobSvc.MyobPayrollAdviceRecord Slip(int index, string? name = null) => new(
+            "Integration Pty Ltd", "12345678901", Card(index), name ?? $"Employee {index}", $"E{index}",
+            paymentDate.AddDays(-13), paymentDate.AddDays(-7), paymentDate, "Weekly", 1000.50m + index, 800.25m + index, "Sample Super", 24.5678m, $"R{index}",
+            [
+                new MyobSvc.MyobPayrollAdviceLine("Base Hourly", "Wage", 40.5m, 25.1234m, 1000.50m + index, 10005m),
+                new MyobSvc.MyobPayrollAdviceLine("PAYG Withholding", "Tax", null, null, -200.25m, -2002.5m),
+            ]);
+
+        var connection = new MyobModels.MyobConnection
+        {
+            ConnectionGuid = "conn-it", BusinessId = "biz-it", BusinessName = "Integration Pty Ltd", Status = MyobSvc.MyobConnectionStatuses.Active,
+        };
+        var api = new PayslipSyncApi { Records = Enumerable.Range(1, 130).Select(index => Slip(index)).ToList() }; // 130 条 = 3 个 50 行批次
+        var time = new PayslipSyncTime(new DateTime(2026, 11, 16, 2, 0, 0, DateTimeKind.Utc)); // 悉尼本地 2026-11-16
+        MyobSvc.MyobPayslipSyncService NewService() => new(NewClient(main), api, new PayslipSyncTokens(), time);
+
+        // 首次同步：整段回填，130 行一个事务落库。
+        var first = Assert.Single(await NewService().SyncAsync([connection], MyobSvc.MyobPayslipSyncTrigger.Scheduled, CancellationToken.None));
+        Assert.Equal(MyobSvc.MyobPayslipSyncStatuses.Synced, first.Status);
+        Assert.True(first.Backfilled);
+        Assert.Equal(130, first.Inserted);
+
+        var db = NewClient(main);
+        var rows = await db.Queryable<MyobModels.MyobPayslipSnapshot>().Where(row => row.ConnectionGuid == "conn-it").ToListAsync();
+        Assert.Equal(130, rows.Count);
+        var row7 = rows.Single(row => row.EmployeeUid == Card(7));
+        Assert.Equal(paymentDate, row7.PaymentDate); // date 列往返
+        Assert.Equal(1007.50m, row7.GrossPay);
+        Assert.Equal(807.25m, row7.NetPay);
+        Assert.Equal(24.5678m, row7.HourlyRate); // decimal(18,4)
+        Assert.Equal("R7", row7.ChequeNumber);
+        Assert.Equal(64, row7.SlipKey.Length);
+        Assert.Equal(Slip(7).Lines, MyobSvc.MyobPayslipSnapshotRules.ToRecord(row7).Lines); // nvarchar(max) 明细往返
+        var state = await db.Queryable<MyobModels.MyobPayslipSyncState>().Where(item => item.ConnectionGuid == "conn-it").FirstAsync();
+        Assert.Equal(new DateTime(2026, 11, 16).AddDays(-730), state.CoveredFrom);
+        Assert.NotNull(state.LastSuccessAt);
+        Assert.Null(state.LeaseUntil);
+
+        // 对账：第 1 张被撤销、第 5 张改名、新增第 131 张。
+        api.Records = [.. api.Records.Skip(1).Select((record, offset) => offset == 3 ? Slip(5, "Employee Five Renamed") : record), Slip(131)];
+        var second = Assert.Single(await NewService().SyncAsync([connection], MyobSvc.MyobPayslipSyncTrigger.Scheduled, CancellationToken.None));
+        Assert.False(second.Backfilled);
+        Assert.Equal((1, 1, 1), (second.Inserted, second.Updated, second.Removed));
+        var card1 = Card(1);
+        var card5 = Card(5); // 表达式树里不能直接调用局部函数
+        Assert.NotNull((await db.Queryable<MyobModels.MyobPayslipSnapshot>().Where(row => row.EmployeeUid == card1).FirstAsync()).RemovedAt);
+        Assert.Equal("Employee Five Renamed", (await db.Queryable<MyobModels.MyobPayslipSnapshot>().Where(row => row.EmployeeUid == card5).FirstAsync()).EmployeeName);
+        Assert.Equal(130, await db.Queryable<MyobModels.MyobPayslipSnapshot>().CountAsync(row => row.ConnectionGuid == "conn-it" && row.RemovedAt == null));
+
+        // 两个实例（模拟新旧容器重叠）同时同步同一家公司：原子租约保证只有一个真的去同步。
+        api.Delay = TimeSpan.FromMilliseconds(600);
+        var both = await Task.WhenAll(
+            NewService().SyncAsync([connection], MyobSvc.MyobPayslipSyncTrigger.Scheduled, CancellationToken.None),
+            NewService().SyncAsync([connection], MyobSvc.MyobPayslipSyncTrigger.Scheduled, CancellationToken.None));
+        var statuses = both.Select(result => result.Single().Status).OrderBy(status => status, StringComparer.Ordinal).ToArray();
+        Assert.Equal([MyobSvc.MyobPayslipSyncStatuses.Busy, MyobSvc.MyobPayslipSyncStatuses.Synced], statuses);
+        state = await db.Queryable<MyobModels.MyobPayslipSyncState>().Where(item => item.ConnectionGuid == "conn-it").FirstAsync();
+        Assert.Null(state.LeaseUntil);
+        Assert.Null(state.LeaseOwner);
+    }
+
+    private sealed class PayslipSyncTime(DateTime utcNow) : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow() => new(utcNow, TimeSpan.Zero);
+    }
+
+    private sealed class PayslipSyncTokens : MyobSvc.IMyobTokenProvider
+    {
+        public Task<string> GetAccessTokenAsync(string connectionGuid, CancellationToken cancellationToken) => Task.FromResult("token");
+
+        public void Invalidate(string connectionGuid) { }
+    }
+
+    private sealed class PayslipSyncApi : MyobSvc.IMyobApiClient
+    {
+        public IReadOnlyList<MyobSvc.MyobPayrollAdviceRecord> Records { get; set; } = [];
+        public TimeSpan Delay { get; set; }
+
+        public async Task<IReadOnlyList<MyobSvc.MyobPayrollAdviceRecord>> GetPayrollAdvicesAsync(
+            string businessId, string accessToken, MyobSvc.MyobPayrollAdviceQuery query, CancellationToken cancellationToken)
+        {
+            if (Delay > TimeSpan.Zero)
+            {
+                await Task.Delay(Delay, cancellationToken);
+            }
+
+            return Records.Where(record => record.PaymentDate >= query.PaymentFrom && record.PaymentDate < query.PaymentToExclusive).ToList();
+        }
+
+        public Task<MyobSvc.MyobTokenResponse> ExchangeCodeAsync(string code, CancellationToken cancellationToken) => throw new NotSupportedException();
+        public Task<MyobSvc.MyobTokenResponse> RefreshAsync(string refreshToken, CancellationToken cancellationToken) => throw new NotSupportedException();
+        public Task<MyobSvc.MyobCompanyInfo> GetCompanyAsync(string businessId, string accessToken, CancellationToken cancellationToken) => throw new NotSupportedException();
+        public Task<IReadOnlyList<MyobSvc.MyobEmployeeRecord>> GetEmployeesAsync(string businessId, string accessToken, CancellationToken cancellationToken) => throw new NotSupportedException();
+        public Task<IReadOnlyList<MyobSvc.MyobEmployeePayrollRecord>> GetEmployeePayrollDetailsAsync(string businessId, string accessToken, CancellationToken cancellationToken) => throw new NotSupportedException();
+        public Task<IReadOnlyList<MyobSvc.MyobEmployeePaymentRecord>> GetEmployeePaymentDetailsAsync(string businessId, string accessToken, CancellationToken cancellationToken) => throw new NotSupportedException();
+        public Task<IReadOnlyList<MyobSvc.MyobWageCategoryRecord>> GetWageCategoriesAsync(string businessId, string accessToken, CancellationToken cancellationToken) => throw new NotSupportedException();
+        public Task<MyobSvc.MyobTimesheetStatus> GetTimesheetStatusAsync(string businessId, string accessToken, string employeeUid, DateTime startDate, DateTime endDate, CancellationToken cancellationToken) => throw new NotSupportedException();
     }
 
     [SchemaMigrationSqlServerFact]

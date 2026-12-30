@@ -19,15 +19,23 @@ public sealed class PackingController(
     ILogger<PackingController> logger
 ) : ControllerBase
 {
-    /// <summary>当前账号能操作的地点（分店 / 总仓），界面据此显示分店切换。</summary>
+    /// <summary>
+    /// 当前账号能操作的地点（分店 / 总仓），界面据此显示分店切换。
+    /// side：store = 只要分店（「分店打包」入口）、warehouse = 只要总仓（「仓库打包」入口）；
+    /// 不传时返回全部地点（兼容还没拆入口的旧版手机）。IsManager 按返回的这些地点计算。
+    /// </summary>
     [HttpGet("scope")]
-    public Task<IActionResult> GetScope() =>
-        RunAsync(nameof(GetScope), op => Task.FromResult(PackingResult<PackingScopeDto>.Ok(new PackingScopeDto
+    public Task<IActionResult> GetScope([FromQuery] string? side = null) =>
+        RunAsync(nameof(GetScope), op =>
         {
-            IsManager = op.IsManager,
-            IsAdmin = op.IsAdmin,
-            Owners = op.Owners.Select(owner => new PackingOwnerDto { Code = owner.Code, Name = owner.Name, IsWarehouse = owner.IsWarehouse }).ToList(),
-        })));
+            var owners = PackingScopeSides.Filter(op.Owners, side);
+            return Task.FromResult(PackingResult<PackingScopeDto>.Ok(new PackingScopeDto
+            {
+                IsManager = owners.Any(owner => op.IsManagerOf(owner.Code)),
+                IsAdmin = op.IsAdmin,
+                Owners = owners.Select(owner => new PackingOwnerDto { Code = owner.Code, Name = owner.Name, IsWarehouse = owner.IsWarehouse }).ToList(),
+            }));
+        });
 
     // ---- 箱 ----
 
@@ -83,6 +91,19 @@ public sealed class PackingController(
     public Task<IActionResult> ScanIntoCarton(string cartonGuid, [FromBody] PackingScanRequestDto request) =>
         RunAsync(nameof(ScanIntoCarton), op => packingService.ScanIntoCartonAsync(op, cartonGuid.Trim(), request ?? new PackingScanRequestDto()));
 
+    /// <summary>
+    /// 只查不装：认出扫到的商品，带回它在这只箱里已有多少件。一码多品同样返回 409 CODE_AMBIGUOUS 和候选商品，
+    /// 界面选定后带 productCode 重新查。
+    /// </summary>
+    [HttpGet("cartons/{cartonGuid}/lookup")]
+    public Task<IActionResult> LookupForCarton(string cartonGuid, [FromQuery] string? code, [FromQuery] string? productCode) =>
+        RunAsync(nameof(LookupForCarton), op => packingService.LookupForCartonAsync(op, cartonGuid.Trim(), code, productCode));
+
+    /// <summary>清空箱内全部商品；箱号、去向、备注保留，箱仍在装箱中。本来就是空箱时什么都不改。</summary>
+    [HttpDelete("cartons/{cartonGuid}/items")]
+    public Task<IActionResult> ClearCartonItems(string cartonGuid) =>
+        RunAsync(nameof(ClearCartonItems), op => packingService.ClearCartonItemsAsync(op, cartonGuid.Trim()));
+
     /// <summary>直接设置某商品在箱里的总数量；0 表示移除。</summary>
     [HttpPut("cartons/{cartonGuid}/items/{productCode}")]
     public Task<IActionResult> SetCartonItemQuantity(string cartonGuid, string productCode, [FromBody] PackingSetQuantityRequestDto request) =>
@@ -93,6 +114,11 @@ public sealed class PackingController(
     public Task<IActionResult> UpdateCartonHeader(string cartonGuid, [FromBody] PackingCartonHeaderRequestDto request) =>
         RunAsync(nameof(UpdateCartonHeader), op =>
             packingService.UpdateCartonHeaderAsync(op, cartonGuid.Trim(), request ?? new PackingCartonHeaderRequestDto()));
+
+    /// <summary>只改箱备注（封箱后也能改，发出后不能）；传空表示删掉备注。</summary>
+    [HttpPut("cartons/{cartonGuid}/remark")]
+    public Task<IActionResult> SetCartonRemark(string cartonGuid, [FromBody] PackingRemarkRequestDto? request) =>
+        RunAsync(nameof(SetCartonRemark), op => packingService.SetCartonRemarkAsync(op, cartonGuid.Trim(), request?.Remark));
 
     [HttpPost("cartons/{cartonGuid}/seal")]
     public Task<IActionResult> SealCarton(string cartonGuid, [FromBody] PackingSealRequestDto? request) =>
@@ -155,6 +181,11 @@ public sealed class PackingController(
     public Task<IActionResult> UpdatePalletHeader(string palletGuid, [FromBody] PackingPalletHeaderRequestDto request) =>
         RunAsync(nameof(UpdatePalletHeader), op =>
             packingService.UpdatePalletHeaderAsync(op, palletGuid.Trim(), request ?? new PackingPalletHeaderRequestDto()));
+
+    /// <summary>只改托盘备注（封托后也能改，发出后不能）；传空表示删掉备注。</summary>
+    [HttpPut("pallets/{palletGuid}/remark")]
+    public Task<IActionResult> SetPalletRemark(string palletGuid, [FromBody] PackingRemarkRequestDto? request) =>
+        RunAsync(nameof(SetPalletRemark), op => packingService.SetPalletRemarkAsync(op, palletGuid.Trim(), request?.Remark));
 
     [HttpPost("pallets/{palletGuid}/seal")]
     public Task<IActionResult> SealPallet(string palletGuid, [FromBody] PackingSealRequestDto? request) =>

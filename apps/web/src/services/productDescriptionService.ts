@@ -11,6 +11,8 @@ export interface ProductImageDescriptionItem {
   imageUrl?: string | null
   /** 中文商品名：看图时作参考，没图或看图失败时后端用它走文字翻译 */
   chineseName?: string | null
+  /** 商品编码：后端用它查是不是拆开单卖的套装，是的话英文名只写单件、不带件数 */
+  productCode?: string | null
 }
 
 export interface ProductImageDescriptionResult {
@@ -58,6 +60,7 @@ export async function describeProductsFromImages(
           key: item.key,
           imageUrl: item.imageUrl?.trim() || undefined,
           chineseName: item.chineseName?.trim() || undefined,
+          productCode: item.productCode?.trim() || undefined,
         })),
       },
     })

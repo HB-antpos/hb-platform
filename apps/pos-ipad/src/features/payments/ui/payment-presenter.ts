@@ -3,6 +3,7 @@ import type {
   PaymentProvider,
   TenderMethod,
 } from "@/core/contracts";
+import { reportSwallowedError } from "@/core/logging/swallowed-error-log";
 import type {
   LinklyOperatorPublicResult,
   LinklyOperatorInteraction,
@@ -26,7 +27,16 @@ import type {
   LinklyTerminalSelectionPort,
   LinklyTerminalSelectionSnapshot,
 } from "@/features/payments/linkly";
+import {
+  previewVoucherShortfall,
+  type VoucherBalanceLookup,
+  type VoucherShortfallPreview,
+} from "@/features/payments/voucher/voucher-shortfall";
 import { calculateCashSettlement } from "@/features/sales/domain";
+import {
+  reportPaymentDiagnostic,
+  type PaymentDiagnosticReporter,
+} from "@/features/payments/diagnostics/payment-diagnostics";
 
 export type PaymentUiMethod = "cash" | PaymentProvider;
 
@@ -55,6 +65,7 @@ export type PaymentFieldIssue =
   | "installment-customer-required"
   | "installment-down-payment-below-minimum"
   | "installment-total-below-minimum"
+  | "installment-lines-invalid"
   | "zeller-amount-below-minimum"
   | "voucher-required"
   | "manual-card-confirmation-required"
@@ -78,7 +89,9 @@ export type PaymentUiRuntimeErrorCode =
   /** 该分期另有一笔续付占用；本次未收款（发生在任何 provider 调用之前）。 */
   | "INSTALLMENT_REPAYMENT_BUSY"
   /** 服务端未放开所选刷卡通道的续付；本次未收款（发生在任何 provider 调用之前）。 */
-  | "INSTALLMENT_REPAYMENT_METHOD_UNSUPPORTED";
+  | "INSTALLMENT_REPAYMENT_METHOD_UNSUPPORTED"
+  /** 移交到恢复中心失败（无权限、已被处理等）；未改动任何资金事实，仍留在恢复态。 */
+  | "INSTALLMENT_PARK_FAILED";
 
 export type PaymentPresenterTender = Readonly<{
   tenderGuid: string;
@@ -128,6 +141,13 @@ export type PaymentCheckoutPresentation = Readonly<{
    * 两者共用 cashRepaymentStatus 这套“准备→确认”状态机，只是确认按钮与提示文案不同。
    */
   preparedCollection?: "cash" | "manual-card";
+  /** 换班后接手别人准备好的续付时，原发起人姓名（页面提示「此操作由 X 发起」）；本人操作缺省。 */
+  preparedInitiatorName?: string;
+  /**
+   * 恢复态下当前分期阻断动作可以「移交到恢复中心」（续付 / 取消退款 / 作废 / 提货）；
+   * 新建分期首付、只剩 provider ACK、无权限时缺省或 false。仅分期 checkout presenter 会设置。
+   */
+  parkable?: boolean;
 }>;
 
 export type PaymentPresenterState = Readonly<{
@@ -184,9 +204,13 @@ export interface PaymentScreenPresenter {
   selectLinklyTerminal?(terminalId: string): Promise<boolean>;
   setAmountText(value: string): void;
   setManualCardConfirmed?(confirmed: boolean): void;
+  /** 联网状态变化后重读各付款方式的可用性；不实现的 presenter 保持进入页面时的结论。 */
+  refreshProviderAvailability?(): void;
   setVoucherCode(value: string): void;
   dismissError(): void;
   submitSelected(): Promise<boolean>;
+  /** 收款前只读查券余额；不足时由页面弹出引导。未实现的 presenter 按原流程直接提交。 */
+  previewVoucherShortfall?(): Promise<VoucherShortfallPreview>;
   recover(options?: PaymentRecoverOptions): Promise<boolean>;
   /** Blocked 礼券撤券的主管作废入口；仅在快照声明 voidAvailable 时可用。 */
   voidBlockedTenderReversal?(): Promise<boolean>;
@@ -203,6 +227,13 @@ export interface PaymentScreenPresenter {
   setInstallmentCustomerDraftPhone?(value: string): void;
   saveInstallmentCustomer?(): void;
   cancelInstallmentCustomerEditor?(): void;
+  /** 新建分期「首付即可结清整单」二次确认里选了取消：只留员工审计，不改收款状态。 */
+  declineFullInstallmentPayment?(): Promise<void>;
+  /**
+   * 把当前未结的分期动作移交到恢复中心，之后可继续收下一单；成功返回 true。
+   * 仅分期 checkout presenter 实现；普通支付的移交走恢复中心页自身的 parkCurrent。
+   */
+  parkForRecoveryCenter?(): Promise<boolean>;
 }
 
 export type PaymentConfirmOptions = Readonly<{
@@ -231,6 +262,13 @@ export type PaymentPresenterDependencies = Readonly<{
   }>;
   entry: PaymentCheckoutEntryContext | null;
   createActionId(): string;
+  /** 只读查券余额，用于「余额不足改用混合支付」提示；缺省时不预查。 */
+  lookupVoucherBalance?: VoucherBalanceLookup;
+  /**
+   * 付款页动作失败时上报原始异常（中心日志 payment.diagnostic）。界面只显示固定错误码，
+   * 没有这条旁路远程就无从得知真正失败原因；缺省时不上报，行为不变。
+   */
+  reportDiagnostic?: PaymentDiagnosticReporter;
 }>;
 
 export const LINKLY_SAFE_OPERATOR_KEYS = Object.freeze([
@@ -371,7 +409,7 @@ export class PaymentPresenter {
 
   public initialize(): Promise<boolean> {
     if (this.state.initialized) return Promise.resolve(true);
-    return this.runExclusive(async (revision) => {
+    return this.runExclusive("initialize", async (revision) => {
       this.patchIfCurrent(revision, {
         phase: "loading",
         runtimeErrorCode: null,
@@ -403,7 +441,7 @@ export class PaymentPresenter {
   }
 
   public load(orderGuid: string): Promise<boolean> {
-    return this.runExclusive(async (revision) => {
+    return this.runExclusive("load", async (revision) => {
       this.patchIfCurrent(revision, {
         phase: "loading",
         runtimeErrorCode: null,
@@ -529,7 +567,17 @@ export class PaymentPresenter {
         snapshot,
         errorCode: null,
       });
-    } catch {
+    } catch (error) {
+      // 读取 / 自动选择 Linkly 终端失败时刷卡入口不可用；页面销毁导致的中止属于正常取消，不上报。
+      if (!this.linklyTerminalAbort.signal.aborted) {
+        reportSwallowedError({
+          area: "payment",
+          action: "linkly-load-terminals",
+          errorCode: "LINKLY_TERMINAL_SELECTION_FAILED",
+          error,
+          context: { environment: configuration.environment, autoSelectSingle },
+        });
+      }
       return Object.freeze({
         kind: "failed",
         environment: configuration.environment,
@@ -573,13 +621,31 @@ export class PaymentPresenter {
           latest.selectionRevision,
           this.linklyTerminalAbort.signal,
         );
-      } catch {
+      } catch (selectError) {
+        // 切换终端的 PUT 失败（结果不明，随后只重读）；界面可能无提示，记下原始异常。
+        if (!this.linklyTerminalAbort.signal.aborted) {
+          reportSwallowedError({
+            area: "payment",
+            action: "linkly-select-terminal",
+            error: selectError,
+            context: { environment: configuration.environment, terminalId: targetId },
+          });
+        }
         try {
           latest = await configuration.port.readTerminals(
             configuration.environment,
             this.linklyTerminalAbort.signal,
           );
-        } catch {
+        } catch (readError) {
+          if (!this.linklyTerminalAbort.signal.aborted) {
+            reportSwallowedError({
+              area: "payment",
+              action: "linkly-reread-terminals",
+              errorCode: "LINKLY_TERMINAL_SELECTION_FAILED",
+              error: readError,
+              context: { environment: configuration.environment, terminalId: targetId },
+            });
+          }
           if (!this.destroyed) {
             this.patch({
               linklyTerminals: Object.freeze({
@@ -647,6 +713,18 @@ export class PaymentPresenter {
     this.patch({ manualCardConfirmed: accepted, fieldIssue: null });
   }
 
+  /**
+   * 联网状态变了（在线 / 服务器断开 / 没有网络）之后重读可用性：
+   * 可用性只在进入付款页时读过一次，不重读的话断网后按钮还亮着、联网恢复后按钮还灰着。
+   * 只换可用性表，不动已选方式和输入：真正发起付款时运行时会再检查一次。
+   */
+  public refreshProviderAvailability(): void {
+    if (this.destroyed) return;
+    const providers = safeProviderAvailability(this.dependencies.runtime);
+    if (sameProviderAvailability(providers, this.state.providers)) return;
+    this.patch({ providers });
+  }
+
   public setVoucherCode(value: string): void {
     if (this.destroyed || this.state.busy) return;
     this.voucherCode = value.trim();
@@ -656,6 +734,20 @@ export class PaymentPresenter {
         this.state.fieldIssue === "voucher-required"
           ? null
           : this.state.fieldIssue,
+    });
+  }
+
+  /** 本方法不创建任何支付尝试，券码仍只留在私有字段。 */
+  public previewVoucherShortfall(): Promise<VoucherShortfallPreview> {
+    return previewVoucherShortfall({
+      lookup: this.dependencies.lookupVoucherBalance,
+      readVoucherCode: () => this.voucherCode,
+      requested:
+        this.state.selectedMethod === "voucher"
+          ? parseAudInput(this.state.amountText)
+          : null,
+      remaining: this.state.remaining,
+      isActive: () => !this.destroyed,
     });
   }
 
@@ -715,7 +807,7 @@ export class PaymentPresenter {
       return Promise.resolve(false);
     }
 
-    return this.runExclusive(async (revision) => {
+    return this.runExclusive("submit-selected", async (revision) => {
       this.patchIfCurrent(revision, {
         phase: "submitting",
         runtimeErrorCode: null,
@@ -840,7 +932,7 @@ export class PaymentPresenter {
     ) {
       return Promise.resolve(false);
     }
-    return this.runExclusive(async (revision) => {
+    return this.runExclusive("recover", async (revision) => {
       if (!options.background) {
         this.patchIfCurrent(revision, {
           phase: "submitting",
@@ -886,7 +978,7 @@ export class PaymentPresenter {
     ) {
       return Promise.resolve(false);
     }
-    return this.runExclusive(async (revision) => {
+    return this.runExclusive("void-blocked-tender-reversal", async (revision) => {
       this.patchIfCurrent(revision, {
         phase: "submitting",
         runtimeErrorCode: null,
@@ -901,7 +993,16 @@ export class PaymentPresenter {
         // 授权取消或处置失败：回读耐久快照恢复阻断页，再由外层展示错误码。
         const current = await this.dependencies.runtime
           .read(orderGuid)
-          .catch(() => null);
+          .catch((readError: unknown) => {
+            // 回读失败时阻断页停在旧状态；原始的作废失败由 runExclusive 统一上报，这里只补记回读失败。
+            reportSwallowedError({
+              area: "payment",
+              action: "void-blocked-reversal-reread",
+              error: readError,
+              context: { orderGuid },
+            });
+            return null;
+          });
         if (current && this.isCurrent(revision)) this.applySnapshot(current);
         throw error;
       }
@@ -918,7 +1019,7 @@ export class PaymentPresenter {
     ) {
       return Promise.resolve(false);
     }
-    return this.runExclusive(async (revision) => {
+    return this.runExclusive("cancel", async (revision) => {
       this.patchIfCurrent(revision, {
         phase: "submitting",
         runtimeErrorCode: null,
@@ -950,7 +1051,7 @@ export class PaymentPresenter {
     ) {
       return Promise.resolve(false);
     }
-    return this.runExclusive(async (revision) => {
+    return this.runExclusive("remove-tender", async (revision) => {
       this.patchIfCurrent(revision, {
         phase: "submitting",
         runtimeErrorCode: null,
@@ -975,7 +1076,7 @@ export class PaymentPresenter {
     ) {
       return Promise.resolve(false);
     }
-    return this.runExclusive(async (revision) => {
+    return this.runExclusive("send-linkly-key", async (revision) => {
       const result = await this.dependencies.linklyOperator!.sendKey({
         attemptId: this.state.attemptId!,
         key,
@@ -1015,7 +1116,7 @@ export class PaymentPresenter {
     ) {
       return Promise.resolve(false);
     }
-    return this.runExclusive(async (revision) => {
+    return this.runExclusive(`linkly-${action}`, async (revision) => {
       const result =
         action === "printed"
           ? await this.dependencies.linklyOperator!.markReceiptPrinted(
@@ -1048,6 +1149,8 @@ export class PaymentPresenter {
       snapshot.tenderReversalRecovery,
     );
     const activeMethods = tenders.map((tender) => tender.method);
+    // 有快照就有订单：加现金走 runtime.addCash，不需要购物车入口，恢复出来的单也能改收现金。
+    const cashAvailable = isCashAvailable(this.dependencies, true);
     const currentMethod = this.state.selectedMethod;
     const selectedMethod =
       currentMethod &&
@@ -1055,20 +1158,21 @@ export class PaymentPresenter {
         currentMethod,
         snapshot,
         this.state.providers,
-        this.state.cashAvailable === true,
+        cashAvailable,
         activeMethods,
       )
         ? currentMethod
         : firstAvailableMethod(
             snapshot,
             this.state.providers,
-            this.state.cashAvailable === true,
+            cashAvailable,
             activeMethods,
           );
     this.state = {
       ...this.state,
       phase: phaseForSnapshot(snapshot),
       initialized: true,
+      cashAvailable,
       selectedMethod,
       manualCardConfirmed: false,
       amountText: defaultAmountText(selectedMethod, snapshot.remaining),
@@ -1084,7 +1188,7 @@ export class PaymentPresenter {
       runtimeStatus: snapshot.status,
       allowedActions: Object.freeze({
         ...snapshot.allowedActions,
-        ...(this.state.cashAvailable ? {} : { addCash: false }),
+        ...(cashAvailable ? {} : { addCash: false }),
         ...(tenderReversalRecovery?.status === "blocked"
           ? { recover: false }
           : {}),
@@ -1109,7 +1213,9 @@ export class PaymentPresenter {
         allowedKeys: Object.freeze([...result.allowedKeys]),
         interaction: copyLinklyInteraction(result.interaction),
       }),
-      ...(result.status === "recovery-required"
+      // 订单已入账（成功页）是终态：Linkly 事后状态读取再报 recovery-required 也不能把页面改回恢复页，
+      // 否则「新交易」消失、收银员被困在付款页。Linkly 字段照常更新供诊断。
+      ...(result.status === "recovery-required" && this.state.phase !== "success"
         ? { phase: "recovery-required" as const }
         : {}),
     });
@@ -1149,7 +1255,11 @@ export class PaymentPresenter {
     });
   }
 
+  /**
+   * @param action 动作名，只用于诊断上报（如 submit-selected），不参与任何判断。
+   */
   private runExclusive(
+    action: string,
     operation: (revision: number) => Promise<boolean>,
     options: Readonly<{ background?: boolean }> = {},
   ): Promise<boolean> {
@@ -1164,9 +1274,22 @@ export class PaymentPresenter {
     const pending = Promise.resolve()
       .then(() => operation(revision))
       .catch((error: unknown) => {
+        const errorCode = runtimeErrorCode(error);
+        // 界面只拿到固定错误码；原始异常（类型、消息、调用栈）连同当时的付款状态写进中心日志。
+        // 页面已切走（revision 过期）也照样上报：失败本身是真实发生的。
+        reportPaymentDiagnostic(this.dependencies.reportDiagnostic, {
+          stage: "presenter-action",
+          action,
+          errorCode,
+          orderGuid: this.state.orderGuid,
+          attemptId: this.state.attemptId,
+          provider: this.state.provider ?? this.state.selectedMethod,
+          attemptState: this.state.phase,
+          error,
+        });
         if (this.isCurrent(revision)) {
           this.patch({
-            runtimeErrorCode: runtimeErrorCode(error),
+            runtimeErrorCode: errorCode,
           });
         }
         return false;
@@ -1410,7 +1533,14 @@ function safeProviderAvailability(
         Object.freeze({ ...entry }),
       ),
     );
-  } catch {
+  } catch (error) {
+    // 读取失败时付款页一个刷卡方式都不显示，收银员只能收现金；记下原因。
+    reportSwallowedError({
+      area: "payment",
+      action: "list-provider-availability",
+      error,
+      level: "Error",
+    });
     return Object.freeze([]);
   }
 }
@@ -1447,18 +1577,28 @@ function resolveInitialMethod(
 }
 
 /**
- * 现金结账是否可用：存在结账入口，且当前可信收银员具备 TakeCash 权限。
+ * 现金结账是否可用：存在结账入口或已有订单（hasOrder），且当前可信收银员具备 TakeCash 权限。
  * 默认支付方式与初始 addCash 权限（含无恢复时的 ready 分支）共用同一判定，
  * 避免失配。
  */
-function isCashAvailable(dependencies: PaymentPresenterDependencies): boolean {
+function isCashAvailable(
+  dependencies: PaymentPresenterDependencies,
+  hasOrder = false,
+): boolean {
   try {
     return (
-      dependencies.entry !== null &&
+      (hasOrder || dependencies.entry !== null) &&
       typeof dependencies.runtime.startCash === "function" &&
       dependencies.runtime.canTakeCash?.() === true
     );
-  } catch {
+  } catch (error) {
+    // 现金入口被隐藏会让收银员无法收现金；记下会话读取失败的原始异常。
+    reportSwallowedError({
+      area: "payment",
+      action: "check-cash-available",
+      error,
+      level: "Error",
+    });
     // 当前可信会话不可读取时不暴露现金入口，避免 UI 与服务端权限失配。
     return false;
   }
@@ -1497,6 +1637,54 @@ function isMethodSelectableFromSnapshot(
     providerAvailable(providers, method) &&
     !activeMethods.includes(tenderMethodForProvider(method))
   );
+}
+
+function sameProviderAvailability(
+  left: readonly PaymentProviderAvailability[],
+  right: readonly PaymentProviderAvailability[],
+): boolean {
+  return (
+    left.length === right.length &&
+    left.every((entry, index) => {
+      const other = right[index];
+      return (
+        other !== undefined &&
+        other.provider === entry.provider &&
+        other.available === entry.available &&
+        other.blocker === entry.blocker
+      );
+    })
+  );
+}
+
+/** 付款方式区上方的联网提示：告诉收银员哪些方式因联网状态暂时不能用、该改用什么。 */
+export type PaymentLinkNotice =
+  | Readonly<{ kind: "no-network" }>
+  | Readonly<{
+      kind: "server-unreachable";
+      /** 因服务器断开而不能刷的刷卡通道（Linkly、没开直连的 Square）；Zeller 和直连的 Square 不受影响时为 null。 */
+      blockedCardChannel: PaymentProvider | null;
+    }>;
+
+/**
+ * 从可用性表里读出联网提示。只有真的有方式被联网状态挡住才提示：
+ * 比如门店没开购物券、刷卡用的是 Zeller，服务器断开时什么都没少，就不打扰收银员。
+ */
+export function paymentLinkNotice(
+  providers: readonly PaymentProviderAvailability[],
+): PaymentLinkNotice | null {
+  if (providers.some((entry) => entry.blocker === "NETWORK_UNAVAILABLE")) {
+    return Object.freeze({ kind: "no-network" });
+  }
+  const blocked = providers.filter(
+    (entry) => entry.blocker === "SERVER_UNREACHABLE",
+  );
+  if (blocked.length === 0) return null;
+  return Object.freeze({
+    kind: "server-unreachable",
+    blockedCardChannel:
+      blocked.find((entry) => entry.provider !== "voucher")?.provider ?? null,
+  });
 }
 
 function providerAvailable(

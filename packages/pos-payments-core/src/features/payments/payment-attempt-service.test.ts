@@ -17,6 +17,8 @@ import {
   type TrustedRefundReferenceSeed,
   type TrustedRefundReferenceSeedHook,
   type TrustedRefundReferenceSeedInput,
+  type PaymentAttemptTransition,
+  type PaymentAttemptTransitionObserver,
 } from "./payment-attempt-service";
 import { createLinklyAttemptTxnRef } from "./linkly-attempt-txn-ref";
 
@@ -24,6 +26,44 @@ import type { CardSyncEvidenceV1, OnlinePaymentPort, PaymentAttempt, PaymentProv
 import type { Money } from "@hb/pos-domain/core/contracts/money";
 
 const amount: Money = { currency: "AUD", cents: 1_250 };
+
+test("支付尝试状态真正变化并耐久后通知审计旁路，带冻结收银员；观察者异常不影响支付结果", async () => {
+  const transitions: PaymentAttemptTransition[] = [];
+  const ledger = new MemoryLedger();
+  const provider = new FakeProvider("square");
+  provider.submitResult = async () => result("Declined");
+  const service = createService({
+    ledger,
+    provider,
+    onAttemptTransition: (transition) => {
+      transitions.push(transition);
+    },
+  });
+
+  const declined = await service.startAttempt(input());
+  assert.equal(declined.attempt.state, "Declined");
+  assert.deepEqual(
+    transitions.map((value) => [value.before.state, value.after.state]),
+    [["Created", "Submitted"], ["Submitted", "Declined"]],
+  );
+  // 身份来自 action 首次绑定时冻结的收银员，不回读当前会话。
+  assert.deepEqual(transitions[1]?.actor, auditActor());
+  assert.equal(transitions[1]?.after.attemptId, declined.attempt.attemptId);
+
+  const throwingLedger = new MemoryLedger();
+  const approvedProvider = new FakeProvider("square");
+  const throwing = createService({
+    ledger: throwingLedger,
+    provider: approvedProvider,
+    onAttemptTransition: () => {
+      throw new Error("audit store unavailable");
+    },
+  });
+  const approved = await throwing.startAttempt(input());
+  // 审计旁路失败不能把已批准的支付变成失败，也不能留下中间状态。
+  assert.equal(approved.attempt.state, "Approved");
+  assert.equal([...throwingLedger.attempts.values()][0]?.state, "Approved");
+});
 
 test("订单草稿、Created attempt 与 Submitted 状态未持久化前绝不调用 provider", async () => {
   const ledger = new MemoryLedger();
@@ -127,6 +167,42 @@ test("Linkly 缺少可冻结环境时在 Created/provider 调用前失败关闭"
   );
   assert.equal(ledger.attempts.size, 0);
   assert.equal(provider.submitCalls, 0);
+});
+
+test("Square 收款的引用号在首次落库前冻结，恢复时不再重新取；取不到或出错都照常收款", async () => {
+  const ledger = new MemoryLedger();
+  const provider = new FakeProvider("square");
+  const asked: string[] = [];
+  provider.requestReferenceForNewAttempt = (attemptId) => {
+    asked.push(attemptId);
+    return `POS_1042_0047-${asked.length}`;
+  };
+  provider.submitResult = async (value) => {
+    assert.equal(ledger.attempts.get(value.attemptId)?.providerRequestReference, "POS_1042_0047-1");
+    assert.equal(value.providerRequestReference, "POS_1042_0047-1");
+    return result("Pending", { checkoutId: "checkout-1" });
+  };
+  const service = createService({ ledger, provider });
+  const pending = await service.startAttempt({ ...input(), provider: "square" });
+  assert.deepEqual(asked, [pending.attempt.attemptId]);
+  provider.recoverResult = async (value) => {
+    assert.equal(value.providerRequestReference, "POS_1042_0047-1");
+    return result("Declined", { checkoutId: "checkout-1" });
+  };
+  await service.recoverAttempt(pending.attempt.attemptId);
+  assert.equal(asked.length, 1);
+
+  for (const read of [() => null, () => "  ", () => { throw new Error("settings"); }]) {
+    const plain = new FakeProvider("square");
+    plain.requestReferenceForNewAttempt = read;
+    const started = await createService({ ledger: new MemoryLedger(), provider: plain }).startAttempt({ ...input(), provider: "square" });
+    assert.equal(started.attempt.state, "Approved");
+    assert.equal("providerRequestReference" in started.attempt, false);
+  }
+  // 其他支付方式不取引用号，记录和原来一样。
+  const linkly = new FakeProvider("linkly-cloud");
+  linkly.requestReferenceForNewAttempt = () => assert.fail("只有 Square 收款才取引用号");
+  await createService({ ledger: new MemoryLedger(), provider: linkly }).startAttempt({ ...input(), provider: "linkly-cloud" });
 });
 
 test("Linkly 在 Created→Submitted 的同一次 CAS 预置由 attemptId 派生的 TxnRef，早于 provider 边界", async () => {
@@ -2402,6 +2478,7 @@ class FakeProvider implements OnlinePaymentPort {
     result("Approved");
   /** Linkly 新 attempt 必须在 provider 边界冻结环境。 */
   public providerEnvironment?: string;
+  public requestReferenceForNewAttempt?: (attemptId: string) => string | null;
 
   public constructor(public readonly provider: PaymentProvider) {
     // 测试 provider 也必须提供创建前冻结的环境；生产实现对 Square/Linkly 一致执行该门禁。
@@ -2465,6 +2542,7 @@ function createService(options: {
   legacyPaymentRecoveryEnvironment?: LegacyPaymentRecoveryEnvironmentResolver;
   trustedRefundReferenceSeed?: TrustedRefundReferenceSeedHook;
   createAttemptId?: () => string;
+  onAttemptTransition?: PaymentAttemptTransitionObserver;
 }): PaymentAttemptService {
   const providers = options.providers ?? [options.provider ?? new FakeProvider("square")];
   let id = 0;
@@ -2494,6 +2572,9 @@ function createService(options: {
           trustedRefundReferenceSeed:
             options.trustedRefundReferenceSeed,
         }
+      : {}),
+    ...(options.onAttemptTransition
+      ? { onAttemptTransition: options.onAttemptTransition }
       : {}),
   });
 }

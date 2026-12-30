@@ -5,6 +5,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using BlazorApp.Api.Data;
 using BlazorApp.Api.Interfaces.React;
+using BlazorApp.Api.Services.ProductCosts;
 using BlazorApp.Shared.DTOs;
 using BlazorApp.Shared.Helper;
 using BlazorApp.Shared.Models;
@@ -338,6 +339,16 @@ namespace BlazorApp.Api.Services.React
                         .SetColumns(srp => srp.UpdatedBy == updatedBy)
                         .SetColumns(srp => srp.UpdatedAt == updatedAt)
                         .ExecuteCommandAsync();
+                    if (dto.StoreRetailPriceValue.HasValue)
+                    {
+                        // 本店主价变了，同一商品的一品多码要一起变，否则扫多码仍按旧价卖。
+                        await StoreMultiCodeRetailPriceFollower.FollowProductsAsync(
+                            db,
+                            new[] { expectedProductCode },
+                            new[] { expectedStoreCode },
+                            updatedBy
+                        );
+                    }
 
                     var writeback = await new SetChildPurchasePriceService(db)
                         .RecalculateStoresLockedAsync(
@@ -510,6 +521,16 @@ namespace BlazorApp.Api.Services.React
                                     .SetColumns(srp => srp.UpdatedAt == updatedAt)
                                     .ExecuteCommandAsync();
                             }
+                            if (group.Any(entry => entry.Item.StoreRetailPriceValue.HasValue))
+                            {
+                                // 与单条改价一致：主价变了，本店一品多码跟着变。
+                                await StoreMultiCodeRetailPriceFollower.FollowProductsAsync(
+                                    db,
+                                    new[] { group.Key.ProductCode },
+                                    new[] { group.Key.StoreCode },
+                                    updatedBy
+                                );
+                            }
 
                             var writeback = await new SetChildPurchasePriceService(db)
                                 .RecalculateStoresLockedAsync(
@@ -651,6 +672,19 @@ namespace BlazorApp.Api.Services.React
                         .SetColumns(smcp => smcp.UpdatedBy == updatedBy)
                         .SetColumns(smcp => smcp.UpdatedAt == updatedAt)
                         .ExecuteCommandAsync();
+                    if (dto.MultiCodeRetailPrice.HasValue)
+                    {
+                        // 一品多码不单独定价，改回本店主价；套装子项保留提交价。
+                        await StoreMultiCodeRetailPriceFollower.FollowAsync(
+                            db,
+                            new (string? StoreCode, string? ProductCode)[]
+                            {
+                                (expectedStoreCode, expectedProductCode),
+                            },
+                            updatedBy,
+                            new[] { exists.MultiCodeProductCode }
+                        );
+                    }
 
                     var writeback = await new SetChildPurchasePriceService(db)
                         .RecalculateStoresLockedAsync(
@@ -834,6 +868,19 @@ namespace BlazorApp.Api.Services.React
                                     .SetColumns(smcp => smcp.UpdatedBy == updatedBy)
                                     .SetColumns(smcp => smcp.UpdatedAt == updatedAt)
                                     .ExecuteCommandAsync();
+                                if (entry.Item.MultiCodeRetailPrice.HasValue)
+                                {
+                                    // 与单条改价一致：一品多码改回本店主价，套装子项保留提交价。
+                                    await StoreMultiCodeRetailPriceFollower.FollowAsync(
+                                        db,
+                                        new (string? StoreCode, string? ProductCode)[]
+                                        {
+                                            (group.Key.StoreCode, group.Key.ProductCode),
+                                        },
+                                        updatedBy,
+                                        new[] { exists.MultiCodeProductCode }
+                                    );
+                                }
                             }
 
                             var writeback = await new SetChildPurchasePriceService(db)

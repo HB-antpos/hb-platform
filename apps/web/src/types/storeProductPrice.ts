@@ -17,6 +17,15 @@ export interface StoreProductPriceListDto {
   isStoreAutoPricing: boolean
   isStoreSpecialProduct: boolean
   discountRate?: number
+  /** 未删除的子码数量（多码条码 / 套装子项，含停用） */
+  setCodeCount?: number
+  /** 关键字只通过子项条码命中本商品时的命中条码；按货号、名称、主条码命中时为空 */
+  matchedSetBarcode?: string
+  /** 命中子码类型：1 = 套装子项，2 = 多码条码 */
+  matchedSetType?: number
+  matchedSetActive?: boolean
+  /** 命中的子码总数（含 matchedSetBarcode） */
+  matchedSetCount?: number
 }
 
 export interface StoreProductPriceQueryDto {

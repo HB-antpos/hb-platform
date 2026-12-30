@@ -95,6 +95,23 @@ test("扫码解析：订单条码、商品码、套装子码、货位码、同�
   assert.equal(normalizeScanCode("\t abc\n"), "ABC");
 });
 
+test("扫码解析：外箱箱码换算成单件条码命中并带标记，箱码自己在码表里时按普通条码", () => {
+  const unit: PickCodeEntry = { code: "9333527854094", target: "line", detailGuids: ["d-cup"], matchedBy: PICK_MATCH.barcode, label: null };
+  const caseCode = "19333527854091";
+  assert.deepEqual(resolvePickScan(caseCode, buildPickCodeIndex([unit])), {
+    kind: "line", code: caseCode, detailGuid: "d-cup", matchedBy: PICK_MATCH.barcode, label: null, isCaseCode: true,
+  });
+  // 同一商品有多行：选行结果也要带标记，选完仍要问件数。
+  const twoLines = resolvePickScan(caseCode, buildPickCodeIndex([{ ...unit, detailGuids: ["d-cup", "d-set"] }]));
+  assert.equal(twoLines.kind === "multiple" && twoLines.isCaseCode, true);
+  // 箱码本身登记成了条码：精确命中，不问件数。
+  const own = resolvePickScan(caseCode, buildPickCodeIndex([unit, { ...unit, code: caseCode, detailGuids: ["d-set"] }]));
+  assert.deepEqual(own, { kind: "line", code: caseCode, detailGuid: "d-set", matchedBy: PICK_MATCH.barcode, label: null });
+  // 校验位不对、或换算后只对上货位码：都不认。
+  assert.equal(resolvePickScan("19333527854092", buildPickCodeIndex([unit])).kind, "none");
+  assert.equal(resolvePickScan(caseCode, buildPickCodeIndex([{ ...unit, target: "location" }])).kind, "none");
+});
+
 test("扫码解析：iOS 相机丢前导 0 时精确无命中才回退变体，且只认商品行", () => {
   const variantCodes: PickCodeEntry[] = [
     // 码表里是 13 位 0 开头的条码，相机扫出去掉前导 0 的 12 位。

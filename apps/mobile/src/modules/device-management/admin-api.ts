@@ -71,7 +71,8 @@ function asBoolean(value: unknown, fallback = false) {
 
 function normalizeSystem(value: unknown): DeviceActivationSystem | null {
   const system = asString(value);
-  return system === "Windows" || system === "iPadOS" || system === "Android" || system === "iOS"
+  // 少认一个系统的代价很大：这一行会被整条丢掉，而列表总数仍按后端的算，页面上就对不上数。
+  return system === "Windows" || system === "iPadOS" || system === "AndroidTablet" || system === "Android" || system === "iOS"
     ? system
     : null;
 }

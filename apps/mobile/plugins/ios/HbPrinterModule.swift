@@ -13,6 +13,26 @@ class HbPrinterModule: RCTEventEmitter, CBCentralManagerDelegate, CBPeripheralDe
     let decimal: String
   }
 
+  private struct PendingWriteChunk {
+    let data: Data
+    let type: CBCharacteristicWriteType
+  }
+
+  /// 一次打印的写入进度快照。打印失败（尤其 PRINT_TIMEOUT）时随错误交给 JS，
+  /// 用来分清是「有应答写入没等到应答」还是「本机发送缓冲满后没等到 peripheralIsReady」。
+  private struct PendingWriteProgress {
+    var totalBytes = 0
+    var totalChunks = 0
+    var sentBytes = 0
+    var sentChunks = 0
+    /// 已收到的有应答写入（栅栏）应答数。
+    var acks = 0
+    /// 本次打印期间 peripheralIsReady 的回调次数。
+    var readyCallbacks = 0
+    /// 最近一次有进展（发出一包或收到应答）的时间。
+    var lastProgressAt = Date()
+  }
+
   private struct PrinterBitmap {
     let width: Int
     let height: Int
@@ -30,6 +50,9 @@ class HbPrinterModule: RCTEventEmitter, CBCentralManagerDelegate, CBPeripheralDe
   }
 
   private let bluetoothQueue = DispatchQueue(label: "com.hbweb.expo.printer.ble")
+  /// JS 排版的文字量取 / 渲染单独排队，不占用 BLE 队列，避免画字时拖慢在途写入回调。
+  private let renderQueue = DispatchQueue(label: "com.hbweb.expo.printer.render", qos: .userInitiated)
+  private let textRenderer = HbPrinterTextRenderer()
   private var centralManager: CBCentralManager!
   private var discoveredPrinters: [String: [String: Any]] = [:]
   private var discoveredPeripherals: [String: CBPeripheral] = [:]
@@ -48,11 +71,21 @@ class HbPrinterModule: RCTEventEmitter, CBCentralManagerDelegate, CBPeripheralDe
   private var pendingCharacteristicServiceCount = 0
   private var printResolve: RCTPromiseResolveBlock?
   private var printReject: RCTPromiseRejectBlock?
-  private var pendingWriteChunks: [Data] = []
-  private var pendingWriteType: CBCharacteristicWriteType?
+  private var pendingWriteChunks: [PendingWriteChunk] = []
   private var pendingWriteCharacteristic: CBCharacteristic?
+  /// 有应答写入已发出、尚未收到 didWriteValueFor；期间 peripheralIsReady 也不能推进下一包。
+  private var awaitingWriteResponse = false
+  private var pendingWriteStartedAt: Date?
+  private var pendingWritePerfSummary = ""
+  /// 本次打印的写入进度：只用于失败时的诊断上报与性能日志，不参与任何写入决策。
+  private var pendingWriteProgress = PendingWriteProgress()
   private var printTimeoutWorkItem: DispatchWorkItem?
   private var hasStatusListeners = false
+  /// BLE 写入策略（JS 可在连接前经 configureWrite 下发，便于 OTA 回退）：
+  /// - fast：无应答写入连发，每约 writeAckIntervalBytes 字节插一包有应答写入当栅栏，最后一包也要应答；
+  /// - reliable：旧行为，特征值支持有应答就全部有应答写入（每包 512 字节长写，最慢但最保守）。
+  private var writeMode = "fast"
+  private var writeAckIntervalBytes = 2048
 
   override init() {
     super.init()
@@ -205,6 +238,25 @@ class HbPrinterModule: RCTEventEmitter, CBCentralManagerDelegate, CBPeripheralDe
     }
   }
 
+  /// JS 下发 BLE 写入策略；未知取值忽略并保留当前值。只影响之后开始的打印，不打断在途写入。
+  @objc(configureWrite:resolver:rejecter:)
+  func configureWrite(
+    _ options: NSDictionary,
+    resolver resolve: @escaping RCTPromiseResolveBlock,
+    rejecter reject: @escaping RCTPromiseRejectBlock
+  ) {
+    bluetoothQueue.async {
+      if let mode = options["mode"] as? String, mode == "fast" || mode == "reliable" {
+        self.writeMode = mode
+      }
+      if let interval = (options["ackIntervalBytes"] as? NSNumber)?.intValue {
+        // 栅栏间隔太小等于退回逐包应答，太大则在途数据过多，可能冲爆打印机缓冲。
+        self.writeAckIntervalBytes = min(16384, max(256, interval))
+      }
+      self.resolve(resolve, true)
+    }
+  }
+
   @objc(print:encoding:resolver:rejecter:)
   func print(
     _ command: String,
@@ -217,6 +269,124 @@ class HbPrinterModule: RCTEventEmitter, CBCentralManagerDelegate, CBPeripheralDe
     }
   }
 
+  /// 下发原始字节（base64）。JS 排版可直接发二进制 CPCL（如 CG 位图），不必转十六进制文本；与 print 共用写入路径。
+  @objc(writeBytes:resolver:rejecter:)
+  func writeBytes(
+    _ base64: String,
+    resolver resolve: @escaping RCTPromiseResolveBlock,
+    rejecter reject: @escaping RCTPromiseRejectBlock
+  ) {
+    bluetoothQueue.async {
+      guard let data = Data(base64Encoded: base64, options: .ignoreUnknownCharacters) else {
+        self.reject(reject, "PRINT_INVALID_BYTES", "Print data is not valid base64.")
+        return
+      }
+      self.writePrinterData(encoding: { data }, resolver: resolve, rejecter: reject)
+    }
+  }
+
+  /// JS 排版的能力标记：有这个方法且 version >= 1 才说明本包带内置字体与 measureTexts / renderTexts / writeBytes。
+  @objc(getLabelRenderInfo:rejecter:)
+  func getLabelRenderInfo(
+    _ resolve: @escaping RCTPromiseResolveBlock,
+    rejecter reject: @escaping RCTPromiseRejectBlock
+  ) {
+    self.resolve(resolve, [
+      "version": HbPrinterTextRenderer.renderVersion,
+      "fonts": HbPrinterTextRenderer.bundledFonts.map { $0.key },
+      "maxBatch": HbPrinterTextRenderer.maxBatch,
+      "maxBitmapWidth": HbPrinterTextRenderer.maxBitmapWidth,
+      "maxBitmapHeight": HbPrinterTextRenderer.maxBitmapHeight,
+      "supportsFileFonts": true,
+    ])
+  }
+
+  /// 批量量文字：[{ text, font, size }] → [{ advance, ascent, descent, inkLeft, inkTop, inkRight, inkBottom }]。
+  @objc(measureTexts:resolver:rejecter:)
+  func measureTexts(
+    _ items: NSArray,
+    resolver resolve: @escaping RCTPromiseResolveBlock,
+    rejecter reject: @escaping RCTPromiseRejectBlock
+  ) {
+    renderQueue.async {
+      do {
+        let result = try self.mapTextItems(items) { _, text, font, size -> [String: Any] in
+          let metrics = try self.textRenderer.measure(text: text, font: font, size: size)
+          return [
+            "advance": metrics.advance,
+            "ascent": metrics.ascent,
+            "descent": metrics.descent,
+            "inkLeft": metrics.inkLeft,
+            "inkTop": metrics.inkTop,
+            "inkRight": metrics.inkRight,
+            "inkBottom": metrics.inkBottom,
+          ]
+        }
+        self.resolve(resolve, result)
+      } catch let error as HbPrinterTextRenderer.RenderError {
+        self.reject(reject, error.code, error.message)
+      } catch {
+        self.reject(reject, "PRINTER_RENDER_ERROR", error.localizedDescription)
+      }
+    }
+  }
+
+  /// 批量把文字画成 1bit 位图：[{ text, font, size, inverse?, padding? }] → [{ width, height, originX, originY, hasInk, ink*, bits }]。
+  @objc(renderTexts:resolver:rejecter:)
+  func renderTexts(
+    _ items: NSArray,
+    resolver resolve: @escaping RCTPromiseResolveBlock,
+    rejecter reject: @escaping RCTPromiseRejectBlock
+  ) {
+    renderQueue.async {
+      do {
+        let result = try self.mapTextItems(items) { item, text, font, size -> [String: Any] in
+          let inverse = (item["inverse"] as? NSNumber)?.boolValue ?? false
+          let padding = (item["padding"] as? NSNumber)?.intValue ?? 0
+          let bitmap = try self.textRenderer.render(text: text, font: font, size: size, inverse: inverse, padding: padding)
+          return [
+            "width": bitmap.width,
+            "height": bitmap.height,
+            "originX": bitmap.originX,
+            "originY": bitmap.originY,
+            "hasInk": bitmap.hasInk,
+            "inkLeft": bitmap.inkLeft,
+            "inkTop": bitmap.inkTop,
+            "inkRight": bitmap.inkRight,
+            "inkBottom": bitmap.inkBottom,
+            "bits": bitmap.bitsBase64,
+          ]
+        }
+        self.resolve(resolve, result)
+      } catch let error as HbPrinterTextRenderer.RenderError {
+        self.reject(reject, error.code, error.message)
+      } catch {
+        self.reject(reject, "PRINTER_RENDER_ERROR", error.localizedDescription)
+      }
+    }
+  }
+
+  /// 统一校验批量入参：条数上限、text / font / size 必填；任何一项不合法整批报错，不返回部分结果（与 Android 一致）。
+  private func mapTextItems(
+    _ items: NSArray,
+    _ transform: (NSDictionary, String, String, CGFloat) throws -> [String: Any]
+  ) throws -> [[String: Any]] {
+    guard items.count <= HbPrinterTextRenderer.maxBatch else {
+      throw HbPrinterTextRenderer.RenderError(code: "PRINTER_RENDER_INVALID", message: "Too many text items: \(items.count)")
+    }
+    return try items.enumerated().map { index, raw in
+      guard let item = raw as? NSDictionary else {
+        throw HbPrinterTextRenderer.RenderError(code: "PRINTER_RENDER_INVALID", message: "Text item \(index) is not an object.")
+      }
+      guard let size = item["size"] as? NSNumber else {
+        throw HbPrinterTextRenderer.RenderError(code: "PRINTER_RENDER_INVALID", message: "Text item \(index) has no size.")
+      }
+      let text = item["text"] as? String ?? ""
+      let font = item["font"] as? String ?? ""
+      return try transform(item, text, font, CGFloat(size.doubleValue))
+    }
+  }
+
   @objc(printProductLabel:printType:resolver:rejecter:)
   func printProductLabel(
     _ payload: NSDictionary,
@@ -225,7 +395,10 @@ class HbPrinterModule: RCTEventEmitter, CBCentralManagerDelegate, CBPeripheralDe
     rejecter reject: @escaping RCTPromiseRejectBlock
   ) {
     bluetoothQueue.async {
+      let startedAt = Date()
       let command = self.buildProductLabelCommand(payload, printType: printType)
+      // 与安卓 HbPrinterPerf 对齐：位图渲染耗时单独记录，和下面写入耗时一起用于真机对比。
+      NSLog("HbPrinterPerf ios productLabel buildMs=%d", Int(Date().timeIntervalSince(startedAt) * 1000))
       self.writePrinterCommand(command, encoding: "GB18030", resolver: resolve, rejecter: reject)
     }
   }
@@ -431,6 +604,13 @@ class HbPrinterModule: RCTEventEmitter, CBCentralManagerDelegate, CBPeripheralDe
       failPendingWrite("PRINT_ERROR", error.localizedDescription)
       return
     }
+    // 只有本次打印在等的那包应答才能推进；多余回调不得跳过栅栏。
+    guard awaitingWriteResponse else {
+      return
+    }
+    awaitingWriteResponse = false
+    pendingWriteProgress.acks += 1
+    pendingWriteProgress.lastProgressAt = Date()
 
     flushPendingWrites()
   }
@@ -439,12 +619,23 @@ class HbPrinterModule: RCTEventEmitter, CBCentralManagerDelegate, CBPeripheralDe
     guard peripheral === connectedPeripheral else {
       return
     }
+    pendingWriteProgress.readyCallbacks += 1
     flushPendingWrites()
   }
 
   private func writePrinterCommand(
     _ command: String,
     encoding: String?,
+    resolver resolve: @escaping RCTPromiseResolveBlock,
+    rejecter reject: @escaping RCTPromiseRejectBlock
+  ) {
+    writePrinterData(encoding: { try self.encodeCommand(command, encoding: encoding) }, resolver: resolve, rejecter: reject)
+  }
+
+  /// 文本命令与 writeBytes 的原始字节共用同一条 BLE 写入路径；encoding 闭包在连接与在途检查通过后才执行，
+  /// 保持原来「先报未连接 / 正在打印，再报编码错误」的顺序。
+  private func writePrinterData(
+    encoding encode: () throws -> Data,
     resolver resolve: @escaping RCTPromiseResolveBlock,
     rejecter reject: @escaping RCTPromiseRejectBlock
   ) {
@@ -461,19 +652,21 @@ class HbPrinterModule: RCTEventEmitter, CBCentralManagerDelegate, CBPeripheralDe
     }
 
     do {
-      let data = try encodeCommand(command, encoding: encoding)
+      let data = try encode()
       if data.isEmpty {
         self.resolve(resolve, true)
         return
       }
 
-      let writeType: CBCharacteristicWriteType = characteristic.properties.contains(.write) ? .withResponse : .withoutResponse
-      let chunkSize = max(20, peripheral.maximumWriteValueLength(for: writeType))
-      pendingWriteChunks = stride(from: 0, to: data.count, by: chunkSize).map { offset in
-        data.subdata(in: offset..<min(offset + chunkSize, data.count))
-      }
-      pendingWriteType = writeType
+      pendingWriteChunks = planWriteChunks(data, peripheral: peripheral, characteristic: characteristic)
       pendingWriteCharacteristic = characteristic
+      awaitingWriteResponse = false
+      let ackCount = pendingWriteChunks.filter { $0.type == .withResponse }.count
+      pendingWriteStartedAt = Date()
+      pendingWriteProgress = PendingWriteProgress()
+      pendingWriteProgress.totalBytes = data.count
+      pendingWriteProgress.totalChunks = pendingWriteChunks.count
+      pendingWritePerfSummary = "mode=\(writeMode) bytes=\(data.count) chunks=\(pendingWriteChunks.count) acks=\(ackCount) chunkBytes=\(pendingWriteChunks.first?.data.count ?? 0)"
       printResolve = resolve
       printReject = reject
 
@@ -491,6 +684,48 @@ class HbPrinterModule: RCTEventEmitter, CBCentralManagerDelegate, CBPeripheralDe
       flushPendingWrites()
     } catch {
       self.reject(reject, "PRINT_ERROR", error.localizedDescription)
+    }
+  }
+
+  /// 把一次打印的数据切成 BLE 写入包，并决定每包用有应答还是无应答写入。
+  ///
+  /// 慢的根因：旧逻辑只要特征值支持 .write 就全部有应答写入，且 iOS 对有应答写入报的最大长度固定是 512，
+  /// 超过 ATT MTU 时 CoreBluetooth 会拆成 Prepare Write + Execute Write 长写——每 (MTU-5) 字节就要等一次
+  /// 打印机应答（还要原样回传数据）。一张位图价签约 15KB 的 EG 十六进制，要往返上百次，秒级耗时。
+  /// 安卓 PDA 多数走经典蓝牙 RFCOMM 流式写入，没有这层逐包往返，所以快得多。
+  private func planWriteChunks(
+    _ data: Data,
+    peripheral: CBPeripheral,
+    characteristic: CBCharacteristic
+  ) -> [PendingWriteChunk] {
+    func split(_ size: Int) -> [Data] {
+      stride(from: 0, to: data.count, by: size).map { offset in
+        data.subdata(in: offset..<min(offset + size, data.count))
+      }
+    }
+
+    let supportsWithResponse = characteristic.properties.contains(.write)
+    let supportsWithoutResponse = characteristic.properties.contains(.writeWithoutResponse)
+    guard writeMode == "fast", supportsWithoutResponse else {
+      // reliable 或特征值不支持无应答写入：保持旧行为。
+      let writeType: CBCharacteristicWriteType = supportsWithResponse ? .withResponse : .withoutResponse
+      let chunkSize = max(20, peripheral.maximumWriteValueLength(for: writeType))
+      return split(chunkSize).map { PendingWriteChunk(data: $0, type: writeType) }
+    }
+
+    // 无应答写入的最大长度就是 MTU-3，单包不会触发长写；栅栏包也用同样大小，保持一次往返。
+    let chunkSize = max(20, peripheral.maximumWriteValueLength(for: .withoutResponse))
+    let chunks = split(chunkSize)
+    guard supportsWithResponse else {
+      return chunks.map { PendingWriteChunk(data: $0, type: .withoutResponse) }
+    }
+
+    // 每 chunksPerAck 包插一次有应答写入：限制未确认的在途数据量，给不做链路层流控的打印机留缓冲余量；
+    // 最后一包必须有应答，确保打印机真正收齐后才向 JS 报成功。
+    let chunksPerAck = max(1, writeAckIntervalBytes / chunkSize)
+    return chunks.enumerated().map { index, chunk in
+      let isBarrier = (index + 1) % chunksPerAck == 0 || index == chunks.count - 1
+      return PendingWriteChunk(data: chunk, type: isBarrier ? .withResponse : .withoutResponse)
     }
   }
 
@@ -564,20 +799,28 @@ class HbPrinterModule: RCTEventEmitter, CBCentralManagerDelegate, CBPeripheralDe
   private func flushPendingWrites() {
     guard let peripheral = connectedPeripheral,
           peripheral.state == .connected,
-          let characteristic = pendingWriteCharacteristic,
-          let writeType = pendingWriteType else {
+          let characteristic = pendingWriteCharacteristic else {
       failPendingWrite("PRINT_ERROR", "No Bluetooth printer is connected.")
       return
     }
+    // 栅栏包在途时 peripheralIsReady 仍可能回调；此时必须等应答，否则栅栏形同虚设。
+    if awaitingWriteResponse {
+      return
+    }
 
-    while !pendingWriteChunks.isEmpty {
-      if writeType == .withoutResponse && !peripheral.canSendWriteWithoutResponse {
+    while let chunk = pendingWriteChunks.first {
+      if chunk.type == .withoutResponse && !peripheral.canSendWriteWithoutResponse {
+        // 本机发送缓冲满了，等 peripheralIsReady 再继续。
         return
       }
 
-      let chunk = pendingWriteChunks.removeFirst()
-      peripheral.writeValue(chunk, for: characteristic, type: writeType)
-      if writeType == .withResponse {
+      pendingWriteChunks.removeFirst()
+      peripheral.writeValue(chunk.data, for: characteristic, type: chunk.type)
+      pendingWriteProgress.sentBytes += chunk.data.count
+      pendingWriteProgress.sentChunks += 1
+      pendingWriteProgress.lastProgressAt = Date()
+      if chunk.type == .withResponse {
+        awaitingWriteResponse = true
         return
       }
     }
@@ -587,13 +830,18 @@ class HbPrinterModule: RCTEventEmitter, CBCentralManagerDelegate, CBPeripheralDe
 
   private func finishPendingPrint() {
     let resolve = printResolve
+    if let startedAt = pendingWriteStartedAt {
+      // 真机验证用：Xcode / Console.app 过滤 HbPrinterPerf 即可看到每张标签的写入字节数、包数与耗时。
+      NSLog("HbPrinterPerf ios write %@ writeMs=%d", pendingWritePerfSummary, Int(Date().timeIntervalSince(startedAt) * 1000))
+    }
     printTimeoutWorkItem?.cancel()
     printTimeoutWorkItem = nil
     printResolve = nil
     printReject = nil
     pendingWriteChunks.removeAll()
-    pendingWriteType = nil
     pendingWriteCharacteristic = nil
+    awaitingWriteResponse = false
+    pendingWriteStartedAt = nil
     self.resolve(resolve, true)
   }
 
@@ -613,14 +861,60 @@ class HbPrinterModule: RCTEventEmitter, CBCentralManagerDelegate, CBPeripheralDe
     }
 
     let reject = printReject
+    // 必须在清状态之前取：清完就看不出当时卡在哪一步了。
+    let details = pendingWriteDiagnostics()
+    NSLog("HbPrinterPerf ios writeFailed code=%@ %@", code, details.description)
     printTimeoutWorkItem?.cancel()
     printTimeoutWorkItem = nil
     printResolve = nil
     printReject = nil
     pendingWriteChunks.removeAll()
-    pendingWriteType = nil
     pendingWriteCharacteristic = nil
-    self.reject(reject, code, message)
+    awaitingWriteResponse = false
+    pendingWriteStartedAt = nil
+    self.reject(reject, code, message, details: details)
+  }
+
+  /// 打印失败现场（只读当前状态，不改任何东西）。waiting 的含义：
+  /// - ack：有应答写入已发出，一直没等到 didWriteValueFor（打印机没回应答）；
+  /// - ready：下一包是无应答写入，但 canSendWriteWithoutResponse 为 false，一直没等到 peripheralIsReady；
+  /// - none：两者都不是（例如发送途中连接断开）。
+  private func pendingWriteDiagnostics() -> [String: Any] {
+    let progress = pendingWriteProgress
+    let now = Date()
+    let canSend = connectedPeripheral?.canSendWriteWithoutResponse
+    let waiting: String
+    if awaitingWriteResponse {
+      waiting = "ack"
+    } else if let next = pendingWriteChunks.first, next.type == .withoutResponse, canSend == false {
+      waiting = "ready"
+    } else {
+      waiting = "none"
+    }
+    var details: [String: Any] = [
+      "waiting": waiting,
+      "mode": writeMode,
+      "totalBytes": progress.totalBytes,
+      "sentBytes": progress.sentBytes,
+      "totalChunks": progress.totalChunks,
+      "sentChunks": progress.sentChunks,
+      "acks": progress.acks,
+      "readyCallbacks": progress.readyCallbacks,
+      "stalledMs": Int(now.timeIntervalSince(progress.lastProgressAt) * 1000),
+      "linkConnected": connectedPeripheral?.state == .connected,
+    ]
+    if let startedAt = pendingWriteStartedAt {
+      details["elapsedMs"] = Int(now.timeIntervalSince(startedAt) * 1000)
+    }
+    if let canSend {
+      details["canSend"] = canSend
+    }
+    if let characteristic = pendingWriteCharacteristic {
+      // 连接时取的是「第一个可写特征值」，不同型号 / 不同次连接可能不是同一个，记下来便于对比。
+      details["charUuid"] = characteristic.uuid.uuidString
+      details["charProps"] = Int(characteristic.properties.rawValue)
+    }
+    return details
   }
 
   private func disconnectInternal(
@@ -722,8 +1016,8 @@ class HbPrinterModule: RCTEventEmitter, CBCentralManagerDelegate, CBPeripheralDe
     if !barcode.isEmpty {
       let barcodeType = isValidEan13(barcode) ? "EAN13" : "128"
       commands.append("BARCODE-TEXT 7 0 5")
-      // EAN13 的首位数字印在条码左侧外面：x=5 会被挤出标签左边界裁掉，必须留出位置（与 TS / Kotlin 一致）。
-      let barcodeX = barcodeType == "EAN13" ? 30 : 5
+      // EAN13 的首位数字印在条码竖线左侧外面约 8 点：x=5 会被裁掉，取 14 让首位数字与货号左对齐（与 TS / Kotlin 一致）。
+      let barcodeX = barcodeType == "EAN13" ? 14 : 5
       commands.append("BARCODE \(barcodeType) 1 2 30 \(barcodeX) 145 \(barcode)")
     }
 
@@ -787,22 +1081,29 @@ class HbPrinterModule: RCTEventEmitter, CBCentralManagerDelegate, CBPeripheralDe
     let infoWidth = isSmall ? 100 : 124
     let wasX = infoX + infoWidth + columnGap
     let wasWidth = isSmall ? 76 : 96
-    let nowX = showOriginalPrice ? wasX + wasWidth + columnGap : wasX
-    let nowWidth = width - 12 - nowX
-    let nowPadding = 6
-    let nowGroupGap = 6
-    let nowLabel = fittedText("NOW", size: 6, maxWidth: nowWidth)
-    let nowPriceText = "$\(formatMoney(nowPrice))"
-    let nowPriceTextBitmap = fittedText(nowPriceText, size: 16, maxWidth: nowWidth - nowLabel.bitmap.width - nowGroupGap - nowPadding * 2, maxHeight: 52)
-    let nowHeight = max(nowLabel.bitmap.height, nowPriceTextBitmap.bitmap.height) + nowPadding * 2
-    let nowBitmap = renderPrinterBitmap(width: nowWidth, height: nowHeight, isInverse: true) {
-      ("NOW" as NSString).draw(
-        at: CGPoint(x: nowPadding, y: (nowHeight - nowLabel.bitmap.height) / 2 - nowLabel.inkTop),
-        withAttributes: [.font: printerFont(fontFamily: "sans-serif-black", fontSize: fontSizeToPixels(nowLabel.fontSize), isBold: true), .foregroundColor: UIColor.white]
+    // 右下黑底：折扣率（如「25% OFF」）；右上大字：折后新价格。两块与旧版对调。
+    let boxX = showOriginalPrice ? wasX + wasWidth + columnGap : wasX
+    let boxWidth = width - 12 - boxX
+    let boxPadding = 6
+    let offGap = 8
+    func blackFont(_ size: CGFloat) -> UIFont {
+      printerFont(fontFamily: "sans-serif-black", fontSize: fontSizeToPixels(size), isBold: true)
+    }
+    let offText = fittedText("OFF", size: 10, maxWidth: boxWidth / 3)
+    let rateString = "\(Int(discountValue.rounded()))%"
+    let rateText = fittedText(rateString, size: 16, maxWidth: boxWidth - offText.bitmap.width - offGap - boxPadding * 2, maxHeight: 52)
+    let boxHeight = max(rateText.bitmap.height, offText.bitmap.height) + boxPadding * 2
+    let boxBitmap = renderPrinterBitmap(width: boxWidth, height: boxHeight, isInverse: true) {
+      // 折扣率与「OFF」整体水平居中，按墨迹底部对齐。
+      let groupX = max(boxPadding, (boxWidth - rateText.bitmap.width - offGap - offText.bitmap.width) / 2)
+      let bottom = boxPadding + rateText.bitmap.height
+      (rateString as NSString).draw(
+        at: CGPoint(x: groupX, y: boxPadding - rateText.inkTop),
+        withAttributes: [.font: blackFont(rateText.fontSize), .foregroundColor: UIColor.white]
       )
-      (nowPriceText as NSString).draw(
-        at: CGPoint(x: nowWidth - nowPadding - nowPriceTextBitmap.bitmap.width, y: (nowHeight - nowPriceTextBitmap.bitmap.height) / 2 - nowPriceTextBitmap.inkTop),
-        withAttributes: [.font: printerFont(fontFamily: "sans-serif-black", fontSize: fontSizeToPixels(nowPriceTextBitmap.fontSize), isBold: true), .foregroundColor: UIColor.white]
+      ("OFF" as NSString).draw(
+        at: CGPoint(x: groupX + rateText.bitmap.width + offGap, y: bottom - offText.bitmap.height - offText.inkTop),
+        withAttributes: [.font: blackFont(offText.fontSize), .foregroundColor: UIColor.white]
       )
     }
     let wasLabelBitmap = fittedText("WAS", size: 6, maxWidth: wasWidth).bitmap
@@ -811,12 +1112,43 @@ class HbPrinterModule: RCTEventEmitter, CBCentralManagerDelegate, CBPeripheralDe
     // 超长货号明确显示省略号；二维码继续编码完整条码/货号。
     let itemDisplay = itemNumber.count > 24 ? String(itemNumber.prefix(21)) + "..." : itemNumber
     let itemBitmap = itemDisplay.isEmpty ? nil : fittedText(itemDisplay, size: 7, maxWidth: infoWidth, maxHeight: 28).bitmap
-    let discountBitmap = fittedText(String(format: "%02d", Int(discountValue.rounded())), size: 44, maxWidth: width / 2, maxHeight: 108).bitmap
-    let offBitmap = fittedText("OFF", size: 16, maxWidth: 110).bitmap
-    let percentBitmap = fittedText("%", size: 20, maxWidth: 70).bitmap
+    // 新价格沿用普通价签写法：整数 44 号大字，「$」「.」小数 20 号并上对齐；放不下时整组等比缩小，不截断金额。
+    let price = formatPriceParts(nowPrice)
+    let headMaxWidth = width - 12 - 160
+    typealias PricePart = (text: String, bitmap: PrinterBitmap, fontSize: CGFloat, inkTop: Int)
+    func priceParts(_ scale: CGFloat) -> [PricePart] {
+      let specs: [(text: String, size: CGFloat)] = [("$", 20), (price.integer, 44), (".", 20), (price.decimal, 20)]
+      var result: [PricePart] = []
+      for spec in specs {
+        let part = fittedText(spec.text, size: spec.size * scale, maxWidth: Int.max, maxHeight: Int.max)
+        result.append((text: spec.text, bitmap: part.bitmap, fontSize: part.fontSize, inkTop: part.inkTop))
+      }
+      return result
+    }
+    var priceScale: CGFloat = 1
+    var parts = priceParts(priceScale)
+    while (parts.reduce(0) { $0 + $1.bitmap.width } > headMaxWidth || parts[1].bitmap.height > 108) && priceScale > 0.1 {
+      priceScale -= 0.05
+      parts = priceParts(priceScale)
+    }
+    let priceWidth = parts.reduce(0) { $0 + $1.bitmap.width }
+    let priceHeight = parts.map { $0.bitmap.height }.max() ?? 1
+    let integerHeight = parts[1].bitmap.height
+    // 合成一张位图再下发：避免相邻位图按字节补齐的空白互相覆盖。
+    let priceBitmap = renderPrinterBitmap(width: priceWidth, height: priceHeight, isInverse: false) {
+      var x = 0
+      for (index, part) in parts.enumerated() {
+        // 小数点贴整数墨迹底部，其余上对齐。
+        let top = index == 2 ? integerHeight - part.bitmap.height : 0
+        (part.text as NSString).draw(
+          at: CGPoint(x: x, y: top - part.inkTop),
+          withAttributes: [.font: blackFont(part.fontSize), .foregroundColor: UIColor.black]
+        )
+        x += part.bitmap.width
+      }
+    }
     let startY = 20
-    let headerGap = 8 // EG 每行按 8 点补齐，留出字节尾部空白，避免相邻位图覆盖。
-    let startX = width - 12 - discountBitmap.width - headerGap - max(percentBitmap.width, percentBitmap.width / 2 + offBitmap.width)
+    let startX = width - 12 - priceWidth
     let qrBitmap = barcode.isEmpty ? nil : createQrCodeBitmap(barcode, size: 64)
     // 两种纸宽都遵守现有 204 点有效打印区，底部保留 10 点。
     let infoBandBottom = 194
@@ -825,7 +1157,6 @@ class HbPrinterModule: RCTEventEmitter, CBCentralManagerDelegate, CBPeripheralDe
     let dateY = infoBandBottom - dateBitmap.height
     let itemY = dateY - (itemBitmap?.height ?? 0) - 6
     let wasPriceY = infoBandBottom - wasPriceBitmap.height
-    let discountOffY = startY + discountBitmap.height - offBitmap.height
     let nameMaxWidth = max(1, startX - 15)
     let nameFont = printerFont(fontFamily: "Arial", fontSize: fontSizeToPixels(10), isBold: false)
     var nameLines = wrapText(cpclText(productName), font: nameFont, maxWidth: nameMaxWidth, maxLines: 2)
@@ -851,13 +1182,7 @@ class HbPrinterModule: RCTEventEmitter, CBCentralManagerDelegate, CBPeripheralDe
       "! 0 200 200 \(height) 1",
       "PAGE-WIDTH \(width)",
       bitmapCommand(5, 5, nameBitmap),
-      bitmapCommand(startX, startY, discountBitmap),
-      bitmapCommand(startX + discountBitmap.width + headerGap, startY, percentBitmap),
-      bitmapCommand(
-        startX + discountBitmap.width + headerGap + percentBitmap.width / 2,
-        discountOffY,
-        offBitmap
-      ),
+      bitmapCommand(startX, startY, priceBitmap),
     ]
 
     if let itemBitmap {
@@ -875,7 +1200,7 @@ class HbPrinterModule: RCTEventEmitter, CBCentralManagerDelegate, CBPeripheralDe
       let strikeY = wasPriceY + wasPriceBitmap.height / 2
       commands.append("LINE \(wasX) \(strikeY) \(wasX + wasPriceBitmap.width - 1) \(strikeY) 2")
     }
-    commands.append(bitmapCommand(nowX, infoBandBottom - nowBitmap.height, nowBitmap))
+    commands.append(bitmapCommand(boxX, infoBandBottom - boxBitmap.height, boxBitmap))
     commands.append("PRINT")
     return commands.joined(separator: "\r\n") + "\r\n"
   }
@@ -1600,9 +1925,16 @@ class HbPrinterModule: RCTEventEmitter, CBCentralManagerDelegate, CBPeripheralDe
     }
   }
 
-  private func reject(_ reject: RCTPromiseRejectBlock?, _ code: String, _ message: String) {
+  private func reject(
+    _ reject: RCTPromiseRejectBlock?,
+    _ code: String,
+    _ message: String,
+    details: [String: Any]? = nil
+  ) {
+    // details 走 NSError.userInfo：RN 会把它放到 JS 错误对象的 userInfo 上；message 仍用显式传入的文案，界面提示不变。
+    let error: Error? = details.map { NSError(domain: "HbPrinter", code: 0, userInfo: $0) }
     DispatchQueue.main.async {
-      reject?(code, message, nil)
+      reject?(code, message, error)
     }
   }
 }

@@ -2,8 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Alert, Pressable, ScrollView, StyleSheet, TextInput, View } from "react-native";
 import { ActivityIndicator, Button, Snackbar, Text } from "react-native-paper";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { useRouter } from "expo-router";
-import { useIsFocused } from "@react-navigation/native";
+import { useRouter, useIsFocused } from "expo-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { MaterialCommunityIcons } from "@expo/vector-icons";
 import { EmptyState } from "@/components/ui/EmptyState";
@@ -20,6 +19,7 @@ import {
   reopenPallet,
   sealPallet,
   setPalletLocation,
+  setPalletRemark,
   updatePalletHeader,
   voidPallet,
 } from "../api";
@@ -40,7 +40,8 @@ import {
   type PalletBlockReason,
 } from "../packing-logic";
 import { usePackPreferences } from "../pack-preferences";
-import { PACKING_HOME, cartonRoute, printPalletLabel, receiveRoute } from "../pack-print";
+import { printPalletLabel } from "../pack-print";
+import { usePackRoutes } from "../use-pack-side";
 import { usePackScope } from "../use-pack-scope";
 import {
   DESTINATION_TYPE,
@@ -51,6 +52,7 @@ import {
 } from "../types";
 import { DestinationSheet } from "../components/DestinationSheet";
 import { LocationPickerSheet } from "../components/LocationPickerSheet";
+import { RemarkSheet } from "../components/RemarkSheet";
 import { SealSheet } from "../components/SealSheet";
 import { destinationText } from "../components/destination-text";
 import { PalletReadOnlyView } from "./PalletReadOnlyView";
@@ -81,6 +83,8 @@ interface BlockedScan {
 export function PalletScreen({ palletGuid }: { palletGuid: string }) {
   const { t, language } = useAppTranslation("packing");
   const router = useRouter();
+  // 跳转留在当前入口（仓库打包 / 分店打包）的路由栈里。
+  const routes = usePackRoutes();
   const focused = useIsFocused();
   const queryClient = useQueryClient();
   const scope = usePackScope();
@@ -92,7 +96,7 @@ export function PalletScreen({ palletGuid }: { palletGuid: string }) {
   const [pending, setPending] = useState(0);
   const [blocked, setBlocked] = useState<BlockedScan | null>(null);
   const [lastAdded, setLastAdded] = useState<string | null>(null);
-  const [sheet, setSheet] = useState<"destination" | "seal" | "location" | null>(null);
+  const [sheet, setSheet] = useState<"destination" | "seal" | "location" | "remark" | null>(null);
   const returnToSealRef = useRef(false);
   const [saving, setSaving] = useState(false);
   const [sheetError, setSheetError] = useState("");
@@ -123,7 +127,7 @@ export function PalletScreen({ palletGuid }: { palletGuid: string }) {
     [palletGuid, queryClient],
   );
 
-  const goBack = () => (router.canGoBack() ? router.back() : router.replace(PACKING_HOME));
+  const goBack = () => (router.canGoBack() ? router.back() : router.replace(routes.home));
 
   // 扫码串行执行：连扫多只箱时不丢码。
   const enqueue = useCallback((task: () => Promise<void>) => {
@@ -214,13 +218,13 @@ export function PalletScreen({ palletGuid }: { palletGuid: string }) {
   const saveDestination = (value: DestinationFormValue) =>
     runSaving(async () => {
       if (!pallet) return;
-      // 托盘头整体覆盖：重量带回现值。
+      // 托盘头整体覆盖：重量、备注带回现值（备注在这个弹层里不显示，单独改）。
       apply(
         await updatePalletHeader(pallet.palletGuid, {
           ...toDestinationRequest(value),
           consignmentNo: value.consignmentNo.trim() || null,
           weightKg: pallet.weightKg,
-          remark: value.remark.trim() || null,
+          remark: pallet.remark,
         }),
       );
       closeDestination();
@@ -361,7 +365,7 @@ export function PalletScreen({ palletGuid }: { palletGuid: string }) {
 
   return (
     <SafeAreaView edges={["top", "bottom", "left", "right"]} style={packStyles.screen}>
-      <PickHeader
+      <PickHeader showBleScanner
         title={sealed ? t("palletSealed.title") : building ? t("pallet.title") : t("pallet.titleReadonly")}
         subtitle={pallet?.palletNo}
         onBack={goBack}
@@ -404,8 +408,8 @@ export function PalletScreen({ palletGuid }: { palletGuid: string }) {
           mode={mode === "editable" ? "readonly" : mode}
           saving={saving}
           onReprint={() => void reprint()}
-          onOpenCarton={(cartonGuid) => router.push(cartonRoute(cartonGuid))}
-          onReceive={() => router.push(receiveRoute(pallet.palletNo))}
+          onOpenCarton={(cartonGuid) => router.push(routes.carton(cartonGuid))}
+          onReceive={() => router.push(routes.receive(pallet.palletNo))}
         />
       ) : (
         <>
@@ -429,7 +433,6 @@ export function PalletScreen({ palletGuid }: { palletGuid: string }) {
                   [
                     t("fields.destination"),
                     pallet.consignmentNo ? t("pallet.consignment", { no: pallet.consignmentNo }) : null,
-                    pallet.remark,
                   ]
                     .filter(Boolean)
                     .join(" · ")
@@ -439,6 +442,16 @@ export function PalletScreen({ palletGuid }: { palletGuid: string }) {
                     {t("pallet.change")}
                   </Button>
                 }
+              />
+              <KeyValueRow
+                multiline
+                label={t("remark.label")}
+                value={pallet.remark}
+                placeholder={t("remark.add")}
+                onPress={() => {
+                  setSheetError("");
+                  setSheet("remark");
+                }}
               />
             </View>
 
@@ -503,7 +516,7 @@ export function PalletScreen({ palletGuid }: { palletGuid: string }) {
                   const code = blocked.code;
                   enqueue(() => addCarton(code, true));
                 }}
-                onOpenCarton={(cartonGuid) => router.push(cartonRoute(cartonGuid))}
+                onOpenCarton={(cartonGuid) => router.push(routes.carton(cartonGuid))}
               />
             ) : null}
 
@@ -526,7 +539,8 @@ export function PalletScreen({ palletGuid }: { palletGuid: string }) {
                     ]
                       .filter(Boolean)
                       .join(" · ")}
-                    onPress={() => router.push(cartonRoute(carton.cartonGuid))}
+                    note={carton.remark ? t("remark.inline", { text: carton.remark }) : null}
+                    onPress={() => router.push(routes.carton(carton.cartonGuid))}
                     right={
                       <>
                         {carton.cartonGuid === lastAdded ? <Tag tone="green" icon="check" label={t("pallet.justAdded")} /> : null}
@@ -615,14 +629,28 @@ export function PalletScreen({ palletGuid }: { palletGuid: string }) {
             ownerCode={pallet.ownerCode}
             title={t("destination.palletTitle")}
             confirmLabel={t("actions.confirm")}
-            initial={destinationFormOf(pallet.destination, {
-              consignmentNo: pallet.consignmentNo ?? "",
-              remark: pallet.remark ?? "",
-            })}
+            initial={destinationFormOf(pallet.destination, { consignmentNo: pallet.consignmentNo ?? "" })}
             saving={saving}
             errorMessage={sheetError}
             onDismiss={closeDestination}
             onConfirm={(value) => void saveDestination(value)}
+          />
+          <RemarkSheet
+            visible={sheet === "remark"}
+            title={t("remark.palletTitle")}
+            subtitle={pallet.palletNo}
+            hint={t("remark.palletHint")}
+            initial={pallet.remark}
+            saving={saving}
+            errorMessage={sheetError}
+            onDismiss={() => setSheet(null)}
+            onSave={(remark) =>
+              void runSaving(async () => {
+                apply(await setPalletRemark(pallet.palletGuid, remark));
+                setSheet(null);
+                setSnackbar(remark ? t("remark.saved") : t("remark.removed"));
+              })
+            }
           />
           <SealSheet
             visible={sheet === "seal"}

@@ -1,5 +1,6 @@
 package expo.modules.hbappinstaller
 
+import android.Manifest
 import android.content.ClipData
 import android.content.Context
 import android.content.Intent
@@ -96,6 +97,12 @@ class HBAppInstallerModule : Module() {
     // 旧原生包没有该事件，JS 收不到进度时保持不确定转圈，不能伪造百分比。
     Events(DOWNLOAD_PROGRESS_EVENT)
 
+    // 商店版（Google Play）安装包的 Manifest 去掉了安装权限，更新只能走商店。
+    // 从安装包自身读取，热更新换掉 JS 和 extra 配置也改不了这个结果。
+    Constant("selfUpdateSupported") {
+      declaresInstallPermission(requireContext())
+    }
+
     AsyncFunction("getInstallPermissionStatus") {
       if (isInstallPermissionGranted(requireContext())) "granted" else "denied"
     }
@@ -146,6 +153,12 @@ class HBAppInstallerModule : Module() {
     AsyncFunction("installVerifiedApk") Coroutine { request: VerifyApkRequestRecord ->
       runOffModulesQueue { installVerifiedApk(request) }
     }
+  }
+
+  private fun declaresInstallPermission(context: Context): Boolean {
+    @Suppress("DEPRECATION")
+    val info = context.packageManager.getPackageInfo(context.packageName, PackageManager.GET_PERMISSIONS)
+    return info.requestedPermissions?.contains(Manifest.permission.REQUEST_INSTALL_PACKAGES) == true
   }
 
   private fun downloadApk(request: DownloadApkRequestRecord): Map<String, Any> {

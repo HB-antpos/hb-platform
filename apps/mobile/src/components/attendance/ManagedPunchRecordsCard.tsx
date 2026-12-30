@@ -285,7 +285,7 @@ export function ManagedPunchRecordsCard({
                   style={({ pressed }) => [styles.row, pressed ? styles.rowPressed : null]}
                 >
                   <View style={styles.rowHead}>
-                    <PersonAvatar name={session.employeeName} size={30} />
+                    <PersonAvatar userGuid={session.userGuid} name={session.employeeName} size={30} />
                     <View style={styles.rowBody}>
                       <View style={styles.nameLine}>
                         <Text style={styles.name} numberOfLines={1}>{session.employeeName || session.userGuid}</Text>
@@ -337,6 +337,8 @@ export function ManagedPunchRecordsCard({
             setEditing({ session: liveDetail, action });
             setDetailSession(undefined);
           }}
+          // 提示条在弹层下面，先收起明细再提示。
+          onMessage={(message) => { setDetailSession(undefined); onMessage(message); }}
           onDismiss={() => setDetailSession(undefined)}
         />
       ) : null}

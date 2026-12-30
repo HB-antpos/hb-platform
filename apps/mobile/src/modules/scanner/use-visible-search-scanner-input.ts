@@ -1,6 +1,12 @@
 import { useCallback, useEffect, useRef } from "react";
 import { Keyboard, Platform } from "react-native";
-import { extractVisibleBarcodeInput } from "./visible-barcode-input";
+import {
+  continueVisibleInputBurst,
+  extractVisibleBarcodeInput,
+  VISIBLE_SCAN_FAST_GAP_MS,
+  visibleInputBurstSettleMs,
+  type VisibleInputBurst,
+} from "./visible-barcode-input";
 
 interface FocusableSearchInput {
   isFocused: () => boolean;
@@ -12,6 +18,7 @@ interface UseVisibleSearchScannerInputOptions {
   value: string;
   onChangeText: (value: string) => void;
   onScannerInput: (barcode: string) => void;
+  /** 逐键写入「接着拼」的快速间隔；蓝牙卡顿的容忍见 continueVisibleInputBurst。 */
   burstGapMs?: number;
   now?: () => number;
 }
@@ -25,12 +32,12 @@ export function useVisibleSearchScannerInput<T extends FocusableSearchInput>({
   value,
   onChangeText,
   onScannerInput,
-  burstGapMs = 50,
+  burstGapMs = VISIBLE_SCAN_FAST_GAP_MS,
   now = Date.now,
 }: UseVisibleSearchScannerInputOptions) {
   const searchInputRef = useRef<T>(null);
   const inputValueRef = useRef(value);
-  const burstRef = useRef<{ baseValue: string; changes: number; lastAt: number } | null>(null);
+  const burstRef = useRef<VisibleInputBurst | null>(null);
   const burstTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const onScannerInputRef = useRef(onScannerInput);
   onScannerInputRef.current = onScannerInput;
@@ -90,14 +97,10 @@ export function useVisibleSearchScannerInput<T extends FocusableSearchInput>({
         return;
       }
 
-      // 逐字符快速写入：以极短间隔串成一次 burst，停顿后再判断整段增量是否为条码。
-      const changedAt = now();
-      const burst = burstRef.current;
-      burstRef.current =
-        burst && changedAt - burst.lastAt <= burstGapMs
-          ? { baseValue: burst.baseValue, changes: burst.changes + 1, lastAt: changedAt }
-          : { baseValue: previousValue, changes: 1, lastAt: changedAt };
+      // 逐字符快速写入：以极短间隔串成一次 burst（容忍蓝牙一两次短卡顿），停顿后再判断整段增量是否为条码。
+      burstRef.current = continueVisibleInputBurst(burstRef.current, previousValue, now(), burstGapMs);
       if (burstTimerRef.current) clearTimeout(burstTimerRef.current);
+      // 停顿要等过卡顿阈值才判定，否则蓝牙枪中途卡一下就把前半截当成整码提交（首页会直接加购）。
       burstTimerRef.current = setTimeout(() => {
         burstTimerRef.current = null;
         const finishedBurst = burstRef.current;
@@ -105,7 +108,7 @@ export function useVisibleSearchScannerInput<T extends FocusableSearchInput>({
         if (!finishedBurst || finishedBurst.changes < 2) return;
         const burstBarcode = extractVisibleBarcodeInput(finishedBurst.baseValue, inputValueRef.current);
         if (burstBarcode) submitScan(burstBarcode);
-      }, burstGapMs);
+      }, visibleInputBurstSettleMs(burstGapMs));
 
       inputValueRef.current = nextValue;
       onChangeText(nextValue);

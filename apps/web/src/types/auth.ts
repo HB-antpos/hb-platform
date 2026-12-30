@@ -97,8 +97,10 @@ export interface AccessControl {
   canOrderSupplierPreorders: boolean
   canManageWarehouseCategories: boolean
   canManageWarehouseLocations: boolean
-  /** 扫码打包（分店 + 总仓）：StorePacking.Use（分店）或 Warehouse.Packing（总仓，管理仓库 / 管理仓库订货按后端别名自动具备）。 */
-  canUsePacking: boolean
+  /** 仓库打包（/warehouse/packing，只显示总仓）：Warehouse.Packing，管理仓库 / 管理仓库订货按后端别名自动具备。 */
+  canUseWarehousePacking: boolean
+  /** 分店打包（/packing，只显示账号所属分店）：StorePacking.Use。 */
+  canUseStorePacking: boolean
   canViewContainers: boolean
   canCreateContainer: boolean
   canEditContainer: boolean
@@ -122,7 +124,7 @@ export interface AccessControl {
   canEditPricing: boolean
   canManagePromotions: boolean
   canEditPromotions: boolean
-  /** 商品陈列图页签：Planogram.View（Edit / Manage 隐含查看）。 */
+  /** 商品陈列图页面（「仓库管理」下的独立菜单项）：Planogram.View（Edit / Manage 隐含查看）。 */
   canViewPlanogram: boolean
   /** 维护商品陈列参数、建改陈列方案：Planogram.Edit（Manage 隐含）。 */
   canEditPlanogram: boolean
@@ -142,6 +144,9 @@ export interface AccessControl {
   canViewAttendanceAvailability: boolean
   canViewAttendancePunches: boolean
   canReviewAttendance: boolean
+  /** 打卡位置异常报告（含员工打卡坐标）：Attendance.Admin.View，店长看不到。 */
+  canViewAttendanceLocationAnomalies: boolean
+  canViewAttendanceHoliday: boolean
   canEditAttendanceHoliday: boolean
   canEditAttendanceSettings: boolean
   canReviewOwnAttendance: boolean
@@ -181,12 +186,15 @@ export interface AccessControl {
   canViewMyobPayslips: boolean
   /** 工资单「全部分店」口径（只认 Myob.Payslip.ViewAllStores）：决定是否显示未归属入口、分店下拉是否不限分店。 */
   canViewAllMyobPayslips: boolean
-  /** 人脸比对页：FaceMatch.* 五个权限码任一（页签再按各自权限显示）。 */
+  /** 人脸比对页：FaceMatch.* 七个权限码任一（页签再按各自权限显示）。 */
   canAccessFaceMatch: boolean
+  /** 分店客流统计页（/pos-admin/store-traffic）：只认 StoreTraffic.View（只有计数，没有照片）。 */
+  canViewStoreTraffic: boolean
   canManageScheduledTasks: boolean
   canManageSystemSettings: boolean
   canViewAppDownloads: boolean
   canManageAppDownloads: boolean
+  canManageStoreMailboxes: boolean
   canViewDeviceRegistration: boolean
   canManageDeviceRegistration: boolean
   canManageMobileDeviceActivationCodes: boolean

@@ -12,6 +12,11 @@ namespace BlazorApp.Api.Interfaces
 
         Task<ApiResponse<MobileAppBuildDto?>> GetLatestPublicMobileAndroidAsync(string profile);
 
+        /// <summary>
+        /// 指定 AppKey 的最新「严格公开」安卓包：COS 镜像成功、64 位十六进制 sha256、大小在上限内。
+        /// </summary>
+        Task<ApiResponse<MobileAppBuildDto?>> GetLatestPublicAndroidAsync(string appKey, string profile);
+
         Task<ApiResponse<MobileAppBuildDto?>> GetByBuildIdAsync(string easBuildId, string profile);
 
         Task<ApiResponse<MobileAppBuildDto?>> GetByBuildIdAsync(

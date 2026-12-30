@@ -1,8 +1,9 @@
 // 设置页首屏的新版 UI 零件：名片、分区、单行条目、状态点。
 // 约定与设置页一致：不限行数——英文更长，宁可换行也不能被省略号截断（见 settings-screen-contract 测试）。
 import type { ReactNode, RefObject } from "react";
-import { Pressable, StyleSheet, View } from "react-native";
+import { Pressable, StyleSheet, View, type ViewInstance } from "react-native";
 import { Icon, Surface, Text } from "react-native-paper";
+import { AvatarPhoto } from "@/modules/employee-avatar/avatar-photo";
 import { HB_COLORS, HB_RADIUS, HB_SPACING } from "@/shared/theme/tokens";
 
 export type RowTone = "success" | "warning" | "danger" | "neutral";
@@ -77,7 +78,7 @@ interface SettingsRowProps {
   /** 不是第一行时画一条分隔线。 */
   divider?: boolean;
   testID?: string;
-  actionRef?: RefObject<View | null>;
+  actionRef?: RefObject<ViewInstance | null>;
   accessibilityLabel?: string;
   disabled?: boolean;
   /** 可点的行默认在行尾画右箭头；折叠行等自带指示图标的行传 false。 */
@@ -164,6 +165,8 @@ interface IdentityCardProps {
   /** 头像里的字（账号名片）；设备名片用 avatarIcon。 */
   initial?: string;
   avatarIcon?: string;
+  /** 给了就显示本人头像照片；没有照片仍是字。 */
+  avatarUserGuid?: string;
   name: string;
   roleLabel?: string | null;
   roleExtra?: number;
@@ -186,6 +189,7 @@ interface IdentityCardProps {
 export function IdentityCard({
   initial,
   avatarIcon,
+  avatarUserGuid,
   name,
   roleLabel,
   roleExtra = 0,
@@ -208,6 +212,7 @@ export function IdentityCard({
             ) : (
               <Text style={styles.avatarText}>{initial}</Text>
             )}
+            <AvatarPhoto userGuid={avatarUserGuid} radius={styles.avatar.borderRadius} />
           </View>
           <View style={styles.identityNameBlock}>
             <Text variant="titleMedium" style={styles.identityName}>

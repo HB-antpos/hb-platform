@@ -7,7 +7,7 @@ import { parseQuantityInput } from "../packing-logic";
 import { MONO_FONT, PACK_COLORS, packStyles } from "./pack-ui";
 
 /**
- * 输入件数：「扫后输数量」时是本次要加的件数（不能为 0），改已装数量时是该商品在箱里的总数（0 = 移出）。
+ * 输入件数：allowZero 时是该商品在箱里的总数（0 = 删除），否则是不能为 0 的件数 / 张数。
  */
 export function QuantitySheet({
   visible,

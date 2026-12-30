@@ -48,6 +48,8 @@ namespace BlazorApp.Shared.Constants
             public const string CreateStoreStaff = "Users.CreateStoreStaff";
             public const string EditStoreStaff = "Users.EditStoreStaff";
             public const string ResetStoreStaffPassword = "Users.ResetStoreStaffPassword";
+            // 给所管理分店的店员授予 / 收回「上班期间临时权限」。独立授权，Users.Edit 等全局权限不自动包含它。
+            public const string GrantTemporaryAccess = "Users.GrantTemporaryAccess";
         }
 
         public static class EmployeeProfiles
@@ -63,6 +65,9 @@ namespace BlazorApp.Shared.Constants
             // 数据范围随身份走：管理员全部分店，店长只限自己管理的分店；不含本人，不含管理员 / 店长 / 仓库经理。
             public const string ViewManagedStore = "EmployeeProfiles.ViewManagedStore";
             public const string EditManagedStore = "EmployeeProfiles.EditManagedStore";
+
+            // 审核员工提交的真实头像。管理员审全部；店长只审自己管理的分店里的普通员工，店长和管理员的由管理员审，谁都不能审自己。
+            public const string ReviewAvatarManagedStore = "EmployeeProfiles.ReviewAvatarManagedStore";
         }
 
         public static class Roles
@@ -145,19 +150,28 @@ namespace BlazorApp.Shared.Constants
         }
 
         /// <summary>
-        /// 门店人脸比对服务：Web 后台 /system/face-match（门店档案、员工同意与登记、客流统计、不受欢迎人员名单）。
-        /// 全部只给管理员（Admin 角色靠角色放行，不挂任何角色模板）；刻意不放在 Permissions.PosTerminal.* 下。
-        /// 五个码互相独立：管理档案不自动包含看客流，批准条目的人不自动能复核命中。
+        /// 分店客流统计（只有计数，没有任何照片或生物信息）：Web /pos-admin/store-traffic 与移动端「分店客流」。
+        /// 从人脸比对权限里独立出来，归「报表」分类，默认授予店长；取代已下线的 FaceMatch.Traffic.View。
+        /// </summary>
+        public static class StoreTraffic
+        {
+            public const string View = "StoreTraffic.View";
+        }
+
+        /// <summary>
+        /// 门店人脸比对服务：Web 后台 /system/face-match（员工同意与登记、门店档案、不受欢迎人员名单与命中）。
+        /// 都不挂角色模板（Admin 角色靠角色放行）；刻意不放在 Permissions.PosTerminal.* 下。
+        /// 各码互相独立：管理员工登记不包含改设置，批准条目的人不自动能复核命中。
         /// </summary>
         public static class FaceMatch
         {
-            /// <summary>门店档案与闸门、员工同意、员工登记与撤回、审计查询。</summary>
+            /// <summary>员工同意、员工登记与撤回、审计查询（门店档案已拆到 <see cref="Settings.Manage"/>）。</summary>
             public const string Manage = "FaceMatch.Manage";
 
-            public static class Traffic
+            public static class Settings
             {
-                /// <summary>客流统计页（计数，没有任何生物信息）。</summary>
-                public const string View = "FaceMatch.Traffic.View";
+                /// <summary>门店档案：运行模式、各项开关、命中自动确认阈值、允许拍摄对象、时区、合规记录与启用前置检查。</summary>
+                public const string Manage = "FaceMatch.Settings.Manage";
             }
 
             public static class Unwelcome
@@ -168,8 +182,39 @@ namespace BlazorApp.Shared.Constants
                 /// <summary>批准条目；批准人必须不同于提交人。</summary>
                 public const string Approve = "FaceMatch.Unwelcome.Approve";
 
-                /// <summary>收到命中提示并负责人工复核，可看命中图与参考照片（敏感生物识别信息，逐次审计）。</summary>
+                /// <summary>人工复核命中（判断是不是同一个人），可看命中图与参考照片（敏感生物识别信息，逐次审计）；已包含查看命中。</summary>
                 public const string Review = "FaceMatch.Unwelcome.Review";
+
+                /// <summary>接收所属门店的命中通知（推送 + 红色数字）；已包含查看命中。</summary>
+                public const string Notify = "FaceMatch.Unwelcome.Notify";
+
+                public static class Hits
+                {
+                    /// <summary>只读查看所属门店的命中列表与详情（现场图 + 名单参考照片，逐次审计），不能复核。</summary>
+                    public const string View = "FaceMatch.Unwelcome.Hits.View";
+                }
+
+                /// <summary>
+                /// 能看命中流（列表 / 汇总 / 详情 / 命中图 / 标已读）的权限，任一即可：
+                /// 看全部抓拍的 Images.View 自然能看命中；Review、Notify 隐含查看（收到提醒必须点得开）。
+                /// </summary>
+                public static readonly string[] HitViewPermissions =
+                [
+                    FaceCapture.Images.View,
+                    Hits.View,
+                    Review,
+                    Notify,
+                ];
+
+                /// <summary>
+                /// 能看命中详情里的名单参考照片，任一即可。只有 Images.View 不行：看抓拍的人原本就看不到名单照片，保持现状。
+                /// </summary>
+                public static readonly string[] ReferenceViewPermissions =
+                [
+                    Hits.View,
+                    Review,
+                    Notify,
+                ];
             }
         }
 
@@ -343,6 +388,53 @@ namespace BlazorApp.Shared.Constants
         {
             public const string View = "PosSettings.View";
             public const string Manage = "PosSettings.Manage";
+        }
+
+        /// <summary>
+        /// 收银屏消息：员工 App 给门店收银设备（Windows 收银、大屏平板）发文字和图片（迁移 20261209.001 入库，不授予任何角色）。
+        /// View 看消息与每台设备的回执；Send 发送、撤回。只能操作自己关联的分店，管理员不限（服务端校验）。
+        /// </summary>
+        public static class PosMessages
+        {
+            public const string View = "PosMessages.View";
+            public const string Send = "PosMessages.Send";
+        }
+
+        /// <summary>
+        /// 员工 App 群聊与对讲（迁移 20261214.001 入库，不授予任何角色）。群和消息在独立的群聊服务里，
+        /// 主后台只负责授权：除 Intercom 外的码随人员目录同步过去，Intercom 在查「是否在班」时一起返回，收回后一两分钟内就能关掉对讲。
+        /// </summary>
+        public static class Chat
+        {
+            public const string Use = "Chat.Use";
+            public const string ManageMembers = "Chat.ManageMembers";
+            public const string ManageStoreGroup = "Chat.ManageStoreGroup";
+            public const string Admin = "Chat.Admin";
+
+            /// <summary>使用本店对讲，还要同时有 <see cref="Use"/>。单独一个码，对讲出问题时可以只关对讲、不影响群聊。</summary>
+            public const string Intercom = "Chat.Intercom";
+
+            /// <summary>
+            /// 和群里的人视频、语音通话，打和接都要有，还要同时有 <see cref="Use"/>（迁移 20261216.001 入库）。
+            /// 单独一个码，通话出问题时可以只关通话、不影响群聊和对讲。
+            /// </summary>
+            public const string Call = "Chat.Call";
+        }
+
+        /// <summary>
+        /// 员工 App 邮件（迁移 20261216.002-mail-accounts 入库，不授予任何角色）。
+        /// 三个码分开授权：分店邮箱、个人工作邮箱、网页后台管理互不包含。
+        /// </summary>
+        public static class Mail
+        {
+            /// <summary>看、发自己所管分店的分店邮箱（分店范围按「可管理分店」口径，店长只认主分店）。</summary>
+            public const string StoreUse = "Mail.StoreUse";
+
+            /// <summary>接入并使用自己的公司工作邮箱，只有本人看得到。</summary>
+            public const string PersonalUse = "Mail.PersonalUse";
+
+            /// <summary>在网页后台接入、停用分店邮箱，看发信记录；看不到任何邮件正文，也看不到个人邮箱。</summary>
+            public const string Manage = "Mail.Manage";
         }
 
         /// <summary>
@@ -520,7 +612,7 @@ namespace BlazorApp.Shared.Constants
             public const string Edit = "PricingStrategy.Edit";
         }
 
-        // 商品陈列图（方案 docs/plans/2026-11-04-planogram-shelf-display-designer.md 第 8 节）：Web「商品与价格」合并页的页签。
+        // 商品陈列图（方案 docs/plans/2026-11-04-planogram-shelf-display-designer.md 第 8 节）：Web「仓库管理」下的独立菜单项（地址仍是 /pos-admin/planograms）。
         // 默认不授予任何角色，由管理员在生产手动授权（迁移 20261104.001-planogram 入库）；PermissionAliases 设 Manage ⊇ Edit ⊇ View。
         public static class Planogram
         {
@@ -548,6 +640,48 @@ namespace BlazorApp.Shared.Constants
             {
                 public const string Manage =
                     "DeviceRegistration.MobileActivationCodes.Manage";
+            }
+
+            /// <summary>安卓平板「设备管家」里单独授权的高敏操作。</summary>
+            public static class DeviceAgent
+            {
+                /// <summary>远程清空受管平板的锁屏密码。</summary>
+                public const string ResetLockPassword =
+                    "DeviceRegistration.DeviceAgent.ResetLockPassword";
+
+                /// <summary>查看受管平板上报的位置、所连 Wi-Fi 与公网 IP（查找设备）。</summary>
+                public const string ViewLocation =
+                    "DeviceRegistration.DeviceAgent.ViewLocation";
+
+                /// <summary>让受管平板立即定位、远程响铃或停止响铃（查找设备）。</summary>
+                public const string FindDevice =
+                    "DeviceRegistration.DeviceAgent.FindDevice";
+
+                /// <summary>让受管平板前后摄像头各拍一张照片（查找设备 · 远程拍照，须填理由）。</summary>
+                public const string TakePhoto =
+                    "DeviceRegistration.DeviceAgent.TakePhoto";
+
+                /// <summary>查看、下载、保全或删除受管平板的远程照片。</summary>
+                public const string ViewPhoto =
+                    "DeviceRegistration.DeviceAgent.ViewPhoto";
+
+                /// <summary>
+                /// 把受管平板标记为丢失（锁屏、留言、高频定位）、看丢失案件、标记已找回，并接收「丢失平板重新联网」通知。
+                /// 勾「自动拍照」还要 TakePhoto；看轨迹要 ViewLocation，看照片要 ViewPhoto。
+                /// </summary>
+                public const string LostMode =
+                    "DeviceRegistration.DeviceAgent.LostMode";
+
+                /// <summary>查看丢失案件的平板解锁 PIN，每次查看都记进案件事件。</summary>
+                public const string ViewLostPin =
+                    "DeviceRegistration.DeviceAgent.ViewLostPin";
+
+                /// <summary>
+                /// 接收受管平板电池提醒（每天悉尼 8 点汇总 + 告警级即时推送，站内通知与 App 推送）。
+                /// 只发总部：默认不授给任何角色，按人授权；超级管理员角色自动拥有。
+                /// </summary>
+                public const string BatteryAlert =
+                    "DeviceRegistration.DeviceAgent.BatteryAlert";
             }
         }
 

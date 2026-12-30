@@ -49,6 +49,14 @@ export type CameraScannerPort = Pick<
   "acceptCameraText" | "startCamera" | "stopCamera"
 >;
 
+export type CameraScannerFacing = "back" | "front";
+
+/**
+ * 所有相机扫码共用的镜头方向，默认前置：平板固定在支架上时前置镜头正对收银员，后置常对着墙。
+ * 切换后只在本次启动内记住，换页面再打开也不用重切；重开 App 回到前置。
+ */
+let lastFacing: CameraScannerFacing = "front";
+
 export type NativeAvailability = "checking" | "ready" | "unavailable";
 
 export type CameraScannerBarcodeResult = BarcodeScanningResult;
@@ -82,6 +90,8 @@ export function useCameraScannerSession({
   const cameraSessionTokenRef = useRef<symbol | null>(null);
   const permissionRequestTokenRef = useRef<symbol | null>(null);
   const sessionGenerationRef = useRef(0);
+  const [facing, setFacing] = useState<CameraScannerFacing>(lastFacing);
+  const facingFallbackUsedRef = useRef(false);
 
   const stopCamera = useCallback(() => {
     const token = cameraSessionTokenRef.current;
@@ -108,8 +118,35 @@ export function useCameraScannerSession({
     if (!visible) {
       setAvailability("checking");
       deactivateSession();
+      return;
     }
+    // 设置页、注册页的弹窗一直挂载着，每次打开都要重新取别的页面最后切到的方向。
+    setFacing(lastFacing);
+    facingFallbackUsedRef.current = false;
   }, [deactivateSession, visible]);
+
+  const changeFacing = useCallback(() => {
+    const next = facing === "back" ? "front" : "back";
+    lastFacing = next;
+    setFacing(next);
+  }, [facing]);
+
+  const switchFacing = useCallback(() => {
+    // 手动切到打不开的方向时，仍允许自动退回能用的那个，不能让相机就此停掉。
+    facingFallbackUsedRef.current = false;
+    changeFacing();
+  }, [changeFacing]);
+
+  const handleMountUnavailable = useCallback(() => {
+    // 有的平板只有一个方向的镜头：先自动换另一个方向试一次，两个都打不开才算相机不可用。
+    if (!facingFallbackUsedRef.current) {
+      facingFallbackUsedRef.current = true;
+      changeFacing();
+      return;
+    }
+    // 原生 view 启动失败时不允许回调继续被当作有效扫码。
+    markCameraUnavailable();
+  }, [changeFacing, markCameraUnavailable]);
 
   useEffect(() => {
     if (!visible || !permission?.granted) {
@@ -230,24 +267,28 @@ export function useCameraScannerSession({
     cameraStarted,
     cameraStartedRef,
     deactivateSession,
-    markCameraUnavailable,
+    facing,
+    handleMountUnavailable,
     permissionDenied: permission?.status === "denied",
     permissionGranted: Boolean(permission?.granted),
     requestCameraPermission,
     showCamera: Boolean(
       visible && permission?.granted && availability === "ready" && cameraStarted,
     ),
+    switchFacing,
   } as const;
 }
 
 export function CameraScannerCameraView({
   accessibilityLabel,
+  facing,
   onBarcodeScanned,
   onMountUnavailable,
   style,
   testID = "camera-scanner-preview",
 }: Readonly<{
   accessibilityLabel: string;
+  facing: CameraScannerFacing;
   onBarcodeScanned(result: BarcodeScanningResult): void;
   onMountUnavailable(): void;
   style: StyleProp<ViewStyle>;
@@ -261,7 +302,7 @@ export function CameraScannerCameraView({
       barcodeScannerSettings={{
         barcodeTypes: CAMERA_SCANNER_BARCODE_TYPES,
       }}
-      facing="back"
+      facing={facing}
       onBarcodeScanned={onBarcodeScanned}
       onMountError={onMountUnavailable}
       style={style}
@@ -275,13 +316,18 @@ export function CameraScannerState({
   onRequestPermission,
   permissionDenied,
   permissionGranted,
+  permissionDeniedBodyKey = "permission.denied.body",
   stateStyle,
   t,
+  unavailableBodyKey = "unavailable.body",
 }: Readonly<{
   availability: NativeAvailability;
   permissionDenied: boolean;
   permissionGranted: boolean;
   onRequestPermission(): void;
+  /** 「被拒」「打不开」的说明按场景替换，例如登录页要告诉收银员还能用扫码枪或键盘。 */
+  permissionDeniedBodyKey?: CameraScannerCopyKey;
+  unavailableBodyKey?: CameraScannerCopyKey;
   stateStyle?: StyleProp<ViewStyle>;
   t: CameraScannerTranslate;
 }>) {
@@ -294,7 +340,7 @@ export function CameraScannerState({
         testID="camera-scanner-permission-denied"
       >
         <Text style={styles.stateTitle}>{t("permission.denied.title")}</Text>
-        <Text style={styles.stateCopy}>{t("permission.denied.body")}</Text>
+        <Text style={styles.stateCopy}>{t(permissionDeniedBodyKey)}</Text>
       </View>
     );
   }
@@ -307,7 +353,7 @@ export function CameraScannerState({
         testID="camera-scanner-unavailable"
       >
         <Text style={styles.stateTitle}>{t("unavailable.title")}</Text>
-        <Text style={styles.stateCopy}>{t("unavailable.body")}</Text>
+        <Text style={styles.stateCopy}>{t(unavailableBodyKey)}</Text>
       </View>
     );
   }
@@ -322,7 +368,7 @@ export function CameraScannerState({
         <Text style={styles.stateCopy}>{t("permission.required.body")}</Text>
         <PosButton
           icon="camera-outline"
-          label={t("action.allowCamera")}
+          label={t("action.continue")}
           onPress={onRequestPermission}
           size="medium"
           style={styles.permissionButton}

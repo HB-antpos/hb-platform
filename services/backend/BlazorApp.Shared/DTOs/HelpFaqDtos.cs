@@ -22,6 +22,9 @@ public sealed class HelpFaqTabsDto
     [JsonPropertyName("pos")]
     public List<HelpFaqGroupDto> Pos { get; set; } = new();
 
+    [JsonPropertyName("tablet")]
+    public List<HelpFaqGroupDto> Tablet { get; set; } = new();
+
     [JsonPropertyName("mobile")]
     public List<HelpFaqGroupDto> Mobile { get; set; } = new();
 }

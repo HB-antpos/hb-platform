@@ -6066,6 +6066,58 @@
         }
       }
     },
+    "/api/v1/app-updates/pos-ipad/android-ota": {
+      "get": {
+        "tags": [
+          "PosIpadAppUpdate"
+        ],
+        "parameters": [
+          {
+            "name": "runtimeVersion",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "currentUpdateId",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "currentUpdateGroupId",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "$ref": "#/components/schemas/PosIpadAndroidOtaUpdateResponseApiResult"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PosIpadAndroidOtaUpdateResponseApiResult"
+                }
+              },
+              "text/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PosIpadAndroidOtaUpdateResponseApiResult"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/stores/current/pos-settings/sync": {
       "get": {
         "tags": [
@@ -6260,6 +6312,114 @@
         }
       }
     },
+    "/api/remote-maintenance/android-client": {
+      "get": {
+        "tags": [
+          "RemoteMaintenance"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "$ref": "#/components/schemas/RemoteMaintenanceAndroidClientResponse"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RemoteMaintenanceAndroidClientResponse"
+                }
+              },
+              "text/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RemoteMaintenanceAndroidClientResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/remote-maintenance/android-register": {
+      "post": {
+        "tags": [
+          "RemoteMaintenance"
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RemoteMaintenanceAndroidRegisterRequest"
+              }
+            },
+            "text/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RemoteMaintenanceAndroidRegisterRequest"
+              }
+            },
+            "application/*+json": {
+              "schema": {
+                "$ref": "#/components/schemas/RemoteMaintenanceAndroidRegisterRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "$ref": "#/components/schemas/RemoteMaintenanceCommitResponse"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RemoteMaintenanceCommitResponse"
+                }
+              },
+              "text/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RemoteMaintenanceCommitResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/remote-maintenance/android-heartbeat": {
+      "post": {
+        "tags": [
+          "RemoteMaintenance"
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RemoteMaintenanceAndroidHeartbeatRequest"
+              }
+            },
+            "text/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RemoteMaintenanceAndroidHeartbeatRequest"
+              }
+            },
+            "application/*+json": {
+              "schema": {
+                "$ref": "#/components/schemas/RemoteMaintenanceAndroidHeartbeatRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "No Content"
+          }
+        }
+      }
+    },
     "/api/remote-maintenance/artifacts/{kind}": {
       "get": {
         "tags": [
@@ -6278,6 +6438,109 @@
         "responses": {
           "200": {
             "description": "OK"
+          }
+        }
+      }
+    },
+    "/api/v1/stores/current/screen-messages/pending": {
+      "get": {
+        "tags": [
+          "ScreenMessages"
+        ],
+        "parameters": [
+          {
+            "name": "knownHash",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "caps",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "$ref": "#/components/schemas/PosScreenMessageSyncDtoApiResult"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PosScreenMessageSyncDtoApiResult"
+                }
+              },
+              "text/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PosScreenMessageSyncDtoApiResult"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/stores/current/screen-messages/{id}/ack": {
+      "post": {
+        "tags": [
+          "ScreenMessages"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PosScreenMessageAckRequest"
+              }
+            },
+            "text/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PosScreenMessageAckRequest"
+              }
+            },
+            "application/*+json": {
+              "schema": {
+                "$ref": "#/components/schemas/PosScreenMessageAckRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "$ref": "#/components/schemas/PosScreenMessageAckResultDtoApiResult"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PosScreenMessageAckResultDtoApiResult"
+                }
+              },
+              "text/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PosScreenMessageAckResultDtoApiResult"
+                }
+              }
+            }
           }
         }
       }
@@ -6687,6 +6950,64 @@
               "text/json": {
                 "schema": {
                   "$ref": "#/components/schemas/SquareDirectOriginResponseApiResult"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/square/refunds/{refundId}/claim": {
+      "post": {
+        "tags": [
+          "Square"
+        ],
+        "parameters": [
+          {
+            "name": "refundId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SquareDirectRefundClaimRequest"
+              }
+            },
+            "text/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SquareDirectRefundClaimRequest"
+              }
+            },
+            "application/*+json": {
+              "schema": {
+                "$ref": "#/components/schemas/SquareDirectRefundClaimRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "$ref": "#/components/schemas/SquareDirectRefundClaimResponseApiResult"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SquareDirectRefundClaimResponseApiResult"
+                }
+              },
+              "text/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SquareDirectRefundClaimResponseApiResult"
                 }
               }
             }
@@ -7133,6 +7454,35 @@
               "text/json": {
                 "schema": {
                   "$ref": "#/components/schemas/StoreReceiptProfileAckResultDtoApiResult"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/supplier-assistant/token": {
+      "post": {
+        "tags": [
+          "SupplierAssistant"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "$ref": "#/components/schemas/SupplierAssistantTokenResponseApiResult"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SupplierAssistantTokenResponseApiResult"
+                }
+              },
+              "text/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SupplierAssistantTokenResponseApiResult"
                 }
               }
             }
@@ -8399,6 +8749,13 @@
           },
           "item": {
             "$ref": "#/components/schemas/CatalogLookupItemDto"
+          },
+          "candidates": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CatalogLookupItemDto"
+            },
+            "nullable": true
           }
         },
         "additionalProperties": false
@@ -9923,6 +10280,16 @@
           "idempotencyKey": {
             "type": "string",
             "nullable": true
+          },
+          "cashTenderedAmount": {
+            "type": "number",
+            "format": "double",
+            "nullable": true
+          },
+          "cashChangeAmount": {
+            "type": "number",
+            "format": "double",
+            "nullable": true
           }
         },
         "additionalProperties": false
@@ -10701,6 +11068,16 @@
           "idempotencyKey": {
             "type": "string",
             "nullable": true
+          },
+          "cashTenderedAmount": {
+            "type": "number",
+            "format": "double",
+            "nullable": true
+          },
+          "cashChangeAmount": {
+            "type": "number",
+            "format": "double",
+            "nullable": true
           }
         },
         "additionalProperties": false
@@ -10751,6 +11128,16 @@
           },
           "cashierName": {
             "type": "string",
+            "nullable": true
+          },
+          "cashTenderedAmount": {
+            "type": "number",
+            "format": "double",
+            "nullable": true
+          },
+          "cashChangeAmount": {
+            "type": "number",
+            "format": "double",
             "nullable": true
           }
         },
@@ -10954,6 +11341,16 @@
             "items": {
               "$ref": "#/components/schemas/CardTransactionDto"
             },
+            "nullable": true
+          },
+          "cashTenderedAmount": {
+            "type": "number",
+            "format": "double",
+            "nullable": true
+          },
+          "cashChangeAmount": {
+            "type": "number",
+            "format": "double",
             "nullable": true
           }
         },
@@ -13031,6 +13428,16 @@
               "$ref": "#/components/schemas/OrderHistoryPaymentDto"
             },
             "nullable": true
+          },
+          "cashTenderedAmount": {
+            "type": "number",
+            "format": "double",
+            "nullable": true
+          },
+          "cashChangeAmount": {
+            "type": "number",
+            "format": "double",
+            "nullable": true
           }
         },
         "additionalProperties": false
@@ -13618,6 +14025,20 @@
           },
           "heldOrderSource": {
             "$ref": "#/components/schemas/HeldOrderSourceDto"
+          },
+          "receiptShareToken": {
+            "type": "string",
+            "nullable": true
+          },
+          "cashTenderedAmount": {
+            "type": "number",
+            "format": "double",
+            "nullable": true
+          },
+          "cashChangeAmount": {
+            "type": "number",
+            "format": "double",
+            "nullable": true
           }
         },
         "additionalProperties": false
@@ -13865,6 +14286,60 @@
         },
         "additionalProperties": false
       },
+      "PosIpadAndroidOtaUpdateResponse": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "type": "string",
+            "nullable": true
+          },
+          "policyVersion": {
+            "type": "string",
+            "nullable": true
+          },
+          "channel": {
+            "type": "string",
+            "nullable": true
+          },
+          "runtimeVersion": {
+            "type": "string",
+            "nullable": true
+          },
+          "androidUpdateId": {
+            "type": "string",
+            "nullable": true
+          },
+          "updateGroupId": {
+            "type": "string",
+            "nullable": true
+          },
+          "releaseMessage": {
+            "type": "string",
+            "nullable": true
+          }
+        },
+        "additionalProperties": false
+      },
+      "PosIpadAndroidOtaUpdateResponseApiResult": {
+        "type": "object",
+        "properties": {
+          "success": {
+            "type": "boolean"
+          },
+          "data": {
+            "$ref": "#/components/schemas/PosIpadAndroidOtaUpdateResponse"
+          },
+          "errorCode": {
+            "type": "string",
+            "nullable": true
+          },
+          "message": {
+            "type": "string",
+            "nullable": true
+          }
+        },
+        "additionalProperties": false
+      },
       "PosIpadAppUpdateResponse": {
         "type": "object",
         "properties": {
@@ -13955,6 +14430,187 @@
           },
           "data": {
             "$ref": "#/components/schemas/PosIpadOtaUpdateResponse"
+          },
+          "errorCode": {
+            "type": "string",
+            "nullable": true
+          },
+          "message": {
+            "type": "string",
+            "nullable": true
+          }
+        },
+        "additionalProperties": false
+      },
+      "PosScreenMessageAckRequest": {
+        "type": "object",
+        "properties": {
+          "cashierId": {
+            "type": "string",
+            "nullable": true
+          },
+          "cashierName": {
+            "type": "string",
+            "nullable": true
+          },
+          "minimizeCount": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "appVersion": {
+            "type": "string",
+            "nullable": true
+          }
+        },
+        "additionalProperties": false
+      },
+      "PosScreenMessageAckResultDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "nullable": true
+          },
+          "ackedAtUtc": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "additionalProperties": false
+      },
+      "PosScreenMessageAckResultDtoApiResult": {
+        "type": "object",
+        "properties": {
+          "success": {
+            "type": "boolean"
+          },
+          "data": {
+            "$ref": "#/components/schemas/PosScreenMessageAckResultDto"
+          },
+          "errorCode": {
+            "type": "string",
+            "nullable": true
+          },
+          "message": {
+            "type": "string",
+            "nullable": true
+          }
+        },
+        "additionalProperties": false
+      },
+      "PosScreenMessageDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "nullable": true
+          },
+          "body": {
+            "type": "string",
+            "nullable": true
+          },
+          "isUrgent": {
+            "type": "boolean"
+          },
+          "senderName": {
+            "type": "string",
+            "nullable": true
+          },
+          "targetAllDevices": {
+            "type": "boolean"
+          },
+          "createdAtUtc": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "expiresAtUtc": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "images": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PosScreenMessageImageDto"
+            },
+            "nullable": true
+          },
+          "kind": {
+            "type": "string",
+            "nullable": true
+          },
+          "scorePercent": {
+            "type": "integer",
+            "format": "int32",
+            "nullable": true
+          },
+          "capturedAtUtc": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          }
+        },
+        "additionalProperties": false
+      },
+      "PosScreenMessageImageDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "nullable": true
+          },
+          "url": {
+            "type": "string",
+            "nullable": true
+          },
+          "width": {
+            "type": "integer",
+            "format": "int32",
+            "nullable": true
+          },
+          "height": {
+            "type": "integer",
+            "format": "int32",
+            "nullable": true
+          },
+          "role": {
+            "type": "string",
+            "nullable": true
+          }
+        },
+        "additionalProperties": false
+      },
+      "PosScreenMessageSyncDto": {
+        "type": "object",
+        "properties": {
+          "changed": {
+            "type": "boolean"
+          },
+          "hash": {
+            "type": "string",
+            "nullable": true
+          },
+          "messages": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PosScreenMessageDto"
+            },
+            "nullable": true
+          },
+          "serverTimeUtc": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "additionalProperties": false
+      },
+      "PosScreenMessageSyncDtoApiResult": {
+        "type": "object",
+        "properties": {
+          "success": {
+            "type": "boolean"
+          },
+          "data": {
+            "$ref": "#/components/schemas/PosScreenMessageSyncDto"
           },
           "errorCode": {
             "type": "string",
@@ -14225,6 +14881,121 @@
         ],
         "type": "string"
       },
+      "RemoteMaintenanceAndroidArtifact": {
+        "type": "object",
+        "properties": {
+          "version": {
+            "type": "string",
+            "nullable": true
+          },
+          "versionCode": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "versionName": {
+            "type": "string",
+            "nullable": true
+          },
+          "fileName": {
+            "type": "string",
+            "nullable": true
+          },
+          "sha256": {
+            "type": "string",
+            "nullable": true
+          },
+          "sizeBytes": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "packageName": {
+            "type": "string",
+            "nullable": true
+          },
+          "signingCertificateSha256": {
+            "type": "string",
+            "nullable": true
+          },
+          "downloadUrl": {
+            "type": "string",
+            "nullable": true
+          }
+        },
+        "additionalProperties": false
+      },
+      "RemoteMaintenanceAndroidClientResponse": {
+        "type": "object",
+        "properties": {
+          "idServer": {
+            "type": "string",
+            "nullable": true
+          },
+          "relayServer": {
+            "type": "string",
+            "nullable": true
+          },
+          "publicKey": {
+            "type": "string",
+            "nullable": true
+          },
+          "artifact": {
+            "$ref": "#/components/schemas/RemoteMaintenanceAndroidArtifact"
+          }
+        },
+        "additionalProperties": false
+      },
+      "RemoteMaintenanceAndroidHeartbeatRequest": {
+        "type": "object",
+        "properties": {
+          "deviceId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "monitorToken": {
+            "type": "string",
+            "nullable": true
+          },
+          "sequence": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "clientVersion": {
+            "type": "string",
+            "nullable": true
+          },
+          "serviceStatus": {
+            "type": "string",
+            "nullable": true
+          }
+        },
+        "additionalProperties": false
+      },
+      "RemoteMaintenanceAndroidRegisterRequest": {
+        "type": "object",
+        "properties": {
+          "operationId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "rustdeskId": {
+            "type": "string",
+            "nullable": true
+          },
+          "clientVersion": {
+            "type": "string",
+            "nullable": true
+          },
+          "password": {
+            "type": "string",
+            "nullable": true
+          },
+          "deviceModel": {
+            "type": "string",
+            "nullable": true
+          }
+        },
+        "additionalProperties": false
+      },
       "RemoteMaintenanceCommitRequest": {
         "type": "object",
         "properties": {
@@ -14241,6 +15012,24 @@
             "nullable": true
           },
           "password": {
+            "type": "string",
+            "nullable": true
+          }
+        },
+        "additionalProperties": false
+      },
+      "RemoteMaintenanceCommitResponse": {
+        "type": "object",
+        "properties": {
+          "deviceId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "monitorToken": {
+            "type": "string",
+            "nullable": true
+          },
+          "heartbeatUrl": {
             "type": "string",
             "nullable": true
           }
@@ -15667,6 +16456,69 @@
         },
         "additionalProperties": false
       },
+      "SquareDirectRefundClaimRequest": {
+        "type": "object",
+        "properties": {
+          "environment": {
+            "type": "string",
+            "nullable": true
+          },
+          "paymentId": {
+            "type": "string",
+            "nullable": true
+          },
+          "amountMoney": {
+            "$ref": "#/components/schemas/SquareMoneyDto"
+          },
+          "cashierId": {
+            "type": "string",
+            "nullable": true
+          },
+          "authorizedBy": {
+            "type": "string",
+            "nullable": true
+          }
+        },
+        "additionalProperties": false
+      },
+      "SquareDirectRefundClaimResponse": {
+        "type": "object",
+        "properties": {
+          "refundId": {
+            "type": "string",
+            "nullable": true
+          },
+          "environment": {
+            "type": "string",
+            "nullable": true
+          },
+          "paymentId": {
+            "type": "string",
+            "nullable": true
+          }
+        },
+        "additionalProperties": false
+      },
+      "SquareDirectRefundClaimResponseApiResult": {
+        "type": "object",
+        "properties": {
+          "success": {
+            "type": "boolean"
+          },
+          "data": {
+            "$ref": "#/components/schemas/SquareDirectRefundClaimResponse"
+          },
+          "errorCode": {
+            "type": "string",
+            "nullable": true
+          },
+          "message": {
+            "type": "string",
+            "nullable": true
+          }
+        },
+        "additionalProperties": false
+      },
       "SquareLocationDto": {
         "type": "object",
         "properties": {
@@ -16522,6 +17374,52 @@
           "data": {
             "type": "string",
             "nullable": true
+          },
+          "errorCode": {
+            "type": "string",
+            "nullable": true
+          },
+          "message": {
+            "type": "string",
+            "nullable": true
+          }
+        },
+        "additionalProperties": false
+      },
+      "SupplierAssistantTokenResponse": {
+        "type": "object",
+        "properties": {
+          "accessToken": {
+            "type": "string",
+            "nullable": true
+          },
+          "expiresAtUtc": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "storeCode": {
+            "type": "string",
+            "nullable": true
+          },
+          "deviceCode": {
+            "type": "string",
+            "nullable": true
+          },
+          "apiOrigin": {
+            "type": "string",
+            "nullable": true
+          }
+        },
+        "additionalProperties": false
+      },
+      "SupplierAssistantTokenResponseApiResult": {
+        "type": "object",
+        "properties": {
+          "success": {
+            "type": "boolean"
+          },
+          "data": {
+            "$ref": "#/components/schemas/SupplierAssistantTokenResponse"
           },
           "errorCode": {
             "type": "string",

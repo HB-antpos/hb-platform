@@ -35,6 +35,9 @@ public sealed class PosSettingsService : IPosSettingsService
     private readonly IPosSettingsLocalStore _store;
     private readonly IReadOnlyList<IPosSettingBinding> _bindings;
     private readonly HashSet<string> _knownKeys;
+
+    // 本版本认识的键集合的签名（排序后拼接）。随快照一起落盘，用来识别「快照是在认识更少键的旧版本上存下的」。
+    private readonly string _keySignature;
     private readonly DeviceAuthorizationState _authorization;
     private readonly IOperationAuditLogger? _audit;
     private readonly IAppVersionProvider? _versionProvider;
@@ -81,6 +84,7 @@ public sealed class PosSettingsService : IPosSettingsService
         _store = store;
         _bindings = bindings;
         _knownKeys = bindings.Select(binding => binding.Key).ToHashSet(StringComparer.Ordinal);
+        _keySignature = string.Join('|', _knownKeys.OrderBy(key => key, StringComparer.Ordinal));
         _authorization = authorization;
         _audit = audit;
         _versionProvider = versionProvider;
@@ -351,7 +355,12 @@ public sealed class PosSettingsService : IPosSettingsService
         try
         {
             await EnsureLoadedAsync(storeCode, cancellationToken);
-            knownHash = _state.Hash;
+            // 快照是在认识键集合不同的版本上存下的（升级后常见）：服务端的指纹覆盖它下发的全部键，
+            // 而那一版丢掉了不认识的键，带着旧指纹问「没变吧」只会得到「没变化」、新键永远不应用。
+            // 这种情况不带指纹，强制完整拉取一遍；落盘时盖上本版本的签名，之后恢复正常的指纹比较。
+            knownHash = string.Equals(_state.KeySignature, _keySignature, StringComparison.Ordinal)
+                ? _state.Hash
+                : null;
         }
         catch (Exception ex) when (!IsCancellation(ex, cancellationToken))
         {
@@ -440,7 +449,9 @@ public sealed class PosSettingsService : IPosSettingsService
         ClearFailureState();
         if (sync.Changed)
         {
-            ConsoleLog.Write(LogCategory, $"applied store={storeCode} managedKeys={applied.Values.Count}");
+            ConsoleLog.Write(
+                LogCategory,
+                $"applied store={storeCode} managedKeys={applied.Values.Count} values=[{FormatAppliedValues(applied.Values, actualAfter)}]");
         }
 
         var ackPending = false;
@@ -547,6 +558,7 @@ public sealed class PosSettingsService : IPosSettingsService
         {
             StoreCode = storeCode,
             Hash = sync.Changed ? sync.Hash : state.Hash,
+            KeySignature = _keySignature,
             Values = target,
             SyncedAtUtc = _timeProvider.GetUtcNow(),
             Overrides = new Dictionary<string, bool>(),
@@ -854,6 +866,27 @@ public sealed class PosSettingsService : IPosSettingsService
     }
 
     private static string Flag(bool value) => value ? "true" : "false";
+
+    /// <summary>
+    /// 把本次应用的总部下发项格式化成「键=总部值(src=来源层级,local=本机实际值)」，按键名排序后用分号连接，
+    /// 方便在中心日志里直接核对「下发的是什么、本机最终是什么」。
+    /// 总部值与本机实际值不一致（例如某个开关写入失败）时两者会同时可见；本机读不到时 local 记为 ?。
+    /// 只含开关的键名、布尔值和来源层级，不含门店之外的任何业务数据。
+    /// </summary>
+    internal static string FormatAppliedValues(
+        IReadOnlyDictionary<string, PosSettingStoredValue> managed,
+        IReadOnlyDictionary<string, bool> actual)
+    {
+        return string.Join(
+            "; ",
+            managed
+                .OrderBy(pair => pair.Key, StringComparer.Ordinal)
+                .Select(pair =>
+                {
+                    var local = actual.TryGetValue(pair.Key, out var actualValue) ? Flag(actualValue) : "?";
+                    return $"{pair.Key}={Flag(pair.Value.Value)}(src={pair.Value.Source},local={local})";
+                }));
+    }
 
     private string? CurrentStoreCode()
     {

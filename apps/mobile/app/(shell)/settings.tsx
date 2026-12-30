@@ -6,7 +6,6 @@ import {
   AccessibilityInfo,
   Alert,
   findNodeHandle,
-  InteractionManager,
   Modal as NativeModal,
   Platform,
   Pressable,
@@ -15,7 +14,9 @@ import {
   View,
   type StyleProp,
   type ViewStyle,
+  type ViewInstance,
 } from "react-native";
+import { runAfterInteractions } from "@/shared/utils/run-after-interactions";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import {
   Button,
@@ -53,6 +54,13 @@ import {
 } from "@/modules/printer/device-list";
 import { isBlePrintingSupported } from "@/modules/printer/native";
 import { usePrinterStore, useReceiptPrinterStore, type PrinterConnectionState } from "@/modules/printer/state";
+import { BleScannerSettingsSheet } from "@/modules/scanner/ble/BleScannerSettingsSheet";
+import {
+  buildBleScannerRowSubtitle,
+  resolveBleScannerBadge,
+} from "@/modules/scanner/ble/ble-scanner-presentation";
+import { isBleScannerFeatureAvailable } from "@/modules/scanner/ble/ble-scanner-service";
+import { useBleScannerStore } from "@/modules/scanner/ble/ble-scanner-state";
 import type { PrinterDevice } from "@/modules/printer/types";
 import { i18n, setAppLanguage } from "@/shared/i18n/i18n";
 import { resolveLocalizedErrorMessage } from "@/shared/i18n/error-message";
@@ -75,12 +83,13 @@ import {
   resolveRoleTag,
   resolveRuntimeVersionLabel,
 } from "@/modules/settings/settings-summary";
+import { AvatarReminderCard } from "@/modules/employee-avatar/reminder-card";
 import { IdentityCard, SectionBlock, SettingsRow, StatusDotLabel, SummaryPill, ValueRow } from "@/modules/settings/ui";
 import { HoldTimeSlider } from "@/modules/floating-language/HoldTimeSlider";
 import { AddAccountView, useAccountSwitchActions, useAccountSwitchStore } from "@/modules/account-switch";
 import { signOutAll, signOutCurrent } from "@/modules/account-switch/account-switch-service";
 import { normalizeGuid } from "@/modules/account-switch/vault";
-import { isRequiredLocationError } from "@/modules/attendance/required-location";
+import { isPreciseLocationRequiredError, isRequiredLocationError } from "@/modules/attendance/required-location";
 import {
   buildAppUpdateInfoRows,
   formatAppPackageVersion,
@@ -111,7 +120,11 @@ import {
 } from "@/modules/product-maintenance/offline-eligibility";
 import { useOfflineCatalogStore } from "@/modules/product-maintenance/offline-catalog/offline-catalog-store";
 import { useStores } from "@/modules/shop/use-stores";
+import { useIsTemporaryRoute } from "@/modules/navigation/store";
 import { NETWORK_TEST_ROUTE, useNetworkTestAvailable } from "@/modules/network-test";
+import { CHAT_ROUTES } from "@/modules/chat/routes";
+import { LocalHistorySetting } from "@/modules/chat/local-history-setting";
+import { useCanCall } from "@/modules/chat/use-call";
 import { HB_COLORS, HB_RADIUS, HB_SPACING } from "@/shared/theme/tokens";
 
 function resolveDeviceStatusText(
@@ -197,10 +210,10 @@ function AccessibleSettingsModal({
   onDismiss,
   children,
 }: AccessibleSettingsModalProps) {
-  const headingRef = useRef<View>(null);
+  const headingRef = useRef<ViewInstance>(null);
 
   const focusHeading = () => {
-    InteractionManager.runAfterInteractions(() => {
+    runAfterInteractions(() => {
       const headingHandle = findNodeHandle(headingRef.current);
       if (headingHandle) {
         AccessibilityInfo.setAccessibilityFocus(headingHandle);
@@ -267,7 +280,7 @@ interface CompactRowProps {
   accessibilityLabel?: string;
   disabled?: boolean;
   testID?: string;
-  actionRef?: RefObject<View | null>;
+  actionRef?: RefObject<ViewInstance | null>;
 }
 
 function CompactRow({
@@ -414,6 +427,7 @@ function PrinterDeviceList({
 export default function Settings() {
   const router = useRouter();
   const networkTestAvailable = useNetworkTestAvailable();
+  const canCall = useCanCall();
   // 「更多设置」是同一个设置路由的另一种视图（?view=more）：这样诊断、服务器设置等弹层的状态与处理函数都留在本组件里，
   // 手势返回 / 安卓返回键也自然回到设置首页。
   const { view: viewParam } = useLocalSearchParams<{ view?: string | string[] }>();
@@ -464,6 +478,11 @@ export default function Settings() {
   const autoReconnectPaused = usePrinterStore((state) => state.autoReconnectPaused);
   const savedReceiptPrinter = useReceiptPrinterStore((state) => state.savedPrinter);
   const receiptPrinterStatus = useReceiptPrinterStore((state) => state.status);
+  // BLE 扫码枪：旧原生包（OTA 推到没有 ble-plx 的包）或 iOS 审核态整行隐藏。
+  const bleScannerStatus = useBleScannerStore((state) => state.status);
+  const bleScannerAvailable = isBleScannerFeatureAvailable();
+  const bleScannerBadge = resolveBleScannerBadge(bleScannerStatus);
+  const [bleScannerVisible, setBleScannerVisible] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [rawPrinters, setRawPrinters] = useState<PrinterDevice[]>([]);
   const [printerBusy, setPrinterBusy] = useState(false);
@@ -487,15 +506,16 @@ export default function Settings() {
   const [activationMode, setActivationMode] = useState<MobileDeviceActivationMode>("redeem");
   const [offlineDataVisible, setOfflineDataVisible] = useState(false);
   const modalReturnFocusHandleRef = useRef<number | null>(null);
-  const diagnosticsAboutTriggerRef = useRef<View>(null);
-  const deviceTriggerRef = useRef<View>(null);
-  const labelPrinterTriggerRef = useRef<View>(null);
-  const receiptPrinterTriggerRef = useRef<View>(null);
-  const apiHostTriggerRef = useRef<View>(null);
-  const offlineDataTriggerRef = useRef<View>(null);
+  const diagnosticsAboutTriggerRef = useRef<ViewInstance>(null);
+  const deviceTriggerRef = useRef<ViewInstance>(null);
+  const labelPrinterTriggerRef = useRef<ViewInstance>(null);
+  const receiptPrinterTriggerRef = useRef<ViewInstance>(null);
+  const bleScannerTriggerRef = useRef<ViewInstance>(null);
+  const apiHostTriggerRef = useRef<ViewInstance>(null);
+  const offlineDataTriggerRef = useRef<ViewInstance>(null);
 
-  const rememberModalTrigger = (triggerRef: RefObject<View | null>) => {
-    modalReturnFocusHandleRef.current = findNodeHandle(triggerRef.current);
+  const rememberModalTrigger = (triggerRef: RefObject<ViewInstance | null>) => {
+    modalReturnFocusHandleRef.current = findNodeHandle(triggerRef.current) ?? null;
   };
 
   const restoreModalTriggerFocus = () => {
@@ -503,7 +523,7 @@ export default function Settings() {
     if (!triggerHandle) {
       return;
     }
-    InteractionManager.runAfterInteractions(() => {
+    runAfterInteractions(() => {
       AccessibilityInfo.setAccessibilityFocus(triggerHandle);
     });
   };
@@ -540,9 +560,11 @@ export default function Settings() {
   const showProfileAction = shouldShowProfileAction(settingsAuthMode);
   const canViewDeviceCard = Boolean(user || deviceSession || accountBinding);
   // 离线商品数据只对设备注册绑定会话开放，与商品查询页的离线资格口径一致。
+  const productQueryViewOnly = useIsTemporaryRoute("product-query");
   const offlineEligible = isOfflineProductQueryEligible({
     sessionKind,
     hasStoredDeviceSession: hasStoredDeviceSession(deviceSession),
+    viewOnly: productQueryViewOnly,
   });
   const { selectedStore: offlineSelectedStore, selectedStoreCode: offlineSelectedStoreCode } =
     useStores();
@@ -772,6 +794,8 @@ export default function Settings() {
     deviceReady,
     labelPrinterError: printerStatus === "error",
     receiptPrinterError: receiptPrinterStatus === "error",
+    // 已保存但重连超时 / 电量低；正常休眠不算。
+    bleScannerAttention: bleScannerAvailable && bleScannerStatus.attention,
   });
   const currentApiHostPreset = API_HOST_PRESETS.find(
     (preset) => normalizeApiHost(apiHost) === preset.host
@@ -910,7 +934,7 @@ export default function Settings() {
     await setAppLanguage(nextLanguage);
   };
 
-  const openDiagnostics = (triggerRef: RefObject<View | null>) => {
+  const openDiagnostics = (triggerRef: RefObject<ViewInstance | null>) => {
     rememberModalTrigger(triggerRef);
     setDiagnosticsVisible(true);
   };
@@ -920,9 +944,19 @@ export default function Settings() {
     setDeviceSettingsVisible(true);
   };
 
-  const openPrinterSettings = (triggerRef: RefObject<View | null>) => {
+  const openPrinterSettings = (triggerRef: RefObject<ViewInstance | null>) => {
     rememberModalTrigger(triggerRef);
     setPrinterSettingsVisible(true);
+  };
+
+  const openBleScannerSettings = () => {
+    rememberModalTrigger(bleScannerTriggerRef);
+    setBleScannerVisible(true);
+  };
+
+  const dismissBleScannerSettings = () => {
+    setBleScannerVisible(false);
+    restoreModalTriggerFocus();
   };
 
   const openApiHostSettings = () => {
@@ -1010,7 +1044,9 @@ export default function Settings() {
     } catch (error) {
       Alert.alert(
         t("dialogs.refreshFailedTitle"),
-        isRequiredLocationError(error)
+        isPreciseLocationRequiredError(error)
+          ? t("dialogs.preciseLocationRequiredMessage")
+          : isRequiredLocationError(error)
           ? t("dialogs.locationRequiredMessage")
           : getErrorMessage(error, "dialogs.refreshFailedMessage")
       );
@@ -1274,6 +1310,18 @@ export default function Settings() {
                 testID="settings-network-test"
               />
             ) : null}
+            {/* 来电检查：锁屏收不到视频 / 语音来电时看这里；没有通话权限、安装包不带通话时不显示。 */}
+            {canCall ? (
+              <SettingsRow
+                divider
+                icon="phone-ring-outline"
+                title={t("more.callCheck")}
+                subtitle={t("more.callCheckSummary")}
+                onPress={() => router.push(CHAT_ROUTES.callCheck as Parameters<typeof router.push>[0])}
+                accessibilityLabel={t("more.callCheck")}
+                testID="settings-call-check"
+              />
+            ) : null}
           </SectionBlock>
 
           <SectionBlock title={t("more.privacyGroup")}>
@@ -1284,6 +1332,7 @@ export default function Settings() {
               onPress={() => router.push("/privacy")}
               accessibilityLabel={t("privacy.openPolicy")}
             />
+            <LocalHistorySetting />
             {/* 数据权利说明默认折叠：英文约 190 字符，原先常驻首页占 3 行；展开后必须完整可读。 */}
             <SettingsRow
               divider
@@ -1371,12 +1420,15 @@ export default function Settings() {
             </Text>
           </View>
 
+          {identityKind === "account" && showProfileAction ? <AvatarReminderCard /> : null}
+
           {/* 名片：账号名片（含个人码二维码）/ 设备名片 / 未登录。个人码直接在首屏，点开仍是原来的弹层（放大、刷新、打印）。 */}
           <View testID="settings-group-account">
             {identityKind === "account" ? (
               <IdentityCard
                 testID="settings-identity"
                 initial={resolveAvatarInitial(identityName)}
+                avatarUserGuid={user?.userGUID}
                 name={identityName}
                 roleLabel={roleTag?.label}
                 roleExtra={roleTag?.extra}
@@ -1508,6 +1560,24 @@ export default function Settings() {
               onPress={() => openPrinterSettings(receiptPrinterTriggerRef)}
               accessibilityLabel={t("overview.managePrinters")}
             />
+            {bleScannerAvailable ? (
+              <SettingsRow
+                divider
+                icon="barcode-scan"
+                title={t("bleScanner.title")}
+                subtitle={buildBleScannerRowSubtitle(bleScannerStatus, t)}
+                right={
+                  <StatusDotLabel
+                    label={t(`bleScanner.state.${bleScannerBadge.key}`)}
+                    tone={bleScannerBadge.tone}
+                  />
+                }
+                actionRef={bleScannerTriggerRef}
+                onPress={openBleScannerSettings}
+                accessibilityLabel={t("bleScanner.manage")}
+                testID="settings-ble-scanner"
+              />
+            ) : null}
             {offlineEligible ? (
               <SettingsRow
                 divider
@@ -1616,6 +1686,10 @@ export default function Settings() {
           ) : null}
         </ScrollView>
       )}
+      {/* 详情 / 搜索 / 测试在同一个 BusinessSheet 里切换，不连开两个原生 Modal。 */}
+      {bleScannerAvailable ? (
+        <BleScannerSettingsSheet visible={bleScannerVisible} onDismiss={dismissBleScannerSettings} />
+      ) : null}
       <DeviceActivationDialog
         visible={activationVisible}
         mode={activationMode}

@@ -53,6 +53,28 @@ test("待选队列先进先出，同码两次扫码是两个条目并标记疑�
   assert.equal(queue.current, null);
 });
 
+test("待选队列可逐条替换内容：编号、顺序、入队时间不变，没有变化时不换快照", () => {
+  const queue = new PendingScanChoiceQueue<string>({ now: () => 1_000 });
+  const first = queue.tryEnqueue("5237", "old");
+  const second = queue.tryEnqueue("9999", "keep");
+  assert.ok(first && second);
+
+  const before = queue.snapshot();
+  assert.equal(queue.updatePayloads((entry) => entry.payload), false);
+  assert.equal(queue.snapshot(), before);
+
+  assert.equal(
+    queue.updatePayloads((entry) =>
+      entry.lookupCode === "5237" ? "new" : entry.payload,
+    ),
+    true,
+  );
+  assert.deepEqual(queue.current, { ...first, payload: "new" });
+  assert.equal(queue.get(second.id), second);
+  // 按编号仍能选定 / 放弃替换后的条目。
+  assert.equal(queue.remove(first.id)?.payload, "new");
+});
+
 test("待选队列满了拒收，不静默丢弃已有条目", () => {
   const queue = new PendingScanChoiceQueue<number>();
   for (let index = 0; index < PENDING_SCAN_CHOICE_CAPACITY; index += 1) {

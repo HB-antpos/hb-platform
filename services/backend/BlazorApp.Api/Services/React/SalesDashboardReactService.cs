@@ -5191,8 +5191,13 @@ namespace BlazorApp.Api.Services.React
                 // 历史日期的 StoreSales 完成快照已经由后台任务写入状态表；只要统计表确实有行，
                 // 这里无需为了每次报表请求再次扫描 POSM/HBSales 原始单据。当天或未认证日期仍走来源身份核验。
                 var certifiedDates = await GetCertifiedStoreStatisticDatesAsync(expectedDates);
+                // HBSales 断开后窗口内的统计已冻结、不能重算；此时来源只剩 POSM，再核验会把只有旧系统单据的
+                // 分店永远判缺，报表一直停在“补算尚未完成”，因此直接以已沉淀的统计为准。
                 var uncertifiedDates = expectedDates
-                    .Where(date => !certifiedDates.Contains(date.Date))
+                    .Where(date =>
+                        !certifiedDates.Contains(date.Date)
+                        && !SalesStatisticsHBSalesHistoryWindow.IsFrozen(date)
+                    )
                     .ToList();
                 if (uncertifiedDates.Count == 0)
                     return new List<DateTime>();
@@ -5327,12 +5332,19 @@ namespace BlazorApp.Api.Services.React
         {
             return await ReadReportSnapshotAsync(async () =>
             {
-                var expectedDates = EnumerateReportDates(startDate, endDate);
+                // HBSales 断开后窗口内的分时统计已冻结、不能重算，以已沉淀的统计为准（与分店日统计同口径）；
+                // 分时没有 StoreSales 那样的完成标记，若继续只按 POSM 核验，同期落在旧系统时期就永远判缺。
+                var expectedDates = EnumerateReportDates(startDate, endDate)
+                    .Where(date => !SalesStatisticsHBSalesHistoryWindow.IsFrozen(date))
+                    .ToList();
                 if (expectedDates.Count == 0)
                     return new List<DateTime>();
 
+                // 冻结窗口连续且远长于单次核验上限，剩余日期必然连续，首尾就是需要核验的范围。
+                var verifyStart = expectedDates[0];
+                var verifyEnd = expectedDates[^1];
                 var query = _context.Db.Queryable<HourlySalesStatistic>()
-                    .Where(s => s.Date >= startDate && s.Date <= endDate);
+                    .Where(s => s.Date >= verifyStart && s.Date <= verifyEnd);
                 if (branchCodes.Count > 0)
                 {
                     query = query.Where(s => s.BranchCode != null && branchCodes.Contains(s.BranchCode));
@@ -5352,8 +5364,8 @@ namespace BlazorApp.Api.Services.React
                 // 分时统计与分店日统计同源：HBSales 历史窗口内期望分店必须取 POSM 与 HBSales 并集，
                 // 否则只在旧系统有单据的分店会被当成“不该有数据”，缺口永远不会触发补算。
                 var expectedSalesBranchesByDate = await GetStoreSalesSourceBranchCodesByDateAsync(
-                    startDate,
-                    endDate,
+                    verifyStart,
+                    verifyEnd,
                     branchCodes
                 );
                 if (expectedSalesBranchesByDate == null)

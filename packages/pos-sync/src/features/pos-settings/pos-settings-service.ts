@@ -22,6 +22,11 @@ export const POS_SETTING_KEYS = {
   cashMovementEnabled: "cashMovement.enabled",
   manualCard: "payment.manualCard",
   voucher: "payment.voucher",
+  /**
+   * 客显小票二维码：开启后付款完成页多一个「显示小票二维码」按钮。
+   * 只有带客显的大屏端会绑定这个键；没绑定的端收到下发值时按「不认识的键」直接忽略（见 parseSettings）。
+   */
+  customerDisplayReceiptQr: "customerDisplay.receiptQr",
 } as const;
 
 export const POS_SETTINGS_SYNC_INTERVAL_MS = 60_000;

@@ -208,6 +208,18 @@ public class ControllerAuthorizationMetadataTests
             nameof(ReactStoreUsersController.UpdatePassword),
             Permissions.Users.ResetStoreStaffPassword
         );
+        yield return Policy<ReactStoreUsersController>(
+            nameof(ReactStoreUsersController.GetTemporaryAccess),
+            Permissions.Users.GrantTemporaryAccess
+        );
+        yield return Policy<ReactStoreUsersController>(
+            nameof(ReactStoreUsersController.GrantTemporaryAccess),
+            Permissions.Users.GrantTemporaryAccess
+        );
+        yield return Policy<ReactStoreUsersController>(
+            nameof(ReactStoreUsersController.RevokeTemporaryAccess),
+            Permissions.Users.GrantTemporaryAccess
+        );
 
         yield return Policy<ReactPromotionsController>(
             nameof(ReactPromotionsController.Grid),
@@ -759,6 +771,10 @@ public class ControllerAuthorizationMetadataTests
         );
         yield return Policy<ReactAdvertisementsController>(
             nameof(ReactAdvertisementsController.StoreOptions),
+            Permissions.Advertisements.View
+        );
+        yield return Policy<ReactAdvertisementsController>(
+            nameof(ReactAdvertisementsController.DeviceOptions),
             Permissions.Advertisements.View
         );
         yield return Policy<ReactAdvertisementsController>(

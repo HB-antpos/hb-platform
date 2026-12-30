@@ -6,6 +6,7 @@ import {
   buildStableAndroidDownloadUrl,
   diffNativePolicyForm,
   diffOtaPolicyForm,
+  formatOtaAdditionalTarget,
   isPolicyConflict,
   mergeHandheldPolicyCandidates,
   parseBuildNumber,
@@ -13,7 +14,10 @@ import {
   parseHandheldBuildNumber,
   pickHandheldIosDownload,
   pickNativeDownloadRelease,
+  readApiErrorCode,
   resolveAppDownloadsSection,
+  resolveHandheldBlockedReason,
+  selectableOtaReleases,
   validateHandheldCandidate,
   validateHandheldPolicy,
   validateNativePolicy,
@@ -268,6 +272,15 @@ assert.equal(resolveAppDownloadsSection("mobile", "native"), "mobile-native");
 assert.equal(resolveAppDownloadsSection("mobile", "ota"), "mobile-ota");
 assert.equal(resolveAppDownloadsSection("ipad", "native"), "ipad-native");
 assert.equal(resolveAppDownloadsSection("ipad", "ota"), "ipad-ota");
+// 安卓 Pad POS：原生（APK + 最低构建号）与 OTA 各一个分区，不与 iPad 共用。
+assert.equal(
+  resolveAppDownloadsSection("android-pad", "native"),
+  "android-pad-native",
+);
+assert.equal(
+  resolveAppDownloadsSection("android-pad", "ota"),
+  "android-pad-ota",
+);
 assert.equal(resolveAppDownloadsSection("handheld", "native"), "pos-handheld");
 assert.equal(resolveAppDownloadsSection("handheld", "ota"), "pos-handheld");
 
@@ -419,5 +432,83 @@ assert.deepEqual(
     targetReleaseId: "u-2",
   }),
   ["required", "release"],
+);
+
+// 安卓平板 APK 的稳定下载入口走 pos-ipad 路径，环境放 query。
+assert.equal(
+  buildStableAndroidDownloadUrl(
+    "https://hotbargain.vip/api",
+    "pos-ipad",
+    "preview",
+  ),
+  "https://hotbargain.vip/api/mobile-app-builds/pos-ipad/android-latest/download?profile=preview",
+);
+
+// 业务错误码：HTTP 4xx 在响应体里，HTTP 200 的业务失败挂在 error.code。
+assert.equal(
+  readApiErrorCode({
+    response: { status: 400, data: { errorCode: "TARGET_STORES_INVALID" } },
+  }),
+  "TARGET_STORES_INVALID",
+);
+assert.equal(
+  readApiErrorCode(
+    Object.assign(new Error("x"), { code: "OTA_PLATFORM_INVALID" }),
+  ),
+  "OTA_PLATFORM_INVALID",
+);
+assert.equal(readApiErrorCode(new Error("network")), null);
+assert.equal(readApiErrorCode(null), null);
+
+// 手持候选不可激活的三类原因（同 Web）。
+assert.equal(
+  resolveHandheldBlockedReason("OTA_CANDIDATE_NOT_CHANNEL_HEAD"),
+  "otaNotHead",
+);
+assert.equal(
+  resolveHandheldBlockedReason("POS_HANDHELD_OTA_CANDIDATE_NOT_CHANNEL_HEAD"),
+  "otaNotHead",
+);
+assert.equal(
+  resolveHandheldBlockedReason(
+    "POS_HANDHELD_UPDATE_CANDIDATE_FINGERPRINT_MISMATCH",
+  ),
+  "fingerprintMismatch",
+);
+assert.equal(resolveHandheldBlockedReason("SOMETHING_ELSE"), "notActivatable");
+assert.equal(resolveHandheldBlockedReason(null), "notActivatable");
+
+// 员工端 OTA：旧版登记不能再选，但当前仍绑定的那条保留展示。
+const otaRows = [
+  { id: "new", legacy: false },
+  { id: "old-bound", legacy: true },
+  { id: "old", legacy: true },
+];
+assert.deepEqual(
+  selectableOtaReleases(otaRows, "old-bound").map((item) => item.id),
+  ["new", "old-bound"],
+);
+assert.deepEqual(
+  selectableOtaReleases(otaRows, null).map((item) => item.id),
+  ["new"],
+);
+
+// 附加目标：Runtime · Update Group 前 8 位；发布已不在列表时退回发布 ID。
+const additionalReleases = [
+  { id: "rel-1", runtimeVersion: "1.0.14", updateGroupId: "0f4c1a2b-9d8e" },
+];
+assert.equal(
+  formatOtaAdditionalTarget(
+    { targetReleaseId: "rel-1", targetRuntimeVersion: null },
+    additionalReleases,
+  ),
+  "1.0.14 · 0f4c1a2b",
+);
+assert.equal(
+  formatOtaAdditionalTarget(
+    { targetReleaseId: "missing-release", targetRuntimeVersion: "1.0.15" },
+    additionalReleases,
+  ),
+  "1.0.15 · missing-",
 );
 console.log("app-downloads logic tests: ok");

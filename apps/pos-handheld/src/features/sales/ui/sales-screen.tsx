@@ -66,6 +66,7 @@ import {
 
 import type { CartLine, CartSnapshot } from "@/core/contracts";
 import type { NewTransactionGate } from "@/core/contracts/app-updates";
+import { foregroundActivityPacer } from "@/core/performance/foreground-activity-pacer";
 import { MAX_MANUAL_UNIT_PRICE_DISPLAY } from "@/features/sales/domain";
 import { scanTiming } from "@/features/sales/runtime/scan-timing";
 import {
@@ -95,6 +96,13 @@ const CART_LINE_REMOVE_ACTION_WIDTH = 96;
 const CART_LINE_SWIPE_ACTIVATION_DISTANCE = 12;
 const COMPACT_CART_HEADER_HEIGHT = 24;
 const COMPACT_PRODUCT_ENTRY_HEIGHT = 96;
+// 紧凑布局的状态条是单行横滑、错误排在最末位（通常在屏幕外）；
+// 收银员必须看到的阻断原因改用整行横幅。
+const COMPACT_BANNER_ERROR_CODES: ReadonlySet<string> = new Set([
+  "terminal-recovery-required",
+  "authorization-denied",
+  "new-transactions-disabled",
+]);
 
 type LineEditMode =
   "quantity" | "price" | "discount-amount" | "discount-percent";
@@ -120,6 +128,11 @@ type SalesUtilityAction = "reprint" | "drawer";
 
 export type SalesScreenProps = Readonly<{
   presenter: SalesPresenter;
+  /**
+   * 商品目录正在后台更新（含注册后首次全量导入）。导入会给收银让路，但首枪仍可能稍慢，
+   * 状态区给一条不打扰的提示；不传等同未在更新。
+   */
+  catalogUpdating?: boolean;
   locale?: SalesLocale;
   newTransactionGate?: NewTransactionGate;
   resolveCartProductImage?: (input: {
@@ -173,6 +186,7 @@ type NumericValueDisplayProps = Readonly<{
 
 export function SalesScreen({
   presenter,
+  catalogUpdating = false,
   locale: localeOverride,
   newTransactionGate,
   resolveCartProductImage,
@@ -331,6 +345,20 @@ export function SalesScreen({
     compactCartRowsMinHeight +
     COMPACT_PRODUCT_ENTRY_HEIGHT +
     COMPACT_CART_HEADER_HEIGHT;
+  // 待恢复时扫码 / 手点留下的同名错误已由常驻横幅说明，不再叠第二条。
+  const visibleErrorCode =
+    state.terminalRecoveryRequired &&
+    state.errorCode === "terminal-recovery-required"
+      ? null
+      : state.errorCode;
+  const compactErrorBannerVisible =
+    compactSalesLayout &&
+    visibleErrorCode !== null &&
+    COMPACT_BANNER_ERROR_CODES.has(visibleErrorCode);
+  // 横幅占掉的高度要从购物车列表的半屏下限里让出来，否则列表会盖住底部按钮。
+  const compactNoticeVisible =
+    compactSalesLayout &&
+    (state.terminalRecoveryRequired || compactErrorBannerVisible);
   // 窄屏成功页优先保证找零金额完整可读，390×844 及以上保持原有视觉尺度。
   const compactSuccessLayout = windowWidth <= 360 || windowHeight <= 640;
   const selectedCartActionLine = cartItemActionsLineId
@@ -424,6 +452,18 @@ export function SalesScreen({
           },
         ]
       : []),
+    // 目录更新提示与核验提示互斥：核验是本枪的即时反馈，优先显示。
+    ...(catalogUpdating && !(state.pendingLookupCount > 0 || checkoutVerifying)
+      ? [
+          {
+            accessibilityLiveRegion: "polite" as const,
+            key: "catalog-updating",
+            label: t("status.scanner"),
+            tone: "info" as const,
+            value: t("catalog.updating"),
+          },
+        ]
+      : []),
     ...(lastScanFeedback
       ? [
           {
@@ -462,7 +502,7 @@ export function SalesScreen({
           },
         ]
       : []),
-    ...(state.errorCode
+    ...(visibleErrorCode && !compactErrorBannerVisible
       ? [
           {
             accessibilityHint: t("common.dismiss"),
@@ -471,7 +511,7 @@ export function SalesScreen({
             label: t("status.failed"),
             onPress: () => presenter.dismissError(),
             tone: "danger" as const,
-            value: t(errorCopyKey(state.errorCode), ERROR_COPY_VALUES),
+            value: t(errorCopyKey(visibleErrorCode), ERROR_COPY_VALUES),
     },
         ]
       : []),
@@ -615,6 +655,7 @@ export function SalesScreen({
   const handleSearchInputChange = (value: string): void => {
     // 可见查询框临时接管 HID 时，同样从最后一个字符开始计算端到端耗时。
     scanTiming.noteHidCharacter();
+    foregroundActivityPacer.noteForegroundActivity();
     hidScanStateRef.current = reduceSalesHidScanChange(
       hidScanStateRef.current,
       {
@@ -1183,30 +1224,37 @@ export function SalesScreen({
               compactSuccessLayout && styles.successTitleCompact,
             ]}
           >
-            {t("success.title")}
+            {t(
+              state.success.cashDueCents === 0
+                ? "success.titleZero"
+                : "success.title",
+            )}
           </Text>
           <Text style={styles.successOrder}>
             {t("success.order", { orderGuid: state.success.orderGuid })}
           </Text>
-          <View
-            style={[
-              styles.changeCard,
-              compactSuccessLayout && styles.changeCardCompact,
-            ]}
-          >
-            <Text style={styles.changeLabel}>{t("success.change")}</Text>
-            <Text
-              adjustsFontSizeToFit
-              minimumFontScale={0.7}
-              numberOfLines={1}
+          {/* 0 元订单没有收款也没有找零，不显示「应找金额」。 */}
+          {state.success.cashDueCents === 0 ? null : (
+            <View
               style={[
-                styles.changeAmount,
-                compactSuccessLayout && styles.changeAmountCompact,
+                styles.changeCard,
+                compactSuccessLayout && styles.changeCardCompact,
               ]}
             >
-              {formatAud(state.success.changeCents, locale)}
-            </Text>
-          </View>
+              <Text style={styles.changeLabel}>{t("success.change")}</Text>
+              <Text
+                adjustsFontSizeToFit
+                minimumFontScale={0.7}
+                numberOfLines={1}
+                style={[
+                  styles.changeAmount,
+                  compactSuccessLayout && styles.changeAmountCompact,
+                ]}
+              >
+                {formatAud(state.success.changeCents, locale)}
+              </Text>
+            </View>
+          )}
           <Text
             style={[
               styles.successSync,
@@ -1265,6 +1313,9 @@ export function SalesScreen({
     !state.capabilities.cartEditing ||
     !state.capabilities.cashCheckout;
   const cashDraft = deriveCashDraft(state.cart, state.cashTenderedText);
+  // 合计恰好 0 元的整单：结账按钮与现金弹窗都改成零元结账的样子（无需收款、没有键盘）。
+  const zeroTotalSale =
+    state.cart.lines.length > 0 && state.cart.actualAmount.cents === 0;
   const toolbarActions: readonly SalesToolbarAction[] = [
     {
       disabled:
@@ -1626,30 +1677,45 @@ export function SalesScreen({
             </View>
           </View>
           )}
-          <HandheldActionButton
-            disabled={
-              cartEmpty ||
-              !onOpenPayment ||
-              !state.capabilities.cartEditing ||
-              state.phase !== "selling"
-            }
-            label={
-              cartEmpty
-                ? t("summary.checkoutDisabled")
-                : `${t("summary.goToPayment")} · ${formatAud(
-                    state.cart.actualAmount.cents,
-                    locale,
-                  )}`
-            }
-            onPress={() => {
-              if (!onOpenPayment) return;
-              void presenter.prepareOnlineCheckout().then((preparedCart) => {
-                if (preparedCart) onOpenPayment(preparedCart);
-              });
-            }}
-            sound="navigate"
-            testID="sales-open-payment"
-          />
+          {/* 待恢复时购物车必为空、结账不可用：固定主操作位直接换成唯一走得通的下一步。 */}
+          {state.terminalRecoveryRequired && onOpenHeldOrders ? (
+            <HandheldActionButton
+              label={t("openItem.resolveRecovery")}
+              onPress={() => {
+                presenter.dismissError();
+                onOpenHeldOrders();
+              }}
+              sound="navigate"
+              testID="sales-recovery-open-held-orders"
+            />
+          ) : (
+            <HandheldActionButton
+              disabled={
+                cartEmpty ||
+                !onOpenPayment ||
+                !state.capabilities.cartEditing ||
+                state.phase !== "selling"
+              }
+              label={
+                cartEmpty
+                  ? t("summary.checkoutDisabled")
+                  : `${t(
+                      zeroTotalSale
+                        ? "summary.completeZeroTotal"
+                        : "summary.goToPayment",
+                    )} · ${formatAud(state.cart.actualAmount.cents, locale)}`
+              }
+              onPress={() => {
+                if (!onOpenPayment) return;
+                // 合计恰好 0 元时 presenter 自己打开零元结账确认弹窗，不进付款页（付款页不接收 0 元订单）。
+                void presenter.startCheckout().then((route) => {
+                  if (route?.kind === "payment") onOpenPayment(route.cart);
+                });
+              }}
+              sound="navigate"
+              testID="sales-open-payment"
+            />
+          )}
         </View>
       }
       header={
@@ -1683,6 +1749,13 @@ export function SalesScreen({
       }
       testID="sales-screen"
     >
+      {/* 取单待恢复是终端状态：进页面就常驻、没有关闭键，恢复取单或退回挂单后才消失。 */}
+      {state.terminalRecoveryRequired ? (
+        <ErrorBanner
+          message={t("error.terminalRecoveryRequired")}
+          testID="sales-recovery-banner"
+        />
+      ) : null}
       {runtimeUnavailable ? (
         <View
           accessibilityRole="alert"
@@ -1863,6 +1936,17 @@ export function SalesScreen({
                 {t("catalog.verifying")}
               </Text>
             ) : null}
+                  {!compactSalesLayout &&
+                  catalogUpdating &&
+                  !(state.pendingLookupCount > 0 || checkoutVerifying) ? (
+              <Text
+                accessibilityLiveRegion="polite"
+                style={styles.verifyingMessage}
+                testID="sales-catalog-updating"
+              >
+                {t("catalog.updating")}
+              </Text>
+            ) : null}
                   {!compactSalesLayout && lastScanFeedback ? (
               <HandheldStateSurface
                 slug="pda-scan-result"
@@ -1952,7 +2036,8 @@ export function SalesScreen({
           showsVerticalScrollIndicator={false}
           style={[
             styles.workspaceListViewport,
-            compactSalesLayout && { minHeight: compactCartListMinHeight },
+            compactSalesLayout &&
+              !compactNoticeVisible && { minHeight: compactCartListMinHeight },
           ]}
           testID="sales-cart-list"
           updateCellsBatchingPeriod={32}
@@ -1984,11 +2069,13 @@ export function SalesScreen({
         </HandheldStateSurface>
       ) : null}
 
-      {!compactSalesLayout && state.errorCode ? (
+      {visibleErrorCode &&
+      (!compactSalesLayout || compactErrorBannerVisible) ? (
         <ErrorBanner
           dismissLabel={t("common.dismiss")}
-          message={t(errorCopyKey(state.errorCode), ERROR_COPY_VALUES)}
+          message={t(errorCopyKey(visibleErrorCode), ERROR_COPY_VALUES)}
           onDismiss={() => presenter.dismissError()}
+          testID="sales-error-banner"
         />
       ) : null}
 
@@ -2292,37 +2379,48 @@ export function SalesScreen({
             style={styles.numericModal}
             testID="sales-cash-modal"
           >
-            <Text style={styles.modalTitle}>{t("cash.title")}</Text>
+            <Text style={styles.modalTitle}>
+              {t(zeroTotalSale ? "cash.zeroTitle" : "cash.title")}
+            </Text>
             <View style={styles.numericEditorBody}>
               <View style={styles.numericEditorSummary}>
                 <Text style={styles.cashDueLabel}>{t("cash.amountDue")}</Text>
                 <Text style={styles.cashDueAmount}>
                   {formatAud(getCashDueCents(state.cart), locale)}
                 </Text>
-                <Text style={styles.fieldLabel}>{t("cash.tendered")}</Text>
-                <NumericValueDisplay
-                  accessibilityLabel={t("cash.tendered")}
-                  currencyPrefix="$"
-                  placeholder={t("cash.tenderedPlaceholder")}
-                  testID="sales-cash-tendered"
-                  value={state.cashTenderedText}
-                />
-                <ActionButton
-                  disabled={state.phase !== "cash"}
-                  label={t("cash.exact")}
-                  onPress={() => presenter.setExactCash()}
-                  style={styles.cashExactAction}
-                  testID="sales-cash-exact"
-                  tone="secondary"
-                />
-                <View style={styles.changePreview}>
-                  <Text style={styles.changePreviewLabel}>
-                    {t("cash.change")}
+                {zeroTotalSale ? (
+                  // 0 元订单没有款项可收：不显示实收 / 正好 / 找零与键盘，只说明确认后会发生什么。
+                  <Text style={styles.fieldLabel} testID="sales-cash-zero-hint">
+                    {t("cash.zeroHint")}
                   </Text>
-                  <Text style={styles.changePreviewAmount}>
-                    {formatAud(cashDraft.changeCents, locale)}
-                  </Text>
-                </View>
+                ) : (
+                  <>
+                    <Text style={styles.fieldLabel}>{t("cash.tendered")}</Text>
+                    <NumericValueDisplay
+                      accessibilityLabel={t("cash.tendered")}
+                      currencyPrefix="$"
+                      placeholder={t("cash.tenderedPlaceholder")}
+                      testID="sales-cash-tendered"
+                      value={state.cashTenderedText}
+                    />
+                    <ActionButton
+                      disabled={state.phase !== "cash"}
+                      label={t("cash.exact")}
+                      onPress={() => presenter.setExactCash()}
+                      style={styles.cashExactAction}
+                      testID="sales-cash-exact"
+                      tone="secondary"
+                    />
+                    <View style={styles.changePreview}>
+                      <Text style={styles.changePreviewLabel}>
+                        {t("cash.change")}
+                      </Text>
+                      <Text style={styles.changePreviewAmount}>
+                        {formatAud(cashDraft.changeCents, locale)}
+                      </Text>
+                    </View>
+                  </>
+                )}
                 {state.errorCode === "cash-invalid" ||
                 state.errorCode === "cash-insufficient" ||
                 state.errorCode === "cash-failed" ? (
@@ -2331,15 +2429,17 @@ export function SalesScreen({
                   </Text>
                 ) : null}
               </View>
-              <View style={styles.numericKeypadColumn}>
-                <SalesNumberKeypad
-                  disabled={state.phase !== "cash"}
-                  labels={keypadLabels}
-                  mode="decimal"
-                  onKeyPress={handleCashKey}
-                  testIDPrefix="sales-cash"
-                />
-              </View>
+              {zeroTotalSale ? null : (
+                <View style={styles.numericKeypadColumn}>
+                  <SalesNumberKeypad
+                    disabled={state.phase !== "cash"}
+                    labels={keypadLabels}
+                    mode="decimal"
+                    onKeyPress={handleCashKey}
+                    testIDPrefix="sales-cash"
+                  />
+                </View>
+              )}
             </View>
             <View style={styles.modalActions}>
               <ActionButton
@@ -2356,7 +2456,7 @@ export function SalesScreen({
                 label={
                   state.phase === "submitting-cash"
                     ? t("cash.confirming")
-                    : t("cash.confirm")
+                    : t(zeroTotalSale ? "cash.confirmZero" : "cash.confirm")
                 }
                 onPress={() => {
                   void presenter.submitCash();
@@ -3534,28 +3634,38 @@ function SummaryRow({
   );
 }
 
+/** 不传 onDismiss 即为常驻横幅（反映终端状态，不能手动关掉）。 */
 function ErrorBanner({
   dismissLabel,
   message,
   onDismiss,
+  testID,
 }: Readonly<{
-  dismissLabel: string;
+  dismissLabel?: string;
   message: string;
-  onDismiss(): void;
+  onDismiss?: () => void;
+  testID?: string;
 }>) {
   return (
-    <View accessibilityRole="alert" style={styles.errorBanner}>
+    <View
+      accessibilityRole="alert"
+      style={[styles.errorBanner, !onDismiss && styles.errorBannerPersistent]}
+      testID={testID}
+    >
       <Text style={styles.errorBannerText}>{message}</Text>
-      <PosPressable
-        accessibilityLabel={dismissLabel}
-        accessibilityRole="button"
-        hitSlop={8}
-        onPress={onDismiss}
-        sound="navigate"
-        style={styles.errorDismiss}
-      >
-        <Text style={styles.errorDismissText}>×</Text>
-      </PosPressable>
+      {onDismiss ? (
+        <PosPressable
+          accessibilityLabel={dismissLabel}
+          accessibilityRole="button"
+          hitSlop={8}
+          onPress={onDismiss}
+          sound="navigate"
+          style={styles.errorDismiss}
+          {...(testID ? { testID: `${testID}-dismiss` } : {})}
+        >
+          <Text style={styles.errorDismissText}>×</Text>
+        </PosPressable>
+      ) : null}
     </View>
   );
 }
@@ -3726,6 +3836,8 @@ function errorCopyKey(errorCode: string): SalesCopyKey {
       return "error.searchFailed";
     case "product-add-failed":
       return "error.productAddFailed";
+    case "open-item-unavailable":
+      return "error.openItemUnavailable";
     case "terminal-recovery-required":
       return "error.terminalRecoveryRequired";
     case "authorization-denied":
@@ -3742,6 +3854,10 @@ function errorCopyKey(errorCode: string): SalesCopyKey {
       return "error.invalidDiscount";
     case "empty-cart":
       return "error.emptyCart";
+    case "total-not-payable":
+      return "error.totalNotPayable";
+    case "zero-price-item":
+      return "error.zeroPriceItem";
     case "cash-invalid":
       return "error.cashInvalid";
     case "cash-insufficient":
@@ -4303,6 +4419,11 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     minHeight: 48,
     paddingLeft: 18,
+  },
+  // 常驻横幅没有关闭键，右侧补上与左侧一致的留白；长文案换行时上下留空。
+  errorBannerPersistent: {
+    paddingRight: 18,
+    paddingVertical: 8,
   },
   errorBannerText: {
     color: posColors.red,

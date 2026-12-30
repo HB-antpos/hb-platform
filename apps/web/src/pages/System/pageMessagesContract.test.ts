@@ -43,6 +43,7 @@ const pages = [
       'src/pages/System/Stores/ReceiptProfileCells.tsx',
       'src/pages/System/Stores/ReceiptProfileDevicesDrawer.tsx',
       'src/pages/System/Stores/ReceiptProfilePublishModal.tsx',
+      'src/pages/System/Stores/StoreLocationModal.tsx',
     ],
     messages: {
       zh: 'src/pages/System/Stores/storesMessages.zh.json',
@@ -58,6 +59,7 @@ const pages = [
     sources: [
       'src/pages/System/EmployeeProfiles/index.tsx',
       'src/pages/System/EmployeeProfiles/ManagedEmployeeProfileEditor.tsx',
+      'src/pages/System/EmployeeProfiles/AvatarReviewPanel.tsx',
     ],
     messages: {
       zh: 'src/pages/System/EmployeeProfiles/employeeProfilesMessages.zh.json',
@@ -116,14 +118,65 @@ const pages = [
     registerSource: 'src/pages/PosAdmin/DeviceRegistration/index.tsx',
   },
   {
+    // 设备管家（门店安卓平板）：文案全部在页面级消息文件
+    name: '设备管家',
+    keyPattern: /['"`](deviceAgent\.[A-Za-z0-9_.]+)['"`]/g,
+    sources: [
+      'src/pages/PosAdmin/DeviceAgent/index.tsx',
+      'src/pages/PosAdmin/DeviceAgent/cells.tsx',
+      'src/pages/PosAdmin/DeviceAgent/DeviceDetailDrawer.tsx',
+      // 详情里的本机锁机设置（实际生效、强制锁机 / 强制不锁、修改记录）
+      'src/pages/PosAdmin/DeviceAgent/KioskOverrideSection.tsx',
+      'src/pages/PosAdmin/DeviceAgent/EnrollmentTokenModal.tsx',
+      'src/pages/PosAdmin/DeviceAgent/ChangeStoreModal.tsx',
+      'src/pages/PosAdmin/DeviceAgent/PolicyPanel.tsx',
+      // 策略页按分类拆开后的各分类表单、共用部件（生效范围、总开关）、改动摘要表
+      'src/pages/PosAdmin/DeviceAgent/PolicyCategoryForms.tsx',
+      'src/pages/PosAdmin/DeviceAgent/policyFormParts.tsx',
+      'src/pages/PosAdmin/DeviceAgent/PolicyChangeTable.tsx',
+      // 查找设备（立即定位 / 响铃 / 位置记录）区块
+      'src/pages/PosAdmin/DeviceAgent/FindDeviceSection.tsx',
+      // 远程拍照：拍照确认框、远程照片小节（按需加载）、结果文案
+      'src/pages/PosAdmin/DeviceAgent/TakePhotoModal.tsx',
+      'src/pages/PosAdmin/DeviceAgent/RemotePhotosSection.tsx',
+      'src/pages/PosAdmin/DeviceAgent/photoLogic.ts',
+      // 拍照审计明细抽屉（第 2 期）
+      'src/pages/PosAdmin/DeviceAgent/PhotoAuditDrawer.tsx',
+      // 电池监控：详情里的电池一节与按需加载的曲线
+      'src/pages/PosAdmin/DeviceAgent/BatterySection.tsx',
+      'src/pages/PosAdmin/DeviceAgent/BatteryChart.tsx',
+      // 电池监控第 2 期：策略页的电池卡片（提醒开关、判定阈值）与估算健康度的文案键
+      'src/pages/PosAdmin/DeviceAgent/BatteryPolicyCard.tsx',
+      'src/pages/PosAdmin/DeviceAgent/batteryPolicyLogic.ts',
+      // 位置记录的共用显示；丢失模式：标记弹窗、案件内容与各弹窗、轨迹、案件抽屉、页顶提醒条、文案转换
+      'src/pages/PosAdmin/DeviceAgent/locationCells.tsx',
+      'src/pages/PosAdmin/DeviceAgent/MarkLostModal.tsx',
+      'src/pages/PosAdmin/DeviceAgent/LostMessageFields.tsx',
+      'src/pages/PosAdmin/DeviceAgent/LostModeSection.tsx',
+      'src/pages/PosAdmin/DeviceAgent/LostCaseView.tsx',
+      'src/pages/PosAdmin/DeviceAgent/LostCaseModals.tsx',
+      'src/pages/PosAdmin/DeviceAgent/LostTrackBlock.tsx',
+      'src/pages/PosAdmin/DeviceAgent/LostCasesDrawer.tsx',
+      'src/pages/PosAdmin/DeviceAgent/LostBanner.tsx',
+      'src/pages/PosAdmin/DeviceAgent/lostLogic.ts',
+    ],
+    messages: {
+      zh: 'src/pages/PosAdmin/DeviceAgent/deviceAgentMessages.zh.json',
+      en: 'src/pages/PosAdmin/DeviceAgent/deviceAgentMessages.en.json',
+    },
+    registerImport: "from './deviceAgentMessages.zh.json'",
+    registerSource: 'src/pages/PosAdmin/DeviceAgent/index.tsx',
+  },
+  {
     // 排班考勤页既有文案在全局；用餐未休息加工时（meal.*）、工资参数（payrollSettings.*）、已删除排班（deletedSchedules.*）、周排班单元格就地编辑（cellEditor.*）新增键在页面级消息文件。
     name: '排班考勤',
-    keyPattern: /['"`](posAdmin\.scheduleAttendance\.(?:meal|payrollSettings|deletedSchedules|cellEditor)\.[A-Za-z0-9_.]+)['"`]/g,
+    keyPattern: /['"`](posAdmin\.scheduleAttendance\.(?:meal|payrollSettings|deletedSchedules|cellEditor|locationAnomaly)\.[A-Za-z0-9_.]+)['"`]/g,
     sources: [
       'src/pages/PosAdmin/ScheduleAttendance/index.tsx',
       'src/pages/PosAdmin/ScheduleAttendance/AttendancePayrollSettingsFields.tsx',
       'src/pages/PosAdmin/ScheduleAttendance/DeletedSchedulesDrawer.tsx',
       'src/pages/PosAdmin/ScheduleAttendance/ScheduleCellEditor.tsx',
+      'src/pages/PosAdmin/ScheduleAttendance/LocationAnomaliesPanel.tsx',
     ],
     messages: {
       zh: 'src/pages/PosAdmin/ScheduleAttendance/scheduleAttendanceMessages.zh.json',
@@ -136,7 +189,12 @@ const pages = [
     // 考勤审核工作台：文案全部在页面级消息文件
     name: '考勤审核',
     keyPattern: /['"`](attendanceReview\.[A-Za-z0-9_.]+)['"`]/g,
-    sources: ['src/pages/PosAdmin/AttendanceReview/index.tsx'],
+    sources: [
+      'src/pages/PosAdmin/AttendanceReview/index.tsx',
+      'src/pages/PosAdmin/AttendanceReview/WorkTimeResolveDetail.tsx',
+      'src/pages/PosAdmin/AttendanceReview/WeeklyMakeupDetail.tsx',
+      'src/pages/PosAdmin/AttendanceReview/ReviewStartModal.tsx',
+    ],
     messages: {
       zh: 'src/pages/PosAdmin/AttendanceReview/attendanceReviewMessages.zh.json',
       en: 'src/pages/PosAdmin/AttendanceReview/attendanceReviewMessages.en.json',
@@ -151,8 +209,12 @@ const pages = [
     sources: [
       'src/pages/PosAdmin/AttendancePayroll/index.tsx',
       'src/pages/PosAdmin/AttendancePayroll/HoursTab.tsx',
+      'src/pages/PosAdmin/AttendancePayroll/HoursCellPopover.tsx',
+      'src/pages/PosAdmin/AttendancePayroll/WeeklyMakeupTab.tsx',
+      'src/pages/PosAdmin/AttendancePayroll/LatenessTab.tsx',
       'src/pages/PosAdmin/AttendancePayroll/PayTab.tsx',
       'src/pages/PosAdmin/AttendancePayroll/RatesTab.tsx',
+      'src/pages/PosAdmin/AttendancePayroll/BirthdayRateReviewBanner.tsx',
       'src/pages/PosAdmin/AttendancePayroll/payrollExport.ts',
     ],
     messages: {
@@ -161,6 +223,18 @@ const pages = [
     },
     registerImport: "from './attendancePayrollMessages.zh.json'",
     registerSource: 'src/pages/PosAdmin/AttendancePayroll/index.tsx',
+  },
+  {
+    // 店长创建加班抽屉：工时统计与考勤审核共用，文案独立成文件、由抽屉自己注册
+    name: '店长创建加班',
+    keyPattern: /['"`](managerOvertime\.[A-Za-z0-9_.]+)['"`]/g,
+    sources: ['src/pages/PosAdmin/AttendancePayroll/ManagerOvertimeDrawer.tsx'],
+    messages: {
+      zh: 'src/pages/PosAdmin/AttendancePayroll/managerOvertimeMessages.zh.json',
+      en: 'src/pages/PosAdmin/AttendancePayroll/managerOvertimeMessages.en.json',
+    },
+    registerImport: "from './managerOvertimeMessages.zh.json'",
+    registerSource: 'src/pages/PosAdmin/AttendancePayroll/ManagerOvertimeDrawer.tsx',
   },
   {
     // MYOB 对接：文案全部在页面级消息文件（菜单标题 menu.myob 在全局语言包）；错误码 / 状态映射键写在 myobLogic.ts 与 myobEmployeeLogic.ts
@@ -191,6 +265,9 @@ const pages = [
       'src/pages/PosAdmin/Myob/PushDetailDrawer.tsx',
       'src/pages/PosAdmin/Myob/myobPushLogic.ts',
       'src/pages/PosAdmin/Myob/PushConfirmModal.tsx',
+      // 考勤工资页的推送弹窗共用的小部件与可勾选面板
+      'src/pages/PosAdmin/Myob/PushReadiness.tsx',
+      'src/pages/PosAdmin/Myob/PushSelectionPanel.tsx',
       'src/pages/PosAdmin/Myob/PushBatchesDrawer.tsx',
     ],
     messages: {
@@ -272,6 +349,16 @@ const pages = [
       'src/pages/PosAdmin/Planogram/Designer/ProductLibraryPanel.tsx',
       'src/pages/PosAdmin/Planogram/Designer/InspectorPanel.tsx',
       'src/pages/PosAdmin/Planogram/Designer/conflictText.ts',
+      'src/pages/PosAdmin/Planogram/Designer/deckText.ts',
+      // 价签内容：价格 / 销量切换、销量区间、下架 / 断货（全屏看图的大图卡片也用到这些键）
+      'src/pages/PosAdmin/Planogram/Designer/TagModeControl.tsx',
+      'src/pages/PosAdmin/Planogram/Designer/useTagInsights.ts',
+      'src/pages/PosAdmin/Planogram/Designer/FullscreenView.tsx',
+      // 选中商品的就地操作：右栏的「零售价和等级」卡片、「改价 / 打折」弹窗
+      'src/pages/PosAdmin/Planogram/Designer/ProductQuickActions.tsx',
+      'src/pages/PosAdmin/Planogram/Designer/ProductPriceDialog.tsx',
+      'src/pages/PosAdmin/Planogram/Designer/productActions.ts',
+      'src/pages/PosAdmin/Planogram/Designer/productPricingLogic.ts',
       // 批 3：发布 / 版本历史 / 预览 / PDF 导出（页面与逻辑里的 planogram.pdf.* 键按导出语言取词）/ JSON 导入导出
       'src/pages/PosAdmin/Planogram/Designer/PublishModal.tsx',
       'src/pages/PosAdmin/Planogram/Designer/VersionsDrawer.tsx',
@@ -305,6 +392,7 @@ const pages = [
       'src/pages/PosAdmin/Advertisements/index.tsx',
       // 广告版式：列表版式列 / 版式选择 / 客显效果预览组件用的也是 posAdmin.advertisements.* 文案
       'src/pages/PosAdmin/Advertisements/OrientationParts.tsx',
+      'src/pages/PosAdmin/Advertisements/DeviceTargetParts.tsx',
     ],
     messages: {
       zh: 'src/pages/PosAdmin/Advertisements/advertisementsMessages.zh.json',

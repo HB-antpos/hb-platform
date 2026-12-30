@@ -1,0 +1,6 @@
+// 版本组合与 apps/pos-handheld 生成出来的安卓工程保持一致（AGP 8.11.0 + Kotlin 2.1.20 + Gradle 8.14.3），
+// 这样本机与 CI 的 Gradle 缓存可以共用，升级时也一起升。
+plugins {
+  id 'com.android.application' version '8.11.0' apply false
+  id 'org.jetbrains.kotlin.android' version '2.1.20' apply false
+}

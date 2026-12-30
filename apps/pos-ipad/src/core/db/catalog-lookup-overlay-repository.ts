@@ -1,3 +1,4 @@
+import { upsertCatalogCodeConflictCandidates } from "./catalog-code-conflict-repository";
 import type { LocalCatalogMatch } from "./catalog-repository";
 import type { SqliteConnectionPort } from "@hb/pos-db/core/db/types";
 
@@ -10,6 +11,8 @@ export type CatalogLookupOverlayWriteResult =
 export type CatalogLookupOverlayUpsert = Readonly<{
   baseSnapshotId: string | null;
   item: LocalCatalogMatch;
+  /** 一码多商品的全部候选；覆盖层每个码只存胜出项，其余商品写回候选表。 */
+  candidates?: readonly LocalCatalogMatch[];
 }>;
 
 export type CatalogLookupOverlayTombstone = Readonly<{
@@ -98,6 +101,13 @@ export class SqliteCatalogLookupOverlayRepository {
           requiredText(this.nowIso(), "catalog verification timestamp"),
         ],
       );
+      if (input.candidates) {
+        await upsertCatalogCodeConflictCandidates(
+          transaction,
+          input.item.storeCode,
+          input.candidates,
+        );
+      }
       return "applied";
     });
   }
@@ -164,7 +174,7 @@ export class SqliteCatalogLookupOverlayRepository {
     const lookupCodeNormalized = normalizeLookupCode(lookupCode);
     if (!lookupCodeNormalized) return null;
     const row = await this.db.getFirst<CatalogLookupRow>(
-      `${combinedCatalogSql()}
+      `${combinedCatalogSql(true)}
        SELECT
          candidate.*,
          active_scope.active_count,
@@ -174,7 +184,7 @@ export class SqliteCatalogLookupOverlayRepository {
          END AS integrity_error
        FROM active_scope
        LEFT JOIN candidate
-         ON candidate.lookup_code_normalized = ?
+         ON candidate.lookup_code_normalized = ?4
        ORDER BY candidate.source_priority ASC
        LIMIT 1`,
       [
@@ -347,7 +357,17 @@ async function readActiveSnapshotId(
     : null;
 }
 
-function combinedCatalogSql(): string {
+function combinedCatalogSql(exactLookup = false): string {
+  // 精确查码必须在两个候选分支内限制 lookup code；若只在 CTE 外过滤，
+  // SQLite 会先物化整店目录，TC26 的 SQLCipher 冷缓存会放大到秒级。
+  const overlayExactPredicate = exactLookup
+    ? "AND overlays.lookup_code_normalized = ?4"
+    : "";
+  const itemExactPredicate = exactLookup
+    ? "AND items.lookup_code_normalized = ?4"
+    : "";
+  const overlayStoreParameter = exactLookup ? "?2" : "?";
+  const itemStoreParameter = exactLookup ? "?3" : "?";
   return `
     WITH active_rows AS (
       SELECT
@@ -389,12 +409,13 @@ function combinedCatalogSql(): string {
         overlays.discount_rate,
         overlays.is_special_product,
         0 AS source_priority
-      FROM catalog_lookup_overlays overlays
-      CROSS JOIN active_scope
+      FROM active_scope
+      CROSS JOIN catalog_lookup_overlays overlays
       WHERE active_scope.active_count <= 1
         AND overlays.base_snapshot_id = active_scope.generation_key
-        AND overlays.store_code = ?
+        AND overlays.store_code = ${overlayStoreParameter}
         AND overlays.record_kind = 'item'
+        ${overlayExactPredicate}
 
       UNION ALL
 
@@ -418,12 +439,13 @@ function combinedCatalogSql(): string {
         items.discount_rate,
         items.is_special_product,
         1 AS source_priority
-      FROM catalog_items items
-      CROSS JOIN active_scope
+      FROM active_scope
+      CROSS JOIN catalog_items items
       WHERE active_scope.active_count = 1
         AND items.snapshot_id = active_scope.snapshot_id
-        AND items.store_code = ?
+        AND items.store_code = ${itemStoreParameter}
         AND items.is_active = 1
+        ${itemExactPredicate}
         AND NOT EXISTS (
           SELECT 1
           FROM catalog_lookup_overlays shadow

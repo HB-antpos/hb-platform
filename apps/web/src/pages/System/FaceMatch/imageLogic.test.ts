@@ -4,6 +4,9 @@ import { RequestError } from '../../../utils/request'
 import type { ObjectUrlApi } from '../FaceCameras/imageLogic'
 import {
   CAPTURE_SLOT,
+  ENTRY_PHOTO_ERROR_KEYS,
+  isRetryableImageFailure,
+  createEntryThumbnailSession,
   createHitImageSession,
   createHitThumbnailSession,
   decodeThumbnailBase64,
@@ -250,6 +253,63 @@ assert.equal(isSharedImageFailure('failed'), false)
   assert.deepEqual(last.get(referenceSlot(2)), { status: 'error', kind: 'forbidden' })
   assert.equal(fake.created.length, 0)
   session.dispose()
+}
+
+// ───────── 名单条目「查看照片」：读取失败可重试，已清理（410）/ 无权限不重试；重试不影响已缓存的张 ─────────
+{
+  const fake = createFakeUrlApi()
+  const order: string[] = []
+  // 每张照片下一次读取的结果，按下标排队
+  const plan = new Map<number, Array<'ok' | 'fail' | 'gone'>>([
+    [0, ['ok']],
+    [1, ['fail', 'ok']],
+    [2, ['gone']],
+  ])
+  let last: ReviewImageStates = new Map()
+  const session = createReferenceImageSession({
+    referenceCount: 3,
+    fetchReference: async (index) => {
+      order.push(`photo-${index}`)
+      const next = plan.get(index)?.shift()
+      if (next === 'fail') throw failure(502, 'FACE_MATCH_STORE_TIMEOUT')
+      if (next === 'gone') throw failure(410, 'FACE_MATCH_IMAGE_GONE')
+      return blob(30 + index)
+    },
+    onChange: (states) => {
+      last = states
+    },
+    urlApi: fake.api,
+  })
+  await session.start()
+  await session.retryReference(0)
+  assert.deepEqual(order, ['photo-0'], '已加载的张点重试也不重复请求')
+
+  await session.loadReference(1)
+  assert.deepEqual(last.get(referenceSlot(1)), { status: 'error', kind: 'failed' })
+  await session.loadReference(1)
+  assert.equal(order.length, 2, '失败后切回来不会自动重拉（只有点重试才拉）')
+  await session.retryReference(1)
+  assert.deepEqual(order, ['photo-0', 'photo-1', 'photo-1'], '读取失败可重试一次')
+  assert.equal(last.get(referenceSlot(1))?.status, 'loaded')
+  assert.equal(last.get(referenceSlot(0))?.status, 'loaded', '重试不影响已缓存的第 1 张')
+
+  await session.loadReference(2)
+  assert.deepEqual(last.get(referenceSlot(2)), { status: 'error', kind: 'gone' }, '410 = 照片已清理')
+  await session.retryReference(2)
+  await session.retryReference(5)
+  await session.retryReference(-1)
+  assert.equal(order.length, 4, '已清理 / 越界的不重试')
+
+  session.dispose()
+  assert.equal(fake.live.size, 0, '关闭弹框撤销全部照片 objectURL')
+  await session.retryReference(1)
+  assert.equal(order.length, 4, 'dispose 后重试不发请求')
+}
+assert.equal(ENTRY_PHOTO_ERROR_KEYS.gone, 'faceMatch.unwelcome.photos.gone')
+assert.equal(ENTRY_PHOTO_ERROR_KEYS.failed, 'faceMatch.unwelcome.photos.failed')
+assert.equal(isRetryableImageFailure('failed'), true)
+for (const kind of ['notConfigured', 'forbidden', 'unauthorized', 'gone', 'missing'] as const) {
+  assert.equal(isRetryableImageFailure(kind), false, `${kind} 不提供重试`)
 }
 
 // ───────── 没有参考照片：只取抓拍 ─────────
@@ -669,6 +729,68 @@ assert.equal(decodeThumbnailBase64('data:image/jpeg;base64,AQID'), null, '只认
   // 空列表不发请求
   let emptyCalls = 0
   await createHitThumbnailSession({ taskIds: [], fetchBatch: async () => { emptyCalls += 1; return [] }, onChange: () => undefined, urlApi: urls.api }).start()
+  assert.equal(emptyCalls, 0)
+}
+
+// ───────── 名单条目缩略图（复用命中图缩略图会话，状态表的键是条目编号）─────────
+{
+  const urls = createFakeUrlApi()
+  let states: HitThumbnailStates = new Map()
+  const batches: string[][] = []
+  let batchSignal: AbortSignal | null = null
+  const session = createEntryThumbnailSession({
+    entryIds: ['e1', 'e2', 'e3', 'e4'],
+    fetchBatch: async (ids, signal) => {
+      batches.push([...ids])
+      batchSignal = signal
+      return [
+        { entryId: 'e1', status: 'ok', imageBase64: 'AQID' },
+        { entryId: 'e2', status: 'gone', imageBase64: null },
+        { entryId: 'e3', status: 'denied', imageBase64: null },
+        // e4 服务端没有返回：按占位处理
+      ]
+    },
+    onChange: (next) => (states = next),
+    urlApi: urls.api,
+  })
+  assert.equal(session.getStates().get('e1')?.status, 'loading', '发请求前全部是加载中')
+  await session.start()
+  assert.deepEqual(batches, [['e1', 'e2', 'e3', 'e4']], '一页条目只发一次批量请求')
+  assert.equal(states.get('e1')?.status, 'loaded')
+  assert.equal(states.get('e2')?.status, 'none', '刚被清理的按占位处理')
+  assert.equal(states.get('e3')?.status, 'none', '无权限 / 不存在的按占位处理')
+  assert.equal(states.get('e4')?.status, 'none', '没有返回的按占位处理')
+  assert.equal(urls.live.size, 1, '只有成功的那张登记了 objectURL')
+  session.dispose()
+  assert.equal(urls.live.size, 0, 'dispose 撤销全部条目缩略图 objectURL')
+  assert.equal((batchSignal as AbortSignal | null)?.aborted, true, 'dispose 中止在途请求')
+  assert.equal(session.getStates().size, 0)
+
+  // dispose 之后才到的响应：不登记、不回调
+  let resolveLate: (items: { entryId: string; status: string; imageBase64: string | null }[]) => void = () => undefined
+  let lateCalls = 0
+  const late = createEntryThumbnailSession({
+    entryIds: ['e9'],
+    fetchBatch: () => new Promise((resolve) => (resolveLate = resolve)),
+    onChange: () => (lateCalls += 1),
+    urlApi: urls.api,
+  })
+  const pending = late.start()
+  late.dispose()
+  const callsBefore = lateCalls
+  resolveLate([{ entryId: 'e9', status: 'ok', imageBase64: 'AQID' }])
+  await pending
+  assert.equal(lateCalls, callsBefore, 'dispose 后不再回调')
+  assert.equal(urls.live.size, 0, '晚到的条目缩略图不会留下 objectURL')
+
+  // 整批失败（网络 / 权限 / 审计写入失败）：全部退回占位，不抛错
+  const failed = createEntryThumbnailSession({ entryIds: ['a', 'b'], fetchBatch: async () => { throw failure(403, 'FACE_MATCH_FORBIDDEN') }, onChange: (next) => (states = next), urlApi: urls.api })
+  await failed.start()
+  assert.deepEqual([states.get('a')?.status, states.get('b')?.status], ['none', 'none'])
+
+  // 空列表不发请求
+  let emptyCalls = 0
+  await createEntryThumbnailSession({ entryIds: [], fetchBatch: async () => { emptyCalls += 1; return [] }, onChange: () => undefined, urlApi: urls.api }).start()
   assert.equal(emptyCalls, 0)
 }
 

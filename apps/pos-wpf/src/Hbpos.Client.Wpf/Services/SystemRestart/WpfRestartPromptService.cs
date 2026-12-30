@@ -23,10 +23,12 @@ public sealed record RestartIssueRow(string Text, bool IsHard);
 /// 「日结后重启」浮层的界面实现：只持有展示状态并把按钮点击转成任务结果，不含任何业务判断
 /// （检查、倒计时、审计都在 <see cref="PostDailyCloseRestartCoordinator"/>）。
 /// XAML 浮层（RestartPromptOverlay）直接绑定它的展示状态。与 <see cref="WpfConfirmationDialogService"/> 同样是单例：同一时刻只有一个流程，已有流程时新请求直接取消。
+/// 凌晨自动休眠（<see cref="NightlyHibernateCoordinator"/>）复用同一个浮层：通过 <see cref="IHibernatePromptUi"/> 进入时文案换成「休眠」。
 /// </summary>
 public sealed class WpfRestartPromptService :
     ObservableObject,
     IRestartPromptUi,
+    IHibernatePromptUi,
     IDisposable
 {
     private readonly ILocalizationService _localization;
@@ -47,6 +49,9 @@ public sealed class WpfRestartPromptService :
     private int _countdownRemaining;
     private bool _canGoToPos;
     private bool _disposed;
+
+    // 当前流程是凌晨休眠（文案用 hibernate.*），否则是重启（restart.*）；每次进入某个界面状态时设定。
+    private bool _isHibernate;
 
     private string _titleText = string.Empty;
     private string _subtitleText = string.Empty;
@@ -156,7 +161,12 @@ public sealed class WpfRestartPromptService :
     /// <summary>倒计时环的进度 0~1（剩余比例）。</summary>
     public double CountdownProgress => _countdownTotal <= 0 ? 0 : Math.Clamp((double)_countdownRemaining / _countdownTotal, 0, 1);
 
-    public string CountdownLabelText => _localization.T("restart.countdown.seconds");
+    public string CountdownLabelText => _isHibernate
+        ? _localization.T("hibernate.countdown.seconds")
+        : _localization.T("restart.countdown.seconds");
+
+    /// <summary>浮层正被某个流程占用（凌晨休眠据此避让重启倒计时等）。</summary>
+    public bool IsBusy => IsOpen;
 
     public string CountdownCheckCartText => _localization.T("restart.countdown.check.cart");
 
@@ -176,6 +186,11 @@ public sealed class WpfRestartPromptService :
 
     public Task<RestartPromptChoice> ShowPromptAsync(RestartPromptInfo info, CancellationToken cancellationToken)
     {
+        if (Mode == RestartPromptMode.None)
+        {
+            _isHibernate = false;
+        }
+
         var source = new TaskCompletionSource<RestartPromptChoice>(TaskCreationOptions.RunContinuationsAsynchronously);
         lock (_sync)
         {
@@ -199,6 +214,21 @@ public sealed class WpfRestartPromptService :
         bool canGoToPos,
         CancellationToken cancellationToken)
     {
+        _isHibernate = false;
+        return ShowBlockedCoreAsync(report, canGoToPos, cancellationToken);
+    }
+
+    public Task<RestartBlockedChoice> ShowHibernateBlockedAsync(RestartSafetyReport report, CancellationToken cancellationToken)
+    {
+        _isHibernate = true;
+        return ShowBlockedCoreAsync(report, canGoToPos: false, cancellationToken);
+    }
+
+    private Task<RestartBlockedChoice> ShowBlockedCoreAsync(
+        RestartSafetyReport report,
+        bool canGoToPos,
+        CancellationToken cancellationToken)
+    {
         var source = new TaskCompletionSource<RestartBlockedChoice>(TaskCreationOptions.RunContinuationsAsynchronously);
         lock (_sync)
         {
@@ -216,6 +246,18 @@ public sealed class WpfRestartPromptService :
     }
 
     public Task<RestartCountdownAction> ShowCountdown(int totalSeconds, CancellationToken cancellationToken)
+    {
+        _isHibernate = false;
+        return ShowCountdownCore(totalSeconds, cancellationToken);
+    }
+
+    public Task<RestartCountdownAction> ShowHibernateCountdown(int totalSeconds, CancellationToken cancellationToken)
+    {
+        _isHibernate = true;
+        return ShowCountdownCore(totalSeconds, cancellationToken);
+    }
+
+    private Task<RestartCountdownAction> ShowCountdownCore(int totalSeconds, CancellationToken cancellationToken)
     {
         var source = new TaskCompletionSource<RestartCountdownAction>(TaskCreationOptions.RunContinuationsAsynchronously);
         lock (_sync)
@@ -242,6 +284,18 @@ public sealed class WpfRestartPromptService :
 
     public void ShowWorking()
     {
+        _isHibernate = false;
+        ShowWorkingCore();
+    }
+
+    public void ShowHibernateWorking()
+    {
+        _isHibernate = true;
+        ShowWorkingCore();
+    }
+
+    private void ShowWorkingCore()
+    {
         lock (_sync)
         {
             ResetSources();
@@ -252,6 +306,18 @@ public sealed class WpfRestartPromptService :
     }
 
     public Task ShowFailureAsync(RestartFailureInfo info, CancellationToken cancellationToken)
+    {
+        _isHibernate = false;
+        return ShowFailureCoreAsync(info, cancellationToken);
+    }
+
+    public Task ShowHibernateFailureAsync(RestartFailureInfo info, CancellationToken cancellationToken)
+    {
+        _isHibernate = true;
+        return ShowFailureCoreAsync(info, cancellationToken);
+    }
+
+    private Task ShowFailureCoreAsync(RestartFailureInfo info, CancellationToken cancellationToken)
     {
         var source = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         lock (_sync)
@@ -424,6 +490,18 @@ public sealed class WpfRestartPromptService :
                     : _localization.T("restart.prompt.uploadsDone");
                 UploadsFactTone = info.PendingUploadCount > 0 ? "Warn" : "Ok";
                 break;
+            case RestartPromptMode.Countdown when _isHibernate:
+                TitleText = _localization.T("hibernate.countdown.title");
+                SubtitleText = _localization.T("hibernate.countdown.subtitle");
+                BodyText = _localization.T("hibernate.countdown.body");
+                NoteText = string.Empty;
+                PrimaryText = _localization.T("hibernate.action.now");
+                SecondaryText = _localization.T("hibernate.countdown.cancel");
+                OnPropertyChanged(nameof(CountdownLabelText));
+                OnPropertyChanged(nameof(CountdownCheckCartText));
+                OnPropertyChanged(nameof(CountdownCheckCardText));
+                OnPropertyChanged(nameof(CountdownCheckFinalText));
+                break;
             case RestartPromptMode.Countdown:
                 TitleText = _localization.T("restart.countdown.title");
                 SubtitleText = _localization.T("restart.countdown.subtitle");
@@ -439,11 +517,29 @@ public sealed class WpfRestartPromptService :
             case RestartPromptMode.Blocked when _blockedReport is { } report:
                 RefreshBlocked(report, culture);
                 break;
+            case RestartPromptMode.Working when _isHibernate:
+                TitleText = _localization.T("hibernate.working.title");
+                SubtitleText = _localization.T("hibernate.working.subtitle");
+                BodyText = _localization.T("hibernate.working.body");
+                NoteText = string.Empty;
+                break;
             case RestartPromptMode.Working:
                 TitleText = _localization.T("restart.working.title");
                 SubtitleText = _localization.T("restart.working.subtitle");
                 BodyText = _localization.T("restart.working.body");
                 NoteText = string.Empty;
+                break;
+            case RestartPromptMode.Failed when _failureInfo is { } failure && _isHibernate:
+                TitleText = _localization.T("hibernate.failed.title");
+                SubtitleText = _localization.T("hibernate.failed.subtitle");
+                BodyText = _localization.T("hibernate.failed.body");
+                NoteText = string.Empty;
+                PrimaryText = _localization.T("restart.failed.ok");
+                FailureDetailText = string.Format(
+                    culture,
+                    _localization.T("hibernate.failed.detail"),
+                    failure.ExitCode,
+                    failure.ReferenceCode);
                 break;
             case RestartPromptMode.Failed when _failureInfo is { } failure:
                 TitleText = _localization.T("restart.failed.title");
@@ -470,10 +566,17 @@ public sealed class WpfRestartPromptService :
     private void RefreshBlocked(RestartSafetyReport report, CultureInfo culture)
     {
         var hard = report.HardIssues;
-        TitleText = _localization.T("restart.blocked.title");
-        SubtitleText = string.Format(culture, _localization.T("restart.blocked.subtitle"), hard.Count);
+        TitleText = _isHibernate
+            ? _localization.T("hibernate.blocked.title")
+            : _localization.T("restart.blocked.title");
+        SubtitleText = string.Format(
+            culture,
+            _isHibernate ? _localization.T("hibernate.blocked.subtitle") : _localization.T("restart.blocked.subtitle"),
+            hard.Count);
         BodyText = string.Empty;
-        NoteText = _localization.T("restart.blocked.note");
+        NoteText = _isHibernate
+            ? _localization.T("hibernate.blocked.note")
+            : _localization.T("restart.blocked.note");
         PrimaryText = _localization.T("restart.blocked.recheck");
         SecondaryText = _localization.T("restart.blocked.dismiss");
         TertiaryText = _localization.T("restart.blocked.goPos");

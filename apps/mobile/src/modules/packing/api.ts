@@ -7,6 +7,7 @@ import {
   normalizeCarriers,
   normalizeCartonDetail,
   normalizeCartonList,
+  normalizeCartonLookup,
   normalizeDestinations,
   normalizeIncoming,
   normalizeLabelsPrinted,
@@ -21,6 +22,7 @@ import {
   normalizeScope,
   normalizeVoidBlank,
 } from "./api-normalization";
+import type { PackSide } from "./pack-routes";
 import type { CartonFilter, PackBatchCreateRequest, PackDestinationRequest, PalletFilter } from "./types";
 
 const BASE = "/react/v1/packing";
@@ -30,8 +32,12 @@ const pallet = (palletGuid: string, suffix = "") => `${BASE}/pallets/${encodeURI
 // ---- 所属地点 ----
 
 /** 账号能操作的分店 / 总仓，以及是不是店长 / 管理员。 */
-export async function fetchPackScope(signal?: AbortSignal) {
-  const response = await apiClient.get(`${BASE}/scope`, { signal });
+/**
+ * 当前账号能打包的地点。side：仓库打包只要总仓、分店打包只要所属分店（服务端过滤）；
+ * 老后端不认 side 时会返回全部地点，入口照常可用。
+ */
+export async function fetchPackScope(signal?: AbortSignal, side?: PackSide) {
+  const response = await apiClient.get(`${BASE}/scope`, { signal, params: side ? { side } : undefined });
   return normalizeScope(response.data);
 }
 
@@ -60,7 +66,9 @@ export async function fetchCartons(
   return normalizeCartonList(response.data);
 }
 
-export async function createCarton(input: PackDestinationRequest & { ownerCode: string; orderGuid?: string | null }) {
+export async function createCarton(
+  input: PackDestinationRequest & { ownerCode: string; orderGuid?: string | null; remark?: string | null },
+) {
   const response = await apiClient.post(`${BASE}/cartons`, input);
   return normalizeCartonDetail(response.data);
 }
@@ -76,6 +84,26 @@ export async function scanIntoCarton(
   input: { code?: string | null; productCode?: string | null; quantity: number },
 ) {
   const response = await apiClient.post(carton(cartonGuid, "/scan"), input);
+  return normalizeCartonDetail(response.data);
+}
+
+/** 只查不装：这个码是什么商品、箱里已有几件。一码多品同样抛 409 CODE_AMBIGUOUS，选定后同时带 code 和 productCode 再查（服务端靠 code 判断是不是外箱箱码）。 */
+export async function lookupForCarton(cartonGuid: string, input: { code?: string | null; productCode?: string | null }) {
+  const response = await apiClient.get(carton(cartonGuid, "/lookup"), {
+    params: { code: input.code || undefined, productCode: input.productCode || undefined },
+  });
+  return normalizeCartonLookup(response.data);
+}
+
+/** 清空箱内全部商品；箱号、去向、备注保留，箱仍在装箱中。 */
+export async function clearCartonItems(cartonGuid: string) {
+  const response = await apiClient.delete(carton(cartonGuid, "/items"));
+  return normalizeCartonDetail(response.data);
+}
+
+/** 只改备注，不碰去向 / 重量；null = 删掉备注。封箱后也能改，发出后 409。 */
+export async function setCartonRemark(cartonGuid: string, remark: string | null) {
+  const response = await apiClient.put(carton(cartonGuid, "/remark"), { remark });
   return normalizeCartonDetail(response.data);
 }
 
@@ -176,7 +204,7 @@ export async function fetchPallets(ownerCode: string, filter: PalletFilter, keyw
   return normalizePalletList(response.data);
 }
 
-export async function createPallet(input: PackDestinationRequest & { ownerCode: string }) {
+export async function createPallet(input: PackDestinationRequest & { ownerCode: string; remark?: string | null }) {
   const response = await apiClient.post(`${BASE}/pallets`, input);
   return normalizePalletDetail(response.data);
 }
@@ -203,6 +231,12 @@ export async function updatePalletHeader(
   input: PackDestinationRequest & { consignmentNo: string | null; weightKg: number | null; remark: string | null },
 ) {
   const response = await apiClient.put(pallet(palletGuid, "/header"), input);
+  return normalizePalletDetail(response.data);
+}
+
+/** 只改托盘备注；null = 删掉备注。封托后也能改，发出后 409。 */
+export async function setPalletRemark(palletGuid: string, remark: string | null) {
+  const response = await apiClient.put(pallet(palletGuid, "/remark"), { remark });
   return normalizePalletDetail(response.data);
 }
 

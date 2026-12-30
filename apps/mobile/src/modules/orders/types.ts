@@ -174,7 +174,8 @@ export type StoreOrderScanMatchType =
   | "itemNumber"
   | "productCode"
   | "locationBarcode"
-  | "locationCode";
+  | "locationCode"
+  | "caseCode";
 
 export interface StoreOrderScanLookupResult {
   barcode: string;

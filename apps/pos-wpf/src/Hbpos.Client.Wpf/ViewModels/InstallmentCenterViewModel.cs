@@ -13,6 +13,12 @@ namespace Hbpos.Client.Wpf.ViewModels;
 public sealed partial class InstallmentCenterViewModel : ObservableObject, IDisposable
 {
     private readonly Func<Guid, Task<string?>>? _printRefundVouchersAsync;
+
+    /// <summary>
+    /// 还款、取消分期完成后自动出一张最新的分期小票（由主界面提供，带当前状态、还款历史和余额）。
+    /// 没有提供时不打印。
+    /// </summary>
+    public Func<Guid, Task>? PrintInstallmentReceiptAsync { get; set; }
     private readonly IInstallmentOrderService _installmentOrderService;
     private readonly Func<PosCartServiceSnapshot?, Task> _showCreateAsync;
     private readonly Action _backToPayment;
@@ -502,6 +508,30 @@ public sealed partial class InstallmentCenterViewModel : ObservableObject, IDisp
         {
             ResetRepaymentOperation();
         }
+
+        if (result.Succeeded)
+        {
+            // 中文注释：还款已经记上，自动出分期小票给客人留底，和从付款页还款时一致。
+            await PrintInstallmentReceiptAfterActionAsync(orderId);
+        }
+    }
+
+    // 分期动作已在中央提交成功；小票打印慢或失败都不能把动作结果改成失败，失败只记日志，可在交易记录补打。
+    private async Task PrintInstallmentReceiptAfterActionAsync(Guid orderId)
+    {
+        if (PrintInstallmentReceiptAsync is null)
+        {
+            return;
+        }
+
+        try
+        {
+            await PrintInstallmentReceiptAsync(orderId);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException and not StackOverflowException)
+        {
+            ConsoleLog.WriteError("InstallmentAudit", "installment receipt auto print failed", null, ex);
+        }
     }
 
     private bool CanAddRepayment() => !IsBusy &&
@@ -549,6 +579,9 @@ public sealed partial class InstallmentCenterViewModel : ObservableObject, IDisp
                 orderGuid: orderId);
             if (result.Succeeded)
             {
+                // 中文注释：先出取消后的分期小票（状态为已取消，还款历史里带退款），再逐张出退款券券面。
+                // 原路退现金 / 刷卡时没有券面，以前一张都不打。
+                await PrintInstallmentReceiptAfterActionAsync(orderId);
                 await PrintRefundVouchersAfterCancelAsync(orderId, result.Message);
             }
         }
@@ -601,11 +634,15 @@ public sealed partial class InstallmentCenterViewModel : ObservableObject, IDisp
             selectedOrder.CanVoidCancel)
         {
             var orderId = selectedOrder.OrderId;
-            await RunOrderActionAsync(
+            var result = await RunOrderActionAsync(
                 () => _installmentOrderService.VoidCancelAsync(orderId, Session, VoidReason),
                 OperationAuditTypes.InstallmentRepaymentCancel,
                 "VOID",
                 orderGuid: orderId);
+            if (result.Succeeded)
+            {
+                await PrintInstallmentReceiptAfterActionAsync(orderId);
+            }
         }
     }
 

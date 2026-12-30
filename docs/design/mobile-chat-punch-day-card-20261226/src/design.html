@@ -1,0 +1,196 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>群聊打卡卡片：同一人同一天合成一张</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@mdi/font@7.4.47/css/materialdesignicons.min.css">
+<style>
+  /* 颜色、圆角、字号取自 apps/mobile 的 tokens.ts 和 punch-card.tsx；唯一改动：橘色 #E06000 → #C75000，小字才看得清 */
+  :root {
+    --action:#0958D9; --bg:#F4F6F8; --surface:#FCFCFD; --muted:#F2F4F7; --text:#101828; --text2:#475467;
+    --outline:#D0D5DD; --outline2:#E4E7EC; --success:#067647;
+  }
+  * { box-sizing:border-box; margin:0; padding:0; }
+  body { font-family:-apple-system,"PingFang SC","Helvetica Neue",sans-serif; color:var(--text); background:#E9EDF2; -webkit-font-smoothing:antialiased; }
+  .board { display:none; padding:36px 36px 40px; }
+  .board.show { display:inline-block; }
+  h1 { font-size:26px; line-height:34px; font-weight:700; }
+  .sub { font-size:15px; line-height:23px; color:var(--text2); margin:6px 0 26px; }
+  .cols { display:flex; gap:36px; align-items:flex-start; }
+  .cap { width:393px; margin-bottom:12px; }
+  .cap h2 { font-size:18px; line-height:26px; } .cap p { font-size:14px; line-height:21px; color:var(--text2); min-height:42px; }
+
+  /* ---- 手机 ---- */
+  .phone { width:393px; height:852px; border-radius:40px; overflow:hidden; background:var(--bg); display:flex; flex-direction:column; border:1px solid #C3CAD4; }
+  .status { height:46px; flex:none; padding:8px 28px 0 36px; display:flex; align-items:center; justify-content:space-between; font-size:15px; font-weight:600; }
+  .status i { font-size:16px; margin-left:4px; }
+  .hdr { height:56px; flex:none; display:flex; align-items:center; padding-right:8px; }
+  .hdr .ib { width:44px; height:44px; display:grid; place-items:center; font-size:28px; } .hdr .ib.r { font-size:24px; }
+  .gicon { width:34px; height:34px; border-radius:8px; background:#34736B; color:#fff; font-size:12.5px; font-weight:700; display:grid; place-items:center; margin-right:10px; flex:none; }
+  .hdr .tt { flex:1; } .hdr h3 { font-size:17px; line-height:22px; } .hdr span { font-size:12px; line-height:16px; color:var(--text2); display:block; }
+  .talk { flex:none; margin:0 12px 6px; height:40px; border-radius:8px; background:var(--muted); color:var(--text2); font-size:13px; font-weight:500; display:flex; align-items:center; gap:10px; padding:0 10px 0 12px; }
+  .talk i { font-size:17px; } .talk b { flex:1; font-weight:500; } .sw { width:44px; height:26px; border-radius:13px; background:#BFC3CA; padding:2px; } .sw::after { content:""; display:block; width:22px; height:22px; border-radius:11px; background:#fff; }
+  .msgs { flex:1; min-height:0; overflow:hidden; display:flex; flex-direction:column; justify-content:flex-end; padding-bottom:12px; }
+  .composer { flex:none; background:var(--surface); border-top:1px solid var(--outline2); padding:8px 8px 28px; display:flex; align-items:center; gap:6px; }
+  .composer > i { width:36px; height:40px; display:grid; place-items:center; font-size:25px; color:var(--text2); }
+  .composer .inp { flex:1; height:40px; border-radius:8px; background:#fff; border:1px solid var(--outline); padding:0 10px 0 12px; font-size:15px; color:var(--text2); display:flex; align-items:center; gap:12px; } .inp span { flex:1; } .inp i { font-size:21px; }
+  .composer > i.k { background:var(--muted); border-radius:8px; font-size:20px; width:40px; }
+  .center { align-self:center; padding:10px 0 0; font-size:12px; line-height:18px; color:var(--text2); }
+  .m { display:flex; gap:8px; padding:12px 12px 0; } .m .av { background:#EAF2FF; color:var(--action); }
+  .m .who { font-size:12px; line-height:16px; color:var(--text2); margin-bottom:4px; }
+  .bub { background:#fff; border:1px solid var(--outline2); border-radius:4px 14px 14px 14px; padding:9px 12px; font-size:16px; line-height:22px; display:inline-block; }
+
+  /* ---- 卡片 ---- */
+  .row { display:flex; justify-content:center; padding:12px 12px 0; } .row.j { padding-top:6px; }
+  .card { width:100%; max-width:322px; padding:10px 12px; border:1px solid var(--outline2); border-radius:12px; background:#fff; }
+  .av { width:36px; height:36px; border-radius:8px; flex:none; display:grid; place-items:center; font-size:14px; font-weight:700; background:#EEF0F3; color:var(--text2); }
+  .top { display:flex; align-items:center; gap:10px; }
+  .texts { flex:1; min-width:0; }
+  .nm { font-size:calc(15.5px*var(--fs,1)); line-height:calc(20px*var(--fs,1)); font-weight:700; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .ros, .det { display:flex; flex-wrap:wrap; column-gap:10px; }
+  .ros { font-size:calc(12.5px*var(--fs,1)); line-height:calc(17px*var(--fs,1)); color:var(--text2); font-variant-numeric:tabular-nums; margin-top:1px; }
+  .cells { display:flex; gap:6px; margin-top:8px; }
+  .cell { flex:1 1 0; min-width:0; min-height:34px; border-radius:9px; padding:4px 8px; display:flex; align-items:center; justify-content:flex-start; gap:5px; flex-wrap:wrap; }
+  .cell span { font-size:calc(12.5px*var(--fc,1)); line-height:calc(18px*var(--fc,1)); font-weight:500; white-space:nowrap; }
+  .cell b { font-size:calc(18px*var(--fc,1)); line-height:calc(24px*var(--fc,1)); font-weight:700; letter-spacing:-.3px; font-variant-numeric:tabular-nums; }
+  .cell b.w { font-size:calc(14px*var(--fc,1)); line-height:calc(20px*var(--fc,1)); letter-spacing:0; white-space:nowrap; }
+  .ok { background:#D7F5E3; color:var(--success); } .late { background:#C75000; color:#fff; } .very { background:#C4161C; color:#fff; }
+  .miss { background:#FFD21F; color:#3D2B00; } .meal { background:#DCE9FF; color:var(--action); } .gray { background:#EEF0F3; color:#344054; }
+  .on,.none { background:#fff; border:1px solid var(--outline); padding:3px 7px; color:var(--text2); }
+  .on b.w { color:var(--text); } .on b.w::before { content:""; display:inline-block; width:7px; height:7px; border-radius:4px; background:#12B76A; margin-right:6px; vertical-align:2px; }
+  .det { margin-top:7px; font-size:calc(12.5px*var(--fs,1)); line-height:calc(17px*var(--fs,1)); color:var(--text2); font-variant-numeric:tabular-nums; }
+  .blk { margin-top:8px; } .blk + .blk { margin-top:10px; padding-top:9px; border-top:1px solid var(--outline2); } .blk .cells { margin-top:6px; }
+
+  /* 旧卡片 */
+  .old { display:flex; align-items:center; gap:10px; } .old .nl { display:flex; align-items:baseline; gap:6px; } .old .nl u { text-decoration:none; font-size:13px; color:var(--text2); font-weight:500; white-space:nowrap; }
+  .old .val { min-height:34px; border-radius:9px; padding:4px 10px; font-size:20px; line-height:26px; font-weight:700; letter-spacing:-.3px; font-variant-numeric:tabular-nums; flex:none; } .old .val.w { font-size:14px; letter-spacing:0; }
+  .old .late { background:#E06000; }
+
+  /* 状态表 */
+  .board .grid { display:grid; grid-template-columns:322px 322px; gap:30px 40px; }
+  .st h4 { font-size:16px; line-height:22px; } .st p { font-size:13.5px; line-height:20px; color:var(--text2); margin:2px 0 9px; }
+  .st.wide { grid-column:1/-1; }
+  .strip { width:393px; margin-top:14px; background:#fff; border:1px solid var(--outline2); border-radius:12px; padding:11px 14px; display:flex; align-items:center; gap:12px; }
+  .strip .gicon { width:44px; height:44px; font-size:16px; margin:0; border-radius:10px; } .strip div.t { flex:1; min-width:0; } .strip h5 { font-size:15.5px; } .strip p { font-size:13px; color:var(--text2); margin-top:3px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; } .strip time { font-size:12px; color:var(--text2); align-self:flex-start; padding-top:3px; }
+</style>
+</head>
+<body>
+<script>
+const T = {
+  zh:{in:"上班",out:"下班",roster:(a,b)=>`排班 ${a}–${b}`,noRoster:"没有排班",onShift:"上班中",meal:"用餐中",since:t=>`${t} 起`,miss:"未打卡",away:"中途离开",mealDone:"用餐",tag:"门店群",talk:"对讲已关 · 0 人在线",ph:"发消息",n:"人"},
+  en:{in:"In",out:"Out",roster:(a,b)=>`Roster ${a}–${b}`,noRoster:"Not rostered",onShift:"On shift",meal:"On break",since:t=>`${t}`,miss:"Missed",away:"Away",mealDone:"Meal",tag:"Store group",talk:"Intercom off · 0 online",ph:"Message",n:"people"},
+};
+const esc = s => s.replace(/&/g,"&amp;");
+const initial = n => Array.from(n)[0].toUpperCase();
+
+/* 一个班的两个格子。in/out 是时间；inTone: ok late very gray；outTone: ok early gray；state: on meal none missOut */
+function cells(b,t){
+  const cls = {early:"late"};
+  const time = (label,v,tone)=>`<div class="cell ${cls[tone]||tone}"><span>${label}</span><b>${v}</b></div>`;
+  const left = b.in ? time(t.in,b.in,b.inTone||"ok") : `<div class="cell miss"><span>${t.in}</span><b class="w">${t.miss}</b></div>`;
+  const right = b.out ? time(t.out,b.out,b.outTone||"ok")
+    : b.state==="meal" ? `<div class="cell meal"><b class="w">${t.meal}</b><span>${t.since(b.since)}</span></div>`
+    : b.state==="missOut" ? `<div class="cell miss"><span>${t.out}</span><b class="w">${t.miss}</b></div>`
+    : b.state==="none" ? `<div class="cell none"><span>${t.out}</span><b class="w" style="font-weight:500">–</b></div>`
+    : `<div class="cell on"><b class="w">${t.onShift}</b></div>`;
+  return `<div class="cells">${left}${right}</div>`;
+}
+/* 新卡片。一个班：排班写在名字下面；两段以上：每段各写各的排班 */
+function card(p,lang="zh"){
+  const t=T[lang], ros=b=>b.r?t.roster(...b.r):t.noRoster, one=p.b.length===1;
+  const body = one ? cells(p.b[0],t) : p.b.map(b=>`<div class="blk"><div class="ros" style="margin:0">${ros(b)}</div>${cells(b,t)}</div>`).join("");
+  const det=[...(p.away||[]).map(x=>`${t.away} ${x}`),...(p.meals||[]).map(x=>`${t.mealDone} ${x}`)].map(x=>`<span>${x}</span>`).join("");
+  return `<div class="card"><div class="top"><div class="av">${initial(p.n)}</div><div class="texts"><div class="nm">${esc(p.n)}</div>${one?`<div class="ros"><span>${ros(p.b[0])}</span>${det}</div>`:""}</div></div>${body}${det&&!one?`<div class="det">${det}</div>`:""}</div>`;
+}
+/* 旧卡片，和现在线上一样 */
+function old(n,act,det,val,tone,isTime=true){
+  return `<div class="card old"><div class="av">${initial(n)}</div><div class="texts"><div class="nl"><div class="nm">${n}</div>${act?`<u>${act}</u>`:""}</div>${det?`<div class="ros">${det}</div>`:""}</div><div class="val ${tone} ${isTime?"":"w"}">${val}</div></div>`;
+}
+const rows = list => { let j=false; return list.map(x=>{ if(x[0]==="<"&&x.startsWith('<div class="card')){ const r=`<div class="row ${j?"j":""}">${x}</div>`; j=true; return r;} j=false; return x; }).join(""); };
+const time = (s,d="今天")=>`<div class="center">${d} ${s}</div>`;
+const say = (n,s)=>`<div class="m"><div class="av">${initial(n)}</div><div><div class="who">${n}</div><div class="bub">${s}</div></div></div>`;
+function phone(clock,list,lang="zh",h=852){
+  const t=T[lang];
+  return `<div class="phone" style="height:${h}px"><div class="status"><span>${clock}</span><span><i class="mdi mdi-signal-cellular-3"></i><i class="mdi mdi-wifi"></i><i class="mdi mdi-battery-80"></i></span></div>
+  <div class="hdr"><div class="ib mdi mdi-chevron-left"></div><div class="gicon">R</div><div class="tt"><h3>Riverside</h3><span>8 ${t.n} · ${t.tag}</span></div><div class="ib r mdi mdi-dots-horizontal"></div></div>
+  <div class="talk"><i class="mdi mdi-radio-handheld"></i><b>${t.talk}</b><i class="mdi mdi-chevron-right"></i><div class="sw"></div></div>
+  <div class="msgs">${rows(list)}</div>
+  <div class="composer"><i class="mdi mdi-plus-circle-outline"></i><div class="inp"><span>${t.ph}</span><i class="mdi mdi-translate"></i><i class="mdi mdi-microphone-outline"></i></div><i class="k mdi mdi-radio-handheld"></i></div></div>`;
+}
+const D=["09:00","17:30"], S=["09:00","17:00"];
+const st=(h,p,c,style="")=>`<div class="st" style="${style}"><h4>${h}</h4><p>${p}</p>${c}</div>`;
+const strip=(txt,tm)=>`<div class="strip"><div class="gicon">R</div><div class="t"><h5>Riverside</h5><p>${txt}</p></div><time>${tm}</time></div>`;
+
+/* 图 1：同一天、同一时刻（17:50），现在和改后 */
+const mia={n:"Mia Carter",b:[{r:D,in:"08:58",out:"17:31"}]}, liam={n:"Liam Novak",b:[{r:D,in:"09:00",out:"17:30"}],meals:["12:31–13:02"]},
+ noah={n:"Noah Fischer",b:[{r:D,in:"09:12",inTone:"late",out:"17:47"}]}, sophie={n:"Sophie Nguyen",b:[{r:D,in:"08:55",out:"16:00",outTone:"early"}]},
+ ava={n:"Ava Thompson",b:[{r:["10:00","16:00"],in:"10:22",inTone:"very",out:"16:02"}]}, ethan={n:"Ethan Brooks",b:[{r:["13:00","18:00"],in:"12:58"}]};
+const R="排班 09:00–17:30";
+const b1=`<h1>同一天、同一群，17:50 打开看到的</h1><p class="sub">6 个人一天的打卡，现在是 14 张卡，改后是 6 张。每人一张，上班和下班并排。</p><div class="cols">
+<div><div class="cap"><h2>现在：14 张卡</h2><p>一屏放不下，早上的卡要往上翻。同一个人的上下班隔得很远。</p></div>${phone("5:50",[
+ old("Sophie Nguyen","上班",R,"08:55","ok"),old("Mia Carter","上班",R,"08:58","ok"),old("Liam Novak","上班",R,"09:00","ok"),old("Noah Fischer","上班",R,"09:12","late"),
+ old("Ava Thompson","","排班 10:00–16:00","未打卡","miss",false),old("Ava Thompson","上班","排班 10:00–16:00","10:22","very"),old("Liam Novak","","12:31 开始","用餐中","meal",false),
+ old("Ethan Brooks","上班","排班 13:00–18:00","12:58","ok"),old("Liam Novak","","12:31–13:02","用餐结束","gray",false),time("14:20"),say("Mia Carter","价签打好了，在收银台"),time("16:00"),
+ old("Sophie Nguyen","下班",R,"16:00","gray"),old("Ava Thompson","下班","排班 10:00–16:00","16:02","ok"),old("Liam Novak","下班",R,"17:30","ok"),old("Mia Carter","下班",R,"17:31","ok"),old("Noah Fischer","下班",R,"17:47","ok")])}</div>
+<div><div class="cap"><h2>改后：6 张卡</h2><p>一屏能看到 5 个人的全天，往上翻还有 1 张。</p></div>${phone("5:50",[
+ time("12:58"),card(ethan),time("14:20"),say("Mia Carter","价签打好了，在收银台"),time("16:00"),card(sophie),card(ava),card(liam),card(mia),card(noah)])}</div></div>`;
+
+/* 图 2：日常情况 */
+const b2=`<h1>日常情况</h1><p class="sub">左格是第一次上班，右格是最后一次下班，或者现在的状态。迟到、早退不写字，只用颜色区分。</p><div class="grid">
+${st("只打了上班","右格写「上班中」。",card({n:"Mia Carter",b:[{r:D,in:"08:58"}]}))}
+${st("上下班都正常","两格都是绿色。",card(mia))}
+${st("迟到","超过宽限（现在 10 分钟）。橘色，不写字。",card({n:"Noah Fischer",b:[{r:D,in:"09:12",inTone:"late",out:"17:31"}]}))}
+${st("迟到较多","满 15 分钟（按店设置）。红色，不写字。",card({n:"Noah Fischer",b:[{r:D,in:"09:31",inTone:"very",out:"17:31"}]}))}
+${st("提前下班，排班还没结束","可能一会儿就回来，先用灰色。",card({n:"Sophie Nguyen",b:[{r:D,in:"08:55",out:"16:00",outTone:"gray"}]}))}
+${st("早退","到 17:30 还没回来，同一张卡自动变成橘色，不写字。",card(sophie))}
+${st("晚走","照旧用绿色，不写「晚走」或加班。",card({n:"Noah Fischer",b:[{r:D,in:"08:57",out:"17:47"}]}))}
+${st("晚到 10 分钟以内","照旧用绿色，不写字，群里不提「小迟到」。",card({n:"Liam Novak",b:[{r:D,in:"09:06",out:"17:30"}]}))}
+${st("未打卡","上班时间过了 15 分钟还没打卡。",card({n:"Ava Thompson",b:[{r:["10:00","16:00"],state:"none"}]}))}
+${st("先未打卡，后来打了卡","还是同一张卡，黄色换成打卡时间。",card({n:"Ava Thompson",b:[{r:["10:00","16:00"],in:"10:22",inTone:"very"}]}))}
+</div>`;
+
+/* 图 3：少见的情况 */
+const b3=`<h1>其他情况</h1><p class="sub" style="max-width:684px">12 月 1 日到 25 日共 133 人次打卡：109 次一上一下，23 次没有下班卡，1 次中途离开再回来，没有一天两个班的。</p><div class="grid">
+${st("漏打下班卡","过了当天 24:00 还没有下班卡，右格自动变黄。",card({n:"Ethan Brooks",b:[{r:D,in:"09:01",state:"missOut"}]}))}
+${st("没有排班","灰色，不判断迟到早退。",card({n:"Ethan Brooks",b:[{in:"09:26",inTone:"gray",out:"14:03",outTone:"gray"}]}))}
+${st("用餐中","右格写从几点开始。",card({n:"Liam Novak",b:[{r:D,in:"09:00",state:"meal",since:"12:31"}]}))}
+${st("用完餐","回到「上班中」，用餐时间写在排班后面。",card({n:"Liam Novak",b:[{r:D,in:"09:00"}],meals:["12:31–13:02"]}))}
+${st("中途离开，打了多段卡","左格是第一次上班，右格是最后一次下班。",card({n:"Mia Carter",b:[{r:D,in:"08:58",out:"17:31"}],away:["12:30–13:05"]}))}
+${st("中途离开，也用了餐","都写在排班后面，放不下就换行。",card({n:"Mia Carter",b:[{r:D,in:"08:58"}],away:["11:10–11:40"],meals:["13:00–13:30"]}))}
+${st("一天两个班","一张卡里分两段，各写各的排班。",card({n:"Sophie Nguyen",b:[{r:["08:00","12:00"],in:"07:58",out:"12:01"},{r:["17:00","21:00"],in:"16:59"}]}))}
+${st("整班没来，下班后才打卡","现在算没有排班的打卡，写在第二段。",card({n:"Ava Thompson",b:[{r:S,state:"none"},{in:"17:30",inTone:"gray"}]}))}
+${st("同样的情况，考勤新规则上线后","下班时间过了就不收第一张卡，所以只剩「未打卡」。",card({n:"Ava Thompson",b:[{r:S,state:"none"}]}))}
+</div>`;
+
+/* 图 4：卡片怎么移动 */
+const m0={n:"Mia Carter",b:[{r:D,in:"08:58"}]}, l0={n:"Liam Novak",b:[{r:D,in:"09:00"}]}, s0={n:"Sophie Nguyen",b:[{r:D,in:"08:55"}]};
+const chat=[time("10:20"),say("Mia Carter","新到的贺卡放在 3 号架")];
+const b4=`<h1>有新打卡时，卡片移到最下面</h1><p class="sub">每次打卡，这个人的卡片更新后移到最新位置，原来的位置不留。不响、不推送、不算未读，和现在一样。</p><div class="cols">
+<div><div class="cap"><h2>09:05　三个人都上班了</h2><p>按打卡先后排。</p></div>${phone("9:05",[time("08:55"),card(s0),card(m0),card(l0)],"zh",720)}${strip("[打卡] Liam Novak 上班 09:00","09:00")}</div>
+<div><div class="cap"><h2>12:35　Liam 去用餐</h2><p>Liam 的卡移到最下面，另外两张不动。</p></div>${phone("12:35",[time("08:55"),card(s0),card(m0),...chat,time("12:31"),card({n:"Liam Novak",b:[{r:D,in:"09:00",state:"meal",since:"12:31"}]})],"zh",720)}${strip("[打卡] Liam Novak 用餐中","12:31")}</div>
+<div><div class="cap"><h2>16:05　Sophie 下班了</h2><p>Sophie 的卡移到最下面，早上的时间还在卡上。</p></div>${phone("4:05",[time("08:58"),card(m0),...chat,time("13:02"),card({n:"Liam Novak",b:[{r:D,in:"09:00"}],meals:["12:31–13:02"]}),card({n:"Sophie Nguyen",b:[{r:D,in:"08:55",out:"16:00",outTone:"gray"}]})],"zh",720)}${strip("[打卡] Sophie Nguyen 下班 16:00","16:00")}</div></div>
+<p class="sub" style="margin:18px 0 0">最下面一行是群聊列表里的样子，和现在一样。</p>`;
+
+/* 图 5：英文、长姓名、小屏、大字号 */
+const E={n:"Alexandria Montgomery-Whitfield",b:[{r:D,in:"09:12",inTone:"late",out:"16:00",outTone:"early"}],meals:["12:31–13:02"]};
+const box=(w,fs,fc,c)=>`<div style="width:${w}px;--fs:${fs};--fc:${fc}">${c}</div>`;
+const b5=`<h1>英文界面、长姓名、小屏和大字号</h1><p class="sub">App 目前固定浅色，没有深色模式，所以没有画深色版。</p><div class="cols">
+<div><div class="cap"><h2>英文界面</h2><p>字用短的：In、Out、On shift、On break、Missed。</p></div>${phone("5:50",[time("12:31","Today"),card({n:"Liam Novak",b:[{r:D,in:"09:00",state:"meal",since:"12:31"}]},"en"),card(ethan,"en"),time("16:00","Today"),card(E,"en"),card({n:"Ava Thompson",b:[{r:["10:00","16:00"],state:"none"}]},"en"),card({n:"Mia Carter",b:[{r:D,in:"08:58",out:"17:31"}],away:["11:10–11:40"],meals:["13:00–13:30"]},"en"),card({n:"Noah Fischer",b:[{in:"09:26",inTone:"gray",out:"17:47",outTone:"gray"}]},"en")],"en")}</div>
+<div style="width:322px"><div class="cap" style="width:322px"><h2>其他尺寸</h2><p>两个格子等宽，时间始终完整。</p></div>
+${st("长姓名","31 个字母，放不下的用省略号。",card(E),"margin-bottom:26px")}
+${st("小屏手机（宽 320）","卡片跟着变窄，内容不变。",box(296,1,1,card(E)),"margin-bottom:26px")}
+${st("系统字号调大","姓名放到 1.3 倍，格子里放到 1.2 倍为止，和现在的卡一样。",box(322,1.3,1.2,card(E)),"margin-bottom:26px")}
+${st("小屏加大字号","两个格子跟着变窄，时间不截断。",box(296,1.3,1.2,card(E)))}
+</div></div>`;
+
+const only=new URLSearchParams(location.search).get("only")||"1";
+document.write([b1,b2,b3,b4,b5].map((b,i)=>`<div class="board ${only==i+1?"show":""}">${b}</div>`).join(""));
+addEventListener("load",()=>document.fonts.ready.then(()=>{
+  const el=document.querySelector(".board.show"), r=el.getBoundingClientRect();
+  const bad=[...el.querySelectorAll(".cell,.card,.ros,.det,.cell *")].filter(x=>x.scrollWidth>x.clientWidth+1&&getComputedStyle(x).display!=="inline"||x.closest(".cell")&&x.getBoundingClientRect().right>x.closest(".cell").getBoundingClientRect().right+.5).map(x=>x.className+":"+x.textContent);
+  const cut=[...el.querySelectorAll(".msgs")].map(x=>Math.round(x.scrollHeight-x.clientHeight)+"/"+Math.round(x.getBoundingClientRect().top-(x.firstElementChild?.getBoundingClientRect().top??0)));
+  Object.assign(document.body.dataset,{w:Math.ceil(r.width),h:Math.ceil(r.height),bad:bad.join("|"),cut:cut.join(" "),heights:[...el.querySelectorAll(".card")].map(x=>Math.round(x.offsetHeight)).join(",")});
+}));
+</script>
+</body>
+</html>

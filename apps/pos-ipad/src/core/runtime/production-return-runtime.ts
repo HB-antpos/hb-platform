@@ -12,10 +12,15 @@ import {
   type LineSyncProvenance,
 } from "@hb/pos-domain/core/contracts/line-sync-provenance";
 import type { PosDatabase } from "@/core/db/pos-database";
+import {
+  reportTakeover,
+  type TakeoverReporter,
+} from "@/core/logging/takeover-log";
 import type {
   PosRepositoryBundle,
   SensitivePayloadEncryptor,
 } from "@/core/db/sqlite-repositories";
+import type { ReturnRecoveryCenterEntry } from "@/features/returns/return-recovery-center-entry";
 import type { UpdateOperationLeasePort } from "@/features/app-updates/update-transition-lease-coordinator";
 import {
   OperationAuthorizationService,
@@ -28,6 +33,7 @@ import {
   type ReturnSupervisorResolutionPort,
   type DurableOfflineCashRefundPort,
   type DurableOnlineReturnRefundPort,
+  type DurableReturnAllocation,
   type DurableReturnLine,
   type DurableReturnRecoveryAction,
   type ReturnExecutionLedgerPort,
@@ -46,7 +52,13 @@ import {
 import {
   ReturnLookupAdapter,
   type ReturnHistoryApiPort,
+  type SquareOfflineRefundPort,
 } from "@/features/returns/adapters/return-lookup-adapter";
+import {
+  observeReturnPort,
+  type ReturnDiagnosticReporter,
+} from "@/features/returns/diagnostics/return-diagnostics";
+import { reportSwallowedError } from "@/core/logging/swallowed-error-log";
 import {
   ReturnFeatureError,
   type NoReceiptReturnItem,
@@ -100,6 +112,15 @@ export type PosReturnRuntimeService = Readonly<{
   createPresenter(): Promise<ReturnPresenter>;
   /** route 只能读取同一可信收银员作用域下的脱敏布尔信号。 */
   hasRecoveryRequired(): Promise<boolean>;
+  /**
+   * 恢复中心「退货」分组专用的只读列表：本机（店 + 设备）未结的退货，脱敏投影。
+   * 只要求有效的收银员会话，不要求 Returns.View 主管覆盖——它不执行任何退款 / 结案动作，
+   * 真正的恢复与结案仍在退货页（createPresenter，会按 hydration 恢复并走完整授权）。
+   * 旧测试替身可不提供。
+   */
+  listUnfinishedForRecoveryCenter?(): Promise<
+    readonly ReturnRecoveryCenterEntry[]
+  >;
 }>;
 
 export type ProductionReturnRuntimeDependencies = Readonly<{
@@ -132,6 +153,22 @@ export type ProductionReturnRuntimeDependencies = Readonly<{
   supervisorAcknowledgements?: Readonly<{ drain(): Promise<unknown> }> | undefined;
   /** 本机此刻是否启用着 Zeller 刷卡通道；缺省时 Zeller 原付款只能代替退款。 */
   zellerOriginalRefundAvailable?: (() => boolean) | undefined;
+  /** POS API 断线时能不能直接退回 Square 原卡；缺省时断线只能代替退款。 */
+  squareOfflineRefund?: SquareOfflineRefundPort | undefined;
+  /**
+   * 我们的服务器此刻连不连得上；缺省按连得上处理。
+   * 设备有网络但服务器断开时，退款代金券签发不了，要在写退货账本之前拦下。
+   */
+  isServerReachable?: (() => boolean) | undefined;
+  /**
+   * 退货各端口抛错 / 返回「未知」时的原始异常诊断（执行器会把它们吞成「结果未知」）；缺省时静默，
+   * 不影响退货流程。
+   */
+  reportDiagnostic?: ReturnDiagnosticReporter | undefined;
+  /**
+   * 另一位收银员接手恢复 / 结案时写一条中心日志（return.takeover）；缺省时静默，不影响流程。
+   */
+  reportTakeover?: TakeoverReporter | undefined;
   sha256Hex(material: string): Promise<string>;
   createId(): string;
   nowIso(): string;
@@ -148,6 +185,10 @@ export type ProductionReturnRecoveryProbeDependencies = Readonly<{
 
 export type ProductionReturnRecoveryProbe = Readonly<{
   hasRecoveryRequired(): Promise<boolean>;
+  /** 同 PosReturnRuntimeService.listUnfinishedForRecoveryCenter；退货运行时不可用时组合根也能汇总角标。 */
+  listUnfinishedForRecoveryCenter(): Promise<
+    readonly ReturnRecoveryCenterEntry[]
+  >;
 }>;
 
 export class PosReturnRuntimeError extends Error {
@@ -293,6 +334,10 @@ export function createProductionReturnRuntime(
     async hasRecoveryRequired(): Promise<boolean> {
       return recoveryProbe.hasRecoveryRequired();
     },
+
+    listUnfinishedForRecoveryCenter() {
+      return recoveryProbe.listUnfinishedForRecoveryCenter();
+    },
   });
 
   return service;
@@ -318,6 +363,48 @@ function createScopedReturnRecoveryProbe(
       }
       return recoverable.length === 1;
     },
+
+    async listUnfinishedForRecoveryCenter(): Promise<
+      readonly ReturnRecoveryCenterEntry[]
+    > {
+      // 无会话时统一抛 RETURN_SESSION_UNAVAILABLE（与 createPresenter 一致），不读账本。
+      let lease: TrustedCashierLease;
+      try {
+        lease = currentCashier.createLease();
+      } catch {
+        throw new PosReturnRuntimeError("RETURN_SESSION_UNAVAILABLE");
+      }
+      const before = requireScopedLease(lease, terminal);
+      const recoverable = await ledger.listRecoverable(
+        recoveryScope(before),
+      );
+      // 读完再核一次会话：期间换了收银员 / 锁屏则整次读取作废，不把旧会话的结果交给新会话。
+      const after = requireScopedLease(lease, terminal);
+      // 同一台机器唯一索引保证最多一笔未结退货；出现多条按既有约定失败关闭。
+      if (recoverable.length > 1) {
+        throw new PosReturnRuntimeError("RETURN_RECOVERY_STATE_INVALID");
+      }
+      return Object.freeze(
+        recoverable.map((recovery) =>
+          toRecoveryCenterEntry(recovery, after.cashierId),
+        ),
+      );
+    },
+  });
+}
+
+/** 把账本里的未结退货压成恢复中心可展示的脱敏投影。 */
+function toRecoveryCenterEntry(
+  recovery: DurableReturnRecoveryAction,
+  currentCashierId: string,
+): ReturnRecoveryCenterEntry {
+  return Object.freeze({
+    displayId: recovery.actionId.slice(-8),
+    initiatorName: recovery.initiator?.cashierName ?? null,
+    initiatedByCurrentCashier:
+      recovery.initiator?.cashierId === currentCashierId,
+    totalRefundCents: recovery.totalRefundCents,
+    status: recovery.status,
   });
 }
 
@@ -350,6 +437,7 @@ function createPresenterForLease(
       capacityVault: context.capacityVault,
       localReturnRecords: input.database.localReturnRecords?.(),
       zellerOriginalRefundAvailable: input.zellerOriginalRefundAvailable,
+      squareOfflineRefund: input.squareOfflineRefund,
       createOpaqueId: () => runtimeId(input),
     }),
     collector,
@@ -360,35 +448,60 @@ function createPresenterForLease(
     lease,
     terminal,
   );
+  // 诊断旁路：执行器会把端口抛出的异常吞成「结果未知」，这里在它吞掉之前先把原始异常上报，再原样抛出。
+  const report = input.reportDiagnostic;
   const orchestrator = new DurableReturnExecutionOrchestrator({
-    ledger: context.ledger,
+    ledger: observeReturnPort("ledger", context.ledger, report),
     trustedIdentity: identity,
-    cashRefund: input.cashRefund,
-    onlineRefund: input.onlineRefund,
+    cashRefund: observeReturnPort("cashRefund", input.cashRefund, report, {
+      watchOutcome: true,
+    }),
+    onlineRefund: observeReturnPort("onlineRefund", input.onlineRefund, report, {
+      watchOutcome: true,
+    }),
     fingerprint: new CanonicalReturnFingerprint(input.sha256Hex),
-    lineMaterial: materialCache,
+    lineMaterial: observeReturnPort("lineMaterial", materialCache, report),
     createOpaqueId: () => runtimeId(input),
     nowIso: input.nowIso,
     onAllocationFinalized: (finalized) =>
       acknowledgeFinalizedReturnAllocation(
         input.acknowledgements,
-        finalized.allocation.durableAttemptId,
+        finalized.allocation,
       ),
-    supervisorResolution: input.supervisorResolution,
+    supervisorResolution: input.supervisorResolution
+      ? observeReturnPort("supervisorResolution", input.supervisorResolution, report)
+      : undefined,
+    // iPad / 安卓平板：每台机器同时只允许一笔未结退货、不分收银员，所以换班后的另一位收银员
+    // 也能接手恢复 / 结案（仍须 Returns.Confirm 权限）；退货单继续记在 action 冻结的原收银员名下。
+    allowCrossCashierRecovery: true,
+    // 新退货撞「本机已有未结退货」的唯一索引时明确提示并回到草稿，不再冻结成账本里不存在的假「未知」。
+    classifyTerminalRecoveryBlocked: true,
   });
-  const execution = new MaterializingReturnExecution({
-    delegate: orchestrator,
+  const execution = new TakeoverReportingReturnExecution({
+    delegate: observeReturnPort(
+      "execution",
+      new MaterializingReturnExecution({
+        delegate: orchestrator,
+        identity,
+        collector,
+        fulfilment: input.fulfilment,
+        supervisorAcknowledgements: input.supervisorAcknowledgements,
+      }),
+      report,
+      { watchOutcome: true },
+    ),
     identity,
-    collector,
-    fulfilment: input.fulfilment,
-    supervisorAcknowledgements: input.supervisorAcknowledgements,
+    initiator: context.recovery?.initiator ?? null,
+    reporter: input.reportTakeover,
   });
   const leaseToken = runtimeId(input);
   const workflow = new AuthorizedReturnWorkflow(
     {
-      lookup,
-      connectivity: input.connectivity,
-      supervisorAuthorization: {
+      // 诊断旁路：共享 ReturnWorkflow 会把查单 / 联网探测 / 主管授权端口的异常改判成固定错误码
+      // （RETURN_LOOKUP_FAILED / RETURN_SUPERVISOR_REQUIRED 等），这里先上报原始异常再原样抛出。
+      lookup: observeReturnPort("lookup", lookup, report),
+      connectivity: observeReturnPort("connectivity", input.connectivity, report),
+      supervisorAuthorization: observeReturnPort("supervisorAuthorization", {
         authorizeNoReceiptReturn: () =>
           authorizeNoReceiptReturn({
             authorization: input.authorization,
@@ -406,7 +519,7 @@ function createPresenterForLease(
                 }),
             }
           : {}),
-      },
+      }, report),
       sessionGuard: {
         captureLease: () => leaseToken,
         assertActive: (captured) => {
@@ -418,21 +531,29 @@ function createPresenterForLease(
       },
       execution,
       createActionId: () => runtimeId(input),
+      // 持 Returns.Confirm 的当前收银员可直接结案，不再要求第二个人（见 authorizeUnknownResolution）。
+      allowSelfResolution: true,
     },
     {
       authorization: input.authorization,
       assertActive,
       createId: () => runtimeId(input),
       collector,
+      isServerReachable: input.isServerReachable,
     },
   );
   if (context.recovery) {
-    workflow.hydrateRecovery(toRecoveryHydration(context.recovery));
+    workflow.hydrateRecovery(
+      toRecoveryHydration(context.recovery, lease.get().cashierId),
+    );
   }
   return new ReturnPresenter(
     workflow,
     input.operationLease
-      ? { operationLease: input.operationLease }
+      ? {
+          // 诊断旁路：presenter 的 runExclusive 会把租约拒绝 / 意外异常吞成 RETURN_EXECUTION_FAILED。
+          operationLease: observeReturnPort("operationLease", input.operationLease, report),
+        }
       : {},
   );
 }
@@ -442,6 +563,7 @@ type AuthorizedWorkflowDependencies = Readonly<{
   assertActive(): void;
   createId(): string;
   collector: PresenterReturnMaterialCollector;
+  isServerReachable?: (() => boolean) | undefined;
 }>;
 
 /**
@@ -520,8 +642,29 @@ class AuthorizedReturnWorkflow extends ReturnWorkflow {
     return snapshot;
   }
 
+  /**
+   * 设备有网络、但连不上我们的服务器时，退款代金券签发不了。
+   * 共享工作流只看设备网络，会把这种状态当成在线：退货账本先写成「已提交」，签发失败后整笔卡成「结果未知」。
+   * 所以在授权和写账本之前先看一眼退款计划，要退代金券就直接提示需要联网。
+   * 退现金、退回原卡不受影响（Zeller、Square 直连的原卡退不经我们的服务器）。
+   */
+  private async assertVoucherRefundReachable(): Promise<void> {
+    if (this.dependencies.isServerReachable?.() !== false) return;
+    let needsVoucher: boolean;
+    try {
+      needsVoucher = (await this.previewPlan()).allocations.some(
+        (allocation) => allocation.method === "voucher",
+      );
+    } catch {
+      // 计划本身不成立（额度不足等）：交给后面的正常确认流程报原来的错误，这里不抢先改判。
+      return;
+    }
+    if (needsVoucher) throw new ReturnFeatureError("RETURN_ONLINE_REQUIRED");
+  }
+
   private async authorizeAndConfirm(): Promise<ReturnExecutionOutcome> {
     this.dependencies.assertActive();
+    await this.assertVoucherRefundReachable();
     const snapshot = this.getSnapshot();
     const selectedReceiptLine =
       snapshot.caseKind === "receipt" &&
@@ -536,17 +679,32 @@ class AuthorizedReturnWorkflow extends ReturnWorkflow {
         () => true,
       );
     }
-    return this.requirePermission(
-      this.confirmActionId ??
-        (this.confirmActionId =
-          requiredOpaque(this.dependencies.createId())),
-      POS_RETURN_PERMISSIONS.confirm,
-      "confirm-return",
-      () => {
-        this.dependencies.assertActive();
-        return super.confirm();
-      },
-    );
+    // 只有「授权已通过、super.confirm() 真的跑过」才可能是计划阶段的校验失败。
+    // 主管拒绝 / 取消授权时 super.confirm() 根本没执行，必须沿用稳定 id，不能换 id 绕过拒绝结论。
+    let workflowConfirmRan = false;
+    try {
+      return await this.requirePermission(
+        this.confirmActionId ??
+          (this.confirmActionId =
+            requiredOpaque(this.dependencies.createId())),
+        POS_RETURN_PERMISSIONS.confirm,
+        "confirm-return",
+        () => {
+          this.dependencies.assertActive();
+          workflowConfirmRan = true;
+          return super.confirm();
+        },
+      );
+    } catch (error) {
+      // 计划阶段的校验类失败（需联网 / 无小票只能现金 / 额度不足等）：工作流已回到草稿，
+      // 没有创建退款 actionId、没有写账本。授权服务对同一 actionId 只执行一次并复用原结果，
+      // 不换新 id 的话，收银员按提示改选后重试会被原样重放同一个错误。
+      // 只换 Confirm 的 id：AddReceiptLine 授权已成功，保持原 id 不必重复授权。
+      if (workflowConfirmRan && this.getSnapshot().status === "draft") {
+        this.confirmActionId = null;
+      }
+      throw error;
+    }
   }
 
   private async authorizeAndRecover(): Promise<ReturnExecutionOutcome> {
@@ -627,8 +785,11 @@ type UnknownResolutionAuthorizationContext = NoReceiptAuthorizationContext &
   Readonly<{ requestingActor(): Promise<AuditActorSnapshot> }>;
 
 /**
- * 退款结果未知的主管结案必须强制另一名主管（当前收银员即使拥有 Returns.Confirm 也不能
- * 自己结案）；授权通过时在回调内冻结真实主管身份，主管凭据不进入 workflow 与页面。
+ * 退款结果未知的结案授权（iPad / 安卓平板）：当前收银员持有 Returns.Confirm 就直接放行，
+ * 不再要求第二个人；没有权限才走主管扫码（授权服务的常规覆盖流程）。
+ * 直接放行时没有「另一位授权人」，授权人兜底为请求人自己；真实操作人仍完整写入结案记录与审计。
+ * 已知风险（负责人已接受）：同一收银员既能发起又能点「确认未退款」，所以保留「先恢复、凭据与备注
+ * 必填、完整日志」几道保险。
  */
 async function authorizeUnknownResolution(
   context: UnknownResolutionAuthorizationContext,
@@ -637,22 +798,16 @@ async function authorizeUnknownResolution(
   const authorizationId = requiredOpaque(context.createId());
   const requestingActor = await context.requestingActor();
   const result = await context.authorization.authorizeAndRun(
-    {
-      ...permissionRequest(
-        authorizationId,
-        POS_RETURN_PERMISSIONS.confirm,
-        "resolve-unknown-refund",
-      ),
-      forceSupervisor: true,
-    },
+    permissionRequest(
+      authorizationId,
+      POS_RETURN_PERMISSIONS.confirm,
+      "resolve-unknown-refund",
+    ),
     (authorized) => {
       context.assertActive();
-      if (!authorized.authorizingActor) {
-        throw new ReturnFeatureError("RETURN_SUPERVISOR_REQUIRED");
-      }
       return Object.freeze({
         authorizationId,
-        supervisorActor: authorized.authorizingActor,
+        supervisorActor: authorized.authorizingActor ?? requestingActor,
         requestingActor,
       });
     },
@@ -850,6 +1005,64 @@ class CollectingReturnLookup implements ReturnLookupPort {
   }
 }
 
+/**
+ * 另一位收银员接手恢复 / 结案时，在委托执行前写一条 return.takeover 中心日志。
+ * 只做旁路上报，不改变执行结果；上报自身失败被吞掉。原收银员 = 账本里冻结的发起人。
+ */
+class TakeoverReportingReturnExecution implements ReturnExecutionPort {
+  public constructor(
+    private readonly options: Readonly<{
+      delegate: ReturnExecutionPort;
+      identity: ReturnTrustedIdentityPort;
+      initiator: Readonly<{ cashierId: string; cashierName: string }> | null;
+      reporter: TakeoverReporter | undefined;
+    }>,
+  ) {}
+
+  public execute(
+    command: ReturnExecutionCommand,
+  ): Promise<ReturnExecutionOutcome> {
+    return this.options.delegate.execute(command);
+  }
+
+  public async recover(input: Readonly<{
+    actionId: string;
+    recoveryKey: string | null;
+  }>): Promise<ReturnExecutionOutcome> {
+    await this.reportIfTakeover(input.actionId, "recover");
+    return this.options.delegate.recover(input);
+  }
+
+  public async resolveUnknown(
+    command: ReturnSupervisorResolutionCommand,
+  ): Promise<ReturnExecutionOutcome> {
+    const delegate = this.options.delegate;
+    if (!delegate.resolveUnknown) {
+      throw new ReturnFeatureError("RETURN_SUPERVISOR_RESOLUTION_UNSUPPORTED");
+    }
+    await this.reportIfTakeover(command.actionId, `resolve:${command.finding}`);
+    return delegate.resolveUnknown(command);
+  }
+
+  private async reportIfTakeover(actionId: string, stage: string): Promise<void> {
+    const initiator = this.options.initiator;
+    if (!initiator || !this.options.reporter) return;
+    try {
+      const current = await this.options.identity.getTrustedIdentity();
+      if (current.cashierId === initiator.cashierId) return;
+      reportTakeover(this.options.reporter, {
+        domain: "return",
+        stage,
+        actionId,
+        takeoverCashierId: current.cashierId,
+        initiatorCashierId: initiator.cashierId,
+      });
+    } catch {
+      // 中文注释：取身份失败（如会话已失效）时交给后续执行流程统一报错，这里不重复处理。
+    }
+  }
+}
+
 type MaterializingExecutionOptions = Readonly<{
   delegate: ReturnExecutionPort & Readonly<{
     resolveUnknown?(
@@ -915,8 +1128,14 @@ class MaterializingReturnExecution implements ReturnExecutionPort {
     try {
       // 结论已耐久；补发后端会话 ACK 失败只留队列，打开恢复中心/冷启动时继续重试。
       await this.options.supervisorAcknowledgements?.drain();
-    } catch {
+    } catch (error) {
       // 队列保留，不翻转结案结果。
+      reportSwallowedError({
+        area: "return",
+        action: "drain-supervisor-acknowledgements",
+        error,
+        context: { actionId: command.actionId },
+      });
     }
     return outcome;
   }
@@ -924,15 +1143,32 @@ class MaterializingReturnExecution implements ReturnExecutionPort {
 
 async function acknowledgeFinalizedReturnAllocation(
   acknowledgements: PaymentAcknowledgementRuntimePort | undefined,
-  durableAttemptId: string | null,
+  allocation: Pick<
+    DurableReturnAllocation,
+    "durableAttemptId" | "externalAttemptKind"
+  >,
 ): Promise<boolean> {
+  const durableAttemptId = allocation.durableAttemptId;
   if (!acknowledgements || durableAttemptId === null) return true;
+  // 中文注释：ACK 服务按 attemptId 去「支付账本」取记录。只有 payment-provider 的
+  // attempt 在那里；在线现金退款是 hbpos-api attempt，只存在于 return_api_attempts，
+  // 配了 Linkly 环境（有 ACK 服务）时去支付账本查必抛 NotFound，会被下面的 catch
+  // 当成「ACK 未完成」，整笔现金退款被判 Unknown 且恢复必再失败。它们没有通道 ACK，直接放行。
+  if (allocation.externalAttemptKind !== "payment-provider") return true;
   try {
     const result = await acknowledgements.acknowledge(durableAttemptId);
     // 中文注释：Square 等非 Linkly attempt 会明确返回 pending=false，不能因它们
     // 没有 ACK marker 阻塞退款。只有 Linkly durable pending 才暂停下一笔退款。
     return result.pending === false;
-  } catch {
+  } catch (error) {
+    // ACK 失败会让这笔退款被判「结果未知」、卡住收银员：记下原始异常。
+    reportSwallowedError({
+      area: "return",
+      action: "acknowledge-allocation",
+      error,
+      level: "Error",
+      context: { durableAttemptId },
+    });
     return false;
   }
 }
@@ -946,13 +1182,26 @@ async function bestEffortFulfilment(
 ): Promise<void> {
   try {
     await fulfilment.materializeAction(actionId);
-  } catch {
+  } catch (error) {
     // 履约失败只保留 pending plan，绝不能翻转 completed/Unknown 退款事实。
+    // 退款已完成但退货单 / 小票没落下来时，中心日志要能看到原因。
+    reportSwallowedError({
+      area: "return",
+      action: "materialize-fulfilment",
+      error,
+      context: { actionId },
+    });
   }
   try {
     await fulfilment.drainPending();
-  } catch {
+  } catch (error) {
     // drain 是独立 best-effort；单次失败同样不触发退款重放。
+    reportSwallowedError({
+      area: "return",
+      action: "drain-fulfilment",
+      error,
+      context: { actionId },
+    });
   }
 }
 
@@ -985,11 +1234,17 @@ function recoveryScope(
 
 function toRecoveryHydration(
   recovery: DurableReturnRecoveryAction,
+  currentCashierId: string,
 ): ReturnRecoveryHydration {
   return Object.freeze({
     actionId: recovery.actionId,
     sourceKind: recovery.sourceKind,
     totalRefundCents: recovery.totalRefundCents,
+    // 只有「别人留下的」才提示发起人；发起人本人看自己的未结记录不需要这行。
+    initiatorName:
+      recovery.initiator && recovery.initiator.cashierId !== currentCashierId
+        ? recovery.initiator.cashierName
+        : null,
     lines: Object.freeze(
       recovery.lines.map((line) =>
         Object.freeze({

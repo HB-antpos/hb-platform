@@ -22,7 +22,7 @@ try {
       daysInMonth: 30,
       countedThroughDate: '2026-09-30',
       countedDays: 30,
-      stores: [{ branchCode: '1001', branchName: 'Store A', days: [{ date: '2026-09-01', revenue: 100, card: 60, cash: 30, other: 10 }] }],
+      stores: [{ branchCode: '1001', branchName: 'Store A', days: [{ date: '2026-09-01', revenue: 100, card: 60, cash: 30, countedCash: 29.95, voucherPaid: 10, voucherRefunded: 0 }] }],
     },
   }
   const controller = new AbortController()
@@ -35,6 +35,7 @@ try {
   assert.equal(first.init?.method, 'GET')
   assert.equal(first.init?.signal, controller.signal)
   assert.equal(result.stores[0]?.days[0]?.card, 60, '信封应被解包并规范化')
+  assert.equal(result.stores[0]?.days[0]?.countedCash, 29.95, '实点现金按原值读取')
 
   // 管理员 / 全局范围不传 branchCodes；forceRefresh 默认明确传 false。
   await getMonthlyStoreDailySales({ month: '2026-09' })
@@ -69,13 +70,13 @@ const normalized = normalizeMonthlyStoreDailySales({
         BranchName: '  ',
         Days: [
           // 乱序输入应按日期升序，重复日期保留第一条。
-          { Date: '2026-09-03', Revenue: 0, Card: 0, Cash: 0, Other: 0 },
-          { Date: '2026-09-01', Revenue: 1200.5, Card: 800, Cash: 300.25, Other: 100.25 },
-          { Date: '2026-09-01', Revenue: 999, Card: 1, Cash: 1, Other: 1 },
+          { Date: '2026-09-03', Revenue: 0, Card: 0, Cash: 0, VoucherPaid: 0, VoucherRefunded: 0 },
+          { Date: '2026-09-01', Revenue: 1200.5, Card: 800, Cash: 300.25, CountedCash: 300.3, VoucherPaid: 120.25, VoucherRefunded: -20 },
+          { Date: '2026-09-01', Revenue: 999, Card: 1, Cash: 1, VoucherPaid: 1, VoucherRefunded: 0 },
           // 缺数：revenue 为 null。
-          { date: '2026-09-02', revenue: null, card: null, cash: null, other: null },
+          { date: '2026-09-02', revenue: null, card: null, cash: null, voucherPaid: null, voucherRefunded: null },
           // 无支付方式拆分：revenue 有值，三项为 null / 缺字段 / 非数值。
-          { date: '2026-09-04', revenue: 500, card: null, cash: '12', other: Number.NaN },
+          { date: '2026-09-04', revenue: 500, card: null, cash: '12', countedCash: '12', voucherPaid: Number.NaN, voucherRefunded: 0 },
           { date: '2026-09-05', revenue: 700 },
           // 非法日期、其他月份的日期、非对象都应被丢弃。
           { date: '2026-09-31', revenue: 1 },
@@ -99,11 +100,11 @@ assert.deepEqual(normalized.stores.map(store => store.branchCode), ['2001', '200
 const [storeA, storeB] = normalized.stores
 assert.equal(storeA.branchName, '2001', '分店名缺失时回退为编码')
 assert.deepEqual(storeA.days.map(day => day.date), ['2026-09-01', '2026-09-02', '2026-09-03', '2026-09-04', '2026-09-05'])
-assert.deepEqual(storeA.days[0], { date: '2026-09-01', revenue: 1200.5, card: 800, cash: 300.25, other: 100.25 }, '重复日期保留第一条')
-assert.deepEqual(storeA.days[1], { date: '2026-09-02', revenue: null, card: null, cash: null, other: null }, '缺数日保持 null')
-assert.deepEqual(storeA.days[2], { date: '2026-09-03', revenue: 0, card: 0, cash: 0, other: 0 }, '休业日是 0 不是 null')
-assert.deepEqual(storeA.days[3], { date: '2026-09-04', revenue: 500, card: null, cash: null, other: null }, '字符串 / NaN 一律按 null')
-assert.deepEqual(storeA.days[4], { date: '2026-09-05', revenue: 700, card: null, cash: null, other: null }, '缺字段按 null')
+assert.deepEqual(storeA.days[0], { date: '2026-09-01', revenue: 1200.5, card: 800, cash: 300.25, countedCash: 300.3, voucherPaid: 120.25, voucherRefunded: -20 }, '重复日期保留第一条')
+assert.deepEqual(storeA.days[1], { date: '2026-09-02', revenue: null, card: null, cash: null, countedCash: null, voucherPaid: null, voucherRefunded: null }, '缺数日保持 null')
+assert.deepEqual(storeA.days[2], { date: '2026-09-03', revenue: 0, card: 0, cash: 0, countedCash: null, voucherPaid: 0, voucherRefunded: 0 }, '休业日是 0 不是 null；没有日结的实点现金保持 null')
+assert.deepEqual(storeA.days[3], { date: '2026-09-04', revenue: 500, card: null, cash: null, countedCash: null, voucherPaid: null, voucherRefunded: 0 }, '字符串 / NaN 一律按 null')
+assert.deepEqual(storeA.days[4], { date: '2026-09-05', revenue: 700, card: null, cash: null, countedCash: null, voucherPaid: null, voucherRefunded: null }, '缺字段按 null（后端还没升级时实点现金也是缺字段）')
 assert.deepEqual(storeB.days, [], '缺 days 时按空数组')
 
 // 5) 规范化：截止日 / 已计入天数的兜底。
@@ -124,7 +125,7 @@ assert.equal(fallbackMonth.month, '2026-02', '响应缺 month 时使用请求月
 assert.equal(fallbackMonth.daysInMonth, 28)
 
 const bare = normalizeMonthlyStoreDailySales(
-  { month: '2026-09', daysInMonth: 30, countedThroughDate: '2026-09-01', countedDays: 1, stores: [{ branchCode: 'A', branchName: 'A', days: [{ date: '2026-09-01', revenue: 1, card: 1, cash: 0, other: 0 }] }] },
+  { month: '2026-09', daysInMonth: 30, countedThroughDate: '2026-09-01', countedDays: 1, stores: [{ branchCode: 'A', branchName: 'A', days: [{ date: '2026-09-01', revenue: 1, card: 1, cash: 0, voucherPaid: 0, voucherRefunded: 0 }] }] },
   '2026-09',
 )
 assert.equal(bare.stores[0].days[0].revenue, 1, '没有信封的裸对象也应被接受')

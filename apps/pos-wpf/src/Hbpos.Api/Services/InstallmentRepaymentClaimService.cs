@@ -121,7 +121,8 @@ public sealed class InstallmentRepaymentClaimService(
     TimeProvider? timeProvider = null,
     IOptions<InstallmentCancelClaimOptions>? cancelOptions = null,
     IOptions<InstallmentCrossDeviceLifecycleOptions>? lifecycleOptions = null,
-    IInstallmentRepaymentCardTenderVerifier? cardTenderVerifier = null) : IInstallmentRepaymentClaimService
+    IInstallmentRepaymentCardTenderVerifier? cardTenderVerifier = null,
+    IInstallmentPaymentCashSettlementService? cashSettlements = null) : IInstallmentRepaymentClaimService
 {
     public const int PreparedClaimTtlSeconds = 120;
     private readonly InstallmentRepaymentClaimOptions _options = options.Value;
@@ -161,14 +162,20 @@ public sealed class InstallmentRepaymentClaimService(
     {
         var normalizedIdentity = NormalizeIdentity(identity);
         var normalizedRequest = NormalizeCreateRequest(request);
-        // 旧入口建 claim 时还不知道通道，只看刷卡续付总开关；通道白名单在 begin-provider 时检查。
-        EnsureNewCardRepaymentAllowed(normalizedRequest.Method, provider: null);
-        ValidatePaymentPermissions(normalizedIdentity, normalizedRequest.Method);
-        var details = await GetRequiredInstallmentAsync(installmentGuid, cancellationToken);
-        ValidateInstallmentForNewClaim(details, normalizedIdentity, normalizedRequest.Amount);
         var fingerprint = CreateFingerprint(installmentGuid, normalizedRequest);
 
+        // 同一 operation 的重放必须先于「新 claim」的分期状态校验：
+        // 这笔续付若已入账，分期的余额已经扣减（最后一笔还会让分期变为已完成），
+        // 再按「新 claim」规则校验会把已入账的重试误报成 Mismatch，客户端当确定失败清草稿，
+        // 收银员可能把钱退给顾客。已有 claim 的归属与事实指纹由下面的 ValidateAccess / 指纹比较把关。
         var existing = await claimRepository.GetAsync(normalizedRequest.OperationGuid, cancellationToken);
+        if (existing is null)
+        {
+            // 旧入口建 claim 时还不知道通道，只看刷卡续付总开关；通道白名单在 begin-provider 时检查。
+            EnsureNewCardRepaymentAllowed(normalizedRequest.Method, provider: null);
+        }
+
+        ValidatePaymentPermissions(normalizedIdentity, normalizedRequest.Method);
         if (existing is not null)
         {
             existing = await ExpirePreparedAsync(existing, cancellationToken);
@@ -181,6 +188,8 @@ public sealed class InstallmentRepaymentClaimService(
             return await MapAsync(existing, alreadyExists: true);
         }
 
+        var details = await GetRequiredInstallmentAsync(installmentGuid, cancellationToken);
+        ValidateInstallmentForNewClaim(details, normalizedIdentity, normalizedRequest.Amount);
         await EnsureNoBlockingClaimAsync(installmentGuid, cancellationToken);
         var now = _timeProvider.GetUtcNow();
         var claim = new InstallmentRepaymentClaimRecord(
@@ -682,7 +691,11 @@ public sealed class InstallmentRepaymentClaimService(
                 current,
                 NormalizeIdentity(identity),
                 cancellationToken);
-            return await MapAsync(current, alreadyExists: true);
+            // 重试路径：付款已入账，第一次没存上找零时在这里补存。
+            return await WithCashSettlementAsync(
+                await MapAsync(current, alreadyExists: true),
+                request,
+                cancellationToken);
         }
 
         if (current.Status != InstallmentRepaymentClaimStatus.ProviderPending)
@@ -706,10 +719,45 @@ public sealed class InstallmentRepaymentClaimService(
             await cardTenderVerifier.VerifyAsync(result.Claim, request);
         }
 
-        return Map(
-            result.Claim,
-            result.CommitResponse,
-            alreadyExists: result.AlreadyRecorded);
+        return await WithCashSettlementAsync(
+            Map(
+                result.Claim,
+                result.CommitResponse,
+                alreadyExists: result.AlreadyRecorded),
+            request,
+            cancellationToken);
+    }
+
+    /// <summary>
+    /// 还款入账后的旁路：存下这笔现金还款的实收 / 找零，并补到返回的分期详情上（收银端用它打印分期小票）。
+    /// 入账金额、付款方式以 claim 为准；存和读都不会抛出，也不改动已持久化的提交结果。
+    /// </summary>
+    private async Task<InstallmentRepaymentClaimDto> WithCashSettlementAsync(
+        InstallmentRepaymentClaimDto claim,
+        InstallmentRepaymentClaimCommitRequest request,
+        CancellationToken cancellationToken)
+    {
+        if (cashSettlements is null || claim.Commit?.Details is not { } details)
+        {
+            return claim;
+        }
+
+        var recorded = details.Payments.FirstOrDefault(payment => payment.PaymentGuid == claim.PaymentGuid);
+        await cashSettlements.TryRecordAsync(
+            claim.InstallmentGuid,
+            claim.PaymentGuid,
+            claim.Method,
+            recorded?.Amount ?? claim.Amount,
+            request.CashTenderedAmount,
+            request.CashChangeAmount,
+            cancellationToken);
+        return claim with
+        {
+            Commit = claim.Commit with
+            {
+                Details = await cashSettlements.EnrichAsync(details, cancellationToken)
+            }
+        };
     }
 
     public async Task<InstallmentRepaymentClaimDto?> GetBlockingForSupervisorAsync(

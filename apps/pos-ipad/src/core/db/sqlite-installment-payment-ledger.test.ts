@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import test from "node:test";
 
@@ -12,6 +13,13 @@ import type { InstallmentProtectedProvenanceImport } from "../runtime/production
 import type { PersistedInstallmentAction } from "../runtime/production-installment-runtime";
 
 import { applyMigrations, POS_DATABASE_MIGRATIONS } from "./migrations";
+
+/**
+ * 这些「升级到 M43 / M55 / M57」用例会在旧 schema 上通过当前 SqliteInstallmentActionStore 造数据，
+ * 而 store 的阻断查询带 parked 条件（M62）。生产上迁移总是整套跑完才用 store；
+ * 这里只把与升级目标无关的 M62（仅改 installment_actions / installment_lifecycle_actions）提前一并应用。
+ */
+const PARKING_MIGRATION_VERSION = 62;
 import { PosDatabase } from "./pos-database";
 import { SqliteInstallmentActionStore } from "./sqlite-installment-action-store";
 import { SqliteInstallmentPaymentPersistenceFacade } from "./sqlite-installment-payment-persistence";
@@ -459,6 +467,36 @@ test("Zeller 分期尝试：reference 随计划落库，批准后可原样读回
   });
 });
 
+test("Square 分期尝试：冻结的环境随计划落库并原样读回，批准完成后不进入 Linkly ACK 门禁", async () => {
+  await withMigratedDatabase(async (connection) => {
+    const encryptor = new RecordingEncryptor();
+    const terminal = { storeCode: STORE_CODE, deviceCode: DEVICE_CODE };
+    const actions = new SqliteInstallmentActionStore(connection, encryptor, () => NOW);
+    await actions.createIfNone(createAction());
+    await actions.transition({ actionId: ACTION_ID, expectedState: "Created", nextState: "ProviderPending", terminal });
+    const store = new SqliteInstallmentProviderAttemptStore(connection, encryptor, () => NOW);
+    const plan = purchasePlan();
+    const base = plan.attempts[0]!;
+    const created: InstallmentProviderAttemptRecord = Object.freeze({
+      ...base,
+      attempt: Object.freeze({ ...base.attempt, providerEnvironment: "Production" }),
+    });
+    await store.bindPlanOrGet(Object.freeze({ ...plan, attempts: Object.freeze([created]) }));
+    const submitted = withAttempt(created, { state: "Submitted", updatedAtIso: "2026-07-29T01:00:00.001Z" });
+    assert.equal(await store.compareAndUpdateAttempt({ expected: created, nextAttempt: submitted.attempt }), true);
+    const approved = withAttempt(submitted, { state: "Approved", updatedAtIso: "2026-07-29T01:00:00.002Z", receiptText: "PRIVATE RECEIPT", references: { ...submitted.attempt.references, paymentId: "SQ-PAYMENT-SECRET" } });
+    assert.equal(await store.compareAndUpdateAttempt({ expected: submitted, nextAttempt: approved.attempt, approvedMaterial: cardMaterial() }), true);
+
+    assert.equal((await store.loadPlan(ACTION_ID))?.attempts[0]?.attempt.providerEnvironment, "Production");
+    assert.equal((await connection.getFirst<{ provider_environment: unknown }>("SELECT provider_environment FROM installment_provider_attempts WHERE attempt_id = ?", [ATTEMPT_ID]))?.provider_environment, "Production");
+    await actions.transition({ actionId: ACTION_ID, expectedState: "ProviderPending", nextState: "Approved", terminal });
+    await actions.transition({ actionId: ACTION_ID, expectedState: "Approved", nextState: "BackendPending", terminal });
+    await actions.complete({ actionId: ACTION_ID, expectedState: "BackendPending", terminal });
+    // ACK 是 Linkly 独有的；Square 有了环境也不能被当成「还没 ACK」挡住下一笔。
+    assert.equal(await actions.loadProviderAcknowledgementPending(terminal), null);
+  });
+});
+
 test("Linkly 分期 ACK 只在本地完成后写 marker，环境冻结并拒绝重复标记", async () => {
   await withMigratedDatabase(async (connection) => {
     const encryptor = new RecordingEncryptor();
@@ -535,7 +573,7 @@ test("旧 Linkly Pending 仅由精确 server session 冻结环境，之后仍恢
 test("M43 升级后的旧 Linkly session 仍可窄查并 CAS 冻结环境", async () => {
   await withDatabase(async (connection) => {
     const encryptor = new RecordingEncryptor();
-    await applyMigrations(connection, () => NOW, POS_DATABASE_MIGRATIONS.filter((migration) => migration.version <= 43));
+    await applyMigrations(connection, () => NOW, POS_DATABASE_MIGRATIONS.filter((migration) => migration.version <= 43 || migration.version === PARKING_MIGRATION_VERSION));
     const actions = new SqliteInstallmentActionStore(connection, encryptor, () => NOW);
     await actions.createIfNone(createAction());
     await actions.transition({ actionId: ACTION_ID, expectedState: "Created", nextState: "ProviderPending", terminal: { storeCode: STORE_CODE, deviceCode: DEVICE_CODE } });
@@ -975,7 +1013,7 @@ const INSERT_EVIDENCE_SQL = `INSERT INTO installment_original_tender_evidence (
 
 test("M55 升级：证据表重建保留历史行、索引、触发器与外键，并接受 Zeller / 手动刷卡原付款", async () => {
   await withDatabase(async (connection) => {
-    const throughM54 = POS_DATABASE_MIGRATIONS.filter((migration) => migration.version <= 54);
+    const throughM54 = POS_DATABASE_MIGRATIONS.filter((migration) => migration.version <= 54 || migration.version === PARKING_MIGRATION_VERSION);
     await applyMigrations(connection, () => NOW, throughM54);
     assert.equal(await schemaVersion(connection), 54);
     await seedPreM55RefundProvenance(connection);
@@ -1061,7 +1099,7 @@ test("M55 升级：证据表重建保留历史行、索引、触发器与外键�
 
 test("M55 中途失败整体回滚：不推进版本，历史证据与旧约束原样保留", async () => {
   await withDatabase(async (connection) => {
-    const throughM54 = POS_DATABASE_MIGRATIONS.filter((migration) => migration.version <= 54);
+    const throughM54 = POS_DATABASE_MIGRATIONS.filter((migration) => migration.version <= 54 || migration.version === PARKING_MIGRATION_VERSION);
     await applyMigrations(connection, () => NOW, throughM54);
     await seedPreM55RefundProvenance(connection);
     const evidenceBefore = await readAll(connection, "SELECT * FROM installment_original_tender_evidence ORDER BY evidence_id");
@@ -1159,7 +1197,7 @@ function attemptInsertParams(
 
 test("M57 升级：尝试表重建保留历史行（含 Approved 材料与券受保护状态）、索引、触发器与外键，并接受 Zeller / 手动刷卡尝试", async () => {
   await withDatabase(async (connection) => {
-    const throughM56 = POS_DATABASE_MIGRATIONS.filter((migration) => migration.version <= 56);
+    const throughM56 = POS_DATABASE_MIGRATIONS.filter((migration) => migration.version <= 56 || migration.version === PARKING_MIGRATION_VERSION);
     await applyMigrations(connection, () => NOW, throughM56);
     assert.equal(await schemaVersion(connection), 56);
     await seedPreM57Attempts(connection);
@@ -1242,7 +1280,7 @@ test("M57 升级：尝试表重建保留历史行（含 Approved 材料与券受
 
 test("M57 中途失败整体回滚：不推进版本，历史尝试与旧约束原样保留", async () => {
   await withDatabase(async (connection) => {
-    const throughM56 = POS_DATABASE_MIGRATIONS.filter((migration) => migration.version <= 56);
+    const throughM56 = POS_DATABASE_MIGRATIONS.filter((migration) => migration.version <= 56 || migration.version === PARKING_MIGRATION_VERSION);
     await applyMigrations(connection, () => NOW, throughM56);
     await seedPreM57Attempts(connection);
     const attemptsBefore = await readAll(connection, "SELECT * FROM installment_provider_attempts ORDER BY attempt_id");
@@ -1624,6 +1662,129 @@ test("PosDatabase 只通过 installmentPaymentPersistence 暴露六个冻结窄�
     ]);
     assert.equal(typeof facade.voucherContextForAttempt, "function");
     assert.equal("connection" in facade, false);
+  } finally {
+    await database.close();
+  }
+});
+
+test("受保护引用接线：分期 installmentPaymentPersistence 用生产形态裸 UUID 生成器也能保存券令牌，引用带 vpr_ 前缀", async () => {
+  // 回归（2026-12-02）：生产接线传裸 Crypto.randomUUID()，分期令牌存储要求 vpr_ 前缀，
+  // 旧实现 save 必抛 TypeError「Voucher protected reference is invalid.」。
+  const database = await PosDatabase.open({
+    databaseName: ":memory:",
+    driver: new SystemSqliteDriver(),
+    keyProvider: {
+      getOrCreateDatabaseKey: async () => "a".repeat(64),
+    },
+    nowIso: () => NOW,
+  });
+  try {
+    const encryptor = new RecordingEncryptor();
+    let generated = 0;
+    const bareUuid = () => {
+      generated += 1;
+      return randomUUID();
+    };
+    const facade = database.installmentPaymentPersistence(encryptor, bareUuid);
+    await facade.voucherIntents.stage(voucherIntent());
+    const actions = database.installmentActions(encryptor);
+    await actions.createIfNone(createVoucherAction());
+    await actions.transition({
+      actionId: ACTION_ID,
+      expectedState: "Created",
+      nextState: "ProviderPending",
+      terminal: { storeCode: STORE_CODE, deviceCode: DEVICE_CODE },
+    });
+    await facade.providerAttempts.bindPlanOrGet(voucherPlan());
+
+    const reference = await facade.voucherProtectedTokens.save(
+      voucherProtectedState({ phase: "purchase-prepared" }),
+    );
+    assert.match(reference, /^vpr_[0-9a-f-]{36}$/u);
+    assert.equal(generated, 1);
+    // 同一 attempt 再次保存复用已有引用，不再调用生成器。
+    assert.equal(
+      await facade.voucherProtectedTokens.save(
+        voucherProtectedState({ phase: "purchase-prepared" }),
+      ),
+      reference,
+    );
+    assert.equal(generated, 1);
+    // 往返解析：resolve 同样校验前缀，证明落库值满足存储自身的格式闸门。
+    assert.equal(
+      (await facade.voucherProtectedTokens.resolve(reference))?.voucherCode,
+      "PRIVATE-VOUCHER-CODE",
+    );
+  } finally {
+    await database.close();
+  }
+});
+
+test("受保护引用接线：契约锁定——分期令牌存储直接收到裸 UUID 生成器仍抛 TypeError（前缀要求必须靠接线包装满足）", async () => {
+  await withMigratedDatabase(async (connection) => {
+    const encryptor = new RecordingEncryptor();
+    const intentVault = new SqliteInstallmentVoucherIntentVault(
+      connection,
+      encryptor,
+      () => NOW,
+    );
+    await intentVault.stage(voucherIntent());
+    const actions = new SqliteInstallmentActionStore(
+      connection,
+      encryptor,
+      () => NOW,
+    );
+    await actions.createIfNone(createVoucherAction());
+    await actions.transition({
+      actionId: ACTION_ID,
+      expectedState: "Created",
+      nextState: "ProviderPending",
+      terminal: { storeCode: STORE_CODE, deviceCode: DEVICE_CODE },
+    });
+    const providers = new SqliteInstallmentProviderAttemptStore(
+      connection,
+      encryptor,
+      () => NOW,
+    );
+    await providers.bindPlanOrGet(voucherPlan());
+    // 全新 attempt、尚无令牌记录：生成器一定会被调用。
+    const tokens = new SqliteInstallmentVoucherProtectedTokenStore(
+      connection,
+      encryptor,
+      () => randomUUID(),
+      () => NOW,
+    );
+    await assert.rejects(
+      () => tokens.save(voucherProtectedState({ phase: "purchase-prepared" })),
+      (error: unknown) =>
+        error instanceof TypeError &&
+        /Voucher protected reference is invalid/u.test(error.message),
+    );
+  });
+});
+
+test("受保护引用接线：installmentRefundVoucherPrintMaterial 经工厂构造不抛（只读路径不调用引用生成器）", async () => {
+  // 该读材料对象只读已有令牌，生成器仅在写令牌时才会被调用，因此这里只能证明构造与只读查询不抛、
+  // 且不消耗生成器；前缀包装本身由 installmentPaymentPersistence 的写入用例覆盖。
+  const database = await PosDatabase.open({
+    databaseName: ":memory:",
+    driver: new SystemSqliteDriver(),
+    keyProvider: {
+      getOrCreateDatabaseKey: async () => "a".repeat(64),
+    },
+    nowIso: () => NOW,
+  });
+  try {
+    let generated = 0;
+    const material = database.installmentRefundVoucherPrintMaterial(
+      new RecordingEncryptor(),
+      () => {
+        generated += 1;
+        return randomUUID();
+      },
+    );
+    assert.ok(material);
+    assert.equal(generated, 0);
   } finally {
     await database.close();
   }
@@ -2114,16 +2275,22 @@ class RecordingEncryptor implements SensitivePayloadEncryptor {
   }
 }
 
+/**
+ * 已应用的「连续」最高版本号。升级用例为了让当前 store 能在旧 schema 上造数据，会把与升级目标无关的 M62
+ * 提前应用（见 PARKING_MIGRATION_VERSION）；这种乱序记录不能算作 schema 已升到 62，所以遇到缺口就停。
+ */
 async function schemaVersion(
   connection: SqliteConnectionPort,
 ): Promise<number> {
-  return Number(
-    (
-      await connection.getFirst<{ version: unknown }>(
-        "SELECT MAX(version) AS version FROM schema_migrations",
-      )
-    )?.version,
+  const rows = await connection.getAll<{ version: unknown }>(
+    "SELECT version FROM schema_migrations ORDER BY version",
   );
+  let contiguous = 0;
+  for (const row of rows) {
+    if (Number(row.version) !== contiguous + 1) break;
+    contiguous += 1;
+  }
+  return contiguous;
 }
 
 async function scalar(

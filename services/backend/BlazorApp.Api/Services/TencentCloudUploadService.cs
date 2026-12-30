@@ -185,6 +185,32 @@ namespace BlazorApp.Api.Services
             _timeProvider.GetUtcNow().UtcDateTime.AddSeconds(expiresInSeconds)
         );
 
+        /// <summary>
+        /// 同一个时间段内多次调用返回完全相同的签名地址，客户端才能按地址缓存图片（上面的签名每次都用当前时间，地址次次不同）。
+        /// 有效期从时间段开头算起、共两段：刚跨段前拿到的地址也至少还能用一整段。
+        /// </summary>
+        public string GetStableSignedDownloadUrl(string objectKey, TimeSpan window)
+        {
+            var seconds = (long)window.TotalSeconds;
+            var start = _timeProvider.GetUtcNow().ToUnixTimeSeconds() / seconds * seconds;
+            var host = $"{_settings.BucketName}.cos.{_settings.Region}.myqcloud.com";
+            var (headerList, httpHeaders) = BuildCosHeaderSignatureParts(
+                new Dictionary<string, string> { ["host"] = host }
+            );
+            var authorization = GenerateCosAuthorization(
+                "GET",
+                BuildCosCanonicalPath(objectKey),
+                "",
+                httpHeaders,
+                $"{start};{start + (2 * seconds)}",
+                _settings.SecretId,
+                _settings.SecretKey,
+                headerList,
+                ""
+            );
+            return $"https://{host}{BuildCosUrlPath(objectKey)}?{BuildCosAuthorizationQuery(authorization)}";
+        }
+
         public bool TryGetPublicObjectKey(string? url, out string objectKey)
         {
             objectKey = string.Empty;
@@ -634,6 +660,34 @@ namespace BlazorApp.Api.Services
             && !string.IsNullOrWhiteSpace(_settings.SecretKey)
             && !string.IsNullOrWhiteSpace(_settings.ImageBucketName)
             && !string.IsNullOrWhiteSpace(_settings.ImageRegion);
+
+        /// <summary>商品图片桶的公开地址前缀（以 / 结尾）；没配置齐全时为 null。</summary>
+        public string? ImageBucketBaseUrl =>
+            HasImageBucketConfiguration()
+                ? $"https://{_settings.ImageBucketName}.cos.{_settings.ImageRegion}.myqcloud.com/"
+                : null;
+
+        /// <summary>
+        /// 给浏览器直传商品图片桶用的签名。与 GetDirectUploadSignature（写主桶）分开，不影响现有调用方；
+        /// objectKey 必须由服务端生成，不能把页面传来的路径直接交进来，否则能盖掉商品原图。
+        /// </summary>
+        public DirectUploadSignature GetImageBucketUploadSignature(
+            string objectKey,
+            string contentType,
+            long expiresInSeconds
+        ) =>
+            new()
+            {
+                Url = GeneratePresignedPutUrl(
+                    objectKey,
+                    contentType,
+                    expiresInSeconds,
+                    _settings.ImageBucketName,
+                    _settings.ImageRegion
+                ),
+                ObjectKey = objectKey,
+                Headers = new Dictionary<string, string> { ["Content-Type"] = contentType },
+            };
 
         /// <summary>
         /// 服务端把一张图片写进商品图片桶，返回公开地址。与 UploadStreamAsync（写主桶）分开，不影响现有调用方。

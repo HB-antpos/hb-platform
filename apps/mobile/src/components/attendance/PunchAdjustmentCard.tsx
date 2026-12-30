@@ -73,7 +73,7 @@ export function PunchAdjustmentCard({
   selectedDate: string;
   storeCode?: string;
   storeName?: string;
-  /** 管理该分店且持有「补卡与修改管理分店打卡」权限：本人补卡直接生效。 */
+  /** 管理该分店且持有「补录与修改计入工时」权限：改自己的计入工时直接生效。 */
   isManagerStore: boolean;
   isBusy: boolean;
   onPreview: (payload: AttendancePunchAdjustmentPayload) => Promise<AttendanceAdjustmentPreview>;
@@ -405,13 +405,13 @@ export function PunchAdjustmentCard({
                       delta: preview.workedMinutesDelta,
                     })}
                   </Text>
-                  <Text variant="bodySmall">
-                    {t("adjustment.previewOvertime", {
-                      before: preview.existingSession?.candidateOvertimeMinutes ?? 0,
-                      after: preview.proposedSession.candidateOvertimeMinutes ?? 0,
-                      delta: preview.candidateOvertimeMinutesDelta,
-                    })}
-                  </Text>
+                  {preview.outsideScheduleMinutesDelta ? (
+                    <Text variant="bodySmall">
+                      {t("adjustment.previewOutside", {
+                        delta: `${preview.outsideScheduleMinutesDelta > 0 ? "+" : ""}${preview.outsideScheduleMinutesDelta}`,
+                      })}
+                    </Text>
+                  ) : null}
                   {preview.proposedSession.hasMissingClockOut ? (
                     <Text variant="bodySmall" style={styles.exceptionText}>
                       {t("today.timeline.missingClockOut")}

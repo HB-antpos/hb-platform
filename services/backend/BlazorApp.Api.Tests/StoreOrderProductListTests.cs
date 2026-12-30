@@ -6,6 +6,7 @@ using AutoMapper;
 using BlazorApp.Api.Data;
 using BlazorApp.Api.Features.StoreOrders.Cart.Domain;
 using BlazorApp.Api.Features.StoreOrders.ProductHistory.Domain;
+using BlazorApp.Api.Features.StoreOrders.ProductPicker.Domain;
 using BlazorApp.Api.Interfaces.React;
 using BlazorApp.Api.Services;
 using BlazorApp.Api.Services.React;
@@ -1563,6 +1564,33 @@ public sealed class StoreOrderProductListTests : IDisposable
     }
 
     [Fact]
+    public async Task ScanLookupProductsAsync_外箱箱码_只有声明会问件数的客户端才认_并带单独的命中方式()
+    {
+        await SeedProductAsync("P-UNIT", "ITEM-UNIT", barcode: "9333527854094");
+        await SeedWarehouseProductAsync("P-UNIT");
+        const string caseCode = "19333527854091";
+
+        // 旧版 App 和网页扫到就按起订量加购：仍按找不到处理。
+        var legacy = await CreateService().ScanLookupProductsAsync(new StoreOrderScanLookupRequestDto { Barcode = caseCode });
+        Assert.Empty(legacy.Data!.Items);
+
+        var accepted = await CreateService().ScanLookupProductsAsync(
+            new StoreOrderScanLookupRequestDto { Barcode = caseCode, AcceptCaseCode = true }
+        );
+        Assert.Equal("caseCode", accepted.Data!.MatchType);
+        Assert.Equal("P-UNIT", Assert.Single(accepted.Data.Items).ProductCode);
+
+        // 这个 14 位码自己就登记成了商品条码：按普通条码命中它自己，不换算。
+        await SeedProductAsync("P-CASE", "ITEM-CASE", barcode: caseCode);
+        await SeedWarehouseProductAsync("P-CASE");
+        var exact = await CreateService().ScanLookupProductsAsync(
+            new StoreOrderScanLookupRequestDto { Barcode = caseCode, AcceptCaseCode = true }
+        );
+        Assert.Equal("barcode", exact.Data!.MatchType);
+        Assert.Equal("P-CASE", Assert.Single(exact.Data.Items).ProductCode);
+    }
+
+    [Fact]
     public async Task ScanLookupProductsAsync_条码变体回退先于货号回退且不命中其它长度()
     {
         await SeedProductAsync("P-ITEM-NO", "0810812024527", barcode: "OTHER");
@@ -1964,7 +1992,7 @@ public sealed class StoreOrderProductListTests : IDisposable
     }
 
     [Fact]
-    public async Task BatchLookupProductsAsync_MatchesInactiveProductAndWarehouseRowsButKeepsDeletedRowsHidden()
+    public async Task BatchLookupProductsAsync_MatchesInactiveProductAndWarehouseRowsButKeepsDeletedProductsHidden()
     {
         await SeedProductAsync("P-INACTIVE-PRODUCT", "ITEM-INACTIVE-PRODUCT", isActive: false);
         await SeedWarehouseProductAsync("P-INACTIVE-PRODUCT");
@@ -1997,7 +2025,175 @@ public sealed class StoreOrderProductListTests : IDisposable
             result.Data.Single(item => item.LookupCode == "ITEM-INACTIVE-WAREHOUSE").Product?.ProductCode
         );
         Assert.Null(result.Data.Single(item => item.LookupCode == "ITEM-DELETED-PRODUCT").Product);
-        Assert.Null(result.Data.Single(item => item.LookupCode == "ITEM-DELETED-WAREHOUSE").Product);
+        Assert.All(
+            result.Data.Where(item => item.LookupCode.StartsWith("ITEM-INACTIVE")),
+            item => Assert.False(item.IsNonWarehouseProduct)
+        );
+
+        // 仓库记录已删除 = 不再是仓库商品，但主档还在，按非仓库商品匹配。
+        var deletedWarehouse = result.Data.Single(item => item.LookupCode == "ITEM-DELETED-WAREHOUSE");
+        Assert.Equal("P-DELETED-WAREHOUSE", deletedWarehouse.Product?.ProductCode);
+        Assert.True(deletedWarehouse.IsNonWarehouseProduct);
+    }
+
+    [Fact]
+    public async Task BatchLookupProductsAsync_非仓库商品_按货号条码编码匹配并取主档价格()
+    {
+        await SeedLocalSupplierAsync("SUP-A", "供应商甲");
+        await SeedProductAsync(
+            "P-LOCAL",
+            "LOCAL-001",
+            barcode: "9300000000017",
+            localSupplierCode: "SUP-A",
+            purchasePrice: 2.5m,
+            retailPrice: 6.99m
+        );
+
+        var result = await CreateService().BatchLookupProductsAsync(new StoreOrderBatchLookupRequestDto
+        {
+            // 除货号外，条码、商品编码也沿用仓库商品的匹配范围。
+            Codes = new List<string> { "LOCAL-001", "9300000000017", "P-LOCAL", "NOT-EXIST" },
+        });
+
+        Assert.True(result.Success, result.Message);
+        foreach (var code in new[] { "LOCAL-001", "9300000000017", "P-LOCAL" })
+        {
+            var row = result.Data!.Single(item => item.LookupCode == code);
+            Assert.True(row.IsNonWarehouseProduct);
+            Assert.Null(row.Candidates);
+            Assert.Equal("P-LOCAL", row.Product?.ProductCode);
+            Assert.Equal("供应商甲", row.Product?.LocalSupplierName);
+            Assert.Equal(2.5m, row.Product?.ImportPrice);
+            Assert.Equal(6.99m, row.Product?.OEMPrice);
+            Assert.Equal(1, row.Product?.MinOrderQuantity);
+        }
+
+        var missing = result.Data!.Single(item => item.LookupCode == "NOT-EXIST");
+        Assert.Null(missing.Product);
+        Assert.Null(missing.Candidates);
+        Assert.False(missing.IsNonWarehouseProduct);
+    }
+
+    [Fact]
+    public async Task BatchLookupProductsAsync_货号重名_仓库商品优先_多个非仓库商品只给候选()
+    {
+        await SeedLocalSupplierAsync("SUP-A", "Alpha");
+        await SeedLocalSupplierAsync("SUP-B", "Beta");
+        // 同货号既有仓库商品又有非仓库商品：仍取仓库商品，与改动前一致。
+        await SeedProductAsync("P-MIXED-LOCAL", "MIXED", localSupplierCode: "SUP-A");
+        await SeedProductAsync("P-MIXED-WAREHOUSE", "MIXED");
+        await SeedWarehouseProductAsync("P-MIXED-WAREHOUSE");
+        // 两家供应商用了同一个货号：不能替用户挑。
+        await SeedProductAsync("P-DUP-B", "12345", barcode: "DUP-B-BAR", localSupplierCode: "SUP-B");
+        await SeedProductAsync("P-DUP-A", "12345", barcode: "DUP-A-BAR", localSupplierCode: "SUP-A");
+
+        var result = await CreateService().BatchLookupProductsAsync(new StoreOrderBatchLookupRequestDto
+        {
+            Codes = new List<string> { "MIXED", "12345", "DUP-B-BAR" },
+        });
+
+        Assert.True(result.Success, result.Message);
+        var mixed = result.Data!.Single(item => item.LookupCode == "MIXED");
+        Assert.Equal("P-MIXED-WAREHOUSE", mixed.Product?.ProductCode);
+        Assert.False(mixed.IsNonWarehouseProduct);
+        Assert.Null(mixed.Candidates);
+
+        var duplicated = result.Data!.Single(item => item.LookupCode == "12345");
+        Assert.Null(duplicated.Product);
+        Assert.True(duplicated.IsNonWarehouseProduct);
+        Assert.Equal(
+            new[] { "P-DUP-A", "P-DUP-B" },
+            duplicated.Candidates!.Select(product => product.ProductCode)
+        );
+
+        // 用条码粘贴时是唯一的，直接命中。
+        Assert.Equal(
+            "P-DUP-B",
+            result.Data!.Single(item => item.LookupCode == "DUP-B-BAR").Product?.ProductCode
+        );
+    }
+
+    [Fact]
+    public void ApplyNonWarehouseMatches_忽略大小写和首尾空格_且不覆盖已匹配的结果()
+    {
+        // SQL Server 的排序规则不区分大小写、等值比较忽略尾部空格，内存里的归位必须同口径，否则查到了也对不上。
+        var warehouse = new StoreOrderProductDto { ProductCode = "P-WAREHOUSE", ItemNumber = "HB001" };
+        var results = new List<StoreOrderBatchLookupItemDto>
+        {
+            new() { LookupCode = "local-001" },
+            new() { LookupCode = "HB001", Product = warehouse },
+        };
+
+        ProductPickerRules.ApplyNonWarehouseMatches(
+            results,
+            new[]
+            {
+                new StoreOrderProductDto { ProductCode = "P-LOCAL", ItemNumber = "LOCAL-001 " },
+                new StoreOrderProductDto { ProductCode = "P-OTHER", ItemNumber = "HB001" },
+            },
+            ProductPickerLookupKey.ItemNumber
+        );
+
+        Assert.Equal("P-LOCAL", results[0].Product?.ProductCode);
+        Assert.Same(warehouse, results[1].Product);
+        Assert.False(results[1].IsNonWarehouseProduct);
+    }
+
+    [Fact]
+    public async Task BatchLookupProductsAsync_全部命中仓库商品_不再查询主档非仓库商品()
+    {
+        await SeedProductAsync("P-WAREHOUSE-ONLY", "ITEM-WAREHOUSE-ONLY");
+        await SeedWarehouseProductAsync("P-WAREHOUSE-ONLY");
+
+        _sqlLogs.Clear();
+        var result = await CreateService().BatchLookupProductsAsync(new StoreOrderBatchLookupRequestDto
+        {
+            Codes = new List<string> { "ITEM-WAREHOUSE-ONLY" },
+        });
+
+        Assert.True(result.Success, result.Message);
+        Assert.Single(_sqlLogs);
+    }
+
+    [Fact]
+    public async Task PasteReplaceOrderLinesAsync_非仓库商品_没带价格时取主档进货价和零售价()
+    {
+        await SeedStoreOrderAsync("ORDER-PASTE-LOCAL");
+        await SeedProductAsync("P-LOCAL", "LOCAL-001", purchasePrice: 2.5m, retailPrice: 6m);
+        await SeedProductAsync("P-LOCAL-PRICED", "LOCAL-002", purchasePrice: 2.5m, retailPrice: 6m);
+        await SeedProductAsync("P-WAREHOUSE-DELETED", "LOCAL-003", purchasePrice: 4m, retailPrice: 9m);
+        await SeedWarehouseProductAsync("P-WAREHOUSE-DELETED", isDeleted: true, oemPrice: 1m, importPrice: 1m);
+
+        var result = await CreateService().PasteReplaceOrderLinesAsync(new PasteReplaceOrderLinesDto
+        {
+            OrderGUID = "ORDER-PASTE-LOCAL",
+            TargetField = StoreOrderPasteTargetFields.AllocQuantity,
+            Items = new List<ProductQuantityDto>
+            {
+                new() { ProductCode = "P-LOCAL", Quantity = 10m, Action = "replace" },
+                new() { ProductCode = "P-LOCAL-PRICED", Quantity = 10m, ImportPrice = 3.2m, Action = "replace" },
+                new() { ProductCode = "P-WAREHOUSE-DELETED", Quantity = 2m, Action = "replace" },
+            },
+        });
+
+        Assert.True(result.Success, result.Message);
+        var rows = await _db.Queryable<WareHouseOrderDetails>()
+            .Where(row => row.OrderGUID == "ORDER-PASTE-LOCAL")
+            .ToListAsync();
+
+        var local = rows.Single(row => row.ProductCode == "P-LOCAL");
+        Assert.Equal(10m, local.AllocQuantity);
+        Assert.Equal(2.5m, local.ImportPrice);
+        Assert.Equal(6m, local.OEMPrice);
+        Assert.Equal(60m, local.OEMAmount);
+        // Excel 价格列优先于主档进货价。
+        Assert.Equal(3.2m, rows.Single(row => row.ProductCode == "P-LOCAL-PRICED").ImportPrice);
+        // 仓库记录已删除时与预览同口径，取主档价而不是旧的仓库价。
+        Assert.Equal(4m, rows.Single(row => row.ProductCode == "P-WAREHOUSE-DELETED").ImportPrice);
+        Assert.Equal(9m, rows.Single(row => row.ProductCode == "P-WAREHOUSE-DELETED").OEMPrice);
+
+        // 只加进订单，不会顺带把它建成仓库商品。
+        Assert.False(await _db.Queryable<WarehouseProduct>().AnyAsync(row => row.ProductCode == "P-LOCAL"));
     }
 
     [Fact]
@@ -7842,7 +8038,8 @@ public sealed class StoreOrderProductListTests : IDisposable
         bool isActive = true,
         bool isDeleted = false,
         string? productName = null,
-        string? warehouseCategoryGuid = null
+        string? warehouseCategoryGuid = null,
+        decimal? retailPrice = null
     )
     {
         await _db.Insertable(new Product
@@ -7854,6 +8051,7 @@ public sealed class StoreOrderProductListTests : IDisposable
             Barcode = barcode ?? $"{itemNumber}-BAR",
             LocalSupplierCode = localSupplierCode,
             PurchasePrice = purchasePrice,
+            RetailPrice = retailPrice,
             IsActive = isActive,
             IsDeleted = isDeleted,
             WarehouseCategoryGUID = warehouseCategoryGuid,

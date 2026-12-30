@@ -45,10 +45,57 @@ public sealed class PosSettingsServiceTests
         var ack = Assert.Single(harness.Api.Acks);
         Assert.Equal(harness.Api.Hash, ack.Hash);
         Assert.Equal(0, ack.OfflineOverrideCount);
-        // 回执报的是「实际生效值」，且覆盖本端全部 9 项，不只是总部设置了的。
+        // 回执报的是「实际生效值」，且覆盖本端全部项（按目录数量断言），不只是总部设置了的。
         Assert.Equal(PosSettingCatalog.All.Count, ack.Applied!.Count);
         Assert.True(ack.Applied![PosSettingKeys.ManualCard]);
         Assert.Equal(harness.Api.Hash, (await harness.Store.LoadAsync()).AckedHash);
+    }
+
+    [Fact]
+    public async Task Applied_log_line_lists_keys_values_sources_and_local_actual_values()
+    {
+        using var harness = new Harness();
+        harness.Api.Server(("payment.manualCard", true, "store"), ("receipt.bankReceipt", false, "global"));
+        var lines = new List<string>();
+        void OnLine(string line) => lines.Add(line);
+        ConsoleLog.LineWritten += OnLine;
+        try
+        {
+            await harness.Service.SyncNowAsync();
+        }
+        finally
+        {
+            ConsoleLog.LineWritten -= OnLine;
+        }
+
+        // 一行日志里同时能看到：总部值、来源层级、本机最终实际值；按键名排序。
+        var applied = Assert.Single(lines, line => line.Contains("applied store=S001", StringComparison.Ordinal));
+        Assert.Contains("managedKeys=2", applied, StringComparison.Ordinal);
+        Assert.Contains(
+            "values=[payment.manualCard=true(src=store,local=true); receipt.bankReceipt=false(src=global,local=false)]",
+            applied,
+            StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Format_applied_values_orders_by_key_and_marks_missing_local_value()
+    {
+        var managed = new Dictionary<string, PosSettingStoredValue>
+        {
+            ["receipt.bankReceipt"] = new(false, "global"),
+            ["customerDisplay.advertisements"] = new(false, "store"),
+        };
+        var actual = new Dictionary<string, bool> { ["receipt.bankReceipt"] = true };
+
+        var text = PosSettingsService.FormatAppliedValues(managed, actual);
+
+        // 总部值与本机实际值不一致时两者同时可见；本机读不到的项记为 local=?。
+        Assert.Equal(
+            "customerDisplay.advertisements=false(src=store,local=?); receipt.bankReceipt=false(src=global,local=true)",
+            text);
+        Assert.Equal(string.Empty, PosSettingsService.FormatAppliedValues(
+            new Dictionary<string, PosSettingStoredValue>(),
+            actual));
     }
 
     [Fact]
@@ -330,6 +377,35 @@ public sealed class PosSettingsServiceTests
 
         Assert.Equal(1, (await harness.Store.LoadAsync()).Values.Count);
         Assert.False(harness.Local.ContainsKey("future.newFlag"));
+    }
+
+    [Fact]
+    public async Task A_key_the_older_version_dropped_is_applied_after_upgrade_although_the_server_hash_did_not_change()
+    {
+        using var harness = new Harness();
+        harness.Api.Server(("payment.manualCard", true, "global"), ("receipt.bankReceipt", false, "global"));
+
+        // 旧版本只认识 ManualCard 一个键：BankReceipt 被当作未知键丢弃，服务端的指纹却原样存了下来。
+        var olderBindings = new List<IPosSettingBinding> { new FakeBinding(PosSettingKeys.ManualCard, harness) };
+        var older = new PosSettingsService(
+            harness.Api, harness.Store, olderBindings, harness.Auth, harness.Audit, new FakeVersion(), harness.Time);
+        await older.SyncNowAsync();
+        Assert.True(harness.Local[PosSettingKeys.BankReceipt]);
+
+        // 升级：同一份本机存储，新版本认识全部键；服务端设置没有任何变化（指纹不变）。
+        harness.Api.KnownHashes.Clear();
+        var upgraded = harness.NewService();
+        var result = await upgraded.SyncNowAsync();
+
+        // 快照记录的键集合和当前版本不同，不能带旧指纹去问「没变吧」，必须完整拉取一遍。
+        Assert.Equal(PosSettingsSyncOutcome.Applied, result.Outcome);
+        Assert.Null(Assert.Single(harness.Api.KnownHashes));
+        Assert.False(harness.Local[PosSettingKeys.BankReceipt]);
+
+        // 完整拉取并落盘后恢复正常的指纹比较：下一轮带指纹，服务端答「没变化」。
+        harness.Api.KnownHashes.Clear();
+        await upgraded.SyncNowAsync();
+        Assert.Equal(harness.Api.Hash, Assert.Single(harness.Api.KnownHashes));
     }
 
     [Fact]

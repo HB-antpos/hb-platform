@@ -543,7 +543,7 @@ export function DomesticProductList() {
                 {t("productList.pagination.next")}
               </Button>
             </View>
-          ) : null
+          ) : undefined
         }
       />
 

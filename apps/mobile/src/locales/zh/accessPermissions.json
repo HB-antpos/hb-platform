@@ -18,6 +18,7 @@
     "POS 钱箱": "POS 钱箱",
     "POS 销售": "POS 销售",
     "仓库管理": "仓库管理",
+    "人脸比对": "人脸比对",
     "促销管理": "促销管理",
     "分店商品管理": "分店商品管理",
     "分店管理": "分店管理",
@@ -35,6 +36,8 @@
     "排班考勤": "排班考勤",
     "本地进货管理": "本地进货管理",
     "澳洲供应商": "澳洲供应商",
+    "群聊": "群聊",
+    "邮件": "邮件",
     "用户管理": "用户管理",
     "系统管理": "系统管理",
     "角色管理": "角色管理",
@@ -107,8 +110,8 @@
       "description": "Web 页面 /pos-admin/attendance-payroll 与移动端「考勤管理」- 查看工资表、个人时薪表"
     },
     "Attendance.Punch.AdjustManagedStore": {
-      "name": "补卡与修改管理分店打卡",
-      "description": "移动端「考勤管理」- 为管理分店员工补录或修改打卡并直接生效（可改本周，周一、周二可改上周）；店长本人补卡也需此权限才免审核"
+      "name": "补录与修改计入工时",
+      "description": "移动端「考勤管理」- 为管理分店员工录入或修改计入工时并直接生效，原始打卡不变（可改本周，周一、周二可改上周）；店长本人改计入工时也需此权限才免审核"
     },
     "Attendance.Punch.Self": {
       "name": "本人打卡",
@@ -194,6 +197,38 @@
       "name": "管理设备开通码",
       "description": "Web 页面 /system/device-registration - 为可管理分店创建和撤销一次性 POS 设备开通码"
     },
+    "DeviceRegistration.DeviceAgent.BatteryAlert": {
+      "name": "接收受管平板电池提醒",
+      "description": "移动端推送与通知中心 - 接收受管安卓平板的电池异常每日汇总与告警推送（只发总部，默认不授给任何角色）"
+    },
+    "DeviceRegistration.DeviceAgent.ResetLockPassword": {
+      "name": "重置受管平板锁屏密码",
+      "description": "Web 页面 /system/device-agent - 远程清空受管安卓平板的锁屏密码（店员忘记密码时使用）"
+    },
+    "DeviceRegistration.DeviceAgent.ViewLocation": {
+      "name": "查看受管平板位置",
+      "description": "Web 页面 /system/device-agent - 查看受管安卓平板上报的位置、所连 Wi-Fi 与公网 IP（查找设备）"
+    },
+    "DeviceRegistration.DeviceAgent.FindDevice": {
+      "name": "查找受管平板",
+      "description": "Web 页面 /system/device-agent - 让受管安卓平板立即定位、远程响铃或停止响铃（查找设备）"
+    },
+    "DeviceRegistration.DeviceAgent.TakePhoto": {
+      "name": "远程拍照（受管平板）",
+      "description": "Web 页面 /system/device-agent - 让受管安卓平板前后摄像头各拍一张照片（查找设备，须填理由，每台每 24 小时最多 3 次）"
+    },
+    "DeviceRegistration.DeviceAgent.ViewPhoto": {
+      "name": "查看受管平板远程照片",
+      "description": "Web 页面 /system/device-agent - 查看、下载、保全或删除受管安卓平板的远程照片（查找设备）"
+    },
+    "DeviceRegistration.DeviceAgent.LostMode": {
+      "name": "丢失模式（受管平板）",
+      "description": "Web 页面 /system/device-agent - 把受管安卓平板标记为丢失（锁屏、留言、高频定位）、查看丢失案件、标记已找回"
+    },
+    "DeviceRegistration.DeviceAgent.ViewLostPin": {
+      "name": "查看丢失平板解锁 PIN",
+      "description": "Web 页面 /system/device-agent - 查看丢失案件的平板解锁 PIN，每次查看都会记录"
+    },
     "DeviceRegistration.Manage": {
       "name": "管理设备注册",
       "description": "Web 页面 /system/device-registration - 审核、维护或管理设备注册"
@@ -233,6 +268,10 @@
     "EmployeeProfiles.ReviewSensitiveManagedStore": {
       "name": "审核管理分店员工敏感资料",
       "description": "移动端员工敏感资料审核 - 审核管理分店内普通员工提交的敏感资料变更"
+    },
+    "EmployeeProfiles.ReviewAvatarManagedStore": {
+      "name": "审核员工头像（管理分店）",
+      "description": "移动端「人员管理 > 头像审核」与 Web「员工个人信息维护」- 审核员工拍的本人半身照，查看还没有头像的人；店长限管理分店内的普通员工，店长和管理员的照片由管理员审核"
     },
     "EmployeeProfiles.ViewManagedStore": {
       "name": "查看员工个人信息（管理分店）",
@@ -338,6 +377,50 @@
       "name": "管理收银端设置",
       "description": "Web 页面 /system/pos-settings 与员工 App「收银端设置」- 修改全局、门店、设备的收银端设置并下发到收银机"
     },
+    "PosMessages.View": {
+      "name": "查看收银屏消息",
+      "description": "员工 App「收银屏消息」- 查看发给门店收银设备的消息和每台设备的回执"
+    },
+    "PosMessages.Send": {
+      "name": "发送收银屏消息",
+      "description": "员工 App「收银屏消息」- 给门店收银设备发送、撤回消息"
+    },
+    "Mail.StoreUse": {
+      "name": "使用分店邮箱",
+      "description": "员工 App「邮件」- 查看、回复、发送自己所管分店的分店邮箱；店长只限主分店"
+    },
+    "Mail.PersonalUse": {
+      "name": "使用个人工作邮箱",
+      "description": "员工 App「邮件」- 接入并使用自己的公司工作邮箱，只有本人看得到"
+    },
+    "Mail.Manage": {
+      "name": "管理分店邮箱",
+      "description": "网页后台「分店邮箱」- 接入、停用分店邮箱，查看发信记录；看不到邮件正文和个人邮箱"
+    },
+    "Chat.Use": {
+      "name": "使用群聊",
+      "description": "员工 App「群聊」- 查看自己所在的群，收发消息"
+    },
+    "Chat.ManageMembers": {
+      "name": "管理群聊成员",
+      "description": "员工 App「群聊」- 在自己所在的群里拉人、移人；店长只能拉自己管理的分店的人"
+    },
+    "Chat.ManageStoreGroup": {
+      "name": "管理本店门店群",
+      "description": "员工 App「群聊」- 管理本店的门店群：发群公告、设置全员禁言、撤回别人的消息"
+    },
+    "Chat.Admin": {
+      "name": "管理全部群聊",
+      "description": "员工 App「群聊」- 建群、解散群，在公告群发言，查看和管理所有群；不能远程听门店对讲"
+    },
+    "Chat.Intercom": {
+      "name": "使用门店对讲",
+      "description": "员工 App「群聊」- 打卡上班后在本店门店群里使用对讲，需同时拥有「使用群聊」"
+    },
+    "Chat.Call": {
+      "name": "视频和语音通话",
+      "description": "员工 App「群聊」- 和同一个群里的人打视频、语音电话，也能接到别人打来的；双方都要有，需同时拥有「使用群聊」"
+    },
     "SalesOrders.View": {
       "name": "查看 POS 订单",
       "description": "移动端「POS 订单」- 按分店、日期与订单类型查看 POS 订单、明细及发票"
@@ -367,12 +450,12 @@
       "description": "Web 页面 /system/face-cameras「最近抓拍」- 查看人脸抓拍的人脸图与背景图（敏感生物识别信息，每次查看都会记审计日志；与管理摄像机权限分开授予，进入该页面仍需管理人脸抓拍摄像机权限）"
     },
     "FaceMatch.Manage": {
-      "name": "管理人脸比对",
-      "description": "Web 页面 /system/face-match - 维护门店人脸比对档案与启用前置条件、记录员工同意、登记与撤回员工登记照、查看人脸比对审计（敏感生物识别信息）"
+      "name": "管理员工人脸登记",
+      "description": "Web 页面 /system/face-match - 记录员工同意、登记与撤回员工登记照、查看人脸比对审计（敏感生物识别信息）；门店档案改由「管理人脸比对设置」负责"
     },
-    "FaceMatch.Traffic.View": {
-      "name": "查看人脸比对客流统计",
-      "description": "Web 页面 /system/face-match「客流统计」- 查看按门店汇总的抓拍、员工、唯一访客（估算）、重复、低质量计数（只有计数，没有任何生物信息）"
+    "FaceMatch.Settings.Manage": {
+      "name": "管理人脸比对设置",
+      "description": "Web 页面 /system/face-match「门店档案」与移动端「人脸比对 → 设置」- 维护门店运行模式、各项开关、命中自动确认阈值、允许拍摄对象、时区与合规记录，执行启用前置检查"
     },
     "FaceMatch.Unwelcome.Manage": {
       "name": "管理不受欢迎人员名单",
@@ -383,8 +466,16 @@
       "description": "Web 页面 /system/face-match「不受欢迎人员名单」- 批准条目入名单；批准人必须不同于提交人，「其他」类别需要两位不同的批准人"
     },
     "FaceMatch.Unwelcome.Review": {
-      "name": "复核不受欢迎人员名单命中",
-      "description": "Web 页面 /system/face-match「复核任务」- 接收所属门店的疑似命中提示，并排查看现场抓拍与参考照片，判断是否为同一个人（敏感生物识别信息，每次查看都会记审计）"
+      "name": "复核不受欢迎命中",
+      "description": "Web 页面 /system/face-match「复核任务」与移动端命中详情 - 并排查看现场抓拍与参考照片，判断是否为同一个人（敏感生物识别信息，每次查看都会记审计）；已包含查看不受欢迎命中"
+    },
+    "FaceMatch.Unwelcome.Hits.View": {
+      "name": "查看不受欢迎命中",
+      "description": "Web 页面 /system/face-match「命中」与移动端「人脸比对 → 命中」- 只读查看所属分店的命中列表与详情（现场抓拍 + 名单参考照片，不显示姓名与事件细节；敏感生物识别信息，每次看图都会记审计）"
+    },
+    "FaceMatch.Unwelcome.Notify": {
+      "name": "接收不受欢迎命中通知",
+      "description": "移动端推送与通知中心 - 所属分店出现疑似命中时接收提醒并显示红色数字；已包含查看不受欢迎命中"
     },
     "Permissions.PosTerminal.CashDrawer.Open": {
       "name": "打开钱箱",
@@ -806,6 +897,10 @@
       "name": "查看分店商品",
       "description": "Web 页面 /pos-admin/store-product-price 与移动端「商品查询」「商品洞察」- 查看分店商品价格"
     },
+    "StoreTraffic.View": {
+      "name": "查看分店客流统计",
+      "description": "Web 页面 /pos-admin/store-traffic 与移动端「分店客流」- 查看所属分店的进店人次、员工、估算访客等计数（只有计数，没有任何照片或生物信息）"
+    },
     "Stores.Create": {
       "name": "创建分店",
       "description": "Web 页面 /system/stores - 创建分店"
@@ -901,6 +996,10 @@
     "Users.ResetStoreStaffPassword": {
       "name": "重置本店店员密码",
       "description": "移动端「员工列表」- 重置本人主分店店员密码并要求其首次登录改密（不含 Web 全局用户管理）"
+    },
+    "Users.GrantTemporaryAccess": {
+      "name": "授予店员临时权限",
+      "description": "移动端「人员管理 > 人员详情」- 给所管理分店的店员授予或收回上班期间的临时功能（扫码查询、价格更新、分店打包）"
     },
     "Users.View": {
       "name": "查看用户",

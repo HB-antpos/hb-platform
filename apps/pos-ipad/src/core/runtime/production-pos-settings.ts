@@ -33,6 +33,16 @@ export type PosSettingsBindingsInput = Readonly<{
    * 缺省（本构建没有付款方式设置）时只暴露 cashMovement。
    */
   paymentMethods?: PaymentMethodsStorePort | undefined;
+  /**
+   * 「客显小票二维码」本机开关（默认关）。save 必须同时刷新消费方读的内存值（写穿），
+   * 付款成功页的按钮与订单上传带不带小票令牌才会立刻跟着变。缺省时不绑定这个键。
+   */
+  customerDisplayReceiptQr?:
+    | Readonly<{
+        load(): Promise<boolean>;
+        save(enabled: boolean): Promise<void>;
+      }>
+    | undefined;
 }>;
 
 /** 绑定顺序即设置页与回执里的键顺序。 */
@@ -68,6 +78,14 @@ export function createPosSettingsBindings(
         },
       },
     );
+  }
+  const receiptQr = input.customerDisplayReceiptQr;
+  if (receiptQr) {
+    bindings.push({
+      key: POS_SETTING_KEYS.customerDisplayReceiptQr,
+      read: () => receiptQr.load(),
+      write: (value) => receiptQr.save(value),
+    });
   }
   return Object.freeze(bindings);
 }

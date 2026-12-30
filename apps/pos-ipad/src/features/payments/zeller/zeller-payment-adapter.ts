@@ -8,6 +8,7 @@ import type {
 import { deriveZellerAttemptReference } from "@hb/pos-payments-core/features/payments/zeller/zeller-payment-reference";
 import {
   classifyZellerCall,
+  classifyZellerDisputedApprovalRecheck,
   classifyZellerVerification,
   type ZellerAttemptExpectation,
   type ZellerFailureKind,
@@ -28,6 +29,7 @@ import type {
   ZellerTransaction,
 } from "@hb/pos-payments-core/features/payments/zeller/zeller-terminal-models";
 
+import { zellerSdkGateOf, type ZellerSdkGate } from "./zeller-sdk-gate";
 import type { ZellerTerminalSource } from "./zeller-terminal-registry";
 
 import type { ZellerProbeOperation } from "@/features/zeller-probe/zeller-probe-runner";
@@ -38,26 +40,19 @@ import type { ZellerProbeOperation } from "@/features/zeller-probe/zeller-probe-
  */
 export const ZELLER_NOT_PAID_SETTLE_MS = 60_000;
 
+/**
+ * 「批准存疑」的结果码：扣款或退款调用自己报了卡片类错误（读卡失败、被拒等），按 reference 查询却显示批准。
+ *
+ * 中文注释：依据是生产 2026-12-10 的一笔交易——芯片卡在银行批准之后的最后一步失败，刷卡机当场冲正并报读卡失败，
+ * 而 Zeller 的查询结果在不到半秒后还停在「批准」，后台最终是拒付，钱没有收到。
+ * 这种情况绝不自动判成批准：落成结果未知，交主管对照 Zeller 后台核实；只有 Zeller 把记录改成拒付才自动收尾。
+ * 这个码随结果未知一起落到 attempt 的 lastErrorCode 上，进程重启后靠它认出这笔是批准存疑
+ * （否则重启后的恢复只按 reference 查询，会把还显示着的「批准」当真）。
+ */
+export const ZELLER_DISPUTED_APPROVAL_CODE = "ZELLER_UNKNOWN_APPROVED_AFTER_CARD_ERROR";
+
 /** Zeller 单笔扣款最低 100 分（1.00 澳元），与 WPF 的 ZellerMinimumPurchaseCents 一致。 */
 export const ZELLER_MINIMUM_PURCHASE_CENTS = 100;
-
-/**
- * 「SDK 是否正忙」的闸门，按终端来源共享。
- *
- * 中文注释：销售和分期各有一套通道注册表，也就各有一个适配器实例，但刷卡机和 SDK 只有一份。
- * 闸门如果每个实例各记各的，一边在扣款时另一边还会去查询，SDK 并发时会串结果。
- */
-type ZellerSdkGate = { calls: number };
-const sdkGates = new WeakMap<ZellerTerminalSource, ZellerSdkGate>();
-
-function sdkGateOf(terminals: ZellerTerminalSource): ZellerSdkGate {
-  let gate = sdkGates.get(terminals);
-  if (gate === undefined) {
-    gate = { calls: 0 };
-    sdkGates.set(terminals, gate);
-  }
-  return gate;
-}
 
 /** 一笔还在本进程内存里的 Zeller 扣款或退款调用。进程重启后不存在，只能按 reference 查询。 */
 type InFlightCall = {
@@ -68,6 +63,8 @@ type InFlightCall = {
   settledAtMs: number | null;
   /** SDK 调用结束（无论成败）后完成，永不 reject。退款要等它，扣款不等。 */
   done: Promise<void>;
+  /** 这笔调用报了卡片类错误，而查询显示过批准（批准存疑）。一旦为 true 就不再按普通规则核实。 */
+  approvalDisputed: boolean;
 };
 
 export type ZellerPaymentAdapterOptions = Readonly<{
@@ -105,14 +102,14 @@ export class ZellerPaymentAdapter implements OnlinePaymentPort {
   private readonly terminals: ZellerTerminalSource;
   private readonly nowMs: () => number;
   private readonly inFlight = new Map<string, InFlightCall>();
-  /** 正在占用 SDK 的调用数（扣款、退款或查询）。大于 0 时不再向 SDK 发任何请求；同一终端来源的实例共用。 */
+  /** SDK 闸门：有调用占用时不再向 SDK 发任何请求；同一终端来源的实例共用。 */
   private readonly gate: ZellerSdkGate;
   /** 最近一次 recover 是否真的从 Zeller 拿到了可信的答复（供 queryExistingPayment 报告）。 */
   private lastRecoverVerified = false;
 
   public constructor(options: ZellerPaymentAdapterOptions) {
     this.terminals = options.terminals;
-    this.gate = sdkGateOf(options.terminals);
+    this.gate = zellerSdkGateOf(options.terminals);
     this.nowMs = options.nowMs ?? (() => Date.now());
   }
 
@@ -212,6 +209,8 @@ export class ZellerPaymentAdapter implements OnlinePaymentPort {
       this.terminals.request?.();
       return { kind: "blocked", code: "ZELLER_NOT_SUBMITTED_TERMINAL_UNAVAILABLE" };
     }
+    // 后台的迟到批准复核正在查询时先等它让出来（有时限），不能因此把这一笔判成刷卡机忙。
+    while (this.gate.lateRecheck !== null) await this.gate.lateRecheck;
     if (this.gate.calls > 0) return { kind: "blocked", code: "ZELLER_NOT_SUBMITTED_TERMINAL_BUSY" };
 
     // 中文注释：发请求之前先确认这台 iPad 还配着对（不弹窗、不涉及金额）。
@@ -245,6 +244,7 @@ export class ZellerPaymentAdapter implements OnlinePaymentPort {
         (raw) => settle(mapZellerSdkCallResponse(raw, record.evidence)),
         (error: unknown) => settle(mapZellerSdkCallException(error, record.evidence)),
       ),
+      approvalDisputed: false,
     };
     this.inFlight.set(attempt.attemptId, record);
     this.gate.calls += 1;
@@ -366,6 +366,7 @@ export class ZellerPaymentAdapter implements OnlinePaymentPort {
       this.terminals.request?.();
       return this.hold(attempt, record, "ZELLER_TERMINAL_UNAVAILABLE");
     }
+    while (this.gate.lateRecheck !== null) await this.gate.lateRecheck;
     if (this.gate.calls > 0) return this.hold(attempt, record, "ZELLER_TERMINAL_BUSY");
 
     let query: ZellerQueryResult;
@@ -381,7 +382,14 @@ export class ZellerPaymentAdapter implements OnlinePaymentPort {
     }
 
     this.lastRecoverVerified = query.succeeded;
-    const verification = classifyZellerVerification(pending, query, expectation);
+    // 批准存疑的走专用的复查规则：只有查到明确的拒绝才收尾，仍显示批准也不算批准。
+    const verification = this.approvalDisputed(attempt, record)
+      ? classifyZellerDisputedApprovalRecheck(query, expectation)
+      : classifyZellerVerification(pending, query, expectation);
+    // 第一次发现批准存疑：先记在内存里的调用记录上（落库的标记要等这次结果写回 attempt 之后才有）。
+    if (verification.unknownReason === "ApprovedAfterCardError" && record !== null) {
+      record.approvalDisputed = true;
+    }
     switch (verification.decision) {
       case "Approved":
         return this.finish(
@@ -419,6 +427,14 @@ export class ZellerPaymentAdapter implements OnlinePaymentPort {
     }
   }
 
+  /**
+   * 这笔 attempt 是不是批准存疑。两处任一处有标记即是：本进程内存里的调用记录，或上一次落库的结果码。
+   * 后者让标记在进程重启、以及恢复中心的只读查询（另一个适配器实例）里仍然有效。
+   */
+  private approvalDisputed(attempt: PaymentAttempt, record: InFlightCall | null): boolean {
+    return record?.approvalDisputed === true || attempt.lastErrorCode === ZELLER_DISPUTED_APPROVAL_CODE;
+  }
+
   /** 有了最终结论：内存里的调用记录不再需要。 */
   private finish(attempt: PaymentAttempt, result: PaymentProviderResult): PaymentProviderResult {
     this.inFlight.delete(attempt.attemptId);
@@ -432,7 +448,10 @@ export class ZellerPaymentAdapter implements OnlinePaymentPort {
     code: string,
   ): PaymentProviderResult {
     // 本进程发起、调用已结束的，保持等待让页面继续轮询；其余保持结果未知。
-    return record !== null ? this.pending(attempt, code) : this.unknown(attempt, code);
+    // 批准存疑的不能回到等待中：等待中的结果会清掉 attempt 上的结果码，重启后就认不出这笔是批准存疑了。
+    return record !== null && !this.approvalDisputed(attempt, record)
+      ? this.pending(attempt, code)
+      : this.unknown(attempt, code);
   }
 
   private approved(
@@ -465,7 +484,10 @@ export class ZellerPaymentAdapter implements OnlinePaymentPort {
   }
 
   private unknown(attempt: PaymentAttempt, code: string): PaymentProviderResult {
-    return this.result(attempt, "Unknown", code);
+    // 中文注释：批准存疑的 attempt 无论因为什么原因保持结果未知（终端不在、SDK 忙、查询失败、无法取消……），
+    // 都带同一个结果码。结果码会覆盖 attempt 的 lastErrorCode，换成别的码就等于把批准存疑的标记抹掉。
+    const disputed = this.approvalDisputed(attempt, this.inFlight.get(attempt.attemptId) ?? null);
+    return this.result(attempt, "Unknown", disputed ? ZELLER_DISPUTED_APPROVAL_CODE : code);
   }
 
   private result(

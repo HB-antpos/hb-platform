@@ -2,7 +2,12 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { normalizePayRate, normalizePayrollHours, normalizePayrollPay } from './attendancePayrollService'
-import { normalizeAttendanceApproval, normalizeAttendancePunch, normalizeAttendanceSettings } from './scheduleAttendanceService'
+import {
+  normalizeAttendanceApproval,
+  normalizeAttendancePunch,
+  normalizeAttendanceSettings,
+  normalizeAttendanceWorkTimeTrace,
+} from './scheduleAttendanceService'
 
 // 联调口径：字段按后端 AttendancePayrollDtos.cs / AttendanceDtos.cs 的 camelCase 返回，DateTime 截成 YYYY-MM-DD。
 
@@ -95,8 +100,14 @@ const rate = normalizePayRate({ userGuid: 'u1', payMode: 'Mixed', effectiveFrom:
 assert.equal(rate.effectiveFrom, '2026-10-05')
 assert.equal(rate.birthday, undefined)
 assert.equal(rate.cashAllowancePerPeriod, -20)
-assert.equal(rate.publicHolidayRateMismatch, false, '后端缺 publicHolidayRateMismatch 时按一致处理')
-assert.equal(normalizePayRate({ userGuid: 'u2', publicHolidayRateMismatch: true }).publicHolidayRateMismatch, true)
+// 生日后时薪待办：那次生日的日期同样截成 YYYY-MM-DD，岁数原样保留（刚满 21 岁时 ageYears 为 null，岁数只在 birthdayReviewAge 里）
+const reviewRate = normalizePayRate({
+  userGuid: 'u2', birthdayReviewHint: true, birthdayReviewDate: '2026-11-10T00:00:00', birthdayReviewAge: 21, ageYears: null,
+})
+assert.equal(reviewRate.birthdayReviewDate, '2026-11-10')
+assert.equal(reviewRate.birthdayReviewAge, 21)
+assert.equal(reviewRate.ageYears, null)
+assert.equal(normalizePayRate({ userGuid: 'u3' }).birthdayReviewDate, undefined)
 
 // 审批：请假 / 带薪公假结构化字段（DateTime、TimeSpan 规整）
 const approval = normalizeAttendanceApproval({
@@ -142,7 +153,16 @@ const settings = normalizeAttendanceSettings({
   employeeSegmentLimit: 4,
   managerSegmentLimit: 6,
   autoClockOutAtMidnight: true,
+  overtimeThresholdMinutes: 30,
+  NoShowApprovalEnabled: false,
+  NoShowGraceMinutes: 90,
 })
+assert.equal(settings.overtimeThresholdMinutes, 30)
+// 缺勤待审设置：兼容 PascalCase，false 也要保留（不能被当成「没传」丢掉）
+assert.equal(settings.noShowApprovalEnabled, false)
+// 已不用的两项设置不带进页面，保存时也就不会提交
+assert.equal('noShowGraceMinutes' in settings, false)
+assert.equal('autoClockOutAtMidnight' in settings, false)
 assert.equal(settings.defaultPeriodWeeks, 2)
 assert.equal(settings.fortnightAnchorDate, '2026-10-05')
 assert.equal(settings.managerSegmentLimit, 6)
@@ -154,21 +174,66 @@ for (const field of [
   'OtherStoreItems', 'OrdinaryCount', 'LookbackWeeks', 'MinCount', 'IsMinor', 'PeriodStatus', 'PendingCount',
   'LeaveDetail', 'RequestedHours', 'ApprovedHours', 'FixedTransferHoursPerWeek', 'Allowance', 'GrossPay', 'Warnings',
   'TransferWeekdayRate', 'TransferSaturdayRate', 'TransferSundayRate', 'TransferPublicHolidayRate', 'CashRate',
-  'CashAllowancePerPeriod', 'MinimumRate', 'EffectiveFrom', 'BirthdayReviewHint',
+  'CashAllowancePerPeriod', 'MinimumRate', 'EffectiveFrom', 'BirthdayReviewHint', 'BirthdayReviewDate', 'BirthdayReviewAge', 'RateReview',
+  // 缺勤确认与昵称（工时表 / 工资表姓名后括号显示）
+  'NoShowConfirmed', 'Nickname',
+  // 店长创建加班
+  'OutsideScheduleMinutes', 'EarlyOutsideMinutes', 'LateOutsideMinutes', 'CanCreateOvertime', 'SuggestOvertime', 'Overtimes',
 ]) {
   assert.ok(new RegExp(`public [^\\n]* ${field} \\{`).test(backendPayroll), `后端 AttendancePayrollDtos 缺字段 ${field}`)
 }
 const backendAttendance = readFileSync(join(process.cwd(), '../../services/backend/BlazorApp.Shared/DTOs/AttendanceDtos.cs'), 'utf8')
-for (const field of ['IsSelfReview', 'ApprovedPaidHours', 'ScheduleConflicts', 'AttachmentUrls', 'SuggestedHours', 'DeletedAt', 'DeletedBy', 'FortnightAnchorDate']) {
+for (const field of ['IsSelfReview', 'IsManagerCreated', 'OutsideScheduleMinutesDelta', 'ApprovedPaidHours', 'ScheduleConflicts', 'AttachmentUrls', 'SuggestedHours', 'DeletedAt', 'DeletedBy', 'FortnightAnchorDate']) {
   assert.ok(new RegExp(`public [^\\n]* ${field} \\{`).test(backendAttendance), `后端 AttendanceDtos 缺字段 ${field}`)
+}
+const backendOvertime = readFileSync(join(process.cwd(), '../../services/backend/BlazorApp.Shared/DTOs/AttendanceManagerOvertimeDtos.cs'), 'utf8')
+for (const field of [
+  'ApprovalGuid', 'Minutes', 'Status', 'Reason', 'CreatedByName', 'CreatedAt', 'IsManagerCreated', 'ReplaceApprovalGuid', 'PreviewRevision',
+  'OtherOvertimeMinutes', 'MaxMinutes', 'PaidMinutesBefore', 'PaidMinutesAfter', 'ExceedsPunch', 'RequiresApproval',
+  'EarlyOutsideMinutes', 'LateOutsideMinutes',
+]) {
+  assert.ok(new RegExp(`public [^\\n]* ${field} \\{`).test(backendOvertime), `后端 AttendanceManagerOvertimeDtos 缺字段 ${field}`)
 }
 const controller = readFileSync(join(process.cwd(), '../../services/backend/BlazorApp.Api/Controllers/React/ReactAttendanceController.cs'), 'utf8')
 for (const route of [
   'payroll/hours', 'payroll/pay', 'payroll/rates', 'payroll/rates/{userGuid}/history', 'payroll/periods/notes',
   'payroll/periods/leave-approvals', 'payroll/periods/submit', 'payroll/periods/unlock', 'schedules/deleted',
   'schedules/{scheduleGuid}/restore', 'managed/punch-adjustments/preview', 'managed/punch-adjustments',
+  'managed/overtime/shifts', 'managed/overtime/preview', 'managed/overtime', 'managed/overtime/revoke',
 ]) {
   assert.ok(controller.includes(`"${route}"`), `后端缺路由 ${route}`)
 }
 
 console.log('attendancePayrollService.test: ok')
+
+// 漏打卡审核改版：新字段两种大小写都要带到页面，漏了列表摘要和详情就是空的
+{
+  const approval = normalizeAttendanceApproval({
+    ApprovalGuid: 'a', SourceType: 'WeeklyMakeup', SourceGuid: 'a', StoreCode: '1002', ApplicantUserGuid: 'u', Title: '', ReviewStatus: 'Approved',
+    MakeupWeekStart: '2026-12-21T00:00:00', MakeupMinutes: 58, Resolution: 'MakeupApproved',
+  })
+  assert.equal(approval.makeupWeekStart, '2026-12-21', '周起始只留日期')
+  assert.equal(approval.makeupMinutes, 58)
+  assert.equal(approval.resolution, 'MakeupApproved')
+  const punchCard = normalizeAttendanceApproval({
+    approvalGuid: 'b', sourceType: 'Punch', punch: { punchGuid: 'p', punchType: 'ClockIn', punchTimeLocal: '2026-12-22T13:42:00', status: 'Late', lateMinutes: 282, mayHaveMissedClockIn: true },
+  })
+  assert.equal(punchCard.punch?.mayHaveMissedClockIn, true)
+  assert.equal(punchCard.punch?.lateMinutes, 282)
+  assert.equal(normalizeAttendanceApproval({ sourceType: 'MissingClockOut', lastClockInTime: '13:33' }).lastClockInTime, '13:33')
+  assert.equal(normalizeAttendanceApproval({ sourceType: 'NoShow', rejectedScanAtLocal: '2026-12-22T15:34:00' }).rejectedScanAtLocal, '2026-12-22T15:34:00')
+  assert.deepEqual(
+    normalizeAttendanceWorkTimeTrace({ canRestore: true }),
+    { canRestore: true, isSegmentExcluded: false, rawPunches: [], edits: [] },
+    '缺数组时按空处理',
+  )
+  assert.equal(normalizeAttendanceWorkTimeTrace(null), undefined)
+
+  // 前端用到的字段名必须在后端 DTO 里存在
+  const backendWorkTime = readFileSync(join(process.cwd(), '../../services/backend/BlazorApp.Shared/DTOs/AttendanceWorkTimeReviewDtos.cs'), 'utf8')
+  for (const field of [
+    'RawPunches', 'Edits', 'OriginalTime', 'IsSegmentExcluded', 'ExcludedReason', 'CanRestore', 'PreviewRevision', 'PaidMinutesBefore', 'PaidMinutesAfter', 'MakeupMinutesLost',
+    'ShortMinutes', 'AvailableMinutes', 'MakeupMinutes', 'UsedByOvertimeMinutes', 'EarlyArrivalMinutes', 'LateDepartureMinutes', 'IsCompleted', 'Blockers', 'ReviewedByName',
+    'FrequentMinorCount', 'IsMinor', 'IsBackfilled', 'Outcome', 'CorrectionReason', 'CorrectedByName', 'IsFrequentMinorLate', 'IsFrequentMinorEarlyLeave',
+  ]) assert.match(backendWorkTime, new RegExp(`\\b${field}\\b`), `后端缺少字段 ${field}`)
+}

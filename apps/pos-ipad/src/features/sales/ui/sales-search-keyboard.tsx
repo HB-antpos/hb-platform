@@ -11,7 +11,8 @@ export type SalesSearchKeyAction =
   | "clear"
   | "search"
   | "close"
-  | "system";
+  | "system"
+  | "numbers";
 
 export type SalesSearchKey =
   | Readonly<{ kind: "char"; char: string }>
@@ -31,6 +32,15 @@ export type SalesSearchKeyboardProps = Readonly<{
   disabled?: boolean;
   labels: SalesSearchKeyboardLabels;
   onKeyPress(key: SalesSearchKey): void;
+  /**
+   * 是否显示「系统键盘」键，默认显示（收银页行为不变）。
+   * 安卓平板插着 USB 扫码枪时系统不会弹软键盘，这个键点了没反应，其它页面复用时应隐藏。
+   */
+  showSystemKey?: boolean;
+  /** 传了才在左下角显示「123」键（切回数字键盘）；默认不显示。值为读屏文案。 */
+  numbersKeyLabel?: string;
+  /** 根 testID 与按键 testID 前缀，默认沿用收银页的 "sales-search-keyboard"。 */
+  testIDPrefix?: string;
 }>;
 
 // 防止误触长按把搜索词撑得过长；商品名与货号都远小于此长度。
@@ -84,14 +94,17 @@ export function applySalesSearchKey(
 export function SalesSearchKeyboard({
   disabled = false,
   labels,
+  numbersKeyLabel,
   onKeyPress,
+  showSystemKey = true,
+  testIDPrefix = "sales-search-keyboard",
 }: SalesSearchKeyboardProps) {
   usePosThemeVersion();
   return (
     <View
       accessibilityLabel={labels.title}
       style={styles.keyboard}
-      testID="sales-search-keyboard"
+      testID={testIDPrefix}
     >
       {CHARACTER_ROWS.map((row, rowIndex) => (
         <View key={rowIndex} style={styles.row}>
@@ -104,7 +117,7 @@ export function SalesSearchKeyboard({
               label={char}
               onPress={() => onKeyPress({ kind: "char", char })}
               sound="key"
-              testID={`sales-search-keyboard-key-${char}`}
+              testID={`${testIDPrefix}-key-${char}`}
             />
           ))}
           {rowIndex === 0 ? (
@@ -114,31 +127,45 @@ export function SalesSearchKeyboard({
               label="⌫"
               onPress={() => onKeyPress({ kind: "backspace" })}
               sound="key"
-              testID="sales-search-keyboard-key-backspace"
+              testID={`${testIDPrefix}-key-backspace`}
             />
           ) : null}
           {row.inset > 0 ? <View style={{ flex: row.inset }} /> : null}
         </View>
       ))}
       <View style={styles.row}>
-        <SearchKey
-          accessibilityLabel={labels.system}
-          disabled={disabled}
-          flex={2}
-          label={labels.system}
-          onPress={() => onKeyPress({ kind: "system" })}
-          sound="navigate"
-          testID="sales-search-keyboard-key-system"
-          tone="quiet"
-        />
+        {numbersKeyLabel ? (
+          <SearchKey
+            accessibilityLabel={numbersKeyLabel}
+            disabled={disabled}
+            flex={1.5}
+            label="123"
+            onPress={() => onKeyPress({ kind: "numbers" })}
+            sound="navigate"
+            testID={`${testIDPrefix}-key-numbers`}
+            tone="quiet"
+          />
+        ) : null}
+        {showSystemKey ? (
+          <SearchKey
+            accessibilityLabel={labels.system}
+            disabled={disabled}
+            flex={2}
+            label={labels.system}
+            onPress={() => onKeyPress({ kind: "system" })}
+            sound="navigate"
+            testID={`${testIDPrefix}-key-system`}
+            tone="quiet"
+          />
+        ) : null}
         <SearchKey
           accessibilityLabel={labels.space}
           disabled={disabled}
-          flex={4.5}
+          flex={(showSystemKey ? 4.5 : 6.5) - (numbersKeyLabel ? 1.5 : 0)}
           label={labels.space}
           onPress={() => onKeyPress({ kind: "space" })}
           sound="key"
-          testID="sales-search-keyboard-key-space"
+          testID={`${testIDPrefix}-key-space`}
         />
         <SearchKey
           accessibilityLabel={labels.clear}
@@ -147,7 +174,7 @@ export function SalesSearchKeyboard({
           label={labels.clear}
           onPress={() => onKeyPress({ kind: "clear" })}
           sound="danger"
-          testID="sales-search-keyboard-key-clear"
+          testID={`${testIDPrefix}-key-clear`}
           tone="danger"
         />
         <SearchKey
@@ -157,7 +184,7 @@ export function SalesSearchKeyboard({
           label={labels.close}
           onPress={() => onKeyPress({ kind: "close" })}
           sound="navigate"
-          testID="sales-search-keyboard-key-close"
+          testID={`${testIDPrefix}-key-close`}
           tone="quiet"
         />
         <SearchKey
@@ -167,7 +194,7 @@ export function SalesSearchKeyboard({
           label={labels.search}
           onPress={() => onKeyPress({ kind: "search" })}
           sound="tap"
-          testID="sales-search-keyboard-key-search"
+          testID={`${testIDPrefix}-key-search`}
           tone="primary"
         />
       </View>

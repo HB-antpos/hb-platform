@@ -1,5 +1,28 @@
 export type PosIpadOtaUpdateState = "none" | "optional" | "required";
 
+/**
+ * 同一个 HB POS 大屏收银 App 跑在 iPad（ios）和安卓平板（android）上；
+ * EAS Update 按平台分别产出更新，后台按平台下发策略。
+ */
+export type OtaUpdatePlatform = "ios" | "android";
+
+type ActiveOtaPolicyFields = {
+  state: "optional" | "required";
+  policyVersion: string;
+  channel: string;
+  runtimeVersion: string;
+  updateGroupId: string;
+  releaseMessage: string | null;
+};
+
+/**
+ * 「有更新」策略按平台分两种形状：iPad 带 iosUpdateId（原七字段合同，一个字段都不变），
+ * 安卓平板带 androidUpdateId。两种形状互斥，永远只出现其中一个字段。
+ */
+export type PosIpadOtaActiveUpdatePolicy =
+  | Readonly<ActiveOtaPolicyFields & { iosUpdateId: string }>
+  | Readonly<ActiveOtaPolicyFields & { androidUpdateId: string }>;
+
 export type PosIpadOtaUpdatePolicy =
   | Readonly<{
       state: "none";
@@ -10,15 +33,7 @@ export type PosIpadOtaUpdatePolicy =
       updateGroupId: null;
       releaseMessage: null;
     }>
-  | Readonly<{
-      state: "optional" | "required";
-      policyVersion: string;
-      channel: string;
-      runtimeVersion: string;
-      iosUpdateId: string;
-      updateGroupId: string;
-      releaseMessage: string | null;
-    }>;
+  | PosIpadOtaActiveUpdatePolicy;
 
 export type AppUpdateCacheScope = Readonly<{
   apiOrigin: string;
@@ -45,34 +60,87 @@ export const POS_IPAD_OTA_NONE_POLICY: PosIpadOtaUpdatePolicy =
     releaseMessage: null,
   });
 
-const OTA_POLICY_FIELDS = [
+const OTA_POLICY_SHARED_FIELDS = [
   "state",
   "policyVersion",
   "channel",
   "runtimeVersion",
-  "iosUpdateId",
   "updateGroupId",
   "releaseMessage",
 ] as const;
+const OTA_UPDATE_ID_FIELDS: Readonly<Record<OtaUpdatePlatform, string>> =
+  Object.freeze({ ios: "iosUpdateId", android: "androidUpdateId" });
 const RUNTIME_VERSION_MAX_LENGTH = 120;
+
+/** 设备系统 → OTA 平台：安卓平板走 android，其余（iPadOS）走 ios。 */
+export function otaUpdatePlatformForDeviceSystem(
+  deviceSystem: string,
+): OtaUpdatePlatform {
+  return deviceSystem === "AndroidTablet" ? "android" : "ios";
+}
+
+/** 「有更新」策略属于哪个平台。 */
+export function otaPolicyPlatform(
+  policy: PosIpadOtaActiveUpdatePolicy,
+): OtaUpdatePlatform {
+  return "androidUpdateId" in policy ? "android" : "ios";
+}
+
+/** 策略指向的本平台 EAS update ID；none 策略为 null。 */
+export function otaPolicyUpdateId(
+  policy: PosIpadOtaActiveUpdatePolicy,
+): string;
+export function otaPolicyUpdateId(
+  policy: PosIpadOtaUpdatePolicy,
+): string | null;
+export function otaPolicyUpdateId(
+  policy: PosIpadOtaUpdatePolicy,
+): string | null {
+  if (policy.state === "none") return null;
+  return "androidUpdateId" in policy
+    ? policy.androidUpdateId
+    : policy.iosUpdateId;
+}
 
 /**
  * OTA 协议与原生 App Store 六字段协议完全分离；所有字段都必须显式出现，
  * 防止服务端扩展或 envelope 错位在客户端被静默接受。
+ *
+ * 平台由 update ID 字段名决定（iosUpdateId 或 androidUpdateId，二选一、不能同时出现）。
+ * 传入 expectedPlatform 时（远端拉取），字段名必须与本机平台一致，iPad 不会接受安卓更新，反之亦然。
+ * none 策略统一归一成 POS_IPAD_OTA_NONE_POLICY，与平台无关。
  */
 export function normalizePosIpadOtaUpdatePolicy(
   input: unknown,
+  expectedPlatform?: OtaUpdatePlatform,
 ): PosIpadOtaUpdatePolicy {
   if (!isRecord(input)) {
     throw new TypeError("iPad OTA update policy must be an object.");
   }
-  const allowed = new Set<string>(OTA_POLICY_FIELDS);
+  const hasIos = hasOwn(input, OTA_UPDATE_ID_FIELDS.ios);
+  const hasAndroid = hasOwn(input, OTA_UPDATE_ID_FIELDS.android);
+  if (hasIos === hasAndroid) {
+    throw new TypeError(
+      "iPad OTA update policy must contain exactly one platform update id.",
+    );
+  }
+  const platform: OtaUpdatePlatform = hasAndroid ? "android" : "ios";
+  if (expectedPlatform !== undefined && platform !== expectedPlatform) {
+    throw new TypeError(
+      "iPad OTA update policy platform does not match this device.",
+    );
+  }
+  const updateIdField = OTA_UPDATE_ID_FIELDS[platform];
+  const allowed = new Set<string>([
+    ...OTA_POLICY_SHARED_FIELDS,
+    updateIdField,
+  ]);
   if (Object.keys(input).some((key) => !allowed.has(key))) {
     throw new TypeError(
       "iPad OTA update policy contains an unsupported field.",
     );
   }
-  if (OTA_POLICY_FIELDS.some((field) => !hasOwn(input, field))) {
+  if (OTA_POLICY_SHARED_FIELDS.some((field) => !hasOwn(input, field))) {
     throw new TypeError(
       "iPad OTA update policy must explicitly contain all fields.",
     );
@@ -90,7 +158,7 @@ export function normalizePosIpadOtaUpdatePolicy(
       input.policyVersion !== "none" ||
       input.channel !== null ||
       input.runtimeVersion !== null ||
-      input.iosUpdateId !== null ||
+      input[updateIdField] !== null ||
       input.updateGroupId !== null ||
       input.releaseMessage !== null
     ) {
@@ -99,7 +167,7 @@ export function normalizePosIpadOtaUpdatePolicy(
     return POS_IPAD_OTA_NONE_POLICY;
   }
 
-  return Object.freeze({
+  const shared = {
     state: input.state,
     policyVersion: requiredToken(
       input.policyVersion,
@@ -112,17 +180,30 @@ export function normalizePosIpadOtaUpdatePolicy(
       "runtimeVersion",
       RUNTIME_VERSION_MAX_LENGTH,
     ),
-    iosUpdateId: requiredUuid(input.iosUpdateId, "iosUpdateId"),
-    updateGroupId: requiredUuid(
-      input.updateGroupId,
-      "updateGroupId",
-    ),
-    releaseMessage: optionalText(
-      input.releaseMessage,
-      "releaseMessage",
-      1_000,
-    ),
-  });
+  } as const;
+  const updateGroupId = requiredUuid(input.updateGroupId, "updateGroupId");
+  const releaseMessage = optionalText(
+    input.releaseMessage,
+    "releaseMessage",
+    1_000,
+  );
+  // 字段顺序与线上 JSON 一致（缓存序列化后逐字段比对也更直观）。
+  return platform === "android"
+    ? Object.freeze({
+        ...shared,
+        androidUpdateId: requiredUuid(
+          input.androidUpdateId,
+          "androidUpdateId",
+        ),
+        updateGroupId,
+        releaseMessage,
+      })
+    : Object.freeze({
+        ...shared,
+        iosUpdateId: requiredUuid(input.iosUpdateId, "iosUpdateId"),
+        updateGroupId,
+        releaseMessage,
+      });
 }
 
 export function normalizeAppUpdateCacheScope(

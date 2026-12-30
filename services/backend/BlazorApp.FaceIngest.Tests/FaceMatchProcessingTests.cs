@@ -201,6 +201,23 @@ public sealed class FaceMatchProcessingTests
     }
 
     [Fact]
+    public async Task Capture加名单_摄像机评分低于门槛_照常检查名单()
+    {
+        var listedFace = Face(7);
+        using var harness = await MatchHarness.CreateAsync(
+            [Profile(mode: 1, unwelcome: true, allowedSubjects: "仅内部测试员工")],
+            configure: settings => settings["FaceMatch:Quality:MinCameraScore"] = "40");
+        var personId = harness.Engine.Enroll(FaceGroups.Unwelcome, listedFace);
+        harness.Store.Entries[personId] = new UnwelcomeEntryInfo(new string('e', 32), null, Now.UtcDateTime.AddDays(30));
+        await harness.PostAsync(Capture(listedFace, 1, "20"));
+
+        await harness.RunAsync();
+
+        Assert.Single(harness.Store.Tasks);
+        Assert.Equal([FaceGroups.Unwelcome], Assert.Single(harness.Engine.Searches).GroupIds.ToArray());
+    }
+
+    [Fact]
     public async Task Capture加名单_没命中或条目过期_不建任务_照常入库()
     {
         var listedFace = Face(7);
@@ -537,6 +554,134 @@ public sealed class FaceMatchProcessingTests
         Assert.Equal(1, harness.Store.Total().LowQuality);
     }
 
+    [Theory]
+    [InlineData("20")]
+    [InlineData("34.9")]
+    public async Task 质量闸门_摄像机评分低于门槛_计低质量_不调用腾讯云(string faceScoreJson)
+    {
+        using var harness = await MatchHarness.CreateAsync(
+            [Profile(staff: true, dedup: true)],
+            configure: settings => settings["FaceMatch:Quality:MinCameraScore"] = "35");
+        await harness.PostAsync(Capture(Face(2), 1, faceScoreJson));
+
+        await harness.RunAsync();
+
+        Assert.Empty(harness.Engine.Searches);
+        Assert.Empty(harness.Engine.CreatedGroups);
+        var total = harness.Store.Total();
+        Assert.Equal((1, 1), (total.Capture, total.LowQuality));
+        AssertStoredLikeCapture(harness);
+    }
+
+    [Theory]
+    [InlineData("35")]
+    [InlineData("80")]
+    // 关键逻辑：摄像机没给评分时不拦，否则不带评分的机型会被整台挡掉。
+    [InlineData(null)]
+    public async Task 质量闸门_摄像机评分达标或缺失_照常比对(string? faceScoreJson)
+    {
+        using var harness = await MatchHarness.CreateAsync(
+            [Profile(staff: true)],
+            configure: settings => settings["FaceMatch:Quality:MinCameraScore"] = "35");
+        await harness.PostAsync(Capture(Face(2), 1, faceScoreJson));
+
+        await harness.RunAsync();
+
+        Assert.Single(harness.Engine.Searches);
+        Assert.Equal(0, harness.Store.Total().LowQuality);
+    }
+
+    [Fact]
+    public async Task 质量闸门_摄像机评分门槛默认不启用_低分也照常比对()
+    {
+        using var harness = await MatchHarness.CreateAsync([Profile(staff: true)]);
+        await harness.PostAsync(Capture(Face(2), 1, "5"));
+
+        await harness.RunAsync();
+
+        Assert.Single(harness.Engine.Searches);
+        Assert.Equal(0, harness.Store.Total().LowQuality);
+    }
+
+    [Fact]
+    public async Task 质量闸门_摄像机评分低于门槛_名单照常比对_命中建任务_客流仍计低质量()
+    {
+        var listedFace = Face(7);
+        using var harness = await MatchHarness.CreateAsync(
+            [Profile(staff: true, dedup: true, unwelcome: true)],
+            configure: settings => settings["FaceMatch:Quality:MinCameraScore"] = "40");
+        var personId = harness.Engine.Enroll(FaceGroups.Unwelcome, listedFace);
+        harness.Store.Entries[personId] = new UnwelcomeEntryInfo(new string('e', 32), null, Now.UtcDateTime.AddDays(30));
+        // 生产上真实出现过的情形：名单上的人，摄像机评分 36。
+        await harness.PostAsync(Capture(listedFace, 1, "36"));
+
+        await harness.RunAsync();
+
+        var task = Assert.Single(harness.Store.Tasks);
+        Assert.Equal(new string('e', 32), task.EntryId);
+        Assert.Single(harness.Hits.Saved);
+        // 只搜员工库 + 名单库（员工命中优先），最低分取两者中较低的员工阈值；不建也不搜当日访客库。
+        var search = Assert.Single(harness.Engine.Searches);
+        Assert.Equal([FaceGroups.Staff, FaceGroups.Unwelcome], search.GroupIds.ToArray());
+        Assert.Equal(85d, search.MinScore);
+        Assert.Empty(harness.Engine.CreatedGroups);
+        // 客流口径不变：照常计低质量、判定低质量。
+        var total = harness.Store.Total();
+        Assert.Equal((1, 1, 0), (total.Capture, total.LowQuality, total.UniqueVisitor));
+        Assert.Equal(EvaluationDecision.LowQuality, Assert.Single(harness.Store.Evaluations).Decision);
+    }
+
+    [Fact]
+    public async Task 质量闸门_摄像机评分低于门槛_员工命中优先_不建名单任务_也不计员工()
+    {
+        var face = Face(7);
+        using var harness = await MatchHarness.CreateAsync(
+            [Profile(staff: true, unwelcome: true)],
+            configure: settings => settings["FaceMatch:Quality:MinCameraScore"] = "40");
+        harness.Engine.Enroll(FaceGroups.Staff, face);
+        var personId = harness.Engine.Enroll(FaceGroups.Unwelcome, face);
+        harness.Store.Entries[personId] = new UnwelcomeEntryInfo(new string('e', 32), null, Now.UtcDateTime.AddDays(30));
+        await harness.PostAsync(Capture(face, 1, "36"));
+
+        await harness.RunAsync();
+
+        Assert.Single(harness.Engine.Searches);
+        Assert.Empty(harness.Store.Tasks);
+        Assert.Empty(harness.Hits.Saved);
+        var total = harness.Store.Total();
+        Assert.Equal((1, 1, 0), (total.Capture, total.LowQuality, total.StaffMatch));
+    }
+
+    [Fact]
+    public async Task 质量闸门_摄像机评分低于门槛_没开员工排除_只搜名单库()
+    {
+        using var harness = await MatchHarness.CreateAsync(
+            [Profile(dedup: true, unwelcome: true)],
+            configure: settings => settings["FaceMatch:Quality:MinCameraScore"] = "40");
+        await harness.PostAsync(Capture(Face(2), 1, "20"));
+
+        await harness.RunAsync();
+
+        var search = Assert.Single(harness.Engine.Searches);
+        Assert.Equal([FaceGroups.Unwelcome], search.GroupIds.ToArray());
+        Assert.Equal(95d, search.MinScore);
+        Assert.Empty(harness.Store.Tasks);
+        Assert.Empty(harness.Engine.CreatedGroups);
+        Assert.Equal(1, harness.Store.Total().LowQuality);
+    }
+
+    [Fact]
+    public async Task 质量闸门_尺寸不足_开了名单也不比对()
+    {
+        using var harness = await MatchHarness.CreateAsync([Profile(staff: true, unwelcome: true)]);
+        await harness.PostAsync(Capture(Face(2, 60, 60)));
+
+        await harness.RunAsync();
+
+        Assert.Empty(harness.Engine.Searches);
+        Assert.Equal(1, harness.Store.Total().LowQuality);
+    }
+
     [Fact]
     public async Task 腾讯云判定无人脸_计低质量_不重试_也不建访客()
     {
@@ -555,6 +700,210 @@ public sealed class FaceMatchProcessingTests
         // 建组请求 1 次 + 两次搜索，没有重试、没有建人。
         Assert.DoesNotContain(harness.Http.Requests, request => request.Headers["X-TC-Action"] == "CreatePerson");
         Assert.Equal(2, harness.Http.Requests.Count(request => request.Headers["X-TC-Action"] == "SearchFacesReturnsByGroup"));
+    }
+
+    // ------------------------------------------------------------------ Match：引擎选择
+
+    [Fact]
+    public async Task 引擎选择_门店选了本地引擎但本地引擎不可用_不比对_也绝不改发腾讯云()
+    {
+        using var harness = await MatchHarness.CreateAsync(
+            [Profile(staff: true, dedup: true, unwelcome: true)],
+            configure: settings => settings["FaceMatch:Stores:S1001:Engine"] = "local");
+        await harness.PostAsync(Capture(Face(2)));
+
+        await harness.RunAsync();
+
+        // 关键断言：腾讯云那边一次调用都没有（搜索、建库、建人都没有）。
+        Assert.Empty(harness.Engine.Searches);
+        Assert.Empty(harness.Engine.CreatedGroups);
+        Assert.Empty(harness.Engine.CreatedPersons);
+        var total = harness.Store.Total();
+        Assert.Equal((1, 1, 0, 0), (total.Capture, total.ApiFailure, total.UniqueVisitor, total.LowQuality));
+        AssertStoredLikeCapture(harness);
+    }
+
+    [Fact]
+    public async Task 引擎选择_门店选了本地引擎且可用_只调用本地引擎()
+    {
+        using var harness = await MatchHarness.CreateAsync(
+            [Profile(staff: true, dedup: true)],
+            configure: settings => settings["FaceMatch:Stores:S1001:Engine"] = "local",
+            localEngine: true);
+        await harness.PostAsync(Capture(Face(2)));
+
+        await harness.RunAsync();
+
+        Assert.Single(harness.LocalEngine.Searches);
+        Assert.Single(harness.LocalEngine.CreatedGroups);
+        Assert.Single(harness.LocalEngine.CreatedPersons);
+        Assert.Empty(harness.Engine.Searches);
+        Assert.Empty(harness.Engine.CreatedGroups);
+        Assert.Empty(harness.Engine.CreatedPersons);
+        var total = harness.Store.Total();
+        Assert.Equal((1, 1, 0), (total.Capture, total.UniqueVisitor, total.ApiFailure));
+    }
+
+    [Fact]
+    public async Task 引擎选择_全局本地_个别门店可改回腾讯云()
+    {
+        using var harness = await MatchHarness.CreateAsync(
+            [Profile(staff: true, dedup: true)],
+            configure: settings =>
+            {
+                settings["FaceMatch:Engine"] = "local";
+                settings["FaceMatch:Stores:S1001:Engine"] = "tencent";
+            },
+            localEngine: true);
+        await harness.PostAsync(Capture(Face(2)));
+
+        await harness.RunAsync();
+
+        Assert.Single(harness.Engine.Searches);
+        Assert.Empty(harness.LocalEngine.Searches);
+    }
+
+    [Fact]
+    public async Task 引擎选择_默认是腾讯云_即使本地引擎可用也不用()
+    {
+        using var harness = await MatchHarness.CreateAsync([Profile(staff: true, dedup: true)], localEngine: true);
+        await harness.PostAsync(Capture(Face(2)));
+
+        await harness.RunAsync();
+
+        Assert.Single(harness.Engine.Searches);
+        Assert.Empty(harness.LocalEngine.Searches);
+        Assert.Empty(harness.LocalEngine.CreatedGroups);
+    }
+
+    [Fact]
+    public async Task 引擎选择_门店档案里选的引擎优先于配置()
+    {
+        // 配置说 S1001 用腾讯云、S2002 用本地；后台门店档案页反过来选：以档案为准。
+        using var harness = await MatchHarness.CreateAsync(
+            [Profile(dedup: true, engine: 2), Profile("S2002", dedup: true, engine: 1), Profile("S3003", dedup: true)],
+            configure: settings =>
+            {
+                settings["FaceMatch:Stores:S1001:Engine"] = "tencent";
+                settings["FaceMatch:Stores:S2002:Engine"] = "local";
+                settings["FaceMatch:Stores:S3003:Engine"] = "local";
+            },
+            localEngine: true);
+        var pipeline = harness.Factory.GetService<FaceMatchPipeline>();
+        var policy = harness.Factory.GetService<StoreModePolicy>();
+        var sequence = 0;
+        Task<MatchOutcome> ProcessAsync(string store)
+        {
+            var id = Interlocked.Increment(ref sequence);
+            var capture = new MatchCapture(
+                id.ToString("D32"), "cam-" + store, store, Now, new string((char)('a' + id), 64), [new MatchFace(1, Face((byte)id), 120, 160)]);
+            return pipeline.ProcessAsync(capture, policy.Resolve(store), CancellationToken.None);
+        }
+
+        await ProcessAsync("S1001");
+        Assert.Single(harness.LocalEngine.Searches);
+        Assert.Empty(harness.Engine.Searches);
+
+        await ProcessAsync("S2002");
+        Assert.Single(harness.LocalEngine.Searches);
+        Assert.Single(harness.Engine.Searches);
+
+        // 档案里是 0（跟随配置）的门店仍按配置走。
+        await ProcessAsync("S3003");
+        Assert.Equal(2, harness.LocalEngine.Searches.Count);
+        Assert.Single(harness.Engine.Searches);
+    }
+
+    [Fact]
+    public async Task 引擎选择_门店档案选了本地而本地引擎不可用_不比对_也绝不改发腾讯云()
+    {
+        using var harness = await MatchHarness.CreateAsync([Profile(staff: true, dedup: true, engine: 2)]);
+        await harness.PostAsync(Capture(Face(2)));
+
+        await harness.RunAsync();
+
+        Assert.Empty(harness.Engine.Searches);
+        Assert.Empty(harness.Engine.CreatedGroups);
+        var total = harness.Store.Total();
+        Assert.Equal((1, 1, 0), (total.Capture, total.ApiFailure, total.UniqueVisitor));
+    }
+
+    [Fact]
+    public async Task 引擎选择_本地引擎用自己那套阈值_不用腾讯云的()
+    {
+        // 两个引擎的分数刻度不同。替身对「库里有人但不是同一个人」返回 30 分：
+        // 按腾讯云阈值（85）这是新访客；这里把本地去重阈值设成 20，同样的 30 分就该判成「重复」。
+        using var harness = await MatchHarness.CreateAsync(
+            [Profile(dedup: true)],
+            configure: settings =>
+            {
+                settings["FaceMatch:Stores:S1001:Engine"] = "local";
+                settings["FaceMatch:Local:VisitorThreshold"] = "20";
+            },
+            localEngine: true);
+        await harness.PostAsync(Capture(Face(2), 1));
+        await harness.PostAsync(Capture(Face(3), 2), Now.AddSeconds(1));
+
+        await harness.RunAsync();
+
+        var total = harness.Store.Total();
+        Assert.Equal((2, 1, 1), (total.Capture, total.UniqueVisitor, total.Repeat));
+        Assert.All(harness.LocalEngine.Searches, search => Assert.Equal(20, search.MinScore));
+        Assert.Empty(harness.Engine.Searches);
+    }
+
+    [Fact]
+    public async Task 引擎选择_建访客库时把到期时间交给引擎()
+    {
+        using var harness = await MatchHarness.CreateAsync(
+            [Profile(dedup: true)],
+            configure: settings => settings["FaceMatch:Stores:S1001:Engine"] = "local",
+            localEngine: true);
+        await harness.PostAsync(Capture(Face(2)));
+
+        await harness.RunAsync();
+
+        // 布里斯班 10-12 的营业日，次日 02:00 本地 = 10-12 16:00 UTC：本地引擎靠这个时间自己到点删库。
+        Assert.Equal(
+            new DateTime(2026, 10, 12, 16, 0, 0, DateTimeKind.Utc),
+            Assert.Single(harness.LocalEngine.GroupDeadlines).Value);
+        Assert.Equal(BrisbaneGroup, Assert.Single(harness.LocalEngine.GroupDeadlines).Key);
+    }
+
+    [Fact]
+    public async Task 熔断按引擎分开_腾讯云账号级错误不影响用本地引擎的门店_反之亦然()
+    {
+        using var harness = await MatchHarness.CreateAsync(
+            [Profile(staff: true), Profile("S2002", staff: true)],
+            configure: settings => settings["FaceMatch:Stores:S2002:Engine"] = "local",
+            localEngine: true);
+        var pipeline = harness.Factory.GetService<FaceMatchPipeline>();
+        var policy = harness.Factory.GetService<StoreModePolicy>();
+        var sequence = 0;
+        Task<MatchOutcome> ProcessAsync(string store)
+        {
+            var id = Interlocked.Increment(ref sequence);
+            var capture = new MatchCapture(
+                id.ToString("D32"), "cam-" + store, store, Now, new string((char)('a' + id), 64), [new MatchFace(1, Face((byte)id), 120, 160)]);
+            return pipeline.ProcessAsync(capture, policy.Resolve(store), CancellationToken.None);
+        }
+
+        // 腾讯云账号级错误 → 腾讯云这边熔断。
+        harness.Engine.SearchFailures.Enqueue(new FaceMatchApiException(FaceMatchErrorKind.AccountFatal, "ResourceUnavailable.InArrears", "SearchFacesReturnsByGroup"));
+        await ProcessAsync("S1001");
+        await ProcessAsync("S1001");
+        Assert.Single(harness.Engine.Searches);
+
+        // 用本地引擎的门店照常比对。
+        var local = await ProcessAsync("S2002");
+        Assert.Single(harness.LocalEngine.Searches);
+        Assert.Equal(0, local.Delta.ApiFailure);
+
+        // 反过来：本地引擎这边出了账号级错误，同样只停本地引擎自己——下一条不再调用（调用数停在 2）。
+        harness.LocalEngine.SearchFailures.Enqueue(new FaceMatchApiException(FaceMatchErrorKind.AccountFatal, "Local.Fatal", "Search"));
+        await ProcessAsync("S2002");
+        await ProcessAsync("S2002");
+        Assert.Equal(2, harness.LocalEngine.Searches.Count);
     }
 
     // ------------------------------------------------------------------ Match：腾讯云失败

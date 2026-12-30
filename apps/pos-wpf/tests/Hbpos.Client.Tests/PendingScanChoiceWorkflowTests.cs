@@ -239,6 +239,103 @@ public sealed class PendingScanChoiceWorkflowTests
     }
 
     [Fact]
+    public async Task Choosing_the_product_that_is_not_the_catalog_winner_still_gets_its_own_latest_price()
+    {
+        // 门店案例：本店刚把主条码商品从 6.50 改成 7.99，收银机本地目录还是旧价；同码的套装商品是目录胜出项。
+        var remote = new ControlledRemoteLookup();
+        var (service, cart, index) = CreateRemoteFixture(remote);
+        // 扫码那一刻断网：入队时没核成价，单独验证「选定加购后」这一次核价。
+        service.ProcessScan(OfflineSession, ConflictA, preferExactLookup: true, source: "raw");
+        Assert.Equal(0, remote.Calls(ConflictA));
+
+        service.ResolvePendingChoice(Session, service.PendingChoices!.Current!.Id, MainItem(6.50m));
+        Assert.Equal(6.50m, Assert.Single(cart.Lines).UnitPrice);
+        await remote.WaitForCallAsync(ConflictA);
+        remote.FoundCandidates(ConflictA, SetItem(7.49m), MainItem(7.99m));
+
+        // 选的是主条码商品：拿到它自己的 7.99，而不是胜出套装商品的 7.49，也不再留着 6.50。
+        await WaitUntilAsync(() => cart.Lines.Single().UnitPrice == 7.99m);
+        var line = Assert.Single(cart.Lines);
+        Assert.Equal("P-MAIN", line.ProductCode);
+        Assert.Equal("REF-MAIN", line.ReferenceCode);
+        // 本地索引同时保留两个候选且都是新价：下一次扫码仍然弹选择，并直接显示现价。
+        Assert.Equal(
+            [("P-MAIN", 7.99m), ("P-SET", 7.49m)],
+            index.FindExactMatches("S001", ConflictA).Select(item => (item.ProductCode, item.RetailPrice)).Order());
+    }
+
+    [Fact]
+    public async Task Waiting_cards_are_refreshed_for_every_queued_entry_of_the_code_and_old_clicks_still_work()
+    {
+        var remote = new ControlledRemoteLookup();
+        var (service, cart, _) = CreateRemoteFixture(remote);
+        var queue = service.PendingChoices!;
+        var changes = 0;
+        service.ProcessScan(Session, ConflictA, preferExactLookup: true, source: "raw");
+        service.ProcessScan(Session, ConflictB, preferExactLookup: true, source: "raw");
+        service.ProcessScan(Session, ConflictA, preferExactLookup: true, source: "raw");
+        await remote.WaitForCallAsync(ConflictA);
+        queue.Changed += (_, _) => changes++;
+        var staleClick = queue.Current!.Candidates.Single(item => item.ProductCode == "P-MAIN");
+
+        remote.FoundCandidates(ConflictA, SetItem(7.49m), MainItem(7.99m));
+        await WaitUntilAsync(() => Volatile.Read(ref changes) == 1);
+
+        // 第 1、3 条同码，一次核价两条卡片一起换价；第 2 条是别的码，不动；候选顺序也不变。
+        var entries = queue.Snapshot();
+        Assert.Equal([ConflictA, ConflictB, ConflictA], entries.Select(entry => entry.Barcode));
+        Assert.Equal([("P-MAIN", 7.99m), ("P-SET", 7.49m)], Prices(entries[0]));
+        Assert.Equal([("P-MAIN", 7.99m), ("P-SET", 7.49m)], Prices(entries[2]));
+        Assert.Equal([("P-B-L", 2m), ("P-B-S", 2m)], Prices(entries[1]));
+
+        // 卡片刷新的同一瞬间点下去的是旧价那一份：照常加购，并按最新价入车。
+        var resolved = service.ResolvePendingChoice(Session, entries[0].Id, staleClick);
+        Assert.Equal("pos.status.pendingChoiceResolved", resolved.StatusKey);
+        Assert.Equal(7.99m, Assert.Single(cart.Lines).UnitPrice);
+    }
+
+    [Fact]
+    public async Task A_choice_made_before_the_first_lookup_returns_is_updated_by_that_same_lookup()
+    {
+        // 入队核价还没回来就选定：第二次请求因同码在途被跳过，必须由第一次的结果更新两件已加购的商品。
+        var remote = new ControlledRemoteLookup();
+        var (service, cart, _) = CreateRemoteFixture(remote);
+        var queue = service.PendingChoices!;
+        service.ProcessScan(Session, ConflictA, preferExactLookup: true, source: "raw");
+        service.ProcessScan(Session, ConflictA, preferExactLookup: true, source: "raw");
+        await remote.WaitForCallAsync(ConflictA);
+        service.ResolvePendingChoice(Session, queue.Current!.Id, MainItem(6.50m));
+        service.ResolvePendingChoice(Session, queue.Current!.Id, SetItem(6.99m));
+        Assert.Equal(1, remote.Calls(ConflictA));
+
+        remote.FoundCandidates(ConflictA, SetItem(7.49m), MainItem(7.99m));
+        await WaitUntilAsync(() => cart.Lines.All(line => line.UnitPrice > 7m));
+
+        Assert.Equal(
+            [("P-MAIN", 7.99m), ("P-SET", 7.49m)],
+            cart.Lines.Select(line => (line.ProductCode, line.UnitPrice)).Order());
+    }
+
+    [Fact]
+    public async Task An_older_server_without_candidates_never_puts_the_winner_price_on_another_product()
+    {
+        // 旧版服务端只回胜出商品：认不出收银员选的那个就保持原价，不能把套装商品的价套过来。
+        var logs = new ConcurrentQueue<string>();
+        using var capture = CaptureClientLog(logs);
+        var remote = new ControlledRemoteLookup();
+        var (service, cart, _) = CreateRemoteFixture(remote);
+        service.ProcessScan(OfflineSession, ConflictA, preferExactLookup: true, source: "raw");
+        service.ResolvePendingChoice(Session, service.PendingChoices!.Current!.Id, MainItem(6.50m));
+        await remote.WaitForCallAsync(ConflictA);
+        remote.Found(ConflictA, SetItem(7.49m));
+        await WaitUntilAsync(() => logs.Any(line => line.Contains("remote lookup ignored for cart", StringComparison.Ordinal)));
+
+        var line = Assert.Single(cart.Lines);
+        Assert.Equal("P-MAIN", line.ProductCode);
+        Assert.Equal(6.50m, line.UnitPrice);
+    }
+
+    [Fact]
     public void Queue_lifecycle_is_written_to_the_scan_log_with_enough_to_trace_it()
     {
         var logs = new ConcurrentQueue<string>();
@@ -276,6 +373,38 @@ public sealed class PendingScanChoiceWorkflowTests
             line.Contains("hit=search-multiple", StringComparison.Ordinal) &&
             line.Contains("autoAdded=false", StringComparison.Ordinal));
     }
+
+    private static (PosTerminalWorkflowService Service, PosCartService Cart, LocalSellableItemIndex Index) CreateRemoteFixture(
+        ControlledRemoteLookup remote)
+    {
+        var index = new LocalSellableItemIndex();
+        index.ReplaceAll(
+        [
+            MainItem(6.50m),
+            SetItem(6.99m),
+            CreateItem("P-B-S", "B Small", ConflictB),
+            CreateItem("P-B-L", "B Large", ConflictB)
+        ]);
+        var cart = new PosCartService();
+        return (new PosTerminalWorkflowService(index, cart, remote.LookupAsync), cart, index);
+    }
+
+    /// <summary>主条码就是 ConflictA 的商品，价格来自本店零售价。</summary>
+    private static SellableItemDto MainItem(decimal price) =>
+        CreateItem("P-MAIN", "Main Perfume", ConflictA) with { ReferenceCode = "REF-MAIN", RetailPrice = price };
+
+    /// <summary>把 ConflictA 挂成套装子码的另一个商品，目录决胜时它胜出。</summary>
+    private static SellableItemDto SetItem(decimal price) =>
+        CreateItem("P-SET", "Set Perfume", ConflictA) with
+        {
+            ReferenceCode = "REF-SET",
+            RetailPrice = price,
+            PriceSource = PriceSourceKind.StoreMultiCodeProduct,
+            PriceSourceLabel = "set-store-multi-code"
+        };
+
+    private static (string, decimal)[] Prices(PendingScanChoice entry) =>
+        entry.Candidates.Select(item => (item.ProductCode, item.RetailPrice)).ToArray();
 
     private static Fixture CreateFixture()
     {
@@ -315,6 +444,8 @@ public sealed class PendingScanChoiceWorkflowTests
     }
 
     private static PosSessionState Session => new("HB POS", "S001", "Main Store", "POS-01", "C001", "Alice", true, 0);
+
+    private static PosSessionState OfflineSession => Session with { IsOnline = false };
 
     private static IDisposable CaptureClientLog(ConcurrentQueue<string> lines)
     {

@@ -117,6 +117,8 @@ export default function DomesticProductsPage() {
   const { t } = useTranslation()
   const [loading, setLoading] = useState(false)
   const [formOpen, setFormOpen] = useState(false)
+  // 表单弹窗的打开编号，当作弹窗的 key（原因见 openForm）。
+  const [formSession, setFormSession] = useState(0)
   const [editingItem, setEditingItem] = useState<DomesticProductItem | null>(null)
   const [suppliers, setSuppliers] = useState<SupplierOption[]>([])
   const [data, setData] = useState<DomesticProductItem[]>([])
@@ -291,15 +293,18 @@ export default function DomesticProductsPage() {
     void loadData(change)
   }
 
-  const handleOpenCreate = () => {
-    setEditingItem(null)
+  // 新建 / 编辑弹窗唯一的打开入口：每次打开都换编号，让弹窗连同表单实例整个重建。
+  // 复用同一个表单实例时，里面留着上一个商品的值，而且旧值优先于新商品的 initialValues：
+  // 标题是新商品、内容却是上一个商品，保存就会写错商品。关闭时不换编号，关闭动画照常播放。
+  const openForm = (product: DomesticProductItem | null) => {
+    setEditingItem(product)
+    setFormSession((session) => session + 1)
     setFormOpen(true)
   }
 
-  const handleOpenEdit = (record: DomesticProductItem) => {
-    setEditingItem(record)
-    setFormOpen(true)
-  }
+  const handleOpenCreate = () => openForm(null)
+
+  const handleOpenEdit = (record: DomesticProductItem) => openForm(record)
 
   const handleOpenDetail = (record: DomesticProductItem) => {
     setDetailRecord(record)
@@ -697,6 +702,7 @@ export default function DomesticProductsPage() {
       />
 
       <ProductFormModal
+        key={formSession}
         open={formOpen}
         product={editingItem}
         suppliers={suppliers}

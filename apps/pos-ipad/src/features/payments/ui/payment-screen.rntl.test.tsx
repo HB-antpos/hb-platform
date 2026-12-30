@@ -6,8 +6,9 @@ import {
   within,
   waitFor,
 } from "@testing-library/react-native";
-import { Dimensions, StyleSheet } from "react-native";
+import { Dimensions, Platform, StyleSheet, TextInput } from "react-native";
 
+import type { PaymentReceiptPrintOutcome } from "./payment-complete-card";
 import {
   PaymentPresenter,
   type PaymentConfirmOptions,
@@ -20,13 +21,15 @@ import {
   PAYMENT_MIN_TOUCH_TARGET,
   PaymentScreen,
   formatAud,
-  type PaymentReceiptPrintOutcome,
+  paymentGridMetrics,
 } from "./payment-screen";
 
 import type {
   Money,
   PaymentProvider,
 } from "@/core/contracts";
+import { HidScannerRouter } from "@/core/peripherals/scanner/hid-scanner";
+import { posLinkStateStore } from "@/core/runtime/pos-link-state";
 import {
   INSTALLMENTS_ADD_REPAYMENT_PERMISSION,
   INSTALLMENTS_CANCEL_PERMISSION,
@@ -97,23 +100,44 @@ jest.mock("@/ui/shell/status-strip", () => ({
   PosStatusStrip: () => null,
 }));
 
-async function openPaymentEntry(
+/** 模拟一次宽屏工作区 onLayout：三栏按实测高度倒推键盘行高。 */
+async function layoutWorkspace(
   screen: Awaited<ReturnType<typeof render>>,
-  method: PaymentUiMethod = "cash",
+  height: number,
 ): Promise<void> {
-  await fireEvent.press(screen.getByTestId(`payment-method-${method}`));
+  await fireEvent(screen.getByTestId("payment-workspace"), "layout", {
+    nativeEvent: { layout: { x: 0, y: 0, width: 1_000, height } },
+  });
 }
 
-/** 右栏是否处于“已点选付款方式、可以输入金额”的状态：只有这时才显示「取消录入」。 */
-function paymentEntryArmed(
+/** 依次按数字键盘（"." 对应小数点键）。 */
+async function pressKeys(
   screen: Awaited<ReturnType<typeof render>>,
-): boolean {
-  return screen.queryByTestId("payment-entry-cancel") !== null;
+  keys: string,
+): Promise<void> {
+  for (const key of keys) {
+    await fireEvent.press(
+      screen.getByTestId(`payment-key-${key === "." ? "decimal" : key}`),
+    );
+  }
 }
 
-test("金额键盘常驻右栏，点击付款方式后才可输入和提交", async () => {
+function flatStyle(
+  screen: Awaited<ReturnType<typeof render>>,
+  testId: string,
+) {
+  return StyleSheet.flatten(screen.getByTestId(testId).props.style);
+}
+
+function disabledOf(
+  screen: Awaited<ReturnType<typeof render>>,
+  testId: string,
+): boolean | undefined {
+  return screen.getByTestId(testId).props.accessibilityState?.disabled;
+}
+
+test("键盘只改本地「当前支付金额」，点现金先暂存，完成支付才按 selectMethod→setAmountText→submitSelected 落账", async () => {
   const { presenter, spies } = createUiPresenter({
-    selectedMethod: "cash",
     total: aud(1_000),
     remaining: aud(1_000),
   });
@@ -121,98 +145,138 @@ test("金额键盘常驻右栏，点击付款方式后才可输入和提交", as
     <PaymentScreen locale="zh" presenter={presenter} showStatusStrip={false} />,
   );
 
-  // 不再弹窗：金额、键盘和主按钮一直在右栏，但未点选付款方式前全部置灰。
-  expect(screen.queryByTestId("payment-entry-native-modal")).toBeNull();
-  expect(screen.queryByTestId("payment-entry-modal")).toBeNull();
-  expect(screen.getByTestId("payment-entry-pane")).toBeTruthy();
-  expect(paymentEntryArmed(screen)).toBe(false);
-  expect(screen.getByTestId("payment-amount").props).toMatchObject({
-    editable: false,
-    value: "",
-  });
-  expect(
-    screen.getByTestId("payment-key-1").props.accessibilityState,
-  ).toMatchObject({ disabled: true });
-  expect(
-    screen.getByTestId("payment-cash-quick-50").props.accessibilityState,
-  ).toMatchObject({ disabled: true });
-  expect(screen.getByTestId("payment-submit").props.accessibilityState).toEqual(
-    { disabled: true },
+  // 空输入灰字显示默认值（现金按五分取整的应付）；还没有暂存现金时完成支付不可点。
+  expect(screen.getByTestId("payment-amount")).toHaveTextContent(
+    formatAud(1_000, "zh"),
   );
-  // presenter 默认选中的方式不能被当成“已经选好”：不高亮，也不能直接提交。
-  expect(
-    StyleSheet.flatten(screen.getByTestId("payment-method-cash").props.style)
-      .borderWidth,
-  ).toBe(1.5);
-  await fireEvent.press(screen.getByTestId("payment-key-1"));
-  await fireEvent.press(screen.getByTestId("payment-cash-quick-50"));
-  await fireEvent.press(screen.getByTestId("payment-submit"));
+  expect(disabledOf(screen, "payment-finish")).toBe(true);
+  expect(screen.getByTestId("payment-finish-status")).toHaveTextContent(
+    "付足后可完成",
+  );
+
+  await pressKeys(screen, "20");
+  expect(screen.getByTestId("payment-amount")).toHaveTextContent(/20$/u);
+  await fireEvent.press(screen.getByTestId("payment-key-backspace"));
+  expect(screen.getByTestId("payment-amount")).toHaveTextContent(/2$/u);
+  await fireEvent.press(screen.getByTestId("payment-key-clear"));
+  expect(screen.getByTestId("payment-amount")).toHaveTextContent(
+    formatAud(1_000, "zh"),
+  );
+  await pressKeys(screen, "20");
+  // 键盘只改界面输入，不碰 presenter。
   expect(spies.setAmountText).not.toHaveBeenCalled();
-  expect(spies.submitSelected).not.toHaveBeenCalled();
 
   await fireEvent.press(screen.getByTestId("payment-method-cash"));
-
-  expect(spies.selectMethod).toHaveBeenCalledWith("cash");
-  expect(paymentEntryArmed(screen)).toBe(true);
-  expect(screen.getByTestId("payment-amount").props).toMatchObject({
-    editable: true,
-    value: "10.00",
-  });
-  expect(
-    StyleSheet.flatten(screen.getByTestId("payment-method-cash").props.style)
-      .borderWidth,
-  ).toBe(2.5);
-  // 主按钮带本次金额，按之前再确认一眼。
-  expect(screen.getByTestId("payment-submit")).toHaveTextContent(
-    `开始支付 · ${formatAud(1_000, "zh")}`,
-  );
-  expect(screen.getByTestId("payment-submit").props.accessibilityState).toEqual(
-    { disabled: false },
-  );
-
-  // 取消录入只退出金额输入，不取消支付。
-  await fireEvent.press(screen.getByTestId("payment-entry-cancel"));
-  expect(paymentEntryArmed(screen)).toBe(false);
-  expect(screen.getByTestId("payment-amount").props.editable).toBe(false);
-  expect(spies.cancel).not.toHaveBeenCalled();
+  // 点「现金」只是暂存：不选方式、不落账。
+  expect(spies.selectMethod).not.toHaveBeenCalled();
   expect(spies.submitSelected).not.toHaveBeenCalled();
+  const staged = screen.getByTestId("payment-staged-cash");
+  expect(within(staged).getByText("现金（待确认）")).toBeTruthy();
+  expect(within(staged).getByText(`实收 ${formatAud(2_000, "zh")}`)).toBeTruthy();
+  expect(screen.getByTestId("payment-change")).toHaveTextContent(
+    formatAud(1_000, "zh"),
+  );
+  expect(screen.getByTestId("payment-remaining")).toHaveTextContent(
+    formatAud(0, "zh"),
+  );
+  expect(screen.getByTestId("payment-finish-status")).toHaveTextContent(
+    "可以完成",
+  );
+  expect(screen.getByTestId("payment-leave-hint")).toHaveTextContent(
+    "已添加支付，返回收银前请先删除支付",
+  );
+
+  await fireEvent.press(screen.getByTestId("payment-finish"));
+  await waitFor(() => expect(spies.submitSelected).toHaveBeenCalledTimes(1));
+  expect(spies.selectMethod.mock.calls).toEqual([["cash"]]);
+  expect(spies.setAmountText.mock.calls).toEqual([["20.00"]]);
+  const [selectOrder] = spies.selectMethod.mock.invocationCallOrder;
+  const [amountOrder] = spies.setAmountText.mock.invocationCallOrder;
+  const [submitOrder] = spies.submitSelected.mock.invocationCallOrder;
+  expect(selectOrder).toBeLessThan(amountOrder!);
+  expect(amountOrder).toBeLessThan(submitOrder!);
+  await waitFor(() =>
+    expect(screen.queryByTestId("payment-staged-cash")).toBeNull(),
+  );
+  await screen.unmount();
 });
 
-test.each(["cash", "square", "linkly-cloud", "voucher"] as const)(
-  "%s 点选后取消录入再点选，不会发起付款",
-  async (method) => {
-    const { presenter, spies } = createUiPresenter();
-    const screen = await render(
-      <PaymentScreen locale="zh" presenter={presenter} showStatusStrip={false} />,
-    );
+test("快捷纸币累加到同一笔暂存现金并实时显示找零；删除暂存只清本地、不调用 presenter", async () => {
+  const { presenter, spies } = createUiPresenter({
+    total: aud(4_410),
+    remaining: aud(4_410),
+  });
+  const screen = await render(
+    <PaymentScreen locale="zh" presenter={presenter} showStatusStrip={false} />,
+  );
 
-    for (let attempt = 0; attempt < 2; attempt += 1) {
-      await openPaymentEntry(screen, method);
-      expect(paymentEntryArmed(screen)).toBe(true);
-      expect(
-        screen.getByTestId(`payment-method-${method}`).props.accessibilityState,
-      ).toEqual({ disabled: false, selected: true });
-      await fireEvent.press(screen.getByTestId("payment-entry-cancel"));
-      expect(paymentEntryArmed(screen)).toBe(false);
-    }
+  await fireEvent.press(screen.getByTestId("payment-cash-quick-20"));
+  await fireEvent.press(screen.getByTestId("payment-cash-quick-10"));
+  expect(
+    within(screen.getByTestId("payment-staged-cash")).getByText(
+      formatAud(3_000, "zh"),
+    ),
+  ).toBeTruthy();
+  // 不足额：找零为 0，剩余应付扣掉暂存，快捷纸币仍可继续累加。
+  expect(screen.getByTestId("payment-remaining")).toHaveTextContent(
+    formatAud(1_410, "zh"),
+  );
+  expect(screen.getByTestId("payment-change")).toHaveTextContent(
+    formatAud(0, "zh"),
+  );
+  expect(disabledOf(screen, "payment-cash-quick-5")).toBe(false);
+  expect(disabledOf(screen, "payment-finish")).toBe(true);
 
-    expect(spies.selectMethod).toHaveBeenCalledTimes(2);
-    expect(spies.submitSelected).not.toHaveBeenCalled();
-    expect(spies.cancel).not.toHaveBeenCalled();
-    await screen.unmount();
-  },
-);
+  await fireEvent.press(screen.getByTestId("payment-cash-quick-20"));
+  expect(
+    within(screen.getByTestId("payment-staged-cash")).getByText(
+      formatAud(5_000, "zh"),
+    ),
+  ).toBeTruthy();
+  // 已够付：找零卡变橙，剩余应付变 0 且为绿色，快捷纸币整排停用。
+  expect(screen.getByTestId("payment-change")).toHaveTextContent(
+    formatAud(590, "zh"),
+  );
+  expect(flatStyle(screen, "payment-change-card").backgroundColor).toBe(
+    "#FFEDD5",
+  );
+  expect(screen.getByTestId("payment-remaining")).toHaveTextContent(
+    formatAud(0, "zh"),
+  );
+  expect(flatStyle(screen, "payment-remaining").color).toBe(posColors.green);
+  for (const note of [100, 50, 20, 10, 5]) {
+    expect(disabledOf(screen, `payment-cash-quick-${note}`)).toBe(true);
+  }
+  // 现金已够付时卡没有余额可收，购物券也不能排在现金之后。
+  expect(disabledOf(screen, "payment-method-card")).toBe(true);
+  expect(disabledOf(screen, "payment-method-voucher")).toBe(true);
+  expect(disabledOf(screen, "payment-finish")).toBe(false);
 
-test("提交失败时保留金额录入状态并宣告字段错误", async () => {
+  await fireEvent.press(screen.getByTestId("payment-staged-cash-remove"));
+  expect(screen.queryByTestId("payment-staged-cash")).toBeNull();
+  expect(screen.getByTestId("payment-remaining")).toHaveTextContent(
+    formatAud(4_410, "zh"),
+  );
+  expect(screen.getByTestId("payment-change")).toHaveTextContent(
+    formatAud(0, "zh"),
+  );
+  expect(disabledOf(screen, "payment-method-voucher")).toBe(false);
+  expect(spies.removeTender).not.toHaveBeenCalled();
+  expect(spies.selectMethod).not.toHaveBeenCalled();
+  expect(spies.setAmountText).not.toHaveBeenCalled();
+  expect(spies.submitSelected).not.toHaveBeenCalled();
+  await screen.unmount();
+});
+
+test("完成支付落账失败时保留暂存现金并宣告字段错误", async () => {
   const harness = createUiPresenter({
-    selectedMethod: "cash",
     total: aud(1_000),
     remaining: aud(1_000),
   });
   harness.spies.submitSelected.mockImplementation(async () => {
     harness.publish({
       ...harness.presenter.getState(),
-      fieldIssue: "amount-required",
+      fieldIssue: "cash-final-below-due",
     });
     return false;
   });
@@ -224,44 +288,30 @@ test("提交失败时保留金额录入状态并宣告字段错误", async () =>
     />,
   );
 
-  await openPaymentEntry(screen, "cash");
-  await fireEvent.press(screen.getByTestId("payment-submit"));
+  await fireEvent.press(screen.getByTestId("payment-method-cash"));
+  await fireEvent.press(screen.getByTestId("payment-finish"));
 
   await waitFor(() =>
     expect(harness.spies.submitSelected).toHaveBeenCalledTimes(1),
   );
-  await waitFor(() =>
-    expect(screen.getByTestId("payment-field-error")).toBeTruthy(),
+  const fieldError = await waitFor(() =>
+    screen.getByTestId("payment-field-error"),
   );
-  expect(paymentEntryArmed(screen)).toBe(true);
-  expect(screen.getByTestId("payment-amount").props.editable).toBe(true);
-  expect(screen.getByTestId("payment-field-error").props.accessibilityRole).toBe(
-    "alert",
-  );
-  expect(screen.getByTestId("payment-field-error")).toHaveTextContent(
-    "请输入付款金额。",
-  );
+  expect(fieldError.props.accessibilityRole).toBe("alert");
+  expect(fieldError).toHaveTextContent("现金实收必须达到按五分取整后的应收金额。");
+  expect(screen.getByTestId("payment-staged-cash")).toBeTruthy();
+  expect(disabledOf(screen, "payment-finish")).toBe(false);
 });
 
-test("付款内容滚动区采用系统键盘避让且金额输入仍禁用软键盘", async () => {
-  const { presenter } = createUiPresenter({
+test("付款内容滚动区与购物券弹窗都采用系统键盘避让，券码输入安全遮罩", async () => {
+  const { presenter, spies } = createUiPresenter({
     phase: "ready",
-    providers: [
-      providerAvailability("square"),
-      providerAvailability("linkly-cloud"),
-      providerAvailability("voucher"),
-    ],
-    selectedMethod: "cash",
     orderGuid: "order-ui-1",
     total: aud(1_000),
     remaining: aud(1_000),
   });
   const screen = await render(
-    <PaymentScreen
-      locale="en"
-      presenter={presenter}
-      showStatusStrip={false}
-    />,
+    <PaymentScreen locale="en" presenter={presenter} showStatusStrip={false} />,
   );
 
   expect(screen.getByTestId("payment-content-scroll").props).toMatchObject({
@@ -269,22 +319,31 @@ test("付款内容滚动区采用系统键盘避让且金额输入仍禁用软�
     keyboardDismissMode: "interactive",
     keyboardShouldPersistTaps: "handled",
   });
-  await openPaymentEntry(screen, "cash");
-  const entryScroll = screen.getByTestId("payment-entry-scroll");
-  expect(entryScroll.props.automaticallyAdjustKeyboardInsets).toBe(true);
-  expect(entryScroll.props.keyboardDismissMode).toBe("interactive");
-  expect(entryScroll.props.keyboardShouldPersistTaps).toBe("handled");
-  expect(screen.getByTestId("payment-amount").props.showSoftInputOnFocus).toBe(
-    false,
+  await fireEvent.press(screen.getByTestId("payment-method-voucher"));
+  expect(spies.selectMethod).toHaveBeenCalledWith("voucher");
+  expect(
+    screen.getByTestId("payment-voucher-native-modal").props
+      .supportedOrientations,
+  ).toEqual(["landscape-left", "landscape-right"]);
+  expect(screen.getByTestId("payment-voucher-scroll").props).toMatchObject({
+    automaticallyAdjustKeyboardInsets: true,
+    keyboardDismissMode: "interactive",
+    keyboardShouldPersistTaps: "handled",
+  });
+  expect(screen.getByTestId("payment-voucher-code").props.secureTextEntry).toBe(
+    true,
   );
+  // 关闭弹窗即丢弃券码。
+  await fireEvent.press(screen.getByTestId("payment-voucher-cancel"));
+  expect(spies.setVoucherCode).toHaveBeenLastCalledWith("");
+  expect(screen.queryByTestId("payment-voucher-code")).toBeNull();
 });
 
 test.each(["square", "linkly-cloud"] as const)(
-  "付款方式只显示现金与已启用的 %s，不显示未启用卡通道及礼券",
+  "%s 合并进「信用卡」方块，角标只显示当前通道；未启用的购物券置灰",
   async (card) => {
     const other = card === "square" ? "linkly-cloud" : "square";
     const { presenter } = createUiPresenter({
-      selectedMethod: "cash",
       providers: [
         providerAvailability(card),
         { provider: other, available: false, blocker: "PAYMENT_PROVIDER_UNKNOWN" },
@@ -294,16 +353,110 @@ test.each(["square", "linkly-cloud"] as const)(
     const screen = await render(
       <PaymentScreen locale="zh" presenter={presenter} showStatusStrip={false} />,
     );
-    expect(screen.getByTestId("payment-method-cash")).toBeTruthy();
-    expect(screen.getByTestId(`payment-method-${card}`)).toBeTruthy();
-    expect(screen.queryByTestId(`payment-method-${other}`)).toBeNull();
-    expect(screen.queryByTestId("payment-method-voucher")).toBeNull();
-    expect(screen.queryByTestId("payment-provider-blockers")).toBeNull();
+    const cardTile = screen.getByTestId("payment-method-card");
+    expect(within(cardTile).getByText("信用卡")).toBeTruthy();
+    expect(screen.getByTestId("payment-method-card-channel")).toHaveTextContent(
+      card === "square" ? "Square" : "Linkly",
+    );
+    expect(
+      within(cardTile).queryByText(card === "square" ? "Linkly" : "Square"),
+    ).toBeNull();
+    expect(cardTile.props.accessibilityState).toEqual({ disabled: false });
+    expect(screen.queryByTestId("payment-method-square")).toBeNull();
+    expect(screen.queryByTestId("payment-method-linkly-cloud")).toBeNull();
+    expect(disabledOf(screen, "payment-method-voucher")).toBe(true);
+    expect(disabledOf(screen, "payment-method-cash")).toBe(false);
     await screen.unmount();
   },
 );
 
-test("现金无权限时隐藏现金入口，已启用礼券仍可使用", async () => {
+test("付款方式因联网状态不可用时：按钮置灰，按钮上方说明原因；联网状态一变就重读可用性", async () => {
+  // 完全没有网络：刷卡和购物券置灰，手动刷卡兜底放出，现金照常。
+  const offline = createUiPresenter({
+    selectedMethod: "cash",
+    providers: [
+      { provider: "zeller", available: false, blocker: "NETWORK_UNAVAILABLE" },
+      { provider: "voucher", available: false, blocker: "NETWORK_UNAVAILABLE" },
+      providerAvailability("manual-card"),
+    ],
+  });
+  const refresh = jest.fn();
+  const screen = await render(
+    <PaymentScreen
+      locale="zh"
+      presenter={{ ...offline.presenter, refreshProviderAvailability: refresh }}
+      showStatusStrip={false}
+    />,
+  );
+  expect(screen.getByTestId("payment-methods-link-notice")).toHaveTextContent(
+    "没有网络：只能收现金或手动刷卡。",
+  );
+  expect(disabledOf(screen, "payment-method-card")).toBe(true);
+  expect(disabledOf(screen, "payment-method-voucher")).toBe(true);
+  expect(disabledOf(screen, "payment-method-cash")).toBe(false);
+  expect(disabledOf(screen, "payment-method-manual-card")).toBe(false);
+  // 进页面读一次；之后联网状态每变一次再读一次。
+  const initialCalls = refresh.mock.calls.length;
+  expect(initialCalls).toBeGreaterThanOrEqual(1);
+  await act(async () => {
+    posLinkStateStore.set("no-network");
+  });
+  expect(refresh.mock.calls.length).toBe(initialCalls + 1);
+  await act(async () => {
+    posLinkStateStore.set("checking");
+  });
+  await screen.unmount();
+
+  // 有网络但服务器断开、刷卡走 Zeller：只有购物券受影响，刷卡照常。
+  const serverDown = createUiPresenter({
+    selectedMethod: "cash",
+    providers: [
+      providerAvailability("zeller"),
+      { provider: "voucher", available: false, blocker: "SERVER_UNREACHABLE" },
+    ],
+  });
+  const zellerScreen = await render(
+    <PaymentScreen locale="zh" presenter={serverDown.presenter} showStatusStrip={false} />,
+  );
+  expect(zellerScreen.getByTestId("payment-methods-link-notice")).toHaveTextContent(
+    "服务器断开：购物券暂时不能用。",
+  );
+  expect(disabledOf(zellerScreen, "payment-method-card")).toBe(false);
+  expect(disabledOf(zellerScreen, "payment-method-voucher")).toBe(true);
+  await zellerScreen.unmount();
+
+  // 有网络但服务器断开、刷卡经我们的服务器：点名这条刷卡通道。
+  const linklyDown = createUiPresenter({
+    selectedMethod: "cash",
+    providers: [
+      { provider: "linkly-cloud", available: false, blocker: "SERVER_UNREACHABLE" },
+      { provider: "voucher", available: false, blocker: "SERVER_UNREACHABLE" },
+      providerAvailability("manual-card"),
+    ],
+  });
+  const linklyScreen = await render(
+    <PaymentScreen locale="en" presenter={linklyDown.presenter} showStatusStrip={false} />,
+  );
+  expect(linklyScreen.getByTestId("payment-methods-link-notice")).toHaveTextContent(
+    "Server down: Linkly and gift cards unavailable. Use cash or manual card.",
+  );
+  await linklyScreen.unmount();
+
+  // 设置里关掉的方式不是联网问题，不显示提示。
+  const configured = createUiPresenter({
+    providers: [
+      providerAvailability("square"),
+      { provider: "voucher", available: false, blocker: "VOUCHER_CONFIGURATION_DISABLED" },
+    ],
+  });
+  const plain = await render(
+    <PaymentScreen locale="zh" presenter={configured.presenter} showStatusStrip={false} />,
+  );
+  expect(plain.queryByTestId("payment-methods-link-notice")).toBeNull();
+  await plain.unmount();
+});
+
+test("现金无权限时现金方块与快捷纸币置灰，已启用购物券仍可使用，没有卡通道时信用卡置灰且无角标", async () => {
   const { presenter } = createUiPresenter({
     cashAvailable: false,
     providers: [providerAvailability("voucher")],
@@ -311,22 +464,36 @@ test("现金无权限时隐藏现金入口，已启用礼券仍可使用", async
   const screen = await render(
     <PaymentScreen locale="zh" presenter={presenter} showStatusStrip={false} />,
   );
-  expect(screen.queryByTestId("payment-method-cash")).toBeNull();
-  expect(screen.queryByTestId("payment-method-square")).toBeNull();
-  expect(screen.queryByTestId("payment-method-linkly-cloud")).toBeNull();
-  expect(screen.getByTestId("payment-method-voucher")).toBeTruthy();
+  expect(disabledOf(screen, "payment-method-cash")).toBe(true);
+  expect(disabledOf(screen, "payment-cash-quick-100")).toBe(true);
+  expect(flatStyle(screen, "payment-cash-quick-100").opacity).toBe(0.45);
+  expect(disabledOf(screen, "payment-method-card")).toBe(true);
+  expect(screen.queryByTestId("payment-method-card-channel")).toBeNull();
+  expect(screen.queryByTestId("payment-terminal-chip")).toBeNull();
+  expect(disabledOf(screen, "payment-method-voucher")).toBe(false);
 });
 
-test("设置里启用 Zeller 后收银页出现 Zeller 支付方式，没启用时不出现", async () => {
-  const enabled = createUiPresenter({ providers: [providerAvailability("zeller")] });
-  const screen = await render(
-    <PaymentScreen locale="zh" presenter={enabled.presenter} showStatusStrip={false} />,
-  );
-  expect(screen.getByTestId("payment-method-zeller")).toBeTruthy();
-  expect(screen.getByText("Zeller")).toBeTruthy();
-  expect(screen.queryByTestId("payment-method-square")).toBeNull();
-  expect(screen.queryByTestId("payment-method-linkly-cloud")).toBeNull();
-  await screen.unmount();
+test("信用卡角标按 Linkly → Zeller → Square 优先级只显示当前通道，终端标签同步", async () => {
+  const cases = [
+    { providers: ["zeller", "square"], expected: "Zeller" },
+    { providers: ["square"], expected: "Square" },
+    { providers: ["square", "zeller", "linkly-cloud"], expected: "Linkly" },
+  ] as const;
+  for (const { providers, expected } of cases) {
+    const { presenter } = createUiPresenter({
+      providers: providers.map((provider) => providerAvailability(provider)),
+    });
+    const screen = await render(
+      <PaymentScreen locale="zh" presenter={presenter} showStatusStrip={false} />,
+    );
+    expect(screen.getByTestId("payment-method-card-channel")).toHaveTextContent(
+      expected,
+    );
+    expect(screen.getByTestId("payment-terminal-chip")).toHaveTextContent(
+      `终端：${expected}`,
+    );
+    await screen.unmount();
+  }
 
   const disabled = createUiPresenter({
     providers: [{ provider: "zeller", available: false, blocker: "PAYMENT_PROVIDER_UNKNOWN" }],
@@ -334,7 +501,10 @@ test("设置里启用 Zeller 后收银页出现 Zeller 支付方式，没启用�
   const other = await render(
     <PaymentScreen locale="zh" presenter={disabled.presenter} showStatusStrip={false} />,
   );
-  expect(other.queryByTestId("payment-method-zeller")).toBeNull();
+  expect(other.queryByTestId("payment-method-card-channel")).toBeNull();
+  expect(other.getByTestId("payment-method-card").props.accessibilityState).toEqual({
+    disabled: true,
+  });
 });
 
 test("Linkly Cloud 多终端只展示实际选中线路，支付页不能更改绑定", async () => {
@@ -441,7 +611,7 @@ test("Linkly Cloud 零终端阻止支付，单终端只显示当前终端而隐�
     "没有可用的 Linkly 云端刷卡机。",
   );
   expect(
-    zeroScreen.getByTestId("payment-method-linkly-cloud").props
+    zeroScreen.getByTestId("payment-method-card").props
       .accessibilityState.disabled,
   ).toBe(true);
   await zeroScreen.unmount();
@@ -484,12 +654,10 @@ test("横屏付款台保持 44pt 触控，礼券输入只安全遮罩且成功�
         },
       ],
     });
-  const onComplete = jest.fn();
   const presenter = screenPresenter(runtime);
   const screen = await render(
     <PaymentScreen
       locale="zh"
-      onComplete={onComplete}
       presenter={presenter}
       showStatusStrip={false}
     />,
@@ -502,9 +670,12 @@ test("横屏付款台保持 44pt 触控，礼券输入只安全遮罩且成功�
   expect(
     StyleSheet.flatten(voucherMethod.props.style).minHeight,
   ).toBeGreaterThanOrEqual(PAYMENT_MIN_TOUCH_TARGET);
-  await fireEvent.press(voucherMethod);
+  // 先在页面键盘输入购物券金额，再点购物券方块打开券码弹窗。
   await fireEvent.press(screen.getByTestId("payment-key-1"));
-  expect(screen.getByTestId("payment-amount").props.value).toBe("1");
+  await fireEvent.press(voucherMethod);
+  expect(screen.getByTestId("payment-voucher-amount")).toHaveTextContent(
+    formatAud(100, "zh"),
+  );
 
   const voucherInput = screen.getByTestId("payment-voucher-code");
   expect(voucherInput.props.secureTextEntry).toBe(true);
@@ -512,20 +683,242 @@ test("横屏付款台保持 44pt 触控，礼券输入只安全遮罩且成功�
   expect(screen.queryByText("VOUCHER-UI-SECRET")).toBeNull();
   expect(screen.getByTestId("payment-voucher-captured")).toBeTruthy();
 
-  await fireEvent.press(screen.getByTestId("payment-submit"));
+  await fireEvent.press(screen.getByTestId("payment-voucher-submit"));
   await waitFor(() =>
     expect(screen.getByTestId("payment-status-success")).toBeTruthy(),
   );
   expect(runtime.startCalls).toHaveLength(1);
+  expect(runtime.startCalls[0]).toMatchObject({
+    provider: "voucher",
+    amount: aud(100),
+  });
   expect(
     JSON.stringify(presenter.getState()).includes("VOUCHER-UI-SECRET"),
   ).toBe(false);
   expect(screen.queryByTestId("payment-voucher-code")).toBeNull();
-  await fireEvent.press(screen.getByTestId("payment-complete"));
-  expect(onComplete).toHaveBeenCalledWith("order-ui-1");
 });
 
-test("支付成功切换为独立结算页，显示现金找零与小票动作并隐藏付款控件", async () => {
+test("券付款失败（安卓 2026-12-09）：收款中券码框不禁用，失败后重新挂载的券码框仍自动聚焦，收款中扫进来的字被清掉", async () => {
+  let rejectStart: (error: Error) => void = () => {};
+  const runtime = new ScreenPaymentRuntime();
+  runtime.startImpl = () =>
+    new Promise<PaymentCheckoutPublicSnapshot>((_resolve, reject) => {
+      rejectStart = reject;
+    });
+  const presenter = screenPresenter(runtime);
+  const clear = (
+    TextInput as unknown as { prototype: { clear: jest.Mock } }
+  ).prototype.clear;
+  const screen = await render(
+    <PaymentScreen
+      locale="zh"
+      presenter={presenter}
+      showStatusStrip={false}
+    />,
+  );
+
+  await openVoucherAndSubmit(screen);
+  await waitFor(() => expect(presenter.getState().busy).toBe(true));
+  // 收款中券码框保持可编辑：安卓禁用时 autoFocus 落空、焦点交给别的按钮，失败后再扫券无处可去。
+  expect(screen.getByTestId("payment-voucher-code").props.editable).not.toBe(
+    false,
+  );
+
+  // 收款中又扫一枪：presenter 不收，原生框里的字也清掉，不留「有圆点却没有券码」。
+  clear.mockClear();
+  await fireEvent.changeText(
+    screen.getByTestId("payment-voucher-code"),
+    "VOUCHER-DURING-BUSY",
+  );
+  expect(clear).toHaveBeenCalled();
+
+  await act(async () => {
+    rejectStart(new Error("voucher service unavailable"));
+    await Promise.resolve();
+  });
+  await waitFor(() => expect(presenter.getState().busy).toBe(false));
+  // 失败后弹窗还在，重新挂载的券码框可编辑且自动聚焦，下一枪直接进框。
+  expect(screen.queryByTestId("payment-voucher-captured")).toBeNull();
+  const retryInput = screen.getByTestId("payment-voucher-code");
+  expect(retryInput.props.editable).not.toBe(false);
+  expect(retryInput.props.autoFocus).toBe(true);
+  await fireEvent.changeText(retryInput, "VOUCHER-RETRY");
+  expect(screen.getByTestId("payment-voucher-captured")).toBeTruthy();
+  expect(runtime.startCalls).toHaveLength(1);
+});
+
+async function openVoucherAndSubmit(
+  screen: Awaited<ReturnType<typeof render>>,
+): Promise<void> {
+  await waitFor(() =>
+    expect(screen.getByTestId("payment-status-ready")).toBeTruthy(),
+  );
+  await fireEvent.press(screen.getByTestId("payment-method-voucher"));
+  await fireEvent.changeText(
+    screen.getByTestId("payment-voucher-code"),
+    "VOUCHER-UI-SECRET",
+  );
+  await fireEvent.press(screen.getByTestId("payment-voucher-submit"));
+}
+
+test("券余额不足先弹混合支付引导不发起支付，用余额付款后给出下一步", async () => {
+  const runtime = new MixedPaymentRuntime();
+  runtime.startImpl = async () =>
+    snapshot({
+      status: "partial",
+      remaining: aud(800),
+      tenders: [
+        {
+          tenderGuid: "tender-voucher-part",
+          method: "voucher",
+          amount: aud(200),
+          reversible: true,
+        },
+      ],
+    });
+  const lookups: string[] = [];
+  const presenter = screenPresenter(runtime, undefined, async (code) => {
+    lookups.push(code);
+    return 200;
+  });
+  const screen = await render(
+    <PaymentScreen locale="zh" presenter={presenter} showStatusStrip={false} />,
+  );
+
+  await openVoucherAndSubmit(screen);
+  await waitFor(() =>
+    expect(screen.getByTestId("payment-voucher-shortfall")).toBeTruthy(),
+  );
+  expect(lookups).toEqual(["VOUCHER-UI-SECRET"]);
+  expect(runtime.startCalls).toHaveLength(0);
+  expect(screen.queryByTestId("payment-voucher-code")).toBeNull();
+  expect(screen.getByTestId("payment-voucher-shortfall-balance")).toHaveTextContent(
+    formatAud(200, "zh"),
+  );
+  expect(screen.getByTestId("payment-voucher-shortfall-due")).toHaveTextContent(
+    formatAud(800, "zh"),
+  );
+  expect(screen.getByText("混合支付方法（按顺序）")).toBeTruthy();
+  expect(screen.queryByText("VOUCHER-UI-SECRET")).toBeNull();
+
+  await fireEvent.press(screen.getByTestId("payment-voucher-shortfall-use"));
+  await waitFor(() =>
+    expect(screen.getByTestId("payment-mixed-guide")).toBeTruthy(),
+  );
+  expect(runtime.startCalls).toHaveLength(1);
+  expect(runtime.startCalls[0]).toMatchObject({
+    provider: "voucher",
+    amount: aud(200),
+    voucherCode: "VOUCHER-UI-SECRET",
+  });
+  expect(screen.queryByTestId("payment-voucher-shortfall")).toBeNull();
+  expect(screen.getByTestId("payment-mixed-guide-cash")).toBeTruthy();
+  expect(screen.getByText("点「手动刷卡」收剩余全部")).toBeTruthy();
+  expect(screen.getByText("下一步：还差")).toBeTruthy();
+  expect(screen.queryByTestId("payment-status-partial")).toBeNull();
+  expect(screen.getByText("购物券已使用")).toBeTruthy();
+
+  // 暂存一部分现金后，下一步只剩刷卡，并说明现金会先记账。
+  await fireEvent.press(screen.getByTestId("payment-key-5"));
+  await fireEvent.press(screen.getByTestId("payment-method-cash"));
+  expect(screen.getByText("下一步：刷卡收")).toBeTruthy();
+  expect(screen.getByText("点「手动刷卡」，现金会先自动记账")).toBeTruthy();
+  expect(screen.queryByTestId("payment-mixed-guide-cash")).toBeNull();
+  expect(
+    JSON.stringify(presenter.getState()).includes("VOUCHER-UI-SECRET"),
+  ).toBe(false);
+});
+
+test("余额不足弹窗选择不用这张券：丢弃券码且不发起支付", async () => {
+  const runtime = new ScreenPaymentRuntime();
+  const presenter = screenPresenter(runtime, undefined, async () => 200);
+  const screen = await render(
+    <PaymentScreen locale="zh" presenter={presenter} showStatusStrip={false} />,
+  );
+
+  await openVoucherAndSubmit(screen);
+  await waitFor(() =>
+    expect(screen.getByTestId("payment-voucher-shortfall-decline")).toBeTruthy(),
+  );
+  await fireEvent.press(screen.getByTestId("payment-voucher-shortfall-decline"));
+
+  expect(screen.queryByTestId("payment-voucher-shortfall")).toBeNull();
+  expect(runtime.startCalls).toHaveLength(0);
+  expect(presenter.getState().voucherCaptured).toBe(false);
+  expect(screen.queryByTestId("payment-mixed-guide")).toBeNull();
+});
+
+test("券余额为 0 只提示改用别的方式；余额足够或查不到时照原流程收款", async () => {
+  const empty = new ScreenPaymentRuntime();
+  const emptyScreen = await render(
+    <PaymentScreen
+      locale="zh"
+      presenter={screenPresenter(empty, undefined, async () => 0)}
+      showStatusStrip={false}
+    />,
+  );
+  await openVoucherAndSubmit(emptyScreen);
+  await waitFor(() =>
+    expect(emptyScreen.getByText("这张购物券已用完")).toBeTruthy(),
+  );
+  expect(emptyScreen.queryByTestId("payment-voucher-shortfall-use")).toBeNull();
+  await fireEvent.press(
+    emptyScreen.getByTestId("payment-voucher-shortfall-acknowledge"),
+  );
+  expect(empty.startCalls).toHaveLength(0);
+  await emptyScreen.unmount();
+
+  for (const balance of [5_000, null]) {
+    const runtime = new ScreenPaymentRuntime();
+    const screen = await render(
+      <PaymentScreen
+        locale="zh"
+        presenter={screenPresenter(runtime, undefined, async () => balance)}
+        showStatusStrip={false}
+      />,
+    );
+    await openVoucherAndSubmit(screen);
+    await waitFor(() => expect(runtime.startCalls).toHaveLength(1));
+    expect(screen.queryByTestId("payment-voucher-shortfall")).toBeNull();
+    await screen.unmount();
+  }
+});
+
+test("分期订单券余额不足只提示每次一种方式，不给混合支付入口", async () => {
+  const { presenter, spies } = createUiPresenter({
+    selectedMethod: "voucher",
+    voucherCaptured: true,
+    checkout: {
+      flow: "installment-repayment",
+      lines: [],
+      installmentCustomer: null,
+      cash: { tenderedCents: 0, appliedCents: 0, changeCents: 0 },
+      canConfirm: false,
+      fullInstallmentConfirmationRequired: false,
+    },
+  });
+  presenter.previewVoucherShortfall = async () => ({
+    kind: "shortfall",
+    requestedCents: 1_000,
+    balanceCents: 200,
+  });
+  const screen = await render(
+    <PaymentScreen locale="zh" presenter={presenter} showStatusStrip={false} />,
+  );
+
+  await fireEvent.press(screen.getByTestId("payment-method-voucher"));
+  await fireEvent.press(screen.getByTestId("payment-voucher-submit"));
+  await waitFor(() =>
+    expect(screen.getByTestId("payment-voucher-shortfall")).toBeTruthy(),
+  );
+  expect(
+    screen.getByText("分期订单每次只能用一种付款方式。请改用现金或刷卡支付本次金额。"),
+  ).toBeTruthy();
+  expect(screen.queryByTestId("payment-voucher-shortfall-use")).toBeNull();
+  expect(spies.submitSelected).not.toHaveBeenCalled();
+});
+
+test("支付成功换成「支付完成」卡片：显示现金找零与小票动作，隐藏付款控件", async () => {
   const { presenter } = createUiPresenter({
     phase: "success",
     providers: [
@@ -570,14 +963,12 @@ test("支付成功切换为独立结算页，显示现金找零与小票动作�
       fullInstallmentConfirmationRequired: false,
     },
   });
-  const onComplete = jest.fn();
   const onPrintReceipt = jest.fn<
     (orderGuid: string) => Promise<PaymentReceiptPrintOutcome>
   >(async () => "completed");
   const screen = await render(
     <PaymentScreen
       locale="zh"
-      onComplete={onComplete}
       onPrintReceipt={onPrintReceipt}
       presenter={presenter}
       showStatusStrip={false}
@@ -586,94 +977,23 @@ test("支付成功切换为独立结算页，显示现金找零与小票动作�
 
   expect(screen.getByTestId("payment-success-layout")).toBeTruthy();
   expect(screen.getByText("支付完成")).toBeTruthy();
-  expect(screen.getAllByText("order-ui-1")).toHaveLength(2);
-  const transactionQr = screen.getByTestId("payment-success-transaction-qr");
-  expect(transactionQr.props).toMatchObject({
-    accessibilityRole: "image",
-  });
-  expect(transactionQr.props.accessibilityLabel).toContain("order-ui-1");
-  expect(
-    screen.getByTestId("payment-success-transaction-qr-matrix", {
-      includeHiddenElements: true,
-    }).props,
-  ).toMatchObject({
-    accessibilityElementsHidden: true,
-    importantForAccessibility: "no-hide-descendants",
-  });
-  const transactionQrRows = screen.getAllByTestId(
-    /payment-success-transaction-qr-row-/u,
-    { includeHiddenElements: true },
-  );
-  expect(transactionQrRows.length).toBeGreaterThan(20);
-  expect(transactionQrRows[0]?.children).toHaveLength(
-    transactionQrRows.length,
-  );
-  expect(screen.getByText(formatAud(1_500, "zh"))).toBeTruthy();
-  expect(screen.getByText(formatAud(500, "zh"))).toBeTruthy();
-  expect(screen.getByText("订单已安全保存，并进入同步队列。")).toBeTruthy();
-  expect(screen.getByTestId("payment-success-receipt-preview")).toBeTruthy();
-  expect(screen.getByText("OPEN ITEM")).toBeTruthy();
-  expect(screen.getByText("× 1")).toBeTruthy();
+  expect(screen.getByTestId("payment-complete-card")).toBeTruthy();
+  expect(screen.getByText("$15.00")).toBeTruthy();
+  expect(screen.getByText("$5.00")).toBeTruthy();
   expect(screen.getByText("打印小票")).toBeTruthy();
-  expect(screen.getByText("开始下一单")).toBeTruthy();
+  expect(screen.getByText("扫码继续")).toBeTruthy();
 
-  expect(screen.queryByTestId("payment-entry-pane")).toBeNull();
-  expect(screen.queryByTestId("payment-summary")).toBeNull();
+  expect(screen.queryByTestId("payment-workspace")).toBeNull();
+  expect(screen.queryByTestId("payment-keypad")).toBeNull();
   expect(screen.queryByTestId("payment-method-cash")).toBeNull();
-  expect(screen.queryByTestId("payment-method-square")).toBeNull();
-  expect(screen.queryByTestId("payment-method-linkly-cloud")).toBeNull();
+  expect(screen.queryByTestId("payment-method-card")).toBeNull();
   expect(screen.queryByTestId("payment-method-voucher")).toBeNull();
   expect(screen.queryByTestId("payment-provider-blockers")).toBeNull();
   expect(screen.queryByTestId("payment-remove-cash-success")).toBeNull();
 
   await fireEvent.press(screen.getByTestId("payment-success-print"));
   expect(onPrintReceipt).toHaveBeenCalledWith("order-ui-1");
-  await fireEvent.press(screen.getByTestId("payment-complete"));
-  expect(onComplete).toHaveBeenCalledWith("order-ui-1");
   await screen.unmount();
-});
-
-test("窄屏支付成功页切为单列时仍显示完整交易号二维码", async () => {
-  setPaymentWindowSize(750, 1334);
-  const orderGuid = "10000000-0000-4000-8000-000000000042";
-  const { presenter } = createUiPresenter({
-    phase: "success",
-    orderGuid,
-    total: aud(1_000),
-    remaining: aud(0),
-    tenders: [
-      {
-        tenderGuid: "cash-success-compact",
-        method: "cash",
-        amount: aud(1_000),
-        reversible: true,
-      },
-    ],
-    allowedActions: actions(),
-  });
-  const screen = await render(
-    <PaymentScreen
-      locale="zh"
-      presenter={presenter}
-      showStatusStrip={false}
-    />,
-  );
-
-  try {
-    expect(
-      StyleSheet.flatten(
-        screen.getByTestId("payment-success-layout").props.style,
-      ).flexDirection,
-    ).toBe("column");
-    expect(screen.getAllByText(orderGuid)).toHaveLength(2);
-    expect(
-      screen.getByTestId("payment-success-transaction-qr").props
-        .accessibilityLabel,
-    ).toContain(orderGuid);
-  } finally {
-    await screen.unmount();
-    setPaymentWindowSize(750, 1334);
-  }
 });
 
 test("手动打印在结果返回前防重复，并依次显示完成、未知和失败结果", async () => {
@@ -814,7 +1134,7 @@ test("pending 打印切换订单时清空状态并忽略旧订单迟到结果", 
     />,
   );
   await waitFor(() => {
-    expect(screen.getAllByText("order-print-second")).toHaveLength(2);
+    expect(screen.getByText("$20.00")).toBeTruthy();
     expect(screen.queryByTestId("payment-success-print-status")).toBeNull();
   });
 
@@ -829,27 +1149,20 @@ test("pending 打印切换订单时清空状态并忽略旧订单迟到结果", 
   await screen.unmount();
 });
 
-test("Linkly 支付成功仍保留回执确认与终端确认入口", async () => {
+test("Linkly 刷卡被拒后保留回执确认与终端确认入口", async () => {
   const { presenter, spies } = createUiPresenter({
-    phase: "success",
+    phase: "declined",
     selectedMethod: "linkly-cloud",
-    orderGuid: "order-linkly-success",
+    orderGuid: "order-linkly-declined",
     total: aud(1_000),
-    remaining: aud(0),
-    tenders: [
-      {
-        tenderGuid: "card-linkly-success",
-        method: "card",
-        amount: aud(1_000),
-        reversible: true,
-      },
-    ],
-    attemptId: "attempt-linkly-success",
+    remaining: aud(1_000),
+    tenders: [],
+    attemptId: "attempt-linkly-declined",
     provider: "linkly-cloud",
-    runtimeStatus: "completed",
+    runtimeStatus: "declined",
     allowedActions: actions(),
     linkly: {
-      status: "completed",
+      status: "declined",
       errorCode: null,
       allowedKeys: [],
     },
@@ -863,9 +1176,6 @@ test("Linkly 支付成功仍保留回执确认与终端确认入口", async () =
   );
 
   expect(screen.getByTestId("payment-linkly-controls")).toBeTruthy();
-  expect(
-    screen.getByTestId("payment-success-print").props.accessibilityState,
-  ).toEqual({ disabled: true });
   await fireEvent.press(
     screen.getByTestId("payment-linkly-receipt-printed"),
   );
@@ -911,8 +1221,17 @@ test("Unknown 隐藏新付款和 Linkly 按键，只允许恢复同一 attempt",
   await waitFor(() =>
     expect(screen.getByTestId("payment-status-unknown")).toBeTruthy(),
   );
-  expect(screen.queryByTestId("payment-entry-form")).toBeNull();
-  expect(screen.queryByTestId("payment-submit")).toBeNull();
+  // 结果未知：不能发起新的付款（方块、快捷现金、键盘、完成支付全部置灰），也不显示 Linkly 按键。
+  for (const id of [
+    "payment-method-cash",
+    "payment-method-card",
+    "payment-method-voucher",
+    "payment-cash-quick-50",
+    "payment-key-1",
+    "payment-finish",
+  ]) {
+    expect(screen.getByTestId(id).props.accessibilityState?.disabled).toBe(true);
+  }
   expect(screen.queryByTestId("payment-linkly-yes")).toBeNull();
   expect(screen.queryByTestId("payment-cancel")).toBeNull();
 
@@ -1031,12 +1350,18 @@ test("部分付款显示脱敏 tender、余额与可控 reversal，不把银行�
   await waitFor(() =>
     expect(screen.getByTestId("payment-status-partial")).toBeTruthy(),
   );
-  expect(screen.getByText("银行卡")).toBeTruthy();
-  expect(screen.getByText(formatAud(400, "zh"))).toBeTruthy();
-  expect(screen.getByTestId("payment-method-square").props.accessibilityState)
-    .toEqual({ disabled: true, selected: false });
-  expect(screen.getByTestId("payment-method-linkly-cloud").props.accessibilityState)
-    .toEqual({ disabled: true, selected: false });
+  // 银行卡 tender 只显示「信用卡」，不把 provider reference 当作通道名展示。
+  expect(
+    within(screen.getByTestId("payment-tender-public-tender-guid")).getByText(
+      "信用卡",
+    ),
+  ).toBeTruthy();
+  expect(screen.getByTestId("payment-remaining")).toHaveTextContent(
+    formatAud(400, "zh"),
+  );
+  // 已有银行卡付款：信用卡方块置灰（每种方式最多一笔）。
+  expect(screen.getByTestId("payment-method-card").props.accessibilityState)
+    .toEqual({ disabled: true });
 
   await fireEvent.press(
     screen.getByTestId("payment-remove-public-tender-guid"),
@@ -1547,7 +1872,7 @@ test.each(
       label: `${viewport.label} ${flow}`,
     })),
   ),
-)("$label 横屏三栏各自滚动，金额键盘常驻右栏且关键付款动作固定底部", async ({
+)("$label 横屏三栏 28:42:30，列表区各自滚动，完成支付 / 分期确认固定在右栏完成区", async ({
   flow,
   height,
   width,
@@ -1594,92 +1919,58 @@ test.each(
     />,
   );
 
-  await openPaymentEntry(screen, "cash");
-  expect(screen.getByTestId("payment-content-scroll").props.scrollEnabled).toBe(
-    false,
-  );
-  expect(
-    StyleSheet.flatten(screen.getByTestId("payment-workspace").props.style),
-  ).toMatchObject({
-    flex: 1,
-    flexDirection: "row",
-    minHeight: 0,
-  });
-  // 左栏订单、右栏键盘定宽（1024 宽的旧款 iPad 收窄一档），中栏付款方式吃掉剩余宽度。
-  const narrowLandscape = width < 1100;
-  expect(
-    StyleSheet.flatten(screen.getByTestId("payment-context-pane").props.style)
-      .width,
-  ).toBe(narrowLandscape ? 270 : 318);
-  expect(
-    StyleSheet.flatten(screen.getByTestId("payment-entry-pane").props.style)
-      .width,
-  ).toBe(narrowLandscape ? 350 : 392);
-  expect(
-    StyleSheet.flatten(screen.getByTestId("payment-summary").props.style).flex,
-  ).toBe(1);
-
-  for (const scrollTestId of [
-    "payment-context-lines",
-    "payment-entry-scroll",
-    "payment-summary-scroll",
-  ]) {
-    const scroll = screen.getByTestId(scrollTestId);
-    expect(scroll.props).toMatchObject({
-      nestedScrollEnabled: true,
-      scrollEnabled: true,
-    });
-    expect(StyleSheet.flatten(scroll.props.style)).toMatchObject({
+  try {
+    await layoutWorkspace(screen, height - 24);
+    expect(
+      screen.getByTestId("payment-content-scroll").props.scrollEnabled,
+    ).toBe(false);
+    expect(flatStyle(screen, "payment-workspace")).toMatchObject({
       flex: 1,
+      flexDirection: "row",
       minHeight: 0,
     });
-  }
+    expect(flatStyle(screen, "payment-column-left").flex).toBe(28);
+    expect(flatStyle(screen, "payment-column-middle").flex).toBe(42);
+    expect(flatStyle(screen, "payment-column-right").flex).toBe(30);
 
-  // 提交按钮不在滚动区里：固定在右栏底部，键盘再高也不会把它顶出屏幕。
-  const entryPane = screen.getByTestId("payment-entry-pane");
-  const entryActions = screen.getByTestId("payment-entry-actions");
-  expect(entryActions.parent).toBe(entryPane);
-  expect(
-    within(screen.getByTestId("payment-entry-scroll")).queryByTestId(
-      "payment-submit",
-    ),
-  ).toBeNull();
-  expect(
-    within(screen.getByTestId("payment-entry-scroll")).getByTestId(
-      "payment-keypad",
-    ),
-  ).toBeTruthy();
-  expect(
-    StyleSheet.flatten(screen.getByTestId("payment-entry-cancel").props.style)
-      .minHeight,
-  ).toBeGreaterThanOrEqual(PAYMENT_MIN_TOUCH_TARGET);
-  expect(
-    StyleSheet.flatten(screen.getByTestId("payment-key-1").props.style)
-      .minHeight,
-  ).toBeGreaterThanOrEqual(56);
+    for (const scrollTestId of [
+      "payment-context-lines",
+      "payment-tenders-scroll",
+    ]) {
+      const scroll = screen.getByTestId(scrollTestId);
+      expect(scroll.props).toMatchObject({
+        nestedScrollEnabled: true,
+        scrollEnabled: true,
+      });
+      expect(StyleSheet.flatten(scroll.props.style)).toMatchObject({
+        flex: 1,
+        minHeight: 0,
+      });
+    }
 
-  // 每屏只有一个 88 高的主按钮：有待确认的分期收款时是「确认」，否则是右下角的提交。
-  const submitHeight = StyleSheet.flatten(
-    screen.getByTestId("payment-submit").props.style,
-  ).minHeight;
-  if (installment) {
-    const summaryActionDock = screen.getByTestId(
-      "payment-summary-action-dock",
-    );
-    const summaryFooter = screen.getByTestId("payment-summary-footer");
-    expect(summaryActionDock.parent).toBe(entryPane);
-    expect(summaryFooter.parent).toBe(summaryActionDock);
+    // 键盘行、付款方式都不低于 56；完成区按钮固定在右栏底部，不在任何滚动区里。
+    expect(flatStyle(screen, "payment-key-1").minHeight).toBe(56);
+    expect(flatStyle(screen, "payment-keypad-row-0").height).toBeGreaterThanOrEqual(56);
+    expect(flatStyle(screen, "payment-method-cash").minHeight).toBe(56);
+    const finishArea = screen.getByTestId("payment-finish-area");
     expect(
-      StyleSheet.flatten(screen.getByTestId("payment-confirm").props.style)
-        .minHeight,
-    ).toBe(88);
-    expect(submitHeight).toBe(72);
-  } else {
-    expect(screen.queryByTestId("payment-summary-footer")).toBeNull();
-    expect(submitHeight).toBe(88);
+      within(screen.getByTestId("payment-tenders-scroll")).queryByTestId(
+        "payment-finish-area",
+      ),
+    ).toBeNull();
+    const primaryId = installment ? "payment-confirm" : "payment-finish";
+    expect(within(finishArea).getByTestId(primaryId)).toBeTruthy();
+    expect(
+      screen.queryByTestId(installment ? "payment-finish" : "payment-confirm"),
+    ).toBeNull();
+    const medium = height >= 1000 ? 88 : 72;
+    expect(flatStyle(screen, primaryId).minHeight).toBe(medium);
+    expect(flatStyle(screen, "payment-amount-row").height).toBe(medium);
+    expect(flatStyle(screen, "payment-cash-quick").height).toBe(medium);
+  } finally {
+    await screen.unmount();
+    setPaymentWindowSize(750, 1334);
   }
-
-  await screen.unmount();
 });
 
 test.each([
@@ -1759,156 +2050,173 @@ test.each([
   await screen.unmount();
 });
 
-test("统一支付三栏布局，右栏常驻数字键盘并提供五个纸币快捷金额", async () => {
-  setPaymentWindowSize(1366, 1024);
-  const { presenter, spies } = createUiPresenter({
-    selectedMethod: "cash",
-  });
-  const screen = await render(
-    <PaymentScreen
-      locale="en"
-      presenter={presenter}
-      showStatusStrip={false}
-    />,
+test("信用卡先把不足额的暂存现金落账，再按剩余用当前通道发起；刷卡等待时全部锁住并只出现取消", async () => {
+  const { presenter, spies } = createUiPresenter(
+    {
+      providers: [providerAvailability("zeller"), providerAvailability("voucher")],
+      total: aud(1_000),
+      remaining: aud(1_000),
+    },
+    (state) =>
+      state.selectedMethod === "cash"
+        ? {
+            ...state,
+            phase: "partial",
+            orderGuid: "order-card-after-cash",
+            remaining: aud(500),
+            tenders: [
+              {
+                tenderGuid: "cash-before-card",
+                method: "cash",
+                amount: aud(500),
+                reversible: true,
+              },
+            ],
+            checkout: {
+              ...state.checkout,
+              cash: { tenderedCents: 500, appliedCents: 500, changeCents: 0 },
+            },
+          }
+        : {
+            ...state,
+            phase: "awaiting-terminal",
+            attemptId: "attempt-zeller-after-cash",
+            provider: "zeller",
+            runtimeStatus: "awaiting-terminal",
+            allowedActions: actions({ cancel: true, recover: true }),
+          },
   );
-  await openPaymentEntry(screen, "cash");
+  const screen = await render(
+    <PaymentScreen locale="zh" presenter={presenter} showStatusStrip={false} />,
+  );
 
-  expect(
-    StyleSheet.flatten(screen.getByTestId("payment-context-pane").props.style)
-      .width,
-  ).toBe(318);
-  expect(
-    StyleSheet.flatten(screen.getByTestId("payment-entry-pane").props.style)
-      .width,
-  ).toBe(392);
-  expect(
-    StyleSheet.flatten(screen.getByTestId("payment-summary").props.style).flex,
-  ).toBe(1);
-  expect(
-    StyleSheet.flatten(screen.getByTestId("payment-workspace").props.style)
-      .flexDirection,
-  ).toBe("row");
-  expect(
-    within(screen.getByTestId("payment-entry-pane")).getByTestId(
-      "payment-keypad",
-    ),
-  ).toBeTruthy();
-  for (const key of [
-    "1",
-    "2",
-    "3",
-    "4",
-    "5",
-    "6",
-    "7",
-    "8",
-    "9",
-    "decimal",
-    "0",
-    "backspace",
+  await fireEvent.press(screen.getByTestId("payment-cash-quick-5"));
+  expect(screen.getByTestId("payment-method-card-channel")).toHaveTextContent(
+    "Zeller",
+  );
+  await fireEvent.press(screen.getByTestId("payment-method-card"));
+  await waitFor(() => expect(spies.submitSelected).toHaveBeenCalledTimes(2));
+
+  // 先 cash：selectMethod→setAmountText→submitSelected；再 zeller 收剩余 5.00。
+  expect(spies.selectMethod.mock.calls).toEqual([["cash"], ["zeller"]]);
+  expect(spies.setAmountText.mock.calls).toEqual([["5.00"], ["5.00"]]);
+  const submitOrders = spies.submitSelected.mock.invocationCallOrder;
+  const selectOrders = spies.selectMethod.mock.invocationCallOrder;
+  expect(submitOrders[0]).toBeLessThan(selectOrders[1]!);
+
+  await waitFor(() =>
+    expect(screen.getByTestId("payment-status-awaiting-terminal")).toBeTruthy(),
+  );
+  expect(screen.queryByTestId("payment-staged-cash")).toBeNull();
+  expect(screen.getByTestId("payment-terminal-waiting")).toHaveTextContent(
+    "请在终端上刷卡 / 插卡 / 拍卡 · Zeller",
+  );
+  expect(screen.getByTestId("payment-finish-status")).toHaveTextContent(
+    "刷卡成功后自动完成",
+  );
+  for (const id of [
+    "payment-method-cash",
+    "payment-method-card",
+    "payment-method-manual-card",
+    "payment-method-voucher",
+    "payment-cash-quick-50",
+    "payment-key-1",
+    "payment-key-clear",
+    "payment-finish",
   ]) {
-    expect(screen.getByTestId(`payment-key-${key}`)).toBeTruthy();
+    expect(disabledOf(screen, id)).toBe(true);
   }
-  expect(screen.getByTestId("payment-amount").props.showSoftInputOnFocus)
-    .toBe(false);
-  // 数字键随右栏高度伸缩，最矮 56、最高 86（设计图的键高）。
-  expect(
-    StyleSheet.flatten(screen.getByTestId("payment-key-1").props.style)
-      .minHeight,
-  ).toBe(56);
-  expect(
-    StyleSheet.flatten(screen.getByTestId("payment-key-1").parent?.props.style),
-  ).toMatchObject({ maxHeight: 86, minHeight: 56 });
-  expect(
-    StyleSheet.flatten(screen.getByTestId("payment-cash-quick").props.style)
-      .flexWrap,
-  ).toBe("nowrap");
-
-  const banknoteColors = {
-    5: "#E7C5DD",
-    10: "#B9DCEB",
-    20: "#EDB5AA",
-    50: "#F4DB7F",
-    100: "#B9D8B4",
-  } as const;
-  for (const amount of [5, 10, 20, 50, 100] as const) {
-    expect(
-      screen.getByTestId(`payment-cash-quick-${amount}`),
-    ).toBeTruthy();
-    expect(
-      StyleSheet.flatten(
-        screen.getByTestId(`payment-cash-quick-${amount}`).props.style,
-      ),
-    ).toMatchObject({
-      backgroundColor: banknoteColors[amount],
-      minHeight: 60,
-    });
-  }
-  expect(screen.queryByText(/exacta?/i)).toBeNull();
-
-  await fireEvent.press(screen.getByTestId("payment-key-1"));
-  expect(spies.setAmountText).toHaveBeenCalledWith("1");
-  await fireEvent.press(screen.getByTestId("payment-cash-quick-50"));
-  expect(spies.setAmountText).toHaveBeenCalledWith("50.00");
+  const cancel = within(screen.getByTestId("payment-finish-area")).getByTestId(
+    "payment-cancel",
+  );
+  // 「取消」+「完成支付」= 1 : 1.8。
+  expect(StyleSheet.flatten(cancel.props.style).flex).toBe(1);
+  expect(flatStyle(screen, "payment-finish").flex).toBe(1.8);
+  await fireEvent.press(cancel);
+  expect(spies.cancel).toHaveBeenCalledTimes(1);
   await screen.unmount();
-  setPaymentWindowSize(750, 1334);
 });
 
-test("11 英寸横屏现金支付的数字键、纸币键和主按钮都达到大按钮尺寸", async () => {
-  setPaymentWindowSize(1194, 834);
-  const { presenter } = createUiPresenter({
-    selectedMethod: "cash",
-  });
+test.each([
+  { amounts: 168, area: 948, gap: 10, hero: 58, height: 1024, keyRow: 136, label: "13 寸 1366×1024", medium: 88, width: 1366 },
+  { amounts: 124, area: 758, gap: 8, hero: 46, height: 834, keyRow: 110, label: "11 寸 1194×834", medium: 72, width: 1194 },
+])("$label 三栏底部行（左汇总、中键盘末行、右完成区）与顶部段共用行线且等高", async ({
+  amounts,
+  area,
+  gap,
+  hero,
+  height,
+  keyRow,
+  medium,
+  width,
+}) => {
+  setPaymentWindowSize(width, height);
+  const { presenter } = createUiPresenter();
   const screen = await render(
     <PaymentScreen
+      installmentModeControl={{
+        enabled: false,
+        locked: false,
+        issue: null,
+        onToggle: jest.fn(),
+      }}
       locale="zh"
+      onBack={jest.fn()}
       presenter={presenter}
       showStatusStrip={false}
     />,
   );
-  await openPaymentEntry(screen, "cash");
 
-  expect(
-    StyleSheet.flatten(screen.getByTestId("payment-entry-pane").props.style)
-      .width,
-  ).toBe(392);
-  expect(
-    StyleSheet.flatten(screen.getByTestId("payment-key-1").props.style)
-      .minHeight,
-  ).toBe(56);
-  expect(
-    StyleSheet.flatten(screen.getByTestId("payment-cash-quick").props.style)
-      .flexWrap,
-  ).toBe("nowrap");
-  expect(
-    StyleSheet.flatten(
-      screen.getByTestId("payment-cash-quick-5").props.style,
-    ).minHeight,
-  ).toBe(60);
-  expect(
-    StyleSheet.flatten(
-      screen.getByTestId("payment-cash-quick-5").props.style,
-    ).minWidth,
-  ).toBe(PAYMENT_MIN_TOUCH_TARGET);
-  expect(
-    StyleSheet.flatten(
-      screen.getByTestId("payment-cash-quick-5").props.style,
-    ).flexBasis,
-  ).toBe(0);
-  // 「开始支付」是这一屏唯一的主按钮，高 88。
-  expect(
-    StyleSheet.flatten(screen.getByTestId("payment-submit").props.style)
-      .minHeight,
-  ).toBe(88);
+  try {
+    await layoutWorkspace(screen, area);
+    expect(paymentGridMetrics(area, height).keyRow).toBe(keyRow);
+    const heightOf = (testId: string): number => {
+      const value = flatStyle(screen, testId).height;
+      expect(typeof value).toBe("number");
+      return value as number;
+    };
 
-  await screen.unmount();
-  setPaymentWindowSize(750, 1334);
+    // 顶部段：金额显示区 + 当前支付金额 + 快捷现金 = 付款方式卡。
+    expect(heightOf("payment-amounts")).toBe(amounts);
+    expect(heightOf("payment-amount-row")).toBe(medium);
+    expect(heightOf("payment-cash-quick")).toBe(medium);
+    const top =
+      heightOf("payment-amounts") + gap + heightOf("payment-amount-row") + gap +
+      heightOf("payment-cash-quick");
+    expect(heightOf("payment-methods")).toBe(top);
+
+    // 最后一行的起点：左汇总、中键盘第 4 行、右完成区在同一条行线上。
+    const leftBottomY = heightOf("payment-context-pane") + gap;
+    let middleBottomY = top + gap;
+    for (let row = 0; row < 3; row += 1) {
+      expect(heightOf(`payment-keypad-row-${row}`)).toBe(keyRow);
+      middleBottomY += keyRow + gap;
+    }
+    const rightBottomY =
+      heightOf("payment-methods") + gap + heightOf("payment-tenders") + gap;
+    expect(leftBottomY).toBe(middleBottomY);
+    expect(rightBottomY).toBe(middleBottomY);
+    expect(heightOf("payment-order-summary")).toBe(keyRow);
+    expect(heightOf("payment-keypad-row-3")).toBe(keyRow);
+    expect(heightOf("payment-finish-area")).toBe(keyRow);
+    expect(middleBottomY + keyRow).toBeLessThanOrEqual(area);
+    expect(middleBottomY + keyRow).toBeGreaterThan(area - 4);
+
+    // 尺寸三档：大（键盘行）、中（M）、小（返回 56）；完成支付高 M。
+    expect(flatStyle(screen, "payment-back").minHeight).toBe(56);
+    expect(flatStyle(screen, "payment-finish").minHeight).toBe(medium);
+    expect(flatStyle(screen, "payment-installment-toggle").minHeight).toBe(56);
+    expect(flatStyle(screen, "payment-remaining").fontSize).toBe(hero);
+  } finally {
+    await screen.unmount();
+    setPaymentWindowSize(750, 1334);
+  }
 });
 
 test.each([
   { height: 768, label: "1024×768", width: 1024 },
   { height: 834, label: "1194×834", width: 1194 },
-])("$label 支付错误下恢复固定在右栏动作区、取消支付在左栏底部、终端操作在右栏", async ({
+])("$label 支付错误下恢复与终端操作在「已添加支付」卡，取消在右栏完成区", async ({
   height,
   width,
 }) => {
@@ -1939,59 +2247,37 @@ test.each([
   );
 
   try {
+    await layoutWorkspace(screen, height - 24);
     // 动作已经失败且 busy=false 时，不再保留误导性的“正在保存”状态条。
     expect(screen.queryByTestId("payment-status-submitting")).toBeNull();
     expect(screen.getByTestId("payment-runtime-error")).toBeTruthy();
-    expect(screen.getByTestId("payment-linkly-ok")).toBeTruthy();
     expect(
       StyleSheet.flatten(
         screen.getByTestId("payment-content-scroll").props
           .contentContainerStyle,
       ).flex,
     ).toBe(1);
-    // 恢复按钮在右栏底部的固定动作区，不随滚动区移动；此时它是本屏唯一的主按钮。
-    const actionDock = screen.getByTestId("payment-summary-action-dock");
-    expect(actionDock.parent).toBe(screen.getByTestId("payment-entry-pane"));
-    expect(StyleSheet.flatten(actionDock.props.style).flexShrink).toBe(0);
-    expect(
-      within(screen.getByTestId("payment-summary-scroll")).queryByTestId(
-        "payment-recovery-actions",
-      ),
-    ).toBeNull();
-    expect(
-      within(screen.getByTestId("payment-summary-scroll")).queryByTestId(
-        "payment-linkly-controls",
-      ),
-    ).toBeNull();
-    expect(within(actionDock).getByTestId("payment-recovery-actions")).toBeTruthy();
-    expect(
-      StyleSheet.flatten(screen.getByTestId("payment-recover").props.style)
-        .minHeight,
-    ).toBe(72);
-    // Linkly 终端操作区占用右栏原本放键盘的位置，内容多时可滚动。
-    expect(
-      within(screen.getByTestId("payment-entry-scroll")).getByTestId(
-        "payment-linkly-controls",
-      ),
-    ).toBeTruthy();
-    expect(screen.queryByTestId("payment-entry-form")).toBeNull();
-    expect(
-      StyleSheet.flatten(screen.getByTestId("payment-linkly-ok").props.style)
-        .minHeight,
-    ).toBe(64);
+    const tenders = screen.getByTestId("payment-tenders");
+    expect(within(tenders).getByTestId("payment-recovery-actions")).toBeTruthy();
+    expect(within(tenders).getByTestId("payment-linkly-controls")).toBeTruthy();
+    // 没有可录入的付款时，恢复是本屏唯一的主按钮。
+    expect(flatStyle(screen, "payment-recover").minHeight).toBe(72);
+    expect(flatStyle(screen, "payment-linkly-ok").minHeight).toBe(64);
+    expect(disabledOf(screen, "payment-key-1")).toBe(true);
+    expect(disabledOf(screen, "payment-method-card")).toBe(true);
+    expect(disabledOf(screen, "payment-finish")).toBe(true);
 
     const back = screen.getByTestId("payment-back");
     expect(back.props.accessibilityState).toMatchObject({ disabled: true });
     await fireEvent.press(back);
     expect(onBack).not.toHaveBeenCalled();
 
-    // 「取消支付」在左栏底部，和右下角的主按钮分开，避免误触。
-    const cancel = within(
-      screen.getByTestId("payment-context-pane"),
-    ).getByTestId("payment-cancel");
-    expect(within(actionDock).queryByTestId("payment-cancel")).toBeNull();
+    const cancel = within(screen.getByTestId("payment-finish-area")).getByTestId(
+      "payment-cancel",
+    );
+    expect(within(tenders).queryByTestId("payment-cancel")).toBeNull();
     expect(cancel.props.accessibilityState).toMatchObject({ disabled: false });
-    expect(StyleSheet.flatten(cancel.props.style).minHeight).toBe(64);
+    expect(StyleSheet.flatten(cancel.props.style).minHeight).toBeGreaterThanOrEqual(56);
     await fireEvent.press(cancel);
     expect(spies.cancel).toHaveBeenCalledTimes(1);
   } finally {
@@ -2034,7 +2320,7 @@ test("支付失败关闭错误提示后不恢复过期的正在保存状态", as
   }
 });
 
-test("1024×768 恢复支付草稿时取消支付保留在左栏底部，录入金额时仍可点", async () => {
+test("1024×768 恢复未动过的支付草稿时完成区保留「取消」，付款方式仍可用", async () => {
   setPaymentWindowSize(1024, 768);
   const { presenter, spies } = createUiPresenter({
     phase: "draft-prepared",
@@ -2055,17 +2341,15 @@ test("1024×768 恢复支付草稿时取消支付保留在左栏底部，录入�
       showStatusStrip={false}
     />,
   );
-  await openPaymentEntry(screen, "linkly-cloud");
 
   try {
     expect(
-      within(screen.getByTestId("payment-context-pane")).getByTestId(
+      within(screen.getByTestId("payment-finish-area")).getByTestId(
         "payment-cancel",
       ),
     ).toBeTruthy();
-    expect(screen.queryByTestId("payment-summary-action-dock")).toBeNull();
-    expect(screen.getByTestId("payment-entry-actions")).toBeTruthy();
-    expect(paymentEntryArmed(screen)).toBe(true);
+    expect(disabledOf(screen, "payment-method-card")).toBe(false);
+    expect(disabledOf(screen, "payment-key-1")).toBe(false);
     expect(
       StyleSheet.flatten(
         screen.getByTestId("payment-content-scroll").props
@@ -2100,30 +2384,25 @@ test("窄屏支付页改为单列且分期开关保持可达", async () => {
       showStatusStrip={false}
     />,
   );
-  await openPaymentEntry(screen, "square");
 
-  expect(
-    StyleSheet.flatten(screen.getByTestId("payment-workspace").props.style)
-      .flexDirection,
-  ).toBe("column");
-  expect(
-    StyleSheet.flatten(
-      screen.getByTestId("payment-context-pane").props.style,
-    ).maxHeight,
-  ).toBe(420);
+  expect(flatStyle(screen, "payment-workspace").flexDirection).toBe("column");
+  expect(screen.queryByTestId("payment-column-left")).toBeNull();
+  expect(flatStyle(screen, "payment-context-pane").maxHeight).toBe(520);
   expect(screen.getByTestId("payment-content-scroll").props).toMatchObject({
     automaticallyAdjustKeyboardInsets: true,
     keyboardDismissMode: "interactive",
     keyboardShouldPersistTaps: "handled",
     scrollEnabled: true,
   });
-  expect(screen.getByTestId("payment-entry-scroll").props.scrollEnabled).toBe(
-    true,
+  // 窄屏由外层整页滚动，内部列表不再各自滚动。
+  expect(screen.getByTestId("payment-tenders-scroll").props.scrollEnabled).toBe(
+    false,
   );
-  expect(screen.getByTestId("payment-summary-scroll").props.scrollEnabled).toBe(
+  expect(screen.getByTestId("payment-context-lines").props.scrollEnabled).toBe(
     false,
   );
   expect(screen.getByTestId("payment-installment-toggle")).toBeTruthy();
+  expect(screen.getByTestId("payment-finish")).toBeTruthy();
   await screen.unmount();
 });
 
@@ -2661,18 +2940,24 @@ test("分期现金超付显示入账与找零，并可确认付款", async () =>
     />,
   );
 
-  await openPaymentEntry(screen, "cash");
-  await fireEvent.changeText(screen.getByTestId("payment-amount"), "60.00");
-  await fireEvent.press(screen.getByTestId("payment-submit"));
+  await pressKeys(screen, "60");
+  await fireEvent.press(screen.getByTestId("payment-method-cash"));
+  // 分期不取整：暂存 60 对 50 余额即时显示找零 10。
+  expect(screen.getByTestId("payment-change")).toHaveTextContent(
+    formatAud(1_000, "en"),
+  );
+  await fireEvent.press(screen.getByTestId("payment-finish"));
 
   await waitFor(() =>
     expect(screen.getByTestId("payment-cash-applied")).toHaveTextContent(
       formatAud(5_000, "en"),
     ),
   );
+  expect(spies.setAmountText).toHaveBeenCalledWith("60.00");
   expect(screen.getByTestId("payment-change")).toHaveTextContent(
     formatAud(1_000, "en"),
   );
+  expect(screen.queryByTestId("payment-finish")).toBeNull();
   await fireEvent.press(screen.getByTestId("payment-confirm"));
   expect(
     screen.getByTestId("payment-full-installment-confirmation"),
@@ -2689,6 +2974,8 @@ test("分期现金超付显示入账与找零，并可确认付款", async () =>
     screen.queryByTestId("payment-full-installment-confirmation"),
   ).toBeNull();
   expect(screen.getByTestId("payment-remove-cash-ui-1")).toBeTruthy();
+  // 取消首付全额确认要留员工审计（FULL_FIRST_PAYMENT_CANCELLED），由 presenter 旁路写入。
+  expect(spies.declineFullInstallmentPayment).toHaveBeenCalledTimes(1);
 
   await fireEvent.press(screen.getByTestId("payment-confirm"));
   await fireEvent.press(
@@ -2795,15 +3082,15 @@ test("新建分期顾客可编辑，续付顾客只读且已选 provider 冻结"
   expect(repaymentScreen.queryByTestId("payment-customer-edit")).toBeNull();
   expect(repaymentScreen.queryByTestId("payment-customer-name")).toBeNull();
   expect(
-    repaymentScreen.getByTestId("payment-method-square").props
+    repaymentScreen.getByTestId("payment-method-card").props
       .accessibilityState,
-  ).toEqual({ disabled: true, selected: false });
+  ).toEqual({ disabled: true });
   expect(
-    repaymentScreen.getByTestId("payment-method-linkly-cloud").props
+    repaymentScreen.getByTestId("payment-method-cash").props
       .accessibilityState,
-  ).toEqual({ disabled: true, selected: true });
+  ).toEqual({ disabled: true });
   await fireEvent.press(
-    repaymentScreen.getByTestId("payment-method-square"),
+    repaymentScreen.getByTestId("payment-method-card"),
   );
   expect(repayment.spies.selectMethod).not.toHaveBeenCalled();
   await repaymentScreen.unmount();
@@ -2869,12 +3156,9 @@ test("真实分期 presenter 点击客户编辑仍保留实例上下文", async 
   await waitFor(() =>
     expect(screen.getByTestId("payment-customer-edit")).toBeTruthy(),
   );
-  await openPaymentEntry(screen, "cash");
-  await fireEvent.changeText(
-    screen.getByTestId("payment-amount"),
-    "50.00",
-  );
-  await fireEvent.press(screen.getByTestId("payment-submit"));
+  await pressKeys(screen, "50");
+  await fireEvent.press(screen.getByTestId("payment-method-cash"));
+  await fireEvent.press(screen.getByTestId("payment-finish"));
   await waitFor(() =>
     expect(screen.getByTestId("payment-confirm")).toBeTruthy(),
   );
@@ -3161,9 +3445,8 @@ test("无 Cancel 权限时不可确认 Prepared 保持恢复阻断且不显示�
   await screen.unmount();
 });
 
-test("取消录入退出金额输入，busy 时保留原门禁不能退出", async () => {
+test("busy 时键盘、快捷现金、付款方式、完成支付和暂存删除全部禁用；「取消」只在刷卡等待出现", async () => {
   const harness = createUiPresenter({
-    selectedMethod: "cash",
     total: aud(1_000),
     remaining: aud(1_000),
   });
@@ -3175,36 +3458,65 @@ test("取消录入退出金额输入，busy 时保留原门禁不能退出", asy
     />,
   );
 
-  await openPaymentEntry(screen, "cash");
-  expect(paymentEntryArmed(screen)).toBe(true);
-  await fireEvent.press(screen.getByTestId("payment-entry-cancel"));
-  expect(paymentEntryArmed(screen)).toBe(false);
-
-  await openPaymentEntry(screen, "cash");
+  // 普通待收款状态：即使 allowedActions.cancel 为真也不显示取消。
+  expect(screen.queryByTestId("payment-cancel")).toBeNull();
+  await fireEvent.press(screen.getByTestId("payment-method-cash"));
   await act(async () => {
     harness.publish({ ...harness.presenter.getState(), busy: true });
   });
-  // 支付动作进行中：取消录入、键盘和提交都禁用，录入状态保持不变。
+  for (const id of [
+    "payment-key-1",
+    "payment-key-clear",
+    "payment-cash-quick-5",
+    "payment-method-cash",
+    "payment-method-card",
+    "payment-method-voucher",
+    "payment-finish",
+  ]) {
+    expect(disabledOf(screen, id)).toBe(true);
+  }
   expect(
-    screen.getByTestId("payment-entry-cancel").props.accessibilityState,
-  ).toEqual({ disabled: true });
-  expect(
-    screen.getByTestId("payment-key-1").props.accessibilityState,
+    screen.getByTestId("payment-staged-cash-remove").props.accessibilityState,
   ).toMatchObject({ disabled: true });
-  expect(screen.getByTestId("payment-submit").props.accessibilityState).toEqual(
-    { disabled: true },
-  );
-  await fireEvent.press(screen.getByTestId("payment-entry-cancel"));
-  expect(paymentEntryArmed(screen)).toBe(true);
-  expect(harness.spies.setManualCardConfirmed).not.toHaveBeenCalledWith(true);
+  await fireEvent.press(screen.getByTestId("payment-finish"));
+  await fireEvent.press(screen.getByTestId("payment-staged-cash-remove"));
+  expect(screen.getByTestId("payment-staged-cash")).toBeTruthy();
+  expect(harness.spies.submitSelected).not.toHaveBeenCalled();
 
   await act(async () => {
     harness.publish({ ...harness.presenter.getState(), busy: false });
   });
-  await fireEvent.press(screen.getByTestId("payment-entry-cancel"));
-  expect(paymentEntryArmed(screen)).toBe(false);
-  expect(harness.spies.submitSelected).not.toHaveBeenCalled();
-  expect(harness.spies.cancel).not.toHaveBeenCalled();
+  await fireEvent.press(screen.getByTestId("payment-staged-cash-remove"));
+  expect(screen.queryByTestId("payment-staged-cash")).toBeNull();
+
+  await act(async () => {
+    harness.publish({
+      ...harness.presenter.getState(),
+      phase: "pending",
+      orderGuid: "order-waiting-cancel",
+      attemptId: "attempt-waiting-cancel",
+      provider: "square",
+      runtimeStatus: "pending",
+      allowedActions: actions({ cancel: true, recover: true }),
+    });
+  });
+  const cancel = screen.getByTestId("payment-cancel");
+  expect(cancel.props.accessibilityState).toMatchObject({ disabled: false });
+  expect(disabledOf(screen, "payment-key-1")).toBe(true);
+  await fireEvent.press(cancel);
+  expect(harness.spies.cancel).toHaveBeenCalledTimes(1);
+
+  // 刷卡结束（attempt 清掉）后取消随之消失。
+  await act(async () => {
+    harness.publish({
+      ...harness.presenter.getState(),
+      phase: "declined",
+      attemptId: null,
+      runtimeStatus: "declined",
+      allowedActions: actions({ start: true, changeProvider: true, cancel: true, addCash: true }),
+    });
+  });
+  expect(screen.queryByTestId("payment-cancel")).toBeNull();
   await screen.unmount();
 });
 
@@ -3267,9 +3579,9 @@ test("分期全额确认弹窗点击遮罩关闭且不触发确认", async () =>
     />,
   );
 
-  await openPaymentEntry(screen, "cash");
-  await fireEvent.changeText(screen.getByTestId("payment-amount"), "60.00");
-  await fireEvent.press(screen.getByTestId("payment-submit"));
+  await pressKeys(screen, "60");
+  await fireEvent.press(screen.getByTestId("payment-method-cash"));
+  await fireEvent.press(screen.getByTestId("payment-finish"));
   await waitFor(() =>
     expect(screen.getByTestId("payment-cash-applied")).toHaveTextContent(
       formatAud(5_000, "en"),
@@ -3362,69 +3674,74 @@ test("取消续付确认弹窗点击遮罩关闭且 busy 时遮罩保留原门�
   await screen.unmount();
 });
 
-test.each(["en", "zh"] as const)("%s 手动刷卡固定余额并要求确认，购物券复用已有入口", async (locale) => {
+test.each(["en", "zh"] as const)("%s 手动刷卡弹窗固定整笔余额并要求勾选确认，购物券方块独立", async (locale) => {
   const { presenter, spies } = createUiPresenter({
     providers: [providerAvailability("manual-card"), providerAvailability("voucher")],
     selectedMethod: "cash",
   });
   const screen = await render(<PaymentScreen locale={locale} presenter={presenter} showStatusStrip={false} />);
-  expect(screen.queryByTestId("payment-method-square")).toBeNull();
-  expect(screen.queryByTestId("payment-method-linkly-cloud")).toBeNull();
+  expect(disabledOf(screen, "payment-method-card")).toBe(true);
+  expect(screen.queryByTestId("payment-method-card-channel")).toBeNull();
   expect(within(screen.getByTestId("payment-method-voucher")).getByText(locale === "zh" ? "购物券" : "Gift card")).toBeTruthy();
-  await openPaymentEntry(screen, "manual-card");
-  expect(screen.getByTestId("payment-amount").props.editable).toBe(false);
-  expect(screen.getByTestId("payment-amount").props.value).toBe("10.00");
-  expect(screen.queryByTestId("payment-keypad")).toBeNull();
-  expect(screen.getByTestId("payment-submit").props.accessibilityState.disabled).toBe(true);
-  await fireEvent.press(screen.getByTestId("payment-submit"));
+  await fireEvent.press(screen.getByTestId("payment-method-manual-card"));
+  await waitFor(() => expect(screen.getByTestId("payment-manual-card-dialog")).toBeTruthy());
+  expect(spies.selectMethod).toHaveBeenCalledWith("manual-card");
+  expect(screen.getByTestId("payment-manual-card-amount")).toHaveTextContent(formatAud(1_000, locale));
+  expect(disabledOf(screen, "payment-manual-card-submit")).toBe(true);
+  await fireEvent.press(screen.getByTestId("payment-manual-card-submit"));
   expect(spies.submitSelected).not.toHaveBeenCalled();
   const checkbox = screen.getByTestId("payment-manual-card-check");
   expect(checkbox.props.accessibilityRole).toBe("checkbox");
   expect(StyleSheet.flatten(checkbox.props.style).minHeight).toBeGreaterThanOrEqual(PAYMENT_MIN_TOUCH_TARGET);
   await fireEvent.press(checkbox);
   expect(presenter.getState().manualCardConfirmed).toBe(true);
-  expect(screen.getByTestId("payment-submit").props.accessibilityState.disabled).toBe(false);
-  await fireEvent.press(screen.getByTestId("payment-submit"));
+  expect(disabledOf(screen, "payment-manual-card-submit")).toBe(false);
+  await fireEvent.press(screen.getByTestId("payment-manual-card-submit"));
   expect(spies.submitSelected).toHaveBeenCalledTimes(1);
-  // 提交成功后退出录入状态，下一笔必须重新点选付款方式。
-  await waitFor(() => expect(paymentEntryArmed(screen)).toBe(false));
+  // 普通销售手动刷卡整笔收，不改写金额。
+  expect(spies.setAmountText).not.toHaveBeenCalled();
+  await waitFor(() => expect(screen.queryByTestId("payment-manual-card-dialog")).toBeNull());
   await screen.unmount();
 });
 
 test("手动刷卡退出重进和剩余金额改变必须重新勾选", async () => {
   const harness = createUiPresenter({ providers: [providerAvailability("manual-card")], selectedMethod: "cash" });
   const screen = await render(<PaymentScreen locale="zh" presenter={harness.presenter} showStatusStrip={false} />);
-  await openPaymentEntry(screen, "manual-card");
+  await fireEvent.press(screen.getByTestId("payment-method-manual-card"));
+  await waitFor(() => expect(screen.getByTestId("payment-manual-card-check")).toBeTruthy());
   await fireEvent.press(screen.getByTestId("payment-manual-card-check"));
-  await fireEvent.press(screen.getByTestId("payment-entry-cancel"));
-  await openPaymentEntry(screen, "manual-card");
+  await fireEvent.press(screen.getByTestId("payment-manual-card-cancel"));
+  expect(screen.queryByTestId("payment-manual-card-dialog")).toBeNull();
+  expect(harness.presenter.getState().manualCardConfirmed).toBe(false);
+  await fireEvent.press(screen.getByTestId("payment-method-manual-card"));
+  await waitFor(() => expect(screen.getByTestId("payment-manual-card-check")).toBeTruthy());
   expect(harness.presenter.getState().manualCardConfirmed).toBe(false);
   await fireEvent.press(screen.getByTestId("payment-manual-card-check"));
   await act(async () => harness.publish({ ...harness.presenter.getState(), remaining: aud(650) }));
   expect(harness.presenter.getState().manualCardConfirmed).toBe(false);
-  expect(screen.getByTestId("payment-amount").props.value).toBe("6.50");
-  expect(screen.getByTestId("payment-submit").props.accessibilityState.disabled).toBe(true);
+  expect(screen.getByTestId("payment-manual-card-amount")).toHaveTextContent(formatAud(650, "zh"));
+  expect(disabledOf(screen, "payment-manual-card-submit")).toBe(true);
   await screen.unmount();
 });
 
-test("手动刷卡入口：创建分期的首付隐藏，分期续付开放（对齐 WPF #1195 只放开续付）", async () => {
-  for (const [flow, visible] of [
+test("手动刷卡入口：创建分期的首付置灰，分期续付开放（对齐 WPF #1195 只放开续付）", async () => {
+  for (const [flow, enabled] of [
+    ["regular", true],
     ["installment-create", false],
     ["installment-repayment", true],
   ] as const) {
     const harness = createUiPresenter({ providers: [providerAvailability("manual-card")] });
     harness.publish({ ...harness.presenter.getState(), checkout: { ...harness.presenter.getState().checkout, flow } });
     const screen = await render(<PaymentScreen locale="zh" presenter={harness.presenter} showStatusStrip={false} />);
-    expect(screen.queryByTestId("payment-method-manual-card") !== null).toBe(visible);
+    expect(disabledOf(screen, "payment-method-manual-card")).toBe(!enabled);
     await screen.unmount();
   }
 });
 
-test("分期续付可选手动刷卡：金额可编辑且不出现销售用的勾选框", async () => {
-  const { presenter } = createUiPresenter({
+test("分期续付可选手动刷卡：金额取键盘输入且不出现销售用的勾选框", async () => {
+  const { presenter, spies } = createUiPresenter({
     providers: [providerAvailability("manual-card"), providerAvailability("voucher")],
-    selectedMethod: "manual-card",
-    amountText: "4.00",
+    selectedMethod: "cash",
     total: aud(1_000),
     remaining: aud(1_000),
     allowedActions: actions({ start: true, addCash: true }),
@@ -3441,11 +3758,16 @@ test("分期续付可选手动刷卡：金额可编辑且不出现销售用的�
     <PaymentScreen locale="en" presenter={presenter} showStatusStrip={false} />,
   );
 
-  await openPaymentEntry(screen, "manual-card");
-  // 销售的手动刷卡是整笔 + 勾选确认；分期续付走“准备→确认”，可部分收款，所以金额是输入值而不是剩余全额。
-  expect(screen.queryByTestId("payment-manual-card-confirmation")).toBeNull();
-  expect(screen.getByTestId("payment-amount").props.editable).toBe(true);
-  expect(screen.getByTestId("payment-amount").props.value).toBe("4.00");
+  await pressKeys(screen, "4");
+  await fireEvent.press(screen.getByTestId("payment-method-manual-card"));
+  await waitFor(() => expect(screen.getByTestId("payment-manual-card-dialog")).toBeTruthy());
+  // 销售的手动刷卡是整笔 + 勾选确认；分期续付走“准备→确认”，可部分收款，金额取输入值。
+  expect(screen.queryByTestId("payment-manual-card-check")).toBeNull();
+  expect(screen.getByTestId("payment-manual-card-amount")).toHaveTextContent(formatAud(400, "en"));
+  expect(disabledOf(screen, "payment-manual-card-submit")).toBe(false);
+  await fireEvent.press(screen.getByTestId("payment-manual-card-submit"));
+  await waitFor(() => expect(spies.submitSelected).toHaveBeenCalledTimes(1));
+  expect(spies.setAmountText).toHaveBeenCalledWith("4.00");
   await screen.unmount();
 });
 
@@ -3522,6 +3844,157 @@ test("现金续付就绪态不受影响：仍是现金确认文案，不出现�
   await screen.unmount();
 });
 
+test("现金续付就绪态：换班接手别人准备的续付时提示「此续付由 X 发起」，本人操作不显示", async () => {
+  const state = (preparedInitiatorName?: string) => ({
+    phase: "cash-collection-ready" as const,
+    selectedMethod: "cash" as const,
+    tenders: [{
+      tenderGuid: "prepared-cash",
+      method: "cash" as const,
+      amount: aud(1_000),
+      reversible: false as const,
+      provider: null,
+    }],
+    allowedActions: actions({ cancel: true }),
+    checkout: {
+      flow: "installment-repayment" as const,
+      lines: [],
+      installmentCustomer: null,
+      cash: { tenderedCents: 1_000, appliedCents: 1_000, changeCents: 0 },
+      canConfirm: true,
+      fullInstallmentConfirmationRequired: false,
+      cashRepaymentStatus: "ready" as const,
+      ...(preparedInitiatorName ? { preparedInitiatorName } : {}),
+    },
+  });
+  const taken = await render(
+    <PaymentScreen locale="en" presenter={createUiPresenter(state("Cashier One")).presenter} showStatusStrip={false} />,
+  );
+  expect(taken.getByTestId("payment-prepared-initiator-hint")).toBeTruthy();
+  expect(taken.getByText(/started by Cashier One/)).toBeTruthy();
+  await taken.unmount();
+
+  const own = await render(
+    <PaymentScreen locale="en" presenter={createUiPresenter(state()).presenter} showStatusStrip={false} />,
+  );
+  expect(own.queryByTestId("payment-prepared-initiator-hint")).toBeNull();
+  await own.unmount();
+});
+
+// 分期移交：续付 / 取消退款 / 作废 / 提货的未结动作可从付款页「移交到恢复中心」，之后继续收银；
+// 新建分期首付（create）永远不可移交，所以 presenter 不会给它 parkable=true，页面也就不显示按钮。
+test("分期移交：恢复态且 parkable 时显示移交按钮，点击后调用 presenter 并回调 onParkedForRecovery", async () => {
+  const onParked = jest.fn();
+  const { presenter, spies } = createUiPresenter({
+    phase: "recovery-required",
+    runtimeErrorCode: "PAYMENT_RECOVERY_FAILED",
+    allowedActions: actions({ recover: true }),
+    checkout: {
+      flow: "installment-recovery",
+      lines: [],
+      installmentCustomer: null,
+      cash: { tenderedCents: 0, appliedCents: 0, changeCents: 0 },
+      canConfirm: false,
+      fullInstallmentConfirmationRequired: false,
+      parkable: true,
+    },
+  });
+  const screen = await render(
+    <PaymentScreen locale="zh" onParkedForRecovery={onParked} presenter={presenter} showStatusStrip={false} />,
+  );
+  expect(screen.getByText("移交到恢复中心，继续收银")).toBeTruthy();
+  expect(screen.getByTestId("payment-park-installment-hint")).toBeTruthy();
+  // 恢复按钮仍在：移交是额外选项，不替代原恢复路径。
+  expect(screen.getByTestId("payment-recover")).toBeTruthy();
+
+  await fireEvent.press(screen.getByTestId("payment-park-installment"));
+  await waitFor(() => {
+    expect(onParked).toHaveBeenCalledTimes(1);
+  });
+  expect(spies.parkForRecoveryCenter).toHaveBeenCalledTimes(1);
+  expect(spies.recover).not.toHaveBeenCalled();
+  await screen.unmount();
+});
+
+test("分期移交：移交失败时不触发 onParkedForRecovery，页面留在恢复态", async () => {
+  const onParked = jest.fn();
+  const { presenter, spies } = createUiPresenter({
+    phase: "recovery-required",
+    allowedActions: actions({ recover: true }),
+    checkout: {
+      flow: "installment-recovery",
+      lines: [],
+      installmentCustomer: null,
+      cash: { tenderedCents: 0, appliedCents: 0, changeCents: 0 },
+      canConfirm: false,
+      fullInstallmentConfirmationRequired: false,
+      parkable: true,
+    },
+  });
+  spies.parkForRecoveryCenter.mockResolvedValueOnce(false);
+  const screen = await render(
+    <PaymentScreen locale="en" onParkedForRecovery={onParked} presenter={presenter} showStatusStrip={false} />,
+  );
+  await fireEvent.press(screen.getByTestId("payment-park-installment"));
+  await waitFor(() => {
+    expect(spies.parkForRecoveryCenter).toHaveBeenCalledTimes(1);
+  });
+  expect(onParked).not.toHaveBeenCalled();
+  expect(screen.getByTestId("payment-park-installment")).toBeTruthy();
+  await screen.unmount();
+});
+
+test("分期移交：新建分期首付（parkable 缺省 / false）或非恢复态不显示移交按钮", async () => {
+  for (const override of [
+    // 新建分期首付卡在恢复态：presenter 对 create 不会置 parkable，按钮不出现。
+    {
+      phase: "recovery-required" as const,
+      allowedActions: actions({ recover: true }),
+      checkout: {
+        flow: "installment-create" as const,
+        lines: [],
+        installmentCustomer: null,
+        cash: { tenderedCents: 0, appliedCents: 0, changeCents: 0 },
+        canConfirm: false,
+        fullInstallmentConfirmationRequired: false,
+      },
+    },
+    {
+      phase: "recovery-required" as const,
+      allowedActions: actions({ recover: true }),
+      checkout: {
+        flow: "installment-recovery" as const,
+        lines: [],
+        installmentCustomer: null,
+        cash: { tenderedCents: 0, appliedCents: 0, changeCents: 0 },
+        canConfirm: false,
+        fullInstallmentConfirmationRequired: false,
+        parkable: false,
+      },
+    },
+    // parkable 残留但已不在恢复态（例如刚恢复成功）：不显示。
+    {
+      phase: "success" as const,
+      checkout: {
+        flow: "installment-recovery" as const,
+        lines: [],
+        installmentCustomer: null,
+        cash: { tenderedCents: 0, appliedCents: 0, changeCents: 0 },
+        canConfirm: false,
+        fullInstallmentConfirmationRequired: false,
+        parkable: true,
+      },
+    },
+  ]) {
+    const { presenter } = createUiPresenter(override);
+    const screen = await render(
+      <PaymentScreen locale="en" presenter={presenter} showStatusStrip={false} />,
+    );
+    expect(screen.queryByTestId("payment-park-installment")).toBeNull();
+    await screen.unmount();
+  }
+});
+
 test("付款页不显示左侧栏，防止收款中途跳走", async () => {
   const { presenter } = createUiPresenter();
   const screen = await render(
@@ -3544,9 +4017,18 @@ test("付款页不显示左侧栏，防止收款中途跳走", async () => {
   await screen.unmount();
 });
 
-test("付款方式大块高 92 并带一句说明，分期开关与付款方式同在网格内", async () => {
+test("付款方式 2×2 大方块与分期开关同在付款方式卡；已添加支付行高 64、删除键 56×56", async () => {
   setPaymentWindowSize(1180, 820);
-  const harness = createUiPresenter({ selectedMethod: "cash" });
+  const harness = createUiPresenter({
+    selectedMethod: "cash",
+    allowedActions: actions({
+      start: true,
+      changeProvider: true,
+      cancel: true,
+      addCash: true,
+      removeTender: true,
+    }),
+  });
   const screen = await render(
     <PaymentScreen
       installmentModeControl={{
@@ -3562,23 +4044,22 @@ test("付款方式大块高 92 并带一句说明，分期开关与付款方式�
   );
 
   try {
-    const cash = screen.getByTestId("payment-method-cash");
-    expect(StyleSheet.flatten(cash.props.style).minHeight).toBe(92);
-    expect(within(cash).getByText("现金")).toBeTruthy();
-    expect(within(cash).getByText("钱箱收款，可找零")).toBeTruthy();
-    expect(
-      within(screen.getByTestId("payment-method-voucher")).getByText(
-        "扫描或输入购物券码",
-      ),
-    ).toBeTruthy();
-
-    const toggle = screen.getByTestId("payment-installment-toggle");
-    expect(toggle.parent).toBe(cash.parent);
-    expect(StyleSheet.flatten(toggle.props.style).minHeight).toBe(92);
+    const methods = screen.getByTestId("payment-methods");
+    expect(within(methods).getByText("付款方式")).toBeTruthy();
+    for (const [id, label] of [
+      ["payment-method-cash", "现金"],
+      ["payment-method-card", "信用卡"],
+      ["payment-method-manual-card", "手动刷卡"],
+      ["payment-method-voucher", "购物券"],
+    ] as const) {
+      const tile = within(methods).getByTestId(id);
+      expect(within(tile).getByText(label)).toBeTruthy();
+      expect(StyleSheet.flatten(tile.props.style).minHeight).toBe(56);
+    }
+    const toggle = within(methods).getByTestId("payment-installment-toggle");
     expect(within(toggle).getByText("分期")).toBeTruthy();
-    expect(within(toggle).getByText("先收首付，余款分期")).toBeTruthy();
 
-    // 已有现金付款后现金不能再选：置灰并写明「不可用」，而不是悄悄点不动。
+    // 已有现金付款后现金不能再选：置灰。
     await act(async () => {
       harness.publish({
         ...harness.presenter.getState(),
@@ -3589,36 +4070,41 @@ test("付款方式大块高 92 并带一句说明，分期开关与付款方式�
             amount: aud(400),
             reversible: true,
           },
+          {
+            tenderGuid: "voucher-locked",
+            method: "voucher",
+            amount: aud(100),
+            reversible: false,
+          },
         ],
-        remaining: aud(600),
+        remaining: aud(500),
       });
     });
     const disabledCash = screen.getByTestId("payment-method-cash");
-    expect(disabledCash.props.accessibilityState).toMatchObject({
-      disabled: true,
-    });
-    expect(within(disabledCash).getByText("不可用")).toBeTruthy();
+    expect(disabledCash.props.accessibilityState).toEqual({ disabled: true });
     expect(StyleSheet.flatten(disabledCash.props.style).backgroundColor).toBe(
       posColors.disabledSurface,
     );
-    // 已提交的付款行高 78，移除按钮不小于 48。
     expect(
-      StyleSheet.flatten(
-        screen.getByTestId("payment-tender-cash-already-active").props.style,
-      ).minHeight,
-    ).toBe(78);
-    expect(
-      StyleSheet.flatten(
-        screen.getByTestId("payment-remove-cash-already-active").props.style,
-      ).minHeight,
-    ).toBe(48);
+      flatStyle(screen, "payment-tender-cash-already-active").minHeight,
+    ).toBe(64);
+    expect(flatStyle(screen, "payment-remove-cash-already-active")).toMatchObject({
+      height: 56,
+      width: 56,
+    });
+    // 不可撤销的付款显示锁形，没有删除键。
+    expect(screen.queryByTestId("payment-remove-voucher-locked")).toBeNull();
+    expect(screen.getByTestId("payment-tender-locked-voucher-locked")).toBeTruthy();
+    await fireEvent.press(screen.getByTestId("payment-remove-cash-already-active"));
+    expect(harness.spies.removeTender).toHaveBeenCalledWith("cash-already-active");
   } finally {
     await screen.unmount();
     setPaymentWindowSize(750, 1334);
   }
 });
 
-test("剩余应付是 58 号大数字，支付状态并入同一张卡片并按状态变色", async () => {
+test("剩余应付是 13 寸 58 号大数字、找零次一级，支付状态在「已添加支付」卡里按状态变色", async () => {
+  setPaymentWindowSize(1366, 1024);
   const harness = createUiPresenter({
     phase: "ready",
     total: aud(3_948),
@@ -3632,50 +4118,58 @@ test("剩余应付是 58 号大数字，支付状态并入同一张卡片并按�
     />,
   );
 
-  const dueCard = screen.getByTestId("payment-due-card");
-  expect(within(dueCard).getByText("剩余应付")).toBeTruthy();
-  expect(within(dueCard).getByTestId("payment-status-ready")).toBeTruthy();
-  expect(screen.getByTestId("payment-remaining")).toHaveTextContent(
-    formatAud(3_948, "zh"),
-  );
-  expect(
-    StyleSheet.flatten(screen.getByTestId("payment-remaining").props.style),
-  ).toMatchObject({ fontSize: 58, fontVariant: ["tabular-nums"] });
-  expect(StyleSheet.flatten(dueCard.props.style).backgroundColor).toBe(
-    posColors.surface,
-  );
-
-  await act(async () => {
-    harness.publish({
-      ...harness.presenter.getState(),
-      phase: "unknown",
-      runtimeStatus: "unknown",
-      allowedActions: actions({ recover: true }),
+  try {
+    const dueCard = screen.getByTestId("payment-due-card");
+    expect(within(dueCard).getByText("剩余应付")).toBeTruthy();
+    expect(screen.getByTestId("payment-remaining")).toHaveTextContent(
+      formatAud(3_948, "zh"),
+    );
+    expect(flatStyle(screen, "payment-remaining")).toMatchObject({
+      fontSize: 58,
+      fontVariant: ["tabular-nums"],
     });
-  });
-  const warningCard = screen.getByTestId("payment-due-card");
-  expect(within(warningCard).getByTestId("payment-status-unknown")).toBeTruthy();
-  expect(StyleSheet.flatten(warningCard.props.style)).toMatchObject({
-    backgroundColor: posColors.yellowSoft,
-    borderColor: posColors.yellowBorder,
-  });
+    expect(flatStyle(screen, "payment-change").fontSize).toBe(42);
+    // 剩余 3 : 找零 2。
+    expect(StyleSheet.flatten(dueCard.props.style).flex).toBe(3);
+    expect(flatStyle(screen, "payment-change-card").flex).toBe(2);
+    const tenders = screen.getByTestId("payment-tenders");
+    expect(within(tenders).getByTestId("payment-status-ready")).toHaveTextContent(
+      /还没有支付/u,
+    );
 
-  await act(async () => {
-    harness.publish({
-      ...harness.presenter.getState(),
-      phase: "declined",
-      runtimeStatus: "declined",
-      allowedActions: actions({ start: true, changeProvider: true }),
+    await act(async () => {
+      harness.publish({
+        ...harness.presenter.getState(),
+        phase: "unknown",
+        runtimeStatus: "unknown",
+        allowedActions: actions({ recover: true }),
+      });
     });
-  });
-  expect(
-    StyleSheet.flatten(screen.getByTestId("payment-due-card").props.style)
-      .backgroundColor,
-  ).toBe(posColors.redSoft);
-  await screen.unmount();
+    expect(
+      flatStyle(screen, "payment-status-unknown"),
+    ).toMatchObject({
+      backgroundColor: posColors.yellowSoft,
+      borderColor: posColors.yellowBorder,
+    });
+
+    await act(async () => {
+      harness.publish({
+        ...harness.presenter.getState(),
+        phase: "declined",
+        runtimeStatus: "declined",
+        allowedActions: actions({ start: true, changeProvider: true }),
+      });
+    });
+    expect(flatStyle(screen, "payment-status-declined").backgroundColor).toBe(
+      posColors.redSoft,
+    );
+  } finally {
+    await screen.unmount();
+    setPaymentWindowSize(750, 1334);
+  }
 });
 
-test("左栏订单明细带订单总额与已付款，返回收银与取消支付上下分开", async () => {
+test("左栏订单卡带返回收银与件数，底部汇总显示应收大字、已收和剩余；已添加支付时提示先删除", async () => {
   setPaymentWindowSize(1180, 820);
   const onBack = jest.fn();
   const { presenter } = createUiPresenter({
@@ -3719,166 +4213,70 @@ test("左栏订单明细带订单总额与已付款，返回收银与取消支�
   try {
     const contextPane = screen.getByTestId("payment-context-pane");
     expect(within(contextPane).getByText("Left pane item")).toBeTruthy();
-    expect(within(contextPane).getByText("订单总额")).toBeTruthy();
-    // 同一金额出现两次：商品行小计一次、订单总额一次。
-    expect(
-      within(contextPane).getAllByText(formatAud(1_000, "zh")),
-    ).toHaveLength(2);
-    expect(within(contextPane).getByText("已付款")).toBeTruthy();
-    expect(within(contextPane).getByText(formatAud(600, "zh"))).toBeTruthy();
-
+    expect(within(contextPane).getByText("× 2")).toBeTruthy();
+    expect(within(contextPane).getByTestId("payment-item-count")).toHaveTextContent("2 件");
+    expect(within(contextPane).getByTestId("payment-leave-hint")).toBeTruthy();
     const back = within(contextPane).getByTestId("payment-back");
-    const cancel = within(contextPane).getByTestId("payment-cancel");
-    expect(StyleSheet.flatten(back.props.style).minHeight).toBe(64);
-    expect(StyleSheet.flatten(cancel.props.style).minHeight).toBe(64);
-    // 返回在最上、取消在最下，中间隔着整张订单卡片。
-    const children = contextPane.children;
-    expect(children[0]).toBe(back);
-    expect(children[children.length - 1]).toBe(cancel);
-    expect(children.length).toBeGreaterThanOrEqual(3);
-  } finally {
-    await screen.unmount();
-    setPaymentWindowSize(750, 1334);
-  }
-});
+    expect(StyleSheet.flatten(back.props.style).minHeight).toBe(56);
+    // 取消不在左栏（只在刷卡等待时出现在右栏完成区）。
+    expect(within(contextPane).queryByTestId("payment-cancel")).toBeNull();
 
-test("支付完成页：绿色结果条、找零是全屏最大的数字、打印 72 与开始下一单 88", async () => {
-  setPaymentWindowSize(1180, 820);
-  const { presenter } = createUiPresenter({
-    phase: "success",
-    selectedMethod: "cash",
-    orderGuid: "order-success-layout",
-    total: aud(3_950),
-    remaining: aud(0),
-    tenders: [
-      {
-        tenderGuid: "cash-success-layout",
-        method: "cash",
-        amount: aud(3_950),
-        reversible: true,
-      },
-    ],
-    allowedActions: actions(),
-    checkout: {
-      flow: "regular",
-      lines: [
-        {
-          lineKey: "success-layout-line",
-          displayName: "Success layout item",
-          quantity: "3",
-          actualAmountCents: 3_950,
-        },
-      ],
-      installmentCustomer: null,
-      cash: {
-        tenderedCents: 5_000,
-        appliedCents: 3_950,
-        changeCents: 1_050,
-      },
-      canConfirm: false,
-      fullInstallmentConfirmationRequired: false,
-    },
-  });
-  const screen = await render(
-    <PaymentScreen
-      locale="zh"
-      onComplete={jest.fn()}
-      onPrintReceipt={jest.fn(async () => "completed" as const)}
-      presenter={presenter}
-      showStatusStrip={false}
-    />,
-  );
-
-  try {
-    expect(
-      StyleSheet.flatten(
-        screen.getByTestId("payment-success-layout").props.style,
-      ).flexDirection,
-    ).toBe("row");
-    expect(screen.getByTestId("payment-content-scroll").props.scrollEnabled).toBe(
-      false,
+    const summary = screen.getByTestId("payment-order-summary");
+    expect(within(summary).getByText("应收")).toBeTruthy();
+    expect(within(summary).getByTestId("payment-summary-total")).toHaveTextContent(
+      formatAud(1_000, "zh"),
+    );
+    expect(within(summary).getByTestId("payment-summary-paid")).toHaveTextContent(
+      formatAud(600, "zh"),
     );
     expect(
-      StyleSheet.flatten(screen.getByTestId("payment-status-success").props.style),
-    ).toMatchObject({
-      backgroundColor: posColors.greenSoft,
-      borderColor: posColors.greenBorder,
-    });
-
-    const changeStyle = StyleSheet.flatten(
-      screen.getByTestId("payment-success-change").props.style,
-    );
-    expect(screen.getByTestId("payment-success-change")).toHaveTextContent(
-      formatAud(1_050, "zh"),
-    );
-    expect(changeStyle).toMatchObject({
-      color: posColors.accent,
-      fontSize: 72,
-    });
-    for (const amount of [formatAud(5_000, "zh"), formatAud(3_950, "zh")]) {
-      for (const node of screen.getAllByText(amount)) {
-        expect(
-          StyleSheet.flatten(node.props.style).fontSize,
-        ).toBeLessThan(72);
-      }
-    }
-
-    // 右下两个按钮固定在右栏，不在左侧滚动区里。
-    const print = screen.getByTestId("payment-success-print");
-    const complete = screen.getByTestId("payment-complete");
-    expect(StyleSheet.flatten(print.props.style).minHeight).toBe(72);
-    expect(StyleSheet.flatten(complete.props.style)).toMatchObject({
-      backgroundColor: posColors.accent,
-      minHeight: 88,
-    });
-    expect(print.parent).toBe(complete.parent);
-    const summary = screen.getByTestId("payment-success-summary");
-    expect(summary.props.scrollEnabled).toBe(true);
-    expect(within(summary).queryByTestId("payment-complete")).toBeNull();
+      within(summary).getByTestId("payment-summary-remaining"),
+    ).toHaveTextContent(formatAud(400, "zh"));
+    expect(flatStyle(screen, "payment-summary-total").fontSize).toBe(32);
     expect(
-      within(summary).getByTestId("payment-success-transaction-qr"),
+      within(screen.getByTestId("payment-finish-area")).getByText(
+        `已收 ${formatAud(600, "zh")}`,
+      ),
     ).toBeTruthy();
-
-    // 二维码保持白底，不随主题变色。
-    expect(
-      StyleSheet.flatten(
-        screen.getByTestId("payment-success-transaction-qr-matrix", {
-          includeHiddenElements: true,
-        }).props.style,
-      ).backgroundColor,
-    ).toBe("#FFFFFF");
   } finally {
     await screen.unmount();
     setPaymentWindowSize(750, 1334);
   }
 });
 
-test("付款页跟随主题切换，纸币快捷键与二维码保持固定颜色", async () => {
+test("付款页跟随主题切换，纸币快捷键保持澳元纸币代表色", async () => {
   const { presenter } = createUiPresenter({ selectedMethod: "cash" });
   const screen = await render(
     <PaymentScreen locale="zh" presenter={presenter} showStatusStrip={false} />,
   );
 
   try {
-    const classicSurface = StyleSheet.flatten(
-      screen.getByTestId("payment-due-card").props.style,
-    ).backgroundColor;
+    const classicSurface = flatStyle(screen, "payment-due-card").backgroundColor;
     await act(async () => {
       applyPosTheme("dark");
     });
-    const darkSurface = StyleSheet.flatten(
-      screen.getByTestId("payment-due-card").props.style,
-    ).backgroundColor;
+    const darkSurface = flatStyle(screen, "payment-due-card").backgroundColor;
     expect(darkSurface).toBe(posColors.surface);
     expect(darkSurface).not.toBe(classicSurface);
-    expect(
-      StyleSheet.flatten(screen.getByTestId("payment-key-1").props.style)
-        .backgroundColor,
-    ).toBe(posColors.disabledSurface);
-    expect(
-      StyleSheet.flatten(screen.getByTestId("payment-cash-quick-50").props.style)
-        .backgroundColor,
-    ).toBe("#F4DB7F");
+    expect(flatStyle(screen, "payment-key-1").backgroundColor).toBe(
+      posColors.surface,
+    );
+    const noteColors = {
+      5: ["#F2D4EA", "#C77DB5"],
+      10: ["#D3E4FA", "#4E86D6"],
+      20: ["#F9D3C7", "#D8573E"],
+      50: ["#FBEDB5", "#E2B022"],
+      100: ["#CFEEDB", "#2E9E6B"],
+    } as const;
+    for (const note of [5, 10, 20, 50, 100] as const) {
+      const quick = screen.getByTestId(`payment-cash-quick-${note}`);
+      expect(StyleSheet.flatten(quick.props.style)).toMatchObject({
+        backgroundColor: noteColors[note][0],
+        borderColor: noteColors[note][1],
+      });
+      expect(within(quick).getByText("AUD")).toBeTruthy();
+      expect(within(quick).getByText(`$${note}`)).toBeTruthy();
+    }
   } finally {
     await act(async () => {
       applyPosTheme("classic");
@@ -4034,6 +4432,8 @@ function createUiPresenter(
     cancelInstallmentCustomerEditor: jest.fn(() => {
       patchCustomer((customer) => ({ ...customer, editorOpen: false }));
     }),
+    declineFullInstallmentPayment: jest.fn(async () => undefined),
+    parkForRecoveryCenter: jest.fn(async () => true),
   };
   const presenter: PaymentScreenPresenter = {
     getState: () => state,
@@ -4192,14 +4592,47 @@ class ScreenLinklyOperator implements LinklyOperatorRuntimePort {
   }
 }
 
+test("刷卡结果未知也能去支付恢复中心继续收银；购物券不能移交，不显示入口", async () => {
+  for (const provider of ["square", "voucher"] as const) {
+    const runtime = new ScreenPaymentRuntime();
+    runtime.recovery = snapshot({
+      status: "unknown",
+      provider,
+      attemptId: `attempt-${provider}-unknown`,
+      errorCode: "PAYMENT_STATUS_UNKNOWN",
+      allowedActions: actions({ recover: true }),
+    });
+    const opened = jest.fn();
+    const screen = await render(
+      <PaymentScreen
+        locale="zh"
+        onBack={() => undefined}
+        onOpenRecoveryCenter={opened}
+        presenter={screenPresenter(runtime)}
+        showStatusStrip={false}
+      />,
+    );
+    await waitFor(() => expect(screen.getByTestId("payment-recover")).toBeTruthy());
+    if (provider === "voucher") {
+      expect(screen.queryByTestId("payment-open-recovery-center")).toBeNull();
+    } else {
+      await fireEvent.press(screen.getByTestId("payment-open-recovery-center"));
+      expect(opened).toHaveBeenCalledTimes(1);
+    }
+    await screen.unmount();
+  }
+});
+
 function screenPresenter(
   runtime: ScreenPaymentRuntime,
   linklyOperator?: LinklyOperatorRuntimePort,
+  lookupVoucherBalance?: (voucherCode: string) => Promise<number | null>,
 ): PaymentPresenter {
   let action = 0;
   return new PaymentPresenter({
     runtime,
     ...(linklyOperator ? { linklyOperator } : {}),
+    ...(lookupVoucherBalance ? { lookupVoucherBalance } : {}),
     entry: {
       checkoutIntentId: "checkout-ui-1",
       expectedCartRevision: 3,
@@ -4296,18 +4729,6 @@ test.each(["zh", "en"] as const)("Linkly 双 OK/Cancel 旗标仅显示一个合�
 });
 
 
-test("新收款被活动退货拦截后，显示原退货恢复提示并允许返回", async () => {
-  const onBack = jest.fn();
-  const { presenter } = createUiPresenter({
-    phase: "submitting", busy: false, orderGuid: null, attemptId: null,
-    runtimeErrorCode: "RETURN_RECOVERY_REQUIRED",
-  });
-  const screen = await render(<PaymentScreen locale="zh" onBack={onBack} presenter={presenter} showStatusStrip={false} />);
-  expect(within(screen.getByTestId("payment-runtime-error")).getByText("请返回退货页面恢复原退货，再开始新的收款。")).toBeTruthy();
-  await fireEvent.press(screen.getByTestId("payment-back"));
-  expect(onBack).toHaveBeenCalledTimes(1);
-});
-
 test("Lay-by 订单总额不足 $50 时弹窗说明起订金额与当前金额，可改用普通付款或继续（对齐 WPF #891）", async () => {
   const onToggle = jest.fn();
   const { presenter } = createUiPresenter({
@@ -4381,4 +4802,311 @@ test("普通付款或金额达标时不弹 Lay-by 起订金额提示；关闭后
     expect(screen.queryByTestId("payment-installment-minimum-notice")).toBeNull(),
   );
   await screen.unmount();
+});
+
+test("购物券只能排在现金之前：已暂存或已落账现金时购物券置灰，弹窗金额取键盘输入值", async () => {
+  const harness = createUiPresenter({
+    total: aud(1_000),
+    remaining: aud(1_000),
+  });
+  const screen = await render(
+    <PaymentScreen
+      locale="zh"
+      presenter={harness.presenter}
+      showStatusStrip={false}
+    />,
+  );
+
+  expect(disabledOf(screen, "payment-method-voucher")).toBe(false);
+  await fireEvent.press(screen.getByTestId("payment-cash-quick-5"));
+  expect(disabledOf(screen, "payment-method-voucher")).toBe(true);
+  await fireEvent.press(screen.getByTestId("payment-method-voucher"));
+  expect(harness.spies.selectMethod).not.toHaveBeenCalled();
+  await fireEvent.press(screen.getByTestId("payment-staged-cash-remove"));
+
+  await act(async () => {
+    harness.publish({
+      ...harness.presenter.getState(),
+      phase: "partial",
+      orderGuid: "order-cash-before-voucher",
+      remaining: aud(600),
+      tenders: [
+        {
+          tenderGuid: "cash-before-voucher",
+          method: "cash",
+          amount: aud(400),
+          reversible: true,
+        },
+      ],
+    });
+  });
+  expect(disabledOf(screen, "payment-method-voucher")).toBe(true);
+
+  await act(async () => {
+    harness.publish({
+      ...harness.presenter.getState(),
+      phase: "ready",
+      remaining: aud(1_000),
+      tenders: [],
+    });
+  });
+  await pressKeys(screen, "3");
+  await fireEvent.press(screen.getByTestId("payment-method-voucher"));
+  expect(harness.spies.selectMethod).toHaveBeenCalledWith("voucher");
+  expect(screen.getByTestId("payment-voucher-amount")).toHaveTextContent(
+    formatAud(300, "zh"),
+  );
+  // 没录入券码时不能提交。
+  expect(disabledOf(screen, "payment-voucher-submit")).toBe(true);
+  await act(async () => {
+    harness.publish({ ...harness.presenter.getState(), voucherCaptured: true });
+  });
+  await fireEvent.press(screen.getByTestId("payment-voucher-submit"));
+  await waitFor(() =>
+    expect(harness.spies.submitSelected).toHaveBeenCalledTimes(1),
+  );
+  expect(harness.spies.setAmountText).toHaveBeenLastCalledWith("3.00");
+  await waitFor(() =>
+    expect(screen.queryByTestId("payment-voucher-code")).toBeNull(),
+  );
+  await screen.unmount();
+});
+
+test("购物券码弹窗接收蓝牙扫码枪：整码录入但不回显、不广播、不自动收款，弹窗关闭后释放", async () => {
+  const runtime = new ScreenPaymentRuntime();
+  runtime.startImpl = async () =>
+    snapshot({
+      status: "completed",
+      remaining: aud(0),
+      provider: "voucher",
+      attemptId: "attempt-voucher-ble",
+      tenders: [
+        {
+          tenderGuid: "tender-voucher-ble",
+          method: "voucher",
+          amount: aud(100),
+          reversible: true,
+        },
+      ],
+    });
+  const presenter = screenPresenter(runtime);
+  const scanner = new HidScannerRouter();
+  const broadcast: string[] = [];
+  scanner.subscribeRouted((event) => broadcast.push(event.value));
+  const screen = await render(
+    <PaymentScreen
+      locale="zh"
+      presenter={presenter}
+      scanner={scanner}
+      showStatusStrip={false}
+    />,
+  );
+  await waitFor(() =>
+    expect(screen.getByTestId("payment-status-ready")).toBeTruthy(),
+  );
+  // 弹窗没打开时付款页不占扫码场景（扫了仍会提示「当前页面不接收扫码」）。
+  expect(scanner.acceptBleText("BEFORE-VOUCHER")).toBe(false);
+
+  await fireEvent.press(screen.getByTestId("payment-key-1"));
+  await fireEvent.press(screen.getByTestId("payment-method-voucher"));
+  // 取消弹窗即释放。
+  await act(async () => {
+    expect(scanner.acceptBleText("DISCARDED-CODE")).toBe(true);
+  });
+  await fireEvent.press(screen.getByTestId("payment-voucher-cancel"));
+  expect(scanner.acceptBleText("AFTER-CANCEL")).toBe(false);
+
+  await fireEvent.press(screen.getByTestId("payment-method-voucher"));
+  expect(screen.queryByTestId("payment-voucher-captured")).toBeNull();
+  await act(async () => {
+    expect(scanner.acceptBleText("VOUCHER-BLE-SECRET\r\r")).toBe(true);
+  });
+  expect(screen.getByTestId("payment-voucher-captured")).toBeTruthy();
+  expect(JSON.stringify(screen.toJSON())).not.toContain("VOUCHER-BLE-SECRET");
+  expect(runtime.startCalls).toHaveLength(0);
+
+  await fireEvent.press(screen.getByTestId("payment-voucher-submit"));
+  await waitFor(() =>
+    expect(screen.getByTestId("payment-status-success")).toBeTruthy(),
+  );
+  expect(runtime.startCalls).toHaveLength(1);
+  expect(runtime.startCalls[0]).toMatchObject({
+    provider: "voucher",
+    voucherCode: "VOUCHER-BLE-SECRET",
+  });
+  expect(broadcast).toEqual([]);
+  expect(scanner.acceptBleText("AFTER-VOUCHER")).toBe(false);
+});
+
+/** 门店真实组合：现金 + 手动刷卡可用，收银员持有现金权限。 */
+class MixedPaymentRuntime extends ScreenPaymentRuntime {
+  public override listProviderAvailability(): readonly PaymentProviderAvailability[] {
+    return [providerAvailability("voucher"), providerAvailability("manual-card")];
+  }
+
+  public canTakeCash(): boolean {
+    return true;
+  }
+
+  public async startCash(): Promise<PaymentCheckoutPublicSnapshot> {
+    return snapshot();
+  }
+}
+test("安卓平板：券码弹窗键盘图标开 App 内键盘，券码只以圆点显示、不进 React 状态，确定键直接收款", async () => {
+  const original = Platform.OS;
+  Platform.OS = "android";
+  try {
+    const runtime = new ScreenPaymentRuntime();
+    runtime.startImpl = async () =>
+      snapshot({
+        status: "completed",
+        remaining: aud(0),
+        provider: "voucher",
+        attemptId: "attempt-voucher-kb",
+        tenders: [
+          {
+            tenderGuid: "tender-voucher-kb",
+            method: "voucher",
+            amount: aud(1_000),
+            reversible: true,
+          },
+        ],
+      });
+    const presenter = screenPresenter(runtime);
+    const screen = await render(
+      <PaymentScreen
+        locale="zh"
+        presenter={presenter}
+        showStatusStrip={false}
+      />,
+    );
+    await waitFor(() =>
+      expect(screen.getByTestId("payment-status-ready")).toBeTruthy(),
+    );
+    await fireEvent.press(screen.getByTestId("payment-key-1"));
+    await fireEvent.press(screen.getByTestId("payment-method-voucher"));
+
+    expect(
+      screen.queryByTestId("payment-voucher-manual-keyboard-dock"),
+    ).toBeNull();
+    await fireEvent.press(screen.getByTestId("payment-voucher-show-keyboard"));
+    expect(
+      screen.getByTestId("payment-voucher-manual-keyboard-dock"),
+    ).toBeTruthy();
+    // 切到键盘模式后原生输入框让位给只读展示框，没有可见的券码内容。
+    expect(screen.getByTestId("payment-voucher-code").props.secureTextEntry)
+      .toBeUndefined();
+
+    for (const key of ["G", "C", "9"]) {
+      await fireEvent.press(
+        screen.getByTestId(`payment-voucher-manual-keyboard-key-${key}`),
+      );
+    }
+    expect(screen.queryByText("GC9")).toBeNull();
+    expect(screen.getByText("\u2022\u2022\u2022")).toBeTruthy();
+    expect(screen.getByTestId("payment-voucher-captured")).toBeTruthy();
+    expect(JSON.stringify(presenter.getState()).includes("GC9")).toBe(false);
+
+    // 「确定」键 = 点「收款」：券码已录入时直接提交。
+    await fireEvent.press(
+      screen.getByTestId("payment-voucher-manual-keyboard-key-search"),
+    );
+    await waitFor(() =>
+      expect(screen.getByTestId("payment-status-success")).toBeTruthy(),
+    );
+    expect(runtime.startCalls).toHaveLength(1);
+    expect(runtime.startCalls[0]).toMatchObject({ provider: "voucher" });
+  } finally {
+    Platform.OS = original;
+  }
+});
+
+test("iPad 上券码弹窗不出现 App 内键盘入口", async () => {
+  const original = Platform.OS;
+  Platform.OS = "ios";
+  try {
+    const presenter = screenPresenter(new ScreenPaymentRuntime());
+    const screen = await render(
+      <PaymentScreen
+        locale="zh"
+        presenter={presenter}
+        showStatusStrip={false}
+      />,
+    );
+    await waitFor(() =>
+      expect(screen.getByTestId("payment-status-ready")).toBeTruthy(),
+    );
+    await fireEvent.press(screen.getByTestId("payment-key-1"));
+    await fireEvent.press(screen.getByTestId("payment-method-voucher"));
+    expect(screen.queryByTestId("payment-voucher-show-keyboard")).toBeNull();
+  } finally {
+    Platform.OS = original;
+  }
+});
+
+test("安卓平板：App 内键盘录入的券码走余额查询；查询期间键盘锁住，余额不足时弹出混合支付引导并收起键盘", async () => {
+  const original = Platform.OS;
+  Platform.OS = "android";
+  try {
+    const runtime = new MixedPaymentRuntime();
+    const lookups: string[] = [];
+    let resolveLookup!: (balanceCents: number) => void;
+    const presenter = screenPresenter(runtime, undefined, (code) => {
+      lookups.push(code);
+      return new Promise<number>((resolve) => {
+        resolveLookup = resolve;
+      });
+    });
+    const screen = await render(
+      <PaymentScreen locale="zh" presenter={presenter} showStatusStrip={false} />,
+    );
+    await waitFor(() =>
+      expect(screen.getByTestId("payment-status-ready")).toBeTruthy(),
+    );
+    await fireEvent.press(screen.getByTestId("payment-key-1"));
+    await fireEvent.press(screen.getByTestId("payment-method-voucher"));
+    await fireEvent.press(screen.getByTestId("payment-voucher-show-keyboard"));
+    for (const key of ["G", "C", "9"]) {
+      await fireEvent.press(
+        screen.getByTestId(`payment-voucher-manual-keyboard-key-${key}`),
+      );
+    }
+
+    // 「确定」= 点收款：先只读查余额，此时还没有任何支付尝试。
+    await fireEvent.press(
+      screen.getByTestId("payment-voucher-manual-keyboard-key-search"),
+    );
+    await waitFor(() => expect(lookups).toEqual(["GC9"]));
+    expect(runtime.startCalls).toHaveLength(0);
+
+    // 查询途中：键盘与键盘图标都锁住，改不了券码，也不会重复提交。
+    await fireEvent.press(
+      screen.getByTestId("payment-voucher-manual-keyboard-key-A"),
+    );
+    await fireEvent.press(
+      screen.getByTestId("payment-voucher-manual-keyboard-key-search"),
+    );
+    expect(screen.getByText("•••")).toBeTruthy();
+    expect(lookups).toHaveLength(1);
+    expect(
+      screen.getByTestId("payment-voucher-show-keyboard").props
+        .accessibilityState,
+    ).toMatchObject({ disabled: true });
+
+    // 余额 0.50 小于本次 1.00：弹混合支付引导，券码弹窗与键盘一起收起，仍未发起支付。
+    await act(async () => {
+      resolveLookup(50);
+      await Promise.resolve();
+    });
+    await waitFor(() =>
+      expect(screen.getByTestId("payment-voucher-shortfall")).toBeTruthy(),
+    );
+    expect(
+      screen.queryByTestId("payment-voucher-manual-keyboard-dock"),
+    ).toBeNull();
+    expect(runtime.startCalls).toHaveLength(0);
+    expect(JSON.stringify(presenter.getState()).includes("GC9")).toBe(false);
+  } finally {
+    Platform.OS = original;
+  }
 });

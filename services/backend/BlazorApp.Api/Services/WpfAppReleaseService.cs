@@ -983,6 +983,27 @@ namespace BlazorApp.Api.Services
             return null;
         }
 
+        public async Task<ApiResponse<WpfAppReleaseDto?>> GetPolicyTargetReleaseAsync(string? channel)
+        {
+            var normalizedChannel = NormalizeChannel(channel);
+            var policy = await _db
+                .Queryable<WpfUpdatePolicy>()
+                .FirstAsync(x => x.Channel == normalizedChannel && !x.IsDeleted);
+            if (policy == null || string.IsNullOrWhiteSpace(policy.TargetVersion))
+            {
+                return ApiResponse<WpfAppReleaseDto?>.OK(null);
+            }
+
+            // 与更新检查同一口径：只认策略目标版本且已启用的安装包，新装机拿到的版本和后续自动更新一致。
+            var target = await FindActiveReleaseAsync(
+                normalizedChannel,
+                NormalizeVersionOrOriginal(policy.TargetVersion)
+            );
+            return ApiResponse<WpfAppReleaseDto?>.OK(
+                target == null ? null : MapRelease(target, policy)
+            );
+        }
+
         private async Task<WpfAppRelease?> FindActiveReleaseAsync(string channel, string version)
         {
             var releases = await _db

@@ -3,7 +3,10 @@ import {
   RECALL_LIST_PERMISSION,
   RECALL_RESTORE_PERMISSION,
   assertIso,
+  createCancelAudit,
+  createForceReleaseAudit,
   createHoldAudit,
+  createRecallAudit,
   emptySalePricingState,
   heldOrderActor,
   heldOrderScope,
@@ -18,11 +21,13 @@ import {
 } from "./held-orders-domain";
 
 import type {
+  AuditEventDraft,
   HeldOrderSummary,
   RecallActiveBinding,
   RecallClaim,
   TerminalCartFence,
 } from "@/core/contracts";
+import { reportSwallowedError } from "@/core/logging/swallowed-error-log";
 
 /**
  * 挂单/取单的耐久编排。主管扫码期间不持购物车锁；授权 callback 真正执行时
@@ -119,14 +124,16 @@ export class HeldOrdersOrchestrator {
           createId: this.options.createId,
         }),
       });
-    } catch {
+    } catch (error) {
+      reportHeldOrderFailure("hold", "hold-failed", error);
       return { ok: false, code: "hold-failed" };
     }
 
     try {
       // Pending + HoldClear 已耐久化后才能清车；失败时 fence 会锁住普通 checkout。
       await lease.replace(emptySalePricingState(active.pricingState), null);
-    } catch {
+    } catch (error) {
+      reportHeldOrderFailure("hold-clear-cart", "hold-committed-cart-not-cleared", error, holdId);
       return {
         ok: false,
         code: "hold-committed-cart-not-cleared",
@@ -142,22 +149,84 @@ export class HeldOrdersOrchestrator {
       if (!confirmed) {
         return { ok: false, code: "hold-fence-not-cleared", holdId };
       }
-    } catch {
+    } catch (error) {
+      reportHeldOrderFailure("hold-confirm-cart-cleared", "hold-fence-not-cleared", error, holdId);
       return { ok: false, code: "hold-fence-not-cleared", holdId };
     }
     return { ok: true, code: "held", holdId };
   }
 
-  private async recallOnce(holdId: string): Promise<HeldOrderActionResult> {
-    const authorized = await this.withRecallAuthorization("recall", () =>
-      this.withCartLease((lease) => this.recallAuthorized(holdId, lease)),
+  /**
+   * 共享挂单取单（远端在线取单 / 原设备离线取回）由 presenter 经共享端口完成；
+   * 取回到购物车后按当前收银员身份旁路记一条 ORDER_RECALL。
+   */
+  public recordSharedRecall(
+    holdGuid: string,
+    mode: "remote" | "offline",
+  ): Promise<void> {
+    return this.appendAudit(() =>
+      createRecallAudit({
+        identity: this.options.identity,
+        holdId: holdGuid,
+        occurredAtIso: assertIso(this.options.nowIso()),
+        reasonCode:
+          mode === "remote" ? "SHARED_HELD_ORDER" : "SHARED_HELD_ORDER_OFFLINE",
+        createId: this.options.createId,
+      }),
     );
-    return authorized ?? { ok: false, code: "authorization-denied" };
+  }
+
+  /** 强制释放由组合根包装的共享端口执行；这里只记结论（成功 / 调用失败）。 */
+  public recordForceRelease(
+    holdGuid: string,
+    reason: string,
+    outcome: "Succeeded" | "Failed",
+    failureCode?: string,
+  ): Promise<void> {
+    return this.appendAudit(() =>
+      createForceReleaseAudit({
+        identity: this.options.identity,
+        holdId: holdGuid,
+        occurredAtIso: assertIso(this.options.nowIso()),
+        outcome,
+        reason,
+        ...(failureCode ? { failureCode } : {}),
+        createId: this.options.createId,
+      }),
+    );
+  }
+
+  private async recallOnce(holdId: string): Promise<HeldOrderActionResult> {
+    const recalled: { actualAmountCents?: number } = {};
+    const authorized = await this.withRecallAuthorization("recall", () =>
+      this.withCartLease((lease) =>
+        this.recallAuthorized(holdId, lease, recalled),
+      ),
+    );
+    const result: HeldOrderActionResult =
+      authorized ?? { ok: false, code: "authorization-denied" };
+    if (result.ok && result.code === "recalled" && result.holdId) {
+      // 取单成功当时记一次（result "recalled"）；收款完成时那条 result "completed" 照旧保留。
+      // 在购物车 lease 释放后再写，审计 IO 不拉长收银锁。
+      const recalledHoldId = result.holdId;
+      await this.appendAudit(() =>
+        createRecallAudit({
+          identity: this.options.identity,
+          holdId: recalledHoldId,
+          occurredAtIso: assertIso(this.options.nowIso()),
+          afterActualAmountCents: recalled.actualAmountCents,
+          reasonCode: "SUSPENDED_ORDER",
+          createId: this.options.createId,
+        }),
+      );
+    }
+    return result;
   }
 
   private async recallAuthorized(
     holdId: string,
     lease: ActivePricingCartLeasePort,
+    recalled: { actualAmountCents?: number },
   ): Promise<HeldOrderActionResult> {
     const active = lease.read();
     if (active.terminalRecoveryRequired || active.recallBinding) {
@@ -180,7 +249,8 @@ export class HeldOrdersOrchestrator {
         recallAttemptId,
         recallingAtIso: assertIso(this.options.nowIso()),
       });
-    } catch {
+    } catch (error) {
+      reportHeldOrderFailure("recall-claim", "claim-failed", error, normalizedHoldId);
       return { ok: false, code: "claim-failed", holdId: normalizedHoldId };
     }
     if (
@@ -192,6 +262,7 @@ export class HeldOrdersOrchestrator {
     ) {
       return { ok: false, code: "claim-failed", holdId: normalizedHoldId };
     }
+    recalled.actualAmountCents = claim.hold.actualAmountCents;
     return this.restoreClaim(lease, active, claim, "recalled");
   }
 
@@ -247,7 +318,9 @@ export class HeldOrdersOrchestrator {
         code: successCode,
         holdId: claim.hold.holdId,
       };
-    } catch {
+    } catch (error) {
+      // 中文注释：恢复失败会清车并退回 restore-failed / rollback-failed，原始异常只在这里留痕。
+      reportHeldOrderFailure(`${successCode === "recalled" ? "recall" : "recover"}-restore`, "restore-failed", error, claim.hold.holdId);
       return this.releaseAfterFailedRestore(
         lease,
         emptyCart,
@@ -267,7 +340,8 @@ export class HeldOrdersOrchestrator {
         emptySalePricingState(emptyCart.pricingState),
         binding,
       );
-    } catch {
+    } catch (error) {
+      reportHeldOrderFailure("restore-rollback", "rollback-failed", error, binding.holdId);
       return {
         ok: false,
         code: "rollback-failed",
@@ -284,7 +358,8 @@ export class HeldOrdersOrchestrator {
     }
     try {
       await lease.setRecallBinding(null);
-    } catch {
+    } catch (error) {
+      reportHeldOrderFailure("restore-clear-binding", "release-failed", error, binding.holdId);
       return {
         ok: false,
         code: "release-failed",
@@ -310,7 +385,8 @@ export class HeldOrdersOrchestrator {
             if (await releaseOwnedClaim(holdId)) {
               return { ok: true, code: "released", holdId };
             }
-          } catch {
+          } catch (error) {
+            reportHeldOrderFailure("release-shared-claim", "release-failed", error, holdId);
             // shared claim 释放失败时绝不回退 legacy，否则会再次制造孤儿。
             return { ok: false, code: "release-failed", holdId };
           }
@@ -327,6 +403,31 @@ export class HeldOrdersOrchestrator {
     holdId: string,
     cancelShared?: (holdId: string) => Promise<void>,
   ): Promise<HeldOrderActionResult> {
+    let sharedCancelled = false;
+    const result = await this.deleteAuthorizedOnce(holdId, cancelShared, () => {
+      sharedCancelled = true;
+    });
+    if (result.ok && result.code === "deleted" && result.holdId) {
+      // 删除挂单成功（本地已物理删除、已发布的远端也已取消）后旁路记 ORDER_CANCEL。
+      const deletedHoldId = result.holdId;
+      await this.appendAudit(() =>
+        createCancelAudit({
+          identity: this.options.identity,
+          holdId: deletedHoldId,
+          occurredAtIso: assertIso(this.options.nowIso()),
+          reasonCode: sharedCancelled ? "SHARED_HELD_ORDER" : "SUSPENDED_ORDER",
+          createId: this.options.createId,
+        }),
+      );
+    }
+    return result;
+  }
+
+  private async deleteAuthorizedOnce(
+    holdId: string,
+    cancelShared: ((holdId: string) => Promise<void>) | undefined,
+    onSharedCancelled: () => void,
+  ): Promise<HeldOrderActionResult> {
     const authorized = await this.withRecallAuthorization<HeldOrderActionResult>(
       "delete",
       async () => {
@@ -338,7 +439,8 @@ export class HeldOrdersOrchestrator {
             scope: heldOrderScope(this.options.identity),
             stagedAtIso: assertIso(this.options.nowIso()),
           });
-        } catch {
+        } catch (error) {
+          reportHeldOrderFailure("delete-stage", "delete-failed", error, normalizedHoldId, "Warning");
           return { ok: false, code: "delete-failed", holdId: normalizedHoldId };
         }
         if (!stage) {
@@ -355,7 +457,9 @@ export class HeldOrdersOrchestrator {
           }
           try {
             await cancelShared(normalizedHoldId);
-          } catch {
+            onSharedCancelled();
+          } catch (error) {
+            reportHeldOrderFailure("delete-cancel-shared", "delete-shared-failed", error, normalizedHoldId, "Warning");
             // 本地行已进入删除中并阻断发布；远端未确认前绝不物理删除。
             return {
               ok: false,
@@ -373,7 +477,8 @@ export class HeldOrdersOrchestrator {
           return deleted
             ? { ok: true, code: "deleted", holdId: normalizedHoldId }
             : { ok: false, code: "delete-failed", holdId: normalizedHoldId };
-        } catch {
+        } catch (error) {
+          reportHeldOrderFailure("delete-staged", "delete-failed", error, normalizedHoldId, "Warning");
           return { ok: false, code: "delete-failed", holdId: normalizedHoldId };
         }
       },
@@ -418,7 +523,8 @@ export class HeldOrdersOrchestrator {
         emptySalePricingState(active.pricingState),
         binding,
       );
-    } catch {
+    } catch (error) {
+      reportHeldOrderFailure("release-rollback", "rollback-failed", error, normalizedHoldId);
       return { ok: false, code: "rollback-failed", holdId: normalizedHoldId };
     }
     const released = await this.releaseRecallFence(binding);
@@ -427,7 +533,8 @@ export class HeldOrdersOrchestrator {
     }
     try {
       await lease.setRecallBinding(null);
-    } catch {
+    } catch (error) {
+      reportHeldOrderFailure("release-clear-binding", "release-failed", error, normalizedHoldId);
       return { ok: false, code: "release-failed", holdId: normalizedHoldId };
     }
     return { ok: true, code: "released", holdId: normalizedHoldId };
@@ -441,7 +548,8 @@ export class HeldOrdersOrchestrator {
         binding,
         releasedAtIso: assertIso(this.options.nowIso()),
       });
-    } catch {
+    } catch (error) {
+      reportHeldOrderFailure("release-recall-fence", "release-failed", error, binding.holdId);
       return false;
     }
   }
@@ -457,7 +565,8 @@ export class HeldOrdersOrchestrator {
         isInHeldOrderScope(claim.hold, heldOrderScope(this.options.identity))
         ? claim
         : null;
-    } catch {
+    } catch (error) {
+      reportHeldOrderFailure("load-recall-claim", "claim-failed", error, holdId, "Warning");
       return null;
     }
   }
@@ -474,7 +583,8 @@ export class HeldOrdersOrchestrator {
         fence.recallAttemptId
         ? fence
         : null;
-    } catch {
+    } catch (error) {
+      reportHeldOrderFailure("load-recall-fence", "claim-failed", error, holdId, "Warning");
       return null;
     }
   }
@@ -537,6 +647,21 @@ export class HeldOrdersOrchestrator {
     return result.authorized ? result.value : null;
   }
 
+  /**
+   * 旁路尽力写员工审计：未注入审计端口时不构造事件（也不消耗 ID）；
+   * 构造或写入失败（含设备未注册时的 AUDIT_SCOPE_REQUIRED）一律吞掉，不改变业务结果。
+   */
+  private async appendAudit(build: () => AuditEventDraft): Promise<void> {
+    const audit = this.options.audit;
+    if (!audit) return;
+    try {
+      await audit.append([build()]);
+    } catch (error) {
+      // 动作已经完成或失败是既成事实；审计故障只丢这一条记录。
+      reportHeldOrderFailure("audit-append", "AUDIT_APPEND_FAILED", error, undefined, "Warning");
+    }
+  }
+
   private async withCartLease(
     operation: (
       lease: ActivePricingCartLeasePort,
@@ -555,6 +680,27 @@ export class HeldOrdersOrchestrator {
       throw error;
     }
   }
+}
+
+/**
+ * 挂单编排器把仓储 / 购物车 lease 异常收敛成固定结果码；原始异常走诊断出口写中心日志。
+ * 只带挂单 id，不带购物车内容。默认 Error：这些失败会让收银员卡在挂单 / 取单上。
+ */
+function reportHeldOrderFailure(
+  action: string,
+  errorCode: string,
+  error: unknown,
+  holdId?: string,
+  level: "Warning" | "Error" = "Error",
+): void {
+  reportSwallowedError({
+    area: "held-order",
+    action,
+    errorCode,
+    error,
+    level,
+    context: { holdId },
+  });
 }
 
 function recallBinding(claim: RecallClaim): RecallActiveBinding {

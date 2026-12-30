@@ -1,19 +1,43 @@
 import dayjs from 'dayjs'
 import type {
+  AttendanceCashOverrideBucket,
   AttendanceEmploymentType,
   AttendanceHoursEmployeeDto,
   AttendanceHoursTotalsDto,
   AttendancePayBuckets,
+  AttendancePayCashBucketDto,
   AttendancePayMode,
   AttendancePayRateDto,
+  AttendancePayRowDto,
 } from '../../../types/attendancePayroll'
 
 // 工资口径（规格第 0.2、3 节）：后端为准，前端只用于时薪抽屉的实时试算与 mock。
 // - 转账 + 现金：转账容量 = 固定转账工时/周 × 周数，按 周日 → 周六 → 带薪假 → 公假 → 平日 依次装入；
 // - 各档用该档转账时薪，带薪假用平日转账时薪；剩余工时合计 × 现金时薪（现金只有一个价）；
 // - 先把各档工时舍到 2 位小数再乘时薪，金额舍到分，逐档相加；再 ± 每期现金补贴。
+/**
+ * 工时表 / 工资表员工姓名：有昵称时显示「全名（昵称）」，用全角括号；
+ * 昵称为空或与全名相同（忽略大小写）时只显示全名，避免「Zhan Chen（Zhan Chen）」。
+ */
+export function employeeDisplayName(name: string, nickname?: string | null): string {
+  const nick = nickname?.trim()
+  if (!nick || nick.toLowerCase() === name.trim().toLowerCase()) return name
+  return `${name}（${nick}）`
+}
+
 export const TRANSFER_FILL_ORDER = ['sunday', 'saturday', 'leave', 'publicHoliday', 'weekday'] as const
 export type PayBucketKey = (typeof TRANSFER_FILL_ORDER)[number]
+
+/** 「公假上班一律走转账」新规则的生效周期（周期起始日不早于它才生效；与后端 PayrollCalculator.PublicHolidayTransferOnlyFrom 一致）。 */
+export const PUBLIC_HOLIDAY_TRANSFER_ONLY_FROM = '2026-11-23'
+
+/**
+ * 新规则：转账 + 现金的员工，公假上班先装、整档进转账（可超出转账限额，按公假倍率价），不落现金；
+ * 全转账本来就全进转账，全现金没有公假价、公假仍按现金时薪，所以只对 Mixed 生效。更早的周期保持旧顺序。
+ */
+export function isPublicHolidayTransferOnly(payMode: AttendancePayMode, periodStart?: string | null): boolean {
+  return payMode === 'Mixed' && Boolean(periodStart) && (periodStart as string) >= PUBLIC_HOLIDAY_TRANSFER_ONLY_FROM
+}
 
 /**
  * 工时页员工姓名下的类型标签颜色：全职蓝、兼职绿、临时紫、店长洋红，一眼分得清。
@@ -76,6 +100,8 @@ export interface PayCalculationInput {
   weeks: number
   rates: PayRates
   allowance?: number
+  /** 工资周期起始日（YYYY-MM-DD）：用来判断是否适用「公假先占限额并整档进转账」的新规则；不传按旧规则。 */
+  periodStart?: string | null
 }
 
 export interface PayCalculationResult {
@@ -113,12 +139,18 @@ export function calculatePay(input: PayCalculationInput): PayCalculationResult {
   const transferBuckets = emptyBuckets()
   const cashBuckets = emptyBuckets()
   let left = capacity
-  for (const key of TRANSFER_FILL_ORDER) {
+  // 新规则：公假先装、整档进转账（装完仍占用限额，但剩余额度最低扣到 0）；其余档位按原顺序装剩下的额度。
+  const publicHolidayFirst = isPublicHolidayTransferOnly(payMode, input.periodStart)
+  const fillOrder = publicHolidayFirst
+    ? (['publicHoliday', ...TRANSFER_FILL_ORDER.filter((key) => key !== 'publicHoliday')] as PayBucketKey[])
+    : TRANSFER_FILL_ORDER
+  for (const key of fillOrder) {
     const bucketHours = round2(hours[key])
-    const take = round2(Math.min(bucketHours, Math.max(0, left)))
+    const forcedTransfer = publicHolidayFirst && key === 'publicHoliday'
+    const take = forcedTransfer ? bucketHours : round2(Math.min(bucketHours, Math.max(0, left)))
     transferBuckets[key] = take
     cashBuckets[key] = round2(bucketHours - take)
-    left -= take
+    left = forcedTransfer ? Math.max(0, left - take) : left - take
   }
 
   const missingRates: string[] = []
@@ -171,21 +203,23 @@ export function findRatesBelowMinimum(rate: PayRates & Pick<AttendancePayRateDto
 }
 
 /**
- * 公假转账时薪永远等于平日转账时薪（公司规定，后端保存时也会强制）：
- * 保存前 / 平日价变动时，把公假价同步成平日价；平日价为空则公假价也为空。
+ * 公假转账时薪的实际取值：填了就用填的（公假价按 MYOB 走，可以与平日价不同）；
+ * 留空 = 等于平日价（与后端 CreatePayRateAsync 的默认一致，平日价也为空则公假价为空）。
+ * 用于抽屉里的实时试算，避免「留空」被当成缺价。
  */
-export function syncPublicHolidayRate<T extends PayRates>(rates: T): T {
-  return { ...rates, transferPublicHolidayRate: rates.transferWeekdayRate ?? undefined }
+export function resolvePublicHolidayRate<T extends PayRates>(rates: T): T & Pick<PayRates, 'transferPublicHolidayRate'> {
+  return { ...rates, transferPublicHolidayRate: rates.transferPublicHolidayRate ?? rates.transferWeekdayRate ?? undefined }
 }
 
-/** 当前生效记录里公假价与平日价不一致（以后端 publicHolidayRateMismatch 为准；全现金恒为 false）。 */
-export function hasPublicHolidayRateMismatch(rate: Pick<AttendancePayRateDto, 'publicHolidayRateMismatch'>): boolean {
-  return rate.publicHolidayRateMismatch === true
-}
-
-/** 列表里公假价与平日价不一致的员工数（只反映当前已加载的分店 / 筛选结果）。 */
-export function countPublicHolidayRateMismatch(rates: readonly Pick<AttendancePayRateDto, 'publicHolidayRateMismatch'>[]): number {
-  return rates.filter(hasPublicHolidayRateMismatch).length
+/**
+ * 改平日价时，若公假价此前恰好等于平日价（旧规则「公假恒等于平日价」留下的记录，或用户本来就想同价），
+ * 就把公假价清空让它继续跟随平日价，避免改了平日价、公假价却悄悄停在旧值。
+ * 公假价与平日价不同（例如按 MYOB 的 ×2.25）时不动。
+ */
+export function followWeekdayRateChange<T extends PayRates>(current: T, patch: Partial<PayRates>): T {
+  const changed = 'transferWeekdayRate' in patch && patch.transferWeekdayRate !== current.transferWeekdayRate
+  const following = current.transferPublicHolidayRate != null && current.transferPublicHolidayRate === current.transferWeekdayRate
+  return { ...current, ...patch, ...(changed && following && !('transferPublicHolidayRate' in patch) ? { transferPublicHolidayRate: undefined } : {}) }
 }
 
 // ===== 周期 =====
@@ -281,6 +315,72 @@ export function formatSignedMoney(value: number | null | undefined, empty = '—
   return `${value > 0 ? '+' : ''}${formatMoney(value)}`
 }
 
+// ===== 公假 / 带薪假「现金金额」手填 =====
+
+/** 手填金额上限，与后端 MaxCashOverrideAmount 一致（防止多敲一位数）。 */
+export const CASH_OVERRIDE_MAX = 100000
+
+/** 可以手填现金金额的两档：前端键、后端档位名（PayrollBucket 枚举名）与表格列。 */
+export const CASH_OVERRIDE_BUCKETS = [
+  { key: 'publicHoliday', apiBucket: 'PublicHoliday' },
+  { key: 'leave', apiBucket: 'Leave' },
+] as const satisfies readonly { key: 'publicHoliday' | 'leave'; apiBucket: AttendanceCashOverrideBucket }[]
+
+export type CashOverrideBucketKey = (typeof CASH_OVERRIDE_BUCKETS)[number]['key']
+
+/**
+ * 工资表现金区要显示的手填档（「公假 $」「假 $」列）：本期至少有一人这一档可手填（有现金工时），
+ * 或存着手填值（含因改成全转账而没生效的，要让店长看到告警）时才显示；全员都在转账里时整列隐藏。
+ * 导出不受影响，仍固定带这两列。
+ */
+export function visibleCashOverrideBuckets(
+  rows: readonly Pick<AttendancePayRowDto, 'cash'>[],
+): (typeof CASH_OVERRIDE_BUCKETS)[number][] {
+  return CASH_OVERRIDE_BUCKETS.filter(({ key }) => rows.some((row) => {
+    const bucket = row.cash[key]
+    return bucket.editable || bucket.isManual || (bucket.manualAmount !== null && bucket.manualAmount !== undefined)
+  }))
+}
+
+/**
+ * 本页手填汇总：手填了几项，手填合计比系统值多（正）或少（负）多少。
+ * 只数「已生效」的手填（isManual）；有手填但这一档已没有现金工时而没生效的不数，那种情况行上另有告警。
+ */
+export function summarizeCashOverrides(rows: readonly Pick<AttendancePayRowDto, 'cash'>[]): { count: number; delta: number } {
+  let count = 0
+  let cents = 0
+  for (const row of rows) {
+    for (const { key } of CASH_OVERRIDE_BUCKETS) {
+      const bucket = row.cash[key]
+      if (!bucket.isManual) continue
+      count += 1
+      cents += Math.round((bucket.amount - bucket.systemAmount) * 100)
+    }
+  }
+  return { count, delta: cents / 100 }
+}
+
+/** 输入框提交时该做什么：不用请求 / 保存手填金额 / 清除手填（恢复系统值）。 */
+export type CashOverrideCommit = { kind: 'none' } | { kind: 'save'; amount: number } | { kind: 'clear' }
+
+/**
+ * 失焦或回车时的判定。
+ * - 清空输入：已有手填 → 清除（恢复系统值）；没有手填 → 什么都不做（输入框回到系统值）；
+ * - 值没变（与当前显示的金额相同）→ 不发请求，免得失焦就产生一条手填；
+ * - 其余 → 保存，金额舍到 2 位小数、不低于 0、不超过上限。
+ */
+export function resolveCashOverrideCommit(
+  bucket: Pick<AttendancePayCashBucketDto, 'amount' | 'isManual'>,
+  input: number | null | undefined,
+): CashOverrideCommit {
+  if (input === null || input === undefined || Number.isNaN(input)) {
+    return bucket.isManual ? { kind: 'clear' } : { kind: 'none' }
+  }
+  const amount = Math.min(CASH_OVERRIDE_MAX, Math.max(0, round2(input)))
+  if (amount === bucket.amount) return { kind: 'none' }
+  return { kind: 'save', amount }
+}
+
 /** 后端没给合计时，按各天相加兜底（各天已是 2 位小数）。 */
 export function summarizeEmployeeHours(employee: AttendanceHoursEmployeeDto): AttendanceHoursTotalsDto {
   if (employee.totals) return employee.totals
@@ -304,4 +404,36 @@ export function summarizeEmployeeHours(employee: AttendanceHoursEmployeeDto): At
   result.leave = round2(result.sick + result.annual + result.cashOut + result.publicHolidayPay)
   result.total = round2(result.weekday + result.saturday + result.sunday + result.publicHoliday + result.leave)
   return result
+}
+
+/** 「生日后时薪还没按新年龄更新」待办的一项（来自个人时薪表接口的 birthdayReviewHint）。 */
+export interface BirthdayRateReview {
+  userGuid: string
+  userName: string
+  /** 那次生日（YYYY-MM-DD）。 */
+  date: string
+  /** 生日当天满的岁数。 */
+  age: number
+}
+
+/**
+ * 从时薪列表里挑出「生日后时薪没更新」的待办。
+ * - periodEnd 不传：全部（个人时薪表标签上的红点计数用）；
+ * - 传了：只留生日 ≤ 该期最后一天的人——工时表 / 工资表从「生日之后最近的一期」起才提示，生日之前的旧期不提示；
+ *   此后每一期都会继续出现，直到有人把时薪改好（后端不再返回 hint）。
+ * 按生日先后、再按姓名排序，展示顺序稳定。
+ */
+export function birthdayRateReviews(rates: readonly AttendancePayRateDto[], periodEnd?: string | null): BirthdayRateReview[] {
+  const reviews: BirthdayRateReview[] = []
+  for (const rate of rates) {
+    if (!rate.birthdayReviewHint || !rate.birthdayReviewDate || rate.birthdayReviewAge == null) continue
+    if (periodEnd && rate.birthdayReviewDate > periodEnd) continue
+    reviews.push({
+      userGuid: rate.userGuid,
+      userName: rate.userName ?? rate.userGuid,
+      date: rate.birthdayReviewDate,
+      age: rate.birthdayReviewAge,
+    })
+  }
+  return reviews.sort((a, b) => a.date.localeCompare(b.date) || a.userName.localeCompare(b.userName))
 }

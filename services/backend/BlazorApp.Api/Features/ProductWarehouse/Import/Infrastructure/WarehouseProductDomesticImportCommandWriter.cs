@@ -649,7 +649,10 @@ internal sealed class WarehouseProductDomesticImportCommandWriter : ProductWareh
                 action: "Import",
                 source: "NonDomesticImport",
                 actorName: effectiveUpdatedBy,
-                batchGuid: importBatchGuid
+                batchGuid: importBatchGuid,
+                // 导入只是把已有商品挂进仓库列表，并没有改零售价；但仓库行的 OEMPrice 占位为 0，
+                // 变更历史里「有效零售价」会从商品原价变成 0，若不跳过会给各分店生成「零售价 → $0.00」的改价任务。
+                skipPriceTasks: true
             );
 
             // 提交事务

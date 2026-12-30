@@ -3591,6 +3591,37 @@ class ScreenLinklyOperator implements LinklyOperatorRuntimePort {
   }
 }
 
+test("刷卡结果未知也能去支付恢复中心继续收银；购物券不能移交，不显示入口", async () => {
+  for (const provider of ["square", "voucher"] as const) {
+    const runtime = new ScreenPaymentRuntime();
+    runtime.recovery = snapshot({
+      status: "unknown",
+      provider,
+      attemptId: `attempt-${provider}-unknown`,
+      errorCode: "PAYMENT_STATUS_UNKNOWN",
+      allowedActions: actions({ recover: true }),
+    });
+    const opened = jest.fn();
+    const screen = await render(
+      <PaymentScreen
+        locale="zh"
+        onBack={() => undefined}
+        onOpenRecoveryCenter={opened}
+        presenter={screenPresenter(runtime)}
+        showStatusStrip={false}
+      />,
+    );
+    await waitFor(() => expect(screen.getByTestId("payment-recover")).toBeTruthy());
+    if (provider === "voucher") {
+      expect(screen.queryByTestId("payment-open-recovery-center")).toBeNull();
+    } else {
+      await fireEvent.press(screen.getByTestId("payment-open-recovery-center"));
+      expect(opened).toHaveBeenCalledTimes(1);
+    }
+    await screen.unmount();
+  }
+});
+
 function screenPresenter(
   runtime: ScreenPaymentRuntime,
   linklyOperator?: LinklyOperatorRuntimePort,

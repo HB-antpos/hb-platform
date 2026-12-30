@@ -3,7 +3,9 @@ import assert from 'node:assert/strict'
 import {
   ALL_STORES_TOKEN,
   STORE_SIDEBAR_DOCK_MIN_WIDTH,
+  STORE_SIDEBAR_TABLE_DOCK_MIN_WIDTH,
   buildStoreSections,
+  collapseToSingleStore,
   filterStoreOptions,
   getRelativeWeekOffset,
   moveActiveIndex,
@@ -14,6 +16,7 @@ import {
   safeStorageGet,
   safeStorageSet,
   shouldDockSidebar,
+  toggleStoreCode,
 } from './storePickerLogic'
 
 const stores = [
@@ -73,6 +76,14 @@ assert.equal(dock({ containerWidth: 900, preference: 'docked' }), true) // 用�
 assert.equal(dock({ preference: 'floating' }), false)
 assert.equal(dock({ phone: true, preference: 'docked' }), false) // 手机永远不展开
 assert.equal(dock({ storeCount: 1, preference: 'docked' }), false) // 只有 1 家不显示
+// 表格页签（考勤记录 / 打卡记录等）放宽到约 940px：表格本来就能横向滚动
+assert.equal(STORE_SIDEBAR_TABLE_DOCK_MIN_WIDTH, 940)
+assert.equal(dock({ containerWidth: 1000, dockMinWidth: STORE_SIDEBAR_TABLE_DOCK_MIN_WIDTH }), true)
+assert.equal(dock({ containerWidth: STORE_SIDEBAR_TABLE_DOCK_MIN_WIDTH, dockMinWidth: STORE_SIDEBAR_TABLE_DOCK_MIN_WIDTH }), true)
+assert.equal(dock({ containerWidth: STORE_SIDEBAR_TABLE_DOCK_MIN_WIDTH - 1, dockMinWidth: STORE_SIDEBAR_TABLE_DOCK_MIN_WIDTH }), false)
+assert.equal(dock({ containerWidth: 1000 }), false) // 不传阈值仍按周排班：1000px 放不下 7 天
+assert.equal(dock({ containerWidth: 900, preference: 'docked', dockMinWidth: STORE_SIDEBAR_TABLE_DOCK_MIN_WIDTH }), true) // 偏好优先于宽度
+assert.equal(dock({ containerWidth: 1400, preference: 'floating', dockMinWidth: STORE_SIDEBAR_TABLE_DOCK_MIN_WIDTH }), false)
 
 assert.equal(parseSidebarPreference('docked'), 'docked')
 assert.equal(parseSidebarPreference('floating'), 'floating')
@@ -103,5 +114,15 @@ const memory = new Map<string, string>()
 const store = { getItem: (k: string) => memory.get(k) ?? null, setItem: (k: string, v: string) => { memory.set(k, v) } }
 safeStorageSet(store, 'k', 'v')
 assert.equal(safeStorageGet(store, 'k'), 'v')
+
+// 多选：点选切换（保持点选顺序、不改原数组）；关掉多选时收回成单选
+const picked = ['1014', '1011']
+assert.deepEqual(toggleStoreCode(picked, '1017'), ['1014', '1011', '1017'], '没选的加到末尾')
+assert.deepEqual(toggleStoreCode(picked, '1014'), ['1011'], '已选的取消')
+assert.deepEqual(toggleStoreCode([], '1014'), ['1014'])
+assert.deepEqual(picked, ['1014', '1011'], '不改原数组')
+assert.deepEqual(collapseToSingleStore(['1014', '1011']), ['1014'], '多家只留第一家')
+assert.deepEqual(collapseToSingleStore(['1011']), ['1011'], '只选一家不变')
+assert.deepEqual(collapseToSingleStore([]), [], '没选（不限分店）不变')
 
 console.log('storePickerLogic tests passed')

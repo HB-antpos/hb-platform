@@ -79,6 +79,76 @@ test("primary scene delegate adopts the AppDelegate main window without restarti
     source,
     /existingWindowScene\.activationState\s*!=\s*\.unattached/,
   );
+});
+
+test("primary scene registers the external customer display as an iOS 27 scene accessory", async () => {
+  const source = await read("ios/HBPrimarySceneDelegate.swift");
+
+  // iOS 27 SDK 起只声明 Info.plist 场景清单不会再建外屏场景，外屏只会整屏镜像。
+  assert.match(
+    source,
+    /makeKeyAndVisible\(\)\s*\n\s*Self\.registerExternalDisplayAccessory\(on:\s*appWindow\.rootViewController\)/,
+  );
+  assert.match(source, /#if compiler\(>=6\.4\)/);
+  assert.match(source, /#available\(iOS 27\.0, \*\)/);
+  assert.match(
+    source,
+    /UISceneConfiguration\(\s*name:\s*"HB External Customer Display",\s*sessionRole:\s*\.windowExternalDisplayNonInteractive\s*\)/,
+  );
+  assert.match(
+    source,
+    /configuration\.delegateClass\s*=\s*HBExternalDisplaySceneDelegate\.self/,
+  );
+  assert.match(
+    source,
+    /registerSceneAccessory\(\s*\.externalNonInteractive\(sceneConfiguration:\s*configuration\)\s*\)/,
+  );
+  assert.match(source, /registration\.isEnabled\s*=\s*true/);
+  assert.match(source, /externalDisplayAccessoryOwner\s*===\s*controller/);
+});
+
+test("external display registration follows the main window when its root view controller is replaced", async () => {
+  const source = await read("ios/HBPrimarySceneDelegate.swift");
+
+  // expo-updates 异步启动完成后会整个换掉主窗口根控制器；外屏登记挂在控制器上，必须跟着换。
+  assert.match(
+    source,
+    /appWindow\.observe\(\\\.rootViewController\)[\s\S]*?MainActor\.assumeIsolated\s*\{[\s\S]*?Self\.registerExternalDisplayAccessory\(\s*on:\s*observedWindow\.rootViewController\s*\)/,
+  );
+  // 换登记前先撤掉旧控制器上的那一份，避免两份登记并存。
+  assert.match(
+    source,
+    /previousOwner\.unregisterSceneAccessory\([\s\S]*?controller\.registerSceneAccessory\(/,
+  );
+  // 主场景断开时停止观察。
+  assert.match(source, /rootViewControllerObservation\s*=\s*nil/);
+});
+
+test("the external customer display never becomes the application key window", async () => {
+  const [coordinator, patch, installed] = await Promise.all([
+    read("ios/HBExternalDisplayCoordinator.swift"),
+    read("../../../../patches/react-native+0.81.5.patch"),
+    read("../../../../node_modules/react-native/React/Base/RCTUtils.mm"),
+  ]);
+
+  // 外屏窗口只要可见即可；一旦成为 key window，主界面会按外屏尺寸排版、系统弹窗也会弹到客显上。
+  assert.doesNotMatch(coordinator, /makeKeyAndVisible|\.makeKey\(\)/);
+  assert.equal(coordinator.match(/window\.isHidden = false/g)?.length, 2);
+
+  // React Native 从无序的 connectedScenes 里挑关键窗口：补丁与安装后的源码都必须只认应用主场景。
+  const onlyApplicationScenes =
+    /!\[scene\.session\.role isEqualToString:UIWindowSceneSessionRoleApplication\]/;
+  assert.match(patch, onlyApplicationScenes);
+  assert.match(installed, onlyApplicationScenes);
+});
+
+test("primary scene delegate keeps window handoff guards", async () => {
+  const source = await read("ios/HBPrimarySceneDelegate.swift");
+
+  assert.match(
+    source,
+    /existingWindowScene\.activationState\s*!=\s*\.unattached/,
+  );
   assert.match(source, /existingWindowScene\s*!==\s*windowScene/);
   assert.match(source, /openURLContexts/);
   assert.match(source, /continue userActivity/);

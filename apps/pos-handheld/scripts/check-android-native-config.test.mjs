@@ -226,7 +226,15 @@ test("Android printer drops a ready SPP session when its ACL link or the adapter
     /private fun handleBluetoothTurnedOff[\s\S]*?failConnect\([\s\S]*?clearConnectedTransport\(\)[\s\S]*?connectionState = "disconnected"/,
   );
   assert.match(source, /OnDestroy[\s\S]*?unregisterLinkStateReceiver\(\)/);
-  assert.match(source, /registerReceiver\(linkStateReceiver, filter, Context\.RECEIVER_NOT_EXPORTED\)/);
+  // 蓝牙广播由蓝牙进程发出，安卓 13 起 NOT_EXPORTED 收不到；这几个都是受保护广播，导出也无法伪造。
+  assert.match(source, /registerReceiver\(linkStateReceiver, filter, Context\.RECEIVER_EXPORTED\)/);
+  assert.match(source, /registerReceiver\(\s*classicScanReceiver,\s*filter,\s*Context\.RECEIVER_EXPORTED,?\s*\)/);
+  // 双模打印机的低功耗链路事件既不能断开串口连接，也不能取消一次真正的串口断开。
+  assert.match(source, /private val linkStateReceiver[\s\S]*?isLeLinkEvent\(intent\)[\s\S]*?scheduleSppLinkLoss/);
+  assert.match(source, /private fun isLeLinkEvent[\s\S]*?EXTRA_TRANSPORT[\s\S]*?TRANSPORT_LE/);
+  // 经典发现可能回报纯低功耗设备，和已配对列表用同一套过滤。
+  assert.match(source, /ACTION_FOUND ->[\s\S]*?isClassicCapable\(device\)[\s\S]*?addDiscoveredDevice\(device, TransportKind\.SPP/);
+  assert.equal(source.match(/isClassicCapable\(device\)/g)?.length, 2);
 });
 
 test("printer operation ids are exclusive and uncertain writes never switch or replay transports", async () => {

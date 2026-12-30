@@ -23,11 +23,14 @@ case "$component" in
     (
       cd apps/mobile
       # 保留仓库内的打印机等原生定制，只同步配置并刷新本地 Expo 模块自动链接。
-      EXPO_NO_TELEMETRY=1 npx expo prebuild --platform android --no-install
+      # Expo SDK 58 起 prebuild 默认先清空再重建原生目录，必须显式 --no-clean，
+      # 否则会删掉入库的 HbPrinter 等定制，CI 编译的就成了模板工程而不是仓库里的工程。
+      EXPO_NO_TELEMETRY=1 npx expo prebuild --platform android --no-install --no-clean
     )
     bash apps/mobile/android/gradlew \
       -p apps/mobile/android \
       :hb-app-installer:testDebugUnitTest \
+      :hb-intercom:testDebugUnitTest \
       :app:compileDebugKotlin \
       :app:processDebugResources \
       -PreactNativeArchitectures=arm64-v8a \
@@ -55,6 +58,23 @@ case "$component" in
       -p apps/pos-handheld/android \
       "${gradle_tasks[@]}" \
       -PreactNativeArchitectures=arm64-v8a \
+      --no-daemon
+    ;;
+  device-agent-android)
+    # 设备管家（apps/device-agent-android）是纯 Kotlin 的独立 Gradle 工程：不依赖 npm，也没有 prebuild。
+    gradle_tasks=(
+      :app:testDebugUnitTest
+      :app:assembleDebug
+    )
+    # 与手持端一致：PR 只做编译与单元测试，lint 留给 weekly 全量。
+    if [[ "$profile" == "weekly" ]]; then
+      gradle_tasks+=(:app:lintDebug)
+    else
+      echo "PR profile 跳过 :app:lintDebug；Android lint 由 weekly 执行。"
+    fi
+    bash apps/device-agent-android/gradlew \
+      -p apps/device-agent-android \
+      "${gradle_tasks[@]}" \
       --no-daemon
     ;;
   *)

@@ -8,6 +8,12 @@ import type {
 } from "@hb/pos-domain/core/contracts/repositories";
 import type { OrderSyncPort, SyncOrderResult } from "@hb/pos-domain/core/contracts/sync";
 
+/**
+ * 服务端已经收下订单，只差后续的本地工作（查代金券余额、出余额联），所以还要重试。
+ * 这个代码会写进上传队列：大屏靠它判断原单已到服务端，等着原单的退货单可以先传。
+ */
+export const ORDER_ACCEPTED_FOLLOW_UP_PENDING = "ORDER_ACCEPTED_FOLLOW_UP_PENDING";
+
 export interface SyncSecurityPort {
   lockDevice(reason: string): Promise<void>;
 }
@@ -164,6 +170,8 @@ export class PosSyncCoordinator {
   private readonly timer: SyncRetryTimerPort;
   private inFlight: Promise<SyncDrainReport> | undefined;
   private rerunRequested = false;
+  /** 最近一次上传是否因连不上服务器（含超时）失败；每轮 drain 重新判断。 */
+  private serverUnreachable = false;
   private scheduledDrain: unknown | undefined;
   private stopped = false;
   private shutdownPromise: Promise<void> | undefined;
@@ -289,19 +297,31 @@ export class PosSyncCoordinator {
 
   private async drainUntilQuiescent(): Promise<SyncDrainReport> {
     const report = emptyReport();
+    this.serverUnreachable = false;
     do {
       this.rerunRequested = false;
       await this.drainInternal(report);
       // 中文注释：计算下一次定时唤醒本身也会跨越异步数据库读取；
       // 该窗口内的新提交必须参与同一重跑判断，不能在返回前被吞掉。
       await this.scheduleNextReadyDrain();
-    } while (!this.stopped && this.rerunRequested);
+    } while (!this.shouldYield() && this.rerunRequested);
     return report;
+  }
+
+  /**
+   * 关闭时停；有切换（换刷卡通道、更新 App 等）在等本轮结束、而服务器又连不上时也停。
+   * 连不上时每一项都要等到超时，积压几单就会超过切换的等待上限：断网时启用 Zeller 因此永远失败。
+   * 没传的仍在本机，切换结束或 App 重启后接着补传。服务器正常时不让路，切换前照旧把本轮传完。
+   */
+  private shouldYield(): boolean {
+    return this.stopped ||
+      (this.serverUnreachable &&
+        this.options.operationLease?.isReleaseRequested?.() === true);
   }
 
   private async drainInternal(report: MutableSyncDrainReport): Promise<void> {
     while (true) {
-      if (this.stopped) return;
+      if (this.shouldYield()) return;
       const leases = await this.options.outbox.leaseReady(
         this.outboxBatchSize,
         this.leaseSeconds,
@@ -311,19 +331,19 @@ export class PosSyncCoordinator {
       for (let index = 0; index < leases.length; index += 1) {
         const item = leases[index]!;
         // 已取到的后续租约由下次 runtime 恢复处理；只让正在执行的一项完成终态。
-        if (this.stopped) {
+        if (this.shouldYield()) {
           await this.releaseUnstartedLeases(leases.slice(index));
           return;
         }
         await this.syncOutboxItem(item, report);
       }
     }
-    if (this.stopped) return;
+    if (this.shouldYield()) return;
     await this.syncPendingAudits(report);
-    if (this.stopped) return;
+    if (this.shouldYield()) return;
     // 现金进出先于日结：两者互相隔离，任一方的失败都不能阻塞另一方。
     await this.syncCashMovements();
-    if (this.stopped) return;
+    if (this.shouldYield()) return;
     await this.syncDailyCloses();
   }
 
@@ -335,7 +355,7 @@ export class PosSyncCoordinator {
     const upload = this.options.cashMovementUpload;
     if (!upload) return;
     try {
-      await upload.drain({ shouldStop: () => this.stopped });
+      await upload.drain({ shouldStop: () => this.shouldYield() });
     } catch {
       // 读取/上传基础设施故障保持现金进出 pending，不改变其它上传的 drain 结果。
     }
@@ -349,7 +369,7 @@ export class PosSyncCoordinator {
     const upload = this.options.dailyCloseUpload;
     if (!upload) return;
     try {
-      await upload.drain({ shouldStop: () => this.stopped });
+      await upload.drain({ shouldStop: () => this.shouldYield() });
     } catch {
       // 读取/上传基础设施故障保持日结 pending，不改变订单与审计的 drain 结果。
     }
@@ -387,6 +407,7 @@ export class PosSyncCoordinator {
       return;
     }
     const result = await this.options.auditUploader.uploadOutbox(item.payloadJson);
+    this.noteReachability(result);
     if (result.kind === "uploaded") {
       await this.options.outbox.markSucceeded(item);
       report.orderSucceeded += 1;
@@ -411,6 +432,7 @@ export class PosSyncCoordinator {
     orderBlocked: number;
     orderRejected: number;
   }): Promise<void> {
+    this.noteReachability(result);
     if (result.kind === "synced") {
       // 后端 AlreadySynced 表明同一 OrderGuid 已完成；本地应视作成功而不是重试。
       await this.options.outbox.markSucceeded(item);
@@ -418,7 +440,8 @@ export class PosSyncCoordinator {
       return;
     }
     if (result.kind === "retry") {
-      await this.retry(item, result.code === "ORDER_SYNC_QUANTITY_UNSUPPORTED"
+      await this.retry(item, result.code === "ORDER_SYNC_QUANTITY_UNSUPPORTED" ||
+        result.code === ORDER_ACCEPTED_FOLLOW_UP_PENDING
         ? result.code
         : `SYNC_${result.failure.toUpperCase()}`);
       report.orderRetried += 1;
@@ -458,6 +481,7 @@ export class PosSyncCoordinator {
         }
         return;
       }
+      this.noteReachability(result);
       if (result.kind === "uploaded") {
         await this.markAuditsUploaded(events.map((event) => event.eventId));
         report.auditUploaded += events.length;
@@ -538,6 +562,10 @@ export class PosSyncCoordinator {
     return new Date(this.options.now().getTime() + 30 * 60_000).toISOString();
   }
 
+  private noteReachability(result: SyncOrderResult | AuditUploadResult): void {
+    this.serverUnreachable = result.kind === "retry" && result.failure === "network";
+  }
+
   private async retry(item: OutboxLease, errorCode: string): Promise<void> {
     await this.options.outbox.releaseRetry(item, this.nextRetryAt(item.attemptCount), errorCode);
   }
@@ -546,11 +574,11 @@ export class PosSyncCoordinator {
     leases: readonly OutboxLease[],
   ): Promise<void> {
     for (const lease of leases) {
-      // 关闭期间未开始的 lease 必须立即归还；否则订单保持 Syncing 直到原 lease 超时。
+      // 关闭或让路时未开始的 lease 必须立即归还；否则订单保持 Syncing 直到原 lease 超时。
       await this.options.outbox.releaseRetry(
         lease,
         this.options.now().toISOString(),
-        "SYNC_RUNTIME_SHUTDOWN",
+        this.stopped ? "SYNC_RUNTIME_SHUTDOWN" : "SYNC_YIELDED_TO_TRANSITION",
       );
     }
   }

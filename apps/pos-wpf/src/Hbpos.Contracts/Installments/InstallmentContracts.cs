@@ -226,7 +226,10 @@ public sealed record InstallmentRepaymentClaimResolveRequest(
 public sealed record InstallmentRepaymentClaimCommitRequest(
     string? Reference = null,
     string? ReservationToken = null,
-    IReadOnlyList<CardTransactionDto>? CardTransactions = null);
+    IReadOnlyList<CardTransactionDto>? CardTransactions = null,
+    // 现金还款时顾客递来的金额与找零。可选、只能加在末尾：旧收银端不带，服务端按「没有」处理。
+    decimal? CashTenderedAmount = null,
+    decimal? CashChangeAmount = null);
 
 public sealed record InstallmentRepaymentClaimDto(
     Guid InstallmentGuid,
@@ -317,7 +320,10 @@ public sealed record InstallmentPaymentCommandDto(
     string? Reference,
     string? ReservationToken = null,
     IReadOnlyList<CardTransactionDto>? CardTransactions = null,
-    string? IdempotencyKey = null);
+    string? IdempotencyKey = null,
+    // 现金首付时顾客递来的金额与找零。可选、只能加在末尾：旧收银端不带，服务端按「没有」处理。
+    decimal? CashTenderedAmount = null,
+    decimal? CashChangeAmount = null);
 
 public sealed record InstallmentCreateRequest(
     Guid InstallmentGuid,
@@ -356,7 +362,10 @@ public sealed record InstallmentAppendPaymentRequest(
     string? Reference,
     string? ReservationToken = null,
     IReadOnlyList<CardTransactionDto>? CardTransactions = null,
-    string? IdempotencyKey = null);
+    string? IdempotencyKey = null,
+    // 现金还款时顾客递来的金额与找零。可选、只能加在末尾：旧收银端不带，服务端按「没有」处理。
+    decimal? CashTenderedAmount = null,
+    decimal? CashChangeAmount = null);
 
 public sealed record InstallmentAppendPaymentResponse(
     Guid InstallmentGuid,
@@ -637,7 +646,10 @@ public sealed record InstallmentPaymentDto(
     IReadOnlyList<CardTransactionDto>? CardTransactions = null,
     string? IdempotencyKey = null,
     [property: JsonIgnore] string? ReservationToken = null,
-    string? CashierName = null);
+    string? CashierName = null,
+    // 这笔现金付款的实收与找零（收款收银机上传、服务端另表存下）。没有存过为 null；旧服务端不返回。
+    decimal? CashTenderedAmount = null,
+    decimal? CashChangeAmount = null);
 
 public sealed record InstallmentPickupInfoDto(
     DateTimeOffset PickedUpAt,

@@ -2,6 +2,7 @@ import { useAppTranslation } from "@/shared/i18n/use-app-translation";
 import en from "@/locales/en/appDownloads.json";
 import zh from "@/locales/zh/appDownloads.json";
 import type { ConfirmationLabels, PolicyField } from "./logic";
+import { parseUtcTimestamp } from "./ota-assignments-logic";
 
 export type Copy = typeof zh;
 
@@ -42,6 +43,21 @@ export function confirmationLabels(copy: Copy): ConfirmationLabels {
 
 export function fieldLabels(copy: Copy, fields: PolicyField[]) {
   return fields.map((field) => copy.editor.fields[field]);
+}
+
+/**
+ * 发布中心接口（构建、发布、策略、覆盖）的时间语义都是 UTC，但后端可能返回不带 Z 的字符串，
+ * 直接 new Date 会被当成本地时间而差出一个时区。这里缺时区时按 UTC 解析，再转成本地时间显示，
+ * 与 Web 的 formatAppDownloadLocalDateTime 同口径。解析不了时退回 formatDateTime 的原有行为。
+ */
+export function formatUtcDateTime(
+  value: string | null | undefined,
+  withTime = true,
+) {
+  return formatDateTime(
+    parseUtcTimestamp(value)?.toISOString() ?? value,
+    withTime,
+  );
 }
 
 /** 本地时区的 YYYY-MM-DD HH:mm；无法解析时原样返回，空值显示破折号。 */

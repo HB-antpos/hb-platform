@@ -8,7 +8,8 @@ export type StorePriceUpdateTaskKind = 'PriceUpdate' | 'LabelOnly'
 export type StorePriceUpdateTaskStatus = 'Pending' | 'Completed' | 'Cancelled'
 export type StorePriceUpdateCompletionMode = 'Printed' | 'MarkedReplaced' | 'KeptStorePrice' | 'PriceAligned'
 export type StorePriceUpdateStoreState = 'Completed' | 'LabelOnly' | 'PriceUpdate' | 'Skipped'
-export type SuggestedDiscountSource = 'WarehouseProducts' | 'MobileWarehouse' | 'BatchUpdate'
+// Planogram = 商品陈列图设计器里就地设建议折扣。
+export type SuggestedDiscountSource = 'WarehouseProducts' | 'MobileWarehouse' | 'BatchUpdate' | 'Planogram'
 
 export interface StorePriceUpdateTask {
   id: number

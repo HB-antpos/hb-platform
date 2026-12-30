@@ -18,9 +18,18 @@ const { getConfig } = require("expo/config");
 
 export const POS_IPAD_PRODUCTION_CHANNEL = "pos-ipad-production";
 export const POS_IPAD_RELEASE_CHANNEL_PREFIX = "pos-ipad-release-";
+// 安卓平板发布的 channel 必须带这个前缀；iOS 发布禁止使用，后台登记时同样按此校验。
+export const POS_IPAD_ANDROID_RELEASE_CHANNEL_PREFIX = "pos-ipad-release-android-";
 export const EAS_CLI_VERSION = "21.3.0";
 
-const PLATFORM = "ios";
+// 同一个 hb-pos-ipad 项目既出 iPad（ios）也出安卓平板（android）；EAS Update 按平台分别发布、分别登记。
+// 缺省 ios：现有 iPad 发布命令一个参数都不用改。
+const DEFAULT_PLATFORM = "ios";
+const SUPPORTED_PLATFORMS = Object.freeze(["ios", "android"]);
+const UPDATE_ID_FIELDS = Object.freeze({
+  ios: "iosUpdateId",
+  android: "androidUpdateId",
+});
 const REGISTRATION_PATH = "/api/pos-ipad/ota-releases";
 const PREFLIGHT_PATH = `${REGISTRATION_PATH}/preflight`;
 const READ_ONLY_SERVICE_TOKEN_PREFIX = "hbsvc_";
@@ -29,6 +38,7 @@ const APP_ROOT = fileURLToPath(new URL("../", import.meta.url));
 const EMPTY_EAS_RESULT = Object.freeze({
   updateGroupId: "",
   iosUpdateId: "",
+  androidUpdateId: "",
   channel: "",
   runtimeVersion: "",
   gitCommitHash: "",
@@ -47,11 +57,13 @@ function requireReleaseReporterConfig(environment) {
 
 const HELP_TEXT = `
 用法：
-  node scripts/publish-ota-release.mjs --runtime-version <version> --release-channel <channel> --message <message>
+  node scripts/publish-ota-release.mjs [--platform ios|android] --runtime-version <version> --release-channel <channel> --message <message>
 
 参数：
+  --platform <ios|android>      发布平台：ios = iPad（缺省），android = 安卓平板。两个平台分别发布、分别登记。
   --runtime-version <version>   OTA 目标 runtimeVersion；必须等于当前 resolved appVersion。
-  --release-channel <channel>   本次 release 独立 channel，必须以 ${POS_IPAD_RELEASE_CHANNEL_PREFIX} 开头。
+  --release-channel <channel>   本次 release 独立 channel，必须以 ${POS_IPAD_RELEASE_CHANNEL_PREFIX} 开头；
+                                安卓平板必须以 ${POS_IPAD_ANDROID_RELEASE_CHANNEL_PREFIX} 开头，iPad 不能用这个前缀。
   --message <message>           EAS Update 发布说明。
   --project-id <uuid>           专用 EAS projectId；默认读取 EXPO_PUBLIC_HBPOS_EAS_PROJECT_ID。
   --center-base-url <url>       Center 根地址；默认读取 HBPOS_OTA_CENTER_BASE_URL。
@@ -61,19 +73,21 @@ const HELP_TEXT = `
   --help, -h                    显示帮助。
 
 ${POS_IPAD_PRODUCTION_CHANNEL} 仅用于原生 bootstrap，不得发布 release 内容。
-每次正式发布必须使用新的独立 release channel，平台固定为 iOS。
+每次正式发布必须使用新的独立 release channel；一次只发一个平台。
 本脚本只登记 release，不创建或激活 rollout。
 `;
 
-export function parseEasUpdateOutput(output) {
+export function parseEasUpdateOutput(output, platform = DEFAULT_PLATFORM) {
   const parsed = parseJsonSafely(output);
   if (!parsed) return { ...EMPTY_EAS_RESULT };
 
   const objects = collectObjects(parsed);
-  const iosUpdate = objects.find(
+  // 只取本次平台的那条 update；另一平台的 ID 一律留空，绝不混登。
+  const platformUpdate = objects.find(
     (candidate) =>
-      stringField(candidate, ["platform"]).toLowerCase() === PLATFORM,
+      stringField(candidate, ["platform"]).toLowerCase() === platform,
   );
+  const updateIdField = UPDATE_ID_FIELDS[platform];
   const groupObject = objects.find((candidate) =>
     asObject(candidate.group),
   );
@@ -82,16 +96,18 @@ export function parseEasUpdateOutput(output) {
     firstStringFromObjects(objects, ["group"]) ||
     stringField(groupObject?.group, ["id"]);
 
+  const platformUpdateId =
+    firstStringFromObjects(objects, [updateIdField]) ||
+    stringField(platformUpdate, ["id", "updateId"]);
   return {
     updateGroupId,
-    iosUpdateId:
-      firstStringFromObjects(objects, ["iosUpdateId"]) ||
-      stringField(iosUpdate, ["id", "updateId"]),
+    iosUpdateId: platform === "ios" ? platformUpdateId : "",
+    androidUpdateId: platform === "android" ? platformUpdateId : "",
     channel: firstStringFromObjects(objects, [
       "channel",
     ]),
     runtimeVersion:
-      stringField(iosUpdate, ["runtimeVersion"]) ||
+      stringField(platformUpdate, ["runtimeVersion"]) ||
       firstStringFromObjects(objects, ["runtimeVersion"]),
     gitCommitHash: firstStringFromObjects(objects, [
       "gitCommitHash",
@@ -117,12 +133,25 @@ export function buildOtaReleasePayload(
   options,
   fallbackPublishedAtUtc = new Date().toISOString(),
 ) {
+  const platform = resolvePlatform(options);
   const releaseChannel = requiredReleaseChannel(
     options.releaseChannel,
+    platform,
   );
+  // iPad 的登记 payload 与改造前逐字相同（后台缺省按 ios 处理）；安卓平板显式带 platform 与 androidUpdateId。
+  const identity =
+    platform === "android"
+      ? {
+          platform: "android",
+          updateGroupId: parsed.updateGroupId || null,
+          androidUpdateId: parsed.androidUpdateId || null,
+        }
+      : {
+          updateGroupId: parsed.updateGroupId || null,
+          iosUpdateId: parsed.iosUpdateId || null,
+        };
   return {
-    updateGroupId: parsed.updateGroupId || null,
-    iosUpdateId: parsed.iosUpdateId || null,
+    ...identity,
     channel: releaseChannel,
     runtimeVersion: parsed.runtimeVersion || options.runtimeVersion,
     gitCommitHash: parsed.gitCommitHash || null,
@@ -234,7 +263,10 @@ export function buildEasChannelCreateCommand(
   options,
   environment = process.env,
 ) {
-  const releaseChannel = requiredReleaseChannel(options.releaseChannel);
+  const releaseChannel = requiredReleaseChannel(
+    options.releaseChannel,
+    resolvePlatform(options),
+  );
   return {
     command: "npx",
     args: [
@@ -250,7 +282,11 @@ export function buildEasChannelCreateCommand(
 
 export function buildEasUpdateCommand(options, environment = process.env) {
   const message = requiredText(options.message, "--message", 1_000);
-  const releaseChannel = requiredReleaseChannel(options.releaseChannel);
+  const platform = resolvePlatform(options);
+  const releaseChannel = requiredReleaseChannel(
+    options.releaseChannel,
+    platform,
+  );
   return {
     command: "npx",
     args: [
@@ -259,7 +295,7 @@ export function buildEasUpdateCommand(options, environment = process.env) {
       "--channel",
       releaseChannel,
       "--platform",
-      PLATFORM,
+      platform,
       "--message",
       message,
       "--json",
@@ -411,8 +447,9 @@ export async function runPublishPosIpadOtaRelease(
       .map(shellQuote)
       .join(" ")}`,
   );
+  const platform = resolvePlatform(options);
   logger.log(
-    `本次 release channel：${options.releaseChannel}；平台：${PLATFORM}`,
+    `本次 release channel：${options.releaseChannel}；平台：${platform}`,
   );
 
   if (options.dryRun === true) {
@@ -420,7 +457,7 @@ export async function runPublishPosIpadOtaRelease(
       ? await readMockOutputFn(options.mockOutputFile)
       : "";
     const payload = buildOtaReleasePayload(
-      parseEasUpdateOutput(output),
+      parseEasUpdateOutput(output, platform),
       options,
     );
     logger.log("dry-run：未执行 EAS，未发送 Center 网络写入。");
@@ -444,9 +481,9 @@ export async function runPublishPosIpadOtaRelease(
   logger.log(`EAS channel 已创建：${options.releaseChannel}`);
 
   const result = await runCommandFn(updateCommand);
-  let parsed = parseEasUpdateOutput(result.stdout);
+  let parsed = parseEasUpdateOutput(result.stdout, platform);
   if (!parsed.updateGroupId && result.stderr) {
-    parsed = parseEasUpdateOutput(result.stderr);
+    parsed = parseEasUpdateOutput(result.stderr, platform);
   }
   if (
     parsed.channel &&
@@ -465,14 +502,14 @@ export async function runPublishPosIpadOtaRelease(
     );
   }
   const payload = buildOtaReleasePayload(parsed, options);
-  const gaps = requiredRegistrationGaps(payload);
+  const gaps = requiredRegistrationGaps(payload, platform);
   if (gaps.length > 0) {
     logger.log(JSON.stringify(payload, null, 2));
     throw new Error(
       `EAS JSON 缺少自动登记字段：${gaps.join(", ")}`,
     );
   }
-  validateReleasePayload(payload, options.releaseChannel);
+  validateReleasePayload(payload, options.releaseChannel, platform);
   let registration;
   try {
     registration = await registerOtaReleaseFn(payload, centerAccess);
@@ -489,7 +526,8 @@ export async function runPublishPosIpadOtaRelease(
     const event = buildReleaseEvent({
       action: "deploy",
       conclusion: "accepted",
-      component: "pos-ipad",
+      // 安卓平板单独记一个组件名，验收历史里能分开看两个平台。
+      component: platform === "android" ? "pos-ipad-android" : "pos-ipad",
       environment: "Production",
       releaseId: payload.updateGroupId,
       commitSha: selectReleaseEventCommit({
@@ -572,6 +610,9 @@ export function parsePublishOtaArgs(argv) {
       case "--mock-output-file":
         options.mockOutputFile = value;
         break;
+      case "--platform":
+        options.platform = value;
+        break;
       default:
         throw new Error(`未知参数：${argument}`);
     }
@@ -586,7 +627,7 @@ function validateOptions(options) {
     "--runtime-version",
     RUNTIME_VERSION_MAX_LENGTH,
   );
-  requiredReleaseChannel(options.releaseChannel);
+  requiredReleaseChannel(options.releaseChannel, resolvePlatform(options));
   requiredText(options.message, "--message", 1_000);
   if (options.accessToken !== undefined) {
     throw new Error(
@@ -665,15 +706,19 @@ export async function readAccessTokenFromStdin(
   return content.replace(/\r?\n$/u, "");
 }
 
-function requiredRegistrationGaps(payload) {
-  return ["updateGroupId", "iosUpdateId", "runtimeVersion"].filter(
+function requiredRegistrationGaps(payload, platform = DEFAULT_PLATFORM) {
+  return ["updateGroupId", UPDATE_ID_FIELDS[platform], "runtimeVersion"].filter(
     (field) => !payload[field],
   );
 }
 
-function validateReleasePayload(payload, expectedChannel) {
+function validateReleasePayload(
+  payload,
+  expectedChannel,
+  platform = DEFAULT_PLATFORM,
+) {
   requiredUuid(payload.updateGroupId, "updateGroupId");
-  requiredUuid(payload.iosUpdateId, "iosUpdateId");
+  requiredUuid(payload[UPDATE_ID_FIELDS[platform]], UPDATE_ID_FIELDS[platform]);
   requiredToken(
     payload.runtimeVersion,
     "runtimeVersion",
@@ -681,7 +726,7 @@ function validateReleasePayload(payload, expectedChannel) {
   );
   if (
     payload.channel !==
-    requiredReleaseChannel(expectedChannel)
+    requiredReleaseChannel(expectedChannel, platform)
   ) {
     throw new Error("OTA release channel 不匹配");
   }
@@ -693,7 +738,21 @@ function validateReleasePayload(payload, expectedChannel) {
   }
 }
 
-function requiredReleaseChannel(value) {
+/** --platform 取值；缺省 ios，只认 ios / android。 */
+export function resolvePlatform(options) {
+  const platform = options?.platform ?? DEFAULT_PLATFORM;
+  if (!SUPPORTED_PLATFORMS.includes(platform)) {
+    throw new Error("--platform 只能是 ios 或 android");
+  }
+  return platform;
+}
+
+/**
+ * 发布 channel 校验。传入 platform 时再按平台核对前缀：
+ * 安卓平板必须以 pos-ipad-release-android- 开头，iPad 不能用这个前缀（后台登记同样按此拒绝）。
+ * 预检响应只核对通用格式（platform 省略）。
+ */
+function requiredReleaseChannel(value, platform) {
   const channel = requiredText(value, "--release-channel", 120);
   if (
     value !== channel ||
@@ -706,6 +765,21 @@ function requiredReleaseChannel(value) {
     throw new Error(
       `--release-channel 必须是以 ${POS_IPAD_RELEASE_CHANNEL_PREFIX} 开头且未使用过的 release channel`,
     );
+  }
+  if (platform !== undefined) {
+    const androidChannel = channel.startsWith(
+      POS_IPAD_ANDROID_RELEASE_CHANNEL_PREFIX,
+    );
+    if (platform === "android" && !androidChannel) {
+      throw new Error(
+        `安卓平板的 --release-channel 必须以 ${POS_IPAD_ANDROID_RELEASE_CHANNEL_PREFIX} 开头`,
+      );
+    }
+    if (platform !== "android" && androidChannel) {
+      throw new Error(
+        `iPad 的 --release-channel 不能以 ${POS_IPAD_ANDROID_RELEASE_CHANNEL_PREFIX} 开头；发安卓平板请加 --platform android`,
+      );
+    }
   }
   return channel;
 }

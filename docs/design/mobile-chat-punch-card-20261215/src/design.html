@@ -1,0 +1,551 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>员工 App 群聊打卡卡片设计稿</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@mdi/font@7.4.47/css/materialdesignicons.min.css">
+<style>
+  /* 颜色、间距、圆角全部取自 apps/mobile/src/shared/theme/tokens.ts，不新增品牌色 */
+  :root {
+    --brand: #1677FF; --action: #0958D9; --bg: #F4F6F8; --surface: #FCFCFD; --muted: #F2F4F7;
+    --text: #101828; --text2: #475467; --outline: #D0D5DD; --outline2: #E4E7EC;
+    --success: #067647; --warning: #B54708; --danger: #B42318; --hit: #D92D20;
+    --soft-accent: #EAF2FF; --soft-success: #ECFDF3; --soft-warning: #FFFAEB; --soft-danger: #FEF3F2;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { font-family: -apple-system, "PingFang SC", "Helvetica Neue", sans-serif; color: var(--text); background: #E9EDF2; width: 2179px; -webkit-font-smoothing: antialiased; }
+  .board { padding: 44px 56px 48px; }
+  .board-head { display: flex; align-items: baseline; gap: 16px; margin-bottom: 28px; }
+  .board-head h1 { font-size: 30px; font-weight: 700; letter-spacing: .5px; }
+  .board-head p { font-size: 15px; color: var(--text2); }
+  .row { display: flex; gap: 48px; align-items: flex-start; }
+  .col { width: 375px; flex: none; }
+  .cap { margin-top: 18px; display: flex; gap: 10px; }
+  .cap b { flex: none; width: 26px; height: 26px; border-radius: 13px; background: var(--text); color: #fff; font-size: 14px; display: grid; place-items: center; }
+  .cap h3 { font-size: 17px; font-weight: 700; line-height: 26px; }
+  .cap p { font-size: 13.5px; line-height: 20px; color: var(--text2); margin-top: 2px; }
+
+  .phone { width: 375px; height: 812px; border-radius: 38px; overflow: hidden; background: var(--bg); display: flex; flex-direction: column; border: 1px solid #C3CAD4; box-shadow: 0 10px 30px rgba(16,24,40,.10); position: relative; }
+  .status { height: 44px; flex: none; padding: 0 28px 0 32px; display: flex; align-items: center; justify-content: space-between; font-size: 15px; font-weight: 600; }
+  .status i { font-size: 16px; margin-left: 4px; }
+  .hdr { height: 48px; flex: none; display: flex; align-items: center; padding-right: 4px; }
+  .hdr .ib { width: 48px; height: 48px; display: grid; place-items: center; font-size: 24px; color: var(--text); flex: none; }
+  .hdr .tt { flex: 1; min-width: 0; }
+  .hdr .tt h2 { font-size: 16px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .hdr .tt span { display: block; font-size: 12px; color: var(--text2); margin-top: 1px; }
+  .hdr .txt { font-size: 15px; padding: 0 14px; color: var(--text2); }
+  .hdr .txt.on { color: var(--action); font-weight: 700; }
+  .body { flex: 1; min-height: 0; overflow: hidden; position: relative; display: flex; flex-direction: column; }
+  .home { height: 22px; flex: none; display: grid; place-items: center; background: var(--surface); }
+  .home::after { content: ""; width: 128px; height: 5px; border-radius: 3px; background: #101828; opacity: .85; }
+
+  /* 底部一级导航：与 PrimaryTabBar 一致，多一项「群聊」 */
+  .tabbar { flex: none; display: flex; background: var(--surface); border-top: 1px solid var(--outline); padding-top: 6px; }
+  .tabbar div { flex: 1; text-align: center; font-size: 11px; color: var(--text2); position: relative; padding-bottom: 4px; }
+  .tabbar i { display: block; font-size: 23px; line-height: 26px; }
+  .tabbar .on { color: var(--action); font-weight: 700; }
+  .tabbar .on i { color: var(--brand); }
+  .tabbar .num { position: absolute; top: -2px; left: 50%; margin-left: 6px; min-width: 17px; height: 17px; padding: 0 4px; border-radius: 9px; background: var(--hit); color: #fff; font-size: 10.5px; font-weight: 700; line-height: 17px; border: 0; }
+
+  .search { margin: 4px 16px 10px; height: 40px; border-radius: 8px; background: #fff; border: 1px solid var(--outline2); display: flex; align-items: center; gap: 8px; padding: 0 12px; color: var(--text2); font-size: 14px; flex: none; }
+  .search i { font-size: 19px; }
+  .chips { display: flex; gap: 8px; padding: 0 16px 10px; flex: none; }
+  .chip { height: 32px; padding: 0 12px; border-radius: 16px; border: 1px solid var(--outline); background: #fff; font-size: 13px; color: var(--text2); display: flex; align-items: center; gap: 6px; }
+  .chip.on { background: var(--soft-accent); border-color: var(--brand); color: var(--action); font-weight: 700; }
+  .chip em { font-style: normal; min-width: 16px; height: 16px; border-radius: 8px; background: var(--hit); color: #fff; font-size: 10.5px; font-weight: 700; display: grid; place-items: center; padding: 0 4px; }
+
+  /* 头像：圆角方块 + 姓名首字母，不放照片 */
+  .av { width: 44px; height: 44px; border-radius: 10px; flex: none; display: grid; place-items: center; font-size: 16px; font-weight: 700; }
+  .av.s { width: 36px; height: 36px; border-radius: 8px; font-size: 14px; }
+  .av i { font-size: 22px; }
+  .a1 { background: var(--soft-accent); color: var(--action); }
+  .a2 { background: var(--soft-success); color: var(--success); }
+  .a3 { background: var(--soft-warning); color: var(--warning); }
+  .a4 { background: #EEF0F3; color: var(--text2); }
+  .a5 { background: var(--action); color: #fff; }
+  .av.grid { display: grid; grid-template-columns: 1fr 1fr; gap: 2px; padding: 3px; background: #E4E7EC; }
+  .av.grid u { text-decoration: none; border-radius: 4px; font-size: 9.5px; display: grid; place-items: center; }
+
+  .list { background: #fff; border-top: 1px solid var(--outline2); flex: 1; min-height: 0; }
+  .conv { display: flex; gap: 12px; padding: 11px 16px; align-items: center; position: relative; }
+  .conv + .conv::before { content: ""; position: absolute; left: 72px; right: 0; top: 0; border-top: 1px solid var(--outline2); }
+  .conv.pin { background: #F8FAFC; }
+  .conv .mid { flex: 1; min-width: 0; }
+  .conv .l1 { display: flex; align-items: center; gap: 6px; }
+  .conv .l1 h4 { font-size: 15.5px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex-shrink: 1; min-width: 0; }
+  .conv .l2 { font-size: 13px; color: var(--text2); margin-top: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .conv .l2 b { color: var(--hit); font-weight: 600; }
+  .conv .rt { flex: none; text-align: right; align-self: stretch; display: flex; flex-direction: column; align-items: flex-end; justify-content: space-between; padding: 1px 0; }
+  .conv .rt time { font-size: 12px; color: var(--text2); }
+  .badge { min-width: 19px; height: 19px; border-radius: 10px; background: var(--hit); color: #fff; font-size: 11.5px; font-weight: 700; display: grid; place-items: center; padding: 0 5px; }
+  .dot { width: 9px; height: 9px; border-radius: 5px; background: #98A2B3; margin: 5px 5px 5px 0; }
+  .rt .mdi { font-size: 15px; color: #98A2B3; }
+  .tag { font-size: 11px; font-weight: 600; padding: 2px 6px; border-radius: 5px; flex: none; white-space: nowrap; }
+  .t-info { background: var(--soft-accent); color: var(--action); }
+  .t-warn { background: var(--soft-warning); color: var(--warning); }
+  .t-ok { background: var(--soft-success); color: var(--success); }
+  .t-n { background: var(--muted); color: var(--text2); }
+
+  /* 聊天页 */
+  .pinbar { flex: none; margin: 0 12px 6px; padding: 8px 10px; border-radius: 8px; background: var(--soft-warning); color: var(--warning); font-size: 13px; display: flex; align-items: center; gap: 8px; }
+  .pinbar span { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .pinbar i { font-size: 17px; }
+  .msgs { flex: 1; min-height: 0; overflow: hidden; padding: 4px 12px 8px; display: flex; flex-direction: column; gap: 12px; justify-content: flex-end; }
+  .sep { align-self: center; font-size: 12px; color: var(--text2); }
+  .sys { align-self: center; font-size: 12px; color: var(--text2); background: #E9EDF2; padding: 4px 10px; border-radius: 10px; }
+  .m { display: flex; gap: 8px; align-items: flex-start; max-width: 100%; }
+  .m .w { max-width: 262px; min-width: 0; }
+  .m .who { font-size: 12px; color: var(--text2); margin-bottom: 4px; display: flex; align-items: center; gap: 6px; }
+  .bub { background: #fff; border: 1px solid var(--outline2); border-radius: 4px 12px 12px 12px; padding: 9px 12px; font-size: 15px; line-height: 22px; display: inline-block; }
+  .bub .at { color: var(--action); font-weight: 600; }
+  .m.me { flex-direction: row-reverse; }
+  .m.me .w { display: flex; flex-direction: column; align-items: flex-end; }
+  .m.me .bub { background: var(--action); border-color: var(--action); color: #fff; border-radius: 12px 4px 12px 12px; }
+  .read { font-size: 11.5px; color: var(--text2); margin-top: 4px; }
+  .quote { font-size: 12.5px; line-height: 18px; color: var(--text2); border-left: 3px solid var(--outline); padding-left: 8px; margin-bottom: 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 220px; }
+  .photo { width: 190px; height: 112px; border-radius: 4px 12px 12px 12px; border: 1px solid var(--outline2); background: #DDE3EA; position: relative; overflow: hidden; }
+  /* 货架照片占位：三层隔板 + 色块，表示「这里是一张照片」 */
+  .photo s { position: absolute; left: 0; right: 0; height: 5px; background: #B6C0CC; }
+  .photo u { position: absolute; bottom: 0; width: 20px; border-radius: 3px 3px 0 0; }
+  .photo .lbl { position: absolute; right: 6px; bottom: 6px; font-size: 11px; color: #fff; background: rgba(16,24,40,.55); padding: 1px 6px; border-radius: 8px; }
+  .pcard { width: 250px; background: #fff; border: 1px solid var(--outline2); border-radius: 12px 4px 12px 12px; padding: 10px; }
+  .pcard .top { display: flex; gap: 10px; }
+  .pcard .img { width: 56px; height: 56px; border-radius: 8px; background: var(--soft-warning); color: var(--warning); display: grid; place-items: center; font-size: 28px; flex: none; }
+  .pcard h5 { font-size: 14px; font-weight: 600; line-height: 19px; }
+  .pcard .no { font-size: 12px; color: var(--text2); margin-top: 3px; font-variant-numeric: tabular-nums; }
+  .pcard .kv { display: flex; margin-top: 10px; padding-top: 9px; border-top: 1px solid var(--outline2); }
+  .pcard .kv div { flex: 1; font-size: 11.5px; color: var(--text2); }
+  .pcard .kv b { display: block; font-size: 15px; color: var(--text); font-variant-numeric: tabular-nums; margin-top: 2px; }
+  .pcard .kv b.low { color: var(--danger); }
+  .composer { flex: none; background: var(--surface); border-top: 1px solid var(--outline2); padding: 8px 8px 8px 6px; display: flex; align-items: center; gap: 4px; }
+  .composer > i { width: 40px; height: 40px; display: grid; place-items: center; font-size: 25px; color: var(--text2); flex: none; }
+  .composer .inp { flex: 1; min-height: 40px; border-radius: 8px; background: #fff; border: 1px solid var(--outline); padding: 9px 12px; font-size: 15px; line-height: 20px; color: #98A2B3; }
+  .composer .inp.filled { color: var(--text); border-color: var(--brand); }
+  .composer .inp .at { color: var(--action); font-weight: 600; }
+  .composer .inp .caret { display: inline-block; width: 2px; height: 18px; background: var(--brand); vertical-align: -3px; margin-left: 1px; }
+  .composer .inp > i { float: right; font-size: 21px; line-height: 20px; color: var(--text2); margin-right: -4px; }
+  .composer .send { width: 40px; height: 40px; border-radius: 8px; background: var(--action); color: #fff; display: grid; place-items: center; font-size: 20px; flex: none; }
+  .composer > i.act { color: var(--action); }
+  .panel { flex: none; background: var(--surface); border-top: 1px solid var(--outline2); padding: 18px 12px 12px; display: grid; grid-template-columns: repeat(4, 1fr); row-gap: 18px; }
+  .panel div { text-align: center; font-size: 12px; color: var(--text2); line-height: 16px; }
+  .panel i { width: 56px; height: 56px; border-radius: 12px; background: #fff; border: 1px solid var(--outline2); display: grid; place-items: center; font-size: 26px; color: var(--text); margin: 0 auto 7px; }
+  .panel .biz i { background: var(--soft-accent); border-color: #C6DCFF; color: var(--action); }
+  .panel small { display: block; font-size: 10.5px; color: #98A2B3; }
+
+  /* 新建群聊 */
+  .field { margin: 4px 16px 12px; background: #fff; border: 1px solid var(--outline2); border-radius: 12px; padding: 10px 14px; flex: none; }
+  .field label { font-size: 12px; color: var(--text2); }
+  .field div { font-size: 16px; font-weight: 600; margin-top: 3px; }
+  .field.two { display: flex; gap: 14px; }
+  .field.two .f { flex: 1; margin: 0; font-weight: 400; min-width: 0; white-space: nowrap; }
+  .field.two .f:first-child { flex: 0 0 104px; border-right: 1px solid var(--outline2); }
+  .field.two .f i { font-size: 17px; color: var(--text2); margin-left: 4px; }
+  .picked { display: flex; gap: 8px; padding: 0 16px 12px; flex: none; }
+  .picked span { height: 30px; padding: 0 6px 0 10px; border-radius: 15px; background: var(--soft-accent); color: var(--action); font-size: 13px; font-weight: 600; display: flex; align-items: center; gap: 4px; }
+  .picked i { font-size: 15px; opacity: .7; }
+  .sect { font-size: 12.5px; color: var(--text2); padding: 7px 16px; background: var(--bg); display: flex; justify-content: space-between; }
+  .sect a { color: var(--action); font-weight: 600; }
+  .mem { display: flex; align-items: center; gap: 12px; padding: 9px 16px; background: #fff; position: relative; }
+  .mem + .mem::before { content: ""; position: absolute; left: 64px; right: 0; top: 0; border-top: 1px solid var(--outline2); }
+  .mem .nm { flex: 1; min-width: 0; font-size: 15px; display: flex; align-items: center; gap: 6px; }
+  .mem .ck { font-size: 24px; color: var(--outline); }
+  .mem .ck.on { color: var(--action); }
+  .cta { flex: none; padding: 10px 16px; background: var(--surface); border-top: 1px solid var(--outline2); }
+  .cta button { width: 100%; height: 46px; border: 0; border-radius: 8px; background: var(--action); color: #fff; font-size: 16px; font-weight: 700; font-family: inherit; }
+
+  /* 群聊信息 */
+  .card { margin: 0 16px 10px; background: #fff; border-radius: 12px; border: 1px solid var(--outline2); flex: none; }
+  .ginfo { padding: 14px; display: flex; gap: 12px; align-items: center; }
+  .ginfo h4 { font-size: 17px; font-weight: 700; }
+  .ginfo p { font-size: 12.5px; color: var(--text2); margin-top: 4px; }
+  .note { margin: 0 14px 14px; padding: 8px 10px; border-radius: 8px; background: var(--soft-accent); color: var(--action); font-size: 12.5px; line-height: 18px; display: flex; gap: 8px; }
+  .note i { font-size: 16px; }
+  .ct { display: flex; justify-content: space-between; padding: 12px 14px 0; font-size: 13px; color: var(--text2); }
+  .ct a { color: var(--action); font-weight: 600; }
+  .people { display: grid; grid-template-columns: repeat(6, 1fr); gap: 10px 0; padding: 12px 8px 14px; }
+  .people > div { text-align: center; font-size: 11.5px; color: var(--text2); }
+  .people .av { margin: 0 auto 5px; width: 40px; height: 40px; }
+  .people .add { border: 1px dashed var(--outline); background: #fff; color: var(--text2); }
+  .rowi { display: flex; align-items: center; gap: 10px; padding: 0 14px; min-height: 50px; font-size: 15px; position: relative; }
+  .rowi + .rowi::before { content: ""; position: absolute; left: 14px; right: 0; top: 0; border-top: 1px solid var(--outline2); }
+  .rowi span { flex: 1; min-width: 0; }
+  .rowi em { font-style: normal; font-size: 13px; color: var(--text2); max-width: 170px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .rowi > i { font-size: 20px; color: #98A2B3; }
+  .sw { width: 46px; height: 28px; border-radius: 14px; background: #D0D5DD; position: relative; flex: none; }
+  .sw::after { content: ""; position: absolute; top: 3px; left: 3px; width: 22px; height: 22px; border-radius: 11px; background: #fff; }
+  .sw.on { background: var(--action); }
+  .sw.on::after { left: 21px; }
+  .foot { text-align: center; font-size: 12.5px; color: var(--text2); padding: 0 24px; line-height: 17px; }
+
+  /* ===== 对讲：并在门店群聊天页里，没有单独页面 ===== */
+  .sec { display: flex; align-items: baseline; gap: 14px; margin: 0 0 20px; }
+  .sec h2 { font-size: 21px; font-weight: 700; }
+  .sec p { font-size: 14px; color: var(--text2); }
+  .row + .sec { margin-top: 44px; }
+  .row + .row { margin-top: 40px; }
+
+  .wave { display: inline-flex; align-items: center; gap: 3px; height: 20px; }
+  .wave u { width: 3px; border-radius: 2px; background: currentColor; }
+  /* 打卡页（背景）与底部弹层 */
+  .hero { margin: 4px 16px 10px; border-radius: 20px; background: var(--success); color: #fff; padding: 16px; flex: none; }
+  .hero .t { display: flex; justify-content: space-between; align-items: center; font-size: 12.5px; }
+  .hero .t b { background: rgba(255,255,255,.18); border-radius: 10px; padding: 3px 9px; font-size: 12px; }
+  .hero .c { font-size: 46px; font-weight: 800; letter-spacing: -1px; margin-top: 8px; }
+  .hero .c small { font-size: 20px; letter-spacing: 0; opacity: .85; }
+  .hero .go { height: 48px; border-radius: 24px; background: #fff; color: var(--success); font-size: 16px; font-weight: 800; display: flex; align-items: center; justify-content: center; gap: 6px; margin-top: 14px; }
+  .mask { position: absolute; inset: 0; z-index: 5; background: rgba(16,24,40,.45); display: flex; flex-direction: column; justify-content: flex-end; }
+  .sheet { background: var(--surface); border-radius: 20px 20px 0 0; padding: 10px 20px 0; }
+  .sheet .grab { width: 36px; height: 4px; border-radius: 2px; background: var(--outline); margin: 0 auto 14px; }
+  .sheet .okl { display: flex; align-items: center; gap: 8px; background: var(--soft-success); color: var(--success); font-size: 13.5px; font-weight: 600; border-radius: 8px; padding: 9px 12px; }
+  .sheet .okl i { font-size: 18px; }
+  .sheet h3 { font-size: 21px; font-weight: 700; margin-top: 18px; }
+  .sheet ul { list-style: none; margin: 12px 0 18px; }
+  .sheet li { display: flex; gap: 10px; align-items: center; font-size: 14.5px; line-height: 21px; padding: 6px 0; }
+  .sheet li i { font-size: 21px; color: var(--action); }
+  .sheet button { width: 100%; height: 48px; border: 0; border-radius: 8px; background: var(--action); color: #fff; font-size: 16px; font-weight: 700; font-family: inherit; }
+  .sheet button.sec2 { background: transparent; color: var(--text2); font-weight: 600; margin-top: 4px; }
+  .sheet .tiny { text-align: center; font-size: 12px; color: var(--text2); padding: 6px 0 12px; }
+
+  /* 锁屏示意：系统界面由系统画，这里只表达「上面有什么」 */
+  .phone.lock { background: #1D2939; color: #fff; }
+  .lock .home { background: transparent; }
+  .lock .home::after { background: #fff; }
+  .demo { align-self: center; flex: none; font-size: 12px; font-weight: 600; background: #FEF0C7; color: #7A2E0E; border-radius: 10px; padding: 4px 10px; display: flex; align-items: center; gap: 5px; }
+  .lkt { text-align: center; padding-top: 34px; }
+  .lkt span { font-size: 17px; font-weight: 600; opacity: .9; }
+  .lkt b { display: block; font-size: 84px; font-weight: 600; line-height: 92px; letter-spacing: -2px; }
+  .lkt.and { text-align: left; padding: 40px 28px 0; }
+  .lkt.and b { font-weight: 400; font-size: 76px; line-height: 84px; }
+  .ptcard { margin: 0 12px 20px; border-radius: 24px; background: #344054; padding: 16px; }
+  .ptcard .h { display: flex; gap: 12px; align-items: center; }
+  .ptcard .h .av { width: 52px; height: 52px; border-radius: 26px; font-size: 26px; }
+  .ptcard h4 { font-size: 17px; font-weight: 700; }
+  .ptcard p { font-size: 14px; color: #D0D5DD; margin-top: 3px; display: flex; align-items: center; gap: 7px; }
+  .ptcard .bt { display: flex; justify-content: space-around; margin-top: 18px; }
+  .ptcard .bt div { text-align: center; font-size: 13px; }
+  .ptcard .bt i { width: 60px; height: 60px; border-radius: 30px; display: grid; place-items: center; font-size: 28px; margin: 0 auto 6px; background: #475467; }
+  .ptcard .bt .go i { background: var(--brand); }
+  .tips { margin: 0 16px 18px; font-size: 12.5px; line-height: 19px; color: #D0D5DD; }
+  .tips div { display: flex; gap: 8px; padding: 4px 0; }
+  .tips i { font-size: 16px; color: #98A2B3; }
+  .ntf { margin: 26px 12px 0; border-radius: 20px; background: #F2F4F7; color: var(--text); padding: 14px 16px 6px; }
+  .ntf .a { display: flex; align-items: center; gap: 7px; font-size: 12px; color: var(--text2); }
+  .ntf .a i { font-size: 16px; color: var(--action); }
+  .ntf h4 { font-size: 16px; font-weight: 700; margin-top: 8px; }
+  .ntf p { font-size: 14px; color: var(--text2); margin-top: 3px; }
+  .ntf .ac { display: flex; gap: 30px; margin-top: 4px; }
+  .ntf .ac span { font-size: 14.5px; font-weight: 700; color: var(--action); padding: 12px 0; }
+
+  /* 群聊信息页多了一行对讲开关，行高从 50 收到 44，一屏放得下 */
+  [data-n="5"] .rowi { min-height: 44px; }
+
+  /* 聊天页顶部的对讲状态条：显示状态，右边就是总开关 */
+  .icbar { flex: none; margin: 0 12px 6px; padding: 0 8px 0 10px; height: 42px; border-radius: 8px; background: var(--soft-success); color: var(--success); font-size: 13.5px; font-weight: 600; display: flex; align-items: center; gap: 8px; }
+  .icbar > span.t { flex: 1; min-width: 0; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .icbar > i { font-size: 19px; }
+  .icbar.me { background: var(--soft-accent); color: var(--action); }
+  .icbar.off { background: #E9EDF2; color: var(--text2); }
+  .icbar a { color: var(--action); font-weight: 700; padding: 0 4px; }
+  .icbar .sw { transform: scale(.86); transform-origin: right center; }
+  .composer .walk { width: 40px; height: 40px; border-radius: 8px; background: var(--soft-success); color: var(--success); display: grid; place-items: center; font-size: 22px; flex: none; }
+  .composer .walk.off { background: var(--muted); color: #98A2B3; }
+
+  /* 底部对讲面板：和「+」面板同一种做法，换掉输入栏，上面的聊天记录不动 */
+  .pp { flex: none; background: var(--surface); border-top: 1px solid var(--outline2); padding: 14px 20px 10px; }
+  .pp .r { display: flex; align-items: center; justify-content: space-between; }
+  .pp .sd { width: 64px; text-align: center; font-size: 12px; color: var(--text2); }
+  .pp .sd i { width: 48px; height: 48px; border-radius: 24px; background: #fff; border: 1px solid var(--outline2); color: var(--text); display: grid; place-items: center; font-size: 23px; margin: 0 auto 6px; }
+  .pp .tip { text-align: center; font-size: 12.5px; color: var(--text2); margin-top: 8px; font-variant-numeric: tabular-nums; }
+  .halo { width: 156px; height: 156px; border-radius: 78px; display: grid; place-items: center; background: #E6EEFB; position: relative; flex: none; }
+  .halo .btn { width: 128px; height: 128px; border-radius: 64px; background: #fff; border: 1px solid #C6DCFF; color: var(--action); display: flex; flex-direction: column; align-items: center; justify-content: center; font-size: 16px; font-weight: 800; z-index: 1; }
+  .halo .btn i { font-size: 40px; line-height: 46px; }
+  /* 我在说：外圈按已用时间走一圈（12 / 30 秒 = 40%） */
+  .halo.me { background: conic-gradient(var(--brand) 0 40%, #C6DCFF 40% 100%); }
+  .halo.me::before { content: ""; position: absolute; inset: 6px; border-radius: 50%; background: var(--surface); }
+  .halo.me .btn { background: var(--action); border-color: var(--action); color: #fff; }
+  .halo.busy { background: #E9EDF2; }
+  .halo.busy .btn { background: var(--muted); border-color: var(--outline2); color: #667085; }
+  .toast { align-self: center; flex: none; background: #344054; color: #fff; font-size: 13px; line-height: 19px; padding: 8px 14px; border-radius: 10px; text-align: center; margin-bottom: 10px; }
+  /* 语音消息 */
+  .voice { display: inline-flex; align-items: center; gap: 10px; }
+  .voice > i { font-size: 24px; line-height: 22px; color: var(--action); }
+  .voice .wave { color: #98A2B3; }
+  .voice b { font-size: 14px; font-variant-numeric: tabular-nums; }
+  .vrow { display: flex; align-items: center; gap: 8px; }
+  .vrow .new { width: 8px; height: 8px; border-radius: 4px; background: var(--hit); }
+  .m.me .voice > i { color: #fff; }
+  .m.me .voice .wave { color: #C6DCFF; }
+  .rec { align-self: center; flex: none; width: 236px; background: #344054; color: #fff; border-radius: 16px; padding: 16px 16px 14px; text-align: center; margin-bottom: 14px; }
+  .rec .wave { height: 30px; gap: 4px; }
+  .rec b { display: block; font-size: 22px; font-variant-numeric: tabular-nums; margin-top: 6px; }
+  .rec span.d { display: block; font-size: 12.5px; line-height: 19px; color: #D0D5DD; margin-top: 4px; }
+  .composer .hold { flex: 1; height: 40px; border-radius: 8px; background: var(--soft-accent); border: 1px solid var(--brand); color: var(--action); font-size: 15px; font-weight: 700; display: grid; place-items: center; margin-right: 4px; }
+  .push { margin: 0 12px 8px; border-radius: 18px; background: #F2F4F7; color: var(--text); padding: 11px 14px 12px; }
+  .push .a { display: flex; justify-content: space-between; font-size: 12px; color: var(--text2); }
+  .push h4 { font-size: 15px; font-weight: 700; margin-top: 4px; }
+  .push p { font-size: 14px; line-height: 20px; margin-top: 2px; }
+  .sheet .mem { background: transparent; padding: 9px 0; }
+  .sheet .mem + .mem::before { left: 48px; }
+  .sheet .mem em { font-style: normal; font-size: 13px; color: var(--text2); }
+  .sheet .mem em.on { color: var(--success); font-weight: 600; }
+  .sheet .mem.dim .av, .sheet .mem.dim .nm { opacity: .5; }
+  .sheet .sub { font-size: 13px; color: var(--text2); margin: 4px 0 8px; }
+
+  /* ===== 打卡卡片（新增）：系统发的，居中显示，不挂在某个人的气泡上 =====
+     只放三样：谁、打卡时间、排班时间（有才显示）。不写迟到 / 早退，只用时间块的颜色表示。
+     正常的用浅底，要留意的（迟到 / 严重迟到 / 未打卡）用实色：分不清红绿的人也能靠深浅看出来。 */
+  .grp { align-self: center; flex: none; display: flex; flex-direction: column; gap: 6px; }
+  .pk { position: relative; align-self: center; width: 322px; flex: none; background: #fff; border: 1px solid var(--outline2); border-radius: 12px; padding: 10px 12px; display: flex; align-items: center; gap: 10px; }
+  .pk .av { background: #EEF0F3; color: var(--text2); }
+  .pk .nm { flex: 1; min-width: 0; }
+  .pk h5 { font-size: 15.5px; line-height: 20px; font-weight: 700; display: flex; align-items: baseline; gap: 6px; white-space: nowrap; }
+  .pk h5 span { font-size: 13px; font-weight: 500; color: var(--text2); }
+  .pk p { font-size: 12.5px; line-height: 17px; color: var(--text2); margin-top: 1px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .pk .v { flex: none; height: 34px; padding: 0 10px; border-radius: 9px; display: grid; place-items: center; font-size: 20px; font-weight: 700; letter-spacing: -.3px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .pk .v.lb { font-size: 14px; letter-spacing: 0; }
+  .v-ok { background: #D7F5E3; color: var(--success); }
+  .v-late { background: #E06000; color: #fff; }
+  .v-bad { background: #C4161C; color: #fff; }
+  .v-miss { background: #FFD21F; color: #3D2B00; }
+  .v-meal { background: #DCE9FF; color: var(--action); }
+  .v-n { background: #EEF0F3; color: #344054; }
+  .conv.hl { background: #FFF6F5; }
+  .push { position: relative; }
+  /* 图上的批注：标出这一屏要看的地方，不是界面的一部分 */
+  .mk { position: absolute; z-index: 9; width: 22px; height: 22px; border-radius: 11px; background: #101828; color: #fff; font-size: 12px; font-weight: 800; display: grid; place-items: center; box-shadow: 0 0 0 3px rgba(16,24,40,.16); }
+  .pk > .mk { left: -11px; top: -9px; }
+  .notes { margin-top: 10px; padding: 10px 12px; border-radius: 10px; background: #fff; border: 1px solid var(--outline2); font-size: 13px; line-height: 19px; color: var(--text2); }
+  .notes div { display: flex; gap: 8px; padding: 2px 0; }
+  .notes div b { flex: none; width: 18px; height: 18px; border-radius: 9px; background: var(--text); color: #fff; font-size: 11px; display: grid; place-items: center; margin-top: 1px; }
+  .notes span { flex: 1; }
+  /* 颜色对照表 */
+  .rule { width: 1280px; padding: 40px 48px 44px; }
+  .rule h1 { font-size: 28px; font-weight: 700; }
+  .rule > p { font-size: 15px; line-height: 23px; color: var(--text2); margin-top: 6px; }
+  .rt2 { margin-top: 22px; background: #fff; border: 1px solid var(--outline2); border-radius: 16px; overflow: hidden; }
+  .rt2 > div { display: grid; grid-template-columns: 186px 342px 342px 1fr; align-items: center; padding: 11px 20px; }
+  .rt2 > div + div { border-top: 1px solid var(--outline2); }
+  .rt2 .h { background: #F8FAFC; font-size: 13px; font-weight: 600; color: var(--text2); padding: 10px 20px; }
+  .rt2 .n { display: flex; align-items: center; gap: 10px; font-size: 16px; font-weight: 700; }
+  .rt2 .n i { flex: none; width: 20px; height: 20px; border-radius: 6px; }
+  .rt2 .n small { display: block; font-size: 13px; font-weight: 400; color: var(--text2); margin-top: 1px; }
+  .rt2 .d { font-size: 14px; line-height: 21px; color: var(--text2); }
+  .rt2 .d .tag { font-size: 12px; margin-right: 6px; }
+</style>
+</head>
+<body>
+<div class="board" id="board"></div>
+<script>
+// 中英两版共用同一套画法，只换文案；保证两版内容一一对应。
+const Z = {
+  zh: {
+    title: "员工 App · 群聊打卡卡片设计稿（第 2 版）",
+    lead: "卡片只显示打卡时间和排班时间，用颜色判定，不写迟到早退 · 375 × 812 · 沿用群聊设计稿的样式",
+    secTitle: "中文界面", secLead: "早上上班、中午用餐、下班、列表第二行、推送",
+    group: "Kotara 门店群", members: "18 人 · 门店群", ic: "对讲已开 · 3 人在线", inp: "发消息", mgr: "店长",
+    today: "今天", in: "上班", out: "下班", shift: (a, b) => `排班 ${a}–${b}`,
+    notIn: "未打卡", meal: "用餐中", mealFrom: (a) => `${a} 开始`, mealEnd: "用餐结束",
+    mJack: "Jack 到哪了？货已经到后门了", mJack2: "堵在高架上，十分钟到",
+    mLunch: "收银这边 Ava 顶一下", mBye: "辛苦了，明天见",
+    listTitle: "群聊", search: "搜索群名、成员", all: "全部", unread: "未读", atMe: "@我",
+    tagNotice: "公告", tagStore: "门店", talk: "对讲 3 人",
+    annName: "公司公告", annLast: "总部：圣诞季营业时间与陈列要求已发布",
+    kotaraLast: "[打卡] Liam 下班 17:52", mgrGroup: "店长群", mgrLast: "Olivia：[图片]",
+    glendale: "Glendale 门店群", glendaleLast: "[打卡] Sophie 未打卡",
+    wh: "仓库发货群", whLast: "Ethan：今天两车，Warners Bay 下午到", yest: "昨天",
+    xmas: "圣诞陈列小组", xmasLast: "你：收到，下午拍照发群里", mon: "周一",
+    tabs: ["工作台", "扫码查询", "打卡", "群聊", "报表", "Liam"],
+    demo: "手机系统界面 · 示意", lockDate: "12月15日 星期二",
+    p1: "Noah 上班 09:07（排班 09:00–17:30）", p2: "Liam 下班 17:52（排班 09:00–17:30）", p3: "Mia：辛苦了，明天见",
+    ago3: "3 分钟前", ago8: "8 小时前",
+    pushTip: "建议打卡卡片默认不推送。真要推，也只写打卡时间和排班时间",
+  },
+  en: {
+    secTitle: "英文界面", secLead: "与上面一一对应，用词取自 App 现有英文：Clock in / Clock out、Roster、Not clocked in、Meal break",
+    group: "Kotara store group", members: "18 members · Store group", ic: "Walkie-talkie on · 3 online", inp: "Message", mgr: "Manager",
+    today: "Today", in: "Clock in", out: "Clock out", shift: (a, b) => `Roster ${a}–${b}`,
+    notIn: "Not clocked in", meal: "On meal break", mealFrom: (a) => `Started ${a}`, mealEnd: "Break ended",
+    mJack: "Jack, where are you? Stock's at the back door", mJack2: "Stuck on the overpass, 10 min away",
+    mLunch: "Ava's covering the register", mBye: "Thanks everyone, see you tomorrow",
+    listTitle: "Chat", search: "Search groups or members", all: "All", unread: "Unread", atMe: "@Me",
+    tagNotice: "Notice", tagStore: "Store", talk: "Talk 3",
+    annName: "Company notices", annLast: "HQ: Christmas trading hours and display guide",
+    kotaraLast: "[Punch] Liam clock out 17:52", mgrGroup: "Managers", mgrLast: "Olivia: [Photo]",
+    glendale: "Glendale store group", glendaleLast: "[Punch] Sophie not clocked in",
+    wh: "Warehouse dispatch", whLast: "Ethan: Two trucks today, Warners Bay this arvo", yest: "Yesterday",
+    xmas: "Christmas display team", xmasLast: "You: Got it, I'll post photos this afternoon", mon: "Mon",
+    tabs: ["Home", "Scan", "Clock in", "Chat", "Reports", "Liam"],
+    demo: "Phone system UI · mock-up", lockDate: "Tuesday 15 December",
+    p1: "Noah clock in 09:07 (roster 09:00–17:30)", p2: "Liam clock out 17:52 (roster 09:00–17:30)", p3: "Mia: Thanks everyone, see you tomorrow",
+    ago3: "3m ago", ago8: "8h ago",
+    pushTip: "Suggested: no push for punch cards by default. If turned on, show only the punch time and rostered time",
+  },
+};
+
+// 每屏下面的说明一律中文（给拍板的人看），英文屏说明前加「英文」
+const CAPS = [
+  ["早上上班", "每人打卡发一张，只有打卡时间和排班时间。看右边时间块的颜色：绿 = 早到或准时，橘 = 迟到，红 = 严重迟到，黄 = 有班还没来。",
+    ["到点还没打卡，系统自动发一张黄色「未打卡」", "人来了再发一张新的；过了严重迟到那条线才到，所以是红色。黄色那张留着，不会变"]],
+  ["中午用餐、离店", "员工在打卡页点「开始休息」，群里出现蓝色「用餐中」；点「结束休息」再发一张灰色「用餐结束」。",
+    ["没点休息、直接打下班卡离店再回来的：灰色，只记时间，不判定", "群聊消息发出去不能改，不补这一张，「用餐中」会一直挂着"]],
+  ["下班、没排班", "下班卡和上班卡同一个样子。准时走、晚走都是绿色。不写工时，不写备注，没有审核入口。",
+    ["没排班就打卡的：没有「排班」那一行，时间块是灰色", "Liam 比排班晚走 22 分钟，也是绿色"]],
+  ["群聊列表第二行", "卡片在列表里只显示一行短文字：谁、上班 / 下班 / 用餐中 / 未打卡、几点。不带颜色。",
+    ["[打卡] 谁 上班 / 下班 几点", "红色数字 3 是三条人发的消息，打卡卡片不算在内（建议）"]],
+  ["推送（如果要推）", "建议默认不推送：一早一家店十几条，会把真正要看的消息淹掉。",
+    ["真要推，也只写打卡时间和排班时间，没有颜色", "人发的消息照常推送，不受影响"]],
+];
+
+const NAMES = { Liam: "a1", Ava: "a2", Noah: "a3", Mia: "a2", Ethan: "a4", Olivia: "a3", Jack: "a1", Sophie: "a3" };
+const av = (who, cls = "s") => `<div class="av ${cls} ${NAMES[who] || "a4"}">${who[0]}</div>`;
+const sep = (t) => `<div class="sep">${t}</div>`;
+const msg = (z, who, text, mgr) =>
+  `<div class="m">${av(who)}<div class="w"><div class="who">${who}${mgr ? `<span class="tag t-ok">${z.mgr}</span>` : ""}</div><div class="bub">${text}</div></div></div>`;
+// 连着的几张卡片收在一起，中间不插时间行（卡片自己带时间）
+const grp = (...cards) => `<div class="grp">${cards.join("")}</div>`;
+// 唯一的卡片画法：tone = ok / late / bad / miss / meal / n；label=true 时右边放文字标签而不是时间
+const pk = ({ who, kind, sub, v, tone, label, pin }) =>
+  `<div class="pk">${pin ? `<span class="mk">${pin}</span>` : ""}${av(who)}<div class="nm"><h5>${who}${kind ? `<span>${kind}</span>` : ""}</h5>${sub ? `<p>${sub}</p>` : ""}</div><div class="v v-${tone}${label ? " lb" : ""}">${v}</div></div>`;
+
+const statusBar = (t) => `<div class="status"><span>${t}</span><span><i class="mdi mdi-signal"></i><i class="mdi mdi-wifi"></i><i class="mdi mdi-battery"></i></span></div>`;
+const chatHdr = (z) => `<div class="hdr"><div class="ib"><i class="mdi mdi-chevron-left"></i></div><div class="tt"><h2>${z.group}</h2><span>${z.members}</span></div><div class="ib"><i class="mdi mdi-dots-horizontal"></i></div></div>`;
+const composer = (z) => `<div class="composer"><i class="mdi mdi-plus-circle-outline"></i><div class="inp">${z.inp}<i class="mdi mdi-microphone-outline"></i></div><div class="walk"><i class="mdi mdi-radio-handheld"></i></div></div>`;
+const chatPhone = (z, clock, inner) =>
+  `<div class="phone">${statusBar(clock)}${chatHdr(z)}<div class="body"><div class="icbar"><i class="mdi mdi-radio-handheld"></i><span class="t">${z.ic}</span><div class="sw on"></div></div><div class="msgs">${inner}</div>${composer(z)}</div><div class="home"></div></div>`;
+
+const day = (z) => z.shift("09:00", "17:30");
+const SCREENS = [
+  // 1 早上上班：绿、绿、橘、黄、红
+  (z) => chatPhone(z, "9:33",
+    sep(`${z.today} 08:41`) +
+    grp(
+      pk({ who: "Liam", kind: z.in, sub: day(z), v: "08:41", tone: "ok" }),
+      pk({ who: "Ava", kind: z.in, sub: z.shift("09:00", "15:00"), v: "08:58", tone: "ok" }),
+      pk({ who: "Noah", kind: z.in, sub: day(z), v: "09:07", tone: "late" }),
+      pk({ who: "Jack", sub: day(z), v: z.notIn, tone: "miss", label: true, pin: 1 })) +
+    msg(z, "Mia", z.mJack, true) + msg(z, "Jack", z.mJack2) +
+    pk({ who: "Jack", kind: z.in, sub: day(z), v: "09:32", tone: "bad", pin: 2 })),
+  // 2 中午：用餐开始 / 结束，离店再回来
+  (z) => chatPhone(z, "13:20",
+    sep(`${z.today} 12:31`) +
+    pk({ who: "Liam", sub: z.mealFrom("12:31"), v: z.meal, tone: "meal", label: true }) +
+    msg(z, "Liam", z.mLunch) +
+    sep(`${z.today} 12:40`) +
+    grp(
+      pk({ who: "Noah", kind: z.out, sub: day(z), v: "12:40", tone: "n", pin: 1 }),
+      pk({ who: "Liam", sub: "12:31–13:02", v: z.mealEnd, tone: "n", label: true, pin: 2 }),
+      pk({ who: "Jack", sub: z.mealFrom("13:04"), v: z.meal, tone: "meal", label: true }),
+      pk({ who: "Noah", kind: z.in, sub: day(z), v: "13:12", tone: "n" }))),
+  // 3 下班、没排班
+  (z) => chatPhone(z, "17:55",
+    sep(`${z.today} 10:15`) +
+    pk({ who: "Ethan", kind: z.in, v: "10:15", tone: "n", pin: 1 }) +
+    sep(`${z.today} 15:03`) +
+    grp(
+      pk({ who: "Ava", kind: z.out, sub: z.shift("09:00", "15:00"), v: "15:03", tone: "ok" }),
+      pk({ who: "Ethan", kind: z.out, v: "16:20", tone: "n" }),
+      pk({ who: "Noah", kind: z.out, sub: day(z), v: "17:34", tone: "ok" })) +
+    msg(z, "Mia", z.mBye, true) +
+    sep(`${z.today} 17:52`) +
+    pk({ who: "Liam", kind: z.out, sub: day(z), v: "17:52", tone: "ok", pin: 2 })),
+  // 4 群聊列表
+  (z) => `<div class="phone">${statusBar("17:55")}
+    <div class="hdr"><div class="tt" style="padding-left:16px"><h2>${z.listTitle}</h2></div></div>
+    <div class="body">
+      <div class="search"><i class="mdi mdi-magnify"></i>${z.search}</div>
+      <div class="chips"><div class="chip on">${z.all}</div><div class="chip">${z.unread}<em>16</em></div><div class="chip">${z.atMe}</div></div>
+      <div class="list">
+        <div class="conv pin"><div class="av a5"><i class="mdi mdi-bullhorn-outline"></i></div><div class="mid"><div class="l1"><h4>${z.annName}</h4><span class="tag t-warn">${z.tagNotice}</span></div><div class="l2">${z.annLast}</div></div><div class="rt"><time>10:32</time><span class="badge">1</span></div></div>
+        <div class="conv pin hl"><div class="av a1"><i class="mdi mdi-storefront-outline"></i></div><div class="mid"><div class="l1"><h4>${z.group}</h4><span class="tag t-info">${z.tagStore}</span><span class="tag t-ok"><i class="mdi mdi-radio-handheld"></i> ${z.talk}</span></div><div class="l2">${z.kotaraLast}</div></div><div class="rt"><time>17:52</time><span class="badge">3</span></div><span class="mk" style="left:262px;top:37px">1</span><span class="mk" style="right:50px;top:35px">2</span></div>
+        <div class="conv"><div class="av grid"><u class="a1">M</u><u class="a2">O</u><u class="a3">E</u><u class="a4">L</u></div><div class="mid"><div class="l1"><h4>${z.mgrGroup}</h4></div><div class="l2">${z.mgrLast}</div></div><div class="rt"><time>16:47</time><span class="badge">12</span></div></div>
+        <div class="conv"><div class="av a1"><i class="mdi mdi-storefront-outline"></i></div><div class="mid"><div class="l1"><h4>${z.glendale}</h4><span class="tag t-info">${z.tagStore}</span></div><div class="l2">${z.glendaleLast}</div></div><div class="rt"><time>14:15</time><span></span></div></div>
+        <div class="conv"><div class="av grid"><u class="a3">E</u><u class="a1">J</u><u class="a4">S</u><u class="a2">L</u></div><div class="mid"><div class="l1"><h4>${z.wh}</h4></div><div class="l2">${z.whLast}</div></div><div class="rt"><time>${z.yest}</time><span></span></div></div>
+        <div class="conv"><div class="av grid"><u class="a2">A</u><u class="a3">M</u><u class="a1">L</u><u class="a4">+4</u></div><div class="mid"><div class="l1"><h4>${z.xmas}</h4></div><div class="l2">${z.xmasLast}</div></div><div class="rt"><time>${z.mon}</time><span></span></div></div>
+      </div>
+    </div>
+    <div class="tabbar">
+      <div><i class="mdi mdi-view-dashboard-outline"></i>${z.tabs[0]}</div><div><i class="mdi mdi-barcode-scan"></i>${z.tabs[1]}</div><div><i class="mdi mdi-clock-outline"></i>${z.tabs[2]}</div>
+      <div class="on"><i class="mdi mdi-forum-outline"></i>${z.tabs[3]}<span class="num">16</span></div><div><i class="mdi mdi-chart-box-outline"></i>${z.tabs[4]}</div><div><i class="mdi mdi-account-circle-outline"></i>${z.tabs[5]}</div>
+    </div><div class="home"></div></div>`,
+  // 5 推送
+  (z) => `<div class="phone lock">${statusBar("17:55")}
+    <div class="demo"><i class="mdi mdi-information-outline"></i>${z.demo}</div>
+    <div class="lkt"><span>${z.lockDate}</span><b>17:55</b></div>
+    <div style="flex:1"></div>
+    <div class="push"><div class="a"><span>HB</span><span>${z.ago3}</span></div><h4>${z.group}</h4><p>${z.p2}</p><span class="mk" style="right:-6px;top:-8px">1</span></div>
+    <div class="push"><div class="a"><span>HB</span><span>${z.ago3}</span></div><h4>${z.group}</h4><p>${z.p3}</p><span class="mk" style="right:-6px;top:-8px">2</span></div>
+    <div class="push"><div class="a"><span>HB</span><span>${z.ago8}</span></div><h4>${z.group}</h4><p>${z.p1}</p></div>
+    <div class="tips" style="margin-top:10px"><div><i class="mdi mdi-bell-off-outline"></i>${z.pushTip}</div></div>
+    <div class="home"></div></div>`,
+];
+
+// 颜色对照表（?only=rule）：每种情况一行，中英文卡片并排，右边写什么时候是这个颜色
+function rulePage() {
+  const ask = '<span class="tag t-info">待你定</span>';
+  const rows = [
+    ["ok", "绿色", "早到、准时", (z) => pk({ who: "Liam", kind: z.in, sub: day(z), v: "08:41", tone: "ok" }),
+      "排班开始前打卡，或开始后没超过迟到宽限。宽限用考勤设置里那家店的值，默认 5 分钟。"],
+    ["ok", "绿色", "准时下班、晚走", (z) => pk({ who: "Liam", kind: z.out, sub: day(z), v: "17:52", tone: "ok" }),
+      "到下班时间后打卡，多晚都是绿色。提前没超过早退宽限的（默认 5 分钟）也算准时。"],
+    ["late", "橘色", "迟到", (z) => pk({ who: "Noah", kind: z.in, sub: day(z), v: "09:07", tone: "late" }),
+      "超过迟到宽限，还没到严重迟到。"],
+    ["bad", "红色", "严重迟到", (z) => pk({ who: "Jack", kind: z.in, sub: day(z), v: "09:32", tone: "bad" }),
+      `${ask}建议晚 15 分钟以上。系统现在没有这条规则，要新加，同样可以按店设。`],
+    ["miss", "黄色标签", "有班还没打卡", (z) => pk({ who: "Jack", sub: day(z), v: z.notIn, tone: "miss", label: true }),
+      `${ask}建议排班开始满 15 分钟还没打上班卡时发，一个班只发一次。请假的不发。`],
+    ["meal", "蓝色标签", "用餐中", (z) => pk({ who: "Liam", sub: z.mealFrom("12:31"), v: z.meal, tone: "meal", label: true }),
+      "员工在打卡页点「开始休息」时发，写开始时间。"],
+    ["n", "灰色标签", "用餐结束", (z) => pk({ who: "Liam", sub: "12:31–13:02", v: z.mealEnd, tone: "n", label: true }),
+      `${ask}建议点「结束休息」时补这一张。群聊消息不能改，不补的话「用餐中」会一直挂着。`],
+    ["n", "灰色", "没到点就下班、回来", (z) => pk({ who: "Noah", kind: z.out, sub: day(z), v: "12:40", tone: "n" }),
+      `${ask}打卡那一刻分不清是离店一会儿还是早退，建议灰色，只记时间。`],
+    ["n", "灰色", "没排班", (z) => pk({ who: "Ethan", kind: z.in, v: "10:15", tone: "n" }),
+      "没有排班可比，所以不判定，也没有「排班」那一行。"],
+  ];
+  return `<div class="rule"><h1>打卡卡片 · 颜色对照表</h1>
+    <p>卡片上只有：谁、打卡时间、排班时间（有才显示）。不写迟到早退，不显示排班备注，没有审核入口。<br>浅底是正常，实色（橘、红、黄）是要留意的，分不清红绿的人也能看出来。</p>
+    <div class="rt2"><div class="h"><span>颜色和情况</span><span>中文</span><span>英文</span><span>什么时候是这个颜色</span></div>
+    ${rows.map(([t, c, n, f, d]) => `<div><div class="n"><i class="v-${t}"></i><span>${c}<small>${n}</small></span></div>${f(Z.zh)}${f(Z.en)}<div class="d">${d}</div></div>`).join("")}</div></div>`;
+}
+
+// 出图：总览 = 中文一行 + 英文一行；?only=1..5 中文单屏，6..10 英文单屏，?only=rule 颜色对照表
+const only = new URLSearchParams(location.search).get("only");
+const N = CAPS.length;
+const col = (n, lang, i) => {
+  const [t, d, notes] = CAPS[i];
+  return `<div class="col" data-k="${n}"><div class="pw ${lang}">${SCREENS[i](Z[lang])}</div>
+    <div class="cap"><b>${n}</b><div><h3>${lang === "en" ? "英文 · " : ""}${t}</h3><p>${d}</p></div></div>
+    <div class="notes">${notes.map((x, k) => `<div><b>${k + 1}</b><span>${x}</span></div>`).join("")}</div></div>`;
+};
+if (only === "rule") {
+  document.getElementById("board").outerHTML = rulePage();
+  document.body.style.width = "1280px";
+} else {
+  document.getElementById("board").innerHTML = `
+    <div class="board-head"><h1>${Z.zh.title}</h1><p>${Z.zh.lead}</p></div>
+    <div class="sec"><h2>${Z.zh.secTitle}</h2><p>${Z.zh.secLead}</p></div><div class="row">${CAPS.map((_, i) => col(i + 1, "zh", i)).join("")}</div>
+    <div class="sec"><h2>${Z.en.secTitle}</h2><p>${Z.en.secLead}</p></div><div class="row">${CAPS.map((_, i) => col(i + 1 + N, "en", i)).join("")}</div>`;
+  if (only) {
+    document.querySelector(".board-head").style.display = "none";
+    document.querySelectorAll(".sec").forEach((e) => { e.style.display = "none"; });
+    document.querySelectorAll(".col").forEach((c) => { if (c.dataset.k !== only) c.style.display = "none"; });
+    document.querySelectorAll(".row").forEach((r) => { r.style.marginTop = "0"; if (!r.querySelector(`[data-k="${only}"]`)) r.style.display = "none"; });
+    document.body.style.width = "487px";
+  }
+}
+document.fonts.ready.then(() => {
+  // 检查溢出：.body / .list 的多余高度、.msgs 第一行被挤出顶部的像素、卡片里文字有没有超宽
+  const over = [...document.querySelectorAll(".col")].filter((c) => c.offsetParent).map((c) => {
+    const parts = [...c.querySelectorAll(".phone .body, .list")].map((e) => e.scrollHeight - e.clientHeight);
+    const m = c.querySelector(".msgs");
+    if (m) parts.push(Math.round(m.getBoundingClientRect().top - m.firstElementChild.getBoundingClientRect().top));
+    return `${c.dataset.k}:${Math.max(0, ...parts)}`;
+  });
+  const wide = [...document.querySelectorAll(".pk .nm")].filter((e) => e.offsetParent && e.scrollWidth > e.clientWidth).map((e) => e.innerText.replace(/\n/g, " "));
+  document.body.setAttribute("data-h", document.body.offsetHeight);
+  document.body.setAttribute("data-overflow", over.join(","));
+  document.body.setAttribute("data-wide", wide.join("|"));
+});
+</script>
+</body>
+</html>

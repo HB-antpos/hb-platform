@@ -1202,6 +1202,141 @@ test("真实 SQLite：payment draft 完成现金支付后可通过 Hbpos 同步�
   });
 });
 
+test("真实 SQLite：商品名称带换行也能建付款草稿，订单行存成单行名称，重放不换单", async () => {
+  await withDatabase("draft-newline-name", async (connection) => {
+    await migrateFresh(connection);
+    const store = new SqlitePaymentDraftRecoveryStore(
+      connection,
+      sequenceIds("order-newline-name", "audit-newline-name"),
+      () => T2,
+    );
+    // 2026-12-08 门店 1013：货号 HB034-148 名称中间带换行，加购正常，一点付款就报
+    // 「payment display name is invalid」，现金和刷卡都付不了。
+    const cart = new PricingCart({ asOfIso: T0 });
+    cart.addItem({
+      lineId: "line-curtain",
+      productCode: "P-CURTAIN",
+      itemNumber: "HB034-148",
+      lookupCode: "9525810340030",
+      displayName: "Fringe Door Curtain\n1*2M Gold",
+      unitPrice: { currency: "AUD", cents: 499 },
+      syncProvenance: { referenceCode: null, priceSource: 0 },
+    });
+    const input = draftInput({
+      draftId: "draft-newline-name",
+      cart: cart.snapshot(),
+      pricingState: cart.stateSnapshot(),
+    });
+
+    const created = await store.createOrReuseDraft(input);
+    const replay = await store.createOrReuseDraft(input);
+
+    assert.equal(replay.replayed, true);
+    assert.equal(replay.orderGuid, created.orderGuid);
+    const rows = await connection.getAll<{ display_name: unknown }>(
+      "SELECT display_name FROM local_order_lines WHERE order_guid = ?",
+      [created.orderGuid],
+    );
+    assert.deepEqual(rows.map((row) => row.display_name), [
+      "Fringe Door Curtain 1*2M Gold",
+    ]);
+  });
+});
+
+test("真实 SQLite：货号带换行、有一行折到 0 元，整单合计大于 0 时照样能建付款草稿", async () => {
+  await withDatabase("draft-zero-line", async (connection) => {
+    await migrateFresh(connection);
+    const store = new SqlitePaymentDraftRecoveryStore(
+      connection,
+      sequenceIds("order-zero-line", "audit-zero-line"),
+      () => T2,
+    );
+    const cart = new PricingCart({ asOfIso: T0 });
+    cart.addItem({
+      lineId: "line-paid",
+      productCode: "P-PAID",
+      // 生产有 22 个在用商品的货号中间带换行，旧实现报「payment item number is invalid」。
+      itemNumber: "YM1751-\n*NFD*",
+      lookupCode: "9300000000011",
+      displayName: "Photo frame",
+      unitPrice: { currency: "AUD", cents: 900 },
+      syncProvenance: { referenceCode: null, priceSource: 0 },
+    });
+    cart.addItem({
+      lineId: "line-free",
+      productCode: "P-FREE",
+      itemNumber: null,
+      lookupCode: "9300000000028",
+      displayName: "Free gift",
+      unitPrice: { currency: "AUD", cents: 250 },
+      syncProvenance: { referenceCode: null, priceSource: 0 },
+    });
+    // 送一件：收银页允许把单价大于 0 的行折到 0 元，旧实现到付款才报「amount sign is invalid」。
+    assert.equal(cart.setLineDiscountPercentBps("line-free", 10_000), true);
+    const input = draftInput({
+      draftId: "draft-zero-line",
+      cart: cart.snapshot(),
+      pricingState: cart.stateSnapshot(),
+    });
+
+    const created = await store.createOrReuseDraft(input);
+    const replay = await store.createOrReuseDraft(input);
+
+    assert.equal(replay.replayed, true);
+    assert.equal(replay.orderGuid, created.orderGuid);
+    // 重启恢复走同一份校验，也要读得回来。
+    const recovery = await store.findBlockingRecovery(input.identity);
+    assert.deepEqual(
+      recovery?.cart.lines.map((line) => [line.itemNumber, line.actualAmount.cents]),
+      [["YM1751- *NFD*", 900], [null, 0]],
+    );
+  });
+});
+
+test("真实 SQLite：销售行金额为负、整单合计为 0 仍然拒绝建付款草稿", async () => {
+  await withDatabase("draft-negative-line", async (connection) => {
+    await migrateFresh(connection);
+    const store = new SqlitePaymentDraftRecoveryStore(
+      connection,
+      sequenceIds("order-negative-line", "audit-negative-line"),
+      () => T2,
+    );
+    const base = draftInput({ draftId: "draft-negative-line" });
+    const [line] = base.cart.lines;
+    assert.ok(line);
+    await assert.rejects(
+      async () => store.createOrReuseDraft({
+        ...base,
+        cart: {
+          ...base.cart,
+          lines: [{ ...line, actualAmount: { currency: "AUD", cents: -1 } }],
+        },
+      }),
+      /amount sign is invalid/,
+    );
+    await assert.rejects(
+      async () => store.createOrReuseDraft({
+        ...base,
+        cart: {
+          ...base.cart,
+          lines: [{
+            ...line,
+            discount: line.unitPrice,
+            actualAmount: { currency: "AUD", cents: 0 },
+          }],
+          discount: line.unitPrice,
+          actualAmount: { currency: "AUD", cents: 0 },
+        },
+      }),
+      /monetary truth is inconsistent/,
+    );
+    assert.equal(
+      await scalar(connection, "SELECT COUNT(*) AS count FROM local_orders"),
+      0,
+    );
+  });
+});
+
 test("真实 SQLite：payment draft 要求 cart/定价状态冻结同步来源并逐行原子写入", async () => {
   await withDatabase("draft-line-provenance", async (connection) => {
     await migrateFresh(connection);
@@ -2807,6 +2942,179 @@ test("真实 SQLite：MANUAL outbox 取得租约后 provider Approved 仍在 HTT
   });
 });
 
+test("真实 SQLite：进行中的退货单（有 return action、无支付草稿绑定）通过退款 attempt 的草稿校验；销售草稿、未知订单不被放行", async () => {
+  // 回归：PaymentAttemptService 在建退款 attempt 前先 assertPersisted(订单)，生产接线里这个校验要求
+  // 「支付草稿绑定」。退货单只在 prepare 阶段以 Draft 写入 local_orders，永远没有支付草稿绑定，
+  // 所以卡 / 券退款在第一步就被拒，退货 action 直接落 Unknown 并锁住本机。
+  await withDatabase("return-refund-order-draft-check", async (connection) => {
+    await migrateFresh(connection);
+    const vault = new SqliteReturnCapacityVault(connection, encryptor, () => T0);
+    await vault.seedOrLoad({
+      capacityId: "return-capacity-cash",
+      originalOrderGuid: "original-return-order",
+      method: "cash",
+      originalAmountCents: 500,
+      remainingAmountCents: 500,
+      protectedContext: null,
+      observedAtIso: T0,
+    });
+    await vault.seedOrLoad({
+      capacityId: "return-capacity-card",
+      originalOrderGuid: "original-return-order",
+      method: "card",
+      originalAmountCents: 500,
+      remainingAmountCents: 500,
+      protectedContext: { paymentId: "PAYMENT-ID", rfn: "RFN" },
+      observedAtIso: T0,
+    });
+    const ledger = new SqliteReturnExecutionLedger(
+      connection,
+      encryptor,
+      {
+        createTenderGuid: () => "return-tender-1",
+        createAuditEventId: () => "return-audit-1",
+      },
+      () => T2,
+    );
+    const draft = durableReturnDraft();
+    await ledger.prepareOrLoad(draft);
+    const store = new SqlitePaymentDraftRecoveryStore(
+      connection,
+      sequenceIds("sale-order", "sale-audit"),
+      () => T2,
+    );
+
+    // 退货单没有支付草稿绑定，原校验必然拒绝——这正是退款在生产里失败的原因。
+    await assert.rejects(
+      () => store.assertPersisted(draft.returnOrderGuid),
+      /not active and persisted/,
+    );
+    // 退货单的耐久事实在退货执行账本里：进行中的 return action 才算数。
+    assert.equal(await store.isActiveReturnRefundOrder(draft.returnOrderGuid), true);
+    assert.equal(await store.isActiveReturnRefundOrder("no-such-return-order"), false);
+
+    // 销售草稿不是退货单：不能借这条放宽绕过支付草稿校验。
+    const sale = await store.createOrReuseDraft(
+      draftInput({
+        draftId: "sale-draft-not-return",
+        identity: {
+          storeCode: draft.identity.storeCode,
+          deviceCode: draft.identity.deviceCode,
+          cashierId: draft.identity.cashierId,
+          cashierName: draft.identity.cashierName,
+        },
+      }),
+    );
+    assert.equal(await store.isActiveReturnRefundOrder(sale.orderGuid), false);
+    await store.assertPersisted(sale.orderGuid);
+  });
+});
+
+test("真实 SQLite：退款 attempt 的 5 元素签名（末位为容量 ID，即 PaymentAttemptService 实际写出的格式）可绑定到退货 allocation；容量 ID 不符则拒绝", async () => {
+  // 回归：PaymentAttemptService 对 refund 写出 [provider, "refund", 币种, 金额, 容量ID]，
+  // 退货账本曾只认 4 元素，生产接线下所有卡 / 券退款在绑定 allocation 这一步必然被拒。
+  await withDatabase("return-refund-five-element-signature", async (connection) => {
+    await migrateFresh(connection);
+    const vault = new SqliteReturnCapacityVault(connection, encryptor, () => T0);
+    await vault.seedOrLoad({
+      capacityId: "return-capacity-cash",
+      originalOrderGuid: "original-return-order",
+      method: "cash",
+      originalAmountCents: 500,
+      remainingAmountCents: 500,
+      protectedContext: null,
+      observedAtIso: T0,
+    });
+    await vault.seedOrLoad({
+      capacityId: "return-capacity-card",
+      originalOrderGuid: "original-return-order",
+      method: "card",
+      originalAmountCents: 500,
+      remainingAmountCents: 500,
+      protectedContext: { paymentId: "PAYMENT-ID", rfn: "RFN" },
+      observedAtIso: T0,
+    });
+    const ledger = new SqliteReturnExecutionLedger(
+      connection,
+      encryptor,
+      {
+        createTenderGuid: () => "return-tender-1",
+        createAuditEventId: () => "return-audit-1",
+      },
+      () => T2,
+    );
+    const draft = durableReturnDraft();
+    await ledger.prepareOrLoad(draft);
+    assert.equal(
+      await ledger.markAllocationSubmitted({
+        actionId: draft.actionId,
+        allocationId: "return-allocation-card",
+      }),
+      true,
+    );
+
+    // 容量 ID 与 allocation 的容量不一致：不能把别的原付款的退款绑到这条 allocation 上。
+    await insertActionBinding(
+      connection,
+      draft.returnOrderGuid,
+      "wrong-capacity-action",
+      "wrong-capacity-attempt",
+      "wrong-capacity-idempotency",
+      ["square", "refund", "AUD", -300, "return-capacity-OTHER"],
+    );
+    await insertAttempt(connection, {
+      attemptId: "wrong-capacity-attempt",
+      idempotencyKey: "wrong-capacity-idempotency",
+      orderGuid: draft.returnOrderGuid,
+      provider: "square",
+      operation: "refund",
+      amountCents: -300,
+      // 非阻塞状态，避免与下面的 Created attempt 撞「同单只允许一个阻塞 attempt」。
+      state: "Declined",
+    });
+    await assert.rejects(
+      () =>
+        ledger.bindAllocationAttempt({
+          actionId: draft.actionId,
+          allocationId: "return-allocation-card",
+          attemptKind: "payment-provider",
+          externalActionId: "wrong-capacity-action",
+          durableAttemptId: "wrong-capacity-attempt",
+        }),
+      /identity is inconsistent/,
+    );
+
+    // 与 allocation 容量一致的 5 元素签名：正常绑定。
+    await insertActionBinding(
+      connection,
+      draft.returnOrderGuid,
+      "return-provider-action",
+      "return-payment-attempt",
+      "return-payment-idempotency",
+      ["square", "refund", "AUD", -300, "return-capacity-card"],
+    );
+    await insertAttempt(connection, {
+      attemptId: "return-payment-attempt",
+      idempotencyKey: "return-payment-idempotency",
+      orderGuid: draft.returnOrderGuid,
+      provider: "square",
+      operation: "refund",
+      amountCents: -300,
+      state: "Created",
+    });
+    assert.equal(
+      await ledger.bindAllocationAttempt({
+        actionId: draft.actionId,
+        allocationId: "return-allocation-card",
+        attemptKind: "payment-provider",
+        externalActionId: "return-provider-action",
+        durableAttemptId: "return-payment-attempt",
+      }),
+      true,
+    );
+  });
+});
+
 test("真实 SQLite：退货多 allocation 在 provider 前耐久绑定，Unknown 跨恢复冻结容量并以同一 OrderGuid 完成", async () => {
   await withDatabase("durable-return-ledger", async (connection) => {
     await migrateFresh(connection);
@@ -4068,7 +4376,8 @@ test("真实 SQLite：Hbpos API attempt 先耐久再绑定，最终写失败整�
           expectedPrintJobId: completion.fulfilment.printJobId,
           expectedDrawerEventId: completion.fulfilment.drawerEventId,
           printerId: "api-return-printer",
-          receiptBytes: null,
+          // 现金退款也自动出退款小票：计划带 print job，须随物化一并回滚。
+          receiptBytes: new Uint8Array([0x1b, 0x40, 0x0a]),
           drawerReason: "cash-return",
         }),
       /UNIQUE constraint failed/,
@@ -4486,6 +4795,196 @@ test("真实 SQLite：尚无 attempt 的 manual-card binding 不可 abandon 且�
       [created.orderGuid],
     );
     assert.equal(orderState?.state, "Draft");
+  });
+});
+
+test("真实 SQLite：断网连点付款留下多条从未建 attempt 的绑定时，恢复取最新一条且可放弃，不再整机启动失败", async () => {
+  // 回归：界面每次点付款都生成新动作号，断网（或配置门禁）在建 attempt 之前拦下，
+  // 同一订单留下多条无 attempt 的绑定。旧实现抛 "Multiple payment action bindings require support."，
+  // 本单卡死，启动恢复也走同一查询，重启后整台设备停在启动失败页；绑定表有不可变触发器，无法清理。
+  await withDatabase("draft-multi-unstarted-bindings", async (connection) => {
+    await migrateFresh(connection);
+    const input = draftInput({
+      draftId: "draft-multi-unstarted",
+      identity: {
+        storeCode: "S-MULTI-UNSTARTED",
+        deviceCode: "D-MULTI-UNSTARTED",
+        cashierId: "C-MULTI-UNSTARTED",
+        cashierName: "Multi unstarted",
+      },
+    });
+    const store = new SqlitePaymentDraftRecoveryStore(
+      connection,
+      sequenceIds("order-multi-unstarted", "audit-multi-unstarted"),
+      () => T1,
+    );
+    const created = await store.createOrReuseDraft(input);
+    const insertBinding = (actionId: string, createdAtIso: string) =>
+      connection.run(
+        `INSERT INTO payment_action_bindings (
+          order_guid, action_id, request_signature, attempt_id,
+          idempotency_key, created_at_iso, audit_actor_json
+        ) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        [
+          created.orderGuid,
+          actionId,
+          JSON.stringify(["square", "purchase", "AUD", 900]),
+          `attempt-${actionId}`,
+          `idempotency-${actionId}`,
+          createdAtIso,
+          paymentActorJson(),
+        ],
+      );
+    await insertBinding("click-1", T0);
+    await insertBinding("click-2", T1);
+    await insertBinding("click-3", T2);
+
+    const recovery = await store.findBlockingRecovery(input.identity);
+    assert.equal(recovery?.kind, "DraftPrepared");
+    assert.equal(recovery?.boundAction?.actionId, "click-3", "取创建时间最新的一条");
+    assert.equal(recovery?.attemptId, null);
+
+    const abandoned = await store.abandonPreparedDraft({
+      actionId: "abandon-multi-unstarted",
+      draftId: input.draftId,
+      orderGuid: created.orderGuid,
+      actor: paymentAuditActor(),
+      ...input.identity,
+    });
+    assert.equal(abandoned.replayed, false);
+    assert.equal(await store.findBlockingRecovery(input.identity), null);
+    // 不可变历史完整保留，没有任何 attempt / tender。
+    assert.equal(
+      await scalar(connection, "SELECT COUNT(*) AS count FROM payment_action_bindings WHERE order_guid = ?", [created.orderGuid]),
+      3,
+    );
+    assert.equal(
+      await scalar(connection, "SELECT COUNT(*) AS count FROM payment_attempts WHERE order_guid = ?", [created.orderGuid]),
+      0,
+    );
+  });
+});
+
+test("真实 SQLite：多条无 attempt 绑定里含手动刷卡时仍禁止 abandon；已建 attempt 的绑定优先，两条已建 attempt 仍 fail closed", async () => {
+  await withDatabase("draft-multi-bindings-guards", async (connection) => {
+    await migrateFresh(connection);
+    const input = draftInput({
+      draftId: "draft-multi-guards",
+      identity: {
+        storeCode: "S-MULTI-GUARDS",
+        deviceCode: "D-MULTI-GUARDS",
+        cashierId: "C-MULTI-GUARDS",
+        cashierName: "Multi guards",
+      },
+    });
+    const store = new SqlitePaymentDraftRecoveryStore(
+      connection,
+      sequenceIds("order-multi-guards", "audit-multi-guards"),
+      () => T1,
+    );
+    const created = await store.createOrReuseDraft(input);
+
+    // 手动刷卡绑定表示外部卡机已确认付款：即使还有别的无 attempt 绑定，也不能放弃。
+    await insertActionBinding(connection, created.orderGuid, "guard-square", "attempt-guard-square", "idem-guard-square");
+    // 手持端的 insertActionBinding 夹具只接受 4 元组签名，手动刷卡（第 5 项 "confirmed"）用原生 INSERT。
+    await connection.run(
+      `INSERT INTO payment_action_bindings (
+        order_guid, action_id, request_signature,
+        attempt_id, idempotency_key, created_at_iso, audit_actor_json
+      ) VALUES (?, 'guard-manual', ?, 'attempt-guard-manual', 'idem-guard-manual', ?, ?)`,
+      [
+        created.orderGuid,
+        JSON.stringify(["manual-card", "purchase", "AUD", 900, "confirmed"]),
+        T0,
+        paymentActorJson(),
+      ],
+    );
+    assert.equal((await store.findBlockingRecovery(input.identity))?.kind, "DraftPrepared");
+    await assert.rejects(
+      () => store.abandonPreparedDraft({
+        actionId: "abandon-with-manual",
+        draftId: input.draftId,
+        orderGuid: created.orderGuid,
+        actor: paymentAuditActor(),
+        ...input.identity,
+      }),
+      /cannot be abandoned/,
+    );
+
+    // 已建出 attempt 的绑定才有外部副作用，优先于无 attempt 的旧绑定。
+    await insertActionBinding(connection, created.orderGuid, "guard-started", "attempt-guard-started", "idem-guard-started");
+    await insertAttempt(connection, {
+      attemptId: "attempt-guard-started", idempotencyKey: "idem-guard-started", orderGuid: created.orderGuid,
+      provider: "square", operation: "purchase", amountCents: 900, state: "Created",
+    });
+    const withStarted = await store.findBlockingRecovery(input.identity);
+    assert.equal(withStarted?.boundAction?.actionId, "guard-started");
+
+    // 两条都已建出 attempt 才是真正的歧义：仍然 fail closed（先被 attempt 层的多阻塞 attempt 检查拦下）。
+    await insertActionBinding(connection, created.orderGuid, "guard-started-2", "attempt-guard-started-2", "idem-guard-started-2");
+    await insertAttempt(connection, {
+      attemptId: "attempt-guard-started-2", idempotencyKey: "idem-guard-started-2", orderGuid: created.orderGuid,
+      provider: "square", operation: "purchase", amountCents: 900, state: "Unknown",
+    });
+    await assert.rejects(
+      () => store.findBlockingRecovery(input.identity),
+      /Multiple blocking payment attempts require support/,
+    );
+  });
+});
+
+test("真实 SQLite：同一单刷卡取消多次不再卡死，恢复最近一次", async () => {
+  await withDatabase("draft-cancelled-binding-history", async (connection) => {
+    await migrateFresh(connection);
+    const store = new SqlitePaymentDraftRecoveryStore(
+      connection,
+      sequenceIds("order-cancelled-history", "audit-cancelled-history"),
+      () => T1,
+    );
+    const input = draftInput({
+      draftId: "draft-cancelled-history",
+      identity: {
+        storeCode: "S-CANCELLED-HISTORY",
+        deviceCode: "D-CANCELLED-HISTORY",
+        cashierId: "C-CANCELLED-HISTORY",
+        cashierName: "Cancelled history",
+      },
+    });
+    const draft = await store.createOrReuseDraft(input);
+    const addAttempt = async (
+      suffix: string,
+      state: "Cancelled" | "Unknown",
+    ) => {
+      await insertActionBinding(
+        connection,
+        draft.orderGuid,
+        `binding-${suffix}`,
+        `attempt-${suffix}`,
+        `idempotency-${suffix}`,
+        ["square", "purchase", "AUD", 900],
+      );
+      await insertAttempt(connection, {
+        attemptId: `attempt-${suffix}`,
+        idempotencyKey: `idempotency-${suffix}`,
+        orderGuid: draft.orderGuid,
+        provider: "square",
+        operation: "purchase",
+        amountCents: 900,
+        state,
+      });
+    };
+
+    // 顾客在刷卡机上取消两次：两次都没扣钱，重启后应能继续收这一单，而不是整机起不来。
+    await addAttempt("cancelled-1", "Cancelled");
+    await addAttempt("cancelled-2", "Cancelled");
+    const cancelled = await store.findBlockingRecovery(input.identity);
+    assert.equal(cancelled?.orderGuid, draft.orderGuid);
+    assert.equal(cancelled?.boundAction?.attemptId, "attempt-cancelled-2");
+
+    // 取消之后又刷了一次、结果未知：恢复的必须是这条未决付款。
+    await addAttempt("z-unknown", "Unknown");
+    const unresolved = await store.findBlockingRecovery(input.identity);
+    assert.equal(unresolved?.boundAction?.attemptId, "attempt-z-unknown");
   });
 });
 
@@ -5030,7 +5529,7 @@ test("真实 SQLite：blocking attempt 与无 attempt prepared draft 均跨重�
   }
 });
 
-test("真实 SQLite：payment action-only recovery 严格解析签名，多 binding 或非法签名失败关闭", async () => {
+test("真实 SQLite：payment action-only recovery 严格解析签名，非法签名失败关闭；多条从未建 attempt 的 binding 取最新一条", async () => {
   await withDatabase("draft-bound-action-fail-closed", async (connection) => {
     await migrateFresh(connection);
     const store = new SqlitePaymentDraftRecoveryStore(
@@ -5146,10 +5645,12 @@ test("真实 SQLite：payment action-only recovery 严格解析签名，多 bind
       "attempt-two",
       "idempotency-two",
     );
-    await assert.rejects(
-      () => store.findBlockingRecovery(multipleInput.identity),
-      /Multiple payment action bindings require support/,
-    );
+    // 两条都没有建出 attempt（从未调用过任何 provider、没有 tender）是可证明安全的：
+    // 断网连点付款就会走到这里，旧实现抛错会让本单卡死、重启后整机启动失败。取创建时间最新（同刻按动作号）的一条。
+    // 真正有歧义的「两条已建 attempt」由 attempt 层 "Multiple blocking payment attempts" 继续 fail closed，见回归测试。
+    const recovered = await store.findBlockingRecovery(multipleInput.identity);
+    assert.equal(recovered?.kind, "DraftPrepared");
+    assert.equal(recovered?.boundAction?.actionId, "binding-two");
   });
 });
 
@@ -5473,6 +5974,86 @@ test("真实 SQLite：最终现金 round-down 保留订单入账并持久化规�
          WHERE order_guid = 'order-round-down'`,
       ),
       0,
+    );
+  });
+});
+
+test("真实 SQLite：最终现金审计载荷里收银员姓名以 Pan 结尾不再被误判为卡号，受保护字段名仍被拒绝", async () => {
+  await withDatabase("mixed-cash-cashier-name-pan", async (connection) => {
+    await migrateFresh(connection);
+    for (const orderGuid of ["order-cashier-surname", "order-protected-key"]) {
+      await insertOrder(connection, {
+        orderGuid,
+        sequence: orderGuid === "order-cashier-surname" ? 1 : 2,
+        storeCode: "S-MIX",
+        deviceCode: "D-MIX",
+        cashierId: "C-MIX",
+        amountCents: 500,
+        state: "Draft",
+        syncProvenance: TEST_SYNC_PROVENANCE,
+      });
+    }
+    // 生产 planner 会把收银员姓名写进完成审计载荷（requestingCashierName）。
+    const actor = {
+      cashierId: "cashier-pan",
+      cashierName: "Sean Pan",
+      userGuid: "user-guid-pan",
+    } as const;
+    let extraPayload: Record<string, unknown> = {};
+    const ids = sequenceIds("name-pan-tender", "name-pan-audit");
+    const store = new SqliteMixedPaymentTenderStore(
+      connection,
+      {
+        createTenderGuid: ids.createOrderGuid,
+        createAuditEventId: ids.createAuditEventId,
+      },
+      () => T1,
+      {
+        planner: {
+          async planFinalCash(input) {
+            const plan = completionPlan(input.orderGuid, input.orderGuid);
+            return {
+              ...plan,
+              completionAuditEvents: plan.completionAuditEvents.map((event) => ({
+                ...event,
+                payload: {
+                  ...event.payload,
+                  requestingCashierId: actor.cashierId,
+                  requestingCashierName: actor.cashierName,
+                  requestingUserGuid: actor.userGuid,
+                  ...extraPayload,
+                },
+              })),
+            };
+          },
+        },
+        encryptor,
+      },
+    );
+
+    const result = await store.appendCashTenderAtomically({
+      actionId: "name-pan-action",
+      orderGuid: "order-cashier-surname",
+      actor,
+      amount: { currency: "AUD", cents: 500 },
+      tenderedAmount: { currency: "AUD", cents: 500 },
+      change: { currency: "AUD", cents: 0 },
+    });
+    assert.equal(result.replayed, false);
+    assert.equal(result.truth.state, "PendingSync");
+
+    // 防泄露检查仍然有效：载荷里出现受保护字段名（含嵌套）必须整体拒绝。
+    extraPayload = { provider: { pan: "4111111111111111" } };
+    await assert.rejects(
+      () => store.appendCashTenderAtomically({
+        actionId: "protected-key-action",
+        orderGuid: "order-protected-key",
+        actor,
+        amount: { currency: "AUD", cents: 500 },
+        tenderedAmount: { currency: "AUD", cents: 500 },
+        change: { currency: "AUD", cents: 0 },
+      }),
+      /contains protected payment data/,
     );
   });
 });
@@ -6870,12 +7451,12 @@ function durableReturnCompletion(
     String(allocation.method));
   const hasCash = methods.includes("cash");
   const hasCard = methods.includes("card");
-  // 与 deriveReturnFulfilmentPolicy 同口径：含刷卡出退货小票，否则有退款券就出券面。
+  // 与 deriveReturnFulfilmentPolicy 同口径：含现金或刷卡出退款小票，纯退款券出券面。
   const hasVoucher = methods.includes("voucher");
   const receiptKind:
     | "none"
     | "refund-voucher"
-    | "refund-receipt" = hasCard
+    | "refund-receipt" = hasCard || hasCash
     ? "refund-receipt"
     : hasVoucher
       ? "refund-voucher"
@@ -7104,7 +7685,8 @@ function insertActionBinding(
   actionId: string,
   attemptId: string,
   idempotencyKey: string,
-  signature: readonly [string, string, "AUD", number] = [
+  // 末位可带原付款容量 ID（5 元素，与 PaymentAttemptService 对 refund 实际写出的格式一致）。
+  signature: readonly [string, string, "AUD", number, ...string[]] = [
     "square",
     "purchase",
     "AUD",

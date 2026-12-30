@@ -56,8 +56,9 @@ export type ReturnSupervisorResolutionAuthorization = Readonly<{
 export interface ReturnSupervisorAuthorizationPort {
   authorizeNoReceiptReturn(): Promise<NoReceiptReturnAuthorization>;
   /**
-   * 退款结果长期未知时由另一名有权限的主管确认。必须强制主管（当前收银员即使有
-   * 权限也不能自己结案），拒绝或取消时抛 RETURN_SUPERVISOR_REQUIRED。
+   * 退款结果长期未知时的结案授权。默认必须是另一名有权限的主管（当前收银员即使有
+   * 权限也不能自己结案）；端上开启 allowSelfResolution 后，持权限的当前收银员可直接结案。
+   * 拒绝或取消时抛 RETURN_SUPERVISOR_REQUIRED。
    */
   authorizeUnknownResolution?(): Promise<ReturnSupervisorResolutionAuthorization>;
 }
@@ -137,6 +138,11 @@ export type ReturnWorkflowOptions = Readonly<{
   sessionGuard: ReturnSessionGuardPort;
   execution: ReturnExecutionPort;
   createActionId(): string;
+  /**
+   * 默认 false（手持端行为不变）：主管结案要求授权人不能是请求人。
+   * 为 true 时允许持 Returns.Confirm 权限的当前收银员自己结案（授权人可等于请求人）。
+   */
+  allowSelfResolution?: boolean | undefined;
 }>;
 
 export type ReturnWorkflowStatus =
@@ -163,6 +169,8 @@ export type ReturnWorkflowSnapshot = Readonly<{
   status: ReturnWorkflowStatus;
   completedReturnOrderGuid: string | null;
   lastErrorCode: ReturnErrorCode | null;
+  /** 跨收银员恢复时，这笔未结退货的原发起人姓名（仅展示用）；无则 null / 缺省。 */
+  recoveryInitiatorName?: string | null;
 }>;
 
 export type ReturnRecoveryHydrationLine = Readonly<{
@@ -180,6 +188,8 @@ export type ReturnRecoveryHydration = Readonly<{
   sourceKind: ReturnCaseKind;
   totalRefundCents: number;
   lines: readonly ReturnRecoveryHydrationLine[];
+  /** 原发起人（仅展示）；当前收银员就是发起人时调用方可不传。 */
+  initiatorName?: string | null | undefined;
 }>;
 
 const INITIAL_SNAPSHOT: ReturnWorkflowSnapshot = {
@@ -258,6 +268,7 @@ export class ReturnWorkflow {
       selectedTotalCents: input.totalRefundCents,
       status: "unknown",
       lastErrorCode: "RETURN_UNKNOWN_RECOVERY_REQUIRED",
+      recoveryInitiatorName: input.initiatorName?.trim() || null,
     });
     return this.snapshot;
   }
@@ -535,9 +546,28 @@ export class ReturnWorkflow {
       lastErrorCode: null,
     };
     try {
-      const online = await this.options.connectivity.isOnline();
-      this.assertSession();
-      const plan = this.buildPlan(online);
+      let plan: ReturnRefundPlan;
+      try {
+        const online = await this.options.connectivity.isOnline();
+        this.assertSession();
+        plan = this.buildPlan(online);
+      } catch (error) {
+        // 计划都还没生成就失败（需联网 / 额度不足 / 退款方式不可用 / 无小票只能现金等校验类错误）：
+        // 此时没有创建 actionId、没有写账本，页面应回到草稿让收银员改选（例如改选现金）后重试，
+        // 而不是冻结成 failed——那会让「请改选现金」的提示根本点不动。
+        // 会话失效不在此列，仍按原逻辑冻结。
+        if (
+          error instanceof ReturnFeatureError &&
+          error.code !== "RETURN_SESSION_EXPIRED"
+        ) {
+          this.snapshot = {
+            ...this.snapshot,
+            status: "draft",
+            lastErrorCode: error.code,
+          };
+        }
+        throw error;
+      }
       const actionId = this.actionId ?? this.options.createActionId();
       if (!actionId.trim()) {
         throw new ReturnFeatureError("RETURN_EXECUTION_FAILED");
@@ -563,6 +593,21 @@ export class ReturnWorkflow {
         });
         validateExecutionOutcome(outcome);
       } catch (error) {
+        // 本机已有别的未完成退货占着名额：执行器在落账本前就拒绝了，没有任何东西写入、没有动钱，
+        // 不能冻结成 Unknown（那会造出一笔账本里根本不存在的「假未知」，恢复必然失败）。
+        // 回到草稿并释放本次 actionId，提示收银员先去恢复本机那一笔。
+        if (
+          error instanceof ReturnFeatureError &&
+          error.code === "RETURN_TERMINAL_RECOVERY_BLOCKED"
+        ) {
+          this.actionId = null;
+          this.snapshot = {
+            ...this.snapshot,
+            status: "draft",
+            lastErrorCode: error.code,
+          };
+          throw error;
+        }
         // action 已越过支付边界后，任何未归类异常都按 Unknown 冻结；只允许按 actionId 恢复。
         this.recoveryRequired = true;
         this.recoveryKey = null;
@@ -646,8 +691,10 @@ export class ReturnWorkflow {
       if (
         !authorization.authorizationId.trim() ||
         !authorization.supervisorActor.cashierId.trim() ||
-        authorization.supervisorActor.cashierId ===
-          authorization.requestingActor.cashierId
+        // 默认授权人不能是请求人；allowSelfResolution 时（持 Returns.Confirm 的收银员直接结案）放行。
+        (this.options.allowSelfResolution !== true &&
+          authorization.supervisorActor.cashierId ===
+            authorization.requestingActor.cashierId)
       ) {
         throw new ReturnFeatureError("RETURN_SUPERVISOR_REQUIRED");
       }

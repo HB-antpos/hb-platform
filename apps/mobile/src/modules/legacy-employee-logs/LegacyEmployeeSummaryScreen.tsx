@@ -248,7 +248,7 @@ function SummaryContent({
             </View>
           }
           ListFooterComponent={
-            employees.length > 0 ? <Text style={[styles.note, { paddingBottom: HB_SPACING.lg + insets.bottom }]}>{t(source === "pos" ? "employees.amountNotePos" : "employees.amountNote")}</Text> : null
+            employees.length > 0 ? <Text style={[styles.note, { paddingBottom: HB_SPACING.lg + insets.bottom }]}>{t(source === "pos" ? "employees.amountNotePos" : "employees.amountNote")}</Text> : undefined
           }
           style={styles.list}
         />

@@ -169,6 +169,36 @@ public sealed class DeviceServiceTests
     }
 
     [Fact]
+    public async Task RegisterAsync_WhenAndroidTabletPlatformIsRequested_CreatesAndroidTabletRegistration()
+    {
+        var repository = new FakeDeviceRegistrationRepository();
+        var service = new DeviceService(repository, LoadStoreAsync, () => new DateTime(2026, 7, 10, 11, 1, 0));
+
+        await service.RegisterAsync(
+            new DeviceRegisterRequest("1003", "HW-TAB-001", "Android tablet counter", "AndroidTablet"),
+            CancellationToken.None);
+
+        Assert.Equal("AndroidTablet", Assert.Single(repository.CreatedRegistrations).DeviceSystem);
+    }
+
+    [Theory]
+    [InlineData("androidtablet")]
+    [InlineData(" AndroidTablet ")]
+    public async Task RegisterAsync_WhenAndroidTabletPlatformIsNotExact_RejectsWithoutWrites(string deviceSystem)
+    {
+        var repository = new FakeDeviceRegistrationRepository();
+        var service = new DeviceService(repository, LoadStoreAsync);
+
+        var response = await service.RegisterAsync(
+            new DeviceRegisterRequest("1003", "HW-TAB-001", "Android tablet counter", deviceSystem),
+            CancellationToken.None);
+
+        Assert.False(response.IsAllowed);
+        Assert.Equal("deviceSystem is invalid", response.Message);
+        Assert.Empty(repository.CreatedRegistrations);
+    }
+
+    [Fact]
     public async Task RegisterAsync_WhenReviewGateAndProvisioningCodeAreValid_AutoApprovesNewIpad()
     {
         var now = new DateTime(2026, 8, 18, 12, 0, 0);
@@ -328,6 +358,30 @@ public sealed class DeviceServiceTests
         Assert.Equal(3, response.DeviceStatus);
         Assert.Equal(0, repository.ActiveOrLockedCountCalls);
         Assert.Empty(repository.CreatedRegistrations);
+    }
+
+    [Fact]
+    public async Task RegisterForAppReviewAsync_WhenPlatformIsAndroidTablet_RejectsWithoutWrites()
+    {
+        // App Review 门禁只服务 App Store 审核的 iPad 构建，安卓平板即使带正确开通码也不能自动批准。
+        var utcNow = new DateTimeOffset(2026, 8, 18, 2, 0, 0, TimeSpan.Zero);
+        var repository = new FakeDeviceRegistrationRepository();
+        var service = new DeviceService(
+            repository,
+            LoadStoreAsync,
+            appReviewOptions: CreateReviewOptions("OPEN-REVIEW-DEVICE", utcNow.AddDays(7)),
+            utcNowProvider: () => utcNow);
+
+        var response = await service.RegisterForAppReviewAsync(
+            new DeviceRegisterRequest("1003", "TAB-REVIEW-001", "App Review", "AndroidTablet", "OPEN-REVIEW-DEVICE"),
+            CancellationToken.None);
+
+        Assert.False(response.IsAllowed);
+        Assert.Equal(3, response.DeviceStatus);
+        Assert.Null(response.AuthorizationCode);
+        Assert.Equal(0, repository.ActiveOrLockedCountCalls);
+        Assert.Empty(repository.CreatedRegistrations);
+        Assert.Empty(repository.AppReviewGrantConsumptions);
     }
 
     [Fact]
@@ -578,8 +632,10 @@ public sealed class DeviceServiceTests
     }
 
     [Fact]
-    public async Task VerifyAsync_WhenLegacyWindowsRequestOmitsHardwareId_PreservesExistingCompatibility()
+    public async Task VerifyAsync_WhenWindowsRequestOmitsHardwareId_NeverReturnsTheAuthorizationCode()
     {
+        // 安全回归：verify 是匿名端点，设备号只有「POS_门店_时分」每店约 1440 种。
+        // 曾经 Windows 不带硬件码也会返回已启用设备的授权码，可被枚举后冒充收银机。
         var repository = new FakeDeviceRegistrationRepository
         {
             DeviceByCode = new DeviceRegistrationRecord
@@ -596,6 +652,95 @@ public sealed class DeviceServiceTests
 
         var response = await service.VerifyAsync(
             new DeviceVerifyRequest("POS_1003_1011", "1003"),
+            CancellationToken.None);
+
+        Assert.False(response.IsAllowed);
+        Assert.Null(response.AuthorizationCode);
+        Assert.Equal("Device hardware id is required for Windows.", response.Message);
+        Assert.False(response.ExactIdentityMatched);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("   ")]
+    public async Task VerifyAsync_WhenHardwareIdIsBlank_DoesNotRevealWhetherTheDeviceExists(string? hardwareId)
+    {
+        // 不带硬件码时，已存在与不存在的设备号必须得到完全相同的响应，否则仍可枚举设备号。
+        var registered = new DeviceService(
+            new FakeDeviceRegistrationRepository
+            {
+                DeviceByCode = new DeviceRegistrationRecord
+                {
+                    DeviceCode = "POS_1003_1011",
+                    StoreCode = "1003",
+                    HardwareId = "HW-001",
+                    DeviceStatus = 1,
+                    DeviceSystem = "Windows",
+                    AuthorizationCode = "AUTH-001"
+                }
+            },
+            LoadStoreAsync);
+        var unregistered = new DeviceService(new FakeDeviceRegistrationRepository(), LoadStoreAsync);
+
+        var existing = await registered.VerifyAsync(
+            new DeviceVerifyRequest("POS_1003_1011", "1003", hardwareId),
+            CancellationToken.None);
+        var missing = await unregistered.VerifyAsync(
+            new DeviceVerifyRequest("POS_1003_1011", "1003", hardwareId),
+            CancellationToken.None);
+
+        Assert.Equal(missing, existing);
+        Assert.False(existing.IsAllowed);
+        Assert.Null(existing.AuthorizationCode);
+    }
+
+    [Fact]
+    public async Task VerifyAsync_WhenWindowsHardwareIdDoesNotMatch_NeverReturnsTheAuthorizationCode()
+    {
+        var repository = new FakeDeviceRegistrationRepository
+        {
+            DeviceByCode = new DeviceRegistrationRecord
+            {
+                DeviceCode = "POS_1003_1011",
+                StoreCode = "1003",
+                HardwareId = "HW-001",
+                DeviceStatus = 1,
+                DeviceSystem = "Windows",
+                AuthorizationCode = "AUTH-001"
+            }
+        };
+        var service = new DeviceService(repository, LoadStoreAsync);
+
+        var response = await service.VerifyAsync(
+            new DeviceVerifyRequest("POS_1003_1011", "1003", "HW-OTHER", DeviceSystem: "Windows"),
+            CancellationToken.None);
+
+        Assert.False(response.IsAllowed);
+        Assert.Null(response.AuthorizationCode);
+        Assert.Equal("Device hardware id does not match.", response.Message);
+    }
+
+    [Fact]
+    public async Task VerifyAsync_WhenWindowsHardwareIdMatches_ReturnsTheAuthorizationCode()
+    {
+        var repository = new FakeDeviceRegistrationRepository
+        {
+            DeviceByCode = new DeviceRegistrationRecord
+            {
+                DeviceCode = "POS_1003_1011",
+                StoreCode = "1003",
+                HardwareId = "HW-001",
+                DeviceStatus = 1,
+                DeviceSystem = "Windows",
+                AuthorizationCode = "AUTH-001"
+            }
+        };
+        var service = new DeviceService(repository, LoadStoreAsync);
+
+        // 大小写与首尾空白不敏感，与历史行为一致。
+        var response = await service.VerifyAsync(
+            new DeviceVerifyRequest("POS_1003_1011", "1003", " hw-001 ", DeviceSystem: "Windows"),
             CancellationToken.None);
 
         Assert.True(response.IsAllowed);
@@ -641,8 +786,10 @@ public sealed class DeviceServiceTests
     [Theory]
     [InlineData("iOS", 1, true)]
     [InlineData("Android", 1, true)]
+    [InlineData("AndroidTablet", 1, true)]
     [InlineData("iOS", 0, false)]
     [InlineData("Android", 0, false)]
+    [InlineData("AndroidTablet", 0, false)]
     public async Task VerifyAsync_WhenHandheldExactHardwareMatches_reports_exact_identity_for_reset_recovery(
         string deviceSystem,
         int deviceStatus,
@@ -677,6 +824,39 @@ public sealed class DeviceServiceTests
         Assert.Equal(expectedAllowed, response.IsAllowed);
         Assert.Equal(expectedAllowed ? "AUTH-EXPECTED" : null, response.AuthorizationCode);
         Assert.True(response.ExactIdentityMatched);
+    }
+
+    [Theory]
+    [InlineData("iPadOS", "AndroidTablet")]
+    [InlineData("AndroidTablet", "iPadOS")]
+    [InlineData("Android", "AndroidTablet")]
+    [InlineData("AndroidTablet", "Android")]
+    public async Task VerifyAsync_WhenAndroidTabletAndOtherPlatformDiffer_RejectsWithoutAuthorizationCode(
+        string registeredDeviceSystem,
+        string submittedDeviceSystem)
+    {
+        // 安卓平板与 iPad / 手持 Android 是不同认证平台，跨平台 verify 不能拿到授权码。
+        var repository = new FakeDeviceRegistrationRepository
+        {
+            DeviceByExactIdentity = new DeviceRegistrationRecord
+            {
+                DeviceCode = "POS_1003_1011",
+                StoreCode = "1003",
+                HardwareId = "HW-EXPECTED",
+                DeviceStatus = 1,
+                DeviceSystem = registeredDeviceSystem,
+                AuthorizationCode = "AUTH-EXPECTED"
+            }
+        };
+        var service = new DeviceService(repository, LoadStoreAsync);
+
+        var response = await service.VerifyAsync(
+            new DeviceVerifyRequest("POS_1003_1011", "1003", "HW-EXPECTED", "counter", submittedDeviceSystem),
+            CancellationToken.None);
+
+        Assert.False(response.IsAllowed);
+        Assert.Equal("Device system does not match existing registration.", response.Message);
+        Assert.Null(response.AuthorizationCode);
     }
 
     [Fact]
@@ -777,7 +957,7 @@ public sealed class DeviceServiceTests
         var service = new DeviceService(repository, LoadStoreAsync);
 
         var response = await service.VerifyAsync(
-            new DeviceVerifyRequest("POS_1003_1011", "1003"),
+            new DeviceVerifyRequest("POS_1003_1011", "1003", "HW-001"),
             CancellationToken.None);
 
         Assert.False(response.IsAllowed);
@@ -1478,6 +1658,20 @@ public sealed class DeviceServiceTests
     }
 
     [Fact]
+    public async Task ReregisterAsync_InheritsAndroidTabletPlatformFromAuthenticatedDeviceContext()
+    {
+        var repository = new FakeDeviceRegistrationRepository();
+        var service = new DeviceService(repository, LoadStoreAsync);
+
+        await service.ReregisterAsync(
+            new DeviceReregisterRequest("1003", "HW-TAB-001", "Android tablet counter"),
+            new DeviceReregisterContext("POS_1002_0800", "1002", "HW-TAB-001", "AndroidTablet"),
+            CancellationToken.None);
+
+        Assert.Equal("AndroidTablet", Assert.Single(repository.CreatedRegistrations).DeviceSystem);
+    }
+
+    [Fact]
     public async Task ReregisterAsync_WhenAuthenticatedPlatformIsUnknown_RejectsWithoutWrites()
     {
         var repository = new FakeDeviceRegistrationRepository();
@@ -1868,7 +2062,7 @@ public sealed class DeviceServiceTests
     }
 
     [Fact]
-    public async Task VerifyAsync_WhenLegacyWindowsRequestOmitsHardwareIdForDuplicateRows_UsesLatestRow()
+    public async Task VerifyAsync_WhenWindowsRequestOmitsHardwareIdForDuplicateRows_ReturnsNoRowAndNoCode()
     {
         var repository = new FakeDeviceRegistrationRepository
         {
@@ -1902,9 +2096,9 @@ public sealed class DeviceServiceTests
             new DeviceVerifyRequest("POS_1003_1101", "1003"),
             CancellationToken.None);
 
-        // 旧客户端不带硬件码时，确定性地取最新一行，而不是随机行。
-        Assert.True(response.IsAllowed);
-        Assert.Equal("AUTH-002", response.AuthorizationCode);
+        // 不带硬件码时不再按设备号取「最新一行」返回授权码，撞号的历史行也一样不会被取到。
+        Assert.False(response.IsAllowed);
+        Assert.Null(response.AuthorizationCode);
     }
 
     private static Task<DeviceStoreInfo?> LoadStoreAsync(string storeCode, CancellationToken cancellationToken)

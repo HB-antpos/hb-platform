@@ -80,7 +80,7 @@ assert.equal(resolveCompare(dayOverview({ asOfLocal: "2026-10-24T00:10" })), nul
 // 没有抓拍的日子不算营业日（摄像机离线 / 歇业不拉低平均）
 {
   const overview = weekOverview();
-  overview.current.days[1] = { date: "2026-10-20", counts: counts(0) };
+  overview.current.days[1] = { date: "2026-10-20", counts: counts(0), sales: null };
   assert.equal(activeCompletedDays(overview).length, 4);
 }
 

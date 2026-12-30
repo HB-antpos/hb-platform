@@ -30,7 +30,9 @@ const WORKBENCH_SECTIONS: WorkbenchNavigationSection[] = [
       { routeName: "home", labelKey: "routes.storeOrdering", icon: "storefront-outline" },
       { routeName: "cart", labelKey: "routes.cart", icon: "cart-outline" },
       { routeName: "orders", labelKey: "routes.orders", icon: "clipboard-list-outline" },
-      // 扫码打包 / 签收到货：分店装箱、发出、签收，入口放在分店区；总仓账号同样从这里进。
+      // 订货助手：在供应商网站上订货时直接看本店上次订货与至今销量。
+      { routeName: "supplier-assistant", labelKey: "routes.supplierAssistant", icon: "web" },
+      // 分店打包 / 签收到货：分店装箱、发出、签收，入口放在分店区；总仓打包在「仓库与采购」组。
       { routeName: "packing", labelKey: "routes.packing", icon: "package-variant" },
       { routeName: "local-supplier-invoices", labelKey: "routes.localSupplierInvoices", icon: "receipt-text-outline" },
     ],
@@ -59,6 +61,8 @@ const WORKBENCH_SECTIONS: WorkbenchNavigationSection[] = [
       { routeName: "warehouse", labelKey: "routes.warehouse", icon: "warehouse" },
       { routeName: "containers", labelKey: "routes.containers", icon: "archive-outline" },
       { routeName: "warehouse-picking", labelKey: "routes.warehousePicking", icon: "clipboard-check-outline" },
+      // 仓库打包：总仓装箱、组托盘、发往分店，只显示总仓。
+      { routeName: "warehouse-packing", labelKey: "routes.warehousePacking", icon: "package-variant" },
       { routeName: "warehouse-product-insights", labelKey: "routes.warehouseProductInsights", icon: "warehouse" },
       { routeName: "domestic-purchase", labelKey: "routes.domesticPurchase", icon: "shopping-outline" },
     ],
@@ -73,6 +77,8 @@ const WORKBENCH_SECTIONS: WorkbenchNavigationSection[] = [
       { routeName: "traffic-stats", labelKey: "routes.trafficStats", icon: "account-multiple-outline" },
       { routeName: "legacy-employee-logs", labelKey: "routes.legacyEmployeeLogs", icon: "clipboard-text-clock-outline" },
       { routeName: "daily-closes", labelKey: "routes.dailyCloses", icon: "cash-register" },
+      // 邮件：店长用分店邮箱或自己的工作邮箱在 App 里收发，不用再切到邮箱 app；紧跟通知。
+      { routeName: "mail", labelKey: "routes.mail", icon: "email-outline" },
       { routeName: "notifications", labelKey: "routes.notifications", icon: "bell-outline" },
     ],
   },
@@ -96,8 +102,12 @@ const WORKBENCH_SECTIONS: WorkbenchNavigationSection[] = [
       // 旧的「抓拍与比对 / 不受欢迎人员名单 / 人脸比对设置」三个入口只给旧版 App 用，新版菜单里已去掉（见 default-route 的 getVisibleTabRouteNames）。
       { routeName: "face-hub", labelKey: "routes.faceHub", icon: "face-recognition" },
       { routeName: "device-management", labelKey: "routes.deviceManagement", icon: "cellphone-cog" },
+      // 设备管家：受管安卓平板（看状态、查找、锁机应答码、重置锁屏密码），与网页同在「设备与远程」下，紧跟设备管理。
+      { routeName: "device-agent", labelKey: "routes.deviceAgent", icon: "cellphone-lock" },
       // 收银端设置下发：全局 / 门店 / 设备三层开关，与设备管理同属门店设备运维，放在它后面。
       { routeName: "pos-settings", labelKey: "routes.posSettings", icon: "tune-variant" },
+      // 收银屏消息：给门店收银设备（Windows 收银、大屏平板）发文字和图片并看回执，同属门店设备运维，紧跟收银端设置。
+      { routeName: "pos-messages", labelKey: "routes.posMessages", icon: "bullhorn-outline" },
       { routeName: "app-install", labelKey: "routes.appInstall", icon: "qrcode" },
       // 版本发布中心：App 安装包 / OTA 与 WPF 收银端合并为一页；wpf-versions 路由仅保留为跳转到其 WPF 终端的旧入口。
       { routeName: "app-downloads", labelKey: "routes.appDownloads", icon: "rocket-launch-outline" },

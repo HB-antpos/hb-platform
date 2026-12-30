@@ -12,6 +12,7 @@ const {
   buildMenus,
   getBreadcrumbItems,
   getCurrentElement,
+  getOpenMenuKeys,
   getSelectedMenuKeys,
   NAV_GROUPS,
   normalizePersistedTabs,
@@ -151,6 +152,14 @@ assert(scheduleOnly.canReviewAttendance === false, '排班查看权限不连带�
 const noAttendance = buildAccess(createUser([P.Cash.OverviewView]))
 assert(getVisibleNavGroupTabs(scheduleGroup, noAttendance).length === 0, '无考勤相关权限不显示排班考勤标签')
 assert(!collectMenuKeys(buildMenus(noAttendance)).includes('/pos-admin/attendance'), '无考勤相关权限不显示排班考勤菜单')
+// 工时与工资菜单在「系统管理」下（地址仍是 /pos-admin/*），收银管理里不再有；面包屑和展开的父菜单跟着走
+const menuChildren = (parentKey: string) =>
+  collectMenuKeys((buildMenus(admin) ?? []).filter((item) => String(item?.key) === parentKey)).slice(1)
+assert(menuChildren('/system').includes('/pos-admin/payroll'), '工时与工资在系统管理下')
+assert(!menuChildren('/pos-admin').includes('/pos-admin/payroll'), '工时与工资不再在收银管理下')
+for (const path of ['/pos-admin/payroll', ...payrollGroup.tabs.map((tab) => tab.path)]) {
+  assert(getOpenMenuKeys(path, admin).join(',') === '/system', `${path} 展开系统管理`)
+}
 // 只有 MYOB 权限：只显示「工时与工资」合并页，且只剩 MYOB 对接一个标签
 const myobOnly = buildAccess(createUser([P.Myob.ConnectionManage]))
 assert(collectMenuKeys(buildMenus(myobOnly)).includes('/pos-admin/payroll'), 'MYOB 权限显示工时与工资合并页')
@@ -181,34 +190,62 @@ assert(reviewRedirect?.meta.activeMenu === '/pos-admin/attendance', '旧考勤�
 assert(toTabItem('/pos-admin/attendance-review', admin) === null, '旧考勤审核地址只跳转，不生成页签')
 assert(getSelectedMenuKeys('/pos-admin/myob', admin).join(',') === '/pos-admin/payroll', 'MYOB 对接侧栏高亮工时与工资')
 
-// 商品陈列图：「商品与价格」合并页的第 5 个标签（排在促销之后），保活；只有陈列图权限的账号只看到这一个标签，
-// 且不连带出现商品维护 / 价格类标签；商品价格类权限也看不到它。
+// 商品与价格：商品陈列图搬到「仓库管理」之后剩 4 个标签
 const productsGroup = NAV_GROUPS.find((group) => group.path === '/pos-admin/products-pricing')!
 assert(
   productsGroup.tabs.map((tab) => tab.path).join(',') ===
-    '/pos-admin/products,/pos-admin/store-product-price,/pos-admin/pricing-strategies,/pos-admin/promotions,/pos-admin/planograms',
-  '商品与价格合并页含商品陈列图标签（排在促销之后）',
+    '/pos-admin/products,/pos-admin/store-product-price,/pos-admin/pricing-strategies,/pos-admin/promotions',
+  '商品与价格合并页剩 4 个标签（商品陈列图已搬到仓库管理）',
 )
-assert(productsGroup.tabs.find((tab) => tab.path === '/pos-admin/planograms')?.keepAlive === true, '商品陈列图保活')
-assert(productsGroup.tabs.find((tab) => tab.path === '/pos-admin/planograms')?.accessKey === 'canViewPlanogram', '商品陈列图独立访问键')
-assert(!adminMenuKeys.includes('/pos-admin/planograms'), '商品陈列图不单独出现在侧栏')
-const planogramOnly = buildAccess(createUser([P.Planogram.View]))
-assert(collectMenuKeys(buildMenus(planogramOnly)).includes('/pos-admin/products-pricing'), '陈列图权限显示商品与价格合并页')
-assert(
-  getVisibleNavGroupTabs(productsGroup, planogramOnly).map((tab) => tab.path).join(',') === '/pos-admin/planograms',
-  '陈列图权限只看到商品陈列图标签',
-)
-const pricingOnly = buildAccess(createUser([P.PricingStrategy.View]))
-assert(
-  getVisibleNavGroupTabs(productsGroup, pricingOnly).every((tab) => tab.path !== '/pos-admin/planograms'),
-  '价格策略权限不连带商品陈列图标签',
-)
-assert(resolveRoute('/pos-admin/planograms')?.meta.hidden === true, '商品陈列图是合并页内的隐藏路由')
-assert(getBreadcrumbItems('/pos-admin/planograms', admin).length === 3, '商品陈列图面包屑含父菜单、合并页与标签')
-assert(getSelectedMenuKeys('/pos-admin/planograms', admin).join(',') === '/pos-admin/products-pricing', '商品陈列图侧栏高亮商品与价格')
-assert(toTabItem('/pos-admin/planograms', admin)?.key === '/pos-admin/products-pricing', '与同组标签共用一个顶部页签')
 
-// 陈列方案设计器（批 2）：带参数的隐藏子页面，每个方案一个独立保活页签；不并进合并页的页签、不出现在侧栏，侧栏高亮「商品与价格」
+// 商品陈列图：「仓库管理」下的独立菜单项（排在最后、紧跟商品等级管理），地址仍是 /pos-admin/planograms，保活；
+// 只有陈列图权限的账号左侧只看到「仓库管理 → 商品陈列图」，不再连带出现「商品与价格」；商品价格类权限也看不到它。
+const planogramRoute = resolveRoute('/pos-admin/planograms')
+assert(planogramRoute?.meta.hidden !== true, '商品陈列图是侧栏里的独立菜单项')
+assert(planogramRoute?.meta.navGroup === undefined, '商品陈列图不再属于任何合并页')
+assert(planogramRoute?.meta.keepAlive === true, '商品陈列图保活')
+assert(planogramRoute?.meta.accessKey === 'canViewPlanogram', '商品陈列图独立访问键')
+const adminWarehouseChildren = menuChildren('/warehouse')
+assert(adminWarehouseChildren[adminWarehouseChildren.length - 1] === '/pos-admin/planograms', '商品陈列图排在仓库管理的最后')
+assert(
+  adminWarehouseChildren[adminWarehouseChildren.length - 2] === '/warehouse/product-grade-management',
+  '商品陈列图紧跟在商品等级管理之后',
+)
+assert(!menuChildren('/pos-admin').includes('/pos-admin/planograms'), '收银管理下不再有商品陈列图')
+assert(adminMenuKeys.filter((key) => key === '/pos-admin/planograms').length === 1, '侧栏里商品陈列图只出现一次')
+const planogramOnly = buildAccess(createUser([P.Planogram.View]))
+assert(
+  collectMenuKeys(buildMenus(planogramOnly)).join(',') === '/warehouse,/pos-admin/planograms',
+  '只有陈列图权限：左侧只有「仓库管理 → 商品陈列图」，不再连带出现商品与价格',
+)
+assert(getVisibleNavGroupTabs(productsGroup, planogramOnly).length === 0, '陈列图权限看不到商品与价格里的任何标签')
+const pricingOnly = buildAccess(createUser([P.PricingStrategy.View]))
+const pricingOnlyMenuKeys = collectMenuKeys(buildMenus(pricingOnly))
+assert(pricingOnlyMenuKeys.includes('/pos-admin/products-pricing'), '价格策略权限仍显示商品与价格合并页')
+assert(!pricingOnlyMenuKeys.includes('/pos-admin/planograms') && !pricingOnlyMenuKeys.includes('/warehouse'), '价格策略权限不连带商品陈列图')
+// 仓库员工角色的受限菜单是写死的白名单：即使另外授了陈列图权限，侧栏里也不出现（和搬家之前一样看不到）。
+const warehouseStaffWithPlanogram = buildAccess(createUser([P.Warehouse.ManageOrders, P.Planogram.View], ['WarehouseStaff']))
+const warehouseStaffMenuKeys = collectMenuKeys(buildMenus(warehouseStaffWithPlanogram))
+assert(warehouseStaffMenuKeys.includes('/warehouse/store-orders'), '仓库员工仍有分店订货')
+assert(!warehouseStaffMenuKeys.includes('/pos-admin/planograms'), '仓库员工的受限菜单里不出现商品陈列图')
+assert(getOpenMenuKeys('/pos-admin/planograms', admin).join(',') === '/warehouse', '打开商品陈列图时展开仓库管理')
+assert(getBreadcrumbItems('/pos-admin/planograms', admin).length === 2, '商品陈列图面包屑：仓库管理 / 商品陈列图')
+assert(getSelectedMenuKeys('/pos-admin/planograms', admin).join(',') === '/pos-admin/planograms', '商品陈列图侧栏高亮自己')
+const planogramTab = toTabItem('/pos-admin/planograms', admin)
+assert(
+  planogramTab?.key === '/pos-admin/planograms' && planogramTab.routePath === '/pos-admin/planograms',
+  '商品陈列图有自己的顶部页签，不再和商品与价格共用',
+)
+assert(planogramTab?.keepAlive === true, '商品陈列图页签保活')
+assert(getCurrentElement('/pos-admin/planograms', planogramOnly) === planogramRoute?.element, '只有查看权限的账号能打开商品陈列图')
+assert(getCurrentElement('/pos-admin/planograms', pricingOnly) !== planogramRoute?.element, '价格策略权限不能打开商品陈列图（落到无权限页）')
+assert(
+  getCurrentElement('/pos-admin/products-pricing', planogramOnly) !== resolveRoute('/pos-admin/products-pricing')?.element,
+  '只有陈列图权限的账号打不开商品与价格合并页（落到无权限页）',
+)
+
+// 陈列方案设计器（批 2）：带参数的隐藏子页面，每个方案一个独立保活页签；不出现在侧栏，
+// 跟着商品陈列图挂在「仓库管理」下，侧栏高亮「商品陈列图」
 const designerPath = '/pos-admin/planograms/0190f3c2-aaaa-7000-8000-0123456789ab/design'
 const designerRoute = resolveRoute(designerPath)
 assert(designerRoute?.path === '/pos-admin/planograms/:guid/design', '设计器路由按带参数的模式解析')
@@ -217,7 +254,9 @@ assert(designerRoute?.meta.hidden === true && designerRoute?.meta.keepAlive === 
 assert(designerRoute?.meta.accessKey === 'canViewPlanogram', '设计器按查看权限进入')
 assert(designerRoute?.meta.navGroup === undefined, '设计器不是合并页标签（有自己的页签）')
 assert(!adminMenuKeys.includes('/pos-admin/planograms/:guid/design'), '设计器不出现在侧栏')
-assert(getSelectedMenuKeys(designerPath, admin).join(',') === '/pos-admin/products-pricing', '设计器侧栏高亮商品与价格')
+assert(getSelectedMenuKeys(designerPath, admin).join(',') === '/pos-admin/planograms', '设计器侧栏高亮商品陈列图')
+assert(getOpenMenuKeys(designerPath, admin).join(',') === '/warehouse', '打开设计器时展开仓库管理')
+assert(getBreadcrumbItems(designerPath, admin).length === 2, '设计器面包屑：仓库管理 / 陈列方案设计')
 const designerTab = toTabItem(designerPath, admin)
 assert(designerTab?.key === designerPath && designerTab.keepAlive === true, '每个方案一个独立保活页签（缓存键 = 路径）')
 assert(designerTab?.routePath === '/pos-admin/planograms/:guid/design', '页签记录路由模式')
@@ -239,6 +278,58 @@ const persisted: TabItem[] = [
 const normalized = normalizePersistedTabs(persisted)
 assert(normalized.map((tab) => tab.key).join(',') === '/dashboard,/system/accounts,/pos-admin/suppliers', '旧页签归并且去重')
 assert(normalized[1].path === '/system/users', '归并后保留第一个旧页签的地址')
+
+// 反过来，搬出合并页的旧页签：商品陈列图还是「商品与价格」的标签时，常用它的浏览器里存着
+// key 为合并页地址、记住的地址为商品陈列图的页签。升级后要改回按自己的地址登记，
+// 否则会留下「标题是商品陈列图、内容是商品与价格」的页签。
+const movedOut = normalizePersistedTabs([
+  { key: '/dashboard', path: '/dashboard', routePath: '/dashboard', title: '工作台', affix: true, closable: false, keepAlive: true },
+  { key: '/pos-admin/products-pricing', path: '/pos-admin/planograms', routePath: '/pos-admin/products-pricing', title: '商品与价格', closable: true, keepAlive: true, locked: true },
+  { key: '/pos-admin/planograms/plan-a/design', path: '/pos-admin/planograms/plan-a/design', routePath: '/pos-admin/planograms/:guid/design', title: '陈列方案设计', closable: true, keepAlive: true },
+])
+assert(
+  movedOut.map((tab) => tab.key).join(',') === '/dashboard,/pos-admin/planograms,/pos-admin/planograms/plan-a/design',
+  '停在商品陈列图上的合并页页签改回按自己的地址登记，其余页签不动',
+)
+const movedOutTab = movedOut[1]
+assert(movedOutTab.path === '/pos-admin/planograms' && movedOutTab.routePath === '/pos-admin/planograms', '地址不变，路由模式改成自己的')
+assert(movedOutTab.title === planogramTab?.title && movedOutTab.title !== '商品与价格', '标题改成商品陈列图')
+assert(movedOutTab.key === planogramTab?.key, '与现在打开商品陈列图生成的页签是同一个 key，不会再多出一个重复页签')
+assert(movedOutTab.keepAlive === true && movedOutTab.locked === true && movedOutTab.closable === true, '保活、锁定、可关闭状态原样保留')
+// 仍停在「商品与价格」某个标签上的页签不受影响
+const stillGrouped = normalizePersistedTabs([
+  { key: '/pos-admin/products-pricing', path: '/pos-admin/promotions', routePath: '/pos-admin/products-pricing', title: '商品与价格', closable: true, keepAlive: true },
+])
+assert(
+  stillGrouped[0].key === '/pos-admin/products-pricing' && stillGrouped[0].path === '/pos-admin/promotions',
+  '仍在合并页里的页签保持合并页 key',
+)
+// 同一份存储里既有搬出来的旧页签、又有已按新地址存的页签（新旧版本来回切换时）：同 key 只留第一个
+const movedOutTwice = normalizePersistedTabs([
+  { key: '/pos-admin/products-pricing', path: '/pos-admin/planograms', routePath: '/pos-admin/products-pricing', title: '商品与价格', closable: true, keepAlive: true },
+  { key: '/pos-admin/planograms', path: '/pos-admin/planograms', routePath: '/pos-admin/planograms', title: '商品陈列图', closable: true, keepAlive: true },
+])
+assert(movedOutTwice.length === 1 && movedOutTwice[0].key === '/pos-admin/planograms', '搬出来的旧页签与新页签去重')
+// 合并页页签记住的地址已经解析不到任何页面（页面被删）：不乱改，保持原样
+const orphaned = normalizePersistedTabs([
+  { key: '/pos-admin/products-pricing', path: '/pos-admin/no-such-page', routePath: '/pos-admin/products-pricing', title: '商品与价格', closable: true, keepAlive: true },
+])
+assert(orphaned[0].key === '/pos-admin/products-pricing' && orphaned[0].path === '/pos-admin/no-such-page', '解析不到页面的页签保持原样')
+// 合并页页签记住的地址现在只是跳转用的旧地址：考勤审核当过「排班考勤」合并页的页签，后来改成跳到页内子标签。
+// 跳转路由不生成页签（见 toTabItem），所以不能给它单独登记，否则会多出一个点了就跳走的页签；
+// 保持原样，下次打开排班考勤时按 key 复用这个页签并纠正地址。
+assert(toTabItem('/pos-admin/attendance-review', admin) === null, '考勤审核旧地址只做跳转，不生成页签')
+const redirectOnly = normalizePersistedTabs([
+  { key: '/pos-admin/attendance', path: '/pos-admin/attendance-review', routePath: '/pos-admin/attendance', title: '排班考勤', closable: true, keepAlive: true },
+])
+assert(
+  redirectOnly.length === 1 &&
+    redirectOnly[0].key === '/pos-admin/attendance' &&
+    redirectOnly[0].path === '/pos-admin/attendance-review' &&
+    redirectOnly[0].routePath === '/pos-admin/attendance' &&
+    redirectOnly[0].title === '排班考勤',
+  '记住的是跳转用旧地址的合并页页签保持原样，不单独登记',
+)
 
 // 标签挂载规则
 const devices = NAV_GROUPS.find((group) => group.path === '/system/devices')!

@@ -88,6 +88,7 @@ const STORE_ROUTE_NAMES = new Set([
   'home',
   'orders',
   'cart',
+  'supplier-assistant',
   'product-query',
   'price-updates',
   'product-insights',
@@ -157,10 +158,12 @@ const TAB_PATHS: Record<string, string> = {
   orders: '/(shell)/orders',
   'sales-orders': '/(shell)/sales-orders',
   cart: '/(shell)/cart',
+  'supplier-assistant': '/(shell)/supplier-assistant',
   warehouse: '/(shell)/warehouse',
   containers: '/(shell)/containers',
   'container-new-products': '/(shell)/container-new-products',
   'warehouse-picking': '/(shell)/warehouse-picking',
+  'warehouse-packing': '/(shell)/warehouse-packing',
   packing: '/(shell)/packing',
   'domestic-purchase': '/(shell)/domestic-purchase',
   'local-supplier-invoices': '/(shell)/local-supplier-invoices',
@@ -172,8 +175,11 @@ const TAB_PATHS: Record<string, string> = {
   'store-vouchers': '/(shell)/store-vouchers',
   'store-cash': '/(shell)/store-cash',
   'pos-settings': '/(shell)/pos-settings',
+  'pos-messages': '/(shell)/pos-messages',
+  mail: '/(shell)/mail',
   'seasonal-cards': '/(shell)/seasonal-cards',
   'attendance-personal': '/(shell)/attendance-personal',
+  chat: '/(shell)/chat',
   'attendance-management': '/(shell)/attendance-management',
   'attendance-hours': '/(shell)/attendance-hours',
   payslips: '/(shell)/payslips',
@@ -199,6 +205,7 @@ const TAB_PATHS: Record<string, string> = {
   'face-capture-results': '/(shell)/face-capture-results',
   notifications: '/(shell)/notifications',
   'device-management': '/(shell)/device-management',
+  'device-agent': '/(shell)/device-agent',
   'app-install': '/(shell)/app-install',
   'app-downloads': '/(shell)/app-downloads',
   'wpf-versions': '/(shell)/wpf-versions',
@@ -210,23 +217,28 @@ const ROUTE_LABELS: Record<string, Pick<ExpoAppMenuDefinition, 'zhTitle' | 'enTi
   orders: { zhTitle: '订单', enTitle: 'Orders' },
   'sales-orders': { zhTitle: '销售订单', enTitle: 'Sales Records' },
   cart: { zhTitle: '购物车', enTitle: 'Cart' },
+  'supplier-assistant': { zhTitle: '订货助手', enTitle: 'Ordering assistant' },
   warehouse: { zhTitle: '商品和货位管理', enTitle: 'Products & Locations' },
   containers: { zhTitle: '货柜管理', enTitle: 'Containers' },
   'container-new-products': { zhTitle: 'HB新品', enTitle: 'HB new arrivals' },
   'warehouse-picking': { zhTitle: '订单拣货', enTitle: 'Order picking' },
-  packing: { zhTitle: '扫码打包', enTitle: 'Packing' },
+  'warehouse-packing': { zhTitle: '仓库打包', enTitle: 'Warehouse packing' },
+  packing: { zhTitle: '分店打包', enTitle: 'Store packing' },
   'domestic-purchase': { zhTitle: '中国采购', enTitle: 'China Purchase' },
   'local-supplier-invoices': { zhTitle: '澳洲进货', enTitle: 'AU Invoices' },
   advertisements: { zhTitle: '广告', enTitle: 'Advertisements' },
   promotions: { zhTitle: '促销', enTitle: 'Promotions' },
   reports: { zhTitle: '报表', enTitle: 'Reports' },
-  'traffic-stats': { zhTitle: '客流统计', enTitle: 'Foot traffic' },
+  'traffic-stats': { zhTitle: '分店客流', enTitle: 'Store traffic' },
   'installment-orders': { zhTitle: '分期订单', enTitle: 'Lay-bys' },
   'store-vouchers': { zhTitle: '门店代金券', enTitle: 'Vouchers' },
   'store-cash': { zhTitle: '现金', enTitle: 'Cash' },
   'pos-settings': { zhTitle: '收银端设置', enTitle: 'POS Settings' },
+  'pos-messages': { zhTitle: '收银屏消息', enTitle: 'POS Screen Messages' },
+  mail: { zhTitle: '邮件', enTitle: 'Mail' },
   'seasonal-cards': { zhTitle: '节日贺卡', enTitle: 'Seasonal Cards' },
   'attendance-personal': { zhTitle: '考勤', enTitle: 'Attendance' },
+  chat: { zhTitle: '群聊', enTitle: 'Group chat' },
   'attendance-management': { zhTitle: '考勤管理', enTitle: 'Attendance Management' },
   'attendance-hours': { zhTitle: '工时统计', enTitle: 'Staff hours' },
   payslips: { zhTitle: '工资单', enTitle: 'Payslips' },
@@ -252,6 +264,7 @@ const ROUTE_LABELS: Record<string, Pick<ExpoAppMenuDefinition, 'zhTitle' | 'enTi
   'face-capture-results': { zhTitle: '抓拍与比对', enTitle: 'Captures & matches' },
   notifications: { zhTitle: '通知', enTitle: 'Notifications' },
   'device-management': { zhTitle: '设备管理', enTitle: 'Devices' },
+  'device-agent': { zhTitle: '设备管家', enTitle: 'Device Agent' },
   'app-install': { zhTitle: 'App 安装', enTitle: 'Install app' },
   'app-downloads': { zhTitle: 'App 下载', enTitle: 'App Downloads' },
   'wpf-versions': { zhTitle: 'WPF 版本管理', enTitle: 'WPF Versions' },
@@ -298,6 +311,15 @@ const EXPO_APP_MENU_DEFINITIONS: ExpoAppMenuDefinition[] = [
     ...ROUTE_LABELS.cart,
   },
   {
+    routeName: 'supplier-assistant',
+    titleKey: 'tabs.supplierAssistant',
+    icon: 'web',
+    // 与后端 FullAppMenu 一致：订货助手只认 OrderFront.View（订货助手接口对非管理员同样要求它）。
+    permissionCodes: [P.OrderFront.View],
+    order: 31,
+    ...ROUTE_LABELS['supplier-assistant'],
+  },
+  {
     routeName: 'warehouse',
     titleKey: 'tabs.warehouse',
     icon: 'warehouse',
@@ -334,12 +356,21 @@ const EXPO_APP_MENU_DEFINITIONS: ExpoAppMenuDefinition[] = [
     ...ROUTE_LABELS['warehouse-picking'],
   },
   {
+    routeName: 'warehouse-packing',
+    titleKey: 'tabs.warehousePacking',
+    icon: 'package-variant',
+    // 与后端 FullAppMenu 的 AnyPermissions 一致：仓库打包权限，或管理仓库 / 管理仓库订货任一即可见。
+    // 同样不加入 PERMISSION_ALIAS_GROUPS（双向等价会让只有打包权限的人误显示订单等入口）。
+    permissionCodes: [P.Warehouse.Packing, P.Warehouse.Manage, P.Warehouse.ManageOrders],
+    order: 42,
+    ...ROUTE_LABELS['warehouse-packing'],
+  },
+  {
     routeName: 'packing',
     titleKey: 'tabs.packing',
     icon: 'package-variant',
-    // 与后端 FullAppMenu 的 AnyPermissions 一致：分店打包权限、总仓打包权限，或管理仓库 / 管理仓库订货任一即可见。
-    // 同样不加入 PERMISSION_ALIAS_GROUPS（双向等价会让只有打包权限的人误显示订单等入口）。
-    permissionCodes: [P.StorePacking.Use, P.Warehouse.Packing, P.Warehouse.Manage, P.Warehouse.ManageOrders],
+    // 与后端 FullAppMenu 一致：分店打包只认 StorePacking.Use。
+    permissionCodes: [P.StorePacking.Use],
     order: 43,
     ...ROUTE_LABELS.packing,
   },
@@ -471,12 +502,41 @@ const EXPO_APP_MENU_DEFINITIONS: ExpoAppMenuDefinition[] = [
     ...ROUTE_LABELS['pos-settings'],
   },
   {
+    routeName: 'pos-messages',
+    titleKey: 'tabs.posMessages',
+    icon: 'bullhorn-outline',
+    // 与后端 FullAppMenu 一致：入口只认 PosMessages.View（Send 只决定页面里能不能发送、撤回）。
+    // order 与下一项（attendance-personal）同为 55：排序是稳定的，按书写顺序紧跟在 pos-settings 后面。
+    permissionCodes: [P.PosMessages.View],
+    order: 55,
+    ...ROUTE_LABELS['pos-messages'],
+  },
+  {
+    routeName: 'mail',
+    titleKey: 'tabs.mail',
+    icon: 'email-outline',
+    // 与后端 FullAppMenu 一致：分店邮箱或个人工作邮箱任一权限即可进入；设备会话不显示。
+    // order 与前后项同为 55：排序是稳定的，按书写顺序紧跟在 pos-messages 后面。
+    permissionCodes: [P.Mail.StoreUse, P.Mail.PersonalUse],
+    order: 55,
+    ...ROUTE_LABELS.mail,
+  },
+  {
     routeName: 'attendance-personal',
     titleKey: 'tabs.attendancePersonal',
     icon: 'calendar-clock',
     permissionCodes: [P.Attendance.ScheduleViewSelf],
     order: 55,
     ...ROUTE_LABELS['attendance-personal'],
+  },
+  {
+    routeName: 'chat',
+    titleKey: 'tabs.chat',
+    icon: 'forum-outline',
+    // 与后端 FullAppMenu 一致：入口只认 Chat.Use。
+    permissionCodes: [P.Chat.Use],
+    order: 55,
+    ...ROUTE_LABELS.chat,
   },
   {
     routeName: 'attendance-management',
@@ -600,14 +660,17 @@ const EXPO_APP_MENU_DEFINITIONS: ExpoAppMenuDefinition[] = [
     routeName: 'face-hub',
     titleKey: 'tabs.faceHub',
     icon: 'face-recognition',
-    // 与后端 FullAppMenu 一致：「人脸比对」合并入口（抓拍 / 名单 / 设置三个一级页签），六个权限码任一即可见，不合并成一个码、不新增权限码：
-    // 抓拍 FaceCapture.Images.View；名单 FaceMatch.Unwelcome.Manage / Approve（条目）、Review（命中复核）；设置 FaceMatch.Manage（门店档案）、FaceCapture.Cameras.Manage（摄像头）。
+    // 与后端 FullAppMenu 一致：「人脸比对」合并入口，八个权限码任一即可见：
+    // 抓拍 FaceCapture.Images.View；命中 FaceMatch.Unwelcome.Hits.View / Notify；名单 FaceMatch.Unwelcome.Manage / Approve（条目）、Review（命中复核）；
+    // 设置 FaceMatch.Settings.Manage（门店档案）、FaceCapture.Cameras.Manage（摄像头）。FaceMatch.Manage（员工登记）只在 Web 上有页签，不打开移动端入口。
     permissionCodes: [
       P.FaceCapture.ImagesView,
+      P.FaceMatch.Unwelcome.Hits.View,
+      P.FaceMatch.Unwelcome.Notify,
       P.FaceMatch.Unwelcome.Manage,
       P.FaceMatch.Unwelcome.Approve,
       P.FaceMatch.Unwelcome.Review,
-      P.FaceMatch.Manage,
+      P.FaceMatch.Settings.Manage,
       P.FaceCapture.CamerasManage,
     ],
     order: 58,
@@ -627,8 +690,8 @@ const EXPO_APP_MENU_DEFINITIONS: ExpoAppMenuDefinition[] = [
     routeName: 'face-match-settings',
     titleKey: 'tabs.faceMatchSettings',
     icon: 'face-recognition',
-    // 与后端 FullAppMenu 一致：档案管理（FaceMatch.Manage）或摄像机管理（FaceCapture.Cameras.Manage）任一即可见。
-    permissionCodes: [P.FaceMatch.Manage, P.FaceCapture.CamerasManage],
+    // 与后端 FullAppMenu 一致：员工登记（FaceMatch.Manage）、门店档案（FaceMatch.Settings.Manage）或摄像机管理（FaceCapture.Cameras.Manage）任一即可见。
+    permissionCodes: [P.FaceMatch.Manage, P.FaceMatch.Settings.Manage, P.FaceCapture.CamerasManage],
     order: 58,
     ...ROUTE_LABELS['face-match-settings'],
   },
@@ -660,6 +723,15 @@ const EXPO_APP_MENU_DEFINITIONS: ExpoAppMenuDefinition[] = [
     ...ROUTE_LABELS['device-management'],
   },
   {
+    routeName: 'device-agent',
+    titleKey: 'tabs.deviceAgent',
+    icon: 'cellphone-lock',
+    // 与后端 FullAppMenu 一致：入口只认 DeviceRegistration.View（受管平板列表接口同口径），页内操作再按各自权限。
+    permissionCodes: [P.DeviceRegistration.View],
+    order: 59,
+    ...ROUTE_LABELS['device-agent'],
+  },
+  {
     routeName: 'reports',
     titleKey: 'tabs.reports',
     icon: 'chart-box-outline',
@@ -671,7 +743,8 @@ const EXPO_APP_MENU_DEFINITIONS: ExpoAppMenuDefinition[] = [
     routeName: 'traffic-stats',
     titleKey: 'tabs.trafficStats',
     icon: 'chart-line',
-    permissionCodes: [P.FaceMatch.Traffic.View],
+    // 与后端 FullAppMenu 一致：分店客流只有计数，独立权限码 StoreTraffic.View（取代已下线的 FaceMatch.Traffic.View）。
+    permissionCodes: [P.StoreTraffic.View],
     order: 59,
     ...ROUTE_LABELS['traffic-stats'],
   },

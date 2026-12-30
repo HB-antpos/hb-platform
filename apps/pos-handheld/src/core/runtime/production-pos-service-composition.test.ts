@@ -1841,6 +1841,59 @@ test("RecallActive 启动只建立隐藏门禁，登录后仍需双权限 recove
   presenter.destroy();
 });
 
+test("RecallActive 已随异常付款移交恢复中心：启动不锁购物车，普通销售照常收现金", async () => {
+  const durableCommits: DurableCashOrderCommit[] = [];
+  const asked: unknown[] = [];
+  const scope = { storeCode: "S001", deviceCode: "IPAD-1" } as const;
+  const services = createTestComposition(
+    databaseFor(durableCommits, {
+      heldOrderRecords: {
+        async getTerminalFence() {
+          return {
+            scope,
+            kind: "RecallActive",
+            holdId: "hold-parked-1",
+            recallAttemptId: "recall-parked-1",
+            boundOrderGuid: null,
+            createdAtIso: "2026-07-28T00:00:00.000Z",
+          };
+        },
+        async isRecallParkedForRecovery(binding) {
+          asked.push(binding);
+          return true;
+        },
+      },
+    }),
+    {
+      cashierPermissions: [
+        PAYMENT_PERMISSION.view,
+        PAYMENT_PERMISSION.takeCash,
+        PAYMENT_PERMISSION.confirm,
+      ],
+      supervisorPermissions: [],
+    },
+  );
+  await services.initialize();
+  await services.cashierSession.signIn("cashier");
+
+  const presenter = services.sales.createPresenter();
+  presenter.setQuery("930000000001");
+  assert.equal(await presenter.addLookupCode(), true);
+  assert.equal(await presenter.openCash(), true);
+  presenter.setExactCash();
+  assert.equal(await presenter.submitCash(), true);
+
+  assert.deepEqual(asked[0], {
+    kind: "recalled",
+    scope,
+    holdId: "hold-parked-1",
+    recallAttemptId: "recall-parked-1",
+  });
+  assert.equal(durableCommits.length, 1);
+  assert.equal(durableCommits[0]?.recalledHoldCompletion ?? null, null);
+  presenter.destroy();
+});
+
 test("销售挂单使用全局主管授权且只执行一次，会话失效取消待授权动作", async () => {
   let fence: TerminalCartFence | null = null;
   let holdCalls = 0;
@@ -2217,9 +2270,9 @@ test("本机历史组合只按可信终端读取，并从选中订单账本进�
   assert.ok(preview.document.lines.some(
     (line) => line.kind === "text" && line.text === "Store: Brisbane (S001)",
   ));
-  assert.ok(preview.document.lines.some(
-    (line) => line.kind === "qr" && line.value === order.orderGuid,
-  ));
+  // 对齐 WPF：不再有底部完整 GUID 的 QR / 条码。夹具订单号不是标准 GUID、截不出 8 位短码，
+  // 所以回退印完整文本（见上面的文本断言）；标准 GUID 的短码条码由 receipt-document 测试覆盖。
+  assert.equal(preview.document.lines.some((line) => line.kind === "qr" || line.kind === "barcode"), false);
 
   // 预览不需要外设；真实重打仍须重新配置并冻结有效 printerId。
   await services.receiptSettings.save({
@@ -2420,6 +2473,75 @@ test("支付配置切换仍阻断需要恢复的退货，不把普通待同步�
   assert.equal(presenter.getState().statusCode, "pending-local-data");
   assert.equal(saveCalls, 0);
   assert.equal(reloadCalls, 0);
+  presenter.destroy();
+});
+
+test("硬件任务在途时重新注册预检仍阻断，任务结束后放行", async (context) => {
+  // 安全仓储不再计 Sending / Requested，正在执行的打印与开箱只靠这条在途门禁拦截。
+  let releasePrint!: () => void;
+  const printReleased = new Promise<void>((resolve) => {
+    releasePrint = resolve;
+  });
+  let printCalls = 0;
+  const baseSettings = settingsRuntimeConfiguration();
+  const services = createTestComposition(
+    databaseFor([], { lastOrder: lastCashOrder() }),
+    {
+      appUpdateTransition: new UpdateTransitionLeaseCoordinator(),
+      cashierPermissions: [
+        "Permissions.PosTerminal.Receipt.PrintLast",
+        SETTINGS_VIEW_PERMISSION,
+        SETTINGS_DEVICE_REGISTRATION_PERMISSION,
+      ],
+      onPrint() {
+        printCalls += 1;
+      },
+      waitForPrint: () => printReleased,
+      settings: {
+        ...baseSettings,
+        device: {
+          ...baseSettings.device,
+          previewActivationCode: async () => ({
+            isAllowed: true,
+            storeCode: "S002",
+            storeName: "Target store",
+            deviceSystem: "Android",
+            expiresAtUtc: "2026-08-28T00:00:00.000Z",
+          }),
+        },
+      },
+    },
+  );
+  context.after(() => services.shutdownBackgroundWork());
+  await services.initialize();
+  await services.cashierSession.signIn("cashier");
+  assert.equal("createPresenter" in services.settings, true);
+  if (!("createPresenter" in services.settings)) return;
+  const presenter = services.settings.createPresenter();
+  await presenter.load();
+  presenter.setDeviceActivationCode(
+    "HBDEV1-0123456789ABCDEFGHJKMNPQRS-STVWXYZ0123456789ABCDEFGHJ",
+  );
+  await presenter.previewDeviceReregistration();
+
+  const reprint = services.fulfilment.reprint.execute();
+  while (printCalls === 0) {
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+  await presenter.requestDeviceReregistration();
+
+  const blocked = presenter.getState().deviceReregistrationPreflight;
+  assert.equal(blocked.kind, "blocked");
+  assert.deepEqual(
+    blocked.kind === "blocked" ? blocked.blockers.map(({ code }) => code) : [],
+    ["fulfilment-in-flight"],
+  );
+
+  releasePrint();
+  await reprint;
+  await presenter.requestDeviceReregistration();
+
+  assert.equal(presenter.getState().deviceReregistrationPreflight.kind, "ready");
   presenter.destroy();
 });
 
@@ -4701,6 +4823,88 @@ test("日结只使用可信收银员作用域，先耐久归档再通过同一�
   presenter.destroy();
 });
 
+test("日结保存打印与补打不看「自动打印」开关：关着也照常出票", async () => {
+  const printed: string[] = [];
+  const dailyClose = new MemoryDailyCloseRepository();
+  const services = createTestComposition(
+    databaseFor([], {
+      dailyClose,
+      receiptSettingsRepository: receiptProfileRepository({
+        ...BASE_RECEIPT_SETTINGS,
+        printEnabled: false,
+      }),
+    }),
+    {
+      cashierPermissions: GUID_PERMISSIONS,
+      onPrint: (jobId) => printed.push(jobId),
+    },
+  );
+  await services.initialize();
+  await services.cashierSession.signIn("cashier");
+  const presenter = services.dailyClose.createPresenter();
+  await presenter.load();
+  assert.equal(presenter.setCount(100, 10), true);
+
+  await presenter.saveAndPrint();
+  assert.equal(presenter.getState().statusCode, "saved-printed");
+  assert.equal(printed.length, 2);
+
+  await presenter.reprintSelected();
+  assert.equal(presenter.getState().statusCode, "reprint-printed");
+  assert.equal(printed.length, 4);
+  presenter.destroy();
+});
+
+test("日结打印失败区分原因：没选打印机不碰硬件，连不上时保留原始错误", async () => {
+  const connects: string[] = [];
+  const printed: string[] = [];
+  const run = async (
+    settings: ReceiptPrinterSettings,
+    connectError?: Error,
+  ): Promise<string | null> => {
+    const services = createTestComposition(
+      databaseFor([], {
+        dailyClose: new MemoryDailyCloseRepository(),
+        receiptSettingsRepository: receiptProfileRepository(settings),
+      }),
+      {
+        cashierPermissions: GUID_PERMISSIONS,
+        onPrint: (jobId) => printed.push(jobId),
+        onConnect(peripheralId) {
+          connects.push(peripheralId);
+          if (connectError) throw connectError;
+        },
+      },
+    );
+    await services.initialize();
+    await services.cashierSession.signIn("cashier");
+    connects.length = 0;
+    const presenter = services.dailyClose.createPresenter();
+    await presenter.load();
+    assert.equal(presenter.setCount(100, 10), true);
+    await presenter.saveAndPrint();
+    const { statusCode } = presenter.getState();
+    presenter.destroy();
+    return statusCode;
+  };
+
+  assert.equal(
+    await run({ ...BASE_RECEIPT_SETTINGS, peripheralId: null }),
+    "saved-printer-not-selected",
+  );
+  assert.deepEqual(connects, []);
+
+  assert.equal(
+    await run(
+      BASE_RECEIPT_SETTINGS,
+      Object.assign(new Error("timed out"), { code: "PRINTER_CONNECT_TIMEOUT" }),
+    ),
+    "saved-printer-connect-failed",
+  );
+  assert.deepEqual(connects, ["printer-1"]);
+  assert.deepEqual(printed, []);
+});
+
 /** 轮询等待后台唤醒的上传把日结推进到目标状态；超时说明保存后没有唤醒上传。 */
 async function waitForDailyCloseState(
   uploads: MemoryDailyCloseUploadRepository,
@@ -5340,6 +5544,8 @@ function createTestComposition(
     throwOnScopeInvalidation?: boolean;
     transport?: HbposTransport;
     onPrint?(jobId: string, bytes: Uint8Array): void;
+    /** 连接打印机时调用；抛错即模拟连不上。 */
+    onConnect?(peripheralId: string): void;
     waitForPrint?(): Promise<void>;
     onDrawerOpen?(actionId: string): void;
     /** 打印 / 开钱箱的硬件结果（缺省成功），用于验证「已落库但硬件失败」。 */
@@ -5390,7 +5596,9 @@ function createTestComposition(
       : {}),
     catalogPageDigest: nodeCatalogPageDigest,
     createPrinter: () => ({
-      async connect() {},
+      async connect(peripheralId) {
+        options.onConnect?.(peripheralId);
+      },
       async print(jobId, bytes) {
         options.onPrint?.(jobId, bytes);
         await options.waitForPrint?.();
@@ -5723,6 +5931,9 @@ function unavailableHeldOrderRecords(): HeldOrderRecordRepositoryPort {
     async getTerminalFence() {
       return null;
     },
+    async isRecallParkedForRecovery() {
+      return false;
+    },
     async loadRecallForFence() {
       return null;
     },
@@ -6054,6 +6265,22 @@ function databaseFor(
         );
       },
     }),
+    // 与生产 PosDatabase.readCatalogForScan 同形：替身没有第二条只读连接，
+    // 直接用上面的覆盖层 / 一码多商品替身（等同生产上只读连接不可用时回退主连接）。
+    readCatalogForScan<T>(
+      this: Readonly<{
+        catalogLookupOverlay(): unknown;
+        catalogCodeConflicts(): unknown;
+      }>,
+      operation: (
+        reader: Readonly<{ overlay: unknown; codeConflicts: unknown }>,
+      ) => Promise<T>,
+    ): Promise<T> {
+      return operation({
+        overlay: this.catalogLookupOverlay(),
+        codeConflicts: this.catalogCodeConflicts(),
+      });
+    },
     specialProducts: () => ({
       async list(storeCode: string, limit: number, offset: number) {
         return (options.specialProductItems ?? [])

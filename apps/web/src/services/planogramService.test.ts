@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict'
+import { changedElsewhere } from '../pages/PosAdmin/Planogram/displayImage/imageSaveError'
 import { resolvePlanogramError } from '../pages/PosAdmin/Planogram/planogramLogic'
 import {
   archivePlan,
+  batchSaveProductImages,
   batchUpdateProductSpecs,
   createHookModel,
   createPlan,
@@ -14,24 +16,29 @@ import {
   exportPlan,
   getPlan,
   getPlanVersion,
+  getProductInsights,
   getProductSpec,
   importPlan,
   listAllHookModels,
   listHookModels,
+  listImageLastModified,
   listPlans,
   listPlanVersions,
   listProductSpecs,
   listShelfModels,
   normalizePlanListItem,
   normalizeBatchResult,
+  normalizeProductInsights,
   PLANOGRAM_API_BASE,
   productSpecScopeParams,
   publishPlan,
   restorePlan,
   savePlan,
+  saveProductImage,
   saveProductSpec,
   updateHookModel,
   updateShelfModel,
+  uploadDisplayImage,
   validatePlan,
 } from './planogramService'
 
@@ -42,11 +49,19 @@ const originalFetch = globalThis.fetch
 const requests: Captured[] = []
 let nextStatus = 200
 let nextBody: unknown = {}
+/** 图片用到的两个地址不在陈列图前缀下：查修改时间的接口、存储桶的直传地址。 */
+const LAST_MODIFIED_PATH = '/api/react/v1/product-images/versions/last-modified'
+const BUCKET_HOST = 'bucket.test'
+let bucketStatus = 200
 
 globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
   const url = new URL(String(input), 'http://localhost')
+  if (url.host === BUCKET_HOST) {
+    requests.push({ url, init })
+    return new Response('', { status: bucketStatus })
+  }
   // 失败请求会异步上报中心日志，这些请求不计入断言。
-  if (!url.pathname.startsWith(PLANOGRAM_API_BASE)) {
+  if (!url.pathname.startsWith(PLANOGRAM_API_BASE) && url.pathname !== LAST_MODIFIED_PATH) {
     return new Response('{}', { status: 200, headers: { 'content-type': 'application/json' } })
   }
   requests.push({ url, init })
@@ -270,6 +285,13 @@ try {
   assert.equal(last().url.searchParams.has('status'), false, '不筛状态时不传 status')
   assert.equal(last().url.searchParams.has('keyword'), false)
   assert.equal(last().url.searchParams.has('shelfModelGuid'), false)
+  assert.equal(last().url.searchParams.has('excludeArchived'), false, '没要求时不传 excludeArchived：各状态都带（导入时的重名检查要把已归档的也算进去）')
+  // 方案列表页的默认视图：不带已归档的
+  await listPlans({ excludeArchived: true, page: 1, pageSize: 20 })
+  assert.equal(last().url.searchParams.get('excludeArchived'), 'true', '默认视图传 excludeArchived=true')
+  assert.equal(last().url.searchParams.has('status'), false, '「未归档」跨草稿和已发布，不传 status')
+  await listPlans({ excludeArchived: false, page: 1, pageSize: 20 })
+  assert.equal(last().url.searchParams.has('excludeArchived'), false, 'false 不传，和原来的请求一样')
 
   // 8) 详情：header 嵌套（后端实际形态）与平铺（附录文字的另一种读法）都能解析；缺字段兜底
   const detailRaw = {
@@ -277,7 +299,9 @@ try {
     items: [
       { guid: 'i2', bayIndex: 1, face: 0, itemType: 1, productCode: 'XD1', hookModelGuid: 'h1', holeCol: '5', holeRow: 3, perHookQty: 0, sortOrder: 2 },
       { guid: 'i1', bayIndex: 1, productCode: 'XD2', hookModelGuid: 'h1', holeCol: 9, holeRow: 3, perHookQty: 12, sortOrder: 1, specChanged: true },
+      { guid: 'i3', bayIndex: 1, itemType: 2, productCode: 'XD3', hookModelGuid: '', holeCol: 1, holeRow: '20', perHookQty: 3, sortOrder: 3 },
     ],
+    decks: [{ bayIndex: 1, holeRow: '20', thicknessMm: 30 }, { bayIndex: '2', holeRow: 12 }],
     shelfModel: { guid: 's1', code: 'G1', name: '单面 900', bayWidthMm: 900, totalHeightMm: 1200, uprightWidthMm: 30, baseTopHeightMm: 150, holePitchXMm: 25, holePitchYMm: 25, firstHoleLeftMm: 25, firstHoleTopMm: 25, holeCols: 33, holeRows: 41 },
     hookModels: [{ guid: 'h1', code: 'H1', name: '双钩', prongCount: 2, hasPriceTagArm: true, armLengthMm: 200, dropMm: 50, tipReserveMm: 20, tagWidthMm: 52, tagHeightMm: 26 }],
     productSpecs: [{ productCode: 'XD1', productName: '胶棒', retailPrice: '2.5', hasSpec: true, spec: { productCode: 'XD1', widthMm: 70, heightMm: 150, depthMm: 25 } }],
@@ -291,14 +315,27 @@ try {
   assert.equal(nested.header.guid, 'p1')
   assert.equal(nested.header.version, 1)
   assert.equal(nested.rowVersion, '2026-11-04T00:12:00.0000000Z', 'rowVersion 原样保留（字符串，不转数字）')
-  assert.equal(nested.items.length, 2)
+  assert.equal(nested.items.length, 3)
   assert.equal(nested.items[0].holeCol, 5, '字符串孔位转数字')
   assert.equal(nested.items[0].perHookQty, null, '每钩挂数 0 视为没填（null = 按规则）')
   assert.equal(nested.items[1].perHookQty, 12)
   assert.equal(nested.items[1].specChanged, true)
   assert.equal(nested.items[0].specChanged, false, '缺 specChanged 按 false')
   assert.equal(nested.items[1].face, 0, 'face 恒 0')
-  assert.equal(nested.items[1].itemType, 1, 'itemType 恒 1')
+  assert.equal(nested.items[1].itemType, 1, '没带 itemType 的按挂钩商品（1）')
+  assert.deepEqual([nested.items[2].itemType, nested.items[2].hookModelGuid, nested.items[2].holeRow, nested.items[2].perHookQty], [2, '', 20, 3], '层板商品：itemType 2、没有挂钩、行号转数字')
+  assert.deepEqual(nested.decks, [{ bayIndex: 1, holeRow: 20, thicknessMm: 30 }, { bayIndex: 2, holeRow: 12, thicknessMm: 30 }], '层板清单：字符串转数字，没写厚度按 30')
+  // 平放的层板商品（itemType 3）原样读出来；不认识的类型按挂钩商品（1）
+  ok({
+    ...detailRaw,
+    header: { guid: 'p1', name: '片材架', shelfModelGuid: 's1', shelfModelName: '单面 900', bayCount: 2, gapXMm: 10, gapYMm: 10, status: 0, version: 1 },
+    items: [
+      { guid: 'f1', bayIndex: 1, itemType: 3, productCode: 'XD3', hookModelGuid: '', holeCol: 1, holeRow: 20, perHookQty: 12, sortOrder: 0 },
+      { guid: 'f2', bayIndex: 1, itemType: 9, productCode: 'XD3', hookModelGuid: 'h1', holeCol: 2, holeRow: 3, sortOrder: 1 },
+    ],
+  })
+  const flatItemsDetail = await getPlan('p1')
+  assert.deepEqual(flatItemsDetail.items.map((entry) => [entry.itemType, entry.hookModelGuid, entry.perHookQty]), [[3, '', 12], [1, 'h1', null]], '平放 = itemType 3，叠的件数照读；不认识的 9 按挂钩商品')
   assert.equal(nested.shelfModel.holeCols, 33)
   assert.equal(nested.hookModels[0].tagBottomAboveArmMm, 10, '缺价签底边高度按默认 10')
   assert.equal(nested.productSpecs[0].retailPrice, 2.5)
@@ -316,6 +353,7 @@ try {
   ok({})
   const blank = await getPlan('p3')
   assert.deepEqual(blank.items, [], '缺 items 给空数组')
+  assert.deepEqual(blank.decks, [], '老后端没有 decks 字段：给空数组')
   assert.deepEqual(blank.conflicts, [])
   assert.equal(blank.header.bayCount, 1)
   assert.equal(blank.stats.conflictCount, 0)
@@ -331,13 +369,17 @@ try {
   // 10) 整体保存：PUT + rowVersion；校验：POST validate（不带 rowVersion）
   const saveBody = {
     name: '新方案', notes: null, shelfModelGuid: 's1', bayCount: 2, gapXMm: 10, gapYMm: 10, rowVersion: 'rv1',
-    items: [{ guid: 'i1', bayIndex: 1, face: 0 as const, itemType: 1 as const, productCode: 'XD1', hookModelGuid: 'h1', holeCol: 5, holeRow: 3, perHookQty: null, sortOrder: 0 }],
+    items: [
+      { guid: 'i1', bayIndex: 1, face: 0 as const, itemType: 1 as const, productCode: 'XD1', hookModelGuid: 'h1', holeCol: 5, holeRow: 3, perHookQty: null, sortOrder: 0 },
+      { guid: 'i2', bayIndex: 1, face: 0 as const, itemType: 2 as const, productCode: 'XD3', hookModelGuid: '', holeCol: 1, holeRow: 20, perHookQty: 3, sortOrder: 1 },
+    ],
+    decks: [{ bayIndex: 1, holeRow: 20, thicknessMm: 30 }],
   }
   ok({ ...detailRaw, header: { guid: 'p9', name: '新方案', shelfModelGuid: 's1', shelfModelName: '单面 900', bayCount: 2, gapXMm: 10, gapYMm: 10, status: 0, version: 2 } })
   const saved = await savePlan('p9', saveBody)
   assert.equal(last().init?.method, 'PUT')
   assert.equal(last().url.pathname, '/api/react/v1/planogram/planograms/p9')
-  assert.deepEqual(bodyOf(last()), saveBody, '保存请求体原样提交（含 rowVersion）')
+  assert.deepEqual(bodyOf(last()), saveBody, '保存请求体原样提交（含 rowVersion、层板清单和层板商品）')
   assert.equal(saved.header.version, 2)
 
   ok({ conflicts: [{ itemGuid: 'i1', code: 'EDGE_GAP', severity: 'error', message: 'x' }], stats: { itemCount: 1, skuCount: 1, unitCount: 9, retailValue: 31.5, fillPercent: 1, conflictCount: 1 } })
@@ -393,6 +435,21 @@ try {
   ok({ header: { guid: 'p1', name: 'A', status: 0, version: 3, publishedVersion: 2, hasUnpublishedChanges: true }, rowVersion: 'rv', items: [], conflicts: [] })
   assert.equal((await getPlan('p1')).header.hasUnpublishedChanges, true, '详情 header 里也带上')
 
+  // 13b) 列表缩略图 cover：旧后端没有这个字段、空方案都给 null；脏数据按没有图处理
+  const coverItem = { x: -12, y: 30.5, width: 60, height: 150, productImage: 'https://img/a.jpg', imageStatus: 2 }
+  const coverOf = (cover: unknown) => normalizePlanListItem({ guid: 'p', cover } as Parameters<typeof normalizePlanListItem>[0]).cover
+  assert.equal(coverOf(undefined), null, '旧后端没有这个字段')
+  assert.equal(coverOf({ widthMm: 240, heightMm: 160, items: [] }), null, '一件商品都没有：没有缩略图')
+  assert.equal(coverOf({ widthMm: 0, heightMm: 160, items: [coverItem] }), null, '宽是 0 没法算比例')
+  assert.deepEqual(coverOf({ widthMm: 240, heightMm: 160, items: [{ ...coverItem, flat: true }, {}] }), {
+    widthMm: 240,
+    heightMm: 160,
+    items: [
+      { ...coverItem, flat: true, displayImageUrl: null, imageCrop: null },
+      { x: 0, y: 0, width: 0, height: 0, flat: false, productImage: null, displayImageUrl: null, imageCrop: null, imageStatus: 0 },
+    ],
+  }, '位置可以是负数（露出一半的商品）；后端省略的空字段补成 null，没说平放就是立着')
+
   // 14) 发布：POST planograms/{guid}/publish，请求体 { rowVersion }，返回详情
   ok({ header: { guid: 'p1', name: 'A', status: 1, version: 3, publishedVersion: 3, publishedAt: '2026-11-04T01:00:00Z' }, rowVersion: 'rv-2', items: [], conflicts: [] })
   const published = await publishPlan('p/1', 'rv-1')
@@ -442,7 +499,11 @@ try {
       { productCode: 'A', itemNumber: 'XD1', barcode: '93', productName: '笔', englishName: 'Pen', productImage: 'https://img/x.png', retailPrice: '3.5', spec: { productCode: 'A', widthMm: 90, heightMm: 185, depthMm: 20, hookQtyOverrides: { h1: '9' } } },
       { productCode: 'BROKEN', productName: '没有规格的脏数据' },
     ],
-    items: [{ guid: 'i1', bayIndex: 1, productCode: 'A', hookModelGuid: 'h1', holeCol: 2, holeRow: 3, perHookQty: 0, sortOrder: 0 }],
+    items: [
+      { guid: 'i1', bayIndex: 1, productCode: 'A', hookModelGuid: 'h1', holeCol: 2, holeRow: 3, perHookQty: 0, sortOrder: 0 },
+      { guid: 'i2', bayIndex: 1, itemType: 2, productCode: 'A', hookModelGuid: '', holeCol: 1, holeRow: 0, perHookQty: 2, sortOrder: 1 },
+    ],
+    decks: [{ bayIndex: 1, holeRow: 20, thicknessMm: '45' }],
     stats: { itemCount: 1, skuCount: 1, unitCount: 9, retailValue: 31.5, fillPercent: 4, conflictCount: 0 },
   })
   const snapshot = await getPlanVersion('p1', 2)
@@ -457,10 +518,12 @@ try {
   assert.equal(snapshot.products[0].spec.hookQtyOverrides.h1, 9, '规格覆盖值转数字')
   assert.equal(snapshot.products[0].spec.productCode, 'A')
   assert.equal(snapshot.items[0].perHookQty, null, '每钩挂数 0 视为「没填」')
+  assert.deepEqual([snapshot.items[1].itemType, snapshot.items[1].holeRow, snapshot.items[1].perHookQty], [2, 0, 2], '快照里的层板商品（第 0 行 = 底板）')
+  assert.deepEqual(snapshot.decks, [{ bayIndex: 1, holeRow: 20, thicknessMm: 45 }], '快照带层板清单')
   assert.equal(snapshot.stats.retailValue, 31.5)
   ok({})
   const emptySnapshot = await getPlanVersion('p1', 1)
-  assert.deepEqual([emptySnapshot.products.length, emptySnapshot.items.length, emptySnapshot.hookModels.length], [0, 0, 0], '空对象也给出安全的空数组')
+  assert.deepEqual([emptySnapshot.products.length, emptySnapshot.items.length, emptySnapshot.hookModels.length, emptySnapshot.decks.length], [0, 0, 0, 0], '空对象也给出安全的空数组（一期发布的快照没有层板）')
   assert.equal(emptySnapshot.plan.gapXMm, 10, '缺间距按默认 10')
   nextStatus = 400
   nextBody = { success: false, message: '快照已损坏', errorCode: 'PLANOGRAM_SNAPSHOT_INVALID' }
@@ -482,6 +545,18 @@ try {
   assert.equal(exported.shelfModelCode, 'S')
   assert.equal(exported.items[0].hookModelCode, 'H')
   assert.equal('perHookQty' in exported.items[0], false, 'null 的每钩挂数不写进文件')
+  assert.deepEqual(['itemType' in exported.items[0], 'decks' in exported], [false, false], '只有挂钩商品的文件：不带 itemType、decks（和一期导出的一样）')
+  // 17b) 带层板的导出文件：格式版本 2，层板清单和层板商品原样带出
+  ok({ formatVersion: 2, exportedAt: '2026-12-28T01:00:00Z', plan: { name: 'B', bayCount: 1, gapXMm: 10, gapYMm: 10 }, shelfModelCode: 'S', decks: [{ bayIndex: 1, holeRow: 20, thicknessMm: 30 }], items: [{ bayIndex: 1, itemType: 2, productCode: 'XD3', hookModelCode: '', holeCol: 1, holeRow: 20, perHookQty: 3 }] })
+  const exportedDecks = await exportPlan('p2')
+  assert.equal(exportedDecks.formatVersion, 2)
+  assert.deepEqual(exportedDecks.decks, [{ bayIndex: 1, holeRow: 20, thicknessMm: 30 }])
+  assert.deepEqual(exportedDecks.items[0], { bayIndex: 1, itemType: 2, productCode: 'XD3', hookModelCode: '', holeCol: 1, holeRow: 20, perHookQty: 3 })
+  // 17c) 平放的层板商品：itemType 3 原样带出，格式版本还是 2
+  ok({ formatVersion: 2, exportedAt: '2026-12-28T02:00:00Z', plan: { name: 'C', bayCount: 1, gapXMm: 10, gapYMm: 5 }, shelfModelCode: 'S', decks: [{ bayIndex: 1, holeRow: 20, thicknessMm: 30 }], items: [{ bayIndex: 1, itemType: 3, productCode: 'XD3', hookModelCode: '', holeCol: 1, holeRow: 20, perHookQty: 12 }] })
+  const exportedFlat = await exportPlan('p3')
+  assert.equal(exportedFlat.formatVersion, 2)
+  assert.deepEqual(exportedFlat.items[0], { bayIndex: 1, itemType: 3, productCode: 'XD3', hookModelCode: '', holeCol: 1, holeRow: 20, perHookQty: 12 })
 
   // 18) 导入 JSON：POST planograms/import，请求体 = 导出文件 + 可选 name；返回新草稿详情
   ok({ header: { guid: 'new1', name: '改名后', status: 0, version: 1 }, rowVersion: 'rv', items: [], conflicts: [] })
@@ -505,10 +580,10 @@ try {
   assert.ok(unresolved.kind === 'error' && unresolved.code === 'PLANOGRAM_IMPORT_UNRESOLVED' && Array.isArray(unresolved.details) && unresolved.details.length === 2, '缺失编码的 details 带出')
   nextStatus = 200
 
-  // 19) 商品陈列参数列表的范围过滤（附录 D.1 + 商品等级）：数组用重复键，空条件不出现，等级只认 A/B/C/D/none
+  // 19) 商品陈列参数列表的范围过滤（附录 D.1 + 商品等级 + 上下架）：数组用重复键，空条件不出现，等级、上下架只认固定取值
   ok({ items: [], total: 0, page: 1, pageSize: 20 })
   await listProductSpecs({ status: 'all', page: 1, pageSize: 20 })
-  for (const name of ['warehouseCategoryGuids', 'localSupplierCode', 'supplierCategoryGuids', 'supplierCategoryUnassignedOnly', 'grades']) {
+  for (const name of ['warehouseCategoryGuids', 'localSupplierCode', 'supplierCategoryGuids', 'supplierCategoryUnassignedOnly', 'grades', 'supplyStatuses']) {
     assert.equal(last().url.searchParams.has(name), false, `没选条件时不带 ${name}`)
   }
   await listProductSpecs({
@@ -519,6 +594,7 @@ try {
     supplierCategoryGuids: ['cat-1'],
     supplierCategoryUnassignedOnly: false,
     grades: ['A', 'none', 'Z' as never, 'A'],
+    supplyStatuses: ['delisted', 'outOfStock', 'gone' as never, 'delisted'],
     page: 2,
     pageSize: 50,
   })
@@ -527,6 +603,7 @@ try {
   assert.deepEqual(last().url.searchParams.getAll('supplierCategoryGuids'), ['cat-1'])
   assert.equal(last().url.searchParams.has('supplierCategoryUnassignedOnly'), false, 'false 不出现在查询串里')
   assert.deepEqual(last().url.searchParams.getAll('grades'), ['A', 'none'], '等级重复键：只认 A/B/C/D/none，去重')
+  assert.deepEqual(last().url.searchParams.getAll('supplyStatuses'), ['delisted', 'outOfStock'], '上下架重复键：只认三种状态，去重')
   assert.equal(last().url.searchParams.get('keyword'), '笔')
   assert.equal(last().url.searchParams.get('status'), 'set')
   assert.equal(last().url.searchParams.get('page'), '2')
@@ -534,7 +611,7 @@ try {
   await listProductSpecs({ status: 'unset', localSupplierCode: 'S1', supplierCategoryUnassignedOnly: true, page: 1, pageSize: 20 })
   assert.equal(last().url.searchParams.get('supplierCategoryUnassignedOnly'), 'true')
   assert.deepEqual(productSpecScopeParams({}), {
-    warehouseCategoryGuids: undefined, localSupplierCode: undefined, supplierCategoryGuids: undefined, supplierCategoryUnassignedOnly: undefined, grades: undefined,
+    warehouseCategoryGuids: undefined, localSupplierCode: undefined, supplierCategoryGuids: undefined, supplierCategoryUnassignedOnly: undefined, grades: undefined, supplyStatuses: undefined,
   })
 
   // 20) 批量修改：POST product-specs/batch，请求体原样提交；响应数字兜底、跳过明细归一化
@@ -545,11 +622,11 @@ try {
     createMissing: false,
     dryRun: true,
   }
-  // 列表行新增字段：等级只认 A～D（大小写不敏感，其余为 null）、仓库分类路径按原样
+  // 列表行新增字段：等级只认 A～D（大小写不敏感，其余为 null）、仓库分类路径按原样、供货状态
   ok({
     items: [
-      { productCode: 'G1', productName: 'a', retailPrice: 1, grade: 'b', warehouseCategoryPath: '百货 > 收纳 > 收纳盒', itemNumber: 'HB038-158' },
-      { productCode: 'G2', productName: 'b', retailPrice: 1, grade: 'none', warehouseCategoryPath: null },
+      { productCode: 'G1', productName: 'a', retailPrice: 1, grade: 'b', warehouseCategoryPath: '百货 > 收纳 > 收纳盒', itemNumber: 'HB038-158', supplyStatus: 'delisted' },
+      { productCode: 'G2', productName: 'b', retailPrice: 1, grade: 'none', warehouseCategoryPath: null, supplyStatus: 'normal' },
       { productCode: 'G3', productName: 'c', retailPrice: 1, grade: 'E' },
     ],
     total: 3, page: 1, pageSize: 20,
@@ -558,6 +635,7 @@ try {
   assert.deepEqual(graded.items.map((item) => item.grade), ['B', null, null], '等级字母归一化成大写，其余为 null（未分级）')
   assert.equal(graded.items[0].warehouseCategoryPath, '百货 > 收纳 > 收纳盒', '仓库分类路径按原样（分隔符「 > 」）')
   assert.equal(graded.items[1].warehouseCategoryPath, null)
+  assert.deepEqual(graded.items.map((item) => item.supplyStatus), ['delisted', 'normal', null], '供货状态按原样；接口没给是 null，不能当成上架')
   assert.equal(graded.items[0].itemNumber, 'HB038-158')
 
   ok({
@@ -593,7 +671,7 @@ try {
   assert.equal(preview.changedItems[1].before, null, 'create 的 before 恒为 null')
   assert.equal(preview.changedItems[1].after.hangHoleType, 2)
   const filterBatch = {
-    target: { filter: { keyword: '', status: 'all' as const, warehouseCategoryGuids: ['wh-a'], localSupplierCode: null, supplierCategoryGuids: [], supplierCategoryUnassignedOnly: false, grades: ['A' as const] } },
+    target: { filter: { keyword: '', status: 'all' as const, warehouseCategoryGuids: ['wh-a'], localSupplierCode: null, supplierCategoryGuids: [], supplierCategoryUnassignedOnly: false, grades: ['A' as const], supplyStatuses: ['delisted' as const] } },
     patch: { hangHoleType: 1 as const },
     createMissing: true,
     dryRun: false,
@@ -626,6 +704,117 @@ try {
   }
   nextStatus = 200
 
+  // 12) 陈列图片：列表带出三个字段；图片筛选参数；单个 / 批量保存
+  const crop = { sourceUrl: 'https://img/a.jpg', sourceVersion: '1700000000', naturalWidth: 500, naturalHeight: 500, x: 0.1, y: 0.2, width: 0.3, height: 0.6, rotation: 90 }
+  const imageRow = { productCode: 'XD0001', retailPrice: 1, imageRevision: 'r1', spec: { productCode: 'XD0001', widthMm: 40, heightMm: 120, displayImageUrl: '', imageCrop: { ...crop, x: '0.1' }, imageStatus: 1 } }
+  ok({ items: [imageRow, { productCode: 'XD0002', spec: { productCode: 'XD0002', imageCrop: 'bad', imageStatus: 7 } }], total: 2 })
+  const reviewed = await listProductSpecs({ status: 'set', imageStatus: 0, usedInPlansOnly: true, sortByItemNumber: true, page: 1, pageSize: 15 })
+  assert.deepEqual(['imageStatus', 'usedInPlansOnly', 'sortByItemNumber'].map((key) => last().url.searchParams.get(key)), ['0', 'true', 'true'], '待校对是 0，不能被当成空值丢掉')
+  assert.deepEqual(reviewed.items[0].spec?.imageCrop, { ...crop, note: null }, '裁剪框的数字字符串转成数字')
+  assert.deepEqual([reviewed.items[0].spec?.displayImageUrl, reviewed.items[0].spec?.imageStatus], [null, 1])
+  assert.deepEqual([reviewed.items[1].spec?.imageCrop, reviewed.items[1].spec?.imageStatus], [null, 0], '不认识的状态按待校对')
+  assert.deepEqual(reviewed.items.map((item) => item.imageRevision), ['r1', null], '图片设置的版本标记')
+  await listProductSpecs({ status: 'set', page: 1, pageSize: 15 })
+  assert.deepEqual(['imageStatus', 'usedInPlansOnly', 'sortByItemNumber'].filter((key) => last().url.searchParams.has(key)), [], '没选就不传')
+
+  ok(imageRow)
+  const imageInput = { displayImageUrl: null, imageCrop: crop, imageStatus: 1 as const, imageRevision: 'r1' }
+  const savedImage = await saveProductImage('XD 01', imageInput)
+  assert.deepEqual([last().init?.method, last().url.pathname], ['PUT', '/api/react/v1/planogram/product-specs/XD%2001/image'])
+  assert.deepEqual(bodyOf(last()), imageInput)
+  assert.equal(savedImage.spec?.imageStatus, 1, '返回保存后的列表行')
+
+  ok({ saved: 1, items: [imageRow] })
+  const batchImages = [{ productCode: 'XD0001', imageCrop: crop, imageStatus: 1 as const, imageRevision: 'r1' }]
+  assert.equal((await batchSaveProductImages(batchImages)).length, 1)
+  assert.deepEqual([last().init?.method, last().url.pathname], ['POST', '/api/react/v1/planogram/product-specs/images/batch'])
+  assert.deepEqual(bodyOf(last()), { items: batchImages })
+  ok(null)
+  assert.deepEqual(await batchSaveProductImages(batchImages), [])
+
+  // 刚在别处改过：没有保存，带回这些商品现在的内容；别的错误没有
+  const failWith = async (body: unknown) => {
+    nextStatus = 400
+    nextBody = body
+    const error = await saveProductImage('XD0001', imageInput).then(() => null, (reason: unknown) => reason)
+    nextStatus = 200
+    return resolvePlanogramError(error)
+  }
+  const stale = await failWith({ success: false, message: '刚在别处改过', errorCode: 'PLANOGRAM_IMAGE_STALE', details: [{ ...imageRow, imageRevision: 'r2' }, null] })
+  assert.equal(stale.kind === 'error' && stale.key, 'planogram.errors.imageStale')
+  assert.deepEqual(changedElsewhere(stale).map((item) => [item.productCode, item.imageRevision, item.spec?.imageCrop?.x]), [['XD0001', 'r2', 0.1]])
+  assert.deepEqual(changedElsewhere(await failWith({ success: false, errorCode: 'PLANOGRAM_IMAGE_STALE' })), [], '没带内容也不能出错')
+  assert.deepEqual(changedElsewhere(await failWith({ success: false, errorCode: 'PLANOGRAM_NOT_FOUND', details: [imageRow] })), [])
+
+  // 13) 图片修改时间：现查时带 fresh
+  ok({ versions: { 'https://img/a.jpg': '1700000000' }, missing: ['https://img/b.jpg'] })
+  assert.deepEqual(await listImageLastModified(['https://img/a.jpg', 'https://img/b.jpg'], true), { versions: { 'https://img/a.jpg': '1700000000' }, missing: ['https://img/b.jpg'] })
+  assert.equal(last().url.pathname, LAST_MODIFIED_PATH)
+  assert.deepEqual(bodyOf(last()), { urls: ['https://img/a.jpg', 'https://img/b.jpg'], fresh: true })
+  ok(null)
+  assert.deepEqual(await listImageLastModified(['https://img/a.jpg']), { versions: {}, missing: [] })
+  assert.equal(bodyOf(last()).fresh, false)
+
+  // 14) 上传陈列专用图：先取签名，再把文件原样 PUT 到签名地址；签名里的请求头要带上，不能带登录信息
+  const file = new File(['image'], 'front.png', { type: 'image/png' })
+  ok({ uploadUrl: `https://${BUCKET_HOST}/planogram/display/1.png?sign=x`, imageUrl: `https://${BUCKET_HOST}/planogram/display/1.png`, headers: { 'Content-Type': 'image/png' } })
+  assert.equal(await uploadDisplayImage(file), `https://${BUCKET_HOST}/planogram/display/1.png`)
+  const [signed, put] = requests.slice(-2)
+  assert.equal(signed.url.pathname, '/api/react/v1/planogram/display-images/upload-signature')
+  assert.deepEqual(bodyOf(signed), { contentType: 'image/png', fileSize: 5 })
+  assert.deepEqual([put.url.href, put.init?.method, put.init?.body, put.init?.headers], [`https://${BUCKET_HOST}/planogram/display/1.png?sign=x`, 'PUT', file, { 'Content-Type': 'image/png' }])
+  bucketStatus = 403
+  await assert.rejects(uploadDisplayImage(file), /403/, '存储桶拒绝时要抛错，不能当成已上传')
+  ok({})
+  const before = requests.length
+  await assert.rejects(uploadDisplayImage(file), /empty/, '没拿到上传地址时不发直传请求')
+  assert.equal(requests.length, before + 1)
+
+  // 15) 价签附加信息：POST（商品多，编码放不进地址栏），请求体原样带商品编码和销量区间
+  ok({
+    salesFrom: '2025-12-27',
+    salesTo: '2026-12-26',
+    items: [
+      { productCode: 'P1', supplyStatus: 'normal', salesQuantity: 1280 },
+      { productCode: 'P2', supplyStatus: 'delisted', salesQuantity: '0' },
+      { productCode: 'P3', supplyStatus: 'outOfStock', salesQuantity: -3 },
+    ],
+  })
+  const insightAbort = new AbortController()
+  const insights = await getProductInsights({ productCodes: ['P1', 'P2', 'P3'], salesFrom: '2025-12-27', salesTo: '2026-12-26' }, insightAbort.signal)
+  assert.equal(last().url.pathname, '/api/react/v1/planogram/product-insights')
+  assert.equal(last().url.search, '', '参数都在请求体里')
+  assert.equal(last().init?.method, 'POST')
+  assert.equal(last().init?.signal, insightAbort.signal, '换条件时能取消上一次请求')
+  assert.deepEqual(bodyOf(last()), { productCodes: ['P1', 'P2', 'P3'], salesFrom: '2025-12-27', salesTo: '2026-12-26' })
+  assert.deepEqual(insights, {
+    salesFrom: '2025-12-27',
+    salesTo: '2026-12-26',
+    items: [
+      { productCode: 'P1', supplyStatus: 'normal', salesQuantity: 1280 },
+      { productCode: 'P2', supplyStatus: 'delisted', salesQuantity: 0 },
+      { productCode: 'P3', supplyStatus: 'outOfStock', salesQuantity: -3 },
+    ],
+  }, '销量是 0 / 负数都照实带回（没卖过、退货多于销售）')
+  // 只要供货状态：不带区间，回来的销量是空
+  ok({ salesFrom: null, salesTo: null, items: [{ productCode: 'P1', supplyStatus: 'delisted', salesQuantity: null }] })
+  const statusOnly = await getProductInsights({ productCodes: ['P1'], salesFrom: null, salesTo: null })
+  assert.deepEqual(bodyOf(last()), { productCodes: ['P1'], salesFrom: null, salesTo: null })
+  assert.deepEqual(statusOnly, { salesFrom: null, salesTo: null, items: [{ productCode: 'P1', supplyStatus: 'delisted', salesQuantity: null }] })
+  // 兜底：不认识的状态按正常（宁可少标）；缺编码的条目丢掉；字段缺失不抛错
+  assert.deepEqual(
+    normalizeProductInsights({ items: [{ productCode: 'P1', supplyStatus: 'paused' }, { supplyStatus: 'delisted' }, null] } as never),
+    { salesFrom: null, salesTo: null, items: [{ productCode: 'P1', supplyStatus: 'normal', salesQuantity: null }] },
+  )
+  assert.deepEqual(normalizeProductInsights(null), { salesFrom: null, salesTo: null, items: [] })
+  assert.deepEqual(normalizeProductInsights({ salesFrom: '', items: 'x' } as never), { salesFrom: null, salesTo: null, items: [] })
+  // 区间不合法：后端返回校验错误，带着错误码抛出来（界面据此显示「没取到，点这里重试」）
+  nextStatus = 400
+  nextBody = { success: false, errorCode: 'PLANOGRAM_VALIDATION', message: '销量区间最长 3 年', details: [{ field: 'salesTo', message: '销量区间最长 3 年' }] }
+  await assert.rejects(getProductInsights({ productCodes: ['P1'], salesFrom: '2020-01-01', salesTo: '2026-12-26' }), (error: unknown) => {
+    const resolved = resolvePlanogramError(error)
+    return resolved.kind === 'error' && resolved.code === 'PLANOGRAM_VALIDATION' && resolved.fieldErrors[0]?.field === 'salesTo'
+  })
 
   console.log('planogramService.test: ok')
 } finally {

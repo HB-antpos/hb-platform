@@ -2,6 +2,9 @@
   "system": {
     "employeeProfiles": {
       "minorTab": "未成年用工合规",
+      "hireDate": "入职日期",
+      "hireDateHint": "在本雇主处开始工作的日期，零售 Award 青少年「满 6 个月」按它算；可从 MYOB 同步资料带入，也可手动填写",
+      "hireDatePlaceholder": "请选择入职日期",
       "totalCount": "共 {{count}} 名员工",
       "pendingEntry": "{{count}} 条敏感资料待审核",
       "maskedHint": "银行 / 公积金账号已脱敏，完整值仅在编辑中查看",
@@ -68,6 +71,52 @@
         "positionForbidden": "无权修改职位类型",
         "updatedMeta": "最近更新 {{date}}",
         "openFullEditor": "到「员工个人信息维护」修改敏感资料"
+      },
+      "avatar": {
+        "tab": "员工头像",
+        "pending": "待审核",
+        "missing": "缺头像",
+        "emptyPending": "没有要审核的头像",
+        "emptyMissing": "都有头像了",
+        "notOpen": "头像功能还没有开放",
+        "loadFailed": "加载头像失败",
+        "photo": "照片",
+        "stores": "分店",
+        "submittedAt": "提交时间",
+        "check": "自动检查",
+        "checkPassed": "通过",
+        "checkFailed": "没通过，本人要求人工审核",
+        "notChecked": "没有自动检查",
+        "review": "审核",
+        "due": "期限",
+        "noDeadline": "没有期限",
+        "overdue": "已过期",
+        "lastRejected": "上次被退回",
+        "drawerTitle": "审核头像：{{name}}",
+        "smallPreview": "同事平时看到的",
+        "inUse": "现在用的头像",
+        "confirmTitle": "请你确认",
+        "confirmSelf": "是本人，脸没有被遮住",
+        "confirmRecent": "是近期的样子",
+        "confirmOriginal": "不是翻拍的照片或屏幕",
+        "photoFailed": "照片没显示出来，请刷新后再审核",
+        "approve": "通过",
+        "reject": "退回",
+        "rejectTitle": "退回原因",
+        "rejectNote": "留言（可以不写）",
+        "rejectSubmit": "退回并通知",
+        "approved": "已通过，同事现在能看到这张照片",
+        "rejected": "已退回，本人会收到通知",
+        "conflict": "这张照片已经处理过，或本人换了新的",
+        "decideFailed": "没有保存成功，请稍后再试",
+        "reasons": {
+          "NotSelf": "不是本人",
+          "FaceCovered": "遮住了脸（墨镜、口罩、帽子）",
+          "NotHalfBody": "不是半身，或者离得太远",
+          "DarkOrBlurry": "太暗或模糊",
+          "PhotoOfPhoto": "翻拍的照片或屏幕",
+          "Other": "其他"
+        }
       }
     }
   }

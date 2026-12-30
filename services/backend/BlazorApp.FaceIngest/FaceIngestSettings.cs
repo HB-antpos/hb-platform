@@ -32,6 +32,7 @@ internal sealed partial class FaceIngestSettings
         ProcessingEnabled = options.ProcessingEnabled;
         ProcessingIntervalSeconds = options.ProcessingIntervalSeconds;
         ProcessingBatchSize = options.ProcessingBatchSize;
+        ProcessingParallelism = options.ProcessingParallelism;
         ProcessingMaxAttempts = options.ProcessingMaxAttempts;
         DatabaseConnectionString = databaseConnectionString;
         CameraRefreshSeconds = options.Database.CameraRefreshSeconds;
@@ -84,6 +85,9 @@ internal sealed partial class FaceIngestSettings
 
     /// <summary>每轮最多处理条数。</summary>
     public int ProcessingBatchSize { get; }
+
+    /// <summary>同时处理的门店数（同店串行、跨店并行）。</summary>
+    public int ProcessingParallelism { get; }
 
     /// <summary>单条最多尝试次数。</summary>
     public int ProcessingMaxAttempts { get; }
@@ -145,6 +149,10 @@ internal sealed partial class FaceIngestSettings
 
         RequirePositive(problems, nameof(FaceIngestOptions.ProcessingIntervalSeconds), options.ProcessingIntervalSeconds);
         RequirePositive(problems, nameof(FaceIngestOptions.ProcessingBatchSize), options.ProcessingBatchSize);
+        if (options.ProcessingParallelism is < 1 or > 32)
+        {
+            problems.Add("FaceIngest:ProcessingParallelism must be between 1 and 32.");
+        }
         RequirePositive(problems, nameof(FaceIngestOptions.ProcessingMaxAttempts), options.ProcessingMaxAttempts);
         var databaseConnectionString = ValidateDatabase(problems, options.Database);
         ValidateCos(problems, options.Cos);

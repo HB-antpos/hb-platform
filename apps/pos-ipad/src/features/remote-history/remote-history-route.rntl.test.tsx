@@ -2,7 +2,7 @@ import { beforeEach, expect, jest, test } from "@jest/globals";
 import { act, render, waitFor } from "@testing-library/react-native";
 import { create } from "zustand";
 
-import RemoteHistoryRoute from "../../../app/remote-history";
+import RemoteHistoryRoute from "../../../app/(pos)/remote-history";
 
 // 用真实 zustand store 模拟 connectivity：setState 能驱动 React 重渲染。
 type MockShellState = Readonly<{ connectivity: string }>;
@@ -19,6 +19,15 @@ const mockDestroyPresenter = jest.fn();
 const mockSetOnline = jest.fn();
 const mockRouterDismissTo = jest.fn();
 const mockRouterPush = jest.fn();
+
+let mockBleScanOptions: any;
+// 扫码路由桥依赖真实导航容器；路由测试只关心页面把码交给了谁，所以替换成可调用的 mock。
+jest.mock("@/ui/scanner/scanner-route-bridge", () => ({
+  RouteHidScannerCapture: () => null,
+  useRouteBleScan: (options: unknown) => {
+    mockBleScanOptions = options;
+  },
+}));
 
 jest.mock("expo-router", () => {
   const React = jest.requireActual<typeof import("react")>("react");
@@ -97,13 +106,13 @@ jest.mock("@/features/remote-history", () => {
   };
 });
 
-jest.mock("@/ui/screens/bootstrap-screen", () => {
+jest.mock("@/ui/screens/pos-route-loading-screen", () => {
   const React = jest.requireActual<typeof import("react")>("react");
   const { Text } =
     jest.requireActual<typeof import("react-native")>("react-native");
   return {
-    BootstrapScreen: () =>
-      React.createElement(Text, { testID: "bootstrap" }, "bootstrap"),
+    PosRouteLoadingScreen: ({ active }: { active: string }) =>
+      React.createElement(Text, { testID: "route-loading" }, active),
   };
 });
 
@@ -203,7 +212,7 @@ test("设备绑定不一致时清除收银会话", async () => {
   await waitFor(() => {
     expect(mockClearActiveCashier).toHaveBeenCalledTimes(1);
   });
-  expect(screen.getByTestId("bootstrap")).toBeTruthy();
+  expect(screen.getByTestId("route-loading")).toBeTruthy();
 });
 
 test("runtime 尚未接线时显示受控不可用状态，不尝试网络", async () => {
@@ -266,5 +275,26 @@ test("网络恢复后就地调用 presenter.setOnline 翻转在线状态（不�
   await waitFor(() => {
     expect(mockSetOnline).toHaveBeenCalledWith(true);
   });
+  await screen.unmount();
+});
+
+test("BLE 扫码枪：扫到的码以递增 id 交给历史屏幕作为关键字，同一个码连扫两次也会再次触发", async () => {
+  mockBleScanOptions = undefined;
+  const screen = await render(<RemoteHistoryRoute />);
+  await waitFor(() => {
+    expect(screen.getByTestId("remote-history-screen")).toBeTruthy();
+  });
+
+  expect(mockBleScanOptions.path).toBe("/remote-history");
+  expect(mockBleScanOptions.enabled).toBe(true);
+  expect(mockScreenProps.scannedKeyword).toBeNull();
+  await act(async () => {
+    mockBleScanOptions.onScan("6E0F13AB");
+  });
+  expect(mockScreenProps.scannedKeyword).toEqual({ id: 1, value: "6E0F13AB" });
+  await act(async () => {
+    mockBleScanOptions.onScan("6E0F13AB");
+  });
+  expect(mockScreenProps.scannedKeyword).toEqual({ id: 2, value: "6E0F13AB" });
   await screen.unmount();
 });

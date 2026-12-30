@@ -1071,6 +1071,27 @@ public sealed class ProductStoreRecordsTests : IDisposable
         var beforeS01 = await GetStoreRetailPriceAsync("P001", "S01");
         var beforeS02 = await GetStoreRetailPriceAsync("P001", "S02");
         var beforeS03 = await GetStoreRetailPriceAsync("P001", "S03");
+        await _localDb.Insertable(new ProductSetCode
+        {
+            SetCodeId = "SET-P001-A",
+            ProductCode = "P001",
+            SetProductCode = "P001-A",
+            SetRetailPrice = 2m,
+            SetQuantity = 1,
+            SetType = 2,
+            IsActive = true,
+            IsDeleted = false,
+        }).ExecuteCommandAsync();
+        await _localDb.Insertable(new[] { "S01", "S02", "S03" }.Select(storeCode => new StoreMultiCodeProduct
+        {
+            UUID = $"MC-{storeCode}",
+            StoreCode = storeCode,
+            ProductCode = "P001",
+            MultiCodeProductCode = "P001-A",
+            MultiCodeRetailPrice = 2m,
+            IsActive = true,
+            IsDeleted = false,
+        }).ToList()).ExecuteCommandAsync();
 
         var response = await CreateService("batch-editor").BatchUpdateStoreRecordsAsync(
             "P001",
@@ -1125,6 +1146,13 @@ public sealed class ProductStoreRecordsTests : IDisposable
         Assert.False(afterS03.IsActive);
         Assert.Equal("batch-editor", afterS03.UpdatedBy);
         Assert.True(afterS03.UpdatedAt >= beforeS03!.UpdatedAt);
+
+        // 改了主价的分店，一品多码一起变；没勾选的 S02 不动。
+        var multiCodePrices = (await _localDb.Queryable<StoreMultiCodeProduct>().ToListAsync())
+            .ToDictionary(x => x.StoreCode!, x => x.MultiCodeRetailPrice);
+        Assert.Equal(8.8m, multiCodePrices["S01"]);
+        Assert.Equal(2m, multiCodePrices["S02"]);
+        Assert.Equal(8.8m, multiCodePrices["S03"]);
     }
 
     [Fact]

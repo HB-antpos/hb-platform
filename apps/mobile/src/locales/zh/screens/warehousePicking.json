@@ -437,5 +437,17 @@
     "overNotice": "已装入，超出已拣数量 {{count}} 件",
     "notInOrder": "{{code}} 不在这张订单上",
     "notProductCode": "这里只扫商品码"
+  },
+  "caseCode": {
+    "title": "扫到外箱",
+    "thisCase": "这一箱",
+    "pickTitleExisting": "扫到外箱，已拣 {{count}} 件",
+    "pickExisting": "已拣",
+    "pickAfter": "拣完后",
+    "pickConfirm": "拣 {{count}} 件",
+    "packTitleExisting": "扫到外箱，箱里已有 {{count}} 件",
+    "packExisting": "箱里已有",
+    "packAfter": "累加后",
+    "packConfirm": "装入 {{count}} 件"
   }
 }

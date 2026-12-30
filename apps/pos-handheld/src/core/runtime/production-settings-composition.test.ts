@@ -1082,6 +1082,54 @@ test("清除打印机只持久化 null，不绕过 fulfilment hardware tail 主�
   assert.equal(presenter.getState().statusCode, "printer-cleared");
 });
 
+test("钱箱开着时清除打印机会一并关掉钱箱，满足本机存储「有钱箱必有打印机」的约束", async () => {
+  let settings: ReceiptPrinterSettings = {
+    printEnabled: true,
+    drawerEnabled: true,
+    peripheralId: "ble:28:D4:1E:51:50:C5" as string | null,
+    paper: "80mm" as const,
+    locale: "en" as const,
+    brandName: "",
+    storeName: "Store One",
+    address: "",
+    phone: "",
+    abn: "",
+    returnPolicy: "",
+    voucherTerms: "",
+    installmentTerms: "",
+    profileStoreCode: "S1",
+    profileVersion: 0,
+    profileAckedVersion: 0,
+  };
+  const runtime = createProductionSettingsComposition(
+    dependencies({
+      receiptSettings: {
+        get: async () => settings,
+        save: async (input) => {
+          // 与 PosSettingsRepository 的校验同一条规则：钱箱开着时打印机不能为空。
+          if (input.drawerEnabled && input.peripheralId === null) {
+            throw new Error("Drawer can only be enabled for a valid receipt printer peripheral.");
+          }
+          settings = input;
+        },
+      },
+    }),
+  );
+  const presenter = runtime.createPresenter();
+  await presenter.load();
+
+  await presenter.clearSavedPrinter();
+
+  assert.equal(presenter.getState().statusCode, "printer-cleared");
+  assert.equal(settings.peripheralId, null);
+  assert.equal(settings.drawerEnabled, false);
+  // 打印开关与小票资料不受清除影响。
+  assert.equal(settings.printEnabled, true);
+  assert.equal(settings.storeName, "Store One");
+  assert.equal(presenter.getState().printer.peripheralId, null);
+  assert.equal(presenter.getState().printer.drawerEnabled, false);
+});
+
 test("清除打印机持久化失败时不应断开或清空 UI draft", async () => {
   let disconnectCalls = 0;
   const runtime = createProductionSettingsComposition(

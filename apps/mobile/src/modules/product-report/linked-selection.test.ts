@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import {
   FRESH_LINKED_SECTIONS,
   filterRowsByBranch,
-  findRowPage,
   getCollapsedRowsWithSelection,
   getLinkedTransitionStaleness,
   getScopedRevenue,
@@ -19,7 +18,7 @@ const base: ProductReportDisplayContext = {
   compareEndDate: "2025-09-29",
   compareMode: "ByDate",
   branchCodes: [],
-  supplierCode: null,
+  supplierCodes: [],
   productSearch: "",
   productPage: 1,
   productPageSize: 100,
@@ -33,17 +32,27 @@ assert.deepEqual(
   "选分店：分店表不变（只高亮），供应商表与明细重取",
 );
 assert.deepEqual(
-  getLinkedTransitionStaleness(base, next({ supplierCode: "CN01" })),
+  getLinkedTransitionStaleness(base, next({ supplierCodes: ["CN01"] })),
   { branchTable: true, supplierTable: false, productTable: true },
-  "选供应商：分店表与明细重取，供应商表不变（只高亮）",
+  "选供应商：分店表与明细重取，供应商表不重取（前端筛行）",
 );
 assert.deepEqual(
-  getLinkedTransitionStaleness(next({ kind: "australia" }), next({ kind: "australia", supplierCode: "S01" })),
+  getLinkedTransitionStaleness(next({ supplierCodes: ["CN01"] }), next({ supplierCodes: ["CN01", "CN02"] })),
+  { branchTable: true, supplierTable: false, productTable: true },
+  "多选时再加一家供应商，同样只重取分店表与明细",
+);
+assert.deepEqual(
+  getLinkedTransitionStaleness(next({ supplierCodes: ["CN01", "cn02"] }), next({ supplierCodes: [" CN02 ", "CN01"] })),
+  FRESH_LINKED_SECTIONS,
+  "同一组供应商只差顺序、大小写或空白时视为同一选择",
+);
+assert.deepEqual(
+  getLinkedTransitionStaleness(next({ kind: "australia" }), next({ kind: "australia", supplierCodes: ["S01"] })),
   { branchTable: false, supplierTable: false, productTable: true },
   "澳洲页签没有分店表，选供应商只影响明细",
 );
 assert.deepEqual(
-  getLinkedTransitionStaleness(next({ branchCodes: ["1001"], supplierCode: "CN01" }), next({ branchCodes: ["1001", "1002"], supplierCode: "CN01" })),
+  getLinkedTransitionStaleness(next({ branchCodes: ["1001"], supplierCodes: ["CN01"] }), next({ branchCodes: ["1001", "1002"], supplierCodes: ["CN01"] })),
   { branchTable: false, supplierTable: true, productTable: true },
   "已选供应商时增减分店：分店表数据不变",
 );
@@ -115,12 +124,5 @@ assert.deepEqual(
   getCollapsedRowsWithSelection(letters, 3, () => false),
   { rows: ["a", "b", "c"], appendedSelected: false },
 );
-
-const rows = Array.from({ length: 45 }, (_, index) => index);
-assert.equal(findRowPage(rows, 20, (row) => row === 0), 1);
-assert.equal(findRowPage(rows, 20, (row) => row === 19), 1);
-assert.equal(findRowPage(rows, 20, (row) => row === 20), 2);
-assert.equal(findRowPage(rows, 20, (row) => row === 44), 3);
-assert.equal(findRowPage(rows, 20, (row) => row === 99), null, "找不到时不翻页");
 
 console.log("linked-selection.test.ts: ok");

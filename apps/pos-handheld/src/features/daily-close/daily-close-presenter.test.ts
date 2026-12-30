@@ -7,6 +7,8 @@ import {
   DAILY_CLOSE_VIEW_PERMISSION,
 } from "@hb/pos-domain/features/daily-close/daily-close-authorization";
 import {
+  DAILY_CLOSE_PRINTER_CONNECT_FAILED_CODE,
+  DAILY_CLOSE_PRINTER_NOT_SELECTED_CODE,
   DailyClosePresenter,
   type DailyClosePrintJob,
 } from "./daily-close-presenter";
@@ -206,11 +208,81 @@ test("日结补打的审计故障不覆盖已经确认的打印结果", async ()
   assert.deepEqual(harness.audit.events, []);
 });
 
+test("打印失败写明原因：没选打印机、连不上打印机各有自己的提示，保存与补打都区分", async () => {
+  for (const [code, savedStatus, reprintStatus] of [
+    [
+      DAILY_CLOSE_PRINTER_NOT_SELECTED_CODE,
+      "saved-printer-not-selected",
+      "reprint-printer-not-selected",
+    ],
+    [
+      DAILY_CLOSE_PRINTER_CONNECT_FAILED_CODE,
+      "saved-printer-connect-failed",
+      "reprint-printer-connect-failed",
+    ],
+    // 认不出的原因保留原来的笼统提示，不猜。
+    ["PRINTER_OUTCOME_UNKNOWN", "saved-print-failed", "reprint-failed"],
+  ] as const) {
+    const harness = createHarness({ printErrorCode: code });
+    await harness.presenter.load();
+    harness.presenter.setCount(10_000, 1);
+    await harness.presenter.saveAndPrint();
+    assert.equal(harness.presenter.getState().statusCode, savedStatus);
+    assert.equal(harness.repository.archives.length, 1, "归档已保存，不因打印失败回滚");
+
+    await harness.presenter.reprintSelected();
+    assert.equal(harness.presenter.getState().statusCode, reprintStatus);
+  }
+});
+
+test("当天已有归档且点钞全为 0：先请店员确认，取消则不保存，确认才多存一份", async () => {
+  const harness = createHarness({ printFails: true });
+  await harness.presenter.load();
+  harness.presenter.setCount(10_000, 1);
+  await harness.presenter.saveAndPrint();
+  assert.equal(harness.repository.commits.length, 1);
+  assert.equal(harness.presenter.getState().countedCashCents, 0, "保存后点钞清零");
+
+  // 2026-12-13 Kotara：打印失败后店员又点了两次保存，多出两份实点 $0 的归档。
+  await harness.presenter.saveAndPrint();
+  await harness.presenter.saveAndPrint();
+  assert.equal(harness.presenter.getState().zeroCountConfirmOpen, true);
+  assert.equal(harness.repository.commits.length, 1);
+
+  harness.presenter.cancelZeroCountSave();
+  assert.equal(harness.presenter.getState().zeroCountConfirmOpen, false);
+  assert.equal(harness.repository.commits.length, 1);
+  // 确认框没打开时，确认动作不得绕过检查直接保存。
+  await harness.presenter.confirmZeroCountSave();
+  assert.equal(harness.repository.commits.length, 1);
+
+  await harness.presenter.saveAndPrint();
+  await harness.presenter.confirmZeroCountSave();
+  assert.equal(harness.presenter.getState().zeroCountConfirmOpen, false);
+  assert.equal(harness.repository.commits.length, 2);
+  assert.equal(harness.repository.commits[1]?.archive.countedCashCents, 0);
+});
+
+test("当天第一份归档允许实点为 0，重新点过钞的第二份也不用确认", async () => {
+  const harness = createHarness();
+  await harness.presenter.load();
+  await harness.presenter.saveAndPrint();
+  assert.equal(harness.repository.commits.length, 1);
+  assert.ok(!harness.presenter.getState().zeroCountConfirmOpen);
+
+  harness.presenter.setCount(5, 1);
+  await harness.presenter.saveAndPrint();
+  assert.equal(harness.repository.commits.length, 2);
+  assert.ok(!harness.presenter.getState().zeroCountConfirmOpen);
+});
+
 function createHarness(
   options: Partial<{
     permissions: readonly string[];
     auditFails: boolean;
     printFails: boolean;
+    /** 打印层抛出带原因码的错误。 */
+    printErrorCode: string;
     /** 日结单已确认打印，随后的现金单失败（对齐 WPF #478）。 */
     cashSlipFails: boolean;
     saveFails: boolean;
@@ -232,6 +304,9 @@ function createHarness(
       this.jobs.push(job);
       events.push(`print:${job.archive.closeId}`);
       if (options.printFails) throw new Error("usb://secret-printer");
+      if (options.printErrorCode) {
+        throw Object.assign(new Error("printer"), { code: options.printErrorCode });
+      }
       if (options.cashSlipFails) {
         throw Object.assign(new Error("cash slip"), {
           code: "DAILY_CLOSE_CASH_SLIP_NOT_CONFIRMED",

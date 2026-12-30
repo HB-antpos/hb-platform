@@ -221,7 +221,10 @@ namespace BlazorApp.Api.Tests
             Assert.True(result.Success, result.Message);
             var punch = Assert.Single(await LoadPunchesAsync("ended-in"));
             Assert.Null(punch.ScheduleGuid);
-            Assert.Equal("Approved", punch.Status);
+            // 审核结论只记在审核卡上，不回写原始打卡。
+            Assert.Equal("NoSchedule", punch.Status);
+            Assert.Equal("Approved", (await _db.Queryable<AttendanceApproval>()
+                .SingleAsync(item => item.ApprovalGuid == "ended-in-approval")).ReviewStatus);
         }
 
         private async Task SeedUnscheduledPunchAsync(

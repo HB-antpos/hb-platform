@@ -1,13 +1,15 @@
-// 「人脸比对」合并页：原「抓拍与比对 / 不受欢迎人员名单 / 人脸比对设置」三个入口合并成一个，进来是「抓拍 / 名单 / 设置」三个一级页签。
+// 「人脸比对」合并页：原「抓拍与比对 / 不受欢迎人员名单 / 人脸比对设置」三个入口合并成一个；
+// 2026-11-30 人脸权限拆分后进来是「命中 / 抓拍 / 名单 / 设置」四个一级页签（命中流从抓拍里独立出来放第一个）。
 // 合并的是入口，不是权限：页签按各自权限显示（见 navigation/face-hub.ts 的 resolveFaceHubTabs），页签里的区域仍按各自的码显示。
-// 红色数字 = 当前登录人还没看的「黑名单命中」通知数（来自 AppNavigationAccess.faceHitUnreadCount）：
-// 挂在「抓拍」页签上；没有抓拍权限而有名单页签的人（持 Review）挂在「名单」页签上。
+// 红色数字 = 当前登录人还没看的「不受欢迎命中」通知数（来自 AppNavigationAccess.faceHitUnreadCount），只挂在「命中」页签上
+// （通知只发给持 Notify 的人，Notify 隐含查看命中，所以他们一定有命中页签）。
 //
-// 路由参数（均可选）：tab=capture|list|settings、sub=entries|review（名单页签的二级分段）、
-// filter=blacklist、hitStatus=unread|pending|…（抓拍页签，透传给 CapturePanel 的 initialFilter / initialHitStatus）。
+// 路由参数（均可选）：tab=hits|capture|list|settings、sub=entries|review（名单页签的二级分段）、
+// hitStatus=unread|pending|…（命中页签，透传给 CapturePanel 的 initialHitStatus）。
+// 旧深链 tab=capture&filter=blacklist（含带 hitStatus 的）由 parseFaceHubParams 改落到命中页签。
 //
 // 页签切换时各面板的处理（取舍）：
-// - 抓拍：切走即卸载。抓拍页的缩略图只放内存、离开页面立即销毁（产品决定），不能因为「保留筛选」让照片字节留在隐藏的面板里；
+// - 命中 / 抓拍：切走即卸载。缩略图只放内存、离开页面立即销毁（产品决定），不能因为「保留筛选」让照片字节留在隐藏的面板里；
 //   代价是切回来筛选条件回到默认，列表数据由 react-query 缓存兜底，不会白屏。
 // - 名单 / 设置：访问过一次后常驻（display: none 隐藏而不卸载），筛选、分页位置和设置页未保存的编辑值都保留；
 //   设置页有未保存修改时，离开本页面仍由 SettingsPanel 里的 useLeaveGuard 拦截确认。
@@ -35,10 +37,14 @@ import { FaceScreenFrame, FaceScreenMessage } from "./ui";
 
 /** 一级页签的文案键（页签名各自独立，不复用旧三个页面的标题）。 */
 const TAB_LABEL_KEYS = {
+  hits: "hub.tabs.hits",
   capture: "hub.tabs.capture",
   list: "hub.tabs.list",
   settings: "hub.tabs.settings",
 } as const satisfies Record<FaceHubTabKey, string>;
+
+/** 命中 / 抓拍两个面板含缩略图（只放内存），切走页签必须卸载，不能隐藏常驻。 */
+const UNMOUNT_WHEN_HIDDEN: ReadonlySet<FaceHubTabKey> = new Set(["hits", "capture"]);
 
 /** 合并页入口守卫：审核模式与没有任何页签权限直接给出说明，不发请求。返回提示文案，null 表示放行。 */
 function useFaceHubGuard(): string | null {
@@ -67,12 +73,13 @@ function FaceHubContent({ onBack }: { onBack: () => void }) {
   const { t } = useAppTranslation(["faceMatch", "common"]);
   const hasPermission = useAuthStore((state) => state.access.hasPermission);
   const { faceHitUnreadCount } = useAppNavigationAccess();
+  // filter 只用于识别旧深链（tab=capture&filter=blacklist → 命中页签），不会出现在解析结果里。
   const { tab, sub, filter, hitStatus } = useLocalSearchParams<{ tab?: string; sub?: string; filter?: string; hitStatus?: string }>();
   const params = useMemo(() => parseFaceHubParams({ tab, sub, filter, hitStatus }), [tab, sub, filter, hitStatus]);
   const tabs = useMemo(() => resolveFaceHubTabs(hasPermission), [hasPermission]);
 
   const [requestedTab, setRequestedTab] = useState<FaceHubTabKey | null>(() => resolveFaceHubActiveTab(tabs, params.tab));
-  // 访问过的页签（含首次进入时的页签）：名单 / 设置访问过后常驻（隐藏不卸载）；抓拍切走即卸载，不依赖这个集合（见文件头说明）。
+  // 访问过的页签（含首次进入时的页签）：名单 / 设置访问过后常驻（隐藏不卸载）；命中 / 抓拍切走即卸载，不依赖这个集合（见文件头说明）。
   const [visited, setVisited] = useState<ReadonlySet<FaceHubTabKey>>(() => new Set(requestedTab ? [requestedTab] : []));
   const activeTab = resolveFaceHubActiveTab(tabs, requestedTab);
 
@@ -92,7 +99,7 @@ function FaceHubContent({ onBack }: { onBack: () => void }) {
   }
 
   const badgeTab = resolveFaceHubBadgeTab(tabs);
-  const renders = (key: FaceHubTabKey) => tabs.includes(key) && (key === activeTab || (key !== "capture" && visited.has(key)));
+  const renders = (key: FaceHubTabKey) => tabs.includes(key) && (key === activeTab || (!UNMOUNT_WHEN_HIDDEN.has(key) && visited.has(key)));
   const panelStyle = (key: FaceHubTabKey) => [styles.panel, key === activeTab ? null : styles.hidden];
 
   return (
@@ -127,10 +134,15 @@ function FaceHubContent({ onBack }: { onBack: () => void }) {
         })}
       </View>
       <View style={styles.body}>
+        {renders("hits") ? (
+          <View style={panelStyle("hits")}>
+            {/* 状态参数变化时以它作 key 重建面板（CapturePanel 只读取初始值）。 */}
+            <CapturePanel key={`hits|${params.hitStatus ?? ""}`} mode="hits" initialHitStatus={params.hitStatus} />
+          </View>
+        ) : null}
         {renders("capture") ? (
           <View style={panelStyle("capture")}>
-            {/* 筛选 / 状态参数变化时以它们作 key 重建面板（CapturePanel 只读取初始值）。 */}
-            <CapturePanel key={`${params.filter ?? ""}|${params.hitStatus ?? ""}`} initialFilter={params.filter} initialHitStatus={params.hitStatus} />
+            <CapturePanel key="captures" mode="captures" />
           </View>
         ) : null}
         {renders("list") ? (

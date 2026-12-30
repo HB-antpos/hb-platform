@@ -22,6 +22,9 @@ namespace BlazorApp.Api.Services
         public const long PublicAndroidArtifactMaxBytes = 300L * 1024 * 1024;
         private const int PublicAndroidArtifactCandidateScanLimit = 32;
         private const int CosMirrorErrorMaxLength = 1000;
+        // 与 MobileAppBuild.GitCommitMessage 列 nvarchar(1000) 对齐。EAS 回传的是完整提交说明，
+        // squash 合并的说明常超 1000 字符；不截断会让 SQL Server 抛截断异常、webhook 返回 500，构建永远不入库。
+        public const int GitCommitMessageMaxLength = 1000;
         private const string CosChecksumBackfillErrorPrefix = "CHECKSUM_BACKFILL:";
 
         public MobileAppBuildService(
@@ -182,15 +185,32 @@ namespace BlazorApp.Api.Services
             return ApiResponse<MobileAppBuildDto?>.OK(entity == null ? null : MapToDto(entity));
         }
 
-        public async Task<ApiResponse<MobileAppBuildDto?>> GetLatestPublicMobileAndroidAsync(
+        public Task<ApiResponse<MobileAppBuildDto?>> GetLatestPublicMobileAndroidAsync(
             string profile
         )
         {
+            return GetLatestPublicAndroidAsync(MobileAppKeys.Mobile, profile);
+        }
+
+        /// <summary>
+        /// 严格公开安卓包筛选（Mobile 匿名 android-latest 与各安卓原生最低构建号策略共用）：
+        /// 只认 COS 镜像成功、带合法 sha256 且大小在上限内的 finished 构建。AppKey 非法时视为无包。
+        /// </summary>
+        public async Task<ApiResponse<MobileAppBuildDto?>> GetLatestPublicAndroidAsync(
+            string appKey,
+            string profile
+        )
+        {
+            if (!MobileAppKeys.TryNormalize(appKey, out var normalizedAppKey))
+            {
+                return ApiResponse<MobileAppBuildDto?>.OK(null);
+            }
+
             var normalizedProfile = NormalizeProfile(profile);
             var candidates = await _db
                 .Queryable<MobileAppBuild>()
                 .Where(x =>
-                    x.AppKey == MobileAppKeys.Mobile
+                    x.AppKey == normalizedAppKey
                     && x.Platform == "android"
                     && x.Status == "finished"
                     && x.BuildProfile == normalizedProfile
@@ -347,7 +367,9 @@ namespace BlazorApp.Api.Services
                 ?? NormalizeOptionalText(_options.AllowedProjectName)
                 ?? string.Empty;
             var appKey = ResolveAppKeyForProject(projectName);
-            if (appKey == null)
+            // 关键逻辑：安卓平板（pos-ipad）的项目映射只用于 APK 构建登记；旧 OTA 登记表仍只服务
+            // Mobile / 手持 POS，映射存在也按「未映射」拒绝，保持放开前的错误码与不写库行为。
+            if (appKey == null || !IsOtaRegistrationAppKey(appKey))
             {
                 return ApiResponse<MobileAppOtaUpdateDto>.Error(
                     "ProjectName 未映射到受控 AppKey",
@@ -467,7 +489,9 @@ namespace BlazorApp.Api.Services
             var runtimeVersion = NormalizeOptionalText(query.RuntimeVersion);
             var projectName = NormalizeOptionalText(query.ProjectName);
             var platform = NormalizeOptionalText(query.Platform)?.ToLowerInvariant();
+            // pos-ipad 不在旧 OTA 登记表里（iPad OTA 走独立 PosIpadOta* 表），查询直接返回空，与放开前一致。
             if (!MobileAppKeys.TryNormalizeOrLegacyMobile(query.AppKey, out var appKey)
+                || !IsOtaRegistrationAppKey(appKey)
                 || projectName != null
                     && !string.Equals(
                         ResolveAppKeyForProject(projectName),
@@ -555,6 +579,14 @@ namespace BlazorApp.Api.Services
                 && !string.Equals(payload.BuildProfile, "production", StringComparison.OrdinalIgnoreCase)
             )
                 return "profile_not_accepted";
+            // 安卓平板（hb-pos-ipad）只登记 preview / production 两种 APK；同项目的 production-zeller、
+            // android-internal、development 等一律不进镜像与下载链路。
+            if (
+                appKey == MobileAppKeys.PosIpad
+                && payload.BuildProfile is not ("preview" or "production")
+            )
+                return "profile_not_accepted";
+            // 只登记安卓 APK：同一 EAS 项目的 iOS（App Store）构建在此被忽略，不写 MobileAppBuild。
             if (!string.Equals(payload.Platform, "android", StringComparison.OrdinalIgnoreCase))
                 return "platform_not_android";
             if (!string.Equals(payload.Status, "finished", StringComparison.OrdinalIgnoreCase))
@@ -601,6 +633,12 @@ namespace BlazorApp.Api.Services
                 ? MobileAppKeys.Mobile
                 : null;
         }
+
+        /// <summary>
+        /// 旧 OTA 登记表（MobileAppOtaUpdate）只服务 Mobile 与手持 POS；pos-ipad 仅开放 APK 构建。
+        /// </summary>
+        private static bool IsOtaRegistrationAppKey(string appKey) =>
+            appKey is MobileAppKeys.Mobile or MobileAppKeys.PosHandheld;
 
         private string[] AcceptedProfiles()
         {
@@ -1056,7 +1094,9 @@ namespace BlazorApp.Api.Services
             entity.ArtifactUrl = payload.ArtifactUrl;
             entity.BuildDetailsPageUrl = payload.BuildDetailsPageUrl;
             entity.GitCommitHash = payload.GitCommitHash;
-            entity.GitCommitMessage = payload.GitCommitMessage;
+            entity.GitCommitMessage = payload.GitCommitMessage == null
+                ? null
+                : TruncateForColumn(payload.GitCommitMessage, GitCommitMessageMaxLength);
             entity.CreatedAt = payload.CreatedAt ?? entity.CreatedAt;
             entity.CompletedAt = payload.CompletedAt;
             entity.ExpirationDate = payload.ExpirationDate;
@@ -1138,7 +1178,15 @@ namespace BlazorApp.Api.Services
 
         private static string TruncateForColumn(string value, int maxLength)
         {
-            return value.Length <= maxLength ? value : value[..maxLength];
+            if (value.Length <= maxLength)
+            {
+                return value;
+            }
+
+            // 按 UTF-16 单元截断（与 nvarchar 长度口径一致），但不切开代理对：
+            // 提交说明常带 emoji，留下半个代理对会写入非法 UTF-16。
+            var length = char.IsHighSurrogate(value[maxLength - 1]) ? maxLength - 1 : maxLength;
+            return value[..length];
         }
 
         private static bool IsAllowedArtifactUrl(string url)

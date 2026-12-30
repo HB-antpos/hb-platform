@@ -4,6 +4,46 @@ const supportedInterfaceOrientations = [
   "UIInterfaceOrientationLandscapeLeft",
   "UIInterfaceOrientationLandscapeRight",
 ];
+// iPad 多任务（可缩放场景）必须声明全部四个方向，否则 App Store 上传报 ITMS-90474；
+// 实际界面方向由 expo-screen-orientation 的 initialOrientation 锁成横屏。
+const iPadMultitaskingInterfaceOrientations = [
+  "UIInterfaceOrientationPortrait",
+  "UIInterfaceOrientationPortraitUpsideDown",
+  ...supportedInterfaceOrientations,
+];
+// 澳洲供应商订货里的 TXK 整站只有 http（没有 https 版本），只给这一个域名开明文例外，其余网站仍强制 https。
+// 这一整块会替换 Expo 模板生成的默认值，所以模板里的两项必须原样写回：
+// NSAllowsArbitraryLoads=false（不全局放开明文）、NSAllowsLocalNetworking=true（局域网支付终端、开发包连 Metro）。
+// 员工移动端 apps/mobile/app.config.ts 有同样一份，两边要一致。
+const appTransportSecurity = {
+  NSAllowsArbitraryLoads: false,
+  NSAllowsLocalNetworking: true,
+  NSExceptionDomains: {
+    "txkorders.inzantsales.com": {
+      NSExceptionAllowsInsecureHTTPLoads: true,
+      NSIncludesSubdomains: false,
+    },
+  },
+};
+// 系统权限弹窗的用途说明。App 界面只在系统语言为中文时显示中文，其余一律英文（见 src/i18n/index.ts），
+// 弹窗必须跟着同一规则走：Info.plist 默认英文，中文系统由下面的 locales 覆盖。
+// App Store 曾因弹窗写死中文、界面却是英文而拒审（Guideline 4）。两份的键必须一致。
+const iosPermissionPromptsEn = {
+  NSBluetoothAlwaysUsageDescription:
+    "HB POS uses Bluetooth to connect to the store's receipt printer, cash drawer and barcode scanner.",
+  NSCameraUsageDescription:
+    "HB POS uses the camera to scan barcodes and QR codes, such as product barcodes and staff sign-in codes.",
+  NSLocalNetworkUsageDescription:
+    "HB POS connects to supported payment terminals on the store's local network.",
+  NSFaceIDUsageDescription:
+    "HB POS uses Face ID to unlock credentials saved on this iPad.",
+};
+const iosPermissionPromptsZh: typeof iosPermissionPromptsEn = {
+  NSBluetoothAlwaysUsageDescription: "HB POS 使用蓝牙连接门店小票打印机、钱箱和蓝牙扫码枪。",
+  NSCameraUsageDescription: "HB POS 使用相机扫描条码和二维码，例如商品条码和员工登录码。",
+  NSLocalNetworkUsageDescription: "HB POS 需要访问门店局域网中受支持的支付终端。",
+  NSFaceIDUsageDescription: "HB POS 使用 Face ID 解锁保存在这台 iPad 上的凭据。",
+};
 // Expo 配置在独立 Node 上下文中加载，无法直接解析应用源码的 TS 模块。
 const defaultHbposApiBaseUrl = "https://hotbargain.vip/pos-api";
 const localHbposApiBaseUrl = "http://192.168.31.246:5003";
@@ -22,9 +62,9 @@ function buildOtaUpdateConfiguration(): Readonly<{
     process.env.EAS_BUILD_PROFILE?.trim() ||
     process.env.EXPO_PUBLIC_HBPOS_BUILD_PROFILE?.trim() ||
     "development";
-  // 「production-xxx」是 production 的变体档位（目前只有 production-zeller：同一个 TestFlight 渠道，
-  // 只多开放 Zeller 验证）。生产保护（缺 projectId 直接失败、日志中心环境等）必须一视同仁，
-  // 所以统一归一成 production，不能让改个档位名就绕开。
+  // 「production-xxx」是 production 的变体档位（以前的 production-zeller 已随 Zeller 正式版全面开放移除，
+  // 目前 eas.json 里没有变体档位）。生产保护（缺 projectId 直接失败、日志中心环境等）必须一视同仁，
+  // 所以仍统一归一成 production，不能让新加一个档位名就绕开。
   const buildProfile = rawBuildProfile.startsWith("production-")
     ? "production"
     : rawBuildProfile;
@@ -185,7 +225,15 @@ export default ({ config }: ConfigContext): ExpoConfig => {
   version: posIpadAppVersion,
   icon: "./assets/icon.png",
   scheme: "hbpos-ipad",
-  platforms: ["ios"],
+  // 同一个大屏收银 App 同时出 iPad 与安卓平板；安卓平板的客显（外接 HDMI / USB-C 屏）用 Presentation 承载第二个 React surface。
+  platforms: ["ios", "android"],
+  // 只放进 ios 分支，安卓不生成这些字符串。iOS 不会把繁体系统匹配到简体目录，而 App 对所有中文系统都显示中文，
+  // 所以繁体目录也要列出、共用同一份文案；英文目录显式声明，避免只剩中文目录时其它语言的系统选错。
+  locales: {
+    en: { ios: iosPermissionPromptsEn },
+    "zh-Hans": { ios: iosPermissionPromptsZh },
+    "zh-Hant": { ios: iosPermissionPromptsZh },
+  },
   orientation: "landscape",
   userInterfaceStyle: "light",
   newArchEnabled: true,
@@ -197,19 +245,41 @@ export default ({ config }: ConfigContext): ExpoConfig => {
     supportsTablet: true,
     // HB POS 是门店 iPad 专用应用；避免 App Store 将二进制识别为通用 App 并要求 iPhone 素材。
     isTabletOnly: true,
-    requireFullScreen: true,
+    // 不能声明全屏：iPadOS 26 起声明 UIRequiresFullScreen 的 App 被系统当作「不可缩放」，
+    // 接外屏时只镜像主画面、从不创建 ExternalDisplayNonInteractive 场景，客显永远「未连接」
+    // （iPadOS 27 真机日志：`No resizable app because com.hbweb.posipad isn't resizable`）。
+    // 关闭后 Expo 会把 iPad 四个方向全部写进 Info.plist（App Store 多任务校验 ITMS-90474 要求），
+    // 横屏改由下方 expo-screen-orientation 的 initialOrientation 在原生层锁定。
+    requireFullScreen: false,
     infoPlist: {
-      UIRequiresFullScreen: true,
       UISupportedInterfaceOrientations: supportedInterfaceOrientations,
-      "UISupportedInterfaceOrientations~ipad": supportedInterfaceOrientations,
-      NSBluetoothAlwaysUsageDescription: "HB POS 使用蓝牙连接门店小票打印机。",
-      NSCameraUsageDescription: "HB POS 使用相机作为条码扫描备用方式。",
-      NSLocalNetworkUsageDescription: "HB POS 需要访问受支持的门店支付终端。",
+      "UISupportedInterfaceOrientations~ipad": iPadMultitaskingInterfaceOrientations,
+      // 相机、Face ID、蓝牙插件会再写一遍同名键并覆盖这里，所以下面各插件也引用同一份文案。
+      ...iosPermissionPromptsEn,
+      NSAppTransportSecurity: appTransportSecurity,
     },
+  },
+  android: {
+    // 与 iOS bundleIdentifier 同名；安卓平板与手持端（com.hbweb.poshandheld）是两个独立 App。
+    package: "com.hbweb.posipad",
+    versionCode: 1,
+    // POS 不允许系统或云端恢复任何应用数据，避免凭据与业务状态跨设备复制。
+    allowBackup: false,
+    adaptiveIcon: {
+      foregroundImage: "./assets/icon.png",
+      backgroundColor: "#F4F1EA",
+    },
+    blockedPermissions: [
+      "android.permission.RECORD_AUDIO",
+      "android.permission.ACCESS_BACKGROUND_LOCATION",
+    ],
   },
   plugins: [
     "expo-router",
     "expo-localization",
+    // 写入 EXDefaultScreenOrientationMask：收银界面只按横屏设计，Info.plist 为多任务列了四个方向，
+    // 这里让原生根控制器与 supportedInterfaceOrientationsFor 默认只允许横屏。
+    ["expo-screen-orientation", { initialOrientation: "LANDSCAPE" }],
     ...sentryPlugins,
     [
       "expo-audio",
@@ -222,7 +292,7 @@ export default ({ config }: ConfigContext): ExpoConfig => {
     [
       "expo-camera",
       {
-        cameraPermission: "允许 HB POS 使用相机扫描商品条码。",
+        cameraPermission: iosPermissionPromptsEn.NSCameraUsageDescription,
         // 相机仅用于扫码，禁用所有麦克风与录音权限。
         microphonePermission: false,
         recordAudioAndroid: false,
@@ -232,7 +302,7 @@ export default ({ config }: ConfigContext): ExpoConfig => {
       "expo-secure-store",
       {
         configureAndroidBackup: false,
-        faceIDPermission: "允许 HB POS 使用 Face ID 解锁安全凭据。",
+        faceIDPermission: iosPermissionPromptsEn.NSFaceIDUsageDescription,
       },
     ],
     [
@@ -249,9 +319,15 @@ export default ({ config }: ConfigContext): ExpoConfig => {
           buildReactNativeFromSource: true,
           deploymentTarget: "17.0",
         },
+        android: {
+          // 与手持端一致支持 Android 10+；打印机与考勤原生模块对 Android 12/13 新 API 均有版本分支。
+          minSdkVersion: 29,
+        },
       },
     ],
     "./plugins/with-rn-fmt-xcode26",
+    // Xcode 27 不再接受部署版本低于 iOS 15 的 Pod 目标，统一抬到 app 的 17.0。
+    "./plugins/with-pods-deployment-target-floor",
     [
       "./plugins/with-hb-printer",
       {
@@ -259,6 +335,19 @@ export default ({ config }: ConfigContext): ExpoConfig => {
       },
     ],
     "./plugins/with-hb-external-display",
+    "./plugins/with-android-platform-contract",
+    [
+      // BLE 扫码枪（GATT notify）。只在前台使用：不开后台蓝牙模式、不加 UIBackgroundModes。
+      "react-native-ble-plx",
+      {
+        isBackgroundEnabled: false,
+        modes: [],
+        // Android 12+ 扫描声明不用于定位，免去定位权限弹窗；Android 11 及以下仍按系统要求申请定位。
+        neverForLocation: true,
+        bluetoothAlwaysPermission:
+          iosPermissionPromptsEn.NSBluetoothAlwaysUsageDescription,
+      },
+    ],
   ],
   experiments: {
     typedRoutes: true,
@@ -271,7 +360,6 @@ export default ({ config }: ConfigContext): ExpoConfig => {
       businessTimeZone:
         process.env.EXPO_PUBLIC_HBPOS_BUSINESS_TIME_ZONE?.trim() ??
         "Australia/Brisbane",
-      deviceSystem: "iPadOS",
       buildProfile: ota.buildProfile,
       automaticOtaChecks: ota.automaticOtaChecks,
       logCenter,

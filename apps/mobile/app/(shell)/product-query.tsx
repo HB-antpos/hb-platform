@@ -1,14 +1,14 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
-import { AppState, Pressable, ScrollView, StyleSheet, TextInput, View } from "react-native";
+import { AppState, Pressable, ScrollView, StyleSheet, TextInput, View, type ViewInstance, type ScrollViewInstance } from "react-native";
 import { CameraView } from "expo-camera";
-import { useLocalSearchParams, useRouter } from "expo-router";
 import {
+  useLocalSearchParams,
+  useRouter,
   useFocusEffect,
   useIsFocused,
   useNavigation,
-  usePreventRemove,
-  type NavigationAction,
-} from "@react-navigation/native";
+} from "expo-router";
+import { usePreventRemove, type NavigationAction } from "expo-router/react-navigation";
 import {
   ActivityIndicator,
   Button,
@@ -70,6 +70,7 @@ import { usePrinterStore } from "@/modules/printer/state";
 import { resolveLocalizedErrorMessage } from "@/shared/i18n/error-message";
 import { useAppTranslation } from "@/shared/i18n/use-app-translation";
 import {
+  applyAutoPrice,
   createProductWithPrices,
   createSetCode,
   evaluateAutoPricing,
@@ -142,6 +143,13 @@ import {
   type ScannedCodeFocus,
 } from "@/modules/product-maintenance/scan-label";
 import {
+  AUTO_PRICING_LABEL_KINDS,
+  isAutoPricingLabelKindAvailable,
+  resolveAutoPricingLabelPlan,
+  resolveAutoPricingLabelSelection,
+  type AutoPricingLabelKind,
+} from "@/modules/product-maintenance/auto-pricing-label";
+import {
   createProductDetailRequestCoordinator,
   createProductHqSyncMutationCoordinator,
   getHqSyncDisplayState,
@@ -175,6 +183,8 @@ import { playScanHighlight } from "@/modules/scanner/scan-highlight-feedback";
 import { resolveScanHighlight } from "@/modules/scanner/scan-highlight";
 import type { ScanSource } from "@/modules/scanner/types";
 import { getManageableStoresForSession, isStoreManageable } from "@/modules/shop/store-scope";
+import { useIsTemporaryRoute } from "@/modules/navigation/store";
+import { canUseFeatureAtStore, resolveTemporaryStoreScope } from "@/modules/temporary-access/logic";
 import { useStores } from "@/modules/shop/use-stores";
 import type { Store } from "@/modules/shop/types";
 import { PERMISSIONS } from "@/shared/utils/access";
@@ -208,9 +218,21 @@ interface SendProductLabelOptions {
   discountRate?: number | null;
   action?: PrintAction;
   printType?: string | null;
-  /** 自动打印链路专用：普通标签打完后，有折扣就接着补打折扣标签（手动按钮不传）。 */
-  withDiscountLabel?: boolean;
+  /**
+   * 折扣标签口径（折扣率是否 > 0 由 sendProductLabel 判定）：
+   * - true：普通标签打完后，有折扣再补打折扣标签（手动「普通」按钮、码表行）；
+   * - "only"：自动打印专用，有折扣时只打折扣标签、不打普通标签；没有折扣照常打普通标签。
+   */
+  withDiscountLabel?: DiscountLabelMode;
+  /**
+   * 只打折扣类标签（自动调价弹窗「保存并打印」选了 Disc / Large）：打 labelKind 指定的那一种，
+   * 份数取打印设置里的「打印数量」；折扣率不大于 0 时拒绝打印，不静默改打别的标签。
+   * 设置后忽略 withDiscountLabel。
+   */
+  labelKind?: "discount" | "bigDiscount";
 }
+
+type DiscountLabelMode = boolean | "only";
 
 /** 提示条上的操作按钮（如「重新连接并重试」）；只在提示文字仍是当时那条时才显示，避免挂到别的提示上。 */
 interface SnackbarAction {
@@ -276,6 +298,18 @@ function normalizeDiscountRateValue(value?: number | null) {
   }
 
   return null;
+}
+
+/**
+ * 自动调价弹窗里这次新价有没有折扣：评估结果的折扣率优先，缺省回退当前门店价折扣
+ * （与「更新价格」写库时取折扣率的口径一致）。决定 Disc / Large 能不能选。
+ */
+function hasAutoPricingDialogDiscount(dialog: AutoPricingDialogState) {
+  return shouldAutoPrintDiscountLabel(
+    normalizeDiscountRateValue(
+      dialog.evaluation.discountRate ?? dialog.detail.storePrice?.discountRate,
+    ),
+  );
 }
 
 function getDiscountedRetailPrice(
@@ -571,14 +605,34 @@ function ProductQueryContent() {
     ],
   );
   const {
-    stores,
-    selectedStore: globalSelectedStore,
-    selectedStoreCode: globalSelectedStoreCode,
+    stores: assignedStores,
+    selectedStore: assignedSelectedStore,
+    selectedStoreCode: assignedSelectedStoreCode,
     selectStore,
     isDeviceMode,
     isLoading: storesLoading,
     isHydratingSelection,
   } = useStores();
+  // 店员靠店长的临时授权进来时只能看、不能改，分店也只能是授权的那家。
+  // 有正式权限的人（含设备模式）菜单里不带「临时」标记，行为与原来完全一样。
+  const viewOnly = useIsTemporaryRoute("product-query");
+  const viewOnlyRef = useRef(viewOnly);
+  viewOnlyRef.current = viewOnly;
+  const temporaryAccess = useAuthStore((state) => state.user?.temporaryAccess);
+  const { stores, selectedStore: globalSelectedStore } = useMemo(
+    () =>
+      resolveTemporaryStoreScope({
+        temporary: viewOnly,
+        stores: assignedStores,
+        selectedStore: assignedSelectedStore,
+        items: temporaryAccess ?? [],
+        featureKey: "product-query",
+      }),
+    [assignedSelectedStore, assignedStores, temporaryAccess, viewOnly],
+  );
+  const globalSelectedStoreCode = viewOnly
+    ? globalSelectedStore?.storeCode
+    : assignedSelectedStoreCode;
   const editorStoreScope = resolveProductEditorStoreScope({
     invoiceStoreCode: firstParam(queryParams.storeCode),
     selectedStoreCode: globalSelectedStoreCode,
@@ -598,6 +652,7 @@ function ProductQueryContent() {
   const offlineEligible = isOfflineProductQueryEligible({
     sessionKind,
     hasStoredDeviceSession: hasStoredDeviceSession(deviceSession),
+    viewOnly,
   });
   const { state: recoveryState, triggerRecovery } = useNetworkRecovery();
   const [connectivity, dispatchConnectivity] = useReducer(
@@ -609,6 +664,17 @@ function ProductQueryContent() {
   offlineModeRef.current = offlineMode;
   const offlineEligibleRef = useRef(offlineEligible);
   offlineEligibleRef.current = offlineEligible;
+  // 所有改价、改码、改商品信息的入口都看这一个开关；打印标签是本机操作，不受影响。
+  const editingLocked = offlineMode || viewOnly;
+  // 只读账号唯一能写的是「更新成系统算出的自动价」，要另有「价格更新」；没有就只提示找店长。
+  const canApplyAutoPrice =
+    !viewOnly ||
+    canUseFeatureAtStore({
+      hasPermission: access.hasPermission,
+      items: temporaryAccess ?? [],
+      featureKey: "price-updates",
+      storeCode: selectedStoreCode,
+    });
   const offlineCatalogActiveMeta = useOfflineCatalogStore((state) =>
     selectedStoreCode ? (state.activeMeta[selectedStoreCode] ?? null) : null,
   );
@@ -618,6 +684,7 @@ function ProductQueryContent() {
   );
   // 同步其它分店：仅登录账号（非设备模式）+ 权限码 + 当前分店可管理（isPrimary 或管理员）时开放，后端同样校验。
   const canSyncToOtherStores =
+    !viewOnly &&
     !isDeviceMode &&
     isAuthenticated &&
     access.hasPermission(PERMISSIONS.StoreProducts.SyncToOtherStores) &&
@@ -630,13 +697,13 @@ function ProductQueryContent() {
   const canEditProductName =
     !isDeviceMode &&
     isAuthenticated &&
-    !offlineMode &&
+    !editingLocked &&
     access.hasPermission(PERMISSIONS.StoreProducts.EditName);
   // 本商品促销：显示看 Promotions.View，操作看 Promotions.Edit；设备模式 / 离线只读。
   const promotionAccessMode = resolveProductPromotionAccess({
     canView: access.hasPermission(PERMISSIONS.Promotions.View),
     canEdit: access.hasPermission(PERMISSIONS.Promotions.Edit),
-    interactive: !isDeviceMode && isAuthenticated && !offlineMode,
+    interactive: !isDeviceMode && isAuthenticated && !editingLocked,
   });
   const promotionCanViewRef = useRef(promotionAccessMode !== "hidden");
   promotionCanViewRef.current = promotionAccessMode !== "hidden";
@@ -703,6 +770,13 @@ function ProductQueryContent() {
   const [autoPricingDialog, setAutoPricingDialog] =
     useState<AutoPricingDialogState | null>(null);
   const [autoPricingDialogSaving, setAutoPricingDialogSaving] = useState(false);
+  // 弹窗里「保存并打印」要打的标签；每次打开弹窗时按上次选择与是否有折扣重新决定。
+  const [autoPricingLabelKind, setAutoPricingLabelKind] =
+    useState<AutoPricingLabelKind>("product");
+  // 哪个键正在忙：只用来让被点的那个键转圈，闸门仍是 autoPricingDialogSaving。
+  const [autoPricingSavingMode, setAutoPricingSavingMode] = useState<
+    "save" | "saveAndPrint" | null
+  >(null);
   const [createProductVisible, setCreateProductVisible] = useState(false);
   const [createSupplierPickerVisible, setCreateSupplierPickerVisible] =
     useState(false);
@@ -758,8 +832,8 @@ function ProductQueryContent() {
   const [editorTab, setEditorTab] = useState<"price" | "codes">("price");
   const [savingAndPrinting, setSavingAndPrinting] = useState(false);
   const [scannedFocusState, setScannedFocusState] = useState<ScannedFocusState | null>(null);
-  const scrollViewRef = useRef<ScrollView>(null);
-  const highlightedCodeRowRef = useRef<View>(null);
+  const scrollViewRef = useRef<ScrollViewInstance>(null);
+  const highlightedCodeRowRef = useRef<ViewInstance>(null);
   const autoScrolledFocusKeyRef = useRef<string | null>(null);
   // 扫码焦点只在同商品、同分店下有效；换商品 / 换店后旧焦点自动失效。
   const scannedFocus =
@@ -842,6 +916,8 @@ function ProductQueryContent() {
   const autoPricingDialogResolverRef = useRef<
     ((result: AutoPricingDialogResolution) => void) | null
   >(null);
+  // 本页上次在弹窗里选的标签：下次弹窗默认沿用（只在本页会话内记住，不持久化）。
+  const lastAutoPricingLabelKindRef = useRef<AutoPricingLabelKind | null>(null);
   const numericInputConfirmRef = useRef<((value: string) => void) | null>(null);
   const lookupSelectionOpenRef = useRef(false);
   const lookupRequestInFlightRef = useRef(false);
@@ -1124,16 +1200,17 @@ function ProductQueryContent() {
     }
   }, [loadActivePromotions, promotionProductCode, selectedStoreCode]);
   const isProductQueryBusy = useCallback(
-    () =>
+    // ignoreLookupInFlight：不计「查询 / 切店请求在途」，只看弹层、保存等要让出焦点的状态（HID 原生监听据此决定是否拆掉）。
+    (options?: { ignoreLookupInFlight?: boolean }) =>
       isProductQueryInteractionBlocked({
-        loading,
+        loading: !options?.ignoreLookupInFlight && loading,
         lookupVisible,
         lookupSelectionOpen: lookupSelectionOpenRef.current,
         autoPricingVisible: Boolean(autoPricingDialog),
         autoPricingSaving: autoPricingDialogSaving,
         warehouseLocked: false,
-        requestInFlight: lookupRequestInFlightRef.current,
-        storeSelectionInFlight: storeSelectionInFlightRef.current,
+        requestInFlight: !options?.ignoreLookupInFlight && lookupRequestInFlightRef.current,
+        storeSelectionInFlight: !options?.ignoreLookupInFlight && storeSelectionInFlightRef.current,
       }) ||
       saving ||
       Boolean(savingItemId) ||
@@ -1288,9 +1365,9 @@ function ProductQueryContent() {
     [triggerRecovery],
   );
 
-  const notifyOfflineEditing = useCallback(() => {
-    setSnackbarMessage(t("offline.editingUnavailable"));
-  }, [t]);
+  const notifyEditingLocked = useCallback(() => {
+    setSnackbarMessage(t(viewOnly ? "viewOnly.editingUnavailable" : "offline.editingUnavailable"));
+  }, [t, viewOnly]);
 
   // 扫码忙碌状态变化时保留状态行回调，避免重复格式化未变的目录时间和件数。
   const handleCancelOfflineCatalog = useCallback(() => {
@@ -1587,6 +1664,8 @@ function ProductQueryContent() {
       let detailWithStorePrice = payload;
       if (
         !payload.storePrice &&
+        // 补建分店价是写操作，只读账号一定被拒，不发这次请求。
+        !viewOnlyRef.current &&
         detailRequestCoordinatorRef.current.isCurrent(request)
       ) {
         const mutation = beginHqSyncMutation(productCode, targetStoreCode);
@@ -1985,24 +2064,39 @@ function ProductQueryContent() {
         selectedStoreCode,
       );
       try {
-        savedStorePrice = await updateStorePrice(sourceDetail.storePrice.uuid, {
-          purchasePrice: nextStorePrice.purchasePrice ?? null,
-          retailPrice: nextStorePrice.retailPrice ?? null,
-          discountRate: normalizeDiscountRateValue(nextStorePrice.discountRate),
-          isAutoPricing: nextStorePrice.isAutoPricing,
-          isSpecialProduct: nextStorePrice.isSpecialProduct,
-          isActive: nextStorePrice.isActive,
-        });
+        // 只读账号拿不到进货价，绝不能走整字段覆盖的保存接口；只能请服务端更新成它自己算出的自动价。
+        savedStorePrice = viewOnlyRef.current
+          ? await applyAutoPrice({
+              productCode: sourceDetail.productCode,
+              storeCode: sourceDetail.storePrice.storeCode ?? selectedStoreCode ?? "",
+              expectedRetailPrice: nextStorePrice.retailPrice ?? null,
+            })
+          : await updateStorePrice(sourceDetail.storePrice.uuid, {
+              purchasePrice: nextStorePrice.purchasePrice ?? null,
+              retailPrice: nextStorePrice.retailPrice ?? null,
+              discountRate: normalizeDiscountRateValue(nextStorePrice.discountRate),
+              isAutoPricing: nextStorePrice.isAutoPricing,
+              isSpecialProduct: nextStorePrice.isSpecialProduct,
+              isActive: nextStorePrice.isActive,
+            });
       } catch (error) {
         hqSyncMutationCoordinatorRef.current?.fail(mutation);
-        setSnackbarMessage(getErrorMessage(error, "messages.saveFailed"));
+        const autoPriceChanged =
+          (error as { code?: unknown } | null)?.code === "AUTO_PRICE_CHANGED";
+        setSnackbarMessage(
+          getErrorMessage(
+            error,
+            autoPriceChanged ? "messages.autoPriceChanged" : "messages.saveFailed",
+          ),
+        );
         playQueryFeedback("error");
         return null;
       }
 
       presentHqSyncOperation(
         mutation,
-        savedStorePrice.hqSync,
+        // 查询 HQ 同步进度要正式改价权限，只读账号查不了，只告诉他本店已保存。
+        viewOnlyRef.current ? null : savedStorePrice.hqSync,
         t("messages.saved"),
       );
       // 保存已提交后仍可能切换商品/分店；旧响应只能保留其 HQ 状态，不能回写详情。
@@ -2059,6 +2153,7 @@ function ProductQueryContent() {
     (result: AutoPricingDialogResolution) => {
       setAutoPricingDialog(null);
       setAutoPricingDialogSaving(false);
+      setAutoPricingSavingMode(null);
       const resolve = autoPricingDialogResolverRef.current;
       autoPricingDialogResolverRef.current = null;
       resolve?.(result);
@@ -2102,6 +2197,14 @@ function ProductQueryContent() {
     (state: AutoPricingDialogState) =>
       new Promise<AutoPricingDialogResolution>((resolve) => {
         autoPricingDialogResolverRef.current = resolve;
+        // 默认沿用上次选的标签；这次新价没有折扣时，折扣类标签选不了，回到普通标签。
+        setAutoPricingLabelKind(
+          resolveAutoPricingLabelSelection(
+            lastAutoPricingLabelKindRef.current,
+            hasAutoPricingDialogDiscount(state),
+          ),
+        );
+        setAutoPricingSavingMode(null);
         setAutoPricingDialog(state);
       }),
     [],
@@ -2138,7 +2241,52 @@ function ProductQueryContent() {
       // 这次打印开始前已打出的标签数：失败时用它判断中途有没有已经打出标签（有就不能自动重印）。
       const printedBefore = getPrintedLabelCount();
       const printStartedAt = Date.now();
+      // 折扣率口径与 printProductLabel 的 buildPayload 一致：显式值（含 0）优先，缺省回退门店价折扣。
+      const discountRate = options?.discountRate ?? targetDetail.storePrice?.discountRate;
+      const hasDiscount = shouldAutoPrintDiscountLabel(discountRate);
       try {
+        if (options?.labelKind) {
+          // 弹窗「保存并打印」选了 Disc / Large：价格已经保存，折扣却没了就明确提示，不静默改打别的标签。
+          if (!hasDiscount) {
+            setSnackbarMessage(t("messages.discountPrintUnavailable"));
+            playQueryFeedback("error");
+            return false;
+          }
+          console.log("[product-query] sendDiscountKindLabel", { action, labelKind: options.labelKind });
+          const overrides = {
+            barcode: options.barcode,
+            retailPrice: options.retailPrice,
+            discountRate: options.discountRate,
+          };
+          for (let i = 0; i < printQuantity; i++) {
+            if (options.labelKind === "bigDiscount") {
+              await printBigDiscountLabel(targetDetail, undefined, overrides);
+            } else {
+              await printDiscountLabel(targetDetail, options.printType, overrides);
+            }
+          }
+          setSnackbarMessage(t("messages.printSuccess"));
+          if (quantitySingleUse && printQuantity > 1) {
+            setPrintQuantity(1);
+          }
+          return true;
+        }
+        if (options?.withDiscountLabel === "only" && hasDiscount) {
+          // 自动打印 + 有折扣：只打折扣标签（份数与普通标签一致），不再先打普通标签。
+          console.log("[product-query] sendDiscountLabelOnly", { action, printType: options.printType });
+          for (let i = 0; i < printQuantity; i++) {
+            await printDiscountLabel(targetDetail, options.printType, {
+              barcode: options.barcode,
+              retailPrice: options.retailPrice,
+              discountRate: options.discountRate,
+            });
+          }
+          setSnackbarMessage(t("messages.printSuccess"));
+          if (quantitySingleUse && printQuantity > 1) {
+            setPrintQuantity(1);
+          }
+          return true;
+        }
         console.log("[product-query] sendProductLabel", {
           action,
           printType: options?.printType,
@@ -2169,9 +2317,7 @@ function ProductQueryContent() {
           quantity: qty,
           elapsedMs: Date.now() - printStartedAt,
         });
-        // 折扣率口径与 printProductLabel 的 buildPayload 一致：显式值（含 0）优先，缺省回退门店价折扣。
-        const discountRate = options?.discountRate ?? targetDetail.storePrice?.discountRate;
-        if (options?.withDiscountLabel && shouldAutoPrintDiscountLabel(discountRate)) {
+        if (options?.withDiscountLabel === true && hasDiscount) {
           try {
             // 份数与普通标签一致（与手动「折扣标签」按钮同口径）。
             for (let i = 0; i < qty; i++) {
@@ -2236,9 +2382,11 @@ function ProductQueryContent() {
       targetDetail: ProductDetail,
       target: CodeLabelTarget,
       printType: string | null,
-      withDiscountLabel = false,
+      withDiscountLabel: DiscountLabelMode = false,
       /** 价格页签的按钮打子码时仍按 product / small 记忙碌态，让转圈落在按下的那个按钮上而不是码表行。 */
       actionOverride?: PrintAction,
+      /** 只打折扣类标签（自动调价弹窗选了 Disc / Large）。 */
+      labelKind?: "discount" | "bigDiscount",
     ) => {
       if (target.retailPrice == null || !Number.isFinite(target.retailPrice)) {
         setSnackbarMessage(t(target.kind === "set"
@@ -2254,6 +2402,8 @@ function ProductQueryContent() {
         action: actionOverride ?? `${target.kind}:${target.codeId}`,
         printType,
         withDiscountLabel,
+        // 只有选了折扣类标签才带 labelKind：其余调用方（自动打印、码表行等）传给 sendProductLabel 的参数形状保持不变。
+        ...(labelKind ? { labelKind } : {}),
       });
     },
     [playQueryFeedback, sendProductLabel, t],
@@ -2262,30 +2412,49 @@ function ProductQueryContent() {
   /**
    * 自动调价确认后的打印：扫的是套装 / 多码子项时打子项标签，不能一律打主档条码和价格。
    * 多码价跟随主档，必须用保存后的新主档价，不能用调价前服务器给的 printTarget 价格。
+   *
+   * labelKind 是弹窗「保存并打印」选的标签（默认普通标签，免确认的自动打印路径不传）：
+   * 套装 / 多码子项与主档共用同一份标签类型换算，子项只换条码与价格，标签种类不变。
    */
   const sendAutoPricingLabel = useCallback(
-    async (savedDetail: ProductDetail, dialog: AutoPricingDialogState) => {
-      const printType = smallLabel ? "small" : null;
+    async (
+      savedDetail: ProductDetail,
+      dialog: AutoPricingDialogState,
+      labelKind: AutoPricingLabelKind = "product",
+    ) => {
+      const plan = resolveAutoPricingLabelPlan(labelKind, smallLabel);
+      const printType = plan.printType;
+      // 小标签按钮沿用 handlePrint 的做法：busy 态记成 small，普通 / 折扣类交给子项默认值。
+      const codeActionOverride = plan.action === "small" ? "small" : undefined;
       const target = dialog.printTarget;
-      // 只有「自动打印」开着时才补打折扣标签；折扣率是否大于 0 由 sendProductLabel 判定。
-      const withDiscountLabel = dialog.autoPrintEnabled === true;
+      // 「自动打印」开着时有折扣只打折扣标签；折扣率是否大于 0 由 sendProductLabel 判定。
+      const withDiscountLabel: DiscountLabelMode = dialog.autoPrintEnabled === true ? "only" : false;
+      const sendCode = (codeTarget: CodeLabelTarget) =>
+        sendCodeLabel(
+          savedDetail,
+          codeTarget,
+          printType,
+          withDiscountLabel,
+          codeActionOverride,
+          plan.discountKind,
+        );
       if (target?.kind === "set" && target.codeId) {
-        return sendCodeLabel(savedDetail, {
+        return sendCode({
           kind: "set",
           codeId: target.codeId,
           barcode: target.barcode,
           retailPrice: target.retailPrice,
           // 套装子码的折扣跟保存后的主档门店价（套装行没有折扣字段），与多码同口径。
           discountRate: savedDetail.storePrice?.discountRate ?? 0,
-        }, printType, withDiscountLabel);
+        });
       }
       if (target?.kind === "multi" && target.codeId) {
-        return sendCodeLabel(savedDetail, {
+        return sendCode({
           kind: "multi",
           codeId: target.codeId,
           barcode: target.barcode,
           ...resolveMultiCodeLabelPrice(savedDetail),
-        }, printType, withDiscountLabel);
+        });
       }
       // 没有服务端目标时用扫码焦点（本地码表 / 码表加载后补解析）：快路径的 dialog.detail 不含码表，
       // 不能只靠下面按关键字在 dialog.detail 里重新匹配。
@@ -2296,7 +2465,7 @@ function ProductQueryContent() {
           focus,
         );
         if (focusTarget) {
-          return sendCodeLabel(savedDetail, focusTarget, printType, withDiscountLabel);
+          return sendCode(focusTarget);
         }
       }
       const keyword = dialog.scanKeyword?.trim();
@@ -2311,14 +2480,19 @@ function ProductQueryContent() {
           keyword,
         );
         if (resolved?.kind === "set" || resolved?.kind === "multi") {
-          return sendCodeLabel(savedDetail, resolved, printType, withDiscountLabel);
+          return sendCode(resolved);
         }
         if (!resolved) {
           setSnackbarMessage(t("messages.codesLoadFailed"));
           return false;
         }
       }
-      return sendProductLabel(savedDetail, { withDiscountLabel });
+      return sendProductLabel(savedDetail, {
+        withDiscountLabel,
+        printType,
+        action: plan.action,
+        ...(plan.discountKind ? { labelKind: plan.discountKind } : {}),
+      });
     },
     [sendCodeLabel, sendProductLabel, smallLabel, t],
   );
@@ -2386,8 +2560,8 @@ function ProductQueryContent() {
             : `${printTarget.kind}:${printTarget.codeId}` as PrintAction,
           // 主条码（product）与套码、多码一样遵循「小标签」开关，否则扫主条码总是打普通标签。
           printType: smallLabel ? "small" : null,
-          // 自动打印：普通标签之后，有折扣再补打折扣标签。
-          withDiscountLabel: true,
+          // 自动打印：有折扣只打折扣标签，没有折扣打普通标签。
+          withDiscountLabel: "only",
         });
       }
 
@@ -2398,7 +2572,7 @@ function ProductQueryContent() {
         !printTarget && isSubCodeFocus(scanFocus) ? resolveFocusLabelTarget(targetDetail, scanFocus) : null;
       const resolved = printTarget ? null : focusTarget ?? resolveScannedCodeLabel(targetDetail, kw);
       if (resolved?.kind === "set" || resolved?.kind === "multi") {
-        return sendCodeLabel(targetDetail, resolved, smallLabel ? "small" : null, true);
+        return sendCodeLabel(targetDetail, resolved, smallLabel ? "small" : null, "only");
       }
       if (!printTarget && !resolved) {
         // 扫到的码不在已加载的码表里（如码表分页未加载到）时，不能回退打印主档条码和价格。
@@ -2426,7 +2600,7 @@ function ProductQueryContent() {
       }
 
       // 扫到的是主条码 / 货号等主档码：打主档标签，同样要带上小标签开关。
-      return sendProductLabel(targetDetail, { printType: smallLabel ? "small" : null, withDiscountLabel: true });
+      return sendProductLabel(targetDetail, { printType: smallLabel ? "small" : null, withDiscountLabel: "only" });
     },
     [
       getErrorMessage,
@@ -2459,7 +2633,8 @@ function ProductQueryContent() {
 
       const shouldEvaluate =
         options?.forceAutoPricing === true || storePrice.isAutoPricing;
-      if (!shouldEvaluate) {
+      // 只读账号不能打开自动定价，只处理本来就开着的商品。
+      if (!shouldEvaluate || (viewOnlyRef.current && options?.forceAutoPricing === true)) {
         return DEFAULT_LOOKUP_FLOW_RESULT;
       }
 
@@ -2486,7 +2661,8 @@ function ProductQueryContent() {
             autoPrintEnabled: options?.autoPrintEnabled === true,
           };
           // 自动打印开着就是「扫一下出一张」的连续贴标模式：需调价时不再弹确认框，直接按同一组参数落库并打标签。
-          const dialogResult = options?.autoPrintEnabled === true
+          // 只读账号始终弹窗：改价必须由店员自己看过新价再点。
+          const dialogResult = options?.autoPrintEnabled === true && !viewOnlyRef.current
             ? await applyAutoPricingWithoutPrompt(dialogState)
             : await openAutoPricingDialog(dialogState);
 
@@ -3236,7 +3412,10 @@ function ProductQueryContent() {
     [handleLookup, isFocused, isProductQueryBusy],
   );
   const hidScanner = useHidBarcodeScanner({
-    enabled: isFocused && !scannerInputBlocked,
+    // 查询请求在途只暂停交付、不拆原生按键监听：连扫时下一枪在上次查询结束前就开始，
+    // 拆掉监听会丢掉前几位按键，监听恢复后把后半段当成新条码去查（iPad 蓝牙枪实测）。
+    enabled: isFocused && !isProductQueryBusy({ ignoreLookupInFlight: true }),
+    paused: scannerInputBlocked,
     onScan: handleHidScan,
   });
   useEffect(() => {
@@ -4369,6 +4548,34 @@ function ProductQueryContent() {
     setDetail(cloneDetail(initialDetail));
   }, [initialDetail]);
 
+  /**
+   * 手动打印前取「用来打印的详情」，保证价签上的价格就是系统里已保存的价格：
+   * - 门店价没有未保存的修改：直接用当前详情；
+   * - 有未保存的修改（改了零售价、折扣等还没点保存）：先走与「保存」相同的流程，
+   *   保存成功后用服务端回读的详情打印；保存失败（persistStorePrice 已提示原因）返回 null，调用方不打印。
+   * 改价输入框会直接改写本地 detail，以前打印读的就是这份草稿：改价后不保存就打，价签和收银价对不上。
+   * 保存期间把忙碌态记在按下的打印键上，其它打印键随之禁用，不会重复触发保存。
+   */
+  const resolveSavedDetailForPrint = useCallback(
+    async (action: PrintAction): Promise<ProductDetail | null> => {
+      if (!detail || !isStorePriceDirty(detail, initialDetail)) {
+        return detail;
+      }
+      if (saving) {
+        // 底部「保存」正在提交：不并发再写一次，让店员等保存完成后再打。
+        setSnackbarMessage(t("messages.printWaitForSave"));
+        return null;
+      }
+      setPrintingAction(action);
+      try {
+        return await saveStorePriceDraft();
+      } finally {
+        setPrintingAction(null);
+      }
+    },
+    [detail, initialDetail, saveStorePriceDraft, saving, t],
+  );
+
   const handlePrintSetCodeProduct = useCallback(
     async (setCodeId: string) => {
       if (!detail) {
@@ -4391,17 +4598,23 @@ function ProductQueryContent() {
         return;
       }
 
-      await sendProductLabel(detail, {
+      // 套装价在弹窗确认时已直接保存；折扣跟主档门店价，主档有未保存的修改时先保存，保存失败不打印。
+      const printDetail = await resolveSavedDetailForPrint(`set:${setCodeId}`);
+      if (!printDetail) {
+        return;
+      }
+
+      await sendProductLabel(printDetail, {
         barcode: target.setBarcode.trim(),
         retailPrice: target.setRetailPrice,
         // 套装子码的折扣跟主档门店价（套装行没有折扣字段），与多码行同口径：有折扣就补打折扣标签。
-        discountRate: detail.storePrice?.discountRate ?? 0,
+        discountRate: printDetail.storePrice?.discountRate ?? 0,
         action: `set:${setCodeId}`,
         printType: smallLabel ? "small" : null,
         withDiscountLabel: true,
       });
     },
-    [detail, sendProductLabel, smallLabel, t],
+    [detail, resolveSavedDetailForPrint, sendProductLabel, smallLabel, t],
   );
 
   const handlePrintMultiCodeProduct = useCallback(
@@ -4418,21 +4631,27 @@ function ProductQueryContent() {
         return;
       }
 
+      // 多码价跟随主档：主档有未保存的修改时先保存，保存失败不打印。
+      const printDetail = await resolveSavedDetailForPrint(`multi:${itemId}`);
+      if (!printDetail) {
+        return;
+      }
+
       // 多码与主条码同一商品：多码条码 + 主档门店价 + 主档折扣。
       await sendCodeLabel(
-        detail,
+        printDetail,
         {
           kind: "multi",
           codeId: itemId,
           barcode: target.barcode.trim(),
-          ...resolveMultiCodeLabelPrice(detail),
+          ...resolveMultiCodeLabelPrice(printDetail),
         },
         smallLabel ? "small" : null,
         // 多码是主档同一商品的普通标签，折扣口径与主条码一致：有折扣就补打折扣标签。
         true,
       );
     },
-    [detail, sendCodeLabel, smallLabel, t],
+    [detail, resolveSavedDetailForPrint, sendCodeLabel, smallLabel, t],
   );
 
   const handlePrint = useCallback(
@@ -4441,7 +4660,9 @@ function ProductQueryContent() {
       // 保存并打印需要用刚保存回读的详情，不能读闭包里尚未刷新的 detail。
       targetDetail?: ProductDetail | null,
     ) => {
-      const source = targetDetail ?? detail;
+      // 价签只打系统里已保存的价格：「保存并打印」传入保存后回读的详情；
+      // 价格页签的打印键不传，有未保存的改价时先保存，保存失败就不打印。
+      const source = targetDetail ?? (await resolveSavedDetailForPrint(kind));
       if (!source) {
         return;
       }
@@ -4520,9 +4741,9 @@ function ProductQueryContent() {
     },
     [
       activePrintFocus,
-      detail,
       printQuantity,
       quantitySingleUse,
+      resolveSavedDetailForPrint,
       sendCodeLabel,
       sendProductLabel,
       showPrintFailure,
@@ -4558,6 +4779,75 @@ function ProductQueryContent() {
   const handleOpenPrintSettings = useCallback(() => {
     setPrintSettingsVisible(true);
   }, []);
+
+  const handleSelectAutoPricingLabelKind = useCallback((kind: AutoPricingLabelKind) => {
+    setAutoPricingLabelKind(kind);
+    // 记住这次选择，下次弹窗默认沿用（折扣类标签没有折扣可打时会回退普通标签）。
+    lastAutoPricingLabelKindRef.current = kind;
+  }, []);
+
+  /**
+   * 自动调价弹窗的两个确认键共用同一保存流程，区别只在保存之后：
+   * - 仅保存（withPrint=false）：只写价格，不出纸；
+   * - 保存并打印（withPrint=true）：写价格成功后按所选标签打印。
+   * 保存失败时不打印，恢复扫码并以 failed 结束（persistStorePrice 已提示原因）；
+   * 打印失败时价格已经保存，仍按 confirmed 结束，失败提示与重试由打印层给出。
+   * 保存期间沿用 autoPricingDialogSaving 闸门，连点或中途切标签都不会触发第二次写库。
+   */
+  const confirmAutoPricingDialog = useCallback(
+    async (withPrint: boolean) => {
+      const dialog = autoPricingDialog;
+      if (!dialog || autoPricingDialogSaving) {
+        return;
+      }
+
+      setAutoPricingDialogSaving(true);
+      setAutoPricingSavingMode(withPrint ? "saveAndPrint" : "save");
+      const keepCameraOpen = shouldRestoreCameraScan(dialog.scanSource);
+      const savedDetail = await persistStorePrice(dialog.detail, {
+        retailPrice:
+          dialog.evaluation.recalculatedRetailPrice ??
+          dialog.detail.storePrice?.retailPrice ??
+          null,
+        discountRate: normalizeDiscountRateValue(
+          dialog.evaluation.discountRate ?? dialog.detail.storePrice?.discountRate,
+        ),
+        isAutoPricing: true,
+      });
+
+      if (!savedDetail) {
+        restoreScanAbility(dialog.scanSource);
+        finishAutoPricingDialog({
+          status: "failed",
+          keepCameraOpen,
+          labelPrinted: false,
+          updatedDetail: dialog.detail,
+        });
+        return;
+      }
+
+      const labelPrinted = withPrint
+        ? await sendAutoPricingLabel(savedDetail, dialog, autoPricingLabelKind)
+        : false;
+      restoreScanAbility(dialog.scanSource);
+      finishAutoPricingDialog({
+        status: "confirmed",
+        keepCameraOpen,
+        labelPrinted,
+        updatedDetail: savedDetail,
+      });
+    },
+    [
+      autoPricingDialog,
+      autoPricingDialogSaving,
+      autoPricingLabelKind,
+      finishAutoPricingDialog,
+      persistStorePrice,
+      restoreScanAbility,
+      sendAutoPricingLabel,
+      shouldRestoreCameraScan,
+    ],
+  );
 
   const handleSaveAndPrint = useCallback(async () => {
     if (savingAndPrinting || saving || printingAction || !detail?.storePrice) {
@@ -4663,7 +4953,9 @@ function ProductQueryContent() {
     pendingInvoiceExitRef.current = null;
     // 等本次渲染先解除 usePreventRemove，再恢复明细或重放原始导航，避免重复拦截。
     if (exit?.kind === "navigation") {
-      navigation.dispatch(exit.action);
+      // source 显式写回原值（多半是 undefined）：不写的话 SDK 58 会补上本页的 route key，
+      // 从底部导航「回工作台」放弃修改时，发给外层壳栈的动作找不到目标，页面原地不动。
+      navigation.dispatch({ ...exit.action, source: exit.action.source });
     } else if (exit?.kind === "invoice" && invoiceReturnState && isInvoiceEditorSessionActive()) {
       router.replace(buildLocalSupplierInvoicesRestoreHref(invoiceReturnState) as unknown as Parameters<typeof router.replace>[0]);
     }
@@ -4698,8 +4990,9 @@ function ProductQueryContent() {
     normalizedStoreDiscountRate && normalizedStoreDiscountRate > 0,
   );
   // 海报入口：审核演示会话离线不可用；无商品或无门店时不显示（启用规则与「折扣」标签按钮一致）。
+  // 海报编辑和待打印队列是另外的页面，不在临时授权范围里。
   const showPosterEntry =
-    !isIosReviewSessionActive() && Boolean(detail?.productCode && selectedStoreCode);
+    !isIosReviewSessionActive() && !viewOnly && Boolean(detail?.productCode && selectedStoreCode);
   const posterAvailability = resolveScanPosterAvailability({
     discountRate: normalizedStoreDiscountRate,
     // 新接口还返回未开始 / 已停用的促销，海报只数此刻生效中的。
@@ -4817,23 +5110,23 @@ function ProductQueryContent() {
   );
   const handleStorePriceAutoPricingToggle = useCallback(
     (value: boolean) => {
-      if (offlineMode) {
-        notifyOfflineEditing();
+      if (editingLocked) {
+        notifyEditingLocked();
       } else {
         void handleToggleAutoPricing(value);
       }
     },
-    [handleToggleAutoPricing, notifyOfflineEditing, offlineMode],
+    [editingLocked, handleToggleAutoPricing, notifyEditingLocked],
   );
   const handleStorePriceSpecialToggle = useCallback(
     (value: boolean) => {
-      if (offlineMode) {
-        notifyOfflineEditing();
+      if (editingLocked) {
+        notifyEditingLocked();
       } else {
         handleChangeStorePrice({ isSpecialProduct: value });
       }
     },
-    [handleChangeStorePrice, notifyOfflineEditing, offlineMode],
+    [editingLocked, handleChangeStorePrice, notifyEditingLocked],
   );
   const retailGpTrend = baselineStorePrice
     ? getMarginTrend(
@@ -4932,11 +5225,12 @@ function ProductQueryContent() {
         onRefreshPress={() => void handleRefresh()}
         onOpenPrintSettings={() => setPrintSettingsVisible(true)}
         onCreateProduct={
-          access.canCreateStoreProducts && detail && !offlineMode
+          access.canCreateStoreProducts && detail && !editingLocked
             ? openCreateProductModal
             : undefined
         }
         createProductDisabled={createProductBusy}
+        showBleScanner
         onSubmit={() => void handleLookup()}
         onClear={handleClear}
       />
@@ -4993,7 +5287,7 @@ function ProductQueryContent() {
             />
           </View>
         ) : null}
-        {access.canCreateStoreProducts && !detail && !offlineMode ? (
+        {access.canCreateStoreProducts && !detail && !editingLocked ? (
           <View style={styles.createProductBar}>
             <Button
               icon="plus"
@@ -5036,7 +5330,7 @@ function ProductQueryContent() {
                   : ""}
               </Text>
             </View>
-            {hqSyncDisplay.canRetry && !offlineMode ? (
+            {hqSyncDisplay.canRetry && !editingLocked ? (
               <Button
                 compact
                 mode="text"
@@ -5077,10 +5371,11 @@ function ProductQueryContent() {
               grade={detail.grade}
               variant={hasCodeSection && editorTab === "codes" ? "compact" : "full"}
               mainRetailPrice={formatFixedDecimal(storePrice?.retailPrice)}
-              onPressProductType={offlineMode ? undefined : handleOpenProductTypeDialog}
+              onPressProductType={editingLocked ? undefined : handleOpenProductTypeDialog}
               onPressEditName={canEditProductName ? handleOpenNameEdit : undefined}
               onOpenInsights={
-                isIosReviewSessionActive()
+                // 商品进销是另一个页面，临时授权不包含它。
+                isIosReviewSessionActive() || viewOnly
                   ? undefined
                   : offlineMode
                     ? handleOfflineInsightsUnavailable
@@ -5196,18 +5491,19 @@ function ProductQueryContent() {
                   rate={formatFixedDecimal(storePrice.rate)}
                   strategySourceLabel={storePrice.strategySourceLabel}
                   strategyRuleLabel={storePrice.strategyRuleLabel}
-                  readOnly={offlineMode}
+                  readOnly={editingLocked}
+                  hideCost={viewOnly}
                   onEditPurchasePrice={
-                    offlineMode ? notifyOfflineEditing : openStorePurchasePriceEditor
+                    editingLocked ? notifyEditingLocked : openStorePurchasePriceEditor
                   }
                   onEditRetailPrice={
-                    offlineMode ? notifyOfflineEditing : openStoreRetailPriceEditor
+                    editingLocked ? notifyEditingLocked : openStoreRetailPriceEditor
                   }
                   onEditDiscountPercent={
-                    offlineMode ? notifyOfflineEditing : openStoreDiscountPercentEditor
+                    editingLocked ? notifyEditingLocked : openStoreDiscountPercentEditor
                   }
                   onEditDiscountedRetailPrice={
-                    offlineMode ? notifyOfflineEditing : openStoreDiscountedRetailEditor
+                    editingLocked ? notifyEditingLocked : openStoreDiscountedRetailEditor
                   }
                   onToggleAutoPricing={handleStorePriceAutoPricingToggle}
                   onToggleSpecial={handleStorePriceSpecialToggle}
@@ -5225,9 +5521,9 @@ function ProductQueryContent() {
                   clearanceBarcode={clearancePrice?.clearanceBarcode}
                   clearancePrice={clearancePriceInput}
                   isPrintingClearance={printingAction === "clearance"}
-                  readOnly={offlineMode}
+                  readOnly={editingLocked}
                   onEditClearancePrice={
-                    offlineMode ? notifyOfflineEditing : openClearancePriceEditor
+                    editingLocked ? notifyEditingLocked : openClearancePriceEditor
                   }
                   onPrintClearance={
                     printingAction && printingAction !== "clearance"
@@ -5264,25 +5560,25 @@ function ProductQueryContent() {
                     loading={codesLoading}
                     loadingMore={codesLoadingMore}
                     hasMore={codesHasMore}
-                    readOnly={offlineMode}
+                    readOnly={editingLocked}
                     highlightedBarcode={scannedCodeFocus?.kind === "set" ? scannedCodeFocus.barcode : null}
                     highlightedRowRef={highlightedCodeRowRef}
                     onEditItemBarcode={
-                      offlineMode ? notifyOfflineEditing : openEditSetCodeBarcode
+                      editingLocked ? notifyEditingLocked : openEditSetCodeBarcode
                     }
                     onEditItemRetailPrice={
-                      offlineMode ? notifyOfflineEditing : openEditSetCodeRetailPrice
+                      editingLocked ? notifyEditingLocked : openEditSetCodeRetailPrice
                     }
                     onSaveItem={(setCodeId) =>
-                      offlineMode
-                        ? notifyOfflineEditing()
+                      editingLocked
+                        ? notifyEditingLocked()
                         : void handleSaveSetCode(setCodeId)
                     }
                     onPrintItem={(setCodeId) =>
                       void handlePrintSetCodeProduct(setCodeId)
                     }
-                    onAddItem={offlineMode ? notifyOfflineEditing : openAddSetCode}
-                    onLoadMore={handleLoadMoreCodes}
+                    onAddItem={editingLocked ? notifyEditingLocked : openAddSetCode}
+                    onLoadMore={offlineMode ? undefined : handleLoadMoreCodes}
                   />
                 ) : null}
                 {codeSections.showMulti ? (
@@ -5299,25 +5595,25 @@ function ProductQueryContent() {
                     loading={codesLoading}
                     loadingMore={codesLoadingMore}
                     hasMore={codesHasMore}
-                    readOnly={offlineMode}
+                    readOnly={editingLocked}
                     highlightedBarcode={scannedCodeFocus?.kind === "multi" ? scannedCodeFocus.barcode : null}
                     highlightedRowRef={highlightedCodeRowRef}
                     onEditItemBarcode={
-                      offlineMode ? notifyOfflineEditing : openEditMultiCodeBarcode
+                      editingLocked ? notifyEditingLocked : openEditMultiCodeBarcode
                     }
                     onEditItemRetailPrice={
-                      offlineMode ? notifyOfflineEditing : openEditMultiCodeRetailPrice
+                      editingLocked ? notifyEditingLocked : openEditMultiCodeRetailPrice
                     }
                     onSaveItem={(setCodeId) =>
-                      offlineMode
-                        ? notifyOfflineEditing()
+                      editingLocked
+                        ? notifyEditingLocked()
                         : void handleSaveMultiCode(setCodeId)
                     }
                     onPrintItem={(setCodeId) =>
                       void handlePrintMultiCodeProduct(setCodeId)
                     }
-                    onAddItem={offlineMode ? notifyOfflineEditing : openAddMultiCode}
-                    onLoadMore={handleLoadMoreCodes}
+                    onAddItem={editingLocked ? notifyEditingLocked : openAddMultiCode}
+                    onLoadMore={offlineMode ? undefined : handleLoadMoreCodes}
                   />
                 ) : null}
               </View>
@@ -5429,12 +5725,12 @@ function ProductQueryContent() {
       ) : null}
 
       {/* 待打印海报浮条：有未保存修改时让位给保存操作条，避免底部叠两层操作。 */}
-      {!isIosReviewSessionActive() && !(dirtyCount > 0 && !scannerInputBlocked) ? (
+      {!isIosReviewSessionActive() && !viewOnly && !(dirtyCount > 0 && !scannerInputBlocked) ? (
         <PosterQueueBar onOpen={handleOpenPromoPosterQueue} />
       ) : null}
 
       <StickyActionBar
-        visible={dirtyCount > 0 && !scannerInputBlocked && !offlineMode}
+        visible={dirtyCount > 0 && !scannerInputBlocked && !editingLocked}
         dirtyCount={dirtyCount}
         saving={saving}
         savingAndPrinting={savingAndPrinting}
@@ -5600,9 +5896,63 @@ function ProductQueryContent() {
                       })}
                     </Text>
                   </View>
-                  <Text variant="bodySmall" style={styles.autoPricingHint}>
-                    {t("autoPricingConfirm.discountHint")}
-                  </Text>
+                  {canApplyAutoPrice ? (
+                    <View style={styles.autoPricingLabelSection}>
+                      <Text variant="labelMedium" style={styles.autoPricingLabelHeading}>
+                        {t("autoPricingConfirm.labelHeading")}
+                      </Text>
+                      <View style={styles.autoPricingLabelChips} accessibilityRole="radiogroup">
+                        {AUTO_PRICING_LABEL_KINDS.map((kind) => {
+                          const selected = autoPricingLabelKind === kind;
+                          // Disc / Large 只有新价带折扣时才有内容可打，与底部打印条同一规则。
+                          const available = isAutoPricingLabelKindAvailable(
+                            kind,
+                            hasAutoPricingDialogDiscount(autoPricingDialog),
+                          );
+                          const disabled = !available || autoPricingDialogSaving;
+                          return (
+                            <Pressable
+                              key={kind}
+                              accessibilityRole="radio"
+                              accessibilityLabel={t(`autoPricingConfirm.labelName.${kind}`)}
+                              accessibilityState={{ selected, disabled }}
+                              disabled={disabled}
+                              onPress={() => handleSelectAutoPricingLabelKind(kind)}
+                              style={[
+                                styles.autoPricingLabelChip,
+                                selected && styles.autoPricingLabelChipSelected,
+                                !available && styles.autoPricingLabelChipUnavailable,
+                                available && autoPricingDialogSaving && styles.autoPricingLabelChipBusy,
+                              ]}
+                            >
+                              <Text
+                                numberOfLines={1}
+                                adjustsFontSizeToFit
+                                minimumFontScale={0.8}
+                                style={[
+                                  styles.autoPricingLabelChipText,
+                                  selected && styles.autoPricingLabelChipTextSelected,
+                                ]}
+                              >
+                                {selected ? "✓ " : ""}
+                                {t(`autoPricingConfirm.labelShort.${kind}`)}
+                              </Text>
+                            </Pressable>
+                          );
+                        })}
+                      </View>
+                      <Text variant="bodySmall" style={styles.autoPricingHint}>
+                        {t("autoPricingConfirm.willPrint", {
+                          count: printQuantity,
+                          label: t(`autoPricingConfirm.labelName.${autoPricingLabelKind}`),
+                        })}
+                      </Text>
+                    </View>
+                  ) : (
+                    <Text variant="bodyMedium" style={styles.autoPricingAskManager}>
+                      {t("autoPricingConfirm.askManager")}
+                    </Text>
+                  )}
                   {selectedStoreCode ? (
                     <View style={styles.autoPricingStoreTag}>
                       <Text variant="labelMedium" style={styles.autoPricingStoreTagText}>
@@ -5626,85 +5976,53 @@ function ProductQueryContent() {
                       </Text>
                     </View>
                   ) : null}
-                  <View style={styles.autoPricingActions}>
-                    <Button
-                      mode="outlined"
-                      onPress={() => {
-                        if (!autoPricingDialog) {
-                          return;
-                        }
+                  {canApplyAutoPrice ? (
+                    <View style={styles.autoPricingActions}>
+                      <Button
+                        mode="outlined"
+                        style={styles.autoPricingActionButton}
+                        labelStyle={styles.autoPricingActionLabel}
+                        loading={autoPricingSavingMode === "save"}
+                        disabled={autoPricingDialogSaving}
+                        onPress={() => void confirmAutoPricingDialog(false)}
+                      >
+                        {t("autoPricingConfirm.saveOnly")}
+                      </Button>
+                      <Button
+                        mode="contained"
+                        style={styles.autoPricingActionButton}
+                        labelStyle={styles.autoPricingActionLabel}
+                        loading={autoPricingSavingMode === "saveAndPrint"}
+                        disabled={autoPricingDialogSaving}
+                        onPress={() => void confirmAutoPricingDialog(true)}
+                      >
+                        {t("autoPricingConfirm.saveAndPrint")}
+                      </Button>
+                    </View>
+                  ) : null}
+                  <Button
+                    mode="text"
+                    style={styles.autoPricingCancelButton}
+                    onPress={() => {
+                      if (!autoPricingDialog) {
+                        return;
+                      }
 
-                        const keepCameraOpen = shouldRestoreCameraScan(
-                          autoPricingDialog.scanSource,
-                        );
-                        restoreScanAbility(autoPricingDialog.scanSource);
-                        finishAutoPricingDialog({
-                          status: "cancelled",
-                          keepCameraOpen,
-                          labelPrinted: false,
-                          updatedDetail: autoPricingDialog.detail,
-                        });
-                      }}
-                      disabled={autoPricingDialogSaving}
-                    >
-                      {t("common:actions.cancel")}
-                    </Button>
-                    <Button
-                      mode="contained"
-                      loading={autoPricingDialogSaving}
-                      disabled={autoPricingDialogSaving}
-                      onPress={async () => {
-                        if (!autoPricingDialog) {
-                          return;
-                        }
-
-                        setAutoPricingDialogSaving(true);
-                        const keepCameraOpen = shouldRestoreCameraScan(
-                          autoPricingDialog.scanSource,
-                        );
-                        const savedDetail = await persistStorePrice(
-                          autoPricingDialog.detail,
-                          {
-                            retailPrice:
-                              autoPricingDialog.evaluation
-                                .recalculatedRetailPrice ??
-                              autoPricingDialog.detail.storePrice
-                                ?.retailPrice ??
-                              null,
-                            discountRate: normalizeDiscountRateValue(
-                              autoPricingDialog.evaluation.discountRate ??
-                                autoPricingDialog.detail.storePrice
-                                  ?.discountRate,
-                            ),
-                            isAutoPricing: true,
-                          },
-                        );
-
-                        if (!savedDetail) {
-                          restoreScanAbility(autoPricingDialog.scanSource);
-                          finishAutoPricingDialog({
-                            status: "failed",
-                            keepCameraOpen,
-                            labelPrinted: false,
-                            updatedDetail: autoPricingDialog.detail,
-                          });
-                          return;
-                        }
-
-                        const labelPrinted =
-                          await sendAutoPricingLabel(savedDetail, autoPricingDialog);
-                        restoreScanAbility(autoPricingDialog.scanSource);
-                        finishAutoPricingDialog({
-                          status: "confirmed",
-                          keepCameraOpen,
-                          labelPrinted,
-                          updatedDetail: savedDetail,
-                        });
-                      }}
-                    >
-                      {t("autoPricingConfirm.confirm")}
-                    </Button>
-                  </View>
+                      const keepCameraOpen = shouldRestoreCameraScan(
+                        autoPricingDialog.scanSource,
+                      );
+                      restoreScanAbility(autoPricingDialog.scanSource);
+                      finishAutoPricingDialog({
+                        status: "cancelled",
+                        keepCameraOpen,
+                        labelPrinted: false,
+                        updatedDetail: autoPricingDialog.detail,
+                      });
+                    }}
+                    disabled={autoPricingDialogSaving}
+                  >
+                    {t(canApplyAutoPrice ? "common:actions.cancel" : "common:actions.close")}
+                  </Button>
                 </View>
               ) : null}
             </Modal>
@@ -6026,7 +6344,7 @@ const styles = StyleSheet.create({
   },
   hiddenPreviousDetail: { opacity: 0 },
   scanPrintProgress: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
     alignItems: "center",
     justifyContent: "center",
     padding: 24,
@@ -6255,6 +6573,9 @@ const styles = StyleSheet.create({
   autoPricingHint: {
     color: "#667085",
   },
+  autoPricingAskManager: {
+    color: HB_COLORS.textPrimary,
+  },
   autoPricingStoreTag: {
     alignSelf: "flex-start",
     borderRadius: 8,
@@ -6265,10 +6586,66 @@ const styles = StyleSheet.create({
   autoPricingStoreTagText: {
     color: "#0958D9",
   },
+  autoPricingLabelSection: {
+    gap: 8,
+  },
+  autoPricingLabelHeading: {
+    color: "#667085",
+    fontWeight: "700",
+  },
+  autoPricingLabelChips: {
+    flexDirection: "row",
+    gap: 6,
+  },
+  autoPricingLabelChip: {
+    // 四个选项在 Zebra 小屏（约 360dp）弹窗里一行排下，文字过宽时按比例缩小而不是换行。
+    flex: 1,
+    minWidth: 0,
+    minHeight: 40,
+    alignItems: "center",
+    justifyContent: "center",
+    paddingHorizontal: 4,
+    borderRadius: HB_RADIUS.surface,
+    borderWidth: 1,
+    borderColor: HB_COLORS.outline,
+    backgroundColor: HB_COLORS.surface,
+  },
+  autoPricingLabelChipSelected: {
+    borderWidth: 1.5,
+    borderColor: HB_COLORS.brand,
+    backgroundColor: "#E8F1FF",
+  },
+  // 新价没有折扣时 Disc / Large 置灰；保存中其余选项也压暗，防止中途改标签。
+  autoPricingLabelChipUnavailable: {
+    opacity: 0.38,
+  },
+  autoPricingLabelChipBusy: {
+    opacity: 0.55,
+  },
+  autoPricingLabelChipText: {
+    fontSize: 13,
+    fontWeight: "600",
+    color: HB_COLORS.textPrimary,
+  },
+  autoPricingLabelChipTextSelected: {
+    fontWeight: "700",
+    color: HB_COLORS.action,
+  },
   autoPricingActions: {
     flexDirection: "row",
-    justifyContent: "flex-end",
     gap: 8,
+  },
+  autoPricingActionButton: {
+    flex: 1,
+    minWidth: 0,
+  },
+  autoPricingActionLabel: {
+    // 两个键各约一半宽，收紧 Paper 默认的左右边距，避免 “Save & print” 在字体放大时被截断。
+    marginHorizontal: 8,
+    fontSize: 14,
+  },
+  autoPricingCancelButton: {
+    alignSelf: "center",
   },
   productTypeModal: {
     marginHorizontal: 18,

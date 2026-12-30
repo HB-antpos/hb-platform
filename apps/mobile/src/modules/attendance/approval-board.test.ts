@@ -50,11 +50,6 @@ async function run() {
   assert.deepEqual(board.describeSubmittedAt("2026-10-16T23:30:00", now), { kind: "date", date: "10-17", time: "09:30" });
   assert.equal(board.describeSubmittedAt(undefined, now), undefined);
 
-  // 加班批准分钟：15 的倍数且不超过候选值。
-  assert.deepEqual(board.listOvertimeMinuteOptions(45), [0, 15, 30, 45]);
-  assert.deepEqual(board.listOvertimeMinuteOptions(49), [0, 15, 30, 45]);
-  assert.deepEqual(board.listOvertimeMinuteOptions(10), [0]);
-  assert.equal(board.defaultOvertimeMinutes(49), 45);
   assert.equal(board.formatDurationMinutes(244), "4h 04m");
   assert.equal(board.formatDurationMinutes(45), "45m");
 
@@ -88,11 +83,6 @@ async function run() {
       clockOut: punch("2026-10-20T00:00", { punchGuid: "auto", punchType: "ClockOut", isSystemAutoClockOut: true }),
     }],
   } as unknown as AttendanceScheduleSession;
-  assert.deepEqual(board.resolveMissingClockOutTimes(missing), {
-    clockIn: 962,
-    autoClockOutPunchGuid: "auto",
-    autoClockOut: 1440,
-  });
   const fixed = board.buildApprovalTimeline(missing, { overrideLastClockOut: 1291 });
   assert.equal(fixed.segments[0].durationMinutes, 329);
   assert.equal(fixed.range.end, 1320, "只按填写时间算，轴到 22 点");
@@ -102,8 +92,6 @@ async function run() {
     "漏下班详情要把轴延伸到自动下班的 00:00",
   );
   assert.equal(fixed.segments[0].isAutoClockOut, true);
-  assert.equal(board.workDayMinutesToLocal("2026-10-19", 1291), "2026-10-19T21:31");
-  assert.equal(board.workDayMinutesToLocal("2026-10-19", 1445), "2026-10-20T00:05");
   assert.equal(board.clockToMinutes("21:30:00"), 1290);
 
   // 同一工作日按人合并：组顺序沿用传入顺序；组内按事件时间，上班异常 → 对应补卡 → 下班异常。
@@ -141,6 +129,33 @@ async function run() {
     assert.deepEqual(strip?.range, { start: 540, end: 1140 });
     // 没有排班窗口（如无排班打卡）不画。
     assert.equal(board.buildPunchDayStrip([earlyOut]), undefined);
+  }
+
+  // 缺勤：没有打卡时间，按排班开始时间排进同人同天的顺序；不在时间条上画刻度。
+  {
+    const day = "2026-11-16";
+    const noShowMorning = approval({
+      approvalGuid: "ns-am", sourceType: "NoShow", sourceGuid: "sch-am", applicantUserGuid: "u1", workDate: day,
+      scheduleStartTime: "09:00", scheduleEndTime: "13:00",
+    });
+    const lateEvening = approval({
+      approvalGuid: "late-pm", sourceType: "Punch", applicantUserGuid: "u1", workDate: day,
+      punch: { punchGuid: "p-pm", punchType: "ClockIn", punchTimeLocal: `${day}T17:10:00`, status: "Late", lateMinutes: 10, hasLocation: true },
+    });
+    assert.equal(board.approvalEventMinutes(noShowMorning), 540);
+    assert.equal(board.approvalEventMinutes(approval({ sourceType: "NoShow", workDate: day })), undefined, "没有排班时段就不参与排序");
+    const persons = board.groupApprovalsByPerson([lateEvening, noShowMorning]);
+    assert.deepEqual(persons[0].items.map((item) => item.approvalGuid), ["ns-am", "late-pm"]);
+    assert.equal(board.buildPunchDayStrip([noShowMorning]), undefined);
+    const groups = board.groupApprovalsByWorkDate([noShowMorning]);
+    assert.deepEqual([groups[0].workDate, groups[0].tier], [day, "weekday"]);
+
+    // 整周补工时：归到那一周的周日，不和同一个人周日当天的审核并成一张卡。
+    const makeup = approval({ approvalGuid: "mk", sourceType: "WeeklyMakeup", applicantUserGuid: "u1", workDate: "2026-10-12", makeupWeekStart: "2026-10-12" });
+    const sunday = approval({ approvalGuid: "sun", sourceType: "Punch", applicantUserGuid: "u1", workDate: "2026-10-18" });
+    const [weekGroup, ...rest] = board.groupApprovalsByWorkDate([makeup, sunday]);
+    assert.deepEqual([weekGroup.workDate, weekGroup.items.length, rest.length], ["2026-10-18", 2, 0]);
+    assert.equal(board.groupApprovalsByPerson(weekGroup.items).length, 2);
   }
 }
 

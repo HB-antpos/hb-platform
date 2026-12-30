@@ -50,6 +50,8 @@ public sealed class StoreSyncWarehousePriceTests : IDisposable
             typeof(DomesticProduct),
             typeof(Store),
             typeof(StoreRetailPrice),
+            typeof(ProductSetCode),
+            typeof(StoreMultiCodeProduct),
             typeof(ProductHqSyncOutbox)
         );
         SqliteWarehouseProductChangeHistoryTable.Create(_db);
@@ -78,10 +80,10 @@ public sealed class StoreSyncWarehousePriceTests : IDisposable
             InsertStore(store);
         }
 
-        InsertStorePrice("1001", 12m, 0.1m);
-        InsertStorePrice("1002", 10m, null);
-        InsertStorePrice("1003", 10m, null);
-        InsertStorePrice("1004", 10m, null);
+        InsertStorePrice("1001", 12m, 0.1m, purchase: 0.2m);
+        InsertStorePrice("1002", 10m, null, purchase: 75m);
+        InsertStorePrice("1003", 10m, null, purchase: null);
+        InsertStorePrice("1004", 10m, null, purchase: 75m);
     }
 
     public void Dispose()
@@ -337,6 +339,113 @@ public sealed class StoreSyncWarehousePriceTests : IDisposable
         Assert.Equal(10m, await StoreRetailAsync("1003"));
     }
 
+    [Fact]
+    public async Task 关闭创建任务_价格照改但不新建待换标签与需改价()
+    {
+        var dto = NewDto(retail: true);
+        dto.CreatePriceTasks = false;
+
+        var result = await CreateService().SyncToOtherStoresAsync(dto, "店长小王");
+
+        Assert.True(result.Success, result.Message);
+        Assert.Equal(12m, await StoreRetailAsync("1002"));
+        Assert.Equal(12m, await StoreRetailAsync("1003"));
+        Assert.Equal(12m, await WarehouseRetailAsync()); // 仓库价照常更新
+        // 被同步的 1002/1003 不收待换标签；未选中且价格不同的 1004 也不收需改价。
+        Assert.Empty(await _db.Queryable<StorePriceUpdateTask>().ToListAsync());
+    }
+
+    [Fact]
+    public async Task 关闭创建任务_已有未完成任务仍按新价格流转而不是新建()
+    {
+        // 第一次正常同步到 1002：未选中的 1003 / 1004 按新仓库价 12 收到「需改价」。
+        var first = NewDto(retail: true);
+        first.TargetStoreCodes = new List<string> { "1002" };
+        Assert.True((await CreateService().SyncToOtherStoresAsync(first, "店长小王")).Success);
+        var before = await _db.Queryable<StorePriceUpdateTask>().ToListAsync();
+        Assert.Equal(
+            StorePriceUpdateTaskKinds.PriceUpdate,
+            Assert.Single(before, t => t.StoreCode == "1003").Kind
+        );
+
+        // 第二次关闭开关同步到 1003：价格已对齐，但货架仍是旧价 → 原任务转为待换标签，任务总数不变。
+        var second = NewDto(retail: true);
+        second.TargetStoreCodes = new List<string> { "1003" };
+        second.CreatePriceTasks = false;
+        var result = await CreateService().SyncToOtherStoresAsync(second, "店长小王");
+
+        Assert.True(result.Success, result.Message);
+        var after = await _db.Queryable<StorePriceUpdateTask>().ToListAsync();
+        Assert.Equal(before.Count, after.Count);
+        var task1003 = Assert.Single(after, t => t.StoreCode == "1003");
+        Assert.Equal(StorePriceUpdateTaskKinds.LabelOnly, task1003.Kind);
+        Assert.Equal(StorePriceUpdateTaskStatuses.Pending, task1003.Status);
+    }
+
+    [Fact]
+    public async Task 同步特殊商品标记_写到目标分店且不动价格()
+    {
+        await _db.Updateable<StoreRetailPrice>()
+            .SetColumns(p => p.IsSpecialProduct == true)
+            .Where(p => p.StoreCode == "1001")
+            .ExecuteCommandAsync();
+        var dto = NewDto();
+        dto.SyncIsSpecialProduct = true;
+
+        var result = await CreateService().SyncToOtherStoresAsync(dto, "店长小王");
+
+        Assert.True(result.Success, result.Message);
+        Assert.True(await StoreSpecialAsync("1002"));
+        Assert.True(await StoreSpecialAsync("1003"));
+        Assert.False(await StoreSpecialAsync("1004"));
+        Assert.Equal(10m, await StoreRetailAsync("1002"));
+        Assert.Equal(10m, await WarehouseRetailAsync());
+    }
+
+    [Fact]
+    public void 手机端请求不带新字段时_默认创建任务且不同步特殊商品()
+    {
+        var request = System.Text.Json.JsonSerializer.Deserialize<MobileSyncStoreProductToOtherStoresRequestDto>(
+            """{"productCode":"P001","sourceStoreCode":"1001","targetStoreCodes":["1002"]}""",
+            new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web)
+        )!;
+
+        Assert.True(request.CreatePriceTasks);
+        Assert.False(request.SyncIsSpecialProduct);
+        Assert.True(new SyncToOtherStoresDto().CreatePriceTasks); // Web 入口默认也照旧建任务
+    }
+
+    [Fact]
+    public async Task 同步进价_覆盖模式把来源分店进价写到勾选的分店()
+    {
+        // 回归：手机端「同步到其他分店」打开进价开关后，目标分店进价没有任何变化。
+        var dto = NewDto();
+        dto.SyncPurchasePrice = true;
+
+        var result = await CreateService().SyncToOtherStoresAsync(dto, "店长小王");
+
+        Assert.True(result.Success, result.Message);
+        Assert.Equal(0.2m, await StorePurchaseAsync("1002"));
+        Assert.Equal(0.2m, await StorePurchaseAsync("1003"));
+        Assert.Equal(75m, await StorePurchaseAsync("1004")); // 没勾选的分店不动
+        Assert.Equal(10m, await StoreRetailAsync("1002")); // 没勾零售价就不动零售价
+        Assert.Equal(10m, await WarehouseRetailAsync()); // 只同步进价不改仓库价
+    }
+
+    [Fact]
+    public async Task 同步进价_只补空值模式只填进价为空的分店()
+    {
+        var dto = NewDto();
+        dto.SyncPurchasePrice = true;
+        dto.Mode = SyncModeConstants.OnlyUpdateNull;
+
+        var result = await CreateService().SyncToOtherStoresAsync(dto, "店长小王");
+
+        Assert.True(result.Success, result.Message);
+        Assert.Equal(75m, await StorePurchaseAsync("1002")); // 已有进价保留
+        Assert.Equal(0.2m, await StorePurchaseAsync("1003")); // 空值补上
+    }
+
     // ---------------------------------------------------------------- 夹具
 
     private SyncToOtherStoresDto NewDto(bool retail = false, bool discount = false) =>
@@ -407,7 +516,7 @@ public sealed class StoreSyncWarehousePriceTests : IDisposable
         _db.Insertable(new Store { StoreCode = storeCode, StoreName = $"分店{storeCode}", IsActive = true })
             .ExecuteCommand();
 
-    private void InsertStorePrice(string storeCode, decimal retail, decimal? discount) =>
+    private void InsertStorePrice(string storeCode, decimal retail, decimal? discount, decimal? purchase = null) =>
         _db.Insertable(
                 new StoreRetailPrice
                 {
@@ -416,6 +525,7 @@ public sealed class StoreSyncWarehousePriceTests : IDisposable
                     StoreProductCode = storeCode + ProductCode,
                     StoreRetailPriceValue = retail,
                     DiscountRate = discount,
+                    PurchasePrice = purchase,
                     IsActive = true,
                 }
             )
@@ -427,6 +537,14 @@ public sealed class StoreSyncWarehousePriceTests : IDisposable
     private async Task<decimal?> StoreRetailAsync(string storeCode) =>
         (await _db.Queryable<StoreRetailPrice>().FirstAsync(p => p.StoreCode == storeCode && p.ProductCode == ProductCode))
             .StoreRetailPriceValue;
+
+    private async Task<bool> StoreSpecialAsync(string storeCode) =>
+        (await _db.Queryable<StoreRetailPrice>().FirstAsync(p => p.StoreCode == storeCode && p.ProductCode == ProductCode))
+            .IsSpecialProduct;
+
+    private async Task<decimal?> StorePurchaseAsync(string storeCode) =>
+        (await _db.Queryable<StoreRetailPrice>().FirstAsync(p => p.StoreCode == storeCode && p.ProductCode == ProductCode))
+            .PurchasePrice;
 
     private async Task<decimal?> SuggestedDiscountAsync() =>
         (await _db.Queryable<ProductSuggestedDiscount>().FirstAsync(d => d.ProductCode == ProductCode))

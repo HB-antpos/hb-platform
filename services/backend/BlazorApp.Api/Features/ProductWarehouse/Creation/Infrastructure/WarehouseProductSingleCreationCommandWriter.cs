@@ -19,6 +19,7 @@ using Microsoft.Extensions.Logging;
 using SqlSugar;
 using SetChildPurchasePriceMutationLock = BlazorApp.Api.Services.ProductCosts.ProductCostMutationLock;
 using SetChildPurchasePriceService = BlazorApp.Api.Services.ProductCosts.ProductCostRecalculationService;
+using StoreMultiCodeRetailPriceFollower = BlazorApp.Api.Services.ProductCosts.StoreMultiCodeRetailPriceFollower;
 
 namespace BlazorApp.Api.Features.ProductWarehouse;
 
@@ -521,6 +522,14 @@ internal sealed class WarehouseProductSingleCreationCommandWriter : ProductWareh
                 if (toInsert.Any())
                     await _context.Db.Insertable(toInsert).ExecuteCommandAsync();
             }
+
+            // 建品时可以给各分店填不同主价；一品多码按各店主价落库，不沿用多码明细里的统一价。
+            await StoreMultiCodeRetailPriceFollower.FollowProductsAsync(
+                _context.Db,
+                new[] { productCode },
+                storeCodes: null,
+                effectiveUpdatedBy
+            );
 
             if (productSetCodes.Any(x => IsCostDerivedSetType(x.SetType)))
             {

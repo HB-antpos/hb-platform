@@ -7,7 +7,7 @@
 // 所以旧安装包（没有推送原生模块）上这里的一切都只会得到 null 并静默跳过。
 import * as Application from "expo-application";
 import Constants from "expo-constants";
-import { router } from "expo-router";
+import { router, type Href } from "expo-router";
 import { Platform } from "react-native";
 import { faceHitUnreadQueryKey } from "@/modules/face-match/hit-unread";
 import { buildFaceHubRoute } from "@/modules/navigation/face-hub";
@@ -118,6 +118,13 @@ function refreshUnreadCounts(): void {
 
 function navigateToPushTarget(target: PushTarget): void {
   if (target.kind === "face-hub") router.push(buildFaceHubRoute(target.params));
+  // 设备管家（电池告警 / 每日汇总）：路径由 device-agent/routes.ts 拼好；没有查看权限时由目标页自己显示「没有权限」。
+  else if (target.kind === "device-agent") router.push(target.href as Href);
+  // 收银屏消息（有人确认）：路径由 pos-messages/routes.ts 拼好；没有查看权限时同样由目标页自己显示「没有权限」。
+  else if (target.kind === "pos-messages") router.push(target.href as Href);
+  // 群聊（未接来电、新消息）：路径由 chat/routes.ts 拼好。
+  else if (target.kind === "chat") router.push(target.href as Href);
+  else if (target.kind === "employee-avatar") router.push(target.href as Href);
   else router.push("/(shell)/notifications");
 }
 

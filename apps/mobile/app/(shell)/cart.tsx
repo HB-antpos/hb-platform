@@ -19,8 +19,8 @@ import {
   TextInput as PaperTextInput,
 } from "react-native-paper";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { useFocusEffect, useIsFocused } from "@react-navigation/native";
-import { type Href, useRouter } from "expo-router";
+import { BleScannerStatusButton } from "@/modules/scanner/ble/BleScannerStatusButton";
+import { type Href, useRouter, useFocusEffect, useIsFocused } from "expo-router";
 import { useIsMutating, useQueryClient } from "@tanstack/react-query";
 import { BusinessSheet } from "@/components/ui/BusinessSheet";
 import { EmptyState } from "@/components/ui/EmptyState";
@@ -62,6 +62,7 @@ import {
 } from "@/modules/shop/cart-quantity-input";
 import { useHidBarcodeScanner } from "@/modules/scanner/use-hid-barcode-scanner";
 import { useScanResult } from "@/modules/scanner/use-scan-result";
+import { ScanCaseQuantitySheet } from "@/modules/scanner/ScanCaseQuantitySheet";
 import type { StoreOrderCartItem } from "@/modules/shop/types";
 import { isPreorderRequiredError } from "@/modules/preorder/api";
 import { canBypassPreorderGate } from "@/modules/preorder/gate";
@@ -383,6 +384,8 @@ export default function Cart() {
 
   const hidScanner = useHidBarcodeScanner({
     enabled: isFocused,
+    // 箱码件数弹层自己收扫码枪，页面不能再抢焦点或同时处理。
+    paused: Boolean(scanResult.casePrompt),
     onScan: async (barcode) => {
       await scanResult.handleBarcode(barcode, "hid");
     },
@@ -763,6 +766,8 @@ export default function Cart() {
               </Text>
             </View>
           </View>
+          {/* 蓝牙枪状态：仅配对过 BLE 扫码枪时显示，休眠时点一下即重连。 */}
+          <BleScannerStatusButton />
           <Menu
             visible={moreMenuVisible}
             onDismiss={() => setMoreMenuVisible(false)}
@@ -860,7 +865,7 @@ export default function Cart() {
                 <Text style={styles.searchScope}>{t("listMeta.searchScope", { keyword })}</Text>
               ) : null}
             </View>
-          ) : null
+          ) : undefined
         }
         ListEmptyComponent={
           <View style={styles.emptyWrap}>
@@ -901,7 +906,7 @@ export default function Cart() {
                 {t("pagination.next")}
               </Button>
             </View>
-          ) : null
+          ) : undefined
         }
       />
 
@@ -1146,6 +1151,12 @@ export default function Cart() {
         onSelect={async (product) => {
           await scanResult.confirmSelection(product);
         }}
+      />
+
+      <ScanCaseQuantitySheet
+        prompt={scanResult.casePrompt}
+        onDismiss={scanResult.dismissCasePrompt}
+        onConfirm={(quantity) => void scanResult.confirmCaseQuantity(quantity)}
       />
 
       {hidScanner.mode === "textInput" && hidScanner.textInputProps ? (

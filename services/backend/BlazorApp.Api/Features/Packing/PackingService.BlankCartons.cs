@@ -347,7 +347,7 @@ internal sealed partial class PackingService
             {
                 var now = UtcNow();
                 carton.ActivatedAtUtc = now;
-                carton.UpdatedAtUtc = now;
+                MarkUpdated(carton, op, now);
                 await _db.Updateable(carton).ExecuteCommandAsync();
                 await AddEventAsync(PackTargetTypes.Carton, carton.CartonGUID, PackEventActions.HeaderChanged, "启用空箱标", op, now);
             }
@@ -390,7 +390,7 @@ internal sealed partial class PackingService
 
                 var now = UtcNow();
                 carton.Status = PackCartonStatuses.Voided;
-                carton.UpdatedAtUtc = now;
+                MarkUpdated(carton, op, now);
                 await _db.Updateable(carton).ExecuteCommandAsync();
                 await AddEventAsync(PackTargetTypes.Carton, carton.CartonGUID, PackEventActions.Voided, "作废未用空箱标", op, now);
                 result.Voided.Add(guid);
@@ -474,7 +474,7 @@ internal sealed partial class PackingService
 
             carton.OrderGUID = order.OrderGUID;
             carton.ActivatedAtUtc = now;
-            carton.UpdatedAtUtc = now;
+            MarkUpdated(carton, op, now);
             await _db.Updateable(carton).ExecuteCommandAsync();
             await AddEventAsync(
                 PackTargetTypes.Carton,

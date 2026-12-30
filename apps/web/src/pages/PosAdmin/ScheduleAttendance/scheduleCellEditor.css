@@ -793,7 +793,8 @@
 /* 状态图例：实线 = 已发布，虚线斜纹 = 草稿，灰底 = 已取消（颜色只用来区分员工） */
 .sce-status-legend {
   display: inline-flex;
-  gap: 12px;
+  flex-wrap: wrap;
+  gap: 4px 12px;
   font-size: 12px;
   color: rgba(0, 0, 0, 0.45);
 }
@@ -933,6 +934,53 @@
   line-height: 14px;
 }
 
+/* 有无午饭标识：卡片第一行右侧的叉勺小图标；自动 = 图标，手动 = 虚线框，长班次无午饭 = 橙色斜杠 */
+.sce-card-meal {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 1px;
+  height: 14px;
+  margin-left: auto;
+  padding: 0 3px;
+  border-radius: 3px;
+  background: rgba(255, 255, 255, 0.72);
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 14px;
+}
+
+.sce-card-meal svg {
+  width: 10px;
+  height: 10px;
+}
+
+.sce-card-meal--manual {
+  outline: 1px dashed currentColor;
+  outline-offset: -1px;
+}
+
+.sce-card-meal--none {
+  background: #fff7e6;
+  color: #ad4e00;
+  outline: 1px dashed #ffa940;
+  outline-offset: -1px;
+}
+
+/* 图例里的标识不贴右边，颜色用中性灰 */
+.sce-meal-legend .sce-card-meal {
+  margin-left: 0;
+  margin-right: 4px;
+  vertical-align: -3px;
+  color: rgba(0, 0, 0, 0.55);
+  background: #fff;
+}
+
+.sce-meal-legend .sce-card-meal--none {
+  background: #fff7e6;
+  color: #ad4e00;
+}
+
 .sce-card-tag {
   flex: none;
   margin-left: auto;
@@ -1068,6 +1116,8 @@
 
 .sce-card:hover .sce-card-tag,
 .sce-card:focus-within .sce-card-tag,
+.sce-card--editable:hover .sce-card-meal,
+.sce-card--editable:focus-within .sce-card-meal,
 .sce-card--editable:hover .sce-card-hours,
 .sce-card--editable:focus-within .sce-card-hours {
   visibility: hidden;
@@ -2041,177 +2091,7 @@ body.sce-shell-open {
   }
 }
 
-/* ---------- 分店侧栏 / 分店按钮 / 周切换 ---------- */
-/* 侧栏贴住卡片主体的左、上、下边（抵消卡片主体 24px 内边距），右侧一条分隔线 */
-.sce-layout {
-  display: flex;
-  align-items: stretch;
-  gap: 16px;
-}
-.sce-layout-main {
-  flex: 1;
-  min-width: 0;
-}
-.sce-store-aside {
-  width: 212px;
-  flex: none;
-  margin: -24px 0 -24px -24px;
-  border-right: 1px solid #f0f0f0;
-  background: #fcfcfd;
-  border-bottom-left-radius: 8px;
-}
-/* 列表跟着页面滚动吸顶，自己内部滚动 */
-.sce-store-aside .ssp {
-  position: sticky;
-  top: 0;
-  max-height: calc(100vh - 140px);
-}
-
-.ssp {
-  display: flex;
-  flex-direction: column;
-  min-height: 0;
-}
-.ssp--floating {
-  width: 260px;
-  max-height: min(460px, calc(100vh - 160px));
-}
-.ssp-head {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 12px 12px 8px 14px;
-}
-.ssp-title {
-  font-weight: 600;
-}
-.ssp-count {
-  color: rgba(0, 0, 0, 0.45);
-  font-size: 12px;
-}
-.ssp-dock-toggle {
-  margin-left: auto;
-  width: 24px;
-  height: 24px;
-  border: 1px solid #e5e7eb;
-  border-radius: 5px;
-  background: #fff;
-  color: rgba(0, 0, 0, 0.45);
-  font-size: 11px;
-  cursor: pointer;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-}
-.ssp-dock-toggle:hover {
-  color: #1677ff;
-  border-color: #91caff;
-}
-.ssp-pin {
-  margin-left: auto;
-  border: 0;
-  background: none;
-  color: #1677ff;
-  font-size: 12px;
-  cursor: pointer;
-  padding: 2px 4px;
-}
-.ssp-search {
-  padding: 0 12px 6px;
-}
-.ssp-list {
-  flex: 1;
-  min-height: 0;
-  overflow-y: auto;
-  padding: 0 6px 6px;
-}
-.ssp-group {
-  padding: 8px 8px 4px;
-  font-size: 11.5px;
-  color: rgba(0, 0, 0, 0.45);
-}
-.ssp-item {
-  position: relative;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  width: 100%;
-  margin: 1px 0;
-  padding: 6px 8px 6px 12px;
-  border: 0;
-  border-radius: 6px;
-  background: none;
-  color: rgba(0, 0, 0, 0.88);
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
-}
-.ssp-item.is-active {
-  background: #f5f5f5;
-}
-.ssp-item.is-selected {
-  background: #e6f4ff;
-  color: #1677ff;
-  font-weight: 500;
-}
-.ssp-item.is-selected::before {
-  content: "";
-  position: absolute;
-  left: 3px;
-  top: 7px;
-  bottom: 7px;
-  width: 3px;
-  border-radius: 2px;
-  background: #1677ff;
-}
-.ssp-item-name {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.ssp-item-code {
-  font-size: 11px;
-  color: rgba(0, 0, 0, 0.45);
-  font-variant-numeric: tabular-nums;
-}
-.ssp-item.is-selected .ssp-item-code {
-  color: #1677ff;
-}
-.ssp-empty {
-  padding: 16px 8px;
-  text-align: center;
-  color: rgba(0, 0, 0, 0.45);
-  font-size: 12px;
-}
-.ssp-foot {
-  padding: 8px 14px;
-  border-top: 1px solid #f0f0f0;
-  font-size: 11.5px;
-  color: rgba(0, 0, 0, 0.45);
-}
-
-.sce-store-button {
-  max-width: 220px;
-  font-weight: 500;
-}
-.sce-store-button-name {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.sce-store-button-caret {
-  font-size: 10px;
-  color: rgba(0, 0, 0, 0.45);
-}
-.sce-store-single {
-  margin: 0;
-  line-height: 30px;
-  padding-inline: 10px;
-  font-weight: 500;
-}
-
+/* ---------- 周切换（分店侧栏 / 分店按钮的样式在 storePicker.css，随组件加载） ---------- */
 .sce-week-nav {
   display: inline-flex;
   align-items: center;
@@ -2257,4 +2137,157 @@ body.sce-shell-open {
   flex: none;
   overflow: visible;
   margin-right: 12px;
+}
+
+/* ---------- 员工筛选下拉 / 员工列（考勤记录、员工可用时间、打卡记录） ---------- */
+/* 下拉选项：左边显示名（跟开关），右边灰字是另一种叫法；命中搜索的字标蓝 */
+.sce-emp-opt {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 12px;
+}
+.sce-emp-opt-name {
+  font-weight: 600;
+  white-space: nowrap;
+}
+.sce-emp-opt-alt {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: rgba(0, 0, 0, 0.45);
+  font-size: 13px;
+}
+.sce-emp-opt mark {
+  background: none;
+  color: #1677ff;
+  font-weight: 600;
+}
+.sce-emp-foot {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 4px;
+  padding: 7px 16px 4px;
+  border-top: 1px solid #f0f0f0;
+  font-size: 12px;
+  color: rgba(0, 0, 0, 0.45);
+}
+/* 员工列：第一行显示名，第二行灰字另一种叫法；名字取不到时第一行是等宽的 GUID 前 8 位 */
+.sce-emp-cell {
+  min-width: 0;
+}
+.sce-emp-name {
+  line-height: 1.5;
+}
+.sce-emp-name.is-guid {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  color: rgba(0, 0, 0, 0.45);
+}
+.sce-emp-alt {
+  font-size: 12px;
+  line-height: 1.6;
+  color: rgba(0, 0, 0, 0.45);
+}
+.sce-emp-tag.ant-tag {
+  margin: 2px 0 0;
+  padding-inline: 6px;
+  font-size: 12px;
+  line-height: 18px;
+}
+/* 悬停提示里的完整 GUID（等宽，可点右侧图标复制） */
+.sce-guid-tip-body {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.sce-guid-tip-text {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
+}
+.sce-guid-tip .ant-typography-copy {
+  color: #69b1ff;
+}
+/* antd 提示默认最宽 250px，36 位 GUID 会折成两行；放宽到一行放得下 */
+.ant-tooltip.sce-guid-tip {
+  max-width: 340px;
+}
+
+/* ===== 导出排班图片弹窗 ===== */
+.sce-export-body {
+  display: grid;
+  grid-template-columns: 220px minmax(0, 1fr);
+  gap: 16px;
+}
+
+.sce-export-options {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  font-size: 13px;
+}
+
+.sce-export-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.sce-export-group h4 {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 600;
+  color: rgba(0, 0, 0, 0.45);
+}
+
+.sce-export-group small {
+  margin-left: 6px;
+  color: rgba(0, 0, 0, 0.45);
+}
+
+.sce-export-privacy {
+  display: flex;
+  gap: 6px;
+  padding: 8px 10px;
+  border: 1px solid #b7eb8f;
+  border-radius: 6px;
+  background: #f6ffed;
+  color: #237804;
+  font-size: 12px;
+  line-height: 1.55;
+}
+
+.sce-export-preview {
+  max-height: 58vh;
+  overflow: auto;
+  padding: 12px;
+  border-radius: 6px;
+  background: #f3f4f7;
+}
+
+.sce-export-preview img {
+  display: block;
+  width: 100%;
+  height: auto;
+  border: 1px solid #d0d5dd;
+  background: #fff;
+}
+
+.sce-export-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.sce-export-size {
+  font-size: 12px;
+  color: rgba(0, 0, 0, 0.45);
+}
+
+@media (max-width: 760px) {
+  .sce-export-body {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }

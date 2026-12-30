@@ -38,7 +38,11 @@ function buildHarness(source) {
     ["  func connect("],
     ["  func peripheral(_ peripheral: CBPeripheral, didWriteValueFor characteristic: CBCharacteristic, error: Error?)"],
     ["  func peripheralIsReady(toSendWriteWithoutResponse peripheral: CBPeripheral)"],
+    ["  func configureWrite("],
     ["  private func writePrinterCommand("],
+    // 新包把写入主体拆到 writePrinterData（writeBytes 共用）；旧源码没有时跳过。
+    ["  private func writePrinterData(", { optional: true }],
+    ["  private func planWriteChunks("],
     ["  private func printTimeoutSeconds(forByteCount byteCount: Int)"],
     ["  private func ensureBluetoothReady(_ reject: @escaping RCTPromiseRejectBlock)"],
     ["  private func failPendingConnect("],
@@ -46,6 +50,8 @@ function buildHarness(source) {
     ["  private func finishPendingPrint()"],
     ["  private func failPendingWrite(", { optional: true }],
     ["  private func failPendingPrint("],
+    // 打印失败现场诊断；没有这个方法的旧源码跳过。
+    ["  private func pendingWriteDiagnostics()", { optional: true }],
     ["  private func disconnectInternal("],
     ["  private func emitStatusChanged()"],
     ["  private func encodeCommand("],
@@ -115,6 +121,13 @@ test("iOS 原生写失败会退役旧会话并隔离迟到 ACK", { skip: skipRea
     assert.match(run.stdout, /PASS didWrite error retires old session/);
     assert.match(run.stdout, /PASS readiness without active print keeps healthy session/);
     assert.match(run.stdout, /PASS encoding failure keeps healthy session/);
+    assert.match(run.stdout, /PASS fast mode streams without response and waits at barriers/);
+    assert.match(run.stdout, /PASS fast mode honors local send buffer/);
+    assert.match(run.stdout, /PASS reliable mode keeps legacy with-response writes/);
+    assert.match(run.stdout, /PASS without-response-only characteristic still streams/);
+    assert.match(run.stdout, /PASS timeout reports stall waiting for ack/);
+    assert.match(run.stdout, /PASS timeout reports stall waiting for ready callback/);
+    assert.match(run.stdout, /PASS disconnect while printing reports write progress/);
   } finally {
     rmSync(temporaryDirectory, { recursive: true, force: true });
   }

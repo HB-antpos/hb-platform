@@ -82,12 +82,19 @@ WPF 客户端的明文写入 Key 存在 GitHub 仓库 Secret `HBPOS_WIN_CENTER_L
 - `HBBBackend`：内部项目，启用，7 天，不配置外部写入摘要。
 - `hbweb_rv`：Web 前端，启用，7 天。
 - `HbwebExpo`：移动端，禁用，7 天。
-- `hbpos_win`：WPF 客户端，启用，30 天，`sourceType=POS`。
+- `hbpos_win`：WPF 客户端，启用，7 天，`sourceType=POS`（日增约 118 万行、约 2.5GB，保留 30 天约 65GB 磁盘装不下，2026-12-02 起改为 7 天）。
 - `hbpos_api`：WPF 收银后端，启用，7 天。
 - `hbpos_ipad`：iPad 客户端，启用，30 天，`sourceType=POS`。
 - `hbpos_handheld`：手持收银客户端，启用，30 天，`sourceType=POS`。
 
 清理任务会覆盖 `Projects` 中的全部项目，包括已禁用项目，避免停用后遗留日志无限保留。
+
+### 过期清理机制
+
+- `ApplicationLogCleanupService` 在进程启动约 5 分钟后清理一次，之后每小时一次；单次异常只记录警告，下个周期继续。每次运行会写一条「中心日志过期清理完成」信息日志，含删除行数、批次数和耗时。
+- 删除按 `TimestampUtc`（有索引）范围分批进行：每批最多 4000 行并带 `ROWLOCK`（5000 行以上会因 9 个索引升级成表锁、阻塞日志写入），批间停顿约 1 秒；同时要求服务端接收时间 `CreatedAt` 也早于截止时间，离线补传的旧日志不会一入库就被清掉。
+- 截止时间在一次运行开始时按各项目保留期算一次；多个项目轮流各删一批，避免体量最大的项目饿死其他项目；单次运行最长 10 分钟，超时则停止，剩余留给下一次。
+- 部署时 `.env` / compose 里的 `ApplicationLogging__Projects__3__RetentionDays`（`hbpos_win`）必须同步为 `7`，否则仍按 30 天保留。
 
 ## 发布门槛：POSM 审计迁移先行
 

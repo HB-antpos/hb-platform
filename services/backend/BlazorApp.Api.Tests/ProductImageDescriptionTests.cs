@@ -74,7 +74,7 @@ public class ProductImageDescriptionTests
     public async Task DescribeAsync_有图_走看图并清洗结果()
     {
         var harness = new ServiceHarness();
-        harness.Vision.Setup(v => v.DescribeAsync(It.IsAny<ProductImagePayload>(), "陶瓷杯", 60, It.IsAny<CancellationToken>()))
+        harness.Vision.Setup(v => v.DescribeAsync(It.IsAny<ProductImagePayload>(), "陶瓷杯", 60, false, It.IsAny<CancellationToken>()))
             .ReturnsAsync(new ProductVisionResult("\"Ceramic Mug 350ml.\"", null));
 
         var result = await harness.Service.DescribeAsync(new[] { Item("row-1", ImageUrl, "陶瓷杯") }, CancellationToken.None);
@@ -100,14 +100,14 @@ public class ProductImageDescriptionTests
         Assert.Equal("Ceramic Cup", row.Description);
         Assert.Equal(ProductImageDescriptionSources.Text, row.Source);
         Assert.Equal("图片下载失败（HTTP 404）", row.Reason);
-        harness.Vision.Verify(v => v.DescribeAsync(It.IsAny<ProductImagePayload>(), It.IsAny<string?>(), It.IsAny<int>(), It.IsAny<CancellationToken>()), Times.Never);
+        harness.Vision.Verify(v => v.DescribeAsync(It.IsAny<ProductImagePayload>(), It.IsAny<string?>(), It.IsAny<int>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
     [Fact]
     public async Task DescribeAsync_看图结果无效_退回文字翻译()
     {
         var harness = new ServiceHarness();
-        harness.Vision.Setup(v => v.DescribeAsync(It.IsAny<ProductImagePayload>(), It.IsAny<string?>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+        harness.Vision.Setup(v => v.DescribeAsync(It.IsAny<ProductImagePayload>(), It.IsAny<string?>(), It.IsAny<int>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new ProductVisionResult(null, "模型拒绝处理该图片"));
         harness.TranslateReturns(new Dictionary<string, string> { ["陶瓷杯"] = "Ceramic Cup" });
 
@@ -147,7 +147,7 @@ public class ProductImageDescriptionTests
     public async Task DescribeAsync_文字翻译抛异常_只让兜底条目失败()
     {
         var harness = new ServiceHarness();
-        harness.Vision.Setup(v => v.DescribeAsync(It.IsAny<ProductImagePayload>(), It.IsAny<string?>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+        harness.Vision.Setup(v => v.DescribeAsync(It.IsAny<ProductImagePayload>(), It.IsAny<string?>(), It.IsAny<int>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new ProductVisionResult("Ceramic Mug", null));
         harness.Translation.Setup(t => t.BatchTranslateToEnglishAsync(It.IsAny<List<string>>()))
             .ThrowsAsync(new InvalidOperationException("DeepSeek ApiKey 未配置"));
@@ -178,7 +178,7 @@ public class ProductImageDescriptionTests
     public async Task DescribeAsync_同图同名多行_只调用一次模型且每行都回填()
     {
         var harness = new ServiceHarness();
-        harness.Vision.Setup(v => v.DescribeAsync(It.IsAny<ProductImagePayload>(), It.IsAny<string?>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+        harness.Vision.Setup(v => v.DescribeAsync(It.IsAny<ProductImagePayload>(), It.IsAny<string?>(), It.IsAny<int>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new ProductVisionResult("Ceramic Mug", null));
 
         var result = await harness.Service.DescribeAsync(
@@ -188,14 +188,14 @@ public class ProductImageDescriptionTests
 
         Assert.Equal(new[] { "a", "b" }, result.Results.Select(r => r.Key).OrderBy(k => k));
         Assert.All(result.Results, r => Assert.Equal("Ceramic Mug", r.Description));
-        harness.Vision.Verify(v => v.DescribeAsync(It.IsAny<ProductImagePayload>(), It.IsAny<string?>(), It.IsAny<int>(), It.IsAny<CancellationToken>()), Times.Once);
+        harness.Vision.Verify(v => v.DescribeAsync(It.IsAny<ProductImagePayload>(), It.IsAny<string?>(), It.IsAny<int>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()), Times.Once);
     }
 
     [Fact]
     public async Task DescribeAsync_第二次请求同图同名_命中缓存不再计费()
     {
         var harness = new ServiceHarness();
-        harness.Vision.Setup(v => v.DescribeAsync(It.IsAny<ProductImagePayload>(), It.IsAny<string?>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+        harness.Vision.Setup(v => v.DescribeAsync(It.IsAny<ProductImagePayload>(), It.IsAny<string?>(), It.IsAny<int>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new ProductVisionResult("Ceramic Mug", null));
 
         await harness.Service.DescribeAsync(new[] { Item("a", ImageUrl, "陶瓷杯") }, CancellationToken.None);
@@ -203,7 +203,145 @@ public class ProductImageDescriptionTests
 
         Assert.Equal("Ceramic Mug", Assert.Single(second.Results).Description);
         harness.Fetcher.Verify(f => f.FetchAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Once);
-        harness.Vision.Verify(v => v.DescribeAsync(It.IsAny<ProductImagePayload>(), It.IsAny<string?>(), It.IsAny<int>(), It.IsAny<CancellationToken>()), Times.Once);
+        harness.Vision.Verify(v => v.DescribeAsync(It.IsAny<ProductImagePayload>(), It.IsAny<string?>(), It.IsAny<int>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    // ---------------- 拆开单卖的套装：只写单件名 ----------------
+
+    [Theory]
+    // 前几条是货柜明细页真实出现过的名字
+    [InlineData("Woven Storage Baskets Set Of 3 With Fabric Lining", "Woven Storage Baskets With Fabric Lining")]
+    [InlineData("Brown Woven Storage Baskets With Fabric Liner 4 Pack", "Brown Woven Storage Baskets With Fabric Liner")]
+    [InlineData("Woven Storage Basket Set With Lids Pink", "Woven Storage Basket With Lids Pink")]
+    [InlineData("Nesting Woven Storage Baskets Set Cream Fabric Lined", "Woven Storage Baskets Cream Fabric Lined")]
+    [InlineData("Hot Stamp Gift Box Set Of 10", "Hot Stamp Gift Box")]
+    [InlineData("3-Piece Set Storage Basket", "Storage Basket")]
+    [InlineData("Storage Basket (Set of Three)", "Storage Basket")]
+    [InlineData("Storage Basket, 3 Pcs, Brown", "Storage Basket, Brown")]
+    [InlineData("NAT RECT WILLOW BASKET - 3 SET", "NAT RECT WILLOW BASKET")]
+    [InlineData("Gift Box 3pc SET", "Gift Box")]
+    [InlineData("Storage Basket In Set Of 3", "Storage Basket")]
+    [InlineData("Set of Bucket Stools", "Bucket Stools")]
+    [InlineData("GIFT BOX SET(10 BOXES)", "GIFT BOX")]
+    [InlineData("WATER HYACINTH BASKET WITH HANDLES S/4", "WATER HYACINTH BASKET WITH HANDLES")]
+    [InlineData("PAULOWNIA WOOD CRATE SET4 2ASST", "PAULOWNIA WOOD CRATE 2ASST")]
+    [InlineData("Christmas Eve Giftbox Matte Foil Set/3", "Christmas Eve Giftbox Matte Foil")]
+    // 不含套装字样、或只是长得像的词不能误伤
+    [InlineData("Woven Storage Basket With Handles", "Woven Storage Basket With Handles")]
+    [InlineData("Table Setting Backpack 350ml", "Table Setting Backpack 350ml")]
+    [InlineData("Storage Jar Set (350ml)", "Storage Jar (350ml)")]
+    public void Normalize_单件名_去掉件数和套装字样(string raw, string expected)
+    {
+        Assert.Equal(expected, ProductDescriptionText.Normalize(raw, 60, namesSinglePiece: true));
+    }
+
+    [Theory]
+    [InlineData("AA Battery 4 Pack")]
+    [InlineData("Pegs Soft Grip 16pcs 8.2cm")]
+    [InlineData("Toilet Brush Set")]
+    public void Normalize_普通商品_保留件数(string raw)
+    {
+        Assert.Equal(raw, ProductDescriptionText.Normalize(raw, 60));
+    }
+
+    [Theory]
+    [InlineData("Set Of 3")]
+    [InlineData("SET (10 BOXES)")]
+    public void Normalize_单件名_只剩套装字样时视为无效(string raw)
+    {
+        Assert.Null(ProductDescriptionText.Normalize(raw, 60, namesSinglePiece: true));
+    }
+
+    [Fact]
+    public void Normalize_单件名_先去字样再截断()
+    {
+        // 原文 48 字符，直接截到 40 会丢掉 Lining；先去掉 Set Of 3 就放得下。
+        var result = ProductDescriptionText.Normalize("Woven Storage Basket Set Of 3 With Fabric Lining", 40, namesSinglePiece: true);
+
+        Assert.Equal("Woven Storage Basket With Fabric Lining", result);
+    }
+
+    [Fact]
+    public async Task DescribeAsync_拆开单卖的套装_要求单件名并清洗结果()
+    {
+        var harness = new ServiceHarness();
+        harness.SeparatelySoldSets("P-SET");
+        harness.Vision.Setup(v => v.DescribeAsync(It.IsAny<ProductImagePayload>(), "收纳筐", 60, true, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new ProductVisionResult("Woven Storage Basket 3 Pack", null));
+
+        var result = await harness.Service.DescribeAsync(new[] { Item("row-1", ImageUrl, "收纳筐", " P-SET ") }, CancellationToken.None);
+
+        Assert.Equal("Woven Storage Basket", Assert.Single(result.Results).Description);
+        harness.SetLookup.Verify(
+            l => l.FindAsync(It.Is<IReadOnlyCollection<string>>(codes => codes.Single() == "P-SET"), It.IsAny<CancellationToken>()),
+            Times.Once
+        );
+    }
+
+    [Fact]
+    public async Task DescribeAsync_套装退回文字翻译时_也去掉件数()
+    {
+        var harness = new ServiceHarness();
+        harness.SeparatelySoldSets("P-SET");
+        harness.TranslateReturns(new Dictionary<string, string> { ["收纳筐 3件套"] = "3-Piece Set Storage Basket" });
+
+        var result = await harness.Service.DescribeAsync(new[] { Item("row-1", null, "收纳筐 3件套", "P-SET") }, CancellationToken.None);
+
+        var row = Assert.Single(result.Results);
+        Assert.Equal("Storage Basket", row.Description);
+        Assert.Equal(ProductImageDescriptionSources.Text, row.Source);
+    }
+
+    [Fact]
+    public async Task DescribeAsync_同图同名的套装和普通商品_各用各的口径且互不读对方缓存()
+    {
+        var harness = new ServiceHarness();
+        harness.SeparatelySoldSets("P-SET");
+        harness.Vision.Setup(v => v.DescribeAsync(It.IsAny<ProductImagePayload>(), It.IsAny<string?>(), It.IsAny<int>(), true, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new ProductVisionResult("Woven Storage Basket", null));
+        harness.Vision.Setup(v => v.DescribeAsync(It.IsAny<ProductImagePayload>(), It.IsAny<string?>(), It.IsAny<int>(), false, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new ProductVisionResult("Woven Storage Baskets 3 Pack", null));
+        var items = new[] { Item("set", ImageUrl, "收纳筐", "P-SET"), Item("pack", ImageUrl, "收纳筐", "P-PACK") };
+
+        await harness.Service.DescribeAsync(items, CancellationToken.None);
+        // 第二次全部走缓存，结果仍要各归各的。
+        var second = await harness.Service.DescribeAsync(items, CancellationToken.None);
+
+        Assert.Equal("Woven Storage Basket", second.Results.Single(r => r.Key == "set").Description);
+        Assert.Equal("Woven Storage Baskets 3 Pack", second.Results.Single(r => r.Key == "pack").Description);
+        harness.Vision.Verify(v => v.DescribeAsync(It.IsAny<ProductImagePayload>(), It.IsAny<string?>(), It.IsAny<int>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()), Times.Exactly(2));
+    }
+
+    [Fact]
+    public async Task DescribeAsync_没带商品编码_不查库并按普通商品处理()
+    {
+        var harness = new ServiceHarness();
+        harness.Vision.Setup(v => v.DescribeAsync(It.IsAny<ProductImagePayload>(), It.IsAny<string?>(), It.IsAny<int>(), false, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new ProductVisionResult("AA Battery 4 Pack", null));
+
+        var result = await harness.Service.DescribeAsync(new[] { Item("row-1", ImageUrl, "电池") }, CancellationToken.None);
+
+        Assert.Equal("AA Battery 4 Pack", Assert.Single(result.Results).Description);
+        harness.SetLookup.Verify(l => l.FindAsync(It.IsAny<IReadOnlyCollection<string>>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task ClaudeClient_单件名和普通商品_用不同的提示词()
+    {
+        var pieceHandler = new CapturingHandler(MessageJson("end_turn", "{\"name\":\"Woven Storage Basket\"}"));
+        var wholeHandler = new CapturingHandler(MessageJson("end_turn", "{\"name\":\"AA Battery 4 Pack\"}"));
+
+        await CreateClaudeClient(pieceHandler).DescribeAsync(new ProductImagePayload(new byte[] { 1 }, "image/jpeg"), "收纳筐", 60, true, CancellationToken.None);
+        await CreateClaudeClient(wholeHandler).DescribeAsync(new ProductImagePayload(new byte[] { 1 }, "image/jpeg"), "电池", 60, false, CancellationToken.None);
+
+        using var pieceBody = JsonDocument.Parse(pieceHandler.Body!);
+        var piecePrompt = pieceBody.RootElement.GetProperty("system").GetString();
+        Assert.Contains("describe one piece", piecePrompt);
+        Assert.Contains("60 characters", piecePrompt);
+        Assert.DoesNotContain("pack count", piecePrompt);
+
+        using var wholeBody = JsonDocument.Parse(wholeHandler.Body!);
+        Assert.Contains("pack count", wholeBody.RootElement.GetProperty("system").GetString());
     }
 
     // ---------------- Claude 请求体与返回解析 ----------------
@@ -214,7 +352,7 @@ public class ProductImageDescriptionTests
         var handler = new CapturingHandler(MessageJson("end_turn", "{\"name\":\"Ceramic Mug 350ml\"}"));
         var client = CreateClaudeClient(handler);
 
-        var result = await client.DescribeAsync(new ProductImagePayload(new byte[] { 1, 2, 3 }, "image/jpeg"), "陶瓷杯", 60, CancellationToken.None);
+        var result = await client.DescribeAsync(new ProductImagePayload(new byte[] { 1, 2, 3 }, "image/jpeg"), "陶瓷杯", 60, false, CancellationToken.None);
 
         Assert.Equal("Ceramic Mug 350ml", result.Text);
         Assert.Null(result.FailureReason);
@@ -265,7 +403,7 @@ public class ProductImageDescriptionTests
         });
         var client = new ClaudeProductVisionClient(options, NullLogger<ClaudeProductVisionClient>.Instance, new HttpClient(handler));
 
-        await client.DescribeAsync(new ProductImagePayload(new byte[] { 1 }, "image/jpeg"), null, 60, CancellationToken.None);
+        await client.DescribeAsync(new ProductImagePayload(new byte[] { 1 }, "image/jpeg"), null, 60, false, CancellationToken.None);
 
         using var body = JsonDocument.Parse(handler.Body!);
         Assert.Equal(model, body.RootElement.GetProperty("model").GetString());
@@ -283,7 +421,7 @@ public class ProductImageDescriptionTests
         });
         var client = new ClaudeProductVisionClient(options, NullLogger<ClaudeProductVisionClient>.Instance, new HttpClient(handler));
 
-        await client.DescribeAsync(new ProductImagePayload(new byte[] { 1 }, "image/jpeg"), null, 60, CancellationToken.None);
+        await client.DescribeAsync(new ProductImagePayload(new byte[] { 1 }, "image/jpeg"), null, 60, false, CancellationToken.None);
 
         using var body = JsonDocument.Parse(handler.Body!);
         Assert.False(body.RootElement.TryGetProperty("thinking", out _));
@@ -297,7 +435,7 @@ public class ProductImageDescriptionTests
     {
         var client = CreateClaudeClient(new CapturingHandler(MessageJson(stopReason, "{\"name\":\"Ceramic\"}")));
 
-        var result = await client.DescribeAsync(new ProductImagePayload(new byte[] { 1 }, "image/jpeg"), null, 60, CancellationToken.None);
+        var result = await client.DescribeAsync(new ProductImagePayload(new byte[] { 1 }, "image/jpeg"), null, 60, false, CancellationToken.None);
 
         Assert.Null(result.Text);
         Assert.Equal(expectedReason, result.FailureReason);
@@ -308,7 +446,7 @@ public class ProductImageDescriptionTests
     {
         var client = CreateClaudeClient(new ThrowingHandler());
 
-        var result = await client.DescribeAsync(new ProductImagePayload(new byte[] { 1 }, "image/jpeg"), null, 60, CancellationToken.None);
+        var result = await client.DescribeAsync(new ProductImagePayload(new byte[] { 1 }, "image/jpeg"), null, 60, false, CancellationToken.None);
 
         Assert.Null(result.Text);
         Assert.NotNull(result.FailureReason);
@@ -320,7 +458,7 @@ public class ProductImageDescriptionTests
         var handler = new CapturingHandler(MessageJson("end_turn", "{}"));
         var client = CreateClaudeClient(handler, apiKey: null);
 
-        var result = await client.DescribeAsync(new ProductImagePayload(new byte[] { 1 }, "image/jpeg"), null, 60, CancellationToken.None);
+        var result = await client.DescribeAsync(new ProductImagePayload(new byte[] { 1 }, "image/jpeg"), null, 60, false, CancellationToken.None);
 
         Assert.False(client.IsConfigured);
         Assert.Equal("看图服务未配置", result.FailureReason);
@@ -385,8 +523,8 @@ public class ProductImageDescriptionTests
 
     // ---------------- 测试辅助 ----------------
 
-    private static ProductImageDescriptionItemDto Item(string key, string? imageUrl, string? chineseName) =>
-        new() { Key = key, ImageUrl = imageUrl, ChineseName = chineseName };
+    private static ProductImageDescriptionItemDto Item(string key, string? imageUrl, string? chineseName, string? productCode = null) =>
+        new() { Key = key, ImageUrl = imageUrl, ChineseName = chineseName, ProductCode = productCode };
 
     private static IOptions<ProductImageDescriptionOptions> Options(string? apiKey = "test-key") =>
         Microsoft.Extensions.Options.Options.Create(new ProductImageDescriptionOptions
@@ -423,6 +561,7 @@ public class ProductImageDescriptionTests
         public Mock<IProductImageFetcher> Fetcher { get; } = new();
         public Mock<IProductVisionClient> Vision { get; } = new();
         public Mock<ITranslationService> Translation { get; } = new();
+        public Mock<ISeparatelySoldSetLookup> SetLookup { get; } = new();
         public ProductImageDescriptionService Service { get; }
 
         public ServiceHarness(bool visionConfigured = true)
@@ -430,15 +569,21 @@ public class ProductImageDescriptionTests
             Vision.SetupGet(v => v.IsConfigured).Returns(visionConfigured);
             Fetcher.Setup(f => f.FetchAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(new ProductImagePayload(new byte[] { 1 }, "image/jpeg"));
+            SeparatelySoldSets();
             Service = new ProductImageDescriptionService(
                 Fetcher.Object,
                 Vision.Object,
                 Translation.Object,
+                SetLookup.Object,
                 new MemoryCache(new MemoryCacheOptions()),
                 Options(),
                 NullLogger<ProductImageDescriptionService>.Instance
             );
         }
+
+        public void SeparatelySoldSets(params string[] productCodes) =>
+            SetLookup.Setup(l => l.FindAsync(It.IsAny<IReadOnlyCollection<string>>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new HashSet<string>(productCodes, StringComparer.OrdinalIgnoreCase));
 
         public void TranslateReturns(Dictionary<string, string> translations) =>
             Translation.Setup(t => t.BatchTranslateToEnglishAsync(It.IsAny<List<string>>())).ReturnsAsync(translations);

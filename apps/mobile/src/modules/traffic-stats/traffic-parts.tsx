@@ -1,4 +1,5 @@
-// 客流统计页的展示部件（无数据逻辑）：卡片、周期分段、日期步进、汇总卡、对照胶囊、图例、构成条、明细表。
+// 客流统计页的展示部件（无数据逻辑）：卡片、周期分段、日期步进、汇总卡、对照胶囊、图例、构成条、明细表、
+// 曲线数据切换（人次 / 营业额 / 客单数）与「上行当期、下行对照」的两行单元格。
 // 视觉沿用报表中心的卡片语言（白底、浅边框、12 圆角），颜色来自 HB_COLORS / REPORT_UI。
 import type { ReactNode } from "react";
 import { Pressable, StyleSheet, View, type StyleProp, type ViewStyle } from "react-native";
@@ -9,6 +10,9 @@ import { HB_COLORS, HB_RADIUS, HB_SPACING } from "@/shared/theme/tokens";
 import { MONO } from "@/modules/face-match/ui";
 import { TRAFFIC_CHART_COLORS } from "./TrafficLineChart";
 import type { TrafficPeriod } from "./types";
+
+/** 明细表涨跌箭头（与胶囊同色系，但更深一点，小字上更清楚）。 */
+const TREND = { up: "#16803C", down: "#D92D20" } as const;
 
 const TONE = {
   up: { background: "#DCFCE7", text: "#166534" },
@@ -109,15 +113,15 @@ export function DateStepper({
   );
 }
 
-/** 对照胶囊：+5% / -3% / 0%。 */
-export function ChangePill({ percent }: { percent: number }) {
+/** 对照胶囊：+5% / -3% / 0%。small 用在汇总卡的营业额 / 客单数两栏。 */
+export function ChangePill({ percent, small = false }: { percent: number; small?: boolean }) {
   const tone = percent > 0 ? TONE.up : percent < 0 ? TONE.down : TONE.flat;
   const icon = percent > 0 ? "arrow-up-thin" : percent < 0 ? "arrow-down-thin" : "minus";
   const label = `${percent > 0 ? "+" : ""}${percent}%`;
   return (
-    <View style={[styles.pill, { backgroundColor: tone.background }]}>
-      <MaterialCommunityIcons name={icon} size={13} color={tone.text} />
-      <Text style={[styles.pillText, { color: tone.text }, MONO]}>{label}</Text>
+    <View style={[styles.pill, small ? styles.pillSmall : null, { backgroundColor: tone.background }]}>
+      <MaterialCommunityIcons name={icon} size={small ? 12 : 13} color={tone.text} />
+      <Text style={[styles.pillText, small ? styles.pillTextSmall : null, { color: tone.text }, MONO]}>{label}</Text>
     </View>
   );
 }
@@ -132,6 +136,34 @@ export interface HeroKpi {
   estimateTag?: string;
 }
 
+/** 汇总卡里的营业额 / 客单数一栏。 */
+export interface HeroSalesItem {
+  key: string;
+  label: string;
+  value: string;
+  percent: number | null;
+  /** 「较上周二同时段」；没有可比时是说明文字。 */
+  compareText: string;
+  /** 「上周二全天 $19,748」；没有对照期数据为 null。 */
+  baseline: string | null;
+}
+
+/** 汇总卡底部的小字比率：「每 100 人次成交 51 单（上周二同时段 47 单）」。 */
+export interface HeroRatio {
+  key: string;
+  label: string;
+  value: string;
+  /** 括号里的对照部分（已含括号），没有对照为 null。 */
+  base: string | null;
+}
+
+export interface HeroSales {
+  items: readonly HeroSalesItem[];
+  ratios: readonly HeroRatio[];
+  /** 数值与括号之间的分隔：中文括号自带间距，英文要补一个空格。 */
+  ratioJoiner: string;
+}
+
 export function HeroCard({
   label,
   value,
@@ -139,6 +171,7 @@ export function HeroCard({
   percent,
   compareText,
   kpis,
+  sales,
 }: {
   label: string;
   value: string;
@@ -146,6 +179,8 @@ export function HeroCard({
   percent: number | null;
   compareText: string;
   kpis: readonly HeroKpi[];
+  /** 有营业额权限时才给；不给就和以前一样只有客流。 */
+  sales?: HeroSales;
 }) {
   return (
     <TrafficCard>
@@ -162,6 +197,7 @@ export function HeroCard({
           {compareText}
         </Text>
       </View>
+      {sales ? <HeroSalesBlock sales={sales} /> : null}
       <View style={styles.kpiRow}>
         {kpis.map((kpi) => (
           <View key={kpi.key} style={styles.kpi}>
@@ -183,6 +219,151 @@ export function HeroCard({
         ))}
       </View>
     </TrafficCard>
+  );
+}
+
+function HeroSalesBlock({ sales }: { sales: HeroSales }) {
+  return (
+    <View>
+      <View style={styles.salesRow}>
+        {sales.items.map((item, index) => (
+          <View key={item.key} style={[styles.salesItem, index > 0 ? styles.salesItemDivider : null]}>
+            <Text style={styles.kpiLabel} numberOfLines={1}>
+              {item.label}
+            </Text>
+            <Text style={[styles.salesValue, MONO]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75}>
+              {item.value}
+            </Text>
+            <View style={styles.salesCompare}>
+              {item.percent !== null ? <ChangePill percent={item.percent} small /> : null}
+              <Text style={styles.salesCompareText} numberOfLines={2}>
+                {item.compareText}
+              </Text>
+            </View>
+            {item.baseline ? (
+              <Text style={[styles.salesBaseline, MONO]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.85}>
+                {item.baseline}
+              </Text>
+            ) : null}
+          </View>
+        ))}
+      </View>
+      {sales.ratios.length > 0 ? (
+        <View style={styles.ratioBox}>
+          {sales.ratios.map((ratio) => (
+            <Text key={ratio.key} style={[styles.ratioText, MONO]}>
+              {ratio.label} <Text style={styles.ratioStrong}>{ratio.value}</Text>
+              {ratio.base ? `${sales.ratioJoiner}${ratio.base}` : ""}
+            </Text>
+          ))}
+        </View>
+      ) : null}
+    </View>
+  );
+}
+
+/** 曲线上方的数据切换：人次 / 营业额 / 客单数（同一张图换数据，不画双纵轴）。 */
+export function MetricSwitch<T extends string>({
+  value,
+  options,
+  onChange,
+  accessibilityLabel,
+}: {
+  value: T;
+  options: readonly { key: T; label: string }[];
+  onChange: (value: T) => void;
+  accessibilityLabel: string;
+}) {
+  return (
+    <View style={styles.metricSwitch} accessibilityRole="radiogroup" accessibilityLabel={accessibilityLabel}>
+      {options.map((option) => {
+        const selected = option.key === value;
+        return (
+          <Pressable
+            key={option.key}
+            accessibilityRole="radio"
+            accessibilityState={{ checked: selected }}
+            onPress={() => onChange(option.key)}
+            style={[styles.metricChip, selected ? styles.metricChipOn : null]}
+            hitSlop={4}
+          >
+            <Text style={[styles.metricChipText, selected ? styles.metricChipTextOn : null]} numberOfLines={1}>
+              {option.label}
+            </Text>
+          </Pressable>
+        );
+      })}
+    </View>
+  );
+}
+
+/** 明细表右上角：「上行今天 · 下行上周二」。 */
+export function StackHint({ top, bottom }: { top: string; bottom: string }) {
+  return (
+    <Text style={styles.cardHint} numberOfLines={1}>
+      <Text style={styles.stackHintStrong}>{top}</Text> · {bottom}
+    </Text>
+  );
+}
+
+/** 明细表首列：第一行时段 / 星期，第二行日期或「进行中」小标。 */
+export function StackLabel({
+  title,
+  sub,
+  tag,
+  strong = false,
+  muted = false,
+}: {
+  title: string;
+  sub?: string | null;
+  tag?: string | null;
+  strong?: boolean;
+  muted?: boolean;
+}) {
+  return (
+    <View style={styles.stackLabel}>
+      <Text style={[styles.stackLabelTitle, MONO, strong ? styles.tableCellStrong : null, muted ? styles.tableMuted : null]} numberOfLines={1}>
+        {title}
+      </Text>
+      {tag ? <InlineTag label={tag} flush /> : sub ? <Text style={[styles.stackPrevious, MONO]}>{sub}</Text> : null}
+    </View>
+  );
+}
+
+/**
+ * 「上行当期、下行对照」的数值格：上行前面的箭头表示比对照多 / 少（▲ 绿 / ▼ 红，形状本身就表达方向，不只靠颜色）；
+ * 当期还没有数（未到 / 没统计）显示「—」。
+ */
+export function StackCell({
+  value,
+  previous,
+  trend,
+  strong = false,
+}: {
+  value: string | null;
+  previous: string | null;
+  trend: "up" | "down" | null;
+  strong?: boolean;
+}) {
+  return (
+    <View style={styles.stackCell}>
+      <View style={styles.stackTop}>
+        {trend ? (
+          <MaterialCommunityIcons
+            name={trend === "up" ? "menu-up" : "menu-down"}
+            size={18}
+            color={trend === "up" ? TREND.up : TREND.down}
+            style={styles.stackArrow}
+          />
+        ) : null}
+        <Text style={[styles.stackValue, MONO, strong ? styles.tableCellStrong : null, value === null ? styles.tableMuted : null]} numberOfLines={1}>
+          {value ?? "—"}
+        </Text>
+      </View>
+      <Text style={[styles.stackPrevious, MONO]} numberOfLines={1}>
+        {previous ?? "—"}
+      </Text>
+    </View>
   );
 }
 
@@ -258,7 +439,7 @@ export interface TableRow {
 export function DetailTable({ columns, rows }: { columns: readonly TableColumn[]; rows: readonly TableRow[] }) {
   return (
     <View accessibilityRole="list">
-      <View style={styles.tableRow}>
+      <View style={[styles.tableRow, styles.tableHeadRow]}>
         {columns.map((column, index) => (
           <View
             key={column.key}
@@ -306,9 +487,9 @@ export function LinkButton({ label, onPress }: { label: string; onPress: () => v
   );
 }
 
-export function InlineTag({ label, tone = "info" }: { label: string; tone?: "info" | "warning" }) {
+export function InlineTag({ label, tone = "info", flush = false }: { label: string; tone?: "info" | "warning"; flush?: boolean }) {
   return (
-    <View style={[styles.inlineTag, tone === "warning" ? styles.inlineTagWarning : null]}>
+    <View style={[styles.inlineTag, tone === "warning" ? styles.inlineTagWarning : null, flush ? styles.inlineTagFlush : null]}>
       <Text style={[styles.inlineTagText, tone === "warning" ? styles.inlineTagWarningText : null]}>{label}</Text>
     </View>
   );
@@ -351,6 +532,8 @@ const styles = StyleSheet.create({
   stepperSub: { fontSize: 11.5, color: REPORT_UI.muted, marginTop: 1 },
   pill: { flexDirection: "row", alignItems: "center", height: 22, paddingHorizontal: 7, borderRadius: 11, gap: 1 },
   pillText: { fontSize: 12, fontWeight: "700" },
+  pillSmall: { height: 19, paddingHorizontal: 6, borderRadius: 10 },
+  pillTextSmall: { fontSize: 11 },
   heroLabel: { fontSize: 12.5, color: HB_COLORS.textSecondary },
   heroValueRow: { flexDirection: "row", alignItems: "baseline", marginTop: 2, marginBottom: 4, gap: 6 },
   heroValue: { fontSize: 42, lineHeight: 48, fontWeight: "700", color: HB_COLORS.textPrimary },
@@ -363,6 +546,29 @@ const styles = StyleSheet.create({
   kpiLabel: { fontSize: 11.5, color: REPORT_UI.muted, flexShrink: 1 },
   kpiValue: { fontSize: 19, fontWeight: "700", color: HB_COLORS.textPrimary, marginTop: 2 },
   kpiSuffix: { fontSize: 11.5, fontWeight: "500", color: REPORT_UI.muted },
+  salesRow: { flexDirection: "row", marginTop: HB_SPACING.sm, paddingTop: HB_SPACING.sm, borderTopColor: REPORT_UI.divider, borderTopWidth: 1 },
+  salesItem: { flex: 1, minWidth: 0 },
+  salesItemDivider: { borderLeftColor: REPORT_UI.divider, borderLeftWidth: 1, paddingLeft: 14 },
+  salesValue: { fontSize: 24, lineHeight: 30, fontWeight: "700", color: HB_COLORS.textPrimary, marginTop: 1, marginBottom: 4 },
+  salesCompare: { flexDirection: "row", alignItems: "center", gap: 6, paddingRight: 4 },
+  salesCompareText: { flexShrink: 1, fontSize: 11.5, color: REPORT_UI.muted },
+  salesBaseline: { fontSize: 11.5, color: REPORT_UI.muted, marginTop: 4, paddingRight: 4 },
+  ratioBox: { marginTop: 10, backgroundColor: REPORT_UI.tile, borderRadius: 8, paddingVertical: 7, paddingHorizontal: 10 },
+  ratioText: { fontSize: 12, lineHeight: 18, color: HB_COLORS.textSecondary },
+  ratioStrong: { fontWeight: "700", color: HB_COLORS.textPrimary },
+  metricSwitch: { flexDirection: "row", flexWrap: "wrap", gap: 6, marginBottom: HB_SPACING.xs },
+  metricChip: { height: 30, paddingHorizontal: 13, borderRadius: 15, borderWidth: 1, borderColor: "#D0D5DD", backgroundColor: HB_COLORS.white, justifyContent: "center" },
+  metricChipOn: { borderColor: HB_COLORS.action, backgroundColor: REPORT_UI.accentSoft },
+  metricChipText: { fontSize: 13, color: HB_COLORS.textSecondary },
+  metricChipTextOn: { color: HB_COLORS.action, fontWeight: "700" },
+  stackHintStrong: { color: HB_COLORS.textPrimary, fontWeight: "600" },
+  stackLabel: { flexShrink: 1, alignItems: "flex-start" },
+  stackLabelTitle: { fontSize: 13, lineHeight: 18, color: HB_COLORS.textPrimary },
+  stackCell: { alignItems: "flex-end" },
+  stackTop: { flexDirection: "row", alignItems: "center" },
+  stackArrow: { marginRight: -1, marginVertical: -4 },
+  stackValue: { fontSize: 13, lineHeight: 18, color: HB_COLORS.textPrimary, textAlign: "right" },
+  stackPrevious: { fontSize: 11.5, lineHeight: 16, color: REPORT_UI.muted, textAlign: "right" },
   estimateTag: { backgroundColor: "#FFFAEB", borderColor: "#FEDF89", borderWidth: 1, borderRadius: 4, paddingHorizontal: 4 },
   estimateTagText: { fontSize: 10, lineHeight: 14, fontWeight: "700", color: HB_COLORS.warning },
   legend: { flexDirection: "row", gap: HB_SPACING.sm },
@@ -379,7 +585,18 @@ const styles = StyleSheet.create({
   tableBodyRow: { minHeight: 36, borderBottomColor: HB_COLORS.surfaceMuted, borderBottomWidth: 1, paddingVertical: 6 },
   tableHighlight: { backgroundColor: "#F5F9FF" },
   tableFirst: { flex: 1, minWidth: 0 },
-  tableHeadCell: { flexDirection: "row", alignItems: "center", justifyContent: "flex-end", paddingBottom: 6, borderBottomColor: HB_COLORS.outlineMuted, borderBottomWidth: 1 },
+  // 表头格放不下「访客 + 估算」时让小标换到第二行（窄列的英文表头），整行底对齐，表头下划线仍在一条线上。
+  tableHeadRow: { alignItems: "flex-end" },
+  tableHeadCell: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    alignItems: "center",
+    justifyContent: "flex-end",
+    rowGap: 2,
+    paddingBottom: 6,
+    borderBottomColor: HB_COLORS.outlineMuted,
+    borderBottomWidth: 1,
+  },
   tableHeadFirst: { justifyContent: "flex-start" },
   tableHead: { fontSize: 11.5, color: REPORT_UI.muted },
   tableRight: { textAlign: "right" },
@@ -390,6 +607,7 @@ const styles = StyleSheet.create({
   linkText: { fontSize: 13, fontWeight: "600", color: HB_COLORS.action },
   inlineTag: { backgroundColor: "#EFF8FF", borderColor: "#B2DDFF", borderWidth: 1, borderRadius: 4, paddingHorizontal: 4, marginLeft: 4 },
   inlineTagWarning: { backgroundColor: "#FFFAEB", borderColor: "#FEDF89" },
+  inlineTagFlush: { marginLeft: 0, marginTop: 1 },
   inlineTagText: { fontSize: 10, lineHeight: 14, fontWeight: "700", color: "#175CD3" },
   inlineTagWarningText: { color: HB_COLORS.warning },
   skeleton: { backgroundColor: "#EEF1F5", borderRadius: 6, marginBottom: 10 },

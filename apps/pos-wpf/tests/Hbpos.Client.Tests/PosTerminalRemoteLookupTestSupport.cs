@@ -79,6 +79,13 @@ internal sealed class ControlledRemoteLookup(bool ignoreCancellation = false)
         Pending(lookupCode).TrySetResult(new RemoteLookupRefreshResult(item.StoreCode, lookupCode, Found: true, item, DeletedCount: 0));
     }
 
+    /// <summary>一码多品：服务端带回整组候选，首条是目录胜出项（与真实接口的口径一致）。</summary>
+    public void FoundCandidates(string lookupCode, params SellableItemDto[] candidates)
+    {
+        Pending(lookupCode).TrySetResult(new RemoteLookupRefreshResult(
+            candidates[0].StoreCode, lookupCode, Found: true, candidates[0], DeletedCount: 0, candidates));
+    }
+
     public void NotFound(string lookupCode)
     {
         Pending(lookupCode).TrySetResult(new RemoteLookupRefreshResult("S001", lookupCode, Found: false, Item: null, DeletedCount: 1));
@@ -108,7 +115,8 @@ internal sealed class TerminalHarness : IDisposable
     public TerminalHarness(
         TimeProvider? timeProvider = null,
         TimeProvider? viewModelTimeProvider = null,
-        bool remoteIgnoresCancellation = false)
+        bool remoteIgnoresCancellation = false,
+        int heldOrderCount = 0)
     {
         Cart = new PosCartService();
         Index = new LocalSellableItemIndex();
@@ -133,7 +141,8 @@ internal sealed class TerminalHarness : IDisposable
             onHoldOrderAsync: () => Task.FromResult<Guid?>(null),
             onRecallOrderAsync: () => Task.CompletedTask,
             onOpenReturns: () => { },
-            timeProvider: viewModelTimeProvider);
+            timeProvider: viewModelTimeProvider,
+            heldOrderTodayCountService: new FakeHeldOrderTodayCountService { Count = heldOrderCount });
     }
 
     public PosCartService Cart { get; }

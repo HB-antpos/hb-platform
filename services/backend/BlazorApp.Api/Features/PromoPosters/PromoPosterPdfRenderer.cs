@@ -5,40 +5,59 @@ namespace BlazorApp.Api.Features.PromoPosters;
 
 /// <summary>
 /// 把海报规格排成 PDF：
-/// - 不拼版：每张海报单独一页，页面为该海报的实际纸张尺寸；
-/// - 拼版：A4 每张一页；A5 两张拼一页（A4 横向）、A6 四张（A4 纵向）、A7 八张（A4 横向），格子之间画虚线裁切线。
+/// - 不拼版：每张海报单独一页，页面为该海报的实际纸张尺寸（横版页面横放，A3 即整页 A3）；
+/// - 拼版：A4 每张一页；A5 两张、A6 四张、A7 八张拼到一张 A4，格子之间画虚线裁切线；横版的行列与 A4 朝向正好与竖版互换；
+///   A3 拆成两张 A4 连打后拼接（见 <see cref="PromoPosterA3Tiler"/>）。
 /// A 系列纸张正好对半分，拼版后没有缝隙；海报自带 4–6mm 白边，裁切线落在白边上，普通打印机的不可打印区也不会切到内容。
+/// 拼版时按「尺寸 + 方向」分组（保持首次出现的顺序），不同组不会排在同一页。
 /// </summary>
 public static class PromoPosterPdfRenderer
 {
-    private const float MmToPt = 72f / 25.4f;
+    internal const float MmToPt = 72f / 25.4f;
     private static readonly BaseColor CutLine = PosterCanvas.Hex("#98A2B3");
 
     /// <summary>纸张尺寸（毫米，纵向）。</summary>
-    private static (float W, float H) PaperMm(PromoPosterSize size) => size switch
+    internal static (float W, float H) PaperMm(PromoPosterSize size) => size switch
     {
+        PromoPosterSize.A3 => (297, 420),
         PromoPosterSize.A4 => (210, 297),
         PromoPosterSize.A5 => (148, 210),
         PromoPosterSize.A6 => (105, 148),
         _ => (74, 105),
     };
 
-    /// <summary>拼版方式：每页几列几行、A4 是否横放。</summary>
-    internal static (int Cols, int Rows, bool Landscape) Imposition(PromoPosterSize size) => size switch
+    /// <summary>海报成品尺寸（毫米）：横版宽高互换。</summary>
+    internal static (float W, float H) PosterMm(PromoPosterSize size, PromoPosterOrientation orientation)
     {
-        PromoPosterSize.A4 => (1, 1, false),
-        PromoPosterSize.A5 => (2, 1, true),
-        PromoPosterSize.A6 => (2, 2, false),
-        _ => (4, 2, true),
-    };
+        var (w, h) = PaperMm(size);
+        return orientation == PromoPosterOrientation.Landscape ? (h, w) : (w, h);
+    }
 
-    /// <summary>预计页数，供 App 展示与测试断言。</summary>
+    /// <summary>
+    /// A4 至 A7 的拼版方式：每张 A4 几列几行、A4 是否横放。横版海报的行列与 A4 朝向和竖版正好互换
+    /// （例如 A5 竖版两张并排在横放的 A4 上，A5 横版两张上下叠在竖放的 A4 上）。A3 不走这里。
+    /// </summary>
+    internal static (int Cols, int Rows, bool Landscape) Imposition(PromoPosterSize size, PromoPosterOrientation orientation = PromoPosterOrientation.Portrait)
+    {
+        var (cols, rows, landscape) = size switch
+        {
+            PromoPosterSize.A4 => (1, 1, false),
+            PromoPosterSize.A5 => (2, 1, true),
+            PromoPosterSize.A6 => (2, 2, false),
+            PromoPosterSize.A7 => (4, 2, true),
+            _ => throw new ArgumentOutOfRangeException(nameof(size), size, "A3 拆成两张 A4，不按格子拼版"),
+        };
+        return orientation == PromoPosterOrientation.Landscape ? (rows, cols, !landscape) : (cols, rows, landscape);
+    }
+
+    /// <summary>预计页数，供 App 展示与测试断言；必须与 Render 实际输出一致。</summary>
     public static int CountPages(IReadOnlyList<PromoPosterSpec> specs, bool impose)
     {
         if (!impose) return specs.Count;
-        return specs.GroupBy(s => s.Size).Sum(g =>
+        return specs.GroupBy(s => (s.Size, s.Orientation)).Sum(g =>
         {
-            var (cols, rows, _) = Imposition(g.Key);
+            if (g.Key.Size == PromoPosterSize.A3) return g.Count() * PromoPosterA3Tiler.PagesPerPoster;
+            var (cols, rows, _) = Imposition(g.Key.Size, g.Key.Orientation);
             return (int)Math.Ceiling(g.Count() / (double)(cols * rows));
         });
     }
@@ -72,19 +91,25 @@ public static class PromoPosterPdfRenderer
         {
             foreach (var spec in specs)
             {
-                var page = PageRect(spec.Size, landscapeA4: false);
+                var page = PosterPageRect(spec);
                 NewPage(page);
                 PaintPoster(writer.DirectContent, spec, 0, page.Height, page.Width, page.Height, logo);
             }
         }
         else
         {
-            // 按尺寸分组（保持首次出现的顺序），每组依次铺满拼版页
-            foreach (var group in specs.GroupBy(s => s.Size))
+            // 按「尺寸 + 方向」分组（保持首次出现的顺序），每组依次铺满拼版页
+            foreach (var group in specs.GroupBy(s => (s.Size, s.Orientation)))
             {
-                var (cols, rows, landscape) = Imposition(group.Key);
-                var sheet = group.Key == PromoPosterSize.A4 ? PageRect(PromoPosterSize.A4, false) : PageRect(PromoPosterSize.A4, landscape);
-                var (cellWmm, cellHmm) = PaperMm(group.Key);
+                if (group.Key.Size == PromoPosterSize.A3)
+                {
+                    foreach (var spec in group) PromoPosterA3Tiler.Render(writer, spec, logo, NewPage);
+                    continue;
+                }
+
+                var (cols, rows, landscape) = Imposition(group.Key.Size, group.Key.Orientation);
+                var sheet = A4Rect(landscape);
+                var (cellWmm, cellHmm) = PosterMm(group.Key.Size, group.Key.Orientation);
                 var cellW = cellWmm * MmToPt;
                 var cellH = cellHmm * MmToPt;
                 var gridX = (sheet.Width - cols * cellW) / 2;
@@ -111,30 +136,58 @@ public static class PromoPosterPdfRenderer
         return stream.ToArray();
     }
 
+    /// <summary>第一页尺寸：拼版时第一组就是第一张海报所在的组。</summary>
     private static Rectangle FirstPageSize(IReadOnlyList<PromoPosterSpec> specs, bool impose)
     {
-        var size = specs[0].Size;
-        if (!impose || size == PromoPosterSize.A4) return PageRect(size, false);
-        return PageRect(PromoPosterSize.A4, Imposition(size).Landscape);
+        var spec = specs[0];
+        if (!impose) return PosterPageRect(spec);
+        if (spec.Size == PromoPosterSize.A3) return PromoPosterA3Tiler.SheetRect(spec);
+        return A4Rect(Imposition(spec.Size, spec.Orientation).Landscape);
     }
 
-    private static Rectangle PageRect(PromoPosterSize size, bool landscapeA4)
+    private static Rectangle RectMm(float wMm, float hMm) => new(wMm * MmToPt, hMm * MmToPt);
+
+    internal static Rectangle A4Rect(bool landscape) => landscape ? RectMm(297, 210) : RectMm(210, 297);
+
+    private static Rectangle PosterPageRect(PromoPosterSpec spec)
     {
-        var (w, h) = PaperMm(size);
-        return landscapeA4 ? new Rectangle(h * MmToPt, w * MmToPt) : new Rectangle(w * MmToPt, h * MmToPt);
+        var (w, h) = PosterMm(spec.Size, spec.Orientation);
+        return RectMm(w, h);
+    }
+
+    /// <summary>设计稿像素尺寸：A3 沿用 A4 的版式参数（整体放大），横版宽高互换。</summary>
+    internal static (float W, float H) DesignSize(PromoPosterSpec spec)
+    {
+        switch (spec.Style)
+        {
+            case PromoPosterStyle.Classic:
+            {
+                var t = ClassicPosterPainter.For(spec.Size, spec.Landscape);
+                return (t.W, t.H);
+            }
+            case PromoPosterStyle.Modern:
+            {
+                var t = ModernPosterPainter.For(spec.Size, spec.Landscape);
+                return (t.W, t.H);
+            }
+            case PromoPosterStyle.Christmas:
+            case PromoPosterStyle.Halloween:
+            {
+                var t = SeasonalPosterLayout.For(spec.Size, spec.Landscape);
+                return (t.W, t.H);
+            }
+            default:
+            {
+                var t = LowInkPosterPainter.For(spec.Size, spec.Landscape);
+                return (t.W, t.H);
+            }
+        }
     }
 
     /// <summary>在 (left, top) 起、宽高为 w×h 点的格子里画一张海报；设计像素按宽高较小比例缩放并居中。</summary>
-    private static void PaintPoster(PdfContentByte cb, PromoPosterSpec spec, float left, float top, float w, float h, Image? logo)
+    internal static void PaintPoster(PdfContentByte cb, PromoPosterSpec spec, float left, float top, float w, float h, Image? logo)
     {
-        var (designW, designH) = spec.Style switch
-        {
-            PromoPosterStyle.Classic => (ClassicPosterPainter.For(spec.Size).W, ClassicPosterPainter.For(spec.Size).H),
-            PromoPosterStyle.Modern => (ModernPosterPainter.For(spec.Size).W, ModernPosterPainter.For(spec.Size).H),
-            PromoPosterStyle.Christmas => (ChristmasPosterPainter.For(spec.Size).W, ChristmasPosterPainter.For(spec.Size).H),
-            PromoPosterStyle.Halloween => (HalloweenPosterPainter.For(spec.Size).W, HalloweenPosterPainter.For(spec.Size).H),
-            _ => (LowInkPosterPainter.For(spec.Size).W, LowInkPosterPainter.For(spec.Size).H),
-        };
+        var (designW, designH) = DesignSize(spec);
         var scale = Math.Min(w / designW, h / designH);
         var offsetX = left + (w - designW * scale) / 2;
         var offsetTop = top - (h - designH * scale) / 2;

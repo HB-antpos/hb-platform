@@ -4,12 +4,18 @@ import { act, render, waitFor } from "@testing-library/react-native";
 import PaymentRoute from "../../../app/payment";
 
 import type { PosAuthorizedFulfilmentActionResult } from "@/core/runtime/production-pos-service-composition";
+import {
+  clearPaymentComplete,
+  getPaymentComplete,
+} from "@/features/payments/payment-complete-handoff";
+import { takePendingSalesScan } from "@/ui/scanner/pending-scan-handoff";
 
 let mockRuntime: any;
 let mockActiveCashier: any;
 let mockParams: any;
 let mockPaymentScreenProps: any;
 const mockClearActiveCashier = jest.fn();
+const mockScannerRouter = Object.freeze({ kind: "scanner-router" });
 const mockCreateRegularPresenter = jest.fn();
 const mockCreateInstallmentPresenter = jest.fn();
 const mockPrepareInstallmentCreate = jest.fn();
@@ -23,6 +29,19 @@ const mockReprintCurrentReceipt = jest.fn<
   (orderGuid: string) => Promise<PosAuthorizedFulfilmentActionResult>
 >();
 let mockRegularPresenters: any[];
+
+let mockBleScanOptions: any;
+let mockHidCaptureProps: any;
+// 扫码路由桥依赖真实导航容器；路由测试只关心页面把码交给了谁，所以替换成可调用的 mock。
+jest.mock("@/ui/scanner/scanner-route-bridge", () => ({
+  RouteHidScannerCapture: (props: unknown) => {
+    mockHidCaptureProps = props;
+    return null;
+  },
+  useRouteBleScan: (options: unknown) => {
+    mockBleScanOptions = options;
+  },
+}));
 
 jest.mock("expo-router", () => {
   const React = jest.requireActual<typeof import("react")>("react");
@@ -121,6 +140,7 @@ jest.mock("@/ui/screens/bootstrap-screen", () => {
 
 beforeEach(() => {
   jest.clearAllMocks();
+  clearPaymentComplete();
   mockParams = {
     checkoutIntentId: "123e4567-e89b-42d3-a456-426614174000",
     revision: "7",
@@ -159,6 +179,28 @@ beforeEach(() => {
   mockRuntime = readyRuntime();
 });
 
+test("付款页拿到扫码路由器：购物券码弹窗靠它接收蓝牙扫码枪", async () => {
+  const screen = await render(<PaymentRoute />);
+
+  await waitFor(() =>
+    expect(mockPaymentScreenProps?.scanner).toBe(mockScannerRouter),
+  );
+  await screen.unmount();
+});
+
+test("分期移交：付款页把未结分期动作移交到恢复中心后回到收银页继续下一单", async () => {
+  const screen = await render(<PaymentRoute />);
+  await waitFor(() => {
+    expect(screen.getByTestId("payment-screen")).toBeTruthy();
+  });
+  expect(typeof mockPaymentScreenProps.onParkedForRecovery).toBe("function");
+  mockRouterDismissTo.mockClear();
+  mockPaymentScreenProps.onParkedForRecovery();
+  expect(mockRouterDismissTo).toHaveBeenCalledTimes(1);
+  expect(mockRouterDismissTo).toHaveBeenCalledWith("/sales");
+  await screen.unmount();
+});
+
 test("普通交易经统一 facade 只传最小 checkout entry", async () => {
   const screen = await render(<PaymentRoute />);
 
@@ -179,9 +221,7 @@ test("普通交易经统一 facade 只传最小 checkout entry", async () => {
   expect(mockRuntime.services.payments.providers).toBeUndefined();
 
   mockPaymentScreenProps.onBack();
-  mockPaymentScreenProps.onComplete("order-not-used-by-route");
-  expect(mockRouterDismissTo).toHaveBeenNthCalledWith(1, "/sales");
-  expect(mockRouterDismissTo).toHaveBeenNthCalledWith(2, "/sales");
+  expect(mockRouterDismissTo.mock.calls).toEqual([["/sales"]]);
 });
 
 test.each([
@@ -208,6 +248,53 @@ test.each([
   ).resolves.toBe(expected);
   expect(mockReprintCurrentReceipt).toHaveBeenCalledTimes(1);
   expect(mockReprintCurrentReceipt).toHaveBeenCalledWith("order-guid-exact");
+  await screen.unmount();
+});
+
+// 分期支付完成页：成功页上的「订单号」是分期单号，按订单补打必然查不到订单 → 打印失败。
+// 分期入口必须走分期自己的补打（2026-12-02 POS_1042_0047 分期续付「小票打印失败」）。
+test("分期支付成功页打印走分期补打，不走按订单补打；失败映射为 failed", async () => {
+  mockParams = {
+    flow: "installment-repayment",
+    installmentGuid: "dbcbda80-82dc-4b87-852e-1ceff0aec7fe",
+  };
+  const reprintInstallmentReceipt = jest.fn<(guid: string) => Promise<void>>();
+  reprintInstallmentReceipt.mockResolvedValue(undefined);
+  mockRuntime.services.installments.reprintInstallmentReceipt = reprintInstallmentReceipt;
+  const screen = await render(<PaymentRoute />);
+  await waitFor(() => {
+    expect(screen.getByTestId("payment-screen")).toBeTruthy();
+  });
+
+  expect(typeof mockPaymentScreenProps.onPrintReceipt).toBe("function");
+  await expect(
+    mockPaymentScreenProps.onPrintReceipt("dbcbda80-82dc-4b87-852e-1ceff0aec7fe"),
+  ).resolves.toBe("completed");
+  expect(reprintInstallmentReceipt).toHaveBeenCalledWith(
+    "dbcbda80-82dc-4b87-852e-1ceff0aec7fe",
+  );
+  expect(mockReprintCurrentReceipt).not.toHaveBeenCalled();
+
+  reprintInstallmentReceipt.mockRejectedValueOnce(
+    Object.assign(new Error("offline"), { code: "PRINTER_OFFLINE" }),
+  );
+  await expect(
+    mockPaymentScreenProps.onPrintReceipt("dbcbda80-82dc-4b87-852e-1ceff0aec7fe"),
+  ).resolves.toBe("failed");
+  await screen.unmount();
+});
+
+test("分期入口但运行时没有分期补打能力时，成功页保持打印禁用（不退回按订单补打）", async () => {
+  mockParams = {
+    flow: "installment-repayment",
+    installmentGuid: "dbcbda80-82dc-4b87-852e-1ceff0aec7fe",
+  };
+  const screen = await render(<PaymentRoute />);
+  await waitFor(() => {
+    expect(screen.getByTestId("payment-screen")).toBeTruthy();
+  });
+  expect(mockPaymentScreenProps.onPrintReceipt).toBeUndefined();
+  expect(mockReprintCurrentReceipt).not.toHaveBeenCalled();
   await screen.unmount();
 });
 
@@ -618,6 +705,7 @@ function readyRuntime() {
   return {
     state: { phase: "ready", device: "authorized-online" },
     services: {
+      scanner: { router: mockScannerRouter },
       payments: {
         status: "available",
         createPresenter: mockCreateRegularPresenter,
@@ -666,3 +754,146 @@ function createMockPresenter(destroy: jest.Mock): any {
     },
   };
 }
+
+test("付款完成、切回收银页途中扫到商品码：交给收银页自动加购；支付进行中不启用扫码捕获", async () => {
+  takePendingSalesScan();
+  const screen = await render(<PaymentRoute />);
+  await waitFor(() => {
+    expect(screen.getByTestId("payment-screen")).toBeTruthy();
+  });
+
+  // 支付进行中有金额 / 礼券输入框，隐藏的扫码输入框不能抢焦点。
+  expect(mockHidCaptureProps.path).toBe("/payment");
+  expect(mockHidCaptureProps.context).toBe("product");
+  expect(mockHidCaptureProps.enabled).toBe(false);
+
+  await act(async () => {
+    mockRegularPresenters[0].setState(successState({ orderGuid: "order-1" }));
+  });
+  expect(mockHidCaptureProps.enabled).toBe(true);
+
+  const onScan = mockHidCaptureProps.onScan;
+  onScan("9313559558795", "ble");
+  expect(mockRouterDismissTo).toHaveBeenCalledWith("/sales");
+  expect(takePendingSalesScan()).toMatchObject({
+    value: "9313559558795",
+    source: "ble",
+  });
+  // 回调引用在重渲染间保持稳定，否则每次渲染都会释放 / 重新申请扫码租约。
+  await act(async () => {
+    mockRegularPresenters[0].setState({ busy: false });
+  });
+  expect(mockHidCaptureProps.onScan).toBe(onScan);
+  await screen.unmount();
+});
+
+// ---- 付款完成：交给收银页并立即返回 ----
+
+const COMPLETED_ORDER_GUID = "6f1d2c4e-8a3b-4f7e-9c21-5b0e7f3a9c2e";
+const INSTALLMENT_GUID = "dbcbda80-82dc-4b87-852e-1ceff0aec7fe";
+
+function successState(overrides: Record<string, unknown> = {}) {
+  return {
+    phase: "success",
+    orderGuid: COMPLETED_ORDER_GUID,
+    total: { currency: "AUD", cents: 4_780 },
+    remaining: { currency: "AUD", cents: 0 },
+    tenders: [{ tenderGuid: "t1", method: "cash" }],
+    checkout: {
+      cash: { tenderedCents: 5_000, appliedCents: 4_780, changeCents: 220 },
+    },
+    ...overrides,
+  };
+}
+
+test("付款完成：把金额和找零交给收银页并立即返回；同一单后续状态更新不重复交接", async () => {
+  const screen = await render(<PaymentRoute />);
+  await waitFor(() => {
+    expect(screen.getByTestId("payment-screen")).toBeTruthy();
+  });
+  // 付款进行中：不交接、不跳转。
+  expect(getPaymentComplete()).toBeNull();
+  expect(mockRouterDismissTo).not.toHaveBeenCalled();
+
+  await act(async () => {
+    // 成功状态先到、busy 稍后才复位：不等 busy。
+    mockRegularPresenters[0].setState(successState({ busy: true }));
+  });
+  expect(getPaymentComplete()).toEqual({
+    orderGuid: COMPLETED_ORDER_GUID,
+    ledger: "regular",
+    cashier: mockActiveCashier,
+    totalCents: 4_780,
+    summary: {
+      paidCents: 4_780,
+      tenderedCents: 5_000,
+      changeCents: 220,
+      methods: ["cash"],
+    },
+  });
+  expect(getPaymentComplete()?.cashier).toBe(mockActiveCashier);
+  expect(mockRouterDismissTo.mock.calls).toEqual([["/sales"]]);
+
+  // 收银员已经在收银页关掉卡片，付款页迟到的状态更新不能把它又叫出来。
+  clearPaymentComplete();
+  await act(async () => {
+    mockRegularPresenters[0].setState({ busy: false });
+  });
+  expect(getPaymentComplete()).toBeNull();
+  expect(mockRouterDismissTo).toHaveBeenCalledTimes(1);
+  await screen.unmount();
+});
+
+test("分期付款完成：按分期账本交接（打印走分期补打、没有小票二维码）", async () => {
+  mockParams = {
+    flow: "installment-repayment",
+    installmentGuid: INSTALLMENT_GUID,
+  };
+  let installmentPresenter: any;
+  mockCreateInstallmentPresenter.mockImplementation(() => {
+    installmentPresenter = createMockPresenter(mockDestroyInstallmentPresenter);
+    return installmentPresenter;
+  });
+  const screen = await render(<PaymentRoute />);
+  await waitFor(() => {
+    expect(screen.getByTestId("payment-screen")).toBeTruthy();
+  });
+  await act(async () => {
+    installmentPresenter.setState(
+      successState({
+        orderGuid: INSTALLMENT_GUID,
+        // 首付 / 续付后仍有余额：已收金额只算这次付掉的部分。
+        remaining: { currency: "AUD", cents: 2_780 },
+        tenders: [{ tenderGuid: "t1", method: "card" }],
+        checkout: {
+          cash: { tenderedCents: 0, appliedCents: 0, changeCents: 0 },
+        },
+      }),
+    );
+  });
+  expect(getPaymentComplete()).toMatchObject({
+    orderGuid: INSTALLMENT_GUID,
+    ledger: "installment",
+    summary: {
+      paidCents: 2_000,
+      tenderedCents: 0,
+      changeCents: 0,
+      methods: ["card"],
+    },
+  });
+  expect(mockRouterDismissTo).toHaveBeenCalledWith("/sales");
+  await screen.unmount();
+});
+
+test("没有订单号的成功状态不交接，也不离开付款页", async () => {
+  const screen = await render(<PaymentRoute />);
+  await waitFor(() => {
+    expect(screen.getByTestId("payment-screen")).toBeTruthy();
+  });
+  await act(async () => {
+    mockRegularPresenters[0].setState(successState({ orderGuid: null }));
+  });
+  expect(getPaymentComplete()).toBeNull();
+  expect(mockRouterDismissTo).not.toHaveBeenCalled();
+  await screen.unmount();
+});

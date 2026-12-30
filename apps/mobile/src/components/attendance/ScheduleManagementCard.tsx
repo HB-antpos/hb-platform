@@ -9,6 +9,8 @@ import {
   ScrollView,
   StyleSheet,
   View,
+  type ViewInstance,
+  type ScrollViewInstance,
 } from "react-native";
 import {
   Button,
@@ -522,9 +524,9 @@ export function ScheduleManagementCard({
   }>({ move: () => undefined, release: () => undefined, finish: () => undefined, tick: () => undefined });
   const dragGhost = useRef(new Animated.ValueXY({ x: 0, y: 0 })).current;
   const lastTouchRef = useRef({ x: 0, y: 0 });
-  const wrapperRefs = useRef<Record<GridVariant, View | null>>({ card: null, fullscreen: null });
-  const contentRefs = useRef<Record<GridVariant, View | null>>({ card: null, fullscreen: null });
-  const scrollRefs = useRef<Record<GridVariant, ScrollView | null>>({ card: null, fullscreen: null });
+  const wrapperRefs = useRef<Record<GridVariant, ViewInstance | null>>({ card: null, fullscreen: null });
+  const contentRefs = useRef<Record<GridVariant, ViewInstance | null>>({ card: null, fullscreen: null });
+  const scrollRefs = useRef<Record<GridVariant, ScrollViewInstance | null>>({ card: null, fullscreen: null });
   const scrollXRef = useRef<Record<GridVariant, number>>({ card: 0, fullscreen: 0 });
   // 只在长按拿起后才接管手势，平时点按、滚动完全不受影响
   const dragPanResponder = useRef(
@@ -687,6 +689,8 @@ export function ScheduleManagementCard({
     (userGuid: string) => boardNames.get(userGuid) ?? nameOfUser(userGuid),
     [boardNames, nameOfUser],
   );
+  // 导出图按屏幕看板同一套员工色取色（按全名分配，切换昵称 / 全名不换色）
+  const colorOfStaff = useCallback((userGuid: string) => staffColors.get(userGuid), [staffColors]);
   const boardDays = useMemo(() => groupScheduleBoardDays(days, schedules, boardNameOf), [boardNameOf, days, schedules]);
   const staffLegend = useMemo(() => buildStaffLegend(schedules, boardNameOf), [boardNameOf, schedules]);
   const freeByDay = useMemo(
@@ -2582,9 +2586,12 @@ export function ScheduleManagementCard({
     </View>
   );
 
+  // 导出图（按天分列的看板）：名字跟随看板当前的昵称 / 全名，只含已发布的上班班次、不含年龄
   const exportSheetProps = {
     days,
-    rows,
+    schedules,
+    nameOf: boardNameOf,
+    colorOf: colorOfStaff,
     storeCode,
     storeLabel,
     weekStartDate,
@@ -3056,7 +3063,7 @@ const styles = StyleSheet.create({
     color: HB_COLORS.textSecondary,
   },
   panelBackdrop: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
     backgroundColor: "rgba(16,24,40,0.32)",
   },
   primaryAction: {

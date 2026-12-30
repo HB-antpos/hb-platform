@@ -1,4 +1,5 @@
 using BlazorApp.Api.Features.PosReceipts;
+using BlazorApp.Shared.Constants;
 using Xunit;
 
 namespace BlazorApp.Api.Tests;
@@ -255,6 +256,129 @@ public sealed class PosReceiptTests
         Assert.False(PosReceiptShareTokens.TryNormalize(null, out _));
 
         Assert.Equal("https://hotbargain.vip/r/7K2M9QXD4TBH", PosReceiptShareTokens.BuildUrl("https://hotbargain.vip/", "7K2M9QXD4TBH"));
+    }
+
+    [Fact]
+    public void 收银机派生令牌_固定测试向量_同单同令牌_换单或换密钥都不同()
+    {
+        // 测试向量：密钥为字节 0..31，订单 GUID 固定。大屏平板（TypeScript）的实现用同一组向量对齐，
+        // 这里的期望值一旦要改，平板端必须同步改，否则两端算出的令牌对不上、二维码全部打不开。
+        var secret = Enumerable.Range(0, 32).Select(value => (byte)value).ToArray();
+        var orderGuid = Guid.Parse("6f1d2c4e-8a3b-4f7e-9c21-5b0e7f3a9c2e");
+
+        var token = PosReceiptTokenFormat.DeriveForOrder(secret, orderGuid);
+
+        Assert.Equal("PVB5A3S1KCWH", token);
+        Assert.Equal(
+            "e053b655bf75d6aa9ae964d414955aa25380e60e502e88c229e044d5ecb91d83",
+            PosReceiptTokenFormat.Hash(token));
+        // 派生出来的令牌必须能通过公开接口的规范化检查。
+        Assert.True(PosReceiptShareTokens.TryNormalize(token, out var normalized));
+        Assert.Equal(token, normalized);
+
+        // 同一台设备对同一张订单永远是同一个令牌（上传重试、事后再显示二维码都靠这一点）。
+        Assert.Equal(token, PosReceiptTokenFormat.DeriveForOrder(secret, orderGuid));
+        // 换一张订单、或换一台设备（密钥不同），令牌都不同。
+        Assert.NotEqual(token, PosReceiptTokenFormat.DeriveForOrder(secret, Guid.Parse("6f1d2c4e-8a3b-4f7e-9c21-5b0e7f3a9c2f")));
+        var otherSecret = secret.ToArray();
+        otherSecret[0] ^= 0x01;
+        Assert.NotEqual(token, PosReceiptTokenFormat.DeriveForOrder(otherSecret, orderGuid));
+
+        // 密钥太短直接拒绝，避免弱密钥悄悄上线。
+        Assert.Throws<ArgumentException>(() => PosReceiptTokenFormat.DeriveForOrder(new byte[16], orderGuid));
+    }
+
+    [Fact]
+    public void 收银机令牌_未撤销且未超过有效天数才可用()
+    {
+        var created = new DateTime(2026, 12, 1, 0, 0, 0, DateTimeKind.Utc);
+        var link = new PosReceiptDeviceLink("6f1d2c4e-8a3b-4f7e-9c21-5b0e7f3a9c2e", created, RevokedAtUtc: null);
+
+        Assert.True(PosReceiptDeviceLinkRules.IsUsable(link, created, lifetimeDays: 90));
+        Assert.True(PosReceiptDeviceLinkRules.IsUsable(link, created.AddDays(90).AddSeconds(-1), lifetimeDays: 90));
+        // 恰好到期那一刻起失效，与员工链接的 ExpiresAtUtc <= now 同一口径。
+        Assert.False(PosReceiptDeviceLinkRules.IsUsable(link, created.AddDays(90), lifetimeDays: 90));
+        // 员工「重新生成链接」会把它撤销，撤销后立即不可用。
+        Assert.False(PosReceiptDeviceLinkRules.IsUsable(
+            link with { RevokedAtUtc = created.AddMinutes(5) }, created.AddMinutes(6), lifetimeDays: 90));
+    }
+
+    [Fact]
+    public void 现金单存有找零_付款行之后补实收与找零两行()
+    {
+        // 净额 23.85：刷卡 20.00 + 现金 3.85，顾客现金给了 5.00，找零 1.15。
+        var source = Sale() with { CashSettlement = new PosOrderCashSettlement(5.00m, 1.15m) };
+
+        var lines = TextOf(PosReceiptBuilder.Build(source, shareUrl: null, includeBankReceipt: false));
+
+        var cashRow = Array.IndexOf(lines, "Cash".PadRight(30) + "$3.85".PadLeft(12));
+        Assert.True(cashRow > 0);
+        Assert.Equal("Cash Tendered".PadRight(30) + "$5.00".PadLeft(12), lines[cashRow + 1]);
+        Assert.Equal("Change".PadRight(30) + "$1.15".PadLeft(12), lines[cashRow + 2]);
+        // 只多出这两行，其余与没有找零数据时逐行一致。
+        var withoutChange = TextOf(PosReceiptBuilder.Build(Sale(), shareUrl: null, includeBankReceipt: false));
+        Assert.Equal(withoutChange, lines.Where((_, index) => index != cashRow + 1 && index != cashRow + 2).ToArray());
+    }
+
+    [Fact]
+    public void 刚好付清印零找零_实收证明不了时只印找零()
+    {
+        var exact = TextOf(PosReceiptBuilder.Build(
+            Sale() with { CashSettlement = new PosOrderCashSettlement(3.85m, 0m) }, shareUrl: null, includeBankReceipt: false));
+        var changeOnly = TextOf(PosReceiptBuilder.Build(
+            Sale() with { CashSettlement = new PosOrderCashSettlement(null, 1.15m) }, shareUrl: null, includeBankReceipt: false));
+        // 实收小于找零是脏数据：不印实收，找零照印。
+        var tenderedBelowChange = TextOf(PosReceiptBuilder.Build(
+            Sale() with { CashSettlement = new PosOrderCashSettlement(1.00m, 1.15m) }, shareUrl: null, includeBankReceipt: false));
+
+        Assert.Contains("Cash Tendered".PadRight(30) + "$3.85".PadLeft(12), exact);
+        Assert.Contains("Change".PadRight(30) + "$0.00".PadLeft(12), exact);
+        Assert.DoesNotContain(changeOnly, line => line.StartsWith("Cash Tendered", StringComparison.Ordinal));
+        Assert.Contains("Change".PadRight(30) + "$1.15".PadLeft(12), changeOnly);
+        Assert.DoesNotContain(tenderedBelowChange, line => line.StartsWith("Cash Tendered", StringComparison.Ordinal));
+        Assert.Contains("Change".PadRight(30) + "$1.15".PadLeft(12), tenderedBelowChange);
+    }
+
+    [Fact]
+    public void 没有现金付款_退款单_找零为负_都不印找零()
+    {
+        var settlement = new PosOrderCashSettlement(5.00m, 1.15m);
+        // 纯刷卡单：即使库里有找零也不印。
+        var cardOnly = Sale(payments =>
+        {
+            payments.Clear();
+            payments.Add(new(2, 23.85m, "VISA ****4321"));
+        }) with { CashSettlement = settlement };
+        // 退款单：净额为负。
+        var refund = Sale(payments =>
+        {
+            payments.Clear();
+            payments.Add(new(1, -5.00m, null));
+        }) with { TotalAmount = -5.00m, DiscountAmount = 0m, CashSettlement = settlement };
+        var negativeChange = Sale() with { CashSettlement = new PosOrderCashSettlement(5.00m, -1.15m) };
+
+        foreach (var source in new[] { cardOnly, refund, negativeChange })
+        {
+            var lines = TextOf(PosReceiptBuilder.Build(source, shareUrl: null, includeBankReceipt: false));
+            Assert.DoesNotContain(lines, line => line.StartsWith("Cash Tendered", StringComparison.Ordinal));
+            Assert.DoesNotContain(lines, line => line.StartsWith("Change", StringComparison.Ordinal));
+        }
+    }
+
+    [Fact]
+    public void 找零查询只按订单号取一行()
+    {
+        Assert.Contains("FROM [dbo].[POSM_OrderCashSettlement]", PosmOrderCashSettlementStore.FindSql);
+        Assert.Contains("WHERE [OrderGuid] = @OrderGuid", PosmOrderCashSettlementStore.FindSql);
+        Assert.Contains("TOP (1)", PosmOrderCashSettlementStore.FindSql);
+    }
+
+    [Fact]
+    public void 收银机令牌查询只按哈希取一行_撤销只动未撤销的行()
+    {
+        Assert.Contains("WHERE [TokenHash] = @TokenHash", PosmReceiptDeviceLinkStore.FindSql);
+        Assert.Contains("TOP (1)", PosmReceiptDeviceLinkStore.FindSql);
+        Assert.Contains("WHERE [OrderGuid] = @OrderGuid AND [RevokedAtUtc] IS NULL", PosmReceiptDeviceLinkStore.RevokeSql);
     }
 
     [Theory]

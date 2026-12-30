@@ -6,6 +6,7 @@ namespace BlazorApp.Api.Interfaces.React
     {
         Task<GridResponseDto<AdvertisementListDto>> GetGridAsync(AdvertisementGridRequestDto request);
         Task<ApiResponse<List<AdvertisementStoreOptionDto>>> GetStoreOptionsAsync();
+        Task<ApiResponse<List<AdvertisementDeviceOptionDto>>> GetDeviceOptionsAsync();
         Task<ApiResponse<AdvertisementDetailDto>> GetByIdAsync(string id);
         Task<ApiResponse<AdvertisementDetailDto>> CreateAsync(CreateAdvertisementDto dto);
         Task<ApiResponse<AdvertisementDetailDto>> UpdateAsync(

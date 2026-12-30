@@ -651,6 +651,10 @@ export type StoreOrderPasteAction = 'replace' | 'append' | 'skip'
 export interface StoreOrderBatchLookupItem {
   lookupCode: string
   product?: StoreOrderProductItem
+  /** 命中的是商品主档里的非仓库商品；旧后端不返回。 */
+  isNonWarehouseProduct?: boolean
+  /** 同一个码对应多个非仓库商品时的候选，此时 product 为空，需要用户选定。 */
+  candidates?: StoreOrderProductItem[] | null
 }
 
 export interface StoreOrderScanLookupResult {
@@ -825,9 +829,14 @@ export interface PasteReplaceStoreOrderLinesPayload {
   targetField: StoreOrderPasteTargetField
   items: Array<{
     productCode: string
+    /** 写入目标是发货数量时，负数 = 导入退货行（需 Warehouse.StoreOrderReturn 且必须带 returnReason）。 */
     quantity: number
     importPrice?: number
     action?: StoreOrderPasteAction
+    /** 仅退货行（quantity < 0）携带。 */
+    returnReason?: StoreOrderReturnReason
+    returnDisposition?: StoreOrderReturnDisposition
+    returnNote?: string
   }>
 }
 

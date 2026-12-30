@@ -16,6 +16,9 @@ import type { FaceGateReport, FaceStoreProfile, FaceStoreProfileListItem } from 
 import { createLatestGuard, formatDateTime } from '../FaceCameras/logic'
 import {
   DATE_FORMAT,
+  PROFILE_ENGINE_LOCAL,
+  PROFILE_ENGINE_OPTIONS,
+  PROFILE_ENGINE_TENCENT,
   PROFILE_MODE_CAPTURE,
   PROFILE_MODE_MATCH,
   PROFILE_MODE_OPTIONS,
@@ -168,6 +171,27 @@ function ProfileForm({ context, profile, onSaved }: ProfileFormProps) {
               const option = PROFILE_MODE_OPTIONS.find((candidate) => candidate.value === getFieldValue('mode'))
               return option ? (
                 <Typography.Paragraph type="secondary" style={{ marginTop: -8 }}>
+                  {t(option.hintKey)}
+                </Typography.Paragraph>
+              ) : null
+            }}
+          </Form.Item>
+
+          {/* 比对引擎：与「运行模式」同一种控件（三选一 + 下方一行说明当前选项的后果）。引擎决定这家店的人脸发往哪里。 */}
+          <Form.Item name="engine" label={t('faceMatch.profile.fields.engine')}>
+            <Radio.Group optionType="button" buttonStyle="solid">
+              {PROFILE_ENGINE_OPTIONS.map((option) => (
+                <Radio.Button key={option.value} value={option.value}>
+                  {t(option.labelKey)}
+                </Radio.Button>
+              ))}
+            </Radio.Group>
+          </Form.Item>
+          <Form.Item noStyle shouldUpdate={(prev, next) => prev.engine !== next.engine}>
+            {({ getFieldValue }) => {
+              const option = PROFILE_ENGINE_OPTIONS.find((candidate) => candidate.value === getFieldValue('engine'))
+              return option ? (
+                <Typography.Paragraph type={option.value === PROFILE_ENGINE_LOCAL ? 'warning' : 'secondary'} style={{ marginTop: -8 }}>
                   {t(option.hintKey)}
                 </Typography.Paragraph>
               ) : null
@@ -484,6 +508,9 @@ export default function ProfilesTab({ context }: { context: FaceMatchTabContext 
             {record.staffExclusionEnabled ? <Tag>{t('faceMatch.profile.fields.staffExclusionEnabled')}</Tag> : null}
             {record.trafficDedupEnabled ? <Tag>{t('faceMatch.profile.fields.trafficDedupEnabled')}</Tag> : null}
             {record.unwelcomeListEnabled ? <Tag>{t('faceMatch.profile.fields.unwelcomeListEnabled')}</Tag> : null}
+            {/* 只有在档案里明确选了引擎才打标记；跟随系统配置的门店不显示，避免每行都多一个标签。 */}
+            {record.engine === PROFILE_ENGINE_LOCAL ? <Tag color="blue">{t('faceMatch.profile.engine.local')}</Tag> : null}
+            {record.engine === PROFILE_ENGINE_TENCENT ? <Tag color="blue">{t('faceMatch.profile.engine.tencent')}</Tag> : null}
             {/* 合规记录缺口（不阻塞启用）：列表里始终可见的红色标记，条数与档案页各 facet 提示之和一致。 */}
             {record.gateWarningCount > 0 ? <Tag color="red">{t('faceMatch.profile.overview.warningTag', { count: record.gateWarningCount })}</Tag> : null}
           </Space>

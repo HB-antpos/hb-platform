@@ -7,6 +7,7 @@ import {
 import * as Sharing from "expo-sharing";
 import { useEffect, useMemo, useRef, useState } from "react";
 
+import { reportSwallowedError } from "@/core/logging/swallowed-error-log";
 import { usePosRuntime } from "@/core/runtime/pos-runtime-context";
 import {
   AppUpdateRecoveryScreen,
@@ -89,7 +90,8 @@ export default function UpdateRecoveryRoute() {
       .then((snapshot) => {
         if (active) setRuntimeSnapshot(snapshot);
       })
-      .catch(() => {
+      .catch((error: unknown) => {
+        reportSwallowedError({ area: "update-recovery", action: "read-snapshot", error });
         if (active) setFailed(true);
       });
     return () => {
@@ -124,7 +126,8 @@ export default function UpdateRecoveryRoute() {
         void shareUpdateRecoverySnapshot(
           serializeAppUpdateRecoverySnapshot(snapshot),
         )
-          .catch(() => {
+          .catch((error: unknown) => {
+            reportSwallowedError({ area: "update-recovery", action: "export-snapshot", error });
             if (mountedRef.current) setExportError(true);
           })
           .finally(() => {

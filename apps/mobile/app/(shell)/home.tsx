@@ -4,14 +4,13 @@ import {
   Pressable,
   StyleSheet,
   TextInput,
-  useWindowDimensions,
   View,
+  type TextInputInstance,
 } from "react-native";
 import { MaterialCommunityIcons } from "@expo/vector-icons";
 import { useQuery } from "@tanstack/react-query";
 import { CameraView } from "expo-camera";
-import { type Href, useRouter } from "expo-router";
-import { useFocusEffect, useIsFocused } from "@react-navigation/native";
+import { type Href, useRouter, useFocusEffect, useIsFocused } from "expo-router";
 import {
   Button,
   Card,
@@ -24,6 +23,7 @@ import {
   TextInput as PaperTextInput,
 } from "react-native-paper";
 import { SafeAreaView } from "react-native-safe-area-context";
+import { BleScannerStatusButton } from "@/modules/scanner/ble/BleScannerStatusButton";
 import { AnimatedEmptyStateGraphic } from "@/components/ui/AnimatedEmptyStateGraphic";
 import { BusinessSheet } from "@/components/ui/BusinessSheet";
 import { EmptyState } from "@/components/ui/EmptyState";
@@ -86,6 +86,7 @@ import {
 } from "@/modules/scanner/camera-sheet-session";
 import { useHidBarcodeScanner } from "@/modules/scanner/use-hid-barcode-scanner";
 import { useScanResult } from "@/modules/scanner/use-scan-result";
+import { ScanCaseQuantitySheet } from "@/modules/scanner/ScanCaseQuantitySheet";
 import { useVisibleSearchScannerInput } from "@/modules/scanner/use-visible-search-scanner-input";
 import { ScanResultPicker } from "@/components/ui/ScanResultPicker";
 import type {
@@ -105,6 +106,7 @@ import { usePreorderGate } from "@/modules/preorder/use-preorder-gate";
 import { useAuthStore } from "@/store/auth-store";
 import { resolveLocalizedErrorMessage } from "@/shared/i18n/error-message";
 import { useAppTranslation } from "@/shared/i18n/use-app-translation";
+import { useContentWidth } from "@/shared/layout/WideContentFrame";
 import { HB_COLORS } from "@/shared/theme/tokens";
 
 const HOME_PAGE_SIZE = 18;
@@ -186,7 +188,8 @@ function AutoAddToggle({ label, value, accessibilityLabel, onToggle }: AutoAddTo
 export default function Home() {
   const isFocused = useIsFocused();
   const { t, language } = useAppTranslation(["home", "common", "supplyNotice"]);
-  const { width: windowWidth } = useWindowDimensions();
+  // iPad 上页面居中成内容栏，列数和紧凑行都按内容栏宽度判断，而不是整窗宽度；其余设备两者相等。
+  const windowWidth = useContentWidth();
   const productColumns = resolveHomeProductColumns(windowWidth);
   const router = useRouter();
   const {
@@ -525,6 +528,8 @@ export default function Home() {
   );
   const hidScanner = useHidBarcodeScanner({
     enabled: isFocused,
+    // 箱码件数弹层自己收扫码枪，页面不能再抢焦点或同时处理。
+    paused: Boolean(scanResult.casePrompt),
     onScan: handleHidScan,
   });
   const pauseHiddenScannerFocus = useCallback(() => {
@@ -858,7 +863,7 @@ export default function Home() {
     [handleHidScan],
   );
   const visibleSearchScanner = useVisibleSearchScannerInput<
-    React.ElementRef<typeof Searchbar>
+    TextInputInstance
   >({
     value: searchInput,
     onChangeText: handleSearchInputChange,
@@ -1238,6 +1243,8 @@ export default function Home() {
               </View>
             </View>
           </Pressable>
+          {/* 蓝牙枪状态：仅配对过 BLE 扫码枪时显示，休眠时点一下即重连。 */}
+          <BleScannerStatusButton />
           <Pressable
             accessibilityRole="button"
             accessibilityLabel={
@@ -1412,7 +1419,7 @@ export default function Home() {
         columnWrapperStyle={productColumns > 1 ? styles.columnWrapper : undefined}
         contentContainerStyle={styles.listContent}
         keyboardShouldPersistTaps="handled"
-        ListHeaderComponent={listHeader}
+        ListHeaderComponent={listHeader ?? undefined}
         ListEmptyComponent={
           supplyLookup.items.length ? (
             <View testID="home-supply-status-list">
@@ -1506,7 +1513,7 @@ export default function Home() {
                 {t("pagination.next")}
               </Button>
             </View>
-          ) : null
+          ) : undefined
         }
         renderItem={({ item }) => (
           <OrderProductRow
@@ -1809,6 +1816,7 @@ export default function Home() {
         visible={
           cameraVisible &&
           !scanResult.selectionState &&
+          !scanResult.casePrompt &&
           !cameraSelectionConfirming &&
           !cameraScanHandling
         }
@@ -1947,6 +1955,12 @@ export default function Home() {
             }
           }
         }}
+      />
+
+      <ScanCaseQuantitySheet
+        prompt={scanResult.casePrompt}
+        onDismiss={scanResult.dismissCasePrompt}
+        onConfirm={(quantity) => void scanResult.confirmCaseQuantity(quantity)}
       />
 
       {hidScanner.mode === "textInput" && hidScanner.textInputProps ? (

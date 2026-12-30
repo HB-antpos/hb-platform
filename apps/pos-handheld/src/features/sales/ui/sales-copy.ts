@@ -63,6 +63,7 @@ export const salesEnglishCopy = {
   "catalog.scanHint":
     'Tapping the search field keeps HID-only input and submits scans with Enter. For touch or Chinese input, tap the "Keyboard" button above.',
   "catalog.verifying": "Verifying items…",
+  "catalog.updating": "Catalog updating, scans may be slower",
   "catalog.noResults": "No matching products",
   "catalog.searching": "Searching…",
   "catalog.resultsTitle": "Search results",
@@ -152,6 +153,7 @@ export const salesEnglishCopy = {
   "summary.checkoutOnline": "Card / voucher",
   "summary.goToPayment": "Go to payment",
   "summary.checkoutDisabled": "Add an item to continue",
+  "summary.completeZeroTotal": "Complete $0.00 sale",
   "cash.title": "Cash payment",
   "cash.amountDue": "Amount due",
   "cash.tendered": "Cash tendered",
@@ -161,6 +163,10 @@ export const salesEnglishCopy = {
   "cash.cancel": "Back",
   "cash.confirm": "Confirm cash",
   "cash.confirming": "Saving sale…",
+  "cash.zeroTitle": "Complete $0.00 sale",
+  "cash.zeroHint":
+    "This sale totals $0.00, so no payment is needed. Confirming saves the order and prints the receipt when a printer is set up.",
+  "cash.confirmZero": "Complete sale",
   "discount.title": "Line discount",
   "discount.hint": "Choose a manager-approved quick discount.",
   "discount.amount": "Amount",
@@ -196,6 +202,7 @@ export const salesEnglishCopy = {
   "clearCart.cancel": "Keep sale",
   "success.eyebrow": "SALE COMMITTED",
   "success.title": "Cash sale saved",
+  "success.titleZero": "Sale saved",
   "success.order": "Order {{orderGuid}}",
   "success.change": "Change due",
   "success.syncOnline": "Queued for reliable backend sync.",
@@ -218,6 +225,8 @@ export const salesEnglishCopy = {
   "error.networkUnavailable":
     "Network connection failed. Check the device connection and try again.",
   "error.productAddFailed": "The product could not be added.",
+  "error.openItemUnavailable":
+    "Open item is not in this device's catalog yet. Wait for the catalog download to finish, or check the network, then try again.",
   "error.terminalRecoveryRequired":
     "A held-sale recovery is still pending on this terminal. Open Held sales and recover or return it before continuing.",
   "error.authorizationDenied":
@@ -229,6 +238,10 @@ export const salesEnglishCopy = {
   "error.invalidDiscount":
     "Enter a valid discount amount or a percent from 0 to 100.",
   "error.emptyCart": "Add an item before checkout.",
+  "error.totalNotPayable":
+    "The total is negative, so this sale cannot be checked out. Check the discounts and prices.",
+  "error.zeroPriceItem":
+    "The cart contains an item priced at $0.00. Update its price or remove it before checkout.",
   "error.cashInvalid": "Enter a valid cash amount with up to two decimals.",
   "error.cashInsufficient": "Cash tendered is less than the amount due.",
   "error.cashFailed":
@@ -309,6 +322,7 @@ const salesChineseCopy = {
   "catalog.scanHint":
     "点击搜索框默认只接收 HID 扫码，并以回车提交；触摸或中文输入请点击上方“键盘”按钮。",
   "catalog.verifying": "正在核验商品…",
+  "catalog.updating": "商品目录更新中，扫码可能稍慢",
   "catalog.noResults": "没有匹配商品",
   "catalog.searching": "正在搜索…",
   "catalog.resultsTitle": "商品搜索结果",
@@ -395,6 +409,7 @@ const salesChineseCopy = {
   "summary.checkoutOnline": "银行卡 / 礼券",
   "summary.goToPayment": "跳转支付",
   "summary.checkoutDisabled": "加入商品后继续",
+  "summary.completeZeroTotal": "完成 0 元订单",
   "cash.title": "现金付款",
   "cash.amountDue": "应收金额",
   "cash.tendered": "实收现金",
@@ -404,6 +419,10 @@ const salesChineseCopy = {
   "cash.cancel": "返回",
   "cash.confirm": "确认现金",
   "cash.confirming": "正在保存交易…",
+  "cash.zeroTitle": "完成 0 元订单",
+  "cash.zeroHint":
+    "本单合计 $0.00，无需收款。确认后直接保存订单，已配置打印机时会打印小票。",
+  "cash.confirmZero": "确认完成",
   "discount.title": "单行折扣",
   "discount.hint": "请选择已获主管授权的快捷折扣。",
   "discount.amount": "按金额",
@@ -436,6 +455,7 @@ const salesChineseCopy = {
   "clearCart.cancel": "保留交易",
   "success.eyebrow": "交易已提交",
   "success.title": "现金交易已保存",
+  "success.titleZero": "订单已保存",
   "success.order": "订单 {{orderGuid}}",
   "success.change": "应找金额",
   "success.syncOnline": "已进入可靠补传队列。",
@@ -453,6 +473,8 @@ const salesChineseCopy = {
   "error.searchFailed": "商品搜索失败，请重试。",
   "error.networkUnavailable": "网络连接失败，请检查网络连接后重试。",
   "error.productAddFailed": "商品无法加入购物车。",
+  "error.openItemUnavailable":
+    "本机商品库里还没有「无码商品」，请等商品库下载完成或检查网络后再试。",
   "error.terminalRecoveryRequired":
     "此终端仍有一笔取单恢复未完成。请前往挂单管理，选择“恢复取单”或“退回待取”后再继续收银。",
   "error.authorizationDenied": "此操作需要主管授权。",
@@ -462,6 +484,10 @@ const salesChineseCopy = {
   "error.priceTooHigh": "价格不能超过 {{max}}。",
   "error.invalidDiscount": "请输入有效折扣金额，或 0 至 100 的百分比。",
   "error.emptyCart": "请先加入商品再结账。",
+  "error.totalNotPayable":
+    "合计为负数，无法结账。请检查折扣与价格。",
+  "error.zeroPriceItem":
+    "购物车里有单价为 $0.00 的商品，请先改价或删除后再结账。",
   "error.cashInvalid": "请输入最多两位小数的有效现金金额。",
   "error.cashInsufficient": "实收现金少于应收金额。",
   "error.cashFailed": "交易未确认，请核对错误后再试。",

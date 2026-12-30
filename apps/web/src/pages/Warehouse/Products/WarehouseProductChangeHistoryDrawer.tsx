@@ -27,6 +27,13 @@ import {
   isWarehouseProductChangeHistoryAbortError,
 } from './WarehouseProductChangeHistoryDrawer.logic'
 import { MeasuredTable } from '../../../components/MeasuredTable'
+import { registerPageMessages } from '../../../i18n/registerPageMessages'
+import changeHistoryMessagesEn from './changeHistoryMessages.en.json'
+import changeHistoryMessagesZh from './changeHistoryMessages.zh.json'
+
+// 后来新增的来源名称放在这份随抽屉一起懒加载的文案里，不占首屏语言包。
+// 由抽屉自己注册：仓库商品页和货柜明细两处打开修改记录都能显示出来。
+registerPageMessages({ zh: changeHistoryMessagesZh, en: changeHistoryMessagesEn })
 
 const CHANGE_HISTORY_PAGE_SIZE = 20
 

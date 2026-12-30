@@ -4,6 +4,7 @@ import test from "node:test";
 
 import { CurrentCashierSession } from "./current-cashier-session";
 import {
+  InstallmentPaymentAdapterError,
   ProductionInstallmentPaymentAdapter,
   type InstallmentApprovedPaymentMaterial,
   type InstallmentCashSettlement,
@@ -1244,6 +1245,78 @@ test("手动刷卡只用于续付：创建分期的首付不接受 manual-card",
   assert.equal(harness.payments.authorizeCalls, 0);
 });
 
+test("分期开单扣首付前先过服务端拒收规则：0 元行 / 超长文本 / 行合计不符一律不扣款、不建 action", async () => {
+  const baseInput = {
+    draftRevision: 1,
+    customerName: "Customer",
+    customerPhone: "0400000000",
+    note: null,
+    downPaymentCents: 2_000,
+    method: "voucher" as const,
+    voucherReference: "VOUCHER-CODE-ONLY",
+    voucherReservationToken: null,
+  };
+  const zero = { currency: "AUD", cents: 0 };
+  const cases: ReadonlyArray<
+    Readonly<{
+      name: string;
+      linePatch?: Record<string, unknown>;
+      input?: Record<string, unknown>;
+    }>
+  > = [
+    { name: "0 元行（服务端 line amount must be greater than zero）", linePatch: { unitPrice: zero, actualAmount: zero } },
+    { name: "行金额为 0（整行 100% 折扣）", linePatch: { actualAmount: zero } },
+    { name: "数量为 0", linePatch: { quantity: "0" } },
+    { name: "行合计与总额不符", linePatch: { actualAmount: { currency: "AUD", cents: 4_000 } } },
+    { name: "商品编码超过 50", linePatch: { productCode: "P".repeat(51) } },
+    { name: "商品名超过 255", linePatch: { displayName: "N".repeat(256) } },
+    { name: "客户姓名超过 100", input: { customerName: "C".repeat(101) } },
+    { name: "客户电话超过 40", input: { customerPhone: "0".repeat(41) } },
+    { name: "备注超过 500", input: { note: "x".repeat(501) } },
+  ];
+  for (const testCase of cases) {
+    const harness = createHarness();
+    harness.cart.linePatch = testCase.linePatch ?? {};
+    const workflow = workflowOf(harness.runtime.createPresenter());
+    await assert.rejects(
+      workflow.create({ ...baseInput, ...testCase.input }),
+      (error: unknown) =>
+        error instanceof InstallmentWorkflowError &&
+        error.code === "invalid-create-input",
+      testCase.name,
+    );
+    // 一定发生在扣款之前：没有 action、没有券 / 通道调用、没有提交服务端。
+    assert.equal(harness.actionStore.getCurrent(), null, testCase.name);
+    assert.equal(harness.actionStore.createdCandidates.length, 0, testCase.name);
+    assert.equal(harness.voucherIntents.calls.length, 0, testCase.name);
+    assert.equal(harness.payments.beginCalls, 0, testCase.name);
+  }
+});
+
+test("分期开单：正好在服务端列宽上限的内容照常通过（不误伤）", async () => {
+  const harness = createHarness();
+  harness.cart.linePatch = {
+    productCode: "P".repeat(50),
+    lookupCode: "L".repeat(50),
+    itemNumber: "I".repeat(50),
+    displayName: "N".repeat(255),
+  };
+  const workflow = workflowOf(harness.runtime.createPresenter());
+
+  await workflow.create({
+    draftRevision: 1,
+    customerName: "C".repeat(100),
+    customerPhone: "0".repeat(40),
+    note: "x".repeat(500),
+    downPaymentCents: 2_000,
+    method: "voucher",
+    voucherReference: "VOUCHER-CODE-ONLY",
+    voucherReservationToken: null,
+  });
+
+  assert.equal(harness.actionStore.createdCandidates.length, 1);
+});
+
 test("原设备主管明确未收现后安全释放 ProviderPending/Unknown，且不批准、不 commit、不生成新身份", async () => {
   for (const remoteStatus of ["ProviderPending", "Unknown"] as const) {
     const harness = createHarness({ repaymentClaimPrepareProviderV1: true });
@@ -2258,6 +2331,48 @@ test("分期提货响应显示名变更时仍按稳定操作事实结算", async
   assert.equal(await pickedUp.runtime.hasRecoveryRequired(), false);
 });
 
+test("提货 / 作废回包时间经 SQL datetime 舍入后差几毫秒仍按同一次操作结算，不进恢复", async () => {
+  // 回归：服务端把时间写进 datetime 列（1/300 秒精度），回包毫秒值与冻结命令相差 2~3 ms。
+  // 旧实现用严格相等，约 7 成提货 / 作废抛错进恢复，且 lifecycle 只有 Completed 一种结案，整台设备卡死。
+  for (const skewMs of [3, -3, 2, 1]) {
+    const voided = createHarness();
+    voided.api.lifecycleTimestampSkewMs = skewMs;
+    await workflowOf(voided.runtime.createPresenter()).void({
+      installmentGuid: "installment-1",
+      reason: "duplicate",
+    });
+    assert.equal(voided.api.voidCalls.length, 1, `作废 skew=${skewMs}`);
+    assert.equal(await voided.runtime.hasRecoveryRequired(), false, `作废 skew=${skewMs}`);
+
+    const pickedUp = createHarness();
+    pickedUp.api.detailsResponse = details({ status: "PaidOff" });
+    pickedUp.api.lifecycleTimestampSkewMs = skewMs;
+    await workflowOf(pickedUp.runtime.createPresenter()).confirmPickup({
+      installmentGuid: "installment-1",
+      note: null,
+    });
+    assert.equal(pickedUp.api.pickupCalls.length, 1, `提货 skew=${skewMs}`);
+    assert.equal(await pickedUp.runtime.hasRecoveryRequired(), false, `提货 skew=${skewMs}`);
+  }
+});
+
+test("提货回包时间与冻结命令相差远超服务端精度时仍视为不一致并进入恢复", async () => {
+  const pickedUp = createHarness();
+  pickedUp.api.detailsResponse = details({ status: "PaidOff" });
+  pickedUp.api.lifecycleTimestampSkewMs = 5_000;
+  await assert.rejects(
+    workflowOf(pickedUp.runtime.createPresenter()).confirmPickup({
+      installmentGuid: "installment-1",
+      note: null,
+    }),
+    (error) =>
+      error instanceof Error &&
+      "code" in error &&
+      error.code === "payment-recovery-required",
+  );
+  assert.equal(await pickedUp.runtime.hasRecoveryRequired(), true);
+});
+
 test("分期提货备注在冻结前 trim/空白转 null，回包丢失重启后原样复用", async () => {
   for (const [inputNote, expectedNote] of [
     ["  Customer collected at dock  ", "Customer collected at dock"],
@@ -2565,6 +2680,61 @@ test("单次 mutation 更新快照时不会把第 101 条以后的本机历史�
     true,
   );
   assert.equal(harness.cache.all().length, 151);
+});
+
+test("现金首付和现金还款把实收与找零带给服务端；刷卡或没有实收时请求不带这两个字段", async () => {
+  // 现金首付：首付 20、顾客递 50 → 实收 50、找零 30。
+  const cashCreate = createHarness();
+  await workflowOf(cashCreate.runtime.createPresenter()).create({
+    draftRevision: 1,
+    customerName: "Customer",
+    customerPhone: "0400000000",
+    note: null,
+    downPaymentCents: 2_000,
+    method: "cash",
+    voucherReference: null,
+    voucherReservationToken: null,
+    cashTenderedCents: 5_000,
+  });
+  assert.equal(cashCreate.api.createCalls.length, 1);
+  assert.equal(cashCreate.api.createCalls[0]?.downPayment.amountCents, 2_000);
+  assert.equal(cashCreate.api.createCalls[0]?.downPayment.cashTenderedCents, 5_000);
+  assert.equal(cashCreate.api.createCalls[0]?.downPayment.cashChangeCents, 3_000);
+
+  // 代金券首付：没有实收概念，请求不带。
+  const voucherCreate = createHarness();
+  await workflowOf(voucherCreate.runtime.createPresenter()).create({
+    draftRevision: 1,
+    customerName: "Customer",
+    customerPhone: "0400000000",
+    note: null,
+    downPaymentCents: 2_000,
+    method: "voucher",
+    voucherReference: "VOUCHER-CODE-ONLY",
+    voucherReservationToken: null,
+  });
+  const voucherDownPayment = voucherCreate.api.createCalls[0]?.downPayment;
+  assert.ok(voucherDownPayment);
+  assert.equal("cashTenderedCents" in voucherDownPayment, false);
+  assert.equal("cashChangeCents" in voucherDownPayment, false);
+
+  // 现金还款（认领提交）：还 10、顾客递 20 → 实收 20、找零 10；刚好付清时找零 0 也带。
+  for (const [tendered, change] of [[2_000, 1_000], [1_000, 0]] as const) {
+    const repayment = createHarness({ repaymentClaimPrepareProviderV1: true });
+    const workflow = workflowOf(repayment.runtime.createPresenter());
+    await workflow.prepareCashRepayment?.({
+      installmentGuid: "installment-1",
+      amountCents: 1_000,
+      method: "cash",
+      voucherReference: null,
+      voucherReservationToken: null,
+      cashTenderedCents: tendered,
+    });
+    await workflow.confirmPreparedCashRepayment?.();
+    assert.equal(repayment.api.commitClaimCalls.length, 1);
+    assert.equal(repayment.api.commitClaimCalls[0]?.cashTenderedCents, tendered);
+    assert.equal(repayment.api.commitClaimCalls[0]?.cashChangeCents, change);
+  }
 });
 
 test("create 在后端失败后以同一 action 恢复，绝不重复扣款且不清车", async () => {
@@ -3483,6 +3653,90 @@ test("首次退款在 provider 前拒绝跨设备分期，但同设备正常流�
   assert.equal(allowed.api.cancelCalls.length, 1);
 });
 
+/** 他机开单、现金原付款的详情：开了跨机取消后界面允许发起，真实的凭据导入器却导不进来。 */
+function otherDeviceCashDetails(): InstallmentDetails {
+  return details({
+    deviceCode: "DEVICE-OTHER",
+    payments: [
+      {
+        paymentGuid: "20000000-0000-4000-8000-000000000001",
+        method: "cash",
+        amountCents: 2_000,
+        status: "Recorded",
+        recordedAtIso: "2026-07-28T08:00:00.000Z",
+        cashierId: "CASHIER-1",
+        deviceCode: "DEVICE-OTHER",
+        cardType: null,
+        maskedCardNumber: null,
+      },
+    ],
+  });
+}
+
+function enableCrossDeviceCancelRefund(harness: ReturnType<typeof createHarness>) {
+  harness.api.capabilities = Object.freeze({
+    ...harness.api.capabilities,
+    crossDeviceCancelRefundEnabled: true,
+  }) as InstallmentRepaymentCapabilities;
+}
+
+test("取消并退款：建退款计划就失败（原付款凭据导不进来，如他机分期单）且没碰过 provider 时，释放中央占用并结案，不留双边 Unknown", async () => {
+  // 以前：claim 已是 RefundPending 才发现导不进来 → 两边都 Unknown；Unknown 只能由发起机恢复、
+  // 不会超时，而本机只要有一条恢复不了的分期动作就整台卖不了货。现在：provider 没被碰过，
+  // 退款确定没发生，应把中央 claim 与本地 action 一并结案，让原开单设备还能正常取消。
+  const harness = createHarness({
+    paymentOutcomes: ["throw"],
+    paymentThrowError: new InstallmentPaymentAdapterError(
+      "INSTALLMENT_REFUND_PROVENANCE_INVALID",
+      "Installment refund provenance is invalid.",
+      { providerUntouched: true },
+    ),
+  });
+  enableCrossDeviceCancelRefund(harness);
+  harness.api.detailsResponse = otherDeviceCashDetails();
+  const presenter = harness.runtime.createPresenter();
+  // 界面层的「他机可取消」开关是 load() 时读进来的，必须先 load 才与真实使用一致。
+  await presenter.load();
+  await presenter.select("installment-1");
+
+  await presenter.cancelWithRefund();
+
+  assert.equal(harness.payments.beginCalls, 1);
+  assert.ok(harness.events.includes("cancel-claim-resolve:Declined"));
+  assert.ok(!harness.events.includes("cancel-claim-resolve:Unknown"));
+  assert.equal(harness.api.cancelClaim?.status, "Declined");
+  assert.equal(await harness.runtime.hasRecoveryRequired(), false);
+  assert.equal(
+    presenter.getState().statusCode,
+    "cancel-refund-unavailable",
+  );
+});
+
+test("取消并退款：无法证明没碰过 provider 的失败（普通传输错误 / 未打 providerUntouched 的适配器错误）仍保持双边 Unknown", async () => {
+  const unproven: readonly Error[] = [
+    new Error("provider transport failed"),
+    new InstallmentPaymentAdapterError(
+      "INSTALLMENT_REFUND_PROVENANCE_INVALID",
+      "Installment refund provenance is invalid.",
+    ),
+  ];
+  for (const error of unproven) {
+    const harness = createHarness({
+      paymentOutcomes: ["throw"],
+      paymentThrowError: error,
+    });
+    const presenter = harness.runtime.createPresenter();
+    await presenter.select("installment-1");
+
+    await presenter.cancelWithRefund();
+
+    assert.equal(presenter.getState().statusCode, "payment-recovery-required");
+    assert.equal(harness.api.cancelClaim?.status, "Unknown");
+    assert.ok(!harness.events.includes("cancel-claim-resolve:Declined"));
+    assert.equal(await harness.runtime.hasRecoveryRequired(), true);
+  }
+});
+
 test("cancel claim 返回异常详情后恢复只读取同一 claim，不再重退 provider", async () => {
   const harness = createHarness({
     cancelResultMode: "active-without-refund",
@@ -3550,6 +3804,8 @@ class ScriptedPayments implements InstallmentMutationPaymentPort {
   public providerAvailability: readonly PaymentProviderAvailability[] = [];
   public cashSettlementState: "Prepared" | "Approved" | "Missing" = "Prepared";
   public readonly actions: InstallmentPaymentAction[] = [];
+  /** outcome 为 "throw" 时抛出的错误；缺省是普通传输错误（无法证明没碰过 provider）。 */
+  public throwError: Error = new Error("provider transport failed");
   public readonly prepareBindings: {
     provider: string;
     providerAttemptId: string;
@@ -3661,7 +3917,7 @@ class ScriptedPayments implements InstallmentMutationPaymentPort {
         ? this.outcomes.shift()
         : this.outcomes[0] ?? "approved";
     if (outcome === "unknown") return { kind: "unknown" as const };
-    if (outcome === "throw") throw new Error("provider transport failed");
+    if (outcome === "throw") throw this.throwError;
     if (outcome === "declined") {
       return action.kind === "cancel-refund"
         ? { kind: "declined" as const, allRefundsDeclined: this.cancelAllRefundsDeclined }
@@ -4078,6 +4334,9 @@ class FakeCart {
     this.revision += 1;
   }
 
+  /** 测试用：覆盖默认商品行的字段（数量 / 单价 / 行金额 / 编码文本等），用来构造服务端会拒收的开单内容。 */
+  public linePatch: Readonly<Record<string, unknown>> = {};
+
   private snapshot() {
     const cart = {
       revision: this.revision,
@@ -4098,6 +4357,7 @@ class FakeCart {
           returnSourceKey: null,
           originalOrderGuid: null,
           originalOrderDetailGuid: null,
+          ...this.linePatch,
         },
       ],
       subtotal: { currency: "AUD", cents: 5_000 },
@@ -4150,6 +4410,8 @@ class ScriptedApi {
   public pickupTransportFailsOnce = false;
   public lifecycleCashierNameOverride: string | undefined;
   public lifecycleVoidReasonOverride: string | undefined;
+  /** 模拟服务端 SQL Server datetime（1/300 秒）舍入：提货 / 作废回包的时间与冻结命令相差这么多毫秒。 */
+  public lifecycleTimestampSkewMs = 0;
   public capabilities: InstallmentRepaymentCapabilities;
   public claimCreateErrorCode: string | null;
   public claimCreateErrorStatus: number;
@@ -4615,7 +4877,7 @@ class ScriptedApi {
       status: "Cancelled",
       cancellationInfo: {
         kind: "VoidCancel",
-        cancelledAtIso: Reflect.get(command, "voidedAtIso"),
+        cancelledAtIso: this.skewIso(Reflect.get(command, "voidedAtIso")),
         cancelledBy:
           this.lifecycleCashierNameOverride ??
           Reflect.get(command, "cashierName"),
@@ -4629,6 +4891,11 @@ class ScriptedApi {
     }
     return result;
   }
+  private skewIso(iso: string): string {
+    return this.lifecycleTimestampSkewMs === 0
+      ? iso
+      : new Date(Date.parse(iso) + this.lifecycleTimestampSkewMs).toISOString();
+  }
   public async confirmPickup(command: { installmentGuid: string }) {
     this.pickupCalls.push(command);
     const result = details({
@@ -4636,7 +4903,7 @@ class ScriptedApi {
       deviceCode: this.detailsResponse?.deviceCode ?? DEVICE_CODE,
       status: "PickedUp",
       pickupInfo: {
-        pickedUpAtIso: Reflect.get(command, "confirmedAtIso"),
+        pickedUpAtIso: this.skewIso(Reflect.get(command, "confirmedAtIso")),
         pickedUpBy:
           this.lifecycleCashierNameOverride ??
           Reflect.get(command, "cashierName"),
@@ -4680,6 +4947,8 @@ function createHarness(options: Readonly<{
     events: string[],
   ) => InstallmentMutationPaymentPort;
   cancelAllRefundsDeclined?: boolean;
+  /** paymentOutcome 为 "throw" 时抛出的错误对象。 */
+  paymentThrowError?: Error;
   permissions?: readonly string[];
   receiptReprint?: InstallmentReceiptReprintRuntimePort;
   refundVoucherPrinter?: Readonly<{
@@ -4749,6 +5018,9 @@ function createHarness(options: Readonly<{
     options.paymentPrepareFails ?? false,
     options.cancelAllRefundsDeclined ?? true,
   );
+  if (options.paymentThrowError) {
+    scriptedPayments.throwError = options.paymentThrowError;
+  }
   const payments = options.paymentsFactory?.(actionStore, events) ?? scriptedPayments;
   let id = 0;
   const dependencies: ProductionInstallmentRuntimeDependencies = {

@@ -2,8 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Alert, FlatList, Pressable, RefreshControl, StyleSheet, TextInput, View } from "react-native";
 import { ActivityIndicator, Button, Snackbar, Text } from "react-native-paper";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { useRouter } from "expo-router";
-import { useIsFocused } from "@react-navigation/native";
+import { useRouter, useIsFocused } from "expo-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { MaterialCommunityIcons } from "@expo/vector-icons";
 import { EmptyState } from "@/components/ui/EmptyState";
@@ -45,6 +44,7 @@ import {
   emptyDestinationForm,
   formatLocalTime,
   isUnusedBlank,
+  normalizeRemark,
   palletDisplayState,
   sameCode,
   toDestinationRequest,
@@ -52,7 +52,8 @@ import {
   type PalletDisplayState,
 } from "../packing-logic";
 import { usePackPreferences } from "../pack-preferences";
-import { PACKING_BATCH_LIST, PACKING_LOCATE, cartonRoute, palletRoute, printCartonLabel, receiveRoute } from "../pack-print";
+import { printCartonLabel } from "../pack-print";
+import { usePackRoutes, usePackSide } from "../use-pack-side";
 import { usePackScope } from "../use-pack-scope";
 import {
   WAREHOUSE_OWNER_CODE,
@@ -65,6 +66,7 @@ import {
 } from "../types";
 import { DestinationSheet } from "../components/DestinationSheet";
 import { OwnerBar } from "../components/OwnerBar";
+import { UnitMeta } from "../components/UnitMeta";
 import { destinationText } from "../components/destination-text";
 import { Chip, ChipRow, PACK_COLORS, ScanBar, Segmented, Tag, UnitRow, packStyles, type Tone } from "../components/pack-ui";
 
@@ -77,6 +79,10 @@ type HomeTab = "cartons" | "pallets" | "incoming";
 export function PackingHomeScreen() {
   const { t, language } = useAppTranslation("packing");
   const router = useRouter();
+  // 跳转留在当前入口（仓库打包 / 分店打包）的路由栈里。
+  const routes = usePackRoutes();
+  // 两个入口共用这个首页：标题跟着入口走（仓库打包 / 分店打包）。
+  const homeTitle = t(usePackSide() === "warehouse" ? "home.titleWarehouse" : "home.title");
   const queryClient = useQueryClient();
   const focused = useIsFocused();
   const user = useAuthStore((state) => state.user);
@@ -156,7 +162,7 @@ export function PackingHomeScreen() {
         setKeyword("");
         if (lookup?.canReceive) {
           playScanFeedbackSound("found");
-          router.push(receiveRoute(code));
+          router.push(routes.receive(code));
           return;
         }
         if (resolved.kind === "carton") {
@@ -170,7 +176,7 @@ export function PackingHomeScreen() {
               await activateCarton(resolved.guid);
               playScanFeedbackSound("found");
               void queryClient.invalidateQueries({ queryKey: ["packing", "cartons"] });
-              router.push(cartonRoute(resolved.guid, { activated: true }));
+              router.push(routes.carton(resolved.guid, { activated: true }));
               return;
             } catch (error) {
               // 已经被别人封箱 / 启用不了：照常打开这只箱，由箱页给出状态；其他错误提示后留在首页。
@@ -183,7 +189,7 @@ export function PackingHomeScreen() {
           }
         }
         playScanFeedbackSound("found");
-        router.push(resolved.kind === "carton" ? cartonRoute(resolved.guid) : palletRoute(resolved.guid));
+        router.push(resolved.kind === "carton" ? routes.carton(resolved.guid) : routes.pallet(resolved.guid));
       } catch (error) {
         playScanFeedbackSound("not_found");
         // 404：不是箱号也不是托盘号（多半是扫到了商品码）。
@@ -197,11 +203,13 @@ export function PackingHomeScreen() {
         setResolving(false);
       }
     },
-    [language, queryClient, router, t],
+    [language, queryClient, router, routes, t],
   );
 
   const hid = useHidBarcodeScanner({
-    enabled: focused && ready && !inputFocused && !cameraVisible && !resolving && !creating && !selectMode,
+    enabled: focused && ready && !inputFocused && !cameraVisible && !creating && !selectMode,
+    // 请求在途只暂停交付、不拆原生按键监听：拆掉后连扫的下一枪会丢前几位，残码被当成新条码。
+    paused: resolving,
     onScan: handleScan,
   });
 
@@ -211,23 +219,27 @@ export function PackingHomeScreen() {
     setSheetError("");
     try {
       if (creating === "carton") {
-        const carton = await createCarton({ ownerCode: owner.code, ...toDestinationRequest(value) });
+        const carton = await createCarton({
+          ownerCode: owner.code,
+          ...toDestinationRequest(value),
+          remark: normalizeRemark(value.remark),
+        });
         setCreating(null);
-        router.push(cartonRoute(carton.cartonGuid));
+        router.push(routes.carton(carton.cartonGuid));
       } else {
-        const pallet = await createPallet({ ownerCode: owner.code, ...toDestinationRequest(value) });
+        const remark = normalizeRemark(value.remark);
+        const pallet = await createPallet({ ownerCode: owner.code, ...toDestinationRequest(value), remark });
         setCreating(null);
-        router.push(palletRoute(pallet.palletGuid));
+        router.push(routes.pallet(pallet.palletGuid));
         const consignmentNo = value.consignmentNo.trim();
-        const remark = value.remark.trim();
-        if (consignmentNo || remark) {
-          // 新建接口没有运单号 / 备注字段：托盘建好后再补写表头；失败不影响已建好的托盘，只提示去托盘页补填。
+        if (consignmentNo) {
+          // 新建接口没有运单号字段：托盘建好后再补写表头（整体覆盖，备注要一起带上）；失败不影响已建好的托盘，只提示去托盘页补填。
           try {
             await updatePalletHeader(pallet.palletGuid, {
               ...toDestinationRequest(value),
-              consignmentNo: consignmentNo || null,
+              consignmentNo,
               weightKg: null,
-              remark: remark || null,
+              remark,
             });
           } catch {
             setSnackbar(t("home.palletHeaderNotSaved"));
@@ -346,7 +358,7 @@ export function PackingHomeScreen() {
   if (!owner) {
     return (
       <SafeAreaView edges={["top", "bottom", "left", "right"]} style={packStyles.screen}>
-        <PickHeader title={t("home.title")} onBack={goBack} backLabel={t("actions.back")} />
+        <PickHeader showBleScanner title={homeTitle} onBack={goBack} backLabel={t("actions.back")} />
         <ActivityIndicator style={packStyles.loading} />
       </SafeAreaView>
     );
@@ -385,7 +397,7 @@ export function PackingHomeScreen() {
       <View style={styles.stats}>
         <Stat label={t("home.statPacking")} value={cartonCounts?.packingCount} />
         <Stat label={isWarehouse ? t("home.statStoredWarehouse") : t("home.statStored")} value={cartonCounts?.storedCount} unit={t("home.unitCarton")} />
-        <Stat label={t("home.statIncoming")} value={incomingCount} highlight onPress={() => router.push(receiveRoute())} />
+        <Stat label={t("home.statIncoming")} value={incomingCount} highlight onPress={() => router.push(routes.receive())} />
       </View>
       <View style={packStyles.buttons}>
         <Button
@@ -415,7 +427,7 @@ export function PackingHomeScreen() {
         <Button
           mode="outlined"
           icon="map-marker-question-outline"
-          onPress={() => router.push(PACKING_LOCATE)}
+          onPress={() => router.push(routes.locate)}
           style={[packStyles.button, packStyles.flex]}
           contentStyle={packStyles.buttonContent}
         >
@@ -426,7 +438,7 @@ export function PackingHomeScreen() {
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={t("home.receive")}
-          onPress={() => router.push(receiveRoute())}
+          onPress={() => router.push(routes.receive())}
           style={styles.receiveRow}
         >
           <MaterialCommunityIcons name="package-down" size={20} color={PACK_COLORS.action} />
@@ -447,7 +459,7 @@ export function PackingHomeScreen() {
           <Pressable
             accessibilityRole="button"
             accessibilityLabel={t("home.batch")}
-            onPress={() => router.push(PACKING_BATCH_LIST)}
+            onPress={() => router.push(routes.batchList)}
             style={[styles.receiveRow, styles.batchRow]}
           >
             <MaterialCommunityIcons name="tag-multiple-outline" size={20} color={PACK_COLORS.action} />
@@ -542,8 +554,8 @@ export function PackingHomeScreen() {
 
   return (
     <SafeAreaView edges={["top", "bottom", "left", "right"]} style={packStyles.screen}>
-      <PickHeader
-        title={selectMode ? t("select.title", { count: chosen.length }) : t("home.title")}
+      <PickHeader showBleScanner
+        title={selectMode ? t("select.title", { count: chosen.length }) : homeTitle}
         onBack={selectMode ? exitSelect : goBack}
         backLabel={selectMode ? t("select.exit") : t("actions.back")}
         right={
@@ -596,7 +608,7 @@ export function PackingHomeScreen() {
               selecting={selectMode}
               selected={selected.has(item.cartonGuid)}
               onPress={() =>
-                selectMode ? setSelected((current) => toggleSelected(current, item.cartonGuid)) : router.push(cartonRoute(item.cartonGuid))
+                selectMode ? setSelected((current) => toggleSelected(current, item.cartonGuid)) : router.push(routes.carton(item.cartonGuid))
               }
               onLongPress={() => startSelect(item)}
             />
@@ -608,7 +620,7 @@ export function PackingHomeScreen() {
           data={palletsQuery.data?.items ?? []}
           keyExtractor={(item) => item.palletGuid}
           renderItem={({ item }) => (
-            <PalletCard pallet={item} ownerCode={owner.code} isWarehouse={isWarehouse} onPress={() => router.push(palletRoute(item.palletGuid))} />
+            <PalletCard pallet={item} ownerCode={owner.code} isWarehouse={isWarehouse} onPress={() => router.push(routes.pallet(item.palletGuid))} />
           )}
         />
       ) : (
@@ -616,7 +628,7 @@ export function PackingHomeScreen() {
           {...listProps}
           data={incoming}
           keyExtractor={(item) => `${item.kind}:${item.guid}`}
-          renderItem={({ item }) => <IncomingCard item={item} onPress={() => router.push(receiveRoute(item.no))} />}
+          renderItem={({ item }) => <IncomingCard item={item} onPress={() => router.push(routes.receive(item.no))} />}
         />
       )}
 
@@ -655,6 +667,7 @@ export function PackingHomeScreen() {
       <DestinationSheet
         visible={creating !== null}
         kind={creating === "pallet" ? "pallet" : "carton"}
+        withRemark
         ownerCode={owner.code}
         title={creating === "pallet" ? t("home.newPalletTitle") : t("home.newCartonTitle")}
         confirmLabel={creating === "pallet" ? t("home.startPallet") : t("home.startCarton")}
@@ -798,6 +811,7 @@ function CartonCard({
             subtitle={subtitle}
             right={<Tag tone={tone} label={label} />}
           />
+          <UnitMeta unit={carton} />
         </View>
       </Pressable>
     </View>
@@ -841,7 +855,7 @@ function PalletCard({
           ? t("cartonList.atLocation", { location: pallet.locationCode })
           : destinationText(pallet.destination, t, pallet.ownerCode);
   return (
-    <View style={packStyles.cardList}>
+    <Pressable accessibilityRole="button" accessibilityLabel={`${pallet.palletNo} ${label}`} onPress={onPress} style={packStyles.cardList}>
       <UnitRow
         icon="layers-triple-outline"
         tone={PALLET_TONE[state]}
@@ -849,10 +863,9 @@ function PalletCard({
         monoTitle
         subtitle={`${t("counts.cartonPieces", { cartons: pallet.cartonCount, pieces: pallet.pieceCount })} · ${where}`}
         right={<Tag tone={PALLET_TONE[state]} label={label} />}
-        onPress={onPress}
-        accessibilityLabel={`${pallet.palletNo} ${label}`}
       />
-    </View>
+      <UnitMeta unit={pallet} />
+    </Pressable>
   );
 }
 

@@ -43,14 +43,18 @@ import {
   createLoadingPosterRow,
   createPosterDraft,
   findPosterOffer,
+  formatPosterMm,
   formatPosterMoney,
   preparePosterProducts,
+  PROMO_POSTER_A3_MM,
+  PROMO_POSTER_A3_TILED_MM,
   PROMO_POSTER_DEFAULTS_CONCURRENCY,
   PROMO_POSTER_KIND_PRIORITY,
   PROMO_POSTER_MAX_COUNT,
   PROMO_POSTER_PRICE_MAX,
   PROMO_POSTER_SIZES,
   resolvePosterKindAvailability,
+  resolvePosterPaperSize,
   resolvePosterPriceMismatch,
   runWithConcurrency,
   summarizePosterBlockers,
@@ -58,6 +62,7 @@ import {
   type PromoPosterDraft,
   type PromoPosterIssue,
   type PromoPosterKind,
+  type PromoPosterOrientation,
   type PromoPosterProduct,
   type PromoPosterRowState,
   type PromoPosterSize,
@@ -147,6 +152,8 @@ export default function PromoPosterModal({ storeCode, products, onClose }: Promo
   const [rows, setRows] = useState<PromoPosterRowState[]>(() => initial.products.map(createLoadingPosterRow))
   const [style, setStyle] = useState<PromoPosterStyle>('classic')
   const [size, setSize] = useState<PromoPosterSize>('A6')
+  // 同一批海报共用一个方向，默认竖版
+  const [orientation, setOrientation] = useState<PromoPosterOrientation>('portrait')
   const [impose, setImpose] = useState(true)
   const [showLogo, setShowLogo] = useState(true)
   const [generating, setGenerating] = useState(false)
@@ -249,6 +256,8 @@ export default function PromoPosterModal({ storeCode, products, onClose }: Promo
   const blockers = useMemo(() => summarizePosterBlockers(rows), [rows])
   const canGenerate = canGeneratePosters(blockers)
   const estimatedPages = countPosterPages(rows.length, size, impose)
+  // 拼版时一律出 A4 纸（A3 拆两张、A5–A7 拼一页），页数文案里带上纸张，避免 A3 拼版时「页数翻倍」看不懂
+  const paperSize = resolvePosterPaperSize(size, impose)
 
   const blockerText = useMemo(() => {
     if (blockers.total === 0) return t(`${I18N}.blockerEmpty`, '没有可生成的海报，请关闭后重新选择商品')
@@ -455,6 +464,7 @@ export default function PromoPosterModal({ storeCode, products, onClose }: Promo
     const body = buildPromoPosterPdfRequest(storeCode, rows, {
       style,
       size,
+      orientation,
       impose,
       showLogo,
       today: dayjs().format('YYYY-MM-DD'),
@@ -512,6 +522,32 @@ export default function PromoPosterModal({ storeCode, products, onClose }: Promo
   }
 
   const sizeOptions = PROMO_POSTER_SIZES.map((value) => ({ value, label: value }))
+  const orientationOptions: { value: PromoPosterOrientation; label: string }[] = [
+    { value: 'portrait', label: t(`${I18N}.orientationPortrait`, '竖版') },
+    { value: 'landscape', label: t(`${I18N}.orientationLandscape`, '横版') },
+  ]
+  // A3 的拼版是「一张拆两页」，与 A5–A7「多张拼一页」含义不同，开关文案分开
+  const imposeLabel = size === 'A3'
+    ? t(`${I18N}.imposeA3`, 'A3 拆成 2 张 A4 打印（裁切后拼接）')
+    : t(`${I18N}.impose`, '小尺寸拼到 A4 纸（带裁切线）')
+  // A3 的拼版说明：开 = 拆 2 张 A4 裁切粘贴（成品略小于 A3）；关 = 整页 A3，需 A3 打印机或打印店
+  const a3Sizes = {
+    finished: formatPosterMm(PROMO_POSTER_A3_TILED_MM, orientation),
+    paper: formatPosterMm(PROMO_POSTER_A3_MM, orientation),
+  }
+  const a3ImposeHint = size !== 'A3'
+    ? null
+    : impose
+      ? t(
+          `${I18N}.imposeA3OnHint`,
+          'A3 已开启拼版：每张海报打印成 2 张 A4，沿裁切线裁好后粘贴拼接，成品约 {{finished}}，普通 A4 打印机即可。关闭拼版则每张输出一整页 A3（{{paper}}），需 A3 打印机或交给打印店。',
+          a3Sizes,
+        )
+      : t(
+          `${I18N}.imposeA3OffHint`,
+          'A3 未开启拼版：每张海报输出一整页 A3（{{paper}}），需 A3 打印机或交给打印店。只有 A4 打印机时请开启拼版（打成 2 张 A4 裁切后粘贴拼接，成品约 {{finished}}）。',
+          a3Sizes,
+        )
   const styleOptions: { value: PromoPosterStyle; label: string }[] = [
     { value: 'classic', label: t(`${I18N}.styleClassic`, '经典') },
     { value: 'modern', label: t(`${I18N}.styleModern`, '现代') },
@@ -584,7 +620,7 @@ export default function PromoPosterModal({ storeCode, products, onClose }: Promo
               })}
             />
           ) : null}
-          {/* 全局设置：同一批海报共用风格与尺寸，页数随尺寸 / 拼版实时估算 */}
+          {/* 全局设置：同一批海报共用风格、尺寸与方向，页数随尺寸 / 拼版实时估算（方向不影响页数） */}
           <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '8px 20px' }}>
             <Space size={8}>
               <Typography.Text type="secondary">{t(`${I18N}.style`, '风格')}</Typography.Text>
@@ -594,10 +630,25 @@ export default function PromoPosterModal({ storeCode, products, onClose }: Promo
               <Typography.Text type="secondary">{t(`${I18N}.size`, '尺寸')}</Typography.Text>
               <Segmented size="small" value={size} options={sizeOptions} onChange={(value) => setSize(value as PromoPosterSize)} />
             </Space>
+            <Space size={8}>
+              <Typography.Text type="secondary">{t(`${I18N}.orientation`, '方向')}</Typography.Text>
+              <Segmented
+                size="small"
+                value={orientation}
+                options={orientationOptions}
+                onChange={(value) => setOrientation(value as PromoPosterOrientation)}
+              />
+            </Space>
             <Tooltip title={size === 'A4' ? t(`${I18N}.imposeA4Hint`, 'A4 海报每页一张，无需拼版') : undefined}>
               <Space size={8}>
-                <Switch size="small" checked={impose} disabled={size === 'A4'} onChange={setImpose} />
-                <Typography.Text type={size === 'A4' ? 'secondary' : undefined}>{t(`${I18N}.impose`, '小尺寸拼到 A4 纸（带裁切线）')}</Typography.Text>
+                <Switch
+                  size="small"
+                  checked={impose}
+                  disabled={size === 'A4'}
+                  onChange={setImpose}
+                  aria-label={imposeLabel}
+                />
+                <Typography.Text type={size === 'A4' ? 'secondary' : undefined}>{imposeLabel}</Typography.Text>
               </Space>
             </Tooltip>
             <Space size={8}>
@@ -610,9 +661,16 @@ export default function PromoPosterModal({ storeCode, products, onClose }: Promo
               <Typography.Text>{t(`${I18N}.showLogo`, '显示 Logo')}</Typography.Text>
             </Space>
             <Typography.Text strong style={{ marginLeft: 'auto' }}>
-              {t(`${I18N}.pageEstimate`, '预计 {{pages}} 页 · {{count}} 张海报', { pages: estimatedPages, count: rows.length })}
+              {t(`${I18N}.pageEstimate`, '预计 {{pages}} 页（{{paper}} 纸）· {{count}} 张海报', {
+                pages: estimatedPages,
+                paper: paperSize,
+                count: rows.length,
+              })}
             </Typography.Text>
           </div>
+          {a3ImposeHint ? (
+            <Typography.Text type="secondary" style={{ fontSize: 12 }}>{a3ImposeHint}</Typography.Text>
+          ) : null}
           <Typography.Text type="secondary" style={{ fontSize: 12 }}>
             {t(`${I18N}.englishOnlyHint`, '海报内容为英文：品名只能使用英文字母、数字和常见标点；没有英文名的商品需手动填写。')}
           </Typography.Text>

@@ -307,6 +307,43 @@ public sealed class TransactionHistoryInstallmentAmendTests
     }
 
     [Fact]
+    public async Task Save_prints_the_updated_installment_receipt()
+    {
+        using var fixture = await Fixture.CreateAsync();
+        var viewModel = fixture.ViewModel;
+        var printedInstallments = new List<Guid>();
+        viewModel.PrintInstallmentReceiptAsync = installmentGuid =>
+        {
+            printedInstallments.Add(installmentGuid);
+            return Task.CompletedTask;
+        };
+        await viewModel.BeginEditInstallmentLinesCommand.ExecuteAsync(null);
+        viewModel.InstallmentEditor!.Rows[0].IncrementCommand.Execute(null);
+
+        await viewModel.SaveInstallmentLinesCommand.ExecuteAsync(null);
+
+        // 修改保存成功后自动出一张新的分期小票，替换客人手里的旧小票。
+        Assert.Equal([OrderGuid], printedInstallments);
+        Assert.False(viewModel.IsInstallmentEditorNoticeError);
+    }
+
+    [Fact]
+    public async Task Save_keeps_the_saved_result_when_the_receipt_print_throws()
+    {
+        using var fixture = await Fixture.CreateAsync();
+        var viewModel = fixture.ViewModel;
+        viewModel.PrintInstallmentReceiptAsync = _ => throw new InvalidOperationException("printer offline");
+        await viewModel.BeginEditInstallmentLinesCommand.ExecuteAsync(null);
+        viewModel.InstallmentEditor!.Rows[0].IncrementCommand.Execute(null);
+
+        await viewModel.SaveInstallmentLinesCommand.ExecuteAsync(null);
+
+        Assert.False(viewModel.IsEditingInstallmentLines);
+        Assert.False(viewModel.IsInstallmentEditorNoticeError);
+        Assert.Contains("210.00", viewModel.InstallmentEditorNotice, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task Save_without_authorization_never_calls_the_service_and_keeps_editing()
     {
         using var fixture = await Fixture.CreateAsync();

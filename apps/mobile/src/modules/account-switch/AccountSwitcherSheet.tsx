@@ -255,8 +255,8 @@ function Tag({ label, tone, icon }: { label: string; tone: "blue" | "amber"; ico
 }
 
 const styles = StyleSheet.create({
-  root: { ...StyleSheet.absoluteFillObject, zIndex: 900, elevation: 900, justifyContent: "flex-end" },
-  scrim: { ...StyleSheet.absoluteFillObject, backgroundColor: "rgba(16,24,40,0.45)" },
+  root: { ...StyleSheet.absoluteFill, zIndex: 900, elevation: 900, justifyContent: "flex-end" },
+  scrim: { ...StyleSheet.absoluteFill, backgroundColor: "rgba(16,24,40,0.45)" },
   sheet: {
     maxHeight: "88%",
     borderTopLeftRadius: HB_RADIUS.sheet + 4,

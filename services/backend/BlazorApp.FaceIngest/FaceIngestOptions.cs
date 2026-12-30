@@ -67,8 +67,14 @@ internal sealed class FaceIngestOptions
     /// <summary>后台处理器扫描周期（秒）。</summary>
     public int ProcessingIntervalSeconds { get; set; } = 5;
 
-    /// <summary>每轮最多处理的报文条数（串行处理）。</summary>
+    /// <summary>每轮最多处理的报文条数。</summary>
     public int ProcessingBatchSize { get; set; } = 50;
+
+    /// <summary>
+    /// 同时处理几家门店（1–32，默认 4）。同一家门店的抓拍始终按到达顺序一条接一条处理（去重判定依赖先后顺序），
+    /// 不同门店之间并行。只有一家门店有摄像机时，与逐条处理完全相同。
+    /// </summary>
+    public int ProcessingParallelism { get; set; } = 4;
 
     /// <summary>单条报文最多处理尝试次数（含第一次），超过即标记 .failed，原始报文保留到保留期。</summary>
     public int ProcessingMaxAttempts { get; set; } = 10;

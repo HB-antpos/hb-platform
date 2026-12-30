@@ -16,6 +16,7 @@ import {
   type ReturnCapacityVaultPort,
   type ReturnHistoryApiPort,
   type ReturnHistorySearchInput,
+  type SquareOfflineRefundPort,
 } from "./return-lookup-adapter";
 
 import type {
@@ -23,6 +24,8 @@ import type {
   LocalReturnRecordReader,
 } from "@hb/pos-db/core/db/sqlite-local-return-records";
 import { HbposApiError } from "@/core/api/hbpos-api";
+import type { ApplicationLogDraft } from "@/core/logging/application-log";
+import { installSwallowedErrorSink } from "@/core/logging/swallowed-error-log";
 import type { components } from "@hb/pos-api-client/openapi";
 
 type OrderHistoryQueryResponse =
@@ -512,6 +515,38 @@ test("本地小票回退拒绝缺失交易行同步来源，绝不查询当前�
   );
 });
 
+test("商品名称、货号带换行：按小票查单和无小票查商品都整理成一行，后续退款建单不会被拒", async () => {
+  const remote = new FakeHistoryApi();
+  remote.searchResult = { orders: [{ orderGuid, storeCode: "S01" }] };
+  const source = remoteContext();
+  remote.contextResult = {
+    ...source,
+    order: {
+      ...source.order!,
+      lines: source.order!.lines!.map((line) => ({
+        ...line,
+        displayName: "Fringe Door Curtain\n1*2M Gold",
+        itemNumber: "YM1751-\n*NFD*",
+      })),
+    },
+  };
+  const catalog = new FakeCatalog();
+  catalog.exact = [];
+  catalog.searchResult = [catalogItem({
+    displayName: "Deluxe Latex\r\nGloves",
+    itemNumber: "YM1751-\n*NFD*",
+  })];
+  const adapter = createAdapter({ historyApi: remote, localCatalog: catalog });
+
+  const receipt = await adapter.lookupReceipt("receipt-9001");
+  assert.equal(receipt?.lines[0]?.displayName, "Fringe Door Curtain 1*2M Gold");
+  assert.equal(receipt?.lines[0]?.itemNumber, "YM1751- *NFD*");
+
+  const item = await adapter.lookupNoReceiptProduct("gloves");
+  assert.equal(item?.displayName, "Deluxe Latex Gloves");
+  assert.equal(item?.itemNumber, "YM1751- *NFD*");
+});
+
 test("无小票商品只查同门店本地目录，OPENITEM 必须走唯一专用映射", async () => {
   const catalog = new FakeCatalog();
   catalog.exact = [];
@@ -685,6 +720,202 @@ test("在线查单：读不到本机退货时标记记录可能过期，但不�
   assert.equal(context?.lines[0]?.availableQuantity, 2);
 });
 
+test("在线查单：读不到本机退货时把原始异常写进 return.diagnostic，查单结果不变", async () => {
+  const drafts: ApplicationLogDraft[] = [];
+  const uninstall = installSwallowedErrorSink((draft) => drafts.push(draft));
+  try {
+    const remote = new FakeHistoryApi();
+    remote.contextResult = remoteContext();
+    const records = new FakeLocalReturnRecords([]);
+    const readError = new Error("db busy");
+    records.error = readError;
+    const adapter = createAdapter({ historyApi: remote, localReturnRecords: records });
+
+    const context = await adapter.lookupReceipt(orderGuid);
+
+    assert.equal(context?.returnRecordsMayBeStale, true);
+    assert.ok(drafts.length >= 1);
+    assert.equal(drafts[0]?.category, "return.diagnostic");
+    assert.equal(drafts[0]?.error, readError);
+    assert.equal(drafts[0]?.properties?.action, "read-local-return-records");
+  } finally {
+    uninstall();
+  }
+});
+
+test("在线查单：读不到本机退货时，卡额度只能现金 / 代金券代替退款；读得到时仍可原路退卡", async () => {
+  const cardCapacities = async (readError: unknown) => {
+    const remote = new FakeHistoryApi();
+    remote.contextResult = remoteContext();
+    const records = new FakeLocalReturnRecords([]);
+    records.error = readError;
+    const adapter = createAdapter({
+      historyApi: remote,
+      localReturnRecords: records,
+    });
+    const context = await adapter.lookupReceipt(orderGuid);
+    return context?.tenderCapacities.map((capacity) => [
+      capacity.method,
+      capacity.remainingCents,
+      capacity.substituteOnly === true,
+    ]);
+  };
+
+  // 读不到本机未同步的退货：其中可能已有退到同一张卡的记录，卡额度改为只能代替退款，现金不受影响。
+  assert.deepEqual(await cardCapacities(new Error("db busy")), [
+    ["cash", 500, false],
+    ["card", 501, true],
+  ]);
+  // 对照：本机退货读取成功时，卡额度照常可以原路退回。
+  assert.deepEqual(await cardCapacities(null), [
+    ["cash", 500, false],
+    ["card", 501, false],
+  ]);
+});
+
+test("本地降级查单：卡额度只能现金 / 代金券代替退款，现金额度不受影响", async () => {
+  const remote = new FakeHistoryApi();
+  remote.searchError = new HbposApiError("offline", { kind: "transport" });
+  const local = new FakeLocalOrders();
+  const snapshot = localSnapshot();
+  local.result = {
+    ...snapshot,
+    capacities: [
+      ...snapshot.capacities,
+      {
+        sourceKey: "local-card",
+        method: "card",
+        originalOrderGuid: orderGuid,
+        remainingCents: 400,
+        protectedProviderMaterial: {
+          reference: "SQ:payment-local",
+          cardTransactions: [],
+        },
+      },
+    ],
+  };
+  const adapter = createAdapter({ historyApi: remote, localOrders: local });
+
+  const context = await adapter.lookupReceipt("receipt-local");
+
+  assert.equal(context?.loadedFrom, "local");
+  // 本机看不到服务端与其它设备的退货记录，同一笔卡付款可能已被退过，不能再原路退卡。
+  assert.deepEqual(
+    context?.tenderCapacities.map((capacity) => [
+      capacity.method,
+      capacity.remainingCents,
+      capacity.substituteOnly === true,
+    ]),
+    [
+      ["cash", 500, false],
+      ["card", 400, true],
+    ],
+  );
+});
+
+test("本地降级查单：Square 直连打开并核对通过的付款可以原路退卡，别的卡付款不放开", async () => {
+  const asked: unknown[] = [];
+  const context = await lookupLocalSquare({
+    isEnabled: () => true,
+    async canRefundToCard(input) {
+      asked.push(input);
+      return input.paymentId === "payment-ok";
+    },
+  });
+
+  // 只问还有余额的 Square 付款；Linkly、手工刷卡、现金和已退完的都不问。
+  assert.deepEqual(asked, [
+    { paymentId: "payment-ok", remainingCents: 400 },
+    { paymentId: "payment-other-device", remainingCents: 300 },
+  ]);
+  assert.equal(context?.returnRecordsMayBeStale, true, "别的设备退过哪些商品仍然看不到");
+  assert.deepEqual(substituteOnly(context), [
+    ["cash", 500, false],
+    ["card", 400, false],
+    ["card", 300, true],
+    ["card", 200, true],
+    ["card", 0, true],
+  ]);
+});
+
+test("本地降级查单：没打开直连、核对出错、本机退货记录读不出来，都不能原路退卡", async () => {
+  let asked = 0;
+  const allow = async () => {
+    asked += 1;
+    return true;
+  };
+  const locked = [
+    ["cash", 500, false],
+    ["card", 400, true],
+    ["card", 300, true],
+    ["card", 200, true],
+    ["card", 0, true],
+  ];
+  assert.deepEqual(
+    substituteOnly(await lookupLocalSquare({ isEnabled: () => false, canRefundToCard: allow })),
+    locked,
+    "没打开",
+  );
+  const unreadable = new FakeLocalReturnRecords([]);
+  unreadable.error = new Error("disk I/O error");
+  assert.deepEqual(
+    substituteOnly(await lookupLocalSquare({ isEnabled: () => true, canRefundToCard: allow }, unreadable)),
+    locked,
+    "本机退过多少都不知道",
+  );
+  assert.equal(asked, 0);
+
+  const logs: ApplicationLogDraft[] = [];
+  const uninstall = installSwallowedErrorSink((draft) => {
+    logs.push(draft);
+  });
+  try {
+    const context = await lookupLocalSquare({
+      isEnabled: () => true,
+      async canRefundToCard() {
+        throw new Error("database is locked");
+      },
+    });
+    assert.deepEqual(substituteOnly(context), locked, "核对出错");
+  } finally {
+    uninstall();
+  }
+  assert.equal(logs.length, 2);
+});
+
+test("网关替 POS API 回的 5xx：Square 直连打开时改查本地订单，没打开时照旧报错；POS API 自己的拒绝不算断线", async () => {
+  const gateway = new HbposApiError("bad gateway", { kind: "http", status: 502, apiEnvelope: false });
+  const rejected = new HbposApiError("failed", {
+    kind: "http",
+    status: 500,
+    code: "RETURN_CONTEXT_FAILED",
+    apiEnvelope: true,
+  });
+  // POS API 自己出错时回的 500 没有格式。改查本地会绕过退货期限，也看不到别的设备退过的。
+  const crashed = new HbposApiError("crashed", { kind: "http", status: 500, apiEnvelope: false });
+  const port = (enabled: boolean): SquareOfflineRefundPort => ({
+    isEnabled: () => enabled,
+    canRefundToCard: async () => true,
+  });
+  const lookup = (error: HbposApiError, squareOfflineRefund?: SquareOfflineRefundPort) => {
+    const remote = new FakeHistoryApi();
+    remote.searchError = error;
+    const local = new FakeLocalOrders();
+    local.result = localSnapshot();
+    return createAdapter({
+      historyApi: remote,
+      localOrders: local,
+      ...(squareOfflineRefund ? { squareOfflineRefund } : {}),
+    }).lookupReceipt("receipt-local");
+  };
+
+  assert.equal((await lookup(gateway, port(true)))?.loadedFrom, "local");
+  await assert.rejects(lookup(gateway, port(false)), gateway);
+  await assert.rejects(lookup(gateway), gateway);
+  await assert.rejects(lookup(rejected, port(true)), rejected);
+  await assert.rejects(lookup(crashed, port(true)), crashed);
+});
+
 test("本地降级查单扣掉本机全部已退数量（含已同步的），不再取原单全量", async () => {
   const remote = new FakeHistoryApi();
   remote.searchError = new HbposApiError("offline", { kind: "transport" });
@@ -750,6 +981,56 @@ test("退货摘要需要的售出时间与收银员：在线取原单 DTO，本�
   assert.equal(fallback?.cashierName, "Bob");
 });
 
+/** 断线查本地订单：现金、两笔 Square、一笔 Linkly、一笔已退完的 Square。 */
+async function lookupLocalSquare(
+  squareOfflineRefund: SquareOfflineRefundPort,
+  localReturnRecords: LocalReturnRecordReader = new FakeLocalReturnRecords([]),
+) {
+  const remote = new FakeHistoryApi();
+  remote.searchError = new HbposApiError("offline", { kind: "transport" });
+  const local = new FakeLocalOrders();
+  const snapshot = localSnapshot();
+  const card = (sourceKey: string, reference: string, remainingCents: number) => ({
+    sourceKey,
+    method: "card" as const,
+    originalOrderGuid: orderGuid,
+    remainingCents,
+    protectedProviderMaterial: { reference, cardTransactions: [] },
+  });
+  local.result = {
+    ...snapshot,
+    capacities: [
+      ...snapshot.capacities,
+      card("square-ok", "SQ:payment-ok", 400),
+      card("square-other", "SQ:payment-other-device", 300),
+      card("linkly", "LINKLY:txn-1", 200),
+      card("square-used", "SQ:payment-used", 100),
+    ],
+  };
+  // 本机之前退过：金库只返回剩下的额度，最后一笔已经退完。
+  const vault = new RecordingVault();
+  const protect = vault.protect.bind(vault);
+  vault.protect = async (input) =>
+    (await protect(input)).map((handle) =>
+      handle.sourceKey === "square-used" ? { ...handle, remainingCents: 0 } : handle,
+    );
+  return createAdapter({
+    capacityVault: vault,
+    historyApi: remote,
+    localOrders: local,
+    localReturnRecords,
+    squareOfflineRefund,
+  }).lookupReceipt("receipt-local");
+}
+
+function substituteOnly(context: Awaited<ReturnType<typeof lookupLocalSquare>>) {
+  return context?.tenderCapacities.map((capacity) => [
+    capacity.method,
+    capacity.remainingCents,
+    capacity.substituteOnly === true,
+  ]);
+}
+
 function createAdapter(
   overrides: Partial<{
     historyApi: ReturnHistoryApiPort;
@@ -758,6 +1039,7 @@ function createAdapter(
     capacityVault: ReturnCapacityVaultPort;
     localReturnRecords: LocalReturnRecordReader;
     zellerOriginalRefundAvailable: (() => boolean) | undefined;
+    squareOfflineRefund: SquareOfflineRefundPort;
     createOpaqueId(kind: "selection" | "source"): string;
   }> = {},
 ): ReturnLookupAdapter {
@@ -769,6 +1051,7 @@ function createAdapter(
     capacityVault: overrides.capacityVault ?? new RecordingVault(),
     localReturnRecords: overrides.localReturnRecords,
     zellerOriginalRefundAvailable: overrides.zellerOriginalRefundAvailable,
+    squareOfflineRefund: overrides.squareOfflineRefund,
     createOpaqueId:
       overrides.createOpaqueId ?? ((kind) => `${kind}-opaque-default`),
   });

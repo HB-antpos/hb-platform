@@ -7,6 +7,7 @@ using BlazorApp.Api.Services.React;
 using BlazorApp.Shared.DTOs;
 using BlazorApp.Shared.Models;
 using BlazorApp.Shared.Models.HBweb;
+using BlazorApp.Shared.Models.POSM;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
@@ -35,8 +36,15 @@ public sealed class AdvertisementReactServiceTests : IDisposable
             InitKeyType = InitKeyType.Attribute,
         });
 
-        _db.CodeFirst.InitTables(typeof(Store), typeof(Advertisement), typeof(AdvertisementStore));
+        // 设备登记表在另一个库（POSM），测试里共用同一个 SQLite 文件。
+        _db.CodeFirst.InitTables(
+            typeof(Store),
+            typeof(Advertisement),
+            typeof(AdvertisementStore),
+            typeof(AdvertisementDeviceTarget),
+            typeof(POSM_设备注册信息表));
         SeedStores();
+        SeedDevices();
     }
 
     [Fact]
@@ -559,6 +567,243 @@ public sealed class AdvertisementReactServiceTests : IDisposable
             filterModel.Items!.Select(item => item.Id).OrderBy(id => id, StringComparer.Ordinal).ToArray());
     }
 
+    private const string TargetObjectKey = "ads/2026/018f45ad00007000a0000000000000aa.jpg";
+
+    [Fact]
+    public async Task GetDeviceOptionsAsync_ReturnsOnlyEnabledDisplayPosDevicesOfActiveStores()
+    {
+        var result = await CreateService().GetDeviceOptionsAsync();
+
+        Assert.True(result.Success);
+        Assert.Equal(
+            new[] { "POS_S01_TAB", "POS_S01_WIN", "POS_S02_DUP", "POS_S02_TAB", "POS_S03_IPAD" },
+            result.Data!.Select(item => item.DeviceCode).ToArray());
+        var tablet = result.Data![0];
+        Assert.Equal(("AndroidTablet", "S01", "Store 1", "Front counter"),
+            (tablet.DeviceSystem, tablet.StoreCode, tablet.StoreName, tablet.Remarks));
+        // 最后心跳必须带 UTC 标记，否则网页按本地时区解析会差 10–11 小时。
+        Assert.Equal(DateTimeKind.Utc, tablet.LastHeartbeatAt!.Value.Kind);
+        // 选项接口只要求广告查看权限，不能带出授权码。
+        Assert.DoesNotContain("secret", System.Text.Json.JsonSerializer.Serialize(result.Data));
+    }
+
+    [Fact]
+    public async Task CreateAsync_WithoutDeviceTargets_IsUnrestricted()
+    {
+        var result = await CreateService().CreateAsync(CreateValidDto(TargetObjectKey));
+
+        Assert.True(result.Success);
+        Assert.Empty(result.Data!.TargetDeviceSystems);
+        Assert.Empty(result.Data.TargetDeviceCodes);
+        // 不限设备 = 没有投放设备记录。
+        Assert.Equal(0, await _db.Queryable<AdvertisementDeviceTarget>().CountAsync());
+    }
+
+    [Theory]
+    [InlineData("androidtablet", ",AndroidTablet,")]
+    [InlineData("iPadOS, AndroidTablet ,ipados", ",AndroidTablet,iPadOS,")]
+    // 三种都选等于不限，不留投放设备记录。
+    [InlineData("Windows,AndroidTablet,iPadOS", null)]
+    [InlineData("", null)]
+    public async Task CreateAsync_StoresNormalizedDeviceSystemsAndKeepsStores(string systems, string? expected)
+    {
+        var dto = CreateValidDto(TargetObjectKey);
+        dto.TargetDeviceSystems = systems.Split(',').ToList();
+        dto.TargetDeviceCodes = [];
+
+        var result = await CreateService().CreateAsync(dto);
+
+        Assert.True(result.Success, result.Message);
+        Assert.Equal(new[] { "S01" }, result.Data!.Stores.Select(item => item.StoreCode).ToArray());
+        var stored = await _db.Queryable<AdvertisementDeviceTarget>().ToListAsync();
+        Assert.Equal(
+            expected == null ? [] : new[] { (result.Data.Id, expected, (string?)null) },
+            stored.Select(item => (item.AdvertisementId, item.TargetDeviceSystems!, item.TargetDeviceCodes)).ToArray());
+    }
+
+    [Fact]
+    public async Task CreateAsync_SingleDevices_DeriveStoresFromDevices()
+    {
+        var dto = CreateValidDto(TargetObjectKey);
+        dto.TargetDeviceCodes = [" POS_S01_TAB ", "POS_S03_IPAD", "POS_S01_TAB"];
+        // 客户端传的分店不生效，以设备所在分店为准。
+        dto.Stores = [new() { StoreCode = "S02" }];
+
+        var result = await CreateService().CreateAsync(dto);
+
+        Assert.True(result.Success, result.Message);
+        Assert.Equal(new[] { "POS_S01_TAB", "POS_S03_IPAD" }, result.Data!.TargetDeviceCodes.ToArray());
+        Assert.Empty(result.Data.TargetDeviceSystems);
+        Assert.Equal(new[] { "S01", "S03" }, result.Data.Stores.Select(item => item.StoreCode).ToArray());
+    }
+
+    [Theory]
+    [InlineData("Android", "")]
+    [InlineData("Linux", "")]
+    [InlineData("Windows", "POS_S01_TAB")]
+    [InlineData("", "POS_UNKNOWN")]
+    [InlineData("", "POS_S01_OFF")]
+    [InlineData("", "POS_S01_HAND")]
+    [InlineData("", "PDA_S01")]
+    [InlineData("", "POS_NO_STORE")]
+    public async Task CreateAsync_RejectsInvalidDeviceTargetsWithoutWriting(string systems, string codes)
+    {
+        var dto = CreateValidDto(TargetObjectKey);
+        dto.TargetDeviceSystems = systems.Split(',').ToList();
+        dto.TargetDeviceCodes = codes.Split(',').ToList();
+
+        var result = await CreateService().CreateAsync(dto);
+
+        Assert.False(result.Success);
+        Assert.Equal("INVALID_DEVICE_TARGET", result.ErrorCode);
+        Assert.Equal(0, await _db.Queryable<Advertisement>().CountAsync());
+    }
+
+    [Fact]
+    public async Task UpdateAsync_OldClientKeepsDeviceTargetsAndOrientation()
+    {
+        var service = CreateService();
+        var create = CreateValidDto(TargetObjectKey);
+        create.Orientation = "Portrait";
+        create.MediaWidth = 1080;
+        create.MediaHeight = 1920;
+        create.TargetDeviceSystems = ["AndroidTablet"];
+        var id = (await service.CreateAsync(create)).Data!.Id;
+
+        // 员工 App 保存时不传版式、宽高与投放设备：没换素材就全部保持原值，分店照常可改。
+        var update = CreateValidUpdateDto(TargetObjectKey);
+        update.Title = "Renamed in app";
+        update.Stores = [new() { StoreCode = "S02" }];
+        var kept = await service.UpdateAsync(id, update);
+
+        Assert.True(kept.Success, kept.Message);
+        Assert.Equal("Renamed in app", kept.Data!.Title);
+        Assert.Equal(("Portrait", 1080, 1920), (kept.Data.Orientation, kept.Data.MediaWidth, kept.Data.MediaHeight));
+        Assert.Equal(new[] { "AndroidTablet" }, kept.Data.TargetDeviceSystems.ToArray());
+        Assert.Equal("S02", Assert.Single(kept.Data.Stores).StoreCode);
+
+        // 换了素材：旧版式不再可信，按通用处理；投放设备仍保持。
+        var replaced = await service.UpdateAsync(
+            id,
+            CreateValidUpdateDto("ads/2026/018f45ad00007000a0000000000000bb.jpg"));
+        Assert.True(replaced.Success, replaced.Message);
+        Assert.Equal("Any", replaced.Data!.Orientation);
+        Assert.Null(replaced.Data.MediaWidth);
+        Assert.Equal(new[] { "AndroidTablet" }, replaced.Data.TargetDeviceSystems.ToArray());
+    }
+
+    [Fact]
+    public async Task UpdateAsync_SingleDeviceAd_OldClientCannotChangeStoresButCanEditOtherFields()
+    {
+        var service = CreateService();
+        var create = CreateValidDto(TargetObjectKey);
+        create.TargetDeviceCodes = ["POS_S01_TAB"];
+        var id = (await service.CreateAsync(create)).Data!.Id;
+
+        var moved = CreateValidUpdateDto(TargetObjectKey);
+        moved.Stores = [new() { StoreCode = "S02" }];
+        var rejected = await service.UpdateAsync(id, moved);
+        Assert.False(rejected.Success);
+        Assert.Equal("INVALID_DEVICE_TARGET", rejected.ErrorCode);
+
+        var renamed = CreateValidUpdateDto(TargetObjectKey);
+        renamed.Title = "Renamed";
+        var accepted = await service.UpdateAsync(id, renamed);
+        Assert.True(accepted.Success, accepted.Message);
+        Assert.Equal("Renamed", accepted.Data!.Title);
+        Assert.Equal(new[] { "POS_S01_TAB" }, accepted.Data.TargetDeviceCodes.ToArray());
+        Assert.Equal("S01", Assert.Single(accepted.Data.Stores).StoreCode);
+    }
+
+    [Fact]
+    public async Task UpdateAsync_SwitchesBetweenTargetModesAndKeepsAlreadySelectedDisabledDevice()
+    {
+        var service = CreateService();
+        var create = CreateValidDto(TargetObjectKey);
+        create.TargetDeviceCodes = ["POS_S01_TAB"];
+        var id = (await service.CreateAsync(create)).Data!.Id;
+
+        // 选进来之后设备被停用：原样保留可以保存，但不能再新加别的停用设备。
+        await _db.Updateable<POSM_设备注册信息表>()
+            .SetColumns(item => item.设备状态 == (int)DeviceStatus.禁用)
+            .Where(item => item.系统设备编号 == "POS_S01_TAB")
+            .ExecuteCommandAsync();
+        var keep = CreateValidUpdateDto(TargetObjectKey);
+        keep.TargetDeviceCodes = ["POS_S01_TAB", "POS_S02_TAB"];
+        var kept = await service.UpdateAsync(id, keep);
+        Assert.True(kept.Success, kept.Message);
+        Assert.Equal(new[] { "S01", "S02" }, kept.Data!.Stores.Select(item => item.StoreCode).ToArray());
+        keep.TargetDeviceCodes = ["POS_S01_TAB", "POS_S01_OFF"];
+        Assert.Equal("INVALID_DEVICE_TARGET", (await service.UpdateAsync(id, keep)).ErrorCode);
+
+        // 改成按类型：单台清空，分店回到客户端传的值。
+        var bySystem = CreateValidUpdateDto(TargetObjectKey);
+        bySystem.TargetDeviceSystems = ["iPadOS"];
+        bySystem.TargetDeviceCodes = [];
+        bySystem.Stores = [new() { StoreCode = "S03" }];
+        var switched = await service.UpdateAsync(id, bySystem);
+        Assert.True(switched.Success, switched.Message);
+        Assert.Equal(new[] { "iPadOS" }, switched.Data!.TargetDeviceSystems.ToArray());
+        Assert.Empty(switched.Data.TargetDeviceCodes);
+        Assert.Equal("S03", Assert.Single(switched.Data.Stores).StoreCode);
+
+        // 两个空数组 = 改回全部设备。
+        bySystem.TargetDeviceSystems = [];
+        var cleared = await service.UpdateAsync(id, bySystem);
+        Assert.True(cleared.Success, cleared.Message);
+        Assert.Empty(cleared.Data!.TargetDeviceSystems);
+        Assert.Equal(0, await _db.Queryable<AdvertisementDeviceTarget>().CountAsync());
+    }
+
+    [Fact]
+    public async Task DeleteAsync_RemovesDeviceTarget()
+    {
+        var service = CreateService();
+        var dto = CreateValidDto(TargetObjectKey);
+        dto.TargetDeviceSystems = ["AndroidTablet"];
+        var id = (await service.CreateAsync(dto)).Data!.Id;
+        Assert.Equal(1, await _db.Queryable<AdvertisementDeviceTarget>().CountAsync());
+
+        Assert.True((await service.DeleteAsync(id)).Success);
+        Assert.Equal(0, await _db.Queryable<AdvertisementDeviceTarget>().CountAsync());
+    }
+
+    [Fact]
+    public async Task GetGridAsync_FiltersByDeviceSystemThatWouldPlayTheAd()
+    {
+        await SeedAdvertisementAsync("all", "All", true, "Image");
+        await SeedAdvertisementAsync("win", "Windows", true, "Image");
+        await SeedAdvertisementAsync("tab", "Tablet", true, "Image");
+        await SeedAdvertisementAsync("one", "One tablet", true, "Image", "S01");
+        await SetTargetsAsync("win", ",Windows,", null);
+        await SetTargetsAsync("tab", ",AndroidTablet,iPadOS,", null);
+        await SetTargetsAsync("one", null, ",POS_S01_TAB,");
+        var service = CreateService();
+
+        Assert.Equal(new[] { "all", "one", "tab" }, await GridIdsAsync(service, " androidtablet "));
+        Assert.Equal(new[] { "all", "win" }, await GridIdsAsync(service, "Windows"));
+        Assert.Equal(new[] { "all", "tab" }, await GridIdsAsync(service, "iPadOS"));
+        Assert.Equal(new[] { "all", "one", "tab", "win" }, await GridIdsAsync(service, null));
+        // 手持 Android 与未知取值不放宽过滤。
+        Assert.Empty(await GridIdsAsync(service, "Android"));
+    }
+
+    private Task<int> SetTargetsAsync(string id, string? systems, string? codes) =>
+        _db.Insertable(new AdvertisementDeviceTarget
+        {
+            AdvertisementId = id,
+            TargetDeviceSystems = systems,
+            TargetDeviceCodes = codes,
+        }).ExecuteCommandAsync();
+
+    private static async Task<string[]> GridIdsAsync(AdvertisementReactService service, string? deviceSystem)
+    {
+        var result = await service.GetGridAsync(
+            new AdvertisementGridRequestDto { PageSize = 20, DeviceSystem = deviceSystem });
+        Assert.Equal(result.Items!.Count, result.Total);
+        return result.Items.Select(item => item.Id).Order(StringComparer.Ordinal).ToArray();
+    }
+
     [Fact]
     public void AdvertisementDtos_SerializeOrientationAndMediaSizeAsCamelCase()
     {
@@ -583,6 +828,7 @@ public sealed class AdvertisementReactServiceTests : IDisposable
     {
         return new AdvertisementReactService(
             CreateSqlSugarContext(_db),
+            CreatePosmSqlSugarContext(_db),
             new TencentCloudUploadService(
                 Options.Create(
                     new TencentCloudSettings
@@ -778,6 +1024,53 @@ public sealed class AdvertisementReactServiceTests : IDisposable
         var dbField = typeof(SqlSugarContext).GetField("_db", BindingFlags.Instance | BindingFlags.NonPublic);
         dbField!.SetValue(context, db);
         return context;
+    }
+
+    private static POSMSqlSugarContext CreatePosmSqlSugarContext(ISqlSugarClient db)
+    {
+        var context = (POSMSqlSugarContext)RuntimeHelpers.GetUninitializedObject(typeof(POSMSqlSugarContext));
+        typeof(POSMSqlSugarContext).GetField("_db", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .SetValue(context, db);
+        return context;
+    }
+
+    private void SeedDevices()
+    {
+        SeedDevice("POS_S01_WIN", "S01", "Windows");
+        SeedDevice("POS_S01_TAB", "S01", "AndroidTablet", remarks: "Front counter");
+        SeedDevice("POS_S02_TAB", "S02", "AndroidTablet");
+        SeedDevice("POS_S03_IPAD", "S03", "iPadOS");
+        // 以下都不能出现在「指定单台」选项里：停用设备、手持 Android、非 POS、停用分店的设备、没绑定分店的设备。
+        SeedDevice("POS_S01_OFF", "S01", "AndroidTablet", status: (int)DeviceStatus.禁用);
+        SeedDevice("POS_S01_HAND", "S01", "Android");
+        SeedDevice("PDA_S01", "S01", "Windows", deviceType: "PDA");
+        SeedDevice("POS_S04_TAB", "S04", "AndroidTablet");
+        SeedDevice("POS_NO_STORE", null, "AndroidTablet");
+        // 同一编号重复登记：旧记录停用、新记录启用，只算一台。
+        SeedDevice("POS_S02_DUP", "S02", "Windows", status: (int)DeviceStatus.禁用);
+        SeedDevice("POS_S02_DUP", "S02", "Windows");
+    }
+
+    private void SeedDevice(
+        string code,
+        string? storeCode,
+        string deviceSystem,
+        int status = (int)DeviceStatus.启用,
+        string deviceType = "POS",
+        string? remarks = null)
+    {
+        _db.Insertable(new POSM_设备注册信息表
+        {
+            设备硬件识别码 = Guid.NewGuid().ToString("N"),
+            系统设备编号 = code,
+            分店代码 = storeCode,
+            设备类型 = deviceType,
+            设备系统 = deviceSystem,
+            设备状态 = status,
+            设备授权码 = "secret",
+            备注 = remarks,
+            最后心跳时间 = new DateTime(2026, 12, 7, 5, 0, 0),
+        }).ExecuteCommand();
     }
 
     private static string? GetStoreName(AdvertisementStoreItemDto store)

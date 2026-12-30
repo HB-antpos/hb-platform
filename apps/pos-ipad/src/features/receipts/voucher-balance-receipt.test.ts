@@ -4,6 +4,7 @@ import test from "node:test";
 import {
   PostSyncVoucherLatestBalanceApi,
   VOUCHER_BALANCE_RECOVERY_BATCH_SIZE,
+  VOUCHER_BALANCE_RECOVERY_MAX_AGE_MS,
   VoucherBalancePostSyncService,
   VoucherBalanceReceiptRenderer,
   type VoucherBalanceMaterial,
@@ -595,6 +596,7 @@ test("启动恢复会分批补建超过 200 张已确认的礼券余额联", asy
   );
   const queued = new Set<string>();
   const requestedLimits: number[] = [];
+  const requestedCutoffs: (string | undefined)[] = [];
   const service = new VoucherBalancePostSyncService({
     api: {
       async query() {
@@ -607,8 +609,10 @@ test("启动恢复会分批补建超过 200 张已确认的礼券余额联", asy
       },
       async listSyncedPendingPrints(
         limit = VOUCHER_BALANCE_RECOVERY_BATCH_SIZE,
+        soldAtOrAfterIso?: string,
       ) {
         requestedLimits.push(limit);
+        requestedCutoffs.push(soldAtOrAfterIso);
         return values
           .filter(
             (entry) =>
@@ -648,6 +652,11 @@ test("启动恢复会分批补建超过 200 张已确认的礼券余额联", asy
     VOUCHER_BALANCE_RECOVERY_BATCH_SIZE,
     VOUCHER_BALANCE_RECOVERY_BATCH_SIZE,
   ]);
+  // 每批都只要最近 12 小时内售出的订单：更早的历史凭证不自动补打。
+  const expectedCutoff = new Date(
+    Date.parse(CONFIRMED_AT) - VOUCHER_BALANCE_RECOVERY_MAX_AGE_MS,
+  ).toISOString();
+  assert.deepEqual(requestedCutoffs, [expectedCutoff, expectedCutoff]);
 });
 
 class MemoryMaterials {

@@ -123,6 +123,22 @@ internal sealed partial class PackingService
         return null;
     }
 
+    /// <summary>
+    /// 记「谁在什么时候改的」。改箱 / 托盘的地方一律走这里，免得只更新时间、漏记修改人。
+    /// 新建时不调：修改人为空、更新时间等于创建时间，就是「建好后没人改过」。
+    /// </summary>
+    private static void MarkUpdated(PackCarton carton, PackingOperator op, DateTime now)
+    {
+        carton.UpdatedAtUtc = now;
+        carton.UpdatedByName = op.Name;
+    }
+
+    private static void MarkUpdated(PackPallet pallet, PackingOperator op, DateTime now)
+    {
+        pallet.UpdatedAtUtc = now;
+        pallet.UpdatedByName = op.Name;
+    }
+
     private static PackingResult<PackingCartonDetailDto> CartonFail(int statusCode, string errorCode, string message) =>
         PackingResult<PackingCartonDetailDto>.Fail(statusCode, errorCode, message);
 
@@ -132,7 +148,55 @@ internal sealed partial class PackingService
     // ---- 商品识别 ----
 
     /// <summary>
-    /// 按码找商品：条码 / 货号 / 商品编码精确匹配；无结果时试前导 0 的另一种写法，再试套装码，最后试本店多码。
+    /// 把扫到的码认成一个商品：界面已选定商品（一码多品）时只核对商品存在；否则按码识别。
+    /// 认不出、对应多个商品时带回错误码，多个商品时还带候选。
+    /// </summary>
+    private async Task<ScannedProduct> ResolveScannedProductAsync(string? scannedCode, string? selectedProductCode, string ownerCode)
+    {
+        if (!string.IsNullOrWhiteSpace(selectedProductCode))
+        {
+            var selected = selectedProductCode.Trim();
+            var exists = await _db.Queryable<Product>().Where(item => !item.IsDeleted && item.ProductCode == selected).AnyAsync();
+            var product = exists ? (await LoadProductsAsync(new List<string> { selected })).FirstOrDefault() : null;
+            if (product == null)
+            {
+                return ScannedProduct.Fail(404, PackingErrorCodes.CodeNotFound, "找不到该商品");
+            }
+
+            // 箱码对应多个商品、用户选定后再查：同时带着原来的码，才知道仍然要问一箱几件。
+            if (BarcodeVariants.GetCaseCodeItemBarcode(scannedCode?.Trim()) != null)
+            {
+                product.IsCaseCode = (await FindProductsByCodeAsync(scannedCode!.Trim(), ownerCode))
+                    .Any(match => match.IsCaseCode && SameCode(match.ProductCode, product.ProductCode));
+            }
+
+            return ScannedProduct.Of(product);
+        }
+
+        var code = scannedCode?.Trim();
+        if (string.IsNullOrEmpty(code))
+        {
+            return ScannedProduct.Fail(400, PackingErrorCodes.InvalidRequest, "条码不能为空");
+        }
+
+        var matches = await FindProductsByCodeAsync(code, ownerCode);
+        return matches.Count switch
+        {
+            0 => ScannedProduct.Fail(404, PackingErrorCodes.CodeNotFound, "找不到该条码对应的商品"),
+            1 => ScannedProduct.Of(matches[0]),
+            _ => ScannedProduct.Fail(
+                409,
+                PackingErrorCodes.CodeAmbiguous,
+                "这个码对应多个商品，请选择",
+                matches.Select(match => match.ToCandidate()).ToList(),
+                matches[0].IsCaseCode
+            ),
+        };
+    }
+
+    /// <summary>
+    /// 按码找商品：条码 / 货号 / 商品编码精确匹配；无结果时试前导 0 的另一种写法，再试套装码、本店多码，
+    /// 都没有才把它当外箱箱码换算成单件条码（结果带 IsCaseCode 标记）。
     /// 套装码、多码只用来认出母商品，数量仍按每扫一次 1 件计：套装码表混有组合套装的子件、多码和变量套装，
     /// 「套装数量」含义不统一，按它自动加倍会把箱内数量算错。
     /// </summary>
@@ -170,7 +234,7 @@ internal sealed partial class PackingService
 
         if (PackOwners.IsWarehouse(ownerCode))
         {
-            return new List<ProductMatch>();
+            return await FindProductsByCaseCodeAsync(code);
         }
 
         // 分店的多码是各店自己设的：只认本店的。
@@ -184,14 +248,34 @@ internal sealed partial class PackingService
             .Select(item => item.ProductCode)
             .FirstAsync();
         return string.IsNullOrWhiteSpace(multiParent)
-            ? new List<ProductMatch>()
+            ? await FindProductsByCaseCodeAsync(code)
             : await LoadProductsAsync(new List<string> { multiParent });
     }
 
-    private async Task<List<ProductMatch>> FindProductsByExactCodeAsync(string code)
+    /// <summary>把外箱箱码换算成单件条码再找商品；只比条码，不比货号，免得纯数字货号误撞。</summary>
+    private async Task<List<ProductMatch>> FindProductsByCaseCodeAsync(string code)
+    {
+        foreach (var itemBarcode in BarcodeVariants.GetCaseCodeItemBarcodes(code))
+        {
+            var matches = await QueryProductsAsync(item => item.Barcode == itemBarcode);
+            if (matches.Count > 0)
+            {
+                matches.ForEach(match => match.IsCaseCode = true);
+                return matches;
+            }
+        }
+
+        return new List<ProductMatch>();
+    }
+
+    private Task<List<ProductMatch>> FindProductsByExactCodeAsync(string code) =>
+        QueryProductsAsync(item => item.Barcode == code || item.ItemNumber == code || item.ProductCode == code);
+
+    private async Task<List<ProductMatch>> QueryProductsAsync(System.Linq.Expressions.Expression<Func<Product, bool>> predicate)
     {
         return await _db.Queryable<Product>()
-            .Where(item => !item.IsDeleted && (item.Barcode == code || item.ItemNumber == code || item.ProductCode == code))
+            .Where(item => !item.IsDeleted)
+            .Where(predicate)
             .Take(10)
             .Select(item => new ProductMatch
             {
@@ -420,6 +504,8 @@ internal sealed partial class PackingService
                 ReceivedByName = carton.ReceivedByName,
                 ReceivedAtUtc = carton.ReceivedAtUtc,
                 UpdatedAtUtc = carton.UpdatedAtUtc,
+                UpdatedByName = carton.UpdatedByName,
+                Remark = carton.Remark,
                 IsBlank = IsUnactivatedBlank(carton),
                 BatchGuid = carton.BatchGUID,
                 BatchSeq = carton.BatchSeq,
@@ -511,7 +597,8 @@ internal sealed partial class PackingService
             ActivatedAtUtc = summary.ActivatedAtUtc,
             LabelPrintCount = summary.LabelPrintCount,
             LabelPrintedAtUtc = summary.LabelPrintedAtUtc,
-            Remark = carton.Remark,
+            UpdatedByName = summary.UpdatedByName,
+            Remark = summary.Remark,
             ChangedProductCode = changedProductCode,
             Items = items
                 .OrderByDescending(item => item.UpdatedAtUtc)
@@ -591,6 +678,8 @@ internal sealed partial class PackingService
                 ReceivedByName = pallet.ReceivedByName,
                 ReceivedAtUtc = pallet.ReceivedAtUtc,
                 UpdatedAtUtc = pallet.UpdatedAtUtc,
+                UpdatedByName = pallet.UpdatedByName,
+                Remark = pallet.Remark,
             };
         }).ToList();
     }
@@ -635,7 +724,8 @@ internal sealed partial class PackingService
             ReceivedByName = summary.ReceivedByName,
             ReceivedAtUtc = summary.ReceivedAtUtc,
             UpdatedAtUtc = summary.UpdatedAtUtc,
-            Remark = pallet.Remark,
+            UpdatedByName = summary.UpdatedByName,
+            Remark = summary.Remark,
             Cartons = await BuildCartonSummariesAsync(cartons),
             Products = items
                 .GroupBy(item => item.ProductCode)
@@ -888,6 +978,27 @@ internal sealed partial class PackingService
         return trimmed.Length <= maxLength ? trimmed : trimmed[..maxLength];
     }
 
+    /// <summary>扫到的码认出的商品；ErrorCode 不为空表示没认出来（Candidates 只在一码多品时有）。</summary>
+    private sealed record ScannedProduct(
+        ProductMatch? Product,
+        int StatusCode,
+        string? ErrorCode,
+        string? Message,
+        List<PackingProductCandidateDto>? Candidates,
+        bool IsCaseCode
+    )
+    {
+        public static ScannedProduct Of(ProductMatch product) => new(product, 200, null, null, null, product.IsCaseCode);
+
+        public static ScannedProduct Fail(
+            int statusCode,
+            string errorCode,
+            string message,
+            List<PackingProductCandidateDto>? candidates = null,
+            bool isCaseCode = false
+        ) => new(null, statusCode, errorCode, message, candidates, isCaseCode);
+    }
+
     private sealed class ProductMatch
     {
         public string ProductCode { get; set; } = string.Empty;
@@ -896,6 +1007,10 @@ internal sealed partial class PackingService
         public string? Barcode { get; set; }
         public string? ProductImage { get; set; }
         public int? MiddlePackageQuantity { get; set; }
+
+        /// <summary>靠外箱箱码换算才认出来的：不知道一箱几件，不能按 1 件装入。</summary>
+        [SugarColumn(IsIgnore = true)]
+        public bool IsCaseCode { get; set; }
 
         public PackingProductCandidateDto ToCandidate() => new()
         {

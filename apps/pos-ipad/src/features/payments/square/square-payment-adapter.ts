@@ -52,28 +52,36 @@ type SquareRecoveryControl = Readonly<{
   deadlineAtMs: number;
 }>;
 
-/** 可注入的时钟与等待，仅供测试推进虚拟时间；生产使用系统时钟。 */
 export type SquarePaymentAdapterOptions = Readonly<{
+  /** 可注入的时钟与等待，仅供测试推进虚拟时间；生产使用系统时钟。 */
   nowMs?: () => number;
   sleep?: (delayMs: number, signal?: AbortSignal) => Promise<void>;
+  /** Square 直连打开时，给新收款取「设备号-付款记录号」引用号；没开返回 null。 */
+  referenceForNewAttempt?: (attemptId: string) => string | null;
 }>;
 
 /** 结账已 COMPLETED 但 payment 仍是 APPROVED（已授权未入账）时，最多再等这么久（对齐 WPF #700）。 */
 export const SQUARE_APPROVED_PAYMENT_WAIT_MS = 30_000;
 const SQUARE_APPROVED_PAYMENT_POLL_INTERVAL_MS = 2_000;
+/** settlePending 等顾客刷卡的上限与间隔，与付款页自动查询的窗口一致（2 秒一次、最多 45 次、90 秒）。 */
+const SQUARE_TERMINAL_WAIT_MS = 90_000;
+const SQUARE_TERMINAL_POLL_INTERVAL_MS = 2_000;
+const SQUARE_TERMINAL_MAX_POLLS = 45;
 /** 等待顾客刷卡期间幂等查询遇瞬时错误时的响应码：保持 Pending，由付款页自动轮询在其窗口内继续重查。 */
 export const SQUARE_RECOVERY_TRANSIENT_ERROR = "SQUARE_RECOVERY_TRANSIENT_ERROR";
 /** Square 已受理退款（PENDING）：退货当场完成，结算由后台跟踪（对齐 WPF #674）。 */
 export const SQUARE_REFUND_PENDING_SETTLEMENT = "SQUARE_REFUND_PENDING";
 
 /**
- * Square access token 永远只存在 Hbpos.Api；iPad 仅携带设备/收银员认证并调用后端代理路由。
+ * 这里只认 POS API 的接口格式，不碰 Square 访问令牌。开了直连的设备由 direct/ 下的网络层包装
+ * 决定请求发给 Square 还是 POS API，对本类没有区别。
  */
 export class SquarePaymentAdapter implements OnlinePaymentPort {
   public readonly provider = "square" as const;
   public readonly providerEnvironment: string;
   private readonly nowMs: () => number;
   private readonly sleep: (delayMs: number, signal?: AbortSignal) => Promise<void>;
+  private readonly referenceForNewAttempt: (attemptId: string) => string | null;
 
   public constructor(
     private readonly transport: HbposTransport,
@@ -84,6 +92,11 @@ export class SquarePaymentAdapter implements OnlinePaymentPort {
     this.providerEnvironment = requiredSquareEnvironment(providerEnvironment);
     this.nowMs = options.nowMs ?? Date.now;
     this.sleep = options.sleep ?? abortableDelay;
+    this.referenceForNewAttempt = options.referenceForNewAttempt ?? (() => null);
+  }
+
+  public requestReferenceForNewAttempt(attemptId: string): string | null {
+    return this.referenceForNewAttempt(attemptId);
   }
 
   public submit(attempt: PaymentAttempt): Promise<PaymentProviderResult> {
@@ -100,6 +113,31 @@ export class SquarePaymentAdapter implements OnlinePaymentPort {
             ),
           );
     });
+  }
+
+  /**
+   * 结账已经创建、正在等顾客刷卡：每 2 秒查一次，有结果就返回，等满仍没有就原样返回 Pending。
+   * 给不会自动查询等待中付款的流程用（分期首付、续付）；普通销售由付款页自己查。
+   *
+   * 中文注释：调用前 Pending 和 checkoutId 必须已经落库，等待期间 App 被杀也能接着查询或取消。
+   * 这里只做只读查询：缺少 checkoutId 时返回未知，绝不重新创建；断网和 5xx 保持 Pending，下一轮再查。
+   */
+  public async settlePending(attempt: PaymentAttempt): Promise<PaymentProviderResult> {
+    const waitUntilMs = this.nowMs() + SQUARE_TERMINAL_WAIT_MS;
+    let current = attempt;
+    for (let polls = 1; ; polls += 1) {
+      await this.sleep(SQUARE_TERMINAL_POLL_INTERVAL_MS);
+      const result = await this.getStatus(current);
+      // 同时限制时长和次数：断网时单次查询可能很久才超时，系统时间也可能被往回调。
+      if (
+        result.state !== "Pending" ||
+        polls >= SQUARE_TERMINAL_MAX_POLLS ||
+        this.nowMs() >= waitUntilMs
+      ) {
+        return result;
+      }
+      current = { ...current, references: result.references };
+    }
   }
 
   public recover(attempt: PaymentAttempt): Promise<PaymentProviderResult> {
@@ -251,6 +289,10 @@ export class SquarePaymentAdapter implements OnlinePaymentPort {
         SQUARE_SANDBOX_AMOUNT_LIMIT_EXCEEDED,
       );
     }
+    // 引用号只用落库时冻结的那一个：没有就按旧格式发订单号，不能因为现在开了直连就换，
+    // 否则恢复重放时同一个幂等键带着不同内容，Square 会拒绝。
+    // 销售冻结在单独的列里（订单上传要求 Square 的 txnRef 为空），分期没有这个限制，冻结在 txnRef。
+    const reference = attempt.providerRequestReference ?? attempt.references.txnRef;
     // 中文注释：响应丢失后的恢复仍进入本方法，但请求体只复用耐久 attempt 的同一幂等键。
     const request: SquareCreateCheckoutRequest = {
       environment: configuration.environment,
@@ -261,8 +303,8 @@ export class SquarePaymentAdapter implements OnlinePaymentPort {
         amount: amountCents,
         currency: "AUD",
       },
-      referenceId: limit(attempt.orderGuid, 40),
-      note: limit(`HB POS iPad ${attempt.orderGuid}`, 500),
+      referenceId: reference ?? limit(attempt.orderGuid, 40),
+      note: limit(`HB POS iPad ${reference ? `${reference} ` : ""}${attempt.orderGuid}`, 500),
     };
     const checkout = await this.requestData<SquareCheckoutStatusResponse>(
       {

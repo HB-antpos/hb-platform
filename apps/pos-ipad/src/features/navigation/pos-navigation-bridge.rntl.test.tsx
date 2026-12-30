@@ -4,6 +4,7 @@ import { act, render } from "@testing-library/react-native";
 import { registerPosDestinationGuard } from "./pos-destination-access";
 import { PosNavigationBridge } from "./pos-navigation-bridge";
 
+import { useOrderingSessionStore } from "@/features/ordering/ordering-session-store";
 import { SETTINGS_VIEW_PERMISSION } from "@/features/settings/settings-authorization";
 import {
   type PosNavigationContextValue,
@@ -29,7 +30,8 @@ jest.mock("expo-router", () => ({
 jest.mock("react-i18next", () => ({
   useTranslation: () => ({
     i18n: { language: "zh", resolvedLanguage: "zh" },
-    t: (key: string) => key,
+    t: (key: string, values?: { name?: string }) =>
+      values?.name ? `${key}:${values.name}` : key,
   }),
 }));
 
@@ -87,6 +89,7 @@ beforeEach(() => {
   mockReadPinned.mockReturnValue(null);
   mockSavePinned.mockResolvedValue(undefined);
   mockToggleLanguage.mockResolvedValue("en");
+  useOrderingSessionStore.getState().signOut();
 });
 
 test("入口按当前收银员权限显示；未登录时没有任何入口", async () => {
@@ -165,5 +168,41 @@ test("侧栏固定项同步读取已保存的值，修改后先更新页面再�
 
   captured!.switchLanguage();
   expect(mockToggleLanguage).toHaveBeenCalledTimes(1);
+  await screen.unmount();
+});
+
+test("「订货」入口：订货账号没登录去员工登录页，登录着直接进工作台并显示是谁的账号", async () => {
+  const screen = await renderBridge();
+  expect(captured!.model.ordering).toMatchObject({
+    description: "nav.desc.ordering",
+    label: "nav.ordering",
+  });
+  captured!.model.ordering!.onPress();
+  expect(mockRouter.push).toHaveBeenLastCalledWith("/ordering-login");
+  // 在收银页点的：订货直接压在收银页上面，不用先收回。
+  expect(mockRouter.dismissTo).not.toHaveBeenCalled();
+
+  await act(async () => {
+    useOrderingSessionStore
+      .getState()
+      .signIn({ userGuid: "G1", username: "sean", displayName: "Sean" });
+  });
+  expect(captured!.model.ordering!.description).toBe(
+    "nav.desc.orderingSignedIn:Sean",
+  );
+  captured!.model.ordering!.onPress();
+  expect(mockRouter.push).toHaveBeenLastCalledWith("/ordering");
+  await screen.unmount();
+});
+
+test("在退货等其它页面点「订货」：先收回到收银页再进订货，回来时不会多出一个收银页", async () => {
+  mockPathname = "/returns";
+  const screen = await renderBridge();
+  captured!.model.ordering!.onPress();
+  expect(mockRouter.dismissTo).toHaveBeenCalledWith("/sales");
+  expect(mockRouter.push).toHaveBeenCalledWith("/ordering-login");
+  expect(mockRouter.dismissTo.mock.invocationCallOrder[0]!).toBeLessThan(
+    mockRouter.push.mock.invocationCallOrder[0]!,
+  );
   await screen.unmount();
 });

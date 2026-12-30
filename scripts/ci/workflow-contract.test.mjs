@@ -66,6 +66,17 @@ function workflowJobBlock(source, jobName) {
   return match[0]
 }
 
+// 按步骤拆开一个 job；先去掉整行注释，避免注释里提到的条件或脚本名被当成真的配置。
+function workflowJobSteps(source, jobName) {
+  const block = workflowJobBlock(source, jobName).replace(/^\s*#.*\n/gm, '')
+  const marker = '    steps:\n'
+  assert.ok(block.includes(marker), `${jobName} 缺少 steps`)
+  return block
+    .slice(block.indexOf(marker) + marker.length)
+    .split(/^(?=      - )/m)
+    .filter((step) => step.trim())
+}
+
 function collectWorkflowUses() {
   return readdirSync(workflowDirectoryPath, { withFileTypes: true })
     .filter((entry) => entry.isFile() && /\.ya?ml$/i.test(entry.name))
@@ -248,7 +259,7 @@ test('合并队列按组合提交增量规划，并与 PR 一样执行 Backend s
   assert.match(plan, /if \[\[ "\$EVENT_NAME" == "pull_request" \|\| "\$EVENT_NAME" == "merge_group" \]\]; then/)
   // schema_sql 里每个按事件判定的条件都必须同时认 merge_group，否则队列里的后端改动会跳过真实 SQL。
   const eventConditions = [...schemaSql.matchAll(/^\s+(?:- )?if:.*github\.event_name.*$/gm)].map(([line]) => line)
-  assert.equal(eventConditions.length, 6)
+  assert.equal(eventConditions.length, 7)
   for (const line of eventConditions) {
     assert.ok(line.includes(prEvent), line)
   }
@@ -327,6 +338,61 @@ test('PR/weekly 使用 15/45 分钟端到端预算并为稳定 gate 预留时间
   assert.match(source, /weekly_required:[\s\S]*?needs:\s*\n\s*- plan\s*\n/)
 })
 
+test('拉代码卡死时由 git 低速阈值中止、checkout 自带重试接手，上限短的作业至少容纳一次重试', () => {
+  const source = readFileSync(workflowPath, 'utf8')
+  const workflowEnv = source.slice(source.search(/^env:$/m), source.search(/^jobs:$/m))
+  // 顶层 env 会作用到所有 runner，只放这两个；TZ 之类仍限制在各自的 lane。两个都设了 git 才会启用低速中止。
+  assert.deepEqual(
+    [...workflowEnv.matchAll(/^  ([A-Za-z_]\w*):/gm)].map((match) => match[1]),
+    ['GIT_HTTP_LOW_SPEED_LIMIT', 'GIT_HTTP_LOW_SPEED_TIME'],
+  )
+  const limitBytesPerSecond = Number(workflowEnv.match(/^  GIT_HTTP_LOW_SPEED_LIMIT: '(\d+)'$/m)?.[1])
+  const abortSeconds = Number(workflowEnv.match(/^  GIT_HTTP_LOW_SPEED_TIME: '(\d+)'$/m)?.[1])
+  // 有一次卡顿是慢慢拉完的：187 MiB 用了 539 秒，平均约 360 KB/s。下限低于它就抓不到这种情况。
+  assert.ok(limitBytesPerSecond >= 400_000, '速度下限太低，抓不到慢速滴流')
+  // 正常拉取最长 26 秒，其中服务器打包期间没有数据；时间窗不能短到误伤它。
+  assert.ok(abortSeconds >= 45, '时间窗太短，会误伤正常拉取')
+
+  const retryWaitSeconds = 20 // actions/checkout 失败后等 10～20 秒再试
+  const normalJobSeconds = 45 // 这几个作业近 120 轮最长 42 秒
+  for (const jobName of ['plan', 'quality_report', 'required', 'weekly_required']) {
+    const minutes = Number(workflowJobBlock(source, jobName).match(/^    timeout-minutes: (\d+)$/m)?.[1])
+    assert.ok(
+      minutes * 60 >= abortSeconds + retryWaitSeconds + normalJobSeconds,
+      `${jobName} 的上限 ${minutes} 分钟容纳不下一次拉代码重试`,
+    )
+  }
+})
+
+test('没选中的平台只跑占位输出：不拉代码、不执行其他步骤，作业仍以真实成功结束', () => {
+  const source = readFileSync(workflowPath, 'utf8')
+  // 对 noop 条目恒为假的条件；新增步骤若没有写明，占位条目就会在没有代码的目录里执行它。
+  const excludesNoop = new RegExp(
+    [
+      "matrix\\.component != 'noop'",
+      "matrix\\.component == '(?!noop')[^']+'",
+      "matrix\\.shard == '[^']+'",
+      'contains\\(fromJSON\\(needs\\.plan\\.outputs\\.quality_lanes\\), matrix\\.component\\)',
+    ].map((condition) => `^\\s+(?:- )?if:.*${condition}`).join('|'),
+    'm',
+  )
+  for (const jobName of ['linux_node', 'linux_dotnet', 'windows', 'macos', 'android']) {
+    const steps = workflowJobSteps(source, jobName)
+    const placeholders = steps.filter((step) => /^\s+if: matrix\.component == 'noop'$/m.test(step))
+    assert.equal(placeholders.length, 1, `${jobName} 必须恰好有一个占位步骤`)
+    assert.match(placeholders[0], new RegExp(`^\\s+run: echo '${jobName}=noop'$`, 'm'))
+    assert.equal(steps.filter((step) => /uses: actions\/checkout@/.test(step)).length, 1, `${jobName} 应只拉一次代码`)
+    for (const step of steps.filter((candidate) => candidate !== placeholders[0])) {
+      assert.match(step, excludesNoop, `${jobName} 的占位条目不得执行这一步`)
+    }
+  }
+
+  // schema_sql 没有 noop 条目，非 Backend PR 只走占位输出，同样不拉代码。
+  const schemaCheckouts = workflowJobSteps(source, 'schema_sql').filter((step) => /uses: actions\/checkout@/.test(step))
+  assert.equal(schemaCheckouts.length, 1)
+  assert.match(schemaCheckouts[0], /^\s+- if:.*contains\(fromJSON\(needs\.plan\.outputs\.components\), 'backend'\)/m)
+})
+
 test('POS CI 只消费根 workspace lock，并由各 job 单次安装后调用 workspace 脚本', () => {
   const source = readFileSync(workflowPath, 'utf8')
   const linuxNode = workflowJobBlock(source, 'linux_node')
@@ -398,6 +464,21 @@ test('Backend dotnet lane 执行人脸接收服务测试，并用 TRX 计数拒�
   )
   assert.match(backendCase, /dotnet build "\$face_ingest_project" --configuration Release --no-restore/)
   assert.match(backendCase, /assert-trx-tests\.mjs "\$results_root\/face-ingest\.trx" 'Face ingest tests'/)
+})
+
+test('Backend dotnet lane 用真 PostgreSQL 执行群聊服务测试，大版本与部署用的一致', () => {
+  const dotnetRunner = readFileSync(dotnetRunnerPath, 'utf8')
+  const backendCase = dotnetRunner.slice(dotnetRunner.indexOf('  backend)'), dotnetRunner.indexOf('  pos-api)'))
+
+  // 群聊服务同样独立于 BlazorApp.Api.Tests，靠这里防止被静默移出 CI。
+  assert.match(backendCase, /chat_project="services\/backend\/BlazorApp\.Chat\.Tests\/BlazorApp\.Chat\.Tests\.csproj"/)
+  assert.match(backendCase, /with-chat-postgres\.sh dotnet test "\$chat_project"/)
+  assert.match(backendCase, /assert-trx-tests\.mjs "\$results_root\/chat\.trx" 'Chat service tests'/)
+
+  const image = /postgres:\d+(?=\s)/
+  const compose = readFileSync(new URL('../../services/backend/BlazorApp.Chat/docker-compose.chat.yml', import.meta.url), 'utf8')
+  const launcher = readFileSync(new URL('./with-chat-postgres.sh', import.meta.url), 'utf8')
+  assert.equal(launcher.match(image)?.[0], compose.match(image)?.[0])
 })
 
 test('托管 runner 隔离 WPF 分片，并避免原生多架构与 Android 内存争抢', () => {
@@ -515,7 +596,7 @@ test('托管 runner 隔离 WPF 分片，并避免原生多架构与 Android 内�
   )
 })
 
-function runAndroidProfile({ profile, includeProfile = true }) {
+function runAndroidProfile({ profile, includeProfile = true, component = 'pos-handheld-android' }) {
   const temporaryRoot = mkdtempSync(join(tmpdir(), 'hb-android-profile-'))
   const fakeBin = join(temporaryRoot, 'bin')
   const copiedRunnerPath = join(temporaryRoot, 'scripts/ci/run-android-component.sh')
@@ -546,7 +627,7 @@ function runAndroidProfile({ profile, includeProfile = true }) {
   let result
   let commands
   try {
-    result = spawnSync('/bin/bash', [copiedRunnerPath, 'pos-handheld-android'], {
+    result = spawnSync('/bin/bash', [copiedRunnerPath, component], {
       encoding: 'utf8',
       env: environment,
       timeout: 10_000,
@@ -583,6 +664,23 @@ test('Android runner 按 profile 执行：PR 只编译与单元测试，weekly �
   assert.notEqual(invalid.result.status, 0)
   assert.equal(invalid.commands, '')
   assert.match(invalid.result.stderr, /未知 CI profile/)
+})
+
+test('设备管家 Android runner 不装 npm 依赖：PR 只编译与单元测试，weekly 才跑 lint', () => {
+  const gradleInvocation = /bash apps\/device-agent-android\/gradlew -p apps\/device-agent-android :app:testDebugUnitTest :app:assembleDebug( :app:lintDebug)? --no-daemon/
+
+  const pr = runAndroidProfile({ profile: 'pr', component: 'device-agent-android' })
+  assert.equal(pr.result.status, 0, `${pr.result.stdout}\n${pr.result.stderr}`)
+  const prGradle = pr.commands.match(gradleInvocation)
+  assert.ok(prGradle, pr.commands)
+  assert.equal(prGradle[1], undefined, 'PR profile 不得执行 :app:lintDebug')
+  // 纯原生工程：不该碰 npm、node，也不该跑到别的组件的 gradlew。
+  assert.doesNotMatch(pr.commands, /^(npm|node) /m)
+  assert.equal(pr.commands.trim().split('\n').length, 1, pr.commands)
+
+  const weekly = runAndroidProfile({ profile: 'weekly', component: 'device-agent-android' })
+  assert.equal(weekly.result.status, 0, `${weekly.result.stdout}\n${weekly.result.stderr}`)
+  assert.equal(weekly.commands.match(gradleInvocation)?.[1], ' :app:lintDebug')
 })
 
 function runNodeMobile({ failingScript = null, sleepSeconds = 0, buildSleepSeconds = 0 } = {}) {
@@ -880,8 +978,11 @@ test('Mobile CI 同时执行 iOS 与 Android bundle 构建', () => {
     androidRunner.indexOf('  pos-handheld-android)'),
   )
   assert.doesNotMatch(mobileAndroidCase, /prebuild[^\n]*--clean/)
+  // Expo SDK 58 起 prebuild 默认清空原生目录；不显式 --no-clean 会删掉入库的原生定制。
+  assert.match(mobileAndroidCase, /npx expo prebuild[^\n]*--no-clean/)
   for (const task of [
     ':hb-app-installer:testDebugUnitTest',
+    ':hb-intercom:testDebugUnitTest',
     ':app:compileDebugKotlin',
     ':app:processDebugResources',
   ]) {

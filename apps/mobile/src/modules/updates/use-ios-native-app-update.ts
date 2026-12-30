@@ -88,7 +88,7 @@ export function useIosNativeAppUpdate(options: {
   const optionalReminderSessionRef = useRef(
     createIosNativeOptionalReminderSession(),
   );
-  const appStateRef = useRef<AppStateStatus>(AppState.currentState);
+  const appStateRef = useRef<AppStateStatus>(AppState.currentState as AppStateStatus);
   const pendingOptionalPromptRef = useRef<{
     generation: number;
     context: IosNativeUpdateContext;

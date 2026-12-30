@@ -68,6 +68,8 @@ public sealed class TransactionHistoryViewModelTests
             DateTo = new DateTime(2026, 8, 22)
         };
         viewModel.IsOnlineSourceSelected = true;
+        // 切到 Online 会套用默认的「全部收银机」；这里要验证筛选条件被带到扫码查询，所以手选本机终端。
+        viewModel.SelectedTerminalOption = viewModel.TerminalOptions.Single(option => option.DeviceCode == "POS-04");
 
         Assert.True(viewModel.ProcessScannerBarcode("  ITEM-42  ", "scanner-device", "keyboard-fallback"));
         var loadTask = viewModel.LoadCommand.ExecutionTask;
@@ -1446,6 +1448,98 @@ public sealed class TransactionHistoryViewModelTests
     }
 
     [Fact]
+    public async Task Show_local_orders_leaves_held_tab_and_clears_keyword()
+    {
+        // 视图模型常驻复用：上次离开时停在挂单页签且留着关键词，从「历史」入口再进来必须回到本地、关键词清空。
+        var viewModel = new TransactionHistoryViewModel(
+            new CapturingReceiptQueryService(),
+            new CapturingSuspendedOrderService(),
+            new CapturingRemoteOrderHistoryService(),
+            CreateSession());
+        await viewModel.ShowSuspendedOrdersAsync();
+        viewModel.SearchText = "Amy";
+        Assert.True(viewModel.IsHeldSourceSelected);
+
+        await viewModel.ShowLocalOrdersAsync();
+
+        Assert.True(viewModel.IsLocalSourceSelected);
+        Assert.False(viewModel.IsHeldSourceSelected);
+        Assert.Equal(string.Empty, viewModel.SearchText);
+        Assert.False(viewModel.HasSearchKeyword);
+        Assert.False(viewModel.IsKeywordFilterBannerVisible);
+    }
+
+    [Fact]
+    public async Task Show_suspended_orders_clears_stale_keyword()
+    {
+        var viewModel = new TransactionHistoryViewModel(
+            new CapturingReceiptQueryService(),
+            new CapturingSuspendedOrderService(),
+            new CapturingRemoteOrderHistoryService(),
+            CreateSession())
+        {
+            SearchText = "stale-keyword"
+        };
+
+        await viewModel.ShowSuspendedOrdersAsync();
+
+        Assert.Equal(string.Empty, viewModel.SearchText);
+        Assert.Null(viewModel.AppliedKeyword);
+    }
+
+    [Fact]
+    public async Task Show_suspended_orders_falls_back_to_other_scope_only_when_local_is_empty_and_requested()
+    {
+        var viewModel = new TransactionHistoryViewModel(
+            new CapturingReceiptQueryService(),
+            new CapturingSuspendedOrderService(),
+            new CapturingRemoteOrderHistoryService(),
+            CreateSession());
+
+        // 不要求回退：本机为空也停在「本机」。
+        await viewModel.ShowSuspendedOrdersAsync();
+        Assert.True(viewModel.IsHeldLocalScopeSelected);
+
+        // 要求回退且本机确实为空：切到「非本机」。
+        await viewModel.ShowSuspendedOrdersAsync(fallbackToOtherScopeWhenLocalEmpty: true);
+        Assert.True(viewModel.IsHeldOtherScopeSelected);
+
+        // 再次进入时范围回到本机，重新判断一次。
+        await viewModel.ShowSuspendedOrdersAsync();
+        Assert.True(viewModel.IsHeldLocalScopeSelected);
+    }
+
+    [Fact]
+    public async Task Keyword_filter_banner_follows_the_applied_keyword_and_result_count()
+    {
+        var viewModel = new TransactionHistoryViewModel(
+            new CapturingReceiptQueryService(),
+            new CapturingSuspendedOrderService(),
+            new CapturingRemoteOrderHistoryService(),
+            CreateSession());
+        await viewModel.ShowLocalOrdersAsync();
+        Assert.False(viewModel.IsKeywordFilterBannerVisible);
+
+        // 输入但还没查询：查询框高亮，筛选条不出现（条数要等查询生效后才有意义）。
+        viewModel.SearchText = "  Amy  ";
+        Assert.True(viewModel.HasSearchKeyword);
+        Assert.False(viewModel.IsKeywordFilterBannerVisible);
+
+        await viewModel.LoadAsync();
+
+        Assert.Equal("Amy", viewModel.AppliedKeyword);
+        Assert.True(viewModel.IsKeywordFilterBannerVisible);
+        Assert.Contains("Amy", viewModel.KeywordFilterBannerText, StringComparison.Ordinal);
+
+        // 一键清除：关键词清空并立即重查，筛选条消失。
+        await viewModel.ClearKeywordFilterCommand.ExecuteAsync(null);
+
+        Assert.Equal(string.Empty, viewModel.SearchText);
+        Assert.Null(viewModel.AppliedKeyword);
+        Assert.False(viewModel.IsKeywordFilterBannerVisible);
+    }
+
+    [Fact]
     public async Task Entering_history_resets_stale_date_range_to_today()
     {
         // 视图模型常驻复用：模拟收银机前一天打开过历史页、次日未重启再次进入。
@@ -2781,11 +2875,12 @@ public sealed class TransactionHistoryViewModelTests
             CreateSession(deviceCode: "POS-04"),
             installmentOrderService: installmentService)
         {
-            DateFrom = new DateTime(2026, 8, 25),
-            DateTo = new DateTime(2026, 8, 25),
             SearchText = " ITEM-TARGET "
         };
         viewModel.IsInstallmentSourceSelected = true;
+        // 切到 Lay-by 会套用默认的「最近 60 天 + 全部收银机」，要测手选的筛选必须在切换之后再设。
+        viewModel.DateFrom = new DateTime(2026, 8, 25);
+        viewModel.DateTo = new DateTime(2026, 8, 25);
         viewModel.SelectedTerminalOption = viewModel.TerminalOptions.Single(option => option.DeviceCode == "POS-04");
 
         await viewModel.LoadAsync();
@@ -2796,6 +2891,74 @@ public sealed class TransactionHistoryViewModelTests
         Assert.Equal(new DateTime(2026, 8, 25), installmentService.LastHistoryQuery.UpdatedFrom?.Date);
         Assert.Equal(new DateTime(2026, 8, 25), installmentService.LastHistoryQuery.UpdatedTo?.Date);
         Assert.Equal(100, installmentService.LastHistoryQuery.Take);
+    }
+
+    [Fact]
+    public void Selecting_online_defaults_to_all_terminals_and_keeps_current_terminal_for_local()
+    {
+        var viewModel = new TransactionHistoryViewModel(
+            new CapturingReceiptQueryService(),
+            new CapturingSuspendedOrderService(),
+            new CapturingRemoteOrderHistoryService(),
+            CreateSession(deviceCode: "POS-04"));
+        Assert.Equal("POS-04", viewModel.SelectedTerminalOption?.DeviceCode);
+
+        viewModel.IsOnlineSourceSelected = true;
+
+        Assert.Null(viewModel.SelectedTerminalOption?.DeviceCode);
+        Assert.Equal("All Terminals", viewModel.TerminalFilterText);
+    }
+
+    [Fact]
+    public async Task Selecting_installments_defaults_to_all_terminals_and_last_60_days()
+    {
+        var today = new DateTimeOffset(2026, 12, 2, 10, 0, 0, TimeSpan.Zero);
+        var installmentService = new CapturingInstallmentOrderService();
+        var viewModel = new TransactionHistoryViewModel(
+            new CapturingReceiptQueryService(),
+            new CapturingSuspendedOrderService(),
+            new CapturingRemoteOrderHistoryService(),
+            CreateSession(deviceCode: "POS-04"),
+            installmentOrderService: installmentService,
+            timeProvider: new FixedUtcTimeProvider(today));
+        viewModel.ResetDateRangeToToday();
+
+        viewModel.IsInstallmentSourceSelected = true;
+
+        Assert.Null(viewModel.SelectedTerminalOption?.DeviceCode);
+        // 最近 60 天含今天：今天往前推 59 天。
+        Assert.Equal(new DateTime(2026, 10, 4), viewModel.DateFrom);
+        Assert.Equal(new DateTime(2026, 12, 2), viewModel.DateTo);
+
+        await viewModel.LoadAsync();
+
+        Assert.Null(installmentService.LastHistoryQuery!.DeviceCode);
+        Assert.Equal(new DateTime(2026, 10, 4), installmentService.LastHistoryQuery.UpdatedFrom?.Date);
+        Assert.Equal(new DateTime(2026, 12, 2), installmentService.LastHistoryQuery.UpdatedTo?.Date);
+    }
+
+    [Fact]
+    public void Installment_date_range_is_capped_at_60_days_and_other_sources_return_to_today()
+    {
+        var today = new DateTimeOffset(2026, 12, 2, 10, 0, 0, TimeSpan.Zero);
+        var viewModel = new TransactionHistoryViewModel(
+            new CapturingReceiptQueryService(),
+            new CapturingSuspendedOrderService(),
+            new CapturingRemoteOrderHistoryService(),
+            CreateSession(deviceCode: "POS-04"),
+            installmentOrderService: new CapturingInstallmentOrderService(),
+            timeProvider: new FixedUtcTimeProvider(today));
+        viewModel.ResetDateRangeToToday();
+        viewModel.IsInstallmentSourceSelected = true;
+
+        // 60 天内（10-04～12-02）合法；开始日期再往前就把结束日期收拢到「开始 + 59 天」。
+        viewModel.DateFrom = new DateTime(2026, 9, 1);
+        Assert.Equal(new DateTime(2026, 10, 30), viewModel.DateTo);
+
+        // 回到本地页签：跨度超过 1 个日历月，回到当天，不会带着 60 天去查订单。
+        viewModel.IsLocalSourceSelected = true;
+        Assert.Equal(new DateTime(2026, 12, 2), viewModel.DateFrom);
+        Assert.Equal(new DateTime(2026, 12, 2), viewModel.DateTo);
     }
 
     [Fact]
@@ -4977,7 +5140,8 @@ public sealed class TransactionHistoryViewModelTests
         bool IScannerInputDeduplicator.TryAcceptScanDelivery(
             string barcode,
             string source,
-            DateTimeOffset timestamp) => _duplicateGuard.TryAccept(barcode, source, timestamp);
+            DateTimeOffset timestamp,
+            DateTimeOffset? handledAt) => _duplicateGuard.TryAccept(barcode, source, timestamp, handledAt);
 
         public void SetActivePage(string? pageId)
         {

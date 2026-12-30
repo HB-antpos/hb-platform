@@ -8,6 +8,7 @@ import {
   deriveCashDraft,
   EMPTY_SALE_CART,
   getAvailableTenderMethods,
+  getCashDueCents,
   MIN_TOUCH_TARGET,
   parseCashInput,
   SalesPresenter,
@@ -17,6 +18,7 @@ import {
   type SalesCashCompletion,
   type SalesFeedbackEvent,
   type SalesLookupSelection,
+  type SalesLookupSelectionRefresh,
   type SalesLookupSelectionLogEvent,
   type SalesPresenterDependencies,
   type SalesProductSearchItem,
@@ -28,6 +30,13 @@ import {
   type CartLine,
   type CartSnapshot,
 } from "@/core/contracts";
+import type { ApplicationLogDraft } from "@/core/logging/application-log";
+import { installSwallowedErrorSink } from "@/core/logging/swallowed-error-log";
+import {
+  markOpenItemTiming,
+  setOpenItemTimingSink,
+  type OpenItemTimingReport,
+} from "@/features/sales/runtime/open-item-timing";
 
 const ALL_CAPABILITIES: SalesCapabilities = {
   catalog: true,
@@ -54,6 +63,7 @@ class MemoryCartPort implements SalesCartPort {
     value?: number;
   }[] = [];
   private readonly listeners = new Set<() => void>();
+  public terminalRecoveryRequired = false;
 
   public constructor(snapshot: CartSnapshot) {
     this.snapshot = snapshot;
@@ -61,6 +71,10 @@ class MemoryCartPort implements SalesCartPort {
 
   public getSnapshot(): CartSnapshot {
     return this.snapshot;
+  }
+
+  public isTerminalRecoveryRequired(): boolean {
+    return this.terminalRecoveryRequired;
   }
 
   public subscribe(listener: () => void): () => void {
@@ -73,6 +87,12 @@ class MemoryCartPort implements SalesCartPort {
     for (const listener of this.listeners) {
       listener();
     }
+  }
+
+  /** 模拟购物车会话安装 / 解除终端恢复围栏：会话同样靠一次发布通知订阅者。 */
+  public publishTerminalRecovery(required: boolean): void {
+    this.terminalRecoveryRequired = required;
+    this.publish(this.snapshot);
   }
 
   public async increaseLine(): Promise<void> {}
@@ -226,6 +246,23 @@ function cartWithLines(lineIds: readonly string[]): CartSnapshot {
       lookupCode: `93000000000${index + 1}`,
       displayName: `测试商品 ${index + 1}`,
     })),
+  };
+}
+
+/** 单价 9.95 的商品被折扣折到 0 元：整单合计恰好 0，但单价不是 0（有别于「0 元单价」的数据问题）。 */
+function discountedToZeroCart(): CartSnapshot {
+  const base = saleCart(995);
+  return {
+    ...base,
+    lines: [
+      {
+        ...base.lines[0]!,
+        discount: createAud(995),
+        actualAmount: createAud(0),
+      },
+    ],
+    discount: createAud(995),
+    actualAmount: createAud(0),
   };
 }
 
@@ -539,6 +576,132 @@ test("空购物车禁止进入现金结账，未接入能力不会伪造成功",
   presenter.destroy();
 });
 
+test("合计为负数的购物车不进入结账，页面给出明确提示，改价后可继续", async () => {
+  const cart = new MemoryCartPort(saleCart(-100));
+  const { presenter } = createPresenter({ cart });
+
+  // 付款页与现金结账都不接收负数合计；此前照常放行、到付款入口才静默返回，收银员点了没有任何反馈。
+  assert.equal(await presenter.openCash(), false);
+  assert.equal(presenter.getState().phase, "selling");
+  assert.equal(presenter.getState().errorCode, "total-not-payable");
+
+  assert.equal(await presenter.startCheckout(), null);
+  assert.equal(presenter.getState().phase, "selling");
+  assert.equal(presenter.getState().errorCode, "total-not-payable");
+
+  // 收银员改价后合计大于 0：交给付款页，提示随之清掉。
+  cart.snapshot = saleCart(995);
+  const route = await presenter.startCheckout();
+  assert.equal(route?.kind, "payment");
+  assert.equal(
+    route?.kind === "payment" ? route.cart.actualAmount.cents : null,
+    995,
+  );
+  assert.equal(presenter.getState().errorCode, null);
+
+  presenter.destroy();
+});
+
+test("合计恰好 0 元：结账进入零元确认弹窗而不是付款页，提交不带实收现金，成功后没有找零", async () => {
+  const cart = new MemoryCartPort(discountedToZeroCart());
+  const completeInputs: Array<{
+    checkoutIntentId: string;
+    cart: CartSnapshot;
+    cashTenderedCents: number | null;
+  }> = [];
+  const { presenter } = createPresenter({
+    cart,
+    workflow: createWorkflow(async (input) => {
+      completeInputs.push(input);
+      return {
+        completed: true,
+        canClearCart: true,
+        orderGuid: "order-zero-total",
+        cashDueCents: 0,
+        changeCents: 0,
+        postCommit: { drawerDisposition: "not-required" },
+      };
+    }),
+  });
+
+  // 付款页不接收 0 元订单：presenter 直接打开确认弹窗（现金阶段），不把购物车交给付款页。
+  const route = await presenter.startCheckout();
+  assert.deepEqual(route, { kind: "zero-total" });
+  assert.equal(presenter.getState().phase, "cash");
+  assert.equal(presenter.getState().errorCode, null);
+  assert.equal(getCashDueCents(presenter.getState().cart), 0);
+
+  // 0 元订单无需输入实收现金，直接可以确认。
+  assert.equal(await presenter.submitCash(), true);
+  assert.equal(completeInputs.length, 1);
+  assert.equal(completeInputs[0]?.cashTenderedCents, null);
+  assert.equal(completeInputs[0]?.cart.actualAmount.cents, 0);
+  assert.equal(completeInputs[0]?.checkoutIntentId, "checkout-intent-1");
+
+  assert.equal(presenter.getState().phase, "success");
+  assert.equal(presenter.getState().success?.orderGuid, "order-zero-total");
+  assert.equal(presenter.getState().success?.cashDueCents, 0);
+  assert.equal(presenter.getState().success?.changeCents, 0);
+  assert.equal(
+    presenter.getState().success?.drawerDisposition,
+    "not-required",
+  );
+
+  presenter.destroy();
+});
+
+test("合计恰好 0 元但现金结账能力不可用：回到收银态并提示，不进入弹窗", async () => {
+  const { presenter } = createPresenter({
+    cart: new MemoryCartPort(discountedToZeroCart()),
+    capabilities: { ...ALL_CAPABILITIES, cashCheckout: false },
+  });
+
+  assert.equal(await presenter.startCheckout(), null);
+  assert.equal(presenter.getState().phase, "selling");
+  assert.equal(presenter.getState().errorCode, "runtime-unavailable");
+
+  presenter.destroy();
+});
+
+test("含 0 元单价商品行的购物车不能结账（与 WPF 一致），无论合计是否为 0，改价后可继续", async () => {
+  // 整单都是 0 元单价商品：合计也是 0，但不能当零元结算卖出（多半是目录价格缺失）。
+  const cart = new MemoryCartPort(saleCart(0));
+  const { presenter } = createPresenter({ cart });
+
+  assert.equal(await presenter.startCheckout(), null);
+  assert.equal(presenter.getState().phase, "selling");
+  assert.equal(presenter.getState().errorCode, "zero-price-item");
+
+  assert.equal(await presenter.openCash(), false);
+  assert.equal(presenter.getState().phase, "selling");
+  assert.equal(presenter.getState().errorCode, "zero-price-item");
+
+  // 正常商品 + 一行 0 元单价：合计大于 0 也拦（此前会去付款页才失败）。
+  const base = saleCart(995);
+  cart.snapshot = {
+    ...base,
+    lines: [
+      base.lines[0]!,
+      {
+        ...base.lines[0]!,
+        lineId: "line-free",
+        unitPrice: createAud(0),
+        actualAmount: createAud(0),
+      },
+    ],
+  };
+  assert.equal(await presenter.startCheckout(), null);
+  assert.equal(presenter.getState().errorCode, "zero-price-item");
+
+  // 收银员改价后可以继续，提示随之清掉。
+  cart.snapshot = saleCart(995);
+  const route = await presenter.startCheckout();
+  assert.equal(route?.kind, "payment");
+  assert.equal(presenter.getState().errorCode, null);
+
+  presenter.destroy();
+});
+
 test("未接入的生产路由 presenter 明确禁用全部能力且绝不进入成功态", async () => {
   const presenter = createDisconnectedSalesPresenter();
 
@@ -661,7 +824,7 @@ test("只有交易提交成功后才发出清空购物车信号并进入成功�
   presenter.destroy();
 });
 
-test("订单已提交但清空信号失败时仍显示成功，并阻止开始下一单", async () => {
+test("订单已提交但清空信号失败、车里仍有商品时仍显示成功，并阻止开始下一单", async () => {
   const cart = new MemoryCartPort(saleCart());
   cart.clearAfterCommittedOrder = async () => {
     throw new Error("cart adapter failed");
@@ -677,6 +840,59 @@ test("订单已提交但清空信号失败时仍显示成功，并阻止开始�
   assert.equal(presenter.getState().success?.clearCartSignalled, false);
   assert.equal(presenter.startNewSale(), false);
   assert.equal(presenter.getState().phase, "success");
+
+  presenter.destroy();
+});
+
+test("清车信号抛错但购物车其实已清空时，照常允许开始下一单", async () => {
+  const cart = new MemoryCartPort(saleCart());
+  const originalClear = cart.clearAfterCommittedOrder.bind(cart);
+  cart.clearAfterCommittedOrder = async (orderGuid) => {
+    // 车已在提交租约内清空，只是重复信号失败（例如会话校验抛错）。
+    await originalClear(orderGuid);
+    throw new Error("duplicate clear signal failed");
+  };
+  const { presenter } = createPresenter({ cart });
+
+  await presenter.openCash();
+  presenter.setExactCash();
+  assert.equal(await presenter.submitCash(), true);
+
+  assert.equal(presenter.getState().phase, "success");
+  assert.equal(presenter.getState().errorCode, null);
+  assert.equal(presenter.getState().success?.clearCartSignalled, true);
+  assert.equal(presenter.startNewSale(), true);
+  assert.equal(presenter.getState().phase, "selling");
+
+  presenter.destroy();
+});
+
+test("清车首次失败后点「新交易」重试清车，成功即进入下一单", async () => {
+  const cart = new MemoryCartPort(saleCart());
+  const originalClear = cart.clearAfterCommittedOrder.bind(cart);
+  let failNext = true;
+  cart.clearAfterCommittedOrder = async (orderGuid) => {
+    if (failNext) {
+      failNext = false;
+      throw new Error("transient clear failure");
+    }
+    await originalClear(orderGuid);
+  };
+  const { presenter } = createPresenter({ cart });
+
+  await presenter.openCash();
+  presenter.setExactCash();
+  assert.equal(await presenter.submitCash(), true);
+  assert.equal(presenter.getState().success?.clearCartSignalled, false);
+
+  assert.equal(presenter.startNewSale(), false);
+  await new Promise((resolve) => setImmediate(resolve));
+
+  // 首次失败不计入；重试成功的那次是唯一一条清车信号。
+  assert.equal(cart.clearSignals.length, 1);
+  assert.equal(cart.getSnapshot().lines.length, 0);
+  assert.equal(presenter.getState().phase, "selling");
+  assert.equal(presenter.getState().errorCode, null);
 
   presenter.destroy();
 });
@@ -1251,6 +1467,64 @@ test("OPENITEM 只接受正整数分币，并透传给独立商品工作流", as
   presenter.destroy();
 });
 
+test("手点添加 / 确认在上一次加购完成前不重复进入工作流：连点只加一条开价行，完成后可再次添加", async () => {
+  const openItemCalls: number[] = [];
+  const productCalls: string[] = [];
+  // 收集每一次进入工作流的释放函数：即使将来防重入失效，也能全部放行并让断言干净失败，而不是挂死。
+  const releaseOpenItem: Array<() => void> = [];
+  const { presenter } = createPresenter({
+    workflow: {
+      ...createWorkflow(async () => ({
+        completed: true,
+        canClearCart: true,
+        orderGuid: "order-open-item-double-tap",
+        cashDueCents: 995,
+        changeCents: 5,
+        postCommit: { drawerDisposition: "queued" },
+      })),
+      async addOpenItem(unitPriceCents) {
+        openItemCalls.push(unitPriceCents);
+        // 弹窗要等这个异步加购完成才会关闭：模拟收银员在这段时间里连点「确认」。
+        await new Promise<void>((resolve) => {
+          releaseOpenItem.push(resolve);
+        });
+      },
+      async addProduct(product) {
+        productCalls.push(product.productCode);
+      },
+    },
+  });
+  const product = {
+    productCode: "P-DOUBLE",
+    itemNumber: "I-DOUBLE",
+    barcode: "930000000077",
+    lookupCode: "930000000077",
+    displayName: "连点商品",
+    unitPriceCents: 500,
+    discountRate: null,
+  };
+
+  const first = presenter.addOpenItem(300);
+  const second = presenter.addOpenItem(300);
+  // 搜索结果的「添加」与开价「确认」共用同一道闸：加购未完成时也不能再叠加搜索添加。
+  const third = presenter.addProduct(product);
+  // 重复触发应立即被拒（不等第一次加购完成）；先取最早落定的结果，再放行所有已进入工作流的调用。
+  const earliest = await Promise.race([second, third]);
+  for (const release of releaseOpenItem) release();
+  assert.equal(await first, true);
+  assert.equal(earliest, false);
+  assert.equal(await second, false);
+  assert.equal(await third, false);
+  assert.deepEqual(openItemCalls, [300]);
+  assert.deepEqual(productCalls, []);
+
+  // 上一次完成后闸门复位：正常的下一次添加照常进入工作流。
+  assert.equal(await presenter.addProduct(product), true);
+  assert.deepEqual(productCalls, ["P-DOUBLE"]);
+
+  presenter.destroy();
+});
+
 test("OPENITEM 单价上限 9999（含）：超限拒绝并提示，不进工作流", async () => {
   const openItemCalls: number[] = [];
   const feedback: SalesFeedbackEvent[] = [];
@@ -1354,6 +1628,201 @@ test("OPENITEM 被终端取单恢复锁阻止时返回可操作的专用错误",
     presenter.getState().errorCode,
     "terminal-recovery-required",
   );
+
+  presenter.destroy();
+});
+
+/** 扫码 / 回车查码的工作流：按传入的错误序列依次失败，null 表示这一次加购成功。 */
+function lookupWorkflow(
+  outcomes: readonly (Error | null)[],
+): SalesWorkflowPort {
+  let attempt = 0;
+  return {
+    ...createWorkflow(async () => ({
+      completed: true,
+      canClearCart: true,
+      orderGuid: "order-lookup",
+      cashDueCents: 995,
+      changeCents: 5,
+      postCommit: { drawerDisposition: "queued" },
+    })),
+    async addByLookupCode() {
+      const outcome = outcomes[attempt] ?? null;
+      attempt += 1;
+      if (outcome) throw outcome;
+      return null;
+    },
+  };
+}
+
+function coded(code: string): Error {
+  return Object.assign(new Error(code), { code });
+}
+
+for (const [errorCode, expected] of [
+  ["ACTIVE_PRICING_CART_TERMINAL_RECOVERY_REQUIRED", "terminal-recovery-required"],
+  ["SALES_OPERATION_NOT_AUTHORIZED", "authorization-denied"],
+  ["NEW_TRANSACTIONS_DISABLED", "new-transactions-disabled"],
+] as const) {
+  test(`扫码加购被 ${errorCode} 拒绝时给出与手点加购相同的提示`, async () => {
+    for (const source of ["hid", "camera"] as const) {
+      const { presenter } = createPresenter({
+        workflow: lookupWorkflow([coded(errorCode)]),
+      });
+
+      assert.equal(
+        await presenter.addScannedLookupCode("930000000001", source),
+        false,
+      );
+      assert.equal(presenter.getState().errorCode, expected);
+
+      presenter.destroy();
+    }
+  });
+}
+
+test("扫码查不到商品、离线、远程超时和其它未归类失败保持静默，不打断收银", async () => {
+  const silentFailures = [
+    coded("CATALOG_LOOKUP_NOT_FOUND"),
+    new HbposApiError("offline", { kind: "transport", code: "NETWORK_ERROR" }),
+    new HbposApiError("timeout", {
+      kind: "transport",
+      code: "REQUEST_TIMEOUT",
+    }),
+    coded("ACTIVE_PRICING_CART_BUSY"),
+    new Error("unexpected"),
+  ];
+  const { presenter } = createPresenter({
+    workflow: lookupWorkflow(silentFailures),
+  });
+
+  for (let index = 0; index < silentFailures.length; index += 1) {
+    assert.equal(
+      await presenter.addScannedLookupCode("930000000001", "hid"),
+      false,
+    );
+    assert.equal(presenter.getState().errorCode, null);
+  }
+
+  presenter.destroy();
+});
+
+test("扫码加购恢复成功后撤掉上一次扫码留下的阻断提示，不动其它提示", async () => {
+  const { presenter } = createPresenter({
+    workflow: lookupWorkflow([
+      coded("SALES_OPERATION_NOT_AUTHORIZED"),
+      null,
+      null,
+    ]),
+  });
+
+  await presenter.addScannedLookupCode("930000000001", "hid");
+  assert.equal(presenter.getState().errorCode, "authorization-denied");
+  assert.equal(
+    await presenter.addScannedLookupCode("930000000001", "hid"),
+    true,
+  );
+  assert.equal(presenter.getState().errorCode, null);
+
+  assert.equal(await presenter.setLineQuantity("line-1", 0), false);
+  assert.equal(presenter.getState().errorCode, "invalid-quantity");
+  assert.equal(
+    await presenter.addScannedLookupCode("930000000001", "hid"),
+    true,
+  );
+  assert.equal(presenter.getState().errorCode, "invalid-quantity");
+
+  presenter.destroy();
+});
+
+test("搜索框回车查码遇到终端恢复锁同样给出提示", async () => {
+  const { presenter } = createPresenter({
+    workflow: lookupWorkflow([
+      coded("ACTIVE_PRICING_CART_TERMINAL_RECOVERY_REQUIRED"),
+    ]),
+  });
+
+  presenter.setQuery("930000000001");
+  assert.equal(await presenter.addLookupCode(), false);
+  assert.equal(presenter.getState().errorCode, "terminal-recovery-required");
+
+  presenter.destroy();
+});
+
+test("终端待恢复状态随购物车会话进入 Presenter，解除后撤掉同名提示", async () => {
+  const cart = new MemoryCartPort(EMPTY_SALE_CART);
+  cart.terminalRecoveryRequired = true;
+  const { presenter } = createPresenter({
+    cart,
+    workflow: lookupWorkflow([
+      coded("ACTIVE_PRICING_CART_TERMINAL_RECOVERY_REQUIRED"),
+    ]),
+  });
+
+  assert.equal(presenter.getState().terminalRecoveryRequired, true);
+  await presenter.addScannedLookupCode("930000000001", "hid");
+  // 收银员手动关掉错误条不会解除常驻状态。
+  presenter.dismissError();
+  assert.equal(presenter.getState().terminalRecoveryRequired, true);
+
+  cart.publishTerminalRecovery(false);
+  assert.equal(presenter.getState().terminalRecoveryRequired, false);
+  assert.equal(presenter.getState().errorCode, null);
+
+  cart.publishTerminalRecovery(true);
+  assert.equal(presenter.getState().terminalRecoveryRequired, true);
+
+  presenter.destroy();
+});
+
+test("取回挂单删/减最后一行给出专用提示，其它购物车失败仍是通用提示", async () => {
+  class RejectingCart extends MemoryCartPort {
+    public failure = coded("ACTIVE_PRICING_CART_RECALLED_CART_CLEAR_REQUIRED");
+    public override async decreaseLine(): Promise<void> {
+      throw this.failure;
+    }
+    public override async removeLine(): Promise<void> {
+      throw this.failure;
+    }
+  }
+  const cart = new RejectingCart(saleCart());
+  const { presenter } = createPresenter({ cart });
+
+  assert.equal(await presenter.decreaseLine("line-1"), false);
+  assert.equal(presenter.getState().errorCode, "recalled-cart-clear-required");
+  presenter.dismissError();
+  assert.equal(await presenter.removeLine("line-1"), false);
+  assert.equal(presenter.getState().errorCode, "recalled-cart-clear-required");
+
+  cart.failure = coded("ACTIVE_PRICING_CART_BUSY");
+  assert.equal(await presenter.removeLine("line-1"), false);
+  assert.equal(presenter.getState().errorCode, "cart-update-failed");
+
+  presenter.destroy();
+});
+
+test("加无码商品时目录查不到 OPENITEM 显示专用提示，不再落到笼统的「商品无法加入购物车」", async () => {
+  const { presenter } = createPresenter({
+    workflow: {
+      ...createWorkflow(async () => ({
+        completed: true,
+        canClearCart: true,
+        orderGuid: "order-open-item-missing",
+        cashDueCents: 995,
+        changeCents: 5,
+        postCommit: { drawerDisposition: "queued" },
+      })),
+      async addOpenItem() {
+        throw Object.assign(
+          new Error("Catalog item is unavailable for this store."),
+          { code: "CATALOG_LOOKUP_NOT_FOUND" },
+        );
+      },
+    },
+  });
+
+  assert.equal(await presenter.addOpenItem(350), false);
+  assert.equal(presenter.getState().errorCode, "open-item-unavailable");
 
   presenter.destroy();
 });
@@ -1593,8 +2062,11 @@ function selectionWorkflow(
 ): Readonly<{
   workflow: SalesWorkflowPort;
   publish(selection: SalesLookupSelection): void;
+  refresh(refresh: SalesLookupSelectionRefresh): void;
 }> {
   let listener: ((selection: SalesLookupSelection) => void) | null = null;
+  let refreshListener: ((refresh: SalesLookupSelectionRefresh) => void) | null =
+    null;
   return {
     workflow: {
       ...createWorkflow(async () => ({
@@ -1611,10 +2083,19 @@ function selectionWorkflow(
           listener = null;
         };
       },
+      subscribeLookupSelectionRefresh(next) {
+        refreshListener = next;
+        return () => {
+          refreshListener = null;
+        };
+      },
       addLookupCandidate,
     },
     publish(selection) {
       listener?.(selection);
+    },
+    refresh(refresh) {
+      refreshListener?.(refresh);
     },
   };
 }
@@ -1640,7 +2121,7 @@ test("一码多商品候选：弹出选择并发出 query-found，选定后按�
   assert.equal(presenter.getState().lookupSelection, CONFLICT_SELECTION);
   assert.equal(presenter.getState().lookupSelectionPending, false);
   assert.deepEqual(feedback, [
-    { attemptId: "lookup-7", source: "hid", kind: "query-found" },
+    { attemptId: "lookup-7", source: "hid", kind: "choice-needed" },
   ]);
 
   assert.equal(await presenter.chooseLookupCandidate("P-UNKNOWN"), false);
@@ -1735,6 +2216,47 @@ test("待选队列：后续扫码不顶掉待选，先进先出，选定后自�
   assert.equal(logs[0]?.lookupCodeTail, "1470");
   assert.equal(logs[0]?.lookupCodeLength, 13);
   assert.equal(logs[0]?.candidateProducts, "P-FLY,P-FLOWER");
+  presenter.destroy();
+});
+
+test("待选队列：核价返回后同码的全部待选卡片换成现价，别的码不动，价格没变不重绘", async () => {
+  const harness = selectionWorkflow(async () => null);
+  const { presenter } = createPresenter({ workflow: harness.workflow });
+  harness.publish(conflictSelection("lookup-1"));
+  harness.publish(conflictSelection("lookup-2", "5237"));
+  harness.publish(conflictSelection("lookup-3"));
+  let renders = 0;
+  presenter.subscribe(() => {
+    renders += 1;
+  });
+  const prices = () =>
+    presenter
+      .getState()
+      .lookupSelection?.candidates.map((item) => [item.productCode, item.unitPriceCents]);
+  const latest: SalesLookupSelectionRefresh = {
+    lookupCode: "6405090401470",
+    // 服务端顺序与卡片不同，卡片顺序不能跟着变。
+    candidates: [...CONFLICT_SELECTION.candidates]
+      .reverse()
+      .map((item) =>
+        item.productCode === "P-FLOWER" ? { ...item, unitPriceCents: 349 } : item,
+      ),
+  };
+
+  harness.refresh(latest);
+  assert.equal(renders, 1);
+  assert.deepEqual(prices(), [["P-FLY", 899], ["P-FLOWER", 349]]);
+  const refreshed = presenter.getState().lookupSelection;
+  assert.equal(refreshed?.selectionId, "lookup-1");
+  harness.refresh(latest);
+  assert.equal(renders, 1);
+  assert.equal(presenter.getState().lookupSelection, refreshed);
+
+  // 刷新后的卡片照常能选；第 2 条是别的码仍是原价，第 3 条同码已是现价。
+  assert.equal(await presenter.chooseLookupCandidate("P-FLOWER"), true);
+  assert.deepEqual(prices(), [["P-FLY", 899], ["P-FLOWER", 299]]);
+  presenter.cancelLookupSelection();
+  assert.deepEqual(prices(), [["P-FLY", 899], ["P-FLOWER", 349]]);
   presenter.destroy();
 });
 
@@ -1921,4 +2443,115 @@ test("清空购物车与页面销毁放弃全部待选并逐条记日志；锁�
       ["abandoned", "page-destroyed"],
     ],
   );
+});
+
+test("手点加入无码商品：成功时上报一次分段计时，重复点击被忽略时不会误结束在途计时", async () => {
+  const reports: OpenItemTimingReport[] = [];
+  const release = setOpenItemTimingSink((report) => reports.push(report));
+  const releaseWorkflow: (() => void)[] = [];
+  try {
+    const { presenter } = createPresenter({
+      workflow: {
+        ...createWorkflow(async () => ({
+          completed: true,
+          canClearCart: true,
+          orderGuid: "order-open-item-timing",
+          cashDueCents: 995,
+          changeCents: 5,
+          postCommit: { drawerDisposition: "queued" },
+        })),
+        async addOpenItem() {
+          // 真实工作流在授权 / 目录查询 / 购物车写入时打点；这里只打授权点，验证 presenter 的开始与结束。
+          markOpenItemTiming("authorized");
+          await new Promise<void>((resolve) => {
+            releaseWorkflow.push(resolve);
+          });
+        },
+      },
+    });
+
+    const first = presenter.addOpenItem(300);
+    // 在途期间的重复点击会被忽略，且不能提前上报或结束第一次的计时。
+    assert.equal(await presenter.addOpenItem(300), false);
+    assert.equal(reports.length, 0);
+
+    for (const resolve of releaseWorkflow) resolve();
+    assert.equal(await first, true);
+    assert.equal(reports.length, 1);
+    assert.equal(reports[0]?.outcome, "success");
+    assert.equal(reports[0]?.errorCode, null);
+    assert.notEqual(reports[0]?.authorizeMs, null);
+    // 授权后没有再打后续点：目录 / 购物车 / 审计记 null，而不是 0。
+    assert.equal(reports[0]?.catalogMs, null);
+    presenter.destroy();
+  } finally {
+    release();
+  }
+});
+
+test("手点加入无码商品失败时上报 failure 与 presenter 错误码；校验失败不进工作流也不上报", async () => {
+  const reports: OpenItemTimingReport[] = [];
+  const release = setOpenItemTimingSink((report) => reports.push(report));
+  try {
+    const { presenter } = createPresenter({
+      workflow: {
+        ...createWorkflow(async () => ({
+          completed: true,
+          canClearCart: true,
+          orderGuid: "order-open-item-timing-fail",
+          cashDueCents: 995,
+          changeCents: 5,
+          postCommit: { drawerDisposition: "queued" },
+        })),
+        async addOpenItem() {
+          throw new Error("catalog unavailable");
+        },
+      },
+    });
+
+    // 价格非法在进工作流之前就被拒，不属于这条链路的耗时。
+    assert.equal(await presenter.addOpenItem(0), false);
+    assert.equal(reports.length, 0);
+
+    assert.equal(await presenter.addOpenItem(500), false);
+    assert.equal(reports.length, 1);
+    assert.equal(reports[0]?.outcome, "failure");
+    assert.equal(reports[0]?.errorCode, "product-add-failed");
+    presenter.destroy();
+  } finally {
+    release();
+  }
+});
+
+test("现金结账抛错仍退回现金页显示 cash-failed，并把原始异常写进销售诊断日志", async () => {
+  const drafts: ApplicationLogDraft[] = [];
+  const uninstall = installSwallowedErrorSink((draft) => drafts.push(draft));
+  const failure = Object.assign(new Error("ledger write failed"), {
+    code: "SQLITE_FULL",
+  });
+  const { presenter } = createPresenter({
+    cart: new MemoryCartPort(discountedToZeroCart()),
+    workflow: createWorkflow(async () => {
+      throw failure;
+    }),
+  });
+  try {
+    assert.deepEqual(await presenter.startCheckout(), { kind: "zero-total" });
+    assert.equal(await presenter.submitCash(), false);
+    assert.equal(presenter.getState().phase, "cash");
+    assert.equal(presenter.getState().errorCode, "cash-failed");
+
+    assert.equal(drafts.length, 1);
+    const draft = drafts[0]!;
+    assert.equal(draft.level, "Error");
+    assert.equal(draft.category, "sales.diagnostic");
+    assert.equal(draft.error, failure);
+    assert.equal(draft.properties?.action, "complete-cash");
+    assert.equal(draft.properties?.errorCode, "cash-failed");
+    assert.equal(draft.properties?.errorOwnCode, "SQLITE_FULL");
+    assert.equal(draft.properties?.["ctx.checkoutIntentId"], "checkout-intent-1");
+  } finally {
+    uninstall();
+    presenter.destroy();
+  }
 });

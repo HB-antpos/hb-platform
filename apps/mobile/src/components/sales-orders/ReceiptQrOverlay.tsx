@@ -104,8 +104,8 @@ export function ReceiptQrOverlay({
 }
 
 const styles = StyleSheet.create({
-  overlay: { ...StyleSheet.absoluteFillObject, justifyContent: "flex-end", zIndex: 10 },
-  scrim: { ...StyleSheet.absoluteFillObject, backgroundColor: "rgba(16,24,40,0.5)" },
+  overlay: { ...StyleSheet.absoluteFill, justifyContent: "flex-end", zIndex: 10 },
+  scrim: { ...StyleSheet.absoluteFill, backgroundColor: "rgba(16,24,40,0.5)" },
   panel: {
     backgroundColor: HB_COLORS.white,
     borderTopLeftRadius: HB_RADIUS.sheet,

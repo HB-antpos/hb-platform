@@ -204,12 +204,18 @@ test("收银员条码默认隐藏且显示按钮不改变输入值或软键盘�
     StyleSheet.flatten(visibilityButton.props.style),
   ).toMatchObject({ minHeight: 48, minWidth: 48 });
 
+  const textInputPrototype = (
+    TextInput as unknown as { prototype: { clear: jest.Mock } }
+  ).prototype;
+  textInputPrototype.clear.mockClear();
   await fireEvent.changeText(input, "HID-SECRET");
   await fireEvent.press(visibilityButton);
+  // 非受控输入：切换显示只改 secureTextEntry，不回写、不清空原生内容。
+  expect(screen.getByTestId("cashier-login-barcode").props.value).toBeUndefined();
+  expect(textInputPrototype.clear).not.toHaveBeenCalled();
   expect(screen.getByTestId("cashier-login-barcode").props).toMatchObject({
     secureTextEntry: false,
     showSoftInputOnFocus: false,
-    value: "HID-SECRET",
   });
   expect(
     screen.getByTestId("cashier-login-toggle-barcode-visibility").props
@@ -222,8 +228,8 @@ test("收银员条码默认隐藏且显示按钮不改变输入值或软键盘�
   expect(screen.getByTestId("cashier-login-barcode").props).toMatchObject({
     secureTextEntry: true,
     showSoftInputOnFocus: false,
-    value: "HID-SECRET",
   });
+  expect(textInputPrototype.clear).not.toHaveBeenCalled();
 });
 
 test("扫码默认不弹软键盘，常驻键盘按钮可手动开启且失焦后复位", async () => {
@@ -405,31 +411,29 @@ test("HID Enter 登录待定时保持可见输入所有权并拒绝重复提交"
   expect(onSuccess).toHaveBeenCalledTimes(1);
 });
 
-test("登录失败在输入恢复 editable 后重新取得扫码焦点", async () => {
+type TextInputPrototypeMocks = {
+  focus: jest.Mock;
+  setNativeProps: jest.Mock;
+};
+
+function textInputPrototypeMocks(): TextInputPrototypeMocks {
+  const prototype = (TextInput as unknown as { prototype: TextInputPrototypeMocks })
+    .prototype;
+  prototype.focus.mockClear();
+  prototype.setNativeProps.mockClear();
+  return prototype;
+}
+
+/** 渲染登录页，让条码框聚焦并扫一枪，停在「核验中」等待调用方决定结果。 */
+async function renderPendingRejectedLogin() {
   let rejectSignIn: ((reason: Error) => void) | undefined;
   const signIn = jest.fn(
-    () =>
+    (_barcode: string) =>
       new Promise<PosCashierSummary>((_resolve, reject) => {
         rejectSignIn = reject;
       }),
   );
   const onManualInputFocusChange = jest.fn();
-  const textInputPrototype = (
-    TextInput as unknown as {
-      prototype: {
-        focus: jest.Mock;
-        setNativeProps: jest.Mock;
-      };
-    }
-  ).prototype;
-  textInputPrototype.focus.mockClear();
-  textInputPrototype.setNativeProps.mockClear();
-  let editableWhenFocusRequested: boolean | undefined;
-  textInputPrototype.focus.mockImplementationOnce(function (this: {
-    props: { editable?: boolean };
-  }) {
-    editableWhenFocusRequested = this.props.editable;
-  });
   const screen = await render(
     <CashierLoginScreen
       controller={new CashierLoginController(store())}
@@ -439,50 +443,148 @@ test("登录失败在输入恢复 editable 后重新取得扫码焦点", async (
       runtime={runtime(signIn)}
     />,
   );
-  const input = screen.getByTestId("cashier-login-barcode");
-
   await act(async () => {
+    const input = screen.getByTestId("cashier-login-barcode");
     input.props.onFocus();
     input.props.onChangeText(" HID-REJECT ");
   });
-  const activeInput = screen.getByTestId("cashier-login-barcode");
   await act(async () => {
-    activeInput.props.onSubmitEditing();
+    screen.getByTestId("cashier-login-barcode").props.onSubmitEditing();
     await Promise.resolve();
   });
   expect(signIn).toHaveBeenCalledTimes(1);
-  expect(screen.getByTestId("cashier-login-barcode").props.editable).toBe(
-    false,
-  );
+  const reject = async (): Promise<void> => {
+    await act(async () => {
+      rejectSignIn?.(new Error("rejected"));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    await waitFor(() =>
+      expect(screen.getByTestId("cashier-login-error")).toBeTruthy(),
+    );
+  };
+  return { onManualInputFocusChange, reject, screen, signIn };
+}
 
+async function waitPastFocusRestoreCheck(): Promise<void> {
   await act(async () => {
-    screen.getByTestId("cashier-login-barcode").props.onBlur();
+    await new Promise((resolve) => setTimeout(resolve, 400));
   });
-  expect(onManualInputFocusChange.mock.calls).toEqual([[true]]);
+}
 
-  await act(async () => {
-    rejectSignIn?.(new Error("rejected"));
-    await Promise.resolve();
-    await Promise.resolve();
-  });
+test("登录被拒（2026-12-09 安卓平板实测同类问题）：核验期间条码框保持可编辑、焦点不离开，失败后不用拉焦点也不交出扫码", async () => {
+  const textInputPrototype = textInputPrototypeMocks();
+  const { onManualInputFocusChange, reject, screen } =
+    await renderPendingRejectedLogin();
 
-  await waitFor(() => {
-    expect(textInputPrototype.focus).toHaveBeenCalledTimes(1);
-  });
-  expect(editableWhenFocusRequested).toBe(true);
+  // 核验中仍可编辑：安卓不会把焦点交给别的按钮。
+  expect(screen.getByTestId("cashier-login-barcode").props.editable).toBe(true);
+
+  await reject();
+  await waitPastFocusRestoreCheck();
+
+  expect(textInputPrototype.focus).not.toHaveBeenCalled();
   expect(textInputPrototype.setNativeProps).toHaveBeenCalledWith({
     showSoftInputOnFocus: false,
   });
   expect(
     screen.getByTestId("cashier-login-barcode").props.showSoftInputOnFocus,
   ).toBe(false);
+  // 条码框一直在接扫码，隐藏捕获保持关闭。
   expect(onManualInputFocusChange.mock.calls).toEqual([[true]]);
+  await screen.unmount();
+});
+
+test("核验期间条码框失焦（如点了别处）：被拒后拉回焦点，拉回成功就继续由条码框接扫码", async () => {
+  const textInputPrototype = textInputPrototypeMocks();
+  let editableWhenFocusRequested: boolean | undefined;
+  textInputPrototype.focus.mockImplementationOnce(function (this: {
+    props: { editable?: boolean; onFocus?: () => void };
+  }) {
+    editableWhenFocusRequested = this.props.editable;
+    // 原生聚焦成功会回一个 onFocus。
+    this.props.onFocus?.();
+  });
+  const { onManualInputFocusChange, reject, screen } =
+    await renderPendingRejectedLogin();
+
+  await act(async () => {
+    screen.getByTestId("cashier-login-barcode").props.onBlur();
+  });
+  // 核验中失焦先不交出扫码。
+  expect(onManualInputFocusChange.mock.calls).toEqual([[true]]);
+
+  await reject();
+  await waitFor(() => expect(textInputPrototype.focus).toHaveBeenCalledTimes(1));
+  expect(editableWhenFocusRequested).toBe(true);
+  await waitPastFocusRestoreCheck();
+
+  expect(onManualInputFocusChange.mock.calls).toEqual([[true]]);
+  await screen.unmount();
+});
+
+test("核验期间失焦、被拒后焦点拉不回：稍后把扫码交给隐藏捕获，下一枪不会无处可去", async () => {
+  const textInputPrototype = textInputPrototypeMocks();
+  const { onManualInputFocusChange, reject, screen } =
+    await renderPendingRejectedLogin();
+
+  await act(async () => {
+    screen.getByTestId("cashier-login-barcode").props.onBlur();
+  });
+  await reject();
+  // focus() 落空：没有 onFocus 回来。
+  await waitFor(() => expect(textInputPrototype.focus).toHaveBeenCalledTimes(1));
+  await waitFor(() =>
+    expect(onManualInputFocusChange.mock.calls).toEqual([[true], [false]]),
+  );
+
+  // 之后收银员点回条码框，扫码重新由条码框接。
+  await act(async () => {
+    screen.getByTestId("cashier-login-barcode").props.onFocus();
+  });
+  expect(onManualInputFocusChange.mock.calls).toEqual([[true], [false], [true]]);
+  await screen.unmount();
+});
+
+test("核验期间又打进来的字（连读残码或核验中又扫一枪）作废：被拒后下一枪只提交新码", async () => {
+  textInputPrototypeMocks();
+  const { reject, screen, signIn } = await renderPendingRejectedLogin();
+
+  // 核验中原生框里又多了字（非受控框，原生文本在已提交内容后面累加）。
+  await act(async () => {
+    screen
+      .getByTestId("cashier-login-barcode")
+      .props.onChangeText(" HID-REJECT 0042");
+  });
+  await reject();
+  expect(
+    screen.queryByTestId("cashier-login-clear-barcode"),
+  ).toBeNull();
+
+  // 测试环境的 clear() 是空实现，正好模拟「清空被原生丢弃」：下一枪接在残码后面送达。
+  await act(async () => {
+    screen
+      .getByTestId("cashier-login-barcode")
+      .props.onChangeText(" HID-REJECT 0042HID-NEXT");
+  });
+  await act(async () => {
+    fireEvent(screen.getByTestId("cashier-login-barcode"), "submitEditing", {
+      nativeEvent: { text: " HID-REJECT 0042HID-NEXT" },
+    });
+  });
+  await waitFor(() => expect(signIn).toHaveBeenCalledTimes(2));
+  expect(signIn.mock.calls[1]).toEqual(["HID-NEXT"]);
+  await screen.unmount();
 });
 
 test("登录提交后清空已扫描内容，失败重试不会与下一条码拼接", async () => {
   const signIn = jest.fn(async () => {
     throw new Error("rejected");
   });
+  const textInputPrototype = (
+    TextInput as unknown as { prototype: { clear: jest.Mock } }
+  ).prototype;
+  textInputPrototype.clear.mockClear();
   const screen = await render(
     <CashierLoginScreen
       controller={new CashierLoginController(store())}
@@ -509,17 +611,17 @@ test("登录提交后清空已扫描内容，失败重试不会与下一条码�
     expect(signIn).toHaveBeenCalledTimes(1);
     expect(screen.getByTestId("cashier-login-error")).toBeTruthy();
   });
-  expect(screen.getByTestId("cashier-login-barcode").props.value).toBe("");
+  // 提交时请求原生清空；测试环境的 clear() 是空实现，正好模拟「清空被原生丢弃」。
+  expect(textInputPrototype.clear).toHaveBeenCalled();
   expect(screen.getByTestId("cashier-login-barcode").props.secureTextEntry).toBe(
     true,
   );
 
   await act(async () => {
-    const previousValue =
-      screen.getByTestId("cashier-login-barcode").props.value;
+    // 原生仍留着上一枪，下一枪接在后面回传；只取新增部分，不拼接。
     fireEvent.changeText(
       screen.getByTestId("cashier-login-barcode"),
-      `${previousValue}HID-SECOND`,
+      "HID-FIRSTHID-SECOND",
     );
   });
   await act(async () => {
@@ -624,12 +726,160 @@ test("输入内容后显示清除按钮，点击清除全部内容", async () =>
   expect(clearButton.props.accessibilityLabel).toBe("清除收银员条码");
   expect(clearButton.props.accessibilityRole).toBe("button");
 
-  // 点击清除：输入框内容清空
+  // 点击清除：请求原生清空输入框
+  const textInputPrototype = (
+    TextInput as unknown as { prototype: { clear: jest.Mock } }
+  ).prototype;
+  textInputPrototype.clear.mockClear();
   await fireEvent.press(clearButton);
-  expect(screen.getByTestId("cashier-login-barcode").props.value).toBe("");
+  expect(textInputPrototype.clear).toHaveBeenCalledTimes(1);
 
   // 清空后清除按钮消失
   expect(screen.queryByTestId("cashier-login-clear-barcode")).toBeNull();
+});
+
+test("清除被原生丢弃时，残留内容不会带进下一次扫码登录", async () => {
+  const signIn = jest.fn(async () => cashier());
+  const screen = await render(
+    <CashierLoginScreen
+      controller={new CashierLoginController(store())}
+      language="zh"
+      onSuccess={jest.fn()}
+      runtime={runtime(signIn)}
+    />,
+  );
+  await act(async () => {
+    fireEvent.changeText(screen.getByTestId("cashier-login-barcode"), "TYPO");
+  });
+  await act(async () => {
+    fireEvent.press(screen.getByTestId("cashier-login-clear-barcode"));
+  });
+  await act(async () => {
+    fireEvent.changeText(screen.getByTestId("cashier-login-barcode"), "TYPO1042701");
+  });
+  await act(async () => {
+    fireEvent(screen.getByTestId("cashier-login-barcode"), "submitEditing", {
+      nativeEvent: { text: "TYPO1042701" },
+    });
+  });
+  await waitFor(() => expect(signIn.mock.calls).toEqual([["1042701"]]));
+  await screen.unmount();
+});
+
+test("DataWedge 整段写入：清空成功（选区回到 0）后，以上一枪开头的员工码整段提交，不截尾", async () => {
+  const signIn = jest
+    .fn<(barcode: string) => Promise<PosCashierSummary>>()
+    .mockRejectedValueOnce(new Error("rejected"))
+    .mockResolvedValueOnce(cashier());
+  const screen = await render(
+    <CashierLoginScreen
+      controller={new CashierLoginController(store())}
+      language="zh"
+      onSuccess={jest.fn()}
+      runtime={runtime(signIn)}
+    />,
+  );
+  await act(async () => {
+    fireEvent.changeText(screen.getByTestId("cashier-login-barcode"), "10427");
+  });
+  await act(async () => {
+    fireEvent(screen.getByTestId("cashier-login-barcode"), "submitEditing", {
+      nativeEvent: { text: "10427" },
+    });
+  });
+  await waitFor(() => expect(signIn).toHaveBeenCalledTimes(1));
+  // 安卓 JS 清空成功只派发选区 (0,0)，随后整段写入以上一枪开头的新码。
+  await act(async () => {
+    fireEvent(screen.getByTestId("cashier-login-barcode"), "selectionChange", {
+      nativeEvent: { selection: { start: 0, end: 0 } },
+    });
+  });
+  await act(async () => {
+    fireEvent.changeText(screen.getByTestId("cashier-login-barcode"), "1042701");
+  });
+  await act(async () => {
+    fireEvent(screen.getByTestId("cashier-login-barcode"), "submitEditing", {
+      nativeEvent: { text: "1042701" },
+    });
+  });
+  await waitFor(() => expect(signIn.mock.calls).toEqual([["10427"], ["1042701"]]));
+  await screen.unmount();
+});
+
+test("扫码器回车以原生回传全文为准：JS 镜像还没追上最后几位也不会提交残码", async () => {
+  const signIn = jest.fn(async () => cashier());
+  const screen = await render(
+    <CashierLoginScreen
+      controller={new CashierLoginController(store())}
+      language="zh"
+      onSuccess={jest.fn()}
+      runtime={runtime(signIn)}
+    />,
+  );
+  await act(async () => {
+    fireEvent.changeText(screen.getByTestId("cashier-login-barcode"), "10427");
+  });
+  await act(async () => {
+    fireEvent(screen.getByTestId("cashier-login-barcode"), "submitEditing", {
+      nativeEvent: { text: "1042701" },
+    });
+  });
+  await waitFor(() => expect(signIn.mock.calls).toEqual([["1042701"]]));
+  await screen.unmount();
+});
+
+test("扫码登录被拒时回调脱敏诊断：截断能从与上一枪的关系看出来，且不含条码内容", async () => {
+  const signIn = jest.fn(async () => {
+    throw new HbposApiError("rejected", {
+      kind: "http",
+      status: 401,
+      code: "CASHIER_LOGIN_FAILED",
+    });
+  });
+  const onLoginDiagnostic = jest.fn();
+  const screen = await render(
+    <CashierLoginScreen
+      controller={new CashierLoginController(store())}
+      language="zh"
+      onLoginDiagnostic={onLoginDiagnostic}
+      onSuccess={jest.fn()}
+      runtime={runtime(signIn)}
+    />,
+  );
+  await act(async () => {
+    fireEvent.changeText(screen.getByTestId("cashier-login-barcode"), "1042701");
+  });
+  await act(async () => {
+    fireEvent(screen.getByTestId("cashier-login-barcode"), "submitEditing", {
+      nativeEvent: { text: "1042701" },
+    });
+  });
+  await waitFor(() => expect(onLoginDiagnostic).toHaveBeenCalledTimes(1));
+  await act(async () => {
+    fireEvent.changeText(screen.getByTestId("cashier-login-barcode"), "10427011042");
+  });
+  await act(async () => {
+    fireEvent(screen.getByTestId("cashier-login-barcode"), "submitEditing", {
+      nativeEvent: { text: "10427011042" },
+    });
+  });
+  await waitFor(() => expect(onLoginDiagnostic).toHaveBeenCalledTimes(2));
+  expect(signIn.mock.calls).toEqual([["1042701"], ["1042"]]);
+  expect(onLoginDiagnostic.mock.calls[0]?.[0]).toMatchObject({
+    outcome: "rejected",
+    trigger: "enter",
+    submittedLength: 7,
+    errorCode: "http:401:CASHIER_LOGIN_FAILED",
+  });
+  expect(onLoginDiagnostic.mock.calls[1]?.[0]).toMatchObject({
+    submittedLength: 4,
+    relationToPrevious: "prefix-of-previous",
+    trace: expect.objectContaining({ nativeTextLength: 11, staleNativePrefixLength: 7 }),
+  });
+  for (const [diagnostic] of onLoginDiagnostic.mock.calls) {
+    expect(JSON.stringify(diagnostic)).not.toMatch(/1042/u);
+  }
+  await screen.unmount();
 });
 
 test("清除按钮使用 close（×）图标，与键盘/可见性按钮同排渲染", async () => {

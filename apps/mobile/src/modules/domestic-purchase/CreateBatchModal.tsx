@@ -4,7 +4,8 @@ import { ActivityIndicator, Button, Icon, IconButton, SegmentedButtons, Text, Te
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { CreateBatchKeyboard, CreateBatchNumberInput } from "./CreateBatchNumberInput";
 import { CreateBatchProductEditor } from "./CreateBatchProductEditor";
-import { newProduct, validSubItems, type ProductDraft } from "./create-batch-draft";
+import { PrefixCodeManager } from "./PrefixCodeManager";
+import { newProduct, sumSubItemPrices, validSubItems, type ProductDraft } from "./create-batch-draft";
 import { sortSuppliersByName } from "@/shared/utils/name-sort";
 import { formatDomesticSupplierLabel } from "./supplier-label";
 import { ProductCreationType } from "./types";
@@ -24,7 +25,9 @@ export function CreateBatchModal(props: CreateBatchCallbacks) {
   const [overwriteConfirmed, setOverwriteConfirmed] = useState(false);
   const filtering = form.query.trim().toLocaleLowerCase();
   const steps = [t("wizard.stepSupplier"), t("wizard.stepProducts"), t("wizard.stepConfirm")];
-  const panelTitle = form.panel ? t(`wizard.panels.${form.panel}`) : t("create.title");
+  const panelTitle = form.panel === "managePrefix" && form.supplier
+    ? t("prefix.manageTitle", { name: form.supplier.supplierName || form.supplier.supplierCode })
+    : form.panel ? t(`wizard.panels.${form.panel}`) : t("create.title");
   // 没有「查看国内供应商名称」权限时名称为空，只显示供应商代码。
   const supplierLabel = form.supplier ? formatDomesticSupplierLabel(form.supplier.supplierCode, form.supplier.supplierName, " · ") : t("create.selectSupplier");
   const prefixLabel = form.prefix ? [form.prefix.prefixName, form.prefix.prefixDescription].filter(Boolean).join(" · ") : t("create.noPrefix");
@@ -73,7 +76,11 @@ export function CreateBatchModal(props: CreateBatchCallbacks) {
             {!form.panel ? <View style={styles.progress}>{steps.map((_, index) => <View key={index} style={[styles.progressSegment, index <= form.step && styles.progressActive]} />)}</View> : null}
 
             <View style={styles.body} pointerEvents={form.busy || form.creationUncertain ? "none" : "auto"}>
-              {choosing ? <View style={styles.selector}>
+              {form.panel === "managePrefix" && form.supplier ? <PrefixCodeManager
+                scope={{ kind: "supplier", supplierCode: form.supplier.supplierCode, supplierName: form.supplier.supplierName }}
+                // 每次增改删 / 启停后立即重新加载可选前缀，已选前缀被改名、停用或删除时随之更新或清空。
+                onChanged={() => void form.loadPrefixes()}
+              /> : choosing ? <View style={styles.selector}>
                 <TextInput mode="outlined" dense label={t(form.panel === "supplier" ? "wizard.searchSupplier" : "wizard.searchOptions")} value={form.query} onChangeText={form.setQuery} autoCorrect={false} style={styles.search} right={<TextInput.Icon icon="magnify" />} />
                 {optionLoading ? <View style={styles.feedback}><ActivityIndicator /><Text>{t("wizard.loading")}</Text></View>
                   : optionError ? <View style={styles.feedback}><Text style={styles.error}>{optionError}</Text><Button onPress={retryOptions}>{t("common:actions.retry")}</Button></View>
@@ -122,6 +129,10 @@ export function CreateBatchModal(props: CreateBatchCallbacks) {
                   <Choice title={t("create.selectSupplier")} value={supplierLabel} onPress={() => form.openPanel("supplier")} />
                   {form.supplierError ? <Text style={styles.error}>{form.supplierError}</Text> : null}
                   <Choice title={t("create.selectPrefix")} value={prefixLabel} disabled={!form.supplier} onPress={() => form.openPanel("prefix")} />
+                  {/* 与 Web 创建页一致：选了供应商后可直接管理该供应商的前缀，不用离开向导。 */}
+                  <Button icon="cog-outline" mode="text" disabled={!form.supplier} onPress={() => form.openPanel("managePrefix")} style={styles.manageButton} testID="creation-manage-prefix">
+                    {t("prefix.manage")}
+                  </Button>
                   {form.prefixLoading ? <ActivityIndicator size="small" /> : null}
                   {form.prefixError ? <Text style={styles.error}>{form.prefixError}</Text> : null}
                   <Text style={styles.muted}>{t("wizard.prefixHint")}</Text>
@@ -135,7 +146,7 @@ export function CreateBatchModal(props: CreateBatchCallbacks) {
                   <Text style={styles.muted}>{t("wizard.confirmHint")}</Text>
                   {form.products.map((product, index) => <View key={product.key} style={styles.reviewItem}>
                     <Text variant="titleSmall">{index + 1}. {product.productName || t("wizard.unnamed")} · {t(product.productType === ProductCreationType.Set ? "types.set" : "types.normal")}</Text>
-                    <Text style={styles.muted}>{t("fields.privateLabelPrice", { value: product.privateLabelPrice.trim() || "—" })}</Text>
+                    <Text style={styles.muted}>{t("fields.privateLabelPrice", { value: product.privateLabelPrice.trim() || (product.productType === ProductCreationType.Set ? sumSubItemPrices(product) ?? "—" : "—") })}</Text>
                     {product.productType === ProductCreationType.Set ? <>
                       <Text>{t("wizard.setSummary", { count: Number(product.createCount), quantity: Number(product.setQuantity), price: product.setPrice.trim() || "—" })}</Text>
                       {validSubItems(product).map((sub, subIndex) => <Text key={sub.key} style={styles.reviewChild}>{subIndex + 1}. {sub.productName || t("wizard.unnamed")} · {t("fields.privateLabelPrice", { value: sub.privateLabelPrice.trim() || "—" })}</Text>)}
@@ -152,7 +163,7 @@ export function CreateBatchModal(props: CreateBatchCallbacks) {
                 <Button mode="contained" icon="format-list-bulleted" onPress={form.returnToList} contentStyle={styles.button}>{t("wizard.returnToList")}</Button>
               </View> : <View style={styles.footerButtons}>
                 <Button disabled={form.busy} onPress={form.panel || form.step > 0 ? form.back : form.dismiss} contentStyle={styles.button}>{t(form.panel || form.step > 0 ? "wizard.back" : "actions.cancel")}</Button>
-                {!choosing ? <Button mode="contained" loading={form.busy} disabled={form.busy} contentStyle={styles.button}
+                {!choosing && form.panel !== "managePrefix" ? <Button mode="contained" loading={form.busy} disabled={form.busy} contentStyle={styles.button}
                   onPress={form.panel === "batch" ? batchAction : form.panel === "saveTemplate" ? () => void form.saveTemplate() : form.step === 2 ? () => void form.submit() : form.next}>
                   {t(form.panel === "batch" ? overwriteConfirmed ? "wizard.confirmOverwrite" : "wizard.add" : form.panel === "saveTemplate" ? "wizard.saveTemplate" : form.step === 2 ? "actions.confirmCreate" : "create.next")}
                 </Button> : null}
@@ -195,6 +206,7 @@ const styles = StyleSheet.create({
   optionContent: { flexDirection: "row", gap: 12, alignItems: "center", minHeight: 44 },
   choice: { padding: 14, borderRadius: 8, borderWidth: 1, borderColor: "#D0D5DD", backgroundColor: "#FFFFFF", minHeight: 64 },
   disabled: { opacity: 0.45 },
+  manageButton: { alignSelf: "flex-start", marginTop: -4 },
   productHeader: { gap: 12, padding: 12, borderRadius: 12, backgroundColor: "#FFFFFF", borderWidth: 1, borderColor: "#E4E7EC" },
   tools: { flexDirection: "row", flexWrap: "wrap", gap: 6 },
   footer: { paddingHorizontal: 16, paddingVertical: 10, borderTopWidth: StyleSheet.hairlineWidth, borderColor: "#D0D5DD", gap: 6, backgroundColor: "#FFFFFF" },

@@ -608,6 +608,23 @@ namespace BlazorApp.Api.Features.LocalSupplierInvoices
                         );
                     }
 
+                    // 进货单改了分店零售价时，本店一品多码一起改；只更新进货价的行不碰售价。
+                    await StoreMultiCodeRetailPriceFollower.FollowAsync(
+                        db,
+                        inserts
+                            .Concat(
+                                updates
+                                    .Where(plan =>
+                                        plan.Columns.Contains(
+                                            nameof(StoreRetailPrice.StoreRetailPriceValue)
+                                        )
+                                    )
+                                    .Select(plan => plan.Entity)
+                            )
+                            .Select(price => (price.StoreCode, price.ProductCode)),
+                        updatedBy
+                    );
+
                     var productUpdates = productUpdateMap.Values.ToList();
                     if (productUpdates.Count > 0)
                     {

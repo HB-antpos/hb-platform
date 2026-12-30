@@ -476,7 +476,7 @@ export async function lookupProductsByBarcode(
 ): Promise<StoreOrderScanLookupResult> {
   const response = await apiClient.post(
     "/react/v1/store-order/products/scan-lookup",
-    buildScanLookupPayload(barcode, storeCode),
+    buildScanLookupPayload(barcode, storeCode, { acceptCaseCode: true }),
     buildScanTraceHeaders(scanTraceId)
   );
 

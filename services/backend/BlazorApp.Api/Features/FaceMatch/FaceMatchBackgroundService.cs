@@ -102,6 +102,14 @@ public sealed class FaceMatchBackgroundService(
                 await maintenance.CheckStaffLibraryIntegrityAsync(cancellationToken);
             }
         }, cancellationToken);
+        // ⑨ 把名单库 / 员工库核对到人脸接收服务本机的特征库：没配 FaceMatch:Local 时空转；不调用腾讯云。
+        if (FaceLocalLibrarySettingsResolver.Resolve(settingsProvider.Options).Enabled)
+        {
+            var localSyncInterval = TimeSpan.FromSeconds(Math.Max(30, settingsProvider.Options.Local.SyncIntervalSeconds));
+            await RunIfDueAsync("local-library-sync", localSyncInterval, now, async scope =>
+                await scope.GetRequiredService<FaceLocalLibrarySync>().SyncOnceAsync(cancellationToken), cancellationToken);
+        }
+
         // ⑧ 分时客流投影：不调用腾讯云、不需要管理凭据（功能没开启时也要把已有计数桶投影出来，免得报表缺数据）。
         await RunIfDueAsync("traffic-hourly", TrafficHourlyInterval, now, async scope =>
             await ProjectTrafficHourlyAsync(scope.GetRequiredService<FaceTrafficHourlyProjector>(), cancellationToken), cancellationToken);

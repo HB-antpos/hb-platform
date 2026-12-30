@@ -25,6 +25,18 @@ const EXISTING_REAL_PAGE_FILES = [
   "app/(shell)/pos-settings/index.tsx",
   "app/(shell)/pos-settings/store.tsx",
   "app/(shell)/pos-settings/device.tsx",
+  "app/(shell)/pos-messages/index.tsx", // 收银屏消息：消息记录
+  "app/(shell)/pos-messages/new.tsx", // 收银屏消息：写消息
+  "app/(shell)/pos-messages/detail.tsx", // 收银屏消息：详情与回执
+  "app/(shell)/mail/index.tsx", // 邮件：收件箱
+  "app/(shell)/mail/read.tsx", // 邮件：读信
+  "app/(shell)/mail/compose.tsx", // 邮件：写信 / 回复 / 转发
+  "app/(shell)/chat/index.tsx", // 群聊：列表
+  "app/(shell)/chat/room.tsx", // 群聊：聊天页
+  "app/(shell)/chat/new.tsx", // 群聊：新建群聊
+  "app/(shell)/chat/info.tsx", // 群聊：群聊信息
+  "app/(shell)/chat/members.tsx", // 群聊：全部成员
+  "app/(shell)/chat/add-members.tsx", // 群聊：拉人
   "app/(shell)/daily-closes/index.tsx",
   "app/(shell)/daily-closes/detail.tsx",
   "app/(shell)/face-hub.tsx",
@@ -48,6 +60,8 @@ const EXISTING_REAL_PAGE_FILES = [
   "app/(shell)/reports.tsx",
   "app/(shell)/attendance-personal.tsx",
   "app/(shell)/attendance-management.tsx",
+  "app/(shell)/attendance-overtime.tsx", // 创建 / 修改 / 撤销某个班次的加班
+  "app/(shell)/attendance-overtime-shifts.tsx", // 创建加班：选员工和班次
   "app/(shell)/users/index.tsx",
   "app/(shell)/staff/[userGuid].tsx", // 旧员工详情：已改成重定向壳（保留文件，旧入口 / 书签 / 推送仍可用）
   "app/(shell)/users/[userGuid]/index.tsx", // 统一人员详情（店长版 / 管理员版）
@@ -79,6 +93,9 @@ const EXISTING_TAB_PATHS = {
   "store-vouchers": "/(shell)/store-vouchers",
   "store-cash": "/(shell)/store-cash",
   "pos-settings": "/(shell)/pos-settings",
+  "pos-messages": "/(shell)/pos-messages",
+  mail: "/(shell)/mail",
+  chat: "/(shell)/chat",
   "daily-closes": "/(shell)/daily-closes",
   "face-hub": "/(shell)/face-hub",
   "face-unwelcome": "/(shell)/face-unwelcome",
@@ -109,21 +126,24 @@ async function assertFileExists(relativePath: string) {
 async function run() {
   assert.equal(
     EXISTING_REAL_PAGE_FILES.length,
-    55,
-    "导航改版前的真实业务页面必须全部保留（人员管理合并新增 users/[userGuid]/index、login-records、edit、profile 四页，员工通知新增 users/notices/index、send 两页）"
+    69,
+    "导航改版前的真实业务页面必须全部保留（人员管理合并新增 users/[userGuid]/index、login-records、edit、profile 四页，员工通知新增 users/notices/index、send 两页，收银屏消息新增 pos-messages/index、new、detail 三页，群聊新增 chat/index、room、new、info、members、add-members 六页，邮件新增 mail/index、read、compose 三页，加班新增 attendance-overtime、attendance-overtime-shifts 两页）"
   );
   await Promise.all(EXISTING_REAL_PAGE_FILES.map(assertFileExists));
   await assertFileExists("app/(shell)/workbench.tsx");
   await assertFileExists("app/(shell)/containers/_layout.tsx");
   await assertFileExists("app/(shell)/store-cash/_layout.tsx");
   await assertFileExists("app/(shell)/pos-settings/_layout.tsx");
+  await assertFileExists("app/(shell)/pos-messages/_layout.tsx");
+  await assertFileExists("app/(shell)/chat/_layout.tsx");
+  await assertFileExists("app/(shell)/mail/_layout.tsx");
   await assertFileExists("app/(shell)/daily-closes/_layout.tsx");
   await assertFileExists("app/(shell)/face-unwelcome/_layout.tsx");
   await assertFileExists("app/(shell)/users/_layout.tsx");
 
   assert.equal(
     EXISTING_REAL_PAGE_FILES.filter((path) => path.startsWith("app/(shell)/")).length,
-    53,
+    67,
     "除认证和隐私政策外，所有真实业务页面（含详情）都必须位于 Shell Stack"
   );
   await assert.rejects(
@@ -162,7 +182,7 @@ async function run() {
       readFile(resolve(mobileRoot, "src/locales/en/common.json"), "utf8"),
     ]);
 
-  assert.match(shellLayout, /initialRouteName:\s*"workbench"/);
+  assert.match(shellLayout, /anchor:\s*"workbench"/);
   assert.match(shellLayout, /<Stack\b/);
   assert.doesNotMatch(shellLayout, /\bTabs\b/);
   assert.match(rootLayout, /<Stack\.Screen\s+name="\(shell\)"/);

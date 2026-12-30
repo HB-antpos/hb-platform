@@ -14,22 +14,35 @@ import {
   formatPosterPriceText,
   formatPosterValidity,
   groupPostersBySize,
+  imposedPageCount,
   isPrintablePosterChar,
   normalizePromoPosterDefaults,
   normalizeStoredQueueSnapshot,
   parseBinaryJsonBody,
   parsePosterPrice,
+  PROMO_POSTER_A3_IMPOSED_MM,
   PROMO_POSTER_QUEUE_LIMIT,
+  PROMO_POSTER_SIZE_MM,
   resolveDefaultsAvailability,
   resolveInitialPosterKind,
+  resolvePosterMm,
   resolvePriceMismatch,
   resolveQueueAddition,
   resolveScanPosterAvailability,
   splitPosterPrice,
   toDateOnly,
   validatePosterTitle,
+  type PromoPosterLayout,
 } from "./logic";
-import type { PromoPosterDefaults, PromoPosterQueueItem, PromoPosterSpec } from "./types";
+import {
+  isPromoPosterOrientation,
+  PROMO_POSTER_SIZES,
+  type PromoPosterDefaults,
+  type PromoPosterOrientation,
+  type PromoPosterQueueItem,
+  type PromoPosterSize,
+  type PromoPosterSpec,
+} from "./types";
 
 const TODAY = "2026-09-19";
 
@@ -218,6 +231,14 @@ assert.equal(switched.title, "Custom Flask");
 assert.equal(switched.style, "modern");
 assert.equal(switched.size, "A4");
 assert.equal(switched.validFrom, "", "切到新品清掉特价有效期");
+assert.equal(special.orientation, "portrait", "未指定方向时草稿默认竖版");
+const landscapeA3 = createPosterDraft(defaults, { kind: "special", style: "classic", size: "A3", orientation: "landscape", today: TODAY });
+assert.equal(landscapeA3.orientation, "landscape");
+assert.equal(applyPosterKind(landscapeA3, defaults, "new", TODAY).orientation, "landscape", "切换类型保留方向");
+const landscapeA3Result = buildPosterSpec(landscapeA3, defaults);
+assert.ok(landscapeA3Result.ok);
+assert.equal(landscapeA3Result.spec.size, "A3");
+assert.equal(landscapeA3Result.spec.orientation, "landscape", "海报内容带上草稿方向");
 assert.equal(switched.price, "12.99");
 
 // ---------------------------------------------------------------- 品名校验
@@ -251,6 +272,7 @@ assert.deepEqual(specialResult.ok && specialResult.spec, {
   kind: "special",
   style: "classic",
   size: "A6",
+  orientation: "portrait",
   productCode: "P1",
   itemNumber: "K1048",
   title: "Stainless Steel Vacuum Flask 500ml",
@@ -290,6 +312,7 @@ assert.deepEqual(multiResult.ok && multiResult.spec, {
   kind: "multibuy",
   style: "classic",
   size: "A6",
+  orientation: "portrait",
   productCode: "P1",
   itemNumber: "K1048",
   title: "Stainless Steel Vacuum Flask 500ml",
@@ -312,7 +335,7 @@ const seasonalSpecs: PromoPosterSpec[] = [
   specialResult.spec,
   multiResult.spec,
   freshResult.spec,
-  { kind: "clearance", style: "classic", size: "A6", productCode: "P1", itemNumber: "K1048", title: "Clearance Flask", price: 5, wasPrice: 14.99 },
+  { kind: "clearance", style: "classic", size: "A6", orientation: "portrait", productCode: "P1", itemNumber: "K1048", title: "Clearance Flask", price: 5, wasPrice: 14.99 },
 ];
 for (const style of seasonalStyles) {
   for (const spec of seasonalSpecs) {
@@ -373,21 +396,56 @@ assert.equal(addDaysToDateOnly("2026-12-31", 1), "2027-01-01");
 
 // ---------------------------------------------------------------- 页数与分组
 
-assert.equal(countPosterPages(["A6", "A6", "A6", "A4"], true), 2, "3 张 A6 拼 1 页 + 1 张 A4");
-assert.equal(countPosterPages(["A6", "A6", "A6", "A6", "A6"], true), 2, "5 张 A6 需要 2 页");
-assert.equal(countPosterPages(["A5", "A5", "A5"], true), 2);
-assert.equal(countPosterPages(Array.from({ length: 8 }, () => "A7" as const), true), 1);
-assert.equal(countPosterPages(["A7", "A5", "A6"], true), 3, "不同尺寸不混拼，各自占页");
-assert.equal(countPosterPages(["A6", "A6", "A6", "A4"], false), 4, "不拼版时每张一页");
+/** 构造版式列表：尺寸后可加「:L」表示横版，例如 "A6:L"。 */
+function layouts(...codes: string[]): PromoPosterLayout[] {
+  return codes.map((code) => {
+    const [size, flag] = code.split(":");
+    return { size: size as PromoPosterSize, orientation: flag === "L" ? "landscape" : "portrait" };
+  });
+}
+
+assert.equal(countPosterPages(layouts("A6", "A6", "A6", "A4"), true), 2, "3 张 A6 拼 1 页 + 1 张 A4");
+assert.equal(countPosterPages(layouts("A6", "A6", "A6", "A6", "A6"), true), 2, "5 张 A6 需要 2 页");
+assert.equal(countPosterPages(layouts("A5", "A5", "A5"), true), 2);
+assert.equal(countPosterPages(layouts(...Array.from({ length: 8 }, () => "A7")), true), 1);
+assert.equal(countPosterPages(layouts("A7", "A5", "A6"), true), 3, "不同尺寸不混拼，各自占页");
+assert.equal(countPosterPages(layouts("A6", "A6", "A6", "A4"), false), 4, "不拼版时每张一页");
 assert.equal(countPosterPages([], true), 0);
 
-function queueItem(id: string, size: PromoPosterSpec["size"], storeCode = "S1"): PromoPosterQueueItem {
+// A3：拼版时每张拆 2 页 A4；不拼版时每张一页整页 A3。
+assert.equal(countPosterPages(layouts("A3"), true), 2, "1 张 A3 拼版 = 2 页 A4");
+assert.equal(countPosterPages(layouts("A3", "A3", "A3"), true), 6, "A3 不会两张共用一页");
+assert.equal(countPosterPages(layouts("A3", "A3:L"), true), 4, "A3 竖版横版各自 2 页");
+assert.equal(countPosterPages(layouts("A3", "A3", "A3:L"), false), 3, "不拼版 A3 每张一页");
+assert.equal(countPosterPages(layouts("A3", "A6", "A6"), true), 3, "A3 2 页 + 2 张 A6 拼 1 页");
+assert.equal(imposedPageCount("A3", 2), 4);
+assert.equal(imposedPageCount("A6", 5), 2);
+
+// 方向：拼版按「尺寸 + 方向」分组，竖版横版不混拼；每页容量与竖版相同。
+assert.equal(countPosterPages(layouts("A6", "A6", "A6:L", "A6:L"), true), 2, "2 竖 + 2 横 A6 不能拼成 1 页");
+assert.equal(countPosterPages(layouts("A6:L", "A6:L", "A6:L", "A6:L"), true), 1, "4 张横版 A6 拼 1 页");
+assert.equal(countPosterPages(layouts(...Array.from({ length: 8 }, () => "A7:L")), true), 1, "8 张横版 A7 拼 1 页");
+assert.equal(countPosterPages(layouts("A5:L", "A5", "A5:L"), true), 2, "首次出现顺序分组，A5 横 2 张 1 页 + A5 竖 1 页");
+assert.equal(countPosterPages(layouts("A4", "A4:L"), true), 2);
+assert.equal(countPosterPages(layouts("A6", "A6:L"), false), 2, "不拼版不看方向");
+assert.equal(
+  countPosterPages([{ size: "A6" } as PromoPosterLayout, { size: "A6", orientation: "portrait" }], true),
+  1,
+  "缺少方向的旧条目按竖版计入同一组",
+);
+
+function queueItem(
+  id: string,
+  size: PromoPosterSpec["size"],
+  storeCode = "S1",
+  orientation: PromoPosterOrientation = "portrait",
+): PromoPosterQueueItem {
   return {
     id,
     storeCode,
     productName: "商品",
     addedAt: "2026-09-19T00:00:00.000Z",
-    poster: { kind: "new", style: "classic", size, productCode: id, itemNumber: id, title: "Item", price: 1 },
+    poster: { kind: "new", style: "classic", size, orientation, productCode: id, itemNumber: id, title: "Item", price: 1 },
   };
 }
 
@@ -405,6 +463,46 @@ assert.deepEqual(
   ["A5", "A7"],
   "数量相同按 A4→A7 顺序",
 );
+assert.deepEqual(
+  groupPostersBySize([queueItem("a", "A4"), queueItem("b", "A3")]).map((group) => group.size),
+  ["A3", "A4"],
+  "A3 排在 A4 之前",
+);
+const orientedGroups = groupPostersBySize([
+  queueItem("p1", "A6"),
+  queueItem("l1", "A6", "S1", "landscape"),
+  queueItem("p2", "A6"),
+  queueItem("l2", "A6", "S1", "landscape"),
+  queueItem("l3", "A6", "S1", "landscape"),
+  queueItem("a3l", "A3", "S1", "landscape"),
+  queueItem("a3p", "A3"),
+]);
+assert.deepEqual(
+  orientedGroups.map((group) => [group.key, group.size, group.orientation, group.count, group.imposedPages, group.items.map((item) => item.id)]),
+  [
+    ["A6:landscape", "A6", "landscape", 3, 1, ["l1", "l2", "l3"]],
+    ["A6:portrait", "A6", "portrait", 2, 1, ["p1", "p2"]],
+    ["A3:portrait", "A3", "portrait", 1, 2, ["a3p"]],
+    ["A3:landscape", "A3", "landscape", 1, 2, ["a3l"]],
+  ],
+  "同尺寸按方向拆组；数量相同按 A3→A7、竖版→横版；A3 每张 2 页",
+);
+assert.equal(
+  orientedGroups.reduce((sum, group) => sum + group.imposedPages, 0),
+  countPosterPages(orientedGroups.flatMap((group) => group.items.map((item) => item.poster)), true),
+  "分组页数之和与总页数一致",
+);
+
+// ---------------------------------------------------------------- 尺寸说明
+
+assert.deepEqual(PROMO_POSTER_SIZES, ["A3", "A4", "A5", "A6", "A7"], "尺寸从大到小，A3 在最前");
+assert.deepEqual(PROMO_POSTER_SIZE_MM.A3, { width: 297, height: 420 });
+assert.deepEqual(resolvePosterMm(PROMO_POSTER_SIZE_MM.A6, "landscape"), { width: 148, height: 105 }, "横版交换宽高");
+assert.deepEqual(resolvePosterMm(PROMO_POSTER_A3_IMPOSED_MM, "portrait"), { width: 267, height: 378 });
+assert.deepEqual(resolvePosterMm(PROMO_POSTER_A3_IMPOSED_MM, "landscape"), { width: 378, height: 267 });
+assert.equal(isPromoPosterOrientation("landscape"), true);
+assert.equal(isPromoPosterOrientation("Landscape"), false, "方向只认小写");
+assert.equal(isPromoPosterOrientation(undefined), false);
 
 // ---------------------------------------------------------------- 入队规则
 
@@ -422,9 +520,9 @@ assert.equal(
 const request = buildPromoPosterPdfRequest("S1", true, [
   { ...(specialResult.ok ? specialResult.spec : ({} as PromoPosterSpec)), inStoreSince: TODAY, quantity: 9 },
   multiResult.ok ? multiResult.spec : ({} as PromoPosterSpec),
-  { kind: "clearance", style: "modern", size: "A4", productCode: "P2", itemNumber: "W2093", title: "Boots", price: 5, wasPrice: 14.99, validFrom: TODAY },
-  { kind: "new", style: "classic", size: "A5", productCode: "P3", itemNumber: "K5031", title: "Bowl", price: 6.49, wasPrice: 9, inStoreSince: TODAY },
-  { kind: "new", style: LOW_INK_STYLE, size: "A7", productCode: "P4", itemNumber: "K5032", title: "Mug", price: 3.5, inStoreSince: TODAY },
+  { kind: "clearance", style: "modern", size: "A4", orientation: "landscape", productCode: "P2", itemNumber: "W2093", title: "Boots", price: 5, wasPrice: 14.99, validFrom: TODAY },
+  { kind: "new", style: "classic", size: "A5", orientation: "portrait", productCode: "P3", itemNumber: "K5031", title: "Bowl", price: 6.49, wasPrice: 9, inStoreSince: TODAY },
+  { kind: "new", style: LOW_INK_STYLE, size: "A7", orientation: "portrait", productCode: "P4", itemNumber: "K5032", title: "Mug", price: 3.5, inStoreSince: TODAY },
 ]);
 assert.equal(request.storeCode, "S1");
 assert.equal(request.impose, true);
@@ -437,6 +535,7 @@ assert.deepEqual(request.posters[0], {
   kind: "special",
   style: "classic",
   size: "A6",
+  orientation: "portrait",
   productCode: "P1",
   itemNumber: "K1048",
   title: "Stainless Steel Vacuum Flask 500ml",
@@ -448,6 +547,7 @@ assert.deepEqual(request.posters[2], {
   kind: "clearance",
   style: "modern",
   size: "A4",
+  orientation: "landscape",
   productCode: "P2",
   itemNumber: "W2093",
   title: "Boots",
@@ -458,6 +558,7 @@ assert.deepEqual(request.posters[3], {
   kind: "new",
   style: "classic",
   size: "A5",
+  orientation: "portrait",
   productCode: "P3",
   itemNumber: "K5031",
   title: "Bowl",
@@ -465,6 +566,18 @@ assert.deepEqual(request.posters[3], {
   inStoreSince: TODAY,
 }, "新品不传 wasPrice");
 assert.equal(request.posters[4].style, LOW_INK_STYLE, "PDF 请求应保留省彩墨风格");
+assert.ok(request.posters.every((poster) => poster.orientation === "portrait" || poster.orientation === "landscape"), "每张海报都带方向");
+const a3Request = buildPromoPosterPdfRequest("S1", true, [
+  { ...regularResult.spec, size: "A3", orientation: "landscape" },
+  { ...regularResult.spec, size: "A3", orientation: "portrait" },
+  // 旧版本内存里的条目可能没有方向，请求里也必须补成竖版。
+  { ...regularResult.spec, orientation: undefined } as unknown as PromoPosterSpec,
+]);
+assert.deepEqual(a3Request.posters.map((poster) => [poster.size, poster.orientation]), [
+  ["A3", "landscape"],
+  ["A3", "portrait"],
+  ["A4", "portrait"],
+], "A3 与方向原样进入请求，缺失方向补 portrait");
 
 assert.equal(buildPromoPosterFileName(new Date(2026, 8, 19, 15, 30, 45)), "HB-Posters-20260919-153045.pdf");
 
@@ -491,14 +604,45 @@ assert.equal(restored.impose, false);
 assert.equal(restored.showLogo, true, "旧队列没有 Logo 字段时默认开启");
 assert.equal(normalizeStoredQueueSnapshot({ ...restored, showLogo: false }).showLogo, false, "恢复未完成批次时保留关闭设置");
 assert.equal(normalizeStoredQueueSnapshot({ items: [], showLogo: false }).showLogo, true, "无待打印条目时恢复新批次默认值");
-assert.deepEqual(normalizeStoredQueueSnapshot(null), { items: [], style: "classic", size: "A6", impose: true, showLogo: true });
-assert.deepEqual(normalizeStoredQueueSnapshot({ style: "retro", size: "B5", impose: "yes" }), {
+assert.deepEqual(normalizeStoredQueueSnapshot(null), { items: [], style: "classic", size: "A6", orientation: "portrait", impose: true, showLogo: true });
+assert.deepEqual(normalizeStoredQueueSnapshot({ style: "retro", size: "B5", orientation: "diagonal", impose: "yes" }), {
   items: [],
   style: "classic",
   size: "A6",
+  orientation: "portrait",
   impose: true,
   showLogo: true,
 });
+assert.equal(restored.orientation, "portrait", "旧快照没有方向时记住的方向为竖版");
+
+// 方向：快照与条目缺失或无效时都回落竖版，条目本身不丢弃；未知尺寸仍丢弃。
+const { orientation: _omitOrientation, ...legacyPoster } = queueItem("legacy", "A6").poster;
+const orientedSnapshot = normalizeStoredQueueSnapshot({
+  style: "classic",
+  size: "A3",
+  orientation: "landscape",
+  impose: true,
+  items: [
+    { ...queueItem("legacy", "A6"), poster: legacyPoster },
+    { ...queueItem("bad-orientation", "A6"), poster: { ...queueItem("x", "A6").poster, orientation: "sideways" } },
+    { ...queueItem("upper", "A6"), poster: { ...queueItem("x", "A6").poster, orientation: "LANDSCAPE" } },
+    queueItem("a3-landscape", "A3", "S1", "landscape"),
+    { ...queueItem("unknown-size", "A6"), poster: { ...queueItem("x", "A6").poster, size: "A2", orientation: "landscape" } },
+  ],
+});
+assert.equal(orientedSnapshot.size, "A3", "A3 可作为记住的尺寸恢复");
+assert.equal(orientedSnapshot.orientation, "landscape", "记住的横版可恢复");
+assert.deepEqual(
+  orientedSnapshot.items.map((item) => [item.id, item.poster.size, item.poster.orientation]),
+  [
+    ["legacy", "A6", "portrait"],
+    ["bad-orientation", "A6", "portrait"],
+    ["upper", "A6", "portrait"],
+    ["a3-landscape", "A3", "landscape"],
+  ],
+  "缺失 / 无效方向回落竖版；未知尺寸的条目照旧丢弃",
+);
+assert.equal(normalizeStoredQueueSnapshot({ orientation: 1 }).orientation, "portrait");
 
 // ---------------------------------------------------------------- 错误体解码
 

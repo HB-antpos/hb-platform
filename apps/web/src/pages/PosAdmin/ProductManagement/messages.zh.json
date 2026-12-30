@@ -76,6 +76,135 @@
         "columnCurrent": "当前名称",
         "columnNew": "新英文名",
         "sourceText": "无图，按名称翻译"
+      },
+      "syncToStoresDialog": {
+        "title": "同步到分店",
+        "selectedProducts": "已选 {{count}} 个商品",
+        "productList": "{{count}} 个商品：{{items}}",
+        "noPermission": "没有「同步到其它分店」权限，请联系管理员",
+        "footerHint": "提交后在后台执行，可关闭弹窗继续操作",
+        "cancel": "取消",
+        "confirm": "确认同步到 {{count}} 家分店",
+        "yes": "是",
+        "no": "否",
+        "none": "无",
+        "empty": "空",
+        "stores": {
+          "title": "目标分店",
+          "selected": "已选 {{selected}} / {{total}} 家",
+          "selectAll": "全选（{{count}} 家）",
+          "onlyWithRecords": "只选已有该商品的分店（{{count}}）",
+          "search": "搜索分店",
+          "noRecord": "无记录",
+          "empty": "没有可选的分店"
+        },
+        "fields": {
+          "title": "同步内容",
+          "hint": "右侧是商品管理里的值（主档）",
+          "field": "字段",
+          "master": "主档值",
+          "affectsLabel": "影响标签",
+          "purchasePrice": "进货价",
+          "retailPrice": "零售价",
+          "discountRate": "折扣",
+          "discountRateNote": "（主档建议折扣）",
+          "isAutoPricing": "自动定价",
+          "isSpecialProduct": "特殊商品标记",
+          "isSpecialProductNote": "（覆盖分店标记）",
+          "perProduct": "按各商品",
+          "discountNotSet": "未设置 · 跳过",
+          "emptySkip": "空 · 跳过"
+        },
+        "mode": {
+          "title": "同步模式",
+          "DirectUpdate": {
+            "title": "直接改价",
+            "description": "马上把分店价改成主档价，收银立即按新价收。价格变了的分店收到「待换标签」（价格已改，更换标签）。"
+          },
+          "NotifyStores": {
+            "title": "通知分店改价",
+            "description": "分店零售价和折扣先不动，价格不同的分店收到「需改价」，店员点「更新并打印」后收银价和标签一起换。进货价、自动定价照常直接写入。"
+          },
+          "onlyFillEmpty": "只补空值（分店已有值的不改）"
+        },
+        "options": {
+          "skipSpecial": "跳过分店标记为「特殊商品」的记录（分店自己定的价）",
+          "createTasks": "为价格变化的分店创建换标签任务（关掉则只改价、不提醒分店）",
+          "createTasksNotify": "给价格不同的分店发「需改价」任务（通知模式必须开）"
+        },
+        "preview": {
+          "title": "影响预览",
+          "hint": "按当前数据实时计算，提交时以库里最新值为准",
+          "noFields": "请至少勾选一项同步内容",
+          "noStores": "勾选分店后显示每家分店会怎么变",
+          "failed": "预览加载失败",
+          "truncated": "共 {{total}} 行，只显示前 {{shown}} 行；上面的合计按全部行计算",
+          "total": "共 {{total}} 行"
+        },
+        "stats": {
+          "labelOnly": "改价 · 发待换标签",
+          "priceUpdate": "发「需改价」",
+          "unchanged": "标签不变 · 不发任务",
+          "created": "新建分店记录",
+          "skippedSpecial": "特殊商品（不发任务）",
+          "notNotified": "有差异但不发任务",
+          "taskClosed": "原任务关闭"
+        },
+        "columns": {
+          "store": "分店",
+          "item": "货号",
+          "retail": "零售价",
+          "purchase": "进货价",
+          "discount": "折扣",
+          "autoPricing": "自动定价",
+          "outcome": "结果"
+        },
+        "outcome": {
+          "LabelOnly": "待换标签",
+          "PriceUpdate": "需改价",
+          "Created": "新建记录",
+          "SkippedSpecial": "特殊商品跳过",
+          "SpecialNoTask": "特殊商品不发",
+          "NotNotified": "有差异未发",
+          "TaskClosed": "原任务关闭",
+          "Updated": "已更新",
+          "Unchanged": "价格不变",
+          "converted": "原「需改价」转为待换标签",
+          "refreshed": "刷新已有任务"
+        },
+        "alerts": {
+          "direct": "直接改价会让 {{count}} 家分店的收银价立即改变，货架标签在店员换掉之前仍是旧价。",
+          "directSingle": "直接改价会让 {{count}} 家分店的收银价立即变成 {{price}}，货架标签在店员换掉之前仍是旧价。",
+          "notify": "{{count}} 家分店会收到「需改价」；店员在员工 App 点「更新并打印」后，收银价和标签才一起改。",
+          "retailSource": "零售价按仓库零售价同步（和价格变更任务同一口径），以下商品和商品管理里填的零售价不同：",
+          "retailSourceItem": "{{item}}：仓库 {{warehouse}}，商品管理 {{product}}",
+          "tasksUnavailable": "价格变更任务暂不可用：这次只改价，不会给分店发换标签 / 改价任务。"
+        },
+        "result": {
+          "summary": "{{products}} 个商品 → {{stores}} 家分店 · {{mode}} · 同步了{{fields}}",
+          "prices": {
+            "title": "分店价格",
+            "updated": "已更新",
+            "created": "新建记录",
+            "skippedSpecial": "特殊商品跳过",
+            "failedStores": "失败分店"
+          },
+          "tasks": {
+            "title": "换标签任务",
+            "labelOnly": "新增「待换标签」",
+            "priceUpdate": "新增「需改价」",
+            "converted": "已有任务转为待换标签",
+            "refreshed": "刷新已有任务",
+            "unchanged": "价格不变，未发",
+            "notNotified": "有差异但未发",
+            "closed": "原任务关闭",
+            "stores": "涉及 {{stores}}"
+          },
+          "taskError": "分店价格已改好，但换标签任务没生成成功，请到价格变更任务页核对",
+          "failures": "失败原因（失败的分店价格和任务都没有改动）",
+          "retryFailed": "只重试失败的分店（{{count}} 家）",
+          "viewTasks": "查看价格变更任务"
+        }
       }
     }
   }

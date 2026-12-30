@@ -16,9 +16,10 @@ public interface IProductDisplaySpecService
 
     /// <summary>
     /// 带分类 / 供应商 / 等级过滤的商品参数列表（附录 D.1）：各条件并且，计数与分页仍作用在 Product 单表查询上。
+    /// 默认按 ProductCode 排；<paramref name="sortByItemNumber"/> 为 true 时按货号排，同系列的商品挨在一起（图片校对用）。
     /// </summary>
     Task<ApiResponse<PagedResult<ProductSpecListItemDto>>> ListAsync(
-        ProductSpecFilterDto filter, int page, int pageSize, CancellationToken cancellationToken);
+        ProductSpecFilterDto filter, int page, int pageSize, CancellationToken cancellationToken, bool sortByItemNumber = false);
 
     /// <summary>
     /// 批量修改商品陈列参数（附录 D.2）。<c>dryRun</c> 只校验计数不写库；真正执行时所有通过校验的商品在一个事务里写入。
@@ -34,6 +35,14 @@ public interface IProductDisplaySpecService
 
     /// <summary>清除某商品的陈列参数（商品主档不动）。被陈列方案引用时拒绝（PLANOGRAM_SPEC_IN_USE）。</summary>
     Task<ApiResponse<object>> DeleteAsync(string productCode, CancellationToken cancellationToken);
+
+    /// <summary>保存某商品的图片设置（陈列专用图、裁剪框、校对状态），尺寸等参数不动。没有陈列参数的商品不能保存。</summary>
+    Task<ApiResponse<ProductSpecListItemDto>> SaveImageAsync(
+        string productCode, ProductImageSettingsDto input, string actor, CancellationToken cancellationToken);
+
+    /// <summary>批量保存裁剪框和校对状态（最多 500 个，一个事务，有一个不合法就整批不保存）；不动陈列专用图。</summary>
+    Task<ApiResponse<ProductImageBatchResultDto>> BatchSaveImagesAsync(
+        ProductImageBatchRequest request, string actor, CancellationToken cancellationToken);
 }
 
 /// <summary>
@@ -62,15 +71,21 @@ public sealed partial class ProductDisplaySpecService : IProductDisplaySpecServi
     private readonly ISqlSugarClient _db;
     private readonly TimeProvider _time;
 
-    public ProductDisplaySpecService(SqlSugarContext context, TimeProvider? timeProvider = null)
-        : this(context.Db, timeProvider)
+    // 只用来判断陈列专用图的地址是不是自己签发的；没有它（方案服务内部只读参数行）时不能设置陈列专用图。
+    private readonly PlanogramDisplayImageService? _displayImages;
+
+    public ProductDisplaySpecService(
+        SqlSugarContext context, TimeProvider? timeProvider = null, PlanogramDisplayImageService? displayImages = null)
+        : this(context.Db, timeProvider, displayImages)
     {
     }
 
-    internal ProductDisplaySpecService(ISqlSugarClient db, TimeProvider? timeProvider = null)
+    internal ProductDisplaySpecService(
+        ISqlSugarClient db, TimeProvider? timeProvider = null, PlanogramDisplayImageService? displayImages = null)
     {
         _db = db;
         _time = timeProvider ?? TimeProvider.System;
+        _displayImages = displayImages;
     }
 
     public Task<ApiResponse<PagedResult<ProductSpecListItemDto>>> ListAsync(
@@ -78,7 +93,7 @@ public sealed partial class ProductDisplaySpecService : IProductDisplaySpecServi
         ListAsync(new ProductSpecFilterDto { Keyword = keyword, Status = status }, page, pageSize, cancellationToken);
 
     public async Task<ApiResponse<PagedResult<ProductSpecListItemDto>>> ListAsync(
-        ProductSpecFilterDto filter, int page, int pageSize, CancellationToken cancellationToken)
+        ProductSpecFilterDto filter, int page, int pageSize, CancellationToken cancellationToken, bool sortByItemNumber = false)
     {
         var errors = new PlanogramFieldErrors();
         var query = await BuildFilteredQueryAsync(filter ?? new ProductSpecFilterDto(), errors);
@@ -91,6 +106,12 @@ public sealed partial class ProductDisplaySpecService : IProductDisplaySpecServi
         pageSize = pageSize <= 0 ? 20 : Math.Min(pageSize, MaxPageSize);
 
         // 过滤全部以 WHERE / EXISTS 的形式作用在 Product 单表上：计数、排序、取页仍是原来的快路径。
+        // ProductCode 是随机编号，按它排同系列会散在各页；货号可能重复或为空，所以后面再按 ProductCode 排，翻页才不会重复或漏掉。
+        if (sortByItemNumber)
+        {
+            query = query.OrderBy(product => product.ItemNumber);
+        }
+
         RefAsync<int> total = 0;
         var products = await query.OrderBy(product => product.ProductCode).ToPageListAsync(page, pageSize, total);
         var items = await BuildRowsAsync(products);
@@ -105,7 +126,7 @@ public sealed partial class ProductDisplaySpecService : IProductDisplaySpecServi
 
     /// <summary>
     /// 把过滤条件翻译成 Product 单表查询（列表与批量修改「按当前筛选」共用）。
-    /// 条件不合法（状态、等级取值，分类 GUID 超过上限）时把错误收进 <paramref name="errors"/> 并返回 null。
+    /// 条件不合法（状态、等级、供货状态取值，分类 GUID 超过上限）时把错误收进 <paramref name="errors"/> 并返回 null。
     /// </summary>
     private async Task<ISugarQueryable<Product>?> BuildFilteredQueryAsync(ProductSpecFilterDto filter, PlanogramFieldErrors errors)
     {
@@ -123,6 +144,12 @@ public sealed partial class ProductDisplaySpecService : IProductDisplaySpecServi
         var warehouseGuids = NormalizeCategoryGuids(filter.WarehouseCategoryGuids, "warehouseCategoryGuids", "仓库分类", errors);
         var supplierCategoryGuids = NormalizeCategoryGuids(filter.SupplierCategoryGuids, "supplierCategoryGuids", "供应商分类", errors);
         var (gradeLetters, includeNoGrade) = NormalizeGrades(filter.Grades, errors);
+        var supplyStatuses = NormalizeSupplyStatuses(filter.SupplyStatuses, errors);
+        if (filter.ImageStatus is < ProductImageStatus.Pending or > ProductImageStatus.NeedsReplacement)
+        {
+            errors.Add("imageStatus", "图片状态只能是 0（待校对）、1（已确认）或 2（需换图）");
+        }
+
         if (errors.Any)
         {
             return null;
@@ -150,6 +177,21 @@ public sealed partial class ProductDisplaySpecService : IProductDisplaySpecServi
         {
             query = query.Where(product =>
                 !SqlFunc.Subqueryable<ProductDisplaySpec>().Where(spec => spec.ProductCode == product.ProductCode).Any());
+        }
+
+        if (filter.ImageStatus is { } wantedImageStatus)
+        {
+            var imageStatus = (byte)wantedImageStatus;
+            query = query.Where(product =>
+                SqlFunc.Subqueryable<ProductDisplaySpec>()
+                    .Where(spec => spec.ProductCode == product.ProductCode && spec.ImageStatus == imageStatus)
+                    .Any());
+        }
+
+        if (filter.UsedInPlansOnly == true)
+        {
+            query = query.Where(product =>
+                SqlFunc.Subqueryable<PlanogramItem>().Where(item => item.ProductCode == product.ProductCode).Any());
         }
 
         if (warehouseGuids.Count > 0)
@@ -209,7 +251,8 @@ public sealed partial class ProductDisplaySpecService : IProductDisplaySpecServi
                     .NotAny());
         }
 
-        return query;
+        // 供货状态（上架 / 下架 / 断货）：规则和价签底色在同一处定义。
+        return PlanogramProductInsightService.WhereSupplyStatusIn(query, supplyStatuses);
     }
 
     /// <summary>分类 GUID 归一化：去空白、去空值、去重（不分大小写）；超过上限报校验错误。</summary>
@@ -270,6 +313,31 @@ public sealed partial class ProductDisplaySpecService : IProductDisplaySpecServi
         return (letters, includeNone);
     }
 
+    /// <summary>供货状态过滤值归一化：不分大小写，空白值忽略；出现其他取值报校验错误（字段 supplyStatuses）。</summary>
+    private static HashSet<string> NormalizeSupplyStatuses(IEnumerable<string>? raw, PlanogramFieldErrors errors)
+    {
+        var statuses = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var value in raw ?? Enumerable.Empty<string>())
+        {
+            if (string.IsNullOrWhiteSpace(value))
+            {
+                continue;
+            }
+
+            var known = PlanogramSupplyStatus.All.FirstOrDefault(
+                status => string.Equals(status, value.Trim(), StringComparison.OrdinalIgnoreCase));
+            if (known is null)
+            {
+                errors.Add("supplyStatuses", "供货状态只能是 normal（上架）、delisted（下架）或 outOfStock（断货）");
+                return statuses;
+            }
+
+            statuses.Add(known);
+        }
+
+        return statuses;
+    }
+
     public async Task<ApiResponse<ProductSpecListItemDto>> GetAsync(string productCode, CancellationToken cancellationToken)
     {
         var product = await FindActiveProductAsync(productCode);
@@ -320,7 +388,10 @@ public sealed partial class ProductDisplaySpecService : IProductDisplaySpecServi
         }
         else
         {
-            await _db.Updateable(entity).ExecuteCommandAsync();
+            // 图片设置由另外的接口写：这里排除掉，免得把读取之后别人刚确认的裁剪框写回旧值。
+            await _db.Updateable(entity)
+                .IgnoreColumns(spec => new { spec.DisplayImageUrl, spec.ImageCropJson, spec.ImageStatus })
+                .ExecuteCommandAsync();
         }
 
         var rows = await BuildRowsAsync(new List<Product> { product });
@@ -568,6 +639,9 @@ public sealed partial class ProductDisplaySpecService : IProductDisplaySpecServi
             .ToList();
         var warehousePaths = await ProductSupplierCategoryProjection.LoadWarehousePathsAsync(_db, warehouseGuids);
 
+        // 供货状态：和价签底色共用同一份取数，列表里标的「下架 / 断货」与画布上的颜色才不会对不上。
+        var supplyStatuses = await PlanogramProductInsightService.LoadSupplyStatusesAsync(_db, codes, CancellationToken.None);
+
         return products.Select(product =>
         {
             var code = product.ProductCode!;
@@ -591,7 +665,9 @@ public sealed partial class ProductDisplaySpecService : IProductDisplaySpecServi
                     : null,
                 HasSpec = spec is not null,
                 ReferencedPlanCount = referenceCounts.GetValueOrDefault(code),
+                SupplyStatus = supplyStatuses.GetValueOrDefault(code, PlanogramSupplyStatus.Normal),
                 Spec = spec is null ? null : ToDto(spec),
+                ImageRevision = spec is null ? null : ToImageRevision(spec),
                 UpdatedAt = spec?.UpdatedAt,
                 UpdatedBy = spec?.UpdatedBy,
             };
@@ -611,6 +687,9 @@ public sealed partial class ProductDisplaySpecService : IProductDisplaySpecServi
         HookQtyOverrides = ParseOverrides(spec.HookQtyOverridesJson),
         Source = spec.Source,
         Notes = spec.Notes,
+        DisplayImageUrl = spec.DisplayImageUrl,
+        ImageCrop = ParseImageCrop(spec.ImageCropJson),
+        ImageStatus = spec.ImageStatus,
     };
 
     /// <summary>解析覆盖 JSON；历史脏数据解析失败时按「无覆盖」处理，不让列表接口 500。</summary>

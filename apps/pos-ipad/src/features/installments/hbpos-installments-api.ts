@@ -40,6 +40,10 @@ import type {
   InstallmentStatus,
   InstallmentSummary,
 } from "@hb/pos-domain/core/contracts/installments";
+import {
+  printableItemNumber,
+  printableProductName,
+} from "@hb/pos-domain/core/contracts/product-display-name";
 
 type GeneratedAppendRequest =
   components["schemas"]["InstallmentAppendPaymentRequest"];
@@ -402,6 +406,7 @@ export class HbposInstallmentsApi implements InstallmentsRemotePort {
           "reservationToken",
         ),
         cardTransactions: [...command.cardTransactions],
+        ...cashSettlementRequestFields(command),
       },
     });
     return this.mapRepaymentClaim(
@@ -598,6 +603,7 @@ export class HbposInstallmentsApi implements InstallmentsRemotePort {
       reservationToken: payment.reservationToken,
       cardTransactions: payment.cardTransactions,
       idempotencyKey: payment.idempotencyKey,
+      ...paymentCashSettlementRequestFields(command.payment),
     };
     const response = await this.transport.request<
       HbposEnvelope<GeneratedAppendResponse>
@@ -831,7 +837,7 @@ export class HbposInstallmentsApi implements InstallmentsRemotePort {
       ),
       pickupInfo: mapPickupInfo(details.pickupInfo),
       cancellationInfo: mapCancellationInfo(details.cancellationInfo),
-      note: responseOptionalText(details.note, "details.note", 2_000),
+      note: responseOptionalMultilineText(details.note, "details.note", 2_000),
     });
   }
 
@@ -1036,9 +1042,79 @@ function mapLineCommand(line: InstallmentLine): GeneratedLine {
   };
 }
 
+/**
+ * 现金实收 / 找零（分 → 元）。找零是非负整数分时才带；实收只在不小于找零时带。
+ * 这是小票上的辅助信息：任何不合法都按「没有」处理，绝不能因此让收款请求发不出去。
+ * 不带时请求体与原来逐字段一致，旧服务端也不受影响。
+ */
+function cashSettlementRequestFields(
+  input: Readonly<{ cashTenderedCents?: number; cashChangeCents?: number }>,
+): { cashTenderedAmount?: number; cashChangeAmount?: number } {
+  const changeCents = input.cashChangeCents;
+  if (
+    changeCents === undefined ||
+    !Number.isSafeInteger(changeCents) ||
+    changeCents < 0
+  ) {
+    return {};
+  }
+  const tenderedCents = input.cashTenderedCents;
+  return {
+    cashChangeAmount: changeCents / 100,
+    ...(tenderedCents !== undefined &&
+    Number.isSafeInteger(tenderedCents) &&
+    tenderedCents >= changeCents
+      ? { cashTenderedAmount: tenderedCents / 100 }
+      : {}),
+  };
+}
+
+/** 只有现金付款才上传实收 / 找零。 */
+function paymentCashSettlementRequestFields(
+  payment: InstallmentPaymentCommand,
+): { cashTenderedAmount?: number; cashChangeAmount?: number } {
+  return payment.method === "cash" ? cashSettlementRequestFields(payment) : {};
+}
+
+/**
+ * 响应里这笔付款的找零 / 实收（元 → 分）。只用于小票显示，所以宽松处理：
+ * 没有找零、不是合法金额、付款不是正数现金时都当作没有；实收不合法或小于找零时为 null。
+ */
+function optionalPaymentCashSettlement(
+  payment: GeneratedPayment,
+  method: InstallmentPaymentMethod,
+  amountCents: number,
+): Readonly<{ cashChangeCents?: number; cashTenderedCents?: number | null }> {
+  if (method !== "cash" || amountCents <= 0) return {};
+  const changeCents = optionalNonNegativeCents(payment.cashChangeAmount);
+  if (changeCents === null) return {};
+  const tenderedCents = optionalNonNegativeCents(payment.cashTenderedAmount);
+  return {
+    cashChangeCents: changeCents,
+    cashTenderedCents:
+      tenderedCents !== null && tenderedCents >= changeCents
+        ? tenderedCents
+        : null,
+  };
+}
+
+function optionalNonNegativeCents(value: unknown): number | null {
+  if (typeof value !== "number" || !Number.isFinite(value) || value < 0) {
+    return null;
+  }
+  const scaled = value * 100;
+  const cents = Math.round(scaled);
+  return Number.isSafeInteger(cents) && Math.abs(scaled - cents) <= 1e-7
+    ? cents
+    : null;
+}
+
 function mapPaymentCommand(
   payment: InstallmentPaymentCommand,
-): Required<GeneratedPaymentCommand> {
+): Required<
+  Omit<GeneratedPaymentCommand, "cashTenderedAmount" | "cashChangeAmount">
+> &
+  Pick<GeneratedPaymentCommand, "cashTenderedAmount" | "cashChangeAmount"> {
   return {
     paymentGuid: requestUuid(payment.paymentGuid, "paymentGuid"),
     method: METHOD_TO_API[payment.method],
@@ -1054,6 +1130,7 @@ function mapPaymentCommand(
       "idempotencyKey",
       256,
     ),
+    ...paymentCashSettlementRequestFields(payment),
   };
 }
 
@@ -1102,7 +1179,7 @@ function mapLine(line: GeneratedLine): InstallmentLine {
       128,
     ),
     displayName: responseText(
-      line.displayName,
+      printableProductName(line.displayName),
       "line.displayName",
       512,
     ),
@@ -1121,7 +1198,7 @@ function mapLine(line: GeneratedLine): InstallmentLine {
       "line.actualAmount",
     ),
     itemNumber: responseOptionalText(
-      line.itemNumber,
+      printableItemNumber(line.itemNumber),
       "line.itemNumber",
       128,
     ),
@@ -1130,20 +1207,21 @@ function mapLine(line: GeneratedLine): InstallmentLine {
 
 function mapPayment(payment: GeneratedPayment): InstallmentPayment {
   const safeCard = safeCardDisplay(payment.cardTransactions?.[0]);
+  const method = responsePaymentMethod(payment.method, "payment.method");
+  const amountCents = responseMoneyCents(
+    payment.amount,
+    "payment.amount",
+    true,
+  );
   return Object.freeze({
     paymentGuid: responseUuid(
       payment.paymentGuid,
       "payment.paymentGuid",
     ),
-    method: responsePaymentMethod(
-      payment.method,
-      "payment.method",
-    ),
-    amountCents: responseMoneyCents(
-      payment.amount,
-      "payment.amount",
-      true,
-    ),
+    method,
+    amountCents,
+    // 现金实收 / 找零只在服务端存过时出现；其它付款的投影与原来逐字段一致。
+    ...optionalPaymentCashSettlement(payment, method, amountCents),
     status: responsePaymentStatus(
       payment.status,
       "payment.status",
@@ -1182,7 +1260,7 @@ function mapPickupInfo(
       "pickup.pickedUpBy",
       256,
     ),
-    note: responseOptionalText(pickup.note, "pickup.note", 1_000),
+    note: responseOptionalMultilineText(pickup.note, "pickup.note", 1_000),
   });
 }
 
@@ -1211,7 +1289,7 @@ function mapCancellationInfo(
       "cancellation.cancelledBy",
       256,
     ),
-    reason: responseOptionalText(
+    reason: responseOptionalMultilineText(
       cancellation.reason,
       "cancellation.reason",
       1_000,
@@ -1564,6 +1642,28 @@ function responseOptionalText(
 ): string | null {
   if (value === null || value === undefined || value === "") return null;
   return responseText(value, field, maxLength);
+}
+
+/**
+ * 备注 / 原因这类顾客可见的多行自由文本：WPF 开单页备注框允许回车换行，
+ * 所以服务端回包里会带 \t \n \r。单行字段的解析（responseText）会把它们当控制字符拒收，
+ * 导致这类分期单在本机打不开，续付 / 提货 / 取消都做不了；这里只放行这三种空白，
+ * 其余控制字符（含 NUL）仍然拒收，长度上限不变。
+ */
+function responseOptionalMultilineText(
+  value: unknown,
+  field: string,
+  maxLength: number,
+): string | null {
+  if (value === null || value === undefined || value === "") return null;
+  if (
+    typeof value !== "string" ||
+    value.length > maxLength ||
+    /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/u.test(value)
+  ) {
+    throw invalidResponse(field);
+  }
+  return value;
 }
 
 function responseIso(value: unknown, field: string): string {

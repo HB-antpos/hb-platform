@@ -27,7 +27,8 @@ import {
   looksLikePackCode,
 } from "../packing-logic";
 import { usePackPreferences } from "../pack-preferences";
-import { cartonRoute, palletRoute, printCartonLabel } from "../pack-print";
+import { printCartonLabel } from "../pack-print";
+import { usePackRoutes } from "../use-pack-side";
 import { DESTINATION_TYPE, type PackCartonDetail } from "../types";
 import { CodeEntrySheet } from "../components/EntrySheets";
 import { LocationPickerSheet } from "../components/LocationPickerSheet";
@@ -46,6 +47,7 @@ export function CartonSealedView({
   onApply,
   onReload,
   onEditDestination,
+  onEditRemark,
   onMessage,
 }: {
   carton: PackCartonDetail;
@@ -56,10 +58,13 @@ export function CartonSealedView({
   onApply: (carton: PackCartonDetail) => void;
   onReload: () => void;
   onEditDestination: () => void;
+  onEditRemark: () => void;
   onMessage: (message: string) => void;
 }) {
   const { t, language } = useAppTranslation("packing");
   const router = useRouter();
+  // 跳转留在当前入口（仓库打包 / 分店打包）的路由栈里。
+  const routes = usePackRoutes();
   const smallLabel = usePackPreferences((state) => state.smallLabel);
   const [sheet, setSheet] = useState<"pallet" | "location" | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
@@ -139,7 +144,7 @@ export function CartonSealedView({
         await addCartonToPallet(pallet.palletGuid, carton.cartonNo);
         setSheet(null);
         onReload();
-        router.push(palletRoute(pallet.palletGuid));
+        router.push(routes.pallet(pallet.palletGuid));
       } catch (error) {
         setSheetError(packingErrorMessage(error, t, language));
       }
@@ -166,7 +171,7 @@ export function CartonSealedView({
           ...destinationRequestOf(carton.destination),
           orderGuid: carton.orderGuid,
         });
-        router.replace(cartonRoute(next.cartonGuid));
+        router.replace(routes.carton(next.cartonGuid));
       } catch (error) {
         onMessage(packingErrorMessage(error, t, language));
       }
@@ -242,7 +247,7 @@ export function CartonSealedView({
         const resolved = await resolvePackCode(code);
         if (resolved.kind === "carton") {
           playScanFeedbackSound("found");
-          if (resolved.guid !== carton.cartonGuid) router.push(cartonRoute(resolved.guid));
+          if (resolved.guid !== carton.cartonGuid) router.push(routes.carton(resolved.guid));
           return;
         }
         if (onPallet) {
@@ -256,9 +261,14 @@ export function CartonSealedView({
         onMessage(packingErrorMessage(error, t, language));
       }
     },
-    [carton.cartonGuid, language, onMessage, onPallet, putOnPallet, router, t],
+    [carton.cartonGuid, language, onMessage, onPallet, putOnPallet, router, routes, t],
   );
-  const hid = useHidBarcodeScanner({ enabled: focused && sheet === null && !busy, onScan: handleScan });
+  const hid = useHidBarcodeScanner({
+    enabled: focused && sheet === null,
+    // 请求在途只暂停交付、不拆原生按键监听：拆掉后连扫的下一枪会丢前几位，残码被当成新条码。
+    paused: Boolean(busy),
+    onScan: handleScan,
+  });
 
   const sealedAt = formatLocalTime(carton.sealedAtUtc);
   const where = onPallet
@@ -287,12 +297,19 @@ export function CartonSealedView({
             value={where}
             onPress={
               onPallet && carton.palletGuid
-                ? () => router.push(palletRoute(carton.palletGuid as string))
+                ? () => router.push(routes.pallet(carton.palletGuid as string))
                 : () => {
                     setSheetError("");
                     setSheet("location");
                   }
             }
+          />
+          <KeyValueRow
+            multiline
+            label={t("remark.label")}
+            value={carton.remark}
+            placeholder={t("remark.add")}
+            onPress={onEditRemark}
           />
           {carton.orderNo ? <KeyValueRow label={t("fields.order")} value={carton.orderNo} /> : null}
           <KeyValueRow label={t("fields.sealedBy")} value={[carton.sealedByName, sealedAt].filter(Boolean).join(" · ") || "—"} />
@@ -320,7 +337,7 @@ export function CartonSealedView({
               title={t("sealed.openPallet")}
               subtitle={t("sealed.openPalletHint", { palletNo: carton.palletNo ?? "" })}
               right={<Chevron />}
-              onPress={() => router.push(palletRoute(carton.palletGuid as string))}
+              onPress={() => router.push(routes.pallet(carton.palletGuid as string))}
             />
           ) : (
             <>

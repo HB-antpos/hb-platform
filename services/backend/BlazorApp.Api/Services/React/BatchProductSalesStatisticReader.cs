@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using BlazorApp.Api.Data;
 using BlazorApp.Shared.Models;
 using SqlSugar;
 
@@ -293,20 +294,13 @@ internal static class SqlServerSnapshotRead
         try
         {
             var result = await read();
-            await db.Ado.CommitTranAsync();
+            await SnapshotTransaction.CommitAsync(db);
             return result;
         }
         catch (Exception original)
         {
-            // 已取消的业务令牌不能取消回滚，否则事务会残留在共享的 SqlSugar 连接上，后续写入都进了这个事务。
-            var previousToken = db.Ado.CancellationToken;
-            db.Ado.RemoveCancellationToken();
-            try { await db.Ado.RollbackTranAsync(); }
+            try { await SnapshotTransaction.RollbackAsync(db); }
             catch (Exception rollback) { original.Data["SnapshotReadRollbackError"] = rollback.Message; }
-            finally
-            {
-                if (previousToken.HasValue) db.Ado.CancellationToken = previousToken.Value;
-            }
             throw;
         }
     }

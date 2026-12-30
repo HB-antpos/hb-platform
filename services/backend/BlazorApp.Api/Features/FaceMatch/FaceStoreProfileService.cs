@@ -85,6 +85,7 @@ public sealed class FaceStoreProfileService(
                 StaffExclusionEnabled = p.StaffExclusionEnabled,
                 TrafficDedupEnabled = p.TrafficDedupEnabled,
                 UnwelcomeListEnabled = p.UnwelcomeListEnabled,
+                Engine = p.Engine,
                 CrossBorderReviewValid = IsCrossBorderReviewValid(p, resolved),
                 GateWarningCount = CountWarnings(report),
                 UpdatedAtUtc = FaceMatchRules.AsUtc(p.UpdatedAtUtc),
@@ -105,14 +106,17 @@ public sealed class FaceStoreProfileService(
         string storeCode, FaceStoreProfileUpdateRequest request, CancellationToken cancellationToken = default)
     {
         var store = await RequireStoreAsync(storeCode, cancellationToken);
-        return await EvaluateAsync(store, Normalize(request), cancellationToken);
+        var existing = await _db.Queryable<FaceStoreProfile>().FirstAsync(p => p.StoreCode == store.StoreCode, cancellationToken);
+        return await EvaluateAsync(store, WithStoredSwitches(Normalize(request), existing), cancellationToken);
     }
 
     public async Task<FaceStoreProfileDto> UpdateAsync(
         string storeCode, FaceStoreProfileUpdateRequest request, FaceMatchActor actor, CancellationToken cancellationToken = default)
     {
         var store = await RequireStoreAsync(storeCode, cancellationToken);
-        var draft = Normalize(request);
+        var existing = await _db.Queryable<FaceStoreProfile>().FirstAsync(p => p.StoreCode == store.StoreCode, cancellationToken);
+        // 照片弹窗开关先补成生效值再算闸门：开关开着时，旧版页面把合规记录清空也要被拦下。
+        var draft = WithStoredSwitches(Normalize(request), existing);
         var report = await EvaluateAsync(store, draft, cancellationToken);
         if (!report.CanSave)
         {
@@ -121,12 +125,14 @@ public sealed class FaceStoreProfileService(
         }
 
         var now = timeProvider.GetUtcNow().UtcDateTime;
-        var existing = await _db.Queryable<FaceStoreProfile>().FirstAsync(p => p.StoreCode == store.StoreCode, cancellationToken);
         var exists = existing != null;
         // 自动确认阈值：请求省略 = 保持库里原值（旧版 App 整体替换保存时不带这个字段，不能把它悄悄清掉）。
         var previousAutoConfirm = existing?.UnwelcomeAutoConfirmScore ?? FaceStoreProfile.DefaultUnwelcomeAutoConfirmScore;
         var autoConfirmScore = draft.UnwelcomeAutoConfirmScore ?? previousAutoConfirm;
-        var entity = ToEntity(store.StoreCode, draft, autoConfirmScore, now, actor.Name);
+        // 比对引擎：同样是「请求省略 = 保持库里原值」。员工 App 的保存不带这个字段，不能因此把门店悄悄切回默认引擎。
+        var previousEngine = existing?.Engine ?? FaceStoreEngine.Default;
+        var engine = draft.Engine ?? previousEngine;
+        var entity = ToEntity(store.StoreCode, draft, autoConfirmScore, engine, now, actor.Name);
         if (exists)
         {
             await _db.Updateable(entity).ExecuteCommandAsync(cancellationToken);
@@ -162,6 +168,24 @@ public sealed class FaceStoreProfileService(
         await audit.WriteAsync(
             actor, FaceMatchAuditActions.ProfileUpdate, store.StoreCode, store.StoreCode,
             auditResult, cancellationToken);
+        // 关键逻辑：引擎决定这家店的人脸发往哪里，改动必须单独留痕。Result 列只有 32 位，上面那条已经可能写满，
+        // 所以另记一条（同一个动作，Result 为 engine=default / tencent / local），只在真的变了的时候记。
+        if (engine != previousEngine)
+        {
+            await audit.WriteAsync(
+                actor, FaceMatchAuditActions.ProfileUpdate, store.StoreCode, store.StoreCode,
+                "engine=" + EngineAuditName(engine), cancellationToken);
+        }
+
+        // 照片弹窗开关决定谁能看到人脸照片，变了同样单独留痕。
+        if (entity.HitPhotoPhoneEnabled != (existing?.HitPhotoPhoneEnabled ?? false)
+            || entity.HitPhotoPosEnabled != (existing?.HitPhotoPosEnabled ?? false))
+        {
+            await audit.WriteAsync(
+                actor, FaceMatchAuditActions.ProfileUpdate, store.StoreCode, store.StoreCode,
+                $"photo:phone={(entity.HitPhotoPhoneEnabled ? 1 : 0)};pos={(entity.HitPhotoPosEnabled ? 1 : 0)}", cancellationToken);
+        }
+
         return ToDto(store, entity, report);
     }
 
@@ -225,6 +249,11 @@ public sealed class FaceStoreProfileService(
         }
 
         var autoConfirmScore = NormalizeAutoConfirmScore(request.UnwelcomeAutoConfirmScore);
+        if (request.Engine is int requestedEngine && !FaceStoreEngine.IsValid(requestedEngine))
+        {
+            // 引擎决定人脸发往哪里：不认识的值一律拒绝，不猜、不落回默认。
+            throw FieldInvalid("engine", "比对引擎只能是 0（跟随系统配置）、1（腾讯云）或 2（本地引擎）。");
+        }
 
         return new ProfileDraft
         {
@@ -234,6 +263,9 @@ public sealed class FaceStoreProfileService(
             TrafficDedupEnabled = request.TrafficDedupEnabled,
             UnwelcomeListEnabled = request.UnwelcomeListEnabled,
             UnwelcomeAutoConfirmScore = autoConfirmScore,
+            Engine = (byte?)request.Engine,
+            HitPhotoPhoneEnabled = request.HitPhotoPhoneEnabled,
+            HitPhotoPosEnabled = request.HitPhotoPosEnabled,
             AllowedSubjects = Text(request.AllowedSubjects, 200, "allowedSubjects"),
             PiaReference = Text(request.PiaReference, 100, "piaReference"),
             SignageInstalledOn = Date(request.SignageInstalledOn, "signageInstalledOn", allowFuture: false),
@@ -254,6 +286,21 @@ public sealed class FaceStoreProfileService(
             PrivacyContact = Text(request.PrivacyContact, 100, "privacyContact"),
         };
     }
+
+    /// <summary>照片弹窗两个开关：请求省略 = 保持库里原值（没有档案行时为关）。</summary>
+    private static ProfileDraft WithStoredSwitches(ProfileDraft draft, FaceStoreProfile? existing)
+    {
+        draft.HitPhotoPhoneEnabled ??= existing?.HitPhotoPhoneEnabled ?? false;
+        draft.HitPhotoPosEnabled ??= existing?.HitPhotoPosEnabled ?? false;
+        return draft;
+    }
+
+    private static string EngineAuditName(byte engine) => engine switch
+    {
+        FaceStoreEngine.Tencent => "tencent",
+        FaceStoreEngine.Local => "local",
+        _ => "default",
+    };
 
     /// <summary>自动确认阈值：省略（null）= 保持原值；0 = 关闭；50–100 且最多两位小数 = 阈值。其余一律 400（与闸门缺项无关）。</summary>
     private static decimal? NormalizeAutoConfirmScore(decimal? value)
@@ -311,6 +358,12 @@ public sealed class FaceStoreProfileService(
             DedupFacet(draft),
             UnwelcomeFacet(draft, resolved),
         };
+        // 只在打开了收银端照片时才出现：旧版页面不认识这个 facet，没打开就保持原来的五项。
+        if (draft.HitPhotoPosEnabled == true)
+        {
+            facets.Add(PosPhotoFacet(draft));
+        }
+
         return new FaceGateReportDto
         {
             Facets = facets,
@@ -442,6 +495,26 @@ public sealed class FaceStoreProfileService(
         return new FaceGateFacetDto { Facet = "unwelcome", Requested = requested, Missing = missing, Warnings = warnings };
     }
 
+    /// <summary>
+    /// 收银端弹照片：四项合规记录是<b>阻塞</b>项（用户 2026-12-24 决定：先补齐，再对真实顾客打开）。
+    /// 与上面各 facet 的「只警告」不同——收银端一开，能看到人脸照片的店员会明显变多。
+    /// Capture 模式只拍知情的内部人员，用于员工自测，不要求这些记录。
+    /// </summary>
+    private static FaceGateFacetDto PosPhotoFacet(ProfileDraft draft)
+    {
+        var missing = new List<string>();
+        if (draft.Mode == FaceStoreMode.Match)
+        {
+            AddIfBlank(missing, "unwelcomeLegalSignoffBy", draft.UnwelcomeLegalSignoffBy);
+            if (draft.UnwelcomeLegalSignoffAt == null) missing.Add("unwelcomeLegalSignoffAt");
+            if (draft.SignageInstalledOn == null) missing.Add("signageInstalledOn");
+            AddIfBlank(missing, "piaReference", draft.PiaReference);
+            if (draft.StaffTrainingDate == null) missing.Add("staffTrainingDate");
+        }
+
+        return new FaceGateFacetDto { Facet = "posPhoto", Requested = true, Missing = missing };
+    }
+
     private static void AddCrossBorderWarnings(List<string> warnings, ProfileDraft draft, FaceMatchResolvedSettings resolved)
     {
         if (string.IsNullOrEmpty(draft.CrossBorderRegion))
@@ -520,6 +593,9 @@ public sealed class FaceStoreProfileService(
         TrafficDedupEnabled = p.TrafficDedupEnabled,
         UnwelcomeListEnabled = p.UnwelcomeListEnabled,
         UnwelcomeAutoConfirmScore = p.UnwelcomeAutoConfirmScore,
+        Engine = p.Engine,
+        HitPhotoPhoneEnabled = p.HitPhotoPhoneEnabled,
+        HitPhotoPosEnabled = p.HitPhotoPosEnabled,
         AllowedSubjects = p.AllowedSubjects,
         PiaReference = p.PiaReference,
         SignageInstalledOn = p.SignageInstalledOn?.Date,
@@ -540,7 +616,7 @@ public sealed class FaceStoreProfileService(
         PrivacyContact = p.PrivacyContact,
     };
 
-    private static FaceStoreProfile ToEntity(string storeCode, ProfileDraft d, decimal autoConfirmScore, DateTime now, string updatedBy) => new()
+    private static FaceStoreProfile ToEntity(string storeCode, ProfileDraft d, decimal autoConfirmScore, byte engine, DateTime now, string updatedBy) => new()
     {
         StoreCode = storeCode,
         Mode = d.Mode,
@@ -549,6 +625,9 @@ public sealed class FaceStoreProfileService(
         TrafficDedupEnabled = d.TrafficDedupEnabled,
         UnwelcomeListEnabled = d.UnwelcomeListEnabled,
         UnwelcomeAutoConfirmScore = autoConfirmScore,
+        Engine = engine,
+        HitPhotoPhoneEnabled = d.HitPhotoPhoneEnabled ?? false,
+        HitPhotoPosEnabled = d.HitPhotoPosEnabled ?? false,
         AllowedSubjects = d.AllowedSubjects,
         PiaReference = d.PiaReference,
         SignageInstalledOn = d.SignageInstalledOn,
@@ -586,6 +665,9 @@ public sealed class FaceStoreProfileService(
             TrafficDedupEnabled = e.TrafficDedupEnabled,
             UnwelcomeListEnabled = e.UnwelcomeListEnabled,
             UnwelcomeAutoConfirmScore = e.UnwelcomeAutoConfirmScore,
+            Engine = e.Engine,
+            HitPhotoPhoneEnabled = e.HitPhotoPhoneEnabled,
+            HitPhotoPosEnabled = e.HitPhotoPosEnabled,
             AllowedSubjects = e.AllowedSubjects,
             PiaReference = e.PiaReference,
             SignageInstalledOn = FaceMatchRules.FormatDate(e.SignageInstalledOn),
@@ -624,6 +706,13 @@ public sealed class FaceStoreProfileService(
 
         /// <summary>null = 请求没带（保存时保持库里原值）；DraftFromEntity 给出库里的值。</summary>
         public decimal? UnwelcomeAutoConfirmScore { get; init; }
+
+        /// <summary>null = 请求没带（保存时保持库里原值）；DraftFromEntity 给出库里的值。</summary>
+        public byte? Engine { get; init; }
+
+        /// <summary>null = 请求没带（保持库里原值）；算闸门之前由 <see cref="WithStoredSwitches"/> 补成实际生效的值。</summary>
+        public bool? HitPhotoPhoneEnabled { get; set; }
+        public bool? HitPhotoPosEnabled { get; set; }
         public string? AllowedSubjects { get; init; }
         public string? PiaReference { get; init; }
         public DateTime? SignageInstalledOn { get; init; }

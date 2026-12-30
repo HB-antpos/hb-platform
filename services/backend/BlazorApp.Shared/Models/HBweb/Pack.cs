@@ -95,6 +95,13 @@ public sealed class PackCarton
     [SugarColumn(IsNullable = false)]
     public DateTime UpdatedAtUtc { get; set; }
 
+    /// <summary>
+    /// 最新修改人（迁移 20261215.001-pack-updated-by 新增的可空列）：与 UpdatedAtUtc 一起写。
+    /// 为空 = 建好后没人改过，或是加这一列之前改的且查不出是谁。
+    /// </summary>
+    [SugarColumn(IsNullable = true, Length = 100)]
+    public string? UpdatedByName { get; set; }
+
     // ---- 空箱标（批量预打印）：迁移 20261115.001-pack-blank-cartons 新增的可空列，旧箱全部为空 ----
 
     /// <summary>所属空箱标批次（<see cref="PackCartonBatch.BatchGUID"/>）；普通箱为空。</summary>
@@ -261,6 +268,13 @@ public sealed class PackPallet
 
     [SugarColumn(IsNullable = false)]
     public DateTime UpdatedAtUtc { get; set; }
+
+    /// <summary>
+    /// 最新修改人（迁移 20261215.001-pack-updated-by 新增的可空列）：与 UpdatedAtUtc 一起写。
+    /// 为空 = 建好后没人改过，或是加这一列之前改的且查不出是谁。
+    /// </summary>
+    [SugarColumn(IsNullable = true, Length = 100)]
+    public string? UpdatedByName { get; set; }
 }
 
 /// <summary>第三方运输公司主数据（全公司共用）。</summary>

@@ -633,6 +633,7 @@ function makeCoordinator(
     claims: FakeClaims;
     api: FakeApi;
     localPublications: FakeLocalPublications;
+    isRecallParked: (binding: RecallActiveBinding) => Promise<boolean>;
   }> = {},
 ) {
   const cart = overrides.cart ?? new FakeCart(snapshot(0));
@@ -645,6 +646,7 @@ function makeCoordinator(
     localPublications,
     activeCart: cart,
     identity: IDENTITY,
+    isRecallParked: overrides.isRecallParked ?? (async () => false),
     createId: () => "claim-1",
     nowIso: () => NOW,
   });
@@ -927,6 +929,59 @@ test("崩溃恢复：购物车已带相同 claim binding 与冻结快照时按�
 
   assert.deepEqual(result.restoredClaimIds, ["offline-restored"]);
   assert.equal(cart.replaceCalls.length, 0);
+});
+
+test("对账：已随异常付款移交恢复中心的取单不放回购物车，本地 Active 保留", async () => {
+  for (const source of ["OfflineOrigin", "RemoteClaim"] as const) {
+    const claims = new FakeClaims();
+    const claim = await seedOpenClaim(claims, {
+      claimGuid: "claim-parked",
+      holdGuid: "hold-parked",
+      source,
+      state: "Active",
+    });
+    const api = new FakeApi();
+    api.claimsMineValue = source === "RemoteClaim"
+      ? [{
+          holdGuid: claim.holdGuid,
+          claimGuid: claim.claimGuid,
+          status: "Active",
+          storeCode: SCOPE.storeCode,
+          claimantDeviceCode: SCOPE.deviceCode,
+          claimantCashierId: IDENTITY.cashierId,
+          claimantCashierName: IDENTITY.cashierName,
+          payload: sharedCart(),
+          createdAtIso: NOW,
+          updatedAtIso: NOW,
+          expiresAtIso: null,
+          activatedAtIso: NOW,
+          revision: 7,
+        }]
+      : [];
+    const asked: RecallActiveBinding[] = [];
+    const { cart, coordinator } = makeCoordinator({
+      claims,
+      api,
+      isRecallParked: async (binding) => {
+        asked.push(binding);
+        return true;
+      },
+    });
+
+    const result = await coordinator.reconcileClaims();
+
+    assert.deepEqual(result.restoredClaimIds, [], source);
+    assert.deepEqual(result.mismatches, [], source);
+    assert.equal(cart.replaceCalls.length, 0, source);
+    assert.equal(cart.value.terminalRecoveryRequired, false, source);
+    assert.equal((await claims.getClaim(claim.claimGuid))?.state, "Active", source);
+    assert.deepEqual(asked[0], {
+      kind: "recalled",
+      scope: SCOPE,
+      holdId: claim.holdGuid,
+      recallAttemptId: claim.recallAttemptId,
+    }, source);
+  }
 });
 
 test("对账：已恢复的 OfflineOrigin 旧孤儿先补回 fence/held，再保留购物车", async () => {

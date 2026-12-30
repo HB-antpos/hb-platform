@@ -1,0 +1,45 @@
+<!doctype html><html lang="zh"><head><meta charset="utf-8">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@tabler/icons-webfont@3.19.0/dist/tabler-icons.min.css">
+<link rel="stylesheet" href="common.css"><link rel="stylesheet" href="shell.css"><link rel="stylesheet" href="ot.css"><link rel="stylesheet" href="mp.css"><style>
+.ru{display:grid;grid-template-columns:1.5fr 1fr 1fr 1fr;gap:14px;width:1440px;margin:10px 0 28px}.bx{background:#fff;border:1px solid var(--line2);border-radius:10px;padding:14px 18px;font-size:13.5px;line-height:1.6}.ru b{display:block;font-size:15.5px}
+.box{background:#fff;border:1px solid var(--line2);border-radius:10px;overflow:hidden;width:1440px;margin-top:10px}
+.wk{display:grid;grid-template-columns:1fr 400px}
+table{width:100%;border-collapse:collapse;font-size:13.5px}th{background:#FAFAFA;text-align:left;color:var(--t2);font-size:12.5px;padding:9px 14px;border-bottom:1px solid var(--line2)}
+td{padding:12px 14px;border-bottom:1px solid var(--line2);line-height:1.5;font-variant-numeric:tabular-nums}tr:last-child td{border-bottom:0}
+.raw{background:var(--muted);color:var(--t2)}.red{color:var(--bad);font-weight:700}.ok{color:var(--ok);font-weight:700}
+.side2{border-left:1px solid var(--line2);padding:18px 20px;display:flex;flex-direction:column;gap:14px;font-size:14px}
+.lg{display:flex;gap:18px;font-size:12.5px;color:var(--t2);padding:11px 14px;border-top:1px solid var(--line2)}.lg span{display:flex;gap:6px;align-items:center}.lg i{width:20px;height:11px;border-radius:3px;display:inline-block}
+.hd2{display:flex;align-items:center;gap:12px;padding:14px 18px;border-bottom:1px solid var(--line2)}
+</style></head><body><div class="canvas" style="width:1504px"><h1>迟到、早退按整周补工时 · 网页</h1>
+<div class="sub">一周的迟到、早退合计，用同一周不算加班的早到、晚走来补，由店长审核。迟到、早退记录不变。样例数据，今天是 2026-12-21 周一。</div>
+<div class="cap"><span>规则</span>周一到周日合计一次</div>
+<div class="ru"><div class="bx" style="background:var(--accbg)"><b>早到 + 晚走 − 已算加班，要大于 迟到 + 早退</b>够了，周一凌晨生成一张审核卡，由店长决定补不补。</div><div class="bx"><b>一次补完</b>不够或正好相等，就完全不补。</div><div class="bx"><b>不能跨周</b>多出来的不能留到下周。</div><div class="bx"><b>10 分钟以内的不算</b>小迟到只记录，不审核，也不能补。</div></div>
+<div class="cap"><span>A</span>考勤审核：整周补工时</div>
+<div class="box"><div class="hd2"><div id="who" style="flex:1"></div><span class="pill p-warn">待审核</span><span class="k">今天 00:03 生成</span></div>
+<div class="wk"><div><table><thead><tr><th style="width:100px">日期</th><th style="width:130px"><i class="ti ti-lock"></i> 原始打卡</th><th>09:00 – 17:00</th><th style="width:90px">缺</th><th style="width:90px">可以补</th><th style="width:200px">说明</th></tr></thead><tbody id="d"></tbody></table>
+<div class="lg"><span><i style="background:#1677FF"></i>排班内</span><span><i class="x"></i>迟到、早退</span><span><i class="mu"></i>早到、晚走，可以补</span><span><i class="ot"></i>已算加班，不能用</span></div></div>
+<div class="side2"><b style="font-size:16px">整周合计</b><div id="s"></div><div class="k">多出的 24 分钟不计工时。补上后，周二和周四按排班算满。</div><div class="inp" style="color:var(--t2)">备注（选填）</div><div class="sum"><span>全周计薪工时</span><span><span class="k">27.03 h → </span><b style="font-size:19px">28 h</b></span></div>
+<div style="display:flex;gap:8px;margin-top:auto"><div class="btn" style="flex:1">不补，按打卡计算</div><div class="btn pri" style="flex:1">批准补 58 分钟</div></div></div></div></div>
+<div class="cap" style="margin-top:28px"><span>B</span>工时统计 · 每周补工时：不够的也能看到原因</div>
+<div class="box"><table><tr><th style="width:220px">员工（12-14 ~ 12-20）</th><th style="width:200px">迟到 + 早退</th><th style="width:240px">早到 + 晚走（不含加班）</th><th style="width:160px">已算加班</th><th>结果</th></tr>
+<tr><td><b>Mia Brown</b></td><td class="red">58 分钟</td><td>82 分钟</td><td>30 分钟</td><td><span class="pill p-warn">可以补 58 分钟，待审核</span></td></tr>
+<tr><td><b>Noah Kim</b></td><td class="red">32 分钟</td><td>48 分钟</td><td>—</td><td><span class="pill p-ok">已批准，补 32 分钟</span></td></tr>
+<tr><td><b>Ethan Ross</b></td><td class="red">40 分钟</td><td>31 分钟</td><td>—</td><td class="k">不够，按打卡计算</td></tr>
+<tr><td><b>Ava Singh</b></td><td class="red">35 分钟</td><td>35 分钟</td><td>—</td><td class="k">正好相等，不能补，按打卡计算</td></tr></table></div>
+<div class="cap" style="margin-top:28px"><span>C</span>迟到早退记录：Mia 批准以后，记录照样在，以后评判员工用</div>
+<div class="box"><div class="hd2" style="font-size:14px"><b style="flex:1">12-14 ~ 12-20：迟到 4 次，早退 3 次</b><div class="sel">全部员工 <i class="ti ti-chevron-down"></i></div><div class="sel">12-14 ~ 12-20 <i class="ti ti-calendar"></i></div></div>
+<table><tr><th style="width:170px">员工</th><th style="width:120px">日期</th><th style="width:90px">类型</th><th style="width:150px">当时的排班</th><th style="width:170px"><i class="ti ti-lock"></i> 原始打卡</th><th style="width:130px">时长</th><th>后来怎么处理</th></tr><tbody id="c"></tbody></table></div>
+<div class="cap" style="margin-top:28px"><span>D</span>小迟到、小早退（10 分钟以内）：只记录，不审核。一周满 3 次标「经常」</div>
+<div class="box"><table><tr><th style="width:220px">员工（12-14 ~ 12-20）</th><th style="width:170px">小迟到</th><th style="width:170px">小早退</th><th style="width:480px">明细（原始打卡）</th><th>提醒</th></tr>
+<tr><td><b>Leo Park</b></td><td><b>3 次</b> · 8 分钟</td><td class="k">—</td><td class="raw">周一 09:03，周三 09:02，周五 09:03 上班</td><td><span class="pill p-warn">经常小迟到</span></td></tr>
+<tr><td><b>Ava Singh</b></td><td><b>1 次</b> · 2 分钟</td><td class="k">—</td><td class="raw">周四 09:02 上班</td><td></td></tr>
+<tr><td><b>Noah Kim</b></td><td class="k">—</td><td><b>1 次</b> · 4 分钟</td><td class="raw">周二 16:56 下班</td><td></td></tr></table>
+<div class="k" style="padding:11px 14px;border-top:1px solid var(--line2)">工时照旧按打卡算，晚几分钟少几分钟。排班都是 09:00–17:00。</div></div>
+</div><script src="makeup.js"></script><script>
+who.innerHTML=MIA;
+d.innerHTML=DAYS.map(([w,dt,r,a,b,t,n])=>`<tr><td>${w} ${dt}</td><td class="raw">${r}</td><td><div class="tl">${t}</div></td><td class="red">${a?a+' 分':''}</td><td class="ok">${b?b+' 分':''}</td><td class="k">${n}</td></tr>`).join('')+'<tr style="background:#FAFAFA"><td colspan="3"><b>合计</b></td><td class="red">58 分</td><td class="ok">82 分</td><td></td></tr>';
+s.innerHTML=lns(['迟到 18 + 早退 40','58 分钟','d'],['早到 25 + 22，晚走 35','82 分钟'],['82 大于 58，可以补','58 分钟','g']);
+const mk='<span class="pill p-ok">已补工时</span>',bp='<span class="k">按打卡计算</span>';
+c.innerHTML=[['Mia Brown','周二 12-15','迟到','10:00–16:00','10:18 上班','18 分钟',mk],['Ethan Ross','周三 12-16','迟到','09:00–17:00','09:25 上班','25 分钟',bp],['Ava Singh','周三 12-16','早退','09:00–17:00','16:25 下班','35 分钟',bp],['Chloe Martin','周三 12-16','迟到','09:00–17:00','13:20 上班','260 分钟','<span class="pill p-warn">店长已更正</span> <span class="k">计入工时改为 09:00：准时到店，忘记扫码</span>'],['Noah Kim','周四 12-17','迟到','09:00–17:00','09:32 上班','32 分钟',mk],['Mia Brown','周四 12-17','早退','10:00–16:00','15:20 下班','40 分钟',mk],['Ethan Ross','周五 12-18','早退','09:00–17:00','16:45 下班','15 分钟',bp]].map(r=>`<tr><td><b>${r[0]}</b></td><td>${r[1]}</td><td class="red">${r[2]}</td><td>${r[3]}</td><td class="raw">${r[4]}</td><td><b>${r[5]}</b></td><td>${r[6]}</td></tr>`).join('');
+document.documentElement.dataset.h=Math.ceil(document.querySelector('.canvas').getBoundingClientRect().height)
+</script></body></html>

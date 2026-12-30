@@ -37,11 +37,17 @@ async function run() {
 
   // 带 anchor
   await api.fetchOverview({ storeCode: "1008", period: "day", anchor: "2026-10-10" });
-  assert.deepEqual(calls[1].config?.params, { store: "1008", period: "day", anchor: "2026-10-10" });
+  // 日视图固定请求「上周同一天」对照；周 / 月不带 compare
+  assert.deepEqual(calls[1].config?.params, { store: "1008", period: "day", anchor: "2026-10-10", compare: "lastWeek" });
+  await api.fetchOverview({ storeCode: "1008", period: "day" });
+  assert.deepEqual(calls[2].config?.params, { store: "1008", period: "day", compare: "lastWeek" });
+  await api.fetchOverview({ storeCode: "1008", period: "month" });
+  assert.deepEqual(calls[3].config?.params, { store: "1008", period: "month" });
 
   // 入口守卫
-  const allow = (code: string) => code === "FaceMatch.Traffic.View";
+  const allow = (code: string) => code === "StoreTraffic.View";
   assert.equal(canViewTrafficStats(true, allow, false), true);
+  assert.equal(canViewTrafficStats(true, (code) => code === "FaceMatch.Traffic.View", false), false, "已下线的旧码不再放行");
   assert.equal(canViewTrafficStats(false, allow, false), false, "未登录");
   assert.equal(canViewTrafficStats(true, allow, true), false, "iOS 审核壳");
   assert.equal(canViewTrafficStats(true, () => false, false), false, "无权限");

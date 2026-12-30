@@ -56,6 +56,7 @@ import {
   decryptPaymentProtectedMaterial,
   encryptPaymentProtectedMaterial,
 } from "@hb/pos-db/core/db/sqlite-payment-protected-material";
+import { isRecallParkedInRecoveryCenter } from "@hb/pos-db/core/db/parked-recall-order";
 import type { SqliteConnectionPort, SqlValue } from "@hb/pos-db/core/db/types";
 
 export interface SensitivePayloadEncryptor {
@@ -548,6 +549,21 @@ export class SqliteHeldOrderRecordRepository implements HeldOrderRecordRepositor
       [scope.storeCode, scope.deviceCode],
     );
     return row ? readTerminalCartFence(row) : null;
+  }
+
+  public async isRecallParkedForRecovery(
+    bindingInput: RecallActiveBinding,
+  ): Promise<boolean> {
+    const binding = validateRecallBinding(bindingInput);
+    const fence = await this.getTerminalFence(binding.scope);
+    if (
+      fence?.kind !== "RecallActive" ||
+      fence.holdId !== binding.holdId ||
+      fence.recallAttemptId !== binding.recallAttemptId
+    ) {
+      return false;
+    }
+    return isRecallParkedInRecoveryCenter(this.db, binding);
   }
 
   public async loadRecallForFence(
@@ -2384,13 +2400,24 @@ function requiredAuditScope(scope: AuditScope | null): AuditScope {
   return scope;
 }
 
+/**
+ * 键名虽含敏感子串、但只是业务字段的白名单（已规范化：去掉 _ 与 -，转小写）：
+ * - authorizationmode：只描述授权方式，不是 token。
+ * - referencecode：购物车审计每个商品项都带的目录同步引用码，不是支付引用。
+ * 宽泛的子串匹配会让合法审计永远无法落库，而执行器会吞掉审计异常，表现为审计静默丢失；
+ * 新增含敏感子串的业务键时必须同时补 sqlite-cart-audit-payload.integration.test.ts。
+ */
+const AUDIT_KEY_ALLOWLIST: ReadonlySet<string> = new Set([
+  "authorizationmode",
+  "referencecode",
+]);
+
 function assertSafe(value: unknown): void {
   if (!value || typeof value !== "object") return;
   for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
-    // authorizationMode 只描述授权方式，不是 token；宽泛匹配会让合法的主管审计永远无法落库。
     const normalized = key.replaceAll(/[_-]/gu, "").toLowerCase();
     if (
-      normalized !== "authorizationmode" &&
+      !AUDIT_KEY_ALLOWLIST.has(normalized) &&
       /authorization|token|card|pan|cvv|voucher|secret|payment|session|txn|rfn|reference/i.test(key)
     ) {
       throw new Error("Sensitive audit payload key is not allowed.");

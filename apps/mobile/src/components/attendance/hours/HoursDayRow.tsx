@@ -1,7 +1,7 @@
 // 单人明细里的一天一行：星期 + 日期、内容（打卡段 / 公假 / 病假 / 待审标签 / 自动下班红字）、右侧小时。
 // 没上班的日子（休息）压成细行；不能上班用斜纹细行；待审黄虚线边框；公假行浅橙底、病假行浅红底。
 import { memo, type ReactNode } from "react";
-import { StyleSheet, View } from "react-native";
+import { Pressable, StyleSheet, View } from "react-native";
 import { MaterialCommunityIcons } from "@expo/vector-icons";
 import { Text } from "react-native-paper";
 import {
@@ -10,8 +10,10 @@ import {
   isoWeekday,
   pendingLabelKey,
   resolveDayDisplay,
+  resolveDayOvertime,
 } from "@/modules/attendance/payroll-hours";
 import type { PayrollHoursDay } from "@/modules/attendance/payroll-hours-types";
+import { hasWorkTimeChange, pairRawPunches } from "@/modules/attendance/work-time-review";
 import { useAppTranslation } from "@/shared/i18n/use-app-translation";
 import { HB_COLORS } from "@/shared/theme/tokens";
 import { Hatch, HOURS_COLORS, MONO } from "./hours-ui";
@@ -33,7 +35,13 @@ function PendingTag({ label }: { label: string }) {
   );
 }
 
-export const HoursDayRow = memo(function HoursDayRow({ day }: { day: PayrollHoursDay }) {
+export const HoursDayRow = memo(function HoursDayRow({ day, onOpenOvertime, onRestoreWorkTime }: {
+  day: PayrollHoursDay;
+  /** 点有加班提示 / 加班记录的那天；没有创建加班权限时不传，行不可点、只看得到标签。 */
+  onOpenOvertime?: (day: PayrollHoursDay, scheduleGuids: string[]) => void;
+  /** 恢复按打卡计算；没有修改计入工时权限时不传。 */
+  onRestoreWorkTime?: (scheduleGuid: string) => void;
+}) {
   const { t, language } = useAppTranslation("attendanceHours");
   const display = resolveDayDisplay(day);
   const dateLabel = `${t(`weekday.short${isoWeekday(day.date)}`)} ${formatShortDate(day.date, language)}`;
@@ -115,6 +123,12 @@ export const HoursDayRow = memo(function HoursDayRow({ day }: { day: PayrollHour
         ))}
       </Text>,
     );
+  } else if (display.kind === "noShow") {
+    lines.push(
+      <Text key="no-show" style={styles.subtle}>
+        {t("detail.noShowConfirmed")}
+      </Text>,
+    );
   } else if (display.kind === "scheduled" || display.kind === "pending") {
     lines.push(
       <Text key="no-punch" style={styles.subtle}>
@@ -129,6 +143,33 @@ export const HoursDayRow = memo(function HoursDayRow({ day }: { day: PayrollHour
     );
   }
 
+  // 店长改过计入工时的班：写清员工当时打的卡和原因，可以恢复。
+  for (const shift of day.shifts ?? []) {
+    const trace = shift.workTime;
+    if (!trace || !hasWorkTimeChange(trace)) continue;
+    const punches = pairRawPunches(trace.rawPunches)
+      .map((pair) => `${pair.rawIn ?? "--:--"}—${pair.rawOut ?? "--:--"}`)
+      .join(" · ");
+    const lastEdit = trace.edits[trace.edits.length - 1];
+    lines.push(
+      <View key={`work-time-${shift.scheduleGuid}`} style={styles.inline}>
+        <Text style={styles.subtle}>
+          {[
+            t("detail.rawPunches", { punches: punches || t("detail.noPunch") }),
+            trace.isSegmentExcluded ? t("detail.segmentExcluded") : "",
+            lastEdit?.reason ?? trace.excludedReason,
+            lastEdit?.byName,
+          ].filter(Boolean).join(" · ")}
+        </Text>
+        {trace.canRestore && onRestoreWorkTime ? (
+          <Text accessibilityRole="button" style={styles.restore} onPress={() => onRestoreWorkTime(shift.scheduleGuid)}>
+            {t("detail.restoreWorkTime")}
+          </Text>
+        ) : null}
+      </View>,
+    );
+  }
+
   if (display.isCashOut) {
     const hours = day.leave?.type === "AnnualCashOut" ? day.leave.hours : 0;
     tags.push(
@@ -137,8 +178,40 @@ export const HoursDayRow = memo(function HoursDayRow({ day }: { day: PayrollHour
       </View>,
     );
   }
+  // 同一天另有计薪工时（如两个班只缺了一个）时，已确认缺勤只打一个灰标签。
+  if (day.noShowConfirmed && display.kind !== "noShow") {
+    tags.push(
+      <Text key="no-show-tag" style={styles.subtle}>
+        {t("detail.noShowConfirmed")}
+      </Text>,
+    );
+  }
   for (const [index, pending] of day.pending.entries()) {
     tags.push(<PendingTag key={`pending-${index}`} label={t(`pending.${pendingLabelKey(pending.type)}`)} />);
+  }
+  // 超出排班只是提示，不算待审；加班标签只写已计入工时的，待审的由上面的「加班待审」表示。
+  const overtime = resolveDayOvertime(day);
+  if (overtime.outsideMinutes > 0) {
+    tags.push(
+      <View key="outside" style={styles.outsideTag}>
+        <Text style={styles.outsideText}>{t("detail.outsideSchedule", { minutes: overtime.outsideMinutes })}</Text>
+      </View>,
+    );
+  }
+  if (overtime.overtimeMinutes > 0) {
+    tags.push(
+      <View key="overtime" style={styles.overtimeTag}>
+        <Text style={styles.overtimeText}>{t("detail.overtime", { minutes: overtime.overtimeMinutes })}</Text>
+      </View>,
+    );
+  }
+  const makeupMinutes = (day.shifts ?? []).reduce((sum, shift) => sum + (shift.makeupMinutes ?? 0), 0);
+  if (makeupMinutes > 0) {
+    tags.push(
+      <View key="makeup" style={styles.cashOutTag}>
+        <Text style={styles.cashOutText}>{t("detail.makeup", { minutes: makeupMinutes })}</Text>
+      </View>,
+    );
   }
   for (const other of day.otherStores) {
     tags.push(
@@ -151,8 +224,15 @@ export const HoursDayRow = memo(function HoursDayRow({ day }: { day: PayrollHour
 
   const rowTone = display.kind === "sickLeave" ? styles.rowSick : display.isPublicHoliday ? styles.rowHoliday : null;
   const hoursText = display.hours > 0 ? formatHours(display.hours) : display.kind === "worked" ? "0" : "";
+  const canOpenOvertime = Boolean(onOpenOvertime) && overtime.scheduleGuids.length > 0;
   return (
-    <View style={[styles.row, rowTone, display.isPending ? styles.rowPending : null]}>
+    <Pressable
+      disabled={!canOpenOvertime}
+      accessibilityRole={canOpenOvertime ? "button" : undefined}
+      accessibilityHint={canOpenOvertime ? t("detail.openOvertimeA11y") : undefined}
+      onPress={() => onOpenOvertime?.(day, overtime.scheduleGuids)}
+      style={[styles.row, rowTone, display.isPending ? styles.rowPending : null]}
+    >
       <Text style={[styles.date, MONO]}>{dateLabel}</Text>
       <View style={styles.content}>
         {lines}
@@ -161,7 +241,8 @@ export const HoursDayRow = memo(function HoursDayRow({ day }: { day: PayrollHour
       {hoursText ? (
         <Text style={[styles.hours, MONO, display.kind === "sickLeave" ? styles.hoursSick : null]}>{hoursText}</Text>
       ) : null}
-    </View>
+      {canOpenOvertime ? <MaterialCommunityIcons name="chevron-right" size={18} color={HB_COLORS.textSecondary} /> : null}
+    </Pressable>
   );
 });
 
@@ -200,6 +281,7 @@ const styles = StyleSheet.create({
   text: { fontSize: 13.5, color: HB_COLORS.textPrimary, flexShrink: 1 },
   subtle: { fontSize: 12.5, color: HB_COLORS.textSecondary },
   auto: { color: HOURS_COLORS.auto },
+  restore: { fontSize: 12.5, fontWeight: "600", color: HB_COLORS.action, paddingVertical: 4 },
   tags: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 4 },
   kindBadge: { borderWidth: 1, borderRadius: 4, paddingHorizontal: 3, minWidth: 18, alignItems: "center" },
   kindBadgeText: { fontSize: 11, fontWeight: "700" },
@@ -208,6 +290,10 @@ const styles = StyleSheet.create({
   pendingTagText: { fontSize: 11, fontWeight: "700", color: HB_COLORS.warning },
   cashOutTag: { borderWidth: 1, borderColor: HOURS_COLORS.cashOutBorder, borderRadius: 4, paddingHorizontal: 4, backgroundColor: HOURS_COLORS.cashOutBg },
   cashOutText: { fontSize: 11, fontWeight: "600", color: HOURS_COLORS.cashOutText },
+  outsideTag: { borderWidth: 1, borderColor: HB_COLORS.outline, borderRadius: 4, paddingHorizontal: 4, backgroundColor: HB_COLORS.white },
+  outsideText: { fontSize: 11, fontWeight: "600", color: HB_COLORS.textSecondary },
+  overtimeTag: { borderWidth: 1, borderColor: "#B2DDFF", borderRadius: 4, paddingHorizontal: 4, backgroundColor: "#EFF8FF" },
+  overtimeText: { fontSize: 11, fontWeight: "600", color: HOURS_COLORS.tierText },
   emoji: { fontSize: 12 },
   hours: { fontSize: 16, fontWeight: "700", color: HB_COLORS.textPrimary, minWidth: 34, textAlign: "right" },
   hoursSick: { color: HOURS_COLORS.sickText },

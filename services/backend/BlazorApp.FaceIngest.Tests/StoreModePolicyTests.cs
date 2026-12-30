@@ -415,6 +415,29 @@ public sealed class StoreModePolicyTests
     }
 
     [Fact]
+    public async Task 档案里的引擎_零跟随配置_一腾讯云_二本地_不认识的值按Off()
+    {
+        using var harness = await MatchHarness.CreateAsync(
+        [
+            Profile("S0", mode: 2, dedup: true),
+            Profile("S1", mode: 2, dedup: true, engine: 1),
+            Profile("S2", mode: 1, engine: 2),
+            Profile("S3", mode: 2, dedup: true, engine: 3),
+        ]);
+
+        // 0 = 没有明确选：留给配置决定（Engine 为 null）。
+        Assert.Null(Resolve(harness, "S0").Engine);
+        Assert.Equal(FaceEngineKind.Tencent, Resolve(harness, "S1").Engine);
+        // Capture 模式同样带上引擎（评估与名单检查也要按它选）。
+        Assert.Equal((StoreModeKind.Capture, FaceEngineKind.Local), (Resolve(harness, "S2").Kind, Resolve(harness, "S2").Engine!.Value));
+        // 引擎决定人脸发往哪里：不认识的值不猜、不落回默认引擎，整店按 Off。
+        var unknown = Resolve(harness, "S3");
+        Assert.Equal((StoreModeKind.Off, "unknown-engine"), (unknown.Kind, unknown.Reason));
+        Assert.Contains(harness.Factory.LogEntries, log => log.Level == Microsoft.Extensions.Logging.LogLevel.Warning
+            && log.Message.Contains("unknown-engine", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public async Task 档案门店编码大小写不敏感()
     {
         using var harness = await MatchHarness.CreateAsync([Profile("s1001", mode: 1)]);

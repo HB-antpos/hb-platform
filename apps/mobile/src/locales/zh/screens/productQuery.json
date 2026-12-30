@@ -112,6 +112,7 @@
     "saved": "商品信息已保存",
     "saveFailed": "保存失败",
     "finishCurrentAction": "正在保存或打印，请完成后再离开页面。",
+    "printWaitForSave": "正在保存价格，保存完成后再打印。",
     "emptyStorePrice": "当前分店没有商品价格记录",
     "emptyPrompt": "输入条码、货号或商品编码开始查询",
     "cameraTip": "将条码对准取景框中心",
@@ -143,6 +144,7 @@
     "discountAutoPrintFailed": "普通标签已打印，折扣标签打印失败",
     "discountPrintUnavailable": "当前商品没有折扣信息，无法打印折扣标签",
     "clearancePrintUnavailable": "当前商品没有清货信息，无法打印清货标签",
+    "autoPriceChanged": "自动价刚刚又变了，请重新扫码",
     "autoPricingAppliedPrinted": "自动价已更新：{{from}} → {{to}}，标签已打印"
   },
   "lookup": {
@@ -390,8 +392,23 @@
     "description": "{{name}}（{{code}}）的自动零售价有更新。",
     "currentRetail": "当前零售价：{{value}}",
     "nextRetail": "新零售价：{{value}}",
-    "discountHint": "确认后会同步更新零售价，并按新价格更新普通标签。",
-    "confirm": "更新价格并更新标签"
+    "askManager": "请找店长更新。更新前，收银和标签仍按当前零售价。",
+    "labelHeading": "「保存并打印」使用的标签",
+    "labelShort": {
+      "product": "普通",
+      "small": "小标签",
+      "discount": "折扣",
+      "bigDiscount": "大标签"
+    },
+    "labelName": {
+      "product": "普通标签",
+      "small": "小标签",
+      "discount": "折扣标签",
+      "bigDiscount": "大标签"
+    },
+    "willPrint": "保存后打印 {{count}} 张{{label}}",
+    "saveOnly": "仅保存",
+    "saveAndPrint": "保存并打印"
   },
   "warehousePriceSync": {
     "currentPriceUnavailable": "当前门店售价无法确认，请重新扫码后再打印。",
@@ -411,6 +428,9 @@
     "previewFailed": "仓库价格对账失败",
     "confirmFailed": "仓库零售价更新失败，请重试",
     "conflict": "价格已发生变化，已刷新为最新内容，请重新确认"
+  },
+  "viewOnly": {
+    "editingUnavailable": "临时权限只能查看，不能修改价格、条码或商品信息"
   },
   "offline": {
     "bannerTitle": "离线模式 · 数据更新于 {{time}}",
@@ -558,6 +578,10 @@
       "christmas": "圣诞",
       "halloween": "万圣节"
     },
+    "orientations": {
+      "portrait": "竖版",
+      "landscape": "横版"
+    },
     "lowInkHint": "白底黑字，仅标题与短线用彩色；Logo 可按需关闭。",
     "unavailable": {
       "multibuy": "没有进行中的多件促销",
@@ -572,7 +596,7 @@
       "go": "去打印"
     },
     "summary": {
-      "sizeCount": "{{size}} × {{count}}",
+      "sizeCount": "{{size}} {{orientation}} × {{count}}",
       "imposedPages": "拼版后 {{count}} 页 A4",
       "pages": "共 {{count}} 页"
     },
@@ -582,10 +606,12 @@
       "kindLabel": "类型",
       "styleLabel": "风格",
       "sizeLabel": "尺寸",
-      "previewSize": "{{size}} 实际尺寸",
+      "orientationLabel": "方向",
+      "previewSize": "{{size}} {{orientation}} · 实际尺寸",
       "previewMm": "{{width}} × {{height}} mm",
       "previewImpose": "拼版时 {{count}} 张 / A4",
       "previewImposeA4": "每张一页 A4",
+      "previewImposeA3": "拼版时分 {{sheets}} 张 A4 打印，裁切后拼接，成品约 {{width}} × {{height}} mm",
       "previewHint": "实时预览，改下面的内容即更新；以生成的 PDF 为准",
       "titleLabel": "英文品名（印在海报上）",
       "titlePlaceholder": "例如 Stainless Steel Vacuum Flask",
@@ -655,11 +681,13 @@
       "title": "待打印海报",
       "subtitle": "{{count}} 张 · {{pages}}",
       "clear": "清空",
-      "imposeTitle": "小尺寸拼到 A4 纸打印",
-      "imposeDescription": "A5 2 张 / A6 4 张 / A7 8 张一页，带裁切线",
-      "groupTitle": "{{size}} · {{count}} 张",
+      "imposeTitle": "拼版到 A4 纸打印",
+      "imposeDescription": "开：A5 2 张 / A6 4 张 / A7 8 张拼一页，带裁切线；A3 分 2 张 A4 打印，裁切后粘贴拼接。关：每张单独一页，A3 输出整页 A3（用 A3 打印机或交打印店）。",
+      "groupTitle": "{{size}} {{orientation}} × {{count}}",
       "groupImposed": "拼成 {{count}} 页 A4",
+      "groupImposedA3": "拆成 {{count}} 页 A4 拼接",
       "groupPages": "{{count}} 页",
+      "groupPagesA3": "{{count}} 页 A3",
       "itemNumber": "货号 {{value}}",
       "remove": "移除",
       "removed": "已移除 1 张海报",

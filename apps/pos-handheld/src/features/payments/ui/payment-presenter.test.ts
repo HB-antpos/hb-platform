@@ -906,6 +906,34 @@ test("运行时未公开 TakeCash 能力时现金不默认选中、不可选且�
   assert.equal(presenter.selectMethod("cash"), false);
 });
 
+test("恢复出来的单没有购物车入口，也能改收现金；没有收现金权限时仍然不行", async () => {
+  for (const takeCash of [true, false]) {
+    const runtime = new FakePaymentRuntime();
+    runtime.canTakeCash = () => takeCash;
+    // 刷卡被拒后从恢复中心「继续收款」，或 App 重启后接着收：订单已存在，entry 为 null。
+    runtime.recovery = snapshot({
+      status: "draft-prepared",
+      remaining: aud(1_000),
+      allowedActions: actions({ start: true, changeProvider: true, addCash: true }),
+    });
+    let action = 0;
+    const presenter = new PaymentPresenter({
+      runtime,
+      entry: null,
+      createActionId: () => `recovered-action-${++action}`,
+    });
+
+    assert.equal(await presenter.initialize(), true);
+    assert.equal(presenter.getState().allowedActions.addCash, takeCash);
+    assert.equal(presenter.selectMethod("cash"), takeCash);
+    if (!takeCash) continue;
+    presenter.setAmountText("10.00");
+    await presenter.submitSelected();
+    assert.equal(runtime.addCashCalls, 1);
+    assert.equal(runtime.startCashCalls.length, 0);
+  }
+});
+
 test("cashAvailable 缺失时现金 fail closed，不能选择或提交", async () => {
   const runtime = new FakePaymentRuntime();
   Object.defineProperty(runtime, "canTakeCash", {

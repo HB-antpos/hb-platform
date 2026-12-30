@@ -49,7 +49,7 @@ internal sealed partial class PackingService
             carton.OriginName = await OwnerNameAsync(carton.OwnerCode);
             carton.DispatchedAtUtc = now;
             carton.DispatchedByName = op.Name;
-            carton.UpdatedAtUtc = now;
+            MarkUpdated(carton, op, now);
             await _db.Updateable(carton).ExecuteCommandAsync();
             await AddEventAsync(PackTargetTypes.Carton, carton.CartonGUID, PackEventActions.Dispatched, await DescribeDestinationAsync(carton.DestinationCode), op, now);
             return PackingResult<PackingCartonDetailDto>.Ok(await BuildCartonDetailAsync(carton, null));
@@ -98,7 +98,7 @@ internal sealed partial class PackingService
                 carton.CarrierGUID = pallet.CarrierGUID;
                 carton.DispatchedAtUtc = now;
                 carton.DispatchedByName = op.Name;
-                carton.UpdatedAtUtc = now;
+                MarkUpdated(carton, op, now);
                 await _db.Updateable(carton).ExecuteCommandAsync();
             }
 
@@ -107,7 +107,7 @@ internal sealed partial class PackingService
             pallet.OriginName = originName;
             pallet.DispatchedAtUtc = now;
             pallet.DispatchedByName = op.Name;
-            pallet.UpdatedAtUtc = now;
+            MarkUpdated(pallet, op, now);
             await _db.Updateable(pallet).ExecuteCommandAsync();
             await AddEventAsync(
                 PackTargetTypes.Pallet,
@@ -258,7 +258,7 @@ internal sealed partial class PackingService
         carton.LocationCode = locationCode;
         carton.ReceivedAtUtc = now;
         carton.ReceivedByName = op.Name;
-        carton.UpdatedAtUtc = now;
+        MarkUpdated(carton, op, now);
         await _db.Updateable(carton).ExecuteCommandAsync();
         await AddEventAsync(
             PackTargetTypes.Carton,
@@ -293,7 +293,7 @@ internal sealed partial class PackingService
         if (remaining > 0)
         {
             await AddEventAsync(PackTargetTypes.Pallet, palletGuid, PackEventActions.Received, $"部分签收 {receivedNow} 箱，还有 {remaining} 箱在路上{(via == null ? string.Empty : "；" + via)}", op, now);
-            await TouchPalletAsync(pallet, now);
+            await TouchPalletAsync(pallet, op, now);
             return;
         }
 
@@ -305,7 +305,7 @@ internal sealed partial class PackingService
         pallet.LocationCode = locationCode;
         pallet.ReceivedAtUtc = now;
         pallet.ReceivedByName = op.Name;
-        pallet.UpdatedAtUtc = now;
+        MarkUpdated(pallet, op, now);
         await _db.Updateable(pallet).ExecuteCommandAsync();
         await AddEventAsync(PackTargetTypes.Pallet, palletGuid, PackEventActions.Received, $"全部签收 · 来自 {pallet.OriginName}{(via == null ? string.Empty : "；" + via)}", op, now);
     }

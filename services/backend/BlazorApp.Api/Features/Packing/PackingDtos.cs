@@ -22,12 +22,17 @@ public sealed class PackingResult<T>
         };
 }
 
-/// <summary>账号能操作的一个所属地点：一家分店，或总仓。</summary>
-public sealed record PackingOwner(string Code, string Name, bool IsWarehouse);
+/// <summary>
+/// 账号能操作的一个所属地点：一家分店，或总仓。
+/// CanManage：在这个地点是不是主管（分店看店长角色，总仓看仓库经理角色 / 管理仓库 / 管理仓库订货）；
+/// 为 null 时沿用操作人整体的 IsManager（测试与拣货端构造的操作人只有一类地点，不需要逐个区分）。
+/// </summary>
+public sealed record PackingOwner(string Code, string Name, bool IsWarehouse, bool? CanManage = null);
 
 /// <summary>
 /// 当前操作人。Owners 是账号能操作的全部地点（店员只有本店，店长是所管分店，管理员是全部分店加总仓）；
-/// IsManager 为店长 / 仓库经理 / 管理员，才能重新开箱、重新开托、改存放位置名称；IsAdmin 才能改运输公司。
+/// IsManager 表示「至少在一个地点是主管」，具体某个地点能不能重新开箱、重新开托、改存放位置要用 IsManagerOf 判断，
+/// 避免店长角色兼有仓库打包权限时在总仓也被当成主管；IsAdmin 才能改运输公司。
 /// </summary>
 public sealed record PackingOperator(
     string UserGuid,
@@ -37,9 +42,38 @@ public sealed record PackingOperator(
     IReadOnlyList<PackingOwner> Owners
 )
 {
-    public bool Has(string? ownerCode) =>
-        !string.IsNullOrWhiteSpace(ownerCode)
-        && Owners.Any(owner => string.Equals(owner.Code, ownerCode.Trim(), StringComparison.OrdinalIgnoreCase));
+    public bool Has(string? ownerCode) => Find(ownerCode) != null;
+
+    /// <summary>在指定地点是不是主管：管理员处处是；否则看该地点自己的 CanManage（未设置时回落到整体 IsManager）。</summary>
+    public bool IsManagerOf(string? ownerCode)
+    {
+        var owner = Find(ownerCode);
+        return owner != null && (IsAdmin || (owner.CanManage ?? IsManager));
+    }
+
+    private PackingOwner? Find(string? ownerCode) =>
+        string.IsNullOrWhiteSpace(ownerCode)
+            ? null
+            : Owners.FirstOrDefault(owner => string.Equals(owner.Code, ownerCode.Trim(), StringComparison.OrdinalIgnoreCase));
+}
+
+/// <summary>
+/// 打包入口的「边」：Web / 手机把「仓库打包」和「分店打包」拆成两个入口，各自只显示自己这一边的地点。
+/// 只影响地点列表的展示；读写接口仍按 ownerCode 校验，不依赖这个参数。
+/// </summary>
+public static class PackingScopeSides
+{
+    public const string Store = "store";
+    public const string Warehouse = "warehouse";
+
+    /// <summary>按边过滤地点；side 为空或不认识时原样返回（旧版客户端不传）。</summary>
+    public static IReadOnlyList<PackingOwner> Filter(IReadOnlyList<PackingOwner> owners, string? side) =>
+        side?.Trim().ToLowerInvariant() switch
+        {
+            Store => owners.Where(owner => !owner.IsWarehouse).ToList(),
+            Warehouse => owners.Where(owner => owner.IsWarehouse).ToList(),
+            _ => owners,
+        };
 }
 
 public static class PackingErrorCodes
@@ -52,6 +86,9 @@ public static class PackingErrorCodes
     public const string PalletNotFound = "PALLET_NOT_FOUND";
     public const string CodeNotFound = "CODE_NOT_FOUND";
     public const string CodeAmbiguous = "CODE_AMBIGUOUS";
+
+    /// <summary>扫到的是外箱箱码：认得出商品但不知道一箱几件，要先问件数，不能直接装入。</summary>
+    public const string CaseCodeNeedsQuantity = "CASE_CODE_NEEDS_QUANTITY";
     public const string CartonNotPacking = "CARTON_NOT_PACKING";
     public const string CartonNotSealed = "CARTON_NOT_SEALED";
     public const string CartonEmpty = "CARTON_EMPTY";
@@ -115,6 +152,9 @@ public sealed class PackingCreateCartonRequestDto : PackingDestinationRequestDto
 
     /// <summary>可选关联的分店订货单（仓库按订货单装箱用）；分店一期不用。</summary>
     public string? OrderGuid { get; set; }
+
+    /// <summary>备注（选填，最多 200 字）。</summary>
+    public string? Remark { get; set; }
 }
 
 /// <summary>批量创建空箱标：去向字段同建箱（不传 = 未指定）；ClientRequestId 必填，重放不会重复建箱。</summary>
@@ -137,6 +177,15 @@ public sealed class PackingCartonGuidsRequestDto
 public sealed class PackingCreatePalletRequestDto : PackingDestinationRequestDto
 {
     public string? OwnerCode { get; set; }
+
+    /// <summary>备注（选填，最多 200 字）。</summary>
+    public string? Remark { get; set; }
+}
+
+public sealed class PackingRemarkRequestDto
+{
+    /// <summary>箱 / 托盘备注，最多 200 字；为空表示删掉备注。</summary>
+    public string? Remark { get; set; }
 }
 
 public sealed class PackingScanRequestDto
@@ -289,6 +338,11 @@ public class PackingCartonSummaryDto
     public DateTime? ReceivedAtUtc { get; set; }
     public DateTime UpdatedAtUtc { get; set; }
 
+    /// <summary>最新修改人；建好后没人改过、或是加这一列之前改的且查不出是谁时为空。</summary>
+    public string? UpdatedByName { get; set; }
+
+    public string? Remark { get; set; }
+
     // ---- 空箱标（批量预打印）；普通箱 isBlank=false、batch* / activatedAtUtc 为空、labelPrintCount=0 ----
 
     /// <summary>未启用的空箱标：属于某批次且还没启用（没装过商品、没关联订单）。</summary>
@@ -330,8 +384,6 @@ public sealed class PackingCartonItemDto
 
 public sealed class PackingCartonDetailDto : PackingCartonSummaryDto
 {
-    public string? Remark { get; set; }
-
     /// <summary>最近改动的在前，装箱界面把刚扫入的商品置顶。</summary>
     public List<PackingCartonItemDto> Items { get; set; } = new();
 
@@ -339,6 +391,21 @@ public sealed class PackingCartonDetailDto : PackingCartonSummaryDto
     public string? ChangedProductCode { get; set; }
 
     /// <summary>一码多品（CODE_AMBIGUOUS）时的候选商品，界面选定后带 ProductCode 重新提交。</summary>
+    public List<PackingProductCandidateDto>? Candidates { get; set; }
+}
+
+/// <summary>只查不装的结果：认出的商品，以及它在这只箱里已有多少件（没装过为 0）。</summary>
+public sealed class PackingCartonLookupDto
+{
+    public string CartonGuid { get; set; } = string.Empty;
+    public PackingProductCandidateDto? Product { get; set; }
+    public int? MiddlePackageQuantity { get; set; }
+    public int QuantityInCarton { get; set; }
+
+    /// <summary>扫到的是外箱箱码（由它换算出单件条码才认出商品）：界面要让人输一箱几件，不能按 1 件算。</summary>
+    public bool IsCaseCode { get; set; }
+
+    /// <summary>一码多品（CODE_AMBIGUOUS）时的候选商品，界面选定后带 productCode 重新查。</summary>
     public List<PackingProductCandidateDto>? Candidates { get; set; }
 }
 
@@ -466,6 +533,11 @@ public class PackingPalletSummaryDto
     public string? ReceivedByName { get; set; }
     public DateTime? ReceivedAtUtc { get; set; }
     public DateTime UpdatedAtUtc { get; set; }
+
+    /// <summary>最新修改人；建好后没人改过、或是加这一列之前改的且查不出是谁时为空。</summary>
+    public string? UpdatedByName { get; set; }
+
+    public string? Remark { get; set; }
 }
 
 public sealed class PackingPalletProductDto
@@ -480,7 +552,6 @@ public sealed class PackingPalletProductDto
 
 public sealed class PackingPalletDetailDto : PackingPalletSummaryDto
 {
-    public string? Remark { get; set; }
     public List<PackingCartonSummaryDto> Cartons { get; set; } = new();
 
     /// <summary>按商品汇总（同一货号跨箱合计）。</summary>

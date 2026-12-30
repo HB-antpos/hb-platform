@@ -16,14 +16,15 @@ export interface LinkedAnchor {
 interface LinkedFilterBarProps {
   /** 已选分店名称；null 表示全部分店。 */
   branchName: string | null;
-  /** 已选供应商名称；null 表示未选。 */
+  /** 已选供应商名称；null 表示全部供应商。 */
   supplierName: string | null;
   hint: string;
   branchPickerDisabled: boolean;
+  supplierPickerDisabled: boolean;
   anchors: readonly LinkedAnchor[];
   onOpenBranchPicker: () => void;
   onClearBranch: () => void;
-  onPressSupplier: () => void;
+  onOpenSupplierPicker: () => void;
   onClearSupplier: () => void;
   onClearAll: () => void;
   onPressAnchor: (key: LinkedAnchorKey) => void;
@@ -47,7 +48,8 @@ const ANCHOR_LABEL_KEYS: Record<LinkedAnchorKey, string> = {
 };
 
 /**
- * 商品报告吸顶联动条：第一行是分店、供应商选择 chip（与表内选中行同色）；
+ * 商品报告吸顶联动条：第一行是分店、供应商两个筛选入口，未选时是按钮，选中后变成同色 chip，
+ * 点按都会（重新）打开选择弹层，× 清除该项；
  * 有选择时第二行显示各区块当前行数，点按跳到该区块。受影响的表可能在屏幕外，
  * 行数变化本身就是「联动已生效」的反馈。
  */
@@ -56,10 +58,11 @@ export function LinkedFilterBar({
   supplierName,
   hint,
   branchPickerDisabled,
+  supplierPickerDisabled,
   anchors,
   onOpenBranchPicker,
   onClearBranch,
-  onPressSupplier,
+  onOpenSupplierPicker,
   onClearSupplier,
   onClearAll,
   onPressAnchor,
@@ -67,6 +70,10 @@ export function LinkedFilterBar({
 }: LinkedFilterBarProps) {
   const { t } = useAppTranslation("common");
   const hasSelection = Boolean(branchName || supplierName);
+  // 供应商名称普遍较长：只选一项时把空出来的宽度让给它；两项都选时平分一行，
+  // 文字标签改成与未选按钮相同的图标，省下的宽度留给名称。
+  const bothSelected = Boolean(branchName && supplierName);
+  const soloChip = bothSelected ? null : styles.soloChip;
 
   return (
     <View style={styles.bar} onLayout={onLayout}>
@@ -74,7 +81,7 @@ export function LinkedFilterBar({
       <View style={styles.card}>
         <View style={styles.selectionRow}>
           {branchName ? (
-            <View style={[styles.chip, styles.branchChip]}>
+            <View style={[styles.chip, styles.branchChip, soloChip]}>
               <Pressable
                 accessibilityRole="button"
                 accessibilityLabel={t("productReport.linked.branchChipA11y", { name: branchName })}
@@ -83,8 +90,12 @@ export function LinkedFilterBar({
                 onPress={onOpenBranchPicker}
                 style={styles.chipBody}
               >
-                <View style={[styles.dot, { backgroundColor: LINKED_COLORS.branch }]} />
-                <Text variant="labelSmall" style={styles.chipLabel}>{t("productReport.linked.branchLabel")}</Text>
+                {bothSelected ? <Icon source="store-outline" size={15} color={LINKED_COLORS.branchText} /> : (
+                  <>
+                    <View style={[styles.dot, { backgroundColor: LINKED_COLORS.branch }]} />
+                    <Text variant="labelSmall" style={styles.chipLabel}>{t("productReport.linked.branchLabel")}</Text>
+                  </>
+                )}
                 <Text variant="labelLarge" numberOfLines={1} style={[styles.chipValue, { color: LINKED_COLORS.branchText }]}>
                   {branchName}
                 </Text>
@@ -105,16 +116,21 @@ export function LinkedFilterBar({
             </Button>
           )}
           {supplierName ? (
-            <View style={[styles.chip, styles.supplierChip]}>
+            <View style={[styles.chip, styles.supplierChip, soloChip]}>
               <Pressable
                 accessibilityRole="button"
                 accessibilityLabel={t("productReport.linked.supplierChipA11y", { name: supplierName })}
+                disabled={supplierPickerDisabled}
                 hitSlop={CHIP_HIT_SLOP}
-                onPress={onPressSupplier}
+                onPress={onOpenSupplierPicker}
                 style={styles.chipBody}
               >
-                <View style={[styles.dot, { backgroundColor: LINKED_COLORS.supplier }]} />
-                <Text variant="labelSmall" style={styles.chipLabel}>{t("productReport.linked.supplierLabel")}</Text>
+                {bothSelected ? <Icon source="truck-outline" size={15} color={LINKED_COLORS.supplierText} /> : (
+                  <>
+                    <View style={[styles.dot, { backgroundColor: LINKED_COLORS.supplier }]} />
+                    <Text variant="labelSmall" style={styles.chipLabel}>{t("productReport.linked.supplierLabel")}</Text>
+                  </>
+                )}
                 <Text variant="labelLarge" numberOfLines={1} style={[styles.chipValue, { color: LINKED_COLORS.supplierText }]}>
                   {supplierName}
                 </Text>
@@ -129,11 +145,12 @@ export function LinkedFilterBar({
                 <Icon source="close" size={14} color="#475467" />
               </Pressable>
             </View>
-          ) : null}
-          {hasSelection ? null : (
-            <Text variant="bodySmall" numberOfLines={2} style={styles.hint}>{hint}</Text>
+          ) : (
+            <Button mode="outlined" compact icon="truck-outline" disabled={supplierPickerDisabled} onPress={onOpenSupplierPicker}>
+              {t("productReport.filters.allSuppliers")}
+            </Button>
           )}
-          {branchName && supplierName ? (
+          {bothSelected ? (
             <Pressable
               accessibilityRole="button"
               accessibilityLabel={t("productReport.linked.clearAllA11y")}
@@ -168,7 +185,10 @@ export function LinkedFilterBar({
               );
             })}
           </View>
-        ) : null}
+        ) : (
+          // 两个筛选按钮已占满第一行，操作提示单独放一行，窄屏不会被挤成竖排。
+          <Text variant="bodySmall" numberOfLines={1} style={styles.hint}>{hint}</Text>
+        )}
       </View>
     </View>
   );
@@ -212,6 +232,9 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderRadius: 8,
   },
+  soloChip: {
+    maxWidth: 240,
+  },
   branchChip: {
     borderColor: LINKED_COLORS.branchBorder,
     backgroundColor: LINKED_COLORS.branchBackground,
@@ -250,9 +273,8 @@ const styles = StyleSheet.create({
     justifyContent: "center",
   },
   hint: {
-    flex: 1,
-    minWidth: 0,
     color: "#6B7280",
+    paddingBottom: 2,
   },
   clearAll: {
     marginLeft: "auto",

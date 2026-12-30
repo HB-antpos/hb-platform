@@ -1,5 +1,6 @@
 using System.Security.Claims;
 using BlazorApp.Api.Authentication;
+using BlazorApp.Api.Features.TemporaryAccess;
 using BlazorApp.Api.Interfaces;
 using BlazorApp.Api.Services;
 using BlazorApp.Api.Services.MobileDeviceActivation;
@@ -78,6 +79,12 @@ namespace BlazorApp.Api.Authorization
                 return;
             }
 
+            // 大屏收银设备令牌不代表任何员工，任何按权限码放行的接口都不给（例如订货助手的跨店销量）。
+            if (BlazorApp.Api.Services.React.BrowserExtensionPosDevicePrincipal.IsPosDevice(context.User))
+            {
+                return;
+            }
+
             var userId =
                 context.User.FindFirst(ClaimTypes.NameIdentifier)?.Value
                 ?? context.User.FindFirst("userId")?.Value
@@ -103,6 +110,20 @@ namespace BlazorApp.Api.Authorization
                 // 权限别名和管理员角色在 RoleService 的同一条 EXISTS 查询中解析，避免每个别名和每个管理员角色各发一次 SQL。
                 var result = await roleService.UserHasPermissionAsync(userId, requirement.Permission);
                 if (result.Data)
+                {
+                    context.Succeed(requirement);
+                    return;
+                }
+
+                // 正式权限没通过时，再看店长授的「上班期间临时权限」。只有清单里的少数权限码会走到查库这一步，
+                // 且请求路径必须属于对应功能；浏览器扩展令牌不代表人在店里上班，不给。
+                if (
+                    TemporaryAccessFeatures.IsTemporaryPermission(requirement.Permission)
+                    && !context.User.HasClaim("token_use", "browser_extension")
+                    && await scope
+                        .ServiceProvider.GetRequiredService<ITemporaryAccessService>()
+                        .TryAuthorizeRequestAsync(userId, requirement.Permission)
+                )
                 {
                     context.Succeed(requirement);
                 }

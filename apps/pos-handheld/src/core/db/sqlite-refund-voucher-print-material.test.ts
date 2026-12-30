@@ -625,6 +625,15 @@ test("混合退款：现金/刷卡 + 退款券、多张券时每笔已批准券 
       ],
     },
     {
+      // 现金退款一律出退款小票，含券时其后追加券面（改策略后新冻结的计划形态）。
+      name: "现金 + 券（退款小票后追加券面）",
+      receiptKind: "refund-receipt",
+      allocations: [
+        { method: "cash", amountCents: 300, capacityMethod: "cash" },
+        { method: "voucher", amountCents: 700, capacityMethod: "voucher" },
+      ],
+    },
+    {
       name: "刷卡 + 券（退货小票后追加券面）",
       receiptKind: "refund-receipt",
       allocations: [
@@ -667,6 +676,29 @@ test("混合退款：现金/刷卡 + 退款券、多张券时每笔已批准券 
       );
     });
   }
+});
+
+test("按退货单反查冻结计划 actionId：恰好一条才返回，缺失 / 空白一律 null", async () => {
+  await withMixedFixture(
+    {
+      receiptKind: "refund-receipt",
+      allocations: [
+        { method: "cash", amountCents: 300, capacityMethod: "cash" },
+        { method: "voucher", amountCents: 700, capacityMethod: "voucher" },
+      ],
+    },
+    async ({ adapter }) => {
+      assert.equal(
+        await adapter.resolveActionIdByReturnOrder("return-order-1"),
+        "return-action-1",
+      );
+      assert.equal(
+        await adapter.resolveActionIdByReturnOrder("no-such-return-order"),
+        null,
+      );
+      assert.equal(await adapter.resolveActionIdByReturnOrder(""), null);
+    },
+  );
 });
 
 test("混合退款任一券绑定缺失、不唯一或与履约策略不符时整体失败关闭", async (t) => {
@@ -746,9 +778,15 @@ test("混合退款任一券绑定缺失、不唯一或与履约策略不符时�
     );
   });
 
-  await t.test("不含刷卡却标为退货小票", async () => {
+  await t.test("不含现金也不含刷卡（纯券）却标为退款小票", async () => {
     await withMixedFixture(
-      { receiptKind: "refund-receipt", allocations: twoVouchers },
+      {
+        receiptKind: "refund-receipt",
+        allocations: [
+          { method: "voucher", amountCents: 300, capacityMethod: "voucher" },
+          { method: "voucher", amountCents: 700, capacityMethod: "cash" },
+        ],
+      },
       async ({ adapter }) => {
         assert.equal(
           await adapter.resolveApprovedRefundVouchers(

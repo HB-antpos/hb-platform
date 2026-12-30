@@ -11,6 +11,7 @@ import { SalesPresenter } from "../ui/sales-presenter";
 
 import { createAud, type CartSnapshot } from "@/core/contracts";
 import type { LocalCatalogMatch } from "@/core/db/catalog-repository";
+import { foregroundActivityPacer } from "@/core/performance/foreground-activity-pacer";
 import type {
   CatalogLookupRevalidationPort,
 } from "@/features/catalog/catalog-lookup-revalidation";
@@ -40,6 +41,8 @@ import { scanTiming } from "@/features/sales/runtime/scan-timing";
 export const SALES_NEW_TRANSACTIONS_DISABLED =
   "NEW_TRANSACTIONS_DISABLED";
 export const SALES_CHECKOUT_PREPARED = "SALES_CHECKOUT_PREPARED";
+/** 「无码商品」在目录里的固定售卖码（与 WPF 退货 / 统计口径一致，主档 G006243）。 */
+const OPEN_ITEM_LOOKUP_CODE = "OPENITEM";
 
 export type LookupSource = "manual" | "hid" | "camera";
 
@@ -207,6 +210,11 @@ export class PricingCartSalesAdapter implements SalesCartPort {
   public getSnapshot(): CartSnapshot {
     this.sessionGuard.assertActive();
     return this.activeCart.getSnapshot();
+  }
+
+  public isTerminalRecoveryRequired(): boolean {
+    this.sessionGuard.assertActive();
+    return this.activeCart.read().terminalRecoveryRequired;
   }
 
   public subscribe(listener: () => void): () => void {
@@ -792,6 +800,8 @@ class ConnectedSalesWorkflow implements SalesWorkflowPort {
   public async searchProducts(
     query: string,
   ): Promise<readonly SalesProductSearchItem[]> {
+    // 中文注释：收银员在等搜索结果，后台目录导入先让路（只记时间戳，不影响搜索本身）。
+    foregroundActivityPacer.noteForegroundActivity();
     return this.operations.runRead(
       SALES_PERMISSIONS.view,
       "search-products",
@@ -819,6 +829,7 @@ class ConnectedSalesWorkflow implements SalesWorkflowPort {
   }
 
   public async addProduct(product: SalesProductSearchItem): Promise<void> {
+    foregroundActivityPacer.noteForegroundActivity();
     const attempt = this.createLookupAttempt("manual");
     try {
       this.sessionGuard.assertActive();
@@ -864,6 +875,9 @@ class ConnectedSalesWorkflow implements SalesWorkflowPort {
     lookupCode: string,
     options: LookupAttemptOptions = {},
   ): Promise<string | null> {
+    // 中文注释：扫码 / 手输加购覆盖 HID、蓝牙、相机全部来源；接下来的本地查询与写购物车
+    // 不应排在目录导入的大事务后面。
+    foregroundActivityPacer.noteForegroundActivity();
     const attempt = this.createLookupAttempt(
       options.source ?? "manual",
       options.timingId,
@@ -1233,13 +1247,19 @@ class ConnectedSalesWorkflow implements SalesWorkflowPort {
       this.sessionGuard.assertActive();
       this.preparedCheckoutGate.assertMutable();
       this.assertCanStartOrContinueTransaction();
+      // 本机目录还没有 OPENITEM（新装机整店目录未下载 / 启用完）时，先在线补查写入覆盖层；
+      // 放在购物车互斥之外，网络等待不占住购物车。补查不到时下面照旧按「目录查不到」失败。
+      await this.ensureOpenItemCatalogEntry();
+      this.sessionGuard.assertActive();
+      this.preparedCheckoutGate.assertMutable();
+      this.assertCanStartOrContinueTransaction();
       await this.operations.runCartMutation({
       permissionCode: SALES_PERMISSIONS.addOpenItem,
       action: "add-open-item",
       eventType: "CART_ITEM_ADD",
       getCart: () => this.cart.getSnapshot(),
       operation: async () => {
-        const match = await this.requireExactCatalogItem("OPENITEM");
+        const match = await this.requireExactCatalogItem(OPEN_ITEM_LOOKUP_CODE);
         this.assertCanStartOrContinueTransaction();
         const lineId = this.createLineId();
         this.cart.addOpenCatalogItem(
@@ -1460,6 +1480,29 @@ class ConnectedSalesWorkflow implements SalesWorkflowPort {
       );
     }
     return match;
+  }
+
+  /**
+   * 「无码商品」主档（OPENITEM）的就绪保障。
+   *
+   * 中文注释：
+   * 1. 本机目录（含在线覆盖层）已有本店 OPENITEM → 什么都不做。
+   * 2. 没有（新装机整店目录还在下载、尚未启用）→ 走与扫码相同的在线单品校准；
+   *    它会把服务端结果可靠写入覆盖层，随后的精确查询就能从覆盖层命中。
+   * 3. 离线、服务端也查不到或本地暂不可读都静默返回：由调用方的精确查询按「目录查不到」失败，
+   *    不在这里改变失败口径，也不绕过授权与审计。
+   */
+  private async ensureOpenItemCatalogEntry(): Promise<void> {
+    const revalidation = this.catalogRevalidation;
+    if (!revalidation) return;
+    try {
+      const local = await this.requireCatalog().findExact(OPEN_ITEM_LOOKUP_CODE);
+      if (local && local.storeCode === this.identity.storeCode) return;
+    } catch {
+      // 本地目录暂不可读时仍尝试在线补查；补查结果只写覆盖层。
+    }
+    this.sessionGuard.assertActive();
+    await revalidation.revalidate(OPEN_ITEM_LOOKUP_CODE);
   }
 
   private async applyRemoteScanResult(input: Readonly<{

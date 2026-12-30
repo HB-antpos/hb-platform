@@ -30,6 +30,7 @@ async function settle() {
 const moduleDirectory = dirname(fileURLToPath(import.meta.url));
 const hookPath = resolve(moduleDirectory, "use-punch-verification.ts");
 const capturePath = resolve(moduleDirectory, "attendance-location-capture.ts");
+const precisionPath = resolve(moduleDirectory, "location-precision.ts");
 
 const health = {
   calls: 0,
@@ -39,7 +40,8 @@ const health = {
 const location = {
   watchCalls: 0,
   requestPermissionCalls: 0,
-  getForegroundPermissionsAsync: () => Promise.resolve({ status: "granted" }),
+  getForegroundPermissionsAsync: (): Promise<{ status: string; android?: { accuracy: string } }> =>
+    Promise.resolve({ status: "granted" }),
   requestForegroundPermissionsAsync: () => {
     location.requestPermissionCalls += 1;
     return Promise.resolve({ status: "granted" });
@@ -68,9 +70,16 @@ class TestRequiredLocationError extends Error {
   code = "LOCATION_REQUIRED";
 }
 
+// 与生产一致：「需要精确位置」继承「需要定位」，用来守住 hook 里先判精确、再判拒绝的顺序。
+class TestPreciseLocationRequiredError extends TestRequiredLocationError {
+  code = "LOCATION_PRECISE_REQUIRED";
+}
+
 const requiredLocation = {
   RequiredLocationError: TestRequiredLocationError,
+  PreciseLocationRequiredError: TestPreciseLocationRequiredError,
   isRequiredLocationError: (error: unknown) => error instanceof TestRequiredLocationError,
+  isPreciseLocationRequiredError: (error: unknown) => error instanceof TestPreciseLocationRequiredError,
   collectRequiredLocation: async () => ({
     locationLatitude: -27.47,
     locationLongitude: 153.02,
@@ -200,7 +209,7 @@ const navigation = {
 const stubs: Record<string, unknown> = {
   react,
   "expo-location": location,
-  "@react-navigation/native": navigation,
+  "expo-router": navigation,
   "@/shared/api/config": config,
   // 传输入口选择在这里直通：本测试只关心打卡校验的状态流转，入口切换另有 transport-failover 的专门测试。
   "@/shared/api/transport": {
@@ -232,6 +241,7 @@ function evaluateModule(filename: string, source: string): any {
     const stub = stubs[specifier];
     if (stub) return stub;
     if (specifier === "./attendance-location-capture") return loadModule(capturePath);
+    if (specifier === "./location-precision") return loadModule(precisionPath);
     throw new Error(`Unexpected dependency in hook test: ${specifier}`);
   };
   const context = {
@@ -346,5 +356,45 @@ test("页面 blur 后进行中的 refresh 结果不能回写旧 verification", a
   assert.equal(runtime.current.verification.network.status, "available");
   assert.equal(location.watchCalls, watchCallsBeforeRefresh,
     "失焦后的 refresh 不能重新启动定位 watch");
+  runtime.unmount();
+});
+
+test("只有大致位置且用户不改成确切位置时，立即报 preciseRequired 而不是等到超时", async () => {
+  resetFakes();
+  const coarse = { status: "granted", android: { accuracy: "coarse" } };
+  location.getForegroundPermissionsAsync = () => Promise.resolve(coarse);
+  location.requestForegroundPermissionsAsync = () => {
+    location.requestPermissionCalls += 1;
+    return Promise.resolve(coarse);
+  };
+  const runtime = createRuntime();
+  await settle();
+
+  const startedAt = Date.now();
+  const result = await runtime.current.refreshVerification({ networkVerified: true });
+
+  assert.equal(result.location.status, "unavailable");
+  assert.equal(result.location.reason, "preciseRequired");
+  assert.equal(location.requestPermissionCalls, 1, "要再申请一次，让系统弹出改为确切位置的选择");
+  assert.ok(Date.now() - startedAt < 2000, "不能去等 10 秒的定位超时");
+  runtime.unmount();
+});
+
+test("只有大致位置但用户在系统弹框里改成确切位置后，正常取到坐标", async () => {
+  resetFakes();
+  location.getForegroundPermissionsAsync = () =>
+    Promise.resolve({ status: "granted", android: { accuracy: "coarse" } });
+  location.requestForegroundPermissionsAsync = () => {
+    location.requestPermissionCalls += 1;
+    return Promise.resolve({ status: "granted", android: { accuracy: "fine" } });
+  };
+  const runtime = createRuntime();
+  await settle();
+
+  const result = await runtime.current.refreshVerification({ networkVerified: true });
+
+  assert.equal(location.requestPermissionCalls, 1);
+  assert.equal(result.location.status, "available");
+  assert.equal(result.location.reason, "captured");
   runtime.unmount();
 });

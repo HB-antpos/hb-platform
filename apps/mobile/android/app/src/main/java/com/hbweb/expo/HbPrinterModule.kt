@@ -24,6 +24,7 @@ import com.facebook.react.bridge.Promise
 import com.facebook.react.bridge.ReactApplicationContext
 import com.facebook.react.bridge.ReactContextBaseJavaModule
 import com.facebook.react.bridge.ReactMethod
+import com.facebook.react.bridge.ReadableArray
 import com.facebook.react.bridge.ReadableMap
 import com.facebook.react.modules.core.DeviceEventManagerModule
 import com.google.zxing.BarcodeFormat
@@ -78,6 +79,9 @@ class HbPrinterModule(
   // 链路诊断（只被动记录，由 JS 经 drainLinkDiagnostics 取走）；diagAddress 是最近一次要连接的打印机地址，
   // 只有它（或当前已连接的地址）的 ACL / 配对广播才记录，免得被周边别的蓝牙设备刷屏。
   private val linkDiag = PrinterLinkDiagnostics()
+
+  // JS 排版用的通用文字渲染器（内置 Roboto 字体，见 HbPrinterTextRenderer）。
+  private val textRenderer by lazy { HbPrinterTextRenderer(appContext) }
   @Volatile
   private var diagAddress: String? = null
 
@@ -565,6 +569,123 @@ class HbPrinterModule(
     }.start()
   }
 
+  /**
+   * 下发原始字节（base64）。JS 排版可直接发二进制 CPCL（如 CG 位图），不必像 EG 那样转十六进制文本；
+   * 与 print 共用同一写入路径和失败处理（失败只失效连接，不自动重放）。
+   */
+  @ReactMethod
+  fun writeBytes(base64: String, promise: Promise) {
+    Thread {
+      try {
+        val bytes = try {
+          android.util.Base64.decode(base64, android.util.Base64.DEFAULT)
+        } catch (error: IllegalArgumentException) {
+          throw HbPrinterTextRenderer.RenderError("PRINT_INVALID_BYTES", "Print data is not valid base64.")
+        }
+        writePrinterBytes(bytes)
+        promise.resolve(true)
+      } catch (error: HbPrinterTextRenderer.RenderError) {
+        promise.reject(error.code, error.message, error)
+      } catch (error: Exception) {
+        promise.reject("PRINT_ERROR", error.message, error)
+      }
+    }.start()
+  }
+
+  /** JS 排版的能力标记：有这个方法且 version >= 1 才说明本包带内置字体与 measureTexts / renderTexts / writeBytes。 */
+  @ReactMethod
+  fun getLabelRenderInfo(promise: Promise) {
+    val fonts = Arguments.createArray()
+    HbPrinterTextRenderer.BUNDLED_FONTS.keys.forEach { fonts.pushString(it) }
+    promise.resolve(Arguments.createMap().apply {
+      putInt("version", HbPrinterTextRenderer.RENDER_VERSION)
+      putArray("fonts", fonts)
+      putInt("maxBatch", HbPrinterTextRenderer.MAX_BATCH)
+      putInt("maxBitmapWidth", HbPrinterTextRenderer.MAX_BITMAP_WIDTH)
+      putInt("maxBitmapHeight", HbPrinterTextRenderer.MAX_BITMAP_HEIGHT)
+      putBoolean("supportsFileFonts", true)
+    })
+  }
+
+  /** 批量量文字：[{ text, font, size }] → [{ advance, ascent, descent, inkLeft, inkTop, inkRight, inkBottom }]。 */
+  @ReactMethod
+  fun measureTexts(items: ReadableArray, promise: Promise) {
+    Thread {
+      try {
+        val result = Arguments.createArray()
+        forEachTextItem(items) { _, text, font, size ->
+          val metrics = textRenderer.measure(text, font, size)
+          result.pushMap(Arguments.createMap().apply {
+            putDouble("advance", metrics.advance.toDouble())
+            putDouble("ascent", metrics.ascent.toDouble())
+            putDouble("descent", metrics.descent.toDouble())
+            putDouble("inkLeft", metrics.inkLeft.toDouble())
+            putDouble("inkTop", metrics.inkTop.toDouble())
+            putDouble("inkRight", metrics.inkRight.toDouble())
+            putDouble("inkBottom", metrics.inkBottom.toDouble())
+          })
+        }
+        promise.resolve(result)
+      } catch (error: HbPrinterTextRenderer.RenderError) {
+        promise.reject(error.code, error.message, error)
+      } catch (error: Exception) {
+        promise.reject("PRINTER_RENDER_ERROR", error.message, error)
+      }
+    }.start()
+  }
+
+  /** 批量把文字画成 1bit 位图：[{ text, font, size, inverse?, padding? }] → [{ width, height, originX, originY, hasInk, ink*, bits }]。 */
+  @ReactMethod
+  fun renderTexts(items: ReadableArray, promise: Promise) {
+    Thread {
+      try {
+        val result = Arguments.createArray()
+        forEachTextItem(items) { item, text, font, size ->
+          val inverse = item.hasKey("inverse") && !item.isNull("inverse") && item.getBoolean("inverse")
+          val padding = if (item.hasKey("padding") && !item.isNull("padding")) item.getInt("padding") else 0
+          val bitmap = textRenderer.render(text, font, size, inverse, padding)
+          result.pushMap(Arguments.createMap().apply {
+            putInt("width", bitmap.width)
+            putInt("height", bitmap.height)
+            putInt("originX", bitmap.originX)
+            putInt("originY", bitmap.originY)
+            putBoolean("hasInk", bitmap.hasInk)
+            putInt("inkLeft", bitmap.inkLeft)
+            putInt("inkTop", bitmap.inkTop)
+            putInt("inkRight", bitmap.inkRight)
+            putInt("inkBottom", bitmap.inkBottom)
+            putString("bits", bitmap.bitsBase64)
+          })
+        }
+        promise.resolve(result)
+      } catch (error: HbPrinterTextRenderer.RenderError) {
+        promise.reject(error.code, error.message, error)
+      } catch (error: Exception) {
+        promise.reject("PRINTER_RENDER_ERROR", error.message, error)
+      }
+    }.start()
+  }
+
+  /** 统一校验批量入参：条数上限、text / font / size 必填；任何一项不合法整批报错，不返回部分结果。 */
+  private fun forEachTextItem(
+    items: ReadableArray,
+    action: (item: ReadableMap, text: String, font: String, size: Float) -> Unit,
+  ) {
+    if (items.size() > HbPrinterTextRenderer.MAX_BATCH) {
+      throw HbPrinterTextRenderer.RenderError("PRINTER_RENDER_INVALID", "Too many text items: ${items.size()}")
+    }
+    for (index in 0 until items.size()) {
+      val item = items.getMap(index)
+        ?: throw HbPrinterTextRenderer.RenderError("PRINTER_RENDER_INVALID", "Text item $index is not an object.")
+      val text = if (item.hasKey("text") && !item.isNull("text")) item.getString("text").orEmpty() else ""
+      val font = if (item.hasKey("font") && !item.isNull("font")) item.getString("font").orEmpty() else ""
+      if (!item.hasKey("size") || item.isNull("size")) {
+        throw HbPrinterTextRenderer.RenderError("PRINTER_RENDER_INVALID", "Text item $index has no size.")
+      }
+      action(item, text, font, item.getDouble("size").toFloat())
+    }
+  }
+
   @ReactMethod
   fun printProductLabel(payload: ReadableMap, printType: String?, promise: Promise) {
     Thread {
@@ -652,14 +773,17 @@ class HbPrinterModule(
   }
 
   private fun writePrinterCommand(command: String, encoding: String) {
+    writePrinterBytes(command.toByteArray(Charset.forName(encoding)))
+  }
+
+  private fun writePrinterBytes(bytes: ByteArray) {
     val activeConnection = synchronized(connectionLock) { connection }
     if (activeConnection == null || !activeConnection.isConnected) {
       throw IllegalStateException("No Bluetooth printer is connected.")
     }
 
-    val charset = Charset.forName(encoding)
     try {
-      activeConnection.write(command.toByteArray(charset))
+      activeConnection.write(bytes)
     } catch (error: Exception) {
       // 数据是否已被打印机接收不可判定：只失效连接并保留原始异常，禁止自动重放。
       if (clearConnection(activeConnection)) {
@@ -716,8 +840,8 @@ class HbPrinterModule(
     if (barcode.isNotBlank()) {
       val barcodeType = if (isValidEan13(barcode)) "EAN13" else "128"
       commands += "BARCODE-TEXT 7 0 5"
-      // EAN13 的首位数字印在条码左侧外面：x=5 会被挤出标签左边界裁掉，必须留出位置（与 TS / Swift 一致）。
-      val barcodeX = if (barcodeType == "EAN13") 30 else 5
+      // EAN13 的首位数字印在条码竖线左侧外面约 8 点：x=5 会被裁掉，取 14 让首位数字与货号左对齐（与 TS / Swift 一致）。
+      val barcodeX = if (barcodeType == "EAN13") 14 else 5
       commands += "BARCODE $barcodeType 1 2 30 $barcodeX 145 $barcode"
     }
 
@@ -791,18 +915,22 @@ class HbPrinterModule(
     val infoWidth = if (isSmall) 100 else 124
     val wasX = infoX + infoWidth + columnGap
     val wasWidth = if (isSmall) 76 else 96
-    val nowX = if (showOriginalPrice) wasX + wasWidth + columnGap else wasX
-    val nowWidth = w - 12 - nowX
-    val nowPadding = 6
-    val nowGroupGap = 6
-    val nowLabelBitmap = fittedText("NOW", 6f, nowWidth, inverse = true)
-    val nowPriceBitmap = fittedText("$${formatMoney(nowPrice)}", 16f, nowWidth - nowLabelBitmap.width - nowGroupGap - nowPadding * 2, 52, inverse = true)
-    val nowHeight = max(nowLabelBitmap.height, nowPriceBitmap.height) + nowPadding * 2
-    val nowBitmap = Bitmap.createBitmap(nowWidth, nowHeight, Bitmap.Config.ARGB_8888)
-    Canvas(nowBitmap).apply {
+    // 右下黑底：折扣率（如「25% OFF」）；右上大字：折后新价格。两块与旧版对调。
+    val boxX = if (showOriginalPrice) wasX + wasWidth + columnGap else wasX
+    val boxWidth = w - 12 - boxX
+    val boxPadding = 6
+    val offGap = 8
+    val offBitmap = fittedText("OFF", 10f, boxWidth / 3, inverse = true)
+    val rateBitmap = fittedText("${discountValue.roundToInt()}%", 16f, boxWidth - offBitmap.width - offGap - boxPadding * 2, 52, inverse = true)
+    val boxHeight = max(rateBitmap.height, offBitmap.height) + boxPadding * 2
+    val boxBitmap = Bitmap.createBitmap(boxWidth, boxHeight, Bitmap.Config.ARGB_8888)
+    Canvas(boxBitmap).apply {
       drawColor(Color.BLACK)
-      drawBitmap(nowLabelBitmap, nowPadding.toFloat(), ((nowHeight - nowLabelBitmap.height) / 2).toFloat(), null)
-      drawBitmap(nowPriceBitmap, (nowWidth - nowPadding - nowPriceBitmap.width).toFloat(), ((nowHeight - nowPriceBitmap.height) / 2).toFloat(), null)
+      // 折扣率与「OFF」整体水平居中，底部（基线）对齐。
+      val groupX = max(boxPadding, (boxWidth - rateBitmap.width - offGap - offBitmap.width) / 2)
+      val bottom = boxPadding + rateBitmap.height
+      drawBitmap(rateBitmap, groupX.toFloat(), boxPadding.toFloat(), null)
+      drawBitmap(offBitmap, (groupX + rateBitmap.width + offGap).toFloat(), (bottom - offBitmap.height).toFloat(), null)
     }
     val wasLabelBitmap = fittedText("WAS", 6f, wasWidth)
     val wasPriceBitmap = fittedText("$${formatMoney(retailPrice)}", 8f, wasWidth, 30)
@@ -810,12 +938,38 @@ class HbPrinterModule(
     // 超长货号明确显示省略号；二维码继续编码完整条码/货号。
     val itemDisplay = if (itemNumber.length > 24) itemNumber.take(21) + "..." else itemNumber
     val itemBitmap = itemDisplay.takeIf { it.isNotBlank() }?.let { fittedText(it, 7f, infoWidth, 28) }
-    val discountBitmap = fittedText(discountValue.roundToInt().toString().padStart(2, '0'), 44f, w / 2, 108)
-    val offBitmap = fittedText("OFF", 16f, 110)
-    val percentBitmap = fittedText("%", 20f, 70)
+    // 新价格沿用普通价签写法：整数 44 号大字，「$」「.」小数 20 号并上对齐；放不下时整组等比缩小，不截断金额。
+    val price = formatPriceParts(nowPrice)
+    val headMaxWidth = w - 12 - 160
+    fun priceParts(scale: Float) = listOf(
+      textToBitmap("$", fontSizeToPixels(20f * scale), true, "sans-serif-black"),
+      textToBitmap(price.integer, fontSizeToPixels(44f * scale), true, "sans-serif-black"),
+      textToBitmap(".", fontSizeToPixels(20f * scale), true, "sans-serif-black"),
+      textToBitmap(price.decimal, fontSizeToPixels(20f * scale), true, "sans-serif-black"),
+    )
+    var priceScale = 1f
+    var parts = priceParts(priceScale)
+    while ((parts.sumOf { it.width } > headMaxWidth || parts[1].height > 108) && priceScale > 0.1f) {
+      priceScale -= 0.05f
+      parts = priceParts(priceScale)
+    }
+    val (currencyBitmap, integerBitmap, dotBitmap, decimalBitmap) = parts
+    // 合成一张位图再下发：避免相邻位图按字节补齐的空白互相覆盖。
+    val priceBitmap = Bitmap.createBitmap(parts.sumOf { it.width }, parts.maxOf { it.height }, Bitmap.Config.ARGB_8888)
+    Canvas(priceBitmap).apply {
+      drawColor(Color.WHITE)
+      var x = 0f
+      drawBitmap(currencyBitmap, x, 0f, null)
+      x += currencyBitmap.width
+      drawBitmap(integerBitmap, x, 0f, null)
+      x += integerBitmap.width
+      // 小数点贴整数底部。
+      drawBitmap(dotBitmap, x, (integerBitmap.height - dotBitmap.height).toFloat(), null)
+      x += dotBitmap.width
+      drawBitmap(decimalBitmap, x, 0f, null)
+    }
     val startY = 20
-    val headerGap = 8 // EG 每行按 8 点补齐，留出字节尾部空白，避免相邻位图覆盖。
-    val startX = w - 12 - discountBitmap.width - headerGap - max(percentBitmap.width, percentBitmap.width / 2 + offBitmap.width)
+    val startX = w - 12 - priceBitmap.width
     val qrBitmap = barcode.takeIf { it.isNotBlank() }?.let { createQrCodeBitmap(it, 64) }
     // 两种纸宽都遵守现有 204 点有效打印区，底部保留 10 点。
     val infoBandBottom = 194
@@ -857,13 +1011,7 @@ class HbPrinterModule(
       "! 0 200 200 $h 1",
       "PAGE-WIDTH $w",
       bitmapCommand(5, 5, nameBitmap),
-      bitmapCommand(startX, startY, discountBitmap),
-      bitmapCommand(startX + discountBitmap.width + headerGap, startY, percentBitmap),
-      bitmapCommand(
-        startX + discountBitmap.width + headerGap + percentBitmap.width / 2,
-        startY + discountBitmap.height - offBitmap.height,
-        offBitmap,
-      ),
+      bitmapCommand(startX, startY, priceBitmap),
     )
 
     if (itemBitmap != null) {
@@ -881,7 +1029,7 @@ class HbPrinterModule(
       val strikeY = wasPriceY + wasPriceBitmap.height / 2
       commands += "LINE $wasX $strikeY ${wasX + wasPriceBitmap.width - 1} $strikeY 2"
     }
-    commands += bitmapCommand(nowX, infoBandBottom - nowBitmap.height, nowBitmap)
+    commands += bitmapCommand(boxX, infoBandBottom - boxBitmap.height, boxBitmap)
     commands += "PRINT"
 
     return commands.joinToString("\r\n", postfix = "\r\n")

@@ -28,6 +28,10 @@ public sealed partial class DailyCloseViewModel : ObservableObject, IDisposable
     private readonly Func<DateTime, Task<bool>>? _confirmLinklySettlementAsync;
     private readonly Func<IPostDailyCloseRestartCoordinator?>? _restartCoordinatorProvider;
     private readonly Func<DateTimeOffset?, TimeSpan?>? _requestAutoLogout;
+    // 保存前的日期 / 重复保存确认框（参数为已拼好的提示文案）；为空时不弹确认，直接保存。
+    private readonly Func<string, Task<bool>>? _confirmDailyCloseSaveAsync;
+    // 「今天」的来源：默认取本机日期，测试可注入固定日期来模拟客户端跨天不重启。
+    private readonly Func<DateTime> _todayProvider;
     private DailyCloseReport? _currentReport;
     private DailyCloseDraftScope? _dailyCloseDraftScope;
     private int _archivePreviewVersion;
@@ -117,8 +121,14 @@ public sealed partial class DailyCloseViewModel : ObservableObject, IDisposable
         ILinklySettlementService? linklySettlementService = null,
         Func<DateTime, Task<bool>>? confirmLinklySettlementAsync = null,
         Func<IPostDailyCloseRestartCoordinator?>? restartCoordinatorProvider = null,
-        Func<DateTimeOffset?, TimeSpan?>? requestAutoLogout = null)
+        Func<DateTimeOffset?, TimeSpan?>? requestAutoLogout = null,
+        Func<string, Task<bool>>? confirmDailyCloseSaveAsync = null,
+        Func<DateTime>? todayProvider = null)
     {
+        _todayProvider = todayProvider ?? (() => DateTime.Today);
+        // 字段初始值只能用 DateTime.Today，这里按注入的「今天」重新赋值（直接写字段，不触发日期变更逻辑）。
+        _selectedDate = Today;
+        _confirmDailyCloseSaveAsync = confirmDailyCloseSaveAsync;
         _dailyCloseService = dailyCloseService;
         _dailyClosePrintService = dailyClosePrintService;
         _session = session;
@@ -289,7 +299,7 @@ public sealed partial class DailyCloseViewModel : ObservableObject, IDisposable
 
     public CashDifferenceStatus CashDifferenceStatus => CashDifferenceStatusResolver.From(CashDifference);
 
-    public bool IsBusinessDateToday => BusinessDate == DateTime.Today;
+    public bool IsBusinessDateToday => BusinessDate == Today;
 
     public bool HasSelectedArchive => SelectedArchive is not null;
 
@@ -354,7 +364,7 @@ public sealed partial class DailyCloseViewModel : ObservableObject, IDisposable
         _ => string.Empty
     };
 
-    private DateTime BusinessDate => (SelectedDate ?? DateTime.Today).Date;
+    private DateTime BusinessDate => (SelectedDate ?? Today).Date;
 
     partial void OnSessionChanged(PosSessionState? oldValue, PosSessionState newValue)
     {
@@ -380,6 +390,9 @@ public sealed partial class DailyCloseViewModel : ObservableObject, IDisposable
         IsDiscardDailyCloseDraftConfirmationOpen = false;
         IsCashCountWorkspaceOpen = false;
 
+        // 先作废前一天留下的草稿（例如昨晚日结后又点开了一张空白草稿），下面才会回到今天。
+        var staleDraftMessage = DiscardDraftFromEarlierDay();
+
         if (HasDailyCloseDraft && !IsCurrentDraftScope())
         {
             ClearDailyCloseDraft(clearReportSnapshot: true);
@@ -387,14 +400,20 @@ public sealed partial class DailyCloseViewModel : ObservableObject, IDisposable
 
         // 日结页面实例会跨天复用，进入页面时没有未完成草稿就回到当天，
         // 避免客户端隔夜不重启时把今天的点钞存成首次打开那天的日结。
-        if (!HasDailyCloseDraft && SelectedDate?.Date != DateTime.Today)
+        if (!HasDailyCloseDraft && SelectedDate?.Date != Today)
         {
-            SelectedDate = DateTime.Today;
+            SelectedDate = Today;
         }
 
         // 每次进入都默认选中最新存档，避免沿用上次选中的旧存档导致重打错单。
         await SelectArchiveAsync(null, cancellationToken);
         await LoadHistoryAsync(cancellationToken);
+        if (staleDraftMessage is not null)
+        {
+            // 加载历史会改写状态栏，作废提示放在之后，确保收银员看得到。
+            StatusMessage = staleDraftMessage;
+        }
+
         try
         {
             await RefreshSettlementsAsync(cancellationToken);
@@ -411,6 +430,9 @@ public sealed partial class DailyCloseViewModel : ObservableObject, IDisposable
         {
             return;
         }
+
+        // 页面隔夜一直开着时不会经过 LoadAsync：「继续日结」也要先作废前一天建的草稿，改为新建今天的日结。
+        var staleDraftMessage = DiscardDraftFromEarlierDay();
 
         if (HasDailyCloseDraft && IsCurrentDraftScope())
         {
@@ -441,7 +463,8 @@ public sealed partial class DailyCloseViewModel : ObservableObject, IDisposable
             HasDailyCloseDraft = true;
             draftPrepared = true;
             await RefreshAutoSettlementHintAsync(cancellationToken);
-            StatusMessage = T("dailyClose.status.draftReady", "New daily close ready for cash counting.");
+            var draftReadyMessage = T("dailyClose.status.draftReady", "New daily close ready for cash counting.");
+            StatusMessage = staleDraftMessage is null ? draftReadyMessage : $"{staleDraftMessage} {draftReadyMessage}";
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -577,13 +600,90 @@ public sealed partial class DailyCloseViewModel : ObservableObject, IDisposable
                string.Equals(scope.CashierId, session.CashierId, StringComparison.OrdinalIgnoreCase);
     }
 
-    private static DailyCloseDraftScope CreateDraftScope(PosSessionState session, DateTime businessDate)
+    private DailyCloseDraftScope CreateDraftScope(PosSessionState session, DateTime businessDate)
     {
         return new DailyCloseDraftScope(
             session.StoreCode,
             session.DeviceCode,
             session.CashierId,
-            businessDate.Date);
+            businessDate.Date,
+            Today);
+    }
+
+    private DateTime Today => _todayProvider().Date;
+
+    /// <summary>
+    /// 作废「建于今天之前」的日结草稿，并把营业日期切回今天；返回给收银员看的提示，没有作废时返回 null。
+    /// 门店电脑常跨天不重启，昨天日结后又点开、没保存的空白草稿会一直留在内存里；
+    /// 若第二天继续使用，今天点的钱会按昨天的销售对账并存成昨天的「第 2 次」日结（11-29 POS_1013_0222）。
+    /// 今天特意选昨天补做的草稿 CreatedOn 是今天，不受影响；点钞页隔夜开着直接保存的情况由保存前的日期确认兜底。
+    /// </summary>
+    private string? DiscardDraftFromEarlierDay()
+    {
+        if (!HasDailyCloseDraft || _dailyCloseDraftScope is not { } scope || scope.CreatedOn >= Today)
+        {
+            return null;
+        }
+
+        ClearDailyCloseDraft(clearReportSnapshot: true);
+        SelectedTabIndex = HistoryTabIndex;
+        if (SelectedDate?.Date != Today)
+        {
+            SelectedDate = Today;
+        }
+
+        ConsoleLog.Write(
+            "DailyCloseAudit",
+            $"stale daily close draft discarded businessDate={scope.BusinessDate:yyyy-MM-dd} createdOn={scope.CreatedOn:yyyy-MM-dd}");
+        var message = Format(
+            "dailyClose.status.staleDraftDiscarded",
+            "An unsaved daily close draft for {0:d}, opened on an earlier day, was discarded. The business date is back to today.",
+            scope.BusinessDate);
+        StatusMessage = message;
+        return message;
+    }
+
+    /// <summary>
+    /// 保存前确认：营业日期不是今天，或本机这个营业日已经保存过日结时，弹窗让收银员明确确认；其他情况直接保存。
+    /// 已保存列表用打开草稿时加载的 Archives（同一营业日、本机），草稿期间日期不能改、本机也不会另有保存。
+    /// </summary>
+    private async Task<bool> ConfirmSaveBusinessDateAsync()
+    {
+        if (_confirmDailyCloseSaveAsync is null)
+        {
+            return true;
+        }
+
+        var businessDate = BusinessDate;
+        var today = Today;
+        var lines = new List<string>();
+        if (businessDate != today)
+        {
+            lines.Add(Format(
+                "dailyClose.saveConfirm.notToday",
+                "You are saving the daily close for {0:d}, but today is {1:d}.",
+                businessDate,
+                today));
+        }
+
+        var latestArchive = Archives.MaxBy(item => item.SavedAt);
+        if (latestArchive is not null)
+        {
+            lines.Add(Format(
+                "dailyClose.saveConfirm.alreadySaved",
+                "The daily close for {0:d} was already saved {1} time(s) on this terminal (latest {2}). Saving again adds another record.",
+                businessDate,
+                Archives.Count,
+                latestArchive.ClosedAtDisplay));
+        }
+
+        if (lines.Count == 0)
+        {
+            return true;
+        }
+
+        lines.Add(T("dailyClose.saveConfirm.question", "Check the business date before saving. Save anyway?"));
+        return await _confirmDailyCloseSaveAsync(string.Join(Environment.NewLine + Environment.NewLine, lines));
     }
 
     private void ClearDailyCloseDraft(bool clearReportSnapshot)
@@ -652,6 +752,14 @@ public sealed partial class DailyCloseViewModel : ObservableObject, IDisposable
 
     public async Task SaveAndPrintAsync(CancellationToken cancellationToken = default)
     {
+        // 先确认营业日期 / 重复保存，再走权限授权，收银员取消时不用惊动店长授权。
+        // 不能保存（无草稿等）时维持原流程，交给下面的授权与 CanSaveAndPrint 处理。
+        if (CanSaveAndPrint() && !await ConfirmSaveBusinessDateAsync())
+        {
+            StatusMessage = T("dailyClose.status.saveCancelled", "Daily close not saved. Check the business date.");
+            return;
+        }
+
         using var authorization = await ViewModelOperationAuthorization.AuthorizeAsync(
             _operationAuthorizationService,
             TryRequirePermission,
@@ -983,13 +1091,13 @@ public sealed partial class DailyCloseViewModel : ObservableObject, IDisposable
 
     private async Task SettleAndPrintAsync(CancellationToken cancellationToken = default)
     {
-        if (!IsBusy && _linklySettlementService is not null && BusinessDate != DateTime.Today)
+        if (!IsBusy && _linklySettlementService is not null && BusinessDate != Today)
         {
             // 页面跨过零点后按钮状态可能过时：明确提示只能结算今天，而不是静默不响应；也不先弹授权。
             StatusMessage = Format(
                 "dailyClose.linklySettlement.notToday",
                 "Linkly settlement is only available when the business date is today. Change the business date to {0:yyyy-MM-dd} and try again.",
-                DateTime.Today);
+                Today);
             SettleAndPrintCommand.NotifyCanExecuteChanged();
             return;
         }
@@ -1691,7 +1799,7 @@ public sealed partial class DailyCloseViewModel : ObservableObject, IDisposable
     {
         return !IsBusy &&
                _linklySettlementService is not null &&
-               BusinessDate == DateTime.Today;
+               BusinessDate == Today;
     }
 
     private bool CanReprintSelectedSettlement()
@@ -2100,11 +2208,16 @@ public sealed partial class DailyCloseViewModel : ObservableObject, IDisposable
         Denominations.Clear();
     }
 
+    /// <summary>
+    /// 日结草稿的归属。CreatedOn 是建草稿那天的本机日期：用它区分「今天特意补做昨天的日结」（今天建、保留）
+    /// 和「昨天建了没保存、今天又被继续」（作废），后者会把今天点的钱存进昨天的营业日。
+    /// </summary>
     private sealed record DailyCloseDraftScope(
         string StoreCode,
         string DeviceCode,
         string CashierId,
-        DateTime BusinessDate);
+        DateTime BusinessDate,
+        DateTime CreatedOn);
 }
 
 public sealed partial class CashDenominationEntryViewModel : ObservableObject

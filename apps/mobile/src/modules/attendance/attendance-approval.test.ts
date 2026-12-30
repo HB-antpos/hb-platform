@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import {
   buildAttendanceApprovalReviewRequest,
+  canRejectAttendanceApproval,
+  getAttendanceApprovalErrorKey,
+  shouldRefreshAfterApprovalError,
   getSupplementalAttendanceApprovalDetail,
   isKnownAttendanceApprovalSourceType,
   parsePublicHolidayPayHours,
@@ -97,11 +100,17 @@ assert.equal(
 assert.equal(
   validateAttendanceOvertimeApproval({
     candidateMinutes: 60,
-    approvedMinutes: 20,
+    approvedMinutes: 23,
     action: "approve",
-    remark: "Not supported",
+    remark: "Left at 5:23",
   }),
-  "invalidIncrement",
+  null,
+  "批准分钟精确到 1 分钟，不再要求 15 的倍数",
+);
+assert.equal(
+  validateAttendanceOvertimeApproval({ candidateMinutes: 60, approvedMinutes: 0, action: "approve", remark: "None" }),
+  "outOfRange",
+  "一分钟都不批应走拒绝",
 );
 assert.equal(
   validateAttendanceOvertimeApproval({
@@ -135,5 +144,27 @@ assert.equal(parsePublicHolidayPayHours("0"), null);
 assert.equal(parsePublicHolidayPayHours("24.5"), null);
 assert.equal(parsePublicHolidayPayHours("abc"), null);
 assert.equal(parsePublicHolidayPayHours(" "), null);
+
+// 缺勤（NoShow）：已知类型；不能驳回；两个错误码有本地文案，已自动取消的要刷新列表。
+assert.equal(isKnownAttendanceApprovalSourceType("NoShow"), true);
+assert.equal(canRejectAttendanceApproval("NoShow"), false);
+assert.equal(canRejectAttendanceApproval("MissingClockOut"), true);
+assert.equal(canRejectAttendanceApproval("PublicHolidayPay"), true);
+assert.equal(getAttendanceApprovalErrorKey("NO_SHOW_RESOLVED"), "approvals.board.noShow.resolvedError");
+assert.equal(getAttendanceApprovalErrorKey("NO_SHOW_REJECT_NOT_ALLOWED"), "approvals.board.noShow.rejectNotAllowed");
+assert.equal(getAttendanceApprovalErrorKey("MISSING_CLOCK_OUT_RESOLVED"), undefined, "其他错误码沿用后端文案");
+assert.equal(getAttendanceApprovalErrorKey(undefined), undefined);
+assert.equal(getAttendanceApprovalErrorKey("OVERTIME_APPROVAL_STALE"), "approvals.board.overtimeStaleError");
+assert.equal(shouldRefreshAfterApprovalError("OVERTIME_APPROVAL_STALE"), true, "旧加班待审已被系统取消，要刷新列表");
+assert.equal(shouldRefreshAfterApprovalError("NO_SHOW_RESOLVED"), true);
+assert.equal(shouldRefreshAfterApprovalError("NO_SHOW_REJECT_NOT_ALLOWED"), false);
+// 整周补工时：已知类型，「不补」走原拒绝接口；合计变了或被别的待审挡住要刷新列表。
+assert.equal(isKnownAttendanceApprovalSourceType("WeeklyMakeup"), true);
+assert.equal(canRejectAttendanceApproval("WeeklyMakeup"), true);
+for (const code of ["MAKEUP_BLOCKED", "MAKEUP_CHANGED", "MAKEUP_NOT_ENOUGH", "APPROVAL_ALREADY_REVIEWED"]) {
+  assert.ok(getAttendanceApprovalErrorKey(code), `${code} 要有本地文案`);
+  assert.equal(shouldRefreshAfterApprovalError(code), true);
+}
+assert.equal(buildAttendanceApprovalReviewRequest({ approvalGuid: "ns", remark: "" }).reviewRemark, undefined, "确认缺勤备注可空");
 
 console.log("attendance-approval.test.ts: ok");

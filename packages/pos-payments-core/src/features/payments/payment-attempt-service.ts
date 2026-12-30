@@ -130,6 +130,21 @@ export type TrustedRefundReferenceSeedHook = (
   input: TrustedRefundReferenceSeedInput,
 ) => Promise<TrustedRefundReferenceSeed>;
 
+/**
+ * 一次已耐久的支付尝试状态变化（CAS 成功、前后状态不同）。
+ * actor 取 action 首次绑定时冻结的收银员；读不到时为 null，绝不回读当前登录会话。
+ */
+export type PaymentAttemptTransition = Readonly<{
+  before: PaymentAttempt;
+  after: PaymentAttempt;
+  actor: AuditActorSnapshot | null;
+}>;
+
+/** 仅供员工操作审计等旁路使用；任何异常都会被吞掉，不能改变或阻塞支付结果。 */
+export type PaymentAttemptTransitionObserver = (
+  transition: PaymentAttemptTransition,
+) => Promise<void> | void;
+
 export type PaymentAttemptServiceOptions = Readonly<{
   ledger: PaymentAttemptLedgerPort;
   actionBindings: PaymentActionBindingPort;
@@ -146,6 +161,11 @@ export type PaymentAttemptServiceOptions = Readonly<{
    * 该 hook 仅用于 Square/Linkly 原卡退款，Voucher refund 不会调用。
    */
   trustedRefundReferenceSeed?: TrustedRefundReferenceSeedHook;
+  /**
+   * 每次状态真正变化并耐久后调用一次（批准 / 拒绝 / 取消 / 结果未知等），覆盖发起、恢复查询、
+   * 取消与恢复中心只读查询各条路径。缺省不通知。
+   */
+  onAttemptTransition?: PaymentAttemptTransitionObserver;
 }>;
 
 export type StartPaymentAttemptInput = Readonly<{
@@ -258,6 +278,15 @@ function isAbortablePaymentRecoveryPort(
 
 // 中文注释：同一 JS runtime 内所有 service 实例共享订单锁，避免不同页面/容器各自实例化后并发触发终端。
 const sharedOrderActions = new Map<string, Inflight<PaymentAttemptExecutionResult>>();
+
+/**
+ * 本 JS runtime 内，该订单此刻是否有支付动作（准备 / 提交 / 恢复 / 取消）正在执行。
+ * 只读、纯内存：冷启动后这张表是空的，所以「中断遗留」的付款一定返回 false，
+ * 而同一会话里仍在跑的 provider 调用一定返回 true——销售页入口自动移交用它避免误吞进行中的支付。
+ */
+export function hasInFlightOrderAction(orderGuid: string): boolean {
+  return sharedOrderActions.has(orderGuid);
+}
 
 /**
  * 在线支付的耐久编排层。
@@ -381,6 +410,7 @@ export class PaymentAttemptService {
       binding,
       input,
       this.providerEnvironmentForNewAttempt(input.provider),
+      this.requestReferenceForNewAttempt(input, binding.attemptId),
     );
     // 受保护原支付引用只能在 action/在线门禁完成后、首次 Created 落库前注入。
     const created = await this.seedTrustedRefundReferences(
@@ -441,6 +471,25 @@ export class PaymentAttemptService {
       );
     }
     return value.trim();
+  }
+
+  /**
+   * Square 收款的商户引用号必须和幂等键一起在 Created 落库前定下来，恢复重放时内容才不会变。
+   * 取不到就不写，按旧格式创建；这里绝不能挡住收款。
+   */
+  private requestReferenceForNewAttempt(
+    input: StartPaymentAttemptInput,
+    attemptId: string,
+  ): string | null {
+    if (input.provider !== "square" || input.operation !== "purchase") return null;
+    try {
+      const reference = this.options.providers
+        .get(input.provider)
+        .requestReferenceForNewAttempt?.(attemptId);
+      return reference?.trim() ? reference.trim() : null;
+    } catch {
+      return null;
+    }
   }
 
   private async recoverAttemptOnce(
@@ -826,16 +875,13 @@ export class PaymentAttemptService {
     next: PaymentAttempt,
     protectedSyncEvidence?: CardSyncEvidenceV1,
   ): Promise<void> {
+    let updated = false;
     try {
-      if (
-        await this.options.ledger.compareAndUpdate(
-          expected,
-          next,
-          protectedSyncEvidence,
-        )
-      ) {
-        return;
-      }
+      updated = await this.options.ledger.compareAndUpdate(
+        expected,
+        next,
+        protectedSyncEvidence,
+      );
     } catch (error) {
       throw new PaymentAttemptDurabilityError(
         expected.attemptId,
@@ -845,12 +891,40 @@ export class PaymentAttemptService {
         error,
       );
     }
+    if (updated) {
+      // 状态已耐久后才通知旁路；CAS 保证同一次变化只会走到这里一次。
+      await this.notifyTransition(expected, next);
+      return;
+    }
     throw new PaymentAttemptDurabilityError(
       expected.attemptId,
       expected.orderGuid,
       expected.state,
       next.state,
     );
+  }
+
+  private async notifyTransition(
+    before: PaymentAttempt,
+    after: PaymentAttempt,
+  ): Promise<void> {
+    const observer = this.options.onAttemptTransition;
+    if (!observer || before.state === after.state) return;
+    try {
+      const binding = await this.options.actionBindings.getByAttempt(
+        after.attemptId,
+      );
+      // 只采用与本 attempt / 订单完全对应的冻结身份；不匹配时宁可不带身份。
+      const actor =
+        binding &&
+        binding.attemptId === after.attemptId &&
+        binding.orderGuid === after.orderGuid
+          ? normalizedActor(binding.actor)
+          : null;
+      await observer({ before, after, actor });
+    } catch {
+      // 审计旁路失败不能影响已耐久的支付状态，也不能让调用方误判为 provider 失败。
+    }
   }
 
   private nextUpdatedAtIso(attempt: PaymentAttempt): string {
@@ -1351,6 +1425,7 @@ function attemptFromBinding(
   binding: PaymentActionBinding,
   input: StartPaymentAttemptInput,
   providerEnvironment: string | null,
+  providerRequestReference: string | null,
 ): PaymentAttempt {
   return {
     attemptId: binding.attemptId,
@@ -1366,6 +1441,8 @@ function attemptFromBinding(
     updatedAtIso: binding.createdAtIso,
     lastErrorCode: null,
     providerEnvironment,
+    // 没有引用号时不带这个字段，其他支付方式的记录和原来完全一样。
+    ...(providerRequestReference ? { providerRequestReference } : {}),
     providerAcknowledgedAtIso: null,
     receiptText: null,
     responseCode: null,

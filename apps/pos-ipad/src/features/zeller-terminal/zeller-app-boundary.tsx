@@ -2,7 +2,6 @@ import * as Application from "expo-application";
 import { type Href, useRouter } from "expo-router";
 import { useEffect, useMemo, useSyncExternalStore, type ReactNode } from "react";
 
-import { isZellerSettingsAvailable } from "./zeller-availability";
 import { useZellerHideSdkUiControl } from "./zeller-hide-sdk-ui";
 import { ZellerTerminalBoundary, useZellerTerminalBoundary } from "./zeller-terminal-boundary";
 
@@ -10,15 +9,17 @@ import { zellerTerminalRegistry } from "@/features/payments/zeller/zeller-termin
 import type { ZellerSdkVendor } from "@/features/zeller-probe/zeller-sdk-host";
 
 /**
- * 设置页的 Zeller 页签（配对、启用）目前只在非正式构建里开放：Zeller 收款还没有经过真机和刷卡机验证。
- * 正式版（production 构建）不显示页签，也就没有办法启用 Zeller，SDK 永远不会被加载。
- * 例外：EAS 档位 `production-zeller` 会带 `EXPO_PUBLIC_HBPOS_ENABLE_ZELLER=1`，
- * 让测试员能在 TestFlight 包里验证 Zeller（规则见 zeller-availability.ts）。
+ * 设置页的 Zeller 页签（配对、启用）在所有构建里都开放，正式版（production）也一样，iPad 与安卓平板一致。
+ *
+ * 中文注释：
+ * 1. 以前正式版要靠构建变量 `EXPO_PUBLIC_HBPOS_ENABLE_ZELLER=1`（EAS 档位 `production-zeller`）才显示页签，
+ *    这个开关跟着 JS 包走：普通 production 包、不带开关的 OTA 都会把页签藏起来（安卓平板就是这样丢的）。
+ *    现在改为一律开放，不再依赖任何构建变量，也就不会因为出包、发 OTA 时漏带变量而消失。
+ * 2. 页签能不能操作仍由登录员工的「设置支付终端」权限决定（见设置页 PaymentsPane），这里不放宽权限。
+ * 3. 不加载 SDK 的约定不变：只有打开 Zeller 页签或设置里启用了 Zeller 才加载，没用 Zeller 的门店不受影响。
+ * 4. Zeller 验证页（zeller-probe，会不建订单直接扣款）仍只在非 production 构建里开放，与这里无关。
  */
-const ZELLER_SETTINGS_AVAILABLE = isZellerSettingsAvailable({
-  buildProfile: process.env.EXPO_PUBLIC_HBPOS_BUILD_PROFILE,
-  enableZeller: process.env.EXPO_PUBLIC_HBPOS_ENABLE_ZELLER,
-});
+const ZELLER_SETTINGS_AVAILABLE = true;
 
 /**
  * 包在整个 App 的根上：全 App 只有这一处 Zeller SDK。

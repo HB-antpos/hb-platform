@@ -1,5 +1,5 @@
 import { MaterialCommunityIcons } from "@expo/vector-icons";
-import { forwardRef } from "react";
+import { forwardRef, type ReactNode } from "react";
 import {
   ActivityIndicator,
   Text,
@@ -49,6 +49,11 @@ export type PosButtonProps = Omit<PosPressableProps, "children" | "style"> &
     labelStyle?: StyleProp<TextStyle>;
     labelTestID?: string;
     numberOfLines?: number;
+    /**
+     * 自定义文字区，替换默认的单个 Text（例如两行各自单独排版、字号由调用方按宽度算好的「动作 + 金额」）。
+     * label 仍是读屏默认文案；color 是当前色调 / 禁用态的前景色。
+     */
+    renderLabel?: (color: string) => ReactNode;
   }>;
 
 const HEIGHT: Record<PosButtonSize, number> = {
@@ -85,6 +90,7 @@ export const PosButton = forwardRef<View, PosButtonProps>(function PosButton(
     labelTestID,
     loading = false,
     numberOfLines,
+    renderLabel,
     size = "button",
     style,
     tone = "secondary",
@@ -132,19 +138,23 @@ export const PosButton = forwardRef<View, PosButtonProps>(function PosButton(
           size={ICON[size]}
         />
       ) : null}
-      <Text
-        adjustsFontSizeToFit
-        minimumFontScale={0.8}
-        numberOfLines={maxLines}
-        style={[
-          styles.label,
-          { color: foreground, fontSize: FONT[size] },
-          labelStyle,
-        ]}
-        testID={labelTestID}
-      >
-        {label}
-      </Text>
+      {renderLabel ? (
+        renderLabel(foreground)
+      ) : (
+        <Text
+          adjustsFontSizeToFit
+          minimumFontScale={0.8}
+          numberOfLines={maxLines}
+          style={[
+            styles.label,
+            { color: foreground, fontSize: FONT[size] },
+            labelStyle,
+          ]}
+          testID={labelTestID}
+        >
+          {label}
+        </Text>
+      )}
       {trailingIcon ? (
         <MaterialCommunityIcons
           accessible={false}
@@ -203,6 +213,9 @@ const styles = createPosStyles((colors) => ({
     alignItems: "center",
     borderRadius: posRadius.medium,
     borderWidth: 1.5,
+    // 底边宽度必须始终显式给出：disabled / primary 会单独改底边，状态切回来时这个属性被移除，
+    // 安卓新架构会把底边宽度置 0（不回落到 borderWidth），按钮就少一条底边框（iOS 会正确回落）。
+    borderBottomWidth: 1.5,
     flexDirection: "row",
     gap: 8,
     justifyContent: "center",
@@ -215,6 +228,8 @@ const styles = createPosStyles((colors) => ({
   },
   disabled: {
     backgroundColor: colors.disabledSurface,
+    // primary 的底边单独着色（台阶），禁用时要连同底边颜色一起盖掉，否则残留一条橙线。
+    borderBottomColor: colors.disabledBorder,
     borderBottomWidth: 1.5,
     borderColor: colors.disabledBorder,
   },

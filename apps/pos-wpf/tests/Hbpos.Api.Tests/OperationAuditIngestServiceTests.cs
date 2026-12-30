@@ -330,6 +330,10 @@ public sealed class OperationAuditIngestServiceTests
     [InlineData("SYSTEM_RESTART", "Failed", "COMMAND_FAILED")]
     [InlineData("SYSTEM_RESTART", "Skipped", "BLOCKED_PAYMENT")]
     [InlineData("SYSTEM_RESTART", "Skipped", "PROMPT_LATER")]
+    [InlineData("SYSTEM_HIBERNATE", "Succeeded", "INITIATED")]
+    [InlineData("SYSTEM_HIBERNATE", "Succeeded", "RESUMED_BY_TIMER")]
+    [InlineData("SYSTEM_HIBERNATE", "Failed", "COMMAND_FAILED")]
+    [InlineData("SYSTEM_HIBERNATE", "Skipped", "WAKE_TIMER_UNAVAILABLE")]
     [InlineData("POS_SETTING_OFFLINE_OVERRIDE", "Succeeded", "OFFLINE")]
     [InlineData("POS_SETTING_OFFLINE_OVERRIDE", "Succeeded", "DETECTED")]
     public async Task IngestAsync_accepts_system_operation_types(
@@ -381,6 +385,95 @@ public sealed class OperationAuditIngestServiceTests
         Assert.Null(persisted.CashierName);
     }
 
+    // 收银端设置页保存本机设置：ReasonCode 是分区，改动摘要在 SafeMessage，属性只用已有白名单键。
+    // 客户端遇到 rejected 会永久放弃该事件，所以服务端必须先接受这个类型再发布客户端埋点。
+    [Theory]
+    [InlineData("PAYMENT_METHODS", "paymentMethods.manualCard: off -> on; paymentMethods.voucher: on -> off")]
+    [InlineData("PAYMENT_TERMINAL", "paymentTerminal.provider: Linkly -> Zeller")]
+    [InlineData("PRINTER", "printer.receipt: none -> Xprinter XP-80 (USB); printer.cashDrawer: off -> on")]
+    public async Task IngestAsync_accepts_pos_setting_change_and_persists_section_and_summary(
+        string section,
+        string summary)
+    {
+        await using var fixture = OperationAuditFixture.Create();
+        await new SqlSugarOperationAuditSchemaInitializer(fixture.DbContext).InitializeAsync();
+        var service = new SqlSugarOperationAuditIngestService(fixture.DbContext);
+        var request = CreateRequest();
+        request.Events[0].OperationType = "pos_setting_change";
+        request.Events[0].Outcome = "Succeeded";
+        request.Events[0].ReasonCode = section;
+        request.Events[0].SafeMessage = summary;
+        // 设置变更与订单、金额无关。
+        request.Events[0].OrderGuid = null;
+        request.Events[0].BeforeActual = null;
+        request.Events[0].AfterActual = null;
+        request.Events[0].AmountDelta = null;
+        request.Events[0].Items = [];
+        request.Events[0].Properties = new Dictionary<string, string?>
+        {
+            ["action"] = "SAVE",
+            ["screen"] = "SETTINGS",
+            ["mode"] = section,
+            ["result"] = "SAVED"
+        };
+
+        var result = await service.IngestAsync(request, "STORE-1", "POS-1", CancellationToken.None);
+
+        Assert.Equal(1, result.AcceptedCount);
+        var persisted = Assert.Single(await fixture.PosmDb.Queryable<PosOperationAudit>().ToListAsync());
+        Assert.Equal("POS_SETTING_CHANGE", persisted.OperationType);
+        Assert.Equal("Succeeded", persisted.Outcome);
+        Assert.Equal(section, persisted.ReasonCode);
+        Assert.Equal(summary, persisted.SafeMessage);
+        using var properties = JsonDocument.Parse(persisted.PropertiesJson!);
+        Assert.Equal("SAVE", properties.RootElement.GetProperty("action").GetString());
+        Assert.Equal("SETTINGS", properties.RootElement.GetProperty("screen").GetString());
+        Assert.Equal(section, properties.RootElement.GetProperty("mode").GetString());
+        Assert.Equal("SAVED", properties.RootElement.GetProperty("result").GetString());
+    }
+
+    [Fact]
+    public async Task IngestAsync_redacts_secret_accidentally_included_in_pos_setting_change_summary()
+    {
+        // 客户端约定摘要绝不含密钥；万一误带「apiKey=...」这类赋值，服务端脱敏兜底，原值不落库。
+        await using var fixture = OperationAuditFixture.Create();
+        await new SqlSugarOperationAuditSchemaInitializer(fixture.DbContext).InitializeAsync();
+        var service = new SqlSugarOperationAuditIngestService(fixture.DbContext);
+        var request = CreateRequest();
+        request.Events[0].OperationType = "POS_SETTING_CHANGE";
+        request.Events[0].Outcome = "Succeeded";
+        request.Events[0].ReasonCode = "PAYMENT_TERMINAL";
+        request.Events[0].SafeMessage = "paymentTerminal.provider: Linkly -> Zeller apiKey=sk-live-should-not-persist";
+        request.Events[0].Items = [];
+
+        var result = await service.IngestAsync(request, "STORE-1", "POS-1", CancellationToken.None);
+
+        Assert.Equal(1, result.AcceptedCount);
+        var persisted = Assert.Single(await fixture.PosmDb.Queryable<PosOperationAudit>().ToListAsync());
+        Assert.Equal("paymentTerminal.provider: Linkly -> Zeller apiKey=[REDACTED]", persisted.SafeMessage);
+        Assert.DoesNotContain("sk-live-should-not-persist", persisted.SafeMessage);
+    }
+
+    [Theory]
+    [InlineData("POS_SETTINGS_CHANGE")]
+    [InlineData("POS_SETTING_UPDATE")]
+    [InlineData("NOT_A_REAL_OPERATION")]
+    public async Task IngestAsync_rejects_unknown_operation_type(string operationType)
+    {
+        // 未登记的类型（含与 POS_SETTING_CHANGE 拼写相近的）仍判 INVALID_OPERATION_TYPE，不入库。
+        await using var fixture = OperationAuditFixture.Create();
+        await new SqlSugarOperationAuditSchemaInitializer(fixture.DbContext).InitializeAsync();
+        var service = new SqlSugarOperationAuditIngestService(fixture.DbContext);
+        var request = CreateRequest();
+        request.Events[0].OperationType = operationType;
+
+        var result = await service.IngestAsync(request, "STORE-1", "POS-1", CancellationToken.None);
+
+        Assert.Equal(1, result.RejectedCount);
+        Assert.Equal("INVALID_OPERATION_TYPE", Assert.Single(result.Results).ErrorCode);
+        Assert.Equal(0, await fixture.PosmDb.Queryable<PosOperationAudit>().CountAsync());
+    }
+
     [Fact]
     public async Task IngestAsync_keeps_system_restart_skipped_outcome_as_is()
     {
@@ -402,13 +495,34 @@ public sealed class OperationAuditIngestServiceTests
         Assert.Equal("BLOCKED_CART", persisted.ReasonCode);
     }
 
+    [Fact]
+    public async Task IngestAsync_keeps_system_hibernate_skipped_outcome_as_is()
+    {
+        // 凌晨休眠被拦下 / 被取消也记为 Skipped，不能被归一化成「已休眠」。
+        await using var fixture = OperationAuditFixture.Create();
+        await new SqlSugarOperationAuditSchemaInitializer(fixture.DbContext).InitializeAsync();
+        var service = new SqlSugarOperationAuditIngestService(fixture.DbContext);
+        var request = CreateRequest();
+        request.Events[0].OperationType = "SYSTEM_HIBERNATE";
+        request.Events[0].Outcome = "skipped";
+        request.Events[0].ReasonCode = "COUNTDOWN_CANCELLED";
+
+        var result = await service.IngestAsync(request, "STORE-1", "POS-1", CancellationToken.None);
+
+        Assert.Equal(1, result.AcceptedCount);
+        var persisted = Assert.Single(await fixture.PosmDb.Queryable<PosOperationAudit>().ToListAsync());
+        Assert.Equal("SYSTEM_HIBERNATE", persisted.OperationType);
+        Assert.Equal("Skipped", persisted.Outcome);
+        Assert.Equal("COUNTDOWN_CANCELLED", persisted.ReasonCode);
+    }
+
     [Theory]
     [InlineData("PAYMENT_CANCEL")]
     [InlineData("API_SERVER_CHANGE")]
     [InlineData("POS_SETTING_OFFLINE_OVERRIDE")]
     public async Task IngestAsync_rejects_skipped_outcome_for_other_operation_types(string operationType)
     {
-        // Skipped 只对 SYSTEM_RESTART 开放，其他类型仍按三态校验。
+        // Skipped 只对 SYSTEM_RESTART / SYSTEM_HIBERNATE 开放，其他类型仍按三态校验。
         await using var fixture = OperationAuditFixture.Create();
         await new SqlSugarOperationAuditSchemaInitializer(fixture.DbContext).InitializeAsync();
         var service = new SqlSugarOperationAuditIngestService(fixture.DbContext);
@@ -493,6 +607,101 @@ public sealed class OperationAuditIngestServiceTests
         var request = CreateRequest();
         request.Events[0].OperationType = "PAYMENT_CANCEL";
         request.Events[0].Outcome = legacyOutcome;
+
+        var result = await service.IngestAsync(request, "STORE-1", "POS-1", CancellationToken.None);
+
+        Assert.Equal(1, result.RejectedCount);
+        Assert.Equal("INVALID_OUTCOME", Assert.Single(result.Results).ErrorCode);
+        Assert.Equal(0, await fixture.PosmDb.Queryable<PosOperationAudit>().CountAsync());
+    }
+
+    // WPF Linkly / Square 退款主管结案：Outcome 直接是 CardRefundSupervisorDecision 三态，必须被接受并归一为 Succeeded。
+    [Theory]
+    [InlineData("ConfirmRefunded")]
+    [InlineData("ConfirmNotRefunded")]
+    [InlineData("ContinueWaiting")]
+    public async Task IngestAsync_accepts_card_refund_supervisor_resolution_and_normalizes_decision_outcome(
+        string decision)
+    {
+        await using var fixture = OperationAuditFixture.Create();
+        await new SqlSugarOperationAuditSchemaInitializer(fixture.DbContext).InitializeAsync();
+        var service = new SqlSugarOperationAuditIngestService(fixture.DbContext);
+        var request = CreateRequest();
+        request.Events[0].OperationType = "CARD_REFUND_SUPERVISOR_RESOLUTION";
+        request.Events[0].Outcome = decision;
+        request.Events[0].ReasonCode = decision;
+        request.Events[0].PaymentMethod = "Linkly";
+        request.Events[0].Properties = new Dictionary<string, string?>
+        {
+            ["attemptGuid"] = "a1b2c3d4-e5f6-47a8-b9c0-d1e2f3a4b5c6",
+            ["evidence"] = "Bank case confirms refund.",
+            ["financialReference"] = "REFUND-REF-001",
+            // 客户端还带了 retryReference，不在白名单内，照旧丢弃。
+            ["retryReference"] = "TXN-RETRY-001"
+        };
+
+        var result = await service.IngestAsync(request, "STORE-1", "POS-1", CancellationToken.None);
+
+        Assert.Equal(1, result.AcceptedCount);
+        var persisted = Assert.Single(await fixture.PosmDb.Queryable<PosOperationAudit>().ToListAsync());
+        Assert.Equal("CARD_REFUND_SUPERVISOR_RESOLUTION", persisted.OperationType);
+        Assert.Equal("Succeeded", persisted.Outcome);
+        Assert.Equal(decision, persisted.ReasonCode);
+        using var properties = JsonDocument.Parse(persisted.PropertiesJson!);
+        Assert.Equal("REFUND-REF-001", properties.RootElement.GetProperty("financialReference").GetString());
+        Assert.False(properties.RootElement.TryGetProperty("retryReference", out _));
+    }
+
+    // Zeller 退款主管结案发 Succeeded，并带 Zeller 交易 reference / transactionUuid 供对账。
+    [Fact]
+    public async Task IngestAsync_accepts_zeller_card_refund_supervisor_resolution_with_processor_references()
+    {
+        await using var fixture = OperationAuditFixture.Create();
+        await new SqlSugarOperationAuditSchemaInitializer(fixture.DbContext).InitializeAsync();
+        var service = new SqlSugarOperationAuditIngestService(fixture.DbContext);
+        var request = CreateRequest();
+        request.Events[0].OperationType = "card_refund_supervisor_resolution";
+        request.Events[0].Outcome = "Succeeded";
+        request.Events[0].ReasonCode = "ConfirmProcessed";
+        request.Events[0].PaymentMethod = "Zeller";
+        request.Events[0].Properties = new Dictionary<string, string?>
+        {
+            ["attemptGuid"] = "a1b2c3d4-e5f6-47a8-b9c0-d1e2f3a4b5c6",
+            ["reference"] = "ZELLER-REF-001",
+            ["transactionUuid"] = "c1d2e3f4-a5b6-47c8-d9e0-f1a2b3c4d5e6"
+        };
+
+        var result = await service.IngestAsync(request, "STORE-1", "POS-1", CancellationToken.None);
+
+        Assert.Equal(1, result.AcceptedCount);
+        var persisted = Assert.Single(await fixture.PosmDb.Queryable<PosOperationAudit>().ToListAsync());
+        Assert.Equal("CARD_REFUND_SUPERVISOR_RESOLUTION", persisted.OperationType);
+        Assert.Equal("Succeeded", persisted.Outcome);
+        Assert.Equal("ConfirmProcessed", persisted.ReasonCode);
+        using var properties = JsonDocument.Parse(persisted.PropertiesJson!);
+        Assert.Equal("ZELLER-REF-001", properties.RootElement.GetProperty("reference").GetString());
+        Assert.Equal(
+            "c1d2e3f4-a5b6-47c8-d9e0-f1a2b3c4d5e6",
+            properties.RootElement.GetProperty("transactionUuid").GetString());
+    }
+
+    // 付款版与退款版的三态各自只对本类型放行，不能互相串用，其他类型更不行。
+    [Theory]
+    [InlineData("CARD_PAYMENT_SUPERVISOR_RESOLUTION", "ConfirmRefunded")]
+    [InlineData("CARD_PAYMENT_SUPERVISOR_RESOLUTION", "ConfirmNotRefunded")]
+    [InlineData("CARD_REFUND_SUPERVISOR_RESOLUTION", "ConfirmPaid")]
+    [InlineData("CARD_REFUND_SUPERVISOR_RESOLUTION", "ConfirmNotPaid")]
+    [InlineData("PAYMENT_CANCEL", "ConfirmRefunded")]
+    public async Task IngestAsync_rejects_supervisor_decision_outcome_for_mismatched_operation_type(
+        string operationType,
+        string outcome)
+    {
+        await using var fixture = OperationAuditFixture.Create();
+        await new SqlSugarOperationAuditSchemaInitializer(fixture.DbContext).InitializeAsync();
+        var service = new SqlSugarOperationAuditIngestService(fixture.DbContext);
+        var request = CreateRequest();
+        request.Events[0].OperationType = operationType;
+        request.Events[0].Outcome = outcome;
 
         var result = await service.IngestAsync(request, "STORE-1", "POS-1", CancellationToken.None);
 

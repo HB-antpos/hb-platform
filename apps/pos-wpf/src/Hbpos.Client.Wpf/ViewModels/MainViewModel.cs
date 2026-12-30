@@ -62,6 +62,9 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     private readonly IStoreReceiptProfileApiClient? _storeReceiptProfileApiClient;
     private readonly IReceiptProfileSyncService? _receiptProfileSyncService;
     private IPosSettingsService? _posSettingsService;
+
+    // 客显广告开关上一次已应用到客显的值；null = 还没应用过（第一次收到设置变化时无条件刷新一次）。只在 UI 线程读写。
+    private bool? _customerDisplayAdvertisementsApplied;
     private readonly IMobileAppDownloadService? _mobileAppDownloadService;
     private readonly IHeldOrderTodayCountService? _heldOrderTodayCountService;
     private readonly ICashMovementService? _cashMovementService;
@@ -893,6 +896,11 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     /// </summary>
     internal void ConfigurePosSettings(IPosSettingsService? service)
     {
+        if (_posSettingsService is not null)
+        {
+            _posSettingsService.Changed -= OnPosSettingsChangedForCustomerDisplay;
+        }
+
         _posSettingsService = service;
         _mainChildViewModelFactory.PosSettingsService = service;
         if (service is null)
@@ -900,7 +908,49 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             return;
         }
 
+        // 总部下发（或离线修改）了客显广告开关后，已打开的客显要立即跟着变，不用等下一次 5 分钟刷新。
+        service.Changed += OnPosSettingsChangedForCustomerDisplay;
         _ = RefreshPosSettingsAtStartupAsync(service);
+    }
+
+    // 设置变化事件来自线程池（同步轮询线程）：客显的购物车与广告集合只能在 UI 线程改，先切回去再处理。
+    private void OnPosSettingsChangedForCustomerDisplay(object? sender, EventArgs e)
+    {
+        var dispatcher = _uiDispatcher;
+        if (dispatcher is not null && !dispatcher.CheckAccess())
+        {
+            _ = dispatcher.InvokeAsync(ApplyCustomerDisplayAdvertisementsSetting, DispatcherPriority.Background);
+            return;
+        }
+
+        ApplyCustomerDisplayAdvertisementsSetting();
+    }
+
+    private void ApplyCustomerDisplayAdvertisementsSetting()
+    {
+        if (IsLifetimeEnding)
+        {
+            return;
+        }
+
+        try
+        {
+            // 以设置视图里的实际生效值为准；还没有视图（启动早期）时退回偏好里的值。
+            var enabled = _posSettingsService?.Current.Find(PosSettingKeys.CustomerDisplayAdvertisements)?.Value
+                ?? _customerDisplayShellController.AdvertisementsEnabled;
+            if (_customerDisplayAdvertisementsApplied == enabled)
+            {
+                return;
+            }
+
+            _customerDisplayAdvertisementsApplied = enabled;
+            _customerDisplayShellController.ApplyAdvertisementsSetting();
+        }
+        catch (Exception ex)
+        {
+            // 设置事件不能让异常逃逸到 WPF Dispatcher，否则整个 POS 会退出；广告没刷新最多等下一次定时刷新。
+            ConsoleLog.WriteError("CustomerDisplay", "应用客显广告开关失败。", exception: ex);
+        }
     }
 
     private static async Task RefreshPosSettingsAtStartupAsync(IPosSettingsService service)
@@ -978,7 +1028,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             setStatusMessage: msg => StatusMessage = msg,
             getLastCompletedOrder: () => _lastCompletedOrder,
             setLastCompletedOrder: value => _lastCompletedOrder = value,
-            printInstallmentRefundVouchersAsync: PrintInstallmentRefundVouchersAfterCancelAsync);
+            printInstallmentRefundVouchersAsync: PrintInstallmentRefundVouchersAfterCancelAsync,
+            printInstallmentReceiptAsync: PrintInstallmentReceiptAutomaticallyAsync);
 
     public PosTerminalViewModel? PosTerminal
     {
@@ -1186,7 +1237,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     {
         "unreachable" => _localization.T("shell.cashierLogin.connection.unreachable.title"),
         "online" => _localization.T("Online"),
-        _ => _localization.T("Offline")
+        _ => _localization.T(Session.LinkState.ToStatusTextKey())
     };
 
     public string LoginConnectionDetailText => _localization.T(LoginConnectionState switch
@@ -1245,6 +1296,11 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
         _cart.CartChanged -= OnCartChanged;
         _localization.CultureChanged -= OnCultureChanged;
+        if (_posSettingsService is not null)
+        {
+            _posSettingsService.Changed -= OnPosSettingsChangedForCustomerDisplay;
+        }
+
         _customerDisplayOrchestrator.Closed -= OnCustomerDisplayClosed;
         _customerDisplayOrchestrator.FullscreenRequested -= OnCustomerDisplayFullscreenRequested;
         _customerDisplayOrchestrator.SwapScreensRequested -= OnCustomerDisplaySwapScreensRequested;
@@ -1258,6 +1314,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
         PaymentSuccess.NewTransactionRequested -= OnPaymentSuccessNewTransactionRequested;
         PaymentSuccess.PrintReceiptRequested -= OnPaymentSuccessPrintReceiptRequested;
+        DisposeReceiptQr();
 
         // 主壳销毁时统一释放当前缓存子页面，避免 singleton 服务事件继续持有旧页面。
         _screenNavigator.ClearScreens();
@@ -1893,7 +1950,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             _screenNavigator.ShowSpecialProductsAsync,
             onHoldOrderAsync: _screenNavigator.SuspendCurrentOrderAsync,
             onRecallOrderAsync: _screenNavigator.ShowSuspendedHistoryAsync,
-            onOpenHistoryAsync: _screenNavigator.ShowHistoryAsync,
+            onOpenHistoryAsync: _screenNavigator.ShowLocalHistoryAsync,
             onOpenDailyCloseAsync: _screenNavigator.ShowDailyCloseAsync,
             onOpenSettingsAsync: _screenNavigator.ShowSettingsAsync,
             onOpenCustomerDisplay: _screenNavigator.ShowCustomerDisplay,
@@ -2325,6 +2382,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     {
         IsCustomerDisplayOpen = value != CustomerDisplayWindowMode.Closed;
         OnPropertyChanged(nameof(CustomerDisplayStateText));
+        // 客显开 / 关会影响成功卡片上「显示小票二维码」按钮能不能点；客显被关掉时把还亮着的二维码一并收起。
+        RefreshReceiptQrAvailability();
     }
 
     partial void OnIsDeviceReregistrationDialogOpenChanged(bool value)
@@ -2399,7 +2458,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
     private void RefreshLocalizedShell(bool resetStatus = false)
     {
-        OnlineStateText = _localization.T(Session.IsOnline ? "Online" : "Offline");
+        // 离线分两种显示：服务器断开 / 没有网络。
+        OnlineStateText = _localization.T(Session.IsOnline ? "Online" : Session.LinkState.ToStatusTextKey());
         _syncOrchestrator?.RefreshLocalizedText();
         TerminalInfo = string.Format(_localization.CurrentCulture, _localization.T("shell.footer.terminalInfo"), Session.DeviceCode);
         StoreInfo = string.Format(_localization.CurrentCulture, _localization.T("shell.top.storeInfo"), Session.StoreName, Session.StoreCode);
@@ -2669,8 +2729,10 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         var refreshCancellation = linkedCancellation.Token;
         try
         {
-            var isOnline = await _connectivityApiClient.CheckOnlineAsync(refreshCancellation);
-            if (!TryApplyConnectivityState(isOnline))
+            // 联网三态：服务器连不上时再分「有网络」和「没有网络」，付款页据此决定哪些付款方式能用。
+            var linkState = await _connectivityApiClient.CheckLinkStateAsync(refreshCancellation);
+            var isOnline = linkState == PosLinkState.Online;
+            if (!TryApplyConnectivityState(isOnline, linkState != PosLinkState.NoNetwork))
             {
                 return Session.IsOnline;
             }
@@ -2694,6 +2756,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
                 await TrySyncReceiptProfileAsync(refreshCancellation);
                 // 总部下发的业务开关紧跟在小票资料之后：同样每 4 拍才真正请求一次，且同样要先于订单重试生效。
                 await TrySyncPosSettingsAsync(refreshCancellation);
+                // 收银屏消息每一拍都拉（带指纹，没变化时服务端只回一个标记）；同样先于订单重试，消息要尽快上屏。
+                await TrySyncScreenMessagesAsync(refreshCancellation);
                 // 促销同样放在订单重试之前：PDA / 后台新建的促销要尽快在收银端生效。
                 await TryRefreshPromotionsAsync(refreshCancellation);
                 await TryAutoRetryPendingOrdersAsync(refreshCancellation);
@@ -2734,7 +2798,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         }
     }
 
-    private bool TryApplyConnectivityState(bool isOnline)
+    /// <param name="isNetworkAvailable">设备有没有网络；null 表示这次没测到（探测本身出错），沿用上一次的结论。</param>
+    private bool TryApplyConnectivityState(bool isOnline, bool? isNetworkAvailable = null)
     {
         lock (_connectivityRefreshSync)
         {
@@ -2743,9 +2808,11 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
                 return false;
             }
 
-            if (Session.IsOnline != isOnline)
+            // 服务器连得上就一定有网络；连不上时才采用设备网络的探测结果。
+            var networkAvailable = isOnline || (isNetworkAvailable ?? Session.IsNetworkAvailable);
+            if (Session.IsOnline != isOnline || Session.IsNetworkAvailable != networkAvailable)
             {
-                Session = Session with { IsOnline = isOnline };
+                Session = Session with { IsOnline = isOnline, IsNetworkAvailable = networkAvailable };
             }
         }
 
@@ -3461,6 +3528,15 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             await ExecuteCardRecoveryPostResultStepAsync(
                 "pending-sync-refresh",
                 RefreshPendingSyncAsync);
+            if (result.Order is { ActualAmount: < 0m } recoveredRefund)
+            {
+                // 中文注释：从恢复中心补完成的退款，和正常完成的退款一样自动出退款小票（含退款券券面）。
+                // 排在界面收尾和待同步刷新之后：打印慢或失败只在状态栏留提示，不影响已经落库的退款。
+                await ExecuteCardRecoveryPostResultStepAsync(
+                    "refund-receipt-print",
+                    () => PrintAutomaticallyAfterPaymentAsync(recoveredRefund));
+            }
+
             return;
         }
 
@@ -3579,6 +3655,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         ExpireEmergencySessionIfNeeded(now);
         _ = AutoLogoutAfterDailyCloseSafeAsync(now);
         _ = RunScheduledRestartIfDueSafeAsync(now);
+        _ = RunNightlyHibernateIfDueSafeAsync(now);
     }
 
     /// <summary>日结保存成功后由日结页调用：安排稍后自动登出当前收银员，返回等待时间；没有收银员登录时返回 null。</summary>
@@ -4264,8 +4341,9 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     }
 
     /// <summary>
-    /// 收款完成后的自动打印：不含卡、不含代金券的普通销售/退款不自动打印；
-    /// 刷卡退款自动出普通小票；用了代金券（付款或退成退款券）的单子先自动出普通小票，再出退款券券面/余额凭证。
+    /// 收款完成后的自动打印：不含卡、不含代金券的普通销售不自动打印；
+    /// 退款一律自动出退款小票（刷卡、现金、退成退款券都出），退成退款券的再逐张出券面；
+    /// 用代金券付款的销售先自动出普通小票，再出余额凭证。
     /// 返回本次是否有自动打印把结果（成功或失败）写到了状态栏，供随后的待同步刷新判断能否覆盖状态栏。
     /// </summary>
     private async Task<bool> PrintAutomaticallyAfterPaymentAsync(LocalOrder order)
@@ -4314,6 +4392,16 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
                     () => PrintAsync(
                         ReceiptQueryService.CreateReceipt(order),
                         ReceiptPrintReason.VoucherOrderAuto));
+            }
+            else
+            {
+                // 中文注释：其余退款（纯现金退款）也自动出退款小票：钱已经退给客人，双方都要留退款凭证，
+                // 不能靠收银员记得去点成功卡片上的「打印小票」。
+                await ExecutePaymentCompletionFollowUpAsync(
+                    "refund-receipt-print",
+                    () => PrintAsync(
+                        ReceiptQueryService.CreateReceipt(order),
+                        ReceiptPrintReason.RefundAuto));
             }
 
             // 代金券买的商品须退代金券后，刷卡/现金 + 退款券的混合退款变得常见；每张退款券都要能扫码使用。
@@ -4527,6 +4615,22 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         }
     }
 
+    // 中文注释：分期中心还款、取消分期、交易记录修改商品行完成后自动出一张最新的分期小票。
+    // 和付款页完成分期时一样用 InstallmentAuto：属于系统完成交易的一部分，不检查「补打上一张」权限。
+    // 小票按本地最新快照生成，带当前状态、还款历史和余额，所以取消或修改后也能看出变化。
+    private async Task PrintInstallmentReceiptAutomaticallyAsync(Guid installmentGuid)
+    {
+        var order = await _installmentOrderService.GetLocalOrderAsync(installmentGuid);
+        if (order is null)
+        {
+            return;
+        }
+
+        await PrintReceiptWithShellPermissionAsync(
+            InstallmentReceiptMapper.CreateReceipt(order),
+            ReceiptPrintReason.InstallmentAuto);
+    }
+
     private async Task<string?> PrintInstallmentRefundVouchersAfterCancelAsync(Guid installmentGuid)
     {
         var order = await _installmentOrderService.GetLocalOrderAsync(installmentGuid);
@@ -4637,7 +4741,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             ReceiptPrintReason.InstallmentAuto or
             ReceiptPrintReason.VoucherRefundAuto or
             ReceiptPrintReason.VoucherBalanceAuto or
-            ReceiptPrintReason.VoucherOrderAuto;
+            ReceiptPrintReason.VoucherOrderAuto or
+            ReceiptPrintReason.RefundAuto;
         if (isAutomatic)
         {
             return await _receiptCoordinator.PrintReceiptAsync(receipt, reason);

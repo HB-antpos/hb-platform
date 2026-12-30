@@ -21,12 +21,18 @@ import {
 import {
   POS_SETTING_KEYS,
   type PosSettingsSyncResult,
+  type PosSettingsTrySetResult,
   type PosSettingsView,
 } from "@hb/pos-sync/features/pos-settings/pos-settings-service";
 import { isTrustedLocalHbposApiOrigin } from "@hb/pos-domain/core/security/pos-api-addresses";
 import { RECEIPT_TERMS_TEXT_MAX_LENGTH } from "@hb/pos-receipt-core/features/receipts/receipt-terms-text";
+import { reportSwallowedError } from "@/core/logging/swallowed-error-log";
 import type { CatalogRefreshState } from "@/features/catalog/catalog-refresh-coordinator";
 import { parseDeviceActivationCode } from "@/core/security/device-activation-code";
+import type {
+  SquareDirectRefreshResult,
+  SquareDirectView,
+} from "@/features/payments/square/direct";
 import type {
   PendingWorkBlocker,
   PendingWorkSnapshot,
@@ -39,7 +45,13 @@ import {
 } from "./payment-method-settings";
 
 export type SettingsPane =
-  "general" | "payments" | "peripherals" | "device" | "hardware";
+  | "general"
+  | "payments"
+  | "peripherals"
+  | "device"
+  // 安卓平板「远程协助」独立页签；iPad 没有该服务，导航里不会出现。
+  | "remote-assist"
+  | "hardware";
 
 export type PaymentEnvironment = "Sandbox" | "Production";
 /**
@@ -415,6 +427,8 @@ export type SettingsPrinterDevice = Readonly<{
   name: string;
   transport: string;
   preferred: boolean;
+  /** 经典蓝牙是否已在系统里配对；其它通道没有这个字段。 */
+  paired?: boolean;
 }>;
 
 export const SETTINGS_PRINTER_TEST_OUTCOME_UNKNOWN =
@@ -431,7 +445,7 @@ export type SettingsClearSavedPrinterResult = Readonly<{
 }>;
 
 export type SettingsScannerTestResult = Readonly<{
-  source: "camera" | "hid";
+  source: "camera" | "hid" | "ble";
   value: string;
 }>;
 
@@ -467,6 +481,11 @@ export type SettingsDangerousConfirmation =
       currentStoreCode: string;
       preview: SettingsDeviceActivationPreview;
       terminalName?: string;
+      /**
+       * 强行换店：跳过本机全部待处理阻断（仍在本机、不删除）。只能从「被本地数据挡住」
+       * 的检查结果进入；blockers 是确认框里展示给收银员的那份清单。
+       */
+      force?: Readonly<{ blockers: readonly PendingWorkBlocker[] }>;
     }>
   | Readonly<{ kind: "reset-device-registration" }>
   | Readonly<{ kind: "restart-app" }>;
@@ -527,11 +546,30 @@ export interface SettingsPosSettingsPort {
   load(): Promise<PosSettingsView>;
   /** 永不 reject；结果状态直接映射为设置页状态文案。 */
   syncNow(): Promise<PosSettingsSyncResult>;
+  /**
+   * 「客显小票二维码」开关：即点即存，由同步服务先过总部策略（在线锁定 → locked，不写任何内容）。
+   * 可选：本构建不支持该功能时缺省，设置页不显示这一行。
+   */
+  setCustomerDisplayReceiptQr?(enabled: boolean): Promise<PosSettingsTrySetResult>;
+}
+
+/**
+ * Square 直连的本机开关和状态。缺省 = 没有接直连，设置页不显示这一块。
+ * 视图里没有令牌；令牌只在网关和加密存储之间流动。
+ */
+export interface SettingsSquareDirectPort {
+  load(): Promise<SquareDirectView>;
+  subscribe(listener: () => void): () => void;
+  /** 组合根在互斥临界区内复核权限、会话与未决支付后保存；关闭会立即删掉令牌。 */
+  setEnabled(enabled: boolean, signal: AbortSignal): Promise<void>;
+  /** 向 POS API 重新领取令牌，顺带得知总部开关；不 reject。 */
+  refresh(): Promise<SquareDirectRefreshResult>;
 }
 
 export interface SettingsControlPort {
   /** 总部下发的收银端设置（可选）。 */
   posSettings?: SettingsPosSettingsPort | undefined;
+  squareDirect?: SettingsSquareDirectPort | undefined;
   squareSetup?: SettingsSquareSetupControlPort | undefined;
   /** 只允许读取 health；配对必须经过 executeDangerousAction。 */
   linklySetup?: SettingsLinklySetupReadPort | undefined;
@@ -596,6 +634,19 @@ export interface SettingsControlPort {
   ): Promise<void>;
   testExternalDisplay(signal: AbortSignal): Promise<void>;
   checkForAppUpdate(signal: AbortSignal): Promise<SettingsAppUpdateSnapshot>;
+  /**
+   * 可选：远程协助安装结束后记一条员工审计（REMOTE_MAINTENANCE_INSTALL）。
+   * 实现必须旁路尽力写，绝不抛错改变安装结果；缺省表示本运行时不记。
+   */
+  recordRemoteMaintenanceInstall?:
+    | ((
+        input: Readonly<{
+          outcome: "Succeeded" | "Failed";
+          result: "installer-opened" | "failed";
+          error?: unknown;
+        }>,
+      ) => Promise<void>)
+    | undefined;
 
   /**
    * 组合根必须在一个互斥临界区内重新读取活动购物车、待同步销售/退款、
@@ -685,6 +736,9 @@ export type SettingsStatusCode =
   | "printer-test-failed"
   | "printer-test-passed"
   | "printer-test-unknown"
+  | "printer-usb-not-found"
+  | "printer-pairing-required"
+  | "printer-usb-permission-denied"
   | "receipt-profile-load-failed"
   | "receipt-profile-loaded"
   | "receipt-profile-not-published"
@@ -698,7 +752,11 @@ export type SettingsStatusCode =
   | "restart-failed"
   | "safety-check-failed"
   | "scanner-test-failed"
-  | "scanner-test-passed";
+  | "scanner-test-passed"
+  | "square-direct-hq-disabled"
+  | "square-direct-off"
+  | "square-direct-on"
+  | "square-direct-refresh-failed";
 
 export type SettingsState = Readonly<{
   access: SettingsAccess;
@@ -730,6 +788,8 @@ export type SettingsState = Readonly<{
   printer: ReceiptPrinterSettings;
   printerDevices: readonly SettingsPrinterDevice[];
   square: SettingsSquareSnapshot;
+  /** Square 直连状态；null = 没有接直连，或还没读到。 */
+  squareDirect: SquareDirectView | null;
   squareDraft: SettingsPaymentDraft["square"];
   squareDeviceCodeNameDraft: string;
   squareSetup: SettingsSquareSetupState;
@@ -753,6 +813,8 @@ export class SettingsPresenter {
   private deviceReregistrationCommittedUnsubscribe: () => void =
     () => undefined;
   private posSettingsUnsubscribe: () => void = () => undefined;
+  private squareDirectUnsubscribe: () => void = () => undefined;
+  private squareDirectGeneration = 0;
   private state: SettingsState;
   private destroyed = false;
   private loadGeneration = 0;
@@ -817,6 +879,8 @@ export class SettingsPresenter {
     this.deviceReregistrationCommittedUnsubscribe = () => undefined;
     this.posSettingsUnsubscribe();
     this.posSettingsUnsubscribe = () => undefined;
+    this.squareDirectUnsubscribe();
+    this.squareDirectUnsubscribe = () => undefined;
     this.lifetime.abort();
     this.listeners.clear();
   }
@@ -896,6 +960,9 @@ export class SettingsPresenter {
         statusCode: null,
         terminalNameDraft: snapshot.device.terminalName,
       });
+      this.subscribeSquareDirect();
+      await this.reloadSquareDirect();
+      if (!this.isCurrentLoad(generation)) return;
       if (
         this.options.port.linklySetup &&
         this.state.access.canConfigurePayments
@@ -906,7 +973,9 @@ export class SettingsPresenter {
           true,
         );
       }
-    } catch {
+    } catch (error) {
+      // 中文注释：设置页读取失败只显示「载入失败」，原始异常写中心日志供排查。
+      reportSettingsFailure("load", "load-failed", error);
       if (!this.isCurrentLoad(generation)) return;
       this.patch({ kind: "failed", statusCode: "load-failed" });
     }
@@ -948,7 +1017,8 @@ export class SettingsPresenter {
             ? "api-health-check-passed"
             : "api-health-check-failed",
         });
-      } catch {
+      } catch (error) {
+        reportSettingsFailure("test-api-address", "api-health-check-failed", error);
         this.patch({ statusCode: "api-health-check-failed" });
       }
     });
@@ -1322,6 +1392,7 @@ export class SettingsPresenter {
       ) {
         return;
       }
+      reportSettingsFailure("load-square-device-codes", null, error, { environment });
       this.patch({
         squareSetup: Object.freeze({
           ...this.state.squareSetup,
@@ -1407,6 +1478,7 @@ export class SettingsPresenter {
         ) {
           return;
         }
+        reportSettingsFailure("create-square-device-code", null, error, { environment });
         this.patch({
           squareSetup: Object.freeze({
             ...this.state.squareSetup,
@@ -1502,6 +1574,7 @@ export class SettingsPresenter {
       ) {
         return;
       }
+      reportSettingsFailure("refresh-square-device-code", null, error, { environment });
       this.patch({
         squareSetup: Object.freeze({
           ...this.state.squareSetup,
@@ -1716,7 +1789,8 @@ export class SettingsPresenter {
       let result: SettingsReceiptProfileSyncResult;
       try {
         result = await sync.call(this.options.port, this.lifetime.signal);
-      } catch {
+      } catch (error) {
+        reportSettingsFailure("sync-receipt-profile", "receipt-profile-sync-failed", error);
         this.patch({ statusCode: "receipt-profile-sync-failed" });
         return;
       }
@@ -1751,7 +1825,8 @@ export class SettingsPresenter {
               ? "receipt-profile-synced"
               : "receipt-profile-up-to-date",
         });
-      } catch {
+      } catch (error) {
+        reportSettingsFailure("apply-synced-receipt-profile", "receipt-profile-sync-invalid", error);
         this.patch({ statusCode: "receipt-profile-sync-invalid" });
       }
     });
@@ -1771,7 +1846,8 @@ export class SettingsPresenter {
         profile = await this.options.port.loadReceiptProfile(
           this.lifetime.signal,
         );
-      } catch {
+      } catch (error) {
+        reportSettingsFailure("load-receipt-profile", "receipt-profile-load-failed", error);
         this.patch({ statusCode: "receipt-profile-load-failed" });
         return;
       }
@@ -1799,7 +1875,8 @@ export class SettingsPresenter {
           },
           statusCode: "receipt-profile-loaded",
         });
-      } catch {
+      } catch (error) {
+        reportSettingsFailure("apply-receipt-profile", "receipt-profile-load-failed", error);
         this.patch({ statusCode: "receipt-profile-load-failed" });
       }
     });
@@ -1860,17 +1937,48 @@ export class SettingsPresenter {
             });
             return;
           }
-          const code = error instanceof Error ? error.message : "";
-          this.patch({ statusCode: code === "SETTINGS_PERMISSION_DENIED"
-            ? "permission-required"
-            : code === "PAYMENT_METHOD_SETTINGS_BLOCKED"
-              ? "payment-method-settings-blocked"
-              : code === "PAYMENT_METHOD_SETTINGS_UNAVAILABLE"
-                ? "payment-method-settings-unavailable"
-                : "payment-settings-save-failed" });
+          // 中文注释：总部锁定属预期提示不上报；其余保存失败把原始异常写中心日志。
+          reportSettingsFailure("save-payment-methods", null, error);
+          this.patch({ statusCode: paymentMethodFailureStatus(error) });
         }
       }
     });
+  }
+
+  /**
+   * 「直接连接 Square」本机开关：即点即存，不走草稿。
+   * 打开后接着领一次令牌，当场就能看到总部有没有给这家店打开。
+   */
+  public setSquareDirectEnabled(enabled: boolean): Promise<void> {
+    if (!this.requirePermission(this.state.access.canConfigurePayments) || !this.canEdit()) return Promise.resolve();
+    const port = this.options.port.squareDirect;
+    if (!port || this.catalogRefreshRunning()) {
+      this.patch({ statusCode: "safety-check-failed" });
+      return Promise.resolve();
+    }
+    return this.runAction(async () => {
+      try {
+        await port.setEnabled(enabled, this.lifetime.signal);
+      } catch (error) {
+        reportSettingsFailure("save-square-direct", null, error, { enabled });
+        await this.reloadSquareDirect();
+        this.patch({ statusCode: paymentMethodFailureStatus(error) });
+        return;
+      }
+      if (enabled) {
+        await this.refreshSquareDirectCredential(port);
+      } else {
+        await this.reloadSquareDirect();
+        this.patch({ statusCode: "square-direct-off" });
+      }
+    });
+  }
+
+  /** 「重新检查」：重新领令牌，并更新总部开关和待登记笔数。 */
+  public refreshSquareDirect(): Promise<void> {
+    if (!this.requirePermission(this.state.access.canConfigurePayments) || !this.canEdit()) return Promise.resolve();
+    const port = this.options.port.squareDirect;
+    return port ? this.runAction(() => this.refreshSquareDirectCredential(port)) : Promise.resolve();
   }
 
   /** 付款方式分区「立即同步」总部设置；结果映射为状态文案，视图由订阅自动刷新。 */
@@ -1887,7 +1995,8 @@ export class SettingsPresenter {
       let result: PosSettingsSyncResult;
       try {
         result = await port.syncNow();
-      } catch {
+      } catch (error) {
+        reportSettingsFailure("sync-pos-settings", "pos-settings-sync-failed", error);
         this.patch({ statusCode: "pos-settings-sync-failed" });
         return;
       }
@@ -2082,6 +2191,7 @@ export class SettingsPresenter {
         loadGeneration,
         generation,
       )) return;
+      reportSettingsFailure("select-linkly-terminal", null, error, { environment });
       let authoritative: SettingsLinklyTerminalSelectionSnapshot | null = null;
       if (setup.readTerminals) {
         try {
@@ -2177,6 +2287,7 @@ export class SettingsPresenter {
       });
     }).catch((error) => {
       if (isAbortError(error) || !this.isCurrentLinklyTerminalScope(terminal, generation)) return;
+      reportSettingsFailure("test-linkly-terminal-connection", null, error);
       this.patchLinklyConnectionTest(key, {
         key,
         terminalId: terminal.terminalId,
@@ -2344,6 +2455,7 @@ export class SettingsPresenter {
         this.patch({ statusCode: "payment-test-passed" });
       } catch (error) {
         if (!isCurrentLinklyTest()) return;
+        reportSettingsFailure("test-payment-provider", null, error, { provider: testProvider });
         if (linklyTestEnvironment && this.state.linklySetup) {
           this.patch({
             linklySetup: updateLinklyLogonTest(
@@ -2378,7 +2490,8 @@ export class SettingsPresenter {
           printer: settings,
           statusCode: "printer-settings-saved",
         });
-      } catch {
+      } catch (error) {
+        reportSettingsFailure("save-printer", "printer-settings-save-failed", error);
         this.patch({ statusCode: "printer-settings-save-failed" });
       }
     });
@@ -2402,6 +2515,7 @@ export class SettingsPresenter {
           statusCode: "printer-scan-finished",
         });
       } catch (error) {
+        reportSettingsFailure("scan-printers", printerScanFailureStatus(error), error);
         this.patch({
           statusCode: printerScanFailureStatus(error),
         });
@@ -2424,8 +2538,9 @@ export class SettingsPresenter {
           normalizedId,
           this.lifetime.signal,
         );
-      } catch {
-        this.patch({ statusCode: "printer-connect-failed" });
+      } catch (error) {
+        reportSettingsFailure("connect-printer", printerConnectFailureStatus(error), error);
+        this.patch({ statusCode: printerConnectFailureStatus(error) });
         return;
       }
 
@@ -2433,6 +2548,8 @@ export class SettingsPresenter {
         normalizePrinterSettings({
           ...this.state.printer,
           peripheralId: normalizedId,
+          // 钱箱接在小票打印机上：手动连接打印机后默认打开钱箱；没接钱箱的门店可再关掉并保存。
+          drawerEnabled: true,
         }),
         this.state.device.storeCode,
       );
@@ -2449,7 +2566,8 @@ export class SettingsPresenter {
           this.lifetime.signal,
         );
         this.patch({ statusCode: "printer-connected" });
-      } catch {
+      } catch (error) {
+        reportSettingsFailure("save-printer-after-connect", "printer-connected-save-failed", error);
         // 硬件连接已经成立；保存失败时保留真实连接态与 draft，供用户明确重试保存。
         this.patch({ statusCode: "printer-connected-save-failed" });
       }
@@ -2469,7 +2587,8 @@ export class SettingsPresenter {
           ),
           this.lifetime.signal,
         );
-      } catch {
+      } catch (error) {
+        reportSettingsFailure("save-printer-before-test", "printer-test-failed", error);
         this.patch({ statusCode: "printer-test-failed" });
         return;
       }
@@ -2477,6 +2596,11 @@ export class SettingsPresenter {
         await this.options.port.testPrinter(this.lifetime.signal);
         this.patch({ statusCode: "printer-test-passed" });
       } catch (error) {
+        reportSettingsFailure(
+          "test-printer",
+          isPrinterTestOutcomeUnknown(error) ? "printer-test-unknown" : "printer-test-failed",
+          error,
+        );
         this.patch({
           statusCode: isPrinterTestOutcomeUnknown(error)
             ? "printer-test-unknown"
@@ -2505,7 +2629,8 @@ export class SettingsPresenter {
           ),
           this.lifetime.signal,
         );
-      } catch {
+      } catch (error) {
+        reportSettingsFailure("save-printer-before-drawer-test", "cash-drawer-test-failed", error);
         this.patch({ statusCode: "cash-drawer-test-failed" });
         return;
       }
@@ -2515,7 +2640,8 @@ export class SettingsPresenter {
           this.lifetime.signal,
         );
         this.patch({ statusCode: cashDrawerTestStatus(result) });
-      } catch {
+      } catch (error) {
+        reportSettingsFailure("test-cash-drawer", "cash-drawer-test-failed", error);
         this.patch({ statusCode: "cash-drawer-test-failed" });
       }
     });
@@ -2540,6 +2666,8 @@ export class SettingsPresenter {
           normalizePrinterSettings({
             ...this.state.printer,
             peripheralId: null,
+            // 与组合层持久化一致：清除打印机同时关掉钱箱，草稿不能留下「有钱箱没打印机」。
+            drawerEnabled: false,
           }),
           this.state.device.storeCode,
         );
@@ -2555,7 +2683,8 @@ export class SettingsPresenter {
           printer,
           statusCode: "printer-cleared-disconnect-failed",
         });
-      } catch {
+      } catch (error) {
+        reportSettingsFailure("clear-saved-printer", "printer-clear-failed", error);
         // 持久化失败时组合层不会断开，旧 ID 与当前硬件状态都必须保留。
         this.patch({ statusCode: "printer-clear-failed" });
       }
@@ -2584,7 +2713,8 @@ export class SettingsPresenter {
           },
           statusCode: "scanner-test-passed",
         });
-      } catch {
+      } catch (error) {
+        reportSettingsFailure("test-scanner", "scanner-test-failed", error);
         this.patch({ statusCode: "scanner-test-failed" });
       }
     });
@@ -2604,9 +2734,48 @@ export class SettingsPresenter {
           externalDisplay: { ...this.state.externalDisplay, enabled },
           statusCode: "display-setting-saved",
         });
-      } catch {
+      } catch (error) {
+        reportSettingsFailure("set-external-display", "display-setting-failed", error, { enabled });
         this.patch({ statusCode: "display-setting-failed" });
       }
+    });
+  }
+
+  /**
+   * 「客显小票二维码」开关（外设 → 客显）：即点即存，不走草稿。
+   * 开关值以总部设置视图里的生效值为准（state.posSettings），保存后随视图订阅刷新。
+   */
+  public setCustomerDisplayReceiptQrEnabled(enabled: boolean): Promise<void> {
+    if (!this.requirePermission(this.state.access.canManageCustomerDisplay)) {
+      return Promise.resolve();
+    }
+    const port = this.options.port.posSettings;
+    const set = port?.setCustomerDisplayReceiptQr;
+    if (!port || !set) return Promise.resolve();
+    // 防御：总部在线锁定的项即使界面漏灰显也不能改。
+    if (this.isPosSettingLocked(POS_SETTING_KEYS.customerDisplayReceiptQr)) {
+      this.patch({ statusCode: "pos-settings-managed" });
+      return Promise.resolve();
+    }
+    return this.runAction(async () => {
+      let result: PosSettingsTrySetResult;
+      try {
+        result = await set.call(port, enabled);
+      } catch (error) {
+        reportSettingsFailure("set-receipt-qr-display", "display-setting-failed", error, { enabled });
+        if (!this.destroyed) this.patch({ statusCode: "display-setting-failed" });
+        return;
+      }
+      if (this.destroyed) return;
+      this.patch({
+        posSettings: port.getView(),
+        statusCode:
+          result.outcome === "applied"
+            ? "display-setting-saved"
+            : result.outcome === "locked"
+              ? "pos-settings-managed"
+              : "display-setting-failed",
+      });
     });
   }
 
@@ -2618,7 +2787,8 @@ export class SettingsPresenter {
       try {
         await this.options.port.testExternalDisplay(this.lifetime.signal);
         this.patch({ statusCode: "display-test-passed" });
-      } catch {
+      } catch (error) {
+        reportSettingsFailure("test-external-display", "display-test-failed", error);
         this.patch({ statusCode: "display-test-failed" });
       }
     });
@@ -2641,7 +2811,8 @@ export class SettingsPresenter {
           catalog,
           statusCode: "catalog-downloaded",
         });
-      } catch {
+      } catch (error) {
+        reportSettingsFailure("download-catalog", "catalog-download-failed", error);
         if (this.destroyed) return;
         this.patch({ statusCode: "catalog-download-failed" });
       }
@@ -2652,6 +2823,78 @@ export class SettingsPresenter {
     });
     this.catalogRefreshInFlight = operation;
     return operation;
+  }
+
+  /**
+   * 目录重置与「下载并安全启用」一样交给应用级协调器在后台执行：确认后立即关闭弹窗，
+   * 收银员可以离开设置页继续收银。全量目录写入暂存区，现用快照照常服务扫码，写完才切换；
+   * 进度由目录卡片上的协调器状态展示。安全检查仍在 executeDangerousAction 内完成，
+   * 被阻断时以状态条提示，与原先弹窗内等待的结果一致。
+   */
+  private startCatalogResetInBackground(
+    confirmation: Extract<SettingsDangerousConfirmation, { kind: "reset-catalog" }>,
+  ): Promise<void> {
+    if (this.catalogRefreshInFlight) {
+      this.patch({ confirmation: null, statusCode: "safety-check-failed" });
+      return this.catalogRefreshInFlight;
+    }
+    // 目录任务由应用级协调器持有；页面销毁不能中止其 signal（与 downloadCatalog 一致）。
+    const signal = new AbortController().signal;
+    this.patch({ confirmation: null, statusCode: null });
+    const operation = (async () => {
+      try {
+        const result = await this.options.port.executeDangerousAction(
+          confirmation,
+          signal,
+          undefined,
+        );
+        if (this.destroyed) return;
+        if (result.status === "blocked") {
+          this.patch({
+            statusCode:
+              result.reason === "candidate-unreachable"
+                ? "safety-check-failed"
+                : result.reason,
+          });
+          return;
+        }
+        if (result.status !== "completed" || result.kind !== "reset-catalog") {
+          throw new Error("unexpected catalog reset result");
+        }
+        this.patch({
+          catalog: normalizeCatalog(result.catalog),
+          statusCode: "catalog-reset",
+        });
+      } catch (error) {
+        reportSettingsFailure("reset-catalog", "catalog-reset-failed", error);
+        if (this.destroyed) return;
+        this.patch({ statusCode: dangerousActionFailureCode(confirmation.kind) });
+      }
+    })().finally(() => {
+      if (this.catalogRefreshInFlight === operation) {
+        this.catalogRefreshInFlight = null;
+      }
+    });
+    this.catalogRefreshInFlight = operation;
+    return operation;
+  }
+
+  /**
+   * 远程协助卡片安装结束后调用：只记员工审计，不改变页面状态；
+   * 端口缺失或写入失败一律忽略。
+   */
+  public async recordRemoteMaintenanceInstall(
+    input: Readonly<{
+      outcome: "Succeeded" | "Failed";
+      result: "installer-opened" | "failed";
+      error?: unknown;
+    }>,
+  ): Promise<void> {
+    try {
+      await this.options.port.recordRemoteMaintenanceInstall?.(input);
+    } catch {
+      // 旁路审计不能影响安装结果或设置页状态。
+    }
   }
 
   public checkForAppUpdate(): Promise<void> {
@@ -2667,7 +2910,8 @@ export class SettingsPresenter {
           appUpdate,
           statusCode: "app-update-checked",
         });
-      } catch {
+      } catch (error) {
+        reportSettingsFailure("check-app-update", "app-update-check-failed", error);
         this.patch({ statusCode: "app-update-check-failed" });
       }
     });
@@ -2747,7 +2991,8 @@ export class SettingsPresenter {
           deviceReregistrationPreflight: Object.freeze({ kind: "idle" }),
           statusCode: null,
         });
-      } catch {
+      } catch (error) {
+        reportSettingsFailure("preview-device-activation", "device-activation-preview-failed", error);
         this.patch({
           deviceActivationPreview: null,
           deviceReregistrationPreflight: Object.freeze({ kind: "idle" }),
@@ -2822,7 +3067,8 @@ export class SettingsPresenter {
           deviceReregistrationPreflight: Object.freeze({ kind: "failed" }),
           statusCode: "safety-check-failed",
         });
-      } catch {
+      } catch (error) {
+        reportSettingsFailure("preflight-device-reregistration", "safety-check-failed", error);
         this.patch({
           confirmation: null,
           deviceReregistrationPreflight: Object.freeze({ kind: "failed" }),
@@ -2830,6 +3076,49 @@ export class SettingsPresenter {
         });
       }
     });
+  }
+
+  /**
+   * 「强行换店」：只在检查结果为「被本地数据挡住」时可用，弹出带跳过清单的二次确认。
+   * 确认后由控制层跳过本地阻断直接换店，跳过的类别与数量写进换店审计。
+   */
+  public requestForcedDeviceReregistration(): boolean {
+    if (this.catalogRefreshRunning()) {
+      this.patch({
+        confirmation: null,
+        deviceReregistrationPreflight: Object.freeze({ kind: "failed" }),
+        statusCode: "safety-check-failed",
+      });
+      return false;
+    }
+    if (!this.requirePermission(this.state.access.canReregisterDevice)) {
+      return false;
+    }
+    const preflight = this.state.deviceReregistrationPreflight;
+    if (preflight.kind !== "blocked") return false;
+    const activationCode = parseDeviceActivationCode(
+      this.state.deviceActivationCodeDraft,
+    );
+    const preview = this.state.deviceActivationPreview;
+    const terminalName = this.state.terminalNameDraft.trim();
+    if (!activationCode || !preview || preview.activationCode !== activationCode) {
+      this.patch({
+        confirmation: null,
+        deviceReregistrationPreflight: Object.freeze({ kind: "idle" }),
+        statusCode: "invalid-device-registration",
+      });
+      return false;
+    }
+    return this.requestConfirmation(
+      Object.freeze({
+        kind: "reregister-device" as const,
+        activationCode,
+        currentStoreCode: this.state.device.storeCode,
+        preview,
+        ...(terminalName ? { terminalName } : {}),
+        force: Object.freeze({ blockers: preflight.blockers }),
+      }),
+    );
   }
 
   public dismissDeviceReregistrationPreflight(): void {
@@ -2889,6 +3178,9 @@ export class SettingsPresenter {
         statusCode: "safety-check-failed",
       });
       return Promise.resolve();
+    }
+    if (confirmation.kind === "reset-catalog") {
+      return this.startCatalogResetInBackground(confirmation);
     }
     return this.runAction(async () => {
       try {
@@ -3043,17 +3335,7 @@ export class SettingsPresenter {
           );
           return;
         }
-        if (
-          confirmation.kind === "reset-catalog" &&
-          result.kind === "reset-catalog"
-        ) {
-          this.patch({
-            catalog: normalizeCatalog(result.catalog),
-            confirmation: null,
-            statusCode: "catalog-reset",
-          });
-          return;
-        }
+        // reset-catalog 已在上方转入 startCatalogResetInBackground，不再走弹窗内等待。
         if (confirmation.kind === "reset-device-registration") {
           this.patch({
             confirmation: null,
@@ -3069,6 +3351,7 @@ export class SettingsPresenter {
               : "app-restart-requested",
         });
       } catch (error) {
+        reportSettingsFailure("confirm-dangerous-action", null, error, { kind: confirmation.kind });
         if (confirmation.kind === "assign-linkly-terminal") {
           const statusCode = linklyTerminalSelectionFailureStatus(error);
           this.patch({
@@ -3293,6 +3576,7 @@ export class SettingsPresenter {
       ) {
         return;
       }
+      reportSettingsFailure("load-square-devices", null, error, { environment });
       this.patch({
         squareSetup: Object.freeze({
           ...this.state.squareSetup,
@@ -3446,6 +3730,7 @@ export class SettingsPresenter {
       ) {
         return;
       }
+      reportSettingsFailure("load-linkly-setup", "linkly-health-load-failed", error, { environment });
       this.patch({
         linklySetup: Object.freeze({
           ...this.state.linklySetup!,
@@ -3588,12 +3873,52 @@ export class SettingsPresenter {
     );
   }
 
+  private async refreshSquareDirectCredential(port: SettingsSquareDirectPort): Promise<void> {
+    let outcome: SquareDirectRefreshResult["outcome"] = "failed";
+    try {
+      ({ outcome } = await port.refresh());
+    } catch (error) {
+      reportSettingsFailure("refresh-square-direct", "square-direct-refresh-failed", error);
+    }
+    await this.reloadSquareDirect();
+    this.patch({
+      statusCode:
+        outcome === "refreshed"
+          ? "square-direct-on"
+          : outcome === "disabled"
+            ? "square-direct-hq-disabled"
+            : "square-direct-refresh-failed",
+    });
+  }
+
+  private subscribeSquareDirect(): void {
+    const port = this.options.port.squareDirect;
+    if (!port || this.destroyed) return;
+    this.squareDirectUnsubscribe();
+    this.squareDirectUnsubscribe = port.subscribe(() => void this.reloadSquareDirect());
+  }
+
+  /** 读取要查加密存储，是异步的：连续几次变化时只采用最后一次读到的，读不到就保留原来的。 */
+  private async reloadSquareDirect(): Promise<void> {
+    const port = this.options.port.squareDirect;
+    if (!port || this.destroyed) return;
+    const generation = ++this.squareDirectGeneration;
+    try {
+      const squareDirect = await port.load();
+      if (generation === this.squareDirectGeneration) this.patch({ squareDirect });
+    } catch (error) {
+      reportSettingsFailure("load-square-direct", null, error);
+    }
+  }
+
   private async loadPosSettingsView(): Promise<PosSettingsView | null> {
     const port = this.options.port.posSettings;
     if (!port) return null;
     try {
       return await port.load();
-    } catch {
+    } catch (error) {
+      // 中文注释：读不到最新总部设置时退回内存视图，原始异常仍写中心日志。
+      reportSettingsFailure("load-pos-settings", null, error);
       return port.getView();
     }
   }
@@ -3650,6 +3975,20 @@ function applyLockedPosSettings(
     if (item?.isLocked) next = Object.freeze({ ...next, [field]: item.value });
   }
   return next;
+}
+
+/** 付款方式和直连开关走同一套保存检查，失败原因也一样。 */
+function paymentMethodFailureStatus(error: unknown): SettingsStatusCode {
+  switch (error instanceof Error ? error.message : "") {
+    case "SETTINGS_PERMISSION_DENIED":
+      return "permission-required";
+    case "PAYMENT_METHOD_SETTINGS_BLOCKED":
+      return "payment-method-settings-blocked";
+    case "PAYMENT_METHOD_SETTINGS_UNAVAILABLE":
+      return "payment-method-settings-unavailable";
+    default:
+      return "payment-settings-save-failed";
+  }
 }
 
 function isPosSettingManagedError(error: unknown): boolean {
@@ -3778,6 +4117,7 @@ function initialState(
     printer,
     printerDevices: Object.freeze([]),
     square,
+    squareDirect: null,
     squareDraft: Object.freeze({
       deviceId: "",
       environment: square.environment,
@@ -4435,6 +4775,20 @@ function isAbortError(error: unknown): boolean {
   );
 }
 
+/**
+ * 设置页吞掉的异常统一写中心日志（类别 settings.diagnostic），只做旁路，不改变界面结果。
+ * 页面关闭 / 切换环境导致的取消（AbortError）属预期，不上报，避免刷屏。
+ */
+function reportSettingsFailure(
+  action: string,
+  errorCode: string | null,
+  error: unknown,
+  context?: Readonly<Record<string, string | number | boolean | null | undefined>>,
+): void {
+  if (isAbortError(error)) return;
+  reportSwallowedError({ area: "settings", action, errorCode, error, context });
+}
+
 function dangerousActionFailureCode(
   kind: SettingsDangerousConfirmation["kind"],
 ): SettingsStatusCode {
@@ -4612,6 +4966,7 @@ function normalizePrinterDevice(
     name: boundedPublicText(device.name, 120),
     transport: boundedPublicText(device.transport, 32),
     preferred: device.preferred === true,
+    ...(typeof device.paired === "boolean" ? { paired: device.paired } : {}),
   });
 }
 
@@ -4621,6 +4976,12 @@ function comparePrinterDevices(
 ): number {
   if (left.preferred !== right.preferred) {
     return left.preferred ? -1 : 1;
+  }
+  // 已插好的 USB 打印机排在蓝牙设备前面，店员不用在一长串附近蓝牙设备里找。
+  const leftUsb = left.transport === "usb";
+  const rightUsb = right.transport === "usb";
+  if (leftUsb !== rightUsb) {
+    return leftUsb ? -1 : 1;
   }
   return compareStableText(left.name, right.name) ||
     compareStableText(left.id, right.id);
@@ -4672,6 +5033,27 @@ function printerScanFailureStatus(error: unknown): SettingsStatusCode {
     PRINTER_BLUETOOTH_RESTRICTED: "printer-bluetooth-restricted",
   };
   return bluetoothStatusByCode[code] ?? "printer-scan-failed";
+}
+
+/** USB 未插好 / 未授权、经典蓝牙未配对时给出能照着做的提示；其余仍是通用的「连接失败」。 */
+function printerConnectFailureStatus(error: unknown): SettingsStatusCode {
+  const code =
+    error && typeof error === "object" && "code" in error && typeof error.code === "string"
+      ? error.code.trim()
+      : "";
+  switch (code) {
+    case "PRINTER_USB_NOT_FOUND":
+    case "PRINTER_USB_DETACHED":
+      return "printer-usb-not-found";
+    case "PRINTER_USB_PERMISSION_DENIED":
+    case "PRINTER_USB_PERMISSION_TIMEOUT":
+      return "printer-usb-permission-denied";
+    // 经典蓝牙未配对时原生层在建立串口连接前就拒绝。
+    case "PRINTER_SPP_PAIRING_REQUIRED":
+      return "printer-pairing-required";
+    default:
+      return "printer-connect-failed";
+  }
 }
 
 function linklyPairFailureStatus(error: unknown): SettingsStatusCode {

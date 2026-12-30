@@ -194,11 +194,11 @@ public sealed class SalesDetailMonthlyProjectionWorker(
             command.CommandTimeout = CommandTimeoutSeconds;
             command.Parameters.Add(dateParameter, SqlDbType.Date).Value = date;
             await command.ExecuteNonQueryAsync(cancellationToken);
-            await transaction.CommitAsync(cancellationToken);
+            await SnapshotTransaction.CommitAsync(transaction, cancellationToken);
         }
         catch
         {
-            try { await transaction.RollbackAsync(cancellationToken); } catch { /* 连接已断时无需再回滚 */ }
+            await SnapshotTransaction.RollbackAsync(connection, transaction);
             throw;
         }
     }

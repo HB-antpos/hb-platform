@@ -18,6 +18,20 @@ public static class FaceStoreMode
     public static bool IsValid(int value) => value is Off or Capture or Match;
 }
 
+/// <summary>
+/// FaceStoreProfile.Engine 取值：这家店的人脸比对用哪个引擎（后台门店档案页可选，用户 2026-12-04 决定）。
+/// 引擎决定人脸发往哪里：腾讯云 = 发往腾讯云人脸识别；本地 = 只在人脸接收服务本机用开源模型比对，不出本机。
+/// </summary>
+public static class FaceStoreEngine
+{
+    /// <summary>跟随人脸接收服务的配置（FaceMatch:Stores:{门店}:Engine，没有则 FaceMatch:Engine）。</summary>
+    public const byte Default = 0;
+    public const byte Tencent = 1;
+    public const byte Local = 2;
+
+    public static bool IsValid(int value) => value is Default or Tencent or Local;
+}
+
 /// <summary>FaceEnrollment.Status 取值。</summary>
 public static class FaceEnrollmentStatus
 {
@@ -90,6 +104,24 @@ public sealed class FaceStoreProfile
 
     /// <summary>自动确认阈值的下限：低于它的非零值不允许保存（0 表示关闭）。</summary>
     public const decimal MinUnwelcomeAutoConfirmScore = 50m;
+
+    /// <summary>
+    /// 比对引擎，见 <see cref="FaceStoreEngine"/>：0 跟随接收服务配置（默认）、1 腾讯云、2 本地引擎。
+    /// 迁移 20261204.001-face-store-profile-engine 新增：tinyint NOT NULL DEFAULT 0，CHECK（0 / 1 / 2）。
+    /// </summary>
+    [SugarColumn(IsNullable = false)]
+    public byte Engine { get; set; }
+
+    /// <summary>命中后员工 App 前台弹出两张照片（按店开关，默认关；关掉只是不弹，通知照发）。迁移 20261224.001。</summary>
+    [SugarColumn(IsNullable = false)]
+    public bool HitPhotoPhoneEnabled { get; set; }
+
+    /// <summary>
+    /// 命中后本店收银设备弹出两张照片（按店开关，默认关）。打开前必须补齐专项律师确认、告示日期、隐私影响评估编号、
+    /// 员工培训日期（用户 2026-12-24 决定），缺一项就不允许保存。迁移 20261224.001。
+    /// </summary>
+    [SugarColumn(IsNullable = false)]
+    public bool HitPhotoPosEnabled { get; set; }
 
     [SugarColumn(IsNullable = true, Length = 200)]
     public string? AllowedSubjects { get; set; }
@@ -396,6 +428,22 @@ public sealed class FaceUnwelcomeEntry
 
     [SugarColumn(IsNullable = true)]
     public DateTime? SecondApprovedAtUtc { get; set; }
+
+    // 以下两列由迁移 20261203.001-face-unwelcome-renewal 新增（接收端不读），用于到期后的宽限期与续期。
+
+    /// <summary>
+    /// 最近一次变成 Active 的时间（批准生效或到期后续期）；从未生效过为空。
+    /// 只有生效过的条目到期后才保留参考照片、允许续期。
+    /// </summary>
+    [SugarColumn(IsNullable = true)]
+    public DateTime? ActivatedAtUtc { get; set; }
+
+    /// <summary>
+    /// 条目失效后腾讯云人员删除完成的时间；为空表示还没删（或条目仍有效）。
+    /// 宽限期内照片还在，靠它区分「人员已删、只剩照片」，后台任务不必每轮重复调用腾讯云；续期成功后清空。
+    /// </summary>
+    [SugarColumn(IsNullable = true)]
+    public DateTime? PersonDeletedAtUtc { get; set; }
 }
 
 /// <summary>命中的复核任务（接收端写入）；员工命中不建任务。</summary>
@@ -447,4 +495,11 @@ public sealed class FaceMatchTask
     /// <summary>主 API 后台任务发出命中提示后写入；为空表示还没发。</summary>
     [SugarColumn(IsNullable = true)]
     public DateTime? NotifiedAtUtc { get; set; }
+
+    /// <summary>
+    /// 离上一次拍到同一个人不超过 30 分钟时，并入的那条命中（永远指向最早那条，不会一条接一条）。
+    /// 并入的任务不单独提醒，结论跟随主任务。迁移 20261224.001 新增，可空。
+    /// </summary>
+    [SugarColumn(IsNullable = true, Length = 32)]
+    public string? MergedIntoTaskId { get; set; }
 }

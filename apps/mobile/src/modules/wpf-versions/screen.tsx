@@ -7,7 +7,14 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { Linking, Pressable, ScrollView, StyleSheet, View } from "react-native";
+import {
+  Alert,
+  Linking,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  View,
+} from "react-native";
 import QRCode from "react-native-qrcode-svg";
 import {
   ActivityIndicator,
@@ -27,7 +34,6 @@ import {
   TextInput,
 } from "react-native-paper";
 import { useAppTranslation } from "@/shared/i18n/use-app-translation";
-import { BUSINESS_UI } from "@/components/ui/business-ui";
 import { BusinessSheet } from "@/components/ui/BusinessSheet";
 import { HB_COLORS, HB_RADIUS, HB_SPACING } from "@/shared/theme/tokens";
 import { useAuthStore } from "@/store/auth-store";
@@ -52,17 +58,22 @@ import {
   updateWpfRelease,
 } from "./api";
 import {
+  buildPromotePolicyRequest,
   buildWpfDecisionLadder,
+  canPromoteRelease,
   canSavePolicy,
   compareVersions,
   createLatestRequestGuard,
+  filterStoresByKeyword,
   formatFileSize,
   getErrorMessage,
   getPolicySummary,
   getPolicyValidationError,
+  getStoreLabel,
   getWpfNewerActiveVersions,
   getWpfPolicyMode,
   inferRollback,
+  isPolicyReferencedRelease,
   maskSha256,
   normalizeTargetScope,
   normalizeVersion,
@@ -113,18 +124,6 @@ function isSafeDownloadUrl(value: string | null | undefined): value is string {
   } catch {
     return false;
   }
-}
-
-function isValidSha256(value: string) {
-  return !value.trim() || /^[a-f\d]{64}$/i.test(value.trim());
-}
-
-function normalizeOptionalText(value: string | null | undefined) {
-  return value?.trim() || null;
-}
-
-function normalizeSha256(value: string | null | undefined) {
-  return normalizeOptionalText(value)?.toLowerCase() ?? null;
 }
 
 const EMPTY_POLICY = (channel: string): WpfReleasePolicyRequest => ({
@@ -196,21 +195,6 @@ export function WpfReleaseView({
   const [snapshot, setSnapshot] = useState<PolicySnapshot | null>(null);
   const [activeVersions, setActiveVersions] = useState<string[]>([]);
   const [detail, setDetail] = useState<WpfRelease | null>(null);
-  const [editRelease, setEditRelease] = useState<WpfRelease | null>(null);
-  const [editError, setEditError] = useState("");
-  const [editDraft, setEditDraft] = useState<{
-    downloadUrl: string;
-    sha256: string;
-    installerType: "exe" | "msi" | null;
-    installerArguments: string;
-    releaseNotes: string;
-  }>({
-    downloadUrl: "",
-    sha256: "",
-    installerType: null,
-    installerArguments: "",
-    releaseNotes: "",
-  });
   const [qrRelease, setQrRelease] = useState<WpfRelease | null>(null);
   const [menuReleaseId, setMenuReleaseId] = useState("");
   const [snackbar, setSnackbar] = useState("");
@@ -219,12 +203,24 @@ export function WpfReleaseView({
   const [policySheetOpen, setPolicySheetOpen] = useState(false);
   const [policyStep, setPolicyStep] = useState<"edit" | "confirm">("edit");
   const [policySheetError, setPolicySheetError] = useState("");
+  // 行内「设为发布目标 / 回退到该版本」的确认弹层：打开时就把要提交的策略算好，确认时原样提交。
+  const [promoteConfirm, setPromoteConfirm] = useState<{
+    release: WpfRelease;
+    payload: WpfReleasePolicyRequest;
+  } | null>(null);
+  const [promoteError, setPromoteError] = useState("");
   const [policy, setPolicy] = useState<WpfReleasePolicyRequest>(
     EMPTY_POLICY(channel),
   );
   const [stores, setStores] = useState<WpfStoreOption[]>([]);
   // 目标分店勾选列表统一按分店名字排序（接口原序不保证）。
   const sortedStores = useMemo(() => sortStoresByName(stores, language), [stores, language]);
+  // 目标分店搜索只过滤显示，不影响已勾选的分店。
+  const [storeKeyword, setStoreKeyword] = useState("");
+  const visibleStores = useMemo(
+    () => filterStoresByKeyword(sortedStores, storeKeyword),
+    [sortedStores, storeKeyword],
+  );
   const [devices, setDevices] = useState<WpfDeviceOption[]>([]);
   const [deviceKeywordDraft, setDeviceKeywordDraft] = useState("");
   const [deviceKeywordApplied, setDeviceKeywordApplied] = useState("");
@@ -341,6 +337,7 @@ export function WpfReleaseView({
     setSnapshot(null);
     setActiveVersions([]);
     setPolicySheetOpen(false);
+    setPromoteConfirm(null);
     setPolicy(EMPTY_POLICY(query.channel));
     void loadPolicySnapshot(query.channel);
   }, [loadPolicySnapshot, query.channel]);
@@ -549,7 +546,7 @@ export function WpfReleaseView({
         setSnackbar(t("savedButReadFailed"));
       } else {
         setSnackbar(
-          release.isActive ? t("disabledSuccess") : t("enabledSuccess"),
+          release.isActive ? t("disableSuccess") : t("restoreSuccess"),
         );
       }
     } catch (error) {
@@ -559,66 +556,20 @@ export function WpfReleaseView({
     }
   };
 
-  const openEditor = (release: WpfRelease) => {
-    setEditError("");
-    setEditRelease(release);
-    setEditDraft({
-      downloadUrl: release.downloadUrl ?? "",
-      sha256: release.sha256 ?? "",
-      installerType: release.installerType,
-      installerArguments: release.installerArguments ?? "",
-      releaseNotes: release.releaseNotes ?? "",
-    });
-  };
-
-  const saveReleaseMetadata = async () => {
-    if (!editRelease) return;
-    // 弹层是原生 Modal，页面 Snackbar 会被压住：校验与失败信息显示在弹层内。
-    if (
-      editDraft.downloadUrl.trim() &&
-      !isSafeDownloadUrl(editDraft.downloadUrl)
-    ) {
-      setEditError(t("invalidUrl"));
-      return;
-    }
-    if (!isValidSha256(editDraft.sha256)) {
-      setEditError(t("invalidSha256"));
-      return;
-    }
-    setEditError("");
-    setUpdatingId(editRelease.id);
-    try {
-      await updateWpfRelease(editRelease.id, editDraft);
-      setEditRelease(null);
-      let readBack: WpfRelease | null = null;
-      let readBackFailed = false;
-      try {
-        readBack = await readReleaseById(editRelease.id, query.channel);
-      } catch {
-        readBackFailed = true;
-      }
-      const refreshed = await loadReleases(query);
-      const metadataMatches =
-        readBack !== null &&
-        normalizeOptionalText(readBack.downloadUrl) ===
-          normalizeOptionalText(editDraft.downloadUrl) &&
-        normalizeSha256(readBack.sha256) ===
-          normalizeSha256(editDraft.sha256) &&
-        readBack.installerType === editDraft.installerType &&
-        normalizeOptionalText(readBack.installerArguments) ===
-          normalizeOptionalText(editDraft.installerArguments) &&
-        normalizeOptionalText(readBack.releaseNotes) ===
-          normalizeOptionalText(editDraft.releaseNotes);
-      setSnackbar(
-        !readBackFailed && refreshed !== null && metadataMatches
-          ? t("metadataSaved")
-          : t("savedButReadFailed"),
-      );
-    } catch (error) {
-      setEditError(getErrorMessage(error, t("saveFailed")));
-    } finally {
-      setUpdatingId("");
-    }
+  // 禁用 / 恢复先二次确认（与 Web 一致）。调用方已先关掉菜单，再弹系统确认框。
+  const confirmToggleRelease = (release: WpfRelease) => {
+    Alert.alert(
+      release.isActive ? t("disableConfirm") : t("restoreConfirm"),
+      release.version,
+      [
+        { text: t("cancel"), style: "cancel" },
+        {
+          text: release.isActive ? t("disable") : t("restore"),
+          style: release.isActive ? "destructive" : "default",
+          onPress: () => void toggleRelease(release),
+        },
+      ],
+    );
   };
 
   // 每次打开都从服务器策略重新填表，避免上次没保存的草稿冒充当前策略。
@@ -627,6 +578,7 @@ export function WpfReleaseView({
     setPolicy(policyFormFromSummary(query.channel, summary));
     setPolicyStep("edit");
     setPolicySheetError("");
+    setStoreKeyword("");
     setPolicySheetOpen(true);
   };
 
@@ -635,29 +587,26 @@ export function WpfReleaseView({
     setPolicySheetOpen(false);
   };
 
-  const performSavePolicy = async (rollbackConfirmed: boolean) => {
-    if (!policyReady || !canSavePolicy({ ...policy, activeVersions })) return;
+  /**
+   * 写入策略并回读核验：「调整策略」弹层与行内「设为发布目标 / 回退到该版本」共用。
+   * 写入失败时留在各自的弹层里显示错误；写入成功先关弹层，再独立重读核验。
+   */
+  const submitPolicy = async (
+    payload: WpfReleasePolicyRequest,
+    sheet: { showError: (message: string) => void; close: () => void },
+  ) => {
     setPolicySaving(true);
-    setPolicySheetError("");
-    const targetVersion = normalizeVersion(policy.targetVersion);
-    const payload: WpfReleasePolicyRequest = {
-      ...policy,
-      channel: query.channel,
-      targetVersion,
-      minimumSupportedVersion: normalizeVersion(policy.minimumSupportedVersion),
-      isRollback: inferRollback(targetVersion, currentTargetVersion),
-      rollbackConfirmed: rollbackConfirmed || undefined,
-    };
+    sheet.showError("");
     try {
       await saveWpfPolicy(payload);
     } catch (error) {
       // 写入失败：留在弹层确认步，错误显示在弹层内。
-      setPolicySheetError(getErrorMessage(error, t("saveFailed")));
+      sheet.showError(getErrorMessage(error, t("saveFailed")));
       setPolicySaving(false);
       return;
     }
     // 写入已成功：关闭弹层，再独立重新请求版本与策略摘要核验服务端最终状态。
-    setPolicySheetOpen(false);
+    sheet.close();
     try {
       const verifiedList = await loadReleases(query);
       const verifiedPolicy = await loadPolicySnapshot(query.channel);
@@ -677,6 +626,60 @@ export function WpfReleaseView({
     }
   };
 
+  const performSavePolicy = async (rollbackConfirmed: boolean) => {
+    if (!policyReady || !canSavePolicy({ ...policy, activeVersions })) return;
+    const targetVersion = normalizeVersion(policy.targetVersion);
+    await submitPolicy(
+      {
+        ...policy,
+        channel: query.channel,
+        targetVersion,
+        minimumSupportedVersion: normalizeVersion(
+          policy.minimumSupportedVersion,
+        ),
+        isRollback: inferRollback(targetVersion, currentTargetVersion),
+        rollbackConfirmed: rollbackConfirmed || undefined,
+      },
+      {
+        showError: setPolicySheetError,
+        close: () => setPolicySheetOpen(false),
+      },
+    );
+  };
+
+  // 行内「设为发布目标 / 回退到该版本」：只换目标版本，其余沿用服务器当前策略；先校验再进确认弹层。
+  const openPromoteConfirm = (release: WpfRelease) => {
+    if (!canPromoteRelease(release, policyReady)) return;
+    // 列表按当前通道读取，通道以页头页签为准（与「调整策略」保存、回读核验用同一个值）。
+    const payload = buildPromotePolicyRequest(
+      { ...release, channel: query.channel },
+      summary,
+    );
+    const validationError = getPolicyValidationError({
+      ...payload,
+      activeVersions,
+    });
+    if (validationError) {
+      setSnackbar(t(`validation.${validationError}`));
+      return;
+    }
+    setPromoteError("");
+    setPromoteConfirm({ release, payload });
+  };
+
+  const closePromoteConfirm = () => {
+    if (policySaving) return;
+    setPromoteConfirm(null);
+  };
+
+  const performPromote = async () => {
+    if (!promoteConfirm || !policyReady) return;
+    await submitPolicy(promoteConfirm.payload, {
+      showError: setPromoteError,
+      close: () => setPromoteConfirm(null),
+    });
+  };
+
   const policyIsRollback = inferRollback(
     policy.targetVersion,
     currentTargetVersion,
@@ -685,21 +688,40 @@ export function WpfReleaseView({
     const store =
       stores.find((item) => item.storeGuid === storeGuid) ??
       summary?.targetStoreSummaries.find((item) => item.storeGuid === storeGuid);
-    return store
-      ? [store.storeCode, store.storeName].filter(Boolean).join(" · ") ||
-          store.storeGuid
-      : storeGuid;
+    return store ? getStoreLabel(store) : storeGuid;
   };
-  const selectedDeviceLabels = policy.targetDeviceRegistrationIds.map(
-    (deviceId) => {
-      const device =
-        devices.find((item) => item.deviceRegistrationId === deviceId) ??
-        summary?.targetDeviceSummaries.find(
-          (item) => item.deviceRegistrationId === deviceId,
-        );
-      return device ? deviceLabel(device) : `#${deviceId}`;
-    },
-  );
+  const deviceLabelById = (deviceId: number) => {
+    const device =
+      devices.find((item) => item.deviceRegistrationId === deviceId) ??
+      summary?.targetDeviceSummaries.find(
+        (item) => item.deviceRegistrationId === deviceId,
+      );
+    return device ? deviceLabel(device) : `#${deviceId}`;
+  };
+  /** 确认弹层里的策略摘要行：「调整策略」确认步与行内操作确认共用。 */
+  const policyConfirmLines = (request: WpfReleasePolicyRequest) => {
+    const scopeLine =
+      request.targetScope === "stores"
+        ? request.targetStoreGuids.map(storeLabel).join(listSeparator())
+        : request.targetScope === "devices"
+          ? request.targetDeviceRegistrationIds
+              .map(deviceLabelById)
+              .join(listSeparator())
+          : "";
+    return [
+      `${t("targetVersion")}: ${normalizeVersion(request.targetVersion)}`,
+      `${t("minimumVersion")}: ${normalizeVersion(request.minimumSupportedVersion)}`,
+      `${t("forceUpdate")}: ${request.forceUpdate ? t("yes") : t("no")}`,
+      `${t("targetScope")}: ${t(
+        request.targetScope === "stores"
+          ? "stores"
+          : request.targetScope === "devices"
+            ? "devices"
+            : "allTargets",
+      )}`,
+      ...(scopeLine ? [scopeLine] : []),
+    ];
+  };
 
   const scopeText = (target: WpfPolicySummary) =>
     target.targetScope === "stores"
@@ -912,6 +934,14 @@ export function WpfReleaseView({
       ) : null}
       {releases.map((release) => {
         const canUseUrl = isSafeDownloadUrl(release.downloadUrl);
+        // 被策略引用（目标版本 / 最低支持版本）的版本不能禁用。
+        const disableBlocked =
+          release.isActive && isPolicyReferencedRelease(release);
+        // 低于当前策略目标的版本：同一个入口显示为「回退到该版本」。
+        const promoteIsRollback = inferRollback(
+          release.version,
+          currentTargetVersion,
+        );
         return (
           <Panel
             key={
@@ -929,7 +959,8 @@ export function WpfReleaseView({
                 {!release.isActive ? (
                   <Pill label={t("disabledBadge")} tone="neutral" />
                 ) : null}
-                {release.forceUpdate ? (
+                {/* 强制更新开关属于策略，接口每行都带；只在当前目标版本上标出（与 Web 一致）。 */}
+                {release.isCurrent && release.forceUpdate ? (
                   <Pill label={t("forced")} tone="danger" />
                 ) : null}
                 {release.isRollback ? (
@@ -992,23 +1023,31 @@ export function WpfReleaseView({
                     }}
                   />
                   <Menu.Item
-                    leadingIcon="pencil"
-                    title={t("editMetadata")}
+                    leadingIcon={promoteIsRollback ? "backup-restore" : "target"}
+                    title={promoteIsRollback ? t("rollbackTo") : t("setCurrent")}
+                    disabled={!canPromoteRelease(release, policyReady)}
                     onPress={() => {
                       setMenuReleaseId("");
-                      openEditor(release);
+                      openPromoteConfirm(release);
                     }}
                   />
                   <Menu.Item
                     leadingIcon={
                       release.isActive ? "eye-off-outline" : "eye-outline"
                     }
-                    title={release.isActive ? t("disable") : t("enable")}
+                    title={release.isActive ? t("disable") : t("restore")}
+                    disabled={!policyReady || disableBlocked}
                     onPress={() => {
+                      // 先关菜单再弹确认，避免确认框被正在收起的菜单带走。
                       setMenuReleaseId("");
-                      void toggleRelease(release);
+                      confirmToggleRelease(release);
                     }}
                   />
+                  {disableBlocked ? (
+                    <Text style={styles.menuHint}>
+                      {t("disableBlockedByPolicy")}
+                    </Text>
+                  ) : null}
                 </Menu>
               </View>
             </View>
@@ -1045,12 +1084,6 @@ export function WpfReleaseView({
   const quickVersions = [...activeVersions]
     .sort((left, right) => compareVersions(right, left) ?? 0)
     .slice(0, QUICK_VERSION_LIMIT);
-  const scopeConfirmLine =
-    policy.targetScope === "stores"
-      ? policy.targetStoreGuids.map(storeLabel).join(listSeparator())
-      : policy.targetScope === "devices"
-        ? selectedDeviceLabels.join(listSeparator())
-        : "";
 
   const policyEditor = (
     <View style={styles.sheetBody}>
@@ -1138,17 +1171,22 @@ export function WpfReleaseView({
       {targetError ? <HelperText type="error">{targetError}</HelperText> : null}
       {policy.targetScope === "stores" ? (
         <View style={styles.targetList}>
+          <Searchbar
+            value={storeKeyword}
+            onChangeText={setStoreKeyword}
+            placeholder={t("searchStores")}
+          />
           {targetLoading && stores.length === 0 ? (
             <ActivityIndicator />
+          ) : stores.length > 0 && visibleStores.length === 0 ? (
+            <Text style={[ui.muted, styles.targetEmpty]}>
+              {t("noMatchingStores")}
+            </Text>
           ) : (
-            sortedStores.map((store) => (
+            visibleStores.map((store) => (
               <Checkbox.Item
                 key={store.storeGuid}
-                label={
-                  [store.storeCode, store.storeName]
-                    .filter(Boolean)
-                    .join(" · ") || store.storeGuid
-                }
+                label={getStoreLabel(store)}
                 status={
                   policy.targetStoreGuids.includes(store.storeGuid)
                     ? "checked"
@@ -1241,21 +1279,7 @@ export function WpfReleaseView({
       <Text style={ui.body}>
         {policyIsRollback ? t("rollbackMessage") : t("confirmPolicyMessage")}
       </Text>
-      <ConfirmLines
-        lines={[
-          `${t("targetVersion")}: ${normalizeVersion(policy.targetVersion)}`,
-          `${t("minimumVersion")}: ${normalizeVersion(policy.minimumSupportedVersion)}`,
-          `${t("forceUpdate")}: ${policy.forceUpdate ? t("yes") : t("no")}`,
-          `${t("targetScope")}: ${t(
-            policy.targetScope === "stores"
-              ? "stores"
-              : policy.targetScope === "devices"
-                ? "devices"
-                : "allTargets",
-          )}`,
-          ...(scopeConfirmLine ? [scopeConfirmLine] : []),
-        ]}
-      />
+      <ConfirmLines lines={policyConfirmLines(policy)} />
     </View>
   );
 
@@ -1326,6 +1350,56 @@ export function WpfReleaseView({
         {policyStep === "edit" ? policyEditor : policyConfirm}
       </BusinessSheet>
 
+      <BusinessSheet
+        visible={Boolean(promoteConfirm)}
+        title={
+          promoteConfirm?.payload.isRollback
+            ? t("rollbackTitle")
+            : t("setCurrent")
+        }
+        subtitle={promoteConfirm?.release.version}
+        dismissable={!policySaving}
+        onDismiss={closePromoteConfirm}
+        footer={
+          <View style={styles.sheetFooter}>
+            {promoteError ? (
+              <Text accessibilityRole="alert" style={ui.error}>
+                {promoteError}
+              </Text>
+            ) : null}
+            <View style={styles.confirmButtons}>
+              <SecondaryButton
+                label={t("cancel")}
+                onPress={closePromoteConfirm}
+                disabled={policySaving}
+                style={ui.flexText}
+              />
+              <PrimaryButton
+                label={
+                  promoteConfirm?.payload.isRollback
+                    ? t("confirmRollback")
+                    : t("confirm")
+                }
+                onPress={() => void performPromote()}
+                loading={policySaving}
+                style={ui.flexText}
+              />
+            </View>
+          </View>
+        }
+      >
+        {promoteConfirm ? (
+          <View style={styles.sheetBody}>
+            <Text style={ui.body}>
+              {promoteConfirm.payload.isRollback
+                ? t("rollbackConfirmDescription")
+                : t("setCurrentConfirm")}
+            </Text>
+            <ConfirmLines lines={policyConfirmLines(promoteConfirm.payload)} />
+          </View>
+        ) : null}
+      </BusinessSheet>
+
       <Portal>
         <Modal
           visible={Boolean(detail)}
@@ -1352,6 +1426,12 @@ export function WpfReleaseView({
                   [t("installerArguments"), detail.installerArguments || "-"],
                   [t("releaseNotes"), detail.releaseNotes || "-"],
                   [t("downloadUrl"), detail.downloadUrl || "-"],
+                  [
+                    t("currentTarget"),
+                    detail.targetVersion ||
+                      (detail.isCurrent ? detail.version : "-"),
+                  ],
+                  [t("objectKey"), detail.objectKey || "-"],
                   [t("createdAt"), formatDateTime(detail.createdAt)],
                   [t("updatedAt"), formatDateTime(detail.updatedAt)],
                 ] as DetailField[]
@@ -1394,87 +1474,6 @@ export function WpfReleaseView({
           </Button>
         </Modal>
       </Portal>
-      <BusinessSheet
-        visible={Boolean(editRelease)}
-        title={t("editMetadata")}
-        subtitle={editRelease?.version}
-        dismissable={!updatingId}
-        onDismiss={() => setEditRelease(null)}
-        footer={
-          <View style={styles.sheetFooter}>
-            {editError ? (
-              <Text accessibilityRole="alert" style={ui.error}>
-                {editError}
-              </Text>
-            ) : null}
-            <Button
-              mode="contained"
-              icon="content-save"
-              onPress={() => void saveReleaseMetadata()}
-              loading={Boolean(updatingId)}
-              disabled={Boolean(updatingId)}
-              contentStyle={BUSINESS_UI.buttonContent}
-            >
-              {t("saveMetadata")}
-            </Button>
-          </View>
-        }
-      >
-        <View style={styles.sheetBody}>
-          <TextInput
-            label={t("downloadUrl")}
-            value={editDraft.downloadUrl}
-            onChangeText={(value) =>
-              setEditDraft((current) => ({ ...current, downloadUrl: value }))
-            }
-            mode="outlined"
-            autoCapitalize="none"
-          />
-          <TextInput
-            label={t("sha256")}
-            value={editDraft.sha256}
-            onChangeText={(value) =>
-              setEditDraft((current) => ({ ...current, sha256: value }))
-            }
-            mode="outlined"
-            autoCapitalize="none"
-          />
-          <Text style={styles.fieldLabel}>{t("installerType")}</Text>
-          <SegmentedButtons
-            value={editDraft.installerType ?? "exe"}
-            onValueChange={(value) =>
-              setEditDraft((current) => ({
-                ...current,
-                installerType: value === "msi" ? "msi" : "exe",
-              }))
-            }
-            buttons={[
-              { value: "exe", label: "EXE" },
-              { value: "msi", label: "MSI" },
-            ]}
-          />
-          <TextInput
-            label={t("installerArguments")}
-            value={editDraft.installerArguments}
-            onChangeText={(value) =>
-              setEditDraft((current) => ({
-                ...current,
-                installerArguments: value,
-              }))
-            }
-            mode="outlined"
-          />
-          <TextInput
-            label={t("releaseNotes")}
-            value={editDraft.releaseNotes}
-            onChangeText={(value) =>
-              setEditDraft((current) => ({ ...current, releaseNotes: value }))
-            }
-            mode="outlined"
-            multiline
-          />
-        </View>
-      </BusinessSheet>
       <Portal>
         <Snackbar
           visible={Boolean(snackbar)}
@@ -1579,6 +1578,14 @@ const styles = StyleSheet.create({
     gap: HB_SPACING.xs,
   },
   moreButton: { margin: 0 },
+  menuHint: {
+    maxWidth: 268,
+    paddingHorizontal: HB_SPACING.md,
+    paddingBottom: HB_SPACING.xs,
+    fontSize: 12,
+    lineHeight: 18,
+    color: HB_COLORS.textSecondary,
+  },
   pagination: {
     flexDirection: "row",
     alignItems: "center",
@@ -1618,6 +1625,7 @@ const styles = StyleSheet.create({
   },
   chipLabelSelected: { color: HB_COLORS.action, fontWeight: "600" },
   targetList: { borderRadius: HB_RADIUS.control, overflow: "hidden" },
+  targetEmpty: { paddingVertical: HB_SPACING.sm },
   searchActions: {
     flexDirection: "row",
     justifyContent: "space-between",

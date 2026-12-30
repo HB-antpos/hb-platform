@@ -4,12 +4,21 @@ export type PromoPosterKind = "special" | "multibuy" | "new" | "clearance";
 /** 海报风格：经典 / 现代 / 省彩墨 / 圣诞 / 万圣节。 */
 export type PromoPosterStyle = "classic" | "modern" | "low-ink" | "christmas" | "halloween";
 
-/** 海报成品尺寸。 */
-export type PromoPosterSize = "A4" | "A5" | "A6" | "A7";
+/** 海报成品尺寸。A3 拼版时拆成 2 张 A4 打印后拼接，不拼版时输出整页 A3。 */
+export type PromoPosterSize = "A3" | "A4" | "A5" | "A6" | "A7";
+
+/** 海报方向：竖版 / 横版。每张海报各自带方向，旧数据缺失时按竖版处理。 */
+export type PromoPosterOrientation = "portrait" | "landscape";
 
 export const PROMO_POSTER_KINDS: readonly PromoPosterKind[] = ["special", "multibuy", "new", "clearance"];
 export const PROMO_POSTER_STYLES: readonly PromoPosterStyle[] = ["classic", "modern", "low-ink", "christmas", "halloween"];
-export const PROMO_POSTER_SIZES: readonly PromoPosterSize[] = ["A4", "A5", "A6", "A7"];
+/** 从大到小排列，编辑页尺寸选项按此顺序展示。 */
+export const PROMO_POSTER_SIZES: readonly PromoPosterSize[] = ["A3", "A4", "A5", "A6", "A7"];
+export const PROMO_POSTER_ORIENTATIONS = ["portrait", "landscape"] as const;
+
+export function isPromoPosterOrientation(value: unknown): value is PromoPosterOrientation {
+  return typeof value === "string" && (PROMO_POSTER_ORIENTATIONS as readonly string[]).includes(value);
+}
 
 /** 商品当前生效的多件促销（来自 defaults 接口）。 */
 export interface PromoPosterMultiBuyOffer {
@@ -48,6 +57,7 @@ export interface PromoPosterDraft {
   kind: PromoPosterKind;
   style: PromoPosterStyle;
   size: PromoPosterSize;
+  orientation: PromoPosterOrientation;
   title: string;
   price: string;
   wasPrice: string;
@@ -66,6 +76,7 @@ export interface PromoPosterSpec {
   kind: PromoPosterKind;
   style: PromoPosterStyle;
   size: PromoPosterSize;
+  orientation: PromoPosterOrientation;
   productCode: string;
   itemNumber: string;
   title: string;

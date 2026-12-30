@@ -6,23 +6,29 @@ import {
   confirmationLabels,
   fieldLabels,
   fmt,
-  formatDateTime,
+  formatUtcDateTime,
   type Copy,
   type SaveResult,
 } from "./copy";
 import {
   buildConfirmationSummary,
   diffOtaPolicyForm,
+  formatOtaAdditionalTarget,
+  selectableOtaReleases,
   validateHandheldPolicy,
   validateOtaPolicy,
   validateTargetScope,
   type AppDownloadsApp,
 } from "./logic";
+import { OtaAssignmentsSection } from "./ota-assignments";
+import { resolvePosOtaUpdateId } from "./ota-assignments-logic";
 import {
   ConfirmSheet,
+  ManagedPill,
   RevisionsSheet,
   StoreScopeFields,
   candidateLabel,
+  handheldBlockedText,
 } from "./policy-sheets";
 import type { SectionData } from "./section-data";
 import type {
@@ -63,6 +69,8 @@ interface OtaOption {
   title: string;
   meta: string;
   detail?: string;
+  /** detail 是不可激活原因时放宽行数，保证读得全。 */
+  detailLines?: number;
   disabled?: boolean;
   badge?: { label: string; tone: Tone };
 }
@@ -74,6 +82,10 @@ interface OtaModel {
   enabled: boolean;
   required: boolean;
   live: { title: string; published: string; content: string | null } | null;
+  /** 线上面板的补充行：大屏 OTA 的 Update ID、员工端 OTA 的附加目标、最近修改。 */
+  extraRows: { label: string; value: string; muted?: boolean }[];
+  /** 保存确认里追加的说明行（员工端 OTA：附加目标保存后保留不变）。 */
+  confirmNotes: string[];
   currentId: string | null;
   options: OtaOption[];
   baseline: OtaPolicyForm;
@@ -92,6 +104,22 @@ function shortId(value: string | null | undefined) {
 
 function runtimeMeta(time: string, runtime: string | null | undefined) {
   return runtime ? `${time} · runtime ${runtime}` : time;
+}
+
+/** 「更新人 · 时间」一行；策略从未保存过时不显示。 */
+function updatedRows(
+  updatedAt: string | null,
+  updatedBy: string | null,
+  copy: Copy,
+) {
+  return updatedAt
+    ? [
+        {
+          label: copy.policy.updated,
+          value: `${updatedBy ?? "—"} · ${formatUtcDateTime(updatedAt)}`,
+        },
+      ]
+    : [];
 }
 
 function buildModel(
@@ -113,6 +141,12 @@ function buildModel(
       targetReleaseId: policy.targetReleaseId ?? "",
       releaseMessage: policy.releaseMessage ?? "",
     };
+    // 附加目标（其他 runtime 的并行目标）移动端只读：保存请求不带它，后端原样保留。
+    const additional = policy.additionalTargets.length
+      ? policy.additionalTargets
+          .map((item) => formatOtaAdditionalTarget(item, data.releases))
+          .join(listSeparator())
+      : copy.ota.additionalTargetsNone;
     return {
       resetKey: `mobile|${profile}|${platform}|${policy.policyVersion}|${JSON.stringify(baseline)}`,
       metaLine: fmt(copy.ota.liveMeta, {
@@ -128,23 +162,40 @@ function buildModel(
               shortId(target.updateGroupId),
               policy.targetRuntimeVersion ?? target.runtimeVersion,
             ),
-            published: formatDateTime(target.publishedAtUtc),
+            published: formatUtcDateTime(target.publishedAtUtc),
             content: target.message ?? policy.releaseMessage,
           }
         : null,
+      extraRows: [
+        {
+          label: copy.ota.additionalTargets,
+          value: additional,
+          muted: !policy.additionalTargets.length,
+        },
+        ...updatedRows(policy.updatedAt, policy.updatedBy, copy),
+      ],
+      confirmNotes: [
+        `${copy.ota.additionalTargetsKept}${copy.summary.colon}${additional}`,
+      ],
       currentId: policy.targetReleaseId,
-      options: data.releases.map((item) => ({
-        id: item.id,
-        title: shortId(item.updateGroupId),
-        meta: runtimeMeta(
-          formatDateTime(item.publishedAtUtc),
-          item.runtimeVersion,
-        ),
-        detail: item.message ?? undefined,
-        badge: item.isRollback
-          ? { label: copy.ota.rollback, tone: "warning" }
-          : undefined,
-      })),
+      // 旧版登记的发布不能再选；当前仍绑定的那条保留展示（置灰），否则看不到线上指向哪条。
+      options: selectableOtaReleases(data.releases, policy.targetReleaseId).map(
+        (item) => ({
+          id: item.id,
+          title: shortId(item.updateGroupId),
+          meta: runtimeMeta(
+            formatUtcDateTime(item.publishedAtUtc),
+            item.runtimeVersion,
+          ),
+          detail: item.message ?? undefined,
+          disabled: item.legacy,
+          badge: item.legacy
+            ? { label: copy.ota.legacy, tone: "neutral" }
+            : item.isRollback
+              ? { label: copy.ota.rollback, tone: "warning" }
+              : undefined,
+        }),
+      ),
       baseline,
       targeted: false,
       stores: [],
@@ -167,9 +218,13 @@ function buildModel(
       targetScope: rollout.targetScope,
       targetStoreGuids: rollout.targetStoreGuids,
     };
+    const updateIdLabel =
+      data.platform === "android"
+        ? copy.ota.androidUpdateId
+        : copy.ota.iosUpdateId;
     return {
-      resetKey: `ipad|${rollout.policyVersion}|${JSON.stringify(baseline)}`,
-      metaLine: `${copy.platforms.ipad} · ${fmt(copy.policy.version, { version: rollout.policyVersion })}`,
+      resetKey: `ipad|${data.platform}|${rollout.policyVersion}|${JSON.stringify(baseline)}`,
+      metaLine: `${data.platform === "android" ? copy.platforms.androidPad : copy.platforms.ipad} · ${fmt(copy.policy.version, { version: rollout.policyVersion })}`,
       enabled: rollout.enabled,
       required: rollout.forceUpdate,
       live: target
@@ -178,18 +233,32 @@ function buildModel(
               shortId(target.updateGroupId),
               target.runtimeVersion,
             ),
-            published: formatDateTime(target.publishedAtUtc),
+            published: formatUtcDateTime(target.publishedAtUtc),
             content: rollout.releaseMessage,
           }
         : null,
+      extraRows: [
+        ...(target
+          ? [
+              {
+                label: updateIdLabel,
+                value: shortId(resolvePosOtaUpdateId(target)),
+              },
+            ]
+          : []),
+        ...updatedRows(rollout.updatedAt, rollout.updatedBy, copy),
+      ],
+      confirmNotes: [],
       currentId: rollout.releaseId,
       options: data.releases.map((item) => ({
         id: item.id,
         title: shortId(item.updateGroupId),
         meta: runtimeMeta(
-          formatDateTime(item.publishedAtUtc),
+          formatUtcDateTime(item.publishedAtUtc),
           item.runtimeVersion,
         ),
+        // 发布记录带上本平台的 EAS Update ID，便于和 EAS 后台对照。
+        detail: `${updateIdLabel} ${shortId(resolvePosOtaUpdateId(item))}`,
         badge: item.isRollback
           ? { label: copy.ota.rollback, tone: "warning" }
           : undefined,
@@ -223,16 +292,22 @@ function buildModel(
     live: target
       ? {
           title: runtimeMeta(candidateLabel(target), target.runtimeVersion),
-          published: formatDateTime(target.createdAt),
+          published: formatUtcDateTime(target.createdAt),
           content: target.message ?? policy.releaseMessage,
         }
       : null,
+    extraRows: updatedRows(policy.updatedAt, policy.updatedBy, copy),
+    confirmNotes: [],
     currentId: policy.candidateId,
     options: candidates.map((item) => ({
       id: item.id,
       title: candidateLabel(item),
-      meta: runtimeMeta(formatDateTime(item.createdAt), item.runtimeVersion),
-      detail: item.message ?? undefined,
+      meta: runtimeMeta(formatUtcDateTime(item.createdAt), item.runtimeVersion),
+      // 不可激活的候选直接说明原因（不是 channel 头部 / 指纹变化 / 其他）。
+      detail: item.activatable
+        ? (item.message ?? undefined)
+        : handheldBlockedText(item.blockedReason, copy),
+      detailLines: item.activatable ? undefined : 4,
       disabled: !item.activatable,
       badge: item.activatable
         ? undefined
@@ -243,7 +318,9 @@ function buildModel(
     stores: [],
     revisions: data.revisions.filter((item) => item.lane === lane),
     warning:
-      policy.candidateId && !policy.candidateValid ? copy.policy.blocked : null,
+      policy.candidateId && !policy.candidateValid
+        ? `${copy.policy.blocked}${copy.summary.colon}${handheldBlockedText(policy.blockedReason, copy)}`
+        : null,
     handheldPolicy: policy,
   };
 }
@@ -270,6 +347,7 @@ export function OtaChannel({
   platform,
   onPlatformChange,
   copy,
+  notify,
   saving,
   refreshing,
   onRefresh,
@@ -285,6 +363,7 @@ export function OtaChannel({
   platform: AppDownloadPlatform;
   onPlatformChange: (platform: AppDownloadPlatform) => void;
   copy: Copy;
+  notify: (message: string) => void;
   saving: boolean;
   refreshing: boolean;
   onRefresh: () => void;
@@ -314,8 +393,9 @@ export function OtaChannel({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [model?.resetKey]);
 
+  // iPad 与安卓平板各自是独立终端，平台已由终端决定，不显示平台 / 环境切换。
   const filters =
-    app === "ipad" ? null : (
+    app === "ipad" || app === "android-pad" ? null : (
       <Panel style={styles.filters}>
         <View style={styles.filterRow}>
           <NativeText style={styles.filterLabel}>
@@ -369,19 +449,23 @@ export function OtaChannel({
   const selected = model.options.find(
     (item) => item.id === form.targetReleaseId,
   );
-  const reviewLines = buildConfirmationSummary(
-    form,
-    {
-      releaseLabel: selected?.title ?? form.targetReleaseId,
-      targetLabel:
-        model.targeted && form.targetScope === "stores"
-          ? fmt(copy.policy.stores, {
-              count: form.targetStoreGuids?.length ?? 0,
-            })
-          : copy.policy.allDevices,
-    },
-    confirmationLabels(copy),
-  );
+  const reviewLines = [
+    ...buildConfirmationSummary(
+      form,
+      {
+        releaseLabel: selected?.title ?? form.targetReleaseId,
+        targetLabel:
+          model.targeted && form.targetScope === "stores"
+            ? fmt(copy.policy.stores, {
+                count: form.targetStoreGuids?.length ?? 0,
+              })
+            : copy.policy.allDevices,
+      },
+      confirmationLabels(copy),
+    ),
+    // 停用时后端会把附加目标一并清空，「保存后保留不变」只在启用时成立（与 Web 一致，停用不显示这一行）。
+    ...(form.enabled ? model.confirmNotes : []),
+  ];
   const validate = () => {
     if (model.handheldPolicy) {
       const policy = model.handheldPolicy;
@@ -412,7 +496,8 @@ export function OtaChannel({
   const save = (): Promise<SaveResult> => {
     if (model.handheldPolicy)
       return onSaveHandheld(model.handheldPolicy, handheldForm(form));
-    return app === "ipad" ? onSaveIpad(form) : onSaveMobile(form);
+    // 按数据类型分派：iPad 与安卓平板都是大屏 OTA，保存时由页面带上各自的 platform。
+    return data.kind === "ipad-ota" ? onSaveIpad(form) : onSaveMobile(form);
   };
   const visibleOptions = showAll
     ? model.options
@@ -474,6 +559,14 @@ export function OtaChannel({
                   </Text>
                 ) : null}
               </View>
+              {model.handheldPolicy ? (
+                <View style={styles.statusRow}>
+                  <ManagedPill
+                    managed={model.handheldPolicy.managed}
+                    copy={copy}
+                  />
+                </View>
+              ) : null}
               {model.warning ? (
                 <Text style={ui.error}>{model.warning}</Text>
               ) : null}
@@ -498,6 +591,7 @@ export function OtaChannel({
                         },
                       ]
                     : []),
+                  ...model.extraRows,
                 ]}
               />
             </View>
@@ -520,6 +614,7 @@ export function OtaChannel({
                 title={option.title}
                 meta={option.meta}
                 detail={option.detail}
+                detailLines={option.detailLines}
                 badge={
                   option.id === model.currentId ? (
                     <Pill label={copy.editor.current} tone="success" />
@@ -599,6 +694,24 @@ export function OtaChannel({
           />
         ) : null}
 
+        {/* 大屏 OTA 的分店 / 设备覆盖：自带读写，与上面的基线表单互不影响，按平台隔离。 */}
+        {data.kind === "ipad-ota" ? (
+          <OtaAssignmentsSection
+            platform={data.platform}
+            releases={data.releases}
+            stores={data.stores}
+            baselineRuntimeVersion={
+              (
+                data.rollout.release ??
+                data.releases.find((item) => item.id === data.rollout.releaseId)
+              )?.runtimeVersion ?? null
+            }
+            copy={copy}
+            disabled={saving}
+            notify={notify}
+          />
+        ) : null}
+
         {model.revisions ? (
           <NavRow
             icon="clock-outline"
@@ -607,7 +720,7 @@ export function OtaChannel({
               latestRevision
                 ? fmt(copy.ota.revisionsLatest, {
                     version: latestRevision.policyVersion,
-                    time: formatDateTime(latestRevision.createdAt),
+                    time: formatUtcDateTime(latestRevision.createdAt),
                   })
                 : copy.ota.noRevisions
             }

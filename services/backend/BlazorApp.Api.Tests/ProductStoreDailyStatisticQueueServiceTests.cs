@@ -621,6 +621,166 @@ public sealed class ProductStoreDailyStatisticQueueServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task RecoverExpiredRunningClaimsAsync_完整刷新遗留Running且旧JobId日志已终结_自动重新排队并跑完()
+    {
+        // 生产 2026-12-05 的形态：完整刷新置 Running 时沿用上一次队列任务的旧 JobId（日志早已 Success），
+        // 进程随后被杀。旧逻辑把它退回 Queued 且保留旧 JobId，DrainOnce 永不消费、正规入口也拒绝提交。
+        var date = new DateTime(2026, 5, 21);
+        var staleJobId = Guid.NewGuid();
+        await SeedFinishedTaskLogAsync(staleJobId, new[] { date });
+        await SeedStateAsync(date, SalesStatisticRefreshStatus.Running, staleJobId, DateTime.UtcNow.AddHours(-3));
+        var executedJobIds = new List<Guid>();
+        var executor = new RecordingExecutor(async (_, jobId, guard, _) =>
+        {
+            executedJobIds.Add(jobId);
+            await guard();
+            var updated = await _db.Updateable<SalesStatisticRefreshState>()
+                .SetColumns(x => x.Status == SalesStatisticRefreshStatus.Fresh)
+                .SetColumns(x => x.CompletedAtUtc == DateTime.UtcNow)
+                .Where(x =>
+                    x.StatisticType == SalesStatisticType.ProductStoreDaily
+                    && x.Date == date
+                    && x.JobId == jobId
+                    && x.Status == SalesStatisticRefreshStatus.Running
+                )
+                .ExecuteCommandAsync();
+            Assert.Equal(1, updated);
+        });
+        var queue = CreateQueue(executor);
+
+        var recovered = await queue.RecoverExpiredRunningClaimsAsync();
+
+        Assert.Equal(1, recovered);
+        var queued = await _db.Queryable<SalesStatisticRefreshState>()
+            .SingleAsync(x => x.Date == date && x.StatisticType == SalesStatisticType.ProductStoreDaily);
+        Assert.Equal(SalesStatisticRefreshStatus.Queued, queued.Status);
+        Assert.NotNull(queued.JobId);
+        Assert.NotEqual(staleJobId, queued.JobId);
+        Assert.Equal(ProductStoreDailyStatisticQueueService.OwnerlessRunningRecoveryRequestedBy, queued.RequestedBy);
+        Assert.Null(queued.ErrorMessage);
+        var newJobId = queued.JobId!.Value;
+        var newLog = await _db.Queryable<ScheduledTaskLog>().SingleAsync(x => x.Id == newJobId);
+        Assert.Equal(TaskStatus.Running, newLog.Status);
+        Assert.Equal(new[] { "2026-05-21" }, ReadManifestDates(newLog.GetParameters()));
+
+        Assert.Equal(1, await queue.DrainOnceAsync());
+        Assert.Equal(1, await queue.FinalizeJobsAsync());
+
+        Assert.Equal(new[] { newJobId }, executedJobIds);
+        var fresh = await _db.Queryable<SalesStatisticRefreshState>()
+            .SingleAsync(x => x.Date == date && x.StatisticType == SalesStatisticType.ProductStoreDaily);
+        Assert.Equal(SalesStatisticRefreshStatus.Fresh, fresh.Status);
+        Assert.Equal(TaskStatus.Success, (await _db.Queryable<ScheduledTaskLog>().SingleAsync(x => x.Id == newJobId)).Status);
+        // 旧任务日志保持原终态，不被重新打开。
+        Assert.Equal(TaskStatus.Success, (await _db.Queryable<ScheduledTaskLog>().SingleAsync(x => x.Id == staleJobId)).Status);
+    }
+
+    [Fact]
+    public async Task RecoverExpiredRunningClaimsAsync_完整刷新遗留Running且没有JobId_自动重新排队()
+    {
+        var date = new DateTime(2026, 5, 22);
+        var startedAtUtc = DateTime.UtcNow.AddHours(-3);
+        await _db.Insertable(new SalesStatisticRefreshState
+        {
+            StatisticType = SalesStatisticType.ProductStoreDaily,
+            Date = date,
+            Status = SalesStatisticRefreshStatus.Running,
+            JobId = null,
+            StartedAtUtc = startedAtUtc,
+            LastCheckedAtUtc = startedAtUtc,
+        }).ExecuteCommandAsync();
+        var queue = CreateQueue();
+
+        var recovered = await queue.RecoverExpiredRunningClaimsAsync();
+
+        Assert.Equal(1, recovered);
+        var queued = await _db.Queryable<SalesStatisticRefreshState>()
+            .SingleAsync(x => x.Date == date && x.StatisticType == SalesStatisticType.ProductStoreDaily);
+        Assert.Equal(SalesStatisticRefreshStatus.Queued, queued.Status);
+        Assert.NotNull(queued.JobId);
+        var newLog = await _db.Queryable<ScheduledTaskLog>().SingleAsync(x => x.Id == queued.JobId!.Value);
+        Assert.Equal(TaskStatus.Running, newLog.Status);
+    }
+
+    [Fact]
+    public async Task RecoverExpiredRunningClaimsAsync_无主Running但完整刷新Session仍持锁_保持Running不重新排队()
+    {
+        var date = new DateTime(2026, 5, 23);
+        var staleJobId = Guid.NewGuid();
+        await SeedFinishedTaskLogAsync(staleJobId, new[] { date });
+        await SeedStateAsync(date, SalesStatisticRefreshStatus.Running, staleJobId, DateTime.UtcNow.AddHours(-3));
+        await SeedSessionGuardedLeaseAsync(date);
+        var queue = CreateQueue(sessionLockProbe: _ =>
+            Task.FromResult<HashSet<string>?>(new HashSet<string> { "2026-05-23" })
+        );
+
+        var recovered = await queue.RecoverExpiredRunningClaimsAsync();
+
+        Assert.Equal(0, recovered);
+        var state = await _db.Queryable<SalesStatisticRefreshState>()
+            .SingleAsync(x => x.Date == date && x.StatisticType == SalesStatisticType.ProductStoreDaily);
+        Assert.Equal(SalesStatisticRefreshStatus.Running, state.Status);
+        Assert.Equal(staleJobId, state.JobId);
+        Assert.Equal(1, await _db.Queryable<ScheduledTaskLog>().CountAsync());
+    }
+
+    [Fact]
+    public async Task EnqueueAsync_Queued行的JobId日志已终结_视为死排队允许重新提交()
+    {
+        // 修复上线前已经卡死的行（如 2025-05 的 7 行）走正规入口即可自愈。
+        var date = new DateTime(2026, 5, 24);
+        var staleJobId = Guid.NewGuid();
+        await SeedFinishedTaskLogAsync(staleJobId, new[] { date });
+        await SeedStateAsync(date, SalesStatisticRefreshStatus.Queued, staleJobId, DateTime.UtcNow.AddDays(-1));
+        var queue = CreateQueue();
+
+        var result = await queue.EnqueueAsync(new[] { date }, "admin");
+
+        Assert.Equal(new[] { date }, result.SubmittedDates);
+        Assert.Empty(result.SkippedDates);
+        Assert.NotEqual(staleJobId, result.JobId);
+        var state = await _db.Queryable<SalesStatisticRefreshState>()
+            .SingleAsync(x => x.Date == date && x.StatisticType == SalesStatisticType.ProductStoreDaily);
+        Assert.Equal(SalesStatisticRefreshStatus.Queued, state.Status);
+        Assert.Equal(result.JobId, state.JobId);
+        Assert.Equal(TaskStatus.Running, (await _db.Queryable<ScheduledTaskLog>().SingleAsync(x => x.Id == result.JobId)).Status);
+    }
+
+    [Fact]
+    public async Task EnqueueAsync_Queued行的JobId没有任何日志_仍跳过等待补日志()
+    {
+        var date = new DateTime(2026, 5, 25);
+        await SeedStateAsync(date, SalesStatisticRefreshStatus.Queued, Guid.NewGuid(), DateTime.UtcNow.AddMinutes(-5));
+        var queue = CreateQueue();
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            queue.EnqueueAsync(new[] { date }, "admin")
+        );
+
+        Assert.Equal(0, await _db.Queryable<ScheduledTaskLog>().CountAsync());
+    }
+
+    [Fact]
+    public async Task EnqueueAsync_Running行即使旧JobId日志已终结_仍视为执行中不重复提交()
+    {
+        // 完整刷新正在跑时，商品统计行就是「Running + 旧 JobId（日志已终结）」，不能被正规入口抢走。
+        var date = new DateTime(2026, 5, 26);
+        var staleJobId = Guid.NewGuid();
+        await SeedFinishedTaskLogAsync(staleJobId, new[] { date });
+        await SeedStateAsync(date, SalesStatisticRefreshStatus.Running, staleJobId, DateTime.UtcNow.AddMinutes(-1));
+        var queue = CreateQueue();
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            queue.EnqueueAsync(new[] { date }, "admin")
+        );
+
+        var state = await _db.Queryable<SalesStatisticRefreshState>()
+            .SingleAsync(x => x.Date == date && x.StatisticType == SalesStatisticType.ProductStoreDaily);
+        Assert.Equal(SalesStatisticRefreshStatus.Running, state.Status);
+        Assert.Equal(staleJobId, state.JobId);
+    }
+
+    [Fact]
     public async Task RecoverExpiredRunningClaimsAsync_旧Orphan先建立宽限水位再补同Id日志()
     {
         var date = new DateTime(2026, 5, 4);
@@ -1228,6 +1388,18 @@ public sealed class ProductStoreDailyStatisticQueueServiceTests : IDisposable
             },
         });
         await _db.Insertable(log).ExecuteCommandAsync();
+    }
+
+    /// <summary>已终结（Success）的商品统计任务日志：模拟完整刷新沿用的上一次队列任务。</summary>
+    private async Task SeedFinishedTaskLogAsync(Guid jobId, IEnumerable<DateTime> dates)
+    {
+        await SeedTaskLogAsync(jobId, dates);
+        var completedAt = DateTime.UtcNow.AddHours(-2);
+        await _db.Updateable<ScheduledTaskLog>()
+            .SetColumns(x => x.Status == TaskStatus.Success)
+            .SetColumns(x => x.CompletedAt == completedAt)
+            .Where(x => x.Id == jobId)
+            .ExecuteCommandAsync();
     }
 
     private Task SeedRawTaskLogAsync(Guid jobId, string? rawParameters)

@@ -176,6 +176,72 @@ public sealed class RawScannerServiceTests
     }
 
     [Fact]
+    public void DispatchResultForDiagnostics_suppresses_keyboard_copy_when_wm_input_clock_runs_behind()
+    {
+        // 回归：POS_1028_2322 的 WM_INPUT 消息时间落后 1.1 秒，0.4 秒后到的键盘拷贝配对超时，扫一次加购两件。
+        var service = new RawScannerService(new FakeScannerBindingService(), new RawScannerInputProcessor());
+        var deliveryCount = 0;
+        var now = DateTimeOffset.UtcNow;
+        service.Subscribe("pos", _ => deliveryCount++);
+        service.SetActivePage("pos");
+
+        service.DispatchResultForDiagnostics(new RawScannerInputResult(
+            "9347864019849",
+            "scanner-device",
+            RawScannerCompletionKind.Enter,
+            now.AddMilliseconds(-1141),
+            now));
+        var keyboardAccepted = ((IScannerInputDeduplicator)service).TryAcceptScanDelivery(
+            "9347864019849",
+            "keyboard-fallback",
+            now.AddMilliseconds(411),
+            now.AddMilliseconds(411));
+
+        Assert.Equal(1, deliveryCount);
+        Assert.False(keyboardAccepted);
+    }
+
+    [Fact]
+    public void DispatchResultForDiagnostics_suppresses_raw_copy_when_keyboard_clock_runs_behind()
+    {
+        // 反过来键盘事件时间落后、键盘那份又先到时，同样只提交一次。
+        var service = new RawScannerService(new FakeScannerBindingService(), new RawScannerInputProcessor());
+        var deliveryCount = 0;
+        var now = DateTimeOffset.UtcNow;
+        service.Subscribe("pos", _ => deliveryCount++);
+        service.SetActivePage("pos");
+
+        var keyboardAccepted = ((IScannerInputDeduplicator)service).TryAcceptScanDelivery(
+            "9347864019849",
+            "keyboard-fallback",
+            now.AddMilliseconds(-1141),
+            now);
+        service.DispatchResultForDiagnostics(new RawScannerInputResult(
+            "9347864019849",
+            "scanner-device",
+            RawScannerCompletionKind.Enter,
+            now.AddMilliseconds(20),
+            now.AddMilliseconds(20)));
+
+        Assert.True(keyboardAccepted);
+        Assert.Equal(0, deliveryCount);
+    }
+
+    [Fact]
+    public void Keyboard_and_raw_entry_points_pass_the_handled_time_to_the_duplicate_guard()
+    {
+        // 少传处理时刻时编译仍通过，但去重会退回只比事件时间，消息时间落后的机器又会加购两次。
+        var window = ReadClientSource("MainWindow.xaml.cs");
+        var service = ReadClientSource("Services", "RawScannerService.cs");
+
+        Assert.Contains(
+            "TryAcceptScanDelivery(result, ScannerInputDuplicateGuard.KeyboardFallbackSource, timestamp, handledAt)",
+            window,
+            StringComparison.Ordinal);
+        Assert.Contains("DispatchResult(result with { HandledAt = handledAt })", service, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void DispatchResultForDiagnostics_global_interceptor_suppresses_before_page_delivery_or_binding()
     {
         using var logs = new ConsoleLogCapture();
@@ -433,6 +499,20 @@ public sealed class RawScannerServiceTests
             RawScannerCompletionKind.Enter,
             DateTimeOffset.Now.AddSeconds(1)));
         Assert.Equal(["EMP-0001", "EMP-0002"], delivered);
+    }
+
+    private static string ReadClientSource(params string[] relativePath)
+    {
+        for (var current = new DirectoryInfo(AppContext.BaseDirectory); current is not null; current = current.Parent)
+        {
+            var path = Path.Combine([current.FullName, "apps", "pos-wpf", "src", "Hbpos.Client.Wpf", .. relativePath]);
+            if (File.Exists(path))
+            {
+                return File.ReadAllText(path);
+            }
+        }
+
+        throw new DirectoryNotFoundException($"Unable to locate {string.Join('/', relativePath)}.");
     }
 
     private sealed class FakeScannerBindingService : IScannerBindingService

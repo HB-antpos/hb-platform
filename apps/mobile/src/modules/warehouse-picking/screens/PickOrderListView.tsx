@@ -2,8 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { FlatList, Pressable, RefreshControl, StyleSheet, TextInput, View } from "react-native";
 import { ActivityIndicator, Snackbar, Text } from "react-native-paper";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { useLocalSearchParams, useRouter, type Href } from "expo-router";
-import { useIsFocused } from "@react-navigation/native";
+import { useLocalSearchParams, useRouter, type Href, useIsFocused } from "expo-router";
 import { useQuery } from "@tanstack/react-query";
 import { MaterialCommunityIcons } from "@expo/vector-icons";
 import { EmptyState } from "@/components/ui/EmptyState";
@@ -143,7 +142,9 @@ export function PickOrderListView({
   );
 
   const hid = useHidBarcodeScanner({
-    enabled: focused && !searchFocused && !cameraVisible && !resolving,
+    enabled: focused && !searchFocused && !cameraVisible,
+    // 请求在途只暂停交付、不拆原生按键监听：拆掉后连扫的下一枪会丢前几位，残码被当成新条码。
+    paused: resolving,
     onScan: handleScan,
   });
 
@@ -158,7 +159,7 @@ export function PickOrderListView({
 
   return (
     <SafeAreaView edges={["top", "bottom", "left", "right"]} style={styles.screen}>
-      <PickHeader
+      <PickHeader showBleScanner
         title={t("orders.title")}
         onBack={onBack}
         backLabel={t("actions.back")}

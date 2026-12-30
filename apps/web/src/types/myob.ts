@@ -318,7 +318,11 @@ export interface MyobPayrollCompanyOption {
  * GET /myob/companies 返回的公司选项（只含 Active 连接，只读）。
  * 员工绑定 / 发薪公司页签用它代替 /myob/connections：后者只认 Myob.Connection.Manage，只有绑定或发薪权限的人会 403。
  */
-export type MyobCompanyOption = MyobPayrollCompanyOption & { abn: string | null }
+export type MyobCompanyOption = MyobPayrollCompanyOption & {
+  abn: string | null
+  /** 映射到该公司的分店代码；考勤工资页据此知道当前分店的工时推到哪家公司。 */
+  storeCodes: string[]
+}
 
 /** 列表一行：员工 × 上班分店。 */
 export interface MyobPayrollEmployerRow {
@@ -706,7 +710,8 @@ export interface MyobUndoResult {
 // 只读 MYOB、只写我方员工资料；必须先预览再写入，写入前留快照，7 天内可整批撤销。
 
 /** 可同步的字段键；birthday / bank / super 为敏感字段。 */
-export type MyobSyncField = 'name' | 'phone' | 'email' | 'birthday' | 'gender' | 'address' | 'employmentType' | 'bank' | 'super'
+export type MyobSyncField =
+  | 'name' | 'phone' | 'email' | 'birthday' | 'gender' | 'address' | 'employmentType' | 'hireDate' | 'bank' | 'super'
 
 /** FillEmpty 只补空；Overwrite 以 MYOB 为准（有差异的也默认勾上）。 */
 export type MyobSyncMode = 'FillEmpty' | 'Overwrite'

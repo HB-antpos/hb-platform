@@ -7,14 +7,22 @@ export const FACE_CAMERAS_API_BASE = "/react/v1/face-cameras";
 export const FACE_NOTIFICATIONS_API_BASE = "/react/v1/notifications";
 
 /**
- * 后端 Permissions.FaceMatch.* / FaceCapture.Cameras.Manage（本期不新增权限码）。
+ * 后端 Permissions.FaceMatch.* / FaceCapture.Cameras.Manage。
  * 入口可见性只用这些码；页内按钮以 GET /face-match/config 返回的权限标志为准。
+ * 2026-11-30 拆分：门店档案改认 settingsManage；命中流新增只读 hitsView 与收通知 hitsNotify（两者都隐含查看命中）。
  */
 export const FACE_MATCH_PERMISSIONS = {
+  /** 员工同意 / 登记照 / 审计。手机上只有抓拍详情里的「设为员工」用它，不点亮合并入口。 */
   manage: PERMISSIONS.FaceMatch.Manage,
+  /** 门店档案（运行模式、开关、阈值、时区、合规记录）。 */
+  settingsManage: PERMISSIONS.FaceMatch.Settings.Manage,
   unwelcomeManage: PERMISSIONS.FaceMatch.Unwelcome.Manage,
   unwelcomeApprove: PERMISSIONS.FaceMatch.Unwelcome.Approve,
   unwelcomeReview: PERMISSIONS.FaceMatch.Unwelcome.Review,
+  /** 只读查看命中列表与详情。 */
+  hitsView: PERMISSIONS.FaceMatch.Unwelcome.Hits.View,
+  /** 接收命中通知与红色数字。 */
+  hitsNotify: PERMISSIONS.FaceMatch.Unwelcome.Notify,
   camerasManage: PERMISSIONS.FaceCapture.CamerasManage,
   imagesView: PERMISSIONS.FaceCapture.ImagesView,
 } as const;
@@ -22,6 +30,14 @@ export const FACE_MATCH_PERMISSIONS = {
 // ───────────── 字段与上传规则（与后端、Web 一致） ─────────────
 
 export const MB = 1024 * 1024;
+/** 员工登记照最多张数；抓拍「设为员工」已有登记时追加到这个上限为止。 */
+export const ENROLLMENT_PHOTO_MAX = 5;
+/** 同意书版本号长度上限（与后端 MaxConsentVersionLength 一致）。 */
+export const CONSENT_VERSION_MAX_LENGTH = 32;
+/** NSW 员工须在登记前至少这么多天收到书面通知。 */
+export const NSW_NOTICE_MIN_DAYS = 14;
+/** 员工搜索关键字长度上限。 */
+export const STAFF_KEYWORD_MAX_LENGTH = 50;
 /** 参考照片：JPG / PNG，单张 ≤ 5MB，1–5 张。 */
 export const PHOTO_MAX_BYTES = 5 * MB;
 export const UNWELCOME_PHOTO_MIN = 1;

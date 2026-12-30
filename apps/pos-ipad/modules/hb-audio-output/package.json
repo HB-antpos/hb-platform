@@ -1,0 +1,6 @@
+{
+  "name": "hb-audio-output",
+  "version": "0.1.0",
+  "description": "HB POS Android tablet audio routing (keeps cashier cue sounds on the built-in speaker while an HDMI customer display is attached)",
+  "private": true
+}

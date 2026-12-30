@@ -509,6 +509,14 @@
       "period": "工资周期",
       "periodPlaceholder": "选择工资周期",
       "weeksSuffix": "（{{count}} 周）",
+      "quick": {
+        "previousWeek": "上周",
+        "currentWeek": "本周",
+        "nextWeek": "下周",
+        "previousPeriod": "上一周期",
+        "currentPeriod": "本周期",
+        "nextPeriod": "下一周期"
+      },
       "loadFailed": "加载推送预览失败",
       "retry": "重试",
       "reload": "刷新预览",
@@ -739,6 +747,8 @@
         "close": "完成",
         "lead": "将把 {{company}} {{range}} 的转账工时推送到 MYOB Timesheet：{{count}} 人，合计 {{hours}} 小时。",
         "notice": "推送只写 Timesheet，不会发薪；发薪请在 MYOB 里 Process Payroll。已发薪的记录不会被改动。",
+        "notCheckedInline": "还没有检查 MYOB 现状：MYOB 里已有未发薪工时的员工推送时会被跳过（不会覆盖）。想覆盖请先检查。",
+        "checkNow": "检查 MYOB 状态",
         "notChecked": "还没有检查 MYOB 现状：MYOB 里已有未发薪工时的员工推送时会被跳过（不会覆盖）。想覆盖请先点页面上的「检查 MYOB 现状」。",
         "overwriteAria": "需要确认覆盖的员工",
         "overwriteTitle": "MYOB 里已有未发薪工时的 {{count}} 位员工",
@@ -1165,6 +1175,7 @@
         "gender": "性别",
         "address": "住址",
         "employmentType": "用工类型",
+        "hireDate": "入职日期",
         "bank": "银行账户",
         "super": "退休金"
       },
@@ -1176,6 +1187,7 @@
         "gender": "MYOB 薪资详情 → 男 / 女",
         "address": "街道、城市、州、邮编拼成一行",
         "employmentType": "全职→全职 · 兼职→兼职 · Casual→临时工 · Other 不同步",
+        "hireDate": "MYOB 薪资详情的开始工作日期；零售 Award 青少年「满 6 个月」按它算，MYOB 没填就不比",
         "bank": "BSB + 账号（预览里账号只显示末 4 位）",
         "super": "基金名称 + 代码 + 会员号"
       }

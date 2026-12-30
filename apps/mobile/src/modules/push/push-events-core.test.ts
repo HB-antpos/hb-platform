@@ -34,7 +34,7 @@ function harness(initial: PushSessionPhase = "ready") {
 
 const HIT_TARGET: PushTarget = {
   kind: "face-hub",
-  params: { tab: "capture", filter: "blacklist", hitStatus: "unread", sub: "review" },
+  params: { tab: "hits", hitStatus: "unread", sub: "review" },
 };
 const INBOX: PushTarget = { kind: "notifications" };
 

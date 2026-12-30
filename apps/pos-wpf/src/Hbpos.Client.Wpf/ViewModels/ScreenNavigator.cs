@@ -27,6 +27,8 @@ internal sealed class ScreenNavigator
     private readonly Func<Task<bool>>? _recoverActiveCardPaymentSessionFromPaymentAsync;
     private readonly Func<InstallmentOrderSummary, Task> _onInstallmentOrderCreatedAsync;
     private readonly Func<Guid, Task<string?>>? _printInstallmentRefundVouchersAsync;
+    // 中文注释：分期动作（中心还款 / 取消 / 修改商品行）完成后自动出分期小票，由 MainViewModel 提供。
+    private readonly Func<Guid, Task>? _printInstallmentReceiptAsync;
 
     // Callbacks provided by MainViewModel for integration points.
     private readonly Action<object?> _setScreen;
@@ -79,7 +81,8 @@ internal sealed class ScreenNavigator
         Action<string> setStatusMessage,
         Func<LocalOrder?> getLastCompletedOrder,
         Action<LocalOrder?> setLastCompletedOrder,
-        Func<Guid, Task<string?>>? printInstallmentRefundVouchersAsync = null)
+        Func<Guid, Task<string?>>? printInstallmentRefundVouchersAsync = null,
+        Func<Guid, Task>? printInstallmentReceiptAsync = null)
     {
         _factory = factory;
         _cart = cart;
@@ -99,6 +102,7 @@ internal sealed class ScreenNavigator
         _recoverActiveCardPaymentSessionFromPaymentAsync = recoverActiveCardPaymentSessionFromPaymentAsync;
         _onInstallmentOrderCreatedAsync = onInstallmentOrderCreatedAsync;
         _printInstallmentRefundVouchersAsync = printInstallmentRefundVouchersAsync;
+        _printInstallmentReceiptAsync = printInstallmentReceiptAsync;
         _setScreen = setScreen;
         _onPaymentCreated = onPaymentCreated;
         _onPaymentDisposed = onPaymentDisposed;
@@ -373,7 +377,20 @@ internal sealed class ScreenNavigator
     {
         TransactionHistory ??= CreateTransactionHistoryViewModel();
         TransactionHistory.ResetDateRangeToToday();
+        // 历史页视图模型常驻复用：每次进入都清掉上次留下的关键词（页签沿用上次选择）。
+        TransactionHistory.ClearKeywordForEntry();
         await TransactionHistory.LoadAsync();
+        SetCurrentScreen(TransactionHistory);
+    }
+
+    /// <summary>
+    /// 收银页功能栏「历史」入口（今天没有挂单时）：固定落在「本地」订单页签、日期为今天、关键词清空。
+    /// 与 <see cref="ShowHistoryAsync"/> 不同，不沿用上次离开时停的页签。
+    /// </summary>
+    public async Task ShowLocalHistoryAsync()
+    {
+        TransactionHistory ??= CreateTransactionHistoryViewModel();
+        await TransactionHistory.ShowLocalOrdersAsync();
         SetCurrentScreen(TransactionHistory);
     }
 
@@ -382,7 +399,8 @@ internal sealed class ScreenNavigator
         DailyClose ??= _factory.CreateDailyCloseViewModel(
             Session,
             ShowPos,
-            _confirmationDialogService.ConfirmLinklySettlementAsync);
+            _confirmationDialogService.ConfirmLinklySettlementAsync,
+            _confirmationDialogService.ConfirmDailyCloseSaveAsync);
         DailyClose.Session = Session;
         await DailyClose.LoadAsync();
         SetCurrentScreen(DailyClose);
@@ -434,7 +452,8 @@ internal sealed class ScreenNavigator
     public async Task ShowSuspendedHistoryAsync()
     {
         TransactionHistory ??= CreateTransactionHistoryViewModel();
-        await TransactionHistory.ShowSuspendedOrdersAsync();
+        // 进到这里说明今天有挂单：本机没有时自动看非本机，避免角标有数字、列表却是空的。
+        await TransactionHistory.ShowSuspendedOrdersAsync(fallbackToOtherScopeWhenLocalEmpty: true);
         SetCurrentScreen(TransactionHistory);
     }
 
@@ -665,22 +684,26 @@ internal sealed class ScreenNavigator
 
     public TransactionHistoryViewModel CreateTransactionHistoryViewModel()
     {
-        return _factory.CreateTransactionHistoryViewModel(
+        var viewModel = _factory.CreateTransactionHistoryViewModel(
             Session,
             OnSuspendedOrderRecalledAsync,
             ShowPos,
             viewModel => _printSelectedHistoryReceiptAsync(viewModel),
             ShowInstallmentRepaymentAsync,
             _confirmationDialogService);
+        viewModel.PrintInstallmentReceiptAsync = _printInstallmentReceiptAsync;
+        return viewModel;
     }
 
     public InstallmentCenterViewModel CreateInstallmentCenterViewModel()
     {
-        return _factory.CreateInstallmentCenterViewModel(
+        var viewModel = _factory.CreateInstallmentCenterViewModel(
             Session,
             ShowInstallmentCreateAsync,
             ShowCashPayment,
             _printInstallmentRefundVouchersAsync);
+        viewModel.PrintInstallmentReceiptAsync = _printInstallmentReceiptAsync;
+        return viewModel;
     }
 
     public InstallmentCreateViewModel CreateInstallmentCreateViewModel()

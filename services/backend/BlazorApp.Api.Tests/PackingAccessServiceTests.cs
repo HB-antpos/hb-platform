@@ -3,9 +3,11 @@ using System.Runtime.CompilerServices;
 using System.Security.Claims;
 using BlazorApp.Api.Data;
 using BlazorApp.Api.Features.Packing;
+using BlazorApp.Api.Features.TemporaryAccess;
 using BlazorApp.Shared.Constants;
 using BlazorApp.Shared.Models;
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Http;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Configuration;
 using Moq;
@@ -115,6 +117,74 @@ public sealed class PackingAccessServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task 店长兼有仓库打包权限_主管身份按地点区分_分店是主管_总仓不是()
+    {
+        var result = await ResolveAsync(
+            User("u-mgr", role: "StoreManager"),
+            PackingPermissions(Permissions.StorePacking.Use, Permissions.Warehouse.Packing)
+        );
+
+        var op = result.Operator!;
+        Assert.True(op.IsManager);
+        Assert.True(op.IsManagerOf("1013"));
+        Assert.True(op.IsManagerOf("1020"));
+        Assert.False(op.IsManagerOf(PackOwners.Warehouse));
+        Assert.False(op.IsManagerOf("1030"));
+    }
+
+    [Fact]
+    public async Task 仓库经理兼有分店打包权限_总仓是主管_分店不是()
+    {
+        var result = await ResolveAsync(
+            User("u-staff"),
+            PackingPermissions(Permissions.StorePacking.Use, Permissions.Warehouse.Packing, Permissions.Warehouse.ManageOrders)
+        );
+
+        var op = result.Operator!;
+        Assert.True(op.IsManagerOf(PackOwners.Warehouse));
+        Assert.False(op.IsManagerOf("1013"));
+    }
+
+    [Fact]
+    public async Task 管理员_每个地点都是主管()
+    {
+        var result = await ResolveAsync(User("u-admin", role: Permissions.SuperAdminRoleNames[0]), PackingPermissions());
+
+        var op = result.Operator!;
+        Assert.All(op.Owners, owner => Assert.True(op.IsManagerOf(owner.Code)));
+    }
+
+    [Fact]
+    public async Task 只有分店打包权限的店长_不会因为店长角色在总仓成为主管()
+    {
+        // 以前店长角色不管有没有总仓地点都算 IsManager；现在 IsManager 只表示「在自己能操作的某个地点是主管」。
+        var result = await ResolveAsync(User("u-mgr", role: "StoreManager"), PackingPermissions(Permissions.Warehouse.Packing));
+
+        var op = result.Operator!;
+        Assert.Equal(new[] { PackOwners.Warehouse }, op.Owners.Select(owner => owner.Code));
+        Assert.False(op.IsManager);
+        Assert.False(op.IsManagerOf(PackOwners.Warehouse));
+    }
+
+    [Theory]
+    [InlineData("store", new[] { "1013", "1020" })]
+    [InlineData("STORE", new[] { "1013", "1020" })]
+    [InlineData("warehouse", new[] { PackOwners.Warehouse })]
+    [InlineData(null, new[] { "1013", "1020", PackOwners.Warehouse })]
+    [InlineData("unknown", new[] { "1013", "1020", PackOwners.Warehouse })]
+    public void 打包入口按边过滤地点_不传或不认识时返回全部(string? side, string[] expected)
+    {
+        var owners = new[]
+        {
+            new PackingOwner("1013", "Sunnybank", false),
+            new PackingOwner("1020", "Inala", false),
+            new PackingOwner(PackOwners.Warehouse, "HB TEST WAREHOUSE", true),
+        };
+
+        Assert.Equal(expected, PackingScopeSides.Filter(owners, side).Select(owner => owner.Code));
+    }
+
+    [Fact]
     public async Task 没有打包权限_或没有关联任何分店_或是订货助手令牌_一律拒绝()
     {
         var noPermission = await ResolveAsync(User("u-staff"), PackingPermissions());
@@ -130,14 +200,41 @@ public sealed class PackingAccessServiceTests : IDisposable
         }
     }
 
-    private Task<PackingAccessResult> ResolveAsync(ClaimsPrincipal user, IAuthorizationService authorization)
+    [Fact]
+    public async Task 靠临时权限放行的店员_只能操作授权的那家店()
+    {
+        var httpContext = new DefaultHttpContext();
+        TemporaryAccessRequest.Record(httpContext, Permissions.StorePacking.Use, ["1020"]);
+        var permissions = PackingPermissions(Permissions.StorePacking.Use);
+
+        // u-mgr 关联 1013 和 1020：临时授权只给了 1020，1013 不能顺带操作。
+        var temporary = await ResolveAsync(User("u-mgr"), permissions, httpContext);
+        Assert.Equal(new[] { "1020" }, temporary.Operator!.Owners.Select(owner => owner.Code));
+        Assert.False(temporary.Operator.IsManager);
+
+        // 授权的店不在账号关联分店里时没有可操作的地点。
+        var unrelated = await ResolveAsync(User("u-staff"), permissions, httpContext);
+        Assert.Null(unrelated.Operator);
+        Assert.Equal(403, unrelated.StatusCode);
+    }
+
+    private Task<PackingAccessResult> ResolveAsync(
+        ClaimsPrincipal user,
+        IAuthorizationService authorization,
+        HttpContext? httpContext = null
+    )
     {
         var configuration = new ConfigurationBuilder()
             .AddInMemoryCollection(new Dictionary<string, string?> { ["Packing:WarehouseName"] = "HB TEST WAREHOUSE" })
             .Build();
         var context = (SqlSugarContext)RuntimeHelpers.GetUninitializedObject(typeof(SqlSugarContext));
         typeof(SqlSugarContext).GetField("_db", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(context, _db);
-        return new PackingAccessService(context, authorization, configuration).ResolveAsync(user);
+        return new PackingAccessService(
+            context,
+            authorization,
+            configuration,
+            new HttpContextAccessor { HttpContext = httpContext }
+        ).ResolveAsync(user);
     }
 
     /// <summary>只放行指定的权限码，其余一律拒绝；管理员角色靠角色名判断，不走这里。</summary>

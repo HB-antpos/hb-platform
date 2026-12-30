@@ -133,7 +133,8 @@ function readGroups(value: unknown, path: string, seenQuestionIds: Set<string>):
 }
 
 /**
- * 校验并规整接口返回的 `data`（`{ version, tabs: { pos, mobile } }`）。
+ * 校验并规整接口返回的 `data`（`{ version, tabs: { pos, tablet, mobile } }`）。
+ * 还没升级的后端不返回 `tablet`，按空列表处理，由 loadStoreHelpFaqGroups 用快照补上；
  * 结构不合法或一道题都没有时抛错，由调用方回退到快照。
  */
 export function parseStoreHelpFaqPayload(payload: unknown): StoreHelpFaqGroupsByTab {
@@ -143,6 +144,7 @@ export function parseStoreHelpFaqPayload(payload: unknown): StoreHelpFaqGroupsBy
   const seenQuestionIds = new Set<string>()
   const groups = {
     pos: readGroups(payload.tabs.pos, 'tabs.pos', seenQuestionIds),
+    tablet: readGroups(payload.tabs.tablet ?? [], 'tabs.tablet', seenQuestionIds),
     mobile: readGroups(payload.tabs.mobile, 'tabs.mobile', seenQuestionIds),
   }
   if (seenQuestionIds.size === 0) {
@@ -157,7 +159,7 @@ export function parseStoreHelpFaqPayload(payload: unknown): StoreHelpFaqGroupsBy
  */
 export function snapshotToStoreHelpFaqGroups(snapshot: unknown): StoreHelpFaqGroupsByTab {
   const tabs = (snapshot as { tabs: StoreHelpFaqGroupsByTab }).tabs
-  return { pos: tabs.pos, mobile: tabs.mobile }
+  return { pos: tabs.pos, tablet: tabs.tablet, mobile: tabs.mobile }
 }
 
 /** 动态加载兜底快照（独立 chunk，只在接口失败时才会下载）。 */
@@ -174,6 +176,25 @@ export async function loadStoreHelpFaqSnapshot(): Promise<StoreHelpFaqGroupsByTa
 export async function fetchStoreHelpFaqPayload(signal: AbortSignal): Promise<unknown> {
   const response = await request.get<ApiResponse<unknown>>(STORE_HELP_FAQ_API_PATH, { signal, skipAuthRedirect: true })
   return unwrapApiData(response)
+}
+
+/**
+ * 接口里没有平板题（后端还没升级，或库里还没写入）时，只给平板标签补快照内容。
+ * 不整体回退快照：否则 pos / mobile 在库里改过的内容会被打包时的旧内容盖掉。
+ * 快照也加载失败时保留接口数据，另外两个标签照常可用。
+ */
+async function fillTabletFromSnapshot(
+  groups: StoreHelpFaqGroupsByTab,
+  loadSnapshot: () => Promise<StoreHelpFaqGroupsByTab>,
+): Promise<StoreHelpFaqGroupsByTab> {
+  if (groups.tablet.length > 0) {
+    return groups
+  }
+  try {
+    return { ...groups, tablet: (await loadSnapshot()).tablet }
+  } catch {
+    return groups
+  }
 }
 
 export type LoadStoreHelpFaqGroupsOptions = {
@@ -197,6 +218,7 @@ export async function loadStoreHelpFaqGroups(options: LoadStoreHelpFaqGroupsOpti
 
   const controller = new AbortController()
   let timer: ReturnType<typeof setTimeout> | undefined
+  let apiGroups: StoreHelpFaqGroupsByTab
   try {
     // 超时既取消请求，也用 race 兜住不响应 signal 的 fetcher
     const timeout = new Promise<never>((_resolve, reject) => {
@@ -206,7 +228,7 @@ export async function loadStoreHelpFaqGroups(options: LoadStoreHelpFaqGroupsOpti
       }, timeoutMs)
     })
     const payload = await Promise.race([fetcher(controller.signal), timeout])
-    return { groups: parseStoreHelpFaqPayload(payload), source: 'api' }
+    apiGroups = parseStoreHelpFaqPayload(payload)
   } catch {
     return { groups: await loadSnapshot(), source: 'snapshot' }
   } finally {
@@ -214,4 +236,5 @@ export async function loadStoreHelpFaqGroups(options: LoadStoreHelpFaqGroupsOpti
       clearTimeout(timer)
     }
   }
+  return { groups: await fillTabletFromSnapshot(apiGroups, loadSnapshot), source: 'api' }
 }

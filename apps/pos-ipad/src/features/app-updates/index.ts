@@ -1,3 +1,4 @@
+export * from "./android-apk-update-bridge";
 export * from "./app-update-coordinator";
 export * from "./app-update-recovery-contract";
 export * from "./app-update-recovery-screen";
@@ -9,3 +10,4 @@ export * from "./hbpos-pos-ipad-update-api";
 export * from "./hbpos-pos-ipad-ota-update-api";
 export * from "./ota-update-coordinator";
 export * from "./update-transition-lease-coordinator";
+export * from "./safe-runtime-reload";

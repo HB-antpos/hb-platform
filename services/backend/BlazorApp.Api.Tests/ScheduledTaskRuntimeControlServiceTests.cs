@@ -128,6 +128,32 @@ public sealed class ScheduledTaskRuntimeControlServiceTests : IDisposable
         Assert.Single(await _db.Queryable<ScheduledTaskInstanceState>().ToListAsync());
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task 心跳更新失败时_应按持久化开关判断而不是跳过任务(bool schedulerEnabled)
+    {
+        var service = CreateService("api-a");
+        await service.UpdateControlAsync(
+            new ScheduledTaskRuntimeControlUpdateDto
+            {
+                SchedulerEnabled = schedulerEnabled,
+                ActiveInstanceId = "api-a",
+            },
+            "admin"
+        );
+        // 用触发器让心跳 UPDATE 必定失败，模拟两个定时器同一秒写同一行时的快照更新冲突。
+        await _db.Ado.ExecuteCommandAsync(
+            """
+            CREATE TRIGGER FailHeartbeat BEFORE UPDATE ON "ScheduledTaskInstanceState"
+            BEGIN SELECT RAISE(ABORT, 'snapshot update conflict'); END;
+            """
+        );
+
+        Assert.Equal(schedulerEnabled, await service.IsCurrentInstanceSchedulerEnabledAsync());
+        Assert.Equal(schedulerEnabled, await service.IsLeaseManagedWorkerEnabledAsync());
+    }
+
     [Fact]
     public async Task IsCurrentInstanceSchedulerEnabledAsync_选中其他实例时_当前实例不可执行调度()
     {

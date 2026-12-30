@@ -1,4 +1,10 @@
-import { useContext, type ReactNode } from "react";
+import {
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  type ReactNode,
+} from "react";
 import { Text, View, type StyleProp, type ViewStyle } from "react-native";
 import {
   SafeAreaInsetsContext,
@@ -8,7 +14,9 @@ import {
 import { PosAppRail, type PosNavModel } from "./pos-app-rail";
 import type { PosActiveDestination } from "./pos-navigation";
 import { usePosNavigation } from "./pos-navigation-context";
+import { usePosScreenFocused, usePosShellHost } from "./pos-shell-host";
 import { PosStatusStrip } from "./status-strip";
+import { useStableSafeAreaProps } from "./system-taskbar";
 
 import { PosButton, type PosIconName } from "@/ui/controls/pos-button";
 import { createPosStyles, posTouch, usePosThemeVersion } from "@/ui/theme";
@@ -31,6 +39,8 @@ export type PosScreenFrameProps = Readonly<{
   navigationLocked?: boolean;
   /** 页头，通常是 <PosPageHeader />。 */
   header?: ReactNode;
+  /** 贴在内容区底部的固定面板（如 App 内键盘）；内容区会相应收窄，不会被盖住。 */
+  footer?: ReactNode;
   /** 顶栏；默认显示。传 false 隐藏，或传入自定义节点。 */
   topBar?: ReactNode | false;
   language?: string;
@@ -45,6 +55,9 @@ export type PosScreenFrameProps = Readonly<{
 /**
  * 页面外壳：顶栏 + 左侧栏 + 页头 + 内容区。
  * 所有页面套同一副骨架，状态、导航、返回键的位置保持一致。
+ *
+ * 在常驻外壳（app/(pos)/_layout.tsx 的 PosShellHost）里时：顶栏和左侧栏由外壳常驻渲染，
+ * 这里只渲染页头 + 内容，并在本页获得焦点时把外壳配置登记给外壳。
  */
 export function PosScreenFrame({
   accessibilityRole,
@@ -52,6 +65,7 @@ export function PosScreenFrame({
   appVersionLabel,
   children,
   contentStyle,
+  footer,
   header,
   language,
   navigationLocked = false,
@@ -64,6 +78,10 @@ export function PosScreenFrame({
   usePosThemeVersion();
   // 没有 SafeAreaProvider 时（单独渲染、测试）取到 null，按 0 处理。
   const topInset = useContext(SafeAreaInsetsContext)?.top ?? 0;
+  const showTopInsetFill = topBar !== false && topInset > 0;
+  const safeArea = useStableSafeAreaProps(
+    showTopInsetFill ? EDGES_WITHOUT_TOP : EDGES_ALL,
+  );
   const navigation = usePosNavigation();
   const model =
     rail === "none" ? null : rail === "auto" ? (navigation?.model ?? null) : rail;
@@ -74,12 +92,48 @@ export function PosScreenFrame({
       ? (navigation?.appVersionLabel ?? null)
       : appVersionLabel;
 
+  const host = usePosShellHost();
+  const focused = usePosScreenFocused();
+  const ownerRef = useRef<symbol | null>(null);
+  ownerRef.current ??= Symbol("pos-screen-frame");
+  // 每次渲染都登记（只在获得焦点时）：侧栏模型里的回调每次渲染都是新的，必须跟着更新；
+  // 登记只会让外壳的顶栏 / 侧栏出口重绘，不会让本页再渲染。
+  useLayoutEffect(() => {
+    if (!host || !focused) return;
+    host.publish(ownerRef.current!, {
+      active,
+      appVersionLabel: versionLabel,
+      language: resolvedLanguage,
+      model,
+      navigationLocked,
+      onSwitchLanguage: switchLanguage,
+      topBar,
+    });
+  });
+  useEffect(() => {
+    if (!host) return undefined;
+    const owner = ownerRef.current!;
+    return () => host.release(owner);
+  }, [host]);
+
+  if (host) {
+    return (
+      <View
+        accessibilityRole={accessibilityRole}
+        style={[styles.frame, style, styles.content, contentStyle]}
+        testID={testID}
+      >
+        {header}
+        {children}
+        {footer}
+      </View>
+    );
+  }
+
   // 顶栏是深色底、状态栏文字是浅色：把顶部安全区也铺成顶栏颜色，
   // 否则系统时间和电量会落在浅色页面底上看不清。
   // 这块深色用普通流式布局放在 SafeAreaView 外面（SafeAreaView 只处理左右下），
   // 不用绝对定位：原生 SafeAreaView 的内边距会让绝对定位的填充层落不到屏幕最顶端。
-  const showTopInsetFill = topBar !== false && topInset > 0;
-
   return (
     <View style={styles.root}>
       {showTopInsetFill ? (
@@ -91,8 +145,8 @@ export function PosScreenFrame({
       ) : null}
     <SafeAreaView
       accessibilityRole={accessibilityRole}
-      edges={showTopInsetFill ? EDGES_WITHOUT_TOP : EDGES_ALL}
-      style={[styles.frame, style]}
+      edges={safeArea.edges}
+      style={[styles.frame, style, safeArea.reservedStyle]}
       testID={testID}
     >
       {topBar === false
@@ -102,11 +156,18 @@ export function PosScreenFrame({
               appVersionLabel={versionLabel}
               showBrand
               showTerminalIdentity
+              showThemeSwitch
               {...(resolvedLanguage ? { language: resolvedLanguage } : {})}
               {...(switchLanguage ? { onSwitchLanguage: switchLanguage } : {})}
             />
           ))}
       <View style={styles.body}>
+        {/* 功能导航栏放在右侧：收银员右手操作，和收银页右侧的键盘、功能键在同一边。 */}
+        <View style={[styles.content, contentStyle]}>
+          {header}
+          {children}
+          {footer}
+        </View>
         {model ? (
           <PosAppRail
             active={active}
@@ -115,10 +176,6 @@ export function PosScreenFrame({
             model={model}
           />
         ) : null}
-        <View style={[styles.content, contentStyle]}>
-          {header}
-          {children}
-        </View>
       </View>
     </SafeAreaView>
     </View>

@@ -296,7 +296,7 @@
     "full": "{{max}}-photo limit reached. Tap Done to go back.",
     "captureFailed": "Couldn't take that photo. Please try again.",
     "permissionTitle": "Camera permission needed",
-    "permissionDescription": "The camera is needed to photograph deposit slips and receipts.",
+    "permissionDescription": "The camera is needed to take photos.",
     "grantPermission": "Allow camera access",
     "openSettings": "Open settings"
   },

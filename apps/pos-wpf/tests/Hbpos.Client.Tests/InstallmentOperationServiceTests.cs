@@ -2266,6 +2266,73 @@ public sealed class InstallmentOperationServiceTests
     }
 
     [Fact]
+    public async Task Pickup_succeeds_when_installment_guid_equals_the_local_create_operation_guid()
+    {
+        // 付款页开的分期单：分期单 GUID = 首付款 GUID = 本地「创建」操作的 OperationGuid。
+        // 提货默认操作号同为分期单 GUID，过去会取回创建记录，被判身份不一致而永久锁定无法提货。
+        var path = CreateTempDatabasePath();
+        try
+        {
+            var repository = await CreateRepositoryAsync(path);
+            var installmentGuid = Guid.NewGuid();
+            var now = DateTimeOffset.UtcNow;
+            await repository.CreateOrGetAsync(new LocalInstallmentOperation(
+                installmentGuid,
+                LocalInstallmentOperationKind.Create,
+                installmentGuid,
+                installmentGuid,
+                Session.StoreCode,
+                Session.DeviceCode,
+                Session.CashierId,
+                $"{installmentGuid:D}:create",
+                "{}",
+                LocalInstallmentOperationState.Completed,
+                null,
+                null,
+                null,
+                null,
+                now,
+                now));
+            var request = new InstallmentConfirmPickupRequest(
+                installmentGuid,
+                Session.StoreCode,
+                Session.DeviceCode,
+                Session.CashierId,
+                Session.CashierName,
+                now,
+                OperationGuid: installmentGuid,
+                IdempotencyKey: $"{installmentGuid:D}:pickup");
+            var details = CreateDetails(installmentGuid, InstallmentStatus.PickedUp) with
+            {
+                PaidAmount = 120m,
+                BalanceAmount = 0m,
+                PickupInfo = new InstallmentPickupInfoDto(now, Session.CashierName, null)
+            };
+            var api = new RecordingInstallmentApi
+            {
+                PickupResponse = new InstallmentConfirmPickupResponse(installmentGuid, InstallmentStatus.PickedUp, now, details)
+            };
+            var service = CreateService(repository, api, new CountingTerminal(approve: true));
+
+            var result = await service.ExecutePickupAsync(Session, request);
+
+            Assert.True(result.Succeeded);
+            Assert.Equal(1, api.PickupCalls);
+            // 幂等键保持不变，服务端据此去重；操作号改用派生值，原创建记录不被改动。
+            Assert.Equal(request.IdempotencyKey, api.LastPickupRequest!.IdempotencyKey);
+            Assert.NotEqual(installmentGuid, api.LastPickupRequest.OperationGuid);
+            Assert.Equal(LocalInstallmentOperationKind.Create, (await repository.GetAsync(installmentGuid))!.Kind);
+            var pickup = await repository.GetAsync(api.LastPickupRequest.OperationGuid);
+            Assert.Equal(LocalInstallmentOperationKind.Pickup, pickup!.Kind);
+            Assert.Equal(LocalInstallmentOperationState.Completed, pickup.State);
+        }
+        finally
+        {
+            DeleteTempDatabase(path);
+        }
+    }
+
+    [Fact]
     public async Task Cloud_backend_installment_purchase_persists_derived_txn_ref_before_terminal_call()
     {
         // 后端模式过去不预派生 TxnRef，POST 已受理而响应丢失时本地既无 SessionId 也无 TxnRef，恢复无法认领会话。

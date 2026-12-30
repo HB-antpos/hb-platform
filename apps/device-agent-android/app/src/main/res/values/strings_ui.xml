@@ -1,0 +1,307 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 12-07 页面重设计（收银同款 + 门店路牌）用的文案。写给店员看：短句、说清要做什么，不写技术词。 -->
+<resources xmlns:tools="http://schemas.android.com/tools">
+  <!-- 顶栏 -->
+  <string name="ui_online">Online</string>
+  <string name="ui_offline">Offline</string>
+  <string name="ui_synced_at">Synced %1$s</string>
+  <string name="ui_never_synced">Not synced yet</string>
+  <string name="ui_back">Back</string>
+
+  <!-- 按住 2 秒的按钮 -->
+  <string name="ui_hold_keep">Keep holding…</string>
+  <string name="ui_hold_short">Not long enough. Hold it down.</string>
+
+  <!-- 锁机桌面 -->
+  <string name="home_open_pos">Open POS</string>
+  <string name="home_open_hint">Tap here to start selling</string>
+  <string name="home_open_countdown">Opens by itself in %1$d s</string>
+  <string name="home_pos_missing">POS not ready</string>
+  <string name="home_pos_missing_hint">The POS app is not installed yet. Please call head office.</string>
+  <string name="home_help">Remote help</string>
+  <string name="home_help_caption">Head office helps on screen</string>
+  <string name="home_browser">Browser</string>
+  <string name="home_browser_caption">Approved websites only</string>
+  <string name="home_settings">Settings</string>
+  <string name="home_settings_caption">Wi-Fi, Bluetooth</string>
+  <string name="home_temp_caption">Open during maintenance</string>
+  <string name="home_temp_tag">Temporary</string>
+  <string name="home_check">Check this tablet</string>
+  <string name="home_unlock">Head office unlock</string>
+  <string name="home_unlock_hold">Hold for 2 seconds</string>
+  <string name="home_offline_title">No internet</string>
+  <string name="home_offline_settings">Open Settings, tap Wi-Fi and pick your store network.</string>
+  <string name="home_offline_call">Check that the store Wi-Fi is on. If it is, call head office.</string>
+  <string name="home_offline_button">Open Settings</string>
+  <string name="home_maintenance_title">Maintenance until %1$s</string>
+  <string name="home_maintenance_body">The tablet locks again by itself.</string>
+
+  <!-- 总部解锁 -->
+  <string name="unlock_read">Call head office and read this code</string>
+  <string name="unlock_valid_until">This code works until %1$s</string>
+  <string name="unlock_renewed">The old code ran out. Read this new one.</string>
+  <string name="unlock_tablet">Tablet %1$s</string>
+  <string name="unlock_type">Type the 8-digit answer</string>
+  <string name="unlock_type_hint">Head office reads it back to you</string>
+  <string name="unlock_typed">Answer typed so far: %1$s</string>
+  <string name="unlock_clear">Clear</string>
+  <string name="unlock_delete">Delete the last digit</string>
+  <string name="unlock_submit">Unlock</string>
+  <string name="unlock_again">Try again</string>
+  <string name="unlock_wrong">Wrong answer. Tries left: %1$d</string>
+  <string name="unlock_wrong_hint">Ask head office to read it again.</string>
+  <string name="unlock_cooldown_title">Too many wrong answers</string>
+  <string name="unlock_cooldown_body">You can try again at %1$s.</string>
+  <string name="unlock_off_title">Turn the lock off?</string>
+  <string name="unlock_off_body">Anyone who picks up this tablet will be able to open any app.</string>
+  <string name="unlock_off_auto">Locks again by itself within 24 hours</string>
+  <string name="unlock_off_phone">Only do this if head office is on the phone with you</string>
+  <string name="unlock_off_keep">Keep it locked</string>
+  <string name="unlock_off_hold">Hold 2 seconds to turn it off</string>
+
+  <!-- 响铃、拍照提示：中英文同屏（店员可能只看得懂其中一种），不按语言切换。 -->
+  <string name="ring_title_en" translatable="false">Over here!</string>
+  <string name="ring_title_zh" translatable="false">我在这里！</string>
+  <string name="ring_why_en" translatable="false">Head office is looking for this tablet.</string>
+  <string name="ring_why_zh" translatable="false">总部正在找这台平板。</string>
+  <string name="ring_stop_en" translatable="false">Found it. Stop the sound</string>
+  <string name="ring_stop_zh" translatable="false">找到了，停止响铃</string>
+  <string name="ring_seconds" translatable="false">%1$d s</string>
+  <string name="photo_title_one_en" translatable="false">Head office took a photo\nwith this tablet</string>
+  <string name="photo_title_many_en" translatable="false">Head office took photos\nwith this tablet</string>
+  <string name="photo_title_zh" translatable="false">总部刚才用这台平板拍了照片</string>
+  <string name="photo_why_label_en" translatable="false">Why</string>
+  <string name="photo_why_label_zh" translatable="false">原因</string>
+  <string name="photo_why_en" translatable="false">To find this tablet</string>
+  <string name="photo_why_zh" translatable="false">查找这台平板</string>
+  <string name="photo_camera_label_en" translatable="false">Camera</string>
+  <string name="photo_camera_label_zh" translatable="false">摄像头</string>
+  <string name="photo_camera_both_en" translatable="false">Front and back, 1 photo each</string>
+  <string name="photo_camera_both_zh" translatable="false">前后各 1 张</string>
+  <string name="photo_camera_front_en" translatable="false">Front, 1 photo</string>
+  <string name="photo_camera_front_zh" translatable="false">前摄像头，1 张</string>
+  <string name="photo_camera_back_en" translatable="false">Back, 1 photo</string>
+  <string name="photo_camera_back_zh" translatable="false">后摄像头，1 张</string>
+  <string name="photo_when_label_en" translatable="false">When</string>
+  <string name="photo_when_label_zh" translatable="false">时间</string>
+  <string name="photo_later_en" translatable="false">You can see this later in “Check this tablet”.</string>
+  <string name="photo_later_zh" translatable="false">之后可以在「检查这台平板」里看到这次记录。</string>
+  <string name="photo_ok" translatable="false">OK 知道了</string>
+  <string name="photo_closes" translatable="false">Closes in %1$d s\n%1$d 秒后关闭</string>
+  <string name="photo_taking_en" translatable="false">Head office is taking a photo\nto find this tablet</string>
+  <string name="photo_taking_zh" translatable="false">总部正在拍照，用来查找这台平板</string>
+
+  <!-- 检查这台平板 -->
+  <string name="check_ok">This tablet is OK</string>
+  <string name="check_ok_hint">Nothing for you to do.</string>
+  <string name="check_busy">Checking…</string>
+  <!-- %1$s 是下面 check_step_* 里的一句。 -->
+  <string name="check_busy_text">%1$s\nYou can go back to selling.</string>
+  <string name="check_step_asking">Asking head office.</string>
+  <string name="check_step_downloading">Downloading %1$s, %2$d%%.</string>
+  <string name="check_step_installing">Installing %1$s.</string>
+  <string name="check_step_applying">Applying the settings.</string>
+  <string name="check_step_reporting">Telling head office the result.</string>
+  <string name="check_last_contact">Last contact with head office: %1$s</string>
+  <string name="check_no_contact">Can\'t reach head office</string>
+  <string name="check_no_contact_hint">You can keep selling. If it lasts more than an hour, call head office.</string>
+  <string name="check_pos_missing_hint">Stay on Wi-Fi. The tablet keeps trying to install it, or call head office.</string>
+  <string name="check_lock_problem">Tablet lock problem</string>
+  <string name="check_lock_problem_hint">You can keep selling. Please tell head office.</string>
+  <string name="check_battery_low">Battery is low</string>
+  <string name="check_battery_low_hint">Plug the tablet in now.</string>
+  <string name="check_not_managed">Not set up</string>
+  <string name="check_not_managed_hint">Head office can\'t look after this tablet. Please call them.</string>
+  <string name="check_row_internet">Internet</string>
+  <string name="check_row_head_office">Last contact with head office</string>
+  <string name="check_row_pos">POS app</string>
+  <string name="check_row_battery">Battery</string>
+  <string name="check_connected">Connected</string>
+  <string name="check_not_connected">Not connected</string>
+  <string name="check_never">never</string>
+  <string name="check_up_to_date">Up to date</string>
+  <string name="check_ready">Ready</string>
+  <string name="check_not_installed">Not installed</string>
+  <string name="check_updating">Updating</string>
+  <string name="check_update_at">Updates after %1$s</string>
+  <string name="check_update_waiting">Update is waiting</string>
+  <string name="check_update_retry">Update will try again</string>
+  <string name="check_needs_internet">Needs internet</string>
+  <string name="check_battery_plain">%1$d%%</string>
+  <string name="check_battery_plugged">%1$d%%, plugged in</string>
+  <string name="check_battery_plug_in">%1$d%%, plug it in</string>
+  <string name="check_step_number" translatable="false">%1$d</string>
+  <string name="check_steps_heading">How to get back online</string>
+  <string name="check_step_settings">Open Settings</string>
+  <string name="check_step_wifi">Tap Wi-Fi and pick your store network</string>
+  <string name="check_step_again">Come back here and tap Check again</string>
+  <string name="check_step_router">Check that the store Wi-Fi is on</string>
+  <string name="check_step_call">Still offline? Call head office</string>
+  <string name="check_powers_heading">What head office can do here</string>
+  <string name="check_power_location">See where the tablet is</string>
+  <string name="check_power_ring">Make it ring</string>
+  <string name="check_power_photo">Take a photo to find it</string>
+  <string name="check_last_photo">Last photo: %1$s</string>
+  <string name="check_on">On</string>
+  <string name="check_off">Off</string>
+  <string name="check_phone_heading">If head office asks</string>
+  <string name="check_fact_tablet">Tablet</string>
+  <string name="check_fact_agent">Agent</string>
+  <string name="check_fact_settings">Settings</string>
+  <string name="check_fact_settings_value">No. %1$d</string>
+  <string name="check_fact_lost">Lost case</string>
+  <string name="check_lost_pin_set">PIN is set</string>
+  <string name="check_lost_pin_missing">PIN is not set</string>
+  <string name="check_fact_code">Problem</string>
+  <string name="check_again">Check again</string>
+  <string name="check_back_home">Back to start page</string>
+  <string name="check_close">Close</string>
+
+  <!-- 手动登记 -->
+  <string name="register_title">Register this tablet</string>
+  <string name="register_hint">Head office gives you the setup code. It works once. No store number needed.</string>
+  <string name="register_scan">Scan QR code</string>
+  <string name="register_type_code">Or type the setup code</string>
+  <string name="register_code">Setup code</string>
+  <string name="register_button">Register</string>
+  <string name="register_busy">Registering…</string>
+  <string name="register_need_code">Type the setup code first.</string>
+  <string name="register_need_scan_or_code">Scan the QR code, or type the setup code first.</string>
+  <string name="register_no_camera">The camera is not allowed. Type the setup code instead.</string>
+  <string name="register_unreachable">Head office did not answer. Check the Wi-Fi, then try again.</string>
+  <string name="register_rejected">That code did not work. Check for typing mistakes, or ask head office for a new one. (%1$s)</string>
+
+  <!-- 登记页的扫码页 -->
+  <string name="scan_title">Scan setup code</string>
+  <string name="scan_switch">Switch camera</string>
+  <string name="scan_aim">Point the camera at the QR code from head office</string>
+  <string name="scan_wrong">That is not a setup code. Use the QR code from head office.</string>
+  <string name="scan_camera_failed">The camera did not start. Close other apps that use it, or go back and type the code.</string>
+
+  <!-- 首次开通 -->
+  <string name="setup_title">Setting up this tablet</string>
+  <string name="setup_hint">Keep it plugged in and on Wi-Fi. This takes a few minutes.</string>
+  <string name="setup_row_register">Register with head office</string>
+  <string name="setup_row_settings">Get store settings</string>
+  <string name="setup_row_pos">Install the POS app</string>
+  <string name="setup_row_help">Install Remote help</string>
+  <string name="setup_row_apply">Apply tablet settings</string>
+  <string name="setup_downloading">Downloading</string>
+  <string name="setup_installing">Installing</string>
+  <string name="setup_percent">%1$d%%</string>
+  <string name="setup_not_registered">Not registered yet</string>
+  <string name="setup_register_later">You can finish now and register later: open HB Device Agent, then scan or type the setup code.</string>
+  <string name="setup_one_app_missing">One app is not installed yet</string>
+  <!-- 只有两个以上才用这一句，一个的是 setup_one_app_missing。 -->
+  <string name="setup_apps_missing" tools:ignore="PluralsCandidate">%1$d apps are not installed yet</string>
+  <string name="setup_not_finished">Not everything is ready yet</string>
+  <string name="setup_keeps_trying">You can finish now. The tablet keeps trying in the background.</string>
+  <string name="setup_no_code">There is no setup code in the QR code.</string>
+  <string name="setup_unreachable">Head office did not answer. Check the Wi-Fi, then try again.</string>
+  <string name="setup_code_rejected">The setup code did not work. Ask head office for a new one.</string>
+  <string name="setup_download_failed">Download stopped. Check the Wi-Fi, then try again.</string>
+  <string name="setup_install_blocked">Android blocked it. The tablet tries again later by itself.</string>
+  <string name="setup_install_failed">Could not install it. Please tell head office.</string>
+  <string name="setup_retry">Try again</string>
+  <string name="setup_skip">Finish anyway</string>
+
+  <!-- 丢失全屏页、解除提示：中英文同屏，不按语言切换。标题、留言、电话由总部在后台设置，这里只有后台改不掉的固定文字。 -->
+  <string name="lost_locked_tracked" translatable="false">It is locked. It may be sending its location and taking photos.\n本设备已锁定，可能正在定位和拍照。</string>
+  <string name="lost_locked" translatable="false">This tablet is locked.\n本设备已锁定。</string>
+  <string name="lost_pin_en" translatable="false">Store staff: enter PIN</string>
+  <string name="lost_pin_zh" translatable="false">店员：输入 PIN 解锁</string>
+  <string name="lost_released_title_en" translatable="false">Back to normal</string>
+  <string name="lost_released_title_zh" translatable="false">平板恢复正常了</string>
+  <string name="lost_released_body_en" translatable="false">Head office ended lost mode.\nYou no longer need the PIN.</string>
+  <string name="lost_released_body_zh" translatable="false">总部已解除丢失模式，不用再输 PIN。</string>
+
+  <!-- 远程协助：桌面块、检查页、远程协助页（12-09） -->
+  <plurals name="home_help_todo">
+    <item quantity="one">1 step left. Tap to set up</item>
+    <item quantity="other">%1$d steps left. Tap to set up</item>
+  </plurals>
+  <string name="home_help_todo_tag">Set up</string>
+  <string name="home_help_ready">Ready · ID %1$s</string>
+  <string name="home_help_ready_no_id">Ready</string>
+  <string name="home_help_wait_register">Listed at head office after a cashier logs in</string>
+  <string name="home_help_attention">Needs setting up</string>
+  <string name="remote_loading">Checking…</string>
+  <string name="remote_loading_hint">Asking remote help how it is set up.</string>
+  <string name="remote_ready">Head office can help remotely</string>
+  <string name="remote_ready_hint">Nothing for you to do. Head office connects from its address book.</string>
+  <plurals name="remote_steps">
+    <item quantity="one">1 step left</item>
+    <item quantity="other">%1$d steps left</item>
+  </plurals>
+  <plurals name="remote_steps_hint">
+    <item quantity="one">Tap “Set up” and follow the prompt. About 1 minute.</item>
+    <item quantity="other">Tap “Set up” and follow the prompts, %1$d taps. About 1 minute.</item>
+  </plurals>
+  <string name="remote_wait_register">Waiting for a cashier</string>
+  <string name="remote_wait_register_hint">Everything else is ready. Once a cashier logs in to the POS, the tablet is listed at head office.</string>
+  <string name="remote_not_installed">Remote help is not installed yet</string>
+  <string name="remote_not_installed_hint">Stay on Wi-Fi. The tablet installs it by itself.</string>
+  <string name="remote_needs_update">Remote help needs an update</string>
+  <string name="remote_needs_update_hint">This version can\'t tell the agent how it is set up. Head office will update it.</string>
+  <string name="remote_step_install">Install remote help</string>
+  <string name="remote_step_register">Listed at head office</string>
+  <string name="remote_step_boot">Comes back after restart</string>
+  <string name="remote_step_overlay">Allow display over apps</string>
+  <string name="remote_step_input">Turn on remote control (RustDesk Input)</string>
+  <string name="remote_step_share">Start screen sharing</string>
+  <string name="remote_state_installed">Installed by the agent</string>
+  <string name="remote_state_registered">Listed</string>
+  <string name="remote_state_register_wait">After a cashier logs in</string>
+  <string name="remote_state_agent_done">Done by the agent</string>
+  <string name="remote_state_allowed">Allowed</string>
+  <string name="remote_state_on">On</string>
+  <string name="remote_state_started">Started</string>
+  <string name="remote_state_tap">Needs your tap</string>
+  <string name="remote_state_unknown" translatable="false">—</string>
+  <string name="remote_id_heading">If head office asks, read this ID</string>
+  <string name="remote_id_label">Remote ID</string>
+  <string name="remote_id_missing">Shows after RustDesk is opened once</string>
+  <string name="remote_id_in_app">Open RustDesk to see it</string>
+  <string name="remote_note_ready_title">Nothing to look after</string>
+  <string name="remote_note_ready">When head office connects, a notice shows at the top of the screen. You can keep selling, or stop sharing at any time.</string>
+  <string name="remote_note_steps_title">Why you need to tap</string>
+  <string name="remote_note_steps">Android only lets the person at the tablet turn these on, so the agent can\'t do it for you. It has done everything else.</string>
+  <string name="remote_note_wait_title">Before it is listed</string>
+  <string name="remote_note_wait">Head office can still connect with the ID and the one-time password in RustDesk.</string>
+  <string name="remote_note_update_title">What you can do now</string>
+  <string name="remote_note_update">Tap “Open RustDesk” and read the ID and one-time password to head office.</string>
+  <string name="remote_open_rustdesk">Open RustDesk</string>
+  <string name="remote_setup">Set up</string>
+  <string name="remote_go">Open</string>
+  <string name="remote_skip">Not now</string>
+  <string name="remote_run_title">Setting up remote help</string>
+  <string name="remote_run_progress">Step %1$d of %2$d. You come back here after each step.</string>
+  <string name="remote_run_done_auto">Done by the agent</string>
+  <string name="remote_run_done">Already done</string>
+  <string name="remote_run_now">Step %1$d · needs your tap</string>
+  <string name="remote_run_later">Step %1$d</string>
+  <string name="remote_how_overlay_1">Tap “Open” below. The “Display over other apps” page opens.</string>
+  <string name="remote_how_overlay_2">Turn the switch on.</string>
+  <string name="remote_how_input_1">Tap “Open” below. The accessibility settings open.</string>
+  <string name="remote_how_input_2">Tap “RustDesk Input”, turn it on, then tap “Allow”.</string>
+  <string name="remote_how_share_1">Tap “Open” below. A screen sharing prompt pops up.</string>
+  <string name="remote_how_share_2">If asked, choose “Entire screen”. Then tap “Start”.</string>
+  <string name="remote_how_back">Press Back to come back here.</string>
+  <string name="remote_how_auto_back">You come back here by yourself.</string>
+  <string name="remote_mini_overlay_row">Allow display over other apps</string>
+  <string name="remote_mini_input_row">Use RustDesk Input</string>
+  <string name="remote_mini_input_ask">Allow RustDesk Input to have full control of your device?</string>
+  <string name="remote_mini_share_ask">Start recording or casting with RustDesk?</string>
+  <string name="remote_mini_deny">Deny</string>
+  <string name="remote_mini_allow">Allow</string>
+  <string name="remote_mini_cancel">Cancel</string>
+  <string name="remote_mini_start">Start</string>
+  <string name="remote_open_failed">Couldn\'t open that page. Please call head office.</string>
+  <string name="remote_share_failed">RustDesk didn\'t start sharing. Try again, or call head office.</string>
+  <string name="check_remote_wait">Waiting for a cashier</string>
+  <string name="check_power_remote">See the screen and help out</string>
+  <plurals name="check_power_remote_note">
+    <item quantity="one">1 step left. Works once set up</item>
+    <item quantity="other">%1$d steps left. Works once set up</item>
+  </plurals>
+</resources>

@@ -1,5 +1,6 @@
 using BlazorApp.Api.Data;
 using BlazorApp.Api.Interfaces.React;
+using BlazorApp.Api.Services.ProductCosts;
 using BlazorApp.Shared.DTOs;
 using BlazorApp.Shared.Helper;
 using BlazorApp.Shared.Models;
@@ -1843,7 +1844,7 @@ namespace BlazorApp.Api.Services.React
                         .ExecuteCommandAsync();
                 }
 
-                await UpsertActiveStoreRetailPricesAsync(updatedSources, now);
+                await UpsertActiveStoreRetailPricesAsync(updatedSources, now, effectiveUpdatedBy);
 
                 var updatedProductCodes = updatedSources
                     .Select(source => source.Item.ProductCode)
@@ -1895,7 +1896,8 @@ namespace BlazorApp.Api.Services.React
 
         private async Task UpsertActiveStoreRetailPricesAsync(
             List<ContainerProductUpdateSource> sources,
-            DateTime now
+            DateTime now,
+            string updatedBy
         )
         {
             var activeStoreCodes = await LoadActiveStoreCodesAsync();
@@ -1929,6 +1931,8 @@ namespace BlazorApp.Api.Services.React
 
             var rowsToInsert = new List<StoreRetailPrice>();
             var rowsToUpdate = new List<StoreRetailPrice>();
+            // 零售价真的变了的已有行；只改进口价的行不碰一品多码售价。
+            var retailChangedRows = new List<StoreRetailPrice>();
 
             foreach (var source in sources)
             {
@@ -1943,9 +1947,14 @@ namespace BlazorApp.Api.Services.React
                     var key = BuildStoreProductKey(storeCode, item.ProductCode);
                     if (existingMap.TryGetValue(key, out var existing))
                     {
+                        var previousRetailPrice = existing.StoreRetailPriceValue;
                         if (ApplyStoreRetailPriceValues(existing, item, now, updateActiveFlag: false))
                         {
                             rowsToUpdate.Add(existing);
+                            if (existing.StoreRetailPriceValue != previousRetailPrice)
+                            {
+                                retailChangedRows.Add(existing);
+                            }
                         }
                         continue;
                     }
@@ -1984,6 +1993,12 @@ namespace BlazorApp.Api.Services.React
                     })
                     .ExecuteCommandAsync();
             }
+
+            await StoreMultiCodeRetailPriceFollower.FollowAsync(
+                _context.Db,
+                retailChangedRows.Concat(rowsToInsert).Select(row => (row.StoreCode, row.ProductCode)),
+                updatedBy
+            );
         }
 
         private async Task<List<string>> LoadActiveStoreCodesAsync()

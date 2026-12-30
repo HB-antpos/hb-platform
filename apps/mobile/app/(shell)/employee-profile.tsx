@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Alert, AppState, Image, Pressable, RefreshControl, ScrollView, StyleSheet, useWindowDimensions, View } from "react-native";
-import { useNavigation, usePreventRemove } from "@react-navigation/native";
+import { Alert, AppState, Image, Pressable, RefreshControl, ScrollView, StyleSheet, useWindowDimensions, View, type AppStateStatus } from "react-native";
+import { usePreventRemove } from "expo-router/react-navigation";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useFocusEffect, useRouter } from "expo-router";
+import { useFocusEffect, useRouter, useNavigation, type Href } from "expo-router";
 import {
   ActivityIndicator,
   Avatar,
@@ -30,6 +30,10 @@ import {
   withdrawMySensitiveChangeRequestApi,
 } from "@/modules/employee-profile/api";
 import { AvatarEditorField } from "@/modules/employee-profile/AvatarEditorField";
+import { AvatarPhoto } from "@/modules/employee-avatar/avatar-photo";
+import { useMyAvatar } from "@/modules/employee-avatar/hooks";
+import { MyAvatarCard, MyAvatarTag } from "@/modules/employee-avatar/my-avatar-card";
+import { AVATAR_ROUTES } from "@/modules/employee-avatar/routes";
 import { EmailBindingView } from "@/modules/employee-profile/email-binding-view";
 import { BirthdayPickerField } from "@/modules/employee-profile/BirthdayPickerField";
 import { calculateAge, normalizeBirthday, validateBirthday } from "@/modules/employee-profile/birthday";
@@ -43,6 +47,7 @@ import {
 import {
   PROFILE_COMPLETENESS_LABEL_KEYS,
   getProfileCompleteness,
+  type ProfileCompletenessItem,
 } from "@/modules/employee-profile/profile-completeness";
 import {
   buildSensitiveReviewTimeline,
@@ -317,7 +322,9 @@ export default function EmployeeProfileScreen() {
     if (!allowRemove || !pendingActionRef.current) return;
     const action = pendingActionRef.current;
     pendingActionRef.current = null;
-    navigation.dispatch(action);
+    // source 显式写回原值（多半是 undefined）：不写的话 SDK 58 会补上本页的 route key，
+    // 从底部导航「回工作台」放弃修改时，发给外层壳栈的动作找不到目标，页面原地不动。
+    navigation.dispatch({ ...action, source: action.source });
   }, [allowRemove, navigation]);
 
   useEffect(() => {
@@ -342,7 +349,7 @@ export default function EmployeeProfileScreen() {
   }, [userIdentity]);
 
   const refreshProfileQueries = useCallback(async () => {
-    if (!shouldRefreshSensitiveProfile("manual", isAuthenticated, AppState.currentState)) return;
+    if (!shouldRefreshSensitiveProfile("manual", isAuthenticated, AppState.currentState as AppStateStatus)) return;
     await Promise.all([
       profileQuery.refetch(),
       sensitiveQuery.refetch(),
@@ -358,7 +365,7 @@ export default function EmployeeProfileScreen() {
     sensitiveConflictIdentityRef.current = conflictIdentity;
     sensitiveConflictScopeRef.current = conflictScope;
     setSensitiveConflictRefreshing(true);
-    if (!shouldRefreshSensitiveProfile("manual", isAuthenticated, AppState.currentState)) return;
+    if (!shouldRefreshSensitiveProfile("manual", isAuthenticated, AppState.currentState as AppStateStatus)) return;
     try {
       const [profileResult] = await Promise.all([
         profileQuery.refetch(),
@@ -393,7 +400,7 @@ export default function EmployeeProfileScreen() {
   ]);
 
   useFocusEffect(useCallback(() => {
-    if (!shouldRefreshSensitiveProfile("focus", isAuthenticated, AppState.currentState)) return;
+    if (!shouldRefreshSensitiveProfile("focus", isAuthenticated, AppState.currentState as AppStateStatus)) return;
     void queryClient.invalidateQueries({ queryKey: profileQueryKey });
     void queryClient.invalidateQueries({ queryKey: sensitiveQueryKey });
     void queryClient.invalidateQueries({ queryKey: historyQueryKey });
@@ -530,7 +537,12 @@ export default function EmployeeProfileScreen() {
     () => new Set<string>(profileQuery.data ? getChangedSensitiveFields(profileQuery.data, sensitiveFormValues) : []),
     [profileQuery.data, sensitiveFormValues]
   );
-  const completeness = useMemo(() => getProfileCompleteness(profileQuery.data), [profileQuery.data]);
+  // 真实头像功能对我开放时，头像改为现场拍照加审核；没开放的账号仍用原来的上传方式。
+  const { data: myAvatar, refetch: refetchMyAvatar } = useMyAvatar();
+  const avatar = myAvatar?.enabled ? myAvatar : null;
+  const completeness = useMemo(() => getProfileCompleteness(profileQuery.data, avatar?.hasCurrent), [avatar?.hasCurrent, profileQuery.data]);
+  const describeMissing = (item: ProfileCompletenessItem) =>
+    item === "avatar" && avatar?.status === "Pending" ? t("completeness.avatarPending") : t(PROFILE_COMPLETENESS_LABEL_KEYS[item]);
   const pendingIdentityPhotoRemoval = sensitiveQuery.data?.status === "Pending" && shouldShowPendingIdentityPhotoRemoval({
     changedFields: sensitiveChangedFields,
     pendingHasIdentityPhoto: sensitiveQuery.data.hasIdentityPhoto,
@@ -1014,7 +1026,10 @@ export default function EmployeeProfileScreen() {
         refreshControl={view === "overview" || view === "progress" ? (
           <RefreshControl
             refreshing={profileQuery.isRefetching || sensitiveQuery.isRefetching || (view === "progress" && historyQuery.isRefetching)}
-            onRefresh={() => void handleManualRefresh()}
+            onRefresh={() => {
+              void handleManualRefresh();
+              if (avatar) void refetchMyAvatar();
+            }}
             tintColor={PROFILE_BLUE}
           />
         ) : undefined}
@@ -1025,14 +1040,15 @@ export default function EmployeeProfileScreen() {
               <Pressable
                 accessibilityRole="button"
                 accessibilityLabel={t("actions.editAvatar")}
-                onPress={() => setAvatarEditing((current) => !current)}
+                onPress={() => (avatar ? router.push(AVATAR_ROUTES.capture as Href) : setAvatarEditing((current) => !current))}
                 style={({ pressed }) => [styles.avatarButton, pressed && styles.pressed]}
               >
-                {profileQuery.data?.avatarUrl ? (
+                {!avatar && profileQuery.data?.avatarUrl ? (
                   <Avatar.Image size={64} source={{ uri: profileQuery.data.avatarUrl }} />
                 ) : (
                   <Avatar.Text size={64} label={getInitials(readonlyDisplayName || readonlyUsername)} style={styles.heroAvatar} />
                 )}
+                {avatar ? <AvatarPhoto userGuid={user?.userGUID} radius={32} /> : null}
                 <View style={styles.avatarEditBadge}><Text style={styles.avatarEditIcon}>✎</Text></View>
               </Pressable>
               <View style={styles.heroCopy}>
@@ -1043,10 +1059,13 @@ export default function EmployeeProfileScreen() {
                     {t(`employmentTypeOptions.${formValues.employmentType}`, formValues.employmentType)}
                   </Text>
                 ) : null}
+                {avatar ? <MyAvatarTag mine={avatar} /> : null}
               </View>
             </Surface>
 
-            {avatarEditing ? (
+            {avatar ? <MyAvatarCard mine={avatar} /> : null}
+
+            {avatarEditing && !avatar ? (
               <Surface style={styles.card} elevation={0}>
                 <AvatarEditorField
                   kind="avatar"
@@ -1073,7 +1092,7 @@ export default function EmployeeProfileScreen() {
                 {completeness.isComplete
                   ? t("completeness.complete")
                   : t("completeness.missing", {
-                    items: completeness.missing.map((item) => t(PROFILE_COMPLETENESS_LABEL_KEYS[item])).join(t("sensitive.fieldSeparator")),
+                    items: completeness.missing.map(describeMissing).join(t("sensitive.fieldSeparator")),
                   })}
               </Text>
             </Surface>

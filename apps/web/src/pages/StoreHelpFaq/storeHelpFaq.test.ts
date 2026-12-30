@@ -2,7 +2,10 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 
 import {
+  STORE_HELP_FAQ_CONTACT_EMAIL,
+  STORE_HELP_FAQ_COPY,
   STORE_HELP_FAQ_PATH,
+  STORE_HELP_FAQ_POS_PRIVACY_PATH,
   type StoreHelpFaqGroup,
   type StoreHelpFaqLanguage,
   type StoreHelpFaqTab,
@@ -86,9 +89,10 @@ for (const tab of tabs) {
   }
 }
 const countQuestions = (tab: StoreHelpFaqTab) => STORE_HELP_FAQ_GROUPS[tab].reduce((total, group) => total + group.questions.length, 0)
-// 快照当前的题数（防止快照被误截断）；刷新快照后同步更新这两个数字
-assert.equal(countQuestions('pos'), 28)
-assert.equal(countQuestions('mobile'), 20)
+// 快照当前的题数（防止快照被误截断）；刷新快照后同步更新这几个数字
+assert.equal(countQuestions('pos'), 29)
+assert.equal(countQuestions('tablet'), 29)
+assert.equal(countQuestions('mobile'), 24)
 
 // 编号跨分组连续，过滤后保持原编号
 const posNumbering = buildStoreHelpFaqNumbering(STORE_HELP_FAQ_GROUPS.pos)
@@ -96,15 +100,22 @@ assert.equal(posNumbering.get('remove'), 1)
 assert.equal(posNumbering.get('hold-recall'), 4)
 assert.equal(posNumbering.get('voucher'), 7)
 assert.equal(posNumbering.get('card-failure'), 8)
-assert.equal(posNumbering.get('pos-daily-close'), 13)
-assert.equal(posNumbering.get('return-scan'), 19)
-assert.equal(posNumbering.get('scanner-double-scan'), 20)
-assert.equal(posNumbering.get('anz-terminal-unresponsive'), 22)
-assert.equal(posNumbering.get('advertisement-manage'), 24)
-assert.equal(posNumbering.get('advertisement-not-playing'), 25)
-assert.equal(posNumbering.get('app-update'), 26)
-assert.equal(posNumbering.get('remote-assist'), 27)
-assert.equal(posNumbering.get('pda-product-sync'), 28)
+// zeller-card-failure 追加在 pay 分组末尾（第 13 题），其后各题编号随之 +1
+assert.equal(posNumbering.get('zeller-card-failure'), 13)
+assert.equal(posNumbering.get('pos-daily-close'), 14)
+assert.equal(posNumbering.get('return-scan'), 20)
+assert.equal(posNumbering.get('scanner-double-scan'), 21)
+assert.equal(posNumbering.get('anz-terminal-unresponsive'), 23)
+assert.equal(posNumbering.get('advertisement-manage'), 25)
+assert.equal(posNumbering.get('advertisement-not-playing'), 26)
+assert.equal(posNumbering.get('app-update'), 27)
+assert.equal(posNumbering.get('remote-assist'), 28)
+assert.equal(posNumbering.get('pda-product-sync'), 29)
+const tabletNumbering = buildStoreHelpFaqNumbering(STORE_HELP_FAQ_GROUPS.tablet)
+assert.equal(tabletNumbering.get('tablet-remove'), 1)
+assert.equal(tabletNumbering.get('tablet-zeller-card-failure'), 12)
+assert.equal(tabletNumbering.get('tablet-daily-close'), 16)
+assert.equal(tabletNumbering.get('tablet-pda-product-sync'), 29)
 const mobileNumbering = buildStoreHelpFaqNumbering(STORE_HELP_FAQ_GROUPS.mobile)
 // roster-manage 追加在 people 分组末尾（第 4 题），其后各题编号随之 +1
 assert.equal(mobileNumbering.get('roster-manage'), 4)
@@ -115,6 +126,9 @@ assert.equal(mobileNumbering.get('promotions-manage'), 15)
 assert.equal(mobileNumbering.get('promotion-not-applied'), 16)
 assert.equal(mobileNumbering.get('floating-button'), 19)
 assert.equal(mobileNumbering.get('app-download'), 20)
+// 对讲分组追加在移动端末尾，前面各题编号不变
+assert.equal(mobileNumbering.get('intercom-start'), 21)
+assert.equal(mobileNumbering.get('intercom-troubleshooting'), 24)
 
 // 搜索：中英按钮名都能命中，多词需全部命中，空词返回全部
 const refundHits = filterStoreHelpFaqGroups(STORE_HELP_FAQ_GROUPS.pos, '退款', 'zh').flatMap((group) => group.questions.map((question) => question.id))
@@ -162,12 +176,38 @@ const rosterEnHits = filterStoreHelpFaqGroups(STORE_HELP_FAQ_GROUPS.mobile, 'pub
 assert.ok(rosterEnHits.includes('roster-manage'))
 const rosterQuestion = STORE_HELP_FAQ_GROUPS.mobile.flatMap((group) => group.questions).find((question) => question.id === 'roster-manage')
 assert.deepEqual(rosterQuestion?.permissions, ['Attendance.Schedule.ViewStore', 'Attendance.Schedule.EditManagedStore'])
+// 对讲：中英关键词都能搜到 4 条；权限码与后端 Permissions.Chat 一致
+const intercomGroup = STORE_HELP_FAQ_GROUPS.mobile.find((group) => group.id === 'intercom')
+assert.ok(intercomGroup)
+for (const [query, language] of [['对讲', 'zh'], ['intercom', 'en']] as const) {
+  const intercomHits = filterStoreHelpFaqGroups(STORE_HELP_FAQ_GROUPS.mobile, query, language).flatMap((group) => group.questions.map((question) => question.id))
+  for (const question of intercomGroup.questions) assert.ok(intercomHits.includes(question.id), `搜「${query}」应命中 ${question.id}`)
+}
+for (const question of intercomGroup.questions) {
+  assert.deepEqual(question.permissions, ['Chat.Use', 'Chat.Intercom'])
+}
 const candyThemeHits = filterStoreHelpFaqGroups(STORE_HELP_FAQ_GROUPS.pos, '糖果紫', 'zh').flatMap((group) => group.questions.map((question) => question.id))
 assert.ok(candyThemeHits.includes('color-theme'))
 const scannerHits = filterStoreHelpFaqGroups(STORE_HELP_FAQ_GROUPS.pos, '扫码枪灵敏度', 'zh').flatMap((group) => group.questions.map((question) => question.id))
 assert.ok(scannerHits.includes('scanner-double-scan'))
 const scannerEnHits = filterStoreHelpFaqGroups(STORE_HELP_FAQ_GROUPS.pos, 'scanner sensitivity', 'en').flatMap((group) => group.questions.map((question) => question.id))
 assert.ok(scannerEnHits.includes('scanner-double-scan'))
+// Zeller 刷卡异常：收银端和平板各有一条，中英关键词都能搜到
+for (const [tab, questionId] of [['pos', 'zeller-card-failure'], ['tablet', 'tablet-zeller-card-failure']] as const) {
+  for (const [query, language] of [['zeller 未知', 'zh'], ['zeller unknown', 'en']] as const) {
+    const zellerHits = filterStoreHelpFaqGroups(STORE_HELP_FAQ_GROUPS[tab], query, language).flatMap((group) => group.questions.map((question) => question.id))
+    assert.ok(zellerHits.includes(questionId), `${tab} 搜「${query}」应命中 ${questionId}`)
+  }
+}
+// 正文里「见『某某问题？』」的引用必须对得上真实标题，改标题时不会留下找不到的指引
+const faqQuestions = tabs.flatMap((tab) => STORE_HELP_FAQ_GROUPS[tab].flatMap((group) => group.questions))
+for (const [language, reference] of [['zh', /「([^「」]*？)」/g], ['en', /“([^“”]*\?)”/g]] as const) {
+  const titles = new Set(faqQuestions.map((question) => question.title[language]))
+  for (const question of STORE_HELP_FAQ_GROUPS.tablet.flatMap((group) => group.questions)) {
+    const text = [...question.steps[language], ...(question.tips?.[language] ?? [])].join('\n')
+    for (const match of text.matchAll(reference)) assert.ok(titles.has(match[1]), `${question.id} 引用的问题不存在：${match[1]}`)
+  }
+}
 assert.deepEqual(filterStoreHelpFaqGroups(STORE_HELP_FAQ_GROUPS.mobile, 'zzz-no-match', 'en'), [])
 assert.equal(filterStoreHelpFaqGroups(STORE_HELP_FAQ_GROUPS.mobile, '   ', 'en'), STORE_HELP_FAQ_GROUPS.mobile)
 
@@ -176,6 +216,7 @@ assert.equal(resolveStoreHelpFaqLanguage('en', 'zh-CN'), 'en')
 assert.equal(resolveStoreHelpFaqLanguage(null, 'zh-CN'), 'zh')
 assert.equal(resolveStoreHelpFaqLanguage('fr', 'en-AU'), 'en')
 assert.equal(resolveStoreHelpFaqTab('mobile'), 'mobile')
+assert.equal(resolveStoreHelpFaqTab('tablet'), 'tablet')
 assert.equal(resolveStoreHelpFaqTab('other'), 'pos')
 
 // 锚点：分享链接能定位到问题所在标签
@@ -187,6 +228,33 @@ assert.equal(findStoreHelpFaqTabByQuestionId(STORE_HELP_FAQ_GROUPS, 'revenue-rep
 assert.equal(findStoreHelpFaqTabByQuestionId(STORE_HELP_FAQ_GROUPS, 'product-report'), 'mobile')
 assert.equal(findStoreHelpFaqTabByQuestionId(STORE_HELP_FAQ_GROUPS, 'lay-by-continue'), 'pos')
 assert.equal(findStoreHelpFaqTabByQuestionId(STORE_HELP_FAQ_GROUPS, 'pos-daily-close'), 'pos')
+assert.equal(findStoreHelpFaqTabByQuestionId(STORE_HELP_FAQ_GROUPS, 'tablet-offline-payment'), 'tablet')
 assert.equal(findStoreHelpFaqTabByQuestionId(STORE_HELP_FAQ_GROUPS, 'missing'), undefined)
+
+// iPad 版说明与公开联系方式：本页是 App Store 里 HB POS（iPad）的「技术支持网址」，审核方必须看得到可用邮箱
+const pageSource = readFileSync('src/pages/StoreHelpFaq/index.tsx', 'utf8')
+assert.match(STORE_HELP_FAQ_CONTACT_EMAIL, /^[^\s@]+@[^\s@]+\.[^\s@]+$/)
+// 邮箱必须与 POS 隐私政策页（中英两份）里的联系邮箱是同一个，避免两处公开页面写出不同地址
+for (const file of ['pos-privacy-policy.en.json', 'pos-privacy-policy.zh.json']) {
+  const privacyPolicy = JSON.parse(readFileSync(`src/content/${file}`, 'utf8')) as { organization: { email: string } }
+  assert.equal(privacyPolicy.organization.email, STORE_HELP_FAQ_CONTACT_EMAIL, `${file} 的联系邮箱与支持页不一致`)
+}
+// 支持页里链到的隐私政策路径必须是免登录的公开路径
+assert.equal(STORE_HELP_FAQ_POS_PRIVACY_PATH, '/privacy/pos')
+assert.ok(publicPathSource.includes(`'${STORE_HELP_FAQ_POS_PRIVACY_PATH}'`))
+// 中英文案齐全且条数一致；明确写出「不开放公开注册」，与 App Store 描述保持同一口径
+assert.equal(STORE_HELP_FAQ_COPY.en.ipadPoints.length, STORE_HELP_FAQ_COPY.zh.ipadPoints.length)
+assert.ok(STORE_HELP_FAQ_COPY.en.ipadPoints.length >= 1)
+for (const language of languages) {
+  const copy = STORE_HELP_FAQ_COPY[language]
+  for (const text of [copy.ipadTitle, copy.ipadBody, copy.contactLabel, copy.contactHint, copy.privacyLink, ...copy.ipadPoints]) {
+    assert.ok(text.trim().length > 0, `${language} 的 iPad 说明文案不能为空`)
+  }
+}
+assert.match(STORE_HELP_FAQ_COPY.en.ipadBody, /no public sign-up/)
+assert.match(STORE_HELP_FAQ_COPY.zh.ipadBody, /不开放公开注册/)
+// 页面渲染：说明卡片里和页脚各有一个 mailto（搜索时卡片收起，页脚保证联系方式始终可见）
+assert.ok(pageSource.includes('className="store-faq-card store-faq-ipad"'))
+assert.equal(pageSource.split('mailto:${STORE_HELP_FAQ_CONTACT_EMAIL}').length - 1, 2)
 
 console.log('store help FAQ tests passed')

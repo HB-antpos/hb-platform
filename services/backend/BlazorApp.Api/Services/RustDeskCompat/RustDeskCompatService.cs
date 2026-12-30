@@ -24,6 +24,8 @@ public sealed class RustDeskCompatService : IRustDeskCompatService
     private const int MaxPasswordLength = 256;
     private const int MaxRustdeskIdLength = 100;
     private const string WindowsDeviceSystem = "Windows";
+    private const string AndroidTabletDeviceSystem = "AndroidTablet";
+    private const string AndroidPeerPlatform = "Android";
     private const string SchemaNotReadyMessage = "RustDesk 专用数据库尚未准备就绪。";
     private static readonly string[] AdministratorRoles =
         ["Admin", "管理员", "SuperAdmin", "超级管理员"];
@@ -233,6 +235,9 @@ public sealed class RustDeskCompatService : IRustDeskCompatService
             }
             var snapshot = group.First();
             var registration = registrations[snapshot.Id];
+            // 安卓平板 POS 受总开关控制：关闭时不出现在地址簿，Windows 收银机不受影响。
+            var isAndroidTablet = string.Equals(registration.设备系统?.Trim(), AndroidTabletDeviceSystem, StringComparison.OrdinalIgnoreCase);
+            if (isAndroidTablet && !_remoteMaintenanceOptions.Value.AndroidRegistrationEnabled) continue;
 
             var id = NormalizeBounded(snapshot.RustdeskId, MaxRustdeskIdLength);
             if (string.IsNullOrWhiteSpace(id) || !ids.Add(id)) continue;
@@ -252,7 +257,8 @@ public sealed class RustDeskCompatService : IRustDeskCompatService
                 id,
                 "",
                 displayName,
-                WindowsDeviceSystem,
+                // RustDesk 客户端按平台名显示图标；安卓用它认识的 "Android"。
+                isAndroidTablet ? AndroidPeerPlatform : WindowsDeviceSystem,
                 displayName,
                 tags));
             credentialSources.Add(id, snapshot);

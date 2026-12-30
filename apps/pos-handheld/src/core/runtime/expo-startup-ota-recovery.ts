@@ -23,6 +23,7 @@ import {
   shouldEnableAppUpdates,
 } from "./expo-update-identity";
 import { resolveExpoUpdateRuntimeVersion } from "./expo-update-runtime-version";
+import { reloadWithSoundsReleased } from "./sound-reload";
 
 type StartupRecoveryExtra = Readonly<{
   hbpos?: Readonly<{
@@ -111,7 +112,8 @@ export async function loadExpoStartupOtaRecovery(
           Updates.setUpdateRequestHeadersOverride(headers),
         checkForUpdateAsync: () => Updates.checkForUpdateAsync(),
         fetchUpdateAsync: () => Updates.fetchUpdateAsync(),
-        reloadAsync: () => Updates.reloadAsync(),
+        reloadAsync: () =>
+          reloadWithSoundsReleased(() => Updates.reloadAsync()),
       },
     }),
   });

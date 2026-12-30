@@ -36,11 +36,14 @@ import {
   formatPosterMoney,
   normalizePosterTitle,
   parsePosterPrice,
+  PROMO_POSTER_A3_IMPOSED_MM,
+  PROMO_POSTER_A3_SHEETS,
   PROMO_POSTER_PER_A4,
   PROMO_POSTER_QUEUE_LIMIT,
   PROMO_POSTER_SIZE_MM,
   resolveDefaultsAvailability,
   resolveInitialPosterKind,
+  resolvePosterMm,
   resolvePriceMismatch,
   type PosterFieldErrorCode,
   type PosterTitleError,
@@ -50,11 +53,13 @@ import { downloadPromoPosterPdf, openPromoPosterPdf } from "./pdf";
 import { usePromoPosterQueueHydration, usePromoPosterQueueStore } from "./queue-store";
 import {
   PROMO_POSTER_KINDS,
+  PROMO_POSTER_ORIENTATIONS,
   PROMO_POSTER_SIZES,
   PROMO_POSTER_STYLES,
   type PromoPosterDefaults,
   type PromoPosterDraft,
   type PromoPosterKind,
+  type PromoPosterOrientation,
   type PromoPosterSize,
   type PromoPosterSpec,
   type PromoPosterStyle,
@@ -179,6 +184,7 @@ function PosterEditorForm({ defaults, storeCode, requestedKind, onBack }: Poster
   const replaceQueue = usePromoPosterQueueStore((state) => state.replaceAll);
   const rememberStyle = usePromoPosterQueueStore((state) => state.setStyle);
   const rememberSize = usePromoPosterQueueStore((state) => state.setSize);
+  const rememberOrientation = usePromoPosterQueueStore((state) => state.setOrientation);
   const availability = useMemo(() => resolveDefaultsAvailability(defaults), [defaults]);
   const today = useMemo(() => formatDateOnly(new Date()), []);
   const [draft, setDraft] = useState<PromoPosterDraft>(() => {
@@ -187,6 +193,7 @@ function PosterEditorForm({ defaults, storeCode, requestedKind, onBack }: Poster
       kind: resolveInitialPosterKind(requestedKind, availability),
       style: remembered.style,
       size: remembered.size,
+      orientation: remembered.orientation,
       today,
     });
   });
@@ -222,6 +229,11 @@ function PosterEditorForm({ defaults, storeCode, requestedKind, onBack }: Poster
     setField({ size });
     rememberSize(size);
   };
+  // 方向与尺寸一样记在队列 store 里，下次进入编辑页沿用上次的选择。
+  const handleOrientation = (orientation: PromoPosterOrientation) => {
+    setField({ orientation });
+    rememberOrientation(orientation);
+  };
 
   const validityEnabled = Boolean(draft.validFrom || draft.validTo);
   const toggleValidity = (enabled: boolean) =>
@@ -233,6 +245,7 @@ function PosterEditorForm({ defaults, storeCode, requestedKind, onBack }: Poster
       kind: draft.kind,
       style: draft.style,
       size: draft.size,
+      orientation: draft.orientation,
       title: normalizePosterTitle(draft.title),
       itemNumber: defaults.itemNumber,
       price: parsePosterPrice(draft.price),
@@ -295,8 +308,27 @@ function PosterEditorForm({ defaults, storeCode, requestedKind, onBack }: Poster
     .map((kind) => t("poster.unavailableItem", { kind: t(`poster.kinds.${kind}`), reason: t(`poster.unavailable.${kind}`) }))
     .join(t("poster.unavailableSeparator"));
 
-  const previewWidth = Math.min(200, Math.floor((windowWidth - 2 * HB_SPACING.md - 2 * HB_SPACING.sm - 14) * 0.58));
-  const sizeMm = PROMO_POSTER_SIZE_MM[draft.size];
+  // 竖版：预览在左、说明在右；横版：预览占满一行、说明放下方，避免横向画面被压得过小。
+  const landscape = draft.orientation === "landscape";
+  const previewPanelInner = windowWidth - 2 * HB_SPACING.md - 2 * HB_SPACING.sm;
+  const previewWidth = landscape
+    ? Math.min(320, Math.floor(previewPanelInner))
+    : Math.min(200, Math.floor((previewPanelInner - 14) * 0.58));
+  // 横版时宽高互换，说明文字与预览方向保持一致。
+  const sizeMm = resolvePosterMm(PROMO_POSTER_SIZE_MM[draft.size], draft.orientation);
+  const orientationText = t(`poster.orientations.${draft.orientation}`);
+  let imposeText: string;
+  if (draft.size === "A3") {
+    // A3 拼版：拆成 2 张 A4 打印后拼接，成品比整张 A3 略小。
+    imposeText = t("poster.editor.previewImposeA3", {
+      sheets: PROMO_POSTER_A3_SHEETS,
+      ...resolvePosterMm(PROMO_POSTER_A3_IMPOSED_MM, draft.orientation),
+    });
+  } else if (draft.size === "A4") {
+    imposeText = t("poster.editor.previewImposeA4");
+  } else {
+    imposeText = t("poster.editor.previewImpose", { count: PROMO_POSTER_PER_A4[draft.size] });
+  }
   const subtitle = [defaults.productName, defaults.itemNumber ? t("poster.editor.itemNumber", { value: defaults.itemNumber }) : ""]
     .filter(Boolean)
     .join(" · ");
@@ -342,6 +374,15 @@ function PosterEditorForm({ defaults, storeCode, requestedKind, onBack }: Poster
               options={PROMO_POSTER_SIZES.map((size) => ({ value: size, label: size }))}
               onChange={handleSize}
             />
+            <PosterSegmented
+              label={t("poster.editor.orientationLabel")}
+              value={draft.orientation}
+              options={PROMO_POSTER_ORIENTATIONS.map((orientation) => ({
+                value: orientation,
+                label: t(`poster.orientations.${orientation}`),
+              }))}
+              onChange={handleOrientation}
+            />
             <View style={styles.logoRow}>
               <View style={styles.flex}>
                 <Text style={styles.validityTitle}>{t("poster.showLogo")}</Text>
@@ -351,18 +392,16 @@ function PosterEditorForm({ defaults, storeCode, requestedKind, onBack }: Poster
             </View>
           </View>
 
-          <View style={styles.previewPanel}>
+          <View style={[styles.previewPanel, landscape ? styles.previewPanelStacked : null]}>
             <View style={styles.previewShadow}>
-              <PromoPosterPreview data={previewData} width={previewWidth} />
+              <PromoPosterPreview data={previewData} width={previewWidth} showSeam={impose} />
             </View>
-            <View style={styles.previewInfo}>
-              <Text style={styles.previewTitle}>{t("poster.editor.previewSize", { size: draft.size })}</Text>
-              <Text style={styles.previewText}>{t("poster.editor.previewMm", sizeMm)}</Text>
-              <Text style={styles.previewText}>
-                {draft.size === "A4"
-                  ? t("poster.editor.previewImposeA4")
-                  : t("poster.editor.previewImpose", { count: PROMO_POSTER_PER_A4[draft.size] })}
+            <View style={[styles.previewInfo, landscape ? styles.previewInfoStacked : null]}>
+              <Text style={styles.previewTitle}>
+                {t("poster.editor.previewSize", { size: draft.size, orientation: orientationText })}
               </Text>
+              <Text style={styles.previewText}>{t("poster.editor.previewMm", sizeMm)}</Text>
+              <Text style={styles.previewText}>{imposeText}</Text>
               <Text style={styles.previewHint}>{t("poster.editor.previewHint")}</Text>
             </View>
           </View>
@@ -799,6 +838,9 @@ const styles = StyleSheet.create({
     borderRadius: HB_RADIUS.surface,
     backgroundColor: "#E4E7EC",
   },
+  previewPanelStacked: {
+    flexDirection: "column",
+  },
   previewShadow: {
     shadowColor: "#101828",
     shadowOpacity: 0.18,
@@ -811,6 +853,11 @@ const styles = StyleSheet.create({
     flex: 1,
     minWidth: 0,
     gap: 6,
+  },
+  // 纵向排列时不能用 flex: 1（父容器高度不定，会被压成 0 高），改为按内容撑开并占满宽度。
+  previewInfoStacked: {
+    flex: 0,
+    alignSelf: "stretch",
   },
   previewTitle: {
     fontSize: 14,

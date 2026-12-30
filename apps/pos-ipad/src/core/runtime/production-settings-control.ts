@@ -29,9 +29,24 @@ import {
 } from "../../features/settings/settings-presenter";
 import type { ReceiptPrinterSettings } from "../db/pos-settings-repository";
 import type { PaymentMethodSettings } from "@/features/settings/payment-method-settings";
+import {
+  describeSettingsAuditError,
+  isSettingsSystemAuditAction,
+  settingsAuditErrorCode,
+  SettingsSystemAuditRecorder,
+  type SettingsRemoteMaintenanceInstallAudit,
+  type SettingsSystemAuditPort,
+} from "@/features/settings/settings-system-audit";
 
 export type ProductionSettingsControlDependencies = Readonly<{
+  /**
+   * 设置页系统操作的员工审计（可选，缺省不写）。只覆盖重置目录、换绑 / 清除注册、
+   * 改服务器地址与重启；写入失败一律吞掉，不改变动作结果。
+   */
+  systemAudit?: SettingsSystemAuditPort | undefined;
   paymentMethods?: Readonly<{ save(input: PaymentMethodSettings): Promise<void> }>;
+  /** Square 直连的本机开关；缺省表示没有接直连。 */
+  squareDirectSwitch?: Readonly<{ save(enabled: boolean): Promise<void> }>;
   readSnapshot(signal: AbortSignal): Promise<SettingsSnapshot>;
   catalog: Readonly<{
     getRefreshState(): CatalogRefreshState;
@@ -104,6 +119,18 @@ export type ProductionSettingsControlDependencies = Readonly<{
   pendingData: Readonly<{
     read(signal: AbortSignal): Promise<SettingsPendingDataSnapshot>;
   }>;
+  /**
+   * 换店预检前先把本机待上传数据（订单、审计、现金进出、日结）立即传一轮，不等后台定时。
+   * 尽力而为：失败、超时都不报错，随后照常读取快照，没传上去的照样如实阻断。
+   * 必须在任何独占门闩之外调用：上传本身要走同步协调器自己的租约。
+   */
+  pendingUploads?:
+    | Readonly<{
+        drain(): Promise<unknown>;
+        /** 最长等待毫秒数，缺省 15 秒；超时后 drain 继续在后台跑，快照会显示「同步进行中」。 */
+        timeoutMs?: number | undefined;
+      }>
+    | undefined;
   apiConfiguration: Readonly<{
     /**
      * 仅供本机开发构建切换调试后端；生产组合根必须保持 false/undefined。
@@ -163,7 +190,27 @@ export class ProductionSettingsControl implements SettingsControlPort {
     signal: AbortSignal,
     assertActive: () => void = () => undefined,
   ): Promise<void> {
-    if (!this.input.paymentMethods) throw new Error("PAYMENT_METHOD_SETTINGS_UNAVAILABLE");
+    const { paymentMethods } = this.input;
+    if (!paymentMethods) throw new Error("PAYMENT_METHOD_SETTINGS_UNAVAILABLE");
+    await this.runPaymentMethodChange(signal, assertActive, () => paymentMethods.save(settings));
+  }
+
+  /** 打开、关闭 Square 直连用同一套检查：有付款没结果时不能改，关闭会立即删掉令牌。 */
+  public async setSquareDirectEnabled(
+    enabled: boolean,
+    signal: AbortSignal,
+    assertActive: () => void = () => undefined,
+  ): Promise<void> {
+    const { squareDirectSwitch } = this.input;
+    if (!squareDirectSwitch) throw new Error("PAYMENT_METHOD_SETTINGS_UNAVAILABLE");
+    await this.runPaymentMethodChange(signal, assertActive, () => squareDirectSwitch.save(enabled));
+  }
+
+  private async runPaymentMethodChange(
+    signal: AbortSignal,
+    assertActive: () => void,
+    save: () => Promise<void>,
+  ): Promise<void> {
     // 与既有支付配置共享全局封门；等待期间换班或开始付款均不得穿过保存检查。
     await this.input.paymentConfigurationTransition.run(async () => {
       throwIfAborted(signal);
@@ -179,7 +226,7 @@ export class ProductionSettingsControl implements SettingsControlPort {
       throwIfAborted(signal);
       assertActive();
       if (blockers.length || this.catalogRefreshBlocks()) throw new Error("PAYMENT_METHOD_SETTINGS_BLOCKED");
-      await this.input.paymentMethods!.save(settings);
+      await save();
       // 保存端口在提交成功时同步发布内存快照；提交后不因页面取消而伪报失败。
     });
   }
@@ -239,6 +286,9 @@ export class ProductionSettingsControl implements SettingsControlPort {
   ): Promise<SettingsDeviceReregistrationPreflightResult> {
     throwIfAborted(signal);
     if (this.catalogRefreshBlocks()) return safetyBlocked();
+    // 先立即上传一轮：未上传的审计、订单不必等后台定时，传完再检查（门店 12-07 要求）。
+    await this.drainPendingUploads(signal);
+    if (this.catalogRefreshBlocks()) return safetyBlocked();
     try {
       const pending = await abortChecked(signal, () =>
         this.input.pendingData.read(signal),
@@ -257,6 +307,39 @@ export class ProductionSettingsControl implements SettingsControlPort {
       if (signal.aborted) throw error;
       return safetyBlocked();
     }
+  }
+
+  /**
+   * 立即上传一轮本机待传数据，最多等 timeoutMs。上传失败只吞掉不报错（之后的快照会如实反映），
+   * 页面取消时立刻停止等待并抛出取消；上传本身不随页面取消，由同步协调器自己收尾。
+   */
+  private async drainPendingUploads(signal: AbortSignal): Promise<void> {
+    const uploads = this.input.pendingUploads;
+    if (!uploads) return;
+    const timeoutMs = uploads.timeoutMs ?? DEFAULT_PENDING_UPLOAD_DRAIN_TIMEOUT_MS;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let onAbort: (() => void) | undefined;
+    try {
+      await Promise.race([
+        Promise.resolve()
+          .then(() => uploads.drain())
+          .then(
+            () => undefined,
+            () => undefined,
+          ),
+        new Promise<void>((resolve) => {
+          timer = setTimeout(resolve, timeoutMs);
+        }),
+        new Promise<void>((resolve) => {
+          onAbort = resolve;
+          signal.addEventListener("abort", onAbort, { once: true });
+        }),
+      ]);
+    } finally {
+      if (timer !== undefined) clearTimeout(timer);
+      if (onAbort) signal.removeEventListener("abort", onAbort);
+    }
+    throwIfAborted(signal);
   }
 
   public testPaymentProvider(
@@ -390,6 +473,39 @@ export class ProductionSettingsControl implements SettingsControlPort {
     return abortChecked(signal, () => this.input.appUpdate.check(signal));
   }
 
+  /**
+   * 远程协助安装（会在本机开放远程控制）按结果留痕，与 WPF 同口径 reasonCode SETTINGS。
+   * 已调起系统安装器即记 Succeeded（最后一步由店员在系统安装器里点），失败记 Failed。
+   */
+  public async recordRemoteMaintenanceInstall(
+    input: SettingsRemoteMaintenanceInstallAudit,
+  ): Promise<void> {
+    const port = this.input.systemAudit;
+    if (!port) return;
+    let recorder: SettingsSystemAuditRecorder;
+    try {
+      recorder = new SettingsSystemAuditRecorder(
+        port,
+        "remote-maintenance-install",
+      );
+    } catch {
+      return;
+    }
+    await recorder.record({
+      outcome: input.outcome,
+      reasonCode:
+        input.outcome === "Failed"
+          ? settingsAuditErrorCode(input.error) ?? "SETTINGS"
+          : "SETTINGS",
+      result: input.result,
+      safeMessage:
+        input.outcome === "Failed"
+          ? describeSettingsAuditError(input.error)
+          : input.result,
+      requestUpload: true,
+    });
+  }
+
   public async executeDangerousAction(
     action: SettingsDangerousConfirmation,
     signal: AbortSignal,
@@ -410,6 +526,55 @@ export class ProductionSettingsControl implements SettingsControlPort {
       typeof employeeBarcodeOrAssertActive === "function"
         ? employeeBarcodeOrAssertActive
         : explicitAssertActive ?? (() => undefined);
+    const audit = this.beginSystemAudit(action);
+    if (!audit) {
+      return this.executeDangerousActionUnaudited(
+        action,
+        signal,
+        employeeBarcode,
+        assertActive,
+        null,
+      );
+    }
+    let result: SettingsDangerousActionResult;
+    try {
+      result = await this.executeDangerousActionUnaudited(
+        action,
+        signal,
+        employeeBarcode,
+        assertActive,
+        audit,
+      );
+    } catch (error: unknown) {
+      // 旁路审计：记录器内部吞掉一切写入异常，原始错误原样抛出。
+      await audit.fail(error, signal.aborted);
+      throw error;
+    }
+    await audit.settle(result);
+    return result;
+  }
+
+  /** 动作开始时冻结收银员（换绑提交后会话即失效）；未注入审计端口或非系统操作时不记录。 */
+  private beginSystemAudit(
+    action: SettingsDangerousConfirmation,
+  ): SettingsSystemAuditRecorder | null {
+    const port = this.input.systemAudit;
+    if (!port || !isSettingsSystemAuditAction(action.kind)) return null;
+    try {
+      return new SettingsSystemAuditRecorder(port, action.kind);
+    } catch {
+      // 记录器构造异常只放弃审计，不能阻止设置动作。
+      return null;
+    }
+  }
+
+  private async executeDangerousActionUnaudited(
+    action: SettingsDangerousConfirmation,
+    signal: AbortSignal,
+    employeeBarcode: string | undefined,
+    assertActive: () => void,
+    audit: SettingsSystemAuditRecorder | null,
+  ): Promise<SettingsDangerousActionResult> {
     throwIfAborted(signal);
     if (
       action.kind === "change-payment-settings" ||
@@ -424,6 +589,7 @@ export class ProductionSettingsControl implements SettingsControlPort {
           signal,
           employeeBarcode,
           assertActive,
+          audit,
         ),
       );
     }
@@ -434,6 +600,8 @@ export class ProductionSettingsControl implements SettingsControlPort {
         action,
         signal,
         employeeBarcode,
+        undefined,
+        audit,
       );
     }
     if (
@@ -447,6 +615,7 @@ export class ProductionSettingsControl implements SettingsControlPort {
         signal,
         employeeBarcode,
         assertActive,
+        audit,
       );
     }
     if (action.kind === "change-api-address") {
@@ -462,6 +631,8 @@ export class ProductionSettingsControl implements SettingsControlPort {
                 action,
                 signal,
                 employeeBarcode,
+                undefined,
+                audit,
               ),
             );
           } catch (error) {
@@ -484,6 +655,8 @@ export class ProductionSettingsControl implements SettingsControlPort {
           action,
           signal,
           employeeBarcode,
+          undefined,
+          audit,
         ),
       );
     } catch (error) {
@@ -503,6 +676,7 @@ export class ProductionSettingsControl implements SettingsControlPort {
     signal: AbortSignal,
     employeeBarcode?: string,
     assertActive: () => void = () => undefined,
+    audit: SettingsSystemAuditRecorder | null = null,
   ): Promise<SettingsDangerousActionResult> {
     if (
       action.kind === "reregister-device" &&
@@ -532,9 +706,14 @@ export class ProductionSettingsControl implements SettingsControlPort {
       if (signal.aborted) throw error;
       return safetyBlocked();
     }
+    // 强行换店：收银员在二次确认里已看到将被跳过的本地业务并确认，本地阻断不再拦截。
+    // 被跳过的数据原样留在本机（不删除），按各自入库时冻结的旧门店身份处理；跳过明细写进换店审计。
+    const forcedReregistration =
+      action.kind === "reregister-device" && action.force !== undefined;
     const mayBypassPendingData =
-      action.kind === "change-api-address" &&
-      this.input.apiConfiguration.allowSwitchWithPendingLocalData === true;
+      forcedReregistration ||
+      (action.kind === "change-api-address" &&
+        this.input.apiConfiguration.allowSwitchWithPendingLocalData === true);
     if (blockers.length > 0 && !mayBypassPendingData) {
       return Object.freeze({
         status: "blocked",
@@ -568,9 +747,20 @@ export class ProductionSettingsControl implements SettingsControlPort {
         ) {
           return safetyBlocked();
         }
-        await abortChecked(signal, () =>
-          this.input.apiConfiguration.save(action.apiBaseUrl),
-        );
+        // 与 abortChecked 等价，只是把审计插在保存成功与中止复核之间：
+        // 地址已落盘就是事实，随后的取消不能把它记成失败。
+        throwIfAborted(signal);
+        await this.input.apiConfiguration.save(action.apiBaseUrl);
+        // 运行时重载会销毁当前 JS 环境，必须先写本地审计；scope 不变，
+        // 重载后由新服务器上的同一终端身份上传。
+        await audit?.record({
+          outcome: "Succeeded",
+          reasonCode: "RUNTIME_SWITCH",
+          result: "saved",
+          safeMessage: audit.apiServerChangeMessage(action.apiBaseUrl),
+          requestUpload: false,
+        });
+        throwIfAborted(signal);
         await abortChecked(signal, () =>
           this.input.runtimeReload.reload(signal),
         );
@@ -647,7 +837,11 @@ export class ProductionSettingsControl implements SettingsControlPort {
                 : {}),
             },
             signal,
-            () => { this.markDeviceReregistrationCommitted(); },
+            () => {
+              // 凭据一旦提交，旧终端 scope 即失效：之后绝不能再按旧 scope 写审计。
+              audit?.markScopeLeft();
+              this.markDeviceReregistrationCommitted();
+            },
           );
         } catch (error: unknown) {
           if (!this.deviceReregistrationCommitted) throw error;
@@ -655,6 +849,18 @@ export class ProductionSettingsControl implements SettingsControlPort {
         if (!this.deviceReregistrationCommitted) {
           throw new Error("SETTINGS_DEVICE_REREGISTRATION_COMMIT_UNCONFIRMED");
         }
+        // 重载前按「新终端身份」写入：新运行时只上传本身份的事件，旧身份的事件
+        // 既永远选不中又会一直计入待处理数据、阻断之后的危险动作。
+        // 强行换店另记原因码与被跳过的阻断（类别:数量），总部据此追查留在平板上的数据。
+        await audit?.recordAfterDeviceRebind({
+          reasonCode: forcedReregistration
+            ? "ACTIVATION_REBIND_FORCED"
+            : "ACTIVATION_REBIND",
+          result: "committed",
+          ...(forcedReregistration
+            ? { detail: forcedBlockerSummary(blockers) }
+            : {}),
+        });
         try {
           await this.input.runtimeReload.reload(
             new AbortController().signal,
@@ -678,6 +884,10 @@ export class ProductionSettingsControl implements SettingsControlPort {
           barcode,
           signal,
         );
+        // 返回即表示服务端已提交或结果不明：本机注册已（或将被）清除，旧 scope 的事件
+        // 再也传不上去且会永久阻断危险动作，因此成功 / 待恢复都不在本地记审计
+        // （服务端重置记录自带操作员工）；只有抛错（确认未提交）时才记 Failed。
+        audit?.markScopeLeft();
         if (result === "pending-recovery") {
           return Object.freeze({
             status: "pending-recovery" as const,
@@ -688,9 +898,38 @@ export class ProductionSettingsControl implements SettingsControlPort {
         return completed(action.kind);
       }
       case "restart-app": {
-        const restarted = await abortChecked(signal, () =>
-          this.input.appUpdate.restart(signal),
-        );
+        // 与 abortChecked 等价；重启会销毁当前 JS 环境，所以先写审计再触发重启。
+        // 写入不唤醒上传（上传中会被重启安全检查判为在途而拦下），重启后再上传。
+        throwIfAborted(signal);
+        await audit?.record({
+          outcome: "Succeeded",
+          reasonCode: "INITIATED",
+          result: "initiated",
+          requestUpload: false,
+        });
+        let restarted: boolean;
+        try {
+          restarted = await this.input.appUpdate.restart(signal);
+        } catch (error: unknown) {
+          await audit?.record({
+            outcome: "Failed",
+            reasonCode: "COMMAND_FAILED",
+            result: "failed",
+            safeMessage: describeSettingsAuditError(error),
+            requestUpload: true,
+          });
+          throw error;
+        }
+        if (!restarted) {
+          // 发起后被重启自身的安全检查拦下：同一 correlationId 追加一条 Skipped。
+          await audit?.record({
+            outcome: "Skipped",
+            reasonCode: "SAFETY_CHECK_FAILED",
+            result: "blocked",
+            requestUpload: true,
+          });
+        }
+        throwIfAborted(signal);
         return restarted
           ? completed(action.kind)
           : Object.freeze({
@@ -789,6 +1028,18 @@ function holdCommittedDeviceReregistrationFence(): Promise<never> {
   return new Promise<never>(() => {
     // 进程重启会丢弃旧 runtime；此前始终持有 transition，禁止任何旧写入恢复。
   });
+}
+
+const DEFAULT_PENDING_UPLOAD_DRAIN_TIMEOUT_MS = 15_000;
+
+/** 强行换店审计里的跳过明细：只写脱敏类别与数量，如 `skipped=pending-sales:2,sync-or-audit-in-flight`。 */
+function forcedBlockerSummary(blockers: readonly PendingWorkBlocker[]): string {
+  if (blockers.length === 0) return "skipped=none";
+  return `skipped=${blockers
+    .map((blocker) =>
+      blocker.kind === "count" ? `${blocker.code}:${blocker.count}` : blocker.code,
+    )
+    .join(",")}`;
 }
 
 function safetyBlocked(): Readonly<{

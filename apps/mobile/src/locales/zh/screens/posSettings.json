@@ -161,9 +161,21 @@
       "name": "日结后凌晨自动重启",
       "hint": "日结完成后在凌晨自动重启收银机"
     },
+    "maintenance_autoHibernate": {
+      "name": "凌晨自动休眠、早上自动唤醒",
+      "hint": "凌晨 2 点到 5 点之间，没有收银员登录、确认没有新版本时让收银机休眠，早上 7:30 自动唤醒；需要电脑支持定时唤醒，旧版收银端不识别此项"
+    },
     "zeller_unmatchedRefund": {
       "name": "Zeller 无关联退款",
       "hint": "允许处理没有原交易可关联的 Zeller 退款"
+    },
+    "customerDisplay_advertisements": {
+      "name": "客显广告",
+      "hint": "关闭后客显只显示购物车，收银机不再请求广告、不下载素材；旧版收银端不识别此项"
+    },
+    "customerDisplay_receiptQr": {
+      "name": "客显小票二维码",
+      "hint": "开启后付款完成页出现「显示小票二维码」按钮，收银员点了客显才显示，顾客扫码可在手机上查看和保存小票；旧版收银端不识别此项"
     }
   }
 }

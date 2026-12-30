@@ -95,7 +95,7 @@ async function run() {
     SafeAreaView: host("SafeAreaView"),
     useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }),
   });
-  mockModule("@react-navigation/native", { usePreventRemove: () => undefined });
+  mockModule("expo-router/react-navigation", { usePreventRemove: () => undefined });
   mockModule("expo-clipboard", { setStringAsync: async () => true });
   mockModule("expo-secure-store", {
     getItemAsync: async () => null,

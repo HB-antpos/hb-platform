@@ -147,6 +147,143 @@ public sealed class StoreOrderPasteReplaceJobServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task StartJobAsync_带退货权限快照_负数发货行导入为退货行并计入导入数()
+    {
+        await SeedStoreOrderAsync("ORDER-RET");
+        await SeedProductAsync("P-RET", "ITEM-RET");
+        await SeedWarehouseProductAsync("P-RET");
+        await SeedProductAsync("P-SHIP", "ITEM-SHIP");
+        await SeedWarehouseProductAsync("P-SHIP");
+
+        var jobService = _serviceProvider.GetRequiredService<IStoreOrderPasteReplaceJobService>();
+        var started = await jobService.StartJobAsync(
+            new PasteReplaceOrderLinesDto
+            {
+                OrderGUID = "ORDER-RET",
+                TargetField = StoreOrderPasteTargetFields.AllocQuantity,
+                Items = new List<ProductQuantityDto>
+                {
+                    new()
+                    {
+                        ProductCode = "P-RET",
+                        Quantity = -2m,
+                        Action = StoreOrderPasteActions.Replace,
+                        ReturnReason = "damaged",
+                        ReturnDisposition = 1,
+                        ReturnNote = "pallet 4",
+                    },
+                    new()
+                    {
+                        ProductCode = "P-SHIP",
+                        Quantity = 3m,
+                        Action = StoreOrderPasteActions.Replace,
+                    },
+                },
+            },
+            canRecordReturns: true
+        );
+
+        var completed = await WaitForTerminalJobAsync(jobService, started.JobId);
+
+        // 退货字段必须跟着进后台任务：丢了的话这里会因「请选择退货原因」整批失败。
+        Assert.Equal(StoreOrderPasteReplaceJobStatusConstants.Succeeded, completed.Status);
+        Assert.Equal(2, completed.TotalCount);
+        Assert.Equal(2, completed.ImportedCount);
+        Assert.Equal(0, completed.SkippedCount);
+
+        var returned = await _db.Queryable<WareHouseOrderDetails>()
+            .Where(item => item.OrderGUID == "ORDER-RET" && item.ProductCode == "P-RET")
+            .FirstAsync();
+        var shipped = await _db.Queryable<WareHouseOrderDetails>()
+            .Where(item => item.OrderGUID == "ORDER-RET" && item.ProductCode == "P-SHIP")
+            .FirstAsync();
+
+        Assert.Equal(0m, returned.Quantity);
+        Assert.Equal(-2m, returned.AllocQuantity);
+        Assert.Equal("damaged", returned.ReturnReason);
+        Assert.Equal(1, returned.ReturnDisposition);
+        Assert.Equal("pallet 4", returned.ReturnNote);
+        Assert.Equal(3m, shipped.AllocQuantity);
+        Assert.Null(shipped.ReturnReason);
+    }
+
+    [Fact]
+    public async Task StartJobAsync_不带退货权限快照_负数发货行计入跳过且不落库()
+    {
+        await SeedStoreOrderAsync("ORDER-NORET");
+        await SeedProductAsync("P-RET", "ITEM-RET");
+        await SeedWarehouseProductAsync("P-RET");
+
+        var jobService = _serviceProvider.GetRequiredService<IStoreOrderPasteReplaceJobService>();
+        var started = await jobService.StartJobAsync(new PasteReplaceOrderLinesDto
+        {
+            OrderGUID = "ORDER-NORET",
+            TargetField = StoreOrderPasteTargetFields.AllocQuantity,
+            Items = new List<ProductQuantityDto>
+            {
+                new()
+                {
+                    ProductCode = "P-RET",
+                    Quantity = -2m,
+                    Action = StoreOrderPasteActions.Replace,
+                    ReturnReason = "damaged",
+                },
+            },
+        });
+
+        var completed = await WaitForTerminalJobAsync(jobService, started.JobId);
+
+        Assert.Equal(StoreOrderPasteReplaceJobStatusConstants.Succeeded, completed.Status);
+        Assert.Equal(1, completed.TotalCount);
+        Assert.Equal(0, completed.ImportedCount);
+        Assert.Equal(1, completed.SkippedCount);
+        Assert.Null(
+            await _db.Queryable<WareHouseOrderDetails>()
+                .Where(item => item.OrderGUID == "ORDER-NORET" && item.ProductCode == "P-RET")
+                .FirstAsync()
+        );
+    }
+
+    [Fact]
+    public async Task StartJobAsync_带退货权限快照但写入订货数量_负数仍计入跳过()
+    {
+        await SeedStoreOrderAsync("ORDER-QTY");
+        await SeedProductAsync("P-RET", "ITEM-RET");
+        await SeedWarehouseProductAsync("P-RET");
+
+        var jobService = _serviceProvider.GetRequiredService<IStoreOrderPasteReplaceJobService>();
+        var started = await jobService.StartJobAsync(
+            new PasteReplaceOrderLinesDto
+            {
+                OrderGUID = "ORDER-QTY",
+                TargetField = StoreOrderPasteTargetFields.Quantity,
+                Items = new List<ProductQuantityDto>
+                {
+                    new()
+                    {
+                        ProductCode = "P-RET",
+                        Quantity = -2m,
+                        Action = StoreOrderPasteActions.Replace,
+                        ReturnReason = "damaged",
+                    },
+                },
+            },
+            canRecordReturns: true
+        );
+
+        var completed = await WaitForTerminalJobAsync(jobService, started.JobId);
+
+        Assert.Equal(StoreOrderPasteReplaceJobStatusConstants.Succeeded, completed.Status);
+        Assert.Equal(0, completed.ImportedCount);
+        Assert.Equal(1, completed.SkippedCount);
+        Assert.Null(
+            await _db.Queryable<WareHouseOrderDetails>()
+                .Where(item => item.OrderGUID == "ORDER-QTY" && item.ProductCode == "P-RET")
+                .FirstAsync()
+        );
+    }
+
+    [Fact]
     public async Task GetJobAsync_ReturnsNullForMissingJob()
     {
         var jobService = _serviceProvider.GetRequiredService<IStoreOrderPasteReplaceJobService>();

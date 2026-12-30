@@ -4,11 +4,11 @@ import {
   useLocalSearchParams,
   useRouter,
 } from "expo-router";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
+import { reportSwallowedError } from "@/core/logging/swallowed-error-log";
 import { usePosRuntime } from "@/core/runtime/pos-runtime-context";
-import type { PosAuthorizedFulfilmentActionResult } from "@/core/runtime/production-pos-service-composition";
 import {
   resolveProtectedSalesRouteGate,
   useCashierLoginStore,
@@ -17,10 +17,14 @@ import {
   INSTALLMENTS_CREATE_PERMISSION,
   resolveInstallmentsRuntimeFactory,
 } from "@/features/installments";
+import { createCompletedReceiptPrinter } from "@/features/payments/completed-receipt-printer";
+import { toPaymentRecoveryCenterLogDraft } from "@/features/payments/diagnostics/payment-diagnostics";
+import { offerPaymentComplete } from "@/features/payments/payment-complete-handoff";
 import { PAYMENT_PERMISSION } from "@/features/payments/runtime/payment-checkout-runtime";
 import {
   installmentCreatePaymentEntry,
   installmentRepaymentPaymentEntry,
+  paymentCompleteSummary,
   PaymentScreen,
   regularPaymentEntry,
   resolvePaymentLocale,
@@ -28,12 +32,13 @@ import {
   type PaymentScreenPresenter,
   type PaymentInstallmentModeControl,
   type PaymentPresenterState,
-  type PaymentReceiptPrintOutcome,
   type RegularPaymentEntry,
   type UnifiedPaymentEntry,
   type UnifiedPaymentFacadeDependencies,
 } from "@/features/payments/ui";
 import { BootstrapScreen } from "@/ui/screens/bootstrap-screen";
+import { offerPendingSalesScan } from "@/ui/scanner/pending-scan-handoff";
+import { RouteHidScannerCapture } from "@/ui/scanner/scanner-route-bridge";
 import { usePosThemeVersion } from "@/ui/theme";
 
 type PaymentPresenterBinding = Readonly<{
@@ -132,16 +137,51 @@ export default function PaymentRoute() {
       ? binding.presenter
       : null;
   const presenterState = usePaymentPresenterState(presenter);
-  const printCurrentReceipt = useMemo<
-    ((orderGuid: string) => Promise<PaymentReceiptPrintOutcome>) | undefined
-  >(() => {
-    const services = runtime.services;
-    if (!services?.fulfilment.reprintCurrentReceipt) return undefined;
-    return async (orderGuid) =>
-      mapReceiptPrintResult(
-        await services.fulfilment.reprintCurrentReceipt(orderGuid),
-      );
-  }, [runtime.services]);
+  // 付款完成到收银页出现之间扫到的商品码：交给收银页自动加购，不丢枪。
+  // dismissTo 放进 ref，让回调引用永远稳定，否则每次渲染都会释放 / 重新申请扫码租约。
+  const dismissToRef = useRef(dismissTo);
+  dismissToRef.current = dismissTo;
+  const handleSuccessScan = useCallback(
+    (value: string, source?: "hid" | "camera" | "ble") => {
+      offerPendingSalesScan(value, source ?? "hid");
+      dismissToRef.current("/sales" as Href);
+    },
+    [],
+  );
+  const ledger =
+    binding?.entry !== undefined && isInstallmentPaymentEntry(binding.entry)
+      ? "installment"
+      : "regular";
+  const printCurrentReceipt = useMemo(
+    () =>
+      runtime.services
+        ? createCompletedReceiptPrinter(runtime.services, ledger)
+        : undefined,
+    [ledger, runtime.services],
+  );
+  // 付款完成：把这一单交给收银页显示「支付完成」卡片，并立即回到收银页，不在付款页停留。
+  // 成功状态出现时订单已落账、购物车已清、Linkly 终端已确认，付款页不再有未完成的工作。
+  const handedOffOrderRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (
+      !activeCashier ||
+      presenterState?.phase !== "success" ||
+      !presenterState.orderGuid ||
+      // 成功后还会有状态更新（busy 复位、Linkly 事后读取），同一单只交接一次。
+      handedOffOrderRef.current === presenterState.orderGuid
+    ) {
+      return;
+    }
+    handedOffOrderRef.current = presenterState.orderGuid;
+    offerPaymentComplete({
+      orderGuid: presenterState.orderGuid,
+      ledger,
+      cashier: activeCashier,
+      totalCents: presenterState.total.cents,
+      summary: paymentCompleteSummary(presenterState),
+    });
+    dismissToRef.current("/sales" as Href);
+  }, [activeCashier, ledger, presenterState]);
 
   useEffect(() => {
     if (
@@ -192,14 +232,30 @@ export default function PaymentRoute() {
             entry: nextEntry,
             presenter: nextPresenter,
           });
-        } catch {
+        } catch (error) {
+          // 建付款页失败会登出收银员（门店看到「回到登录」），原始异常必须留证。
+          reportSwallowedError({
+            area: "payment",
+            action: "create-presenter",
+            error,
+            level: "Error",
+            context: { entryKind: nextEntry.kind, cancelled },
+          });
           if (!cancelled) {
             clearActiveCashier();
             setCreationFailed(true);
           }
         }
       },
-      () => {
+      (error: unknown) => {
+        // 解析待恢复付款失败同样会登出收银员，记下原始异常。
+        reportSwallowedError({
+          area: "payment",
+          action: "resolve-recovery",
+          error,
+          level: "Error",
+          context: { entryKind: requestedEntry?.kind ?? "none", cancelled },
+        });
         if (!cancelled) {
           clearActiveCashier();
           setCreationFailed(true);
@@ -278,7 +334,13 @@ export default function PaymentRoute() {
             entry: nextEntry,
             presenter: nextPresenter,
           });
-        } catch {
+        } catch (error) {
+          // 切到分期失败界面只显示「不可用」；记下原始异常。
+          reportSwallowedError({
+            area: "payment",
+            action: "switch-to-installment",
+            error,
+          });
           // 新建分期失败时普通付款仍是唯一可信账本，不能登出或导走收银员。
           setInstallmentModeIssue("unavailable");
         }
@@ -297,7 +359,13 @@ export default function PaymentRoute() {
             entry: regularEntry,
             presenter: nextPresenter,
           });
-        } catch {
+        } catch (error) {
+          // 切回普通付款失败界面只显示「不可用」；记下原始异常。
+          reportSwallowedError({
+            area: "payment",
+            action: "switch-to-regular",
+            error,
+          });
           setInstallmentModeIssue("unavailable");
         }
       }
@@ -305,36 +373,37 @@ export default function PaymentRoute() {
   });
 
   return (
-    <PaymentScreen
-      locale={resolvePaymentLocale(i18n.resolvedLanguage ?? i18n.language)}
-      onBack={() => dismissTo("/sales" as Href)}
-      onOpenRecoveryCenter={() => push("/payment-recovery" as Href)}
-      onComplete={() => dismissTo("/sales" as Href)}
-      presenter={presenter}
-      {...(installmentModeControl ? { installmentModeControl } : {})}
-      {...(printCurrentReceipt ? { onPrintReceipt: printCurrentReceipt } : {})}
-    />
+    <>
+      {/* 只在「支付成功」后、切到收银页之前启用：其它阶段有金额 / 礼券输入框，不能让隐藏输入框抢焦点。 */}
+      <RouteHidScannerCapture
+        context="product"
+        enabled={presenterState?.phase === "success"}
+        onScan={handleSuccessScan}
+        path="/payment"
+      />
+      <PaymentScreen
+        locale={resolvePaymentLocale(i18n.resolvedLanguage ?? i18n.language)}
+        onBack={() => dismissTo("/sales" as Href)}
+        onOpenRecoveryCenter={() => {
+          // 诊断：记下确实发出了打开请求，用来区分「按钮没响应」与「跳过去又被送回付款页」。
+          try {
+            runtime.services?.applicationLog?.record(
+              toPaymentRecoveryCenterLogDraft("open-requested"),
+            );
+          } catch {
+            // 只丢这条诊断，照常跳转。
+          }
+          push("/payment-recovery" as Href);
+        }}
+        // 分期未结动作已移交到恢复中心：销售页不再因它被拉回付款页，直接回收银页继续下一单。
+        onParkedForRecovery={() => dismissTo("/sales" as Href)}
+        presenter={presenter}
+        scanner={runtime.services?.scanner?.router ?? null}
+        {...(installmentModeControl ? { installmentModeControl } : {})}
+        {...(printCurrentReceipt ? { onPrintReceipt: printCurrentReceipt } : {})}
+      />
+    </>
   );
-}
-
-function mapReceiptPrintResult(
-  result: PosAuthorizedFulfilmentActionResult,
-): PaymentReceiptPrintOutcome {
-  switch (result.state) {
-    case "Printed":
-      return "completed";
-    case "Ambiguous":
-    case "recovery-required":
-      return "unknown";
-    case "Completed":
-    case "Unknown":
-    case "Failed":
-    case "denied":
-    case "not-found":
-    case "not-retryable":
-    default:
-      return "failed";
-  }
 }
 
 function usePaymentPresenterState(

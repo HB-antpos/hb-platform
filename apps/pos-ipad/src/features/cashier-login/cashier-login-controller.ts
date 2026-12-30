@@ -77,6 +77,9 @@ function toPublicCashierSummary(
     cashierId: summary.cashierId,
     userGuid: summary.userGuid,
     cashierName: summary.cashierName,
+    ...(summary.displayName === undefined
+      ? {}
+      : { displayName: summary.displayName }),
     storeCode: summary.storeCode,
     deviceCode: summary.deviceCode,
     permissions: Object.freeze([...summary.permissions]),

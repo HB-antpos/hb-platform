@@ -47,7 +47,7 @@ export function buildKeyParams(key: PayslipKey): Record<string, string> {
 
 /** 列表查询参数：空筛选项不传，onlyUnassigned / refresh 只在为 true 时传。 */
 export function buildListParams(query: PayslipListQuery): Record<string, string | boolean> {
-  const params: Record<string, string | boolean> = { from: query.from, to: query.to };
+  const params: Record<string, string | boolean> = { from: query.from, to: query.to, dateBasis: query.dateBasis };
   if (query.connectionGuid) params.connectionGuid = query.connectionGuid;
   if (query.storeCode) params.storeCode = query.storeCode;
   const keyword = query.keyword.trim();

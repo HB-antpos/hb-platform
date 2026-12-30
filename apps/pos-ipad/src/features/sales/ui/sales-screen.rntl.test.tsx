@@ -4,9 +4,21 @@ import {
   fireEvent,
   render,
   waitFor,
+  within,
 } from "@testing-library/react-native";
-import { FlatList, ScrollView, StyleSheet, TextInput } from "react-native";
+import {
+  Dimensions,
+  FlatList,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+} from "react-native";
 
+import {
+  CHECKOUT_TOTAL_MAX_FONT_SIZE_MULTIPLIER,
+  checkoutTotalMinInlineWidth,
+} from "./checkout-total-font";
 import {
   EMPTY_SALE_CART,
   formatAud,
@@ -23,6 +35,7 @@ import { SalesScreen } from "./sales-screen";
 
 import { createAud, type CartLine, type CartSnapshot } from "@/core/contracts";
 import type { AttendanceQrState } from "@/features/attendance-audit/attendance-qr-controller";
+import { posLinkStateStore } from "@/core/runtime/pos-link-state";
 import { usePosShellStore } from "@/ui/shell/pos-shell-store";
 import { posColors } from "@/ui/theme";
 
@@ -96,6 +109,45 @@ function descendantTestIds(root: unknown): string[] {
   return result;
 }
 
+/** 快捷折扣每一行里的折扣键 testID（按渲染顺序）；`getRow` 按行号取行容器，没有这一行时返回 null。 */
+function quickDiscountKeyRows(getRow: (testID: string) => unknown): string[][] {
+  const rows: string[][] = [];
+  for (let row = 1; ; row += 1) {
+    const container = getRow(`sales-quick-discount-row-${row}`);
+    if (!container) return rows;
+    rows.push(
+      descendantTestIds(container).filter((id) => /^sales-discount-\d+$/.test(id)),
+    );
+  }
+}
+
+/**
+ * 支付键非空时固定两行：动作和金额各是一个独立 Text。
+ * 拼成一个「动作\n金额」的 Text 靠系统缩字时，缩不下的金额整行画不出来（模拟器实测），
+ * 所以这里不允许再出现 adjustsFontSizeToFit。
+ */
+function expectTwoLinePaymentButton(
+  payment: Parameters<typeof within>[0],
+  action: string,
+  amount: string,
+): void {
+  const actionText = within(payment).getByText(action);
+  expect(actionText.props.numberOfLines).toBe(2);
+  expect(actionText.props.adjustsFontSizeToFit).toBeUndefined();
+  const amountText = within(payment).getByTestId("sales-checkout-button-amount");
+  expect(amountText).toHaveTextContent(amount);
+  expect(amountText.props.numberOfLines).toBe(1);
+  expect(amountText.props.adjustsFontSizeToFit).toBeUndefined();
+  expect(amountText.props.maxFontSizeMultiplier).toBe(
+    CHECKOUT_TOTAL_MAX_FONT_SIZE_MULTIPLIER,
+  );
+}
+
+const QUICK_DISCOUNT_TWO_ROWS = [
+  ["sales-discount-0", "sales-discount-1000", "sales-discount-2000"],
+  ["sales-discount-3000", "sales-discount-4000", "sales-discount-5000"],
+];
+
 function cartLinePanEvent(
   previousX: number,
   currentX: number,
@@ -159,6 +211,7 @@ class ScreenCartPort implements SalesCartPort {
     value?: number;
   }[] = [];
   private readonly listeners = new Set<() => void>();
+  public terminalRecoveryRequired = false;
 
   public constructor(snapshot: CartSnapshot) {
     this.snapshot = snapshot;
@@ -166,6 +219,15 @@ class ScreenCartPort implements SalesCartPort {
 
   public getSnapshot(): CartSnapshot {
     return this.snapshot;
+  }
+
+  public isTerminalRecoveryRequired(): boolean {
+    return this.terminalRecoveryRequired;
+  }
+
+  public publishTerminalRecovery(required: boolean): void {
+    this.terminalRecoveryRequired = required;
+    this.emit();
   }
 
   public subscribe(listener: () => void): () => void {
@@ -451,7 +513,18 @@ function flattenedStyle(node: Readonly<{ props: { style?: unknown } }>) {
   return StyleSheet.flatten(style);
 }
 
+// jest 默认窗口是 750×1334（竖屏手机）；收银页按 iPad 横屏 11 寸（1194×834）/ 13 寸（1366×1024）排版。
+const DEFAULT_TEST_WINDOW = { width: 750, height: 1334 } as const;
+
+// fontScale 即系统字号倍率（iOS 动态字体 / 安卓字体大小）。
+function setWindowSize(width: number, height: number, fontScale = 1): void {
+  const metrics = { width, height, scale: 2, fontScale };
+  // 只在渲染前或卸载后调用，不需要包 act。
+  Dimensions.set({ window: metrics, screen: metrics });
+}
+
 afterEach(() => {
+  setWindowSize(DEFAULT_TEST_WINDOW.width, DEFAULT_TEST_WINDOW.height);
   mockCameraInlineProps = null;
   mockCameraModalProps = null;
   mockStatusStripProps = null;
@@ -460,7 +533,8 @@ afterEach(() => {
 });
 
 describe("SalesScreen", () => {
-  it("相机控制器未活动时把入口和单一模式开关排在同一行", async () => {
+  it("搜索行：放大镜与软键盘键收进搜索框，相机与连续扫码是框外两个图标键；去掉商品录入标题和三个大按钮", async () => {
+    setWindowSize(1194, 834);
     const salesPresenter = presenter(new ScreenCartPort(EMPTY_SALE_CART));
     const onManualInputFocusChange = jest.fn();
     const cameraScanner = {
@@ -487,104 +561,78 @@ describe("SalesScreen", () => {
       />,
     );
 
-    const cameraRow = screen.getByTestId("sales-camera-scanner-row");
-    const cameraAction = screen.getByTestId("sales-open-camera-scanner");
-    const searchAction = screen.getByTestId("sales-search-button");
     const searchInputRow = screen.getByTestId("sales-search-input-row");
-    const keyboardAction = screen.getByTestId("sales-show-keyboard");
-    const openItemAction = screen.getByTestId("sales-open-item-button");
-    const specialProductsAction = screen.getByTestId(
-      "sales-open-special-products",
-    );
-    const modeControl = screen.getByTestId("sales-camera-mode-control");
-    const modeToggle = screen.getByTestId("sales-camera-mode-toggle");
-    expect(modeToggle.props.disabled).toBe(false);
-    expect(modeToggle.props.value).toBe(false);
-    expect(modeToggle.props.accessibilityValue).toEqual({ text: "单次" });
-    expect(flattenedStyle(cameraRow).flexDirection).toBe("row");
-    expect(flattenedStyle(modeControl).minHeight).toBeGreaterThanOrEqual(
-      MIN_TOUCH_TARGET,
-    );
-    expect(flattenedStyle(modeControl).alignItems).toBe("center");
-    expect(flattenedStyle(modeControl).justifyContent).toBe("center");
-    expect(flattenedStyle(modeControl).flexShrink).toBe(1);
-    expect(flattenedStyle(cameraAction).flexBasis).toBe("47%");
-    expect(flattenedStyle(modeControl).flexBasis).toBe(
-      flattenedStyle(cameraAction).flexBasis,
-    );
-    expect(flattenedStyle(modeControl).flexGrow).toBe(
-      flattenedStyle(cameraAction).flexGrow,
-    );
-    expect(flattenedStyle(searchAction)).toMatchObject({
-      backgroundColor: posColors.surface,
-      borderColor: posColors.ink,
-      height: 64,
-      width: 64,
+    // 11 寸档：搜索行高 52。
+    expect(flattenedStyle(searchInputRow)).toMatchObject({
+      flexDirection: "row",
+      height: 52,
     });
-    expect(flattenedStyle(keyboardAction)).toMatchObject({
-      backgroundColor: posColors.surface,
-      borderColor: posColors.ink,
-      height: 64,
-      width: 64,
-    });
-    expect(screen.getByTestId("sales-keyboard-icon").props.children).toBe(
-      "keyboard-outline",
-    );
     expect(descendantTestIds(searchInputRow)).toEqual([
       "sales-search-input-row",
-      "sales-search-input",
+      "sales-search-box",
       "sales-search-button",
       "sales-search-icon",
+      "sales-search-input",
       "sales-show-keyboard",
       "sales-keyboard-icon",
-    ]);
-    expect(screen.queryByTestId("sales-add-code-button")).toBeNull();
-    expect(flattenedStyle(openItemAction)).toMatchObject({
-      backgroundColor: posColors.yellowSoft,
-      borderColor: posColors.yellow,
-    });
-    expect(flattenedStyle(specialProductsAction)).toMatchObject({
-      backgroundColor: posColors.blueSoft,
-      borderColor: posColors.blue,
-    });
-    expect(flattenedStyle(modeToggle).alignSelf).toBe("center");
-    expect(
-      descendantTestIds(cameraRow).filter((testID) =>
-        [
-          "sales-open-camera-scanner",
-          "sales-camera-mode-toggle",
-        ].includes(testID),
-      ),
-    ).toEqual([
       "sales-open-camera-scanner",
       "sales-camera-mode-toggle",
     ]);
-    expect(
-      descendantTestIds(modeControl).filter((testID) =>
-        [
-          "sales-camera-mode-toggle",
-          "sales-camera-mode-continuous-label",
-        ].includes(testID),
-      ),
-    ).toEqual([
+    // 搜索框内的两个键仍是 44 的触控区。
+    for (const testID of ["sales-search-button", "sales-show-keyboard"]) {
+      expect(flattenedStyle(screen.getByTestId(testID))).toMatchObject({
+        height: MIN_TOUCH_TARGET,
+        width: MIN_TOUCH_TARGET,
+      });
+    }
+    // 框外两个图标键与搜索行同高的正方形，带小字。
+    for (const testID of [
+      "sales-open-camera-scanner",
       "sales-camera-mode-toggle",
-      "sales-camera-mode-continuous-label",
-    ]);
-    expect(screen.queryByText("单次")).toBeNull();
-    const continuousLabel = screen.getByTestId(
-      "sales-camera-mode-continuous-label",
+    ]) {
+      expect(flattenedStyle(screen.getByTestId(testID))).toMatchObject({
+        height: 52,
+        width: 52,
+      });
+    }
+    expect(
+      within(screen.getByTestId("sales-open-camera-scanner")).getByText("相机"),
+    ).toBeTruthy();
+    expect(
+      screen.getByTestId("sales-open-camera-scanner").props.accessibilityLabel,
+    ).toBe("相机扫码");
+    expect(screen.getByTestId("sales-keyboard-icon").props.children).toBe(
+      "keyboard-outline",
     );
-    expect(continuousLabel.props).toMatchObject({
-      adjustsFontSizeToFit: true,
-      minimumFontScale: 0.75,
-      numberOfLines: 1,
+    // 「商品录入」标题和无码商品 / 特殊商品 / 相机扫码三个大按钮都没有了；特殊商品并进交易功能一排。
+    expect(screen.queryByTestId("sales-product-entry-header")).toBeNull();
+    expect(screen.queryByTestId("sales-camera-scanner-row")).toBeNull();
+    expect(screen.queryByTestId("sales-open-item-button")).toBeNull();
+    expect(screen.queryByText("商品录入")).toBeNull();
+    expect(screen.queryByText("交易功能")).toBeNull();
+    expect(screen.queryByTestId("sales-add-code-button")).toBeNull();
+    expect(
+      descendantTestIds(screen.getByTestId("sales-transaction-functions")),
+    ).toContain("sales-open-special-products");
+    expect(
+      flattenedStyle(screen.getByTestId("sales-open-special-products")),
+    ).toMatchObject({
+      backgroundColor: posColors.blueSoft,
+      borderColor: posColors.blueBorder,
     });
-    expect(screen.getByText("连续")).toBeTruthy();
-    expect(screen.getByText("相机扫码")).toBeTruthy();
-    expect(screen.queryByTestId("sales-camera-mode-single")).toBeNull();
-    expect(screen.queryByTestId("sales-camera-mode-continuous")).toBeNull();
 
-    await fireEvent(modeToggle, "valueChange", true);
+    // 连续扫码开关：图标键 + 小字「连续」，无障碍值沿用单次 / 连续文案。
+    const modeToggle = screen.getByTestId("sales-camera-mode-toggle");
+    expect(modeToggle.props.accessibilityRole).toBe("switch");
+    expect(modeToggle.props.accessibilityState).toEqual({
+      checked: false,
+      disabled: false,
+    });
+    expect(modeToggle.props.accessibilityValue).toEqual({ text: "单次" });
+    expect(within(modeToggle).getByText("连续")).toBeTruthy();
+    expect(within(modeToggle).getByText("repeat")).toBeTruthy();
+    expect(flattenedStyle(modeToggle).backgroundColor).toBe(posColors.surface);
+    await fireEvent.press(modeToggle);
     expect(cameraScanner.onModeChange).toHaveBeenCalledWith("continuous");
 
     await screen.rerender(
@@ -597,9 +645,16 @@ describe("SalesScreen", () => {
       />,
     );
     const continuousToggle = screen.getByTestId("sales-camera-mode-toggle");
-    expect(continuousToggle.props.value).toBe(true);
+    expect(continuousToggle.props.accessibilityState).toMatchObject({
+      checked: true,
+    });
     expect(continuousToggle.props.accessibilityValue).toEqual({ text: "连续" });
-    await fireEvent(continuousToggle, "valueChange", false);
+    // 打开时 accent 底色。
+    expect(flattenedStyle(continuousToggle)).toMatchObject({
+      backgroundColor: posColors.accentSoft,
+      borderColor: posColors.accent,
+    });
+    await fireEvent.press(continuousToggle);
     expect(cameraScanner.onModeChange).toHaveBeenLastCalledWith("single");
 
     await fireEvent(screen.getByTestId("sales-search-input"), "focus");
@@ -649,33 +704,31 @@ describe("SalesScreen", () => {
 
     expect(screen.queryByText("Single")).toBeNull();
     expect(screen.getByText("Continuous")).toBeTruthy();
-    expect(screen.getByText("Camera scanner")).toBeTruthy();
+    expect(screen.getByText("Camera")).toBeTruthy();
     expect(
-      screen.queryByText(
-        'Tapping the search field keeps HID-only input and submits scans with Enter. For touch or Chinese input, tap the "Keyboard" button above.',
-      ),
-    ).toBeNull();
+      screen.getByTestId("sales-open-camera-scanner").props.accessibilityLabel,
+    ).toBe("Camera scanner");
     expect(
       screen.getByTestId("sales-open-camera-scanner").props.accessibilityState,
     ).toMatchObject({ disabled: true });
-    expect(screen.getByTestId("sales-camera-mode-toggle").props.disabled).toBe(
-      true,
-    );
+    expect(
+      screen.getByTestId("sales-camera-mode-toggle").props.accessibilityState,
+    ).toMatchObject({ disabled: true });
 
-    await fireEvent(
-      screen.getByTestId("sales-camera-mode-toggle"),
-      "valueChange",
-      false,
-    );
+    await fireEvent.press(screen.getByTestId("sales-camera-mode-toggle"));
     await fireEvent.press(screen.getByTestId("sales-open-camera-scanner"));
     expect(cameraScanner.onModeChange).not.toHaveBeenCalled();
     expect(cameraScanner.onOpen).not.toHaveBeenCalled();
+    // 目录不可用时「无码商品」键也置灰。
+    expect(
+      screen.getByTestId("sales-keypad-open-item").props.accessibilityState,
+    ).toMatchObject({ disabled: true });
 
     salesPresenter.destroy();
     await screen.unmount();
   });
 
-  it("单次活动会话保留商品录入控件并显示相机覆盖层", async () => {
+  it("单次活动会话保留右栏控件并显示相机覆盖层", async () => {
     const salesPresenter = presenter(new ScreenCartPort(EMPTY_SALE_CART));
     const cameraScanner = {
       active: true,
@@ -701,8 +754,13 @@ describe("SalesScreen", () => {
 
     expect(screen.getByTestId("sales-search-input")).toBeTruthy();
     expect(screen.getByTestId("sales-transaction-functions")).toBeTruthy();
-    expect(screen.queryByTestId("sales-camera-mode-toggle")).toBeNull();
+    expect(screen.getByTestId("sales-keypad")).toBeTruthy();
+    // 相机会话进行中：打开键换成关闭键，模式开关不可切换。
     expect(screen.queryByTestId("sales-open-camera-scanner")).toBeNull();
+    expect(screen.getByTestId("sales-close-camera-scanner")).toBeTruthy();
+    expect(
+      screen.getByTestId("sales-camera-mode-toggle").props.accessibilityState,
+    ).toMatchObject({ disabled: true });
     expect(screen.getByTestId("mock-camera-scanner-modal")).toBeTruthy();
     expect(screen.queryByTestId("mock-camera-scanner-inline")).toBeNull();
     expect(mockCameraModalProps).toMatchObject({
@@ -717,7 +775,7 @@ describe("SalesScreen", () => {
     await screen.unmount();
   });
 
-  it("连续活动会话仅替换商品录入控件并保留购物车和交易功能", async () => {
+  it("连续活动会话：相机占据交易功能与选中行提示条的位置，搜索行保留以便关闭，键盘变矮但不低于 44", async () => {
     const salesPresenter = presenter(new ScreenCartPort(cartSnapshot()));
     const onOpenPayment = jest.fn();
     const onReprintReceipt = jest.fn(async () => ({
@@ -751,25 +809,40 @@ describe("SalesScreen", () => {
       />,
     );
 
-    expect(screen.queryByTestId("sales-search-input")).toBeNull();
-    expect(screen.queryByTestId("sales-search-button")).toBeNull();
-    expect(screen.queryByTestId("sales-camera-mode-toggle")).toBeNull();
+    // 搜索行还在（输入框此时不可编辑），相机键变成「关闭」。
+    expect(screen.getByTestId("sales-search-input").props.editable).toBe(false);
     expect(screen.queryByTestId("sales-open-camera-scanner")).toBeNull();
-    expect(screen.queryByTestId("mock-camera-scanner-modal")).toBeNull();
+    await fireEvent.press(screen.getByTestId("sales-close-camera-scanner"));
+    expect(cameraScanner.onClose).toHaveBeenCalledTimes(1);
+
+    const pane = screen.getByTestId("sales-function-pane");
+    expect(
+      within(pane).getByTestId("sales-camera-inline-slot"),
+    ).toBeTruthy();
     expect(screen.getByTestId("mock-camera-scanner-inline")).toBeTruthy();
+    expect(screen.queryByTestId("mock-camera-scanner-modal")).toBeNull();
+    // 交易功能一排与选中行提示条让位给相机；购物车、键盘与快捷折扣照常在。
+    expect(screen.queryByTestId("sales-transaction-functions")).toBeNull();
+    expect(screen.queryByTestId("sales-line-target")).toBeNull();
     expect(screen.getByTestId("sales-transaction-pane")).toBeTruthy();
     expect(screen.getByTestId("sales-cart-list")).toBeTruthy();
-    expect(screen.getByTestId("sales-transaction-functions")).toBeTruthy();
-    for (const testID of [
-      "sales-hold",
-      "sales-reprint-receipt",
-      "sales-open-cash-drawer",
-      "sales-open-payment",
-    ]) {
-      expect(screen.getByTestId(testID).props.accessibilityState).toMatchObject({
-        disabled: true,
-      });
-    }
+    expect(screen.getByTestId("sales-quick-discount")).toBeTruthy();
+    expect(
+      screen.getByTestId("sales-open-payment").props.accessibilityState,
+    ).toMatchObject({ disabled: true });
+    expect(
+      screen.getByTestId("sales-keypad-key-1").props.accessibilityState,
+    ).toMatchObject({ disabled: true });
+    // 键盘区被压得很矮时每行仍保持 44。
+    await fireEvent(screen.getByTestId("sales-keypad"), "layout", {
+      nativeEvent: { layout: { height: 120, width: 404, x: 0, y: 0 } },
+    });
+    expect(
+      flattenedStyle(screen.getByTestId("sales-keypad-row-1")).height,
+    ).toBe(MIN_TOUCH_TARGET);
+    expect(
+      flattenedStyle(screen.getByTestId("sales-keypad")).minHeight,
+    ).toBe(5 * MIN_TOUCH_TARGET + 4 * 6);
     expect(mockCameraInlineProps).toMatchObject({
       context: "product",
       onClose: cameraScanner.onClose,
@@ -813,7 +886,7 @@ describe("SalesScreen", () => {
     await screen.unmount();
   });
 
-  it("无码商品使用自定义小数键盘且不会暴露系统文本输入", async () => {
+  it("右栏输入框是单一缓冲区：最多两位小数、「.」只加一次、.50 / .99 只换小数部分、清除与退格（对齐 WPF）", async () => {
     const salesPresenter = presenter(new ScreenCartPort(EMPTY_SALE_CART));
     const screen = await render(
       <SalesScreen
@@ -822,54 +895,52 @@ describe("SalesScreen", () => {
         showStatusStrip={false}
       />,
     );
+    const buffer = () =>
+      screen.getByTestId("sales-keypad-buffer").props.accessibilityValue;
 
-    await fireEvent.press(screen.getByTestId("sales-open-item-button"));
-
-    const valueDisplay = screen.getByTestId("sales-open-item-price");
-    expect(valueDisplay.props.onChangeText).toBeUndefined();
-    expect(valueDisplay.props.autoFocus).toBeUndefined();
-    expect(valueDisplay.props.showSoftInputOnFocus).toBeUndefined();
-    expect(valueDisplay.props.accessibilityValue).toEqual({ text: "0.00" });
-    expect(screen.getByText("0.5")).toBeTruthy();
-    expect(screen.getByText("0.99")).toBeTruthy();
+    // 只显示数字、不是系统文本输入。
+    const display = screen.getByTestId("sales-keypad-buffer");
+    expect(display.props.onChangeText).toBeUndefined();
+    expect(display.props.showSoftInputOnFocus).toBeUndefined();
+    expect(display.props.accessibilityLabel).toBe("输入");
+    expect(buffer()).toEqual({ text: "0" });
+    expect(screen.getByText(".50")).toBeTruthy();
+    expect(screen.getByText(".99")).toBeTruthy();
     expect(
-      screen.getByTestId("sales-open-item-key-clear").props.accessibilityLabel,
+      screen.getByTestId("sales-keypad-key-clear").props.accessibilityLabel,
     ).toBe("清除");
     expect(
-      screen.getByTestId("sales-open-item-key-backspace").props
-        .accessibilityLabel,
+      screen.getByTestId("sales-keypad-key-backspace").props.accessibilityLabel,
     ).toBe("退格");
+    // 空的时候退格键置灰。
+    expect(
+      screen.getByTestId("sales-keypad-key-backspace").props.accessibilityState,
+    ).toMatchObject({ disabled: true });
 
-    const firstKey = screen.getByTestId("sales-open-item-key-1");
-    expect(
-      StyleSheet.flatten(firstKey.props.style).minHeight,
-    ).toBeGreaterThanOrEqual(MIN_TOUCH_TARGET);
-    await fireEvent.press(firstKey);
-    await fireEvent.press(screen.getByTestId("sales-open-item-key-2"));
-    await fireEvent.press(screen.getByTestId("sales-open-item-key-quick-50"));
-    expect(
-      screen.getByTestId("sales-open-item-price").props.accessibilityValue,
-    ).toEqual({ text: "12.50" });
+    // 空时「.」= "0."；「.」只加一次；小数最多两位。
+    await pressKeypadKeys(screen, "sales-keypad", ["decimal", "decimal", "5"]);
+    expect(buffer()).toEqual({ text: "0.5" });
+    await pressKeypadKeys(screen, "sales-keypad", ["7", "9"]);
+    expect(buffer()).toEqual({ text: "0.57" });
 
-    await fireEvent.press(screen.getByTestId("sales-open-item-key-quick-99"));
-    await fireEvent.press(screen.getByTestId("sales-open-item-key-decimal"));
-    await fireEvent.press(screen.getByTestId("sales-open-item-key-8"));
-    expect(
-      screen.getByTestId("sales-open-item-price").props.accessibilityValue,
-    ).toEqual({ text: "12.99" });
+    // .50 / .99：整数部分保留、小数部分替换。
+    await pressKeypadKeys(screen, "sales-keypad", ["clear", "1", "2"]);
+    await pressKeypadKeys(screen, "sales-keypad", ["quick-50"]);
+    expect(buffer()).toEqual({ text: "12.50" });
+    await pressKeypadKeys(screen, "sales-keypad", ["quick-99"]);
+    expect(buffer()).toEqual({ text: "12.99" });
 
-    await fireEvent.press(screen.getByTestId("sales-open-item-key-backspace"));
-    await fireEvent.press(screen.getByTestId("sales-open-item-key-5"));
-    expect(
-      screen.getByTestId("sales-open-item-price").props.accessibilityValue,
-    ).toEqual({ text: "12.95" });
+    // 退格删一位，再输一位。
+    await pressKeypadKeys(screen, "sales-keypad", ["backspace", "5"]);
+    expect(buffer()).toEqual({ text: "12.95" });
 
-    await fireEvent.press(screen.getByTestId("sales-open-item-key-clear"));
-    await fireEvent.press(screen.getByTestId("sales-open-item-key-decimal"));
-    await fireEvent.press(screen.getByTestId("sales-open-item-key-5"));
-    expect(
-      screen.getByTestId("sales-open-item-price").props.accessibilityValue,
-    ).toEqual({ text: "0.5" });
+    // 清除 = 清空；空时 .50 / .99 → 0.50 / 0.99。
+    await pressKeypadKeys(screen, "sales-keypad", ["clear"]);
+    expect(buffer()).toEqual({ text: "0" });
+    await pressKeypadKeys(screen, "sales-keypad", ["quick-99"]);
+    expect(buffer()).toEqual({ text: "0.99" });
+    await pressKeypadKeys(screen, "sales-keypad", ["clear", "quick-50"]);
+    expect(buffer()).toEqual({ text: "0.50" });
 
     salesPresenter.destroy();
     await screen.unmount();
@@ -905,20 +976,10 @@ describe("SalesScreen", () => {
     await openLegacyCash(salesPresenter);
     await dismissVisibleModal();
 
-    await fireEvent.press(screen.getByTestId("sales-open-item-button"));
-    await dismissVisibleModal();
-
+    // 点商品行只是选中；无码商品、改数量 / 单价 / 折扣、整单折扣都在右栏键盘上完成，不再弹窗。
     await fireEvent.press(screen.getByTestId("sales-line-line-1"));
-    expectLandscapeModal();
-    await fireEvent.press(
-      screen.getByTestId("sales-line-edit-discount-amount"),
-    );
-    await dismissVisibleModal();
-
-    await fireEvent.press(screen.getByTestId("sales-order-discount"));
-    expectLandscapeModal();
-    await fireEvent.press(screen.getByTestId("sales-order-discount-amount"));
-    await dismissVisibleModal();
+    await pressKeypadKeys(screen, "sales-keypad", ["2"]);
+    expect(findRenderedNodesByType(screen.toJSON(), "Modal")).toHaveLength(0);
 
     await fireEvent.press(screen.getByTestId("sales-clear-cart"));
     await dismissVisibleModal();
@@ -966,6 +1027,89 @@ describe("SalesScreen", () => {
     });
     englishPresenter.destroy();
     await englishScreen.unmount();
+  });
+
+  it("离线提示分两种：服务器断开时说明直连刷卡机还能用，没有网络时说明只能收现金或手动刷卡", async () => {
+    usePosShellStore.getState().setConnectivity("offline");
+    posLinkStateStore.set("server-unreachable");
+    const salesPresenter = presenter(new ScreenCartPort(EMPTY_SALE_CART));
+    const screen = await render(
+      <SalesScreen
+        locale="zh"
+        presenter={salesPresenter}
+        showStatusStrip={false}
+      />,
+    );
+    try {
+      const card = screen.getByTestId("sales-offline-cash-only");
+      expect(within(card).getByText("服务器连接已断开")).toBeTruthy();
+      expect(
+        within(card).getByText(
+          "现金、手动刷卡和直连的刷卡机还能收款；购物券和分期暂时不能用。",
+        ),
+      ).toBeTruthy();
+
+      await act(async () => {
+        posLinkStateStore.set("no-network");
+      });
+      const offlineCard = screen.getByTestId("sales-offline-cash-only");
+      expect(within(offlineCard).getByText("没有网络")).toBeTruthy();
+      expect(
+        within(offlineCard).getByText(
+          "只能收现金或手动刷卡；刷卡机、购物券和分期暂时不能用。",
+        ),
+      ).toBeTruthy();
+
+      await act(async () => {
+        usePosShellStore.getState().setConnectivity("online");
+        posLinkStateStore.set("online");
+      });
+      expect(screen.queryByTestId("sales-offline-cash-only")).toBeNull();
+    } finally {
+      salesPresenter.destroy();
+      await screen.unmount();
+      // 卸载后再还原，避免在页面还挂着时触发一次没包 act 的重画。
+      posLinkStateStore.set("checking");
+    }
+  });
+
+  it("支付完成卡片盖在购物车位置（空车和有商品都一样），键盘与功能键照常可用；撤掉后恢复购物车", async () => {
+    for (const snapshot of [EMPTY_SALE_CART, cartSnapshot()]) {
+      const salesPresenter = presenter(new ScreenCartPort(snapshot));
+      const salesScreen = (withCard: boolean) => (
+        <SalesScreen
+          locale="zh"
+          onOpenReturns={jest.fn()}
+          {...(withCard
+            ? {
+                paymentCompleteCard: (
+                  <Text testID="payment-complete-slot">支付完成</Text>
+                ),
+              }
+            : {})}
+          presenter={salesPresenter}
+          showStatusStrip={false}
+        />
+      );
+      const screen = await render(salesScreen(true));
+      const pane = screen.getByTestId("sales-transaction-pane");
+      const slot = within(pane).getByTestId("sales-payment-complete");
+      expect(within(slot).getByTestId("payment-complete-slot")).toBeTruthy();
+      // 隐藏扫码输入框一直有焦点：不是 always 的话第一次点按钮会被吃掉。
+      expect(slot.props.keyboardShouldPersistTaps).toBe("always");
+      expect(screen.queryByTestId("sales-cart-empty")).toBeNull();
+      expect(screen.queryByTestId("sales-cart-list")).toBeNull();
+
+      await screen.rerender(salesScreen(false));
+      expect(screen.queryByTestId("sales-payment-complete")).toBeNull();
+      expect(
+        screen.queryByTestId(
+          snapshot.lines.length === 0 ? "sales-cart-empty" : "sales-cart-list",
+        ),
+      ).toBeTruthy();
+      salesPresenter.destroy();
+      await screen.unmount();
+    }
   });
 
   it("空购物车禁用结账，并为操作按钮保留至少 44pt 触控目标", async () => {
@@ -1060,7 +1204,7 @@ describe("SalesScreen", () => {
       expect(screen.queryByTestId("pos-more")).toBeNull();
     }
 
-    // 特殊商品留在右侧「商品录入」；每个功能只出现一处
+    // 特殊商品并进右栏交易功能一排；每个功能只出现一处
     const specialProducts = screen.getByTestId("sales-open-special-products");
     expect(screen.getByText("特殊商品")).toBeTruthy();
     expect(
@@ -1075,11 +1219,14 @@ describe("SalesScreen", () => {
       ).filter((testID) => testID.startsWith("sales-")),
     ).toEqual([
       "sales-transaction-functions",
+      "sales-open-special-products",
       "sales-hold",
-      "sales-order-discount",
       "sales-reprint-receipt",
       "sales-open-cash-drawer",
     ]);
+    // 「整单折扣」按钮已取消（改由「整单」开关 + 折扣键完成）。
+    expect(screen.queryByTestId("sales-order-discount")).toBeNull();
+    expect(screen.queryByText("整单折扣")).toBeNull();
     expect(
       descendantTestIds(screen.getByTestId("sales-function-pane")).filter(
         (testID) => testID.startsWith("sales-open-") && testID.endsWith("s"),
@@ -1138,7 +1285,777 @@ describe("SalesScreen", () => {
     await withoutNavigation.unmount();
   });
 
-  it("横屏主工作区为双栏，购物车在左，交易汇总在右侧紧贴收款按钮", async () => {
+  it("宽屏（16:10 安卓平板）切成三栏：搜索行在购物车上方，键盘居中，最右栏按 WPF 排两组功能键 + 整行锁屏，不再显示导航栏", async () => {
+    // 三星 Galaxy Tab S10 FE 横屏的逻辑尺寸（2880×1800 / 2）。
+    setWindowSize(1440, 900);
+    const handlers = {
+      onOpenAttendanceAudit: jest.fn(),
+      onOpenCashMovement: jest.fn(),
+      onOpenCatalogMaintenance: jest.fn(),
+      onOpenDailyClose: jest.fn(),
+      onOpenHeldOrders: jest.fn(),
+      onOpenInstallments: jest.fn(),
+      onOpenLocalHistory: jest.fn(),
+      onOpenPaymentRecovery: jest.fn(),
+      onOpenRemoteHistory: jest.fn(),
+      onOpenReturns: jest.fn(),
+      onOpenSettings: jest.fn(),
+      onOpenSpecialProducts: jest.fn(),
+      onOpenSyncHistory: jest.fn(),
+    };
+    const attendanceSource = new FakeAttendanceQrSource(readyAttendanceQr());
+    const salesPresenter = presenter(new ScreenCartPort(cartSnapshot()));
+    const wide = await render(
+      <SalesScreen
+        attendanceQr={attendanceSource}
+        locale="zh"
+        presenter={salesPresenter}
+        showStatusStrip={false}
+        {...handlers}
+      />,
+    );
+
+    // 导航入口并进最右栏，收银页不再单独显示导航栏。
+    expect(wide.queryByTestId("pos-rail")).toBeNull();
+    const rail = wide.getByTestId("sales-function-rail");
+    expect(StyleSheet.flatten(rail.props.style).flexBasis).toBe(236);
+    expect(
+      flattenedStyle(wide.getByTestId("sales-function-pane")).flexBasis,
+    ).toBe(372);
+    expect(wide.getByText("收银操作")).toBeTruthy();
+    expect(wide.getByText("记录与门店")).toBeTruthy();
+
+    // 「收银操作」：特殊商品、挂单、挂单管理、退货、重新打印、开箱、钱箱、支付恢复中心，两个一行。
+    expect(
+      descendantTestIds(wide.getByTestId("sales-transaction-functions")).filter(
+        (testID) => testID !== "sales-transaction-functions",
+      ),
+    ).toEqual([
+      "sales-open-special-products",
+      "sales-hold",
+      "sales-open-held-orders",
+      "sales-open-returns",
+      "sales-reprint-receipt",
+      "sales-open-cash-drawer",
+      "sales-cash-movement",
+      "sales-open-payment-recovery",
+    ]);
+    // 「记录与门店」：本机历史、日结、分期管理、设置、考勤二维码、更多。
+    expect(
+      descendantTestIds(wide.getByTestId("sales-record-functions")).filter(
+        (testID) =>
+          testID.startsWith("sales-open-") || testID === "sales-attendance-qr-rail",
+      ),
+    ).toEqual([
+      "sales-open-local-history",
+      "sales-open-daily-close",
+      "sales-open-installments",
+      "sales-open-settings",
+      "sales-attendance-qr-rail",
+      "sales-open-more",
+    ]);
+    expect(descendantTestIds(rail)).toContain("sales-lock");
+    expect(wide.getByText("锁屏")).toBeTruthy();
+    expect(wide.getByText("现金存入 / 取出")).toBeTruthy();
+
+    // 锁屏是「记录与门店」组的最后一整行：和上面的功能键一样跟着行高走（不再固定 50 高），
+    // 组的 flexGrow 把这一行也算上（本例 6 个键 3 行 + 锁屏 1 行）。
+    const recordFunctions = wide.getByTestId("sales-record-functions");
+    expect(descendantTestIds(recordFunctions)).toContain("sales-lock");
+    expect(flattenedStyle(recordFunctions).flexGrow).toBe(4);
+    const lockTile = flattenedStyle(wide.getByTestId("sales-lock"));
+    expect(lockTile.flex).toBe(1);
+    expect(lockTile.flexBasis).toBeUndefined();
+    expect(lockTile.flexDirection).toBe("row");
+    expect(
+      flattenedStyle(within(wide.getByTestId("sales-lock")).getByText("锁屏")).fontSize,
+    ).toBe(17);
+
+    // 考勤格只画二维码（宽屏档 56），不写「考勤」二字；读屏仍念「考勤」。
+    const attendanceRail = wide.getByTestId("sales-attendance-qr-rail");
+    expect(within(attendanceRail).queryByText("考勤")).toBeNull();
+    expect(attendanceRail.props.accessibilityLabel).toBe("考勤");
+    // 左右内边距与同行「更多」一致（4），两格平分出来一样宽。
+    expect(flattenedStyle(attendanceRail).paddingHorizontal).toBe(4);
+    expect(flattenedStyle(wide.getByTestId("sales-open-more")).paddingHorizontal).toBe(4);
+    expect(
+      flattenedStyle(wide.getByTestId("sales-attendance-qr-rail-image")),
+    ).toMatchObject({ height: 56, width: 56 });
+
+    // 网格里的键跟着行高走（flex: 1）。
+    expect(flattenedStyle(wide.getByTestId("sales-hold")).flex).toBe(1);
+    // 安卓宽屏档用默认功能键尺寸：文字 15、单行。
+    const wideHoldLabel = within(wide.getByTestId("sales-hold")).getByText("挂单");
+    expect(flattenedStyle(wideHoldLabel).fontSize).toBe(15);
+    expect(wideHoldLabel.props.numberOfLines).toBe(1);
+
+    // 直接放在右栏的导航入口点了就跳转。
+    for (const [testID, handler] of [
+      ["sales-open-held-orders", handlers.onOpenHeldOrders],
+      ["sales-open-returns", handlers.onOpenReturns],
+      ["sales-open-payment-recovery", handlers.onOpenPaymentRecovery],
+      ["sales-open-local-history", handlers.onOpenLocalHistory],
+      ["sales-open-daily-close", handlers.onOpenDailyClose],
+      ["sales-open-installments", handlers.onOpenInstallments],
+      ["sales-open-settings", handlers.onOpenSettings],
+    ] as const) {
+      await fireEvent.press(wide.getByTestId(testID));
+      expect(handler).toHaveBeenCalledTimes(1);
+    }
+
+    // 其余入口收进「更多」：键上不再画灰色小字，入口清单只作读屏提示；点开是「全部功能」面板，点进去后面板关闭。
+    expect(
+      wide.queryByText("远程历史 · 同步历史 · 考勤与审计 · 目录更新"),
+    ).toBeNull();
+    expect(wide.getByTestId("sales-open-more").props.accessibilityHint).toBe(
+      "远程历史 · 同步历史 · 考勤与审计 · 目录更新",
+    );
+    expect(wide.queryByTestId("sales-open-remote-history")).toBeNull();
+    await fireEvent.press(wide.getByTestId("sales-open-more"));
+    expect(wide.getByTestId("pos-more")).toBeTruthy();
+    await fireEvent.press(wide.getByTestId("pos-more-remote-history"));
+    expect(handlers.onOpenRemoteHistory).toHaveBeenCalledTimes(1);
+    expect(wide.queryByTestId("pos-more")).toBeNull();
+
+    // 考勤格在最右栏，点开放大弹窗。
+    await fireEvent.press(wide.getByTestId("sales-attendance-qr-rail"));
+    expect(wide.getByTestId("sales-attendance-qr-modal")).toBeTruthy();
+
+    const functionPane = wide.getByTestId("sales-function-pane");
+    expect(descendantTestIds(functionPane)).not.toContain("sales-search-input-row");
+    expect(descendantTestIds(functionPane)).not.toContain("sales-transaction-functions");
+    expect(descendantTestIds(functionPane)).toEqual(
+      expect.arrayContaining(["sales-keypad", "sales-quick-discount"]),
+    );
+    // 快捷折扣 3 个一行、共两行（一行 6 个时真机会把「10%」截成「10…」）。
+    expect(quickDiscountKeyRows((id) => wide.queryByTestId(id))).toEqual(
+      QUICK_DISCOUNT_TWO_ROWS,
+    );
+    // 结算条仍在购物车下方。
+    expect(descendantTestIds(wide.getByTestId("sales-checkout-bar"))).toContain(
+      "sales-open-payment",
+    );
+
+    salesPresenter.destroy();
+    await wide.unmount();
+  });
+
+  it("恢复中心角标：宽屏右栏「恢复中心」键显示未结数量，为 0 / 缺省不显示，超过 99 显示 99+，点击仍照常进入恢复中心", async () => {
+    setWindowSize(1440, 900);
+    const onOpenPaymentRecovery = jest.fn();
+    const salesPresenter = presenter(new ScreenCartPort(cartSnapshot()));
+    const wide = await render(
+      <SalesScreen
+        locale="zh"
+        onOpenPaymentRecovery={onOpenPaymentRecovery}
+        presenter={salesPresenter}
+        recoveryPendingCount={3}
+        showStatusStrip={false}
+      />,
+    );
+    const badge = wide.getByTestId("sales-open-payment-recovery-badge");
+    expect(within(badge).getByText("3")).toBeTruthy();
+    // 角标不挡点击：入口行为与没有角标时一致，也没有任何阻断弹窗。
+    await fireEvent.press(wide.getByTestId("sales-open-payment-recovery"));
+    expect(onOpenPaymentRecovery).toHaveBeenCalledTimes(1);
+
+    await wide.rerender(
+      <SalesScreen
+        locale="zh"
+        onOpenPaymentRecovery={onOpenPaymentRecovery}
+        presenter={salesPresenter}
+        recoveryPendingCount={150}
+        showStatusStrip={false}
+      />,
+    );
+    expect(within(wide.getByTestId("sales-open-payment-recovery-badge")).getByText("99+")).toBeTruthy();
+
+    await wide.rerender(
+      <SalesScreen
+        locale="zh"
+        onOpenPaymentRecovery={onOpenPaymentRecovery}
+        presenter={salesPresenter}
+        recoveryPendingCount={0}
+        showStatusStrip={false}
+      />,
+    );
+    expect(wide.queryByTestId("sales-open-payment-recovery-badge")).toBeNull();
+
+    await wide.rerender(
+      <SalesScreen
+        locale="zh"
+        onOpenPaymentRecovery={onOpenPaymentRecovery}
+        presenter={salesPresenter}
+        showStatusStrip={false}
+      />,
+    );
+    expect(wide.queryByTestId("sales-open-payment-recovery-badge")).toBeNull();
+
+    salesPresenter.destroy();
+    await wide.unmount();
+  });
+
+  it("恢复中心角标：窄屏左侧栏固定「恢复中心」后同样显示未结数量，为 0 不显示", async () => {
+    const salesPresenter = presenter(new ScreenCartPort(EMPTY_SALE_CART));
+    const screen = await render(
+      <SalesScreen
+        locale="zh"
+        onOpenPaymentRecovery={jest.fn()}
+        pinnedDestinations={["payment-recovery"]}
+        presenter={salesPresenter}
+        recoveryPendingCount={2}
+        showStatusStrip={false}
+      />,
+    );
+    const tile = screen.getByTestId("sales-open-payment-recovery");
+    expect(within(tile).getByText("2")).toBeTruthy();
+
+    await screen.rerender(
+      <SalesScreen
+        locale="zh"
+        onOpenPaymentRecovery={jest.fn()}
+        pinnedDestinations={["payment-recovery"]}
+        presenter={salesPresenter}
+        recoveryPendingCount={0}
+        showStatusStrip={false}
+      />,
+    );
+    expect(within(screen.getByTestId("sales-open-payment-recovery")).queryByText("0")).toBeNull();
+
+    salesPresenter.destroy();
+    await screen.unmount();
+  });
+
+  it("安卓宽屏档商品行放大：序号做缩略图角标，商品名 20、行金额按金额长度挑字号、− / + 56×56", async () => {
+    setWindowSize(1440, 900);
+    const salesPresenter = presenter(new ScreenCartPort(cartSnapshot()));
+    const wide = await render(
+      <SalesScreen
+        locale="zh"
+        presenter={salesPresenter}
+        showStatusStrip={false}
+      />,
+    );
+
+    const row = wide.getByTestId("sales-line-line-1");
+    expect(flattenedStyle(row).minHeight).toBe(92);
+    // 序号只画一次（在缩略图角标上），读屏文案不变。
+    const lineNumber = wide.getByTestId("sales-line-line-1-line-number");
+    expect(lineNumber.props.accessibilityLabel).toBe("第 1 行");
+    expect(flattenedStyle(lineNumber).width).toBeUndefined();
+    expect(
+      flattenedStyle(wide.getByTestId("sales-line-line-1-image")),
+    ).toMatchObject({ height: 60, width: 60 });
+    const identifiers = wide.getByTestId("sales-line-line-1-identifiers");
+    expect(identifiers.props.numberOfLines).toBe(1);
+    expect(flattenedStyle(identifiers).fontSize).toBe(14);
+    for (const testID of [
+      "sales-line-line-1-decrease",
+      "sales-line-line-1-increase",
+    ]) {
+      expect(flattenedStyle(wide.getByTestId(testID))).toMatchObject({
+        height: 56,
+        width: 56,
+      });
+    }
+    const total = wide.getByTestId("sales-line-line-1-total");
+    expect(flattenedStyle(total)).toMatchObject({ fontSize: 26, width: 136 });
+    expect(total.props.adjustsFontSizeToFit).toBeUndefined();
+
+    salesPresenter.destroy();
+    await wide.unmount();
+  });
+
+  it("安卓宽屏档系统字号放大时，行金额按放大后的宽度挑字号，并限制放大倍率", async () => {
+    setWindowSize(1440, 900, 1.353);
+    const salesPresenter = presenter(
+      new ScreenCartPort(cartSnapshot(1_234_567)),
+    );
+    const wide = await render(
+      <SalesScreen
+        locale="zh"
+        presenter={salesPresenter}
+        showStatusStrip={false}
+      />,
+    );
+
+    // 测试环境把金额写成「$12,345.67」：22 号在 1.353 倍下超出 136 宽，要降到 16。
+    const total = wide.getByTestId("sales-line-line-1-total");
+    expect(flattenedStyle(total).fontSize).toBe(16);
+    expect(total.props.maxFontSizeMultiplier).toBe(
+      CHECKOUT_TOTAL_MAX_FONT_SIZE_MULTIPLIER,
+    );
+
+    salesPresenter.destroy();
+    await wide.unmount();
+  });
+
+  it("iPad 三栏商品行不放大：序号单独一列、行金额照旧自动缩字", async () => {
+    setWindowSize(1366, 1024);
+    const salesPresenter = presenter(new ScreenCartPort(cartSnapshot()));
+    const screen = await render(
+      <SalesScreen
+        locale="zh"
+        presenter={salesPresenter}
+        showStatusStrip={false}
+      />,
+    );
+
+    expect(
+      flattenedStyle(screen.getByTestId("sales-line-line-1")).minHeight,
+    ).toBe(86);
+    expect(
+      flattenedStyle(screen.getByTestId("sales-line-line-1-line-number")).width,
+    ).toBe(24);
+    const total = screen.getByTestId("sales-line-line-1-total");
+    expect(flattenedStyle(total)).toMatchObject({ fontSize: 19, width: 92 });
+    expect(total.props.adjustsFontSizeToFit).toBe(true);
+
+    salesPresenter.destroy();
+    await screen.unmount();
+  });
+
+  it("宽屏三栏：没有权限的入口不出现，后面的键顺次补位；锁屏可用并锁定终端", async () => {
+    setWindowSize(1440, 900);
+    const lockTerminal = jest.fn(async () => undefined);
+    const salesPresenter = presenter(new ScreenCartPort(cartSnapshot()), {
+      workflow: { ...workflow(), lockTerminal },
+    });
+    const wide = await render(
+      <SalesScreen
+        locale="zh"
+        onOpenDailyClose={jest.fn()}
+        presenter={salesPresenter}
+        showStatusStrip={false}
+      />,
+    );
+    expect(
+      descendantTestIds(wide.getByTestId("sales-transaction-functions")).filter(
+        (testID) => testID !== "sales-transaction-functions",
+      ),
+    ).toEqual(["sales-hold", "sales-reprint-receipt", "sales-open-cash-drawer"]);
+    expect(
+      descendantTestIds(wide.getByTestId("sales-record-functions")).filter(
+        (testID) => testID.startsWith("sales-open-"),
+      ),
+    ).toEqual(["sales-open-daily-close", "sales-open-more"]);
+    await fireEvent.press(wide.getByTestId("sales-lock"));
+    expect(lockTerminal).toHaveBeenCalledTimes(1);
+
+    salesPresenter.destroy();
+    await wide.unmount();
+  });
+
+  it("宽度不够三栏（10.2 寸 iPad 1080×810、iPad mini 1133×744）保持双栏：搜索行与功能键仍在右侧功能区，导航栏照旧，不出现最右栏", async () => {
+    for (const [width, height] of [
+      [1080, 810],
+      [1133, 744],
+    ] as const) {
+      setWindowSize(width, height);
+      const salesPresenter = presenter(new ScreenCartPort(cartSnapshot()));
+      const screen = await render(
+        <SalesScreen
+          locale="zh"
+          onOpenHeldOrders={jest.fn()}
+          presenter={salesPresenter}
+          showStatusStrip={false}
+        />,
+      );
+      expect(screen.queryByTestId("sales-function-rail")).toBeNull();
+      expect(screen.queryByTestId("sales-open-more")).toBeNull();
+      expect(descendantTestIds(screen.getByTestId("sales-function-pane"))).toEqual(
+        expect.arrayContaining(["sales-search-input-row", "sales-transaction-functions"]),
+      );
+      const navRail = screen.getByTestId("pos-rail");
+      expect(descendantTestIds(navRail)).toEqual(
+        expect.arrayContaining(["sales-open-held-orders", "sales-lock"]),
+      );
+      // 两栏：快捷折扣一行 6 个，购物车有缩略图，支付键动作与金额分两行。
+      expect(quickDiscountKeyRows((id) => screen.queryByTestId(id))).toEqual([
+        QUICK_DISCOUNT_TWO_ROWS.flat(),
+      ]);
+      expect(screen.getByTestId("sales-line-line-1-image")).toBeTruthy();
+      // 两栏结算条内宽只有约 204，小计 / 折扣叠成两行（横排会把应收挤成 0 宽）。
+      expect(screen.getByTestId("sales-summary-stack")).toBeTruthy();
+      expect(
+        screen.getByTestId("sales-open-payment").props.accessibilityLabel,
+      ).toBe(`跳转支付 · ${formatAud(995, "zh")}`);
+      expectTwoLinePaymentButton(
+        screen.getByTestId("sales-open-payment"),
+        "跳转支付",
+        formatAud(995, "zh"),
+      );
+
+      salesPresenter.destroy();
+      await screen.unmount();
+    }
+  });
+
+  it("iPad Air / 10 代（1180×820）与 Pro 11 寸（1194×834）用紧凑三栏：键盘 340、功能键 184，窄功能键、无缩略图、小计叠两行、支付金额换行", async () => {
+    for (const [width, height] of [
+      [1180, 820],
+      [1194, 834],
+    ] as const) {
+      setWindowSize(width, height);
+      const attendanceSource = new FakeAttendanceQrSource(readyAttendanceQr());
+      const salesPresenter = presenter(new ScreenCartPort(cartSnapshot()));
+      const screen = await render(
+        <SalesScreen
+          attendanceQr={attendanceSource}
+          locale="zh"
+          onOpenCashMovement={jest.fn()}
+          onOpenHeldOrders={jest.fn()}
+          onOpenPayment={jest.fn()}
+          onOpenRemoteHistory={jest.fn()}
+          presenter={salesPresenter}
+          showStatusStrip={false}
+        />,
+      );
+
+      // 三栏：导航入口并进最右栏，不显示导航栏；中栏 340、最右栏 184（让宽度给购物车）。
+      expect(screen.queryByTestId("pos-rail")).toBeNull();
+      expect(
+        flattenedStyle(screen.getByTestId("sales-function-rail")).flexBasis,
+      ).toBe(184);
+      expect(
+        flattenedStyle(screen.getByTestId("sales-function-pane")).flexBasis,
+      ).toBe(340);
+      expect(descendantTestIds(screen.getByTestId("sales-function-pane"))).not.toContain(
+        "sales-search-input-row",
+      );
+      // 快捷折扣 3 个一行、共两行。
+      expect(quickDiscountKeyRows((id) => screen.queryByTestId(id))).toEqual(
+        QUICK_DISCOUNT_TWO_ROWS,
+      );
+
+      // 窄功能键：文字 13、内边距 2、中文固定一行；锁屏整行键不套用窄样式（文字 17）。
+      const holdLabel = within(screen.getByTestId("sales-hold")).getByText("挂单");
+      expect(flattenedStyle(holdLabel).fontSize).toBe(13);
+      expect(holdLabel.props.numberOfLines).toBe(1);
+      expect(
+        flattenedStyle(screen.getByTestId("sales-hold")).paddingHorizontal,
+      ).toBe(2);
+      expect(
+        flattenedStyle(within(screen.getByTestId("sales-lock")).getByText("锁屏"))
+          .fontSize,
+      ).toBe(17);
+
+      // 不画灰色提示小字（读屏提示仍在）。
+      expect(screen.queryByText("现金存入 / 取出")).toBeNull();
+      expect(screen.getByTestId("sales-cash-movement").props.accessibilityHint).toBe(
+        "现金存入 / 取出",
+      );
+      expect(screen.queryByText("远程历史")).toBeNull();
+      expect(screen.getByTestId("sales-open-more").props.accessibilityHint).toBe(
+        "远程历史",
+      );
+      // 考勤格只画二维码：缩略码 50，放进约 76 高的格子（锁屏成了一整行，各行略矮）。
+      expect(
+        flattenedStyle(screen.getByTestId("sales-attendance-qr-rail-image")),
+      ).toMatchObject({ height: 50, width: 50 });
+      expect(
+        within(screen.getByTestId("sales-attendance-qr-rail")).queryByText("考勤"),
+      ).toBeNull();
+      // 窄档功能键内边距 2，考勤格跟着收到 2，同行两格一样宽。
+      expect(
+        flattenedStyle(screen.getByTestId("sales-attendance-qr-rail")).paddingHorizontal,
+      ).toBe(2);
+
+      // 购物车不画缩略图，宽度留给商品名。
+      expect(screen.queryByTestId("sales-line-line-1-image")).toBeNull();
+      // 小计 / 折扣叠成两行，折扣金额仍可按原 testID 找到。
+      expect(screen.getByTestId("sales-summary-stack")).toBeTruthy();
+      expect(
+        screen.getByTestId("sales-summary-discount-amount"),
+      ).toHaveTextContent(`−${formatAud(0, "zh")}`);
+      // 支付键 236 宽，金额另起一行；读屏仍读「跳转支付 · 金额」。
+      const payment = screen.getByTestId("sales-open-payment");
+      expect(flattenedStyle(payment).flexBasis).toBe(236);
+      expect(payment.props.accessibilityLabel).toBe(
+        `跳转支付 · ${formatAud(995, "zh")}`,
+      );
+      expectTwoLinePaymentButton(payment, "跳转支付", formatAud(995, "zh"));
+
+      salesPresenter.destroy();
+      await screen.unmount();
+    }
+  });
+
+  it("iPad 13 寸（1366×1024）用中等三栏：键盘 372、功能键 200，窄功能键、保留缩略图与横排小计，支付键 260 宽、金额换行", async () => {
+    setWindowSize(1366, 1024);
+    const salesPresenter = presenter(new ScreenCartPort(cartSnapshot()));
+    const screen = await render(
+      <SalesScreen
+        attendanceQr={new FakeAttendanceQrSource(readyAttendanceQr())}
+        locale="zh"
+        onOpenCashMovement={jest.fn()}
+        onOpenPayment={jest.fn()}
+        presenter={salesPresenter}
+        showStatusStrip={false}
+      />,
+    );
+
+    expect(screen.queryByTestId("pos-rail")).toBeNull();
+    expect(
+      flattenedStyle(screen.getByTestId("sales-function-rail")).flexBasis,
+    ).toBe(200);
+    // 考勤格只画二维码，13 寸每行约 101 高：缩略码 64。
+    expect(
+      flattenedStyle(screen.getByTestId("sales-attendance-qr-rail-image")),
+    ).toMatchObject({ height: 64, width: 64 });
+    expect(
+      flattenedStyle(screen.getByTestId("sales-function-pane")).flexBasis,
+    ).toBe(372);
+    // 窄功能键同样不画灰色提示小字（读屏提示仍在），中文固定一行。
+    expect(screen.queryByText("现金存入 / 取出")).toBeNull();
+    expect(screen.getByTestId("sales-cash-movement").props.accessibilityHint).toBe(
+      "现金存入 / 取出",
+    );
+    const mediumHoldLabel = within(screen.getByTestId("sales-hold")).getByText("挂单");
+    expect(flattenedStyle(mediumHoldLabel).fontSize).toBe(13);
+    expect(mediumHoldLabel.props.numberOfLines).toBe(1);
+    expect(quickDiscountKeyRows((id) => screen.queryByTestId(id))).toEqual(
+      QUICK_DISCOUNT_TWO_ROWS,
+    );
+    expect(screen.getByTestId("sales-line-line-1-image")).toBeTruthy();
+    expect(screen.queryByTestId("sales-summary-stack")).toBeNull();
+    const payment = screen.getByTestId("sales-open-payment");
+    expect(flattenedStyle(payment).flexBasis).toBe(260);
+    expectTwoLinePaymentButton(payment, "跳转支付", formatAud(995, "zh"));
+
+    salesPresenter.destroy();
+    await screen.unmount();
+  });
+
+  it("应收大字按应收列宽挑字号，不用 adjustsFontSizeToFit；列很窄时降到最小档，变宽后恢复 34 号", async () => {
+    setWindowSize(1440, 900);
+    const salesPresenter = presenter(new ScreenCartPort(cartSnapshot(1_000)));
+    const screen = await render(
+      <SalesScreen
+        locale="zh"
+        onOpenPayment={jest.fn()}
+        presenter={salesPresenter}
+        showStatusStrip={false}
+      />,
+    );
+
+    const amount = () => screen.getByTestId("sales-summary-total-amount");
+    expect(amount()).toHaveTextContent(formatAud(1_000, "zh"));
+    // 安卓 RN 0.81 的 adjustsFontSizeToFit 会缩过头且不回弹（12-01 安卓平板 AU$10.00 缩成小字），这里不能再用。
+    expect(amount().props.adjustsFontSizeToFit).toBeUndefined();
+    expect(amount().props.numberOfLines).toBe(1);
+    // 列宽量出来之前用最大档。
+    expect(flattenedStyle(amount()).fontSize).toBe(34);
+
+    const layoutTotal = async (width: number) => {
+      await fireEvent(screen.getByTestId("sales-summary-total"), "layout", {
+        nativeEvent: { layout: { height: 60, width, x: 0, y: 0 } },
+      });
+    };
+    await layoutTotal(60);
+    expect(flattenedStyle(amount()).fontSize).toBe(18);
+    // 列再变宽时字号跟着回到 34，不会停在缩小后的字号上。
+    await layoutTotal(400);
+    expect(flattenedStyle(amount()).fontSize).toBe(34);
+
+    salesPresenter.destroy();
+    await screen.unmount();
+  });
+
+  it("系统字号放大（iPad 13 寸 1.235 倍）时应收按放大后的宽度挑字号，小计 / 折扣改叠两行", async () => {
+    setWindowSize(1366, 1024, 1.235);
+    const salesPresenter = presenter(new ScreenCartPort(EMPTY_SALE_CART));
+    const screen = await render(
+      <SalesScreen
+        locale="zh"
+        onOpenPayment={jest.fn()}
+        presenter={salesPresenter}
+        showStatusStrip={false}
+      />,
+    );
+
+    const amount = () => screen.getByTestId("sales-summary-total-amount");
+    // 12-01 真机：应收列约 176pt，34 号放大后实际约 186pt，被截成「AU$0....」。
+    // 测试环境（Node ICU）把金额写成「$0.00」（iOS 上是「AU$0.00」），列宽按同样的临界情形取 120：
+    // 34 号不放大放得下、放大 1.235 倍后放不下。
+    await fireEvent(screen.getByTestId("sales-summary-total"), "layout", {
+      nativeEvent: { layout: { height: 60, width: 120, x: 0, y: 0 } },
+    });
+    expect(amount()).toHaveTextContent(formatAud(0, "zh"));
+    expect(flattenedStyle(amount()).fontSize).toBe(30);
+    expect(amount().props.maxFontSizeMultiplier).toBe(
+      CHECKOUT_TOTAL_MAX_FONT_SIZE_MULTIPLIER,
+    );
+    // 放大后的小计 / 折扣横排会挤占应收，叠成两行把横向空间让出来。
+    expect(screen.getByTestId("sales-summary-stack")).toBeTruthy();
+
+    salesPresenter.destroy();
+    await screen.unmount();
+  });
+
+  it("支付键金额按文字区实测宽度和系统字号挑字号，列变宽后恢复 26", async () => {
+    setWindowSize(1366, 1024, 1.235);
+    const salesPresenter = presenter(
+      new ScreenCartPort(cartSnapshot(10_000)),
+    );
+    const screen = await render(
+      <SalesScreen
+        locale="zh"
+        onOpenPayment={jest.fn()}
+        presenter={salesPresenter}
+        showStatusStrip={false}
+      />,
+    );
+
+    const payment = () => screen.getByTestId("sales-open-payment");
+    const amount = () =>
+      within(payment()).getByTestId("sales-checkout-button-amount");
+    expectTwoLinePaymentButton(payment(), "跳转支付", formatAud(10_000, "zh"));
+    expect(
+      flattenedStyle(within(payment()).getByText("跳转支付")).fontSize,
+    ).toBe(26);
+    // 动作行限制放大倍率，给金额留出高度；长英文不在单词中间断开。
+    expect(
+      within(payment()).getByText("跳转支付").props.maxFontSizeMultiplier,
+    ).toBe(1.2);
+    // 宽度量出来之前用最大档。
+    expect(flattenedStyle(amount()).fontSize).toBe(26);
+
+    const layoutLabel = async (width: number) => {
+      await fireEvent(
+        within(payment()).getByTestId("sales-checkout-button-label"),
+        "layout",
+        { nativeEvent: { layout: { height: 80, width, x: 0, y: 0 } } },
+      );
+    };
+    // 测试环境金额是「$100.00」：100 宽、1.235 倍时放得下的最大档是 16。
+    await layoutLabel(100);
+    expect(flattenedStyle(amount()).fontSize).toBe(16);
+    await layoutLabel(400);
+    expect(flattenedStyle(amount()).fontSize).toBe(26);
+
+    salesPresenter.destroy();
+    await screen.unmount();
+  });
+
+  it("0 元订单的动作文字更长，支付键动作行降到 22 号，避免窄档折成孤字或截成「…」", async () => {
+    setWindowSize(1194, 834, 1.235);
+    const salesPresenter = presenter(new ScreenCartPort(cartSnapshot(0)));
+    const screen = await render(
+      <SalesScreen
+        locale="zh"
+        onOpenPayment={jest.fn()}
+        presenter={salesPresenter}
+        showStatusStrip={false}
+      />,
+    );
+
+    const payment = screen.getByTestId("sales-open-payment");
+    expectTwoLinePaymentButton(payment, "完成 0 元订单", formatAud(0, "zh"));
+    expect(
+      flattenedStyle(within(payment).getByText("完成 0 元订单")).fontSize,
+    ).toBe(22);
+
+    salesPresenter.destroy();
+    await screen.unmount();
+  });
+
+  it("购物车为空时支付键仍是单行提示，不画金额行", async () => {
+    setWindowSize(1366, 1024, 1.235);
+    const salesPresenter = presenter(new ScreenCartPort(EMPTY_SALE_CART));
+    const screen = await render(
+      <SalesScreen
+        locale="zh"
+        onOpenPayment={jest.fn()}
+        presenter={salesPresenter}
+        showStatusStrip={false}
+      />,
+    );
+
+    const payment = screen.getByTestId("sales-open-payment");
+    expect(within(payment).getByText("加入商品后继续")).toBeTruthy();
+    expect(
+      within(payment).queryByTestId("sales-checkout-button-amount"),
+    ).toBeNull();
+
+    salesPresenter.destroy();
+    await screen.unmount();
+  });
+
+  it("两栏快捷折扣一行 6 个键很窄，键名限制放大倍率避免「10…」；三栏不限制", async () => {
+    for (const [width, height, expected] of [
+      [1080, 810, 1.2],
+      [1194, 834, undefined],
+    ] as const) {
+      setWindowSize(width, height, 1.353);
+      const salesPresenter = presenter(new ScreenCartPort(cartSnapshot()));
+      const screen = await render(
+        <SalesScreen
+          locale="zh"
+          presenter={salesPresenter}
+          showStatusStrip={false}
+        />,
+      );
+
+      expect(
+        within(screen.getByTestId("sales-discount-1000")).getByText("10%").props
+          .maxFontSizeMultiplier,
+      ).toBe(expected);
+
+      salesPresenter.destroy();
+      await screen.unmount();
+    }
+  });
+
+  it("结算条放不下时应收换到独占一行：三种窗口都按应收文字给出最小同行宽度", async () => {
+    for (const [width, height, fontScale] of [
+      [1366, 1024, 1],
+      [1366, 1024, 1.235],
+      [1194, 834, 1],
+      [1080, 810, 1],
+      [1080, 810, 1.235],
+    ] as const) {
+      setWindowSize(width, height, fontScale);
+      const salesPresenter = presenter(
+        new ScreenCartPort(cartSnapshot(1_234_567)),
+      );
+      const screen = await render(
+        <SalesScreen
+          locale="zh"
+          onOpenPayment={jest.fn()}
+          presenter={salesPresenter}
+          showStatusStrip={false}
+        />,
+      );
+
+      expect(
+        flattenedStyle(screen.getByTestId("sales-summary-pane")),
+      ).toMatchObject({ flexWrap: "wrap" });
+      // flexShrink 必须为 0：否则 Yoga 把唯一可伸缩子项的 flexBasis 当 0，应收不换行、被挤没
+      // （模拟器实测；这里不跑真实布局，只能钉住样式）。maxWidth 防止独占一行时超出卡片。
+      expect(
+        flattenedStyle(screen.getByTestId("sales-summary-total")),
+      ).toMatchObject({
+        flexBasis: checkoutTotalMinInlineWidth(formatAud(1_234_567, "zh"), {
+          fontScale,
+          typeface: "sf-pro",
+        }),
+        flexGrow: 1,
+        flexShrink: 0,
+        maxWidth: "100%",
+        minWidth: 0,
+      });
+      // 不能写回 flex 简写：它会同时打开 flexShrink。
+      expect(
+        flattenedStyle(screen.getByTestId("sales-summary-total")).flex,
+      ).toBeUndefined();
+
+      salesPresenter.destroy();
+      await screen.unmount();
+    }
+  });
+
+  it("横屏主工作区为双栏：购物车在左、下方是应收与收款按钮的结算条，右栏是录入、编辑与快捷折扣", async () => {
     const resolveCartProductImage = jest.fn(
       async (_input: { productCode: string; lookupCode: string }) =>
         "https://pos.example.test/images/P-001.png",
@@ -1165,14 +2082,24 @@ describe("SalesScreen", () => {
     );
 
     expect(screen.getByTestId("sales-transaction-pane")).toBeTruthy();
+    // 应收与收款按钮在购物车下方同一条结算条里，不再在右栏。
+    const checkoutBar = screen.getByTestId("sales-checkout-bar");
+    expect(StyleSheet.flatten(checkoutBar.props.style).flexDirection).toBe("row");
+    expect(descendantTestIds(checkoutBar)).toEqual(
+      expect.arrayContaining(["sales-summary-pane", "sales-open-payment"]),
+    );
     const functionPane = screen.getByTestId("sales-function-pane");
-    expect(
-      functionPane.children.some(
-        (child) =>
-          typeof child !== "string" &&
-          child.props.testID === "sales-summary-pane",
-      ),
-    ).toBe(true);
+    expect(descendantTestIds(functionPane)).not.toContain("sales-summary-pane");
+    expect(descendantTestIds(functionPane)).toEqual(
+      expect.arrayContaining([
+        "sales-search-input-row",
+        "sales-transaction-functions",
+        "sales-line-target",
+        "sales-keypad-buffer",
+        "sales-keypad",
+        "sales-quick-discount",
+      ]),
+    );
 
     const lineNumber = screen.getByTestId(
       "sales-line-line-1-line-number",
@@ -2184,6 +3111,51 @@ describe("SalesScreen", () => {
     await screen.unmount();
   });
 
+  it("开箱被本机设置挡住时提示原因和去哪里打开（中英文案），其他情况仍是通用提示", async () => {
+    for (const [locale, drawerBlock, message] of [
+      [
+        "zh",
+        "disabled",
+        "钱箱开关未打开：到「设置 → 外设」打开「钱箱」并点「保存」。",
+      ],
+      [
+        "zh",
+        "printer-missing",
+        "未设置小票打印机：到「设置 → 外设」连接打印机。",
+      ],
+      ["zh", undefined, "钱箱当前不可用。"],
+      [
+        "en",
+        "disabled",
+        "Drawer is off. In Settings → Peripherals, turn on Drawer and Save.",
+      ],
+      [
+        "en",
+        "printer-missing",
+        "No printer set. Connect the receipt printer in Settings → Peripherals.",
+      ],
+      ["en", undefined, "The cash drawer is unavailable."],
+    ] as const) {
+      const salesPresenter = presenter(new ScreenCartPort(EMPTY_SALE_CART));
+      const screen = await render(
+        <SalesScreen
+          locale={locale}
+          onOpenCashDrawer={async () => ({
+            kind: "not-found" as const,
+            ...(drawerBlock ? { drawerBlock } : {}),
+          })}
+          presenter={salesPresenter}
+          showStatusStrip={false}
+        />,
+      );
+
+      await fireEvent.press(screen.getByTestId("sales-open-cash-drawer"));
+      expect(screen.getByText(message)).toBeTruthy();
+      salesPresenter.destroy();
+      await screen.unmount();
+    }
+  });
+
   it("没有传钱箱入口时不显示「钱箱」按钮，原开箱按钮不变；传入后显示并可点击（中英文案）", async () => {
     const withoutEntry = presenter(new ScreenCartPort(EMPTY_SALE_CART));
     const hidden = await render(
@@ -2276,7 +3248,7 @@ describe("SalesScreen", () => {
     await screen.unmount();
   });
 
-  it("手动搜索键盘聚焦时滚动功能区揭示输入，HID 聚焦保持静默", async () => {
+  it("手动搜索键盘聚焦时由搜索行的键盘感知容器揭示输入，HID 聚焦保持静默", async () => {
     const revealInput = jest
       .spyOn(
         ScrollView.prototype,
@@ -2302,10 +3274,15 @@ describe("SalesScreen", () => {
 
     jest.useFakeTimers();
     try {
-      expect(screen.getByTestId("sales-function-scroll").props).toMatchObject({
+      // 右栏整列不再滚动；搜索行自己包在不滚动的键盘感知容器里。
+      expect(screen.queryByTestId("sales-function-scroll")).toBeNull();
+      expect(
+        screen.getByTestId("sales-search-keyboard-host").props,
+      ).toMatchObject({
         automaticallyAdjustKeyboardInsets: true,
         keyboardDismissMode: "interactive",
         keyboardShouldPersistTaps: "handled",
+        scrollEnabled: false,
       });
       await fireEvent(screen.getByTestId("sales-search-input"), "focus", {
         target: 401,
@@ -2341,7 +3318,7 @@ describe("SalesScreen", () => {
     ).prototype;
     textInputPrototype.focus.mockClear();
     textInputPrototype.isFocused.mockReturnValue(true);
-    const salesPresenter = presenter(new ScreenCartPort(EMPTY_SALE_CART));
+    const salesPresenter = presenter(new ScreenCartPort(cartSnapshot()));
     const screen = await render(
       <SalesScreen
         locale="zh"
@@ -2385,7 +3362,8 @@ describe("SalesScreen", () => {
       await fireEvent(screen.getByTestId("sales-search-input"), "focus", {
         target: 403,
       });
-      await fireEvent.press(screen.getByTestId("sales-open-item-button"));
+      // 现金输入弹窗是唯一仍占用手动输入焦点的自定义编辑器。
+      await openLegacyCash(salesPresenter);
       expect(
         screen.getByTestId("sales-search-input").props.showSoftInputOnFocus,
       ).toBe(false);
@@ -2395,7 +3373,7 @@ describe("SalesScreen", () => {
       expect(onManualInputFocusChange).toHaveBeenCalledTimes(1);
       expect(onManualInputFocusChange).toHaveBeenLastCalledWith(true);
 
-      await fireEvent.press(screen.getByText("取消"));
+      await fireEvent.press(screen.getByTestId("sales-cash-cancel"));
       await act(() => {
         jest.runOnlyPendingTimers();
       });
@@ -2797,9 +3775,12 @@ describe("SalesScreen", () => {
     await screen.unmount();
   });
 
-  it("无码商品输入取消卸载时释放手动输入焦点", async () => {
+  it("右栏键盘输价与「无码商品」键不抢手动输入焦点，扫码枪照常可用", async () => {
     const onManualInputFocusChange = jest.fn();
-    const salesPresenter = presenter(new ScreenCartPort(EMPTY_SALE_CART));
+    const addOpenItem = jest.fn(async (_unitPriceCents: number) => undefined);
+    const salesPresenter = presenter(new ScreenCartPort(EMPTY_SALE_CART), {
+      workflow: { ...workflow(), addOpenItem },
+    });
     const screen = await render(
       <SalesScreen
         locale="zh"
@@ -2809,19 +3790,10 @@ describe("SalesScreen", () => {
       />,
     );
 
-    jest.useFakeTimers();
-    try {
-      await fireEvent.press(screen.getByTestId("sales-open-item-button"));
-      await fireEvent.press(screen.getByText("取消"));
-      await act(() => {
-        jest.runOnlyPendingTimers();
-      });
-    } finally {
-      jest.useRealTimers();
-    }
-
-    expect(onManualInputFocusChange).toHaveBeenNthCalledWith(1, true);
-    expect(onManualInputFocusChange).toHaveBeenNthCalledWith(2, false);
+    await pressKeypadKeys(screen, "sales-keypad", ["3", "quick-50"]);
+    await fireEvent.press(screen.getByTestId("sales-keypad-open-item"));
+    await waitFor(() => expect(addOpenItem).toHaveBeenCalledWith(350));
+    expect(onManualInputFocusChange).not.toHaveBeenCalled();
 
     salesPresenter.destroy();
     await screen.unmount();
@@ -2946,6 +3918,79 @@ describe("SalesScreen", () => {
     await screen.unmount();
   });
 
+  it("商品目录后台更新时提示扫码可能稍慢，核验提示出现时让位", async () => {
+    usePosShellStore.getState().setConnectivity("online");
+    // 结账核验一直挂起：只验证提示互斥，不推进到付款。
+    const settlement = new Promise<Readonly<{ timedOut: boolean }>>(
+      () => undefined,
+    );
+    let pendingCount = 0;
+    const pendingListeners = new Set<() => void>();
+    const salesPresenter = presenter(new ScreenCartPort(cartSnapshot()), {
+      workflow: {
+        ...workflow(),
+        getPendingCatalogWorkCount: () => pendingCount,
+        subscribePendingCatalogWork(listener) {
+          pendingListeners.add(listener);
+          return () => pendingListeners.delete(listener);
+        },
+        settlePendingCatalogWork: () => settlement,
+      },
+    });
+    const onOpenPayment = jest.fn();
+    const screen = await render(
+      <SalesScreen
+        catalogUpdating
+        locale="zh"
+        onOpenPayment={onOpenPayment}
+        presenter={salesPresenter}
+        showStatusStrip={false}
+      />,
+    );
+
+    expect(screen.getByTestId("sales-catalog-updating").props.children).toBe(
+      "商品目录更新中，扫码可能稍慢",
+    );
+
+    await screen.rerender(
+      <SalesScreen
+        catalogUpdating={false}
+        locale="zh"
+        onOpenPayment={onOpenPayment}
+        presenter={salesPresenter}
+        showStatusStrip={false}
+      />,
+    );
+    expect(screen.queryByTestId("sales-catalog-updating")).toBeNull();
+
+    await screen.rerender(
+      <SalesScreen
+        catalogUpdating
+        locale="zh"
+        onOpenPayment={onOpenPayment}
+        presenter={salesPresenter}
+        showStatusStrip={false}
+      />,
+    );
+    await act(async () => {
+      pendingCount = 1;
+      pendingListeners.forEach((listener) => listener());
+      await Promise.resolve();
+    });
+    await fireEvent.press(screen.getByTestId("sales-open-payment"));
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    // 核验是本枪的即时反馈，占用同一位置时优先显示。
+    expect(screen.getByTestId("sales-catalog-verifying")).toBeTruthy();
+    expect(screen.queryByTestId("sales-catalog-updating")).toBeNull();
+    expect(onOpenPayment).not.toHaveBeenCalled();
+
+    salesPresenter.destroy();
+    await screen.unmount();
+  });
+
   it("目录核验使用轻量状态提示，结账等待时禁止扫码和重复结账", async () => {
     usePosShellStore.getState().setConnectivity("online");
     let resolveSettlement:
@@ -2978,15 +4023,18 @@ describe("SalesScreen", () => {
       />,
     );
 
-    expect(screen.getByTestId("sales-catalog-verifying").props.children).toBe(
-      "正在核验商品…",
-    );
+    // 后台核验刚开始：在延迟期内不显示，免得每扫一枪都闪。
+    expect(screen.queryByTestId("sales-catalog-verifying")).toBeNull();
     await fireEvent.press(screen.getByTestId("sales-open-payment"));
     await act(async () => {
       await Promise.resolve();
     });
 
     expect(salesPresenter.getState().phase).toBe("verifying-checkout");
+    // 点了结账在等结果：立即显示。
+    expect(screen.getByTestId("sales-catalog-verifying").props.children).toBe(
+      "正在核验商品…",
+    );
     expect(screen.getByTestId("sales-search-input").props.editable).toBe(false);
     expect(
       screen.getByTestId("sales-open-payment").props.accessibilityState,
@@ -2995,7 +4043,9 @@ describe("SalesScreen", () => {
       "sales-line-line-1-decrease",
       "sales-line-line-1-increase",
       "sales-line-line-1-remove",
-      "sales-order-discount",
+      "sales-keypad-key-1",
+      "sales-keypad-open-item",
+      "sales-discount-1000",
       "sales-clear-cart",
       "sales-hold",
     ]) {
@@ -3019,6 +4069,97 @@ describe("SalesScreen", () => {
     await screen.unmount();
   });
 
+  it("扫码后台核验提示延迟 300ms 出现、至少停留 500ms，且放在固定高度的搜索框里不推动右栏布局", async () => {
+    usePosShellStore.getState().setConnectivity("online");
+    let pendingCount = 0;
+    const pendingListeners = new Set<() => void>();
+    const setPending = async (count: number) => {
+      await act(async () => {
+        pendingCount = count;
+        pendingListeners.forEach((listener) => listener());
+      });
+    };
+    const advance = async (ms: number) => {
+      await act(async () => {
+        jest.advanceTimersByTime(ms);
+      });
+    };
+    const salesPresenter = presenter(new ScreenCartPort(cartSnapshot()), {
+      workflow: {
+        ...workflow(),
+        getPendingCatalogWorkCount: () => pendingCount,
+        subscribePendingCatalogWork(listener) {
+          pendingListeners.add(listener);
+          return () => pendingListeners.delete(listener);
+        },
+      },
+    });
+    setWindowSize(1194, 834);
+    jest.useFakeTimers();
+    try {
+      const screen = await render(
+        <SalesScreen
+          locale="zh"
+          presenter={salesPresenter}
+          showStatusStrip={false}
+        />,
+      );
+
+      // 提示挂在搜索框里（固定高度的搜索行），而不是右栏里单独一行：出现 / 消失都不会改变下面各行的位置。
+      const header = screen.getByTestId("sales-search-box");
+      expect(
+        StyleSheet.flatten(
+          screen.getByTestId("sales-search-input-row").props.style,
+        ),
+      ).toMatchObject({ height: 52 });
+
+      // 1. 很快结束的核验（< 300ms）：从头到尾都不显示。
+      await setPending(1);
+      await advance(200);
+      expect(screen.queryByTestId("sales-catalog-verifying")).toBeNull();
+      await setPending(0);
+      await advance(1_000);
+      expect(screen.queryByTestId("sales-catalog-verifying")).toBeNull();
+
+      // 2. 超过 300ms 才显示，且就在标题行里。
+      await setPending(1);
+      await advance(299);
+      expect(screen.queryByTestId("sales-catalog-verifying")).toBeNull();
+      await advance(1);
+      expect(
+        within(header).getByTestId("sales-catalog-verifying-indicator"),
+      ).toBeTruthy();
+      expect(screen.getByTestId("sales-catalog-verifying").props.children).toBe(
+        "正在核验商品…",
+      );
+
+      // 3. 显示 100ms 后核验结束：补足 500ms 再消失。
+      await advance(100);
+      await setPending(0);
+      await advance(399);
+      expect(screen.getByTestId("sales-catalog-verifying")).toBeTruthy();
+      await advance(1);
+      expect(screen.queryByTestId("sales-catalog-verifying")).toBeNull();
+
+      // 4. 隐藏倒计时期间又扫了一枪：继续显示，不先灭再亮。
+      await setPending(1);
+      await advance(300);
+      expect(screen.getByTestId("sales-catalog-verifying")).toBeTruthy();
+      await advance(500);
+      await setPending(0);
+      await setPending(1);
+      await advance(1_000);
+      expect(screen.getByTestId("sales-catalog-verifying")).toBeTruthy();
+      await setPending(0);
+      expect(screen.queryByTestId("sales-catalog-verifying")).toBeNull();
+
+      salesPresenter.destroy();
+      await screen.unmount();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
   it("购物车行默认隐藏删除操作，左滑后才可删除", async () => {
     const cart = new ScreenCartPort(cartSnapshot());
     const salesPresenter = presenter(cart);
@@ -3033,10 +4174,10 @@ describe("SalesScreen", () => {
     await fireEvent.press(screen.getByTestId("sales-line-line-1-increase"));
     expect(salesPresenter.getState().cart.lines[0]?.quantity).toBe("2");
 
+    // 点商品行 = 选中；底部快捷折扣默认作用于选中行。
     await fireEvent.press(screen.getByTestId("sales-line-line-1"));
-    expect(screen.getByTestId("sales-line-edit-modal")).toBeTruthy();
-    await fireEvent.press(screen.getByTestId("sales-discount-1000"));
     expect(screen.queryByTestId("sales-line-edit-modal")).toBeNull();
+    await fireEvent.press(screen.getByTestId("sales-discount-1000"));
     expect(cart.discounts).toEqual([{ lineId: "line-1", basisPoints: 1_000 }]);
 
     expect(
@@ -3118,40 +4259,179 @@ describe("SalesScreen", () => {
     await disabledScreen.unmount();
   });
 
-  it("商品行预填值退格后继续逐位输入而不会覆盖整个值", async () => {
-    const initial = cartSnapshot(1_234);
-    const cart = new ScreenCartPort({
-      ...initial,
-      lines: initial.lines.map((line) => ({ ...line, quantity: "12" })),
-    });
-    const salesPresenter = presenter(cart);
-    const screen = await render(
-      <SalesScreen
-        locale="zh"
-        presenter={salesPresenter}
-        showStatusStrip={false}
-      />,
-    );
+  it("两栏右栏不再滚动：键盘吃掉剩余高度，行高 = 剩余高度 ÷ 5（10.2 寸约 71 pt、高窗口约 112 pt）", async () => {
+    // 宽度 ≥ 1150 的 iPad 横屏都走三栏，两栏只剩更窄的窗口（10.2 寸 iPad、mini、分屏 / 台前调度窗口）。
+    for (const [windowWidth, windowHeight, keypadHeight, expected] of [
+      // 10.2 寸：右栏约 714 高，固定行（搜索 52 + 交易功能 58 + 提示条 40 + 输入 56 + 快捷折扣 85 + 5 个间距 8）之外约 383 给键盘。
+      [1080, 810, 383, 71],
+      // 13 寸台前调度里的窄窗口（高 ≥ 960 用大屏档）：固定行（56 + 64 + 40 + 64 + 89 + 5 × 10）之外约 585 给键盘。
+      [1100, 1000, 585, 112],
+    ] as const) {
+      setWindowSize(windowWidth, windowHeight);
+      const salesPresenter = presenter(new ScreenCartPort(cartSnapshot()));
+      const screen = await render(
+        <SalesScreen
+          locale="zh"
+          presenter={salesPresenter}
+          showStatusStrip={false}
+        />,
+      );
 
-    await fireEvent.press(screen.getByTestId("sales-line-line-1"));
-    await pressKeypadKeys(screen, "sales-line-edit", ["backspace", "3"]);
-    expect(
-      screen.getByTestId("sales-line-edit-value").props.accessibilityValue,
-    ).toEqual({ text: "13" });
+      const pane = screen.getByTestId("sales-function-pane");
+      expect(screen.queryByTestId("sales-function-scroll")).toBeNull();
+      // 右栏里除搜索行自带的不滚动键盘感知容器外，没有任何 ScrollView。
+      const paneTestIds = descendantTestIds(pane);
+      const scrollViews = findRenderedNodesByType(
+        screen.toJSON(),
+        "RCTScrollView",
+      ).filter((props) => paneTestIds.includes(props.testID as string));
+      expect(scrollViews.map((props) => props.testID)).toEqual([
+        "sales-search-keyboard-host",
+      ]);
+      expect(scrollViews[0]!.scrollEnabled).toBe(false);
 
-    await fireEvent.press(screen.getByTestId("sales-line-edit-price"));
-    await pressKeypadKeys(screen, "sales-line-edit", ["backspace", "5"]);
-    expect(
-      screen.getByTestId("sales-line-edit-value").props.accessibilityValue,
-    ).toEqual({ text: "12.35" });
+      const large = windowHeight >= 1000;
+      expect(flattenedStyle(pane).gap).toBe(large ? 10 : 8);
+      expect(
+        flattenedStyle(screen.getByTestId("sales-transaction-functions"))
+          .height,
+      ).toBe(large ? 64 : 58);
+      expect(
+        flattenedStyle(screen.getByTestId("sales-line-target")).height,
+      ).toBe(40);
+      expect(
+        flattenedStyle(screen.getByTestId("sales-keypad-buffer")).height,
+      ).toBe(large ? 64 : 56);
+      const keypad = screen.getByTestId("sales-keypad");
+      expect(flattenedStyle(keypad).flex).toBe(1);
 
-    salesPresenter.destroy();
-    await screen.unmount();
+      // 量出键盘区高度之前各行按 flex 均分；量出后每行 = (高度 − 4 × 6) ÷ 5。
+      expect(
+        flattenedStyle(screen.getByTestId("sales-keypad-row-1")).flex,
+      ).toBe(1);
+      await fireEvent(keypad, "layout", {
+        nativeEvent: {
+          layout: { height: keypadHeight, width: 404, x: 0, y: 0 },
+        },
+      });
+      for (const row of [1, 2, 3, 4, 5]) {
+        expect(
+          flattenedStyle(screen.getByTestId(`sales-keypad-row-${row}`)).height,
+        ).toBe(expected);
+      }
+      // 量出宽度后显式给宽：数字列 = (404 − 104 − 3 × 6) ÷ 3 = 94；
+      // 「无码商品」= 第 3 列 + 间距 + 动作列 = 404 − 2 × 94 − 2 × 6 = 204。
+      // 用 width + flexBasis "auto"：数字形式的 flexBasis 在真机上会被键的 flexBasis 0 吃掉。
+      expect(
+        flattenedStyle(screen.getByTestId("sales-keypad-quantity")),
+      ).toMatchObject({ flexBasis: 104, flexGrow: 0 });
+      for (const key of ["key-1", "key-2", "key-3", "key-quick-50", "key-quick-99"]) {
+        expect(
+          flattenedStyle(screen.getByTestId(`sales-keypad-${key}`)),
+        ).toMatchObject({ flexBasis: "auto", flexGrow: 0, width: 94 });
+      }
+      expect(
+        flattenedStyle(screen.getByTestId("sales-keypad-open-item")),
+      ).toMatchObject({ flexBasis: "auto", flexGrow: 0, width: 204 });
+      // 第 1 行与第 5 行总宽都正好等于键盘宽：最后一行和上面几列严格对齐。
+      expect(94 * 3 + 104 + 6 * 3).toBe(404);
+      expect(94 * 2 + 204 + 6 * 2).toBe(404);
+
+      salesPresenter.destroy();
+      await screen.unmount();
+    }
   });
 
-  it("点在加减区的空白处（按钮之间、数量上、按钮旁）不会打开编辑弹窗，点商品信息区才会", async () => {
+  it("iPad 三栏键盘：中栏按档位定宽，数字列与「无码商品」按量出的宽度对齐（Air 340 / 13 寸 372）", async () => {
+    for (const [
+      windowWidth,
+      windowHeight,
+      paneWidth,
+      keypadHeight,
+      rowHeight,
+      digitWidth,
+      openItemWidth,
+    ] of [
+      // Air / 10 代：中栏约 700 高 − 提示条 40 − 输入 56 − 两行快捷折扣（标题 26 + 2 × 52 + 2 × 7）144 − 3 个间距 8 ≈ 436 给键盘；
+      // 数字列 = (340 − 104 − 3 × 6) ÷ 3 = 72，「无码商品」= 340 − 2 × 72 − 2 × 6 = 184。
+      [1180, 820, 340, 436, 82, 72, 184],
+      // 13 寸：中栏约 904 高 − 40 − 64 − 两行快捷折扣（26 + 2 × 56 + 2 × 7）152 − 3 × 10 ≈ 618；
+      // 数字列 = (372 − 122) ÷ 3 = 83，「无码商品」= 372 − 166 − 12 = 194。
+      [1366, 1024, 372, 618, 118, 83, 194],
+    ] as const) {
+      setWindowSize(windowWidth, windowHeight);
+      const salesPresenter = presenter(new ScreenCartPort(cartSnapshot()));
+      const screen = await render(
+        <SalesScreen
+          locale="zh"
+          presenter={salesPresenter}
+          showStatusStrip={false}
+        />,
+      );
+
+      const pane = screen.getByTestId("sales-function-pane");
+      expect(flattenedStyle(pane).flexBasis).toBe(paneWidth);
+      // 三栏的中栏没有搜索行与交易功能行（分别挪到购物车上方和最右栏）。
+      expect(descendantTestIds(pane)).not.toContain("sales-search-input-row");
+      expect(descendantTestIds(pane)).not.toContain("sales-transaction-functions");
+
+      const keypad = screen.getByTestId("sales-keypad");
+      await fireEvent(keypad, "layout", {
+        nativeEvent: {
+          layout: { height: keypadHeight, width: paneWidth, x: 0, y: 0 },
+        },
+      });
+      for (const row of [1, 2, 3, 4, 5]) {
+        expect(
+          flattenedStyle(screen.getByTestId(`sales-keypad-row-${row}`)).height,
+        ).toBe(rowHeight);
+      }
+      for (const key of ["key-1", "key-2", "key-3", "key-quick-50", "key-quick-99"]) {
+        expect(
+          flattenedStyle(screen.getByTestId(`sales-keypad-${key}`)),
+        ).toMatchObject({ width: digitWidth });
+      }
+      expect(
+        flattenedStyle(screen.getByTestId("sales-keypad-open-item")),
+      ).toMatchObject({ width: openItemWidth });
+      // 第 1 行与第 5 行总宽都正好等于中栏宽。
+      expect(digitWidth * 3 + 104 + 6 * 3).toBeLessThanOrEqual(paneWidth);
+      expect(digitWidth * 2 + openItemWidth + 6 * 2).toBe(paneWidth);
+
+      salesPresenter.destroy();
+      await screen.unmount();
+    }
+  });
+
+  it("iPad 窄功能键：英文最多两行（Reprint receipt 这类放得下），中文一行", async () => {
+    for (const [width, height] of [
+      [1180, 820],
+      [1366, 1024],
+    ] as const) {
+      setWindowSize(width, height);
+      const salesPresenter = presenter(new ScreenCartPort(cartSnapshot()));
+      const screen = await render(
+        <SalesScreen
+          locale="en"
+          onReprintReceipt={jest.fn(async () => ({ kind: "completed" as const }))}
+          presenter={salesPresenter}
+          showStatusStrip={false}
+        />,
+      );
+      const label = within(
+        screen.getByTestId("sales-reprint-receipt"),
+      ).getByText("Reprint receipt");
+      expect(label.props.numberOfLines).toBe(2);
+      expect(flattenedStyle(label).fontSize).toBe(13);
+      salesPresenter.destroy();
+      await screen.unmount();
+    }
+  });
+
+  it("点在加减区的空白处（按钮之间、数量上、按钮旁）不会当成点整行，点商品信息区才会选中", async () => {
     const cart = new ScreenCartPort(cartSnapshot(995));
     const salesPresenter = presenter(cart);
+    const selectLine = jest.spyOn(salesPresenter, "selectLine");
     const screen = await render(
       <SalesScreen
         locale="zh"
@@ -3163,24 +4443,23 @@ describe("SalesScreen", () => {
     // 加减区整体接住点击：点到这一列的任何非按钮位置都不应冒泡成「点整行」。
     const controls = screen.getByTestId("sales-line-line-1-controls");
     await fireEvent.press(controls);
-    expect(screen.queryByTestId("sales-line-edit-modal")).toBeNull();
     // 数量数字没有自己的点击处理，按 RN 的冒泡规则落到加减区，同样被吞掉。
-    await fireEvent.press(screen.getByLabelText("数量: 1"));
-    expect(screen.queryByTestId("sales-line-edit-modal")).toBeNull();
-    // 加减按钮本身照常工作，也不打开弹窗。
+    await fireEvent.press(within(controls).getByLabelText("数量: 1"));
+    // 加减按钮本身照常工作。
     await fireEvent.press(screen.getByTestId("sales-line-line-1-increase"));
     expect(salesPresenter.getState().cart.lines[0]?.quantity).toBe("2");
-    expect(screen.queryByTestId("sales-line-edit-modal")).toBeNull();
+    expect(selectLine).not.toHaveBeenCalled();
 
-    // 点商品信息区（行本身）仍然直接打开编辑弹窗。
+    // 点商品信息区（行本身）= 选中这一行。
     await fireEvent.press(screen.getByTestId("sales-line-line-1-identifiers"));
-    expect(screen.getByTestId("sales-line-edit-modal")).toBeTruthy();
+    expect(selectLine).toHaveBeenCalledWith("line-1");
+    expect(screen.queryByTestId("sales-line-edit-modal")).toBeNull();
 
     salesPresenter.destroy();
     await screen.unmount();
   });
 
-  it("点商品行直接打开合并后的编辑弹窗：显示当前值，快捷折扣与删除都在弹窗内", async () => {
+  it("选中行提示条写清第几行、商品名、数量和单价，删除可用；没有选中行时数量 / 单价 / 单行折扣置灰", async () => {
     const cart = new ScreenCartPort(cartSnapshot(995));
     const salesPresenter = presenter(cart);
     const screen = await render(
@@ -3190,6 +4469,8 @@ describe("SalesScreen", () => {
         showStatusStrip={false}
       />,
     );
+    const disabled = (testID: string) =>
+      screen.getByTestId(testID).props.accessibilityState.disabled;
 
     // 行上只留 −/＋，不再有单独的「编辑」「折扣」按钮
     expect(screen.queryByTestId("sales-line-line-1-edit")).toBeNull();
@@ -3201,54 +4482,329 @@ describe("SalesScreen", () => {
       "sales-line-line-1-decrease",
       "sales-line-line-1-increase",
     ]);
+    // 旧的模式切换行、取值框、取消 / 确认都去掉了。
+    for (const testID of [
+      "sales-line-editor",
+      "sales-line-edit-quantity",
+      "sales-line-edit-price",
+      "sales-line-edit-value",
+      "sales-line-edit-cancel",
+      "sales-line-edit-confirm",
+    ]) {
+      expect(screen.queryByTestId(testID)).toBeNull();
+    }
 
     await fireEvent.press(screen.getByTestId("sales-line-line-1"));
-    const modal = screen.getByTestId("sales-line-edit-modal");
-    expect(descendantTestIds(modal)).toEqual(
-      expect.arrayContaining([
-        "sales-line-edit-quantity",
-        "sales-line-edit-price",
-        "sales-line-edit-discount-amount",
-        "sales-line-edit-discount-percent",
-        "sales-discount-0",
-        "sales-discount-5000",
-        "sales-line-edit-value",
-        "sales-line-edit-remove",
-        "sales-line-edit-cancel",
-        "sales-line-edit-confirm",
-      ]),
+    expect(screen.queryByTestId("sales-line-edit-modal")).toBeNull();
+    const target = screen.getByTestId("sales-line-target");
+    expect(within(target).getByText("第 1 行")).toBeTruthy();
+    expect(screen.getByTestId("sales-line-target-text").props.children).toBe(
+      "Fresh milk · ×1 · $9.95",
     );
-    // 打开时停在「数量」，各编辑项直接显示现在的值
     expect(
-      screen.getByTestId("sales-line-edit-quantity").props.accessibilityState,
-    ).toMatchObject({ selected: true });
-    expect(
-      screen.getByTestId("sales-line-edit-price").props.accessibilityState,
-    ).toMatchObject({ selected: false });
-    expect(
-      screen.getByTestId("sales-line-edit-quantity").props.accessibilityLabel,
-    ).toBe("数量: 1");
-    expect(
-      screen.getByTestId("sales-line-edit-price").props.accessibilityLabel,
-    ).toBe("单价: $9.95");
-    expect(screen.getAllByText("Fresh milk")).toHaveLength(2);
+      screen.getByTestId("sales-quick-discount-target").props.children,
+    ).toBe(" · 第 1 行");
+    // 缓冲区为空时动作键都置灰；输入后对选中行可用。
+    for (const testID of [
+      "sales-keypad-quantity",
+      "sales-keypad-price",
+      "sales-keypad-discount-amount",
+      "sales-keypad-discount-percent",
+      "sales-keypad-open-item",
+    ]) {
+      expect(disabled(testID)).toBe(true);
+    }
+    await pressKeypadKeys(screen, "sales-keypad", ["2"]);
+    for (const testID of [
+      "sales-keypad-quantity",
+      "sales-keypad-price",
+      "sales-keypad-discount-amount",
+      "sales-keypad-discount-percent",
+      "sales-keypad-open-item",
+    ]) {
+      expect(disabled(testID)).toBe(false);
+    }
 
-    await fireEvent.press(screen.getByTestId("sales-line-edit-cancel"));
-    expect(screen.queryByTestId("sales-line-edit-modal")).toBeNull();
-    expect(cart.edits).toEqual([]);
-
-    await fireEvent.press(screen.getByTestId("sales-line-line-1"));
     await fireEvent.press(screen.getByTestId("sales-line-edit-remove"));
-    expect(screen.queryByTestId("sales-line-edit-modal")).toBeNull();
     await waitFor(() =>
       expect(salesPresenter.getState().cart.lines).toHaveLength(0),
     );
+    // 没有选中行：提示条变灰色提示；数量 / 单价 / 单行折扣置灰，「无码商品」仍可用。
+    expect(screen.getByTestId("sales-line-target-text").props.children).toBe(
+      "点购物车某一行进行修改",
+    );
+    expect(screen.queryByTestId("sales-line-edit-remove")).toBeNull();
+    expect(
+      screen.getByTestId("sales-quick-discount-target").props.children,
+    ).toBe(" · 未选商品");
+    expect(
+      screen.getByTestId("sales-keypad-buffer").props.accessibilityValue,
+    ).toEqual({ text: "2" });
+    expect(disabled("sales-keypad-quantity")).toBe(true);
+    expect(disabled("sales-keypad-price")).toBe(true);
+    expect(disabled("sales-keypad-discount-amount")).toBe(true);
+    expect(disabled("sales-keypad-discount-percent")).toBe(true);
+    expect(disabled("sales-keypad-open-item")).toBe(false);
+    expect(disabled("sales-discount-1000")).toBe(true);
+    await fireEvent.press(screen.getByTestId("sales-keypad-quantity"));
+    expect(cart.edits).toEqual([]);
 
     salesPresenter.destroy();
     await screen.unmount();
   });
 
-  it("OPENITEM、数量、价格和手动行折扣通过触控编辑器调用对应 Port", async () => {
+  it("快捷折扣默认作用于选中行；打开「整单」开关后同一排键改为整单，用过一次自动回到单行", async () => {
+    const cart = new ScreenCartPort(cartSnapshot(2_000));
+    const salesPresenter = presenter(cart);
+    const screen = await render(
+      <SalesScreen
+        locale="zh"
+        presenter={salesPresenter}
+        showStatusStrip={false}
+      />,
+    );
+
+    const target = () =>
+      screen.getByTestId("sales-quick-discount-target").props.children;
+    const toggle = () =>
+      screen.getByTestId("sales-quick-discount-order-toggle");
+    const selected = (basisPoints: number) =>
+      screen.getByTestId(`sales-discount-${basisPoints}`).props
+        .accessibilityState.selected;
+
+    // 单行模式：小字预览按选中行金额算。
+    expect(target()).toBe(" · 第 1 行");
+    expect(screen.getByText("整单")).toBeTruthy();
+    expect(
+      within(screen.getByTestId("sales-discount-2000")).getByText("−$4.00"),
+    ).toBeTruthy();
+    await fireEvent.press(screen.getByTestId("sales-discount-2000"));
+    expect(cart.discounts).toEqual([{ lineId: "line-1", basisPoints: 2_000 }]);
+    await waitFor(() => expect(selected(2_000)).toBe(true));
+
+    // 打开「整单」开关：作用对象变整单，单行刚打的那一档不再高亮。
+    await fireEvent(toggle(), "valueChange", true);
+    expect(target()).toBe(" · 整单");
+    expect(screen.getByTestId("sales-line-target-text").props.children).toBe(
+      "整单（1 件）· 折扣键作用于整单",
+    );
+    expect(selected(2_000)).toBe(false);
+    await fireEvent.press(screen.getByTestId("sales-discount-3000"));
+    await waitFor(() =>
+      expect(cart.edits).toContainEqual({
+        operation: "order-discount-quick",
+        value: 3_000,
+      }),
+    );
+    // 一次性：整单折扣打完开关回到单行。
+    await waitFor(() => expect(toggle().props.value).toBe(false));
+    expect(target()).toBe(" · 第 1 行");
+    expect(selected(3_000)).toBe(false);
+
+    // 整单「无」= 把整单折扣设回 0%，同样用完即回到单行。
+    await fireEvent(toggle(), "valueChange", true);
+    await fireEvent.press(screen.getByTestId("sales-discount-0"));
+    await waitFor(() =>
+      expect(cart.edits).toContainEqual({
+        operation: "order-discount-percent",
+        value: 0,
+      }),
+    );
+    await waitFor(() => expect(toggle().props.value).toBe(false));
+    expect(cart.discounts).toHaveLength(1);
+
+    salesPresenter.destroy();
+    await screen.unmount();
+  });
+
+  it("数量 / 单价键作用于选中行、成功后清空缓冲；失败保留缓冲并显示错误；全程不暂停扫码枪", async () => {
+    const cart = new ScreenCartPort(cartSnapshot(995));
+    const salesPresenter = presenter(cart);
+    const onManualInputFocusChange = jest.fn();
+    const screen = await render(
+      <SalesScreen
+        locale="zh"
+        onManualInputFocusChange={onManualInputFocusChange}
+        presenter={salesPresenter}
+        showStatusStrip={false}
+      />,
+    );
+    const buffer = () =>
+      screen.getByTestId("sales-keypad-buffer").props.accessibilityValue;
+
+    await fireEvent.press(screen.getByTestId("sales-line-line-1"));
+    await pressKeypadKeys(screen, "sales-keypad", ["3"]);
+    await fireEvent.press(screen.getByTestId("sales-keypad-quantity"));
+    await waitFor(() =>
+      expect(cart.edits).toEqual([
+        { operation: "line-quantity", lineId: "line-1", value: 3 },
+      ]),
+    );
+    await waitFor(() => expect(buffer()).toEqual({ text: "0" }));
+
+    await pressKeypadKeys(screen, "sales-keypad", ["8", "quick-50"]);
+    await fireEvent.press(screen.getByTestId("sales-keypad-price"));
+    await waitFor(() =>
+      expect(cart.edits).toContainEqual({
+        operation: "line-price",
+        lineId: "line-1",
+        value: 850,
+      }),
+    );
+    await waitFor(() => expect(buffer()).toEqual({ text: "0" }));
+
+    // 数量不是正整数：presenter 拒绝并提示，缓冲区保留以便改正。
+    await pressKeypadKeys(screen, "sales-keypad", ["1", "decimal", "5"]);
+    await fireEvent.press(screen.getByTestId("sales-keypad-quantity"));
+    expect(await screen.findByText("请输入正整数数量。")).toBeTruthy();
+    expect(buffer()).toEqual({ text: "1.5" });
+    expect(cart.edits).toHaveLength(2);
+
+    // 单价允许改成 0 元（对齐 WPF）：只有输入为空时置灰。
+    await pressKeypadKeys(screen, "sales-keypad", ["clear"]);
+    expect(
+      screen.getByTestId("sales-keypad-price").props.accessibilityState,
+    ).toMatchObject({ disabled: true });
+    await pressKeypadKeys(screen, "sales-keypad", ["0"]);
+    await fireEvent.press(screen.getByTestId("sales-keypad-price"));
+    await waitFor(() =>
+      expect(cart.edits).toContainEqual({
+        operation: "line-price",
+        lineId: "line-1",
+        value: 0,
+      }),
+    );
+
+    // 没有输入框、不抢焦点：扫码枪（HID）全程照常可用。
+    expect(onManualInputFocusChange).not.toHaveBeenCalledWith(true);
+
+    salesPresenter.destroy();
+    await screen.unmount();
+  });
+
+  it("折扣 $ / % 在单行模式下作用于选中行；百分比超过 100 时提示且保留输入", async () => {
+    const cart = new ScreenCartPort(cartSnapshot(2_000));
+    const salesPresenter = presenter(cart);
+    const screen = await render(
+      <SalesScreen
+        locale="en"
+        presenter={salesPresenter}
+        showStatusStrip={false}
+      />,
+    );
+
+    await fireEvent.press(screen.getByTestId("sales-line-line-1"));
+    expect(
+      screen.getByTestId("sales-keypad-discount-amount").props
+        .accessibilityLabel,
+    ).toBe("Disc $ · Line");
+    await pressKeypadKeys(screen, "sales-keypad", ["1", "decimal", "2", "5"]);
+    await fireEvent.press(screen.getByTestId("sales-keypad-discount-amount"));
+    await waitFor(() =>
+      expect(cart.edits).toEqual([
+        { operation: "line-discount-amount", lineId: "line-1", value: 125 },
+      ]),
+    );
+
+    await pressKeypadKeys(screen, "sales-keypad", ["1", "2", "decimal", "5"]);
+    await fireEvent.press(screen.getByTestId("sales-keypad-discount-percent"));
+    await waitFor(() =>
+      expect(cart.edits).toContainEqual({
+        operation: "line-discount-percent",
+        lineId: "line-1",
+        value: 1_250,
+      }),
+    );
+
+    await pressKeypadKeys(screen, "sales-keypad", ["1", "5", "0"]);
+    await fireEvent.press(screen.getByTestId("sales-keypad-discount-percent"));
+    expect(
+      await screen.findByText(
+        "Enter a valid discount amount or a percent from 0 to 100.",
+      ),
+    ).toBeTruthy();
+    expect(
+      screen.getByTestId("sales-keypad-buffer").props.accessibilityValue,
+    ).toEqual({ text: "150" });
+    expect(cart.edits).toHaveLength(2);
+
+    salesPresenter.destroy();
+    await screen.unmount();
+  });
+
+  it("「整单」开关下折扣 $ / % 走整单折扣方法，用后开关自动回到单行；清空购物车仍要求确认", async () => {
+    const cart = new ScreenCartPort(cartSnapshot(2_000));
+    const salesPresenter = presenter(cart);
+    const screen = await render(
+      <SalesScreen
+        locale="zh"
+        presenter={salesPresenter}
+        showStatusStrip={false}
+      />,
+    );
+    const toggle = () =>
+      screen.getByTestId("sales-quick-discount-order-toggle");
+
+    // 原来的「整单折扣」按钮与弹窗都没有了。
+    expect(screen.queryByTestId("sales-order-discount")).toBeNull();
+    expect(screen.queryByTestId("sales-order-discount-modal")).toBeNull();
+
+    await fireEvent(toggle(), "valueChange", true);
+    const amountKey = screen.getByTestId("sales-keypad-discount-amount");
+    expect(within(amountKey).getByText("整单")).toBeTruthy();
+    expect(flattenedStyle(amountKey)).toMatchObject({
+      backgroundColor: posColors.accentSoft,
+      borderColor: posColors.accent,
+    });
+    await pressKeypadKeys(screen, "sales-keypad", ["3"]);
+    await fireEvent.press(amountKey);
+    await waitFor(() =>
+      expect(cart.edits).toEqual([
+        { operation: "order-discount-amount", value: 300 },
+      ]),
+    );
+    await waitFor(() => expect(toggle().props.value).toBe(false));
+    expect(
+      within(screen.getByTestId("sales-keypad-discount-amount")).getByText(
+        "单行",
+      ),
+    ).toBeTruthy();
+    expect(
+      screen.getByTestId("sales-keypad-buffer").props.accessibilityValue,
+    ).toEqual({ text: "0" });
+
+    await fireEvent(toggle(), "valueChange", true);
+    await pressKeypadKeys(screen, "sales-keypad", ["1", "2", "decimal", "5"]);
+    await fireEvent.press(screen.getByTestId("sales-keypad-discount-percent"));
+    await waitFor(() =>
+      expect(cart.edits).toContainEqual({
+        operation: "order-discount-percent",
+        value: 1_250,
+      }),
+    );
+    await waitFor(() => expect(toggle().props.value).toBe(false));
+    // 整单折扣不碰单行方法。
+    expect(
+      cart.edits.filter((edit) => edit.operation.startsWith("line-")),
+    ).toEqual([]);
+
+    await fireEvent.press(screen.getByTestId("sales-clear-cart"));
+    expect(screen.getByTestId("sales-clear-cart-modal")).toBeTruthy();
+    await fireEvent.press(screen.getByTestId("sales-clear-cart-cancel"));
+    expect(cart.edits).toHaveLength(2);
+    await fireEvent.press(screen.getByTestId("sales-clear-cart"));
+    await fireEvent.press(screen.getByTestId("sales-clear-cart-confirm"));
+    expect(cart.edits).toEqual([
+      { operation: "order-discount-amount", value: 300 },
+      { operation: "order-discount-percent", value: 1_250 },
+      { operation: "clear-cart" },
+    ]);
+
+    salesPresenter.destroy();
+    await screen.unmount();
+  });
+
+  it("「无码商品」键用缓冲价加入：输入为空或 0 时置灰，有输入时显示金额，成功后清空缓冲", async () => {
     const cart = new ScreenCartPort(cartSnapshot(2_000));
     const addOpenItem = jest.fn(async (_unitPriceCents: number) => undefined);
     const salesPresenter = presenter(cart, {
@@ -3264,83 +4820,55 @@ describe("SalesScreen", () => {
         showStatusStrip={false}
       />,
     );
+    const openItemKey = () => screen.getByTestId("sales-keypad-open-item");
 
-    await fireEvent.press(screen.getByTestId("sales-open-item-button"));
-    expect(screen.getByTestId("sales-open-item-modal")).toBeTruthy();
-    await pressKeypadKeys(screen, "sales-open-item", [
-      "1",
-      "2",
-      "decimal",
-      "3",
-      "4",
-    ]);
-    await fireEvent.press(screen.getByTestId("sales-open-item-confirm"));
-    expect(addOpenItem).toHaveBeenCalledWith(1_234);
+    expect(within(openItemKey()).getByText("无码商品")).toBeTruthy();
+    expect(openItemKey().props.accessibilityState).toMatchObject({
+      disabled: true,
+    });
+    expect(flattenedStyle(openItemKey())).toMatchObject({
+      backgroundColor: posColors.yellowSoft,
+    });
+    await pressKeypadKeys(screen, "sales-keypad", ["0"]);
+    expect(openItemKey().props.accessibilityState).toMatchObject({
+      disabled: true,
+    });
+    await fireEvent.press(openItemKey());
+    expect(addOpenItem).not.toHaveBeenCalled();
 
-    await fireEvent.press(screen.getByTestId("sales-line-line-1"));
-    expect(screen.getByTestId("sales-line-edit-modal")).toBeTruthy();
+    await pressKeypadKeys(screen, "sales-keypad", ["clear", "3", "quick-50"]);
+    expect(openItemKey().props.accessibilityState).toMatchObject({
+      disabled: false,
+    });
+    expect(within(openItemKey()).getByText("$3.50")).toBeTruthy();
+    // 金额另起一行（上下两行布局），长金额不会把按钮撑出去。
+    expect(flattenedStyle(openItemKey())).toMatchObject({
+      flexDirection: "column",
+    });
     expect(
-      screen.getByTestId("sales-line-edit-value").props.onChangeText,
-    ).toBeUndefined();
-    expect(screen.queryByTestId("sales-line-edit-key-decimal")).toBeNull();
-    expect(screen.queryByTestId("sales-line-edit-key-quick-50")).toBeNull();
-    await pressKeypadKeys(screen, "sales-line-edit", ["3"]);
-    await fireEvent.press(screen.getByTestId("sales-line-edit-confirm"));
-
-    await fireEvent.press(screen.getByTestId("sales-line-line-1"));
-    await fireEvent.press(screen.getByTestId("sales-line-edit-price"));
-    await pressKeypadKeys(screen, "sales-line-edit", ["quick-99"]);
+      screen.getByTestId("sales-keypad-open-item-trailing"),
+    ).toHaveTextContent("$3.50");
     expect(
-      screen.getByTestId("sales-line-edit-value").props.accessibilityValue,
-    ).toEqual({ text: "20.99" });
-    await pressKeypadKeys(screen, "sales-line-edit", ["clear"]);
-    await pressKeypadKeys(screen, "sales-line-edit", ["8", "quick-50"]);
-    await fireEvent.press(screen.getByTestId("sales-line-edit-confirm"));
-
-    await fireEvent.press(screen.getByTestId("sales-line-line-1"));
-    await fireEvent.press(
-      screen.getByTestId("sales-line-edit-discount-amount"),
+      flattenedStyle(screen.getByTestId("sales-keypad-open-item-trailing")),
+    ).toMatchObject({ flexShrink: 1 });
+    await fireEvent.press(openItemKey());
+    await waitFor(() => expect(addOpenItem).toHaveBeenCalledWith(350));
+    await waitFor(() =>
+      expect(
+        screen.getByTestId("sales-keypad-buffer").props.accessibilityValue,
+      ).toEqual({ text: "0" }),
     );
-    await pressKeypadKeys(screen, "sales-line-edit", [
-      "1",
-      "decimal",
-      "2",
-      "5",
-    ]);
-    await fireEvent.press(screen.getByTestId("sales-line-edit-confirm"));
-
-    await fireEvent.press(screen.getByTestId("sales-line-line-1"));
-    await fireEvent.press(
-      screen.getByTestId("sales-line-edit-discount-percent"),
-    );
-    await pressKeypadKeys(screen, "sales-line-edit", [
-      "1",
-      "2",
-      "decimal",
-      "5",
-    ]);
-    await fireEvent.press(screen.getByTestId("sales-line-edit-confirm"));
-
-    expect(cart.edits).toEqual([
-      { operation: "line-quantity", lineId: "line-1", value: 3 },
-      { operation: "line-price", lineId: "line-1", value: 850 },
-      {
-        operation: "line-discount-amount",
-        lineId: "line-1",
-        value: 125,
-      },
-      {
-        operation: "line-discount-percent",
-        lineId: "line-1",
-        value: 1_250,
-      },
-    ]);
+    expect(openItemKey().props.accessibilityState).toMatchObject({
+      disabled: true,
+    });
+    // 不再弹无码商品输价窗。
+    expect(screen.queryByTestId("sales-open-item-modal")).toBeNull();
 
     salesPresenter.destroy();
     await screen.unmount();
   });
 
-  it("无码商品遇到终端取单恢复锁时在弹窗内引导前往挂单管理", async () => {
+  it("无码商品遇到终端取单恢复锁时在提示条引导前往挂单管理", async () => {
     const recoveryError = Object.assign(
       new Error("Terminal recall recovery must be resolved before editing the cart."),
       { code: "ACTIVE_PRICING_CART_TERMINAL_RECOVERY_REQUIRED" },
@@ -3364,19 +4892,141 @@ describe("SalesScreen", () => {
       />,
     );
 
-    await fireEvent.press(screen.getByTestId("sales-open-item-button"));
-    await pressKeypadKeys(screen, "sales-open-item", ["1"]);
-    await fireEvent.press(screen.getByTestId("sales-open-item-confirm"));
+    await pressKeypadKeys(screen, "sales-keypad", ["1"]);
+    await fireEvent.press(screen.getByTestId("sales-keypad-open-item"));
 
-    await waitFor(() =>
-      expect(
-        screen.getByTestId("sales-open-item-recovery-error").props.children,
-      ).toBe(
+    expect(
+      await screen.findByText(
         "此终端仍有一笔取单恢复未完成。请前往挂单管理，选择“恢复取单”或“退回待取”后再继续收银。",
       ),
-    );
+    ).toBeTruthy();
+    const target = screen.getByTestId("sales-line-target");
+    expect(within(target).getByText("取单恢复未完成")).toBeTruthy();
+    // 失败保留缓冲区。
+    expect(
+      screen.getByTestId("sales-keypad-buffer").props.accessibilityValue,
+    ).toEqual({ text: "1" });
     await fireEvent.press(
-      screen.getByTestId("sales-open-item-recovery-action"),
+      screen.getByTestId("sales-recovery-open-held-orders"),
+    );
+    expect(onOpenHeldOrders).toHaveBeenCalledTimes(1);
+    expect(salesPresenter.getState().errorCode).toBeNull();
+
+    salesPresenter.destroy();
+    await screen.unmount();
+  });
+
+  const RECOVERY_BANNER_ZH =
+    "此终端仍有一笔取单恢复未完成。请前往挂单管理，选择“恢复取单”或“退回待取”后再继续收银。";
+
+  it("终端待恢复时进入收银页即常驻横幅与挂单管理按钮，处理完后一起消失", async () => {
+    const cart = new ScreenCartPort(EMPTY_SALE_CART);
+    cart.terminalRecoveryRequired = true;
+    const salesPresenter = presenter(cart);
+    const onOpenHeldOrders = jest.fn();
+    const screen = await render(
+      <SalesScreen
+        locale="zh"
+        onOpenHeldOrders={onOpenHeldOrders}
+        presenter={salesPresenter}
+        showStatusStrip={false}
+      />,
+    );
+
+    // 没有任何扫码或加购动作，提示就已经在了。
+    expect(screen.getByText(RECOVERY_BANNER_ZH)).toBeTruthy();
+    expect(
+      within(screen.getByTestId("sales-line-target")).getByText(
+        "取单恢复未完成",
+      ),
+    ).toBeTruthy();
+    // 常驻横幅反映的是终端状态，没有可以关掉它的按钮。
+    expect(screen.queryByLabelText("关闭")).toBeNull();
+
+    await fireEvent.press(
+      screen.getByTestId("sales-recovery-open-held-orders"),
+    );
+    expect(onOpenHeldOrders).toHaveBeenCalledTimes(1);
+    expect(screen.getByText(RECOVERY_BANNER_ZH)).toBeTruthy();
+    expect(
+      screen.getByTestId("sales-recovery-open-held-orders"),
+    ).toBeTruthy();
+
+    await act(async () => {
+      cart.publishTerminalRecovery(false);
+    });
+    expect(screen.queryByText(RECOVERY_BANNER_ZH)).toBeNull();
+    expect(screen.queryByTestId("sales-recovery-open-held-orders")).toBeNull();
+
+    salesPresenter.destroy();
+    await screen.unmount();
+  });
+
+  it("扫码加购被终端恢复锁拒绝时显示与手点加购相同的横幅和按钮", async () => {
+    const cart = new ScreenCartPort(EMPTY_SALE_CART);
+    const salesPresenter = presenter(cart, {
+      workflow: {
+        ...workflow(),
+        async addByLookupCode() {
+          throw Object.assign(new Error("blocked"), {
+            code: "ACTIVE_PRICING_CART_TERMINAL_RECOVERY_REQUIRED",
+          });
+        },
+      },
+    });
+    const screen = await render(
+      <SalesScreen
+        locale="zh"
+        onOpenHeldOrders={jest.fn()}
+        presenter={salesPresenter}
+        showStatusStrip={false}
+      />,
+    );
+    expect(screen.queryByText(RECOVERY_BANNER_ZH)).toBeNull();
+
+    await act(async () => {
+      await salesPresenter.addScannedLookupCode("930000000001", "hid");
+    });
+
+    expect(screen.getByText(RECOVERY_BANNER_ZH)).toBeTruthy();
+    expect(
+      screen.getByTestId("sales-recovery-open-held-orders"),
+    ).toBeTruthy();
+
+    salesPresenter.destroy();
+    await screen.unmount();
+  });
+
+  it("待恢复状态下打开连续扫码相机，挂单管理按钮仍然可见", async () => {
+    const cart = new ScreenCartPort(EMPTY_SALE_CART);
+    cart.terminalRecoveryRequired = true;
+    const salesPresenter = presenter(cart);
+    const onOpenHeldOrders = jest.fn();
+    const screen = await render(
+      <SalesScreen
+        cameraScanner={{
+          active: true,
+          mode: "continuous",
+          scanner: {
+            acceptCameraText: jest.fn(() => true),
+            startCamera: jest.fn(async () => undefined),
+            stopCamera: jest.fn(async () => undefined),
+          },
+          onModeChange: jest.fn(),
+          onOpen: jest.fn(),
+          onClose: jest.fn(),
+          onScan: jest.fn(() => true),
+        }}
+        locale="zh"
+        onOpenHeldOrders={onOpenHeldOrders}
+        presenter={salesPresenter}
+        showStatusStrip={false}
+      />,
+    );
+
+    expect(screen.getByTestId("sales-camera-inline-slot")).toBeTruthy();
+    await fireEvent.press(
+      screen.getByTestId("sales-recovery-open-held-orders"),
     );
     expect(onOpenHeldOrders).toHaveBeenCalledTimes(1);
 
@@ -3384,7 +5034,52 @@ describe("SalesScreen", () => {
     await screen.unmount();
   });
 
-  it("无码商品单价超过 9999 时在弹窗内提示、保留键盘输入且不加入购物车", async () => {
+  it.each([
+    [
+      "zh",
+      "这是取回挂单的最后一件商品，不能单独删除或减到 0。请点“清空购物车”，挂单会退回挂单列表。",
+      "清空购物车",
+    ],
+    [
+      "en",
+      "This is the last item of a recalled sale, so it cannot be removed or reduced to zero. Use “Clear cart”; the sale returns to Held sales.",
+      "Clear cart",
+    ],
+  ] as const)(
+    "删取回挂单最后一行时用%s提示改用清空购物车",
+    async (locale, message, clearLabel) => {
+      class RecalledLastLineCart extends ScreenCartPort {
+        public override async removeLine(): Promise<void> {
+          throw Object.assign(new Error("recalled"), {
+            code: "ACTIVE_PRICING_CART_RECALLED_CART_CLEAR_REQUIRED",
+          });
+        }
+      }
+      const salesPresenter = presenter(
+        new RecalledLastLineCart(cartSnapshot(2_000)),
+      );
+      const screen = await render(
+        <SalesScreen
+          locale={locale}
+          presenter={salesPresenter}
+          showStatusStrip={false}
+        />,
+      );
+
+      await fireEvent.press(screen.getByTestId("sales-line-edit-remove"));
+
+      expect(await screen.findByText(message)).toBeTruthy();
+      // 提示里点名的按钮确实在这个页面上，且可点。
+      expect(
+        within(screen.getByTestId("sales-clear-cart")).getByText(clearLabel),
+      ).toBeTruthy();
+
+      salesPresenter.destroy();
+      await screen.unmount();
+    },
+  );
+
+  it("无码商品单价超过 9999 时提示、保留键盘输入且不加入购物车；改输入后提示消失", async () => {
     const cart = new ScreenCartPort(cartSnapshot(2_000));
     const addOpenItem = jest.fn(async (_unitPriceCents: number) => undefined);
     const salesPresenter = presenter(cart, {
@@ -3401,32 +5096,27 @@ describe("SalesScreen", () => {
       />,
     );
 
-    await fireEvent.press(screen.getByTestId("sales-open-item-button"));
-    await pressKeypadKeys(screen, "sales-open-item", ["1", "0", "0", "0", "0"]);
-    await fireEvent.press(screen.getByTestId("sales-open-item-confirm"));
+    await pressKeypadKeys(screen, "sales-keypad", ["1", "0", "0", "0", "0"]);
+    await fireEvent.press(screen.getByTestId("sales-keypad-open-item"));
 
-    await waitFor(() =>
-      expect(
-        screen.getByTestId("sales-open-item-price-error").props.children,
-      ).toBe("价格不能超过 9999。"),
-    );
+    expect(await screen.findByText("价格不能超过 9999。")).toBeTruthy();
     expect(addOpenItem).not.toHaveBeenCalled();
-    expect(screen.getByTestId("sales-open-item-modal")).toBeTruthy();
     expect(
-      screen.getByTestId("sales-open-item-price").props.accessibilityValue,
+      screen.getByTestId("sales-keypad-buffer").props.accessibilityValue,
     ).toEqual({ text: "10000" });
 
-    // 删一位就能直接重输：1000 在上限内，加入成功后提示消失。
-    await pressKeypadKeys(screen, "sales-open-item", ["backspace"]);
-    await fireEvent.press(screen.getByTestId("sales-open-item-confirm"));
+    // 删一位就能直接重输：提示随按键清掉；1000 在上限内，加入成功。
+    await pressKeypadKeys(screen, "sales-keypad", ["backspace"]);
+    expect(screen.queryByText("价格不能超过 9999。")).toBeNull();
+    await fireEvent.press(screen.getByTestId("sales-keypad-open-item"));
     await waitFor(() => expect(addOpenItem).toHaveBeenCalledWith(100_000));
-    expect(screen.queryByTestId("sales-open-item-price-error")).toBeNull();
+    expect(screen.queryByText("价格不能超过 9999。")).toBeNull();
 
     salesPresenter.destroy();
     await screen.unmount();
   });
 
-  it("购物车改价超过 9999 时在弹窗内提示、原行不变，关闭弹窗不残留提示", async () => {
+  it("购物车改价超过 9999 时提示、原行不变并保留输入，清除后不残留提示；恰好 9999 允许", async () => {
     const cart = new ScreenCartPort(cartSnapshot(2_000));
     const salesPresenter = presenter(cart);
     const screen = await render(
@@ -3438,8 +5128,7 @@ describe("SalesScreen", () => {
     );
 
     await fireEvent.press(screen.getByTestId("sales-line-line-1"));
-    await fireEvent.press(screen.getByTestId("sales-line-edit-price"));
-    await pressKeypadKeys(screen, "sales-line-edit", [
+    await pressKeypadKeys(screen, "sales-keypad", [
       "9",
       "9",
       "9",
@@ -3448,102 +5137,26 @@ describe("SalesScreen", () => {
       "0",
       "1",
     ]);
-    await fireEvent.press(screen.getByTestId("sales-line-edit-confirm"));
+    await fireEvent.press(screen.getByTestId("sales-keypad-price"));
 
-    await waitFor(() =>
-      expect(
-        screen.getByTestId("sales-line-edit-price-error").props.children,
-      ).toBe("Price cannot exceed 9999."),
-    );
+    expect(await screen.findByText("Price cannot exceed 9999.")).toBeTruthy();
     expect(cart.edits).toEqual([]);
     expect(
-      screen.getByTestId("sales-line-edit-value").props.accessibilityValue,
+      screen.getByTestId("sales-keypad-buffer").props.accessibilityValue,
     ).toEqual({ text: "9999.01" });
 
-    // 切到数量页签即清掉价格提示；关闭弹窗后主界面横幅也不残留。
-    await fireEvent.press(screen.getByTestId("sales-line-edit-quantity"));
-    expect(screen.queryByTestId("sales-line-edit-price-error")).toBeNull();
-    await fireEvent.press(screen.getByTestId("sales-line-edit-price"));
-    await pressKeypadKeys(screen, "sales-line-edit", ["1", "0", "0", "0", "0"]);
-    await fireEvent.press(screen.getByTestId("sales-line-edit-confirm"));
-    await waitFor(() =>
-      expect(screen.getByTestId("sales-line-edit-price-error")).toBeTruthy(),
-    );
-    await fireEvent.press(
-      screen.getByTestId("sales-line-edit-backdrop", {
-        includeHiddenElements: true,
-      }),
-    );
-    expect(screen.queryByTestId("sales-line-edit-modal")).toBeNull();
+    // 清除放弃这次输入：价格提示随之消失，不残留。
+    await pressKeypadKeys(screen, "sales-keypad", ["clear"]);
     expect(screen.queryByText("Price cannot exceed 9999.")).toBeNull();
     expect(cart.edits).toEqual([]);
 
-    // 恰好 9999 允许改价。
-    await fireEvent.press(screen.getByTestId("sales-line-line-1"));
-    await fireEvent.press(screen.getByTestId("sales-line-edit-price"));
-    await pressKeypadKeys(screen, "sales-line-edit", ["9", "9", "9", "9"]);
-    await fireEvent.press(screen.getByTestId("sales-line-edit-confirm"));
+    await pressKeypadKeys(screen, "sales-keypad", ["9", "9", "9", "9"]);
+    await fireEvent.press(screen.getByTestId("sales-keypad-price"));
     await waitFor(() =>
       expect(cart.edits).toEqual([
         { operation: "line-price", lineId: "line-1", value: 999_900 },
       ]),
     );
-
-    salesPresenter.destroy();
-    await screen.unmount();
-  });
-
-  it("整单快捷/手动折扣和清空购物车均要求明确确认", async () => {
-    const cart = new ScreenCartPort(cartSnapshot(2_000));
-    const salesPresenter = presenter(cart);
-    const screen = await render(
-      <SalesScreen
-        locale="en"
-        presenter={salesPresenter}
-        showStatusStrip={false}
-      />,
-    );
-
-    await fireEvent.press(screen.getByTestId("sales-order-discount"));
-    expect(screen.getByTestId("sales-order-discount-modal")).toBeTruthy();
-    await fireEvent.press(screen.getByTestId("sales-order-discount-2000"));
-
-    await fireEvent.press(screen.getByTestId("sales-order-discount"));
-    await fireEvent.press(screen.getByTestId("sales-order-discount-amount"));
-    expect(
-      screen.getByTestId("sales-order-edit-value").props.onChangeText,
-    ).toBeUndefined();
-    await pressKeypadKeys(screen, "sales-order-edit", [
-      "3",
-      "decimal",
-      "0",
-      "0",
-    ]);
-    await fireEvent.press(screen.getByTestId("sales-order-edit-confirm"));
-
-    await fireEvent.press(screen.getByTestId("sales-order-discount"));
-    await fireEvent.press(screen.getByTestId("sales-order-discount-percent"));
-    await pressKeypadKeys(screen, "sales-order-edit", [
-      "1",
-      "2",
-      "decimal",
-      "5",
-    ]);
-    await fireEvent.press(screen.getByTestId("sales-order-edit-confirm"));
-
-    await fireEvent.press(screen.getByTestId("sales-clear-cart"));
-    expect(screen.getByTestId("sales-clear-cart-modal")).toBeTruthy();
-    await fireEvent.press(screen.getByTestId("sales-clear-cart-cancel"));
-    expect(cart.edits).toHaveLength(3);
-
-    await fireEvent.press(screen.getByTestId("sales-clear-cart"));
-    await fireEvent.press(screen.getByTestId("sales-clear-cart-confirm"));
-    expect(cart.edits).toEqual([
-      { operation: "order-discount-quick", value: 2_000 },
-      { operation: "order-discount-amount", value: 300 },
-      { operation: "order-discount-percent", value: 1_250 },
-      { operation: "clear-cart" },
-    ]);
 
     salesPresenter.destroy();
     await screen.unmount();
@@ -3732,43 +5345,6 @@ describe("SalesScreen", () => {
       }),
     );
     expect(screen.queryByTestId("sales-cash-modal")).toBeNull();
-
-    await fireEvent.press(screen.getByTestId("sales-open-item-button"));
-    expect(screen.getByTestId("sales-open-item-modal")).toBeTruthy();
-    await fireEvent.press(
-      screen.getByTestId("sales-open-item-backdrop", {
-        includeHiddenElements: true,
-      }),
-    );
-    expect(screen.queryByTestId("sales-open-item-modal")).toBeNull();
-
-    await fireEvent.press(screen.getByTestId("sales-line-line-1"));
-    expect(screen.getByTestId("sales-line-edit-modal")).toBeTruthy();
-    await fireEvent.press(
-      screen.getByTestId("sales-line-edit-backdrop", {
-        includeHiddenElements: true,
-      }),
-    );
-    expect(screen.queryByTestId("sales-line-edit-modal")).toBeNull();
-
-    await fireEvent.press(screen.getByTestId("sales-order-discount"));
-    expect(screen.getByTestId("sales-order-discount-modal")).toBeTruthy();
-    await fireEvent.press(
-      screen.getByTestId("sales-order-discount-backdrop", {
-        includeHiddenElements: true,
-      }),
-    );
-    expect(screen.queryByTestId("sales-order-discount-modal")).toBeNull();
-
-    await fireEvent.press(screen.getByTestId("sales-order-discount"));
-    await fireEvent.press(screen.getByTestId("sales-order-discount-amount"));
-    expect(screen.getByTestId("sales-order-edit-modal")).toBeTruthy();
-    await fireEvent.press(
-      screen.getByTestId("sales-order-edit-backdrop", {
-        includeHiddenElements: true,
-      }),
-    );
-    expect(screen.queryByTestId("sales-order-edit-modal")).toBeNull();
 
     await fireEvent.press(screen.getByTestId("sales-clear-cart"));
     expect(screen.getByTestId("sales-clear-cart-modal")).toBeTruthy();

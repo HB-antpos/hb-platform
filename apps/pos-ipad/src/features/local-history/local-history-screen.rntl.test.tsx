@@ -3,7 +3,7 @@ import {
   fireEvent,
   render,
 } from "@testing-library/react-native";
-import { Dimensions, StyleSheet } from "react-native";
+import { Dimensions, Platform, StyleSheet } from "react-native";
 
 import {
   localHistoryText,
@@ -866,4 +866,67 @@ test("中文页面本地化付款摘要与订单状态", async () => {
   expect(order.props.accessibilityLabel).toContain("本机 #42");
   expect(order.props.accessibilityLabel).toContain("现金、银行卡");
   expect(order.props.accessibilityLabel).toContain("待同步");
+});
+
+test("BLE 扫码关键字：填入关键字框并立即按当前日期范围筛选；同一个码连扫两次（id 递增）会再次筛选", async () => {
+  const presenter = createPresenter();
+  const screen = await render(
+    <LocalHistoryScreen presenter={presenter} scannedKeyword={null} />,
+  );
+  presenter.setFilters.mockClear();
+
+  await screen.rerender(
+    <LocalHistoryScreen
+      presenter={presenter}
+      scannedKeyword={{ id: 1, value: "6E0F13AB" }}
+    />,
+  );
+  expect(presenter.setFilters).toHaveBeenCalledTimes(1);
+  expect(presenter.setFilters).toHaveBeenLastCalledWith(
+    expect.objectContaining({ keyword: "6E0F13AB" }),
+  );
+  expect(screen.getByTestId("local-history-keyword").props.value).toBe("6E0F13AB");
+  expect(presenter.refresh).toHaveBeenCalled();
+
+  // 重渲染（id 不变）不会重复筛选。
+  presenter.setFilters.mockClear();
+  await screen.rerender(
+    <LocalHistoryScreen
+      presenter={presenter}
+      scannedKeyword={{ id: 1, value: "6E0F13AB" }}
+    />,
+  );
+  expect(presenter.setFilters).not.toHaveBeenCalled();
+
+  // 同一个码再扫一次：id 递增，再次筛选。
+  await screen.rerender(
+    <LocalHistoryScreen
+      presenter={presenter}
+      scannedKeyword={{ id: 2, value: "6E0F13AB" }}
+    />,
+  );
+  expect(presenter.setFilters).toHaveBeenCalledTimes(1);
+});
+
+test("安卓平板：搜索框有键盘图标，App 内键盘改关键字并受长度上限约束，「应用筛选」键收起并查询", async () => {
+  const original = Platform.OS;
+  Platform.OS = "android";
+  try {
+    const presenter = createPresenter();
+    const screen = await render(<LocalHistoryScreen presenter={presenter} />);
+    expect(screen.queryByTestId("local-history-manual-keyboard-dock")).toBeNull();
+
+    await fireEvent.press(screen.getByTestId("local-history-keyword-keyboard"));
+    expect(screen.getByTestId("local-history-manual-keyboard-dock")).toBeTruthy();
+    expect(screen.getByTestId("local-history-keyword").props.showSoftInputOnFocus).toBe(false);
+    for (const key of ["9", "3", "0"]) {
+      await fireEvent.press(screen.getByTestId(`local-history-manual-keyboard-key-${key}`));
+    }
+    expect(screen.getByTestId("local-history-keyword").props.value).toBe("930");
+
+    await fireEvent.press(screen.getByTestId("local-history-manual-keyboard-key-search"));
+    expect(screen.queryByTestId("local-history-manual-keyboard-dock")).toBeNull();
+  } finally {
+    Platform.OS = original;
+  }
 });

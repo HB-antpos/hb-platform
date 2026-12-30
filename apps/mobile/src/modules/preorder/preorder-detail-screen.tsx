@@ -9,10 +9,7 @@ import {
   View,
 } from "react-native";
 import { type Href, useLocalSearchParams, useNavigation, useRouter } from "expo-router";
-import {
-  usePreventRemove,
-  type NavigationAction,
-} from "@react-navigation/native";
+import { usePreventRemove, type NavigationAction } from "expo-router/react-navigation";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Button,
@@ -526,7 +523,9 @@ export function PreorderDetailScreen() {
     if (!allowRemove || !pendingRemoveActionRef.current) return;
     const action = pendingRemoveActionRef.current;
     pendingRemoveActionRef.current = null;
-    navigation.dispatch(action);
+    // source 显式写回原值（多半是 undefined）：不写的话 SDK 58 会补上本页的 route key，
+    // 从底部导航「回工作台」放弃修改时，发给外层壳栈的动作找不到目标，页面原地不动。
+    navigation.dispatch({ ...action, source: action.source });
   }, [allowRemove, navigation]);
 
   const updatePackCount = useCallback((itemGuid: string, nextValue: string | number) => {
@@ -955,7 +954,7 @@ export function PreorderDetailScreen() {
           contentContainerStyle={styles.listContent}
           ListEmptyComponent={detail && !detail.items.length ? (
             <EmptyState title={t("detail.noItemsTitle")} description={t("detail.noItemsDescription")} />
-          ) : null}
+          ) : undefined}
         />
 
         {detail ? (

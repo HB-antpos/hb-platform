@@ -1,3 +1,4 @@
+using BlazorApp.Api.Features.TemporaryAccess;
 using BlazorApp.Shared.Constants;
 using BlazorApp.Shared.DTOs;
 using BlazorApp.Shared.Models;
@@ -87,6 +88,25 @@ namespace BlazorApp.Api.Controllers.React
 
             var result = await _priceTaskService!.MarkLabelsAsync(request, guard.Access!.ActorLabel);
             return Ok(ApiResponse<StorePriceUpdateTaskBatchResultDto>.OK(result, "处理完成"));
+        }
+
+        /// <summary>
+        /// 开着自动定价的商品不会生成改价任务，扫码发现该调价时走这里：只能更新成系统算出的价。
+        /// 与改价任务共用「价格更新」权限和前缀，店长临时授权的店员也能用，但只限授权的那家店。
+        /// </summary>
+        [HttpPost("price-update-tasks/apply-auto-price")]
+        public async Task<IActionResult> ApplyAutoPrice([FromBody] ApplyStoreProductAutoPriceDto request)
+        {
+            var guard = await GuardPriceTaskAccessAsync(request.StoreCode);
+            if (guard.Failure != null) return guard.Failure;
+
+            var result = await _service.ApplyAutoPriceAsync(
+                request,
+                guard.Access!.ActorLabel,
+                guard.Access.StoreCodes
+            );
+            await HidePurchasePricesAsync(result.Data);
+            return BuildMutationResult(result);
         }
 
         /// <summary>同步面板的数据：可同步到的目标分店及其当前价格。</summary>
@@ -218,6 +238,8 @@ namespace BlazorApp.Api.Controllers.React
                     SyncRetailPrice = request.SyncRetailPrice,
                     SyncDiscountRate = request.SyncDiscountRate,
                     SyncPurchasePrice = request.SyncPurchasePrice,
+                    SyncIsSpecialProduct = request.SyncIsSpecialProduct,
+                    CreatePriceTasks = request.CreatePriceTasks,
                     Mode = SyncModeConstants.Overwrite,
                     // 仓库商品同步其它分店时必须一并更新仓库价，否则其它分店扫码仍提示「是否同步仓库价格」。
                     SyncWarehouse = true,
@@ -285,6 +307,27 @@ namespace BlazorApp.Api.Controllers.React
                 if (!authorized.Succeeded)
                 {
                     return new PriceTaskGuard(null, Forbid());
+                }
+
+                // 靠店长临时授权进来的店员只能处理授权的那家店，不能顺带处理账号关联的其他分店。
+                var temporaryStoreCodes = TemporaryAccessRequest.FindStoreCodes(
+                    HttpContext,
+                    Permissions.StoreProducts.PriceUpdates
+                );
+                if (temporaryStoreCodes != null)
+                {
+                    access.StoreCodes = temporaryStoreCodes
+                        .Where(code =>
+                            access.StoreCodes == null
+                            || access.StoreCodes.Contains(code, StringComparer.OrdinalIgnoreCase))
+                        .ToList();
+                    if (
+                        requireStoreCode
+                        && !access.StoreCodes.Contains(storeCode!.Trim(), StringComparer.OrdinalIgnoreCase)
+                    )
+                    {
+                        return new PriceTaskGuard(null, Forbid());
+                    }
                 }
             }
 

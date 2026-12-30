@@ -11,7 +11,7 @@ import {
   ipadRollout,
   otaPolicy,
 } from "../api";
-import type { AppDownloadPlatform } from "../types";
+import type { AppDownloadPlatform, PosOtaPlatform } from "../types";
 import { getWpfReleases } from "../../wpf-versions/api";
 import type { WpfRelease } from "../../wpf-versions/types";
 import {
@@ -53,8 +53,21 @@ async function loadMobileOtaPolicy(
   return { ...otaPolicy(raw), ...readLaneAudit(raw) };
 }
 
-async function loadIpadOtaRollout(): Promise<AuditedIpadOtaRollout> {
-  const raw = await getUnwrapped("/pos-ipad/ota-rollout");
+async function getUnwrappedWithParams(
+  path: string,
+  params: Record<string, unknown>,
+) {
+  const response = await apiClient.get(path, { params });
+  return unwrapApiEnvelope<unknown>(response.data);
+}
+
+// 大屏收银 OTA 基线显式带 platform（ios = iPad / android = 安卓平板），不依赖后端缺省。
+async function loadIpadOtaRollout(
+  platform: PosOtaPlatform,
+): Promise<AuditedIpadOtaRollout> {
+  const raw = await getUnwrappedWithParams("/pos-ipad/ota-rollout", {
+    platform,
+  });
   return { ...ipadRollout(raw), ...readLaneAudit(raw) };
 }
 
@@ -76,10 +89,13 @@ async function loadHandheldPolicies(): Promise<AuditedHandheldPolicy[]> {
   }));
 }
 
-async function loadMobileAndroidNativePolicy() {
-  return normalizeMobileAndroidNativePolicy(
-    await getUnwrapped("/app-update-policies/mobile-android"),
-  );
+// 员工端安卓与安卓平板的原生最低构建号策略同一形状，只换路由。
+async function loadAndroidNativePolicy(
+  path:
+    | "/app-update-policies/mobile-android"
+    | "/app-update-policies/pos-ipad-android",
+) {
+  return normalizeMobileAndroidNativePolicy(await getUnwrapped(path));
 }
 
 async function loadNative(app: "mobile-ios" | "pos-ipad") {
@@ -117,14 +133,24 @@ async function loadAllWpfReleases(channel: "production" | "preview") {
 /** 每个数据源一条查询：单个接口失败只把自己的线路标 error，不拖垮整页。 */
 const SOURCES = [
   { id: "mobile-ios-native", load: () => loadNative("mobile-ios") },
-  { id: "mobile-android-native", load: loadMobileAndroidNativePolicy },
+  {
+    id: "mobile-android-native",
+    load: () => loadAndroidNativePolicy("/app-update-policies/mobile-android"),
+  },
   { id: "mobile-ios-ota", load: () => loadMobileOtaPolicy("ios") },
   { id: "mobile-android-ota", load: () => loadMobileOtaPolicy("android") },
   { id: "ipad-native", load: () => loadNative("pos-ipad") },
-  { id: "ipad-ota", load: loadIpadOtaRollout },
+  { id: "ipad-ota", load: () => loadIpadOtaRollout("ios") },
   { id: "handheld", load: loadHandheldPolicies },
   { id: "wpf-production", load: () => loadAllWpfReleases("production") },
   { id: "wpf-preview", load: () => loadAllWpfReleases("preview") },
+  // 安卓平板两条线路追加在末尾：前面各数据源的下标不变。
+  {
+    id: "android-pad-native",
+    load: () =>
+      loadAndroidNativePolicy("/app-update-policies/pos-ipad-android"),
+  },
+  { id: "android-pad-ota", load: () => loadIpadOtaRollout("android") },
 ] as const;
 
 function toSource<T>(query: UseQueryResult<unknown>): LaneSource<T> {
@@ -168,6 +194,8 @@ export function useReleaseOverview(): ReleaseOverviewResult {
     handheld: toSource(queries[6]),
     wpfProduction: toSource(queries[7]),
     wpfPreview: toSource(queries[8]),
+    androidPadNative: toSource(queries[9]),
+    androidPadOta: toSource(queries[10]),
   };
   const dataStamp = queries.map((query) => query.dataUpdatedAt).join(",");
   const errorStamp = queries.map((query) => query.errorUpdatedAt).join(",");

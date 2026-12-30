@@ -13,7 +13,7 @@ public sealed record HelpFaqSeedPlan(
 /// <summary>
 /// 把 help-faq-seed.json（嵌入资源）解析成可直接入库的行对象。
 /// 纯函数、无 I/O（嵌入资源读取除外），写库由迁移运行时完成，便于单测。
-/// 种子结构：{version:1, tabs:{pos:[Group], mobile:[Group]}}，与公开接口 tabs 完全同形。
+/// 种子结构：{version:1, tabs:{pos:[Group], tablet:[Group], mobile:[Group]}}，与公开接口 tabs 完全同形。
 /// </summary>
 public static class HelpFaqSeedImporter
 {
@@ -74,6 +74,7 @@ public static class HelpFaqSeedImporter
         var questionCodes = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
         AppendTab(HelpFaqTabs.Pos, tabs.Pos, nowUtc, groups, questions, questionCodes);
+        AppendTab(HelpFaqTabs.Tablet, tabs.Tablet, nowUtc, groups, questions, questionCodes);
         AppendTab(HelpFaqTabs.Mobile, tabs.Mobile, nowUtc, groups, questions, questionCodes);
 
         return new HelpFaqSeedPlan(groups, questions);

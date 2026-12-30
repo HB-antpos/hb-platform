@@ -18,6 +18,7 @@
     "POS 钱箱": "POS cash drawer",
     "POS 销售": "POS sales",
     "仓库管理": "Warehouse management",
+    "人脸比对": "Face matching",
     "促销管理": "Promotion management",
     "分店商品管理": "Store product management",
     "分店管理": "Store management",
@@ -35,6 +36,8 @@
     "排班考勤": "Rosters and attendance",
     "本地进货管理": "Local supplier invoices",
     "澳洲供应商": "Australian suppliers",
+    "群聊": "Group chat",
+    "邮件": "Mail",
     "用户管理": "User management",
     "系统管理": "System management",
     "角色管理": "Role management",
@@ -107,8 +110,8 @@
       "description": "View the payroll sheet and individual pay rates for the stores you can access."
     },
     "Attendance.Punch.AdjustManagedStore": {
-      "name": "Adjust clock-ins for managed stores",
-      "description": "In the app, add or correct clock-ins and clock-outs for staff at the stores you manage, taking effect straight away (this week, or last week on Monday and Tuesday). Store managers also need this to fix their own missed clock-ins without approval."
+      "name": "Enter and edit work time for managed stores",
+      "description": "In the app, enter or edit work time for staff at the stores you manage, taking effect straight away; original punches stay as they are (this week, or last week on Monday and Tuesday). Store managers also need this to change their own work time without approval."
     },
     "Attendance.Punch.Self": {
       "name": "Clock in and out",
@@ -194,6 +197,38 @@
       "name": "Manage device activation codes",
       "description": "Create and revoke one-time POS device activation codes for the stores you manage, on the web admin."
     },
+    "DeviceRegistration.DeviceAgent.BatteryAlert": {
+      "name": "Receive managed tablet battery alerts",
+      "description": "Receive the daily summary and urgent push alerts about managed Android tablet batteries (Device agent)."
+    },
+    "DeviceRegistration.DeviceAgent.ResetLockPassword": {
+      "name": "Reset managed tablet screen lock",
+      "description": "Remotely clear the screen lock on a managed Android tablet when staff have forgotten it, on the web admin."
+    },
+    "DeviceRegistration.DeviceAgent.ViewLocation": {
+      "name": "View managed tablet location",
+      "description": "See the location, connected Wi-Fi and public IP reported by managed Android tablets (Find device), on the web admin."
+    },
+    "DeviceRegistration.DeviceAgent.FindDevice": {
+      "name": "Find managed tablets",
+      "description": "Ask a managed Android tablet to report its location now, ring, or stop ringing (Find device), on the web admin."
+    },
+    "DeviceRegistration.DeviceAgent.TakePhoto": {
+      "name": "Take photos with managed tablets",
+      "description": "Have a managed Android tablet take one photo with each camera (Find device; a reason is required, at most 3 times per tablet every 24 hours), on the web admin."
+    },
+    "DeviceRegistration.DeviceAgent.ViewPhoto": {
+      "name": "View managed tablet photos",
+      "description": "View, download, hold or delete remote photos from managed Android tablets (Find device), on the web admin."
+    },
+    "DeviceRegistration.DeviceAgent.LostMode": {
+      "name": "Lost mode (managed tablets)",
+      "description": "Mark a managed Android tablet as lost (lock it, show a message, track its location often), view lost cases and mark it as found, on the web admin."
+    },
+    "DeviceRegistration.DeviceAgent.ViewLostPin": {
+      "name": "View lost tablet unlock PIN",
+      "description": "View the unlock PIN of a lost tablet's case, on the web admin. Every view is recorded."
+    },
     "DeviceRegistration.Manage": {
       "name": "Manage device registrations",
       "description": "Approve, update and manage POS device registrations on the web admin."
@@ -233,6 +268,10 @@
     "EmployeeProfiles.ReviewSensitiveManagedStore": {
       "name": "Review sensitive employee changes",
       "description": "In the app, review sensitive profile changes submitted by staff at the stores you manage."
+    },
+    "EmployeeProfiles.ReviewAvatarManagedStore": {
+      "name": "Review staff photos (managed stores)",
+      "description": "Review profile photos taken by staff and see who has none, under Staff > Photo review in the app and on the web profile maintenance page. Store managers review regular staff at the stores they manage. Admins review photos of managers and admins."
     },
     "EmployeeProfiles.ViewManagedStore": {
       "name": "View staff profiles (managed stores)",
@@ -338,6 +377,50 @@
       "name": "Manage POS settings",
       "description": "On the web admin (System > POS settings) and in the app (POS Settings), change global, store and device POS settings and push them to POS terminals. Only admins can change the global level."
     },
+    "PosMessages.View": {
+      "name": "View POS screen messages",
+      "description": "In the app (POS Screen Messages), view messages sent to store POS devices and each device's receipt."
+    },
+    "PosMessages.Send": {
+      "name": "Send POS screen messages",
+      "description": "In the app (POS Screen Messages), send messages to store POS devices and withdraw them."
+    },
+    "Mail.StoreUse": {
+      "name": "Use store mailbox",
+      "description": "Staff app Mail - read, reply and send from the mailbox of a store you manage (store managers: primary store only)"
+    },
+    "Mail.PersonalUse": {
+      "name": "Use personal work mailbox",
+      "description": "Staff app Mail - connect and use your own company mailbox; only you can see it"
+    },
+    "Mail.Manage": {
+      "name": "Manage store mailboxes",
+      "description": "Web admin Store Mailboxes - connect or disable store mailboxes and view the send log; cannot see mail content or personal mailboxes"
+    },
+    "Chat.Use": {
+      "name": "Use group chat",
+      "description": "In the app (Group Chat), see the groups you are in and send and read messages."
+    },
+    "Chat.ManageMembers": {
+      "name": "Manage group members",
+      "description": "In the app (Group Chat), add and remove people in groups you are in. Store managers can only add people from stores they manage."
+    },
+    "Chat.ManageStoreGroup": {
+      "name": "Manage the store group",
+      "description": "In the app (Group Chat), manage your store group: post announcements, mute everyone and withdraw other people's messages."
+    },
+    "Chat.Admin": {
+      "name": "Manage all group chats",
+      "description": "In the app (Group Chat), create and close groups, post in announcement groups, and view and manage every group. Does not allow listening to store intercom remotely."
+    },
+    "Chat.Intercom": {
+      "name": "Use store intercom",
+      "description": "In the app (Group Chat), use the intercom in your store group after clocking in. Also needs Use group chat."
+    },
+    "Chat.Call": {
+      "name": "Video and voice calls",
+      "description": "In the app (Group Chat), make video and voice calls to people in the same group, and receive theirs. Both people need this permission. Also needs Use group chat."
+    },
     "SalesOrders.View": {
       "name": "View POS orders",
       "description": "In the app, view POS orders, lines and invoices by store, date and order type."
@@ -367,12 +450,12 @@
       "description": "View the face and background images of face captures in the recent captures drawer on the web admin page /system/face-cameras. Images are sensitive biometric information and every view is logged. Granted separately from managing the cameras; the page itself also needs the manage permission."
     },
     "FaceMatch.Manage": {
-      "name": "Manage face matching",
-      "description": "On the web admin page /system/face-match: maintain per-store face matching profiles and their enablement prerequisites, record staff consent, enrol and withdraw staff enrolment photos, and view the face matching audit log (sensitive biometric information)."
+      "name": "Manage staff face enrollment",
+      "description": "On the web admin page /system/face-match: record staff consent, enrol and withdraw staff enrolment photos, and view the face matching audit log (sensitive biometric information). Store profiles are now managed by Manage face matching settings."
     },
-    "FaceMatch.Traffic.View": {
-      "name": "View face matching traffic statistics",
-      "description": "On the web admin page /system/face-match (Traffic tab): view per-store counts of captures, staff, unique visitors (estimate), repeats and low-quality captures. Counts only, no biometric information."
+    "FaceMatch.Settings.Manage": {
+      "name": "Manage face matching settings",
+      "description": "On the web admin page /system/face-match (Store profiles) and in the mobile app under Face matching > Settings: maintain each store's run mode, switches, auto-confirm threshold for hits, allowed subjects, time zone and compliance records, and run the enablement checks."
     },
     "FaceMatch.Unwelcome.Manage": {
       "name": "Manage unwelcome list",
@@ -383,8 +466,16 @@
       "description": "On the web admin page /system/face-match (Unwelcome list tab): approve entries onto the list. The approver must differ from the submitter, and entries in the Other category need two different approvers."
     },
     "FaceMatch.Unwelcome.Review": {
-      "name": "Review unwelcome list matches",
-      "description": "On the web admin page /system/face-match (Review tasks tab): receive possible-match alerts for assigned stores, compare the live capture and reference photo side by side, and decide whether they are the same person (sensitive biometric information, every view is logged)."
+      "name": "Review unwelcome-list matches",
+      "description": "On the web admin page /system/face-match (Review tasks tab) and in the mobile hit details: compare the live capture and reference photo side by side and decide whether they are the same person (sensitive biometric information, every view is logged). Includes viewing unwelcome-list matches."
+    },
+    "FaceMatch.Unwelcome.Hits.View": {
+      "name": "View unwelcome-list matches",
+      "description": "On the web admin page /system/face-match (Hits) and in the mobile app under Face matching > Hits: view the hit list and details for assigned stores, read-only (live capture and list reference photo; no names or incident details; sensitive biometric information, every image view is logged)."
+    },
+    "FaceMatch.Unwelcome.Notify": {
+      "name": "Receive unwelcome-list match alerts",
+      "description": "Mobile push notifications and the notification centre: receive an alert with a red count when a possible match appears at an assigned store. Includes viewing unwelcome-list matches."
     },
     "Permissions.PosTerminal.CashDrawer.Open": {
       "name": "Open cash drawer",
@@ -806,6 +897,10 @@
       "name": "View store products",
       "description": "View store product prices on the web admin and in the app's product pages."
     },
+    "StoreTraffic.View": {
+      "name": "View store traffic",
+      "description": "On the web admin page /pos-admin/store-traffic and in the mobile app's store traffic page: view counts for assigned stores such as visits, staff and estimated visitors. Counts only, no photos or biometric information."
+    },
     "Stores.Create": {
       "name": "Create stores",
       "description": "Create stores on the web admin."
@@ -901,6 +996,10 @@
     "Users.ResetStoreStaffPassword": {
       "name": "Reset store staff passwords",
       "description": "In the app's staff list, reset passwords for staff at your primary store and make them change it at their next login (not web user management)."
+    },
+    "Users.GrantTemporaryAccess": {
+      "name": "Grant temporary access",
+      "description": "In the app under Staff > staff details, give staff at stores you manage temporary features while they are on shift (product lookup, Prices & labels, Store packing), or take them back."
     },
     "Users.View": {
       "name": "View users",

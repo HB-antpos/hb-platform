@@ -12,6 +12,7 @@ import {
   LeftOutlined,
   LoadingOutlined,
   LockOutlined,
+  PictureOutlined,
   PlusOutlined,
   ReloadOutlined,
   RightOutlined,
@@ -54,7 +55,7 @@ import dayjs from 'dayjs'
 import 'dayjs/locale/en-gb'
 import isoWeek from 'dayjs/plugin/isoWeek'
 import { cloneElement, lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import type { CSSProperties, DragEvent, ReactElement } from 'react'
+import type { CSSProperties, DragEvent, ReactElement, ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useLocation, useSearchParams } from 'react-router-dom'
 import { useAttendancePendingCount } from '../../../layout/attendancePendingBadge'
@@ -118,10 +119,12 @@ import {
   insertAttendanceWeekday,
   buildAttendanceMealPaySummary,
   splitExceptionDuration,
+  getSharedDeviceAccountCount,
 } from './attendanceRecordLogic'
 import type { LocalPunchAdjustmentPreview } from './attendanceRecordLogic'
 import AttendanceLocationTrajectoryMap from './AttendanceLocationTrajectoryMap'
 import AttendancePayrollSettingsFields from './AttendancePayrollSettingsFields'
+import AttendanceTimingRulesPanel from './AttendanceTimingRulesPanel'
 import BatchScheduleModal from './BatchScheduleModal'
 import type { BatchModalDay, BatchModalInitial, BatchModalUser } from './BatchScheduleModal'
 import DeletedSchedulesDrawer from './DeletedSchedulesDrawer'
@@ -149,9 +152,12 @@ import type { DragSource, DropVerdict } from './scheduleDragLogic'
 import LandscapeShell, { releaseLandscape, tryLockLandscape, usePhoneEnvironment } from './LandscapeShell'
 import { getShellMode, nextAutoDismissed } from './phoneShellLogic'
 import StorePicker from './StorePicker'
+import WeekPresetButtons from './WeekPresetButtons'
 import {
   ALL_STORES_TOKEN,
   STORAGE_KEYS,
+  STORE_SIDEBAR_DOCK_MIN_WIDTH,
+  STORE_SIDEBAR_TABLE_DOCK_MIN_WIDTH,
   getBrowserStorage,
   getRelativeWeekOffset,
   parseRecentStores,
@@ -165,12 +171,25 @@ import {
 import type { SidebarPreference } from './storePickerLogic'
 import { FALLBACK_STAFF_COLOR, assignStaffColors } from './staffColorLogic'
 import type { StaffColor } from './staffColorLogic'
-import { readStaffNameMode, resolveStaffNames, writeStaffNameMode } from './staffNameLogic'
+import { mergeStaffNameSources, readStaffNameMode, resolveStaffNames, writeStaffNameMode } from './staffNameLogic'
 import type { StaffNameMode, StaffNameSource } from './staffNameLogic'
+import { MealIcon, MealMarkBadge } from './MealMarkBadge'
+import ScheduleExportModal from './ScheduleExportModal'
+import { buildScheduleExportModel, exportFileName } from './scheduleExportLogic'
+import type { ExportOptions } from './scheduleExportLogic'
+import { getMealMark } from './mealMarkLogic'
+import {
+  buildEmployeeOptions,
+  matchesEmployeeKeyword,
+  resolveEmployeeCell,
+  splitHighlight,
+  toStaffNameSource,
+} from './employeeFilterLogic'
+import type { EmployeeOption } from './employeeFilterLogic'
 import WeekBoard from './WeekBoard'
 import type { WeekBoardDay, WeekBoardDayDrop, WeekBoardLegendItem } from './WeekBoard'
 import { buildStaffLegend, findAvailableUnscheduled, groupSchedulesByDay, matchStaffKeyword, summarizeDayList } from './weekBoardLogic'
-import { formatHours, getScheduleHours, summarizeSchedules } from './weekSummaryLogic'
+import { formatHours, summarizeSchedules } from './weekSummaryLogic'
 import './scheduleCellEditor.css'
 import {
   buildAvailabilityIndex,
@@ -197,10 +216,11 @@ dayjs.extend(isoWeek)
 // 用餐未休息加工时等新增文案放页面级消息文件，随页面懒加载，不占首屏 i18n 包。
 registerPageMessages({ zh: scheduleAttendanceMessagesZh, en: scheduleAttendanceMessagesEn })
 
-type TabKey = 'schedules' | 'records' | 'review' | 'availability' | 'punches' | 'holidays' | 'settings'
+type TabKey = 'schedules' | 'records' | 'review' | 'availability' | 'punches' | 'locationAnomalies' | 'holidays' | 'settings'
 
 // 考勤审核整页作为「考勤记录」后面的子标签：首次切到该标签才加载代码，不进排班页首屏包。
 const AttendanceReviewPanel = lazy(() => import('../AttendanceReview'))
+const LocationAnomaliesPanel = lazy(() => import('./LocationAnomaliesPanel'))
 const REVIEW_TAB_QUERY = 'review'
 const SCHEDULE_ATTENDANCE_PATH = '/pos-admin/schedule-attendance'
 
@@ -399,6 +419,23 @@ export default function ScheduleAttendancePage() {
   const [activeTab, setActiveTab] = useState<TabKey>(() => (
     canReviewTab && (wantsReviewTab || !canViewSchedulePart) ? 'review' : 'schedules'
   ))
+  // 页签 → 所需权限：没有权限的页签直接不渲染（而不是点进去才被接口 403）。
+  // 每一项都与该页签数据接口的后端授权一一对应：
+  //   records / punches → Attendance.Punch.ViewManagedStore；availability → Attendance.Availability.ViewManagedStore；
+  //   locationAnomalies → Attendance.Admin.View（含员工打卡坐标，只给管理员）；
+  //   holidays → Attendance.Holiday.ViewStore；settings → 迟到早退规则店长可看（Attendance.Schedule.ViewStore），
+  //   其余设置仍要 Attendance.Settings.Edit（读写同一个码），没有该码时页签里只显示规则。
+  // 未列出的页签（周排班）只要能进本页即可显示。
+  const scheduleTabPermissions: Partial<Record<TabKey, boolean>> = {
+    records: access.canViewAttendancePunches,
+    availability: access.canViewAttendanceAvailability,
+    punches: access.canViewAttendancePunches,
+    locationAnomalies: access.canViewAttendanceLocationAnomalies,
+    holidays: access.canViewAttendanceHoliday,
+    settings: access.canEditAttendanceSettings || canViewSchedulePart,
+  }
+  // 当前停留的页签是否仍有权限：权限变化（重新登录 / 换账号）后要回落，同时挡住对已隐藏页签的数据请求。
+  const isActiveTabPermitted = scheduleTabPermissions[activeTab] ?? true
   const [storeOptions, setStoreOptions] = useState<{ label: string; value: string }[]>([])
   const [storeCode, setStoreCode] = useState<string | undefined>()
   // 分店侧栏：最近使用、展开偏好按浏览器记住（只是便利功能，存储不可用时照常工作）
@@ -411,7 +448,10 @@ export default function ScheduleAttendancePage() {
   const [cardWidth, setCardWidth] = useState(0)
   const cardRef = useRef<HTMLDivElement>(null)
   const storeRestoredRef = useRef(false)
+  // 考勤记录 / 员工可用时间 / 打卡记录页签按员工筛选：值是 userGuid，名单来自左侧选中分店的在职员工
   const [userGuid, setUserGuid] = useState<string | undefined>()
+  // 员工下拉里正在输入的关键字：用来把命中的字标蓝、统计「命中 / 总人数」
+  const [employeeSearchText, setEmployeeSearchText] = useState('')
   // 周排班页的员工搜索：员工已一次性加载，姓名只在本地过滤，不再带进接口查询
   const [staffKeyword, setStaffKeyword] = useState('')
   // 点图例选中要高亮的员工（可多选）；搜索框命中的人同样高亮
@@ -432,6 +472,8 @@ export default function ScheduleAttendancePage() {
   const [storeUsersLoading, setStoreUsersLoading] = useState(false)
   // 21 岁以下员工的周岁（userGuid → 岁），来自考勤员工接口；排班表姓名旁显示年龄角标（青少年时薪按年龄计，排班也要留意工时）
   const [employeeAges, setEmployeeAges] = useState<Map<string, number>>(new Map())
+  // 可排班员工（店员 + 店长）的姓名原料：员工管理列表不含其他店长，看板上店长的昵称靠它补全
+  const [employeeNameSources, setEmployeeNameSources] = useState<StaffNameSource[]>([])
   const [scheduleHolidays, setScheduleHolidays] = useState<AttendanceStoreHolidayDto[]>([])
   const [scheduleHolidaysLoading, setScheduleHolidaysLoading] = useState(false)
   const [availability, setAvailability] = useState<ListState<AttendanceAvailabilityDto>>(initialListState)
@@ -459,6 +501,8 @@ export default function ScheduleAttendancePage() {
   const [previewPayloadSnapshot, setPreviewPayloadSnapshot] = useState<string | null>(null)
   const [adjustmentModalOpen, setAdjustmentModalOpen] = useState(false)
   const [mapPreview, setMapPreview] = useState<AttendanceMapPreview | null>(null)
+  // 「位置异常」面板自己按分店和日期取数；工具栏的刷新按钮靠这个计数触发它重新加载
+  const [locationAnomalyRefreshKey, setLocationAnomalyRefreshKey] = useState(0)
   const [sampleDrawerOpen, setSampleDrawerOpen] = useState(false)
   const [sampleLoading, setSampleLoading] = useState(false)
   const [trajectoryResult, setTrajectoryResult] = useState<ReturnType<typeof buildAttendanceLocationTrajectory> | null>(null)
@@ -470,6 +514,9 @@ export default function ScheduleAttendancePage() {
   const [publishing, setPublishing] = useState(false)
   const [syncingHolidays, setSyncingHolidays] = useState(false)
   const [deletedSchedulesOpen, setDeletedSchedulesOpen] = useState(false)
+  const [exportOpen, setExportOpen] = useState(false)
+  // 考勤审核：各店在所选周内的待审数（审核面板算好后回传），只在审核页签显示在分店侧栏上
+  const [reviewStoreCounts, setReviewStoreCounts] = useState<Readonly<Record<string, number>>>({})
   const [holidayForm] = Form.useForm<HolidayFormValues>()
   const [batchHolidayForm] = Form.useForm<BatchHolidayFormValues>()
   const [adjustmentForm] = Form.useForm<PunchAdjustmentFormValues>()
@@ -656,10 +703,19 @@ export default function ScheduleAttendancePage() {
     }
   }, [access.canViewAttendancePunches, queryParams, records.page, records.pageSize, shouldSkipVisibleStoreQuery, t])
 
+  // 员工名单当前对应哪家分店（'' ＝ 没选分店）：其它页签的员工筛选据此判断要不要重新加载，已加载过的分店不重复请求
+  const storeUsersKeyRef = useRef<string | null>(null)
+  // 请求编号：快速换店时，旧分店的响应不能覆盖新分店的名单
+  const storeUsersRequestRef = useRef(0)
+
   const loadStoreUsers = useCallback(async () => {
+    const requestId = ++storeUsersRequestRef.current
+    storeUsersKeyRef.current = storeCode ?? ''
     if (!storeCode || !canViewStoreCode(storeCode)) {
       setStoreUsers([])
       setEmployeeAges(new Map())
+      setEmployeeNameSources([])
+      setStoreUsersLoading(false)
       return
     }
 
@@ -676,15 +732,27 @@ export default function ScheduleAttendancePage() {
           return []
         }),
       ])
+      if (requestId !== storeUsersRequestRef.current) return // 期间换了分店，丢弃旧响应
       setStoreUsers(result.items)
       setEmployeeAges(new Map(employees.flatMap((employee) => (employee.age == null ? [] : [[employee.userGuid, employee.age] as const]))))
+      setEmployeeNameSources(employees.map((employee) => ({
+        userGuid: employee.userGuid,
+        username: employee.username,
+        fullName: employee.fullName,
+        givenName: employee.givenName,
+        familyName: employee.familyName,
+        nickname: employee.nickname,
+      })))
     } catch (error) {
       console.error(error)
+      if (requestId !== storeUsersRequestRef.current) return
+      storeUsersKeyRef.current = null // 加载失败：下次切回员工筛选页签时允许再试
       message.error(t('posAdmin.scheduleAttendance.messages.loadStoreUsersFailed'))
       setStoreUsers([])
       setEmployeeAges(new Map())
+      setEmployeeNameSources([])
     } finally {
-      setStoreUsersLoading(false)
+      if (requestId === storeUsersRequestRef.current) setStoreUsersLoading(false)
     }
   }, [canViewStoreCode, storeCode, t])
 
@@ -823,6 +891,8 @@ export default function ScheduleAttendancePage() {
   }, [settingsForm, t])
 
   const loadActiveTab = useCallback((page = 1) => {
+    // 当前页签已无权限（等待下面的回落 effect 切走）时不发请求，避免无谓的 403 与「加载失败」提示
+    if (!isActiveTabPermitted) return
     if (activeTab === 'schedules') {
       void loadSchedules(page)
       void loadStoreUsers()
@@ -834,8 +904,8 @@ export default function ScheduleAttendancePage() {
     if (activeTab === 'availability') void loadAvailability(page)
     if (activeTab === 'punches') void loadPunches(page)
     if (activeTab === 'holidays') void loadHolidays(page)
-    if (activeTab === 'settings') void loadSettings()
-  }, [access.canViewAttendancePunches, activeTab, loadAvailability, loadHolidays, loadPunches, loadRecords, loadScheduleHolidays, loadSchedules, loadSettings, loadStoreUsers, loadWeekAvailability, loadWeekPunches])
+    if (activeTab === 'settings' && access.canEditAttendanceSettings) void loadSettings()
+  }, [access.canEditAttendanceSettings, access.canViewAttendancePunches, activeTab, isActiveTabPermitted, loadAvailability, loadHolidays, loadPunches, loadRecords, loadScheduleHolidays, loadSchedules, loadSettings, loadStoreUsers, loadWeekAvailability, loadWeekPunches])
 
   useEffect(() => {
     if (visibleStoreCodes !== null) {
@@ -863,6 +933,11 @@ export default function ScheduleAttendancePage() {
   }, [storage, storeCode, storeOptions])
 
   const selectStore = useCallback((code: string | undefined) => {
+    // 员工筛选的名单跟着分店走：换到另一家店时，上一家店选的员工要一并清掉（同一次渲染里更新，只会查询一次）
+    if (code !== storeCode && userGuid) {
+      setUserGuid(undefined)
+      message.info(t('posAdmin.scheduleAttendance.employeeFilter.storeChanged'))
+    }
     setStoreCode(code)
     setStorePopoverOpen(false)
     safeStorageSet(storage, STORAGE_KEYS.lastStore, code ?? ALL_STORES_TOKEN)
@@ -872,7 +947,7 @@ export default function ScheduleAttendancePage() {
       safeStorageSet(storage, STORAGE_KEYS.recentStores, JSON.stringify(next))
       return next
     })
-  }, [storage])
+  }, [storage, storeCode, t, userGuid])
 
   const setSidebarDock = useCallback((next: Exclude<SidebarPreference, null>) => {
     setSidebarPreference(next)
@@ -880,7 +955,8 @@ export default function ScheduleAttendancePage() {
     safeStorageSet(storage, STORAGE_KEYS.sidebarDock, next)
   }, [storage])
 
-  // 卡片宽度决定侧栏默认展开还是收起（7 天要一屏放下）；先同步量一次，避免首屏先收起再展开的闪动
+  // 卡片宽度决定侧栏默认展开还是收起；先同步量一次，避免首屏先收起再展开的闪动。
+  // 周排班要 7 天一屏放下，阈值高；其它页签是可横向滚动的表格，阈值放宽（见 storePickerLogic）。
   useLayoutEffect(() => {
     const node = cardRef.current
     if (!node) return
@@ -891,28 +967,38 @@ export default function ScheduleAttendancePage() {
     return () => observer.disconnect()
   }, [])
 
-  // 考勤审核页签自带分店筛选，不显示分店侧栏 / 按钮
-  const storeSidebarDocked = activeTab !== 'review' && shouldDockSidebar({
+  // 分店侧栏作用于所有页签（含考勤审核：审核面板改由侧栏选店，不再自带分店下拉）
+  const storeSidebarDocked = shouldDockSidebar({
     phone: phoneEnv.phone,
     storeCount: storeOptions.length,
     containerWidth: cardWidth,
     preference: sidebarPreference,
+    dockMinWidth: activeTab === 'schedules' ? STORE_SIDEBAR_DOCK_MIN_WIDTH : STORE_SIDEBAR_TABLE_DOCK_MIN_WIDTH,
   })
   const currentWeekStart = getIsoWeekStart(dayjs()).format('YYYY-MM-DD')
   const relativeWeek = getRelativeWeekOffset(weekStart.format('YYYY-MM-DD'), currentWeekStart)
 
+  // userGuid 也算触发条件：员工下拉选中 / 清除后立即按该员工查询（周排班不用 userGuid，它只会在其它页签里变化）
   useEffect(() => {
     loadActiveTab(1)
-  }, [activeTab, storeCode, dateRange, selectedWeek])
+  }, [activeTab, storeCode, dateRange, selectedWeek, userGuid])
+
+  // 员工筛选下拉要用分店名单：周排班页签在 loadActiveTab 里加载，其它页签按分店加载一次，已加载过的分店不重复请求
+  useEffect(() => {
+    if (activeTab !== 'records' && activeTab !== 'availability' && activeTab !== 'punches') return
+    if (storeUsersKeyRef.current === (storeCode ?? '')) return
+    void loadStoreUsers()
+  }, [activeTab, loadStoreUsers, storeCode])
 
   // 切页签 / 换分店 / 换周后，上一张表里的编辑浮层已经没有意义，直接收起
   useEffect(() => {
     setEditingCell(null)
   }, [activeTab, storeCode, selectedWeek])
 
+  // 停留的页签失去权限（含考勤记录 / 打卡记录 / 员工可用时间 / 公共假期 / 考勤设置）时回落到周排班
   useEffect(() => {
-    if (activeTab === 'records' && !access.canViewAttendancePunches) setActiveTab('schedules')
-  }, [access.canViewAttendancePunches, activeTab])
+    if (!isActiveTabPermitted) setActiveTab('schedules')
+  }, [isActiveTabPermitted])
 
   // 旧地址 /pos-admin/attendance-review 重定向到 ?tab=review：本页已挂载（保活）时也要切过去。
   useEffect(() => {
@@ -937,6 +1023,25 @@ export default function ScheduleAttendancePage() {
   }
 
   // 子标签上的待审数（侧栏「排班考勤」角标同源）；只在本页处于前台时拉取，避免保活缓存期间重复请求。
+  // 考勤审核与考勤记录共用一个日期范围；范围被清空时审核按本周看（审核面板必须有范围）
+  const reviewRange = useMemo<[Dayjs, Dayjs]>(
+    () => dateRange ?? [getIsoWeekStart(dayjs()), getIsoWeekEnd(dayjs())],
+    [dateRange],
+  )
+  // 侧栏角标只在考勤审核页签出现：各店本期待审数，「全部分店」一项是合计
+  const storeBadges = useMemo<Record<string, ReactNode> | undefined>(() => {
+    if (activeTab !== 'review') return undefined
+    const badges: Record<string, ReactNode> = {}
+    let total = 0
+    Object.entries(reviewStoreCounts).forEach(([code, count]) => {
+      if (count <= 0) return
+      total += count
+      badges[code] = <Badge count={count} overflowCount={99} size="small" />
+    })
+    if (total > 0) badges[ALL_STORES_TOKEN] = <Badge count={total} overflowCount={99} size="small" />
+    return badges
+  }, [activeTab, reviewStoreCounts])
+
   const pendingReviewCount = useAttendancePendingCount(
     canReviewTab && location.pathname === SCHEDULE_ATTENDANCE_PATH,
     location.pathname,
@@ -954,6 +1059,43 @@ export default function ScheduleAttendancePage() {
   const punchStatusTag = (value: AttendancePunchStatus) => {
     const color = value === 'Normal' || value === 'Approved' ? 'green' : value === 'PendingApproval' ? 'orange' : 'red'
     return <Tag color={color}>{statusLabel('punch', value)}</Tag>
+  }
+
+  // 共用设备标记：同一台手机近期登录过多个账号，提示店长核实是否有人登录同事账号代打卡。
+  // 只是复核线索，不改打卡状态、不拦截；账号数不足 2 或后端没返回时不显示。
+  // 提示里逐个列出账号，叫法与员工列一致（跟「昵称 / 全名」开关走，括号里补另一种叫法）。
+  const sharedDeviceTag = (record: AttendancePunchDto) => {
+    const accountCount = getSharedDeviceAccountCount(record)
+    if (accountCount === undefined) return null
+    return (
+      <Tooltip
+        title={(
+          <>
+            <div>{t('posAdmin.scheduleAttendance.deviceFlag.sharedTip', { count: accountCount })}</div>
+            {record.sharedDeviceAccounts?.length ? (
+              <div style={{ marginTop: 8 }}>
+                <div>{t('posAdmin.scheduleAttendance.deviceFlag.sharedAccounts')}</div>
+                {record.sharedDeviceAccounts.map((account) => {
+                  const display = resolveEmployeeDisplay(account.userGuid, account)
+                  return (
+                    <div key={account.userGuid}>
+                      {'• '}
+                      {display.alt
+                        ? t('posAdmin.scheduleAttendance.deviceFlag.sharedAccountName', { name: display.primary, alt: display.alt.name })
+                        : display.primary}
+                    </div>
+                  )
+                })}
+              </div>
+            ) : null}
+          </>
+        )}
+      >
+        <Tag color="orange" icon={<WarningOutlined />}>
+          {t('posAdmin.scheduleAttendance.deviceFlag.shared')}
+        </Tag>
+      </Tooltip>
+    )
   }
 
   const holidayStatusTag = (value: AttendanceHolidayBusinessStatus) => {
@@ -1324,13 +1466,6 @@ export default function ScheduleAttendancePage() {
     }
   }
 
-  const userCell = (record: { userName?: string; userGuid?: string; applicantName?: string; applicantUserGuid?: string }) => (
-    <Space direction="vertical" size={0}>
-      <Typography.Text>{record.userName || record.applicantName || '--'}</Typography.Text>
-      <Typography.Text type="secondary" style={{ fontSize: 12 }}>{record.userGuid || record.applicantUserGuid || '--'}</Typography.Text>
-    </Space>
-  )
-
   const handlePublishWeek = async () => {
     if (!storeCode) {
       message.warning(t('posAdmin.scheduleAttendance.messages.selectStoreBeforePublish'))
@@ -1420,24 +1555,18 @@ export default function ScheduleAttendancePage() {
   }, [storeUsers, weekSchedules])
   // nameOf＝全名：员工颜色、搜索、弹窗 / 选人下拉都用它，保证切换开关不换色、不选错人
   const nameOf = useCallback((userGuid: string) => userNameMap.get(userGuid) ?? userGuid, [userNameMap])
-  // 看板显示名的原料：在职员工带昵称 / 名 / 姓；只有班次、没有员工资料的人（如已离职）只有全名
-  const nameSources = useMemo<StaffNameSource[]>(() => {
-    const list: StaffNameSource[] = storeUsers.map((user) => ({
-      userGuid: user.userGuid,
-      username: user.username,
-      fullName: user.fullName,
-      givenName: user.givenName,
-      familyName: user.familyName,
-      nickname: user.nickname,
-    }))
-    const known = new Set(storeUsers.map((user) => user.userGuid))
-    weekSchedules.forEach((schedule) => {
-      if (known.has(schedule.userGuid)) return
-      known.add(schedule.userGuid)
-      list.push({ userGuid: schedule.userGuid, fullName: schedule.userName })
-    })
-    return list
-  }, [storeUsers, weekSchedules])
+  // rosterSources＝当前分店的名单（带昵称 / 名 / 姓），按优先级合并：员工管理列表（店员）→ 可排班员工
+  // （含店长，员工管理列表会剔除其他店长）。周排班看板和其它页签的员工筛选 / 员工列共用，
+  // 这样店长打卡也能显示名字，员工下拉里也找得到店长。
+  const rosterSources = useMemo<StaffNameSource[]>(
+    () => mergeStaffNameSources(storeUsers.map(toStaffNameSource), employeeNameSources),
+    [employeeNameSources, storeUsers],
+  )
+  // 看板显示名的原料：名单之外再补「只有班次、没有员工资料的人」（如已离职，只有全名）
+  const nameSources = useMemo<StaffNameSource[]>(() => mergeStaffNameSources(
+    rosterSources,
+    weekSchedules.map((schedule) => ({ userGuid: schedule.userGuid, fullName: schedule.userName })),
+  ), [rosterSources, weekSchedules])
   // 昵称模式的显示名（昵称 → 名 → 全名 → 登录名，重名时自动区分）；全名模式直接用 userNameMap
   const nicknameNames = useMemo(() => resolveStaffNames(nameSources, 'nickname'), [nameSources])
   // boardNameOf＝看板（图例、班次卡片、同一天的排序）当前显示的名字
@@ -1445,6 +1574,125 @@ export default function ScheduleAttendancePage() {
     (userGuid: string) => (staffNameMode === 'nickname' ? nicknameNames : userNameMap).get(userGuid) ?? userGuid,
     [nicknameNames, staffNameMode, userNameMap],
   )
+
+  // ===== 员工筛选与员工列（考勤记录 / 员工可用时间 / 打卡记录页签）=====
+  // 只用当前分店的在职名单，不掺周排班里的班次：这几个页签的数据和周排班看板不是同一周、同一批人。
+  // 显示口径（昵称 → 名 → 全名，重名自动区分）与周排班看板一致，开关也是同一个。
+  const rosterByGuid = useMemo(() => new Map(rosterSources.map((source) => [source.userGuid, source])), [rosterSources])
+  const rosterNicknameNames = useMemo(() => resolveStaffNames(rosterSources, 'nickname'), [rosterSources])
+  const employeeOptions = useMemo<EmployeeOption[]>(() => buildEmployeeOptions(rosterSources, staffNameMode), [rosterSources, staffNameMode])
+  const employeeMatchCount = useMemo(
+    () => employeeOptions.filter((option) => matchesEmployeeKeyword(option.search, employeeSearchText)).length,
+    [employeeOptions, employeeSearchText],
+  )
+  // 把命中搜索关键字的字标蓝
+  const highlightEmployeeText = (text: string) => splitHighlight(text, employeeSearchText).map((segment, index) => (
+    segment.match ? <mark key={index}>{segment.text}</mark> : <span key={index}>{segment.text}</span>
+  ))
+
+  // 某个人当前该显示什么名字：员工列和「共用设备」提示共用，保证同一个人两处叫法一致。
+  const resolveEmployeeDisplay = (
+    guid: string,
+    record: { userName?: string; userNickname?: string; userGivenName?: string },
+  ) => resolveEmployeeCell({
+    userGuid: guid,
+    mode: staffNameMode,
+    source: rosterByGuid.get(guid),
+    nicknameName: rosterNicknameNames.get(guid),
+    recordName: record.userName,
+    recordNickname: record.userNickname,
+    recordGivenName: record.userGivenName,
+  })
+
+  // 员工列：第一行显示名（昵称 / 全名跟开关走），第二行灰字补另一种叫法；完整 GUID 收进悬停提示并可复制。
+  // 名单里的人按名单显示（含重名区分）；名单外的人（如管理员在店里打卡、已离职）用记录自带的昵称 / 名 / 全名，
+  // 打卡接口会带回这三项；名单里没有、记录也没带名字的人才显示 GUID 前 8 位。
+  const userCell = (record: {
+    userName?: string
+    userNickname?: string
+    userGivenName?: string
+    userGuid?: string
+    applicantName?: string
+    applicantUserGuid?: string
+  }) => {
+    const guid = record.userGuid || record.applicantUserGuid
+    if (!guid) return <Typography.Text type="secondary">--</Typography.Text>
+    const display = resolveEmployeeDisplay(guid, { ...record, userName: record.userName || record.applicantName })
+    return (
+      <Tooltip
+        mouseLeaveDelay={0.2}
+        classNames={{ root: 'sce-guid-tip' }}
+        title={(
+          <span className="sce-guid-tip-body">
+            <span className="sce-guid-tip-text">{guid}</span>
+            <Typography.Text copyable={{ text: guid, tooltips: false }} />
+          </span>
+        )}
+      >
+        <div className="sce-emp-cell">
+          <div className={`sce-emp-name${display.unresolved ? ' is-guid' : ''}`}>{display.primary}</div>
+          {display.alt ? (
+            <div className="sce-emp-alt">
+              {t(`posAdmin.scheduleAttendance.board.${display.alt.kind === 'full' ? 'nameAltFull' : 'nameAltNickname'}`, { name: display.alt.name })}
+            </div>
+          ) : null}
+          {/* 名单加载完、选了分店却仍找不到：多半是已离职；没选分店时没有名单，不能这么说 */}
+          {display.unresolved && storeCode && !storeUsersLoading ? (
+            <Tag className="sce-emp-tag">{t('posAdmin.scheduleAttendance.employeeFilter.notInRoster')}</Tag>
+          ) : null}
+        </div>
+      </Tooltip>
+    )
+  }
+
+  // 员工下拉：名单是左侧选中分店的在职员工；全部分店时没有名单，置灰并提示先选分店
+  const employeeSelect = (
+    <Select
+      showSearch
+      allowClear
+      disabled={!storeCode}
+      loading={storeUsersLoading}
+      style={{ width: 220 }}
+      popupMatchSelectWidth={310}
+      placeholder={t(storeCode ? 'posAdmin.scheduleAttendance.employeeFilter.placeholder' : 'posAdmin.scheduleAttendance.employeeFilter.needStore')}
+      aria-label={t('posAdmin.scheduleAttendance.fields.employee')}
+      value={userGuid}
+      options={employeeOptions}
+      optionLabelProp="label"
+      filterOption={(input, option) => matchesEmployeeKeyword((option as EmployeeOption | undefined)?.search, input)}
+      notFoundContent={t('posAdmin.scheduleAttendance.employeeFilter.empty')}
+      onSearch={setEmployeeSearchText}
+      onOpenChange={(open) => {
+        if (!open) setEmployeeSearchText('')
+      }}
+      onChange={(value?: string) => {
+        setUserGuid(value || undefined)
+        setEmployeeSearchText('')
+      }}
+      optionRender={(option) => {
+        const data = option.data as EmployeeOption
+        return (
+          <div className="sce-emp-opt">
+            <span className="sce-emp-opt-name">{highlightEmployeeText(data.label)}</span>
+            <span className="sce-emp-opt-alt">{highlightEmployeeText(data.secondary)}</span>
+          </div>
+        )
+      }}
+      popupRender={(menu) => (
+        <>
+          {menu}
+          <div className="sce-emp-foot">
+            <span>{t('posAdmin.scheduleAttendance.employeeFilter.storeStaff', { store: storeCode ? storeNameMap.get(storeCode) ?? storeCode : '' })}</span>
+            <span>{t('posAdmin.scheduleAttendance.employeeFilter.matchCount', { matched: employeeMatchCount, total: employeeOptions.length })}</span>
+          </div>
+        </>
+      )}
+    />
+  )
+
+  // 左侧已选了单个分店时，「分店」列整列都是同一家店，隐藏它给表格腾位置；选「全部分店」时保留
+  const hideStoreColumn = <T,>(columns: ColumnsType<T>) => (storeCode ? columns.filter((column) => column.key !== 'store') : columns)
+
   // 颜色按「全部在职员工 + 本周有班次的人」一起分配：排班前后颜色不变，同一批人不撞色
   const staffColors = useMemo(
     () => assignStaffColors(Array.from(userNameMap, ([userGuid, name]) => ({ userGuid, name }))),
@@ -1532,7 +1780,7 @@ export default function ScheduleAttendancePage() {
       age: employeeAges.get(user.userGuid),
       color: staffColors.get(user.userGuid) ?? FALLBACK_STAFF_COLOR,
       weekShifts: total.shifts,
-      weekHours: total.hours,
+      weekHours: total.paidHours, // 与看板同一口径：扣除用餐后的计薪时长
       availableDays: daysWith('available'),
       unavailableDays: daysWith('unavailable'),
     }
@@ -1995,10 +2243,26 @@ export default function ScheduleAttendancePage() {
     const canDrag = canEditSchedule && schedule.status !== 'Cancelled' && !locked
     const dragging = dragSource?.schedule?.scheduleGuid === schedule.scheduleGuid && !altCopy
     const mealBadge = getMealBadge(schedule.mealBreakCount)
-    const mealPaid = mealBadge
-      ? getMealSummary(normalizeHm(schedule.startTime), normalizeHm(schedule.endTime), toMealChoice(schedule.mealBreakCount))?.paidHours
-      : undefined
-    const shiftHours = getScheduleHours(schedule).hours
+    // 卡片上显示扣除用餐后的计薪时长（与手机端同一口径：满 4.5 小时自动扣 30 分钟，超过 9 小时扣 2 次，手动指定的按手动）；
+    // 班次总时长与扣餐分钟放进悬停提示，避免「时间区间 8.5 小时、卡片写 8 小时」让人以为算错
+    const mealSummary = getMealSummary(normalizeHm(schedule.startTime), normalizeHm(schedule.endTime), toMealChoice(schedule.mealBreakCount))
+    const mealPaid = mealBadge ? mealSummary?.paidHours : undefined
+    const paidHours = mealSummary?.paidHours ?? 0
+    const hoursTip = mealSummary && mealSummary.deductMinutes > 0 && !mealBadge
+      ? t('posAdmin.scheduleAttendance.board.cardHoursTip', {
+        hours: formatHours(mealSummary.hours),
+        minutes: mealSummary.deductMinutes,
+        paid: formatHours(mealSummary.paidHours),
+      })
+      : ''
+    // 有无午饭标识：自动含午饭 / 手动指定 / 长班次无午饭（手动不扣）显示，短班次与已取消不显示
+    const mealMark = getMealMark({ startTime: schedule.startTime, endTime: schedule.endTime, mealBreakCount: schedule.mealBreakCount, status: schedule.status })
+    const mealMarkLabel = mealMark.kind === 'none'
+      ? t('posAdmin.scheduleAttendance.board.mealMark.none')
+      : mealMark.kind === 'meal' ? t('posAdmin.scheduleAttendance.board.mealMark.meal', { count: mealMark.count }) : ''
+    const mealNoneTip = mealMark.kind === 'none'
+      ? t('posAdmin.scheduleAttendance.board.mealNoneTip', { hours: formatHours(mealMark.durationMinutes / 60) })
+      : ''
     const timeText = `${formatTime(schedule.startTime)}–${formatTime(schedule.endTime)}`
     const dim = highlighting && !isHighlighted(schedule.userGuid)
     const hi = highlighting && isHighlighted(schedule.userGuid)
@@ -2007,6 +2271,8 @@ export default function ScheduleAttendancePage() {
       name,
       otherNameTip,
       statusLabel('schedule', schedule.status),
+      hoursTip,
+      mealNoneTip,
       conflict ? t(`posAdmin.scheduleAttendance.weekAvailability.${conflict === 'unavailable' ? 'conflictUnavailable' : 'conflictOutside'}`) : '',
       mealBadge && mealPaid !== undefined ? t('posAdmin.scheduleAttendance.cellEditor.meal.badgeTip', { hours: mealPaid }) : '',
       schedule.remark ?? '',
@@ -2047,6 +2313,7 @@ export default function ScheduleAttendancePage() {
         <div className="sce-card-line1">
           <b>{name}</b>
           {age !== undefined ? <span className="sce-card-age">{age}</span> : null}
+          <MealMarkBadge mark={mealMark} label={mealMarkLabel} />
           {schedule.status === 'Cancelled' ? <span className="sce-card-tag">{statusLabel('schedule', 'Cancelled')}</span> : null}
         </div>
         <div className="sce-card-line2">
@@ -2054,7 +2321,7 @@ export default function ScheduleAttendancePage() {
           {conflict ? <WarningOutlined className="sce-card-warn" /> : null}
           {locked || publishedWeekLocked ? <LockOutlined className="sce-card-lock" /> : null}
           {/* 手动指定过用餐次数的班次：工时加点状下划线，具体扣餐说明在悬停提示里 */}
-          {shiftHours > 0 ? <span className={`sce-card-hours${mealBadge ? ' sce-card-hours--meal' : ''}`}>{formatHours(shiftHours)}</span> : null}
+          {paidHours > 0 ? <span className={`sce-card-hours${mealBadge ? ' sce-card-hours--meal' : ''}`}>{formatHours(paidHours)}</span> : null}
         </div>
         {/* 手机上不放「×」：误触风险大，删除走编辑弹窗里的删除按钮 */}
         {canEditSchedule && !phoneEnv.phone ? (
@@ -2140,7 +2407,8 @@ export default function ScheduleAttendancePage() {
     const list = daySchedules.get(dateKey) ?? []
     const stat = summarizeDayList(list)
     const dayHolidays = holidaysByDate.get(dateKey) ?? []
-    const params = { people: stat.people, hours: formatHours(stat.hours) }
+    // 每天列头的合计也是扣餐后的计薪时长
+    const params = { people: stat.people, hours: formatHours(stat.paidHours) }
     return {
       dateKey,
       dateLabel: day.format('MM-DD'),
@@ -2158,7 +2426,7 @@ export default function ScheduleAttendancePage() {
     userGuid: entry.userGuid,
     name: entry.name,
     color: staffColors.get(entry.userGuid) ?? FALLBACK_STAFF_COLOR,
-    summary: t('posAdmin.scheduleAttendance.board.legendSummary', { hours: formatHours(entry.hours), shifts: entry.shifts }),
+    summary: t('posAdmin.scheduleAttendance.board.legendSummary', { hours: formatHours(entry.paidHours), shifts: entry.shifts }),
     active: legendSelected.has(entry.userGuid),
     dimmed: highlighting && !isHighlighted(entry.userGuid),
   }))
@@ -2174,6 +2442,7 @@ export default function ScheduleAttendancePage() {
   const recordColumns: ColumnsType<AttendanceScheduleDto> = [
     {
       title: t('posAdmin.scheduleAttendance.fields.store'),
+      key: 'store',
       dataIndex: 'storeCode',
       width: 140,
       fixed: 'left',
@@ -2290,9 +2559,9 @@ export default function ScheduleAttendancePage() {
           <Space size={[4, 3]} wrap>
             <Tag>{t('posAdmin.scheduleAttendance.recordLabels.earlyArrival', { duration: formatExceptionDuration(summary.earlyOvertimeMinutes) })}</Tag>
             <Tag>{t('posAdmin.scheduleAttendance.recordLabels.lateDeparture', { duration: formatExceptionDuration(summary.lateOvertimeMinutes) })}</Tag>
-            <Tag color={summary.candidateOvertimeMinutes ? 'gold' : 'default'}>
-              {t('posAdmin.scheduleAttendance.recordLabels.candidateOvertime', { duration: formatExceptionDuration(summary.candidateOvertimeMinutes) })}
-            </Tag>
+            {record.outsideScheduleMinutes === undefined ? null : (
+              <Tag>{t('posAdmin.scheduleAttendance.recordLabels.outsideSchedule', { duration: formatExceptionDuration(record.outsideScheduleMinutes) })}</Tag>
+            )}
             <Tag color={summary.approvedOvertimeMinutes ? 'green' : 'default'}>
               {t('posAdmin.scheduleAttendance.recordLabels.approvedOvertime', { duration: formatExceptionDuration(summary.approvedOvertimeMinutes) })}
             </Tag>
@@ -2466,7 +2735,7 @@ export default function ScheduleAttendancePage() {
   }
 
   const punchColumns: ColumnsType<AttendancePunchDto> = [
-    { title: t('posAdmin.scheduleAttendance.fields.store'), dataIndex: 'storeCode', width: 150, render: (value: string, record) => record.storeName || storeNameMap.get(value) || value },
+    { title: t('posAdmin.scheduleAttendance.fields.store'), key: 'store', dataIndex: 'storeCode', width: 150, render: (value: string, record) => record.storeName || storeNameMap.get(value) || value },
     { title: t('posAdmin.scheduleAttendance.fields.employee'), key: 'user', width: 220, render: (_, record) => userCell(record) },
     { title: t('posAdmin.scheduleAttendance.fields.workDate'), dataIndex: 'workDate', width: 130, render: (value?: string) => renderBusinessDisplay(formatDate(value)) },
     { title: t('posAdmin.scheduleAttendance.fields.punchType'), dataIndex: 'punchType', width: 120, render: (value: string) => t(`posAdmin.scheduleAttendance.status.punchType.${value}`, value) },
@@ -2489,7 +2758,17 @@ export default function ScheduleAttendancePage() {
       ),
     },
     { title: t('posAdmin.scheduleAttendance.fields.timeZone'), dataIndex: 'storeTimeZone', width: 180 },
-    { title: t('common.status'), dataIndex: 'status', width: 150, render: punchStatusTag },
+    {
+      title: t('common.status'),
+      dataIndex: 'status',
+      width: 200,
+      render: (value: AttendancePunchStatus, record) => (
+        <Space size={4} wrap>
+          {punchStatusTag(value)}
+          {sharedDeviceTag(record)}
+        </Space>
+      ),
+    },
     {
       title: t('posAdmin.scheduleAttendance.fields.location'),
       key: 'location',
@@ -2548,7 +2827,7 @@ export default function ScheduleAttendancePage() {
   })
 
   // 侧栏收起时（13 寸屏、手机）：分店按钮放在卡片标题位置，点开是同一份列表；只有 1 家分店时只显示店名
-  const storeSwitcher = !storeSidebarDocked && storeOptions.length > 1 && activeTab !== 'review' ? (
+  const storeSwitcher = !storeSidebarDocked && storeOptions.length > 1 ? (
     <Popover
       trigger="click"
       placement="bottomLeft"
@@ -2565,6 +2844,7 @@ export default function ScheduleAttendancePage() {
           value={storeCode}
           recent={recentStores}
           allowAll
+          badges={storeBadges}
           onSelect={selectStore}
           onToggleDock={() => setSidebarDock('docked')}
         />
@@ -2576,6 +2856,28 @@ export default function ScheduleAttendancePage() {
       </Button>
     </Popover>
   ) : null
+
+  // ===== 导出排班图片 =====
+  // 模型只取班次的白名单字段（见 scheduleExportLogic）：年龄、打卡、锁定、冲突、备注一律不进导出图
+  const exportStoreName = storeCode ? (storeNameMap.get(storeCode) ?? storeCode) : ''
+  const buildExportModel = useCallback((options: ExportOptions) => buildScheduleExportModel({
+    schedules: weekSchedules,
+    weekDateKeys,
+    weekdayLabels: weekDays.map((_, index) => t(`posAdmin.scheduleAttendance.weekdays.${index}`)),
+    nameOf: boardNameOf,
+    colorOf: (userGuid) => staffColors.get(userGuid) ?? FALLBACK_STAFF_COLOR,
+    options,
+    texts: {
+      title: t('posAdmin.scheduleAttendance.export.imageTitle', { store: exportStoreName }),
+      subtitle: t(options.includeDrafts ? 'posAdmin.scheduleAttendance.export.imageSubtitleDrafts' : 'posAdmin.scheduleAttendance.export.imageSubtitle', { week: formatWeekRange(selectedWeek) }),
+      onDuty: (count) => t('posAdmin.scheduleAttendance.export.onDuty', { count }),
+      total: (count) => t('posAdmin.scheduleAttendance.export.total', { count }),
+      generatedAt: t('posAdmin.scheduleAttendance.export.generatedAt', { time: dayjs().format('YYYY-MM-DD HH:mm') }),
+      draft: t('posAdmin.scheduleAttendance.export.draft'),
+      mealLegendMeal: t('posAdmin.scheduleAttendance.export.mealLegendMeal'),
+      mealLegendNone: t('posAdmin.scheduleAttendance.export.mealLegendNone'),
+    },
+  }), [boardNameOf, exportStoreName, formatWeekRange, selectedWeek, staffColors, t, weekDateKeys, weekDays, weekSchedules])
 
   // 员工名显示方式：开＝昵称（没填用名兜底），关＝全名；选择写进浏览器，下次沿用
   const changeStaffNameMode = (checked: boolean) => {
@@ -2591,6 +2893,9 @@ export default function ScheduleAttendancePage() {
     'aria-label': t('posAdmin.scheduleAttendance.board.nameModeLabel'),
   }
 
+  // 这三个页签按员工查询（userGuid）：显示员工下拉和「员工名」开关；公共假期 / 考勤设置与员工无关，不显示
+  const employeeFilterActive = activeTab === 'records' || activeTab === 'availability' || activeTab === 'punches'
+
   const filterBar = (
     <Space wrap>
       {activeTab === 'schedules' ? (
@@ -2602,15 +2907,7 @@ export default function ScheduleAttendancePage() {
           value={staffKeyword}
           onChange={(event) => setStaffKeyword(event.target.value)}
         />
-      ) : (
-        <Input
-          allowClear
-          placeholder={t('posAdmin.scheduleAttendance.filters.userGuid')}
-          style={{ width: 220 }}
-          value={userGuid}
-          onChange={(event) => setUserGuid(event.target.value)}
-        />
-      )}
+      ) : employeeFilterActive ? employeeSelect : null}
       {activeTab === 'schedules' ? (
         <>
           {/* 周切换：‹ 本周 › + 周范围（点开是原来的周选择器）；不在本周时标出「下 1 周 / 上 2 周」 */}
@@ -2645,15 +2942,26 @@ export default function ScheduleAttendancePage() {
           </span>
         </>
       ) : (
-        <DatePicker.RangePicker
-          value={dateRange}
-          onChange={(value) => setDateRange(value as [Dayjs, Dayjs] | null)}
-        />
+        <>
+          {/* 上周 / 本周 / 下周：与考勤审核共用同一个日期范围（切页签不丢） */}
+          <WeekPresetButtons value={dateRange} onChange={setDateRange} />
+          <DatePicker.RangePicker
+            value={dateRange}
+            onChange={(value) => setDateRange(value as [Dayjs, Dayjs] | null)}
+          />
+        </>
       )}
       <Tooltip title={t('common.search')}>
-        <Button icon={<ReloadOutlined />} aria-label={t('common.search')} onClick={() => loadActiveTab(1)} />
+        <Button
+          icon={<ReloadOutlined />}
+          aria-label={t('common.search')}
+          onClick={() => {
+            if (activeTab === 'locationAnomalies') setLocationAnomalyRefreshKey((key) => key + 1)
+            else loadActiveTab(1)
+          }}
+        />
       </Tooltip>
-      {activeTab === 'schedules' ? (
+      {activeTab === 'schedules' || employeeFilterActive ? (
         <Tooltip
           title={(
             <>
@@ -2679,11 +2987,11 @@ export default function ScheduleAttendancePage() {
       <MeasuredTable metricId="pos-admin.schedule-attendance.table-1"
         rowKey="scheduleGuid"
         loading={records.loading}
-        columns={recordColumns}
+        columns={hideStoreColumn(recordColumns)}
         dataSource={records.items}
         pagination={pagination(records, loadRecords)}
-        // 新增「用餐与计薪」列（170px）后同步加宽，避免挤压已有列。
-        scroll={{ x: 2070 }}
+        // 新增「用餐与计薪」列（170px）后同步加宽，避免挤压已有列；选了单店隐藏「分店」列（140px）时同步收窄。
+        scroll={{ x: storeCode ? 2070 - 140 : 2070 }}
         size="small"
       />
     ),
@@ -2700,6 +3008,10 @@ export default function ScheduleAttendancePage() {
           <span><i className="is-Active" />{statusLabel('schedule', 'Active')}</span>
           <span><i className="is-Draft" />{statusLabel('schedule', 'Draft')}</span>
           <span><i className="is-Cancelled" />{statusLabel('schedule', 'Cancelled')}</span>
+          {/* 午饭标识图例：含午饭 / 长班次无午饭 / 虚线框＝手动指定 */}
+          <span className="sce-meal-legend"><span className="sce-card-meal"><MealIcon /></span>{t('posAdmin.scheduleAttendance.board.mealLegend.meal')}</span>
+          <span className="sce-meal-legend"><span className="sce-card-meal sce-card-meal--none"><MealIcon slashed /></span>{t('posAdmin.scheduleAttendance.board.mealLegend.none')}</span>
+          <span className="sce-meal-legend"><span className="sce-card-meal sce-card-meal--manual"><MealIcon /></span>{t('posAdmin.scheduleAttendance.board.mealLegend.manual')}</span>
         </span>
       )}
       loading={schedules.loading || storeUsersLoading || scheduleHolidaysLoading}
@@ -2800,11 +3112,21 @@ export default function ScheduleAttendancePage() {
         <MeasuredTable metricId="pos-admin.schedule-attendance.table-4"
           rowKey="punchGuid"
           loading={punches.loading}
-          columns={punchColumns}
+          columns={hideStoreColumn(punchColumns)}
           dataSource={punches.items}
           pagination={pagination(punches, loadPunches)}
-          scroll={{ x: 1350 }}
+          // 选了单店隐藏「分店」列（150px）时同步收窄
+          scroll={{ x: storeCode ? 1350 - 150 : 1350 }}
         />
+      ),
+    },
+    {
+      key: 'locationAnomalies',
+      label: t('posAdmin.scheduleAttendance.locationAnomaly.tab'),
+      children: (
+        <Suspense fallback={<div style={{ display: 'flex', justifyContent: 'center', padding: 48 }}><Spin /></div>}>
+          <LocationAnomaliesPanel storeCode={storeCode} range={reviewRange} refreshKey={locationAnomalyRefreshKey} />
+        </Suspense>
       ),
     },
     {
@@ -2825,54 +3147,53 @@ export default function ScheduleAttendancePage() {
       key: 'settings',
       label: t('posAdmin.scheduleAttendance.tabs.settings'),
       children: (
-        <Form form={settingsForm} layout="vertical" disabled={!access.canEditAttendanceSettings || settingsLoading} style={{ maxWidth: 720 }}>
-          <Form.Item name="lateGraceMinutes" label={t('posAdmin.scheduleAttendance.fields.lateGraceMinutes')} rules={[{ required: true }]}>
-            <InputNumber min={0} max={120} style={{ width: '100%' }} />
-          </Form.Item>
-          <Form.Item name="earlyLeaveGraceMinutes" label={t('posAdmin.scheduleAttendance.fields.earlyLeaveGraceMinutes')} rules={[{ required: true }]}>
-            <InputNumber min={0} max={120} style={{ width: '100%' }} />
-          </Form.Item>
-          <Form.Item name="allowNoSchedulePunch" label={t('posAdmin.scheduleAttendance.fields.allowNoSchedulePunch')} valuePropName="checked">
-            <Switch />
-          </Form.Item>
-          <Form.Item name="requireApprovalForLate" label={t('posAdmin.scheduleAttendance.fields.requireApprovalForLate')} valuePropName="checked">
-            <Switch />
-          </Form.Item>
-          <Form.Item name="requireApprovalForEarlyLeave" label={t('posAdmin.scheduleAttendance.fields.requireApprovalForEarlyLeave')} valuePropName="checked">
-            <Switch />
-          </Form.Item>
-          <Form.Item name="requireApprovalForNoSchedule" label={t('posAdmin.scheduleAttendance.fields.requireApprovalForNoSchedule')} valuePropName="checked">
-            <Switch />
-          </Form.Item>
-          {settings?.overtimeMinimumMinutes !== undefined ? (
-            <Form.Item
-              name="overtimeMinimumMinutes"
-              label={t('posAdmin.scheduleAttendance.fields.overtimeMinimumMinutes', '最小候选加班分钟')}
-              rules={[{ required: true }]}
-            >
-              <InputNumber min={0} max={240} step={15} style={{ width: '100%' }} />
-            </Form.Item>
-          ) : null}
-          {settings?.requireOvertimeApproval !== undefined ? (
-            <Form.Item name="requireOvertimeApproval" label={t('posAdmin.scheduleAttendance.fields.requireOvertimeApproval', '候选加班需要审批')} valuePropName="checked">
+        <>
+          <AttendanceTimingRulesPanel storeOptions={storeOptions} />
+          {access.canEditAttendanceSettings ? (
+          <Form form={settingsForm} layout="vertical" disabled={!access.canEditAttendanceSettings || settingsLoading} style={{ maxWidth: 720 }}>
+            <Form.Item name="allowNoSchedulePunch" label={t('posAdmin.scheduleAttendance.fields.allowNoSchedulePunch')} valuePropName="checked">
               <Switch />
             </Form.Item>
-          ) : null}
-          {settings?.allowManagerDirectOwnAdjustment !== undefined ? (
-            <Form.Item name="allowManagerDirectOwnAdjustment" label={t('posAdmin.scheduleAttendance.fields.allowManagerDirectOwnAdjustment', '店长本人在管理分店可直接补卡')} valuePropName="checked">
+            <Form.Item name="requireApprovalForLate" label={t('posAdmin.scheduleAttendance.fields.requireApprovalForLate')} valuePropName="checked">
               <Switch />
             </Form.Item>
-          ) : null}
-          {/* 规格第 1 节新增参数（卡 B）：后端返回才显示，旧后端不受影响 */}
-          {settings?.defaultPeriodWeeks !== undefined ? <AttendancePayrollSettingsFields /> : null}
-          <Space>
-            <Button icon={<ReloadOutlined />} loading={settingsLoading} onClick={() => void loadSettings()}>{t('common.refresh')}</Button>
-            {access.canEditAttendanceSettings ? (
-              <Button type="primary" icon={<SaveOutlined />} loading={settingsLoading} onClick={() => void saveSettings()}>{t('common.save')}</Button>
+            <Form.Item name="requireApprovalForEarlyLeave" label={t('posAdmin.scheduleAttendance.fields.requireApprovalForEarlyLeave')} valuePropName="checked">
+              <Switch />
+            </Form.Item>
+            <Form.Item name="requireApprovalForNoSchedule" label={t('posAdmin.scheduleAttendance.fields.requireApprovalForNoSchedule')} valuePropName="checked">
+              <Switch />
+            </Form.Item>
+            {settings?.overtimeMinimumMinutes !== undefined ? (
+              <Form.Item
+                name="overtimeMinimumMinutes"
+                label={t('posAdmin.scheduleAttendance.fields.overtimeMinimumMinutes', '最小候选加班分钟')}
+                rules={[{ required: true }]}
+              >
+                <InputNumber min={0} max={240} step={15} style={{ width: '100%' }} />
+              </Form.Item>
             ) : null}
-            {settings?.updatedAt ? <Typography.Text type="secondary">{t('posAdmin.scheduleAttendance.fields.updatedAt')}: {formatDateTime(settings.updatedAt)}</Typography.Text> : null}
-          </Space>
-        </Form>
+            {settings?.requireOvertimeApproval !== undefined ? (
+              <Form.Item name="requireOvertimeApproval" label={t('posAdmin.scheduleAttendance.fields.requireOvertimeApproval', '候选加班需要审批')} valuePropName="checked">
+                <Switch />
+              </Form.Item>
+            ) : null}
+            {settings?.allowManagerDirectOwnAdjustment !== undefined ? (
+              <Form.Item name="allowManagerDirectOwnAdjustment" label={t('posAdmin.scheduleAttendance.fields.allowManagerDirectOwnAdjustment', '店长本人在管理分店可直接补卡')} valuePropName="checked">
+                <Switch />
+              </Form.Item>
+            ) : null}
+            {/* 规格第 1 节新增参数（卡 B）：后端返回才显示，旧后端不受影响 */}
+            {settings?.defaultPeriodWeeks !== undefined ? <AttendancePayrollSettingsFields /> : null}
+            <Space>
+              <Button icon={<ReloadOutlined />} loading={settingsLoading} onClick={() => void loadSettings()}>{t('common.refresh')}</Button>
+              {access.canEditAttendanceSettings ? (
+                <Button type="primary" icon={<SaveOutlined />} loading={settingsLoading} onClick={() => void saveSettings()}>{t('common.save')}</Button>
+              ) : null}
+              {settings?.updatedAt ? <Typography.Text type="secondary">{t('posAdmin.scheduleAttendance.fields.updatedAt')}: {formatDateTime(settings.updatedAt)}</Typography.Text> : null}
+            </Space>
+          </Form>
+          ) : null}
+        </>
       ),
     },
   ]
@@ -2888,15 +3209,25 @@ export default function ScheduleAttendancePage() {
     ),
     children: (
       <Suspense fallback={<div style={{ display: 'flex', justifyContent: 'center', padding: 48 }}><Spin /></div>}>
-        <AttendanceReviewPanel embedded />
+        <AttendanceReviewPanel
+          embedded
+          shared={{
+            storeCode,
+            range: reviewRange,
+            onRangeChange: setDateRange,
+            onStorePendingCounts: setReviewStoreCounts,
+          }}
+        />
       </Suspense>
     ),
   } : null
   const afterRecordsKeys = new Set<string>(['schedules', 'records'])
+  // 没有对应权限的页签直接隐藏；「考勤审核」不在此列，仍只由 canReviewAttendance 决定
+  const permittedScheduleTabItems = scheduleTabItems.filter((item) => scheduleTabPermissions[item.key as TabKey] ?? true)
   const tabItems = [
-    ...(canViewSchedulePart ? scheduleTabItems.filter((item) => afterRecordsKeys.has(item.key)) : []),
+    ...(canViewSchedulePart ? permittedScheduleTabItems.filter((item) => afterRecordsKeys.has(item.key)) : []),
     ...(reviewTabItem ? [reviewTabItem] : []),
-    ...(canViewSchedulePart ? scheduleTabItems.filter((item) => !afterRecordsKeys.has(item.key)) : []),
+    ...(canViewSchedulePart ? permittedScheduleTabItems.filter((item) => !afterRecordsKeys.has(item.key)) : []),
   ]
 
   return (
@@ -2914,6 +3245,14 @@ export default function ScheduleAttendancePage() {
       extra={activeTab === 'review' ? undefined : (
         <Space wrap>
           {filterBar}
+          {/* 导出图片：只要能看排班就能导出（不依赖编辑权限） */}
+          {activeTab === 'schedules' ? (
+            <Tooltip title={!storeCode ? t('posAdmin.scheduleAttendance.export.selectStore') : undefined}>
+              <Button icon={<PictureOutlined />} disabled={!storeCode} onClick={() => setExportOpen(true)}>
+                {t('posAdmin.scheduleAttendance.export.button')}
+              </Button>
+            </Tooltip>
+          ) : null}
           {activeTab === 'schedules' && access.canEditAttendanceSchedule ? (
             <>
               <Tooltip title={!storeCode ? t('posAdmin.scheduleAttendance.messages.selectStoreBeforePublish') : !canEditSelectedStore ? t('message.noPermission', '无权操作该数据') : undefined}>
@@ -2977,6 +3316,7 @@ export default function ScheduleAttendancePage() {
               value={storeCode}
               recent={recentStores}
               allowAll
+              badges={storeBadges}
               onSelect={selectStore}
               onToggleDock={() => setSidebarDock('floating')}
             />
@@ -2986,6 +3326,14 @@ export default function ScheduleAttendancePage() {
           <Tabs activeKey={activeTab} onChange={handleTabChange} items={tabItems} />
         </div>
       </div>
+
+      <ScheduleExportModal
+        open={exportOpen}
+        onClose={() => setExportOpen(false)}
+        buildModel={buildExportModel}
+        fileName={exportFileName(exportStoreName, weekDateKeys[0] ?? '', weekDateKeys[6] ?? '')}
+        nameModeLabel={t(staffNameMode === 'nickname' ? 'posAdmin.scheduleAttendance.board.nameModeNickname' : 'posAdmin.scheduleAttendance.board.nameModeFull')}
+      />
 
       <DeletedSchedulesDrawer
         open={deletedSchedulesOpen}
@@ -3492,12 +3840,13 @@ export default function ScheduleAttendancePage() {
                       after: formatRecordMinutes(serverAdjustmentPreview.proposedSession?.workedMinutes),
                     })}
                   </Typography.Text>
-                  <Typography.Text>
-                    {t('posAdmin.scheduleAttendance.recordLabels.candidateOvertimeChange', {
-                      before: formatRecordMinutes(serverAdjustmentPreview.existingSession?.candidateOvertimeMinutes),
-                      after: formatRecordMinutes(serverAdjustmentPreview.proposedSession?.candidateOvertimeMinutes),
-                    })}
-                  </Typography.Text>
+                  {serverAdjustmentPreview.outsideScheduleMinutesDelta ? (
+                    <Typography.Text>
+                      {t('posAdmin.scheduleAttendance.recordLabels.outsideScheduleChange', {
+                        delta: `${serverAdjustmentPreview.outsideScheduleMinutesDelta > 0 ? '+' : '−'}${formatRecordMinutes(Math.abs(serverAdjustmentPreview.outsideScheduleMinutesDelta))}`,
+                      })}
+                    </Typography.Text>
+                  ) : null}
                 </>
               ) : null}
             </Space>

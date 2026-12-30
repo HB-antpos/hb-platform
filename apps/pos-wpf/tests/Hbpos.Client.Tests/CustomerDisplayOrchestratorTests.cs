@@ -7,8 +7,12 @@ using Hbpos.Contracts.Catalog;
 
 namespace Hbpos.Client.Tests;
 
-public sealed class CustomerDisplayOrchestratorTests
+public sealed class CustomerDisplayOrchestratorTests : IDisposable
 {
+    // 测试结束时关掉本条测试创建的所有假客屏窗口，让编排器取消周期广告刷新循环，
+    // 不把后台循环留到测试进程退出（原因见 CustomerDisplayCloseRegistry）。
+    public void Dispose() => FakeCustomerDisplayWindowService.Created.CloseAll();
+
     [Fact]
     public void Fullscreen_request_from_window_service_is_forwarded_to_subscribers()
     {
@@ -238,11 +242,24 @@ public sealed class CustomerDisplayOrchestratorTests
             }),
             TimeSpan.FromMilliseconds(25));
         var customerDisplay = new CustomerDisplayViewModel();
+        var session = CreateSession();
+        var cart = new PosCartService();
 
-        orchestrator.LoadFromCart(customerDisplay, CreateSession(), new PosCartService());
+        try
+        {
+            orchestrator.LoadFromCart(customerDisplay, session, cart);
 
-        await secondRefresh.Task.WaitAsync(AsyncTestWaitSupport.DefaultTimeout);
-        Assert.True(callCount >= 2);
+            await secondRefresh.Task.WaitAsync(AsyncTestWaitSupport.DefaultTimeout);
+            Assert.True(callCount >= 2);
+        }
+        finally
+        {
+            // 必须把这里启动的周期刷新停掉：编排器没有 Dispose，生产里靠"客屏关闭"取消刷新。
+            // 不停的话，这个 25 毫秒间隔的循环会一直跑到测试进程退出，每次往进程级的 ConsoleLog
+            // 打两行日志（整轮测试累计上万次），成为其他依赖全局日志状态的测试的并发干扰源。
+            // 走公开的关闭路径取消：取消后 PeriodicTimer 的等待立即结束，循环不会再开始下一轮。
+            orchestrator.SetMode(CustomerDisplayWindowMode.Closed, customerDisplay, session, cart, owner: null);
+        }
     }
 
     [Fact]
@@ -349,6 +366,150 @@ public sealed class CustomerDisplayOrchestratorTests
         Assert.Equal(1, Volatile.Read(ref callCount));
     }
 
+    [Fact]
+    public void Advertisements_are_enabled_when_no_preference_store_is_configured()
+    {
+        var orchestrator = new CustomerDisplayOrchestrator(new FakeCustomerDisplayWindowService());
+
+        Assert.True(orchestrator.AdvertisementsEnabled);
+    }
+
+    [Fact]
+    public async Task RefreshAdvertisementsAsync_when_advertisements_disabled_skips_api_and_clears_playlist()
+    {
+        var callCount = 0;
+        var orchestrator = new CustomerDisplayOrchestrator(
+            new FakeCustomerDisplayWindowService(),
+            new FakeAdvertisementApiClient(_ =>
+            {
+                Interlocked.Increment(ref callCount);
+                return Task.FromResult(CreateResponse(CreateImageAdvertisement("ad-1")));
+            }),
+            TimeSpan.FromHours(1),
+            windowPreferences: new FakeAdvertisementPreferenceStore(enabled: false));
+        var customerDisplay = new CustomerDisplayViewModel();
+        customerDisplay.LoadAdvertisements([CreateImageAdvertisement("stale-ad")]);
+        Assert.True(customerDisplay.IsAdvertisementAvailable);
+
+        // force 也不能绕过关闭：定时刷新用的就是 force=true。
+        await orchestrator.RefreshAdvertisementsAsync(customerDisplay, "S001");
+
+        Assert.Equal(0, Volatile.Read(ref callCount));
+        Assert.False(customerDisplay.IsAdvertisementAvailable);
+        Assert.Null(customerDisplay.CurrentAdvertisement);
+    }
+
+    [Fact]
+    public async Task ApplyAdvertisementsSetting_after_switching_off_on_an_open_display_clears_advertisements_without_requests()
+    {
+        var callCount = 0;
+        var preferences = new FakeAdvertisementPreferenceStore(enabled: true);
+        var orchestrator = new CustomerDisplayOrchestrator(
+            new FakeCustomerDisplayWindowService { Mode = CustomerDisplayWindowMode.Normal },
+            new FakeAdvertisementApiClient(_ =>
+            {
+                Interlocked.Increment(ref callCount);
+                return Task.FromResult(CreateResponse(CreateImageAdvertisement("ad-1")));
+            }),
+            TimeSpan.FromHours(1),
+            windowPreferences: preferences);
+        var customerDisplay = new CustomerDisplayViewModel();
+        await orchestrator.RefreshAdvertisementsAsync(customerDisplay, "S001");
+        Assert.Equal("ad-1", customerDisplay.CurrentAdvertisement?.Id);
+        var callsBeforeDisable = Volatile.Read(ref callCount);
+
+        // 总部下发「关闭广告」：设置绑定先把值写进偏好，再通知编排器应用。
+        await preferences.RememberAdvertisementsEnabledAsync(false);
+        orchestrator.ApplyAdvertisementsSetting(customerDisplay, CreateSession(), new PosCartService());
+
+        await WaitUntilAsync(
+            () => !customerDisplay.IsAdvertisementAvailable,
+            diagnostics: () => $"available={customerDisplay.IsAdvertisementAvailable}");
+        Assert.False(orchestrator.AdvertisementsEnabled);
+        Assert.Equal(callsBeforeDisable, Volatile.Read(ref callCount));
+    }
+
+    [Fact]
+    public async Task ApplyAdvertisementsSetting_after_switching_on_on_an_open_display_fetches_advertisements_again()
+    {
+        var callCount = 0;
+        var preferences = new FakeAdvertisementPreferenceStore(enabled: false);
+        var orchestrator = new CustomerDisplayOrchestrator(
+            new FakeCustomerDisplayWindowService { Mode = CustomerDisplayWindowMode.Fullscreen },
+            new FakeAdvertisementApiClient(_ =>
+            {
+                Interlocked.Increment(ref callCount);
+                return Task.FromResult(CreateResponse(CreateImageAdvertisement("ad-1")));
+            }),
+            TimeSpan.FromHours(1),
+            windowPreferences: preferences);
+        var customerDisplay = new CustomerDisplayViewModel();
+
+        await preferences.RememberAdvertisementsEnabledAsync(true);
+        orchestrator.ApplyAdvertisementsSetting(customerDisplay, CreateSession(), new PosCartService());
+
+        await WaitForCallCountAsync(() => Volatile.Read(ref callCount), 1);
+        await WaitUntilAsync(
+            () => customerDisplay.CurrentAdvertisement?.Id == "ad-1",
+            diagnostics: () => $"current={customerDisplay.CurrentAdvertisement?.Id}");
+        Assert.True(orchestrator.AdvertisementsEnabled);
+    }
+
+    [Fact]
+    public async Task ApplyAdvertisementsSetting_while_display_is_closed_sends_no_requests()
+    {
+        var callCount = 0;
+        var preferences = new FakeAdvertisementPreferenceStore(enabled: true);
+        var orchestrator = new CustomerDisplayOrchestrator(
+            new FakeCustomerDisplayWindowService { Mode = CustomerDisplayWindowMode.Closed },
+            new FakeAdvertisementApiClient(_ =>
+            {
+                Interlocked.Increment(ref callCount);
+                return Task.FromResult(CreateResponse(CreateImageAdvertisement("ad-1")));
+            }),
+            TimeSpan.FromHours(1),
+            windowPreferences: preferences);
+
+        await preferences.RememberAdvertisementsEnabledAsync(false);
+        orchestrator.ApplyAdvertisementsSetting(new CustomerDisplayViewModel(), CreateSession(), new PosCartService());
+        await preferences.RememberAdvertisementsEnabledAsync(true);
+        orchestrator.ApplyAdvertisementsSetting(new CustomerDisplayViewModel(), CreateSession(), new PosCartService());
+        await Task.Delay(100);
+
+        // 客显没开着不发请求：下次从关闭状态打开本来就会强制刷新，那时按新设置决定播不播。
+        Assert.Equal(0, Volatile.Read(ref callCount));
+    }
+
+    [Fact]
+    public async Task Refresh_that_finishes_after_advertisements_were_disabled_is_discarded()
+    {
+        var preferences = new FakeAdvertisementPreferenceStore(enabled: true);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var requested = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var orchestrator = new CustomerDisplayOrchestrator(
+            new FakeCustomerDisplayWindowService { Mode = CustomerDisplayWindowMode.Normal },
+            new FakeAdvertisementApiClient(async _ =>
+            {
+                requested.TrySetResult();
+                await release.Task;
+                return CreateResponse(CreateImageAdvertisement("ad-late"));
+            }),
+            TimeSpan.FromHours(1),
+            windowPreferences: preferences);
+        var customerDisplay = new CustomerDisplayViewModel();
+
+        var refreshing = orchestrator.RefreshAdvertisementsAsync(customerDisplay, "S001");
+        await requested.Task.WaitAsync(AsyncTestWaitSupport.DefaultTimeout);
+        // 刷新进行到一半，收银员把广告关了。
+        await preferences.RememberAdvertisementsEnabledAsync(false);
+        release.SetResult();
+        await refreshing;
+
+        // 迟到的结果不能把广告又塞回客显。
+        Assert.False(customerDisplay.IsAdvertisementAvailable);
+        Assert.Null(customerDisplay.CurrentAdvertisement);
+    }
+
     // 复用共享等待：原私有副本只有 2 秒预算，超时时只抛无上下文的 TaskCanceledException。
     private static Task WaitForCallCountAsync(Func<int> getCallCount, int expectedCallCount) =>
         WaitUntilAsync(
@@ -359,6 +520,72 @@ public sealed class CustomerDisplayOrchestratorTests
     {
         return new AdvertisementPlaybackResponse("S001", DateTimeOffset.UtcNow, items);
     }
+
+    [Fact]
+    public void LoadFromCart_with_empty_cart_keeps_the_receipt_qr_screen()
+    {
+        // 付款完成后购物车一直是空的；切换客显大小、广告设置变化等都会按空购物车刷新一次，不能把二维码画面冲回空闲广告。
+        var orchestrator = new CustomerDisplayOrchestrator(new FakeCustomerDisplayWindowService());
+        var customerDisplay = new CustomerDisplayViewModel();
+        orchestrator.ShowReceiptQr(customerDisplay, CreateReceiptQr());
+
+        orchestrator.LoadFromCart(customerDisplay, CreateSession(), new PosCartService(), refreshAdvertisements: false);
+
+        Assert.True(customerDisplay.IsReceiptQrVisible);
+        Assert.Equal("https://hotbargain.vip/r/PVB5A3S1KCWH", customerDisplay.ReceiptQrUrl);
+        Assert.Single(customerDisplay.Lines);
+        Assert.Equal(47.80m, customerDisplay.TotalToPay);
+        Assert.Equal("POS-01", customerDisplay.TerminalName);
+    }
+
+    [Fact]
+    public void LoadFromCart_with_items_replaces_the_receipt_qr_screen_with_the_new_cart()
+    {
+        // 购物车里有商品了 = 下一单已经开始：上一位顾客的二维码必须立刻让位。
+        var orchestrator = new CustomerDisplayOrchestrator(new FakeCustomerDisplayWindowService());
+        var customerDisplay = new CustomerDisplayViewModel();
+        orchestrator.ShowReceiptQr(customerDisplay, CreateReceiptQr());
+        var cart = new PosCartService();
+        cart.AddItem(CreateItem("SKU-NEXT", "Next Customer Item", "930000000009", 3m));
+
+        orchestrator.LoadFromCart(customerDisplay, CreateSession(), cart, refreshAdvertisements: false);
+
+        Assert.False(customerDisplay.IsReceiptQrVisible);
+        Assert.Null(customerDisplay.ReceiptQrUrl);
+        Assert.Equal("930000000009", Assert.Single(customerDisplay.Lines).LookupCode);
+        Assert.Equal(3m, customerDisplay.TotalToPay);
+    }
+
+    [Fact]
+    public void HideReceiptQr_returns_the_display_to_the_current_cart_and_is_a_no_op_when_not_showing()
+    {
+        var orchestrator = new CustomerDisplayOrchestrator(new FakeCustomerDisplayWindowService());
+        var customerDisplay = new CustomerDisplayViewModel();
+        var session = CreateSession();
+        var emptyCart = new PosCartService();
+
+        // 没在显示时调用不改任何东西。
+        orchestrator.HideReceiptQr(customerDisplay, session, emptyCart);
+        Assert.False(customerDisplay.IsReceiptQrVisible);
+
+        orchestrator.ShowReceiptQr(customerDisplay, CreateReceiptQr());
+        orchestrator.HideReceiptQr(customerDisplay, session, emptyCart);
+
+        // 收起后按当前（空）购物车显示：商品行清空，回到原来的空闲状态。
+        Assert.False(customerDisplay.IsReceiptQrVisible);
+        Assert.Empty(customerDisplay.Lines);
+        Assert.Equal(0m, customerDisplay.TotalToPay);
+    }
+
+    private static CustomerDisplayReceiptQr CreateReceiptQr() =>
+        new(
+            "https://hotbargain.vip/r/PVB5A3S1KCWH",
+            "#7F3A9C2E",
+            [new CustomerDisplayLine("Water Bottle", "9341234500127", 1m, 49m, 47.80m) { GrossAmount = 49m, HasDiscount = true }],
+            Subtotal: 49m,
+            SavingsAmount: 1.20m,
+            ChangeAmount: 2.20m,
+            IsRefund: false);
 
     private static PosSessionState CreateSession()
     {
@@ -449,17 +676,59 @@ public sealed class CustomerDisplayOrchestratorTests
         }
     }
 
+    // 只关心广告开关的内存偏好存储：和真实存储一样，Remember 在返回任务之前同步更新 Current。
+    private sealed class FakeAdvertisementPreferenceStore(bool enabled) : ICustomerDisplayWindowPreferenceStore
+    {
+        private readonly object _sync = new();
+        private CustomerDisplayWindowPreference _current =
+            CustomerDisplayWindowPreference.Default with { AdvertisementsEnabled = enabled };
+
+        public CustomerDisplayWindowPreference Current
+        {
+            get
+            {
+                lock (_sync)
+                {
+                    return _current;
+                }
+            }
+        }
+
+        public Task<CustomerDisplayWindowPreference> LoadAsync(CancellationToken cancellationToken = default) =>
+            Task.FromResult(Current);
+
+        public Task RememberModeAsync(CustomerDisplayWindowMode mode) => Task.CompletedTask;
+
+        public Task RememberNormalBoundsAsync(CustomerDisplayNormalBounds bounds) => Task.CompletedTask;
+
+        public Task RememberAdvertisementsEnabledAsync(bool value)
+        {
+            lock (_sync)
+            {
+                _current = _current with { AdvertisementsEnabled = value };
+            }
+
+            return Task.CompletedTask;
+        }
+    }
+
     private sealed class FakeCustomerDisplayWindowService : ICustomerDisplayWindowService
     {
+        internal static readonly CustomerDisplayCloseRegistry Created = new();
+
+        public FakeCustomerDisplayWindowService()
+        {
+            Created.Register(RaiseClosed);
+        }
+
         public bool IsOpen => false;
 
         public CustomerDisplayWindowMode Mode { get; set; } = CustomerDisplayWindowMode.Closed;
 
-        public event EventHandler? Closed
-        {
-            add { }
-            remove { }
-        }
+        // 必须是真实事件：编排器靠订阅它来取消周期广告刷新。
+        public event EventHandler? Closed;
+
+        public void RaiseClosed() => Closed?.Invoke(this, EventArgs.Empty);
 
         public event EventHandler? FullscreenRequested;
 

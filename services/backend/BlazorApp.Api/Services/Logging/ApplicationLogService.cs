@@ -403,7 +403,27 @@ namespace BlazorApp.Api.Services.Logging
 
         public async Task<int> CleanupExpiredLogsAsync(DateTime nowUtc)
         {
-            var deleted = 0;
+            var result = await CleanupExpiredLogsAsync(nowUtc, new ApplicationLogCleanupSettings());
+            return result.Deleted;
+        }
+
+        /// <summary>
+        /// 分批清理各项目已过保留期的中心日志。
+        /// 设计要点（生产 ApplicationLog 表约 70GB，曾因清理不生效写满磁盘）：
+        /// 1) 截止时间在运行开始时按项目只算一次，运行期间不再漂移；
+        /// 2) 走带索引的 TimestampUtc 范围条件，不再对无索引的 CreatedAt 做 44GB 聚集索引全表扫描；
+        /// 3) 每批 ≤4000 行 + ROWLOCK，避免 9 个索引触发锁升级后阻塞日志写入；
+        /// 4) 多项目轮流各删一批，防止体量最大的项目耗尽时长上限、饿死其他项目；
+        /// 5) 有总时长上限，超时即停，剩余过期日志留给下一次运行继续。
+        /// </summary>
+        public async Task<ApplicationLogCleanupResult> CleanupExpiredLogsAsync(
+            DateTime nowUtc,
+            ApplicationLogCleanupSettings settings,
+            CancellationToken cancellationToken = default
+        )
+        {
+            var stopwatch = System.Diagnostics.Stopwatch.StartNew();
+            var batchSize = settings.EffectiveBatchSize;
             var projects = _options.Projects.Count > 0
                 ? _options.Projects
                 : new List<ApplicationLoggingProjectOptions>
@@ -416,6 +436,9 @@ namespace BlazorApp.Api.Services.Logging
                     },
                 };
 
+            // 每个项目一个「待清理」条目：截止时间运行开始时固定。
+            // 注意：Enabled=false 的项目也要清理（停用后历史日志同样占磁盘），与旧行为一致。
+            var pending = new List<(string ProjectCode, DateTime Cutoff)>();
             foreach (var project in projects)
             {
                 var projectCode = NormalizeProjectCode(project.ProjectCode);
@@ -424,14 +447,76 @@ namespace BlazorApp.Api.Services.Logging
                     continue;
 
                 var retentionDays = project.RetentionDays ?? _options.DefaultRetentionDays;
-                var cutoff = nowUtc.AddDays(-retentionDays);
-                deleted += await _db
-                    .Deleteable<ApplicationLog>()
-                    .Where(x => x.ProjectCode == projectCode && x.CreatedAt < cutoff)
-                    .ExecuteCommandAsync();
+                pending.Add((projectCode, nowUtc.AddDays(-retentionDays)));
             }
 
-            return deleted;
+            var deleted = 0;
+            var batchCount = 0;
+            var hitTimeLimit = false;
+
+            while (pending.Count > 0 && !hitTimeLimit)
+            {
+                // 一轮：每个未清完的项目各删一批；删不满一批说明该项目已清完，移出待清理列表。
+                for (var i = 0; i < pending.Count;)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    var (projectCode, cutoff) = pending[i];
+                    var affected = await DeleteExpiredBatchAsync(projectCode, cutoff, batchSize);
+                    batchCount++;
+                    deleted += affected;
+
+                    if (affected < batchSize)
+                    {
+                        pending.RemoveAt(i);
+                        continue;
+                    }
+
+                    i++;
+                    // 删满一批 = 很可能还有剩余：停顿一下让出 IO。
+                    if (settings.BatchPause > TimeSpan.Zero)
+                        await Task.Delay(settings.BatchPause, cancellationToken);
+                }
+
+                // 时长上限只在轮次边界检查：保证每次运行里每个项目至少推进一批，
+                // 体量最大的项目不会因为先处理而把时长用光、让后面的项目一直轮不到。
+                if (pending.Count > 0 && stopwatch.Elapsed >= settings.MaxDuration)
+                    hitTimeLimit = true;
+            }
+
+            stopwatch.Stop();
+            return new ApplicationLogCleanupResult(deleted, batchCount, hitTimeLimit, stopwatch.Elapsed);
+        }
+
+        /// <summary>
+        /// 删除一个项目的一批过期日志，返回实际删除行数。
+        /// 同时要求 TimestampUtc 与服务端接收时间 CreatedAt 都早于截止时间：
+        /// TimestampUtc 有索引负责定位范围；CreatedAt 条件保留旧语义——
+        /// 离线后补传的老日志（客户端时间很旧、服务端刚收到）不会一入库就被清掉。
+        /// </summary>
+        private async Task<int> DeleteExpiredBatchAsync(
+            string projectCode,
+            DateTime cutoff,
+            int batchSize
+        )
+        {
+            // 显式指定 DateTime，避免被推断成 datetime2 后让列侧发生隐式转换、索引无法 seek。
+            var parameters = new[]
+            {
+                new SugarParameter("@projectCode", projectCode),
+                new SugarParameter("@cutoff", cutoff, System.Data.DbType.DateTime),
+                new SugarParameter("@batchSize", batchSize),
+            };
+
+            // SQL Server：DELETE TOP (n) + ROWLOCK。其他库（测试用 SQLite）不支持 TOP / 表提示，改用子查询 LIMIT。
+            var sql = _db.CurrentConnectionConfig.DbType == DbType.SqlServer
+                ? "DELETE TOP (@batchSize) FROM [dbo].[ApplicationLog] WITH (ROWLOCK) "
+                    + "WHERE [ProjectCode] = @projectCode AND [TimestampUtc] < @cutoff AND [CreatedAt] < @cutoff"
+                : "DELETE FROM ApplicationLog WHERE Id IN ("
+                    + "SELECT Id FROM ApplicationLog "
+                    + "WHERE ProjectCode = @projectCode AND TimestampUtc < @cutoff AND CreatedAt < @cutoff "
+                    + "LIMIT @batchSize)";
+
+            return await _db.Ado.ExecuteCommandAsync(sql, parameters);
         }
 
         public ApplicationLogIngestItemDto CreateBackendLogItem(

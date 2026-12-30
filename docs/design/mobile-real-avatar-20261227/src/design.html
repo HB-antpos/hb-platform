@@ -1,0 +1,312 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>员工 App 本人半身照头像设计稿</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@mdi/font@7.4.47/css/materialdesignicons.min.css">
+<style>
+  /* 间距、圆角、基础颜色取自 apps/mobile/src/shared/theme/tokens.ts；新增的只有 10 个图标底色 */
+  :root {
+    --brand: #1677FF; --action: #0958D9; --bg: #F4F6F8; --surface: #FCFCFD; --muted: #F2F4F7;
+    --text: #101828; --text2: #475467; --outline: #D0D5DD; --outline2: #E4E7EC;
+    --success: #067647; --warning: #B54708; --hit: #D92D20;
+    --soft-accent: #EAF2FF; --soft-success: #ECFDF3; --soft-warning: #FFFAEB;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { font-family: -apple-system, "PingFang SC", "Helvetica Neue", sans-serif; color: var(--text); background: #E9EDF2; -webkit-font-smoothing: antialiased; }
+  .board { padding: 44px 56px 48px; }
+  .board-head { margin-bottom: 28px; }
+  .board-head h1 { font-size: 30px; font-weight: 700; }
+  .board-head p { font-size: 15px; color: var(--text2); margin-top: 6px; }
+  .row { display: flex; gap: 48px; align-items: flex-start; margin-bottom: 44px; }
+  .col { width: 375px; flex: none; }
+  .cap { margin-top: 18px; display: flex; gap: 10px; }
+  .cap b { flex: none; width: 26px; height: 26px; border-radius: 13px; background: var(--text); color: #fff; font-size: 14px; display: grid; place-items: center; }
+  .cap h3 { font-size: 17px; font-weight: 700; line-height: 26px; }
+  .cap p { font-size: 13.5px; line-height: 20px; color: var(--text2); margin-top: 2px; }
+
+  .phone { width: 375px; height: 812px; border-radius: 38px; overflow: hidden; background: var(--bg); display: flex; flex-direction: column; border: 1px solid #C3CAD4; box-shadow: 0 10px 30px rgba(16,24,40,.10); position: relative; }
+  .status { height: 44px; flex: none; padding: 0 28px 0 32px; display: flex; align-items: center; justify-content: space-between; font-size: 15px; font-weight: 600; }
+  .status i { font-size: 16px; margin-left: 4px; }
+  .home { height: 22px; flex: none; display: grid; place-items: center; background: var(--surface); }
+  .home::after { content: ""; width: 128px; height: 5px; border-radius: 3px; background: #101828; opacity: .85; }
+  .h1 { height: 52px; flex: none; display: flex; align-items: center; padding: 0 8px 0 16px; }
+  .h1 h2 { flex: 1; font-size: 20px; font-weight: 700; }
+  .ib { width: 44px; height: 44px; display: grid; place-items: center; font-size: 24px; flex: none; }
+  .hdr { height: 56px; flex: none; display: flex; align-items: center; padding-right: 8px; }
+  .hdr .tt { flex: 1; min-width: 0; }
+  .hdr h2 { font-size: 17px; line-height: 24px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .hdr span { display: block; font-size: 12px; line-height: 16px; color: var(--text2); }
+
+  .tabbar { flex: none; display: flex; background: var(--surface); border-top: 1px solid var(--outline); padding-top: 6px; }
+  .tabbar div { flex: 1; text-align: center; font-size: 11px; color: var(--text2); position: relative; padding-bottom: 4px; }
+  .tabbar i { display: block; font-size: 23px; line-height: 26px; }
+  .tabbar .on { color: var(--action); font-weight: 700; }
+  .tabbar em { position: absolute; top: -2px; left: 50%; margin-left: 6px; min-width: 17px; height: 17px; padding: 0 4px; border-radius: 9px; background: var(--hit); color: #fff; font-size: 10.5px; font-weight: 700; line-height: 17px; font-style: normal; }
+  .search { margin: 0 16px; height: 44px; border-radius: 8px; background: #fff; border: 1px solid var(--outline2); display: flex; align-items: center; gap: 8px; padding: 0 12px; color: var(--text2); font-size: 15px; flex: none; }
+  .search i { font-size: 20px; }
+  .chips { display: flex; gap: 8px; padding: 10px 16px; flex: none; border-bottom: 1px solid var(--outline2); }
+  .chip { height: 34px; padding: 0 14px; border-radius: 17px; border: 1px solid var(--outline); background: #fff; font-size: 14px; color: var(--text2); display: flex; align-items: center; gap: 6px; }
+  .chip.on { background: var(--soft-accent); border-color: var(--brand); color: var(--action); font-weight: 700; }
+
+  /* 群图标：深色底白字；人的头像：浅色底深字。深浅不同，一眼分得出是群还是人 */
+  .av { width: 44px; height: 44px; border-radius: 10px; flex: none; display: grid; place-items: center; color: #fff; font-size: 18px; font-weight: 700; position: relative; }
+  .av.two { font-size: 16px; }
+  .av i { font-size: 24px; line-height: 1; }
+  .mos { background: var(--outline2); display: flex; flex-wrap: wrap; gap: 2px; padding: 3px; align-content: center; justify-content: flex-start; }
+  .mos u { width: 18px; height: 18px; border-radius: 4px; font-size: 10px; display: grid; place-items: center; text-decoration: none; }
+
+  .list { background: #fff; flex: 1; min-height: 0; overflow: hidden; }
+  .conv { display: flex; gap: 12px; padding-left: 16px; align-items: center; }
+  .conv.pin { background: #F7F9FC; }
+  .conv .bd { flex: 1; min-width: 0; padding: 11px 16px 11px 0; border-bottom: 1px solid var(--outline2); }
+  .ln { display: flex; align-items: center; gap: 8px; min-height: 22px; }
+  .nm { flex: 1; min-width: 0; display: flex; align-items: center; gap: 6px; }
+  .nm h4 { font-size: 16px; line-height: 22px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .nm small { font-size: 13px; color: var(--text2); white-space: nowrap; }
+  .ln time { font-size: 12px; color: var(--text2); }
+  .pv { flex: 1; min-width: 0; font-size: 14px; line-height: 20px; color: var(--text2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .pv b { color: var(--hit); font-weight: 600; }
+  .bdg { min-width: 18px; height: 18px; border-radius: 9px; background: var(--hit); color: #fff; font-size: 11px; font-weight: 700; display: grid; place-items: center; padding: 0 5px; }
+  .tag { font-size: 11px; line-height: 16px; font-weight: 600; padding: 1px 6px; border-radius: 4px; white-space: nowrap; }
+  .t-s { background: var(--soft-accent); color: var(--action); } .t-n { background: var(--soft-warning); color: var(--warning); } .t-m { background: var(--soft-success); color: var(--success); }
+
+  .cards { padding: 0 16px; display: flex; flex-direction: column; gap: 12px; flex: 1; min-height: 0; overflow: hidden; }
+  .card { background: #fff; border: 1px solid var(--outline2); border-radius: 12px; }
+  .sum { padding: 16px; display: flex; gap: 12px; align-items: center; }
+  .sum h3 { font-size: 17px; line-height: 24px; } .sum p, .hint { font-size: 12px; line-height: 18px; color: var(--text2); }
+  .edit { position: absolute; right: -6px; bottom: -6px; width: 22px; height: 22px; border-radius: 11px; background: #fff; border: 1px solid var(--outline); color: var(--action); display: grid; place-items: center; }
+  .edit i { font-size: 13px !important; }
+  .ppl { display: flex; justify-content: space-between; padding: 12px 14px; }
+  .ppl div.p { width: 50px; text-align: center; font-size: 12px; color: var(--text2); } .ppl .av { margin: 0 auto 4px; }
+  .rw { min-height: 50px; padding: 8px 16px; display: flex; align-items: center; gap: 8px; font-size: 16px; }
+  .rw + .rw, .ppl + .rw { border-top: 1px solid var(--outline2); }
+  .rw .g { flex: 1; min-width: 0; } .rw .v { font-size: 14px; color: var(--text2); } .rw i { font-size: 22px; color: var(--text2); }
+  .sw { width: 46px; height: 28px; border-radius: 14px; background: var(--outline); position: relative; flex: none; } .sw::after { content: ""; position: absolute; left: 3px; top: 3px; width: 22px; height: 22px; border-radius: 11px; background: #fff; }
+  .sw.on { background: var(--action); } .sw.on::after { left: 21px; }
+
+  /* 底部弹层：样式同 BusinessSheet */
+  .dim { position: absolute; inset: 0; background: rgba(16,24,40,.44); }
+  .sheet { position: absolute; left: 0; right: 0; bottom: 0; background: #fff; border-radius: 16px 16px 0 0; }
+  .sheet .hd { width: 44px; height: 4px; border-radius: 2px; background: var(--outline); margin: 10px auto 4px; }
+  .sheet .top { display: flex; align-items: center; padding: 8px 8px 8px 16px; border-bottom: 1px solid var(--outline2); min-height: 64px; }
+  .sheet .top h3 { font-size: 20px; line-height: 28px; } .sheet .top p { font-size: 12px; line-height: 18px; color: var(--text2); }
+  .sheet .ct { padding: 16px; display: flex; flex-direction: column; gap: 16px; }
+  .prev { display: flex; align-items: center; gap: 14px; }
+  .prev .av { width: 72px; height: 72px; border-radius: 17px; font-size: 29px; } .prev .av.two { font-size: 26px; } .prev .av i { font-size: 39px; }
+  .prev h4 { font-size: 16px; line-height: 22px; } .prev a { font-size: 14px; line-height: 20px; color: var(--action); font-weight: 600; display: inline-block; padding: 6px 0; }
+  .seg { display: flex; background: var(--muted); border-radius: 8px; padding: 3px; }
+  .seg span { flex: 1; height: 38px; display: grid; place-items: center; font-size: 15px; color: var(--text2); border-radius: 6px; }
+  .seg .on { background: #fff; color: var(--action); font-weight: 700; box-shadow: 0 1px 2px rgba(16,24,40,.12); }
+  .fl { font-size: 14px; font-weight: 600; margin-bottom: 8px; display: flex; justify-content: space-between; } .fl small { font-size: 12px; font-weight: 400; color: var(--text2); }
+  .inp { height: 48px; border: 1.5px solid var(--brand); border-radius: 8px; padding: 0 14px; display: flex; align-items: center; font-size: 18px; font-weight: 600; }
+  .inp::after { content: ""; width: 2px; height: 22px; background: var(--brand); margin-left: 2px; } .inp small { order: 2; margin-left: auto; font-size: 12px; font-weight: 400; color: var(--text2); }
+  .cols { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px 0; justify-items: center; }
+  .cl { width: 48px; height: 48px; border-radius: 24px; display: grid; place-items: center; border: 2px solid transparent; } .cl span { width: 36px; height: 36px; border-radius: 18px; display: grid; place-items: center; color: #fff; font-size: 20px; }
+  .cl.on { border-color: var(--text); }
+  .ics { display: grid; grid-template-columns: repeat(6, 1fr); gap: 8px; } .ics div { height: 46px; border-radius: 8px; background: var(--muted); display: grid; place-items: center; font-size: 24px; color: var(--text2); }
+  .ics .on { background: var(--soft-accent); color: var(--action); box-shadow: inset 0 0 0 2px var(--brand); }
+  .btn { height: 48px; border-radius: 8px; background: var(--action); color: #fff; font-size: 16px; font-weight: 700; display: grid; place-items: center; }
+  .btn.o { background: #fff; color: var(--action); border: 1px solid var(--outline); }
+  .ft { padding: 12px 16px 12px; border-top: 1px solid var(--outline2); }
+  .kb { height: 236px; background: #D1D5DB; display: grid; place-items: center; color: #6B7280; font-size: 13px; }
+
+  .msgs { flex: 1; min-height: 0; padding: 10px 12px; display: flex; flex-direction: column; gap: 14px; justify-content: flex-end; }
+  .m { display: flex; gap: 8px; } .m .av { width: 36px; height: 36px; border-radius: 8px; font-size: 15px; } .m small { font-size: 12px; color: var(--text2); display: block; margin-bottom: 4px; }
+  .bub { background: #fff; border: 1px solid var(--outline2); border-radius: 4px 12px 12px 12px; padding: 9px 12px; font-size: 15px; line-height: 22px; max-width: 250px; }
+  .m.me { justify-content: flex-end; } .m.me .bub { background: var(--action); color: #fff; border-color: var(--action); border-radius: 12px 4px 12px 12px; }
+  .cmp { flex: none; background: var(--surface); border-top: 1px solid var(--outline2); padding: 8px 12px; display: flex; align-items: center; gap: 10px; font-size: 26px; color: var(--text2); } .cmp div { flex: 1; height: 40px; background: #fff; border: 1px solid var(--outline2); border-radius: 8px; }
+  .hdr .av { width: 36px; height: 36px; border-radius: 8px; font-size: 15px; margin-right: 10px; } .hdr .av i { font-size: 20px; }
+
+
+  /* 头像：群聊是圆角方形，人员 / 考勤 / 资料是圆形，和现在一样 */
+  .ph { flex: none; overflow: hidden; display: grid; place-items: center; font-weight: 700; position: relative; }
+  .ph svg { display: block; width: 100%; height: 100%; }
+  .m .ph { width: 36px; height: 36px; }
+  .tag.r { background: #FEF3F2; color: #B42318; } .tag.g { background: var(--muted); color: var(--text2); }
+  .pg { flex: 1; min-height: 0; overflow: hidden; padding: 12px 16px; display: flex; flex-direction: column; gap: 12px; }
+  .bar { height: 52px; flex: none; display: flex; align-items: center; background: #fff; border-bottom: 1px solid var(--outline2); padding: 0 16px 0 4px; }
+  .bar h2 { flex: 1; font-size: 19px; font-weight: 700; } .bar.c h2 { text-align: center; padding-right: 32px; font-size: 18px; }
+  .note { border-radius: 12px; padding: 12px 14px; display: flex; gap: 10px; font-size: 13.5px; line-height: 20px; }
+  .note > i { font-size: 20px; line-height: 20px; } .note b { display: block; font-size: 15px; line-height: 21px; color: inherit; }
+  .n-w { background: var(--soft-warning); border: 1px solid #FEDF89; color: var(--warning); } .n-r { background: #FEF3F2; border: 1px solid #FECDCA; color: #B42318; }
+  .n-b { background: #EFF8FF; border: 1px solid #B2DDFF; color: #175CD3; } .n-g { background: var(--soft-success); border: 1px solid #ABEFC6; color: var(--success); }
+  .note .t { flex: 1; min-width: 0; } .note .t p { color: #475467; }
+  .sb { height: 36px; border-radius: 8px; padding: 0 14px; background: var(--action); color: #fff; font-size: 14px; font-weight: 700; display: inline-grid; place-items: center; }
+  .pad { padding: 14px 16px; } .ct2 { font-size: 15px; font-weight: 700; margin-bottom: 8px; display: flex; justify-content: space-between; }
+  .kv { display: flex; justify-content: space-between; font-size: 14px; line-height: 22px; padding: 6px 0; } .kv span { color: var(--text2); } .kv + .kv { border-top: 1px solid var(--outline2); }
+  .foot { flex: none; background: #fff; border-top: 1px solid var(--outline2); padding: 12px 16px 6px; display: flex; gap: 12px; } .foot .btn { flex: 1; } .foot .btn.w2 { flex: 1.8; }
+  .btn.d { background: #fff; color: #B42318; border: 1px solid #FDA29B; }
+  .shot { border-radius: 12px; overflow: hidden; position: relative; } .shot svg { display: block; width: 100%; height: 100%; }
+  .ck { display: flex; align-items: center; gap: 6px; font-size: 14px; line-height: 24px; } .ck i { font-size: 18px; color: #17B26A; } .ck.x i { color: #D92D20; }
+  .rad { display: flex; align-items: center; gap: 12px; min-height: 44px; font-size: 15px; } .rad + .rad { border-top: 1px solid var(--outline2); } .rad u { width: 20px; height: 20px; border-radius: 10px; border: 1.5px solid #98A2B3; flex: none; } .rad.on u { border: 6px solid var(--action); } .rad.on { font-weight: 600; }
+  .prow { display: flex; align-items: center; gap: 12px; padding: 10px 16px; background: #fff; border-bottom: 1px solid var(--outline2); } .prow h4 { font-size: 16px; line-height: 22px; font-weight: 600; } .prow p { font-size: 13px; line-height: 18px; color: var(--text2); } .prow .g { flex: 1; min-width: 0; }
+  .prog { height: 6px; border-radius: 3px; background: var(--outline2); overflow: hidden; } .prog::after { content: ""; display: block; height: 100%; background: var(--brand); width: var(--v); }
+  .pc { background: #fff; border: 1px solid var(--outline2); border-radius: 12px; padding: 11px 12px; } .pc .tp { display: flex; gap: 10px; align-items: center; } .pc h5 { font-size: 15px; line-height: 20px; } .pc p { font-size: 12.5px; line-height: 17px; color: var(--text2); }
+  .pc .ce { display: flex; gap: 6px; margin-top: 9px; } .pc .ce div { flex: 1; height: 34px; border-radius: 8px; display: flex; align-items: center; gap: 5px; padding: 0 9px; font-size: 13px; } .pc .ce b { font-size: 17px; font-variant-numeric: tabular-nums; }
+  .title { margin-bottom: 26px; } .title h1 { font-size: 28px; line-height: 36px; } .title p { font-size: 15px; line-height: 23px; color: var(--text2); margin-top: 4px; }
+  .panel { background: #fff; border-radius: 16px; border: 1px solid var(--outline2); padding: 28px 30px; } .panel h2 { font-size: 20px; margin-bottom: 4px; } .panel > p { font-size: 14px; line-height: 21px; color: var(--text2); }
+</style>
+</head>
+<body>
+<div class="board" id="board"></div>
+<script>
+{
+const i = (n, s = "") => `<i class="mdi mdi-${n}" style="${s}"></i>`;
+// 全部是手画的样例人物，不是任何真实员工
+const P = {
+  liam:  { n: "Liam Novak",    skin: "#F0C9A4", hair: "#5B3A22", hs: "short", top: "#2F6DB5", bg: "#DCE6EC", t: 0 },
+  mia:   { n: "Mia Carter",    skin: "#F4D3B8", hair: "#8A4B2A", hs: "long",  top: "#2E7D6B", bg: "#E9E3DA", t: 4 },
+  noah:  { n: "Noah Fischer",  skin: "#8D5B3C", hair: "#1F1713", hs: "curly", top: "#C46A2B", bg: "#DFE7DE", t: 1 },
+  ava:   { n: "Ava Thompson",  skin: "#E6B38C", hair: "#2B2020", hs: "bun",   top: "#7A4FA3", bg: "#E6E4EE", t: 3 },
+  sophie:{ n: "Sophie Nguyen", skin: "#F2D0A9", hair: "#1D1A1C", hs: "bob",   top: "#B8405E", bg: "#E3EAF0", t: 5 },
+};
+const T = [["#E8F3FF","#0F5CB8"],["#EAFBF2","#18794E"],["#FFF4E6","#B25A00"],["#F4EEFF","#6B3FD6"],["#FFF1F0","#C5342D"],["#EAF7F8","#0F6E78"]];
+const backHair = { long: `<path d="M94 130C90 60 210 60 206 130L214 232Q150 256 86 232Z"/>`, bob: `<path d="M94 128C92 62 208 62 206 128L208 186Q150 200 92 186Z"/>`, bun: `<circle cx="150" cy="58" r="22"/>`, short: "", curly: "" };
+const frontHair = {
+  short: `<path d="M101 128C94 70 130 62 156 66C190 62 208 88 199 128C196 108 186 98 172 96C150 102 122 98 112 104C105 110 103 118 101 128Z"/>`,
+  curly: `<path d="M100 122C88 104 98 80 114 78C122 60 146 60 152 66C168 56 188 66 190 80C206 86 210 108 200 122C196 106 184 100 150 100C116 100 104 106 100 122Z"/>`,
+  long: `<path d="M100 138C94 78 124 70 150 72C178 70 206 80 200 138C196 112 178 98 160 90C142 108 112 108 100 138Z"/>`,
+  bob: `<path d="M99 142C92 78 122 70 150 71C178 70 208 78 201 142C198 122 196 110 192 106L108 106C104 112 102 124 99 142Z"/>`,
+  bun: `<path d="M101 126C98 82 124 73 150 73C176 73 202 82 199 126C192 100 172 92 150 92C128 92 108 100 101 126Z"/>`,
+};
+const body = (k, x = {}) => { const p = P[k]; return `
+  <g fill="${p.hair}">${backHair[p.hs]}</g>
+  <path d="M126 176H174V224Q150 262 126 224Z" fill="${p.skin}"/><path d="M128 188Q150 208 172 188V200Q150 220 128 200Z" fill="#000" opacity=".12"/>
+  <path d="M34 400C34 290 52 248 122 218Q150 244 178 218C248 248 266 290 266 400Z" fill="${p.top}"/>
+  <path d="M122 218Q150 250 178 218L186 222Q150 264 114 222Z" fill="#000" opacity=".16"/>
+  <path d="M84 400V318M216 400V318" stroke="#000" stroke-opacity=".18" stroke-width="3" fill="none"/>
+  ${["long", "bob"].includes(p.hs) ? "" : `<ellipse cx="101" cy="140" rx="8" ry="12" fill="${p.skin}"/><ellipse cx="199" cy="140" rx="8" ry="12" fill="${p.skin}"/>`}
+  <path d="M102 124C102 84 198 84 198 124C198 172 176 196 150 196C124 196 102 172 102 124Z" fill="${p.skin}"/>
+  <g fill="${p.hair}">${frontHair[p.hs]}</g>
+  <g stroke="${p.hair}" stroke-width="4" stroke-linecap="round" fill="none"><path d="M118 120Q128 114 138 119"/><path d="M162 119Q172 114 182 120"/></g>
+  <circle cx="129" cy="134" r="5" fill="#241C1A"/><circle cx="171" cy="134" r="5" fill="#241C1A"/>
+  <path d="M150 138Q145 152 152 153" stroke="#000" stroke-opacity=".25" stroke-width="3" fill="none" stroke-linecap="round"/>
+  <path d="M133 167Q150 182 167 167" stroke="#9A3B34" stroke-width="4" fill="none" stroke-linecap="round"/>
+  ${x.shades ? `<g fill="#15181D"><rect x="110" y="122" width="36" height="25" rx="9"/><rect x="154" y="122" width="36" height="25" rx="9"/><rect x="144" y="127" width="12" height="4"/></g>` : ""}`; };
+const half = (k, x) => `<svg viewBox="0 0 300 400" preserveAspectRatio="xMidYMid slice"><rect width="300" height="400" fill="${P[k].bg}"/>${body(k, x)}</svg>`;
+const HEAD = "52 40 196 196";
+const headSvg = (k, x) => `<svg viewBox="${HEAD}"><rect width="300" height="400" fill="${P[k].bg}"/>${body(k, x)}</svg>`;
+const wrongSvg = (k) => `<svg viewBox="0 50 300 300"><rect width="300" height="400" fill="${P[k].bg}"/>${body(k)}</svg>`;
+// 方形（群聊）、圆形（其他），没有照片就是现在的字母
+const sq = (k, s = 44, x) => `<div class="ph" style="width:${s}px;height:${s}px;border-radius:${s > 44 ? Math.round(s * .23) : 8}px">${headSvg(k, x)}</div>`;
+const ci = (k, s = 40, x) => `<div class="ph" style="width:${s}px;height:${s}px;border-radius:50%">${headSvg(k, x)}</div>`;
+const lt = (k, s, r, c = T[P[k].t]) => `<div class="ph" style="width:${s}px;height:${s}px;border-radius:${r};background:${c[0]};color:${c[1]};font-size:${Math.round(s * .38)}px">${P[k].n[0]}</div>`;
+const grp = (a, c, s = 44) => `<div class="av ${a.length > 1 ? "two" : ""}" style="background:${c}">${a}</div>`;
+
+const status = (dark) => `<div class="status" ${dark ? 'style="color:#fff"' : ""}><span>9:41</span><span>${i("signal")}${i("wifi")}${i("battery")}</span></div>`;
+const wst = `<div style="background:#fff">${status()}</div>`;
+const home = `<div class="home"></div>`;
+const tabs = (on) => `<div class="tabbar">${[["view-dashboard-outline","工作台"],["barcode-scan","扫码查询"],["clock-outline","打卡"],["message-text-outline","聊天"],["chart-box-outline","报表"],["account-circle-outline","我的"]].map(([a, b]) => `<div class="${b === on ? "on" : ""}">${i(a)}${b}</div>`).join("")}</div>`;
+const bar = (t, right = "", c = "") => wst + `<div class="bar ${c}"><div class="ib" style="font-size:28px">${i(c ? "arrow-left" : "chevron-left", c ? "font-size:22px" : "")}</div><h2>${t}</h2>${right}</div>`;
+const note = (c, ic, h, d, r = "") => `<div class="note ${c}">${i(ic)}<div class="t"><b>${h}</b><p>${d}</p>${r}</div></div>`;
+const kv = (a, b) => `<div class="kv"><span>${a}</span><b style="font-weight:600">${b}</b></div>`;
+
+// ---- 1 入口与提醒 ----
+const row = (ic, a, b, v = "") => `<div class="rw" style="background:#fff;padding:9px 14px"><div style="width:32px;height:32px;border-radius:9px;background:#EFF6FF;display:grid;place-items:center">${i(ic, "font-size:18px;color:var(--action)")}</div><span class="g" style="font-size:15px;font-weight:600;line-height:20px">${a}<br><span class="hint" style="font-weight:400">${b}</span></span><span class="v">${v}</span>${i("chevron-right")}</div>`;
+const mine = (banner, avatar) => status() + `<div class="h1"><h2 style="font-size:24px">设置</h2></div><div class="pg" style="padding-top:2px">${banner}
+  <div class="card" style="padding:12px;display:flex;gap:12px;align-items:center"><div style="flex:1"><div style="display:flex;gap:10px;align-items:center">${avatar}<div><h4 style="font-size:16px">Liam Novak</h4><span class="tag t-s">店员</span></div></div><p class="hint" style="margin-top:6px">liam.n · Kotara</p><p style="font-size:13px;font-weight:700;color:var(--action);margin-top:4px">个人资料 ›</p></div><div style="width:76px;height:76px;border:1px solid var(--outline2);border-radius:10px;display:grid;place-items:center">${i("qrcode", "font-size:62px;line-height:1")}</div></div>
+  <div><p class="hint" style="font-weight:700;margin:0 4px 6px">设备与打印</p><div class="card" style="overflow:hidden">${row("printer-outline", "标签打印机", "Zebra ZQ320", "已连接")}${row("barcode-scan", "扫码方式", "相机 + 扫码枪")}</div></div>
+  <div><p class="hint" style="font-weight:700;margin:0 4px 6px">偏好</p><div class="card" style="overflow:hidden">${row("translate", "语言", "简体中文")}${row("bell-outline", "通知", "已打开")}</div></div></div>` + tabs("我的") + home;
+const ini46 = lt("liam", 46, "50%", ["#DBEAFE", "#0958D9"]);
+const s1 = mine(`<div class="note n-w">${i("camera-account")}<div class="t"><b>请拍一张本人半身照</b><p>1 月 10 日前拍好，约 1 分钟。同事在群聊里能认出你。</p><div style="display:flex;gap:18px;align-items:center;margin-top:10px"><span class="sb">现在拍</span><span style="font-weight:600;color:var(--text2)">明天再提醒</span></div></div></div>`, ini46);
+const hero = (av, line, tag) => `<div class="card" style="padding:16px;display:flex;gap:16px;align-items:center"><div style="position:relative">${av}<div class="edit" style="right:-2px;bottom:-2px;width:24px;height:24px;border-radius:12px">${i("camera")}</div></div><div><h3 style="font-size:20px;line-height:28px">Liam Novak</h3><p class="hint">liam.n · 兼职</p><div style="margin-top:4px">${tag}</div></div></div>${line}`;
+const comp = (n, miss) => `<div class="card pad"><div class="ct2"><span>资料完整度</span><span style="color:var(--action)">${n}/10</span></div><div class="prog" style="--v:${n * 10}%"></div><p class="hint" style="margin-top:8px">${miss}</p></div>`;
+const basic = `<div class="card pad"><div class="ct2"><span>基本资料</span><span style="color:var(--action);font-size:14px">编辑</span></div>${kv("电话", "0400 000 000")}${kv("性别", "男")}${kv("地址", "Sample St, Kotara")}</div>`;
+const ini64 = lt("liam", 64, "50%", ["#1677FF", "#fff"]);
+const s2 = bar("个人信息", "", "c") + `<div class="pg">${hero(ini64, "", `<span class="tag t-n">缺头像 · 1 月 10 日前</span>`)}<div class="btn">${"拍本人半身照"}</div>${comp(8, "还差：头像、证件照片")}${basic}</div>` + home;
+const s3 = mine(note("n-r", "alert-circle-outline", "还没有本人半身照", "期限 1 月 10 日已过，店长能看到这项没完成。打卡、排班、工资不受影响。", `<div style="margin-top:10px"><span class="sb">现在拍</span></div>`), ini46);
+
+// ---- 2 拍摄引导 ----
+const bad = (inner, t) => `<div style="flex:1;text-align:center"><div class="shot" style="height:98px;border-radius:8px;border:1.5px solid #FDA29B">${inner}</div><p class="hint" style="margin-top:4px;color:#B42318;font-weight:600">${t}</p></div>`;
+const far = `<svg viewBox="0 0 300 400" preserveAspectRatio="xMidYMid slice"><rect width="300" height="400" fill="#DCE6EC"/><g transform="translate(99 264) scale(.34)">${body("liam")}</g></svg>`;
+const two = `<svg viewBox="0 0 300 400" preserveAspectRatio="xMidYMid slice"><rect width="300" height="400" fill="#E3EAF0"/><g transform="translate(-32 112) scale(.72)">${body("liam")}</g><g transform="translate(116 112) scale(.72)">${body("sophie")}</g></svg>`;
+const toon = `<svg viewBox="0 0 300 400" preserveAspectRatio="xMidYMid slice"><rect width="300" height="400" fill="#FFE9A8"/><path d="M80 130L100 60L140 110ZM220 130L200 60L160 110Z" fill="#F79009"/><circle cx="150" cy="180" r="86" fill="#FDB022"/><circle cx="120" cy="170" r="10"/><circle cx="180" cy="170" r="10"/><path d="M130 212Q150 232 170 212" stroke="#101828" stroke-width="7" fill="none"/><path d="M30 180H78M30 206H78M222 180H270M222 206H270" stroke="#101828" stroke-width="5"/></svg>`;
+const s4 = bar("本人半身照", "", "c") + `<div class="pg" style="gap:10px"><div class="card pad" style="display:flex;gap:16px"><div class="shot" style="width:126px;height:168px;border:2px solid #17B26A">${half("liam")}</div><div style="flex:1"><div class="ct2" style="margin-bottom:4px">这样拍</div>${["只有你一个人", "正对镜头，露出整张脸", "头到胸口都在画面里", "光线够亮，不模糊", "是你现在的样子"].map((x) => `<div class="ck">${i("check-circle")}${x}</div>`).join("")}</div></div>
+  <div class="card pad"><div class="ct2">这些会被退回</div><div style="display:flex;gap:8px">${bad(half("liam", { shades: 1 }), "遮住脸")}${bad(far, "离太远")}${bad(two, "不止一人")}${bad(toon, "不是本人")}</div><p class="hint" style="margin-top:8px">眼镜、宗教或医疗需要的头巾可以戴，露出脸就行。</p></div>
+  ${note("n-b", "shield-check-outline", "照片用来做什么", "只让同事认出你，由店长审核。不会拿去做人脸比对，也不会给顾客看。")}</div><div class="foot"><div class="btn">打开相机</div></div>` + home;
+const outline = "M150 58C112 58 92 90 92 132C92 168 106 190 124 204C124 214 118 218 108 222C46 246 26 292 26 400L274 400C274 292 254 246 192 222C182 218 176 214 176 204C194 190 208 168 208 132C208 90 188 58 150 58Z";
+const s5 = `<div style="position:absolute;inset:0;background:#0B0F17"></div><div style="position:relative;display:flex;flex-direction:column;height:100%;color:#fff">${status(1)}<div style="height:52px;display:flex;align-items:center"><div class="ib">${i("close")}</div><h2 style="flex:1;text-align:center;font-size:17px">拍半身照</h2><div class="ib"></div></div>
+  <div style="position:relative;width:375px;height:500px"><svg viewBox="0 0 300 400" width="375" height="500" style="display:block"><rect width="300" height="400" fill="#C9D3D8"/><g opacity=".55"><rect x="0" y="40" width="70" height="300" fill="#A9B6BD"/><rect x="232" y="40" width="70" height="300" fill="#A9B6BD"/><path d="M0 110H70M0 180H70M0 250H70M232 110H300M232 180H300M232 250H300" stroke="#7F8E96" stroke-width="5"/></g>${body("liam")}<mask id="mk"><rect width="300" height="400" fill="#fff"/><path d="${outline}" fill="#000"/></mask><rect width="300" height="400" fill="#0B0F17" opacity=".58" mask="url(#mk)"/><path d="${outline}" fill="none" stroke="#fff" stroke-width="2.5" stroke-dasharray="9 6"/></svg>
+  <div style="position:absolute;top:12px;left:0;right:0;text-align:center"><span style="background:rgba(11,15,23,.72);border-radius:18px;padding:8px 16px;font-size:15px;font-weight:600">头和肩膀对准框，看镜头</span></div></div>
+  <div style="flex:1;display:flex;align-items:center;justify-content:space-around;padding:0 26px"><div style="width:64px;text-align:center;font-size:12px">${i("help-circle-outline", "font-size:28px;display:block;line-height:34px")}要求</div><div style="width:76px;height:76px;border-radius:38px;border:4px solid #fff;display:grid;place-items:center"><div style="width:60px;height:60px;border-radius:30px;background:#fff"></div></div><div style="width:64px;text-align:center;font-size:12px">${i("camera-flip-outline", "font-size:28px;display:block;line-height:34px")}换镜头</div></div><div style="padding-bottom:10px;text-align:center;font-size:12.5px;color:#CBD2DC">只能现场拍，不能从相册选</div><div style="height:22px;display:grid;place-items:center"><div style="width:128px;height:5px;border-radius:3px;background:#fff"></div></div></div>`;
+
+// ---- 3 拍完检查 ----
+const s6 = bar("确认照片", "", "c") + `<div class="pg"><div class="card pad" style="display:flex;gap:16px"><div class="shot" style="width:186px;height:248px">${half("liam")}</div><div style="flex:1;display:flex;flex-direction:column;align-items:center;gap:8px"><p class="hint" style="font-weight:600">同事看到的</p>${ci("liam", 88)}<p class="hint">列表里</p><div style="display:flex;gap:10px;align-items:center;margin-top:8px">${sq("liam", 44)}${sq("liam", 36)}</div><p class="hint">群聊里</p></div></div>
+  ${note("n-g", "check-circle", "自动检查通过", "一个人、正脸、大小合适、清晰。")}
+  <div class="card pad"><div class="ct2">提交之后</div>${[["由 Kotara 店长审核", "通过前，同事看到的还是字母"], ["不会拿去做人脸比对", "只用作头像，随时可以换或撤下"]].map(([a, b]) => `<div style="display:flex;gap:10px;padding:5px 0">${i("circle-small", "font-size:22px;line-height:20px;color:var(--text2)")}<div style="font-size:14px;line-height:20px;font-weight:600">${a}<p class="hint" style="font-weight:400;font-size:13px">${b}</p></div></div>`).join("")}</div></div><div class="foot"><div class="btn o">重拍</div><div class="btn w2">提交审核</div></div>` + home;
+const fail = (svg, h, d, ok, no) => bar("确认照片", "", "c") + `<div class="pg"><div class="shot" style="align-self:center;width:246px;height:328px;border:3px solid #F04438">${svg}</div>${note("n-r", "close-circle-outline", h, d)}<div class="card pad">${no.map((x) => `<div class="ck x">${i("close-circle")}${x}</div>`).join("")}${ok.map((x) => `<div class="ck">${i("check-circle")}${x}</div>`).join("")}</div></div><div class="foot"><div class="btn">重新拍</div></div>` + home;
+const s7 = fail(far, "离得太远，看不清脸", "靠近一点，让头和肩膀占满框。", ["只有一个人", "清晰"], ["人太小，不是半身"]);
+const s8 = fail(two, "照片里不止一个人", "找个身后没人的地方，自己单独拍。", ["清晰"], ["有 2 张脸"]);
+
+// ---- 4 待审核 / 退回 ----
+const ph64 = (c) => `<div style="border-radius:50%;box-shadow:0 0 0 3px ${c}">${ci("liam", 64)}</div>`;
+const s9 = bar("个人信息", "", "c") + `<div class="pg">${hero(ph64("#FDB022"), "", `<span class="tag t-n">头像审核中</span>`)}<div class="card pad"><div class="ct2">头像审核</div><div style="display:flex;gap:14px"><div class="shot" style="width:96px;height:128px">${half("liam")}</div><div style="flex:1">${kv("提交", "今天 09:41")}${kv("审核人", "Kotara 店长")}${kv("状态", `<span style="color:var(--warning)">等待审核</span>`)}</div></div><p class="hint" style="margin-top:10px;font-size:13px">现在只有你和审核人看得到这张。同事看到的还是 ${`<span style="display:inline-grid;place-items:center;width:20px;height:20px;border-radius:5px;background:#E8F3FF;color:#0F5CB8;font-weight:700;font-size:11px">L</span>`}，审核通过后才换。</p><div style="display:flex;gap:10px;margin-top:12px"><div class="btn o" style="flex:1;height:42px;font-size:15px">撤回</div><div class="btn o" style="flex:1;height:42px;font-size:15px">重拍一张</div></div></div>${comp(8, "还差：头像（审核中）、证件照片")}</div>` + home;
+const s10 = bar("个人信息", "", "c") + `<div class="pg">${hero(ini64, "", `<span class="tag r">头像被退回</span>`)}<div class="card pad"><div class="ct2">头像审核</div>${note("n-r", "close-circle-outline", "戴了墨镜，看不清脸", "Mia Carter（店长）· 昨天 17:20")}<div style="display:flex;gap:14px;margin-top:12px;align-items:center"><div class="shot" style="width:84px;height:112px;opacity:.75">${half("liam", { shades: 1 })}</div><p class="hint" style="flex:1;font-size:13px;line-height:20px">店长留言：摘掉墨镜再拍一张就行。<br><br>这张照片 7 天后自动删除。</p></div><div class="btn" style="margin-top:14px">重新拍</div></div>${comp(8, "还差：头像、证件照片")}</div>` + home;
+
+// ---- 5 店长审核 ----
+const rcard = (k, x, tag, sub, flag) => `<div class="card" style="padding:12px;display:flex;gap:12px;align-items:center"><div class="shot" style="width:66px;height:88px;border-radius:8px;flex:none">${half(k, x)}</div><div style="flex:1;min-width:0"><div style="display:flex;align-items:center;justify-content:space-between"><h4 style="font-size:16px">${P[k].n}</h4>${tag}</div><p class="hint" style="font-size:13px">${sub}</p><p style="font-size:13px;line-height:20px;color:${flag ? "#B54708" : "#067647"}">${flag || "自动检查通过"}</p><p style="font-size:14px;font-weight:700;color:var(--action);margin-top:2px;text-align:right">审核 ›</p></div></div>`;
+const s11 = bar("头像审核") + `<div class="pg"><div class="seg"><span class="on">待审核 3</span><span>已处理</span></div><p class="hint">Kotara · 等得最久的在前</p>${rcard("noah", {}, `<span class="tag t-n">等了 3 天</span>`, "店员 · 12-24 提交")}${rcard("sophie", { shades: 1 }, `<span class="tag g">昨天</span>`, "店员 · 12-26 提交")}${rcard("liam", {}, `<span class="tag g">今天</span>`, "店员 · 09:41 提交")}<p class="hint" style="text-align:center">店长自己的照片由管理员审核</p></div>` + home;
+const detail = (k, when, x) => bar("审核头像", `<span class="tag t-n">待审核</span>`) + `<div class="pg" style="gap:10px"><div class="card pad" style="display:flex;align-items:center;gap:12px"><div class="g" style="flex:1"><h4 style="font-size:17px;line-height:24px">${P[k].n}</h4><p class="hint" style="font-size:13px">Kotara · 店员 · ${when} 提交</p></div>${lt(k, 40, "50%")}</div><div class="card pad" style="display:flex;gap:14px"><div class="shot" style="width:222px;height:296px">${half(k, x)}</div><div style="flex:1;display:flex;flex-direction:column;align-items:center;gap:8px"><p class="hint" style="font-weight:600">小头像</p>${ci(k, 72, x)}${sq(k, 44, x)}${sq(k, 36, x)}</div></div>
+  <div class="card pad"><div class="ct2" style="margin-bottom:4px">请你确认</div>${[`是 ${P[k].n.split(" ")[0]} 本人，脸没有被遮住`, "是近期的样子", "不是翻拍的照片或屏幕"].map((x) => `<div class="ck">${i("account-check-outline", "color:var(--action)")}${x}</div>`).join("")}<p class="hint" style="margin-top:6px">系统已查过：一个人、正脸、大小、清晰度。</p></div></div><div class="foot"><div class="btn d">退回</div><div class="btn w2">通过</div></div>` + home;
+const s12 = detail("noah", "12-24 16:05");
+const s13 = detail("sophie", "12-26 15:30", { shades: 1 }) + `<div class="dim"></div><div class="sheet"><div class="hd"></div><div class="top"><div style="flex:1"><h3>退回原因</h3><p>Sophie 会收到通知，可以马上重拍</p></div><div class="ib" style="color:var(--action)">${i("close")}</div></div><div style="padding:4px 16px 12px">${["不是本人", "遮住了脸（墨镜、口罩、帽子）", "不是半身，或者离得太远", "太暗或模糊", "翻拍的照片或屏幕", "其他"].map((x, n) => `<div class="rad ${n === 1 ? "on" : ""}"><u></u>${x}</div>`).join("")}<div style="border:1px solid var(--outline);border-radius:8px;padding:11px 12px;font-size:15px;margin-top:8px">摘掉墨镜再拍一张就行</div></div><div class="ft"><div class="btn">退回并通知</div></div>${home}</div>`;
+
+// ---- 6 群聊 ----
+const conv = (av, name, tag, pv, time, n, pin) => `<div class="conv ${pin ? "pin" : ""}">${av}<div class="bd"><div class="ln"><div class="nm"><h4>${name}</h4>${tag}</div><time>${time}</time></div><div class="ln"><div class="pv">${pv}</div>${n ? `<span class="bdg">${n}</span>` : ""}</div></div></div>`;
+const S = `<span class="tag t-s">门店</span>`, M = `<span class="tag t-m">店长</span>`;
+const s14 = status() + `<div class="h1"><h2>聊天</h2><div class="ib">${i("phone-log-outline")}</div><div class="ib">${i("plus-circle-outline")}</div></div><div class="search">${i("magnify")}搜索群名、姓名</div><div class="chips"><div class="chip on">全部</div><div class="chip">未读 <span class="bdg">5</span></div><div class="chip">@我</div><div class="chip">私聊</div></div><div class="list">`
+  + conv(`<div class="av" style="background:var(--action)">${i("bullhorn-outline")}</div>`, "公司公告", `<span class="tag t-n">公告</span>`, "总部：新年营业时间已发布", "10:32", 0, 1)
+  + conv(grp("K", "#BE123C"), "Kotara 门店群", S, "Mia：价签也重打一下", "10:18", 5, 1)
+  + conv(sq("mia"), "Mia Carter", M, "好的，我晚点看", "09:52") + conv(sq("noah"), "Noah Fischer", "", "货到了，放在后仓", "09:20")
+  + conv(lt("ava", 44, "8px"), "Ava Thompson", "", "明天早班能换吗？", "昨天") + conv(sq("sophie"), "Sophie Nguyen", "", "[图片]", "昨天")
+  + conv(grp("仓", "#C2410C"), "仓库发货群", "", "Ethan：今天两车，下午到", "周五") + `</div>` + tabs("聊天") + home;
+const pc = (av, n, r, a, b) => `<div class="pc"><div class="tp">${av}<div><h5>${n}</h5><p>${r}</p></div></div><div class="ce"><div style="background:#D5F5E3;color:#067647">上班 <b>${a}</b></div>${b ? `<div style="background:#D5F5E3;color:#067647">下班 <b>${b}</b></div>` : `<div style="border:1px solid var(--outline);font-weight:600"><span style="width:7px;height:7px;border-radius:4px;background:#17B26A"></span>上班中</div>`}</div></div>`;
+const msg = (av, n, t) => `<div class="m">${av}<div><small>${n}</small><div class="bub">${t}</div></div></div>`;
+const s15 = status() + `<div class="hdr"><div class="ib" style="font-size:30px">${i("chevron-left")}</div>${grp("K", "#BE123C")}<div class="tt"><h2>Kotara 门店群</h2><span>18 人 · 门店群</span></div><div class="ib">${i("dots-horizontal")}</div></div><div class="msgs">${pc(sq("noah", 36), "Noah Fischer", "排班 09:00–17:30", "08:58")}${pc(lt("ava", 36, "8px", ["#EEF0F3", "#475467"]), "Ava Thompson", "排班 09:00–15:00", "08:55", "15:02")}${msg(sq("mia", 36), "Mia · 店长", "圣诞彩灯的价签今天要重打")}${msg(sq("noah", 36), "Noah", "收到，我先把货架上的撤下来")}<div class="m me"><div class="bub">我来打，半小时后贴好</div>${sq("liam", 36)}</div>${msg(lt("ava", 36, "8px"), "Ava", "后仓还有一箱彩灯没拆")}</div><div class="cmp">${i("microphone-outline")}<div></div>${i("emoticon-outline")}${i("plus-circle-outline")}</div>` + home;
+const s16 = `<div style="position:absolute;inset:0;background:#0B0F17"></div><div style="position:relative;display:flex;flex-direction:column;height:100%;color:#fff">${status(1)}<div style="height:52px;display:flex;align-items:center"><div class="ib">${i("close")}</div></div><div style="flex:1;display:flex;flex-direction:column;justify-content:center"><div style="width:375px;height:500px;border-radius:0" class="shot">${half("mia")}</div><div style="padding:20px 20px 0;display:flex;align-items:center;gap:8px"><h2 style="font-size:20px">Mia Carter</h2>${M}</div><p style="padding:4px 20px 40px;font-size:14px;color:#CBD2DC">Kotara</p></div><div style="height:22px;display:grid;place-items:center"><div style="width:128px;height:5px;border-radius:3px;background:#fff"></div></div></div>`;
+
+// ---- 7 人员 / 考勤 ----
+const prow = (av, n, tag, d) => `<div class="prow">${av}<div class="g"><div style="display:flex;gap:6px;align-items:center"><h4>${n}</h4>${tag}</div><p>${d}</p></div>${i("chevron-right", "font-size:22px;color:#98A2B3")}</div>`;
+const s17 = bar("人员管理") + `<div style="background:#fff;padding-top:12px">${`<div class="search">${i("magnify")}搜索姓名</div>`}<div class="chips"><div class="chip on">全部 5</div><div class="chip">缺头像 1</div><div class="chip">待审核 1</div></div></div><div class="list" style="background:var(--bg)">${prow(ci("mia"), "Mia Carter", M, "Kotara")}${prow(ci("noah"), "Noah Fischer", "", "Kotara · 店员")}${prow(ci("sophie"), "Sophie Nguyen", "", "Kotara · 店员")}${prow(lt("liam", 40, "50%"), "Liam Novak", `<span class="tag t-n">头像待审核</span>`, "Kotara · 店员")}${prow(lt("ava", 40, "50%"), "Ava Thompson", `<span class="tag r">缺头像</span>`, "Kotara · 店员 · 1 月 10 日到期")}</div>` + home;
+const ap = (av, n, t, d, s, g) => `<div class="card pad" style="padding:12px 14px"><div style="display:flex;gap:12px">${av}<div style="flex:1"><div style="display:flex;gap:6px;align-items:center"><h4 style="font-size:16px;line-height:22px">${n}</h4>${t}</div><p style="font-size:14px;line-height:20px">${d}</p><p class="hint">${s}</p></div></div><div style="border-top:1px solid var(--outline2);margin-top:10px;padding-top:9px;font-size:14px;font-weight:700;color:var(--action);display:flex;justify-content:space-between">${g}<span>›</span></div></div>`;
+const s18 = bar("审核") + `<div class="pg"><div class="seg"><span class="on">待审核 3</span><span>已处理</span></div>${ap(ci("noah"), "Noah Fischer", `<span class="tag r">漏下班</span>`, "最后上班卡 13:33，没有下班卡", "排班 09:00–17:30", "录入计入工时的下班时间")}${ap(ci("sophie"), "Sophie Nguyen", `<span class="tag t-n">加班</span>`, "超出排班 45 分钟", "排班 10:00–16:00", "审核加班")}${ap(lt("ava", 40, "50%", ["#6938EF", "#fff"]), "Ava Thompson", `<span class="tag r">缺勤</span>`, "整班没有打卡", "排班 09:00–15:00", "确认缺勤、录入工时或转病假")}</div>` + home;
+
+const G = {
+  1: ["入口和提醒", "没有合格头像的人，在「我的」和个人信息里看到提醒。", [[s1, "期限内：可以明天再提醒", "每天最多出现一次，点「明天再提醒」就收起。"], [s2, "个人信息：缺头像", "点头像或蓝色按钮都能拍。头像算进资料完整度。"], [s3, "过了期限：提醒一直在", "不能收起，但不影响打卡、排班和工资。"]]],
+  2: ["拍摄引导", "先看要求，再对着半身框拍。", [[s4, "第一次拍先看要求", "以后重拍直接进相机，随时能点「要求」再看。"], [s5, "半身轮廓框", "默认前置镜头，也能换后置让同事帮忙拍。"]]],
+  3: ["拍完马上检查", "拍完自动检查，不合格当场说原因。", [[s6, "通过：确认后提交", "左边是半身大图，右边是同事平时看到的小头像。"], [s7, "不合格：离得太远", "写清哪里不对、怎么改。"], [s8, "不合格：不止一个人", "不合格的照片马上删除，不会发给店长。"]]],
+  4: ["审核中和被退回", "本人随时看得到进度。", [[s9, "审核中", "可以撤回，也可以重拍一张换掉。"], [s10, "被退回", "写明原因和谁退的，点一下就能重拍。"]]],
+  5: ["店长审核", "店长认识自己店里的人，由店长判断是不是本人。", [[s11, "待审核列表", "只看得到自己管理的分店。墨镜、口罩系统不一定查得出，要靠店长看。"], [s12, "看大图再决定", "系统查得出的不用再看，店长只确认三件事。"], [s13, "退回要选原因", "留言可以不写。"]]],
+  6: ["群聊和私聊里的样子", "有合格头像的显示照片，没有的照旧显示字母。", [[s14, "聊天列表", "私聊显示对方头像，群图标不变。Ava 还没有头像。"], [s15, "聊天页和打卡卡片", "仍然是现在的圆角方形，大小不变。"], [s16, "点头像看半身大图", "从私聊信息页点头像打开。"]]],
+  7: ["人员和考勤里的样子", "仍然是现在的圆形头像。", [[s17, "人员管理", "店长能筛出谁还缺头像。"], [s18, "考勤审核", "加班、漏打卡、请假这些列表一起换。"]]],
+};
+const only = new URLSearchParams(location.search).get("only") || "1";
+const cap = (n, h, p) => `<div class="cap"><b>${n}</b><div><h3>${h}</h3><p>${p}</p></div></div>`;
+let html, w;
+if (G[only]) {
+  const [h, p, a] = G[only];
+  w = 112 + a.length * 375 + (a.length - 1) * 48;
+  html = `<div class="title"><h1>${h}</h1><p>${p}</p></div><div class="row" style="margin:0">${a.map(([s, t, d], k) => `<div class="col"><div class="phone">${only == 6 ? s.replace("<span>9:41</span>", "<span>15:20</span>") : s}</div>${cap(k + 1, t, d)}</div>`).join("")}</div>`;
+} else {
+  w = 1000;
+  const sizes = [[96, "通话"], [72, "新私聊"], [44, "聊天列表"], [40, "人员、审核"], [36, "聊天气泡"], [30, "打卡记录"]];
+  const line = (f, r) => sizes.map(([s]) => `<div style="flex:1;display:grid;place-items:center;height:104px"><div class="ph" style="width:${s}px;height:${s}px;border-radius:${r(s)}">${f("mia")}</div></div>`).join("");
+  html = `<div class="title"><h1>半身照怎么变成小头像</h1><p>拍一张，存两份：半身大图用来看清楚，头肩小图用在各处列表。</p></div>
+  <div class="panel" style="display:flex;gap:44px;align-items:center;margin-bottom:24px"><div style="position:relative;width:270px;height:360px;flex:none" class="shot">${half("mia")}<svg viewBox="0 0 300 400" style="position:absolute;inset:0"><rect x="52" y="40" width="196" height="196" rx="8" fill="none" stroke="#1677FF" stroke-width="4"/></svg></div>
+  <div style="flex:1"><h2>半身大图　3 : 4</h2><p style="font-size:15px;line-height:24px;color:var(--text2)">头到胸口。本人、审核人，和点开头像的同事看到这张。</p><h2 style="margin-top:22px;color:var(--action)">头肩小图　1 : 1</h2><p style="font-size:15px;line-height:24px;color:var(--text2)">按脸的位置自动裁出蓝框这一块，脸约占高度的六成。群聊、人员、考勤的小头像都用它。</p><div style="display:flex;gap:14px;margin-top:16px;align-items:center">${ci("mia", 88)}${sq("mia", 88)}</div></div></div>
+  <div class="panel"><h2>同样大小，两种做法对比</h2><p>格子是 App 里现在的实际大小。</p><div style="display:flex;margin-top:14px;border-bottom:1px solid var(--outline2);padding-bottom:8px"><div style="width:150px"></div>${sizes.map(([s, t]) => `<div style="flex:1;text-align:center"><b style="font-size:16px">${s}</b><p class="hint">${t}</p></div>`).join("")}</div>
+  <div style="display:flex;align-items:center;border-bottom:1px solid var(--outline2)"><div style="width:150px"><b style="font-size:16px;color:#B42318">直接缩小</b><p class="hint" style="font-size:13px">小尺寸认不出脸</p></div>${line(wrongSvg, (s) => s > 44 ? Math.round(s * .23) + "px" : s === 40 || s === 30 ? "50%" : "8px")}</div>
+  <div style="display:flex;align-items:center"><div style="width:150px"><b style="font-size:16px;color:#067647">裁出头肩</b><p class="hint" style="font-size:13px">采用这种</p></div>${line(headSvg, (s) => s > 44 ? Math.round(s * .23) + "px" : s === 40 || s === 30 ? "50%" : "8px")}</div></div>`;
+}
+document.body.style.width = w + "px";
+document.getElementById("board").innerHTML = html;
+document.fonts.ready.then(() => {
+  document.body.dataset.w = w; document.body.dataset.h = document.body.offsetHeight;
+  // 自查：内容放不下、横向溢出的容器列出来，正常应为空
+  document.body.dataset.bad = [...document.querySelectorAll(".pg,.list,.msgs,.cards,.nm h4,.pv,.card,.tag,.btn,.bar h2,.chips,.sheet,.note")].filter((e) => e.scrollHeight > e.clientHeight + 1 || e.scrollWidth > e.clientWidth + 1).map((e) => e.className + ":" + e.textContent.trim().slice(0, 12)).join("|");
+});
+}
+</script>
+</body>
+</html>
