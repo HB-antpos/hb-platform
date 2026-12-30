@@ -58,6 +58,7 @@ function detail(overrides: Partial<PackCartonDetail> = {}): PackCartonDetail {
     activatedAtUtc: null,
     labelPrintCount: 0,
     labelPrintedAtUtc: null,
+    coverProduct: null,
     remark: null,
     items: [],
     changedProductCode: null,

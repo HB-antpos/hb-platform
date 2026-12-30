@@ -22,6 +22,7 @@ import {
   fetchCartons,
   fetchIncoming,
   fetchPallets,
+  locateProduct,
   lookupForReceive,
   reportLabelsPrinted,
   resolvePackCode,
@@ -37,15 +38,22 @@ import {
   toggleSelectAll,
   toggleSelected,
 } from "../batch-logic";
+import { locateKey } from "../locate-key";
 import { packingErrorMessage, printErrorDetail } from "../packing-errors";
 import {
+  CARTON_PAGE_SIZE,
+  MAX_CARTON_TAKE,
+  canLoadMoreCartons,
   cartonDisplayState,
+  cartonPlace,
   destinationLabel,
-  emptyDestinationForm,
   formatLocalTime,
   isUnusedBlank,
+  looksLikePackCode,
+  newUnitDestinationForm,
   normalizeRemark,
   palletDisplayState,
+  productCodesText,
   sameCode,
   toDestinationRequest,
   type CartonDisplayState,
@@ -62,18 +70,23 @@ import {
   type PackCartonSummary,
   type PackIncomingItem,
   type PackPalletSummary,
+  type PackProductCandidate,
   type PalletFilter,
 } from "../types";
+import { CartonGallerySheet } from "../components/CartonGallerySheet";
 import { DestinationSheet } from "../components/DestinationSheet";
 import { OwnerBar } from "../components/OwnerBar";
+import { ProductPickSheet } from "../components/ProductPickList";
+import { PackThumb } from "../components/ProductViews";
 import { UnitMeta } from "../components/UnitMeta";
 import { destinationText } from "../components/destination-text";
-import { Chip, ChipRow, PACK_COLORS, ScanBar, Segmented, Tag, UnitRow, packStyles, type Tone } from "../components/pack-ui";
+import { Chip, ChipRow, MONO_FONT, PACK_COLORS, ScanBar, Segmented, Tag, UnitRow, packStyles, type Tone } from "../components/pack-ui";
 
 type HomeTab = "cartons" | "pallets" | "incoming";
 
 /**
- * 打包首页（分店 / 总仓共用）：当前地点与切换、扫箱标 / 托盘标直接打开、三个入口（新建箱、组托盘、查位置）、
+ * 打包首页（分店 / 总仓共用）：当前地点与切换、扫箱标 / 托盘标直接打开、扫商品条码或输货号查它在哪些箱和托盘、
+ * 三个入口（新建箱、组托盘、查位置）、
  * 签收到货入口，以及 箱 / 托盘 / 待签收 三个列表。打包接口只接受登录账号（要记操作人），纯设备会话和审核模式不提供。
  */
 export function PackingHomeScreen() {
@@ -108,6 +121,12 @@ export function PackingHomeScreen() {
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
   const [printProgress, setPrintProgress] = useState<{ done: number; total: number } | null>(null);
   const [voiding, setVoiding] = useState(false);
+  // 点了一箱多款的图：看这只箱全部商品的图片。
+  const [gallery, setGallery] = useState<PackCartonSummary | null>(null);
+  // 扫到 / 输入的码对应多个商品，等人选。
+  const [picking, setPicking] = useState<{ code: string; candidates: PackProductCandidate[] } | null>(null);
+  // 「加载更多」加大的只数，跟着列表条件走：换了筛选、关键字或地点，条件对不上就回到一页。
+  const [moreCartons, setMoreCartons] = useState<{ key: string; take: number } | null>(null);
   const resolvingRef = useRef(false);
 
   const allowed = !(review || sessionKind === "iosReview") && Boolean(user?.userGUID || user?.userGuid);
@@ -124,11 +143,17 @@ export function PackingHomeScreen() {
     return () => clearTimeout(timer);
   }, [keyword]);
 
+  const cartonsKey = ["packing", "cartons", ownerCode, cartonFilter, mine, debouncedKeyword] as const;
+  const cartonsKeyText = cartonsKey.join("|");
+  const take = moreCartons?.key === cartonsKeyText ? moreCartons.take : CARTON_PAGE_SIZE;
   const cartonsQuery = useQuery({
-    queryKey: ["packing", "cartons", ownerCode, cartonFilter, mine, debouncedKeyword],
-    queryFn: ({ signal }) => fetchCartons(ownerCode, cartonFilter, debouncedKeyword, mine, signal),
+    queryKey: [...cartonsKey, take],
+    queryFn: ({ signal }) => fetchCartons(ownerCode, cartonFilter, debouncedKeyword, mine, signal, take),
     enabled: focused && ready,
     staleTime: 10_000,
+    // 只是多取几只时先留着已显示的，免得列表清空、滚动位置跳回顶上；换了条件不能留，会看到别的条件的箱。
+    placeholderData: (previous, previousQuery) =>
+      previousQuery && previousQuery.queryKey.slice(0, cartonsKey.length).join("|") === cartonsKeyText ? previous : undefined,
     // 多人同时打包 / 对方发货：列表在前台时定期刷新。
     refetchInterval: focused && ready ? 30_000 : false,
   });
@@ -148,6 +173,34 @@ export function PackingHomeScreen() {
   });
 
   const goBack = () => (router.canGoBack() ? router.back() : router.replace("/(shell)/workbench"));
+
+  /**
+   * 按商品查：找到一个就进商品位置页，一个码对应多个商品先让人选。返回 false 表示也不是商品，由调用方提示。
+   * 查到的结果放进位置页的缓存，进去不用再等一次。
+   */
+  const openProduct = useCallback(
+    async (code: string): Promise<boolean> => {
+      if (!ownerCode) return false;
+      try {
+        const located = await locateProduct(ownerCode, code, false);
+        setKeyword("");
+        playScanFeedbackSound("found");
+        if (located.candidates.length > 1) {
+          setPicking({ code, candidates: located.candidates });
+          return true;
+        }
+        queryClient.setQueryData(locateKey(ownerCode, code, null, false), located);
+        router.push(routes.locateCode(code));
+        return true;
+      } catch (error) {
+        if (readPackingError(error).code === "CODE_NOT_FOUND") return false;
+        playScanFeedbackSound("error");
+        setSnackbar(packingErrorMessage(error, t, language));
+        return true;
+      }
+    },
+    [language, ownerCode, queryClient, router, routes, t],
+  );
 
   const handleScan = useCallback(
     async (raw: string) => {
@@ -191,8 +244,9 @@ export function PackingHomeScreen() {
         playScanFeedbackSound("found");
         router.push(resolved.kind === "carton" ? routes.carton(resolved.guid) : routes.pallet(resolved.guid));
       } catch (error) {
+        // 404：不是箱号也不是托盘号，按商品条码 / 箱码 / 货号查它在哪；长得像箱号的不用再查商品。
+        if (readPackingError(error).code === "CODE_NOT_FOUND" && !looksLikePackCode(code) && (await openProduct(code))) return;
         playScanFeedbackSound("not_found");
-        // 404：不是箱号也不是托盘号（多半是扫到了商品码）。
         setSnackbar(
           readPackingError(error).code === "CODE_NOT_FOUND"
             ? t("home.unknownCode", { code })
@@ -203,11 +257,11 @@ export function PackingHomeScreen() {
         setResolving(false);
       }
     },
-    [language, queryClient, router, routes, t],
+    [language, openProduct, queryClient, router, routes, t],
   );
 
   const hid = useHidBarcodeScanner({
-    enabled: focused && ready && !inputFocused && !cameraVisible && !creating && !selectMode,
+    enabled: focused && ready && !inputFocused && !cameraVisible && !creating && !selectMode && !gallery && !picking,
     // 请求在途只暂停交付、不拆原生按键监听：拆掉后连扫的下一枪会丢前几位，残码被当成新条码。
     paused: resolving,
     onScan: handleScan,
@@ -373,6 +427,8 @@ export function PackingHomeScreen() {
   const isWarehouse = owner.isWarehouse || sameCode(owner.code, WAREHOUSE_OWNER_CODE);
   const blankSupported = cartonCounts?.blankCount != null;
   const blankCount = cartonCounts?.blankCount ?? 0;
+  const shownCartons = cartonCounts?.items.length ?? 0;
+  const totalCartons = cartonCounts?.totalCount ?? null;
 
   const header = (
     <View style={styles.headerBlock}>
@@ -600,6 +656,31 @@ export function PackingHomeScreen() {
           data={cartonsQuery.data?.items ?? []}
           keyExtractor={(item) => item.cartonGuid}
           extraData={selectMode ? selected : null}
+          ListFooterComponent={
+            // 旧后端不返回总数（null）时不显示这一段，和原来一样最多看到一页。
+            totalCartons != null && totalCartons > shownCartons && shownCartons > 0 ? (
+              <View style={styles.more}>
+                <Text style={[packStyles.muted, styles.moreText]}>
+                  {t("home.shownCount", { shown: shownCartons, total: totalCartons })}
+                </Text>
+                {canLoadMoreCartons(cartonCounts, take) ? (
+                  <Button
+                    mode="outlined"
+                    icon="chevron-down"
+                    loading={cartonsQuery.isPlaceholderData}
+                    disabled={cartonsQuery.isPlaceholderData}
+                    onPress={() => setMoreCartons({ key: cartonsKeyText, take: Math.min(MAX_CARTON_TAKE, take + CARTON_PAGE_SIZE) })}
+                    style={[packStyles.button, styles.moreButton]}
+                    contentStyle={packStyles.buttonContent}
+                  >
+                    {t("home.loadMore")}
+                  </Button>
+                ) : cartonsQuery.isPlaceholderData ? null : (
+                  <Text style={[packStyles.muted, styles.moreText]}>{t("home.loadMoreLimit")}</Text>
+                )}
+              </View>
+            ) : undefined
+          }
           renderItem={({ item }) => (
             <CartonCard
               carton={item}
@@ -611,6 +692,7 @@ export function PackingHomeScreen() {
                 selectMode ? setSelected((current) => toggleSelected(current, item.cartonGuid)) : router.push(routes.carton(item.cartonGuid))
               }
               onLongPress={() => startSelect(item)}
+              onOpenGallery={() => setGallery(item)}
             />
           )}
         />
@@ -671,7 +753,8 @@ export function PackingHomeScreen() {
         ownerCode={owner.code}
         title={creating === "pallet" ? t("home.newPalletTitle") : t("home.newCartonTitle")}
         confirmLabel={creating === "pallet" ? t("home.startPallet") : t("home.startCarton")}
-        initial={emptyDestinationForm()}
+        subtitle={isWarehouse ? undefined : t("destination.defaultLocalHint")}
+        initial={newUnitDestinationForm(isWarehouse)}
         saving={saving}
         errorMessage={sheetError}
         onDismiss={() => setCreating(null)}
@@ -682,6 +765,17 @@ export function PackingHomeScreen() {
         title={t("home.cameraTitle")}
         onDismiss={() => setCameraVisible(false)}
         onBarcode={(barcode) => void handleScan(barcode)}
+      />
+      <CartonGallerySheet carton={gallery} onDismiss={() => setGallery(null)} />
+      <ProductPickSheet
+        code={picking?.code ?? ""}
+        candidates={picking?.candidates ?? []}
+        onDismiss={() => setPicking(null)}
+        onSelect={(product) => {
+          const code = picking?.code ?? "";
+          setPicking(null);
+          router.push(routes.locateCode(code, product.productCode));
+        }}
       />
       <Snackbar visible={Boolean(snackbar)} onDismiss={() => setSnackbar("")} duration={3000}>
         {snackbar}
@@ -736,6 +830,14 @@ const CARTON_TONE: Record<CartonDisplayState, Tone> = {
   voided: "gray",
 };
 
+const ICON_TONE: Record<Tone, { background: string; color: string }> = {
+  blue: { background: PACK_COLORS.infoBg, color: PACK_COLORS.action },
+  green: { background: PACK_COLORS.successBg, color: PACK_COLORS.success },
+  gray: { background: PACK_COLORS.neutralChipBg, color: PACK_COLORS.neutralChipText },
+  orange: { background: PACK_COLORS.warningBg, color: PACK_COLORS.warning },
+};
+
+/** 箱卡片：左边商品图（多款带款数，点开看图片合集），右边箱号和状态、品名、货号或在哪 / 去哪、件数。 */
 function CartonCard({
   carton,
   ownerCode,
@@ -744,6 +846,7 @@ function CartonCard({
   selected,
   onPress,
   onLongPress,
+  onOpenGallery,
 }: {
   carton: PackCartonSummary;
   ownerCode: string;
@@ -752,21 +855,25 @@ function CartonCard({
   selected: boolean;
   onPress: () => void;
   onLongPress: () => void;
+  onOpenGallery: () => void;
 }) {
   const { t } = useAppTranslation("packing");
   const state = cartonDisplayState(carton, ownerCode);
   // 还没启用的空箱标：没有商品，副标题显示打印情况，右侧灰色「未启用」。
   const unusedBlank = isUnusedBlank(carton);
+  const place = cartonPlace(carton, state);
   const where =
-    state === "onPallet"
+    place === "pallet"
       ? t("cartonList.onPallet", { palletNo: carton.palletNo ?? "" })
-      : state === "stored" && carton.locationCode
-        ? t("cartonList.atLocation", { location: carton.locationCode })
-        : state === "received"
+      : place === "location"
+        ? t("cartonList.atLocation", { location: carton.locationCode ?? "" })
+        : place === "receivedBy"
           ? t("cartonList.receivedBy", { name: carton.ownerName || destinationLabel(carton.destination) || "—" })
-          : state === "outgoing" || state === "toDispatch"
+          : place === "sendTo"
             ? t("cartonList.sendTo", { target: destinationText(carton.destination, t, carton.ownerCode) })
-            : destinationText(carton.destination, t, carton.ownerCode);
+            : place === "destination"
+              ? destinationText(carton.destination, t, carton.ownerCode)
+              : null;
   const label = unusedBlank
     ? t("cartonList.blankUnused")
     : state === "stored" && isWarehouse
@@ -776,20 +883,37 @@ function CartonCard({
     ? "tag-outline"
     : state === "outgoing" ? "truck-delivery-outline" : state === "received" ? "truck-check-outline" : state === "onPallet" ? "layers-triple-outline" : state === "stored" ? "archive-outline" : "package-variant-closed";
   const printedAt = formatLocalTime(carton.labelPrintedAtUtc);
+  // 有商品时直接显示商品；空箱标、还没装东西的箱、旧后端不带商品的列表仍用图标加一行说明。
+  const cover = unusedBlank ? null : carton.coverProduct;
+  const many = carton.skuCount > 1;
+  const destination = destinationText(carton.destination, t, carton.ownerCode);
   const subtitle = unusedBlank
     ? carton.labelPrintCount > 0
       ? printedAt
         ? t("cartonList.blankPrinted", { count: carton.labelPrintCount, time: printedAt })
         : t("cartonList.blankPrintedNoTime", { count: carton.labelPrintCount })
       : t("cartonList.blankNotPrinted")
-    : `${t("counts.skuPieces", { sku: carton.skuCount, pieces: carton.pieceCount })} · ${where}`;
+    : carton.pieceCount === 0
+      ? t("cartonList.empty", { destination: where ?? destination })
+      : `${t("counts.skuPieces", { sku: carton.skuCount, pieces: carton.pieceCount })} · ${where ?? destination}`;
   const tone: Tone = unusedBlank ? "gray" : CARTON_TONE[state];
+  const coverName = cover ? cover.productName || cover.productCode : "";
+  // 一箱一款写货号；一箱多款货号有好几个，只写在哪 / 去哪。
+  const codeText = cover && !many ? cover.itemNumber || cover.productCode : null;
+  const accessibilityLabel = selecting
+    ? t("cartonList.selectCarton", { cartonNo: carton.cartonNo })
+    : [carton.cartonNo, label, coverName, cover ? t("counts.pieces", { count: carton.pieceCount }) : null].filter(Boolean).join(" ");
   return (
     <View style={[packStyles.cardList, selecting && selected ? styles.cardSelected : null]}>
       <Pressable
         accessibilityRole={selecting ? "checkbox" : "button"}
         accessibilityState={selecting ? { checked: selected } : undefined}
-        accessibilityLabel={selecting ? t("cartonList.selectCarton", { cartonNo: carton.cartonNo }) : `${carton.cartonNo} ${label}`}
+        accessibilityLabel={accessibilityLabel}
+        // 整张卡片对读屏软件是一个按钮，里面的图点不到，另给一个「看图片」的操作。
+        accessibilityActions={!selecting && many ? [{ name: "gallery", label: t("gallery.open", { count: carton.skuCount }) }] : undefined}
+        onAccessibilityAction={(event) => {
+          if (event.nativeEvent.actionName === "gallery") onOpenGallery();
+        }}
         onPress={onPress}
         onLongPress={onLongPress}
         delayLongPress={350}
@@ -803,14 +927,58 @@ function CartonCard({
           />
         ) : null}
         <View style={styles.cardRow}>
-          <UnitRow
-            icon={icon}
-            tone={tone}
-            title={carton.cartonNo}
-            monoTitle
-            subtitle={subtitle}
-            right={<Tag tone={tone} label={label} />}
-          />
+          <View style={styles.cartonRow}>
+            {cover ? (
+              <PackThumb
+                uri={cover.productImage}
+                size={56}
+                label={coverName}
+                caption={`${productCodesText(cover)} · ${t("counts.pieces", { count: carton.pieceCount })}`}
+                gallery={many ? { count: carton.skuCount, onOpen: onOpenGallery } : undefined}
+                // 多选时点图也是选中这只箱。
+                interactive={!selecting}
+                onLongPress={onLongPress}
+              />
+            ) : (
+              <View style={[styles.cartonIcon, { backgroundColor: ICON_TONE[tone].background }]}>
+                <MaterialCommunityIcons name={icon} size={24} color={ICON_TONE[tone].color} />
+              </View>
+            )}
+            <View style={styles.cartonMid}>
+              <View style={styles.cartonLine}>
+                <Text numberOfLines={1} style={styles.cartonNo}>
+                  {carton.cartonNo}
+                </Text>
+                <Tag tone={tone} label={label} />
+              </View>
+              {cover ? (
+                <>
+                  <View style={styles.nameLine}>
+                    <Text numberOfLines={1} style={styles.coverName}>
+                      {coverName}
+                    </Text>
+                    {/* 款数单独一段：品名再长也只截品名，不会把「等 10 款」截掉。 */}
+                    {many ? <Text style={styles.moreItems}>{t("cartonList.itemsMore", { count: carton.skuCount })}</Text> : null}
+                  </View>
+                  <View style={styles.cartonLine}>
+                    <Text numberOfLines={1} style={styles.cartonSub}>
+                      {codeText ? <Text style={styles.cartonCode}>{codeText}</Text> : null}
+                      {codeText && where ? " · " : ""}
+                      {where ?? ""}
+                    </Text>
+                    <Text style={styles.cartonQty}>
+                      {carton.pieceCount}
+                      <Text style={styles.cartonUnit}>{` ${t("counts.unitPcs")}`}</Text>
+                    </Text>
+                  </View>
+                </>
+              ) : (
+                <Text numberOfLines={2} style={styles.cartonSub}>
+                  {subtitle}
+                </Text>
+              )}
+            </View>
+          </View>
           <UnitMeta unit={carton} />
         </View>
       </Pressable>
@@ -929,6 +1097,21 @@ const styles = StyleSheet.create({
   cardSelected: { borderColor: PACK_COLORS.infoBorder, backgroundColor: PACK_COLORS.infoBg },
   cardPress: { flexDirection: "row", alignItems: "center", gap: 10 },
   cardRow: { flex: 1, minWidth: 0 },
+  cartonRow: { minHeight: 72, flexDirection: "row", alignItems: "center", gap: 10, paddingVertical: 8 },
+  cartonIcon: { width: 56, height: 56, borderRadius: 8, alignItems: "center", justifyContent: "center" },
+  cartonMid: { flex: 1, minWidth: 0, gap: 1 },
+  cartonLine: { flexDirection: "row", alignItems: "center", gap: 8 },
+  cartonNo: { flex: 1, minWidth: 0, fontFamily: MONO_FONT, fontSize: 15, lineHeight: 20, fontWeight: "700", color: PACK_COLORS.ink },
+  nameLine: { flexDirection: "row", alignItems: "center", gap: 4 },
+  coverName: { flexShrink: 1, minWidth: 0, fontSize: 14, lineHeight: 20, fontWeight: "600", color: PACK_COLORS.ink },
+  moreItems: { flexShrink: 0, fontSize: 14, lineHeight: 20, fontWeight: "600", color: PACK_COLORS.ink },
+  cartonSub: { flex: 1, minWidth: 0, fontSize: 12, lineHeight: 17, color: PACK_COLORS.textSecondary },
+  cartonCode: { fontFamily: MONO_FONT },
+  cartonQty: { fontSize: 15, lineHeight: 20, fontWeight: "700", color: PACK_COLORS.ink, fontVariant: ["tabular-nums"] },
+  cartonUnit: { fontSize: 12, fontWeight: "400", color: PACK_COLORS.textSecondary },
+  more: { gap: 8, paddingTop: 4 },
+  moreText: { textAlign: "center" },
+  moreButton: { backgroundColor: PACK_COLORS.white },
   selectAll: { minHeight: 44, justifyContent: "center", paddingHorizontal: 8 },
   selectAllText: { fontSize: 15, fontWeight: "700", color: PACK_COLORS.action },
   voidButton: { borderColor: PACK_COLORS.danger },

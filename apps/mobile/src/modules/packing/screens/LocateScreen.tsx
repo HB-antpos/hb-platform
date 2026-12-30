@@ -8,18 +8,20 @@ import { MaterialCommunityIcons } from "@expo/vector-icons";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { PickCameraSheet } from "@/modules/warehouse-picking/components/PickCameraSheet";
 import { PickHeader } from "@/modules/warehouse-picking/components/PickHeader";
-import { ProductThumb } from "@/modules/warehouse-picking/components/ProductThumb";
 import { useHidBarcodeScanner } from "@/modules/scanner/use-hid-barcode-scanner";
 import { playScanFeedbackSound, preloadScanFeedbackSounds } from "@/modules/scanner/scan-sound";
 import { useAppTranslation } from "@/shared/i18n/use-app-translation";
 import { locateProduct } from "../api";
 import { readPackingError } from "../api-normalization";
+import { locateKey } from "../locate-key";
 import { packingErrorMessage } from "../packing-errors";
-import { groupLocateRows, groupLocateSections, type LocateSection } from "../packing-logic";
+import { groupLocateRows, groupLocateSections, productCodesText, type LocateSection } from "../packing-logic";
 import { usePackRoutes } from "../use-pack-side";
 import { usePackScope } from "../use-pack-scope";
 import { CARTON_STATUS, type LocateGroupKey, type PackLocateRow } from "../types";
 import { OwnerBar } from "../components/OwnerBar";
+import { ProductPickList, usePickTexts } from "../components/ProductPickList";
+import { PackThumb } from "../components/ProductViews";
 import { destinationText } from "../components/destination-text";
 import { Chevron, PACK_COLORS, ScanBar, UnitRow, packStyles } from "../components/pack-ui";
 
@@ -31,10 +33,10 @@ const GROUP_ICON: Record<LocateGroupKey, "archive-outline" | "truck-delivery-out
 };
 
 /**
- * 商品位置查询：扫码或输入条码 / 货号，按「本店存放 / 在路上 / 对方已签收」分组（存放里再按位置 → 托盘 → 箱），
+ * 商品位置查询：扫码或输入条码 / 外箱箱码 / 货号（首页扫到商品时带着码进来直接查；一个码对应多个商品先选），按「本店存放 / 在路上 / 对方已签收」分组（存放里再按位置 → 托盘 → 箱），
  * 显示数量与去向。店长多一个「查看全部分店」开关；店员只看本店。
  */
-export function LocateScreen() {
+export function LocateScreen({ initialCode = "", initialProductCode = "" }: { initialCode?: string; initialProductCode?: string }) {
   const { t, language } = useAppTranslation("packing");
   const router = useRouter();
   // 跳转留在当前入口（仓库打包 / 分店打包）的路由栈里。
@@ -42,8 +44,10 @@ export function LocateScreen() {
   const focused = useIsFocused();
   const scope = usePackScope();
   const owner = scope.owner;
-  const [text, setText] = useState("");
-  const [code, setCode] = useState("");
+  const [text, setText] = useState(initialCode);
+  const [code, setCode] = useState(initialCode);
+  // 一码多品时选定的那个商品；重新扫码 / 输入就清掉。
+  const [productCode, setProductCode] = useState<string | null>(initialProductCode || null);
   const [allStores, setAllStores] = useState(false);
   const [inputFocused, setInputFocused] = useState(false);
   const [cameraVisible, setCameraVisible] = useState(false);
@@ -58,16 +62,16 @@ export function LocateScreen() {
   }, [owner?.code]);
 
   const query = useQuery({
-    queryKey: ["packing", "locate", owner?.code ?? "", code, allStores && scope.isManager],
-    queryFn: ({ signal }) => locateProduct(owner?.code ?? "", code, allStores && scope.isManager, signal),
+    queryKey: locateKey(owner?.code ?? "", code, productCode, allStores && scope.isManager),
+    queryFn: ({ signal }) => locateProduct(owner?.code ?? "", code, allStores && scope.isManager, signal, productCode),
     enabled: focused && Boolean(code) && Boolean(owner),
     staleTime: 10_000,
     retry: false,
   });
-  // 扫到 / 查到结果时给声音反馈；同一个码的后台刷新不重复响。
+  // 扫到 / 查到结果时给声音反馈；同一个码的后台刷新不重复响。从首页带码进来的，首页已经响过。
   useEffect(() => {
-    if (query.isSuccess) playScanFeedbackSound("found");
-  }, [code, query.isSuccess]);
+    if (query.isSuccess && code !== initialCode) playScanFeedbackSound("found");
+  }, [code, initialCode, query.isSuccess]);
   useEffect(() => {
     if (query.isError) playScanFeedbackSound("not_found");
   }, [code, query.isError]);
@@ -77,12 +81,16 @@ export function LocateScreen() {
     if (!next) return;
     setText(next);
     setCode(next);
+    setProductCode(null);
   }, []);
   const hid = useHidBarcodeScanner({ enabled: focused && !inputFocused && !cameraVisible, onScan: search });
 
   const goBack = () => (router.canGoBack() ? router.back() : router.replace(routes.home));
   const result = query.data;
   const sections = useMemo(() => groupLocateSections(result?.rows ?? []), [result?.rows]);
+  // 还没选是哪个商品：先列出候选，不能拿第一个的位置当成要找的那个。
+  const candidates = !productCode && (result?.candidates.length ?? 0) > 1 ? result!.candidates : [];
+  const pickTexts = usePickTexts(code, candidates);
   const notFound = query.isError && readPackingError(query.error).code === "CODE_NOT_FOUND";
   const showStock = Boolean(owner?.isWarehouse) && result?.stockQuantity != null;
 
@@ -141,18 +149,35 @@ export function LocateScreen() {
             actionLabel={notFound ? undefined : t("actions.retry")}
             onAction={notFound ? undefined : () => void query.refetch()}
           />
+        ) : candidates.length > 0 ? (
+          <>
+            <View style={styles.pickHead}>
+              <Text style={styles.pickTitle}>{pickTexts.title}</Text>
+              <Text style={packStyles.muted}>{pickTexts.subtitle}</Text>
+            </View>
+            <ProductPickList candidates={candidates} onSelect={(product) => setProductCode(product.productCode)} />
+          </>
         ) : result ? (
           <>
+            {result.isCaseCode ? (
+              <View style={styles.caseCode}>
+                <MaterialCommunityIcons name="package-variant" size={18} color={PACK_COLORS.action} />
+                <Text style={styles.caseCodeText}>{t("locate.caseCode")}</Text>
+              </View>
+            ) : null}
             <View style={packStyles.card}>
               <View style={styles.productRow}>
-                <ProductThumb uri={result.product.productImage} size={52} />
+                <PackThumb
+                  uri={result.product.productImage}
+                  size={56}
+                  label={result.product.productName || result.product.productCode}
+                  caption={productCodesText(result.product)}
+                />
                 <View style={styles.productMid}>
                   <Text numberOfLines={2} style={styles.productName}>
                     {result.product.productName || result.product.productCode}
                   </Text>
-                  <Text numberOfLines={1} style={styles.codes}>
-                    {[result.product.itemNumber, result.product.barcode].filter(Boolean).join(" · ") || result.product.productCode}
-                  </Text>
+                  <Text style={styles.codes}>{productCodesText(result.product)}</Text>
                 </View>
               </View>
               <View style={styles.stats}>
@@ -313,6 +338,10 @@ const styles = StyleSheet.create({
   search: { paddingHorizontal: 12, paddingBottom: 10, gap: 6 },
   allRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", minHeight: 40 },
   allText: { fontSize: 13, fontWeight: "600", color: PACK_COLORS.neutralChipText },
+  pickHead: { gap: 2, marginTop: 4 },
+  pickTitle: { fontSize: 16, lineHeight: 22, fontWeight: "700", color: PACK_COLORS.ink },
+  caseCode: { flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 12, paddingVertical: 9, borderRadius: 8, backgroundColor: PACK_COLORS.infoBg },
+  caseCodeText: { flex: 1, minWidth: 0, fontSize: 13, lineHeight: 18, color: PACK_COLORS.action },
   productRow: { flexDirection: "row", alignItems: "center", gap: 10 },
   productMid: { flex: 1, minWidth: 0 },
   productName: { fontSize: 15, lineHeight: 20, fontWeight: "700", color: PACK_COLORS.ink },

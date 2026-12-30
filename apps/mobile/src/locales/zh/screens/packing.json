@@ -69,7 +69,14 @@
     "blankPrintedNoTime": "空箱标 · 已打印 {{count}} 次",
     "blankNotPrinted": "空箱标 · 还没打印",
     "blankUnused": "未启用",
-    "selectCarton": "选择 {{cartonNo}}"
+    "selectCarton": "选择 {{cartonNo}}",
+    "itemsMore": "等 {{count}} 款",
+    "empty": "还没有商品 · {{destination}}"
+  },
+  "gallery": {
+    "title": "箱内商品图片",
+    "subtitle": "{{cartonNo}} · {{sku}} 款 · {{pieces}} 件",
+    "open": "看箱内 {{count}} 款商品的图片"
   },
   "carton": {
     "title": "箱"
@@ -77,9 +84,9 @@
   "home": {
     "title": "分店打包",
     "titleWarehouse": "仓库打包",
-    "scanPlaceholder": "扫箱标签 / 托盘标签直接打开",
-    "cameraTitle": "扫箱标签或托盘标签",
-    "unknownCode": "{{code}} 不是箱号或托盘号",
+    "scanPlaceholder": "扫箱、托盘、商品条码，或输货号",
+    "cameraTitle": "扫箱标签、托盘标签或商品条码",
+    "unknownCode": "找不到 {{code}}：不是箱号、托盘号，也没有这个商品",
     "printerConnected": "打印机已连接",
     "printerDisconnected": "打印机未连接",
     "statPacking": "装箱中",
@@ -118,7 +125,10 @@
     "batchHint": "还有 {{count}} 张没用",
     "batchHintEmpty": "预先打印空箱标",
     "filterBlank": "空箱标 {{count}}",
-    "selectHint": "长按任意一只箱进入多选，一次补打多张标签。"
+    "selectHint": "长按任意一只箱进入多选，一次补打多张标签。",
+    "shownCount": "已显示 {{shown}} 只，共 {{total}} 只",
+    "loadMore": "加载更多",
+    "loadMoreLimit": "这里最多显示最近改动的 1000 只，更早的请用筛选或搜索查找"
   },
   "incoming": {
     "from": "来自 {{name}}",
@@ -130,6 +140,7 @@
   },
   "destination": {
     "subtitle": "可以先不选，发出前补上。",
+    "defaultLocalHint": "默认本店存放，要发给别处再改。",
     "typeLabel": "去向类型",
     "typeLocal": "本店存放",
     "typeLocalWarehouse": "仓内存放",
@@ -274,6 +285,9 @@
   },
   "sealed": {
     "title": "已封箱",
+    "items": "箱内商品",
+    "expandItems": "展开其余 {{count}} 款",
+    "collapseItems": "收起",
     "next": "接下来",
     "noLocation": "未放存放位置",
     "onPallet": "托盘 {{palletNo}}",
@@ -309,10 +323,39 @@
     "reprinted": "标签已发送到打印机",
     "reopen": "重新开箱",
     "reopenTitle": "重新开箱？",
-    "reopenBody": "重新开箱后可以增减商品，箱号不变，原标签继续有效；需要店长权限，并会留操作记录。",
-    "reopenManagerOnly": "只有店长可以重新开箱",
+    "reopenBody": "重新开箱后可以增减商品，箱号不变，原标签继续有效。会记下开箱人、时间和开箱前的商品数量。",
+    "reopenDenied": "你没有重新开箱的权限，请找店长",
     "reopenOnPalletHint": "箱在托盘上时不能重新开箱，请先把箱移出托盘",
-    "reopenManagerNote": "重新开箱需要店长权限"
+    "barCopy": "复制箱",
+    "barReprint": "补打标签",
+    "barReopen": "重新开箱"
+  },
+  "copy": {
+    "title": "复制这只箱",
+    "subtitle": "照 {{cartonNo}} 的商品和数量新建，用新箱号",
+    "contents": "{{sku}} 款 {{pieces}} 件",
+    "destinationTitle": "复制出来的箱去哪",
+    "count": "复制几只",
+    "countDecrease": "少复制一只",
+    "countIncrease": "多复制一只",
+    "countValue": "复制 {{count}} 只",
+    "labelsEach": "每只打印标签",
+    "note": "新箱直接是「已封箱」。备注一起复制；存放位置和所在托盘不复制。",
+    "noteWithWeight": "新箱直接是「已封箱」。备注和重量一起复制；存放位置和所在托盘不复制。",
+    "copyOnly": "只复制不打印",
+    "copyAndPrint": "复制并打印 {{count}} 张",
+    "doneTitle": "已复制 {{count}} 只",
+    "doneSubtitle": "都是 {{contents}}，点箱号可以打开",
+    "duplicate": "这几只刚才已经建好了，没有重复新建。",
+    "rowSealed": "已封箱 · {{contents}}",
+    "labelPrinted": "标签已打印",
+    "labelWaiting": "等待打印",
+    "labelFailed": "标签没打出来，箱已建好",
+    "reprint": "补打",
+    "printLabel": "打标签",
+    "reprintAll": "全部补打（{{count}} 只）",
+    "again": "再复制",
+    "done": "完成"
   },
   "readonly": {
     "outgoing": "已发出，等 {{target}} 扫码签收；发出后这里不能再修改。",
@@ -362,8 +405,8 @@
     "putToLocation": "放到存放位置",
     "reopen": "重新开托",
     "reopenTitle": "重新开托？",
-    "reopenBody": "重新开托后可以加箱或移出箱，托盘号不变；需要店长权限。",
-    "reopenManagerOnly": "只有店长可以重新开托",
+    "reopenBody": "重新开托后可以加箱或移出箱，托盘号不变。会记下开托人和时间。",
+    "reopenDenied": "你没有重新开托的权限，请找店长",
     "dispatch": "发出",
     "dispatchHint": "发往 {{target}}，整托一起发，对方扫码签收",
     "dispatchTitle": "确认发出整个托盘？",
@@ -434,11 +477,16 @@
   },
   "locate": {
     "title": "商品位置",
-    "placeholder": "扫商品条码 / 输入货号",
+    "placeholder": "扫商品条码、箱码，或输货号",
     "cameraTitle": "扫商品条码",
     "idleTitle": "查这个商品打包后放在哪",
-    "idleHint": "扫商品条码或输入货号，按存放、在路上、对方已签收列出数量和去向",
+    "idleHint": "扫商品条码、整箱的箱码或输入货号，按存放、在路上、对方已签收列出数量和去向",
     "notFound": "找不到 {{code}} 对应的商品",
+    "caseCode": "扫的是整箱的箱码，已换算成这个商品",
+    "pickItemTitle": "这个货号有 {{count}} 个商品",
+    "pickItemHint": "货号 {{code}}，选一个再查",
+    "pickCodeTitle": "这个码对应 {{count}} 个商品",
+    "pickCodeHint": "{{code}}，选一个再查",
     "allStores": "查看全部分店",
     "packedTotal": "已打包合计",
     "spread": "分布",

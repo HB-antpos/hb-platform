@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useAuthStore } from "@/store/auth-store";
 import { fetchPackScope } from "./api";
-import { ownerCodesOf, resolveActiveOwner, savedOwnerCode } from "./packing-logic";
+import { canReopenAt, ownerCodesOf, resolveActiveOwner, savedOwnerCode } from "./packing-logic";
 import { usePackOwnerStore } from "./pack-owner-store";
 import { usePackSide } from "./use-pack-side";
 import type { PackOwner, PackScope } from "./types";
@@ -16,6 +16,8 @@ export interface PackScopeState {
   owner: PackOwner | null;
   isManager: boolean;
   isAdmin: boolean;
+  /** 在指定地点能不能重新开箱 / 开托；没有权限时界面不显示这两个按钮（服务端同样会拒绝）。 */
+  canReopenAt: (ownerCode: string) => boolean;
   isLoading: boolean;
   error: unknown;
   setOwner: (code: string) => void;
@@ -59,6 +61,8 @@ export function usePackScope(enabled = true): PackScopeState {
     [setSelection, selectionKey],
   );
 
+  const canReopen = useCallback((code: string) => canReopenAt(scope, code), [scope]);
+
   return {
     scope,
     owners,
@@ -66,6 +70,7 @@ export function usePackScope(enabled = true): PackScopeState {
     owner,
     isManager: scope?.isManager ?? false,
     isAdmin: scope?.isAdmin ?? false,
+    canReopenAt: canReopen,
     isLoading: query.isLoading,
     error: query.error,
     setOwner,

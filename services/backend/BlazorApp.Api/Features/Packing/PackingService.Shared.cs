@@ -422,7 +422,8 @@ internal sealed partial class PackingService
 
     // ---- 组装返回 ----
 
-    private async Task<List<PackingCartonSummaryDto>> BuildCartonSummariesAsync(List<PackCarton> cartons)
+    /// <summary>withCover：带上每只箱件数最多的那款商品（图、品名）。只有箱列表要，扫码装箱等高频接口不多查这一次。</summary>
+    private async Task<List<PackingCartonSummaryDto>> BuildCartonSummariesAsync(List<PackCarton> cartons, bool withCover = false)
     {
         if (cartons.Count == 0)
         {
@@ -432,10 +433,23 @@ internal sealed partial class PackingService
         var cartonGuids = cartons.Select(carton => carton.CartonGUID).ToList();
         var itemTotals = (await _db.Queryable<PackCartonItem>()
                 .Where(item => cartonGuids.Contains(item.CartonGUID))
-                .Select(item => new { item.CartonGUID, item.Quantity })
+                .Select(item => new { item.CartonGUID, item.ProductCode, item.Quantity })
                 .ToListAsync())
             .GroupBy(item => item.CartonGUID)
-            .ToDictionary(group => group.Key, group => (Skus: group.Count(), Pieces: group.Sum(item => item.Quantity)));
+            .ToDictionary(
+                group => group.Key,
+                group => (
+                    Skus: group.Count(),
+                    Pieces: group.Sum(item => item.Quantity),
+                    // 件数最多的在前，并列时按编码，保证每次刷新选中的是同一款。
+                    CoverCode: group.OrderByDescending(item => item.Quantity).ThenBy(item => item.ProductCode, StringComparer.Ordinal).First().ProductCode
+                )
+            );
+        var coverProducts = withCover
+            ? (await LoadProductsAsync(itemTotals.Values.Select(totals => totals.CoverCode).Distinct(StringComparer.OrdinalIgnoreCase).ToList()))
+                .GroupBy(product => product.ProductCode, StringComparer.OrdinalIgnoreCase)
+                .ToDictionary(group => group.Key, group => group.First().ToCandidate(), StringComparer.OrdinalIgnoreCase)
+            : new Dictionary<string, PackingProductCandidateDto>();
 
         var palletGuids = cartons.Where(carton => carton.PalletGUID != null).Select(carton => carton.PalletGUID!).Distinct().ToList();
         var pallets = palletGuids.Count == 0
@@ -513,6 +527,7 @@ internal sealed partial class PackingService
                 ActivatedAtUtc = carton.ActivatedAtUtc,
                 LabelPrintCount = carton.LabelPrintCount ?? 0,
                 LabelPrintedAtUtc = carton.LabelPrintedAtUtc,
+                CoverProduct = totals.CoverCode == null ? null : coverProducts.GetValueOrDefault(totals.CoverCode),
             };
         }).ToList();
     }

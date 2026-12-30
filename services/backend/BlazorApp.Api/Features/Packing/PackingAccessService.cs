@@ -32,7 +32,7 @@ public interface IPackingAccessService
 
 /// <summary>
 /// 打包的数据范围：
-/// - 分店：持有 StorePacking.Use 的账号，操作自己在 UserStore 里关联的全部分店；
+/// - 分店：持有 StorePacking.Use 的账号，操作自己在 UserStore 里关联的全部分店（重新开箱另看 StorePacking.Reopen）；
 ///   靠店长临时授权进来的店员只能操作授权的那家店；
 /// - 总仓：持有 Warehouse.Packing（管理仓库 / 管理仓库订货按别名自动具备）或仓库经理角色；
 /// - 管理员：全部分店加总仓。
@@ -69,6 +69,8 @@ internal sealed class PackingAccessService(
         // 主管按地点分开算：分店看店长角色，总仓看仓库经理角色或管理仓库 / 管理仓库订货权限。
         // 这样店长角色兼有仓库打包权限时，在总仓仍只是普通打包员（不能重新开箱 / 开托）。
         var storeManager = isAdmin || isStoreManagerRole;
+        // 分店重新开箱 / 开托：店长按角色自动能开；店员、订货角色要单独授 StorePacking.Reopen。总仓不认这个码。
+        var storeReopen = hasStore && (storeManager || await HasPermissionAsync(user, Permissions.StorePacking.Reopen));
         var warehouseManager = isAdmin
             || isWarehouseManagerRole
             || (hasWarehouse
@@ -88,7 +90,7 @@ internal sealed class PackingAccessService(
                     .Where(owner =>
                         temporaryStoreCodes == null
                         || temporaryStoreCodes.Contains(owner.Code, StringComparer.OrdinalIgnoreCase))
-                    .Select(owner => owner with { CanManage = storeManager })
+                    .Select(owner => owner with { CanManage = storeManager, CanReopen = storeReopen })
             );
         }
 

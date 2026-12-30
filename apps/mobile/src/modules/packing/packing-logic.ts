@@ -14,6 +14,7 @@ import {
   type LocateGroupKey,
   type PackCartonDetail,
   type PackCartonItem,
+  type PackCartonList,
   type PackCartonSummary,
   type PackDestination,
   type PackDestinationRequest,
@@ -22,6 +23,7 @@ import {
   type PackPalletDetail,
   type PackPalletSummary,
   type PackReceiveLookup,
+  type PackScope,
   type ScanCountMode,
 } from "./types";
 
@@ -29,6 +31,11 @@ export const MAX_PIECES_PER_ITEM = 100000;
 export const MAX_LABEL_COPIES = 5;
 /** 箱 / 托盘备注的最大字数，与后端一致。 */
 export const MAX_REMARK_LENGTH = 200;
+/** 一次最多复制几只箱，与后端一致。 */
+export const MAX_COPY_CARTONS = 20;
+/** 首页箱列表每次多取几只；后端一次最多给 1000 只。 */
+export const CARTON_PAGE_SIZE = 200;
+export const MAX_CARTON_TAKE = 1000;
 
 /** 箱号 BX… / 托盘号 PL…：首页扫码据此判断是不是箱 / 托盘标签。 */
 export function looksLikePackCode(code: string): "carton" | "pallet" | null {
@@ -73,6 +80,43 @@ export function ownerCodesOf(owners: readonly PackOwner[]) {
 
 export function hasOwner(ownerCodes: readonly string[], code: string | null | undefined) {
   return ownerCodes.some((owner) => sameCode(owner, code));
+}
+
+/** 在某个地点能不能重新开箱 / 开托：以服务端给的 canReopen 为准；旧后端没给时按是不是店长。 */
+export function canReopenAt(scope: Pick<PackScope, "owners" | "isManager"> | null, ownerCode: string) {
+  const owner = scope?.owners.find((item) => sameCode(item.code, ownerCode));
+  return owner ? owner.canReopen ?? scope?.isManager ?? false : false;
+}
+
+// ---- 箱列表与箱内商品 ----
+
+/** 列表还能不能再多取：旧后端没有总数（null）时不能；已经到一次能取的上限也不能。 */
+export function canLoadMoreCartons(list: Pick<PackCartonList, "items" | "totalCount"> | undefined, take: number) {
+  return Boolean(list) && list!.totalCount != null && list!.totalCount > list!.items.length && take < MAX_CARTON_TAKE;
+}
+
+/** 看箱里有什么时件数多的在前，同件数按货号排，每次打开顺序一致。 */
+export function itemsByQuantity(items: readonly PackCartonItem[]): PackCartonItem[] {
+  return [...items].sort(
+    (left, right) =>
+      right.quantity - left.quantity ||
+      (left.itemNumber ?? left.productCode).localeCompare(right.itemNumber ?? right.productCode),
+  );
+}
+
+/** 封箱页先显示几款：4 款以内全部显示；5 款起先显示 3 款，其余点开再看，免得把下面的操作顶出屏幕。 */
+export function visibleItemCount(total: number, expanded: boolean) {
+  return expanded || total <= 4 ? total : 3;
+}
+
+/** 商品的「货号 · 条码」；都没有时退回商品编码。 */
+export function productCodesText(product: { itemNumber: string | null; barcode: string | null; productCode: string }) {
+  return [product.itemNumber, product.barcode].filter(Boolean).join(" · ") || product.productCode;
+}
+
+export function clampCopyCount(value: number) {
+  if (!Number.isFinite(value)) return 1;
+  return Math.max(1, Math.min(MAX_COPY_CARTONS, Math.trunc(value)));
 }
 
 // ---- 装箱计数 ----
@@ -277,6 +321,17 @@ export function emptyDestinationForm(): DestinationFormValue {
   };
 }
 
+/**
+ * 新建箱 / 托盘、复制箱时去向的初值：分店默认「本店存放」（绝大多数箱就放在本店，发给别处再改），
+ * 总仓的箱多数要发走，仍从「未指定」开始。批量空箱标不用这个：标签上的 TO 要留横线手写。
+ */
+export function newUnitDestinationForm(ownerIsWarehouse: boolean): DestinationFormValue {
+  return {
+    ...emptyDestinationForm(),
+    destinationType: ownerIsWarehouse ? DESTINATION_TYPE.unassigned : DESTINATION_TYPE.local,
+  };
+}
+
 export function destinationFormOf(
   destination: PackDestination,
   extra?: Partial<Pick<DestinationFormValue, "consignmentNo" | "remark">>,
@@ -320,6 +375,24 @@ export function cartonDisplayState(
   if (!sameCode(carton.ownerCode, currentOwnerCode) && sameCode(carton.originCode, currentOwnerCode)) return "received";
   if (carton.palletGuid) return "onPallet";
   return isShippableDestination(carton.destination) ? "toDispatch" : "stored";
+}
+
+/**
+ * 卡片第三行要补充的「在哪 / 去哪」。本店存放、没放位置的箱返回 null：右上角的标签已经写了「本店存放」，不再重复；
+ * 没指定去向的箱仍要写出来，标签看不出它还没定去向。
+ */
+export type CartonPlace = "pallet" | "location" | "receivedBy" | "sendTo" | "destination" | null;
+
+export function cartonPlace(
+  carton: Pick<PackCartonSummary, "locationCode" | "destination">,
+  state: CartonDisplayState,
+): CartonPlace {
+  if (state === "onPallet") return "pallet";
+  if (state === "stored" && carton.locationCode) return "location";
+  if (state === "received") return "receivedBy";
+  if (state === "outgoing" || state === "toDispatch") return "sendTo";
+  if (state === "stored" && carton.destination.destinationType === DESTINATION_TYPE.local) return null;
+  return "destination";
 }
 
 export type PalletDisplayState = "building" | "stored" | "toDispatch" | "outgoing" | "received" | "voided";

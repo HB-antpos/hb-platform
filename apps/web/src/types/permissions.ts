@@ -54,6 +54,8 @@ export const P = {
   },
   StorePacking: {
     Use: 'StorePacking.Use',
+    // 重新开箱 / 开托：按钮显不显示看 /packing/scope 返回的 canReopen（店长、管理员自动有），这里登记给权限管理用。
+    Reopen: 'StorePacking.Reopen',
   },
   Warehouse: {
     Manage: 'Warehouse.Manage',

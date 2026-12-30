@@ -93,6 +93,11 @@ test("打包界面里用到的文案键都在 zh 文案里", async () => {
     ["src/modules/packing/screens/PalletScreen.tsx", "packing"],
     ["src/modules/packing/screens/PalletReadOnlyView.tsx", "packing"],
     ["src/modules/packing/screens/ReceiveScreen.tsx", "packing"],
+    ["src/modules/packing/screens/LocateScreen.tsx", "packing"],
+    ["src/modules/packing/components/CartonGallerySheet.tsx", "packing"],
+    ["src/modules/packing/components/CopyCartonSheet.tsx", "packing"],
+    ["src/modules/packing/components/ProductPickList.tsx", "packing"],
+    ["src/modules/packing/components/ProductViews.tsx", "packing"],
     ["src/modules/packing/components/DestinationSheet.tsx", "packing"],
     ["src/modules/packing/components/RemarkSheet.tsx", "packing"],
     ["src/modules/packing/components/ScanConfirmSheet.tsx", "packing"],
@@ -116,7 +121,7 @@ test("打包界面里用到的文案键都在 zh 文案里", async () => {
 
 test("新增文案中英占位符一致，且英文标签纸 / 术语用 Carton / Label", async () => {
   for (const [namespace, groups] of [
-    ["packing", ["batch", "blank", "select", "cartonList", "errors", "pack", "scanConfirm", "remark", "meta"]],
+    ["packing", ["batch", "blank", "select", "cartonList", "errors", "pack", "scanConfirm", "remark", "meta", "home", "sealed", "palletSealed", "copy", "gallery", "locate", "destination"]],
     ["warehousePicking", ["carton", "caseCode"]],
   ] as const) {
     const zh = JSON.parse(await read(`src/locales/zh/screens/${namespace}.json`)) as Json;

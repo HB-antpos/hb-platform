@@ -3,6 +3,7 @@ import {
   normalizeCartonDetail,
   normalizeCartonList,
   normalizeCartonLookup,
+  normalizeCopy,
   normalizeDestinations,
   normalizeIncoming,
   normalizeLocate,
@@ -19,10 +20,14 @@ import {
   allCartonsChecked,
   buildCartonLabelPayload,
   buildPalletLabelPayload,
+  canLoadMoreCartons,
+  canReopenAt,
   cartonDisplayState,
   cartonLabelPreview,
+  cartonPlace,
   cartonViewMode,
   clampCopies,
+  clampCopyCount,
   destinationFormError,
   destinationFormOf,
   destinationRequestOf,
@@ -36,7 +41,9 @@ import {
   groupLocateSections,
   inTransitCartons,
   isShippableDestination,
+  itemsByQuantity,
   lastModification,
+  newUnitDestinationForm,
   looksLikePackCode,
   nextScanSession,
   normalizeRemark,
@@ -49,6 +56,7 @@ import {
   palletViewMode,
   parseQuantityInput,
   parseWeightInput,
+  productCodesText,
   receiveBlockKind,
   receiveOwnerCode,
   reconcileScanSession,
@@ -62,7 +70,9 @@ import {
   sumCartonWeight,
   toDestinationRequest,
   validCheckedGuids,
+  visibleItemCount,
 } from "./packing-logic";
+import { packRoutes } from "./pack-routes";
 import { shouldHidePrimaryTabBar } from "../navigation/primary-navigation";
 import type { PackCartonItem, PackLocateRow } from "./types";
 
@@ -136,6 +146,38 @@ assert.deepEqual(
   [2, 18, 3, 3],
 );
 
+// ---- 箱列表里的商品与总数：旧后端没有时不显示「加载更多」，不能当成 0 只 ----
+assert.equal(cartonList.totalCount, null, "旧后端没有总数");
+assert.equal(cartonList.items[0].coverProduct, null, "旧后端的列表不带商品");
+assert.equal(canLoadMoreCartons(cartonList, 200), false);
+assert.equal(canLoadMoreCartons(undefined, 200), false, "还没加载完");
+const paged = normalizeCartonList({
+  items: [{ ...cartonPayload, coverProduct: { productCode: "P1", itemNumber: "HB23817", productName: "Mug" } }],
+  totalCount: 236,
+});
+assert.equal(paged.items[0].coverProduct?.itemNumber, "HB23817");
+assert.equal(paged.items[0].coverProduct?.productImage, null, "没有图的商品补成 null");
+assert.equal(canLoadMoreCartons(paged, 200), true);
+assert.equal(canLoadMoreCartons(paged, 1000), false, "已经到一次能取的上限");
+assert.equal(canLoadMoreCartons({ ...paged, totalCount: 1 }, 200), false, "已经全部显示");
+
+// ---- 箱内商品：件数多的在前，4 款以内全显示，5 款起先显示 3 款 ----
+assert.deepEqual(
+  itemsByQuantity([{ ...carton.items[1], quantity: 2 }, carton.items[0], { ...carton.items[1], productCode: "P0", itemNumber: "HB1", quantity: 2 }]).map((item) => item.itemNumber),
+  ["HB23817", "HB1", "HB25031"],
+  "同件数按货号排",
+);
+assert.deepEqual([1, 4, 5, 10].map((total) => visibleItemCount(total, false)), [1, 4, 3, 3]);
+assert.equal(visibleItemCount(10, true), 10);
+assert.equal(productCodesText(carton.items[0]), "HB23817 · 9345678123457");
+assert.equal(productCodesText({ productCode: "P7", itemNumber: null, barcode: null }), "P7", "货号条码都没有时退回商品编码");
+
+// ---- 复制箱 ----
+const copied = normalizeCopy({ success: true, data: { sourceCartonNo: "BX2611130042", cartons: [{ ...cartonPayload, status: 2, items: undefined }] } });
+assert.equal(copied.duplicate, false, "省略的 duplicate 按 false");
+assert.equal(copied.cartons[0].status, 2, "复制出来的箱直接已封箱");
+assert.deepEqual([0, 1, 3.9, 20, 21, Number.NaN].map(clampCopyCount), [1, 1, 3, 20, 20, 1], "一次 1 到 20 只");
+
 const palletPayload = {
   ...base,
   ownerCode: "WAREHOUSE",
@@ -197,6 +239,16 @@ assert.equal(incoming.pending.length, 2);
 assert.equal(incoming.pending[0].receivedCartonCount, 2);
 assert.equal(incoming.pending[1].receivedCartonCount, 0, "散箱没有已签收箱数");
 assert.deepEqual(incoming.recent, []);
+
+// ---- 重新开箱权限：以服务端按地点给的 canReopen 为准，旧后端没给时按是不是店长 ----
+const staffScope = normalizeScope({ owners: [{ code: "S01", name: "Sunnybank", canReopen: true }, { code: "S02", name: "Inala", canReopen: false }] });
+assert.equal(canReopenAt(staffScope, "s01"), true, "单独授了权限的店员在自己店里能开");
+assert.equal(canReopenAt(staffScope, "S02"), false, "没授权的店不能开");
+assert.equal(canReopenAt(staffScope, "S09"), false, "不属于自己的店不能开");
+assert.equal(canReopenAt(null, "S01"), false, "范围还没加载完不显示按钮");
+assert.equal(scope.owners[0].canReopen, null, "旧后端没有 canReopen");
+assert.equal(canReopenAt(scope, "S01"), true, "旧后端：店长照旧能开");
+assert.equal(canReopenAt({ ...scope, isManager: false }, "S01"), false, "旧后端：店员照旧不能开");
 
 // ---- 签收查找：托盘标签丢了，扫箱标签找到托盘 ----
 const lookupVia = normalizeReceiveLookup({
@@ -606,3 +658,34 @@ assert.equal(shouldHidePrimaryTabBar("/packing/receive"), true);
 assert.equal(shouldHidePrimaryTabBar("/packingx"), false);
 
 console.log("packing.test.ts passed");
+
+// ---- 新建默认去向：分店默认本店存放，总仓仍从未指定开始；批量空箱标用的空表单不变 ----
+assert.equal(newUnitDestinationForm(false).destinationType, 1);
+assert.equal(newUnitDestinationForm(true).destinationType, 0);
+assert.equal(emptyDestinationForm().destinationType, 0, "批量空箱标的 TO 要留横线手写");
+assert.deepEqual(toDestinationRequest(newUnitDestinationForm(false)), { destinationType: 1, destinationCode: null, carrierGuid: null });
+
+// ---- 箱卡片第三行「在哪 / 去哪」：标签已经写明的不重复 ----
+const localPlace = { locationCode: null, destination: { destinationType: 1, code: null, name: null, carrierGuid: null, carrierName: null } };
+assert.equal(cartonPlace(localPlace, "stored"), null, "右上角已经写了本店存放");
+assert.equal(cartonPlace({ ...localPlace, locationCode: "后仓 A3" }, "stored"), "location");
+assert.equal(cartonPlace({ ...localPlace, destination: noDestination.destination }, "stored"), "destination", "没定去向的要写出来");
+assert.equal(cartonPlace(localPlace, "packing"), "destination");
+assert.equal(cartonPlace(localPlace, "onPallet"), "pallet");
+assert.equal(cartonPlace(localPlace, "toDispatch"), "sendTo");
+assert.equal(cartonPlace(localPlace, "outgoing"), "sendTo");
+assert.equal(cartonPlace(localPlace, "received"), "receivedBy");
+
+// ---- 查商品：一码多品带回候选，扫外箱箱码要提示；旧后端没有这两个字段 ----
+const located = { product: { productCode: "P1" }, packedQuantity: 4, cartonCount: 1, palletCount: 0, rows: [] };
+assert.deepEqual(normalizeLocate(located).candidates, []);
+assert.equal(normalizeLocate(located).isCaseCode, false);
+const ambiguousLocate = normalizeLocate({ ...located, isCaseCode: true, candidates: [{ productCode: "P1", itemNumber: "73085" }, { productCode: "P9", itemNumber: "73085" }] });
+assert.deepEqual(ambiguousLocate.candidates.map((item) => item.productCode), ["P1", "P9"]);
+assert.equal(ambiguousLocate.isCaseCode, true);
+assert.deepEqual(packRoutes("store").locateCode("73085"), { pathname: "/(shell)/packing/locate", params: { code: "73085" } });
+assert.deepEqual(
+  packRoutes("warehouse").locateCode("73085", "P9"),
+  { pathname: "/(shell)/warehouse-packing/locate", params: { code: "73085", productCode: "P9" } },
+  "从仓库打包进来的留在仓库打包",
+);

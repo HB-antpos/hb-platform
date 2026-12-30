@@ -42,6 +42,7 @@ export function DestinationSheet({
   withRemark = false,
   ownerCode,
   title,
+  subtitle,
   confirmLabel,
   initial,
   saving,
@@ -56,6 +57,8 @@ export function DestinationSheet({
   /** 当前箱 / 托盘所属的地点编码：用来取候选地点（接口已排除它自己），总仓所属时「本店存放」叫「仓内存放」。 */
   ownerCode: string;
   title: string;
+  /** 标题下的说明；不传用默认的「可以先不选，发出前补上」。 */
+  subtitle?: string;
   confirmLabel: string;
   initial: DestinationFormValue;
   saving: boolean;
@@ -156,7 +159,7 @@ export function DestinationSheet({
     <BusinessSheet
       visible={visible}
       title={title}
-      subtitle={t("destination.subtitle")}
+      subtitle={subtitle ?? t("destination.subtitle")}
       onDismiss={onDismiss}
       dismissable={!saving}
       footer={
