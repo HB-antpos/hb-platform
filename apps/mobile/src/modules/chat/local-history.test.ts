@@ -103,6 +103,16 @@ test("中间断开的不会硬接：只给连着的，接不上就让调用方�
   assert.deepEqual(seqsOf(await run.store.older(ROOM_ID, 41)), [1, 40, 40]);
 });
 
+test("改了排班：打卡卡片用原来的序号再存一次，换成新内容，不多一条", async () => {
+  const run = await setup();
+  const card = (rosterEnd: string) =>
+    messageOf(60, { createdAt: new Date(Date.parse(CURSOR) + 60_000).toISOString(), kind: "punch", sender: null, body: null, payload: { day: { key: "k", rosterEnd } } });
+  await run.store.save(ROOM_ID, [...rangeOf(1, 59), card("19:00"), messageOf(61, { createdAt: NOW.toISOString() })]);
+  await run.store.save(ROOM_ID, [card("17:30")]);
+  const latest = (await (await run.open()).latest(ROOM_ID))!;
+  assert.deepEqual([seqsOf(latest), latest.items[48].payload], [[12, 61, 50], { day: { key: "k", rosterEnd: "17:30" } }]);
+});
+
 test("撤回：原文和别人引用里的原文都清掉；晚到的旧内容不会把它变回来", async () => {
   const run = await setup();
   const quote = { seq: 10, kind: "text" as const, sender: BEN, text: "第 10 条", recalled: false };

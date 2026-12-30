@@ -29,7 +29,7 @@ internal sealed record PunchCardRequest(
     public bool IsValid =>
         IsText(Key) && IsText(StoreCode) && IsText(UserGuid) && IsText(Name)
         && (RosterStart == null ? RosterEnd == null : IsClock(RosterStart) && IsClock(RosterEnd))
-        && Day is not { IsValid: false }
+        && (Day == null || Day is { IsValid: true, Shifts.Length: > 0 })
         && Event switch
         {
             "clock_in" or "clock_out" => Tone is "on_time" or "late" or "very_late" or "neutral" && IsClock(Time),
@@ -45,8 +45,15 @@ internal sealed record PunchCardRequest(
         TimeOnly.TryParseExact(value, "HH:mm", CultureInfo.InvariantCulture, DateTimeStyles.None, out _);
 }
 
+/// <summary>改了排班以后，主后台重新算出来的当天内容，用来就地换掉已经发出去的那张卡片。</summary>
+internal sealed record PunchDayRequest(string? StoreCode, PunchDay? Day)
+{
+    public bool IsValid => PunchCardRequest.IsText(StoreCode) && Day is { IsValid: true };
+}
+
 /// <summary>一个人在一家店一天的全部打卡。这里只检查格式，原样存进消息；怎么合并、怎么显示由 App 决定。</summary>
 /// <param name="Key">同一天的几条消息编号相同，App 只显示最新的一条。</param>
+/// <param name="Shifts">只有改排班时才可能是空的：「未打卡」报早了，或者那个班取消了，App 就不再显示这张卡。</param>
 internal sealed record PunchDay(string? Key, string? WorkDate, int UtcOffsetMinutes, PunchShift[]? Shifts, PunchMeal[]? Meals)
 {
     /// <summary>一天打不了这么多次卡，多出来的一定是发错了。</summary>
@@ -57,7 +64,7 @@ internal sealed record PunchDay(string? Key, string? WorkDate, int UtcOffsetMinu
         PunchCardRequest.IsText(Key)
         && DateOnly.TryParseExact(WorkDate, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out _)
         && Math.Abs(UtcOffsetMinutes) <= 14 * 60
-        && Shifts is { Length: > 0 and <= MaxItems } && Shifts.All(shift => shift is { IsValid: true })
+        && Shifts is { Length: <= MaxItems } && Shifts.All(shift => shift is { IsValid: true })
         && Meals is { Length: <= MaxItems } && Meals.All(meal => meal is { IsValid: true });
 
     internal static bool IsClockOrEmpty(string? value) => value == null || PunchCardRequest.IsClock(value);
@@ -132,6 +139,53 @@ internal sealed class PunchCardService(NpgsqlDataSource dataSource, RealtimePubl
             cancellationToken);
         var recipients = await ConversationAccess.GetActiveMembersAsync(connection, conversationId, cancellationToken);
         var message = await MessageStore.GetAsync(connection, card.UserGuid!, conversationId, seq, cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+
+        realtime.Publish(recipients, ChatEvents.Message, message);
+    }
+
+    /// <summary>
+    /// 排班改了：这个人当天最新的那张卡片就地换成新内容，序号和时间都不动，所以还在原来的位置。
+    /// 没有卡片、内容没变都不用做什么。推出去的是同一个序号的整条消息，App 按序号换掉原来那条；断线的重连后会重新取。
+    /// </summary>
+    public async Task UpdateDayAsync(PunchDayRequest request, CancellationToken cancellationToken)
+    {
+        await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
+        await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
+        var groups = await connection.QueryAsync(
+            "SELECT id FROM conversation WHERE kind = 'store' AND store_code = $1 AND dissolved_at IS NULL FOR UPDATE",
+            [request.StoreCode!.Trim()], reader => reader.GetGuid(0), cancellationToken);
+        if (groups.Count == 0)
+        {
+            return;
+        }
+
+        var conversationId = groups[0];
+        // 卡片撤下时把去重用的编号让出来：「未打卡」是按排班编号的，改晚了的班到点还没来，要能再报一次。
+        var updated = await connection.QueryAsync(
+            """
+            UPDATE message SET
+                payload = jsonb_set(payload, '{day}', $3::jsonb),
+                source_key = CASE WHEN $4 THEN source_key || ':withdrawn:' || seq ELSE source_key END
+            WHERE conversation_id = $1 AND kind = 'punch' AND payload -> 'day' IS DISTINCT FROM $3::jsonb
+              AND seq = (SELECT max(seq) FROM message
+                         WHERE conversation_id = $1 AND kind = 'punch' AND payload -> 'day' ->> 'key' = $2)
+            RETURNING seq
+            """,
+            [conversationId, request.Day!.Key, JsonSerializer.Serialize(request.Day, MessageStore.Json), request.Day.Shifts!.Length == 0],
+            reader => reader.GetInt64(0),
+            cancellationToken);
+        if (updated.Count == 0)
+        {
+            return;
+        }
+
+        // 后来才进群的人看不到这一条，不能因为它变了就推给他们。
+        var unseen = await connection.QueryAsync(
+            "SELECT user_guid FROM conversation_member WHERE conversation_id = $1 AND left_at IS NULL AND visible_after_seq >= $2",
+            [conversationId, updated[0]], reader => reader.GetString(0), cancellationToken);
+        var recipients = (await ConversationAccess.GetActiveMembersAsync(connection, conversationId, cancellationToken)).Except(unseen).ToList();
+        var message = await MessageStore.GetAsync(connection, string.Empty, conversationId, updated[0], cancellationToken);
         await transaction.CommitAsync(cancellationToken);
 
         realtime.Publish(recipients, ChatEvents.Message, message);
