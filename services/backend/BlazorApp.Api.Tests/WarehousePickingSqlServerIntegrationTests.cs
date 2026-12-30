@@ -382,6 +382,14 @@ CREATE TABLE dbo.HbwebSysPermissions (
             await database.ExecuteAsync(PackingSchema.VerifySql);
             await database.ExecuteAsync(WarehouseOrderPickRecordCartonSchema.ApplySql);
             await database.ExecuteAsync(WarehouseOrderPickRecordCartonSchema.VerifySql);
+            // 打包表后来又加过两次列，隔离库必须按生产的迁移顺序跟上，否则提交对账查箱时实体比表多列，
+            // 会报 Invalid column name：空箱标批次表与箱的五个批次列（迁移 20261115.001）、
+            // 箱 / 托盘的「最新修改人」（迁移 20261215.001）。
+            // 以后再给打包表加迁移，这里要同步补上：本组用例只在每周全量档跑，PR 的 CI 不会提醒。
+            await database.ExecuteAsync(PackBlankCartonsSchema.ApplySql);
+            await database.ExecuteAsync(PackBlankCartonsSchema.VerifySql);
+            await database.ExecuteAsync(PackUpdatedBySchema.ApplySql);
+            await database.ExecuteAsync(PackUpdatedBySchema.VerifySql);
             using var db = database.CreateClient();
             db.CodeFirst.InitTables(
                 typeof(WareHouseOrder),

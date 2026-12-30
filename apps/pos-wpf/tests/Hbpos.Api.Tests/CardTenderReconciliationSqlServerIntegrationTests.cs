@@ -36,6 +36,10 @@ public sealed class CardTenderReconciliationSqlServerIntegrationTests : IAsyncLi
         var context = CreateContext();
         await new SqlSugarLinklyCloudBackendAsyncSchemaInitializer(
             new SqlSugarLinklyCloudBackendAsyncSchemaSqlExecutor(context)).InitializeAsync();
+        // 生产的 POSM 库里一直有分期付款表：POS API 启动时由分期 schema 初始化器用同一个实体 CodeFirst 建好。
+        // 对账在 payment_detail 找不到订单时会补查它（分期定金与续付的刷卡记在这里），
+        // 隔离库缺这张表就会报 Invalid object name 'dbo.InstallmentPayment'；用生产实体建，结构不手写。
+        context.PosmDb.CodeFirst.InitTables<InstallmentPaymentEntity>();
     }
 
     public async Task DisposeAsync()
