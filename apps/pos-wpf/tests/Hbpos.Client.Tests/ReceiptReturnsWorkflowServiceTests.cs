@@ -988,21 +988,18 @@ public sealed class ReceiptReturnsWorkflowServiceTests
     }
 
     [Fact]
-    public void IncrementalReturns_AfterManuallyDecreasingLine_NeverOvershootsAndHealsOnReconfirm()
+    public void ReturnLinesAreLocked_CannotBeManuallyIncreasedOrDecreased()
     {
+        // 退货行是锁定行（CartLine.IsLocked => IsReturnLine），收银台的加 / 减号对它一律无效。
+        // 这正是分次退货取整安全的前提：拆行后的退货行不会被 + 号手动加数量而把 2×1.67 变成 3×1.67=5.01，
+        // 要调整只能整行移除后重退（走重建路径）。这里锁死这一不变量，防止以后有人给退货行放开 +/-。
         var (service, cart, orderGuid, lineGuid) = CreateReturnCartFixture();
 
-        // 整行一次退完：2×1.67 + 1×1.66 = 5.00。
         ConfirmReturn(service, cart, orderGuid, lineGuid, 3m, 1.67m, 5.00m, 3m);
         var mainSegment = cart.Lines.Single(line => line.IsReturnLine && line.Quantity == 2m && line.UnitPrice == 1.67m);
 
-        // 收银员用减号把 2×1.67 减成 1×1.67：总额降到 3.33，永远不会超过剩余 5.00。
-        Assert.True(cart.DecreaseLine(mainSegment));
-        Assert.Equal(3.33m, CartReturnAmount(cart, orderGuid, lineGuid));
-        Assert.True(CartReturnAmount(cart, orderGuid, lineGuid) <= 5.00m);
-
-        // 再确认 1 件，按当前购物车重算累计 3 件，整行退完精确回到 5.00。
-        ConfirmReturn(service, cart, orderGuid, lineGuid, 1m, 1.67m, 5.00m, 3m);
+        Assert.False(cart.IncreaseLine(mainSegment));
+        Assert.False(cart.DecreaseLine(mainSegment));
         Assert.Equal(5.00m, CartReturnAmount(cart, orderGuid, lineGuid));
         Assert.Equal(3m, CartReturnQuantity(cart, orderGuid, lineGuid));
     }
