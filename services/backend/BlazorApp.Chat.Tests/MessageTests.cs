@@ -141,6 +141,55 @@ public sealed class MessageTests
     }
 
     [Fact]
+    public async Task 按日期_说话人_类型找聊天记录_可以一起用_能往前翻()
+    {
+        await using var scenario = await ChatScenario.StartAsync();
+        var group = await scenario.CreateGroupAsync("mia", "liam");
+        var (mia, liam) = (scenario.As("mia"), scenario.As("liam"));
+        // 第 1 条是建群的系统消息；2、4、6 是 mia 说的，3、5、7 是 liam 说的。
+        foreach (var seq in Enumerable.Range(2, 6))
+        {
+            await (seq % 2 == 0 ? mia : liam).SayAsync(group, $"第 {seq} 条");
+        }
+
+        // 悉尼 12-20 是 UTC 12-19 13:00 到 12-20 13:00：3 刚好在 0 点，6 刚好是第二天 0 点。
+        foreach (var (seq, at) in new[]
+                 {
+                     (1, "2026-12-18 00:00Z"), (2, "2026-12-19 12:59:59Z"), (3, "2026-12-19 13:00Z"), (4, "2026-12-20 01:00Z"),
+                     (5, "2026-12-20 12:59:59Z"), (6, "2026-12-20 13:00Z"), (7, "2026-12-21 01:00Z"),
+                 })
+        {
+            await scenario.Database.ExecuteAsync($"UPDATE message SET created_at = '{at}' WHERE conversation_id = '{group}' AND seq = {seq}");
+        }
+
+        const string day = "from=2026-12-20T00:00:00%2B11:00&to=2026-12-20T13:00:00.000Z";
+        Assert.Equal(("3,4,5", false), await FindAsync(day));
+        Assert.Equal(("3,5,7", false), await FindAsync("senderGuid=liam"));
+        Assert.Equal(("3,5", false), await FindAsync($"{day}&senderGuid=liam"));
+        Assert.Equal(("5,7", true), await FindAsync("senderGuid=liam&limit=2"));
+        Assert.Equal(("3", false), await FindAsync("senderGuid=liam&limit=2&beforeSeq=5"));
+        Assert.Equal(("", false), await FindAsync("senderGuid=zoe"));
+
+        // 只看图片：和说话人、日期一起用；撤回了的不再出现。
+        await scenario.Database.ExecuteAsync(
+            $"UPDATE message SET kind = 'image', body = NULL, payload = '{{}}' WHERE conversation_id = '{group}' AND seq IN (4, 5, 7)");
+        Assert.Equal(("4,5,7", false), await FindAsync("kinds=image"));
+        Assert.Equal(("5", false), await FindAsync($"kinds=image&senderGuid=liam&{day}"));
+        await scenario.Database.ExecuteAsync(
+            $"UPDATE message SET recalled_at = now(), payload = NULL WHERE conversation_id = '{group}' AND seq = 5");
+        Assert.Equal(("4,7", false), await FindAsync("kinds=image"));
+        // App 不选「图片」时传的是全部说话的类型，系统消息不在里面。
+        Assert.Equal(("2,3,4,6,7", false), await FindAsync("kinds=text&kinds=image"));
+
+        async Task<(string, bool)> FindAsync(string query)
+        {
+            var page = await mia.GetAsync($"conversations/{group}/messages?{query}");
+            return (string.Join(',', page.GetProperty("items").EnumerateArray().Select(item => item.GetProperty("seq").GetInt64())),
+                page.GetProperty("hasMore").GetBoolean());
+        }
+    }
+
+    [Fact]
     public async Task 引用和提到_撤回后内容_引用_提醒都看不到()
     {
         await using var scenario = await ChatScenario.StartAsync();
@@ -178,13 +227,64 @@ public sealed class MessageTests
         // 对讲里临时进群的人就是这样：只看得到某个序号以后的。
         await scenario.Database.ExecuteAsync(
             $"UPDATE conversation_member SET visible_after_seq = 2 WHERE conversation_id = '{group}' AND user_guid = 'liam'");
+        await using var late = await ChatListener.ConnectAsync(scenario, "liam");
+        await using var early = await ChatListener.ConnectAsync(scenario, "ava");
         await scenario.As("mia").SayAsync(group, "就是这条", replyToSeq: 2);
+        // 实时推过去的也一样：App 会把它存在手机上。
+        Assert.Equal(JsonValueKind.Null, (await late.NextAsync("message")).GetProperty("replyTo").ValueKind);
+        Assert.Equal("他来之前说的", (await early.NextAsync("message")).GetProperty("replyTo").GetProperty("text").GetString());
 
         async Task<JsonElement> ReplyAsync(string userGuid) =>
             (await scenario.As(userGuid).GetAsync($"conversations/{group}/messages")).GetProperty("items").EnumerateArray().Last()
             .GetProperty("replyTo");
         Assert.Equal(JsonValueKind.Null, (await ReplyAsync("liam")).ValueKind);
         Assert.Equal("他来之前说的", (await ReplyAsync("ava")).GetProperty("text").GetString());
+    }
+
+    [Fact]
+    public async Task 离开期间的变化_只有自己在的会话_带撤回和看得到的起点()
+    {
+        await using var scenario = await ChatScenario.StartAsync(("Chat:Direct:Enabled", "true"));
+        var group = await scenario.CreateGroupAsync("mia", "liam");
+        var others = await scenario.CreateGroupAsync("mia", "ava");
+        var (mia, liam) = (scenario.As("mia"), scenario.As("liam"));
+        var early = await mia.SayAsync(group, "很早撤回的");
+        var late = await mia.SayAsync(group, "刚撤回的");
+        var hidden = await mia.SayAsync(others, "别的群撤回的");
+        foreach (var message in new[] { early, late, hidden })
+        {
+            await mia.PostAsync($"messages/{message.GetProperty("id").GetString()}/recall");
+        }
+
+        await scenario.Database.ExecuteAsync("UPDATE message SET recalled_at = recalled_at - interval '2 days' WHERE seq = 2");
+
+        // 第一次只拿起点。起点要比现在早：撤回时间是开始处理时取的，提交晚一点也不能漏。
+        var first = await liam.GetAsync("message-changes");
+        Assert.True(first.GetProperty("cursor").GetDateTimeOffset() < DateTimeOffset.UtcNow.AddMinutes(-9));
+        Assert.Empty(ChangesOf(first, group).GetProperty("recalled").EnumerateArray());
+
+        var changes = await liam.GetAsync($"message-changes?since={DateTimeOffset.UtcNow.AddDays(-1):yyyy-MM-ddTHH:mm:ssZ}");
+        var recalled = Assert.Single(ChangesOf(changes, group).GetProperty("recalled").EnumerateArray());
+        Assert.Equal((3L, "mia"), (recalled.GetProperty("seq").GetInt64(), recalled.GetProperty("recalledBy").GetProperty("userGuid").GetString()));
+        Assert.DoesNotContain(others, changes.ToString());
+        // 总部能看所有群，但自己不在的也不列：App 不往手机上存。
+        Assert.DoesNotContain(group, (await scenario.As("hq").GetAsync("message-changes")).ToString());
+
+        // 看不到的那一段，连「撤回过」也不带。
+        await scenario.Database.ExecuteAsync(
+            $"UPDATE conversation_member SET visible_after_seq = 3 WHERE conversation_id = '{group}' AND user_guid = 'liam'");
+        var partly = ChangesOf(await liam.GetAsync("message-changes?since=2026-01-01T00:00:00Z"), group);
+        Assert.Equal(3L, partly.GetProperty("visibleAfterSeq").GetInt64());
+        Assert.Empty(partly.GetProperty("recalled").EnumerateArray());
+
+        // 私聊也在里面；退了群、群解散了就不在了，App 据此删掉手机上的。
+        var direct = (await liam.PostAsync("direct", new { userGuid = "mia" })).GetProperty("conversation").GetProperty("id").GetString()!;
+        await liam.PostAsync($"conversations/{group}/leave");
+        var after = (await liam.GetAsync("message-changes")).ToString();
+        Assert.Contains(direct, after);
+        Assert.DoesNotContain(group, after);
+        await scenario.As("hq").DeleteAsync($"conversations/{others}");
+        Assert.DoesNotContain(others, (await mia.GetAsync("message-changes")).ToString());
     }
 
     [Fact]
@@ -262,4 +362,8 @@ public sealed class MessageTests
 
     private static async Task<long> UnreadAsync(ChatClient client, string conversationId) =>
         (await client.GetAsync($"conversations/{conversationId}")).GetProperty("conversation").GetProperty("unreadCount").GetInt64();
+
+    private static JsonElement ChangesOf(JsonElement changes, string conversationId) =>
+        changes.GetProperty("conversations").EnumerateArray()
+            .Single(item => item.GetProperty("conversationId").GetString() == conversationId);
 }

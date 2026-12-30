@@ -1,5 +1,6 @@
 using BlazorApp.Api.Data;
 using BlazorApp.Shared.Constants;
+using BlazorApp.Shared.Helper;
 using BlazorApp.Shared.Models;
 
 namespace BlazorApp.Api.Features.Chat;
@@ -13,7 +14,7 @@ public interface IChatDirectoryService
 
 /// <summary>
 /// 群聊服务用的人员目录：能用 App 的账号、姓名、所属分店、四个群聊权限和角色等级，以及启用的分店。
-/// 只给姓名，不给手机、邮箱等其他个人信息。目录只用来判断能不能用、选人时按分店筛，不决定谁在哪个群。
+/// 名字给的是显示用的（昵称加姓的首字母，没有昵称用名）；不给手机、邮箱等其他个人信息。目录只用来判断能不能用、选人时按分店筛，不决定谁在哪个群。
 /// </summary>
 internal sealed class ChatDirectoryService(
     SqlSugarContext context,
@@ -88,7 +89,7 @@ internal sealed class ChatDirectoryService(
             .OrderBy(user => user.UserGUID, StringComparer.Ordinal)
             .Select(user => new ChatDirectoryUserDto(
                 user.UserGUID,
-                string.IsNullOrWhiteSpace(user.FullName) ? user.Username : user.FullName.Trim(),
+                PersonNameFormatter.ChatName(user.Nickname, user.GivenName, user.FamilyName, user.FullName, user.Username),
                 storesByUser[user.UserGUID]
                     // 同一家店有重复关联时合并，任意一条是「可管理」就算可管理。
                     .GroupBy(row => row.StoreCode, StringComparer.OrdinalIgnoreCase)

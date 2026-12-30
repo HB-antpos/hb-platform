@@ -23,7 +23,7 @@ internal sealed class PlanogramItem
     /// <summary>面：单面恒 0（双面二期）。</summary>
     public byte Face { get; set; }
 
-    /// <summary>1 挂钩商品 / 2 层板商品（二期）。</summary>
+    /// <summary>1 挂钩商品 / 2 层板商品 / 3 平放的层板商品。列是 tinyint、没有取值约束，加类型不用迁移。</summary>
     public byte ItemType { get; set; } = 1;
 
     [SugarColumn(Length = 50)]

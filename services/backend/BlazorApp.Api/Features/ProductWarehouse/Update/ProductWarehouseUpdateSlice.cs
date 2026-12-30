@@ -873,7 +873,8 @@ internal sealed class ProductWarehouseUpdateSlice
                 beforeSnapshots,
                 new[] { productCode },
                 action: "Patch",
-                source: "WarehouseProducts",
+                // 来源随请求走（陈列图设计器里改价记成 Planogram），不带或认不出的仍是仓库商品页。
+                source: WarehouseProductPatchDto.ResolveSource(dto.Source),
                 actorName: effectiveUpdatedBy,
                 skipPriceTasks: !patchPolicy.GenerateTasks
             );

@@ -26,13 +26,15 @@ public sealed class PackingResult<T>
 /// 账号能操作的一个所属地点：一家分店，或总仓。
 /// CanManage：在这个地点是不是主管（分店看店长角色，总仓看仓库经理角色 / 管理仓库 / 管理仓库订货）；
 /// 为 null 时沿用操作人整体的 IsManager（测试与拣货端构造的操作人只有一类地点，不需要逐个区分）。
+/// CanReopen：在这个地点能不能重新开箱 / 开托。比主管宽一档——分店里单独授了 StorePacking.Reopen 的店员也能开，
+/// 但不因此变成主管；为 null 时等同于「是不是主管」。
 /// </summary>
-public sealed record PackingOwner(string Code, string Name, bool IsWarehouse, bool? CanManage = null);
+public sealed record PackingOwner(string Code, string Name, bool IsWarehouse, bool? CanManage = null, bool? CanReopen = null);
 
 /// <summary>
 /// 当前操作人。Owners 是账号能操作的全部地点（店员只有本店，店长是所管分店，管理员是全部分店加总仓）；
-/// IsManager 表示「至少在一个地点是主管」，具体某个地点能不能重新开箱、重新开托、改存放位置要用 IsManagerOf 判断，
-/// 避免店长角色兼有仓库打包权限时在总仓也被当成主管；IsAdmin 才能改运输公司。
+/// IsManager 表示「至少在一个地点是主管」，具体某个地点能不能跨店查询、改存放位置要用 IsManagerOf 判断，
+/// 避免店长角色兼有仓库打包权限时在总仓也被当成主管；重新开箱 / 开托用 CanReopenAt；IsAdmin 才能改运输公司。
 /// </summary>
 public sealed record PackingOperator(
     string UserGuid,
@@ -50,6 +52,9 @@ public sealed record PackingOperator(
         var owner = Find(ownerCode);
         return owner != null && (IsAdmin || (owner.CanManage ?? IsManager));
     }
+
+    /// <summary>在指定地点能不能重新开箱 / 开托：主管都能；不是主管的要看该地点单独授的 CanReopen。</summary>
+    public bool CanReopenAt(string? ownerCode) => IsManagerOf(ownerCode) || Find(ownerCode)?.CanReopen == true;
 
     private PackingOwner? Find(string? ownerCode) =>
         string.IsNullOrWhiteSpace(ownerCode)
@@ -86,6 +91,9 @@ public static class PackingErrorCodes
     public const string PalletNotFound = "PALLET_NOT_FOUND";
     public const string CodeNotFound = "CODE_NOT_FOUND";
     public const string CodeAmbiguous = "CODE_AMBIGUOUS";
+
+    /// <summary>扫到的是外箱箱码：认得出商品但不知道一箱几件，要先问件数，不能直接装入。</summary>
+    public const string CaseCodeNeedsQuantity = "CASE_CODE_NEEDS_QUANTITY";
     public const string CartonNotPacking = "CARTON_NOT_PACKING";
     public const string CartonNotSealed = "CARTON_NOT_SEALED";
     public const string CartonEmpty = "CARTON_EMPTY";
@@ -161,6 +169,17 @@ public sealed class PackingCreateBatchRequestDto : PackingDestinationRequestDto
 
     /// <summary>1–100。</summary>
     public int Count { get; set; }
+
+    public Guid ClientRequestId { get; set; }
+}
+
+/// <summary>
+/// 复制箱：照原箱的商品和数量建 Count 只新箱（1–20），直接已封箱。去向以请求为准，不跟原箱；
+/// ClientRequestId 必填，重放返回已建好的那几只，不会重复建。
+/// </summary>
+public sealed class PackingCopyCartonRequestDto : PackingDestinationRequestDto
+{
+    public int Count { get; set; } = 1;
 
     public Guid ClientRequestId { get; set; }
 }
@@ -283,6 +302,9 @@ public sealed class PackingOwnerDto
     public string Code { get; set; } = string.Empty;
     public string Name { get; set; } = string.Empty;
     public bool IsWarehouse { get; set; }
+
+    /// <summary>在这个地点能不能重新开箱 / 开托；只在「当前账号能操作的地点」里有值，可发往的地点候选不输出。</summary>
+    public bool? CanReopen { get; set; }
 }
 
 public sealed class PackingScopeDto
@@ -357,6 +379,9 @@ public class PackingCartonSummaryDto
     public int LabelPrintCount { get; set; }
 
     public DateTime? LabelPrintedAtUtc { get; set; }
+
+    /// <summary>箱里件数最多的那款商品，列表卡片用它显示图和品名；只在箱列表里带，空箱为空。</summary>
+    public PackingProductCandidateDto? CoverProduct { get; set; }
 }
 
 public sealed class PackingCartonItemDto
@@ -399,6 +424,9 @@ public sealed class PackingCartonLookupDto
     public int? MiddlePackageQuantity { get; set; }
     public int QuantityInCarton { get; set; }
 
+    /// <summary>扫到的是外箱箱码（由它换算出单件条码才认出商品）：界面要让人输一箱几件，不能按 1 件算。</summary>
+    public bool IsCaseCode { get; set; }
+
     /// <summary>一码多品（CODE_AMBIGUOUS）时的候选商品，界面选定后带 productCode 重新查。</summary>
     public List<PackingProductCandidateDto>? Candidates { get; set; }
 }
@@ -421,6 +449,20 @@ public sealed class PackingCartonListDto
 
     /// <summary>未启用的空箱标数（本地点）；不计入 PackingCount，也不出现在除 filter=blank 以外的列表里。</summary>
     public int BlankCount { get; set; }
+
+    /// <summary>符合当前筛选和关键字的总箱数；比 Items 多就说明还有没显示的，可以加大 take 再取。</summary>
+    public int TotalCount { get; set; }
+}
+
+/// <summary>复制箱的结果：新箱按箱号升序，客户端据此逐只打标签。</summary>
+public sealed class PackingCopyCartonsDto
+{
+    public string SourceCartonNo { get; set; } = string.Empty;
+
+    /// <summary>true = 同一个请求编号的重放，返回的是之前已经建好的箱，没有再建。</summary>
+    public bool Duplicate { get; set; }
+
+    public List<PackingCartonSummaryDto> Cartons { get; set; } = new();
 }
 
 /// <summary>
@@ -721,6 +763,15 @@ public sealed class PackingLocateRowDto
 public sealed class PackingLocateDto
 {
     public PackingProductCandidateDto Product { get; set; } = new();
+
+    /// <summary>
+    /// 这个码对应多个商品时的全部候选（含 Product）；只有一个商品时为空。
+    /// 不用 409 打断：旧版 App 不认候选，仍按第一个显示；新版让人选定后带 productCode 再查。
+    /// </summary>
+    public List<PackingProductCandidateDto>? Candidates { get; set; }
+
+    /// <summary>扫的是外箱箱码，已换算成这个商品；界面提示一句，免得以为扫错。</summary>
+    public bool IsCaseCode { get; set; }
     public int? MiddlePackageQuantity { get; set; }
     public int? PackingQuantity { get; set; }
 

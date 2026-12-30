@@ -63,19 +63,25 @@ namespace BlazorApp.Api.Utils
                 fallbacks.Add(leadingZero);
             }
 
-            var itemBarcode = GetCaseCodeItemBarcode(barcode);
-            if (itemBarcode != null)
+            fallbacks.AddRange(GetCaseCodeItemBarcodes(barcode));
+            return fallbacks;
+        }
+
+        /// <summary>
+        /// 箱码换算出的单件条码写法（按优先级）；不是箱码返回空。
+        /// 会写数量的入口（装箱、订货加购）单独用它：靠箱码命中时要先问一箱几件，不能和普通条码混在一起按 1 件算。
+        /// </summary>
+        public static IReadOnlyList<string> GetCaseCodeItemBarcodes(string? code)
+        {
+            var itemBarcode = GetCaseCodeItemBarcode(code);
+            if (itemBarcode == null)
             {
-                fallbacks.Add(itemBarcode);
-                // 指示符后紧跟 0 时单件码是「0 开头的 EAN-13」，库里可能按 12 位 UPC-A 存放。
-                var itemLeadingZero = GetLeadingZeroVariant(itemBarcode);
-                if (itemLeadingZero != null)
-                {
-                    fallbacks.Add(itemLeadingZero);
-                }
+                return Array.Empty<string>();
             }
 
-            return fallbacks;
+            // 指示符后紧跟 0 时单件码是「0 开头的 EAN-13」，库里可能按 12 位 UPC-A 存放。
+            var leadingZero = GetLeadingZeroVariant(itemBarcode);
+            return leadingZero == null ? new[] { itemBarcode } : new[] { itemBarcode, leadingZero };
         }
 
         /// <summary>GS1 校验位：从最右一位起，奇数位 ×3、偶数位 ×1，求和后补到 10 的倍数。</summary>

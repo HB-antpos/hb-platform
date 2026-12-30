@@ -112,6 +112,17 @@ public sealed class FaceStoreProfile
     [SugarColumn(IsNullable = false)]
     public byte Engine { get; set; }
 
+    /// <summary>命中后员工 App 前台弹出两张照片（按店开关，默认关；关掉只是不弹，通知照发）。迁移 20261224.001。</summary>
+    [SugarColumn(IsNullable = false)]
+    public bool HitPhotoPhoneEnabled { get; set; }
+
+    /// <summary>
+    /// 命中后本店收银设备弹出两张照片（按店开关，默认关）。打开前必须补齐专项律师确认、告示日期、隐私影响评估编号、
+    /// 员工培训日期（用户 2026-12-24 决定），缺一项就不允许保存。迁移 20261224.001。
+    /// </summary>
+    [SugarColumn(IsNullable = false)]
+    public bool HitPhotoPosEnabled { get; set; }
+
     [SugarColumn(IsNullable = true, Length = 200)]
     public string? AllowedSubjects { get; set; }
 
@@ -484,4 +495,11 @@ public sealed class FaceMatchTask
     /// <summary>主 API 后台任务发出命中提示后写入；为空表示还没发。</summary>
     [SugarColumn(IsNullable = true)]
     public DateTime? NotifiedAtUtc { get; set; }
+
+    /// <summary>
+    /// 离上一次拍到同一个人不超过 30 分钟时，并入的那条命中（永远指向最早那条，不会一条接一条）。
+    /// 并入的任务不单独提醒，结论跟随主任务。迁移 20261224.001 新增，可空。
+    /// </summary>
+    [SugarColumn(IsNullable = true, Length = 32)]
+    public string? MergedIntoTaskId { get; set; }
 }

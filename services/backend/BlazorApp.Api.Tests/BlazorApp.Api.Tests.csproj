@@ -63,6 +63,7 @@
     <Compile Include="AttendanceReactServiceChatPunchChangeTests.cs" />
     <Compile Include="ChatPunchCardSenderTests.cs" />
     <Compile Include="AttendanceReactServiceChatPunchCardTests.cs" />
+    <Compile Include="AttendanceReactServiceChatPunchDayTests.cs" />
     <Compile Include="ChatRosterPinSenderTests.cs" />
     <Compile Include="AttendanceReactServiceChatRosterPinTests.cs" />
     <Compile Include="ExpoPushTestSupport.cs" />
@@ -87,10 +88,12 @@
     <Compile Include="FaceStaffTests.cs" />
     <Compile Include="FaceUnwelcomeTests.cs" />
     <Compile Include="FaceUnwelcomeRenewalTests.cs" />
+    <Compile Include="FaceUnwelcomeLocalEngineTests.cs" />
     <Compile Include="FaceCaptureResultServiceTests.cs" />
     <Compile Include="FaceMatchHitResultServiceTests.cs" />
     <Compile Include="FaceCaptureThumbnailServiceTests.cs" />
     <Compile Include="FaceMatchMaintenanceTests.cs" />
+    <Compile Include="FaceHitPhotoAlertTests.cs" />
     <Compile Include="FaceLocalLibrarySyncTests.cs" />
     <Compile Include="FaceTrafficTests.cs" />
     <Compile Include="FaceTrafficHourlyTests.cs" />
@@ -146,6 +149,8 @@
     <Compile Include="PosMessageAckNotifierTests.cs" />
     <Compile Include="PosMessageServiceTests.cs" />
     <Compile Include="MailServiceTests.cs" />
+    <Compile Include="EmployeeAvatarServiceTests.cs" />
+    <Compile Include="EmployeeAvatarPhotoInspectorTests.cs" />
     <Compile Include="MailTranslationServiceTests.cs" />
     <Compile Include="MailTranslationTrialTests.cs" />
     <Compile Include="PosSettingsServiceTests.cs" />
@@ -189,15 +194,22 @@
     <Compile Include="AttendanceReactServiceMealBreakTests.cs" />
     <Compile Include="AttendanceReactServiceApprovalNotificationTests.cs" />
     <Compile Include="AttendanceReactServiceManualEntryTests.cs" />
+    <Compile Include="AttendanceReactServiceManagerOvertimeTests.cs" />
     <Compile Include="AttendanceReactServiceLocationBatchTests.cs" />
     <Compile Include="AttendancePunchDeviceFlagEvaluatorTests.cs" />
     <Compile Include="AttendanceReactServiceDeviceFlagTests.cs" />
+    <Compile Include="AttendancePunchLocationEvaluatorTests.cs" />
+    <Compile Include="AttendanceReactServiceLocationAnomalyTests.cs" />
+    <Compile Include="StoreLocationServiceTests.cs" />
+    <Compile Include="ProductCaseCodeServiceTests.cs" />
     <Compile Include="AttendanceReactServiceReviewRoundTests.cs" />
     <Compile Include="AttendanceReactServiceUnscheduledAdoptionTests.cs" />
     <Compile Include="PayrollCalculatorTests.cs" />
     <Compile Include="AttendanceReactServicePayrollTests.cs" />
     <Compile Include="AttendanceReactServiceNoShowTests.cs" />
+    <Compile Include="AttendanceReactServiceWorkTimeReviewTests.cs" />
     <Compile Include="AttendanceReactServiceTimingRuleTests.cs" />
+    <Compile Include="AttendanceReactServiceReviewStartTests.cs" />
     <Compile Include="AttendanceApproverResolverTests.cs" />
     <Compile Include="AttendanceMealBreakRulesTests.cs" />
     <Compile Include="AutoPricingServiceTests.cs" />
@@ -551,6 +563,9 @@
     <Compile Include="SupplierPreorderHistoryRulesTests.cs" />
     <Compile Include="SupplierPreorderHistorySqliteTests.cs" />
     <Compile Include="SupplierPreorderImageCopyTests.cs" />
+    <Compile Include="SupplierPreorderEmbeddedImagesTests.cs" />
+    <Compile Include="UntrustedImageTestSupport.cs" />
+    <Compile Include="UntrustedImageDecodingTests.cs" />
     <Compile Include="SupplierPreorderRevisionTests.cs" />
     <Compile Include="PosApiEntryTests.cs" />
     <Compile Include="PosApiEntryUsageTests.cs" />
@@ -573,8 +588,12 @@
     <Compile Include="PlanogramTests.cs" />
     <Compile Include="StoreSpecialProductCategoryTests.cs" />
     <Compile Include="PlanogramPlanTests.cs" />
+    <Compile Include="PlanogramPricingTests.cs" />
     <Compile Include="PlanogramPublishTests.cs" />
     <Compile Include="PlanogramBatchTests.cs" />
+    <Compile Include="PlanogramImageTests.cs" />
+    <Compile Include="PlanogramInsightTests.cs" />
+    <Compile Include="PlanogramDeckTests.cs" />
     <Compile Include="StaffNotificationTemplateLogicTests.cs" />
     <Compile Include="StaffNotificationServiceTests.cs" />
   </ItemGroup>

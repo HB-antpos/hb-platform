@@ -117,8 +117,7 @@ namespace BlazorApp.Api.Services.React
 
                     // 删除时状态被置为 Cancelled，原状态没有留存：有打卡的班必然是发布过的，恢复为 Active 才能继续对账计薪；
                     // 没有打卡的恢复为草稿，由店长确认后再发布，避免误恢复直接出现在员工的排班里。
-                    var hasPunches = await _db.Queryable<AttendancePunch>().AnyAsync(item =>
-                        !item.IsDeleted && item.ScheduleGuid == model.ScheduleGuid);
+                    var hasPunches = (await LoadScheduleGuidsWithWorkTimeAsync(new[] { model.ScheduleGuid })).Count > 0;
                     // 恢复成 Active 等于改动已发布的周排班；过了周一只有管理员可以。恢复成草稿不受限。
                     if (await IsBlockedByPublishedWeekLockAsync(
                             model.StoreCode, model.WorkDate, hasPunches ? "Active" : "Draft"))

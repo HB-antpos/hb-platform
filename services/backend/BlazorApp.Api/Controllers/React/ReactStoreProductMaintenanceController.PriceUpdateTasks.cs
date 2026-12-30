@@ -90,6 +90,25 @@ namespace BlazorApp.Api.Controllers.React
             return Ok(ApiResponse<StorePriceUpdateTaskBatchResultDto>.OK(result, "处理完成"));
         }
 
+        /// <summary>
+        /// 开着自动定价的商品不会生成改价任务，扫码发现该调价时走这里：只能更新成系统算出的价。
+        /// 与改价任务共用「价格更新」权限和前缀，店长临时授权的店员也能用，但只限授权的那家店。
+        /// </summary>
+        [HttpPost("price-update-tasks/apply-auto-price")]
+        public async Task<IActionResult> ApplyAutoPrice([FromBody] ApplyStoreProductAutoPriceDto request)
+        {
+            var guard = await GuardPriceTaskAccessAsync(request.StoreCode);
+            if (guard.Failure != null) return guard.Failure;
+
+            var result = await _service.ApplyAutoPriceAsync(
+                request,
+                guard.Access!.ActorLabel,
+                guard.Access.StoreCodes
+            );
+            await HidePurchasePricesAsync(result.Data);
+            return BuildMutationResult(result);
+        }
+
         /// <summary>同步面板的数据：可同步到的目标分店及其当前价格。</summary>
         [HttpGet("products/{productCode}/sync-targets")]
         public async Task<IActionResult> GetSyncTargets(string productCode, [FromQuery] string? sourceStoreCode)

@@ -55,6 +55,8 @@ internal sealed class FaceMatchTestDatabase : IDisposable
             typeof(FaceTrafficBucket), typeof(FaceTrafficHourly), typeof(FaceMatchEvaluation),
             typeof(FaceUnwelcomeEntry), typeof(FaceMatchTask), typeof(FaceCaptureEvent),
             typeof(AppNotification), typeof(AppNotificationRecipient),
+            // 收银端照片提醒（迁移 20261209.001 与 20261224.001）。
+            typeof(PosScreenMessage), typeof(PosScreenMessageImage), typeof(PosScreenMessageReceipt), typeof(PosScreenMessageFaceHit),
             // 客流总览附带的营业额 / 客单数来自收银分时统计表，统计截至时刻来自统计发布状态表。
             typeof(HourlySalesStatistic), typeof(SalesStatisticRefreshState));
         // 与迁移 20261014.001-face-match 同名的过滤唯一索引：每个员工同时只能有一条有效登记。
@@ -217,6 +219,98 @@ internal sealed class FakeFaceLibrary : IFaceLibrary
     public static FaceLibraryException Failure(FaceLibraryFailureKind kind, string code = "Fake") => new(kind, code, "fake failure");
 }
 
+/// <summary>内存版本机库：记录全部调用，可注入失败，可模拟「照片里没有可用人脸」。</summary>
+internal sealed class FakeLocalLibrary : IFaceLocalLibraryClient
+{
+    public bool Configured { get; set; } = true;
+
+    public Dictionary<string, Dictionary<string, (string Tag, int Faces)>> Groups { get; } = new(StringComparer.Ordinal);
+
+    public HashSet<string> Synced { get; } = new(StringComparer.Ordinal);
+
+    public List<string> Calls { get; } = [];
+
+    /// <summary>参数是「动作:库[:人员编号]」，返回非 null 即抛出。</summary>
+    public Func<string, Exception?>? FailOn { get; set; }
+
+    /// <summary>这些人的照片一律判为「没有可用人脸」。</summary>
+    public HashSet<string> NoUsableFace { get; } = new(StringComparer.Ordinal);
+
+    /// <summary>每次入库时这些下标的照片判为不可用（其余照片照常入库）。</summary>
+    public List<int> RejectIndexes { get; } = [];
+
+    public List<(string PersonId, int Photos)> Puts { get; } = [];
+
+    public bool IsConfigured => Configured;
+
+    public void Seed(string groupId, string personId, string tag, int faces = 1)
+    {
+        if (!Groups.TryGetValue(groupId, out var persons))
+        {
+            Groups[groupId] = persons = new Dictionary<string, (string, int)>(StringComparer.Ordinal);
+        }
+
+        persons[personId] = (tag, faces);
+    }
+
+    public Task<FaceLocalLibraryListing> ListAsync(string groupId, CancellationToken cancellationToken = default)
+    {
+        Record("list:" + groupId);
+        var exists = Groups.TryGetValue(groupId, out var persons);
+        return Task.FromResult(new FaceLocalLibraryListing(
+            exists,
+            Synced.Contains(groupId),
+            [.. (persons ?? []).Select(static pair => new FaceLocalLibraryPerson(pair.Key, pair.Value.Tag, pair.Value.Faces))]));
+    }
+
+    public Task<FaceLocalLibraryPutResult> PutPersonAsync(
+        string groupId, string personId, string tag, IReadOnlyList<byte[]> images, CancellationToken cancellationToken = default)
+    {
+        Record($"put:{groupId}:{personId}");
+        Puts.Add((personId, images.Count));
+        if (NoUsableFace.Contains(personId))
+        {
+            return Task.FromResult(new FaceLocalLibraryPutResult(false, 0, [.. Enumerable.Range(0, images.Count)]));
+        }
+
+        var usable = images.Count - RejectIndexes.Count;
+        Seed(groupId, personId, tag, usable);
+        return Task.FromResult(new FaceLocalLibraryPutResult(true, usable, [.. RejectIndexes]));
+    }
+
+    public Task DeletePersonAsync(string groupId, string personId, CancellationToken cancellationToken = default)
+    {
+        Record($"delete:{groupId}:{personId}");
+        if (Groups.TryGetValue(groupId, out var persons))
+        {
+            persons.Remove(personId);
+        }
+
+        return Task.CompletedTask;
+    }
+
+    public Task MarkSyncedAsync(string groupId, CancellationToken cancellationToken = default)
+    {
+        Record("synced:" + groupId);
+        Synced.Add(groupId);
+        if (!Groups.ContainsKey(groupId))
+        {
+            Groups[groupId] = new Dictionary<string, (string, int)>(StringComparer.Ordinal);
+        }
+
+        return Task.CompletedTask;
+    }
+
+    private void Record(string call)
+    {
+        Calls.Add(call);
+        if (FailOn?.Invoke(call) is { } failure)
+        {
+            throw failure;
+        }
+    }
+}
+
 /// <summary>内存式私有对象存储替身。</summary>
 internal sealed class FakeFaceMatchObjectStore : IFaceMatchObjectStore
 {
@@ -306,6 +400,12 @@ internal sealed class FaceMatchTestHarness : IDisposable
     public FaceMatchTestDatabase Database { get; }
     public FakeFaceMatchSettings Settings { get; } = new();
     public FakeFaceLibrary Library { get; } = new();
+
+    /// <summary>自建引擎的名单库；默认没配置（与只用腾讯云的环境一致），要测自建引擎的用例自己打开。</summary>
+    public FakeLocalLibrary Local { get; } = new() { Configured = false };
+
+    public FaceLocalLibrarySyncState LocalState { get; } = new();
+
     public FakeFaceMatchObjectStore Store { get; } = new();
     public FakeNotificationPublisher Publisher { get; } = new();
     public FaceCameraAdminTests.MutableTimeProvider Time { get; } = new(FaceMatchTestDatabase.Now);
@@ -318,6 +418,7 @@ internal sealed class FaceMatchTestHarness : IDisposable
     public FaceUnwelcomeService Unwelcome { get; }
     public FaceMatchMaintenance Maintenance { get; }
     public FaceHitNotifier Notifier { get; }
+    public FaceHitAlerts Alerts { get; }
 
     public static readonly FaceMatchActor Admin = new("admin-1", "admin.tester", IsAdmin: true);
 
@@ -333,10 +434,11 @@ internal sealed class FaceMatchTestHarness : IDisposable
         Profiles = new FaceStoreProfileService(ctx, Settings, Store, Audit, Time);
         Staff = new FaceStaffService(ctx, Library, Store, Settings, Audit, Time, Logs.CreateLogger<FaceStaffService>());
         Traffic = new FaceTrafficService(ctx, Time);
-        Unwelcome = new FaceUnwelcomeService(ctx, Library, Store, Settings, Audit, Time, Logs.CreateLogger<FaceUnwelcomeService>());
+        Alerts = new FaceHitAlerts(ctx, Store, Settings, Audit, Time, Logs.CreateLogger<FaceHitAlerts>());
+        Unwelcome = new FaceUnwelcomeService(ctx, Library, Local, LocalState, Store, Settings, Audit, Alerts, Time, Logs.CreateLogger<FaceUnwelcomeService>());
         Maintenance = new FaceMatchMaintenance(
-            ctx, Library, Store, Settings, Staff, Unwelcome, Publisher, Audit, Time, Logs.CreateLogger<FaceMatchMaintenance>());
-        Notifier = new FaceHitNotifier(ctx, Publisher, Time, Logs.CreateLogger<FaceHitNotifier>());
+            ctx, Library, Store, Settings, Staff, Unwelcome, Publisher, Audit, Alerts, Time, Logs.CreateLogger<FaceMatchMaintenance>());
+        Notifier = new FaceHitNotifier(ctx, Publisher, Alerts, Time, Logs.CreateLogger<FaceHitNotifier>());
     }
 
     public ISqlSugarClient Db => Database.Db;

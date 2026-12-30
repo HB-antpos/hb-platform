@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Sockets;
+using BlazorApp.Api.Security;
 using Microsoft.Extensions.Options;
 using SixLabors.ImageSharp;
 using SixLabors.ImageSharp.Formats.Jpeg;
@@ -101,7 +102,9 @@ public sealed class ProductImageFetcher : IProductImageFetcher
     {
         try
         {
-            var info = Image.Identify(bytes);
+            // 图片是按网址从外面下载的，读图一律走 UntrustedImage：只认 JPEG / PNG / WebP。
+            // GIF、BMP、TIFF 等其它格式在这里就按「不是可识别的图片」处理，不再交给已停止维护的解码器。
+            var info = UntrustedImage.Identify(bytes);
             if (info == null)
             {
                 throw new ProductImageFetchException("不是可识别的图片");
@@ -112,7 +115,7 @@ public sealed class ProductImageFetcher : IProductImageFetcher
                 throw new ProductImageFetchException("图片尺寸过大");
             }
 
-            using var image = Image.Load(bytes);
+            using var image = UntrustedImage.Load(bytes);
             var edge = Math.Max(1, _options.MaxImageEdge);
             image.Mutate(context =>
             {

@@ -159,8 +159,7 @@ namespace BlazorApp.Api.Services.React
                 {
                     return Fail($"带薪病假须在生病当天起 {settings.SickLeaveSubmitDays} 天内提交", "SICK_LEAVE_SUBMIT_WINDOW");
                 }
-                var punched = await _db.Queryable<AttendancePunch>()
-                    .AnyAsync(item => !item.IsDeleted && item.ScheduleGuid != null && scheduleGuids.Contains(item.ScheduleGuid));
+                var punched = (await LoadScheduleGuidsWithWorkTimeAsync(scheduleGuids)).Count > 0;
                 if (punched)
                 {
                     return Fail("已打卡的排班不能申请病假", "SICK_LEAVE_SCHEDULE_PUNCHED");
@@ -321,6 +320,11 @@ namespace BlazorApp.Api.Services.React
                         .Where(item => item.SourceType == "Leave" && item.SourceGuid == leaveGuid && item.ReviewStatus == "Pending")
                         .ExecuteCommandAsync();
                     await ClearLeaveUnavailabilityAsync(leaveGuid, now, username);
+                    if (model.LeaveType == PaidSickLeaveType)
+                    {
+                        // 缺勤转成的病假被撤销：原来那张缺勤卡作废，下次对账会重新生成待审。
+                        await CancelSickLeaveNoShowApprovalsAsync(ParseJsonStringList(model.ScheduleGuids));
+                    }
                     await _db.Ado.CommitTranAsync();
                 }
                 catch
@@ -501,15 +505,7 @@ namespace BlazorApp.Api.Services.React
                 var sickSchedules = sickScheduleGuids.Count == 0
                     ? new List<AttendanceSchedule>()
                     : await _db.Queryable<AttendanceSchedule>().Where(item => sickScheduleGuids.Contains(item.ScheduleGuid)).ToListAsync();
-                var punchedScheduleGuids = sickScheduleGuids.Count == 0
-                    ? new HashSet<string>(StringComparer.OrdinalIgnoreCase)
-                    : (await _db.Queryable<AttendancePunch>()
-                            .Where(item => !item.IsDeleted && item.ScheduleGuid != null && sickScheduleGuids.Contains(item.ScheduleGuid))
-                            .Select(item => item.ScheduleGuid)
-                            .ToListAsync())
-                        .Where(item => item != null)
-                        .Select(item => item!)
-                        .ToHashSet(StringComparer.OrdinalIgnoreCase);
+                var punchedScheduleGuids = await LoadScheduleGuidsWithWorkTimeAsync(sickScheduleGuids);
                 foreach (var approval in approvals.Where(item => item.SourceType == "Leave"))
                 {
                     if (!leaves.TryGetValue(approval.SourceGuid, out var leave))
@@ -636,15 +632,7 @@ namespace BlazorApp.Api.Services.React
                 .Where(item => item.WorkDate.Date <= storeToday)
                 .ToList();
             var candidateGuids = sickCandidates.Select(item => item.ScheduleGuid).ToList();
-            var punched = candidateGuids.Count == 0
-                ? new HashSet<string>(StringComparer.OrdinalIgnoreCase)
-                : (await _db.Queryable<AttendancePunch>()
-                        .Where(item => !item.IsDeleted && item.ScheduleGuid != null && candidateGuids.Contains(item.ScheduleGuid))
-                        .Select(item => item.ScheduleGuid)
-                        .ToListAsync())
-                    .Where(item => item != null)
-                    .Select(item => item!)
-                    .ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var punched = await LoadScheduleGuidsWithWorkTimeAsync(candidateGuids);
             var names = await ResolveUserDisplayNamesAsync(new[] { userGuid });
             return ApiResponse<AttendanceLeaveOptionsDto>.OK(new AttendanceLeaveOptionsDto
             {

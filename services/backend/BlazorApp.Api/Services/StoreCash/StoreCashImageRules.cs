@@ -1,4 +1,5 @@
 using System.Text.RegularExpressions;
+using BlazorApp.Api.Security;
 using SixLabors.ImageSharp;
 
 namespace BlazorApp.Api.Services.StoreCash;
@@ -68,21 +69,22 @@ public static class StoreCashImageRules
 
         try
         {
-            var info = Image.Identify(bytes, out var identifiedFormat);
+            // 读图一律走 UntrustedImage：只认 JPEG / PNG / WebP，其它格式这里就返回 null（格式也是 null）。
+            var info = UntrustedImage.Identify(bytes, out var identifiedFormat);
             if (
                 info is null
                 || info.Width <= 0
                 || info.Height <= 0
                 || info.Width > MaximumEdge
                 || info.Height > MaximumEdge
-                || !string.Equals(identifiedFormat.DefaultMimeType, contentType, StringComparison.OrdinalIgnoreCase)
+                || !string.Equals(identifiedFormat?.DefaultMimeType, contentType, StringComparison.OrdinalIgnoreCase)
             )
             {
                 return false;
             }
 
             // Identify 只看头部，仍需完整解码一次，拒绝伪造 magic 或被截断的图片。
-            using var image = Image.Load(bytes, out var decodedFormat);
+            using var image = UntrustedImage.Load(bytes, out var decodedFormat);
             return string.Equals(decodedFormat.DefaultMimeType, contentType, StringComparison.OrdinalIgnoreCase);
         }
         catch (UnknownImageFormatException)

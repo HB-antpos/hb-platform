@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using BlazorApp.Chat.Tests.Infrastructure;
 
 namespace BlazorApp.Chat.Tests;
@@ -168,6 +169,66 @@ public sealed class PunchCardTests
         }
 
         Assert.Equal(3L, await scenario.Database.ScalarAsync<long>("SELECT count(*) FROM message WHERE kind = 'punch'"));
+    }
+
+    [Fact]
+    public async Task 当天的打卡原样存进消息_同一天再来一条是新消息_不带的照收()
+    {
+        await using var scenario = await StartAsync();
+        var group = await scenario.CreateStoreGroupAsync("mia");
+        const string day = """{"key":"1001|liam|2026-12-26","workDate":"2026-12-26","utcOffsetMinutes":600,"shifts":[{"rosterStart":"09:00","rosterEnd":"17:30","segments":[{"in":"08:55","inTone":"on_time","out":"16:00","outTone":"early"}]},{"rosterStart":null,"rosterEnd":null,"segments":[]}],"meals":[{"start":"12:31","end":null}]}""";
+
+        Assert.Equal(HttpStatusCode.OK, await PostAsync(scenario, WithDay("punch:1", day)));
+        Assert.Equal(HttpStatusCode.OK, await PostAsync(scenario, WithDay("punch:2", day)));
+
+        var last = (await FindAsync(scenario, "mia", group)).GetProperty("lastMessage");
+        Assert.Equal(3, last.GetProperty("seq").GetInt64());
+        Assert.True(
+            JsonNode.DeepEquals(JsonNode.Parse(day), JsonNode.Parse(last.GetProperty("payload").GetProperty("day").GetRawText())),
+            last.GetProperty("payload").GetRawText());
+        Assert.Equal("clock_in", last.GetProperty("payload").GetProperty("event").GetString());
+
+        Assert.Equal(HttpStatusCode.OK, await PostAsync(scenario, ClockIn("punch:3")));
+        Assert.Equal(3L, await scenario.Database.ScalarAsync<long>("SELECT count(*) FROM message WHERE kind = 'punch'"));
+    }
+
+    [Fact]
+    public async Task 当天的打卡格式不对_回400_什么都不写()
+    {
+        await using var scenario = await StartAsync();
+        await scenario.CreateStoreGroupAsync("mia");
+        const string shift = """{"rosterStart":"09:00","rosterEnd":"17:30","segments":[{"in":"08:55","inTone":"on_time","out":null,"outTone":null}]}""";
+        static string Day(string shifts, string meals = "[]", string key = "k", string date = "2026-12-26", int offset = 600) =>
+            $$"""{"key":"{{key}}","workDate":"{{date}}","utcOffsetMinutes":{{offset}},"shifts":{{shifts}},"meals":{{meals}}}""";
+
+        foreach (var bad in new[]
+                 {
+                     "{}",
+                     Day("[]"),
+                     Day("[null]"),
+                     Day($"[{shift}]", key: " "),
+                     Day($"[{shift}]", date: "26/12/2026"),
+                     Day($"[{shift}]", offset: 9999),
+                     Day($"[{shift}]", meals: "null"),
+                     Day($"[{shift}]", meals: """[{"start":"中午","end":null}]"""),
+                     Day($"[{string.Join(',', Enumerable.Repeat(shift, 51))}]"),
+                     Day($"[{shift.Replace("\"17:30\"", "null")}]"),
+                     Day($"[{shift.Replace("08:55", "8:55 am")}]"),
+                     Day($"[{shift.Replace("on_time", "purple")}]"),
+                     Day($"[{shift.Replace("\"in\":\"08:55\",\"inTone\":\"on_time\"", "\"in\":null,\"inTone\":null")}]"),
+                 })
+        {
+            Assert.True(await PostAsync(scenario, WithDay("punch:bad", bad)) == HttpStatusCode.BadRequest, bad);
+        }
+        Assert.Equal(HttpStatusCode.OK, await PostAsync(scenario, WithDay("punch:ok", Day($"[{shift}]"))));
+        Assert.Equal(1L, await scenario.Database.ScalarAsync<long>("SELECT count(*) FROM message WHERE kind = 'punch'"));
+    }
+
+    private static JsonObject WithDay(string key, string day)
+    {
+        var card = JsonSerializer.SerializeToNode(ClockIn(key))!.AsObject();
+        card["day"] = JsonNode.Parse(day);
+        return card;
     }
 
     private static Task<ChatScenario> StartAsync() => ChatScenario.StartAsync(("Chat:Intercom:InternalKey", Key));

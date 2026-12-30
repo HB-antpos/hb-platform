@@ -1650,6 +1650,75 @@ namespace BlazorApp.Api.Services.React
             }
         }
 
+        public async Task<ApiResponse<StoreProductStorePriceDto>> ApplyAutoPriceAsync(
+            ApplyStoreProductAutoPriceDto request,
+            string updatedBy,
+            List<string>? accessibleStoreCodes
+        )
+        {
+            // 与扫码时的提示用同一个评估，保证「提示要更新的价」和「写进去的价」口径一致。
+            var evaluation = await EvaluateAutoPricingAsync(
+                new EvaluateStoreProductAutoPricingDto
+                {
+                    ProductCode = request.ProductCode,
+                    StoreCode = request.StoreCode,
+                },
+                accessibleStoreCodes
+            );
+            if (!evaluation.Success)
+            {
+                return ApiResponse<StoreProductStorePriceDto>.Error(evaluation.Message, evaluation.ErrorCode);
+            }
+
+            // 没开自动定价、没有有效进货价时不会算出新价。
+            var autoPrice = evaluation.Data!;
+            if (autoPrice.StorePriceUuid == null || autoPrice.RecalculatedRetailPrice == null)
+            {
+                return ApiResponse<StoreProductStorePriceDto>.Error(
+                    "这个商品没有可用的自动价，请重新扫码",
+                    "AUTO_PRICE_UNAVAILABLE"
+                );
+            }
+
+            // 操作人确认的是屏幕上那个价；期间进货价或定价策略变了，要让他看到新价再确认一次。
+            if (FormatPrice(request.ExpectedRetailPrice) != autoPrice.RecalculatedRetailPriceFormatted)
+            {
+                return ApiResponse<StoreProductStorePriceDto>.Error(
+                    "自动价刚刚又变了，请重新扫码",
+                    "AUTO_PRICE_CHANGED"
+                );
+            }
+
+            try
+            {
+                // 保存接口会整字段覆盖进价和折扣，这里原样回填；操作人可能看不到进货价，不能由客户端传。
+                var current = await _db.Queryable<StoreRetailPrice>()
+                    .Where(x => x.UUID == autoPrice.StorePriceUuid && !x.IsDeleted)
+                    .FirstAsync();
+                if (current == null)
+                {
+                    return ApiResponse<StoreProductStorePriceDto>.Error("分店商品记录不存在");
+                }
+
+                return await UpdateStorePriceAsync(
+                    autoPrice.StorePriceUuid,
+                    new UpdateStoreProductPriceDto
+                    {
+                        PurchasePrice = current.PurchasePrice,
+                        RetailPrice = autoPrice.RecalculatedRetailPrice,
+                        DiscountRate = current.DiscountRate,
+                    },
+                    updatedBy,
+                    accessibleStoreCodes
+                );
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "按自动价更新分店零售价失败: {ProductCode}", request.ProductCode);
+                return ApiResponse<StoreProductStorePriceDto>.Error("更新失败，请稍后重试");
+            }
+        }
+
         public async Task<ApiResponse<StoreProductTypeUpdateResultDto>> UpdateProductTypeAsync(
             string productCode,
             UpdateStoreProductTypeDto request,

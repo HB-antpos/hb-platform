@@ -481,6 +481,13 @@ namespace BlazorApp.Shared.Constants
         public static class StorePacking
         {
             public const string Use = "StorePacking.Use";
+
+            /// <summary>
+            /// 分店重新开箱 / 重新开托：要同时有 <see cref="Use"/>，只管自己所属的分店；店长和管理员按角色自动具备。
+            /// 只多这一项，不会变成主管（跨店查询、改存放位置等仍只给店长）。总仓不认这个码。
+            /// 新码默认不授予任何角色，由管理员在角色管理里授给需要的角色（如订货）。
+            /// </summary>
+            public const string Reopen = "StorePacking.Reopen";
         }
 
         public static class Warehouse
@@ -612,7 +619,7 @@ namespace BlazorApp.Shared.Constants
             public const string Edit = "PricingStrategy.Edit";
         }
 
-        // 商品陈列图（方案 docs/plans/2026-11-04-planogram-shelf-display-designer.md 第 8 节）：Web「商品与价格」合并页的页签。
+        // 商品陈列图（方案 docs/plans/2026-11-04-planogram-shelf-display-designer.md 第 8 节）：Web「仓库管理」下的独立菜单项（地址仍是 /pos-admin/planograms）。
         // 默认不授予任何角色，由管理员在生产手动授权（迁移 20261104.001-planogram 入库）；PermissionAliases 设 Manage ⊇ Edit ⊇ View。
         public static class Planogram
         {

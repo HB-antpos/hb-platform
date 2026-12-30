@@ -50,13 +50,13 @@ namespace BlazorApp.Api.Tests
         // ---------------- 纯规则 ----------------
 
         [Fact]
-        public void 缺勤到点判断_排班结束加宽限之后才算_启用日之前和关闭开关都不算_跨午夜落到次日()
+        public void 缺勤到点判断_次日零点才算_启用日之前和关闭开关都不算_跨午夜的班还要等它结束()
         {
             var settings = new AttendanceSettings { NoShowApprovalEnabled = true, NoShowGraceMinutes = 60 };
             var schedule = NoShowSchedule(NoShowWorkDate, "09:00", "17:00");
 
-            Assert.False(AttendanceReactService.IsNoShowDue(schedule, settings, NoShowWorkDate.AddHours(17).AddMinutes(59)));
-            Assert.True(AttendanceReactService.IsNoShowDue(schedule, settings, NoShowWorkDate.AddHours(18)));
+            Assert.False(AttendanceReactService.IsNoShowDue(schedule, settings, NoShowWorkDate.AddHours(23).AddMinutes(59)));
+            Assert.True(AttendanceReactService.IsNoShowDue(schedule, settings, NoShowWorkDate.AddDays(1)));
 
             settings.NoShowApprovalEnabled = false;
             Assert.False(AttendanceReactService.IsNoShowDue(schedule, settings, NoShowWorkDate.AddDays(1)));
@@ -65,10 +65,10 @@ namespace BlazorApp.Api.Tests
             var beforeLaunch = NoShowSchedule(new DateTime(2026, 11, 15), "09:00", "17:00");
             Assert.False(AttendanceReactService.IsNoShowDue(beforeLaunch, settings, NoShowWorkDate));
 
-            // 22:00–02:00 跨午夜：结束在次日 02:00，宽限 60 → 次日 03:00 才到点。
+            // 22:00–02:00 跨午夜：结束在次日 02:00，到那时才算过完。
             var overnight = NoShowSchedule(NoShowWorkDate, "22:00", "02:00");
-            Assert.False(AttendanceReactService.IsNoShowDue(overnight, settings, NoShowWorkDate.AddDays(1).AddHours(2).AddMinutes(59)));
-            Assert.True(AttendanceReactService.IsNoShowDue(overnight, settings, NoShowWorkDate.AddDays(1).AddHours(3)));
+            Assert.False(AttendanceReactService.IsNoShowDue(overnight, settings, NoShowWorkDate.AddDays(1).AddHours(1).AddMinutes(59)));
+            Assert.True(AttendanceReactService.IsNoShowDue(overnight, settings, NoShowWorkDate.AddDays(1).AddHours(2)));
         }
 
         [Fact]
@@ -103,6 +103,8 @@ namespace BlazorApp.Api.Tests
         {
             await SeedNoShowStoreAsync();
             await SeedScheduleAsync("sched-noshow", "BRI", "staff-user", NoShowWorkDate, "Active");
+            // 这一周过完了才能提交工时。
+            SetStoreLocalNow(NoShowWeekStart.AddDays(7).AddHours(9));
 
             var hours = await Manager().GetPayrollHoursAsync(NoShowWeekQuery());
 
@@ -136,17 +138,18 @@ namespace BlazorApp.Api.Tests
         }
 
         [Fact]
-        public async Task 缺勤_后台检测_宽限内不生成_过了宽限才生成_重复跑幂等()
+        public async Task 缺勤_后台检测_当天不生成_次日零点才生成_重复跑幂等()
         {
             await SeedNoShowStoreAsync();
-            // 今天 09:00–11:30，宽限 60 → 12:30 才到点；现在 12:00。
+            // 今天 09:00–11:30 的班：当天过完之前都不算缺勤。
             await SeedScheduleAsync("sched-today", "BRI", "staff-user", new DateTime(2026, 11, 25), "Active",
                 new TimeSpan(9, 0, 0), new TimeSpan(11, 30, 0));
 
+            SetStoreLocalNow(new DateTime(2026, 11, 25, 23, 59, 59));
             await Manager().RunNoShowDetectionAsync();
             Assert.Empty(await NoShowApprovalsAsync());
 
-            SetStoreLocalNow(new DateTime(2026, 11, 25, 12, 30, 0));
+            SetStoreLocalNow(new DateTime(2026, 11, 26));
             Assert.Equal(1, await Manager().RunNoShowDetectionAsync());
             Assert.Equal(0, await Manager().RunNoShowDetectionAsync());
             Assert.Single(await NoShowApprovalsAsync());
@@ -255,6 +258,8 @@ namespace BlazorApp.Api.Tests
         {
             await SeedNoShowStoreAsync();
             await SeedScheduleAsync("sched-noshow", "BRI", "staff-user", NoShowWorkDate, "Active");
+            // 这一周过完了才能提交工时。
+            SetStoreLocalNow(NoShowWeekStart.AddDays(7).AddHours(9));
             await Manager().GetPayrollHoursAsync(NoShowWeekQuery());
             var approval = Assert.Single(await NoShowApprovalsAsync());
 

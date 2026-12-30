@@ -56,6 +56,15 @@ namespace BlazorApp.Api.Interfaces.React
             List<string>? accessibleStoreCodes
         );
 
+        /// <summary>
+        /// 把开着自动定价的商品更新成系统算出的零售价：不接受调用方指定价格，进货价、折扣和开关都保持原样。
+        /// </summary>
+        Task<ApiResponse<StoreProductStorePriceDto>> ApplyAutoPriceAsync(
+            ApplyStoreProductAutoPriceDto request,
+            string updatedBy,
+            List<string>? accessibleStoreCodes
+        );
+
         Task<ApiResponse<StoreProductTypeUpdateResultDto>> UpdateProductTypeAsync(
             string productCode,
             UpdateStoreProductTypeDto request,

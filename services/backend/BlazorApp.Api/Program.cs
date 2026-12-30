@@ -449,6 +449,7 @@ builder.Services.AddRateLimiter(MinorGuardianRateLimits.Configure);
 builder.Services.AddRateLimiter(PasswordResetRateLimits.Configure);
 // 客人在线小票匿名接口按可信 IP 限流（挡令牌枚举）。
 builder.Services.AddRateLimiter(PosReceiptRateLimits.Configure);
+builder.Services.AddRateLimiter(PosMessagePhotoRateLimits.Configure);
 builder.Services.AddRateLimiter(NetworkDiagnosticsRateLimits.Configure);
 builder.Services.AddRateLimiter(BrowserExtensionCaptureRateLimits.Configure);
 // 设备管家登记接口不带凭据，按可信客户端 IP 限流（挡开通码穷举）。
@@ -839,6 +840,33 @@ builder.Services.AddHttpClient("minor-employment-documents");
 builder.Services.AddScoped<EmployeeProfileSensitiveChangeService>();
 builder.Services.AddScoped<EmployeeProfileManagedService>(); // 员工个人信息维护（Web / 移动端共用，按分店范围）
 builder.Services.AddScoped<EmployeeProfileMediaService>();
+// 员工真实头像：现场拍 → 自动检查 → 店长或管理员审核。配置节 EmployeeAvatar，默认关；
+// 表由迁移 20261227.001-employee-avatar-submission 创建，须先执行 --schema=migrate 再部署。
+builder.Services.Configure<BlazorApp.Api.Features.EmployeeAvatars.EmployeeAvatarOptions>(
+    builder.Configuration.GetSection(BlazorApp.Api.Features.EmployeeAvatars.EmployeeAvatarOptions.SectionName)
+);
+builder.Services.AddHttpClient(
+    BlazorApp.Api.Features.EmployeeAvatars.CosEmployeeAvatarStore.HttpClientName,
+    client => client.Timeout = TimeSpan.FromSeconds(30)
+);
+builder.Services.AddSingleton<
+    BlazorApp.Api.Features.EmployeeAvatars.IEmployeeAvatarPhotoInspector,
+    BlazorApp.Api.Features.EmployeeAvatars.EmployeeAvatarPhotoInspector
+>();
+builder.Services.AddScoped<
+    BlazorApp.Api.Features.EmployeeAvatars.IEmployeeAvatarStore,
+    BlazorApp.Api.Features.EmployeeAvatars.CosEmployeeAvatarStore
+>();
+builder.Services.AddScoped<
+    BlazorApp.Api.Features.EmployeeAvatars.IChatReachChecker,
+    BlazorApp.Api.Features.EmployeeAvatars.ChatReachChecker
+>();
+builder.Services.AddScoped<
+    BlazorApp.Api.Features.EmployeeAvatars.IEmployeeAvatarNotifier,
+    BlazorApp.Api.Features.EmployeeAvatars.EmployeeAvatarNotifier
+>();
+builder.Services.AddScoped<BlazorApp.Api.Features.EmployeeAvatars.EmployeeAvatarService>();
+builder.Services.AddHostedService<BlazorApp.Api.Features.EmployeeAvatars.EmployeeAvatarCleanupBackgroundService>();
 builder.Services.AddScoped<EmployeeCashierBarcodeService>();
 builder.Services.AddScoped<StoreUserCashierBarcodeService>();
 builder.Services.AddHostedService<EmployeeImageUploadCleanupBackgroundService>();
@@ -846,6 +874,8 @@ builder.Services.AddScoped<IRoleService, RoleService>(); // 角色管理服务
 builder.Services.AddScoped<IStoreService, StoreService>(); // 分店管理服务
 builder.Services.AddScoped<StoreSyncService>(); // 分店数据同步服务
 builder.Services.AddScoped<BlazorApp.Api.Services.StoreReceiptProfiles.IStoreReceiptProfileService, BlazorApp.Api.Services.StoreReceiptProfiles.StoreReceiptProfileService>(); // 门店小票资料下发（快照 / 设备应用情况）
+builder.Services.AddScoped<BlazorApp.Api.Services.StoreLocations.IStoreLocationService, BlazorApp.Api.Services.StoreLocations.StoreLocationService>(); // 分店位置（打卡距离判断用）
+builder.Services.AddScoped<BlazorApp.Api.Services.ProductCaseCodes.IProductCaseCodeService, BlazorApp.Api.Services.ProductCaseCodes.ProductCaseCodeService>(); // 外箱箱码的件数（扫箱码时自动填）
 builder.Services.AddScoped<BlazorApp.Api.Services.PosApiEntry.IPosApiEntryService, BlazorApp.Api.Services.PosApiEntry.PosApiEntryService>(); // 收银端 POS API 入口按分店设置（首选入口 + 设备实际入口统计）
 builder.Services.AddScoped<BlazorApp.Api.Services.PosApiEntry.IPosApiEntryUsageService, BlazorApp.Api.Services.PosApiEntry.PosApiEntryUsageService>(); // 收银端 POS API 入口按日 / 周 / 月用量统计（只读，数据由 Hbpos.Api 写入 PosApiEntryUsageDaily）
 // 主 API（Web 后台 + 员工 App）入口用量统计：进程内计数器（单例）+ 每 60 秒批量落库的后台服务 + 只读查询（迁移 20261027.001 建表）。
@@ -871,10 +901,15 @@ builder.Services.AddScoped<BlazorApp.Api.Services.Myob.IMyobEmployeePaymentSourc
 builder.Services.AddScoped<BlazorApp.Api.Services.Myob.IMyobEmployeeSyncService, BlazorApp.Api.Services.Myob.MyobEmployeeSyncService>();
 builder.Services.AddScoped<BlazorApp.Api.Services.Myob.IMyobPayrollEmployerService, BlazorApp.Api.Services.Myob.MyobPayrollEmployerService>();
 builder.Services.AddScoped<BlazorApp.Api.Services.Myob.IMyobPayCategoryService, BlazorApp.Api.Services.Myob.MyobPayCategoryService>();
-// 商品陈列图（迁移 20261104.001-planogram 建表）：货架 / 挂钩型号、商品陈列参数与陈列方案（批 2）。
+// 商品陈列图（迁移 20261104.001-planogram 建表）：货架 / 挂钩型号、商品陈列参数与陈列方案（批 2），陈列专用图的上传签名。
+builder.Services.AddScoped<BlazorApp.Api.Services.Planogram.PlanogramDisplayImageService>();
 builder.Services.AddScoped<BlazorApp.Api.Services.Planogram.IPlanogramModelService, BlazorApp.Api.Services.Planogram.PlanogramModelService>();
 builder.Services.AddScoped<BlazorApp.Api.Services.Planogram.IProductDisplaySpecService, BlazorApp.Api.Services.Planogram.ProductDisplaySpecService>();
 builder.Services.AddScoped<BlazorApp.Api.Services.Planogram.IPlanogramPlanService, BlazorApp.Api.Services.Planogram.PlanogramPlanService>();
+// 陈列图价签的附加信息：供货状态（下架 / 断货）与区间销量，只读。
+builder.Services.AddScoped<BlazorApp.Api.Services.Planogram.IPlanogramProductInsightService, BlazorApp.Api.Services.Planogram.PlanogramProductInsightService>();
+// 陈列图设计器里就地改价 / 打折 / 改等级之前看的定价现状，只读；修改仍走仓库商品、价格任务、商品等级各自的原接口。
+builder.Services.AddScoped<BlazorApp.Api.Services.Planogram.IPlanogramProductPricingService, BlazorApp.Api.Services.Planogram.PlanogramProductPricingService>();
 // 工资供数：与工资表同一个考勤服务实例（同一请求内共用同一个 DbContext / 缓存）。
 builder.Services.AddScoped<BlazorApp.Api.Services.Myob.IAttendancePayrollPushSource>(sp =>
     (BlazorApp.Api.Services.Myob.IAttendancePayrollPushSource)sp.GetRequiredService<IAttendanceReactService>());
@@ -1203,7 +1238,7 @@ builder.Services.AddScoped<
     BlazorApp.Api.Features.WarehousePicking.IWarehousePickingAssignmentService,
     BlazorApp.Api.Features.WarehousePicking.WarehousePickingAssignmentService
 >();
-// 上班期间临时权限：店长授予，打卡上班后可用，下班或闭店收回（员工 App 的扫码查询、价格更新、分店打包）。
+// 上班期间临时权限：店长授予，打卡上班后可用，下班或闭店收回（员工 App 的扫码查询、商品进销、季节商品、价格更新、分店打包）。
 builder.Services.AddScoped<
     BlazorApp.Api.Features.TemporaryAccess.IStoreClosingStatusReader,
     BlazorApp.Api.Features.TemporaryAccess.StoreClosingStatusReader
@@ -1415,6 +1450,7 @@ builder.Services.AddScoped<
     BlazorApp.Api.Features.FaceMatch.IFaceThumbnailService,
     BlazorApp.Api.Features.FaceMatch.FaceThumbnailService
 >();
+builder.Services.AddScoped<BlazorApp.Api.Features.FaceMatch.FaceHitAlerts>();
 builder.Services.AddScoped<BlazorApp.Api.Features.FaceMatch.FaceMatchMaintenance>();
 // 本地人脸特征库同步（docs/plans/2026-12-03-face-match-aws-self-hosted.md）：把名单库 / 员工库定期核对到人脸接收服务本机。
 // 没配 FaceMatch:Local:BaseUrl 与 AdminKey 时不发任何请求。请求带签名、不跟随重定向；放一个人要在对端算特征，时限两分钟。
@@ -1617,7 +1653,7 @@ builder.Services.AddScoped<BlazorApp.Api.Features.PromoPosters.IPromoPosterServi
 builder.Services.AddScoped<IAustralianPublicHolidayProvider, AustralianPublicHolidayProvider>();
 builder.Services.AddScoped<IAttendancePublicHolidaySyncService, AttendancePublicHolidaySyncService>();
 builder.Services.AddScoped<IAttendanceReactService, AttendanceReactService>();
-// 午夜自动下班：按门店时区 00:00 为未闭合班段补系统下班卡（AttendanceSettings.AutoClockOutAtMidnight 可关）。
+// 考勤日收尾：门店时区过了 00:00 后生成漏下班审核、迟到早退记录、整周补工时；不再补系统下班卡。
 // 配置节 AttendanceAutoClockOut（Enabled / IntervalMinutes）。依赖迁移 20261026.001 的新列。
 builder.Services.AddHostedService<BlazorApp.Api.Services.Background.AttendanceAutoClockOutWorker>();
 // 考勤审批推送（N3-c）：审批人解析按审批接口的真实授权口径，通知器负责提交 / 结果 / 失效撤回；

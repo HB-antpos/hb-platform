@@ -41,7 +41,15 @@ internal sealed class ChatAccountReader(SqlSugarContext context)
                 .Where(restriction => restriction.UserGUID == user.UserGUID)
                 .NotAny())
             // 只取用得上的列，密码哈希等不读出来。
-            .Select(user => new User { UserGUID = user.UserGUID, Username = user.Username, FullName = user.FullName });
+            .Select(user => new User
+            {
+                UserGUID = user.UserGUID,
+                Username = user.Username,
+                FullName = user.FullName,
+                GivenName = user.GivenName,
+                FamilyName = user.FamilyName,
+                Nickname = user.Nickname,
+            });
     }
 
     /// <summary>

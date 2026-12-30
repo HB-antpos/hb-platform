@@ -917,7 +917,10 @@ public sealed class PosMessageService : IPosMessageService
 
     private ISugarQueryable<PosScreenMessage> Scoped(List<string>? storeCodes)
     {
-        var query = Committed<PosScreenMessage>();
+        // 名单比对提醒由系统生成，不是谁发的消息：不进列表，也不计入未处理数。
+        var faceHitPrefix = Features.FaceMatch.FaceHitAlerts.ClientRequestIdPrefix;
+        var query = Committed<PosScreenMessage>()
+            .Where(item => item.ClientRequestId == null || !item.ClientRequestId.StartsWith(faceHitPrefix));
         return storeCodes is null ? query : query.Where(item => storeCodes.Contains(item.StoreCode));
     }
 
@@ -960,7 +963,7 @@ public sealed class PosMessageService : IPosMessageService
         var message = await Committed<PosScreenMessage>()
             .Where(item => item.Id == messageId)
             .FirstAsync(cancellationToken);
-        if (message is null)
+        if (message is null || PosMessageRules.IsFaceHitRequestId(message.ClientRequestId))
         {
             return (null, ("消息不存在", PosMessageErrorCodes.NotFound));
         }

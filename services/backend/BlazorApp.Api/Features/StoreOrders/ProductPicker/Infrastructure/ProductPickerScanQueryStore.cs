@@ -106,6 +106,25 @@ internal sealed class ProductPickerScanQueryStore(
                 );
             }
         }
+
+        if (allMatches.Count == 0 && matchType == null && input.AcceptCaseCode)
+        {
+            // 什么都没命中才当外箱箱码换算成单件条码；单独的 matchType 让客户端先问一箱几件再加购。
+            foreach (var itemBarcode in BarcodeVariants.GetCaseCodeItemBarcodes(barcode))
+            {
+                allMatches = await QueryMatchesAsync(
+                    itemBarcode,
+                    new List<string> { itemBarcode },
+                    "barcode",
+                    useSqlServerCaseInsensitiveCollation
+                );
+                if (allMatches.Count > 0)
+                {
+                    matchType = "caseCode";
+                    break;
+                }
+            }
+        }
         exactQueryStopwatch.Stop();
 
         var buildStopwatch = Stopwatch.StartNew();

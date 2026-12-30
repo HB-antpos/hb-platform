@@ -432,6 +432,46 @@ internal interface ISchemaMigrationRuntime
 
     Task VerifyMailStoreSharedAddressAsync(CancellationToken cancellationToken);
 
+    Task ApplyAttendanceManagerOvertimeAsync(CancellationToken cancellationToken);
+
+    Task VerifyAttendanceManagerOvertimeAsync(CancellationToken cancellationToken);
+
+    Task ApplyStoreLocationAsync(CancellationToken cancellationToken);
+
+    Task VerifyStoreLocationAsync(CancellationToken cancellationToken);
+
+    Task ApplyProductCaseCodeAsync(CancellationToken cancellationToken);
+
+    Task VerifyProductCaseCodeAsync(CancellationToken cancellationToken);
+
+    Task ApplyFaceHitPhotoAlertAsync(CancellationToken cancellationToken);
+
+    Task VerifyFaceHitPhotoAlertAsync(CancellationToken cancellationToken);
+
+    Task ApplyPlanogramDisplayImageAsync(CancellationToken cancellationToken);
+
+    Task VerifyPlanogramDisplayImageAsync(CancellationToken cancellationToken);
+
+    Task ApplyAttendanceWorkTimeReviewAsync(CancellationToken cancellationToken);
+
+    Task VerifyAttendanceWorkTimeReviewAsync(CancellationToken cancellationToken);
+
+    Task ApplyEmployeeAvatarSubmissionAsync(CancellationToken cancellationToken);
+
+    Task VerifyEmployeeAvatarSubmissionAsync(CancellationToken cancellationToken);
+
+    Task ApplyPlanogramDecksAsync(CancellationToken cancellationToken);
+
+    Task VerifyPlanogramDecksAsync(CancellationToken cancellationToken);
+
+    Task ApplyAttendanceReviewStartAsync(CancellationToken cancellationToken);
+
+    Task VerifyAttendanceReviewStartAsync(CancellationToken cancellationToken);
+
+    Task ApplyStorePackingReopenPermissionAsync(CancellationToken cancellationToken);
+
+    Task VerifyStorePackingReopenPermissionAsync(CancellationToken cancellationToken);
+
     Task ApplyMyobPayslipAsync(CancellationToken cancellationToken);
 
     Task VerifyMyobPayslipAsync(CancellationToken cancellationToken);
@@ -2673,6 +2713,225 @@ internal sealed class SqlServerSchemaMigrationRuntime : ISchemaMigrationRuntime
         await SqlServerSchemaMigrationStore.ExecuteReadOnlyBatchAsync(
             _mainDatabase.ConnectionString,
             AttendanceSevereLateSchema.VerifySql,
+            _commandTimeoutSeconds,
+            cancellationToken
+        );
+    }
+
+    public async Task ApplyAttendanceManagerOvertimeAsync(CancellationToken cancellationToken)
+    {
+        await SqlServerSchemaMigrationStore.ExecuteBatchAsync(
+            _mainDatabase.ConnectionString,
+            AttendanceManagerOvertimeSchema.ApplySql,
+            _commandTimeoutSeconds,
+            cancellationToken
+        );
+        // 新列通过后协调器才登记账本。
+        await VerifyAttendanceManagerOvertimeAsync(cancellationToken);
+    }
+
+    public async Task VerifyAttendanceManagerOvertimeAsync(CancellationToken cancellationToken)
+    {
+        await SqlServerSchemaMigrationStore.ExecuteReadOnlyBatchAsync(
+            _mainDatabase.ConnectionString,
+            AttendanceManagerOvertimeSchema.VerifySql,
+            _commandTimeoutSeconds,
+            cancellationToken
+        );
+    }
+
+    public async Task ApplyStoreLocationAsync(CancellationToken cancellationToken)
+    {
+        await SqlServerSchemaMigrationStore.ExecuteBatchAsync(
+            _mainDatabase.ConnectionString,
+            StoreLocationSchema.ApplySql,
+            _commandTimeoutSeconds,
+            cancellationToken
+        );
+        // 新表通过校验后协调器才登记账本。
+        await VerifyStoreLocationAsync(cancellationToken);
+    }
+
+    public async Task VerifyStoreLocationAsync(CancellationToken cancellationToken)
+    {
+        await SqlServerSchemaMigrationStore.ExecuteReadOnlyBatchAsync(
+            _mainDatabase.ConnectionString,
+            StoreLocationSchema.VerifySql,
+            _commandTimeoutSeconds,
+            cancellationToken
+        );
+    }
+
+    public async Task ApplyProductCaseCodeAsync(CancellationToken cancellationToken)
+    {
+        await SqlServerSchemaMigrationStore.ExecuteBatchAsync(
+            _mainDatabase.ConnectionString,
+            ProductCaseCodeSchema.ApplySql,
+            _commandTimeoutSeconds,
+            cancellationToken
+        );
+        // 新表通过校验后协调器才登记账本。
+        await VerifyProductCaseCodeAsync(cancellationToken);
+    }
+
+    public async Task VerifyProductCaseCodeAsync(CancellationToken cancellationToken)
+    {
+        await SqlServerSchemaMigrationStore.ExecuteReadOnlyBatchAsync(
+            _mainDatabase.ConnectionString,
+            ProductCaseCodeSchema.VerifySql,
+            _commandTimeoutSeconds,
+            cancellationToken
+        );
+    }
+
+    public async Task ApplyFaceHitPhotoAlertAsync(CancellationToken cancellationToken)
+    {
+        await SqlServerSchemaMigrationStore.ExecuteBatchAsync(
+            _mainDatabase.ConnectionString,
+            FaceHitPhotoAlertSchema.ApplySql,
+            _commandTimeoutSeconds,
+            cancellationToken
+        );
+        // 新列与新表通过校验后协调器才登记账本。
+        await VerifyFaceHitPhotoAlertAsync(cancellationToken);
+    }
+
+    public async Task VerifyFaceHitPhotoAlertAsync(CancellationToken cancellationToken)
+    {
+        await SqlServerSchemaMigrationStore.ExecuteReadOnlyBatchAsync(
+            _mainDatabase.ConnectionString,
+            FaceHitPhotoAlertSchema.VerifySql,
+            _commandTimeoutSeconds,
+            cancellationToken
+        );
+    }
+
+    public async Task ApplyPlanogramDisplayImageAsync(CancellationToken cancellationToken)
+    {
+        await SqlServerSchemaMigrationStore.ExecuteBatchAsync(
+            _mainDatabase.ConnectionString,
+            PlanogramDisplayImageSchema.ApplySql,
+            _commandTimeoutSeconds,
+            cancellationToken
+        );
+        // 新列通过校验后协调器才登记账本。
+        await VerifyPlanogramDisplayImageAsync(cancellationToken);
+    }
+
+    public async Task VerifyPlanogramDisplayImageAsync(CancellationToken cancellationToken)
+    {
+        await SqlServerSchemaMigrationStore.ExecuteReadOnlyBatchAsync(
+            _mainDatabase.ConnectionString,
+            PlanogramDisplayImageSchema.VerifySql,
+            _commandTimeoutSeconds,
+            cancellationToken
+        );
+    }
+
+    public async Task ApplyAttendanceWorkTimeReviewAsync(CancellationToken cancellationToken)
+    {
+        await SqlServerSchemaMigrationStore.ExecuteBatchAsync(
+            _mainDatabase.ConnectionString,
+            AttendanceWorkTimeReviewSchema.ApplySql,
+            _commandTimeoutSeconds,
+            cancellationToken
+        );
+        // 新列和新表通过校验后协调器才登记账本。
+        await VerifyAttendanceWorkTimeReviewAsync(cancellationToken);
+    }
+
+    public async Task VerifyAttendanceWorkTimeReviewAsync(CancellationToken cancellationToken)
+    {
+        await SqlServerSchemaMigrationStore.ExecuteReadOnlyBatchAsync(
+            _mainDatabase.ConnectionString,
+            AttendanceWorkTimeReviewSchema.VerifySql,
+            _commandTimeoutSeconds,
+            cancellationToken
+        );
+    }
+
+    public async Task ApplyEmployeeAvatarSubmissionAsync(CancellationToken cancellationToken)
+    {
+        await SqlServerSchemaMigrationStore.ExecuteBatchAsync(
+            _mainDatabase.ConnectionString,
+            EmployeeAvatarSubmissionSchema.ApplySql,
+            _commandTimeoutSeconds,
+            cancellationToken
+        );
+        // 新表、索引和权限码通过校验后协调器才登记账本。
+        await VerifyEmployeeAvatarSubmissionAsync(cancellationToken);
+    }
+
+    public async Task VerifyEmployeeAvatarSubmissionAsync(CancellationToken cancellationToken)
+    {
+        await SqlServerSchemaMigrationStore.ExecuteReadOnlyBatchAsync(
+            _mainDatabase.ConnectionString,
+            EmployeeAvatarSubmissionSchema.VerifySql,
+            _commandTimeoutSeconds,
+            cancellationToken
+        );
+    }
+
+    public async Task ApplyPlanogramDecksAsync(CancellationToken cancellationToken)
+    {
+        await SqlServerSchemaMigrationStore.ExecuteBatchAsync(
+            _mainDatabase.ConnectionString,
+            PlanogramDecksSchema.ApplySql,
+            _commandTimeoutSeconds,
+            cancellationToken
+        );
+        // 新列通过校验后协调器才登记账本。
+        await VerifyPlanogramDecksAsync(cancellationToken);
+    }
+
+    public async Task VerifyPlanogramDecksAsync(CancellationToken cancellationToken)
+    {
+        await SqlServerSchemaMigrationStore.ExecuteReadOnlyBatchAsync(
+            _mainDatabase.ConnectionString,
+            PlanogramDecksSchema.VerifySql,
+            _commandTimeoutSeconds,
+            cancellationToken
+        );
+    }
+
+    public async Task ApplyAttendanceReviewStartAsync(CancellationToken cancellationToken)
+    {
+        await SqlServerSchemaMigrationStore.ExecuteBatchAsync(
+            _mainDatabase.ConnectionString,
+            AttendanceReviewStartSchema.ApplySql,
+            _commandTimeoutSeconds,
+            cancellationToken
+        );
+        // 新表通过校验后协调器才登记账本。
+        await VerifyAttendanceReviewStartAsync(cancellationToken);
+    }
+
+    public async Task VerifyAttendanceReviewStartAsync(CancellationToken cancellationToken)
+    {
+        await SqlServerSchemaMigrationStore.ExecuteReadOnlyBatchAsync(
+            _mainDatabase.ConnectionString,
+            AttendanceReviewStartSchema.VerifySql,
+            _commandTimeoutSeconds,
+            cancellationToken
+        );
+    }
+
+    public async Task ApplyStorePackingReopenPermissionAsync(CancellationToken cancellationToken)
+    {
+        await SqlServerSchemaMigrationStore.ExecuteBatchAsync(
+            _mainDatabase.ConnectionString,
+            StorePackingReopenPermissionSchema.ApplySql,
+            _commandTimeoutSeconds,
+            cancellationToken
+        );
+        await VerifyStorePackingReopenPermissionAsync(cancellationToken);
+    }
+
+    public async Task VerifyStorePackingReopenPermissionAsync(CancellationToken cancellationToken)
+    {
+        await SqlServerSchemaMigrationStore.ExecuteReadOnlyBatchAsync(
+            _mainDatabase.ConnectionString,
+            StorePackingReopenPermissionSchema.VerifySql,
             _commandTimeoutSeconds,
             cancellationToken
         );

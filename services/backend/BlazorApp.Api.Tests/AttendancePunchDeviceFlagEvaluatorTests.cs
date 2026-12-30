@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Threading.Tasks;
 using BlazorApp.Api.Services.Attendance;
 using BlazorApp.Shared.DTOs;
@@ -37,7 +38,7 @@ namespace BlazorApp.Api.Tests
                 IsAutoCloseConnection = false,
                 InitKeyType = InitKeyType.Attribute,
             });
-            _db.CodeFirst.InitTables(typeof(UserLoginDeviceRecord));
+            _db.CodeFirst.InitTables(typeof(UserLoginDeviceRecord), typeof(User));
         }
 
         public void Dispose()
@@ -58,7 +59,7 @@ namespace BlazorApp.Api.Tests
             new(hardwareId, userGuid, source, PunchAt - beforePunch);
 
         [Fact]
-        public void CountSharedAccounts_WhenAnotherAccountLoggedInOnSameDevice_ReturnsAccountCount()
+        public void FindSharedAccounts_WhenAnotherAccountLoggedInOnSameDevice_ReturnsAccountCount()
         {
             var logins = new[]
             {
@@ -66,13 +67,13 @@ namespace BlazorApp.Api.Tests
                 Login("user-b", TimeSpan.FromMinutes(3)),
             };
 
-            var count = AttendancePunchDeviceFlagEvaluator.CountSharedAccounts("user-b", Device, PunchAt, logins);
+            var count = AttendancePunchDeviceFlagEvaluator.FindSharedAccounts("user-b", Device, PunchAt, logins)?.Count;
 
             Assert.Equal(2, count);
         }
 
         [Fact]
-        public void CountSharedAccounts_WhenThreeAccountsSeen_CountsAll()
+        public void FindSharedAccounts_WhenThreeAccountsSeen_CountsAll()
         {
             var logins = new[]
             {
@@ -81,11 +82,29 @@ namespace BlazorApp.Api.Tests
                 Login("user-c", TimeSpan.FromMinutes(2)),
             };
 
-            Assert.Equal(3, AttendancePunchDeviceFlagEvaluator.CountSharedAccounts("user-c", Device, PunchAt, logins));
+            Assert.Equal(3, AttendancePunchDeviceFlagEvaluator.FindSharedAccounts("user-c", Device, PunchAt, logins)?.Count);
         }
 
         [Fact]
-        public void CountSharedAccounts_WhenOnlyPunchUserLoggedIn_ReturnsNull()
+        public void FindSharedAccounts_ListsPunchUserFirstThenOthersByLatestLogin()
+        {
+            var logins = new[]
+            {
+                Login("user-a", TimeSpan.FromDays(2)),
+                Login("user-b", TimeSpan.FromDays(9)),
+                // 同一账号多次登录只列一次，按最近一次排序；GUID 大小写不同也算同一个账号。
+                Login("user-c", TimeSpan.FromDays(30)),
+                Login("USER-C", TimeSpan.FromDays(1)),
+                Login("USER-B", TimeSpan.FromMinutes(3)),
+            };
+
+            var accounts = AttendancePunchDeviceFlagEvaluator.FindSharedAccounts("user-b", Device, PunchAt, logins);
+
+            Assert.Equal(new[] { "user-b", "user-c", "user-a" }, accounts);
+        }
+
+        [Fact]
+        public void FindSharedAccounts_WhenOnlyPunchUserLoggedIn_ReturnsNull()
         {
             var logins = new[]
             {
@@ -93,49 +112,49 @@ namespace BlazorApp.Api.Tests
                 Login("user-b", TimeSpan.FromMinutes(3)),
             };
 
-            Assert.Null(AttendancePunchDeviceFlagEvaluator.CountSharedAccounts("user-b", Device, PunchAt, logins));
+            Assert.Null(AttendancePunchDeviceFlagEvaluator.FindSharedAccounts("user-b", Device, PunchAt, logins));
         }
 
         [Fact]
-        public void CountSharedAccounts_WhenPunchUserHasNoLoginRecordButOtherAccountDoes_StillFlags()
+        public void FindSharedAccounts_WhenPunchUserHasNoLoginRecordButOtherAccountDoes_StillFlags()
         {
             // 打卡人是在旧版 App 登录的（登录没带设备 ID），但这台手机上出现过别人的账号：仍要标记。
             var logins = new[] { Login("user-a", TimeSpan.FromDays(3)) };
 
-            Assert.Equal(2, AttendancePunchDeviceFlagEvaluator.CountSharedAccounts("user-b", Device, PunchAt, logins));
+            Assert.Equal(2, AttendancePunchDeviceFlagEvaluator.FindSharedAccounts("user-b", Device, PunchAt, logins)?.Count);
         }
 
         [Fact]
-        public void CountSharedAccounts_WhenOtherLoginIsOlderThanLookBack_IsIgnored()
+        public void FindSharedAccounts_WhenOtherLoginIsOlderThanLookBack_IsIgnored()
         {
             var logins = new[] { Login("user-a", TimeSpan.FromDays(91)) };
 
-            Assert.Null(AttendancePunchDeviceFlagEvaluator.CountSharedAccounts("user-b", Device, PunchAt, logins));
+            Assert.Null(AttendancePunchDeviceFlagEvaluator.FindSharedAccounts("user-b", Device, PunchAt, logins));
         }
 
         [Fact]
-        public void CountSharedAccounts_WhenOtherLoginIsJustInsideLookBack_IsCounted()
+        public void FindSharedAccounts_WhenOtherLoginIsJustInsideLookBack_IsCounted()
         {
             var logins = new[] { Login("user-a", TimeSpan.FromDays(89)) };
 
-            Assert.Equal(2, AttendancePunchDeviceFlagEvaluator.CountSharedAccounts("user-b", Device, PunchAt, logins));
+            Assert.Equal(2, AttendancePunchDeviceFlagEvaluator.FindSharedAccounts("user-b", Device, PunchAt, logins)?.Count);
         }
 
         [Theory]
         [InlineData(3, true)]
         [InlineData(10, false)]
-        public void CountSharedAccounts_LoginAfterPunchOnlyCountsWithinClockSkew(int minutesAfter, bool counted)
+        public void FindSharedAccounts_LoginAfterPunchOnlyCountsWithinClockSkew(int minutesAfter, bool counted)
         {
             // 「之后」的登录：容差内算（时钟误差），超过容差说明是打卡之后才发生的事，不能回头给这次打卡定性。
             var logins = new[] { Login("user-a", TimeSpan.FromMinutes(-minutesAfter)) };
 
-            var count = AttendancePunchDeviceFlagEvaluator.CountSharedAccounts("user-b", Device, PunchAt, logins);
+            var count = AttendancePunchDeviceFlagEvaluator.FindSharedAccounts("user-b", Device, PunchAt, logins)?.Count;
 
             Assert.Equal(counted ? 2 : (int?)null, count);
         }
 
         [Fact]
-        public void CountSharedAccounts_WhenDeviceIsStoreRegistered_NeverFlags()
+        public void FindSharedAccounts_WhenDeviceIsStoreRegistered_NeverFlags()
         {
             // 设备登录记录很久以前也算（不受 90 天窗口限制）：门店登记设备本来就多人共用。
             var logins = new[]
@@ -145,11 +164,11 @@ namespace BlazorApp.Api.Tests
                 Login("user-b", TimeSpan.FromMinutes(3)),
             };
 
-            Assert.Null(AttendancePunchDeviceFlagEvaluator.CountSharedAccounts("user-b", Device, PunchAt, logins));
+            Assert.Null(AttendancePunchDeviceFlagEvaluator.FindSharedAccounts("user-b", Device, PunchAt, logins));
         }
 
         [Fact]
-        public void CountSharedAccounts_IgnoresOtherDevicesAndComparesHardwareIdCaseInsensitively()
+        public void FindSharedAccounts_IgnoresOtherDevicesAndComparesHardwareIdCaseInsensitively()
         {
             var logins = new[]
             {
@@ -157,7 +176,7 @@ namespace BlazorApp.Api.Tests
                 Login("user-c", TimeSpan.FromDays(3), hardwareId: Device.ToUpperInvariant()),
             };
 
-            Assert.Equal(2, AttendancePunchDeviceFlagEvaluator.CountSharedAccounts("user-b", Device, PunchAt, logins));
+            Assert.Equal(2, AttendancePunchDeviceFlagEvaluator.FindSharedAccounts("user-b", Device, PunchAt, logins)?.Count);
         }
 
         [Theory]
@@ -166,11 +185,11 @@ namespace BlazorApp.Api.Tests
         [InlineData("   ", "user-b")]
         [InlineData(Device, null)]
         [InlineData(Device, "")]
-        public void CountSharedAccounts_WithoutDeviceIdOrUser_ReturnsNull(string? deviceId, string? userGuid)
+        public void FindSharedAccounts_WithoutDeviceIdOrUser_ReturnsNull(string? deviceId, string? userGuid)
         {
             var logins = new[] { Login("user-a", TimeSpan.FromDays(3)) };
 
-            Assert.Null(AttendancePunchDeviceFlagEvaluator.CountSharedAccounts(userGuid, deviceId, PunchAt, logins));
+            Assert.Null(AttendancePunchDeviceFlagEvaluator.FindSharedAccounts(userGuid, deviceId, PunchAt, logins));
         }
 
         [Fact]
@@ -194,6 +213,43 @@ namespace BlazorApp.Api.Tests
             Assert.Null(solo.SharedDeviceAccountCount);
             Assert.Null(noDevice.SharedDeviceAccountCount);
             Assert.Null(unknownDevice.SharedDeviceAccountCount);
+            Assert.Null(solo.SharedDeviceAccounts);
+            Assert.Null(noDevice.SharedDeviceAccounts);
+            Assert.Null(unknownDevice.SharedDeviceAccounts);
+        }
+
+        [Fact]
+        public async Task PopulateAsync_FillsAccountNamesIncludingDeletedUsers()
+        {
+            await InsertLoginAsync(Device, "user-a", PunchAt.AddDays(-10));
+            await InsertLoginAsync(Device, "user-b", PunchAt.AddMinutes(-3));
+            await InsertLoginAsync(Device, "user-gone", PunchAt.AddDays(-20));
+            await InsertUserAsync("user-b", "leo", "Ming Li", nickname: " Leo ");
+            // 没填全名用登录名；已删除的账号也要认得出是谁。
+            await InsertUserAsync("user-a", "former-staff", null, isDeleted: true);
+            var punch = Punch("user-b", Device);
+
+            await AttendancePunchDeviceFlagEvaluator.PopulateAsync(_db, new[] { punch });
+
+            Assert.Equal(3, punch.SharedDeviceAccountCount);
+            Assert.Equal(
+                new (string, string?, string?)[] { ("user-b", "Ming Li", "Leo"), ("user-a", "former-staff", null), ("user-gone", null, null) },
+                punch.SharedDeviceAccounts!.Select(item => (item.UserGuid, item.EmployeeName, item.EmployeeNickname)));
+        }
+
+        [Fact]
+        public async Task PopulateAsync_WhenNameLookupFails_KeepsFlagAndAccountCount()
+        {
+            await InsertLoginAsync(Device, "user-a", PunchAt.AddDays(-10));
+            var punch = Punch("user-b", Device);
+            _db.Ado.ExecuteCommand("DROP TABLE [User]");
+
+            // 异常由调用方（打卡列表）记日志后忽略；这里确认标记在查姓名之前就已填好。
+            await Assert.ThrowsAnyAsync<Exception>(
+                () => AttendancePunchDeviceFlagEvaluator.PopulateAsync(_db, new[] { punch }));
+
+            Assert.Equal(2, punch.SharedDeviceAccountCount);
+            Assert.Equal(new[] { "user-b", "user-a" }, punch.SharedDeviceAccounts!.Select(item => item.UserGuid));
         }
 
         [Fact]
@@ -247,6 +303,22 @@ namespace BlazorApp.Api.Tests
             DeviceId = deviceId,
             PunchTimeUtc = at ?? PunchAt,
         };
+
+        private Task<int> InsertUserAsync(
+            string userGuid,
+            string username,
+            string? fullName,
+            string? nickname = null,
+            bool isDeleted = false) =>
+            _db.Insertable(new User
+            {
+                UserGUID = userGuid,
+                Username = username,
+                FullName = fullName,
+                Nickname = nickname,
+                IsDeleted = isDeleted,
+                CreatedAt = PunchAt,
+            }).ExecuteCommandAsync();
 
         private Task<int> InsertLoginAsync(
             string hardwareId,

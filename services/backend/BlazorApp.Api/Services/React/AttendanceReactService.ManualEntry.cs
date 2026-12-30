@@ -136,13 +136,11 @@ namespace BlazorApp.Api.Services.React
                         CreatedBy = _currentUserService.GetCurrentUsername(),
                     };
                     await _db.Insertable(adjustment).ExecuteCommandAsync();
-                    var applied = await ApplyPunchAdjustmentAsync(adjustment, punch);
-                    adjustment.AppliedPunchGuid = applied.PunchGuid;
-                    await _db.Updateable(adjustment).ExecuteCommandAsync();
+                    await ApplyWorkTimeAdjustmentAsync(adjustment, schedule.WorkDate, ManualEntryPunchSource);
                 }
 
-                // 超出排班窗口的部分生成加班待审（不自动批准）；漏下班 / 终卡异常等派生审批一并对账。
-                await ReconcileDerivedApprovalsForScheduleAsync(schedule.ScheduleGuid, 0);
+                // 超出排班窗口的部分不计薪、也不生成待审（加班由店长另行创建）；漏下班 / 终卡异常等派生审批照常对账。
+                await ReconcileDerivedApprovalsForScheduleAsync(schedule.ScheduleGuid);
                 await _db.Ado.CommitTranAsync();
             }
             catch (Exception exception) when (AttendancePunchPersistenceException.IsUniqueConstraintViolation(exception))
@@ -165,7 +163,7 @@ namespace BlazorApp.Api.Services.React
                     CreatedSchedule = createdSchedule,
                     PunchCount = request.Segments.Count * 2,
                     PaidHours = preview.PaidHours,
-                    CandidateOvertimeMinutes = preview.CandidateOvertimeMinutes,
+                    OutsideScheduleMinutes = preview.OutsideScheduleMinutes,
                 },
                 "补录已生效");
         }
@@ -216,10 +214,8 @@ namespace BlazorApp.Api.Services.React
             {
                 await AttendanceDailyMutationLock.AcquireDatabaseAsync(_db, mutationResource);
                 var dayEnd = workDate.AddDays(1);
-                var dayPunches = await _db.Queryable<AttendancePunch>()
-                    .Where(item => !item.IsDeleted && item.UserGuid == userGuid && item.StoreCode == storeCode
-                        && item.WorkDate >= workDate && item.WorkDate < dayEnd)
-                    .ToListAsync();
+                var dayPunches = await LoadWorkTimePunchesAsync(
+                    _db, new[] { userGuid }, new[] { storeCode }, workDate, dayEnd);
                 var manualPunches = dayPunches
                     .Where(item => item.Source == ManualEntryPunchSource)
                     .ToList();
@@ -236,13 +232,20 @@ namespace BlazorApp.Api.Services.React
 
                 var now = _timeProvider.GetUtcNow().UtcDateTime;
                 var updatedBy = _currentUserService.GetCurrentUsername();
-                foreach (var punch in manualPunches)
+                // 改版前的补录在打卡表里插过补录卡，撤销时软删；改版后的只在计入工时里，把记录标成已撤销就行。
+                var legacyPunches = manualPunches
+                    .Where(item => !IsWorkTimePunch(item.PunchGuid, item.AdjustmentGuid))
+                    .ToList();
+                foreach (var punch in legacyPunches)
                 {
                     punch.IsDeleted = true;
                     punch.UpdatedAt = now;
                     punch.UpdatedBy = updatedBy;
                 }
-                await _db.Updateable(manualPunches).ExecuteCommandAsync();
+                if (legacyPunches.Count > 0)
+                {
+                    await _db.Updateable(legacyPunches).ExecuteCommandAsync();
+                }
 
                 var adjustmentGuids = manualPunches
                     .Select(item => item.AdjustmentGuid)
@@ -284,11 +287,11 @@ namespace BlazorApp.Api.Services.React
                         schedule.UpdatedBy = updatedBy;
                         await _db.Updateable(schedule).ExecuteCommandAsync();
                         cancelledSources = await CancelScheduleDerivedApprovalsAsync(
-                            schedule.ScheduleGuid, "补录已撤销，相关待审考勤已自动取消");
+                            schedule.ScheduleGuid, "补录已撤销，相关待审考勤已自动取消", invalidateManagerOvertime: true);
                     }
                     else
                     {
-                        await ReconcileDerivedApprovalsForScheduleAsync(schedule.ScheduleGuid, 0);
+                        await ReconcileDerivedApprovalsForScheduleAsync(schedule.ScheduleGuid);
                     }
                 }
                 await _db.Ado.CommitTranAsync();
@@ -426,9 +429,8 @@ namespace BlazorApp.Api.Services.React
 
             // 当天已有任何打卡（含未挂排班的）就不在这里改：避免与「修改打卡」两套入口互相覆盖。
             var dayEnd = workDate.AddDays(1);
-            var hasPunches = await _db.Queryable<AttendancePunch>().AnyAsync(item =>
-                !item.IsDeleted && item.UserGuid == userGuid && item.StoreCode == storeCode
-                && item.WorkDate >= workDate && item.WorkDate < dayEnd);
+            var hasPunches = (await LoadWorkTimePunchesAsync(
+                _db, new[] { userGuid }, new[] { storeCode }, workDate, dayEnd)).Count > 0;
             if (hasPunches)
             {
                 return ManualEntryContext.Error("这一天已有打卡记录，请用「修改打卡」处理", "ALREADY_HAS_PUNCHES");
@@ -536,7 +538,7 @@ namespace BlazorApp.Api.Services.React
                 WorkedMinutes = pay.WorkedMinutes,
                 PaidMinutes = pay.PaidMinutes,
                 PaidHours = PayrollCalculator.RoundHours(pay.PaidMinutes),
-                CandidateOvertimeMinutes = session.CandidateOvertimeMinutes,
+                OutsideScheduleMinutes = pay.WorkedMinutes - pay.InScheduleMinutes,
             };
             // 版本只取「决定这次补录结果的输入」：当天状态（无打卡、排班 / 无排班）+ 请求内容。
             // 新建排班的 Guid 每次预览都是新的，不进版本，否则预览与保存永远对不上。

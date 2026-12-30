@@ -1,8 +1,8 @@
 using System.Text.RegularExpressions;
+using BlazorApp.Api.Security;
 using BlazorApp.Api.Services.StoreCash;
 using BlazorApp.Shared.DTOs;
 using BlazorApp.Shared.Models;
-using SixLabors.ImageSharp;
 
 namespace BlazorApp.Api.Services.PosMessages;
 
@@ -113,6 +113,13 @@ internal static class PosMessageRules
 
     public static bool IsValidClientRequestId(string? value) =>
         value is not null && ClientRequestIdPattern.IsMatch(value);
+
+    /// <summary>
+    /// 是不是系统生成的名单比对提醒。App 提交的幂等键不允许带冒号（见 <see cref="ClientRequestIdPattern"/>），
+    /// 所以带「face-hit:」前缀的一定是系统生成的，人工发送冒充不了。
+    /// </summary>
+    public static bool IsFaceHitRequestId(string? value) =>
+        value?.StartsWith(Features.FaceMatch.FaceHitAlerts.ClientRequestIdPrefix, StringComparison.Ordinal) == true;
 
     /// <summary>
     /// 收银设备的系统类型：Windows / AndroidTablet / iPadOS 原样返回（统一成标准大小写）；
@@ -249,7 +256,8 @@ internal static class PosMessageRules
             return null;
         }
 
-        var info = Image.Identify(bytes, out _);
+        // 和上面的校验用同一套受限解码器（UntrustedImage），不走 ImageSharp 的默认配置。
+        var info = UntrustedImage.Identify(bytes);
         return info is null ? null : (info.Width, info.Height);
     }
 }

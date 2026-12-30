@@ -10,7 +10,7 @@
 
   <ItemGroup>
     <PackageReference Include="Anthropic" Version="12.58.0" />
-    <PackageReference Include="AutoMapper" Version="16.1.1" />
+    <PackageReference Include="AutoMapper" Version="16.3.0" />
     <PackageReference Include="ClosedXML" Version="0.105.0" />
     <PackageReference Include="iTextSharp.LGPLv2.Core" Version="3.7.6" />
     <PackageReference Include="MailKit" Version="4.16.0" />
@@ -20,6 +20,7 @@
     <PackageReference Include="Microsoft.AspNetCore.Authentication.JwtBearer" Version="9.0.7" />
     <PackageReference Include="Microsoft.AspNetCore.OpenApi" Version="9.0.0" />
     <PackageReference Include="Microsoft.Data.SqlClient" Version="6.1.1" />
+    <PackageReference Include="Microsoft.ML.OnnxRuntime" Version="1.32.0" />
     <PackageReference Include="SixLabors.ImageSharp" Version="2.1.13" />
     <PackageReference Include="SqlSugarCore" Version="5.1.4.198" />
     <PackageReference Include="Swashbuckle.AspNetCore" Version="9.0.3" />
@@ -38,6 +39,8 @@
     <Content Include="..\BlazorApp.Shared\Helper\logo\HB_logo(1).png" Link="Assets\invoice-logo.png" CopyToOutputDirectory="PreserveNewest" />
     <!-- 促销海报嵌入字体（OFL 开源，许可证同目录），随程序发布 -->
     <Content Include="Assets\Fonts\PromoPosters\**" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <!-- 员工头像自动检查用的找脸模型 YuNet（OpenCV Zoo，MIT 许可；来源和校验值见同目录 README.md），随程序发布 -->
+    <Content Include="Assets\FaceDetect\**" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <EmbeddedResource Include="Assets/minor-employment-ce1-v4.pdf" />
     <!-- 使用帮助 FAQ 首次种子（迁移 20261025.001-help-faq 在表为空时灌入）；LogicalName 固定，读取处用 GetManifestResourceStream -->
     <EmbeddedResource Include="Data/SeedData/help-faq-seed.json" LogicalName="BlazorApp.Api.Data.SeedData.help-faq-seed.json" />
@@ -51,5 +54,11 @@
     <Compile Include="..\BlazorApp.Chat\Translation\TranslationGlossary.cs" Link="Features\Mail\Translation\TranslationGlossary.cs" />
     <Compile Include="..\BlazorApp.Chat\Translation\TranslationLimits.cs" Link="Features\Mail\Translation\TranslationLimits.cs" />
     <EmbeddedResource Include="..\BlazorApp.Chat\Translation\glossary.txt" LogicalName="translation/glossary.txt" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- 找脸只有人脸接收服务里那一份代码，同样把源码编进来；它用到的 BgrImage 在 Features/EmployeeAvatars 里另有一个用 ImageSharp 的版本。
+         BlazorApp.Api/Dockerfile 也要拷这个文件。 -->
+    <Compile Include="..\BlazorApp.FaceIngest\LocalEngine\YuNetDetector.cs" Link="Features\EmployeeAvatars\YuNetDetector.cs" />
   </ItemGroup>
 </Project>
