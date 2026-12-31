@@ -21,19 +21,19 @@
 }
 
 /*
- * 本页的副标题是一句口径说明，比其他页的「共 N 条」长：全局紧凑页头把副标题设成 nowrap，
- * 窄屏会把整页撑出横向滚动、标题被挤成一字一行。只对本页（含本页筛选栏的页面容器）放开换行。
+ * 本页的副标题是一句说明，比其他页的「共 N 条」长：全局紧凑页头把副标题设成 nowrap，
+ * 窄屏会把整页撑出横向滚动、标题被挤成一字一行。只对本页（含本页页签栏的页面容器）放开换行。
  */
-.page-container:has(> .seasonal-card-stats-filter) .page-header-compact-title {
+.page-container:has(> .seasonal-card-stats-tabs) .page-header-compact-title {
   flex-wrap: wrap;
   row-gap: 2px;
 }
 
-.page-container:has(> .seasonal-card-stats-filter) .page-header-compact-title > h4 {
+.page-container:has(> .seasonal-card-stats-tabs) .page-header-compact-title > h4 {
   flex: none;
 }
 
-.page-container:has(> .seasonal-card-stats-filter) .page-header-compact-subtitle {
+.page-container:has(> .seasonal-card-stats-tabs) .page-header-compact-subtitle {
   white-space: normal;
 }
 
@@ -723,6 +723,334 @@
   word-break: break-word;
 }
 
+/* ───────── 页签与任务进度 ───────── */
+
+.seasonal-card-stats-tabs {
+  overflow: hidden;
+}
+
+.seasonal-card-stats-tabs > .ant-tabs > .ant-tabs-nav {
+  margin: 0;
+  padding: 0 20px;
+}
+
+.seasonal-card-stats-task-head {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px 16px;
+  padding: 18px 20px;
+  border-bottom: 1px solid var(--scs-line);
+}
+
+.seasonal-card-stats-task-title,
+.seasonal-card-stats-task-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.seasonal-card-stats-task-title h2 {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 600;
+}
+
+.seasonal-card-stats-task-meta,
+.seasonal-card-stats-task-progress {
+  grid-column: 1 / -1;
+}
+
+.seasonal-card-stats-task-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 24px;
+  color: var(--scs-sub);
+  font-size: 13px;
+}
+
+.seasonal-card-stats-task-meta b {
+  color: var(--scs-text);
+  font-weight: 500;
+}
+
+.seasonal-card-stats-task-meta .is-overdue,
+.seasonal-card-stats-task-meta .is-overdue b {
+  color: var(--scs-warn);
+}
+
+/* 给店长的话可能有几百字：单独占一行，正常换行 */
+.seasonal-card-stats-task-message {
+  flex-basis: 100%;
+  overflow-wrap: anywhere;
+}
+
+.seasonal-card-stats-task-progress {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 28px;
+  margin-top: 6px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 已完成绿、填了一部分黄，底色就是未开始 */
+.seasonal-card-stats-task-bar {
+  display: flex;
+  flex: 1 1 240px;
+  height: 8px;
+  border-radius: 4px;
+  background: #f0f0f0;
+  overflow: hidden;
+}
+
+.seasonal-card-stats-task-bar > span {
+  transition: width 0.3s ease;
+}
+
+.seasonal-card-stats-task-bar > .is-completed,
+.seasonal-card-stats-task-legend > .is-completed::before {
+  background: var(--scs-ok);
+}
+
+.seasonal-card-stats-task-bar > .is-partial,
+.seasonal-card-stats-task-legend > .is-partial::before {
+  background: #faad14;
+}
+
+.seasonal-card-stats-task-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 20px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: var(--scs-sub);
+  font-size: 13px;
+}
+
+.seasonal-card-stats-task-legend > li {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.seasonal-card-stats-task-legend > li::before {
+  content: '';
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #d9d9d9;
+}
+
+.seasonal-card-stats-task-filter {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  padding: 12px 20px;
+}
+
+.seasonal-card-stats-task-empty {
+  padding: 72px 16px 88px;
+}
+
+/* 供应商名比数字长：表头允许折行，不然每多一家供应商表格就宽一大截 */
+.seasonal-card-stats-task-table .ant-table-thead > tr > th.seasonal-card-stats-task-supplier {
+  white-space: normal;
+}
+
+/* 首列和上方标题、筛选左对齐 */
+.seasonal-card-stats-task-table .ant-table-thead > tr > th:first-child,
+.seasonal-card-stats-task-table .ant-table-tbody > tr > td:first-child {
+  padding-left: 20px !important;
+}
+
+/* 未完成行里已经填了的数字保持正常颜色，只有「未填」「还没看到」用橙字提醒 */
+.seasonal-card-stats-task-table .ant-table-tbody > tr.is-unfilled > td {
+  color: var(--scs-text);
+}
+
+.seasonal-card-stats-task-table .is-missing {
+  color: var(--scs-warn);
+}
+
+.seasonal-card-stats-task-table .is-missing > .seasonal-card-stats-tag {
+  margin-left: 6px;
+}
+
+.seasonal-card-stats-task-table .is-muted {
+  color: var(--scs-sub);
+}
+
+/* ───────── 发送 / 修改任务抽屉 ───────── */
+
+.seasonal-card-stats-task-form {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+}
+
+.seasonal-card-stats-task-field {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.seasonal-card-stats-task-field > legend,
+.seasonal-card-stats-task-field > label {
+  width: auto;
+  margin: 0 0 8px;
+  padding: 0;
+  border: 0;
+  color: var(--scs-text);
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 22px;
+}
+
+.seasonal-card-stats-task-field > label {
+  margin-bottom: 0;
+}
+
+.seasonal-card-stats-task-field small {
+  color: var(--scs-sub);
+  font-size: 12px;
+  font-weight: 400;
+}
+
+.seasonal-card-stats-task-holidays {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.seasonal-card-stats-task-holiday {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 12px;
+  border: 1px solid #d9d9d9;
+  border-radius: 10px;
+  cursor: pointer;
+}
+
+/* 原生单选框铺满卡片但不可见：点击区域、键盘方向键和读屏都用浏览器自带的行为 */
+.seasonal-card-stats-task-holiday > input {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  opacity: 0;
+  cursor: inherit;
+}
+
+.seasonal-card-stats-task-holiday:has(> input:checked) {
+  border-color: var(--scs-accent);
+  background: #e6f4ff;
+  color: #0958d9;
+}
+
+.seasonal-card-stats-task-holiday:has(> input:checked) small {
+  color: inherit;
+}
+
+.seasonal-card-stats-task-holiday:has(> input:focus-visible) {
+  outline: 2px solid #91caff;
+  outline-offset: 1px;
+}
+
+.seasonal-card-stats-task-holiday:has(> input:disabled:not(:checked)) {
+  background: #f5f5f5;
+  color: var(--scs-sub);
+  cursor: not-allowed;
+}
+
+.seasonal-card-stats-task-date {
+  width: 240px;
+  max-width: 100%;
+}
+
+.seasonal-card-stats-task-selected {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 8px;
+  color: var(--scs-sub);
+  font-size: 13px;
+  line-height: 22px;
+}
+
+.seasonal-card-stats-task-selected > strong {
+  margin-right: auto;
+  color: var(--scs-text);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.seasonal-card-stats-task-selected > .ant-btn {
+  height: 22px;
+  padding: 0;
+}
+
+/* 露出 8 行，其余滚动 */
+.seasonal-card-stats-task-stores {
+  max-height: 312px;
+  border: 1px solid var(--scs-line);
+  border-radius: 10px;
+  overflow-y: auto;
+}
+
+.seasonal-card-stats-task-stores > .ant-checkbox-wrapper {
+  display: flex;
+  align-items: center;
+  height: 39px;
+  margin: 0;
+  padding: 0 12px;
+  border-bottom: 1px solid var(--scs-line);
+}
+
+.seasonal-card-stats-task-stores > .ant-checkbox-wrapper:last-child {
+  border-bottom: 0;
+}
+
+.seasonal-card-stats-task-stores .ant-checkbox-wrapper > span:last-child {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+  padding-inline-end: 0;
+}
+
+.seasonal-card-stats-task-stores small {
+  flex: 0 0 auto;
+  margin-left: auto;
+}
+
+.seasonal-card-stats-task-stores .is-noPush small,
+.seasonal-card-stats-task-stores .is-unreachable small {
+  color: var(--scs-warn);
+}
+
+.seasonal-card-stats-task-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.seasonal-card-stats-task-footer > span {
+  margin-right: auto;
+  color: var(--scs-sub);
+  font-size: 13px;
+}
+
 /* ───────── 较窄宽度 ───────── */
 
 @media (max-width: 1199px) {
@@ -755,6 +1083,32 @@
 
   .seasonal-card-stats-kpi-value b {
     font-size: 22px;
+  }
+
+  .seasonal-card-stats-task-head {
+    grid-template-columns: minmax(0, 1fr);
+    padding: 14px 12px;
+  }
+
+  .seasonal-card-stats-task-filter {
+    padding: 12px;
+  }
+
+  /* 手机上店名和状态放不进一行：状态换到第二行，行高跟着放开 */
+  .seasonal-card-stats-task-stores > .ant-checkbox-wrapper {
+    height: auto;
+    min-height: 39px;
+    padding: 6px 12px;
+  }
+
+  .seasonal-card-stats-task-stores .ant-checkbox-wrapper > span:last-child {
+    flex-wrap: wrap;
+    gap: 0 8px;
+  }
+
+  .seasonal-card-stats-task-stores small {
+    flex-basis: 100%;
+    margin-left: 0;
   }
 
   .seasonal-card-stats-detail-totals {

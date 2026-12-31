@@ -17,7 +17,10 @@ const page = stripComments(read(`${directory}/index.tsx`))
 const drawer = stripComments(read(`${directory}/StoreDetailDrawer.tsx`))
 const logic = stripComments(read(`${directory}/logic.ts`))
 const exporter = stripComments(read(`${directory}/export.ts`))
+const taskForm = stripComments(read(`${directory}/TaskFormDrawer.tsx`))
+const taskProgress = stripComments(read(`${directory}/TaskProgressTab.tsx`))
 const service = stripComments(read('src/services/seasonalCardStatsService.ts'))
+const taskService = stripComments(read('src/services/seasonalCardTaskService.ts'))
 const css = read(`${directory}/seasonalCardStats.css`)
 
 // 数据：只读，经服务层，路径固定；数组参数交给 request.ts 按重复键序列化
@@ -32,10 +35,11 @@ assert(
 )
 assert(page.includes('getActiveLocalSuppliers('), '供应商下拉来自已有的启用供应商接口')
 assert(!page.includes('getActiveStores('), '分店清单接口需要 Stores.View，只有统计权限的账号会 403；分店选项取自汇总结果')
-assert(!/Modal\.confirm|popconfirm|Popconfirm/i.test(page + drawer), '只读页面不应有确认类写操作入口')
+assert(!/Modal\.confirm|popconfirm|Popconfirm/i.test(page + drawer), '数量统计和单店明细只读，不应有确认类写操作入口')
 
 // 表格：必须用 MeasuredTable，metricId 是稳定字符串；合计行
 assert(!/import\s*\{[^}]*\bTable\b[^}]*\}\s*from\s*'antd'/.test(page + drawer), '页面不能直接从 antd 引入 Table')
+assert(taskProgress.includes('metricId="pos-admin.seasonal-card-stats.table-2"'), '任务进度表也用 MeasuredTable 和稳定的 metricId')
 assert(page.includes("import { MeasuredTable } from '../../../components/MeasuredTable'"), '表格必须使用 MeasuredTable')
 assert(page.includes('metricId="pos-admin.seasonal-card-stats.table-1"'), 'metricId 必须是稳定字符串')
 assert(page.includes('MeasuredTable.Summary'), '分店明细表必须有合计行')
@@ -89,7 +93,7 @@ assert(exporter.includes('fillStoreSheet(') && exporter.includes('fillUnfilledSh
 assert(page.includes("import './seasonalCardStats.css'"), '页面引入普通 CSS')
 assert(!readdirSync(resolve(directory)).some((name) => name.endsWith('.module.css')), '不能使用 CSS Modules')
 assert(
-  // 唯一例外：用 :has(> .seasonal-card-stats-filter) 限定到本页的页头副标题换行规则
+  // 唯一例外：用 :has(> .seasonal-card-stats-tabs) 限定到本页的页头副标题换行规则
   !/^\.(?!seasonal-card-stats-|ant-|is-|page-container:has\(> \.seasonal-card-stats-)[a-z]/m.test(
     css.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\.ant-[\w-]+/g, ''),
   ),
@@ -99,6 +103,17 @@ assert(css.includes('font-variant-numeric: tabular-nums'), '数量与金额必�
 assert(css.includes('@media (max-width: 767px)'), '必须有较窄宽度处理')
 assert(page.includes('scroll={{ x: TABLE_MIN_WIDTH }}'), '窄屏下表格横向滚动')
 assert(existsSync(resolve(`${directory}/messages.zh.json`)) && existsSync(resolve(`${directory}/messages.en.json`)), '中英文页面消息文件都要有')
+
+// 填报任务：看进度沿用本页权限，写操作要单独授权；写操作只在任务自己的服务和组件里
+assert(taskService.includes("'/api/react/v1/seasonal-card-remaining/admin/tasks'"), '任务服务必须请求约定的接口路径')
+assert(page.includes('hasPermission(P.SeasonalCards.Tasks.Manage)'), '发送、修改、催办和结束按单独的权限码显示')
+assert(/\{canManageTasks \? \(\s*<Button type="primary" icon=\{<SendOutlined \/>\}/.test(page), '没有权限时不显示「发送任务」')
+assert(taskProgress.includes('canManage && isTaskOpen(task)'), '没有权限、任务已结束或窗口已关时不能修改和催办')
+assert(taskProgress.includes('modal.confirm(') && !/Modal\.confirm/.test(taskProgress + taskForm), '确认框用 App.useApp 的 modal，跟随主题和语言')
+assert(!/saveSeasonalCardTask|remindSeasonalCardTask|closeSeasonalCardTask/.test(page + drawer), '统计页和单店明细不直接调用任务写接口')
+assert(taskForm.includes('open={Boolean(target) && active}'), '页面被缓存时发送抽屉不能挂在 body 上盖住别的页面')
+assert(taskForm.includes('maskClosable={false}'), '误点遮罩不能丢掉填到一半的内容')
+assert(!/\.toLocale(Date|Time)?String\(/.test(taskForm + taskProgress), '时间与金额格式不依赖浏览器区域设置')
 
 // 金额规范
 assert(logic.includes(String.fromCharCode(0x2212)), '负数使用 U+2212 减号（不是连字符）')

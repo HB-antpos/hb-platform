@@ -1,7 +1,7 @@
 {
   "seasonalCardStats": {
     "title": "分店填报统计",
-    "subtitle": "节日贺卡剩余数量；同一分店 + 供应商 + 价格类型以最新一次提交为准",
+    "subtitle": "节日贺卡剩余数量",
     "refresh": "刷新",
     "listSeparator": "、",
     "unassignedSupplier": "未指定供应商",
@@ -144,6 +144,139 @@
       "compareTitle": "与去年同节日对比",
       "previousNone": "去年未填报",
       "compareDelta": "比去年 {{delta}} 张"
+    },
+    "tabs": {
+      "tasks": "任务",
+      "stats": "数量统计"
+    },
+    "tasks": {
+      "send": "发送任务",
+      "edit": "修改",
+      "close": "结束任务",
+      "remind": "催办",
+      "remindAll": "催办未完成的 {{count}} 家",
+      "remindLabel": "催办 {{store}}",
+      "view": "查看",
+      "switch": "切换任务",
+      "switchItem": "{{task}} · {{status}} · {{time}} 发送",
+      "supplierMissing": "未填",
+      "completedBeforeSent": "发送前已填完",
+      "completedLate": "过了截止日",
+      "notifyFailed": "有 {{count}} 位店长的推送没发出去，他们打开 App 仍会看到弹窗。",
+      "remindedJustNow": "刚刚已经催过，一分钟内不会重复发。",
+      "reminded": "已催办 {{stores}} 家店，通知了 {{people}} 位店长。",
+      "noManager": "这些店现在没有店长账号，通知不到：{{stores}}",
+      "closed": "任务已结束。",
+      "status": {
+        "active": "进行中",
+        "closed": "已结束",
+        "windowClosed": "填报已关闭",
+        "partial": "还差 {{count}} 家供应商",
+        "notStarted": "未开始"
+      },
+      "meta": {
+        "due": "截止",
+        "daysLeft": "还剩 {{count}} 天",
+        "dueToday": "今天截止",
+        "overdue": "已超期 {{count}} 天",
+        "sent": "{{name}} {{time}} 发送",
+        "closed": "{{name}} {{time}} 结束"
+      },
+      "progress": {
+        "ofStores": "/ {{count}} 家已完成",
+        "completed": "已完成 {{count}}",
+        "partial": "填了一部分 {{count}}",
+        "notStarted": "未开始 {{count}}"
+      },
+      "filter": {
+        "label": "按完成情况筛选",
+        "pending": "未完成",
+        "completed": "已完成",
+        "order": "没做完的排在前面"
+      },
+      "columns": {
+        "seen": "店长看到弹窗",
+        "completedAt": "完成时间"
+      },
+      "seen": {
+        "skipped": "没有弹",
+        "notYet": "还没看到",
+        "noPush": "收不到推送",
+        "noManager": "没有店长账号",
+        "lastReminded": "{{time}} 催过"
+      },
+      "remindConfirm": {
+        "title": "催办未完成的 {{count}} 家店？",
+        "content": "会给这些店的店长发推送；他们打开 App 就会看到弹窗。",
+        "ok": "催办"
+      },
+      "closeConfirm": {
+        "title": "结束「{{task}}」任务？",
+        "content": "结束后店长不再看到弹窗，任务也不能再修改或催办。已经填的数量会保留。"
+      },
+      "empty": {
+        "title": "还没有发过填报任务",
+        "holidayTitle": "{{year}} {{holiday}}还没有发过任务",
+        "filled": "{{total}} 家分店里 {{filled}} 家已经自己填过",
+        "upcoming": "{{year}} {{holiday}} {{date}}起可以发",
+        "allDone": "全部分店都已完成"
+      },
+      "form": {
+        "sendTitle": "发送填报任务",
+        "editTitle": "修改填报任务",
+        "holiday": "节日",
+        "opensOn": "{{date}}起可发",
+        "openUntil": "可以填到 {{date}}",
+        "holidayTaken": "已有进行中的任务",
+        "suppliers": "要填哪些供应商",
+        "suppliersPlaceholder": "搜索供应商名称或编码",
+        "suppliersHint": "每家都填了才算完成。没有剩余的店，店长点「No cards left」就行。",
+        "dueDate": "截止日期",
+        "dueDateHint": "最晚 {{date}}。截止前 3 天和前 1 天上午 10 点自动提醒没做完的店。",
+        "stores": "发给哪些分店",
+        "selectedStores": "已选 {{count}} 家",
+        "selectAll": "全选",
+        "clearStores": "清空",
+        "moreStores": "往下滚动还有 {{count}} 家",
+        "storeBlocked": "没有店长账号，发不了",
+        "storeUnreachable": "没有店长账号，通知不到",
+        "storeNoPush": "店长收不到推送，打开 App 才弹",
+        "storeFilled": "已经填完，不会弹窗",
+        "storeManagers": "{{count}} 位店长",
+        "message": "给店长的话",
+        "messageHint": "选填，写英文",
+        "messagePlaceholder": "例如 Please count the shelf and the back room.",
+        "sendSummary": "{{popup}} 家会弹窗，{{filled}} 家已经填完",
+        "updateNotify": "保存后会通知 {{count}} 家店",
+        "updateSilent": "保存后不会发通知",
+        "gapHoliday": "现在没有可以发的节日",
+        "gapSuppliers": "还没选供应商",
+        "gapDueDate": "还没选截止日期",
+        "gapStores": "还没选分店",
+        "cancel": "取消",
+        "submit": "发送给 {{count}} 家",
+        "save": "保存修改",
+        "sent": "任务已发送，没有需要通知的店长。",
+        "updated": "任务已修改。",
+        "sentNotified": "任务已发送，已通知 {{count}} 位店长。",
+        "updatedNotified": "任务已修改，已通知 {{count}} 位店长。",
+        "takenHint": "这个节日已有进行中的任务。要改供应商、截止日期或分店，请关掉这里，在任务里点「修改」。"
+      },
+      "errors": {
+        "loadFailed": "任务加载失败，请稍后重试。",
+        "optionsFailed": "节日、供应商和分店加载失败，请稍后重试。",
+        "forbidden": "没有发送填报任务的权限，请联系管理员授权。",
+        "alreadyActive": "这个节日刚刚已经有人发过任务，请直接修改那个任务。",
+        "windowClosed": "这个节日的填报现在没有开放，不能操作。",
+        "taskClosed": "任务已经结束，不能再操作。",
+        "taskChanged": "任务刚被别人改过，请看过最新内容再改。",
+        "taskNotFound": "任务不存在或已删除。",
+        "dueDate": "截止日期不在可选范围内，请重新选择。",
+        "storeWithoutManager": "有分店现在没有店长账号，发不了。请关掉重新打开，再选一次分店。",
+        "choiceGone": "有供应商或分店已经停用，请关掉重新打开再选。",
+        "nothingToRemind": "这些分店都已经填完，不用催办。",
+        "failed": "操作没有成功，请稍后重试。"
+      }
     }
   }
 }

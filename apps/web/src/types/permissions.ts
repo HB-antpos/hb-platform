@@ -261,6 +261,10 @@ export const P = {
     Remaining: {
       ViewAllStores: 'SeasonalCards.Remaining.ViewAllStores',
     },
+    // 发送、修改、催办和结束填报任务（与后端 Permissions.SeasonalCards.Tasks.Manage 一致）；只看进度用上面的 ViewAllStores。
+    Tasks: {
+      Manage: 'SeasonalCards.Tasks.Manage',
+    },
   },
   // MYOB 对接（后台菜单「MYOB 对接」）：连接公司文件与分店映射，与后端 Permissions.Myob.Connection.Manage 一致（新权限默认不授予，Admin 靠角色放行）。
   Myob: {
