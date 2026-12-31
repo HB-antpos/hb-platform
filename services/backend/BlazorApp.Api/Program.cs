@@ -269,6 +269,9 @@ builder.Services
 builder.Services.AddSingleton<BlazorApp.Api.Security.RemoteMaintenanceSecretProtector>(sp =>
     BlazorApp.Api.Security.RemoteMaintenanceDataProtection.CreateProtector(
         sp.GetRequiredService<IDataProtectionProvider>()));
+// 丢失平板的解锁 PIN 加密存库，同样复用这个 key ring：平板可能离线很久，主后台重启、换版本后都还要解得开。
+builder.Services.AddSingleton<BlazorApp.Api.Security.DeviceAgentLostPinProtector>(sp =>
+    BlazorApp.Api.Security.DeviceAgentLostPinProtector.Create(sp.GetRequiredService<IDataProtectionProvider>()));
 
 var attendanceQrDataProtectionKeysPath = builder.Configuration.GetValue<string>(
     "AttendanceQrDataProtection:KeysPath");
@@ -446,8 +449,11 @@ builder.Services.AddRateLimiter(MinorGuardianRateLimits.Configure);
 builder.Services.AddRateLimiter(PasswordResetRateLimits.Configure);
 // 客人在线小票匿名接口按可信 IP 限流（挡令牌枚举）。
 builder.Services.AddRateLimiter(PosReceiptRateLimits.Configure);
+builder.Services.AddRateLimiter(PosMessagePhotoRateLimits.Configure);
 builder.Services.AddRateLimiter(NetworkDiagnosticsRateLimits.Configure);
 builder.Services.AddRateLimiter(BrowserExtensionCaptureRateLimits.Configure);
+// 设备管家登记接口不带凭据，按可信客户端 IP 限流（挡开通码穷举）。
+builder.Services.AddRateLimiter(BlazorApp.Api.Services.DeviceAgent.DeviceAgentRateLimits.Configure);
 
 // --------------------- JWT认证配置 ---------------------
 // 🔐 配置JSON Web Token（JWT）身份验证
@@ -551,6 +557,26 @@ authenticationBuilder.AddJwtBearer(options =>
                 if (principal == null || identity == null)
                 {
                     context.Fail("无效的认证主体");
+                    return;
+                }
+
+                // 大屏收银 App 的订货助手设备令牌：没有员工身份，每次请求都实时核对设备登记记录。
+                // 必须放在取 userGuid 之前，否则会因缺少用户标识被拒，或被下面的 Name 兜底误当成账号。
+                var posDeviceValidation = await BlazorApp.Api.Services.React.BrowserExtensionPosDevicePrincipal
+                    .ValidateOnTokenValidatedAsync(
+                        principal,
+                        identity,
+                        context.HttpContext.RequestServices
+                            .GetRequiredService<BlazorApp.Api.Services.React.IBrowserExtensionPosDeviceDirectory>,
+                        context.HttpContext.RequestAborted);
+                if (posDeviceValidation == false)
+                {
+                    context.Fail("POS 设备已停用、绑定已变更或令牌无效");
+                    return;
+                }
+
+                if (posDeviceValidation == true)
+                {
                     return;
                 }
 
@@ -814,6 +840,33 @@ builder.Services.AddHttpClient("minor-employment-documents");
 builder.Services.AddScoped<EmployeeProfileSensitiveChangeService>();
 builder.Services.AddScoped<EmployeeProfileManagedService>(); // 员工个人信息维护（Web / 移动端共用，按分店范围）
 builder.Services.AddScoped<EmployeeProfileMediaService>();
+// 员工真实头像：现场拍 → 自动检查 → 店长或管理员审核。配置节 EmployeeAvatar，默认关；
+// 表由迁移 20261227.001-employee-avatar-submission 创建，须先执行 --schema=migrate 再部署。
+builder.Services.Configure<BlazorApp.Api.Features.EmployeeAvatars.EmployeeAvatarOptions>(
+    builder.Configuration.GetSection(BlazorApp.Api.Features.EmployeeAvatars.EmployeeAvatarOptions.SectionName)
+);
+builder.Services.AddHttpClient(
+    BlazorApp.Api.Features.EmployeeAvatars.CosEmployeeAvatarStore.HttpClientName,
+    client => client.Timeout = TimeSpan.FromSeconds(30)
+);
+builder.Services.AddSingleton<
+    BlazorApp.Api.Features.EmployeeAvatars.IEmployeeAvatarPhotoInspector,
+    BlazorApp.Api.Features.EmployeeAvatars.EmployeeAvatarPhotoInspector
+>();
+builder.Services.AddScoped<
+    BlazorApp.Api.Features.EmployeeAvatars.IEmployeeAvatarStore,
+    BlazorApp.Api.Features.EmployeeAvatars.CosEmployeeAvatarStore
+>();
+builder.Services.AddScoped<
+    BlazorApp.Api.Features.EmployeeAvatars.IChatReachChecker,
+    BlazorApp.Api.Features.EmployeeAvatars.ChatReachChecker
+>();
+builder.Services.AddScoped<
+    BlazorApp.Api.Features.EmployeeAvatars.IEmployeeAvatarNotifier,
+    BlazorApp.Api.Features.EmployeeAvatars.EmployeeAvatarNotifier
+>();
+builder.Services.AddScoped<BlazorApp.Api.Features.EmployeeAvatars.EmployeeAvatarService>();
+builder.Services.AddHostedService<BlazorApp.Api.Features.EmployeeAvatars.EmployeeAvatarCleanupBackgroundService>();
 builder.Services.AddScoped<EmployeeCashierBarcodeService>();
 builder.Services.AddScoped<StoreUserCashierBarcodeService>();
 builder.Services.AddHostedService<EmployeeImageUploadCleanupBackgroundService>();
@@ -821,6 +874,8 @@ builder.Services.AddScoped<IRoleService, RoleService>(); // 角色管理服务
 builder.Services.AddScoped<IStoreService, StoreService>(); // 分店管理服务
 builder.Services.AddScoped<StoreSyncService>(); // 分店数据同步服务
 builder.Services.AddScoped<BlazorApp.Api.Services.StoreReceiptProfiles.IStoreReceiptProfileService, BlazorApp.Api.Services.StoreReceiptProfiles.StoreReceiptProfileService>(); // 门店小票资料下发（快照 / 设备应用情况）
+builder.Services.AddScoped<BlazorApp.Api.Services.StoreLocations.IStoreLocationService, BlazorApp.Api.Services.StoreLocations.StoreLocationService>(); // 分店位置（打卡距离判断用）
+builder.Services.AddScoped<BlazorApp.Api.Services.ProductCaseCodes.IProductCaseCodeService, BlazorApp.Api.Services.ProductCaseCodes.ProductCaseCodeService>(); // 外箱箱码的件数（扫箱码时自动填）
 builder.Services.AddScoped<BlazorApp.Api.Services.PosApiEntry.IPosApiEntryService, BlazorApp.Api.Services.PosApiEntry.PosApiEntryService>(); // 收银端 POS API 入口按分店设置（首选入口 + 设备实际入口统计）
 builder.Services.AddScoped<BlazorApp.Api.Services.PosApiEntry.IPosApiEntryUsageService, BlazorApp.Api.Services.PosApiEntry.PosApiEntryUsageService>(); // 收银端 POS API 入口按日 / 周 / 月用量统计（只读，数据由 Hbpos.Api 写入 PosApiEntryUsageDaily）
 // 主 API（Web 后台 + 员工 App）入口用量统计：进程内计数器（单例）+ 每 60 秒批量落库的后台服务 + 只读查询（迁移 20261027.001 建表）。
@@ -846,10 +901,15 @@ builder.Services.AddScoped<BlazorApp.Api.Services.Myob.IMyobEmployeePaymentSourc
 builder.Services.AddScoped<BlazorApp.Api.Services.Myob.IMyobEmployeeSyncService, BlazorApp.Api.Services.Myob.MyobEmployeeSyncService>();
 builder.Services.AddScoped<BlazorApp.Api.Services.Myob.IMyobPayrollEmployerService, BlazorApp.Api.Services.Myob.MyobPayrollEmployerService>();
 builder.Services.AddScoped<BlazorApp.Api.Services.Myob.IMyobPayCategoryService, BlazorApp.Api.Services.Myob.MyobPayCategoryService>();
-// 商品陈列图（迁移 20261104.001-planogram 建表）：货架 / 挂钩型号、商品陈列参数与陈列方案（批 2）。
+// 商品陈列图（迁移 20261104.001-planogram 建表）：货架 / 挂钩型号、商品陈列参数与陈列方案（批 2），陈列专用图的上传签名。
+builder.Services.AddScoped<BlazorApp.Api.Services.Planogram.PlanogramDisplayImageService>();
 builder.Services.AddScoped<BlazorApp.Api.Services.Planogram.IPlanogramModelService, BlazorApp.Api.Services.Planogram.PlanogramModelService>();
 builder.Services.AddScoped<BlazorApp.Api.Services.Planogram.IProductDisplaySpecService, BlazorApp.Api.Services.Planogram.ProductDisplaySpecService>();
 builder.Services.AddScoped<BlazorApp.Api.Services.Planogram.IPlanogramPlanService, BlazorApp.Api.Services.Planogram.PlanogramPlanService>();
+// 陈列图价签的附加信息：供货状态（下架 / 断货）与区间销量，只读。
+builder.Services.AddScoped<BlazorApp.Api.Services.Planogram.IPlanogramProductInsightService, BlazorApp.Api.Services.Planogram.PlanogramProductInsightService>();
+// 陈列图设计器里就地改价 / 打折 / 改等级之前看的定价现状，只读；修改仍走仓库商品、价格任务、商品等级各自的原接口。
+builder.Services.AddScoped<BlazorApp.Api.Services.Planogram.IPlanogramProductPricingService, BlazorApp.Api.Services.Planogram.PlanogramProductPricingService>();
 // 工资供数：与工资表同一个考勤服务实例（同一请求内共用同一个 DbContext / 缓存）。
 builder.Services.AddScoped<BlazorApp.Api.Services.Myob.IAttendancePayrollPushSource>(sp =>
     (BlazorApp.Api.Services.Myob.IAttendancePayrollPushSource)sp.GetRequiredService<IAttendanceReactService>());
@@ -882,6 +942,50 @@ builder.Services.Configure<BrowserExtensionOptions>(
 builder.Services.Configure<RemoteMaintenanceOptions>(
     builder.Configuration.GetSection(RemoteMaintenanceOptions.SectionName));
 builder.Services.AddScoped<RemoteMaintenanceService>();
+// 安卓平板「设备管家」：公司版 RustDesk 安装包直接复用远程维护的配置与就绪校验。
+builder.Services.AddScoped<
+    BlazorApp.Api.Services.DeviceAgent.IDeviceAgentRustdeskArtifactProvider,
+    BlazorApp.Api.Services.DeviceAgent.RemoteMaintenanceRustdeskArtifactProvider
+>();
+// 管家自己的安装包（给受管平板升级管家用）按 DeviceAgent 配置读；单例是为了让整包 SHA-256 只算一次。
+builder.Services.Configure<BlazorApp.Api.Services.DeviceAgent.DeviceAgentOptions>(
+    builder.Configuration.GetSection(BlazorApp.Api.Services.DeviceAgent.DeviceAgentOptions.SectionName));
+builder.Services.AddSingleton<
+    BlazorApp.Api.Services.DeviceAgent.IDeviceAgentSelfArtifactProvider,
+    BlazorApp.Api.Services.DeviceAgent.ConfiguredDeviceAgentSelfArtifactProvider
+>();
+// 查找设备的「有新指令」信号：下指令的请求与平板挂着的长轮询在不同请求作用域里，必须是单例才能互相叫醒。
+builder.Services.AddSingleton<BlazorApp.Api.Services.DeviceAgent.DeviceAgentCommandSignal>();
+// 查找设备 · 远程拍照：照片只放 COS 私有对象（x-cos-acl: private 参与签名），浏览器与平板都只经主后台存取。
+builder.Services.AddHttpClient(BlazorApp.Api.Services.DeviceAgent.CosDeviceAgentPhotoStore.HttpClientName, client =>
+    client.Timeout = TimeSpan.FromSeconds(30));
+builder.Services.AddScoped<
+    BlazorApp.Api.Services.DeviceAgent.IDeviceAgentPhotoStore,
+    BlazorApp.Api.Services.DeviceAgent.CosDeviceAgentPhotoStore
+>();
+builder.Services.AddScoped<BlazorApp.Api.Services.DeviceAgent.IDeviceAgentService>(sp =>
+    new BlazorApp.Api.Services.DeviceAgent.DeviceAgentService(
+        sp.GetRequiredService<SqlSugarContext>().Db,
+        sp.GetRequiredService<BlazorApp.Api.Services.DeviceAgent.IDeviceAgentRustdeskArtifactProvider>(),
+        sp.GetRequiredService<BlazorApp.Api.Services.DeviceAgent.IDeviceAgentSelfArtifactProvider>(),
+        sp.GetRequiredService<ILogger<BlazorApp.Api.Services.DeviceAgent.DeviceAgentService>>(),
+        sp.GetRequiredService<TimeProvider>(),
+        sp.GetRequiredService<BlazorApp.Api.Services.DeviceAgent.DeviceAgentCommandSignal>(),
+        sp.GetRequiredService<BlazorApp.Api.Services.DeviceAgent.IDeviceAgentPhotoStore>(),
+        // 通知发布器（与本服务同一个请求作用域、同一个数据库连接）：远程拍照第 2 期照片传回后推送给下指令的人；电池告警即时推送与悉尼 8 点汇总；
+        // 丢失模式的已锁定、重新联网、自动照片。
+        sp.GetRequiredService<BlazorApp.Api.Features.Notifications.INotificationPublisher>(),
+        sp.GetRequiredService<BlazorApp.Api.Security.DeviceAgentLostPinProtector>(),
+        // 自动照片的通知只发给同时能看照片的人，要自己把两批人展开取交集。
+        sp.GetRequiredService<BlazorApp.Api.Features.Notifications.INotificationRecipientResolver>(),
+        // 收银端登记表在 POSM 库：设备列表拿平板报的收银端 ID 去对登记状态。
+        new BlazorApp.Api.Services.DeviceAgent.PosmDeviceAgentCashierRegisterSource(
+            sp.GetRequiredService<POSMSqlSugarContext>().Db)
+    ));
+// 设备管家电池监控每日任务：悉尼 04:10 后重算日汇总、跑长期规则、清理过期样本 / 告警 / 位置；
+// 同一拍里接着删收到满 30 天且没保全的远程照片（依赖迁移 20261206.004）；08:00 后发电池汇总通知（依赖迁移 20261206.005 的权限码）。
+// 配置节 DeviceAgentBatteryDaily:Enabled 可临时停掉；依赖迁移 20261206.003 的三张表。
+builder.Services.AddHostedService<BlazorApp.Api.Services.DeviceAgent.DeviceAgentBatteryDailyWorker>();
 builder.Services.AddScoped<RemoteMaintenanceSchemaReadiness>();
 builder.Services.AddScoped<IRustDeskCompatService, RustDeskCompatService>();
 builder.Services.AddScoped<RustDeskCompatSchemaReadiness>();
@@ -937,6 +1041,11 @@ builder.Services.AddSingleton<
     BlazorApp.Api.Features.ProductDescriptions.IProductVisionClient,
     BlazorApp.Api.Features.ProductDescriptions.ClaudeProductVisionClient
 >();
+// 查哪些商品是拆开单卖的套装（英文名只写单件）。
+builder.Services.AddScoped<
+    BlazorApp.Api.Features.ProductDescriptions.ISeparatelySoldSetLookup,
+    BlazorApp.Api.Features.ProductDescriptions.SeparatelySoldSetLookup
+>();
 builder.Services.AddScoped<
     BlazorApp.Api.Features.ProductDescriptions.IProductImageDescriptionService,
     BlazorApp.Api.Features.ProductDescriptions.ProductImageDescriptionService
@@ -989,6 +1098,18 @@ builder.Services.AddScoped<IMobileAndroidNativeUpdatePolicyService>(sp =>
         >()
     );
 });
+builder.Services.AddScoped<IPosIpadAndroidNativeUpdatePolicyService>(sp =>
+{
+    var context = sp.GetRequiredService<SqlSugarContext>();
+    // 安卓 Pad POS 与 Mobile 安卓共用同一套最低构建号逻辑，只换 PolicyKey 与公开包 AppKey（pos-ipad）。
+    return new PosIpadAndroidNativeUpdatePolicyService(
+        context.Db,
+        sp.GetRequiredService<IMobileAppBuildService>(),
+        sp.GetRequiredService<ILogger<PosIpadAndroidNativeUpdatePolicyService>>(),
+        // 按设备灰度需要读 POSM 的设备注册表。
+        sp.GetRequiredService<POSMSqlSugarContext>().Db
+    );
+});
 builder.Services.AddScoped<IAppOtaReleaseService>(sp =>
 {
     var context = sp.GetRequiredService<SqlSugarContext>();
@@ -1013,7 +1134,9 @@ builder.Services.AddScoped<IPosIpadOtaPolicyService>(sp =>
     var context = sp.GetRequiredService<SqlSugarContext>();
     return new PosIpadOtaPolicyService(
         context.Db,
-        sp.GetRequiredService<ILogger<PosIpadOtaPolicyService>>()
+        sp.GetRequiredService<ILogger<PosIpadOtaPolicyService>>(),
+        // 设备覆盖层需要读 POSM 的设备注册表。
+        sp.GetRequiredService<POSMSqlSugarContext>().Db
     );
 });
 builder.Services.AddScoped<IPosHandheldUpdatePolicyService>(sp =>
@@ -1115,6 +1238,66 @@ builder.Services.AddScoped<
     BlazorApp.Api.Features.WarehousePicking.IWarehousePickingAssignmentService,
     BlazorApp.Api.Features.WarehousePicking.WarehousePickingAssignmentService
 >();
+// 上班期间临时权限：店长授予，打卡上班后可用，下班或闭店收回（员工 App 的扫码查询、商品进销、季节商品、价格更新、分店打包）。
+builder.Services.AddScoped<
+    BlazorApp.Api.Features.TemporaryAccess.IStoreClosingStatusReader,
+    BlazorApp.Api.Features.TemporaryAccess.StoreClosingStatusReader
+>();
+builder.Services.AddScoped<
+    BlazorApp.Api.Features.TemporaryAccess.ITemporaryAccessService,
+    BlazorApp.Api.Features.TemporaryAccess.TemporaryAccessService
+>();
+builder.Services.AddScoped<
+    BlazorApp.Api.Features.TemporaryAccess.ITemporaryAccessGrantService,
+    BlazorApp.Api.Features.TemporaryAccess.TemporaryAccessGrantService
+>();
+// 独立群聊服务（另一台机器、自己的 PostgreSQL）用的内部接口：确认登录令牌、人员目录、查在班、只推送。
+// 只认用途为 chat-service 的服务令牌；权限码由迁移 20261214.001 入库。
+builder.Services.AddScoped<BlazorApp.Api.Features.Chat.ChatAccountReader>();
+builder.Services.AddScoped<
+    BlazorApp.Api.Features.Chat.IChatTokenVerifier,
+    BlazorApp.Api.Features.Chat.ChatTokenVerifier
+>();
+builder.Services.AddScoped<
+    BlazorApp.Api.Features.Chat.IChatDirectoryService,
+    BlazorApp.Api.Features.Chat.ChatDirectoryService
+>();
+builder.Services.AddScoped<
+    BlazorApp.Api.Features.Chat.IChatOnShiftService,
+    BlazorApp.Api.Features.Chat.ChatOnShiftService
+>();
+builder.Services.AddScoped<
+    BlazorApp.Api.Features.Chat.IChatPushService,
+    BlazorApp.Api.Features.Chat.ChatPushService
+>();
+// 打卡变化通知：配置节 ChatService 的 BaseUrl 和 InternalKey 都配了才发，默认不发。
+// 总时限 5 秒、不跟随重定向（请求带共享密钥，不能被带到别的地址）。
+builder.Services.Configure<BlazorApp.Api.Features.Chat.ChatServiceOptions>(
+    builder.Configuration.GetSection(BlazorApp.Api.Features.Chat.ChatServiceOptions.SectionName)
+);
+builder.Services.AddHttpClient(
+        BlazorApp.Api.Features.Chat.ChatPunchChangeNotifier.HttpClientName,
+        client => client.Timeout = TimeSpan.FromSeconds(5)
+    )
+    .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
+builder.Services.AddSingleton<BlazorApp.Api.Features.Chat.ChatPunchChangeNotifier>();
+builder.Services.AddSingleton<BlazorApp.Api.Features.Chat.IChatPunchChangeNotifier>(sp =>
+    sp.GetRequiredService<BlazorApp.Api.Features.Chat.ChatPunchChangeNotifier>());
+builder.Services.AddHostedService(sp =>
+    sp.GetRequiredService<BlazorApp.Api.Features.Chat.ChatPunchChangeNotifier>());
+// 打卡卡片：地址和密钥同上，另外要把 ChatService:PunchCardsEnabled 打开才发，默认不发。
+builder.Services.AddSingleton<BlazorApp.Api.Features.Chat.ChatPunchCardSender>();
+builder.Services.AddSingleton<BlazorApp.Api.Features.Chat.IChatPunchCardSender>(sp =>
+    sp.GetRequiredService<BlazorApp.Api.Features.Chat.ChatPunchCardSender>());
+builder.Services.AddHostedService(sp =>
+    sp.GetRequiredService<BlazorApp.Api.Features.Chat.ChatPunchCardSender>());
+builder.Services.AddHostedService<BlazorApp.Api.Services.Background.AttendanceNotClockedInWorker>();
+// 排班同步到门店群顶上那一行：地址和密钥同上，另外要把 ChatService:RosterPinEnabled 打开才发，默认不发。
+builder.Services.AddSingleton<BlazorApp.Api.Features.Chat.ChatRosterPinSender>();
+builder.Services.AddSingleton<BlazorApp.Api.Features.Chat.IChatRosterPinSender>(sp =>
+    sp.GetRequiredService<BlazorApp.Api.Features.Chat.ChatRosterPinSender>());
+builder.Services.AddHostedService(sp =>
+    sp.GetRequiredService<BlazorApp.Api.Features.Chat.ChatRosterPinSender>());
 // 扫码打包（分店 + 总仓）：装箱、封箱、组托盘、去向、店间调货发出与扫码签收、商品位置查询（移动端和 Web 共用）。
 builder.Services.AddScoped<
     BlazorApp.Api.Features.Packing.IPackingAccessService,
@@ -1136,6 +1319,10 @@ builder.Services.AddScoped<
 >();
 builder.Services.AddScoped<
     BlazorApp.Api.Features.Notifications.INotificationPublisher,
+    BlazorApp.Api.Features.Notifications.NotificationPublisher
+>();
+builder.Services.AddScoped<
+    BlazorApp.Api.Features.Notifications.IPushOnlyNotificationPublisher,
     BlazorApp.Api.Features.Notifications.NotificationPublisher
 >();
 builder.Services.AddScoped<
@@ -1263,7 +1450,26 @@ builder.Services.AddScoped<
     BlazorApp.Api.Features.FaceMatch.IFaceThumbnailService,
     BlazorApp.Api.Features.FaceMatch.FaceThumbnailService
 >();
+builder.Services.AddScoped<BlazorApp.Api.Features.FaceMatch.FaceHitAlerts>();
 builder.Services.AddScoped<BlazorApp.Api.Features.FaceMatch.FaceMatchMaintenance>();
+// 本地人脸特征库同步（docs/plans/2026-12-03-face-match-aws-self-hosted.md）：把名单库 / 员工库定期核对到人脸接收服务本机。
+// 没配 FaceMatch:Local:BaseUrl 与 AdminKey 时不发任何请求。请求带签名、不跟随重定向；放一个人要在对端算特征，时限两分钟。
+builder.Services.AddHttpClient(
+        BlazorApp.Api.Features.FaceMatch.FaceLocalLibraryClient.HttpClientName,
+        client => client.Timeout = BlazorApp.Api.Features.FaceMatch.FaceLocalLibraryClient.RequestTimeout
+    )
+    .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
+// 同步请求的地址里带人员编号、每分钟一轮：HttpClient 默认的逐请求 Information 日志只留 Warning 及以上（理由见常量注释）。
+builder.Logging.AddFilter(
+    BlazorApp.Api.Features.FaceMatch.FaceLocalLibraryClient.HttpClientLogCategory,
+    LogLevel.Warning
+);
+builder.Services.AddSingleton<
+    BlazorApp.Api.Features.FaceMatch.IFaceLocalLibraryClient,
+    BlazorApp.Api.Features.FaceMatch.FaceLocalLibraryClient
+>();
+builder.Services.AddSingleton<BlazorApp.Api.Features.FaceMatch.FaceLocalLibrarySyncState>();
+builder.Services.AddScoped<BlazorApp.Api.Features.FaceMatch.FaceLocalLibrarySync>();
 // 门店分时客流投影（FaceTrafficBucket → FaceTrafficHourly，迁移 20261016.001-face-traffic-hourly）：由 FaceMatchBackgroundService 任务⑧每 10 分钟驱动。
 builder.Services.AddScoped<BlazorApp.Api.Features.FaceMatch.FaceTrafficHourlyProjector>();
 builder.Services.AddScoped<BlazorApp.Api.Features.FaceMatch.FaceHitNotifier>();
@@ -1447,7 +1653,7 @@ builder.Services.AddScoped<BlazorApp.Api.Features.PromoPosters.IPromoPosterServi
 builder.Services.AddScoped<IAustralianPublicHolidayProvider, AustralianPublicHolidayProvider>();
 builder.Services.AddScoped<IAttendancePublicHolidaySyncService, AttendancePublicHolidaySyncService>();
 builder.Services.AddScoped<IAttendanceReactService, AttendanceReactService>();
-// 午夜自动下班：按门店时区 00:00 为未闭合班段补系统下班卡（AttendanceSettings.AutoClockOutAtMidnight 可关）。
+// 考勤日收尾：门店时区过了 00:00 后生成漏下班审核、迟到早退记录、整周补工时；不再补系统下班卡。
 // 配置节 AttendanceAutoClockOut（Enabled / IntervalMinutes）。依赖迁移 20261026.001 的新列。
 builder.Services.AddHostedService<BlazorApp.Api.Services.Background.AttendanceAutoClockOutWorker>();
 // 考勤审批推送（N3-c）：审批人解析按审批接口的真实授权口径，通知器负责提交 / 结果 / 失效撤回；
@@ -1456,6 +1662,10 @@ builder.Services.AddScoped<IAttendanceApproverResolver, AttendanceApproverResolv
 builder.Services.AddScoped<IAttendanceApprovalNotifier, AttendanceApprovalNotifier>();
 builder.Services.AddScoped<ISeasonalCardRemainingReactService, SeasonalCardRemainingReactService>();
 builder.Services.AddScoped<ISeasonalCardStatsReactService, SeasonalCardStatsReactService>();
+// 贺卡填报任务：后台发任务，店长 App 弹窗去填；截止前 3 天、前 1 天自动提醒（SeasonalCards:TaskReminderEnabled 可关）。依赖迁移 20261231.002 的新表。
+builder.Services.AddScoped<ISeasonalCardTaskReactService, SeasonalCardTaskReactService>();
+builder.Services.AddScoped<SeasonalCardTaskNotifier>();
+builder.Services.AddHostedService<BlazorApp.Api.Services.Background.SeasonalCardTaskReminderWorker>();
 builder.Services.AddScoped<IPDACartToOrderService, PDACartToOrderService>();
 builder.Services.AddScoped<IPDAWarehouseOrderService, PDAWarehouseOrderService>();
 builder.Services.AddScoped<IPosmSalesOrderReactService, PosmSalesOrderReactService>();
@@ -1464,10 +1674,22 @@ builder.Services.AddScoped<IStoreVoucherReactService, StoreVoucherReactService>(
 builder.Services.AddScoped<IDeviceRegistrationReactService, DeviceRegistrationReactService>();
 builder.Services.AddScoped<DeviceActivationCodeManagementService>();
 builder.Services.AddScoped<IAttendancePosDeviceStatusProvider, AttendancePosDeviceStatusProvider>();
+// 大屏收银 App 内订货助手：设备登记核对 + 设备级扩展令牌签发。
+builder.Services.AddScoped<
+    BlazorApp.Api.Services.React.IBrowserExtensionPosDeviceDirectory,
+    BlazorApp.Api.Services.React.BrowserExtensionPosDeviceDirectory
+>();
+builder.Services.AddSingleton<
+    BlazorApp.Api.Services.React.IBrowserExtensionPosDeviceTokenIssuer,
+    BlazorApp.Api.Services.React.BrowserExtensionPosDeviceTokenIssuer
+>();
 builder.Services.AddScoped<ITaxInvoiceService, TaxInvoiceService>();
 // POS 订单在线小票：员工生成分享链接（迁移 20261030.005 建表，须先于本版本上线）、客人免登录只读打开。
 builder.Services.Configure<BlazorApp.Api.Features.PosReceipts.PosReceiptOptions>(
     builder.Configuration.GetSection(BlazorApp.Api.Features.PosReceipts.PosReceiptOptions.SectionName));
+// 收银机随订单上传登记的顾客小票令牌（客显二维码）：公开小票接口查不到员工链接时回退查它。
+builder.Services.AddScoped<BlazorApp.Api.Features.PosReceipts.IPosReceiptDeviceLinkStore, BlazorApp.Api.Features.PosReceipts.PosmReceiptDeviceLinkStore>();
+builder.Services.AddScoped<BlazorApp.Api.Features.PosReceipts.IPosOrderCashSettlementStore, BlazorApp.Api.Features.PosReceipts.PosmOrderCashSettlementStore>();
 builder.Services.AddScoped<BlazorApp.Api.Features.PosReceipts.IPosReceiptService, BlazorApp.Api.Features.PosReceipts.PosReceiptService>();
 builder.Services.AddScoped<ISalesDashboardReactService, SalesDashboardReactService>();
 builder.Services.AddScoped<IMonthlyStoreDailySalesReactService, MonthlyStoreDailySalesReactService>();
@@ -1484,6 +1706,30 @@ builder.Services.AddScoped<BlazorApp.Api.Services.StoreCash.IPosCashMovementSour
 builder.Services.AddScoped<BlazorApp.Api.Services.StoreCash.IStoreCashService, BlazorApp.Api.Services.StoreCash.StoreCashService>();
 // 收银端设置下发（管理侧）：全局 / 门店 / 设备三层已设置值、修改记录、设备应用情况。
 builder.Services.AddScoped<BlazorApp.Api.Services.PosSettings.IPosSettingsService, BlazorApp.Api.Services.PosSettings.PosSettingsService>();
+// 收银屏消息（员工 App 管理侧）：给门店收银设备发文字 / 图片、看回执、撤回。表由迁移 20261209.001-pos-screen-message 创建。
+builder.Services.AddScoped<BlazorApp.Api.Services.PosMessages.IPosMessageService, BlazorApp.Api.Services.PosMessages.PosMessageService>();
+// 收银屏消息被确认后推送给发送人：后台扫「已确认、还没通知」的回执，经通知平台发布（事务之外）；没迁移时安静跳过。
+// 配置节 PosMessageAckNotifications（Enabled / IntervalSeconds）。
+builder.Services.AddScoped<BlazorApp.Api.Services.PosMessages.PosMessageAckNotifier>();
+builder.Services.AddHostedService<BlazorApp.Api.Services.PosMessages.PosMessageAckNotificationWorker>();
+// 员工 App 邮件：App → 主后台 → 公司邮件服务器（IMAP 收 / SMTP 发），邮件仍留在原邮箱。表由迁移 20261216.002-mail-accounts 创建。
+// 配置节 Mail（Enabled / Host / 限额），密码用独立 purpose 的 DataProtection 加密。
+builder.Services.Configure<BlazorApp.Api.Features.Mail.MailOptions>(builder.Configuration.GetSection(BlazorApp.Api.Features.Mail.MailOptions.SectionName));
+builder.Services.AddSingleton<BlazorApp.Api.Features.Mail.IMailPasswordProtector, BlazorApp.Api.Features.Mail.MailPasswordProtector>();
+builder.Services.AddSingleton<BlazorApp.Api.Features.Mail.IMailGateway, BlazorApp.Api.Features.Mail.MailKitGateway>();
+builder.Services.AddScoped<BlazorApp.Api.Features.Mail.IMailService, BlazorApp.Api.Features.Mail.MailService>();
+// 邮件中英翻译（Claude 官方接口，配置节 Mail:Translation，默认关着）。每次最多等多久由服务自己管，这里的超时只是兜底；
+// 次数放内存里，全进程共用一份。
+builder.Services.AddSingleton(services => new BlazorApp.Chat.Translation.TranslationLimits(
+    services.GetRequiredService<Microsoft.Extensions.Options.IOptions<BlazorApp.Api.Features.Mail.MailOptions>>().Value.Translation.DailyLimit,
+    services.GetRequiredService<TimeProvider>()));
+builder.Services.AddHttpClient<BlazorApp.Api.Features.Mail.IMailTranslationService, BlazorApp.Api.Features.Mail.MailTranslationService>(
+        client => client.Timeout = TimeSpan.FromSeconds(30))
+    .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
+    {
+        AllowAutoRedirect = false,
+        PooledConnectionLifetime = TimeSpan.FromMinutes(5),
+    });
 // 收银端小额支出 → 后台现金支出（类别 Purchase），每 2 分钟增量同步。
 builder.Services.AddHostedService<BlazorApp.Api.Services.StoreCash.PosPaidOutExpenseSyncBackgroundService>();
 builder.Services.AddScoped<ISalesDashboardCacheWarmer, SalesDashboardCacheWarmer>();

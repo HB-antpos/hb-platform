@@ -254,7 +254,7 @@ internal sealed partial class PackingService
 
                 var now = UtcNow();
                 carton.Status = PackCartonStatuses.Voided;
-                carton.UpdatedAtUtc = now;
+                MarkUpdated(carton, op, now);
                 await _db.Updateable(carton).ExecuteCommandAsync();
                 await AddEventAsync(PackTargetTypes.Carton, carton.CartonGUID, PackEventActions.Voided, "提交拣货时自动作废空箱", op, now);
                 voided++;
@@ -298,7 +298,7 @@ internal sealed partial class PackingService
                     .ExecuteCommandAsync();
             }
 
-            await TouchCartonAsync(carton, now);
+            await TouchCartonAsync(carton, op, now);
             return;
         }
 

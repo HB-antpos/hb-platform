@@ -1,0 +1,1185 @@
+{
+  "title": "设备管家",
+  "status": {
+    "revoked": "已吊销",
+    "neverReported": "未上报",
+    "stale": "失联",
+    "notOwner": "不再受管",
+    "attention": "需处理",
+    "healthy": "正常"
+  },
+  "statusHint": {
+    "revoked": "这台平板的凭据已失效，取不到策略，也下不了安装包。",
+    "neverReported": "已登记，但还没有收到过上报。",
+    "stale": "超过 24 小时没有上报。平板可能关机、断网，或管家被停用。",
+    "notOwner": "管家上报它已不是这台平板的设备所有者，策略和静默安装都不再生效。",
+    "attention": "有应用装不上、平板上报策略有问题，或者锁机、收银端登记需要处理。打开详情看原因。",
+    "healthy": "按时上报，应用都已到位或正在安装。"
+  },
+  "policyVersion": "第 {{version}} 版",
+  "policyLag": "落后",
+  "policyLagHint": "总部当前是第 {{current}} 版，这台平板还在用第 {{applied}} 版。",
+  "age": {
+    "never": "从未",
+    "justNow": "刚刚",
+    "minutes": "{{count}} 分钟前",
+    "hours": "{{count}} 小时前",
+    "days": "{{count}} 天前"
+  },
+  "app": {
+    "unmanaged": "未纳管",
+    "notInstalled": "未安装",
+    "failed": "安装失败",
+    "pending": "待安装",
+    "waitingWindow": "等升级时间段",
+    "waitingWindowHint": "新版本会在 {{window}} 之间安装（平板本机时间）",
+    "waitingWindowHintNoWindow": "新版本会在升级时间段内安装",
+    "failuresHint": "已连续失败 {{count}} 次"
+  },
+  "outcome": {
+    "SUCCESS": "安装成功",
+    "IN_FLIGHT": "正在安装",
+    "DOWNLOAD_FAILED": "下载失败",
+    "ARTIFACT_REJECTED": "安装包校验没通过",
+    "BLOCKED_BY_VERIFIER": "被系统应用验证拦下",
+    "TIMED_OUT": "安装一直没有结果",
+    "NEEDS_USER_ACTION": "系统要求人工确认",
+    "INSTALL_FAILED": "安装失败",
+    "UNINSTALL_FAILED": "卸载失败",
+    "unknown": "其他结果"
+  },
+  "lockReset": {
+    "title": "锁屏密码",
+    "action": "重置锁屏密码",
+    "ability": "远程重置",
+    "ready": "可以。下达后平板下次同步时清空锁屏密码。",
+    "blocked": {
+      "revoked": "这台平板已吊销，取不到指令。",
+      "lostMode": "这台平板在丢失模式中，请用「已找回」解除。",
+      "pending": "已经下达过，正在等平板执行。",
+      "agentTooOld": "还不行：平板没有上报过重置准备情况（管家版本太旧，或还没有上报过）。",
+      "tokenInactive": "还不行：要先有人用现在的密码把这台平板解锁一次，之后才能远程重置。"
+    },
+    "latest": "最近一次重置",
+    "none": "还没有重置过",
+    "requestedLine": "{{by}} 于 {{at}} 下达",
+    "stage": {
+      "waiting": "等平板取走",
+      "delivered": "平板已取走",
+      "done": "已清空",
+      "failed": "没有成功",
+      "unsupported": "平板不支持",
+      "unknown": "结果不明",
+      "expired": "已过期",
+      "cancelled": "已取消"
+    },
+    "stageHint": {
+      "pending": "平板约 15 分钟同步一次，重启后不用解锁也会同步。到 {{at}} 还没被取走就作废。",
+      "done": "{{at}} 平板报告已清空，现在不用密码就能进入。请提醒门店重新设置密码。",
+      "failed": "{{at}} 平板报告没有成功，密码没有变。",
+      "unsupported": "{{at}} 平板上的管家不认识这条指令，需要先升级管家。",
+      "unknown": "平板没有报回这一条的结果，做没做成不确定，请向门店确认。",
+      "expired": "平板一直没来取，指令已作废。平板联网后可以重新下达。",
+      "cancelled": "这条指令被取消了，没有执行。"
+    },
+    "reasonLine": "原因：{{reason}}",
+    "reason": {
+      "NO_TOKEN": "平板上没有重置令牌",
+      "TOKEN_NOT_ACTIVE": "重置令牌还没生效（需要先用现有密码解锁一次）",
+      "REJECTED_BY_SYSTEM": "安卓系统拒绝了这次重置",
+      "RESULT_NOT_REPORTED": "平板没有报回结果"
+    },
+    "confirmTitle": "清空这台平板的锁屏密码？",
+    "confirmContent": "{{store}} 的这台平板（{{device}}）会在下次同步时清空锁屏密码，之后任何人不用密码就能进入。",
+    "confirmNote": "只在门店确实忘记密码时使用。约 15 分钟内生效；让门店重启平板可以更快。清空后请提醒门店马上重新设置密码。",
+    "confirmOk": "清空密码",
+    "success": "已下达，平板下次同步时执行",
+    "failed": "下达失败，请稍后重试"
+  },
+  "errors": {
+    "DEVICE_AGENT_INVALID_REQUEST": "提交的内容不完整或格式不对，请检查后重试",
+    "DEVICE_AGENT_STORE_NOT_FOUND": "找不到这个门店，请刷新页面后重新选择",
+    "DEVICE_AGENT_DEVICE_NOT_FOUND": "找不到这台平板，列表可能已变化，请刷新",
+    "DEVICE_AGENT_DEVICE_REVOKED": "这台平板已被吊销，不能再对它操作",
+    "DEVICE_AGENT_POLICY_SAVE_FAILED": "策略保存失败，请稍后重试",
+    "DEVICE_AGENT_LOCK_RESET_UNAVAILABLE": "这台平板现在还不能远程重置：需要先用现有密码解锁一次，或升级管家",
+    "DEVICE_AGENT_COMMAND_PENDING": "已经下达过，正在等平板执行",
+    "DEVICE_AGENT_FIND_DEVICE_UNAVAILABLE": "这台平板现在还不能查找：策略没覆盖它，或管家还没开始上报",
+    "DEVICE_AGENT_PHOTO_UNAVAILABLE": "这台平板现在还不能拍照：不在拍照范围、管家太旧或还没同步到新策略、相机权限没授上，或相机被停用",
+    "DEVICE_AGENT_PHOTO_QUOTA_EXCEEDED": "这台平板 24 小时内的拍照次数已经用完，到时间后才能再拍",
+    "DEVICE_AGENT_PHOTO_STORAGE_UNAVAILABLE": "照片存储暂时不可用（服务器没配置好或读不出来），请稍后重试或联系管理员",
+    "DEVICE_AGENT_PHOTO_NOT_FOUND": "照片已删除、已过期或不存在，请刷新",
+    "DEVICE_AGENT_PHOTO_HELD": "这张照片在保全中，要先取消保全才能删除",
+    "DEVICE_AGENT_KIOSK_OVERRIDE_SAVE_FAILED": "本机锁机设置保存失败，请稍后重试",
+    "DEVICE_AGENT_LOST_MODE_UNAVAILABLE": "这台平板现在不能标记丢失，请刷新后查看原因",
+    "DEVICE_AGENT_LOST_MODE_ACTIVE": "这台平板在丢失模式中，请用「已找回」解除",
+    "DEVICE_AGENT_LOST_CASE_NOT_FOUND": "找不到这个丢失案件",
+    "DEVICE_AGENT_LOST_CASE_STATE": "案件状态已变，请刷新后再试",
+    "DEVICE_AGENT_LOST_PIN_UNAVAILABLE": "这个案件的解锁 PIN 已清除或无法读取",
+    "DEVICE_AGENT_LOST_AUTO_PHOTO_UNAVAILABLE": "这个案件现在不能自动拍照",
+    "DEVICE_AGENT_LOST_SAVE_FAILED": "保存失败，请稍后再试"
+  },
+  "kiosk": {
+    "lostPaused": "丢失中，不锁机",
+    "lostPausedHint": "平板在丢失模式中，暂时不进锁机，这不是故障。解除后按策略锁上。",
+    "state": {
+      "OFF": "未锁",
+      "LOCKED": "已锁",
+      "GRACE": "登记宽限期",
+      "PENDING_HOME": "等回主屏",
+      "MAINTENANCE": "维护中",
+      "SUSPENDED": "已临时解除",
+      "SELF_RELEASED": "已自动解除",
+      "BLOCKED": "锁不上",
+      "FAILED": "出错"
+    },
+    "stateHint": {
+      "OFF": "策略没要求锁，平板也没锁。",
+      "LOCKED": "按策略锁着。",
+      "GRACE": "策略要求锁，但还在新登记后的宽限期内。",
+      "PENDING_HOME": "已准备好，等下一次回到主屏或重启时锁上。",
+      "MAINTENANCE": "店里凭应答码进了维护模式，锁不退，到点自动收回。",
+      "SUSPENDED": "店里凭应答码解除了锁机，最长 24 小时后自动恢复；要提前恢复，改动并保存一次策略，平板下一次同步就会锁上。",
+      "SELF_RELEASED": "桌面页连续崩溃，管家自动解除了锁机，要等策略版本变化才会再试。",
+      "BLOCKED": "策略要求锁，但前置检查没过（例如收银 App 没装上、不是设备所有者），所以没锁。",
+      "FAILED": "调用系统接口失败，没锁上。"
+    },
+    "attention": {
+      "STATE": "这个状态需要有人看一下原因",
+      "PENDING_TOO_LONG": "等回主屏已超过 24 小时",
+      "MAINTENANCE_EXPIRED": "维护模式已到期，还没收回",
+      "RUSTDESK_ACCESSIBILITY_OFF": "锁着时公司版 RustDesk 的无障碍被关了，远程只能看、不能点"
+    }
+  },
+  "unlock": {
+    "title": "生成锁机应答码",
+    "device": "平板",
+    "intro": "店员在平板桌面页长按「总部解锁」（旧版显示「管理员解锁」）后，屏幕上会显示一串 8 位口令。先确认来电的是这家门店的人，再把口令填在下面、选好要做什么，把生成的应答码念给店员在平板上输入。",
+    "revokedNote": "这台平板已经吊销。它如果还锁着、又连不上总部，仍然可以用应答码解开。",
+    "challenge": "平板上显示的口令",
+    "challengePlaceholder": "例如 ABCD2345",
+    "challengeRequired": "请输入平板上显示的口令",
+    "challengeInvalid": "口令是 8 位字母和数字，不含 0、1、I、O。请让店员再念一遍",
+    "action": "要做什么",
+    "actions": {
+      "maintenance15": "维护模式 15 分钟",
+      "maintenance60": "维护模式 1 小时",
+      "maintenance240": "维护模式 4 小时",
+      "suspend": "解除锁机"
+    },
+    "actionHints": {
+      "maintenance": "锁不退，临时放行维护名单里的应用；到点自动收回，届时这些应用里开着的界面会被关掉。",
+      "suspend": "完全退出锁机，最长 24 小时后自动恢复；总部改动并保存策略后，平板下一次同步就提前恢复。只在平板离线、又必须用名单外的东西时用。"
+    },
+    "actionRequired": "请选择要做什么",
+    "generate": "生成应答码",
+    "codeTitle": "应答码",
+    "codeFor": "口令 {{challenge}} · {{action}}",
+    "codeHint": "把这 8 位数字念给店员，在平板上输入。应答码只对这个口令和这个动作有效；平板上的口令 10 分钟内有效，用一次就换。",
+    "again": "再生成一个",
+    "done": "完成",
+    "failed": "应答码生成失败，请稍后重试",
+    "invalidRequest": "口令或动作不对，请核对后重试"
+  },
+  "findDevice": {
+    "title": "查找设备",
+    "ability": "能否查找",
+    "status": {
+      "ready": "可以。立即定位、响铃都能下。",
+      "readyNoPermission": "平板这边可以查找，但你的账号没有「查找受管平板」权限，不能下指令。",
+      "revoked": "这台平板已吊销，取不到指令。",
+      "notInScope": "策略的「查找设备」没有覆盖这台平板。要用请到「策略」页打开「查找设备」，并选上这家门店。",
+      "waitingReport": "策略已经覆盖，等平板下一次同步（最长 15 分钟）后开始上报。一直没上报的话，多半是管家版本太旧，要先升级管家。",
+      "unavailable": "主后台说现在不能对这台平板下指令，请点刷新后再试。"
+    },
+    "delivery": "指令送达",
+    "deliveryInstant": "指令几秒内送达",
+    "deliveryNextSync": "指令要等下一轮同步，最长 15 分钟",
+    "wakeChannelLine": "唤醒通道：{{state}}，最近一次连通 {{at}}",
+    "wakeChannel": {
+      "CONNECTED": "已连上",
+      "BACKOFF": "出错，正在重试",
+      "OFF": "没开"
+    },
+    "dnd": "勿扰",
+    "dndSilentWarning": "平板开着完全静音，响铃可能听不到",
+    "dndValue": {
+      "OFF": "关",
+      "PRIORITY": "仅限优先事项（响铃能穿透）",
+      "ALARMS": "仅限闹钟（响铃能穿透）",
+      "NONE": "完全静音",
+      "UNKNOWN": "读不到"
+    },
+    "media": {
+      "label": "媒体音量",
+      "silent": "静音，收银提示音听不到",
+      "notReported": "平板没有上报音量（旧版管家不会报）",
+      "outputLine": "从{{outputs}}出声",
+      "output": {
+        "SPEAKER": "平板喇叭",
+        "HDMI": "外接屏（HDMI）",
+        "BLUETOOTH": "蓝牙设备",
+        "WIRED": "有线耳机或音箱",
+        "USB": "USB 音频设备",
+        "OTHER": "其他设备"
+      }
+    },
+    "ringLabel": "响铃",
+    "notReported": "平板还没有上报",
+    "ring": {
+      "never": "还没响过",
+      "ringing": "正在响铃",
+      "startedAt": "{{at}} 开始",
+      "lastLine": "最近一次 {{at}} 响起，{{endedBy}}",
+      "endedBy": {
+        "TIMEOUT": "响满 60 秒自动停止",
+        "LOCAL_STOP": "店里按了停止",
+        "REMOTE_STOP": "总部停止",
+        "ERROR": "出错中断"
+      }
+    },
+    "latest": "最近一次指令",
+    "none": "还没有下过查找指令",
+    "refreshHint": "重新读取指令状态、响铃状态和位置记录",
+    "pendingHint": "上一条同类指令还在等平板执行",
+    "actions": {
+      "locate": "立即定位",
+      "ring": "响铃",
+      "stop_ring": "停止响铃"
+    },
+    "success": {
+      "locate": "已下达立即定位。平板取到新位置后随同步上报，稍后点刷新查看。",
+      "ring": "已下达响铃",
+      "stop_ring": "已下达停止响铃"
+    },
+    "failed": "下达失败，请稍后重试",
+    "requestedLine": "{{by}} 于 {{at}} 下达",
+    "stage": {
+      "waiting": "等平板取走",
+      "delivered": "平板已取走",
+      "done": "已执行",
+      "failed": "失败",
+      "unsupported": "平板不支持",
+      "unknown": "结果不明",
+      "expired": "已过期",
+      "cancelled": "已取消"
+    },
+    "stageHint": {
+      "waiting": "唤醒通道连着时几秒内送达，否则等下一轮同步（最长 15 分钟）。到 {{at}} 还没被取走就作废。",
+      "delivered": "平板已取走，等它报回结果。",
+      "done": "{{at}} 平板报告已执行。",
+      "failed": "{{at}} 平板报告没有成功。",
+      "unsupported": "{{at}} 平板上的管家不认识这条指令，需要先升级管家。",
+      "unknown": "平板没有报回这一条的结果，做没做成不确定。",
+      "expired": "平板一直没来取，指令已作废。平板联网后可以重新下达。",
+      "cancelled": "还没被平板取走，就被后来的「停止响铃」取消了。"
+    },
+    "resultLine": "结果：{{detail}}",
+    "resultDetail": {
+      "STARTED": "已开始响铃",
+      "STOPPED": "已停止响铃",
+      "NOT_RINGING": "平板当时没在响",
+      "NO_FIX": "没取到位置（室内信号弱，或附近没有可用的定位来源）",
+      "LOCATION_OFF": "平板的系统定位关着",
+      "PERMISSION_DENIED": "管家没有定位权限",
+      "AUDIO_ERROR": "放不出声音（音频被占用或出错）",
+      "DISABLED": "平板上的查找设备还没打开（新策略可能还没同步到平板）",
+      "NOT_UNLOCKED": "平板重启后还没解锁过，解锁一次之后才能定位和响铃",
+      "RESULT_NOT_REPORTED": "平板没有报回结果",
+      "CANCELLED_BY_STOP_RING": "已被「停止响铃」撤回"
+    },
+    "ringConfirmTitle": "让这台平板响铃？",
+    "ringConfirmOk": "响铃",
+    "ringConfirmContent": "将对 {{store}} 的这台平板（{{device}}）远程响铃。",
+    "ringConfirmCashier": "平板会以最大音量响 60 秒并弹出全屏页，会盖住正在进行的收银。",
+    "ringConfirmStop": "店里在平板上点「找到了，停止」，或在这里点「停止响铃」，都能停下。",
+    "ringConfirmInstant": "唤醒通道连着，几秒内就会响。",
+    "ringConfirmNextSync": "唤醒通道没连上，要等平板下一轮同步才会响（最长 15 分钟）；10 分钟内没被取走就作废。",
+    "location": {
+      "title": "位置",
+      "daysLabel": "查看多少天的记录",
+      "daysOptions": {
+        "1": "最近 1 天",
+        "7": "最近 7 天",
+        "30": "最近 30 天",
+        "90": "最近 90 天"
+      },
+      "loadFailed": "位置记录加载失败，请稍后重试",
+      "latestAt": "最新一条",
+      "position": "坐标",
+      "accuracyValue": "精度约 {{meters}} 米",
+      "stale": "旧位置",
+      "staleHint": "这一轮没取到新位置，报的是系统缓存的旧位置，时间是缓存里的时间。",
+      "noCoordinates": "没有坐标",
+      "lastKnown": "最后已知坐标",
+      "lastKnownValue": "{{at}}：{{latitude}}, {{longitude}}",
+      "provider": "定位来源",
+      "battery": "电量",
+      "batteryValue": "{{percent}}%",
+      "batteryCharging": "{{percent}}%（充电中）",
+      "wifi": "Wi-Fi",
+      "wifiNone": "没连 Wi-Fi",
+      "clientIp": "公网 IP",
+      "lastHeartbeat": "最近一次上报",
+      "reason": {
+        "periodic": "定时上报",
+        "locate": "立即定位",
+        "lost": "丢失模式"
+      },
+      "error": {
+        "PERMISSION_DENIED": "管家没有定位权限，取不到坐标。",
+        "LOCATION_OFF": "平板的系统定位关着，取不到坐标。",
+        "NO_FIX": "平板这次没取到位置（室内信号弱，或附近没有可用的定位来源）。",
+        "other": "取不到坐标（原因：{{code}}）。"
+      },
+      "noCoordinatesTitle": "这段时间的记录都没有坐标，地图画不出来",
+      "noCoordinatesUnknown": "平板没有说明原因。Wi-Fi 名称和公网 IP 仍然可以帮助判断它在哪里。",
+      "empty": "最近 {{days}} 天没有位置记录",
+      "emptyHint": "平板开始上报后，每 15 分钟同步时报一次；位置变了、换了 Wi-Fi 或公网 IP、或满 1 小时才记一条。可以点「立即定位」，过一会儿再刷新。",
+      "showMap": "显示地图",
+      "showMapHint": "地图底图来自 OpenStreetMap，点了才加载。",
+      "mapAria": "平板位置地图",
+      "mapLoadFailed": "地图加载失败，可以先看下面的坐标和列表。",
+      "mapTileLoadFailed": "地图底图加载失败，可能显示不全。",
+      "columns": {
+        "time": "时间",
+        "position": "坐标与精度",
+        "network": "Wi-Fi / 公网 IP",
+        "battery": "电量"
+      }
+    }
+  },
+  "columns": {
+    "cashier": "收银 App",
+    "rustdesk": "RustDesk",
+    "agent": "管家版本"
+  },
+  "register": {
+    "notReported": "收银端还没报上来",
+    "openHint": "打开「设备管理」并按这个 ID 搜好",
+    "reportedAt": "收银 App {{time}} 报给管家",
+    "card": {
+      "ONLINE": "收银在线",
+      "OFFLINE": "收银离线，上次在线 {{age}}",
+      "NEVER_ONLINE": "收银端还没连过后台",
+      "STORE_MISMATCH": "收银端门店不一致",
+      "DISABLED": "收银端已停用",
+      "LOCKED": "收银端已锁定",
+      "PENDING": "收银端还没确认",
+      "NOT_REGISTERED": "登记表里没有它",
+      "SUPERSEDED": "另一条更新的记录也在用",
+      "UNKNOWN": "登记状态暂时查不到",
+      "REVOKED": "吊销前最后一次报的"
+    },
+    "detail": {
+      "ONLINE": "收银在线，登记已启用",
+      "OFFLINE": "登记已启用。收银离线，上次在线 {{age}}。",
+      "NEVER_ONLINE": "登记已启用，但收银端还没连过后台。",
+      "STORE_MISMATCH": "收银端登记在 {{registerStore}} 店，平板在管家里是 {{deviceStore}} 店。哪边错了就改哪边：平板去网页端「改门店」，收银端在收银 App 里换店。",
+      "DISABLED": "登记已停用，这台收不了银。要恢复，到「设备管理」里启用它。如果刚换过店或重新注册过，收银员登录后约 15 分钟会更新成新的 ID。",
+      "LOCKED": "登记已锁定，这台收不了银。要恢复，到「设备管理」里启用它。",
+      "PENDING": "登记还没确认，这台收不了银。到「设备管理」里启用它。",
+      "NOT_REGISTERED": "登记表里没有这个收银端，这台收不了银。要在收银 App 里重新注册。",
+      "SUPERSEDED": "另一条更新的管家记录也在用它，以那条为准。多半是这台平板恢复出厂后重新开通过，旧记录可以吊销。",
+      "UNKNOWN": "登记状态暂时查不到，稍后刷新再看。",
+      "REVOKED": "管家记录已吊销，这是吊销前最后一次报的。",
+      "NO_HEARTBEAT": "还没报上来。管家登记后还没上报过。",
+      "APP_MISSING": "还没报上来。平板上没装收银 App。",
+      "APP_TOO_OLD": "还没报上来。收银 App 现在是 {{installed}}，{{minimum}} 起才会报。",
+      "NOT_REPORTED": "还没报上来。没注册收银端，或还没人登录收银。"
+    }
+  },
+  "detail": {
+    "reportedNote": "以下内容由平板上报，仅供排查参考。",
+    "register": "收银端 ID",
+    "store": "门店",
+    "model": "型号",
+    "serial": "序列号",
+    "android": "安卓版本",
+    "securityPatch": "安全补丁",
+    "agentVersion": "管家版本",
+    "deviceOwner": "设备所有者",
+    "yes": "是",
+    "no": "否",
+    "unknown": "未知",
+    "appliedPolicy": "已套用策略",
+    "enrolledAt": "登记时间",
+    "lastHeartbeat": "最近上报",
+    "revokedAt": "吊销时间",
+    "revokedBy": "吊销人",
+    "apps": "受管应用",
+    "problems": "平板上报的策略问题",
+    "noHeartbeat": "还没有收到过这台平板的上报。",
+    "noApps": "这次上报里没有受管应用的信息。"
+  },
+  "kioskDetail": {
+    "title": "锁机",
+    "state": "状态",
+    "notReported": "这台平板还没有上报锁机状态（管家版本太旧，或还没上报过）。",
+    "maintenanceUntil": "维护到期",
+    "lastChange": "最近一次变化",
+    "lastChangeReason": {
+      "POLICY": "按策略",
+      "UNLOCK_CODE": "应答码",
+      "MAINTENANCE_EXPIRED": "维护到期",
+      "SELF_RELEASE": "桌面页崩溃自救",
+      "UNAUTHORIZED": "被总部吊销",
+      "BOOT": "开机"
+    },
+    "detail": "原因",
+    "unlockAction": "生成应答码"
+  },
+  "kioskOverride": {
+    "title": "本机锁机设置",
+    "mode": {
+      "follow": "跟随策略",
+      "lock": "强制锁机",
+      "unlock": "强制不锁"
+    },
+    "modeHint": {
+      "follow": "按策略里锁机的门店范围决定：门店在范围里就锁，不在就不锁。",
+      "lock": "门店不在锁机范围里也锁；锁机内容（名单里的 App、最近任务等）沿用策略里锁机那一节。",
+      "unlock": "门店在锁机范围里也不锁。"
+    },
+    "tag": {
+      "lock": "本机强制锁机",
+      "unlock": "本机强制不锁"
+    },
+    "effective": "实际生效",
+    "effectiveValue": {
+      "locked": "锁",
+      "unlocked": "不锁"
+    },
+    "source": {
+      "policyOff": "策略里锁机总开关关着",
+      "store": "跟随策略，按门店",
+      "device": "本机强制"
+    },
+    "effectiveLine": "{{value}} · {{source}}",
+    "effectiveHint": "「实际生效」是按当前策略和本机设置，总部要求这台平板锁不锁；平板此刻的情况看上面的「锁机状态」。",
+    "inactive": "本机设成了「{{mode}}」，但策略里锁机总开关关着，本机设置暂不起作用。",
+    "policyOffHint": "策略里锁机总开关现在关着，这个设置暂不起作用，总部打开总开关后才生效。",
+    "lastChange": "最近一次修改",
+    "lastChangeValue": "{{by}} · {{at}}",
+    "never": "没有改过，一直跟随策略。",
+    "note": "备注",
+    "revokedNote": "这台平板已经吊销，不能再改本机设置。",
+    "action": "修改本机锁机设置",
+    "sheet": {
+      "subtitle": "{{store}} · {{device}}",
+      "intro": "只对这一台平板生效。改了之后最长约 15 分钟（平板下一次同步）生效；店员在平板桌面页点「立即同步」则马上生效。",
+      "modeLabel": "设置为",
+      "current": "当前",
+      "noteLabel": "这次修改的备注（选填）",
+      "notePlaceholder": "例如：单独锁这台测试机",
+      "noteCount": "{{count}} / {{max}}",
+      "noteTooLong": "备注最多 {{max}} 个字",
+      "unchanged": "换一个设置，或填写和现在不同的备注，才能保存。",
+      "save": "保存"
+    },
+    "confirmTitle": "修改这台平板的锁机设置？",
+    "confirmContent": "{{store}} 的这台平板（{{device}}）：从「{{from}}」改为「{{to}}」。",
+    "confirmNoteOnly": "{{store}} 的这台平板（{{device}}）只改备注，锁机设置仍是「{{mode}}」。",
+    "confirmNoteLine": "备注：{{note}}",
+    "confirmEffect": {
+      "follow": "改回按策略里锁机的门店范围决定锁不锁，下一次同步（约 15 分钟内）生效。",
+      "lock": "这台平板会在约 15 分钟内锁上（店员在平板桌面页点「立即同步」则马上锁上）。店里要解开需要向总部要应答码。",
+      "unlock": "这台平板不再按门店锁：门店在锁机范围里也不锁。现在锁着的话，下一次同步（约 15 分钟内）解开。"
+    },
+    "confirmSuspended": "这台平板正在用应答码解除锁机：改成强制锁机不会提前结束解除，要等解除到期（最长 24 小时）或总部改动策略后才会锁上。",
+    "confirmSelfReleased": "这台平板的桌面页连续崩溃后自动解除了锁机：要等策略版本变化才会再锁，改本机设置不会让它马上锁上。",
+    "confirmOk": "保存",
+    "success": "已保存，平板下一次同步（最长约 15 分钟）生效",
+    "successNote": "备注已保存",
+    "failed": "本机锁机设置没有保存成功，请稍后重试",
+    "invalidRequest": "设置或备注不合规（备注最多 200 字），请检查后重试"
+  },
+  "states": {
+    "notAllowed": "你的账号没有「查看设备注册」权限，看不到受管平板。",
+    "loadFailed": "受管平板列表加载失败，请下拉刷新重试",
+    "empty": "还没有平板登记。登记新平板请到网页端「设备管家」生成开通码。",
+    "emptyFiltered": "没有符合条件的平板",
+    "notFound": "找不到这台平板，列表可能已变化，请返回刷新。",
+    "emptyBattery": "没有电池异常的平板",
+    "emptyLost": "没有丢失的平板",
+    "emptyCanEnroll": "还没有平板登记。点上面的「开通新平板」生成开通码。"
+  },
+  "webOnlyNote": "登记新平板、吊销、改门店请到网页端",
+  "webOnlyNoteCanEnroll": "吊销、改门店请到网页端",
+  "counts": {
+    "all": "全部",
+    "lost": "丢失",
+    "online": "在线",
+    "offline": "离线",
+    "locked": "锁机中",
+    "battery": "电池异常"
+  },
+  "filters": {
+    "allStores": "全部门店",
+    "storeSheetTitle": "选择门店",
+    "searchPlaceholder": "搜收银端 ID 或序列号"
+  },
+  "connectivity": {
+    "online": "在线 · {{age}}",
+    "offline": "离线 · {{age}}",
+    "neverReported": "未上报",
+    "revoked": "已吊销"
+  },
+  "card": {
+    "serial": "序列号 {{serial}}",
+    "enrolledOn": "{{date}} 登记",
+    "revokedOn": "{{date}} 吊销",
+    "agent": "管家 {{version}}",
+    "findInstant": "可查找 · 秒级送达",
+    "findReady": "可查找",
+    "findOff": "未开查找",
+    "findWaiting": "查找等上报",
+    "noKiosk": "锁机未上报"
+  },
+  "tabs": {
+    "find": "查找设备",
+    "status": "状态",
+    "battery": "电池",
+    "lock": "锁机",
+    "commands": "指令记录"
+  },
+  "find": {
+    "dndLine": "勿扰：{{value}}",
+    "mediaLine": "媒体音量：{{value}}",
+    "stop": "停止",
+    "navigate": "用地图 App 导航",
+    "navigateFailed": "打不开地图 App",
+    "track": "最近 {{days}} 天轨迹",
+    "hideTrack": "收起轨迹",
+    "noLocationPermission": "你的账号没有「查看受管平板位置」权限，看不到位置。",
+    "latestLine": "最新一条 {{at}}",
+    "attribution": "© OpenStreetMap",
+    "trackLimited": "只列最近 {{count}} 条",
+    "locationTitle": "位置",
+    "commandTitle": "远程指令"
+  },
+  "photo": {
+    "title": "远程拍照",
+    "action": "拍照",
+    "pendingHint": "上一条拍照指令还在等平板执行。",
+    "unavailable": {
+      "REVOKED": "这台平板已吊销，不能拍照。",
+      "NOT_IN_SCOPE": "不在拍照范围：策略的「查找设备」和其中的「远程拍照」要同时覆盖这家门店。",
+      "NOT_REPORTING": "管家太旧，或还没同步到打开拍照的新策略（最长 15 分钟）；平板重启后还没解锁过时也会这样。",
+      "PERMISSION_NOT_GRANTED": "管家的相机权限没授上（开通时可能选了不允许管理员代授传感器权限）。",
+      "CAMERA_DISABLED": "平板的相机被策略停用了。",
+      "NO_CAMERA": "这台平板没有摄像头。",
+      "other": "主后台说现在不能拍照，请点刷新后再试。"
+    },
+    "success": "已下达拍照。约 10 秒后点刷新查看。",
+    "failed": "拍照指令下达失败，请稍后重试",
+    "sheet": {
+      "subtitle": "{{store}} · {{device}}",
+      "intro": "前后摄像头各拍一张，约 10 秒后可看。平板上会出现相机指示点，拍完后会提示店员。",
+      "deliveryInstant": "唤醒通道连着，几秒内送达。",
+      "deliveryNextSync": "唤醒通道没连上，要等平板下一轮同步才会拍（最长 15 分钟）；30 分钟内没被取走就作废。",
+      "checking": "正在检查这台平板能不能拍…",
+      "precheckFailed": "检查失败，请稍后重试",
+      "retry": "重新检查",
+      "quota": "24 小时内还能拍 {{remaining}} 次（共 {{limit}} 次）",
+      "quotaExhausted": "24 小时内的 {{limit}} 次已经用完，{{at}} 后才能再拍",
+      "quotaExhaustedNoTime": "24 小时内的 {{limit}} 次已经用完",
+      "commandPending": "上一条拍照指令还在等平板执行，执行完才能再拍。",
+      "networkAway": "平板现在可能不在门店：没连门店常用的 Wi-Fi，也不在门店网络里。照片可能拍到下班的员工，NSW《职场监控法》第 16 条禁止，请先确认平板确实丢失或被盗。",
+      "networkUnknown": "无法判断平板是否在门店。",
+      "reason": "理由",
+      "note": "说明",
+      "notePlaceholder": "例如：最后一次见到平板的时间和地点、报警事件号",
+      "noteCount": "{{count}} / {{max}}",
+      "acknowledge": "我知道照片可能拍到员工或顾客，只用于查找这台平板。",
+      "errors": {
+        "reasonRequired": "请选一个理由",
+        "noteTooShort": "选「其它」时，说明至少 {{min}} 个字",
+        "noteTooLong": "说明最多 {{max}} 个字",
+        "acknowledgeRequired": "请先勾选上面的知情确认"
+      },
+      "submit": "拍照",
+      "noteOptional": "补充说明（选填）",
+      "noteRequiredHint": "选「其它」时请写明原因，至少 {{min}} 个字。"
+    },
+    "reasons": {
+      "NOT_FOUND_IN_STORE": "店内找不到",
+      "SUSPECTED_STOLEN": "疑似被盗或被带走",
+      "OTHER": "其它"
+    },
+    "lens": {
+      "front": "前摄",
+      "back": "后摄"
+    },
+    "lensStatus": {
+      "OK": "拍到了",
+      "CAMERA_IN_USE": "相机被占用",
+      "CAMERA_ERROR": "相机出错",
+      "TIMEOUT": "超时",
+      "NO_CAMERA": "没有这一朝向的镜头"
+    },
+    "failure": {
+      "DISABLED": "平板上的拍照还没打开（新策略可能还没同步到平板）",
+      "NOT_UNLOCKED": "平板重启后还没解锁过",
+      "PERMISSION_DENIED": "管家没有相机权限",
+      "CAMERA_DISABLED": "相机被策略停用",
+      "NO_CAMERA": "平板没有摄像头",
+      "FGS_NOT_ALLOWED": "系统不让管家在后台打开相机",
+      "BUSY": "上一次拍照还没结束",
+      "RESULT_NOT_REPORTED": "平板没有报回结果"
+    },
+    "lensLine": "{{lens}}：{{status}}",
+    "listSeparator": "；",
+    "unknownReason": "原因不明",
+    "latest": "最近一次拍照",
+    "none": "还没有拍过照片",
+    "requestedLine": "{{by}} 于 {{at}} 下达",
+    "phase": {
+      "waiting": "等平板取走",
+      "delivered": "平板正在拍照",
+      "uploaded": "已拍到 {{count}} 张",
+      "waitingUpload": "已拍到，等平板上传",
+      "partialUpload": "已传上来 {{uploaded}} / {{captured}} 张",
+      "failed": "拍照失败：{{reason}}",
+      "unsupported": "平板不支持拍照",
+      "expired": "已过期",
+      "unknown": "结果不明",
+      "cancelled": "已取消"
+    },
+    "stageHint": {
+      "waiting": "唤醒通道连着时几秒内送达，否则等下一轮同步（最长 15 分钟）。到 {{at}} 还没被取走就作废。",
+      "delivered": "平板已取走，正在拍。约 10 秒后点刷新查看。",
+      "waitingUpload": "平板报告已拍到，照片还没传上来；平板联网后会自动补传。",
+      "uploadedCanView": "在下面「远程照片」里查看。",
+      "uploadedNoPermission": "你的账号没有「查看受管平板远程照片」权限，看不到照片。",
+      "failed": "{{at}} 平板报告一张都没拍到。",
+      "unsupported": "平板上的管家不认识拍照指令，需要先升级管家。",
+      "expired": "平板一直没来取，指令已作废。平板联网后可以重新拍。",
+      "unknown": "平板没有报回结果，拍没拍成不确定。",
+      "cancelled": "指令已取消。"
+    },
+    "missedLine": "{{lens}}没拍到：{{status}}",
+    "darkLine": "画面很暗：{{lenses}}（可能在包里、扣着放，或关了灯）",
+    "rawLine": "结果：{{detail}}",
+    "list": {
+      "title": "远程照片",
+      "viewOnly": "手机上只能看。下载、保全、删除请到网页端「设备管家」。",
+      "loadFailed": "照片列表加载失败，请稍后重试",
+      "empty": "最近 {{days}} 天没有拍过照片",
+      "retention": "照片保留 {{days}} 天，到期自动删除（保全的除外）",
+      "reasonLine": "理由：{{reason}}",
+      "reasonWithNote": "理由：{{reason}}（{{note}}）",
+      "viewedLine": "看过 {{count}} 次：{{viewers}}",
+      "show": "显示照片",
+      "showHint": "照片要点了才加载，每加载一张都记一次「查看」",
+      "state": {
+        "DELETED": "已删除",
+        "EXPIRED": "已过期",
+        "UNKNOWN": "不能查看"
+      },
+      "held": "保全中",
+      "dark": "画面很暗",
+      "expires": "到期 {{at}}",
+      "imageFailed": "加载失败，点一下重试",
+      "imageAria": "{{lens}}照片，点开看大图",
+      "more": "再显示 {{count}} 条",
+      "close": "关闭",
+      "capturedAt": "拍于 {{at}}"
+    },
+    "lensJoiner": "、",
+    "autoRequester": "系统（丢失模式）",
+    "autoReason": "丢失模式自动拍照"
+  },
+  "commands": {
+    "intro": "每台平板只列最近的两类指令：查找（立即定位 / 响铃 / 停止响铃）和重置锁屏密码。",
+    "findTitle": "查找设备",
+    "lockResetTitle": "重置锁屏密码",
+    "type": {
+      "locate": "立即定位",
+      "ring": "响铃",
+      "stop_ring": "停止响铃",
+      "reset_lock_password": "重置锁屏密码"
+    },
+    "stepRequested": "下达",
+    "stepDelivered": "平板取走",
+    "stepFinished": "结束",
+    "stepExpires": "有效期至",
+    "requestedValue": "{{by}} · {{at}}",
+    "notYet": "还没有"
+  },
+  "unlockSheet": {
+    "intro": "先确认来电的是 {{store}} 门店的人，再把平板上的口令填进来。",
+    "copy": "复制",
+    "copied": "已复制"
+  },
+  "actions": {
+    "refresh": "刷新",
+    "cancel": "取消"
+  },
+  "lock": {
+    "stateRow": "锁机状态",
+    "notReportedTag": "未上报"
+  },
+  "battery": {
+    "notReported": "无电池数据（管家版本过旧）",
+    "neverReported": "还没上报过",
+    "unreadable": "电池数据读不懂",
+    "plugged": {
+      "yes": "插电",
+      "no": "未插电"
+    },
+    "plugSource": {
+      "none": "未插电",
+      "ac": "交流",
+      "usb": "USB",
+      "wireless": "无线",
+      "dock": "底座",
+      "other": "其他"
+    },
+    "alertType": {
+      "CHRONIC_HEAT": "长期发热",
+      "OVERHEAT": "过热",
+      "PLUGGED_DRAIN": "插电掉电",
+      "NOT_CHARGING": "充不进电",
+      "BATTERY_HEALTH": "电池健康异常",
+      "HIGH_CYCLE_COUNT": "循环次数过高",
+      "LOW_BATTERY": "快没电"
+    },
+    "severity": {
+      "1": "关注",
+      "2": "告警"
+    },
+    "unknownCode": "未知取值（{{value}}）",
+    "unavailable": {
+      "NOT_REPORTED": "本机型不提供",
+      "UNSUPPORTED_SDK": "系统版本不支持",
+      "PERMISSION_DENIED": "无权限读取",
+      "ERROR": "读取出错"
+    },
+    "values": {
+      "status": {
+        "1": "未知",
+        "2": "充电中",
+        "3": "放电",
+        "4": "未在充电",
+        "5": "已充满"
+      },
+      "health": {
+        "1": "未知",
+        "2": "良好",
+        "3": "过热",
+        "4": "损坏",
+        "5": "过压",
+        "6": "未知故障",
+        "7": "过冷"
+      },
+      "thermalStatus": {
+        "0": "正常",
+        "1": "轻微",
+        "2": "中等",
+        "3": "严重",
+        "4": "危急",
+        "5": "紧急",
+        "6": "即将关机"
+      }
+    },
+    "fields": {
+      "level": "电量",
+      "status": "充电状态",
+      "plugged": "插电类型",
+      "temperature": "电池温度",
+      "voltage": "电压",
+      "health": "健康状态",
+      "cycleCount": "循环次数",
+      "thermalStatus": "温控级别",
+      "sampledAt": "采样时间"
+    },
+    "alertsTitle": "未结告警",
+    "alertsNone": "没有未结告警",
+    "alertTime": "开始 {{opened}} · 最后出现 {{lastSeen}}",
+    "currentTitle": "当前状态",
+    "healthTitle": "估算健康度",
+    "healthNote": "估算，仅供参考，不告警。按插着电、电量 ≥ 90% 时的充电计数倒推满电容量；有的电量计只是按设计容量倒推，估出来永远约等于 100%。",
+    "healthNone": "还没有估算结果：要平板插着电、电量 ≥ 90% 时上报过，第二天汇总后才有。",
+    "healthFields": {
+      "estimated": "估算满电容量",
+      "nominal": "标称容量",
+      "percent": "估算健康度",
+      "date": "数据日期"
+    },
+    "healthDate": "{{date}}（悉尼日期）",
+    "nominalUnknown": "对照表里没有这个机型",
+    "percentUnknown": "没有标称容量，算不出",
+    "revokedNote": "这台平板已吊销，以下是吊销前最后一次上报的电池数据。",
+    "chartOnWeb": "电量与温度曲线、最近 30 天已结案的告警请到网页端「设备管家」查看。"
+  },
+  "lost": {
+    "title": "丢失模式",
+    "tag": {
+      "open": "丢失",
+      "releasing": "等平板解除"
+    },
+    "card": {
+      "reconnected": "重新联网了（{{age}}），还没人处理",
+      "lastContact": "最近联系 {{age}}"
+    },
+    "reasons": {
+      "STOLEN": "疑似被盗",
+      "MISSING": "店里找不到",
+      "NOT_RETURNED": "员工未归还",
+      "OTHER": "其它"
+    },
+    "foundReasons": {
+      "FOUND": "已找回",
+      "MISTAKEN": "误标"
+    },
+    "unavailable": {
+      "REVOKED": "这台平板已吊销，不能标记丢失。",
+      "ALREADY_LOST": "这台平板已经在丢失模式中。",
+      "NOT_SUPPORTED": "平板上的管家版本太旧，还不支持丢失模式。",
+      "NOT_IN_SCOPE": "策略的「查找设备」没有覆盖这家门店，不能标记丢失。",
+      "other": "现在不能标记丢失，请点刷新后再试。"
+    },
+    "mark": {
+      "intro": "平板丢了或被偷时用。标记后平板会锁屏、显示留言和电话，并频繁上报位置。",
+      "action": "标记丢失",
+      "success": "已标记丢失，等平板确认",
+      "failed": "标记失败，请稍后重试"
+    },
+    "sheet": {
+      "subtitle": "{{store}} · {{device}}",
+      "intro": "平板会锁屏，显示下面的留言和电话。它没联网时，等连上网就会锁。",
+      "checking": "正在检查这台平板…",
+      "precheckFailed": "检查失败，请稍后重试",
+      "retry": "重新检查",
+      "lastContact": "最近联系：{{age}}",
+      "network": {
+        "STORE": "平板在门店网络上。",
+        "AWAY": "平板不在门店网络上。",
+        "UNKNOWN": "无法判断平板是否在门店。"
+      },
+      "cannotSetPin": "这台平板设不了锁屏 PIN，标记后只能定位，锁不住。",
+      "cannotSetPinNotReturned": "这台平板设不了锁屏 PIN，「员工未归还」又不定位：标记后既锁不住，也找不到位置。",
+      "likelyInUse": "这台平板此刻在门店网络上，很可能正在使用。",
+      "reason": "理由",
+      "notReturnedHint": "「员工未归还」只锁屏和留言，不定位，也不能自动拍照。",
+      "note": "说明",
+      "noteOptional": "补充说明（选填）",
+      "notePlaceholder": "例如：最后一次见到平板的时间和地点、报警事件号",
+      "noteRequiredHint": "选「其它」时请写明原因，至少 {{min}} 个字。",
+      "count": "{{count}} / {{max}}",
+      "phone": "联系电话",
+      "phonePlaceholder": "例如：02 9000 0000",
+      "phoneHint": "显示在锁屏上，捡到平板的人会打这个号码。",
+      "message": "锁屏留言",
+      "titleHint": "新版设备管家会整屏显示，大标题是「{{titleEn}}」「{{titleZh}}」，可以在策略的「查找设备」里改。",
+      "autoPhoto": "重新联网后自动拍照",
+      "autoPhotoHint": "平板在店外重新联网时，前后摄像头各拍一张。每小时最多一组，72 小时后自动停。",
+      "autoPhotoBlocked": {
+        "noPermission": "你的账号没有「远程拍照（受管平板）」权限，不能开自动拍照。",
+        "notReturned": "选「员工未归还」时不能开自动拍照。",
+        "checking": "检查完才能选。",
+        "unavailable": "这家门店不在远程拍照范围内，不能开自动拍照。"
+      },
+      "autoPhotoAcknowledge": "我确认这台平板很可能已不在员工手里，自动拍照只用于找回它。",
+      "confirmSerial": "输入序列号后 4 位",
+      "confirmDeviceId": "输入设备编号后 4 位",
+      "confirmSerialHint": "防止标错平板。这台的序列号：{{value}}",
+      "confirmDeviceIdHint": "这台平板没有报过序列号。它的设备编号：{{value}}",
+      "inStoreAcknowledge": "我已和门店确认过，仍要标记这台平板。",
+      "acknowledge": "我知道平板会立刻锁上，门店不能再用它收银，直到总部解除。",
+      "submit": "标记丢失",
+      "errors": {
+        "reasonRequired": "请选一个理由",
+        "noteTooShort": "选「其它」时，说明至少 {{min}} 个字",
+        "noteTooLong": "说明最多 {{max}} 个字",
+        "phoneRequired": "请填联系电话",
+        "phoneInvalid": "电话格式不对，请填澳洲座机、手机，或 13 / 1300 / 1800 号码",
+        "messageRequired": "请填锁屏留言",
+        "messageTooLong": "留言最多 {{max}} 个字",
+        "autoPhotoAcknowledgeRequired": "要自动拍照，请先勾选上面这一句",
+        "confirmCodeInvalid": "后 4 位不对，请核对是不是这台平板",
+        "inStoreAcknowledgeRequired": "平板很可能正在使用，请先勾选上面这一句",
+        "acknowledgeRequired": "请先勾选上面这一句"
+      }
+    },
+    "phase": {
+      "waiting": "等平板确认",
+      "pinSet": "等平板锁屏",
+      "locked": "已锁",
+      "releasing": "等平板解除",
+      "closed": "已结案"
+    },
+    "phaseHint": {
+      "waiting": "平板联网后会自己锁屏，锁好后通知标记的人。",
+      "pinSet": "平板已设上解锁 PIN，还没回报锁屏。",
+      "locked": "平板在 {{at}} 锁屏了，要用解锁 PIN 才能打开。",
+      "releasing": "已点「已找回」。平板联网后才会解除；没联网前，可以先用解锁 PIN 打开。平板确认后自动结案。",
+      "closed": "案件已结，解锁 PIN 已清除。"
+    },
+    "reconnect": {
+      "title": "平板重新联网了",
+      "hint": "{{age}}（{{at}}）。先看下面的位置，再决定怎么找它。",
+      "acknowledge": "知道了",
+      "acknowledged": "已记下，列表不再标红",
+      "failed": "提交失败，请稍后重试"
+    },
+    "rows": {
+      "case": "案件",
+      "caseValue": "#{{id}} · {{reason}}",
+      "note": "说明",
+      "marked": "标记",
+      "markedValue": "{{by}} 于 {{at}}",
+      "lastContact": "最近联系",
+      "never": "标记后还没联系过",
+      "reconnects": "重新联网",
+      "reconnectsValue": "{{count}} 次，最近 {{at}}",
+      "phone": "联系电话",
+      "message": "锁屏留言",
+      "autoPhoto": "自动拍照",
+      "lastAutoPhoto": "最近一次 {{at}}",
+      "found": "找回",
+      "foundValue": "{{by}} 于 {{at}}（{{reason}}）"
+    },
+    "autoPhotoState": {
+      "off": "没开",
+      "active": "开着，{{at}} 自动停",
+      "expired": "已在 {{at}} 自动停",
+      "stopped": "已停止",
+      "closed": "已停止"
+    },
+    "actions": {
+      "viewPin": "看解锁 PIN",
+      "edit": "改留言和电话",
+      "found": "已找回",
+      "forceClose": "强制结案",
+      "extendAutoPhoto": "自动拍照续期",
+      "stopAutoPhoto": "停止自动拍照",
+      "retry": "重新加载"
+    },
+    "noPermission": "你的账号没有「丢失模式（受管平板）」权限，只能看到状态。",
+    "loadFailed": "案件加载失败，请稍后重试",
+    "autoPhoto": {
+      "extendTitle": "自动拍照续期 72 小时？",
+      "extendOk": "续期",
+      "extended": "已续期 72 小时",
+      "stopTitle": "停止自动拍照？",
+      "stopContent": "停止后，平板重新联网也不会再拍。需要时可以再续期。",
+      "stopOk": "停止",
+      "stopped": "已停止自动拍照",
+      "failed": "提交失败，请稍后重试"
+    },
+    "edit": {
+      "title": "改留言和电话",
+      "intro": "平板下次联网时换上新内容。",
+      "save": "保存",
+      "success": "已保存，平板联网后更新",
+      "failed": "保存失败，请稍后重试"
+    },
+    "found": {
+      "title": "已找回",
+      "intro": "平板联网后才会解除锁屏。没联网前，可以先用解锁 PIN 打开；平板确认后自动结案。",
+      "reason": "原因",
+      "reasonHint": {
+        "FOUND": "平板已经拿回来了",
+        "MISTAKEN": "标错了，或平板其实没丢"
+      },
+      "submit": "解除丢失模式",
+      "success": "已提交，平板联网后解除",
+      "failed": "提交失败，请稍后重试"
+    },
+    "forceClose": {
+      "title": "强制结案？",
+      "hint": "平板已吊销，或刷机后重新登记的，不会再回来确认，可以强制结案。",
+      "intro": "不等平板确认，直接结案。没吊销的平板以后联网时，仍会自己解除。",
+      "pinWarning": "结案会删掉解锁 PIN，之后谁都看不到。平板还锁着的，先看 PIN 把它解开，再来结案。已吊销的平板没有别的办法解锁。",
+      "note": "为什么不等平板确认",
+      "notePlaceholder": "例如：平板已吊销；刷机后重新登记了",
+      "noteRequired": "请写明为什么不等平板确认",
+      "acknowledge": "平板已经解锁，或者不再需要解锁",
+      "submit": "强制结案",
+      "success": "已强制结案",
+      "failed": "提交失败，请稍后重试"
+    },
+    "pin": {
+      "title": "解锁 PIN",
+      "intro": "每看一次都会记录是谁看的。显示 30 秒后自动隐藏。",
+      "onlyUnlock": "PIN 只能打开屏幕，不会解除丢失模式。",
+      "show": "显示 PIN",
+      "again": "再看一次",
+      "hide": "立即隐藏",
+      "countdown": "{{count}} 秒后隐藏",
+      "hidden": "PIN 已隐藏。",
+      "notApplied": "平板还没回报设上这个 PIN，可能还不能用。",
+      "failed": "取 PIN 失败，请稍后重试"
+    },
+    "agent": {
+      "title": "平板执行情况",
+      "notReported": "平板还没回报这个案件，联网后会更新。",
+      "reported": "平板回报",
+      "pin": "解锁 PIN",
+      "pinApplied": "已设上",
+      "pinNotApplied": "还没设上",
+      "pinFailed": "没设上：{{reason}}",
+      "lock": "锁屏",
+      "locked": "已锁（{{at}}）",
+      "notLocked": "还没锁上",
+      "message": "锁屏留言",
+      "messageShown": "已显示",
+      "messageStale": "还是旧的，联网后更换",
+      "messageNotShown": "没显示上",
+      "service": "定位服务",
+      "services": {
+        "RUNNING": "正在运行",
+        "NOT_STARTED": "还没启动",
+        "NO_PERMISSION": "管家没有定位权限",
+        "LOCATION_OFF": "平板的系统定位关着",
+        "FGS_NOT_ALLOWED": "系统不让管家在后台定位",
+        "DISABLED": "不定位"
+      },
+      "notTracked": "不定位（员工未归还）",
+      "everySeconds": "约每 {{count}} 秒一次",
+      "everyMinutes": "约每 {{count}} 分钟一次",
+      "lastFix": "最近定位",
+      "queued": "待传位置",
+      "queuedNone": "没有",
+      "queuedValue": "{{count}} 条",
+      "queuedSince": "{{count}} 条，最早 {{at}}",
+      "notUnlocked": "平板重启后还没解锁过：不会定位和拍照，约 15 分钟才联系一次。",
+      "keyguardHidden": "平板在锁机状态，可能不会显示锁屏。",
+      "pinNotCleared": "平板没能清掉解锁 PIN（{{reason}}），会自己重试。",
+      "unknownReason": "原因不明"
+    },
+    "pinErrors": {
+      "NO_TOKEN": "平板上没有重置令牌",
+      "TOKEN_NOT_ACTIVE": "重置令牌还没生效（要先有人用现有密码解锁一次）",
+      "REJECTED_BY_SYSTEM": "安卓系统拒绝了",
+      "SECURITY_EXCEPTION": "管家没有权限",
+      "ILLEGAL_STATE": "平板现在的状态不允许",
+      "ILLEGAL_ARGUMENT": "平板不接受这个 PIN"
+    },
+    "track": {
+      "title": "轨迹",
+      "show": "看轨迹",
+      "hide": "收起轨迹",
+      "loadFailed": "轨迹加载失败，请稍后重试",
+      "empty": "标记后还没有位置记录",
+      "notTracked": "「员工未归还」不定位，没有轨迹。",
+      "total": "标记后共 {{count}} 条，新的在前",
+      "truncated": "记录太多，只取到最新的 {{count}} 条。",
+      "more": "再显示 {{count}} 条"
+    },
+    "timeline": {
+      "title": "时间线",
+      "show": "看时间线（{{count}}）",
+      "hide": "收起时间线",
+      "line": "{{actor}} · {{at}}",
+      "more": "再显示 {{count}} 条",
+      "device": "平板",
+      "system": "系统",
+      "reasonWithNote": "{{reason}}：{{note}}",
+      "markedAutoPhoto": "自动拍照 72 小时",
+      "edited": "电话：{{phone}}；留言：{{message}}",
+      "offline": "断开了 {{minutes}} 分钟",
+      "notified": "{{type}}，发给 {{people}} 人",
+      "until": "到 {{at}}",
+      "notification": {
+        "lost-locked": "平板已锁屏",
+        "lost-reconnected": "平板重新联网",
+        "lost-photo-uploaded": "自动拍的照片传上来了"
+      }
+    },
+    "events": {
+      "MARKED": "标记丢失",
+      "PIN_APPLIED": "平板设上了解锁 PIN",
+      "PIN_FAILED": "平板没设上解锁 PIN",
+      "LOCKED": "平板已锁屏",
+      "EDITED": "改了留言或电话",
+      "RECONNECTED": "平板重新联网",
+      "NOTIFIED": "已发通知",
+      "AUTO_PHOTO_REQUESTED": "已下达自动拍照",
+      "AUTO_PHOTO_SKIPPED": "这次没有自动拍照",
+      "AUTO_PHOTO_EXTENDED": "自动拍照续期 72 小时",
+      "AUTO_PHOTO_STOPPED": "停止自动拍照",
+      "PIN_VIEWED": "看了解锁 PIN",
+      "ACKNOWLEDGED": "点了「知道了」",
+      "FOUND": "点了「已找回」",
+      "RELEASED": "平板已解除丢失模式",
+      "FORCE_CLOSED": "强制结案",
+      "PIN_ERASED": "解锁 PIN 已清除"
+    },
+    "photoSkip": {
+      "EXPIRED": "自动拍照已过 72 小时",
+      "NOT_UNLOCKED": "平板重启后还没解锁过",
+      "IN_STORE": "平板在门店网络上",
+      "RECENT": "一小时内拍过了",
+      "COMMAND_PENDING": "有一条拍照指令还在等",
+      "STORAGE": "服务器没配好照片存储"
+    }
+  },
+  "enroll": {
+    "entryTitle": "开通新平板",
+    "entryHint": "生成开通码，平板对着这部手机扫",
+    "title": "开通新平板",
+    "subtitle": "生成开通码，给平板扫码登记",
+    "notAllowed": "你的账号没有「设备管理」权限，不能生成开通码。",
+    "store": "门店",
+    "storePlaceholder": "选择这台平板所在的门店",
+    "storeRequired": "请选择门店",
+    "storeSheetTitle": "选择门店",
+    "storeSearch": "搜门店名称或编号",
+    "storeNoResult": "没有符合的门店",
+    "storesLoading": "正在读取门店…",
+    "storesFailed": "门店列表读取失败",
+    "validity": "有效期",
+    "validityOptions": {
+      "60": "1 小时",
+      "1440": "24 小时",
+      "4320": "3 天",
+      "10080": "7 天"
+    },
+    "validityHint": "到期没用就作废。一个开通码只能登记一台平板。",
+    "note": "备注（选填）",
+    "notePlaceholder": "例如：前台 2 号平板",
+    "noteTooLong": "备注最多 200 字",
+    "nextTitle": "生成后，这部手机上会显示二维码",
+    "nextProvision": "全新或恢复出厂的平板：在开机欢迎页扫，自动装好设备管家并登记",
+    "nextCode": "已装好设备管家的平板：在管家里点「扫二维码」扫",
+    "create": "生成开通码",
+    "creating": "正在生成…",
+    "failed": "开通码生成失败，请稍后重试",
+    "failedHint": "填的内容都还在，可以直接再点一次。",
+    "createdTitle": "开通码已生成",
+    "done": "完成",
+    "modes": {
+      "provision": "全新 / 恢复出厂的平板",
+      "code": "已装好管家的平板"
+    },
+    "validUntil": "{{time}} 前有效",
+    "oneTime": "只能用一次",
+    "expiredTag": "已过期",
+    "expiredTitle": "开通码已过期",
+    "expiredHint": "{{time}} 到期，没用掉的也已作废",
+    "regenerate": "按同样设置再生成",
+    "onTablet": "在平板上",
+    "provisionStep1": "开机欢迎页的空白处连点 6 次",
+    "provisionStep2": "按提示连上 Wi-Fi",
+    "provisionStep3": "扫上面的二维码。平板会自己装好「HB 设备管家」，并登记到 {{store}}",
+    "codeStep1": "打开「HB 设备管家」，点「扫二维码」，扫上面这个",
+    "codeStep2": "旧版管家没有这个按钮：手填开通码（门店号可以不填），再点「登记」",
+    "awakeHint": "这一页开着时手机不会自动锁屏。扫不上就把亮度调高，离平板 20–30 厘米。",
+    "noProvisionTitle": "全新的平板暂时不能扫码开通",
+    "noProvisionContent": "服务器上还没放设备管家安装包。已经装好管家的平板，用下面的开通码登记。",
+    "provisionQrLabel": "设备管家开通二维码，在平板开机欢迎页扫",
+    "codeQrLabel": "开通码二维码",
+    "copy": "复制",
+    "copied": "已复制",
+    "share": "分享",
+    "shareTitle": "HB 设备管家开通码",
+    "shareMessage": "HB 设备管家开通码（{{store}}）\n{{token}}\n{{expires}} 前有效，只能登记一台平板。\n在平板上打开「HB 设备管家」，手填这串码，再点「登记」。",
+    "leaveTitle": "开通码只显示这一次",
+    "leaveContent": "离开后就看不到了。没用掉的话，它会在 {{time}} 自动作废。",
+    "leaveStay": "留在这里",
+    "leaveConfirm": "离开"
+  }
+}

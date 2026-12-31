@@ -32,6 +32,7 @@ import { PricingCart } from "@/features/sales/domain";
 import type {
   SalesFeedbackEvent,
   SalesLookupSelection,
+  SalesLookupSelectionRefresh,
 } from "@/features/sales/ui/sales-presenter";
 
 const item = (overrides: Partial<LocalCatalogMatch> = {}): LocalCatalogMatch => ({
@@ -477,6 +478,81 @@ test("每次扫码仅发布一个权威 outcome，并以 disposition 区分新�
     ],
   );
   assert.equal(new Set(outcomes.map((outcome: any) => outcome.attemptId)).size, 4);
+});
+
+function openItemCatalogEntry(): LocalCatalogMatch {
+  return item({
+    productCode: "G006243",
+    itemNumber: "OPEN ITEM",
+    lookupCode: "OPENITEM",
+    lookupCodeNormalized: "OPENITEM",
+    displayName: "OPEN ITEM",
+    retailPriceCents: 0,
+  });
+}
+
+test("本机目录还没有 OPENITEM（新装机整店目录未就绪）时，加无码商品先在线补查写入覆盖层再加购", async () => {
+  // 生产里在线校准会把结果写进覆盖层，随后的精确查询从覆盖层命中；这里用同一个数组模拟覆盖层。
+  const values: LocalCatalogMatch[] = [];
+  const revalidated: string[] = [];
+  const dependencies = connected({
+    catalog: new Catalog(values),
+    catalogRevalidation: {
+      revalidate: async (code) => {
+        revalidated.push(code);
+        const entry = openItemCatalogEntry();
+        values.push(entry);
+        return { kind: "found", baseSnapshotId: "snapshot-1", item: entry };
+      },
+      isCurrentBaseSnapshot: async () => true,
+    },
+    catalogWorkScheduler: immediateScheduler(),
+  });
+
+  await dependencies.workflow.addOpenItem(350);
+
+  assert.deepEqual(revalidated, ["OPENITEM"]);
+  const lines = dependencies.cart.getSnapshot().lines;
+  assert.equal(lines.length, 1);
+  assert.equal(lines[0]?.actualAmount.cents, 350);
+});
+
+test("本机目录已有 OPENITEM 时加无码商品不发在线补查", async () => {
+  let revalidations = 0;
+  const dependencies = connected({
+    catalog: new Catalog([openItemCatalogEntry()]),
+    catalogRevalidation: {
+      revalidate: async () => {
+        revalidations += 1;
+        return { kind: "unavailable" };
+      },
+      isCurrentBaseSnapshot: async () => true,
+    },
+    catalogWorkScheduler: immediateScheduler(),
+  });
+
+  await dependencies.workflow.addOpenItem(350);
+
+  assert.equal(revalidations, 0);
+  assert.equal(dependencies.cart.getSnapshot().lines.length, 1);
+});
+
+test("本机目录没有 OPENITEM 且在线补查也拿不到时，按 CATALOG_LOOKUP_NOT_FOUND 失败、购物车不变", async () => {
+  const dependencies = connected({
+    catalog: new Catalog([]),
+    catalogRevalidation: {
+      revalidate: async () => ({ kind: "unavailable" }),
+      isCurrentBaseSnapshot: async () => true,
+    },
+    catalogWorkScheduler: immediateScheduler(),
+  });
+
+  await assert.rejects(
+    dependencies.workflow.addOpenItem(350),
+    (error: unknown) =>
+      (error as { code?: unknown }).code === "CATALOG_LOOKUP_NOT_FOUND",
+  );
+  assert.equal(dependencies.cart.getSnapshot().lines.length, 0);
 });
 
 test("本地命中已经发布成功后，远程 not-found 或异常不会产生第二个终态", async () => {
@@ -2732,6 +2808,129 @@ test("远程回查只返回胜出项：不改写选中的非胜出商品，也�
       ["P-FLOWER", "flower", 299],
       ["P-FLY", "Fly Swatter v2", 950],
     ],
+  );
+});
+
+test("服务端带回全部候选时，选中的非胜出商品更新成它自己的现价，不套用胜出价", async () => {
+  const revalidation = new CountingRevalidation(() => ({
+    kind: "found",
+    baseSnapshotId: "snapshot-1",
+    item: flySwatter({ referenceCode: "REF-FLY", retailPriceCents: 950 }),
+    candidates: [
+      flySwatter({ referenceCode: "REF-FLY", retailPriceCents: 950 }),
+      // 同商品的另一条价格行：身份不同，不能用它的价。
+      flower({ referenceCode: "REF-SET", retailPriceCents: 1_200 }),
+      flower({ referenceCode: "REF-MAIN", retailPriceCents: 349 }),
+    ],
+  }));
+  const dependencies = connected({
+    catalog: new ConflictCatalog(
+      [flySwatter({ referenceCode: "REF-FLY" })],
+      [flower({ referenceCode: "REF-MAIN" })],
+    ),
+    catalogRevalidation: revalidation,
+    catalogWorkScheduler: immediateScheduler(),
+  });
+
+  for (const productCode of ["P-FLOWER", "P-FLY"]) {
+    await dependencies.workflow.addLookupCandidate?.({
+      lookupCode: CONFLICT_CODE,
+      productCode,
+    });
+  }
+  await waitFor(() => dependencies.workflow.getPendingCatalogWorkCount() === 0);
+
+  assert.deepEqual(
+    dependencies.cart.getSnapshot().lines.map((line) => [
+      line.productCode,
+      line.unitPrice.cents,
+    ]),
+    [
+      ["P-FLOWER", 349],
+      ["P-FLY", 950],
+    ],
+  );
+});
+
+test("一码多商品待选期间核价并发布现价，只刷新卡片：不加购、不算待完成目录任务", async () => {
+  let result: CatalogLookupRevalidationResult = {
+    kind: "found",
+    baseSnapshotId: "snapshot-1",
+    item: flySwatter({ retailPriceCents: 950 }),
+    candidates: [
+      flySwatter({ retailPriceCents: 950 }),
+      flower({ retailPriceCents: 349 }),
+      flower({ storeCode: "S2", productCode: "P-OTHER-STORE" }),
+    ],
+  };
+  const revalidation = new CountingRevalidation(() => result);
+  const dependencies = connected({
+    catalog: new ConflictCatalog([flySwatter()], [flower()]),
+    catalogRevalidation: revalidation,
+    catalogWorkScheduler: immediateScheduler(),
+  });
+  const refreshes: SalesLookupSelectionRefresh[] = [];
+  dependencies.workflow.subscribeLookupSelection?.(() => undefined);
+  const unsubscribe = dependencies.workflow.subscribeLookupSelectionRefresh?.(
+    (refresh) => refreshes.push(refresh),
+  );
+
+  assert.equal(await dependencies.workflow.addByLookupCode(CONFLICT_CODE), null);
+  assert.equal(dependencies.workflow.getPendingCatalogWorkCount(), 0);
+  await waitFor(() => refreshes.length === 1);
+  assert.equal(refreshes[0]?.lookupCode, CONFLICT_CODE);
+  assert.deepEqual(
+    refreshes[0]?.candidates.map((item) => [item.productCode, item.unitPriceCents]),
+    [["P-FLY", 950], ["P-FLOWER", 349]],
+  );
+  assert.equal(dependencies.cart.getSnapshot().lines.length, 0);
+
+  // 离线或查不到：卡片保留本地价，不发布。
+  for (const kept of [
+    { kind: "unavailable" },
+    { kind: "not-found", baseSnapshotId: "snapshot-1" },
+  ] as const) {
+    result = kept;
+    await dependencies.workflow.addByLookupCode(CONFLICT_CODE);
+  }
+  await waitFor(() => revalidation.requests.length === 3);
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  assert.equal(refreshes.length, 1);
+
+  // 页面已取消订阅就不再发请求。
+  unsubscribe?.();
+  await dependencies.workflow.addByLookupCode(CONFLICT_CODE);
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  assert.equal(revalidation.requests.length, 3);
+});
+
+test("搜索结果里选定的商品加购后同样在线核价，按所选商品更新", async () => {
+  const revalidation = new CountingRevalidation(() => ({
+    kind: "found",
+    baseSnapshotId: "snapshot-1",
+    item: flySwatter({ retailPriceCents: 950 }),
+    candidates: [
+      flySwatter({ retailPriceCents: 950 }),
+      flower({ retailPriceCents: 349 }),
+    ],
+  }));
+  const dependencies = connected({
+    catalog: new ConflictCatalog([flySwatter()], [flower()]),
+    catalogRevalidation: revalidation,
+    catalogWorkScheduler: immediateScheduler(),
+  });
+
+  const results = await dependencies.workflow.searchProducts(CONFLICT_CODE);
+  await dependencies.workflow.addProduct(results[1]!);
+  await waitFor(() => dependencies.workflow.getPendingCatalogWorkCount() === 0);
+
+  assert.deepEqual(revalidation.requests, [CONFLICT_CODE]);
+  assert.deepEqual(
+    dependencies.cart.getSnapshot().lines.map((line) => [
+      line.productCode,
+      line.unitPrice.cents,
+    ]),
+    [["P-FLOWER", 349]],
   );
 });
 

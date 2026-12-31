@@ -61,6 +61,49 @@ public sealed class ProductImageVersionService
     /// </summary>
     public async Task<Dictionary<string, string>> GetRecentVersionsAsync(IEnumerable<string?> urls)
     {
+        var probes = await ProbeAllAsync(urls);
+        var cutoff = _timeProvider.GetUtcNow() - RecentChangeWindow;
+        var versions = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var (original, probe) in probes)
+        {
+            if (probe.LastModified is { } value && value >= cutoff)
+            {
+                versions[original] = ToVersion(value);
+            }
+        }
+        return versions;
+    }
+
+    /// <summary>
+    /// 每张图的修改时间，不限多久以前改的。陈列图用它判断「裁剪框确认之后原图换没换」：
+    /// 商品图常在 COS 上按原文件名直接覆盖，地址不变，只有修改时间会变，而且可能发生在几个月前，上面那个只看 31 天的查询不够用。
+    /// 文件不存在的单独列出来；白名单以外的地址、暂时查不到的两边都不出现，调用方只能比地址。
+    /// <paramref name="fresh"/> 为 true 时不用缓存、现查一次：马上要照着图画框的时候，差几分钟也会让刚存的框被当成过期。
+    /// </summary>
+    public async Task<ProductImageLastModified> GetLastModifiedAsync(IEnumerable<string?> urls, bool fresh = false)
+    {
+        var versions = new Dictionary<string, string>(StringComparer.Ordinal);
+        var missing = new List<string>();
+        foreach (var (original, probe) in await ProbeAllAsync(urls, fresh))
+        {
+            if (probe.LastModified is { } value)
+            {
+                versions[original] = ToVersion(value);
+            }
+            else if (probe.NotFound)
+            {
+                missing.Add(original);
+            }
+        }
+        return new ProductImageLastModified(versions, missing.Distinct(StringComparer.Ordinal).ToList());
+    }
+
+    private static string ToVersion(DateTimeOffset lastModified) =>
+        lastModified.ToUnixTimeSeconds().ToString(CultureInfo.InvariantCulture);
+
+    /// <summary>探测白名单桶里的图片，按传入的写法逐个返回结果；白名单以外的地址直接略过，不发请求。</summary>
+    private async Task<List<(string Original, ProbeResult Probe)>> ProbeAllAsync(IEnumerable<string?> urls, bool fresh = false)
+    {
         // 同一张图可能以不同写法（首尾空格、带查询串）出现，按规范化地址去重后只探测一次。
         var requested = new List<(string Original, string Normalized)>();
         foreach (var url in urls)
@@ -75,20 +118,9 @@ public sealed class ProductImageVersionService
         var probes = requested
             .Select(item => item.Normalized)
             .Distinct(StringComparer.Ordinal)
-            .ToDictionary(normalized => normalized, GetLastModifiedAsync, StringComparer.Ordinal);
+            .ToDictionary(normalized => normalized, normalized => CachedProbeAsync(normalized, fresh), StringComparer.Ordinal);
         await Task.WhenAll(probes.Values);
-
-        var cutoff = _timeProvider.GetUtcNow() - RecentChangeWindow;
-        var versions = new Dictionary<string, string>(StringComparer.Ordinal);
-        foreach (var (original, normalized) in requested)
-        {
-            var lastModified = probes[normalized].Result;
-            if (lastModified is { } value && value >= cutoff)
-            {
-                versions[original] = value.ToUnixTimeSeconds().ToString(CultureInfo.InvariantCulture);
-            }
-        }
-        return versions;
+        return requested.Select(item => (item.Original, probes[item.Normalized].Result)).ToList();
     }
 
     /// <summary>只接受白名单 COS 桶的 http(s) 地址；去掉查询串与片段，得到对象本身的地址。</summary>
@@ -109,9 +141,23 @@ public sealed class ProductImageVersionService
         return uri.AbsolutePath.Length > 1;
     }
 
-    private async Task<DateTimeOffset?> GetLastModifiedAsync(string normalizedUrl)
+    private async Task<ProbeResult> CachedProbeAsync(string normalizedUrl, bool fresh)
     {
         var cacheKey = "product-image-version:" + normalizedUrl;
+        if (fresh)
+        {
+            var latest = ProbeAsync(normalizedUrl);
+            var current = await latest.ConfigureAwait(false);
+            if (current.Succeeded)
+            {
+                // 查到了才换掉缓存，其他页面也跟着拿到新的
+                _cache.Set(cacheKey, latest, ProbeCacheDuration);
+                return current;
+            }
+            // 这次没查到（超时、网络错误）：几分钟内查过的先用着，总比「不知道什么时候改的」强；没有就如实返回，不再等第二次
+            return _cache.TryGetValue(cacheKey, out Task<ProbeResult>? known) ? await known!.ConfigureAwait(false) : current;
+        }
+
         // 缓存的是 Task：同一张图的并发请求共享同一次 HEAD，不会重复打 COS。
         var probe = _cache.GetOrCreate(cacheKey, entry =>
         {
@@ -128,10 +174,10 @@ public sealed class ProductImageVersionService
             // 只移除自己这次的失败结果，不误删别的请求已经写入的新结果。
             _cache.Remove(cacheKey);
         }
-        return result.LastModified;
+        return result;
     }
 
-    private readonly record struct ProbeResult(bool Succeeded, DateTimeOffset? LastModified);
+    private readonly record struct ProbeResult(bool Succeeded, DateTimeOffset? LastModified, bool NotFound = false);
 
     private async Task<ProbeResult> ProbeAsync(string normalizedUrl)
     {
@@ -151,7 +197,7 @@ public sealed class ProductImageVersionService
 
             if (response.StatusCode == HttpStatusCode.NotFound)
             {
-                return new ProbeResult(true, null);
+                return new ProbeResult(true, null, NotFound: true);
             }
             if (!response.IsSuccessStatusCode)
             {
@@ -173,3 +219,6 @@ public sealed class ProductImageVersionService
         }
     }
 }
+
+/// <summary>图片修改时间查询结果：<c>Versions</c> 是原始地址 → Unix 秒数，<c>Missing</c> 是桶里已经没有的图片。</summary>
+public sealed record ProductImageLastModified(Dictionary<string, string> Versions, List<string> Missing);

@@ -72,8 +72,8 @@ export const POS_DANGER_GROUPS: { key: string; operations: string[] }[] = [
   { key: "price", operations: ["CART_ITEM_PRICE_CHANGE"] },
   { key: "discount", operations: ["CART_LINE_DISCOUNT_CHANGE", "CART_ORDER_DISCOUNT_CHANGE"] },
   { key: "refund", operations: ["RETURN_REFUND_COMPLETE", "SALE_VOID", "ORDER_CANCEL"] },
-  { key: "override", operations: ["CARD_PAYMENT_SUPERVISOR_RESOLUTION", "PERMISSION_OVERRIDE"] },
-  { key: "system", operations: ["API_SERVER_CHANGE", "DEVICE_REREGISTER", "REMOTE_MAINTENANCE_INSTALL", "CATALOG_RESET", "TEST_SALES_DATA_RESET", "POS_SETTING_OFFLINE_OVERRIDE"] },
+  { key: "override", operations: ["CARD_PAYMENT_SUPERVISOR_RESOLUTION", "CARD_REFUND_SUPERVISOR_RESOLUTION", "PERMISSION_OVERRIDE"] },
+  { key: "system", operations: ["API_SERVER_CHANGE", "DEVICE_REREGISTER", "REMOTE_MAINTENANCE_INSTALL", "CATALOG_RESET", "TEST_SALES_DATA_RESET", "POS_SETTING_OFFLINE_OVERRIDE", "POS_SETTING_CHANGE"] },
 ];
 
 export function ruleCodesFor(source: LogSource) {
@@ -116,6 +116,7 @@ const POS_OPERATION_TONE: Record<string, LegacyOperationTone> = {
   CASHIER_LOGOUT: "auth",
   PERMISSION_OVERRIDE: "auth",
   CARD_PAYMENT_SUPERVISOR_RESOLUTION: "auth",
+  CARD_REFUND_SUPERVISOR_RESOLUTION: "auth",
 };
 
 export function posOperationTone(operationType: string | null | undefined): LegacyOperationTone {
@@ -147,6 +148,7 @@ export function createDefaultLegacyLogFilters(storeCodes: string[] = [], source:
     employeeName: null,
     deviceCode: null,
     keyword: "",
+    productKeyword: "",
     lens: "all",
     subOperations: [],
     ruleCode: null,
@@ -218,6 +220,9 @@ function buildPosLogQuery(filters: LegacyLogFilters, storeCodes: string[], pageN
   if (filters.deviceCode) params.set("deviceCode", filters.deviceCode);
   const keyword = filters.keyword.trim();
   if (keyword) params.set("keyword", keyword);
+  // 商品单独传 productKeyword：后端按操作明细子表匹配货号 / 条码 / 商品名，与 keyword 同时填写时两者都要命中。
+  const productKeyword = filters.productKeyword.trim();
+  if (productKeyword) params.set("productKeyword", productKeyword);
   if (filters.lens !== "all") params.set("riskLens", filters.lens);
   if (filters.lens !== "abnormal") filters.subOperations.forEach((operation) => params.append("operationTypes", operation));
   if (filters.lens === "abnormal" && filters.ruleCode) params.append("ruleCodes", filters.ruleCode);
@@ -294,7 +299,14 @@ export function mergeSummaryDeviceOptions(
 
 /** 已设置的非默认筛选数（不含风险入口与细分），用于筛选按钮角标。 */
 export function countActiveLegacyFilters(filters: LegacyLogFilters) {
-  return [filters.preset !== "today", Boolean(filters.employeeId), Boolean(filters.deviceCode), Boolean(filters.keyword.trim())].filter(Boolean).length;
+  return [
+    filters.preset !== "today",
+    Boolean(filters.employeeId),
+    Boolean(filters.deviceCode),
+    Boolean(filters.keyword.trim()),
+    // 商品条件只有新收银会发出去，老收银下即使残留也不算启用。
+    filters.source === "pos" && Boolean(filters.productKeyword.trim()),
+  ].filter(Boolean).length;
 }
 
 export function sumOperationCounts(counts: readonly LegacyOperationCount[], operations: readonly string[]) {

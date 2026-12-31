@@ -8,7 +8,7 @@ import {
   ScrollView,
   StyleSheet,
   type StyleProp,
-  type ViewToken,
+  type ListViewToken,
   type ViewStyle,
   View,
 } from "react-native";
@@ -294,7 +294,7 @@ function OrderDetailContent({
   }, [detail?.orderGUID]);
 
   const onViewableItemsChanged = useRef(
-    ({ viewableItems }: { viewableItems: ViewToken[] }) => {
+    ({ viewableItems }: { viewableItems: ListViewToken[] }) => {
       const nextVisibleGuids = new Set<string>();
 
       for (const viewableItem of viewableItems) {
@@ -340,7 +340,9 @@ function OrderDetailContent({
     [onPrintLine, printingDetailGuid, t, visibleDetailGuids]
   );
 
-  const renderDetailHeader = useCallback(
+  // 列表头必须作为「元素」传给 FlatList，不能传函数：函数依赖筛选词，每输入一个字就换一个新引用，
+  // FlatList 会把它当成新的组件类型整段卸载重挂，搜索框随之失焦、键盘收起。元素则按原位复用，焦点保留。
+  const detailHeader = useMemo(
     () => (
       <View style={styles.detailHeaderContent}>
         <View style={styles.detailStoreBanner}>
@@ -480,7 +482,7 @@ function OrderDetailContent({
           styles.detailListContent,
           filteredItems.length ? null : styles.detailListContentEmpty,
         ]}
-        ListHeaderComponent={renderDetailHeader}
+        ListHeaderComponent={detailHeader}
         ListEmptyComponent={renderDetailEmpty}
         ListFooterComponent={(
           <View style={styles.detailReturnBar}>
@@ -943,7 +945,7 @@ export default function Orders() {
                   {t("pagination.next")}
                 </Button>
               </View>
-            ) : null
+            ) : undefined
           }
         />
       )}
@@ -1064,7 +1066,7 @@ export default function Orders() {
                     <Text variant="bodySmall" style={styles.filtersCurrentText}>{t("allManagedStoresHint", { count: stores.length })}</Text>
                   </View>
                 </Pressable>
-              ) : null}
+              ) : undefined}
               renderItem={({ item: store }) => {
                 const selected = !allStoresSelected && store.storeCode === selectedStoreCode;
 

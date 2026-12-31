@@ -35,6 +35,7 @@ assert.equal(
   resolveInitiatorSourceLabel("StoreOrderImportPriceVariance", null, t),
   "sources.storeOrderImportPriceVariance"
 );
+assert.equal(resolveInitiatorSourceLabel("Planogram", null, t), "sources.planogram", "商品陈列图里改的价有自己的来源名，不归到其它入口");
 assert.equal(resolveInitiatorSourceLabel("StoreSync", " 1001 ", t), 'sources.storeSyncFrom|{"store":"1001"}');
 assert.equal(resolveInitiatorSourceLabel("StoreSync", null, t), "sources.storeSync");
 assert.equal(resolveInitiatorSourceLabel("DataSyncProducts", null, t), "sources.dataSync", "DataSync 前缀统一映射");

@@ -9,7 +9,7 @@ interface StoreClearancePriceCardProps {
   isPrintingClearance?: boolean;
   onEditClearancePrice: () => void;
   onPrintClearance?: () => void;
-  /** 离线态只读：价格与「设置清货价」不可编辑，打印清货标签保留。 */
+  /** 只读（离线或没有改价权限）：价格与「设置清货价」不可编辑，打印清货标签保留。 */
   readOnly?: boolean;
 }
 
@@ -38,7 +38,8 @@ export function StoreClearancePriceCard({
           {clearancePrice ? `$${clearancePrice}` : "--"}
         </Text>
         <Text style={styles.barcode} numberOfLines={1}>
-          {clearanceBarcode || t("clearancePrice.pendingBarcode")}
+          {/* 只读时不能保存，不提示「保存后自动生成」。 */}
+          {clearanceBarcode || (readOnly ? "" : t("clearancePrice.pendingBarcode"))}
         </Text>
       </Pressable>
       {readOnly ? null : (

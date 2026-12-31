@@ -38,6 +38,14 @@ internal static class InstallmentReceiptMapper
             extraInfoLines.AddRange(recordedPayments.Select(FormatPaymentHistoryLine));
         }
 
+        // 中文注释：分期小票只印「最近一笔已入账付款」的现金实收 / 找零——小票反映的是刚发生的这次收款，
+        // 更早几笔的找零对顾客没有意义。付款已按入账时间升序排好，最近一笔在最后，这两行正好紧跟在它的付款行后面。
+        // 最近一笔不是正数现金（刷卡、代金券、取消时的退款行），或服务端没存过找零（旧单、旧版本）时不印。
+        var latestCashPayment = recordedPayments.LastOrDefault() is
+            { Method: PaymentMethodKind.Cash, Amount: > 0m, CashChangeAmount: not null } latest
+            ? latest
+            : null;
+
         return new ReceiptDetails(
             order.OrderGuid,
             order.StoreCode,
@@ -62,7 +70,9 @@ internal static class InstallmentReceiptMapper
             StatusText: GetStatusText(order),
             OrderDisplay: order.InstallmentNumber,
             ExtraInfoLines: extraInfoLines,
-            Terms: GetTerms(order));
+            Terms: GetTerms(order),
+            TenderedAmount: latestCashPayment?.CashTenderedAmount,
+            ChangeAmount: latestCashPayment?.CashChangeAmount);
     }
 
     /// <summary>
@@ -115,7 +125,10 @@ internal static class InstallmentReceiptMapper
         {
             Payments = [new ReceiptPaymentLine(PaymentMethodKind.Voucher, -voucher.Amount, $"VOUCHER_REFUND:{voucher.VoucherCode}")],
             RefundVoucher = voucher,
-            VoucherBalance = null
+            VoucherBalance = null,
+            // 退款券凭证只有一行代金券付款，不带分期单的现金实收 / 找零。
+            TenderedAmount = null,
+            ChangeAmount = null
         };
 
     private static void AddPickupInfo(List<string> extraInfoLines, LocalInstallmentOrder order)

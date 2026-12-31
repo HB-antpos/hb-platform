@@ -1,12 +1,31 @@
 import type { ApiResponse } from '../types/api'
 import type {
   AttendanceDeletedScheduleDto,
+  AttendanceManualEntryPayload,
+  AttendanceManualEntryPreview,
+  AttendanceManualEntryResult,
+  AttendanceManualLeavePayload,
+  AttendanceManualLeavePreview,
+  AttendanceManualLeaveResult,
+  RevokeAttendanceManualEntryPayload,
+  RevokeAttendanceManualLeavePayload,
+  AttendanceOvertimePreviewDto,
+  AttendanceOvertimeShiftDto,
+  AttendanceOvertimeShiftQuery,
+  SaveAttendanceOvertimePayload,
+  AttendanceApprovalResolvePreviewDto,
   AttendanceHoursResultDto,
+  AttendanceLatenessReportDto,
   AttendanceLeaveApprovalDto,
+  AttendancePayCashBucketDto,
+  AttendancePayPeriodStoreStatusDto,
   AttendancePayRateDto,
   AttendancePayResultDto,
   AttendancePeriodKey,
   AttendancePeriodQuery,
+  AttendanceWeeklyMakeupDto,
+  ResolveAttendanceApprovalPayload,
+  SaveAttendanceCashOverridePayload,
   SaveAttendanceLeaveApprovalPayload,
   SaveAttendancePayNotePayload,
   SaveAttendancePayRatePayload,
@@ -23,6 +42,8 @@ import {
   approveAttendanceApproval,
   getAttendanceApprovals,
   getPendingAttendanceApprovals,
+  normalizeAttendanceApproval,
+  normalizeAttendanceWorkTimeTrace,
   rejectAttendanceApproval,
   unwrapAttendanceApiData,
 } from './scheduleAttendanceService'
@@ -57,9 +78,12 @@ export function normalizePayrollHours(value: unknown): AttendanceHoursResultDto 
       days: (employee.days ?? []).map((day) => ({
         ...day,
         date: dateOnly(day.date),
+        shifts: day.shifts?.map((shift) => ({ ...shift, workTime: normalizeAttendanceWorkTimeTrace(shift.workTime) })),
         pending: day.pending ?? [],
         approvedMarks: day.approvedMarks ?? [],
         otherStores: day.otherStores ?? [],
+        missingPunch: day.missingPunch ?? false,
+        manualEntry: day.manualEntry ?? null,
       })),
     })),
     alerts: (data.alerts ?? []).map((alert) => ({
@@ -76,6 +100,23 @@ function presentAnnual(detail?: AttendanceLeaveApprovalDto): AttendanceLeaveAppr
   return detail.requestedHours > 0 || detail.approvedHours > 0 ? detail : undefined
 }
 
+/**
+ * 公假 / 带薪假某一档的现金金额：后端总会返回；缺字段（例如 Web 先于后端上线的短暂窗口）时按「没有现金部分、不可改」兜底，
+ * 此时界面显示 —，不会让人对着一个没有后端支持的格子手填。
+ */
+function normalizeCashBucket(value?: Partial<AttendancePayCashBucketDto>): AttendancePayCashBucketDto {
+  return {
+    hours: value?.hours ?? 0,
+    amount: value?.amount ?? 0,
+    systemAmount: value?.systemAmount ?? 0,
+    isManual: value?.isManual ?? false,
+    manualAmount: value?.manualAmount ?? null,
+    editable: value?.editable ?? false,
+    updatedBy: value?.updatedBy ?? null,
+    updatedAt: value?.updatedAt ?? null,
+  }
+}
+
 export function normalizePayrollPay(value: unknown): AttendancePayResultDto {
   const data = asRecord(value) as unknown as AttendancePayResultDto
   return {
@@ -86,6 +127,11 @@ export function normalizePayrollPay(value: unknown): AttendancePayResultDto {
     pendingCount: data.pendingCount ?? 0,
     rows: (data.rows ?? []).map((row) => ({
       ...row,
+      cash: {
+        ...row.cash,
+        publicHoliday: normalizeCashBucket(row.cash?.publicHoliday),
+        leave: normalizeCashBucket(row.cash?.leave),
+      },
       leaveDetail: {
         sick: row.leaveDetail?.sick ?? 0,
         publicHolidayPay: row.leaveDetail?.publicHolidayPay ?? 0,
@@ -104,6 +150,7 @@ export function normalizePayRate(value: unknown): AttendancePayRateDto {
     birthday: optionalDate(rate.birthday),
     birthdayReviewDate: optionalDate(rate.birthdayReviewDate),
     effectiveFrom: optionalDate(rate.effectiveFrom),
+    nextEffectiveFrom: optionalDate(rate.nextEffectiveFrom),
     cashAllowancePerPeriod: rate.cashAllowancePerPeriod ?? 0,
   }
 }
@@ -126,12 +173,29 @@ export async function getAttendancePayrollPay(query: AttendancePeriodQuery): Pro
 
 // ===== 个人时薪表 =====
 
+/** 按哪一天取适用时薪：传所看工资周期的起始日；不传按分店今天。 */
 export async function getAttendancePayRates(params: {
   storeCode: string
   keyword?: string
+  asOf?: string
 }): Promise<AttendancePayRateDto[]> {
   const response = await request.get<ApiResponse<AttendancePayRateDto[]>>(`${API_BASE}/payroll/rates`, { params })
   return (unwrapAttendanceApiData<unknown[]>(response) ?? []).map(normalizePayRate)
+}
+
+/** 分店侧栏的「🔒 / 未锁」：没有权限的分店后端会略过。 */
+export async function getAttendancePayPeriodStatuses(params: {
+  storeCodes: readonly string[]
+  periodStart: string
+  weeks: 1 | 2
+}): Promise<AttendancePayPeriodStoreStatusDto[]> {
+  const response = await request.get<ApiResponse<AttendancePayPeriodStoreStatusDto[]>>(`${API_BASE}/payroll/period-statuses`, {
+    params: { storeCodes: params.storeCodes.join(','), periodStart: params.periodStart, weeks: params.weeks },
+  })
+  return (unwrapAttendanceApiData<unknown[]>(response) ?? []).map((item) => {
+    const row = asRecord(item)
+    return { storeCode: String(row.storeCode ?? ''), locked: row.locked === true }
+  })
 }
 
 export async function getAttendancePayRateHistory(userGuid: string, storeCode: string): Promise<AttendancePayRateDto[]> {
@@ -156,6 +220,51 @@ export async function saveAttendancePayNote(payload: SaveAttendancePayNotePayloa
 
 export async function saveAttendanceLeaveApproval(payload: SaveAttendanceLeaveApprovalPayload): Promise<void> {
   unwrapAttendanceApiData(await request.put<ApiResponse<unknown>>(`${API_BASE}/payroll/periods/leave-approvals`, payload))
+}
+
+/** 手填 / 清除某人某期「公假」「带薪假」的现金金额（覆盖该档系统值）；amount 为 null = 恢复系统值。 */
+export async function saveAttendanceCashOverride(payload: SaveAttendanceCashOverridePayload): Promise<void> {
+  unwrapAttendanceApiData(await request.put<ApiResponse<unknown>>(`${API_BASE}/payroll/periods/cash-overrides`, payload))
+}
+
+// ===== 手动补录工时（店长 / Admin 为「当天没有任何打卡」的员工补整天）=====
+
+/** 预览：不写库，返回工时、是否会新建排班与版本号；校验失败时抛出带后端提示的错误。 */
+export async function previewAttendanceManualEntry(payload: AttendanceManualEntryPayload): Promise<AttendanceManualEntryPreview> {
+  return unwrapAttendanceApiData<AttendanceManualEntryPreview>(
+    await request.post<ApiResponse<unknown>>(`${API_BASE}/managed/manual-entries/preview`, payload),
+  )
+}
+
+/** 保存：payload.previewRevision 必须是刚预览返回的值，否则后端要求重新预览。 */
+export async function createAttendanceManualEntry(payload: AttendanceManualEntryPayload): Promise<AttendanceManualEntryResult> {
+  return unwrapAttendanceApiData<AttendanceManualEntryResult>(
+    await request.post<ApiResponse<unknown>>(`${API_BASE}/managed/manual-entries`, payload),
+  )
+}
+
+/** 撤销某员工某天的补录（补录新建的排班一并取消）。 */
+export async function revokeAttendanceManualEntry(payload: RevokeAttendanceManualEntryPayload): Promise<void> {
+  unwrapAttendanceApiData(await request.post<ApiResponse<unknown>>(`${API_BASE}/managed/manual-entries/revoke`, payload))
+}
+
+/** 补录带薪假预览：算出带薪工时与每天明细（不写库）。 */
+export async function previewAttendanceManualLeave(payload: AttendanceManualLeavePayload): Promise<AttendanceManualLeavePreview> {
+  return unwrapAttendanceApiData<AttendanceManualLeavePreview>(
+    await request.post<ApiResponse<unknown>>(`${API_BASE}/managed/manual-leaves/preview`, payload),
+  )
+}
+
+/** 保存：直接生效（不走审批）；payload.previewRevision 必须是刚预览返回的值。 */
+export async function createAttendanceManualLeave(payload: AttendanceManualLeavePayload): Promise<AttendanceManualLeaveResult> {
+  return unwrapAttendanceApiData<AttendanceManualLeaveResult>(
+    await request.post<ApiResponse<unknown>>(`${API_BASE}/managed/manual-leaves`, payload),
+  )
+}
+
+/** 撤销补录建的假（员工自己申请的假不能在这里撤销）。 */
+export async function revokeAttendanceManualLeave(payload: RevokeAttendanceManualLeavePayload): Promise<void> {
+  unwrapAttendanceApiData(await request.post<ApiResponse<unknown>>(`${API_BASE}/managed/manual-leaves/revoke`, payload))
 }
 
 /** 提交并锁定：后端校验本期待处理为 0（PERIOD_HAS_PENDING），锁定后各写接口返回 PERIOD_LOCKED。 */
@@ -239,4 +348,100 @@ export async function reviewAttendanceApproval(
   return action === 'approve'
     ? approveAttendanceApproval(approvalGuid, payload)
     : rejectAttendanceApproval(approvalGuid, payload)
+}
+
+// ===== 店长创建加班（早到 / 晚走只按排班计薪，加班由店长填时长创建）=====
+
+/** 某店一段日期内有打卡的排班班次；默认候选（suggestOvertime）与员工筛选都在页面上做。 */
+export async function getAttendanceOvertimeShifts(params: AttendanceOvertimeShiftQuery): Promise<AttendanceOvertimeShiftDto[]> {
+  const list = unwrapAttendanceApiData<AttendanceOvertimeShiftDto[]>(
+    await request.get<ApiResponse<unknown>>(`${API_BASE}/managed/overtime/shifts`, { params: { ...params } }),
+  )
+  return (list ?? []).map((item) => ({
+    ...item,
+    workDate: dateOnly(item.workDate),
+    segments: item.segments ?? [],
+    overtimes: item.overtimes ?? [],
+  }))
+}
+
+/** 预览：不写库，返回计薪前后分钟、是否多于打卡、是否需要别人批与版本号。 */
+export async function previewAttendanceOvertime(payload: SaveAttendanceOvertimePayload): Promise<AttendanceOvertimePreviewDto> {
+  return unwrapAttendanceApiData<AttendanceOvertimePreviewDto>(
+    await request.post<ApiResponse<unknown>>(`${API_BASE}/managed/overtime/preview`, payload),
+  )
+}
+
+/** 创建或修改（带 replaceApprovalGuid）加班；payload.previewRevision 必须是刚预览返回的值。 */
+export async function saveAttendanceOvertime(payload: SaveAttendanceOvertimePayload): Promise<void> {
+  unwrapAttendanceApiData(await request.post<ApiResponse<unknown>>(`${API_BASE}/managed/overtime`, payload))
+}
+
+export async function revokeAttendanceOvertime(approvalGuid: string): Promise<void> {
+  unwrapAttendanceApiData(await request.post<ApiResponse<unknown>>(`${API_BASE}/managed/overtime/revoke`, { approvalGuid }))
+}
+
+// ===== 计入工时：审核时录入、恢复按打卡计算（员工的原始打卡一律不动）=====
+
+/** 预览：不写库，返回计薪前后分钟与版本号；原因可以先不填。 */
+export async function previewAttendanceApprovalResolution(
+  approvalGuid: string,
+  payload: ResolveAttendanceApprovalPayload,
+): Promise<AttendanceApprovalResolvePreviewDto> {
+  return unwrapAttendanceApiData<AttendanceApprovalResolvePreviewDto>(
+    await request.post<ApiResponse<unknown>>(`${API_BASE}/approvals/${encodeURIComponent(approvalGuid)}/resolve/preview`, payload),
+  )
+}
+
+/** 保存并结案；除「这段不计工时」外，payload.previewRevision 必须是刚预览返回的值。 */
+export async function resolveAttendanceApproval(
+  approvalGuid: string,
+  payload: ResolveAttendanceApprovalPayload,
+): Promise<AttendanceApprovalDto> {
+  return normalizeAttendanceApproval(unwrapAttendanceApiData(
+    await request.post<ApiResponse<unknown>>(`${API_BASE}/approvals/${encodeURIComponent(approvalGuid)}/resolve`, payload),
+  ))
+}
+
+/** 恢复按打卡计算（传班次），或把已处理的补工时重新打开（传审核卡）。 */
+export async function restoreAttendanceWorkTime(target: { scheduleGuid: string } | { approvalGuid: string }): Promise<void> {
+  unwrapAttendanceApiData(await request.post<ApiResponse<unknown>>(`${API_BASE}/managed/work-time/restore`, target))
+}
+
+// ===== 整周补工时、迟到早退记录 =====
+
+/** 只返回这几周有迟到、早退，或生成过补工时审核的员工。weekStart 传该周任意一天都可以。 */
+export async function getAttendanceWeeklyMakeups(params: {
+  storeCode: string
+  userGuid?: string
+  weekStart: string
+  weeks?: 1 | 2
+}): Promise<AttendanceWeeklyMakeupDto[]> {
+  const list = unwrapAttendanceApiData<AttendanceWeeklyMakeupDto[]>(
+    await request.get<ApiResponse<unknown>>(`${API_BASE}/managed/weekly-makeups`, { params }),
+  )
+  return (list ?? []).map((item) => ({
+    ...item,
+    weekStart: dateOnly(item.weekStart),
+    blockers: (item.blockers ?? []).map((blocker) => ({ ...blocker, workDate: dateOnly(blocker.workDate) })),
+    days: (item.days ?? []).map((day) => ({ ...day, workDate: dateOnly(day.workDate), rawPunches: day.rawPunches ?? [] })),
+  }))
+}
+
+export async function getAttendanceLatenessReport(params: {
+  storeCode: string
+  userGuid?: string
+  fromDate: string
+  toDate: string
+}): Promise<AttendanceLatenessReportDto> {
+  const data = unwrapAttendanceApiData<AttendanceLatenessReportDto>(
+    await request.get<ApiResponse<unknown>>(`${API_BASE}/managed/lateness-records`, { params }),
+  )
+  return {
+    ...data,
+    fromDate: dateOnly(data.fromDate),
+    toDate: dateOnly(data.toDate),
+    records: (data.records ?? []).map((record) => ({ ...record, workDate: dateOnly(record.workDate) })),
+    weeks: (data.weeks ?? []).map((week) => ({ ...week, weekStart: dateOnly(week.weekStart) })),
+  }
 }

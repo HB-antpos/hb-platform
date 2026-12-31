@@ -172,4 +172,20 @@ public sealed class ZellerResultClassifierVectorTests
                 item.GetProperty("name").GetString()!);
         }
     }
+
+    /// <summary>批准存疑（调用报了卡片类错误、查询却说批准）之后的复查：只有明确的拒绝才收尾，绝不自动判成批准。</summary>
+    [Fact]
+    public void Disputed_approval_recheck_matches_the_shared_vectors_and_never_approves()
+    {
+        foreach (var item in Cases("disputedApprovalRecheck", 10))
+        {
+            var name = item.GetProperty("name").GetString()!;
+            var query = Query(item.GetProperty("query"));
+
+            var actual = ZellerResultClassifier.ClassifyDisputedApprovalRecheck(query, Expectation(item));
+
+            Assert.True(actual.Decision != ZellerVerificationDecision.Approved, name);
+            AssertVerification(actual, query, item.GetProperty("expected"), name);
+        }
+    }
 }

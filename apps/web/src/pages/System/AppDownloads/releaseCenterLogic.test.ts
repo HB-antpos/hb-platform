@@ -8,13 +8,17 @@ import type { MobileOtaPolicy } from '../../../types/mobileOtaPolicy'
 import type { PosHandheldUpdatePolicy } from '../../../types/posHandheldUpdatePolicy'
 import type { WpfAppRelease } from '../../../types/wpfVersion'
 import {
+  RELEASE_BUILD_ONLY_CELLS,
   RELEASE_LANE_DEFINITIONS,
   RELEASE_MATRIX_COLUMNS,
+  RELEASE_TERMINALS,
   RELEASE_TERMINAL_LANES,
   buildDecisionLadder,
   buildRecentLaneChanges,
+  findReleaseBuildOnlyCell,
   findReleaseLaneKey,
   buildReleaseCenterSearch,
+  resolveActiveReleaseLaneKey,
   resolveReleaseCenterLocation,
   summarizeHandheldLane,
   summarizeIpadOtaLane,
@@ -73,15 +77,69 @@ for (const definition of RELEASE_LANE_DEFINITIONS) {
   assert.ok(!cellKeys.has(cell), `${cell} 重复`)
   cellKeys.add(cell)
 }
-assert.equal(RELEASE_LANE_DEFINITIONS.length, 11)
-// 页签与轨道一一对应：除 APK 外每个页签恰好对应一条轨道。
-for (const terminal of ['mobile', 'ipad', 'handheld', 'wpf'] as const) {
+assert.equal(RELEASE_LANE_DEFINITIONS.length, 13)
+// 页签与轨道一一对应：除手持的 APK 构建页签外每个页签恰好对应一条轨道；
+// 安卓 Pad 的 APK 页签同时承载原生最低构建号策略，所以也对应一条。
+for (const terminal of RELEASE_TERMINALS) {
   for (const lane of RELEASE_TERMINAL_LANES[terminal]) {
     const matches = RELEASE_LANE_DEFINITIONS.filter((item) => item.terminal === terminal && item.lane === lane)
-    assert.equal(matches.length, lane === 'apk' ? 0 : 1, `${terminal}/${lane} 应对应 ${lane === 'apk' ? 0 : 1} 条轨道`)
+    const expected = lane === 'apk' && terminal !== 'android-pad' ? 0 : 1
+    assert.equal(matches.length, expected, `${terminal}/${lane} 应对应 ${expected} 条轨道`)
     assert.equal(findReleaseLaneKey(terminal, lane), matches[0]?.key ?? null)
   }
 }
+
+// ---- 安卓 Pad：独立终端，排在 iPad 之后、手持之前；APK 页签（原生最低构建号策略 + 构建列表）+ OTA 页签（platform=android）----
+assert.deepEqual([...RELEASE_TERMINALS], ['mobile', 'ipad', 'android-pad', 'handheld', 'wpf'])
+assert.deepEqual([...RELEASE_TERMINAL_LANES['android-pad']], ['apk', 'ota'])
+assert.deepEqual(
+  RELEASE_LANE_DEFINITIONS.filter((definition) => definition.terminal === 'android-pad'),
+  [
+    { key: 'android-pad-android-native', terminal: 'android-pad', lane: 'apk', column: 'android-native' },
+    { key: 'android-pad-android-ota', terminal: 'android-pad', lane: 'ota', column: 'android-ota' },
+  ],
+  '安卓 Pad 原生最低构建号策略落在 Android 原生列（APK 页签），OTA 落在 OTA · Android 列',
+)
+assert.deepEqual(
+  resolveReleaseCenterLocation(search('view=ANDROID-PAD'), { canViewTools: false }),
+  { view: 'android-pad', lane: 'apk' },
+  '默认仍是 APK 页签，旧链接不受影响',
+)
+assert.deepEqual(
+  resolveReleaseCenterLocation(search('view=android-pad&lane=ota'), { canViewTools: false }),
+  { view: 'android-pad', lane: 'ota' },
+)
+assert.deepEqual(
+  resolveReleaseCenterLocation(search('view=android-pad&lane=ios-native'), { canViewTools: false }),
+  { view: 'android-pad', lane: 'apk' },
+  '不属于安卓 Pad 的页签回退 APK',
+)
+assert.equal(buildReleaseCenterSearch('android-pad', 'apk'), '?view=android-pad', '默认页签不写进 URL')
+assert.equal(buildReleaseCenterSearch('android-pad', 'ota'), '?view=android-pad&lane=ota')
+assert.equal(findReleaseLaneKey('android-pad', 'apk'), 'android-pad-android-native')
+assert.equal(findReleaseLaneKey('android-pad', 'ota'), 'android-pad-android-ota')
+
+// iPad 的 OTA 页签内切到「安卓平板」时，策略卡要跟着显示安卓平板基线；其它页签不受平台影响。
+assert.equal(resolveActiveReleaseLaneKey('ipad', 'ota', 'ios'), 'ipad-ios-ota')
+assert.equal(resolveActiveReleaseLaneKey('ipad', 'ota', 'android'), 'android-pad-android-ota')
+assert.equal(resolveActiveReleaseLaneKey('ipad', 'ios-native', 'android'), 'ipad-ios-native', '原生页签不随 OTA 平台切换')
+assert.equal(resolveActiveReleaseLaneKey('android-pad', 'ota', 'ios'), 'android-pad-android-ota', '安卓 Pad 的 OTA 页签固定安卓')
+assert.equal(resolveActiveReleaseLaneKey('android-pad', 'apk', 'android'), 'android-pad-android-native')
+
+// 总览里的「仅安装包」格子：指向有效页签、落在有效列，且不与策略格重叠。
+for (const cell of RELEASE_BUILD_ONLY_CELLS) {
+  const lanes: readonly string[] = RELEASE_TERMINAL_LANES[cell.terminal]
+  assert.ok(lanes.includes(cell.lane), `${cell.terminal}/${cell.lane} 指向无效页签`)
+  assert.ok((RELEASE_MATRIX_COLUMNS as readonly string[]).includes(cell.column))
+  assert.ok(!cellKeys.has(`${cell.terminal}:${cell.column}`), `${cell.terminal}:${cell.column} 与策略格重叠`)
+}
+assert.equal(
+  findReleaseBuildOnlyCell('android-pad', 'android-native'),
+  null,
+  '安卓 Pad 已有原生最低构建号策略，Android 原生列改走策略格',
+)
+assert.equal(findReleaseBuildOnlyCell('android-pad', 'ios-native'), null, '其它列显示不适用')
+assert.equal(findReleaseBuildOnlyCell('handheld', 'android-native'), null, '有策略的终端不走仅安装包格子')
 
 // ---- 时间 ----
 assert.equal(toReleaseTimestamp('2026-10-05 07:19:00'), Date.parse('2026-10-05T07:19:00Z'), '不带时区按 UTC')
@@ -131,12 +189,57 @@ assert.deepEqual(nativeOptional.attentions, [], '目标已是最新登记时无�
 // ---- Mobile 安卓原生 ----
 const android = summarizeMobileAndroidNativeLane({
   enabled: true, minimumSupportedBuildNumber: 60, releaseMessage: null, policyVersion: 6,
+  targetScope: 'all', targetStoreGuids: [], targetDeviceRegistrationIds: [], targetDevices: [],
   updatedAt: '2026-10-03T21:40:00Z', updatedBy: 'admin',
   latestBuild: { easBuildId: 'e', appVersion: '1.0.10', appBuildVersion: 63, completedAt: null },
 })
+assert.equal(android.key, 'mobile-android-native', '缺省键仍是 Mobile 安卓')
 assert.equal(android.target, '1.0.10 (63)')
 assert.equal(android.minimum, 'build 60')
 assert.equal(android.mode, 'minimum')
+
+// 安卓 Pad POS 原生：同一形状，只换轨道键；决策阶梯同样只强制低于最低构建号的设备。
+const androidPad = summarizeMobileAndroidNativeLane(
+  {
+    enabled: true, minimumSupportedBuildNumber: 11, releaseMessage: null, policyVersion: 2,
+    targetScope: 'all', targetStoreGuids: [], targetDeviceRegistrationIds: [], targetDevices: [],
+    updatedAt: '2026-12-02T01:00:00Z', updatedBy: 'admin',
+    latestBuild: { easBuildId: 'p', appVersion: '0.2.0', appBuildVersion: 12, completedAt: null },
+  },
+  'android-pad-android-native',
+)
+assert.equal(androidPad.key, 'android-pad-android-native')
+assert.equal(androidPad.target, '0.2.0 (12)')
+assert.equal(androidPad.minimum, 'build 11')
+assert.deepEqual(android.scope, { kind: 'all', count: 0 }, '全量策略概览显示全部')
+
+// 灰度中的安卓 Pad POS：概览不能显示成「全部」，要带上范围与数量。
+const padLatest = { easBuildId: 'p', appVersion: '0.2.0', appBuildVersion: 12, completedAt: null }
+const padBase = {
+  enabled: true, minimumSupportedBuildNumber: 11, releaseMessage: null, policyVersion: 3,
+  updatedAt: null, updatedBy: null, latestBuild: padLatest, targetDevices: [],
+}
+assert.deepEqual(
+  summarizeMobileAndroidNativeLane(
+    { ...padBase, targetScope: 'stores', targetStoreGuids: ['a', 'b'], targetDeviceRegistrationIds: [] },
+    'android-pad-android-native',
+  ).scope,
+  { kind: 'stores', count: 2 },
+  '按分店灰度显示分店数',
+)
+assert.deepEqual(
+  summarizeMobileAndroidNativeLane(
+    { ...padBase, targetScope: 'devices', targetStoreGuids: [], targetDeviceRegistrationIds: [5, 9, 12] },
+    'android-pad-android-native',
+  ).scope,
+  { kind: 'devices', count: 3 },
+  '按设备灰度显示设备数',
+)
+
+assert.deepEqual(buildDecisionLadder(androidPad), [
+  { kind: 'force', bound: 'build 11', variant: 'below-minimum' },
+  { kind: 'unaffected', bound: 'build 11' },
+])
 
 // ---- OTA ----
 const mobileOta: MobileOtaPolicy = {
@@ -150,20 +253,49 @@ assert.equal(ota.mode, 'required')
 assert.equal(ota.detail, null)
 
 const ipadOta: PosIpadOtaRollout = {
-  id: 'o', enabled: true, policyVersion: 11, releaseId: 'x', forceUpdate: false,
+  id: 'o', platform: 'ios', enabled: true, policyVersion: 11, releaseId: 'x', forceUpdate: false,
   targetScope: 'stores', targetStoreGuids: ['s1', 's2', 's3'], releaseMessage: null,
   release: {
-    id: 'x', environment: 'production', updateGroupId: '3aa0f1d2-6c41-4b0e-9a8d-000000000000', iosUpdateId: 'u',
+    id: 'x', environment: 'production', platform: 'ios',
+    updateGroupId: '3aa0f1d2-6c41-4b0e-9a8d-000000000000', iosUpdateId: 'u', androidUpdateId: null,
     channel: 'production', runtimeVersion: '1.1.2', gitCommitHash: null, dashboardUrl: null,
     publishedAtUtc: '', isRollback: false, rollbackOfReleaseId: null, createdAt: '', createdBy: null,
   },
   updatedAt: '2026-10-04T09:15:00Z', updatedBy: 'admin',
 }
 const ipad = summarizeIpadOtaLane(ipadOta)
+assert.equal(ipad.key, 'ipad-ios-ota')
 assert.equal(ipad.target, 'runtime 1.1.2')
 assert.equal(ipad.detail, '3aa0f1d2…')
 assert.equal(ipad.mode, 'optional')
 assert.deepEqual(ipad.scope, { kind: 'stores', count: 3 })
+
+// 安卓平板 OTA 基线：同一套摘要，轨道键取自基线的 platform。
+const androidPadOta = summarizeIpadOtaLane({
+  ...ipadOta,
+  platform: 'android',
+  forceUpdate: true,
+  targetScope: 'all',
+  targetStoreGuids: [],
+  release: {
+    ...ipadOta.release!,
+    platform: 'android',
+    updateGroupId: '7bb0f1d2-6c41-4b0e-9a8d-000000000000',
+    iosUpdateId: null,
+    androidUpdateId: 'a',
+    runtimeVersion: '1.0.14',
+  },
+})
+assert.equal(androidPadOta.key, 'android-pad-android-ota')
+assert.equal(androidPadOta.target, 'runtime 1.0.14')
+assert.equal(androidPadOta.detail, '7bb0f1d2…')
+assert.equal(androidPadOta.mode, 'required')
+assert.deepEqual(androidPadOta.scope, { kind: 'all', count: 0 })
+assert.equal(
+  summarizeIpadOtaLane({ ...ipadOta, platform: 'ios' }).key,
+  'ipad-ios-ota',
+  '旧版接口不认 platform、安卓请求拿到 iPad 基线时，摘要仍归 iPad，不会冒充安卓平板',
+)
 
 // ---- 手持 ----
 function handheld(overrides: Partial<PosHandheldUpdatePolicy>): PosHandheldUpdatePolicy {
@@ -268,6 +400,11 @@ assert.equal(kinds(android), 'force:build 60 | unaffected:build 60', '安卓原�
 assert.equal(kinds(ota), 'not-covered: | force:runtime 1.0.7 | latest:runtime 1.0.7', 'OTA 强制：不突破 Runtime 边界')
 assert.equal(buildDecisionLadder(ota)[1].variant, 'ota-required')
 assert.equal(kinds(ipad), 'not-covered: | optional:runtime 1.1.2 | latest:runtime 1.1.2')
+assert.equal(
+  kinds(androidPadOta),
+  'not-covered: | force:runtime 1.0.14 | latest:runtime 1.0.14',
+  '安卓平板 OTA 与 iPad 同口径：不突破 Runtime 边界',
+)
 assert.equal(kinds(handheldNative), 'force:1.0.8 (8) | optional:1.0.9 (9) | latest:1.0.9 (9)')
 assert.equal(kinds(handheldOta), 'not-covered: | force:runtime 0.1.1 | latest:runtime 0.1.1', '手持 OTA 以 lane 后缀识别')
 assert.equal(

@@ -10,6 +10,7 @@ import { useTranslation } from "react-i18next";
 import {
   Keyboard,
   KeyboardAvoidingView,
+  Modal,
   Platform,
   ScrollView,
   StyleSheet,
@@ -52,6 +53,8 @@ const DAILY_CLOSE_KEYBOARD_SCROLL_OFFSET = 16;
 
 export type DailyCloseScreenPresenter = Pick<
   DailyClosePresenter,
+  | "cancelZeroCountSave"
+  | "confirmZeroCountSave"
   | "getState"
   | "load"
   | "reprintSelected"
@@ -504,7 +507,83 @@ export function DailyCloseScreen({ onBack, presenter }: DailyCloseScreenProps) {
           </View>
         </View>
       </KeyboardAvoidingView>
+      <ZeroCountConfirmModal
+        archiveCount={state.archives.length}
+        locale={locale}
+        onCancel={() => presenter.cancelZeroCountSave()}
+        onConfirm={() => void presenter.confirmZeroCountSave()}
+        visible={state.zeroCountConfirmOpen === true}
+      />
     </SafeAreaView>
+  );
+}
+
+/**
+ * 当天已有归档、点钞又是 0 时的确认框。多数情况是打印失败后店员想再打一次，
+ * 所以主按钮是「返回」，文字里说明该去补打；确实要存 $0 的仍可以存。
+ */
+function ZeroCountConfirmModal({
+  archiveCount,
+  locale,
+  onCancel,
+  onConfirm,
+  visible,
+}: Readonly<{
+  archiveCount: number;
+  locale: DailyCloseLocale;
+  onCancel(): void;
+  onConfirm(): void;
+  visible: boolean;
+}>) {
+  return (
+    <Modal
+      animationType="fade"
+      onRequestClose={onCancel}
+      presentationStyle="overFullScreen"
+      statusBarTranslucent
+      supportedOrientations={["portrait"]}
+      transparent
+      visible={visible}
+    >
+      <View style={styles.modalBackdrop}>
+        <PosPressable
+          accessible={false}
+          onPress={onCancel}
+          sound="navigate"
+          style={styles.modalDismissArea}
+          testID="daily-close-zero-count-backdrop"
+        />
+        <View
+          accessibilityViewIsModal
+          style={styles.modalCard}
+          testID="daily-close-zero-count-modal"
+        >
+          <Text accessibilityRole="header" style={styles.modalTitle}>
+            {dailyCloseText(locale, "zeroCount.title")}
+          </Text>
+          <Text style={styles.modalHint}>
+            {dailyCloseText(locale, "zeroCount.hint", { count: archiveCount })}
+          </Text>
+          <View style={styles.modalActions}>
+            <ActionButton
+              label={dailyCloseText(locale, "zeroCount.cancel")}
+              onPress={onCancel}
+              sound="navigate"
+              testID="daily-close-zero-count-cancel"
+              tone="primary"
+              wide
+            />
+            <ActionButton
+              label={dailyCloseText(locale, "zeroCount.confirm")}
+              onPress={onConfirm}
+              testID="daily-close-zero-count-confirm"
+              tone="secondary"
+              wide
+            />
+          </View>
+        </View>
+      </View>
+    </Modal>
   );
 }
 
@@ -1226,6 +1305,41 @@ const styles = StyleSheet.create({
     color: posColors.ink,
     fontSize: 12,
     fontWeight: "700",
+  },
+  // 与收银页「清空当前交易」确认框同一套尺寸。
+  modalBackdrop: {
+    flex: 1,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: "rgba(16, 37, 58, 0.55)",
+    padding: 16,
+  },
+  modalDismissArea: {
+    ...StyleSheet.absoluteFillObject,
+  },
+  modalCard: {
+    width: "100%",
+    maxWidth: 560,
+    padding: 16,
+    backgroundColor: posColors.surface,
+    borderColor: posColors.border,
+    borderRadius: 6,
+    borderWidth: 1,
+  },
+  modalTitle: {
+    color: posColors.ink,
+    fontSize: 24,
+    fontWeight: "900",
+  },
+  modalHint: {
+    color: posColors.mutedInk,
+    fontSize: 14,
+    lineHeight: 20,
+    marginTop: 8,
+  },
+  modalActions: {
+    gap: 8,
+    marginTop: 16,
   },
   unavailable: {
     flex: 1,

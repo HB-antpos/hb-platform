@@ -1,5 +1,6 @@
 using System.Security.Claims;
 using BlazorApp.Api.Data;
+using BlazorApp.Api.Features.TemporaryAccess;
 using BlazorApp.Api.Interfaces;
 using BlazorApp.Api.Services;
 using BlazorApp.Api.Utils;
@@ -27,6 +28,7 @@ namespace BlazorApp.Api.Controllers
         private readonly IClientIpResolver _clientIpResolver;
         private readonly UserLoginDeviceAuditService? _loginDeviceAuditService;
         private readonly ILoginAttemptLimiter? _loginAttemptLimiter;
+        private readonly ITemporaryAccessService? _temporaryAccessService;
 
         /// <summary>
         /// 构造函数 - 依赖注入认证服务、数据库上下文和角色服务
@@ -39,6 +41,7 @@ namespace BlazorApp.Api.Controllers
         /// <param name="clientIpResolver">客户端公网 IP 解析器</param>
         /// <param name="loginDeviceAuditService">App 登录设备与定位审计服务</param>
         /// <param name="loginAttemptLimiter">登录失败限流；生产由 DI 注入，不传（如部分单元测试）则不限流</param>
+        /// <param name="temporaryAccessService">上班期间临时权限；不传（如部分单元测试）则当作没有临时权限</param>
         public AuthController(
             IAuthService authService,
             SqlSugarContext dbContext,
@@ -47,10 +50,12 @@ namespace BlazorApp.Api.Controllers
             ILogger<AuthController> logger,
             IClientIpResolver? clientIpResolver = null,
             UserLoginDeviceAuditService? loginDeviceAuditService = null,
-            ILoginAttemptLimiter? loginAttemptLimiter = null
+            ILoginAttemptLimiter? loginAttemptLimiter = null,
+            ITemporaryAccessService? temporaryAccessService = null
         )
         {
             _loginAttemptLimiter = loginAttemptLimiter;
+            _temporaryAccessService = temporaryAccessService;
             _authService = authService;
             _dbContext = dbContext;
             _roleService = roleService;
@@ -350,6 +355,7 @@ namespace BlazorApp.Api.Controllers
                         _dbContext.Db,
                         user.UserGUID
                     ),
+                    TemporaryAccess = await GetTemporaryAccessAsync(user.UserGUID, snapshot),
                 };
 
                 return ApiResponse<UserDto>.OK(userDto, "获取用户信息成功");
@@ -357,6 +363,38 @@ namespace BlazorApp.Api.Controllers
             catch (Exception ex)
             {
                 return ApiResponse<UserDto>.Error($"获取用户信息失败：{ex.Message}");
+            }
+        }
+
+        /// <summary>当前用户的临时权限；本来就有正式权限的功能不列，避免 App 把它当成只读的临时页面。</summary>
+        private async Task<List<TemporaryAccessItemDto>> GetTemporaryAccessAsync(
+            string userGuid,
+            UserPermissionSnapshotDto snapshot
+        )
+        {
+            if (_temporaryAccessService == null)
+            {
+                return new List<TemporaryAccessItemDto>();
+            }
+
+            try
+            {
+                var permissionCodes = new HashSet<string>(
+                    snapshot.PermissionCodes ?? new List<string>(),
+                    StringComparer.OrdinalIgnoreCase
+                );
+                return (await _temporaryAccessService.GetItemsAsync(userGuid))
+                    .Where(item =>
+                        TemporaryAccessFeatures.Find(item.FeatureKey) is { } feature
+                        && !permissionCodes.Contains(feature.Permission)
+                    )
+                    .ToList();
+            }
+            catch (Exception ex)
+            {
+                // 临时权限查不到时当作没有，不能让整个登录会话拉不下来。
+                _logger.LogError(ex, "查询当前用户临时权限失败: User={UserGuid}", userGuid);
+                return new List<TemporaryAccessItemDto>();
             }
         }
 

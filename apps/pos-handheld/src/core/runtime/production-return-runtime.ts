@@ -28,6 +28,7 @@ import {
   type ReturnSupervisorResolutionPort,
   type DurableOfflineCashRefundPort,
   type DurableOnlineReturnRefundPort,
+  type DurableReturnAllocation,
   type DurableReturnLine,
   type DurableReturnRecoveryAction,
   type ReturnExecutionLedgerPort,
@@ -369,7 +370,7 @@ function createPresenterForLease(
     onAllocationFinalized: (finalized) =>
       acknowledgeFinalizedReturnAllocation(
         input.acknowledgements,
-        finalized.allocation.durableAttemptId,
+        finalized.allocation,
       ),
     supervisorResolution: input.supervisorResolution,
   });
@@ -533,17 +534,32 @@ class AuthorizedReturnWorkflow extends ReturnWorkflow {
         () => true,
       );
     }
-    return this.requirePermission(
-      this.confirmActionId ??
-        (this.confirmActionId =
-          requiredOpaque(this.dependencies.createId())),
-      POS_RETURN_PERMISSIONS.confirm,
-      "confirm-return",
-      () => {
-        this.dependencies.assertActive();
-        return super.confirm();
-      },
-    );
+    // 只有「授权已通过、super.confirm() 真的跑过」才可能是计划阶段的校验失败。
+    // 主管拒绝 / 取消授权时 super.confirm() 根本没执行，必须沿用稳定 id，不能换 id 绕过拒绝结论。
+    let workflowConfirmRan = false;
+    try {
+      return await this.requirePermission(
+        this.confirmActionId ??
+          (this.confirmActionId =
+            requiredOpaque(this.dependencies.createId())),
+        POS_RETURN_PERMISSIONS.confirm,
+        "confirm-return",
+        () => {
+          this.dependencies.assertActive();
+          workflowConfirmRan = true;
+          return super.confirm();
+        },
+      );
+    } catch (error) {
+      // 计划阶段的校验类失败（需联网 / 无小票只能现金 / 额度不足等）：工作流已回到草稿，
+      // 没有创建退款 actionId、没有写账本。授权服务对同一 actionId 只执行一次并复用原结果，
+      // 不换新 id 的话，收银员按提示改选后重试会被原样重放同一个错误。
+      // 只换 Confirm 的 id：AddReceiptLine 授权已成功，保持原 id 不必重复授权。
+      if (workflowConfirmRan && this.getSnapshot().status === "draft") {
+        this.confirmActionId = null;
+      }
+      throw error;
+    }
   }
 
   private async authorizeAndRecover(): Promise<ReturnExecutionOutcome> {
@@ -921,9 +937,18 @@ class MaterializingReturnExecution implements ReturnExecutionPort {
 
 async function acknowledgeFinalizedReturnAllocation(
   acknowledgements: PaymentAcknowledgementRuntimePort | undefined,
-  durableAttemptId: string | null,
+  allocation: Pick<
+    DurableReturnAllocation,
+    "durableAttemptId" | "externalAttemptKind"
+  >,
 ): Promise<boolean> {
+  const durableAttemptId = allocation.durableAttemptId;
   if (!acknowledgements || durableAttemptId === null) return true;
+  // 中文注释：ACK 服务按 attemptId 去「支付账本」取记录。只有 payment-provider 的
+  // attempt 在那里；在线现金退款是 hbpos-api attempt，只存在于 return_api_attempts，
+  // 配了 Linkly 环境（有 ACK 服务）时去支付账本查必抛 NotFound，会被下面的 catch
+  // 当成「ACK 未完成」，整笔现金退款被判 Unknown 且恢复必再失败。它们没有通道 ACK，直接放行。
+  if (allocation.externalAttemptKind !== "payment-provider") return true;
   try {
     const result = await acknowledgements.acknowledge(durableAttemptId);
     // 中文注释：Square 等非 Linkly attempt 会明确返回 pending=false，不能因它们

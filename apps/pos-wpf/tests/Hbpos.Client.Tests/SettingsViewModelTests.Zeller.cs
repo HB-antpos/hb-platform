@@ -51,6 +51,40 @@ public sealed partial class SettingsViewModelTests
     }
 
     [Fact]
+    public async Task A_check_that_fails_on_a_missing_webview2_runtime_says_how_to_install_it()
+    {
+        const string sdkMessage = "WebView2 runtime failed to initialise — ensure the Microsoft Edge WebView2 Evergreen Runtime is installed.";
+        var service = new FakeCardTerminalSetupService(CardTerminalConfiguration.Default);
+        var gateway = new ZellerSettingsTests.ZellerPairingGateway
+        {
+            Initialise = new ZellerPairingResult(false, ZellerErrorType.OperationFailure, sdkMessage)
+        };
+        var viewModel = CreateViewModel(service, ZellerCoordinatorFor(gateway, service));
+        await viewModel.LoadAsync();
+
+        await viewModel.CheckZellerCommand.ExecuteAsync(null);
+
+        // 中文注释：不再原样显示 SDK 的英文原因，换成「怎么补装」的提示；启用仍不可用。
+        Assert.DoesNotContain(sdkMessage, viewModel.ZellerStatusText);
+        Assert.Contains("WebView2", viewModel.ZellerStatusText);
+        Assert.Contains("HB POS", viewModel.ZellerStatusText);
+        Assert.False(viewModel.EnableZellerCommand.CanExecute(null));
+    }
+
+    [Theory]
+    [InlineData(ZellerPairingState.Failed, "WebView2 runtime failed to initialise", true)]
+    [InlineData(ZellerPairingState.Failed, "InvalidOperationException: webview2 environment could not be created", true)]
+    [InlineData(ZellerPairingState.Failed, "The terminal is offline.", false)]
+    [InlineData(ZellerPairingState.Failed, null, false)]
+    [InlineData(ZellerPairingState.NotPaired, "WebView2", false)]
+    public void Only_failures_that_mention_webview2_count_as_a_webview2_runtime_problem(ZellerPairingState state, string? detail, bool expected)
+    {
+        var check = new ZellerPairingCheck(state, ZellerErrorType.OperationFailure, detail);
+
+        Assert.Equal(expected, check.IsWebView2RuntimeProblem);
+    }
+
+    [Fact]
     public async Task Pairing_a_terminal_allows_enabling_it()
     {
         var service = new FakeCardTerminalSetupService(CardTerminalConfiguration.Default);

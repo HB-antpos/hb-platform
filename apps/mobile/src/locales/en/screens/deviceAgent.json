@@ -1,0 +1,1185 @@
+{
+  "title": "Device Agent",
+  "status": {
+    "revoked": "Revoked",
+    "neverReported": "No report yet",
+    "stale": "Not reporting",
+    "notOwner": "No longer managed",
+    "attention": "Action needed",
+    "healthy": "Healthy"
+  },
+  "statusHint": {
+    "revoked": "This tablet's credentials are no longer valid. It cannot fetch the policy or download packages.",
+    "neverReported": "Registered, but no report has been received yet.",
+    "stale": "No report for more than 24 hours. The tablet may be off, offline, or the agent may be disabled.",
+    "notOwner": "The agent reports it is no longer the device owner, so the policy and silent installs no longer apply.",
+    "attention": "An app failed to install, the tablet reported a policy problem, or kiosk mode or the register needs attention. Open the details for the reason.",
+    "healthy": "Reporting on schedule. Apps are up to date or installing."
+  },
+  "policyVersion": "Version {{version}}",
+  "policyLag": "Behind",
+  "policyLagHint": "Head office is on version {{current}}; this tablet is still on version {{applied}}.",
+  "age": {
+    "never": "Never",
+    "justNow": "Just now",
+    "minutes": "{{count}} min ago",
+    "hours": "{{count}} h ago",
+    "days": "{{count}} d ago"
+  },
+  "app": {
+    "unmanaged": "Not managed",
+    "notInstalled": "Not installed",
+    "failed": "Install failed",
+    "pending": "Pending",
+    "waitingWindow": "Waiting for window",
+    "waitingWindowHint": "The new version installs between {{window}} (tablet local time)",
+    "waitingWindowHintNoWindow": "The new version installs within the upgrade window",
+    "failuresHint": "Failed {{count}} times in a row"
+  },
+  "outcome": {
+    "SUCCESS": "Installed",
+    "IN_FLIGHT": "Installing",
+    "DOWNLOAD_FAILED": "Download failed",
+    "ARTIFACT_REJECTED": "Package failed verification",
+    "BLOCKED_BY_VERIFIER": "Blocked by system app verification",
+    "TIMED_OUT": "Install never finished",
+    "NEEDS_USER_ACTION": "System asked for manual confirmation",
+    "INSTALL_FAILED": "Install failed",
+    "UNINSTALL_FAILED": "Uninstall failed",
+    "unknown": "Other result"
+  },
+  "lockReset": {
+    "title": "Screen lock",
+    "action": "Reset screen lock",
+    "ability": "Remote reset",
+    "ready": "Available. The tablet clears its screen lock at the next sync.",
+    "blocked": {
+      "revoked": "This tablet is revoked and cannot receive commands.",
+      "lostMode": "This tablet is in lost mode. Use “Found” to end it.",
+      "pending": "Already requested. Waiting for the tablet to carry it out.",
+      "agentTooOld": "Not yet: the tablet has not reported whether it is ready (the agent is too old, or it has never reported).",
+      "tokenInactive": "Not yet: someone must unlock this tablet once with the current passcode before it can be reset remotely."
+    },
+    "latest": "Latest reset",
+    "none": "Never reset",
+    "requestedLine": "Requested by {{by}} at {{at}}",
+    "stage": {
+      "waiting": "Waiting for tablet",
+      "delivered": "Picked up",
+      "done": "Cleared",
+      "failed": "Did not succeed",
+      "unsupported": "Not supported",
+      "unknown": "Result unknown",
+      "expired": "Expired",
+      "cancelled": "Cancelled"
+    },
+    "stageHint": {
+      "pending": "The tablet syncs about every 15 minutes, and also after a restart without being unlocked. The request lapses if not picked up by {{at}}.",
+      "done": "The tablet reported at {{at}} that the screen lock is cleared. It now opens without a passcode; remind the store to set a new one.",
+      "failed": "The tablet reported at {{at}} that the reset did not succeed. The passcode is unchanged.",
+      "unsupported": "At {{at}} the agent on the tablet did not recognise this command. Upgrade the agent first.",
+      "unknown": "The tablet did not report a result for this request, so the outcome is uncertain. Check with the store.",
+      "expired": "The tablet never picked it up and the request lapsed. Request again once the tablet is online.",
+      "cancelled": "This command was cancelled and not carried out."
+    },
+    "reasonLine": "Reason: {{reason}}",
+    "reason": {
+      "NO_TOKEN": "No reset token on the tablet",
+      "TOKEN_NOT_ACTIVE": "The reset token is not active yet (unlock once with the current passcode first)",
+      "REJECTED_BY_SYSTEM": "Android rejected the reset",
+      "RESULT_NOT_REPORTED": "The tablet did not report a result"
+    },
+    "confirmTitle": "Clear this tablet's screen lock?",
+    "confirmContent": "The tablet at {{store}} ({{device}}) will clear its screen lock at the next sync. After that anyone can open it without a passcode.",
+    "confirmNote": "Use only when the store has really forgotten the passcode. It takes effect within about 15 minutes; restarting the tablet makes it faster. Remind the store to set a new passcode right away.",
+    "confirmOk": "Clear screen lock",
+    "success": "Requested. The tablet will carry it out at the next sync.",
+    "failed": "Request failed. Please try again later."
+  },
+  "errors": {
+    "DEVICE_AGENT_INVALID_REQUEST": "The request is incomplete or malformed. Check it and try again.",
+    "DEVICE_AGENT_STORE_NOT_FOUND": "Store not found. Refresh the page and select it again.",
+    "DEVICE_AGENT_DEVICE_NOT_FOUND": "Tablet not found. The list may have changed; refresh it.",
+    "DEVICE_AGENT_DEVICE_REVOKED": "This tablet is revoked, so this action is no longer available",
+    "DEVICE_AGENT_POLICY_SAVE_FAILED": "Could not save the policy. Try again shortly.",
+    "DEVICE_AGENT_LOCK_RESET_UNAVAILABLE": "This tablet cannot be reset remotely yet: unlock it once with the current passcode, or upgrade the agent",
+    "DEVICE_AGENT_COMMAND_PENDING": "Already requested. Waiting for the tablet to carry it out",
+    "DEVICE_AGENT_FIND_DEVICE_UNAVAILABLE": "This tablet cannot be found yet: the policy does not cover it, or the agent has not started reporting",
+    "DEVICE_AGENT_PHOTO_UNAVAILABLE": "This tablet cannot take photos right now: it is outside the photo scope, the agent is too old or has not synced the new policy, camera permission was not granted, or the camera is disabled",
+    "DEVICE_AGENT_PHOTO_QUOTA_EXCEEDED": "This tablet has used up its photos for the last 24 hours. Try again later",
+    "DEVICE_AGENT_PHOTO_STORAGE_UNAVAILABLE": "Photo storage is unavailable right now (not configured on the server, or cannot be read). Try again later or contact an administrator",
+    "DEVICE_AGENT_PHOTO_NOT_FOUND": "The photo was deleted, has expired or does not exist. Please refresh",
+    "DEVICE_AGENT_PHOTO_HELD": "This photo is on hold. Release the hold before deleting it",
+    "DEVICE_AGENT_KIOSK_OVERRIDE_SAVE_FAILED": "Could not save this tablet's kiosk setting. Try again shortly.",
+    "DEVICE_AGENT_LOST_MODE_UNAVAILABLE": "This tablet cannot be marked as lost right now. Refresh to see why.",
+    "DEVICE_AGENT_LOST_MODE_ACTIVE": "This tablet is in lost mode. Use “Found” to end it.",
+    "DEVICE_AGENT_LOST_CASE_NOT_FOUND": "This lost case was not found.",
+    "DEVICE_AGENT_LOST_CASE_STATE": "The case has changed. Refresh and try again.",
+    "DEVICE_AGENT_LOST_PIN_UNAVAILABLE": "The unlock PIN for this case has been erased or cannot be read.",
+    "DEVICE_AGENT_LOST_AUTO_PHOTO_UNAVAILABLE": "Automatic photos are not available for this case right now.",
+    "DEVICE_AGENT_LOST_SAVE_FAILED": "Could not save. Please try again later."
+  },
+  "kiosk": {
+    "lostPaused": "Paused (lost)",
+    "lostPausedHint": "The kiosk lock is paused while the tablet is in lost mode. This is not a fault. It locks again as the policy says once lost mode ends.",
+    "state": {
+      "OFF": "Not locked",
+      "LOCKED": "Locked",
+      "GRACE": "Grace period",
+      "PENDING_HOME": "Waiting for home",
+      "MAINTENANCE": "Maintenance",
+      "SUSPENDED": "Unlocked for now",
+      "SELF_RELEASED": "Released itself",
+      "BLOCKED": "Cannot lock",
+      "FAILED": "Error"
+    },
+    "stateHint": {
+      "OFF": "The policy does not ask for kiosk mode, and the tablet is not locked.",
+      "LOCKED": "Locked as the policy requires.",
+      "GRACE": "The policy asks for kiosk mode, but the tablet is still in its post-enrolment grace period.",
+      "PENDING_HOME": "Ready, and will lock the next time the tablet returns to the home screen or restarts.",
+      "MAINTENANCE": "The store entered maintenance mode with a response code. The lock stays on and maintenance ends on its own.",
+      "SUSPENDED": "The store unlocked kiosk mode with a response code. It locks again on its own within 24 hours; to lock it sooner, change and save the policy and the tablet locks at its next sync.",
+      "SELF_RELEASED": "The home screen kept crashing, so the agent released the lock. It will not try again until the policy version changes.",
+      "BLOCKED": "The policy asks for kiosk mode, but a pre-check failed (for example the cashier app is missing or the agent is not the device owner).",
+      "FAILED": "A system call failed, so the tablet is not locked."
+    },
+    "attention": {
+      "STATE": "Someone should look at why the tablet is in this state",
+      "PENDING_TOO_LONG": "Has been waiting for the home screen for over 24 hours",
+      "MAINTENANCE_EXPIRED": "Maintenance mode has expired but has not ended",
+      "RUSTDESK_ACCESSIBILITY_OFF": "While locked, accessibility for the company RustDesk was turned off, so remote support can view but not control"
+    }
+  },
+  "unlock": {
+    "title": "Create a kiosk response code",
+    "device": "Tablet",
+    "intro": "When staff long-press \"Head office unlock\" (\"Admin unlock\" on older versions) on the tablet's home screen, it shows an 8-character challenge. Confirm the caller is from this store, enter the challenge below, choose what to do, then read the response code back so they can type it on the tablet.",
+    "revokedNote": "This tablet is revoked. If it is still locked and cannot reach head office, a response code can still unlock it.",
+    "challenge": "Challenge shown on the tablet",
+    "challengePlaceholder": "e.g. ABCD2345",
+    "challengeRequired": "Enter the challenge shown on the tablet",
+    "challengeInvalid": "The challenge is 8 letters and digits, without 0, 1, I or O. Ask the store to read it again",
+    "action": "What to do",
+    "actions": {
+      "maintenance15": "Maintenance for 15 minutes",
+      "maintenance60": "Maintenance for 1 hour",
+      "maintenance240": "Maintenance for 4 hours",
+      "suspend": "Unlock kiosk mode"
+    },
+    "actionHints": {
+      "maintenance": "The lock stays on, and apps on the maintenance list are allowed for a while. When time is up they are removed again and any of their open screens close.",
+      "suspend": "Leaves kiosk mode completely for up to 24 hours. If head office changes and saves the policy, the tablet locks again at its next sync. Use it only when the tablet is offline and something outside the list is needed."
+    },
+    "actionRequired": "Choose what to do",
+    "generate": "Create response code",
+    "codeTitle": "Response code",
+    "codeFor": "Challenge {{challenge}} · {{action}}",
+    "codeHint": "Read these 8 digits to the store so they can enter them on the tablet. The code only works for this challenge and this action. The challenge on the tablet is valid for 10 minutes and changes after each use.",
+    "again": "Create another",
+    "done": "Done",
+    "failed": "Could not create a response code. Try again shortly.",
+    "invalidRequest": "The challenge or action is not valid. Check it and try again."
+  },
+  "findDevice": {
+    "title": "Find device",
+    "ability": "Status",
+    "status": {
+      "ready": "Available. You can locate it or make it ring.",
+      "readyNoPermission": "This tablet can be found, but your account does not have the Find managed tablets permission, so you cannot send commands.",
+      "revoked": "This tablet is revoked and cannot receive commands.",
+      "notInScope": "The policy's Find device setting does not cover this tablet. To use it, turn on Find device on the Policy tab and include this store.",
+      "waitingReport": "Covered by the policy. Reporting starts after the tablet's next sync (up to 15 minutes). If it never reports, the agent is probably too old and needs upgrading.",
+      "unavailable": "The server says commands cannot be sent to this tablet right now. Refresh and try again."
+    },
+    "delivery": "Delivery",
+    "deliveryInstant": "Commands arrive within seconds",
+    "deliveryNextSync": "Commands wait for the next sync, up to 15 minutes",
+    "wakeChannelLine": "Wake channel: {{state}}, last connected {{at}}",
+    "wakeChannel": {
+      "CONNECTED": "connected",
+      "BACKOFF": "error, retrying",
+      "OFF": "off"
+    },
+    "dnd": "Do Not Disturb",
+    "dndSilentWarning": "The tablet is set to total silence, so the ring may not be heard",
+    "dndValue": {
+      "OFF": "Off",
+      "PRIORITY": "Priority only (the ring still sounds)",
+      "ALARMS": "Alarms only (the ring still sounds)",
+      "NONE": "Total silence",
+      "UNKNOWN": "Unknown"
+    },
+    "media": {
+      "label": "Media volume",
+      "silent": "Muted: checkout sounds can't be heard",
+      "notReported": "No volume reported (older device agents don't report it)",
+      "outputLine": "plays through {{outputs}}",
+      "output": {
+        "SPEAKER": "the tablet speaker",
+        "HDMI": "the external display (HDMI)",
+        "BLUETOOTH": "a Bluetooth device",
+        "WIRED": "wired headphones or speakers",
+        "USB": "a USB audio device",
+        "OTHER": "another device"
+      }
+    },
+    "ringLabel": "Ring",
+    "notReported": "Not reported by the tablet yet",
+    "ring": {
+      "never": "Has never rung",
+      "ringing": "Ringing now",
+      "startedAt": "Started {{at}}",
+      "lastLine": "Last rang at {{at}}: {{endedBy}}",
+      "endedBy": {
+        "TIMEOUT": "stopped after the full 60 seconds",
+        "LOCAL_STOP": "stopped by the store",
+        "REMOTE_STOP": "stopped by head office",
+        "ERROR": "interrupted by an error"
+      }
+    },
+    "latest": "Latest command",
+    "none": "No find commands sent yet",
+    "refreshHint": "Reload command status, ring status and location records",
+    "pendingHint": "The previous command of this kind is still waiting for the tablet",
+    "actions": {
+      "locate": "Locate now",
+      "ring": "Ring",
+      "stop_ring": "Stop ringing"
+    },
+    "success": {
+      "locate": "Locate requested. The tablet reports its new location with the sync; refresh shortly to see it.",
+      "ring": "Ring requested",
+      "stop_ring": "Stop requested"
+    },
+    "failed": "Request failed. Please try again later.",
+    "requestedLine": "Requested by {{by}} at {{at}}",
+    "stage": {
+      "waiting": "Waiting for tablet",
+      "delivered": "Picked up",
+      "done": "Done",
+      "failed": "Failed",
+      "unsupported": "Not supported",
+      "unknown": "Result unknown",
+      "expired": "Expired",
+      "cancelled": "Cancelled"
+    },
+    "stageHint": {
+      "waiting": "Arrives within seconds while the wake channel is connected, otherwise at the next sync (up to 15 minutes). It lapses if not picked up by {{at}}.",
+      "delivered": "The tablet picked it up. Waiting for it to report a result.",
+      "done": "The tablet reported at {{at}} that it was carried out.",
+      "failed": "The tablet reported at {{at}} that it did not succeed.",
+      "unsupported": "At {{at}} the agent on the tablet did not recognise this command. Upgrade the agent first.",
+      "unknown": "The tablet did not report a result for this command, so the outcome is uncertain.",
+      "expired": "The tablet never picked it up and the command lapsed. Send it again once the tablet is online.",
+      "cancelled": "Cancelled by a later Stop ringing before the tablet picked it up."
+    },
+    "resultLine": "Result: {{detail}}",
+    "resultDetail": {
+      "STARTED": "Started ringing",
+      "STOPPED": "Stopped ringing",
+      "NOT_RINGING": "The tablet was not ringing",
+      "NO_FIX": "No location fix (weak indoor signal, or no location source available)",
+      "LOCATION_OFF": "Location is turned off on the tablet",
+      "PERMISSION_DENIED": "The agent has no location permission",
+      "AUDIO_ERROR": "Could not play sound (audio busy or failed)",
+      "DISABLED": "Find device is not on yet on the tablet (the new policy may not have synced)",
+      "NOT_UNLOCKED": "The tablet has not been unlocked since it restarted; unlock it once before locating or ringing",
+      "RESULT_NOT_REPORTED": "The tablet did not report a result",
+      "CANCELLED_BY_STOP_RING": "Withdrawn by Stop ringing"
+    },
+    "ringConfirmTitle": "Make this tablet ring?",
+    "ringConfirmOk": "Ring",
+    "ringConfirmContent": "The tablet at {{store}} ({{device}}) will ring remotely.",
+    "ringConfirmCashier": "It rings at full volume for 60 seconds and shows a full-screen page that covers any sale in progress.",
+    "ringConfirmStop": "Staff can tap \"Found it, stop\" on the tablet, or you can click Stop ringing here.",
+    "ringConfirmInstant": "The wake channel is connected, so it rings within seconds.",
+    "ringConfirmNextSync": "The wake channel is not connected, so it rings at the tablet's next sync (up to 15 minutes). The command lapses if not picked up within 10 minutes.",
+    "location": {
+      "title": "Location",
+      "daysLabel": "How many days of records",
+      "daysOptions": {
+        "1": "Last 1 day",
+        "7": "Last 7 days",
+        "30": "Last 30 days",
+        "90": "Last 90 days"
+      },
+      "loadFailed": "Could not load location records. Please try again later.",
+      "latestAt": "Latest record",
+      "position": "Coordinates",
+      "accuracyValue": "accurate to about {{meters}} m",
+      "stale": "Old location",
+      "staleHint": "No new fix this round; this is the location Android had cached, with its cached time.",
+      "noCoordinates": "No coordinates",
+      "lastKnown": "Last known coordinates",
+      "lastKnownValue": "{{at}}: {{latitude}}, {{longitude}}",
+      "provider": "Source",
+      "battery": "Battery",
+      "batteryValue": "{{percent}}%",
+      "batteryCharging": "{{percent}}% (charging)",
+      "wifi": "Wi-Fi",
+      "wifiNone": "Not on Wi-Fi",
+      "clientIp": "Public IP",
+      "lastHeartbeat": "Last report",
+      "reason": {
+        "periodic": "Scheduled",
+        "locate": "Locate now",
+        "lost": "Lost mode"
+      },
+      "error": {
+        "PERMISSION_DENIED": "The agent has no location permission, so there are no coordinates.",
+        "LOCATION_OFF": "Location is turned off on the tablet, so there are no coordinates.",
+        "NO_FIX": "The tablet could not get a fix this time (weak indoor signal, or no location source available).",
+        "other": "No coordinates (reason: {{code}})."
+      },
+      "noCoordinatesTitle": "None of these records has coordinates, so the map cannot be drawn",
+      "noCoordinatesUnknown": "The tablet gave no reason. The Wi-Fi name and public IP can still help tell where it is.",
+      "empty": "No location records in the last {{days}} days",
+      "emptyHint": "Once reporting starts, the tablet reports at each 15-minute sync; a record is kept only when the location, Wi-Fi or public IP changes, or after an hour. Click Locate now, then refresh in a moment.",
+      "showMap": "Show map",
+      "showMapHint": "Map tiles come from OpenStreetMap and load only when you click.",
+      "mapAria": "Tablet location map",
+      "mapLoadFailed": "The map could not load. Use the coordinates and list below.",
+      "mapTileLoadFailed": "Some map tiles could not load, so the base map may be incomplete.",
+      "columns": {
+        "time": "Time",
+        "position": "Coordinates and accuracy",
+        "network": "Wi-Fi / public IP",
+        "battery": "Battery"
+      }
+    }
+  },
+  "columns": {
+    "cashier": "POS app",
+    "rustdesk": "RustDesk",
+    "agent": "Agent version"
+  },
+  "register": {
+    "notReported": "Register not reported yet",
+    "openHint": "Open Device Management searched by this ID",
+    "reportedAt": "Sent to the agent by the POS app at {{time}}",
+    "card": {
+      "ONLINE": "POS online",
+      "OFFLINE": "POS offline, last seen {{age}}",
+      "NEVER_ONLINE": "Register has never connected",
+      "STORE_MISMATCH": "Register store differs",
+      "DISABLED": "Register disabled",
+      "LOCKED": "Register locked",
+      "PENDING": "Register not approved",
+      "NOT_REGISTERED": "Not in the register list",
+      "SUPERSEDED": "A newer record also uses it",
+      "UNKNOWN": "Registration status unavailable",
+      "REVOKED": "Last reported before revocation"
+    },
+    "detail": {
+      "ONLINE": "POS online, registration enabled",
+      "OFFLINE": "Registration enabled. POS offline, last seen {{age}}.",
+      "NEVER_ONLINE": "Registration enabled, but the register has never connected.",
+      "STORE_MISMATCH": "The register belongs to store {{registerStore}}, but this tablet is recorded under store {{deviceStore}}. Fix whichever is wrong: use Change store on the website for the tablet, or switch store in the POS app for the register.",
+      "DISABLED": "The registration is disabled, so this tablet cannot sell. Enable it in Device Management. If the store was just changed or the app was registered again, the new ID shows about 15 minutes after a cashier signs in.",
+      "LOCKED": "The registration is locked, so this tablet cannot sell. Enable it in Device Management.",
+      "PENDING": "The registration has not been approved, so this tablet cannot sell. Enable it in Device Management.",
+      "NOT_REGISTERED": "This register is not in the register list, so this tablet cannot sell. Register again in the POS app.",
+      "SUPERSEDED": "A newer agent record also uses this ID, so that one applies. The tablet was probably factory reset and enrolled again; the old record can be revoked.",
+      "UNKNOWN": "The registration status is unavailable right now. Refresh later.",
+      "REVOKED": "This agent record is revoked. This is the last ID it reported.",
+      "NO_HEARTBEAT": "Not reported yet. The agent has not reported since enrolment.",
+      "APP_MISSING": "Not reported yet. The POS app is not installed on this tablet.",
+      "APP_TOO_OLD": "Not reported yet. The POS app is version {{installed}}; version {{minimum}} or later reports the ID.",
+      "NOT_REPORTED": "Not reported yet. The POS app is not registered, or no cashier has signed in."
+    }
+  },
+  "detail": {
+    "reportedNote": "The information below is reported by the tablet and is for troubleshooting only.",
+    "register": "Register ID",
+    "store": "Store",
+    "model": "Model",
+    "serial": "Serial number",
+    "android": "Android version",
+    "securityPatch": "Security patch",
+    "agentVersion": "Agent version",
+    "deviceOwner": "Device owner",
+    "yes": "Yes",
+    "no": "No",
+    "unknown": "Unknown",
+    "appliedPolicy": "Applied policy",
+    "enrolledAt": "Registered",
+    "lastHeartbeat": "Last report",
+    "revokedAt": "Revoked at",
+    "revokedBy": "Revoked by",
+    "apps": "Managed apps",
+    "problems": "Policy problems reported by the tablet",
+    "noHeartbeat": "No report has been received from this tablet yet.",
+    "noApps": "This report has no managed app information."
+  },
+  "kioskDetail": {
+    "title": "Kiosk mode",
+    "state": "State",
+    "notReported": "This tablet has not reported kiosk status yet (the agent is too old, or has not reported).",
+    "maintenanceUntil": "Maintenance ends",
+    "lastChange": "Last change",
+    "lastChangeReason": {
+      "POLICY": "Policy",
+      "UNLOCK_CODE": "Response code",
+      "MAINTENANCE_EXPIRED": "Maintenance ended",
+      "SELF_RELEASE": "Home screen crash recovery",
+      "UNAUTHORIZED": "Revoked by head office",
+      "BOOT": "Startup"
+    },
+    "detail": "Reason",
+    "unlockAction": "Create response code"
+  },
+  "kioskOverride": {
+    "title": "Tablet kiosk setting",
+    "mode": {
+      "follow": "Follow policy",
+      "lock": "Always lock",
+      "unlock": "Never lock"
+    },
+    "modeHint": {
+      "follow": "Decided by the policy's kiosk store list: locks if the store is in it, otherwise not.",
+      "lock": "Locks even if the store is not in the kiosk store list. What is allowed while locked (listed apps, recent apps and so on) comes from the kiosk section of the policy.",
+      "unlock": "Does not lock even if the store is in the kiosk store list."
+    },
+    "tag": {
+      "lock": "Always lock",
+      "unlock": "Never lock"
+    },
+    "effective": "In effect",
+    "effectiveValue": {
+      "locked": "Lock",
+      "unlocked": "Don't lock"
+    },
+    "source": {
+      "policyOff": "kiosk master switch in the policy is off",
+      "store": "follows the policy's store list",
+      "device": "set on this tablet"
+    },
+    "effectiveLine": "{{value}} · {{source}}",
+    "effectiveHint": "\"In effect\" is what head office requires for this tablet, from the current policy and this tablet's setting. See \"Kiosk state\" above for what the tablet is doing right now.",
+    "inactive": "This tablet is set to \"{{mode}}\", but the kiosk master switch in the policy is off, so the setting has no effect for now.",
+    "policyOffHint": "The kiosk master switch in the policy is off, so this setting has no effect until head office turns it on.",
+    "lastChange": "Last change",
+    "lastChangeValue": "{{by}} · {{at}}",
+    "never": "Never changed; it has always followed the policy.",
+    "note": "Note",
+    "revokedNote": "This tablet is revoked, so its setting can no longer be changed.",
+    "action": "Change kiosk setting",
+    "sheet": {
+      "subtitle": "{{store}} · {{device}}",
+      "intro": "Applies to this tablet only. Changes take effect within about 15 minutes (the tablet's next sync), or right away if staff tap \"Sync now\" on the tablet's home screen.",
+      "modeLabel": "Set to",
+      "current": "Current",
+      "noteLabel": "Note for this change (optional)",
+      "notePlaceholder": "e.g. lock this test tablet on its own",
+      "noteCount": "{{count}} / {{max}}",
+      "noteTooLong": "The note can be up to {{max}} characters",
+      "unchanged": "Choose a different setting, or enter a note that differs from the current one, to save.",
+      "save": "Save"
+    },
+    "confirmTitle": "Change this tablet's kiosk setting?",
+    "confirmContent": "The tablet at {{store}} ({{device}}): from \"{{from}}\" to \"{{to}}\".",
+    "confirmNoteOnly": "The tablet at {{store}} ({{device}}): only the note changes; the setting stays \"{{mode}}\".",
+    "confirmNoteLine": "Note: {{note}}",
+    "confirmEffect": {
+      "follow": "Whether it locks is decided by the policy's kiosk store list again, from the next sync (within about 15 minutes).",
+      "lock": "This tablet will lock within about 15 minutes (right away if staff tap \"Sync now\" on its home screen). To unlock it, the store has to ask head office for a response code.",
+      "unlock": "This tablet no longer locks by store, even if its store is in the kiosk store list. If it is locked now, it unlocks at its next sync (within about 15 minutes)."
+    },
+    "confirmSuspended": "This tablet is currently unlocked with a response code. Always lock does not end that early: it locks only after the unlock expires (up to 24 hours) or head office changes the policy.",
+    "confirmSelfReleased": "This tablet released kiosk mode itself after repeated home screen crashes. It will not lock again until the policy version changes, so this setting does not lock it right away.",
+    "confirmOk": "Save",
+    "success": "Saved. Takes effect at the tablet's next sync (within about 15 minutes)",
+    "successNote": "Note saved",
+    "failed": "Could not save this tablet's kiosk setting. Try again shortly.",
+    "invalidRequest": "The setting or note is not valid (the note can be up to 200 characters). Check it and try again."
+  },
+  "states": {
+    "notAllowed": "Your account does not have the \"View device registration\" permission, so managed tablets are hidden.",
+    "loadFailed": "Could not load managed tablets. Pull down to try again.",
+    "empty": "No tablets registered yet. To register a new tablet, create an enrolment code in Device Agent on the web.",
+    "emptyFiltered": "No tablets match these filters",
+    "notFound": "This tablet could not be found. The list may have changed; go back and refresh.",
+    "emptyBattery": "No tablets with battery alerts",
+    "emptyLost": "No lost tablets",
+    "emptyCanEnroll": "No tablets registered yet. Tap Set up a new tablet above to create an enrolment code."
+  },
+  "webOnlyNote": "Register new tablets, revoke or change store on the web.",
+  "webOnlyNoteCanEnroll": "Revoke or change store on the web.",
+  "counts": {
+    "all": "All",
+    "lost": "Lost",
+    "online": "Online",
+    "offline": "Offline",
+    "locked": "Locked",
+    "battery": "Battery"
+  },
+  "filters": {
+    "allStores": "All stores",
+    "storeSheetTitle": "Choose a store",
+    "searchPlaceholder": "Register ID or serial"
+  },
+  "connectivity": {
+    "online": "Online · {{age}}",
+    "offline": "Offline · {{age}}",
+    "neverReported": "No report yet",
+    "revoked": "Revoked"
+  },
+  "card": {
+    "serial": "Serial {{serial}}",
+    "enrolledOn": "Registered {{date}}",
+    "revokedOn": "Revoked {{date}}",
+    "agent": "Agent {{version}}",
+    "findInstant": "Findable · instant",
+    "findReady": "Findable",
+    "findOff": "Find off",
+    "findWaiting": "Find waiting",
+    "noKiosk": "Kiosk not reported"
+  },
+  "tabs": {
+    "find": "Find",
+    "status": "Status",
+    "battery": "Battery",
+    "lock": "Kiosk",
+    "commands": "Commands"
+  },
+  "find": {
+    "dndLine": "Do Not Disturb: {{value}}",
+    "mediaLine": "Media volume: {{value}}",
+    "stop": "Stop",
+    "navigate": "Navigate in Maps",
+    "navigateFailed": "Could not open a maps app",
+    "track": "Last {{days}} days",
+    "hideTrack": "Hide history",
+    "noLocationPermission": "Your account does not have the \"View managed tablet location\" permission, so the location is hidden.",
+    "latestLine": "Latest {{at}}",
+    "attribution": "© OpenStreetMap",
+    "trackLimited": "Showing the latest {{count}} records",
+    "locationTitle": "Location",
+    "commandTitle": "Remote commands"
+  },
+  "photo": {
+    "title": "Remote photo",
+    "action": "Take photo",
+    "pendingHint": "The previous photo command is still waiting for the tablet.",
+    "unavailable": {
+      "REVOKED": "This tablet is revoked and cannot take photos.",
+      "NOT_IN_SCOPE": "Outside the photo scope: the policy's Find device and its Remote photos setting must both cover this store.",
+      "NOT_REPORTING": "The agent is too old, or has not synced the policy that turns photos on (up to 15 minutes). This also happens when the tablet has not been unlocked since a restart.",
+      "PERMISSION_NOT_GRANTED": "The agent was not granted camera permission (enrolment may have opted out of admin-granted sensor permissions).",
+      "CAMERA_DISABLED": "The tablet's camera is disabled by policy.",
+      "NO_CAMERA": "This tablet has no camera.",
+      "other": "The server says photos cannot be taken right now. Refresh and try again."
+    },
+    "success": "Photo requested. Refresh in about 10 seconds to see it.",
+    "failed": "Could not send the photo command. Please try again later",
+    "sheet": {
+      "subtitle": "{{store}} · {{device}}",
+      "intro": "Takes one photo with each camera, ready in about 10 seconds. The tablet shows the camera indicator, and staff are told afterwards.",
+      "deliveryInstant": "The wake channel is connected, so it arrives within seconds.",
+      "deliveryNextSync": "The wake channel is not connected, so the photo is taken at the tablet's next sync (up to 15 minutes); the request is void if not picked up within 30 minutes.",
+      "checking": "Checking whether this tablet can take a photo…",
+      "precheckFailed": "Check failed. Try again shortly.",
+      "retry": "Check again",
+      "quota": "{{remaining}} of {{limit}} photos left in the last 24 hours",
+      "quotaExhausted": "All {{limit}} photos for the last 24 hours are used. Next one available at {{at}}",
+      "quotaExhaustedNoTime": "All {{limit}} photos for the last 24 hours are used",
+      "commandPending": "The previous photo request is still waiting for the tablet. Wait until it finishes.",
+      "networkAway": "The tablet may not be in the store: it is not on the store's usual Wi-Fi or network. Photos could capture off-duty staff, which section 16 of the NSW Workplace Surveillance Act prohibits. First make sure the tablet really is lost or stolen.",
+      "networkUnknown": "Cannot tell whether the tablet is in the store.",
+      "reason": "Reason",
+      "note": "Details",
+      "notePlaceholder": "For example: when and where the tablet was last seen, police event number",
+      "noteCount": "{{count}} / {{max}}",
+      "acknowledge": "I understand the photos may capture staff or customers and will only use them to find this tablet.",
+      "errors": {
+        "reasonRequired": "Choose a reason",
+        "noteTooShort": "With \"Other\", enter at least {{min}} characters of details",
+        "noteTooLong": "Details can be at most {{max}} characters",
+        "acknowledgeRequired": "Tick the acknowledgement above first"
+      },
+      "submit": "Take photo",
+      "noteOptional": "More details (optional)",
+      "noteRequiredHint": "For \"Other\", explain why in at least {{min}} characters."
+    },
+    "reasons": {
+      "NOT_FOUND_IN_STORE": "Cannot find it in the store",
+      "SUSPECTED_STOLEN": "Possibly stolen or taken away",
+      "OTHER": "Other"
+    },
+    "lens": {
+      "front": "Front camera",
+      "back": "Back camera"
+    },
+    "lensStatus": {
+      "OK": "taken",
+      "CAMERA_IN_USE": "camera in use",
+      "CAMERA_ERROR": "camera error",
+      "TIMEOUT": "timed out",
+      "NO_CAMERA": "no camera facing this way"
+    },
+    "failure": {
+      "DISABLED": "Photos are not on yet on the tablet (it may not have synced the new policy)",
+      "NOT_UNLOCKED": "The tablet has not been unlocked since it restarted",
+      "PERMISSION_DENIED": "The agent has no camera permission",
+      "CAMERA_DISABLED": "The camera is disabled by policy",
+      "NO_CAMERA": "The tablet has no camera",
+      "FGS_NOT_ALLOWED": "The system would not let the agent open the camera in the background",
+      "BUSY": "The previous photo is still in progress",
+      "RESULT_NOT_REPORTED": "The tablet did not report a result"
+    },
+    "lensLine": "{{lens}}: {{status}}",
+    "listSeparator": "; ",
+    "unknownReason": "unknown reason",
+    "latest": "Latest photo",
+    "none": "No photos taken yet",
+    "requestedLine": "Requested by {{by}} at {{at}}",
+    "phase": {
+      "waiting": "Waiting for the tablet",
+      "delivered": "The tablet is taking photos",
+      "uploaded": "{{count}} photo(s) taken",
+      "waitingUpload": "Taken, waiting for the tablet to upload",
+      "partialUpload": "{{uploaded}} of {{captured}} uploaded",
+      "failed": "Photo failed: {{reason}}",
+      "unsupported": "Tablet does not support photos",
+      "expired": "Expired",
+      "unknown": "Result unknown",
+      "cancelled": "Cancelled"
+    },
+    "stageHint": {
+      "waiting": "Arrives within seconds while the wake channel is connected, otherwise at the next sync (up to 15 minutes). Void if not picked up by {{at}}.",
+      "delivered": "The tablet has picked it up and is taking photos. Refresh in about 10 seconds.",
+      "waitingUpload": "The tablet reports the photos were taken but they have not arrived yet; the tablet uploads them when it is online.",
+      "uploadedCanView": "See them under Remote photos below.",
+      "uploadedNoPermission": "Your account does not have the \"View managed tablet photos\" permission, so the photos are hidden.",
+      "failed": "At {{at}} the tablet reported that no photo was taken.",
+      "unsupported": "The agent on the tablet does not recognise photo requests. Upgrade the agent first.",
+      "expired": "The tablet never picked it up, so the request is void. You can try again once the tablet is online.",
+      "unknown": "The tablet did not report a result, so it is unclear whether photos were taken.",
+      "cancelled": "The request was cancelled."
+    },
+    "missedLine": "{{lens}} not captured: {{status}}",
+    "darkLine": "Very dark: {{lenses}} (it may be in a bag, face down, or the lights are off)",
+    "rawLine": "Result: {{detail}}",
+    "list": {
+      "title": "Remote photos",
+      "viewOnly": "View only on the phone. Download, hold and delete in Device Agent on the web admin.",
+      "loadFailed": "Could not load photos. Please try again later",
+      "empty": "No photos in the last {{days}} days",
+      "retention": "Photos are kept for {{days}} days, then deleted automatically (unless on hold)",
+      "reasonLine": "Reason: {{reason}}",
+      "reasonWithNote": "Reason: {{reason}} ({{note}})",
+      "viewedLine": "Viewed {{count}} time(s) by {{viewers}}",
+      "show": "Show photos",
+      "showHint": "Photos load only when you ask, and each one loaded is audited as a view",
+      "state": {
+        "DELETED": "Deleted",
+        "EXPIRED": "Expired",
+        "UNKNOWN": "Not viewable"
+      },
+      "held": "On hold",
+      "dark": "Very dark",
+      "expires": "Expires {{at}}",
+      "imageFailed": "Failed to load. Tap to retry",
+      "imageAria": "{{lens}} photo, tap to enlarge",
+      "more": "Show {{count}} more",
+      "close": "Close",
+      "capturedAt": "Taken {{at}}"
+    },
+    "lensJoiner": ", ",
+    "autoRequester": "System (lost mode)",
+    "autoReason": "Automatic photos in lost mode"
+  },
+  "commands": {
+    "intro": "Only the latest two kinds of command are listed per tablet: find (locate / ring / stop ringing) and lock screen reset.",
+    "findTitle": "Find device",
+    "lockResetTitle": "Reset lock screen password",
+    "type": {
+      "locate": "Locate now",
+      "ring": "Ring",
+      "stop_ring": "Stop ringing",
+      "reset_lock_password": "Reset lock screen password"
+    },
+    "stepRequested": "Sent",
+    "stepDelivered": "Picked up",
+    "stepFinished": "Finished",
+    "stepExpires": "Valid until",
+    "requestedValue": "{{by}} · {{at}}",
+    "notYet": "Not yet"
+  },
+  "unlockSheet": {
+    "intro": "First confirm the caller is from store {{store}}, then enter the code shown on the tablet.",
+    "copy": "Copy",
+    "copied": "Copied"
+  },
+  "actions": {
+    "refresh": "Refresh",
+    "cancel": "Cancel"
+  },
+  "lock": {
+    "stateRow": "Kiosk state",
+    "notReportedTag": "Not reported"
+  },
+  "battery": {
+    "notReported": "No battery data (device agent too old)",
+    "neverReported": "Not reported yet",
+    "unreadable": "Battery data could not be read",
+    "plugged": {
+      "yes": "Plugged in",
+      "no": "Unplugged"
+    },
+    "plugSource": {
+      "none": "Unplugged",
+      "ac": "AC",
+      "usb": "USB",
+      "wireless": "Wireless",
+      "dock": "Dock",
+      "other": "Other"
+    },
+    "alertType": {
+      "CHRONIC_HEAT": "Running hot",
+      "OVERHEAT": "Overheating",
+      "PLUGGED_DRAIN": "Draining while plugged in",
+      "NOT_CHARGING": "Not charging",
+      "BATTERY_HEALTH": "Battery health problem",
+      "HIGH_CYCLE_COUNT": "High cycle count",
+      "LOW_BATTERY": "Battery low"
+    },
+    "severity": {
+      "1": "Watch",
+      "2": "Alert"
+    },
+    "unknownCode": "Unknown value ({{value}})",
+    "unavailable": {
+      "NOT_REPORTED": "Not provided by this model",
+      "UNSUPPORTED_SDK": "Not supported by this Android version",
+      "PERMISSION_DENIED": "No permission to read",
+      "ERROR": "Read error"
+    },
+    "values": {
+      "status": {
+        "1": "Unknown",
+        "2": "Charging",
+        "3": "Discharging",
+        "4": "Not charging",
+        "5": "Full"
+      },
+      "health": {
+        "1": "Unknown",
+        "2": "Good",
+        "3": "Overheat",
+        "4": "Dead",
+        "5": "Over voltage",
+        "6": "Unspecified failure",
+        "7": "Cold"
+      },
+      "thermalStatus": {
+        "0": "None",
+        "1": "Light",
+        "2": "Moderate",
+        "3": "Severe",
+        "4": "Critical",
+        "5": "Emergency",
+        "6": "Shutting down"
+      }
+    },
+    "fields": {
+      "level": "Level",
+      "status": "Charging status",
+      "plugged": "Power source",
+      "temperature": "Battery temp",
+      "voltage": "Voltage",
+      "health": "Health",
+      "cycleCount": "Cycle count",
+      "thermalStatus": "Thermal status",
+      "sampledAt": "Sampled at"
+    },
+    "alertsTitle": "Open alerts",
+    "alertsNone": "No open alerts",
+    "alertTime": "Started {{opened}} · Last seen {{lastSeen}}",
+    "currentTitle": "Current status",
+    "healthTitle": "Estimated health",
+    "healthNote": "Estimate for reference only; it never raises alerts. Full capacity is worked out from the charge counter while plugged in at 90% or more. Some fuel gauges simply derive this from the design capacity, so the estimate always stays near 100%.",
+    "healthNone": "No estimate yet. The tablet needs to report while plugged in at 90% or more; the estimate appears after the next day's summary.",
+    "healthFields": {
+      "estimated": "Estimated capacity",
+      "nominal": "Rated capacity",
+      "percent": "Estimated health",
+      "date": "Data date"
+    },
+    "healthDate": "{{date}} (Sydney date)",
+    "nominalUnknown": "This model is not in the capacity table",
+    "percentUnknown": "No rated capacity, so it cannot be worked out",
+    "revokedNote": "This tablet has been revoked. The battery data below is the last report before it was revoked.",
+    "chartOnWeb": "For level and temperature charts, and alerts closed in the last 30 days, open Device Agent on the web."
+  },
+  "lost": {
+    "title": "Lost mode",
+    "tag": {
+      "open": "Lost",
+      "releasing": "Ending lost mode"
+    },
+    "card": {
+      "reconnected": "Back online ({{age}}), not yet handled",
+      "lastContact": "Last contact {{age}}"
+    },
+    "reasons": {
+      "STOLEN": "Probably stolen",
+      "MISSING": "Cannot be found in store",
+      "NOT_RETURNED": "Not returned by staff",
+      "OTHER": "Other"
+    },
+    "foundReasons": {
+      "FOUND": "Found",
+      "MISTAKEN": "Marked by mistake"
+    },
+    "unavailable": {
+      "REVOKED": "This tablet is revoked and cannot be marked as lost.",
+      "ALREADY_LOST": "This tablet is already in lost mode.",
+      "NOT_SUPPORTED": "The agent on this tablet is too old for lost mode.",
+      "NOT_IN_SCOPE": "The policy's Find device does not cover this store, so it cannot be marked as lost.",
+      "other": "This tablet cannot be marked as lost right now. Refresh and try again."
+    },
+    "mark": {
+      "intro": "For a lost or stolen tablet. It locks, shows your message and phone number, and reports its location often.",
+      "action": "Mark as lost",
+      "success": "Marked as lost. Waiting for the tablet to confirm.",
+      "failed": "Could not mark as lost. Please try again later."
+    },
+    "sheet": {
+      "subtitle": "{{store}} · {{device}}",
+      "intro": "The tablet locks and shows the message and phone number below. If it is offline, it locks as soon as it connects.",
+      "checking": "Checking this tablet…",
+      "precheckFailed": "Check failed. Try again shortly.",
+      "retry": "Check again",
+      "lastContact": "Last contact: {{age}}",
+      "network": {
+        "STORE": "The tablet is on the store network.",
+        "AWAY": "The tablet is not on the store network.",
+        "UNKNOWN": "Cannot tell whether the tablet is in the store."
+      },
+      "cannotSetPin": "A lock PIN cannot be set on this tablet. It can be located but not locked.",
+      "cannotSetPinNotReturned": "A lock PIN cannot be set on this tablet, and \"Not returned by staff\" does not track location. It will be neither locked nor located.",
+      "likelyInUse": "This tablet is on the store network right now and is probably in use.",
+      "reason": "Reason",
+      "notReturnedHint": "\"Not returned by staff\" only locks the tablet and shows the message. No location, no automatic photos.",
+      "note": "Details",
+      "noteOptional": "More details (optional)",
+      "notePlaceholder": "For example: when and where the tablet was last seen, police event number",
+      "noteRequiredHint": "For \"Other\", explain why in at least {{min}} characters.",
+      "count": "{{count}} / {{max}}",
+      "phone": "Contact phone",
+      "phonePlaceholder": "For example: 02 9000 0000",
+      "phoneHint": "Shown on the lock screen. Whoever finds the tablet will call this number.",
+      "message": "Lock screen message",
+      "titleHint": "Newer device agents show this full screen under the title \"{{titleEn}}\" / \"{{titleZh}}\". Change the title in the policy, under Find device.",
+      "autoPhoto": "Automatic photos when back online",
+      "autoPhotoHint": "When the tablet comes back online outside the store, each camera takes one photo. At most once an hour; stops after 72 hours.",
+      "autoPhotoBlocked": {
+        "noPermission": "Your account does not have the \"Take photos with managed tablets\" permission, so automatic photos are off.",
+        "notReturned": "Automatic photos are not available for \"Not returned by staff\".",
+        "checking": "Available once the check finishes.",
+        "unavailable": "This store is outside the remote photo scope, so automatic photos are off."
+      },
+      "autoPhotoAcknowledge": "I confirm this tablet is probably no longer with staff, and automatic photos will only be used to recover it.",
+      "confirmSerial": "Enter the last 4 characters of the serial number",
+      "confirmDeviceId": "Enter the last 4 characters of the device ID",
+      "confirmSerialHint": "This prevents marking the wrong tablet. Serial number: {{value}}",
+      "confirmDeviceIdHint": "This tablet has not reported a serial number. Device ID: {{value}}",
+      "inStoreAcknowledge": "I have checked with the store and still want to mark this tablet.",
+      "acknowledge": "I understand the tablet locks immediately and the store cannot use it for sales until head office ends lost mode.",
+      "submit": "Mark as lost",
+      "errors": {
+        "reasonRequired": "Choose a reason",
+        "noteTooShort": "With \"Other\", enter at least {{min}} characters of details",
+        "noteTooLong": "Details can be at most {{max}} characters",
+        "phoneRequired": "Enter a contact phone number",
+        "phoneInvalid": "Enter an Australian landline, mobile, or 13 / 1300 / 1800 number",
+        "messageRequired": "Enter a lock screen message",
+        "messageTooLong": "The message can be at most {{max}} characters",
+        "autoPhotoAcknowledgeRequired": "Tick the line above to use automatic photos",
+        "confirmCodeInvalid": "The last 4 characters do not match. Check this is the right tablet.",
+        "inStoreAcknowledgeRequired": "The tablet is probably in use. Tick the line above first.",
+        "acknowledgeRequired": "Tick the line above first"
+      }
+    },
+    "phase": {
+      "waiting": "Waiting for tablet",
+      "pinSet": "Waiting to lock",
+      "locked": "Locked",
+      "releasing": "Ending lost mode",
+      "closed": "Closed"
+    },
+    "phaseHint": {
+      "waiting": "The tablet locks itself once it is online. Whoever marked it is notified when it has locked.",
+      "pinSet": "The tablet has set the unlock PIN but has not reported that it is locked.",
+      "locked": "The tablet locked at {{at}}. It opens only with the unlock PIN.",
+      "releasing": "Marked as found. Lost mode ends once the tablet is online; until then, open it with the unlock PIN. The case closes when the tablet confirms.",
+      "closed": "The case is closed and the unlock PIN is erased."
+    },
+    "reconnect": {
+      "title": "The tablet is back online",
+      "hint": "{{age}} ({{at}}). Check the location below, then decide how to get it back.",
+      "acknowledge": "Got it",
+      "acknowledged": "Noted. It is no longer highlighted in the list.",
+      "failed": "Could not submit. Please try again later."
+    },
+    "rows": {
+      "case": "Case",
+      "caseValue": "#{{id}} · {{reason}}",
+      "note": "Details",
+      "marked": "Marked",
+      "markedValue": "{{by}} at {{at}}",
+      "lastContact": "Last contact",
+      "never": "None since it was marked",
+      "reconnects": "Back online",
+      "reconnectsValue": "{{count}}×, latest {{at}}",
+      "phone": "Contact phone",
+      "message": "Message",
+      "autoPhoto": "Automatic photos",
+      "lastAutoPhoto": "Latest {{at}}",
+      "found": "Found",
+      "foundValue": "{{by}} at {{at}} ({{reason}})"
+    },
+    "autoPhotoState": {
+      "off": "Off",
+      "active": "On until {{at}}",
+      "expired": "Stopped at {{at}}",
+      "stopped": "Stopped",
+      "closed": "Stopped"
+    },
+    "actions": {
+      "viewPin": "View unlock PIN",
+      "edit": "Edit message",
+      "found": "Found",
+      "forceClose": "Force close",
+      "extendAutoPhoto": "Extend photos",
+      "stopAutoPhoto": "Stop photos",
+      "retry": "Reload"
+    },
+    "noPermission": "Your account does not have the \"Lost mode (managed tablets)\" permission, so only the status is shown.",
+    "loadFailed": "Could not load the case. Please try again later.",
+    "autoPhoto": {
+      "extendTitle": "Extend automatic photos by 72 hours?",
+      "extendOk": "Extend",
+      "extended": "Extended by 72 hours",
+      "stopTitle": "Stop automatic photos?",
+      "stopContent": "The tablet will no longer take photos when it comes back online. You can extend again later.",
+      "stopOk": "Stop",
+      "stopped": "Automatic photos stopped",
+      "failed": "Could not submit. Please try again later."
+    },
+    "edit": {
+      "title": "Edit message and phone",
+      "intro": "The tablet shows the new text next time it is online.",
+      "save": "Save",
+      "success": "Saved. The tablet updates once it is online.",
+      "failed": "Could not save. Please try again later."
+    },
+    "found": {
+      "title": "Found",
+      "intro": "The lock is removed once the tablet is online. Until then, open it with the unlock PIN. The case closes when the tablet confirms.",
+      "reason": "Reason",
+      "reasonHint": {
+        "FOUND": "The tablet is back with us",
+        "MISTAKEN": "Wrong tablet, or it was never lost"
+      },
+      "submit": "End lost mode",
+      "success": "Submitted. Lost mode ends once the tablet is online.",
+      "failed": "Could not submit. Please try again later."
+    },
+    "forceClose": {
+      "title": "Force close this case?",
+      "hint": "If the tablet was revoked, or was reset and enrolled again, it will never confirm. You can force close the case.",
+      "intro": "Closes the case without waiting for the tablet to confirm. If it was not revoked, it still leaves lost mode by itself when it next comes online.",
+      "pinWarning": "Closing erases the unlock PIN. Nobody can view it afterwards. If the tablet is still locked, view the PIN and unlock it first. A revoked tablet cannot be unlocked any other way.",
+      "note": "Why not wait for the tablet",
+      "notePlaceholder": "For example: the tablet was revoked; it was reset and enrolled again",
+      "noteRequired": "Explain why you are not waiting for the tablet",
+      "acknowledge": "The tablet is unlocked, or no longer needs to be",
+      "submit": "Force close",
+      "success": "Case force closed",
+      "failed": "Could not submit. Please try again later."
+    },
+    "pin": {
+      "title": "Unlock PIN",
+      "intro": "Every view is recorded with your name. The PIN hides after 30 seconds.",
+      "onlyUnlock": "The PIN only opens the screen. It does not end lost mode.",
+      "show": "Show PIN",
+      "again": "Show again",
+      "hide": "Hide now",
+      "countdown": "Hides in {{count}} s",
+      "hidden": "The PIN is hidden.",
+      "notApplied": "The tablet has not confirmed this PIN yet, so it may not work.",
+      "failed": "Could not get the PIN. Please try again later."
+    },
+    "agent": {
+      "title": "On the tablet",
+      "notReported": "The tablet has not reported on this case yet. This updates once it is online.",
+      "reported": "Reported",
+      "pin": "Unlock PIN",
+      "pinApplied": "Set",
+      "pinNotApplied": "Not set yet",
+      "pinFailed": "Not set: {{reason}}",
+      "lock": "Lock screen",
+      "locked": "Locked ({{at}})",
+      "notLocked": "Not locked yet",
+      "message": "Message",
+      "messageShown": "Shown",
+      "messageStale": "Still the old text; changes once online",
+      "messageNotShown": "Not shown",
+      "service": "Location service",
+      "services": {
+        "RUNNING": "Running",
+        "NOT_STARTED": "Not started",
+        "NO_PERMISSION": "The agent has no location permission",
+        "LOCATION_OFF": "Location is turned off on the tablet",
+        "FGS_NOT_ALLOWED": "Android does not let the agent locate in the background",
+        "DISABLED": "No location tracking"
+      },
+      "notTracked": "No location tracking (not returned by staff)",
+      "everySeconds": "about every {{count}} s",
+      "everyMinutes": "about every {{count}} min",
+      "lastFix": "Last position",
+      "queued": "Not sent yet",
+      "queuedNone": "None",
+      "queuedValue": "{{count}} waiting",
+      "queuedSince": "{{count}} waiting, oldest {{at}}",
+      "notUnlocked": "The tablet has not been unlocked since it restarted: no location or photos, and it makes contact only about every 15 minutes.",
+      "keyguardHidden": "The tablet is in kiosk mode and may not show the lock screen.",
+      "pinNotCleared": "The tablet could not clear the unlock PIN ({{reason}}). It keeps trying.",
+      "unknownReason": "unknown reason"
+    },
+    "pinErrors": {
+      "NO_TOKEN": "No reset token on the tablet",
+      "TOKEN_NOT_ACTIVE": "The reset token is not active yet (unlock once with the current passcode first)",
+      "REJECTED_BY_SYSTEM": "Android rejected it",
+      "SECURITY_EXCEPTION": "The agent is not allowed to",
+      "ILLEGAL_STATE": "Not possible in the tablet's current state",
+      "ILLEGAL_ARGUMENT": "The tablet does not accept this PIN"
+    },
+    "track": {
+      "title": "Track",
+      "show": "Show track",
+      "hide": "Hide track",
+      "loadFailed": "Could not load the track. Please try again later.",
+      "empty": "No positions since it was marked as lost",
+      "notTracked": "\"Not returned by staff\" does not track location.",
+      "total": "Positions since it was marked as lost: {{count}} (newest first)",
+      "truncated": "Too many records. Only the latest {{count}} are included.",
+      "more": "Show {{count}} more"
+    },
+    "timeline": {
+      "title": "Timeline",
+      "show": "Show timeline ({{count}})",
+      "hide": "Hide timeline",
+      "line": "{{actor}} · {{at}}",
+      "more": "Show {{count}} more",
+      "device": "Tablet",
+      "system": "System",
+      "reasonWithNote": "{{reason}}: {{note}}",
+      "markedAutoPhoto": "Automatic photos for 72 hours",
+      "edited": "Phone: {{phone}}; message: {{message}}",
+      "offline": "Offline for {{minutes}} min",
+      "notified": "{{type}}, sent to {{people}}",
+      "until": "Until {{at}}",
+      "notification": {
+        "lost-locked": "Tablet locked",
+        "lost-reconnected": "Tablet back online",
+        "lost-photo-uploaded": "Automatic photos uploaded"
+      }
+    },
+    "events": {
+      "MARKED": "Marked as lost",
+      "PIN_APPLIED": "The tablet set the unlock PIN",
+      "PIN_FAILED": "The tablet could not set the unlock PIN",
+      "LOCKED": "The tablet locked",
+      "EDITED": "Message or phone changed",
+      "RECONNECTED": "The tablet is back online",
+      "NOTIFIED": "Notification sent",
+      "AUTO_PHOTO_REQUESTED": "Automatic photos requested",
+      "AUTO_PHOTO_SKIPPED": "No automatic photos this time",
+      "AUTO_PHOTO_EXTENDED": "Automatic photos extended by 72 hours",
+      "AUTO_PHOTO_STOPPED": "Automatic photos stopped",
+      "PIN_VIEWED": "Viewed the unlock PIN",
+      "ACKNOWLEDGED": "Tapped \"Got it\"",
+      "FOUND": "Marked as found",
+      "RELEASED": "The tablet left lost mode",
+      "FORCE_CLOSED": "Force closed",
+      "PIN_ERASED": "Unlock PIN erased"
+    },
+    "photoSkip": {
+      "EXPIRED": "Automatic photos passed the 72-hour limit",
+      "NOT_UNLOCKED": "The tablet has not been unlocked since it restarted",
+      "IN_STORE": "The tablet is on the store network",
+      "RECENT": "Photos were taken within the last hour",
+      "COMMAND_PENDING": "A photo request is still waiting",
+      "STORAGE": "Photo storage is not configured on the server"
+    }
+  },
+  "enroll": {
+    "entryTitle": "Set up a new tablet",
+    "entryHint": "Create an enrolment code to scan",
+    "title": "Set up a new tablet",
+    "subtitle": "Create an enrolment code for a tablet to scan",
+    "notAllowed": "Your account does not have Device Management permission, so it cannot create enrolment codes.",
+    "store": "Store",
+    "storePlaceholder": "Select a store",
+    "storeRequired": "Select a store",
+    "storeSheetTitle": "Select store",
+    "storeSearch": "Search store name or number",
+    "storeNoResult": "No matching stores",
+    "storesLoading": "Loading stores…",
+    "storesFailed": "Could not load stores",
+    "validity": "Valid for",
+    "validityOptions": {
+      "60": "1 hour",
+      "1440": "24 hours",
+      "4320": "3 days",
+      "10080": "7 days"
+    },
+    "validityHint": "An unused code stops working when it expires. Each code registers one tablet only.",
+    "note": "Note (optional)",
+    "notePlaceholder": "For example: front counter tablet 2",
+    "noteTooLong": "The note can be up to 200 characters",
+    "nextTitle": "After you create it, this phone shows the QR codes",
+    "nextProvision": "New or factory-reset tablet: scan on the welcome screen to install HB Device Agent and register",
+    "nextCode": "Tablet with HB Device Agent: tap Scan QR code in the agent",
+    "create": "Create enrolment code",
+    "creating": "Creating…",
+    "failed": "Could not create the enrolment code. Try again shortly.",
+    "failedHint": "Your entries are kept. You can tap again.",
+    "createdTitle": "Enrolment code created",
+    "done": "Done",
+    "modes": {
+      "provision": "New / factory-reset",
+      "code": "Agent installed"
+    },
+    "validUntil": "Valid until {{time}}",
+    "oneTime": "Single use",
+    "expiredTag": "Expired",
+    "expiredTitle": "Enrolment code expired",
+    "expiredHint": "Expired at {{time}}. It no longer works, even if unused.",
+    "regenerate": "Create again, same settings",
+    "onTablet": "On the tablet",
+    "provisionStep1": "On the welcome screen, tap an empty area 6 times",
+    "provisionStep2": "Connect to Wi-Fi when asked",
+    "provisionStep3": "Scan the QR code above. The tablet installs HB Device Agent and registers to {{store}}",
+    "codeStep1": "Open HB Device Agent, tap Scan QR code and scan the code above",
+    "codeStep2": "Older agents have no scan button: type the enrolment code (the store number can be left blank), then tap Register",
+    "awakeHint": "The screen stays on while this page is open. If scanning fails, turn up the brightness and hold the phone 20–30 cm from the tablet.",
+    "noProvisionTitle": "New tablets cannot be set up by scanning yet",
+    "noProvisionContent": "The agent package is not on the server yet. Tablets with the agent installed can register with the code below.",
+    "provisionQrLabel": "Device Agent setup QR code, scan on the tablet's welcome screen",
+    "codeQrLabel": "Enrolment code QR",
+    "copy": "Copy",
+    "copied": "Copied",
+    "share": "Share",
+    "shareTitle": "HB Device Agent enrolment code",
+    "shareMessage": "HB Device Agent enrolment code ({{store}})\n{{token}}\nValid until {{expires}}. Registers one tablet only.\nOn the tablet, open HB Device Agent, type this code, then tap Register.",
+    "leaveTitle": "This code is shown only once",
+    "leaveContent": "You cannot see it again after leaving. If unused, it expires at {{time}}.",
+    "leaveStay": "Stay",
+    "leaveConfirm": "Leave"
+  }
+}

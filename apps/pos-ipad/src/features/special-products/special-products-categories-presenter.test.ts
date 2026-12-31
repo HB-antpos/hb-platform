@@ -19,7 +19,10 @@ import {
 } from "@hb/pos-domain/features/special-products/special-products-authorization";
 import { HbposApiError } from "@hb/pos-api-client/transport";
 
-import { SpecialProductsPresenter } from "./special-products-presenter";
+import {
+  SpecialProductsPresenter,
+  type SpecialProductsAuthorizationPort,
+} from "./special-products-presenter";
 
 import type {
   SpecialProductDownloadPage,
@@ -580,6 +583,430 @@ test("搜索中不能排序（视图只是子集合）；移到分类仍可用",
   assert.equal(presenter.getState().statusCode, "assign-complete");
 });
 
+test("离线：「全部 / 未分类」的本机排序可用；分类内排序、移到分类仍需在线", async () => {
+  const harness = createHarness({
+    items: ["A", "B", "C", "D", "E"].map((code) => product(code)),
+    localSnapshot: {
+      assignments: fixtureSnapshot().assignments,
+      categories: fixtureSnapshot().categories,
+    },
+    online: false,
+    snapshot: fixtureSnapshot(),
+  });
+  await harness.presenter.load();
+  const presenter = harness.presenter;
+
+  // 全部：离线可排，只写本机。
+  await presenter.reorder("A", 1);
+  assert.equal(presenter.getState().statusCode, "reorder-complete");
+  assert.deepEqual(harness.repository.saveOrderCalls, [
+    ["B", "A", "C", "D", "E"],
+  ]);
+
+  // 未分类：离线可排。
+  presenter.selectCategory("uncategorized");
+  await presenter.moveToFront("E");
+  assert.equal(presenter.getState().statusCode, "reorder-complete");
+  assert.deepEqual(harness.repository.saveOrderCalls.at(-1), [
+    "B",
+    "A",
+    "C",
+    "E",
+    "D",
+  ]);
+
+  // 真实分类：顺序由服务器统一，离线被拦。
+  presenter.selectCategory("C1");
+  await presenter.reorder("C", 1);
+  assert.equal(presenter.getState().statusCode, "online-required");
+  await presenter.assignToCategory("D", "C2");
+  assert.equal(presenter.getState().statusCode, "online-required");
+  assert.equal(harness.categoriesRemote.setOrderCalls.length, 0);
+  assert.equal(harness.categoriesRemote.assignCalls.length, 0);
+  assert.equal(harness.repository.saveOrderCalls.length, 2);
+});
+
+test("移到最前：分类视图走服务器 order，把商品放到该分类第 1 位", async () => {
+  const harness = fixture();
+  await harness.presenter.load();
+  await harness.settle();
+  const presenter = harness.presenter;
+  presenter.selectCategory("C1"); // 视图 [C, A]
+
+  await presenter.moveToFront("A");
+
+  assert.deepEqual(harness.categoriesRemote.setOrderCalls, [
+    { categoryId: "C1", productCodes: ["A", "C"], storeCode: "S1" },
+  ]);
+  assert.equal(presenter.getState().statusCode, "category-order-complete");
+  assert.equal(harness.repository.saveOrderCalls.length, 0);
+});
+
+test("分类内排序按服务器完整顺序换算：本机缺的商品原位保留，发出去的仍是整个分类的排列", async () => {
+  // 服务器 C1 = [C, X, A, Y]；本机还没下载到 X / Y，页面只看得见 [C, A]。
+  const harness = createHarness({
+    items: ["A", "B", "C"].map((code) => product(code)),
+    snapshot: snapshot({
+      assignments: [
+        { categoryId: "C1", productCode: "C", sortOrder: 0 },
+        { categoryId: "C1", productCode: "X", sortOrder: 1 },
+        { categoryId: "C1", productCode: "A", sortOrder: 2 },
+        { categoryId: "C1", productCode: "Y", sortOrder: 3 },
+      ],
+    }),
+  });
+  await harness.presenter.load();
+  await harness.settle();
+  const presenter = harness.presenter;
+  presenter.selectCategory("C1");
+  assert.deepEqual(
+    presenter.getState().visibleItems.map((item) => item.productCode),
+    ["C", "A"],
+  );
+
+  await presenter.reorder("C", 1);
+
+  // 看得见的 C / A 互换位置，看不见的 X / Y 留在原位。
+  assert.deepEqual(harness.categoriesRemote.setOrderCalls, [
+    { categoryId: "C1", productCodes: ["A", "X", "C", "Y"], storeCode: "S1" },
+  ]);
+  assert.equal(presenter.getState().statusCode, "category-order-complete");
+});
+
+test("服务器说商品已不是特殊商品 / 分类已删除：移到分类和分类内排序都先刷新快照再按失败提示", async () => {
+  const harness = fixture();
+  await harness.presenter.load();
+  await harness.settle();
+  const presenter = harness.presenter;
+  const notSpecial = new HbposApiError("not special", {
+    apiEnvelope: true,
+    code: "SPECIAL_PRODUCT_NOT_SPECIAL",
+    kind: "http",
+    status: 400,
+  });
+
+  harness.categoriesRemote.assignError = notSpecial;
+  let before = harness.categoriesRemote.getCalls;
+  await presenter.assignToCategory("D", "C2");
+  assert.equal(presenter.getState().statusCode, "assign-failed");
+  assert.equal(harness.categoriesRemote.getCalls, before + 1);
+
+  presenter.selectCategory("C1");
+  harness.categoriesRemote.setOrderError = notSpecial;
+  before = harness.categoriesRemote.getCalls;
+  await presenter.reorder("C", 1);
+  assert.equal(presenter.getState().statusCode, "reorder-failed");
+  assert.equal(harness.categoriesRemote.getCalls, before + 1);
+
+  harness.categoriesRemote.setOrderError = new HbposApiError("gone", {
+    code: SPECIAL_PRODUCT_CATEGORY_NOT_FOUND_CODE,
+    kind: "http",
+    status: 404,
+  });
+  before = harness.categoriesRemote.getCalls;
+  await presenter.reorder("C", 1);
+  assert.equal(presenter.getState().statusCode, "reorder-failed");
+  assert.equal(harness.categoriesRemote.getCalls, before + 1);
+
+  // 其它错误（例如网络失败）不额外拉取。
+  harness.categoriesRemote.setOrderError = new Error("network down");
+  before = harness.categoriesRemote.getCalls;
+  await presenter.reorder("C", 1);
+  assert.equal(presenter.getState().statusCode, "reorder-failed");
+  assert.equal(harness.categoriesRemote.getCalls, before);
+});
+
+test("标记 / 取消标记成功后拉一次分类快照（归属跟着变）；拉取失败不影响标记结果", async () => {
+  const harness = fixture();
+  await harness.presenter.load();
+  await harness.settle();
+  const presenter = harness.presenter;
+  // 服务器：A 取消特殊标记后，C1 只剩 C。
+  harness.categoriesRemote.snapshot = snapshot({
+    assignments: [
+      { categoryId: "C1", productCode: "C", sortOrder: 0 },
+      { categoryId: "C2", productCode: "B", sortOrder: 0 },
+    ],
+  });
+  const before = harness.categoriesRemote.getCalls;
+
+  await presenter.mark("A", false);
+
+  assert.equal(presenter.getState().statusCode, "mark-complete");
+  assert.equal(harness.categoriesRemote.getCalls, before + 1);
+  assert.deepEqual(
+    presenter.getState().assignments.map((item) => item.productCode),
+    ["C", "B"],
+  );
+
+  harness.categoriesRemote.getError = new Error("categories endpoint down");
+  await presenter.mark("B", false);
+  assert.equal(presenter.getState().statusCode, "mark-complete");
+});
+
+test("已在购物车：进页面读一次数量，标签跨分类筛选，选分类即关闭，筛选时不能排序", async () => {
+  let cart = new Map([
+    ["A", 2],
+    ["D", 1.5],
+    ["Z", 3], // 购物车里的普通商品：不算
+    ["B", 0], // 数量不为正：不算
+  ]);
+  const harness = createHarness({
+    cartQuantities: () => cart,
+    items: ["A", "B", "C", "D", "E"].map((code) => product(code)),
+    snapshot: fixtureSnapshot(),
+  });
+  await harness.presenter.load();
+  await harness.settle();
+  const presenter = harness.presenter;
+  const codes = () =>
+    presenter.getState().visibleItems.map((item) => item.productCode);
+
+  assert.equal(presenter.getState().inCartCount, 2);
+  assert.equal(presenter.getState().inCartOnly, false);
+  assert.equal(presenter.getState().cartQuantities.get("A"), 2);
+  assert.equal(presenter.getState().cartQuantities.has("B"), false);
+
+  presenter.selectCategory("C2");
+  presenter.setInCartOnly(true);
+  // 跨分类：A 在 C1、D 未分类，都留下。
+  assert.equal(presenter.getState().inCartOnly, true);
+  assert.deepEqual(codes(), ["A", "D"]);
+  // 与搜索取交集。
+  presenter.setSearch("item-d");
+  assert.deepEqual(codes(), ["D"]);
+  presenter.setSearch("");
+
+  await presenter.reorder("A", 1);
+  assert.equal(presenter.getState().statusCode, "reorder-failed");
+  assert.equal(harness.repository.saveOrderCalls.length, 0);
+
+  // 选分类 = 回到按分类浏览。
+  presenter.selectCategory("C1");
+  assert.equal(presenter.getState().inCartOnly, false);
+  assert.deepEqual(codes(), ["C", "A"]);
+
+  // 购物车清空后再刷新：筛选自动失效，不会停在空列表上。
+  presenter.setInCartOnly(true);
+  cart = new Map();
+  await presenter.load();
+  assert.equal(presenter.getState().inCartCount, 0);
+  assert.equal(presenter.getState().inCartOnly, false);
+  assert.deepEqual(codes(), ["C", "A"]);
+});
+
+test("读购物车失败按空购物车处理，不影响商品列表", async () => {
+  const harness = createHarness({
+    cartQuantities: () => {
+      throw new Error("cart session expired bearer-secret");
+    },
+    items: [product("A")],
+    snapshot: snapshot(),
+  });
+  await harness.presenter.load();
+  assert.equal(harness.presenter.getState().kind, "ready");
+  assert.equal(harness.presenter.getState().inCartCount, 0);
+  assert.deepEqual(
+    harness.presenter.getState().items.map((item) => item.productCode),
+    ["A"],
+  );
+});
+
+const VIEW_ONLY = [SPECIAL_PRODUCTS_VIEW_PERMISSION] as const;
+
+function supervisedFixture(
+  options: Readonly<{ online?: boolean; permissions?: readonly string[] }> = {},
+) {
+  const supervisor = new FakeSupervisor();
+  const harness = createHarness({
+    authorization: supervisor,
+    items: ["A", "B", "C", "D", "E"].map((code) => product(code)),
+    online: options.online ?? true,
+    permissions: options.permissions ?? VIEW_ONLY,
+    snapshot: snapshot({
+      assignments: [
+        { categoryId: "C1", productCode: "A", sortOrder: 1 },
+        { categoryId: "C1", productCode: "C", sortOrder: 0 },
+        { categoryId: "C2", productCode: "B", sortOrder: 0 },
+      ],
+    }),
+  });
+  return { ...harness, supervisor };
+}
+
+test("主管授权：没有管理权限且没接主管授权时，管理操作直接提示需要权限", async () => {
+  const harness = createHarness({
+    items: [product("A"), product("B")],
+    permissions: VIEW_ONLY,
+    snapshot: snapshot({ assignments: [], categories: [] }),
+  });
+  await harness.presenter.load();
+
+  assert.equal(harness.presenter.getState().supervisorAvailable, false);
+  await harness.presenter.moveToFront("B");
+  assert.equal(harness.presenter.getState().statusCode, "permission-required");
+  assert.equal(harness.repository.saveOrderCalls.length, 0);
+  assert.equal(await harness.presenter.requestOrganize(), false);
+});
+
+test("主管授权：没有管理权限时每个管理操作都请主管扫码，通过后才执行，动作名与 WPF 一致", async () => {
+  const harness = supervisedFixture();
+  const { presenter, supervisor } = harness;
+  await presenter.load();
+  await harness.settle();
+  assert.equal(presenter.getState().supervisorAvailable, true);
+
+  await presenter.moveToFront("C"); // 「全部」视图：本机排序
+  assert.deepEqual(harness.repository.saveOrderCalls, [["C", "A", "B", "D", "E"]]);
+  assert.equal(presenter.getState().statusCode, "reorder-complete");
+
+  await presenter.reorder("C", 1);
+  await presenter.reorder("C", -1);
+  await presenter.moveTo("E", 0);
+  await presenter.assignToCategory("D", "C2");
+  await presenter.mark("E", false);
+  await presenter.download();
+
+  assert.deepEqual(supervisor.requests, [
+    { action: "move-front", permission: "manage" },
+    { action: "move-down", permission: "manage" },
+    { action: "move-up", permission: "manage" },
+    { action: "move", permission: "manage" },
+    { action: "move-to-category", permission: "manage" },
+    { action: "remove", permission: "manage" },
+    { action: "download", permission: "manage" },
+  ]);
+  assert.deepEqual(harness.categoriesRemote.assignCalls, [
+    { categoryId: "C2", productCode: "D", storeCode: "S1" },
+  ]);
+});
+
+test("主管授权：收银员取消扫码时不执行、不提示，之后还能再发起", async () => {
+  const harness = supervisedFixture();
+  const { presenter, supervisor } = harness;
+  await presenter.load();
+  await harness.settle();
+
+  supervisor.outcome = "cancelled";
+  await presenter.moveToFront("C");
+  assert.equal(harness.repository.saveOrderCalls.length, 0);
+  assert.equal(presenter.getState().statusCode, null);
+  assert.equal(presenter.getState().busy, false);
+
+  supervisor.outcome = "authorized";
+  await presenter.moveToFront("C");
+  assert.equal(harness.repository.saveOrderCalls.length, 1);
+  assert.equal(supervisor.requests.length, 2);
+});
+
+test("主管授权：没法发起授权（例如另一个授权还在等）时提示需要权限，不执行", async () => {
+  const harness = supervisedFixture();
+  const { presenter, supervisor } = harness;
+  await presenter.load();
+  await harness.settle();
+
+  supervisor.outcome = "denied";
+  await presenter.mark("A", false);
+  assert.equal(presenter.getState().statusCode, "permission-required");
+  assert.equal(presenter.getState().busy, false);
+});
+
+test("主管授权：自己有管理权限时不请主管", async () => {
+  const harness = supervisedFixture({ permissions: ALL_PERMISSIONS });
+  const { presenter, supervisor } = harness;
+  await presenter.load();
+  await harness.settle();
+
+  await presenter.moveToFront("C");
+  assert.equal(await presenter.requestOrganize(), true);
+  await presenter.addToCart("A");
+  assert.equal(harness.repository.saveOrderCalls.length, 1);
+  assert.deepEqual(harness.addToCartCalls, ["A"]);
+  assert.deepEqual(supervisor.requests, []);
+});
+
+test("主管授权：离线时要联网的操作不让主管白扫；等扫码期间掉线也不再执行", async () => {
+  const harness = supervisedFixture({ online: false });
+  const { presenter, supervisor } = harness;
+  await presenter.load();
+  await harness.settle();
+
+  await presenter.mark("A", false);
+  assert.equal(presenter.getState().statusCode, "online-required");
+  assert.deepEqual(supervisor.requests, []);
+
+  // 本机排序离线可用：照常请主管。
+  await presenter.moveToFront("C");
+  assert.equal(harness.repository.saveOrderCalls.length, 1);
+  assert.equal(supervisor.requests.length, 1);
+
+  // 在线发起、主管扫码前掉线：不再请求服务器。
+  presenter.setOnline(true);
+  const scan = deferred<void>();
+  supervisor.gate = scan.promise;
+  const pending = presenter.assignToCategory("D", "C2");
+  presenter.setOnline(false);
+  scan.resolve();
+  await pending;
+  assert.equal(presenter.getState().statusCode, "online-required");
+  assert.equal(harness.categoriesRemote.assignCalls.length, 0);
+});
+
+test("主管授权：等扫码时连点同一类操作只发起一次授权", async () => {
+  const harness = supervisedFixture();
+  const { presenter, supervisor } = harness;
+  await presenter.load();
+  await harness.settle();
+
+  const scan = deferred<void>();
+  supervisor.gate = scan.promise;
+  const first = presenter.moveToFront("C");
+  const second = presenter.moveToFront("D");
+  assert.equal(await presenter.requestOrganize(), false);
+  scan.resolve();
+  await Promise.all([first, second]);
+
+  assert.equal(supervisor.requests.length, 1);
+  assert.deepEqual(harness.repository.saveOrderCalls, [["C", "A", "B", "D", "E"]]);
+});
+
+test("主管授权：进入整理要主管扫码，通过才进；取消不提示", async () => {
+  const harness = supervisedFixture();
+  const { presenter, supervisor } = harness;
+  await presenter.load();
+  await harness.settle();
+
+  assert.equal(await presenter.requestOrganize(), true);
+  supervisor.outcome = "cancelled";
+  assert.equal(await presenter.requestOrganize(), false);
+  assert.equal(presenter.getState().statusCode, null);
+  assert.deepEqual(supervisor.requests, [
+    { action: "enter-edit-mode", permission: "manage" },
+    { action: "enter-edit-mode", permission: "manage" },
+  ]);
+});
+
+test("主管授权：没有加购权限时点商品请主管扫码；取消后解锁可再点", async () => {
+  const harness = supervisedFixture();
+  const { presenter, supervisor } = harness;
+  await presenter.load();
+  await harness.settle();
+
+  supervisor.outcome = "cancelled";
+  await presenter.addToCart("A");
+  assert.deepEqual(harness.addToCartCalls, []);
+  assert.equal(presenter.getState().statusCode, null);
+
+  supervisor.outcome = "authorized";
+  await presenter.addToCart("A");
+  assert.deepEqual(harness.addToCartCalls, ["A"]);
+  assert.equal(presenter.getState().statusCode, "added-to-cart");
+  assert.deepEqual(supervisor.requests, [
+    { action: "add-to-cart", permission: "add-to-cart" },
+    { action: "add-to-cart", permission: "add-to-cart" },
+  ]);
+});
+
 test("下载更新时一并拉取分类；分类拉取失败不让商品下载失败", async () => {
   const harness = createHarness({
     items: [product("OLD")],
@@ -660,6 +1087,8 @@ function createHarness(
   options: Readonly<{
     items: readonly SpecialProductItem[];
     snapshot: SpecialProductCategorySnapshot;
+    authorization?: SpecialProductsAuthorizationPort;
+    cartQuantities?: () => ReadonlyMap<string, number>;
     localSnapshot?: SpecialProductCategoryLocalSnapshot;
     online?: boolean;
     permissions?: readonly string[];
@@ -673,10 +1102,18 @@ function createHarness(
     options.localSnapshot ?? { assignments: [], categories: [] },
     options.selected ?? null,
   );
+  const addToCartCalls: string[] = [];
   const presenter = new SpecialProductsPresenter({
     addToCart: {
-      add: async (item) => ({ kind: "added", lineId: item.productCode }),
+      add: async (item) => {
+        addToCartCalls.push(item.productCode);
+        return { kind: "added", lineId: item.productCode };
+      },
     },
+    ...(options.authorization ? { authorization: options.authorization } : {}),
+    ...(options.cartQuantities
+      ? { cartQuantities: options.cartQuantities }
+      : {}),
     categories: { remote: categoriesRemote, repository: categoriesRepository },
     initialOnline: options.online ?? true,
     permissions: options.permissions ?? ALL_PERMISSIONS,
@@ -685,6 +1122,7 @@ function createHarness(
     storeCode: "S1",
   });
   return {
+    addToCartCalls,
     categoriesRemote,
     categoriesRepository,
     itemsRemote,
@@ -697,6 +1135,24 @@ function createHarness(
       }
     },
   };
+}
+
+/** 假的主管扫码：记录每次申请；outcome 决定主管通过 / 收银员取消 / 没法发起；gate 模拟等扫码。 */
+class FakeSupervisor implements SpecialProductsAuthorizationPort {
+  public readonly requests: { action: string; permission: string }[] = [];
+  public outcome: "authorized" | "cancelled" | "denied" = "authorized";
+  public gate: Promise<void> | null = null;
+
+  public async authorizeAndRun(
+    request: Readonly<{ action: string; permission: string }>,
+    operation: () => Promise<void>,
+  ): Promise<"authorized" | "cancelled" | "denied"> {
+    this.requests.push({ action: request.action, permission: request.permission });
+    if (this.gate) await this.gate;
+    if (this.outcome !== "authorized") return this.outcome;
+    await operation();
+    return "authorized";
+  }
 }
 
 class MemoryCategoriesRemote implements SpecialProductCategoriesRemotePort {

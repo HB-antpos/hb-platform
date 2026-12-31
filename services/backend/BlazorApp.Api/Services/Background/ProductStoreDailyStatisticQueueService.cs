@@ -60,6 +60,11 @@ public sealed class ProductStoreDailyStatisticQueueService
         "RecalculateProductStoreDaily2025Serial";
     internal const string ProductStoreDaily2025SerialLeaseScope =
         "product-store-daily-2025-global";
+    /// <summary>无主 Running 行被回收后自动重新排队时，状态与任务日志里记录的提交者。</summary>
+    internal const string OwnerlessRunningRecoveryRequestedBy = "ownerless-running-recovery";
+    /// <summary>无主 Running 行已回收、但自动重新排队没成功时留在状态上的提示。</summary>
+    internal const string OwnerlessRunningRecoveredMessage =
+        "完整刷新执行者已中断（进程终止或会话锁丢失），后台自动重新排队未成功；请在统计对齐页补算该日期。";
     private static readonly TimeSpan ExecutionLeaseDuration = TimeSpan.FromHours(2);
     private static readonly TimeSpan RunningClaimTimeout = TimeSpan.FromHours(2);
     private static readonly TimeSpan OrphanManifestGracePeriod = TimeSpan.FromHours(2);
@@ -231,6 +236,26 @@ public sealed class ProductStoreDailyStatisticQueueService
                 && state.Status == SalesStatisticRefreshStatus.Running
             )
             .ToListAsync();
+        // 完整刷新置 Running 时沿用的是上一次队列任务的旧 JobId，那条日志早已终结；
+        // 这类行若按队列认领退回 Queued，DrainOnce 只消费日志仍 Running 的任务，它就永远卡住。
+        // 没有 JobId、或 JobId 的日志已终结，都说明没有任何队列任务认领它。
+        // JobId 完全没有日志的旧 orphan 仍走原路径，由 EnsureOrphanTaskLogsAsync 补同 Id 日志。
+        var runningStateJobIds = runningStates
+            .Where(state => state.JobId.HasValue)
+            .Select(state => state.JobId!.Value)
+            .Distinct()
+            .ToList();
+        var finishedJobIds = runningStateJobIds.Count == 0
+            ? new HashSet<Guid>()
+            : (await _context.Db.Queryable<ScheduledTaskLog>()
+                .Where(task =>
+                    runningStateJobIds.Contains(task.Id)
+                    && task.TaskType == TaskType.RecalculateProductStoreDaily
+                    && task.Status != TaskStatus.Running
+                )
+                .Select(task => task.Id)
+                .ToListAsync())
+            .ToHashSet();
 
         foreach (var state in runningStates.OrderBy(state => state.Date))
         {
@@ -263,6 +288,17 @@ public sealed class ProductStoreDailyStatisticQueueService
                 continue;
             }
 
+            if (!state.JobId.HasValue || finishedJobIds.Contains(state.JobId.Value))
+            {
+                progress += await RecoverOwnerlessRunningAsync(
+                    state,
+                    nowUtc - RunningClaimTimeout,
+                    nowUtc,
+                    cancellationToken
+                );
+                continue;
+            }
+
             var recovered = await _context.Db.Updateable<SalesStatisticRefreshState>()
                 .SetColumns(row => row.Status == SalesStatisticRefreshStatus.Queued)
                 .SetColumns(row => row.StartedAtUtc == null)
@@ -280,6 +316,82 @@ public sealed class ProductStoreDailyStatisticQueueService
         }
 
         return progress;
+    }
+
+    /// <summary>
+    /// 回收没有队列任务认领的过期 Running 行，典型来源是完整刷新进程被杀后遗留的那一行。
+    /// 分两步：
+    /// 1. 按观测到的 JobId 与「开始时间早于截止点」做条件更新，改成 Failed 并清掉旧 JobId。
+    ///    新执行者写 Running 时一定把 StartedAtUtc 设为当前时间，所以探测之后才开始的执行不会被误伤；
+    ///    多实例并发时也只有一个能改到这一行。
+    /// 2. 走正规入口给该日期提交一个新的持久任务，由 DrainOnce 重算。
+    /// 第 2 步失败时这一行停在 Failed，带补算提示；正规入口随时可以再提交，不会再卡成死排队。
+    /// </summary>
+    private async Task<int> RecoverOwnerlessRunningAsync(
+        SalesStatisticRefreshState state,
+        DateTime cutoffUtc,
+        DateTime nowUtc,
+        CancellationToken cancellationToken
+    )
+    {
+        var date = state.Date;
+        var observedJobId = state.JobId;
+        var release = _context.Db.Updateable<SalesStatisticRefreshState>()
+            .SetColumns(row => row.Status == SalesStatisticRefreshStatus.Failed)
+            .SetColumns(row => row.JobId == null)
+            .SetColumns(row => row.StartedAtUtc == null)
+            .SetColumns(row => row.CompletedAtUtc == null)
+            .SetColumns(row => row.ErrorMessage == OwnerlessRunningRecoveredMessage)
+            .SetColumns(row => row.LastCheckedAtUtc == nowUtc)
+            .Where(row =>
+                row.StatisticType == SalesStatisticType.ProductStoreDaily
+                && row.Date == date
+                && row.Status == SalesStatisticRefreshStatus.Running
+                && (
+                    row.StartedAtUtc <= cutoffUtc
+                    || (row.StartedAtUtc == null && row.LastCheckedAtUtc <= cutoffUtc)
+                    || (
+                        row.StartedAtUtc == null
+                        && row.LastCheckedAtUtc == null
+                        && row.RequestedAtUtc <= cutoffUtc
+                    )
+                )
+            );
+        release = observedJobId.HasValue
+            ? release.Where(row => row.JobId == observedJobId.Value)
+            : release.Where(row => row.JobId == null);
+        if (await release.ExecuteCommandAsync() != 1)
+        {
+            return 0;
+        }
+
+        try
+        {
+            var submit = await EnqueueCoreAsync(
+                new[] { date.Date },
+                OwnerlessRunningRecoveryRequestedBy,
+                1,
+                MaxRegularDays,
+                cancellationToken
+            );
+            _logger.LogWarning(
+                "无队列任务认领的商品统计 Running 已回收并重新排队: Date={Date}, PreviousJobId={PreviousJobId}, JobId={JobId}",
+                date.ToString("yyyy-MM-dd"),
+                observedJobId,
+                submit.JobId
+            );
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogError(
+                ex,
+                "无队列任务认领的商品统计 Running 已标记 Failed，但自动重新排队失败，需在统计对齐页补算: Date={Date}, PreviousJobId={PreviousJobId}",
+                date.ToString("yyyy-MM-dd"),
+                observedJobId
+            );
+        }
+
+        return 1;
     }
 
     public async Task<int> FinalizeJobsAsync(CancellationToken cancellationToken = default)
@@ -430,25 +542,37 @@ public sealed class ProductStoreDailyStatisticQueueService
                 .Select(state => state.JobId!.Value)
                 .Distinct()
                 .ToList();
-            var runningLogs = linkedJobIds.Count == 0
+            var linkedLogs = linkedJobIds.Count == 0
                 ? new List<ScheduledTaskLog>()
                 : await _context.Db.Queryable<ScheduledTaskLog>()
                     .Where(task =>
                         linkedJobIds.Contains(task.Id)
                         && task.TaskType == TaskType.RecalculateProductStoreDaily
-                        && task.Status == TaskStatus.Running
                     )
                     .ToListAsync();
-            var runningJobIds = runningLogs.Select(task => task.Id).ToHashSet();
+            var runningJobIds = linkedLogs
+                .Where(task => task.Status == TaskStatus.Running)
+                .Select(task => task.Id)
+                .ToHashSet();
+            // Queued 行的日志已终结，说明它是死排队：DrainOnce 只消费日志仍 Running 的任务，
+            // 跳过它就永远没人处理，所以允许重新提交。没有日志的旧 orphan 仍跳过，
+            // 等 EnsureOrphanTaskLogsAsync 补日志。
+            var finishedJobIds = linkedLogs
+                .Where(task => task.Status != TaskStatus.Running)
+                .Select(task => task.Id)
+                .ToHashSet();
 
             foreach (var date in targetDates)
             {
                 if (
                     existingByDate.TryGetValue(date, out var state)
                     && (
-                        state.Status == SalesStatisticRefreshStatus.Queued
-                        || state.Status == SalesStatisticRefreshStatus.Running
+                        state.Status == SalesStatisticRefreshStatus.Running
                         || (state.JobId.HasValue && runningJobIds.Contains(state.JobId.Value))
+                        || (
+                            state.Status == SalesStatisticRefreshStatus.Queued
+                            && !(state.JobId.HasValue && finishedJobIds.Contains(state.JobId.Value))
+                        )
                     )
                 )
                 {

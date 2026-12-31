@@ -5,6 +5,8 @@ export type TrustedCashierSession = Readonly<{
   cashierId: string;
   userGuid: string | null;
   cashierName: string;
+  /** 仅供界面显示：昵称优先，名字兜底；订单与审计仍用 cashierName。 */
+  displayName?: string;
   storeCode: string;
   deviceCode: string;
   permissionCodes: readonly string[];
@@ -19,6 +21,8 @@ export type PosCashierSummary = Readonly<{
   cashierId: string;
   userGuid: string | null;
   cashierName: string;
+  /** 仅供界面显示：昵称优先，名字兜底。 */
+  displayName?: string;
   storeCode: string;
   deviceCode: string;
   permissions: readonly string[];
@@ -138,6 +142,7 @@ export class CurrentCashierSession {
       cashierId: requiredSessionText(session.cashierId),
       userGuid: optionalSessionText(session.userGuid),
       cashierName: requiredSessionText(session.cashierName),
+      displayName: resolveCashierDisplayName(session),
       storeCode,
       deviceCode,
       permissionCodes,
@@ -227,11 +232,35 @@ function toPublicSummary(session: TrustedCashierSession): PosCashierSummary {
     cashierId: session.cashierId,
     userGuid: session.userGuid,
     cashierName: session.cashierName,
+    ...(session.displayName === undefined
+      ? {}
+      : { displayName: session.displayName }),
     storeCode: session.storeCode,
     deviceCode: session.deviceCode,
     permissions: Object.freeze([...session.permissionCodes]),
     source: session.source,
   });
+}
+
+/**
+ * 界面上的员工称呼：昵称 → 名（givenName）→ cashierName（服务端给的全名，没有全名时是账号）。
+ * 与小票员工名 / 员工码同一取值顺序；账号是邮箱时只取 @ 前面的部分。
+ */
+function resolveCashierDisplayName(
+  session: CashierLoginResult["session"],
+): string {
+  const preferred =
+    displayText(session.nickname) ?? displayText(session.givenName);
+  if (preferred !== null) return preferred;
+  const fallback = requiredSessionText(session.cashierName);
+  return displayText(fallback.split("@")[0]) ?? fallback;
+}
+
+/** 去首尾空白并把换行、连续空白折成一个空格；空串视为没有。 */
+function displayText(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const text = value.replace(/\s+/gu, " ").trim();
+  return text.length === 0 ? null : text;
 }
 
 function requiredSessionText(value: unknown): string {

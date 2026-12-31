@@ -1,19 +1,26 @@
 import { MaterialCommunityIcons } from "@expo/vector-icons";
 import { useCallback, useContext, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { Modal, ScrollView, Text, View } from "react-native";
+import {
+  Modal,
+  ScrollView,
+  Text,
+  View,
+} from "react-native";
 import { SafeAreaInsetsContext } from "react-native-safe-area-context";
 
 import {
-  MAX_PINNED_DESTINATIONS,
   POS_DESTINATION_META,
   POS_NAV_GROUP_ORDER,
+  POS_RAIL_METRICS,
+  resolvePinnedCapacity,
   togglePinnedDestination,
   type PosActiveDestination,
   type PosDestinationId,
   type PosNavGroup,
 } from "./pos-navigation";
 import { PosThemePicker } from "./pos-theme-picker";
+import { usePosViewport } from "./pos-viewport-fit";
 import { POS_TOP_BAR_HEIGHT } from "./status-strip";
 
 import { PosButton, type PosIconName } from "@/ui/controls/pos-button";
@@ -42,6 +49,14 @@ export type PosNavEntry = Readonly<{
   testID?: string;
 }>;
 
+/** 「全部功能」面板里的「订货」入口：不是收银功能页，不能固定到侧栏，也没有权限码（订货另用员工账号登录）。 */
+export type PosNavOrderingEntry = Readonly<{
+  label: string;
+  /** 平时是功能说明；订货账号还登录着时是「某某 已登录 · 继续订货」。 */
+  description: string;
+  onPress(): void;
+}>;
+
 export type PosNavModel = Readonly<{
   /** 当前收银员可用的入口；没权限的入口不要放进来。 */
   entries: readonly PosNavEntry[];
@@ -53,6 +68,8 @@ export type PosNavModel = Readonly<{
   onLock?(): void;
   lockDisabled?: boolean;
   lockTestID?: string;
+  /** 去订货（收银员保持登录）；不传时面板里没有「订货」。 */
+  ordering?: PosNavOrderingEntry;
   /**
    * 固定在「更多 / 锁屏」上方的页面专属格子（收银页的「考勤」二维码入口）。
    * 不参与固定 / 高亮逻辑，也不进「全部功能」面板；不传时侧栏与原来完全一致。
@@ -67,8 +84,24 @@ export type PosAppRailProps = Readonly<{
   locked?: boolean;
   /** 界面语言；不传时取全局 i18n 的当前语言。 */
   language?: string | undefined;
+  /** 侧栏能固定几个；不传时按屏幕高度算（13 寸 6 个、11 寸 5 个），测试里用来固定数量。 */
+  pinnedCapacity?: number;
   testID?: string;
 }>;
+
+/**
+ * 按本机屏幕估算侧栏能固定几个入口。
+ * 侧栏高度 = 窗口高度 − 上下安全区 − 顶栏；用窗口尺寸而不是 onLayout，
+ * 是因为每个页面各自渲染侧栏，onLayout 会让每次换页先显示 5 个再跳成 6 个。
+ */
+export function usePinnedCapacity(): number {
+  // 侧栏在缩放画布里，能放几个入口按缩放前的排版高度算。
+  const { height } = usePosViewport();
+  const insets = useContext(SafeAreaInsetsContext);
+  const railHeight =
+    height - (insets?.top ?? 0) - (insets?.bottom ?? 0) - POS_TOP_BAR_HEIGHT;
+  return resolvePinnedCapacity(railHeight);
+}
 
 /** 左侧功能栏：收银、固定的常用入口、更多、锁屏。 */
 export function PosAppRail({
@@ -76,24 +109,31 @@ export function PosAppRail({
   language,
   locked = false,
   model,
+  pinnedCapacity,
   testID = "pos-rail",
 }: PosAppRailProps) {
   usePosThemeVersion();
   const { i18n, t } = useTranslation();
   const [moreVisible, setMoreVisible] = useState(false);
   const closeMore = useCallback(() => setMoreVisible(false), []);
+  const screenCapacity = usePinnedCapacity();
+  const capacity = pinnedCapacity ?? screenCapacity;
 
   const entryById = new Map(model.entries.map((entry) => [entry.id, entry]));
-  const pinnedEntries = model.pinned.flatMap((id) => {
-    const entry = entryById.get(id);
-    return entry ? [entry] : [];
-  });
+  // 先去掉当前收银员没权限的入口再截到 capacity，没权限的固定项不占侧栏位置。
+  const pinnedEntries = model.pinned
+    .flatMap((id) => {
+      const entry = entryById.get(id);
+      return entry ? [entry] : [];
+    })
+    .slice(0, capacity);
+  const visiblePinnedIds = new Set(pinnedEntries.map((entry) => entry.id));
   // 当前页不在侧栏里时，高亮「更多」，让收银员知道自己是从哪里进来的。
   const activeIsPinned = pinnedEntries.some((entry) => entry.id === active);
   const moreActive =
     moreVisible || (active !== "sales" && active !== "none" && !activeIsPinned);
   const needsAttention = model.entries.some(
-    (entry) => entry.attention && !model.pinned.includes(entry.id),
+    (entry) => entry.attention && !visiblePinnedIds.has(entry.id),
   );
 
   return (
@@ -152,6 +192,7 @@ export function PosAppRail({
       ) : null}
       <PosMorePanel
         active={active}
+        capacity={capacity}
         // i18n 尚未初始化（独立渲染）时没有语言，退回英文名称而不是抛错。
         language={language ?? i18n.resolvedLanguage ?? i18n.language ?? "en"}
         model={model}
@@ -229,8 +270,15 @@ function RailTile({
   );
 }
 
-type PosMorePanelProps = Readonly<{
+export type PosMorePanelProps = Readonly<{
   active: PosActiveDestination;
+  /** 侧栏能固定几个，固定到上限时提示先取消一个。 */
+  capacity: number;
+  /**
+   * 面板右边缘离屏幕右边多远：默认让出导航栏宽度，贴着导航栏展开；
+   * 宽屏三栏收银页不显示导航栏、从最右栏的「更多」打开时传 0，贴屏幕右边。
+   */
+  edgeOffset?: number;
   language: string;
   model: PosNavModel;
   onClose(): void;
@@ -238,8 +286,10 @@ type PosMorePanelProps = Readonly<{
 }>;
 
 /** 「全部功能」面板：所有入口按用途分组一屏展开，并在这里固定常用项、换语言和主题。 */
-function PosMorePanel({
+export function PosMorePanel({
   active,
+  capacity,
+  edgeOffset = POS_RAIL_WIDTH,
   language,
   model,
   onClose,
@@ -257,7 +307,11 @@ function PosMorePanel({
   }, [onClose]);
 
   const togglePin = (destinationId: PosDestinationId) => {
-    const result = togglePinnedDestination(model.pinned, destinationId);
+    const result = togglePinnedDestination(
+      model.pinned,
+      destinationId,
+      capacity,
+    );
     setPinLimitReached(result.outcome === "limit");
     if (result.outcome !== "limit") model.onPinnedChange?.(result.pinned);
   };
@@ -292,6 +346,7 @@ function PosMorePanel({
           style={[
             styles.sheet,
             {
+              marginRight: edgeOffset,
               marginTop: topInset + POS_TOP_BAR_HEIGHT,
               paddingBottom: 18 + bottomInset,
             },
@@ -315,8 +370,8 @@ function PosMorePanel({
               testID="pos-more-pin-hint"
             >
               {pinLimitReached
-                ? t("nav.pinLimit", { max: MAX_PINNED_DESTINATIONS })
-                : t("nav.pinHint", { max: MAX_PINNED_DESTINATIONS })}
+                ? t("nav.pinLimit", { max: capacity })
+                : t("nav.pinHint", { max: capacity })}
             </Text>
           ) : null}
           <ScrollView
@@ -325,7 +380,11 @@ function PosMorePanel({
           >
             {groups.map(({ entries, group }) => {
               const deviceGroup = group === "device";
-              if (entries.length === 0 && !deviceGroup) return null;
+              // 「订货」排在「门店」一组的最后；这一组没有别的入口时也要为它显示出来。
+              const orderingEntry = group === "store" ? model.ordering : undefined;
+              if (entries.length === 0 && !deviceGroup && !orderingEntry) {
+                return null;
+              }
               return (
                 <View key={group} style={styles.group}>
                   <Text style={styles.groupTitle}>{groupLabel(t, group)}</Text>
@@ -358,6 +417,21 @@ function PosMorePanel({
                         testID={`pos-more-${entry.id}`}
                       />
                     ))}
+                    {orderingEntry ? (
+                      <MoreTile
+                        active={false}
+                        description={orderingEntry.description}
+                        disabled={false}
+                        icon="cart-outline"
+                        label={orderingEntry.label}
+                        onPress={() => {
+                          close();
+                          orderingEntry.onPress();
+                        }}
+                        pin={null}
+                        testID="pos-more-ordering"
+                      />
+                    ) : null}
                     {deviceGroup && model.onSwitchLanguage ? (
                       <MoreTile
                         active={false}
@@ -646,30 +720,33 @@ const styles = createPosStyles((colors) => ({
   },
   rail: {
     backgroundColor: colors.surface,
-    borderRightColor: colors.border,
-    borderRightWidth: 1,
-    gap: 8,
+    // 导航栏在屏幕右侧，分隔线画在左边。
+    borderLeftColor: colors.border,
+    borderLeftWidth: 1,
+    gap: POS_RAIL_METRICS.gap,
     paddingHorizontal: 8,
-    paddingVertical: 10,
+    paddingVertical: POS_RAIL_METRICS.paddingVertical,
     width: POS_RAIL_WIDTH,
   },
   railDivider: {
     backgroundColor: colors.border,
-    height: 1,
+    height: POS_RAIL_METRICS.dividerHeight,
     marginHorizontal: 6,
   },
   railScroll: {
     flex: 1,
   },
   railScrollContent: {
-    gap: 8,
+    gap: POS_RAIL_METRICS.gap,
   },
   sheet: {
     backgroundColor: colors.canvas,
-    borderRightColor: colors.border,
-    borderRightWidth: 1,
+    borderLeftColor: colors.border,
+    borderLeftWidth: 1,
     gap: 10,
-    marginLeft: POS_RAIL_WIDTH,
+    // 「全部功能」面板贴着右侧导航栏从右边展开。
+    marginLeft: "auto",
+    marginRight: POS_RAIL_WIDTH,
     maxWidth: 790,
     paddingHorizontal: 20,
     paddingVertical: 18,
@@ -711,7 +788,7 @@ const styles = createPosStyles((colors) => ({
     borderRadius: posRadius.medium,
     gap: 4,
     justifyContent: "center",
-    minHeight: 76,
+    minHeight: POS_RAIL_METRICS.tileHeight,
     paddingHorizontal: 2,
   },
   tileActive: {
@@ -719,6 +796,7 @@ const styles = createPosStyles((colors) => ({
   },
   tileActiveBar: {
     backgroundColor: colors.accent,
+    // 选中标记贴在导航栏靠内容的一侧（左边）。
     borderBottomRightRadius: 4,
     borderTopRightRadius: 4,
     bottom: 12,

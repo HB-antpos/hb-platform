@@ -68,8 +68,8 @@ internal sealed class SalesStatisticsProductStoreDailySourceReader
                     context, posmContext, null, logger, date, null, null,
                     writeDirectChinaSupplierCode: writeDirectChinaSupplierCode);
             },
-            commitAsync: () => posmContext.Db.Ado.CommitTranAsync(),
-            rollbackAsync: () => posmContext.Db.Ado.RollbackTranAsync(),
+            commitAsync: () => SnapshotTransaction.CommitAsync(posmContext.Db),
+            rollbackAsync: () => SnapshotTransaction.RollbackAsync(posmContext.Db),
             logger: logger, operationName: "读取当天分店与商品一致快照");
         return (input, stores);
     }

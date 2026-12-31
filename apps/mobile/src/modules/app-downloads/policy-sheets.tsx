@@ -8,7 +8,7 @@ import {
   confirmationLabels,
   fieldLabels,
   fmt,
-  formatDateTime,
+  formatUtcDateTime,
   type Copy,
   type SaveResult,
 } from "./copy";
@@ -16,6 +16,7 @@ import {
   buildConfirmationSummary,
   diffNativePolicyForm,
   nativePolicyFormFrom,
+  resolveHandheldBlockedReason,
   validateHandheldPolicy,
   validateNativePolicy,
   validateRegistration,
@@ -32,6 +33,7 @@ import type {
 } from "./types";
 import {
   ConfirmLines,
+  InfoNote,
   KeyValueList,
   LabeledInput,
   Panel,
@@ -63,6 +65,7 @@ export function PolicySummaryCard({
   mode,
   rows,
   warning,
+  badge,
   onEdit,
   copy,
   disabled,
@@ -73,6 +76,8 @@ export function PolicySummaryCard({
   mode: string;
   rows: { label: string; value: string; muted?: boolean; strong?: boolean }[];
   warning?: string | null;
+  /** 状态行下方的补充徽标（如手持策略的「数据库策略 / 旧配置兜底」）。 */
+  badge?: ReactNode;
   onEdit: () => void;
   copy: Copy;
   disabled?: boolean;
@@ -99,12 +104,40 @@ export function PolicySummaryCard({
               disabled={disabled}
             />
           </View>
+          {badge ? <View style={styles.badgeRow}>{badge}</View> : null}
           {warning ? <Text style={ui.error}>{warning}</Text> : null}
           <KeyValueList rows={rows} />
         </View>
       </Panel>
     </View>
   );
+}
+
+/** 手持策略的托管标识：已由数据库托管，或仍走旧配置兜底（同 Web）。 */
+export function ManagedPill({
+  managed,
+  copy,
+}: {
+  managed: boolean;
+  copy: Copy;
+}) {
+  return (
+    <Pill
+      label={managed ? copy.policy.managed : copy.policy.legacyManaged}
+      tone={managed ? "success" : "warning"}
+    />
+  );
+}
+
+/** 手持候选 / 绑定不可用的原因文案：两种已知错误码给专门说明，其余优先显示后端原始原因。 */
+export function handheldBlockedText(
+  reason: string | null | undefined,
+  copy: Copy,
+) {
+  const kind = resolveHandheldBlockedReason(reason);
+  return kind === "notActivatable"
+    ? reason?.trim() || copy.handheldBlocked.notActivatable
+    : copy.handheldBlocked[kind];
 }
 
 /**
@@ -118,6 +151,7 @@ export function PolicyEditorSheet({
   onDismiss,
   changes,
   reviewLines,
+  reviewNote,
   validate,
   onConfirm,
   copy,
@@ -129,6 +163,8 @@ export function PolicyEditorSheet({
   onDismiss: () => void;
   changes: string[];
   reviewLines: string[];
+  /** 确认步骤里跟在摘要后面的影响说明（如强制更新会拦截哪些设备）。 */
+  reviewNote?: string;
   validate: () => string | null;
   onConfirm: () => Promise<SaveResult>;
   copy: Copy;
@@ -168,7 +204,11 @@ export function PolicyEditorSheet({
                 ? fmt(copy.editor.changes, { count: changes.length })
                 : copy.editor.noChanges
             }
-            detail={changes.length ? changes.join(listSeparator()) : copy.editor.saveHint}
+            detail={
+              changes.length
+                ? changes.join(listSeparator())
+                : copy.editor.saveHint
+            }
             actionLabel={copy.editor.save}
             disabled={changes.length === 0}
             error={error}
@@ -202,7 +242,10 @@ export function PolicyEditorSheet({
       {step === "edit" ? (
         children
       ) : (
-        <ConfirmLines title={copy.editor.reviewTitle} lines={reviewLines} />
+        <>
+          <ConfirmLines title={copy.editor.reviewTitle} lines={reviewLines} />
+          {reviewNote ? <InfoNote>{reviewNote}</InfoNote> : null}
+        </>
       )}
     </BusinessSheet>
   );
@@ -388,7 +431,7 @@ export function NativePolicyEditor({
               }
               title={`${release.version} · Build ${release.buildNumber}`}
               meta={fmt(copy.download.verifiedAt, {
-                time: formatDateTime(release.appleVerifiedAtUtc, false),
+                time: formatUtcDateTime(release.appleVerifiedAtUtc, false),
               })}
               badge={
                 release.id === policy.releaseId ? (
@@ -510,6 +553,9 @@ export function HandheldNativeEditor({
       onConfirm={() => onSave(form)}
       copy={copy}
     >
+      <View style={styles.badgeRow}>
+        <ManagedPill managed={policy.managed} copy={copy} />
+      </View>
       <Panel style={styles.switchPanel}>
         <SwitchField
           label={copy.editor.enabled}
@@ -539,7 +585,13 @@ export function HandheldNativeEditor({
               disabled={!item.activatable}
               onPress={() => setForm((old) => ({ ...old, releaseId: item.id }))}
               title={candidateLabel(item)}
-              meta={formatDateTime(item.createdAt)}
+              meta={formatUtcDateTime(item.createdAt)}
+              detail={
+                item.activatable
+                  ? undefined
+                  : handheldBlockedText(item.blockedReason, copy)
+              }
+              detailLines={4}
               badge={
                 item.id === policy.candidateId ? (
                   <Pill label={copy.editor.current} tone="success" />
@@ -656,6 +708,8 @@ export function RegisterSheet({
     storefront: "au",
   });
   const [editingStore, setEditingStore] = useState(false);
+  // 登记会追加一条不可修改的版本记录，且 Apple 不核验 Build 号：提交前在弹层内再确认一次。
+  const [step, setStep] = useState<"edit" | "review">("edit");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   useEffect(() => {
@@ -666,10 +720,11 @@ export function RegisterSheet({
         storefront: "au",
       });
       setEditingStore(false);
+      setStep("edit");
       setError("");
     }
   }, [visible, app]);
-  const submit = async () => {
+  const review = () => {
     const validation = validateRegistration(app, value);
     if (validation) {
       setError(copy.validation[validation]);
@@ -678,26 +733,80 @@ export function RegisterSheet({
       return;
     }
     setError("");
+    setStep("review");
+  };
+  const submit = async () => {
     setBusy(true);
     const result = await onSubmit(value);
     setBusy(false);
     if (result.ok) onDismiss();
-    else setError(result.message);
+    else {
+      // 失败回到表单页显示原因，管理员改完需重新确认。
+      setError(result.message);
+      setStep("edit");
+    }
   };
+  if (step === "review") {
+    return (
+      <BusinessSheet
+        visible={visible}
+        title={copy.register.confirmTitle}
+        subtitle={copy.register.confirmDescription}
+        onDismiss={onDismiss}
+        dismissable={!busy}
+        onBack={busy ? undefined : () => setStep("edit")}
+        footer={
+          <View style={styles.row}>
+            <SecondaryButton
+              label={copy.editor.back}
+              onPress={() => setStep("edit")}
+              disabled={busy}
+              style={styles.flex}
+            />
+            <PrimaryButton
+              label={copy.register.confirmSubmit}
+              onPress={() => void submit()}
+              loading={busy}
+              style={styles.flex}
+            />
+          </View>
+        }
+      >
+        <Text style={styles.reviewWarning}>
+          {copy.register.buildNotVerified[app]}
+        </Text>
+        <Panel>
+          <View style={ui.cardBody}>
+            <KeyValueList
+              rows={[
+                { label: copy.register.targetApp, value: appName },
+                {
+                  label: copy.register.appStoreId,
+                  value: value.appStoreId.trim(),
+                },
+                {
+                  label: copy.register.build,
+                  value: value.buildNumber.trim(),
+                  strong: true,
+                },
+                {
+                  label: copy.register.storefront,
+                  value: value.storefront.trim().toUpperCase(),
+                },
+              ]}
+            />
+          </View>
+        </Panel>
+      </BusinessSheet>
+    );
+  }
   return (
     <BusinessSheet
       visible={visible}
       title={copy.register.title}
       subtitle={copy.register.subtitle}
       onDismiss={onDismiss}
-      dismissable={!busy}
-      footer={
-        <PrimaryButton
-          label={copy.register.submit}
-          onPress={() => void submit()}
-          loading={busy}
-        />
-      }
+      footer={<PrimaryButton label={copy.register.submit} onPress={review} />}
     >
       {editingStore ? (
         <View style={styles.row}>
@@ -797,7 +906,7 @@ export function RevisionsSheet({
                   </Text>
                 </Text>
                 <Text style={ui.caption}>
-                  {formatDateTime(item.createdAt)} · {item.createdBy ?? "—"}
+                  {formatUtcDateTime(item.createdAt)} · {item.createdBy ?? "—"}
                 </Text>
               </View>
             </View>
@@ -870,6 +979,13 @@ const styles = StyleSheet.create({
   section: { gap: HB_SPACING.sm },
   sectionTight: { gap: HB_SPACING.xs },
   summaryBody: { gap: 14 },
+  badgeRow: { flexDirection: "row", flexWrap: "wrap", gap: HB_SPACING.xs },
+  reviewWarning: {
+    fontSize: 13,
+    lineHeight: 20,
+    fontWeight: "600",
+    color: HB_COLORS.warning,
+  },
   summaryHead: {
     flexDirection: "row",
     alignItems: "center",

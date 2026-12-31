@@ -88,6 +88,7 @@ public static class ServiceRegistration
         services.AddOptions<CardTenderReconciliationOptions>();
         services.AddOptions<DeviceActivationOptions>();
         services.AddOptions<RemoteMaintenanceGatewayOptions>();
+        services.AddOptions<SupplierAssistantOptions>();
         services.AddOptions<SquareTerminalRestOptions>()
             .Validate(
                 options => SquareTerminalRestOptions.IsValidApiVersion(options.ApiVersion),
@@ -107,6 +108,8 @@ public static class ServiceRegistration
             services.Configure<SquareWebhookOptions>(configuration.GetSection("Square"));
             services.Configure<SquareTerminalRestOptions>(configuration.GetSection("Square"));
             services.Configure<AppUpdateOptions>(configuration.GetSection("AppUpdate"));
+            services.Configure<SupplierAssistantOptions>(
+                configuration.GetSection(SupplierAssistantOptions.SectionName));
             services.Configure<OrderQueryWindowOptions>(configuration.GetSection(OrderQueryWindowOptions.SectionName));
             services.Configure<PosIpadOptions>(configuration.GetSection("PosIpad"));
             services.Configure<PosIpadAppReviewOptions>(
@@ -162,6 +165,10 @@ public static class ServiceRegistration
         services.AddScoped<IStoreReceiptProfileReleaseService, StoreReceiptProfileReleaseService>();
         services.AddScoped<IPosSettingsRepository, SqlSugarPosSettingsRepository>();
         services.AddScoped<IPosSettingsSyncService, PosSettingsSyncService>();
+        // 收银屏消息：服务与仓储跟随请求；「设备支持本功能」登记的节流表是进程内单例（10 分钟才写一次库）。
+        services.AddSingleton<ScreenMessageClientThrottle>();
+        services.AddScoped<IScreenMessageRepository, SqlSugarScreenMessageRepository>();
+        services.AddScoped<IScreenMessageService, ScreenMessageService>();
         // 收银入口：分店首选入口的下发（20 秒进程内缓存，单例）与设备实际入口的回显（节流表，单例）。
         services.AddSingleton<StoreApiEntryModeCache>();
         services.AddSingleton<DeviceApiEntryThrottle>();
@@ -181,6 +188,16 @@ public static class ServiceRegistration
         services.AddScoped<IInstallmentRepaymentCardTenderVerifier, InstallmentRepaymentCardTenderVerifier>();
         services.AddScoped<ICardTenderReconciliationService, CardTenderReconciliationService>();
         services.AddHostedService<CardTenderReconciliationBackgroundService>();
+        // 顾客在线小票令牌登记：订单同步的旁路，必须先于 OrderSyncService 可解析（可选依赖，缺失时订单同步照常）。
+        services.AddScoped<IReceiptDeviceLinkStore, SqlSugarReceiptDeviceLinkStore>();
+        services.AddScoped<IReceiptDeviceLinkRegistrar, ReceiptDeviceLinkRegistrar>();
+        services.AddScoped<IReceiptDeviceLinkSchemaInitializer, SqlSugarReceiptDeviceLinkSchemaInitializer>();
+        // 订单现金实收 / 找零：同为订单同步的旁路，也供订单历史详情读取（可选依赖，缺失时两边照常）。
+        services.AddScoped<IOrderCashSettlementStore, SqlSugarOrderCashSettlementStore>();
+        services.AddScoped<IOrderCashSettlementRecorder, OrderCashSettlementRecorder>();
+        services.AddScoped<IOrderCashSettlementSchemaInitializer, SqlSugarOrderCashSettlementSchemaInitializer>();
+        services.AddScoped<IInstallmentPaymentCashSettlementStore, SqlSugarInstallmentPaymentCashSettlementStore>();
+        services.AddScoped<IInstallmentPaymentCashSettlementService, InstallmentPaymentCashSettlementService>();
         services.AddScoped<IOrderSyncService, OrderSyncService>();
         services.AddScoped<ISharedHeldOrderPayloadProtector, SharedHeldOrderPayloadProtector>();
         services.AddScoped<ISharedHeldOrderRepository, SqlSugarSharedHeldOrderRepository>();
@@ -356,6 +373,11 @@ public static class ServiceRegistration
             IPosHandheldUpdateDecisionGateway,
             HttpPosHandheldUpdateDecisionGateway
         >(client =>
+        {
+            client.Timeout = TimeSpan.FromSeconds(8);
+        });
+        // 大屏收银 App 内订货助手：凭专用 service token 向中心换设备级令牌。
+        services.AddHttpClient<ISupplierAssistantTokenGateway, HttpSupplierAssistantTokenGateway>(client =>
         {
             client.Timeout = TimeSpan.FromSeconds(8);
         });

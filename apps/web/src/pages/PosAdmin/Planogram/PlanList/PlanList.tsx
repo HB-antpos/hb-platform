@@ -24,7 +24,8 @@ import { useDebouncedValue, usePlanogramRequest } from '../usePlanogramRequest'
 import { MAX_IMPORT_BYTES, parseImportFile } from '../transferLogic'
 import ImportPlanModal from './ImportPlanModal'
 import NewPlanModal from './NewPlanModal'
-import { defaultCopyName, planRowActions, planStatusView, statusFilterToQuery, type PlanStatusFilter } from './planListLogic'
+import PlanCover from './PlanCover'
+import { DEFAULT_PLAN_STATUS_FILTER, defaultCopyName, planRowActions, planStatusView, statusFilterToQuery, type PlanStatusFilter } from './planListLogic'
 
 // 导出 PDF 弹窗（含 PDF 页面与版面图打印模式）是低频功能：独立异步块，方案列表首次打开时不加载
 const ExportPdfModal = lazy(() => import('../export/ExportPdfModal'))
@@ -48,7 +49,8 @@ export default function PlanList({ canView = true, canEdit, canManage, refreshSi
   const navigate = useNavigate()
   const [keywordDraft, setKeywordDraft] = useState('')
   const [shelfGuid, setShelfGuid] = useState<string | undefined>(undefined)
-  const [status, setStatus] = useState<PlanStatusFilter>('all')
+  // 默认「未归档」：已归档的方案默认不显示，把筛选切到「已归档」或「全部」才看得到
+  const [status, setStatus] = useState<PlanStatusFilter>(DEFAULT_PLAN_STATUS_FILTER)
   const keyword = useDebouncedValue(keywordDraft.trim(), SEARCH_DEBOUNCE_MS)
   // 任一筛选条件变化 → 有效页码回到第 1 页（见 effectivePage）
   const filterKey = `${keyword}|${shelfGuid ?? ''}|${status}`
@@ -56,7 +58,7 @@ export default function PlanList({ canView = true, canEdit, canManage, refreshSi
   const page = effectivePage(paging, filterKey)
 
   const query = useMemo<PlanogramListQuery>(
-    () => ({ keyword: keyword || undefined, shelfModelGuid: shelfGuid, status: statusFilterToQuery(status), page, pageSize: paging.pageSize }),
+    () => ({ keyword: keyword || undefined, shelfModelGuid: shelfGuid, ...statusFilterToQuery(status), page, pageSize: paging.pageSize }),
     [keyword, page, paging.pageSize, shelfGuid, status],
   )
   const request = usePlanogramRequest<PlanogramPaged<PlanogramListItemDto>>(JSON.stringify(query), (signal) => listPlans(query, signal))
@@ -161,14 +163,20 @@ export default function PlanList({ canView = true, canEdit, canManage, refreshSi
     }
   }
 
+  // 这一页有缩略图才给它留位置：全是空方案，或者接口还没有这个字段时，不摆一列空框
+  const hasCover = request.data?.items.some((row) => row.cover) ?? false
+
   const columns = useMemo<ColumnsType<PlanogramListItemDto>>(() => [
     {
       title: t('planogram.plans.col.plan'),
       key: 'plan',
       render: (_: unknown, row) => (
-        <div>
-          <div className="planogram-plan-name">{row.name}</div>
-          {row.notes ? <div className="planogram-muted-text planogram-small planogram-clamp">{row.notes}</div> : null}
+        <div className="planogram-plan-cell">
+          {hasCover ? <PlanCover cover={row.cover} /> : null}
+          <div>
+            <div className="planogram-plan-name">{row.name}</div>
+            {row.notes ? <div className="planogram-muted-text planogram-small planogram-clamp">{row.notes}</div> : null}
+          </div>
         </div>
       ),
     },
@@ -290,7 +298,7 @@ export default function PlanList({ canView = true, canEdit, canManage, refreshSi
         )
       },
     },
-  ], [busyGuid, canEdit, canManage, canView, openPlan, runMutation, t])
+  ], [busyGuid, canEdit, canManage, canView, hasCover, openPlan, runMutation, t])
 
   const data = request.data
   const errorText = useMemo(() => {
@@ -324,14 +332,16 @@ export default function PlanList({ canView = true, canEdit, canManage, refreshSi
           options={shelfModels.map((model) => ({ value: model.guid, label: model.name }))}
         />
         <Segmented<PlanStatusFilter>
+          className="planogram-plan-status-filter"
           value={status}
           onChange={setStatus}
           aria-label={t('planogram.common.statusLabel')}
           options={[
-            { label: t('planogram.common.statusAll'), value: 'all' },
+            { label: t('planogram.plans.statusNotArchived'), value: 'notArchived' },
             { label: t('planogram.plans.status.draft'), value: 'draft' },
             { label: t('planogram.plans.status.published'), value: 'published' },
             { label: t('planogram.plans.status.archived'), value: 'archived' },
+            { label: t('planogram.common.statusAll'), value: 'all' },
           ]}
         />
         <div className="planogram-toolbar-actions">

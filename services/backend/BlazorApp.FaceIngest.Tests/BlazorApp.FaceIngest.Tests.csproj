@@ -1,6 +1,8 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
-    <TargetFramework>net9.0</TargetFramework>
+    <TargetFramework>net10.0</TargetFramework>
+    <!-- 固定 C# 13，别删：net10.0 默认的 C# 14 会让 SqlSugar 查询报错或悄悄查错数，原因和放开条件见 scripts/ci/dotnet-lang-version.mjs -->
+    <LangVersion>13</LangVersion>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <IsPackable>false</IsPackable>
@@ -8,13 +10,26 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="Microsoft.AspNetCore.Mvc.Testing" Version="9.0.15" />
+    <PackageReference Include="Microsoft.AspNetCore.Mvc.Testing" Version="10.0.16" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.11.1" />
     <PackageReference Include="xunit" Version="2.9.2" />
     <PackageReference Include="xunit.runner.visualstudio" Version="2.8.2">
       <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
       <PrivateAssets>all</PrivateAssets>
     </PackageReference>
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- 需要模型文件的测试默认不编译：CI 上没有模型，也不允许出现「跳过」的测试。本机开启：dotnet test -p:HbFaceModelTests=true -->
+    <Compile Remove="LocalFaceEngineModelTests.cs" Condition="'$(HbFaceModelTests)' != 'true'" />
+    <!-- 需要 SQL Server 的测试同理默认不编译。本机开启：dotnet test -p:HbFaceSqlServerTests=true（见文件顶部说明）。
+         表结构直接引用主后台迁移里的建表脚本，与生产一致。 -->
+    <Compile Remove="FaceIngestSqlServerTests.cs" Condition="'$(HbFaceSqlServerTests)' != 'true'" />
+  </ItemGroup>
+
+  <ItemGroup Condition="'$(HbFaceSqlServerTests)' == 'true'">
+    <Compile Include="..\BlazorApp.Api\Data\SchemaMigrations\FaceCaptureSchema.cs" Link="SqlServer\FaceCaptureSchema.cs" />
+    <Compile Include="..\BlazorApp.Api\Data\SchemaMigrations\FaceMatchSchema.cs" Link="SqlServer\FaceMatchSchema.cs" />
   </ItemGroup>
 
   <ItemGroup>

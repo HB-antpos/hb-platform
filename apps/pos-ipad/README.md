@@ -30,24 +30,16 @@ API 地址通过 `EXPO_PUBLIC_HBPOS_API_URL` 注入；可切换的备用 origin 
 
 ### Zeller 刷卡的开放范围
 
-Zeller 收款还没有经过真机和刷卡机验证，所以设置页的 Zeller 页签（配对、启用）只在**非 production 构建**
-（development、preview）里开放，production 构建默认不显示，也就没有办法启用。
+设置页的 Zeller 页签（配对、启用）在**所有构建**里开放，包括 production 正式包和正式 OTA，
+iPad 与安卓平板一致。不再需要任何构建变量，正式构建、OTA 一律用 `--profile production` / production 环境。
 
-要让测试员在 TestFlight 包里验证 Zeller，用 EAS 档位 `production-zeller`：它与 `production` 走同一个
-bundle id、TestFlight 渠道、EAS 项目和 App Store Connect 记录，只多一个构建变量
-`EXPO_PUBLIC_HBPOS_ENABLE_ZELLER=1`（只认字面量 `1`）。
-
-```bash
-npx eas-cli@21.3.0 build --platform ios --profile production-zeller --auto-submit --non-interactive
-```
-
-- `app.config.ts` 把 `production-*` 变体档位按 `production` 对待，生产保护（缺 EAS projectId 直接失败、
-  日志中心环境）一视同仁。
-- 日常正式构建仍用 `--profile production`，不带这个开关。
-- 开关是构建时写进包里的：同一个包以后用 OTA 更新时，JS 由 OTA 脚本按 `production`（不带开关）打包，
-  Zeller 页签会随之消失——iPad 的 OTA 目前全部关闭，不受影响，但开启 OTA 前要处理这一点。
-- Zeller 验证页（`hbpos-ipad://zeller-probe`）会不建订单直接扣款，仍只在非 production 构建里开放，
-  `production-zeller` 包里没有。
+- 以前正式版要用 EAS 档位 `production-zeller`（构建变量 `EXPO_PUBLIC_HBPOS_ENABLE_ZELLER=1`）才显示页签。
+  开关跟着 JS 包走，普通 production 包或不带开关的 OTA 都会把页签藏起来，安卓平板就是这样没有 Zeller 的。
+  该档位与变量已移除，`check-app-update-config.test.mjs` 防止加回来。
+- 页签能否操作仍取决于登录员工有没有「设置支付终端」权限
+  （`Permissions.PosTerminal.Settings.PaymentTerminal`）；没有权限时支付设置整块只读，也不会出现页签。
+- SDK 仍是按需加载：只有打开 Zeller 页签或设置里启用了 Zeller 才加载，没用 Zeller 的门店不受影响。
+- Zeller 验证页（`hbpos-ipad://zeller-probe`）会不建订单直接扣款，仍只在非 production 构建里开放。
 - Zeller 没有测试环境，任何测试扣款都是真实扣款（最低 AUD 1.00），测完要在 Zeller 后台退款。
 
 ## App Store 与 OTA 更新
@@ -67,6 +59,11 @@ header override 会持久化，Updates 启用时冷启动会先 best-effort 清�
 `pos-ipad-release-*` channel；`pos-ipad-production` 只作为原生
 bootstrap header，不承载发布内容，也不得复用 `apps/mobile` 的 `production`
 channel。中央后台会拒绝重复登记已被其他 release 使用的 channel。
+
+OTA 打包用的是发布工作区本地的 `node_modules`。发布前先在仓库根目录 `npm install`
+让 `patches/` 里的依赖补丁打上（拷贝旧的 `node_modules` 会静默漏掉），再执行
+`node --test apps/pos-ipad/scripts/check-zeller-display-patch.test.mjs`；漏掉 Zeller
+弹层补丁会让安卓平板整屏发灰。
 
 发布并登记 release 使用专用脚本：
 
@@ -110,3 +107,28 @@ history 或进程参数。只读 `hbsvc_` service token、非 JWT、空值、多
 单独重试管理员登记接口。
 `branch` 与 channel 是不同概念，脚本不会把 EAS JSON 的 `branch` 当作登记 channel；
 命令、登记 payload 及 JSON 中若存在的显式 channel 必须一致。
+
+### 安卓平板 OTA
+
+同一个项目的安卓平板（Galaxy Tab 等）与 iPad 共用这套 OTA，但两个平台分别发布、分别登记、分别投放：
+
+- **只有带更新地址的安卓包能收 OTA**：门店分发的 APK 必须用 `--profile production` 构建
+  （`eas build -p android --profile production`），且源码已包含安卓 OTA 客户端。`preview` 档没有
+  `EXPO_PUBLIC_HBPOS_UPDATES_URL`，装的是什么就一直是什么，只能再手动装新 APK。
+- 发布时加 `--platform android`，channel 必须以 `pos-ipad-release-android-` 开头（iPad 发布不能用这个前缀）：
+
+  ```bash
+  npm run ota:publish -- --platform android \
+    --runtime-version <runtime-version> \
+    --release-channel pos-ipad-release-android-<unique-release-key> \
+    --message "<release-message>" \
+    --access-token-stdin
+  ```
+
+- 安卓 App 调 POS API `GET /api/v1/app-updates/pos-ipad/android-ota`（只放行 AndroidTablet 设备），
+  后台的发布、全局基线、分店 / 设备覆盖都按平台隔离：iPad 的覆盖不会影响同店安卓平板，反之亦然。
+  后台「App 下载」页用平台切换分别管理。
+- runtimeVersion 两个平台共用 appVersion。安卓原生层变了（`modules/`、`plugins/`、`patches/`、原生依赖）
+  而 appVersion 没变时，旧 APK 也会被判为兼容；发安卓 OTA 前先核对目标 APK 的源提交与本次 OTA 源提交之间
+  这些目录没有差异，否则先出新 APK。
+- OTA 打包固定按 `production` 档，Zeller 页签在 OTA 后隐藏（与 iPad 相同）。

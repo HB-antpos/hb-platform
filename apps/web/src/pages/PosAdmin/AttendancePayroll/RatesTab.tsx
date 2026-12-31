@@ -107,6 +107,7 @@ export default function RatesTab({ rates, pay, loading, storeCode, canEdit, onSa
       payMode: draft.payMode,
       fixedTransferHoursPerWeek: draft.fixedTransferHoursPerWeek,
       weeks: pay.weeks,
+      periodStart: pay.periodStart,
       // 公假价留空按平日价试算，与后端保存时的默认一致
       rates: resolvePublicHolidayRate(draft),
       allowance: draft.cashAllowancePerPeriod,
@@ -268,6 +269,15 @@ export default function RatesTab({ rates, pay, loading, storeCode, canEdit, onSa
       key: 'effective',
       width: 90,
       render: (_, rate) => (rate.effectiveFrom ? dayjs(rate.effectiveFrom).format('MM-DD') : t('attendancePayroll.rates.notFilled')),
+    },
+    {
+      // 按所看周期取的时薪之后，已录入、还没生效的下一条（例如生日调价、12-01 新费率）
+      title: t('attendancePayroll.rates.columns.next'),
+      key: 'next',
+      width: 100,
+      render: (_, rate) => (rate.nextEffectiveFrom
+        ? <Tag color="orange" className="atp-tag">{t('attendancePayroll.rates.nextFrom', { date: dayjs(rate.nextEffectiveFrom).format('MM-DD') })}</Tag>
+        : <span className="atp-muted">—</span>),
     },
   ]
 

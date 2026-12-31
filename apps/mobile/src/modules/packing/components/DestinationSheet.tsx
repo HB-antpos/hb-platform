@@ -7,7 +7,7 @@ import { BusinessSheet } from "@/components/ui/BusinessSheet";
 import { useAppTranslation } from "@/shared/i18n/use-app-translation";
 import { createCarrier, fetchCarriers, fetchDestinations } from "../api";
 import { packingErrorMessage } from "../packing-errors";
-import { destinationFormError, filterDestinationStores, sameCode, splitDestinations } from "../packing-logic";
+import { MAX_REMARK_LENGTH, destinationFormError, filterDestinationStores, sameCode, splitDestinations } from "../packing-logic";
 import { DESTINATION_TYPE, WAREHOUSE_OWNER_CODE, type DestinationFormValue, type PackCarrier } from "../types";
 import { PACK_COLORS, SectionTitle, Segmented, packStyles } from "./pack-ui";
 
@@ -39,8 +39,10 @@ const TAB_TYPE: Record<DestinationTab, number> = {
 export function DestinationSheet({
   visible,
   kind,
+  withRemark = false,
   ownerCode,
   title,
+  subtitle,
   confirmLabel,
   initial,
   saving,
@@ -50,9 +52,13 @@ export function DestinationSheet({
 }: {
   visible: boolean;
   kind: "carton" | "pallet";
+  /** 新建时一起填备注；建好以后备注有单独的入口，改去向时不再显示。 */
+  withRemark?: boolean;
   /** 当前箱 / 托盘所属的地点编码：用来取候选地点（接口已排除它自己），总仓所属时「本店存放」叫「仓内存放」。 */
   ownerCode: string;
   title: string;
+  /** 标题下的说明；不传用默认的「可以先不选，发出前补上」。 */
+  subtitle?: string;
   confirmLabel: string;
   initial: DestinationFormValue;
   saving: boolean;
@@ -153,7 +159,7 @@ export function DestinationSheet({
     <BusinessSheet
       visible={visible}
       title={title}
-      subtitle={t("destination.subtitle")}
+      subtitle={subtitle ?? t("destination.subtitle")}
       onDismiss={onDismiss}
       dismissable={!saving}
       footer={
@@ -341,28 +347,31 @@ export function DestinationSheet({
         ) : null}
 
         {kind === "pallet" ? (
-          <>
-            <TextInput
-              accessibilityLabel={t("destination.consignmentNo")}
-              placeholder={t("destination.consignmentNo")}
-              placeholderTextColor={PACK_COLORS.inkMuted}
-              value={value.consignmentNo}
-              onChangeText={(next) => patch({ consignmentNo: next })}
-              autoCapitalize="characters"
-              autoCorrect={false}
-              maxLength={100}
-              style={packStyles.textInput}
-            />
+          <TextInput
+            accessibilityLabel={t("destination.consignmentNo")}
+            placeholder={t("destination.consignmentNo")}
+            placeholderTextColor={PACK_COLORS.inkMuted}
+            value={value.consignmentNo}
+            onChangeText={(next) => patch({ consignmentNo: next })}
+            autoCapitalize="characters"
+            autoCorrect={false}
+            maxLength={100}
+            style={packStyles.textInput}
+          />
+        ) : null}
+        {withRemark ? (
+          <View style={styles.remark}>
+            <SectionTitle title={t("destination.remark")} />
             <TextInput
               accessibilityLabel={t("destination.remark")}
-              placeholder={t("destination.remark")}
+              placeholder={t("remark.placeholder")}
               placeholderTextColor={PACK_COLORS.inkMuted}
               value={value.remark}
               onChangeText={(next) => patch({ remark: next })}
-              maxLength={200}
+              maxLength={MAX_REMARK_LENGTH}
               style={packStyles.textInput}
             />
-          </>
+          </View>
         ) : null}
 
         {tab !== "none" ? (
@@ -390,6 +399,7 @@ const styles = StyleSheet.create({
   radioText: { flex: 1, minWidth: 0, fontSize: 15, fontWeight: "600", color: PACK_COLORS.ink },
   divider: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: PACK_COLORS.outlineMuted },
   storeList: { maxHeight: 240 },
+  remark: { gap: 6 },
   addRow: { minHeight: 48, flexDirection: "row", alignItems: "center", gap: 8 },
   addInput: { flex: 1, minWidth: 0, fontSize: 15, color: PACK_COLORS.ink, paddingVertical: 0 },
   clearRow: { minHeight: 44, justifyContent: "center" },

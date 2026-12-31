@@ -5,6 +5,7 @@ using BlazorApp.Api.Data;
 using BlazorApp.Api.Interfaces;
 using BlazorApp.Api.Interfaces.React;
 using BlazorApp.Api.Services;
+using BlazorApp.Api.Services.ProductCosts;
 using BlazorApp.Api.Utils;
 using BlazorApp.Shared.DTOs;
 using BlazorApp.Shared.Helper;
@@ -96,12 +97,16 @@ namespace BlazorApp.Api.Services.React
                     // 扫码枪 / 相机会把 EAN-13 前导 0 去掉成 12 位（UPC-A），库里却可能按 13 位存放（反之亦然）。
                     // 只有精确匹配完全没有结果时才回退到另一种写法：生产库里存在 12 位 X 与 13 位 0+X
                     // 分属不同商品的情况，精确命中必须优先，不能把两种写法当作等价一起查。
-                    var barcodeVariant = BarcodeVariants.GetLeadingZeroVariant(keyword);
-                    if (barcodeVariant != null)
+                    // 扫到外箱 / 中包的 14 位箱码（ITF-14）时同理：库里没登记这个箱码才换算成单件条码再查。
+                    foreach (var barcodeVariant in BarcodeVariants.GetLookupFallbacks(keyword))
                     {
                         hits = FilterExactCodeHits(
                             await QueryLookupHitsAsync(barcodeVariant, selectedStoreCodes, barcodeOnly: true)
                         );
+                        if (hits.Count > 0)
+                        {
+                            break;
+                        }
                     }
                 }
                 matchSw.Stop();
@@ -1645,6 +1650,75 @@ namespace BlazorApp.Api.Services.React
             }
         }
 
+        public async Task<ApiResponse<StoreProductStorePriceDto>> ApplyAutoPriceAsync(
+            ApplyStoreProductAutoPriceDto request,
+            string updatedBy,
+            List<string>? accessibleStoreCodes
+        )
+        {
+            // 与扫码时的提示用同一个评估，保证「提示要更新的价」和「写进去的价」口径一致。
+            var evaluation = await EvaluateAutoPricingAsync(
+                new EvaluateStoreProductAutoPricingDto
+                {
+                    ProductCode = request.ProductCode,
+                    StoreCode = request.StoreCode,
+                },
+                accessibleStoreCodes
+            );
+            if (!evaluation.Success)
+            {
+                return ApiResponse<StoreProductStorePriceDto>.Error(evaluation.Message, evaluation.ErrorCode);
+            }
+
+            // 没开自动定价、没有有效进货价时不会算出新价。
+            var autoPrice = evaluation.Data!;
+            if (autoPrice.StorePriceUuid == null || autoPrice.RecalculatedRetailPrice == null)
+            {
+                return ApiResponse<StoreProductStorePriceDto>.Error(
+                    "这个商品没有可用的自动价，请重新扫码",
+                    "AUTO_PRICE_UNAVAILABLE"
+                );
+            }
+
+            // 操作人确认的是屏幕上那个价；期间进货价或定价策略变了，要让他看到新价再确认一次。
+            if (FormatPrice(request.ExpectedRetailPrice) != autoPrice.RecalculatedRetailPriceFormatted)
+            {
+                return ApiResponse<StoreProductStorePriceDto>.Error(
+                    "自动价刚刚又变了，请重新扫码",
+                    "AUTO_PRICE_CHANGED"
+                );
+            }
+
+            try
+            {
+                // 保存接口会整字段覆盖进价和折扣，这里原样回填；操作人可能看不到进货价，不能由客户端传。
+                var current = await _db.Queryable<StoreRetailPrice>()
+                    .Where(x => x.UUID == autoPrice.StorePriceUuid && !x.IsDeleted)
+                    .FirstAsync();
+                if (current == null)
+                {
+                    return ApiResponse<StoreProductStorePriceDto>.Error("分店商品记录不存在");
+                }
+
+                return await UpdateStorePriceAsync(
+                    autoPrice.StorePriceUuid,
+                    new UpdateStoreProductPriceDto
+                    {
+                        PurchasePrice = current.PurchasePrice,
+                        RetailPrice = autoPrice.RecalculatedRetailPrice,
+                        DiscountRate = current.DiscountRate,
+                    },
+                    updatedBy,
+                    accessibleStoreCodes
+                );
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "按自动价更新分店零售价失败: {ProductCode}", request.ProductCode);
+                return ApiResponse<StoreProductStorePriceDto>.Error("更新失败，请稍后重试");
+            }
+        }
+
         public async Task<ApiResponse<StoreProductTypeUpdateResultDto>> UpdateProductTypeAsync(
             string productCode,
             UpdateStoreProductTypeDto request,
@@ -2255,6 +2329,17 @@ namespace BlazorApp.Api.Services.React
                     {
                         throw new StoreProductMaintenanceBusinessException("分店多码记录在事务内已变化");
                     }
+
+                    // 有一品多码关系的条码不单独定价，保存后改回本店主价；没有关系的历史多码保留提交价。
+                    await StoreMultiCodeRetailPriceFollower.FollowAsync(
+                        _db,
+                        new (string? StoreCode, string? ProductCode)[]
+                        {
+                            (expectedStoreCode, expectedProductCode),
+                        },
+                        updatedBy,
+                        new[] { expectedMultiCodeProductCode }
+                    );
 
                     // 普通多码更新也必须验证同一门店商品组，任何无法重算都会由当前事务整体回滚。
                     var writeback = await new SetChildPurchasePriceService(_db)

@@ -9,20 +9,31 @@ assert.equal(existsSync(snapshotPath), true, "缺少由 Hbpos.Api 测试宿主�
 assert.equal(existsSync(generatedPath), true, "缺少由 openapi-typescript 生成的 DTO 类型");
 
 const document = JSON.parse(readFileSync(snapshotPath, "utf8"));
-assert.equal(Object.keys(document.paths ?? {}).length, 135, "共享 OpenAPI 必须锁定当前 135 条路径");
+assert.equal(Object.keys(document.paths ?? {}).length, 143, "共享 OpenAPI 必须锁定当前 143 条路径");
 assert.equal(
   Object.keys(document.components?.schemas ?? {}).length,
-  325,
-  "共享 OpenAPI 必须锁定当前 325 个 schema",
+  344,
+  "共享 OpenAPI 必须锁定当前 344 个 schema",
 );
 
 for (const route of [
   "/api/v1/devices/register",
   "/api/v1/devices/verify",
+  "/api/v1/supplier-assistant/token",
   "/api/v1/stores/current/receipt-profile",
   "/api/v1/stores/current/receipt-profile/sync",
   "/api/v1/stores/current/receipt-profile/ack",
+  // 收银屏消息：收银端拉取待显示的消息、按住确认后回执。
+  "/api/v1/stores/current/screen-messages/pending",
+  "/api/v1/stores/current/screen-messages/{id}/ack",
   "/api/v1/app-updates/pos-ipad",
+  // 安卓平板 OTA 决策（只认 AndroidTablet 设备，响应带 androidUpdateId）。
+  "/api/v1/app-updates/pos-ipad/android-ota",
+  // 安卓平板「远程协助」拉取公司版 RustDesk 配置与 APK 信息。
+  "/api/remote-maintenance/android-client",
+  // 安卓平板登记公司版 RustDesk 的 ID / 固定密码（进公司地址簿）与状态心跳。
+  "/api/remote-maintenance/android-register",
+  "/api/remote-maintenance/android-heartbeat",
   "/api/v1/app-updates/pos-handheld",
   "/api/v1/app-updates/pos-handheld/ota",
   "/api/v1/orders/sync",
@@ -44,6 +55,10 @@ for (const route of [
   "/api/v1/cashiers/barcode-login",
   "/api/v1/cashiers/me/preferences/color-theme",
   "/api/v1/square/checkouts",
+  // 大屏直连 Square：领令牌、登记结账归属、退款后认领。
+  "/api/v1/square/direct-credential",
+  "/api/v1/square/checkouts/{checkoutId}/origin",
+  "/api/v1/square/refunds/{refundId}/claim",
   "/api/v1/linkly/cloud-backend/terminals",
   "/api/v1/linkly/cloud-backend/terminal-selection",
   "/api/v1/linkly/cloud-backend/terminals/{terminalId}/pair",
@@ -453,7 +468,19 @@ assert.deepEqual(
 );
 assert.deepEqual(
   Object.keys(schemas.InstallmentRepaymentClaimCommitRequest?.properties ?? {}),
-  ["reference", "reservationToken", "cardTransactions"]
+  // 现金还款的实收 / 找零是可选尾字段，只用于分期小票；旧收银端不带。
+  [
+    "reference",
+    "reservationToken",
+    "cardTransactions",
+    "cashTenderedAmount",
+    "cashChangeAmount",
+  ]
+);
+assert.equal(
+  schemas.InstallmentRepaymentClaimCommitRequest?.required,
+  undefined,
+  "现金实收 / 找零不得升级为 required，旧收银端提交认领时不带"
 );
 assert.equal(
   schemas.InstallmentRepaymentClaimCommitRequest?.properties?.cardTransactions?.items?.$ref,

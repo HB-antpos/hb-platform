@@ -1,5 +1,5 @@
-import { CopyOutlined, DownloadOutlined, ReloadOutlined } from '@ant-design/icons'
-import { Button, Grid, Segmented, Select, Tooltip, message } from 'antd'
+import { CopyOutlined, DollarOutlined, DownloadOutlined, ReloadOutlined, SendOutlined } from '@ant-design/icons'
+import { Button, Grid, Segmented, Select, Tabs, Tooltip, message } from 'antd'
 import type { ColumnsType } from 'antd/es/table'
 import { useKeepAliveContext } from 'keepalive-for-react'
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
@@ -11,7 +11,9 @@ import PageContainer from '../../../components/PageContainer'
 import { registerPageMessages } from '../../../i18n/registerPageMessages'
 import { getActiveLocalSuppliers } from '../../../services/localSupplierService'
 import { getSeasonalCardStatsStoreDetail, getSeasonalCardStatsSummary } from '../../../services/seasonalCardStatsService'
+import { useAuthStore } from '../../../store/auth'
 import type { LocalSupplierDto } from '../../../types/localSupplier'
+import { P } from '../../../types/permissions'
 import type {
   SeasonalCardPriceOption,
   SeasonalCardStatsStoreDetail,
@@ -23,7 +25,9 @@ import type {
 import { copyTextToClipboard } from '../../../utils/clipboard'
 import { formatSydneyIsoDate } from '../../../utils/sydneyDate'
 
+import CostPriceDrawer from './CostPriceDrawer'
 import { exportSeasonalCardStatsWorkbook } from './export'
+import { CARD_TYPE_LABEL_KEYS } from './labelKeys'
 import {
   CARD_TYPES,
   EMPTY_VALUE,
@@ -60,20 +64,16 @@ import {
 import en from './messages.en.json'
 import zh from './messages.zh.json'
 import StoreDetailDrawer from './StoreDetailDrawer'
+import TaskFormDrawer, { type TaskFormTarget } from './TaskFormDrawer'
+import TaskProgressTab from './TaskProgressTab'
 import './seasonalCardStats.css'
 
 // 页面文案随本页代码块懒注册，不进首屏 i18n 包（首屏体积预算很紧）；全局语言包只有菜单标题一个键。
 registerPageMessages({ zh, en })
 
-// 文案键写成字面量映射而不是模板拼接：契约测试按字面量扫描键。
-const CARD_TYPE_LABEL_KEYS: Record<SeasonalCardType, string> = {
-  1: 'seasonalCardStats.cardTypes.christmas',
-  2: 'seasonalCardStats.cardTypes.valentines',
-  3: 'seasonalCardStats.cardTypes.mothersDay',
-  4: 'seasonalCardStats.cardTypes.easter',
-  5: 'seasonalCardStats.cardTypes.fathersDay',
-}
+type PageTab = 'tasks' | 'stats'
 
+// 文案键写成字面量映射而不是模板拼接：契约测试按字面量扫描键。
 const STATUS_LABEL_KEYS: Record<FillStatusFilter, string> = {
   all: 'seasonalCardStats.status.all',
   filled: 'seasonalCardStats.status.filled',
@@ -81,11 +81,12 @@ const STATUS_LABEL_KEYS: Record<FillStatusFilter, string> = {
 }
 
 /** 各列宽度之和：容器比它窄时表格在卡片内横向滚动，「操作」列固定在右侧。 */
-const TABLE_MIN_WIDTH = 1296
+const TABLE_MIN_WIDTH = 1426
 
 export default function SeasonalCardStatsPage() {
   const { t } = useTranslation()
   const idPrefix = useId()
+  const { access } = useAuthStore()
   // keepAlive：页面被缓存（切到别的标签页）时 active 为 false，此时地址栏属于别的页面，不能再按它改本页状态。
   const { active } = useKeepAliveContext()
   // 窄屏（< md）不固定左右列：分店列 + 操作列会占满 390px 宽的手机屏，中间的数量列被挤得看不见。
@@ -105,6 +106,7 @@ export default function SeasonalCardStatsPage() {
   const [reloadTick, setReloadTick] = useState(0)
   const [listGuard] = useState(createAbortableRequestGuard)
   const [exporting, setExporting] = useState(false)
+  const [costOpen, setCostOpen] = useState(false)
 
   const [suppliers, setSuppliers] = useState<LocalSupplierDto[]>([])
   // 分店选项来自汇总接口本身（应填报分店），不依赖需要 Stores.View 的分店清单接口。
@@ -121,6 +123,12 @@ export default function SeasonalCardStatsPage() {
   const [detailError, setDetailError] = useState<StatsErrorKind | null>(null)
   const [detailTick, setDetailTick] = useState(0)
   const [detailGuard] = useState(createAbortableRequestGuard)
+
+  // 填报任务：看进度沿用本页权限，发送、修改、催办和结束要单独授权。带 ?store= 的旧链接仍然落在数量统计。
+  const canManageTasks = access.hasPermission(P.SeasonalCards.Tasks.Manage)
+  const [tab, setTab] = useState<PageTab>(urlStore ? 'stats' : 'tasks')
+  const [taskGuid, setTaskGuid] = useState<string | null>(null)
+  const [taskForm, setTaskForm] = useState<TaskFormTarget | null>(null)
 
   // ───────────── 供应商选项 ─────────────
   useEffect(() => {
@@ -301,6 +309,17 @@ export default function SeasonalCardStatsPage() {
     }
   }
 
+  const renderCost = (cost: number | null, uncostedQuantity: number) => (
+    <>
+      {cost === null ? <span className="seasonal-card-stats-cost-unset">{t('seasonalCardStats.cost.unset')}</span> : formatMoney(cost)}
+      {cost !== null && uncostedQuantity > 0 ? (
+        <small className="seasonal-card-stats-unit">
+          {t('seasonalCardStats.cost.partial', { count: formatCount(uncostedQuantity) })}
+        </small>
+      ) : null}
+    </>
+  )
+
   const priceColumns: ColumnsType<SeasonalCardStatsStoreRow> = PRICE_OPTIONS.map((option) => ({
     key: `price-${option}`,
     title: priceLabel(option),
@@ -352,6 +371,13 @@ export default function SeasonalCardStatsPage() {
       width: 110,
       align: 'right',
       render: (_, record) => (record.isFilled ? formatMoney(record.totalAmount) : EMPTY_VALUE),
+    },
+    {
+      key: 'totalCost',
+      title: t('seasonalCardStats.columns.totalCost'),
+      width: 130,
+      align: 'right',
+      render: (_, record) => (record.isFilled ? renderCost(record.totalCost, record.uncostedQuantity) : EMPTY_VALUE),
     },
     {
       key: 'suppliers',
@@ -426,26 +452,10 @@ export default function SeasonalCardStatsPage() {
   const percent = summary ? fillPercent(summary.filledStoreCount, summary.storeCount) : 0
   const unfilledStores = summary?.unfilledStores ?? []
 
-  return (
-    <PageContainer
-      compact
-      title={t('seasonalCardStats.title')}
-      subtitle={t('seasonalCardStats.subtitle')}
-      extra={
-        <div className="seasonal-card-stats-actions">
-          <Tooltip title={t('seasonalCardStats.refresh')}>
-            <Button
-              icon={<ReloadOutlined />}
-              aria-label={t('seasonalCardStats.refresh')}
-              onClick={() => setReloadTick((tick) => tick + 1)}
-            />
-          </Tooltip>
-          <Button icon={<DownloadOutlined />} loading={exporting} disabled={!summary || loading} onClick={handleExport}>
-            {t('seasonalCardStats.export.button')}
-          </Button>
-        </div>
-      }
-    >
+  const reloadAll = () => setReloadTick((tick) => tick + 1)
+
+  const statsView = (
+    <>
       <div className="seasonal-card-stats-card seasonal-card-stats-filter">
         <div className="seasonal-card-stats-field is-year">
           <label htmlFor={`${idPrefix}-year`}>{t('seasonalCardStats.filters.year')}</label>
@@ -589,6 +599,17 @@ export default function SeasonalCardStatsPage() {
           </div>
           <small>{t('seasonalCardStats.kpi.amountHint')}</small>
         </div>
+        <div className="seasonal-card-stats-card seasonal-card-stats-kpi">
+          <span>{t('seasonalCardStats.kpi.totalCost')}</span>
+          <div className="seasonal-card-stats-kpi-value">
+            <b>{kpiValue(summary?.totalCost === null ? t('seasonalCardStats.cost.unset') : formatMoney(summary?.totalCost))}</b>
+          </div>
+          <small>
+            {summary && summary.uncostedQuantity > 0
+              ? t('seasonalCardStats.cost.partial', { count: formatCount(summary.uncostedQuantity) })
+              : t('seasonalCardStats.kpi.costHint')}
+          </small>
+        </div>
       </div>
 
       <div className="seasonal-card-stats-card seasonal-card-stats-results">
@@ -638,7 +659,12 @@ export default function SeasonalCardStatsPage() {
                   <MeasuredTable.Summary.Cell index={7} align="right">
                     <b>{formatMoney(footer.totalAmount)}</b>
                   </MeasuredTable.Summary.Cell>
-                  <MeasuredTable.Summary.Cell index={8} colSpan={3} />
+                  <MeasuredTable.Summary.Cell index={8} align="right">
+                    <b>{renderCost(footer.totalCost, footer.uncostedQuantity)}</b>
+                  </MeasuredTable.Summary.Cell>
+                  <MeasuredTable.Summary.Cell index={9} colSpan={2} />
+                  {/* 操作列固定在右侧：不能并进上面的合并单元格，否则整块跟着固定，会盖住成本合计。 */}
+                  <MeasuredTable.Summary.Cell index={11} />
                 </MeasuredTable.Summary.Row>
               </MeasuredTable.Summary>
             ) : null
@@ -680,7 +706,15 @@ export default function SeasonalCardStatsPage() {
                   </div>
                   <div className="seasonal-card-stats-supplier-figures">
                     <span>{t('seasonalCardStats.byPrice.quantity', { count: formatCount(supplier.quantity) })}</span>
-                    <small>{formatMoney(supplier.amount)}</small>
+                    <small>{t('seasonalCardStats.bySupplier.retail', { amount: formatMoney(supplier.amount) })}</small>
+                    <small>
+                      {t('seasonalCardStats.bySupplier.cost', {
+                        amount: supplier.cost === null ? t('seasonalCardStats.cost.unset') : formatMoney(supplier.cost),
+                      })}
+                    </small>
+                    {supplier.cost !== null && supplier.uncostedQuantity > 0 ? (
+                      <small>{t('seasonalCardStats.cost.partial', { count: formatCount(supplier.uncostedQuantity) })}</small>
+                    ) : null}
                   </div>
                 </li>
               ))}
@@ -731,9 +765,84 @@ export default function SeasonalCardStatsPage() {
           </li>
           <li>{t('seasonalCardStats.notes.filter')}</li>
           <li>{t('seasonalCardStats.notes.amount')}</li>
+          <li>{t('seasonalCardStats.notes.cost')}</li>
           <li>{t('seasonalCardStats.notes.time')}</li>
         </ul>
       </div>
+    </>
+  )
+
+  return (
+    <PageContainer
+      compact
+      title={t('seasonalCardStats.title')}
+      subtitle={t('seasonalCardStats.subtitle')}
+      extra={
+        <div className="seasonal-card-stats-actions">
+          <Tooltip title={t('seasonalCardStats.refresh')}>
+            <Button icon={<ReloadOutlined />} aria-label={t('seasonalCardStats.refresh')} onClick={reloadAll} />
+          </Tooltip>
+          {tab === 'stats' ? (
+            <>
+              <Button icon={<DollarOutlined />} onClick={() => setCostOpen(true)}>
+                {t('seasonalCardStats.cost.button')}
+              </Button>
+              <Button icon={<DownloadOutlined />} loading={exporting} disabled={!summary || loading} onClick={handleExport}>
+                {t('seasonalCardStats.export.button')}
+              </Button>
+            </>
+          ) : null}
+          {canManageTasks ? (
+            <Button type="primary" icon={<SendOutlined />} onClick={() => setTaskForm({ task: null })}>
+              {t('seasonalCardStats.tasks.send')}
+            </Button>
+          ) : null}
+        </div>
+      }
+    >
+      <div className="seasonal-card-stats-card seasonal-card-stats-tabs">
+        <Tabs
+          activeKey={tab}
+          onChange={(key) => setTab(key as PageTab)}
+          items={[
+            { key: 'tasks', label: t('seasonalCardStats.tabs.tasks') },
+            { key: 'stats', label: t('seasonalCardStats.tabs.stats') },
+          ]}
+        />
+        {tab === 'tasks' ? (
+          <TaskProgressTab
+            canManage={canManageTasks}
+            taskGuid={taskGuid}
+            reloadTick={reloadTick}
+            onSelectTask={setTaskGuid}
+            onReload={reloadAll}
+            onEdit={(task) => setTaskForm({ task })}
+            onViewStore={(storeCode, task) => {
+              // 单店明细按统计页的年份和节日取数：先换成这个任务的节日，切到「数量统计」看到的也是同一个节日。
+              updateFilters({ seasonYear: task.seasonYear, cardType: task.cardType })
+              openDetail(storeCode)
+            }}
+          />
+        ) : null}
+      </div>
+
+      {tab === 'stats' ? statsView : null}
+
+      <TaskFormDrawer
+        target={taskForm}
+        active={active}
+        onClose={() => setTaskForm(null)}
+        onSaved={(savedTaskGuid) => {
+          setTaskForm(null)
+          setTaskGuid(savedTaskGuid)
+          setTab('tasks')
+          reloadAll()
+        }}
+        onStale={() => {
+          setTaskForm(null)
+          reloadAll()
+        }}
+      />
 
       <StoreDetailDrawer
         // 页面被缓存（切到别的标签页）时抽屉必须收起，否则它挂在 body 上会盖住别的页面。
@@ -747,6 +856,15 @@ export default function SeasonalCardStatsPage() {
         holidayLabel={holidayLabel}
         onClose={closeDetail}
         onRetry={() => setDetailTick((tick) => tick + 1)}
+      />
+      <CostPriceDrawer
+        open={costOpen && active}
+        canEdit={access.isAdmin}
+        onClose={() => setCostOpen(false)}
+        onSaved={() => {
+          setReloadTick((tick) => tick + 1)
+          setDetailTick((tick) => tick + 1)
+        }}
       />
     </PageContainer>
   )

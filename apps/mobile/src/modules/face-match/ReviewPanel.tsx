@@ -109,7 +109,7 @@ export function ReviewPanel({ config, stores }: { config: FaceMatchConfig; store
         renderItem={({ item }) => <TaskCard task={item} storeLabel={formatStoreLabel(item.storeCode, storeNames)} writeBlocked={writeBlocked} onOpen={() => setTarget(item)} />}
         ListHeaderComponent={header}
         ListEmptyComponent={empty}
-        ListFooterComponent={footer}
+        ListFooterComponent={footer ?? undefined}
         onEndReachedThreshold={0.4}
         onEndReached={() => {
           if (query.hasNextPage && !query.isFetchingNextPage && !query.isFetchNextPageError) void query.fetchNextPage();

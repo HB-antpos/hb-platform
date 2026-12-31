@@ -263,6 +263,13 @@ test("支付恢复动作名称提供中英文安全文案", () => {
   assert.equal(operationAuthorizationActionCopyKey("payment-recovery-unpaid"), "paymentRecoveryUnpaid");
   assert.equal(operationAuthorizationActionCopyKey("payment-recovery-uncertain"), "paymentRecoveryUncertain");
   assert.equal(operationAuthorizationActionCopyKey("change-price"), null);
+  // 特殊商品页沿用 WPF 的通用动作名，要带上页面才认；不带页面时这些词不映射。
+  assert.equal(operationAuthorizationActionCopyKey("remove", "special-products"), "specialProductsRemove");
+  assert.equal(operationAuthorizationActionCopyKey("move-front", "special-products"), "specialProductsReorder");
+  assert.equal(operationAuthorizationActionCopyKey("enter-edit-mode", "special-products"), "specialProductsOrganize");
+  assert.equal(operationAuthorizationActionCopyKey("add-to-cart", "special-products"), "specialProductsAddToCart");
+  assert.equal(operationAuthorizationActionCopyKey("remove"), null);
+  assert.equal(operationAuthorizationActionCopyKey("cash-in", "special-products"), null);
   assert.equal(operationAuthorizationText("zh", "paymentRecoveryPaid"), "人工确认刷卡已收款");
   assert.equal(operationAuthorizationText("zh", "paymentRecoveryUnpaid"), "人工确认刷卡未扣款");
   assert.equal(operationAuthorizationText("zh", "paymentRecoveryUncertain"), "保留刷卡待核实状态");

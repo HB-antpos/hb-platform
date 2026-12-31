@@ -656,7 +656,11 @@ public sealed class ExpoPushSenderTests : IDisposable
         using var body = JsonDocument.Parse(request.Body);
         var message = Assert.Single(body.RootElement.EnumerateArray());
         Assert.Equal("HB", message.GetProperty("title").GetString());
-        Assert.Equal("You have a new notification. Open the app to view it.", message.GetProperty("body").GetString());
+        Assert.Equal(
+            type == AppNotificationTypes.FaceUnwelcomeHit
+                ? "Store alert. Open the app to view it."
+                : "You have a new notification. Open the app to view it.",
+            message.GetProperty("body").GetString());
         var data = message.GetProperty("data");
         Assert.Equal(2, data.EnumerateObject().Count());
         Assert.Equal(seeded.Notification.NotificationId, data.GetProperty("notificationId").GetString());

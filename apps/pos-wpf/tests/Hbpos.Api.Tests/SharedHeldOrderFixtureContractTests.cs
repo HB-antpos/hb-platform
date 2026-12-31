@@ -4,7 +4,7 @@ using Hbpos.Contracts.HeldOrders;
 namespace Hbpos.Api.Tests;
 
 /// <summary>
-/// 跨端 frozen wire fixture lane（C# 契约 DTO + SharedSaleCartV1Validator 侧，net9.0 可在 Mac 运行）：
+/// 跨端 frozen wire fixture lane（C# 契约 DTO + SharedSaleCartV1Validator 侧，net10.0 可在 Mac 运行）：
 /// 与 iPad shared-sale-cart-v1-fixture.test.ts / WPF SharedHeldOrderCanonicalFixtureTests.cs
 /// 共用 test-fixtures/shared-held-orders/ 同一批 JSON。
 /// 说明：DTO 层 JsonSerializer 默认跳过未知字段，因此未知字段/跨店/summary 信封的拒绝证据

@@ -9,6 +9,7 @@ import {
   type KeyboardTypeOptions,
   type StyleProp,
   type ViewStyle,
+  type ScrollViewInstance,
 } from "react-native";
 import { Button, Icon, Switch, Text } from "react-native-paper";
 import { HB_COLORS, HB_RADIUS, HB_SPACING } from "@/shared/theme/tokens";
@@ -140,7 +141,7 @@ export function TerminalNav<T extends string>({
   disabled?: boolean;
   accessibilityLabel?: string;
 }) {
-  const scrollRef = useRef<ScrollView>(null);
+  const scrollRef = useRef<ScrollViewInstance>(null);
   const offsetsRef = useRef(new Map<string, number>());
   // 选中项变化（含深链直接落到靠右的终端）时把它滚进可视区，左侧留一点余量提示还能往回滑。
   useEffect(() => {
@@ -381,6 +382,7 @@ export function RadioCard({
   title,
   meta,
   detail,
+  detailLines = 1,
   badge,
 }: {
   selected: boolean;
@@ -389,6 +391,8 @@ export function RadioCard({
   title: string;
   meta?: string;
   detail?: string;
+  /** detail 最多显示几行；默认 1 行，需要完整读到的说明（如不可激活原因）放宽。 */
+  detailLines?: number;
   badge?: ReactNode;
 }) {
   return (
@@ -415,7 +419,7 @@ export function RadioCard({
         </Text>
         {meta ? <Text style={styles.caption}>{meta}</Text> : null}
         {detail ? (
-          <Text numberOfLines={1} style={styles.radioDetail}>
+          <Text numberOfLines={detailLines} style={styles.radioDetail}>
             {detail}
           </Text>
         ) : null}

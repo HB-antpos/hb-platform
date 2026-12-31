@@ -149,6 +149,15 @@ export interface CatalogCodeConflictRefreshPort {
   }>): Promise<unknown>;
 }
 
+/**
+ * 后台写入节奏器端口：每批写入 staging / 清理前询问。前台（扫码、加购）活跃时，
+ * 实现会先等前台安静并返回更小的批大小，让收银查询不必排在大事务后面。
+ */
+export interface CatalogImportBatchPacer {
+  /** 返回本批建议的最大行数；不得 reject，取消信号触发后应立即返回。 */
+  beforeBatch(signal?: AbortSignal): Promise<number>;
+}
+
 export type CatalogSnapshotServiceOptions = Readonly<{
   createSnapshotId: () => string;
   nowIso?: () => string;
@@ -158,6 +167,8 @@ export type CatalogSnapshotServiceOptions = Readonly<{
   codeConflicts?: CatalogCodeConflictRefreshPort;
   /** 整文件下载；未提供或服务端未开启时只走分页协议。 */
   fileSync?: CatalogFileSyncPort;
+  /** 未提供时保持原节奏：每批 500 行、不等待前台。 */
+  batchPacer?: CatalogImportBatchPacer;
 }>;
 
 export type CatalogRefreshRequest = Readonly<{
@@ -202,6 +213,9 @@ export class CatalogSnapshotFailure extends HbposApiError {
   }
 }
 
+/** 单个本地写入 / 清理事务的行数上限（仓储的 cleanup 也以 500 为上限）。 */
+const MAX_LOCAL_BATCH_SIZE = 500;
+
 export class CatalogSnapshotService {
   private readonly nowIso: () => string;
   private readonly nowMilliseconds: () => number;
@@ -243,7 +257,10 @@ export class CatalogSnapshotService {
     if (!cleanupRetiredBatch) return Promise.resolve();
     const operation = this.retiredCleanup.then(async () => {
       while (true) {
-        const deleted = await cleanupRetiredBatch.call(this.storage, 500);
+        const deleted = await cleanupRetiredBatch.call(
+          this.storage,
+          await this.nextBatchSize(),
+        );
         if (deleted <= 0) return;
         await this.yieldControl();
       }
@@ -257,7 +274,10 @@ export class CatalogSnapshotService {
     if (!cleanupStagingBatch) return Promise.resolve();
     const operation = this.stagingCleanup.then(async () => {
       while (true) {
-        const deleted = await cleanupStagingBatch.call(this.storage, 500);
+        const deleted = await cleanupStagingBatch.call(
+          this.storage,
+          await this.nextBatchSize(),
+        );
         if (deleted <= 0) return;
         // 中文注释：断电恢复可能有大量暂存行，每批后让出 SQLite 队列避免阻塞收银。
         await this.yieldControl();
@@ -265,6 +285,41 @@ export class CatalogSnapshotService {
     });
     this.stagingCleanup = operation.catch(() => undefined);
     return operation;
+  }
+
+  /**
+   * 每批后台写入前询问节奏器：前台活跃时先等安静并切小批。
+   * 节奏器只影响「何时写、每批多大」，绝不改变写入内容、顺序或校验。
+   */
+  private async nextBatchSize(signal?: AbortSignal): Promise<number> {
+    const pacer = this.options.batchPacer;
+    if (!pacer) return MAX_LOCAL_BATCH_SIZE;
+    let size: number;
+    try {
+      size = await pacer.beforeBatch(signal);
+    } catch {
+      // 中文注释：节奏器异常只放弃让路，导入照常按原批大小继续。
+      return MAX_LOCAL_BATCH_SIZE;
+    }
+    return Number.isSafeInteger(size) && size > 0
+      ? Math.min(size, MAX_LOCAL_BATCH_SIZE)
+      : MAX_LOCAL_BATCH_SIZE;
+  }
+
+  /** 按节奏器给出的批大小顺序切分并逐批写入；空列表不触发任何写入。 */
+  private async forEachPacedBatch<T>(
+    items: readonly T[],
+    signal: AbortSignal | undefined,
+    write: (batch: readonly T[], isLastBatch: boolean) => Promise<void>,
+  ): Promise<void> {
+    let offset = 0;
+    while (offset < items.length) {
+      const size = await this.nextBatchSize(signal);
+      throwIfAborted(signal);
+      const batch = items.slice(offset, offset + size);
+      offset += batch.length;
+      await write(batch, offset >= items.length);
+    }
   }
 
   private runDownloadAndActivate(input: CatalogRefreshRequest): Promise<CatalogActivationResult> {
@@ -505,8 +560,8 @@ export class CatalogSnapshotService {
           );
         }
 
-        const localBatches = chunkItems(stagedItems, 500);
-        for (const [batchIndex, batch] of localBatches.entries()) {
+        // 中文注释：本地批大小由节奏器决定（空闲 500、前台扫码时更小），校验与进度语义不变。
+        await this.forEachPacedBatch(stagedItems, input.signal, async (batch, serverPageCompleted) => {
           throwIfAborted(input.signal);
           await this.storage.appendPage(snapshotId, batch);
           throwIfAborted(input.signal);
@@ -518,7 +573,6 @@ export class CatalogSnapshotService {
               "CATALOG_ITEM_COUNT_MISMATCH",
             );
           }
-          const serverPageCompleted = batchIndex === localBatches.length - 1;
           if (finalPage && serverPageCompleted && count !== first.totalCount) {
             throw catalogVerificationError(
               "Catalog page count does not match the server total.",
@@ -537,9 +591,9 @@ export class CatalogSnapshotService {
               completedPageCount + (serverPageCompleted ? 1 : 0),
             totalPageCount,
           });
-        }
+        });
         completedPageCount += 1;
-        if (localBatches.length === 0) {
+        if (stagedItems.length === 0) {
           progress({
             step: "products",
             percent: finalPage ? 100 : 0,
@@ -591,6 +645,9 @@ export class CatalogSnapshotService {
       throwIfAborted(input.signal);
       progress({ step: "promotions", percent: 100 });
       progress({ step: "activate", percent: 0 });
+      throwIfAborted(input.signal);
+      // 中文注释：切换目录的事务（计数校验 / 回放 delta）同样先给前台收银让路，再核验会话并激活。
+      await this.nextBatchSize(input.signal);
       throwIfAborted(input.signal);
       await input.beforeActivate?.();
       throwIfAborted(input.signal);
@@ -783,8 +840,8 @@ export class CatalogSnapshotService {
             deleted,
           })),
         ].sort((left, right) => left.key.localeCompare(right.key));
-        const localBatches = chunkItems(operations, 500);
-        for (const [batchIndex, batch] of localBatches.entries()) {
+        const pageHasNext = page.nextCursor !== null;
+        await this.forEachPacedBatch(operations, input.signal, async (batch, isLastBatch) => {
           throwIfAborted(input.signal);
           await appendDeltaBatch.call(this.storage, snapshotId, {
             items: batch
@@ -795,10 +852,10 @@ export class CatalogSnapshotService {
               .map((operation) => operation.deleted),
           });
           throwIfAborted(input.signal);
-          if (batchIndex < localBatches.length - 1 || page.nextCursor !== null) {
+          if (!isLastBatch || pageHasNext) {
             await this.yieldControl();
           }
-        }
+        });
         completedPageCount += 1;
         completedItemCount += operationCount;
         const finalPage = page.nextCursor === null;
@@ -833,6 +890,9 @@ export class CatalogSnapshotService {
       await this.storage.replacePromotions(snapshotId, promotions);
       progress({ step: "promotions", percent: 100 });
       progress({ step: "activate", percent: 0 });
+      // 中文注释：切换目录的事务（计数校验 / 回放 delta）同样先给前台收银让路，再核验会话并激活。
+      await this.nextBatchSize(input.signal);
+      throwIfAborted(input.signal);
       await input.beforeActivate?.();
       throwIfAborted(input.signal);
       const activatedAt = this.nowIso();
@@ -1032,25 +1092,28 @@ export class CatalogSnapshotService {
         }
         const stagedItems = next.value.map(mapCatalogLookupToStagedItem);
         assertUniqueLookupKeys(stagedItems, seenLookupKeys);
-        await this.storage.appendPage(snapshotId, stagedItems);
-        throwIfAborted(input.signal);
-        completedItemCount += stagedItems.length;
-        if (completedItemCount > plan.targetTotal) {
-          throw catalogVerificationError(
-            "Catalog file count exceeds the server total.",
-            "CATALOG_ITEM_COUNT_MISMATCH",
-          );
-        }
-        progress({
-          step: "products",
-          percent: Math.min(99, Math.floor((completedItemCount / Math.max(1, plan.targetTotal)) * 100)),
-          completedItemCount,
-          totalItemCount: plan.targetTotal,
-          completedPageCount: 0,
-          totalPageCount: 1,
+        // 中文注释：文件按 500 行一批读出；前台扫码时节奏器会把它再切成更小的写入批。
+        await this.forEachPacedBatch(stagedItems, input.signal, async (batch) => {
+          await this.storage.appendPage(snapshotId, batch);
+          throwIfAborted(input.signal);
+          completedItemCount += batch.length;
+          if (completedItemCount > plan.targetTotal) {
+            throw catalogVerificationError(
+              "Catalog file count exceeds the server total.",
+              "CATALOG_ITEM_COUNT_MISMATCH",
+            );
+          }
+          progress({
+            step: "products",
+            percent: Math.min(99, Math.floor((completedItemCount / Math.max(1, plan.targetTotal)) * 100)),
+            completedItemCount,
+            totalItemCount: plan.targetTotal,
+            completedPageCount: 0,
+            totalPageCount: 1,
+          });
+          // 中文注释：每批后让出事件循环，避免 30 万级导入独占 UI 线程。
+          await this.yieldControl();
         });
-        // 中文注释：每批后让出事件循环，避免 30 万级导入独占 UI 线程。
-        await this.yieldControl();
       }
       if (completedItemCount !== plan.targetTotal) {
         throw catalogVerificationError(
@@ -1078,6 +1141,9 @@ export class CatalogSnapshotService {
       throwIfAborted(input.signal);
       progress({ step: "promotions", percent: 100 });
       progress({ step: "activate", percent: 0 });
+      // 中文注释：切换目录的事务（计数校验 / 回放 delta）同样先给前台收银让路，再核验会话并激活。
+      await this.nextBatchSize(input.signal);
+      throwIfAborted(input.signal);
       await input.beforeActivate?.();
       throwIfAborted(input.signal);
       const activatedAt = this.nowIso();
@@ -1186,14 +1252,14 @@ export class CatalogSnapshotService {
         ...stagedItems.map((item) => ({ kind: "upsert" as const, key: item.lookupCodeNormalized, item })),
         ...delta.deletedLookups.map((deleted) => ({ kind: "delete" as const, key: deleted.lookupCodeNormalized, deleted })),
       ].sort((left, right) => left.key.localeCompare(right.key));
-      for (const batch of chunkItems(operations, 500)) {
+      await this.forEachPacedBatch(operations, input.signal, async (batch) => {
         throwIfAborted(input.signal);
         await appendDeltaBatch.call(this.storage, snapshotId, {
           items: batch.filter((operation) => operation.kind === "upsert").map((operation) => operation.item),
           deletedLookups: batch.filter((operation) => operation.kind === "delete").map((operation) => operation.deleted),
         });
         await this.yieldControl();
-      }
+      });
       progress({
         step: "products",
         percent: 100,
@@ -1212,6 +1278,9 @@ export class CatalogSnapshotService {
       await this.storage.replacePromotions(snapshotId, promotions);
       progress({ step: "promotions", percent: 100 });
       progress({ step: "activate", percent: 0 });
+      // 中文注释：切换目录的事务（计数校验 / 回放 delta）同样先给前台收银让路，再核验会话并激活。
+      await this.nextBatchSize(input.signal);
+      throwIfAborted(input.signal);
       await input.beforeActivate?.();
       throwIfAborted(input.signal);
       const activatedAt = this.nowIso();
@@ -1266,11 +1335,16 @@ export class CatalogSnapshotService {
   private async discardStaging(snapshotId: string): Promise<void> {
     const discardStagingBatch = this.storage.discardStagingBatch;
     if (!discardStagingBatch) {
+      await this.nextBatchSize();
       await this.storage.discardStaging(snapshotId);
       return;
     }
     while (true) {
-      const deleted = await discardStagingBatch.call(this.storage, snapshotId, 500);
+      const deleted = await discardStagingBatch.call(
+        this.storage,
+        snapshotId,
+        await this.nextBatchSize(),
+      );
       if (deleted <= 0) return;
       // 中文注释：失败恢复也不得让 30 万级目录的级联删除独占事件循环与 SQLite 队列。
       await this.yieldControl();
@@ -1355,14 +1429,6 @@ function assertSyncPlan(plan: CatalogSyncPlan, activeVersion: string | null): vo
 
 function yieldToEventLoop(): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, 0));
-}
-
-function chunkItems<T>(items: readonly T[], batchSize: number): readonly (readonly T[])[] {
-  const batches: T[][] = [];
-  for (let start = 0; start < items.length; start += batchSize) {
-    batches.push(items.slice(start, start + batchSize));
-  }
-  return batches;
 }
 
 function throwIfAborted(signal: AbortSignal | undefined): void {

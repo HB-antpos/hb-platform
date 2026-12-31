@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { Pressable, ScrollView, StyleSheet, View, type LayoutChangeEvent } from "react-native";
+import { Pressable, ScrollView, StyleSheet, View, type LayoutChangeEvent, type ScrollViewInstance } from "react-native";
 import { ActivityIndicator, Button, Icon, Text } from "react-native-paper";
 import { CumulativeRevenueChart } from "@/modules/reports/CumulativeRevenueChart";
 import { formatMoney, formatSignedWholeDollars, formatWholeCount, formatWholeMoney } from "@/modules/reports/format";
@@ -391,7 +391,7 @@ function HourChangeStrip({
   onSelect: (hour: number) => void;
 }) {
   const { t } = useAppTranslation("common");
-  const scrollRef = useRef<ScrollView>(null);
+  const scrollRef = useRef<ScrollViewInstance>(null);
   const [viewportWidth, setViewportWidth] = useState(0);
   const cells = useMemo(
     () =>

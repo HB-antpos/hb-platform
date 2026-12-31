@@ -60,7 +60,7 @@ jobs:
         with:
           dotnet-version: |
             8.0.x
-            9.0.314
+            10.0.405
 
       - name: 检查并安装 Inno Setup 6
         shell: pwsh

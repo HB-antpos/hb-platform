@@ -1,3 +1,5 @@
+import type { AttendanceWorkTimeTrace } from "./work-time-review";
+
 export type AttendancePunchType = "ClockIn" | "ClockOut";
 
 export type AttendanceVerificationDisplayStatus =
@@ -23,6 +25,10 @@ export type AttendanceVerificationReason =
   | "permissionDenied"
   | "networkUnreachable"
   | "timeout"
+  /** 等定位期间 App 被切到后台或锁屏，回来时才发现没等到坐标；本次打卡没有提交。 */
+  | "interrupted"
+  /** 系统只给了大致位置（安卓「使用确切位置」关闭），需要用户改成精确位置。 */
+  | "preciseRequired"
   | "unknown";
 
 export type AttendancePunchStatus =
@@ -114,9 +120,15 @@ export interface AttendanceSchedule {
   candidateOvertimeMinutes?: number;
   approvedOvertimeMinutes?: number;
   overtimeApprovalStatus?: string;
+  /** 打卡落在排班时段外的分钟，不计薪；旧后端不返回。 */
+  outsideScheduleMinutes?: number;
   /** 当天已批准请假的类型；有值表示员工请假，不计工时、不算缺卡。 */
   leaveType?: string;
   leaveGuid?: string;
+  /** 已批准的补工时里落在这个班的分钟；旧后端不返回。 */
+  makeupMinutes?: number;
+  /** 原始打卡、店长改过的计入工时；segments 是计入工时口径。旧后端不返回。 */
+  workTime?: AttendanceWorkTimeTrace;
   segments?: AttendancePunchSegment[];
 }
 
@@ -152,6 +164,8 @@ export interface AttendancePunch {
   lateDepartureMinutes?: number;
   /** 午夜系统自动补的下班卡（门店时区 24:00）；该自动时段不计薪（规格 0.1-5）。 */
   isSystemAutoClockOut?: boolean;
+  /** 店长录入的计入工时，不是员工扫的卡。 */
+  isWorkTimeOnly?: boolean;
   minorCompliance?: MinorEmploymentComplianceEvaluation;
   /** 打卡响应里的用餐声明：最后一次下班带了声明才有；声明没休息时 status 为 Pending。 */
   mealClaim?: AttendanceMealClaim;
@@ -287,6 +301,8 @@ export interface AttendanceAdjustmentPreview {
   proposedSession?: AttendanceScheduleSession;
   workedMinutesDelta: number;
   candidateOvertimeMinutesDelta: number;
+  /** 改卡后超出排班的分钟变化（不计薪，只提示）；旧后端不返回。 */
+  outsideScheduleMinutesDelta?: number;
   wouldAutoApprove: boolean;
   previewRevision?: string;
 }
@@ -307,6 +323,11 @@ export interface AttendancePunchPayload {
   locationLongitude?: number;
   locationAccuracy?: number;
   locationCapturedAtUtc?: string;
+  /**
+   * 本机安装 ID（与登录审计用的是同一个值）。后端据此判断「同一台手机近期登录过多个账号」，
+   * 给店长一个复核线索（防止登录同事账号代打卡）；读取失败时不带，旧后端忽略此字段。
+   */
+  deviceId?: string;
   /** 扫码前员工对缺休息的回答；旧后端忽略此字段。 */
   mealDeclaration?: AttendanceMealDeclaration;
   /**
@@ -539,7 +560,7 @@ export interface AttendanceLeaveAttachmentUploadResult {
 export interface AttendanceApproval {
   approvalGuid: string;
   sourceGuid: string;
-  sourceType: "Punch" | "Leave" | "PunchAdjustment" | "Overtime" | "MissingClockOut" | "MealBreak" | "PublicHolidayPay" | string;
+  sourceType: "Punch" | "Leave" | "PunchAdjustment" | "Overtime" | "MissingClockOut" | "MealBreak" | "PublicHolidayPay" | "NoShow" | "WeeklyMakeup" | string;
   employeeName?: string;
   storeCode?: string;
   storeName?: string;
@@ -550,6 +571,8 @@ export interface AttendanceApproval {
   submittedAt?: string;
   candidateOvertimeMinutes?: number;
   approvedOvertimeMinutes?: number;
+  /** 加班由店长创建：待审时 candidateOvertimeMinutes 是申请分钟、reviewRemark 是申请原因。 */
+  isManagerCreated?: boolean;
   adjustment?: AttendancePunchAdjustment;
   /** sourceType 为 MealBreak 时的用餐声明。 */
   mealClaim?: AttendanceMealClaim;
@@ -564,7 +587,7 @@ export interface AttendanceApproval {
   /** 当天排班窗口（门店本地 HH:mm）。 */
   scheduleStartTime?: string;
   scheduleEndTime?: string;
-  /** 漏下班：最后一段的上班时间（门店本地 HH:mm），卡片写「上班 16:02，系统已在 00:00 自动下班」。 */
+  /** 漏下班：最后一段的上班时间（门店本地 HH:mm），卡片写「最后上班卡 13:33，没有下班卡」。 */
   clockInTime?: string;
   /** 当天是公共假期时的名称（分组头显示公假时薪）。 */
   holidayName?: string;
@@ -579,6 +602,13 @@ export interface AttendanceApproval {
   publicHolidayPay?: AttendanceApprovalPublicHolidayPay;
   /** sourceType 为 Punch 时被审核的那次打卡（时间、异常原因与分钟数、打卡方式）；旧后端不返回。 */
   punch?: AttendanceApprovalPunch;
+  /** 缺勤：下班时间过后第一次扫码的门店本地时间；这次扫码没有收卡，只给店长参考。 */
+  rejectedScanAtLocal?: string;
+  /** 整周补工时：那一周的周一，以及这张卡要补的分钟。 */
+  makeupWeekStart?: string;
+  makeupMinutes?: number;
+  /** 已处理的结果：WorkTimeEdited / ByPunch / SegmentExcluded / NoShowConfirmed / SickLeave / NotAbsent / MakeupApproved / MakeupDeclined。 */
+  resolution?: string;
 }
 
 /** 全职 / 兼职公假当天没排班、但过去 N 周同一星期几排班够多次时生成的确认。 */
@@ -597,6 +627,8 @@ export interface AttendanceApprovalPunch {
   posDeviceCode?: string;
   hasLocation: boolean;
   locationAccuracy?: number;
+  /** 过了班次一半才打第一张上班卡：可能漏打。 */
+  mayHaveMissedClockIn?: boolean;
 }
 
 export interface AttendanceApprovalPublicHolidayPay {

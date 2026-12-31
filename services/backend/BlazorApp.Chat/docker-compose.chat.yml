@@ -1,0 +1,111 @@
+# 员工 App 群聊服务 + 它自己的 PostgreSQL。跑在单独的一台机器上，运维说明见 docs/runbooks/chat-service.md。
+#
+# 在群聊机器的 /srv/hb-chat/BlazorApp.Chat 下启动（.env 放上一层：升级时会对本目录做 rsync --delete）：
+#   sudo docker compose -p hbweb_chat --env-file ../.env -f docker-compose.chat.yml up -d --build
+#
+# 约束（改动前请先对照）：
+#   1. 禁止 down -v 和 --remove-orphans：数据库只有 chat-postgres-data 这一份，删掉就只能从前一晚的备份恢复。
+#   2. PostgreSQL 不映射端口，只有群聊服务能连。
+#   3. 群聊端口只绑内网地址。Docker 映射的端口会绕过 ufw，绑 0.0.0.0 等于直接对公网开放。
+name: hbweb_chat
+
+services:
+  chat:
+    build:
+      context: .
+    image: hb-chat:local
+    container_name: hb-chat
+    init: true
+    mem_limit: 512m
+    ports:
+      - "${HBCHAT_BIND_ADDRESS:?必须填本机内网地址}:5005:5005"
+    environment:
+      - Chat__Database__ConnectionString=Host=postgres;Database=hbchat;Username=hbchat;Password=${HBCHAT_DB_PASSWORD:?required};Maximum Pool Size=30
+      - Chat__MainApi__BaseUrl=${HBCHAT_MAIN_API_BASE_URL:?required}
+      # 在主后台网页「服务令牌」里创建，用途选「群聊服务」。
+      - Chat__MainApi__Token=${HBCHAT_MAIN_API_TOKEN:?required}
+      # 存图片和语音的 COS 私有桶。四项都不填时服务照常启动，只是不能收发图片和语音。
+      - Chat__Storage__Bucket=${HBCHAT_COS_BUCKET:-}
+      - Chat__Storage__Region=${HBCHAT_COS_REGION:-}
+      - Chat__Storage__SecretId=${HBCHAT_COS_SECRET_ID:-}
+      - Chat__Storage__SecretKey=${HBCHAT_COS_SECRET_KEY:-}
+      # 对讲。都不填时服务照常启动：没有共享密钥就收不到主后台的打卡通知（靠每分钟重查兜底），
+      # 没有推送配置的那种手机锁屏后叫不醒。填一半或填错会拒绝启动。
+      - Chat__Intercom__InternalKey=${HBCHAT_INTERNAL_KEY:-}
+      - Chat__Intercom__Apns__KeyId=${HBCHAT_APNS_KEY_ID:-}
+      - Chat__Intercom__Apns__TeamId=${HBCHAT_APNS_TEAM_ID:-}
+      - Chat__Intercom__Apns__BundleId=${HBCHAT_APNS_BUNDLE_ID:-}
+      - Chat__Intercom__Apns__PrivateKey=${HBCHAT_APNS_PRIVATE_KEY:-}
+      - Chat__Intercom__Fcm__ServiceAccount=${HBCHAT_FCM_SERVICE_ACCOUNT:-}
+      # 视频和语音通话。地址、密钥名、密钥都不填就没有通话，别的不受影响；填一半或填错会拒绝启动。
+      # 叫醒锁屏手机用的是上面对讲那两组推送。
+      - Chat__Call__LiveKitUrl=${HBCHAT_CALL_LIVEKIT_URL:-}
+      - Chat__Call__ApiKey=${HBCHAT_CALL_API_KEY:-}
+      - Chat__Call__ApiSecret=${HBCHAT_CALL_API_SECRET:-}
+      - Chat__Call__Enabled=${HBCHAT_CALL_ENABLED:-true}
+      - Chat__Call__MaxParticipants=${HBCHAT_CALL_MAX_PARTICIPANTS:-6}
+      # 私聊。默认关；分店代码不填就是所有店。
+      - Chat__Direct__Enabled=${HBCHAT_DIRECT_ENABLED:-false}
+      - Chat__Direct__StoreCodes=${HBCHAT_DIRECT_STORE_CODES:-}
+      # 中英翻译，用 Claude 官方接口。默认关；没填密钥也等于关着。默认只给管理员；放开以后分店代码不填就是所有店。
+      - Chat__Translate__Enabled=${HBCHAT_TRANSLATE_ENABLED:-false}
+      - Chat__Translate__AdminOnly=${HBCHAT_TRANSLATE_ADMIN_ONLY:-true}
+      - Chat__Translate__StoreCodes=${HBCHAT_TRANSLATE_STORE_CODES:-}
+      - Chat__Translate__ApiKey=${HBCHAT_TRANSLATE_API_KEY:-}
+      - Chat__Translate__Model=${HBCHAT_TRANSLATE_MODEL:-claude-sonnet-5-5}
+      - Chat__Translate__DailyLimit=${HBCHAT_TRANSLATE_DAILY_LIMIT:-15000}
+      - Chat__Translate__GlossaryPath=/config/translate-glossary.txt
+    volumes:
+      # 服务器上补充的翻译词表放这里，没有也能启动。挂目录不挂文件：文件不存在时 Docker 会建一个同名目录。
+      - ../config:/config:ro
+    networks: [default, database]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: unless-stopped
+    logging: &logging
+      driver: json-file
+      options:
+        max-size: "50m"
+        max-file: "5"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:5005/chat-api/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 15s
+
+  postgres:
+    # 大版本写死：跨大版本不能直接换镜像，要先导出再导入。
+    image: postgres:17
+    container_name: hb-chat-postgres
+    mem_limit: 1g
+    shm_size: 128m
+    environment:
+      # 超级用户只在容器里做初始化、备份和恢复用；群聊服务用 postgres-init 里建的普通账号 hbchat。
+      - POSTGRES_PASSWORD=${HBCHAT_DB_SUPERUSER_PASSWORD:?required}
+      - HBCHAT_DB_PASSWORD=${HBCHAT_DB_PASSWORD:?required}
+    volumes:
+      - chat-postgres-data:/var/lib/postgresql/data
+      # 只在数据卷是空的时候执行一次；以后改密码要进库里改，改 .env 不会生效。
+      - ./postgres-init:/docker-entrypoint-initdb.d:ro
+    networks: [database]
+    # 正常停库要把内存里的数据写完，默认 10 秒可能不够。
+    stop_grace_period: 60s
+    restart: unless-stopped
+    logging: *logging
+    healthcheck:
+      # 走 TCP：第一次启动时的临时实例只听本地 socket，这样不会被误判成就绪。
+      test: ["CMD", "pg_isready", "--host", "127.0.0.1", "--username", "hbchat", "--dbname", "hbchat"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 30s
+
+networks:
+  # 数据库所在的网络不能出外网。
+  database:
+    internal: true
+
+volumes:
+  chat-postgres-data:

@@ -64,15 +64,29 @@ export const dailyCloseEnglishCopy = {
   "status.permission-required": "Permission required.",
   "status.reprint-cash-slip-failed":
     "Daily close report reprinted, but the cash slip failed. Reprint again from history.",
-  "status.reprint-failed": "Reprint failed; the frozen archive is unchanged.",
+  "status.reprint-failed":
+    "Reprint failed. Check the printer, then try again. The saved archive is unchanged.",
   "status.reprint-printed": "Selected archive sent to print.",
+  "status.reprint-printer-connect-failed":
+    "Not printed: could not connect to the receipt printer. Check its power and connection, then try again.",
+  "status.reprint-printer-not-selected":
+    "Not printed: no receipt printer is selected. Choose one in Settings, then try again.",
   "status.save-failed": "Save failed; counts were preserved.",
   "status.saved-cash-slip-failed":
     "Saved safely and the daily close report printed, but the cash slip failed. Reprint from history.",
   "status.saved-print-failed":
-    "Saved safely; printing failed and can be retried from history.",
+    "Saved, but printing failed. Check the printer, then reprint from history. No need to save again.",
   "status.saved-printed": "Saved and sent to print.",
+  "status.saved-printer-connect-failed":
+    "Saved, but not printed: could not connect to the receipt printer. Check its power and connection, then reprint from history. No need to save again.",
+  "status.saved-printer-not-selected":
+    "Saved, but not printed: no receipt printer is selected. Choose one in Settings, then reprint from history. No need to save again.",
   "status.select-archive-required": "Select an archive first.",
+  "zeroCount.title": "Save a $0.00 cash count?",
+  "zeroCount.hint":
+    "This business date already has saved archives: {{count}}. Saving now adds another one with $0.00 counted cash. If you only need the printout, go back and reprint a saved archive.",
+  "zeroCount.cancel": "Go back",
+  "zeroCount.confirm": "Save $0.00",
 } as const;
 
 export type DailyCloseCopyKey = keyof typeof dailyCloseEnglishCopy;
@@ -137,13 +151,27 @@ const dailyCloseChineseCopy = {
   "status.load-failed": "本地日结汇总读取失败，请重试。",
   "status.permission-required": "当前收银员没有执行此操作的权限。",
   "status.reprint-cash-slip-failed": "日结单已补打，但现金单失败，请从历史再补打一次。",
-  "status.reprint-failed": "补打失败；冻结归档未改变。",
+  "status.reprint-failed": "补打失败，请检查打印机后再试。已保存的归档没有改变。",
   "status.reprint-printed": "所选归档已发送打印。",
+  "status.reprint-printer-connect-failed":
+    "没有打印：连不上小票打印机。请检查打印机电源和连接后再试。",
+  "status.reprint-printer-not-selected":
+    "没有打印：还没有选小票打印机。请先到设置里选择打印机，再补打。",
   "status.save-failed": "归档未保存，点钞数量已保留。",
   "status.saved-cash-slip-failed": "归档与审计已保存，日结单已打印，但现金单失败，请从历史补打。",
-  "status.saved-print-failed": "归档与审计已保存，但打印失败，可从历史补打。",
+  "status.saved-print-failed":
+    "日结已保存，但打印失败。请检查打印机，再从历史补打，不用重新保存。",
   "status.saved-printed": "归档与审计已保存并发送打印。",
+  "status.saved-printer-connect-failed":
+    "日结已保存，但没有打印：连不上小票打印机。请检查打印机电源和连接，再从历史补打，不用重新保存。",
+  "status.saved-printer-not-selected":
+    "日结已保存，但没有打印：还没有选小票打印机。请先到设置里选择打印机，再从历史补打，不用重新保存。",
   "status.select-archive-required": "请先选择一个归档。",
+  "zeroCount.title": "实点现金是 $0.00，仍要保存？",
+  "zeroCount.hint":
+    "这个营业日已保存 {{count}} 份归档。现在保存会再多一份实点 $0.00 的归档。如果只是要小票，请返回并补打已保存的归档。",
+  "zeroCount.cancel": "返回",
+  "zeroCount.confirm": "仍按 $0.00 保存",
 } as const satisfies Record<DailyCloseCopyKey, string>;
 
 const dailyCloseCopy = {

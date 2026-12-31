@@ -1,5 +1,6 @@
 using System.Net;
 using System.Text;
+using BlazorApp.FaceIngest.LocalEngine;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Xunit;
@@ -18,9 +19,15 @@ internal static class MatchSamples
     public static byte[] Face(byte identity, int width = 120, int height = 160) => HikvisionSamples.FakeJpeg(width, height, identity);
 
     /// <summary>一条带一张人脸的抓拍；背景图 seed 不同则请求体不同（模拟同一个人相邻两次抓拍）。</summary>
-    public static byte[] Capture(byte[] face, byte backgroundSeed = 1)
+    public static byte[] Capture(byte[] face, byte backgroundSeed = 1) => Capture(face, backgroundSeed, HikvisionSamples.OfficialFaceScoreJson);
+
+    /// <summary>
+    /// 同上，但可指定报文里的摄像机人脸评分：<paramref name="faceScoreJson"/> 是 faceScore 的 JSON 值（如 "20"），
+    /// 传 null 表示报文里不带 faceScore（摄像机没给评分）。
+    /// </summary>
+    public static byte[] Capture(byte[] face, byte backgroundSeed, string? faceScoreJson)
     {
-        var json = Encoding.UTF8.GetBytes(HikvisionSamples.OfficialFaceCaptureJson);
+        var json = Encoding.UTF8.GetBytes(HikvisionSamples.FaceCaptureJsonWithScore(faceScoreJson));
         return HikvisionSamples.BuildMultipart(
             "boundary",
             "\r\n",
@@ -43,7 +50,8 @@ internal static class MatchSamples
         string? crossBorderRegion = "ap-guangzhou",
         string? timeZoneId = "Australia/Brisbane",
         bool unwelcomeRecord = true,
-        bool crossBorderReviewed = true)
+        bool crossBorderReviewed = true,
+        byte engine = 0)
         => new(
             storeCode,
             mode,
@@ -59,7 +67,8 @@ internal static class MatchSamples
             timeZoneId,
             unwelcomeRecord ? "UW-ASSESS-001" : null,
             unwelcomeRecord ? "lawyer@example.invalid" : null,
-            unwelcomeRecord ? new DateTime(2026, 10, 10, 0, 0, 0, DateTimeKind.Utc) : null);
+            unwelcomeRecord ? new DateTime(2026, 10, 10, 0, 0, 0, DateTimeKind.Utc) : null,
+            engine);
 }
 
 /// <summary>整套假替身 + 宿主：引擎、写库、档案、命中图、存图、HTTP 处理器、事件写库器、摄像机仓储。</summary>
@@ -76,6 +85,9 @@ internal sealed class MatchHarness : IDisposable
     public HttpClient Client { get; private set; } = null!;
 
     public FakeFaceEngine Engine { get; } = new();
+
+    /// <summary>本地引擎的替身；只有 <c>CreateAsync(localEngine: true)</c> 时才注册进宿主。</summary>
+    public FakeFaceEngine LocalEngine { get; } = new();
 
     public FakeFaceMatchStore Store { get; } = new();
 
@@ -105,7 +117,8 @@ internal sealed class MatchHarness : IDisposable
         bool realTencentClient = false,
         Action<Dictionary<string, string?>>? configure = null,
         bool profilesLoadFails = false,
-        bool loadProfiles = true)
+        bool loadProfiles = true,
+        bool localEngine = false)
     {
         var harness = new MatchHarness();
         var factory = new FaceIngestAppFactory(options =>
@@ -143,6 +156,12 @@ internal sealed class MatchHarness : IDisposable
                     services.RemoveAll<IVisitorRegistry>();
                     services.AddSingleton<IFaceMatcher>(h.Engine);
                     services.AddSingleton<IVisitorRegistry>(h.Engine);
+                }
+
+                if (localEngine)
+                {
+                    services.RemoveAll<LocalFaceEngineHost>();
+                    services.AddSingleton(new LocalFaceEngineHost(new LocalFaceEngineSet(h.LocalEngine, h.LocalEngine)));
                 }
 
                 // 不管用不用真实客户端，腾讯云命名客户端的出口一律换成假处理器：测试绝不会连外网。

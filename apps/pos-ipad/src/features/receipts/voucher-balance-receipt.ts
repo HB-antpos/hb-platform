@@ -16,6 +16,13 @@ export type { VoucherLatestBalanceConfirmation } from "@/features/payments/vouch
 
 export const VOUCHER_BALANCE_RECOVERY_BATCH_SIZE = 200;
 
+/**
+ * 启动 / 回前台 / 保存设置时只补打这段时间内售出的订单的余额凭证。更早的不再自动补：
+ * 余额凭证不再受「打印」开关限制后，开关一直关着的门店会有成批的历史凭证，
+ * 不能在升级后一口气全打出来。刚同步成功的订单（afterOrderAccepted）不受这个时间窗限制。
+ */
+export const VOUCHER_BALANCE_RECOVERY_MAX_AGE_MS = 12 * 60 * 60 * 1000;
+
 export type VoucherBalanceMaterial = Readonly<{
   attemptId: string;
   orderGuid: string;
@@ -26,8 +33,10 @@ export type VoucherBalanceMaterial = Readonly<{
 
 export interface VoucherBalanceMaterialPort {
   listForOrder(orderGuid: string): Promise<readonly VoucherBalanceMaterial[]>;
+  /** soldAtOrAfterIso 给出时只列销售时间不早于它的订单（补打时间窗）。 */
   listSyncedPendingPrints(
     limit?: number,
+    soldAtOrAfterIso?: string,
   ): Promise<readonly VoucherBalanceMaterial[]>;
   saveConfirmation(
     attemptId: string,
@@ -128,10 +137,18 @@ export class VoucherBalancePostSyncService {
   }
 
   public async recoverPendingPrints(): Promise<void> {
+    const nowMs = Date.parse(this.dependencies.nowIso());
+    if (!Number.isFinite(nowMs)) {
+      throw new Error("Voucher balance recovery clock is invalid.");
+    }
+    const soldAtOrAfterIso = new Date(
+      nowMs - VOUCHER_BALANCE_RECOVERY_MAX_AGE_MS,
+    ).toISOString();
     while (true) {
       const pending =
         await this.dependencies.materials.listSyncedPendingPrints(
           VOUCHER_BALANCE_RECOVERY_BATCH_SIZE,
+          soldAtOrAfterIso,
         );
       if (pending.length === 0) return;
       const created = await this.materializePrintJobs(

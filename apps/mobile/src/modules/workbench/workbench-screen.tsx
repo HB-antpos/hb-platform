@@ -42,9 +42,12 @@ import {
   type WorkbenchNavigationItem,
 } from "@/modules/navigation/workbench";
 import { buildPriceUpdatesRoute } from "@/modules/price-updates/navigation";
+import { seasonalCardQueryKeys } from "@/modules/seasonal-cards/hooks";
 import { useCartSummary } from "@/modules/shop/use-cart-summary";
 import { useStores } from "@/modules/shop/use-stores";
 import type { Store } from "@/modules/shop/types";
+import { temporaryRouteNames } from "@/modules/temporary-access/logic";
+import { TemporaryAccessCard } from "@/modules/temporary-access/workbench-card";
 import { useAppTranslation } from "@/shared/i18n/use-app-translation";
 import { HB_COLORS, HB_RADIUS, HB_SPACING } from "@/shared/theme/tokens";
 import { useAuthStore } from "@/store/auth-store";
@@ -97,6 +100,8 @@ interface FunctionButtonProps {
   /** 入口被锁（如超期任务锁定报表中心）：灰显并带锁标，点击仍会走 onPress 由上层决定去哪。 */
   locked?: boolean;
   lockedAccessibilityLabel?: string;
+  /** 上班期间的临时功能：列表行显示「临时」小标签；常用格子窄，只写进无障碍说明，避免和角标挤在一起。 */
+  temporary?: boolean;
 }
 
 function FunctionButton({
@@ -109,12 +114,16 @@ function FunctionButton({
   compact = false,
   locked = false,
   lockedAccessibilityLabel,
+  temporary = false,
 }: FunctionButtonProps) {
-  const { t } = useAppTranslation("workbench");
+  const { t } = useAppTranslation(["workbench", "temporaryAccess"]);
   const visiblePendingCount = formatWorkbenchBadgeCount(pendingCount, maxCount);
-  const openLabel = locked && lockedAccessibilityLabel
+  const functionLabel = locked && lockedAccessibilityLabel
     ? lockedAccessibilityLabel
     : t("accessibility.openFunction", { title: label });
+  const openLabel = temporary
+    ? t("temporaryAccess:accessibility.temporaryFunction", { label: functionLabel })
+    : functionLabel;
 
   return (
     <Pressable
@@ -161,6 +170,11 @@ function FunctionButton({
       >
         {label}
       </Text>
+      {!compact && temporary ? (
+        <View style={styles.temporaryTag}>
+          <Text variant="labelSmall" style={styles.temporaryTagText}>{t("temporaryAccess:tag")}</Text>
+        </View>
+      ) : null}
       {!compact && locked ? (
         <View style={styles.countBadge}>
           <MaterialCommunityIcons name="lock" size={13} color={HB_COLORS.danger} />
@@ -242,6 +256,7 @@ export function WorkbenchScreen() {
     pendingPriceUpdateCount,
     priceTasks,
     newProductKindCount,
+    seasonalCardPendingCount,
     faceHitUnreadCount,
     legacyLogBadgeLevel,
     isDeviceMode,
@@ -252,6 +267,7 @@ export function WorkbenchScreen() {
     "employee-profile-review": pendingProfileReviewCount,
     "price-updates": pendingPriceUpdateCount,
     "container-new-products": newProductKindCount,
+    "seasonal-cards": seasonalCardPendingCount,
     // 「人脸比对」入口：当前登录人还没看的黑名单命中通知数（沿用浅红胶囊角标；折叠分组汇总会自动累加）。
     "face-hub": faceHitUnreadCount,
   };
@@ -267,6 +283,8 @@ export function WorkbenchScreen() {
   const queryClient = useQueryClient();
   const [refreshing, setRefreshing] = useState(false);
   const currentUser = useAuthStore((state) => state.user);
+  const navigationItems = useAppNavigationStore((state) => state.items);
+  const temporaryRoutes = useMemo(() => new Set(temporaryRouteNames(navigationItems)), [navigationItems]);
   const isStoreManager = useAuthStore((state) => state.access.isStoreManager);
   const isAdmin = useAuthStore((state) => state.access.isAdmin);
   const deviceSession = useDeviceStore((state) => state.session);
@@ -471,6 +489,7 @@ export function WorkbenchScreen() {
         queryClient.invalidateQueries({ queryKey: ["userStores"] }),
         // HB新品角标缓存 5 分钟，下拉刷新时强制重取（按前缀匹配所有分店）
         queryClient.invalidateQueries({ queryKey: ["container-new-products"] }),
+        queryClient.invalidateQueries({ queryKey: seasonalCardQueryKeys().tasksAll }),
       ]);
     } finally {
       setRefreshing(false);
@@ -659,6 +678,13 @@ export function WorkbenchScreen() {
           </Pressable>
         ) : null}
 
+        {!accessState && !isDeviceMode ? (
+          <TemporaryAccessCard
+            items={currentUser?.temporaryAccess ?? []}
+            onClockIn={itemsByRoute.has("attendance-personal") ? () => navigateTo("attendance-personal") : undefined}
+          />
+        ) : null}
+
         {accessState ? (
           <AccessState
             kind={accessState}
@@ -688,6 +714,7 @@ export function WorkbenchScreen() {
                       compact
                       locked={reportsLocked && item.routeName === "reports"}
                       lockedAccessibilityLabel={tPrice("workbench.lockedTile", { title: t(item.labelKey) })}
+                      temporary={temporaryRoutes.has(item.routeName)}
                       onPress={() => navigateTo(item.routeName)}
                     />
                   ))}
@@ -820,6 +847,7 @@ export function WorkbenchScreen() {
                               maxCount={maxCountByRouteName[item.routeName]}
                               locked={reportsLocked && item.routeName === "reports"}
                               lockedAccessibilityLabel={tPrice("workbench.lockedTile", { title: t(item.labelKey) })}
+                              temporary={temporaryRoutes.has(item.routeName)}
                               onPress={() => navigateTo(item.routeName)}
                             />
                           </View>
@@ -1169,6 +1197,17 @@ const styles = StyleSheet.create({
     paddingHorizontal: 6,
     borderRadius: 999,
     backgroundColor: "#FEE4E2",
+  },
+  temporaryTag: {
+    minHeight: 20,
+    justifyContent: "center",
+    paddingHorizontal: 7,
+    borderRadius: 6,
+    backgroundColor: "#FEF0C7",
+  },
+  temporaryTagText: {
+    color: HB_COLORS.warning,
+    fontWeight: "700",
   },
   countBadgeText: {
     color: HB_COLORS.danger,

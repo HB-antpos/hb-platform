@@ -197,6 +197,9 @@
     "deviceAll": "All devices",
     "keyword": "Detail keyword",
     "keywordPlaceholder": "Order / barcode / product code / amount",
+    "keywordPlaceholderPos": "Order / receipt / cashier / device",
+    "productKeyword": "Product",
+    "productKeywordPlaceholder": "Item no. / barcode / name",
     "storeRequired": "Choose at least one store",
     "optionsHint": "Staff and device options come from the last query's stores and time",
     "storePageTitle": "Choose stores",
@@ -250,6 +253,7 @@
     "linklySettlement": "Linkly settlement",
     "linklySettlementReprint": "Reprint Linkly settlement",
     "cardPaymentSupervisorResolution": "Supervisor card payment resolution",
+    "cardRefundSupervisorResolution": "Supervisor card refund resolution",
     "permissionOverride": "Supervisor authorisation",
     "installmentPickupConfirm": "Lay-by pickup confirmed",
     "catalogReset": "Catalogue reset",
@@ -257,7 +261,8 @@
     "deviceReregister": "Device moved to another store",
     "apiServerChange": "Server address changed",
     "remoteMaintenanceInstall": "Remote maintenance install",
-    "posSettingOfflineOverride": "POS setting changed offline"
+    "posSettingOfflineOverride": "POS setting changed offline",
+    "posSettingChange": "POS setting change"
   },
   "outcomes": {
     "Succeeded": "Succeeded",

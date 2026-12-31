@@ -59,7 +59,13 @@ public enum ZellerUnknownReason
     ProcessExited,
 
     /// <summary>同一笔退货已经有一笔退款在进行或结果未知，不能再发第二笔。只出现在返回给调用方的结论里，不落库。</summary>
-    RefundAlreadyInProgress
+    RefundAlreadyInProgress,
+
+    /// <summary>
+    /// 批准存疑：扣款或退款调用自己报了卡片类错误（读卡失败、被拒等），按 reference 查询却显示批准。
+    /// 两个说法互相矛盾，不能自动判成批准，由主管对照 Zeller 后台核实。
+    /// </summary>
+    ApprovedAfterCardError
 }
 
 /// <summary>本地 attempt 对这次调用的预期：类型、金额（分）和发给 Zeller 的 reference。</summary>
@@ -97,6 +103,9 @@ public sealed record ZellerVerificationClassification(
 /// 只有 Status=Approved 且金额、reference 都对得上才算批准；只有明确的拒绝，
 /// 或者明确的取消、超时并且按 reference 查到 0 笔，才算未付款；其余一律结果未知。
 /// 判定只看 Status 和错误类型，不看 ResponseText（同一笔交易在返回和查询里文案不同），也不看时间戳。
+/// 2026-12-10 补充：调用自己报了卡片类错误而查询显示批准时不算批准（见 <see cref="ZellerUnknownReason.ApprovedAfterCardError"/>）。
+/// 依据是生产上的一笔交易：芯片卡在银行批准之后的最后一步失败，刷卡机当场冲正并报读卡失败，
+/// 而 Zeller 的查询结果在不到半秒后还停在「批准」，后台最终是拒付，钱没有收到。
 /// </remarks>
 public static class ZellerResultClassifier
 {
@@ -173,8 +182,15 @@ public static class ZellerResultClassifier
                 return KeepUnknown(ZellerUnknownReason.AmountMismatch, transaction);
             }
 
-            return string.IsNullOrWhiteSpace(transaction.TransactionUuid)
-                ? KeepUnknown(ZellerUnknownReason.MissingTransactionUuid, transaction)
+            if (string.IsNullOrWhiteSpace(transaction.TransactionUuid))
+            {
+                return KeepUnknown(ZellerUnknownReason.MissingTransactionUuid, transaction);
+            }
+
+            // 中文注释：调用自己刚报了卡片类错误，查询却说批准：两个说法矛盾，不能当成批准。
+            // 把这笔交易带出来落库，主管核对后确认已付款时订单引用要用它的交易号。
+            return pending == ZellerCallDecision.VerifyThenDeclined
+                ? KeepUnknown(ZellerUnknownReason.ApprovedAfterCardError, transaction)
                 : new ZellerVerificationClassification(ZellerVerificationDecision.Approved, Transaction: transaction);
         }
 
@@ -209,6 +225,22 @@ public static class ZellerResultClassifier
                 new ZellerVerificationClassification(ZellerVerificationDecision.NotPaid, ZellerUnknownReason.VerificationFailed),
             _ => verification
         };
+    }
+
+    /// <summary>
+    /// 批准存疑（<see cref="ZellerUnknownReason.ApprovedAfterCardError"/>）之后的复查。
+    /// 只有查到明确的拒绝或失败才收尾为拒付；仍然显示批准、或者查不到交易，都保持批准存疑。任何情况下都不返回 Approved。
+    /// </summary>
+    /// <remarks>
+    /// 中文注释：查到 0 笔也不收尾。这笔记录之前明明查到过批准，现在查不到说明查询结果本身不可靠，
+    /// 不能据此判成没付。查询失败、多笔批准、金额不符等沿用 <see cref="ClassifyVerification"/> 的结论。
+    /// </remarks>
+    public static ZellerVerificationClassification ClassifyDisputedApprovalRecheck(ZellerQueryResult query, ZellerAttemptExpectation expected)
+    {
+        var verification = ClassifyVerification(ZellerCallDecision.VerifyThenDeclined, query, expected);
+        return verification.Decision == ZellerVerificationDecision.Declined && verification.Transaction is null
+            ? KeepUnknown(ZellerUnknownReason.ApprovedAfterCardError)
+            : verification;
     }
 
     private static ZellerCallClassification ClassifyReturnedTransaction(ZellerTransaction? transaction, ZellerAttemptExpectation expected)

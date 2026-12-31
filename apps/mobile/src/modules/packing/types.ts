@@ -12,14 +12,21 @@ export const WAREHOUSE_OWNER_CODE = "WAREHOUSE";
 
 export type CartonFilter = "all" | "packing" | "blank" | "stored" | "outgoing";
 export type PalletFilter = "all" | "building" | "stored" | "outgoing";
-/** 装箱计数方式：每扫 +1、按中包、扫后输数量。 */
-export type ScanCountMode = "each" | "pack" | "ask";
+/** 装箱计数方式：每扫 +1、按中包。要先看数量再装入，用「自动添加」开关。 */
+export type ScanCountMode = "each" | "pack";
+/** 扫到箱里已有的商品：累加到原有数量上，或用本次数量覆盖原有数量。 */
+export type ExistingItemMode = "add" | "replace";
 
 /** 账号能操作的一个所属地点：一家分店，或总仓。 */
 export interface PackOwner {
   code: string;
   name: string;
   isWarehouse: boolean;
+  /**
+   * 在这个地点能不能重新开箱 / 开托：店长、管理员，或单独授了「分店重新开箱」权限的店员。
+   * 旧后端没有这个字段、以及「可发往的地点」候选里为空，这时按是不是店长判断。
+   */
+  canReopen?: boolean | null;
 }
 
 export interface PackScope {
@@ -71,6 +78,9 @@ export interface PackCartonSummary {
   receivedByName: string | null;
   receivedAtUtc: string | null;
   updatedAtUtc: string;
+  /** 最近一次改动的人；建好后没改过为 null。加这个字段以前的改动查不到人，也是 null。 */
+  updatedByName: string | null;
+  remark: string | null;
   // ---- 批量箱标（预打印空箱标）；旧后端没有这些字段，归一化时补成 isBlank=false、labelPrintCount=0 ----
   /** 预先批量创建、预先打印标签的箱；状态仍是装箱中（status=1）。 */
   isBlank: boolean;
@@ -83,6 +93,8 @@ export interface PackCartonSummary {
   /** 标签已成功打印的次数；0 = 还没打印。 */
   labelPrintCount: number;
   labelPrintedAtUtc: string | null;
+  /** 箱里件数最多的那款商品，首页卡片显示它的图和品名；只有箱列表接口带，空箱和旧后端为 null。 */
+  coverProduct: PackProductCandidate | null;
 }
 
 export interface PackCartonItem {
@@ -108,8 +120,17 @@ export interface PackProductCandidate {
   productImage: string | null;
 }
 
+/** 只查不装：关掉「自动添加」时，扫到商品先看箱里已有几件。 */
+export interface PackCartonLookup {
+  cartonGuid: string;
+  product: PackProductCandidate;
+  middlePackageQuantity: number | null;
+  quantityInCarton: number;
+  /** 扫到的是外箱箱码：不知道一箱几件，要先让人输。 */
+  isCaseCode: boolean;
+}
+
 export interface PackCartonDetail extends PackCartonSummary {
-  remark: string | null;
   items: PackCartonItem[];
   changedProductCode: string | null;
 }
@@ -126,6 +147,15 @@ export interface PackCartonList {
   incomingCount: number;
   /** 还没启用的空箱标张数（packingCount 已不含它们）；旧后端没有该字段为 null，据此隐藏批量箱标入口。 */
   blankCount: number | null;
+  /** 符合当前筛选和关键字的总箱数，比 items 多就能「加载更多」；旧后端没有该字段为 null，不显示加载更多。 */
+  totalCount: number | null;
+}
+
+/** 复制箱的结果：新箱已封箱，按箱号升序；duplicate=true 表示同一个请求号重放，返回之前建好的那几只。 */
+export interface PackCopyResult {
+  sourceCartonNo: string;
+  duplicate: boolean;
+  cartons: PackCartonSummary[];
 }
 
 export interface PackPalletSummary {
@@ -154,10 +184,11 @@ export interface PackPalletSummary {
   receivedByName: string | null;
   receivedAtUtc: string | null;
   updatedAtUtc: string;
+  updatedByName: string | null;
+  remark: string | null;
 }
 
 export interface PackPalletDetail extends PackPalletSummary {
-  remark: string | null;
   cartons: PackCartonSummary[];
   /** 签收整托数量对不上（COUNT_MISMATCH）时带回托盘上实际还在路上的箱数。 */
   actualInTransitCartonCount: number | null;
@@ -267,6 +298,10 @@ export interface PackLocateRow {
 
 export interface PackLocateResult {
   product: PackProductCandidate;
+  /** 这个码对应多个商品时的全部候选（含 product）；只有一个商品时为空数组。 */
+  candidates: PackProductCandidate[];
+  /** 扫的是外箱箱码，已换算成这个商品。 */
+  isCaseCode: boolean;
   middlePackageQuantity: number | null;
   packingQuantity: number | null;
   /** 仅总仓有意义：现有仓库库存，用来对照；打包不改它。 */
@@ -277,7 +312,7 @@ export interface PackLocateResult {
   rows: PackLocateRow[];
 }
 
-/** 去向弹层的取值；箱和托盘共用，托盘才有运单号与备注。 */
+/** 去向弹层的取值；箱和托盘共用，运单号只有托盘有，备注只在新建时一起填。 */
 export interface DestinationFormValue {
   destinationType: number;
   code: string | null;

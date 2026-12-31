@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { StyleSheet, View } from "react-native";
+import { Text } from "react-native-paper";
 import { HB_SPACING } from "@/shared/theme/tokens";
-import { fmt, formatDateTime, type Copy, type SaveResult } from "./copy";
+import { AndroidNativePolicySection } from "./android-native";
+import { fmt, formatUtcDateTime, type Copy, type SaveResult } from "./copy";
 import {
   AndroidBuildCard,
   BuildHistorySheet,
@@ -19,17 +21,20 @@ import {
 } from "./logic";
 import {
   HandheldNativeEditor,
+  ManagedPill,
   NativePolicyEditor,
   PolicySummaryCard,
   RegisterSheet,
   ReleaseListCard,
   RevisionsSheet,
   candidateLabel,
+  handheldBlockedText,
   releaseLabel,
 } from "./policy-sheets";
 import type { SectionData } from "./section-data";
 import { QrShareSheet, useLinkActions, type QrTarget } from "./share-sheet";
 import type {
+  AndroidNativePolicyForm,
   AppDownloadEnvironment,
   AppUpdateApp,
   HandheldPolicy,
@@ -37,7 +42,15 @@ import type {
   NativePolicyForm,
   PolicyLane,
 } from "./types";
-import { InfoNote, NavRow, ScreenFrame, SectionHeader } from "./ui";
+import {
+  InfoNote,
+  NavRow,
+  Panel,
+  ScreenFrame,
+  SectionHeader,
+  TextLink,
+  ui,
+} from "./ui";
 
 type NativeData = Extract<SectionData, { kind: "native" | "handheld" }>;
 type Sheet =
@@ -88,7 +101,7 @@ function nativeSummaryRows(policy: NativePolicy, data: NativeData, copy: Copy) {
   if (policy.updatedAt)
     rows.push({
       label: copy.policy.updated,
-      value: `${policy.updatedBy ?? "—"} · ${formatDateTime(policy.updatedAt)}`,
+      value: `${policy.updatedBy ?? "—"} · ${formatUtcDateTime(policy.updatedAt)}`,
       muted: false,
     });
   return rows;
@@ -131,6 +144,15 @@ function handheldSummaryRows(
       value: policy.releaseMessage ?? copy.policy.notFilled,
       muted: !policy.releaseMessage,
     },
+    ...(policy.updatedAt
+      ? [
+          {
+            label: copy.policy.updated,
+            value: `${policy.updatedBy ?? "—"} · ${formatUtcDateTime(policy.updatedAt)}`,
+            muted: false,
+          },
+        ]
+      : []),
   ];
 }
 
@@ -147,6 +169,7 @@ export function NativeChannel({
   refreshing,
   onRefresh,
   onSaveNative,
+  onSaveAndroidNative,
   onSaveHandheld,
   onRegister,
 }: {
@@ -162,6 +185,8 @@ export function NativeChannel({
   refreshing: boolean;
   onRefresh: () => void;
   onSaveNative: (form: NativePolicyForm) => Promise<SaveResult>;
+  /** 员工 App 安卓原生「最低构建号」策略保存。 */
+  onSaveAndroidNative: (form: AndroidNativePolicyForm) => Promise<SaveResult>;
   onSaveHandheld: (
     policy: HandheldPolicy,
     form: NativePolicyForm,
@@ -207,7 +232,7 @@ export function NativeChannel({
         buildNumber: picked.release.buildNumber,
         url: picked.release.appStoreUrl,
         meta: fmt(copy.download.verifiedAt, {
-          time: formatDateTime(picked.release.appleVerifiedAtUtc),
+          time: formatUtcDateTime(picked.release.appleVerifiedAtUtc),
         }),
         region: picked.release.storefront,
         active: picked.active,
@@ -220,7 +245,7 @@ export function NativeChannel({
         buildNumber: picked.candidate.buildNumber,
         url: picked.candidate.appStoreUrl,
         meta: fmt(copy.download.createdAt, {
-          time: formatDateTime(picked.candidate.createdAt),
+          time: formatUtcDateTime(picked.candidate.createdAt),
         }),
         region: null,
         active: picked.active,
@@ -241,7 +266,7 @@ export function NativeChannel({
           version: release.version,
           build: release.buildNumber,
           meta: fmt(copy.download.verifiedAt, {
-            time: formatDateTime(release.appleVerifiedAtUtc, false),
+            time: formatUtcDateTime(release.appleVerifiedAtUtc, false),
           }),
           current: release.id === data.policy.releaseId,
         }))
@@ -252,7 +277,7 @@ export function NativeChannel({
             version: item.version ?? "—",
             build: item.buildNumber,
             meta: fmt(copy.download.createdAt, {
-              time: formatDateTime(item.createdAt, false),
+              time: formatUtcDateTime(item.createdAt, false),
             }),
             current:
               item.id ===
@@ -341,32 +366,65 @@ export function NativeChannel({
             copy={copy}
             disabled={saving}
           />
-        ) : (
-          NATIVE_LANES.map((lane) => {
-            const policy = data.policies.find((item) => item.lane === lane);
-            if (!policy) return null;
-            return (
-              <PolicySummaryCard
-                key={lane}
-                title={laneTitles[lane]}
-                version={policy.policyVersion}
-                enabled={policy.enabled}
-                mode={
-                  policy.required ? copy.policy.required : copy.policy.optional
-                }
-                rows={handheldSummaryRows(policy, data, copy)}
-                warning={
-                  policy.candidateId && !policy.candidateValid
-                    ? copy.policy.blocked
-                    : null
-                }
-                onEdit={() => setSheet({ kind: "editor", lane })}
-                copy={copy}
-                disabled={saving}
-              />
-            );
-          })
-        )}
+        ) : null}
+
+        {/* 员工端安卓原生：按最低构建号强制更新；读取失败只影响这一块，不拖垮 iOS 策略。 */}
+        {data.kind === "native" && data.app === "mobile-ios" ? (
+          data.androidPolicy ? (
+            <AndroidNativePolicySection
+              app="mobile-android"
+              policy={data.androidPolicy}
+              stores={[]}
+              copy={copy}
+              saving={saving}
+              onSave={onSaveAndroidNative}
+            />
+          ) : data.androidPolicyFailed ? (
+            <View style={styles.group}>
+              <SectionHeader title={copy.androidNative.title} />
+              <Panel>
+                <View style={ui.cardBody}>
+                  <Text style={ui.error}>{copy.androidNative.loadFailed}</Text>
+                  <TextLink
+                    icon="refresh"
+                    label={copy.actions.retry}
+                    onPress={onRefresh}
+                  />
+                </View>
+              </Panel>
+            </View>
+          ) : null
+        ) : null}
+
+        {data.kind === "native"
+          ? null
+          : NATIVE_LANES.map((lane) => {
+              const policy = data.policies.find((item) => item.lane === lane);
+              if (!policy) return null;
+              return (
+                <PolicySummaryCard
+                  key={lane}
+                  title={laneTitles[lane]}
+                  version={policy.policyVersion}
+                  enabled={policy.enabled}
+                  mode={
+                    policy.required
+                      ? copy.policy.required
+                      : copy.policy.optional
+                  }
+                  rows={handheldSummaryRows(policy, data, copy)}
+                  badge={<ManagedPill managed={policy.managed} copy={copy} />}
+                  warning={
+                    policy.candidateId && !policy.candidateValid
+                      ? `${copy.policy.blocked}${copy.summary.colon}${handheldBlockedText(policy.blockedReason, copy)}`
+                      : null
+                  }
+                  onEdit={() => setSheet({ kind: "editor", lane })}
+                  copy={copy}
+                  disabled={saving}
+                />
+              );
+            })}
 
         <ReleaseListCard
           rows={releaseRows}
@@ -383,7 +441,7 @@ export function NativeChannel({
               handheldRevisions.length
                 ? fmt(copy.ota.revisionsLatest, {
                     version: handheldRevisions[0].policyVersion,
-                    time: formatDateTime(handheldRevisions[0].createdAt),
+                    time: formatUtcDateTime(handheldRevisions[0].createdAt),
                   })
                 : copy.ota.noRevisions
             }

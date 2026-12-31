@@ -18,7 +18,7 @@ function keyId(key: PayslipKey) {
 export const payslipKeys = {
   companies: (userGuid: string | null) => ["payslips", userGuid, "companies"] as const,
   list: (userGuid: string | null, query: Omit<PayslipListQuery, "refresh">) =>
-    ["payslips", userGuid, "list", query.connectionGuid, query.storeCode, query.from, query.to, query.keyword, query.onlyUnassigned] as const,
+    ["payslips", userGuid, "list", query.connectionGuid, query.storeCode, query.from, query.to, query.dateBasis, query.keyword, query.onlyUnassigned] as const,
   detail: (userGuid: string | null, key: PayslipKey) => ["payslips", userGuid, "detail", ...keyId(key)] as const,
   hours: (userGuid: string | null, key: PayslipKey) => ["payslips", userGuid, "hours", ...keyId(key)] as const,
   emailTarget: (userGuid: string | null, key: PayslipKey) => ["payslips", userGuid, "email-target", ...keyId(key)] as const,

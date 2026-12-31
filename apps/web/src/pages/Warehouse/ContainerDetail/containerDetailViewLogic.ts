@@ -45,7 +45,7 @@ export const CONTAINER_DETAIL_COLUMN_VIEW_STORAGE_KEY = 'hbweb_rv.containerDetai
 /**
  * 业务列的默认顺序（「全部列」视图看到的就是这个顺序，「重置列」也恢复到这里）：
  * 编号、图片、货号、英文名称、中文名称、分类、国内价格、仓库状态、运输成本、调整浮率、
- * 实时进货价、进口价格、实时零售价、零售价，其余列按原有相对顺序排在后面。
+ * 实时进货价、进口价格、成率、实时零售价、零售价，其余列按原有相对顺序排在后面。
  * 合成列 product 固定在最前（左固定列），issues 放最后；它们只在「成本核算 / 上架定价」出现。
  */
 export const CONTAINER_DETAIL_DEFAULT_COLUMN_ORDER: readonly ContainerDetailTableColumnKey[] = [
@@ -62,6 +62,7 @@ export const CONTAINER_DETAIL_DEFAULT_COLUMN_ORDER: readonly ContainerDetailTabl
   'floatRate',
   'warehouseImportPrice',
   'importPrice',
+  'markupRate',
   'lastOEMPrice',
   'oemPrice',
   // 以下为「其他列」
@@ -90,7 +91,7 @@ export function sortContainerDetailColumnKeysByDefaultOrder(
     .map(({ key }) => key)
 }
 
-/** 只在「成本核算 / 上架定价」出现的合成列；「全部列」保持原 26 列不变。 */
+/** 只在「成本核算 / 上架定价」出现的合成列；「全部列」不显示它们。 */
 export const CONTAINER_DETAIL_VIEW_ONLY_COLUMN_KEYS: readonly ContainerDetailTableColumnKey[] = ['product', 'issues']
 
 const CONTAINER_DETAIL_VIEW_COLUMN_KEYS: Record<Exclude<ContainerDetailColumnView, 'all'>, readonly ContainerDetailTableColumnKey[]> = {
@@ -113,6 +114,7 @@ const CONTAINER_DETAIL_VIEW_COLUMN_KEYS: Record<Exclude<ContainerDetailColumnVie
     'categoryName',
     'warehouseImportPrice',
     'importPrice',
+    'markupRate',
     'oemPrice',
     'matchType',
     'warehouseStatus',
@@ -141,10 +143,11 @@ export const CONTAINER_DETAIL_VIEW_DEFAULT_COLUMN_WIDTHS: Record<
   },
   pricing: {
     product: 248,
-    englishName: 164,
-    categoryName: 140,
+    englishName: 124,
+    categoryName: 100,
     importPrice: 104,
-    oemPrice: 104,
+    markupRate: 88,
+    oemPrice: 96,
     warehouseImportPrice: 96,
     matchType: 124,
     warehouseStatus: 84,

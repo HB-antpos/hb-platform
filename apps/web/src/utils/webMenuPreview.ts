@@ -48,6 +48,7 @@ const accessKeyPermissionMap: Partial<Record<keyof AccessControl, string[]>> = {
   canManageScheduledTasks: [P.System.ManageScheduledTasks],
   canManageSystemSettings: [P.System.ManageSettings],
   canViewAppDownloads: [P.System.ViewAppDownloads, P.System.ManageAppDownloads],
+  canManageStoreMailboxes: [P.Mail.Manage],
   canReadUserConsole: [P.Users.ViewWebConsole],
   canResetUserPassword: [P.Users.ResetPassword],
   canReadRole: [P.Roles.View],
@@ -69,7 +70,8 @@ const accessKeyPermissionMap: Partial<Record<keyof AccessControl, string[]>> = {
   canManageWarehouseProducts: [P.Warehouse.ManageProducts, P.Warehouse.Manage],
   canManageWarehouseCategories: [P.Warehouse.ManageCategories, P.Warehouse.Manage],
   canManageWarehouseLocations: [P.Warehouse.ManageLocations, P.Warehouse.Manage],
-  canUsePacking: [P.StorePacking.Use, P.Warehouse.Packing, P.Warehouse.Manage, P.Warehouse.ManageOrders],
+  canUseWarehousePacking: [P.Warehouse.Packing, P.Warehouse.Manage, P.Warehouse.ManageOrders],
+  canUseStorePacking: [P.StorePacking.Use],
   canViewReports: [P.Reports.View],
   canViewSalesIntelligence: [],
   canViewSalesData: [P.SalesDashboard.SalesDataView],
@@ -119,14 +121,18 @@ const accessKeyPermissionMap: Partial<Record<keyof AccessControl, string[]>> = {
   canViewMyobPayslips: [P.Myob.PayslipViewManagedStore, P.Myob.PayslipViewAllStores],
   // 全部分店口径单独映射到 ViewAllStores（页内入口开关，不是菜单叶子）。
   canViewAllMyobPayslips: [P.Myob.PayslipViewAllStores],
-  // 人脸比对页：任一权限可见；从菜单授予时只补第一个（管理），移除时五个权限码一并撤销。
+  // 人脸比对页：任一权限可见；从菜单授予时只补第一个（管理），移除时七个权限码一并撤销。
   canAccessFaceMatch: [
     P.FaceMatch.Manage,
-    P.FaceMatch.Traffic.View,
+    P.FaceMatch.Settings.Manage,
     P.FaceMatch.Unwelcome.Manage,
     P.FaceMatch.Unwelcome.Approve,
     P.FaceMatch.Unwelcome.Review,
+    P.FaceMatch.Unwelcome.Hits.View,
+    P.FaceMatch.Unwelcome.Notify,
   ],
+  // 分店客流统计页：只认 StoreTraffic.View。
+  canViewStoreTraffic: [P.StoreTraffic.View],
   canReadOrder: [P.Orders.View],
   canManageLocalPurchase: [P.LocalPurchase.View, 'LocalInvocie.View'],
   canEditLocalPurchase: [P.LocalPurchase.Edit, 'LocalInvocie.Edit'],
@@ -146,6 +152,7 @@ const webMenuPreviewRoutes: WebMenuPreviewRoute[] = [
         title: 'menu.groupDevicesRemote',
         children: [
           { path: '/system/device-registration', title: 'menu.deviceRegistration', accessKey: 'canViewDeviceRegistration' },
+          { path: '/system/device-agent', title: 'menu.deviceAgent', accessKey: 'canViewDeviceRegistration' },
           { path: '/system/emergency-login-keys', title: 'menu.emergencyLoginKeys', accessKey: 'canManageSystemSettings' },
         ],
       },
@@ -158,6 +165,15 @@ const webMenuPreviewRoutes: WebMenuPreviewRoute[] = [
           { path: '/system/roles', title: 'menu.systemRoles', accessKey: 'canReadRole' },
           { path: '/system/permissions', title: 'menu.systemPermissions', accessKey: 'canReadRole' },
           { path: '/system/staff-notifications', title: 'menu.staffNotifications', accessKey: 'canResetUserPassword' },
+        ],
+      },
+      {
+        path: '/pos-admin/payroll',
+        title: 'menu.attendancePayroll',
+        children: [
+          { path: '/pos-admin/attendance-payroll', title: 'menu.attendancePayroll', accessKey: 'canViewAttendanceHours' },
+          { path: '/pos-admin/payslips', title: 'menu.payslips', accessKey: 'canViewMyobPayslips' },
+          { path: '/pos-admin/myob', title: 'menu.myob', accessKey: 'canAccessMyob' },
         ],
       },
       {
@@ -185,6 +201,7 @@ const webMenuPreviewRoutes: WebMenuPreviewRoute[] = [
           { path: '/system/face-match', title: 'menu.faceMatch', accessKey: 'canAccessFaceMatch' },
         ],
       },
+      { path: '/system/store-mailboxes', title: 'menu.storeMailboxes', accessKey: 'canManageStoreMailboxes' },
       { path: '/system/app-downloads', title: 'menu.appDownloads', accessKey: 'canViewAppDownloads' },
     ],
   },
@@ -205,11 +222,14 @@ const webMenuPreviewRoutes: WebMenuPreviewRoute[] = [
     children: [
       { path: '/warehouse/store-orders', title: 'menu.storeOrders', accessKey: 'canManageWarehouseOrders' },
       { path: '/warehouse/store-order-import-price-variance', title: 'menu.storeOrderImportPriceVariance', accessKey: 'canManageStoreOrderImportPriceVariance' },
+      { path: '/warehouse/packing', title: 'menu.warehousePacking', accessKey: 'canUseWarehousePacking' },
       { path: '/warehouse/containers', title: 'menu.containers', accessKey: 'canViewContainers' },
       { path: '/warehouse/products', title: 'menu.warehouseProducts', accessKey: 'canManageWarehouseProducts' },
       { path: '/warehouse/categories', title: 'menu.categories', accessKey: 'canManageWarehouseCategories' },
       { path: '/warehouse/locations', title: 'menu.warehouseLocations', accessKey: 'canManageWarehouseLocations' },
       { path: '/warehouse/product-grade-management', title: 'menu.productGradeManagement', accessKey: 'canManageWarehouseProducts' },
+      // 商品陈列图：菜单在「仓库管理」下（排在最后），地址仍是 /pos-admin/planograms；与 routes.tsx、后端 FullMenu 一致。
+      { path: '/pos-admin/planograms', title: 'menu.planogram', accessKey: 'canViewPlanogram' },
     ],
   },
   {
@@ -251,7 +271,6 @@ const webMenuPreviewRoutes: WebMenuPreviewRoute[] = [
           { path: '/pos-admin/store-product-price', title: 'menu.storeProductPrice', accessKey: 'canManageStoreProducts' },
           { path: '/pos-admin/pricing-strategies', title: 'menu.pricingStrategies', accessKey: 'canManagePricing' },
           { path: '/pos-admin/promotions', title: 'menu.promotions', accessKey: 'canManagePromotions' },
-          { path: '/pos-admin/planograms', title: 'menu.planogram', accessKey: 'canViewPlanogram' },
         ],
       },
       {
@@ -272,31 +291,26 @@ const webMenuPreviewRoutes: WebMenuPreviewRoute[] = [
           { path: '/pos-admin/attendance-review', title: 'menu.attendanceReview', accessKey: 'canReviewAttendance' },
         ],
       },
-      {
-        path: '/pos-admin/payroll',
-        title: 'menu.attendancePayroll',
-        children: [
-          { path: '/pos-admin/attendance-payroll', title: 'menu.attendancePayroll', accessKey: 'canViewAttendanceHours' },
-          { path: '/pos-admin/payslips', title: 'menu.payslips', accessKey: 'canViewMyobPayslips' },
-          { path: '/pos-admin/myob', title: 'menu.myob', accessKey: 'canAccessMyob' },
-        ],
-      },
       { path: '/pos-admin/operation-logs', title: 'menu.operationLogs', accessKey: 'canViewEmployeeOperationLogs' },
+      // 与后端 NavigationService 一致：放在员工操作日志之后。
+      { path: '/pos-admin/store-traffic', title: 'menu.storeTraffic', accessKey: 'canViewStoreTraffic' },
       { path: '/pos-admin/seasonal-card-stats', title: 'menu.seasonalCardStats', accessKey: 'canViewSeasonalCardStats' },
       { path: '/pos-admin/sales-orders', title: 'menu.salesOrders', accessKey: 'canReadOrder' },
       { path: '/pos-admin/local-supplier-invoices', title: 'menu.localSupplierInvoices', accessKey: 'canManageLocalPurchase' },
-      { path: '/packing', title: 'menu.packing', accessKey: 'canUsePacking' },
+      { path: '/packing', title: 'menu.storePacking', accessKey: 'canUseStorePacking' },
     ],
   },
 ]
 
 /** 自带后台入口规则（见 webPortalAccess 的 ADMIN_ENTRY_RULES）的独立页面：从菜单授予时不连带授予工作台。 */
-const SELF_ENTRY_MENU_PATHS = new Set(['/pos-admin/store-cash', '/pos-admin/planograms', '/packing', '/system/pos-settings'])
+const SELF_ENTRY_MENU_PATHS = new Set(['/pos-admin/store-cash', '/pos-admin/planograms', '/packing', '/warehouse/packing', '/system/pos-settings'])
 
 const warehouseStaffVisibleMenuPaths = new Set([
   '/warehouse',
   '/warehouse/store-orders',
-  // 扫码打包：仓库员工在总仓装箱用，入口在「收银管理」组下；组里其他页面仍不对仓库员工开放。
+  // 仓库打包：仓库员工在总仓装箱用，放在仓库组里。
+  '/warehouse/packing',
+  // 分店打包：仓库员工一般没有；单独授了 StorePacking.Use 时仍在「收银管理」组下，组里其他页面不对仓库员工开放。
   '/pos-admin',
   '/packing',
 ])

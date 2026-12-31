@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { PaymentRecoveryCenterAdapter, type PaymentRecoveryOperations } from "./payment-recovery-center-adapter";
+import { PaymentRecoveryCenterAdapter, projectPaymentRecoveryRecord, type PaymentRecoveryOperations } from "./payment-recovery-center-adapter";
+import type { PaymentRecoveryCenterRecord } from "./payment-recovery-center-contract";
 
 import type { PaymentRecoveryRecord } from "./payment-recovery-types";
 const record: PaymentRecoveryRecord = {
@@ -134,4 +135,16 @@ test("Square 退款结算：刷新只带回结算中/被拒的记录；检查与
   const legacy = new PaymentRecoveryCenterAdapter(ports());
   await assert.rejects(legacy.checkRefundSettlements(), /PAYMENT_RECOVERY_PROVIDER_UNAVAILABLE/);
   await assert.rejects(legacy.acknowledgeRefundSettlementFailure({ attemptId: "s2", note: "Cash" }), /PAYMENT_RECOVERY_PROVIDER_UNAVAILABLE/);
+});
+
+test("手动刷卡移交：只有手动刷卡记录投影带 manualCard 标记，其余记录的投影形状不变", () => {
+  const base: PaymentRecoveryCenterRecord = {
+    recordId: "record-1", checkoutIntentId: "draft-1", orderGuid: "order-1", attemptId: "attempt-1",
+    storeCode: "S1", deviceCode: "D1", terminalName: null, occurredAtIso: "2026-12-02T00:00:00.000Z",
+    amountCents: 500, provider: "zeller", attemptState: "Unknown", orderState: "Draft", isParked: true,
+    status: "result-unknown", transactionReference: null, receiptReference: null,
+    terminalAmountMismatchCents: null, lines: [], events: [],
+  };
+  assert.equal("manualCard" in projectPaymentRecoveryRecord(base), false);
+  assert.equal(projectPaymentRecoveryRecord({ ...base, provider: "manual-card" }).manualCard, true);
 });

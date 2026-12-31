@@ -33,5 +33,10 @@ namespace BlazorApp.Api.Interfaces
             WpfAppReleaseUploadInitRequest request,
             CancellationToken cancellationToken = default
         );
+
+        /// <summary>
+        /// 渠道更新策略当前指向的已启用安装包（新装机下载用）；没有策略或目标版本未启用时 Data 为 null。
+        /// </summary>
+        Task<ApiResponse<WpfAppReleaseDto?>> GetPolicyTargetReleaseAsync(string? channel);
     }
 }

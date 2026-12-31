@@ -65,7 +65,29 @@
       "mismatchWithRatio": "{{ratio}}，{{text}}",
       "labelSeparator": "：",
       "thumbnailAutoHint": "上传视频时会自动从视频中截取一帧作为封面，也可以手动替换为其他地址。",
-      "thumbnailAutoFailed": "无法从视频自动生成封面，可手动填写缩略图地址。"
+      "thumbnailAutoFailed": "无法从视频自动生成封面，可手动填写缩略图地址。",
+      "deviceTarget": "投放设备",
+      "deviceTargetAll": "全部",
+      "deviceTargetModes": {
+        "all": "全部设备",
+        "system": "按设备类型",
+        "device": "指定单台"
+      },
+      "deviceSystems": {
+        "windows": "Windows 收银机",
+        "androidTablet": "安卓平板",
+        "ipad": "iPad"
+      },
+      "deviceTargetCount": "指定 {{count}} 台",
+      "deviceSystemsHint": "只在所选分店里的这类设备上播放；三种都选等于全部设备。",
+      "deviceSystemsRequired": "请至少选择一种设备类型",
+      "devicesPlaceholder": "搜索设备编号、分店、类型或备注",
+      "devicesRequired": "请至少选择一台设备",
+      "deviceUnavailable": "{{code}}（已停用）",
+      "deviceLastSeen": "最后在线 {{time}}",
+      "deviceNeverSeen": "从未在线",
+      "storesFollowDevices": "分店随所选设备自动确定，不用另选。",
+      "loadDevicesFailed": "加载设备列表失败，请重新打开弹窗再试"
     }
   }
 }

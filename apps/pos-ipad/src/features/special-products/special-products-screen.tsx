@@ -20,11 +20,13 @@ import {
   View,
 } from "react-native";
 
+import { mapSpecialProductCategoryByProduct } from "./special-product-categories-view";
 import {
   resolveSpecialProductsLocale,
   specialProductsStatusCopyKey,
   specialProductsText,
   type SpecialProductsCopyKey,
+  type SpecialProductsLocale,
 } from "./special-products-copy";
 import {
   type SpecialProductsPresenter,
@@ -47,6 +49,12 @@ import {
 import { PosPanResponderView } from "@/ui/controls/pos-pan-responder-view";
 import { PosPill } from "@/ui/controls/pos-pill";
 import { PosPressable } from "@/ui/controls/pos-pressable";
+import {
+  applyManualKeyboardKey,
+  PosManualKeyboardDock,
+  PosManualKeyboardToggle,
+  usePosManualKeyboard,
+} from "@/ui/keyboard/pos-manual-keyboard";
 import { PosPageHeader, PosScreenFrame } from "@/ui/shell/pos-screen-frame";
 import {
   createPosStyles,
@@ -154,9 +162,12 @@ export type SpecialProductsScreenPresenter = Pick<
   | "load"
   | "mark"
   | "moveTo"
+  | "moveToFront"
   | "reorder"
+  | "requestOrganize"
   | "searchCandidates"
   | "selectCategory"
+  | "setInCartOnly"
   | "setSearch"
   | "setSearchQuery"
   | "subscribe"
@@ -164,8 +175,10 @@ export type SpecialProductsScreenPresenter = Pick<
 
 /**
  * 特殊商品页：整张卡片就是加购按钮，本地列表离线也能浏览和加购。
- * 管理操作（下载、添加、排序、取消标记）只在有 Manage 权限时出现，且需要在线；
- * 其中排序与取消标记收在「整理」模式里，日常状态下卡片上没有小按钮，避免误触。
+ * 管理操作（下载、添加、排序、取消标记）在有 Manage 权限、或接了主管扫码授权时出现
+ * （没权限的收银员每次操作前请主管扫码，与 WPF 一致）；要请求服务器的
+ * （下载、添加、取消标记、移到分类、分类内排序）需要在线，「全部 / 未分类」的本机排序离线也能用。
+ * 排序与取消标记收在「整理」模式里，日常状态下卡片上没有小按钮，避免误触。
  */
 export function SpecialProductsScreen({
   onBack,
@@ -189,6 +202,8 @@ export function SpecialProductsScreen({
   const locale = resolveSpecialProductsLocale(
     i18n.resolvedLanguage ?? i18n.language,
   );
+  // 安卓平板插着扫码枪时系统不弹软键盘：页面搜索框配一个 App 内键盘。
+  const manualKeyboard = usePosManualKeyboard();
   const t: SpecialProductsTranslate = (key, values) =>
     specialProductsText(locale, key, values);
   const state = useSyncExternalStore(
@@ -201,13 +216,17 @@ export function SpecialProductsScreen({
     void presenter.load();
   }, [presenter]);
 
-  // 管理写操作的统一锁定条件：离线或正在处理上一个写操作。
+  // 要请求服务器的管理写操作的锁定条件：离线或正在处理上一个写操作。
   const managementLocked = !state.online || state.busy;
-  // 整理模式只对有管理权限的收银员生效；权限消失时自动失效，
+  // 自己有权限，或者可以请主管扫码放行：管理入口 / 加购才出现。
+  const manageAvailable = state.access.canManage || state.supervisorAvailable;
+  const addToCartAvailable =
+    state.access.canAddToCart || state.supervisorAvailable;
+  // 整理模式只在管理入口可用时生效；权限消失时自动失效，
   // 卡片不会停在「点了不加购」的状态。
-  const organizeActive = organizing && state.access.canManage;
+  const organizeActive = organizing && manageAvailable;
   const loading = state.kind === "loading";
-  // 有分类（Categories 非空）才显示分类栏与搜索框；没有任何分类时页面与分类功能上线前完全一致。
+  // 有分类（Categories 非空）才显示分类栏；搜索框不看有没有分类，一直都在（与 WPF 一致）。
   const hasCategories = state.categories.length > 0;
   const columns = specialProductsGridColumns(hasCategories);
   const searchActive = state.search.trim().length > 0;
@@ -215,8 +234,20 @@ export function SpecialProductsScreen({
   const selectedCategory = state.categories.find(
     (category) => category.categoryId === state.selectedCategoryId,
   );
-  // 搜索时视图只是「全部」的子集合，不提供排序（↑ ↓ / 拖动）；其余视图的排序规则见 presenter.reorderInView。
-  const canReorder = !searchActive;
+  // 搜索或只看「已在购物车」时视图只是「全部」的子集合，不提供排序（↑ ↓ / 移到最前 / 拖动）；
+  // 其余视图的排序规则见 presenter.reorderInView。
+  const canReorder = !searchActive && !state.inCartOnly;
+  // 选中真实分类时顺序由服务器统一，排序要在线；「全部 / 未分类」只写本机，离线也能排。
+  const reorderLocked =
+    state.busy || (hasCategories && selectedCategory !== undefined && !state.online);
+  // 整理模式的卡片要显示「在哪个分类」；日常状态用不到，不白算。
+  const categoryByProduct = useMemo(
+    () =>
+      organizeActive && hasCategories
+        ? mapSpecialProductCategoryByProduct(state.categories, state.assignments)
+        : null,
+    [hasCategories, organizeActive, state.assignments, state.categories],
+  );
   const moveTargetCategoryId = moveTarget
     ? (state.assignments.find(
         (assignment) => assignment.productCode === moveTarget.productCode,
@@ -225,7 +256,9 @@ export function SpecialProductsScreen({
 
   const sectionTitle = searchActive
     ? t("search.resultsTitle")
-    : hasCategories && state.selectedCategoryId === SPECIAL_PRODUCT_CATEGORY_UNCATEGORIZED
+    : state.inCartOnly
+      ? t("filter.inCart", { count: state.inCartCount })
+      : hasCategories && state.selectedCategoryId === SPECIAL_PRODUCT_CATEGORY_UNCATEGORIZED
       ? t("categories.uncategorized")
       : hasCategories && selectedCategory
         ? selectedCategory.name
@@ -241,6 +274,20 @@ export function SpecialProductsScreen({
   return (
     <PosScreenFrame
       active="none"
+      footer={
+        manualKeyboard.visible && !addModalVisible ? (
+          <PosManualKeyboardDock
+            locale={locale}
+            onClose={manualKeyboard.close}
+            onEditKey={(key) =>
+              presenter.setSearch(
+                applyManualKeyboardKey(presenter.getState().search, key),
+              )
+            }
+            testID="special-products-manual-keyboard"
+          />
+        ) : null
+      }
       header={
         <PosPageHeader
           actions={
@@ -254,7 +301,7 @@ export function SpecialProductsScreen({
                 testID="special-products-refresh-local"
                 tone="quiet"
               />
-              {state.access.canManage ? (
+              {manageAvailable ? (
                 <>
                   <PosButton
                     disabled={managementLocked}
@@ -281,14 +328,32 @@ export function SpecialProductsScreen({
                     tone="quiet"
                   />
                   <PosButton
-                    // 进入整理与其他管理操作同条件（在线且空闲）；
-                    // 退出整理任何时候都允许，掉线后也能回到可加购的日常状态。
-                    disabled={!organizeActive && managementLocked}
+                    // 离线也能进入整理（本机排序不需要在线），只在处理上一个写操作时不让进；
+                    // 退出整理任何时候都允许，随时能回到可加购的日常状态。
+                    disabled={!organizeActive && state.busy}
                     icon={organizeActive ? "check" : "sort-variant"}
                     label={
                       organizeActive ? t("organize.done") : t("organize.start")
                     }
-                    onPress={() => setOrganizing(!organizeActive)}
+                    onPress={() => {
+                      if (organizeActive) {
+                        setOrganizing(false);
+                        return;
+                      }
+                      const enter = () => {
+                        // 「已在购物车」视图不能排序，进入整理时先关掉它，直接看到当前分类。
+                        presenter.setInCartOnly(false);
+                        setOrganizing(true);
+                      };
+                      if (state.access.canManage) {
+                        enter();
+                        return;
+                      }
+                      // 没有管理权限：先请主管扫码，通过才进入整理（与 WPF 一致）。
+                      void presenter.requestOrganize().then((granted) => {
+                        if (granted) enter();
+                      });
+                    }}
                     size="medium"
                     testID="special-products-organize"
                     tone={organizeActive ? "primary" : "secondary"}
@@ -313,7 +378,7 @@ export function SpecialProductsScreen({
             counts={state.categoryCounts}
             onSelect={(selection) => presenter.selectCategory(selection)}
             selectedCategoryId={state.selectedCategoryId}
-            showMaintainHint={state.access.canManage}
+            showMaintainHint={manageAvailable}
             t={t}
           />
         ) : null}
@@ -332,13 +397,41 @@ export function SpecialProductsScreen({
             <StatusBanner statusCode={state.statusCode} t={t} />
           ) : null}
 
-          {hasCategories ? (
-            <SpecialProductsSearchBox
-              onChange={(text) => presenter.setSearch(text)}
-              t={t}
-              totalCount={state.categoryCounts.all}
-              value={state.search}
-            />
+          {state.access.canView ? (
+            <View style={styles.filterRow}>
+              <View style={styles.filterRowSearch}>
+                <SpecialProductsSearchBox
+                  keyboardActive={manualKeyboard.visible}
+                  keyboardToggle={
+                    manualKeyboard.supported ? (
+                      <PosManualKeyboardToggle
+                        active={manualKeyboard.visible}
+                        locale={locale}
+                        onPress={manualKeyboard.toggle}
+                        testID="special-products-filter-keyboard"
+                      />
+                    ) : null
+                  }
+                  onChange={(text) => presenter.setSearch(text)}
+                  t={t}
+                  totalCount={state.categoryCounts.all}
+                  value={state.search}
+                />
+              </View>
+              {/* 购物车里有特殊商品时才出现；整理模式下不提供（该视图不能排序）。 */}
+              {state.inCartCount > 0 && !organizeActive ? (
+                <PosButton
+                  accessibilityState={{ selected: state.inCartOnly }}
+                  icon="cart-outline"
+                  label={t("filter.inCart", { count: state.inCartCount })}
+                  onPress={() => presenter.setInCartOnly(!state.inCartOnly)}
+                  size="medium"
+                  sound="navigate"
+                  testID="special-products-filter-in-cart"
+                  tone={state.inCartOnly ? "primary" : "secondary"}
+                />
+              ) : null}
+            </View>
           ) : null}
 
           {organizeActive ? (
@@ -377,7 +470,7 @@ export function SpecialProductsScreen({
                   testID="special-products-loading"
                 />
               ) : null}
-              {state.access.canAddToCart && visibleItems.length > 0 ? (
+              {addToCartAvailable && visibleItems.length > 0 ? (
                 <Text numberOfLines={1} style={styles.sectionHint}>
                   {t("catalog.tapHint")}
                 </Text>
@@ -408,6 +501,7 @@ export function SpecialProductsScreen({
           ) : null}
           {state.items.length > 0 && visibleItems.length === 0 ? (
             // 有商品但当前视图为空：搜索没有命中，或分类里还没放商品。
+            // （只看「已在购物车」且没搜索时不会为空：购物车里没有特殊商品时筛选自动失效。）
             <EmptyState
               icon={searchActive ? "magnify" : "folder-outline"}
               message={
@@ -427,11 +521,18 @@ export function SpecialProductsScreen({
               numColumns={columns}
               renderItem={({ item, index }) => (
                 <SpecialProductCard
-                  canAddToCart={state.access.canAddToCart}
+                  canAddToCart={addToCartAvailable}
                   // 长按拖动排序只在整理状态下启用，日常状态长按不会抬起卡片。
-                  canDrag={organizeActive && !managementLocked && canReorder}
+                  canDrag={organizeActive && !reorderLocked && canReorder}
                   canMoveToCategory={hasCategories}
-                  canReorder={canReorder}
+                  canReorder={canReorder && !reorderLocked}
+                  cartQuantity={state.cartQuantities.get(item.productCode) ?? 0}
+                  categoryName={
+                    categoryByProduct
+                      ? (categoryByProduct.get(item.productCode)?.name ??
+                        t("categories.uncategorized"))
+                      : null
+                  }
                   cellHeight={cellHeight}
                   columns={columns}
                   disabled={state.busy}
@@ -480,9 +581,11 @@ export function SpecialProductsScreen({
                   }}
                   onMoveDown={() => void presenter.reorder(item.productCode, 1)}
                   onMoveToCategory={() => setMoveTarget(item)}
+                  onMoveToFront={() => void presenter.moveToFront(item.productCode)}
                   onMoveUp={() => void presenter.reorder(item.productCode, -1)}
                   onRemove={() => void presenter.mark(item.productCode, false)}
                   organizing={organizeActive}
+                  showPosition={canReorder}
                   t={t}
                 />
               )}
@@ -493,10 +596,11 @@ export function SpecialProductsScreen({
         </View>
       </View>
 
-      {state.access.canManage ? (
+      {manageAvailable ? (
         <SpecialProductsAddModal
           busy={state.busy}
           candidates={state.candidates}
+          locale={locale}
           onAdd={(productCode) => {
             // 关闭弹窗后由页面状态横幅呈现 mark 结果
             setAddModalVisible(false);
@@ -511,7 +615,7 @@ export function SpecialProductsScreen({
           visible={addModalVisible}
         />
       ) : null}
-      {state.access.canManage && moveTarget ? (
+      {manageAvailable && moveTarget ? (
         <SpecialProductCategoryMoveSheet
           categories={state.categories}
           currentCategoryId={moveTargetCategoryId}
@@ -575,6 +679,7 @@ export function SpecialProductsUnavailableScreen({
 function SpecialProductsAddModal({
   busy,
   candidates,
+  locale,
   onAdd,
   onClose,
   onQueryChange,
@@ -586,6 +691,7 @@ function SpecialProductsAddModal({
 }: Readonly<{
   busy: boolean;
   candidates: readonly SpecialProductItem[];
+  locale: SpecialProductsLocale;
   onAdd(productCode: string): void;
   onClose(): void;
   onQueryChange(query: string): void;
@@ -596,6 +702,12 @@ function SpecialProductsAddModal({
   visible: boolean;
 }>) {
   usePosThemeVersion();
+  // 弹窗在独立窗口里，页面上的键盘面板够不着：弹窗自带一套 App 内键盘，改的是候选商品搜索词。
+  const manualKeyboard = usePosManualKeyboard();
+  const manualKeyboardClose = manualKeyboard.close;
+  useEffect(() => {
+    if (!visible) manualKeyboardClose();
+  }, [manualKeyboardClose, visible]);
   return (
     <Modal
       animationType="fade"
@@ -621,7 +733,10 @@ function SpecialProductsAddModal({
         <PosKeyboardAwareScrollView
           contentContainerStyle={styles.modalPanelContent}
           keyboardShouldPersistTaps="handled"
-          style={styles.modalPanel}
+          style={[
+            styles.modalPanel,
+            manualKeyboard.visible && styles.modalPanelShrink,
+          ]}
           testID="special-products-add-modal-scroll"
         >
           <View style={styles.modalHeader}>
@@ -651,10 +766,19 @@ function SpecialProductsAddModal({
               placeholder={t("management.searchPlaceholder")}
               placeholderTextColor={posColors.placeholder}
               selectionColor={posColors.accent}
+              showSoftInputOnFocus={!manualKeyboard.visible}
               style={styles.searchInput}
               testID="special-products-search-input"
               value={query}
             />
+            {manualKeyboard.supported ? (
+              <PosManualKeyboardToggle
+                active={manualKeyboard.visible}
+                locale={locale}
+                onPress={manualKeyboard.toggle}
+                testID="special-products-search-keyboard"
+              />
+            ) : null}
             <PosButton
               disabled={busy || searching}
               icon="magnify"
@@ -718,6 +842,21 @@ function SpecialProductsAddModal({
             </View>
           )}
         </PosKeyboardAwareScrollView>
+        {manualKeyboard.visible ? (
+          <PosManualKeyboardDock
+            bleed={24}
+            disabled={busy}
+            locale={locale}
+            onClose={manualKeyboard.close}
+            onEditKey={(key) => onQueryChange(applyManualKeyboardKey(query, key))}
+            onSubmit={() => {
+              manualKeyboard.close();
+              onSearch();
+            }}
+            submitLabel={t("management.search")}
+            testID="special-products-add-manual-keyboard"
+          />
+        ) : null}
       </View>
     </Modal>
   );
@@ -728,6 +867,8 @@ function SpecialProductCard({
   canDrag,
   canMoveToCategory,
   canReorder,
+  cartQuantity,
+  categoryName,
   cellHeight,
   columns,
   disabled,
@@ -744,17 +885,23 @@ function SpecialProductCard({
   onMeasureCell,
   onMoveDown,
   onMoveToCategory,
+  onMoveToFront,
   onMoveUp,
   onRemove,
   organizing,
+  showPosition,
   t,
 }: Readonly<{
   canAddToCart: boolean;
   canDrag: boolean;
   /** 有分类时，整理状态下卡片多一个「移到分类」按钮。 */
   canMoveToCategory: boolean;
-  /** false（例如搜索中）时 ↑ ↓ 禁用。 */
+  /** false（搜索中 / 只看已在购物车 / 分类内排序但离线 / 处理中）时 ↑ ↓ 和「移到最前」禁用。 */
   canReorder: boolean;
+  /** 这个商品在购物车里的数量（销售行）；0 = 不在购物车，不显示角标。 */
+  cartQuantity: number;
+  /** 整理模式下显示的所在分类名；没有分类功能（或不在整理模式）时为 null。 */
+  categoryName: string | null;
   cellHeight: number;
   /** 当前网格列数：决定卡片宽度（5 列 19.2% / 4 列 24%）。 */
   columns: number;
@@ -787,14 +934,29 @@ function SpecialProductCard({
   onMeasureCell(width: number, height: number): void;
   onMoveDown(): void;
   onMoveToCategory(): void;
+  onMoveToFront(): void;
   onMoveUp(): void;
   onRemove(): void;
-  /** 整理状态：显示 ↑ / ↓ / 取消标记，点卡片不加购，只保留长按拖动。 */
+  /** 整理状态：显示移到最前 / ↑ / ↓ / 取消标记，点卡片不加购，只保留长按拖动。 */
   organizing: boolean;
+  /** 搜索 / 筛选视图里「第 N 位」只是结果里的序号，没有意义：false 时只显示分类名。 */
+  showPosition: boolean;
   t: SpecialProductsTranslate;
 }>) {
   usePosThemeVersion();
+  // 整理模式下的「第 N 位 · 分类」（WPF 编辑时的同名信息）。
+  const placement = showPosition
+    ? categoryName === null
+      ? t("row.placement", { position: index + 1 })
+      : t("row.placementInCategory", {
+          category: categoryName,
+          position: index + 1,
+        })
+    : categoryName;
+  // 取消标记、移到分类都要请求服务器：离线或处理中禁用。排序是否可用由 canReorder 决定
+  // （「全部 / 未分类」只写本机，离线也能排）。
   const managementDisabled = disabled || !online;
+  const reorderDisabled = disabled || !canReorder;
   const addable = canAddToCart && !disabled;
   const dragActive = drag?.code === item.productCode;
   // 日常状态下卡片是加购按钮；整理状态下它只承接长按拖动，
@@ -881,6 +1043,26 @@ function SpecialProductCard({
           placeholder={item.displayName.slice(0, 1).toUpperCase()}
           testID={`special-product-card-image-${item.productCode}`}
         />
+        {cartQuantity > 0 ? (
+          // 已在购物车的数量角标（与 WPF 卡片一致）：压在图片右上角，不占卡片高度。
+          <View
+            accessibilityLabel={t("row.inCart", {
+              quantity: formatCartQuantity(cartQuantity),
+            })}
+            style={styles.productCardCartBadge}
+            testID={`special-product-card-cart-${item.productCode}`}
+          >
+            <MaterialCommunityIcons
+              accessible={false}
+              color={posColors.onAccent}
+              name="cart"
+              size={14}
+            />
+            <Text style={styles.productCardCartBadgeText}>
+              {`×${formatCartQuantity(cartQuantity)}`}
+            </Text>
+          </View>
+        ) : null}
         <View style={styles.productCardBody}>
           <Text numberOfLines={2} style={styles.productCardName}>
             {item.displayName}
@@ -900,9 +1082,30 @@ function SpecialProductCard({
       </PosPressable>
       {organizing ? (
         <View style={styles.productCardActions}>
+          {placement !== null ? (
+            <Text
+              numberOfLines={1}
+              style={styles.productCardPlacement}
+              testID={`special-product-card-placement-${item.productCode}`}
+            >
+              {placement}
+            </Text>
+          ) : null}
+          {/* 第一行只放排序：移到最前 / 上移 / 下移，三键等宽。 */}
           <View style={styles.productCardActionRow}>
             <PosButton
-              disabled={managementDisabled || !canReorder || index === 0}
+              disabled={reorderDisabled || index === 0}
+              icon="arrow-collapse-up"
+              label={t("row.moveToFront")}
+              onPress={onMoveToFront}
+              // 只显示图标：四个字放不进 1/3 卡片宽度；label 仍是读屏文案。
+              renderLabel={() => null}
+              size="small"
+              style={styles.manageArrow}
+              testID={`special-products-move-front-${item.productCode}`}
+            />
+            <PosButton
+              disabled={reorderDisabled || index === 0}
               label="↑"
               labelStyle={styles.manageArrowLabel}
               onPress={onMoveUp}
@@ -911,7 +1114,7 @@ function SpecialProductCard({
               testID={`special-products-move-up-${item.productCode}`}
             />
             <PosButton
-              disabled={managementDisabled || !canReorder || index === itemCount - 1}
+              disabled={reorderDisabled || index === itemCount - 1}
               label="↓"
               labelStyle={styles.manageArrowLabel}
               onPress={onMoveDown}
@@ -919,6 +1122,9 @@ function SpecialProductCard({
               style={styles.manageArrow}
               testID={`special-products-move-down-${item.productCode}`}
             />
+          </View>
+          {/* 第二行放「这个商品归哪」：取消标记，有分类时再加移到分类。 */}
+          <View style={styles.productCardActionRow}>
             <PosButton
               disabled={managementDisabled}
               label={t("row.remove")}
@@ -926,22 +1132,24 @@ function SpecialProductCard({
               onPress={onRemove}
               size="small"
               sound="danger"
-              style={styles.manageRemove}
+              style={canMoveToCategory ? styles.manageRemove : styles.manageFill}
               testID={`special-products-remove-${item.productCode}`}
               tone="danger"
             />
+            {canMoveToCategory ? (
+              <PosButton
+                disabled={managementDisabled}
+                icon="folder-move-outline"
+                label={t("row.moveToCategory")}
+                labelStyle={styles.manageRemoveLabel}
+                onPress={onMoveToCategory}
+                size="small"
+                style={styles.manageFill}
+                testID={`special-products-move-category-${item.productCode}`}
+                tone="secondary"
+              />
+            ) : null}
           </View>
-          {canMoveToCategory ? (
-            <PosButton
-              disabled={managementDisabled}
-              icon="folder-move-outline"
-              label={t("row.moveToCategory")}
-              onPress={onMoveToCategory}
-              size="small"
-              testID={`special-products-move-category-${item.productCode}`}
-              tone="secondary"
-            />
-          ) : null}
         </View>
       ) : null}
     </PosPanResponderView>
@@ -1104,11 +1312,17 @@ function SpecialProductCategoryRow({
  * 不会被键盘遮挡，容器只是满足统一的键盘避让约定。
  */
 function SpecialProductsSearchBox({
+  keyboardActive = false,
+  keyboardToggle = null,
   onChange,
   t,
   totalCount,
   value,
 }: Readonly<{
+  /** App 内键盘正对着这个框：不再让系统输入法一起弹出。 */
+  keyboardActive?: boolean;
+  /** 输入框右侧的键盘图标键（仅安卓平板传入）。 */
+  keyboardToggle?: ReactNode;
   onChange(text: string): void;
   t: SpecialProductsTranslate;
   totalCount: number;
@@ -1137,10 +1351,12 @@ function SpecialProductsSearchBox({
           placeholderTextColor={posColors.placeholder}
           returnKeyType="search"
           selectionColor={posColors.accent}
+          showSoftInputOnFocus={!keyboardActive}
           style={styles.filterInput}
           testID="special-products-filter-input"
           value={value}
         />
+        {keyboardToggle}
         {value.length > 0 ? (
           <PosPressable
             accessibilityLabel={t("search.clear")}
@@ -1475,6 +1691,13 @@ function EmptyState({
   );
 }
 
+/** 购物车数量：整数直接显示，称重等小数最多保留 3 位并去掉末尾的 0。 */
+function formatCartQuantity(quantity: number): string {
+  return Number.isInteger(quantity)
+    ? String(quantity)
+    : String(Number(quantity.toFixed(3)));
+}
+
 function formatAud(cents: number): string {
   return `$${(cents / 100).toFixed(2)}`;
 }
@@ -1586,6 +1809,16 @@ const styles = createPosStyles((colors) => ({
     lineHeight: 17,
   },
   // 仅承载搜索框的不可滚动容器：不抢占主区的伸缩空间。
+  // 筛选行：搜索框占满剩余宽度，右侧是「已在购物车」标签（有才显示）。
+  filterRow: {
+    alignItems: "center",
+    flexDirection: "row",
+    gap: 10,
+  },
+  filterRowSearch: {
+    flex: 1,
+    minWidth: 0,
+  },
   filterScroll: {
     flexGrow: 0,
     flexShrink: 0,
@@ -1840,17 +2073,47 @@ const styles = createPosStyles((colors) => ({
     flexDirection: "row",
     gap: 6,
   },
-  // 上下移动键固定窄宽，「Remove」独占剩余宽度：均分时英文的 Remove 被挤成 Remov / e。
+  productCardPlacement: {
+    color: colors.mutedInk,
+    fontSize: 12.5,
+    fontVariant: ["tabular-nums"],
+    fontWeight: "800",
+  },
+  productCardCartBadge: {
+    alignItems: "center",
+    backgroundColor: colors.accent,
+    borderRadius: posRadius.small,
+    flexDirection: "row",
+    gap: 3,
+    paddingHorizontal: 7,
+    paddingVertical: 3,
+    position: "absolute",
+    right: 6,
+    top: 6,
+  },
+  productCardCartBadgeText: {
+    color: colors.onAccent,
+    fontSize: 13,
+    fontVariant: ["tabular-nums"],
+    fontWeight: "900",
+  },
+  // 排序三键（移到最前 / ↑ / ↓）等分一行。
   manageArrow: {
-    flexGrow: 0,
-    flexShrink: 0,
-    width: 48,
+    flex: 1,
     paddingHorizontal: 0,
   },
   manageArrowLabel: {
     fontSize: 22,
   },
+  // 与「移到分类」同一行时「取消标记」只占文字所需的宽度：
+  // 均分的话英文的 Set category 会被挤成两行，Remove 也会被劈成 Remov / e。
   manageRemove: {
+    flexGrow: 0,
+    flexShrink: 0,
+    minWidth: 76,
+    paddingHorizontal: 6,
+  },
+  manageFill: {
     flex: 1,
     paddingHorizontal: 4,
   },
@@ -1959,6 +2222,7 @@ const styles = createPosStyles((colors) => ({
   modalPanelContent: {
     padding: 18,
   },
+  modalPanelShrink: { flexShrink: 1 },
   modalHeader: {
     alignItems: "center",
     flexDirection: "row",

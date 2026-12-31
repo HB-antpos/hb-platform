@@ -1,6 +1,8 @@
+import { fillCopyTemplate } from "@/i18n/device-noun";
+
 export const localHistoryEnglishCopy = {
   "title": "Local sales history",
-  "subtitle": "Orders stored securely on this iPad, available offline.",
+  "subtitle": "Orders stored securely on this {{device}}, available offline.",
   "action.back": "Back to sales",
   "action.refresh": "Refresh",
   "action.refreshing": "Refreshing…",
@@ -19,7 +21,7 @@ export const localHistoryEnglishCopy = {
   "filters.quickYesterday": "Yesterday",
   "filters.quickLast7Days": "Last 7 days",
   "filters.invalidQuery": "The history filters could not be applied.",
-  "list.title": "Orders on this iPad",
+  "list.title": "Orders on this device",
   "list.sequence": "Local #{{sequence}}",
   "list.items": "{{count}} lines",
   "list.itemsOne": "{{count}} line",
@@ -62,7 +64,7 @@ export type LocalHistoryCopyKey = keyof typeof localHistoryEnglishCopy;
 
 const localHistoryChineseCopy = {
   "title": "本机销售历史",
-  "subtitle": "安全保存在此 iPad 上的订单，离线也可查看。",
+  "subtitle": "安全保存在此 {{device}} 上的订单，离线也可查看。",
   "action.back": "返回收银",
   "action.refresh": "刷新",
   "action.refreshing": "刷新中…",
@@ -137,10 +139,5 @@ export function localHistoryText(
   key: LocalHistoryCopyKey,
   values?: Readonly<Record<string, string | number>>,
 ): string {
-  const template = copy[locale][key];
-  if (!values) return template;
-  return template.replace(/\{\{(\w+)\}\}/gu, (placeholder, name: string) => {
-    const value = values[name];
-    return value === undefined ? placeholder : String(value);
-  });
+  return fillCopyTemplate(copy[locale][key], locale, values);
 }

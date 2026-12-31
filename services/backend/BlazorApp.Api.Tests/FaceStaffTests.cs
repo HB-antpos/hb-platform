@@ -230,6 +230,38 @@ public sealed class FaceStaffTests : IDisposable
     }
 
     [Fact]
+    public async Task 从抓拍登记_没有登记时一张即可建档_之后逐张追加到5张为止()
+    {
+        var consent = await NewConsentAsync("u-q");
+        var request = new FaceCaptureEnrollmentRequest { UserGuid = "u-q", ConsentId = consent.ConsentId };
+        var face = _h.PhotoSet(1)[0];
+
+        var first = await _h.Staff.EnrollFromCaptureAsync(request, face, _actor);
+        var last = first;
+        for (var i = 0; i < 4; i++)
+        {
+            last = await _h.Staff.EnrollFromCaptureAsync(request with { ConsentId = null }, face, _actor);
+        }
+
+        var full = await Assert.ThrowsAsync<FaceMatchException>(
+            () => _h.Staff.EnrollFromCaptureAsync(request, face, _actor));
+
+        Assert.Equal(1, first.PhotoCount);
+        Assert.Equal(5, last.PhotoCount);
+        Assert.Equal(first.EnrollmentId, last.EnrollmentId);
+        Assert.Equal("FACE_MATCH_ENROLLMENT_FULL", full.Code);
+    }
+
+    [Fact]
+    public async Task 从抓拍登记_没有同意记录不能建档()
+    {
+        var ex = await Assert.ThrowsAsync<FaceMatchException>(
+            () => _h.Staff.EnrollFromCaptureAsync(new FaceCaptureEnrollmentRequest { UserGuid = "u-q" }, _h.PhotoSet(1)[0], _actor));
+
+        Assert.Equal(400, ex.StatusCode);
+    }
+
+    [Fact]
     public async Task 功能未开启或私有桶未配置_登记返回503_什么都不做()
     {
         var consent = await NewConsentAsync("u-q");

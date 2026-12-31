@@ -7,7 +7,9 @@ import {
   type ProductionSettingsCompositionInput,
 } from "./production-settings-composition";
 
+import type { AuditEventDraft } from "@/core/contracts";
 import type { ReceiptPrinterSettings } from "@/core/db/pos-settings-repository";
+import { ScanRepeatWindowSetting } from "@/core/peripherals/scanner/scan-repeat-window-setting";
 import { allocateProducerSessionRevision } from "@/features/customer-display/customer-display-publisher";
 import { PricingCart } from "@/features/sales/domain";
 import { ActivePricingCartSession } from "@/features/sales/runtime";
@@ -630,6 +632,84 @@ test("打印机扫描仅把 trim 后精确匹配 printer001 的设备标记为 p
   ]);
 });
 
+test("安卓原生层的 usb: 标识在设置页标为 USB，并排在蓝牙设备前面", async () => {
+  const runtime = createProductionSettingsComposition(
+    dependencies({
+      printer: {
+        getStatus: async () => "ready",
+        scan: async () => [
+          { id: "ble:AA:BB:CC:DD:EE:FF", name: "Alpha BLE", rssi: -60 },
+          { id: "usb:0FE6-811E", name: "Printer POS-80", rssi: null },
+        ],
+        connect: async () => undefined,
+        disconnect: async () => undefined,
+        print: async () => ({ status: "printed", errorCode: null }),
+        subscribe: () => () => undefined,
+        open: async () => ({ status: "completed", errorCode: null }),
+      },
+    }),
+  );
+  const presenter = runtime.createPresenter();
+  await presenter.load();
+
+  await presenter.scanPrinters();
+
+  assert.deepEqual(presenter.getState().printerDevices, [
+    {
+      id: "usb:0FE6-811E",
+      name: "Printer POS-80",
+      transport: "usb",
+      preferred: false,
+    },
+    {
+      id: "ble:AA:BB:CC:DD:EE:FF",
+      name: "Alpha BLE",
+      transport: "bluetooth-le",
+      preferred: false,
+    },
+  ]);
+});
+
+test("安卓原生层的 spp: 标识标为经典蓝牙并带配对状态，推荐标只给低功耗蓝牙", async () => {
+  const runtime = createProductionSettingsComposition(
+    dependencies({
+      printer: {
+        getStatus: async () => "ready",
+        // 双模打印机同名出现两条；原生对经典蓝牙附带 bonded。
+        scan: async () => [
+          { id: "spp:AA:BB:CC:DD:EE:FF", name: "printer001", rssi: null, bonded: false },
+          { id: "ble:AA:BB:CC:DD:EE:FF", name: "printer001", rssi: -50, bonded: null },
+        ],
+        connect: async () => undefined,
+        disconnect: async () => undefined,
+        print: async () => ({ status: "printed", errorCode: null }),
+        subscribe: () => () => undefined,
+        open: async () => ({ status: "completed", errorCode: null }),
+      },
+    }),
+  );
+  const presenter = runtime.createPresenter();
+  await presenter.load();
+
+  await presenter.scanPrinters();
+
+  assert.deepEqual(presenter.getState().printerDevices, [
+    {
+      id: "ble:AA:BB:CC:DD:EE:FF",
+      name: "printer001",
+      transport: "bluetooth-le",
+      preferred: true,
+    },
+    {
+      id: "spp:AA:BB:CC:DD:EE:FF",
+      name: "printer001",
+      transport: "bluetooth-classic",
+      preferred: false,
+      paired: false,
+    },
+  ]);
+});
+
 test("扫描结果中个别设备名/ID 异常时逐条容错：清洗名称、跳过坏 ID，并上报统计", async () => {
   const issues: unknown[] = [];
   const runtime = createProductionSettingsComposition(
@@ -990,6 +1070,201 @@ test("设置页钱箱测试先保存 draft，再只调用受控动作且不直�
   assert.equal(presenter.getState().statusCode, "cash-drawer-test-passed");
 });
 
+test("保存打印机设置写一条 POS_SETTING_CHANGE（只记改了什么，不记门店资料原文）；未改动的保存不记；审计写失败不影响保存", async () => {
+  const appended: AuditEventDraft[] = [];
+  let failAudit = false;
+  let settings: ReceiptPrinterSettings = {
+    printEnabled: true,
+    drawerEnabled: false,
+    peripheralId: "printer-saved" as string | null,
+    paper: "80mm" as const,
+    locale: "en" as const,
+    brandName: "",
+    storeName: "Store One",
+    address: "",
+    phone: "",
+    abn: "",
+    returnPolicy: "",
+    voucherTerms: "",
+    installmentTerms: "",
+    profileStoreCode: "S1",
+    profileVersion: 0,
+    profileAckedVersion: 0,
+  };
+  let id = 0;
+  const runtime = createProductionSettingsComposition(
+    dependencies({
+      createId: () => `7a1b2c3d-0000-4000-8000-00000000000${++id}`,
+      systemAudit: {
+        nowIso: () => NOW,
+        append: async (events) => {
+          if (failAudit) throw new Error("AUDIT_SCOPE_REQUIRED");
+          appended.push(...events);
+        },
+      },
+      receiptSettings: {
+        get: async () => settings,
+        save: async (input) => {
+          settings = input;
+        },
+      },
+      cashDrawerTest: {
+        execute: async () => ({ state: "Completed", errorCode: null }),
+      },
+    }),
+  );
+  const presenter = runtime.createPresenter();
+  await presenter.load();
+  presenter.setPrinterPeripheralId("printer-current");
+  presenter.setDrawerEnabled(true);
+  await presenter.testCashDrawer();
+
+  assert.equal(appended.length, 1);
+  assert.equal(appended[0]?.eventType, "POS_SETTING_CHANGE");
+  assert.equal(appended[0]?.orderGuid, null);
+  assert.equal(appended[0]?.payload.reasonCode, "PRINTER");
+  assert.equal(appended[0]?.payload.action, "save-printer");
+  assert.equal(appended[0]?.payload.outcome, "Succeeded");
+  assert.equal(
+    appended[0]?.payload.safeMessage,
+    "drawerEnabled=false->true; printer=changed",
+  );
+  assert.equal(typeof appended[0]?.payload.requestingCashierId, "string");
+
+  // 草稿未改动时（测试钱箱前的原样保存）不记。
+  await presenter.testCashDrawer();
+  assert.equal(appended.length, 1);
+
+  // 审计写失败不影响保存结果。
+  failAudit = true;
+  presenter.setDrawerEnabled(false);
+  await presenter.testCashDrawer();
+  assert.equal(settings.drawerEnabled, false);
+  assert.equal(appended.length, 1);
+});
+
+test("Square 直连开关：经保护保存并写 POS_SETTING_CHANGE，摘要里没有令牌；存不进去记 Failed", async () => {
+  const appended: AuditEventDraft[] = [];
+  const events: string[] = [];
+  let failSave = false;
+  let enabled = false;
+  let id = 0;
+  const runtime = createProductionSettingsComposition(
+    dependencies({
+      createId: () => `7a1b2c3d-0000-4000-8000-00000000000${++id}`,
+      systemAudit: {
+        nowIso: () => NOW,
+        append: async (drafts) => { appended.push(...drafts); },
+      },
+      squareDirect: {
+        load: async () => ({
+          supported: true,
+          enabled,
+          serverState: "enabled",
+          serverCheckedAtIso: NOW,
+          credentialValidUntilIso: null,
+          pendingCount: 0,
+          pendingClaimCount: 0,
+        }),
+        subscribe: () => () => undefined,
+        setEnabled: async (next) => {
+          if (failSave) throw new Error("disk full");
+          enabled = next;
+          events.push(`set:${String(next)}`);
+        },
+        refresh: async () => {
+          events.push("refresh");
+          return { outcome: "refreshed", code: null };
+        },
+        settlePending: async () => undefined,
+      },
+    }),
+  );
+  const presenter = runtime.createPresenter();
+  await presenter.load();
+  await presenter.setSquareDirectEnabled(true);
+  assert.deepEqual(events, ["set:true", "refresh"]);
+  assert.equal(presenter.getState().squareDirect?.enabled, true);
+  assert.equal(appended.length, 1);
+  assert.equal(appended[0]?.eventType, "POS_SETTING_CHANGE");
+  assert.equal(appended[0]?.payload.reasonCode, "PAYMENT_TERMINAL");
+  assert.equal(appended[0]?.payload.action, "save-square-direct");
+  assert.equal(appended[0]?.payload.outcome, "Succeeded");
+  assert.equal(appended[0]?.payload.safeMessage, "squareDirect=false->true");
+
+  failSave = true;
+  await presenter.setSquareDirectEnabled(false);
+  assert.equal(presenter.getState().statusCode, "payment-settings-save-failed");
+  assert.equal(presenter.getState().squareDirect?.enabled, true);
+  assert.equal(appended[1]?.payload.outcome, "Failed");
+  presenter.destroy();
+});
+
+test("扫码枪重复读码过滤保存写一条 POS_SETTING_CHANGE（分区 SCANNER，旧值->新值）；未改动不记；落库失败记 Failed；审计写失败不影响保存", async () => {
+  const appended: AuditEventDraft[] = [];
+  const uploads: boolean[] = [];
+  let failAudit = false;
+  let failSave = false;
+  let stored: number | null = null;
+  const scanRepeatWindow = new ScanRepeatWindowSetting({
+    load: async () => stored,
+    save: async (value) => {
+      if (failSave) throw Object.assign(new Error("disk full"), { code: "SQLITE_FULL" });
+      stored = value;
+    },
+  });
+  let id = 0;
+  createProductionSettingsComposition(
+    dependencies({
+      createId: () => `7a1b2c3d-0000-4000-8000-00000000001${++id}`,
+      scanRepeatWindow,
+      systemAudit: {
+        nowIso: () => NOW,
+        append: async (events, options) => {
+          if (failAudit) throw new Error("AUDIT_SCOPE_REQUIRED");
+          appended.push(...events);
+          uploads.push(options.requestUpload);
+        },
+      },
+    }),
+  );
+
+  assert.equal(await scanRepeatWindow.set(800), 800);
+  assert.equal(appended.length, 1);
+  assert.equal(appended[0]?.eventType, "POS_SETTING_CHANGE");
+  assert.equal(appended[0]?.orderGuid, null);
+  assert.equal(appended[0]?.payload.reasonCode, "SCANNER");
+  assert.equal(appended[0]?.payload.action, "save-scan-repeat-window");
+  assert.equal(appended[0]?.payload.outcome, "Succeeded");
+  assert.equal(appended[0]?.payload.result, "saved");
+  assert.equal(appended[0]?.payload.safeMessage, "repeatWindowMs=600->800");
+  assert.equal(typeof appended[0]?.payload.requestingCashierId, "string");
+  assert.deepEqual(uploads, [true], "设置变更审计要唤醒上传");
+
+  // 值没变（规整后同为 800）：不落库也不记。
+  await scanRepeatWindow.set(790);
+  assert.equal(appended.length, 1);
+
+  // 落库失败：记 Failed，摘要带异常类型与错误码；原异常照常抛给界面。
+  failSave = true;
+  await assert.rejects(scanRepeatWindow.set(300), /disk full/);
+  assert.equal(scanRepeatWindow.currentMs, 800);
+  assert.equal(appended.length, 2);
+  assert.equal(appended[1]?.payload.outcome, "Failed");
+  assert.equal(appended[1]?.payload.result, "failed");
+  assert.match(
+    String(appended[1]?.payload.safeMessage),
+    /^repeatWindowMs=800->300; .*SQLITE_FULL/,
+  );
+
+  // 审计写失败不影响保存结果。
+  failSave = false;
+  failAudit = true;
+  assert.equal(await scanRepeatWindow.set(300), 300);
+  assert.equal(stored, 300);
+  assert.equal(appended.length, 2);
+});
+
 test("受控钱箱测试将未知与恢复冲突保留为 unknown，且绝不自动重放", async () => {
   for (const state of ["Unknown", "Ambiguous", "recovery-required"] as const) {
     let calls = 0;
@@ -1087,6 +1362,55 @@ test("清除打印机只持久化 null，不绕过 fulfilment hardware tail 主�
   assert.equal(settings.peripheralId, null);
   assert.equal(presenter.getState().printer.peripheralId, null);
   assert.equal(presenter.getState().statusCode, "printer-cleared");
+});
+
+test("钱箱开着时清除打印机会一并关掉钱箱，满足本机存储「有钱箱必有打印机」的约束", async () => {
+  let settings: ReceiptPrinterSettings = {
+    printEnabled: true,
+    // 连接打印机后钱箱默认就是开的，这正是门店的常态。
+    drawerEnabled: true,
+    peripheralId: "ble:28:D4:1E:51:50:C5" as string | null,
+    paper: "80mm" as const,
+    locale: "en" as const,
+    brandName: "",
+    storeName: "Store One",
+    address: "",
+    phone: "",
+    abn: "",
+    returnPolicy: "",
+    voucherTerms: "",
+    installmentTerms: "",
+    profileStoreCode: "S1",
+    profileVersion: 0,
+    profileAckedVersion: 0,
+  };
+  const runtime = createProductionSettingsComposition(
+    dependencies({
+      receiptSettings: {
+        get: async () => settings,
+        save: async (input) => {
+          // 与 PosSettingsRepository 的校验同一条规则：钱箱开着时打印机不能为空。
+          if (input.drawerEnabled && input.peripheralId === null) {
+            throw new Error("Drawer can only be enabled for a valid receipt printer peripheral.");
+          }
+          settings = input;
+        },
+      },
+    }),
+  );
+  const presenter = runtime.createPresenter();
+  await presenter.load();
+
+  await presenter.clearSavedPrinter();
+
+  assert.equal(presenter.getState().statusCode, "printer-cleared");
+  assert.equal(settings.peripheralId, null);
+  assert.equal(settings.drawerEnabled, false);
+  // 打印开关与小票资料不受清除影响。
+  assert.equal(settings.printEnabled, true);
+  assert.equal(settings.storeName, "Store One");
+  assert.equal(presenter.getState().printer.peripheralId, null);
+  assert.equal(presenter.getState().printer.drawerEnabled, false);
 });
 
 test("清除打印机持久化失败时不应断开或清空 UI draft", async () => {

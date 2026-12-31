@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Pressable, StyleSheet, View } from "react-native";
 import { Icon, SegmentedButtons, Snackbar, Text } from "react-native-paper";
 import { SafeAreaView } from "react-native-safe-area-context";
+import { useLocalSearchParams, useRouter } from "expo-router";
 import { BUSINESS_UI } from "@/components/ui/business-ui";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { StorePickerModal } from "@/components/ui/StorePickerModal";
@@ -13,11 +14,16 @@ import { useAuthStore } from "@/store/auth-store";
 import { useCartStore } from "@/store/cart-store";
 import { SeasonalCardHistoryView } from "./components/HistoryView";
 import { SeasonalCardSubmitView } from "./components/SubmitView";
+import { SeasonalCardTaskListView } from "./components/TaskListView";
+import { useSeasonalCardTasks } from "./hooks";
+import { buildSeasonalCardCountHref, parseSeasonalCardsParams } from "./routes";
+import { resolveTaskDefaultStoreCode, usesSeasonalCardTasks } from "./task-logic";
 
 type ViewMode = "submit" | "history";
 
 /**
- * 节日贺卡（季节卡片）剩余数量：顶部分店 +「填报 / 历史记录」切换。
+ * 节日贺卡（季节卡片）剩余数量。店长用「待办 / 历史记录」：只填后台发来的任务，没有任务时只能看历史；
+ * 管理员、仓库经理和 PDA 没有任务，仍是「填报 / 历史记录」，自己选节日和供应商。
  * 分店沿用原逻辑：设备模式锁定绑定分店，否则默认当前选中分店，可手动切换；填报与历史共用。
  */
 export function SeasonalCardsScreen() {
@@ -27,6 +33,24 @@ export function SeasonalCardsScreen() {
   const { stores, selectedStoreCode, isDeviceMode } = useStores();
   const canView = access.canViewSeasonalCardRemaining;
   const canSubmit = access.canSubmitSeasonalCardRemaining;
+  const router = useRouter();
+  const { storeCode: requestedStoreCode } = parseSeasonalCardsParams(
+    useLocalSearchParams<{ storeCode?: string | string[] }>()
+  );
+  const userGuid = useAuthStore((state) => state.user?.userGUID ?? "");
+  const isReviewSession = useAuthStore((state) => state.sessionKind === "iosReview");
+  const taskMode =
+    canSubmit &&
+    usesSeasonalCardTasks({
+      isDeviceMode,
+      isAdmin: access.isAdmin,
+      isWarehouseManager: access.isWarehouseManager,
+      isReviewSession,
+    });
+  const tasksQuery = useSeasonalCardTasks({ userGuid, enabled: taskMode });
+  const tasks = tasksQuery.data;
+  // 下拉刷新的转圈只跟手势走，后台自动刷新时不转。
+  const [refreshing, setRefreshing] = useState(false);
   const [viewMode, setViewMode] = useState<ViewMode>(canSubmit ? "submit" : "history");
   const [storeCode, setStoreCode] = useState("");
   const [storePickerVisible, setStorePickerVisible] = useState(false);
@@ -48,10 +72,32 @@ export function SeasonalCardsScreen() {
       setStoreCode("");
       return;
     }
-    if (selectedStore?.storeCode) {
+    // 任务版要等任务回来（或取数失败）才定停在哪家店，见下面的 effect。
+    if (selectedStore?.storeCode && !taskMode) {
       setStoreCode((current) => current || selectedStore.storeCode);
     }
-  }, [deviceBoundStoreCode, isDeviceMode, selectedStore?.storeCode]);
+  }, [deviceBoundStoreCode, isDeviceMode, selectedStore?.storeCode, taskMode]);
+
+  // 弹窗、推送指定了分店就停在那家；同一页面再次被通知带到别的店时也要跟着换。
+  useEffect(() => {
+    if (taskMode && requestedStoreCode) {
+      setStoreCode(requestedStoreCode);
+      setViewMode("submit");
+    }
+  }, [requestedStoreCode, taskMode]);
+  const tasksSettled = Boolean(tasks) || tasksQuery.isError;
+  useEffect(() => {
+    if (!taskMode || !tasksSettled) return;
+    setStoreCode(
+      (current) =>
+        current ||
+        resolveTaskDefaultStoreCode({
+          tasks: tasks ?? [],
+          requestedStoreCode,
+          currentStoreCode: selectedStore?.storeCode ?? "",
+        })
+    );
+  }, [requestedStoreCode, selectedStore?.storeCode, taskMode, tasks, tasksSettled]);
 
   const currentStore = useMemo(
     () => stores.find((store) => store.storeCode === storeCode) ?? null,
@@ -106,7 +152,7 @@ export function SeasonalCardsScreen() {
             value={viewMode}
             onValueChange={(value) => setViewMode(value as ViewMode)}
             buttons={[
-              { value: "submit", label: t("viewModes.submit") },
+              { value: "submit", label: t(taskMode ? "viewModes.todo" : "viewModes.submit") },
               { value: "history", label: t("viewModes.history") },
             ]}
           />
@@ -116,7 +162,25 @@ export function SeasonalCardsScreen() {
       {/* 两个视图切换时保持挂载，避免来回切换丢掉已填的数量和历史筛选；历史首次打开时才挂载。 */}
       {canSubmit ? (
         <View style={[styles.pane, showSubmit ? null : styles.paneHidden]}>
-          <SeasonalCardSubmitView storeCode={storeCode} canSubmit={canSubmit} onNotify={setSnackbar} />
+          {taskMode ? (
+            <SeasonalCardTaskListView
+              storeCode={storeCode}
+              tasks={tasks}
+              isLoading={tasksQuery.isFetching}
+              isRefreshing={refreshing}
+              error={tasksQuery.error}
+              onRefresh={() => {
+                setRefreshing(true);
+                void tasksQuery.refetch().finally(() => setRefreshing(false));
+              }}
+              onCount={(target) =>
+                router.push(buildSeasonalCardCountHref(target) as Parameters<typeof router.push>[0])
+              }
+              onSelectStore={setStoreCode}
+            />
+          ) : (
+            <SeasonalCardSubmitView storeCode={storeCode} canSubmit={canSubmit} onNotify={setSnackbar} />
+          )}
         </View>
       ) : null}
       {historyMounted ? (
@@ -146,7 +210,7 @@ export function SeasonalCardsScreen() {
       <Snackbar
         visible={Boolean(snackbar)}
         onDismiss={() => setSnackbar("")}
-        wrapperStyle={showSubmit ? styles.snackbarAboveFooter : undefined}
+        wrapperStyle={showSubmit && !taskMode ? styles.snackbarAboveFooter : undefined}
       >
         {snackbar}
       </Snackbar>

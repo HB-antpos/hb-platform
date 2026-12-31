@@ -6,14 +6,16 @@
     "error": "读取失败"
   },
   "terminals": {
-    "mobile": "员工端",
+    "mobile": "Mobile 员工端",
     "ipad": "iPad POS",
+    "android-pad": "安卓 Pad POS",
     "handheld": "手持 POS",
     "wpf": "WPF 收银端"
   },
   "terminalSubtitles": {
     "mobile": "iOS · Android · OTA",
     "ipad": "iOS · OTA",
+    "android-pad": "Android 安装包 · OTA",
     "handheld": "Android · iOS · OTA",
     "wpf": "Windows 安装包 · 生产 / 预览"
   },
@@ -24,6 +26,8 @@
     "mobile-android-ota": "OTA · Android",
     "ipad-ios-native": "iOS 原生",
     "ipad-ios-ota": "OTA 热更新",
+    "android-pad-android-native": "Android 原生",
+    "android-pad-android-ota": "OTA 热更新",
     "handheld-android-native": "Android 原生",
     "handheld-ios-native": "iOS 原生",
     "handheld-android-ota": "OTA · Android",

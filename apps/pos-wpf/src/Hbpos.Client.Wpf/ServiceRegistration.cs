@@ -78,6 +78,8 @@ public static class ServiceRegistration
         services.AddSingleton<ApiServerSettingsViewModel>();
         // 网络检测与一键修复：检测只读；修复经确认、备份、可还原（见 NetworkFixService）。
         services.AddSingleton<INetworkProbe, SystemNetworkProbe>();
+        // 服务器探测失败后用它区分「服务器断开」和「没有网络」（ConnectivityApiClient 的可选依赖）。
+        services.AddSingleton<IDeviceNetworkStatus>(sp => new DeviceNetworkStatus(sp.GetRequiredService<INetworkProbe>()));
         services.AddSingleton<INetworkDiagnosticsService, NetworkDiagnosticsService>();
         services.AddSingleton<IDnsConfigurator, PowerShellDnsConfigurator>();
         services.AddSingleton<IProxyAutoDetectStore, RegistryProxyAutoDetectStore>();
@@ -399,6 +401,20 @@ public static class ServiceRegistration
         })
         .AddRuntimeApiEndpoint()
         .AddHttpMessageHandler<DeviceAuthorizationMessageHandler>();
+        // 收银屏消息：轮询与确认只要设备认证（登录页也要能拉），与其他接口同一套入口切换。
+        // 轮询挂在连通性探测里，超时给短一点，网络不好时不拖住后面的同步。
+        services.AddHttpClient<IScreenMessageApiClient, ScreenMessageApiClient>(client =>
+        {
+            client.BaseAddress = initialApiAddress;
+            client.Timeout = TimeSpan.FromSeconds(8);
+        })
+        .AddRuntimeApiEndpoint()
+        .AddHttpMessageHandler<DeviceAuthorizationMessageHandler>();
+        // 消息图片是发送时签好名的私有地址，直接下载，不带设备凭据（与客显广告素材同一做法）。
+        services.AddHttpClient<IScreenMessageImageLoader, ScreenMessageImageLoader>(client =>
+        {
+            client.Timeout = TimeSpan.FromSeconds(30);
+        });
         services.AddHttpClient<IOrderSyncApiClient, OrderSyncApiClient>(client =>
         {
             client.BaseAddress = initialApiAddress;
@@ -556,6 +572,30 @@ public static class ServiceRegistration
             sp.GetRequiredService<DeviceAuthorizationState>(),
             sp.GetRequiredService<IOperationAuditLogger>(),
             sp.GetRequiredService<IAppVersionProvider>()));
+        // 收银屏消息：业务编排、主界面状态读取、界面状态。
+        services.AddSingleton<IScreenMessageService>(sp => new ScreenMessageService(
+            sp.GetRequiredService<IScreenMessageApiClient>(),
+            sp.GetRequiredService<IScreenMessageImageLoader>(),
+            sp.GetRequiredService<DeviceAuthorizationState>(),
+            sp.GetRequiredService<IAppVersionProvider>()));
+        // 主界面用委托延迟取得：ScreenMessageViewModel 是在创建 MainViewModel 的过程中解析的，这里不能直接要 MainViewModel。
+        services.AddSingleton<IScreenMessageShellState>(sp => new ShellScreenMessageShellState(
+            sp.GetRequiredService<PosCartService>(),
+            () => sp.GetRequiredService<MainViewModel>(),
+            sp.GetRequiredService<DeviceAuthorizationState>()));
+        services.AddSingleton(sp =>
+        {
+            // 在创建主界面的线程（界面线程）上解析：定时器和跨线程回调都绑定到这个 Dispatcher。
+            var screenMessages = new ScreenMessageViewModel(
+                sp.GetRequiredService<IScreenMessageService>(),
+                sp.GetRequiredService<IScreenMessageShellState>(),
+                sp.GetRequiredService<ILocalizationService>(),
+                sp.GetRequiredService<IUserFeedbackService>(),
+                runOnUi: ScreenMessageViewModel.CreateDispatcherInvoker(
+                    System.Windows.Threading.Dispatcher.CurrentDispatcher));
+            screenMessages.Start();
+            return screenMessages;
+        });
         services.AddSingleton<IReceiptTextFormatter, ReceiptTextFormatter>();
         // 中文注释：位图条码输出口暂为「不可用」默认实现（SDK 位图函数签名未验证），原生条码失败时降级为文字单号。
         services.AddSingleton<IReceiptBitmapSink>(UnavailableReceiptBitmapSink.Instance);
@@ -570,6 +610,17 @@ public static class ServiceRegistration
             sp.GetRequiredService<ILocalCashMovementRepository>(),
             sp.GetRequiredService<IDailyCloseUploadScheduler>()));
         services.AddSingleton<ICashMovementPrintService, CashMovementPrintService>();
+        // 顾客在线小票链接（客显二维码）：本机密钥用 DPAPI 保护后存在本地设置表里；订单上传与成功卡片共用同一个实例。
+        services.AddSingleton<IReceiptShareSecretProtector, DpapiReceiptShareSecretProtector>();
+        services.AddSingleton<IReceiptShareLinkService>(sp =>
+        {
+            var posSettings = sp.GetRequiredService<IPosSettingsService>();
+            return new ReceiptShareLinkService(
+                sp.GetRequiredService<ILocalAppSettingsRepository>(),
+                sp.GetRequiredService<IReceiptShareSecretProtector>(),
+                // 以下发设置内存快照里的实际生效值为准（含总部下发）；启动早期快照还没建好时按关闭处理。
+                () => posSettings.Current.Find(BlazorApp.Shared.Constants.PosSettingKeys.CustomerDisplayReceiptQr)?.Value ?? false);
+        });
         services.AddSingleton<IOrderUploadService, OrderUploadService>();
         services.AddSingleton<IOrderUploadExecutionService, OrderUploadExecutionService>();
         services.AddSingleton<IInstallmentOperationService, InstallmentOperationService>();
@@ -764,6 +815,27 @@ public static class ServiceRegistration
             sp.GetRequiredService<SystemRestartOptions>(),
             sp.GetRequiredService<ILocalSqliteCheckpointService>(),
             sp.GetService<IOperationAuditLogger>()));
+
+        // 凌晨自动休眠、早上自动唤醒：开关是总部下发的业务开关（写穿到本机 AppSettings），时间参数来自 appsettings Maintenance:Hibernate；
+        // 与重启共用同一个提示浮层与安全检查。
+        services.AddSingleton(sp => NightlyHibernateOptions.FromConfiguration(
+            sp.GetService<IConfiguration>() ?? new ConfigurationBuilder().Build()));
+        services.AddSingleton<ISystemHibernateSettingsStore, SystemHibernateSettingsStore>();
+        services.AddSingleton<IPowerManagementService, WindowsPowerManagementService>();
+        services.AddSingleton<IHibernatePromptUi>(sp => sp.GetRequiredService<WpfRestartPromptService>());
+        services.AddSingleton<INightlyHibernateCoordinator>(sp => new NightlyHibernateCoordinator(
+            sp.GetRequiredService<ISystemHibernateSettingsStore>(),
+            sp.GetRequiredService<ICashierSessionContext>(),
+            sp.GetRequiredService<IRestartSafetyChecker>(),
+            sp.GetRequiredService<IAppUpdateCoordinator>(),
+            sp.GetRequiredService<IPowerManagementService>(),
+            sp.GetRequiredService<IHibernatePromptUi>(),
+            sp.GetRequiredService<NightlyHibernateOptions>(),
+            sp.GetRequiredService<ISystemRestartSettingsStore>(),
+            sp.GetRequiredService<SystemRestartOptions>(),
+            sp.GetRequiredService<IRuntimeResourceSampler>(),
+            sp.GetRequiredService<ILocalSqliteCheckpointService>(),
+            sp.GetService<IOperationAuditLogger>()));
         services.AddSingleton<WpfLinklyTerminalDialogService>();
         services.AddSingleton<ILinklyTerminalDialogService>(sp => sp.GetRequiredService<WpfLinklyTerminalDialogService>());
         services.AddSingleton<ILinklyTerminalDialogPresenter>(sp => sp.GetRequiredService<WpfLinklyTerminalDialogService>());
@@ -887,9 +959,13 @@ public static class ServiceRegistration
             viewModel.ConfigureRestartPrompt(
                 () => sp.GetService<IPostDailyCloseRestartCoordinator>(),
                 sp.GetRequiredService<ISystemRestartSettingsStore>());
+            viewModel.ConfigureNightlyHibernate(() => sp.GetService<INightlyHibernateCoordinator>());
             viewModel.ConfigureScannerSettings(sp.GetRequiredService<IScannerSettingsStore>());
             viewModel.ConfigureZellerSettings(sp.GetRequiredService<ZellerSettingsCoordinator>());
             viewModel.ConfigurePosSettings(sp.GetRequiredService<IPosSettingsService>());
+            // 必须排在 ConfigurePosSettings 之后：它要订阅设置变化来显示 / 隐藏成功卡片上的「显示小票二维码」按钮。
+            viewModel.ConfigureReceiptShareLinks(sp.GetRequiredService<IReceiptShareLinkService>());
+            viewModel.ConfigureScreenMessages(sp.GetRequiredService<ScreenMessageViewModel>());
             viewModel.ConfigureCashierColorTheme(sp.GetRequiredService<ColorThemeOnboardingViewModel>().HandleCashierLoginAsync);
             viewModel.ConfigureCatalogAutoSync(sp.GetRequiredService<CatalogAutoSyncOptions>());
             viewModel.ConfigureAuditSyncCenter(

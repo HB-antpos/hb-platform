@@ -1,12 +1,17 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
+import type {
+  PaymentDiagnosticEvent,
+  PaymentDiagnosticReporter,
+} from "../diagnostics/payment-diagnostics";
 import {
   MixedPaymentCoordinator,
   MixedPaymentValidationError,
   type MixedApprovedPaymentCompletionPort,
   type MixedCashTenderPort,
   type MixedPaymentAttemptPort,
+  type MixedPaymentCoordinatorOptions,
   type MixedPaymentOrderTruth,
   type MixedPaymentOrderTruthPort,
   type MixedTenderReversalPort,
@@ -15,11 +20,14 @@ import {
 import type {
   ApprovedPaymentOrderCommitResult,
   AuditActorSnapshot,
+  AuditEventDraft,
   Money,
   OrderTender,
   PaymentAttempt,
   PaymentProvider,
 } from "@/core/contracts";
+import type { ApplicationLogDraft } from "@/core/logging/application-log";
+import { installSwallowedErrorSink } from "@/core/logging/swallowed-error-log";
 import {
   PaymentAttemptDurabilityError,
   PaymentAttemptOfflineError,
@@ -185,6 +193,62 @@ test("在线支付断网时不写 tender，并返回可恢复结果", async () =
   assert.equal(result.remaining.cents, 500);
   assert.equal(completion.inputs.length, 0);
   assert.equal(truth.current.tenders.length, 0);
+});
+
+test("发起即失败（离线 / 启动异常）写一条失败的 PAYMENT_TENDER_ADD；被已有付款阻塞不记；审计写失败不改结果", async () => {
+  const appended: AuditEventDraft[] = [];
+  let id = 0;
+  const audit = (append: (events: readonly AuditEventDraft[]) => Promise<void>) => ({
+    store: { append },
+    createId: () => `9c2d1e40-0b7a-4c55-8e21-00000000000${++id}`,
+    nowIso: () => "2026-12-02T03:00:00.000Z",
+  });
+
+  const offlineTruth = new MemoryTruth(orderTruth(500));
+  const offlineAttempts = new FakeAttempts();
+  offlineAttempts.startFailure = new PaymentAttemptOfflineError();
+  const offline = await createCoordinator({
+    truth: offlineTruth,
+    attempts: offlineAttempts,
+    completion: new FakeCompletion(offlineTruth),
+    audit: audit(async (events) => void appended.push(...events)),
+  }).addOnlineTender({ actionId: "action-offline", orderGuid: "order-1", provider: "zeller", amount: aud(499) });
+  assert.equal(offline.errorCode, "ONLINE_REQUIRED");
+
+  const startTruth = new MemoryTruth(orderTruth(500));
+  const startAttempts = new FakeAttempts();
+  startAttempts.startFailure = new Error("binding store unavailable");
+  await createCoordinator({
+    truth: startTruth,
+    attempts: startAttempts,
+    completion: new FakeCompletion(startTruth),
+    audit: audit(async (events) => void appended.push(...events)),
+  }).addOnlineTender({ actionId: "action-start", orderGuid: "order-1", provider: "voucher", amount: aud(300) });
+
+  assert.deepEqual(
+    appended.map((event) => [event.eventType, event.orderGuid, event.payload.outcome, event.payload.reasonCode,
+      event.payload.methodLabel, event.payload.tenderAmountCents, event.payload.provider]),
+    [
+      ["PAYMENT_TENDER_ADD", "order-1", "Failed", "ONLINE_REQUIRED", "Card", 499, "zeller"],
+      ["PAYMENT_TENDER_ADD", "order-1", "Failed", "PAYMENT_START_FAILED", "Voucher", 300, "voucher"],
+    ],
+  );
+  // 冻结的是本协调器所属会话的收银员。
+  assert.equal(appended[0]?.payload.requestingCashierId, actor().cashierId);
+
+  const throwingTruth = new MemoryTruth(orderTruth(500));
+  const throwingAttempts = new FakeAttempts();
+  throwingAttempts.startFailure = new PaymentAttemptOfflineError();
+  const unchanged = await createCoordinator({
+    truth: throwingTruth,
+    attempts: throwingAttempts,
+    completion: new FakeCompletion(throwingTruth),
+    audit: audit(async () => {
+      throw new Error("AUDIT_SCOPE_REQUIRED");
+    }),
+  }).addOnlineTender({ actionId: "action-offline-2", orderGuid: "order-1", provider: "square", amount: aud(500) });
+  assert.equal(unchanged.status, "recovery-required");
+  assert.equal(unchanged.errorCode, "ONLINE_REQUIRED");
 });
 
 test("Unknown attempt 阻止切 provider、加现金和移除 tender，只有显式恢复可继续", async () => {
@@ -931,6 +995,144 @@ test("同一 source 的第二个 reversal action 在 feature 层拒绝，同 act
   assert.equal(reversal.inputs.length, 1);
 });
 
+test("被改报成固定错误码的原始异常交给诊断旁路，界面结果不变", async () => {
+  // 场景对应 2026-12-02 Kotara：手动刷卡停在 Created，恢复时 recoverAttempt 抛错只显示 PAYMENT_RECOVERY_FAILED。
+  const truth = new MemoryTruth(orderTruth(499));
+  const attempts = new FakeAttempts();
+  const created = paymentAttempt({
+    attemptId: "attempt-manual",
+    provider: "manual-card",
+    state: "Created",
+    amount: aud(499),
+  });
+  attempts.attempts.set(created.attemptId, created);
+  const recoverError = new Error("Payment attempt changed during recovery.");
+  attempts.recoverResult = () => {
+    throw recoverError;
+  };
+  const events: PaymentDiagnosticEvent[] = [];
+  const coordinator = createCoordinator({
+    truth,
+    attempts,
+    completion: new FakeCompletion(truth),
+    diagnostics: (event) => events.push(event),
+  });
+
+  const recovered = await coordinator.recoverOnlineAttempt({
+    orderGuid: "order-1",
+    attemptId: created.attemptId,
+  });
+
+  assert.equal(recovered.status, "recovery-required");
+  assert.equal(recovered.errorCode, "PAYMENT_RECOVERY_FAILED");
+  assert.deepEqual(events, [
+    {
+      stage: "recover-attempt",
+      errorCode: "PAYMENT_RECOVERY_FAILED",
+      orderGuid: "order-1",
+      attemptId: "attempt-manual",
+      provider: "manual-card",
+      attemptState: "Created",
+      error: recoverError,
+    },
+  ]);
+});
+
+test("落单失败与发起失败也留证；离线等正常分支不上报；上报器抛错不改变结果", async () => {
+  const truth = new MemoryTruth(orderTruth(500));
+  const attempts = new FakeAttempts();
+  attempts.startResult = (input) => approvedExecution(input, "attempt-approved");
+  const completion = new FakeCompletion(truth);
+  const commitError = new Error("commit failed");
+  completion.failure = commitError;
+  const events: PaymentDiagnosticEvent[] = [];
+  const coordinator = createCoordinator({
+    truth,
+    attempts,
+    completion,
+    diagnostics: (event) => events.push(event),
+  });
+
+  const committed = await coordinator.addOnlineTender({
+    actionId: "action-commit-failure",
+    orderGuid: "order-1",
+    provider: "square",
+    amount: aud(500),
+  });
+  assert.equal(committed.errorCode, "APPROVED_COMPLETION_FAILED");
+  assert.equal(events.length, 1);
+  assert.equal(events[0]?.stage, "approved-completion");
+  assert.equal(events[0]?.attemptId, "attempt-approved");
+  assert.equal(events[0]?.attemptState, "Approved");
+  assert.equal(events[0]?.error, commitError);
+
+  // 发起付款时的非离线异常：记 start-attempt，原有错误码分支不变。
+  const startTruth = new MemoryTruth(orderTruth(500));
+  const startAttempts = new FakeAttempts();
+  const startError = new Error("binding store unavailable");
+  startAttempts.startFailure = startError;
+  const startEvents: PaymentDiagnosticEvent[] = [];
+  const startCoordinator = createCoordinator({
+    truth: startTruth,
+    attempts: startAttempts,
+    completion: new FakeCompletion(startTruth),
+    diagnostics: (event) => startEvents.push(event),
+  });
+  const started = await startCoordinator.addOnlineTender({
+    actionId: "action-start-failure",
+    orderGuid: "order-1",
+    provider: "square",
+    amount: aud(500),
+  });
+  assert.equal(started.status, "recovery-required");
+  assert.equal(started.errorCode, "PAYMENT_START_FAILED");
+  assert.equal(startEvents.length, 1);
+  assert.equal(startEvents[0]?.stage, "start-attempt");
+  assert.equal(startEvents[0]?.provider, "square");
+  assert.equal(startEvents[0]?.error, startError);
+
+  // 离线是正常可恢复分支，不制造诊断噪音。
+  const offlineTruth = new MemoryTruth(orderTruth(500));
+  const offlineAttempts = new FakeAttempts();
+  offlineAttempts.startFailure = new PaymentAttemptOfflineError();
+  const offlineEvents: PaymentDiagnosticEvent[] = [];
+  const offlineCoordinator = createCoordinator({
+    truth: offlineTruth,
+    attempts: offlineAttempts,
+    completion: new FakeCompletion(offlineTruth),
+    diagnostics: (event) => offlineEvents.push(event),
+  });
+  const offline = await offlineCoordinator.addOnlineTender({
+    actionId: "action-offline",
+    orderGuid: "order-1",
+    provider: "square",
+    amount: aud(500),
+  });
+  assert.equal(offline.errorCode, "ONLINE_REQUIRED");
+  assert.equal(offlineEvents.length, 0);
+
+  // 上报器自身抛错：付款结果与没有诊断时完全一致。
+  const throwingTruth = new MemoryTruth(orderTruth(500));
+  const throwingAttempts = new FakeAttempts();
+  throwingAttempts.startFailure = new Error("binding store unavailable");
+  const throwingCoordinator = createCoordinator({
+    truth: throwingTruth,
+    attempts: throwingAttempts,
+    completion: new FakeCompletion(throwingTruth),
+    diagnostics: () => {
+      throw new Error("log store full");
+    },
+  });
+  const throwing = await throwingCoordinator.addOnlineTender({
+    actionId: "action-throwing-diagnostics",
+    orderGuid: "order-1",
+    provider: "square",
+    amount: aud(500),
+  });
+  assert.equal(throwing.status, started.status);
+  assert.equal(throwing.errorCode, started.errorCode);
+});
+
 function createCoordinator(input: Readonly<{
   truth: MixedPaymentOrderTruthPort;
   attempts: MixedPaymentAttemptPort;
@@ -938,6 +1140,8 @@ function createCoordinator(input: Readonly<{
   actor?: AuditActorSnapshot;
   cash?: MixedCashTenderPort;
   reversal?: MixedTenderReversalPort;
+  diagnostics?: PaymentDiagnosticReporter;
+  audit?: MixedPaymentCoordinatorOptions["audit"];
 }>): MixedPaymentCoordinator {
   return new MixedPaymentCoordinator({
     actor: input.actor ?? actor(),
@@ -946,6 +1150,8 @@ function createCoordinator(input: Readonly<{
     approvedCompletion: input.completion,
     ...(input.cash ? { cashTender: input.cash } : {}),
     ...(input.reversal ? { tenderReversal: input.reversal } : {}),
+    ...(input.diagnostics ? { diagnostics: input.diagnostics } : {}),
+    ...(input.audit ? { audit: input.audit } : {}),
   });
 }
 
@@ -1261,3 +1467,72 @@ async function waitUntil(predicate: () => boolean): Promise<void> {
   }
   throw new Error("Condition was not reached.");
 }
+
+// ---- 被吞异常诊断上报（swallowed-error-log） ----
+
+test("现金入账事务失败：上报 mixed-cash-append / MIXED_CASH_COMMIT_FAILED（Error），界面结果不变", async () => {
+  // 场景对应 2026-12-04 Kotara 现金单「The payment action did not complete」：原始异常此前从不上报。
+  const drafts: ApplicationLogDraft[] = [];
+  const uninstall = installSwallowedErrorSink((draft) => drafts.push(draft));
+  try {
+    const truth = new MemoryTruth(orderTruth(500));
+    const commitError = new Error("database is locked");
+    const cash: MixedCashTenderPort = {
+      appendCashTenderAtomically: async () => {
+        throw commitError;
+      },
+    };
+    const coordinator = createCoordinator({
+      truth,
+      attempts: new FakeAttempts(),
+      completion: new FakeCompletion(truth),
+      cash,
+    });
+
+    const result = await coordinator.addCashTender({
+      actionId: "action-cash-fail",
+      orderGuid: "order-1",
+      amount: aud(200),
+    });
+
+    assert.equal(result.status, "recovery-required");
+    assert.equal(result.errorCode, "MIXED_CASH_COMMIT_FAILED");
+    assert.equal(truth.current.tenders.length, 0);
+    const reported = drafts.filter(
+      (draft) => draft.properties?.action === "mixed-cash-append",
+    );
+    assert.equal(reported.length, 1);
+    assert.equal(reported[0]?.level, "Error");
+    assert.equal(reported[0]?.category, "payment.diagnostic");
+    assert.equal(reported[0]?.properties?.errorCode, "MIXED_CASH_COMMIT_FAILED");
+    assert.equal(reported[0]?.properties?.["ctx.orderGuid"], "order-1");
+    assert.equal(reported[0]?.properties?.["ctx.actionId"], "action-cash-fail");
+    assert.equal(reported[0]?.properties?.["ctx.appended"], false);
+    assert.strictEqual(reported[0]?.error, commitError);
+  } finally {
+    uninstall();
+  }
+});
+
+test("未安装诊断出口时现金入账失败照常返回固定错误码（上报静默）", async () => {
+  const truth = new MemoryTruth(orderTruth(500));
+  const coordinator = createCoordinator({
+    truth,
+    attempts: new FakeAttempts(),
+    completion: new FakeCompletion(truth),
+    cash: {
+      appendCashTenderAtomically: async () => {
+        throw new Error("database is locked");
+      },
+    },
+  });
+
+  const result = await coordinator.addCashTender({
+    actionId: "action-cash-fail-no-sink",
+    orderGuid: "order-1",
+    amount: aud(200),
+  });
+
+  assert.equal(result.status, "recovery-required");
+  assert.equal(result.errorCode, "MIXED_CASH_COMMIT_FAILED");
+});

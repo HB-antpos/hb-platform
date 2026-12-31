@@ -6,6 +6,7 @@ import {
   UPDATE_TRANSITION_IN_PROGRESS,
   UpdateTransitionLeaseCoordinator,
 } from "../../features/app-updates/update-transition-lease-coordinator";
+import { getCustomerDisplayReceiptQr } from "../peripherals/customer-display/receipt-qr-store";
 import {
   calculateCatalogPageChecksum,
   type CatalogPageDigest,
@@ -48,6 +49,7 @@ import {
   SETTINGS_APP_UPDATE_PERMISSION,
   SETTINGS_CATALOG_DOWNLOAD_PERMISSION,
   SETTINGS_CATALOG_RESET_PERMISSION,
+  SETTINGS_CUSTOMER_DISPLAY_PERMISSION,
   SETTINGS_DEVICE_REGISTRATION_PERMISSION,
   SETTINGS_PAYMENT_TERMINAL_PERMISSION,
   SETTINGS_RECEIPT_PRINTER_PERMISSION,
@@ -79,6 +81,7 @@ import type {
   DisplayStatus,
   ExternalCustomerDisplayPort,
   HeldOrderRecordRepositoryPort,
+  OutboxLease,
   SpecialProductItem,
   TerminalCartFence,
 } from "../contracts";
@@ -113,6 +116,8 @@ import type {
   SqlRunResult,
   SqlValue,
 } from "@hb/pos-db/core/db/types";
+import type { ApplicationLogDraft } from "../logging/application-log";
+import { installSwallowedErrorSink } from "../logging/swallowed-error-log";
 import type { ReceiptProfileSyncLogEvent } from "@hb/pos-sync/features/receipt-profile/receipt-profile-sync-controller";
 import type { SqliteInstallmentSnapshotRepository } from "../db/sqlite-installment-snapshot-repository";
 import type {
@@ -375,6 +380,7 @@ test("生产组合只暴露 route 所需业务面，并以 DurableCashCheckoutSe
     cashierId: "cashier-1",
     userGuid: "user-1",
     cashierName: "Cashier",
+    displayName: "Cashier",
     storeCode: "S001",
     deviceCode: "IPAD-1",
     permissions: [
@@ -528,6 +534,53 @@ test("销售履约 facade 缺少主管服务时按当前收银员权限 fail-clo
     },
   );
   assert.equal(drawerOpens, 0);
+});
+
+test("手动开箱被本机设置挡住时返回原因码且不发指令，打开钱箱开关后照常开箱", async () => {
+  let drawerOpens = 0;
+  const services = createTestComposition(databaseFor([]), {
+    cashierPermissions: ["Permissions.PosTerminal.CashDrawer.Open"],
+    onDrawerOpen() {
+      drawerOpens += 1;
+    },
+  });
+  await services.initialize();
+  await services.cashierSession.signIn("cashier");
+  const currentSettings = await services.receiptSettings.get();
+
+  // 新装机默认值：打印机还没配置。
+  await services.receiptSettings.save({
+    ...currentSettings,
+    drawerEnabled: false,
+    peripheralId: null,
+  });
+  assert.deepEqual(await services.fulfilment.openCashDrawer.execute(), {
+    state: "not-found",
+    errorCode: "DRAWER_PRINTER_NOT_CONFIGURED",
+  });
+
+  // 打印机已连接保存，但「钱箱」开关没打开（连接打印机不会自动打开它）。
+  await services.receiptSettings.save({
+    ...currentSettings,
+    drawerEnabled: false,
+    peripheralId: "ble:28:D4:1E:51:50:C5",
+  });
+  assert.deepEqual(await services.fulfilment.openCashDrawer.execute(), {
+    state: "not-found",
+    errorCode: "DRAWER_DISABLED",
+  });
+  assert.equal(drawerOpens, 0);
+
+  await services.receiptSettings.save({
+    ...currentSettings,
+    drawerEnabled: true,
+    peripheralId: "ble:28:D4:1E:51:50:C5",
+  });
+  assert.deepEqual(await services.fulfilment.openCashDrawer.execute(), {
+    state: "Completed",
+    errorCode: null,
+  });
+  assert.equal(drawerOpens, 1);
 });
 
 test("关闭自动打印后，最后小票与支付成功精确订单仍可经正式授权手动重打", async () => {
@@ -1254,6 +1307,9 @@ test("分期生产服务使用独立支付账本和第二套 provider 上下文�
       async loadLifecycleBlocking() {
         return null;
       },
+      async hasParked() {
+        return false;
+      },
     }),
     installmentRefundVoucherPrintMaterial: () => ({
       async listApprovedRefundVouchers() {
@@ -1326,8 +1382,11 @@ test("分期生产服务使用独立支付账本和第二套 provider 上下文�
 
   assert.equal(boundVoucherContext, true);
   assert.equal("createPresenter" in services.installments, true);
+  const blockedSnapshot = await services.appUpdateSafety.getSnapshot();
+  assert.equal(blockedSnapshot.hasUnresolvedPayment, true);
+  // 更新提示与中心日志据此写明「卡在分期付款」，而不是笼统的「先完成交易」。
   assert.equal(
-    (await services.appUpdateSafety.getSnapshot()).hasUnresolvedPayment,
+    blockedSnapshot.blockingDetails?.includes("installment-payment"),
     true,
   );
 
@@ -1888,6 +1947,59 @@ test("RecallActive 启动只建立隐藏门禁，登录后仍需双权限 recove
   );
   assert.equal(presenter.getState().cart.lines.length, 0);
   heldPresenter.destroy();
+  presenter.destroy();
+});
+
+test("RecallActive 已随异常付款移交恢复中心：启动不锁购物车，普通销售照常收现金", async () => {
+  const durableCommits: DurableCashOrderCommit[] = [];
+  const asked: unknown[] = [];
+  const scope = { storeCode: "S001", deviceCode: "IPAD-1" } as const;
+  const services = createTestComposition(
+    databaseFor(durableCommits, {
+      heldOrderRecords: {
+        async getTerminalFence() {
+          return {
+            scope,
+            kind: "RecallActive",
+            holdId: "hold-parked-1",
+            recallAttemptId: "recall-parked-1",
+            boundOrderGuid: null,
+            createdAtIso: "2026-07-28T00:00:00.000Z",
+          };
+        },
+        async isRecallParkedForRecovery(binding) {
+          asked.push(binding);
+          return true;
+        },
+      },
+    }),
+    {
+      cashierPermissions: [
+        PAYMENT_PERMISSION.view,
+        PAYMENT_PERMISSION.takeCash,
+        PAYMENT_PERMISSION.confirm,
+      ],
+      supervisorPermissions: [],
+    },
+  );
+  await services.initialize();
+  await services.cashierSession.signIn("cashier");
+
+  const presenter = services.sales.createPresenter();
+  presenter.setQuery("930000000001");
+  assert.equal(await presenter.addLookupCode(), true);
+  assert.equal(await presenter.openCash(), true);
+  presenter.setExactCash();
+  assert.equal(await presenter.submitCash(), true);
+
+  assert.deepEqual(asked[0], {
+    kind: "recalled",
+    scope,
+    holdId: "hold-parked-1",
+    recallAttemptId: "recall-parked-1",
+  });
+  assert.equal(durableCommits.length, 1);
+  assert.equal(durableCommits[0]?.recalledHoldCompletion ?? null, null);
   presenter.destroy();
 });
 
@@ -2745,9 +2857,9 @@ test("本机历史组合只按可信终端读取，并从选中订单账本进�
   assert.ok(preview.document.lines.some(
     (line) => line.kind === "text" && line.text === "Store: Brisbane (S001)",
   ));
-  assert.ok(preview.document.lines.some(
-    (line) => line.kind === "qr" && line.value === order.orderGuid,
-  ));
+  // 对齐 WPF：不再有底部完整 GUID 的 QR / 条码。夹具订单号不是标准 GUID、截不出 8 位短码，
+  // 所以回退印完整文本（见上面的文本断言）；标准 GUID 的短码条码由 receipt-document 测试覆盖。
+  assert.equal(preview.document.lines.some((line) => line.kind === "qr" || line.kind === "barcode"), false);
 
   // 预览不需要外设；真实重打仍须重新配置并冻结有效 printerId。
   await services.receiptSettings.save({
@@ -2856,6 +2968,60 @@ test("现金提交耐久化成功后立即触发履约，履约失败不改变�
   ]);
 });
 
+test("Square 直连接进退货和订单上传：进退货页先准备令牌；网关 5xx 时问能不能断线退卡；传订单前先登记和认领", async () => {
+  const trace: string[] = [];
+  const dailyCloseUploads = new MemoryDailyCloseUploadRepository(new MemoryDailyCloseRepository());
+  const services = createTestComposition(
+    databaseFor([], {
+      dailyCloseUploads,
+      orderSyncLeases: [
+        {
+          messageId: "message-1",
+          aggregateId: "order-1",
+          kind: "order-sync",
+          payloadJson: JSON.stringify({ orderGuid: "order-1" }),
+          attemptCount: 1,
+          leaseId: "lease-1",
+        },
+      ],
+    }),
+    {
+      cashierPermissions: ["Permissions.PosTerminal.Returns.View"],
+      supervisorPermissions: [],
+      paymentBootstrap: {
+        ...emptyPaymentBootstrap(),
+        prepareSquareDirect: () => { trace.push("prepare"); },
+        squareOfflineRefund: {
+          isEnabled: () => { trace.push("offline-refund"); return true; },
+          canRefundToCard: async () => false,
+        },
+        squareDirectUploads: {
+          settleBeforeUpload: async () => { trace.push("settle"); },
+          uploadSucceeded: () => { trace.push("uploaded"); },
+        },
+      },
+      transport: {
+        async request() {
+          throw new HbposApiError("bad gateway", { kind: "http", status: 502, apiEnvelope: false });
+        },
+      } as HbposTransport,
+    },
+  );
+  await services.initialize();
+  await services.cashierSession.signIn("cashier");
+  if (services.returns.status !== "available") throw new Error("returns runtime should be available");
+  trace.length = 0;
+
+  const presenter = await services.returns.createPresenter();
+  assert.deepEqual(trace, ["prepare"]);
+  await presenter.loadReceipt("receipt-1");
+  assert.ok(trace.includes("offline-refund"), trace.join());
+
+  trace.length = 0;
+  await services.sync.requestDrain();
+  assert.deepEqual(trace, ["settle"], "没传成功就不算 POS API 已恢复");
+});
+
 test("生产退货服务按可信收银员作用域启用，缺少主管授权时明确不可用", async () => {
   const available = createTestComposition(databaseFor([]), {
     cashierPermissions: ["Permissions.PosTerminal.Returns.View"],
@@ -2878,6 +3044,66 @@ test("生产退货服务按可信收银员作用域启用，缺少主管授权�
     status: "unavailable",
     reason: "SUPERVISOR_AUTHENTICATION_MISSING",
   });
+});
+
+test("恢复中心角标：组合根提供只读未结汇总，干净终端为 0，退货账本读取失败时整体失败（不显示角标）", async () => {
+  const clean = createTestComposition(databaseFor([]), {
+    cashierPermissions: ["Permissions.PosTerminal.Returns.View"],
+    supervisorPermissions: [],
+  });
+  await clean.initialize();
+  await clean.cashierSession.signIn("cashier");
+  assert.ok(clean.recoveryCenterSummary, "组合根应暴露 recoveryCenterSummary");
+  assert.equal(await clean.recoveryCenterSummary.countPending(), 0);
+
+  const broken = createTestComposition(
+    databaseFor([], { recoveryProbeFailure: "return" }),
+    {
+      cashierPermissions: ["Permissions.PosTerminal.Returns.View"],
+      supervisorPermissions: [],
+    },
+  );
+  await broken.initialize();
+  await broken.cashierSession.signIn("cashier");
+  await assert.rejects(
+    broken.recoveryCenterSummary!.countPending(),
+    /return recovery storage unavailable/,
+  );
+});
+
+test("恢复中心角标：迟到的 Zeller 批准计入未结数量，但不算付款阻断（不拦下一单）", async () => {
+  const scopes: unknown[] = [];
+  const database = Object.assign(databaseFor([]), {
+    zellerLateRechecks: (scope: unknown) => {
+      scopes.push(scope);
+      return {
+        listDue: async () => [],
+        recordObservation: async () => true,
+        acknowledge: async () => undefined,
+        listFlagged: async () => [{
+          attemptId: "attempt-late",
+          sourceKind: "order",
+          sourceGuid: "order-late",
+          operation: "purchase",
+          amountCents: 299,
+          closedAtIso: "2026-12-14T00:57:00.000Z",
+          reason: "LateApproval",
+          reference: null,
+        }],
+      };
+    },
+  }) as unknown as PosDatabase;
+  const services = createTestComposition(database, {
+    cashierPermissions: ["Permissions.PosTerminal.Payment.View"],
+    paymentBootstrap: emptyPaymentBootstrap(),
+  });
+  await services.initialize();
+  await services.cashierSession.signIn("cashier");
+
+  assert.deepEqual(scopes, [{ storeCode: "S001", deviceCode: "IPAD-1" }], "只管本店本机的刷卡");
+  assert.equal(await services.recoveryCenterSummary!.countPending(), 1);
+  if (services.payments.status !== "available") assert.fail("payment runtime should be available");
+  assert.equal(await services.payments.hasRecoveryRequired(), false);
 });
 
 test("生产更新安全快照把可信门店作用域内的退货恢复标记为阻断", async () => {
@@ -2946,6 +3172,13 @@ test("未登录更新安全快照从终端耐久状态判定恢复风险", async
       expectedReturn: false,
     },
     {
+      // 移交只让销售不被打断，不代表资金事实已处理完：App 更新重启必须照常阻断。
+      name: "分期移交：已移交到恢复中心的分期动作仍阻断更新",
+      database: { installmentParkedRecoveryRequired: true },
+      expectedPayment: true,
+      expectedReturn: false,
+    },
+    {
       name: "其他终端的退货恢复不阻断当前终端",
       database: {
         terminalReturnRecoveries: [
@@ -3001,6 +3234,42 @@ test("未登录更新安全的各耐久探针读取失败时分别保持阻断",
       assert.equal(snapshot.hasRecoveryRequired, scenario.expectedReturn);
     });
   }
+});
+
+// 新硬要求：「退货等任何未处理订单都不能影响继续下一个收银」。此前付款运行时有一道 RETURN_RECOVERY_REQUIRED
+// 财务封门，探针按收银员过滤时只挡发起人；退货恢复改为整台范围后它会变成挡所有收银员，所以整体移除。
+test("本机有未结退货时，任何收银员都能正常开始并完成下一笔现金销售；付款 / 分期恢复探针不受退货影响", async () => {
+  const durableCommits: DurableCashOrderCommit[] = [];
+  const services = createTestComposition(
+    databaseFor(durableCommits, { returnRecoveryRequired: true }),
+    {
+      cashierPermissions: [
+        "Permissions.PosTerminal.Returns.View",
+        PAYMENT_PERMISSION.view,
+        PAYMENT_PERMISSION.takeCash,
+        PAYMENT_PERMISSION.confirm,
+      ],
+      supervisorPermissions: [],
+    },
+  );
+  await services.initialize();
+  await services.cashierSession.signIn("cashier");
+
+  // 更新 / 支付配置的安全快照仍认得未结退货（只影响更新与换配置，不影响收银）。
+  assert.equal((await services.appUpdateSafety.getSnapshot()).hasRecoveryRequired, true);
+  // 付款恢复探针（销售页启动检查用）不包含退货：销售页不会被重定向到 /payment。
+  if (services.payments.status === "available") {
+    assert.equal(await services.payments.hasRecoveryRequired(), false);
+  }
+
+  const presenter = services.sales.createPresenter();
+  presenter.setQuery("930000000001");
+  assert.equal(await presenter.addLookupCode(), true);
+  assert.equal(await presenter.openCash(), true);
+  presenter.setExactCash();
+  assert.equal(await presenter.submitCash(), true);
+  assert.equal(durableCommits.length, 1, "未结退货没有挡住现金收银");
+  presenter.destroy();
 });
 
 test("支付配置切换仍阻断需要恢复的退货，不把普通待同步退货误作恢复", async () => {
@@ -3059,6 +3328,75 @@ test("支付配置切换仍阻断需要恢复的退货，不把普通待同步�
   presenter.destroy();
 });
 
+test("硬件任务在途时重新注册预检仍阻断，任务结束后放行", async (context) => {
+  // 安全仓储不再计 Sending / Requested，正在执行的打印与开箱只靠这条在途门禁拦截。
+  let releasePrint!: () => void;
+  const printReleased = new Promise<void>((resolve) => {
+    releasePrint = resolve;
+  });
+  let printCalls = 0;
+  const baseSettings = settingsRuntimeConfiguration();
+  const services = createTestComposition(
+    databaseFor([], { lastOrder: lastCashOrder() }),
+    {
+      appUpdateTransition: new UpdateTransitionLeaseCoordinator(),
+      cashierPermissions: [
+        "Permissions.PosTerminal.Receipt.PrintLast",
+        SETTINGS_VIEW_PERMISSION,
+        SETTINGS_DEVICE_REGISTRATION_PERMISSION,
+      ],
+      onPrint() {
+        printCalls += 1;
+      },
+      waitForPrint: () => printReleased,
+      settings: {
+        ...baseSettings,
+        device: {
+          ...baseSettings.device,
+          previewActivationCode: async () => ({
+            isAllowed: true,
+            storeCode: "S002",
+            storeName: "Target store",
+            deviceSystem: "iPadOS",
+            expiresAtUtc: "2026-08-28T00:00:00.000Z",
+          }),
+        },
+      },
+    },
+  );
+  context.after(() => services.shutdownBackgroundWork());
+  await services.initialize();
+  await services.cashierSession.signIn("cashier");
+  assert.equal("createPresenter" in services.settings, true);
+  if (!("createPresenter" in services.settings)) return;
+  const presenter = services.settings.createPresenter();
+  await presenter.load();
+  presenter.setDeviceActivationCode(
+    "HBDEV1-0123456789ABCDEFGHJKMNPQRS-STVWXYZ0123456789ABCDEFGHJ",
+  );
+  await presenter.previewDeviceReregistration();
+
+  const reprint = services.fulfilment.reprint.execute();
+  while (printCalls === 0) {
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+  await presenter.requestDeviceReregistration();
+
+  const blocked = presenter.getState().deviceReregistrationPreflight;
+  assert.equal(blocked.kind, "blocked");
+  assert.deepEqual(
+    blocked.kind === "blocked" ? blocked.blockers.map(({ code }) => code) : [],
+    ["fulfilment-in-flight"],
+  );
+
+  releasePrint();
+  await reprint;
+  await presenter.requestDeviceReregistration();
+
+  assert.equal(presenter.getState().deviceReregistrationPreflight.kind, "ready");
+  presenter.destroy();
+});
+
 test("换店门禁独立读取未启用功能的耐久恢复状态并在读取失败时 fail closed", async (context) => {
   const cases = [
     {
@@ -3082,6 +3420,13 @@ test("换店门禁独立读取未启用功能的耐久恢复状态并在读取�
     {
       name: "分期配置缺失但分期 action 待恢复",
       database: { installmentRecoveryRequired: true },
+      unavailableService: "installments",
+      expectedStatus: "pending-local-data",
+    },
+    {
+      // 移交不能绕过支付配置切换 / 换店门禁：被移交的分期动作仍是未结资金事实。
+      name: "分期移交：分期配置缺失但已移交的分期动作仍待恢复",
+      database: { installmentParkedRecoveryRequired: true },
       unavailableService: "installments",
       expectedStatus: "pending-local-data",
     },
@@ -3973,7 +4318,7 @@ test("设置页本机填写券使用说明与分期条款（未下发）→ 保�
   presenter.destroy();
 });
 
-test("冻结设置映射：打印未启用时退款券设置为 null（保持 plan pending），外设损坏时分期补打设置为 null", async () => {
+test("冻结设置映射：退款 / 退款券设置不看打印开关，外设损坏时为 null（保持 plan pending）；外设损坏时分期补打设置为 null", async () => {
   const frozenFor = (overrides: Partial<ReceiptPrinterSettings>) => ({
     get: async (): Promise<ReceiptPrinterSettings> => ({
       ...BASE_RECEIPT_SETTINGS,
@@ -3983,8 +4328,17 @@ test("冻结设置映射：打印未启用时退款券设置为 null（保持 pl
     }),
   });
 
+  // 「打印」开关关着：退款小票、退款券券面、余额凭证照样拿得到冻结设置（一律出票）。
+  const switchedOff = await returnReceiptSettings(
+    frozenFor({ printEnabled: false }),
+  ).getFrozenReturnReceiptSettings();
+  assert.equal(switchedOff?.printerId, "printer-1");
+  assert.equal(switchedOff?.voucherTerms, "Voucher rule.");
+  // 没配好打印机才拿不到设置：不能猜测旧打印机。
   assert.equal(
-    await returnReceiptSettings(frozenFor({ printEnabled: false })).getFrozenReturnReceiptSettings(),
+    await returnReceiptSettings(
+      frozenFor({ printEnabled: true, peripheralId: null }),
+    ).getFrozenReturnReceiptSettings(),
     null,
   );
   assert.equal(
@@ -4495,6 +4849,102 @@ test("特殊商品分类：组合根把分类拉取与落库绑定到当前收�
   presenter.destroy();
 });
 
+test("特殊商品：没有权限的收银员加购 / 管理时请主管扫码，取消不执行，通过才执行", async () => {
+  const specialItem = (productCode: string, sortOrder: number): SpecialProductItem => ({
+    storeCode: "S001",
+    productCode,
+    referenceCode: null,
+    itemNumber: `ITEM-${productCode}`,
+    displayName: `Special ${productCode}`,
+    barcode: `93000000${productCode}`,
+    lookupCode: `93000000${productCode}`,
+    retailPriceCents: 300,
+    priceSource: 0,
+    quantityFactor: 1,
+    productImage: null,
+    discountRate: null,
+    sortOrder,
+  });
+  const services = createTestComposition(
+    databaseFor([], {
+      specialProductItems: [specialItem("A1", 0), specialItem("B2", 1)],
+    }),
+    {
+      cashierPermissions: ["Permissions.PosTerminal.SpecialProducts.View"],
+      supervisorPermissions: [
+        "Permissions.PosTerminal.SpecialProducts.AddToCart",
+        "Permissions.PosTerminal.SpecialProducts.Manage",
+      ],
+    },
+  );
+  await services.initialize();
+  await services.cashierSession.signIn("cashier");
+  assert.equal(services.operationAuthorization.status, "available");
+  if (services.operationAuthorization.status !== "available") return;
+  const authorization = services.operationAuthorization;
+  const tick = () => new Promise<void>((resolve) => setImmediate(resolve));
+
+  const presenter = services.specialProducts.createPresenter();
+  await presenter.load();
+  assert.equal(presenter.getState().access.canManage, false);
+  assert.equal(presenter.getState().supervisorAvailable, true);
+
+  // 管理操作：弹主管扫码，动作名与 WPF 一致；收银员取消则不执行、不提示。
+  const cancelled = presenter.moveToFront("B2");
+  await tick();
+  const awaitingMove = authorization.getState();
+  assert.equal(awaitingMove.kind, "awaiting-supervisor");
+  if (awaitingMove.kind !== "awaiting-supervisor") return;
+  assert.equal(awaitingMove.screen, "special-products");
+  assert.equal(awaitingMove.action, "move-front");
+  assert.equal(
+    awaitingMove.permissionCode,
+    "Permissions.PosTerminal.SpecialProducts.Manage",
+  );
+  authorization.cancel(awaitingMove.actionId);
+  await cancelled;
+  assert.equal(presenter.getState().statusCode, null);
+  assert.equal(presenter.getState().busy, false);
+
+  // 再来一次，主管扫码通过：执行。
+  const moved = presenter.moveToFront("B2");
+  await tick();
+  const moveScan = await authorization.submitSupervisorBarcode("supervisor-barcode");
+  assert.equal(moveScan.consumed && moveScan.outcome, "authorized");
+  await moved;
+  assert.equal(presenter.getState().statusCode, "reorder-complete");
+
+  // 加购：没有加购权限也能点，主管通过后才进购物车。
+  const added = presenter.addToCart("A1");
+  await tick();
+  const awaitingAdd = authorization.getState();
+  assert.equal(awaitingAdd.kind, "awaiting-supervisor");
+  if (awaitingAdd.kind !== "awaiting-supervisor") return;
+  assert.equal(awaitingAdd.action, "add-to-cart");
+  assert.equal(
+    awaitingAdd.permissionCode,
+    "Permissions.PosTerminal.SpecialProducts.AddToCart",
+  );
+  const addScan = await authorization.submitSupervisorBarcode("supervisor-barcode");
+  assert.equal(addScan.consumed && addScan.outcome, "authorized");
+  await added;
+  assert.equal(presenter.getState().statusCode, "added-to-cart");
+  presenter.destroy();
+
+  // 主管放行只管那一次：新进页面再点，仍然要扫码。
+  const again = services.specialProducts.createPresenter();
+  await again.load();
+  const second = again.addToCart("B2");
+  await tick();
+  const awaitingSecond = authorization.getState();
+  assert.equal(awaitingSecond.kind, "awaiting-supervisor");
+  if (awaitingSecond.kind !== "awaiting-supervisor") return;
+  authorization.cancel(awaitingSecond.actionId);
+  await second;
+  assert.equal(again.getState().statusCode, null);
+  again.destroy();
+});
+
 test("生产更新门禁阻止空车开始普通或特殊商品交易，但不截断已有购物车", async () => {
   let canStartNewTransaction = false;
   const specialItem: SpecialProductItem = {
@@ -4633,6 +5083,192 @@ test("生产组合把共享购物车发布到只读客显，支付清车后仍�
   sales.destroy();
 });
 
+test("客显小票二维码：没有注入本机令牌服务时不提供该服务，下发设置也不绑定这个键", async () => {
+  const services = createTestComposition(databaseFor([]), {
+    externalDisplay: new RecordingExternalDisplay(),
+  });
+  await services.initialize();
+  assert.equal(services.receiptQr, undefined);
+});
+
+test("客显小票二维码：开关打开后点击才把本单明细 + 二维码推上客显，链接不进快照；再点收起；锁屏清空并拒绝再显示", async () => {
+  const ORDER_GUID = "6f1d2c4e-8a3b-4f7e-9c21-5b0e7f3a9c2e";
+  const display = new RecordingExternalDisplay();
+  const invalidationCapture: { listener?: () => void } = {};
+  const localStore = new MemoryPosSettingsSync();
+  localStore.customerDisplayReceiptQrEnabled = true;
+  const tokenRequests: string[] = [];
+  const services = createTestComposition(
+    databaseFor([], { posSettingsSync: localStore }),
+    {
+      externalDisplay: display,
+      cashierPermissions: [
+        PAYMENT_PERMISSION.view,
+        PAYMENT_PERMISSION.takeCash,
+        PAYMENT_PERMISSION.confirm,
+      ],
+      captureInvalidation(listener) {
+        invalidationCapture.listener = listener;
+      },
+      receiptShare: {
+        tokenForOrder: async (orderGuid) => {
+          tokenRequests.push(orderGuid);
+          return "PVB5A3S1KCWH";
+        },
+      },
+    },
+  );
+  const receiptQr = services.receiptQr;
+  assert.ok(receiptQr, "注入令牌服务后提供小票二维码服务");
+  assert.equal(receiptQr.isEnabled(), false, "initialize 之前是默认关闭");
+  await services.initialize();
+  assert.equal(receiptQr.isEnabled(), true, "启动时读入本机开关");
+
+  await services.cashierSession.signIn("cashier");
+  const sales = services.sales.createPresenter();
+  sales.setQuery("930000000001");
+  assert.equal(await sales.addLookupCode(), true);
+  await display.waitForCount(2);
+  await sales.openCash();
+  sales.setExactCash();
+  assert.equal(await sales.submitCash(), true);
+  await display.waitForCount(3);
+  // 不点按钮：付款清车后客显直接回 idle，与原来一致。
+  assert.equal(display.snapshots.at(-1)?.mode, "idle");
+  assert.equal(getCustomerDisplayReceiptQr(), null);
+  assert.equal(receiptQr.isShowing(), false);
+  assert.deepEqual(tokenRequests, [], "没点按钮不派生令牌");
+
+  // 金额与本单不符（例如别的订单）：不显示。
+  assert.equal(
+    await receiptQr.show({ orderGuid: ORDER_GUID, changeCents: 0, totalCents: 999 }),
+    "unavailable",
+  );
+  assert.equal(display.snapshots.at(-1)?.mode, "idle");
+
+  assert.equal(
+    await receiptQr.show({ orderGuid: ORDER_GUID, changeCents: 25, totalCents: 100 }),
+    "shown",
+  );
+  const shown = display.snapshots.at(-1);
+  assert.equal(shown?.mode, "success");
+  assert.equal(shown?.items[0]?.name, "Milk");
+  assert.equal(shown?.total.cents, 100);
+  assert.equal(shown?.change.cents, 25);
+  // 链接 / 令牌只走 JS 侧通道，绝不进入发给原生层的快照。
+  assert.doesNotMatch(JSON.stringify(shown), /hotbargain|PVB5A3S1KCWH/u);
+  assert.deepEqual(getCustomerDisplayReceiptQr(), {
+    url: "https://hotbargain.vip/r/PVB5A3S1KCWH",
+    shortCode: "7F3A9C2E",
+  });
+  assert.equal(receiptQr.isShowing(), true);
+  assert.deepEqual(tokenRequests.at(-1), ORDER_GUID);
+
+  // 再点一次收起：客显回到 idle。
+  await receiptQr.hide();
+  assert.equal(display.snapshots.at(-1)?.mode, "idle");
+  assert.equal(getCustomerDisplayReceiptQr(), null);
+  assert.equal(receiptQr.isShowing(), false);
+
+  // 显示中锁屏：清屏同时清空侧通道；之后没有可信收银员，不能再推上客显。
+  assert.equal(
+    await receiptQr.show({ orderGuid: ORDER_GUID, changeCents: 25, totalCents: 100 }),
+    "shown",
+  );
+  invalidationCapture.listener?.();
+  assert.equal(getCustomerDisplayReceiptQr(), null, "锁屏同步清空二维码");
+  assert.equal(receiptQr.isShowing(), false);
+  assert.equal(
+    await receiptQr.show({ orderGuid: ORDER_GUID, changeCents: 25, totalCents: 100 }),
+    "unavailable",
+  );
+  sales.destroy();
+});
+
+test("客显小票二维码开关：总部下发写穿并回执；设置页在线锁定改不动、离线可临时关掉，关掉后按钮服务随之关闭", async () => {
+  const requests: HbposTransportRequest[] = [];
+  const transport: HbposTransport = {
+    async request<T>(request: HbposTransportRequest) {
+      if (request.url === BACKGROUND_PROMOTIONS_URL) {
+        throw new Error("promotions are not part of this scenario");
+      }
+      requests.push(request);
+      if (request.url === "/api/v1/stores/current/pos-settings/sync") {
+        return {
+          status: 200,
+          data: {
+            success: true,
+            data: {
+              changed: true,
+              hash: "h1",
+              settings: { "customerDisplay.receiptQr": { value: true, source: "store" } },
+            },
+          } as T,
+        };
+      }
+      if (request.url === "/api/v1/stores/current/pos-settings/ack") {
+        return { status: 200, data: { success: true, data: {} } as T };
+      }
+      throw new Error(`Unexpected URL: ${request.url}`);
+    },
+  };
+  const localStore = new MemoryPosSettingsSync();
+  const services = createTestComposition(
+    databaseFor([], { posSettingsSync: localStore, auditEvents: [] }),
+    {
+      transport,
+      appUpdateTransition: new UpdateTransitionLeaseCoordinator(),
+      cashierPermissions: [SETTINGS_VIEW_PERMISSION, SETTINGS_CUSTOMER_DISPLAY_PERMISSION],
+      settings: settingsRuntimeConfiguration(),
+      receiptShare: { tokenForOrder: async () => "PVB5A3S1KCWH" },
+    },
+  );
+  await services.initialize();
+  await services.cashierSession.signIn("cashier");
+  const receiptQr = services.receiptQr!;
+  assert.equal(receiptQr.isEnabled(), false);
+  let notified = 0;
+  receiptQr.subscribeEnabled(() => {
+    notified += 1;
+  });
+
+  // 总部下发开启：写穿本机键值与内存值，回执带上这个键的实际值。
+  assert.equal((await services.posSettingsSync.requestSync("startup")).status, "updated");
+  assert.equal(localStore.customerDisplayReceiptQrEnabled, true);
+  assert.equal(receiptQr.isEnabled(), true);
+  assert.equal(notified, 1);
+  const ack = requests.find((request) => request.url.endsWith("/pos-settings/ack"));
+  assert.equal(
+    (ack?.data as { applied: Record<string, boolean> }).applied["customerDisplay.receiptQr"],
+    true,
+  );
+
+  // 设置页：在线被总部锁定，改不动。
+  assert.equal("createPresenter" in services.settings, true);
+  if (!("createPresenter" in services.settings)) return;
+  const presenter = services.settings.createPresenter();
+  await presenter.load();
+  const item = () =>
+    presenter.getState().posSettings?.items.find((entry) => entry.key === "customerDisplay.receiptQr");
+  assert.equal(item()?.value, true);
+  assert.equal(item()?.isLocked, true);
+  await presenter.setCustomerDisplayReceiptQrEnabled(false);
+  assert.equal(presenter.getState().statusCode, "pos-settings-managed");
+  assert.equal(localStore.customerDisplayReceiptQrEnabled, true);
+
+  // 离线：可临时关掉，本机键值与按钮服务立刻跟着关。
+  services.posSettingsSync.reportConnectivity(false);
+  assert.equal(item()?.isLocked, false);
+  await presenter.setCustomerDisplayReceiptQrEnabled(false);
+  assert.equal(presenter.getState().statusCode, "display-setting-saved");
+  assert.equal(localStore.customerDisplayReceiptQrEnabled, false);
+  assert.equal(receiptQr.isEnabled(), false);
+  assert.equal(item()?.value, false);
+  assert.equal(item()?.isOfflineOverride, true);
+  assert.equal(notified, 2);
+  presenter.destroy();
+});
+
 test("会话失效时客显清屏发布连续失败会有界重试并触发原生安全清屏，且不阻塞内存会话失效", async () => {
   const display = new RecordingExternalDisplay();
   const invalidationCapture: { listener?: () => void } = {};
@@ -4744,6 +5380,160 @@ test("可信收银员登录后缓存当前门店广告，并只向客显发布�
     "unchanged",
   );
   services.customerDisplay.stopAdvertisements();
+});
+
+test("没有收银员时客显只在收银员登录页在前台时播广告，离开登录页即停；读不到设备身份时不请求广告", async () => {
+  const display = new RecordingExternalDisplay();
+  let requests = 0;
+  const services = createTestComposition(databaseFor([]), {
+    advertisementCache: loginPageAdvertisementCache,
+    customerDisplayAdvertisementCacheRootUri: "file:///cache/customer-display/",
+    externalDisplay: display,
+    transport: loginPageAdvertisementTransport(() => {
+      requests += 1;
+    }),
+  });
+  if (services.customerDisplay.status !== "available") {
+    assert.fail("customer display should be available");
+  }
+  const customerDisplay = services.customerDisplay;
+  try {
+    // 只是启动完成（停在首页入口 / 订货页）：不拉广告，客显保持待机画面。
+    await services.initialize();
+    await settleLoginPageAdvertisements();
+    assert.equal(requests, 0);
+    assert.equal(display.snapshots.at(-1)?.advert, null);
+
+    // 收银员登录页到前台：没有任何收银员登录，客显在空闲全屏位播横版广告。
+    customerDisplay.setCashierLoginScreenActive(true);
+    await waitForLoginPageAdvert(display, "land");
+    assert.equal(requests, 1);
+    assert.equal(display.snapshots.at(-1)?.mode, "idle");
+    assert.equal(display.snapshots.at(-1)?.items.length, 0);
+
+    // 离开登录页（回首页入口、去订货）：撤下广告。之后晚到的广告帧也上不了客显。
+    customerDisplay.setCashierLoginScreenActive(false);
+    await settleLoginPageAdvertisements();
+    assert.equal(display.snapshots.at(-1)?.advert, null);
+    await customerDisplay.advanceAdvertisement();
+    assert.equal(display.snapshots.at(-1)?.advert, null);
+
+    // 再回到登录页：接着播，清单还新鲜就不重新拉。
+    customerDisplay.setCashierLoginScreenActive(true);
+    await waitForLoginPageAdvert(display, "land");
+    assert.equal(requests, 1);
+  } finally {
+    // 断言失败也要停掉广告定时器，否则测试进程不会退出。
+    await services.shutdownBackgroundWork();
+  }
+
+  // 未注册 / 已锁定：读不到设备身份，登录页在前台也不请求广告。
+  const unregisteredDisplay = new RecordingExternalDisplay();
+  let unregisteredRequests = 0;
+  const unregistered = createTestComposition(databaseFor([]), {
+    advertisementCache: loginPageAdvertisementCache,
+    customerDisplayAdvertisementCacheRootUri: "file:///cache/customer-display/",
+    externalDisplay: unregisteredDisplay,
+    transport: loginPageAdvertisementTransport(() => {
+      unregisteredRequests += 1;
+    }),
+    deviceIdentity: () => null,
+  });
+  if (unregistered.customerDisplay.status !== "available") {
+    assert.fail("customer display should be available");
+  }
+  try {
+    await unregistered.initialize();
+    unregistered.customerDisplay.setCashierLoginScreenActive(true);
+    await settleLoginPageAdvertisements();
+    assert.equal(unregisteredRequests, 0);
+    assert.equal(
+      unregisteredDisplay.snapshots.every((snapshot) => snapshot.advert === null),
+      true,
+    );
+  } finally {
+    await unregistered.shutdownBackgroundWork();
+  }
+});
+
+test("收银页锁屏先清成待机画面，回到登录页后接着播广告且不带保留的购物车，重新登录后购物车回到客显", async () => {
+  const display = new RecordingExternalDisplay();
+  const invalidationCapture: { listener?: () => void } = {};
+  let requests = 0;
+  const services = createTestComposition(databaseFor([]), {
+    advertisementCache: loginPageAdvertisementCache,
+    customerDisplayAdvertisementCacheRootUri: "file:///cache/customer-display/",
+    externalDisplay: display,
+    transport: loginPageAdvertisementTransport(() => {
+      requests += 1;
+    }),
+    captureInvalidation(listener) {
+      invalidationCapture.listener = listener;
+    },
+  });
+  if (services.customerDisplay.status !== "available") {
+    assert.fail("customer display should be available");
+  }
+  const customerDisplay = services.customerDisplay;
+  const last = () => display.snapshots.at(-1);
+
+  try {
+    await services.initialize();
+    // 登录页登录，然后进入收银页（登录页离开前台）。
+    customerDisplay.setCashierLoginScreenActive(true);
+    await services.cashierSession.signIn("cashier");
+    customerDisplay.setCashierLoginScreenActive(false);
+    const sales = services.sales.createPresenter();
+    sales.setQuery("930000000001");
+    assert.equal(await sales.addLookupCode(), true);
+    // 有收银员：离开登录页不影响广告。购物车有商品，收银右侧位播竖版。
+    await waitForLoginPageAdvert(display, "port");
+    assert.equal(last()?.mode, "cart");
+    assert.equal(last()?.items.length, 1);
+
+    // 收银页点锁屏：收银员失效，购物车保留（与 WPF 一致）。此刻登录页还没到前台，
+    // 客显清成待机画面；清屏引起的广告位切换也不能把广告带回来。
+    invalidationCapture.listener?.();
+    assert.throws(
+      () => services.sales.createPresenter(),
+      /CURRENT_CASHIER_REQUIRED/,
+    );
+    await settleLoginPageAdvertisements();
+    assert.equal(last()?.mode, "idle");
+    assert.equal(last()?.items.length, 0);
+    assert.equal(last()?.advert, null);
+
+    // 平板回到登录页：接着播（不重新拉清单），空闲全屏位的横版，不带保留的购物车。
+    const requestsBeforeLoginScreen = requests;
+    customerDisplay.setCashierLoginScreenActive(true);
+    await waitForLoginPageAdvert(display, "land");
+    assert.equal(requests, requestsBeforeLoginScreen);
+    assert.equal(last()?.items.length, 0);
+
+    // 登录页期间继续轮播：每一帧都有广告、都不带购物车。
+    const countBeforeRotation = display.snapshots.length;
+    assert.equal(await customerDisplay.advanceAdvertisement(), true);
+    for (const snapshot of display.snapshots.slice(countBeforeRotation - 1)) {
+      assert.notEqual(snapshot.advert, null);
+      assert.equal(snapshot.items.length, 0);
+    }
+
+    // 停在登录页时票据再次失效（例如 401）：广告不断，仍然不带购物车。
+    invalidationCapture.listener?.();
+    await settleLoginPageAdvertisements();
+    assert.notEqual(last()?.advert, null);
+    assert.equal(last()?.items.length, 0);
+
+    // 重新登录：保留的购物车回到客显，广告回到收银右侧位。
+    await services.cashierSession.signIn("cashier");
+    await waitForLoginPageAdvert(display, "port");
+    assert.equal(last()?.mode, "cart");
+    assert.equal(last()?.items.length, 1);
+    sales.destroy();
+  } finally {
+    // 断言失败也要停掉广告定时器，否则测试进程不会退出。
+    await services.shutdownBackgroundWork();
+  }
 });
 
 test("广告位随购物车变化：空闲播横版，加商品后立即换成竖版", async () => {
@@ -5626,7 +6416,154 @@ test("日结只使用可信收银员作用域，先耐久归档再通过同一�
     assert.deepEqual([...item.bytes.slice(-3)], [0x1d, 0x56, 0x00]);
   }
   assert.match(new TextDecoder().decode(printed[1]?.bytes), /CASH SLIP/);
+  // 这里 closeId 是测试默认的非 GUID（test-id-N）：取不出可靠短码，Archive 保持原文字、不印条码（GS k）。
+  for (const item of printed) {
+    assert.equal(countByteSequence(item.bytes, [0x1d, 0x6b]), 0);
+    assert.match(new TextDecoder().decode(item.bytes), /Archive: test-id-\d+/);
+  }
   presenter.destroy();
+});
+
+function countByteSequence(bytes: Uint8Array, pattern: readonly number[]): number {
+  let count = 0;
+  for (let start = 0; start + pattern.length <= bytes.length; start += 1) {
+    if (pattern.every((value, offset) => bytes[start + offset] === value)) count += 1;
+  }
+  return count;
+}
+
+test("日结单与现金单在 closeId 是 GUID 时 Archive 行改印 8 位短码，并各带一条 Code128 条码（GS k 73），条码在切纸之前", async () => {
+  const printed: Readonly<{ jobId: string; bytes: Uint8Array }>[] = [];
+  const dailyClose = new MemoryDailyCloseRepository();
+  const services = createTestComposition(
+    databaseFor([], { dailyClose }),
+    {
+      cashierPermissions: [
+        "Permissions.PosTerminal.DailyClose.View",
+        "Permissions.PosTerminal.DailyClose.Save",
+        "Permissions.PosTerminal.DailyClose.Reprint",
+      ],
+      createId: uuidFactory(),
+      onPrint(jobId, bytes) {
+        printed.push({ jobId, bytes });
+      },
+    },
+  );
+  await services.initialize();
+  await services.cashierSession.signIn("cashier");
+  const presenter = services.dailyClose.createPresenter();
+  await presenter.load();
+  assert.equal(presenter.setCount(100, 10), true);
+  await presenter.saveAndPrint();
+
+  const closeId = dailyClose.saved[0]?.archive.closeId ?? "";
+  assert.match(closeId, /^00000000-0000-4000-8000-\d{12}$/);
+  assert.equal(presenter.getState().statusCode, "saved-printed");
+  assert.equal(printed.length, 2);
+  for (const item of printed) {
+    const text = new TextDecoder().decode(item.bytes);
+    // 恰好一条条码；Archive 行是 8 位短码（GUID 前 8 位），整串 GUID 不再出现在小票上。
+    assert.equal(countByteSequence(item.bytes, [0x1d, 0x6b, 73]), 1);
+    assert.match(text, /Archive: 00000000\n/);
+    assert.equal(text.includes(closeId), false);
+    // 条码居中，结束后恢复左对齐；条码之后仍以走纸 + 切纸结尾。
+    assert.equal(countByteSequence(item.bytes, [0x1b, 0x61, 0x01]), 2);
+    assert.equal(countByteSequence(item.bytes, [0x1b, 0x61, 0x00]), 1);
+    assert.deepEqual([...item.bytes.slice(-3)], [0x1d, 0x56, 0x00]);
+  }
+  presenter.destroy();
+});
+
+test("日结保存打印与补打不看「自动打印」开关：关着也照常出票", async () => {
+  const printed: string[] = [];
+  const dailyClose = new MemoryDailyCloseRepository();
+  const services = createTestComposition(
+    databaseFor([], {
+      dailyClose,
+      receiptSettingsRepository: receiptProfileRepository({
+        ...BASE_RECEIPT_SETTINGS,
+        printEnabled: false,
+      }),
+    }),
+    {
+      cashierPermissions: GUID_PERMISSIONS,
+      onPrint: (jobId) => printed.push(jobId),
+    },
+  );
+  await services.initialize();
+  await services.cashierSession.signIn("cashier");
+  const presenter = services.dailyClose.createPresenter();
+  await presenter.load();
+  assert.equal(presenter.setCount(100, 10), true);
+
+  await presenter.saveAndPrint();
+  assert.equal(presenter.getState().statusCode, "saved-printed");
+  assert.equal(printed.length, 2);
+
+  await presenter.reprintSelected();
+  assert.equal(presenter.getState().statusCode, "reprint-printed");
+  assert.equal(printed.length, 4);
+  presenter.destroy();
+});
+
+test("日结打印失败区分原因：没选打印机不碰硬件，连不上时保留原始错误", async () => {
+  const connects: string[] = [];
+  const printed: string[] = [];
+  const run = async (
+    settings: ReceiptPrinterSettings,
+    connectError?: Error,
+  ): Promise<string | null> => {
+    const services = createTestComposition(
+      databaseFor([], {
+        dailyClose: new MemoryDailyCloseRepository(),
+        receiptSettingsRepository: receiptProfileRepository(settings),
+      }),
+      {
+        cashierPermissions: GUID_PERMISSIONS,
+        onPrint: (jobId) => printed.push(jobId),
+        onConnect(peripheralId) {
+          connects.push(peripheralId);
+          if (connectError) throw connectError;
+        },
+      },
+    );
+    await services.initialize();
+    await services.cashierSession.signIn("cashier");
+    connects.length = 0;
+    const presenter = services.dailyClose.createPresenter();
+    await presenter.load();
+    assert.equal(presenter.setCount(100, 10), true);
+    await presenter.saveAndPrint();
+    const { statusCode } = presenter.getState();
+    presenter.destroy();
+    return statusCode;
+  };
+
+  assert.equal(
+    await run({ ...BASE_RECEIPT_SETTINGS, peripheralId: null }),
+    "saved-printer-not-selected",
+  );
+  assert.deepEqual(connects, []);
+
+  // 中心日志里要能看到原始错误码，才分得清超时、被占用还是蓝牙没开。
+  const logged: ApplicationLogDraft[] = [];
+  const uninstall = installSwallowedErrorSink((draft) => logged.push(draft));
+  try {
+    assert.equal(
+      await run(
+        BASE_RECEIPT_SETTINGS,
+        Object.assign(new Error("timed out"), { code: "PRINTER_CONNECT_TIMEOUT" }),
+      ),
+      "saved-printer-connect-failed",
+    );
+  } finally {
+    uninstall();
+  }
+  const failure = logged.find((draft) => draft.category === "daily-close.diagnostic");
+  assert.equal(failure?.properties?.errorCode, "saved-printer-connect-failed");
+  assert.match((failure?.error as Error).message, /PRINTER_CONNECT_TIMEOUT/);
+  assert.deepEqual(connects, ["printer-1"]);
+  assert.deepEqual(printed, []);
 });
 
 /** 轮询等待后台唤醒的上传把日结推进到目标状态；超时说明保存后没有唤醒上传。 */
@@ -6240,6 +7177,73 @@ test("组合根同步构造失败时不遗留 device scope listener", async () =
   assert.equal(staleRuntimeInvalidations, 0);
 });
 
+/** 登录页广告测试用：一条横版（空闲全屏位）、一条竖版（收银右侧位）。 */
+function loginPageAdvertisementTransport(onAdvertRequest?: () => void): HbposTransport {
+  const adItem = (id: string, sortOrder: number, orientation: string) => ({
+    id,
+    title: id,
+    description: null,
+    mediaType: "image",
+    mediaUrl: `https://cdn.example.com/${id}.png`,
+    thumbnailUrl: null,
+    objectKey: `ads/${id}.png`,
+    originalFileName: `${id}.png`,
+    contentType: "image/png",
+    fileSize: 1_024,
+    effectiveStart: "2026-07-27T00:00:00.000Z",
+    effectiveEnd: "2026-07-29T00:00:00.000Z",
+    sortOrder,
+    orientation,
+  });
+  return {
+    async request<T>(request: HbposTransportRequest) {
+      // 登录后的后台促销刷新不是广告请求：让它安静失败（刷新器会吞掉）。
+      if (request.url === BACKGROUND_PROMOTIONS_URL) {
+        throw new Error("promotions are not part of this scenario");
+      }
+      onAdvertRequest?.();
+      return {
+        status: 200,
+        data: {
+          success: true,
+          data: {
+            storeCode: "S001",
+            generatedAt: "2026-07-28T00:00:00.000Z",
+            items: [adItem("land", 0, "landscape"), adItem("port", 1, "portrait")],
+          },
+        } as T,
+      };
+    },
+  };
+}
+
+const loginPageAdvertisementCache: CustomerDisplayAdvertisementCachePort = {
+  async cache(items) {
+    return items.map((item) => ({
+      ...item,
+      localUri: `file:///cache/customer-display/${item.id}.png`,
+    }));
+  },
+};
+
+/** 没有可等待的事件时用：给后台的身份读取、广告位切换、清屏发布留出足够的轮次。 */
+function settleLoginPageAdvertisements(): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, 25));
+}
+
+async function waitForLoginPageAdvert(
+  display: RecordingExternalDisplay,
+  name: string,
+): Promise<void> {
+  for (let attempt = 0; attempt < 200; attempt += 1) {
+    if (display.snapshots.at(-1)?.advert?.localUri.endsWith(`/${name}.png`)) {
+      return;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+  assert.fail(`advert ${name} was not published`);
+}
+
 function createTestComposition(
   database: PosDatabase,
   options: Readonly<{
@@ -6256,6 +7260,8 @@ function createTestComposition(
     customerDisplayProductImages?: ProductImageCompositionOptions;
     transport?: HbposTransport;
     onPrint?(jobId: string, bytes: Uint8Array): void;
+    /** 连接打印机时调用；抛错即模拟连不上。 */
+    onConnect?(peripheralId: string): void;
     waitForPrint?(): Promise<void>;
     onDrawerOpen?(actionId: string): void;
     installmentBootstrap?: PaymentProviderRuntimeBootstrap;
@@ -6270,6 +7276,12 @@ function createTestComposition(
     sharedHeldOrderPublicationScheduler?: SharedHeldOrderPublicationSchedulerPort;
     reportReceiptProfileSync?(event: ReceiptProfileSyncLogEvent): void;
     applyApiEntryMode?(raw: unknown): void;
+    /** 返回非 undefined 时收银员登录按该错误失败（用于验证登录失败审计）。 */
+    cashierLoginError?(): unknown;
+    /** 换绑后读取设备身份的替身；缺省固定返回 S001 / IPAD-1。 */
+    deviceIdentity?(): Readonly<{ storeCode: string; deviceCode: string }> | null;
+    /** 本机小票令牌服务替身；提供时组合根才接上「客显小票二维码」。 */
+    receiptShare?: Readonly<{ tokenForOrder(orderGuid: string): Promise<string> }>;
   }> = {},
 ) {
   let nextId = 0;
@@ -6321,7 +7333,9 @@ function createTestComposition(
       : {}),
     catalogPageDigest: nodeCatalogPageDigest,
     createPrinter: () => ({
-      async connect() {},
+      async connect(peripheralId) {
+        options.onConnect?.(peripheralId);
+      },
       async print(jobId, bytes) {
         options.onPrint?.(jobId, bytes);
         await options.waitForPrint?.();
@@ -6333,6 +7347,7 @@ function createTestComposition(
       },
     }),
     connectivity: { async isOnline() { return true; } },
+    ...(options.receiptShare ? { receiptShare: options.receiptShare } : {}),
     ...(options.externalDisplay
       ? { externalDisplay: options.externalDisplay }
       : {}),
@@ -6350,6 +7365,8 @@ function createTestComposition(
       : {}),
     cashierAuthentication: {
       async login(request) {
+        const loginError = options.cashierLoginError?.();
+        if (loginError !== undefined) throw loginError;
         return {
           source: "online",
           session: {
@@ -6371,7 +7388,9 @@ function createTestComposition(
     },
     cashierSessionSecurity: {
       async getDeviceIdentity() {
-        return { storeCode: "S001", deviceCode: "IPAD-1" };
+        return options.deviceIdentity
+          ? options.deviceIdentity()
+          : { storeCode: "S001", deviceCode: "IPAD-1" };
       },
     async clearAuthorization() {
       options.onClearAuthorization?.();
@@ -6841,6 +7860,9 @@ function unavailableHeldOrderRecords(): HeldOrderRecordRepositoryPort {
     async getTerminalFence() {
       return null;
     },
+    async isRecallParkedForRecovery() {
+      return false;
+    },
     async loadRecallForFence() {
       return null;
     },
@@ -7181,6 +8203,9 @@ class MemoryPosSettingsSync {
   public async save(state: NonNullable<MemoryPosSettingsSync["state"]>) { this.state = state; }
   public async loadCashMovementEnabled() { return this.cashMovementEnabled; }
   public async saveCashMovementEnabled(enabled: boolean) { this.cashMovementEnabled = enabled; }
+  public customerDisplayReceiptQrEnabled = false;
+  public async loadCustomerDisplayReceiptQrEnabled() { return this.customerDisplayReceiptQrEnabled; }
+  public async saveCustomerDisplayReceiptQrEnabled(enabled: boolean) { this.customerDisplayReceiptQrEnabled = enabled; }
 }
 
 function databaseFor(
@@ -7204,6 +8229,8 @@ function databaseFor(
     specialProductCategories?: Partial<SpecialProductCategoriesRepositoryPort>;
     dailyClose?: DailyCloseRepositoryPort;
     dailyCloseUploads?: DailyCloseUploadRepositoryPort;
+    /** 配合 dailyCloseUploads 跑完整 drain 时，第一轮取到的待传订单。 */
+    orderSyncLeases?: OutboxLease[];
     /** 现金存入 / 取出仓储与上传端口的内存替身；缺省为各用例独立的空实例。 */
     cashMovements?: MemoryCashMovementStore;
     onSyncHistoryRestore?(): void;
@@ -7215,6 +8242,8 @@ function databaseFor(
     installmentRecoveryRequired?: boolean;
     installmentAcknowledgementRecoveryRequired?: boolean;
     installmentLifecycleRecoveryRequired?: boolean;
+    /** 已移交到恢复中心的分期动作：不阻断销售，但仍阻断 App 更新 / 支付配置切换。 */
+    installmentParkedRecoveryRequired?: boolean;
     paymentAcknowledgementRecoveryRequired?: boolean;
     recoveryProbeFailure?: "payment" | "return" | "installment";
     terminalReturnRecoveries?: readonly Readonly<{
@@ -7329,7 +8358,7 @@ function databaseFor(
     outbox: options.dailyCloseUploads
       ? {
           async enqueue() {},
-          async leaseReady() { return []; },
+          async leaseReady() { return options.orderSyncLeases?.splice(0) ?? []; },
           async nextReadyAtIso() { return null; },
           async markSucceeded() {},
           async releaseRetry() {},
@@ -7539,6 +8568,22 @@ function databaseFor(
         );
       },
     }),
+    // 与生产 PosDatabase.readCatalogForScan 同形：替身没有第二条只读连接，
+    // 直接用上面的覆盖层 / 一码多商品替身（等同生产上只读连接不可用时回退主连接）。
+    readCatalogForScan<T>(
+      this: Readonly<{
+        catalogLookupOverlay(): unknown;
+        catalogCodeConflicts(): unknown;
+      }>,
+      operation: (
+        reader: Readonly<{ overlay: unknown; codeConflicts: unknown }>,
+      ) => Promise<T>,
+    ): Promise<T> {
+      return operation({
+        overlay: this.catalogLookupOverlay(),
+        codeConflicts: this.catalogCodeConflicts(),
+      });
+    },
     specialProducts: () => ({
       async list(storeCode: string, limit: number, offset: number) {
         return (options.specialProductItems ?? [])
@@ -7667,6 +8712,13 @@ function databaseFor(
         return options.installmentAcknowledgementRecoveryRequired
           ? ({ actionId: "installment-acknowledgement" } as never)
           : null;
+      },
+      // loadBlocking 只返回「未移交」的；已移交的只经 hasParked 暴露（保守阻断，不解密）。
+      async hasParked() {
+        if (options.recoveryProbeFailure === "installment") {
+          throw new Error("installment recovery storage unavailable");
+        }
+        return options.installmentParkedRecoveryRequired === true;
       },
     }),
     paymentOrderCommitter: () => ({}),
@@ -8403,4 +9455,248 @@ test("促销后台刷新：未登录不发请求", async () => {
     reason: "no-session",
   });
   assert.equal(requests.length, 0);
+});
+
+// ───────────────────────── 登录失败与设置系统操作员工审计 ─────────────────────────
+
+const OPERATION_AUDIT_UUID =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu;
+
+test("收银员登录失败记 CASHIER_LOGIN：凭据错误 Failed、设备停用 Denied，不写员工码与服务端原文", async () => {
+  let loginError: unknown;
+  const auditEvents: AuditEventDraft[] = [];
+  const services = createTestComposition(databaseFor([], { auditEvents }), {
+    cashierLoginError: () => loginError,
+  });
+  await services.initialize();
+
+  const cases: readonly Readonly<{
+    error: unknown;
+    outcome: string;
+    reasonCode: string;
+    safeMessage: string;
+  }>[] = [
+    {
+      error: new HbposApiError("收银员条码无效或已停用 EMP-BARCODE-9", {
+        kind: "http",
+        status: 401,
+        code: "CASHIER_LOGIN_FAILED",
+      }),
+      outcome: "Failed",
+      reasonCode: "CASHIER_LOGIN_FAILED",
+      safeMessage: "HbposApiError kind=http status=401",
+    },
+    {
+      error: new HbposApiError("Device is disabled.", {
+        kind: "http",
+        status: 403,
+        code: "DEVICE_LOCKED",
+      }),
+      outcome: "Denied",
+      reasonCode: "DEVICE_LOCKED",
+      safeMessage: "HbposApiError kind=http status=403",
+    },
+    {
+      error: new HbposApiError("connect ECONNREFUSED https://pos.example.test", {
+        kind: "transport",
+        networkCode: "ECONNREFUSED",
+      }),
+      outcome: "Failed",
+      reasonCode: "LOGIN_NETWORK_ERROR",
+      safeMessage: "HbposApiError kind=transport network=ECONNREFUSED",
+    },
+    {
+      error: new Error("token EMERGENCY-SECRET could not be parsed"),
+      outcome: "Failed",
+      reasonCode: "LOGIN_EXCEPTION",
+      safeMessage: "Error",
+    },
+  ];
+  for (const scenario of cases) {
+    loginError = scenario.error;
+    await assert.rejects(
+      () => services.cashierSession.signIn("EMP-BARCODE-9"),
+      (error: unknown) => error === scenario.error,
+    );
+  }
+
+  const loginAudits = auditEvents.filter(
+    (event) => event.eventType === "CASHIER_LOGIN",
+  );
+  assert.equal(loginAudits.length, cases.length);
+  loginAudits.forEach((event, index) => {
+    const scenario = cases[index]!;
+    assert.equal(event.orderGuid, null);
+    assert.match(event.eventId, OPERATION_AUDIT_UUID);
+    assert.match(event.correlationId, OPERATION_AUDIT_UUID);
+    assert.deepEqual(event.payload, {
+      outcome: scenario.outcome,
+      reasonCode: scenario.reasonCode,
+      safeMessage: scenario.safeMessage,
+      source: "ipad-pos",
+      action: "cashier-login",
+      result: scenario.outcome === "Denied" ? "denied" : "failed",
+    });
+  });
+  assert.doesNotMatch(
+    JSON.stringify(loginAudits),
+    /EMP-BARCODE-9|EMERGENCY-SECRET|ECONNREFUSED https|停用/u,
+  );
+
+  // 成功登录仍只写一条 Succeeded（不重复记失败）。
+  loginError = undefined;
+  await services.cashierSession.signIn("cashier");
+  const afterSuccess = auditEvents.filter(
+    (event) => event.eventType === "CASHIER_LOGIN",
+  );
+  assert.equal(afterSuccess.length, cases.length + 1);
+  assert.equal(afterSuccess.at(-1)?.payload.outcome, "Succeeded");
+});
+
+test("登录失败审计写入失败时原样抛出登录错误", async () => {
+  const loginError = new HbposApiError("rejected", {
+    kind: "http",
+    status: 401,
+    code: "CASHIER_LOGIN_FAILED",
+  });
+  const database = databaseFor([]);
+  const repositories = database.repositories(encryptor(), () => "id");
+  let appendCalls = 0;
+  (repositories as { audit: unknown }).audit = {
+    async append() {
+      appendCalls += 1;
+      throw new Error("AUDIT_SCOPE_REQUIRED");
+    },
+    async listPending() {
+      return [];
+    },
+    async markUploaded() {},
+  };
+  const services = createTestComposition(database, {
+    cashierLoginError: () => loginError,
+  });
+  await services.initialize();
+  await assert.rejects(
+    () => services.cashierSession.signIn("EMP-BARCODE-9"),
+    (error: unknown) => error === loginError,
+  );
+  assert.equal(appendCalls, 1);
+});
+
+test("设置重置目录与换绑经组合根写系统审计：换绑按新终端身份另建审计仓储", async (context) => {
+  const auditEvents: AuditEventDraft[] = [];
+  const base = databaseFor([], { auditEvents });
+  const repositoryScopes: unknown[] = [];
+  const database = {
+    ...base,
+    repositories: (...args: Parameters<PosDatabase["repositories"]>) => {
+      repositoryScopes.push(args[2]);
+      return base.repositories(...args);
+    },
+  } as unknown as PosDatabase;
+  let committedIdentity: Readonly<{ storeCode: string; deviceCode: string }> = {
+    storeCode: "S001",
+    deviceCode: "IPAD-1",
+  };
+  const settings = settingsRuntimeConfiguration();
+  let squareDirectSettles = 0;
+  const services = createTestComposition(database, {
+    appUpdateTransition: new UpdateTransitionLeaseCoordinator(),
+    cashierPermissions: [
+      SETTINGS_VIEW_PERMISSION,
+      SETTINGS_CATALOG_RESET_PERMISSION,
+      SETTINGS_DEVICE_REGISTRATION_PERMISSION,
+    ],
+    deviceIdentity: () => committedIdentity,
+    settings: {
+      ...settings,
+      squareDirect: {
+        load: async () => ({
+          supported: true,
+          enabled: false,
+          serverState: "unknown",
+          serverCheckedAtIso: null,
+          credentialValidUntilIso: null,
+          pendingCount: 0,
+          pendingClaimCount: 0,
+        }),
+        subscribe: () => () => undefined,
+        setEnabled: async () => undefined,
+        refresh: async () => ({ outcome: "failed", code: null }),
+        settlePending: async () => { squareDirectSettles += 1; },
+      },
+      device: {
+        previewActivationCode: async () => ({
+          isAllowed: true,
+          storeCode: "S002",
+          storeName: "Target store",
+          deviceSystem: "iPadOS",
+          expiresAtUtc: "2026-08-28T00:00:00.000Z",
+        }),
+        reregister: async (_request, _signal, onCredentialsCommitted) => {
+          committedIdentity = { storeCode: "S002", deviceCode: "IPAD-2" };
+          onCredentialsCommitted();
+        },
+        resetRegistration: async () => "completed",
+        hasRegistrationRecoveryRisk: async () => false,
+      },
+    },
+  });
+  context.after(() => services.shutdownBackgroundWork());
+  await services.initialize();
+  await services.cashierSession.signIn("cashier");
+  assert.equal("createPresenter" in services.settings, true);
+  if (!("createPresenter" in services.settings)) return;
+  const presenter = services.settings.createPresenter();
+  await presenter.load();
+
+  presenter.setDeviceActivationCode(
+    "HBDEV1-0123456789ABCDEFGHJKMNPQRS-STVWXYZ0123456789ABCDEFGHJ",
+  );
+  await presenter.previewDeviceReregistration();
+  await presenter.requestDeviceReregistration();
+  // 换店检查前补登一次 Square 直连归属；换了店就登记不上了。
+  assert.equal(squareDirectSettles, 1);
+  assert.equal(presenter.getState().confirmation?.kind, "reregister-device");
+  await presenter.confirmDangerousAction();
+  presenter.destroy();
+
+  const reregister = auditEvents.filter(
+    (event) => event.eventType === "DEVICE_REREGISTER",
+  );
+  assert.equal(reregister.length, 1);
+  assert.equal(reregister[0]!.payload.outcome, "Succeeded");
+  assert.equal(reregister[0]!.payload.reasonCode, "ACTIVATION_REBIND");
+  assert.equal(reregister[0]!.payload.safeMessage, "S001/IPAD-1 -> S002/IPAD-2");
+  assert.equal(reregister[0]!.payload.requestingCashierId, "cashier-1");
+  // 组合根最初一次为本运行时 scope，换绑审计另建新 scope 的仓储。
+  assert.deepEqual(repositoryScopes.at(-1), {
+    storeCode: "S002",
+    deviceCode: "IPAD-2",
+  });
+});
+
+test("设置页远程协助安装审计经 presenter → 运行时 → 控制面写入当前终端 scope", async () => {
+  const auditEvents: AuditEventDraft[] = [];
+  const services = createTestComposition(databaseFor([], { auditEvents }), {
+    cashierPermissions: [SETTINGS_VIEW_PERMISSION],
+    settings: settingsRuntimeConfiguration(),
+  });
+  await services.initialize();
+  await services.cashierSession.signIn("cashier");
+  assert.equal("createPresenter" in services.settings, true);
+  if (!("createPresenter" in services.settings)) return;
+  const presenter = services.settings.createPresenter();
+  await presenter.recordRemoteMaintenanceInstall({
+    outcome: "Succeeded",
+    result: "installer-opened",
+  });
+  presenter.destroy();
+  const installs = auditEvents.filter(
+    (event) => event.eventType === "REMOTE_MAINTENANCE_INSTALL",
+  );
+  assert.equal(installs.length, 1);
+  assert.equal(installs[0]!.payload.outcome, "Succeeded");
+  assert.equal(installs[0]!.payload.reasonCode, "SETTINGS");
+  assert.equal(installs[0]!.payload.requestingCashierId, "cashier-1");
 });

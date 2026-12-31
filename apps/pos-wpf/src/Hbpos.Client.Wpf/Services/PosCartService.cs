@@ -210,6 +210,42 @@ public sealed class PosCartService
         return line;
     }
 
+    /// <summary>
+    /// 按原单号 + 原单行号整体替换该原单行对应的退货行（先移除同一原单行的全部退货行，再加入 replacements）。
+    /// 用于分多次退同一行时按累计数量重算取整后的拆行：不能走 AddReturnLine 的「按来源键合并」，
+    /// 那会沿用首行单价把总额多算几分。移除走直接操作、不经过 RemoveLine 的空车保护，
+    /// 因为 replacements 非空、永远不会把购物车清空，且退货代付额度随后由 AddReturnPaymentCapacities 重新补齐。
+    /// </summary>
+    public IReadOnlyList<CartLine> ReplaceReturnLinesForOriginalLine(
+        Guid? originalOrderGuid,
+        Guid? originalOrderLineGuid,
+        IReadOnlyList<ReturnCartLineRequest> replacements)
+    {
+        using var mutation = EnterMutationScope();
+        foreach (var request in replacements)
+        {
+            if (!IsPositiveIntegerQuantity(request.Quantity))
+            {
+                throw new InvalidOperationException("Return cart line quantity must be a positive integer.");
+            }
+        }
+
+        _lines.RemoveAll(line => line.IsReturnLine &&
+            line.OriginalOrderGuid == originalOrderGuid &&
+            line.OriginalOrderLineGuid == originalOrderLineGuid);
+
+        var added = new List<CartLine>(replacements.Count);
+        foreach (var request in replacements)
+        {
+            var line = new CartLine(request);
+            _lines.Add(line);
+            added.Add(line);
+        }
+
+        RefreshDiscountsAndNotify();
+        return added;
+    }
+
     public void AddReturnPaymentCapacities(IEnumerable<OrderReturnPaymentCapacityDto> capacities)
     {
         using var mutation = EnterMutationScope();

@@ -1,6 +1,6 @@
 import { useCallback, useRef, useState } from "react";
 import * as Location from "expo-location";
-import { useFocusEffect } from "@react-navigation/native";
+import { useFocusEffect } from "expo-router";
 import { getStoredApiHost } from "@/shared/api/config";
 import { probeWithTransportFallback } from "@/shared/api/transport";
 import type {
@@ -8,11 +8,14 @@ import type {
 } from "@/modules/attendance/types";
 import {
   collectRequiredLocation,
+  isPreciseLocationRequiredError,
   isRequiredLocationError,
+  PreciseLocationRequiredError,
   RequiredLocationError,
   type CapturedLocationPayload,
 } from "@/modules/attendance/required-location";
 import { createAttendanceLocationCapture } from "./attendance-location-capture";
+import { isApproximateLocationOnly } from "./location-precision";
 import { isIosReviewSessionActive } from "@/modules/ios-review/session";
 import { reviewAwareFetch } from "@/modules/ios-review/network";
 
@@ -122,14 +125,21 @@ async function collectVerificationState(options: {
     };
   }
 
-  const denied = isRequiredLocationError(locationResult.reason);
+  // 顺序不能反：「需要精确位置」继承自「需要定位」，先判它，剩下的才算权限被拒绝。
+  const preciseRequired = isPreciseLocationRequiredError(locationResult.reason);
+  const denied = !preciseRequired && isRequiredLocationError(locationResult.reason);
   const timedOut = locationResult.reason?.code === "LOCATION_TIMEOUT";
+  const interrupted = locationResult.reason?.code === "LOCATION_INTERRUPTED";
 
   return {
     checkedAt,
     location: {
       status: denied ? "permissionDenied" : "unavailable",
-      reason: denied ? "permissionDenied" : timedOut ? "timeout" : "unknown",
+      reason: denied
+        ? "permissionDenied"
+        : preciseRequired
+          ? "preciseRequired"
+          : interrupted ? "interrupted" : timedOut ? "timeout" : "unknown",
       permissionStatus: denied ? "denied" : "unavailable",
     },
     network,
@@ -182,6 +192,17 @@ export function usePunchVerification() {
       if (!isActive()) throw new Error("LOCATION_CANCELLED");
       if (permission.status !== "granted") throw new RequiredLocationError();
       // 权限交互结束后重新开始本次采集，不能复用授权前的坐标。
+      prewarmLocation();
+    }
+    if (isApproximateLocationOnly(permission)) {
+      // 关键逻辑：只有大致位置时不要去等定位（必然超时，还会误导成「信号不好」）。
+      // 再申请一次，系统会弹「改为确切位置」；用户不改或系统不再弹，就明确报需要精确位置。
+      permission = await Location.requestForegroundPermissionsAsync();
+      if (!isActive()) throw new Error("LOCATION_CANCELLED");
+      if (permission.status !== "granted" || isApproximateLocationOnly(permission)) {
+        throw new PreciseLocationRequiredError();
+      }
+      // 升级为精确位置后重新开始采集，丢掉按大致位置注册的订阅。
       prewarmLocation();
     }
     if (!locationCaptureRef.current) prewarmLocation();

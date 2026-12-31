@@ -56,9 +56,21 @@ assertEqual(
   '货柜管理拆出后，Container.View 不应再连带显示商品和货位管理',
 )
 
+assertEqual(
+  buildPreview([P.OrderFront.View]).visibleRoutes.some((route) => route.routeName === 'supplier-assistant'),
+  true,
+  '订货助手入口应与后端 FullAppMenu 一致，由 OrderFront.View 授权',
+)
+assertEqual(
+  buildPreview([P.Orders.Create]).visibleRoutes.some((route) => route.routeName === 'supplier-assistant'),
+  false,
+  '只有下单权限（没有订货前台权限）不显示订货助手：订货助手接口对非管理员要求 OrderFront.View',
+)
+
 const completePreview = buildPreview([
   P.Orders.Create,
   P.Orders.View,
+  P.OrderFront.View,
   P.SalesOrders.View,
   P.Warehouse.ManageProducts,
   P.DomesticPurchase.ManageProducts,
@@ -74,6 +86,8 @@ const completePreview = buildPreview([
   P.StoreVouchers.View,
   'Cash.Overview.View',
   P.PosSettings.View,
+  P.PosMessages.View,
+  P.Chat.Use,
   P.Attendance.ScheduleViewSelf,
   P.Attendance.ScheduleViewStore,
   'SeasonalCards.Remaining.ViewManagedStore',
@@ -96,10 +110,12 @@ assertArrayEqual(
     'orders',
     'sales-orders',
     'cart',
+    'supplier-assistant',
     'warehouse',
     'containers',
     'container-new-products',
     'warehouse-picking',
+    'warehouse-packing',
     'packing',
     'domestic-purchase',
     'local-supplier-invoices',
@@ -116,7 +132,10 @@ assertArrayEqual(
     'store-vouchers',
     'store-cash',
     'pos-settings',
+    'pos-messages',
+    'mail',
     'attendance-personal',
+    'chat',
     'attendance-management',
     'attendance-hours',
     'payslips',
@@ -136,6 +155,7 @@ assertArrayEqual(
     'face-capture-results',
     'notifications',
     'device-management',
+    'device-agent',
     'reports',
     'traffic-stats',
     'app-install',
@@ -185,6 +205,7 @@ assertArrayEqual(
     'home',
     'orders',
     'cart',
+    'supplier-assistant',
     'local-supplier-invoices',
     'product-query',
     'price-updates',
@@ -242,7 +263,7 @@ assertEqual(
   '拥有 StoreProducts.PriceUpdates 时应显示价格更新入口',
 )
 
-// 不受欢迎人员名单：三个名单权限任一可见；档案管理 / 摄像机管理 / 客流统计权限都不能打开它（名单页展示生物识别照片）。
+// 不受欢迎人员名单：三个名单权限任一可见；员工登记 / 门店档案 / 摄像机管理 / 客流统计权限都不能打开它（名单页展示生物识别照片）。
 for (const code of [P.FaceMatch.Unwelcome.Manage, P.FaceMatch.Unwelcome.Approve, P.FaceMatch.Unwelcome.Review]) {
   assertEqual(
     buildPreview([code]).allRoutes.find((route) => route.routeName === 'face-unwelcome')?.visible,
@@ -255,35 +276,47 @@ for (const code of [P.FaceMatch.Unwelcome.Manage, P.FaceMatch.Unwelcome.Approve,
     `仅有 ${code} 时不应显示人脸比对设置入口`,
   )
 }
-for (const code of [P.FaceMatch.Manage, P.FaceMatch.Traffic.View, P.FaceCapture.CamerasManage, P.FaceCapture.ImagesView]) {
+for (const code of [
+  P.FaceMatch.Manage,
+  P.FaceMatch.Settings.Manage,
+  P.FaceMatch.Unwelcome.Hits.View,
+  P.FaceMatch.Unwelcome.Notify,
+  P.StoreTraffic.View,
+  P.FaceCapture.CamerasManage,
+  P.FaceCapture.ImagesView,
+]) {
   assertEqual(
     buildPreview([code]).allRoutes.find((route) => route.routeName === 'face-unwelcome')?.visible,
     false,
     `仅有 ${code} 时不应显示不受欢迎人员名单入口`,
   )
 }
-// 人脸比对设置：档案管理或摄像机管理任一可见，名单与客流统计权限不能打开它。
-for (const code of [P.FaceMatch.Manage, P.FaceCapture.CamerasManage]) {
+// 人脸比对设置（旧入口）：员工登记、门店档案或摄像机管理任一可见，名单与客流统计权限不能打开它。
+for (const code of [P.FaceMatch.Manage, P.FaceMatch.Settings.Manage, P.FaceCapture.CamerasManage]) {
   assertEqual(
     buildPreview([code]).allRoutes.find((route) => route.routeName === 'face-match-settings')?.visible,
     true,
     `拥有 ${code} 时应显示人脸比对设置入口`,
   )
 }
-assertEqual(
-  buildPreview([P.FaceMatch.Traffic.View]).allRoutes.find((route) => route.routeName === 'face-match-settings')?.visible,
-  false,
-  '仅有客流统计权限时不应显示人脸比对设置入口',
-)
+for (const code of [P.StoreTraffic.View, P.FaceMatch.Unwelcome.Hits.View, P.FaceMatch.Unwelcome.Notify]) {
+  assertEqual(
+    buildPreview([code]).allRoutes.find((route) => route.routeName === 'face-match-settings')?.visible,
+    false,
+    `仅有 ${code} 时不应显示人脸比对设置入口`,
+  )
+}
 
-// 人脸比对合并入口 face-hub：六个权限码任一即可见；客流统计权限（FaceMatch.Traffic.View）与无权限都不可见；
-// 旧三项（face-unwelcome / face-match-settings / face-capture-results）保持原权限口径不变（旧版 App 兼容）。
+// 人脸比对合并入口 face-hub：与后端 FullAppMenu 一致的八个权限码任一即可见；
+// FaceMatch.Manage（员工登记只在 Web 上有页签）、客流统计权限与无权限都不可见；旧三项保持兼容口径。
 const faceHubCodes = [
   P.FaceCapture.ImagesView,
+  P.FaceMatch.Unwelcome.Hits.View,
+  P.FaceMatch.Unwelcome.Notify,
   P.FaceMatch.Unwelcome.Manage,
   P.FaceMatch.Unwelcome.Approve,
   P.FaceMatch.Unwelcome.Review,
-  P.FaceMatch.Manage,
+  P.FaceMatch.Settings.Manage,
   P.FaceCapture.CamerasManage,
 ]
 for (const code of faceHubCodes) {
@@ -291,6 +324,24 @@ for (const code of faceHubCodes) {
     buildPreview([code]).allRoutes.find((route) => route.routeName === 'face-hub')?.visible,
     true,
     `拥有 ${code} 时应显示人脸比对合并入口`,
+  )
+}
+// 分店客流（traffic-stats）：只认 StoreTraffic.View，已下线的 FaceMatch.Traffic.View 与人脸权限都不能打开它。
+assertEqual(
+  buildPreview([P.StoreTraffic.View]).allRoutes.find((route) => route.routeName === 'traffic-stats')?.visible,
+  true,
+  '拥有 StoreTraffic.View 时应显示分店客流入口',
+)
+assertArrayEqual(
+  [...(completePreview.allRoutes.find((route) => route.routeName === 'traffic-stats')?.permissionCodes ?? [])],
+  [P.StoreTraffic.View],
+  '分店客流入口只声明 StoreTraffic.View',
+)
+for (const code of ['FaceMatch.Traffic.View', P.FaceMatch.Manage, P.FaceCapture.ImagesView]) {
+  assertEqual(
+    buildPreview([code]).allRoutes.find((route) => route.routeName === 'traffic-stats')?.visible,
+    false,
+    `仅有 ${code} 时不应显示分店客流入口`,
   )
 }
 // 员工管理（users）认 Users.ViewStoreStaff，用户管理（user-admin）认 Users.View：
@@ -302,7 +353,7 @@ assertEqual(routeVisible([P.Users.ViewStoreStaff], 'user-admin'), false, '仅有
 assertEqual(routeVisible([P.Users.View], 'users'), true, 'Users.View 通过别名包含 ViewStoreStaff，应显示员工管理')
 assertEqual(routeVisible([P.Users.View], 'user-admin'), true, 'Users.View 应显示用户管理')
 
-for (const codes of [[], [P.FaceMatch.Traffic.View], [P.Users.View]]) {
+for (const codes of [[], [P.StoreTraffic.View], ['FaceMatch.Traffic.View'], [P.FaceMatch.Manage], [P.Users.View]]) {
   assertEqual(
     buildPreview(codes).allRoutes.find((route) => route.routeName === 'face-hub')?.visible,
     false,
@@ -312,7 +363,7 @@ for (const codes of [[], [P.FaceMatch.Traffic.View], [P.Users.View]]) {
 assertArrayEqual(
   [...(completePreview.allRoutes.find((route) => route.routeName === 'face-hub')?.permissionCodes ?? [])].sort(),
   [...faceHubCodes].sort(),
-  '人脸比对合并入口应声明与后端 FullAppMenu 完全一致的六个权限码',
+  '人脸比对合并入口应声明与后端 FullAppMenu 完全一致的八个权限码',
 )
 assertEqual(
   buildPreview([P.FaceCapture.ImagesView]).allRoutes.find((route) => route.routeName === 'face-capture-results')?.visible,
@@ -356,27 +407,26 @@ assertEqual(
   '只有订单查看权限时不应显示订单拣货入口',
 )
 
-// 扫码打包入口分店、总仓共用，与后端 FullAppMenu 的 AnyPermissions 同口径：
-// 分店打包权限、总仓打包权限或两个仓库管理权限任一即可见。
-const packingRoute = completePreview.allRoutes.find((route) => route.routeName === 'packing')
+// 打包拆成两个入口，与后端 FullAppMenu 同口径：
+// 仓库打包 = 仓库打包权限或两个仓库管理权限任一；分店打包只认 StorePacking.Use；两个入口互不放行。
+const warehousePackingRoute = completePreview.allRoutes.find((route) => route.routeName === 'warehouse-packing')
 assertArrayEqual(
-  packingRoute?.permissionCodes ?? [],
-  [P.StorePacking.Use, P.Warehouse.Packing, P.Warehouse.Manage, P.Warehouse.ManageOrders],
-  '扫码打包入口应声明 StorePacking.Use / Warehouse.Packing / Warehouse.Manage / Warehouse.ManageOrders 任选权限',
+  warehousePackingRoute?.permissionCodes ?? [],
+  [P.Warehouse.Packing, P.Warehouse.Manage, P.Warehouse.ManageOrders],
+  '仓库打包入口应声明 Warehouse.Packing / Warehouse.Manage / Warehouse.ManageOrders 任选权限',
 )
-assertEqual(packingRoute?.path, '/(shell)/packing', '扫码打包入口应指向移动端 packing 路由')
-for (const permissionCode of [P.StorePacking.Use, P.Warehouse.Packing, P.Warehouse.Manage, P.Warehouse.ManageOrders]) {
-  assertEqual(
-    buildPreview([permissionCode]).allRoutes.find((route) => route.routeName === 'packing')?.visible,
-    true,
-    `仅有 ${permissionCode} 时应显示扫码打包入口`,
-  )
+assertEqual(warehousePackingRoute?.path, '/(shell)/warehouse-packing', '仓库打包入口应指向移动端 warehouse-packing 路由')
+const packingRoute = completePreview.allRoutes.find((route) => route.routeName === 'packing')
+assertArrayEqual(packingRoute?.permissionCodes ?? [], [P.StorePacking.Use], '分店打包入口只认 StorePacking.Use')
+assertEqual(packingRoute?.path, '/(shell)/packing', '分店打包入口应指向移动端 packing 路由')
+for (const permissionCode of [P.Warehouse.Packing, P.Warehouse.Manage, P.Warehouse.ManageOrders]) {
+  assertEqual(routeVisible([permissionCode], 'warehouse-packing'), true, `仅有 ${permissionCode} 时应显示仓库打包入口`)
+  assertEqual(routeVisible([permissionCode], 'packing'), false, `仅有 ${permissionCode} 时不应显示分店打包入口`)
 }
-assertEqual(
-  buildPreview([P.Warehouse.Picking]).allRoutes.find((route) => route.routeName === 'packing')?.visible,
-  false,
-  '只有拣货权限时不应显示扫码打包入口',
-)
+assertEqual(routeVisible([P.StorePacking.Use], 'packing'), true, '仅有分店打包权限时应显示分店打包入口')
+assertEqual(routeVisible([P.StorePacking.Use], 'warehouse-packing'), false, '仅有分店打包权限时不应显示仓库打包入口')
+assertEqual(routeVisible([P.Warehouse.Picking], 'packing'), false, '只有拣货权限时不应显示分店打包入口')
+assertEqual(routeVisible([P.Warehouse.Picking], 'warehouse-packing'), false, '只有拣货权限时不应显示仓库打包入口')
 assertEqual(
   buildPreview([P.StorePacking.Use]).allRoutes.find((route) => route.routeName === 'warehouse-picking')?.visible,
   false,

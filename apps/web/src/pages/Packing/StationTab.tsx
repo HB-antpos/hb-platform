@@ -40,7 +40,7 @@ import type { ScanFeedbackTone } from '../../utils/scanFeedback'
 import { DestinationModal } from './DestinationSelect'
 import type { PackCountMode, PackDestinationValue } from './packingLogic'
 import {
-  UNASSIGNED_DESTINATION,
+  newUnitDestination,
   canDispatchCarton,
   canDispatchPallet,
   cartonStateKind,
@@ -105,7 +105,7 @@ interface StationTabProps {
 
 export default function StationTab({ active }: StationTabProps) {
   const { t } = useTranslation()
-  const { ownerCode, notifyChanged, openCarton, openPallet, dataVersion } = usePackingPage()
+  const { ownerCode, isWarehouse, notifyChanged, openCarton, openPallet, dataVersion } = usePackingPage()
   const STORAGE_CARTON = storageKey(ownerCode, 'cartonGuid')
   const STORAGE_PALLET = storageKey(ownerCode, 'palletGuid')
   const STORAGE_PALLET_ENABLED = storageKey(ownerCode, 'palletEnabled')
@@ -134,7 +134,7 @@ export default function StationTab({ active }: StationTabProps) {
   const palletRef = useRef<PackPalletDetail | null>(null)
   const palletEnabledRef = useRef(palletEnabled)
   const countModeRef = useRef(countMode)
-  const nextHeaderRef = useRef<NextCartonHeader>({ destination: UNASSIGNED_DESTINATION })
+  const nextHeaderRef = useRef<NextCartonHeader>({ destination: newUnitDestination(isWarehouse) })
   const queueRef = useRef<Promise<void>>(Promise.resolve())
   const pendingRef = useRef(0)
   const modalOpen = candidatePrompt !== null || destinationTarget !== null

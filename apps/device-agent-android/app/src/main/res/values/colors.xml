@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 只放资源文件里要引用的颜色（应用图标）；页面用的色板在 ui/AgentUi.kt。 -->
+<resources>
+  <color name="launcher_navy">#10253A</color>
+  <color name="launcher_cream">#F4F1EA</color>
+  <color name="launcher_orange">#E65A2F</color>
+</resources>

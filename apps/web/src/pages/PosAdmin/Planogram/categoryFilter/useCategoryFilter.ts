@@ -7,6 +7,7 @@ import type { LocalSupplierCategoryNode } from '../../../../types/localSupplierC
 import type { ProductSpecScopeFilter } from '../../../../types/planogram'
 import { findSupplierCategoryNamePath, type SupplierCategoryCascaderOption } from '../../ProductManagement/supplierCategoryOptions'
 import { gradeShortKey } from '../gradeDisplay'
+import { SUPPLY_STATUS_TEXT } from '../supplyStatusDisplay'
 import { useSupplierCategoryTrees } from '../../ProductManagement/useSupplierCategoryTrees'
 import {
   buildFilterChips,
@@ -20,6 +21,7 @@ import {
   toSupplierCascaderValue,
   withGrades,
   withSupplierCascader,
+  withSupplyStatuses,
   withWarehouseCategories,
   type FilterChip,
   type FilterChipId,
@@ -56,7 +58,7 @@ export interface CategoryFilterApi {
   scope: ProductSpecScopeFilter
   /** 过滤条件的稳定键（选择顺序无关），用来做请求键与「条件变了回第 1 页」。 */
   scopeKey: string
-  /** 已生效的条件组数（仓库分类 / 供应商分类 / 等级，各算 1）。 */
+  /** 已生效的条件组数（仓库分类 / 供应商分类 / 等级 / 供货状态，各算 1）。 */
   activeCount: number
   hasActive: boolean
 
@@ -64,6 +66,7 @@ export interface CategoryFilterApi {
   /** 供应商分类级联变更（路径或 undefined=清空）。 */
   setSupplierPath: (path: readonly string[] | undefined) => void
   setGrades: (grades: readonly string[]) => void
+  setSupplyStatuses: (statuses: readonly string[]) => void
   /** 清除全部过滤条件（不动已加载好的分类树）。 */
   clear: () => void
   /** 条件标签（每组条件一个，可单独删除）。 */
@@ -185,6 +188,7 @@ export function useCategoryFilter(options: UseCategoryFilterOptions = {}): Categ
   const setWarehouseCategories = useCallback((guids: readonly string[]) => setState((current) => withWarehouseCategories(current, guids)), [])
   const setSupplierPath = useCallback((path: readonly string[] | undefined) => setState((current) => withSupplierCascader(current, path)), [])
   const setGrades = useCallback((grades: readonly string[]) => setState((current) => withGrades(current, grades)), [])
+  const setSupplyStatuses = useCallback((statuses: readonly string[]) => setState((current) => withSupplyStatuses(current, statuses)), [])
   const clear = useCallback(() => setState((current) => (countActiveFilters(current) === 0 ? current : createEmptyFilterState())), [])
 
   const scope = useMemo(() => toScopeFilter(state), [state])
@@ -195,8 +199,9 @@ export function useCategoryFilter(options: UseCategoryFilterOptions = {}): Categ
   const removeGroup = useCallback((id: FilterChipId) => {
     if (id === 'warehouse') setWarehouseCategories([])
     else if (id === 'supplier') setSupplierPath(undefined)
+    else if (id === 'supply') setSupplyStatuses([])
     else setGrades([])
-  }, [setGrades, setSupplierPath, setWarehouseCategories])
+  }, [setGrades, setSupplierPath, setSupplyStatuses, setWarehouseCategories])
   const labels = useMemo(() => ({
     unassigned: t('planogram.categoryFilter.unassigned'),
     empty: t('planogram.categoryFilter.emptyTree'),
@@ -226,6 +231,7 @@ export function useCategoryFilter(options: UseCategoryFilterOptions = {}): Categ
       supplierCategoryLabel: (code, guid) => findSupplierCategoryNamePath(trees.get(code)?.nodes ?? [], guid)?.join(' / '),
       unassigned: t('planogram.categoryFilter.unassigned'),
       gradeLabel: (grade) => t(gradeShortKey(grade)),
+      supplyLabel: (status) => t(SUPPLY_STATUS_TEXT[status].label),
       more: (count) => t('planogram.categoryFilter.more', { count }),
     })
   }, [state, supplierState.data, t, treeData, trees])
@@ -239,6 +245,7 @@ export function useCategoryFilter(options: UseCategoryFilterOptions = {}): Categ
     setWarehouseCategories,
     setSupplierPath,
     setGrades,
+    setSupplyStatuses,
     clear,
     chips,
     removeGroup,

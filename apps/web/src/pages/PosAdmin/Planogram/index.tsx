@@ -1,4 +1,5 @@
-import { Tabs } from 'antd'
+import { PictureOutlined, UnorderedListOutlined } from '@ant-design/icons'
+import { Segmented, Tabs } from 'antd'
 import { useKeepAliveContext } from 'keepalive-for-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -13,14 +14,17 @@ import PlanList from './PlanList/PlanList'
 import en from './planogramMessages.en.json'
 import zh from './planogramMessages.zh.json'
 import {
+  DEFAULT_IMAGE_REVIEW,
   parsePlanogramSearch,
   PLANOGRAM_PATH,
   serializePlanogramQuery,
+  type ImageReviewQuery,
   type ModelView,
   type PlanogramPageQuery,
   type PlanogramTab,
 } from './planogramLogic'
 import ProductSpecs from './ProductSpecs/ProductSpecs'
+import { useOnReturn } from './useOnReturn'
 import { usePlanogramRequest } from './usePlanogramRequest'
 import './planogram.css'
 
@@ -35,7 +39,7 @@ const NO_HOOKS: HookModelDto[] = []
 
 /**
  * 商品陈列图：陈列方案（默认、排在最前）+ 商品陈列参数 + 货架与挂钩型号，三个页签。
- * - 页签与型号子页签写进地址栏（replace，不堆历史），刷新、分享可恢复；陈列方案是默认页签，不写进地址栏；
+ * - 页签、型号子页签、「图片校对」视图和它的筛选写进地址栏（replace，不堆历史），刷新、分享可恢复；陈列方案是默认页签，不写进地址栏；
  * - 按钮显隐按权限：编辑类看 canEditPlanogram，型号维护 / 方案归档删除看 canManagePlanogram，只有查看权限时抽屉只读；
  * - 挂钩型号目录（名称、臂长、承重）由本页统一加载，商品参数列表的「默认挂钩 / 每钩挂数」与抽屉的挂数表都用它；
  * - 方案「打开」进入设计器子页面 /pos-admin/planograms/:guid/design（独立懒加载页，每个方案一个页签）；从设计器回到本页时刷新方案列表。
@@ -71,11 +75,7 @@ export default function PlanogramPage() {
 
   // 从设计器（别的页签）回到本页：本页重新激活时让方案列表刷新一次，保存后的版本 / 统计 / 冲突数才是最新的
   const [refreshSignal, setRefreshSignal] = useState(0)
-  const wasActiveRef = useRef(active)
-  useEffect(() => {
-    if (active && !wasActiveRef.current) setRefreshSignal((value) => value + 1)
-    wasActiveRef.current = active
-  }, [active])
+  useOnReturn(active, () => setRefreshSignal((value) => value + 1))
 
   // 切到「陈列方案」页签时同样触发一次刷新：基础资料（货架型号等）可能刚在别的页签里改过
   const setTab = useCallback((tab: PlanogramTab) => {
@@ -83,6 +83,7 @@ export default function PlanogramPage() {
     if (tab === 'plans') setRefreshSignal((value) => value + 1)
   }, [])
   const setView = useCallback((view: ModelView) => setQuery((current) => ({ ...current, view })), [])
+  const setReview = useCallback((review: ImageReviewQuery | undefined) => setQuery((current) => ({ ...current, review })), [])
 
   // 挂钩型号目录：换 key 即重新取（保存 / 启停 / 抽屉打开时都会换），取的过程中保留上一份数据
   const [hooksVersion, setHooksVersion] = useState(0)
@@ -99,6 +100,17 @@ export default function PlanogramPage() {
           className="planogram-tabs"
           activeKey={query.tab}
           onChange={(key) => setTab(key as PlanogramTab)}
+          tabBarExtraContent={query.tab === 'specs' ? (
+            <Segmented<'list' | 'images'>
+              value={query.review ? 'images' : 'list'}
+              aria-label={t('planogram.images.view.label')}
+              onChange={(view) => setReview(view === 'images' ? DEFAULT_IMAGE_REVIEW : undefined)}
+              options={[
+                { label: t('planogram.images.view.list'), value: 'list', icon: <UnorderedListOutlined /> },
+                { label: t('planogram.images.view.review'), value: 'images', icon: <PictureOutlined /> },
+              ]}
+            />
+          ) : null}
           items={[
             {
               key: 'plans',
@@ -116,6 +128,8 @@ export default function PlanogramPage() {
                   hooksReady={hooksReady}
                   hooksFailed={hooksFailed}
                   onReloadHooks={reloadHooks}
+                  review={query.review}
+                  onReviewChange={setReview}
                 />
               ),
             },

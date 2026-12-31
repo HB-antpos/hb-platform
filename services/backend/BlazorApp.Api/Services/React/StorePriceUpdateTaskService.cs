@@ -271,6 +271,131 @@ public sealed class StorePriceUpdateTaskService : IStorePriceUpdateTaskService
         // 定时对账同样不新建，所以关掉开关后不会被对账「补」出任务。
         EvaluateProductsAsync(productCodes, null, initiator, null, allowCreate: false, cancellationToken);
 
+    public async Task<SyncProductsToStoresPriceTaskSummary?> EvaluateSelectedStoresAsync(
+        IReadOnlyCollection<string> productCodes,
+        IReadOnlyCollection<string> storeCodes,
+        IReadOnlyCollection<StorePriceOverwrite> overwrites,
+        IReadOnlyCollection<StorePriceTaskKey> createKeys,
+        PriceTaskInitiator initiator,
+        CancellationToken cancellationToken = default
+    )
+    {
+        if (!await IsSchemaReadyAsync())
+        {
+            return null;
+        }
+
+        var outcome = new SyncProductsToStoresPriceTaskSummary();
+        if (storeCodes.Count == 0 || productCodes.Count == 0)
+        {
+            return outcome;
+        }
+
+        var byKey = new Dictionary<(string, string), StorePriceOverwrite>();
+        foreach (var overwrite in overwrites)
+        {
+            if (!string.IsNullOrWhiteSpace(overwrite.StoreCode) && !string.IsNullOrWhiteSpace(overwrite.ProductCode))
+            {
+                byKey[Key(overwrite.StoreCode, overwrite.ProductCode)] = overwrite;
+            }
+        }
+        var createKeySet = createKeys
+            .Where(item => !string.IsNullOrWhiteSpace(item.StoreCode) && !string.IsNullOrWhiteSpace(item.ProductCode))
+            .Select(item => Key(item.StoreCode, item.ProductCode))
+            .ToHashSet();
+
+        // 关键：storeCodes 限定评估范围，未选中的分店完全不碰；createKeys 再限定哪些组合可以新建任务。
+        await EvaluateProductsAsync(
+            productCodes,
+            null,
+            initiator,
+            byKey,
+            allowCreate: createKeySet.Count > 0,
+            cancellationToken,
+            storeCodes,
+            createKeySet,
+            outcome
+        );
+        return outcome;
+    }
+
+    public async Task<IReadOnlyDictionary<string, StorePriceTarget>> GetPriceTargetsAsync(
+        IReadOnlyCollection<string> productCodes,
+        CancellationToken cancellationToken = default
+    )
+    {
+        var result = new Dictionary<string, StorePriceTarget>(StringComparer.OrdinalIgnoreCase);
+        var codes = productCodes
+            .Where(code => !string.IsNullOrWhiteSpace(code))
+            .Select(code => code.Trim())
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        foreach (var batch in codes.Chunk(CodeBatchSize))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            foreach (var (code, target) in await LoadTargetsAsync(batch.ToList()))
+            {
+                result[code] = new StorePriceTarget(target.RetailPrice, target.DiscountRate);
+            }
+        }
+        return result;
+    }
+
+    public async Task<IReadOnlyList<StorePendingPriceTask>?> GetPendingTasksAsync(
+        IReadOnlyCollection<string> productCodes,
+        IReadOnlyCollection<string> storeCodes,
+        CancellationToken cancellationToken = default
+    )
+    {
+        if (!await IsSchemaReadyAsync())
+        {
+            return null;
+        }
+
+        var stores = storeCodes
+            .Where(code => !string.IsNullOrWhiteSpace(code))
+            .Select(code => code.Trim())
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        var codes = productCodes
+            .Where(code => !string.IsNullOrWhiteSpace(code))
+            .Select(code => code.Trim())
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        var result = new List<StorePendingPriceTask>();
+        if (stores.Count == 0 || codes.Count == 0)
+        {
+            return result;
+        }
+
+        var pendingStatus = StorePriceUpdateTaskStatuses.Pending;
+        foreach (var batch in codes.Chunk(CodeBatchSize))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var batchCodes = batch.ToList();
+            var rows = await _db.Queryable<StorePriceUpdateTask>()
+                .Where(task =>
+                    task.Status == pendingStatus
+                    && batchCodes.Contains(task.ProductCode)
+                    && stores.Contains(task.StoreCode)
+                )
+                .ToListAsync();
+            // 与 EvaluateBatchAsync 同一口径：同店同商品有多条时取 Id 最大的那条。
+            result.AddRange(
+                rows.GroupBy(task => Key(task.StoreCode, task.ProductCode))
+                    .Select(group => group.OrderByDescending(task => task.Id).First())
+                    .Select(task => new StorePendingPriceTask(
+                        task.StoreCode.Trim(),
+                        task.ProductCode.Trim(),
+                        task.Kind,
+                        task.ShelfRetailPrice,
+                        task.ShelfDiscountRate
+                    ))
+            );
+        }
+        return result;
+    }
+
     public async Task<int> ReconcilePendingAsync(string? storeCode, CancellationToken cancellationToken = default)
     {
         if (!await IsSchemaReadyAsync())
@@ -317,7 +442,10 @@ public sealed class StorePriceUpdateTaskService : IStorePriceUpdateTaskService
         PriceTaskInitiator? initiator,
         IReadOnlyDictionary<(string, string), StorePriceOverwrite>? overwrites,
         bool allowCreate,
-        CancellationToken cancellationToken
+        CancellationToken cancellationToken,
+        IReadOnlyCollection<string>? storeCodesFilter = null,
+        IReadOnlySet<(string, string)>? createKeys = null,
+        SyncProductsToStoresPriceTaskSummary? outcome = null
     )
     {
         var codes = productCodes
@@ -346,6 +474,15 @@ public sealed class StorePriceUpdateTaskService : IStorePriceUpdateTaskService
                 .Where(code => string.Equals(code, only, StringComparison.OrdinalIgnoreCase))
                 .ToList();
         }
+        if (storeCodesFilter != null)
+        {
+            // 按分店集合限定（商品管理同步到分店）：只评估选中的分店，其余分店的任务一概不动。
+            var selected = storeCodesFilter
+                .Where(code => !string.IsNullOrWhiteSpace(code))
+                .Select(code => code.Trim())
+                .ToHashSet(StringComparer.OrdinalIgnoreCase);
+            activeStoreCodes = activeStoreCodes.Where(selected.Contains).ToList();
+        }
         if (activeStoreCodes.Count == 0)
         {
             return;
@@ -354,7 +491,7 @@ public sealed class StorePriceUpdateTaskService : IStorePriceUpdateTaskService
         foreach (var batch in codes.Chunk(CodeBatchSize))
         {
             cancellationToken.ThrowIfCancellationRequested();
-            await EvaluateBatchAsync(batch.ToList(), activeStoreCodes, initiator, overwrites, allowCreate);
+            await EvaluateBatchAsync(batch.ToList(), activeStoreCodes, initiator, overwrites, allowCreate, createKeys, outcome);
         }
     }
 
@@ -363,9 +500,14 @@ public sealed class StorePriceUpdateTaskService : IStorePriceUpdateTaskService
         List<string> activeStoreCodes,
         PriceTaskInitiator? initiator,
         IReadOnlyDictionary<(string, string), StorePriceOverwrite>? overwrites,
-        bool allowCreate
+        bool allowCreate,
+        IReadOnlySet<(string, string)>? createKeys = null,
+        SyncProductsToStoresPriceTaskSummary? outcome = null
     )
     {
+        // createKeys 为 null：沿用 allowCreate；不为 null：只有名单里的组合可以新建任务（已有任务照常刷新）。
+        bool CanCreate((string, string) key) => allowCreate && (createKeys == null || createKeys.Contains(key));
+
         var targets = await LoadTargetsAsync(codes);
         var storeRows = await _db.Queryable<StoreRetailPrice>()
             .Where(row =>
@@ -415,6 +557,10 @@ public sealed class StorePriceUpdateTaskService : IStorePriceUpdateTaskService
                     Close(task, StorePriceUpdateTaskStatuses.Cancelled, now);
                     task.CancelReason = StorePriceUpdateTaskCancelReasons.NoLongerApplicable;
                     updates.Add(task);
+                    if (outcome != null)
+                    {
+                        outcome.Closed += 1;
+                    }
                 }
                 else if (allowCreate)
                 {
@@ -428,6 +574,7 @@ public sealed class StorePriceUpdateTaskService : IStorePriceUpdateTaskService
                         _summary.Record(row.StoreCode!, row.ProductCode!, PriceNotificationOutcome.SkippedSpecial);
                     }
                 }
+                // 特殊商品行不计入 outcome 的「不变 / 有差异未发」：调用方自己统计特殊商品（同步结果里的跳过数）。
                 continue;
             }
 
@@ -460,11 +607,24 @@ public sealed class StorePriceUpdateTaskService : IStorePriceUpdateTaskService
 
             if (task == null)
             {
-                if (!allowCreate || (!evaluation.NeedsPrice && !evaluation.LabelStale))
+                var canCreate = CanCreate(key);
+                var hasDifference = evaluation.NeedsPrice || evaluation.LabelStale;
+                if (!canCreate || !hasDifference)
                 {
-                    if (allowCreate)
+                    if (canCreate)
                     {
                         _summary.Record(row.StoreCode!, row.ProductCode!, PriceNotificationOutcome.None);
+                    }
+                    if (outcome != null)
+                    {
+                        if (hasDifference)
+                        {
+                            outcome.NotNotified += 1;
+                        }
+                        else
+                        {
+                            outcome.Unchanged += 1;
+                        }
                     }
                     continue;
                 }
@@ -501,10 +661,24 @@ public sealed class StorePriceUpdateTaskService : IStorePriceUpdateTaskService
                         ? PriceNotificationOutcome.NeedsPriceUpdate
                         : PriceNotificationOutcome.LabelOnly
                 );
+                if (outcome != null)
+                {
+                    if (evaluation.NeedsPrice)
+                    {
+                        outcome.PriceUpdateCreated += 1;
+                        AddStoreCode(outcome.PriceUpdateStoreCodes, row.StoreCode!);
+                    }
+                    else
+                    {
+                        outcome.LabelOnlyCreated += 1;
+                        AddStoreCode(outcome.LabelOnlyStoreCodes, row.StoreCode!);
+                    }
+                }
                 continue;
             }
 
             // ---- 已有未完成任务：刷新目标、推导形态，差异消失则结束 ----
+            var previousKind = task.Kind;
             var targetChanged =
                 Money(task.TargetRetailPrice) != Money(target.RetailPrice)
                 || (task.TargetDiscountRate.HasValue ? Rate(task.TargetDiscountRate) : (decimal?)null)
@@ -542,12 +716,31 @@ public sealed class StorePriceUpdateTaskService : IStorePriceUpdateTaskService
                         _summary.Record(task.StoreCode, task.ProductCode, PriceNotificationOutcome.Cancelled);
                     }
                 }
+                if (outcome != null)
+                {
+                    outcome.Closed += 1;
+                }
             }
             else
             {
                 task.Kind = evaluation.NeedsPrice
                     ? StorePriceUpdateTaskKinds.PriceUpdate
                     : StorePriceUpdateTaskKinds.LabelOnly;
+                if (outcome != null)
+                {
+                    outcome.Refreshed += 1;
+                    if (
+                        previousKind == StorePriceUpdateTaskKinds.PriceUpdate
+                        && task.Kind == StorePriceUpdateTaskKinds.LabelOnly
+                    )
+                    {
+                        outcome.ConvertedToLabelOnly += 1;
+                    }
+                    AddStoreCode(
+                        evaluation.NeedsPrice ? outcome.PriceUpdateStoreCodes : outcome.LabelOnlyStoreCodes,
+                        task.StoreCode
+                    );
+                }
                 if (initiator != null)
                 {
                     _summary.Record(
@@ -568,6 +761,10 @@ public sealed class StorePriceUpdateTaskService : IStorePriceUpdateTaskService
             Close(orphan, StorePriceUpdateTaskStatuses.Cancelled, now);
             orphan.CancelReason = StorePriceUpdateTaskCancelReasons.NoLongerApplicable;
             updates.Add(orphan);
+            if (outcome != null)
+            {
+                outcome.Closed += 1;
+            }
         }
 
         if (updates.Count > 0)
@@ -577,6 +774,15 @@ public sealed class StorePriceUpdateTaskService : IStorePriceUpdateTaskService
         if (inserts.Count > 0)
         {
             await _db.Insertable(inserts).PageSize(100).ExecuteCommandAsync();
+        }
+    }
+
+    private static void AddStoreCode(List<string> storeCodes, string storeCode)
+    {
+        var trimmed = storeCode.Trim();
+        if (!storeCodes.Contains(trimmed, StringComparer.OrdinalIgnoreCase))
+        {
+            storeCodes.Add(trimmed);
         }
     }
 

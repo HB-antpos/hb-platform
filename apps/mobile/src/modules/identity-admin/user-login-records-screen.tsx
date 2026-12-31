@@ -24,7 +24,7 @@ function LoginRecords({ userGuid }: { userGuid: string }) {
   return <AdminScreen title={c.loginRecords} action={<IconButton icon="refresh" accessibilityLabel={c.refresh} onPress={() => void records.refetch()} />}>
     {records.isError ? <AdminError error={records.error} onRetry={() => void records.refetch()} /> : null}
     {records.isPending ? <ActivityIndicator style={{ margin: 32 }} /> : <FlatList data={records.data?.items ?? []} keyExtractor={item => item.sessionId}
-      refreshControl={<RefreshControl refreshing={records.isFetching} onRefresh={() => void records.refetch()} />} ListEmptyComponent={!records.isError ? <AdminEmpty text={c.noLogins} /> : null}
+      refreshControl={<RefreshControl refreshing={records.isFetching} onRefresh={() => void records.refetch()} />} ListEmptyComponent={!records.isError ? <AdminEmpty text={c.noLogins} /> : undefined}
       renderItem={({ item }) => <View style={[styles.content, { borderBottomWidth: 1, borderBottomColor: "#E4E7EC", gap: 6 }]}>
         <Text style={styles.value}>{identityDate(item.loginAt)}</Text>
         <Text style={styles.label}>{item.status === "active" ? c.sessionActive : item.status === "revoked" ? c.sessionRevoked : c.sessionExpired} · {item.ipAddress || "—"}</Text>

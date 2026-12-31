@@ -5,8 +5,9 @@
 // 2. 所有请求带 Cache-Control: no-store（服务端同样返回 no-store），不让系统 HTTP 缓存保留含生物识别信息的响应；
 // 3. 图片请求带 Authorization（由 apiClient 拦截器加）取字节，立即转成 base64 data URI 交给调用方放进组件 state，
 //    绝不写磁盘、不进 react-query 缓存、不拼进 URL 查询串；图片请求关闭中心日志上报（X-Skip-Center-Log）；
-// 4. 列表缩略图走 POST /results/thumbnails（一批最多 30 项、响应是 base64 JPEG）：同样 no-store、不进中心日志，
-//    编号只放请求体；返回值只交给调用方放内存（use-thumbnails），绝不进 react-query / 磁盘 / 日志；
+// 4. 列表缩略图走 POST /results/thumbnails（抓拍 / 命中）与 POST /unwelcome/entries/thumbnails（名单条目），
+//    一批最多 30 项、响应是 base64 JPEG：同样 no-store、不进中心日志，编号只放请求体；
+//    返回值只交给调用方放内存（use-thumbnails），绝不进 react-query / 磁盘 / 日志；
 // 5. 新增摄像头 / 重新生成令牌的响应带一次性地址（含 token）：请求关闭中心日志上报，且只经 normalizeFaceCameraSecretResult
 //    取出地址交给调用方放进组件局部 state（不用 useMutation 的结果缓存、不进 react-query / 磁盘 / 日志）；
 // 6. 本文件禁止出现 console.*，由 source-contract 测试静态守住。
@@ -20,17 +21,23 @@ import { normalizeFaceCameraSecretResult, type FaceCameraSecretResult } from "./
 import { buildCaptureListParams, buildHitListParams, buildHitSummaryParams } from "./capture-logic";
 import { buildListParams } from "./entries-logic";
 import { FACE_HIT_NOTIFICATION_TYPE } from "./hit-unread";
-import { buildCreateEntryMultipart } from "./multipart";
+import { buildCreateEntryMultipart, buildElectronicConsentMultipart } from "./multipart";
 import {
+  ENTRY_THUMBNAIL_KINDS,
   normalizeFaceCamera,
   normalizeFaceCameraCapturePage,
   normalizeFaceCameraList,
   normalizeFaceCaptureResultPage,
+  normalizeFaceConsent,
+  normalizeFaceConsentList,
+  normalizeFaceEnrollment,
+  normalizeFaceHitDetail,
   normalizeFaceHitReadAllResult,
   normalizeFaceHitResultPage,
   normalizeFaceHitSummary,
   normalizeFaceHitUnreadCount,
   normalizeFaceMatchConfig,
+  normalizeFaceStaffList,
   normalizeFaceStoreProfile,
   normalizeFaceThumbnailResults,
   normalizeFaceUnwelcomeEntry,
@@ -41,10 +48,16 @@ import {
 import type {
   CreateFaceCameraRequest,
   FaceCamera,
+  FaceCaptureEnrollmentInput,
+  FaceConsent,
+  FaceElectronicConsentInput,
+  FaceEnrollment,
+  FaceStaffCandidate,
   FaceCameraCapturePage,
   FaceCameraList,
   FaceCaptureResult,
   FaceCaptureResultQuery,
+  FaceHitDetail,
   FaceHitReadAllResult,
   FaceHitResult,
   FaceHitResultQuery,
@@ -80,7 +93,10 @@ export const IMAGE_TIMEOUT_MS = 30_000;
 const IMAGE_PATH_TASK_ID = /^[A-Za-z0-9-]{1,64}$/;
 /** 抓拍编号与图片编号：服务端只接受 1–32 位字母数字（FaceCaptureResultService.IdPattern）。 */
 const CAPTURE_PATH_ID = /^[A-Za-z0-9]{1,32}$/;
-/** 缩略图项目的编号校验：抓拍编号同抓拍图（1–32 位字母数字），命中任务编号同任务图。不合法的项不发给服务端，当作 denied。 */
+/**
+ * 缩略图项目的编号校验：抓拍编号同抓拍图（1–32 位字母数字），命中任务编号同任务图。不合法的项不发给服务端，当作 denied。
+ * entry（名单条目）不属于这个接口：一律当 denied，条目缩略图只走 fetchEntryThumbnails。
+ */
 function isValidThumbnailItem(item: FaceThumbnailRequestItem): boolean {
   if (item.kind === "capture") return CAPTURE_PATH_ID.test(item.id);
   if (item.kind === "hit") return IMAGE_PATH_TASK_ID.test(item.id);
@@ -163,7 +179,7 @@ export function createFaceMatchApi(http: FaceMatchHttp) {
       return normalizeFaceMatchConfig(data(await http.get(`${FACE_MATCH_API_BASE}/config`, json({ signal }))));
     },
 
-    // ───────── 门店档案（FaceMatch.Manage） ─────────
+    // ───────── 门店档案（FaceMatch.Settings.Manage，2026-11-30 前是 FaceMatch.Manage） ─────────
     async getProfile(storeCode: string, signal?: AbortSignal): Promise<FaceStoreProfile> {
       return normalizeFaceStoreProfile(data(await http.get(profilePath(storeCode), json({ signal }))));
     },
@@ -171,6 +187,31 @@ export function createFaceMatchApi(http: FaceMatchHttp) {
     /** PUT 是整体替换：请求体必须由 buildProfileUpdateRequest 构造（手机不编辑的字段原样带回）。 */
     async updateProfile(storeCode: string, request: FaceStoreProfileUpdateRequest): Promise<FaceStoreProfile> {
       return normalizeFaceStoreProfile(data(await http.put(profilePath(storeCode), request, json())));
+    },
+
+    // ───────── 员工同意与登记（抓拍详情「设为员工」，FaceMatch.Manage） ─────────
+    async listStaff(storeCode: string, keyword: string, signal?: AbortSignal): Promise<FaceStaffCandidate[]> {
+      const params = keyword.trim() ? { storeCode, keyword: keyword.trim() } : { storeCode };
+      return normalizeFaceStaffList(data(await http.get(`${FACE_MATCH_API_BASE}/staff`, json({ params, signal }))));
+    },
+
+    async listConsents(userGuid: string, signal?: AbortSignal): Promise<FaceConsent[]> {
+      return normalizeFaceConsentList(data(await http.get(`${FACE_MATCH_API_BASE}/consents`, json({ params: { userGuid }, signal }))));
+    },
+
+    async createElectronicConsent(input: FaceElectronicConsentInput): Promise<FaceConsent> {
+      const { body, contentType } = buildElectronicConsentMultipart(input);
+      const response = await http.post(`${FACE_MATCH_API_BASE}/consents`, body, {
+        headers: { ...NO_STORE_HEADERS, "Content-Type": contentType },
+        transformRequest: [(payload: unknown) => payload],
+      });
+      return normalizeFaceConsent(data(response));
+    },
+
+    /** 只传抓拍编号：照片由服务端从这条抓拍读取，图片字节不经手机。服务端要调腾讯云，超时按提交条目放宽。 */
+    async enrollFromCapture(input: FaceCaptureEnrollmentInput): Promise<FaceEnrollment> {
+      const response = await http.post(`${FACE_MATCH_API_BASE}/enrollments/from-capture`, input, json({ timeout: CREATE_ENTRY_TIMEOUT_MS }));
+      return normalizeFaceEnrollment(data(response));
     },
 
     // ───────── 不受欢迎人员名单：条目 ─────────
@@ -205,6 +246,63 @@ export function createFaceMatchApi(http: FaceMatchHttp) {
 
     async setDisputeNote(entryId: string, note: string): Promise<FaceUnwelcomeEntry> {
       return normalizeFaceUnwelcomeEntry(data(await http.post(`${entryPath(entryId)}/dispute-note`, { note }, json())));
+    },
+
+    /**
+     * 续期：POST /unwelcome/entries/{entryId}/renew，请求体只有新的到期时刻（需 Unwelcome.Approve，一步完成）。
+     * 生效中的条目只是把到期日往后延；到期后仍在保留期内的条目会用留着的参考照片重新建档并恢复生效。
+     * 新到期时刻必须晚于现在、晚于原到期日、且不超过现在起 12 个月（服务端强制，App 先按同样规则校验）。
+     */
+    async renewEntry(entryId: string, expiresAtUtc: string): Promise<FaceUnwelcomeEntry> {
+      return normalizeFaceUnwelcomeEntry(data(await http.post(`${entryPath(entryId)}/renew`, { expiresAtUtc }, json())));
+    },
+
+    /**
+     * 名单条目参考照片：GET /unwelcome/entries/{entryId}/photos/{index}（index 从 0 起，张数见条目的 photoCount）。
+     * 权限与条目列表一致（Unwelcome.Manage / Approve 任一）；待批准 / 生效中 / 到期后仍在保留期内的条目能看，
+     * 已撤回或保留期已过的返回 404 FACE_MATCH_IMAGE_GONE。
+     * 服务端每次读取都写审计；返回 data URI，调用方只放组件 state（「查看照片」弹框），不预取、不进 react-query。
+     */
+    async fetchEntryPhoto(entryId: string, index: number, signal?: AbortSignal): Promise<string> {
+      // 编号与下标先校验（第二道防线），不合法直接按「照片已清理」处理、不发请求。
+      if (!IMAGE_PATH_TASK_ID.test(entryId) || !Number.isInteger(index) || index < 0 || index > MAX_REFERENCE_INDEX) {
+        failImageTarget();
+      }
+      return fetchImageDataUri(`${entryPath(entryId)}/photos/${index}`, signal);
+    },
+
+    /**
+     * 条目列表缩略图：POST /unwelcome/entries/thumbnails，每个条目取第 1 张参考照片（最长边 ≤128px 的 JPEG，base64）。
+     * 权限与可见规则同「查看照片」；服务端每个请求只记一条审计。结果按入参顺序返回，kind 固定为 entry：
+     * - 编号不合法的不发给服务端，直接当 denied；全都不合法 / 入参为空时不发请求；一批超过 30 个直接抛错；
+     * - 请求带 no-store、不进中心日志；返回值只能放内存（组件 state / ref），不得进 react-query、磁盘或日志。
+     */
+    async fetchEntryThumbnails(entryIds: readonly string[], signal?: AbortSignal): Promise<FaceThumbnailResult[]> {
+      if (entryIds.length === 0) return [];
+      if (entryIds.length > THUMBNAIL_BATCH_MAX) {
+        throw Object.assign(new Error("FACE_MATCH_THUMBNAIL_BATCH_TOO_LARGE"), { code: "FACE_MATCH_THUMBNAIL_BATCH_TOO_LARGE" });
+      }
+      const valid = entryIds.filter((id) => IMAGE_PATH_TASK_ID.test(id));
+      let returned: FaceThumbnailResult[] = [];
+      if (valid.length > 0) {
+        const response = await http.post(
+          `${FACE_MATCH_API_BASE}/unwelcome/entries/thumbnails`,
+          { entryIds: valid },
+          json({ signal, timeout: IMAGE_TIMEOUT_MS, headers: { "X-Skip-Center-Log": "1" } }),
+        );
+        returned = normalizeFaceThumbnailResults(data(response), ENTRY_THUMBNAIL_KINDS);
+      }
+      const byId = new Map(returned.map((result) => [result.id, result]));
+      const ordered: FaceThumbnailResult[] = [];
+      for (const id of entryIds) {
+        if (!IMAGE_PATH_TASK_ID.test(id)) {
+          ordered.push({ kind: "entry", id, status: "denied", imageBase64: null });
+          continue;
+        }
+        const found = byId.get(id);
+        if (found) ordered.push(found);
+      }
+      return ordered;
     },
 
     // ───────── 命中复核 ─────────
@@ -252,7 +350,7 @@ export function createFaceMatchApi(http: FaceMatchHttp) {
       return fetchImageDataUri(`${FACE_MATCH_API_BASE}/results/${captureId}/images/${imageId}`, signal);
     },
 
-    // ───────── 黑名单命中流（FaceCapture.Images.View）：按命中任务查，不依赖留存抓拍 ─────────
+    // ───────── 不受欢迎命中流（hitsView：Images.View / Hits.View / Review / Notify 任一）：按命中任务查，不依赖留存抓拍 ─────────
     /** 列表只含结构化数据（不含图片内容、对象键），可以进 react-query；命中图另用 fetchHitImage 在详情里按需读取。 */
     async listHits(query: FaceHitResultQuery, signal?: AbortSignal): Promise<FaceMatchPage<FaceHitResult>> {
       const response = await http.get(`${FACE_MATCH_API_BASE}/results/hits`, json({ params: buildHitListParams(query), signal }));
@@ -278,6 +376,27 @@ export function createFaceMatchApi(http: FaceMatchHttp) {
     },
 
     /**
+     * 命中详情补充信息：GET /results/hits/{taskId}/detail（不读图、不写审计）。取参考照片张数，以及合并次数、判断人、收银端查看情况；
+     * 响应里的收件人展示名在归一化时丢弃（App 不显示收件人）。结构化数据，不含图片字节。
+     */
+    async getHitDetail(taskId: string, signal?: AbortSignal): Promise<FaceHitDetail> {
+      if (!IMAGE_PATH_TASK_ID.test(taskId)) failInvalidId();
+      return normalizeFaceHitDetail(data(await http.get(`${FACE_MATCH_API_BASE}/results/hits/${taskId}/detail`, json({ signal }))));
+    },
+
+    /**
+     * 命中的名单参考照片原图：GET /results/hits/{taskId}/reference/{index}（index 从 0 起，张数见 getHitDetail 的 targetPhotoCount）。
+     * 需要 referenceView（Hits.View / Review / Notify 任一），服务端每次读取都写审计。返回 data URI，调用方只放组件 state。
+     * 复核弹框用的 /unwelcome/tasks/{id}/reference/{index} 仍只给 Review，两者不要混用。
+     */
+    async fetchHitReferenceImage(taskId: string, index: number, signal?: AbortSignal): Promise<string> {
+      if (!IMAGE_PATH_TASK_ID.test(taskId) || !Number.isInteger(index) || index < 0 || index > MAX_REFERENCE_INDEX) {
+        failImageTarget();
+      }
+      return fetchImageDataUri(`${FACE_MATCH_API_BASE}/results/hits/${taskId}/reference/${index}`, signal);
+    },
+
+    /**
      * 「全部标为已读」：只标「黑名单命中」类通知（type 查询参数），返回本次条数与该类型剩余未读数。
      * 注意它标的是当前登录人的全部命中通知，不受列表上的门店 / 时间筛选限制。
      */
@@ -286,7 +405,7 @@ export function createFaceMatchApi(http: FaceMatchHttp) {
       return normalizeFaceHitReadAllResult(data(response));
     },
 
-    // ───────── 缩略图（FaceCapture.Images.View）：一批最多 30 项，服务端每个请求只记一条审计 ─────────
+    // ───────── 抓拍 / 命中缩略图（FaceCapture.Images.View）：一批最多 30 项，服务端每个请求只记一条审计 ─────────
     /**
      * 批量取缩略图（最长边 ≤128px 的 JPEG，base64）。结果按入参顺序返回，只含服务端回了的项：
      * - 编号不合法的项不发给服务端，直接当 denied；全都不合法 / 入参为空时不发请求；

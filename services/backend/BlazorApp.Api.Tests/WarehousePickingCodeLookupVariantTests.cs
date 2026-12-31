@@ -48,6 +48,17 @@ public sealed class WarehousePickingCodeLookupVariantTests : IDisposable
     }
 
     [Fact]
+    public async Task 外箱箱码换算成单件条码命中_箱码自己登记过时优先命中自己()
+    {
+        await SeedProduct("P1", "ITEM-1", "9333527854094");
+        Assert.Equal("P1", (await WarehousePickingQueries.LookupProductByCodeAsync(_db, "19333527854091"))?.ProductCode);
+        Assert.Null(await WarehousePickingQueries.LookupProductByCodeAsync(_db, "19333527854092"));
+
+        await SeedProduct("P-CASE", "ITEM-CASE", "19333527854091");
+        Assert.Equal("P-CASE", (await WarehousePickingQueries.LookupProductByCodeAsync(_db, "19333527854091"))?.ProductCode);
+    }
+
+    [Fact]
     public async Task 其它长度不回退变体()
     {
         await SeedProduct("P1", "ITEM-1", "10812024527");

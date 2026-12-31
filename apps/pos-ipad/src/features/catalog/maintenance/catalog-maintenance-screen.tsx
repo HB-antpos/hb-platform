@@ -5,7 +5,6 @@ import {
   ActivityIndicator,
   ScrollView,
   Text,
-  useWindowDimensions,
   View,
 } from "react-native";
 
@@ -30,6 +29,7 @@ import type {
 import { PosButton, type PosIconName } from "@/ui/controls/pos-button";
 import { PosPill } from "@/ui/controls/pos-pill";
 import { PosPageHeader, PosScreenFrame } from "@/ui/shell/pos-screen-frame";
+import { usePosViewport } from "@/ui/shell/pos-viewport-fit";
 import {
   createPosStyles,
   posColors,
@@ -63,7 +63,8 @@ export function CatalogMaintenanceScreen({
     presenter.getState,
     presenter.getState,
   );
-  const { width } = useWindowDimensions();
+  // 用缩放前的排版尺寸分档：iPad 竖屏 / 小窗口时整套界面按横屏尺寸排版再缩小，分档要跟实际排版一致。
+  const { width } = usePosViewport();
   const { i18n } = useTranslation();
   const locale =
     localeOverride ??

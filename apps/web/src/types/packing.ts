@@ -53,7 +53,12 @@ export interface PackOwner {
   code: string
   name: string
   isWarehouse: boolean
+  /** 在这个地点能不能重新开箱 / 开托；旧后端和「去向候选」里没有该字段。 */
+  canReopen?: boolean | null
 }
+
+/** 打包入口的「边」：仓库打包只显示总仓，分店打包只显示账号所属的分店（后端 /packing/scope?side=）。 */
+export type PackSide = 'store' | 'warehouse'
 
 export interface PackScope {
   owners: PackOwner[]

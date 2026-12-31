@@ -23,6 +23,31 @@ namespace BlazorApp.Shared.DTOs
         public bool IsStoreAutoPricing { get; set; }
         public bool IsStoreSpecialProduct { get; set; }
         public decimal? DiscountRate { get; set; }
+
+        /// <summary>
+        /// 未删除的子码数量（多码条码 / 套装子项，含停用），列表「套装 · N」「多码 · N」用。
+        /// </summary>
+        public int SetCodeCount { get; set; }
+
+        /// <summary>
+        /// 关键字只通过子项条码命中本商品时，命中的子码条码（优先完整匹配、其次启用）；按货号、名称、主条码命中时为空。
+        /// </summary>
+        public string? MatchedSetBarcode { get; set; }
+
+        /// <summary>
+        /// 命中子码的类型：1 = 套装子项，2 = 多码条码。
+        /// </summary>
+        public int? MatchedSetType { get; set; }
+
+        /// <summary>
+        /// 命中子码是否启用；停用的子码也能搜到，列表会标「已停用」。
+        /// </summary>
+        public bool? MatchedSetActive { get; set; }
+
+        /// <summary>
+        /// 命中的子码总数（含 MatchedSetBarcode），大于 1 时列表显示「等 N 个」。
+        /// </summary>
+        public int MatchedSetCount { get; set; }
     }
 
     public class StoreProductPriceQueryDto

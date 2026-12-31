@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import {
+  formatDateKey,
   getCompareRevenuePeriod,
   getDefaultRevenuePeriod,
   getLastMonthRevenuePeriod,
@@ -13,6 +14,7 @@ import {
   getRevenueDateBounds,
   getRevenuePeriodForDate,
   isRevenuePeriodAvailable,
+  parseDateKey,
   refreshRevenueDateSelection,
 } from "./periods";
 
@@ -173,13 +175,28 @@ assert.deepEqual(getLastYearIsoWeekPeriod(week), {
 
 assert.deepEqual(getLastYearIsoWeekPeriod({ mode: "week", startDate: "2026-12-28", endDate: "2027-01-03" }), {
   mode: "week",
-  startDate: "2025-12-22",
-  endDate: "2025-12-28",
+  startDate: "2025-12-29",
+  endDate: "2026-01-04",
 });
 assert.deepEqual(getLastYearSameWeekdayPeriod({ mode: "day", startDate: "2026-12-31", endDate: "2026-12-31" }), {
   mode: "day",
-  startDate: "2025-12-25",
-  endDate: "2025-12-25",
+  startDate: "2026-01-01",
+  endDate: "2026-01-01",
+});
+
+// 2026 年有 53 个 ISO 周：2026-12-28 到 2028-01-02 曾经多退一周，逐日核对同期始终是离去年同一天最近的同星期几。
+for (let offset = 0; offset < 366 * 10; offset += 1) {
+  const date = new Date(2024, 0, 1 + offset);
+  const key = formatDateKey(date);
+  const compare = parseDateKey(getLastYearSameWeekdayPeriod({ mode: "day", startDate: key, endDate: key }).startDate);
+  const sameDayLastYear = new Date(date.getFullYear() - 1, date.getMonth(), date.getDate());
+  assert.equal(compare.getDay(), date.getDay(), `${key} 同期星期几必须相同`);
+  assert.ok(Math.abs(compare.getTime() - sameDayLastYear.getTime()) < 3.5 * 24 * 60 * 60 * 1000, `${key} 同期偏离去年同一天超过 3 天`);
+}
+assert.deepEqual(getLastYearIsoWeekPeriod({ mode: "week", startDate: "2027-06-14", endDate: "2027-06-20" }), {
+  mode: "week",
+  startDate: "2026-06-15",
+  endDate: "2026-06-21",
 });
 
 const month = { mode: "month" as const, startDate: "2026-03-01", endDate: "2026-03-31" };

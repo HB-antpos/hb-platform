@@ -35,6 +35,13 @@ implements ReturnSupervisorResolutionPort {
       createAuditEventId(): string;
     }>,
     private readonly nowIso: () => string,
+    private readonly options: Readonly<{
+      /**
+       * 默认 false（手持端行为不变）：授权人不能是请求人。
+       * 为 true 时允许同一收银员（持 Returns.Confirm 权限）自己结案，授权人等于请求人。
+       */
+      allowSelfResolution?: boolean | undefined;
+    }> = {},
   ) {}
 
   public async resolve(
@@ -51,8 +58,9 @@ implements ReturnSupervisorResolutionPort {
     const supervisor = normalizeActor(record.supervisorActor);
     const requesting = normalizeActor(record.requestingActor);
     if (
-      supervisor.cashierId === requesting.cashierId ||
-      (supervisor.userGuid !== null && supervisor.userGuid === requesting.userGuid)
+      this.options.allowSelfResolution !== true &&
+      (supervisor.cashierId === requesting.cashierId ||
+        (supervisor.userGuid !== null && supervisor.userGuid === requesting.userGuid))
     ) {
       throw feature("RETURN_SUPERVISOR_REQUIRED");
     }

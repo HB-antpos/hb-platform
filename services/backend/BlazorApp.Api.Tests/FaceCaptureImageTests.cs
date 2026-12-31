@@ -974,13 +974,13 @@ public sealed class FaceCaptureImagesPermissionRegistrationTests
     private const string Code = "FaceCapture.Images.View";
 
     [Fact]
-    public void 权限常量与种子一致_归入系统管理_不挂任何角色模板_与管理权限分开()
+    public void 权限常量与种子一致_归入人脸比对_不挂任何角色模板_与管理权限分开()
     {
         Assert.Equal(Code, Permissions.FaceCapture.Images.View);
         Assert.NotEqual(Permissions.FaceCapture.Cameras.Manage, Permissions.FaceCapture.Images.View);
         var seed = Assert.Single(PermissionSeedData.AllPermissions, item => item.Code == Code);
         Assert.Equal("查看人脸抓拍图片", seed.Name);
-        Assert.Equal("系统管理", seed.Category);
+        Assert.Equal("人脸比对", seed.Category);   // 2026-11-30 人脸权限统一归「人脸比对」分类
         Assert.Contains("/system/face-cameras", seed.Description);
         Assert.Contains("敏感", seed.Description);
         // 只给管理员：Admin 角色靠角色放行，不写任何角色模板（含店长 / 经理）；管理摄像机的模板同样不包含它。

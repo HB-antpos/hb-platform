@@ -43,7 +43,7 @@ public sealed class PlanogramPlanTests : IDisposable
         _db.CodeFirst.InitTables(
             typeof(PlanogramShelfModel), typeof(PlanogramHookModel), typeof(ProductDisplaySpec),
             typeof(PlanogramHeader), typeof(PlanogramItem), typeof(PlanogramVersion),
-            typeof(Product), typeof(ProductCategory), typeof(ProductGrade));
+            typeof(Product), typeof(ProductCategory), typeof(ProductGrade), typeof(WarehouseProduct));
         _models = new PlanogramModelService(_db, new FixedTime(Now));
         _specs = new ProductDisplaySpecService(_db, new FixedTime(Now));
         _plans = new PlanogramPlanService(_db, new FixedTime(Now));
@@ -129,11 +129,17 @@ public sealed class PlanogramPlanTests : IDisposable
         e.GetProperty("hookQtyOverrides").EnumerateObject().ToDictionary(p => p.Name, p => p.Value.GetInt32()),
         e.GetProperty("retailPrice").GetDecimal());
 
+    // itemType 缺省 = 1（挂钩商品）：一期的用例都没有这个字段。
     private static LayoutItemInput ParseItem(JsonElement e) => new(
         e.GetProperty("guid").GetString()!, e.GetProperty("bayIndex").GetInt32(), e.GetProperty("productCode").GetString()!,
         e.GetProperty("hookModelGuid").GetString()!, e.GetProperty("holeCol").GetInt32(), e.GetProperty("holeRow").GetInt32(),
-        e.GetProperty("perHookQty").ValueKind == JsonValueKind.Null ? null : e.GetProperty("perHookQty").GetInt32());
+        e.GetProperty("perHookQty").ValueKind == JsonValueKind.Null ? null : e.GetProperty("perHookQty").GetInt32(),
+        e.TryGetProperty("itemType", out var itemType) ? itemType.GetInt32() : PlanogramItemTypes.Hook);
 
+    private static LayoutDeckInput ParseDeck(JsonElement e) => new(
+        e.GetProperty("bayIndex").GetInt32(), e.GetProperty("holeRow").GetInt32(), e.GetProperty("thicknessMm").GetDecimal());
+
+    // decks 缺省 = 没有层板：一期的用例都没有这个字段，直接传 null 走「不带层板」的老路径。
     private static PlanogramLayoutResult RunFixtureCase(JsonElement fixtureCase) =>
         PlanogramLayoutValidator.Validate(
             ParseShelf(fixtureCase.GetProperty("shelf")),
@@ -143,7 +149,8 @@ public sealed class PlanogramPlanTests : IDisposable
             fixtureCase.GetProperty("bayCount").GetInt32(),
             new LayoutGaps(
                 fixtureCase.GetProperty("gaps").GetProperty("gapXMm").GetInt32(),
-                fixtureCase.GetProperty("gaps").GetProperty("gapYMm").GetInt32()));
+                fixtureCase.GetProperty("gaps").GetProperty("gapYMm").GetInt32()),
+            fixtureCase.TryGetProperty("decks", out var decks) ? decks.EnumerateArray().Select(ParseDeck).ToList() : null);
 
     /// <summary>冲突排序键：(code, itemGuid, otherItemGuid 缺省为空, severity)。</summary>
     private static (string Code, string ItemGuid, string Other, string Severity) ConflictKey(string code, string itemGuid, string? other, string severity) =>
@@ -166,10 +173,20 @@ public sealed class PlanogramPlanTests : IDisposable
             PlanogramConflictCodes.BayOutOfRange, PlanogramConflictCodes.ProductSpecMissing, PlanogramConflictCodes.HookModelMissing,
             PlanogramConflictCodes.HoleOutOfRange, PlanogramConflictCodes.HookHoleClash, PlanogramConflictCodes.OutOfBoard,
             PlanogramConflictCodes.EdgeGap, PlanogramConflictCodes.Overlap, PlanogramConflictCodes.Overload,
+            PlanogramConflictCodes.DeckMissing, PlanogramConflictCodes.DeckOverflow, PlanogramConflictCodes.DeckHeadroom,
+            PlanogramConflictCodes.DeckBlocked,
         })
         {
             Assert.Contains(code, covered);
         }
+
+        // 层板用例至少要有一批：带 decks 的、带层板商品（itemType = 2）的都得有，免得夹具被改回只测挂钩。
+        Assert.True(cases.Count(element => element.TryGetProperty("decks", out _)) >= 6);
+        Assert.Contains(cases, element => element.GetProperty("items").EnumerateArray()
+            .Any(item => item.TryGetProperty("itemType", out var itemType) && itemType.GetInt32() == PlanogramItemTypes.Deck));
+        // 平放（itemType = 3）的用例也得有：它的占位高是「包装厚 × 件数，最少 30」，和立放不是一套数。
+        Assert.Contains(cases, element => element.GetProperty("items").EnumerateArray()
+            .Any(item => item.TryGetProperty("itemType", out var itemType) && itemType.GetInt32() == PlanogramItemTypes.DeckFlat));
     }
 
     [Theory]
@@ -657,7 +674,7 @@ public sealed class PlanogramPlanTests : IDisposable
             Item("q", "P100", seed.Hook.Guid, 9, 3, qty: 0),
             Item("", "", seed.Hook.Guid, 10, 3));
         request.Items![4].Face = 1;
-        request.Items![4].ItemType = 2;
+        request.Items![4].ItemType = 9; // 只认 1（挂钩商品）、2（层板商品）、3（平放的层板商品）
 
         var result = await _plans.SaveAsync(plan.Header.Guid, request, Actor, default);
 
@@ -1045,6 +1062,41 @@ public sealed class PlanogramPlanTests : IDisposable
     }
 
     [Fact]
+    public async Task 列表_excludeArchived_不带已归档的方案_草稿和已发布都在_缺省时各状态都带()
+    {
+        var seed = await SeedModelsAsync();
+        var draft = await NewPlanAsync(seed, "草稿方案");
+        var published = await NewPlanAsync(seed, "已发布方案");
+        _db.Updateable<PlanogramHeader>().SetColumns(p => p.Status == (byte)1).SetColumns(p => p.PublishedVersion == 1)
+            .Where(p => p.Guid == published.Header.Guid).ExecuteCommand();
+        var archived = await NewPlanAsync(seed, "旧方案");
+        Assert.True((await _plans.ArchiveAsync(archived.Header.Guid, Actor, default)).Success);
+
+        // 缺省（不传 excludeArchived）：各状态都带，原有调用方看到的结果不变。
+        Assert.Equal(3, (await _plans.ListAsync(null, null, null, 1, 20, default)).Data!.Total);
+
+        // excludeArchived：只留草稿和已发布；合计条数也不把已归档的算进去，翻页才对得上。
+        var visible = (await _plans.ListAsync(null, null, null, 1, 20, default, excludeArchived: true)).Data!;
+        Assert.Equal(2, visible.Total);
+        Assert.Equal(
+            new[] { draft.Header.Guid, published.Header.Guid }.OrderBy(guid => guid, StringComparer.Ordinal),
+            visible.Items!.Select(item => item.Guid).OrderBy(guid => guid, StringComparer.Ordinal));
+
+        // 关键字只命中已归档的方案：默认视图里搜不到，不带这个参数才搜得到。
+        Assert.Empty((await _plans.ListAsync(null, null, "旧方案", 1, 20, default, excludeArchived: true)).Data!.Items!);
+        Assert.Equal(new[] { archived.Header.Guid }, (await _plans.ListAsync(null, null, "旧方案", 1, 20, default)).Data!.Items!.Select(item => item.Guid));
+
+        // 和 status 是「并且」的关系：草稿 / 已发布照常，已归档一条也没有。
+        Assert.Equal(1, (await _plans.ListAsync(null, PlanogramStatus.Draft, null, 1, 20, default, excludeArchived: true)).Data!.Total);
+        Assert.Equal(1, (await _plans.ListAsync(null, PlanogramStatus.Published, null, 1, 20, default, excludeArchived: true)).Data!.Total);
+        Assert.Equal(0, (await _plans.ListAsync(null, PlanogramStatus.Archived, null, 1, 20, default, excludeArchived: true)).Data!.Total);
+
+        // 恢复为草稿之后，又回到默认视图里。
+        Assert.True((await _plans.RestoreAsync(archived.Header.Guid, Actor, default)).Success);
+        Assert.Equal(3, (await _plans.ListAsync(null, null, null, 1, 20, default, excludeArchived: true)).Data!.Total);
+    }
+
+    [Fact]
     public async Task 列表_冲突数是现算的_商品参数改动后列表上的冲突数跟着变()
     {
         var seed = await SeedModelsAsync();
@@ -1057,6 +1109,76 @@ public sealed class PlanogramPlanTests : IDisposable
 
         Assert.Equal(2, (await _plans.ListAsync(null, null, null, 1, 20, default)).Data!.Items!.Single().ConflictCount);
         Assert.Equal(0, (await _db.Queryable<PlanogramHeader>().FirstAsync(p => p.Guid == plan.Header.Guid)).ConflictCount);
+    }
+
+    private async Task<PlanogramCoverDto?> CoverAsync(PlanogramDetailDto plan) =>
+        (await _plans.ListAsync(null, null, null, 1, 100, default)).Data!.Items!.Single(row => row.Guid == plan.Header.Guid).Cover;
+
+    [Fact]
+    public async Task 列表_缩略图_给出商品包装的位置和图片设置_价签不算在内_详情不带()
+    {
+        var seed = await SeedModelsAsync();
+        await _db.Updateable<Product>().SetColumns(p => p.ProductImage == "https://img.test/p100.jpg").Where(p => p.ProductCode == "P100").ExecuteCommandAsync();
+        await _db.Updateable<ProductDisplaySpec>()
+            .SetColumns(spec => new ProductDisplaySpec
+            {
+                DisplayImageUrl = "https://img.test/display.jpg",
+                ImageCropJson = "{\"sourceUrl\":\"https://img.test/display.jpg\",\"naturalWidth\":800,\"naturalHeight\":600,\"x\":0.1,\"y\":0.2,\"width\":0.5,\"height\":0.6,\"rotation\":90}",
+                ImageStatus = ProductImageStatus.Confirmed,
+            })
+            .Where(spec => spec.ProductCode == "P100").ExecuteCommandAsync();
+        var plan = await NewPlanAsync(seed);
+        var saved = await SaveOkAsync(plan, TwoCleanItems(seed.Hook.Guid));
+        Assert.Null(saved.Header.Cover);
+
+        var cover = (await CoverAsync(plan))!;
+
+        // 两件 120 × 180，左右相隔 200：240 宽只看得全一件，放到 300 × 200 两件都露出一半以上；上下比商品多 20，居中。
+        Assert.Equal((300d, 200d), (cover.WidthMm, cover.HeightMm));
+        Assert.Equal(
+            new[] { (0d, 10d, 120d, 180d), (200d, 10d, 120d, 180d) },
+            cover.Items.Select(item => (item.X, item.Y, item.Width, item.Height)));
+        Assert.All(cover.Items, item =>
+        {
+            Assert.Equal("https://img.test/p100.jpg", item.ProductImage);
+            Assert.Equal("https://img.test/display.jpg", item.DisplayImageUrl);
+            Assert.Equal(ProductImageStatus.Confirmed, item.ImageStatus);
+            Assert.Equal((800, 0.5, 90), (item.ImageCrop!.NaturalWidth!.Value, item.ImageCrop.Width!.Value, item.ImageCrop.Rotation));
+        });
+    }
+
+    [Fact]
+    public async Task 列表_缩略图_取第一个有商品的节里最密的一块()
+    {
+        var seed = await SeedModelsAsync();
+        var plan = await NewPlanAsync(seed, bayCount: 3);
+        // 第 1 节空着；第 2 节左上角孤零零一件，下面两排六件挨着；第 3 节还有一件
+        var cluster = new[] { 5, 10, 15 }.SelectMany(col => new[] { 20, 29 }.Select(row => Item($"c{col}-{row}", "P100", seed.Hook.Guid, col, row, bay: 2)));
+        await SaveOkAsync(plan, cluster
+            .Append(Item("alone", "P200", seed.Hook.Guid, 5, 3, bay: 2))
+            .Append(Item("next", "P200", seed.Hook.Guid, 5, 3, bay: 3))
+            .ToArray());
+
+        var cover = (await CoverAsync(plan))!;
+
+        Assert.Equal(6, cover.Items.Count);
+        Assert.All(cover.Items, item => Assert.Equal(120, item.Width));
+        Assert.Equal(1.5, cover.WidthMm / cover.HeightMm, 6);
+    }
+
+    [Fact]
+    public async Task 列表_缩略图_没有能画的商品时为空_叠在一起的条目只返回有限个()
+    {
+        var seed = await SeedModelsAsync();
+        var empty = await NewPlanAsync(seed, "空方案");
+        var missing = await NewPlanAsync(seed, "没有参数");
+        await SaveOkAsync(missing, Item("m", "P300", seed.Hook.Guid, 5, 3));
+        var stacked = await NewPlanAsync(seed, "叠在一起");
+        await SaveOkAsync(stacked, Enumerable.Range(0, 60).Select(i => Item($"s{i}", "P100", seed.Hook.Guid, 5, 3)).ToArray());
+
+        Assert.Null(await CoverAsync(empty));
+        Assert.Null(await CoverAsync(missing));
+        Assert.Equal(40, (await CoverAsync(stacked))!.Items.Count);
     }
 
     // ---------------------------------------------------------------- 批 1 补强：被引用保护
@@ -1225,6 +1347,11 @@ public sealed class PlanogramPlanTests : IDisposable
         Assert.IsType<OkObjectResult>(duplicated);
         var archived = await controller.ArchivePlan(detail.Header.Guid, default);
         Assert.Equal("carol", Assert.IsType<ApiResponse<PlanogramListItemDto>>(Assert.IsType<OkObjectResult>(archived).Value).Data!.UpdatedBy);
+        // 归档之后：带 excludeArchived=true 的列表（方案列表页的默认视图）里只剩副本；不带时两条都在。
+        var visible = await controller.ListPlans(null, null, null, 1, 20, excludeArchived: true);
+        Assert.Equal(1, Assert.IsType<ApiResponse<PagedResult<PlanogramListItemDto>>>(Assert.IsType<OkObjectResult>(visible).Value).Data!.Total);
+        var everything = await controller.ListPlans(null, null, null, 1, 20);
+        Assert.Equal(2, Assert.IsType<ApiResponse<PagedResult<PlanogramListItemDto>>>(Assert.IsType<OkObjectResult>(everything).Value).Data!.Total);
         Assert.IsType<OkObjectResult>(await controller.RestorePlan(detail.Header.Guid, default));
         // 草稿且从未发布：可删；再删一次方案已不存在 -> 400 + NOT_FOUND。
         Assert.IsType<OkObjectResult>(await controller.DeletePlan(detail.Header.Guid, default));
@@ -1250,8 +1377,12 @@ public sealed class PlanogramPlanTests : IDisposable
         Assert.Equal(
             Sorted("guid", "name", "notes", "shelfModelGuid", "shelfModelName", "bayCount", "gapXMm", "gapYMm", "status", "version",
                 "publishedVersion", "publishedAt", "itemCount", "skuCount", "unitCount", "fillPercent", "conflictCount",
-                "hasUnpublishedChanges", "updatedAt", "updatedBy"),
+                "hasUnpublishedChanges", "updatedAt", "updatedBy", "cover"),
             JsonKeys(new PlanogramListItemDto()));
+        Assert.Equal(Sorted("widthMm", "heightMm", "items"), JsonKeys(new PlanogramCoverDto()));
+        Assert.Equal(
+            Sorted("x", "y", "width", "height", "flat", "productImage", "displayImageUrl", "imageCrop", "imageStatus"),
+            JsonKeys(new PlanogramCoverItemDto()));
         Assert.Equal(
             Sorted("guid", "bayIndex", "face", "itemType", "productCode", "hookModelGuid", "holeCol", "holeRow", "perHookQty", "sortOrder", "specChanged"),
             JsonKeys(new PlanogramItemDto()));
@@ -1266,8 +1397,9 @@ public sealed class PlanogramPlanTests : IDisposable
     public void JSON契约_方案详情顶层字段_header嵌套_rowVersion在顶层()
     {
         Assert.Equal(
-            Sorted("header", "rowVersion", "items", "shelfModel", "hookModels", "productSpecs", "conflicts", "stats"),
+            Sorted("header", "rowVersion", "items", "decks", "shelfModel", "hookModels", "productSpecs", "conflicts", "stats"),
             JsonKeys(new PlanogramDetailDto()));
+        Assert.Equal(Sorted("bayIndex", "holeRow", "thicknessMm"), JsonKeys(new PlanogramDeckDto()));
     }
 
     [Fact]
@@ -1275,7 +1407,7 @@ public sealed class PlanogramPlanTests : IDisposable
     {
         Assert.Equal(Sorted("name", "notes", "shelfModelGuid", "bayCount", "gapXMm", "gapYMm"), JsonKeys(new PlanogramCreateRequest()));
         Assert.Equal(
-            Sorted("name", "notes", "shelfModelGuid", "bayCount", "gapXMm", "gapYMm", "items", "rowVersion"),
+            Sorted("name", "notes", "shelfModelGuid", "bayCount", "gapXMm", "gapYMm", "items", "decks", "rowVersion"),
             JsonKeys(new PlanogramSaveRequest()));
         Assert.Equal(Sorted("name"), JsonKeys(new PlanogramDuplicateRequest()));
     }
@@ -1294,6 +1426,8 @@ public sealed class PlanogramPlanTests : IDisposable
         Assert.Null(save.GapXMm);
         Assert.Null(save.GapYMm);
         Assert.Null(save.Items);
+        // 没带 decks（不认识层板的旧版页面）读出来是 null，保存时据此沿用方案原有的层板。
+        Assert.Null(save.Decks);
         Assert.Null(save.RowVersion);
 
         var create = JsonSerializer.Deserialize<PlanogramCreateRequest>("{\"name\":\"x\",\"shelfModelGuid\":\"s\",\"bayCount\":2}", WebJson)!;

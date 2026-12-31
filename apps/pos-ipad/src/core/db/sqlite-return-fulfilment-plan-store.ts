@@ -43,6 +43,14 @@ type ReturnFulfilmentPlanRow = Readonly<{
 }>;
 
 /**
+ * 没物化成功的退货履约计划只在这段时间内自动补做（补打小票 / 券面、补开钱箱）。
+ * 更早的计划留在库里不再自动处理：退款小票不再受「打印」开关限制后，开关一直关着的
+ * 门店会有成批的历史计划，不能在下一次退货时一口气全打出来、连开多次钱箱。
+ * 需要旧单的小票时从交易记录手动补打。
+ */
+export const RETURN_FULFILMENT_PENDING_MAX_AGE_MS = 12 * 60 * 60 * 1000;
+
+/**
  * 退货完成事务只冻结履约身份；receipt domain 随后提供打印机和预渲染字节。
  * 本 facade 将计划、打印任务和钱箱任务一次性物化，崩溃时不会留下半个硬件动作。
  */
@@ -72,6 +80,12 @@ export class SqliteReturnFulfilmentPlanStore {
     limitInput = 50,
   ): Promise<readonly StoredReturnFulfilmentPlan[]> {
     const limit = positiveLimit(limitInput);
+    // 时间窗写进 SQL：旧计划不占 LIMIT 名额，不会把新计划挤出去。时间列都是 UTC 的
+    // toISOString 形态，字符串比较即时间比较。
+    const createdAtOrAfterIso = new Date(
+      Date.parse(canonicalIso(this.nowIso(), "return fulfilment clock")) -
+        RETURN_FULFILMENT_PENDING_MAX_AGE_MS,
+    ).toISOString();
     const rows = await this.connection.getAll<ReturnFulfilmentPlanRow>(
       `SELECT plan.action_id, plan.return_order_guid, plan.print_job_id,
         plan.drawer_event_id, plan.receipt_kind, plan.print_receipt,
@@ -83,13 +97,14 @@ export class SqliteReturnFulfilmentPlanStore {
        INNER JOIN local_orders local_order
          ON local_order.order_guid = plan.return_order_guid
        WHERE plan.materialized_at_iso IS NULL
+         AND plan.created_at_iso >= ?
          AND action.state = 'completed'
          AND local_order.state IN (
            'PendingSync', 'Syncing', 'Synced', 'Blocked403', 'Rejected'
          )
        ORDER BY plan.created_at_iso, plan.action_id
        LIMIT ?`,
-      [limit],
+      [createdAtOrAfterIso, limit],
     );
     return Object.freeze(rows.map(mapPlan));
   }

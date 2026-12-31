@@ -36,6 +36,7 @@ import type {
   PricingCartStateSnapshot,
   RecallActiveBinding,
 } from "@/core/contracts";
+import { reportSwallowedError } from "@/core/logging/swallowed-error-log";
 
 export type SharedHeldOrderTakeResult =
   | Readonly<{
@@ -108,6 +109,8 @@ export type SharedHeldOrderCoordinatorOptions = Readonly<{
   localPublications: SharedHeldOrderLocalPublicationPort;
   activeCart: ActivePricingCartPort;
   identity: HeldOrderIdentity;
+  /** 这次取单的原订单是否已随异常付款移交恢复中心。 */
+  isRecallParked(binding: RecallActiveBinding): Promise<boolean>;
   createId(): string;
   nowIso(): string;
 }>;
@@ -613,8 +616,15 @@ export class SharedHeldOrderCoordinator {
         if (original) {
           try {
             await lease.replace(original.pricingState, original.recallBinding);
-          } catch {
-            // 回滚失败也无法恢复；抛原始错误，由对账/人工处置。
+          } catch (rollbackError) {
+            // 回滚失败也无法恢复；抛原始错误，由对账/人工处置。回滚异常本身只能在这里留痕。
+            reportSwallowedError({
+              area: "held-order",
+              action: "owner-release-rollback",
+              error: rollbackError,
+              level: "Error",
+              context: { claimGuid: claim.claimGuid, holdId: claim.holdGuid },
+            });
           }
         }
         throw error;
@@ -1057,7 +1067,13 @@ export class SharedHeldOrderCoordinator {
         return true;
       }
       return false;
-    } catch {
+    } catch (error) {
+      reportSwallowedError({
+        area: "held-order",
+        action: "reconcile-offline-origin-repair",
+        error,
+        context: { claimGuid: claim.claimGuid, holdId: claim.holdGuid },
+      });
       mismatches.push({
         claimGuid: claim.claimGuid,
         holdGuid: claim.holdGuid,
@@ -1074,6 +1090,9 @@ export class SharedHeldOrderCoordinator {
     mismatches: SharedHeldOrderReconcileMismatch[],
   ): Promise<void> {
     try {
+      // 原订单还在恢复中心等结论：自动放回购物车会让同一单再收一次款。
+      // 保留 Active，由恢复中心继续原单，或由收银员在挂单页恢复 / 退回。
+      if (await this.options.isRecallParked(recallBinding(claim))) return;
       const result = await this.restoreClaim(
         claim,
         fromSharedSaleCart(claim.payload),
@@ -1089,7 +1108,13 @@ export class SharedHeldOrderCoordinator {
           reason: "服务端 Active 但对账恢复未完成，保留 Active 等待重试。",
         });
       }
-    } catch {
+    } catch (error) {
+      reportSwallowedError({
+        area: "held-order",
+        action: "reconcile-restore",
+        error,
+        context: { claimGuid: claim.claimGuid, holdId: claim.holdGuid },
+      });
       const index = restored.indexOf(claim.claimGuid);
       if (index >= 0) {
         restored.splice(index, 1);
@@ -1163,6 +1188,15 @@ export class SharedHeldOrderCoordinator {
         // 现有购物车/围栏属于其他事实时绝不能执行恢复失败清车。
         throw error;
       }
+      // 中文注释：下面会把原始异常换成固定的 RESTORE_FAILED 抛出，原因只能在这里留痕。
+      reportSwallowedError({
+        area: "held-order",
+        action: "shared-restore-claim",
+        errorCode: "RESTORE_FAILED",
+        error,
+        level: "Error",
+        context: { claimGuid, holdId: holdGuid },
+      });
       try {
         // 恢复失败：清空本次恢复产生的购物车状态、保留 Active binding，
         // 绝不自动 release。
@@ -1173,8 +1207,16 @@ export class SharedHeldOrderCoordinator {
             binding,
           );
         });
-      } catch {
+      } catch (cleanupError) {
         // 清空也失败：本地事实保留，交由对账/人工处置。
+        reportSwallowedError({
+          area: "held-order",
+          action: "shared-restore-cleanup",
+          errorCode: "RESTORE_FAILED",
+          error: cleanupError,
+          level: "Error",
+          context: { claimGuid, holdId: holdGuid },
+        });
       }
       throw new SharedHeldOrderCoordinatorError(
         "RESTORE_FAILED",

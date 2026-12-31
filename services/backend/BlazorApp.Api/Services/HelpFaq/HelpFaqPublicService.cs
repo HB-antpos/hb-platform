@@ -24,7 +24,7 @@ public interface IHelpFaqPublicService
 /// <summary>
 /// 把库里的已发布 FAQ 投影成公开 DTO 的纯函数集合（无 I/O，便于单测）。
 /// 规则：只输出 Status=Published 且未删除的题；无已发布题的分组整组省略；
-/// 分组、题按 SortOrder 升序（并列时按 Code 字典序，保证稳定）；只认 pos / mobile 两个 Tab；
+/// 分组、题按 SortOrder 升序（并列时按 Code 字典序，保证稳定）；只认 HelpFaqTabs.All 里的 Tab；
 /// 绝不读取 DraftJson。
 /// </summary>
 public static class HelpFaqPublicProjector
@@ -43,7 +43,14 @@ public static class HelpFaqPublicProjector
         var dto = new HelpFaqPublicDto();
         foreach (var tab in HelpFaqTabs.All)
         {
-            var target = tab == HelpFaqTabs.Pos ? dto.Tabs.Pos : dto.Tabs.Mobile;
+            var target = tab switch
+            {
+                HelpFaqTabs.Pos => dto.Tabs.Pos,
+                HelpFaqTabs.Tablet => dto.Tabs.Tablet,
+                HelpFaqTabs.Mobile => dto.Tabs.Mobile,
+                // 新增 Tab 忘了在这里接上输出列表时直接报错，不要悄悄混进别的标签。
+                _ => throw new InvalidOperationException($"FAQ 标签 {tab} 没有对应的输出列表。"),
+            };
             var tabGroups = groups
                 .Where(g => !g.IsDeleted && g.Tab == tab)
                 .OrderBy(g => g.SortOrder)

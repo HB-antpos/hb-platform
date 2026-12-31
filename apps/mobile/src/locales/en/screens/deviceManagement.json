@@ -1,7 +1,10 @@
 {
   "title": "Device management",
   "subtitle": "{{count}} devices",
-  "searchPlaceholder": "Search device number, hardware ID, or system",
+  "searchPlaceholder": "Search device no., hardware ID, store code or note",
+  "systemLabels": {
+    "androidTablet": "Android tablet"
+  },
   "actions": {
     "activate": "Enable",
     "cancel": "Cancel",
@@ -20,13 +23,208 @@
   "views": {
     "registered": "Registered",
     "appUsage": "App usage",
-    "activation": "Codes"
+    "activation": "Codes",
+    "posApiEntry": "Cashier entry",
+    "posApiUsage": "Route usage"
+  },
+  "apiEntry": {
+    "subtitle": "Preferred POS API route for each store's cashier devices",
+    "intro": "Cashier devices (WPF / handheld / iPad) reach the POS API through three routes: <b>EdgeOne</b>, <b>AWS Sydney</b> and <b>Direct to Singapore</b>. All three lead to the same backend. Pick the <b>preferred</b> route for each store here; the other two act as fallbacks automatically: if the preferred route is unreachable the device switches to the next one at once, and switches back after recovery. Changes take effect within about 1 minute (slower at night), with no restart and no impact on payments in progress.",
+    "modesShort": {
+      "edge": "EdgeOne",
+      "aws": "AWS",
+      "direct": "Direct"
+    },
+    "modeDescriptions": {
+      "edge": "Tencent multi-node acceleration; billed per request.",
+      "aws": "Self-hosted Sydney edge with warm connections and fast first requests; network independent of Tencent; single server.",
+      "direct": "Straight to the Singapore origin with no middle layer; unstable on a few ISPs."
+    },
+    "summary": {
+      "preferred": "Store preferred route",
+      "actualOn": "Actually on {{route}}",
+      "deviceUnit": "devices",
+      "fallbackHint_one": "{{count}} of them is falling back",
+      "fallbackHint_other": "{{count}} of them are falling back",
+      "unsupported": "Version too old, setting ignored",
+      "unsupportedHint": "Still use the old default, EdgeOne"
+    },
+    "toolbar": {
+      "searchPlaceholder": "Search store name / code",
+      "preferredPlaceholder": "All preferred routes",
+      "onlyFallback": "Stores with fallbacks only"
+    },
+    "columns": {
+      "preferred": "Preferred route",
+      "actual": "Actual route (last 10 min)",
+      "attention": "Needs attention",
+      "updated": "Last changed"
+    },
+    "defaultTag": "Default",
+    "fallbackOrderPrefix": "Fallback",
+    "storeSub_one": "{{count}} device · {{online}} online",
+    "storeSub_other": "{{count}} devices · {{online}} online",
+    "legend": {
+      "preferred": "{{route}} {{count}}",
+      "fallback": "Fell back to {{route}} {{count}}",
+      "unsupported": "Unsupported (still EdgeOne) {{count}}",
+      "unknown": "Not reported {{count}}"
+    },
+    "listSeparator": ", ",
+    "attention": {
+      "fallback": "{{count}} falling back",
+      "unsupported": "{{count}} version too old",
+      "offline": "{{count}} offline",
+      "pending": "Just changed, taking effect"
+    },
+    "updatedToday": "Today {{time}}",
+    "batch": {
+      "setEdge": "Set EdgeOne as preferred",
+      "setAws": "Set AWS Sydney as preferred",
+      "setDirect": "Set Direct as preferred"
+    },
+    "radioGroupAria": "Preferred route of {{store}}",
+    "selectRowAria": "Select {{store}}",
+    "distributionAria": "Actual routes of {{store}} devices: {{summary}}",
+    "listCount_one": "{{count}} store",
+    "listCount_other": "{{count}} stores",
+    "selection": {
+      "count": "{{count}} selected",
+      "selectAll": "Select all",
+      "clear": "Clear"
+    },
+    "modal": {
+      "title_one": "Change preferred route for {{count}} store",
+      "title_other": "Change preferred route for {{count}} stores",
+      "subtitle_one": "{{names}} · {{count}} cashier device in total",
+      "subtitle_other": "{{names}} · {{count}} cashier devices in total",
+      "namesSeparator": ", ",
+      "namesMore": " and {{count}} more",
+      "defaultSuffix": " (default)",
+      "choiceAria": "Choose the preferred route",
+      "effectTitle": "How it takes effect",
+      "effectSpeed": "Devices switch automatically within about 1 minute, no restart needed; payments in progress are not affected",
+      "effectIdentity": "Local data and activation stay unchanged (device identity does not depend on the route)",
+      "effectAllSupported_one": "The {{count}} device supports it",
+      "effectAllSupported_other": "All {{count}} devices support it",
+      "effectPartlyUnsupported_one": "Supported on {{supported}}; {{count}} device has a version that is too old, so the setting is ignored (it still uses the old default, EdgeOne)",
+      "effectPartlyUnsupported_other": "Supported on {{supported}}; {{count}} devices have a version that is too old, so the setting is ignored (they still use the old default, EdgeOne)",
+      "confirm": "Confirm change"
+    },
+    "messages": {
+      "loadFailed": "Failed to load cashier entry settings",
+      "updateSuccess_one": "Updated the preferred route of {{count}} store",
+      "updateSuccess_other": "Updated the preferred route of {{count}} stores",
+      "updateSkipped_one": "; {{count}} already used this route",
+      "updateSkipped_other": "; {{count}} already used this route",
+      "updateFailed": "Failed to change the preferred route",
+      "tooMany": "You can change at most {{max}} stores at a time. Please do it in batches."
+    },
+    "footer_one": "{{count}} store · Actual routes are identified by the server from each request, no reporting needed on the device · Fixed fallback order: AWS → EdgeOne → Direct (minus the preferred one)",
+    "footer_other": "{{count}} stores · Actual routes are identified by the server from each request, no reporting needed on the device · Fixed fallback order: AWS → EdgeOne → Direct (minus the preferred one)",
+    "readOnly": "Your account has view-only access and cannot change the preferred route.",
+    "emptyFiltered": "No stores match the filters",
+    "empty": "No stores"
+  },
+  "apiUsage": {
+    "subtitle": "Requests per route",
+    "intro": "Counts <b>requests</b> from POS devices to the POS API, split by route (EdgeOne / AWS Sydney / Direct). The server identifies the route from where each request arrived; devices report nothing. Dates use Sydney time and weeks start on Monday. Data refreshes about once a minute and starts accumulating after release; history cannot be backfilled.",
+    "mainIntro": "Counts <b>requests</b> to the main API (the /api endpoints used by the web back office and the staff app), split by route (EdgeOne / AWS Sydney / Direct) and by client type (Web back office / Staff app / Other). The origin server identifies the route; the client type is a rough split from the request's browser identifier, and only counts are stored - never the identifier text, IP or user. Dates use Sydney time and weeks start on Monday. Data refreshes about once a minute and starts accumulating after release; history cannot be backfilled. Until the origin server is configured to mark the route, all requests show as Unidentified.",
+    "source": {
+      "aria": "Usage source",
+      "pos": "POS API (registers)",
+      "main": "Main API (Web & staff app)"
+    },
+    "granularity": {
+      "day": "Daily",
+      "week": "Weekly",
+      "month": "Monthly"
+    },
+    "toolbar": {
+      "granularityAria": "Granularity",
+      "startDate": "Start date",
+      "endDate": "End date",
+      "storePlaceholder": "All stores",
+      "clientKindPlaceholder": "All clients"
+    },
+    "presets": {
+      "last7": "Last 7 days",
+      "last30": "Last 30 days",
+      "last90": "Last 90 days",
+      "thisMonth": "This month",
+      "lastMonth": "Last month",
+      "last12Months": "Last 12 months"
+    },
+    "rangeProblem": {
+      "invalid": "Invalid date format",
+      "reversed": "Start date cannot be after end date",
+      "tooLarge": "The range can be at most {{max}} days. Please shorten it."
+    },
+    "entries": {
+      "unknown": "Unidentified"
+    },
+    "entryHints": {
+      "unknown": "Unidentified: requests without a route marker, e.g. reaching the origin server directly, bypassing the entry servers"
+    },
+    "summary": {
+      "total": "Total requests",
+      "requestUnit": "req",
+      "errors": "4xx {{s4xx}} · 5xx {{s5xx}}"
+    },
+    "chart": {
+      "title": "Request trend",
+      "aria": "Stacked column chart of requests per route over {{count}} periods: {{summary}}",
+      "tooltipTotal": "Total {{count}}",
+      "tooltipPartial": "(partial: only days inside the selected range)",
+      "empty": "No usage data in the selected range",
+      "tapHint": "Tap a bar to see that period's requests and share per route"
+    },
+    "sections": {
+      "buckets": "By period",
+      "stores": "By store",
+      "clients": "By client"
+    },
+    "columns": {
+      "total": "Total",
+      "clientError": "4xx",
+      "serverError": "5xx",
+      "errorRate": "5xx rate",
+      "kindShare": "Share of total"
+    },
+    "sort": {
+      "label": "Sort",
+      "desc": "{{column}}, high to low",
+      "asc": "{{column}}, low to high"
+    },
+    "showMore": "Show more ({{count}} left)",
+    "partialTag": "Partial",
+    "partialHint": "For weeks / months marked Partial, only some days fall inside the selected range; the totals cover those days only",
+    "unassignedStore": "Unassigned store",
+    "unassignedHint": "Unauthenticated requests (e.g. health checks, activation) that cannot be tied to a store",
+    "empty": "No usage data in the selected range.",
+    "messages": {
+      "loadFailed": "Failed to load route usage"
+    },
+    "footer": "Time zone: {{timeZone}} · Range {{start}} ~ {{end}} · 4xx / 5xx are subsets of requests · {{buckets}} periods, {{stores}} stores (incl. unassigned)",
+    "mainFooter": "Time zone: {{timeZone}} · Range {{start}} ~ {{end}} · 4xx / 5xx are subsets of requests · {{buckets}} periods",
+    "clientKinds": {
+      "web": "Web back office",
+      "app": "Staff app",
+      "other": "Other"
+    },
+    "clientKindHints": {
+      "web": "Browsers using the web back office",
+      "app": "Staff app (iOS / Android)",
+      "other": "Scripts, uptime monitors and other unrecognised clients"
+    }
   },
   "appUsage": {
     "subtitle": "{{count}} app devices",
     "online": "Online",
     "offline": "Offline",
     "noRecentUser": "No user yet",
+    "searchPlaceholder": "Search device no., hardware ID, version or user",
+    "onlineNote": "Online means a heartbeat within the last 15 minutes.",
     "packageVersion": "Package: {{value}}",
     "runtimeValue": "Runtime: {{value}}",
     "channelValue": "Channel: {{value}}",
@@ -43,7 +241,8 @@
       "offline": "Offline",
       "online": "Online",
       "android": "Android",
-      "ios": "iOS"
+      "ios": "iOS",
+      "unknownSystem": "Unknown OS"
     }
   },
   "card": {
@@ -59,7 +258,41 @@
     "updateSource": "Update source",
     "lastSeenAt": "Last seen",
     "actionsSubtitle": "Choose an action for this device",
-    "currentStatus": "Current"
+    "currentStatus": "Current",
+    "notSignedIn": "Not signed in",
+    "notApplicable": "N/A",
+    "neverReported": "Never reported",
+    "remoteVersion": "Remote",
+    "remoteOutdated": "{{version}} (latest {{latest}})",
+    "remoteNotInstalled": "Not installed",
+    "cashierLoginAt": "Cashier signed in",
+    "uptime": "Uptime",
+    "clientMemory": "Client memory",
+    "clientHandles": "Client handles",
+    "authMode": "Sign-in method"
+  },
+  "uptime": {
+    "minutes": "{{n}} min",
+    "hours": "{{n}} h",
+    "days": "{{n}} d",
+    "listLong": "Up {{n}}d",
+    "restartRecommended": "Restart recommended"
+  },
+  "route": {
+    "label": "Route",
+    "modes": {
+      "edge": "EdgeOne",
+      "aws": "AWS Sydney",
+      "direct": "Direct"
+    },
+    "fallback": "{{route}} · Falling back",
+    "preferred": "Preferred {{route}}",
+    "unsupported": "Version too old, still uses the old default EdgeOne"
+  },
+  "updateSources": {
+    "ota": "OTA",
+    "embedded": "Embedded",
+    "unknown": "Not recorded"
   },
   "time": {
     "justNow": "Just now",
@@ -75,7 +308,10 @@
     "barLabel": "Devices per version",
     "others": "{{count}} more on other versions",
     "appTitle": "App versions",
-    "unknownSystem": "Unknown system"
+    "unknownSystem": "Unknown system",
+    "selectedDetail": "Online {{online}} · OTA {{ota}} · Built-in {{embedded}} · {{share}}% of devices",
+    "unreported_one": "{{count}} device not reporting a version",
+    "unreported_other": "{{count}} devices not reporting a version"
   },
   "versionState": {
     "latest": "On policy version",
@@ -120,7 +356,11 @@
   },
   "dialogs": {
     "confirmTitle": "{{action}} device",
-    "confirmMessage": "{{action}} \"{{device}}\"?"
+    "confirmMessage": "{{action}} \"{{device}}\"?",
+    "disableTitle": "Disable device {{device}}?",
+    "disableMessage": "The device will no longer be able to open the app or take sales. You can enable it again at any time.",
+    "lockTitle": "Lock device {{device}}?",
+    "lockMessage": "Use lock when a device is lost or suspected stolen. It stops working immediately until an admin enables it again."
   },
   "fields": {
     "audit": "Created by / updated by",
@@ -176,6 +416,8 @@
       "all": "All systems",
       "Android": "Android",
       "iOS": "iOS",
+      "iPadOS": "iPadOS",
+      "AndroidTablet": "Android tablet",
       "Windows": "Windows",
       "Mac": "Mac"
     },
@@ -217,7 +459,11 @@
     "lockFailed": "Failed to lock device",
     "lockSuccess": "Device locked",
     "invalidRegistrationId": "This device has no valid registration ID, so it cannot be changed.",
-    "noAccessDescription": "Only admins can view and manage mobile devices.",
+    "noAccessDescription": "Your account does not have permission to view devices. Ask an admin for access.",
+    "readOnlyHint": "You have view-only access and cannot change device settings or status.",
+    "pendingBanner_one": "{{count}} new device waiting for approval",
+    "pendingBanner_other": "{{count}} new devices waiting for approval",
+    "pendingBannerAction": "Show pending only",
     "noAccessTitle": "No device management access",
     "refreshFailed": "Failed to refresh devices",
     "updateFailed": "Failed to save device details",
@@ -228,7 +474,7 @@
     "deviceType": "Device type",
     "deviceSystem": "Device system",
     "allowTransactions": "Allow transactions",
-    "transactionApplicable": "Transaction control applies to Android, iOS and iPadOS POS devices.",
+    "transactionApplicable": "Transaction control applies to iPad / Android tablet POS and iOS / Android handheld POS devices.",
     "transactionUnavailable": "Transaction control does not apply to this device.",
     "systemReadOnly": "The device system is read-only in the current status.",
     "remark": "Note"
@@ -293,7 +539,12 @@
     "createdTitle": "Emergency login grant created",
     "revokeTitle": "Revoke emergency login grant",
     "revokeMessage": "Once revoked, POS terminals can no longer use this grant.",
-    "defaultRevokeReason": "Revoked from mobile device management"
+    "defaultRevokeReason": "Revoked from mobile device management",
+    "warningTitle": "High-privilege emergency grant",
+    "warningDescription": "This QR grants all POS permissions for the selected store and can be reused on multiple valid WPF POS terminals until the end of the day. Share it only through trusted channels.",
+    "statuses": { "Active": "Active", "Expired": "Expired", "Revoked": "Revoked" },
+    "lastGrant": "Previous grant",
+    "revokedBy": "Revoked by / reason"
   },
   "statuses": {
     "active": "Enabled",

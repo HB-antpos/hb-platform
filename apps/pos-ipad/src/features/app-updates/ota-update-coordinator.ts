@@ -1,6 +1,6 @@
 import type { AppUpdateRefreshReason } from "./app-update-coordinator";
 import type {
-  ExpoOtaBeforeReloadDecision,
+  ExpoOtaBeforeDownloadDecision,
   ExpoOtaUpdateApplyResult,
 } from "./expo-ota-update-port";
 import type {
@@ -11,9 +11,11 @@ import type {
 import {
   POS_IPAD_OTA_NONE_POLICY,
   normalizePosIpadOtaUpdatePolicy,
+  otaPolicyUpdateId,
   type PosIpadOtaUpdatePolicy,
   type PosIpadOtaUpdatePolicyStorePort,
 } from "@/core/contracts/ota-app-updates";
+import type { DeviceSystem } from "@/core/contracts/security";
 
 export type OtaUpdateRefreshResult = Readonly<{
   reason: AppUpdateRefreshReason;
@@ -29,9 +31,9 @@ export type OtaUpdateCoordinatorOptions = Readonly<{
   installer?: Readonly<{
     apply(
       policy: PosIpadOtaUpdatePolicy,
-      beforeReload?: () =>
-        | ExpoOtaBeforeReloadDecision
-        | Promise<ExpoOtaBeforeReloadDecision>,
+      beforeDownload?: () =>
+        | ExpoOtaBeforeDownloadDecision
+        | Promise<ExpoOtaBeforeDownloadDecision>,
     ): Promise<ExpoOtaUpdateApplyResult>;
   }>;
 }>;
@@ -44,8 +46,11 @@ export function shouldCheckOtaPolicy(
   input: Readonly<{
     automaticChecksConfigured: boolean;
     updatesEnabled: boolean;
+    deviceSystem?: DeviceSystem;
   }>,
 ): boolean {
+  // iPad 与安卓平板规则一致：只看原生包里是否配置了 OTA（有 EAS 更新地址且是 preview / production 档）。
+  // 安卓平板走自己的策略端点（android-ota），后台按平台下发；没有更新地址的旧安卓包 automaticOtaChecks 为 false，仍不检查。
   // 执行器损坏不等于后台没有 required 策略；生产仍必须检查并失败关闭。
   return input.automaticChecksConfigured;
 }
@@ -87,6 +92,10 @@ export class OtaUpdateCoordinator {
     return this.refresh("network");
   }
 
+  public refreshOnTimer(): Promise<OtaUpdateRefreshResult> {
+    return this.refresh("timer");
+  }
+
   public refresh(
     reason: AppUpdateRefreshReason,
   ): Promise<OtaUpdateRefreshResult> {
@@ -109,13 +118,13 @@ export class OtaUpdateCoordinator {
 
   public apply(
     policy: PosIpadOtaUpdatePolicy,
-    beforeReload: () =>
-      | ExpoOtaBeforeReloadDecision
-      | Promise<ExpoOtaBeforeReloadDecision>,
+    beforeDownload: () =>
+      | ExpoOtaBeforeDownloadDecision
+      | Promise<ExpoOtaBeforeDownloadDecision>,
   ): Promise<ExpoOtaUpdateApplyResult> {
     if (this.installInFlight) return this.installInFlight;
     const selected = normalizePosIpadOtaUpdatePolicy(policy);
-    const operation = this.applyOnce(selected, beforeReload).finally(() => {
+    const operation = this.applyOnce(selected, beforeDownload).finally(() => {
       if (this.installInFlight === operation) this.installInFlight = null;
     });
     this.installInFlight = operation;
@@ -124,9 +133,9 @@ export class OtaUpdateCoordinator {
 
   private async applyOnce(
     policy: PosIpadOtaUpdatePolicy,
-    beforeReload: () =>
-      | ExpoOtaBeforeReloadDecision
-      | Promise<ExpoOtaBeforeReloadDecision>,
+    beforeDownload: () =>
+      | ExpoOtaBeforeDownloadDecision
+      | Promise<ExpoOtaBeforeDownloadDecision>,
   ): Promise<ExpoOtaUpdateApplyResult> {
     if (!this.options.installer) {
       return Object.freeze({
@@ -140,7 +149,7 @@ export class OtaUpdateCoordinator {
         reason: "no-update",
       });
     }
-    return this.options.installer.apply(policy, beforeReload);
+    return this.options.installer.apply(policy, beforeDownload);
   }
 
   private async refreshOnce(
@@ -178,9 +187,20 @@ export class OtaUpdateCoordinator {
   private async readCachedPolicy(): Promise<PosIpadOtaUpdatePolicy | null> {
     try {
       const cached = await this.options.policyStore.get();
-      return cached === null
-        ? null
-        : normalizePosIpadOtaUpdatePolicy(cached);
+      if (cached === null) return null;
+      const normalized = normalizePosIpadOtaUpdatePolicy(cached);
+      // 缓存是在旧版本时存下的「更新到 X」；本机现在跑的就是 X 时，离线冷启动不能再按它关新交易门禁
+      // （否则强制更新的缓存会让整台机离线期间一直不能开新单）。联网后以远端策略为准。
+      const target = otaPolicyUpdateId(normalized);
+      const current = this.options.metadata.currentUpdateId;
+      if (
+        target !== null &&
+        typeof current === "string" &&
+        target.toLowerCase() === current.toLowerCase()
+      ) {
+        return POS_IPAD_OTA_NONE_POLICY;
+      }
+      return normalized;
     } catch {
       return null;
     }

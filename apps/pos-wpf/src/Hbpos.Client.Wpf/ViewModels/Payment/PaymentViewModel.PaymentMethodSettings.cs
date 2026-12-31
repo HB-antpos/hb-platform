@@ -12,8 +12,10 @@ public partial class PaymentViewModel
     private int _paymentMethodSettingsLoadVersion;
     private System.Windows.Threading.Dispatcher? _paymentMethodSettingsDispatcher;
 
-    public bool IsIntegratedCardPaymentVisible => !_paymentMethodSettings.UseManualCard;
-    public bool IsManualCardPaymentVisible => _paymentMethodSettings.UseManualCard;
+    // 刷卡和手动刷卡共用一个按钮位置，两者始终只显示一个；
+    // 刷卡机因联网状态刷不了时，位置换成手动刷卡（见 PaymentViewModel.LinkState.cs）。
+    public bool IsIntegratedCardPaymentVisible => IsIntegratedCardConfigured && !IsManualCardLinkFallbackActive;
+    public bool IsManualCardPaymentVisible => _paymentMethodSettings.UseManualCard || IsManualCardLinkFallbackActive;
     public bool IsVoucherPaymentVisible => _paymentMethodSettings.VoucherEnabled;
     // 付款页左侧订单商品列表是否显示（设置页「付款页显示订单列表」，默认显示）；只影响布局，不影响金额与支付流程。
     public bool IsOrderListVisible => _paymentMethodSettings.ShowOrderList;
@@ -89,20 +91,28 @@ public partial class PaymentViewModel
         OnPropertyChanged(nameof(IsPaymentInteractionEnabled));
         OnPropertyChanged(nameof(IsLinklyCloudTerminalSelectorVisible));
         OnPropertyChanged(nameof(CanSwitchLinklyCloudTerminal));
+        OnPropertyChanged(nameof(PaymentLinkNoticeText));
+        OnPropertyChanged(nameof(IsPaymentLinkNoticeVisible));
         NotifyPaymentCommandStates();
     }
 
     private bool IsPaymentMethodEnabled(PaymentMethodKind method) => _paymentMethodSettingsReady && method switch
     {
+        // 刷卡机因联网状态刷不了时 IsIntegratedCardPaymentVisible 为 false（位置已换成手动刷卡）。
         PaymentMethodKind.Card => IsIntegratedCardPaymentVisible,
-        PaymentMethodKind.Voucher => IsVoucherPaymentVisible,
+        PaymentMethodKind.Voucher => IsVoucherPaymentVisible && !IsVoucherBlockedByLink,
         _ => true
     };
 
     private bool EnsurePaymentMethodEnabled(PaymentMethodKind method)
     {
         if (IsPaymentMethodEnabled(method)) return true;
-        SetStatus(_paymentMethodSettingsReady ? "payment.settings.methodDisabled" : "payment.settings.loadFailed");
+        // 设置里是开着的、只是联网状态不允许：说清楚是断网 / 服务器断开，而不是「已在设置中关闭」。
+        SetStatus(!_paymentMethodSettingsReady
+            ? "payment.settings.loadFailed"
+            : IsPaymentMethodBlockedByLink(method)
+                ? PaymentLinkBlockedStatusKey
+                : "payment.settings.methodDisabled");
         return false;
     }
 }

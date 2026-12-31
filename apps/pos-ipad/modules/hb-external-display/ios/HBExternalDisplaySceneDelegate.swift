@@ -19,6 +19,7 @@ public final class HBExternalDisplaySceneDelegate: UIResponder, UIWindowSceneDel
       )
       return
     }
+    NSLog("[HBExternalDisplaySceneDelegate] 外屏场景已连接")
 
     if let displayMode = windowScene.screen.availableModes.max(by: {
       let leftPixels = $0.size.width * $0.size.height

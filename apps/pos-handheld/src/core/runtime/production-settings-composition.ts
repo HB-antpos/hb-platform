@@ -506,6 +506,9 @@ export function createProductionSettingsComposition(
       await input.receiptSettings.save({
         ...settings,
         peripheralId: null,
+        // 钱箱接在小票打印机上：没有打印机就不能开着钱箱，本机存储也拒收这种组合；
+        // 只置空 peripheralId 会让清除在钱箱开着时必然失败。
+        drawerEnabled: false,
       });
       // 只清除后续连接目标；现有连接由 fulfilment hardware tail 串行管理。
       return { status: "completed", errorCode: null };
@@ -710,6 +713,8 @@ function buildPrinterTestDocument(
       totalCents,
       tenders: [{ method: "cash", amountCents: totalCents, reference: null }],
       cashChangeCents: 0,
+      // 测试页也把「现金实收 / 找零」两行印出来，店员能直接看到正式小票的版式。
+      cashTenderedCents: totalCents,
       title: "===== TEST =====",
       statusText: "*** NOT A SALE ***",
     }),

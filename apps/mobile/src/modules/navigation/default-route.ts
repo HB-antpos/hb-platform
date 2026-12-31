@@ -15,9 +15,11 @@ export type AppTabPath =
   | "/(shell)/home"
   | "/(shell)/orders"
   | "/(shell)/cart"
+  | "/(shell)/supplier-assistant"
   | "/(shell)/warehouse"
   | "/(shell)/containers"
   | "/(shell)/warehouse-picking"
+  | "/(shell)/warehouse-packing"
   | "/(shell)/packing"
   | "/(shell)/domestic-purchase"
   | "/(shell)/local-supplier-invoices"
@@ -29,6 +31,9 @@ export type AppTabPath =
   | "/(shell)/store-vouchers"
   | "/(shell)/store-cash"
   | "/(shell)/pos-settings"
+  | "/(shell)/pos-messages"
+  | "/(shell)/mail"
+  | "/(shell)/chat"
   | "/(shell)/seasonal-cards"
   | "/(shell)/attendance-personal"
   | "/(shell)/attendance-management"
@@ -58,6 +63,7 @@ export type AppTabPath =
   | "/(shell)/legacy-employee-logs"
   | "/(shell)/daily-closes"
   | "/(shell)/device-management"
+  | "/(shell)/device-agent"
   | "/(shell)/app-install"
   | "/(shell)/app-downloads"
   | "/(shell)/wpf-versions"
@@ -68,10 +74,14 @@ export const TAB_PATHS: Record<string, AppTabPath> = {
   home: "/(shell)/home",
   orders: "/(shell)/orders",
   cart: "/(shell)/cart",
+  // 订货助手：App 内打开供应商网站，商品卡片上显示所选分店的订货与销量（需要 WebView 原生模块，旧原生包会隐藏入口）。
+  "supplier-assistant": "/(shell)/supplier-assistant",
   warehouse: "/(shell)/warehouse",
   // 货柜管理是独立菜单入口；列表页在 containers 栈内，明细页仍由根 Stack 接管。
   containers: "/(shell)/containers",
   "warehouse-picking": "/(shell)/warehouse-picking",
+  // 仓库打包 / 分店打包两个入口共用同一批打包页面，各有自己的路由栈。
+  "warehouse-packing": "/(shell)/warehouse-packing",
   "packing": "/(shell)/packing",
   "domestic-purchase": "/(shell)/domestic-purchase",
   "local-supplier-invoices": "/(shell)/local-supplier-invoices",
@@ -83,8 +93,14 @@ export const TAB_PATHS: Record<string, AppTabPath> = {
   "store-vouchers": "/(shell)/store-vouchers",
   "store-cash": "/(shell)/store-cash",
   "pos-settings": "/(shell)/pos-settings",
+  // 收银屏消息：给门店收银设备发文字和图片，消息记录、写消息、详情与回执同在 pos-messages 栈内。
+  "pos-messages": "/(shell)/pos-messages",
+  // 邮件：分店邮箱 / 个人工作邮箱的收发，收件箱、读信、写信同在 mail 栈内；入口在工作台「运营与报表」。
+  mail: "/(shell)/mail",
   "seasonal-cards": "/(shell)/seasonal-cards",
   "attendance-personal": "/(shell)/attendance-personal",
+  // 群聊：列表和聊天页同在 chat 栈内，入口是底部「群聊」页签。
+  chat: "/(shell)/chat",
   "attendance-management": "/(shell)/attendance-management",
   "attendance-hours": "/(shell)/attendance-hours",
   payslips: "/(shell)/payslips",
@@ -113,6 +129,8 @@ export const TAB_PATHS: Record<string, AppTabPath> = {
   "legacy-employee-logs": "/(shell)/legacy-employee-logs",
   "daily-closes": "/(shell)/daily-closes",
   "device-management": "/(shell)/device-management",
+  // 设备管家：受管安卓平板的列表与远程动作（查找设备、锁机应答码、重置锁屏密码），列表页与详情页同在 device-agent 栈内。
+  "device-agent": "/(shell)/device-agent",
   "app-install": "/(shell)/app-install",
   "app-downloads": "/(shell)/app-downloads",
   "wpf-versions": "/(shell)/wpf-versions",
@@ -123,8 +141,11 @@ export const SUPPORTED_TAB_ROUTE_NAMES = new Set(Object.keys(TAB_PATHS));
 export const SETTINGS_FALLBACK_ROUTE_NAME = "settings";
 
 const DEVICE_MODE_BLOCKED_ROUTE_NAMES = new Set([
-  // 扫码打包要记操作人，接口只接受登录账号，设备会话（含仓库设备）不展示入口。
+  // 扫码打包要记操作人，接口只接受登录账号，设备会话（含仓库设备）不展示入口（仓库打包、分店打包都是）。
+  "warehouse-packing",
   "packing",
+  // 订货助手接口按员工账号的 OrderFront.View 与可访问分店授权，设备会话没有用户账号，设备模式不展示入口。
+  "supplier-assistant",
   // 安装页按账号独立权限授权，设备会话没有该权限，接口会直接拒绝。
   "app-install",
   "app-downloads",
@@ -157,11 +178,19 @@ const DEVICE_MODE_BLOCKED_ROUTE_NAMES = new Set([
   "store-cash",
   // 收银端设置按账号的 PosSettings.View / Manage 与可查看门店授权，设备会话没有用户账号，设备模式不展示入口。
   "pos-settings",
+  // 收银屏消息按账号的 PosMessages.View / Send 与可操作分店授权，设备会话没有用户账号，设备模式不展示入口。
+  "pos-messages",
+  // 邮件要记是谁发的信、个人邮箱只属于本人，设备会话没有用户账号，设备模式不展示入口。
+  "mail",
+  // 群聊要知道是谁在说话，群聊服务只收个人账号的令牌，设备模式不展示。
+  "chat",
   // 季节商品查询按账号独立权限授权，设备会话没有该权限，接口会直接拒绝。
   "seasonal-product-insights",
   "device-management",
+  // 设备管家的接口按账号的 DeviceRegistration.* 权限授权，设备会话没有用户账号，设备模式不展示入口。
+  "device-agent",
   "reports",
-  // 客流统计按账号的 FaceMatch.Traffic.View 与可查看门店授权，设备会话没有用户账号，设备模式不展示入口。
+  // 客流统计按账号的 StoreTraffic.View 与可查看门店授权，设备会话没有用户账号，设备模式不展示入口。
   "traffic-stats",
   "user-admin",
   "roles",

@@ -397,7 +397,90 @@ test("prepare 点击时重读可信分期并按 WPF 字段生成带 REPRINT 的�
   assert.match(receipt, /VISA/u);
   assert.match(receipt, /\*\*\*\*4321/u);
   assert.doesNotMatch(receipt, /\*\*\*\*9999/u);
-  assert.match(receipt, new RegExp(installmentGuid, "u"));
+  // 对齐 WPF：底部不再印完整 GUID 条码 / QR。
+  assert.doesNotMatch(receipt, new RegExp(installmentGuid, "u"));
+});
+
+test("分期小票只给最近一笔已入账的现金付款印实收和找零，紧跟在它的付款行后面", async () => {
+  const cashLatest = details({
+    payments: [
+      payment("12345678-1234-1234-1234-000000000002", 4_000, "2026-08-01T02:00:00.000Z", {
+        method: "cash",
+        cardType: null,
+        maskedCardNumber: null,
+        cashTenderedCents: 5_000,
+        cashChangeCents: 1_000,
+      }),
+      payment("12345678-1234-1234-1234-000000000003", 6_000, "2026-08-02T02:00:00.000Z", {
+        method: "cash",
+        cardType: null,
+        maskedCardNumber: null,
+        cashTenderedCents: 10_000,
+        cashChangeCents: 4_000,
+      }),
+    ],
+  });
+  const receipt = decoder.decode(
+    (await createService({ response: cashLatest }).service.prepare(installmentGuid))
+      ?.receiptBytes,
+  );
+
+  // 只印最近一笔（实收 100、找零 40），更早那笔的实收 50 / 找零 10 不印。
+  // 小票字节里夹着打印机控制码，所以按整段文本匹配：60 元付款行 → 实收 → 找零三行相邻。
+  assert.match(
+    receipt,
+    /\$60\.00[^\n]*\n[^\n]*Cash Tendered\s+\$100\.00[^\n]*\n[^\n]*Change\s+\$40\.00/u,
+  );
+  assert.equal(receipt.match(/Cash Tendered/gu)?.length, 1);
+  assert.equal(receipt.match(/Change\s+\$/gu)?.length, 1);
+  assert.doesNotMatch(receipt, /\$50\.00|\$10\.00/u);
+
+  // 实收证明不了（null）时只印找零。
+  const changeOnly = decoder.decode(
+    (await createService({
+      response: details({
+        payments: [
+          payment("12345678-1234-1234-1234-000000000002", 10_000, "2026-08-01T02:00:00.000Z", {
+            method: "cash",
+            cardType: null,
+            maskedCardNumber: null,
+            cashTenderedCents: null,
+            cashChangeCents: 0,
+          }),
+        ],
+      }),
+    }).service.prepare(installmentGuid))?.receiptBytes,
+  );
+  assert.doesNotMatch(changeOnly, /Cash Tendered/u);
+  assert.match(changeOnly, /Change\s+\$0\.00/u);
+});
+
+test("最近一笔付款不是现金、或服务端没存过找零时，分期小票与原来逐字节一致", async () => {
+  const earlierCash = payment("12345678-1234-1234-1234-000000000002", 4_000, "2026-08-01T02:00:00.000Z", {
+    method: "cash",
+    cardType: null,
+    maskedCardNumber: null,
+  });
+  const laterCard = payment("12345678-1234-1234-1234-000000000003", 6_000, "2026-08-02T02:00:00.000Z");
+  const render = async (payments: InstallmentDetails["payments"]) =>
+    decoder.decode(
+      (await createService({ response: details({ payments }) }).service.prepare(installmentGuid))
+        ?.receiptBytes,
+    );
+
+  const baseline = await render([earlierCash, laterCard]);
+  // 更早的现金付款带着找零，但最近一笔是刷卡：不印。
+  const earlierCashWithChange = await render([
+    { ...earlierCash, cashTenderedCents: 5_000, cashChangeCents: 1_000 },
+    laterCard,
+  ]);
+
+  assert.doesNotMatch(baseline, /Cash Tendered|Change/u);
+  assert.equal(earlierCashWithChange, baseline);
+
+  // 最近一笔是现金但没有找零数据（旧单、旧版本）：不印。
+  const cashWithoutChange = await render([laterCard, { ...earlierCash, recordedAtIso: "2026-08-03T02:00:00.000Z" }]);
+  assert.doesNotMatch(cashWithoutChange, /Cash Tendered|Change/u);
 });
 
 test("分期补打顶部印单号末 8 位条码（对齐 WPF #1207），在「Order:」行之前，完整单号仍照印", async () => {
@@ -418,12 +501,15 @@ test("分期补打顶部印单号末 8 位条码（对齐 WPF #1207），在「O
   assert.equal(receipt.split(payload).length - 1, 1);
   assert.ok(receipt.indexOf(installmentNumber.slice(-8), orderAt) > orderAt, "完整单号的尾部仍印在「Order:」行里");
   assert.ok(receipt.includes("Lay-by No: IP-1013-"), "分期信息行仍带分期单号");
-  // 标准 2 点模块 Code128 命令出现在字节里（放得下才印）。
-  assert.ok(
-    Array.from({ length: prepared.receiptBytes.length - 2 }, (_, i) => i).some(
-      (i) => prepared.receiptBytes[i] === 0x1d && prepared.receiptBytes[i + 1] === 0x77 && prepared.receiptBytes[i + 2] === 2,
-    ),
-  );
+  // 对齐 WPF：80mm 下 Code128 用高 80、条宽 3 点的命令，条码下方紧跟一行可读短码；且没有 QR 命令。
+  const bytes = prepared.receiptBytes;
+  const hasSequence = (sequence: readonly number[]) =>
+    Array.from({ length: bytes.length - sequence.length + 1 }, (_, i) => i).some(
+      (i) => sequence.every((value, offset) => bytes[i + offset] === value),
+    );
+  assert.ok(hasSequence([0x1d, 0x68, 80, 0x1d, 0x77, 3]));
+  assert.ok(receipt.indexOf("3D2E1F00", barcodeAt + payload.length) > barcodeAt, "条码下方印可读短码");
+  assert.equal(hasSequence([0x1d, 0x28, 0x6b]), false);
 });
 
 test("prepare 对四种分期状态使用 WPF 状态与提货语义", async () => {
@@ -520,11 +606,10 @@ test("进行中分期补打在退货政策之后、条码之前追加英文分�
 
   const policy = receipt.indexOf("Refunds and returns");
   const title = receipt.indexOf("LAY-BY TERMS");
-  // 条款之后依次是分隔线、完整 GUID 的 QR 载荷与页脚，所以取条款后第一次出现的 GUID 比较。
-  const machineCode = receipt.indexOf(installmentGuid, title);
+  // 对齐 WPF：条款之后只有分隔线与页脚，底部不再有条码 / QR。
   const printTime = receipt.indexOf("Print Time:");
   assert.ok(policy >= 0 && title > policy, "条款在退货政策之后");
-  assert.ok(machineCode > title && printTime > machineCode, "条款在条码/QR 与页脚之前");
+  assert.ok(printTime > title, "条款在页脚之前");
   assert.match(receipt, /Order total: \$50\.00 minimum\./u);
   assert.match(receipt, /First payment: \$20\.00 minimum\./u);
   // 第三条在 80mm（42 字符）下于单词边界换成两行，不是手工拆行。
@@ -570,9 +655,8 @@ test("总部下发了分期条款正文：进行中补打标题仍是 LAY-BY TER
 
   const policy = receipt.indexOf("Refunds and returns");
   const title = receipt.indexOf("LAY-BY TERMS");
-  const machineCode = receipt.indexOf(installmentGuid, title);
   assert.ok(policy >= 0 && title > policy, "条款仍在退货政策之后");
-  assert.ok(machineCode > title, "条款仍在条码/QR 之前");
+  assert.ok(receipt.indexOf("Print Time:") > title, "条款仍在页脚之前");
   assert.equal(receipt.split("LAY-BY TERMS").length - 1, 1);
   // 三行正文依次紧跟标题，空行被丢弃、行首尾空白被去掉。
   assert.ok(receipt.indexOf("Deposit $30 minimum.", title) > title);
@@ -667,17 +751,116 @@ test("58mm 下自定义分期条款长句按 32 字符在单词边界换行，zh
   assert.doesNotMatch(receipt, /Order total/u);
 });
 
-test("prepare 对 GUID、门店或当前设备不一致 fail closed 且不读取设置", async () => {
+test("自动出票直接用传入的分期事实渲染：不重读远程、不带 REPRINT 标记，字段与补打一致", async () => {
+  const active = activeInstallment();
+  const harness = createService({ response: null });
+  const prepared = await harness.service.prepareAutomatic(active);
+  assert.equal(prepared?.orderGuid, installmentGuid);
+  assert.equal(prepared?.externalOrderGuid, installmentGuid);
+  assert.equal(prepared?.printerId, "printer-installment");
+  // 动作刚提交成功，手里就是服务端返回的事实：不再多请求一次。
+  assert.deepEqual(harness.detailCalls, []);
+  assert.equal(harness.settingsCalls, 1);
+  const receipt = decoder.decode(prepared?.receiptBytes);
+  assert.doesNotMatch(receipt, /REPRINT/u);
+  assert.match(receipt, /Lay-by No: INS-100/u);
+  assert.match(receipt, /Balance due: \$60\.00/u);
+  assert.match(receipt, /\*\*\* Deposit Received \*\*\*/u);
+  assert.match(receipt, /LAY-BY TERMS/u);
+
+  // 同一份事实走补打：只多出 REPRINT 标记。
+  const reprinted = decoder.decode(
+    (await createService({ response: active }).service.prepare(installmentGuid))?.receiptBytes,
+  );
+  assert.match(reprinted, /\*\*\* REPRINT \*\*\*/u);
+});
+
+test("已取消分期自动出票只出分期小票，不追加退款券券面（券面由取消流程另行入队）", async () => {
+  const cancelled = details({
+    paidCents: 0,
+    balanceCents: 0,
+    status: "Cancelled",
+    payments: [
+      payment(
+        "12345678-1234-1234-1234-000000000002",
+        10_000,
+        "2026-08-01T02:00:00.000Z",
+        { method: "cash", cardType: null, maskedCardNumber: null },
+      ),
+      payment(
+        "12345678-1234-1234-1234-000000000005",
+        -10_000,
+        "2026-08-03T01:02:03.000Z",
+        { method: "voucher", cardType: null, maskedCardNumber: null },
+      ),
+    ],
+    cancellationInfo: {
+      kind: "RefundCancel",
+      cancelledAtIso: "2026-08-03T01:02:03.000Z",
+      cancelledBy: "Alice",
+      reason: "Customer request",
+    },
+  });
+  let voucherRenders = 0;
+  const harness = createService({
+    response: null,
+    refundVouchers: {
+      async renderVouchers() {
+        voucherRenders += 1;
+        return {
+          printerId: "printer-installment",
+          receiptBytes: new TextEncoder().encode("REFUND VOUCHER APPENDIX"),
+        };
+      },
+    },
+  });
+  const receipt = decoder.decode(
+    (await harness.service.prepareAutomatic(cancelled))?.receiptBytes,
+  );
+  assert.match(receipt, /\*\*\* Lay-by Cancelled \*\*\*/u);
+  assert.doesNotMatch(receipt, /REFUND VOUCHER APPENDIX/u);
+  assert.doesNotMatch(receipt, /REPRINT/u);
+  assert.equal(voucherRenders, 0);
+});
+
+test("自动出票对门店不一致、金额不一致、没配打印机同样 fail closed", async () => {
+  assert.equal(
+    await createService({}).service.prepareAutomatic(details({ storeCode: "SYD" })),
+    null,
+  );
+  assert.equal(
+    await createService({}).service.prepareAutomatic(details({ paidCents: 9_999 })),
+    null,
+  );
+  assert.equal(
+    await createService({ settingValue: null }).service.prepareAutomatic(details()),
+    null,
+  );
+  // 同门店其他设备开的分期（A 机开单、B 机续付）照样自动出票。
+  assert.notEqual(
+    await createService({}).service.prepareAutomatic(details({ deviceCode: "POS-2" })),
+    null,
+  );
+});
+
+test("prepare 对 GUID 或门店不一致 fail closed 且不读取设置", async () => {
   for (const response of [
     details({ installmentGuid: `${installmentGuid}-other` }),
     details({ storeCode: "SYD" }),
-    details({ deviceCode: "POS-2" }),
   ]) {
     const harness = createService({ response });
     assert.equal(await harness.service.prepare(installmentGuid), null);
     assert.deepEqual(harness.detailCalls, [installmentGuid]);
     assert.equal(harness.settingsCalls, 0);
   }
+});
+
+test("prepare 允许同门店其他设备开的分期（A 机开单、B 机续付后在续付完成页补打）", async () => {
+  const harness = createService({ response: details({ deviceCode: "POS-2" }) });
+  const prepared = await harness.service.prepare(installmentGuid);
+  assert.notEqual(prepared, null);
+  assert.equal(prepared?.orderGuid, installmentGuid);
+  assert.equal(harness.settingsCalls, 1);
 });
 
 test("prepare 对金额不一致、无效设置、控制字符和远程异常保守拒绝", async () => {

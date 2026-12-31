@@ -9,6 +9,8 @@ import {
   type LocalCashMovement,
 } from "@hb/pos-domain/core/contracts/cash-movement";
 
+import { reportSwallowedError } from "@/core/logging/swallowed-error-log";
+
 import type {
   CashMovementRuntime,
   CashMovementWriteResult,
@@ -292,7 +294,16 @@ export class CashMovementPresenter {
         amountCents: checked.amountCents,
         note: checked.note,
       });
-    } catch {
+    } catch (error) {
+      // 中文注释：保存异常只显示「保存失败」，原始异常写中心日志。
+      reportSwallowedError({
+        area: "cash-movement",
+        action: "submit",
+        errorCode: "failed",
+        error,
+        level: "Error",
+        context: { movementGuid },
+      });
       result = { kind: "failed" };
     }
     if (result.kind === "saved") {
@@ -382,7 +393,18 @@ export class CashMovementPresenter {
         originalMovementGuid: draft.originalMovementGuid,
         note: checked.note ?? "",
       });
-    } catch {
+    } catch (error) {
+      reportSwallowedError({
+        area: "cash-movement",
+        action: "void",
+        errorCode: "failed",
+        error,
+        level: "Error",
+        context: {
+          movementGuid,
+          originalMovementGuid: draft.originalMovementGuid,
+        },
+      });
       result = { kind: "failed" };
     }
     if (result.kind === "saved") {
@@ -411,7 +433,14 @@ export class CashMovementPresenter {
       let kind: "printed" | "failed" | "not-found" = "failed";
       try {
         kind = (await this.options.runtime.reprint(movementGuid)).kind;
-      } catch {
+      } catch (error) {
+        reportSwallowedError({
+          area: "cash-movement",
+          action: "reprint",
+          errorCode: "reprint-failed",
+          error,
+          context: { movementGuid },
+        });
         kind = "failed";
       }
       this.patch({
@@ -469,7 +498,13 @@ export class CashMovementPresenter {
         todayCashOutCents: view.cashOutCents,
         businessTimeZone: view.businessTimeZone,
       });
-    } catch {
+    } catch (error) {
+      reportSwallowedError({
+        area: "cash-movement",
+        action: "list-today",
+        errorCode: "load-failed",
+        error,
+      });
       if (this.destroyed || generation !== this.loadGeneration) return;
       this.patch({ loadState: "failed" });
     }
@@ -482,8 +517,15 @@ export class CashMovementPresenter {
     if (this.destroyed) return Promise.resolve();
     if (this.actionInFlight) return this.actionInFlight;
     const operation = action()
-      .catch(() => {
+      .catch((error: unknown) => {
         // 动作内部已把失败转成状态；这里兜底保证 busy 不会卡住。
+        reportSwallowedError({
+          area: "cash-movement",
+          action: "action",
+          errorCode: "save-failed",
+          error,
+          level: "Error",
+        });
         if (!this.destroyed) {
           this.patch({ busy: false, statusCode: "save-failed" });
         }

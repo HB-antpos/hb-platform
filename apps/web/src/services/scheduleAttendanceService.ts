@@ -11,19 +11,27 @@ import type {
   AttendancePunchAdjustmentDto,
   AttendancePunchAdjustmentPreviewDto,
   AttendanceQuery,
+  AttendanceReviewStartsDto,
   AttendanceScheduleDto,
   AttendanceSettingsDto,
+  AttendanceSharedDeviceAccountDto,
   AttendanceStoreHolidayDto,
+  AttendanceTimingRuleScopeDto,
+  AttendanceTimingRulesDto,
+  AttendanceTimingRuleTarget,
+  AttendanceTimingRuleValues,
   BatchUpsertAttendanceHolidayPayload,
   BatchUpsertAttendanceHolidayResult,
   ReviewAttendanceApprovalPayload,
   SaveAttendanceHolidayPayload,
+  SaveAttendanceReviewStartPayload,
   SaveAttendanceSchedulePayload,
   SaveAttendanceSettingsPayload,
   SaveAttendancePunchAdjustmentPayload,
   SyncAttendanceHolidayPayload,
   SyncAttendanceHolidayResult,
 } from '../types/scheduleAttendance'
+import type { AttendanceWorkTimeTraceDto } from '../types/attendancePayroll'
 import request, { RequestError } from '../utils/request'
 
 const API_BASE = '/api/react/v1/attendance'
@@ -103,6 +111,7 @@ export function normalizeAttendanceSchedule(value: unknown): AttendanceScheduleD
     lateOvertimeMinutes: readCompat<number>(source, 'lateOvertimeMinutes', 'LateOvertimeMinutes'),
     candidateOvertimeMinutes: readCompat<number>(source, 'candidateOvertimeMinutes', 'CandidateOvertimeMinutes'),
     approvedOvertimeMinutes: readCompat<number>(source, 'approvedOvertimeMinutes', 'ApprovedOvertimeMinutes'),
+    outsideScheduleMinutes: readCompat<number>(source, 'outsideScheduleMinutes', 'OutsideScheduleMinutes'),
     overtimeApprovalStatus: readCompat<string>(source, 'overtimeApprovalStatus', 'OvertimeApprovalStatus'),
     lateMinutes: readCompat<number>(source, 'lateMinutes', 'LateMinutes'),
     earlyLeaveMinutes: readCompat<number>(source, 'earlyLeaveMinutes', 'EarlyLeaveMinutes'),
@@ -116,6 +125,36 @@ export function normalizeAttendanceSchedule(value: unknown): AttendanceScheduleD
     approvedMealAddBackMinutes: readCompat<number>(source, 'approvedMealAddBackMinutes', 'ApprovedMealAddBackMinutes'),
     pendingMealAddBackMinutes: readCompat<number>(source, 'pendingMealAddBackMinutes', 'PendingMealAddBackMinutes'),
     paidMinutes: readCompat<number>(source, 'paidMinutes', 'PaidMinutes'),
+    payrollPaidMinutes: readCompat<number>(source, 'payrollPaidMinutes', 'PayrollPaidMinutes'),
+    makeupMinutes: readCompat<number>(source, 'makeupMinutes', 'MakeupMinutes'),
+    workTime: normalizeAttendanceWorkTimeTrace(readCompat<unknown>(source, 'workTime', 'WorkTime')),
+  }
+}
+
+/** 原始打卡与计入工时对照；缺数组时按空处理，页面不用逐处判空。 */
+export function normalizeAttendanceWorkTimeTrace(value: unknown): AttendanceWorkTimeTraceDto | undefined {
+  if (!value || typeof value !== 'object') return undefined
+  const source = value as AttendanceWorkTimeTraceDto
+  return {
+    ...source,
+    rawPunches: source.rawPunches ?? [],
+    edits: source.edits ?? [],
+    isSegmentExcluded: source.isSegmentExcluded === true,
+    canRestore: source.canRestore === true,
+  }
+}
+
+function normalizeAttendanceApprovalPunch(value: unknown): AttendanceApprovalDto['punch'] {
+  if (!value || typeof value !== 'object') return undefined
+  const source = asRecord(value)
+  return {
+    punchGuid: readCompat<string>(source, 'punchGuid', 'PunchGuid') ?? '',
+    punchType: readCompat<'ClockIn' | 'ClockOut'>(source, 'punchType', 'PunchType') ?? 'ClockIn',
+    punchTimeLocal: readCompat<string>(source, 'punchTimeLocal', 'PunchTimeLocal') ?? '',
+    status: readCompat<string>(source, 'status', 'Status') ?? '',
+    lateMinutes: readCompat<number>(source, 'lateMinutes', 'LateMinutes'),
+    earlyLeaveMinutes: readCompat<number>(source, 'earlyLeaveMinutes', 'EarlyLeaveMinutes'),
+    mayHaveMissedClockIn: readCompat<boolean>(source, 'mayHaveMissedClockIn', 'MayHaveMissedClockIn') === true,
   }
 }
 
@@ -136,8 +175,19 @@ function normalizeAttendanceMealClaim(value: unknown): AttendanceMealClaimDto | 
   }
 }
 
+function normalizeSharedDeviceAccount(value: unknown): AttendanceSharedDeviceAccountDto {
+  const source = asRecord(value)
+  return {
+    userGuid: readCompat<string>(source, 'userGuid', 'UserGuid') ?? '',
+    userName: readCompat<string>(source, 'employeeName', 'EmployeeName'),
+    userNickname: readCompat<string>(source, 'employeeNickname', 'EmployeeNickname'),
+    userGivenName: readCompat<string>(source, 'employeeGivenName', 'EmployeeGivenName'),
+  }
+}
+
 export function normalizeAttendancePunch(value: unknown): AttendancePunchDto {
   const source = asRecord(value)
+  const sharedDeviceAccounts = readCompat<unknown>(source, 'sharedDeviceAccounts', 'SharedDeviceAccounts')
   return {
     punchGuid: readCompat<string>(source, 'punchGuid', 'PunchGuid') ?? '',
     scheduleGuid: readCompat<string>(source, 'scheduleGuid', 'ScheduleGuid'),
@@ -146,6 +196,8 @@ export function normalizeAttendancePunch(value: unknown): AttendancePunchDto {
     userGuid: readCompat<string>(source, 'userGuid', 'UserGuid') ?? '',
     userName: readCompat<string>(source, 'userName', 'UserName')
       ?? readCompat<string>(source, 'employeeName', 'EmployeeName'),
+    userNickname: readCompat<string>(source, 'employeeNickname', 'EmployeeNickname'),
+    userGivenName: readCompat<string>(source, 'employeeGivenName', 'EmployeeGivenName'),
     workDate: readCompat<string>(source, 'workDate', 'WorkDate') ?? '',
     storeTimeZone: readCompat<string>(source, 'storeTimeZone', 'StoreTimeZone'),
     punchType: readCompat<AttendancePunchDto['punchType']>(source, 'punchType', 'PunchType') ?? 'ClockIn',
@@ -153,6 +205,8 @@ export function normalizeAttendancePunch(value: unknown): AttendancePunchDto {
     punchTimeLocal: readCompat<string>(source, 'punchTimeLocal', 'PunchTimeLocal'),
     status: readCompat<AttendancePunchDto['status']>(source, 'status', 'Status') ?? 'Normal',
     deviceId: readCompat<string>(source, 'deviceId', 'DeviceId'),
+    sharedDeviceAccountCount: readCompat<number>(source, 'sharedDeviceAccountCount', 'SharedDeviceAccountCount'),
+    sharedDeviceAccounts: Array.isArray(sharedDeviceAccounts) ? sharedDeviceAccounts.map(normalizeSharedDeviceAccount) : undefined,
     source: readCompat<string>(source, 'source', 'Source'),
     remark: readCompat<string>(source, 'remark', 'Remark'),
     locationLatitude: readCompat<number>(source, 'locationLatitude', 'LocationLatitude'),
@@ -215,11 +269,20 @@ export function normalizeAttendanceApproval(value: unknown): AttendanceApprovalD
     createdAt: readCompat<string>(source, 'createdAt', 'CreatedAt'),
     candidateOvertimeMinutes: readCompat<number>(source, 'candidateOvertimeMinutes', 'CandidateOvertimeMinutes'),
     approvedOvertimeMinutes: readCompat<number>(source, 'approvedOvertimeMinutes', 'ApprovedOvertimeMinutes'),
+    scheduleStartTime: readCompat<string>(source, 'scheduleStartTime', 'ScheduleStartTime'),
+    scheduleEndTime: readCompat<string>(source, 'scheduleEndTime', 'ScheduleEndTime'),
     adjustment: adjustment ? normalizeAttendanceAdjustment(adjustment) : undefined,
     mealClaim: normalizeAttendanceMealClaim(readCompat<unknown>(source, 'mealClaim', 'MealClaim')),
     isSelfReview: readCompat<boolean>(source, 'isSelfReview', 'IsSelfReview'),
+    isManagerCreated: readCompat<boolean>(source, 'isManagerCreated', 'IsManagerCreated'),
     leave: normalizeAttendanceApprovalLeave(readCompat<unknown>(source, 'leave', 'Leave')),
     publicHolidayPay: normalizeAttendanceApprovalPublicHoliday(readCompat<unknown>(source, 'publicHolidayPay', 'PublicHolidayPay')),
+    punch: normalizeAttendanceApprovalPunch(readCompat<unknown>(source, 'punch', 'Punch')),
+    lastClockInTime: readCompat<string>(source, 'lastClockInTime', 'LastClockInTime'),
+    rejectedScanAtLocal: readCompat<string>(source, 'rejectedScanAtLocal', 'RejectedScanAtLocal'),
+    makeupWeekStart: readCompat<string>(source, 'makeupWeekStart', 'MakeupWeekStart')?.slice(0, 10),
+    makeupMinutes: readCompat<number>(source, 'makeupMinutes', 'MakeupMinutes'),
+    resolution: readCompat<AttendanceApprovalDto['resolution']>(source, 'resolution', 'Resolution'),
   }
 }
 
@@ -300,6 +363,7 @@ export function normalizeAttendancePunchAdjustmentPreview(value: unknown): Atten
     proposedSession: proposedSession ? normalizeAttendanceWorkSession(proposedSession) : undefined,
     workedMinutesDelta: readCompat<number>(source, 'workedMinutesDelta', 'WorkedMinutesDelta') ?? 0,
     candidateOvertimeMinutesDelta: readCompat<number>(source, 'candidateOvertimeMinutesDelta', 'CandidateOvertimeMinutesDelta') ?? 0,
+    outsideScheduleMinutesDelta: readCompat<number>(source, 'outsideScheduleMinutesDelta', 'OutsideScheduleMinutesDelta'),
     wouldAutoApprove: readCompat<boolean>(source, 'wouldAutoApprove', 'WouldAutoApprove') ?? false,
     previewRevision: readCompat<string>(source, 'previewRevision', 'PreviewRevision'),
   }
@@ -343,9 +407,10 @@ const PAYROLL_SETTING_KEYS = [
   'annualCashOutLeadDays',
   'annualCashOutMaxWeeks',
   'birthdayRemindDays',
+  'overtimeThresholdMinutes',
   'employeeSegmentLimit',
   'managerSegmentLimit',
-  'autoClockOutAtMidnight',
+  'noShowApprovalEnabled',
 ] as const satisfies readonly (keyof AttendanceSettingsDto)[]
 
 function normalizeAttendancePayrollSettings(source: UnknownRecord): Partial<AttendanceSettingsDto> {
@@ -374,6 +439,39 @@ export function normalizeAttendanceSettings(value: unknown): AttendanceSettingsD
     requireOvertimeApproval: readCompat<boolean>(source, 'requireOvertimeApproval', 'RequireOvertimeApproval'),
     allowManagerDirectOwnAdjustment: readCompat<boolean>(source, 'allowManagerDirectOwnAdjustment', 'AllowManagerDirectOwnAdjustment'),
     ...normalizeAttendancePayrollSettings(source),
+  }
+}
+
+function normalizeTimingRuleValues(value: unknown): AttendanceTimingRuleValues {
+  const source = asRecord(value)
+  const read = (key: keyof AttendanceTimingRuleValues) => (typeof source[key] === 'number' ? source[key] : null)
+  return {
+    lateGraceMinutes: read('lateGraceMinutes'),
+    earlyLeaveGraceMinutes: read('earlyLeaveGraceMinutes'),
+    earlyArrivalTagMinutes: read('earlyArrivalTagMinutes'),
+    lateLeaveTagMinutes: read('lateLeaveTagMinutes'),
+    severeLateMinutes: read('severeLateMinutes'),
+  }
+}
+
+/** 后端日期带 T00:00:00，统一截成 YYYY-MM-DD，前端按字符串比较先后。 */
+export function normalizeAttendanceTimingRules(value: unknown): AttendanceTimingRulesDto {
+  const source = value as AttendanceTimingRulesDto
+  const normalizeScope = (scope: AttendanceTimingRuleScopeDto): AttendanceTimingRuleScopeDto => ({
+    ...scope,
+    current: normalizeTimingRuleValues(scope.current),
+    overrides: normalizeTimingRuleValues(scope.overrides),
+    versions: scope.versions.map((item) => ({
+      ...item,
+      ...normalizeTimingRuleValues(item),
+      effectiveDate: item.effectiveDate.slice(0, 10),
+    })),
+  })
+  return {
+    ...source,
+    earliestEffectiveDate: source.earliestEffectiveDate.slice(0, 10),
+    company: normalizeScope(source.company),
+    stores: source.stores.map(normalizeScope),
   }
 }
 
@@ -589,6 +687,53 @@ export async function updateAttendanceSettings(payload: SaveAttendanceSettingsPa
   return normalizeAttendanceSettings(unwrapAttendanceApiData(response))
 }
 
+export async function getAttendanceTimingRules(): Promise<AttendanceTimingRulesDto> {
+  return normalizeAttendanceTimingRules(unwrapAttendanceApiData(await request.get<unknown>(`${API_BASE}/settings/timing-rules`)))
+}
+
+export async function saveAttendanceTimingRule(
+  payload: AttendanceTimingRuleTarget & AttendanceTimingRuleValues,
+): Promise<AttendanceTimingRulesDto> {
+  return normalizeAttendanceTimingRules(unwrapAttendanceApiData(await request.put<unknown>(`${API_BASE}/settings/timing-rules`, payload)))
+}
+
+export async function restoreAttendanceTimingDefault(payload: AttendanceTimingRuleTarget): Promise<AttendanceTimingRulesDto> {
+  return normalizeAttendanceTimingRules(unwrapAttendanceApiData(await request.post<unknown>(`${API_BASE}/settings/timing-rules/restore-default`, payload)))
+}
+
+export async function cancelAttendanceTimingRule(ruleGuid: string): Promise<AttendanceTimingRulesDto> {
+  return normalizeAttendanceTimingRules(unwrapAttendanceApiData(await request.delete<unknown>(`${API_BASE}/settings/timing-rules/${encodeURIComponent(ruleGuid)}`)))
+}
+
+/** 后端的日期带时间部分，这里统一截成 YYYY-MM-DD；缺字段时给空列表，页面不用再判空。 */
+export function normalizeAttendanceReviewStarts(value: unknown): AttendanceReviewStartsDto {
+  const source = asRecord(value)
+  const stores = Array.isArray(source.stores) ? source.stores : []
+  return {
+    canEdit: source.canEdit === true,
+    cancelledCount: typeof source.cancelledCount === 'number' ? source.cancelledCount : 0,
+    stores: stores.map((item) => {
+      const store = asRecord(item)
+      return {
+        storeCode: String(store.storeCode ?? ''),
+        storeName: typeof store.storeName === 'string' ? store.storeName : undefined,
+        startDate: String(store.startDate ?? '').slice(0, 10),
+        updatedBy: typeof store.updatedBy === 'string' ? store.updatedBy : undefined,
+        updatedAt: typeof store.updatedAt === 'string' ? store.updatedAt : undefined,
+      }
+    }),
+  }
+}
+
+export async function getAttendanceReviewStarts(): Promise<AttendanceReviewStartsDto> {
+  return normalizeAttendanceReviewStarts(unwrapAttendanceApiData(await request.get<unknown>(`${API_BASE}/settings/review-starts`)))
+}
+
+/** 保存分店审核起算日；后端同时取消这些分店起算日之前的系统待审核，条数在 cancelledCount。 */
+export async function saveAttendanceReviewStart(payload: SaveAttendanceReviewStartPayload): Promise<AttendanceReviewStartsDto> {
+  return normalizeAttendanceReviewStarts(unwrapAttendanceApiData(await request.put<unknown>(`${API_BASE}/settings/review-starts`, payload)))
+}
+
 export async function getMyAttendancePunchAdjustments(
   params: AttendanceQuery = {},
 ): Promise<AttendancePagedResult<AttendancePunchAdjustmentDto>> {
@@ -602,21 +747,6 @@ export async function createMyAttendancePunchAdjustment(
   payload: SaveAttendancePunchAdjustmentPayload,
 ): Promise<AttendancePunchAdjustmentDto> {
   const response = await request.post<unknown>(MY_PUNCH_ADJUSTMENTS_ENDPOINT, payload)
-  return normalizeAttendancePunchAdjustment(unwrapAttendanceApiData(response))
-}
-
-/** 店长代员工补卡（漏下班填实际下班时间）：先 preview 拿 previewRevision，再原样提交。 */
-export async function previewManagedAttendancePunchAdjustment(
-  payload: SaveAttendancePunchAdjustmentPayload & { userGuid: string },
-): Promise<AttendancePunchAdjustmentPreviewDto> {
-  const response = await request.post<unknown>(`${API_BASE}/managed/punch-adjustments/preview`, payload)
-  return normalizeAttendancePunchAdjustmentPreview(unwrapAttendanceApiData(response))
-}
-
-export async function createManagedAttendancePunchAdjustment(
-  payload: SaveAttendancePunchAdjustmentPayload & { userGuid: string },
-): Promise<AttendancePunchAdjustmentDto> {
-  const response = await request.post<unknown>(`${API_BASE}/managed/punch-adjustments`, payload)
   return normalizeAttendancePunchAdjustment(unwrapAttendanceApiData(response))
 }
 

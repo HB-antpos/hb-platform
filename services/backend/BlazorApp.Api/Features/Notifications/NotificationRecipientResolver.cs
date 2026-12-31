@@ -1,14 +1,15 @@
 using BlazorApp.Api.Data;
 using BlazorApp.Api.Interfaces;
+using BlazorApp.Shared.Constants;
 using BlazorApp.Shared.Models;
 using SqlSugar;
 
 namespace BlazorApp.Api.Features.Notifications;
 
 /// <summary>
-/// 把接收范围展开成用户列表：指定用户与门店成员取并集，统一过滤掉停用和已删除的账号。
+/// 把接收范围展开成用户列表：指定用户、门店成员、全公司权限持有人三者取并集，统一过滤掉停用和已删除的账号。
 /// 门店成员按 UserStore 关联计算（不只是主分店）；带权限要求时逐人复用 <see cref="IRoleService.UserHasPermissionAsync"/>，
-/// 与接口鉴权同一口径，单店成员规模在几十人以内。
+/// 与接口鉴权同一口径，单店成员规模在几十人以内。全公司权限持有人先用集合查询缩小候选，再逐人用同一口径确认。
 /// </summary>
 internal sealed class NotificationRecipientResolver(
     SqlSugarContext context,
@@ -65,7 +66,73 @@ internal sealed class NotificationRecipientResolver(
             }
         }
 
+        var holderPermission = audience.PermissionHolders?.Trim();
+        if (!string.IsNullOrEmpty(holderPermission))
+        {
+            foreach (var userGuid in await FindPermissionHolderCandidatesAsync(holderPermission, cancellationToken))
+            {
+                // 先用集合查询缩小范围，再逐人走 UserHasPermissionAsync 定论：口径只认 RoleService 一处，
+                // 候选查询即便比实际宽（例如角色已停用），也会在这一步被筛掉。
+                if (await HasPermissionAsync(userGuid, holderPermission))
+                {
+                    candidates.Add(userGuid);
+                }
+            }
+        }
+
         return candidates.OrderBy(guid => guid, StringComparer.Ordinal).ToList();
+    }
+
+    /// <summary>
+    /// 全公司可能持有该权限的启用账号：超级管理员角色成员、角色里有该权限（含等价旧码）的成员、直接授权的人。
+    /// 只做候选，不做定论（见调用处）。人数是总部管理员加被授权的人，通常十几个。
+    /// </summary>
+    private async Task<List<string>> FindPermissionHolderCandidatesAsync(
+        string permission,
+        CancellationToken cancellationToken
+    )
+    {
+        var superAdminRoleNames = Permissions.SuperAdminRoleNames.ToArray();
+        var codes = Permissions.GetEquivalentPermissionCodes(permission).Distinct(StringComparer.Ordinal).ToArray();
+        var codesLower = codes.Select(code => code.ToLowerInvariant()).Distinct(StringComparer.Ordinal).ToArray();
+
+        var grantedRoleGuids = await _db.Queryable<SysRolePermission>()
+            .Where(item => !item.IsDeleted && codes.Contains(item.PermissionCode))
+            .Select(item => item.RoleGuid)
+            .Distinct()
+            .ToListAsync(cancellationToken);
+        var superRoleGuids = await _db.Queryable<Role>()
+            .Where(role => role.IsActive && !role.IsDeleted && superAdminRoleNames.Contains(role.RoleName))
+            .Select(role => role.RoleGUID)
+            .ToListAsync(cancellationToken);
+        var roleGuids = grantedRoleGuids.Concat(superRoleGuids).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+
+        var users = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (roleGuids.Count > 0)
+        {
+            users.UnionWith(await _db.Queryable<UserRole>()
+                .Where(link => !link.IsDeleted && roleGuids.Contains(link.RoleGUID))
+                .Select(link => link.UserGUID)
+                .Distinct()
+                .ToListAsync(cancellationToken));
+        }
+
+        users.UnionWith(await _db.Queryable<SysUserPermission>()
+            .Where(item => !item.IsDeleted && codesLower.Contains(item.PermissionCode.ToLower()))
+            .Select(item => item.UserGuid)
+            .Distinct()
+            .ToListAsync(cancellationToken));
+
+        if (users.Count == 0)
+        {
+            return [];
+        }
+
+        var userGuids = users.ToList();
+        return await _db.Queryable<User>()
+            .Where(user => userGuids.Contains(user.UserGUID) && user.IsActive && !user.IsDeleted)
+            .Select(user => user.UserGUID)
+            .ToListAsync(cancellationToken);
     }
 
     private async Task<bool> HasPermissionAsync(string userGuid, string permission)

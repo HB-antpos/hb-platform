@@ -1,0 +1,65 @@
+/* 店长创建加班抽屉：工时统计与考勤审核共用，样式独立成文件，两个页面都能带上 */
+.mot-field { margin-bottom: 18px; }
+.mot-label {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  margin-bottom: 8px;
+  font-weight: 600;
+}
+.mot-muted { color: rgba(0, 0, 0, 0.55); font-size: 12px; font-weight: 400; }
+.mot-filters { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
+.mot-filters > * { flex: 1 1 180px; }
+/* 日期区间要放得下两个完整日期，放不下就换到下一行 */
+.mot-filters > .ant-picker { flex-basis: 260px; }
+.mot-list { display: flex; flex-direction: column; gap: 10px; margin: 10px 0 14px; }
+.mot-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid #e5e7eb;
+  border-radius: 8px;
+  background: #fff;
+  text-align: left;
+  cursor: pointer;
+}
+.mot-item:hover { border-color: #1677ff; }
+.mot-item:focus-visible { outline: 2px solid #1677ff; outline-offset: 2px; }
+.mot-item.is-on { border-color: #1677ff; background: #e6f4ff; }
+.mot-item b { flex: none; font-variant-numeric: tabular-nums; }
+.mot-person { display: flex; align-items: center; gap: 12px; margin-bottom: 18px; }
+.mot-person-name { font-size: 15px; font-weight: 600; }
+.mot-track {
+  position: relative;
+  height: 12px;
+  margin: 4px 0 8px;
+  overflow: hidden;
+  border-radius: 6px;
+  background: #f5f5f5;
+}
+.mot-bar { position: absolute; top: 0; height: 100%; }
+.mot-bar-schedule { background: #98a2b3; }
+.mot-bar-actual { background: #1677ff; }
+.mot-bar-outside { background: repeating-linear-gradient(135deg, #f79009 0 4px, #fedf89 4px 8px); }
+.mot-outside { margin-top: 6px; font-size: 13px; font-variant-numeric: tabular-nums; }
+.mot-ticks { position: relative; height: 16px; font-size: 11px; color: rgba(0, 0, 0, 0.45); }
+.mot-ticks span { position: absolute; transform: translateX(-50%); }
+.mot-ticks span:first-child { transform: none; }
+.mot-duration { display: flex; gap: 10px; }
+.mot-duration .ant-input-number-group-wrapper { flex: 1; }
+.mot-quick { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.mot-paid {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  margin-bottom: 12px;
+  padding-top: 12px;
+  border-top: 1px dashed #e5e7eb;
+  font-variant-numeric: tabular-nums;
+}
+.mot-paid b { font-size: 18px; }
+.mot-alert { margin-bottom: 12px; }
+.mot-footer { display: flex; justify-content: flex-end; gap: 8px; }

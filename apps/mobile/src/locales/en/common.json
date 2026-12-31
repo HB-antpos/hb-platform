@@ -55,10 +55,12 @@
     "workbench": "Home",
     "scan": "Scan",
     "checkIn": "Clock in",
+    "chat": "Chats",
     "reports": "Reports",
-    "trafficStats": "Foot traffic",
+    "trafficStats": "Store traffic",
     "me": "Me",
     "unreadHitsLabel": "{{label}}, {{count}} unread unwelcome hits",
+    "unreadMessagesLabel": "{{label}}, {{count}} unread messages",
     "logDangerLabel": "{{label}}, employee operation logs have dangerous operations awaiting review",
     "logWarningLabel": "{{label}}, employee operation logs have anomalies awaiting review",
     "home": "Home",
@@ -66,10 +68,12 @@
     "orders": "Orders",
     "salesOrders": "POS orders",
     "cart": "Cart",
+    "supplierAssistant": "Ordering assistant",
     "warehouse": "Products & locations",
     "containers": "Containers",
     "warehousePicking": "Order picking",
-    "packing": "Packing",
+    "warehousePacking": "Warehouse packing",
+    "packing": "Store packing",
     "warehouseProductInsights": "Warehouse activity",
     "seasonalProductInsights": "Seasonal products",
     "containerNewProducts": "HB new arrivals",
@@ -93,6 +97,8 @@
     "productInsights": "Product activity",
     "priceUpdates": "Prices & labels",
     "posSettings": "POS Settings",
+    "posMessages": "POS Screen Messages",
+    "mail": "Mail",
     "specialProductCategories": "Special product categories",
     "pricingStrategies": "Pricing rules",
     "users": "Staff",
@@ -108,6 +114,7 @@
     "faceCaptureResults": "Captures and matches",
     "notifications": "Notifications",
     "deviceManagement": "Devices",
+    "deviceAgent": "Device Agent",
     "settings": "Settings",
     "appInstall": "Install app",
     "appDownloads": "Release Centre",
@@ -192,7 +199,13 @@
     "multipleLookup": "Multiple products matched the barcode. Choose one to view.",
     "multipleCart": "Multiple products matched the barcode. Choose one to add.",
     "failed": "Failed to process the scan",
-    "selected": "Matched product selected"
+    "selected": "Matched product selected",
+    "caseTitle": "Case barcode scanned. Enter pieces",
+    "caseTitleExisting": "Case scanned, {{count}} in cart",
+    "caseInCart": "In cart",
+    "caseThis": "This case",
+    "caseAfter": "New total",
+    "caseConfirm": "Add {{count}} pcs to cart"
   },
   "reports": {
     "title": "Reports",
@@ -221,6 +234,35 @@
       "time": "Time",
       "week": "Week",
       "month": "Month"
+    },
+    "holidayAlign": {
+      "title": "Match holidays to last year",
+      "compareDay": "LY {{weekday}} {{date}}",
+      "compareRange": "LY {{start}} to {{end}}",
+      "pairedDay": "LY {{weekday}} {{date}}",
+      "notes": {
+        "lastYearHoliday": "{{holiday}} last year",
+        "collision": "{{holiday}} last year",
+        "sameDay": "both on {{holiday}}",
+        "oneDayBefore": "1 day before {{holiday}}",
+        "daysBefore": "{{count}} days before {{holiday}}",
+        "oneWeekBefore": "about 1 week before {{holiday}}",
+        "weeksBefore": "about {{count}} weeks before {{holiday}}",
+        "week": "matched to {{holiday}}"
+      },
+      "holidays": {
+        "newYear": "New Year's Day",
+        "australiaDay": "Australia Day",
+        "valentinesDay": "Valentine's Day",
+        "goodFriday": "Good Friday",
+        "easterSaturday": "Easter Saturday",
+        "easter": "Easter",
+        "easterMonday": "Easter Monday",
+        "mothersDay": "Mother's Day",
+        "fathersDay": "Father's Day",
+        "halloween": "Halloween",
+        "christmas": "Christmas"
+      }
     },
     "weekdaysShort": {
       "0": "Sun",
@@ -327,6 +369,8 @@
       "store": "Store",
       "allStores": "All stores",
       "selectedStores": "{{count}} stores selected",
+      "allSuppliers": "All suppliers",
+      "selectedSuppliers": "{{count}} suppliers selected",
       "startDate": "Start date",
       "endDate": "End date",
       "productSearch": "Item no. or barcode"
@@ -373,7 +417,6 @@
     "actions": {
       "branchDetail": "Stores",
       "filterProducts": "Filter",
-      "clearSupplier": "Clear supplier",
       "searchProduct": "Search",
       "clearProductSearch": "Clear search",
       "previous": "Previous",
@@ -419,6 +462,7 @@
       "productCount": "{{count}} items",
       "branchCount": "{{count}} stores",
       "linkOnly": "Only filter the page (no popup)",
+      "unlink": "Remove this supplier from the filter",
       "rowDetailHint": "Details",
       "branchProductsSubtitle": "Products at this store",
       "totalCount": "{{count}} total · {{pageSize}} per page",
@@ -462,7 +506,7 @@
       "clearBranch": "Remove store filter",
       "clearSupplier": "Remove supplier filter",
       "branchChipA11y": "Store filter: {{name}}. Tap to change store",
-      "supplierChipA11y": "Supplier filter: {{name}}. Tap to jump to suppliers",
+      "supplierChipA11y": "Supplier filter: {{name}}. Tap to change supplier",
       "anchorBranches": "Stores",
       "anchorSuppliers": "Suppliers",
       "anchorProducts": "Products",
@@ -470,7 +514,11 @@
       "anchorUpdatingA11y": "Jump to {{section}}, updating",
       "updating": "Updating",
       "updateFailed": "Couldn't update the filtered data. Showing the previous result.",
+      "supplierCount": "{{count}} selected",
+      "supplierScope": "Showing {{shown}} of {{total}}",
       "supplierMissing": "{{supplier}} has no sales at {{branch}} this period",
+      "suppliersMissing": "{{count}} of the selected suppliers have no sales at {{branch}} this period",
+      "removeMissing": "Remove",
       "branchScope": "Suppliers at {{branch}}",
       "emptyFiltered": "No sales for the current filters",
       "clearFilters": "Clear filters",
@@ -478,6 +526,14 @@
       "selectedBranchA11y": "{{branch}}, selected. Tap again to clear",
       "selectSupplierA11y": "{{supplier}}. Tap to filter stores and products",
       "selectedSupplierA11y": "{{supplier}}, selected. Tap again to clear"
+    },
+    "supplierPicker": {
+      "title": "Select suppliers",
+      "searchPlaceholder": "Search supplier name or code",
+      "selectedCount": "{{count}} selected",
+      "noSales": "No sales this period",
+      "empty": "No supplier sales for these dates and stores",
+      "noMatch": "No matching suppliers"
     }
   },
   "orderRow": {
@@ -503,5 +559,68 @@
     "caption": "Quick quantities (multiples of MOQ {{step}})",
     "clear": "Clear",
     "set": "Set to {{quantity}}"
+  },
+  "imagePreview": {
+    "open": "View larger image: {{name}}",
+    "close": "Close preview",
+    "hint": "Pinch to zoom · Double-tap to enlarge · Swipe down to close",
+    "zoomedHint": "Double-tap to reset · Drag to pan",
+    "loadFailed": "Image failed to load",
+    "imageLabel": "{{name}}, enlarged",
+    "tooltip": "Tap the photo to view it full screen",
+    "tooltipDismiss": "Got it"
+  },
+  "dateWheel": {
+    "title": "Select dates",
+    "start": "Start date",
+    "end": "End date",
+    "confirm": "Confirm",
+    "columns": {
+      "year": "Year",
+      "month": "Month",
+      "day": "Day"
+    },
+    "year": "{{year}}",
+    "day": "{{day}}",
+    "months": {
+      "1": "Jan",
+      "2": "Feb",
+      "3": "Mar",
+      "4": "Apr",
+      "5": "May",
+      "6": "Jun",
+      "7": "Jul",
+      "8": "Aug",
+      "9": "Sep",
+      "10": "Oct",
+      "11": "Nov",
+      "12": "Dec"
+    },
+    "weekdays": {
+      "0": "Sun",
+      "1": "Mon",
+      "2": "Tue",
+      "3": "Wed",
+      "4": "Thu",
+      "5": "Fri",
+      "6": "Sat"
+    },
+    "valueWithWeekday": "{{date}} ({{weekday}})",
+    "rangeSummary_one": "{{start}} ({{startWeekday}}) to {{end}} ({{endWeekday}}) · {{count}} day",
+    "rangeSummary_other": "{{start}} ({{startWeekday}}) to {{end}} ({{endWeekday}}) · {{count}} days",
+    "clear": "Clear date",
+    "done": "Done",
+    "notSet": "Not set"
+  },
+  "quantityPad": {
+    "empty": "not entered",
+    "clear": "Clear",
+    "backspace": "Backspace",
+    "enterFirst": "Enter pieces",
+    "finishFirst": "Confirm this product before scanning the next one",
+    "caseCode": "Case barcode {{code}}",
+    "remember": "Remember {{count}} pcs for this case barcode",
+    "rememberPlain": "Remember the pieces for this case barcode",
+    "tooMany": "The total cannot exceed {{max}} pcs"
   }
 }

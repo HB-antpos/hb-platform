@@ -148,6 +148,7 @@ export function SupplierDetailSheet({
   growthNewLabel,
   costPendingLabel,
   costNoActivityLabel,
+  isLinked,
   onClose,
   onLinkFilter,
 }: {
@@ -162,6 +163,8 @@ export function SupplierDetailSheet({
   growthNewLabel: string;
   costPendingLabel: string;
   costNoActivityLabel: string;
+  /** 该供应商已在页面的供应商筛选里：底部按钮改为取消筛选。 */
+  isLinked: boolean;
   onClose: () => void;
   onLinkFilter: (supplierCode: string) => void;
 }) {
@@ -213,7 +216,7 @@ export function SupplierDetailSheet({
   // 该供应商在各分店的销售：选择页上的「N 家」与分店数据共用。
   const branchesQuery = useQuery({
     queryKey: [...baseKey, "branches"],
-    queryFn: ({ signal }) => fetchSupplierBranchBreakdown(kind, queryParams!, supplierCode, { signal }),
+    queryFn: ({ signal }) => fetchSupplierBranchBreakdown(kind, queryParams!, supplierCodes, { signal }),
     enabled: Boolean(queryParams),
     ...REPORT_QUERY_OPTIONS,
   });
@@ -424,7 +427,7 @@ export function SupplierDetailSheet({
               onPress={() => { onLinkFilter(supplierCode); onClose(); }}
               style={styles.linkOnly}
             >
-              <Text style={styles.linkOnlyText}>{t("productReport.sheet.linkOnly")}</Text>
+              <Text style={styles.linkOnlyText}>{t(isLinked ? "productReport.sheet.unlink" : "productReport.sheet.linkOnly")}</Text>
             </Pressable>
           </View>
         ) : (

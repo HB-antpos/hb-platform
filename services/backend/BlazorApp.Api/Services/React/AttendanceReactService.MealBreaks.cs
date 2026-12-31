@@ -40,6 +40,7 @@ namespace BlazorApp.Api.Services.React
             await using var processLock = await AttendanceDailyMutationLock.AcquireProcessAsync(resource);
             await _db.Ado.BeginTranAsync();
             MealScheduleContext? meal;
+            AttendanceMealBreak? started = null;
             try
             {
                 await AttendanceDailyMutationLock.AcquireDatabaseAsync(_db, resource);
@@ -71,7 +72,7 @@ namespace BlazorApp.Api.Services.React
 
                 if (!alreadyOpen)
                 {
-                    await _db.Insertable(new AttendanceMealBreak
+                    started = new AttendanceMealBreak
                     {
                         BreakGuid = Guid.NewGuid().ToString(),
                         UserGuid = context.UserGuid,
@@ -80,7 +81,8 @@ namespace BlazorApp.Api.Services.React
                         ScheduleGuid = meal.Schedule.ScheduleGuid,
                         StartUtc = context.ServerNow,
                         CreatedAtUtc = context.ServerNow,
-                    }).ExecuteCommandAsync();
+                    };
+                    await _db.Insertable(started).ExecuteCommandAsync();
                 }
 
                 await _db.Ado.CommitTranAsync();
@@ -99,6 +101,11 @@ namespace BlazorApp.Api.Services.React
                 throw;
             }
 
+            // 重复点「开始休息」没有新记录，不再发。
+            if (started != null)
+            {
+                await SendMealCardAsync(started);
+            }
             return ApiResponse<AttendanceMealStateDto>.OK(
                 await BuildMealStateAsync(context.UserGuid, meal, context.ServerNow),
                 "已开始休息");
@@ -147,6 +154,11 @@ namespace BlazorApp.Api.Services.React
                 throw;
             }
 
+            // 昨天忘记结束、今天才点的不发：「12:31–09:05」没有意义。
+            if (openBreak.WorkDate.Date == context.WorkDate)
+            {
+                await SendMealCardAsync(openBreak);
+            }
             var meal = await LoadMealScheduleContextAsync(
                 context.UserGuid,
                 context.StoreCode,
@@ -220,15 +232,10 @@ namespace BlazorApp.Api.Services.React
                 return null;
             }
 
-            var punches = await _db.Queryable<AttendancePunch>()
-                .Where(item =>
-                    !item.IsDeleted
-                    && item.UserGuid == userGuid
-                    && item.StoreCode == storeCode
-                    && item.WorkDate >= workDate
-                    && item.WorkDate < workDate.AddDays(1))
-                .ToListAsync();
+            var punches = await LoadWorkTimePunchesAsync(
+                _db, new[] { userGuid }, new[] { storeCode }, workDate, workDate.AddDays(1));
             var settings = await GetOrCreateSettingsModelAsync();
+            var timingBook = await LoadTimingRuleBookAsync(settings);
             var segmentLimit = await ResolveSegmentLimitAsync(userGuid, storeCode);
             var timeZone = await ResolveStoreTimeZoneAsync(storeCode, null);
             var nowLocal = ConvertUtcToStoreLocal(nowUtc, timeZone);
@@ -236,19 +243,20 @@ namespace BlazorApp.Api.Services.React
             MealScheduleContext? fallback = null;
             foreach (var schedule in schedules.OrderBy(item => item.StartTime))
             {
+                var rules = timingBook.Resolve(schedule.StoreCode, schedule.WorkDate);
                 var session = AttendanceWorkSessionCalculator.Calculate(
                     schedule,
                     punches,
                     segmentLimit,
                     nowLocal,
-                    settings.EarlyLeaveGraceMinutes,
-                    settings.LateGraceMinutes);
+                    rules,
+                    settings.OvertimeThresholdMinutes);
                 var context = new MealScheduleContext(
                     schedule,
                     session,
                     segmentLimit,
                     nowLocal,
-                    settings.EarlyLeaveGraceMinutes);
+                    rules.EarlyLeaveGraceMinutes);
                 if (session.HasOpenSegment)
                 {
                     return context;
@@ -329,6 +337,7 @@ namespace BlazorApp.Api.Services.React
             int segmentLimit,
             DateTime punchLocal,
             AttendanceSettings settings,
+            AttendanceTimingRules rules,
             bool isFinalClockOut,
             AttendanceMealDeclarationDto? declaration)
         {
@@ -357,8 +366,8 @@ namespace BlazorApp.Api.Services.React
                 schedulePunches,
                 segmentLimit,
                 punchLocal,
-                settings.EarlyLeaveGraceMinutes,
-                settings.LateGraceMinutes);
+                rules,
+                settings.OvertimeThresholdMinutes);
             var breaks = await LoadMealBreaksAsync(schedule.ScheduleGuid, clockOut.UserGuid);
             var claimedHandled = await CountClaimedHandledAsync(schedule.ScheduleGuid);
             // 缺口由服务端自己重算，客户端声明只用来确认其中几次没休息。
@@ -430,10 +439,8 @@ namespace BlazorApp.Api.Services.React
                     && item.Status == "Active"
                     && item.ScheduleGuid == claim!.ScheduleGuid);
                 var clockOutAlive = scheduleAlive
-                    && await _db.Queryable<AttendancePunch>().AnyAsync(item =>
-                        !item.IsDeleted
-                        && item.ScheduleGuid == claim!.ScheduleGuid
-                        && item.PunchType == "ClockOut");
+                    && (await LoadWorkTimePunchesAsync(_db, new[] { claim!.ScheduleGuid }))
+                        .Any(item => item.PunchType == "ClockOut");
                 stale = !clockOutAlive;
             }
 
@@ -529,6 +536,7 @@ namespace BlazorApp.Api.Services.React
                     && item.Status != AttendanceMealBreakRules.ClaimStatusCancelled)
                 .ToListAsync();
             var settings = await GetOrCreateSettingsModelAsync();
+            var timingBook = await LoadTimingRuleBookAsync(settings);
             var segmentLimitMap = await ResolveSegmentLimitMapAsync(candidates);
             var nowUtc = _timeProvider.GetUtcNow().UtcDateTime;
             var dtoMap = scheduleDtos.ToDictionary(
@@ -549,13 +557,14 @@ namespace BlazorApp.Api.Services.React
                     timeZones[schedule.StoreCode] = timeZone;
                 }
 
+                var rules = timingBook.Resolve(schedule.StoreCode, schedule.WorkDate);
                 var session = AttendanceWorkSessionCalculator.Calculate(
                     schedule,
                     punches,
                     segmentLimitMap.GetValueOrDefault(schedule.UserGuid, 2),
                     ConvertUtcToStoreLocal(nowUtc, timeZone),
-                    settings.EarlyLeaveGraceMinutes,
-                    settings.LateGraceMinutes);
+                    rules,
+                    settings.OvertimeThresholdMinutes);
                 var scheduleBreaks = breaks
                     .Where(item => string.Equals(
                         item.ScheduleGuid,
@@ -581,7 +590,7 @@ namespace BlazorApp.Api.Services.React
                     session,
                     segmentLimitMap.GetValueOrDefault(schedule.UserGuid, 2),
                     nowLocal,
-                    settings.EarlyLeaveGraceMinutes);
+                    rules.EarlyLeaveGraceMinutes);
                 dto.Meal = ToMealStateDto(schedule, snapshot, scheduleBreaks, nowUtc, isFinal);
             }
         }

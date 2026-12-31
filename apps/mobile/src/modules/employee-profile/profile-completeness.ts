@@ -14,10 +14,11 @@ export const PROFILE_COMPLETENESS_ITEMS = [
   "identityPhoto",
 ] as const;
 
-export type ProfileCompletenessItem = (typeof PROFILE_COMPLETENESS_ITEMS)[number];
+export type ProfileCompletenessItem = (typeof PROFILE_COMPLETENESS_ITEMS)[number] | "avatar";
 
 /** 每一项对应的 employeeProfile 命名空间文案键，复用字段/分组标题。 */
 export const PROFILE_COMPLETENESS_LABEL_KEYS: Record<ProfileCompletenessItem, string> = {
+  avatar: "fields.avatarUrl",
   phone: "fields.phone",
   email: "fields.email",
   gender: "fields.gender",
@@ -48,8 +49,10 @@ function hasValue(value: string | null | undefined) {
   return Boolean(value?.trim());
 }
 
-export function getProfileCompleteness(profile: Partial<CompletenessSource> | null | undefined) {
+/** hasAvatar：有没有审核通过的头像；没对这个人开放头像功能时不传，也就不算这一项。 */
+export function getProfileCompleteness(profile: Partial<CompletenessSource> | null | undefined, hasAvatar?: boolean) {
   const checks: Record<ProfileCompletenessItem, boolean> = {
+    avatar: hasAvatar === true,
     phone: hasValue(profile?.phone),
     email: hasValue(profile?.email),
     gender: hasValue(profile?.gender),
@@ -61,8 +64,10 @@ export function getProfileCompleteness(profile: Partial<CompletenessSource> | nu
     identity: hasValue(profile?.identityId),
     identityPhoto: hasValue(profile?.identityPhotoUrl),
   };
-  const missing = PROFILE_COMPLETENESS_ITEMS.filter((item) => !checks[item]);
-  const total = PROFILE_COMPLETENESS_ITEMS.length;
+  const items: readonly ProfileCompletenessItem[] =
+    hasAvatar === undefined ? PROFILE_COMPLETENESS_ITEMS : ["avatar", ...PROFILE_COMPLETENESS_ITEMS];
+  const missing = items.filter((item) => !checks[item]);
+  const total = items.length;
   const filled = total - missing.length;
   return {
     filled,

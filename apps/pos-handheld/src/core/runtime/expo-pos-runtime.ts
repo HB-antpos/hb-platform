@@ -115,6 +115,7 @@ import {
   shouldEnableAppUpdates,
 } from "./expo-update-identity";
 import { resolveExpoUpdateRuntimeVersion } from "./expo-update-runtime-version";
+import type { PrinterStatusObserver } from "./lazy-printer-adapter";
 import { resolveLocalDeviceState } from "./local-device-state";
 import { createPaymentProviderRuntimeBootstrap } from "./payment-provider-runtime-bootstrap";
 import {
@@ -144,6 +145,7 @@ import { HbposSettingsLinklySetupApi } from "./settings-linkly-setup-api";
 import { HbposSettingsPaymentTestApi } from "./settings-payment-test-api";
 import { SettingsScannerTestCoordinator } from "./settings-scanner-test";
 import { HbposSettingsSquareSetupApi } from "./settings-square-setup-api";
+import { reloadWithSoundsReleased } from "./sound-reload";
 import { resolveStartupDeviceGate } from "./startup-device-gate";
 
 const POS_DATABASE_NAME = "hb-pos-handheld.db";
@@ -234,6 +236,11 @@ export type ExpoPosRuntimeServices = PosRuntimeServices &
       router: HidScannerRouter;
       androidVendorIntent: AndroidVendorIntentScannerPort;
     }>;
+    /**
+     * 小票打印机连接状态，只供顶栏显示：只观察不加载原生模块，等打印、设置页等真正用到打印机后才开始推送。
+     * 可选字段，避免旧测试桩全部要补。
+     */
+    printerStatus?: PrinterStatusObserver;
     applicationLog: ApplicationLogRuntime;
     updateIdentity: ExpoPosUpdateIdentity;
     /** 设备运行状态心跳（在线、应用版本），由运行时工作桥按节奏触发；失败由调用方吞掉。 */
@@ -644,6 +651,10 @@ async function createExpoPosRuntimeServicesCore(): Promise<ExpoPosRuntimeService
   });
   const now = () => new Date();
   const createId = () => Crypto.randomUUID();
+  // 安全：日志与操作审计会连同门店码、设备码一起上传，其中的实例标识不能是设备认证用的安装 UUID
+  // （它就是 hardwareId，配合门店码 + 设备码可向 verify 换出设备授权码）。
+  // 与 WPF 一致，每次组合启动随机生成一个，只用于区分同一设备的不同进程。
+  const processInstanceId = createId();
   const appVersion =
     Constants.nativeAppVersion ??
     Constants.expoConfig?.version ??
@@ -672,7 +683,7 @@ async function createExpoPosRuntimeServicesCore(): Promise<ExpoPosRuntimeService
             userId: actor?.userId ?? null,
             userName: actor?.userName ?? null,
             appVersion,
-            instanceId: installationId,
+            instanceId: processInstanceId,
           };
         },
         createId,
@@ -872,7 +883,9 @@ async function createExpoPosRuntimeServicesCore(): Promise<ExpoPosRuntimeService
           Updates.setUpdateRequestHeadersOverride(headers),
         checkForUpdateAsync: () => Updates.checkForUpdateAsync(),
         fetchUpdateAsync: () => Updates.fetchUpdateAsync(),
-        reloadAsync: () => Updates.reloadAsync(),
+        // 换 JS 前先释放提示音，否则安卓上旧音轨会一直叠着（见 sound-reload.ts）。
+        reloadAsync: () =>
+          reloadWithSoundsReleased(() => Updates.reloadAsync()),
       },
     });
     const otaAppUpdates = new OtaUpdateCoordinator({
@@ -1005,7 +1018,7 @@ async function createExpoPosRuntimeServicesCore(): Promise<ExpoPosRuntimeService
         storeCode: runtimeCredentials?.storeCode ?? "unregistered",
         deviceCode: runtimeCredentials?.deviceCode ?? "unregistered",
         appVersion,
-        instanceId: installationId,
+        instanceId: processInstanceId,
       },
       supportAppId: POS_APP_ID,
       // 总部下发小票资料同步只上报版本号、触发源与失败原因，绝不带地址/电话/ABN 等资料内容。
@@ -1207,7 +1220,7 @@ async function createExpoPosRuntimeServicesCore(): Promise<ExpoPosRuntimeService
           reload: async (signal) => {
             throwIfRuntimeAborted(signal);
             return reloadSettingsRuntimeTerminally(() =>
-              Updates.reloadAsync(),
+              reloadWithSoundsReleased(() => Updates.reloadAsync()),
             );
           },
         },
@@ -1379,6 +1392,8 @@ async function createExpoPosRuntimeServicesCore(): Promise<ExpoPosRuntimeService
         router: scannerRouter,
         androidVendorIntent: androidVendorIntentScanner,
       }),
+      // 与收银、设置页共用同一个惰性打印适配器，顶栏才能收到同一条蓝牙连接的状态。
+      printerStatus: printer,
       applicationLog: activeApplicationLog,
       updateIdentity,
       runtimeStatus: new RuntimeStatusReporter({

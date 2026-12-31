@@ -1,6 +1,5 @@
 import { MaterialCommunityIcons } from "@expo/vector-icons";
 import {
-  type FormEvent,
   useCallback,
   useEffect,
   useMemo,
@@ -13,8 +12,10 @@ import {
   StyleSheet,
   Text,
   View,
+  type NativeSyntheticEvent,
   type ScrollView,
   type TextInput,
+  type TextInputSelectionChangeEventData,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
@@ -23,6 +24,11 @@ import {
   CashierLoginError,
   type CashierLoginRuntime,
 } from "./cashier-login-controller";
+import {
+  buildCashierLoginDiagnostic,
+  type CashierLoginDiagnostic,
+  type CashierLoginTrigger,
+} from "./cashier-login-diagnostics";
 import { useCashierLoginStore } from "./cashier-login-store";
 
 import { HbposApiError } from "@/core/api/hbpos-api";
@@ -137,6 +143,7 @@ const DEFAULT_VERSION_INFO: CashierLoginVersionInfo = Object.freeze({
 export function CashierLoginScreen({
   controller,
   language = "zh",
+  onLoginDiagnostic,
   onManualInputFocusChange,
   onSwitchLanguage,
   onSuccess,
@@ -145,6 +152,8 @@ export function CashierLoginScreen({
 }: Readonly<{
   controller?: CashierLoginController;
   language?: string;
+  /** 扫码登录被拒、或原生与 JS 输入错位后才成功时回调脱敏诊断（不含条码内容），由路由写进中心日志。 */
+  onLoginDiagnostic?(diagnostic: CashierLoginDiagnostic): void;
   onManualInputFocusChange?(focused: boolean): void;
   onSwitchLanguage?: () => void;
   onSuccess(): void;
@@ -160,13 +169,32 @@ export function CashierLoginScreen({
   const barcodeRef = useRef<TextInput>(null);
   const keyboardRequestedRef = useRef(false);
   const manualInputActiveRef = useRef(false);
+  // 条码框此刻是否真的有焦点：只认原生回来的 onFocus / onBlur 事件，不认 focus() 调用。
+  const barcodeFocusedRef = useRef(false);
+  const focusRestoreCheckTimerRef = useRef<ReturnType<typeof setTimeout> | null>(
+    null,
+  );
   const manualInputFocusChangeRef = useRef(onManualInputFocusChange);
   manualInputFocusChangeRef.current = onManualInputFocusChange;
   const submittingRef = useRef(false);
   const keyboardRefreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(
     null,
   );
+  // 关键：条码输入框是「非受控」的，JS 从不回写 value。RN 新架构下受控 TextInput 的回写 / 清空
+  // 要带 JS 侧事件计数，扫码器注入比 JS 处理快时计数对不上，原生会静默丢弃这次写入，
+  // JS 却以为已清空，下一枪就和残留拼成错码（服务端表现为「收银员条码无效」）。
+  // 现在以原生回传文本为准：记住已提交过的原生前缀，每次只取其后新增的部分。
+  // barcode 只是「原生文本中未提交部分」的显示镜像，用于清除按钮与诊断，不再作为提交来源。
   const [barcode, setBarcode] = useState("");
+  const nativeTextRef = useRef("");
+  const consumedTextRef = useRef("");
+  // 已请求原生清空、还没收到下一次文本变化：此时的选区 (0,0) 才算「清空成功」的确认
+  // （安卓 JS 清空成功不回传文本事件，只派发选区事件）。
+  const awaitingClearConfirmationRef = useRef(false);
+  const previousSubmittedRef = useRef<string | null>(null);
+  const inputTraceRef = useRef({ firstAt: 0, lastAt: 0, maxGapMs: 0, changes: 0 });
+  const onLoginDiagnosticRef = useRef(onLoginDiagnostic);
+  onLoginDiagnosticRef.current = onLoginDiagnostic;
   const [barcodeVisible, setBarcodeVisible] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [restoreScannerFocusAfterFailure, setRestoreScannerFocusAfterFailure] =
@@ -228,18 +256,32 @@ export function CashierLoginScreen({
   };
 
   const notifyManualInputFocused = (): void => {
+    barcodeFocusedRef.current = true;
     if (manualInputActiveRef.current) return;
     manualInputActiveRef.current = true;
     manualInputFocusChangeRef.current?.(true);
   };
 
-  const handleBarcodeBlur = (): void => {
-    resetToScannerMode();
-    // 提交期间 editable 变化也可能触发 blur；此时可见输入仍拥有扫码焦点。
-    if (submittingRef.current) return;
+  /** 可见条码框不再接扫码：通知路由层启用隐藏扫码捕获，由它接下一枪。 */
+  const releaseManualInput = (): void => {
     if (!manualInputActiveRef.current) return;
     manualInputActiveRef.current = false;
     manualInputFocusChangeRef.current?.(false);
+  };
+
+  const clearFocusRestoreCheck = (): void => {
+    if (focusRestoreCheckTimerRef.current === null) return;
+    clearTimeout(focusRestoreCheckTimerRef.current);
+    focusRestoreCheckTimerRef.current = null;
+  };
+
+  const handleBarcodeBlur = (): void => {
+    barcodeFocusedRef.current = false;
+    resetToScannerMode();
+    // 核验期间失焦（如点了别处）先不交出扫码：成功会直接离开本页；
+    // 失败由下面的恢复逻辑拉回焦点，拉不回再交给隐藏扫码捕获。
+    if (submittingRef.current) return;
+    releaseManualInput();
   };
 
   useEffect(() => {
@@ -260,6 +302,10 @@ export function CashierLoginScreen({
   useEffect(
     () => () => {
       clearKeyboardRefreshTimer();
+      if (focusRestoreCheckTimerRef.current !== null) {
+        clearTimeout(focusRestoreCheckTimerRef.current);
+        focusRestoreCheckTimerRef.current = null;
+      }
       if (!manualInputActiveRef.current) return;
       manualInputActiveRef.current = false;
       manualInputFocusChangeRef.current?.(false);
@@ -273,8 +319,30 @@ export function CashierLoginScreen({
     }
     setRestoreScannerFocusAfterFailure(false);
     resetToScannerMode();
+    // 提交时的 clear() 可能被原生丢弃（非受控框），核验期间打进来的字也会留在框里；
+    // 若原生里仍只有已提交 / 已作废的内容，补一次清空。
+    if (
+      nativeTextRef.current.length > 0 &&
+      nativeTextRef.current === consumedTextRef.current
+    ) {
+      barcodeRef.current?.clear();
+    }
     barcodeRef.current?.setNativeProps({ showSoftInputOnFocus: false });
+    // 核验期间条码框保持可编辑，正常情况下焦点一直在框里，下一枪直接进框，不用再拉。
+    if (barcodeFocusedRef.current) return;
     barcodeRef.current?.focus();
+    // 兜底（2026-12-09 安卓平板实测同类问题）：焦点一旦被别的按钮拿走，focus() 可能落空，
+    // 页面又以为条码框在用、不启用隐藏扫码捕获，之后每一枪都无处可去。
+    // 下一轮仍没收到 onFocus，就把扫码交给隐藏捕获，保证下一枪有人接。
+    if (focusRestoreCheckTimerRef.current !== null) {
+      clearTimeout(focusRestoreCheckTimerRef.current);
+    }
+    focusRestoreCheckTimerRef.current = setTimeout(() => {
+      focusRestoreCheckTimerRef.current = null;
+      if (barcodeFocusedRef.current || !manualInputActiveRef.current) return;
+      manualInputActiveRef.current = false;
+      manualInputFocusChangeRef.current?.(false);
+    }, FOCUS_RESTORE_CHECK_MS);
   }, [
     blocked,
     resetToScannerMode,
@@ -282,23 +350,138 @@ export function CashierLoginScreen({
     submitting,
   ]);
 
-  const submit = async (event?: FormEvent) => {
-    event?.preventDefault();
+  /** 原生文本里尚未提交的部分；原生已被清空（不再以已提交前缀开头）时整段都算新输入。 */
+  const pendingTextOf = (nativeText: string): string => {
+    const consumed = consumedTextRef.current;
+    if (!nativeText.startsWith(consumed)) {
+      consumedTextRef.current = "";
+      return nativeText;
+    }
+    return nativeText.slice(consumed.length);
+  };
+
+  const handleBarcodeChange = (nextValue: string): void => {
+    // 清空后的第一次文本变化已到：之后的选区事件只是光标随输入移动，不再代表清空结果。
+    awaitingClearConfirmationRef.current = false;
+    // 收到变化事件说明原生内容确实变了；不比已提交前缀长，只能是原生已清空后重新输入。
+    if (nextValue.length <= consumedTextRef.current.length) {
+      consumedTextRef.current = "";
+    }
+    nativeTextRef.current = nextValue;
+    // 核验期间条码框保持可编辑（保住扫码焦点），这时进来的字（同一枪连读的剩余部分，或核验中又扫的一枪）
+    // 一律记为已提交作废，免得登录失败后留在框里，被当成新条码提交或拼进下一枪。
+    if (submittingRef.current) {
+      consumedTextRef.current = nextValue;
+      return;
+    }
+    const pending = pendingTextOf(nextValue);
+    // 记录本次输入节奏，供诊断判断「一枪是否被拆成多段送达」。
+    const now = Date.now();
+    const trace = inputTraceRef.current;
+    if (pending.length === 0 || trace.changes === 0) {
+      inputTraceRef.current = { firstAt: now, lastAt: now, maxGapMs: 0, changes: 1 };
+    } else {
+      inputTraceRef.current = {
+        firstAt: trace.firstAt,
+        lastAt: now,
+        maxGapMs: Math.max(trace.maxGapMs, now - trace.lastAt),
+        changes: trace.changes + 1,
+      };
+    }
+    setBarcode(pending);
+  };
+
+  /** 把原生现有文本整体记为已提交并尽力清空；被原生丢弃也无妨，下次按差量取。 */
+  const consumeNativeText = (): void => {
+    consumedTextRef.current = nativeTextRef.current;
+    inputTraceRef.current = { firstAt: 0, lastAt: 0, maxGapMs: 0, changes: 0 };
+    if (nativeTextRef.current) {
+      awaitingClearConfirmationRef.current = true;
+      barcodeRef.current?.clear();
+    }
+    setBarcode("");
+  };
+
+  /** 请求清空后、下一次输入前光标回到 (0,0)：原生清空确实生效，已提交前缀作废，下一枪整段都是新码。 */
+  const handleBarcodeSelectionChange = (
+    event: NativeSyntheticEvent<TextInputSelectionChangeEventData>,
+  ): void => {
+    const selection = event?.nativeEvent?.selection;
+    if (
+      !awaitingClearConfirmationRef.current ||
+      selection?.start !== 0 ||
+      selection?.end !== 0
+    ) {
+      return;
+    }
+    awaitingClearConfirmationRef.current = false;
+    consumedTextRef.current = "";
+    nativeTextRef.current = "";
+  };
+
+  const submit = async (
+    trigger: CashierLoginTrigger,
+    nativeText?: string,
+  ) => {
     if (submittingRef.current || blocked) {
       setError(blocked ? readinessError(runtime, text) : error);
       return;
     }
     setError(null);
-    const submittedBarcode = barcode;
-    // 扫码提交后立即清空可见输入，登录失败复焦时下一次 HID 从空值开始。
-    setBarcode("");
+    // 回车以 onSubmitEditing 带回的原生全文为准；按钮 / 停顿自动提交没有事件，用最近一次原生回传文本。
+    const fullNativeText = nativeText ?? nativeTextRef.current;
+    nativeTextRef.current = fullNativeText;
+    const submittedBarcode = pendingTextOf(fullNativeText);
+    const trace = inputTraceRef.current;
+    const inputTrace = {
+      nativeTextLength: fullNativeText.length,
+      staleNativePrefixLength: fullNativeText.length - submittedBarcode.length,
+      jsMirrorMatched: barcode === submittedBarcode,
+      inputDurationMs: trace.changes > 0 ? Math.max(0, Date.now() - trace.firstAt) : 0,
+      maxCharacterGapMs: trace.maxGapMs,
+      changeEvents: trace.changes,
+    };
+    // 先同步记为已提交：同一次回车重复到达时第二次取到空串；再尽力清空原生输入框，
+    // 被原生丢弃也无妨，下一枪按差量只取新增部分，不会和这次拼接。
+    consumeNativeText();
     setBarcodeVisible(false);
+    const previousSubmitted = previousSubmittedRef.current;
+    previousSubmittedRef.current = submittedBarcode.trim();
+    clearFocusRestoreCheck();
     submittingRef.current = true;
     setSubmitting(true);
     try {
       await activeController.login(submittedBarcode, runtime);
+      if (inputTrace.staleNativePrefixLength > 0 || !inputTrace.jsMirrorMatched) {
+        // 成功但原生与 JS 已错位：说明本次修复兜住了旧问题，留一条记录便于现场核实。
+        onLoginDiagnosticRef.current?.(
+          buildCashierLoginDiagnostic({
+            outcome: "accepted-after-mismatch",
+            trigger,
+            submitted: submittedBarcode,
+            previousSubmitted,
+            error: null,
+            trace: inputTrace,
+          }),
+        );
+      }
       onSuccess();
     } catch (nextError: unknown) {
+      // 空框点按钮只是操作提示，不是扫码问题，不写诊断。
+      const emptyButtonPress =
+        trigger === "button" &&
+        nextError instanceof CashierLoginError &&
+        nextError.code === "BARCODE_REQUIRED";
+      if (!emptyButtonPress) onLoginDiagnosticRef.current?.(
+        buildCashierLoginDiagnostic({
+          outcome: "rejected",
+          trigger,
+          submitted: submittedBarcode,
+          previousSubmitted,
+          error: nextError,
+          trace: inputTrace,
+        }),
+      );
       setError(errorText(nextError, text));
       setRestoreScannerFocusAfterFailure(true);
       Keyboard.dismiss();
@@ -360,11 +543,20 @@ export function CashierLoginScreen({
                 // 登录页同时接受慢速/整串注入的 HID 设备（无回车自动提交，失败可重试）。
                 mediumSpeedHidSubmit
                 autoCorrect={false}
-                editable={!submitting && !blocked}
+                // 核验期间不能设成不可编辑：安卓会把焦点交给别的可聚焦按钮且拉不回来，
+                // 登录被拒后扫码再也进不了框（2026-12-09 安卓平板实测）。核验中进来的字在 handleBarcodeChange 里作废。
+                editable={!blocked}
                 onBlur={handleBarcodeBlur}
-                onChangeText={setBarcode}
+                onChangeText={handleBarcodeChange}
                 onFocus={notifyManualInputFocused}
-                onSubmitEditing={() => void submit()}
+                onSelectionChange={handleBarcodeSelectionChange}
+                // 有事件 = 真实回车（扫码器回车后缀 / 键盘），取原生全文；无事件 = 扫码节奏停顿自动提交。
+                onSubmitEditing={(event) =>
+                  void submit(
+                    event?.nativeEvent ? "enter" : "scan-idle",
+                    event?.nativeEvent?.text,
+                  )
+                }
                 placeholder={text.inputHint}
                 returnKeyType="go"
                 secureTextEntry={!barcodeVisible}
@@ -375,7 +567,7 @@ export function CashierLoginScreen({
                 ]}
                 submitBehavior="submit"
                 testID="cashier-login-barcode"
-                value={barcode}
+                // 不传 value：非受控，见 nativeTextRef 处注释。
               />
               </View>
               {barcode.length > 0 ? (
@@ -385,7 +577,8 @@ export function CashierLoginScreen({
                   accessibilityState={{ disabled: submitting || blocked }}
                   disabled={submitting || blocked}
                   onPress={() => {
-                    setBarcode("");
+                    // 非受控：直接清空原生输入框，并把已有内容记为已处理，清空被丢弃也不会带进下一次。
+                    consumeNativeText();
                     // 清除后保持输入焦点，便于立即重扫或手动输入。
                     barcodeRef.current?.focus();
                   }}
@@ -468,7 +661,7 @@ export function CashierLoginScreen({
             accessibilityRole="button"
             accessibilityState={{ disabled: submitting || blocked }}
             disabled={submitting || blocked}
-            onPress={() => void submit()}
+            onPress={() => void submit("button")}
             style={({ pressed }) => [
               styles.submit,
               (pressed || submitting || blocked) && styles.submitPressed,
@@ -553,6 +746,9 @@ function errorText(error: unknown, text: LoginCopy): string {
   }
   return text.rejected;
 }
+
+// 登录失败后拉回条码框焦点，等这么久仍没收到 onFocus 就交给隐藏扫码捕获；正常 1～2 帧内就会聚焦。
+const FOCUS_RESTORE_CHECK_MS = 250;
 
 const styles = StyleSheet.create({
   safeArea: { backgroundColor: posColors.canvas, flex: 1 },

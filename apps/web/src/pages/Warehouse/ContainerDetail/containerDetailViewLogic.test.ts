@@ -63,7 +63,7 @@ assertEqual(normalizeContainerDetailColumnView(null), 'all', '本机没记过视
 const declaredOrder: ContainerDetailTableColumnKey[] = [
   'product', 'index', 'image', 'itemNumber', 'englishName', 'categoryName', 'containerPieces', 'packingQuantity',
   'containerQuantity', 'unitVolume', 'domesticPrice', 'transportCost', 'unitTransportCost', 'floatRate',
-  'middlePackQuantity', 'warehouseImportPrice', 'importPrice', 'oemPrice', 'lastOEMPrice', 'newProduct',
+  'middlePackQuantity', 'warehouseImportPrice', 'importPrice', 'markupRate', 'oemPrice', 'lastOEMPrice', 'newProduct',
   'productType', 'matchType', 'barcode', 'productName', 'warehouseStatus', 'remark', 'issues',
 ]
 const defaultOrder = sortContainerDetailColumnKeysByDefaultOrder(declaredOrder)
@@ -79,15 +79,15 @@ const allViewKeys = resolveContainerDetailViewColumnKeys('all', defaultOrder, fi
 assertEqual(allViewKeys.includes('product') || allViewKeys.includes('issues'), false, '全部列不显示视图专用的合成列')
 assertEqual(allViewKeys.length, defaultOrder.length - 2, '全部列保留原有全部业务列')
 assertDeepEqual(
-  allViewKeys.slice(0, 14),
+  allViewKeys.slice(0, 15),
   [
     'index', 'image', 'itemNumber', 'englishName', 'productName', 'categoryName', 'domesticPrice', 'warehouseStatus',
-    'transportCost', 'floatRate', 'warehouseImportPrice', 'importPrice', 'lastOEMPrice', 'oemPrice',
+    'transportCost', 'floatRate', 'warehouseImportPrice', 'importPrice', 'markupRate', 'lastOEMPrice', 'oemPrice',
   ],
-  '全部列前 14 列按指定顺序：编号/图片/货号/英文名称/中文名称/分类/国内价格/仓库状态/运输成本/调整浮率/实时进货价/进口价格/实时零售价/零售价',
+  '全部列前 15 列按指定顺序：编号/图片/货号/英文名称/中文名称/分类/国内价格/仓库状态/运输成本/调整浮率/实时进货价/进口价格/成率/实时零售价/零售价',
 )
 assertDeepEqual(
-  allViewKeys.slice(14),
+  allViewKeys.slice(15),
   [
     'containerPieces', 'packingQuantity', 'containerQuantity', 'unitVolume', 'unitTransportCost', 'middlePackQuantity',
     'newProduct', 'productType', 'matchType', 'barcode', 'remark',
@@ -103,8 +103,8 @@ assertDeepEqual(
 )
 assertDeepEqual(
   resolveContainerDetailViewColumnKeys('pricing', defaultOrder, fixedLeft),
-  ['product', 'englishName', 'categoryName', 'warehouseImportPrice', 'importPrice', 'oemPrice', 'matchType', 'warehouseStatus'],
-  '上架定价视图没拖拽过时保持原来的显示顺序',
+  ['product', 'englishName', 'categoryName', 'warehouseImportPrice', 'importPrice', 'markupRate', 'oemPrice', 'matchType', 'warehouseStatus'],
+  '上架定价视图没拖拽过时按视图自身清单顺序，成率紧跟本次进口价',
 )
 assertDeepEqual(
   resolveContainerDetailViewColumnKeys('cost', [...defaultOrder.filter((key) => key !== 'remark'), 'remark'], fixedLeft),

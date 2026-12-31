@@ -255,6 +255,13 @@ export interface EvaluateAutoPricingResult {
   shouldUpdate: boolean;
 }
 
+/** 只带上看到的新价供服务端核对，价格由服务端自己算。 */
+export interface ApplyAutoPriceRequest {
+  productCode: string;
+  storeCode: string;
+  expectedRetailPrice: number | null;
+}
+
 export interface UpdateProductTypeRequest {
   productType: number;
   storeCode?: string | null;

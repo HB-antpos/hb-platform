@@ -82,8 +82,6 @@ public sealed class DisplayTopologyServiceTests(PaymentViewRuntimeStaTestHost ho
 
                 // 前提：EnsureHandle 路径下 WPF 还没设置 RootVisual，FromVisual 拿不到 HwndSource。
                 Assert.Null(PresentationSource.FromVisual(window));
-                Assert.False(double.IsPositiveInfinity(window.MaxWidth));
-                Assert.False(double.IsPositiveInfinity(window.MaxHeight));
 
                 var display = DisplayTopologyService.FindDisplayForWindow(window);
                 Assert.NotNull(display);
@@ -93,10 +91,11 @@ public sealed class DisplayTopologyServiceTests(PaymentViewRuntimeStaTestHost ho
                     display.WorkAreaTop,
                     display.WorkAreaWidth,
                     display.WorkAreaHeight);
-                Assert.Equal(workArea.Width, window.MaxWidth, 3);
-                Assert.Equal(workArea.Height, window.MaxHeight, 3);
                 Assert.Equal(workArea.Width, window.MinWidth, 3);
                 Assert.Equal(workArea.Height, window.MinHeight, 3);
+                // 最大尺寸不写死：拖到别的屏后要按那块屏最大化。
+                Assert.True(double.IsPositiveInfinity(window.MaxWidth));
+                Assert.True(double.IsPositiveInfinity(window.MaxHeight));
             }
             finally
             {
@@ -151,6 +150,65 @@ public sealed class DisplayTopologyServiceTests(PaymentViewRuntimeStaTestHost ho
                 var minDevice = toDevice.Transform(new Point(window.MinWidth, window.MinHeight));
                 Assert.InRange(info.MinTrackSize.X, (int)Math.Floor(minDevice.X), (int)Math.Ceiling(minDevice.X));
                 Assert.InRange(info.MinTrackSize.Y, (int)Math.Floor(minDevice.Y), (int)Math.Ceiling(minDevice.Y));
+            }
+            finally
+            {
+                window.Close();
+            }
+
+            return Task.CompletedTask;
+        });
+    }
+
+    [Fact]
+    public Task Maximized_size_follows_current_monitor_after_limits_from_another_monitor()
+    {
+        return host.RunAsync(_ =>
+        {
+            var service = new DisplayTopologyService();
+            var window = new Window
+            {
+                Width = 400,
+                Height = 300,
+                MinWidth = 320,
+                MinHeight = 240,
+                Left = 0,
+                Top = 0,
+                WindowStartupLocation = WindowStartupLocation.Manual,
+                ShowInTaskbar = false,
+                ShowActivated = false,
+                WindowStyle = WindowStyle.None
+            };
+            service.AttachWorkAreaConstraint(window);
+
+            try
+            {
+                window.Show();
+                var handle = new WindowInteropHelper(window).Handle;
+                var display = DisplayTopologyService.FindDisplayForWindow(window);
+                Assert.NotNull(display);
+
+                // 复现现场：窗口曾按另一块更小的屏（这里 800×600 工作区）套过限制，之后又回到/被拖到当前屏。
+                var smallerDisplay = new DisplayBounds(
+                    IntPtr.Zero,
+                    MonitorLeft: 0,
+                    MonitorTop: 0,
+                    MonitorWidth: 800,
+                    MonitorHeight: 640,
+                    WorkAreaLeft: 0,
+                    WorkAreaTop: 0,
+                    WorkAreaWidth: 800,
+                    WorkAreaHeight: 600);
+                DisplayTopologyService.ApplyWorkAreaLimit(window, smallerDisplay);
+
+                var info = new TestMinMaxInfo();
+                SendMessage(handle, 0x0024, IntPtr.Zero, ref info);
+
+                // 修复前：MaxWidth/MaxHeight 被写死成 800×600，最大化只占这么大、贴在左上角。
+                Assert.InRange(info.MaxTrackSize.X, display.WorkAreaWidth - 1, display.WorkAreaWidth);
+                Assert.InRange(info.MaxTrackSize.Y, display.WorkAreaHeight - 1, display.WorkAreaHeight);
+                Assert.True(double.IsPositiveInfinity(window.MaxWidth));
+                Assert.True(double.IsPositiveInfinity(window.MaxHeight));
             }
             finally
             {

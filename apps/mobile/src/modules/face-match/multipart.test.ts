@@ -103,6 +103,15 @@ function entryInput(overrides: Partial<CreateEntryInput> = {}): CreateEntryInput
   assert.equal(parsed.fields.has("categoryNote"), false);
 }
 
+// 从抓拍发起：只多带两个编号，图片字节不上传
+{
+  const built = buildCreateEntryMultipart(entryInput({ photos: [], sourceCapture: { captureId: "cap1", imageId: "img1" } }), "B");
+  const parsed = parseFieldNames(built.body);
+  assert.deepEqual(parsed.fields.get("sourceCaptureId"), ["cap1"]);
+  assert.deepEqual(parsed.fields.get("sourceImageId"), ["img1"]);
+  assert.equal(parsed.fileParts, 0);
+}
+
 // ───────── 与 Web 契约一致：从 Web 源码读出 FormData 字段名逐一对照 ─────────
 {
   const webSource = readFileSync(resolve(repoRoot, "apps/web/src/services/faceMatchService.ts"), "utf8");

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { unwrapApiEnvelope } from "../../shared/api/api-envelope";
 import { ProductCreationType } from "./types";
 import type { DomesticSetTemplateDetail } from "./types";
-import { applyTemplate, batchAddDrafts, buildBatchItems, buildTemplatePayload, createRequestScope, createSubmissionGate, draftFromTemplate, DraftValidationError, isExplicitCreateBusinessRejection, newProduct, newSubItem, summarizeBatch } from "./create-batch-draft";
+import { applyTemplate, batchAddDrafts, buildBatchItems, buildTemplatePayload, createRequestScope, createSubmissionGate, draftFromTemplate, DraftValidationError, isExplicitCreateBusinessRejection, newProduct, newSubItem, sumSubItemPrices, summarizeBatch } from "./create-batch-draft";
 
 const template: DomesticSetTemplateDetail = {
   templateId: "t1", supplierCode: "HB001", templateName: "杯组", setProductName: "茶杯套装",
@@ -38,8 +38,9 @@ for (const price of ["-1", "x", "NaN", "Infinity"]) {
 rejects("invalidSetQuantity", () => buildBatchItems([{ ...set, setQuantity: "1.2" }]));
 for (const count of ["0", "101", "2.5", ""]) rejects("invalidBatchCount", () => batchAddDrafts([], ProductCreationType.Normal, count, "", "append"));
 assert.equal(batchAddDrafts(products, ProductCreationType.Normal, "5", "0", "append").length, 8);
+// 追加不再受「草稿已有行数」限制：后端与 Web 只限制单次批量添加 100 行和展开后 10000 条。
 assert.equal(batchAddDrafts(products, ProductCreationType.Normal, "95", "", "append").length, 98);
-rejects("tooManyParentItems", () => batchAddDrafts(products, ProductCreationType.Normal, "96", "", "append"));
+assert.equal(batchAddDrafts(batchAddDrafts(products, ProductCreationType.Normal, "100", "", "append"), ProductCreationType.Normal, "100", "", "append").length, 203);
 const replaced = batchAddDrafts(products, ProductCreationType.Set, "5", "", "overwrite");
 assert.equal(replaced.length, 5);
 assert.ok(replaced.every((p) => p.productType === ProductCreationType.Set && p.createCount === "1"));
@@ -64,11 +65,30 @@ rejects("setNameRequired", () => buildTemplatePayload("HB001", "杯", { ...set, 
 rejects("subNameRequired", () => buildTemplatePayload("HB001", "杯", { ...set, subItems: [newSubItem()] }));
 rejects("subPriceRequired", () => buildTemplatePayload("HB001", "杯", { ...set, subItems: [{ ...newSubItem(), productName: "杯" }] }));
 
-rejects("tooManyParentItems", () => buildBatchItems([{ ...set, createCount: "2147483647" }]));
-rejects("tooManyParentItems", () => buildBatchItems([
+rejects("tooManyExpandedItems", () => buildBatchItems([{ ...set, createCount: "2147483647" }]));
+// 父项合计超过 100 不再拦截（与后端 / Web 一致），只看展开后的总条数。
+assert.equal(buildBatchItems([
   { ...set, createCount: "60" },
   { ...set, key: newProduct().key, createCount: "41" },
-]));
+]).length, 2);
+assert.equal(buildBatchItems(Array.from({ length: 150 }, () => newProduct())).length, 150);
+
+// 套装零售价留空：默认取有效子项零售价之和（两位小数），与 Web 的 resolveProductPrice 一致。
+const priced = { ...set, privateLabelPrice: "", subItems: [
+  { ...newSubItem(), productName: "A", privateLabelPrice: "1.1" },
+  { ...newSubItem(), productName: "B", privateLabelPrice: "2.2" },
+  { ...newSubItem(), productName: "C", privateLabelPrice: "" },
+] };
+assert.equal(sumSubItemPrices(priced), 3.3);
+assert.equal(buildBatchItems([priced])[0].privateLabelPrice, 3.3);
+// 手填了套装零售价（含 0）就用手填值。
+assert.equal(buildBatchItems([{ ...priced, privateLabelPrice: "0" }])[0].privateLabelPrice, 0);
+// 子项都没填价格时没有默认值，提交 null 而不是 0。
+const unpriced = { ...priced, subItems: [{ ...newSubItem(), productName: "A" }] };
+assert.equal(sumSubItemPrices(unpriced), null);
+assert.equal(buildBatchItems([unpriced])[0].privateLabelPrice, null);
+// 子项价格格式错误仍按子项报错，不会被求和吞掉。
+rejects("invalidPrice", () => buildBatchItems([{ ...priced, subItems: [{ ...newSubItem(), productName: "A", privateLabelPrice: "x" }] }]));
 const manySubItems = Array.from({ length: 100 }, (_, index) => ({
   ...newSubItem(), productName: `子项 ${index + 1}`,
 }));

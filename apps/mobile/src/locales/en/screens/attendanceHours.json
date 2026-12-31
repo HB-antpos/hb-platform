@@ -63,6 +63,7 @@
     "publicHoliday": "PH {{hours}}",
     "publicHolidayPending": "PH ?",
     "unavailable": "N/A",
+    "noShow": "No-show",
     "cashOutBadge": "$",
     "a11yRest": "Day off",
     "a11yHours": "{{hours}} hours",
@@ -85,6 +86,7 @@
     "rest": "Day off",
     "unavailable": "Unavailable",
     "noPunch": "No clock-ins",
+    "noShowConfirmed": "No-show confirmed (0 h)",
     "paidSick": "Paid sick leave",
     "sickLeave": "Sick leave, unpaid",
     "certificate": "Medical certificate",
@@ -100,18 +102,27 @@
     "auto": "auto",
     "otherStore": "Also {{hours}} h at {{store}}",
     "birthday": "Birthday",
-    "weekTitle": "Week {{week}} · {{from}} – {{to}}"
+    "weekTitle": "Week {{week}} · {{from}} – {{to}}",
+    "outsideSchedule": "{{minutes}} min outside roster, not paid",
+    "overtime": "Overtime {{minutes}} min",
+    "openOvertimeA11y": "Open overtime for this day",
+    "rawPunches": "Original punches {{punches}}",
+    "segmentExcluded": "Segment not paid",
+    "restoreWorkTime": "Go back to punches",
+    "makeup": "Make-up {{minutes}} min"
   },
   "pending": {
     "late": "Late – pending",
     "punch": "Clock-in pending",
-    "punchAdjustment": "Adjustment pending",
+    "punchAdjustment": "Time change pending",
     "overtime": "Overtime pending",
     "missingClockOut": "No clock-out – pending",
+    "noShow": "No-show to confirm",
     "mealBreak": "Meal break pending",
     "leave": "Leave pending",
     "publicHolidayPay": "PH pay to confirm",
-    "other": "Pending"
+    "other": "Pending",
+    "weeklyMakeup": "Make-up time pending"
   },
   "legend": {
     "title": "Key",

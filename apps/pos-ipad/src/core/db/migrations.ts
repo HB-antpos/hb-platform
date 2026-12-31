@@ -7761,6 +7761,205 @@ const M60 = specialProductCategoriesDdl;
  */
 const M61_CASH_MOVEMENTS = CASH_MOVEMENT_MIGRATION_SQL;
 
+/**
+ * M62 分期「移交到恢复中心」（park）：让分期续付 / 取消退款 / 作废 / 提货的未结 action 也能挪出
+ * 「本机唯一阻断位」，移交后不再阻断新的销售（新建分期首付 create 永远不可移交）。
+ *
+ * 实现要点：
+ * - 不重建表：installment_actions 被多张表外键引用（M22 provider plan / attempt 等），沿用 M37 先例
+ *   用 ALTER TABLE ADD COLUMN；ADD COLUMN 是 O(1) 元数据改动，带 CHECK 时只对现有行做一次扫描（行数很少）。
+ * - 唯一阻断索引改成 WHERE resolution IS NULL AND parked = 0：只有「未结且未移交」才占阻断位；
+ *   SQLite 改索引不需要重建表，小表上建索引耗时可忽略。
+ * - 触发器：不可变触发器（M21 / M36）的 WHEN 列表没有 parked，所以更新 parked 不会被拦；
+ *   另加触发器强制「只有非 create 且未结案的 action 才能置 parked=1」，且禁止以 parked=1 直接插入。
+ * - 旧 JS 兼容：旧代码 INSERT 不带 parked 走默认 0；旧 loadBlocking 没有 parked 条件，会把 parked=1 的
+ *   未结 action 当作阻断（保守、安全）。唯一已知的回退风险：库里同时存在「已移交的未结」与「新的未结且 parked=0」
+ *   两条时，旧 loadBlocking 会按「唯一性被破坏」失败关闭，需前滚到新版或先在恢复中心处理完。
+ * - 整个迁移在 applyMigrations 的独占事务内执行，任何一步失败整笔回滚、版本号不推进。
+ */
+const M62 = `
+ALTER TABLE installment_actions
+ADD COLUMN parked INTEGER NOT NULL DEFAULT 0 CHECK (parked IN (0, 1));
+
+ALTER TABLE installment_lifecycle_actions
+ADD COLUMN parked INTEGER NOT NULL DEFAULT 0 CHECK (parked IN (0, 1));
+
+DROP INDEX IF EXISTS ux_installment_actions_terminal_blocking;
+CREATE UNIQUE INDEX ux_installment_actions_terminal_blocking
+  ON installment_actions (store_code, device_code)
+  WHERE resolution IS NULL AND parked = 0;
+
+DROP INDEX IF EXISTS ux_installment_lifecycle_terminal_blocking;
+CREATE UNIQUE INDEX ux_installment_lifecycle_terminal_blocking
+  ON installment_lifecycle_actions (store_code, device_code)
+  WHERE resolution IS NULL AND parked = 0;
+
+-- 新 action 一律以「未移交」落盘；移交只能是之后对未结 action 的显式更新。
+CREATE TRIGGER trg_installment_actions_parked_insert
+BEFORE INSERT ON installment_actions
+FOR EACH ROW
+WHEN NEW.parked <> 0
+BEGIN
+  SELECT RAISE(ABORT, 'INSTALLMENT_ACTION_PARK_INVALID');
+END;
+
+-- 置 parked=1 只允许：非 create（create 绑定冻结购物车指纹且首付已扣）且未结案的 action。
+-- 取回（1 -> 0）不设限；唯一索引负责保证取回时不会与另一笔未结 action 抢阻断位。
+CREATE TRIGGER trg_installment_actions_parked_transition
+BEFORE UPDATE OF parked ON installment_actions
+FOR EACH ROW
+WHEN
+  NEW.parked = 1
+  AND (
+    OLD.action_kind = 'create'
+    OR OLD.resolution IS NOT NULL
+    OR NEW.resolution IS NOT NULL
+  )
+BEGIN
+  SELECT RAISE(ABORT, 'INSTALLMENT_ACTION_PARK_INVALID');
+END;
+
+CREATE TRIGGER trg_installment_lifecycle_parked_insert
+BEFORE INSERT ON installment_lifecycle_actions
+FOR EACH ROW
+WHEN NEW.parked <> 0
+BEGIN
+  SELECT RAISE(ABORT, 'INSTALLMENT_LIFECYCLE_PARK_INVALID');
+END;
+
+CREATE TRIGGER trg_installment_lifecycle_parked_transition
+BEFORE UPDATE OF parked ON installment_lifecycle_actions
+FOR EACH ROW
+WHEN
+  NEW.parked = 1
+  AND (OLD.resolution IS NOT NULL OR NEW.resolution IS NOT NULL)
+BEGIN
+  SELECT RAISE(ABORT, 'INSTALLMENT_LIFECYCLE_PARK_INVALID');
+END;
+`;
+
+/**
+ * M63：付款记录加「商户引用号」，Square 直连创建结账时用，和幂等键一起在首次落库前冻结。
+ * 可空、没有默认值：升级前的付款留空，恢复时仍按订单号重放。不能改用 txn_ref，
+ * 订单上传要求 Square 付款的 txn_ref 为空，写了会让已收款的订单传不上去。
+ */
+const M63 = `
+ALTER TABLE payment_attempts ADD COLUMN provider_request_reference TEXT NULL;
+`;
+
+/**
+ * M64：分期动作（新建首付、还款、取消、作废）完成后自动出一张分期小票。分期单不在 local_orders，
+ * 以 external_order_guid 记 installmentGuid。在 M49 的基础上再放行 job_id 以
+ * 'installment-receipt:' 为前缀的非重打自动任务；其余外部订单身份仍然拒绝。
+ * 只是把触发器放宽一个前缀，不动表结构和已有数据。
+ */
+const M64 = `
+DROP TRIGGER IF EXISTS trg_print_jobs_external_order_insert_valid;
+
+CREATE TRIGGER trg_print_jobs_external_order_insert_valid
+BEFORE INSERT ON print_jobs
+FOR EACH ROW
+WHEN NEW.external_order_guid IS NOT NULL
+  AND (
+    NEW.order_guid IS NOT NULL
+    OR (
+      NEW.is_reprint <> 1
+      AND SUBSTR(NEW.job_id, 1, 27) <> 'installment-refund-voucher:'
+      AND SUBSTR(NEW.job_id, 1, 20) <> 'installment-receipt:'
+    )
+    OR TYPEOF(NEW.external_order_guid) <> 'text'
+    OR LENGTH(TRIM(NEW.external_order_guid)) = 0
+    OR LENGTH(NEW.external_order_guid) > 128
+  )
+BEGIN
+  SELECT RAISE(ABORT, 'PRINT_JOB_EXTERNAL_ORDER_INVALID');
+END;
+`;
+
+/**
+ * M65：Zeller 迟到批准复核登记表。
+ *
+ * Zeller 的一笔扣款或退款按「没付款」收尾（attempt 落成 Cancelled）时，钱可能还没入账，断网时尤其明显。
+ * 这里在收尾的同一个事务里登记一行，约 60 秒后由后台只读再查一次（对齐 WPF 的 LateRecheckDueAt）：
+ * - waiting：等待复核；cleared：查过了，确实没有；flagged：查到批准或需要核对，进恢复中心；
+ * - acknowledged：主管核对处理完，附处理说明。
+ * 原 attempt 和订单一律不动：attempt 已是终态、草稿可能已关闭，改回「结果未知」会拦住正在收的下一单。
+ *
+ * 登记用触发器而不是代码：状态落库和登记要么都成功要么都没有，崩溃在两者之间也不会漏查。
+ * OLD.state <> 'Created' 排除从没发给刷卡机的；Zeller 适配器只有「没付款」会落成 Cancelled，没发出和被拒都是 Declined。
+ * 付款和分期的 attempt 在两张表里，所以不建外键，用 source_kind 区分来源。
+ */
+const M65 = `
+CREATE TABLE zeller_late_rechecks (
+  attempt_id TEXT PRIMARY KEY,
+  source_kind TEXT NOT NULL CHECK (source_kind IN ('order', 'installment')),
+  source_guid TEXT NOT NULL,
+  store_code TEXT NOT NULL,
+  device_code TEXT NOT NULL,
+  operation TEXT NOT NULL CHECK (operation IN ('purchase', 'refund')),
+  amount_cents INTEGER NOT NULL CHECK (amount_cents > 0),
+  status TEXT NOT NULL CHECK (status IN ('waiting', 'cleared', 'flagged', 'acknowledged')),
+  closed_at_iso TEXT NOT NULL,
+  failed_checks INTEGER NOT NULL DEFAULT 0 CHECK (failed_checks >= 0),
+  next_check_at_iso TEXT NULL,
+  last_checked_at_iso TEXT NULL,
+  last_error_code TEXT NULL,
+  flag_reason TEXT NULL,
+  resolution_note TEXT NULL,
+  resolution_actor_json TEXT NULL,
+  resolved_at_iso TEXT NULL,
+  CHECK (status NOT IN ('flagged', 'acknowledged') OR flag_reason IS NOT NULL),
+  CHECK ((status = 'acknowledged') = (resolution_note IS NOT NULL AND resolution_actor_json IS NOT NULL AND resolved_at_iso IS NOT NULL)),
+  CHECK (resolution_note IS NULL OR (TRIM(resolution_note) <> '' AND LENGTH(resolution_note) <= 1000))
+);
+CREATE INDEX ix_zeller_late_rechecks_scope_status
+  ON zeller_late_rechecks (store_code, device_code, status, closed_at_iso);
+
+CREATE TRIGGER trg_zeller_late_recheck_register_payment
+AFTER UPDATE OF state ON payment_attempts
+FOR EACH ROW
+WHEN NEW.provider = 'zeller' AND NEW.state = 'Cancelled' AND OLD.state NOT IN ('Created', 'Cancelled')
+BEGIN
+  INSERT OR IGNORE INTO zeller_late_rechecks (
+    attempt_id, source_kind, source_guid, store_code, device_code, operation, amount_cents, status, closed_at_iso
+  )
+  SELECT NEW.attempt_id, 'order', NEW.order_guid, o.store_code, o.device_code, NEW.operation,
+    ABS(NEW.amount_cents), 'waiting', NEW.updated_at_iso
+  FROM local_orders o
+  WHERE o.order_guid = NEW.order_guid;
+END;
+
+CREATE TRIGGER trg_zeller_late_recheck_register_installment
+AFTER UPDATE OF state ON installment_provider_attempts
+FOR EACH ROW
+WHEN NEW.provider = 'zeller' AND NEW.state = 'Cancelled' AND OLD.state NOT IN ('Created', 'Cancelled')
+BEGIN
+  INSERT OR IGNORE INTO zeller_late_rechecks (
+    attempt_id, source_kind, source_guid, store_code, device_code, operation, amount_cents, status, closed_at_iso
+  )
+  SELECT NEW.attempt_id, 'installment', a.installment_guid, a.store_code, a.device_code, NEW.operation,
+    ABS(NEW.amount_cents), 'waiting', NEW.updated_at_iso
+  FROM installment_actions a
+  WHERE a.action_id = NEW.action_id;
+END;
+
+-- 登记行只能按状态机推进，身份与金额不可改，且不可删除。
+CREATE TRIGGER trg_zeller_late_rechecks_guard
+BEFORE UPDATE ON zeller_late_rechecks
+FOR EACH ROW WHEN NEW.attempt_id <> OLD.attempt_id OR NEW.source_kind <> OLD.source_kind
+  OR NEW.source_guid <> OLD.source_guid OR NEW.store_code <> OLD.store_code
+  OR NEW.device_code <> OLD.device_code OR NEW.operation <> OLD.operation
+  OR NEW.amount_cents <> OLD.amount_cents OR NEW.closed_at_iso <> OLD.closed_at_iso
+  OR (OLD.status <> NEW.status AND NOT (
+    (OLD.status = 'waiting' AND NEW.status IN ('cleared', 'flagged'))
+    OR (OLD.status = 'flagged' AND NEW.status = 'acknowledged')
+  ))
+BEGIN SELECT RAISE(ABORT, 'ZELLER_LATE_RECHECK_INVALID_TRANSITION'); END;
+CREATE TRIGGER trg_zeller_late_rechecks_no_delete
+BEFORE DELETE ON zeller_late_rechecks
+BEGIN SELECT RAISE(ABORT, 'ZELLER_LATE_RECHECK_IMMUTABLE'); END;
+`;
+
 export const POS_DATABASE_MIGRATIONS: readonly DatabaseMigration[] = [
   { version: 1, name: "M1_security_and_time", sql: M1 },
   { version: 2, name: "M2_catalog", sql: M2 },
@@ -7822,6 +8021,10 @@ export const POS_DATABASE_MIGRATIONS: readonly DatabaseMigration[] = [
   { version: 58, name: "M58_terminal_blocking_zeller", sql: M58 },
   { version: 59, name: "M59_recovery_reconciliation_zeller", sql: M59 },
   { version: 60, name: "M60_special_product_categories", sql: M60 },  { version: 61, name: "M61_cash_movements", sql: M61_CASH_MOVEMENTS },
+  { version: 62, name: "M62_installment_action_parking", sql: M62 },
+  { version: 63, name: "M63_payment_request_reference", sql: M63 },
+  { version: 64, name: "M64_installment_receipt_auto_print_jobs", sql: M64 },
+  { version: 65, name: "M65_zeller_late_rechecks", sql: M65 },
 ];
 
 export async function applyMigrations(

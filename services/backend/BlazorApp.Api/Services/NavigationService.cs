@@ -10,6 +10,12 @@ namespace BlazorApp.Api.Services
         List<NavigationMenuDto> BuildMenu(ClaimsPrincipal user);
         List<AppNavigationMenuDto> BuildAppMenu(ClaimsPrincipal user);
         List<AppNavigationMenuDto> BuildDeviceAppMenu(string? deviceType);
+
+        /// <summary>把正在生效的临时页面并进正式菜单；账号本来就有的页面保持原样，不标「临时」。</summary>
+        List<AppNavigationMenuDto> MergeTemporaryAppMenu(
+            List<AppNavigationMenuDto> menu,
+            IReadOnlyCollection<string> temporaryRouteNames
+        );
     }
 
     public class NavigationService : INavigationService
@@ -54,10 +60,12 @@ namespace BlazorApp.Api.Services
             Permissions.Attendance.Admin.View,
         };
 
-        /// <summary>扫码打包入口的可见权限：分店 StorePacking.Use，总仓 Warehouse.Packing（含管理仓库 / 管理仓库订货别名），任一即可。</summary>
-        private static readonly List<string> PackingMenuPermissions = new()
+        /// <summary>
+        /// 「仓库打包」入口的可见权限：Warehouse.Packing，管理仓库 / 管理仓库订货按后端别名自动具备；
+        /// 菜单显式列出别名，避免依赖客户端展开。「分店打包」入口只认 StorePacking.Use，两个入口互不放行。
+        /// </summary>
+        private static readonly List<string> WarehousePackingMenuPermissions = new()
         {
-            Permissions.StorePacking.Use,
             Permissions.Warehouse.Packing,
             Permissions.Warehouse.Manage,
             Permissions.Warehouse.ManageOrders,
@@ -91,14 +99,20 @@ namespace BlazorApp.Api.Services
                     // 账号与权限：员工个人信息 / 用户 / 角色 / 权限 / 员工通知。Web 用户管理只认 Users.ViewWebConsole；Users.View 继续点亮移动端「员工列表」「用户管理」。
                     // 「员工通知」页签（发邮件 / 短信，账号已开通会发放随机密码）认 Users.ResetPassword：只有这个权限的账号也要能看到合并页，才进得了该页签。
                     new() { Path = "/system/accounts", TitleKey = "menu.groupAccounts", Icon = "TeamOutlined", AnyPermissions = new List<string> { Permissions.EmployeeProfiles.ViewManagedStore, Permissions.Users.ViewWebConsole, Permissions.Roles.View, Permissions.Users.ResetPassword } },
+                    // 工时与工资合并页：工时统计 / 工资表 / 时薪表 / MYOB 对接，任一权限即可见（页内再按各自权限显示标签与页签）。
+                    // 菜单放在「系统管理」下，地址仍是 /pos-admin/payroll：书签、MYOB 授权回跳和各页签地址都不变。
+                    // 工时统计看打卡查看权限，工资表 / 时薪表看 Payroll.View；MYOB 对接页签：连接 / 分店映射、员工绑定看独立权限码（默认不授予任何角色）；发薪公司页签看 Attendance.Payroll.Edit，但工资编辑不隐含查看，不单独打开本菜单。
+                    new() { Path = "/pos-admin/payroll", TitleKey = "menu.attendancePayroll", Icon = "AccountBookOutlined", AnyPermissions = new List<string> { Permissions.Attendance.Punch.ViewManagedStore, Permissions.Attendance.Payroll.View, Permissions.Myob.Connection.Manage, Permissions.Myob.Employee.Bind, Permissions.Myob.Payslip.ViewManagedStore, Permissions.Myob.Payslip.ViewAllStores } },
                     // 系统监控：中心日志 / 性能质量基线 / 定时统计任务。
                     new() { Path = "/system/monitoring", TitleKey = "menu.groupMonitoring", Icon = "FileTextOutlined", AnyPermissions = new List<string> { Permissions.System.ViewLogs, Permissions.System.ViewPerformanceBaseline, Permissions.System.ManageScheduledTasks } },
                     // 支付与发票：支付终端配置 / 发票邮箱配置。
                     new() { Path = "/system/payments-invoices", TitleKey = "menu.groupPaymentsInvoices", Icon = "WalletOutlined", Permission = Permissions.System.ManageSettings },
-                    // 人脸识别：人脸抓拍摄像机 / 人脸比对（比对五个独立权限，任一即可见，页内再按各自权限显示页签）。
-                    new() { Path = "/system/face-recognition", TitleKey = "menu.groupFaceRecognition", Icon = "VideoCameraOutlined", AnyPermissions = new List<string> { Permissions.FaceCapture.Cameras.Manage, Permissions.FaceMatch.Manage, Permissions.FaceMatch.Traffic.View, Permissions.FaceMatch.Unwelcome.Manage, Permissions.FaceMatch.Unwelcome.Approve, Permissions.FaceMatch.Unwelcome.Review } },
+                    // 人脸识别：人脸抓拍摄像机 / 人脸比对（比对各权限独立，任一即可见，页内再按各自权限显示页签）。客流统计已挪到 /pos-admin/store-traffic。
+                    new() { Path = "/system/face-recognition", TitleKey = "menu.groupFaceRecognition", Icon = "VideoCameraOutlined", AnyPermissions = new List<string> { Permissions.FaceCapture.Cameras.Manage, Permissions.FaceMatch.Manage, Permissions.FaceMatch.Settings.Manage, Permissions.FaceMatch.Unwelcome.Manage, Permissions.FaceMatch.Unwelcome.Approve, Permissions.FaceMatch.Unwelcome.Review, Permissions.FaceMatch.Unwelcome.Hits.View, Permissions.FaceMatch.Unwelcome.Notify } },
                     // 收银端设置下发：全局 / 门店 / 设备三层开关；与手机端「收银端设置」同一套权限。
                     new() { Path = "/system/pos-settings", TitleKey = "menu.posSettings", Icon = "ControlOutlined", AnyPermissions = new List<string> { Permissions.PosSettings.View, Permissions.PosSettings.Manage } },
+                    // 分店邮箱：接入 / 停用分店邮箱、看发信记录；只认 Mail.Manage，看不到任何邮件正文。
+                    new() { Path = "/system/store-mailboxes", TitleKey = "menu.storeMailboxes", Icon = "MailOutlined", Permission = Permissions.Mail.Manage },
                     // 版本发布中心：App 原生 / OTA 与 WPF 安装包合并为一页，旧 /system/wpf-versions 由 Web 重定向到其 WPF 终端。
                     new() { Path = "/system/app-downloads", TitleKey = "menu.appDownloads", Icon = "QrcodeOutlined", Permission = Permissions.System.ViewAppDownloads },
                 },
@@ -113,11 +127,17 @@ namespace BlazorApp.Api.Services
                     new() { Path = "/warehouse/store-orders", TitleKey = "menu.storeOrders", Icon = "ReconciliationOutlined", Permission = Permissions.Warehouse.ManageOrders },
                     new() { Path = "/warehouse/preorders", TitleKey = "menu.preorders", Icon = "ScheduleOutlined", Permission = Permissions.Warehouse.ManageOrders },
                     new() { Path = "/warehouse/store-order-import-price-variance", TitleKey = "menu.storeOrderImportPriceVariance", Icon = "BarChartOutlined", Permission = Permissions.Warehouse.ManageOrders },
+                    // 仓库打包：总仓扫码装箱 / 组托盘 / 发往分店，只显示总仓这一个地点；与「收银管理 → 分店打包」分开授权。
+                    new() { Path = "/warehouse/packing", TitleKey = "menu.warehousePacking", Icon = "InboxOutlined", AnyPermissions = WarehousePackingMenuPermissions },
                     new() { Path = "/warehouse/containers",   TitleKey = "menu.containers", Icon = "InboxOutlined",          Permission = Permissions.Container.View },
                     new() { Path = "/warehouse/products",     TitleKey = "menu.warehouseProducts", Icon = "AppstoreOutlined",   Permission = Permissions.Warehouse.ManageProducts },
                     new() { Path = "/warehouse/categories",   TitleKey = "menu.categories",        Icon = "TagsOutlined",       Permission = Permissions.Warehouse.ManageCategories },
                     new() { Path = "/warehouse/locations",    TitleKey = "menu.warehouseLocations", Icon = "EnvironmentOutlined", Permission = Permissions.Warehouse.ManageLocations },
                     new() { Path = "/warehouse/product-grade-management", TitleKey = "menu.productGradeManagement", Icon = "TrophyOutlined", Permission = Permissions.Warehouse.ManageProducts },
+                    // 商品陈列图：菜单放在「仓库管理」下（排在最后），地址仍是 /pos-admin/planograms，书签和设计器地址都不变。
+                    // 只认 Planogram.View，Edit / Manage 经 PermissionAliases 满足。仓库员工的受限菜单（BuildWarehouseStaffMenu）是写死的白名单，不包含这一项。
+                    // 这一行和 Web 本地路由必须同时存在：后端缺它时，有陈列图权限的账号会整棵退回本地菜单。
+                    new() { Path = "/pos-admin/planograms", TitleKey = "menu.planogram", Icon = "PictureOutlined", Permission = Permissions.Planogram.View },
                 },
             },
             new()
@@ -175,28 +195,27 @@ namespace BlazorApp.Api.Services
                 Children = new List<NavigationMenuDto>
                 {
                     new() { Path = "/pos-admin/suppliers",              TitleKey = "menu.suppliers",              Icon = "ShopOutlined",               Permission = Permissions.AustralianSuppliers.View },
-                    // 商品与价格：商品管理 / 分店商品价格 / 自动价格策略 / 促销管理 / 商品陈列图。
-                    // 商品陈列图是该合并页的第 5 个页签（路径 /pos-admin/planograms，menu.planogram），不单独成菜单项；
-                    // Planogram.View 由 Edit / Manage 经 PermissionAliases 满足，所以这里只列 View。
-                    new() { Path = "/pos-admin/products-pricing",      TitleKey = "menu.groupProductsPricing",   Icon = "AppstoreOutlined",           AnyPermissions = new List<string> { Permissions.PosProducts.View, Permissions.StoreProducts.View, Permissions.PricingStrategy.View, Permissions.Promotions.View, Permissions.Planogram.View } },
+                    // 商品与价格：商品管理 / 分店商品价格 / 自动价格策略 / 促销管理。
+                    // 商品陈列图已搬到「仓库管理」下成为独立菜单项，这里不能再列 Planogram.View：
+                    // 否则只有陈列图权限的账号会看到一个点进去是无权限页的「商品与价格」。
+                    new() { Path = "/pos-admin/products-pricing",      TitleKey = "menu.groupProductsPricing",   Icon = "AppstoreOutlined",           AnyPermissions = new List<string> { Permissions.PosProducts.View, Permissions.StoreProducts.View, Permissions.PricingStrategy.View, Permissions.Promotions.View } },
                     // 结算与现金：日结记录（独立权限码，分店范围由查询接口收口）/ Linkly 结算记录（仅管理员）/ 现金管理（店长只见关联分店）。
                     new() { Path = "/pos-admin/settlement-cash",       TitleKey = "menu.groupSettlementCash",    Icon = "MoneyCollectOutlined",       AnyPermissions = new List<string> { Permissions.DailyCloseRecords.View, Permissions.Cash.OverviewView } },
                     new() { Path = "/pos-admin/advertisements",        TitleKey = "menu.advertisements",         Icon = "PictureOutlined",            Permission = Permissions.Advertisements.View },
                     // 收银用户条码：Web 侧栏不再显示（路由保留，旧链接仍可打开）；移动端同名菜单不受影响。
                     // 员工操作日志合并页：老收银 / 新收银在页内切换，任一查看权限即可见。
                     new() { Path = "/pos-admin/operation-logs",       TitleKey = "menu.operationLogs",          Icon = "FileTextOutlined",           AnyPermissions = new List<string> { Permissions.LegacyEmployeeLogs.View, Permissions.PosTerminal.Audit.View } },
+                    // 分店客流统计：只有计数（进店人次、员工、估算访客），2026-11-30 从人脸比对页挪出来，独立权限码。
+                    new() { Path = "/pos-admin/store-traffic",        TitleKey = "menu.storeTraffic",           Icon = "LineChartOutlined",          Permission = Permissions.StoreTraffic.View },
                     // 节日贺卡分店填报统计：总部查看全部分店的剩余贺卡填报；独立权限码，店长的填报 / 本店查看权限不能打开。
                     new() { Path = "/pos-admin/seasonal-card-stats",  TitleKey = "menu.seasonalCardStats",      Icon = "GiftOutlined",               Permission = Permissions.SeasonalCards.Remaining.ViewAllStores },
                     // 排班考勤合并页：排班考勤 / 考勤审核两个标签，任一权限即可见（标签再按各自权限显示）。
                     // 考勤审核与 Web canReviewAttendance 一致，只认审批 / 驳回接口的权限。
                     new() { Path = "/pos-admin/attendance",            TitleKey = "menu.scheduleAttendance",     Icon = "CalendarOutlined",           AnyPermissions = new List<string> { Permissions.Attendance.Schedule.ViewStore, Permissions.Attendance.Approval.ReviewManagedStore } },
-                    // 工时与工资合并页：工时统计 / 工资表 / 时薪表 / MYOB 对接，任一权限即可见（页内再按各自权限显示标签与页签）。
-                    // 工时统计看打卡查看权限，工资表 / 时薪表看 Payroll.View；MYOB 对接页签：连接 / 分店映射、员工绑定看独立权限码（默认不授予任何角色）；发薪公司页签看 Attendance.Payroll.Edit，但工资编辑不隐含查看，不单独打开本菜单。
-                    new() { Path = "/pos-admin/payroll",               TitleKey = "menu.attendancePayroll",      Icon = "AccountBookOutlined",        AnyPermissions = new List<string> { Permissions.Attendance.Punch.ViewManagedStore, Permissions.Attendance.Payroll.View, Permissions.Myob.Connection.Manage, Permissions.Myob.Employee.Bind, Permissions.Myob.Payslip.ViewManagedStore, Permissions.Myob.Payslip.ViewAllStores } },
                     new() { Path = "/pos-admin/sales-orders",          TitleKey = "menu.salesOrders",            Icon = "FileDoneOutlined",           Permission = Permissions.Orders.View },
                     new() { Path = "/pos-admin/local-supplier-invoices", TitleKey = "menu.localSupplierInvoices", Icon = "ReconciliationOutlined",     Permission = Permissions.LocalPurchase.View },
-                    // 扫码打包（分店 + 总仓共用）：分店用 StorePacking.Use，总仓用 Warehouse.Packing（管理仓库 / 管理仓库订货按别名自动具备），任一即可见。
-                    new() { Path = "/packing", TitleKey = "menu.packing", Icon = "InboxOutlined", AnyPermissions = PackingMenuPermissions },
+                    // 分店打包：只认 StorePacking.Use，只显示账号所属的分店；总仓打包在「仓库管理 → 仓库打包」。
+                    new() { Path = "/packing", TitleKey = "menu.storePacking", Icon = "InboxOutlined", Permission = Permissions.StorePacking.Use },
                 },
             },
         };
@@ -245,6 +264,17 @@ namespace BlazorApp.Api.Services
             },
             new()
             {
+                // 订货助手：App 内打开供应商网站，商品卡片上显示所选分店的上次订货与至今销量（浏览器订货助手插件同一套接口）。
+                // 订货助手接口按 BrowserExtensionAccessService 授权：管理员放行，其余账号要 OrderFront.View，分店再按可访问范围校验；
+                // 菜单只认 OrderFront.View（管理员走全量菜单）。设备会话没有用户账号，不在 DeviceBaseRouteNames 里。
+                RouteName = "supplier-assistant",
+                TitleKey = "tabs.supplierAssistant",
+                Icon = "web",
+                Permission = Permissions.OrderFront.View,
+                Order = 31,
+            },
+            new()
+            {
                 // 商品和货位管理：仓库商品与货位维护；货柜管理已拆为独立入口，不再凭 Container.View 放行。
                 RouteName = "warehouse",
                 TitleKey = "tabs.warehouse",
@@ -286,19 +316,24 @@ namespace BlazorApp.Api.Services
             },
             new()
             {
+                // 仓库打包：总仓扫码装箱 / 组托盘 / 发往分店，页面只显示总仓（/packing/scope?side=warehouse）。
+                // Warehouse.Packing，管理仓库 / 管理仓库订货按别名自动具备；菜单显式列出别名，避免依赖客户端展开。
+                // 打包接口只接受登录账号（要记操作人），所以不进仓库设备菜单。
+                RouteName = "warehouse-packing",
+                TitleKey = "tabs.warehousePacking",
+                Icon = "package-variant",
+                Permission = Permissions.Warehouse.Packing,
+                AnyPermissions = WarehousePackingMenuPermissions.ToArray(),
+                Order = 42,
+            },
+            new()
+            {
+                // 分店打包：只认 StorePacking.Use，页面只显示账号所属的分店（/packing/scope?side=store）。
+                // 打包接口只接受登录账号（要记操作人），所以不进仓库设备菜单。
                 RouteName = "packing",
                 TitleKey = "tabs.packing",
                 Icon = "package-variant",
-                // 分店与总仓共用：分店打包专用权限，或总仓打包权限（管理仓库 / 管理仓库订货按别名自动具备）任一即可见；
-                // 具体能操作哪些分店 / 总仓由 /packing/scope 按账号算出。打包接口只接受登录账号（要记操作人），所以不进仓库设备菜单。
                 Permission = Permissions.StorePacking.Use,
-                AnyPermissions = new[]
-                {
-                    Permissions.StorePacking.Use,
-                    Permissions.Warehouse.Packing,
-                    Permissions.Warehouse.Manage,
-                    Permissions.Warehouse.ManageOrders,
-                },
                 Order = 43,
             },
             new()
@@ -436,10 +471,42 @@ namespace BlazorApp.Api.Services
             },
             new()
             {
+                RouteName = "pos-messages",
+                TitleKey = "tabs.posMessages",
+                Icon = "bullhorn-outline",
+                // 收银屏消息：读接口要 View，所以入口以 View 为准（只有 Send 进去也读不到列表）。
+                // 设备会话没有用户账号，不在 DeviceBaseRouteNames 里。
+                // Order 与下一项同为 55：排序是稳定的，按源码顺序紧跟在 pos-settings 后面。
+                Permission = Permissions.PosMessages.View,
+                Order = 55,
+            },
+            new()
+            {
+                RouteName = "mail",
+                TitleKey = "tabs.mail",
+                Icon = "email-outline",
+                // 邮件：分店邮箱（Mail.StoreUse）或个人工作邮箱（Mail.PersonalUse）任一即可进入；进去后各邮箱按各自权限再筛。
+                // 设备会话没有用户账号（发信要记是谁发的），不在 DeviceBaseRouteNames 里。
+                // Order 与前后项同为 55：排序是稳定的，按源码顺序紧跟在 pos-messages 后面。
+                AnyPermissions = new[] { Permissions.Mail.StoreUse, Permissions.Mail.PersonalUse },
+                Order = 55,
+            },
+            new()
+            {
                 RouteName = "attendance-personal",
                 TitleKey = "tabs.attendancePersonal",
                 Icon = "calendar-clock",
                 Permission = Permissions.Attendance.Schedule.ViewSelf,
+                Order = 55,
+            },
+            new()
+            {
+                RouteName = "chat",
+                TitleKey = "tabs.chat",
+                Icon = "forum-outline",
+                // 群聊：移动端放在底部页签。旧版 App 不认识这个路由会自动忽略；装了新 JS 的旧安装包由 App 自己隐藏。
+                // 设备会话没有用户账号，不在 DeviceBaseRouteNames 里。
+                Permission = Permissions.Chat.Use,
                 Order = 55,
             },
             new()
@@ -581,19 +648,22 @@ namespace BlazorApp.Api.Services
                 TitleKey = "tabs.faceHub",
                 Icon = "face-recognition",
                 // 移动端「人脸比对」合并入口：把下面「不受欢迎人员名单 / 人脸比对设置 / 抓拍与比对」三个入口合成一个，
-                // 进去是「抓拍 / 名单 / 设置」三个一级页签，页签与页内操作仍按各自的权限显示。
-                // 六个权限码任一即可见，不合并成一个码、不新增权限码：
+                // 进去是「命中 / 抓拍 / 名单 / 设置」四个一级页签，页签与页内操作仍按各自的权限显示。任一即可见：
+                //   命中 = Images.View / Unwelcome.Hits.View / Review / Notify（只读看命中的店员不必拿到看全部抓拍的 Images.View）；
                 //   抓拍 = FaceCapture.Images.View；名单 = FaceMatch.Unwelcome.Manage / Approve（条目）、Review（命中复核）；
-                //   设置 = FaceMatch.Manage（门店档案）、FaceCapture.Cameras.Manage（摄像头）。
-                // 命中通知红色数字只给持有 FaceMatch.Unwelcome.Review 的人（通知本来只发给他们），由客户端按权限决定是否取数。
+                //   设置 = FaceMatch.Settings.Manage（门店档案）、FaceCapture.Cameras.Manage（摄像头）。
+                // FaceMatch.Manage 现在只管员工同意 / 登记照 / 审计，手机上没有这些界面，所以不再点亮此入口。
+                // 命中通知红色数字只给持有 FaceMatch.Unwelcome.Notify 的人（通知只发给他们），由客户端按权限决定是否取数。
                 // 参考照片与命中抓拍是生物识别信息，设备会话没有用户账号，设备模式菜单（按 DeviceBaseRouteNames 白名单挑选）不会包含此项。
                 AnyPermissions = new[]
                 {
                     Permissions.FaceCapture.Images.View,
+                    Permissions.FaceMatch.Unwelcome.Hits.View,
+                    Permissions.FaceMatch.Unwelcome.Notify,
                     Permissions.FaceMatch.Unwelcome.Manage,
                     Permissions.FaceMatch.Unwelcome.Approve,
                     Permissions.FaceMatch.Unwelcome.Review,
-                    Permissions.FaceMatch.Manage,
+                    Permissions.FaceMatch.Settings.Manage,
                     Permissions.FaceCapture.Cameras.Manage,
                 },
                 Order = 58,
@@ -622,11 +692,12 @@ namespace BlazorApp.Api.Services
                 RouteName = "face-match-settings",
                 TitleKey = "tabs.faceMatchSettings",
                 Icon = "face-recognition",
-                // 移动端「人脸比对设置」：门店档案区需要 FaceMatch.Manage，摄像头区需要 FaceCapture.Cameras.Manage，任一即可见；
-                // 页内两个区域各自再按所需权限显示。不新增权限码；设备模式菜单不包含此项。
+                // 移动端「人脸比对设置」（旧入口）：门店档案区现在要 FaceMatch.Settings.Manage（旧版 App 仍按 FaceMatch.Manage 判断，故两码都列），
+                // 摄像头区要 FaceCapture.Cameras.Manage，任一即可见；页内各区域再按所需权限显示。设备模式菜单不包含此项。
                 AnyPermissions = new[]
                 {
                     Permissions.FaceMatch.Manage,
+                    Permissions.FaceMatch.Settings.Manage,
                     Permissions.FaceCapture.Cameras.Manage,
                 },
                 Order = 58,
@@ -659,6 +730,17 @@ namespace BlazorApp.Api.Services
             },
             new()
             {
+                // 设备管家（安卓平板的设备所有者 App）：受管平板列表接口 GET api/device-agent/admin/devices 认 DeviceRegistration.View，入口同口径；
+                // 页内的看位置、定位 / 响铃、重置锁屏密码、锁机应答码再按各自权限显示。与「设备管理」同为 59，靠稳定排序排在它后面。
+                // 设备会话没有用户账号，不在 DeviceBaseRouteNames 里。
+                RouteName = "device-agent",
+                TitleKey = "tabs.deviceAgent",
+                Icon = "cellphone-lock",
+                Permission = Permissions.DeviceRegistration.View,
+                Order = 59,
+            },
+            new()
+            {
                 RouteName = "reports",
                 TitleKey = "tabs.reports",
                 Icon = "chart-box-outline",
@@ -671,9 +753,9 @@ namespace BlazorApp.Api.Services
                 RouteName = "traffic-stats",
                 TitleKey = "tabs.trafficStats",
                 Icon = "chart-line",
-                // 移动端「客流统计」：只展示门店计数（进店人次 / 估算访客），不含任何生物信息；
-                // 与 Web 客流统计共用 FaceMatch.Traffic.View，接口再按门店归属校验。设备会话没有用户账号，不在 DeviceBaseRouteNames 里。
-                Permission = Permissions.FaceMatch.Traffic.View,
+                // 移动端「分店客流」：只展示门店计数（进店人次 / 估算访客），不含任何生物信息；
+                // 与 Web /pos-admin/store-traffic 共用 StoreTraffic.View，接口再按门店归属校验。设备会话没有用户账号，不在 DeviceBaseRouteNames 里。
+                Permission = Permissions.StoreTraffic.View,
                 Order = 59,
             },
             new()
@@ -770,35 +852,53 @@ namespace BlazorApp.Api.Services
         )
         {
             var result = new List<NavigationMenuDto>();
+            // 仓库员工桌面端的仓库功能只暴露分店订货列表，加上「仓库打包」（总仓装箱要用）。
+            var warehouseChildren = new List<NavigationMenuDto>();
             if (HasAnyPermission(
                     context,
                     Permissions.Warehouse.ManageOrders,
                     Permissions.Warehouse.Manage
                 ))
             {
-                // 仓库员工桌面端的仓库功能仍只暴露分店订货列表。
+                warehouseChildren.Add(
+                    new()
+                    {
+                        Path = "/warehouse/store-orders",
+                        TitleKey = "menu.storeOrders",
+                        Icon = "ReconciliationOutlined",
+                        Permission = Permissions.Warehouse.ManageOrders,
+                    }
+                );
+            }
+
+            if (HasAnyPermission(context, WarehousePackingMenuPermissions.ToArray()))
+            {
+                warehouseChildren.Add(
+                    new()
+                    {
+                        Path = "/warehouse/packing",
+                        TitleKey = "menu.warehousePacking",
+                        Icon = "InboxOutlined",
+                        AnyPermissions = WarehousePackingMenuPermissions,
+                    }
+                );
+            }
+
+            if (warehouseChildren.Count > 0)
+            {
                 result.Add(
                     new NavigationMenuDto
                     {
                         Path = "/warehouse",
                         TitleKey = "menu.warehouse",
                         Icon = "DatabaseOutlined",
-                        Children = new List<NavigationMenuDto>
-                        {
-                            new()
-                            {
-                                Path = "/warehouse/store-orders",
-                                TitleKey = "menu.storeOrders",
-                                Icon = "ReconciliationOutlined",
-                                Permission = Permissions.Warehouse.ManageOrders,
-                            },
-                        },
+                        Children = warehouseChildren,
                     }
                 );
             }
 
-            // 扫码打包：仓库员工在总仓装箱要用；入口在「收银管理」组下，组里其他页面仍不对仓库员工开放。
-            if (HasAnyPermission(context, PackingMenuPermissions.ToArray()))
+            // 分店打包：仓库员工一般没有；若单独授了 StorePacking.Use，仍放在「收银管理」组下，组里其他页面不对仓库员工开放。
+            if (HasAnyPermission(context, Permissions.StorePacking.Use))
             {
                 result.Add(
                     new NavigationMenuDto
@@ -811,9 +911,9 @@ namespace BlazorApp.Api.Services
                             new()
                             {
                                 Path = "/packing",
-                                TitleKey = "menu.packing",
+                                TitleKey = "menu.storePacking",
                                 Icon = "InboxOutlined",
-                                AnyPermissions = PackingMenuPermissions,
+                                Permission = Permissions.StorePacking.Use,
                             },
                         },
                     }
@@ -856,6 +956,26 @@ namespace BlazorApp.Api.Services
                 .OrderBy(node => node.Order)
                 .Select(ToAppNavigationMenuDto)
                 .ToList();
+        }
+
+        public List<AppNavigationMenuDto> MergeTemporaryAppMenu(
+            List<AppNavigationMenuDto> menu,
+            IReadOnlyCollection<string> temporaryRouteNames
+        )
+        {
+            var existing = menu.Select(node => node.RouteName).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var temporary = FullAppMenu
+                .Where(node =>
+                    temporaryRouteNames.Contains(node.RouteName, StringComparer.OrdinalIgnoreCase)
+                    && !existing.Contains(node.RouteName)
+                )
+                .Select(node =>
+                {
+                    var dto = ToAppNavigationMenuDto(node);
+                    dto.Temporary = true;
+                    return dto;
+                });
+            return menu.Concat(temporary).OrderBy(node => node.Order).ToList();
         }
 
         private static List<NavigationMenuDto> FilterMenu(
@@ -970,17 +1090,23 @@ namespace BlazorApp.Api.Services
                 Permissions.System.ManageSettings,
                 Permissions.System.ViewAppDownloads,
                 Permissions.System.ManageAppDownloads,
+                // 分店邮箱管理：只有 Mail.Manage 的账号也要能拿到后台菜单。
+                Permissions.Mail.Manage,
                 Permissions.PosTerminal.Audit.View,
                 Permissions.LegacyEmployeeLogs.View,
                 Permissions.DailyCloseRecords.View,
                 // 人脸抓拍摄像机管理：只有该权限的账号也要能拿到后台菜单。
                 Permissions.FaceCapture.Cameras.Manage,
-                // 人脸比对：只有这五个权限之一的账号也要能拿到后台菜单。
+                // 人脸比对：只有这些权限之一的账号也要能拿到后台菜单。
                 Permissions.FaceMatch.Manage,
-                Permissions.FaceMatch.Traffic.View,
+                Permissions.FaceMatch.Settings.Manage,
                 Permissions.FaceMatch.Unwelcome.Manage,
                 Permissions.FaceMatch.Unwelcome.Approve,
                 Permissions.FaceMatch.Unwelcome.Review,
+                Permissions.FaceMatch.Unwelcome.Hits.View,
+                Permissions.FaceMatch.Unwelcome.Notify,
+                // 分店客流统计：只有该权限的店长也要能拿到后台菜单。
+                Permissions.StoreTraffic.View,
                 // 现金管理页：只有该权限的店长 / 财务也要能拿到后台菜单，否则前端只能退回本地菜单。
                 Permissions.Cash.OverviewView,
                 // 节日贺卡分店填报统计：只有该权限的总部账号也要能拿到后台菜单。

@@ -59,6 +59,7 @@ import type {
   StoreOrderProductSalesSummaryItem,
   StoreOrderScanStatus,
 } from '../../types/storeOrder'
+import { posAppOwnsKeyboardScan } from '../../utils/posAppEmbed'
 import {
   isScanFeedbackUnlocked,
   playScanFeedback,
@@ -114,6 +115,8 @@ export default function ShopHomePage() {
   const [scanStatus, setScanStatus] = useState<StoreOrderScanStatus>('ready')
   const [scanEnabled, setScanEnabled] = useState(false)
   const [scanBusy, setScanBusy] = useState(false)
+  // 嵌在新版大屏收银 App 里时键盘模式扫码枪由 App 识别（见 posAppEmbed.ts），网页扫码模式不再监听键盘。
+  const keyboardScanOwnedByApp = useMemo(() => posAppOwnsKeyboardScan(), [])
   const [cameraEnabled, setCameraEnabled] = useState(false)
   const [cameraSessionKey, setCameraSessionKey] = useState('')
   const [scanMessage, setScanMessage] = useState(t('shop.scan.waiting'))
@@ -919,7 +922,9 @@ export default function ShopHomePage() {
   }, [t])
 
   useBarcodeScanner({
-    enabled: scanEnabled && !scanBusy && !cameraIsActive && !pickerOpen,
+    enabled: scanEnabled && !keyboardScanOwnedByApp && !cameraIsActive && !pickerOpen,
+    // 查询在途只暂停交付、不停止收键：连扫时下一枪在上一枪查询返回前就开始敲，停止收键会截掉前几位。
+    paused: scanBusy,
     idleMs: 300,
     resetMs: 2000,
     onScan: (value) => {

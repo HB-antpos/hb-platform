@@ -23,4 +23,18 @@ export interface ScanSelectionState {
   storeCode?: string | null;
   source: ScanSource;
   items: StoreOrderProductItem[];
+  /** 扫到的是外箱箱码：选定商品后还要问一箱几件。 */
+  isCaseCode?: boolean;
+}
+
+/** 加购模式扫到外箱箱码，等待输入一箱几件。 */
+export interface ScanCasePrompt {
+  id: number;
+  barcode: string;
+  scanTraceId?: string;
+  storeCode: string | null;
+  source: ScanSource;
+  product: StoreOrderProductItem;
+  /** 弹出时购物车里已有几件。 */
+  cartQuantity: number;
 }

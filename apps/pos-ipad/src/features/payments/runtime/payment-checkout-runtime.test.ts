@@ -8,13 +8,16 @@ import {
   type PaymentCartLease,
   type PaymentCartLeasePort,
   type PaymentCheckoutAttemptPort,
+  type PaymentCheckoutCancelAuditPort,
   type PaymentCheckoutDraft,
   type PaymentCheckoutDraftPort,
   type PaymentCheckoutMixedCoordinatorPort,
   type PaymentPermissionCode,
 } from "./payment-checkout-runtime";
 
-import type { PaymentAttempt, PaymentProvider } from "@/core/contracts";
+import type { AuditEventDraft, PaymentAttempt, PaymentProvider } from "@/core/contracts";
+import type { ApplicationLogDraft } from "@/core/logging/application-log";
+import { installSwallowedErrorSink } from "@/core/logging/swallowed-error-log";
 import type {
   LinklyPaymentTerminalSelectionBindingPort,
   LinklyPaymentTerminalSelectionExpectation,
@@ -23,6 +26,67 @@ import type {
   PaymentProviderAvailability,
   PaymentProviderAvailabilityPort,
 } from "@/features/payments/runtime/payment-provider-registry";
+
+test("支付启动在建出草稿前失败且没有阻塞草稿时释放购物车租约，并抛出原始错误", async () => {
+  // 回归：购物车含实收 0 元的销售行时草稿层拒绝建草稿，租约却没人释放，
+  // 销售页删行、清空、挂单全部报购物车忙，只能强退 App。
+  for (const kind of ["provider", "cash"] as const) {
+    const harness = createHarness();
+    harness.drafts.createError = new TypeError("Payment cart line amount sign is invalid.");
+    const runtime = harness.runtime();
+    await assert.rejects(
+      kind === "provider"
+        ? runtime.start(startInput())
+        : runtime.startCash({
+            checkoutIntentId: startInput().checkoutIntentId,
+            expectedCartRevision: startInput().expectedCartRevision,
+            actionId: "cash-action-1",
+            amount: aud(1000),
+          }),
+      /amount sign is invalid/,
+      kind,
+    );
+    assert.equal(harness.lease.releaseWithoutDraftCalls, 1, `${kind} 应释放租约`);
+    assert.equal(harness.lease.releaseCalls, 0, "不是安全取消路径");
+  }
+});
+
+test("已存在阻塞草稿或无法确认时保持购物车锁定，不得放开", async () => {
+  // 耐久草稿已存在时放开购物车，会让重启后的恢复材料与被改过的购物车冲突；
+  // 读库失败（无法确认）同样只能保持锁定。
+  const blocked = createHarness();
+  blocked.drafts.createError = new Error("create failed after persisting");
+  blocked.drafts.recovery = {
+    draft: blocked.drafts.current,
+    attemptId: null,
+    preparedAction: null,
+  };
+  await assert.rejects(blocked.runtime().start(startInput()), /create failed after persisting/);
+  assert.equal(blocked.lease.releaseWithoutDraftCalls, 0);
+
+  const unknown = createHarness();
+  unknown.drafts.createError = new Error("create failed");
+  unknown.drafts.findBlockingError = new Error("db unavailable");
+  await assert.rejects(unknown.runtime().start(startInput()), /create failed/);
+  assert.equal(unknown.lease.releaseWithoutDraftCalls, 0);
+});
+
+test("草稿已建成后支付动作失败不会释放购物车租约", async () => {
+  const harness = createHarness();
+  harness.providers.unblock("manual-card");
+  // 已确认但金额不是全部余额：校验发生在草稿建成之后（startPreparedDraft），此时草稿已存在，租约必须保持。
+  await assert.rejects(
+    harness.runtime().start({
+      ...startInput(),
+      provider: "manual-card",
+      manualConfirmed: true,
+      amount: aud(500),
+    }),
+    /MANUAL_CARD_FULL_BALANCE_REQUIRED/,
+  );
+  assert.equal(harness.drafts.createCalls, 1);
+  assert.equal(harness.lease.releaseWithoutDraftCalls, 0);
+});
 
 test("手动刷卡必须显式确认且一次收齐余额，拒绝时不调用支付服务", async () => {
   const harness = createHarness();
@@ -266,6 +330,41 @@ test("Linkly 启动在 provider 调用期间按 OrderGuid 绑定 UI 已确认终
     result.errorCode,
     "LINKLY_CLOUD_TERMINAL_SELECTION_CONFLICT",
   );
+});
+
+test("购物券余额不足被拒绝时快照带 VOUCHER_INSUFFICIENT_BALANCE，其它拒绝原因保持无错误码", async () => {
+  for (const [responseCode, expected] of [
+    ["VOUCHER_INSUFFICIENT_BALANCE", "VOUCHER_INSUFFICIENT_BALANCE"],
+    ["VOUCHER_NOT_FOUND", null],
+  ] as const) {
+    const harness = createHarness();
+    // 券码只经 voucherPreparation 进入受保护存储；这里的替身只确认被调用。
+    harness.voucherPreparation = {
+      async preparePurchase() {
+        return { prepared: true } as const;
+      },
+    };
+    harness.attempts.put(attempt({
+      attemptId: `attempt-voucher-${responseCode}`,
+      provider: "voucher",
+      state: "Declined",
+      responseCode,
+      lastErrorCode: responseCode,
+    }));
+    harness.mixed.addOnlineTender = async () =>
+      mixed("declined", { attemptId: `attempt-voucher-${responseCode}` });
+
+    const result = await harness.runtime().start({
+      ...startInput(),
+      provider: "voucher",
+      voucherCode: "voucher-secret",
+    });
+
+    assert.equal(result.status, "declined");
+    assert.equal(result.errorCode, expected);
+    // 券码不得进入快照。
+    assert.equal(JSON.stringify(result).includes("voucher-secret"), false);
+  }
 });
 
 test("首次现金支付先耐久同一 draft，再原子写入现金 tender 并完成清车", async () => {
@@ -850,6 +949,59 @@ test("Cancelled 先以原 action 耐久 close，严格成功后才释放 lease�
   assert.equal(approvedHarness.attempts.cancelCalls, 0);
   assert.equal(approvedHarness.drafts.closeCalls, 0);
   assert.equal(approvedHarness.lease.releaseCalls, 0);
+});
+
+test("取消收款：关闭草稿的取消不重复记，结果未明 / 部分已付记 PAYMENT_CANCEL，审计写失败不影响取消", async () => {
+  const recorded: AuditEventDraft[] = [];
+  const auditPort = (append: (events: readonly AuditEventDraft[]) => Promise<void>): PaymentCheckoutCancelAuditPort => ({
+    audit: { append },
+    actor: { cashierId: "cashier-9", cashierName: "Lee", userGuid: null },
+    createId: () => "4b8e2f50-8d7f-4e4a-9c63-0e5a7d9b1c01",
+    nowIso: () => "2026-12-02T02:00:00.000Z",
+  });
+
+  const closing = createHarness();
+  closing.cancelAudit = auditPort(async (events) => void recorded.push(...events));
+  const submitted = attempt({ state: "Submitted" });
+  closing.attempts.put(submitted);
+  closing.drafts.recovery = cancellationRecovery(submitted);
+  assert.equal((await closing.runtime().cancel({ orderGuid: submitted.orderGuid, attemptId: submitted.attemptId })).status, "cancelled");
+  // 无 tender 的取消由草稿关闭事务写 PAYMENT_DRAFT_CANCELLED_CLOSED，运行时不再重复记。
+  assert.equal(recorded.length, 0);
+
+  const ambiguous = createHarness();
+  ambiguous.cancelAudit = auditPort(async (events) => void recorded.push(...events));
+  const unknown = attempt({ state: "Unknown" });
+  ambiguous.attempts.put(unknown);
+  await ambiguous.runtime().cancel({ orderGuid: unknown.orderGuid, attemptId: unknown.attemptId });
+  assert.equal(recorded.length, 1);
+  assert.equal(recorded[0]?.eventType, "PAYMENT_CANCEL");
+  assert.equal(recorded[0]?.orderGuid, "order-1");
+  assert.equal(recorded[0]?.correlationId, "attempt-1");
+  assert.deepEqual(recorded[0]?.payload, {
+    source: "ipad-pos",
+    action: "payment-cancel",
+    outcome: "Failed",
+    reasonCode: "CARD_CANCEL_RESULT_UNKNOWN",
+    result: "Unknown",
+    provider: "square",
+    methodLabel: "Card",
+    tenderAmountCents: 1_000,
+    requestingCashierId: "cashier-9",
+    requestingCashierName: "Lee",
+    requestingUserGuid: null,
+  });
+  // 审计 payload 不得带出任何 provider 引用。
+  assert.doesNotMatch(JSON.stringify(recorded[0]?.payload), /secret/u);
+
+  const failingAudit = createHarness();
+  failingAudit.cancelAudit = auditPort(async () => {
+    throw new Error("AUDIT_SCOPE_REQUIRED");
+  });
+  const unknownAgain = attempt({ state: "Unknown" });
+  failingAudit.attempts.put(unknownAgain);
+  const blocked = await failingAudit.runtime().cancel({ orderGuid: unknownAgain.orderGuid, attemptId: unknownAgain.attemptId });
+  assert.equal(blocked.status, "unknown");
 });
 
 test("Square 终端先取消后自动耐久结束支付并允许返回收银", async () => {
@@ -1927,6 +2079,7 @@ function createHarness(
   let linklyPaymentSelection:
     | LinklyPaymentTerminalSelectionBindingPort
     | undefined;
+  let cancelAudit: PaymentCheckoutCancelAuditPort | undefined;
   return {
     events,
     session,
@@ -1948,6 +2101,12 @@ function createHarness(
     set linklyPaymentSelection(value) {
       linklyPaymentSelection = value;
     },
+    get cancelAudit() {
+      return cancelAudit;
+    },
+    set cancelAudit(value) {
+      cancelAudit = value;
+    },
     runtime() {
       const options = {
         mixed,
@@ -1963,6 +2122,7 @@ function createHarness(
           ...options,
           ...(voucherPreparation ? { voucherPreparation } : {}),
           ...(linklyPaymentSelection ? { linklyPaymentSelection } : {}),
+          ...(cancelAudit ? { cancelAudit } : {}),
         },
       );
     },
@@ -2063,6 +2223,14 @@ class MemoryLease implements PaymentCartLeasePort {
     this.releaseCalls += 1;
     this.events.push("lease:release");
   }
+
+  public releaseWithoutDraftCalls = 0;
+
+  public async releaseWithoutDraft(value: PaymentCartLease): Promise<void> {
+    assert.strictEqual(value, this.value);
+    this.releaseWithoutDraftCalls += 1;
+    this.events.push("lease:release-without-draft");
+  }
 }
 
 class MemoryDrafts implements PaymentCheckoutDraftPort {
@@ -2100,11 +2268,17 @@ class MemoryDrafts implements PaymentCheckoutDraftPort {
     private readonly events: string[],
   ) {}
 
+  /** 模拟草稿层拒绝建草稿（例如实收 ≤ 0 的销售行）。 */
+  public createError: unknown = null;
+  /** 模拟「无法确认是否已有阻塞草稿」（读库失败）。 */
+  public findBlockingError: unknown = null;
+
   public async createOrReuse(input: {
     checkoutIntentId: string;
     lease: PaymentCartLease;
   }): Promise<PaymentCheckoutDraft> {
     this.createCalls += 1;
+    if (this.createError) throw this.createError;
     assert.equal(input.checkoutIntentId, this.current.checkoutIntentId);
     assert.equal(input.lease.pricingState.promotions[0]?.id, "promo-1");
     assert.deepEqual(
@@ -2130,6 +2304,7 @@ class MemoryDrafts implements PaymentCheckoutDraftPort {
   }
 
   public async findBlockingRecovery() {
+    if (this.findBlockingError) throw this.findBlockingError;
     return this.recovery;
   }
 
@@ -2547,3 +2722,63 @@ function deferred<T>() {
   });
   return { promise, resolve };
 }
+
+// ---- 被吞异常诊断上报（swallowed-error-log）：只旁路上报，返回结果与租约行为不变 ----
+
+test("释放购物车租约时无法确认草稿：上报原始异常（Error），仍保持锁定并抛出原始启动失败", async () => {
+  const drafts: ApplicationLogDraft[] = [];
+  const uninstall = installSwallowedErrorSink((draft) => drafts.push(draft));
+  try {
+    const harness = createHarness();
+    harness.drafts.createError = new Error("create failed");
+    const findError = new Error("db unavailable");
+    harness.drafts.findBlockingError = findError;
+
+    await assert.rejects(harness.runtime().start(startInput()), /create failed/);
+
+    assert.equal(harness.lease.releaseWithoutDraftCalls, 0);
+    const reported = drafts.filter(
+      (draft) => draft.properties?.action === "release-cart-lease-without-draft",
+    );
+    assert.equal(reported.length, 1);
+    assert.equal(reported[0]?.level, "Error");
+    assert.equal(reported[0]?.category, "payment.diagnostic");
+    assert.equal(reported[0]?.properties?.area, "payment");
+    assert.strictEqual(reported[0]?.error, findError);
+  } finally {
+    uninstall();
+  }
+});
+
+test("安全取消后关单失败：上报 close-cancelled-attempt / PAYMENT_CANCEL_FAILED，返回结果不变", async () => {
+  const drafts: ApplicationLogDraft[] = [];
+  const uninstall = installSwallowedErrorSink((draft) => drafts.push(draft));
+  try {
+    const harness = createHarness();
+    const submitted = attempt({ state: "Submitted" });
+    harness.attempts.put(submitted);
+    harness.drafts.recovery = cancellationRecovery(submitted);
+    const closeError = new Error("sqlite close failed");
+    harness.drafts.closeError = closeError;
+
+    const result = await harness.runtime().cancel({
+      orderGuid: submitted.orderGuid,
+      attemptId: submitted.attemptId,
+    });
+
+    assert.equal(result.status, "recovery-required");
+    assert.equal(result.errorCode, "PAYMENT_CANCEL_FAILED");
+    assert.equal(harness.lease.releaseCalls, 0);
+    const reported = drafts.filter(
+      (draft) => draft.properties?.action === "close-cancelled-attempt",
+    );
+    assert.equal(reported.length, 1);
+    assert.equal(reported[0]?.level, "Error");
+    assert.equal(reported[0]?.properties?.errorCode, "PAYMENT_CANCEL_FAILED");
+    assert.equal(reported[0]?.properties?.["ctx.orderGuid"], submitted.orderGuid);
+    assert.equal(reported[0]?.properties?.["ctx.attemptId"], submitted.attemptId);
+    assert.strictEqual(reported[0]?.error, closeError);
+  } finally {
+    uninstall();
+  }
+});

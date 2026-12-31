@@ -18,6 +18,8 @@ export interface CatalogLookupOverlayWritePort {
   upsert(input: Readonly<{
     baseSnapshotId: string | null;
     item: LocalCatalogMatch;
+    /** 一码多商品的全部候选；与胜出项同一事务写入，下次扫码 / 选定直接读到现价。 */
+    candidates?: readonly LocalCatalogMatch[];
   }>): Promise<CatalogLookupOverlayApplyResult>;
   tombstone(input: Readonly<{
     baseSnapshotId: string | null;
@@ -31,6 +33,8 @@ export type CatalogLookupRevalidationResult =
       kind: "found";
       baseSnapshotId: string | null;
       item: LocalCatalogMatch;
+      /** 一码多商品的全部候选（首条即 item）；收银员选的可能不是胜出项，要按所选商品取价。 */
+      candidates?: readonly LocalCatalogMatch[];
     }>
   | Readonly<{
       kind: "not-found";
@@ -184,13 +188,24 @@ export class RemoteCatalogLookupRevalidationService
         return { kind: "unavailable" };
       }
       const item = await this.toLocalMatch(result.item);
+      const candidates = await Promise.all(
+        (result.candidates ?? [])
+          .filter(
+            (candidate) =>
+              candidate.storeCode === this.storeCode &&
+              candidate.lookupCodeNormalized === lookupCodeNormalized,
+          )
+          .map((candidate) => this.toLocalMatch(candidate)),
+      );
+      const codeCandidates = candidates.length > 1 ? { candidates } : {};
       const applied = await this.options.overlay.upsert({
         baseSnapshotId,
         item,
+        ...codeCandidates,
       });
       return applied === "stale-generation"
         ? { kind: "stale-generation" }
-        : { kind: "found", baseSnapshotId, item };
+        : { kind: "found", baseSnapshotId, item, ...codeCandidates };
     } catch {
       return { kind: "unavailable" };
     }

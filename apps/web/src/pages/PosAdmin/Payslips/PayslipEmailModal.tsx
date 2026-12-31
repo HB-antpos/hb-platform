@@ -65,9 +65,9 @@ export default function PayslipEmailModal({ target, employeeName, periodLabel, o
           return
         }
         setState({ status: 'ready', data })
-        // 默认带入档案邮箱；有当前登录人邮箱时默认勾选「抄送给我」。
+        // 默认带入档案邮箱；「抄送给我」默认不勾选，要抄送给当前登录账号的邮箱时自己勾上。
         setTo(data.source === 'profile' ? (data.email ?? '') : '')
-        setCopyToMe(Boolean(data.myEmail))
+        setCopyToMe(false)
       })
       .catch(() => {
         if (!cancelled) {

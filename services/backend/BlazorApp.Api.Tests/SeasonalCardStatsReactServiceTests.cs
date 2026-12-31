@@ -38,7 +38,7 @@ public sealed class SeasonalCardStatsReactServiceTests : IDisposable
             InitKeyType = InitKeyType.Attribute,
         });
 
-        _db.CodeFirst.InitTables(typeof(Store), typeof(SeasonalCardRemainingSubmission));
+        _db.CodeFirst.InitTables(typeof(Store), typeof(SeasonalCardRemainingSubmission), typeof(SeasonalCardCostPrice), typeof(HBLocalSupplier));
     }
 
     [Fact]
@@ -180,6 +180,142 @@ public sealed class SeasonalCardStatsReactServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task 成本_按供应商和价格档估算_没设的单独计数_各处合计一致()
+    {
+        await SeedStoresAsync(("1013", "Orion", true), ("1014", "Kawana", true), ("1015", "Empty", true));
+        await SeedBatchAsync("1013", "SUP-A", "Supplier A", "a-1", 0, 11, 10, 0, 0);
+        await SeedBatchAsync("1013", "SUP-B", "Supplier B", "b-1", 0, 5, 0, 0, 0);
+        await SeedBatchAsync("1014", "SUP-A", "Supplier A", "a-2", 0, 11, 0, 3, 0);
+        await SeedCostAsync("SUP-A", SeasonalCardPriceOptionType.FixedOneDollar, 0.465m);
+        await SeedCostAsync("SUP-A", SeasonalCardPriceOptionType.FixedTwoDollars, 0.9m);
+        // 已清除（软删）的成本价等于没设。
+        await SeedCostAsync("SUP-A", SeasonalCardPriceOptionType.FixedThreeDollars, 1.2m, isDeleted: true);
+        var service = CreateService();
+
+        var summary = (await service.GetSummaryAsync(new SeasonalCardStatsQueryDto
+        {
+            SeasonYear = 2026,
+            CardType = SeasonalCardType.Christmas,
+        })).Data!;
+
+        // 11 × 0.465 = 5.115，每行先进位到 5.12。
+        var orion = summary.Stores.Single(item => item.StoreCode == "1013");
+        Assert.Equal(5.12m + 9m, orion.TotalCost);
+        Assert.Equal(5, orion.UncostedQuantity);
+        var kawana = summary.Stores.Single(item => item.StoreCode == "1014");
+        Assert.Equal(5.12m, kawana.TotalCost);
+        Assert.Equal(3, kawana.UncostedQuantity);
+        var supplierA = summary.SupplierTotals.Single(item => item.LocalSupplierCode == "SUP-A");
+        Assert.Equal(19.24m, supplierA.Cost);
+        Assert.Equal(3, supplierA.UncostedQuantity);
+        // 整个供应商都没设：是 null，不是 0。
+        var supplierB = summary.SupplierTotals.Single(item => item.LocalSupplierCode == "SUP-B");
+        Assert.Null(supplierB.Cost);
+        Assert.Equal(5, supplierB.UncostedQuantity);
+        Assert.Equal(summary.Stores.Sum(item => item.TotalCost ?? 0m), summary.TotalCost);
+        Assert.Equal(8, summary.UncostedQuantity);
+
+        var detail = (await service.GetStoreDetailAsync("1013", new SeasonalCardStatsStoreDetailQueryDto
+        {
+            SeasonYear = 2026,
+            CardType = SeasonalCardType.Christmas,
+        })).Data!;
+        Assert.Equal(14.12m, detail.TotalCost);
+        Assert.Equal(14.12m, detail.SupplierCosts.Single(item => item.LocalSupplierCode == "SUP-A").Cost);
+        Assert.Null(detail.SupplierCosts.Single(item => item.LocalSupplierCode == "SUP-B").Cost);
+    }
+
+    [Fact]
+    public void 成本字段不出现在与移动端共用的批次DTO()
+    {
+        var names = typeof(SeasonalCardBatchDto).GetProperties()
+            .Concat(typeof(SeasonalCardBatchLineDto).GetProperties())
+            .Select(property => property.Name);
+        Assert.DoesNotContain(names, name => name.Contains("Cost", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
+    public async Task SaveCostPricesAsync_新增_修改_清除后可再设_未传的不变()
+    {
+        await SeedSupplierAsync("SUP-A", "Supplier A");
+        await SeedSupplierAsync("SUP-B", "Supplier B");
+        await SeedBatchAsync("1013", "SUP-B", "Supplier B", "b-1", 0, 5, 0, 0, 0);
+        await SeedCostAsync("SUP-A", SeasonalCardPriceOptionType.FixedOneDollar, 0.4m);
+        await SeedCostAsync("SUP-A", SeasonalCardPriceOptionType.FixedTwoDollars, 0.9m);
+        var service = CreateService();
+
+        var saved = await service.SaveCostPricesAsync(Save(
+            ("SUP-A", SeasonalCardPriceOptionType.FixedOneDollar, null),
+            ("SUP-B", SeasonalCardPriceOptionType.FixedOneDollar, 0.465m)));
+
+        Assert.True(saved.Success, saved.Message);
+        Assert.Equal(new[] { "Supplier A", "Supplier B" }, saved.Data!.Select(item => item.SupplierName));
+        Assert.Equal(new decimal?[] { null, 0.9m, null, null }, saved.Data![0].Prices.Select(item => item.UnitCost));
+        Assert.Equal(new decimal?[] { 0.465m, null, null, null }, saved.Data![1].Prices.Select(item => item.UnitCost));
+        Assert.Equal("admin-user", saved.Data![1].UpdatedBy);
+
+        var again = await service.SaveCostPricesAsync(Save(("SUP-A", SeasonalCardPriceOptionType.FixedOneDollar, 0.5m)));
+        Assert.Equal(0.5m, again.Data![0].Prices[0].UnitCost);
+        // 再设是改回原行，没有另插一行。
+        Assert.Equal(3, await _db.Queryable<SeasonalCardCostPrice>().CountAsync());
+    }
+
+    [Theory]
+    [InlineData("SUP-A", 0, "COST_PRICE_INVALID_VALUE")]
+    [InlineData("SUP-A", -1, "COST_PRICE_INVALID_VALUE")]
+    [InlineData("SUP-A", 0.12345, "COST_PRICE_INVALID_VALUE")]
+    [InlineData("SUP-A", 10000, "COST_PRICE_INVALID_VALUE")]
+    [InlineData("NOPE", 1, "SUPPLIER_NOT_FOUND")]
+    [InlineData(" ", 1, "COST_PRICE_INVALID_KEY")]
+    public async Task SaveCostPricesAsync_不合法_拒绝且不写入(string supplier, double cost, string errorCode)
+    {
+        await SeedSupplierAsync("SUP-A", "Supplier A");
+
+        var result = await CreateService().SaveCostPricesAsync(Save(
+            ("SUP-A", SeasonalCardPriceOptionType.FixedTwoDollars, 0.9m),
+            (supplier, SeasonalCardPriceOptionType.FixedOneDollar, (decimal)cost)));
+
+        Assert.Equal(errorCode, result.ErrorCode);
+        Assert.Equal(0, await _db.Queryable<SeasonalCardCostPrice>().CountAsync());
+    }
+
+    [Fact]
+    public void SaveCostPrices_只允许管理员()
+    {
+        var method = typeof(BlazorApp.Api.Controllers.React.SeasonalCardRemainingController)
+            .GetMethod(nameof(BlazorApp.Api.Controllers.React.SeasonalCardRemainingController.SaveCostPrices))!;
+        var authorize = Assert.Single(method.GetCustomAttributes<Microsoft.AspNetCore.Authorization.AuthorizeAttribute>());
+        Assert.Equal("Admin,管理员", authorize.Roles);
+    }
+
+    private static SaveSeasonalCardCostPricesDto Save(
+        params (string Supplier, SeasonalCardPriceOptionType Option, decimal? Cost)[] items
+    ) => new()
+    {
+        Items = items
+            .Select(item => new SaveSeasonalCardCostPriceItemDto
+            {
+                LocalSupplierCode = item.Supplier,
+                PriceOption = item.Option,
+                UnitCost = item.Cost,
+            })
+            .ToList(),
+    };
+
+    private Task SeedCostAsync(string supplier, SeasonalCardPriceOptionType option, decimal cost, bool isDeleted = false) =>
+        _db.Insertable(new SeasonalCardCostPrice
+        {
+            LocalSupplierCode = supplier,
+            PriceOption = option,
+            UnitCost = cost,
+            IsDeleted = isDeleted,
+        }).ExecuteCommandAsync();
+
+    private Task SeedSupplierAsync(string code, string name) =>
+        _db.Insertable(new HBLocalSupplier { Guid = $"supplier-{code}", LocalSupplierCode = code, Name = name })
+            .ExecuteCommandAsync();
+
+    [Fact]
     public async Task GetStoreDetailAsync_分店不存在_返回错误()
     {
         var service = CreateService();
@@ -209,7 +345,7 @@ public sealed class SeasonalCardStatsReactServiceTests : IDisposable
         var configuration = new ConfigurationBuilder()
             .AddInMemoryCollection(settings ?? new Dictionary<string, string?>())
             .Build();
-        return new SeasonalCardStatsReactService(CreateSqlSugarContext(_db), configuration);
+        return new SeasonalCardStatsReactService(CreateSqlSugarContext(_db), configuration, new FakeCurrentUser());
     }
 
     private async Task SeedStoresAsync(params (string Code, string Name, bool IsActive)[] stores)
@@ -277,6 +413,12 @@ public sealed class SeasonalCardStatsReactServiceTests : IDisposable
             BatchGuid = batchGuid,
             CreatedAt = DateTime.UtcNow,
         }).ExecuteCommandAsync();
+    }
+
+    private sealed class FakeCurrentUser : BlazorApp.Api.Services.ICurrentUserService
+    {
+        public string GetCurrentUsername() => "admin-user";
+        public string GetCurrentUserGuid() => "admin-guid";
     }
 
     private static SqlSugarContext CreateSqlSugarContext(ISqlSugarClient db)

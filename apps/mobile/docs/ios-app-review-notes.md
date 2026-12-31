@@ -23,14 +23,17 @@ No external hardware is required:
 - Label and receipt printing show the existing preview flow and report a simulated success.
 - Attendance uses a fixed demonstration location in Brisbane.
 - Image uploads retain a local preview and do not upload the selected file.
-- Advertisement videos recorded inside the app are silent and limited to 30 seconds. The app does not request microphone permission. Reviewers can also select an existing photo or video from the media library; an existing video may contain audio.
+- Advertisement videos recorded inside the app are silent and limited to 30 seconds. Recording them never uses the microphone. Reviewers can also select an existing photo or video from the media library; an existing video may contain audio.
 - Report and data exports create local sample files.
 
 Permission use is limited to the feature the reviewer opens:
 
-- Camera: barcode scanning, inventory/leave/employee photos, and silent advertisement video recording.
+- Camera: barcode scanning, inventory/leave/employee photos, group chat photos, silent advertisement video recording, and video calls between colleagues (only while a call is connected and the user has their camera on).
 - Photo Library: employee profile media, business attachments, and advertisement photos or videos.
-- Precise and background location: attendance verification during an active shift only.
+- Microphone: voice messages in employee group chat (recorded only while the user holds the talk button, up to one minute each) and the store intercom described below (recorded only while the user holds the talk button or the system Talk button, up to 30 seconds each), and voice and video calls between colleagues (only while a call is connected; calls are never recorded). The app never uses the microphone at any other time. Group chat, the intercom and calls need the production chat service, so they are not part of the offline demo.
+- Push to Talk and background audio (`push-to-talk`, `audio`): used by the store intercom, and `audio` also keeps a connected call audible when the screen is locked. After clocking in, an employee can turn on the intercom for their store's group chat. The app then joins one system Push to Talk channel, so colleagues on the same shift can be heard with the screen locked and the employee can answer from the system Push to Talk interface. Audio plays only while a colleague is talking; nothing is played or recorded otherwise. The channel is left when the employee turns the intercom off, taps Leave in the system interface, clocks out or signs out. The intercom is limited to accounts granted the group chat permission by the employer.
+- Voice over IP (`voip`): used only for voice and video calls between colleagues in the same group chat, up to six people. Every VoIP push reports an incoming call through CallKit straight away; VoIP pushes are not used for anything else. The employee answers or declines in the system call interface. Calls end when the employee hangs up, or after 60 minutes. Calls are limited to accounts granted the call permission by the employer.
+- Precise location (only while the app is in use): attendance verification when an employee scans the store QR code to clock in or out, and a login audit record when an employee signs in. A standard username/password sign-in reads location only if access was already granted and never prompts for it. The app never requests background location or "Always" location access.
 
 The persistent banner **App Review Demo / Local sample data / Resets on restart or sign-out** identifies the demo session throughout the app.
 

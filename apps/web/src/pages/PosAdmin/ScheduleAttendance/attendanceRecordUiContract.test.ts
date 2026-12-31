@@ -50,7 +50,8 @@ assert(filterBarSource.includes('locale={enGB}'), '排班周选择器应显式�
 assert(!filterBarSource.includes('formatBusinessDisplay'), '筛选器与日期输入控件不应追加星期显示')
 assert(pageSource.includes("type TabKey = 'schedules' | 'records'"), '考勤页应有独立记录 tab，不改变排班 CRUD')
 assert(pageSource.includes('buildAttendanceRecordSummary'), '记录表应复用首上班/最终下班与班段工时逻辑')
-assert(pageSource.includes('candidateOvertimeMinutes'), '记录与审批 UI 应显示候选加班')
+assert(pageSource.includes('outsideScheduleMinutes'), '记录 UI 应显示超出排班的分钟')
+assert(!pageSource.includes('candidateOvertimeMinutes'), '加班改由店长创建，记录 UI 不应再显示候选加班')
 assert(pageSource.includes('approvedOvertimeMinutes'), '记录与审批 UI 应显示批准加班')
 assert(pageSource.includes('const formatBusinessDisplayText = useCallback'), '业务日期应通过独立格式化入口插入本地化星期')
 assert(pageSource.includes('const renderBusinessDisplay = useCallback'), '独立日期列应通过统一的两行渲染入口显示星期')
@@ -78,6 +79,14 @@ assert(pageSource.includes('buildLocalPunchAdjustmentPreview'), '补卡保存前
 assert(pageSource.includes('if (!access.canViewAttendancePunches)'), '记录请求入口必须以 Punch.ViewManagedStore 做二次保护')
 assert(pageSource.includes('access.canViewAttendancePunches ? {'), '无 Punch 查看权限时不得渲染考勤记录 tab')
 assert(pageSource.includes("activeTab === 'records' && access.canViewAttendancePunches"), '记录 tab 的加载分支必须再次校验 Punch 查看权限')
+// 无权限的页签直接隐藏：每个页签与其数据接口的后端授权一一对应，渲染、加载、回落三处都要走同一张映射
+assert(pageSource.includes('punches: access.canViewAttendancePunches'), '打卡记录页签必须由 Punch.ViewManagedStore 决定显隐')
+assert(pageSource.includes('availability: access.canViewAttendanceAvailability'), '员工可用时间页签必须由 Availability.ViewManagedStore 决定显隐')
+assert(pageSource.includes('holidays: access.canViewAttendanceHoliday'), '公共假期页签必须由 Holiday.ViewStore 决定显隐')
+assert(pageSource.includes('settings: access.canEditAttendanceSettings'), '考勤设置页签必须由 Settings.Edit 决定显隐')
+assert(pageSource.includes('scheduleTabItems.filter((item) => scheduleTabPermissions[item.key as TabKey] ?? true)'), '无权限页签必须从页签列表里过滤掉，而不是渲染后禁用')
+assert(pageSource.includes('if (!isActiveTabPermitted) return'), '当前页签无权限时不得发起数据请求')
+assert(pageSource.includes('if (!isActiveTabPermitted) setActiveTab(\'schedules\')'), '停留页签失去权限时必须回落到周排班')
 assert(pageSource.includes('createMyAttendancePunchAdjustment'), '店长本人补卡应调用服务层集中入口')
 assert(pageSource.match(/buildPunchAdjustmentPayload\(adjustmentTarget, values\)/g)?.length === 2, 'preview/create 必须复用同一个 payload builder')
 assert(pageSource.includes("adjustmentMode: 'create' | 'replace'"), '补卡表单必须显式区分新增和纠正模式')
@@ -145,7 +154,7 @@ const requiredLocalePaths = [
   'recordLabels.earlyLeave',
   'recordLabels.earlyArrival',
   'recordLabels.lateDeparture',
-  'recordLabels.candidateOvertime',
+  'recordLabels.outsideSchedule',
   'recordLabels.approvedOvertime',
   'recordLabels.duration.minutes',
   'recordLabels.duration.hours',
@@ -154,7 +163,7 @@ const requiredLocalePaths = [
   'recordLabels.original',
   'recordLabels.effective',
   'recordLabels.workedMinutesChange',
-  'recordLabels.candidateOvertimeChange',
+  'recordLabels.outsideScheduleChange',
   'status.missingClockOut',
   'status.scheduleState.NotStarted',
   'status.scheduleState.InProgress',
@@ -185,6 +194,36 @@ for (const pathValue of requiredLocalePaths) {
 }
 
 assert(recordColumnsSource.includes('buildAttendanceMealPaySummary(record)'), '考勤记录应展示用餐扣除、加回与计薪工时')
+
+// 打卡「共用设备」标记：同一天同一台手机上用过多个账号时，在打卡记录的状态列提示店长复核（只提示，不改状态、不拦截）。
+{
+  assert(
+    serviceSource.includes("sharedDeviceAccountCount: readCompat<number>(source, 'sharedDeviceAccountCount', 'SharedDeviceAccountCount')"),
+    '打卡规整必须兼容 camelCase / PascalCase 的共用设备账号数',
+  )
+  assert(
+    punchColumnsSource.includes('punchStatusTag(value)') && punchColumnsSource.includes('sharedDeviceTag(record)'),
+    '打卡记录状态列要同时显示原状态标签和共用设备标记',
+  )
+  assert(
+    pageSource.includes('getSharedDeviceAccountCount(record)') && pageSource.includes("t('posAdmin.scheduleAttendance.deviceFlag.shared')"),
+    '共用设备标记必须经 getSharedDeviceAccountCount 判定（≥2 才显示），文案走多语言',
+  )
+  assert(
+    pageSource.includes('record.sharedDeviceAccounts.map(') && pageSource.includes('resolveEmployeeDisplay(account.userGuid, account)'),
+    '共用设备提示要列出账号，叫法与员工列共用 resolveEmployeeDisplay',
+  )
+  const deviceFlagKeys = (file: string) => Object.keys(JSON.parse(readFileSync(path.resolve(process.cwd(), 'src/pages/PosAdmin/ScheduleAttendance', file), 'utf8')).posAdmin.scheduleAttendance.deviceFlag)
+  for (const key of ['shared', 'sharedTip', 'sharedAccounts', 'sharedAccountName']) {
+    assert(
+      deviceFlagKeys('scheduleAttendanceMessages.zh.json').includes(key) && deviceFlagKeys('scheduleAttendanceMessages.en.json').includes(key),
+      `共用设备文案 ${key} 中英文都要有`,
+    )
+  }
+  const sharedTipZh = JSON.parse(readFileSync(path.resolve(process.cwd(), 'src/pages/PosAdmin/ScheduleAttendance/scheduleAttendanceMessages.zh.json'), 'utf8')).posAdmin.scheduleAttendance.deviceFlag.sharedTip as string
+  assert(sharedTipZh.includes('当天') && !sharedTipZh.includes('90 天'), '提示口径要与后端一致：只看打卡当天')
+  assert(sharedTipZh.includes('{{count}}') && sharedTipZh.includes('核实'), '提示要带账号数，并说明只是复核线索、请与员工核实（不能写成违规结论）')
+}
 
 console.log('attendanceRecordUiContract.test.ts: ok')
 
@@ -310,7 +349,11 @@ assert(!pageSource.includes('buildShiftPresets') && !pageSource.includes('pickDe
   assert(pageSource.includes('<StorePicker\n              variant="docked"'), '宽屏应有常驻左侧的分店列表')
   assert(pageSource.includes('<StorePicker\n          variant="floating"'), '侧栏收起后分店按钮应弹出同一份分店列表')
   assert(pageSource.includes('title={storeSwitcher ?? ('), '侧栏收起时分店按钮放在卡片标题位置')
-  assert(pageSource.includes("const storeSidebarDocked = activeTab !== 'review' && shouldDockSidebar({"), '侧栏是否展开由 shouldDockSidebar 决定，考勤审核页签不显示')
+  assert(pageSource.includes('const storeSidebarDocked = shouldDockSidebar({'), '侧栏是否展开由 shouldDockSidebar 决定，所有页签（含考勤审核）都显示')
+  // 考勤审核改由左侧分店列表选店、与考勤记录共用日期范围（上周 / 本周 / 下周）
+  assert(pageSource.includes('storeCode,\n            range: reviewRange,\n            onRangeChange: setDateRange,'), '审核面板的分店与日期来自外层')
+  assert(pageSource.includes('<WeekPresetButtons value={dateRange} onChange={setDateRange} />'), '考勤记录等页签有上周 / 本周 / 下周')
+  assert(pageSource.includes('badges={storeBadges}'), '侧栏显示各店本期待审数')
   assert(pageSource.includes('onSelect={selectStore}'), '选分店要经过 selectStore（记住上次分店与最近使用）')
   assert(pageSource.includes('resolveInitialStore(storeOptions, safeStorageGet(storage, STORAGE_KEYS.lastStore))'), '进入页面要恢复上次选的分店')
   assert(pageSource.includes("t('posAdmin.scheduleAttendance.weekNav.thisWeek')"), '周切换应有「本周」按钮')
@@ -356,6 +399,11 @@ assert(!pageSource.includes('buildShiftPresets') && !pageSource.includes('pickDe
   assert(pageSource.includes('if (requestId !== storeUsersRequestRef.current) return'), '旧分店的员工名单响应要丢弃')
   // 员工列：显示名跟开关走，名字取不到显示 GUID 前 8 位；完整 GUID 在悬停提示里可复制
   assert(pageSource.includes('resolveEmployeeCell({'), '员工列要按开关显示昵称 / 全名')
+  // 名单外的人（如管理员在店里打卡）要用打卡接口带回的昵称 / 名，不能退成 GUID
+  assert(
+    pageSource.includes('recordNickname: record.userNickname') && pageSource.includes('recordGivenName: record.userGivenName'),
+    '员工列要把记录自带的昵称 / 名传给 resolveEmployeeCell',
+  )
   assert(pageSource.includes('copyable={{ text: guid, tooltips: false }}'), '完整 GUID 放进悬停提示并可复制')
   assert(!pageSource.includes('{record.userGuid || record.applicantUserGuid ||'), '员工列不再直接铺两行 GUID')
   // 选了单店后隐藏「分店」列（整列都是同一家店），选「全部分店」时保留

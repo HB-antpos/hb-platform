@@ -1,10 +1,14 @@
 import assert from 'node:assert/strict'
+import { buildPayrollExportRows } from './payrollExport'
 import {
+  CASH_OVERRIDE_MAX,
   EMPLOYMENT_TYPE_TAG_COLORS,
   MANAGER_TAG_COLOR,
   PERIOD_PRESETS,
   birthdayRateReviews,
   calculatePay,
+  employeeDisplayName,
+  isPublicHolidayTransferOnly,
   cellHoursText,
   findRatesBelowMinimum,
   formatHours,
@@ -16,12 +20,15 @@ import {
   multiplyToCents,
   periodEnd,
   presetPeriodStart,
+  resolveCashOverrideCommit,
   resolvePeriodStart,
   shiftPeriod,
+  summarizeCashOverrides,
+  visibleCashOverrideBuckets,
   summarizeEmployeeHours,
   resolvePublicHolidayRate,
 } from './payrollLogic'
-import { buildSampleHours, buildSamplePay, setSampleLeaveApproval } from './payrollSample.fixture'
+import { buildSampleHours, buildSamplePay, setSampleCashOverride, setSampleLeaveApproval } from './payrollSample.fixture'
 
 // 十进制小时：7:59 → 7.98，最多 2 位
 assert.equal(minutesToHours(479), 7.98)
@@ -60,6 +67,33 @@ assert.equal(jack.transfer.amount, 1816.92)
 assert.equal(jack.cash.hours, 5.88)
 assert.equal(jack.cash.amount, 167.58)
 assert.equal(jack.grossPay, 1964.5)
+
+// 新规则（11-23 起的周期）：转账 + 现金，公假先占限额、整档进转账，其余档位装剩下的额度
+const ph = {
+  hours: { sunday: 3, saturday: 4, leave: 6, publicHoliday: 5, weekday: 8 },
+  payMode: 'Mixed' as const,
+  fixedTransferHoursPerWeek: 14,
+  weeks: 1,
+  rates: { transferWeekdayRate: 20, transferSaturdayRate: 30, transferSundayRate: 40, transferPublicHolidayRate: 50, cashRate: 18 },
+}
+const phNew = calculatePay({ ...ph, periodStart: '2026-11-23' })
+assert.deepEqual(phNew.transfer.buckets, { sunday: 3, saturday: 4, leave: 2, publicHoliday: 5, weekday: 0 })
+assert.equal(phNew.cash.buckets.publicHoliday, 0, '新规则公假没有现金部分')
+assert.equal(phNew.transfer.amount, 530)
+assert.equal(phNew.cash.amount, 216)
+// 公假超过限额：照样全进转账，其它档位全部落现金（额度不会变成负数）
+const phOver = calculatePay({ ...ph, fixedTransferHoursPerWeek: 4, periodStart: '2026-11-23' })
+assert.equal(phOver.transfer.buckets.publicHoliday, 5)
+assert.equal(phOver.transfer.hours, 5)
+assert.equal(phOver.cash.hours, 21)
+// 生效日之前 / 不传周期：旧顺序（公假排在带薪假后，装不下的落现金）
+assert.equal(calculatePay({ ...ph, periodStart: '2026-11-16' }).cash.buckets.publicHoliday, 4)
+assert.equal(calculatePay(ph).cash.buckets.publicHoliday, 4)
+// 只对转账 + 现金生效
+assert.equal(isPublicHolidayTransferOnly('Mixed', '2026-11-22'), false)
+assert.equal(isPublicHolidayTransferOnly('Mixed', '2026-11-23'), true)
+assert.equal(isPublicHolidayTransferOnly('Cash', '2026-12-07'), false)
+assert.equal(isPublicHolidayTransferOnly('Transfer', '2026-12-07'), false)
 
 // 全现金：所有工时（含带薪假）× 现金单一价
 const mia = calculatePay({
@@ -204,4 +238,103 @@ assert.deepEqual(Object.keys(EMPLOYMENT_TYPE_TAG_COLORS).sort(), ['Casual', 'Ful
   assert.equal(birthdayRateReviews([rate('x', undefined as unknown as string, { birthdayReviewHint: true, birthdayReviewDate: '2026-11-01', birthdayReviewAge: 16 })])[0].userName, 'x', '没有姓名时退回账号 ID')
 }
 
+// 公假 / 带薪假「现金金额」手填：提交判定（失焦 / 回车时该不该发请求、发什么）
+{
+  const system = { amount: 148.5, isManual: false }
+  assert.deepEqual(resolveCashOverrideCommit(system, 200), { kind: 'save', amount: 200 }, '改了值：保存')
+  assert.deepEqual(resolveCashOverrideCommit(system, 148.5), { kind: 'none' }, '值没变：不发请求，免得失焦就产生一条手填')
+  assert.deepEqual(resolveCashOverrideCommit(system, null), { kind: 'none' }, '没有手填时清空：什么都不做')
+  assert.deepEqual(resolveCashOverrideCommit(system, undefined), { kind: 'none' })
+  assert.deepEqual(resolveCashOverrideCommit(system, 0), { kind: 'save', amount: 0 }, '填 0 是明确填写：这一档不付现金')
+  const manual = { amount: 200, isManual: true }
+  assert.deepEqual(resolveCashOverrideCommit(manual, null), { kind: 'clear' }, '已手填时清空：恢复系统值')
+  assert.deepEqual(resolveCashOverrideCommit(manual, 200), { kind: 'none' })
+  assert.deepEqual(resolveCashOverrideCommit(manual, 148.5), { kind: 'save', amount: 148.5 }, '手填成与系统值相同也算明确手填')
+  assert.deepEqual(resolveCashOverrideCommit(system, 10.005), { kind: 'save', amount: 10.01 }, '舍到 2 位小数')
+  assert.deepEqual(resolveCashOverrideCommit(system, -5), { kind: 'save', amount: 0 }, '负数按 0')
+  assert.deepEqual(resolveCashOverrideCommit(system, 999999), { kind: 'save', amount: CASH_OVERRIDE_MAX }, '超过上限按上限')
+}
+
+// 手填后工资重算：Liam（混合）公假 5.5 h 全在现金，系统值 5.5 × 27 = 148.50；手填 200 取代它（不是叠加）
+{
+  const query = { storeCode: 'CHERMSIDE', periodStart: '2026-10-05', weeks: 2 } as const
+  const find = (rows: typeof pay.rows, userGuid: string) => rows.find((row) => row.userGuid === userGuid)!
+  const base = find((await buildSamplePay(query)).rows, 'mock-liam')
+  assert.equal(base.cash.publicHoliday.systemAmount, 148.5)
+  assert.equal(base.cash.publicHoliday.editable, true)
+  assert.equal(base.cash.publicHoliday.isManual, false)
+  assert.equal(base.cash.leave.editable, false, 'Liam 没有带薪假现金工时')
+
+  setSampleCashOverride('mock-liam', 'PublicHoliday', 200)
+  const manualPay = await buildSamplePay(query)
+  const manual = find(manualPay.rows, 'mock-liam')
+  assert.equal(manual.cash.publicHoliday.isManual, true)
+  assert.equal(manual.cash.publicHoliday.amount, 200)
+  assert.equal(manual.cash.publicHoliday.systemAmount, 148.5)
+  assert.equal(manual.cash.amount, Math.round((base.cash.amount - 148.5 + 200) * 100) / 100, '现金金额：手填取代系统值')
+  assert.equal(manual.grossPay, Math.round((base.grossPay + 51.5) * 100) / 100, '应发随之多 51.50')
+  assert.equal(manual.transfer.amount, base.transfer.amount, '转账不变')
+  assert.deepEqual(summarizeCashOverrides(manualPay.rows), { count: 1, delta: 51.5 })
+  assert.deepEqual(summarizeCashOverrides([]), { count: 0, delta: 0 })
+
+  // 少付也算：手填 100 → 比系统值少 48.50
+  setSampleCashOverride('mock-liam', 'PublicHoliday', 100)
+  assert.deepEqual(summarizeCashOverrides((await buildSamplePay(query)).rows), { count: 1, delta: -48.5 })
+
+  // Jack 的带薪假 15.6 h 全在转账里：没有现金部分，手填不生效（库里的值仍带出，界面据此提示）
+  setSampleCashOverride('mock-jack', 'Leave', 100)
+  const jack = find((await buildSamplePay(query)).rows, 'mock-jack')
+  assert.equal(jack.cash.leave.editable, false)
+  assert.equal(jack.cash.leave.isManual, false)
+  assert.equal(jack.cash.leave.manualAmount, 100)
+  assert.equal(jack.cash.amount, 167.58, '没生效，现金金额照旧')
+
+  // 导出：金额两列 + 末尾「手填说明」（只有手填的格子写明系统值）
+  const exportPay = await buildSamplePay(query)
+  const labels = (key: string, values?: Record<string, unknown>) => (values ? `${key}|${JSON.stringify(values)}` : key)
+  const [header, ...exportRows] = buildPayrollExportRows({
+    tab: 'pay', storeName: 'Chermside', periodStart: query.periodStart, weeks: 2, hours: null, pay: exportPay, rates: [], text: labels,
+  })
+  assert.ok(header.includes('attendancePayroll.export.cashPublicHoliday'))
+  assert.ok(header.includes('attendancePayroll.export.cashLeave'))
+  assert.equal(header[header.length - 1], 'attendancePayroll.export.cashManualNote', '手填说明放在最后一列，不挪动原有列')
+  const liamIndex = exportPay.rows.findIndex((row) => row.userGuid === 'mock-liam')
+  const liamRow = exportRows[liamIndex]
+  assert.equal(liamRow[header.indexOf('attendancePayroll.export.cashPublicHoliday')], 100)
+  assert.match(String(liamRow[liamRow.length - 1]), /\$148\.50/, '手填说明里写着系统值 $148.50')
+  const jackRow = exportRows[exportPay.rows.findIndex((row) => row.userGuid === 'mock-jack')]
+  assert.equal(jackRow[jackRow.length - 1], '', '没有生效的手填不写说明')
+
+  // 清除后恢复系统值
+  setSampleCashOverride('mock-liam', 'PublicHoliday', null)
+  setSampleCashOverride('mock-jack', 'Leave', null)
+  const restored = await buildSamplePay(query)
+  assert.deepEqual(find(restored.rows, 'mock-liam').cash.publicHoliday.isManual, false)
+  assert.equal(find(restored.rows, 'mock-liam').grossPay, base.grossPay)
+  assert.deepEqual(summarizeCashOverrides(restored.rows), { count: 0, delta: 0 })
+}
+
+// 工时表 / 工资表员工姓名：有昵称用全角括号拼在全名后，空昵称或与全名相同只显示全名
+{
+  assert.equal(employeeDisplayName('Zhan Chen', 'Zoe'), 'Zhan Chen（Zoe）')
+  assert.equal(employeeDisplayName('Zhan Chen', '  Zoe  '), 'Zhan Chen（Zoe）')
+  assert.equal(employeeDisplayName('Zhan Chen', null), 'Zhan Chen')
+  assert.equal(employeeDisplayName('Zhan Chen', '   '), 'Zhan Chen')
+  assert.equal(employeeDisplayName('Zhan Chen', 'zhan chen'), 'Zhan Chen')
+}
+
 console.log('payrollLogic.test.ts: ok')
+
+// 现金区「公假 $ / 假 $」列：全员都在转账里（不可填、也没存手填值）时整列隐藏；任一人可填或存着手填值就显示
+{
+  const bucket = (patch: Partial<{ editable: boolean; isManual: boolean; manualAmount: number | null }> = {}) => ({
+    hours: 0, amount: 0, systemAmount: 0, isManual: false, manualAmount: null, editable: false, ...patch,
+  })
+  const row = (publicHoliday = bucket(), leave = bucket()) => ({ cash: { publicHoliday, leave } }) as unknown as Parameters<typeof visibleCashOverrideBuckets>[0][number]
+  const keys = (rows: Parameters<typeof visibleCashOverrideBuckets>[0]) => visibleCashOverrideBuckets(rows).map((item) => item.key)
+  assert.deepEqual(keys([row(), row()]), [], '全员转账：两列都隐藏')
+  assert.deepEqual(keys([row(), row(bucket(), bucket({ editable: true }))]), ['leave'], '有人带薪假有现金工时：只显示假 $')
+  assert.deepEqual(keys([row(bucket({ manualAmount: 80 }))]), ['publicHoliday'], '存着没生效的手填值也要显示，让店长看到告警')
+  assert.deepEqual(keys([row(bucket({ editable: true }), bucket({ isManual: true, editable: true }))]), ['publicHoliday', 'leave'])
+  assert.deepEqual(keys([]), [])
+}

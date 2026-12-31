@@ -24,7 +24,7 @@ public sealed partial class ProductDisplaySpecService
     internal const int MaxChangedItems = 50;
 
     // SQL Server 单语句参数上限 2100：读取 IN 子句与写入都按 500 一批；写入再按每页 100 行拆语句
-    // （更新 12 列 × 100 行 < 2100，插入 16 列 × 100 行 < 2100）。
+    // （更新 12 列 × 100 行 < 2100，插入 19 列 × 100 行 < 2100）。
     private const int BatchChunkSize = 500;
     private const int BatchWritePageSize = 100;
 
@@ -646,6 +646,9 @@ public sealed partial class ProductDisplaySpecService
         HookQtyOverridesJson = spec.HookQtyOverridesJson,
         Source = spec.Source,
         Notes = spec.Notes,
+        DisplayImageUrl = spec.DisplayImageUrl,
+        ImageCropJson = spec.ImageCropJson,
+        ImageStatus = spec.ImageStatus,
         CreatedAt = spec.CreatedAt,
         CreatedBy = spec.CreatedBy,
         UpdatedAt = spec.UpdatedAt,
@@ -716,7 +719,7 @@ public sealed partial class ProductDisplaySpecService
 
     /// <summary>
     /// 创建与更新在同一个事务里，分批写入；任何一批失败都回滚整批并把异常继续抛出，不留下半截结果。
-    /// 写入的行 UpdatedBy / UpdatedAt 与单个保存一致；更新只动参数列（不碰 CreatedAt / CreatedBy），不变的商品不写。
+    /// 写入的行 UpdatedBy / UpdatedAt 与单个保存一致；更新只动参数列（不碰 CreatedAt / CreatedBy 和图片设置），不变的商品不写。
     /// </summary>
     /// <returns>
     /// true = 已提交；false = 并发冲突，整批已回滚：

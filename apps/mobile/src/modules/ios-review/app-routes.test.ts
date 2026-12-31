@@ -12,6 +12,7 @@ import {
   normalizeSeasonalCardCatalogResponse,
   normalizeSeasonalCardOverviewResponse,
   normalizeSeasonalCardSubmissionsResponse,
+  normalizeSeasonalCardTasksResponse,
 } from "../seasonal-cards/api";
 import {
   buildSeasonalCardBatchPayload,
@@ -523,6 +524,12 @@ async function run() {
       assertData: (data) => assert.ok(data.length > 0),
     },
     {
+      name: "seasonal card tasks",
+      method: "GET",
+      path: "/react/v1/seasonal-card-remaining/tasks/mine",
+      assertData: (data) => assert.ok(data.tasks.length > 0),
+    },
+    {
       name: "attendance personal",
       method: "GET",
       path: "/react/v1/attendance/my/today?storeCode=REV001",
@@ -1027,6 +1034,25 @@ async function run() {
   assert.equal(openHoliday.seasonYear, 2026);
   assert.equal(openHoliday.opensOn, "2026-07-16");
   assert.equal(openHoliday.closesOn, "2026-08-13");
+  // 填报任务：审核账号按店长的页面走，必须有一个当前开放节日的任务。
+  const loadSeasonalTasks = async () =>
+    normalizeSeasonalCardTasksResponse(
+      await request("GET", "/react/v1/seasonal-card-remaining/tasks/mine"),
+    );
+  const seasonalTask = (await loadSeasonalTasks())[0]!;
+  assert.equal(seasonalTask.cardType, openHoliday.cardType);
+  assert.equal(seasonalTask.seasonYear, openHoliday.seasonYear);
+  assert.equal(seasonalTask.closesOn, openHoliday.closesOn);
+  assert.equal(seasonalTask.dueDate, "2026-07-26");
+  assert.deepEqual(
+    seasonalTask.stores.map((store) => [store.storeCode, store.isCompleted, store.suppliers.length]),
+    [["REV001", false, 2], ["REV002", false, 2]],
+  );
+  assert.ok(seasonalTask.stores.every((store) => store.storeName !== store.storeCode), "分店显示名称");
+  assert.equal(
+    await request("POST", `/react/v1/seasonal-card-remaining/tasks/${seasonalTask.taskGuid}/seen`),
+    true,
+  );
   const closedHoliday = emptyOverview.holidays.find((holiday) => !holiday.isOpen)!;
   assert.equal(closedHoliday.cardType, 1);
   assert.equal(closedHoliday.opensOn, "2026-12-25", "未开放的节日带下一次开放日期");
@@ -1092,6 +1118,14 @@ async function run() {
     "提交后 overview 返回该批次为当前生效",
   );
   assert.equal(filledOverview.holidays[1]?.currentBatch, null);
+  assert.deepEqual(
+    (await loadSeasonalTasks())[0]!.stores[0]!.suppliers.map((supplier) => [
+      supplier.isDone,
+      supplier.totalQuantity,
+    ]),
+    [[true, 14], [false, null]],
+    "提交后任务里这家供应商变成已填",
+  );
   const prefilledDraft = createSeasonalCardDraft(
     "review",
     christmasOptions,
@@ -1305,6 +1339,7 @@ async function run() {
   assert.equal(adjustmentPreview.proposedSession.workedMinutes, 420);
   assert.equal(adjustmentPreview.workedMinutesDelta, 420);
   assert.equal(adjustmentPreview.candidateOvertimeMinutesDelta, 0);
+  assert.equal(adjustmentPreview.outsideScheduleMinutesDelta, 0);
 
   const createdAdjustment = await request(
     "POST",
@@ -2360,6 +2395,13 @@ async function run() {
     "Rejected",
   );
 
+  const reportStoreOptions = await request("GET", "/react/v1/mobile-reports/store-options");
+  assert.equal(
+    reportStoreOptions.length,
+    IOS_REVIEW_STORES.length,
+    "营业额与商品报告都先取移动报表的分店选项，审核 mock 缺这条时两份报告都打不开",
+  );
+
   const supplierBranchPayload = await request("GET", "/react/v1/dashboard/supplier-store-sales");
   assert.equal(
     normalizeSupplierBranchReportSnapshot(supplierBranchPayload).isComplete,
@@ -2389,6 +2431,15 @@ async function run() {
     true,
     "供应商分店下钻必须提供当前期与同期成本、毛利原始字段",
   );
+  const multiSupplierBranchRows = normalizeSupplierBranchRows(
+    await request("GET", "/react/v1/dashboard/china-supplier-store-sales?supplierCodes=REV-SUP-002&supplierCodes=REV-SUP-001"),
+  );
+  assert.deepEqual(
+    [...new Set(multiSupplierBranchRows.map((row) => row.supplierCode))],
+    ["REV-SUP-001", "REV-SUP-002"],
+    "供应商多选时分店分解必须返回每一家所选供应商",
+  );
+  assert.equal(multiSupplierBranchRows.length, IOS_REVIEW_STORES.length * 2);
   assert.equal(supplierBranchRows[0]?.supplierCode, "REV-SUP-001");
   assert.equal(supplierBranchRows[0]?.revenue, 720);
   assert.equal(supplierBranchRows[0]?.totalQuantity, 24);
@@ -2863,6 +2914,58 @@ async function run() {
   assert.equal(overtimePreview.proposedSession.lateOvertimeMinutes, 60);
   assert.equal(overtimePreview.proposedSession.candidateOvertimeMinutes, 90,
     "REV001 的 08:30/18:00 必须按 Brisbane 门店本地时间相对 09:00-17:00 计算加班");
+  assert.equal(overtimePreview.proposedSession.outsideScheduleMinutes, 90);
+
+  // 店长创建加班：选班次 → 预览 → 创建 → 修改 → 撤销，全程只动审核模式内存。
+  const overtimeBase = "/react/v1/attendance/managed/overtime";
+  const overtimeShifts = await overtimeRequest("GET", `${overtimeBase}/shifts?storeCode=REV001`);
+  assert.deepEqual(overtimeShifts.map((item: any) => item.suggestOvertime), [true, false]);
+  const { scheduleGuid } = overtimeShifts[0];
+  const managerPreview = await overtimeRequest("POST", `${overtimeBase}/preview`, { scheduleGuid, minutes: 60 });
+  assert.equal(managerPreview.exceedsPunch, true);
+  assert.equal(managerPreview.paidMinutesAfter - managerPreview.paidMinutesBefore, 60);
+  const overtimePayload = { scheduleGuid, minutes: 60, previewRevision: managerPreview.previewRevision };
+  await assert.rejects(() => overtimeRequest("POST", overtimeBase, overtimePayload), /REASON_REQUIRED/);
+  await assert.rejects(() => overtimeRequest("POST", `${overtimeBase}/preview`, { scheduleGuid, minutes: 241 }), /OVERTIME_LIMIT_EXCEEDED/);
+  const createdOvertime = await overtimeRequest("POST", overtimeBase, { ...overtimePayload, reason: "Late delivery" });
+  assert.equal(createdOvertime.status, "Approved");
+  const editPreview = await overtimeRequest("POST", `${overtimeBase}/preview`, { scheduleGuid, minutes: 240, replaceApprovalGuid: createdOvertime.approvalGuid });
+  const editedOvertime = await overtimeRequest("POST", overtimeBase, {
+    scheduleGuid,
+    minutes: 240,
+    reason: "Stocktake",
+    replaceApprovalGuid: createdOvertime.approvalGuid,
+    previewRevision: editPreview.previewRevision,
+  });
+  const readShift = async () => (await overtimeRequest("GET", `${overtimeBase}/shifts?storeCode=REV001&scheduleGuid=${scheduleGuid}`))[0];
+  let managedShift = await readShift();
+  assert.deepEqual(managedShift.overtimes.map((item: any) => item.minutes), [240], "修改是替换，不是再加一条");
+  assert.equal(managedShift.paidMinutes, 690);
+  await overtimeRequest("POST", `${overtimeBase}/revoke`, { approvalGuid: editedOvertime.approvalGuid });
+  managedShift = await readShift();
+  assert.deepEqual(managedShift.overtimes, []);
+  assert.equal(managedShift.paidMinutes, 450);
+
+  // 录入计入工时：预览 → 带版本保存 → 从待审消失；补工时批准后可以重新打开。
+  const attendanceBase = "/react/v1/attendance";
+  const noShowPath = `${attendanceBase}/approvals/review-approval-no-show/resolve`;
+  const workTime = { action: "SetWorkTime", clockInTime: "10:00", clockOutTime: "16:12" };
+  const resolvePreview = await overtimeRequest("POST", `${noShowPath}/preview`, workTime);
+  assert.deepEqual([resolvePreview.paidMinutesBefore, resolvePreview.paidMinutesAfter], [0, 330], "超出排班的时间不算");
+  await assert.rejects(() => overtimeRequest("POST", noShowPath, { ...workTime, previewRevision: resolvePreview.previewRevision }), /REASON_REQUIRED/);
+  await assert.rejects(() => overtimeRequest("POST", noShowPath, { ...workTime, reason: "Worked" }), /RESOLVE_PREVIEW_STALE/);
+  const resolvedNoShow = await overtimeRequest("POST", noShowPath, { ...workTime, reason: "Worked", previewRevision: resolvePreview.previewRevision });
+  assert.equal(resolvedNoShow.resolution, "WorkTimeEdited");
+  const pendingGuids = async () => (await overtimeRequest("GET", `${attendanceBase}/approvals/pending?storeCode=REV001`)).map((item: any) => item.approvalGuid);
+  assert.equal((await pendingGuids()).includes("review-approval-no-show"), false);
+  await overtimeRequest("POST", `${attendanceBase}/approvals/review-approval-makeup/approve`, {});
+  assert.equal((await pendingGuids()).includes("review-approval-makeup"), false);
+  assert.equal(await overtimeRequest("POST", `${attendanceBase}/managed/work-time/restore`, { approvalGuid: "review-approval-makeup" }), true);
+  assert.equal((await pendingGuids()).includes("review-approval-makeup"), true);
+  const [currentMakeup] = await overtimeRequest("GET", `${attendanceBase}/my/weekly-makeups`);
+  assert.equal(currentMakeup.status, "InProgress");
+  const latenessReport = await overtimeRequest("GET", `${attendanceBase}/my/lateness-records`);
+  assert.equal(latenessReport.weeks[0].isFrequentMinorLate, true);
 
   resetIosReviewAppRouteState(dataStore);
   const resetCart = await request("GET", "/react/v1/store-order/cart/REV001");

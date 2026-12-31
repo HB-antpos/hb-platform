@@ -74,6 +74,10 @@
         "name": "Auto restart after daily close",
         "desc": "Prompt after daily close and restart the terminal early in the morning"
       },
+      "autoHibernate": {
+        "name": "Overnight hibernate, morning wake-up",
+        "desc": "Between 2:00 and 5:00 am, when no cashier is signed in and no new version is available, the terminal hibernates and wakes up at 7:30 am. The PC must support timed wake-up; older POS versions ignore this setting"
+      },
       "zellerUnmatchedRefund": {
         "name": "Zeller unmatched refund",
         "desc": "Allow refunds that are not linked to the original transaction"
@@ -81,6 +85,10 @@
       "customerDisplayAdvertisements": {
         "name": "Customer display ads",
         "desc": "When off, the customer display shows only the cart and the register stops fetching ads; older POS versions ignore this setting"
+      },
+      "customerDisplayReceiptQr": {
+        "name": "Receipt QR on customer display",
+        "desc": "Adds a Show receipt QR button to the payment complete screen. The QR appears on the customer display only after the cashier taps it, so the customer can view and save the receipt on their phone; older POS versions ignore this setting"
       }
     },
     "readOnlyNote": "You have view-only access and cannot change settings.",

@@ -537,6 +537,15 @@ public sealed class InstallmentOperationService(
     {
         using var inFlight = EnterInFlightInstallment(request.InstallmentGuid);
         var operationGuid = request.OperationGuid == Guid.Empty ? request.InstallmentGuid : request.OperationGuid;
+        // 中文注释：付款页开分期时分期单 GUID 直接取自首付款 GUID，创建操作的 OperationGuid 与分期单 GUID 相同；
+        // 提货默认也用分期单 GUID 当操作号，CreateOrGet 会取回那条「创建」记录，被误判成身份不一致而永久锁定。
+        // 本地已有同号但不是提货的操作时，改用由分期单 GUID 稳定派生的提货专属操作号：重启后仍是同一个，幂等键不变。
+        var occupied = await repository.GetAsync(operationGuid, cancellationToken);
+        if (occupied is not null && occupied.Kind != LocalInstallmentOperationKind.Pickup)
+        {
+            operationGuid = DerivePickupOperationGuid(request.InstallmentGuid);
+        }
+
         request = request with
         {
             OperationGuid = operationGuid,
@@ -1694,7 +1703,32 @@ public sealed class InstallmentOperationService(
 
         try
         {
-            var authorization = await voucherTenderClient.RedeemAsync(request.Amount, session, request.Reference, cancellationToken);
+            PaymentAuthorizationResult authorization;
+            try
+            {
+                authorization = await voucherTenderClient.RedeemAsync(request.Amount, session, request.Reference, cancellationToken);
+            }
+            catch (Exception rejection) when (IsDefinitiveVoucherRejection(rejection))
+            {
+                // 中文注释：查券 404、锁券 400（余额不足 / 券已用 / 券号不存在）、设备范围 403 这类 4xx 是服务端明确拒绝，
+                // 此时没有创建任何预占。若仍按「结果未知」处理，服务端对礼券 claim 没有人工结案出口，
+                // 收银员输错一个券号就会把整张分期单永久锁死（任何设备都 BUSY）。
+                // 与银行拒绝同口径：落成 Failed 并把 claim 结为 Declined，让分期单可以重新发起续付。
+                LogOperationIssue(operation.OperationGuid, "repayment-voucher-redeem", "Declined", rejection);
+                var rejectionMessage = string.IsNullOrWhiteSpace(rejection.Message)
+                    ? InstallmentText.L("installment.text.4f337346", "礼券未获批准。")
+                    : rejection.Message;
+                await repository.TryTransitionAsync(
+                    operation.OperationGuid,
+                    [LocalInstallmentOperationState.TerminalSubmitting],
+                    LocalInstallmentOperationState.Failed,
+                    DateTimeOffset.UtcNow,
+                    failureMessage: rejectionMessage,
+                    cancellationToken: CancellationToken.None);
+                await TryResolveRepaymentClaimAsync(operation, InstallmentRepaymentClaimResolveOutcome.Declined, CancellationToken.None);
+                return TerminalReady.Failed(rejectionMessage);
+            }
+
             if (authorization.ResultUnknown)
             {
                 await repository.TryTransitionAsync(
@@ -1806,6 +1840,16 @@ public sealed class InstallmentOperationService(
             return TerminalReady.Unknown(InstallmentText.L("installment.text.f74a5270", "礼券预占结果未知，请勿重复操作。"));
         }
     }
+
+    /// <summary>
+    /// 礼券 API 返回 4xx 表示服务端明确拒绝、没有创建预占，可以安全地判为失败；
+    /// 超时（含 408）、5xx、网络中断、响应无法解析都可能已经锁券，必须保持「结果未知」。
+    /// 只用于 <c>RedeemAsync</c>（查券 + 锁券）：释放预占失败时预占可能仍在，不能套用这个判断。
+    /// </summary>
+    private static bool IsDefinitiveVoucherRejection(Exception exception) =>
+        exception is CatalogApiException { StatusCode: { } statusCode } &&
+        (int)statusCode is >= 400 and < 500 &&
+        statusCode != System.Net.HttpStatusCode.RequestTimeout;
 
     private async Task<TerminalReady> ApproveCardAsync(LocalInstallmentOperation operation, decimal amount, PosSessionState session, Func<PaymentAuthorizationResult, string> approvedRequestFactory, CancellationToken cancellationToken, bool beginRepaymentClaim = false, CardTerminalSettings? settingsSnapshot = null)
     {
@@ -2535,7 +2579,10 @@ public sealed class InstallmentOperationService(
                 new InstallmentRepaymentClaimCommitRequest(
                     request.Reference,
                     request.ReservationToken,
-                    request.CardTransactions),
+                    request.CardTransactions,
+                    // 中文注释：现金还款的实收 / 找零随提交带给服务端，只用于分期小票；旧操作记录里没有时为 null。
+                    request.CashTenderedAmount,
+                    request.CashChangeAmount),
                 cancellationToken);
             var response = committedClaim.Commit;
             if (committedClaim.Status != InstallmentRepaymentClaimStatus.Committed || response is null)
@@ -3460,6 +3507,14 @@ public sealed class InstallmentOperationService(
         details.CashierId, details.CashierName, details.CustomerName, details.CustomerPhone, details.CreatedAt, DateTimeOffset.UtcNow,
         details.TotalAmount, details.MinimumDownPayment, details.DownPaymentAmount, details.PaidAmount, details.BalanceAmount,
         details.Status, details.Lines, details.Payments, details.PickupInfo, details.Note, details.CancellationInfo);
+
+    /// <summary>由分期单 GUID 稳定派生提货专属操作号（SHA-256 取前 16 字节），同一分期单永远得到同一个值。</summary>
+    private static Guid DerivePickupOperationGuid(Guid installmentGuid)
+    {
+        var hash = System.Security.Cryptography.SHA256.HashData(
+            System.Text.Encoding.UTF8.GetBytes($"{installmentGuid:D}:pickup-operation"));
+        return new Guid(hash.AsSpan(0, 16));
+    }
 
     private static string EnsureIdempotencyKey(string? value, Guid scope) => string.IsNullOrWhiteSpace(value) ? $"{scope:D}:installment" : value.Trim();
     private static bool IsRefundApproved(LocalInstallmentRefundStep step) => step.State is LocalInstallmentRefundStepState.Approved or LocalInstallmentRefundStepState.Completed or LocalInstallmentRefundStepState.SupervisorConfirmedRefunded;

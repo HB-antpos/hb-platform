@@ -13,8 +13,8 @@ const STANDARD_WIDTH = 570;
 const STANDARD_HEIGHT = 400;
 const SMALL_WIDTH = 472;
 const SMALL_HEIGHT = 320;
-// 商品标签 EAN13 条码的横坐标：给左侧外面的首位数字留位置（原 5 会让首位被裁掉）；与 Swift / Kotlin 保持一致。
-const EAN13_BARCODE_X = 30;
+// 商品标签 EAN13 条码的横坐标：首位数字印在竖线左侧外面约 8 点处；14 让首位数字左缘与货号（x=5）对齐，又不会像 5 那样被裁掉（2026-11-23 对纸实测）。与 Swift / Kotlin 保持一致。
+const EAN13_BARCODE_X = 14;
 const WAREHOUSE_HEIGHT = 208;
 
 function command(lines: string[]) {
@@ -28,6 +28,11 @@ function cpclText(value: unknown, maxLength = 80) {
 
 function text(font: number, x: number, y: number, value: unknown, maxLength?: number) {
   return `TEXT ${font} 0 ${x} ${y} ${cpclText(value, maxLength) || " "}`;
+}
+
+/** 竖排文字：VTEXT 把文字逆时针转 90°，自下而上读；(x, y) 是文字起点（最下端），字符高度向右（+x）展开。 */
+function vtext(font: number, x: number, y: number, value: unknown) {
+  return `VTEXT ${font} 0 ${x} ${y} ${cpclText(value) || " "}`;
 }
 
 function line(x1: number, y1: number, x2: number, y2: number, width = 2) {
@@ -227,7 +232,7 @@ export function buildProductLabelCommand(payload: ProductLabelPrintPayload, prin
 
   if (barcodeValue) {
     lines.push("BARCODE-TEXT 7 0 5");
-    // EAN13 的首位数字印在条码左侧外面：x=5 会被挤出标签左边界裁掉，必须留出位置；Code128 无此问题。
+    // EAN13 的首位数字印在条码左侧外面：x=5 会被裁掉，取 14 让首位数字与货号左对齐；Code128 无此问题。
     const kind = barcodeKind(barcodeValue);
     addBarcode(lines, kind, kind === "EAN13" ? EAN13_BARCODE_X : 5, 145, barcodeValue, 30);
   }
@@ -368,7 +373,6 @@ export function buildDiscountLabelCommand(payload: ProductLabelPrintPayload, pri
     && Number(payload.retailPrice) > nowPrice
     && nowPrice >= 0;
   const wasText = `$${formatMoney(payload.retailPrice)}`;
-  const nowText = `$${formatMoney(nowPrice)}`;
   // CPCL 固定字体：font 0 为 8×9 点，font 7 为 12×24 点；非 ASCII 保守按双宽。
   const textWidth = (value: string, font: 0 | 7) => Array.from(value).reduce(
     (total, char) => total + ((char.codePointAt(0) ?? 0) > 127 ? 2 : 1) * (font === 0 ? 8 : 12),
@@ -386,24 +390,33 @@ export function buildDiscountLabelCommand(payload: ProductLabelPrintPayload, pri
   const baseWasWidth = small ? 76 : 96;
   const wasFont: 0 | 7 = textWidth(wasText, 7) <= baseWasWidth ? 7 : 0;
   const wasWidth = Math.max(baseWasWidth, textWidth(wasText, wasFont));
-  const nowX = hasWasPrice ? wasX + wasWidth + 10 : wasX;
-  const nowRight = width - 12;
-  const nowLabelWidth = textWidth("NOW", 7);
-  const nowAmountMaxWidth = nowRight - nowX - nowLabelWidth - 18;
-  const nowFont: 0 | 7 = textWidth(nowText, 7) <= nowAmountMaxWidth ? 7 : 0;
-  const nowBaseWidth = textWidth(nowText, nowFont);
-  if (nowBaseWidth > nowAmountMaxWidth) {
+  // 右下黑底：折扣率（如「25% OFF」）；右上大字：折后新价格。两块与旧版对调。
+  const boxX = hasWasPrice ? wasX + wasWidth + 10 : wasX;
+  const boxRight = width - 12;
+  const discountText = `${discountPercent(payload.discountRate)}%`;
+  const offGap = 8;
+  const offWidth = textWidth("OFF", 7);
+  // 折扣率优先 2 倍字；黑底放不下才退回 1 倍。
+  const discountMag = textWidth(discountText, 7) * 2 + offGap + offWidth <= boxRight - boxX - 12 ? 2 : 1;
+  const discountTextWidth = textWidth(discountText, 7) * discountMag;
+  const discountTextHeight = 24 * discountMag;
+  const boxHeight = discountTextHeight + 12;
+  const boxTop = 194 - boxHeight;
+  const discountGroupX = boxX + Math.max(6, Math.floor((boxRight - boxX - discountTextWidth - offGap - offWidth) / 2));
+  // 新价格按普通价签写法拆成「$」「整数」「.」「小数」：整数大字，其余半号并上对齐；放不下时整体降倍率。
+  const [priceInteger, priceDecimal] = formatMoney(nowPrice).split(".");
+  const headMaxWidth = width - 12 - 160;
+  const priceWidthAt = (bigMag: number, smallMag: number) =>
+    textWidth(priceInteger, 7) * bigMag + textWidth("$.", 7) * smallMag + textWidth(priceDecimal, 7) * smallMag;
+  let priceMag = 4;
+  while (priceMag > 1 && priceWidthAt(priceMag, Math.ceil(priceMag / 2)) > headMaxWidth) priceMag--;
+  const priceSmallMag = Math.ceil(priceMag / 2);
+  const priceWidth = priceWidthAt(priceMag, priceSmallMag);
+  if (priceWidth > headMaxWidth) {
     throw new Error("Discount label price is too long for its price area.");
   }
-  const nowScaleX = Math.min(2, Math.floor(nowAmountMaxWidth / nowBaseWidth));
-  const nowScaleY = nowFont === 7 ? nowScaleX : 2;
-  const nowPriceHeight = (nowFont === 7 ? 24 : 9) * nowScaleY;
-  const nowHeight = Math.max(24, nowPriceHeight) + 12;
-  const nowTop = 194 - nowHeight;
-  const discountText = String(discountPercent(payload.discountRate)).padStart(2, "0");
-  const discountWidth = textWidth(discountText, 7) * 4;
-  const discountX = width - 12 - discountWidth - 8 - 48;
-  const nameMaxWidth = Math.max(36, discountX - 15);
+  const priceX = width - 12 - priceWidth;
+  const nameMaxWidth = Math.max(36, priceX - 15);
   const nameChars = Array.from(cpclText(payload.productName));
   let firstLineLength = 0;
   while (firstLineLength < nameChars.length
@@ -425,9 +438,14 @@ export function buildDiscountLabelCommand(payload: ProductLabelPrintPayload, pri
     lines.push(`SETMAG ${scaleX} ${scaleY}`, text(font, x, y, value));
   };
   nameLines.forEach((value, index) => addText(7, 5, 5 + index * 30, value));
-  addText(7, discountX, 20, discountText, 4, 4);
-  addText(7, discountX + discountWidth + 8, 20, "%", 2, 2);
-  addText(7, discountX + discountWidth + 20, 92, "OFF");
+  // 右上新价格：整数在 y=20 起 24×倍率 高，小数点按整数底部对齐。
+  const priceSmallWidth = 12 * priceSmallMag;
+  const priceIntegerX = priceX + priceSmallWidth;
+  const priceDotX = priceIntegerX + textWidth(priceInteger, 7) * priceMag;
+  addText(7, priceX, 20, "$", priceSmallMag, priceSmallMag);
+  addText(7, priceIntegerX, 20, priceInteger, priceMag, priceMag);
+  addText(7, priceDotX, 20 + 24 * priceMag - 24 * priceSmallMag, ".", priceSmallMag, priceSmallMag);
+  addText(7, priceDotX + priceSmallWidth, 20, priceDecimal, priceSmallMag, priceSmallMag);
   addText(itemFont, infoX, 142, item, 1, itemFont === 0 ? 2 : 1);
   addText(0, infoX + 2, 174, formatDate(), 1, 2);
   lines.push(`INVERSE-LINE ${infoX} 172 ${infoX + 84} 172 22`);
@@ -438,10 +456,11 @@ export function buildDiscountLabelCommand(payload: ProductLabelPrintPayload, pri
     addText(wasFont, wasX, wasPriceY, wasText, 1, wasFont === 0 ? 2 : 1);
     lines.push(line(wasX, wasPriceY + wasPriceHeight / 2, wasX + textWidth(wasText, wasFont) - 1, wasPriceY + wasPriceHeight / 2, 2));
   }
-  addText(7, nowX + 6, nowTop + (nowHeight - 24) / 2, "NOW");
-  addText(nowFont, nowRight - 6 - nowBaseWidth * nowScaleX, nowTop + (nowHeight - nowPriceHeight) / 2, nowText, nowScaleX, nowScaleY);
-  // 在同一矩形内反显 NOW 和完整金额，右侧留 6 点空白。
-  lines.push(`INVERSE-LINE ${nowX} ${nowTop} ${nowRight} ${nowTop} ${nowHeight}`, "SETMAG 0 0");
+  addText(7, discountGroupX, boxTop + 6, discountText, discountMag, discountMag);
+  // 「OFF」小一号，底部与折扣率对齐。
+  addText(7, discountGroupX + discountTextWidth + offGap, boxTop + 6 + discountTextHeight - 24, "OFF");
+  // 在同一矩形内反显折扣率与 OFF。
+  lines.push(`INVERSE-LINE ${boxX} ${boxTop} ${boxRight} ${boxTop} ${boxHeight}`, "SETMAG 0 0");
   if (barcodeValue) lines.push(`BARCODE QR 10 130 M 2 U ${qrUnit}`, `MA,${barcodeValue}`, "ENDQR");
   lines.push("PRINT");
   return command(lines);
@@ -563,7 +582,10 @@ export interface PackLabelSpec {
   kind: "BOX" | "PLT";
   kindCaption: "CARTON" | "PALLET";
   number: string;
+  /** 第一行：FROM <发出地>。 */
   fromLine: string;
+  /** 路线：VIA <承运商> / DIRECT；本地存放和未指定为空。打在底部左侧（承运商名字较长，放在 FROM 行会被截断）。 */
+  routeLine: string;
   destinationName: string;
   statLine: string;
   /** 右下第一行：订货单号或运单号；可空。 */
@@ -578,18 +600,23 @@ export interface PackLabelSpec {
   toRule: boolean;
 }
 
-// CPCL 固定字体：font 0 为 8×9 点，font 7 为 12×24 点，SETMAG 按倍数放大；非 ASCII 保守按双宽。
-function packTextWidth(value: string, font: 0 | 7, scaleX = 1) {
+// 打包标签的文字只用 CPCL font 7：ASCII 12×24 点（SETMAG 按倍数放大），非 ASCII 保守按双宽。
+// 不用 font 0：设计时按 8×9 点排版，2026-11-23 TC26 + 蓝牙标签机首次真机打印实测它约 12 点宽、放大 1×2 后约 36 点高，
+// 结果 FROM 行压到 TO 行、右下两行按 8 点宽右对齐被裁出页边、行高超出底边压到托盘黑框线。font 7 的 12×24 已由同一张纸上的编号 / 去向大字验证。
+const PACK_CHAR_WIDTH = 12;
+const PACK_CHAR_HEIGHT = 24;
+
+function packTextWidth(value: string, scaleX = 1) {
   return Array.from(value).reduce(
-    (total, char) => total + ((char.codePointAt(0) ?? 0) > 127 ? 2 : 1) * (font === 0 ? 8 : 12) * scaleX,
+    (total, char) => total + ((char.codePointAt(0) ?? 0) > 127 ? 2 : 1) * PACK_CHAR_WIDTH * scaleX,
     0
   );
 }
 
 /** 超宽时直接截断（不换行），保证不压到二维码或标签边缘。 */
-function packFit(value: string, maxWidth: number, font: 0 | 7, scaleX = 1) {
+function packFit(value: string, maxWidth: number, scaleX = 1) {
   const chars = Array.from(value);
-  while (chars.length && packTextWidth(chars.join(""), font, scaleX) > maxWidth) chars.pop();
+  while (chars.length && packTextWidth(chars.join(""), scaleX) > maxWidth) chars.pop();
   return chars.join("").trimEnd();
 }
 
@@ -629,29 +656,43 @@ function buildPackLabelCommand(spec: PackLabelSpec, printType?: string | null) {
     // BARCODE-TEXT 会跨标签保持：显式关闭，避免继承上一张商品标签的可读数字。
     "BARCODE-TEXT OFF",
   ];
-  const addText = (font: 0 | 7, x: number, y: number, value: string, scaleX = 1, scaleY = 1) => {
-    if (value) lines.push(`SETMAG ${scaleX} ${scaleY}`, text(font, Math.round(x), Math.round(y), value));
+  const addText = (x: number, y: number, value: string, scaleX = 1, scaleY = 1) => {
+    if (value) lines.push(`SETMAG ${scaleX} ${scaleY}`, text(7, Math.round(x), Math.round(y), value));
   };
 
-  // 左侧类型条：先印黑字，最后整条反白成黑底白字。
-  const kindCenter = (frame + kindWidth) / 2;
-  addText(7, kindCenter - packTextWidth(spec.kind, 7) / 2, 64, spec.kind, 1, 2);
-  addText(0, kindCenter - packTextWidth(spec.kindCaption, 0) / 2, 120, spec.kindCaption, 1, 2);
+  // 左侧类型条：BOX / CARTON（托盘 PLT / PALLET）竖排，自下而上读——BOX 在下、CARTON 在上；先印黑字，最后整条反白成黑底白字。
+  // 竖排后文字长度沿条高方向展开（条高 208，远大于文字长度），不再受条宽 70（小标签 58）限制，CARTON 不会再超出黑条。
+  // 条宽可用部分在托盘粗框内要扣掉 frame；够宽（≥56）时大字放大 2 倍（横跨 48 点），否则 1 倍（横跨 24 点）。
+  const kindInner = kindWidth - frame;
+  const kindMag = kindInner >= 56 ? 2 : 1;
+  const kindLength = packTextWidth(spec.kind, kindMag);
+  const captionLength = packTextWidth(spec.kindCaption);
+  const kindGap = 14;
+  const stackTop = Math.round((height - (kindLength + kindGap + captionLength)) / 2);
+  const addVText = (x: number, y: number, value: string, mag: number) => {
+    lines.push(`SETMAG ${mag} ${mag}`, vtext(7, Math.round(x), Math.round(y), value));
+  };
+  addVText(
+    frame + (kindInner - PACK_CHAR_HEIGHT * kindMag) / 2,
+    stackTop + captionLength + kindGap + kindLength,
+    spec.kind,
+    kindMag
+  );
+  addVText(frame + (kindInner - PACK_CHAR_HEIGHT) / 2, stackTop + captionLength, spec.kindCaption, 1);
 
-  // 第一行：发出地（托盘带承运商 / DIRECT）。
-  addText(0, mainX, frame + 8, packFit(spec.fromLine, textMaxWidth, 0), 1, 2);
+  // 第一行：FROM <发出地>。24 点高，托盘从粗黑框内侧（frame+4）起也不会碰到第二行（y=34）。
+  addText(mainX, frame + 4, packFit(spec.fromLine, textMaxWidth));
 
   // 第二行：TO + 去向大字；放不下先缩一号，再截断。
   const toY = 34;
-  addText(7, mainX, toY + 20, "TO");
+  addText(mainX, toY + 20, "TO");
   const destinationX = mainX + 32;
   const destinationMaxWidth = textMaxWidth - 32;
-  const destinationScaleX = packTextWidth(spec.destinationName, 7, 2) <= destinationMaxWidth ? 2 : 1;
+  const destinationScaleX = packTextWidth(spec.destinationName, 2) <= destinationMaxWidth ? 2 : 1;
   addText(
-    7,
     destinationX,
     toY,
-    packFit(spec.destinationName, destinationMaxWidth, 7, destinationScaleX),
+    packFit(spec.destinationName, destinationMaxWidth, destinationScaleX),
     destinationScaleX,
     2
   );
@@ -660,40 +701,35 @@ function buildPackLabelCommand(spec: PackLabelSpec, printType?: string | null) {
     lines.push(`LINE ${destinationX} ${toY + 40} ${qrX - 12} ${toY + 40} 2`);
   }
 
-  // 第三行：编号前 8 位小字 + 流水尾号大字 + 数量。
+  // 第三行：编号前 8 位小字 + 流水尾号大字；数量放在二维码下沿以下（y≥120），可以一直排到右边缘，不用再和二维码抢宽度。
   const codeY = 86;
   const prefix = number.length > 8 ? number.slice(0, 8) : "";
   const tail = number.length > 8 ? number.slice(8) : number;
-  const tailX = mainX + (prefix ? packTextWidth(prefix, 7) + 8 : 0);
-  const tailScale = packTextWidth(tail, 7, 2) <= textMaxWidth - (tailX - mainX) ? 2 : 1;
-  addText(7, mainX, codeY + 22, prefix);
-  const fittedTail = packFit(tail, textMaxWidth - (tailX - mainX), 7, tailScale);
-  addText(7, tailX, tailScale === 2 ? codeY : codeY + 22, fittedTail, tailScale, tailScale);
-  const statX = tailX + packTextWidth(fittedTail, 7, tailScale) + 10;
-  addText(0, statX, codeY + 26, packFit(spec.statLine, qrX - 8 - statX, 0), 1, 2);
+  const tailX = mainX + (prefix ? packTextWidth(prefix) + 8 : 0);
+  const tailScale = packTextWidth(tail, 2) <= textMaxWidth - (tailX - mainX) ? 2 : 1;
+  addText(mainX, codeY + 22, prefix);
+  const fittedTail = packFit(tail, textMaxWidth - (tailX - mainX), tailScale);
+  addText(tailX, tailScale === 2 ? codeY : codeY + 22, fittedTail, tailScale, tailScale);
+  const statX = tailX + packTextWidth(fittedTail, tailScale) + 10;
+  addText(statX, 120, packFit(spec.statLine, rightEdge - statX));
 
-  // 底部：Code128 给扫码枪；右下两行（订货单号 / 运单号，时间与操作人）右对齐。
-  const barcodeY = 144;
-  const barcodeHeight = 46;
-  // Code128-B 估宽：(字符数 + 起始 + 校验) × 11 + 终止 13 模块。
-  const barcodeModules = (number.length + 2) * 11 + 13;
-  const sheetWidth = spec.sheetText ? packTextWidth(spec.sheetText, 7) + 8 : 0;
-  const metaWidthFor = (unit: number) => rightEdge - (mainX + barcodeModules * unit + 10);
-  // 右侧至少放得下时间（加托盘张数）才用 2 点窄条，否则退到 1 点，文字优先不被条码压住。
-  const barcodeUnit = metaWidthFor(2) - sheetWidth >= packTextWidth("00 XXX 00:00", 0) ? 2 : 1;
-  const metaWidth = metaWidthFor(barcodeUnit);
-  lines.push(`BARCODE 128 ${barcodeUnit} 1 ${barcodeHeight} ${mainX} ${barcodeY} ${number}`);
-  const referenceLine = packFit(spec.referenceLine, metaWidth, 0);
-  addText(0, rightEdge - packTextWidth(referenceLine, 0), barcodeY + 4, referenceLine, 1, 2);
+  // 底部：右下两行（订货单号 / 运单号，时间与操作人）右对齐，各 24 点高，最低到 y=196（托盘黑框内侧 202）。
+  // 箱 / 托盘标签不再印一维码，二维码是唯一的码，所以底部整行宽度都归文字用（只需给左边的文字栏让出 10 点间距）。
+  const referenceY = 148;
+  const timeY = 172;
+  const sheetWidth = spec.sheetText ? packTextWidth(spec.sheetText) + 8 : 0;
+  const metaWidth = rightEdge - (mainX + 10);
+  const referenceLine = packFit(spec.referenceLine, metaWidth);
+  addText(rightEdge - packTextWidth(referenceLine), referenceY, referenceLine);
+  // 路线（VIA <承运商> / DIRECT）：和订货单号 / 运单号同一行、靠左；一维码去掉后这里是空的，承运商名字不用再被 FROM 行截断。
+  // 可用宽度 = 订货单号 / 运单号左边留 12 点；放不下才截断。
+  const routeMaxWidth = (referenceLine ? rightEdge - packTextWidth(referenceLine) - 12 : rightEdge) - mainX;
+  addText(mainX, referenceY, packFit(spec.routeLine, routeMaxWidth));
   // 小标签的托盘右下只打时间，不打操作人（宽度不够）。
   const withOperator = Boolean(spec.operatorName) && !(small && spec.framed);
-  const timeLine = packFit(
-    withOperator ? `${spec.printedAt} ${spec.operatorName}` : spec.printedAt,
-    metaWidth - sheetWidth,
-    0
-  );
-  addText(0, rightEdge - sheetWidth - packTextWidth(timeLine, 0), barcodeY + 28, timeLine, 1, 2);
-  addText(7, rightEdge - packTextWidth(spec.sheetText, 7), barcodeY + 23, spec.sheetText);
+  const timeLine = packFit(withOperator ? `${spec.printedAt} ${spec.operatorName}` : spec.printedAt, metaWidth - sheetWidth);
+  addText(rightEdge - sheetWidth - packTextWidth(timeLine), timeY, timeLine);
+  addText(rightEdge - packTextWidth(spec.sheetText), timeY, spec.sheetText);
 
   lines.push(`BARCODE QR ${qrX} ${qrY} M 2 U ${qrUnit}`, `MA,${number}`, "ENDQR");
   if (spec.framed) {
@@ -720,8 +756,9 @@ function packToText(destinationType: number, destinationName: string | null | un
 }
 
 /**
- * FROM 一行：FROM <发出地>；有运输公司时加 " - VIA <公司>"；要发出（其他分店 / 总仓）且没有运输公司时加 " - DIRECT"；
- * 本地存放和未指定不加。
+ * FROM 行 + 路线行：FROM <发出地>；要发出（其他分店 / 总仓）时路线行为 VIA <公司>（有运输公司）或 DIRECT（没有）；
+ * 本地存放和未指定没有路线行。路线单独成行，因为发出地 + 承运商（如 FROM HB WAREHOUSE - VIA BORDER EXPRESS）
+ * 按 12 点字宽放不进 FROM 行，会把承运商名字截掉。
  */
 function packFromText(
   destinationType: number,
@@ -731,8 +768,10 @@ function packFromText(
   const origin = packUpper(originName) || "--";
   const carrier = packUpper(carrierName);
   const shippable = PACK_DESTINATION_SHIPPABLE.includes(destinationType);
-  if (!shippable) return `FROM ${origin}`;
-  return carrier ? `FROM ${origin} - VIA ${carrier}` : `FROM ${origin} - DIRECT`;
+  return {
+    fromLine: `FROM ${origin}`,
+    routeLine: !shippable ? "" : carrier ? `VIA ${carrier}` : "DIRECT",
+  };
 }
 
 /** 箱标签的版面内容（打印与弹层预览共用，保证所见即所得）。 */
@@ -742,7 +781,7 @@ export function buildPackCartonLabelSpec(payload: PackCartonLabelPrintPayload): 
     kind: "BOX",
     kindCaption: "CARTON",
     number: payload.cartonNo,
-    fromLine: packFromText(payload.destinationType, payload.originName, payload.carrierName),
+    ...packFromText(payload.destinationType, payload.originName, payload.carrierName),
     destinationName: packToText(payload.destinationType, payload.destinationName),
     statLine: `${packCount(payload.skuCount)} SKU - ${packCount(payload.pieceCount)} PCS`,
     referenceLine: orderNo ? `ORDER ${orderNo}` : "",
@@ -763,7 +802,7 @@ export function packBlankSheetText(index: number, total: number) {
 }
 
 /**
- * 空箱标（批量预打印）的版面内容：条码 / 二维码仍是箱号；不印 SKU / PCS；没有去向时 TO 后留横线；
+ * 空箱标（批量预打印）的版面内容：二维码仍是箱号；不印 SKU / PCS；没有去向时 TO 后留横线；
  * 右下第一行印 LABEL i / n，第二行是日期时间与操作人；有去向则照印去向（FROM 行的 VIA / DIRECT 规则不变）。
  */
 export function buildPackBlankCartonLabelSpec(payload: PackCartonLabelPrintPayload): PackLabelSpec {
@@ -789,7 +828,7 @@ export function buildPackPalletLabelSpec(payload: PackPalletLabelPrintPayload): 
     kind: "PLT",
     kindCaption: "PALLET",
     number: payload.palletNo,
-    fromLine: packFromText(payload.destinationType, payload.originName, payload.carrierName),
+    ...packFromText(payload.destinationType, payload.originName, payload.carrierName),
     destinationName: packToText(payload.destinationType, payload.destinationName),
     statLine: `${packCount(payload.cartonCount)} CTN - ${packCount(payload.pieceCount)} PCS`,
     referenceLine: consignmentNo ? `CN ${consignmentNo}` : orderNo ? `ORDER ${orderNo}` : "",
@@ -801,7 +840,7 @@ export function buildPackPalletLabelSpec(payload: PackPalletLabelPrintPayload): 
   };
 }
 
-/** 箱标签：左侧 BOX 黑条，FROM / TO / 编号 + N SKU - M PCS，右上二维码、底部 Code128（内容都是完整箱号）。 */
+/** 箱标签：左侧黑条竖排 BOX / CARTON，FROM / TO / 编号 + N SKU - M PCS，右上二维码（内容是完整箱号；不再印一维码）。 */
 export function buildPackCartonLabelCommand(payload: PackCartonLabelPrintPayload, printType?: string | null) {
   // 带 blankLabel 的是预打印空箱标，其余照旧（内容标）。
   return buildPackLabelCommand(payload.blankLabel ? buildPackBlankCartonLabelSpec(payload) : buildPackCartonLabelSpec(payload), printType);

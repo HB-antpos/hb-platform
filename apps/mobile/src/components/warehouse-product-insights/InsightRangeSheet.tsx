@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
 import { ScrollView, StyleSheet, View } from "react-native";
-import { Button, Icon, Text, TextInput } from "react-native-paper";
+import { Button, Icon, Text } from "react-native-paper";
+import { DateRangeWheelInline } from "@/components/ui/date-wheel/DateWheelInline";
+import { DEFAULT_WHEEL_MIN_DATE, getWheelToday } from "@/components/ui/date-wheel/wheel-date";
 import {
   WAREHOUSE_INSIGHT_MAX_RANGE_DAYS,
   WAREHOUSE_INSIGHT_RANGE_PRESETS,
@@ -20,7 +22,7 @@ export interface InsightRangeSheetProps {
   onApply: (range: WarehouseInsightRange) => void;
 }
 
-/** 区间选择：预设 chips + 手输日期，400 天上限以可见余量和一键收敛呈现。 */
+/** 区间选择：预设 chips + 年月日滚轮选起止日期（不弹键盘），400 天上限以可见余量和一键收敛呈现。 */
 export function InsightRangeSheet({
   visible,
   range,
@@ -82,29 +84,20 @@ export function InsightRangeSheet({
             );
           })}
         </View>
-        <View style={styles.inputs}>
-          <TextInput
-            mode="outlined"
-            dense
-            label={t("rangeSheet.startDate")}
-            value={startDate}
-            onChangeText={setStartDate}
-            placeholder="YYYY-MM-DD"
-            keyboardType="numbers-and-punctuation"
-            error={overflow || validation.reason === "order"}
-            style={styles.input}
-          />
-          <TextInput
-            mode="outlined"
-            dense
-            label={t("rangeSheet.endDate")}
-            value={endDate}
-            onChangeText={setEndDate}
-            placeholder="YYYY-MM-DD"
-            keyboardType="numbers-and-punctuation"
-            style={styles.input}
-          />
-        </View>
+        {/* 点开始 / 结束日期在下方展开年月日滚轮；可选 2020-01-01 到今天，开始晚于结束时另一头跟到同一天。 */}
+        <DateRangeWheelInline
+          startDate={startDate}
+          endDate={endDate}
+          startLabel={t("rangeSheet.startDate")}
+          endLabel={t("rangeSheet.endDate")}
+          minDate={DEFAULT_WHEEL_MIN_DATE}
+          maxDate={getWheelToday()}
+          error={overflow || validation.reason === "order"}
+          onChange={(next) => {
+            setStartDate(next.startDate);
+            setEndDate(next.endDate);
+          }}
+        />
         <View>
           <View style={styles.usageRow}>
             <Text style={[styles.usageText, overflow ? styles.usageDanger : null]}>
@@ -206,8 +199,6 @@ const styles = StyleSheet.create({
     overflow: "hidden",
   },
   presetSelected: { backgroundColor: HB_COLORS.brand, color: HB_COLORS.white },
-  inputs: { flexDirection: "row", gap: HB_SPACING.xs },
-  input: { flex: 1, minWidth: 0, backgroundColor: HB_COLORS.white },
   usageRow: { flexDirection: "row", justifyContent: "space-between" },
   usageText: { fontSize: 12, color: HB_COLORS.textSecondary },
   usageDanger: { color: HB_COLORS.danger, fontWeight: "700" },

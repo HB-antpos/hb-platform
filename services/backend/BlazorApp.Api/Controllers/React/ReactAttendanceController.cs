@@ -97,6 +97,14 @@ namespace BlazorApp.Api.Controllers.React
             [FromQuery] string? storeCode = null
         ) => Ok(await _service.GetMyWeekAsync(weekStartDate, storeCode));
 
+        // 员工查看自己关联分店的整周排班（只读，只含姓名与班次时间）；权限同 my/week，不需要店长权限。
+        [HttpGet("my/store-week")]
+        [Authorize(Policy = Permissions.Attendance.Schedule.ViewSelf)]
+        public async Task<IActionResult> GetMyStoreWeek(
+            [FromQuery] DateTime? weekStartDate = null,
+            [FromQuery] string? storeCode = null
+        ) => Ok(await _service.GetMyStoreWeekAsync(weekStartDate, storeCode));
+
         [HttpGet("my/availability")]
         [Authorize(Policy = Permissions.Attendance.Availability.SubmitSelf)]
         public async Task<IActionResult> GetMyAvailability(
@@ -166,6 +174,69 @@ namespace BlazorApp.Api.Controllers.React
         public async Task<IActionResult> CreateManagedPunchAdjustment(
             [FromBody] CreateManagedAttendancePunchAdjustmentDto request
         ) => Ok(await _service.CreateManagedPunchAdjustmentAsync(request));
+
+        // 店长 / Admin 为「当天没有任何打卡」的员工补录整天工时：预览 → 保存 → 撤销（权限同代员工补卡）。
+        [HttpPost("managed/manual-entries/preview")]
+        [Authorize(Policy = Permissions.Attendance.Punch.AdjustManagedStore)]
+        public async Task<IActionResult> PreviewManagedManualEntry(
+            [FromBody] CreateAttendanceManualEntryDto request
+        ) => Ok(await _service.PreviewManagedManualEntryAsync(request));
+
+        [HttpPost("managed/manual-entries")]
+        [Authorize(Policy = Permissions.Attendance.Punch.AdjustManagedStore)]
+        public async Task<IActionResult> CreateManagedManualEntry(
+            [FromBody] CreateAttendanceManualEntryDto request
+        ) => Ok(await _service.CreateManagedManualEntryAsync(request));
+
+        [HttpPost("managed/manual-entries/revoke")]
+        [Authorize(Policy = Permissions.Attendance.Punch.AdjustManagedStore)]
+        public async Task<IActionResult> RevokeManagedManualEntry(
+            [FromBody] RevokeAttendanceManualEntryDto request
+        ) => Ok(await _service.RevokeManagedManualEntryAsync(request));
+
+        // 补录带薪假：与补录工时同一个入口、同一个权限（修改打卡）；直接生效，不走审批。
+        [HttpPost("managed/manual-leaves/preview")]
+        [Authorize(Policy = Permissions.Attendance.Punch.AdjustManagedStore)]
+        public async Task<IActionResult> PreviewManagedManualLeave(
+            [FromBody] CreateAttendanceManualLeaveDto request
+        ) => Ok(await _service.PreviewManagedManualLeaveAsync(request));
+
+        [HttpPost("managed/manual-leaves")]
+        [Authorize(Policy = Permissions.Attendance.Punch.AdjustManagedStore)]
+        public async Task<IActionResult> CreateManagedManualLeave(
+            [FromBody] CreateAttendanceManualLeaveDto request
+        ) => Ok(await _service.CreateManagedManualLeaveAsync(request));
+
+        [HttpPost("managed/manual-leaves/revoke")]
+        [Authorize(Policy = Permissions.Attendance.Punch.AdjustManagedStore)]
+        public async Task<IActionResult> RevokeManagedManualLeave(
+            [FromBody] RevokeAttendanceManualLeaveDto request
+        ) => Ok(await _service.RevokeManagedManualLeaveAsync(request));
+
+        // 加班由店长主动创建，保存即生效；权限与审核考勤相同。
+        [HttpGet("managed/overtime/shifts")]
+        [Authorize(Policy = Permissions.Attendance.Approval.ReviewManagedStore)]
+        public async Task<IActionResult> GetManagedOvertimeShifts(
+            [FromQuery] AttendanceOvertimeShiftQueryDto query
+        ) => Ok(await _service.GetManagedOvertimeShiftsAsync(query));
+
+        [HttpPost("managed/overtime/preview")]
+        [Authorize(Policy = Permissions.Attendance.Approval.ReviewManagedStore)]
+        public async Task<IActionResult> PreviewManagedOvertime(
+            [FromBody] SaveAttendanceManagerOvertimeDto request
+        ) => Ok(await _service.PreviewManagedOvertimeAsync(request));
+
+        [HttpPost("managed/overtime")]
+        [Authorize(Policy = Permissions.Attendance.Approval.ReviewManagedStore)]
+        public async Task<IActionResult> SaveManagedOvertime(
+            [FromBody] SaveAttendanceManagerOvertimeDto request
+        ) => Ok(await _service.SaveManagedOvertimeAsync(request));
+
+        [HttpPost("managed/overtime/revoke")]
+        [Authorize(Policy = Permissions.Attendance.Approval.ReviewManagedStore)]
+        public async Task<IActionResult> RevokeManagedOvertime(
+            [FromBody] RevokeAttendanceManagerOvertimeDto request
+        ) => Ok(await _service.RevokeManagedOvertimeAsync(request));
 
         [HttpPost("qr/resolve")]
         [Authorize(Policy = Permissions.Attendance.Punch.Self)]
@@ -247,6 +318,12 @@ namespace BlazorApp.Api.Controllers.React
         public async Task<IActionResult> GetPunches([FromQuery] AttendancePunchQueryDto query) =>
             Ok(await _service.GetPunchesAsync(query));
 
+        // 打卡位置异常报告只给管理员：复用「查看全部考勤管理」，管理员自动拥有，店长没有。
+        [HttpGet("location-anomalies")]
+        [Authorize(Policy = Permissions.Attendance.Admin.View)]
+        public async Task<IActionResult> GetLocationAnomalies([FromQuery] AttendanceLocationAnomalyQueryDto query) =>
+            Ok(await _service.GetLocationAnomaliesAsync(query));
+
         [HttpGet("approvals")]
         [Authorize(Policy = Permissions.Attendance.Approval.ViewManagedStore)]
         public async Task<IActionResult> GetApprovals([FromQuery] AttendanceApprovalQueryDto query) =>
@@ -270,6 +347,46 @@ namespace BlazorApp.Api.Controllers.React
             string approvalGuid,
             [FromBody] ReviewAttendanceApprovalDto request
         ) => Ok(await _service.RejectAsync(approvalGuid, request));
+
+        // 审核时修改计入工时 / 转病假：接口要审核权限，服务层再查「修改打卡」权限。
+        [HttpPost("approvals/{approvalGuid}/resolve/preview")]
+        [Authorize(Policy = Permissions.Attendance.Approval.ReviewManagedStore)]
+        public async Task<IActionResult> PreviewApprovalResolution(
+            string approvalGuid,
+            [FromBody] ResolveAttendanceApprovalDto request
+        ) => Ok(await _service.PreviewApprovalResolutionAsync(approvalGuid, request));
+
+        [HttpPost("approvals/{approvalGuid}/resolve")]
+        [Authorize(Policy = Permissions.Attendance.Approval.ReviewManagedStore)]
+        public async Task<IActionResult> ResolveApproval(
+            string approvalGuid,
+            [FromBody] ResolveAttendanceApprovalDto request
+        ) => Ok(await _service.ResolveApprovalAsync(approvalGuid, request));
+
+        [HttpPost("managed/work-time/restore")]
+        [Authorize(Policy = Permissions.Attendance.Approval.ReviewManagedStore)]
+        public async Task<IActionResult> RestoreManagedWorkTime([FromBody] RestoreAttendanceWorkTimeDto request) =>
+            Ok(await _service.RestoreManagedWorkTimeAsync(request));
+
+        [HttpGet("managed/lateness-records")]
+        [Authorize(Policy = Permissions.Attendance.Punch.ViewManagedStore)]
+        public async Task<IActionResult> GetManagedLatenessRecords([FromQuery] AttendanceLatenessQueryDto query) =>
+            Ok(await _service.GetManagedLatenessRecordsAsync(query));
+
+        [HttpGet("my/lateness-records")]
+        [Authorize(Policy = Permissions.Attendance.Punch.Self)]
+        public async Task<IActionResult> GetMyLatenessRecords([FromQuery] AttendanceLatenessQueryDto query) =>
+            Ok(await _service.GetMyLatenessRecordsAsync(query));
+
+        [HttpGet("managed/weekly-makeups")]
+        [Authorize(Policy = Permissions.Attendance.Punch.ViewManagedStore)]
+        public async Task<IActionResult> GetManagedWeeklyMakeups([FromQuery] AttendanceWeeklyMakeupQueryDto query) =>
+            Ok(await _service.GetManagedWeeklyMakeupsAsync(query));
+
+        [HttpGet("my/weekly-makeups")]
+        [Authorize(Policy = Permissions.Attendance.Punch.Self)]
+        public async Task<IActionResult> GetMyWeeklyMakeups([FromQuery] AttendanceWeeklyMakeupQueryDto query) =>
+            Ok(await _service.GetMyWeeklyMakeupsAsync(query));
 
         [HttpGet("holidays")]
         [Authorize(Policy = Permissions.Attendance.Holiday.ViewStore)]
@@ -314,6 +431,36 @@ namespace BlazorApp.Api.Controllers.React
         public async Task<IActionResult> UpdateSettings([FromBody] UpdateAttendanceSettingsDto request) =>
             Ok(await _service.UpdateSettingsAsync(request));
 
+        // 迟到 / 早退 / 早到 / 晚走规则：看得到排班的店长可以查看（服务层只返回自己管理的分店），修改由服务层限定 Admin。
+        [HttpGet("settings/timing-rules")]
+        [Authorize(Policy = Permissions.Attendance.Schedule.ViewStore)]
+        public async Task<IActionResult> GetTimingRules() => Ok(await _service.GetTimingRulesAsync());
+
+        [HttpPut("settings/timing-rules")]
+        [Authorize(Policy = Permissions.Attendance.Settings.Edit)]
+        public async Task<IActionResult> SaveTimingRule([FromBody] SaveAttendanceTimingRuleDto request) =>
+            Ok(await _service.SaveTimingRuleAsync(request));
+
+        [HttpPost("settings/timing-rules/restore-default")]
+        [Authorize(Policy = Permissions.Attendance.Settings.Edit)]
+        public async Task<IActionResult> RestoreTimingRuleDefault([FromBody] RestoreAttendanceTimingRuleDto request) =>
+            Ok(await _service.RestoreTimingRuleDefaultAsync(request));
+
+        [HttpDelete("settings/timing-rules/{ruleGuid}")]
+        [Authorize(Policy = Permissions.Attendance.Settings.Edit)]
+        public async Task<IActionResult> CancelScheduledTimingRule(string ruleGuid) =>
+            Ok(await _service.CancelScheduledTimingRuleAsync(ruleGuid));
+
+        // 分店审核起算日：能看审核列表的人可以查看（服务层只返回自己管理的分店），修改由服务层限定 Admin。
+        [HttpGet("settings/review-starts")]
+        [Authorize(Policy = Permissions.Attendance.Approval.ViewManagedStore)]
+        public async Task<IActionResult> GetReviewStarts() => Ok(await _service.GetReviewStartsAsync());
+
+        [HttpPut("settings/review-starts")]
+        [Authorize(Policy = Permissions.Attendance.Settings.Edit)]
+        public async Task<IActionResult> SaveReviewStart([FromBody] SaveAttendanceReviewStartDto request) =>
+            Ok(await _service.SaveReviewStartAsync(request));
+
         // ---- 工时统计与工资（规格第 2 节）；工资三项权限默认谁都没有，Edit / Unlock 不隐含 View ----
 
         [HttpGet("payroll/hours")]
@@ -325,6 +472,12 @@ namespace BlazorApp.Api.Controllers.React
         [Authorize(Policy = Permissions.Attendance.Payroll.View)]
         public async Task<IActionResult> GetPayrollPay([FromQuery] AttendancePayrollQueryDto query) =>
             Ok(await _service.GetPayrollPayAsync(query));
+
+        // 分店侧栏的「🔒 / 未锁」：与工时页同一权限（看得到工时页就看得到锁定状态）
+        [HttpGet("payroll/period-statuses")]
+        [Authorize(Policy = Permissions.Attendance.Punch.ViewManagedStore)]
+        public async Task<IActionResult> GetPayPeriodStatuses([FromQuery] AttendancePayPeriodStatusQueryDto query) =>
+            Ok(await _service.GetPayPeriodStatusesAsync(query));
 
         [HttpGet("payroll/rates")]
         [Authorize(Policy = Permissions.Attendance.Payroll.View)]
@@ -345,6 +498,12 @@ namespace BlazorApp.Api.Controllers.React
         [Authorize(Policy = Permissions.Attendance.Payroll.Edit)]
         public async Task<IActionResult> UpsertPayPeriodNote([FromBody] UpsertAttendancePayPeriodNoteDto request) =>
             Ok(await _service.UpsertPayPeriodNoteAsync(request));
+
+        /// <summary>手填 / 清除某人某期「公假」「带薪假」的现金金额（覆盖该档系统值）；权限与备注、年假核定一致。</summary>
+        [HttpPut("payroll/periods/cash-overrides")]
+        [Authorize(Policy = Permissions.Attendance.Payroll.Edit)]
+        public async Task<IActionResult> UpsertPayPeriodCashOverride([FromBody] UpsertAttendancePayPeriodCashOverrideDto request) =>
+            Ok(await _service.UpsertPayPeriodCashOverrideAsync(request));
 
         [HttpPut("payroll/periods/leave-approvals")]
         [Authorize(Policy = Permissions.Attendance.Payroll.Edit)]

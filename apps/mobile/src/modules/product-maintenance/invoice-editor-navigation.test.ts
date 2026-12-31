@@ -175,7 +175,8 @@ async function run() {
     auth.expireSession();
     const action = { type: "REPLACE", payload: { name: "(auth)/login" } };
     await auth.remove(action);
-    assert.deepEqual(auth.dispatched, [action], "登录失效应重放真实重定向，不跳回发票");
+    // 重放时显式带上 source（原值 undefined）：SDK 58 会给没写 source 的动作补上本页 key，发往外层栈的动作就会落空。
+    assert.deepEqual(auth.dispatched, [{ ...action, source: undefined }], "登录失效应重放真实重定向，不跳回发票");
     assert.equal(auth.destinations.length, 0);
   } finally { await auth.unmount(); }
 
@@ -185,7 +186,7 @@ async function run() {
     await differentDestination.remove(action);
     assert.equal(differentDestination.current.discardReturnVisible, true);
     await React.act(() => differentDestination.current.handleDiscardInvoiceExit());
-    assert.deepEqual(differentDestination.dispatched, [action], "明确跳转其他页面时保留原目标");
+    assert.deepEqual(differentDestination.dispatched, [{ ...action, source: undefined }], "明确跳转其他页面时保留原目标");
   } finally { await differentDestination.unmount(); }
   const ordinary = await mount({ hasContext: false, dirty: true });
   try {

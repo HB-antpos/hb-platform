@@ -41,6 +41,49 @@ async function run() {
     assert.equal(session.getStates().size, 0, "dispose 后清空全部状态引用");
   }
 
+  // ───────── 名单参考照片槽位：读到图进入状态；读取函数返回 null（没有参考照片）时槽位移除，不当失败 ─────────
+  {
+    const changes: CaptureImageStates[] = [];
+    const session = createCaptureImageSession({
+      fetchers: {
+        face: null,
+        scene: null,
+        hit: async () => "data:image/jpeg;base64,HIT",
+        reference: async () => "data:image/jpeg;base64,REF",
+      },
+      onChange: (states) => changes.push(states),
+    });
+    await session.start();
+    assert.deepEqual(session.getStates().get("reference"), { status: "loaded", uri: "data:image/jpeg;base64,REF" });
+    assert.deepEqual(session.getStates().get("hit"), { status: "loaded", uri: "data:image/jpeg;base64,HIT" });
+    session.dispose();
+    assert.equal(session.getStates().size, 0, "dispose 后参考照片同样清空");
+  }
+  {
+    const changes: CaptureImageStates[] = [];
+    const session = createCaptureImageSession({
+      fetchers: { face: null, scene: null, reference: async () => null },
+      onChange: (states) => changes.push(states),
+    });
+    await session.start();
+    assert.equal(session.getStates().has("reference"), false, "确认没有参考照片：槽位移除，页面不显示");
+    assert.equal(changes.at(-1)?.has("reference"), false, "移除也要通知页面");
+    session.dispose();
+  }
+  {
+    const gate = deferred<string | null>();
+    const changes: CaptureImageStates[] = [];
+    const session = createCaptureImageSession({
+      fetchers: { face: null, scene: null, reference: () => gate.promise },
+      onChange: (states) => changes.push(states),
+    });
+    const started = session.start();
+    session.dispose();
+    gate.resolve("data:image/jpeg;base64,LATE");
+    await started;
+    assert.equal(changes.some((states) => states.get("reference")?.status === "loaded"), false, "关闭后迟到的参考照片直接丢弃");
+  }
+
   // ───────── 没有编号的槽位不请求、不出现在状态里 ─────────
   {
     const calls: string[] = [];

@@ -49,10 +49,11 @@ assert.match(
   /const scannerInputBlocked = isProductQueryBusy\(\);/,
   "scannerInputBlocked 必须来自 isProductQueryBusy",
 );
+// 忙时不交付扫码由 paused 承担；enabled 只在弹层 / 保存等要让出焦点时拆掉原生监听（查询在途保持监听，防连扫丢前半段）。
 assert.match(
   productQuerySource,
-  /enabled:\s*isFocused && !scannerInputBlocked,/,
-  "HID 扫码器必须在 scannerInputBlocked 时禁用",
+  /enabled:\s*isFocused && !isProductQueryBusy\(\{ ignoreLookupInFlight: true \}\),\s*paused:\s*scannerInputBlocked,/,
+  "HID 扫码器必须在 scannerInputBlocked 时暂停交付，弹层 / 保存等忙碌时停用",
 );
 assert.match(
   productQuerySource,

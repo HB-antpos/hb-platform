@@ -2,6 +2,7 @@ import type { PagedResult } from './api'
 import type {
   AttendanceApprovalLeaveDetailDto,
   AttendanceApprovalPublicHolidayDto,
+  AttendanceWorkTimeTraceDto,
 } from './attendancePayroll'
 
 export type AttendanceScheduleStatus = 'Draft' | 'Active' | 'Cancelled'
@@ -16,7 +17,7 @@ export type AttendancePunchStatus =
   | 'PendingApproval'
   | 'Approved'
   | 'Rejected'
-export type AttendanceApprovalSourceType = 'Punch' | 'Leave' | 'PunchAdjustment' | 'Overtime' | 'MissingClockOut' | 'MealBreak' | 'PublicHolidayPay'
+export type AttendanceApprovalSourceType = 'Punch' | 'Leave' | 'PunchAdjustment' | 'Overtime' | 'MissingClockOut' | 'MealBreak' | 'PublicHolidayPay' | 'NoShow' | 'WeeklyMakeup'
 export type AttendanceReviewStatus = 'Pending' | 'Approved' | 'Rejected' | 'Cancelled'
 export type AttendanceScheduleState = 'NotStarted' | 'InProgress' | 'Completed' | 'MissingClockOut' | string
 export type AttendanceSegmentStatus = 'NotStarted' | 'Open' | 'Completed' | 'MissingClockOut' | string
@@ -81,6 +82,8 @@ export interface AttendanceScheduleDto {
   lateOvertimeMinutes?: number
   candidateOvertimeMinutes?: number
   approvedOvertimeMinutes?: number
+  /** 打卡落在排班时段外的分钟（早到 + 晚走），不计薪；旧后端不返回。 */
+  outsideScheduleMinutes?: number
   overtimeApprovalStatus?: AttendanceOvertimeApprovalStatus
   lateMinutes?: number
   earlyLeaveMinutes?: number
@@ -98,6 +101,35 @@ export interface AttendanceScheduleDto {
   pendingMealAddBackMinutes?: number
   /** 计薪工时 = 已闭合班段工时 − 用餐扣除 + 已批准加回；workedMinutes 含义不变。 */
   paidMinutes?: number
+  /** 工资口径计薪分钟（与工时统计 / 工资表同算法）：排班内工时 + 已批加班 − 用餐扣除 + 已批加回；旧后端不返回。 */
+  payrollPaidMinutes?: number
+  /** 批准补工时后加在这一天的分钟，已含在 payrollPaidMinutes 里。 */
+  makeupMinutes?: number
+  /** 原始打卡、店长改过的计入工时；没有打卡也没有改动时为空。 */
+  workTime?: AttendanceWorkTimeTraceDto
+}
+
+/** 审核卡的处理结果；待处理、已取消和其他类型为空。 */
+export type AttendanceApprovalResolution =
+  | 'ByPunch'
+  | 'WorkTimeEdited'
+  | 'SegmentExcluded'
+  | 'NoShowConfirmed'
+  | 'SickLeave'
+  | 'NotAbsent'
+  | 'MakeupApproved'
+  | 'MakeupDeclined'
+
+/** 打卡异常对应的那张卡；status 是当时的异常原因，不随审核结果变化。 */
+export interface AttendanceApprovalPunchDto {
+  punchGuid: string
+  punchType: AttendancePunchType
+  punchTimeLocal: string
+  status: string
+  lateMinutes?: number
+  earlyLeaveMinutes?: number
+  /** 第一次扫码已过班次一半，可能漏打了上班卡。 */
+  mayHaveMissedClockIn: boolean
 }
 
 /** 下班时的用餐声明：员工声明没休息时生成 MealBreak 审批。 */
@@ -152,6 +184,14 @@ export interface AttendanceAvailabilityDto {
   isUnavailable?: boolean
 }
 
+/** 打卡当天用过同一台手机的账号（后端 AttendanceSharedDeviceAccountDto）；姓名三项与打卡记录的员工列同口径。 */
+export interface AttendanceSharedDeviceAccountDto {
+  userGuid: string
+  userName?: string
+  userNickname?: string
+  userGivenName?: string
+}
+
 export interface AttendancePunchDto {
   punchGuid: string
   scheduleGuid?: string
@@ -159,6 +199,10 @@ export interface AttendancePunchDto {
   storeName?: string
   userGuid: string
   userName?: string
+  /** 员工昵称（后端 EmployeeNickname）：分店名单外的人（管理员、已离职等）也能按「昵称 / 全名」显示。 */
+  userNickname?: string
+  /** 员工的「名」（后端 EmployeeGivenName）：没填昵称时作昵称兜底。 */
+  userGivenName?: string
   workDate: string
   storeTimeZone?: string
   punchType: AttendancePunchType
@@ -166,6 +210,13 @@ export interface AttendancePunchDto {
   punchTimeLocal?: string
   status: AttendancePunchStatus
   deviceId?: string
+  /**
+   * 共用设备标记（后端 SharedDeviceAccountCount，仅店长查看打卡列表时有值）：
+   * 打卡当天（门店当地日期）这台手机上用过几个账号，登录或打卡都算。≥2 表示可能有人登录同事账号代打卡，是复核线索而非违规结论。
+   */
+  sharedDeviceAccountCount?: number
+  /** 共用设备标记对应的账号名单，打卡人自己排第一；旧后端不返回时为空，只显示账号数。 */
+  sharedDeviceAccounts?: AttendanceSharedDeviceAccountDto[]
   source?: string
   remark?: string
   locationLatitude?: number
@@ -218,6 +269,11 @@ export interface AttendanceApprovalDto {
   createdAt?: string
   candidateOvertimeMinutes?: number
   approvedOvertimeMinutes?: number
+  /** 加班：店长主动创建的（原因在 reviewRemark）；false / 缺省 = 改版前系统按打卡生成的。 */
+  isManagerCreated?: boolean
+  /** 关联排班的时段（HH:mm）；缺勤 / 漏下班 / 加班 / 打卡异常有值。 */
+  scheduleStartTime?: string
+  scheduleEndTime?: string
   adjustment?: AttendanceAdjustmentDetailDto
   /** sourceType 为 MealBreak 时的用餐声明。 */
   mealClaim?: AttendanceMealClaimDto
@@ -227,6 +283,16 @@ export interface AttendanceApprovalDto {
   leave?: AttendanceApprovalLeaveDetailDto
   /** sourceType 为 PublicHolidayPay 时的公假与规则命中次数。 */
   publicHolidayPay?: AttendanceApprovalPublicHolidayDto
+  /** sourceType 为 Punch 时的打卡明细。 */
+  punch?: AttendanceApprovalPunchDto
+  /** 漏下班：最后一张上班卡的时间（HH:mm）。 */
+  lastClockInTime?: string
+  /** 缺勤：下班后才扫码、没有收卡的时间（分店当地时间）。 */
+  rejectedScanAtLocal?: string
+  /** 补工时：所在周的周一与分钟数。 */
+  makeupWeekStart?: string
+  makeupMinutes?: number
+  resolution?: AttendanceApprovalResolution
 }
 
 export interface ReviewAttendanceApprovalPayload {
@@ -279,6 +345,8 @@ export interface AttendancePunchAdjustmentPreviewDto {
   proposedSession?: AttendanceWorkSessionDto
   workedMinutesDelta: number
   candidateOvertimeMinutesDelta: number
+  /** 改卡后落在排班时段外的分钟变化，不计薪；旧后端不返回。 */
+  outsideScheduleMinutesDelta?: number
   wouldAutoApprove: boolean
   previewRevision?: string
 }
@@ -394,15 +462,15 @@ export interface AttendanceSettingsDto {
   annualCashOutLeadDays?: number
   annualCashOutMaxWeeks?: number
   birthdayRemindDays?: number
+  overtimeThresholdMinutes?: number
   employeeSegmentLimit?: number
   managerSegmentLimit?: number
-  autoClockOutAtMidnight?: boolean
+  /** 整班未打卡（缺勤）是否生成待审给店长。 */
+  noShowApprovalEnabled?: boolean
 }
 
 export type SaveAttendanceSettingsPayload = Pick<
   AttendanceSettingsDto,
-  | 'lateGraceMinutes'
-  | 'earlyLeaveGraceMinutes'
   | 'allowNoSchedulePunch'
   | 'requireApprovalForLate'
   | 'requireApprovalForEarlyLeave'
@@ -422,9 +490,77 @@ export type SaveAttendanceSettingsPayload = Pick<
   | 'annualCashOutLeadDays'
   | 'annualCashOutMaxWeeks'
   | 'birthdayRemindDays'
+  | 'overtimeThresholdMinutes'
   | 'employeeSegmentLimit'
   | 'managerSegmentLimit'
-  | 'autoClockOutAtMidnight'
+  | 'noShowApprovalEnabled'
 >>
 
+/** 五项考勤时间规则；null = 跟随全公司默认。 */
+export interface AttendanceTimingRuleValues {
+  lateGraceMinutes: number | null
+  earlyLeaveGraceMinutes: number | null
+  earlyArrivalTagMinutes: number | null
+  lateLeaveTagMinutes: number | null
+  /** 晚到满多少分钟算严重迟到 */
+  severeLateMinutes: number | null
+}
+
+export interface AttendanceTimingRuleVersionDto extends AttendanceTimingRuleValues {
+  ruleGuid: string
+  /** YYYY-MM-DD */
+  effectiveDate: string
+  state: 'Scheduled' | 'Current' | 'Past'
+  createdBy?: string
+  createdAt: string
+}
+
+export interface AttendanceTimingRuleScopeDto {
+  /** 空串 = 全公司默认 */
+  storeCode: string
+  storeName?: string
+  /** 今天实际使用的值（已合并默认） */
+  current: AttendanceTimingRuleValues
+  overrides: AttendanceTimingRuleValues
+  versions: AttendanceTimingRuleVersionDto[]
+}
+
+export interface AttendanceTimingRulesDto {
+  canEdit: boolean
+  /** YYYY-MM-DD，最早可选的生效日 */
+  earliestEffectiveDate: string
+  company: AttendanceTimingRuleScopeDto
+  stores: AttendanceTimingRuleScopeDto[]
+}
+
+export interface AttendanceTimingRuleTarget {
+  /** 空串 = 全公司默认 */
+  storeCode: string
+  effectiveDate: string
+}
+
 export type AttendancePagedResult<T> = PagedResult<T>
+
+/** 一家分店的审核起算日：之前的排班不再生成系统待审核（打卡异常 / 漏下班 / 缺勤 / 补工时）。 */
+export interface AttendanceReviewStartDto {
+  storeCode: string
+  storeName?: string
+  /** YYYY-MM-DD */
+  startDate: string
+  updatedBy?: string
+  updatedAt?: string
+}
+
+export interface AttendanceReviewStartsDto {
+  /** 只有 Admin 能改，以后端为准 */
+  canEdit: boolean
+  stores: AttendanceReviewStartDto[]
+  /** 保存时一并取消的旧待审核条数；查询时为 0 */
+  cancelledCount: number
+}
+
+export interface SaveAttendanceReviewStartPayload {
+  storeCodes: string[]
+  /** YYYY-MM-DD；null = 清除起算日 */
+  startDate: string | null
+}

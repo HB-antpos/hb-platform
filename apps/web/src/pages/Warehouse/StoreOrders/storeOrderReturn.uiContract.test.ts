@@ -125,4 +125,62 @@ runTest('发票页：单据类型按净额切换，退货行单独成段，GST �
   assert.ok(!invoiceSource.includes('subTotal * 0.1'), '发票页不应再自己现算 GST')
 })
 
+runTest('批量改为退货：入口只对 canReturnGoods 渲染，确认后只写页面草稿并交给整单保存', () => {
+  const batchModalSource = read('src/pages/Warehouse/StoreOrders/StoreOrderBatchReturnModal.tsx')
+  assert.ok(detailSource.includes('onClick={() => setBatchReturnModalOpen(true)}'))
+  const buttonIndex = detailSource.indexOf('onClick={() => setBatchReturnModalOpen(true)}')
+  assert.ok(
+    detailSource.slice(buttonIndex - 400, buttonIndex).includes('{canReturnGoods ? ('),
+    '「改为退货商品」按钮应包在退货权限判断里',
+  )
+  const confirmHandler = detailSource.slice(
+    detailSource.indexOf('const handleBatchReturnConfirm'),
+    detailSource.indexOf('const handleSupplyNoticeSubmit'),
+  )
+  assert.ok(confirmHandler.includes('setEditingRows('), '确认后应写入页面草稿')
+  assert.ok(!confirmHandler.includes('batchUpdateStoreOrderLines'), '确认时不直接调保存接口，仍由底部保存条统一提交')
+  assert.ok(confirmHandler.includes('ensureOrderEditable()'), '只读订单不能批量改退货')
+  assert.ok(detailSource.includes('planBatchConvertToReturn('), '哪些行能改由纯逻辑统一判定')
+  assert.ok(batchModalSource.includes('disabled={!canConfirm}'), '没选原因或没有可改的行时不能确认')
+})
+
+runTest('批量改为退货与粘贴退货的文案键中英文都存在', () => {
+  const keys = [
+    ...[
+      'button',
+      'title',
+      'summary',
+      'noneConvertible',
+      'skippedTitle',
+      'skippedOrdered',
+      'skippedAlreadyReturn',
+      'skippedNotShipped',
+      'applyHint',
+      'previewLines',
+      'previewQty',
+      'previewNetAfter',
+      'draftHint',
+      'confirm',
+      'applied',
+      'appliedWithSkipped',
+    ].map((key) => `warehouseUi.storeOrderDetail.batchReturn.${key}`),
+    ...[
+      'targetHint',
+      'conflictOrdered',
+      'conflictOrderedHint',
+      'negativeNeedsAllocTarget',
+      'negativeNeedsPermission',
+      'shippedHint',
+      'blockTitle',
+      'blockHint',
+      'reasonRequired',
+      'filterReturn',
+    ].map((key) => `warehouseUi.storeOrderDetail.pasteReturn.${key}`),
+  ]
+  for (const key of keys) {
+    assert.ok(leaf(detailMessagesZh as Json, key), `明细页中文缺少文案 ${key}`)
+    assert.ok(leaf(detailMessagesEn as Json, key), `明细页英文缺少文案 ${key}`)
+  }
+})
+
 console.log('storeOrderReturn.uiContract.test: ok')

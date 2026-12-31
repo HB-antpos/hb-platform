@@ -1,6 +1,7 @@
 using System.Text.RegularExpressions;
 using BlazorApp.Api.Data;
 using BlazorApp.Api.Features.FaceCameras;
+using BlazorApp.Api.Security;
 using BlazorApp.Shared.Models;
 using SixLabors.ImageSharp;
 using SixLabors.ImageSharp.Formats.Jpeg;
@@ -345,7 +346,8 @@ WHERE e.CaptureId IN ({string.Join(",", names)})
     {
         try
         {
-            var info = Image.Identify(source);
+            // 读图一律走 UntrustedImage：只认 JPEG / PNG / WebP，PNG 不读附带信息。
+            var info = UntrustedImage.Identify(source);
             if (info == null
                 || info.Width <= 0 || info.Height <= 0
                 || info.Width > MaxSourceEdge || info.Height > MaxSourceEdge
@@ -354,7 +356,7 @@ WHERE e.CaptureId IN ({string.Join(",", names)})
                 return null;
             }
 
-            using var image = Image.Load<Rgb24>(source);
+            using var image = UntrustedImage.Load<Rgb24>(source);
             image.Mutate(x => x.AutoOrient());
             var longest = Math.Max(image.Width, image.Height);
             if (longest > MaxEdge)

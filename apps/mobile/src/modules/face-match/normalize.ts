@@ -9,13 +9,17 @@ import type {
   FaceCameraList,
   FaceCaptureHit,
   FaceCaptureResult,
+  FaceConsent,
+  FaceEnrollment,
   FaceGateFacet,
   FaceGateReport,
+  FaceHitDetail,
   FaceHitReadAllResult,
   FaceHitResult,
   FaceHitSummary,
   FaceMatchConfig,
   FaceMatchPage,
+  FaceStaffCandidate,
   FaceStoreProfile,
   FaceThumbnailKind,
   FaceThumbnailResult,
@@ -68,10 +72,15 @@ export function normalizeFaceMatchConfig(value: unknown): FaceMatchConfig {
     captureRetentionDays: asNumber(raw.captureRetentionDays),
     permissions: {
       manage: permissions.manage === true,
+      settingsManage: permissions.settingsManage === true,
       trafficView: permissions.trafficView === true,
       unwelcomeManage: permissions.unwelcomeManage === true,
       unwelcomeApprove: permissions.unwelcomeApprove === true,
       unwelcomeReview: permissions.unwelcomeReview === true,
+      // 拆分后新增的三个标志：旧后端没有这些字段时一律 false（不放大授权）。
+      hitsView: permissions.hitsView === true,
+      hitsNotify: permissions.hitsNotify === true,
+      referenceView: permissions.referenceView === true,
     },
   };
 }
@@ -105,6 +114,8 @@ export function normalizeFaceStoreProfile(value: unknown): FaceStoreProfile {
     staffExclusionEnabled: raw.staffExclusionEnabled === true,
     trafficDedupEnabled: raw.trafficDedupEnabled === true,
     unwelcomeListEnabled: raw.unwelcomeListEnabled === true,
+    hitPhotoPhoneEnabled: raw.hitPhotoPhoneEnabled === true,
+    hitPhotoPosEnabled: raw.hitPhotoPosEnabled === true,
     // 缺失 / 非数字取默认 90（0 是合法值，表示关闭，必须原样保留）。
     unwelcomeAutoConfirmScore: asNullableNumber(raw.unwelcomeAutoConfirmScore) ?? AUTO_CONFIRM_SCORE_DEFAULT,
     allowedSubjects: asNullableString(raw.allowedSubjects),
@@ -173,6 +184,11 @@ export function normalizeFaceUnwelcomeEntry(value: unknown): FaceUnwelcomeEntry 
     // 能否批准只认服务端的 canApprove（含提交人 ≠ 批准人、管理员可自批等规则），App 不自己推断。
     canApprove: raw.canApprove === true,
     cleanupPending: raw.cleanupPending === true,
+    activationNotices: asStringArray(raw.activationNotices),
+    localPhotosUnusable: raw.localPhotosUnusable === true,
+    // 能否续期同样只认服务端（权限、状态、保留期、腾讯云侧是否已停用完毕都在服务端判定）。
+    canRenew: raw.canRenew === true,
+    renewableUntilUtc: asNullableString(raw.renewableUntilUtc),
   };
 }
 
@@ -333,6 +349,25 @@ export function normalizeFaceHitReadAllResult(value: unknown): FaceHitReadAllRes
   return { updated: asCount(raw.updated), unreadCount: asCount(raw.unreadCount) };
 }
 
+/** 命中详情补充信息：只取参考照片张数（收件人展示名等其余字段一律丢弃，App 不显示姓名）。 */
+export function normalizeFaceHitDetail(value: unknown): FaceHitDetail {
+  const raw = asRecord(value);
+  return {
+    taskId: asString(raw.taskId),
+    targetPhotoCount: asCount(raw.targetPhotoCount),
+    photoAlertEnabled: raw.photoAlertEnabled === true,
+    mergedCount: asCount(raw.mergedCount),
+    lastCapturedAtUtc: asNullableString(raw.lastCapturedAtUtc),
+    reviewedByName: asNullableString(raw.reviewedByName),
+    reviewedAtUtc: asNullableString(raw.reviewedAtUtc),
+    posShown: raw.posShown === true,
+    posAcks: (Array.isArray(raw.posAcks) ? raw.posAcks : []).map((entry) => {
+      const ack = asRecord(entry);
+      return { deviceCode: asString(ack.deviceCode), cashierName: asNullableString(ack.cashierName), ackedAtUtc: asString(ack.ackedAtUtc) };
+    }),
+  };
+}
+
 /** POST /results/hits/{taskId}/read 只返回 { unreadCount }。 */
 export function normalizeFaceHitUnreadCount(value: unknown): number {
   return asCount(asRecord(value).unreadCount);
@@ -340,21 +375,28 @@ export function normalizeFaceHitUnreadCount(value: unknown): number {
 
 // ───────────── 缩略图 ─────────────
 
-const THUMBNAIL_KINDS: readonly FaceThumbnailKind[] = ["capture", "hit"];
+/** 抓拍 / 命中缩略图接口会返回的种类。 */
+const RESULT_THUMBNAIL_KINDS: readonly FaceThumbnailKind[] = ["capture", "hit"];
+/** 名单条目缩略图接口只返回 entry。 */
+export const ENTRY_THUMBNAIL_KINDS: readonly FaceThumbnailKind[] = ["entry"];
 const THUMBNAIL_STATUSES: readonly FaceThumbnailStatus[] = ["ok", "none", "gone", "denied"];
 
 /**
  * 缩略图批量响应：与请求同序，但调用方按 kind + id 对应，不依赖顺序。
- * - kind 不认识的项丢弃（不编造对应关系）；status 不认识按 none（占位图标，不声称「已删除」）；
+ * - kind 不认识、或不属于这个接口（allowedKinds）的项丢弃（不编造对应关系）；status 不认识按 none（占位图标，不声称「已删除」）；
  * - imageBase64 只接受非空字符串，且只在 status=ok 时保留；ok 却没有图的按 none。
+ * allowedKinds 默认是抓拍 / 命中接口的两种；条目缩略图接口传 ENTRY_THUMBNAIL_KINDS。
  */
-export function normalizeFaceThumbnailResults(value: unknown): FaceThumbnailResult[] {
+export function normalizeFaceThumbnailResults(
+  value: unknown,
+  allowedKinds: readonly FaceThumbnailKind[] = RESULT_THUMBNAIL_KINDS,
+): FaceThumbnailResult[] {
   const raw = asRecord(value);
   const results: FaceThumbnailResult[] = [];
   if (!Array.isArray(raw.items)) return results;
   for (const entry of raw.items) {
     const item = asRecord(entry);
-    const kind = THUMBNAIL_KINDS.find((candidate) => candidate === item.kind);
+    const kind = allowedKinds.find((candidate) => candidate === item.kind);
     const id = asString(item.id);
     if (!kind || !id) continue;
     const status = THUMBNAIL_STATUSES.find((candidate) => candidate === item.status) ?? "none";
@@ -456,4 +498,40 @@ export function normalizeFaceCameraCapturePage(value: unknown): FaceCameraCaptur
     storeMode: CAMERA_STORE_MODES.find((candidate) => candidate === raw.storeMode) ?? null,
     lastSeenAtUtc: asNullableString(raw.lastSeenAtUtc),
   };
+}
+
+export function normalizeFaceStaffList(value: unknown): FaceStaffCandidate[] {
+  return asArray(value, (item) => {
+    const raw = asRecord(item);
+    return {
+      userGuid: asString(raw.userGuid),
+      displayName: asString(raw.displayName),
+      email: asNullableString(raw.email),
+      enrollmentState: raw.enrollmentState === "active" ? ("active" as const) : ("none" as const),
+      requiresNswNotice: raw.requiresNswNotice === true,
+    };
+  }).filter((staff) => staff.userGuid !== "");
+}
+
+export function normalizeFaceConsent(value: unknown): FaceConsent {
+  const raw = asRecord(value);
+  return {
+    consentId: asString(raw.consentId),
+    userGuid: asString(raw.userGuid),
+    consentVersion: asString(raw.consentVersion),
+    signedAtUtc: asString(raw.signedAtUtc),
+    method: asString(raw.method),
+    nswNoticeDate: asNullableString(raw.nswNoticeDate),
+    // 只认明确的 true：读不到就当作不可用，宁可让店长重新记录一次同意。
+    active: raw.active === true,
+  };
+}
+
+export function normalizeFaceConsentList(value: unknown): FaceConsent[] {
+  return asArray(value, normalizeFaceConsent).filter((consent) => consent.consentId !== "");
+}
+
+export function normalizeFaceEnrollment(value: unknown): FaceEnrollment {
+  const raw = asRecord(value);
+  return { enrollmentId: asString(raw.enrollmentId), userGuid: asString(raw.userGuid), photoCount: asNumber(raw.photoCount) };
 }

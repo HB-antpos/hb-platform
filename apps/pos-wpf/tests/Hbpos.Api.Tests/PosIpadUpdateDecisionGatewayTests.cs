@@ -555,6 +555,206 @@ public sealed class PosIpadUpdateDecisionGatewayTests
         Assert.Equal("pos-ipad-release-20260730-1", decision.Channel);
     }
 
+    [Fact]
+    public async Task Http_gateway_posts_android_ota_request_to_dedicated_internal_path()
+    {
+        Uri? requestUri = null;
+        HttpMethod? method = null;
+        string? body = null;
+        AuthenticationHeaderValue? authorization = null;
+        var handler = new StubHttpMessageHandler(async request =>
+        {
+            requestUri = request.RequestUri;
+            method = request.Method;
+            authorization = request.Headers.Authorization;
+            body = await request.Content!.ReadAsStringAsync();
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(
+                    """
+                    {"success":true,"data":{"state":"none","policyVersion":"none","channel":null,"runtimeVersion":null,"androidUpdateId":null,"updateGroupId":null,"releaseMessage":null}}
+                    """,
+                    Encoding.UTF8,
+                    "application/json")
+            };
+        });
+        var gateway = new HttpPosIpadUpdateDecisionGateway(
+            new HttpClient(handler),
+            Options.Create(new AppUpdateOptions
+            {
+                CenterBaseUrl = "https://center.example/base/",
+                ServiceApiToken = "hbsvc_example"
+            }),
+            NullLogger<HttpPosIpadUpdateDecisionGateway>.Instance);
+
+        var decision = await gateway.GetAndroidOtaDecisionAsync(
+            new PosIpadOtaUpdateDecisionRequest(
+                "1042",
+                "1.0.14",
+                "8fb126b2-0b64-4833-8dd8-5237d313d51c",
+                "28a93806-6fd0-4ad5-931d-97c63648d50a",
+                "TAB-0007",
+                "hw-android-1"),
+            CancellationToken.None);
+
+        // 走主 API 独立的 android-ota 内部接口，请求体与 iPad OTA 相同（camelCase 六个字段）。
+        Assert.NotNull(decision);
+        Assert.Equal("none", decision.State);
+        Assert.Equal("none", decision.PolicyVersion);
+        Assert.Null(decision.Channel);
+        Assert.Null(decision.AndroidUpdateId);
+        Assert.Equal(HttpMethod.Post, method);
+        Assert.Equal(
+            "https://center.example/base/api/internal/app-update-decisions/pos-ipad/android-ota",
+            requestUri?.AbsoluteUri);
+        Assert.Equal("hbsvc_example", authorization?.Parameter);
+        Assert.Contains("\"storeCode\":\"1042\"", body, StringComparison.Ordinal);
+        Assert.Contains("\"runtimeVersion\":\"1.0.14\"", body, StringComparison.Ordinal);
+        Assert.Contains(
+            "\"currentUpdateId\":\"8fb126b2-0b64-4833-8dd8-5237d313d51c\"",
+            body,
+            StringComparison.Ordinal);
+        Assert.Contains(
+            "\"currentUpdateGroupId\":\"28a93806-6fd0-4ad5-931d-97c63648d50a\"",
+            body,
+            StringComparison.Ordinal);
+        Assert.Contains("\"deviceCode\":\"TAB-0007\"", body, StringComparison.Ordinal);
+        Assert.Contains("\"hardwareId\":\"hw-android-1\"", body, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("optional", "安卓平板灰度")]
+    [InlineData("required", null)]
+    public async Task Http_gateway_accepts_exact_active_android_ota_decision(
+        string state,
+        string? releaseMessage)
+    {
+        var releaseMessageJson = releaseMessage is null ? "null" : "\"" + releaseMessage + "\"";
+        var gateway = CreateHttpGateway(
+            "{\"success\":true,\"data\":{\"state\":\"" + state
+            + "\",\"policyVersion\":\"12\",\"channel\":\"pos-ipad-release-android-20261130-1\""
+            + ",\"runtimeVersion\":\"1.0.14\""
+            + ",\"androidUpdateId\":\"8fb126b2-0b64-4833-8dd8-5237d313d51c\""
+            + ",\"updateGroupId\":\"28a93806-6fd0-4ad5-931d-97c63648d50a\""
+            + ",\"releaseMessage\":" + releaseMessageJson + "}}");
+
+        var decision = await gateway.GetAndroidOtaDecisionAsync(
+            new PosIpadOtaUpdateDecisionRequest("1042", "1.0.14", null, null),
+            CancellationToken.None);
+
+        Assert.NotNull(decision);
+        Assert.Equal(state, decision.State);
+        Assert.Equal("12", decision.PolicyVersion);
+        Assert.Equal("pos-ipad-release-android-20261130-1", decision.Channel);
+        Assert.Equal("1.0.14", decision.RuntimeVersion);
+        Assert.Equal("8fb126b2-0b64-4833-8dd8-5237d313d51c", decision.AndroidUpdateId);
+        Assert.Equal("28a93806-6fd0-4ad5-931d-97c63648d50a", decision.UpdateGroupId);
+        Assert.Equal(releaseMessage, decision.ReleaseMessage);
+    }
+
+    [Theory]
+    [MemberData(nameof(InvalidAndroidOtaDecisionResponses))]
+    public async Task Http_gateway_rejects_android_ota_decision_with_inexact_shape_or_state_contract(
+        string reason,
+        string responseJson)
+    {
+        var gateway = CreateHttpGateway(responseJson);
+
+        var decision = await gateway.GetAndroidOtaDecisionAsync(
+            new PosIpadOtaUpdateDecisionRequest("1042", "1.0.14", null, null),
+            CancellationToken.None);
+
+        Assert.True(decision is null, $"应拒绝：{reason}");
+    }
+
+    public static IEnumerable<object[]> InvalidAndroidOtaDecisionResponses()
+    {
+        const string guid = "8fb126b2-0b64-4833-8dd8-5237d313d51c";
+        const string group = "28a93806-6fd0-4ad5-931d-97c63648d50a";
+        const string channel = "pos-ipad-release-android-20261130-1";
+
+        // 生成一条 optional 合法响应后只替换一个字段，便于逐项锁定拒绝原因。
+        static string Active(
+            string state = "optional",
+            string policyVersion = "\"12\"",
+            string channelJson = "\"" + channel + "\"",
+            string runtimeVersion = "\"1.0.14\"",
+            string androidUpdateId = "\"" + guid + "\"",
+            string updateGroupId = "\"" + group + "\"",
+            string releaseMessage = "null") =>
+            "{\"success\":true,\"data\":{\"state\":\"" + state + "\""
+            + ",\"policyVersion\":" + policyVersion
+            + ",\"channel\":" + channelJson
+            + ",\"runtimeVersion\":" + runtimeVersion
+            + ",\"androidUpdateId\":" + androidUpdateId
+            + ",\"updateGroupId\":" + updateGroupId
+            + ",\"releaseMessage\":" + releaseMessage + "}}";
+
+        // none 形状
+        yield return ["none 少 releaseMessage 字段",
+            """{"success":true,"data":{"state":"none","policyVersion":"none","channel":null,"runtimeVersion":null,"androidUpdateId":null,"updateGroupId":null}}"""];
+        yield return ["none 多出 forceUpdate 字段",
+            """{"success":true,"data":{"state":"none","policyVersion":"none","channel":null,"runtimeVersion":null,"androidUpdateId":null,"updateGroupId":null,"releaseMessage":null,"forceUpdate":true}}"""];
+        yield return ["none 用 iosUpdateId 代替 androidUpdateId",
+            """{"success":true,"data":{"state":"none","policyVersion":"none","channel":null,"runtimeVersion":null,"iosUpdateId":null,"updateGroupId":null,"releaseMessage":null}}"""];
+        yield return ["none 同时带 iosUpdateId",
+            """{"success":true,"data":{"state":"none","policyVersion":"none","channel":null,"runtimeVersion":null,"androidUpdateId":null,"iosUpdateId":null,"updateGroupId":null,"releaseMessage":null}}"""];
+        yield return ["none 的 policyVersion 不是 none",
+            """{"success":true,"data":{"state":"none","policyVersion":"4","channel":null,"runtimeVersion":null,"androidUpdateId":null,"updateGroupId":null,"releaseMessage":null}}"""];
+        yield return ["none 带 channel",
+            """{"success":true,"data":{"state":"none","policyVersion":"none","channel":"pos-ipad-release-android-1","runtimeVersion":null,"androidUpdateId":null,"updateGroupId":null,"releaseMessage":null}}"""];
+        yield return ["none 带 runtimeVersion",
+            """{"success":true,"data":{"state":"none","policyVersion":"none","channel":null,"runtimeVersion":"1.0.14","androidUpdateId":null,"updateGroupId":null,"releaseMessage":null}}"""];
+        yield return ["none 带 androidUpdateId",
+            """{"success":true,"data":{"state":"none","policyVersion":"none","channel":null,"runtimeVersion":null,"androidUpdateId":"8fb126b2-0b64-4833-8dd8-5237d313d51c","updateGroupId":null,"releaseMessage":null}}"""];
+        yield return ["none 带 updateGroupId",
+            """{"success":true,"data":{"state":"none","policyVersion":"none","channel":null,"runtimeVersion":null,"androidUpdateId":null,"updateGroupId":"28a93806-6fd0-4ad5-931d-97c63648d50a","releaseMessage":null}}"""];
+        yield return ["none 带 releaseMessage",
+            """{"success":true,"data":{"state":"none","policyVersion":"none","channel":null,"runtimeVersion":null,"androidUpdateId":null,"updateGroupId":null,"releaseMessage":"x"}}"""];
+        yield return ["none 省略 channel 而非显式 null",
+            """{"success":true,"data":{"state":"none","policyVersion":"none","runtimeVersion":null,"androidUpdateId":null,"updateGroupId":null,"releaseMessage":null}}"""];
+
+        // 信封
+        yield return ["success 不是 true",
+            """{"success":false,"data":{"state":"none","policyVersion":"none","channel":null,"runtimeVersion":null,"androidUpdateId":null,"updateGroupId":null,"releaseMessage":null}}"""];
+
+        // optional / required 形状
+        yield return ["iPad 形状（iosUpdateId）的有效投放",
+            """{"success":true,"data":{"state":"optional","policyVersion":"12","channel":"pos-ipad-release-android-20261130-1","runtimeVersion":"1.0.14","iosUpdateId":"8fb126b2-0b64-4833-8dd8-5237d313d51c","updateGroupId":"28a93806-6fd0-4ad5-931d-97c63648d50a","releaseMessage":null}}"""];
+        yield return ["有效投放多出 iosUpdateId",
+            """{"success":true,"data":{"state":"optional","policyVersion":"12","channel":"pos-ipad-release-android-20261130-1","runtimeVersion":"1.0.14","androidUpdateId":"8fb126b2-0b64-4833-8dd8-5237d313d51c","iosUpdateId":"8fb126b2-0b64-4833-8dd8-5237d313d51c","updateGroupId":"28a93806-6fd0-4ad5-931d-97c63648d50a","releaseMessage":null}}"""];
+        yield return ["有效投放少 releaseMessage",
+            """{"success":true,"data":{"state":"optional","policyVersion":"12","channel":"pos-ipad-release-android-20261130-1","runtimeVersion":"1.0.14","androidUpdateId":"8fb126b2-0b64-4833-8dd8-5237d313d51c","updateGroupId":"28a93806-6fd0-4ad5-931d-97c63648d50a"}}"""];
+        yield return ["未知 state", Active(state: "maybe")];
+        yield return ["policyVersion 为 none", Active(policyVersion: "\"none\"")];
+        yield return ["policyVersion 为 0", Active(policyVersion: "\"0\"")];
+        yield return ["policyVersion 带前导 0", Active(policyVersion: "\"012\"")];
+        yield return ["policyVersion 是数字而非字符串", Active(policyVersion: "12")];
+        yield return ["channel 为 null", Active(channelJson: "null")];
+        yield return ["channel 是 iPad 频道", Active(channelJson: "\"pos-ipad-release-20261130-1\"")];
+        yield return ["channel 只有安卓前缀", Active(channelJson: "\"pos-ipad-release-android-\"")];
+        yield return ["channel 大写", Active(channelJson: "\"pos-ipad-release-android-ABC\"")];
+        yield return ["channel 前缀大小写不符", Active(channelJson: "\"POS-IPAD-RELEASE-ANDROID-1\"")];
+        yield return ["channel 带首尾空白", Active(channelJson: "\" pos-ipad-release-android-1\"")];
+        yield return ["channel 超过 120 字符",
+            Active(channelJson: "\"pos-ipad-release-android-" + new string('a', 96) + "\"")];
+        yield return ["runtimeVersion 为 null", Active(runtimeVersion: "null")];
+        yield return ["runtimeVersion 为空串", Active(runtimeVersion: "\"\"")];
+        yield return ["runtimeVersion 超过 120 字符",
+            Active(runtimeVersion: "\"" + new string('1', 121) + "\"")];
+        yield return ["androidUpdateId 为 null", Active(androidUpdateId: "null")];
+        yield return ["androidUpdateId 不是 GUID", Active(androidUpdateId: "\"update-1\"")];
+        yield return ["androidUpdateId 无连字符",
+            Active(androidUpdateId: "\"8fb126b20b6448338dd85237d313d51c\"")];
+        yield return ["androidUpdateId 带花括号",
+            Active(androidUpdateId: "\"{8fb126b2-0b64-4833-8dd8-5237d313d51c}\"")];
+        yield return ["updateGroupId 为 null", Active(updateGroupId: "null")];
+        yield return ["updateGroupId 无连字符",
+            Active(updateGroupId: "\"28a938066fd04ad5931d97c63648d50a\"")];
+        yield return ["releaseMessage 为空串", Active(releaseMessage: "\"\"")];
+        yield return ["releaseMessage 带首尾空白", Active(releaseMessage: "\" 灰度 \"")];
+    }
+
     private static HttpPosIpadUpdateDecisionGateway CreateHttpGateway(string responseJson) =>
         new(
             new HttpClient(new StubHttpMessageHandler(_ =>
@@ -633,6 +833,11 @@ public sealed class PosIpadUpdateDecisionGatewayTests
             OtaStoreCode = request.StoreCode;
             return Task.FromResult(OtaDecision);
         }
+
+        public Task<PosIpadAndroidOtaUpdateResponse?> GetAndroidOtaDecisionAsync(
+            PosIpadOtaUpdateDecisionRequest request,
+            CancellationToken cancellationToken) =>
+            Task.FromResult<PosIpadAndroidOtaUpdateResponse?>(null);
     }
 
     private sealed class StubHttpMessageHandler(

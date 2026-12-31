@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Pressable, ScrollView, StyleSheet, TextInput, View } from "react-native";
 import { ActivityIndicator, Text } from "react-native-paper";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { useIsFocused } from "@react-navigation/native";
+import { useIsFocused } from "expo-router";
 import { MaterialCommunityIcons } from "@expo/vector-icons";
 import { useHidBarcodeScanner } from "@/modules/scanner/use-hid-barcode-scanner";
 import { playScanFeedbackSound, preloadScanFeedbackSounds } from "@/modules/scanner/scan-sound";
@@ -74,13 +74,15 @@ export function PickerConfirmView({
   );
 
   const hid = useHidBarcodeScanner({
-    enabled: focused && !cameraVisible && !resolving,
+    enabled: focused && !cameraVisible,
+    // 请求在途只暂停交付、不拆原生按键监听：拆掉后连扫的下一枪会丢前几位，残码被当成新条码。
+    paused: resolving,
     onScan: handleScan,
   });
 
   return (
     <SafeAreaView edges={["top", "bottom", "left", "right"]} style={styles.screen}>
-      <PickHeader title={t("title")} onBack={onBack} backLabel={t("actions.back")} />
+      <PickHeader showBleScanner title={t("title")} onBack={onBack} backLabel={t("actions.back")} />
       <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
         <View style={styles.headingBlock}>
           <Text accessibilityRole="header" style={styles.heading}>

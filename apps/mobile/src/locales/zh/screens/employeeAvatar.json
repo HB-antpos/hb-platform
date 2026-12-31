@@ -1,0 +1,178 @@
+{
+  "photoLabel": "你的半身照",
+  "photoOf": "{{name}} 的半身照",
+  "reminder": {
+    "dueTitle": "请拍一张本人半身照",
+    "due": "{{date}}前拍好，约 1 分钟。同事在群聊里能认出你。",
+    "noDeadline": "约 1 分钟。同事在群聊里能认出你。",
+    "overdueTitle": "还没有本人半身照",
+    "overdue": "期限 {{date}}已过，店长能看到这项没完成。打卡、排班、工资不受影响。",
+    "rejectedTitle": "头像被退回了",
+    "rejected": "看一下原因，重新拍一张就行。",
+    "shootNow": "现在拍",
+    "seeReason": "看原因",
+    "later": "明天再提醒"
+  },
+  "capture": {
+    "title": "本人半身照",
+    "openCamera": "打开相机",
+    "goodTitle": "这样拍",
+    "good": {
+      "alone": "只有你一个人",
+      "facing": "正对镜头，露出整张脸",
+      "chestUp": "头到胸口都在画面里",
+      "light": "光线够亮，不模糊",
+      "recent": "是你现在的样子"
+    },
+    "badTitle": "这些会被退回",
+    "bad": {
+      "faceCovered": "遮住脸",
+      "tooFar": "离太远",
+      "twoPeople": "不止一人",
+      "notAPerson": "不是本人"
+    },
+    "allowed": "眼镜、宗教或医疗需要的头巾可以戴，露出脸就行。",
+    "purposeTitle": "照片用来做什么",
+    "purpose": "只让同事认出你，由店长审核。不会拿去做人脸比对，也不会给顾客看。"
+  },
+  "camera": {
+    "title": "拍半身照",
+    "tip": "头和肩膀对准框，看镜头",
+    "requirements": "要求",
+    "flip": "换镜头",
+    "shoot": "拍照",
+    "liveOnly": "只能现场拍，不能从相册选",
+    "failed": "没拍成功，请再拍一次",
+    "permissionTitle": "需要使用相机",
+    "permissionBody": "半身照只能现场拍，请允许使用相机。",
+    "allow": "允许使用相机",
+    "openSettings": "去系统设置打开"
+  },
+  "confirm": {
+    "title": "确认照片",
+    "othersSee": "同事看到的",
+    "inLists": "列表里",
+    "inChat": "群聊里",
+    "checking": "正在检查照片…",
+    "checkFailed": "没检查成功",
+    "passedTitle": "自动检查通过",
+    "passed": "一个人、正脸、大小合适、清晰。",
+    "uncheckedTitle": "这次没能自动检查",
+    "unchecked": "请自己看一下照片清不清楚，提交后由店长审核。",
+    "nextTitle": "提交之后",
+    "next": {
+      "review": "由店长审核",
+      "reviewHint": "店长和管理员的照片由管理员审核。通过之前，同事看不到这张。",
+      "noMatching": "不会拿去做人脸比对",
+      "noMatchingHint": "只用作头像，随时可以换或撤下。"
+    },
+    "retake": "重拍",
+    "submit": "提交审核",
+    "submitFailed": "没提交成功",
+    "forceReview": "一直不通过？直接交给店长看"
+  },
+  "issues": {
+    "NoFace": { "title": "没有找到脸", "fix": "正对镜头，露出整张脸，找个亮一点的地方再拍。" },
+    "MultipleFaces": { "title": "照片里不止一个人", "fix": "找个身后没人的地方，自己单独拍。" },
+    "TooFar": { "title": "离得太远，看不清脸", "fix": "靠近一点，让头和肩膀占满框。" },
+    "TooClose": { "title": "离得太近，不是半身", "fix": "离远一点，让头到胸口都在框里。" },
+    "OffCentre": { "title": "人不在中间", "fix": "把头和肩膀对准框再拍。" },
+    "NotFrontal": { "title": "没有正对镜头", "fix": "头摆正，眼睛看镜头。" },
+    "TooDark": { "title": "太暗了", "fix": "找个亮一点的地方，脸对着光。" },
+    "TooBright": { "title": "太亮了", "fix": "避开强光，别让光直接照在脸上。" },
+    "Blurry": { "title": "照片模糊", "fix": "拿稳手机，擦一下镜头再拍。" }
+  },
+  "checkPoints": {
+    "onePerson": { "ok": "只有一个人", "bad": "不止一个人" },
+    "halfBody": { "ok": "大小和位置合适", "bad": "大小或位置不对" },
+    "frontal": { "ok": "正对镜头", "bad": "没有正对镜头" },
+    "light": { "ok": "亮度合适", "bad": "太暗或太亮" },
+    "sharp": { "ok": "清晰", "bad": "模糊" }
+  },
+  "tag": {
+    "missing": "缺头像",
+    "missingBy": "缺头像 · {{date}}前",
+    "pending": "头像审核中",
+    "rejected": "头像被退回"
+  },
+  "mine": {
+    "reviewTitle": "头像审核",
+    "currentTitle": "我的头像",
+    "currentHint": "同事在群聊、人员和考勤里看到的就是这张。能和你聊天的同事可以点开看大图。",
+    "submitted": "提交",
+    "status": "状态",
+    "waiting": "等待审核",
+    "pendingHint": "现在只有你和审核人看得到这张。同事看到的还是名字的字母，审核通过后才换。",
+    "pendingHintOld": "现在只有你和审核人看得到这张。同事看到的还是原来那张，审核通过后才换。",
+    "rejectedHint": "被退回的照片会自动删除。",
+    "rejectedHintOld": "同事看到的还是原来那张。被退回的照片会自动删除。",
+    "note": "留言：{{note}}",
+    "shoot": "拍本人半身照",
+    "shootAgain": "重新拍",
+    "shootAnother": "重拍一张",
+    "withdraw": "撤回",
+    "withdrawTitle": "撤回这张照片？",
+    "withdrawHint": "审核人就看不到了，照片会删除。之后可以重新拍。",
+    "remove": "撤下头像",
+    "removeTitle": "撤下头像？",
+    "removeHint": "同事会重新看到名字的字母，照片会删除。之后需要重新拍一张。"
+  },
+  "strip": {
+    "pending": "头像待审核 {{count}}",
+    "missing": "缺头像 {{count}}"
+  },
+  "review": {
+    "title": "头像审核",
+    "detailTitle": "审核头像",
+    "tabs": { "pending": "待审核", "missing": "缺头像" },
+    "empty": { "pending": "没有要审核的头像", "missing": "都有头像了" },
+    "managersByAdmin": "店长自己的照片由管理员审核",
+    "today": "今天",
+    "waited": "等了 {{count}} 天",
+    "submittedAt": "{{time}} 提交",
+    "checkPassed": "自动检查通过",
+    "notChecked": "没有自动检查，请看仔细",
+    "open": "审核 ›",
+    "lastRejected": "上次被退回",
+    "overdue": "{{date}}已过期",
+    "dueBy": "{{date}}前",
+    "inUse": "现在用的头像",
+    "confirmTitle": "请你确认",
+    "confirm": {
+      "isThem": "是本人，脸没有被遮住",
+      "recent": "是近期的样子",
+      "notRephoto": "不是翻拍的照片或屏幕"
+    },
+    "autoChecked": "系统已查过：一个人、正脸、大小、清晰度。",
+    "notCheckedHint": "系统这次没能自动检查，也请看看清不清楚、是不是只有一个人。",
+    "checkFailedTitle": "自动检查没通过，本人要求你来看",
+    "alreadyDecided": "这张已经处理过了",
+    "reloadPhoto": "照片没显示出来，重新加载",
+    "reject": "退回",
+    "approve": "通过"
+  },
+  "rejectReasons": {
+    "NotSelf": "不是本人",
+    "FaceCovered": "遮住了脸（墨镜、口罩、帽子）",
+    "NotHalfBody": "不是半身，或者离得太远",
+    "DarkOrBlurry": "太暗或模糊",
+    "PhotoOfPhoto": "翻拍的照片或屏幕",
+    "Other": "其他"
+  },
+  "reject": {
+    "title": "退回原因",
+    "subtitle": "{{name}} 会收到通知，可以马上重拍",
+    "note": "留言（可以不写）",
+    "submit": "退回并通知"
+  },
+  "errors": {
+    "network": "请检查网络后再试",
+    "AVATAR_NOT_OPEN": "头像功能还没对你开放",
+    "AVATAR_FORBIDDEN": "没有审核头像的权限",
+    "AVATAR_NOT_FOUND": "这张照片已经不在了",
+    "AVATAR_CONFLICT": "这张照片已经处理过，或本人换了新的",
+    "AVATAR_STORAGE_FAILED": "照片没保存成功，请稍后再试",
+    "AVATAR_IMAGE_INVALID": "这张照片读不出来，请重新拍",
+    "AVATAR_CHECK_FAILED": "照片没通过自动检查，请重新拍"
+  }
+}

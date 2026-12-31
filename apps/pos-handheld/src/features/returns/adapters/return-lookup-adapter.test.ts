@@ -447,6 +447,38 @@ test("本地小票回退拒绝缺失交易行同步来源，绝不查询当前�
   );
 });
 
+test("商品名称、货号带换行：按小票查单和无小票查商品都整理成一行，后续退款建单不会被拒", async () => {
+  const remote = new FakeHistoryApi();
+  remote.searchResult = { orders: [{ orderGuid, storeCode: "S01" }] };
+  const source = remoteContext();
+  remote.contextResult = {
+    ...source,
+    order: {
+      ...source.order!,
+      lines: source.order!.lines!.map((line) => ({
+        ...line,
+        displayName: "Fringe Door Curtain\n1*2M Gold",
+        itemNumber: "YM1751-\n*NFD*",
+      })),
+    },
+  };
+  const catalog = new FakeCatalog();
+  catalog.exact = [];
+  catalog.searchResult = [catalogItem({
+    displayName: "Deluxe Latex\r\nGloves",
+    itemNumber: "YM1751-\n*NFD*",
+  })];
+  const adapter = createAdapter({ historyApi: remote, localCatalog: catalog });
+
+  const receipt = await adapter.lookupReceipt("receipt-9001");
+  assert.equal(receipt?.lines[0]?.displayName, "Fringe Door Curtain 1*2M Gold");
+  assert.equal(receipt?.lines[0]?.itemNumber, "YM1751- *NFD*");
+
+  const item = await adapter.lookupNoReceiptProduct("gloves");
+  assert.equal(item?.displayName, "Deluxe Latex Gloves");
+  assert.equal(item?.itemNumber, "YM1751- *NFD*");
+});
+
 test("无小票商品只查同门店本地目录，OPENITEM 必须走唯一专用映射", async () => {
   const catalog = new FakeCatalog();
   catalog.exact = [];
@@ -618,6 +650,76 @@ test("在线查单：读不到本机退货时标记记录可能过期，但不�
 
   assert.equal(context?.returnRecordsMayBeStale, true);
   assert.equal(context?.lines[0]?.availableQuantity, 2);
+});
+
+test("在线查单：读不到本机退货时，卡额度只能现金 / 代金券代替退款；读得到时仍可原路退卡", async () => {
+  const cardCapacities = async (readError: unknown) => {
+    const remote = new FakeHistoryApi();
+    remote.contextResult = remoteContext();
+    const records = new FakeLocalReturnRecords([]);
+    records.error = readError;
+    const adapter = createAdapter({
+      historyApi: remote,
+      localReturnRecords: records,
+    });
+    const context = await adapter.lookupReceipt(orderGuid);
+    return context?.tenderCapacities.map((capacity) => [
+      capacity.method,
+      capacity.remainingCents,
+      capacity.substituteOnly === true,
+    ]);
+  };
+
+  // 读不到本机未同步的退货：其中可能已有退到同一张卡的记录，卡额度改为只能代替退款，现金不受影响。
+  assert.deepEqual(await cardCapacities(new Error("db busy")), [
+    ["cash", 500, false],
+    ["card", 501, true],
+  ]);
+  // 对照：本机退货读取成功时，卡额度照常可以原路退回。
+  assert.deepEqual(await cardCapacities(null), [
+    ["cash", 500, false],
+    ["card", 501, false],
+  ]);
+});
+
+test("本地降级查单：卡额度只能现金 / 代金券代替退款，现金额度不受影响", async () => {
+  const remote = new FakeHistoryApi();
+  remote.searchError = new HbposApiError("offline", { kind: "transport" });
+  const local = new FakeLocalOrders();
+  const snapshot = localSnapshot();
+  local.result = {
+    ...snapshot,
+    capacities: [
+      ...snapshot.capacities,
+      {
+        sourceKey: "local-card",
+        method: "card",
+        originalOrderGuid: orderGuid,
+        remainingCents: 400,
+        protectedProviderMaterial: {
+          reference: "SQ:payment-local",
+          cardTransactions: [],
+        },
+      },
+    ],
+  };
+  const adapter = createAdapter({ historyApi: remote, localOrders: local });
+
+  const context = await adapter.lookupReceipt("receipt-local");
+
+  assert.equal(context?.loadedFrom, "local");
+  // 本机看不到服务端与其它设备的退货记录，同一笔卡付款可能已被退过，不能再原路退卡。
+  assert.deepEqual(
+    context?.tenderCapacities.map((capacity) => [
+      capacity.method,
+      capacity.remainingCents,
+      capacity.substituteOnly === true,
+    ]),
+    [
+      ["cash", 500, false],
+      ["card", 400, true],
+    ],
+  );
 });
 
 test("本地降级查单扣掉本机全部已退数量（含已同步的），不再取原单全量", async () => {

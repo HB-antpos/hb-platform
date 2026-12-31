@@ -4,6 +4,7 @@ import { Modal, StyleSheet, Text, View } from "react-native";
 
 import {
   cameraScannerContextCopyKey,
+  type CameraScannerCopyKey,
   cameraScannerText,
   resolveCameraScannerLocale,
 } from "./camera-scanner-copy";
@@ -59,15 +60,18 @@ export function CameraScannerModal({
   const t: CameraScannerTranslate = (key) => cameraScannerText(locale, key);
   const deliveredRef = useRef(false);
   const closingRef = useRef(false);
+  const copyKeys = contextCopyKeys(context);
   const {
     availability,
     cameraStartedRef,
     deactivateSession,
-    markCameraUnavailable,
+    facing,
+    handleMountUnavailable,
     permissionDenied,
     permissionGranted,
     requestCameraPermission,
     showCamera,
+    switchFacing,
   } = useCameraScannerSession({
     scanner,
     visible,
@@ -139,44 +143,98 @@ export function CameraScannerModal({
         <View style={styles.panel}>
           <Text style={styles.eyebrow}>{t("header.eyebrow")}</Text>
           <Text style={styles.title}>{contextLabel(context, t)}</Text>
-          <Text style={styles.description}>{t("description")}</Text>
+          <Text style={styles.description}>{t(copyKeys.description)}</Text>
 
           {showCamera ? (
             <View style={styles.previewFrame}>
               <CameraScannerCameraView
                 accessibilityLabel={t("preview.label")}
+                facing={facing}
                 onBarcodeScanned={handleBarcodeScanned}
-                onMountUnavailable={() => {
-                  // 原生 view 启动失败时不允许回调继续被当作有效扫码。
-                  markCameraUnavailable();
-                }}
+                onMountUnavailable={handleMountUnavailable}
                 style={styles.preview}
               />
-              <View pointerEvents="none" style={styles.target} />
+              {cameraScannerTargetShape(context) === "square" ? (
+                // 二维码（设备注册码）用居中的正方形取景框，引导店员把整个码放进框里。
+                <View pointerEvents="none" style={styles.squareTargetLayer}>
+                  <View style={styles.squareTarget} testID="camera-scanner-target-square" />
+                </View>
+              ) : (
+                <View pointerEvents="none" style={styles.target} testID="camera-scanner-target" />
+              )}
             </View>
           ) : (
             <CameraScannerState
               availability={availability}
               permissionGranted={permissionGranted}
               permissionDenied={permissionDenied}
+              permissionDeniedBodyKey={copyKeys.permissionDenied}
               onRequestPermission={requestCameraPermission}
               stateStyle={styles.stateSpacing}
               t={t}
+              unavailableBodyKey={copyKeys.unavailable}
             />
           )}
 
-          <PosButton
-            accessibilityLabel={t("action.closeLabel")}
-            icon="close"
-            label={t("action.cancel")}
-            onPress={close}
-            sound="navigate"
-            testID="camera-scanner-close"
-          />
+          <View style={styles.actions}>
+            {showCamera ? (
+              <PosButton
+                icon="camera-flip-outline"
+                label={t("action.switchCamera")}
+                onPress={switchFacing}
+                sound="navigate"
+                style={styles.action}
+                testID="camera-scanner-switch-camera"
+              />
+            ) : null}
+            <PosButton
+              accessibilityLabel={t("action.closeLabel")}
+              icon="close"
+              label={t("action.cancel")}
+              onPress={close}
+              sound="navigate"
+              style={styles.action}
+              testID="camera-scanner-close"
+            />
+          </View>
         </View>
       </View>
     </Modal>
   );
+}
+
+/**
+ * 取景框形状：二维码场景用正方形，商品等一维条码场景沿用横向长条。
+ * 只是视觉引导；原生相机仍在整个预览画面里识别，不会因框的形状漏扫。
+ */
+export function cameraScannerTargetShape(
+  context: ScannerCaptureContext,
+): "square" | "strip" {
+  // 员工码既可能是一维条码也可能是二维码（员工 App 里两种都能选），用正方形两种都放得下。
+  return context === "device-activation" ||
+    context === "emergency-qr" ||
+    context === "cashier-login"
+    ? "square"
+    : "strip";
+}
+
+/** 登录页还能用扫码枪和键盘，说明文字不能照搬商品扫码的「不会使用手动输入」「防止误入账」。 */
+function contextCopyKeys(context: ScannerCaptureContext): Readonly<{
+  description: CameraScannerCopyKey;
+  permissionDenied: CameraScannerCopyKey;
+  unavailable: CameraScannerCopyKey;
+}> {
+  return context === "cashier-login"
+    ? {
+        description: "description.cashier-login",
+        permissionDenied: "permission.denied.body.cashier-login",
+        unavailable: "unavailable.body.cashier-login",
+      }
+    : {
+        description: "description",
+        permissionDenied: "permission.denied.body",
+        unavailable: "unavailable.body",
+      };
 }
 
 function contextLabel(
@@ -187,6 +245,8 @@ function contextLabel(
 }
 
 const styles = createPosStyles((colors) => ({
+  action: { flex: 1, minWidth: 0 },
+  actions: { flexDirection: "row", gap: 12 },
   backdrop: {
     alignItems: "center",
     backgroundColor: colors.overlay,
@@ -225,6 +285,19 @@ const styles = createPosStyles((colors) => ({
     marginVertical: 18,
     overflow: "hidden",
     position: "relative",
+  },
+  // 预览高 340：正方形边长 240，上下各留 50，横向居中。
+  squareTarget: {
+    borderColor: CAMERA_SCANNER_TARGET_BORDER,
+    borderRadius: 10,
+    borderWidth: 2,
+    height: 240,
+    width: 240,
+  },
+  squareTargetLayer: {
+    ...StyleSheet.absoluteFillObject,
+    alignItems: "center",
+    justifyContent: "center",
   },
   stateSpacing: { marginVertical: 18 },
   target: {

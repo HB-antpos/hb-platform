@@ -898,7 +898,7 @@ public sealed class InstallmentOrderService(
                 line.DiscountAmount,
                 line.ActualAmount,
                 line.ItemNumber)).ToList(),
-            new InstallmentPaymentCommandDto(payment.PaymentGuid, payment.Method, payment.Amount, payment.Reference, payment.ReservationToken, payment.CardTransactions, payment.IdempotencyKey),
+            new InstallmentPaymentCommandDto(payment.PaymentGuid, payment.Method, payment.Amount, payment.Reference, payment.ReservationToken, payment.CardTransactions, payment.IdempotencyKey, payment.CashTenderedAmount, payment.CashChangeAmount),
             request.CustomerName.Trim(),
             request.CustomerPhone.Trim(),
             request.Note.Trim());
@@ -947,7 +947,7 @@ public sealed class InstallmentOrderService(
         apiRequest = apiRequest with
         {
             DownPaymentAmount = payment.Amount,
-            DownPayment = new InstallmentPaymentCommandDto(payment.PaymentGuid, payment.Method, payment.Amount, payment.Reference, payment.ReservationToken, payment.CardTransactions, payment.IdempotencyKey)
+            DownPayment = new InstallmentPaymentCommandDto(payment.PaymentGuid, payment.Method, payment.Amount, payment.Reference, payment.ReservationToken, payment.CardTransactions, payment.IdempotencyKey, payment.CashTenderedAmount, payment.CashChangeAmount)
         };
         var result = await CreateAsync(request.Session, apiRequest, cancellationToken);
         return result.Status == InstallmentWriteStatus.Succeeded && result.LocalOrder is not null
@@ -978,7 +978,10 @@ public sealed class InstallmentOrderService(
             request.Payment.Reference,
             request.Payment.ReservationToken,
             request.Payment.CardTransactions,
-            EnsureIdempotencyKey(request.Payment.IdempotencyKey, request.InstallmentGuid));
+            EnsureIdempotencyKey(request.Payment.IdempotencyKey, request.InstallmentGuid),
+            // 中文注释：现金实收 / 找零跟着这条请求一起落到本机操作记录里，恢复重发时带的是同一组值。
+            request.Payment.CashTenderedAmount,
+            request.Payment.CashChangeAmount);
         if (await IsBelowZellerMinimumAsync(apiRequest, request.Payment, cancellationToken))
         {
             // 中文注释：Zeller 单笔最低 1.00 澳元，刷卡机上改不了；在建本地操作和中央 claim 之前拦下，不留任何待恢复记录。
@@ -1278,7 +1281,11 @@ public sealed record InstallmentOrderSummary(Guid OrderId, string OrderNumber, s
     public string DownPaymentMethod => string.Empty;
 }
 
-public sealed record InstallmentPaymentDraft(Guid PaymentGuid, PaymentMethodKind Method, decimal Amount, string? Reference = null, string? ReservationToken = null, IReadOnlyList<CardTransactionDto>? CardTransactions = null, string? IdempotencyKey = null);
+/// <summary>
+/// 分期付款草稿。<paramref name="CashTenderedAmount"/> / <paramref name="CashChangeAmount"/> 是现金付款时顾客递来的金额和找零，
+/// 只用于分期小票，随请求带给服务端保存；不是现金或不知道时留空。
+/// </summary>
+public sealed record InstallmentPaymentDraft(Guid PaymentGuid, PaymentMethodKind Method, decimal Amount, string? Reference = null, string? ReservationToken = null, IReadOnlyList<CardTransactionDto>? CardTransactions = null, string? IdempotencyKey = null, decimal? CashTenderedAmount = null, decimal? CashChangeAmount = null);
 
 public sealed record InstallmentOrderCreateRequest(
     PosSessionState Session,

@@ -61,6 +61,13 @@ export type RemoteOrderHistoryDetails = Readonly<{
   actualAmountCents: number;
   lines: readonly RemoteOrderHistoryLine[];
   payments: readonly RemoteOrderPaymentPreview[];
+  /**
+   * 现金找零（分）：收款的那台收银机随订单上传、服务端存有才有值。
+   * 旧订单、非现金单、旧服务端都是 null 或缺省；没有它就不能重打现金小票。
+   */
+  cashChangeCents?: number | null;
+  /** 顾客递来的现金（分）；证明不了时为 null，票面只印找零、不印实收。 */
+  cashTenderedCents?: number | null;
 }>;
 
 export interface RemoteOrderHistoryPort {

@@ -1,4 +1,5 @@
 import { apiClient } from "@/shared/api/client";
+import { DeviceStorage } from "@/modules/device/storage";
 import type { StoreUserListItem } from "@/modules/users/types";
 import {
   normalizeAttendancePunchMutationResult,
@@ -62,6 +63,8 @@ import {
 } from "@/modules/attendance/attendance-punch-adjustment";
 import { buildAttendanceApprovalReviewRequest } from "@/modules/attendance/attendance-approval";
 import { asStringArray } from "@/modules/attendance/raw-fields";
+import { normalizeApprovalWorkTimeFields } from "@/modules/attendance/work-time-review";
+import { normalizeStoreWeek, type StoreWeek } from "@/modules/attendance/store-week";
 import {
   createAvailabilityBatch as runAvailabilityBatch,
   verifyAvailabilityBatch as runVerifyAvailabilityBatch,
@@ -460,6 +463,7 @@ function normalizeApproval(raw: ApiRecord): AttendanceApproval {
     submittedAt: asOptionalString(pick(raw, "submittedAt", "SubmittedAt", "createdAt", "CreatedAt")),
     candidateOvertimeMinutes: asOptionalNumber(pick(raw, "candidateOvertimeMinutes", "CandidateOvertimeMinutes")),
     approvedOvertimeMinutes: asOptionalNumber(pick(raw, "approvedOvertimeMinutes", "ApprovedOvertimeMinutes")),
+    isManagerCreated: asBoolean(pick(raw, "isManagerCreated", "IsManagerCreated")),
     adjustment: isRecord(pick(raw, "adjustment", "Adjustment"))
       ? normalizeAttendancePunchAdjustment(pick(raw, "adjustment", "Adjustment"))
       : undefined,
@@ -480,6 +484,7 @@ function normalizeApproval(raw: ApiRecord): AttendanceApproval {
     leave: normalizeApprovalLeave(pick(raw, "leave", "Leave")),
     publicHolidayPay,
     punch: normalizeApprovalPunch(pick(raw, "punch", "Punch")),
+    ...normalizeApprovalWorkTimeFields(raw),
   };
 }
 
@@ -496,6 +501,7 @@ function normalizeApprovalPunch(value: unknown): AttendanceApprovalPunch | undef
     posDeviceCode: asOptionalString(pick(value, "posDeviceCode", "PosDeviceCode")),
     hasLocation: asBoolean(pick(value, "hasLocation", "HasLocation")),
     locationAccuracy: asOptionalNumber(pick(value, "locationAccuracy", "LocationAccuracy")),
+    mayHaveMissedClockIn: asBoolean(pick(value, "mayHaveMissedClockIn", "MayHaveMissedClockIn")),
   };
 }
 
@@ -664,6 +670,12 @@ export async function getMyAttendanceWeek(storeCode?: string, weekStartDate?: st
   };
 }
 
+/** 员工查看自己关联分店的整周排班（只读）：只含已发布班次的姓名与起止时间，同事的工时 / 请假 / 备注不下发。 */
+export async function getMyStoreWeek(storeCode?: string, weekStartDate?: string): Promise<StoreWeek> {
+  const response = await apiClient.get(`${ATTENDANCE_BASE}/my/store-week`, { params: { storeCode, weekStartDate } });
+  return normalizeStoreWeek(response.data, weekStartDate ?? "");
+}
+
 export async function getMyAvailability(storeCode?: string, weekStartDate?: string): Promise<AttendanceAvailability[]> {
   const response = await apiClient.get(`${ATTENDANCE_BASE}/my/availability`, { params: { storeCode, weekStartDate } });
   return getArray(response.data).map(normalizeAvailability);
@@ -722,12 +734,28 @@ export async function cancelAvailability(availabilityGuid: string): Promise<void
   await apiClient.post(`${ATTENDANCE_BASE}/my/availability/${encodeURIComponent(availabilityGuid)}/cancel`);
 }
 
+/**
+ * 打卡时带上本机安装 ID：后端用它反查「这台手机近期登录过几个账号」，给店长复核借账号代打卡。
+ * 读取失败（钥匙串异常等）只影响这条线索，绝不能挡住员工打卡，所以吞掉错误、不带该字段。
+ */
+async function resolvePunchDeviceId(explicitDeviceId?: string): Promise<string | undefined> {
+  const explicit = explicitDeviceId?.trim();
+  if (explicit) return explicit;
+  try {
+    const installationId = (await DeviceStorage.getInstallationId())?.trim();
+    return installationId || undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 export async function punchAttendance(
   payload: AttendancePunchPayload,
 ): Promise<AttendancePunchMutationResult> {
+  const deviceId = await resolvePunchDeviceId(payload.deviceId);
   const response = await apiClient.post(
     `${ATTENDANCE_BASE}/punch`,
-    sanitizePayload({ ...payload }),
+    sanitizePayload({ ...payload, deviceId }),
   );
   return normalizeAttendancePunchMutationResult(
     response.data,

@@ -23,7 +23,9 @@ namespace BlazorApp.Api.Controllers.React
         private static readonly HashSet<string> AllowedImageHosts = new(StringComparer.OrdinalIgnoreCase)
         {
             "hotbargain-yw-2023-1300114625.cos.ap-shanghai.myqcloud.com",
-            "hb-sales-2019-1300114625.cos.ap-singapore.myqcloud.com"
+            "hb-sales-2019-1300114625.cos.ap-singapore.myqcloud.com",
+            // Dats 的商品图放在它自己的网站上，对方不允许跨站读取，陈列图导出 PDF 只能由这里代取。
+            "www.dats.com.au"
         };
         private static readonly HashSet<string> AllowedImageContentTypes = new(StringComparer.OrdinalIgnoreCase)
         {
@@ -153,6 +155,11 @@ namespace BlazorApp.Api.Controllers.React
         [HttpGet("compact-sales-board")]
         [Authorize(Policy = Permissions.SalesDashboard.CompactBoardView)]
         public Task<IActionResult> GetCompactSalesBoard([FromQuery] string url) => Get(url);
+
+        // 陈列图导出 PDF / 成品图：能看方案的人未必有仓库角色，按陈列图权限单独放行，白名单与图片校验相同。
+        [HttpGet("planogram")]
+        [Authorize(Policy = Permissions.Planogram.View)]
+        public Task<IActionResult> GetPlanogram([FromQuery] string url) => Get(url);
 
         private static bool IsAllowedImageHost(Uri uri)
         {

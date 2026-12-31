@@ -7,6 +7,7 @@ import type {
 } from "./types";
 import { normalizeAttendanceToday } from "./attendance-today-normalization";
 import { toAttendancePunchTimeUtc } from "./attendance-device-time";
+import { asOptionalNumber } from "./raw-fields";
 
 type ApiRecord = Record<string, unknown>;
 
@@ -207,6 +208,9 @@ export function normalizeAttendancePunchAdjustmentPreview(
     workedMinutesDelta: asNumber(pick(raw, "workedMinutesDelta", "WorkedMinutesDelta")),
     candidateOvertimeMinutesDelta: asNumber(
       pick(raw, "candidateOvertimeMinutesDelta", "CandidateOvertimeMinutesDelta"),
+    ),
+    outsideScheduleMinutesDelta: asOptionalNumber(
+      pick(raw, "outsideScheduleMinutesDelta", "OutsideScheduleMinutesDelta"),
     ),
     wouldAutoApprove: asBoolean(pick(raw, "wouldAutoApprove", "WouldAutoApprove")),
     previewRevision: asOptionalString(pick(raw, "previewRevision", "PreviewRevision")),

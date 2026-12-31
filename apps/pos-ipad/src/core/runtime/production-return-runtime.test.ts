@@ -15,6 +15,10 @@ import {
   type CashierSessionDto,
 } from "@/core/api/hbpos-api";
 import type { AuditEventDraft } from "@/core/contracts";
+import type { ReturnDiagnosticEvent } from "@/features/returns/diagnostics/return-diagnostics";
+import type { TakeoverEvent } from "@/core/logging/takeover-log";
+import type { ApplicationLogDraft } from "@/core/logging/application-log";
+import { installSwallowedErrorSink } from "@/core/logging/swallowed-error-log";
 import type { LocalOrder } from "@hb/pos-domain/core/contracts/order";
 import type { LocalCatalogMatch } from "@/core/db/catalog-repository";
 import type { SensitivePayloadEncryptor } from "@/core/db/sqlite-repositories";
@@ -44,12 +48,12 @@ const ALL_RETURN_PERMISSIONS = Object.freeze(
   Object.values(POS_RETURN_PERMISSIONS),
 );
 
-test("公开服务只提供异步 presenter 工厂和脱敏恢复信号，View 当前收银员可直通", async () => {
+test("公开服务只提供异步 presenter 工厂、脱敏恢复信号与恢复中心只读列表，View 当前收银员可直通", async () => {
   const harness = createHarness();
 
   assert.deepEqual(
     Object.keys(harness.runtime).sort(),
-    ["createPresenter", "hasRecoveryRequired"],
+    ["createPresenter", "hasRecoveryRequired", "listUnfinishedForRecoveryCenter"],
   );
   const [presenter, recoveryRequired] = await Promise.all([
     harness.runtime.createPresenter(),
@@ -166,6 +170,96 @@ test("恢复列表查询前后 session 失效均失败关闭，不返回旧作�
   );
 });
 
+test("恢复中心退货：别的收银员留下的未结退货，当前收银员能在列表里看到发起人 / 金额 / 状态，且投影脱敏", async () => {
+  const harness = createHarness({
+    onlineSubmitOutcomes: [{ status: "unknown", protectedRecoveryKey: "SECRET-RECOVERY-KEY" }],
+  });
+  await unknownNoReceiptPresenter(harness);
+  const actionId = harness.ledger.prepared[0]?.actionId ?? "";
+
+  harness.currentCashier.clear();
+  activateCashier(harness.currentCashier, [], {
+    cashierId: "CASHIER-2",
+    cashierName: "Cashier Two",
+  });
+  // 只读列表不要求 Returns.View：这里的当前收银员一个退货权限都没有，也能看到。
+  const entries = await harness.runtime.listUnfinishedForRecoveryCenter!();
+
+  assert.equal(entries.length, 1);
+  const entry = entries[0]!;
+  assert.equal(entry.initiatorName, "Cashier One");
+  assert.equal(entry.initiatedByCurrentCashier, false);
+  assert.equal(entry.status, "unknown");
+  assert.equal(entry.totalRefundCents, harness.ledger.actions()[0]?.plan.totalRefundCents);
+  assert.equal(entry.displayId, actionId.slice(-8));
+  // 脱敏：只有这 5 个字段，没有完整 actionId、恢复密钥、行明细或支付引用。
+  assert.deepEqual(
+    Object.keys(entry).sort(),
+    ["displayId", "initiatedByCurrentCashier", "initiatorName", "status", "totalRefundCents"],
+  );
+  const serialized = JSON.stringify(entries);
+  assert.equal(serialized.includes(actionId), false, "不含完整 actionId");
+  assert.equal(serialized.includes("SECRET-RECOVERY-KEY"), false, "不含恢复密钥");
+  assert.equal(serialized.includes("Blue"), false, "不含行明细");
+
+  // 发起人本人看到的标记为「本人」。
+  harness.currentCashier.clear();
+  activateCashier(harness.currentCashier, []);
+  const own = await harness.runtime.listUnfinishedForRecoveryCenter!();
+  assert.equal(own[0]?.initiatedByCurrentCashier, true);
+});
+
+test("恢复中心退货：没有未结退货时列表为空", async () => {
+  const harness = createHarness();
+  assert.deepEqual(await harness.runtime.listUnfinishedForRecoveryCenter!(), []);
+});
+
+test("恢复中心退货：无会话失败关闭（不读账本）；读取期间会话失效也失败关闭", async () => {
+  const before = createHarness();
+  before.currentCashier.clear();
+  await assert.rejects(
+    before.runtime.listUnfinishedForRecoveryCenter!(),
+    (error: unknown) =>
+      error instanceof PosReturnRuntimeError &&
+      error.code === "RETURN_SESSION_UNAVAILABLE",
+  );
+  assert.equal(before.recoveryScopes.length, 0);
+
+  const after = createHarness();
+  const gate = deferred<void>();
+  after.ledger.listBarrier = gate.promise;
+  const listing = after.runtime.listUnfinishedForRecoveryCenter!();
+  await waitUntil(() => after.recoveryScopes.length === 1);
+  after.currentCashier.clear();
+  gate.resolve(undefined);
+  await assert.rejects(
+    listing,
+    (error: unknown) =>
+      error instanceof PosReturnRuntimeError &&
+      error.code === "RETURN_SESSION_UNAVAILABLE",
+  );
+});
+
+test("恢复中心退货：同一台机器出现多条未结退货时失败关闭（RETURN_RECOVERY_STATE_INVALID）", async () => {
+  const harness = createHarness();
+  const row = {
+    actionId: "action-a-00000001",
+    returnOrderGuid: ORDER_GUID,
+    sourceKind: "no-receipt" as const,
+    totalRefundCents: 100,
+    status: "unknown" as const,
+    initiator: { cashierId: "CASHIER-1", cashierName: "Cashier One" },
+    lines: [],
+  };
+  harness.ledger.listRecoverable = async () => [row, { ...row, actionId: "action-b-00000002" }];
+  await assert.rejects(
+    harness.runtime.listUnfinishedForRecoveryCenter!(),
+    (error: unknown) =>
+      error instanceof PosReturnRuntimeError &&
+      error.code === "RETURN_RECOVERY_STATE_INVALID",
+  );
+});
+
 test("小票退货当前收银员直通；完整非敏感行冻结入 ledger，履约失败不翻转 completed", async () => {
   const harness = createHarness({
     online: false,
@@ -219,6 +313,38 @@ test("小票退货当前收银员直通；完整非敏感行冻结入 ledger，�
   }
   assert.equal(publicJson.includes("SUPERVISOR-TICKET"), false);
   assert.equal(publicJson.includes("BARCODE"), false);
+});
+
+test("断线退货：Square 核对通过就原路退卡；核对不上时不会发出退卡", async () => {
+  for (const verified of [true, false]) {
+    const asked: unknown[] = [];
+    const harness = createHarness({
+      squareOfflineRefund: {
+        isEnabled: () => true,
+        canRefundToCard: async (input) => {
+          asked.push(input);
+          return verified;
+        },
+      },
+    });
+    const presenter = await harness.runtime.createPresenter();
+    assert.equal(await presenter.loadReceipt(ORDER_GUID), true);
+    assert.deepEqual(asked, [{ paymentId: "payment-1", remainingCents: 500 }]);
+    const line = presenter.getState().lines[0];
+    assert.ok(line);
+    assert.equal(presenter.setLineQuantity(line.id, 1), true);
+    assert.equal(
+      presenter.getState().capacities.find((capacity) => capacity.method === "card")?.originalRefundAvailable,
+      verified,
+    );
+
+    await presenter.confirm();
+    assert.deepEqual(
+      harness.onlineSubmits.filter((submit) => submit.method === "card").length,
+      verified ? 1 : 0,
+      String(verified),
+    );
+  }
 });
 
 test("小票确认按 AddReceiptLine → Confirm 两步主管授权，之后才允许 ledger/provider", async () => {
@@ -361,7 +487,6 @@ test("无票 AddNoReceiptItem 只授权一次并生成独立 opaque grant；两�
   const presenter = await harness.runtime.createPresenter();
   assert.equal(presenter.beginNoReceipt(), true);
   assert.equal(await presenter.addNoReceiptProduct("P1"), true);
-  assert.equal(presenter.selectMethod("card"), true);
   assert.equal(await presenter.addNoReceiptProduct("P2"), true);
   assert.equal(await presenter.confirm(), true);
 
@@ -439,14 +564,71 @@ test("无票 AddNoReceiptItem 只授权一次并生成独立 opaque grant；两�
   );
 });
 
-test("在线退款的本地 action/allocation 完成后才确认其耐久支付 attempt", async () => {
-  const harness = createHarness({
-    acknowledgementImpl: async () => undefined,
-  });
+test("无票退货选银行卡：在写退货账本之前就被拒绝，不留下未知动作，也不锁住之后的退货", async () => {
+  const harness = createHarness();
   const presenter = await harness.runtime.createPresenter();
   assert.equal(presenter.beginNoReceipt(), true);
   assert.equal(await presenter.addNoReceiptProduct("P1"), true);
   assert.equal(presenter.selectMethod("card"), true);
+
+  assert.equal(await presenter.confirm(), false);
+
+  // 无小票没有原支付可追溯；生产退款适配器会在账本 CAS 之后才报缺原额度，把退货永久卡成 Unknown。
+  // 回到选择页并给出原因（不是失败终态），且没有写任何账本 / 调任何通道。
+  assert.equal(presenter.getState().phase, "selecting");
+  assert.equal(presenter.getState().errorCode, "RETURN_NO_RECEIPT_CASH_ONLY");
+  assert.equal(harness.ledger.prepared.length, 0);
+  assert.equal(harness.ledger.actions().length, 0);
+  assert.equal(harness.onlinePrepares.length, 0);
+  assert.equal(harness.onlineSubmits.length, 0);
+
+  // 没有未知动作 = 不会拦住之后的退货：按提示在同一页改选现金即可完成，无需重新授权 / 重选商品。
+  assert.equal(presenter.selectMethod("cash"), true);
+  assert.equal(await presenter.confirm(), true);
+  assert.equal(harness.ledger.actions()[0]?.status, "completed");
+  assert.equal(harness.ledger.actions().length, 1);
+});
+
+test("有网络但服务器断开：要退购物券的退货在授权和写账本之前就提示需要联网；改退现金照常，服务器恢复后可以退购物券", async () => {
+  let serverReachable = false;
+  const harness = createHarness({ isServerReachable: () => serverReachable });
+  const presenter = await selectedReceiptPresenter(harness);
+  assert.equal(presenter.selectMethod("voucher"), true);
+  // 查单本身也走一次授权，所以只比较「点确认」前后有没有多出授权请求。
+  const authorizationsBeforeConfirm = harness.authorizationRequests.length;
+
+  assert.equal(await presenter.confirm(), false);
+  // 回到选择页并说明原因；没有授权、没有写账本、没有碰任何退款通道，所以不会卡成「结果未知」。
+  assert.equal(presenter.getState().phase, "selecting");
+  assert.equal(presenter.getState().errorCode, "RETURN_ONLINE_REQUIRED");
+  assert.equal(harness.authorizationRequests.length, authorizationsBeforeConfirm);
+  assert.equal(harness.ledger.prepared.length, 0);
+  assert.equal(harness.ledger.actions().length, 0);
+  assert.equal(harness.onlinePrepares.length, 0);
+  assert.equal(harness.onlineSubmits.length, 0);
+
+  // 服务器恢复：同一页再点确认就能退购物券。
+  serverReachable = true;
+  assert.equal(await presenter.confirm(), true);
+  assert.deepEqual(harness.onlineSubmits.map((submit) => submit.method), ["voucher"]);
+
+  // 服务器断开时退现金不受影响。
+  serverReachable = false;
+  const cashHarness = createHarness({ isServerReachable: () => serverReachable });
+  const cashPresenter = await selectedReceiptPresenter(cashHarness);
+  assert.equal(cashPresenter.selectMethod("cash"), true);
+  assert.equal(await cashPresenter.confirm(), true);
+  assert.equal(cashHarness.ledger.actions()[0]?.status, "completed");
+  // 设备有网络时现金也走「在线退款」端口，但它只写本机、不访问服务器。
+  assert.deepEqual(cashHarness.onlineSubmits.map((submit) => submit.method), ["cash"]);
+});
+
+test("在线退款的本地 action/allocation 完成后才确认其耐久支付 attempt", async () => {
+  const harness = createHarness({
+    remoteCardReceipt: true,
+    acknowledgementImpl: async () => undefined,
+  });
+  const presenter = await selectedReceiptPresenter(harness);
 
   assert.equal(await presenter.confirm(), true);
 
@@ -473,9 +655,34 @@ test("在线退款的本地 action/allocation 完成后才确认其耐久支付 
   assert.equal(harness.onlineRecovers.length, 0);
 });
 
+test("在线现金退款（hbpos-api attempt）不走 Linkly ACK：支付账本里没有它的 attempt，不能因此判成 Unknown", async () => {
+  // 生产里配了 Linkly 环境就会有 ACK 服务；它按 attemptId 去支付账本取记录，
+  // 现金退款的 attempt 只在 return_api_attempts，取不到会抛 NotFound。
+  const harness = createHarness({
+    acknowledgementImpl: async (attemptId) => {
+      throw new Error(`PAYMENT_ATTEMPT_NOT_FOUND:${attemptId}`);
+    },
+  });
+  const presenter = await harness.runtime.createPresenter();
+  assert.equal(presenter.beginNoReceipt(), true);
+  assert.equal(await presenter.addNoReceiptProduct("P1"), true);
+  assert.equal(presenter.selectMethod("cash"), true);
+
+  assert.equal(await presenter.confirm(), true);
+
+  const allocation = harness.ledger.actions()[0]?.allocations[0];
+  assert.equal(harness.ledger.actions()[0]?.status, "completed");
+  assert.equal(allocation?.executionKind, "online-refund");
+  assert.equal(allocation?.externalAttemptKind, "hbpos-api");
+  // 一次 ACK 都不该发：它不是支付通道 attempt。
+  assert.deepEqual(harness.acknowledgementCalls, []);
+  assert.equal(presenter.getState().phase, "success");
+});
+
 test("退货 ACK pending 暂停 action；恢复只确认原退款，不重放 provider", async () => {
   let failOnce = true;
   const harness = createHarness({
+    remoteCardReceipt: true,
     acknowledgementImpl: async () => {
       if (failOnce) {
         failOnce = false;
@@ -483,10 +690,7 @@ test("退货 ACK pending 暂停 action；恢复只确认原退款，不重放 pr
       }
     },
   });
-  const presenter = await harness.runtime.createPresenter();
-  assert.equal(presenter.beginNoReceipt(), true);
-  assert.equal(await presenter.addNoReceiptProduct("P1"), true);
-  assert.equal(presenter.selectMethod("card"), true);
+  const presenter = await selectedReceiptPresenter(harness);
 
   assert.equal(await presenter.confirm(), false);
 
@@ -506,13 +710,11 @@ test("退货 ACK pending 暂停 action；恢复只确认原退款，不重放 pr
 
 test("退货 ACK 返回缺失结果时暂停 action，不继续提交退款", async () => {
   const harness = createHarness({
+    remoteCardReceipt: true,
     acknowledgementImpl: async () => undefined,
     malformedAcknowledgementResult: true,
   });
-  const presenter = await harness.runtime.createPresenter();
-  assert.equal(presenter.beginNoReceipt(), true);
-  assert.equal(await presenter.addNoReceiptProduct("P1"), true);
-  assert.equal(presenter.selectMethod("card"), true);
+  const presenter = await selectedReceiptPresenter(harness);
 
   // ACK 结果不完整时必须停在可恢复状态，不能把下一笔金融动作当作已获确认。
   assert.equal(await presenter.confirm(), false);
@@ -525,15 +727,13 @@ test("退货 ACK 返回缺失结果时暂停 action，不继续提交退款", as
 
 test("Unknown 退货恢复完成后只确认原 durable attempt，不再次 submit", async () => {
   const harness = createHarness({
+    remoteCardReceipt: true,
     acknowledgementImpl: async () => undefined,
     onlineSubmitOutcomes: [
       { status: "unknown", protectedRecoveryKey: "PROTECTED-RECOVERY" },
     ],
   });
-  const first = await harness.runtime.createPresenter();
-  assert.equal(first.beginNoReceipt(), true);
-  assert.equal(await first.addNoReceiptProduct("P1"), true);
-  assert.equal(first.selectMethod("card"), true);
+  const first = await selectedReceiptPresenter(harness);
   assert.equal(await first.confirm(), false);
   assert.equal(first.getState().phase, "unknown");
 
@@ -549,6 +749,101 @@ test("Unknown 退货恢复完成后只确认原 durable attempt，不再次 subm
   ]);
   assert.equal(harness.onlineSubmits.length, 1);
   assert.equal(harness.onlineRecovers.length, 1);
+});
+
+test("在线退款端口抛错：执行器照常把它吞成「未知」，同时原始异常被诊断旁路上报（界面行为不变）", async () => {
+  const events: ReturnDiagnosticEvent[] = [];
+  const providerFailure = Object.assign(new Error("zeller terminal unreachable"), {
+    code: "ZELLER_UNREACHABLE",
+  });
+  const harness = createHarness({
+    remoteCardReceipt: true,
+    acknowledgementImpl: async () => undefined,
+    onlineSubmitError: providerFailure,
+    reportDiagnostic: (event) => {
+      events.push(event);
+    },
+  });
+  const presenter = await selectedReceiptPresenter(harness);
+
+  // 与没有诊断旁路时完全一致：确认失败，页面冻结为 unknown，只能走恢复。
+  assert.equal(await presenter.confirm(), false);
+  assert.equal(presenter.getState().phase, "unknown");
+
+  const thrown = events.find((event) => event.stage === "onlineRefund.submit");
+  assert.ok(thrown, "端口抛出的原始异常必须被上报");
+  assert.equal(thrown.error, providerFailure);
+  assert.ok(thrown.context.actionId);
+  // 执行器吞掉异常后返回的「未知」结果同样记一笔，便于对照。
+  assert.ok(
+    events.some(
+      (event) => event.stage === "execution.execute" && event.outcomeStatus === "unknown",
+    ),
+  );
+  // 受保护的恢复密钥等不在白名单内的资料不会出现在诊断里。
+  assert.equal(JSON.stringify(events.map((event) => event.context)).includes("PROTECTED"), false);
+});
+
+test("查单端口抛错：共享工作流照常改判 RETURN_LOOKUP_FAILED，同时原始异常经 lookup 端口包装上报", async () => {
+  const events: ReturnDiagnosticEvent[] = [];
+  const harness = createHarness({
+    online: false,
+    reportDiagnostic: (event) => {
+      events.push(event);
+    },
+  });
+  const presenter = await harness.runtime.createPresenter();
+
+  // 远程查单传输失败、本机也找不到 → 端口抛原始传输异常，工作流把它吞成固定错误码（界面行为不变）。
+  assert.equal(await presenter.loadReceipt("NO-SUCH-RECEIPT"), false);
+  assert.equal(presenter.getState().errorCode, "RETURN_LOOKUP_FAILED");
+
+  const thrown = events.find((event) => event.stage === "lookup.lookupReceipt");
+  assert.ok(thrown, "lookup 端口抛出的原始异常必须被上报");
+  assert.ok(thrown.error instanceof Error);
+  assert.notEqual((thrown.error as { code?: unknown }).code, "RETURN_LOOKUP_FAILED");
+});
+
+test("履约失败不翻转 completed，同时原始异常写进 return.diagnostic", async () => {
+  const drafts: ApplicationLogDraft[] = [];
+  const uninstall = installSwallowedErrorSink((draft) => drafts.push(draft));
+  try {
+    const harness = createHarness({ online: false, fulfilmentFailure: true });
+    const presenter = await harness.runtime.createPresenter();
+    assert.equal(await presenter.loadReceipt(ORDER_GUID), true);
+    const publicLine = presenter.getState().lines[0];
+    assert.ok(publicLine);
+    assert.equal(presenter.setLineQuantity(publicLine.id, 1), true);
+
+    assert.equal(await presenter.confirm(), true);
+    assert.equal(presenter.getState().phase, "success");
+    const actions = drafts
+      .filter((draft) => draft.category === "return.diagnostic")
+      .map((draft) => draft.properties?.action);
+    assert.ok(actions.includes("materialize-fulfilment"), `实际上报：${actions.join(",")}`);
+    assert.ok(drafts.every((draft) => draft.error instanceof Error));
+  } finally {
+    uninstall();
+  }
+});
+
+test("诊断上报器自己抛错不影响退货：仍冻结为「未知」，恢复照常走通", async () => {
+  const harness = createHarness({
+    remoteCardReceipt: true,
+    acknowledgementImpl: async () => undefined,
+    onlineSubmitOutcomes: [{ status: "unknown", protectedRecoveryKey: "PROTECTED-RECOVERY" }],
+    reportDiagnostic: () => {
+      throw new Error("log down");
+    },
+  });
+  const first = await selectedReceiptPresenter(harness);
+  assert.equal(await first.confirm(), false);
+  assert.equal(first.getState().phase, "unknown");
+
+  harness.currentCashier.clear();
+  activateCashier(harness.currentCashier, ALL_RETURN_PERMISSIONS);
+  const recovered = await harness.runtime.createPresenter();
+  assert.equal(await recovered.recoverUnknown(), true);
 });
 
 test("同一 cashier 新 epoch 自动 hydrate 原 action；显式 Confirm 恢复且不再次 prepare/submit", async () => {
@@ -648,7 +943,10 @@ test("同一 cashier 新 epoch 自动 hydrate 原 action；显式 Confirm 恢复
   );
 });
 
-test("不同 cashier 看不到也不能恢复旧 action，创建 presenter 不触发 provider", async () => {
+// 原断言「别的收银员看不到 / 不能恢复旧 action」已按新行为改写：每台机器同时只允许一笔未结退货
+// （账本唯一索引不分收银员），旧人留下的未结退货必须对换班后的收银员可见并可接手，否则新收银员
+// 看不到它、发起新退货又撞索引（2026-12-02 POS_1042_0047 假「未知」死循环）。
+test("不同 cashier 打开时直接 hydrate 为 unknown 并显示发起人；有 Confirm 权限可接手恢复，退货单仍记原收银员", async () => {
   const harness = createHarness({
     onlineSubmitOutcomes: [
       {
@@ -661,6 +959,10 @@ test("不同 cashier 看不到也不能恢复旧 action，创建 presenter 不�
   presenter.beginNoReceipt();
   await presenter.addNoReceiptProduct("P1");
   assert.equal(await presenter.confirm(), false);
+  // 发起人本人看到的页面不带「由 X 发起」提示。
+  assert.equal(presenter.getState().recoveryInitiatorName, undefined);
+  const actionId = harness.ledger.prepared[0]?.actionId;
+  assert.ok(actionId);
 
   harness.currentCashier.clear();
   activateCashier(
@@ -668,10 +970,97 @@ test("不同 cashier 看不到也不能恢复旧 action，创建 presenter 不�
     ALL_RETURN_PERMISSIONS,
     { cashierId: "CASHIER-2", cashierName: "Cashier Two" },
   );
-  assert.equal(await harness.runtime.hasRecoveryRequired(), false);
+  assert.equal(await harness.runtime.hasRecoveryRequired(), true);
   const otherCashierPresenter =
     await harness.runtime.createPresenter();
-  assert.equal(otherCashierPresenter.getState().phase, "search");
+  const hydrated = otherCashierPresenter.getState();
+  assert.equal(hydrated.phase, "unknown");
+  assert.equal(hydrated.recoveryInitiatorName, "Cashier One");
+  assert.equal(hydrated.selectedTotalCents, 300);
+  // 创建 presenter 不触发 provider，也不写新账本。
+  assert.equal(harness.onlineSubmits.length, 1);
+  assert.equal(harness.onlineRecovers.length, 0);
+  assert.equal(harness.ledger.prepared.length, 1);
+
+  assert.equal(await otherCashierPresenter.recoverUnknown(), true);
+  assert.equal(otherCashierPresenter.getState().phase, "success");
+  assert.equal(harness.onlineRecovers.length, 1);
+  assert.equal(harness.onlineRecovers[0]?.actionId, actionId);
+  assert.equal(harness.onlineSubmits.length, 1, "绝不重新提交退款");
+  // 退货单仍记在 action 冻结的原收银员名下（落单 / 对账都取 action.identity）。
+  assert.equal(harness.ledger.actions()[0]?.identity.cashierId, "CASHIER-1");
+  assert.equal(harness.ledger.actions()[0]?.status, "completed");
+  // 接管动作写一条中心日志：只含内部 id，不含金额与恢复密钥。
+  assert.deepEqual(harness.takeoverEvents, [
+    {
+      domain: "return",
+      stage: "recover",
+      actionId,
+      takeoverCashierId: "CASHIER-2",
+      initiatorCashierId: "CASHIER-1",
+    },
+  ]);
+  assert.equal(
+    JSON.stringify(harness.takeoverEvents).includes("PROTECTED-RECOVERY"),
+    false,
+  );
+});
+
+test("不同 cashier 没有 Returns.Confirm 权限：能看到未知，但恢复被拒绝，绝不调用 provider recover", async () => {
+  const harness = createHarness({
+    supervisorPermissions: [],
+    onlineSubmitOutcomes: [
+      { status: "unknown", protectedRecoveryKey: "PROTECTED-RECOVERY" },
+    ],
+  });
+  await unknownNoReceiptPresenter(harness);
+
+  harness.currentCashier.clear();
+  activateCashier(
+    harness.currentCashier,
+    [POS_RETURN_PERMISSIONS.view],
+    { cashierId: "CASHIER-2", cashierName: "Cashier Two" },
+  );
+  const otherCashierPresenter = await harness.runtime.createPresenter();
+  assert.equal(otherCashierPresenter.getState().phase, "unknown");
+
+  const recovering = otherCashierPresenter.recoverUnknown();
+  await flush();
+  assert.deepEqual(authorizationState(harness), {
+    permissionCode: POS_RETURN_PERMISSIONS.confirm,
+    action: "recover-return",
+  });
+  assert.deepEqual(
+    await harness.authorizationService.submitSupervisorBarcode("DENY-RETURN-RECOVERY"),
+    { consumed: true, outcome: "denied", reason: "PERMISSION_DENIED" },
+  );
+  harness.authorizationService.cancel();
+  assert.equal(await recovering, false);
+  assert.equal(otherCashierPresenter.getState().phase, "unknown");
+  assert.equal(harness.onlineRecovers.length, 0);
+  assert.equal(harness.takeoverEvents.length, 0, "被拒绝时没有发生接管");
+});
+
+test("本机已有别人留下的未结退货时发起新退货：撞唯一索引明确提示并回到草稿，不再冻结成假「未知」", async () => {
+  const harness = createHarness({
+    onlineSubmitOutcomes: [
+      { status: "unknown", protectedRecoveryKey: null },
+    ],
+  });
+  // 先于未结退货创建的页面（模拟页面打开后才出现占名额的记录）。
+  const stalePresenter = await harness.runtime.createPresenter();
+  assert.equal(stalePresenter.getState().phase, "search");
+  await unknownNoReceiptPresenter(harness);
+
+  stalePresenter.beginNoReceipt();
+  await stalePresenter.addNoReceiptProduct("P1");
+  assert.equal(await stalePresenter.confirm(), false);
+  const state = stalePresenter.getState();
+  assert.equal(state.errorCode, "RETURN_TERMINAL_RECOVERY_BLOCKED");
+  assert.notEqual(state.phase, "unknown");
+  assert.notEqual(state.phase, "failed");
+  // 账本里只有真实那一笔；没有任何东西为这次尝试写入，也没有动钱。
+  assert.equal(harness.ledger.prepared.length, 1);
   assert.equal(harness.onlineSubmits.length, 1);
   assert.equal(harness.onlineRecovers.length, 0);
 });
@@ -773,7 +1162,9 @@ test("恢复前后清除 session 均失败关闭，provider 完成事实不触�
   assert.equal(after.onlineRecovers.length, 1);
 });
 
-test("H9：退款未知主管结案强制另一名主管授权，结案落点收到冻结身份并补发 ACK", async () => {
+// 原用例断言「持 Confirm 权限的当前收银员也必须转交另一名主管」，已按新规则改写：
+// 持 Returns.Confirm 的当前收银员直接放行，不再要求第二个人（负责人已确认并接受该风险）。
+test("H9：持 Returns.Confirm 的当前收银员直接结案，不再要求第二个人，冻结身份并补发 ACK", async () => {
   let drained = 0;
   const resolved: Record<string, unknown>[] = [];
   const harness = createHarness({
@@ -794,19 +1185,12 @@ test("H9：退款未知主管结案强制另一名主管授权，结案落点收
     evidenceReference: "terminal receipt 8841",
     note: "Checked terminal and portal",
   });
-  await flush();
-  // 当前收银员拥有 Confirm 权限也必须转交主管。
-  assert.equal(harness.authorizationService.getState().kind, "awaiting-supervisor");
-  assert.deepEqual(authorizationState(harness), {
-    permissionCode: POS_RETURN_PERMISSIONS.confirm,
-    action: "resolve-unknown-refund",
-  });
-  assert.equal(harness.authorizationRequests.at(-1)?.forceSupervisor, true);
-  assert.deepEqual(
-    await harness.authorizationService.submitSupervisorBarcode("RETURN-RESOLVE-SUPERVISOR"),
-    { consumed: true, outcome: "authorized" },
-  );
   assert.equal(await resolving, true);
+  // 没有进入「等待主管扫码」，也没有强制主管。
+  assert.equal(harness.authorizationService.getState().kind, "idle");
+  assert.notEqual(harness.authorizationRequests.at(-1)?.forceSupervisor, true);
+  assert.equal(harness.authorizationRequests.at(-1)?.action, "resolve-unknown-refund");
+  assert.equal(harness.supervisorBarcodes.length, 0);
   assert.equal(presenter.getState().errorCode, "RETURN_SUPERVISOR_NOT_REFUNDED");
 
   // provider 真实结果优先：结案前先按原 attempt 恢复一次。
@@ -814,7 +1198,8 @@ test("H9：退款未知主管结案强制另一名主管授权，结案落点收
   assert.equal(resolved.length, 1);
   assert.equal(resolved[0]?.finding, "not-refunded");
   assert.equal(resolved[0]?.evidenceReference, "terminal receipt 8841");
-  assert.equal((resolved[0]?.supervisorActor as { cashierId: string }).cashierId, "SUPERVISOR-1");
+  // 直接放行时没有「另一位授权人」：授权人兜底为请求人自己，真实操作人完整落入结案记录。
+  assert.equal((resolved[0]?.supervisorActor as { cashierId: string }).cashierId, "CASHIER-1");
   assert.equal((resolved[0]?.requestingActor as { cashierId: string }).cashierId, "CASHIER-1");
   assert.deepEqual(resolved[0]?.scope, { storeCode: STORE_CODE, deviceCode: DEVICE_CODE });
   assert.equal(
@@ -825,7 +1210,75 @@ test("H9：退款未知主管结案强制另一名主管授权，结案落点收
   assert.equal(harness.onlineSubmits.length, 1, "绝不重新提交退款");
 });
 
-test("H9：主管拒绝/取消时不落结论、不补发 ACK，Unknown 锁定不变", async () => {
+test("H9：换班后的另一位收银员（持 Confirm）可直接结案，退货仍记原收银员，并写接管日志", async () => {
+  const resolved: Record<string, unknown>[] = [];
+  const harness = createHarness({
+    onlineSubmitOutcomes: [{ status: "unknown", protectedRecoveryKey: null }],
+    onlineRecoverImpl: async () => ({ status: "unknown", protectedRecoveryKey: null }),
+    supervisorResolve: async (record) => {
+      resolved.push({ ...record });
+      return "declined";
+    },
+  });
+  await unknownNoReceiptPresenter(harness);
+  const actionId = harness.ledger.prepared[0]?.actionId;
+
+  harness.currentCashier.clear();
+  activateCashier(harness.currentCashier, ALL_RETURN_PERMISSIONS, {
+    cashierId: "CASHIER-2",
+    cashierName: "Cashier Two",
+  });
+  const presenter = await harness.runtime.createPresenter();
+  assert.equal(presenter.getState().recoveryInitiatorName, "Cashier One");
+  assert.equal(
+    await presenter.resolveBySupervisor({
+      finding: "not-refunded",
+      evidenceReference: "terminal receipt 9001",
+      note: "Checked by the next shift",
+    }),
+    true,
+  );
+  assert.equal((resolved[0]?.requestingActor as { cashierId: string }).cashierId, "CASHIER-2");
+  assert.equal(harness.ledger.actions()[0]?.identity.cashierId, "CASHIER-1");
+  const stages = harness.takeoverEvents.map((event) => event.stage);
+  assert.deepEqual(stages, ["resolve:not-refunded"]);
+  assert.equal(harness.takeoverEvents[0]?.actionId, actionId);
+  assert.equal(harness.takeoverEvents[0]?.takeoverCashierId, "CASHIER-2");
+  assert.equal(harness.takeoverEvents[0]?.initiatorCashierId, "CASHIER-1");
+});
+
+test("H9：当前收银员没有 Returns.Confirm 才走主管扫码，授权人是扫码的主管", async () => {
+  const resolved: Record<string, unknown>[] = [];
+  const harness = createHarness({
+    onlineSubmitOutcomes: [{ status: "unknown", protectedRecoveryKey: null }],
+    onlineRecoverImpl: async () => ({ status: "unknown", protectedRecoveryKey: null }),
+    supervisorResolve: async (record) => {
+      resolved.push({ ...record });
+      return "declined";
+    },
+  });
+  await unknownNoReceiptPresenter(harness);
+  harness.currentCashier.clear();
+  activateCashier(harness.currentCashier, [POS_RETURN_PERMISSIONS.view]);
+  const presenter = await harness.runtime.createPresenter();
+
+  const resolving = presenter.resolveBySupervisor({
+    finding: "not-refunded",
+    evidenceReference: "terminal receipt 8841",
+    note: "Checked terminal and portal",
+  });
+  await flush();
+  assert.equal(harness.authorizationService.getState().kind, "awaiting-supervisor");
+  assert.deepEqual(
+    await harness.authorizationService.submitSupervisorBarcode("RETURN-RESOLVE-SUPERVISOR"),
+    { consumed: true, outcome: "authorized" },
+  );
+  assert.equal(await resolving, true);
+  assert.equal((resolved[0]?.supervisorActor as { cashierId: string }).cashierId, "SUPERVISOR-1");
+  assert.equal((resolved[0]?.requestingActor as { cashierId: string }).cashierId, "CASHIER-1");
+});
+
+test("H9：没有 Returns.Confirm 且主管拒绝/取消时不落结论、不补发 ACK，Unknown 锁定不变", async () => {
   let drained = 0;
   let resolveCalls = 0;
   const harness = createHarness({
@@ -835,7 +1288,11 @@ test("H9：主管拒绝/取消时不落结论、不补发 ACK，Unknown 锁定�
     supervisorResolve: async () => { resolveCalls += 1; return "declined"; },
     supervisorDrain: async () => { drained += 1; },
   });
-  const presenter = await unknownNoReceiptPresenter(harness);
+  await unknownNoReceiptPresenter(harness);
+  // 原收银员持 Confirm 会被直接放行；此处换成只有 View 权限的同一收银员，才会进入主管扫码。
+  harness.currentCashier.clear();
+  activateCashier(harness.currentCashier, [POS_RETURN_PERMISSIONS.view]);
+  const presenter = await harness.runtime.createPresenter();
   const resolving = presenter.resolveBySupervisor({
     finding: "not-refunded",
     evidenceReference: "receipt",
@@ -869,6 +1326,8 @@ type HarnessOptions = Readonly<{
   cashierPermissions?: readonly string[];
   supervisorPermissions?: readonly string[];
   online?: boolean;
+  /** 设备有网络时我们的服务器通不通；每次确认都重新读。缺省不传，等同旧行为。 */
+  isServerReachable?(): boolean;
   fulfilmentFailure?: boolean;
   onlineSubmitOutcomes?: readonly ReturnAllocationExternalOutcome[];
   onlineRecoverImpl?(
@@ -877,8 +1336,15 @@ type HarnessOptions = Readonly<{
   acknowledgementImpl?(attemptId: string): Promise<void>;
   acknowledgementPending?: boolean;
   malformedAcknowledgementResult?: boolean;
+  /** 查单走远程并返回一张带银行卡原支付的小票：生产里只有这种退货会产生 payment-provider 退款。 */
+  remoteCardReceipt?: boolean;
+  /** 本机原单用 Square 刷卡付款，断线时由它回答能不能退回原卡。 */
+  squareOfflineRefund?: ProductionReturnRuntimeDependencies["squareOfflineRefund"];
   supervisorResolve?(record: ReturnSupervisorResolutionRecord): Promise<"declined" | "waiting">;
   supervisorDrain?(): Promise<unknown>;
+  /** 在线退款 submit 直接抛错（模拟提供方 / 适配器异常，执行器会把它吞成「未知」）。 */
+  onlineSubmitError?: Error;
+  reportDiagnostic?(event: ReturnDiagnosticEvent): void;
 }>;
 
 type Harness = ReturnType<typeof createHarness>;
@@ -941,6 +1407,7 @@ function createHarness(options: HarnessOptions = {}) {
   const onlineRecovers: Record<string, unknown>[] = [];
   const onlinePrepares: Record<string, unknown>[] = [];
   const acknowledgementCalls: string[] = [];
+  const takeoverEvents: TakeoverEvent[] = [];
   const acknowledgements: PaymentAcknowledgementRuntimePort | undefined =
     options.acknowledgementImpl
       ? {
@@ -974,13 +1441,22 @@ function createHarness(options: HarnessOptions = {}) {
     }),
     returnExecutionLedger: () => ledger,
   } as unknown as ProductionReturnRuntimeDependencies["database"];
+  const localOrder = (): LocalOrder => {
+    const order = receiptOrder();
+    return options.squareOfflineRefund
+      ? {
+          ...order,
+          tenders: [{ ...order.tenders[0]!, tenderGuid: "card-tender", method: "card", reference: "SQ:payment-1" }],
+        }
+      : order;
+  };
   const repositories = {
     orders: {
       async getByGuid(guid: string) {
-        return guid === ORDER_GUID ? receiptOrder() : null;
+        return guid === ORDER_GUID ? localOrder() : null;
       },
       async listLocal() {
-        return [receiptOrder()];
+        return [localOrder()];
       },
     },
   } as unknown as ProductionReturnRuntimeDependencies["repositories"];
@@ -1008,6 +1484,7 @@ function createHarness(options: HarnessOptions = {}) {
         throw transportFailure();
       },
       async getReturnContext() {
+        if (options.remoteCardReceipt) return remoteCardReceiptContext();
         throw transportFailure();
       },
     },
@@ -1016,6 +1493,7 @@ function createHarness(options: HarnessOptions = {}) {
         return options.online ?? true;
       },
     },
+    ...(options.isServerReachable ? { isServerReachable: options.isServerReachable } : {}),
     cashRefund: {
       async submit() {
         return { status: "completed" };
@@ -1039,6 +1517,7 @@ function createHarness(options: HarnessOptions = {}) {
       },
       async submit(input) {
         onlineSubmits.push({ ...input });
+        if (options.onlineSubmitError) throw options.onlineSubmitError;
         return (
           submitOutcomes.shift() ?? { status: "completed" }
         );
@@ -1075,12 +1554,19 @@ function createHarness(options: HarnessOptions = {}) {
       },
     },
     acknowledgements,
+    squareOfflineRefund: options.squareOfflineRefund,
     ...(options.supervisorResolve
       ? { supervisorResolution: { resolve: options.supervisorResolve } }
       : {}),
     ...(options.supervisorDrain
       ? { supervisorAcknowledgements: { drain: options.supervisorDrain } }
       : {}),
+    ...(options.reportDiagnostic
+      ? { reportDiagnostic: options.reportDiagnostic }
+      : {}),
+    reportTakeover: (event) => {
+      takeoverEvents.push(event);
+    },
     sha256Hex: async (material) =>
       `digest-${material.length}`,
     createId,
@@ -1102,6 +1588,7 @@ function createHarness(options: HarnessOptions = {}) {
     onlineRecovers,
     acknowledgementCalls,
     recoveryScopes,
+    takeoverEvents,
   };
 }
 
@@ -1123,6 +1610,19 @@ class MemoryReturnLedger implements ReturnExecutionLedgerPort {
   ): Promise<DurableReturnAction> {
     const existing = this.byAction.get(draft.actionId);
     if (existing) return existing;
+    // 对齐真实账本的部分唯一索引 ux_return_actions_terminal_blocking：
+    // 每台机器同时只允许一笔 processing / unknown 的未结退货，不分收银员。
+    const blocking = [...this.byAction.values()].find(
+      (action) =>
+        (action.status === "processing" || action.status === "unknown") &&
+        action.identity.storeCode === draft.identity.storeCode &&
+        action.identity.deviceCode === draft.identity.deviceCode,
+    );
+    if (blocking) {
+      throw new Error(
+        "UNIQUE constraint failed: return_actions.store_code, return_actions.device_code",
+      );
+    }
     this.prepared.push(draft);
     const action: DurableReturnAction = {
       ...draft,
@@ -1153,8 +1653,8 @@ class MemoryReturnLedger implements ReturnExecutionLedgerPort {
         (action.status === "processing" ||
           action.status === "unknown") &&
         action.identity.storeCode === scope.storeCode &&
-        action.identity.deviceCode === scope.deviceCode &&
-        action.identity.cashierId === scope.cashierId,
+        // 对齐真实账本：只按「店 + 设备」查，不再按收银员过滤（换班后别人也能接手）。
+        action.identity.deviceCode === scope.deviceCode,
     );
     if (matching.length > 1) {
       throw new Error("multiple active return actions");
@@ -1165,6 +1665,10 @@ class MemoryReturnLedger implements ReturnExecutionLedgerPort {
       sourceKind: action.plan.sourceKind,
       totalRefundCents: action.plan.totalRefundCents,
       status: action.status as "processing" | "unknown",
+      initiator: {
+        cashierId: action.identity.cashierId,
+        cashierName: action.identity.cashierName,
+      },
       lines: action.lines.map((line) => ({
         sourceKind: line.sourceKind,
         itemNumber: line.itemNumber,
@@ -1508,6 +2012,53 @@ function authorizationPendingActionId(harness: Harness): string {
   const state = harness.authorizationService.getState();
   assert.equal(state.kind, "awaiting-supervisor");
   return state.actionId;
+}
+
+/** 一张 $5.00 的小票，只有一笔 Square 银行卡原支付：整行退回 = 原路退卡（payment-provider）。 */
+function remoteCardReceiptContext(): never {
+  return {
+    order: {
+      orderGuid: ORDER_GUID,
+      storeCode: STORE_CODE,
+      deviceCode: DEVICE_CODE,
+      cashierName: "Original Cashier",
+      actualAmount: 5,
+      lines: [
+        {
+          orderLineGuid: "detail-1",
+          productCode: "P1",
+          displayName: "Receipt Product",
+          lookupCode: "LOOKUP-1",
+          itemNumber: "ITEM-1",
+          quantity: 1,
+          actualAmount: 5,
+          kind: 1,
+          referenceCode: "RECEIPT-REF",
+        },
+      ],
+      payments: [],
+    },
+    returnRecords: [],
+    lineCapacities: [
+      {
+        originalOrderLineGuid: "detail-1",
+        originalAmount: 5,
+        returnedAmount: 0,
+        remainingAmount: 5,
+      },
+    ],
+    paymentCapacities: [
+      {
+        method: 2,
+        originalAmount: 5,
+        refundedAmount: 0,
+        remainingAmount: 5,
+        originalOrderGuid: ORDER_GUID,
+        reference: "SQ:card-payment",
+        cardTransactions: [{ processor: "Square" }],
+      },
+    ],
+  } as never;
 }
 
 function transportFailure(): HbposApiError {

@@ -10,6 +10,7 @@ import {
 import { createProductionSettingsRuntime } from "./production-settings-runtime";
 
 import type { ExternalCustomerDisplayPort } from "@/core/contracts/external-display";
+import type { ScanRepeatWindowSetting } from "@/core/peripherals/scanner/scan-repeat-window-setting";
 import type {
   ReceiptPrinterSettings,
 } from "@/core/db/pos-settings-repository";
@@ -20,6 +21,17 @@ import {
   documentToEscPosBytes,
 } from "@hb/pos-receipt-core/features/receipts/receipt-document";
 import type { ActivePricingCartSession } from "@/features/sales/runtime";
+import {
+  buildPosSettingChangeEvent,
+  failedSettingChange,
+  linklyAssignmentSummary,
+  linklyPairSummary,
+  paymentMethodsChangeSummary,
+  paymentTerminalChangeSummary,
+  printerChangeSummary,
+  scanRepeatWindowChangeSummary,
+  type PosSettingChangeRecord,
+} from "@/features/settings/settings-change-audit";
 import {
   SETTINGS_PRINTER_TEST_OUTCOME_UNKNOWN,
   type SettingsAppUpdateSnapshot,
@@ -34,11 +46,15 @@ import {
   type SettingsReceiptProfileSyncResult,
   type SettingsLinklyPairingPort,
   type SettingsLinklySetupControlPort,
+  type SettingsLinklyTerminalAssignmentInput,
+  type PaymentEnvironment,
   type SettingsScannerTestResult,
+  type SettingsSquareDirectPort,
   type SettingsSquareSetupControlPort,
   type SettingsSnapshot,
 } from "@/features/settings/settings-presenter";
 import type { SettingsRuntimeFactory } from "@/features/settings/settings-runtime";
+import type { SettingsSystemAuditPort } from "@/features/settings/settings-system-audit";
 import type { SettingsSquareSetupPort } from "@hb/pos-domain/features/settings/settings-square-setup";
 
 type TerminalScope = Readonly<{
@@ -77,6 +93,15 @@ type LeaseAwareClearSavedPrinter = (
   assertActive?: () => void,
 ) => Promise<SettingsClearSavedPrinterResult>;
 
+/** Square 直连的本机开关和状态。 */
+export type ProductionSquareDirectPort = Omit<SettingsSquareDirectPort, "setEnabled"> &
+  Readonly<{
+    /** 只负责落库和清令牌；封门、未决支付检查和审计由设置组合在外面做。 */
+    setEnabled(enabled: boolean): Promise<void>;
+    /** 换店检查前补登一次还没登记归属的结账，换了店就登记不上了。 */
+    settlePending(): Promise<void>;
+  }>;
+
 export type ProductionSettingsCompositionInput = Readonly<{
   paymentMethods?: Readonly<{
     load(): Promise<PaymentMethodSettings>;
@@ -87,6 +112,16 @@ export type ProductionSettingsCompositionInput = Readonly<{
    * 这里只把视图 / 订阅 / 立即同步透传给设置页。
    */
   posSettings?: SettingsPosSettingsPort | undefined;
+  /**
+   * 设置页系统操作员工审计的写入端（可选，缺省不写）。收银员身份、ID 与当前服务器地址
+   * 由本组合补齐；scope 由组合根在写入时冻结。
+   */
+  systemAudit?:
+    | Pick<
+        SettingsSystemAuditPort,
+        "nowIso" | "append" | "appendAfterDeviceRebind"
+      >
+    | undefined;
   currentCashier: CurrentCashierSession;
   terminal: TerminalScope;
   activeCart: Pick<
@@ -98,6 +133,7 @@ export type ProductionSettingsCompositionInput = Readonly<{
   updateChannel: string;
   createId(): string;
   squareSetup?: SettingsSquareSetupPort | undefined;
+  squareDirect?: ProductionSquareDirectPort | undefined;
   linklySetup?:
     | (SettingsLinklySetupControlPort & SettingsLinklyPairingPort)
     | undefined;
@@ -153,6 +189,12 @@ export type ProductionSettingsCompositionInput = Readonly<{
   pendingData: Readonly<{
     read(): Promise<Omit<SettingsPendingDataSnapshot, "hasActiveCart">>;
   }>;
+  /** 换店检查前立即上传一轮本机待传数据（订单、审计、现金流水、日结）。 */
+  pendingUploads?:
+    | Readonly<{
+        drain(): Promise<unknown>;
+      }>
+    | undefined;
   apiConfiguration: Readonly<{
     /**
      * 仅允许开发构建在调试 API 时跨过本地待处理门禁。
@@ -201,6 +243,11 @@ export type ProductionSettingsCompositionInput = Readonly<{
     status: "ready" | "unavailable";
     test(signal: AbortSignal): Promise<SettingsScannerTestResult>;
   }>;
+  /**
+   * 扫码枪重复读码过滤窗口（可选）。设置页卡片直接调用它保存，本组合只挂保存观察者写收银设置变更审计；
+   * 须与本组合同一运行时生命周期（每个运行时只组合一次），否则观察者会重复登记。
+   */
+  scanRepeatWindow?: Pick<ScanRepeatWindowSetting, "observeSaves"> | undefined;
   externalDisplay?: ExternalCustomerDisplayPort | undefined;
   appUpdate: Readonly<{
     snapshot(): SettingsAppUpdateSnapshot;
@@ -221,7 +268,107 @@ export function createProductionSettingsComposition(
   const squareSetup = input.squareSetup;
   let externalDisplayEnabled = input.externalDisplay !== undefined;
 
+  const systemAudit = input.systemAudit;
+  // 收银设置变更（POS_SETTING_CHANGE）员工审计：保存成功记 Succeeded、抛错记 Failed 后原样抛出。
+  // 旁路尽力写，任何异常吞掉；付款终端保存后会整应用重载，审计必须在返回前写完。
+  const recordSettingChange = async (
+    record: PosSettingChangeRecord,
+    requestUpload: boolean,
+  ): Promise<void> => {
+    if (!systemAudit) return;
+    try {
+      let actor: Parameters<typeof buildPosSettingChangeEvent>[0]["actor"] = null;
+      try {
+        const session = input.currentCashier.require();
+        actor = {
+          cashierId: session.cashierId,
+          cashierName: session.cashierName,
+          userGuid: session.userGuid,
+        };
+      } catch {
+        actor = null;
+      }
+      await systemAudit.append(
+        [
+          buildPosSettingChangeEvent({
+            createId: input.createId,
+            nowIso: systemAudit.nowIso,
+            actor,
+            record,
+          }),
+        ],
+        { requestUpload },
+      );
+    } catch {
+      // 员工审计是旁路：写入失败不能改变设置保存结果。
+    }
+  };
+  const auditedSettingChange = async <T,>(
+    base: Omit<PosSettingChangeRecord, "outcome" | "result">,
+    operation: () => Promise<T>,
+    succeeded: (value: T) => Pick<PosSettingChangeRecord, "outcome" | "result">,
+    requestUpload: boolean,
+  ): Promise<T> => {
+    // 钱箱测试 / 测试打印会先把未改动的草稿原样保存一次：没有任何变化时不记，避免刷出空记录。
+    if (base.summary === "unchanged") return operation();
+    let value: T;
+    try {
+      value = await operation();
+    } catch (error: unknown) {
+      await recordSettingChange(failedSettingChange(base, error), requestUpload);
+      throw error;
+    }
+    await recordSettingChange({ ...base, ...succeeded(value) }, requestUpload);
+    return value;
+  };
+  const savedSettingChange = () =>
+    Object.freeze({ outcome: "Succeeded" as const, result: "saved" });
+  // 扫码枪重复读码过滤：设置页卡片不经过 presenter，直接保存到 ScanRepeatWindowSetting；
+  // 这里挂保存观察者，与打印机等设置写同一类 POS_SETTING_CHANGE（分区 SCANNER，摘要 repeatWindowMs=旧->新）。
+  // 观察者只在值真的变化时被调用；成功记 Succeeded，落库失败记 Failed（摘要追加异常类型）。
+  input.scanRepeatWindow?.observeSaves(async (event) => {
+    const base = {
+      section: "SCANNER",
+      action: "save-scan-repeat-window",
+      summary: scanRepeatWindowChangeSummary(event.previousMs, event.nextMs),
+    } as const;
+    await recordSettingChange(
+      event.outcome === "Succeeded"
+        ? { ...base, ...savedSettingChange() }
+        : failedSettingChange(base, event.error),
+      true,
+    );
+  });
+  const readBefore = async <T,>(read: () => Promise<T>): Promise<T | null> => {
+    try {
+      return await read();
+    } catch {
+      return null;
+    }
+  };
   const productionControl = new ProductionSettingsControl({
+    ...(systemAudit
+      ? {
+          systemAudit: {
+            createId: input.createId,
+            nowIso: systemAudit.nowIso,
+            // 动作开始时读一次可信收银员；没有可信身份时不写 actor 字段。
+            readActor: () => {
+              const session = input.currentCashier.require();
+              return {
+                cashierId: session.cashierId,
+                cashierName: session.cashierName,
+                userGuid: session.userGuid,
+              };
+            },
+            currentApiBaseUrl: input.apiBaseUrl,
+            append: systemAudit.append,
+            ...(systemAudit.appendAfterDeviceRebind
+              ? { appendAfterDeviceRebind: systemAudit.appendAfterDeviceRebind }
+              : {}),
+          } satisfies SettingsSystemAuditPort,
+        }
+      : {}),
     readSnapshot: async (signal) => {
       throwIfAborted(signal);
       const readStage = <T,>(
@@ -327,24 +474,117 @@ export function createProductionSettingsComposition(
         ),
     },
     paymentConfiguration: {
+      // 付款终端保存后控制层会立即重载：不唤醒上传，重载后的启动上传会带走这条记录。
       save: (configuration) =>
-        input.paymentConfiguration.save(configuration),
+        auditedSettingChange(
+          {
+            section: "PAYMENT_TERMINAL",
+            action: "save-payment-terminal",
+            mode: configuration.provider,
+            summary: paymentTerminalChangeSummary(
+              input.paymentConfiguration.current,
+              configuration,
+            ),
+          },
+          () => input.paymentConfiguration.save(configuration),
+          savedSettingChange,
+          false,
+        ),
     },
     paymentConfigurationTransition: input.paymentConfigurationTransition,
     ...(input.paymentMethods ? { paymentMethods: {
-      save: async (settings: PaymentMethodSettings) => { await input.paymentMethods!.save(settings); },
+      save: async (settings: PaymentMethodSettings) => {
+        const before = await readBefore(() => input.paymentMethods!.load());
+        await auditedSettingChange(
+          {
+            section: "PAYMENT_METHODS",
+            action: "save-payment-methods",
+            summary: paymentMethodsChangeSummary(before, settings),
+          },
+          async () => { await input.paymentMethods!.save(settings); },
+          savedSettingChange,
+          false,
+        );
+      },
+    } } : {}),
+    ...(input.squareDirect ? { squareDirectSwitch: {
+      save: (enabled: boolean) =>
+        auditedSettingChange(
+          {
+            section: "PAYMENT_TERMINAL",
+            action: "save-square-direct",
+            mode: "square",
+            summary: `squareDirect=${String(!enabled)}->${String(enabled)}`,
+          },
+          () => input.squareDirect!.setEnabled(enabled),
+          savedSettingChange,
+          false,
+        ),
     } } : {}),
     ...(input.linklySetup
       ? {
           linklySetup: {
-            pair: input.linklySetup.pair.bind(input.linklySetup),
+            // PairCode 是一次性凭据：只交给配对端口，审计只记环境与终端号。
+            pair: (environment, terminalId, pairCode, signal) =>
+              auditedSettingChange(
+                {
+                  section: "PAYMENT_TERMINAL",
+                  action: "pair-linkly",
+                  mode: "linkly",
+                  summary: linklyPairSummary(environment, terminalId),
+                },
+                () => input.linklySetup!.pair(environment, terminalId, pairCode, signal),
+                (result) => Object.freeze({
+                  // unknown = 配对请求已发出但结果不明，不能记成成功。
+                  outcome: result.status === "completed" ? "Succeeded" as const : "Failed" as const,
+                  result: result.status,
+                }),
+                false,
+              ),
             ...(input.linklySetup.assignTerminal
-              ? { assignTerminal: input.linklySetup.assignTerminal.bind(input.linklySetup) }
+              ? {
+                  assignTerminal: (
+                    environment: PaymentEnvironment,
+                    assignment: SettingsLinklyTerminalAssignmentInput,
+                    signal: AbortSignal,
+                  ) =>
+                    auditedSettingChange(
+                      {
+                        section: "PAYMENT_TERMINAL",
+                        action: "assign-linkly-terminal",
+                        mode: "linkly",
+                        summary: linklyAssignmentSummary(environment, assignment),
+                      },
+                      () => input.linklySetup!.assignTerminal!(environment, assignment, signal),
+                      savedSettingChange,
+                      false,
+                    ),
+                }
               : {}),
             ...(input.linklySetup.selectTerminal
               ? {
-                  selectTerminal:
-                    input.linklySetup.selectTerminal.bind(input.linklySetup),
+                  selectTerminal: (
+                    environment: PaymentEnvironment,
+                    terminalId: string,
+                    expectedRevision: number,
+                    signal: AbortSignal,
+                  ) =>
+                    auditedSettingChange(
+                      {
+                        section: "PAYMENT_TERMINAL",
+                        action: "select-linkly-terminal",
+                        mode: "linkly",
+                        summary: linklyPairSummary(environment, terminalId),
+                      },
+                      () => input.linklySetup!.selectTerminal!(
+                        environment,
+                        terminalId,
+                        expectedRevision,
+                        signal,
+                      ),
+                      savedSettingChange,
+                      false,
+                    ),
                 }
               : {}),
           },
@@ -354,7 +594,17 @@ export function createProductionSettingsComposition(
     printer: {
       saveSettings: async (settings, signal) => {
         throwIfAborted(signal);
-        await input.receiptSettings.save(settings);
+        const before = await readBefore(() => input.receiptSettings.get());
+        await auditedSettingChange(
+          {
+            section: "PRINTER",
+            action: "save-printer",
+            summary: printerChangeSummary(before, settings),
+          },
+          async () => { await input.receiptSettings.save(settings); },
+          savedSettingChange,
+          true,
+        );
         throwIfAborted(signal);
       },
       scan: async (signal) => {
@@ -378,14 +628,22 @@ export function createProductionSettingsComposition(
           });
         }
         return Object.freeze(
-          scanned.devices.map((device) =>
-            Object.freeze({
+          scanned.devices.map((device) => {
+            // 安卓原生层用标识前缀区分通道：usb:<VID>-<PID> 是已插入的 USB 打印机，spp:<地址> 是经典蓝牙，
+            // 其余是低功耗蓝牙。双模打印机会同名出现两条，推荐标只给低功耗那条。
+            const classic = isClassicPrinterId(device.id);
+            return Object.freeze({
               id: device.id,
               name: device.name,
-              transport: "bluetooth-le",
-              preferred: device.name.toLowerCase() === "printer001",
-            }),
-          ),
+              transport: isUsbPrinterId(device.id)
+                ? "usb"
+                : classic
+                  ? "bluetooth-classic"
+                  : "bluetooth-le",
+              preferred: !classic && device.name.toLowerCase() === "printer001",
+              ...(classic && device.paired !== undefined ? { paired: device.paired } : {}),
+            });
+          }),
         );
       },
       connect: async (peripheralId, signal) => {
@@ -472,12 +730,14 @@ export function createProductionSettingsComposition(
         });
       },
     },
+    pendingUploads: input.pendingUploads,
     apiConfiguration: input.apiConfiguration,
     device: input.device,
     receiptProfile: input.receiptProfile,
   });
   const control: SettingsControlPort = Object.assign(productionControl, {
     ...(input.posSettings ? { posSettings: input.posSettings } : {}),
+    ...(input.squareDirect ? { squareDirect: input.squareDirect } : {}),
     ...(squareSetup
       ? {
           squareSetup: Object.freeze({
@@ -561,6 +821,9 @@ export function createProductionSettingsComposition(
       await input.receiptSettings.save({
         ...settings,
         peripheralId: null,
+        // 钱箱接在小票打印机上：没有打印机就不能开着钱箱，本机存储也拒收这种组合；
+        // 只置空 peripheralId 会让清除在钱箱开着时必然失败（连接打印机后钱箱默认就是开的）。
+        drawerEnabled: false,
       });
       // 只清除后续连接目标；现有连接由 fulfilment hardware tail 串行管理。
       return { status: "completed", errorCode: null };
@@ -653,15 +916,15 @@ const CONTROL_CHARACTERS = /[\u0000-\u001F\u007F-\u009F]/gu;
  * ID 不合规（非字符串、超长、含控制字符）的设备直接跳过，因为连接时无法安全回传。
  */
 export function sanitizeScannedPrinters(
-  devices: readonly Readonly<{ id: unknown; name: unknown }>[],
+  devices: readonly Readonly<{ id: unknown; name: unknown; bonded?: unknown }>[],
 ): Readonly<{
-  devices: readonly Readonly<{ id: string; name: string }>[];
+  devices: readonly Readonly<{ id: string; name: string; paired?: boolean }>[];
   sanitizedCount: number;
   skippedCount: number;
 }> {
   let sanitizedCount = 0;
   let skippedCount = 0;
-  const usable: Readonly<{ id: string; name: string }>[] = [];
+  const usable: Readonly<{ id: string; name: string; paired?: boolean }>[] = [];
   for (const device of devices) {
     const id = typeof device.id === "string" ? device.id.trim() : "";
     if (
@@ -679,13 +942,29 @@ export function sanitizeScannedPrinters(
     ).trim();
     const name = cleaned || SCANNED_PRINTER_FALLBACK_NAME;
     if (name !== rawName.trim()) sanitizedCount += 1;
-    usable.push(Object.freeze({ id, name }));
+    // 只有经典蓝牙带配对状态；旧原生包与其它通道没有这个布尔值。
+    usable.push(
+      Object.freeze({
+        id,
+        name,
+        ...(typeof device.bonded === "boolean" ? { paired: device.bonded } : {}),
+      }),
+    );
   }
   return Object.freeze({
     devices: Object.freeze(usable),
     sanitizedCount,
     skippedCount,
   });
+}
+
+export function isUsbPrinterId(id: string): boolean {
+  return id.trim().toLowerCase().startsWith("usb:");
+}
+
+/** 经典蓝牙（串口）打印机标识，只有安卓原生层会返回。 */
+export function isClassicPrinterId(id: string): boolean {
+  return id.trim().toLowerCase().startsWith("spp:");
 }
 
 /** 按 UTF-16 长度截断但不拆开代理对，避免留下半个 emoji。 */
@@ -758,6 +1037,8 @@ function buildPrinterTestDocument(
       totalCents,
       tenders: [{ method: "cash", amountCents: totalCents, reference: null }],
       cashChangeCents: 0,
+      // 测试页也把「现金实收 / 找零」两行印出来，店员能直接看到正式小票的版式。
+      cashTenderedCents: totalCents,
       title: "===== TEST =====",
       statusText: "*** NOT A SALE ***",
     }),

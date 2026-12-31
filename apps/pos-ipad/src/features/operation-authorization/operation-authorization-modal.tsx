@@ -21,12 +21,19 @@ import type {
   OperationAuthorizationService,
 } from "./operation-authorization-service";
 
+import type { HidScannerRouter } from "@/core/peripherals/scanner";
+import { collapseRepeatedCashierScan } from "@/features/cashier-login/cashier-login-repeat-read";
 import { PosButton } from "@/ui/controls/pos-button";
 import {
   PosKeyboardAwareScrollView,
   PosKeyboardAwareTextInput,
 } from "@/ui/controls/pos-keyboard-aware-scroll-view";
 import { PosPressable } from "@/ui/controls/pos-pressable";
+import {
+  applyManualKeyboardKey,
+  PosManualKeyboardDock,
+  usePosManualKeyboard,
+} from "@/ui/keyboard/pos-manual-keyboard";
 import { createPosStyles, posColors, usePosThemeVersion } from "@/ui/theme";
 
 export const OPERATION_AUTHORIZATION_MIN_TOUCH_TARGET = 44;
@@ -36,11 +43,19 @@ export type OperationAuthorizationModalService = Pick<
   "cancel" | "getState" | "submitSupervisorBarcode" | "subscribe"
 >;
 
+export type OperationAuthorizationScannerPort = Pick<
+  HidScannerRouter,
+  "captureSupervisorBarcode"
+>;
+
 export function OperationAuthorizationModal({
   locale: localeInput = "zh",
+  scanner,
   service,
 }: Readonly<{
   locale?: string;
+  /** 扫码路由器；必填是为了防止漏接线后蓝牙扫码枪在弹窗里无声失效。没有扫码服务时传 null。 */
+  scanner: OperationAuthorizationScannerPort | null;
   service: OperationAuthorizationModalService;
 }>) {
   usePosThemeVersion();
@@ -79,11 +94,14 @@ export function OperationAuthorizationModal({
     useState<OperationAuthorizationCopyKey | null>(null);
   const [showSoftInputOnFocus, setShowSoftInputOnFocus] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  // 安卓平板插着扫码枪时系统不弹软键盘：手输改用 App 内键盘，直接改下面受控的 barcode。
+  const manualKeyboard = usePosManualKeyboard();
+  const closeManualKeyboard = manualKeyboard.close;
   const awaiting = state.kind === "awaiting-supervisor";
   const verifying = awaiting && (state.verifying || submitting);
   const actionId = awaiting ? state.actionId : null;
   const actionCopyKey = awaiting
-    ? operationAuthorizationActionCopyKey(state.action)
+    ? operationAuthorizationActionCopyKey(state.action, state.screen)
     : null;
   let actionLabel = "";
   if (awaiting) actionLabel = actionCopyKey ? t(actionCopyKey) : state.action;
@@ -108,6 +126,12 @@ export function OperationAuthorizationModal({
 
   const requestManualKeyboard = useCallback(() => {
     if (verifying) return;
+    if (manualKeyboard.supported) {
+      manualKeyboard.toggle();
+      // 输入框保持聚焦：扫码枪的字符仍打进同一个输入框，与键盘面板互不冲突。
+      inputRef.current?.focus();
+      return;
+    }
     keyboardRequestedRef.current = true;
     inputRef.current?.setNativeProps({ showSoftInputOnFocus: false });
     if (!showSoftInputOnFocus) {
@@ -116,16 +140,17 @@ export function OperationAuthorizationModal({
     }
     // 软键盘被手动收起但输入仍聚焦时，先切回扫码模式再刷新原生输入视图。
     setShowSoftInputOnFocus(false);
-  }, [showSoftInputOnFocus, verifying]);
+  }, [manualKeyboard, showSoftInputOnFocus, verifying]);
 
   useEffect(() => {
     submissionGenerationRef.current += 1;
     resetToScannerMode();
+    closeManualKeyboard();
     setBarcode("");
     setFeedbackKey(null);
     submittingRef.current = false;
     setSubmitting(false);
-  }, [actionId, resetToScannerMode]);
+  }, [actionId, closeManualKeyboard, resetToScannerMode]);
 
   useEffect(() => {
     if (!awaiting || verifying) {
@@ -174,7 +199,10 @@ export function OperationAuthorizationModal({
 
       resetToScannerMode();
       // 原值只活在本次调用栈内；受控输入与原生输入缓冲在网络请求前立即清空。
-      const normalizedBarcode = barcodeInput.replace(/[\r\n].*$/s, "").trim();
+      // 主管码与登录用的是同一种员工条码：扫码枪一码连读两遍时只取第一遍。
+      const normalizedBarcode = collapseRepeatedCashierScan(
+        barcodeInput.replace(/[\r\n].*$/s, "").trim(),
+      );
       setBarcode("");
       inputRef.current?.clear();
       if (!normalizedBarcode) {
@@ -249,6 +277,9 @@ export function OperationAuthorizationModal({
 
   const handleChangeText = useCallback(
     (value: string) => {
+      // 核验期间输入框保持可编辑（保住扫码焦点），这时进来的字（同一枪连读的剩余数字，或核验中又扫的一枪）
+      // 一律不收，受控输入框会回到空值，免得被拒后留在框里拼进下一枪。
+      if (submittingRef.current) return;
       const terminator = value.search(/[\r\n]/);
       if (terminator >= 0) {
         void submitBarcode(value.slice(0, terminator));
@@ -258,6 +289,17 @@ export function OperationAuthorizationModal({
     },
     [submitBarcode],
   );
+
+  // BLE 数据模式的扫码枪不经过键盘，打不进上面的输入框：等待主管期间在扫码路由器登记接收器，整码直接提交。
+  // 提交函数随核验状态变化，放进 ref，避免因此反复释放 / 重新申请扫码场景；核验中的重复扫码由提交函数忽略。
+  const submitBarcodeRef = useRef(submitBarcode);
+  submitBarcodeRef.current = submitBarcode;
+  useEffect(() => {
+    if (!scanner || !actionId) return undefined;
+    return scanner.captureSupervisorBarcode((value) => {
+      void submitBarcodeRef.current(value);
+    });
+  }, [actionId, scanner]);
 
   const cancel = useCallback(() => {
     submissionGenerationRef.current += 1;
@@ -332,7 +374,10 @@ export function OperationAuthorizationModal({
                     autoCorrect={false}
                     autoFocus
                     blurOnSubmit={false}
-                    editable={!verifying}
+                    // 核验期间不能设成不可编辑：安卓会把焦点交给弹窗里别的按钮，被拒后 focusScanner 拉不回来，
+                    // 弹窗又收不到窗口层的原生扫码，再扫主管卡就无处可去（同登录页，2026-12-09）。
+                    // 核验中进来的字由 handleChangeText 忽略，受控输入框随即回到空值。
+                    editable
                     onBlur={resetToScannerMode}
                     onChangeText={handleChangeText}
                     onSubmitEditing={(event) =>
@@ -343,7 +388,9 @@ export function OperationAuthorizationModal({
                     returnKeyType="done"
                     secureTextEntry
                     selectTextOnFocus={false}
-                    showSoftInputOnFocus={showSoftInputOnFocus}
+                    showSoftInputOnFocus={
+                      manualKeyboard.supported ? false : showSoftInputOnFocus
+                    }
                     style={[
                       styles.input,
                       // 占位提示用正文字号；有内容后放大遮罩圆点并拉开间距。
@@ -430,6 +477,21 @@ export function OperationAuthorizationModal({
             </View>
           </PosKeyboardAwareScrollView>
         </View>
+        {/* 键盘面板在弹窗面板下方、贴屏幕底部（抵消遮罩 32 的内边距）；弹窗面板自己会收缩并可滚动。 */}
+        {manualKeyboard.visible ? (
+          <PosManualKeyboardDock
+            bleed={32}
+            disabled={verifying}
+            locale={locale}
+            onClose={manualKeyboard.close}
+            onEditKey={(key) =>
+              setBarcode((draft) => applyManualKeyboardKey(draft, key))
+            }
+            onSubmit={() => void submitBarcode(barcode)}
+            submitLabel={t("submit")}
+            testID="operation-authorization-manual-keyboard"
+          />
+        ) : null}
       </View>
     </Modal>
   );

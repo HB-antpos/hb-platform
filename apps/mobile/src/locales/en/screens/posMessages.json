@@ -1,0 +1,181 @@
+{
+  "title": "POS Screen Messages",
+  "tabs": {
+    "active": "On screen",
+    "activeCount": "On screen {{count}}",
+    "ended": "Ended"
+  },
+  "states": {
+    "notAllowed": "This account doesn't have permission to view POS screen messages.",
+    "loadFailed": "Couldn't load. Please try again later.",
+    "loadMoreFailed": "Couldn't load more. Tap to retry"
+  },
+  "list": {
+    "compose": "New message",
+    "activeHint": "\"On screen\" means the message is showing on the POS screen and no one has confirmed it yet. You'll get a push notification when staff confirm it.",
+    "emptyActive": "No messages are on screen right now.",
+    "emptyEnded": "No ended messages yet."
+  },
+  "images": {
+    "label": "Image {{index}}"
+  },
+  "target": {
+    "all": "All POS devices",
+    "devices": "{{count}} devices"
+  },
+  "tags": {
+    "urgent": "Urgent",
+    "acked": "Confirmed {{acked}} / {{total}}",
+    "showing": "On screen {{count}}",
+    "undelivered": "Not delivered {{count}}",
+    "expires": "Expires {{when}}",
+    "expired": "Expired",
+    "revoked": "Withdrawn"
+  },
+  "time": {
+    "today": "Today {{time}}",
+    "yesterday": "Yesterday {{time}}",
+    "tomorrow": "Tomorrow {{time}}",
+    "date": "{{date}} {{time}}"
+  },
+  "age": {
+    "minutes": "{{count}} min",
+    "hours": "{{count}} h",
+    "days": "{{count}} d"
+  },
+  "chips": {
+    "expiry": {
+      "today": "Until close today",
+      "thatDay": "Until close that day",
+      "24h": "For 24 hours",
+      "untilRevoked": "Until withdrawn (up to 7 days)"
+    }
+  },
+  "expiry": {
+    "today": "Until close today",
+    "24h": "24 hours",
+    "untilRevoked": "Until withdrawn (up to 7 days)"
+  },
+  "ackMode": {
+    "any": "One device confirms",
+    "each": "Every device confirms"
+  },
+  "ackModeOption": {
+    "any": "One device confirms (the store's other devices clear too)",
+    "each": "Every device confirms (each clears only after its own confirmation)"
+  },
+  "summary": {
+    "someoneAcked": "Confirmed",
+    "allAcked": "All confirmed",
+    "noneAcked": "Not confirmed yet"
+  },
+  "systems": {
+    "androidTablet": "Android tablet"
+  },
+  "receipt": {
+    "acked": {
+      "byAt": "Confirmed · {{name}} · {{time}}",
+      "at": "Confirmed · {{time}}",
+      "by": "Confirmed · {{name}}",
+      "plain": "Confirmed"
+    },
+    "dismissed": {
+      "at": "Cleared when another device confirmed · {{time}}",
+      "plain": "Cleared when another device confirmed"
+    },
+    "showing": {
+      "active": "On screen · not confirmed yet",
+      "ended": "Delivered · not confirmed"
+    },
+    "undelivered": {
+      "unsupported": "Not delivered · POS app is too old to receive it",
+      "offline": "Not delivered · device offline",
+      "pending": "Not delivered · device online, will show shortly",
+      "plain": "Not delivered"
+    },
+    "parts": {
+      "delivered": "Delivered {{time}}",
+      "shownFor": "on screen for {{age}}",
+      "minimized": "minimised {{count}}×",
+      "noAck": "no one confirmed on this device",
+      "noAckOnly": "No one confirmed on this device",
+      "heartbeat": "Last heartbeat {{time}}",
+      "noHeartbeat": "No heartbeat yet",
+      "ended": {
+        "acked": "{{heartbeat}}; already confirmed, so it won't show when the device is back online",
+        "expired": "{{heartbeat}}; the message has expired, so it won't show when the device is back online",
+        "revoked": "{{heartbeat}}; the message was withdrawn, so it won't show when the device is back online"
+      }
+    }
+  },
+  "devices": {
+    "online": "Online",
+    "offline": "Offline",
+    "offlineFor": "Offline {{age}}",
+    "cashier": "Cashier {{name}}",
+    "noCashier": "Not logged in",
+    "offlineHint": "Shows once it's back online",
+    "unsupported": "POS app too old to receive this for now"
+  },
+  "detail": {
+    "title": "Message details",
+    "subtitle": "{{store}} · Sent {{time}}",
+    "sender": "Sent by {{name}}",
+    "receipts": "Device receipts",
+    "noReceipts": "No device receipts yet.",
+    "notFound": "This message can't be found.",
+    "revoke": "Withdraw message",
+    "revokeTitle": "Withdraw this message?",
+    "revokeContent": "It will be removed straight away from POS screens that are showing it, and devices that haven't received it won't show it. This can't be undone.",
+    "revokeConfirm": "Withdraw",
+    "revoked": "Message withdrawn.",
+    "revokeFailed": "Couldn't withdraw the message. Please try again later.",
+    "resend": "Send again",
+    "resendHint": "Starts a new message with the same details. Images aren't copied."
+  },
+  "compose": {
+    "title": "New message",
+    "notAllowed": "This account doesn't have permission to send POS screen messages.",
+    "noStores": "There are no stores you can send messages to.",
+    "resendTitle": "Copied from the earlier message",
+    "resendHint": "Check the details before sending.",
+    "resendImagesHint": "Images from the earlier message aren't copied. Add them again if you need them.",
+    "resendMissing": "Couldn't load the earlier message. Please fill it in again.",
+    "targetTitle": "Send to",
+    "store": "Store",
+    "storePlaceholder": "Select a store",
+    "targetAll": "All POS devices",
+    "targetPicked": "Selected devices",
+    "pickStoreFirst": "Select a store to see its POS devices.",
+    "devicesLoading": "Loading POS devices…",
+    "bodyTitle": "Message",
+    "bodyPlaceholder": "What does the store need to know?",
+    "bodyHint": "Shown in large text on the POS screen. Keep it to 3 lines or fewer.",
+    "photos": "Images (optional)",
+    "photosHint": "Up to {{max}}. Staff can tap an image on the POS screen to enlarge it.",
+    "urgent": "Urgent",
+    "urgentHint": "Plays an alert sound every minute until confirmed",
+    "expiry": "Show until",
+    "ackMode": "Who needs to confirm",
+    "send": "Send",
+    "sendTo_one": "Send to {{count}} device",
+    "sendTo_other": "Send to {{count}} devices",
+    "sending": "Sending…",
+    "leaveTitle": "Discard this message?",
+    "leaveContent": "The text and images you've added won't be saved.",
+    "leaveStay": "Keep editing",
+    "leaveConfirm": "Discard",
+    "errors": {
+      "storeRequired": "Select a store first.",
+      "devicesNotReady": "POS devices haven't loaded yet. Please wait or retry.",
+      "noDevices": "This store has no registered POS devices (Windows, Android tablet or iPad), so the message can't be sent.",
+      "devicesRequired": "Select at least one device.",
+      "tooManyDevices": "Select up to {{max}} devices at a time, or choose All POS devices.",
+      "bodyRequired": "Enter the message.",
+      "bodyTooLong": "Keep the message to {{max}} characters or fewer.",
+      "photoUpload": "Some images didn't upload. Tap the image to retry or remove it, then send again.",
+      "sendFailed": "The message wasn't sent. Please try again.",
+      "retryHint": "Everything you entered is still here. Sending again won't create a duplicate."
+    }
+  }
+}

@@ -139,6 +139,13 @@ public static class SupplierPreorderRevisionRules
             item.ImageCopyError = null;
             item.ImageCopiedAtUtc = null;
         }
+        else if (keepSourceRowNo && string.IsNullOrWhiteSpace(row.ImageSourceUrl))
+        {
+            // 图嵌在原表里，换没换图要从新文件里取出来才知道：重新排队，取到之前继续显示旧图
+            item.ImageCopyStatus = null;
+            item.ImageCopyAttempts = 0;
+            item.ImageCopyError = null;
+        }
 
         item.Seq = row.Seq;
         item.SourceRowNo = keepSourceRowNo ? row.RowNo : 0;

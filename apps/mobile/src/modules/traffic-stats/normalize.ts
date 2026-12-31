@@ -5,6 +5,7 @@ import type {
   TrafficOverview,
   TrafficPeriod,
   TrafficPeriodData,
+  TrafficSales,
 } from "./types";
 
 function asRecord(value: unknown): Record<string, unknown> {
@@ -17,6 +18,18 @@ function asString(value: unknown, fallback = ""): string {
 
 function asCount(value: unknown): number {
   return typeof value === "number" && Number.isFinite(value) && value > 0 ? Math.round(value) : 0;
+}
+
+/** 金额：保留正负（退款多的小时可能是负数），四舍五入到分；非数字按 0。 */
+function asMoney(value: unknown): number {
+  return typeof value === "number" && Number.isFinite(value) ? Math.round(value * 100) / 100 : 0;
+}
+
+/** 营业额：没有营业额权限时一律 null（即使响应里带了也不展示）；有权限但这一项缺失也是 null（如周视图的小时）。 */
+function normalizeSales(value: unknown, salesIncluded: boolean): TrafficSales | null {
+  if (!salesIncluded || !value || typeof value !== "object") return null;
+  const raw = value as Record<string, unknown>;
+  return { amount: asMoney(raw.amount), orderCount: asCount(raw.orderCount) };
 }
 
 export const EMPTY_COUNTS: TrafficCounts = Object.freeze({
@@ -42,25 +55,37 @@ export function normalizeTrafficCounts(value: unknown): TrafficCounts {
   };
 }
 
-function normalizePeriodData(value: unknown): TrafficPeriodData {
+function normalizePeriodData(value: unknown, salesIncluded: boolean): TrafficPeriodData {
   const raw = asRecord(value);
   const days = (Array.isArray(raw.days) ? raw.days : [])
     .map((item) => {
       const day = asRecord(item);
-      return { date: asString(day.date), counts: normalizeTrafficCounts(day.counts) };
+      return { date: asString(day.date), counts: normalizeTrafficCounts(day.counts), sales: normalizeSales(day.sales, salesIncluded) };
     })
     .filter((day) => /^\d{4}-\d{2}-\d{2}$/.test(day.date));
 
   // 小时按 hour 落位补齐到 24 项：服务端漏项 / 乱序都不影响图表横轴。
-  const byHour = new Map<number, TrafficCounts>();
+  const byHour = new Map<number, { counts: TrafficCounts; sales: TrafficSales | null }>();
   for (const item of Array.isArray(raw.hours) ? raw.hours : []) {
     const hour = asRecord(item);
     const index = typeof hour.hour === "number" ? Math.trunc(hour.hour) : -1;
-    if (index >= 0 && index <= 23) byHour.set(index, normalizeTrafficCounts(hour.counts));
+    if (index >= 0 && index <= 23) {
+      byHour.set(index, { counts: normalizeTrafficCounts(hour.counts), sales: normalizeSales(hour.sales, salesIncluded) });
+    }
   }
-  const hours = Array.from({ length: 24 }, (_, hour) => ({ hour, counts: byHour.get(hour) ?? { ...EMPTY_COUNTS } }));
+  const hours = Array.from({ length: 24 }, (_, hour) => ({
+    hour,
+    counts: byHour.get(hour)?.counts ?? { ...EMPTY_COUNTS },
+    sales: byHour.get(hour)?.sales ?? null,
+  }));
 
-  return { days, hours, total: normalizeTrafficCounts(raw.total), hourlyDays: asCount(raw.hourlyDays) };
+  return {
+    days,
+    hours,
+    total: normalizeTrafficCounts(raw.total),
+    salesTotal: normalizeSales(raw.salesTotal, salesIncluded),
+    hourlyDays: asCount(raw.hourlyDays),
+  };
 }
 
 function normalizePeriod(value: unknown, fallback: TrafficPeriod): TrafficPeriod {
@@ -70,6 +95,9 @@ function normalizePeriod(value: unknown, fallback: TrafficPeriod): TrafficPeriod
 export function normalizeTrafficOverview(value: unknown, requestedPeriod: TrafficPeriod): TrafficOverview {
   const raw = asRecord(value);
   const storeName = asString(raw.storeName).trim();
+  // 旧后端没有这个字段 → false，页面照旧只看客流。
+  const salesIncluded = raw.salesIncluded === true;
+  const salesUpdatedLocal = asString(raw.salesUpdatedLocal);
   return {
     storeCode: asString(raw.storeCode),
     storeName: storeName || null,
@@ -84,8 +112,10 @@ export function normalizeTrafficOverview(value: unknown, requestedPeriod: Traffi
     isCurrent: raw.isCurrent === true,
     countingEnabled: raw.countingEnabled === true,
     trafficDedupEnabled: raw.trafficDedupEnabled === true,
-    current: normalizePeriodData(raw.current),
-    previous: normalizePeriodData(raw.previous),
+    salesIncluded,
+    salesUpdatedLocal: salesIncluded && salesUpdatedLocal ? salesUpdatedLocal : null,
+    current: normalizePeriodData(raw.current, salesIncluded),
+    previous: normalizePeriodData(raw.previous, salesIncluded),
   };
 }
 

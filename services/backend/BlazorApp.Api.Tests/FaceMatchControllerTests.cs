@@ -29,8 +29,9 @@ public sealed class FaceMatchControllerTests
 
     private static readonly string[] AllCodes =
     [
-        Permissions.FaceMatch.Manage, Permissions.FaceMatch.Traffic.View, Permissions.FaceMatch.Unwelcome.Manage,
-        Permissions.FaceMatch.Unwelcome.Approve, Permissions.FaceMatch.Unwelcome.Review,
+        Permissions.FaceMatch.Manage, Permissions.FaceMatch.Settings.Manage, Permissions.StoreTraffic.View,
+        Permissions.FaceMatch.Unwelcome.Manage, Permissions.FaceMatch.Unwelcome.Approve, Permissions.FaceMatch.Unwelcome.Review,
+        Permissions.FaceMatch.Unwelcome.Hits.View, Permissions.FaceMatch.Unwelcome.Notify,
     ];
 
     // ---------- 元数据 ----------
@@ -48,34 +49,30 @@ public sealed class FaceMatchControllerTests
 
     public static IEnumerable<object[]> ActionPolicies() =>
     [
-        [nameof(FaceMatchController.ListProfiles), Permissions.FaceMatch.Manage],
-        [nameof(FaceMatchController.GetProfile), Permissions.FaceMatch.Manage],
-        [nameof(FaceMatchController.CheckProfile), Permissions.FaceMatch.Manage],
-        [nameof(FaceMatchController.UpdateProfile), Permissions.FaceMatch.Manage],
+        [nameof(FaceMatchController.ListProfiles), Permissions.FaceMatch.Settings.Manage],
+        [nameof(FaceMatchController.GetProfile), Permissions.FaceMatch.Settings.Manage],
+        [nameof(FaceMatchController.CheckProfile), Permissions.FaceMatch.Settings.Manage],
+        [nameof(FaceMatchController.UpdateProfile), Permissions.FaceMatch.Settings.Manage],
         [nameof(FaceMatchController.ListStaff), Permissions.FaceMatch.Manage],
         [nameof(FaceMatchController.ListConsents), Permissions.FaceMatch.Manage],
         [nameof(FaceMatchController.CreateConsent), Permissions.FaceMatch.Manage],
         [nameof(FaceMatchController.WithdrawConsent), Permissions.FaceMatch.Manage],
         [nameof(FaceMatchController.ListEnrollments), Permissions.FaceMatch.Manage],
         [nameof(FaceMatchController.CreateEnrollment), Permissions.FaceMatch.Manage],
+        [nameof(FaceMatchController.CreateEnrollmentFromCapture), Permissions.FaceMatch.Manage],
         [nameof(FaceMatchController.WithdrawEnrollment), Permissions.FaceMatch.Manage],
         [nameof(FaceMatchController.Audit), Permissions.FaceMatch.Manage],
-        [nameof(FaceMatchController.Traffic), Permissions.FaceMatch.Traffic.View],
-        [nameof(FaceMatchController.TrafficOverview), Permissions.FaceMatch.Traffic.View],
         [nameof(FaceMatchController.CreateEntry), Permissions.FaceMatch.Unwelcome.Manage],
         [nameof(FaceMatchController.WithdrawEntry), Permissions.FaceMatch.Unwelcome.Manage],
         [nameof(FaceMatchController.SetDisputeNote), Permissions.FaceMatch.Unwelcome.Manage],
         [nameof(FaceMatchController.ApproveEntry), Permissions.FaceMatch.Unwelcome.Approve],
+        // 续期等同于重新批准保留这个人的生物识别信息：只认 Approve，名单管理权限不够。
+        [nameof(FaceMatchController.RenewEntry), Permissions.FaceMatch.Unwelcome.Approve],
         [nameof(FaceMatchController.ListTasks), Permissions.FaceMatch.Unwelcome.Review],
         [nameof(FaceMatchController.ReviewTask), Permissions.FaceMatch.Unwelcome.Review],
         [nameof(FaceMatchController.TaskImage), Permissions.FaceMatch.Unwelcome.Review],
         [nameof(FaceMatchController.ReferencePhoto), Permissions.FaceMatch.Unwelcome.Review],
         [nameof(FaceMatchController.ListResults), Permissions.FaceCapture.Images.View],
-        [nameof(FaceMatchController.ListHits), Permissions.FaceCapture.Images.View],
-        [nameof(FaceMatchController.HitSummary), Permissions.FaceCapture.Images.View],
-        [nameof(FaceMatchController.HitDetail), Permissions.FaceCapture.Images.View],
-        [nameof(FaceMatchController.HitImage), Permissions.FaceCapture.Images.View],
-        [nameof(FaceMatchController.Thumbnails), Permissions.FaceCapture.Images.View],
     ];
 
     [Theory]
@@ -94,7 +91,13 @@ public sealed class FaceMatchControllerTests
         var anyOf = new[]
         {
             nameof(FaceMatchController.Config), nameof(FaceMatchController.ListEntries), nameof(FaceMatchController.Stats),
+            // 条目照片：与条目列表相同，Unwelcome.Manage / Approve 任一。
+            nameof(FaceMatchController.EntryPhoto), nameof(FaceMatchController.EntryThumbnails),
             nameof(FaceMatchController.ResultImage), nameof(FaceMatchController.MarkHitRead),
+            // 客流：新码或已下线旧码任一；命中流：HitViewPermissions 任一；参考照片：ReferenceViewPermissions 任一；缩略图按种类判定。
+            nameof(FaceMatchController.Traffic), nameof(FaceMatchController.TrafficOverview),
+            nameof(FaceMatchController.ListHits), nameof(FaceMatchController.HitSummary), nameof(FaceMatchController.HitDetail),
+            nameof(FaceMatchController.HitImage), nameof(FaceMatchController.HitReferencePhoto), nameof(FaceMatchController.Thumbnails),
         };
         foreach (var name in anyOf)
         {
@@ -110,12 +113,21 @@ public sealed class FaceMatchControllerTests
     }
 
     [Fact]
-    public void 五个权限码互相独立且与设计一致()
+    public void 权限码互相独立且与设计一致()
     {
         Assert.Equal(
-            ["FaceMatch.Manage", "FaceMatch.Traffic.View", "FaceMatch.Unwelcome.Manage", "FaceMatch.Unwelcome.Approve", "FaceMatch.Unwelcome.Review"],
+            [
+                "FaceMatch.Manage", "FaceMatch.Settings.Manage", "StoreTraffic.View",
+                "FaceMatch.Unwelcome.Manage", "FaceMatch.Unwelcome.Approve", "FaceMatch.Unwelcome.Review",
+                "FaceMatch.Unwelcome.Hits.View", "FaceMatch.Unwelcome.Notify",
+            ],
             AllCodes);
         Assert.Equal(AllCodes.Length, AllCodes.Distinct().Count());
+        Assert.Equal(
+            [Permissions.FaceCapture.Images.View, "FaceMatch.Unwelcome.Hits.View", "FaceMatch.Unwelcome.Review", "FaceMatch.Unwelcome.Notify"],
+            Permissions.FaceMatch.Unwelcome.HitViewPermissions);
+        // 只看抓拍的 Images.View 不能看名单参考照片（保持拆分前的口径）。
+        Assert.DoesNotContain(Permissions.FaceCapture.Images.View, Permissions.FaceMatch.Unwelcome.ReferenceViewPermissions);
     }
 
     // ---------- 任一权限判定 ----------
@@ -137,7 +149,8 @@ public sealed class FaceMatchControllerTests
         var ok = await reviewer.Config(default);
 
         Assert.Equal(200, Assert.IsType<OkObjectResult>(ok).StatusCode);
-        Assert.Equal(new FaceMatchPermissionFlagsDto { UnwelcomeReview = true }, received);
+        // 复核隐含查看命中与名单参考照片，但不收通知。
+        Assert.Equal(new FaceMatchPermissionFlagsDto { UnwelcomeReview = true, HitsView = true, ReferenceView = true }, received);
     }
 
     [Theory]
@@ -161,7 +174,7 @@ public sealed class FaceMatchControllerTests
 
     [Theory]
     [InlineData(new string[0], false)]
-    [InlineData(new[] { Permissions.FaceMatch.Traffic.View }, false)]
+    [InlineData(new[] { Permissions.StoreTraffic.View }, false)]
     [InlineData(new[] { Permissions.FaceMatch.Manage }, false)]
     [InlineData(new[] { Permissions.FaceMatch.Unwelcome.Review }, true)]
     [InlineData(new[] { Permissions.FaceMatch.Unwelcome.Approve }, true)]
@@ -241,6 +254,113 @@ public sealed class FaceMatchControllerTests
         Assert.Equal("image/png", Assert.IsType<FileContentResult>(result).ContentType);
     }
 
+    [Theory]
+    [InlineData(new string[0], false)]
+    [InlineData(new[] { Permissions.FaceMatch.Unwelcome.Manage }, true)]
+    [InlineData(new[] { Permissions.FaceMatch.Unwelcome.Approve }, true)]
+    [InlineData(new[] { Permissions.FaceMatch.Unwelcome.Review }, false)]      // 复核人走复核任务的参考照片接口，不看名单条目
+    [InlineData(new[] { Permissions.FaceMatch.Unwelcome.Hits.View }, false)]
+    [InlineData(new[] { Permissions.FaceMatch.Unwelcome.Notify }, false)]
+    [InlineData(new[] { Permissions.FaceCapture.Images.View }, false)]
+    [InlineData(new[] { Permissions.FaceMatch.Manage }, false)]
+    public async Task 条目照片_名单管理或批准任一可看_路由固定_否则403且不进服务层(string[] granted, bool allowed)
+    {
+        var method = typeof(FaceMatchController).GetMethod(nameof(FaceMatchController.EntryPhoto))!;
+        Assert.Equal("unwelcome/entries/{entryId}/photos/{index:int}", Assert.Single(method.GetCustomAttributes<HttpGetAttribute>()).Template);
+
+        var calls = 0;
+        _unwelcome.Setup(u => u.GetEntryPhotoAsync("e1", 1, It.IsAny<FaceMatchActor>(), It.IsAny<CancellationToken>()))
+            .Callback(() => calls++).ReturnsAsync(new FaceMatchImageContent(FaceImageTestData.Png, "image/png"));
+        var controller = CreateController(granted);
+
+        var result = await controller.EntryPhoto("e1", 1, default);
+
+        if (allowed)
+        {
+            Assert.Equal("image/png", Assert.IsType<FileContentResult>(result).ContentType);
+            Assert.Equal("no-store", controller.Response.Headers.CacheControl.ToString());
+            Assert.Equal("nosniff", controller.Response.Headers["X-Content-Type-Options"].ToString());
+        }
+        else
+        {
+            Assert.Equal(403, StatusOf(result));
+            Assert.Equal("FACE_MATCH_FORBIDDEN", ErrorCode(result));
+        }
+
+        Assert.Equal(allowed ? 1 : 0, calls);
+    }
+
+    [Theory]
+    [InlineData(new string[0], false)]
+    [InlineData(new[] { Permissions.FaceMatch.Unwelcome.Manage }, true)]
+    [InlineData(new[] { Permissions.FaceMatch.Unwelcome.Approve }, true)]
+    [InlineData(new[] { Permissions.FaceMatch.Unwelcome.Review }, false)]
+    [InlineData(new[] { Permissions.FaceMatch.Unwelcome.Hits.View }, false)]
+    [InlineData(new[] { Permissions.FaceCapture.Images.View }, false)]         // 能看抓拍缩略图不等于能看名单参考照片
+    [InlineData(new[] { Permissions.FaceMatch.Manage }, false)]
+    public async Task 条目缩略图_名单管理或批准任一可看_路由固定_请求体限16KB_否则403且不进服务层(string[] granted, bool allowed)
+    {
+        var method = typeof(FaceMatchController).GetMethod(nameof(FaceMatchController.EntryThumbnails))!;
+        Assert.Equal("unwelcome/entries/thumbnails", Assert.Single(method.GetCustomAttributes<HttpPostAttribute>()).Template);
+        Assert.NotNull(method.GetCustomAttribute<RequestSizeLimitAttribute>());
+
+        var calls = 0;
+        FaceUnwelcomeEntryThumbnailRequest? received = null;
+        _unwelcome.Setup(u => u.GetEntryThumbnailsAsync(It.IsAny<FaceUnwelcomeEntryThumbnailRequest>(), It.IsAny<FaceMatchActor>(), It.IsAny<CancellationToken>()))
+            .Callback<FaceUnwelcomeEntryThumbnailRequest, FaceMatchActor, CancellationToken>((request, _, _) =>
+            {
+                calls++;
+                received = request;
+            })
+            .ReturnsAsync(new FaceThumbnailResponse());
+        var controller = CreateController(granted);
+        var body = new FaceUnwelcomeEntryThumbnailRequest { EntryIds = ["e1", "e2"] };
+
+        var result = await controller.EntryThumbnails(body, default);
+
+        Assert.Equal(allowed ? 200 : 403, StatusOf(result));
+        Assert.Equal(allowed ? 1 : 0, calls);
+        if (allowed)
+        {
+            Assert.Same(body, received);
+            // 请求体缺失时交给服务层按「0 项」报 400，而不是在控制器里空引用。
+            await controller.EntryThumbnails(null, default);
+            Assert.NotNull(received);
+            Assert.Null(received!.EntryIds);
+        }
+        else
+        {
+            Assert.Equal("FACE_MATCH_FORBIDDEN", ErrorCode(result));
+        }
+    }
+
+    [Fact]
+    public async Task 续期_路由固定_透传条目编号与新到期日_请求体缺失按空请求交给服务层校验()
+    {
+        var method = typeof(FaceMatchController).GetMethod(nameof(FaceMatchController.RenewEntry))!;
+        Assert.Equal("unwelcome/entries/{entryId}/renew", Assert.Single(method.GetCustomAttributes<HttpPostAttribute>()).Template);
+
+        var expires = new DateTime(2027, 6, 1, 0, 0, 0, DateTimeKind.Utc);
+        var received = new List<FaceUnwelcomeRenewRequest>();
+        _unwelcome.Setup(u => u.RenewEntryAsync("e1", It.IsAny<FaceUnwelcomeRenewRequest>(), It.IsAny<FaceMatchActor>(), It.IsAny<CancellationToken>()))
+            .Callback<string, FaceUnwelcomeRenewRequest, FaceMatchActor, CancellationToken>((_, request, _, _) => received.Add(request))
+            .ReturnsAsync(new FaceUnwelcomeEntryDto { EntryId = "e1", CanRenew = true });
+        var controller = CreateController(Permissions.FaceMatch.Unwelcome.Approve);
+
+        var ok = await controller.RenewEntry("e1", new FaceUnwelcomeRenewRequest { ExpiresAtUtc = expires }, default);
+        await controller.RenewEntry("e1", null, default);
+
+        Assert.Equal(200, StatusOf(ok));
+        Assert.Equal([expires, null], received.Select(r => r.ExpiresAtUtc));
+
+        // 业务错误按状态码与错误码原样返回（页面据此提示「刚到期，请稍后再续期」）。
+        _unwelcome.Setup(u => u.RenewEntryAsync("busy", It.IsAny<FaceUnwelcomeRenewRequest>(), It.IsAny<FaceMatchActor>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new FaceMatchException(409, "FACE_MATCH_ENTRY_CLEANUP_IN_PROGRESS", "条目刚到期，系统正在停用它，请几分钟后再续期。"));
+        var busy = await controller.RenewEntry("busy", new FaceUnwelcomeRenewRequest { ExpiresAtUtc = expires }, default);
+        Assert.Equal(409, StatusOf(busy));
+        Assert.Equal("FACE_MATCH_ENTRY_CLEANUP_IN_PROGRESS", ErrorCode(busy));
+    }
+
     [Fact]
     public async Task 配置接口_只有看图权限也能进_并带出ResultsView标志()
     {
@@ -252,7 +372,7 @@ public sealed class FaceMatchControllerTests
         var ok = await CreateController(Permissions.FaceCapture.Images.View).Config(default);
 
         Assert.Equal(200, Assert.IsType<OkObjectResult>(ok).StatusCode);
-        Assert.Equal(new FaceMatchPermissionFlagsDto { ResultsView = true }, received);
+        Assert.Equal(new FaceMatchPermissionFlagsDto { ResultsView = true, HitsView = true }, received);
     }
 
     [Fact]
@@ -355,11 +475,14 @@ public sealed class FaceMatchControllerTests
     [Theory]
     [InlineData(new string[0], false)]
     [InlineData(new[] { Permissions.FaceMatch.Unwelcome.Manage }, false)]      // 名单管理不等于能看命中通知
-    [InlineData(new[] { Permissions.FaceMatch.Traffic.View }, false)]
+    [InlineData(new[] { Permissions.StoreTraffic.View }, false)]
+    [InlineData(new[] { Permissions.FaceMatch.Settings.Manage }, false)]
     [InlineData(new[] { Permissions.FaceCapture.Images.View }, true)]
-    [InlineData(new[] { Permissions.FaceMatch.Unwelcome.Review }, true)]        // 命中通知只发给持有 Review 的人，他们不一定有看图权限
+    [InlineData(new[] { Permissions.FaceMatch.Unwelcome.Review }, true)]
+    [InlineData(new[] { Permissions.FaceMatch.Unwelcome.Hits.View }, true)]
+    [InlineData(new[] { Permissions.FaceMatch.Unwelcome.Notify }, true)]       // 命中通知只发给持有 Notify 的人，他们不一定有其它权限
     [InlineData(new[] { Permissions.FaceCapture.Images.View, Permissions.FaceMatch.Unwelcome.Review }, true)]
-    public async Task 命中通知标已读_看图或复核任一权限即可_都没有返回403(string[] granted, bool allowed)
+    public async Task 命中通知标已读_命中查看权限任一即可_都没有返回403(string[] granted, bool allowed)
     {
         FaceMatchActor? actor = null;
         _hits.Setup(h => h.MarkReadAsync("t1", It.IsAny<FaceMatchActor>(), It.IsAny<CancellationToken>()))
@@ -394,14 +517,93 @@ public sealed class FaceMatchControllerTests
     }
 
     [Fact]
-    public void 命中详情_路由固定_只有GET_只挂看图权限一个策略()
+    public void 命中详情与参考照片_路由固定_只有GET_权限在动作内判定()
     {
-        var method = typeof(FaceMatchController).GetMethod(nameof(FaceMatchController.HitDetail))!;
+        var detail = typeof(FaceMatchController).GetMethod(nameof(FaceMatchController.HitDetail))!;
+        Assert.Equal("results/hits/{taskId}/detail", Assert.Single(detail.GetCustomAttributes<HttpGetAttribute>()).Template);
+        Assert.Empty(detail.GetCustomAttributes<HttpPostAttribute>());
+        Assert.Empty(detail.GetCustomAttributes<AuthorizeAttribute>());
 
-        var route = Assert.Single(method.GetCustomAttributes<HttpGetAttribute>());
-        Assert.Equal("results/hits/{taskId}/detail", route.Template);
-        Assert.Empty(method.GetCustomAttributes<HttpPostAttribute>());
-        Assert.Equal(Permissions.FaceCapture.Images.View, Assert.Single(method.GetCustomAttributes<AuthorizeAttribute>()).Policy);
+        var reference = typeof(FaceMatchController).GetMethod(nameof(FaceMatchController.HitReferencePhoto))!;
+        Assert.Equal("results/hits/{taskId}/reference/{index:int}", Assert.Single(reference.GetCustomAttributes<HttpGetAttribute>()).Template);
+        Assert.Empty(reference.GetCustomAttributes<AuthorizeAttribute>());
+    }
+
+    [Theory]
+    [InlineData(new string[0], false)]
+    [InlineData(new[] { Permissions.FaceMatch.Unwelcome.Manage }, false)]
+    [InlineData(new[] { Permissions.FaceMatch.Unwelcome.Approve }, false)]
+    [InlineData(new[] { Permissions.FaceMatch.Settings.Manage }, false)]
+    [InlineData(new[] { Permissions.StoreTraffic.View }, false)]
+    [InlineData(new[] { Permissions.FaceCapture.Images.View }, true)]
+    [InlineData(new[] { Permissions.FaceMatch.Unwelcome.Hits.View }, true)]
+    [InlineData(new[] { Permissions.FaceMatch.Unwelcome.Review }, true)]
+    [InlineData(new[] { Permissions.FaceMatch.Unwelcome.Notify }, true)]
+    public async Task 命中流列表汇总详情命中图_查看命中权限任一可进_否则403且不进服务层(string[] granted, bool allowed)
+    {
+        var calls = 0;
+        _hits.Setup(h => h.ListAsync(It.IsAny<FaceHitResultQuery>(), It.IsAny<FaceMatchActor>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()))
+            .Callback(() => calls++).ReturnsAsync(new FaceMatchPageDto<FaceHitResultDto>());
+        _hits.Setup(h => h.GetSummaryAsync(It.IsAny<FaceHitResultQuery>(), It.IsAny<FaceMatchActor>(), It.IsAny<CancellationToken>()))
+            .Callback(() => calls++).ReturnsAsync(new FaceHitSummaryDto());
+        _hits.Setup(h => h.GetDetailAsync("t1", It.IsAny<FaceMatchActor>(), It.IsAny<CancellationToken>()))
+            .Callback(() => calls++).ReturnsAsync(new FaceHitDetailDto { TaskId = "t1" });
+        _unwelcome.Setup(u => u.GetTaskImageAsync("t1", It.IsAny<FaceMatchActor>(), It.IsAny<CancellationToken>()))
+            .Callback(() => calls++).ReturnsAsync(new FaceMatchImageContent(FaceImageTestData.Jpeg, "image/jpeg"));
+
+        var results = new[]
+        {
+            await CreateController(granted).ListHits(null, null, null, null, 1, 20, default),
+            await CreateController(granted).HitSummary(null, null, null, default),
+            await CreateController(granted).HitDetail("t1", default),
+            await CreateController(granted).HitImage("t1", default),
+        };
+
+        foreach (var result in results)
+        {
+            if (allowed)
+            {
+                Assert.NotEqual(403, StatusOf(result));
+            }
+            else
+            {
+                Assert.Equal(403, StatusOf(result));
+                Assert.Equal("FACE_MATCH_FORBIDDEN", ErrorCode(result));
+            }
+        }
+
+        Assert.Equal(allowed ? 4 : 0, calls);
+    }
+
+    [Theory]
+    [InlineData(new string[0], false)]
+    [InlineData(new[] { Permissions.FaceCapture.Images.View }, false)]          // 只看抓拍的人看不到名单照片（保持原口径）
+    [InlineData(new[] { Permissions.FaceMatch.Unwelcome.Manage }, false)]
+    [InlineData(new[] { Permissions.FaceMatch.Unwelcome.Hits.View }, true)]
+    [InlineData(new[] { Permissions.FaceMatch.Unwelcome.Review }, true)]
+    [InlineData(new[] { Permissions.FaceMatch.Unwelcome.Notify }, true)]
+    public async Task 命中参考照片_查看命中复核通知任一可看_复用复核页读取与审计(string[] granted, bool allowed)
+    {
+        var calls = 0;
+        _unwelcome.Setup(u => u.GetReferencePhotoAsync("t1", 1, It.IsAny<FaceMatchActor>(), It.IsAny<CancellationToken>()))
+            .Callback(() => calls++).ReturnsAsync(new FaceMatchImageContent(FaceImageTestData.Png, "image/png"));
+        var controller = CreateController(granted);
+
+        var result = await controller.HitReferencePhoto("t1", 1, default);
+
+        if (allowed)
+        {
+            Assert.Equal("image/png", Assert.IsType<FileContentResult>(result).ContentType);
+            Assert.Equal("no-store", controller.Response.Headers.CacheControl.ToString());
+            Assert.Equal("nosniff", controller.Response.Headers["X-Content-Type-Options"].ToString());
+        }
+        else
+        {
+            Assert.Equal(403, StatusOf(result));
+            Assert.Equal("FACE_MATCH_FORBIDDEN", ErrorCode(result));
+        }
+
+        Assert.Equal(allowed ? 1 : 0, calls);
     }
 
     [Fact]
@@ -476,6 +678,89 @@ public sealed class FaceMatchControllerTests
 
         var limit = typeof(FaceMatchController).GetMethod(nameof(FaceMatchController.Thumbnails))!.GetCustomAttribute<RequestSizeLimitAttribute>();
         Assert.NotNull(limit);
+    }
+
+    [Theory]
+    [InlineData(new[] { Permissions.FaceCapture.Images.View }, "capture", true)]
+    [InlineData(new[] { Permissions.FaceCapture.Images.View }, "hit", true)]
+    [InlineData(new[] { Permissions.FaceMatch.Unwelcome.Hits.View }, "hit", true)]
+    [InlineData(new[] { Permissions.FaceMatch.Unwelcome.Notify }, "hit", true)]
+    [InlineData(new[] { Permissions.FaceMatch.Unwelcome.Hits.View }, "capture", false)]   // 只看命中的人不能取抓拍缩略图
+    [InlineData(new[] { Permissions.FaceMatch.Unwelcome.Review }, "capture", false)]
+    [InlineData(new[] { Permissions.FaceMatch.Unwelcome.Manage }, "hit", false)]
+    [InlineData(new string[0], "hit", false)]
+    public async Task 缩略图批量接口_看抓拍权限可取两种_只看命中只能取hit(string[] granted, string kind, bool allowed)
+    {
+        var calls = 0;
+        _thumbnails.Setup(t => t.GetThumbnailsAsync(It.IsAny<FaceThumbnailRequest>(), It.IsAny<FaceMatchActor>(), It.IsAny<CancellationToken>()))
+            .Callback(() => calls++).ReturnsAsync(new FaceThumbnailResponse());
+        var request = new FaceThumbnailRequest
+        {
+            Items = [new FaceThumbnailRequestItem { Kind = "hit", Id = "t0" }, new FaceThumbnailRequestItem { Kind = kind, Id = "x1" }],
+        };
+
+        var result = await CreateController(granted).Thumbnails(request, default);
+
+        Assert.Equal(allowed ? 200 : 403, StatusOf(result));
+        Assert.Equal(allowed ? 1 : 0, calls);
+    }
+
+    [Theory]
+    [InlineData(new string[0], false)]
+    [InlineData(new[] { Permissions.StoreTraffic.View }, true)]
+    [InlineData(new[] { FaceMatchController.RetiredTrafficPermission }, true)]            // 已下线旧码过渡期仍放行
+    [InlineData(new[] { Permissions.FaceMatch.Manage }, false)]
+    [InlineData(new[] { Permissions.FaceCapture.Images.View }, false)]
+    public async Task 客流接口_新码或过渡期旧码任一可看_其它人脸权限不能看(string[] granted, bool allowed)
+    {
+        var calls = 0;
+        _traffic.Setup(t => t.GetTrafficAsync("1013", null, null, It.IsAny<FaceMatchActor>(), It.IsAny<CancellationToken>()))
+            .Callback(() => calls++).ReturnsAsync(new FaceTrafficDto());
+        _traffic.Setup(t => t.GetOverviewAsync("1013", "day", null, It.IsAny<FaceMatchActor>(), "lastWeek", false, It.IsAny<CancellationToken>()))
+            .Callback(() => calls++).ReturnsAsync(new FaceTrafficOverviewDto());
+
+        var traffic = await CreateController(granted).Traffic("1013", null, null, default);
+        var overview = await CreateController(granted).TrafficOverview("1013", "day", null, "lastWeek", default);
+
+        Assert.Equal(allowed ? 200 : 403, StatusOf(traffic));
+        Assert.Equal(allowed ? 200 : 403, StatusOf(overview));
+        Assert.Equal(allowed ? 2 : 0, calls);
+    }
+
+    [Theory]
+    [InlineData(new[] { Permissions.StoreTraffic.View }, 200, false)]
+    [InlineData(new[] { Permissions.StoreTraffic.View, Permissions.Reports.ProductMovementView }, 200, true)]
+    [InlineData(new[] { Permissions.Reports.ProductMovementView }, 403, null)]   // 只有营业额权限进不了客流页
+    public async Task 客流总览_有营业额报表权限才带营业额(string[] granted, int status, bool? includeSales)
+    {
+        var received = new List<bool>();
+        _traffic.Setup(t => t.GetOverviewAsync("1013", "day", null, It.IsAny<FaceMatchActor>(), "lastWeek", It.IsAny<bool>(), It.IsAny<CancellationToken>()))
+            .Callback<string, string?, string?, FaceMatchActor, string?, bool, CancellationToken>((_, _, _, _, _, sales, _) => received.Add(sales))
+            .ReturnsAsync(new FaceTrafficOverviewDto());
+
+        var result = await CreateController(granted).TrafficOverview("1013", "day", null, "lastWeek", default);
+
+        Assert.Equal(status, StatusOf(result));
+        Assert.Equal(includeSales is null ? Array.Empty<bool>() : new[] { includeSales.Value }, received);
+    }
+
+    [Fact]
+    public async Task 配置接口_只有分店客流或设置或通知权限也能进_并带出对应标志()
+    {
+        var received = new List<FaceMatchPermissionFlagsDto>();
+        _profiles.Setup(p => p.GetConfigAsync(It.IsAny<FaceMatchPermissionFlagsDto>(), It.IsAny<CancellationToken>()))
+            .Callback<FaceMatchPermissionFlagsDto, CancellationToken>((flags, _) => received.Add(flags))
+            .ReturnsAsync(new FaceMatchConfigDto { Enabled = true });
+
+        Assert.Equal(200, StatusOf(await CreateController(Permissions.StoreTraffic.View).Config(default)));
+        Assert.Equal(200, StatusOf(await CreateController(Permissions.FaceMatch.Settings.Manage).Config(default)));
+        Assert.Equal(200, StatusOf(await CreateController(Permissions.FaceMatch.Unwelcome.Notify).Config(default)));
+        Assert.Equal(200, StatusOf(await CreateController(Permissions.FaceMatch.Unwelcome.Hits.View).Config(default)));
+
+        Assert.Equal(new FaceMatchPermissionFlagsDto { TrafficView = true }, received[0]);
+        Assert.Equal(new FaceMatchPermissionFlagsDto { SettingsManage = true }, received[1]);
+        Assert.Equal(new FaceMatchPermissionFlagsDto { HitsNotify = true, HitsView = true, ReferenceView = true }, received[2]);
+        Assert.Equal(new FaceMatchPermissionFlagsDto { HitsView = true, ReferenceView = true }, received[3]);
     }
 
     [Fact]
@@ -571,6 +856,44 @@ public sealed class FaceMatchControllerTests
         Assert.Equal(2, request!.IncidentCategory);
         Assert.Equal(["1013", "2001"], request.StoreScope);
         Assert.Equal(new DateTime(2027, 1, 1, 0, 0, 0, DateTimeKind.Utc), request.ExpiresAtUtc);
+    }
+
+    [Fact]
+    public async Task 名单提交接口_带抓拍来源_服务端人脸图排在第一张并标记来源()
+    {
+        FaceUnwelcomeEntryCreateRequest? request = null;
+        IReadOnlyList<FaceMatchUpload>? photos = null;
+        var captured = new byte[] { 0xFF, 0xD8, 0xFF, 0x01 };
+        _unwelcome.Setup(u => u.CreateEntryAsync(It.IsAny<FaceUnwelcomeEntryCreateRequest>(), It.IsAny<IReadOnlyList<FaceMatchUpload>>(), It.IsAny<FaceMatchActor>(), It.IsAny<CancellationToken>()))
+            .Callback<FaceUnwelcomeEntryCreateRequest, IReadOnlyList<FaceMatchUpload>, FaceMatchActor, CancellationToken>((r, p, _, _) => (request, photos) = (r, p))
+            .ReturnsAsync(new FaceUnwelcomeEntryDto());
+        _results.Setup(s => s.GetFaceImageAsync("cap1", "img1", It.IsAny<FaceMatchActor>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new FaceMatchImageContent(captured, "image/jpeg"));
+        var controller = CreateController();
+        SetForm(controller,
+            new() { ["incidentCategory"] = "2", ["evidenceRef"] = "E-1", ["storeScope"] = "1013", ["expiresAtUtc"] = "2027-01-01T00:00:00Z", ["sourceCaptureId"] = "cap1", ["sourceImageId"] = "img1" },
+            Files(("photos", "a.jpg", FaceImageTestData.Jpeg)));
+
+        await controller.CreateEntry(default);
+
+        Assert.True(request!.FromCapture);
+        Assert.Equal(2, photos!.Count);
+        Assert.Equal(captured, photos[0].Bytes);
+        Assert.Equal(FaceImageTestData.Jpeg, photos[1].Bytes);
+    }
+
+    [Fact]
+    public async Task 名单提交接口_抓拍图取不到_整个提交失败_不建条目()
+    {
+        _results.Setup(s => s.GetFaceImageAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<FaceMatchActor>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new FaceMatchException(403, "FACE_IMAGE_FORBIDDEN", "没有权限查看人脸抓拍图片。"));
+        var controller = CreateController();
+        SetForm(controller,
+            new() { ["incidentCategory"] = "2", ["evidenceRef"] = "E-1", ["storeScope"] = "1013", ["expiresAtUtc"] = "2027-01-01T00:00:00Z", ["sourceCaptureId"] = "cap1" },
+            Files(("photos", "a.jpg", FaceImageTestData.Jpeg)));
+
+        Assert.Equal(403, StatusOf(await controller.CreateEntry(default)));
+        _unwelcome.VerifyNoOtherCalls();
     }
 
     [Fact]

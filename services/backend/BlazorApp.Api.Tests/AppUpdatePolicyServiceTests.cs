@@ -48,6 +48,7 @@ public sealed class AppUpdatePolicyServiceTests : IDisposable
             typeof(PosIpadOtaRelease),
             typeof(PosIpadOtaRollout),
             typeof(PosIpadOtaRolloutTarget),
+            typeof(PosIpadOtaAssignment),
             typeof(Store)
         );
     }
@@ -789,7 +790,8 @@ public sealed class AppUpdatePolicyServiceTests : IDisposable
             .Setup(service =>
                 service.SetRolloutAsync(
                     It.IsAny<PosIpadOtaRolloutRequest>(),
-                    It.IsAny<string>()
+                    It.IsAny<string>(),
+                    It.IsAny<string?>()
                 )
             )
             .ReturnsAsync(otaError);

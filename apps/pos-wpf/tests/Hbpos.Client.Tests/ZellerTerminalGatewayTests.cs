@@ -428,7 +428,6 @@ public sealed class ZellerTerminalGatewayTests
     [Theory]
     [InlineData(ZellerErrorType.Cancelled)]
     [InlineData(ZellerErrorType.InactivityTimeout)]
-    [InlineData(ZellerErrorType.NetworkFailure)]
     [InlineData(ZellerErrorType.ConnectionFailure)]
     public async Task Ordinary_errors_keep_the_terminal(ZellerErrorType errorType)
     {
@@ -439,6 +438,63 @@ public sealed class ZellerTerminalGatewayTests
 
         Assert.False(harness.Sdk.Terminals[0].Disposed);
         Assert.Equal(1, harness.Gateway.TerminalsCreated);
+    }
+
+    // ── 断网后重建：断网时创建的 Terminal 网页没加载成功，网络恢复后也一直报 NetworkFailure（2026-12-26 门店 1025） ──
+
+    [Theory]
+    [InlineData("initialise")]
+    [InlineData("setup")]
+    [InlineData("purchase")]
+    [InlineData("refund")]
+    [InlineData("query")]
+    public async Task Network_failure_recycles_the_terminal_so_the_next_call_reconnects(string failedCall)
+    {
+        using var harness = new Harness();
+        Task offline = failedCall switch
+        {
+            "initialise" => harness.Gateway.InitialiseAsync(),
+            "setup" => harness.Gateway.SetupAsync(),
+            "purchase" => harness.Gateway.PurchaseAsync(Request),
+            "refund" => harness.Gateway.RefundAsync(new ZellerRefundRequest(100, Reference, Approved.TransactionUuid)),
+            _ => harness.Gateway.GetTransactionsAsync(Reference)
+        };
+        await WaitUntilAsync(() => harness.Sdk.Terminals.Count == 1 && CallCount(harness.Sdk.Current) == 1);
+        var broken = harness.Sdk.Current;
+        switch (failedCall)
+        {
+            case "initialise":
+                broken.Initialises[0].Complete(new ZellerPairingResult(false, ZellerErrorType.NetworkFailure));
+                break;
+            case "setup":
+                broken.Setups[0].Complete(new ZellerPairingResult(false, ZellerErrorType.NetworkFailure));
+                break;
+            case "purchase":
+                broken.Purchases[0].Complete(ZellerCallResult.FromError(ZellerErrorType.NetworkFailure));
+                break;
+            case "refund":
+                broken.Refunds[0].Complete(ZellerCallResult.FromError(ZellerErrorType.NetworkFailure));
+                break;
+            default:
+                broken.Queries[0].Complete(ZellerQueryResult.Failed(ZellerErrorType.NetworkFailure));
+                break;
+        }
+
+        await offline;
+        Assert.True(broken.Disposed);
+
+        // 网络恢复后的下一次调用用的是新的 Terminal，不需要重启收银软件。
+        var purchase = harness.Gateway.PurchaseAsync(Request);
+        await WaitUntilAsync(() => harness.Sdk.Terminals.Count == 2 && harness.Sdk.Current.Purchases.Count == 1);
+        harness.Sdk.Current.Purchases[0].Complete(ZellerCallResult.FromError(ZellerErrorType.Cancelled));
+        await purchase;
+
+        Assert.Equal(1, CallCount(broken));
+        Assert.False(harness.Sdk.Terminals[1].Disposed);
+        Assert.Equal(2, harness.Gateway.TerminalsCreated);
+
+        static int CallCount(FakeZellerTerminal terminal) =>
+            terminal.Initialises.Count + terminal.Setups.Count + terminal.Purchases.Count + terminal.Refunds.Count + terminal.Queries.Count;
     }
 
     // ── 手动重建与关闭 ──

@@ -1,4 +1,5 @@
 import { resolveListDate } from "./arrival-range";
+import { matchesItemNumber } from "./item-number-filter";
 import type { ContainerNewProductBasis, ContainerNewProductItem } from "./types";
 
 export type ProductTypeFilter = "new" | "existing" | "all";
@@ -12,12 +13,14 @@ export interface ContainerNewProductFilters {
   warehouse: WarehouseFilter;
   /** 选中的货柜（ContainerCode）；空数组 = 全部货柜 */
   containerCodes: readonly string[];
+  /** 顶部搜索框里的货号关键字；空字符串 = 不按货号筛 */
+  itemNumber: string;
 }
 
 // 默认只看新商品：与页面标题「HB新品」和工作台角标口径一致
-export const DEFAULT_CONTAINER_NEW_PRODUCT_FILTERS: ContainerNewProductFilters = { productType: "new", warehouse: "any", containerCodes: [] };
+export const DEFAULT_CONTAINER_NEW_PRODUCT_FILTERS: ContainerNewProductFilters = { productType: "new", warehouse: "any", containerCodes: [], itemNumber: "" };
 
-type FilterableItem = Pick<ContainerNewProductItem, "isNewProduct" | "basis" | "containerCode">;
+type FilterableItem = Pick<ContainerNewProductItem, "isNewProduct" | "basis" | "containerCode" | "hbProductNo">;
 
 export function matchesProductType(item: Pick<ContainerNewProductItem, "isNewProduct">, filter: ProductTypeFilter): boolean {
   return filter === "all" || (filter === "new") === item.isNewProduct;
@@ -33,15 +36,17 @@ export function matchesContainers(item: Pick<ContainerNewProductItem, "container
 }
 
 /**
- * 三类筛选同时满足才显示。ignore 用于分面计数：算某一类选项的数量时忽略它自己，
+ * 商品类型、到仓状态、货柜、货号同时满足才显示。ignore 用于分面计数：算某一类选项的数量时忽略它自己，
  * 例如「已有商品 N」按当前到仓状态和货柜统计，而不受当前已选的商品类型影响。
  */
 export function matchesFilters(item: FilterableItem, filters: ContainerNewProductFilters, ignore?: keyof ContainerNewProductFilters): boolean {
   return (ignore === "productType" || matchesProductType(item, filters.productType))
     && (ignore === "warehouse" || matchesWarehouse(item, filters.warehouse))
-    && (ignore === "containerCodes" || matchesContainers(item, filters.containerCodes));
+    && (ignore === "containerCodes" || matchesContainers(item, filters.containerCodes))
+    && (ignore === "itemNumber" || matchesItemNumber(item, filters.itemNumber));
 }
 
+// 只数筛选条上的三类，决定要不要显示「清除全部」；货号有自己的清除按钮，不算在内
 export function countActiveFilters(filters: ContainerNewProductFilters): number {
   return (filters.productType !== DEFAULT_CONTAINER_NEW_PRODUCT_FILTERS.productType ? 1 : 0)
     + (filters.warehouse !== "any" ? 1 : 0)

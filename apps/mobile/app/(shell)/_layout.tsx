@@ -26,27 +26,39 @@ import { AppNavigationAccessProvider } from "@/modules/navigation/access-context
 import { FACE_HUB_ROUTE_NAME, shouldFetchFaceHitUnread } from "@/modules/navigation/face-hub";
 import { FACE_HIT_NOTIFICATION_TYPE, faceHitUnreadQueryKey } from "@/modules/face-match/hit-unread";
 import { FACE_MATCH_PERMISSIONS } from "@/modules/face-match/constants";
+import { FaceHitAlertHost } from "@/modules/face-match/FaceHitAlertHost";
 import { getUnreadCount } from "@/modules/notifications/api";
 import { fetchLogBadgeSummary } from "@/modules/legacy-employee-logs/api";
 import { legacyLogBadgeQueryKey, resolveLogBadgeLevel, shouldFetchLogBadge } from "@/modules/legacy-employee-logs/badge";
 import { LEGACY_LOG_SOURCE_ENABLED } from "@/modules/legacy-employee-logs/logic";
 import { subscribeLegacyLogReviewed } from "@/modules/legacy-employee-logs/review-events";
+import { filterChatRoutes } from "@/modules/chat/access";
+import { useChatAccess } from "@/modules/chat/hooks";
+import { IntercomPrompt } from "@/modules/chat/intercom-views";
+import { CHAT_ROUTE_NAME } from "@/modules/chat/routes";
+import { useChatSession } from "@/modules/chat/session";
 import { usePushRegistration } from "@/modules/push/use-push-registration";
 import { shouldHidePrimaryTabBar } from "@/modules/navigation/primary-navigation";
 import { usePriceTaskOverview } from "@/modules/price-updates/use-price-task-overview";
 import { PriceReminderHost } from "@/modules/price-reminder/PriceReminderHost";
+import { useSeasonalCardTaskFeed } from "@/modules/seasonal-cards/hooks";
+import { SEASONAL_CARDS_ROUTE_NAME } from "@/modules/seasonal-cards/routes";
+import { SeasonalCardTaskAlertHost } from "@/modules/seasonal-cards/TaskAlertHost";
+import { countPendingTaskStores, usesSeasonalCardTasks } from "@/modules/seasonal-cards/task-logic";
 import { FloatingLanguageButton } from "@/modules/floating-language";
 import { AccountSwitchHost } from "@/modules/account-switch";
 import { canViewContainerNewProducts } from "@/modules/container-new-products/access";
 import { containerNewProductsQueryKey, getContainerNewProducts } from "@/modules/container-new-products/api";
 import { countNewProductKinds } from "@/modules/container-new-products/summary";
+import { useTemporaryAccessSync } from "@/modules/temporary-access/use-temporary-access-sync";
 import { useCartStore } from "@/store/cart-store";
 import { canAccessVersionManagement, filterVersionManagementRoutes } from "@/modules/navigation/version-management-access";
 import { resolveIdentityAdminRouteNames } from "@/modules/navigation/identity-admin-access";
 import { isNetworkUnavailableError } from "@/shared/network/network-error";
+import { WideContentFrame } from "@/shared/layout/WideContentFrame";
 
 export const unstable_settings = {
-  initialRouteName: "workbench",
+  anchor: "workbench",
 };
 
 /** 离线设备会话补校验的重试间隔：网络恢复前不断重试，恢复后立刻补上设备校验。 */
@@ -88,12 +100,13 @@ export default function ShellLayout() {
   const canCreateOrder = useAuthStore((state) => state.access.canCreateOrder);
   const isAdmin = useAuthStore((state) => state.access.isAdmin);
   const isWarehouseManager = useAuthStore((state) => state.access.isWarehouseManager);
+  const canSubmitSeasonalCards = useAuthStore((state) => state.access.canSubmitSeasonalCardRemaining);
   const isOrderUser = useAuthStore((state) => state.access.onlyOrder);
   const canReadUsers = useAuthStore((state) => state.access.hasPermission("Users.View"));
   const canReadRoles = useAuthStore((state) => state.access.hasPermission("Roles.View"));
-  // 黑名单命中通知只发给持有 FaceMatch.Unwelcome.Review 的人：没有它的人没有红色数字，也不必请求。
-  const hasFaceUnwelcomeReview = useAuthStore((state) =>
-    state.access.hasPermission(FACE_MATCH_PERMISSIONS.unwelcomeReview)
+  // 不受欢迎命中通知只发给持有 FaceMatch.Unwelcome.Notify 的人（2026-11-30 起，原来是 Review）：没有它的人没有红色数字，也不必请求。
+  const hasFaceUnwelcomeNotify = useAuthStore((state) =>
+    state.access.hasPermission(FACE_MATCH_PERMISSIONS.hitsNotify)
   );
   // 员工操作日志圆点：只请求有权限且手机端仍开放的来源（老收银来源已关闭，不再计入圆点）。
   const legacyLogPermission = useAuthStore((state) => state.access.canViewLegacyEmployeeLogs);
@@ -415,21 +428,23 @@ export default function ShellLayout() {
     }),
     [currentUser?.permissions, currentUser?.roleNames, navigationItems, sessionKind]
   );
+  const chatAllowed = useChatAccess();
   const orderedVisibleRouteNames = useMemo(
-    () => filterVersionManagementRoutes(filterEmployeeProfileReviewRouteNames(
+    () => filterChatRoutes(filterVersionManagementRoutes(filterEmployeeProfileReviewRouteNames(
       getVisibleTabRouteNames({
         routeNames: accountRouteNames,
         isDeviceMode,
         canViewAttendanceManagement,
       }),
       employeeProfileReviewAccess.allowed
-    ), versionManagementAllowed),
+    ), versionManagementAllowed), chatAllowed),
     [
       accountRouteNames,
       canViewAttendanceManagement,
       employeeProfileReviewAccess.allowed,
       versionManagementAllowed,
       isDeviceMode,
+      chatAllowed,
     ]
   );
   const visibleRouteNames = useMemo(
@@ -494,7 +509,7 @@ export default function ShellLayout() {
     () => countNewProductKinds(newProductsQuery.data?.items ?? []),
     [newProductsQuery.data?.items]
   );
-  // 红色数字：当前登录人还没看的黑名单命中通知数。仅当导航就绪、face-hub 可见且持有 Review 时才取；
+  // 红色数字：当前登录人还没看的不受欢迎命中通知数。仅当导航就绪、face-hub 可见且持有 Notify 时才取；
   // 失败时 react-query 保留上一次的数据，数字不会闪成 0；账号切换靠查询键里的账号编号隔离。
   const faceHitUnreadEnabled = shouldFetchFaceHitUnread({
     navigationReady,
@@ -502,7 +517,7 @@ export default function ShellLayout() {
     isReviewSession: isIosReviewSession || iosReviewOfflineGuardActive,
     isDeviceMode,
     faceHubVisible: visibleRouteNames.has(FACE_HUB_ROUTE_NAME),
-    hasUnwelcomeReview: hasFaceUnwelcomeReview,
+    hasUnwelcomeNotify: hasFaceUnwelcomeNotify,
   });
   const [appActive, setAppActive] = useState(() => AppState.currentState === "active");
   const wasAppActiveRef = useRef(appActive);
@@ -528,6 +543,19 @@ export default function ShellLayout() {
       void refetchFaceHitUnread();
     }
   }, [appActive, faceHitUnreadEnabled, refetchFaceHitUnread]);
+  // 贺卡填报任务：首页红色数字和弹窗共用一份。只有店长有任务，服务端也只返回他可管理的分店。
+  const seasonalCardTasksEnabled =
+    navigationReady
+    && hasUserSession
+    && (isIosReviewSession || !iosReviewOfflineGuardActive)
+    && canSubmitSeasonalCards
+    && visibleRouteNames.has(SEASONAL_CARDS_ROUTE_NAME)
+    && usesSeasonalCardTasks({ isDeviceMode, isAdmin, isWarehouseManager, isReviewSession: isIosReviewSession });
+  const seasonalCardTasksQuery = useSeasonalCardTaskFeed({
+    userGuid: userGuid ?? "",
+    enabled: seasonalCardTasksEnabled,
+    appActive,
+  });
   // 员工操作日志圆点（红 / 橙，无数字）：失败时 react-query 保留上一次的数据；账号切换靠查询键里的账号编号隔离。
   const legacyLogBadgeEnabled = shouldFetchLogBadge({
     isAuthenticated,
@@ -538,6 +566,10 @@ export default function ShellLayout() {
     canViewLegacy: canViewLegacyLogs,
     canViewPos: canViewPosAudits,
   });
+  // 群聊：前台保持一条实时连接，底部页签的未读数才能及时更新。要先改密码的账号不连。
+  const chatUnreadCount = useChatSession(
+    navigationReady && !mustChangePassword && visibleRouteNames.has(CHAT_ROUTE_NAME)
+  );
   const queryClient = useQueryClient();
   const legacyLogBadgeQuery = useQuery({
     queryKey: legacyLogBadgeQueryKey(userGuid),
@@ -559,6 +591,15 @@ export default function ShellLayout() {
     () => subscribeLegacyLogReviewed(() => void queryClient.invalidateQueries({ queryKey: legacyLogBadgeQueryKey(userGuid) })),
     [queryClient, userGuid],
   );
+  // 店员上班期间的临时权限：打卡 / 回前台 / 403 / 定时核对，页面失效时提示原因并退回工作台。
+  // 放在下面的路由纠偏之前：子页（如打包明细）不在纠偏范围内，由它退出。
+  useTemporaryAccessSync({
+    appActive,
+    pathname,
+    menuItems: navigationItems,
+    menuReady: navigationReady && !navigationLoading,
+    isReviewSession: isIosReviewSession || iosReviewOfflineGuardActive,
+  });
   const shouldWaitForNavigation =
     (hasUserSession || isDeviceMode) && (!navigationReady || navigationLoading);
   const preferredDefaultRoute = resolvePreferredDefaultTabRoute({
@@ -682,14 +723,17 @@ export default function ShellLayout() {
         priceTasks: priceTaskOverview,
         refreshPriceTasks,
         newProductKindCount,
+        seasonalCardPendingCount: seasonalCardTasksEnabled ? countPendingTaskStores(seasonalCardTasksQuery.data) : 0,
         faceHitUnreadCount: faceHitUnreadEnabled ? (faceHitUnreadQuery.data ?? 0) : 0,
         legacyLogBadgeLevel: legacyLogBadgeEnabled ? resolveLogBadgeLevel(legacyLogBadgeQuery.data) : null,
+        chatUnreadCount,
         isDeviceMode,
         isWarehouseStaffOnly,
       }}
     >
       <View style={{ flex: 1 }}>
-        <View style={{ flex: 1 }}>
+        {/* iPad 上把全部业务页面居中成一条内容栏（不铺满整屏）；其余设备就是一个撑满的容器，布局不变。 */}
+        <WideContentFrame>
           <Stack
             screenOptions={{
               headerShown: false,
@@ -698,13 +742,32 @@ export default function ShellLayout() {
           />
           {/* 语言悬浮按钮（设置页开启，默认关闭）：盖在页面上、底部导航栏之上；按住 2 秒打开快速跳转。 */}
           <FloatingLanguageButton pathname={pathname} currentRouteName={currentRouteName} />
-        </View>
+        </WideContentFrame>
         {shouldHidePrimaryTabBar(pathname) ? null : <PrimaryTabBar activeRouteName={currentRouteName} />}
         {/* 每小时提醒：放在导航上下文里，随时读到最新的待办与超期数。iOS 审核态不提醒。 */}
         <PriceReminderHost
           suppressed={isIosReviewSession || iosReviewOfflineGuardActive}
           isAdmin={isAdmin}
           isDeviceMode={isDeviceMode}
+        />
+        {/* 贺卡填报任务：新任务、催办立刻弹，点「稍后」4 小时后再弹。和价格提醒不叠在一起；iOS 审核态不弹。 */}
+        <SeasonalCardTaskAlertHost
+          enabled={seasonalCardTasksEnabled && !isIosReviewSession}
+          userGuid={userGuid ?? ""}
+          tasks={seasonalCardTasksQuery.data}
+          dataUpdatedAt={seasonalCardTasksQuery.dataUpdatedAt}
+          isFetching={seasonalCardTasksQuery.isFetching}
+          waitingForPriceTasks={visibleRouteNames.has(PRICE_UPDATES_ROUTE) && !priceTaskOverview.ready}
+        />
+        {/* 对讲：打完上班卡弹一次「开启对讲」，在哪个页面都能弹。没有对讲的包、没有群聊权限时什么都不画。 */}
+        <IntercomPrompt />
+        {/* 名单比对成功：弹出「名单原始照片 / 当前抓拍照片」。换账号时按 key 重建，不带走上一个人的照片。 */}
+        <FaceHitAlertHost
+          key={userGuid ?? "none"}
+          enabled={faceHitUnreadEnabled}
+          appActive={appActive}
+          unreadCount={faceHitUnreadQuery.data ?? 0}
+          unreadSignal={faceHitUnreadQuery.dataUpdatedAt}
         />
         {/* 多账号：账号切换器 / 重新登录面板 / 切换中遮罩；放在最后盖住底部导航栏，切换期间挡住所有操作。 */}
         <AccountSwitchHost />

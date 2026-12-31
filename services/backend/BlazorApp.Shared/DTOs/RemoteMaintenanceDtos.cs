@@ -53,6 +53,34 @@ public sealed class RemoteMaintenanceManifestDto
     public string PublicKey { get; init; } = string.Empty;
     public RemoteMaintenanceArtifactDto Rustdesk { get; init; } = new();
     public RemoteMaintenanceArtifactDto StatusAgent { get; init; } = new();
+    /// <summary>安卓平板 POS 用的 RustDesk APK；只在管理端 manifest 且安卓包就绪时有值，prepare 返回里始终为空。</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public RemoteMaintenanceAndroidArtifactDto? RustdeskAndroid { get; init; }
+}
+
+/// <summary>安卓平板 POS 用的定制版 RustDesk APK 元数据。</summary>
+public sealed class RemoteMaintenanceAndroidArtifactDto
+{
+    public string Version { get; init; } = string.Empty;
+    public long VersionCode { get; init; }
+    public string VersionName { get; init; } = string.Empty;
+    public string FileName { get; init; } = string.Empty;
+    /// <summary>小写十六进制。</summary>
+    public string Sha256 { get; init; } = string.Empty;
+    public long SizeBytes { get; init; }
+    public string PackageName { get; init; } = string.Empty;
+    /// <summary>大写十六进制、无冒号。</summary>
+    public string SigningCertificateSha256 { get; init; } = string.Empty;
+    public string DownloadUrl { get; init; } = string.Empty;
+}
+
+/// <summary>安卓平板 POS 拉取 RustDesk 客户端的配置与安装包信息。</summary>
+public sealed class RemoteMaintenanceAndroidClientDto
+{
+    public string IdServer { get; init; } = string.Empty;
+    public string RelayServer { get; init; } = string.Empty;
+    public string PublicKey { get; init; } = string.Empty;
+    public RemoteMaintenanceAndroidArtifactDto Artifact { get; init; } = new();
 }
 
 public sealed class RemoteMaintenanceArtifactDto
@@ -91,6 +119,17 @@ public sealed class RemoteMaintenanceCommitRequestDto
     public string RustdeskId { get; set; } = string.Empty;
     public string ClientVersion { get; set; } = string.Empty;
     public string Password { get; set; } = string.Empty;
+}
+
+/// <summary>安卓平板 POS 登记公司版 RustDesk 的 ID 与固定密码（收银 App 生成，经 POS API 转发）。</summary>
+public sealed class RemoteMaintenanceAndroidRegisterRequestDto
+{
+    public Guid OperationId { get; set; }
+    public string RustdeskId { get; set; } = string.Empty;
+    public string ClientVersion { get; set; } = string.Empty;
+    public string Password { get; set; } = string.Empty;
+    /// <summary>平板型号，如 SM-X820；显示在远程维护列表的「计算机名」列。</summary>
+    public string DeviceModel { get; set; } = string.Empty;
 }
 
 public sealed class RemoteMaintenanceCommitResponseDto

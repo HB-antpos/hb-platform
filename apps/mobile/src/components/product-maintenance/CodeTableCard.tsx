@@ -1,5 +1,5 @@
 import type { Ref } from "react";
-import { Pressable, StyleSheet, View } from "react-native";
+import { Pressable, StyleSheet, View, type ViewInstance } from "react-native";
 import { ActivityIndicator, Button, Card, IconButton, Text } from "react-native-paper";
 import { useAppTranslation } from "@/shared/i18n/use-app-translation";
 import { HB_COLORS, HB_RADIUS, HB_SPACING } from "@/shared/theme/tokens";
@@ -33,14 +33,14 @@ interface CodeTableCardProps {
   onAddItem: () => void;
   onLoadMore?: () => void;
   /**
-   * 离线态只读：隐藏新增与整行保存、关闭「加载更多」（离线快照已含全部码），
-   * 打印保留 —— 打标签是纯本地的蓝牙操作，断网时正是最需要的功能。
+   * 只读（离线，或店长临时授权的店员）：隐藏新增与整行保存，打印保留 —— 打标签是纯本地的蓝牙操作。
+   * 「加载更多」不跟着只读走：在线只读仍要能翻完全部编码；离线快照已含全部码，由页面不传 onLoadMore 关闭。
    */
   readOnly?: boolean;
   /** 本次扫到的码所在行：绿底 + 左侧色条标出，便于在几十行里一眼找到。 */
   highlightedId?: string | null;
   /** 挂在高亮行上的 ref，页面用它把该行滚进视口。 */
-  highlightedRowRef?: Ref<View>;
+  highlightedRowRef?: Ref<ViewInstance>;
 }
 
 /** 单行可容纳的条码最大长度：16 位在 PDA 放大字号下缩到约 80% 仍清晰，更长的改两行。 */
@@ -196,7 +196,7 @@ export function CodeTableCard({
         );
       })}
 
-      {hasMore && onLoadMore && !readOnly ? (
+      {hasMore && onLoadMore ? (
         <Button
           compact
           mode="text"

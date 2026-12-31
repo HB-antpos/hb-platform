@@ -71,4 +71,14 @@ assert(formSource.includes('min={1}'), '装箱数 / 中包数量最小值必须�
 assert(indexSource.includes('setTotal(result.total)'), '列表 total 必须原样取自接口')
 assert(!/setTotal\([^)]*(?:length|Math\.)/.test(indexSource), '不得用当前页条数等去篡改列表 total')
 
+// 9) 新建 / 编辑弹窗每次打开都按新编号整个重建，不能复用上一次的表单实例：
+//    2026-12-09 线上连续编辑两个商品时，第二个弹窗显示的是上一个商品的名称和价格，保存就会写错商品。
+//    弹窗依赖 DOM，Node 里渲染不出来，这里守住「唯一的打开入口会换编号，且编号就是弹窗的 key」。
+assert(/<ProductFormModal\s+key=\{formSession\}/.test(indexSource), '商品表单弹窗必须用 formSession 当 key，每次打开都重建')
+assert((indexSource.match(/setFormOpen\(true\)/g) ?? []).length === 1, '打开商品表单只能走 openForm 一个入口，否则会漏换编号')
+assert(
+  /const openForm = [^\n]*\{[^}]*setFormSession\(\(session\) => session \+ 1\)[^}]*setFormOpen\(true\)[^}]*\}/.test(indexSource),
+  'openForm 打开弹窗时必须递增 formSession',
+)
+
 console.log('domesticProductsPageContract.test: ok')

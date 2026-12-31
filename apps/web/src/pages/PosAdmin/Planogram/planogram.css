@@ -381,7 +381,47 @@
 
 /* ---------- 陈列方案列表（批 2） ---------- */
 
+.planogram-plan-cell {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+/* 宽要和 PlanCover.tsx 的 COVER_WIDTH 一样；底色固定用白的，商品图多半是白底 */
+.planogram-plan-cover {
+  position: relative;
+  flex: none;
+  box-sizing: content-box;
+  width: 96px;
+  height: 64px;
+  overflow: hidden;
+  border: 1px solid #e7eaf0;
+  border-radius: 6px;
+  background: #ffffff;
+}
+
+.planogram-plan-cover img,
+.planogram-plan-cover-crop,
+.planogram-plan-cover-blank {
+  position: absolute;
+  max-width: none;
+}
+
+.planogram-plan-cover img.is-whole {
+  object-fit: contain;
+}
+
+.planogram-plan-cover-crop {
+  overflow: hidden;
+}
+
+.planogram-plan-cover-blank {
+  background: #eef1f6;
+}
+
+/* 长名称折行，别把后面几列挤到看不见 */
 .planogram-plan-name {
+  max-width: 380px;
   font-weight: 600;
 }
 
@@ -401,7 +441,7 @@
   margin-bottom: 12px;
 }
 
-/* ---------- 附录 D：商品范围过滤（仓库分类 / 本地供应商分类 / 等级）与批量修改 ---------- */
+/* ---------- 附录 D：商品范围过滤（仓库分类 / 本地供应商分类 / 等级 / 上下架）与批量修改 ---------- */
 
 .planogram-filter-select {
   min-width: 210px;
@@ -465,7 +505,7 @@
   color: #cf1322;
 }
 
-/* 等级多选标签：圆点是等级主色，选中态与主色系一致（蓝底蓝字）；按钮元素，键盘可用 */
+/* 等级、上下架的多选标签：圆点是各自的颜色，选中态与主色系一致（蓝底蓝字）；按钮元素，键盘可用 */
 .planogram-grade-chips {
   display: inline-flex;
   flex-wrap: wrap;
@@ -547,6 +587,18 @@
   border-color: #d9d9d9;
   background: #fafafa;
   color: #8c8c8c;
+}
+
+/* 下架 / 断货小标签：与价签同一个底色，颜色由组件按状态给；带文字，不只靠颜色 */
+.planogram-tone-badge {
+  display: inline-block;
+  padding: 0 6px;
+  border-radius: 4px;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 18px;
+  white-space: nowrap;
+  vertical-align: middle;
 }
 
 .planogram-item-no {
@@ -930,6 +982,17 @@
 
   .planogram-toolbar-actions {
     margin-left: 0;
+  }
+
+  /* 方案列表的状态筛选有五项，英文在手机宽度下比筛选栏还宽：限制在筛选栏以内，放不下的部分在控件里左右滑动，不把页面撑出去 */
+  .planogram-plan-status-filter.ant-segmented {
+    max-width: 100%;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
+  .planogram-plan-status-filter.ant-segmented::-webkit-scrollbar {
+    display: none;
   }
 
   .planogram-grid.is-3 {

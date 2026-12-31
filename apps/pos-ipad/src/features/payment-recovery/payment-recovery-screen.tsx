@@ -6,7 +6,6 @@ import {
   ScrollView,
   StyleSheet,
   Text,
-  useWindowDimensions,
   View,
 } from "react-native";
 
@@ -25,6 +24,20 @@ import {
   normalizeVerificationNote,
   type ManualVerificationDraft,
 } from "./payment-recovery-presenter";
+import { LateApprovalsPanel, type LateApprovalsService } from "./late-approvals-panel";
+import {
+  ParkedInstallmentsPanel,
+  type ParkedInstallmentsPanelProps,
+} from "./parked-installments-panel";
+import {
+  isPendingPaymentRecoveryStatus,
+  isResolvedPaymentRecoveryStatus,
+} from "./recovery-pending-status";
+import { reportRecoveryError } from "./recovery-error-report";
+import {
+  UnfinishedReturnsPanel,
+  type UnfinishedReturnsPanelProps,
+} from "./unfinished-returns-panel";
 import type {
   ManualPaymentFinding,
   PaymentRecoveryCenterService,
@@ -36,7 +49,7 @@ import type {
   SquareRefundSettlementView,
 } from "./payment-recovery-types";
 
-import { PosButton } from "@/ui/controls/pos-button";
+import { PosButton, type PosIconName } from "@/ui/controls/pos-button";
 import {
   PosKeyboardAwareScrollView,
   PosKeyboardAwareTextInput,
@@ -44,6 +57,7 @@ import {
 import { PosPressable } from "@/ui/controls/pos-pressable";
 import { PosSegmented } from "@/ui/controls/pos-segmented";
 import { PosPageHeader, PosScreenFrame } from "@/ui/shell/pos-screen-frame";
+import { usePosViewport } from "@/ui/shell/pos-viewport-fit";
 import {
   createPosStyles,
   posColors,
@@ -58,15 +72,25 @@ const COMPACT_BREAKPOINT = 900;
 export type PaymentRecoveryScreenProps = Readonly<{
   service: PaymentRecoveryCenterService;
   onBack?(): void;
+  /** 「分期」分组：被移交到恢复中心的分期动作及其恢复入口；缺省时不显示该分组。 */
+  parkedInstallments?: Pick<ParkedInstallmentsPanelProps, "service" | "onRecovered">;
+  /** 「退货」分组：本机未结退货；点「处理退货」深链到退货页（恢复 / 结案仍在退货页完成）。缺省时不显示该分组。 */
+  unfinishedReturns?: Pick<UnfinishedReturnsPanelProps, "service" | "onOpen">;
+  /** 「迟到的刷卡结果」分组：本机按没付款收尾、之后 Zeller 查到批准的刷卡；缺省时不显示该分组。 */
+  lateApprovals?: LateApprovalsService;
 }>;
 
 export function PaymentRecoveryScreen({
   service,
   onBack,
+  parkedInstallments,
+  unfinishedReturns,
+  lateApprovals,
 }: PaymentRecoveryScreenProps) {
   usePosThemeVersion();
   const state = useSyncExternalStore(service.subscribe, service.getState, service.getState);
-  const { width } = useWindowDimensions();
+  // 用缩放前的排版尺寸分档：iPad 竖屏 / 小窗口时整套界面按横屏尺寸排版再缩小，分档要跟实际排版一致。
+  const { width } = usePosViewport();
   const compact = width < COMPACT_BREAKPOINT;
   const { i18n } = useTranslation();
   const locale = resolvePaymentRecoveryLocale(i18n.resolvedLanguage ?? i18n.language);
@@ -172,13 +196,35 @@ export function PaymentRecoveryScreen({
               tone="quiet"
             />
           </PosKeyboardAwareScrollView>
+          {lateApprovals ? (
+            <LateApprovalsPanel disabled={busy} locale={locale} service={lateApprovals} />
+          ) : null}
           <RefundSettlementPanel
             action={state.action}
             locale={locale}
-            onCheck={() => void service.checkRefundSettlements().catch(() => undefined)}
+            onCheck={() => void service.checkRefundSettlements().catch((error: unknown) => {
+              // 界面只显示本地化错误码；原始异常写中心日志（接口包装已报过的同一异常不重复记）。
+              reportRecoveryError({ action: "check-refund-settlements", errorCode: service.getState().errorCode, error });
+            })}
             onResolve={(attemptId, note) => service.acknowledgeRefundSettlementFailure({ attemptId, note })}
             settlements={state.refundSettlements}
           />
+          {parkedInstallments ? (
+            <ParkedInstallmentsPanel
+              disabled={busy}
+              locale={locale}
+              onRecovered={parkedInstallments.onRecovered}
+              service={parkedInstallments.service}
+            />
+          ) : null}
+          {unfinishedReturns ? (
+            <UnfinishedReturnsPanel
+              disabled={busy}
+              locale={locale}
+              onOpen={unfinishedReturns.onOpen}
+              service={unfinishedReturns.service}
+            />
+          ) : null}
           <Text style={styles.sectionLabel}>{t("list.title")}</Text>
           <ScrollView
             contentContainerStyle={styles.recordList}
@@ -224,7 +270,16 @@ export function PaymentRecoveryScreen({
                 setManualRecord(selected);
                 setManualVisible(true);
               }}
-              onRecover={() => void service.recoverOriginalPayment(selected.id).catch(() => undefined)}
+              onRecover={() => void service.recoverOriginalPayment(selected.id).catch((error: unknown) => {
+                // 原单恢复失败会卡住这笔付款：原始异常写中心日志。
+                reportRecoveryError({
+                  action: "recover-original-payment",
+                  errorCode: service.getState().errorCode,
+                  error,
+                  level: "Error",
+                  context: { recordId: selected.id },
+                });
+              })}
               record={selected}
             />
           ) : null}
@@ -334,6 +389,12 @@ function RecoveryDetails({
         </View>
       </View>
 
+      {/* 手动刷卡：顾客可能已在独立刷卡机上被扣款但本机没有订单，强提示先核对刷卡机小票。 */}
+      {record.manualCard ? (
+        <Text accessibilityRole="alert" style={styles.mismatchWarning} testID="payment-recovery-manual-card-notice">
+          {t("manualCard.notice")}
+        </Text>
+      ) : null}
       {record.terminalAmountMismatchCents ? (
         <Text accessibilityRole="alert" style={styles.mismatchWarning} testID="payment-recovery-mismatch-warning">
           {t("mismatch.warning", {
@@ -396,20 +457,22 @@ function RecoveryActions({
   const t = (key: PaymentRecoveryCopyKey) => paymentRecoveryText(locale, key);
   const resolved = isResolved(record.status);
   const canResume = record.status === "manual-unpaid" || record.status === "payment-failed";
+  // 手动刷卡没有支付方可查：主按钮是「补记原已确认的刷卡付款」（本地重放），且不开放人工核实入口。
+  const manualCard = record.manualCard === true;
   return (
     <View style={[styles.detailsActions, compact && styles.detailsActionsCompact]}>
       <PosButton
         disabled={action !== "idle"}
         fill={!compact}
         icon="credit-card-refresh-outline"
-        label={action === "recovering" ? t("action.recovering") : canResume ? t("action.resume") : t("action.recover")}
+        label={action === "recovering" ? t("action.recovering") : manualCard ? t("action.recordManualCard") : canResume ? t("action.resume") : t("action.recover")}
         numberOfLines={2}
         onPress={onRecover}
         size="large"
         testID="payment-recovery-recover-original"
         tone="primary"
       />
-      {!resolved && record.status !== "charged-order-incomplete" && record.status !== "review-required" && <PosButton
+      {!resolved && !manualCard && record.status !== "charged-order-incomplete" && record.status !== "review-required" && <PosButton
         disabled={action !== "idle"}
         icon="account-check-outline"
         label={t("action.manual")}
@@ -510,7 +573,9 @@ function ManualVerificationModal({
                 return (
                   <FindingOption
                     key={finding}
+                    dimmed={draft.finding !== null && draft.finding !== finding}
                     disabled={blockedPaid}
+                    finding={finding}
                     label={reversal ? t("manual.finding.unpaidMismatch") : t(`manual.finding.${finding}`)}
                     hint={
                       blockedPaid
@@ -616,7 +681,10 @@ function ManualVerificationModal({
                 fill
                 label={submitting ? t("action.submitting") : t(submitKey)}
                 numberOfLines={2}
-                onPress={() => void onSubmit(draft, record).catch(() => undefined)}
+                onPress={() => void onSubmit(draft, record).catch((error: unknown) => {
+                  // 人工核实提交失败（含主管取消 / 授权失败）：原始异常写中心日志。
+                  reportRecoveryError({ action: "submit-manual-verification", error, context: { recordId: record.id } });
+                })}
                 size="large"
                 testID="payment-recovery-manual-submit"
                 tone="primary"
@@ -629,8 +697,20 @@ function ManualVerificationModal({
   );
 }
 
-function FindingOption({ disabled = false, hint, label, onPress, selected, testID }: Readonly<{
+const FINDING_ICON: Record<ManualPaymentFinding, PosIconName> = {
+  paid: "check-circle-outline",
+  unpaid: "close-circle-outline",
+  uncertain: "clock-outline",
+};
+
+/**
+ * 核实结果按钮：已扣款 = 实心绿、未扣款 = 实心红；仍无法确认是次要选项，只描边且窄一些。
+ * 选了其中一个后，另一个结论退成浅底（dimmed），保留颜色但不再实心，一眼能看出选的是哪个。
+ */
+function FindingOption({ dimmed, disabled = false, finding, hint, label, onPress, selected, testID }: Readonly<{
+  dimmed: boolean;
   disabled?: boolean;
+  finding: ManualPaymentFinding;
   hint: string;
   label: string;
   onPress(): void;
@@ -638,21 +718,40 @@ function FindingOption({ disabled = false, hint, label, onPress, selected, testI
   testID: string;
 }>) {
   usePosThemeVersion();
+  const uncertain = finding === "uncertain";
+  const toneColor = finding === "paid" ? posColors.green : posColors.red;
+  // 实心底上的字用 surface 而不是白色：深色主题的绿 / 红是浅色，白字会看不清。
+  const titleColor = disabled
+    ? posColors.disabledInk
+    : uncertain ? posColors.ink : dimmed ? toneColor : posColors.surface;
+  const hintColor = disabled
+    ? posColors.disabledInk
+    : uncertain ? posColors.mutedInk : dimmed ? posColors.ink : posColors.surface;
   return (
     <PosPressable
       accessibilityRole="radio"
       accessibilityState={{ selected, disabled }}
       disabled={disabled}
       onPress={onPress}
-      style={[styles.findingOption, selected && styles.findingOptionSelected, disabled && styles.findingOptionDisabled]}
+      style={[
+        styles.findingOption,
+        uncertain && styles.findingUncertain,
+        uncertain && selected && styles.findingUncertainSelected,
+        finding === "paid" && (dimmed ? styles.findingPaidDimmed : styles.findingPaid),
+        finding === "unpaid" && (dimmed ? styles.findingUnpaidDimmed : styles.findingUnpaid),
+        disabled && styles.findingOptionDisabled,
+      ]}
       testID={testID}
     >
-      <View style={[styles.radio, selected && styles.radioSelected]}>
-        {selected ? <View style={styles.radioDot} /> : null}
-      </View>
+      <MaterialCommunityIcons
+        accessible={false}
+        color={titleColor}
+        name={selected ? "check-circle" : FINDING_ICON[finding]}
+        size={uncertain ? 24 : 34}
+      />
       <View style={styles.findingCopy}>
-        <Text style={[styles.findingLabel, disabled && styles.disabledText]}>{label}</Text>
-        <Text style={[styles.findingHint, disabled && styles.disabledText]}>{hint}</Text>
+        <Text style={[styles.findingLabel, uncertain && styles.findingLabelUncertain, { color: titleColor }]}>{label}</Text>
+        <Text style={[styles.findingHint, { color: hintColor }]}>{hint}</Text>
       </View>
     </PosPressable>
   );
@@ -842,7 +941,14 @@ function RefundSettlementPanel({
                     onPress={() => {
                       void onResolve(item.attemptId, note.trim())
                         .then(() => setNotes((current) => ({ ...current, [item.attemptId]: "" })))
-                        .catch(() => undefined);
+                        .catch((error: unknown) => {
+                          // 结算失败结案提交失败：原始异常写中心日志。
+                          reportRecoveryError({
+                            action: "acknowledge-refund-settlement-failure",
+                            error,
+                            context: { attemptId: item.attemptId },
+                          });
+                        });
                     }}
                     size="medium"
                     testID={`payment-recovery-refund-resolve-${item.attemptId}`}
@@ -865,14 +971,13 @@ function statusHintKey(status: PaymentRecoveryStatus): PaymentRecoveryCopyKey {
   return `statusHint.${status}`;
 }
 
-function isResolved(status: PaymentRecoveryStatus): boolean {
-  return status === "manual-paid" || status === "manual-unpaid" || status === "provider-recovered";
-}
+// 归类规则与销售页「恢复中心」角标共用，见 recovery-pending-status.ts。
+const isResolved = isResolvedPaymentRecoveryStatus;
 
 function recordMatchesFilter(record: PaymentRecoveryRecord, filter: PaymentRecoveryFilter): boolean {
   if (filter === "failed") return record.status === "payment-failed";
   if (filter === "resolved") return isResolved(record.status);
-  return !isResolved(record.status) && record.status !== "payment-failed";
+  return isPendingPaymentRecoveryStatus(record.status);
 }
 
 function recordMatchesKeyword(record: PaymentRecoveryRecord, keyword: string): boolean {
@@ -1019,17 +1124,20 @@ const styles = createPosStyles((colors) => ({
   modalSubtitle: { color: colors.mutedInk, fontSize: 14, lineHeight: 20, marginTop: 4 },
   modalOrder: { backgroundColor: colors.surfaceAlt, borderRadius: posRadius.medium, color: colors.ink, fontSize: 16, fontWeight: "800", marginTop: 12, overflow: "hidden", padding: 12 },
   formLabel: { color: colors.ink, fontSize: 15, fontWeight: "800", marginBottom: 8, marginTop: 16 },
+  // 三项排一行，两个结论更宽；不给「仍无法确认」另起一行，免得弹窗变高把提交按钮挤出屏幕。
   findingGrid: { flexDirection: "row", gap: 10 },
-  findingOption: { alignItems: "flex-start", backgroundColor: colors.surface, borderColor: colors.borderStrong, borderRadius: posRadius.large, borderWidth: 1.5, flex: 1, flexDirection: "row", gap: 10, minHeight: 104, padding: 14 },
-  findingOptionSelected: { backgroundColor: colors.selectedSurface, borderColor: colors.accent, borderWidth: 2 },
+  findingOption: { alignItems: "center", borderColor: colors.borderStrong, borderRadius: posRadius.large, borderWidth: 2, flex: 5, flexDirection: "row", gap: 12, minHeight: 104, padding: 14 },
+  findingPaid: { backgroundColor: colors.green, borderColor: colors.green },
+  findingPaidDimmed: { backgroundColor: colors.greenSoft, borderColor: colors.greenBorder },
+  findingUnpaid: { backgroundColor: colors.red, borderColor: colors.red },
+  findingUnpaidDimmed: { backgroundColor: colors.redSoft, borderColor: colors.redBorder },
+  findingUncertain: { backgroundColor: colors.surface, flex: 4, gap: 10 },
+  findingUncertainSelected: { backgroundColor: colors.selectedSurface, borderColor: colors.accent },
   findingOptionDisabled: { backgroundColor: colors.disabledSurface, borderColor: colors.disabledBorder },
-  disabledText: { color: colors.disabledInk },
-  radio: { alignItems: "center", borderColor: colors.mutedInk, borderRadius: 12, borderWidth: 2, height: 24, justifyContent: "center", marginTop: 1, width: 24 },
-  radioSelected: { borderColor: colors.accent },
-  radioDot: { backgroundColor: colors.accent, borderRadius: 6, height: 12, width: 12 },
   findingCopy: { flex: 1, minWidth: 0 },
-  findingLabel: { color: colors.ink, fontSize: 17, fontWeight: "900" },
-  findingHint: { color: colors.mutedInk, fontSize: 13, lineHeight: 18, marginTop: 4 },
+  findingLabel: { fontSize: 21, fontWeight: "900" },
+  findingLabelUncertain: { fontSize: 17 },
+  findingHint: { fontSize: 13, lineHeight: 18, marginTop: 4 },
   formField: { marginTop: 2 },
   textInput: { backgroundColor: colors.surface, borderColor: colors.borderStrong, borderRadius: posRadius.medium, borderWidth: 1.5, color: colors.ink, fontSize: 16, minHeight: posTouch.medium, paddingHorizontal: 14, paddingVertical: 10 },
   amountInput: { fontSize: 22, fontVariant: ["tabular-nums"], fontWeight: "800", minHeight: posTouch.button },

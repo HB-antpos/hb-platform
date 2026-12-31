@@ -286,8 +286,127 @@ public sealed class FaceStaffService(
         return rows.Select(r => ToDto(r, names.GetValueOrDefault(r.UserGuid), withdrawnConsents.Contains(r.ConsentId))).ToList();
     }
 
-    public async Task<FaceEnrollmentDto> CreateEnrollmentAsync(
-        FaceEnrollmentCreateRequest request, IReadOnlyList<FaceMatchUpload> photos, FaceMatchActor actor, CancellationToken cancellationToken = default)
+    public Task<FaceEnrollmentDto> CreateEnrollmentAsync(
+        FaceEnrollmentCreateRequest request, IReadOnlyList<FaceMatchUpload> photos, FaceMatchActor actor, CancellationToken cancellationToken = default) =>
+        CreateAsync(request, photos, FaceMatchRules.MinEnrollmentPhotos, "ok", actor, cancellationToken);
+
+    /// <summary>
+    /// 抓拍详情「设为员工」：该员工没有有效登记时用这一张抓拍人脸建登记（仍须有效同意记录；抓拍来源最少 1 张）；
+    /// 已有有效登记时把这张脸追加进去（总数仍不超过 5 张，沿用原登记的同意）。图片由调用方在服务端从抓拍读出。
+    /// </summary>
+    public async Task<FaceEnrollmentDto> EnrollFromCaptureAsync(
+        FaceCaptureEnrollmentRequest request, FaceMatchUpload face, FaceMatchActor actor, CancellationToken cancellationToken = default)
+    {
+        var userGuid = request.UserGuid?.Trim();
+        if (string.IsNullOrEmpty(userGuid) || userGuid.Length > 50)
+        {
+            throw FaceMatchErrors.Invalid("userGuid", "请选择员工。");
+        }
+
+        var existing = await _db.Queryable<FaceEnrollment>()
+            .FirstAsync(e => e.UserGuid == userGuid && e.Status == FaceEnrollmentStatus.Active, cancellationToken);
+        return existing == null
+            ? await CreateAsync(
+                new FaceEnrollmentCreateRequest { UserGuid = userGuid, ConsentId = request.ConsentId },
+                [face], 1, "ok;capture", actor, cancellationToken)
+            : await AppendFaceAsync(existing, face, actor, cancellationToken);
+    }
+
+    private async Task<FaceEnrollmentDto> AppendFaceAsync(
+        FaceEnrollment enrollment, FaceMatchUpload face, FaceMatchActor actor, CancellationToken cancellationToken)
+    {
+        var settings = settingsProvider.Resolved;
+        if (!settings.Enabled || !library.IsAvailable)
+        {
+            throw FaceMatchErrors.Disabled(settings.DisabledReason);
+        }
+
+        if (!objectStore.IsConfigured)
+        {
+            throw FaceMatchErrors.StoreNotConfigured();
+        }
+
+        if (face.Bytes.Length == 0 || face.Bytes.Length > FaceMatchRules.MaxImageBytes)
+        {
+            throw FaceMatchErrors.Invalid("photos", "登记照为空或单张超过 5MB。");
+        }
+
+        var detected = FaceMatchRules.DetectImage(face.Bytes)
+            ?? throw FaceMatchErrors.Invalid("photos", "登记照只支持 JPG 或 PNG。");
+        var user = await _db.Queryable<User>().FirstAsync(u => u.UserGUID == enrollment.UserGuid && u.IsActive && !u.IsDeleted, cancellationToken)
+            ?? throw FaceMatchErrors.NotFound("员工");
+        var consent = await RequireConsentAsync(enrollment.ConsentId, cancellationToken);
+        if (consent.WithdrawnAtUtc != null)
+        {
+            throw new FaceMatchException(409, "FACE_MATCH_CONSENT_WITHDRAWN", "该同意记录已撤回，现有登记正在删除，不能再追加照片。");
+        }
+
+        var keys = FaceMatchRules.ParseKeys(enrollment.PhotoObjectKeysJson);
+        if (keys.Count >= FaceMatchRules.MaxEnrollmentPhotos)
+        {
+            throw new FaceMatchException(
+                409, "FACE_MATCH_ENROLLMENT_FULL", $"该员工的登记照已有 {FaceMatchRules.MaxEnrollmentPhotos} 张，不能再追加。");
+        }
+
+        var enrollmentId = enrollment.EnrollmentId;
+        var key = FaceMatchObjectKeys.Enrollment(enrollmentId, keys.Count, detected.Extension);
+        var oldJson = enrollment.PhotoObjectKeysJson;
+        var newJson = FaceMatchRules.SerializeKeys([.. keys, key]);
+
+        // 先用旧值做条件更新把这个序号占住：并发的另一次追加在上传前就失败，不会写同一个对象键。
+        var claimed = await _db.Updateable<FaceEnrollment>()
+            .SetColumns(e => new FaceEnrollment { PhotoObjectKeysJson = newJson })
+            .Where(e => e.EnrollmentId == enrollmentId && e.Status == FaceEnrollmentStatus.Active && e.PhotoObjectKeysJson == oldJson)
+            .ExecuteCommandAsync(cancellationToken);
+        if (claimed == 0)
+        {
+            throw EnrollmentChanged();
+        }
+
+        try
+        {
+            await PutAsync(key, face.Bytes, detected.ContentType, cancellationToken);
+            var created = await library.CreateFacesAsync(enrollment.TencentPersonId, [face.Bytes], cancellationToken);
+            if (created.Count < 1)
+            {
+                throw new FaceLibraryException(FaceLibraryFailureKind.InvalidImage, "PartialFaces", "这张抓拍照没有通过腾讯云的人脸检测。");
+            }
+        }
+        catch (Exception ex)
+        {
+            // 回滚尽力而为：让出占位、删掉可能已上传的照片；回滚不受调用方取消影响。
+            await _db.Updateable<FaceEnrollment>()
+                .SetColumns(e => new FaceEnrollment { PhotoObjectKeysJson = oldJson })
+                .Where(e => e.EnrollmentId == enrollmentId && e.PhotoObjectKeysJson == newJson)
+                .ExecuteCommandAsync(CancellationToken.None);
+            await TryDeleteObjectsAsync([key], CancellationToken.None);
+            if (ex is FaceLibraryException libraryError)
+            {
+                throw FaceMatchErrors.FromLibrary(libraryError);
+            }
+
+            throw;
+        }
+
+        // 追加期间登记被撤回：撤回流程可能已经清完照片，这张刚传的要自己删掉。
+        if (!await _db.Queryable<FaceEnrollment>().AnyAsync(
+                e => e.EnrollmentId == enrollmentId && e.Status == FaceEnrollmentStatus.Active, cancellationToken))
+        {
+            await TryDeleteObjectsAsync([key], CancellationToken.None);
+            throw EnrollmentChanged();
+        }
+
+        enrollment.PhotoObjectKeysJson = newJson;
+        await audit.WriteAsync(actor, FaceMatchAuditActions.EnrollmentCreate, null, enrollmentId, "face-added;capture", cancellationToken);
+        return ToDto(enrollment, FaceMatchErrors.DisplayName(user), consentWithdrawn: false);
+    }
+
+    private static FaceMatchException EnrollmentChanged() =>
+        new(409, "FACE_MATCH_ENROLLMENT_CHANGED", "该员工的登记刚被别人修改，请刷新后重试。");
+
+    private async Task<FaceEnrollmentDto> CreateAsync(
+        FaceEnrollmentCreateRequest request, IReadOnlyList<FaceMatchUpload> photos, int minPhotos, string auditResult,
+        FaceMatchActor actor, CancellationToken cancellationToken)
     {
         var settings = settingsProvider.Resolved;
         if (!settings.Enabled || !library.IsAvailable)
@@ -312,9 +431,9 @@ public sealed class FaceStaffService(
             throw FaceMatchErrors.Invalid("consentId", "请选择有效的同意记录。");
         }
 
-        if (photos.Count is < FaceMatchRules.MinEnrollmentPhotos or > FaceMatchRules.MaxEnrollmentPhotos)
+        if (photos.Count < minPhotos || photos.Count > FaceMatchRules.MaxEnrollmentPhotos)
         {
-            throw FaceMatchErrors.Invalid("photos", $"登记照需要 {FaceMatchRules.MinEnrollmentPhotos}–{FaceMatchRules.MaxEnrollmentPhotos} 张。");
+            throw FaceMatchErrors.Invalid("photos", $"登记照需要 {minPhotos}–{FaceMatchRules.MaxEnrollmentPhotos} 张。");
         }
 
         var detected = new List<DetectedImage>();
@@ -372,8 +491,7 @@ public sealed class FaceStaffService(
             await library.CreatePersonAsync(FaceMatchRules.StaffGroupId, personId, enrollmentId, photos[0].Bytes, cancellationToken);
             personCreated = true;
             var rest = photos.Skip(1).Select(p => p.Bytes).ToList();
-            var created = await library.CreateFacesAsync(personId, rest, cancellationToken);
-            if (created.Count < rest.Count)
+            if (rest.Count > 0 && (await library.CreateFacesAsync(personId, rest, cancellationToken)).Count < rest.Count)
             {
                 throw new FaceLibraryException(
                     FaceLibraryFailureKind.InvalidImage, "PartialFaces", "部分登记照没有通过腾讯云的人脸检测。");
@@ -400,7 +518,7 @@ public sealed class FaceStaffService(
                 throw new FaceMatchException(409, "FACE_MATCH_ENROLLMENT_EXISTS", "该员工已有有效登记，请先撤回后再重新登记。");
             }
 
-            await audit.WriteAsync(actor, FaceMatchAuditActions.EnrollmentCreate, null, enrollmentId, "ok", cancellationToken);
+            await audit.WriteAsync(actor, FaceMatchAuditActions.EnrollmentCreate, null, enrollmentId, auditResult, cancellationToken);
             return ToDto(entity, FaceMatchErrors.DisplayName(user), consentWithdrawn: false);
         }
         catch (FaceLibraryException ex)

@@ -27,41 +27,55 @@ import {
   looksLikePackCode,
 } from "../packing-logic";
 import { usePackPreferences } from "../pack-preferences";
-import { cartonRoute, palletRoute, printCartonLabel } from "../pack-print";
+import { printCartonLabel } from "../pack-print";
+import { usePackRoutes, usePackSide } from "../use-pack-side";
 import { DESTINATION_TYPE, type PackCartonDetail } from "../types";
+import { CopyCartonSheet } from "../components/CopyCartonSheet";
 import { CodeEntrySheet } from "../components/EntrySheets";
 import { LocationPickerSheet } from "../components/LocationPickerSheet";
+import { CartonItemsCard } from "../components/ProductViews";
 import { destinationText } from "../components/destination-text";
 import { Chevron, KeyValueRow, PACK_COLORS, SectionTitle, UnitRow, packStyles } from "../components/pack-ui";
 
 /**
- * 封箱完成：继续装下一箱（沿用去向）、发出（去向是其他分店 / 总仓）、放到存放位置（本店存放）、放上托盘、补打标签、
- * 重新开箱（仅店长 / 仓库经理：店员接口 403 时给出提示）。发出后这只箱只读，等对方扫码签收。
+ * 已封箱：箱里有什么（图、货号、条码、件数）、继续装下一箱（沿用去向）、发出（去向是其他分店 / 总仓）、
+ * 放到存放位置（本店存放）、放上托盘；底部固定复制箱、补打标签、重新开箱。
+ * 商品列表谁都能看；重新开箱只给有权限的人显示。发出后这只箱只读，等对方扫码签收。
  */
 export function CartonSealedView({
   carton,
   focused,
   notice,
   isManager,
+  canReopen,
   onApply,
   onReload,
   onEditDestination,
+  onEditRemark,
   onMessage,
 }: {
   carton: PackCartonDetail;
   focused: boolean;
   /** 刚封箱时的打印结果提示；从列表进入已封的箱时为空。 */
   notice: string | null;
+  /** 能不能新增存放位置（店长）。 */
   isManager: boolean;
+  /** 在这只箱所属的地点能不能重新开箱；没有权限就不显示按钮。 */
+  canReopen: boolean;
   onApply: (carton: PackCartonDetail) => void;
   onReload: () => void;
   onEditDestination: () => void;
+  onEditRemark: () => void;
   onMessage: (message: string) => void;
 }) {
   const { t, language } = useAppTranslation("packing");
   const router = useRouter();
+  // 跳转留在当前入口（仓库打包 / 分店打包）的路由栈里。
+  const routes = usePackRoutes();
+  // 复制箱是给分店「同一款货连着装很多箱」用的；总仓的箱跟着订货单走，不提供。
+  const canCopy = usePackSide() === "store";
   const smallLabel = usePackPreferences((state) => state.smallLabel);
-  const [sheet, setSheet] = useState<"pallet" | "location" | null>(null);
+  const [sheet, setSheet] = useState<"pallet" | "location" | "copy" | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [sheetError, setSheetError] = useState("");
   const onPallet = Boolean(carton.palletGuid);
@@ -139,7 +153,7 @@ export function CartonSealedView({
         await addCartonToPallet(pallet.palletGuid, carton.cartonNo);
         setSheet(null);
         onReload();
-        router.push(palletRoute(pallet.palletGuid));
+        router.push(routes.pallet(pallet.palletGuid));
       } catch (error) {
         setSheetError(packingErrorMessage(error, t, language));
       }
@@ -166,7 +180,7 @@ export function CartonSealedView({
           ...destinationRequestOf(carton.destination),
           orderGuid: carton.orderGuid,
         });
-        router.replace(cartonRoute(next.cartonGuid));
+        router.replace(routes.carton(next.cartonGuid));
       } catch (error) {
         onMessage(packingErrorMessage(error, t, language));
       }
@@ -215,11 +229,11 @@ export function CartonSealedView({
             try {
               onApply(await reopenCarton(carton.cartonGuid));
             } catch (error) {
-              // 403：只有店长 / 仓库经理 / 管理员可以重新开箱。
+              // 403：打开页面以后权限被收回了；按钮本来只对有权限的人显示。
               const info = readPackingError(error);
               onMessage(
                 info.status === 403 || info.code === "PACKING_NOT_ALLOWED"
-                  ? t("sealed.reopenManagerOnly")
+                  ? t("sealed.reopenDenied")
                   : packingErrorMessage(error, t, language),
               );
             }
@@ -242,7 +256,7 @@ export function CartonSealedView({
         const resolved = await resolvePackCode(code);
         if (resolved.kind === "carton") {
           playScanFeedbackSound("found");
-          if (resolved.guid !== carton.cartonGuid) router.push(cartonRoute(resolved.guid));
+          if (resolved.guid !== carton.cartonGuid) router.push(routes.carton(resolved.guid));
           return;
         }
         if (onPallet) {
@@ -256,9 +270,14 @@ export function CartonSealedView({
         onMessage(packingErrorMessage(error, t, language));
       }
     },
-    [carton.cartonGuid, language, onMessage, onPallet, putOnPallet, router, t],
+    [carton.cartonGuid, language, onMessage, onPallet, putOnPallet, router, routes, t],
   );
-  const hid = useHidBarcodeScanner({ enabled: focused && sheet === null && !busy, onScan: handleScan });
+  const hid = useHidBarcodeScanner({
+    enabled: focused && sheet === null,
+    // 请求在途只暂停交付、不拆原生按键监听：拆掉后连扫的下一枪会丢前几位，残码被当成新条码。
+    paused: Boolean(busy),
+    onScan: handleScan,
+  });
 
   const sealedAt = formatLocalTime(carton.sealedAtUtc);
   const where = onPallet
@@ -280,6 +299,13 @@ export function CartonSealedView({
           </Text>
         </View>
 
+        {carton.items.length > 0 ? (
+          <>
+            <SectionTitle title={t("sealed.items")} />
+            <CartonItemsCard items={carton.items} />
+          </>
+        ) : null}
+
         <View style={packStyles.cardList}>
           <KeyValueRow first label={t("fields.destination")} value={target} onPress={onPallet ? undefined : onEditDestination} />
           <KeyValueRow
@@ -287,12 +313,19 @@ export function CartonSealedView({
             value={where}
             onPress={
               onPallet && carton.palletGuid
-                ? () => router.push(palletRoute(carton.palletGuid as string))
+                ? () => router.push(routes.pallet(carton.palletGuid as string))
                 : () => {
                     setSheetError("");
                     setSheet("location");
                   }
             }
+          />
+          <KeyValueRow
+            multiline
+            label={t("remark.label")}
+            value={carton.remark}
+            placeholder={t("remark.add")}
+            onPress={onEditRemark}
           />
           {carton.orderNo ? <KeyValueRow label={t("fields.order")} value={carton.orderNo} /> : null}
           <KeyValueRow label={t("fields.sealedBy")} value={[carton.sealedByName, sealedAt].filter(Boolean).join(" · ") || "—"} />
@@ -320,7 +353,7 @@ export function CartonSealedView({
               title={t("sealed.openPallet")}
               subtitle={t("sealed.openPalletHint", { palletNo: carton.palletNo ?? "" })}
               right={<Chevron />}
-              onPress={() => router.push(palletRoute(carton.palletGuid as string))}
+              onPress={() => router.push(routes.pallet(carton.palletGuid as string))}
             />
           ) : (
             <>
@@ -373,34 +406,33 @@ export function CartonSealedView({
             </>
           )}
         </View>
+      </ScrollView>
 
-        <View style={[packStyles.buttons, styles.bottomButtons]}>
-          <Button
-            mode="outlined"
+      {/* 固定在底部：箱内商品展开后页面变长，常用的三个操作仍然随手点得到。 */}
+      <View style={packStyles.bar}>
+        {canReopen && onPallet ? <Text style={[packStyles.muted, styles.reopenHint]}>{t("sealed.reopenOnPalletHint")}</Text> : null}
+        <View style={packStyles.buttons}>
+          {canCopy ? (
+            <BarButton icon="content-copy" label={t("sealed.barCopy")} disabled={Boolean(busy)} onPress={() => setSheet("copy")} />
+          ) : null}
+          <BarButton
             icon="printer"
+            label={t("sealed.barReprint")}
             loading={busy === "print"}
             disabled={Boolean(busy)}
             onPress={() => void reprint()}
-            style={[packStyles.button, packStyles.flex]}
-            contentStyle={packStyles.buttonContent}
-          >
-            {t("sealed.reprint")}
-          </Button>
-          <Button
-            mode="outlined"
-            icon="lock-open-variant-outline"
-            loading={busy === "reopen"}
-            disabled={Boolean(busy) || onPallet}
-            onPress={reopen}
-            style={[packStyles.button, packStyles.flex]}
-            contentStyle={packStyles.buttonContent}
-          >
-            {t("sealed.reopen")}
-          </Button>
+          />
+          {canReopen ? (
+            <BarButton
+              icon="lock-open-variant-outline"
+              label={t("sealed.barReopen")}
+              loading={busy === "reopen"}
+              disabled={Boolean(busy) || onPallet}
+              onPress={reopen}
+            />
+          ) : null}
         </View>
-        {onPallet ? <Text style={[packStyles.muted, styles.reopenHint]}>{t("sealed.reopenOnPalletHint")}</Text> : null}
-        {!isManager ? <Text style={[packStyles.muted, styles.reopenHint]}>{t("sealed.reopenManagerNote")}</Text> : null}
-      </ScrollView>
+      </View>
 
       <CodeEntrySheet
         visible={sheet === "pallet"}
@@ -462,10 +494,50 @@ export function CartonSealedView({
         onDismiss={() => setSheet(null)}
         onSelect={(code) => void submitLocation(code)}
       />
+      <CopyCartonSheet
+        visible={sheet === "copy"}
+        carton={carton}
+        onDismiss={() => setSheet(null)}
+        onOpenCarton={(guid) => {
+          setSheet(null);
+          router.push(routes.carton(guid));
+        }}
+      />
       {hid.textInputProps ? (
         <TextInput {...hid.textInputProps} style={packStyles.hiddenInput} accessible={false} importantForAccessibility="no-hide-descendants" />
       ) : null}
     </>
+  );
+}
+
+/** 底栏按钮：一行最多三个，收窄图标和文字的边距，320 宽也放得下。 */
+function BarButton({
+  icon,
+  label,
+  loading = false,
+  disabled,
+  onPress,
+}: {
+  icon: string;
+  label: string;
+  loading?: boolean;
+  disabled: boolean;
+  onPress: () => void;
+}) {
+  return (
+    <Button
+      compact
+      mode="outlined"
+      icon={icon}
+      loading={loading}
+      disabled={disabled}
+      onPress={onPress}
+      style={[packStyles.button, packStyles.flex]}
+      labelStyle={styles.barLabel}
+      contentStyle={packStyles.buttonContent}
+    >
+      {label}
+    </Button>
   );
 }
 
@@ -474,6 +546,6 @@ const styles = StyleSheet.create({
   check: { width: 56, height: 56, borderRadius: 28, backgroundColor: PACK_COLORS.successBg, alignItems: "center", justifyContent: "center" },
   cartonNo: { fontFamily: "monospace", fontSize: 20, lineHeight: 28, fontWeight: "700", color: PACK_COLORS.ink, marginTop: 8 },
   heroSub: { fontSize: 13, lineHeight: 18, color: PACK_COLORS.textSecondary, textAlign: "center" },
-  bottomButtons: { marginTop: "auto", paddingTop: 8 },
+  barLabel: { marginHorizontal: 8, fontSize: 14 },
   reopenHint: { textAlign: "center" },
 });

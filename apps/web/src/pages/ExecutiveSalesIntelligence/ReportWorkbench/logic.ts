@@ -40,18 +40,17 @@ export function quickDateSelection(quick: Exclude<QuickRange, 'custom'>, today =
     compareMode: quick.endsWith('Month') ? 'ByDate' : 'ByWeek' }
 }
 
+// 按周同比固定往前推 52 周整：星期几不变，也是离去年同一天最近的同星期几。
+// 不能按 ISO 周号去找去年：有第 53 周的年份（如 2026 年）从第 53 周起一整年都会多退一周。
+// 与员工 App（reports/periods.ts）、后端 MobileProductReportRange 同一规则，要一起改。
+const LAST_YEAR_OFFSET_DAYS = 364
+
 export function reportPeriod(selection: DateSelection): ReportPeriod {
   const { startDate, endDate, compareMode } = selection
   const result: ReportPeriod = { startDate, endDate, compareMode }
   if (!selection.compare) return result
   const start = dayjs(startDate)
-  let compareStart = start.subtract(1, 'year')
-  if (compareMode === 'ByWeek') {
-    // 对齐移动端：ISO 周年而非日历年；第 53 周回落到上一 ISO 年最后一周。
-    const year = start.isoWeekYear() - 1
-    const week = Math.min(start.isoWeek(), dayjs(`${year}-12-28`).isoWeek())
-    compareStart = dayjs(`${year}-01-04`).startOf('isoWeek').add((week - 1) * 7 + start.isoWeekday() - 1, 'day')
-  }
+  const compareStart = compareMode === 'ByWeek' ? start.subtract(LAST_YEAR_OFFSET_DAYS, 'day') : start.subtract(1, 'year')
   return { ...result, compareStartDate: compareStart.format('YYYY-MM-DD'),
     compareEndDate: compareStart.add(dayjs(endDate).diff(start, 'day'), 'day').format('YYYY-MM-DD') }
 }

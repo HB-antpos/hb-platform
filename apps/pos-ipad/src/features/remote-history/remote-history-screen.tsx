@@ -1,5 +1,10 @@
 import { MaterialCommunityIcons } from "@expo/vector-icons";
-import { useEffect, useState, useSyncExternalStore } from "react";
+import {
+  useEffect,
+  useState,
+  useSyncExternalStore,
+  type ReactNode,
+} from "react";
 import { useTranslation } from "react-i18next";
 import {
   ActivityIndicator,
@@ -40,6 +45,12 @@ import {
 } from "@/ui/controls/pos-keyboard-aware-scroll-view";
 import { PosPill } from "@/ui/controls/pos-pill";
 import { PosPressable } from "@/ui/controls/pos-pressable";
+import {
+  applyManualKeyboardKey,
+  PosManualKeyboardDock,
+  PosManualKeyboardToggle,
+  usePosManualKeyboard,
+} from "@/ui/keyboard/pos-manual-keyboard";
 import { PosPageHeader, PosScreenFrame } from "@/ui/shell/pos-screen-frame";
 import {
   createPosStyles,
@@ -54,16 +65,22 @@ export const REMOTE_HISTORY_MIN_TOUCH_TARGET = 44;
 /** 左侧订单列表的固定宽度，与本机历史一致（设计图 420）。 */
 export const REMOTE_HISTORY_LIST_WIDTH = 420;
 
+/** 路由收到 BLE 扫码枪的码后交给页面：id 递增保证同一个码连扫两次也会再次触发筛选。 */
+export type HistoryScannedKeyword = Readonly<{ id: number; value: string }>;
+
 type RemoteHistoryScreenProps = Readonly<{
   presenter: RemoteHistoryPresenter;
   onBack?(): void;
   onRefund?(orderGuid: string): void;
+  /** BLE 扫码枪扫到的小票短码 / 订单号：填入关键字并立即按当前日期范围、设备筛选。 */
+  scannedKeyword?: HistoryScannedKeyword | null;
 }>;
 
 export function RemoteHistoryScreen({
   presenter,
   onBack,
   onRefund,
+  scannedKeyword = null,
 }: RemoteHistoryScreenProps) {
   usePosThemeVersion();
   const state = useSyncExternalStore(
@@ -86,6 +103,28 @@ export function RemoteHistoryScreen({
     state.filters.deviceCode ?? "",
   );
   const [keyword, setKeyword] = useState(state.filters.keyword ?? "");
+  // 安卓平板插着扫码枪时系统不弹软键盘：终端 / 关键字筛选框配一个 App 内键盘。
+  const manualKeyboard = usePosManualKeyboard();
+  const [keyboardField, setKeyboardField] = useState<"device" | "keyword">(
+    "keyword",
+  );
+  const toggleKeyboardFor = (field: "device" | "keyword") => {
+    if (manualKeyboard.visible && keyboardField === field) {
+      manualKeyboard.close();
+      return;
+    }
+    setKeyboardField(field);
+    manualKeyboard.open();
+  };
+  const keyboardToggleFor = (field: "device" | "keyword"): ReactNode =>
+    manualKeyboard.supported ? (
+      <PosManualKeyboardToggle
+        active={manualKeyboard.visible && keyboardField === field}
+        locale={locale}
+        onPress={() => toggleKeyboardFor(field)}
+        testID={`remote-history-${field}-keyboard`}
+      />
+    ) : null;
   const [dateInvalid, setDateInvalid] = useState(false);
 
   useEffect(() => {
@@ -100,6 +139,7 @@ export function RemoteHistoryScreen({
       from: fromDate,
       to: toDate,
     },
+    keywordOverride: string = keyword,
   ) => {
     const range = localDateRange(dates.from, dates.to);
     if (!range) {
@@ -110,10 +150,18 @@ export function RemoteHistoryScreen({
     presenter.setFilters({
       ...range,
       deviceCode: nullableText(deviceCode),
-      keyword: nullableText(keyword),
+      keyword: nullableText(keywordOverride),
     });
     void presenter.refresh();
   };
+
+  // 路由交来的扫码关键字：立刻填入并筛选（只在 id 变化时触发，重渲染不会重复筛选）。
+  useEffect(() => {
+    if (!scannedKeyword) return;
+    setKeyword(scannedKeyword.value);
+    applyFilters(undefined, scannedKeyword.value);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [scannedKeyword?.id]);
   const selectedRow =
     state.rows.find((row) => row.orderGuid === state.selectedOrderGuid) ??
     null;
@@ -121,6 +169,25 @@ export function RemoteHistoryScreen({
   return (
     <PosScreenFrame
       active="remote-history"
+      footer={
+        manualKeyboard.visible ? (
+          <PosManualKeyboardDock
+            locale={locale}
+            onClose={manualKeyboard.close}
+            onEditKey={(key) => {
+              const setter =
+                keyboardField === "device" ? setDeviceCode : setKeyword;
+              setter((current) => applyManualKeyboardKey(current, key));
+            }}
+            onSubmit={() => {
+              manualKeyboard.close();
+              applyFilters();
+            }}
+            submitLabel={t("action.apply")}
+            testID="remote-history-manual-keyboard"
+          />
+        ) : null
+      }
       header={
         <PosPageHeader
           actions={
@@ -203,6 +270,10 @@ export function RemoteHistoryScreen({
         <FilterInput
           disabled={offline}
           icon="tablet"
+          keyboardActive={
+            manualKeyboard.visible && keyboardField === "device"
+          }
+          keyboardToggle={keyboardToggleFor("device")}
           label={t("filters.device")}
           onChangeText={setDeviceCode}
           placeholder={t("filters.devicePlaceholder")}
@@ -213,6 +284,10 @@ export function RemoteHistoryScreen({
           disabled={offline}
           grow
           icon="magnify"
+          keyboardActive={
+            manualKeyboard.visible && keyboardField === "keyword"
+          }
+          keyboardToggle={keyboardToggleFor("keyword")}
           label={t("filters.keyword")}
           onChangeText={setKeyword}
           placeholder={t("filters.keywordPlaceholder")}
@@ -716,6 +791,8 @@ function FilterInput({
   disabled,
   grow = false,
   icon,
+  keyboardActive = false,
+  keyboardToggle = null,
   label,
   onChangeText,
   placeholder,
@@ -725,6 +802,10 @@ function FilterInput({
   disabled: boolean;
   grow?: boolean;
   icon: PosIconName;
+  /** App 内键盘正对着这个框：不再让系统输入法一起弹出。 */
+  keyboardActive?: boolean;
+  /** 输入框右侧的键盘图标键（仅安卓平板传入）。 */
+  keyboardToggle?: ReactNode;
   label: string;
   onChangeText(value: string): void;
   placeholder: string;
@@ -758,10 +839,12 @@ function FilterInput({
           disabled ? posColors.disabledInk : posColors.placeholder
         }
         selectionColor={posColors.accent}
+        showSoftInputOnFocus={!keyboardActive}
         style={[styles.input, disabled && styles.inputDisabled]}
         testID={testID}
         value={value}
       />
+      {disabled ? null : keyboardToggle}
     </View>
   );
 }

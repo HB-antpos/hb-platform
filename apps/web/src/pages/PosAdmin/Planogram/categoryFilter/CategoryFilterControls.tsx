@@ -1,16 +1,20 @@
 import { Spin, TreeSelect } from 'antd'
 import { useMemo, type CSSProperties } from 'react'
 import { useTranslation } from 'react-i18next'
+import { PLANOGRAM_SUPPLY_STATUS_VALUES } from '../../../../types/planogram'
 import SupplierCategoryCascader from '../../ProductManagement/SupplierCategoryCascader'
+import { TAG_TONE_COLORS, tagToneOf } from '../Designer/tagDisplay'
 import { GRADE_FILTER_OPTIONS, gradeColor, gradeNameKey, gradeShortKey } from '../gradeDisplay'
+import { SUPPLY_STATUS_TEXT } from '../supplyStatusDisplay'
 import type { WarehouseTreeNode } from './categoryFilterLogic'
 import type { CategoryFilterApi, FilterLoadStatus } from './useCategoryFilter'
 
 /**
- * 商品范围过滤的三个控件（陈列参数页与设计器商品库共用）：
+ * 商品范围过滤的四个控件（陈列参数页与设计器商品库共用）：
  * - 仓库分类：TreeSelect 多选，选父类等于选了全部子类（服务端展开），可搜索；
  * - 本地供应商分类：供应商 → 分类级联（隐藏供应商 200，含「未归类」，加载失败可重试），复用商品管理页的级联组件；
- * - 商品等级：A 核心 / B 关注 / C 停产 / D 清仓 / 未分级 的多选标签，颜色取自 PRODUCT_GRADE_CONFIG。
+ * - 商品等级：A 核心 / B 关注 / C 停产 / D 清仓 / 未分级 的多选标签，颜色取自 PRODUCT_GRADE_CONFIG；
+ * - 上下架：上架 / 下架 / 断货 的多选标签，下架、断货的圆点与价签底色同色。
  * 分类数据只在用户第一次打开下拉时加载（filter.ensureLoaded），加载失败有提示且不影响列表。
  */
 
@@ -113,28 +117,88 @@ export function SupplierCategorySelect({ filter, variant = 'bar', className, sty
   )
 }
 
-/** 等级多选标签：圆点是等级主色（未分级没有圆点）；md 写完整名「A 核心」，sm（窄栏弹层）只写简称「A」；按钮语义 + aria-pressed，键盘可操作。 */
-export function GradeChips({ filter, size = 'md' }: { filter: CategoryFilterApi; size?: 'md' | 'sm' }) {
-  const { t } = useTranslation()
-  const selected = new Set<string>(filter.state.grades)
+interface ToggleChipOption<T extends string> {
+  value: T
+  text: string
+  /** 圆点颜色；不给就没有圆点。 */
+  dot?: string
+  /** 悬浮说明。 */
+  title?: string
+}
+
+interface ToggleChipsProps<T extends string> {
+  label: string
+  size: 'md' | 'sm'
+  options: readonly ToggleChipOption<T>[]
+  selected: readonly T[]
+  onChange: (next: T[]) => void
+}
+
+/** 一排可多选的标签（等级、上下架共用）：按钮语义 + aria-pressed，键盘可操作。 */
+function ToggleChips<T extends string>({ label, size, options, selected, onChange }: ToggleChipsProps<T>) {
   return (
-    <span className={`planogram-grade-chips is-${size}`} role="group" aria-label={t('planogram.grade.label')}>
-      {GRADE_FILTER_OPTIONS.map((grade) => {
-        const on = selected.has(grade)
-        const next = on ? filter.state.grades.filter((item) => item !== grade) : [...filter.state.grades, grade]
+    <span className={`planogram-grade-chips is-${size}`} role="group" aria-label={label}>
+      {options.map(({ value, text, dot, title }) => {
+        const on = selected.includes(value)
         return (
           <button
-            key={grade}
+            key={value}
             type="button"
             className={`planogram-grade-chip${on ? ' is-on' : ''}`}
             aria-pressed={on}
-            onClick={() => filter.setGrades(next)}
+            title={title}
+            onClick={() => onChange(on ? selected.filter((item) => item !== value) : [...selected, value])}
           >
-            {grade === 'none' ? null : <span className="planogram-grade-dot" style={{ background: gradeColor(grade) }} aria-hidden="true" />}
-            {t(size === 'sm' ? gradeShortKey(grade) : gradeNameKey(grade))}
+            {dot ? <span className="planogram-grade-dot" style={{ background: dot }} aria-hidden="true" /> : null}
+            {text}
           </button>
         )
       })}
     </span>
+  )
+}
+
+interface ChipFilterProps {
+  filter: CategoryFilterApi
+  size?: 'md' | 'sm'
+}
+
+/** 等级多选标签：圆点是等级主色（未分级没有圆点）；md 写完整名「A 核心」，sm（窄栏弹层）只写简称「A」。 */
+export function GradeChips({ filter, size = 'md' }: ChipFilterProps) {
+  const { t } = useTranslation()
+  return (
+    <ToggleChips
+      label={t('planogram.grade.label')}
+      size={size}
+      options={GRADE_FILTER_OPTIONS.map((grade) => ({
+        value: grade,
+        text: t(size === 'sm' ? gradeShortKey(grade) : gradeNameKey(grade)),
+        dot: grade === 'none' ? undefined : gradeColor(grade),
+      }))}
+      selected={filter.state.grades}
+      onChange={filter.setGrades}
+    />
+  )
+}
+
+/** 上下架多选标签：上架 / 下架 / 断货；鼠标停在上面说明各自怎么算。 */
+export function SupplyStatusChips({ filter, size = 'md' }: ChipFilterProps) {
+  const { t } = useTranslation()
+  return (
+    <ToggleChips
+      label={t('planogram.supply.label')}
+      size={size}
+      options={PLANOGRAM_SUPPLY_STATUS_VALUES.map((status) => {
+        const tone = tagToneOf(status)
+        return {
+          value: status,
+          text: t(SUPPLY_STATUS_TEXT[status].label),
+          title: t(SUPPLY_STATUS_TEXT[status].tip),
+          dot: tone ? TAG_TONE_COLORS[tone].fill : undefined,
+        }
+      })}
+      selected={filter.state.supplyStatuses}
+      onChange={filter.setSupplyStatuses}
+    />
   )
 }

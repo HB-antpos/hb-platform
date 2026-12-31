@@ -105,6 +105,8 @@ type ReturnRecoveryActionRow = Readonly<{
   source_kind: unknown;
   total_refund_cents: unknown;
   state: unknown;
+  cashier_id: unknown;
+  cashier_name: unknown;
 }>;
 
 type ReturnRecoveryLineRow = Readonly<{
@@ -246,7 +248,7 @@ implements ReturnExecutionLedgerPort, ReturnRecoveryListPort {
 
   /**
    * 更新前仅核验当前终端的恢复布尔值，包含其他收银员留下的记录；
-   * 不解密或暴露退货材料，真正恢复仍必须经 listRecoverable 的收银员范围。
+   * 不解密或暴露退货材料（真正恢复经 listRecoverable，同样是整台范围）。
    */
   public hasRecoverableForTerminal(
     input: Readonly<Pick<ReturnRecoveryScope, "storeCode" | "deviceCode">>,
@@ -267,6 +269,14 @@ implements ReturnExecutionLedgerPort, ReturnRecoveryListPort {
     });
   }
 
+  /**
+   * 只按「店 + 设备」查询未结（processing / unknown）退货，**不再按收银员过滤**。
+   * 原因：唯一索引 ux_return_actions_terminal_blocking 限定每台机器同时只有一笔未结退货、不分收银员；
+   * 若只对发起人可见，换班后的另一位收银员既看不到它、又会在发起新退货时撞索引（2026-12-02 POS_1042_0047）。
+   * 结果带上原发起人（cashierId / cashierName），页面提示「此退款由 X 发起」；
+   * 恢复 / 结案仍由执行器按 Returns.Confirm 权限把关，退货单仍记在原收银员名下。
+   * cashierId 仅作为输入完整性校验，SQL 刻意不使用。
+   */
   public listRecoverable(
     input: ReturnRecoveryScope,
   ): Promise<readonly DurableReturnRecoveryAction[]> {
@@ -274,13 +284,13 @@ implements ReturnExecutionLedgerPort, ReturnRecoveryListPort {
     return this.connection.withExclusiveTransaction(async (transaction) => {
       const rows = await transaction.getAll<ReturnRecoveryActionRow>(
         `SELECT action_id, return_order_guid, source_kind,
-          total_refund_cents, state
+          total_refund_cents, state, cashier_id, cashier_name
          FROM return_actions
-         WHERE store_code = ? AND device_code = ? AND cashier_id = ?
+         WHERE store_code = ? AND device_code = ?
            AND state IN ('processing', 'unknown')
          ORDER BY created_at_iso, action_id
          LIMIT 2`,
-        [scope.storeCode, scope.deviceCode, scope.cashierId],
+        [scope.storeCode, scope.deviceCode],
       );
       if (rows.length > 1) {
         throw new Error(
@@ -394,6 +404,18 @@ implements ReturnExecutionLedgerPort, ReturnRecoveryListPort {
             totalRefundCents: persistedTotal,
             status,
             lines: Object.freeze(lines),
+            initiator: Object.freeze({
+              cashierId: strictText(
+                row.cashier_id,
+                "recoverable return cashier id",
+                128,
+              ),
+              cashierName: strictText(
+                row.cashier_name,
+                "recoverable return cashier name",
+                256,
+              ),
+            }),
           }),
         );
       }
@@ -2057,6 +2079,9 @@ async function assertPaymentProviderAttemptBinding(
     text(row.operation, "return payment operation") !== "refund" ||
     signature.operation !== "refund" ||
     signature.provider !== provider ||
+    // 签名冻结了原付款容量时，必须就是这条 allocation 的容量：不能把别的原付款的退款绑过来。
+    (signature.capacityId !== null &&
+      signature.capacityId !== nullableText(allocation.capacity_id)) ||
     signature.amountCents !==
       negativeInteger(
         allocation.signed_amount_cents,
@@ -2374,6 +2399,8 @@ function parsePaymentSignature(value: string): Readonly<{
   provider: string;
   operation: "refund";
   amountCents: number;
+  /** 5 元素签名里冻结的原付款容量 ID；4 元素旧格式或真实服务没有容量时为 null。 */
+  capacityId: string | null;
 }> {
   let parsed: unknown;
   try {
@@ -2381,14 +2408,20 @@ function parsePaymentSignature(value: string): Readonly<{
   } catch {
     throw new Error("Return payment request signature is invalid JSON.");
   }
+  // 中文注释：PaymentAttemptService 对 refund 写出 [provider, "refund", 币种, 金额, 容量ID]
+  // （容量缺失时末位为 null）共 5 项；此前这里只认 4 项，生产接线下所有卡 / 券退款在绑定
+  // allocation 时必然被拒。4 项旧格式继续接受（容量不参与核对）。
   if (
     !Array.isArray(parsed) ||
-    parsed.length !== 4 ||
+    (parsed.length !== 4 && parsed.length !== 5) ||
     typeof parsed[0] !== "string" ||
     parsed[1] !== "refund" ||
     parsed[2] !== "AUD" ||
     !Number.isSafeInteger(parsed[3]) ||
-    Number(parsed[3]) >= 0
+    Number(parsed[3]) >= 0 ||
+    (parsed.length === 5 &&
+      parsed[4] !== null &&
+      (typeof parsed[4] !== "string" || parsed[4].trim() === ""))
   ) {
     throw new Error("Return payment request signature is invalid.");
   }
@@ -2396,6 +2429,7 @@ function parsePaymentSignature(value: string): Readonly<{
     provider: parsed[0],
     operation: "refund",
     amountCents: Number(parsed[3]),
+    capacityId: parsed.length === 5 ? (parsed[4] as string | null) : null,
   };
 }
 
@@ -2501,16 +2535,17 @@ function normalizeCompletion(
   const hasCard = plan.allocations.some(
     (allocation) => allocation.method === "card",
   );
-  // 必须与 deriveReturnFulfilmentPolicy 完全一致：含刷卡 → 退货小票（其后追加各张退款券），
-  // 不含刷卡但有退款券（含现金 + 券混合）→ 逐张退款券面，其余只开钱箱。
+  // 必须与 deriveReturnFulfilmentPolicy 完全一致：含现金或刷卡 → 退款小票（其后追加各张退款券），
+  // 纯退款券 → 逐张退款券面；现金另开钱箱。
   const hasVoucher = plan.allocations.some(
     (allocation) => allocation.method === "voucher",
   );
-  const expectedReceiptKind = hasCard
-    ? "refund-receipt"
-    : hasVoucher
-      ? "refund-voucher"
-      : "none";
+  const expectedReceiptKind =
+    hasCard || hasCash
+      ? "refund-receipt"
+      : hasVoucher
+        ? "refund-voucher"
+        : "none";
   if (
     fulfilment.receiptKind !== expectedReceiptKind ||
     fulfilment.drawerRequired !== hasCash

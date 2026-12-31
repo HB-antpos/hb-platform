@@ -2375,6 +2375,56 @@ test("确认期间锁定底层设置与其他确认，取消后才恢复编辑",
   );
 });
 
+test("目录重置确认后立即关闭弹窗并在后台执行，期间不锁设置页，完成后更新目录状态", async () => {
+  const port = new FakeSettingsPort();
+  let releaseReset!: () => void;
+  port.catalogResetGate = new Promise<void>((resolve) => {
+    releaseReset = resolve;
+  });
+  const presenter = createPresenter(port);
+  await presenter.load();
+
+  assert.equal(presenter.requestCatalogReset(), true);
+  const resetting = presenter.confirmDangerousAction();
+  // 弹窗立即关闭、页面不进入 busy：收银员可以离开设置页回收银扫码，导入在后台继续。
+  assert.equal(presenter.getState().confirmation, null);
+  assert.equal(presenter.getState().busy, false);
+  assert.equal(presenter.selectPane("payments"), true);
+  await Promise.resolve();
+  assert.equal(port.dangerousActionCalls, 1);
+
+  // 重置仍在进行时再次确认不会发起第二次重置（返回的是同一个在途任务，这里不等它）。
+  assert.equal(presenter.requestCatalogReset(), true);
+  void presenter.confirmDangerousAction();
+  await Promise.resolve();
+  assert.equal(port.dangerousActionCalls, 1);
+  assert.equal(presenter.getState().confirmation, null);
+  assert.equal(presenter.getState().statusCode, "safety-check-failed");
+
+  releaseReset();
+  await resetting;
+  assert.equal(port.catalogResetCalls, 1);
+  assert.equal(presenter.getState().statusCode, "catalog-reset");
+  assert.equal(presenter.getState().confirmation, null);
+});
+
+test("后台目录重置被本地待处理业务阻断时逐项列出阻断原因", async () => {
+  const port = new FakeSettingsPort();
+  port.pending = safePending({ pendingDurableWriteCount: 2 });
+  const presenter = createPresenter(port);
+  await presenter.load();
+
+  assert.equal(presenter.requestCatalogReset(), true);
+  await presenter.confirmDangerousAction();
+
+  assert.equal(port.catalogResetCalls, 0);
+  assert.equal(presenter.getState().statusCode, "pending-local-data");
+  assert.deepEqual(
+    presenter.getState().pendingWorkBlockers.map((blocker) => blocker.code),
+    ["pending-durable-writes"],
+  );
+});
+
 test("destroy 会 abort 等待中的扫码并让端口释放硬件监听", async () => {
   const port = new FakeSettingsPort();
   port.holdScannerUntilAbort = true;
@@ -2959,6 +3009,8 @@ class FakeSettingsPort implements SettingsControlPort {
   public dangerousActionCalls = 0;
   public catalogDownloadCalls = 0;
   public catalogResetCalls = 0;
+  /** 设置后重置会挂起到它 resolve，用于验证后台执行期间的页面状态。 */
+  public catalogResetGate: Promise<void> | null = null;
   public printerTestCalls = 0;
   public cashDrawerTestCalls = 0;
   public clearSavedPrinterCalls = 0;
@@ -3168,6 +3220,7 @@ class FakeSettingsPort implements SettingsControlPort {
         : { status: "completed" as const, kind: action.kind };
     }
     if (action.kind === "reset-catalog") {
+      if (this.catalogResetGate) await this.catalogResetGate;
       this.catalogResetCalls += 1;
       return {
         status: "completed" as const,

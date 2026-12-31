@@ -5,15 +5,16 @@
     "legalNotice": "重要：Match（比对）、顾客去重、不受欢迎人员名单这三项对真实顾客运行前，必须先有律师确认、隐私影响评估和告示等记录。这些记录现在只是红色警告，不再阻止保存和启用；但法律上仍必须在对真实顾客运行前补齐，本页不能替代法律判断。",
     "noPermission": "当前账号没有可用的人脸比对页签权限",
     "tabs": {
+      "hits": "命中",
       "profiles": "门店档案",
       "staff": "员工同意与登记",
-      "traffic": "客流统计",
       "unwelcome": "不受欢迎人员名单",
       "review": "复核任务",
       "results": "抓拍与比对",
       "stats": "误报统计",
       "audit": "审计",
-      "newBadge": "新"
+      "newBadge": "新",
+      "hitsUnreadTitle": "{{count}} 条未读命中"
     },
     "disabled": {
       "title": "功能未开启",
@@ -62,6 +63,7 @@
       "FACE_MATCH_NSW_NOTICE_TOO_RECENT": "NSW 门店员工的书面通知日期距签署同意不足 14 天，不能登记",
       "FACE_MATCH_ENROLLMENT_EXISTS": "该员工已有有效登记，请先撤回后再重新登记",
       "FACE_MATCH_PHOTO_UNUSABLE": "照片无法使用（没有检测到清晰的单人正脸，或质量不合格），请更换照片",
+      "FACE_MATCH_LOCAL_ENGINE_OFFLINE": "自建识别服务现在连不上（可能在夜间关机时段），腾讯云又没有接受这些照片。请等它恢复后再批准",
       "FACE_MATCH_WITHDRAW_PENDING": "腾讯云侧删除没有完成，登记仍然有效，请稍后重试撤回",
       "FACE_MATCH_TENCENT_AUTH": "腾讯云认证失败，请联系管理员检查管理凭据",
       "FACE_MATCH_TENCENT_BUSY": "腾讯云繁忙，请稍后重试",
@@ -75,6 +77,8 @@
       "FACE_MATCH_ENTRY_EXPIRED": "该条目已到期，不能再批准",
       "FACE_MATCH_UNWELCOME_NOT_ENABLED": "条目的生效门店都还没有开启不受欢迎人员名单，暂时不能批准；请先在门店档案里开启",
       "FACE_MATCH_ENTRY_CHANGED": "条目刚被别人修改，请刷新后重试",
+      "FACE_MATCH_ENTRY_NOT_RENEWABLE": "该条目不能续期：只有生效中、或到期后仍在保留期内的条目可以续期；参考照片清理后请重新提交",
+      "FACE_MATCH_ENTRY_CLEANUP_IN_PROGRESS": "条目刚到期，系统正在停用它，请几分钟后再续期",
       "FACE_MATCH_TASK_CLOSED": "该复核任务已结束",
       "FACE_MATCH_SAME_REVIEWER": "该任务已由你判断过一次，请换另一位有复核权限的同事确认",
       "FACE_MATCH_TASK_CHANGED": "该任务刚被别人处理，请刷新后重试",
@@ -117,6 +121,7 @@
       "expiresRequired": "请选择到期日",
       "expiresPast": "到期日必须晚于今天",
       "expiresTooFar": "到期日最晚为今天起 {{months}} 个月",
+      "renewNotLater": "新的到期日必须晚于原到期日",
       "autoConfirmScoreRequired": "请填写命中自动确认阈值（填 0 表示不自动确认）",
       "autoConfirmScoreInvalid": "命中自动确认阈值必须是 0（不自动确认），或 {{min}}–{{max}} 之间的数字（最多 2 位小数）"
     },
@@ -176,8 +181,17 @@
         "captureHint": "Capture：全部留存并可在后台看图，只允许用于只拍知情同意内部人员的联调场景，必须填写“允许拍摄对象”。",
         "matchHint": "Match：对抓拍做比对，不留存无命中的图片；律师确认等记录缺了会显示为红色警告（不阻止启用），对真实顾客运行前必须补齐。"
       },
+      "engine": {
+        "default": "跟随系统配置",
+        "tencent": "腾讯云",
+        "local": "本地引擎",
+        "defaultHint": "跟随系统配置：用人脸接收服务上配置的引擎（出厂是腾讯云）。",
+        "tencentHint": "腾讯云：这家店的人脸图片发往腾讯云人脸识别做比对，不受系统配置影响。",
+        "localHint": "本地引擎：只在人脸接收服务本机比对，人脸不发往腾讯云。选之前请确认接收服务已启用本地引擎——没启用时这家店不做比对并计入失败，不会改用腾讯云。名单库和员工库同步到本机之前，只适合只开“顾客去重”的门店。"
+      },
       "fields": {
         "mode": "运行模式",
+        "engine": "比对引擎",
         "evaluateMatch": "评估比对",
         "staffExclusionEnabled": "员工排除",
         "trafficDedupEnabled": "顾客去重",
@@ -322,7 +336,7 @@
       "apiFailureCount": "调用失败"
     },
     "audit": {
-      "intro": "记录档案修改、同意、登记、名单与复核等全部管理操作，用于合规审计。手机端列表里查看抓拍 / 命中缩略图记为 capture.thumbnails.view：每次批量请求只记一条（结果 n= 为成功显示的张数），不逐张记、不含抓拍或任务编号；点开大图仍单独记一条。",
+      "intro": "记录档案修改、同意、登记、名单与复核等全部管理操作，用于合规审计。手机端列表里查看抓拍 / 命中缩略图记为 capture.thumbnails.view：每次批量请求只记一条（结果 n= 为成功显示的张数），不逐张记、不含抓拍或任务编号；点开大图仍单独记一条。名单条目列表的缩略图记为 unwelcome.entry.thumbnails.view，口径相同（每次批量请求只记一条，结果 n= 为成功显示的张数，不含条目编号）。条目续期记为 unwelcome.entry.renew：结果 extended 表示生效中的条目延后了到期日，reactivated 表示已到期的条目在保留期内续期并恢复生效。",
       "allStores": "全部门店",
       "actionPlaceholder": "按动作筛选",
       "time": "时间",
@@ -333,15 +347,18 @@
       "empty": "没有审计记录"
     },
     "unwelcome": {
-      "intro": "不受欢迎人员名单只用于严重事件：暴力或威胁、有组织或有记录的反复盗窃，或经批准确认的其他情形；不用于一般偷窃。每个条目必须有证据编号、到期日（最长 12 个月）。管理员一人批准即可生效（可自批）；非管理员提交的条目须由与提交人不同的人批准，「其他」类别须两位不同的批准人。",
+      "intro": "不受欢迎人员名单只用于严重事件：暴力或威胁、有组织或有记录的反复盗窃，或经批准确认的其他情形；不用于一般偷窃。每个条目必须有证据编号、到期日（最长 12 个月）。管理员一人批准即可生效（可自批）；非管理员提交的条目须由与提交人不同的人批准，「其他」类别须两位不同的批准人。到期后条目自动停用，参考照片保留一段时间，期间有批准权限的人可以续期；之后照片删除，只能重新提交。列表缩略图与参考照片都是敏感生物识别信息，每次读取都会记录审计。",
       "objectStoreMissing": "照片私有存储桶尚未配置：暂时不能提交带照片的条目。",
       "allStatuses": "全部状态",
       "allStores": "全部门店",
       "empty": "没有名单条目",
       "expiringSoon": "{{days}} 天后到期",
+      "renewableUntil": "可续期至 {{date}}",
+      "renewableUntilTip": "条目已到期并停用，参考照片保留到这一天以便续期；之后照片删除，只能重新提交。",
       "actions": {
         "create": "提交条目",
         "approve": "批准",
+        "renew": "续期",
         "dispute": "申诉备注",
         "withdraw": "撤回"
       },
@@ -357,13 +374,15 @@
         "other": "其他（需说明；非管理员须两人批准）"
       },
       "columns": {
+        "thumbnail": "缩略图",
         "category": "事件类别",
         "evidenceRef": "证据编号",
         "storeScope": "生效门店",
         "approvals": "批准进度",
         "expiresAt": "到期日",
         "submitted": "提交人",
-        "disputeNote": "申诉备注"
+        "disputeNote": "申诉备注",
+        "photos": "参考照片"
       },
       "form": {
         "title": "提交不受欢迎人员名单条目",
@@ -379,7 +398,7 @@
         "storeScopeHint": "默认只选事件发生的门店；至少选择一家。",
         "storeScopePlaceholder": "选择门店（可多选）",
         "expiresOn": "到期日",
-        "expiresHint": "必填，最晚为今天起 {{months}} 个月（{{latest}}）；到期后自动停用并删除。",
+        "expiresHint": "必填，最晚为今天起 {{months}} 个月（{{latest}}）；到期后自动停用，参考照片保留一段时间以便续期，之后删除。",
         "photos": "参考照片",
         "photosHint": "请上传 {{min}}–{{max}} 张；只用于复核时并排比对。"
       },
@@ -390,9 +409,21 @@
         "ok": "确认批准",
         "done": "已批准"
       },
+      "renew": {
+        "title": "续期条目",
+        "contentActive": "把到期日往后延，条目继续生效。新的到期日最晚为今天起 {{months}} 个月。",
+        "contentExpired": "条目已到期并停用，参考照片保留到 {{until}}。续期后会用保留的参考照片重新建档并恢复生效；过了这一天照片会被删除，只能重新提交。",
+        "currentExpiry": "原到期日",
+        "expiresOn": "新的到期日",
+        "expiresHint": "必须晚于原到期日，可选 {{earliest}} 至 {{latest}}。",
+        "atMax": "原到期日已经是允许的最晚日期，暂时不能再往后延。",
+        "ok": "确认续期",
+        "done": "条目已续期"
+      },
       "withdraw": {
         "title": "撤回条目",
         "warning": "撤回后条目立即失效，腾讯云侧人脸数据和参考照片会被删除。此操作不可恢复。",
+        "warningExpired": "条目已到期并停用。撤回会立即删除保留的参考照片，之后不能再续期，只能重新提交。此操作不可恢复。",
         "ok": "确认撤回",
         "done": "条目已撤回"
       },
@@ -404,7 +435,30 @@
         "done": "备注已保存"
       },
       "cleanupPending": "清理中",
-      "cleanupPendingTip": "条目已失效，但腾讯云侧人员或参考照片还没有删除干净，系统会继续清理。"
+      "cleanupPendingTip": "条目已失效，但腾讯云侧人员或参考照片还没有删除干净，系统会继续清理。",
+      "localPhotosUnusable": "照片用不了",
+      "localPhotosUnusableTip": "自建识别服务从参考照片里检不出人脸，用自建识别的门店认不出这个人。请撤回后换清晰的正脸照片重新提交。",
+      "activationNotices": {
+        "tencentBackupMissing": "已生效。腾讯云没有收下这组照片：现在用自建识别不受影响，以后切回腾讯云时会认不出这个人。",
+        "photosRejected": "已生效，但有照片检不出人脸，没有用上；其余照片照常比对。"
+      },
+      "thumb": {
+        "alt": "条目参考照片缩略图",
+        "unavailable": "参考照片暂时读不到",
+        "gone": "参考照片已删除",
+        "none": "没有参考照片"
+      },
+      "photos": {
+        "view": "查看照片（{{n}} 张）",
+        "title": "条目参考照片",
+        "loading": "正在加载照片…",
+        "prev": "上一张",
+        "next": "下一张",
+        "position": "{{index}} / {{total}}",
+        "gone": "照片已清理",
+        "failed": "照片加载失败",
+        "sensitiveNotice": "敏感生物识别信息，每次查看都会记录审计"
+      }
     },
     "review": {
       "intro": "复核任务来自摄像机抓拍与名单的疑似匹配。请核对现场抓拍和参考照片后判断：判断“不是同一个人”，任务即驳回；判断“是同一个人”，任务确认。系统不会自动拒绝服务或通知警方。",
@@ -492,7 +546,7 @@
       "counts": "{{recipients}} 人 · 已读 {{read}}"
     },
     "results": {
-      "intro": "Capture（留存）与 Match（比对）模式都会留存抓拍照片及比对分数（保留 7 天）；Match 另外计入客流统计。不受欢迎命中另见「不受欢迎命中」视图。请注意：相似度不等于是同一个人的概率。",
+      "intro": "Capture（留存）与 Match（比对）模式都会留存抓拍照片及比对分数（保留 7 天）；Match 另外计入分店客流统计。不受欢迎命中见「命中」页签。请注意：相似度不等于是同一个人的概率。",
       "filters": {
         "allStores": "全部门店",
         "allCameras": "全部摄像机",
@@ -575,7 +629,7 @@
         "targetPosition": "第 {{index}} / {{total}} 张",
         "targetPrev": "上一张",
         "targetNext": "下一张",
-        "targetNoPermission": "查看名单目标图需要复核权限",
+        "targetNoPermission": "查看名单目标图需要「查看不受欢迎命中」权限",
         "targetGone": "名单目标图已清理或条目已失效",
         "targetLoadFailed": "名单目标图信息加载失败",
         "recipients": {
@@ -591,7 +645,7 @@
         "close": "关闭",
         "hitImage": "命中图",
         "hitImageCaption": "不受欢迎命中图（保留 7 天，每次查看都会被记录）",
-        "hitOnlyNotice": "从「不受欢迎命中」打开：这里只显示命中图；抓拍原图请在「全部抓拍」里查看。"
+        "hitOnlyNotice": "从「命中」页签打开：这里只显示命中图；抓拍原图请在「抓拍与比对」页签查看（需要查看抓拍图片权限）。"
       },
       "timeline": {
         "created": "命中任务已创建",
@@ -605,11 +659,6 @@
         "reviewPendingHint": "复核后任务关闭，通知不再提醒",
         "reviewDoneHint": "任务已结束",
         "reviewUnknown": "复核状态未知"
-      },
-      "views": {
-        "all": "全部抓拍",
-        "hits": "不受欢迎命中",
-        "unreadTitle": "{{count}} 条未读命中"
       },
       "hitThumbAlt": "不受欢迎命中图缩略图",
       "hitThumbUnavailable": "命中图暂时读不到或已过期"
@@ -634,6 +683,8 @@
       "empty": "还没有统计数据"
     },
     "hits": {
+      "intro": "所属分店的疑似不受欢迎命中：现场抓拍与名单参考照片都是敏感生物识别信息，每次看图都会被记录。相似度不等于是同一个人的概率。",
+      "readOnlyNotice": "你有查看权限，没有复核权限。看到本人请按店内流程通知店长，不要自行处置。",
       "status": {
         "all": "全部",
         "unread": "未读",
@@ -655,7 +706,7 @@
       "markAllConfirm": "把你的全部不受欢迎命中通知标为已读？（不受本页门店与时间筛选限制）",
       "markAllDone": "已全部标为已读",
       "empty": "这个时间段没有不受欢迎命中",
-      "footnote": "本视图以命中任务为准，改版前 Match 模式下没有抓拍记录的命中也在这里。命中图缩略图与原图都是生物识别信息，每次读取都会被记录。"
+      "footnote": "本页签以命中任务为准，改版前 Match 模式下没有抓拍记录的命中也在这里。命中图缩略图与原图都是生物识别信息，每次读取都会被记录。"
     }
   }
 }

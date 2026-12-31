@@ -96,7 +96,7 @@ namespace BlazorApp.Api.Services.React
                 : (await _db.Queryable<AttendancePunchAdjustment>().Where(item => adjustmentGuids.Contains(item.AdjustmentGuid)).ToListAsync())
                     .GroupBy(item => item.AdjustmentGuid, StringComparer.OrdinalIgnoreCase)
                     .ToDictionary(group => group.Key, group => group.First().RequestedPunchTimeLocal.Date, StringComparer.OrdinalIgnoreCase);
-            var scheduleGuids = GuidsOf("Overtime", "MissingClockOut");
+            var scheduleGuids = GuidsOf("Overtime", "MissingClockOut", NoShowSourceType);
             var scheduleDates = scheduleGuids.Count == 0
                 ? new Dictionary<string, DateTime>(StringComparer.OrdinalIgnoreCase)
                 : (await _db.Queryable<AttendanceSchedule>().Where(item => scheduleGuids.Contains(item.ScheduleGuid)).ToListAsync())
@@ -125,7 +125,7 @@ namespace BlazorApp.Api.Services.React
                 {
                     "Punch" => punchDates.TryGetValue(approval.SourceGuid, out var d1) ? d1 : null,
                     "PunchAdjustment" => adjustmentDates.TryGetValue(approval.SourceGuid, out var d2) ? d2 : null,
-                    "Overtime" or "MissingClockOut" => scheduleDates.TryGetValue(approval.SourceGuid, out var d3) ? d3 : null,
+                    "Overtime" or "MissingClockOut" or NoShowSourceType => scheduleDates.TryGetValue(approval.SourceGuid, out var d3) ? d3 : null,
                     "MealBreak" => claimDates.TryGetValue(approval.SourceGuid, out var d4) ? d4 : null,
                     PublicHolidayPaySourceType => holidayPayDates.TryGetValue(approval.SourceGuid, out var d5) ? d5 : null,
                     _ => null,
@@ -133,6 +133,10 @@ namespace BlazorApp.Api.Services.React
                 if (single.HasValue)
                 {
                     result[approval.ApprovalGuid] = (single.Value, single.Value);
+                }
+                else if (approval.SourceType == WeeklyMakeupSourceType && approval.MakeupWeekStart.HasValue)
+                {
+                    result[approval.ApprovalGuid] = (approval.MakeupWeekStart.Value.Date, approval.MakeupWeekStart.Value.Date.AddDays(6));
                 }
                 else if (approval.SourceType == "Leave" && leaveRanges.TryGetValue(approval.SourceGuid, out var range))
                 {
@@ -148,6 +152,8 @@ namespace BlazorApp.Api.Services.React
         {
             public string UserGuid { get; init; } = string.Empty;
             public string UserName { get; set; } = string.Empty;
+            /// <summary>员工昵称（User.Nickname）；工时表 / 工资表在姓名后用全角括号展示，没填为 null。</summary>
+            public string? Nickname { get; set; }
             public string? EmploymentType { get; set; }
             public bool IsManager { get; set; }
             public int? AgeYears { get; set; }
@@ -185,7 +191,33 @@ namespace BlazorApp.Api.Services.React
         private sealed record SchedulePayResult(
             AttendanceSchedule Schedule,
             PayrollDayResult Pay,
-            List<AttendancePayrollSegmentDto> Segments);
+            List<AttendancePayrollSegmentDto> Segments,
+            bool MissingPunch = false,
+            AttendancePayrollDayManualEntryDto? ManualEntry = null)
+        {
+            /// <summary>班次已完成（上下班卡齐全且不是系统自动下班），才能创建加班。</summary>
+            public bool IsCompleted { get; init; }
+            /// <summary>已生效与待审的加班记录（不含已取消 / 已拒绝）。</summary>
+            public List<AttendanceApproval> Overtimes { get; init; } = new();
+            /// <summary>超过宽限的迟到、早退分钟；班次没完成（漏打卡、缺勤）为 0，那种不能用补工时补。</summary>
+            public int LateMinutes { get; init; }
+            public int EarlyLeaveMinutes { get; init; }
+            /// <summary>够「早到」「晚走」标记标准（默认 15 分钟）的分钟。</summary>
+            public int EarlyArrivalMinutes { get; init; }
+            public int LateDepartureMinutes { get; init; }
+            public int ShortMinutes => LateMinutes + EarlyLeaveMinutes;
+            public int AvailableMinutes => AvailableMakeupMinutes(EarlyArrivalMinutes, LateDepartureMinutes, Pay.OvertimeMinutes);
+            /// <summary>这一天最多能补多少：不超过缺的，补完也不超过按排班算满的计薪时长。</summary>
+            public int MakeupCapMinutes { get; init; }
+            /// <summary>已批准的整周补工时分到这一天的分钟；单独显示，不混进加班。</summary>
+            public int MakeupMinutes { get; init; }
+            public int PaidMinutes => Pay.PaidMinutes + MakeupMinutes;
+            /// <summary>员工真正扫过的卡，先后排序。</summary>
+            public List<AttendanceRawPunchDto> RawPunches { get; init; } = new();
+            public int OutsideScheduleMinutes => Pay.OutsideScheduleMinutes;
+            public bool SuggestOvertime =>
+                IsCompleted && Overtimes.Count == 0 && OutsideScheduleMinutes >= OutsideScheduleHintMinutes;
+        }
 
         /// <summary>门店本地日期的公共假期（IsPaidHoliday 或自动同步来的公共假期）：日期 → 名称。</summary>
         private async Task<Dictionary<DateTime, string>> LoadStorePublicHolidaysAsync(
@@ -207,12 +239,33 @@ namespace BlazorApp.Api.Services.React
 
         /// <summary>
         /// 批量算排班的计薪分钟（规格第 3 节）：只计已闭合段与排班窗口的重叠 + 已批准加班 − 扣餐 + 已批准加回；
-        /// includePending 时把待审的加班候选与用餐加回也算进去（仅预览）。
+        /// includePending 时把待审的加班与用餐加回也算进去（仅预览）。
         /// </summary>
         private async Task<Dictionary<string, SchedulePayResult>> ComputeSchedulePayAsync(
             List<AttendanceSchedule> schedules,
             AttendanceSettings settings,
             bool includePending)
+        {
+            var result = await ComputeSchedulePayCoreAsync(schedules, settings, includePending);
+            foreach (var (scheduleGuid, minutes) in await LoadMakeupMinutesByScheduleAsync(schedules, settings, includePending))
+            {
+                if (result.TryGetValue(scheduleGuid, out var pay))
+                {
+                    result[scheduleGuid] = pay with { MakeupMinutes = minutes };
+                }
+            }
+            return result;
+        }
+
+        /// <summary>
+        /// 不含补工时的计薪（补工时要看整周，由上面的入口另外加）。
+        /// extraPunches 是还没保存的时间修改，只用于审核时预览。
+        /// </summary>
+        private async Task<Dictionary<string, SchedulePayResult>> ComputeSchedulePayCoreAsync(
+            List<AttendanceSchedule> schedules,
+            AttendanceSettings settings,
+            bool includePending,
+            IReadOnlyCollection<AttendancePunch>? extraPunches = null)
         {
             var result = new Dictionary<string, SchedulePayResult>(StringComparer.OrdinalIgnoreCase);
             if (schedules.Count == 0)
@@ -220,9 +273,11 @@ namespace BlazorApp.Api.Services.React
                 return result;
             }
             var scheduleGuids = schedules.Select(item => item.ScheduleGuid).Distinct().ToList();
-            var punches = await _db.Queryable<AttendancePunch>()
-                .Where(item => !item.IsDeleted && item.ScheduleGuid != null && scheduleGuids.Contains(item.ScheduleGuid))
-                .ToListAsync();
+            var punches = await LoadWorkTimePunchesAsync(_db, scheduleGuids);
+            if (extraPunches != null)
+            {
+                punches.AddRange(extraPunches);
+            }
             var overtimeApprovals = (await _db.Queryable<AttendanceApproval>()
                     .Where(item => !item.IsDeleted && item.SourceType == "Overtime" && scheduleGuids.Contains(item.SourceGuid))
                     .ToListAsync())
@@ -234,12 +289,19 @@ namespace BlazorApp.Api.Services.React
                 .GroupBy(item => item.ScheduleGuid, StringComparer.OrdinalIgnoreCase)
                 .ToDictionary(group => group.Key, group => group.ToList(), StringComparer.OrdinalIgnoreCase);
             var segmentLimitMap = await ResolveSegmentLimitMapAsync(schedules);
+            // 跨生效日的工资周期里，每个排班按自己那天的规则算。
+            var timingBook = await LoadTimingRuleBookAsync(settings);
             var timeZones = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             foreach (var storeCode in schedules.Select(item => item.StoreCode).Distinct(StringComparer.OrdinalIgnoreCase))
             {
                 timeZones[storeCode] = await ResolveStoreTimeZoneAsync(storeCode, null);
             }
             var nowUtc = _timeProvider.GetUtcNow().UtcDateTime;
+            // 收银机设备码：打卡投影（AttendancePunchProjection）刻意不带设备字段，这里按打卡 GUID 回查实体，只取收银机设备码
+            var posDeviceByPunch = punches
+                .Where(item => !string.IsNullOrWhiteSpace(item.PosDeviceCode))
+                .GroupBy(item => item.PunchGuid, StringComparer.OrdinalIgnoreCase)
+                .ToDictionary(group => group.Key, group => group.First().PosDeviceCode!, StringComparer.OrdinalIgnoreCase);
 
             foreach (var schedule in schedules)
             {
@@ -249,8 +311,8 @@ namespace BlazorApp.Api.Services.React
                     punches,
                     segmentLimitMap.GetValueOrDefault(schedule.UserGuid, ResolveEmployeeSegmentLimit(settings)),
                     nowLocal,
-                    settings.EarlyLeaveGraceMinutes,
-                    settings.LateGraceMinutes);
+                    timingBook.Resolve(schedule.StoreCode, schedule.WorkDate),
+                    settings.OvertimeThresholdMinutes);
                 var segments = session.Segments
                     .Where(item => item.ClockIn != null && item.ClockOut != null)
                     .Select(item => new PayrollSegment(
@@ -259,18 +321,13 @@ namespace BlazorApp.Api.Services.React
                         item.ClockOut.IsSystemAutoClockOut))
                     .ToList();
                 var approvals = overtimeApprovals.GetValueOrDefault(schedule.ScheduleGuid) ?? new List<AttendanceApproval>();
-                var overtime = Math.Min(
-                    session.CandidateOvertimeMinutes,
-                    approvals.Where(item => item.ReviewStatus == "Approved").Sum(item => item.ApprovedOvertimeMinutes ?? 0));
+                var overtime = ResolvePaidOvertimeMinutes(approvals, session.CandidateOvertimeMinutes, includePending);
                 var claims = mealClaims.GetValueOrDefault(schedule.ScheduleGuid) ?? new List<AttendanceMealClaim>();
                 var addBack = claims
                     .Where(item => item.Status == AttendanceMealBreakRules.ClaimStatusApproved)
                     .Sum(item => item.ApprovedMinutes ?? 0);
                 if (includePending)
                 {
-                    overtime = Math.Min(
-                        session.CandidateOvertimeMinutes,
-                        overtime + approvals.Where(item => item.ReviewStatus == "Pending").Sum(item => item.CandidateOvertimeMinutes ?? 0));
                     addBack += claims
                         .Where(item => item.Status == AttendanceMealBreakRules.ClaimStatusPending)
                         .Sum(item => item.ClaimedMinutes);
@@ -299,12 +356,65 @@ namespace BlazorApp.Api.Services.React
                                 ? "24:00"
                                 : item.ClockOut.PunchTimeLocal.ToString("HH:mm", CultureInfo.InvariantCulture),
                         IsAutoClockOut = item.ClockOut?.IsSystemAutoClockOut == true,
+                        // 来源与收银机设备码（气泡展示）；只给收银机设备码，不暴露手机设备标识
+                        InSource = item.ClockIn.Source,
+                        OutSource = item.ClockOut?.Source,
+                        DeviceCode = posDeviceByPunch.GetValueOrDefault(item.ClockIn.PunchGuid),
                     })
                     .ToList();
-                result[schedule.ScheduleGuid] = new SchedulePayResult(schedule, pay, segmentDtos);
+                // 未打卡班：排班窗口已过去却一次打卡都没有（目前按 0 工时计），页面据此提示并可补录。
+                var schedulePunches = punches
+                    .Where(item => string.Equals(item.ScheduleGuid, schedule.ScheduleGuid, StringComparison.OrdinalIgnoreCase))
+                    .ToList();
+                var missingPunch = schedulePunches.Count == 0 && windowEnd <= nowLocal;
+                // 手动补录留痕：补录打卡的 Source 是 ManualEntry，原因在打卡备注里。
+                var manualPunches = schedulePunches.Where(item => item.Source == ManualEntryPunchSource).ToList();
+                var manualEntry = manualPunches.Count == 0
+                    ? null
+                    : new AttendancePayrollDayManualEntryDto
+                    {
+                        Reason = manualPunches[0].Remark,
+                        CreatedBy = manualPunches[0].CreatedBy,
+                        CreatedAt = manualPunches.Min(item => item.CreatedAt),
+                        CreatedSchedule = schedule.Remark?.StartsWith(ManualEntryScheduleRemarkPrefix, StringComparison.Ordinal) == true,
+                    };
+                // 只有上下班齐全的班参与整周补工时合计。
+                var completed = session.ScheduleState == "Completed";
+                var first = completed ? session.Segments[0].ClockIn : null;
+                var last = completed ? session.Segments[^1].ClockOut : null;
+                var scheduledMinutes = (int)(windowEnd - windowStart).TotalMinutes;
+                var fullPaidMinutes = scheduledMinutes - AttendanceMealBreakRules.DeductionMinutes(
+                    AttendanceMealBreakRules.EffectiveCount(schedule.MealBreakCount, schedule.StartTime, schedule.EndTime),
+                    scheduledMinutes);
+                result[schedule.ScheduleGuid] = new SchedulePayResult(schedule, pay, segmentDtos, missingPunch, manualEntry)
+                {
+                    IsCompleted = completed,
+                    LateMinutes = first?.Status == "Late" ? first.LateMinutes ?? 0 : 0,
+                    EarlyLeaveMinutes = last?.Status == "EarlyLeave" ? last.EarlyLeaveMinutes ?? 0 : 0,
+                    EarlyArrivalMinutes = first?.Status == "Early" ? first.EarlyArrivalMinutes ?? 0 : 0,
+                    LateDepartureMinutes = last?.Status == "LateLeave" ? last.LateDepartureMinutes ?? 0 : 0,
+                    MakeupCapMinutes = Math.Clamp(
+                        fullPaidMinutes - (pay.InScheduleMinutes - pay.MealDeductionMinutes),
+                        0,
+                        (first?.Status == "Late" ? first.LateMinutes ?? 0 : 0)
+                            + (last?.Status == "EarlyLeave" ? last.EarlyLeaveMinutes ?? 0 : 0)),
+                    RawPunches = ToRawPunchDtos(schedulePunches),
+                    Overtimes = approvals.Where(item => item.ReviewStatus is "Approved" or "Pending").ToList(),
+                };
             }
             return result;
         }
+
+        /// <summary>补录建的假（已批准且备注带「补录：」前缀）的留痕；员工自己申请的返回 null。</summary>
+        private static AttendancePayrollDayManualEntryDto? ManualLeaveTrace(AttendanceLeaveRequest leave) =>
+            IsManualLeave(leave)
+                ? new AttendancePayrollDayManualEntryDto
+                {
+                    Reason = leave.Reason,
+                    CreatedBy = leave.CreatedBy,
+                    CreatedAt = leave.CreatedAt,
+                }
+                : null;
 
         /// <summary>病假当天带薪工时 = 排班工时扣餐（按排班时长推算的用餐次数全扣）。</summary>
         internal static decimal SickLeaveHoursForSchedule(AttendanceSchedule schedule)
@@ -372,6 +482,16 @@ namespace BlazorApp.Api.Services.React
                 .Distinct(StringComparer.OrdinalIgnoreCase)
                 .ToList();
             var names = await ResolveUserDisplayNamesAsync(userGuids);
+            // 昵称单独取：姓名列仍用全名（导出、MYOB 推送都按全名），页面再拼成「全名（昵称）」。
+            var nicknames = userGuids.Count == 0
+                ? new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+                : (await _db.Queryable<User>()
+                        .Where(item => userGuids.Contains(item.UserGUID))
+                        .Select(item => new { item.UserGUID, item.Nickname })
+                        .ToListAsync())
+                    .Where(item => !string.IsNullOrWhiteSpace(item.Nickname))
+                    .GroupBy(item => item.UserGUID, StringComparer.OrdinalIgnoreCase)
+                    .ToDictionary(group => group.Key, group => group.First().Nickname!.Trim(), StringComparer.OrdinalIgnoreCase);
             var profiles = (await _db.Queryable<EmployeeProfile>()
                     .Where(item => !item.IsDeleted && userGuids.Contains(item.UserGUID))
                     .ToListAsync())
@@ -418,6 +538,7 @@ namespace BlazorApp.Api.Services.React
                 {
                     UserGuid = userGuid,
                     UserName = names.GetValueOrDefault(userGuid) ?? userGuid,
+                    Nickname = nicknames.GetValueOrDefault(userGuid),
                     EmploymentType = ToEmploymentTypeCode(profile?.EmployeeType),
                     IsManager = limit == managerLimit && managerLimit != ResolveEmployeeSegmentLimit(settings),
                     AgeYears = ResolveMinorAge(birthday, periodEnd),
@@ -440,6 +561,9 @@ namespace BlazorApp.Api.Services.React
                 employeeMap[userGuid] = employee;
             }
 
+            // 加班的创建人可能不在本店名单里（区域经理 / 总部），姓名单独取。
+            var overtimeCreatorNames = await ResolveUserDisplayNamesAsync(OvertimeCreatorGuids(schedulePay.Values));
+            var traces = await LoadWorkTimeTracesAsync(schedules.Select(item => item.ScheduleGuid).ToList());
             foreach (var pay in schedulePay.Values)
             {
                 if (!employeeMap.TryGetValue(pay.Schedule.UserGuid, out var employee)
@@ -449,11 +573,40 @@ namespace BlazorApp.Api.Services.React
                 }
                 employee.HasAnyData = true;
                 var bucket = PayrollCalculator.ResolveTier(day.Date, day.IsPublicHoliday);
-                AddPaidMinutes(day, bucket, pay.Pay.PaidMinutes);
+                AddPaidMinutes(day, bucket, pay.PaidMinutes);
                 day.HasSchedule = true;
                 day.IsScheduled = true;
                 day.Segments.AddRange(pay.Segments);
-                employee.WorkItems.Add(new PayrollWorkItem(day.Date, bucket, pay.Pay.PaidMinutes));
+                // 气泡明细：每个排班一项（排班窗口 + 打卡段 + 用餐扣除 / 加班），分钟数就是工资计算用的那一份
+                day.Shifts.Add(new AttendancePayrollShiftDto
+                {
+                    ScheduleStart = pay.Schedule.StartTime.ToString(@"hh\:mm", CultureInfo.InvariantCulture),
+                    ScheduleEnd = pay.Schedule.EndTime.ToString(@"hh\:mm", CultureInfo.InvariantCulture),
+                    WorkedMinutes = pay.Pay.WorkedMinutes,
+                    InScheduleMinutes = pay.Pay.InScheduleMinutes,
+                    MealDeductionMinutes = pay.Pay.MealDeductionMinutes,
+                    MealAddBackMinutes = pay.Pay.MealAddBackMinutes,
+                    OvertimeMinutes = pay.Pay.OvertimeMinutes,
+                    PaidMinutes = pay.PaidMinutes,
+                    MakeupMinutes = pay.MakeupMinutes,
+                    WorkTime = traces.GetValueOrDefault(pay.Schedule.ScheduleGuid) ?? new AttendanceWorkTimeTraceDto(),
+                    Segments = pay.Segments,
+                    ScheduleGuid = pay.Schedule.ScheduleGuid,
+                    OutsideScheduleMinutes = pay.OutsideScheduleMinutes,
+                    EarlyOutsideMinutes = pay.Pay.EarlyOutsideMinutes,
+                    LateOutsideMinutes = pay.Pay.LateOutsideMinutes,
+                    CanCreateOvertime = pay.IsCompleted && period?.Status != PayPeriodStatusSubmitted,
+                    SuggestOvertime = pay.SuggestOvertime,
+                    Overtimes = ToOvertimeRecordDtos(pay.Overtimes, overtimeCreatorNames),
+                });
+                if (pay.MissingPunch)
+                {
+                    day.MissingPunch = true;
+                    day.ScheduleStart = pay.Schedule.StartTime.ToString(@"hh\:mm", CultureInfo.InvariantCulture);
+                    day.ScheduleEnd = pay.Schedule.EndTime.ToString(@"hh\:mm", CultureInfo.InvariantCulture);
+                }
+                day.ManualEntry ??= pay.ManualEntry;
+                employee.WorkItems.Add(new PayrollWorkItem(day.Date, bucket, pay.PaidMinutes));
             }
 
             foreach (var pay in otherPay.Values)
@@ -474,12 +627,12 @@ namespace BlazorApp.Api.Services.React
                     };
                     day.OtherStores.Add(existing);
                 }
-                existing.Hours = PayrollCalculator.Round2(existing.Hours + PayrollCalculator.RoundHours(pay.Pay.PaidMinutes));
+                existing.Hours = PayrollCalculator.Round2(existing.Hours + PayrollCalculator.RoundHours(pay.PaidMinutes));
                 if (mergeStores)
                 {
                     var bucket = PayrollCalculator.ResolveTier(day.Date, day.IsPublicHoliday);
-                    AddPaidMinutes(day, bucket, pay.Pay.PaidMinutes);
-                    employee.WorkItems.Add(new PayrollWorkItem(day.Date, bucket, pay.Pay.PaidMinutes));
+                    AddPaidMinutes(day, bucket, pay.PaidMinutes);
+                    employee.WorkItems.Add(new PayrollWorkItem(day.Date, bucket, pay.PaidMinutes));
                 }
             }
 
@@ -522,7 +675,10 @@ namespace BlazorApp.Api.Services.React
                                 Hours = hours,
                                 HasCertificate = hasCertificate,
                                 LeaveGuid = leave.LeaveGuid,
+                                ManualEntry = ManualLeaveTrace(leave),
                             };
+                            // 这天的班已经用病假处理了，不再算「有排班没打卡」（否则补录后还会挂在未打卡提示里）。
+                            day.MissingPunch = false;
                             employee.SickItems.Add(new PayrollLeaveItem(date, hours));
                         }
                     }
@@ -530,14 +686,22 @@ namespace BlazorApp.Api.Services.React
                 }
 
                 var isAnnual = leave.LeaveType is PaidAnnualLeaveType or AnnualCashOutLeaveType;
+                // 年假的合计小时数摊到整段区间的工作日（区间可能跨出本期，公共假期要按整段区间取，才能和保存时算的一致）。
+                // 老数据合计 = 工作日 × 8，摊出来仍是每天 8。
+                IReadOnlyDictionary<DateTime, decimal> annualSpread = new Dictionary<DateTime, decimal>();
+                if (isAnnual)
+                {
+                    var leaveStart = leave.StartDate.Date;
+                    var leaveEnd = leave.EndDate.Date;
+                    var leaveHolidays = leaveStart >= periodStart && leaveEnd <= periodEnd
+                        ? publicHolidaySet
+                        : (await LoadStorePublicHolidaysAsync(storeCode, leaveStart, leaveEnd)).Keys.ToHashSet();
+                    annualSpread = PayrollCalculator.SpreadAnnualLeaveHours(leaveStart, leaveEnd, leaveHolidays, leave.PaidHours);
+                }
                 for (var date = Max(leave.StartDate.Date, periodStart); date <= Min(leave.EndDate.Date, periodEnd); date = date.AddDays(1))
                 {
                     var day = employee.Days[date];
-                    var hours = isAnnual
-                        && date.DayOfWeek is not DayOfWeek.Saturday and not DayOfWeek.Sunday
-                        && !publicHolidaySet.Contains(date)
-                            ? PayrollCalculator.AnnualLeaveHoursPerWorkday
-                            : 0m;
+                    var hours = annualSpread.GetValueOrDefault(date);
                     // 年假发放照常上班：当天已有病假 / 年假标记时不覆盖，只另计工时。
                     day.Leave ??= new AttendancePayrollDayLeaveDto
                     {
@@ -545,7 +709,13 @@ namespace BlazorApp.Api.Services.React
                         Hours = hours,
                         HasCertificate = hasCertificate,
                         LeaveGuid = leave.LeaveGuid,
+                        ManualEntry = ManualLeaveTrace(leave),
                     };
+                    // 带薪年假休息的工作日同样不再算「有排班没打卡」；年假发放、补录时选了「不休息」的年假照常上班，不动。
+                    if (leave.LeaveType == PaidAnnualLeaveType && hours > 0 && !IsManualNoRestAnnual(leave))
+                    {
+                        day.MissingPunch = false;
+                    }
                     if (hours > 0)
                     {
                         var target = leave.LeaveType == PaidAnnualLeaveType ? employee.AnnualByDay : employee.CashOutByDay;
@@ -607,6 +777,11 @@ namespace BlazorApp.Api.Services.React
                 }
                 employee.PendingCount++;
                 employee.HasAnyData = true;
+                if (approval.SourceType == WeeklyMakeupSourceType)
+                {
+                    // 补工时是整周的：只计数，不给每天都挂一个待处理角标。
+                    continue;
+                }
                 for (var date = Max(range.From, periodStart); date <= Min(range.To, periodEnd); date = date.AddDays(1))
                 {
                     if (!employee.Days[date].Pending.Contains(approval.SourceType))
@@ -615,7 +790,7 @@ namespace BlazorApp.Api.Services.React
                     }
                 }
             }
-            foreach (var approval in approvedApprovals)
+            foreach (var approval in approvedApprovals.Where(item => item.SourceType != WeeklyMakeupSourceType))
             {
                 if (!approvalDates.TryGetValue(approval.ApprovalGuid, out var range)
                     || range.To < periodStart || range.From > periodEnd
@@ -628,6 +803,12 @@ namespace BlazorApp.Api.Services.React
                     if (!employee.Days[date].ApprovedMarks.Contains(approval.SourceType))
                     {
                         employee.Days[date].ApprovedMarks.Add(approval.SourceType);
+                    }
+                    // 店长已确认缺勤：不再是「未打卡待补录」，格子改显示「缺勤」。
+                    if (approval.SourceType == NoShowSourceType)
+                    {
+                        employee.Days[date].NoShowConfirmed = true;
+                        employee.Days[date].MissingPunch = false;
                     }
                 }
             }
@@ -688,7 +869,12 @@ namespace BlazorApp.Api.Services.React
 
         /// <summary>本期有工时（含病假 / 年假 / 带薪公假工时，与工时表合计同口径），或有待处理项。</summary>
         private static bool HasHoursOrPending(PayrollEmployeeSnapshot employee) =>
-            employee.PendingCount > 0 || BuildTotals(employee).Total > 0;
+            employee.PendingCount > 0
+            || BuildTotals(employee).Total > 0
+            // 只有「未打卡班」的人也要列出来，否则店长看不到该补录的人；已确认缺勤的也列出，格子显示「缺勤」。
+            || employee.Days.Values.Any(day => day.MissingPunch || day.NoShowConfirmed
+                // 选了「这段不计工时」的班也要列出，否则没地方看原因、也没地方恢复。
+                || day.Shifts.Any(shift => shift.WorkTime.IsSegmentExcluded));
 
         /// <summary>生日已过多少天内仍提示「时薪没按新年龄更新」；超过就不再提示（避免历史生日永远挂着）。</summary>
         internal const int BirthdayRateReviewLookbackDays = 60;
@@ -859,6 +1045,8 @@ namespace BlazorApp.Api.Services.React
             }
             // 带薪公假确认在店长打开工时统计时生成；失败只记日志，不阻断统计。
             await GeneratePublicHolidayPayApprovalsAsync(storeCode, periodStart, periodStart.AddDays(weeks * 7 - 1));
+            // 漏下班、缺勤、补工时待审同样在打开工时统计时补生成（回溯旧周靠这里）；失败只记日志。
+            await GenerateDayCloseReviewsForStorePeriodAsync(storeCode, periodStart, periodStart.AddDays(weeks * 7 - 1));
             var snapshot = await BuildPayrollSnapshotAsync(
                 storeCode, periodStart, weeks, query.IncludePending, query.MergeStores, onlyWithHours: true);
             var result = new AttendancePayrollHoursDto
@@ -892,6 +1080,7 @@ namespace BlazorApp.Api.Services.React
                 {
                     UserGuid = employee.UserGuid,
                     UserName = employee.UserName,
+                    Nickname = employee.Nickname,
                     EmploymentType = employee.EmploymentType,
                     IsManager = employee.IsManager,
                     IsStoreManager = employee.IsManager,
@@ -983,10 +1172,17 @@ namespace BlazorApp.Api.Services.React
             var approvals = await _db.Queryable<AttendancePayPeriodLeaveApproval>()
                 .Where(item => item.StoreCode == snapshot.StoreCode && item.PeriodStart == snapshot.PeriodStart && item.Weeks == snapshot.Weeks)
                 .ToListAsync();
+            // 公假 / 带薪假现金金额手填：每人每期每档一条，覆盖该档的系统现金金额（只在该档有现金工时时生效）。
+            var cashOverrides = await _db.Queryable<AttendancePayPeriodCashOverride>()
+                .Where(item => item.StoreCode == snapshot.StoreCode && item.PeriodStart == snapshot.PeriodStart && item.Weeks == snapshot.Weeks)
+                .ToListAsync();
+            var cashOverrideEditors = await ResolveUsernamesToDisplayAsync(cashOverrides.Select(item => item.UpdatedBy));
 
             var rows = new List<AttendancePayrollPayRowDto>();
             foreach (var employee in snapshot.Employees)
             {
+                var publicHolidayOverride = FindCashOverride(cashOverrides, employee.UserGuid, PayrollBucket.PublicHoliday);
+                var leaveCashOverride = FindCashOverride(cashOverrides, employee.UserGuid, PayrollBucket.Leave);
                 var annual = BuildAnnualDetail(employee, approvals, PaidAnnualLeaveType);
                 var cashOut = BuildAnnualDetail(employee, approvals, AnnualCashOutLeaveType);
                 var leaveItems = employee.SickItems
@@ -1010,11 +1206,14 @@ namespace BlazorApp.Api.Services.React
                         .ToList(),
                     WorkItems = employee.WorkItems,
                     LeaveItems = leaveItems,
+                    PublicHolidayCashOverride = publicHolidayOverride?.Amount,
+                    LeaveCashOverride = leaveCashOverride?.Amount,
                 });
                 rows.Add(new AttendancePayrollPayRowDto
                 {
                     UserGuid = employee.UserGuid,
                     UserName = employee.UserName,
+                    Nickname = employee.Nickname,
                     EmploymentType = employee.EmploymentType,
                     AgeYears = employee.AgeYears,
                     PayMode = pay.PayMode,
@@ -1047,6 +1246,12 @@ namespace BlazorApp.Api.Services.React
                         Hours = PayrollCalculator.Round2(pay.CashHours.Total),
                         Rate = pay.CashRate,
                         Amount = pay.CashAmount,
+                        PublicHoliday = BuildCashBucketAmount(
+                            pay.CashHours.PublicHoliday, pay.PublicHolidayCashSystemAmount, pay.PublicHolidayCashOverridden,
+                            publicHolidayOverride, cashOverrideEditors),
+                        Leave = BuildCashBucketAmount(
+                            pay.CashHours.Leave, pay.LeaveCashSystemAmount, pay.LeaveCashOverridden,
+                            leaveCashOverride, cashOverrideEditors),
                     },
                     Allowance = pay.Allowance,
                     GrossPay = pay.GrossPay,
@@ -1056,6 +1261,34 @@ namespace BlazorApp.Api.Services.React
             }
             return rows;
         }
+
+        private static AttendancePayPeriodCashOverride? FindCashOverride(
+            IEnumerable<AttendancePayPeriodCashOverride> overrides, string userGuid, PayrollBucket bucket) =>
+            overrides.FirstOrDefault(item =>
+                item.UserGuid.Equals(userGuid, StringComparison.OrdinalIgnoreCase)
+                && string.Equals(item.Bucket, bucket.ToString(), StringComparison.Ordinal));
+
+        /// <summary>
+        /// 公假 / 带薪假某一档的现金金额明细。手填是否生效由计算器决定（该档有现金工时才生效），这里只如实带出：
+        /// Amount = 生效则手填值，否则系统值；有手填但没生效时 ManualAmount 仍带出，前端据此提示。
+        /// </summary>
+        private static AttendancePayrollCashBucketAmountDto BuildCashBucketAmount(
+            decimal cashHours,
+            decimal systemAmount,
+            bool applied,
+            AttendancePayPeriodCashOverride? stored,
+            IReadOnlyDictionary<string, string> editors) => new()
+        {
+            Hours = PayrollCalculator.Round2(cashHours),
+            SystemAmount = systemAmount,
+            IsManual = applied,
+            ManualAmount = stored?.Amount,
+            Amount = applied && stored != null ? stored.Amount : systemAmount,
+            // 只有该档有现金工时才允许手填（工时全在转账里的档位没有现金部分，避免同一笔钱付两次）。
+            Editable = cashHours > 0,
+            UpdatedBy = stored?.UpdatedBy == null ? null : editors.GetValueOrDefault(stored.UpdatedBy) ?? stored.UpdatedBy,
+            UpdatedAt = stored?.UpdatedAt,
+        };
 
         /// <summary>年假核定：没有财务记录时等于申请工时；有记录时取 min(核定, 申请)，申请变少时不会多发。</summary>
         private static AttendancePayrollAnnualDetailDto BuildAnnualDetail(
@@ -1109,16 +1342,29 @@ namespace BlazorApp.Api.Services.React
             var storeToday = ConvertUtcToStoreLocal(
                 _timeProvider.GetUtcNow().UtcDateTime,
                 await ResolveStoreTimeZoneAsync(storeCode, null)).Date;
+            // 按周期看时薪：AsOf = 所选工资周期的起始日，取那天适用的记录；不传仍按今天（MYOB 同步等调用方不受影响）。
+            var asOf = query.AsOf?.Date ?? storeToday;
             var rates = userGuids.Count == 0
                 ? new List<EmployeePayRate>()
                 : await _db.Queryable<EmployeePayRate>().Where(item => userGuids.Contains(item.UserGuid)).ToListAsync();
             var result = await BuildPayRateDtosAsync(userGuids, names, storeToday, userGuid =>
             {
                 var own = rates.Where(item => item.UserGuid.Equals(userGuid, StringComparison.OrdinalIgnoreCase)).ToList();
-                // 当前有效记录；还没生效的未来记录不显示为当前。
-                return own.Where(item => item.EffectiveFrom.Date <= storeToday).OrderByDescending(item => item.EffectiveFrom).FirstOrDefault()
+                // asOf 当天有效的记录；还没生效的未来记录不显示为当前（都在未来时退回最早一条，便于看到已录入的价）。
+                return own.Where(item => item.EffectiveFrom.Date <= asOf).OrderByDescending(item => item.EffectiveFrom).FirstOrDefault()
                     ?? own.OrderBy(item => item.EffectiveFrom).FirstOrDefault();
             });
+            foreach (var dto in result)
+            {
+                // 「即将变化」：所显示那条之后最近的一条已录入记录（周期内或之后生效）
+                var shownFrom = dto.EffectiveFrom?.Date ?? asOf;
+                dto.NextEffectiveFrom = rates
+                    .Where(item => item.UserGuid.Equals(dto.UserGuid, StringComparison.OrdinalIgnoreCase)
+                        && item.EffectiveFrom.Date > asOf && item.EffectiveFrom.Date > shownFrom)
+                    .OrderBy(item => item.EffectiveFrom)
+                    .Select(item => (DateTime?)item.EffectiveFrom.Date)
+                    .FirstOrDefault();
+            }
             if (query.PublicHolidayMismatchOnly)
             {
                 result = result.Where(item => item.PublicHolidayRateMismatch).ToList();
@@ -1126,6 +1372,46 @@ namespace BlazorApp.Api.Services.React
             return ApiResponse<List<AttendancePayRateDto>>.OK(result
                 .OrderByDescending(item => item.IsManager)
                 .ThenBy(item => item.UserName, StringComparer.OrdinalIgnoreCase)
+                .ToList());
+        }
+
+        /// <summary>
+        /// 分店侧栏用：一批分店在所选工资周期是否已提交锁定（与 IsPayPeriodLockedAsync 同一判断：已提交的期与周期有重叠即算锁定）。
+        /// 没有权限的分店直接略过，不整批报错——侧栏只是提示，不能因为一家店没权限就全部不显示。
+        /// </summary>
+        public async Task<ApiResponse<List<AttendancePayPeriodStoreStatusDto>>> GetPayPeriodStatusesAsync(AttendancePayPeriodStatusQueryDto query)
+        {
+            if (query.PeriodStart is null)
+            {
+                return ApiResponse<List<AttendancePayPeriodStoreStatusDto>>.Error("周期起始日不能为空", "PERIOD_REQUIRED");
+            }
+            var scope = await _scopeService.GetScopeAsync();
+            if (!scope.IsAllowed)
+            {
+                return ApiResponse<List<AttendancePayPeriodStoreStatusDto>>.Error(scope.Message, "FORBIDDEN");
+            }
+            var codes = (query.StoreCodes ?? string.Empty)
+                .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .Where(scope.CanAccessStoreCode)
+                .Take(200)
+                .ToList();
+            if (codes.Count == 0)
+            {
+                return ApiResponse<List<AttendancePayPeriodStoreStatusDto>>.OK(new List<AttendancePayPeriodStoreStatusDto>());
+            }
+            var from = query.PeriodStart.Value.Date;
+            var weeks = query.Weeks is 2 ? 2 : 1;
+            var to = from.AddDays(weeks * 7 - 1);
+            var submitted = await _db.Queryable<AttendancePayPeriod>()
+                .Where(item => codes.Contains(item.StoreCode) && item.Status == PayPeriodStatusSubmitted && item.PeriodStart <= to)
+                .ToListAsync();
+            var locked = submitted
+                .Where(item => item.PeriodStart.Date.AddDays(Math.Max(1, item.Weeks) * 7) > from)
+                .Select(item => item.StoreCode)
+                .ToHashSet(StringComparer.OrdinalIgnoreCase);
+            return ApiResponse<List<AttendancePayPeriodStoreStatusDto>>.OK(codes
+                .Select(code => new AttendancePayPeriodStoreStatusDto { StoreCode = code, Locked = locked.Contains(code) })
                 .ToList());
         }
 
@@ -1454,6 +1740,129 @@ namespace BlazorApp.Api.Services.React
             }, "备注已保存");
         }
 
+        /// <summary>允许手填现金金额的档位：只有公假与带薪假（与 PayrollBucket 枚举名一致，也是库里 Bucket 列的取值）。</summary>
+        private static readonly HashSet<string> CashOverrideBuckets = new(StringComparer.Ordinal)
+        {
+            nameof(PayrollBucket.PublicHoliday),
+            nameof(PayrollBucket.Leave),
+        };
+
+        /// <summary>手填现金金额的上限，防止多敲一位数；远低于 decimal(10,2) 的物理上限。</summary>
+        private const decimal MaxCashOverrideAmount = 100000m;
+
+        /// <summary>
+        /// 手填 / 清除某人某期「公假」或「带薪假」的现金金额。手填值覆盖该档的系统现金金额，不是叠加；
+        /// Amount 为 null = 清除、恢复系统值。与备注、年假核定同一套规则：周期锁定后拒绝；权限在控制器上（编辑工资）。
+        /// 设置时服务端重算一遍工资，确认这一档确实有现金工时（工时全在转账里的档位没有现金部分，不允许手填，避免同一笔钱付两次），
+        /// 并把当时的系统值存下来留痕。
+        /// </summary>
+        public async Task<ApiResponse<AttendancePayPeriodCashOverrideDto>> UpsertPayPeriodCashOverrideAsync(
+            UpsertAttendancePayPeriodCashOverrideDto request)
+        {
+            var (error, storeCode) = await ValidatePayPeriodKeyAsync<AttendancePayPeriodCashOverrideDto>(request);
+            if (error != null)
+            {
+                return error;
+            }
+            var userGuid = request.UserGuid?.Trim() ?? string.Empty;
+            if (string.IsNullOrWhiteSpace(userGuid))
+            {
+                return ApiResponse<AttendancePayPeriodCashOverrideDto>.Error("员工不能为空", "USER_REQUIRED");
+            }
+            var bucketName = request.Bucket?.Trim() ?? string.Empty;
+            if (!CashOverrideBuckets.Contains(bucketName))
+            {
+                return ApiResponse<AttendancePayPeriodCashOverrideDto>.Error("只能手填公假或带薪假的现金金额", "INVALID_CASH_OVERRIDE_BUCKET");
+            }
+            var periodStart = request.PeriodStart.Date;
+            if (await IsPayPeriodLockedAsync(storeCode, periodStart, periodStart.AddDays(request.Weeks * 7 - 1)))
+            {
+                return PayPeriodLocked<AttendancePayPeriodCashOverrideDto>();
+            }
+            if (request.Amount is { } rawAmount
+                && (rawAmount < 0 || rawAmount > MaxCashOverrideAmount || PayrollCalculator.Round2(rawAmount) != rawAmount))
+            {
+                return ApiResponse<AttendancePayPeriodCashOverrideDto>.Error(
+                    $"金额必须在 0 到 {MaxCashOverrideAmount:0} 之间，最多两位小数",
+                    "INVALID_CASH_OVERRIDE_AMOUNT");
+            }
+
+            var existing = await _db.Queryable<AttendancePayPeriodCashOverride>().FirstAsync(item =>
+                item.StoreCode == storeCode && item.PeriodStart == periodStart && item.Weeks == request.Weeks
+                && item.UserGuid == userGuid && item.Bucket == bucketName);
+
+            // 清除：恢复系统值。幂等——本来就没有手填也算成功；不需要重算工资。
+            if (request.Amount is null)
+            {
+                if (existing != null)
+                {
+                    await _db.Deleteable<AttendancePayPeriodCashOverride>().Where(item => item.OverrideGuid == existing.OverrideGuid).ExecuteCommandAsync();
+                }
+                return ApiResponse<AttendancePayPeriodCashOverrideDto>.OK(new AttendancePayPeriodCashOverrideDto
+                {
+                    StoreCode = storeCode,
+                    PeriodStart = periodStart,
+                    Weeks = request.Weeks,
+                    UserGuid = userGuid,
+                    Bucket = bucketName,
+                    Amount = null,
+                    SystemAmount = existing?.SystemAmount ?? 0m,
+                }, "已恢复系统值");
+            }
+
+            // 设置：重算工资，确认这一档有现金工时，并取当时的系统值留痕。
+            var snapshot = await BuildPayrollSnapshotAsync(storeCode, periodStart, request.Weeks, includePending: false, mergeStores: false);
+            var row = (await BuildPayRowsAsync(snapshot))
+                .FirstOrDefault(item => item.UserGuid.Equals(userGuid, StringComparison.OrdinalIgnoreCase));
+            var bucket = row == null
+                ? null
+                : bucketName == nameof(PayrollBucket.PublicHoliday) ? row.Cash.PublicHoliday : row.Cash.Leave;
+            if (bucket == null || !bucket.Editable)
+            {
+                return ApiResponse<AttendancePayPeriodCashOverrideDto>.Error(
+                    "该员工这一档本期没有现金工时（工时已全部在转账里），不能手填现金金额",
+                    "NO_CASH_HOURS_IN_BUCKET");
+            }
+
+            var now = _timeProvider.GetUtcNow().UtcDateTime;
+            var username = _currentUserService.GetCurrentUsername();
+            var amount = request.Amount.Value;
+            if (existing == null)
+            {
+                await _db.Insertable(new AttendancePayPeriodCashOverride
+                {
+                    OverrideGuid = Guid.NewGuid().ToString(),
+                    StoreCode = storeCode,
+                    PeriodStart = periodStart,
+                    Weeks = request.Weeks,
+                    UserGuid = userGuid,
+                    Bucket = bucketName,
+                    Amount = amount,
+                    SystemAmount = bucket.SystemAmount,
+                    UpdatedAt = now,
+                    UpdatedBy = username,
+                }).ExecuteCommandAsync();
+            }
+            else
+            {
+                existing.Amount = amount;
+                existing.SystemAmount = bucket.SystemAmount;
+                existing.UpdatedAt = now;
+                existing.UpdatedBy = username;
+                await _db.Updateable(existing).ExecuteCommandAsync();
+            }
+            return ApiResponse<AttendancePayPeriodCashOverrideDto>.OK(new AttendancePayPeriodCashOverrideDto
+            {
+                StoreCode = storeCode,
+                PeriodStart = periodStart,
+                Weeks = request.Weeks,
+                UserGuid = userGuid,
+                Bucket = bucketName,
+                Amount = amount,
+                SystemAmount = bucket.SystemAmount,
+            }, "现金金额已保存");
+        }
+
         public async Task<ApiResponse<AttendancePayPeriodLeaveApprovalDto>> UpsertPayPeriodLeaveApprovalAsync(
             UpsertAttendancePayPeriodLeaveApprovalDto request)
         {
@@ -1539,8 +1948,20 @@ namespace BlazorApp.Api.Services.React
             }
             var periodStart = request.PeriodStart.Date;
             var periodEnd = periodStart.AddDays(request.Weeks * 7 - 1);
+            // 最后一天没过完不能提交：当天的漏下班、缺勤要到次日 00:00 才生成，这一周的补工时也要等周日过完。
+            var storeToday = ConvertUtcToStoreLocal(
+                _timeProvider.GetUtcNow().UtcDateTime,
+                await ResolveStoreTimeZoneAsync(storeCode, null)).Date;
+            if (storeToday <= periodEnd)
+            {
+                return ApiResponse<AttendancePayPeriodDto>.Error(
+                    $"本期到 {periodEnd:MM-dd} 才结束，第二天才能提交",
+                    "PERIOD_NOT_FINISHED");
+            }
             // 提交前也补一次带薪公假确认，避免漏掉还没生成的待处理就锁了期。
             await GeneratePublicHolidayPayApprovalsAsync(storeCode, periodStart, periodEnd);
+            // 漏下班、缺勤、补工时待审同理：新生成的会让 PendingCount > 0 挡住提交；这里失败必须报错，不能带着漏掉的待审锁期。
+            await GenerateDayCloseReviewsForStorePeriodAsync(storeCode, periodStart, periodEnd, mustSucceed: true);
             var snapshot = await BuildPayrollSnapshotAsync(storeCode, periodStart, request.Weeks, includePending: false, mergeStores: false);
             if (snapshot.PeriodStatus == PayPeriodStatusSubmitted)
             {

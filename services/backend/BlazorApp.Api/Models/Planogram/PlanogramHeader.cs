@@ -56,4 +56,12 @@ internal sealed class PlanogramHeader : BaseEntity
 
     [SugarColumn(IsNullable = true)]
     public DateTime? LastValidatedAt { get; set; }
+
+    /// <summary>
+    /// 方案里的层板清单（JSON 数组：<c>[{"bayIndex":1,"holeRow":20,"thicknessMm":30}]</c>）；空 = 没有层板。
+    /// 库里是 nvarchar(max)（迁移 20261228.001-planogram-decks 加的列）；这里不写 ColumnDataType，免得 SQLite 测试库建表失败。
+    /// 层板总是跟方案头一起读写、一起受 rowVersion 保护，所以不单独建表。
+    /// </summary>
+    [SugarColumn(IsNullable = true)]
+    public string? DecksJson { get; set; }
 }

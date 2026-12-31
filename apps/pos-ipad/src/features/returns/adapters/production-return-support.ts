@@ -4,6 +4,8 @@ import {
   type ReturnRefundPlan,
 } from "@hb/pos-domain/features/returns/return-domain";
 import type { ReturnExecutionCommand } from "@hb/pos-domain/features/returns/return-workflow";
+import { matchesReceiptOrderShortCode } from "@hb/pos-receipt-core/features/receipts/receipt-document";
+import { reportSwallowedError } from "@/core/logging/swallowed-error-log";
 
 import type {
   DurableReturnLine,
@@ -190,8 +192,17 @@ export class DurableCapacityVaultAdapter implements ReturnCapacityVaultPort {
           offlineCashEvidenceId,
         });
       }
-    } catch {
+    } catch (error) {
       // 不能泄露部分 handle；调用方只能把整次 lookup 当作失败。
+      // 原始异常（Vault 写入 / 容量材料校验）会被改判成 RETURN_SOURCE_MISMATCH，先记下来。
+      reportSwallowedError({
+        area: "return",
+        action: "protect-capacity",
+        errorCode: "RETURN_SOURCE_MISMATCH",
+        error,
+        level: "Error",
+        context: { loadedFrom: input.loadedFrom, capacityCount: input.capacities.length },
+      });
       throw sourceMismatch();
     }
     // storeCode 已在入口校验，用它避免日后误删门店边界检查。
@@ -287,7 +298,10 @@ function isReturnableSale(order: LocalOrder, storeCode: string): boolean {
 }
 
 function matchesLocalOrderQuery(order: LocalOrder, query: string): boolean {
-  return order.orderGuid === query || String(order.localSequence) === query;
+  return order.orderGuid === query
+    || String(order.localSequence) === query
+    // 小票只印订单 GUID 末 8 位短码条码（对齐 WPF），断网退货扫它也要能在本机找到原单。
+    || matchesReceiptOrderShortCode(order.orderGuid, query);
 }
 
 function mapSaleLine(order: LocalOrder, line: CartLine): ReceiptReturnLine {

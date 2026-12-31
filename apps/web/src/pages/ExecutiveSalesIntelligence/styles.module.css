@@ -69,6 +69,19 @@
   font-size: 11px;
 }
 
+.statusRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 24px;
+  margin: -8px 2px 10px;
+}
+
+.statusRow .queryStatus {
+  margin: 0;
+}
+
 .scopeAlert {
   margin: -4px 0 12px;
 }

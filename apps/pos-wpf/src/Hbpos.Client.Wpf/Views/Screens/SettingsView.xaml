@@ -5218,6 +5218,42 @@
                                 </ItemsControl.ItemTemplate>
                             </ItemsControl>
                         </Border>
+
+                        <!-- 休眠测试：开「凌晨自动休眠」之前，先确认这台电脑能休眠、能被定时叫醒（约 2 分钟后自动唤醒）。
+                             需要设备管理权限；没有协调器（测试 / 预览）时整张卡片隐藏。 -->
+                        <Border x:Name="HibernateTestCard"
+                                Style="{StaticResource SettingsActionCardStyle}"
+                                Margin="0,12,0,0"
+                                Padding="20,12"
+                                Visibility="{Binding IsHibernateTestVisible, Converter={StaticResource BoolToVis}}">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <materialDesign:PackIcon Grid.Column="0" Kind="PowerSleep" Width="22" Height="22"
+                                                         Margin="0,0,14,0" VerticalAlignment="Center"
+                                                         Foreground="{DynamicResource PosTextSecondaryBrush}" />
+                                <StackPanel Grid.Column="1" Margin="0,0,16,0" VerticalAlignment="Center">
+                                    <TextBlock Text="{loc:Loc settings.hibernateTest.title}" FontSize="15" FontWeight="SemiBold" />
+                                    <TextBlock Text="{loc:Loc settings.hibernateTest.help}"
+                                               FontSize="12.5" TextWrapping="Wrap" Margin="0,2,0,0"
+                                               Foreground="{DynamicResource PosMutedForegroundBrush}" />
+                                </StackPanel>
+                                <Button Grid.Column="2" x:Name="HibernateTestButton"
+                                        Command="{Binding HibernateTestCommand}"
+                                        Style="{StaticResource PosSecondaryButtonStyle}"
+                                        MinHeight="44" VerticalAlignment="Center">
+                                    <StackPanel Orientation="Horizontal">
+                                        <materialDesign:PackIcon Kind="PowerSleep" Width="18" Height="18" Margin="0,0,8,0"
+                                                                 Foreground="{Binding RelativeSource={RelativeSource AncestorType=Button}, Path=Foreground}" />
+                                        <TextBlock Text="{loc:Loc settings.hibernateTest.button}"
+                                                   Foreground="{Binding RelativeSource={RelativeSource AncestorType=Button}, Path=Foreground}" />
+                                    </StackPanel>
+                                </Button>
+                            </Grid>
+                        </Border>
                     </StackPanel>
                 </controls:SettingsPageHost>
             </Grid>

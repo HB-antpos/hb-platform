@@ -123,6 +123,54 @@ test("现金订单从本地账本构造分币金额和十进制数量，AlreadyS
   });
 });
 
+test("顾客在线小票令牌：注入了来源且返回合法令牌才随订单上传；不注入、返回 null、抛错或格式不对都不带该字段且不影响上传", async () => {
+  const accepted = { status: 200, data: { success: true, data: { orderGuid, accepted: true, alreadySynced: false } } };
+  const syncWith = async (tokenForOrder: ((guid: string) => Promise<string | null>) | null) => {
+    const transport = new FakeTransport(accepted);
+    const adapter = new HbposOrderSyncAdapter(
+      transport,
+      new FakeOrders(order()),
+      null,
+      null,
+      tokenForOrder ? { tokenForOrder } : null,
+    );
+    const result = await adapter.sync(orderGuid, JSON.stringify({ orderGuid }));
+    assert.deepEqual(result, { kind: "synced", alreadySynced: false });
+    assert.equal(transport.calls.length, 1);
+    return transport.calls[0]!.data as Record<string, unknown>;
+  };
+
+  // 合法令牌：原样带上，并且是按这张订单的 GUID 取的。
+  const asked: string[] = [];
+  const withToken = await syncWith(async (guid) => {
+    asked.push(guid);
+    return "PVB5A3S1KCWH";
+  });
+  assert.equal(withToken.receiptShareToken, "PVB5A3S1KCWH");
+  assert.deepEqual(asked, [orderGuid]);
+
+  // 不注入来源（手持端）：请求体不出现该字段。
+  assert.equal("receiptShareToken" in (await syncWith(null)), false);
+  // 开关关闭：来源返回 null。
+  assert.equal("receiptShareToken" in (await syncWith(async () => null)), false);
+  // 取令牌抛错（例如读不到本机密钥）：订单照常上传，只是不带令牌。
+  assert.equal(
+    "receiptShareToken" in
+      (await syncWith(async () => {
+        throw new Error("keychain unavailable");
+      })),
+    false,
+  );
+  // 格式不对（长度、小写、含 I/L/O/U）一律不带，避免把脏值送到服务端。
+  for (const invalid of ["PVB5A3S1KCW", "PVB5A3S1KCWHX", "pvb5a3s1kcwh", "PVB5A3S1KCWI", "PVB5A3S1KCWO", ""]) {
+    assert.equal(
+      "receiptShareToken" in (await syncWith(async () => invalid)),
+      false,
+      invalid,
+    );
+  }
+});
+
 test("缺少冻结交易行来源的旧订单不得按当前目录或 ProductBase 猜测上传", async () => {
   const legacy = order();
   const withoutProvenance: LocalOrder = {
@@ -187,6 +235,30 @@ test("已收款历史订单小数数量 400 保留待同步，其余 400 仍是�
   assert.deepEqual(await orderAdapter(invalid).adapter.sync(orderGuid, JSON.stringify({ orderGuid })), {
     kind: "rejected", failure: "business-rejection", code: "ORDER_SYNC_INVALID",
   });
+});
+
+test("网关 / 路由类响应（404、405、413、408、非信封 2xx）保留待传，只有服务端明确的业务结论才永久拒绝", async () => {
+  // 回归：反代配错（例如 nginx 少一个斜杠让 POS 路由全部 404）时，旧实现把窗口内所有积压订单置 Rejected，
+  // 网关恢复后也永不重传，同步历史页没有重试入口。
+  const cases: readonly [string, Error, "retry" | "rejected"][] = [
+    ["404 非信封", new HbposApiError("not found", { kind: "http", status: 404, apiEnvelope: false }), "retry"],
+    ["405 非信封", new HbposApiError("method", { kind: "http", status: 405, apiEnvelope: false }), "retry"],
+    ["413 非信封", new HbposApiError("too large", { kind: "http", status: 413, apiEnvelope: false }), "retry"],
+    ["408 请求超时", new HbposApiError("timeout", { kind: "http", status: 408 }), "retry"],
+    ["2xx 非信封正文", new HbposApiError("html", { kind: "envelope", apiEnvelope: false }), "retry"],
+    ["404 但带业务信封", new HbposApiError("business", { kind: "http", status: 404, code: "ORDER_GONE", apiEnvelope: true }), "rejected"],
+    ["409 冲突", new HbposApiError("conflict", { kind: "http", status: 409, code: "ORDER_CONFLICT" }), "rejected"],
+    ["422 无效", new HbposApiError("invalid", { kind: "http", status: 422, code: "ORDER_INVALID" }), "rejected"],
+    ["2xx 业务信封拒绝", new HbposApiError("rejected", { kind: "envelope", code: "ORDER_REJECTED", apiEnvelope: true }), "rejected"],
+  ];
+  for (const [name, error, kind] of cases) {
+    const result = await orderAdapter(error).adapter.sync(orderGuid, JSON.stringify({ orderGuid }));
+    assert.equal(result.kind, kind, name);
+  }
+  const retry = await orderAdapter(
+    new HbposApiError("not found", { kind: "http", status: 404, apiEnvelope: false }),
+  ).adapter.sync(orderGuid, JSON.stringify({ orderGuid }));
+  assert.deepEqual(retry, { kind: "retry", failure: "server", code: "HTTP_404" });
 });
 
 test("受信任材料只进入本次 HTTP 载荷，仓储中的脱敏订单保持不变", async () => {
@@ -871,7 +943,7 @@ test("员工审计用 canonical UUID 匹配回执，写回仍保留本地原始 
   );
 });
 
-test("历史本地审计事件确定性映射到后端枚举，诊断事件隔离且单批最多 8 条", async () => {
+test("历史本地审计事件确定性映射到后端枚举，放弃支付草稿上传为取消收款，迁移诊断隔离且单批最多 8 条", async () => {
   const ids = [
     "018f1b9b-47c5-7c1b-9f8e-39c5cb3b9d11",
     "018f1b9b-47c5-7c1b-9f8e-39c5cb3b9d12",
@@ -884,7 +956,7 @@ test("历史本地审计事件确定性映射到后端枚举，诊断事件隔�
   ] as const;
   const transport = new FakeTransport({
     status: 200,
-    data: { results: ids.slice(0, 6).map((eventId) => ({ eventId, status: "accepted" })) },
+    data: { results: ids.slice(0, 7).map((eventId) => ({ eventId, status: "accepted" })) },
   });
   const returned = order();
   const returnedOrder: LocalOrder = {
@@ -921,9 +993,8 @@ test("历史本地审计事件确定性映射到后端枚举，诊断事件隔�
 
   assert.deepEqual(await adapter.upload(persistedAudits(events)), {
     kind: "acknowledged",
-    uploadedEventIds: ids.slice(0, 6),
+    uploadedEventIds: ids.slice(0, 7),
     rejected: [
-      { eventId: ids[6], code: "AUDIT_LOCAL_DIAGNOSTIC" },
       { eventId: ids[7], code: "AUDIT_LOCAL_DIAGNOSTIC" },
     ],
   });
@@ -934,6 +1005,7 @@ test("历史本地审计事件确定性映射到后端枚举，诊断事件隔�
     "RETURN_REFUND_COMPLETE",
     "PAYMENT_TENDER_ADD",
     "PAYMENT_TENDER_REMOVE",
+    "PAYMENT_CANCEL",
     "PAYMENT_CANCEL",
   ]);
 
@@ -947,6 +1019,250 @@ test("历史本地审计事件确定性映射到后端枚举，诊断事件隔�
     kind: "rejected",
     code: "AUDIT_BATCH_SIZE_INVALID",
   });
+});
+
+test("主管结案与支付异常类本地审计按 WPF 口径映射上传，退款结案用退款类型，移交恢复中心记失败的收款", async () => {
+  const ids = [
+    "018f1b9b-47c5-7c1b-9f8e-39c5cb3b9f11",
+    "018f1b9b-47c5-7c1b-9f8e-39c5cb3b9f12",
+    "018f1b9b-47c5-7c1b-9f8e-39c5cb3b9f13",
+    "018f1b9b-47c5-7c1b-9f8e-39c5cb3b9f14",
+    "018f1b9b-47c5-7c1b-9f8e-39c5cb3b9f15",
+    "018f1b9b-47c5-7c1b-9f8e-39c5cb3b9f16",
+    "018f1b9b-47c5-7c1b-9f8e-39c5cb3b9f17",
+    "018f1b9b-47c5-7c1b-9f8e-39c5cb3b9f18",
+    "018f1b9b-47c5-7c1b-9f8e-39c5cb3b9f19",
+  ] as const;
+  // 与 auditActorPayload 写入的主管快照同形。
+  const supervisor = { requestingCashierId: "sup-1", requestingCashierName: "Sam", requestingUserGuid: null };
+  const transport = new FakeTransport({
+    status: 200,
+    data: { results: ids.slice(0, 8).map((eventId) => ({ eventId, status: "accepted" })) },
+  });
+  const adapter = new HbposAuditBatchAdapter(transport, new FakeOrders(order("card")), {
+    storeCode: "1003",
+    deviceCode: "IPAD_1",
+    appVersion: "1",
+    instanceId: "i",
+  });
+  const at = "2026-07-28T00:00:00.000Z";
+  const events: AuditEventDraft[] = [
+    { eventId: ids[0], eventType: "PAYMENT_RECOVERY_MANUAL_FINDING", occurredAtIso: at, orderGuid, correlationId: ids[0],
+      payload: { action: "payment-recovery-manual-finding", finding: "unpaid", authorizationId: "auth-1", ...supervisor } },
+    { eventId: ids[1], eventType: "PAYMENT_RECOVERY_REVERSAL_REQUIRED", occurredAtIso: at, orderGuid, correlationId: ids[1],
+      payload: { action: "payment-recovery-reversal-required", attemptId: "a-1", provider: "zeller", orderAmountCents: 1200,
+        terminalChargedCents: 1500, transactionReference: "HBZ-REF-77", authorizationId: "auth-1", ...supervisor } },
+    { eventId: ids[2], eventType: "RETURN_REFUND_SUPERVISOR_NOT_REFUNDED", occurredAtIso: at, orderGuid, correlationId: ids[2],
+      payload: { action: "return-refund-supervisor-resolution", finding: "not-refunded", ...supervisor } },
+    { eventId: ids[3], eventType: "RETURN_REFUND_SUPERVISOR_KEEP_WAITING", occurredAtIso: at, orderGuid, correlationId: ids[3],
+      payload: { action: "return-refund-supervisor-resolution", finding: "keep-waiting", ...supervisor } },
+    { eventId: ids[4], eventType: "PAYMENT_COMPLETE", occurredAtIso: at, orderGuid, correlationId: ids[4],
+      payload: { source: "manual-card-verification", amountCents: 1200, ...supervisor } },
+    { eventId: ids[5], eventType: "INSTALLMENT_REPAYMENT_PAYMENT_METHOD_UNSUPPORTED", occurredAtIso: at, orderGuid: null, correlationId: ids[5],
+      payload: { outcome: "PaymentMethodUnsupported", reason: "Card installment repayment is unsupported.", status: "Failed" } },
+    { eventId: ids[6], eventType: "PAYMENT_RECOVERY_PARKED", occurredAtIso: at, orderGuid, correlationId: ids[6],
+      payload: { action: "payment-recovery-parked", attemptId: "a-1", provider: "linkly-cloud", amountCents: 499, ...supervisor } },
+    { eventId: ids[7], eventType: "PAYMENT_RECOVERY_REPARKED", occurredAtIso: at, orderGuid, correlationId: ids[7],
+      payload: { action: "payment-recovery-reparked", ...supervisor } },
+  ];
+
+  assert.deepEqual(await adapter.upload(persistedAudits(events)), { kind: "uploaded" });
+  type Sent = { operationType: string; outcome: string; reasonCode?: string | null; paymentMethod?: string | null;
+    paymentAmount?: number | null; safeMessage?: string | null; cashierId: string | null;
+    properties: Record<string, string | null> | null };
+  const sent = (transport.calls[0]?.data as { events: Sent[] }).events;
+  assert.deepEqual(sent.map((event) => [event.operationType, event.outcome, event.reasonCode ?? null]), [
+    ["CARD_PAYMENT_SUPERVISOR_RESOLUTION", "Succeeded", "SUPERVISOR_CONFIRMED_NOT_PAID"],
+    ["CARD_PAYMENT_SUPERVISOR_RESOLUTION", "Failed", "REVERSAL_REQUIRED"],
+    ["CARD_REFUND_SUPERVISOR_RESOLUTION", "Succeeded", "SUPERVISOR_CONFIRMED_NOT_REFUNDED"],
+    ["CARD_REFUND_SUPERVISOR_RESOLUTION", "Succeeded", "SUPERVISOR_CONTINUE_WAITING"],
+    ["SALE_COMPLETE", "Succeeded", null],
+    ["INSTALLMENT_REPAYMENT_COMPLETE", "Failed", "PAYMENT_METHOD_UNSUPPORTED"],
+    ["PAYMENT_TENDER_ADD", "Failed", "RECOVERY_PARKED"],
+    ["PAYMENT_TENDER_ADD", "Failed", "RECOVERY_REPARKED"],
+  ]);
+  // 移交恢复中心：带出通道与金额；旧的再次移交 payload 没有通道时不猜。
+  assert.equal(sent[6]?.paymentMethod, "Card");
+  assert.equal(sent[6]?.paymentAmount, 4.99);
+  assert.equal(sent[6]?.properties?.mode, "linkly-cloud");
+  assert.equal("paymentMethod" in (sent[7] as object), false);
+  // 主管结案的操作人取 payload 快照（主管），不是订单收银员。
+  assert.equal(sent[0]?.cashierId, "sup-1");
+  assert.equal(sent[0]?.properties?.result, "unpaid");
+  // 冲正需求要带上终端实扣金额、通道与交易引用，总部才能发起冲正。
+  assert.equal(sent[1]?.paymentMethod, "Zeller");
+  assert.equal(sent[1]?.paymentAmount, 15);
+  assert.equal(sent[1]?.safeMessage, "orderAmountCents=1200 terminalChargedCents=1500");
+  assert.equal(sent[1]?.properties?.financialReference, "HBZ-REF-77");
+  // 退款主管结案保留 action，便于和旧记录对照。
+  assert.equal(sent[2]?.properties?.action, "return-refund-supervisor-resolution");
+  assert.equal(sent[2]?.properties?.result, "not-refunded");
+  // 非主管结案类事件不新增 reasonCode 等字段，保持原上传形状。
+  assert.equal("reasonCode" in (sent[4] as object), false);
+
+  const claimTransport = new FakeTransport({
+    status: 200,
+    data: { results: [{ eventId: ids[8], status: "accepted" }] },
+  });
+  const claimAdapter = new HbposAuditBatchAdapter(claimTransport, new FakeOrders(null), {
+    storeCode: "1003",
+    deviceCode: "IPAD_1",
+    appVersion: "1",
+    instanceId: "i",
+  });
+  assert.deepEqual(await claimAdapter.upload(persistedAudits([{
+    eventId: ids[8], eventType: "INSTALLMENT_REPAYMENT_CLAIM_REVIEW", occurredAtIso: at, orderGuid: null, correlationId: ids[8],
+    payload: { outcome: "RequiresReview", reason: "Repayment claim provider binding mismatch.", status: "Failed" },
+  }])), { kind: "uploaded" });
+  const claim = (claimTransport.calls[0]?.data as { events: Sent[] }).events[0];
+  assert.deepEqual([claim?.operationType, claim?.outcome, claim?.reasonCode], [
+    "INSTALLMENT_REPAYMENT_COMPLETE", "Failed", "CLAIM_REVIEW_REQUIRED",
+  ]);
+});
+
+test("收款类本地事实按 WPF 口径上传为 PAYMENT_TENDER_ADD / REMOVE，礼券作废未释放不再被拒收", async () => {
+  const ids = Array.from({ length: 8 }, (_, index) => `018f1b9b-47c5-7c1b-9f8e-39c5cb3b9a1${index}`);
+  const cashier = { requestingCashierId: "c-1", requestingCashierName: "Ann", requestingUserGuid: null };
+  const transport = new FakeTransport({
+    status: 200,
+    data: { results: ids.map((eventId) => ({ eventId, status: "accepted" })) },
+  });
+  const adapter = new HbposAuditBatchAdapter(transport, new FakeOrders(order("card")), {
+    storeCode: "1003",
+    deviceCode: "IPAD_1",
+    appVersion: "1",
+    instanceId: "i",
+  });
+  const at = "2026-12-02T00:00:00.000Z";
+  const attemptResult = (index: number, payload: Record<string, unknown>): AuditEventDraft => ({
+    eventId: ids[index]!, eventType: "PAYMENT_ATTEMPT_RESULT", occurredAtIso: at, orderGuid, correlationId: ids[index]!,
+    payload: { source: "ipad-pos", operation: "purchase", ...payload, ...cashier },
+  });
+  const events: AuditEventDraft[] = [
+    attemptResult(0, { action: "payment-purchase", provider: "zeller", state: "Declined", previousState: "Submitted", amountCents: 499, responseCode: "05", errorCode: "05" }),
+    attemptResult(1, { action: "payment-purchase", provider: "manual-card", state: "Approved", previousState: "Created", amountCents: 1200 }),
+    attemptResult(2, { action: "payment-purchase", provider: "voucher", state: "Approved", previousState: "Submitted", amountCents: 500 }),
+    attemptResult(3, { action: "payment-refund", operation: "refund", provider: "linkly-cloud", state: "Unknown", previousState: "Submitted", amountCents: -800, errorCode: "LINKLY_TIMEOUT" }),
+    { eventId: ids[4]!, eventType: "PAYMENT_TENDER_REMOVE", occurredAtIso: at, orderGuid, correlationId: ids[4]!,
+      payload: { action: "payment-tender-remove", outcome: "voided-unreleased", result: "voided-unreleased", amountCents: 500, blockedErrorCode: "VOUCHER_RELEASE_FAILED", ...cashier } },
+    { eventId: ids[5]!, eventType: "MIXED_CASH_TENDER_APPENDED", occurredAtIso: at, orderGuid, correlationId: ids[5]!,
+      payload: { action: "mixed-cash-tender-appended", appliedCents: 700, tenderedCents: 1000, changeCents: 300, ...cashier } },
+    { eventId: ids[6]!, eventType: "SALE_COMPLETE", occurredAtIso: at, orderGuid, correlationId: ids[6]!,
+      payload: { checkoutIntentId: "intent-1", localSequence: 7, cashDueCents: 1200, changeCents: 800, ...cashier } },
+    { eventId: ids[7]!, eventType: "PAYMENT_CANCEL", occurredAtIso: at, orderGuid, correlationId: ids[7]!,
+      payload: { source: "ipad-pos", action: "payment-cancel", outcome: "Failed", reasonCode: "CARD_CANCEL_RESULT_UNKNOWN", result: "Unknown", methodLabel: "Card", tenderAmountCents: 499, ...cashier } },
+  ];
+
+  assert.deepEqual(await adapter.upload(persistedAudits(events)), { kind: "uploaded" });
+  type Sent = { operationType: string; outcome: string; reasonCode?: string | null; paymentMethod?: string | null;
+    paymentAmount?: number | null; safeMessage?: string | null; cashierId: string | null;
+    properties: Record<string, string | null> | null };
+  const sent = (transport.calls[0]?.data as { events: Sent[] }).events;
+  assert.deepEqual(
+    sent.map((event) => [event.operationType, event.outcome, event.reasonCode ?? null, event.paymentMethod ?? null, event.paymentAmount ?? null]),
+    [
+      ["PAYMENT_TENDER_ADD", "Failed", "DECLINED", "Card", 4.99],
+      ["PAYMENT_TENDER_ADD", "Succeeded", "MANUAL_CARD_CONFIRMED", "Card", 12],
+      ["PAYMENT_TENDER_ADD", "Succeeded", "SALE", "Voucher", 5],
+      ["PAYMENT_TENDER_ADD", "Failed", "REFUND_RESULT_UNKNOWN", "Card", -8],
+      ["PAYMENT_TENDER_REMOVE", "Succeeded", "VOUCHER_VOIDED_UNRELEASED", "Voucher", -5],
+      ["PAYMENT_TENDER_ADD", "Succeeded", "SALE", "Cash", 7],
+      ["SALE_COMPLETE", "Succeeded", null, "Cash", 12],
+      ["PAYMENT_CANCEL", "Failed", "CARD_CANCEL_RESULT_UNKNOWN", "Card", 4.99],
+    ],
+  );
+  // 操作人取 payload 冻结快照；通道与终态进 properties，响应码进排障信息。
+  assert.equal(sent[0]?.cashierId, "c-1");
+  assert.deepEqual([sent[0]?.properties?.mode, sent[0]?.properties?.result], ["zeller", "Declined"]);
+  assert.equal(sent[0]?.safeMessage, "responseCode=05 errorCode=05");
+  assert.equal(sent[3]?.safeMessage, "errorCode=LINKLY_TIMEOUT");
+  assert.equal(sent[4]?.safeMessage, "errorCode=VOUCHER_RELEASE_FAILED");
+  assert.equal(sent[5]?.safeMessage, "tenderedCents=1000 changeCents=300");
+  // 快速现金只有一条完成记录，现金应收与找零随它上传，不新增原因码字段。
+  assert.equal(sent[6]?.safeMessage, "cashDueCents=1200 changeCents=800");
+  assert.equal("reasonCode" in (sent[6] as object), false);
+});
+
+test("系统操作与服务端订单：payload 直给的原因码 / 排障信息 / 关联订单原样上传，重启允许 Skipped", async () => {
+  const ids = [
+    "018f1b9b-47c5-7c1b-9f8e-39c5cb3b9b11",
+    "018f1b9b-47c5-7c1b-9f8e-39c5cb3b9b12",
+    "018f1b9b-47c5-7c1b-9f8e-39c5cb3b9b13",
+    "018f1b9b-47c5-7c1b-9f8e-39c5cb3b9b14",
+  ] as const;
+  const installmentGuid = "5d1f6b0e-2c1a-4f0e-9b0e-1a2b3c4d5e6f";
+  const transport = new FakeTransport({
+    status: 200,
+    data: { results: ids.slice(0, 3).map((eventId) => ({ eventId, status: "accepted" })) },
+  });
+  // 服务端订单不在本机账本：FakeOrders 返回 null 也不能导致拒收。
+  const adapter = new HbposAuditBatchAdapter(transport, new FakeOrders(null), {
+    storeCode: "1003",
+    deviceCode: "IPAD_1",
+    appVersion: "1",
+    instanceId: "i",
+  });
+  const at = "2026-12-02T00:00:00.000Z";
+  const cashier = { requestingCashierId: "c-2", requestingCashierName: "Bo", requestingUserGuid: null };
+  const events: AuditEventDraft[] = [
+    { eventId: ids[0], eventType: "CATALOG_RESET", occurredAtIso: at, orderGuid: null, correlationId: ids[0],
+      payload: { source: "ipad-pos", action: "catalog-reset", reasonCode: "MANUAL_RESET", safeMessage: "catalogVersion=42", ...cashier } },
+    { eventId: ids[1], eventType: "SYSTEM_RESTART", occurredAtIso: at, orderGuid: null, correlationId: ids[1],
+      payload: { source: "ipad-pos", outcome: "Skipped", reasonCode: "CART_NOT_EMPTY", ...cashier } },
+    { eventId: ids[2], eventType: "INSTALLMENT_PICKUP_CONFIRM", occurredAtIso: at, orderGuid: null, correlationId: ids[2],
+      payload: { source: "ipad-pos", linkedOrderGuid: installmentGuid, methodLabel: "Installment+Cash", tenderAmountCents: 2500,
+        reasonCode: "not a code", ...cashier } },
+    // Skipped 只对重启放行，其他类型仍判非法 outcome。
+    { eventId: ids[3], eventType: "CATALOG_RESET", occurredAtIso: at, orderGuid: null, correlationId: ids[3],
+      payload: { outcome: "Skipped", ...cashier } },
+  ];
+
+  assert.deepEqual(await adapter.upload(persistedAudits(events)), {
+    kind: "acknowledged",
+    uploadedEventIds: ids.slice(0, 3),
+    rejected: [{ eventId: ids[3], code: "AUDIT_OUTCOME_INVALID" }],
+  });
+  type Sent = { operationType: string; outcome: string; orderGuid: string | null; reasonCode?: string | null;
+    paymentMethod?: string | null; paymentAmount?: number | null; safeMessage?: string | null };
+  const sent = (transport.calls[0]?.data as { events: Sent[] }).events;
+  assert.deepEqual(sent.map((event) => [event.operationType, event.outcome, event.orderGuid]), [
+    ["CATALOG_RESET", "Succeeded", null],
+    ["SYSTEM_RESTART", "Skipped", null],
+    ["INSTALLMENT_PICKUP_CONFIRM", "Succeeded", installmentGuid],
+  ]);
+  assert.equal(sent[0]?.reasonCode, "MANUAL_RESET");
+  assert.equal(sent[0]?.safeMessage, "catalogVersion=42");
+  assert.equal(sent[1]?.reasonCode, "CART_NOT_EMPTY");
+  assert.equal(sent[2]?.paymentMethod, "Installment+Cash");
+  assert.equal(sent[2]?.paymentAmount, 25);
+  // 不合规的原因码不上传。
+  assert.equal("reasonCode" in (sent[2] as object), false);
+});
+
+test("收银设置变更 POS_SETTING_CHANGE 按分区原因码与改动摘要上传", async () => {
+  const eventId = "018f1b9b-47c5-7c1b-9f8e-39c5cb3b9c21";
+  const transport = new FakeTransport({
+    status: 200,
+    data: { results: [{ eventId, status: "accepted" }] },
+  });
+  const adapter = new HbposAuditBatchAdapter(transport, new FakeOrders(null), {
+    storeCode: "1003",
+    deviceCode: "IPAD_1",
+    appVersion: "1",
+    instanceId: "i",
+  });
+  assert.deepEqual(await adapter.upload(persistedAudits([{
+    eventId, eventType: "POS_SETTING_CHANGE", occurredAtIso: "2026-12-02T00:00:00.000Z", orderGuid: null, correlationId: eventId,
+    payload: { source: "ipad-pos", screen: "settings", action: "save-payment-methods", outcome: "Succeeded",
+      reasonCode: "PAYMENT_METHODS", result: "saved", safeMessage: "useManualCard=false->true",
+      requestingCashierId: "c-3", requestingCashierName: "Cy", requestingUserGuid: null },
+  }])), { kind: "uploaded" });
+  const sent = (transport.calls[0]?.data as { events: Array<Record<string, unknown>> }).events[0];
+  assert.equal(sent?.operationType, "POS_SETTING_CHANGE");
+  assert.equal(sent?.reasonCode, "PAYMENT_METHODS");
+  assert.equal(sent?.safeMessage, "useManualCard=false->true");
+  assert.deepEqual(sent?.properties, { source: "ipad-pos", action: "save-payment-methods", screen: "settings", result: "saved",
+    requestingCashierId: "c-3", requestingCashierName: "Cy" });
 });
 
 test("正数混合销售退货的旧 PAYMENT_APPROVED_COMPLETE 仍映射为销售完成", async () => {

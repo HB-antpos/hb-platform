@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { Pressable, ScrollView, StyleSheet, View } from "react-native";
-import { ActivityIndicator, Icon, Text } from "react-native-paper";
+import { ActivityIndicator, Button, Icon, Text } from "react-native-paper";
 import {
   isKnownAttendanceApprovalSourceType,
   type KnownAttendanceApprovalSourceType,
@@ -25,8 +25,10 @@ import { ApprovalCard, type ApprovalDetailKind } from "./approvals/ApprovalCard"
 import { ApprovalPersonCard } from "./approvals/ApprovalPersonCard";
 import { PunchReviewDetail } from "./approvals/PunchReviewDetail";
 import { MissingClockOutDetail } from "./approvals/MissingClockOutDetail";
+import { NoShowDetail } from "./approvals/NoShowDetail";
 import { OvertimeReviewDetail } from "./approvals/OvertimeReviewDetail";
 import { SickLeaveReviewDetail } from "./approvals/SickLeaveReviewDetail";
+import { WeeklyMakeupDetail } from "./approvals/WeeklyMakeupDetail";
 import { useApprovalDateLabels } from "./approvals/use-approval-labels";
 
 type ApprovalFilter = "all" | KnownAttendanceApprovalSourceType;
@@ -37,6 +39,8 @@ const FILTER_TYPES: KnownAttendanceApprovalSourceType[] = [
   "PunchAdjustment",
   "Overtime",
   "MissingClockOut",
+  "NoShow",
+  "WeeklyMakeup",
   "MealBreak",
   "Leave",
   "PublicHolidayPay",
@@ -46,7 +50,7 @@ const FILTER_TYPES: KnownAttendanceApprovalSourceType[] = [
 /**
  * 店长审核看板（移动端）：待审核 / 已处理两个页签。
  * 待审核顶部显示打开时对账新增了几条，列表按工作日分组（最近的在上），
- * 加班、漏下班、带薪病假进整页详情处理，其余在卡片上一键处理。
+ * 加班、漏下班、带薪病假、缺勤、打卡异常、整周补工时进整页详情处理，其余在卡片上一键处理。
  */
 export function ManagerApprovalList({
   approvals,
@@ -65,7 +69,8 @@ export function ManagerApprovalList({
   emptyMessage,
   onApprove,
   onReject,
-  onMissingClockOutResolved,
+  onResolved,
+  onCreateOvertime,
 }: {
   approvals: AttendanceApproval[];
   reconcile?: AttendanceApprovalReconcileSummary;
@@ -77,7 +82,7 @@ export function ManagerApprovalList({
   canReview?: boolean;
   /** Attendance.Approval.ReviewSelf：可审本人申请（二次确认）。 */
   canReviewSelf?: boolean;
-  /** Attendance.Punch.AdjustManagedStore：漏下班补下班卡。 */
+  /** Attendance.Punch.AdjustManagedStore：录入或修改计入工时。 */
   canAdjustPunch?: boolean;
   currentUserGuid?: string;
   storeCode?: string;
@@ -86,7 +91,10 @@ export function ManagerApprovalList({
   emptyMessage?: string;
   onApprove: (payload: AttendanceApprovalPayload) => Promise<void>;
   onReject: (payload: AttendanceApprovalPayload) => Promise<void>;
-  onMissingClockOutResolved: (message: string) => Promise<void> | void;
+  /** 详情里录入计入工时 / 转病假 / 不计这段之后：弹提示，数据刷新由详情负责。 */
+  onResolved: (message: string) => void;
+  /** 打开「创建加班」选员工和班次；没有审核权限或没选门店时不传，不显示入口。 */
+  onCreateOvertime?: () => void;
 }) {
   const { t, language } = useAppTranslation(["attendance", "common"]);
   const { weekdayDate, tierRate, submittedLabel } = useApprovalDateLabels();
@@ -166,6 +174,11 @@ export function ManagerApprovalList({
 
   return (
     <View style={styles.root}>
+      {onCreateOvertime ? (
+        <Button mode="outlined" icon="plus" compact style={styles.createOvertime} contentStyle={styles.createOvertimeContent} onPress={onCreateOvertime}>
+          {t("managerOvertime.title")}
+        </Button>
+      ) : null}
       <View style={styles.tabs} accessibilityRole="tablist">
         {(["pending", "processed"] as const).map((key) => {
           const selected = tab === key;
@@ -303,8 +316,29 @@ export function ManagerApprovalList({
           canAdjust={canAdjustPunch}
           isBusy={isBusy}
           onClose={() => setDetail(undefined)}
+          onResolved={onResolved}
+        />
+      ) : null}
+      {detail && detailApproval && detail.kind === "noShow" ? (
+        <NoShowDetail
+          approval={detailApproval}
+          canReview={canReview && (!isSelfApproval(detailApproval, currentUserGuid) || canReviewSelf)}
+          canAdjust={canAdjustPunch}
+          isBusy={isBusy}
+          onClose={() => setDetail(undefined)}
+          onApprove={onApprove}
+          onResolved={onResolved}
+        />
+      ) : null}
+      {detail && detailApproval && detail.kind === "weeklyMakeup" ? (
+        <WeeklyMakeupDetail
+          approval={detailApproval}
+          storeCode={storeCode}
+          canReview={canReview && (!isSelfApproval(detailApproval, currentUserGuid) || canReviewSelf)}
+          isBusy={isBusy}
+          onClose={() => setDetail(undefined)}
+          onApprove={onApprove}
           onReject={onReject}
-          onResolved={onMissingClockOutResolved}
         />
       ) : null}
       {punchDetailApproval ? (
@@ -314,11 +348,13 @@ export function ManagerApprovalList({
           storeCode={storeCode}
           storeName={storeName}
           canReview={canReview && (!isSelfApproval(punchDetailApproval, currentUserGuid) || canReviewSelf)}
+          canAdjust={canAdjustPunch}
           processed={tab === "processed"}
           isBusy={isBusy}
           onClose={() => setPunchDetailGuid(undefined)}
           onApprove={onApprove}
           onReject={onReject}
+          onResolved={onResolved}
         />
       ) : null}
       {detail && detailApproval && detail.kind === "sickLeave" ? (
@@ -360,6 +396,8 @@ const styles = StyleSheet.create({
   chipText: { color: HB_COLORS.textPrimary, fontVariant: ["tabular-nums"] },
   chipTextSelected: { color: HB_COLORS.white },
   chips: { gap: HB_SPACING.xs, paddingVertical: 2 },
+  createOvertime: { alignSelf: "flex-end", backgroundColor: HB_COLORS.white },
+  createOvertimeContent: { minHeight: 44, paddingHorizontal: HB_SPACING.xs },
   empty: { alignItems: "center", gap: HB_SPACING.xs, paddingVertical: HB_SPACING.lg },
   group: { gap: HB_SPACING.xs },
   groupHeader: { alignItems: "baseline", flexDirection: "row", justifyContent: "space-between", paddingHorizontal: 2, paddingTop: HB_SPACING.xs },

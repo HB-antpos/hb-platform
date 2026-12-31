@@ -89,14 +89,22 @@ assert.equal(implicitPreview[0].visible && implicitPreview[0].readOnly, true);
 assert.equal(implicitPreview[2].visible, false);
 
 const fullMenus = getRoleMenuDefinitions("en");
-// Web 菜单目录按页签登记：52 = 原 50 项 + 节日销售报告（#1155）+ 商品陈列图（/pos-admin/planograms，Planogram.View，商品与价格合并页的第 5 个页签）。
-assert.equal(fullMenus.filter((item) => item.platform === "web").length, 53); // +1 扫码打包（Web，/packing） +1 收银端设置下发（Web）
-assert.equal(fullMenus.filter((item) => item.platform === "mobile").length, 47); // +1 扫码打包（移动端） +1 收银端设置下发（移动端）
-// 「人脸比对」合并入口：与后端 FullAppMenu 的 any-of 一致，六个码任一即可见；旧三项目录项保留（旧版 App 兼容）
+// Web 菜单目录按页签登记：52 = 原 50 项 + 节日销售报告（#1155）+ 商品陈列图（/pos-admin/planograms，Planogram.View，Web「仓库管理」下的独立菜单项）。
+assert.equal(fullMenus.filter((item) => item.platform === "web").length, 55); // +1 分店打包（Web，/packing） +1 收银端设置下发（Web） +1 仓库打包（Web，/warehouse/packing） +1 分店客流统计（/pos-admin/store-traffic）
+assert.equal(fullMenus.filter((item) => item.platform === "mobile").length, 53); // +1 邮件（移动端） +1 群聊（移动端） +1 分店打包（移动端） +1 收银端设置下发（移动端） +1 仓库打包（移动端） +1 订货助手（移动端） +1 设备管家（移动端） +1 收银屏消息（移动端）
+// 「人脸比对」合并入口：与后端 FullAppMenu 的 any-of 一致，八个码任一即可见（不含 FaceMatch.Manage）；旧三项目录项保留（旧版 App 兼容）
 assert.deepEqual(
   fullMenus.find((item) => item.platform === "mobile" && item.key === "face-hub")?.permissionCodes,
-  ["FaceCapture.Images.View", "FaceMatch.Unwelcome.Manage", "FaceMatch.Unwelcome.Approve", "FaceMatch.Unwelcome.Review", "FaceMatch.Manage", "FaceCapture.Cameras.Manage"]
+  [
+    "FaceCapture.Images.View", "FaceMatch.Unwelcome.Hits.View", "FaceMatch.Unwelcome.Notify",
+    "FaceMatch.Unwelcome.Manage", "FaceMatch.Unwelcome.Approve", "FaceMatch.Unwelcome.Review",
+    "FaceMatch.Settings.Manage", "FaceCapture.Cameras.Manage",
+  ]
 );
+// 客流统计改认 StoreTraffic.View（移动端 traffic-stats 与 Web /pos-admin/store-traffic），已下线的 FaceMatch.Traffic.View 不再出现在目录里
+assert.deepEqual(fullMenus.find((item) => item.platform === "mobile" && item.key === "traffic-stats")?.permissionCodes, ["StoreTraffic.View"]);
+assert.deepEqual(fullMenus.find((item) => item.platform === "web" && item.key === "/pos-admin/store-traffic")?.permissionCodes, ["StoreTraffic.View"]);
+assert.equal(fullMenus.some((item) => item.permissionCodes.includes("FaceMatch.Traffic.View")), false);
 for (const legacyKey of ["face-unwelcome", "face-match-settings", "face-capture-results"]) {
   assert.ok(fullMenus.some((item) => item.platform === "mobile" && item.key === legacyKey), `旧入口 ${legacyKey} 的目录项保留`);
 }
@@ -113,10 +121,23 @@ assert.deepEqual(
   fullMenus.find((item) => item.platform === "mobile" && item.key === "warehouse-picking")?.permissionCodes,
   ["Warehouse.Picking", "Warehouse.Manage", "Warehouse.ManageOrders"]
 );
-// 扫码打包分店、总仓共用：分店打包权限、总仓打包权限或两个仓库管理权限任一即可见。
+// 打包拆成两个入口：仓库打包认仓库打包权限或两个仓库管理权限；分店打包只认分店打包权限。
+assert.deepEqual(
+  fullMenus.find((item) => item.platform === "mobile" && item.key === "warehouse-packing")?.permissionCodes,
+  ["Warehouse.Packing", "Warehouse.Manage", "Warehouse.ManageOrders"]
+);
 assert.deepEqual(
   fullMenus.find((item) => item.platform === "mobile" && item.key === "packing")?.permissionCodes,
-  ["StorePacking.Use", "Warehouse.Packing", "Warehouse.Manage", "Warehouse.ManageOrders"]
+  ["StorePacking.Use"]
+);
+// Web 侧两个入口同口径：仓库打包在仓库组，分店打包在收银管理组。
+assert.deepEqual(
+  fullMenus.find((item) => item.platform === "web" && item.key === "/warehouse/packing")?.permissionCodes,
+  ["Warehouse.Packing", "Warehouse.Manage", "Warehouse.ManageOrders"]
+);
+assert.deepEqual(
+  fullMenus.find((item) => item.platform === "web" && item.key === "/packing")?.permissionCodes,
+  ["StorePacking.Use"]
 );
 // 季节商品查询会展示其他分店库存，只认独立权限，不复用商品查询的 StoreProducts.View。
 assert.deepEqual(

@@ -2,8 +2,8 @@ import type { AppDownloadsApp, AppDownloadsChannel } from "./logic";
 import type { AppDownloadPlatform } from "./types";
 
 /**
- * 版本发布中心的终端：投放总览 + 三类 App + WPF 收银端。
- * 取值与 Web 版本发布中心的 ?view= 对齐（overview / mobile / ipad / handheld / wpf）。
+ * 版本发布中心的终端：投放总览 + 四类 App + WPF 收银端。
+ * 取值与 Web 版本发布中心的 ?view= 对齐（overview / mobile / ipad / android-pad / handheld / wpf）。
  */
 export type ReleaseCenterTerminal = "overview" | AppDownloadsApp | "wpf";
 
@@ -26,6 +26,7 @@ export const RELEASE_CENTER_TERMINALS: readonly ReleaseCenterTerminal[] = [
   "overview",
   "mobile",
   "ipad",
+  "android-pad",
   "handheld",
   "wpf",
 ];

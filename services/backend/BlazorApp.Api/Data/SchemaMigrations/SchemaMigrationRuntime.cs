@@ -324,6 +324,162 @@ internal interface ISchemaMigrationRuntime
 
     Task VerifyEmployeeProfileHireDateAsync(CancellationToken cancellationToken);
 
+    Task ApplyPosIpadOtaAssignmentAsync(CancellationToken cancellationToken);
+
+    Task VerifyPosIpadOtaAssignmentAsync(CancellationToken cancellationToken);
+
+    Task ApplyAttendancePayCashOverrideAsync(CancellationToken cancellationToken);
+
+    Task VerifyAttendancePayCashOverrideAsync(CancellationToken cancellationToken);
+
+    Task ApplyAttendanceOvertimeThresholdAsync(CancellationToken cancellationToken);
+
+    Task VerifyAttendanceOvertimeThresholdAsync(CancellationToken cancellationToken);
+
+    Task ApplyAttendanceNoShowApprovalAsync(CancellationToken cancellationToken);
+
+    Task VerifyAttendanceNoShowApprovalAsync(CancellationToken cancellationToken);
+
+    Task ApplyPosIpadOtaPlatformAsync(CancellationToken cancellationToken);
+
+    Task VerifyPosIpadOtaPlatformAsync(CancellationToken cancellationToken);
+
+    Task ApplyAndroidNativeUpdatePolicyScopeAsync(CancellationToken cancellationToken);
+
+    Task VerifyAndroidNativeUpdatePolicyScopeAsync(CancellationToken cancellationToken);
+
+    Task ApplyFaceUnwelcomeRenewalAsync(CancellationToken cancellationToken);
+
+    Task VerifyFaceUnwelcomeRenewalAsync(CancellationToken cancellationToken);
+
+    Task ApplyFaceStoreProfileEngineAsync(CancellationToken cancellationToken);
+
+    Task VerifyFaceStoreProfileEngineAsync(CancellationToken cancellationToken);
+
+    Task ApplyDeviceAgentAsync(CancellationToken cancellationToken);
+
+    Task VerifyDeviceAgentAsync(CancellationToken cancellationToken);
+
+    Task ApplyDeviceAgentCommandAsync(CancellationToken cancellationToken);
+
+    Task VerifyDeviceAgentCommandAsync(CancellationToken cancellationToken);
+
+    Task ApplyDeviceAgentLocationAsync(CancellationToken cancellationToken);
+
+    Task VerifyDeviceAgentLocationAsync(CancellationToken cancellationToken);
+
+    Task ApplyDeviceAgentBatteryAsync(CancellationToken cancellationToken);
+
+    Task VerifyDeviceAgentBatteryAsync(CancellationToken cancellationToken);
+
+    Task ApplyDeviceAgentPhotoAsync(CancellationToken cancellationToken);
+
+    Task VerifyDeviceAgentPhotoAsync(CancellationToken cancellationToken);
+
+    Task ApplyDeviceAgentBatteryAlertAsync(CancellationToken cancellationToken);
+
+    Task VerifyDeviceAgentBatteryAlertAsync(CancellationToken cancellationToken);
+
+    Task ApplyDeviceAgentKioskOverrideAsync(CancellationToken cancellationToken);
+
+    Task VerifyDeviceAgentKioskOverrideAsync(CancellationToken cancellationToken);
+
+    Task ApplyDeviceAgentLostModeAsync(CancellationToken cancellationToken);
+
+    Task VerifyDeviceAgentLostModeAsync(CancellationToken cancellationToken);
+
+    Task ApplyAdvertisementDeviceTargetAsync(CancellationToken cancellationToken);
+
+    Task VerifyAdvertisementDeviceTargetAsync(CancellationToken cancellationToken);
+
+    Task ApplyTemporaryAccessGrantAsync(CancellationToken cancellationToken);
+
+    Task VerifyTemporaryAccessGrantAsync(CancellationToken cancellationToken);
+
+    Task ApplyPosScreenMessageAsync(CancellationToken cancellationToken);
+
+    Task VerifyPosScreenMessageAsync(CancellationToken cancellationToken);
+
+    Task ApplyChatPermissionAsync(CancellationToken cancellationToken);
+
+    Task VerifyChatPermissionAsync(CancellationToken cancellationToken);
+
+    Task ApplyPackUpdatedByAsync(CancellationToken cancellationToken);
+
+    Task VerifyPackUpdatedByAsync(CancellationToken cancellationToken);
+
+    Task ApplyAttendanceTimingRuleAsync(CancellationToken cancellationToken);
+
+    Task VerifyAttendanceTimingRuleAsync(CancellationToken cancellationToken);
+
+    Task ApplyAttendanceSevereLateAsync(CancellationToken cancellationToken);
+
+    Task VerifyAttendanceSevereLateAsync(CancellationToken cancellationToken);
+
+    Task ApplyChatCallPermissionAsync(CancellationToken cancellationToken);
+
+    Task VerifyChatCallPermissionAsync(CancellationToken cancellationToken);
+
+    Task ApplyMailAccountAsync(CancellationToken cancellationToken);
+
+    Task VerifyMailAccountAsync(CancellationToken cancellationToken);
+
+    Task ApplyMailMultiPersonalAsync(CancellationToken cancellationToken);
+
+    Task VerifyMailMultiPersonalAsync(CancellationToken cancellationToken);
+
+    Task ApplyMailStoreSharedAddressAsync(CancellationToken cancellationToken);
+
+    Task VerifyMailStoreSharedAddressAsync(CancellationToken cancellationToken);
+
+    Task ApplyAttendanceManagerOvertimeAsync(CancellationToken cancellationToken);
+
+    Task VerifyAttendanceManagerOvertimeAsync(CancellationToken cancellationToken);
+
+    Task ApplyStoreLocationAsync(CancellationToken cancellationToken);
+
+    Task VerifyStoreLocationAsync(CancellationToken cancellationToken);
+
+    Task ApplyProductCaseCodeAsync(CancellationToken cancellationToken);
+
+    Task VerifyProductCaseCodeAsync(CancellationToken cancellationToken);
+
+    Task ApplyFaceHitPhotoAlertAsync(CancellationToken cancellationToken);
+
+    Task VerifyFaceHitPhotoAlertAsync(CancellationToken cancellationToken);
+
+    Task ApplyPlanogramDisplayImageAsync(CancellationToken cancellationToken);
+
+    Task VerifyPlanogramDisplayImageAsync(CancellationToken cancellationToken);
+
+    Task ApplyAttendanceWorkTimeReviewAsync(CancellationToken cancellationToken);
+
+    Task VerifyAttendanceWorkTimeReviewAsync(CancellationToken cancellationToken);
+
+    Task ApplyEmployeeAvatarSubmissionAsync(CancellationToken cancellationToken);
+
+    Task VerifyEmployeeAvatarSubmissionAsync(CancellationToken cancellationToken);
+
+    Task ApplyPlanogramDecksAsync(CancellationToken cancellationToken);
+
+    Task VerifyPlanogramDecksAsync(CancellationToken cancellationToken);
+
+    Task ApplyAttendanceReviewStartAsync(CancellationToken cancellationToken);
+
+    Task VerifyAttendanceReviewStartAsync(CancellationToken cancellationToken);
+
+    Task ApplyStorePackingReopenPermissionAsync(CancellationToken cancellationToken);
+
+    Task VerifyStorePackingReopenPermissionAsync(CancellationToken cancellationToken);
+
+    Task ApplySeasonalCardCostPriceAsync(CancellationToken cancellationToken);
+
+    Task VerifySeasonalCardCostPriceAsync(CancellationToken cancellationToken);
+
+    Task ApplySeasonalCardTaskAsync(CancellationToken cancellationToken);
+
+    Task VerifySeasonalCardTaskAsync(CancellationToken cancellationToken);
+
     Task ApplyMyobPayslipAsync(CancellationToken cancellationToken);
 
     Task VerifyMyobPayslipAsync(CancellationToken cancellationToken);
@@ -2070,6 +2226,859 @@ internal sealed class SqlServerSchemaMigrationRuntime : ISchemaMigrationRuntime
         await SqlServerSchemaMigrationStore.ExecuteReadOnlyBatchAsync(
             _mainDatabase.ConnectionString,
             EmployeeProfileHireDateSchema.VerifySql,
+            _commandTimeoutSeconds,
+            cancellationToken
+        );
+    }
+
+    public async Task ApplyPosIpadOtaAssignmentAsync(CancellationToken cancellationToken)
+    {
+        await SqlServerSchemaMigrationStore.ExecuteBatchAsync(
+            _mainDatabase.ConnectionString,
+            PosIpadOtaAssignmentSchema.ApplySql,
+            _commandTimeoutSeconds,
+            cancellationToken
+        );
+        // 列签名、主键、CHECK 与三个过滤唯一索引通过后协调器才登记账本，已有同名但结构不对的表不会被误标为完成。
+        await VerifyPosIpadOtaAssignmentAsync(cancellationToken);
+    }
+
+    public async Task VerifyPosIpadOtaAssignmentAsync(CancellationToken cancellationToken)
+    {
+        await SqlServerSchemaMigrationStore.ExecuteReadOnlyBatchAsync(
+            _mainDatabase.ConnectionString,
+            PosIpadOtaAssignmentSchema.VerifySql,
+            _commandTimeoutSeconds,
+            cancellationToken
+        );
+    }
+
+    public async Task ApplyAttendancePayCashOverrideAsync(CancellationToken cancellationToken)
+    {
+        await SqlServerSchemaMigrationStore.ExecuteBatchAsync(
+            _mainDatabase.ConnectionString,
+            AttendancePayCashOverrideSchema.ApplySql,
+            _commandTimeoutSeconds,
+            cancellationToken
+        );
+        // 列签名与唯一索引通过后协调器才登记账本，已有同名但结构不对的表不会被误标为完成。
+        await VerifyAttendancePayCashOverrideAsync(cancellationToken);
+    }
+
+    public async Task VerifyAttendancePayCashOverrideAsync(CancellationToken cancellationToken)
+    {
+        await SqlServerSchemaMigrationStore.ExecuteReadOnlyBatchAsync(
+            _mainDatabase.ConnectionString,
+            AttendancePayCashOverrideSchema.VerifySql,
+            _commandTimeoutSeconds,
+            cancellationToken
+        );
+    }
+
+    public async Task ApplyAttendanceOvertimeThresholdAsync(CancellationToken cancellationToken)
+    {
+        await SqlServerSchemaMigrationStore.ExecuteBatchAsync(
+            _mainDatabase.ConnectionString,
+            AttendanceOvertimeThresholdSchema.ApplySql,
+            _commandTimeoutSeconds,
+            cancellationToken
+        );
+        // 列签名通过后协调器才登记账本。
+        await VerifyAttendanceOvertimeThresholdAsync(cancellationToken);
+    }
+
+    public async Task VerifyAttendanceOvertimeThresholdAsync(CancellationToken cancellationToken)
+    {
+        await SqlServerSchemaMigrationStore.ExecuteReadOnlyBatchAsync(
+            _mainDatabase.ConnectionString,
+            AttendanceOvertimeThresholdSchema.VerifySql,
+            _commandTimeoutSeconds,
+            cancellationToken
+        );
+    }
+
+    public async Task ApplyAttendanceNoShowApprovalAsync(CancellationToken cancellationToken)
+    {
+        await SqlServerSchemaMigrationStore.ExecuteBatchAsync(
+            _mainDatabase.ConnectionString,
+            AttendanceNoShowApprovalSchema.ApplySql,
+            _commandTimeoutSeconds,
+            cancellationToken
+        );
+        // 列签名通过后协调器才登记账本。
+        await VerifyAttendanceNoShowApprovalAsync(cancellationToken);
+    }
+
+    public async Task VerifyAttendanceNoShowApprovalAsync(CancellationToken cancellationToken)
+    {
+        await SqlServerSchemaMigrationStore.ExecuteReadOnlyBatchAsync(
+            _mainDatabase.ConnectionString,
+            AttendanceNoShowApprovalSchema.VerifySql,
+            _commandTimeoutSeconds,
+            cancellationToken
+        );
+    }
+
+    public async Task ApplyPosIpadOtaPlatformAsync(CancellationToken cancellationToken)
+    {
+        await SqlServerSchemaMigrationStore.ExecuteBatchAsync(
+            _mainDatabase.ConnectionString,
+            PosIpadOtaPlatformSchema.ApplySql,
+            _commandTimeoutSeconds,
+            cancellationToken
+        );
+        // 新列、CHECK 与按平台拆开的唯一索引都通过后协调器才登记账本。
+        await VerifyPosIpadOtaPlatformAsync(cancellationToken);
+    }
+
+    public async Task ApplyAndroidNativeUpdatePolicyScopeAsync(CancellationToken cancellationToken)
+    {
+        await SqlServerSchemaMigrationStore.ExecuteBatchAsync(
+            _mainDatabase.ConnectionString,
+            AndroidNativeUpdatePolicyScopeSchema.ApplySql,
+            _commandTimeoutSeconds,
+            cancellationToken
+        );
+        // 新列、CHECK、目标表与索引签名都通过后协调器才登记账本。
+        await VerifyAndroidNativeUpdatePolicyScopeAsync(cancellationToken);
+    }
+
+    public async Task VerifyAndroidNativeUpdatePolicyScopeAsync(CancellationToken cancellationToken)
+    {
+        await SqlServerSchemaMigrationStore.ExecuteReadOnlyBatchAsync(
+            _mainDatabase.ConnectionString,
+            AndroidNativeUpdatePolicyScopeSchema.VerifySql,
+            _commandTimeoutSeconds,
+            cancellationToken
+        );
+    }
+
+    public async Task ApplyFaceUnwelcomeRenewalAsync(CancellationToken cancellationToken)
+    {
+        await SqlServerSchemaMigrationStore.ExecuteBatchAsync(
+            _mainDatabase.ConnectionString,
+            FaceUnwelcomeRenewalSchema.ApplySql,
+            _commandTimeoutSeconds,
+            cancellationToken
+        );
+        // 两个新列的类型与可空性都通过后协调器才登记账本。
+        await VerifyFaceUnwelcomeRenewalAsync(cancellationToken);
+    }
+
+    public async Task VerifyFaceUnwelcomeRenewalAsync(CancellationToken cancellationToken)
+    {
+        await SqlServerSchemaMigrationStore.ExecuteReadOnlyBatchAsync(
+            _mainDatabase.ConnectionString,
+            FaceUnwelcomeRenewalSchema.VerifySql,
+            _commandTimeoutSeconds,
+            cancellationToken
+        );
+    }
+
+    public async Task ApplyFaceStoreProfileEngineAsync(CancellationToken cancellationToken)
+    {
+        await SqlServerSchemaMigrationStore.ExecuteBatchAsync(
+            _mainDatabase.ConnectionString,
+            FaceStoreProfileEngineSchema.ApplySql,
+            _commandTimeoutSeconds,
+            cancellationToken
+        );
+        // 新列的类型与可空性通过后协调器才登记账本。
+        await VerifyFaceStoreProfileEngineAsync(cancellationToken);
+    }
+
+    public async Task VerifyFaceStoreProfileEngineAsync(CancellationToken cancellationToken)
+    {
+        await SqlServerSchemaMigrationStore.ExecuteReadOnlyBatchAsync(
+            _mainDatabase.ConnectionString,
+            FaceStoreProfileEngineSchema.VerifySql,
+            _commandTimeoutSeconds,
+            cancellationToken
+        );
+    }
+
+    public async Task ApplyDeviceAgentAsync(CancellationToken cancellationToken)
+    {
+        await SqlServerSchemaMigrationStore.ExecuteBatchAsync(
+            _mainDatabase.ConnectionString,
+            DeviceAgentSchema.ApplySql,
+            _commandTimeoutSeconds,
+            cancellationToken
+        );
+        // 三张新表的列与索引签名通过后协调器才登记账本。
+        await VerifyDeviceAgentAsync(cancellationToken);
+    }
+
+    public async Task VerifyDeviceAgentAsync(CancellationToken cancellationToken)
+    {
+        await SqlServerSchemaMigrationStore.ExecuteReadOnlyBatchAsync(
+            _mainDatabase.ConnectionString,
+            DeviceAgentSchema.VerifySql,
+            _commandTimeoutSeconds,
+            cancellationToken
+        );
+    }
+
+    public async Task ApplyDeviceAgentCommandAsync(CancellationToken cancellationToken)
+    {
+        await SqlServerSchemaMigrationStore.ExecuteBatchAsync(
+            _mainDatabase.ConnectionString,
+            DeviceAgentCommandSchema.ApplySql,
+            _commandTimeoutSeconds,
+            cancellationToken
+        );
+        // 指令表的列、自增主键与索引签名通过后协调器才登记账本。
+        await VerifyDeviceAgentCommandAsync(cancellationToken);
+    }
+
+    public async Task VerifyDeviceAgentCommandAsync(CancellationToken cancellationToken)
+    {
+        await SqlServerSchemaMigrationStore.ExecuteReadOnlyBatchAsync(
+            _mainDatabase.ConnectionString,
+            DeviceAgentCommandSchema.VerifySql,
+            _commandTimeoutSeconds,
+            cancellationToken
+        );
+    }
+
+    public async Task ApplyDeviceAgentLocationAsync(CancellationToken cancellationToken)
+    {
+        await SqlServerSchemaMigrationStore.ExecuteBatchAsync(
+            _mainDatabase.ConnectionString,
+            DeviceAgentLocationSchema.ApplySql,
+            _commandTimeoutSeconds,
+            cancellationToken
+        );
+        // 位置表的列、自增主键与索引签名通过后协调器才登记账本。
+        await VerifyDeviceAgentLocationAsync(cancellationToken);
+    }
+
+    public async Task VerifyDeviceAgentLocationAsync(CancellationToken cancellationToken)
+    {
+        await SqlServerSchemaMigrationStore.ExecuteReadOnlyBatchAsync(
+            _mainDatabase.ConnectionString,
+            DeviceAgentLocationSchema.VerifySql,
+            _commandTimeoutSeconds,
+            cancellationToken
+        );
+    }
+
+    public async Task ApplyDeviceAgentBatteryAsync(CancellationToken cancellationToken)
+    {
+        await SqlServerSchemaMigrationStore.ExecuteBatchAsync(
+            _mainDatabase.ConnectionString,
+            DeviceAgentBatterySchema.ApplySql,
+            _commandTimeoutSeconds,
+            cancellationToken
+        );
+        // 三张电池表的列、主键与索引签名都通过后协调器才登记账本。
+        await VerifyDeviceAgentBatteryAsync(cancellationToken);
+    }
+
+    public async Task VerifyDeviceAgentBatteryAsync(CancellationToken cancellationToken)
+    {
+        await SqlServerSchemaMigrationStore.ExecuteReadOnlyBatchAsync(
+            _mainDatabase.ConnectionString,
+            DeviceAgentBatterySchema.VerifySql,
+            _commandTimeoutSeconds,
+            cancellationToken
+        );
+    }
+
+    public async Task ApplyDeviceAgentPhotoAsync(CancellationToken cancellationToken)
+    {
+        await SqlServerSchemaMigrationStore.ExecuteBatchAsync(
+            _mainDatabase.ConnectionString,
+            DeviceAgentPhotoSchema.ApplySql,
+            _commandTimeoutSeconds,
+            cancellationToken
+        );
+        // 照片与审计两张表的列、主键与索引签名都通过后协调器才登记账本。
+        await VerifyDeviceAgentPhotoAsync(cancellationToken);
+    }
+
+    public async Task VerifyDeviceAgentPhotoAsync(CancellationToken cancellationToken)
+    {
+        await SqlServerSchemaMigrationStore.ExecuteReadOnlyBatchAsync(
+            _mainDatabase.ConnectionString,
+            DeviceAgentPhotoSchema.VerifySql,
+            _commandTimeoutSeconds,
+            cancellationToken
+        );
+    }
+
+    public async Task ApplyDeviceAgentBatteryAlertAsync(CancellationToken cancellationToken)
+    {
+        await SqlServerSchemaMigrationStore.ExecuteBatchAsync(
+            _mainDatabase.ConnectionString,
+            DeviceAgentBatteryAlertSchema.ApplySql,
+            _commandTimeoutSeconds,
+            cancellationToken
+        );
+        // 权限行确实在库里，协调器才登记账本。
+        await VerifyDeviceAgentBatteryAlertAsync(cancellationToken);
+    }
+
+    public async Task VerifyDeviceAgentBatteryAlertAsync(CancellationToken cancellationToken)
+    {
+        await SqlServerSchemaMigrationStore.ExecuteReadOnlyBatchAsync(
+            _mainDatabase.ConnectionString,
+            DeviceAgentBatteryAlertSchema.VerifySql,
+            _commandTimeoutSeconds,
+            cancellationToken
+        );
+    }
+
+    public async Task ApplyDeviceAgentKioskOverrideAsync(CancellationToken cancellationToken)
+    {
+        await SqlServerSchemaMigrationStore.ExecuteBatchAsync(
+            _mainDatabase.ConnectionString,
+            DeviceAgentKioskOverrideSchema.ApplySql,
+            _commandTimeoutSeconds,
+            cancellationToken
+        );
+        // 设备表四个新列与修改记录表的列、主键与索引签名都通过后协调器才登记账本。
+        await VerifyDeviceAgentKioskOverrideAsync(cancellationToken);
+    }
+
+    public async Task VerifyDeviceAgentKioskOverrideAsync(CancellationToken cancellationToken)
+    {
+        await SqlServerSchemaMigrationStore.ExecuteReadOnlyBatchAsync(
+            _mainDatabase.ConnectionString,
+            DeviceAgentKioskOverrideSchema.VerifySql,
+            _commandTimeoutSeconds,
+            cancellationToken
+        );
+    }
+
+    public async Task ApplyDeviceAgentLostModeAsync(CancellationToken cancellationToken)
+    {
+        await SqlServerSchemaMigrationStore.ExecuteBatchAsync(
+            _mainDatabase.ConnectionString,
+            DeviceAgentLostModeSchema.ApplySql,
+            _commandTimeoutSeconds,
+            cancellationToken
+        );
+        // 案件表、事件表、位置表新列与过滤索引的签名都通过后协调器才登记账本。
+        await VerifyDeviceAgentLostModeAsync(cancellationToken);
+    }
+
+    public async Task VerifyDeviceAgentLostModeAsync(CancellationToken cancellationToken)
+    {
+        await SqlServerSchemaMigrationStore.ExecuteReadOnlyBatchAsync(
+            _mainDatabase.ConnectionString,
+            DeviceAgentLostModeSchema.VerifySql,
+            _commandTimeoutSeconds,
+            cancellationToken
+        );
+    }
+
+    public async Task ApplyAdvertisementDeviceTargetAsync(CancellationToken cancellationToken)
+    {
+        await SqlServerSchemaMigrationStore.ExecuteBatchAsync(
+            _mainDatabase.ConnectionString,
+            AdvertisementDeviceTargetSchema.ApplySql,
+            _commandTimeoutSeconds,
+            cancellationToken
+        );
+        // 表签名通过后协调器才登记账本，同名但定义不符的表不会被误标为完成。
+        await VerifyAdvertisementDeviceTargetAsync(cancellationToken);
+    }
+
+    public async Task VerifyAdvertisementDeviceTargetAsync(CancellationToken cancellationToken)
+    {
+        await SqlServerSchemaMigrationStore.ExecuteReadOnlyBatchAsync(
+            _mainDatabase.ConnectionString,
+            AdvertisementDeviceTargetSchema.VerifySql,
+            _commandTimeoutSeconds,
+            cancellationToken
+        );
+    }
+
+    public async Task ApplyTemporaryAccessGrantAsync(CancellationToken cancellationToken)
+    {
+        await SqlServerSchemaMigrationStore.ExecuteBatchAsync(
+            _mainDatabase.ConnectionString,
+            TemporaryAccessGrantSchema.ApplySql,
+            _commandTimeoutSeconds,
+            cancellationToken
+        );
+        // 表签名通过后协调器才登记账本，同名但定义不符的表不会被误标为完成。
+        await VerifyTemporaryAccessGrantAsync(cancellationToken);
+    }
+
+    public async Task VerifyTemporaryAccessGrantAsync(CancellationToken cancellationToken)
+    {
+        await SqlServerSchemaMigrationStore.ExecuteReadOnlyBatchAsync(
+            _mainDatabase.ConnectionString,
+            TemporaryAccessGrantSchema.VerifySql,
+            _commandTimeoutSeconds,
+            cancellationToken
+        );
+    }
+
+    public async Task ApplyPosScreenMessageAsync(CancellationToken cancellationToken)
+    {
+        await SqlServerSchemaMigrationStore.ExecuteBatchAsync(
+            _mainDatabase.ConnectionString,
+            PosScreenMessageSchema.ApplySql,
+            _commandTimeoutSeconds,
+            cancellationToken
+        );
+        // 表签名通过后协调器才登记账本，同名但定义不符的表不会被误标为完成。
+        await VerifyPosScreenMessageAsync(cancellationToken);
+    }
+
+    public async Task VerifyPosScreenMessageAsync(CancellationToken cancellationToken)
+    {
+        await SqlServerSchemaMigrationStore.ExecuteReadOnlyBatchAsync(
+            _mainDatabase.ConnectionString,
+            PosScreenMessageSchema.VerifySql,
+            _commandTimeoutSeconds,
+            cancellationToken
+        );
+    }
+
+    public async Task ApplyChatPermissionAsync(CancellationToken cancellationToken)
+    {
+        await SqlServerSchemaMigrationStore.ExecuteBatchAsync(
+            _mainDatabase.ConnectionString,
+            ChatPermissionSchema.ApplySql,
+            _commandTimeoutSeconds,
+            cancellationToken
+        );
+        await VerifyChatPermissionAsync(cancellationToken);
+    }
+
+    public async Task VerifyChatPermissionAsync(CancellationToken cancellationToken)
+    {
+        await SqlServerSchemaMigrationStore.ExecuteReadOnlyBatchAsync(
+            _mainDatabase.ConnectionString,
+            ChatPermissionSchema.VerifySql,
+            _commandTimeoutSeconds,
+            cancellationToken
+        );
+    }
+
+    public async Task ApplyPackUpdatedByAsync(CancellationToken cancellationToken)
+    {
+        await SqlServerSchemaMigrationStore.ExecuteBatchAsync(
+            _mainDatabase.ConnectionString,
+            PackUpdatedBySchema.ApplySql,
+            _commandTimeoutSeconds,
+            cancellationToken
+        );
+        // 两张表的列签名通过后协调器才登记账本。
+        await VerifyPackUpdatedByAsync(cancellationToken);
+    }
+
+    public async Task VerifyPackUpdatedByAsync(CancellationToken cancellationToken)
+    {
+        await SqlServerSchemaMigrationStore.ExecuteReadOnlyBatchAsync(
+            _mainDatabase.ConnectionString,
+            PackUpdatedBySchema.VerifySql,
+            _commandTimeoutSeconds,
+            cancellationToken
+        );
+    }
+
+    public async Task ApplyAttendanceTimingRuleAsync(CancellationToken cancellationToken)
+    {
+        await SqlServerSchemaMigrationStore.ExecuteBatchAsync(
+            _mainDatabase.ConnectionString,
+            AttendanceTimingRuleSchema.ApplySql,
+            _commandTimeoutSeconds,
+            cancellationToken
+        );
+        // 表结构与唯一索引通过后协调器才登记账本。
+        await VerifyAttendanceTimingRuleAsync(cancellationToken);
+    }
+
+    public async Task VerifyAttendanceTimingRuleAsync(CancellationToken cancellationToken)
+    {
+        await SqlServerSchemaMigrationStore.ExecuteReadOnlyBatchAsync(
+            _mainDatabase.ConnectionString,
+            AttendanceTimingRuleSchema.VerifySql,
+            _commandTimeoutSeconds,
+            cancellationToken
+        );
+    }
+
+    public async Task ApplyAttendanceSevereLateAsync(CancellationToken cancellationToken)
+    {
+        await SqlServerSchemaMigrationStore.ExecuteBatchAsync(
+            _mainDatabase.ConnectionString,
+            AttendanceSevereLateSchema.ApplySql,
+            _commandTimeoutSeconds,
+            cancellationToken
+        );
+        // 新列通过后协调器才登记账本。
+        await VerifyAttendanceSevereLateAsync(cancellationToken);
+    }
+
+    public async Task VerifyAttendanceSevereLateAsync(CancellationToken cancellationToken)
+    {
+        await SqlServerSchemaMigrationStore.ExecuteReadOnlyBatchAsync(
+            _mainDatabase.ConnectionString,
+            AttendanceSevereLateSchema.VerifySql,
+            _commandTimeoutSeconds,
+            cancellationToken
+        );
+    }
+
+    public async Task ApplyAttendanceManagerOvertimeAsync(CancellationToken cancellationToken)
+    {
+        await SqlServerSchemaMigrationStore.ExecuteBatchAsync(
+            _mainDatabase.ConnectionString,
+            AttendanceManagerOvertimeSchema.ApplySql,
+            _commandTimeoutSeconds,
+            cancellationToken
+        );
+        // 新列通过后协调器才登记账本。
+        await VerifyAttendanceManagerOvertimeAsync(cancellationToken);
+    }
+
+    public async Task VerifyAttendanceManagerOvertimeAsync(CancellationToken cancellationToken)
+    {
+        await SqlServerSchemaMigrationStore.ExecuteReadOnlyBatchAsync(
+            _mainDatabase.ConnectionString,
+            AttendanceManagerOvertimeSchema.VerifySql,
+            _commandTimeoutSeconds,
+            cancellationToken
+        );
+    }
+
+    public async Task ApplyStoreLocationAsync(CancellationToken cancellationToken)
+    {
+        await SqlServerSchemaMigrationStore.ExecuteBatchAsync(
+            _mainDatabase.ConnectionString,
+            StoreLocationSchema.ApplySql,
+            _commandTimeoutSeconds,
+            cancellationToken
+        );
+        // 新表通过校验后协调器才登记账本。
+        await VerifyStoreLocationAsync(cancellationToken);
+    }
+
+    public async Task VerifyStoreLocationAsync(CancellationToken cancellationToken)
+    {
+        await SqlServerSchemaMigrationStore.ExecuteReadOnlyBatchAsync(
+            _mainDatabase.ConnectionString,
+            StoreLocationSchema.VerifySql,
+            _commandTimeoutSeconds,
+            cancellationToken
+        );
+    }
+
+    public async Task ApplyProductCaseCodeAsync(CancellationToken cancellationToken)
+    {
+        await SqlServerSchemaMigrationStore.ExecuteBatchAsync(
+            _mainDatabase.ConnectionString,
+            ProductCaseCodeSchema.ApplySql,
+            _commandTimeoutSeconds,
+            cancellationToken
+        );
+        // 新表通过校验后协调器才登记账本。
+        await VerifyProductCaseCodeAsync(cancellationToken);
+    }
+
+    public async Task VerifyProductCaseCodeAsync(CancellationToken cancellationToken)
+    {
+        await SqlServerSchemaMigrationStore.ExecuteReadOnlyBatchAsync(
+            _mainDatabase.ConnectionString,
+            ProductCaseCodeSchema.VerifySql,
+            _commandTimeoutSeconds,
+            cancellationToken
+        );
+    }
+
+    public async Task ApplyFaceHitPhotoAlertAsync(CancellationToken cancellationToken)
+    {
+        await SqlServerSchemaMigrationStore.ExecuteBatchAsync(
+            _mainDatabase.ConnectionString,
+            FaceHitPhotoAlertSchema.ApplySql,
+            _commandTimeoutSeconds,
+            cancellationToken
+        );
+        // 新列与新表通过校验后协调器才登记账本。
+        await VerifyFaceHitPhotoAlertAsync(cancellationToken);
+    }
+
+    public async Task VerifyFaceHitPhotoAlertAsync(CancellationToken cancellationToken)
+    {
+        await SqlServerSchemaMigrationStore.ExecuteReadOnlyBatchAsync(
+            _mainDatabase.ConnectionString,
+            FaceHitPhotoAlertSchema.VerifySql,
+            _commandTimeoutSeconds,
+            cancellationToken
+        );
+    }
+
+    public async Task ApplyPlanogramDisplayImageAsync(CancellationToken cancellationToken)
+    {
+        await SqlServerSchemaMigrationStore.ExecuteBatchAsync(
+            _mainDatabase.ConnectionString,
+            PlanogramDisplayImageSchema.ApplySql,
+            _commandTimeoutSeconds,
+            cancellationToken
+        );
+        // 新列通过校验后协调器才登记账本。
+        await VerifyPlanogramDisplayImageAsync(cancellationToken);
+    }
+
+    public async Task VerifyPlanogramDisplayImageAsync(CancellationToken cancellationToken)
+    {
+        await SqlServerSchemaMigrationStore.ExecuteReadOnlyBatchAsync(
+            _mainDatabase.ConnectionString,
+            PlanogramDisplayImageSchema.VerifySql,
+            _commandTimeoutSeconds,
+            cancellationToken
+        );
+    }
+
+    public async Task ApplyAttendanceWorkTimeReviewAsync(CancellationToken cancellationToken)
+    {
+        await SqlServerSchemaMigrationStore.ExecuteBatchAsync(
+            _mainDatabase.ConnectionString,
+            AttendanceWorkTimeReviewSchema.ApplySql,
+            _commandTimeoutSeconds,
+            cancellationToken
+        );
+        // 新列和新表通过校验后协调器才登记账本。
+        await VerifyAttendanceWorkTimeReviewAsync(cancellationToken);
+    }
+
+    public async Task VerifyAttendanceWorkTimeReviewAsync(CancellationToken cancellationToken)
+    {
+        await SqlServerSchemaMigrationStore.ExecuteReadOnlyBatchAsync(
+            _mainDatabase.ConnectionString,
+            AttendanceWorkTimeReviewSchema.VerifySql,
+            _commandTimeoutSeconds,
+            cancellationToken
+        );
+    }
+
+    public async Task ApplyEmployeeAvatarSubmissionAsync(CancellationToken cancellationToken)
+    {
+        await SqlServerSchemaMigrationStore.ExecuteBatchAsync(
+            _mainDatabase.ConnectionString,
+            EmployeeAvatarSubmissionSchema.ApplySql,
+            _commandTimeoutSeconds,
+            cancellationToken
+        );
+        // 新表、索引和权限码通过校验后协调器才登记账本。
+        await VerifyEmployeeAvatarSubmissionAsync(cancellationToken);
+    }
+
+    public async Task VerifyEmployeeAvatarSubmissionAsync(CancellationToken cancellationToken)
+    {
+        await SqlServerSchemaMigrationStore.ExecuteReadOnlyBatchAsync(
+            _mainDatabase.ConnectionString,
+            EmployeeAvatarSubmissionSchema.VerifySql,
+            _commandTimeoutSeconds,
+            cancellationToken
+        );
+    }
+
+    public async Task ApplyPlanogramDecksAsync(CancellationToken cancellationToken)
+    {
+        await SqlServerSchemaMigrationStore.ExecuteBatchAsync(
+            _mainDatabase.ConnectionString,
+            PlanogramDecksSchema.ApplySql,
+            _commandTimeoutSeconds,
+            cancellationToken
+        );
+        // 新列通过校验后协调器才登记账本。
+        await VerifyPlanogramDecksAsync(cancellationToken);
+    }
+
+    public async Task VerifyPlanogramDecksAsync(CancellationToken cancellationToken)
+    {
+        await SqlServerSchemaMigrationStore.ExecuteReadOnlyBatchAsync(
+            _mainDatabase.ConnectionString,
+            PlanogramDecksSchema.VerifySql,
+            _commandTimeoutSeconds,
+            cancellationToken
+        );
+    }
+
+    public async Task ApplyAttendanceReviewStartAsync(CancellationToken cancellationToken)
+    {
+        await SqlServerSchemaMigrationStore.ExecuteBatchAsync(
+            _mainDatabase.ConnectionString,
+            AttendanceReviewStartSchema.ApplySql,
+            _commandTimeoutSeconds,
+            cancellationToken
+        );
+        // 新表通过校验后协调器才登记账本。
+        await VerifyAttendanceReviewStartAsync(cancellationToken);
+    }
+
+    public async Task VerifyAttendanceReviewStartAsync(CancellationToken cancellationToken)
+    {
+        await SqlServerSchemaMigrationStore.ExecuteReadOnlyBatchAsync(
+            _mainDatabase.ConnectionString,
+            AttendanceReviewStartSchema.VerifySql,
+            _commandTimeoutSeconds,
+            cancellationToken
+        );
+    }
+
+    public async Task ApplyStorePackingReopenPermissionAsync(CancellationToken cancellationToken)
+    {
+        await SqlServerSchemaMigrationStore.ExecuteBatchAsync(
+            _mainDatabase.ConnectionString,
+            StorePackingReopenPermissionSchema.ApplySql,
+            _commandTimeoutSeconds,
+            cancellationToken
+        );
+        await VerifyStorePackingReopenPermissionAsync(cancellationToken);
+    }
+
+    public async Task VerifyStorePackingReopenPermissionAsync(CancellationToken cancellationToken)
+    {
+        await SqlServerSchemaMigrationStore.ExecuteReadOnlyBatchAsync(
+            _mainDatabase.ConnectionString,
+            StorePackingReopenPermissionSchema.VerifySql,
+            _commandTimeoutSeconds,
+            cancellationToken
+        );
+    }
+
+    public async Task ApplySeasonalCardCostPriceAsync(CancellationToken cancellationToken)
+    {
+        await SqlServerSchemaMigrationStore.ExecuteBatchAsync(
+            _mainDatabase.ConnectionString,
+            SeasonalCardCostPriceSchema.ApplySql,
+            _commandTimeoutSeconds,
+            cancellationToken
+        );
+        // 新表通过校验后协调器才登记账本。
+        await VerifySeasonalCardCostPriceAsync(cancellationToken);
+    }
+
+    public async Task VerifySeasonalCardCostPriceAsync(CancellationToken cancellationToken)
+    {
+        await SqlServerSchemaMigrationStore.ExecuteReadOnlyBatchAsync(
+            _mainDatabase.ConnectionString,
+            SeasonalCardCostPriceSchema.VerifySql,
+            _commandTimeoutSeconds,
+            cancellationToken
+        );
+    }
+
+    public async Task ApplySeasonalCardTaskAsync(CancellationToken cancellationToken)
+    {
+        await SqlServerSchemaMigrationStore.ExecuteBatchAsync(
+            _mainDatabase.ConnectionString,
+            SeasonalCardTaskSchema.ApplySql,
+            _commandTimeoutSeconds,
+            cancellationToken
+        );
+        // 新表、索引和权限码通过校验后协调器才登记账本。
+        await VerifySeasonalCardTaskAsync(cancellationToken);
+    }
+
+    public async Task VerifySeasonalCardTaskAsync(CancellationToken cancellationToken)
+    {
+        await SqlServerSchemaMigrationStore.ExecuteReadOnlyBatchAsync(
+            _mainDatabase.ConnectionString,
+            SeasonalCardTaskSchema.VerifySql,
+            _commandTimeoutSeconds,
+            cancellationToken
+        );
+    }
+
+    public async Task ApplyChatCallPermissionAsync(CancellationToken cancellationToken)
+    {
+        await SqlServerSchemaMigrationStore.ExecuteBatchAsync(
+            _mainDatabase.ConnectionString,
+            ChatCallPermissionSchema.ApplySql,
+            _commandTimeoutSeconds,
+            cancellationToken
+        );
+        await VerifyChatCallPermissionAsync(cancellationToken);
+    }
+
+    public async Task VerifyChatCallPermissionAsync(CancellationToken cancellationToken)
+    {
+        await SqlServerSchemaMigrationStore.ExecuteReadOnlyBatchAsync(
+            _mainDatabase.ConnectionString,
+            ChatCallPermissionSchema.VerifySql,
+            _commandTimeoutSeconds,
+            cancellationToken
+        );
+    }
+
+    public async Task ApplyMailAccountAsync(CancellationToken cancellationToken)
+    {
+        await SqlServerSchemaMigrationStore.ExecuteBatchAsync(
+            _mainDatabase.ConnectionString,
+            MailAccountSchema.ApplySql,
+            _commandTimeoutSeconds,
+            cancellationToken
+        );
+        // 表签名通过后协调器才登记账本，同名但定义不符的表不会被误标为完成。
+        await VerifyMailAccountAsync(cancellationToken);
+    }
+
+    public async Task VerifyMailAccountAsync(CancellationToken cancellationToken)
+    {
+        await SqlServerSchemaMigrationStore.ExecuteReadOnlyBatchAsync(
+            _mainDatabase.ConnectionString,
+            MailAccountSchema.VerifySql,
+            _commandTimeoutSeconds,
+            cancellationToken
+        );
+    }
+
+    public async Task ApplyMailMultiPersonalAsync(CancellationToken cancellationToken)
+    {
+        await SqlServerSchemaMigrationStore.ExecuteBatchAsync(
+            _mainDatabase.ConnectionString,
+            MailMultiPersonalSchema.ApplySql,
+            _commandTimeoutSeconds,
+            cancellationToken
+        );
+        await VerifyMailMultiPersonalAsync(cancellationToken);
+    }
+
+    public async Task VerifyMailMultiPersonalAsync(CancellationToken cancellationToken)
+    {
+        await SqlServerSchemaMigrationStore.ExecuteReadOnlyBatchAsync(
+            _mainDatabase.ConnectionString,
+            MailMultiPersonalSchema.VerifySql,
+            _commandTimeoutSeconds,
+            cancellationToken
+        );
+    }
+
+    public async Task ApplyMailStoreSharedAddressAsync(CancellationToken cancellationToken)
+    {
+        await SqlServerSchemaMigrationStore.ExecuteBatchAsync(
+            _mainDatabase.ConnectionString,
+            MailStoreSharedAddressSchema.ApplySql,
+            _commandTimeoutSeconds,
+            cancellationToken
+        );
+        await VerifyMailStoreSharedAddressAsync(cancellationToken);
+    }
+
+    public async Task VerifyMailStoreSharedAddressAsync(CancellationToken cancellationToken)
+    {
+        await SqlServerSchemaMigrationStore.ExecuteReadOnlyBatchAsync(
+            _mainDatabase.ConnectionString,
+            MailStoreSharedAddressSchema.VerifySql,
+            _commandTimeoutSeconds,
+            cancellationToken
+        );
+    }
+
+    public async Task VerifyPosIpadOtaPlatformAsync(CancellationToken cancellationToken)
+    {
+        await SqlServerSchemaMigrationStore.ExecuteReadOnlyBatchAsync(
+            _mainDatabase.ConnectionString,
+            PosIpadOtaPlatformSchema.VerifySql,
             _commandTimeoutSeconds,
             cancellationToken
         );

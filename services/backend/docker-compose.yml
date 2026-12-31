@@ -49,6 +49,22 @@ services:
       - BrowserExtension__SafariStoreUrl=${BROWSER_EXTENSION_SAFARI_STORE_URL:-https://apps.apple.com/au/app/hb-supplier-order/id6803740010}
       # WPF 更新检查密钥只从服务器 .env 注入，禁止写入仓库。
       - WpfAppUpdate__CheckApiKey=${WPF_APP_UPDATE_CHECK_API_KEY:?required}
+      # 员工 App 群聊服务：打卡变化后通知它重新查在班。地址填群聊机器的内网地址，密钥与那台机器的 HBCHAT_INTERNAL_KEY 一致。
+      # 任一为空就什么都不发，打卡不受影响，所以主后台可以先上线。
+      - ChatService__BaseUrl=${CHAT_SERVICE_BASE_URL:-}
+      - ChatService__InternalKey=${CHAT_SERVICE_INTERNAL_KEY:-}
+      # 打卡后往门店群发卡片，默认不发。群聊服务和员工 App 都更新以后再改成 true：旧版 App 会把卡片显示成「请更新 App」。
+      - ChatService__PunchCardsEnabled=${CHAT_SERVICE_PUNCH_CARDS_ENABLED:-false}
+      # 排班同步到门店群顶上那一行。默认关；名单留空 = 所有分店，先试一家店就只填那一家的分店代码。
+      - ChatService__RosterPinEnabled=${CHAT_SERVICE_ROSTER_PIN_ENABLED:-false}
+      - ChatService__RosterPinStoreCodes=${CHAT_SERVICE_ROSTER_PIN_STORE_CODES:-}
+      # 员工真实头像：现场拍 → 自动检查 → 店长审核（docs/plans/2026-12-27-mobile-real-avatar.md 第 14 节）。默认关。
+      # 分店代码用逗号隔开，留空 = 所有人，所以试用期间打开开关时必须同时填分店。
+      # STARTS_AT 是补头像期限的起点（如 2026-12-27T00:00:00+11:00），留空 = 没有期限，只提示。
+      - EmployeeAvatar__Enabled=${EMPLOYEE_AVATAR_ENABLED:-false}
+      - EmployeeAvatar__StoreCodes=${EMPLOYEE_AVATAR_STORE_CODES:-}
+      - EmployeeAvatar__StartsAt=${EMPLOYEE_AVATAR_STARTS_AT:-}
+      - EmployeeAvatar__DeadlineDays=${EMPLOYEE_AVATAR_DEADLINE_DAYS:-14}
       # MYOB 对接（阶段 0）：Client Id / Secret / 回调地址只从服务器 .env 注入，禁止写入仓库。
       # 三项任一为空时 MyobOptions.IsConfigured=false，Web 页只提示「未配置」，不影响其他功能；
       # RedirectUri 必须与 MYOB 开发者后台登记的完全一致（https://hotbargain.vip/api/myob/oauth/callback）。
@@ -97,6 +113,38 @@ services:
       - RemoteMaintenance__StatusAgentArtifact__Path=${REMOTE_MAINTENANCE_AGENT_FILE:-}
       - RemoteMaintenance__StatusAgentArtifact__Sha256=${REMOTE_MAINTENANCE_AGENT_SHA256:-}
       - RemoteMaintenance__StatusAgentArtifact__SizeBytes=${REMOTE_MAINTENANCE_AGENT_SIZE:-0}
+      # 安卓平板 POS「远程协助」下发的公司版 RustDesk APK（可选）：值逐项照抄构建产物 android-artifact.json，APK 放进挂载的 artifacts 目录。
+      # 全部不写 = 不发布安卓包，只影响安卓接口。两个数字项的默认值必须是 0：空字符串绑不进数值类型，整个远程维护配置会读取失败。
+      - RemoteMaintenance__AndroidRustdeskArtifact__Version=${REMOTE_MAINTENANCE_ANDROID_VERSION:-}
+      - RemoteMaintenance__AndroidRustdeskArtifact__VersionCode=${REMOTE_MAINTENANCE_ANDROID_VERSION_CODE:-0}
+      - RemoteMaintenance__AndroidRustdeskArtifact__VersionName=${REMOTE_MAINTENANCE_ANDROID_VERSION_NAME:-}
+      - RemoteMaintenance__AndroidRustdeskArtifact__FileName=${REMOTE_MAINTENANCE_ANDROID_FILE:-}
+      - RemoteMaintenance__AndroidRustdeskArtifact__Path=${REMOTE_MAINTENANCE_ANDROID_FILE:-}
+      - RemoteMaintenance__AndroidRustdeskArtifact__Sha256=${REMOTE_MAINTENANCE_ANDROID_SHA256:-}
+      - RemoteMaintenance__AndroidRustdeskArtifact__SizeBytes=${REMOTE_MAINTENANCE_ANDROID_SIZE:-0}
+      - RemoteMaintenance__AndroidRustdeskArtifact__PackageName=${REMOTE_MAINTENANCE_ANDROID_PACKAGE_NAME:-}
+      - RemoteMaintenance__AndroidRustdeskArtifact__SigningCertificateSha256=${REMOTE_MAINTENANCE_ANDROID_CERT_SHA256:-}
+      - RemoteMaintenance__AndroidRustdeskPilotArtifact__Version=${REMOTE_MAINTENANCE_ANDROID_PILOT_VERSION:-}
+      - RemoteMaintenance__AndroidRustdeskPilotArtifact__VersionCode=${REMOTE_MAINTENANCE_ANDROID_PILOT_VERSION_CODE:-0}
+      - RemoteMaintenance__AndroidRustdeskPilotArtifact__VersionName=${REMOTE_MAINTENANCE_ANDROID_PILOT_VERSION_NAME:-}
+      - RemoteMaintenance__AndroidRustdeskPilotArtifact__FileName=${REMOTE_MAINTENANCE_ANDROID_PILOT_FILE:-}
+      - RemoteMaintenance__AndroidRustdeskPilotArtifact__Path=${REMOTE_MAINTENANCE_ANDROID_PILOT_FILE:-}
+      - RemoteMaintenance__AndroidRustdeskPilotArtifact__Sha256=${REMOTE_MAINTENANCE_ANDROID_PILOT_SHA256:-}
+      - RemoteMaintenance__AndroidRustdeskPilotArtifact__SizeBytes=${REMOTE_MAINTENANCE_ANDROID_PILOT_SIZE:-0}
+      - RemoteMaintenance__AndroidRustdeskPilotArtifact__PackageName=${REMOTE_MAINTENANCE_ANDROID_PILOT_PACKAGE_NAME:-}
+      - RemoteMaintenance__AndroidRustdeskPilotArtifact__SigningCertificateSha256=${REMOTE_MAINTENANCE_ANDROID_PILOT_CERT_SHA256:-}
+      # 安卓平板 POS 登记 RustDesk ID / 固定密码并进公司地址簿的总开关（默认关）；关闭时只影响安卓登记与地址簿安卓行。
+      - RemoteMaintenance__AndroidRegistrationEnabled=${REMOTE_MAINTENANCE_ANDROID_REGISTRATION_ENABLED:-false}
+      # 设备管家自己的安装包（可选，给已受管的平板升级管家用）：APK 与公司版 RustDesk 的包放在同一个挂载的 artifacts 目录，
+      # 四个值照抄 apps/device-agent-android/scripts/release-apk-info.sh 的输出（它会先核对签名证书）。
+      # 全部不写 = 没放管家安装包：Web 策略页里不能启用「管家升级自己」，其它功能不受影响。
+      # 两个数字项的默认值必须是 0（同上：空字符串绑不进数值类型）。
+      - DeviceAgent__ArtifactRootPath=/app/App_Data/RemoteMaintenance/artifacts
+      - DeviceAgent__AgentArtifact__VersionCode=${DEVICE_AGENT_APK_VERSION_CODE:-0}
+      - DeviceAgent__AgentArtifact__FileName=${DEVICE_AGENT_APK_FILE:-}
+      - DeviceAgent__AgentArtifact__Path=${DEVICE_AGENT_APK_FILE:-}
+      - DeviceAgent__AgentArtifact__Sha256=${DEVICE_AGENT_APK_SHA256:-}
+      - DeviceAgent__AgentArtifact__SizeBytes=${DEVICE_AGENT_APK_SIZE:-0}
       # 中心日志状态与保留策略显式写入生产 compose，外部项目摘要只从 .env 注入。
       - ApplicationLogging__Enabled=true
       - ApplicationLogging__DefaultProjectCode=HBBBackend
@@ -123,7 +171,7 @@ services:
       - ApplicationLogging__Projects__3__DisplayName=WPF客户端
       # WPF 收银使用独立写入 Key（安装包构建时由仓库 Secret 写入），泄露时可单独吊销，不影响手持与 iPad。
       - ApplicationLogging__Projects__3__Enabled=true
-      - ApplicationLogging__Projects__3__RetentionDays=30
+      - ApplicationLogging__Projects__3__RetentionDays=7
       - ApplicationLogging__Projects__3__ApiKeyHash=${CENTER_LOG_HBPOS_WIN_KEY_SHA256:?required}
       - ApplicationLogging__Projects__4__ProjectCode=hbpos_api
       - ApplicationLogging__Projects__4__DisplayName=WPF收银后端
@@ -156,6 +204,9 @@ services:
       # 旧移动端与独立手持端按 EAS project 显式映射到不同 AppKey，避免构建记录串包。
       - EasWebhook__ProjectAppKeys__hbweb-expo=mobile
       - EasWebhook__ProjectAppKeys__hb-pos-handheld=pos-handheld
+      # 安卓平板大屏收银（EAS 项目 hb-pos-ipad）只登记安卓 APK（preview / production），供 App 下载页与匿名下载；
+      # 不参与 OTA 登记、OTA 发布事实与更新策略，iPad OTA 仍走独立的 PosIpadOta* 表；同项目 iOS 构建会被 webhook 忽略。
+      - EasWebhook__ProjectAppKeys__hb-pos-ipad=pos-ipad
       # 手持端策略候选必须绑定独立 EAS 项目和固定 OTA channel；不在此开启旧配置式全局策略。
       - PosHandheldUpdatePolicy__EasProjectName=hb-pos-handheld
       - PosHandheldUpdatePolicy__AndroidPackageName=com.hbweb.poshandheld
@@ -170,6 +221,14 @@ services:
       - Translation__DeepSeek__ApiKey=${DEEPSEEK_API_KEY}
       # 看图生成英文商品名（Claude）。未配置时各页面「看图生成英文名」自动退回上面的文字翻译。
       - ProductVision__Anthropic__ApiKey=${PRODUCT_VISION_ANTHROPIC_API_KEY:-}
+      # 员工 App 邮件中英翻译（docs/runbooks/mail-translate.md）。默认关着，开了也只给管理员用；名单填邮箱地址，逗号分隔，填 * 是全部，不填谁都不开。
+      # 密钥和群聊服务的 HBCHAT_TRANSLATE_API_KEY 是同一个，只写在服务器 .env。
+      - Mail__Translation__Enabled=${MAIL_TRANSLATE_ENABLED:-false}
+      - Mail__Translation__AdminOnly=${MAIL_TRANSLATE_ADMIN_ONLY:-true}
+      - Mail__Translation__Addresses=${MAIL_TRANSLATE_ADDRESSES:-}
+      - Mail__Translation__ApiKey=${MAIL_TRANSLATE_API_KEY:-}
+      - Mail__Translation__Model=${MAIL_TRANSLATE_MODEL:-claude-sonnet-5-5}
+      - Mail__Translation__DailyLimit=${MAIL_TRANSLATE_DAILY_LIMIT:-10000}
       - TencentCloud__SecretId=${TENCENT_SECRET_ID}
       - TencentCloud__SecretKey=${TENCENT_SECRET_KEY}
       - TencentCloud__BucketName=${TENCENT_BUCKET_NAME}
@@ -192,7 +251,15 @@ services:
       - FaceMatch__CaptureRetentionDays=${FACE_MATCH_CAPTURE_RETENTION_DAYS:-7}
       - FaceMatch__EnrollmentQualityControl=${FACE_MATCH_ENROLLMENT_QUALITY_CONTROL:-2}
       - FaceMatch__Unwelcome__HighBandScore=${FACE_MATCH_UNWELCOME_HIGH_BAND_SCORE:-90}
+      # 名单条目到期后参考照片的宽限期（天）：期内可续期，0 = 到期即删；默认 30，上限 90。
+      - FaceMatch__Unwelcome__ExpiredGraceDays=${FACE_MATCH_UNWELCOME_EXPIRED_GRACE_DAYS:-30}
       - FaceMatch__BackgroundEnabled=${FACE_MATCH_BACKGROUND_ENABLED:-true}
+      # 后台任务节拍（秒，最小 10）：决定比对成功到发出提醒最多等多久。
+      - FaceMatch__BackgroundTickSeconds=${FACE_MATCH_BACKGROUND_TICK_SECONDS:-10}
+      # 本地人脸特征库同步（自建比对，docs/runbooks/face-ingest.md 17.13 第 8 步）：主后台定期把名单库 / 员工库核对到跑本地引擎的接收服务。
+      # 地址与密钥都配了才启用；默认都为空 = 同步任务不运行，与原来完全相同。密钥与接收服务的 FACE_MATCH_LOCAL_ADMIN_KEY 同值，只写在服务器 .env。
+      - FaceMatch__Local__BaseUrl=${FACE_MATCH_LOCAL_BASE_URL:-}
+      - FaceMatch__Local__AdminKey=${FACE_MATCH_LOCAL_ADMIN_KEY:-}
       # App 系统推送（走 Expo 推送服务，docs/runbooks/notification-push.md）：默认关闭，两项都带 :- 默认值，
       # 没有这些变量的主 API 部署不会失败。上线顺序：先 --schema=migrate、再部署，最后才在服务器 .env 把 EXPO_PUSH_ENABLED 改成 true。
       # EXPO_ACCESS_TOKEN 是 EAS 账号的访问令牌（可空；EAS 项目开启「增强推送安全」时必填），只从服务器 .env 注入，不写进仓库。

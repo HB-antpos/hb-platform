@@ -742,6 +742,68 @@ public sealed class FaceUnwelcomeTests : IDisposable
         Assert.Equal("FACE_MATCH_IMAGE_GONE", audits[^1].Result);
     }
 
+    [Fact]
+    public async Task 条目照片_按下标转发_待批准也能看_越界404_撤回后410_审计目标含条目与下标()
+    {
+        var entry = await SeedActiveEntryAsync();
+
+        var first = await _h.Unwelcome.GetEntryPhotoAsync(entry, 0, ReviewerA);
+        var second = await _h.Unwelcome.GetEntryPhotoAsync(entry, 1, ReviewerA);
+        Assert.Equal("image/jpeg", first.ContentType);
+        Assert.Equal("image/png", second.ContentType);
+
+        // 待批准的条目：批准人批准前要能核对照片。
+        await _h.Db.Updateable<FaceUnwelcomeEntry>()
+            .SetColumns(e => e.Status == FaceUnwelcomeEntryStatus.Pending)
+            .Where(e => e.EntryId == entry)
+            .ExecuteCommandAsync();
+        var pending = await _h.Unwelcome.GetEntryPhotoAsync(entry, 0, ReviewerA);
+        Assert.Equal("image/jpeg", pending.ContentType);
+
+        var outOfRange = await Assert.ThrowsAsync<FaceMatchException>(() => _h.Unwelcome.GetEntryPhotoAsync(entry, 2, ReviewerA));
+        var negative = await Assert.ThrowsAsync<FaceMatchException>(() => _h.Unwelcome.GetEntryPhotoAsync(entry, -1, ReviewerA));
+        Assert.Equal(404, outOfRange.StatusCode);
+        Assert.Equal(404, negative.StatusCode);
+
+        await _h.Unwelcome.WithdrawEntryAsync(entry, new(), Submitter);
+        var withdrawn = await Assert.ThrowsAsync<FaceMatchException>(() => _h.Unwelcome.GetEntryPhotoAsync(entry, 0, ReviewerA));
+        Assert.Equal("FACE_MATCH_IMAGE_GONE", withdrawn.Code);
+
+        var audits = (await _h.Db.Queryable<FaceAuditLog>().Where(a => a.Action == FaceMatchAuditActions.EntryViewPhoto).ToListAsync())
+            .OrderBy(a => a.AuditId).ToList();
+        Assert.Equal([$"{entry}:0", $"{entry}:1", $"{entry}:0", $"{entry}:2", $"{entry}:-1", $"{entry}:0"], audits.Select(a => a.TargetRef));
+        Assert.Equal(["ok", "ok", "ok"], audits.Take(3).Select(a => a.Result));
+        Assert.Equal("1013", audits[0].StoreCode);   // 单店条目：审计带上门店
+        Assert.Equal("FACE_MATCH_IMAGE_GONE", audits[^1].Result);
+    }
+
+    [Fact]
+    public async Task 条目照片_非管理员看不到别的门店的条目_未知编号同为404_审计写失败时不返回图片()
+    {
+        var other = await SeedActiveEntryAsync();
+        await _h.Db.Updateable<FaceUnwelcomeEntry>()
+            .SetColumns(e => e.StoreScope == "2001")
+            .Where(e => e.EntryId == other)
+            .ExecuteCommandAsync();
+        var mine = await SeedActiveEntryAsync();
+
+        var denied = await Assert.ThrowsAsync<FaceMatchException>(() => _h.Unwelcome.GetEntryPhotoAsync(other, 0, ReviewerA));
+        var unknown = await Assert.ThrowsAsync<FaceMatchException>(() => _h.Unwelcome.GetEntryPhotoAsync(FaceMatchRules.NewId(), 0, ReviewerA));
+        Assert.Equal(404, denied.StatusCode);
+        Assert.Equal("FACE_MATCH_NOT_FOUND", denied.Code);
+        Assert.Equal(denied.Code, unknown.Code);   // 越权与不存在同一个错误，不泄露编号是否存在
+        Assert.DoesNotContain(_h.Store.Reads, key => key.Contains(other));
+
+        // 管理员不受门店范围限制。
+        var admin = await _h.Unwelcome.GetEntryPhotoAsync(other, 0, Submitter);
+        Assert.Equal("image/jpeg", admin.ContentType);
+
+        // 审计是合规控制：审计写不进去就不返回图片字节。
+        _h.Db.Ado.ExecuteCommand("DROP TABLE FaceAuditLog");
+        var failed = await Assert.ThrowsAsync<FaceMatchException>(() => _h.Unwelcome.GetEntryPhotoAsync(mine, 0, ReviewerA));
+        Assert.Equal("FACE_MATCH_AUDIT_FAILED", failed.Code);
+    }
+
     // ---------- 误报统计 ----------
 
     [Fact]

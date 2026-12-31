@@ -21,7 +21,8 @@ internal sealed record FaceStoreProfileRow(
     string? TimeZoneId,
     string? UnwelcomeAssessmentRef,
     string? UnwelcomeLegalSignoffBy,
-    DateTime? UnwelcomeLegalSignoffAt);
+    DateTime? UnwelcomeLegalSignoffAt,
+    byte Engine = 0);
 
 /// <summary>读取门店档案。抽成接口是为了测试能用假仓储模拟「首次读取失败 / 刷新失败 / 档案变化」。</summary>
 internal interface IFaceStoreProfileRepository
@@ -37,9 +38,24 @@ internal sealed class SqlFaceStoreProfileRepository : IFaceStoreProfileRepositor
     internal const string LoadAllSql = """
 SELECT [StoreCode], [Mode], [EvaluateMatch], [StaffExclusionEnabled], [TrafficDedupEnabled], [UnwelcomeListEnabled],
        [AllowedSubjects], [CrossBorderRegion], [CrossBorderReviewRef], [CrossBorderReviewedBy], [CrossBorderReviewedAt],
-       [TimeZoneId], [UnwelcomeAssessmentRef], [UnwelcomeLegalSignoffBy], [UnwelcomeLegalSignoffAt]
+       [TimeZoneId], [UnwelcomeAssessmentRef], [UnwelcomeLegalSignoffBy], [UnwelcomeLegalSignoffAt], [Engine]
 FROM [dbo].[FaceStoreProfile];
 """;
+
+    /// <summary>
+    /// 没有 Engine 列时用的旧查询（迁移 20261204.001-face-store-profile-engine 之前的库）。
+    /// 关键逻辑：本服务读不到档案就会把所有门店按 Off 处理。如果新版服务先于迁移上线而查询因为缺列失败，
+    /// 等于全部门店停止识别——所以缺这一列时退回旧查询，引擎一律当作 0（跟随配置），行为与旧版完全一样。
+    /// </summary>
+    internal const string LoadAllWithoutEngineSql = """
+SELECT [StoreCode], [Mode], [EvaluateMatch], [StaffExclusionEnabled], [TrafficDedupEnabled], [UnwelcomeListEnabled],
+       [AllowedSubjects], [CrossBorderRegion], [CrossBorderReviewRef], [CrossBorderReviewedBy], [CrossBorderReviewedAt],
+       [TimeZoneId], [UnwelcomeAssessmentRef], [UnwelcomeLegalSignoffBy], [UnwelcomeLegalSignoffAt], CAST(0 AS tinyint) AS [Engine]
+FROM [dbo].[FaceStoreProfile];
+""";
+
+    /// <summary>SQL Server 错误号 207 = 列名无效。只有这一种错误才退回旧查询，其余错误照常抛出。</summary>
+    internal const int InvalidColumnNameError = 207;
 
     private const int CommandTimeoutSeconds = 15;
 
@@ -54,7 +70,19 @@ FROM [dbo].[FaceStoreProfile];
     {
         await using var connection = new SqlConnection(_connectionString);
         await connection.OpenAsync(cancellationToken);
-        await using var command = new SqlCommand(LoadAllSql, connection) { CommandTimeout = CommandTimeoutSeconds };
+        try
+        {
+            return await LoadAsync(connection, LoadAllSql, cancellationToken);
+        }
+        catch (SqlException ex) when (ex.Number == InvalidColumnNameError)
+        {
+            return await LoadAsync(connection, LoadAllWithoutEngineSql, cancellationToken);
+        }
+    }
+
+    private static async Task<IReadOnlyList<FaceStoreProfileRow>> LoadAsync(SqlConnection connection, string sql, CancellationToken cancellationToken)
+    {
+        await using var command = new SqlCommand(sql, connection) { CommandTimeout = CommandTimeoutSeconds };
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
         var rows = new List<FaceStoreProfileRow>();
         while (await reader.ReadAsync(cancellationToken))
@@ -74,7 +102,8 @@ FROM [dbo].[FaceStoreProfile];
                 ReadString(reader, 11),
                 ReadString(reader, 12),
                 ReadString(reader, 13),
-                ReadDateTime(reader, 14)));
+                ReadDateTime(reader, 14),
+                reader.IsDBNull(15) ? (byte)0 : Convert.ToByte(reader.GetValue(15), System.Globalization.CultureInfo.InvariantCulture)));
         }
 
         return rows;

@@ -5,7 +5,7 @@ import { requestAndroidBluetoothScanPermissions } from "../peripherals/printer/a
 
 import {
   createLazyHbPrinterAdapter,
-  type RuntimePrinterAdapter,
+  type LazyRuntimePrinterAdapter,
 } from "./lazy-printer-adapter";
 
 /**
@@ -13,7 +13,7 @@ import {
  * Build 原生模块时，底层 bridge 会将加载异常转换为明确的不可用结果。
  * 扫描前先请求 Android 运行时权限，避免店员只能去系统设置里手动查找。
  */
-export function createLazyExpoPrinterAdapter(): RuntimePrinterAdapter {
+export function createLazyExpoPrinterAdapter(): LazyRuntimePrinterAdapter {
   return createLazyHbPrinterAdapter(requireNativeModule, () =>
     requestAndroidBluetoothScanPermissions(
       { os: Platform.OS, version: Platform.Version },

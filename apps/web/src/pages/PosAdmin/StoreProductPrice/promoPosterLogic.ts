@@ -6,11 +6,15 @@
 
 export const PROMO_POSTER_KINDS = ['special', 'multibuy', 'new', 'clearance'] as const
 export const PROMO_POSTER_STYLES = ['classic', 'modern', 'christmas', 'halloween'] as const
-export const PROMO_POSTER_SIZES = ['A4', 'A5', 'A6', 'A7'] as const
+/** 尺寸选择器展示顺序：A3 放最前（大幅面），其余从大到小。 */
+export const PROMO_POSTER_SIZES = ['A3', 'A4', 'A5', 'A6', 'A7'] as const
+/** 海报方向：竖版 / 横版；后端未收到时按竖版处理，但本端每张海报都显式传。 */
+export const PROMO_POSTER_ORIENTATIONS = ['portrait', 'landscape'] as const
 
 export type PromoPosterKind = (typeof PROMO_POSTER_KINDS)[number]
 export type PromoPosterStyle = (typeof PROMO_POSTER_STYLES)[number]
 export type PromoPosterSize = (typeof PROMO_POSTER_SIZES)[number]
+export type PromoPosterOrientation = (typeof PROMO_POSTER_ORIENTATIONS)[number]
 
 /** 后端单次最多生成 200 张。 */
 export const PROMO_POSTER_MAX_COUNT = 200
@@ -21,13 +25,30 @@ export const PROMO_POSTER_PRICE_MAX = 9999.99
 /** 读取默认值的并发数：同时最多 6 个请求，避免选中 200 个商品时瞬间打满后端。 */
 export const PROMO_POSTER_DEFAULTS_CONCURRENCY = 6
 
-/** 拼到 A4 时每页可放的张数（A4 每页 1、A5 2、A6 4、A7 8）。 */
-export const PROMO_POSTER_PER_A4: Record<PromoPosterSize, number> = {
+/**
+ * 拼到 A4 时每页可放的张数（A4 每页 1、A5 2、A6 4、A7 8，横竖版相同）。
+ * A3 不是「多张拼一页」而是「一张拆多页」，单独见 PROMO_POSTER_A3_TILE_SHEETS。
+ */
+export const PROMO_POSTER_PER_A4: Record<Exclude<PromoPosterSize, 'A3'>, number> = {
   A4: 1,
   A5: 2,
   A6: 4,
   A7: 8,
 }
+
+/** 拼版开启时每张 A3 海报拆成 2 张 A4 连打，店员沿裁切线裁好后拼接（横竖版都是 2 张）。 */
+export const PROMO_POSTER_A3_TILE_SHEETS = 2
+
+/** 毫米尺寸，按竖版记录（宽 < 高）；横版时宽高对调。 */
+export interface PromoPosterMm {
+  width: number
+  height: number
+}
+
+/** 整页 A3 纸张尺寸（不拼版时输出，需 A3 打印机或打印店）。 */
+export const PROMO_POSTER_A3_MM: PromoPosterMm = { width: 297, height: 420 }
+/** A3 拆成 2 张 A4 裁切拼接后的成品尺寸（约数：A4 打印留白和拼接重叠会吃掉一圈，比整页 A3 略小）。 */
+export const PROMO_POSTER_A3_TILED_MM: PromoPosterMm = { width: 267, height: 378 }
 
 /** 默认类型优先级（也是下拉展示顺序）：特价 > 清仓 > 多件价 > 新品（新品始终可用，兜底）。 */
 export const PROMO_POSTER_KIND_PRIORITY: readonly PromoPosterKind[] = ['special', 'clearance', 'multibuy', 'new']
@@ -84,6 +105,8 @@ export interface PromoPosterItemRequest {
   kind: PromoPosterKind
   style: PromoPosterStyle
   size: PromoPosterSize
+  /** 每张都显式传；后端缺省按 portrait，但不依赖缺省值，避免各端口径漂移。 */
+  orientation: PromoPosterOrientation
   productCode: string
   itemNumber?: string
   title: string
@@ -445,10 +468,27 @@ export function canGeneratePosters(blockers: PromoPosterBlockers) {
 
 // ---------------------------------------------------------------- 页数与请求体
 
-/** 预计页数：拼版时按每页容量向上取整（A4 每页 1 张）；不拼版每张一页。批量弹窗内所有海报同一尺寸。 */
+/**
+ * 预计页数（批量弹窗内所有海报同一尺寸、同一方向，方向不影响页数）：
+ * - 不拼版：每张海报一页（A3 即整页 A3）；
+ * - 拼版：A3 每张拆成 2 张 A4；A4–A7 按每页容量向上取整（A4 每页 1 张）。
+ */
 export function countPosterPages(count: number, size: PromoPosterSize, impose: boolean) {
   if (count <= 0) return 0
-  return impose ? Math.ceil(count / PROMO_POSTER_PER_A4[size]) : count
+  if (!impose) return count
+  if (size === 'A3') return count * PROMO_POSTER_A3_TILE_SHEETS
+  return Math.ceil(count / PROMO_POSTER_PER_A4[size])
+}
+
+/** 实际出纸尺寸：拼版时一律打在 A4 纸上（A3 拆、A5–A7 拼），不拼版时按海报尺寸单独成页。 */
+export function resolvePosterPaperSize(size: PromoPosterSize, impose: boolean): PromoPosterSize {
+  return impose ? 'A4' : size
+}
+
+/** 毫米尺寸展示：竖版「宽 × 高」，横版宽高对调，如 297 × 420 mm / 420 × 297 mm。 */
+export function formatPosterMm(mm: PromoPosterMm, orientation: PromoPosterOrientation) {
+  const [width, height] = orientation === 'landscape' ? [mm.height, mm.width] : [mm.width, mm.height]
+  return `${width} × ${height} mm`
 }
 
 function stripUndefined<T extends object>(value: T): T {
@@ -469,13 +509,20 @@ function stripUndefined<T extends object>(value: T): T {
 export function buildPosterItemRequest(
   draft: PromoPosterDraft,
   defaults: PromoPosterDefaults,
-  options: { style: PromoPosterStyle; size: PromoPosterSize; today: string; itemNumber?: string },
+  options: {
+    style: PromoPosterStyle
+    size: PromoPosterSize
+    orientation: PromoPosterOrientation
+    today: string
+    itemNumber?: string
+  },
 ): PromoPosterItemRequest {
   const itemNumber = (defaults.itemNumber || options.itemNumber || '').trim()
   const base: PromoPosterItemRequest = {
     kind: draft.kind,
     style: options.style,
     size: options.size,
+    orientation: options.orientation,
     productCode: defaults.productCode,
     itemNumber: itemNumber || undefined,
     title: normalizePosterTitle(draft.title),
@@ -501,11 +548,21 @@ export function buildPosterItemRequest(
   }
 }
 
-/** 汇总所有就绪行生成 PDF 请求体；非 ready 行（理论上已被 canGeneratePosters 拦下）直接跳过。 */
+/**
+ * 汇总所有就绪行生成 PDF 请求体；非 ready 行（理论上已被 canGeneratePosters 拦下）直接跳过。
+ * 批量弹窗同一批海报共用风格、尺寸与方向，方向写到每张海报上。
+ */
 export function buildPromoPosterPdfRequest(
   storeCode: string,
   rows: readonly PromoPosterRowState[],
-  options: { style: PromoPosterStyle; size: PromoPosterSize; impose: boolean; today: string; showLogo?: boolean },
+  options: {
+    style: PromoPosterStyle
+    size: PromoPosterSize
+    orientation: PromoPosterOrientation
+    impose: boolean
+    today: string
+    showLogo?: boolean
+  },
 ): PromoPosterPdfRequest {
   const posters: PromoPosterItemRequest[] = []
   for (const row of rows) {

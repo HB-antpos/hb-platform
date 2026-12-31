@@ -24,6 +24,7 @@ import {
   summarizeWpfLane,
   toReleaseTimestamp,
   type AuditedHandheldPolicy,
+  type AuditedIpadOtaRollout,
   type AuditedOtaPolicy,
   type ReleaseLaneSummary,
   type ReleaseOverviewSources,
@@ -33,12 +34,16 @@ const copy = zh;
 
 // ---- 文案：中英文键一致（parity 脚本也会查，这里保证类型可互换）----
 const enCopy: typeof zh = en;
-assert.equal(enCopy.terminals.mobile, "Staff app");
+// 终端名与 Web 版本发布中心的导航口径一致。
+assert.equal(enCopy.terminals.mobile, "Mobile staff app");
+assert.equal(zh.terminals.mobile, "Mobile 员工端");
+assert.equal(zh.terminals["android-pad"], "安卓 Pad POS");
+assert.equal(enCopy.terminals["android-pad"], "Android Pad POS");
 assert.equal(zh.terminals.wpf, "WPF 收银端");
 
 // ---- 线路目录 ----
-assert.equal(RELEASE_LANES.length, 12, "Web 的 11 条 + WPF 预览通道");
-assert.equal(new Set(RELEASE_LANES.map((lane) => lane.key)).size, 12);
+assert.equal(RELEASE_LANES.length, 14, "Web 的 13 条 + WPF 预览通道");
+assert.equal(new Set(RELEASE_LANES.map((lane) => lane.key)).size, 14);
 for (const lane of RELEASE_LANES) {
   assert.ok(copy.lanes[lane.key], `${lane.key} 缺显示名`);
   assert.equal(lane.target.terminal, lane.terminal);
@@ -50,6 +55,19 @@ assert.deepEqual(
 assert.deepEqual(
   RELEASE_LANES.find((lane) => lane.key === "wpf-preview")?.target,
   { terminal: "wpf", wpfChannel: "preview" },
+);
+// 安卓平板两条线路紧跟 iPad，点进去落到安卓 Pad POS 终端的对应渠道。
+assert.deepEqual(
+  RELEASE_LANES.map((lane) => lane.key).slice(4, 8),
+  ["ipad-ios-native", "ipad-ios-ota", "android-pad-android-native", "android-pad-android-ota"],
+);
+assert.deepEqual(
+  RELEASE_LANES.find((lane) => lane.key === "android-pad-android-native")?.target,
+  { terminal: "android-pad", channel: "native", platform: "android" },
+);
+assert.deepEqual(
+  RELEASE_LANES.find((lane) => lane.key === "android-pad-android-ota")?.target,
+  { terminal: "android-pad", channel: "ota", platform: "android" },
 );
 
 // ---- 工具函数 ----
@@ -180,6 +198,49 @@ const releases = [
   const noBuild = normalizeMobileAndroidNativePolicy({ enabled: true, latestBuild: { appBuildVersion: 0 } });
   assert.equal(noBuild.latestBuild, null, "versionCode 非正整数视为没有公开包");
   assert.equal(summarizeMobileAndroidNativeLane(noBuild, copy).mode, "optional");
+  assert.equal(policy.targetScope, "all", "旧后端不返回作用域时按全部");
+  assert.equal(lane.scope, "全部设备");
+}
+
+// ---- 安卓平板原生：同一套最低构建号策略，另有分店 / 设备灰度 ----
+{
+  const byStores = summarizeMobileAndroidNativeLane(
+    normalizeMobileAndroidNativePolicy({
+      enabled: true,
+      minimumSupportedBuildNumber: 20,
+      latestBuild: { appVersion: "1.0.14", appBuildVersion: 21 },
+      targetScope: "stores",
+      targetStoreGuids: ["s1", "s2", 3],
+      targetDeviceRegistrationIds: [9],
+    }),
+    copy,
+    "android-pad-android-native",
+  );
+  assert.equal(byStores.key, "android-pad-android-native");
+  assert.equal(byStores.terminal, "android-pad");
+  assert.equal(byStores.target, "1.0.14 (21)");
+  assert.equal(byStores.detail, "最低 build 20");
+  assert.equal(byStores.scope, "2 个分店", "非字符串的分店 ID 被丢弃");
+  assert.equal(byStores.fullLabel, "安卓 Pad POS · Android 原生");
+  assert.deepEqual(byStores.navTarget, { terminal: "android-pad", channel: "native", platform: "android" });
+
+  const byDevices = summarizeMobileAndroidNativeLane(
+    normalizeMobileAndroidNativePolicy({
+      enabled: true,
+      minimumSupportedBuildNumber: 20,
+      latestBuild: { appVersion: "1.0.14", appBuildVersion: 21 },
+      targetScope: "devices",
+      targetDeviceRegistrationIds: [7, 8, 0, "9"],
+    }),
+    copy,
+    "android-pad-android-native",
+  );
+  assert.equal(byDevices.scope, "2 台机器", "只认正整数的设备注册 ID");
+  assert.equal(
+    normalizeMobileAndroidNativePolicy({ targetScope: "everything" }).targetScope,
+    "all",
+    "未知作用域按全部，不臆造灰度范围",
+  );
 }
 
 // ---- 员工端 OTA / iPad OTA：截断 ID、强制更新 ----
@@ -194,6 +255,7 @@ const otaPolicy = (overrides: Partial<AuditedOtaPolicy> = {}): AuditedOtaPolicy 
   targetRuntimeVersion: "1.0.7",
   releaseMessage: null,
   targetRelease: null,
+  additionalTargets: [],
   updatedAt: "2026-10-08T05:00:00Z",
   updatedBy: "ota-admin",
   ...overrides,
@@ -217,6 +279,7 @@ const otaPolicy = (overrides: Partial<AuditedOtaPolicy> = {}): AuditedOtaPolicy 
         dashboardUrl: null,
         publishedAtUtc: "",
         isRollback: false,
+        legacy: false,
       },
     }),
     copy,
@@ -231,36 +294,61 @@ const otaPolicy = (overrides: Partial<AuditedOtaPolicy> = {}): AuditedOtaPolicy 
   assert.equal(fallback.detail, null);
   assert.equal(fallback.mode, "optional");
 
-  const ipad = summarizeIpadOtaLane(
-    {
-      id: "i1",
-      enabled: true,
-      policyVersion: 1,
-      releaseId: "x",
-      forceUpdate: false,
-      targetScope: "stores",
-      targetStoreGuids: ["s1", "s2", "s3"],
-      releaseMessage: null,
-      release: {
-        id: "x",
-        environment: "production",
-        updateGroupId: "short-id",
-        iosUpdateId: "",
-        channel: "production",
-        runtimeVersion: "0.2.0",
-        dashboardUrl: null,
-        publishedAtUtc: "",
-        isRollback: false,
-      },
-      updatedAt: null,
-      updatedBy: null,
+  const ipadRollout: AuditedIpadOtaRollout = {
+    id: "i1",
+    platform: "ios",
+    enabled: true,
+    policyVersion: 1,
+    releaseId: "x",
+    forceUpdate: false,
+    targetScope: "stores",
+    targetStoreGuids: ["s1", "s2", "s3"],
+    releaseMessage: null,
+    release: {
+      id: "x",
+      environment: "production",
+      platform: "ios",
+      updateGroupId: "short-id",
+      iosUpdateId: "",
+      androidUpdateId: null,
+      channel: "production",
+      runtimeVersion: "0.2.0",
+      dashboardUrl: null,
+      publishedAtUtc: "",
+      isRollback: false,
     },
-    copy,
-  );
+    updatedAt: null,
+    updatedBy: null,
+  };
+  const ipad = summarizeIpadOtaLane(ipadRollout, copy);
+  assert.equal(ipad.key, "ipad-ios-ota");
   assert.equal(ipad.target, "runtime 0.2.0");
   assert.equal(ipad.detail, "short-id");
   assert.equal(ipad.scope, "3 个分店");
   assert.equal(ipad.status, "active", "iPad OTA 定向分店与 Web 一致，不算灰度待处理");
+
+  // 同一个摘要函数按基线的 platform 归到安卓平板线路，不会把安卓基线算到 iPad 头上。
+  const androidPad = summarizeIpadOtaLane(
+    { ...ipadRollout, platform: "android", forceUpdate: true, targetScope: "all", targetStoreGuids: [] },
+    copy,
+  );
+  assert.equal(androidPad.key, "android-pad-android-ota");
+  assert.equal(androidPad.terminal, "android-pad");
+  assert.equal(androidPad.mode, "force");
+  assert.equal(androidPad.fullLabel, "安卓 Pad POS · OTA 热更新");
+  assert.deepEqual(androidPad.navTarget, { terminal: "android-pad", channel: "ota", platform: "android" });
+
+  // 旧版主后台不认 platform 时，安卓请求会拿到 iPad 的基线：安卓平板线路按读取失败，不能冒用 iPad 的策略。
+  const mismatched = buildReleaseLanes(
+    {
+      ipadOta: { state: "ready", value: ipadRollout },
+      androidPadOta: { state: "ready", value: ipadRollout },
+    },
+    copy,
+  );
+  assert.equal(mismatched.find((lane) => lane.key === "ipad-ios-ota")?.status, "active");
+  assert.equal(mismatched.find((lane) => lane.key === "android-pad-android-ota")?.status, "error");
+  assert.equal(mismatched.filter((lane) => lane.key === "ipad-ios-ota").length, 1, "不会多出一条 iPad 线路");
 }
 
 // ---- 手持 ----
@@ -423,6 +511,12 @@ const sources: ReleaseOverviewSources = {
   mobileAndroidOta: { state: "ready", value: otaPolicy({ platform: "android", enabled: false, updatedAt: "2026-10-09T09:00:00Z" }) },
   ipadNative: { state: "loading" },
   ipadOta: { state: "error" },
+  // 安卓平板：原生策略读到了（未启用），OTA 基线读取失败。
+  androidPadNative: {
+    state: "ready",
+    value: normalizeMobileAndroidNativePolicy({ enabled: false, latestBuild: { appVersion: "1.0.14", appBuildVersion: 21 } }),
+  },
+  androidPadOta: { state: "error" },
   handheld: {
     state: "ready",
     // 接口只返回了 3 条：缺的那条按读取失败处理。
@@ -448,6 +542,8 @@ const sources: ReleaseOverviewSources = {
   assert.equal(byKey("mobile-ios-native").status, "active", "邻近线路不受影响");
   assert.equal(byKey("ipad-ios-native").loading, true);
   assert.equal(byKey("ipad-ios-ota").status, "error");
+  assert.equal(byKey("android-pad-android-native").status, "inactive");
+  assert.equal(byKey("android-pad-android-ota").status, "error", "安卓平板 OTA 读取失败只影响自己");
   assert.equal(byKey("handheld-ios-ota").status, "error", "接口缺 lane 按读取失败");
   assert.equal(byKey("handheld-android-native").status, "active");
   assert.equal(byKey("handheld-ios-native").status, "pending");
@@ -458,6 +554,7 @@ const sources: ReleaseOverviewSources = {
   assert.deepEqual(status, {
     mobile: "error",
     ipad: "error",
+    "android-pad": "error",
     handheld: "error",
     wpf: "active",
   }, "worst 汇总：读取失败 > 待处理 > 已激活 > 未启用；读取中的线路不参与");
@@ -517,7 +614,7 @@ const sources: ReleaseOverviewSources = {
 // ---- 全部失败 ----
 {
   const failed: ReleaseOverviewSources = Object.fromEntries(
-    ["mobileIosNative", "mobileAndroidNative", "mobileIosOta", "mobileAndroidOta", "ipadNative", "ipadOta", "handheld", "wpfProduction", "wpfPreview"].map(
+    ["mobileIosNative", "mobileAndroidNative", "mobileIosOta", "mobileAndroidOta", "ipadNative", "ipadOta", "androidPadNative", "androidPadOta", "handheld", "wpfProduction", "wpfPreview"].map(
       (key) => [key, { state: "error" }],
     ),
   );
@@ -525,7 +622,7 @@ const sources: ReleaseOverviewSources = {
   assert.ok(model.lanes.every((lane: ReleaseLaneSummary) => lane.status === "error"));
   assert.equal(model.attention.length, 0);
   assert.equal(model.recent.length, 0);
-  assert.deepEqual(model.terminalStatus, { mobile: "error", ipad: "error", handheld: "error", wpf: "error" });
+  assert.deepEqual(model.terminalStatus, { mobile: "error", ipad: "error", "android-pad": "error", handheld: "error", wpf: "error" });
 }
 
 console.log("release overview logic.test.ts: ok");

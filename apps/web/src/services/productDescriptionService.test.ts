@@ -13,7 +13,7 @@ function assertEqual<T>(actual: T, expected: T, message: string) {
 const originalFetch = globalThis.fetch
 const requestSizes: number[] = []
 const requestUrls: string[] = []
-let lastBody: { items?: Array<{ key: string; imageUrl?: string; chineseName?: string }> } = {}
+let lastBody: { items?: Array<{ key: string; imageUrl?: string; chineseName?: string; productCode?: string }> } = {}
 
 try {
   // 模拟后端：超过 20 条返回 400；有图的看图成功，没图的走文字翻译，key 以 fail 开头的判失败。
@@ -57,11 +57,13 @@ try {
   requestSizes.length = 0
   const withFailure = await describeProductsFromImages([
     { key: 'fail-1', imageUrl: '  ', chineseName: '  ' },
-    { key: 'ok-1', imageUrl: ' https://img.example.com/1.jpg ', chineseName: ' 陶瓷杯 ' },
+    { key: 'ok-1', imageUrl: ' https://img.example.com/1.jpg ', chineseName: ' 陶瓷杯 ', productCode: ' P1 ' },
   ])
   assertEqual(lastBody.items?.[0].imageUrl, undefined, '空白图片地址不应发给后端')
   assertEqual(lastBody.items?.[1].imageUrl, 'https://img.example.com/1.jpg', '图片地址应去掉首尾空白')
   assertEqual(lastBody.items?.[1].chineseName, '陶瓷杯', '中文名应去掉首尾空白')
+  assertEqual(lastBody.items?.[1].productCode, 'P1', '商品编码应去掉首尾空白后发给后端，用来判断是否拆开单卖的套装')
+  assertEqual(lastBody.items?.[0].productCode, undefined, '没有商品编码时不发该字段，后端按普通商品处理')
   assertEqual(withFailure.failedCount, 1, '失败条目应计入失败数')
   assertEqual(getDescribedEnglishName(withFailure, 'fail-1'), undefined, '失败条目取不到英文名')
 

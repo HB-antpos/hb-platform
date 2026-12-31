@@ -31,6 +31,84 @@ public sealed class ReceiptPrintingTests
     }
 
     [Fact]
+    public void Installment_receipt_mapper_prints_cash_tendered_and_change_only_for_latest_recorded_cash_payment()
+    {
+        var depositTime = new DateTimeOffset(2026, 7, 4, 12, 30, 0, TimeSpan.Zero);
+        var repaymentTime = new DateTimeOffset(2026, 7, 4, 12, 45, 0, TimeSpan.Zero);
+        InstallmentPaymentDto Payment(PaymentMethodKind method, decimal amount, DateTimeOffset recordedAt, decimal? tendered = null, decimal? change = null) =>
+            new(
+                Guid.NewGuid(),
+                method,
+                amount,
+                method == PaymentMethodKind.Cash ? "CASH" : "CARD-REF",
+                InstallmentPaymentStatus.Recorded,
+                recordedAt,
+                "user-1",
+                "POS-01",
+                CashTenderedAmount: tendered,
+                CashChangeAmount: change);
+        LocalInstallmentOrder Order(params InstallmentPaymentDto[] payments) =>
+            new(
+                Guid.Parse("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"),
+                Guid.Parse("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"),
+                "IO-20260704-0001",
+                "S001",
+                "POS-01",
+                "user-1",
+                "Alice",
+                "Bob Buyer",
+                "0400111222",
+                depositTime,
+                repaymentTime,
+                80m,
+                20m,
+                20m,
+                payments.Sum(payment => payment.Amount),
+                80m - payments.Sum(payment => payment.Amount),
+                InstallmentStatus.Active,
+                [
+                    new InstallmentLineDto(Guid.NewGuid(), "SKU-INST", null, "Installment Tea", "939003", 1m, 80m, 0m, 80m, "ITEM-INST")
+                ],
+                payments,
+                null);
+        var formatter = new ReceiptTextFormatter();
+        var settings = ReceiptPrinterSettings.Default with { StoreName = "Main Store" };
+
+        // 两笔现金：只印最近一笔（实收 50、找零 35），更早那笔的实收 100 / 找零 80 不印。
+        var latestCash = InstallmentReceiptMapper.CreateReceipt(Order(
+            Payment(PaymentMethodKind.Cash, 20m, depositTime, tendered: 100m, change: 80m),
+            Payment(PaymentMethodKind.Cash, 15m, repaymentTime, tendered: 50m, change: 35m)));
+        Assert.Equal(50m, latestCash.TenderedAmount);
+        Assert.Equal(35m, latestCash.ChangeAmount);
+        var latestCashText = formatter.Build(latestCash, settings, depositTime).PlainText;
+        Assert.Contains("Cash Tendered", latestCashText, StringComparison.Ordinal);
+        Assert.Contains("$50.00", latestCashText, StringComparison.Ordinal);
+        Assert.Contains("$35.00", latestCashText, StringComparison.Ordinal);
+        Assert.DoesNotContain("$100.00", latestCashText, StringComparison.Ordinal);
+        Assert.True(
+            latestCashText.IndexOf("Cash Tendered", StringComparison.Ordinal) <
+            latestCashText.LastIndexOf("Change", StringComparison.Ordinal));
+
+        // 最近一笔是刷卡：更早的现金付款带着找零也不印。
+        var latestCard = InstallmentReceiptMapper.CreateReceipt(Order(
+            Payment(PaymentMethodKind.Cash, 20m, depositTime, tendered: 100m, change: 80m),
+            Payment(PaymentMethodKind.Card, 15m, repaymentTime)));
+        Assert.Null(latestCard.TenderedAmount);
+        Assert.Null(latestCard.ChangeAmount);
+        Assert.DoesNotContain("Cash Tendered", formatter.Build(latestCard, settings, depositTime).PlainText, StringComparison.Ordinal);
+
+        // 最近一笔是现金但服务端没存过找零（旧单、旧版本）：不印。
+        var legacyCash = InstallmentReceiptMapper.CreateReceipt(Order(Payment(PaymentMethodKind.Cash, 20m, depositTime)));
+        Assert.Null(legacyCash.TenderedAmount);
+        Assert.Null(legacyCash.ChangeAmount);
+
+        // 实收证明不了时只带找零。
+        var changeOnly = InstallmentReceiptMapper.CreateReceipt(Order(Payment(PaymentMethodKind.Cash, 20m, depositTime, change: 0m)));
+        Assert.Null(changeOnly.TenderedAmount);
+        Assert.Equal(0m, changeOnly.ChangeAmount);
+    }
+
+    [Fact]
     public void Installment_receipt_mapper_builds_deposit_receipt_document()
     {
         var depositTime = new DateTimeOffset(2026, 7, 4, 12, 30, 0, TimeSpan.Zero);
@@ -778,17 +856,102 @@ public sealed class ReceiptPrintingTests
     }
 
     [Fact]
-    public void Receipt_text_formatter_does_not_print_success_page_cash_change_preview_rows()
+    public void Receipt_text_formatter_prints_cash_tendered_and_change_right_after_cash_payment()
     {
-        var receipt = CreateReceipt(Guid.NewGuid(), tenderedAmount: 10m, changeAmount: 1m);
+        var receipt = CreateReceipt(
+            Guid.NewGuid(),
+            tenderedAmount: 10m,
+            changeAmount: 1m,
+            paymentReference: "",
+            paymentMethod: PaymentMethodKind.Cash);
         var formatter = new ReceiptTextFormatter();
 
         var document = formatter.Build(receipt, ReceiptPrinterSettings.Default, receipt.SoldAt);
 
-        Assert.DoesNotContain(document.PreviewRows, row => row.Text.Contains("Tendered", StringComparison.Ordinal));
-        Assert.DoesNotContain(document.PreviewRows, row => row.Text.Contains("Change", StringComparison.Ordinal));
+        // 中文注释：实收、找零紧跟在现金付款行后面，预览行与实际打印行必须是同一份内容。
+        var printed = document.Elements.Select(element => element.Text).ToList();
+        var cashIndex = printed.FindIndex(text => text.StartsWith("Cash ", StringComparison.Ordinal) && text.EndsWith("$9.00", StringComparison.Ordinal));
+        Assert.True(cashIndex >= 0, "Cash payment line is missing.");
+        Assert.Equal("Cash Tendered" + new string(' ', 42 - 13 - 6) + "$10.00", printed[cashIndex + 1]);
+        Assert.Equal("Change" + new string(' ', 42 - 6 - 5) + "$1.00", printed[cashIndex + 2]);
+        Assert.Contains(document.PreviewRows, row => row.Text == printed[cashIndex + 1]);
+        Assert.Contains(document.PreviewRows, row => row.Text == printed[cashIndex + 2]);
+    }
+
+    [Fact]
+    public void Receipt_text_formatter_prints_zero_change_for_exact_cash_payment()
+    {
+        var receipt = CreateReceipt(
+            Guid.NewGuid(),
+            tenderedAmount: 9m,
+            changeAmount: 0m,
+            paymentReference: "",
+            paymentMethod: PaymentMethodKind.Cash);
+
+        var document = new ReceiptTextFormatter().Build(receipt, ReceiptPrinterSettings.Default, receipt.SoldAt);
+
+        Assert.Contains(document.Elements, element => element.Text.StartsWith("Cash Tendered", StringComparison.Ordinal) && element.Text.EndsWith("$9.00", StringComparison.Ordinal));
+        Assert.Contains(document.Elements, element => element.Text.StartsWith("Change", StringComparison.Ordinal) && element.Text.EndsWith("$0.00", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Receipt_text_formatter_prints_change_only_when_tendered_amount_is_missing()
+    {
+        var receipt = CreateReceipt(
+            Guid.NewGuid(),
+            tenderedAmount: null,
+            changeAmount: 1m,
+            paymentReference: "",
+            paymentMethod: PaymentMethodKind.Cash);
+
+        var document = new ReceiptTextFormatter().Build(receipt, ReceiptPrinterSettings.Default, receipt.SoldAt);
+
         Assert.DoesNotContain(document.Elements, element => element.Text.Contains("Tendered", StringComparison.Ordinal));
-        Assert.DoesNotContain(document.Elements, element => element.Text.Contains("Change", StringComparison.Ordinal));
+        Assert.Contains(document.Elements, element => element.Text.StartsWith("Change", StringComparison.Ordinal) && element.Text.EndsWith("$1.00", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Receipt_text_formatter_does_not_print_cash_change_without_cash_payment_or_persisted_change()
+    {
+        var formatter = new ReceiptTextFormatter();
+        // 中文注释：刷卡单即使订单头带了实收 / 找零也不印；旧现金单没存找零时不推测。
+        var cardReceipt = CreateReceipt(Guid.NewGuid(), tenderedAmount: 10m, changeAmount: 1m);
+        var legacyCashReceipt = CreateReceipt(
+            Guid.NewGuid(),
+            tenderedAmount: null,
+            changeAmount: null,
+            paymentReference: "",
+            paymentMethod: PaymentMethodKind.Cash);
+
+        foreach (var receipt in new[] { cardReceipt, legacyCashReceipt })
+        {
+            var document = formatter.Build(receipt, ReceiptPrinterSettings.Default, receipt.SoldAt);
+
+            Assert.DoesNotContain(document.PreviewRows, row => row.Text.Contains("Tendered", StringComparison.Ordinal));
+            Assert.DoesNotContain(document.PreviewRows, row => row.Text.StartsWith("Change", StringComparison.Ordinal));
+            Assert.DoesNotContain(document.Elements, element => element.Text.Contains("Tendered", StringComparison.Ordinal));
+            Assert.DoesNotContain(document.Elements, element => element.Text.StartsWith("Change", StringComparison.Ordinal));
+        }
+    }
+
+    [Fact]
+    public void Receipt_text_formatter_does_not_print_cash_change_on_cash_refund()
+    {
+        var receipt = CreateReceipt(
+            Guid.NewGuid(),
+            tenderedAmount: -9m,
+            changeAmount: 0m,
+            paymentReference: "",
+            paymentMethod: PaymentMethodKind.Cash) with
+        {
+            ActualAmount = -9m,
+            Payments = [new ReceiptPaymentLine(PaymentMethodKind.Cash, -9m, null)]
+        };
+
+        var document = new ReceiptTextFormatter().Build(receipt, ReceiptPrinterSettings.Default, receipt.SoldAt);
+
+        Assert.DoesNotContain(document.Elements, element => element.Text.Contains("Tendered", StringComparison.Ordinal));
+        Assert.DoesNotContain(document.Elements, element => element.Text.StartsWith("Change", StringComparison.Ordinal));
     }
 
     [Fact]

@@ -14,9 +14,10 @@ import {
   type KeyboardTypeOptions,
   type LayoutChangeEvent,
   type TextInputProps,
+  type ScrollViewInstance,
 } from "react-native";
 import { useNavigation } from "expo-router";
-import { usePreventRemove } from "@react-navigation/native";
+import { usePreventRemove } from "expo-router/react-navigation";
 import { Button, Dialog, IconButton, Portal, Switch, Text } from "react-native-paper";
 import { SafeAreaView } from "react-native-safe-area-context";
 
@@ -53,9 +54,9 @@ export function FormScreen({
   /** 铺在整页上的内容（Snackbar 等），放在页壳内才能贴着屏幕底部显示。 */
   overlay?: ReactNode;
   /** 页面需要自己控制滚动（如校验失败滚到第一个错误，见 useFieldAnchors）时传入。 */
-  scrollRef?: RefObject<ScrollView | null>;
+  scrollRef?: RefObject<ScrollViewInstance | null>;
 }) {
-  const internalScrollRef = useRef<ScrollView>(null);
+  const internalScrollRef = useRef<ScrollViewInstance>(null);
   const scrollRef = externalScrollRef ?? internalScrollRef;
   useEffect(() => {
     if (scrollToTopKey) scrollRef.current?.scrollTo({ y: 0, animated: true });
@@ -422,7 +423,9 @@ export function useLeaveGuard(dirty: boolean) {
   const pending = useRef<(() => void) | null>(null);
 
   usePreventRemove(dirty && !leaving, ({ data }) => {
-    pending.current = () => navigation.dispatch(data.action);
+    // source 显式写回原值（多半是 undefined）：不写的话 SDK 58 会补上本页的 route key，
+    // 从底部导航「回工作台」放弃修改时，发给外层壳栈的动作找不到目标，页面原地不动。
+    pending.current = () => navigation.dispatch({ ...data.action, source: data.action.source });
     setConfirmVisible(true);
   });
 
@@ -459,7 +462,7 @@ export function useLeaveGuard(dirty: boolean) {
  * 关键逻辑：顶部错误条和字段红字出现后布局会下移，所以等 onLayout 回报新位置后再滚动。
  */
 export function useFieldAnchors<K extends string>() {
-  const scrollRef = useRef<ScrollView>(null);
+  const scrollRef = useRef<ScrollViewInstance>(null);
   const positions = useRef(new Map<K, number>());
   const [request, setRequest] = useState<{ tick: number; keys: K[] } | null>(null);
 

@@ -73,7 +73,6 @@ function toBackendPayload(payload: SaveEmployeeProfilePayload) {
     hireDate: payload.hireDate,
     gender: payload.gender,
     employmentType: payload.employmentType,
-    avatarUrl: payload.avatarUrl,
     identityId: payload.identityId,
     identityType: payload.identityType,
     identityPhotoUrl: payload.identityPhotoUrl,

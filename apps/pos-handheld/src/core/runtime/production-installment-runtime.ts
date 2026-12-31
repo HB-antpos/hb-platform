@@ -57,6 +57,9 @@ import type {
   InstallmentVoidCommand,
 } from "@/features/installments/installment-models";
 import {
+  INSTALLMENT_CUSTOMER_NAME_MAX_LENGTH,
+  INSTALLMENT_CUSTOMER_PHONE_MAX_LENGTH,
+  INSTALLMENT_NOTE_MAX_LENGTH,
   InstallmentPresenter,
   InstallmentWorkflowError,
   type InstallmentCreateDraft,
@@ -920,6 +923,9 @@ class LeaseBoundInstallmentWorkflow implements InstallmentWorkflowPort {
       ) {
         throw workflowError("conflict", "Installment cart revision changed.");
       }
+      // 首付在提交服务端之前就会扣下：开单内容必须先过服务端同样的拒收规则，
+      // 否则被拒的分期单会永久停在待提交状态，并拦住整机收银。
+      assertCreateAcceptedByServer(input, cart.cart);
 
       const candidate = await this.createCreateAction(input, cart.cart);
       const persisted = await this.persistCandidate(candidate);
@@ -2769,12 +2775,26 @@ class LeaseBoundInstallmentWorkflow implements InstallmentWorkflowPort {
     binding: Readonly<{ provider: string; providerAttemptId: string }>,
     recovery: boolean,
   ): Promise<InstallmentRepaymentClaim> {
+    // 中文注释：现金还款把本机存下的实收和算出的找零随提交带给服务端，只用于分期小票；
+    // 恢复重发用的是同一条已落盘的动作，所以带上去的值不变。
+    const settled = withCashSettlement(
+      payment,
+      persisted.command.kind === "repayment"
+        ? persisted.command.cashTenderedCents
+        : undefined,
+    );
     const command = Object.freeze({
       installmentGuid: persisted.action.installmentGuid,
       operationGuid: persisted.action.actionId,
       reference: payment.reference,
       reservationToken: payment.reservationToken,
       cardTransactions: payment.cardTransactions,
+      ...(settled.cashChangeCents === undefined
+        ? {}
+        : {
+            cashTenderedCents: settled.cashTenderedCents,
+            cashChangeCents: settled.cashChangeCents,
+          }),
     });
     const validate = (claim: InstallmentRepaymentClaim) => {
       validateRepaymentClaim(claim, persisted.action, binding);
@@ -2970,7 +2990,18 @@ class LeaseBoundInstallmentWorkflow implements InstallmentWorkflowPort {
       result = authorize
         ? await this.context.input.payments.beginOrRecover(action.actionId)
         : await this.context.input.payments.recoverBlocking(action.actionId);
-    } catch {
+    } catch (error) {
+      if (isProviderUntouchedFailure(error)) {
+        // 中文注释：建退款计划（取原付款凭据并校验）就确定性失败，provider 一次都没被调用、
+        // 计划也没落库，退款确定没发生。若仍按 Unknown 处理，中央 claim 已是 RefundPending，
+        // 两边都卡死（Unknown 只能由发起机恢复且不会超时，还会让整台设备卖不了货）。
+        // 这里干净地结案：释放中央占用 + 本地 action 置 Declined，让原开单设备还能正常取消。
+        await this.declineCancelClaim(persisted, identity, cancelCommand);
+        throw workflowError(
+          "refund-unavailable",
+          "Original payment provenance is unavailable on this device; nothing was refunded.",
+        );
+      }
       await this.markCancelUnknown(persisted, identity);
       throw paymentRecoveryError("Refund provider request must be recovered before another action.");
     }
@@ -2985,19 +3016,7 @@ class LeaseBoundInstallmentWorkflow implements InstallmentWorkflowPort {
           "Refund decline does not prove that no earlier refund was approved.",
         );
       }
-      try {
-        const declined = await this.context.input.api.resolveCancelClaim({ ...identity, outcome: "Declined" });
-        validateCancelClaim(declined, action, cancelCommand);
-        if (declined.status !== "Declined") throw paymentRecoveryError("Cancel claim decline was not recorded.");
-        await this.context.input.actionStore.decline({
-          actionId: action.actionId,
-          expectedState: persisted.state === "Unknown" ? "Unknown" : "ProviderPending",
-          terminal: this.context.terminal,
-        });
-        await this.acknowledgeCompletedAction(action.actionId);
-      } catch (error) {
-        throw paymentRecoveryError(error instanceof Error ? error.message : "Declined refund requires recovery.");
-      }
+      await this.declineCancelClaim(persisted, identity, cancelCommand);
       throw workflowError("authorization-declined", "Refund was declined.");
     }
     if (!("refunds" in result)) throw paymentRecoveryError("Payment adapter returned an action of the wrong kind.");
@@ -3111,6 +3130,32 @@ class LeaseBoundInstallmentWorkflow implements InstallmentWorkflowPort {
       "refund-mode-unsupported",
       "The server did not accept the selected cancellation refund mode.",
     );
+  }
+
+  /**
+   * 退款确定没有发生（全部被拒，或根本没碰过 provider）时的结案：
+   * 先在中央把 claim 置 Declined，再把本地 action 置 Declined 并确认完成。
+   * 任一步失败都转成可恢复错误，由后续恢复继续，绝不吞掉。
+   */
+  private async declineCancelClaim(
+    persisted: PersistedInstallmentAction,
+    identity: Readonly<{ installmentGuid: string; operationGuid: string }>,
+    cancelCommand: InstallmentCancelActionCommand,
+  ): Promise<void> {
+    const action = persisted.action;
+    try {
+      const declined = await this.context.input.api.resolveCancelClaim({ ...identity, outcome: "Declined" });
+      validateCancelClaim(declined, action, cancelCommand);
+      if (declined.status !== "Declined") throw paymentRecoveryError("Cancel claim decline was not recorded.");
+      await this.context.input.actionStore.decline({
+        actionId: action.actionId,
+        expectedState: persisted.state === "Unknown" ? "Unknown" : "ProviderPending",
+        terminal: this.context.terminal,
+      });
+      await this.acknowledgeCompletedAction(action.actionId);
+    } catch (error) {
+      throw paymentRecoveryError(error instanceof Error ? error.message : "Declined refund requires recovery.");
+    }
   }
 
   private async markCancelUnknown(
@@ -3280,23 +3325,29 @@ class LeaseBoundInstallmentWorkflow implements InstallmentWorkflowPort {
         cartFingerprint: _cartFingerprint,
         draftRevision: _draftRevision,
         cardProvider: _cardProvider,
-        cashTenderedCents: _cashTenderedCents,
+        cashTenderedCents,
         ...command
       } =
         persisted.command;
       return this.context.input.api.create(
-        Object.freeze({ ...command, downPayment: payment }),
+        Object.freeze({
+          ...command,
+          downPayment: withCashSettlement(payment, cashTenderedCents),
+        }),
       );
     }
     if (persisted.command.kind === "repayment" && payment) {
       const {
         kind: _kind,
         cardProvider: _cardProvider,
-        cashTenderedCents: _cashTenderedCents,
+        cashTenderedCents,
         ...command
       } = persisted.command;
       return this.context.input.api.appendPayment(
-        Object.freeze({ ...command, payment }),
+        Object.freeze({
+          ...command,
+          payment: withCashSettlement(payment, cashTenderedCents),
+        }),
       );
     }
     if (persisted.command.kind === "cancel-refund" && refunds) {
@@ -3690,6 +3741,69 @@ function createDraft(
     ),
   });
 }
+
+/**
+ * 对齐服务端 InstallmentService.NormalizeCreateRequest 与实体列宽，在扣首付前拦住
+ * 服务端必然拒收 / 截断的开单内容：商品行数量、单价、行金额必须为正，行金额合计必须等于总额，
+ * 客户姓名 / 电话 / 备注与商品行文本不得超过列宽。
+ * 只读校验，不产生任何持久化副作用；失败时本次未收款、没有 action。
+ */
+function assertCreateAcceptedByServer(
+  input: InstallmentWorkflowCreateInput,
+  cart: CartSnapshot,
+): void {
+  const reject = (reason: string): never => {
+    throw workflowError(
+      "invalid-create-input",
+      `Installment create input would be rejected by the server (${reason}).`,
+    );
+  };
+  const textWithin = (value: string | null, max: number): boolean =>
+    (value?.trim().length ?? 0) <= max;
+  const requiredWithin = (value: string | null, max: number): boolean => {
+    const length = value?.trim().length ?? 0;
+    return length > 0 && length <= max;
+  };
+
+  if (
+    !requiredWithin(input.customerName, INSTALLMENT_CUSTOMER_NAME_MAX_LENGTH) ||
+    !requiredWithin(input.customerPhone, INSTALLMENT_CUSTOMER_PHONE_MAX_LENGTH) ||
+    !textWithin(input.note, INSTALLMENT_NOTE_MAX_LENGTH)
+  ) {
+    reject("customer fields");
+  }
+  let lineTotalCents = 0;
+  for (const line of cart.lines) {
+    // 数量在购物车里是十进制字符串；服务端要求 > 0。
+    const quantity = Number(line.quantity);
+    if (
+      !Number.isFinite(quantity) ||
+      quantity <= 0 ||
+      line.unitPrice.cents <= 0 ||
+      line.actualAmount.cents <= 0
+    ) {
+      reject("line amount");
+    }
+    if (
+      !requiredWithin(line.productCode, SERVER_LINE_CODE_MAX_LENGTH) ||
+      !requiredWithin(line.lookupCode, SERVER_LINE_CODE_MAX_LENGTH) ||
+      !requiredWithin(line.displayName, SERVER_LINE_NAME_MAX_LENGTH) ||
+      !textWithin(line.itemNumber, SERVER_LINE_CODE_MAX_LENGTH) ||
+      !textWithin(
+        line.syncProvenance?.referenceCode ?? null,
+        SERVER_LINE_CODE_MAX_LENGTH,
+      )
+    ) {
+      reject("line text");
+    }
+    lineTotalCents += line.actualAmount.cents;
+  }
+  if (lineTotalCents !== cart.actualAmount.cents) reject("line total");
+}
+
+// InstallmentOrderLine 列宽（ProductCode / LookupCode / ReferenceCode / ItemNumber 50，DisplayName 255）。
+const SERVER_LINE_CODE_MAX_LENGTH = 50;
+const SERVER_LINE_NAME_MAX_LENGTH = 255;
 
 function createLines(
   cart: CartSnapshot,
@@ -4244,6 +4358,30 @@ function sameInstallmentLines(
   });
 }
 
+/**
+ * 服务端把 DateTime 参数写进 SQL Server `datetime` 列，精度只有 1/300 秒（毫秒尾数只会是 0 / 3 / 7），
+ * 回包读到的时间与本机冻结命令里的毫秒值最多差 2~3 ms（同一根因见 WPF LinklySettlementRepository 的 #600）。
+ * 严格相等会让约 7 成的提货 / 作废回包被误判为不一致：服务端已经提交，本机却抛错进入恢复，
+ * 而 lifecycle 动作只有 Completed 一种结案，重试拿到的是同一个舍入值，整台设备因此卡在付款恢复页。
+ * 所以按服务端精度做容差比较；10 ms 远小于任何真实的「不是同一次操作」的时间差。
+ */
+const SERVER_TIMESTAMP_TOLERANCE_MS = 10;
+
+function isSameInstantWithinServerPrecision(
+  serverIso: string | null | undefined,
+  frozenIso: string,
+): boolean {
+  if (typeof serverIso !== "string") return false;
+  if (serverIso === frozenIso) return true;
+  const server = Date.parse(serverIso);
+  const frozen = Date.parse(frozenIso);
+  return (
+    Number.isFinite(server) &&
+    Number.isFinite(frozen) &&
+    Math.abs(server - frozen) <= SERVER_TIMESTAMP_TOLERANCE_MS
+  );
+}
+
 function validateLifecycleMutationResult(
   details: InstallmentDetails,
   persisted: PersistedInstallmentLifecycleAction,
@@ -4259,7 +4397,10 @@ function validateLifecycleMutationResult(
       !commonMatches ||
       details.status !== "Cancelled" ||
       cancellation?.kind !== "VoidCancel" ||
-      cancellation.cancelledAtIso !== command.voidedAtIso ||
+      !isSameInstantWithinServerPrecision(
+        cancellation.cancelledAtIso,
+        command.voidedAtIso,
+      ) ||
       cancellation.reason !== command.reason
     ) {
       throw paymentRecoveryError(
@@ -4274,7 +4415,11 @@ function validateLifecycleMutationResult(
   if (
     !commonMatches ||
     details.status !== "PickedUp" ||
-    pickup?.pickedUpAtIso !== command.confirmedAtIso ||
+    !pickup ||
+    !isSameInstantWithinServerPrecision(
+      pickup.pickedUpAtIso,
+      command.confirmedAtIso,
+    ) ||
     pickup.note !== command.note
   ) {
     throw paymentRecoveryError(
@@ -4537,8 +4682,39 @@ function positiveInteger(value: number, label: string): number {
   return value;
 }
 
+/**
+ * 适配器已声明「失败发生在任何 provider 调用与计划落库之前」。只认这个显式标记：
+ * 缺失 / 为 false（含普通网络错误）一律视为无法证明，保持 Unknown 交恢复流程。
+ */
+function isProviderUntouchedFailure(error: unknown): boolean {
+  return error instanceof Error && Reflect.get(error, "providerUntouched") === true;
+}
+
 function paymentRecoveryError(message: string): InstallmentWorkflowError {
   return workflowError("payment-recovery-required", message);
+}
+
+/**
+ * 现金付款时，把顾客递来的金额和找零（实收 − 入账金额）附到付款命令上，随请求带给服务端供分期小票打印。
+ * 只是小票上的辅助信息：不是现金、没有实收（旧版动作）、或实收小于入账金额时原样返回，不影响收款。
+ */
+function withCashSettlement(
+  payment: InstallmentPaymentCommand,
+  cashTenderedCents: number | undefined,
+): InstallmentPaymentCommand {
+  if (
+    payment.method !== "cash" ||
+    cashTenderedCents === undefined ||
+    !Number.isSafeInteger(cashTenderedCents) ||
+    cashTenderedCents < payment.amountCents
+  ) {
+    return payment;
+  }
+  return Object.freeze({
+    ...payment,
+    cashTenderedCents,
+    cashChangeCents: cashTenderedCents - payment.amountCents,
+  });
 }
 
 function paymentCommandMetadata(

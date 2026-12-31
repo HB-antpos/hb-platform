@@ -231,12 +231,28 @@ public sealed class MyobPayslipDetailRequest
     public string? PeriodStart { get; set; }
 }
 
+/// <summary>列表的 from / to 按哪种日期过滤（MyobPayslipQuery.DateBasis 的取值）。</summary>
+public static class MyobPayslipDateBases
+{
+    /// <summary>上班日期：工资周期与所选区间有重叠就算。</summary>
+    public const string Period = "period";
+
+    /// <summary>发薪日期（MYOB Payment Date）落在所选区间内。</summary>
+    public const string Payment = "payment";
+}
+
 public sealed class MyobPayslipQuery
 {
     public string? ConnectionGuid { get; set; }
     public string? StoreCode { get; set; }
     public string? From { get; set; }
     public string? To { get; set; }
+
+    /// <summary>
+    /// 取值见 <see cref="MyobPayslipDateBases"/>。不传 = 发薪日期：已安装的旧版 App 不带这个参数，界面上写的也是按支付日期，口径不能变。
+    /// </summary>
+    public string? DateBasis { get; set; }
+
     public string? Keyword { get; set; }
 
     /// <summary>只看无法归到分店的工资单（仅「全部分店」权限）。</summary>

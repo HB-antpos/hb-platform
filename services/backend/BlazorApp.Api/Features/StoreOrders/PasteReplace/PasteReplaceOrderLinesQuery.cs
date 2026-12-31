@@ -20,9 +20,10 @@ internal sealed class PasteReplaceOrderLinesQuery(
     internal Task<PasteReplaceMutationPlan> PrepareAsync(
         WareHouseOrder order,
         IReadOnlyCollection<ProductQuantityDto> items,
-        string targetField
+        string targetField,
+        bool canRecordReturns = false
     )
     {
-        return infrastructure.PrepareAsync(order, items, targetField);
+        return infrastructure.PrepareAsync(order, items, targetField, canRecordReturns);
     }
 }

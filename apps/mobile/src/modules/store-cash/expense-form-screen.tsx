@@ -8,6 +8,7 @@ import {
   StyleSheet,
   View,
   type LayoutChangeEvent,
+  type ScrollViewInstance,
 } from "react-native";
 import { useLocalSearchParams, useRouter, type Href } from "expo-router";
 import { ActivityIndicator, Button, HelperText, Text, TextInput } from "react-native-paper";
@@ -131,7 +132,7 @@ function ExpenseForm({
   const requestIdHolder = useRef(createRuntimeClientRequestIdHolder()).current;
   const uploadDeps = useMemo(() => createCashPhotoUploadDeps(store.storeCode), [store.storeCode]);
   const allowLeaveRef = useRef(false);
-  const scrollRef = useRef<ScrollView>(null);
+  const scrollRef = useRef<ScrollViewInstance>(null);
   const sectionY = useRef<Record<string, number>>({});
   const initialSnapshot = useRef(JSON.stringify(createInitialExpense(store.storeToday))).current;
   const draftState = useLatestState<ExpenseDraft>(createInitialExpense(store.storeToday));

@@ -54,7 +54,8 @@ public sealed class InstallmentService(
     IStoreVoucherReservationService reservationService,
     TimeProvider? timeProvider = null,
     ILogger<InstallmentService>? logger = null,
-    IOptions<InstallmentCrossDeviceLifecycleOptions>? lifecycleOptions = null) : IInstallmentService, IInstallmentHistoryService
+    IOptions<InstallmentCrossDeviceLifecycleOptions>? lifecycleOptions = null,
+    IInstallmentPaymentCashSettlementService? cashSettlements = null) : IInstallmentService, IInstallmentHistoryService
 {
     public const decimal MinimumInstallmentTotalAmount = 50m;
     public const decimal MinimumDownPaymentAmount = 20m;
@@ -85,6 +86,17 @@ public sealed class InstallmentService(
                 existing.Status,
                 existing.PaidAmount,
                 existing.BalanceAmount);
+            // 重试路径：第一次没存上找零时在这里补存（存储层会核对这笔首付确实属于这张分期单）。
+            // 这条路径原本不核对门店，所以只有同一家店重发时才补存，别的店只读回已有的找零。
+            var sameStore = string.Equals(existing.StoreCode, normalized.StoreCode, StringComparison.OrdinalIgnoreCase);
+            existing = await RecordAndAttachCashSettlementAsync(
+                existing,
+                normalized.DownPayment.PaymentGuid,
+                normalized.DownPayment.Method,
+                normalized.DownPayment.Amount,
+                sameStore ? normalized.DownPayment.CashTenderedAmount : null,
+                sameStore ? normalized.DownPayment.CashChangeAmount : null,
+                cancellationToken);
             return new InstallmentCreateResponse(
                 existing.InstallmentGuid,
                 existing.InstallmentNumber,
@@ -159,6 +171,14 @@ public sealed class InstallmentService(
             details.Status,
             details.PaidAmount,
             details.BalanceAmount);
+        details = await RecordAndAttachCashSettlementAsync(
+            details,
+            normalized.DownPayment.PaymentGuid,
+            normalized.DownPayment.Method,
+            normalized.DownPayment.Amount,
+            normalized.DownPayment.CashTenderedAmount,
+            normalized.DownPayment.CashChangeAmount,
+            cancellationToken);
         return new InstallmentCreateResponse(
             details.InstallmentGuid,
             details.InstallmentNumber,
@@ -203,6 +223,15 @@ public sealed class InstallmentService(
                 existingPayment.Payment.PaymentGuid,
                 existingDetails.PaidAmount,
                 existingDetails.BalanceAmount);
+            // 重试路径：按已入账的那笔付款补存找零，入账金额以库里的为准。
+            existingDetails = await RecordAndAttachCashSettlementAsync(
+                existingDetails,
+                existingPayment.Payment.PaymentGuid,
+                existingPayment.Payment.Method,
+                existingPayment.Payment.Amount,
+                normalized.CashTenderedAmount,
+                normalized.CashChangeAmount,
+                cancellationToken);
             return new InstallmentAppendPaymentResponse(
                 existingPayment.InstallmentGuid,
                 existingPayment.Payment.PaymentGuid,
@@ -289,6 +318,16 @@ public sealed class InstallmentService(
             updated.Status,
             updated.PaidAmount,
             updated.BalanceAmount);
+        // 现金还款的入账金额可能被余额截短，找零按实际入账的那笔金额核对。
+        var recordedPayment = updated.Payments.FirstOrDefault(item => item.PaymentGuid == payment.PaymentGuid);
+        updated = await RecordAndAttachCashSettlementAsync(
+            updated,
+            payment.PaymentGuid,
+            payment.Method,
+            recordedPayment?.Amount ?? appliedAmount,
+            normalized.CashTenderedAmount,
+            normalized.CashChangeAmount,
+            cancellationToken);
         return new InstallmentAppendPaymentResponse(
             updated.InstallmentGuid,
             payment.PaymentGuid,
@@ -543,11 +582,43 @@ public sealed class InstallmentService(
         return repository.QueryAsync(normalized, cancellationToken);
     }
 
-    public Task<InstallmentDetailsDto?> GetDetailsAsync(
+    public async Task<InstallmentDetailsDto?> GetDetailsAsync(
         Guid installmentGuid,
         CancellationToken cancellationToken)
     {
-        return repository.GetDetailsAsync(installmentGuid, cancellationToken);
+        var details = await repository.GetDetailsAsync(installmentGuid, cancellationToken);
+        return details is null || cashSettlements is null
+            ? details
+            : await cashSettlements.EnrichAsync(details, cancellationToken);
+    }
+
+    /// <summary>
+    /// 付款入账后的旁路：存下这笔现金付款的实收 / 找零，再把这张分期单存过的找零补到返回的详情上
+    /// （收银端直接用这份详情打印分期小票）。两步都不会抛出，也不改动入账结果。
+    /// </summary>
+    private async Task<InstallmentDetailsDto> RecordAndAttachCashSettlementAsync(
+        InstallmentDetailsDto details,
+        Guid paymentGuid,
+        PaymentMethodKind method,
+        decimal appliedAmount,
+        decimal? cashTenderedAmount,
+        decimal? cashChangeAmount,
+        CancellationToken cancellationToken)
+    {
+        if (cashSettlements is null)
+        {
+            return details;
+        }
+
+        await cashSettlements.TryRecordAsync(
+            details.InstallmentGuid,
+            paymentGuid,
+            method,
+            appliedAmount,
+            cashTenderedAmount,
+            cashChangeAmount,
+            cancellationToken);
+        return await cashSettlements.EnrichAsync(details, cancellationToken);
     }
 
     private static InstallmentCreateRequest NormalizeCreateRequest(InstallmentCreateRequest request)

@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+  <!-- 调试包专用：
+       testOnly  —— 试验平板上可以用 `adb shell dpm remove-active-admin` 解除设备所有者，不用恢复出厂；
+                    代价是只能用 `adb install -t` 安装，开机向导的扫码开通装不上它。
+       明文流量 —— 只为连局域网里的本机模拟服务做联调。正式包两项都没有。 -->
+  <application
+      android:testOnly="true"
+      android:usesCleartextTraffic="true" />
+</manifest>

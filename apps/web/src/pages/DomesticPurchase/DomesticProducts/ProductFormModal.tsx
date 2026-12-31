@@ -281,6 +281,7 @@ export function ProductFormFields({ isEdit, suppliers }: { isEdit: boolean; supp
  * - 编辑只提交后端真正保存的字段；货号与条码创建后不可改，只读展示在详情抽屉头部。
  * - 底栏「已修改 N 项」与初始值对比，不是简单的「碰过」。
  * - 保存中禁止重复提交、禁止关闭；点遮罩不关闭，避免误点丢数据。
+ * - 调用方每次打开都必须换一个新的 key：表单实例、「已修改 N 项」都以重新挂载为准，不在这里手动重置。
  */
 export default function ProductFormModal({ open, product, suppliers, onClose, onSaved }: ProductFormModalProps) {
   const { t } = useTranslation()
@@ -289,17 +290,10 @@ export default function ProductFormModal({ open, product, suppliers, onClose, on
   const [changedCount, setChangedCount] = useState(0)
   const isEdit = Boolean(product)
 
-  // 弹窗每次打开都会重新挂载 Form（destroyOnHidden），initialValues 以打开那一刻的商品为准。
   const initialValues = useMemo<ProductFormValues>(
     () => (product ? productToFormValues(product) : emptyProductFormValues()),
     [product],
   )
-
-  useEffect(() => {
-    if (open) {
-      setChangedCount(0)
-    }
-  }, [open, product])
 
   const handleSubmit = async () => {
     if (saving) {
@@ -374,9 +368,6 @@ export default function ProductFormModal({ open, product, suppliers, onClose, on
         form={form}
         layout="vertical"
         autoComplete="off"
-        // preserve=false：字段卸载时清掉 store 里的值。否则同一个 form 实例会把上一个商品改到一半的值
-        // 带进下一次打开（rc-field-form 重新挂载时 store 里的旧值优先于 initialValues）。
-        preserve={false}
         initialValues={initialValues}
         onValuesChange={(_, allValues) => setChangedCount(countChangedFields(initialValues, allValues))}
         data-testid="domestic-product-form"

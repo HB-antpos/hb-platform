@@ -425,6 +425,10 @@
             <Setter Property="FontSize" Value="16" />
             <Setter Property="FontWeight" Value="SemiBold" />
             <Setter Property="Cursor" Value="Hand" />
+            <!-- 关键逻辑：折扣区按键一律不取键盘焦点。WPF 按钮有焦点时 Enter 等于点击，而扫码枪条码被卡顿截断时主窗口
+                 不会吞掉结尾的 Enter，会静默切换整单开关，让下一次折扣打到整单上。触控点击不受影响。 -->
+            <Setter Property="Focusable" Value="False" />
+            <Setter Property="IsTabStop" Value="False" />
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="{x:Type ToggleButton}">
@@ -510,6 +514,9 @@
         <!-- 折扣金额 / 折扣% 两键：整单开关处于「就绪」时描蓝，提示下一次折扣按整单算。
              IsWholeOrderOperation 是一次性的，由视图模型在按下任一折扣键时复位。 -->
         <Style x:Key="CashierScopedFunctionButtonStyle" TargetType="Button" BasedOn="{StaticResource CashierFunctionButtonStyle}">
+            <!-- 关键逻辑：同快速折扣键，不取键盘焦点，避免漏网的扫码 Enter 把键盘区里的数字当折扣直接套用。 -->
+            <Setter Property="Focusable" Value="False" />
+            <Setter Property="IsTabStop" Value="False" />
             <Style.Triggers>
                 <DataTrigger Binding="{Binding IsWholeOrderOperation}" Value="True">
                     <Setter Property="BorderBrush" Value="{DynamicResource PosPrimaryBrush}" />
@@ -605,6 +612,10 @@
         <!-- 折扣条里的分段键底色透明（底色在外层 Border 上），Tag=NoKeyDepth 关闭键帽厚度层，见 CashierFlatButtonBaseStyle。 -->
         <Style x:Key="CashierDiscountButtonStyle" TargetType="Button" BasedOn="{StaticResource CashierFlatButtonBaseStyle}">
             <Setter Property="Tag" Value="NoKeyDepth" />
+            <!-- 关键逻辑：10%–50% 一按即改金额且无需确认，必须不取键盘焦点：否则点过一次后焦点停在该键上（FocusVisualStyle 为空看不出来），
+                 之后任何没被扫码缓冲吞掉的 Enter（条码因界面卡顿被截断等）都会再次「点击」它，静默给选中行打折。 -->
+            <Setter Property="Focusable" Value="False" />
+            <Setter Property="IsTabStop" Value="False" />
             <Setter Property="Height" Value="{DynamicResource PosHomeDiscountHeight}" />
             <Setter Property="Margin" Value="0" />
             <Setter Property="Padding" Value="4" />
@@ -1698,7 +1709,7 @@
                                 </materialDesign:PackIcon>
                             </Border>
                             <WrapPanel Grid.Column="1" Margin="10,0,8,0" VerticalAlignment="Center" Orientation="Horizontal">
-                                <TextBlock Text="{Binding CardSummary.HeaderTitleKey, Converter={StaticResource LocalizationKeyConverter}}"
+                                <TextBlock Text="{loc:LocKey CardSummary.HeaderTitleKey}"
                                            AutomationProperties.AutomationId="PaymentSuccessCardTitle"
                                            Margin="0,0,10,0"
                                            VerticalAlignment="Center"
@@ -1768,13 +1779,13 @@
                                     <ColumnDefinition Width="Auto" />
                                 </Grid.ColumnDefinitions>
                                 <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
-                                    <TextBlock Text="{Binding CardSummary.HeroTitleKey, Converter={StaticResource LocalizationKeyConverter}}"
+                                    <TextBlock Text="{loc:LocKey CardSummary.HeroTitleKey}"
                                                AutomationProperties.AutomationId="PaymentSuccessHeroTitle"
                                                FontSize="26"
                                                FontWeight="Black"
                                                TextWrapping="Wrap"
                                                Style="{StaticResource SuccessHeroEmphasisTextStyle}" />
-                                    <TextBlock Text="{Binding CardSummary.HeroSubtitleKey, Converter={StaticResource LocalizationKeyConverter}}"
+                                    <TextBlock Text="{loc:LocKey CardSummary.HeroSubtitleKey}"
                                                Margin="0,2,0,0"
                                                FontSize="14"
                                                FontWeight="Bold"
@@ -1811,7 +1822,7 @@
                         <!-- 次要金额：一行小字，字重与主块明显区分。 -->
                         <WrapPanel Grid.Row="2" Margin="4,10,0,0" Orientation="Horizontal">
                             <StackPanel Margin="0,0,24,4" Orientation="Horizontal" VerticalAlignment="Center">
-                                <TextBlock Text="{Binding CardSummary.SummaryLabelKey, Converter={StaticResource LocalizationKeyConverter}}"
+                                <TextBlock Text="{loc:LocKey CardSummary.SummaryLabelKey}"
                                            FontSize="17"
                                            Foreground="{DynamicResource PosMutedForegroundBrush}" />
                                 <TextBlock Text="{Binding CardSummary.SummaryAmountDisplay}"
@@ -1864,7 +1875,7 @@
                                                 BorderThickness="1"
                                                 CornerRadius="14">
                                             <TextBlock FontSize="15" Foreground="{DynamicResource PosMutedForegroundBrush}">
-                                                <Run Text="{Binding LabelKey, Mode=OneWay, Converter={StaticResource LocalizationKeyConverter}}" />
+                                                <Run Text="{loc:LocKey LabelKey}" />
                                                 <Run Text=" " />
                                                 <Run Text="{Binding AmountDisplay, Mode=OneWay}" FontWeight="SemiBold" Foreground="{DynamicResource PosTextBrush}" />
                                             </TextBlock>
@@ -1905,19 +1916,148 @@
                                        Foreground="{DynamicResource PosDangerTextBrush}" />
                         </Border>
 
+                        <!-- 底部一行有两种排法，由「客显小票二维码」开关（IsReceiptQrButtonVisible）决定：
+                             关（默认）：左边提示文字、右边打印按钮——与加这个功能之前完全一样，卡片高度不变。
+                             开：第 0 行并排两个等宽大按钮（显示小票二维码 | 打印），第 1 行是二维码状态，第 2 行才是提示文字。
+                             打印按钮始终是同一个控件，只靠列宽与提示文字的行号切换，避免出现两个同名按钮。 -->
                         <Grid Grid.Row="5" Margin="0,10,0,0">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition>
+                                    <ColumnDefinition.Style>
+                                        <Style TargetType="ColumnDefinition">
+                                            <Setter Property="Width" Value="Auto" />
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding IsReceiptQrButtonVisible}" Value="True">
+                                                    <Setter Property="Width" Value="*" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </ColumnDefinition.Style>
+                                </ColumnDefinition>
                             </Grid.ColumnDefinitions>
-                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="4,0,16,0">
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                            </Grid.RowDefinitions>
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                <StackPanel.Style>
+                                    <Style TargetType="StackPanel">
+                                        <Setter Property="Grid.Row" Value="0" />
+                                        <Setter Property="Grid.ColumnSpan" Value="1" />
+                                        <Setter Property="Margin" Value="4,0,16,0" />
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding IsReceiptQrButtonVisible}" Value="True">
+                                                <Setter Property="Grid.Row" Value="2" />
+                                                <Setter Property="Grid.ColumnSpan" Value="2" />
+                                                <Setter Property="Margin" Value="4,10,0,0" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </StackPanel.Style>
                                 <materialDesign:PackIcon Kind="BarcodeScan" Width="20" Height="20" Margin="0,0,8,0" VerticalAlignment="Center" Foreground="{DynamicResource PosMutedForegroundBrush}" />
                                 <TextBlock Text="{loc:Loc success.card.scanToContinue}"
-                                           MaxWidth="250"
                                            VerticalAlignment="Center"
                                            FontSize="14"
                                            TextWrapping="Wrap"
-                                           Foreground="{DynamicResource PosMutedForegroundBrush}" />
+                                           Foreground="{DynamicResource PosMutedForegroundBrush}">
+                                    <TextBlock.Style>
+                                        <Style TargetType="TextBlock" BasedOn="{StaticResource {x:Type TextBlock}}">
+                                            <!-- 与打印按钮同行时限宽 250 换行；独占一行时放开到整行。 -->
+                                            <Setter Property="MaxWidth" Value="250" />
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding IsReceiptQrButtonVisible}" Value="True">
+                                                    <Setter Property="MaxWidth" Value="540" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </TextBlock.Style>
+                                </TextBlock>
+                            </StackPanel>
+                            <!-- 显示 / 隐藏小票二维码。与打印按钮一样不可获得键盘焦点：否则点过之后扫码枪尾部的 Enter
+                                 一旦没被扫码逻辑吃掉，就会再次激活本按钮，把客显上的二维码误关或误开。 -->
+                            <Button Grid.Row="0"
+                                    Grid.Column="0"
+                                    Height="80"
+                                    Margin="0,0,12,0"
+                                    Padding="14,0"
+                                    Focusable="False"
+                                    IsTabStop="False"
+                                    BorderThickness="2"
+                                    Command="{Binding ToggleReceiptQrCommand}"
+                                    Visibility="{Binding IsReceiptQrButtonVisible, Converter={StaticResource BoolToVis}}"
+                                    AutomationProperties.AutomationId="PaymentSuccessCardReceiptQrButton">
+                                <Button.Style>
+                                    <Style TargetType="Button" BasedOn="{StaticResource PosSecondaryButtonStyle}">
+                                        <Setter Property="Background" Value="{DynamicResource PosPrimarySoftBrush}" />
+                                        <Setter Property="BorderBrush" Value="{DynamicResource PosPrimaryBrush}" />
+                                        <Setter Property="Foreground" Value="{DynamicResource PosPrimaryDarkBrush}" />
+                                        <Style.Triggers>
+                                            <!-- 客显正在显示：换成绿色成功色，一眼看出二维码已经亮出来了。 -->
+                                            <DataTrigger Binding="{Binding IsReceiptQrShowing}" Value="True">
+                                                <Setter Property="Background" Value="{DynamicResource PosSuccessSoftBrush}" />
+                                                <Setter Property="BorderBrush" Value="{DynamicResource PosSuccessBrush}" />
+                                                <Setter Property="Foreground" Value="{DynamicResource PosSuccessTextBrush}" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </Button.Style>
+                                <StackPanel Orientation="Horizontal">
+                                    <materialDesign:PackIcon Width="32" Height="32" Margin="0,0,10,0" VerticalAlignment="Center">
+                                        <materialDesign:PackIcon.Style>
+                                            <Style TargetType="materialDesign:PackIcon">
+                                                <Setter Property="Kind" Value="Qrcode" />
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding IsReceiptQrShowing}" Value="True">
+                                                        <Setter Property="Kind" Value="EyeOffOutline" />
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </materialDesign:PackIcon.Style>
+                                    </materialDesign:PackIcon>
+                                    <TextBlock Text="{loc:LocKey ReceiptQrButtonTextKey}"
+                                               VerticalAlignment="Center"
+                                               FontSize="24"
+                                               FontWeight="Black" />
+                                </StackPanel>
+                            </Button>
+                            <!-- 二维码状态：正在显示（绿色）/ 客显没开 / 生成失败。没有状态时整行不占高度。 -->
+                            <StackPanel Grid.Row="1"
+                                        Grid.ColumnSpan="2"
+                                        Orientation="Horizontal"
+                                        Margin="4,10,0,0"
+                                        Visibility="{Binding IsReceiptQrStatusVisible, Converter={StaticResource BoolToVis}}"
+                                        AutomationProperties.AutomationId="PaymentSuccessCardReceiptQrStatus">
+                                <materialDesign:PackIcon Kind="Monitor" Width="20" Height="20" Margin="0,0,8,0" VerticalAlignment="Center">
+                                    <materialDesign:PackIcon.Style>
+                                        <Style TargetType="materialDesign:PackIcon">
+                                            <Setter Property="Foreground" Value="{DynamicResource PosMutedForegroundBrush}" />
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding IsReceiptQrShowing}" Value="True">
+                                                    <Setter Property="Foreground" Value="{DynamicResource PosSuccessTextBrush}" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </materialDesign:PackIcon.Style>
+                                </materialDesign:PackIcon>
+                                <TextBlock Text="{loc:LocKey ReceiptQrStatusKey}"
+                                           MaxWidth="540"
+                                           VerticalAlignment="Center"
+                                           FontSize="14"
+                                           TextWrapping="Wrap">
+                                    <TextBlock.Style>
+                                        <Style TargetType="TextBlock" BasedOn="{StaticResource {x:Type TextBlock}}">
+                                            <Setter Property="Foreground" Value="{DynamicResource PosMutedForegroundBrush}" />
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding IsReceiptQrShowing}" Value="True">
+                                                    <Setter Property="Foreground" Value="{DynamicResource PosSuccessTextBrush}" />
+                                                    <Setter Property="FontWeight" Value="SemiBold" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </TextBlock.Style>
+                                </TextBlock>
                             </StackPanel>
                             <!-- 触屏大按钮。不可获得键盘焦点：点过之后焦点若停在按钮上，下一次扫码枪尾部的 Enter 一旦没被扫码逻辑吃掉，
                                  就会再次激活本按钮、重复打印小票。 -->
@@ -1936,7 +2076,7 @@
                                     AutomationProperties.AutomationId="PaymentSuccessCardPrintButton">
                                 <StackPanel Orientation="Horizontal">
                                     <materialDesign:PackIcon Kind="PrinterOutline" Width="32" Height="32" Margin="0,0,10,0" VerticalAlignment="Center" />
-                                    <TextBlock Text="{Binding CardSummary.PrintButtonTextKey, Converter={StaticResource LocalizationKeyConverter}}"
+                                    <TextBlock Text="{loc:LocKey CardSummary.PrintButtonTextKey}"
                                                VerticalAlignment="Center"
                                                FontSize="24"
                                                FontWeight="Black" />

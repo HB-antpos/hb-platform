@@ -568,7 +568,9 @@ public class NavigationServiceTests
         var attendance = Assert.Single(reviewerPosAdmin.Children!, item => item.Path == "/pos-admin/attendance");
         Assert.Equal("menu.scheduleAttendance", attendance.TitleKey);
         Assert.Equal("CalendarOutlined", attendance.Icon);
-        Assert.DoesNotContain(reviewerPosAdmin.Children!, item => item.Path == "/pos-admin/payroll");
+        Assert.DoesNotContain(
+            reviewer.SelectMany(item => item.Children ?? new List<NavigationMenuDto>()),
+            item => item.Path == "/pos-admin/payroll");
         // 旧叶子不再单独出现在菜单里
         Assert.DoesNotContain(reviewerPosAdmin.Children!, item => item.Path == "/pos-admin/attendance-review");
 
@@ -593,14 +595,13 @@ public class NavigationServiceTests
             new Claim("permission", Permissions.Dashboard.View),
             new Claim("permission", permission)));
 
-        var posAdmin = Assert.Single(menu, item => item.Path == "/pos-admin");
-        var payroll = Assert.Single(posAdmin.Children!, item => item.Path == "/pos-admin/payroll");
+        // 菜单在「系统管理」下（地址仍是 /pos-admin/payroll）；只有这些权限时不连带出现收银管理，系统管理里也只有这一项
+        Assert.DoesNotContain(menu, item => item.Path == "/pos-admin");
+        var system = Assert.Single(menu, item => item.Path == "/system");
+        var payroll = Assert.Single(system.Children!);
+        Assert.Equal("/pos-admin/payroll", payroll.Path);
         Assert.Equal("menu.attendancePayroll", payroll.TitleKey);
         Assert.Equal("AccountBookOutlined", payroll.Icon);
-        Assert.DoesNotContain(posAdmin.Children!, item => item.Path == "/pos-admin/attendance");
-        // 旧叶子不再单独出现在菜单里
-        Assert.DoesNotContain(posAdmin.Children!, item => item.Path == "/pos-admin/attendance-payroll");
-        Assert.DoesNotContain(posAdmin.Children!, item => item.Path == "/pos-admin/myob");
     }
 
     [Theory]
@@ -1142,9 +1143,14 @@ public class NavigationServiceTests
         var menu = _service.BuildAppMenu(user);
 
         // 管理员可见完整 App 菜单；商品查询与同权限的商品进销查询都必须保留。
-        Assert.Equal(50, menu.Count);
+        Assert.Equal(56, menu.Count); // +1 收银屏消息（pos-messages） +1 群聊（chat） +1 邮件（mail）
+        Assert.Contains(menu, item => item.RouteName == "chat");
+        Assert.Contains(menu, item => item.RouteName == "supplier-assistant");
+        Assert.Contains(menu, item => item.RouteName == "device-agent");
         Assert.Contains(menu, item => item.RouteName == "packing");
+        Assert.Contains(menu, item => item.RouteName == "warehouse-packing");
         Assert.Contains(menu, item => item.RouteName == "pos-settings");
+        Assert.Contains(menu, item => item.RouteName == "pos-messages");
         Assert.Contains(menu, item => item.RouteName == "daily-closes");
         Assert.Contains(menu, item => item.RouteName == "payslips");
         Assert.Contains(menu, item => item.RouteName == "pricing-strategies");
@@ -1186,6 +1192,53 @@ public class NavigationServiceTests
     }
 
     [Fact]
+    public void BuildAppMenu_ShowsChatOnlyWithChatUsePermission()
+    {
+        var chatUser = CreateUser(new Claim("permission", Permissions.Chat.Use));
+        // 只有拉人、管群或对讲权限也进不了群聊：群聊服务的每个接口都先要 Chat.Use。
+        var otherUser = CreateUser(
+            new Claim("permission", Permissions.Chat.Admin),
+            new Claim("permission", Permissions.Chat.Intercom));
+
+        var item = Assert.Single(_service.BuildAppMenu(chatUser), item => item.RouteName == "chat");
+        Assert.Equal("tabs.chat", item.TitleKey);
+        Assert.DoesNotContain(_service.BuildAppMenu(otherUser), item => item.RouteName == "chat");
+    }
+
+    [Fact]
+    public void BuildAppMenu_ShowsMailWithStoreOrPersonalPermissionButNotManageAlone()
+    {
+        var storeUser = CreateUser(new Claim("permission", Permissions.Mail.StoreUse));
+        var personalUser = CreateUser(new Claim("permission", Permissions.Mail.PersonalUse));
+        // Mail.Manage 只管网页后台里的邮箱账号，手机里没有对应页面：只有它进不了「邮件」。
+        var manageOnlyUser = CreateUser(new Claim("permission", Permissions.Mail.Manage));
+
+        foreach (var user in new[] { storeUser, personalUser })
+        {
+            var item = Assert.Single(_service.BuildAppMenu(user), item => item.RouteName == "mail");
+            Assert.Equal("tabs.mail", item.TitleKey);
+        }
+
+        Assert.DoesNotContain(_service.BuildAppMenu(manageOnlyUser), item => item.RouteName == "mail");
+        // 设备会话没有用户账号，发信要记是谁发的：设备菜单里没有邮件。
+        Assert.DoesNotContain(_service.BuildDeviceAppMenu("pos"), item => item.RouteName == "mail");
+    }
+
+    [Fact]
+    public void BuildMenu_ShowsStoreMailboxesOnlyWithMailManagePermission()
+    {
+        var manager = CreateUser(new Claim("permission", Permissions.Mail.Manage));
+        var storeUseOnly = CreateUser(new Claim("permission", Permissions.Mail.StoreUse));
+
+        var managerSystem = Assert.Single(_service.BuildMenu(manager), item => item.Path == "/system");
+        var child = Assert.Single(managerSystem.Children!, item => item.Path == "/system/store-mailboxes");
+        Assert.Equal("menu.storeMailboxes", child.TitleKey);
+        Assert.DoesNotContain(
+            _service.BuildMenu(storeUseOnly).SelectMany(item => item.Children ?? []),
+            item => item.Path == "/system/store-mailboxes");
+    }
+
+    [Fact]
     public void BuildAppMenu_ShowsSalesOrdersOnlyWithSalesOrdersViewPermission()
     {
         var salesOrdersUser = CreateUser(new Claim("permission", Permissions.SalesOrders.View));
@@ -1215,40 +1268,58 @@ public class NavigationServiceTests
     }
 
     [Fact]
-    public void BuildMenu_ShowsPackingForStorePackingOrWarehousePackingPermissions()
+    public void BuildMenu_SplitsWarehousePackingAndStorePackingEntries()
     {
-        static bool HasPacking(List<NavigationMenuDto> menu) =>
+        static bool HasStorePacking(List<NavigationMenuDto> menu) =>
             menu.Any(node => node.Path == "/pos-admin"
                 && node.Children != null
                 && node.Children.Any(child => child.Path == "/packing"));
+        static bool HasWarehousePacking(List<NavigationMenuDto> menu) =>
+            menu.Any(node => node.Path == "/warehouse"
+                && node.Children != null
+                && node.Children.Any(child => child.Path == "/warehouse/packing"));
 
         var storePackingUser = CreateUser(new Claim("permission", Permissions.StorePacking.Use));
         var warehousePackingUser = CreateUser(new Claim("permission", Permissions.Warehouse.Packing));
         var manageUser = CreateUser(new Claim("permission", Permissions.Warehouse.Manage));
         var ordersUser = CreateUser(new Claim("permission", Permissions.Warehouse.ManageOrders));
+        var bothUser = CreateUser(
+            new Claim("permission", Permissions.StorePacking.Use),
+            new Claim("permission", Permissions.Warehouse.Packing)
+        );
         var productsOnlyUser = CreateUser(
             new Claim("permission", Permissions.Dashboard.View),
             new Claim("permission", Permissions.Warehouse.ManageProducts)
         );
 
-        // 扫码打包入口（分店 + 总仓共用，放在「收银管理」组）：StorePacking.Use / Warehouse.Packing 任一即可，
-        // 管理仓库、管理仓库订货按别名具备；只有打包权限的账号也要拿得到后台菜单。
+        // 分店打包（收银管理组）只认 StorePacking.Use；只有分店打包权限的账号也要拿得到后台菜单，且看不到仓库组。
         var storeMenu = _service.BuildMenu(storePackingUser);
-        Assert.True(HasPacking(storeMenu));
+        Assert.True(HasStorePacking(storeMenu));
         Assert.Equal(
             new[] { "/packing" },
             storeMenu.Single(node => node.Path == "/pos-admin").Children!.Select(child => child.Path).ToArray()
         );
         Assert.DoesNotContain(storeMenu, node => node.Path == "/warehouse");
-        Assert.True(HasPacking(_service.BuildMenu(warehousePackingUser)));
-        Assert.True(HasPacking(_service.BuildMenu(manageUser)));
-        Assert.True(HasPacking(_service.BuildMenu(ordersUser)));
-        Assert.False(HasPacking(_service.BuildMenu(productsOnlyUser)));
-        // 旧的仓库组入口已经挪走。
-        Assert.DoesNotContain(
-            _service.BuildMenu(manageUser).SelectMany(node => node.Children ?? new List<NavigationMenuDto>()),
-            child => child.Path == "/warehouse/packing"
+
+        // 仓库打包（仓库管理组）认 Warehouse.Packing，管理仓库、管理仓库订货按别名具备；这些账号都看不到分店打包。
+        foreach (var user in new[] { warehousePackingUser, manageUser, ordersUser })
+        {
+            var menu = _service.BuildMenu(user);
+            Assert.True(HasWarehousePacking(menu));
+            Assert.False(HasStorePacking(menu));
+        }
+
+        var warehouseOnlyMenu = _service.BuildMenu(warehousePackingUser);
+        Assert.Equal(
+            new[] { "/warehouse/packing" },
+            warehouseOnlyMenu.Single(node => node.Path == "/warehouse").Children!.Select(child => child.Path).ToArray()
         );
+
+        // 两个权限都有时两个入口都在；都没有时都不显示。
+        Assert.True(HasStorePacking(_service.BuildMenu(bothUser)));
+        Assert.True(HasWarehousePacking(_service.BuildMenu(bothUser)));
+        Assert.False(HasStorePacking(_service.BuildMenu(productsOnlyUser)));
+        Assert.False(HasWarehousePacking(_service.BuildMenu(productsOnlyUser)));
     }
 
     [Theory]
@@ -1257,7 +1328,7 @@ public class NavigationServiceTests
     [InlineData("店长")]
     public void BuildMenu_ShowsPackingForStoreRolesWithStorePackingPermission(string roleName)
     {
-        // 分店店员 / 店长角色持有 StorePacking.Use 时，侧边栏要能看到「扫码打包」。
+        // 分店店员 / 店长角色持有 StorePacking.Use 时，侧边栏要能看到「分店打包」。
         var user = CreateUser(
             new Claim(ClaimTypes.Role, roleName),
             new Claim("permission", Permissions.StorePacking.Use)
@@ -1270,9 +1341,9 @@ public class NavigationServiceTests
     }
 
     [Fact]
-    public void BuildMenu_ShowsPackingForWarehouseStaffWithPackingPermissionOnly()
+    public void BuildMenu_ShowsWarehousePackingForWarehouseStaffWithPackingPermissionOnly()
     {
-        // 仓库员工桌面端只暴露分店订货和被显式授权的页面；扫码打包是总仓装箱用的，要单独放出来。
+        // 仓库员工桌面端只暴露分店订货和被显式授权的页面；仓库打包是总仓装箱用的，放在仓库组里，不再挂到收银管理组。
         var user = CreateUser(
             new Claim(ClaimTypes.Role, "WarehouseStaff"),
             new Claim("permission", Permissions.Warehouse.Packing)
@@ -1280,9 +1351,9 @@ public class NavigationServiceTests
 
         var menu = _service.BuildMenu(user);
 
-        var posAdmin = Assert.Single(menu);
-        Assert.Equal("/pos-admin", posAdmin.Path);
-        Assert.Equal(new[] { "/packing" }, posAdmin.Children!.Select(child => child.Path).ToArray());
+        var warehouse = Assert.Single(menu);
+        Assert.Equal("/warehouse", warehouse.Path);
+        Assert.Equal(new[] { "/warehouse/packing" }, warehouse.Children!.Select(child => child.Path).ToArray());
     }
 
     [Fact]
@@ -1294,7 +1365,7 @@ public class NavigationServiceTests
     }
 
     [Fact]
-    public void BuildAppMenu_ShowsPackingForStorePackingWarehousePackingOrWarehouseManagePermissions()
+    public void BuildAppMenu_SplitsWarehousePackingAndStorePackingEntries()
     {
         var storeUser = CreateUser(new Claim("permission", Permissions.StorePacking.Use));
         var packingUser = CreateUser(new Claim("permission", Permissions.Warehouse.Packing));
@@ -1302,12 +1373,20 @@ public class NavigationServiceTests
         var ordersUser = CreateUser(new Claim("permission", Permissions.Warehouse.ManageOrders));
         var pickingOnlyUser = CreateUser(new Claim("permission", Permissions.Warehouse.Picking));
 
-        // 打包入口分店、总仓共用：分店打包权限、总仓打包权限或其别名（管理仓库、管理仓库订货）任一即可见；只有拣货权限的账号看不到。
-        Assert.Single(_service.BuildAppMenu(storeUser), item => item.RouteName == "packing");
-        Assert.Single(_service.BuildAppMenu(packingUser), item => item.RouteName == "packing");
-        Assert.Single(_service.BuildAppMenu(manageUser), item => item.RouteName == "packing");
-        Assert.Single(_service.BuildAppMenu(ordersUser), item => item.RouteName == "packing");
+        // 分店打包只认 StorePacking.Use；仓库打包认 Warehouse.Packing 及其别名（管理仓库、管理仓库订货）；两个入口互不放行。
+        var storeMenu = _service.BuildAppMenu(storeUser);
+        Assert.Single(storeMenu, item => item.RouteName == "packing");
+        Assert.DoesNotContain(storeMenu, item => item.RouteName == "warehouse-packing");
+        foreach (var user in new[] { packingUser, manageUser, ordersUser })
+        {
+            var menu = _service.BuildAppMenu(user);
+            Assert.Single(menu, item => item.RouteName == "warehouse-packing");
+            Assert.DoesNotContain(menu, item => item.RouteName == "packing");
+        }
+
+        // 只有拣货权限的账号两个打包入口都看不到。
         Assert.DoesNotContain(_service.BuildAppMenu(pickingOnlyUser), item => item.RouteName == "packing");
+        Assert.DoesNotContain(_service.BuildAppMenu(pickingOnlyUser), item => item.RouteName == "warehouse-packing");
         // 反过来，只有打包权限也不会连带看到拣货入口。
         Assert.DoesNotContain(_service.BuildAppMenu(storeUser), item => item.RouteName == "warehouse-picking");
         Assert.DoesNotContain(_service.BuildAppMenu(packingUser), item => item.RouteName == "warehouse-picking");
@@ -1319,6 +1398,8 @@ public class NavigationServiceTests
         // 打包接口只接受登录账号（要记操作人），纯设备会话没有个人账号，仓库设备也不放出入口。
         Assert.DoesNotContain(_service.BuildDeviceAppMenu("PDA-Warehouse"), item => item.RouteName == "packing");
         Assert.DoesNotContain(_service.BuildDeviceAppMenu("Mobile"), item => item.RouteName == "packing");
+        Assert.DoesNotContain(_service.BuildDeviceAppMenu("PDA-Warehouse"), item => item.RouteName == "warehouse-packing");
+        Assert.DoesNotContain(_service.BuildDeviceAppMenu("Mobile"), item => item.RouteName == "warehouse-packing");
     }
 
     [Fact]
@@ -1354,6 +1435,28 @@ public class NavigationServiceTests
         var warehouse = Assert.Single(productsOnlyMenu, item => item.RouteName == "warehouse");
         Assert.Equal(Permissions.Warehouse.ManageProducts, warehouse.Permission);
         Assert.DoesNotContain(productsOnlyMenu, item => item.RouteName == "containers");
+    }
+
+    [Fact]
+    public void BuildAppMenu_订货助手只给有订货前台权限的账号()
+    {
+        var orderFront = _service.BuildAppMenu(CreateUser(new Claim("permission", Permissions.OrderFront.View)));
+        var ordersCreateOnly = _service.BuildAppMenu(CreateUser(new Claim("permission", Permissions.Orders.Create)));
+        var none = _service.BuildAppMenu(CreateUser(new Claim("permission", Permissions.Cash.OverviewView)));
+
+        // 订货助手接口（BrowserExtensionAccessService）对非管理员要求 OrderFront.View，App 菜单与之一致。
+        var item = Assert.Single(orderFront, menuItem => menuItem.RouteName == "supplier-assistant");
+        Assert.Equal("tabs.supplierAssistant", item.TitleKey);
+        Assert.DoesNotContain(ordersCreateOnly, menuItem => menuItem.RouteName == "supplier-assistant");
+        Assert.DoesNotContain(none, menuItem => menuItem.RouteName == "supplier-assistant");
+    }
+
+    [Fact]
+    public void BuildDeviceAppMenu_HidesSupplierAssistant()
+    {
+        // 设备会话没有用户账号，订货助手接口按员工账号授权，设备模式不展示入口。
+        Assert.DoesNotContain(_service.BuildDeviceAppMenu("PDA-Warehouse"), item => item.RouteName == "supplier-assistant");
+        Assert.DoesNotContain(_service.BuildDeviceAppMenu("Mobile"), item => item.RouteName == "supplier-assistant");
     }
 
     [Fact]
@@ -1589,14 +1692,18 @@ public class NavigationServiceTests
     }
 
     [Fact]
-    public void BuildAppMenu_仅凭客流统计查看权限可见客流统计入口()
+    public void BuildAppMenu_仅凭分店客流权限可见客流统计入口()
     {
-        var menu = _service.BuildAppMenu(CreateUser(new Claim("permission", Permissions.FaceMatch.Traffic.View)));
+        var menu = _service.BuildAppMenu(CreateUser(new Claim("permission", Permissions.StoreTraffic.View)));
 
         var item = Assert.Single(menu, entry => entry.RouteName == "traffic-stats");
         Assert.Equal("tabs.trafficStats", item.TitleKey);
         Assert.Equal("chart-line", item.Icon);
-        Assert.Equal(Permissions.FaceMatch.Traffic.View, item.Permission);
+        Assert.Equal(Permissions.StoreTraffic.View, item.Permission);
+        // 已下线的旧码不再点亮入口（迁移已停用、无人持有）。
+        Assert.DoesNotContain(
+            _service.BuildAppMenu(CreateUser(new Claim("permission", "FaceMatch.Traffic.View"))),
+            entry => entry.RouteName == "traffic-stats");
         // 独立入口：不顺带打开人脸比对合并入口；没有该权限则看不到客流统计。
         Assert.DoesNotContain(menu, entry => entry.RouteName == "face-hub");
         Assert.DoesNotContain(_service.BuildAppMenu(CreateUser()), entry => entry.RouteName == "traffic-stats");
@@ -2062,12 +2169,14 @@ public class NavigationServiceTests
 
     [Theory]
     [InlineData(Permissions.FaceCapture.Images.View)]
+    [InlineData(Permissions.FaceMatch.Unwelcome.Hits.View)]
+    [InlineData(Permissions.FaceMatch.Unwelcome.Notify)]
     [InlineData(Permissions.FaceMatch.Unwelcome.Manage)]
     [InlineData(Permissions.FaceMatch.Unwelcome.Approve)]
     [InlineData(Permissions.FaceMatch.Unwelcome.Review)]
-    [InlineData(Permissions.FaceMatch.Manage)]
+    [InlineData(Permissions.FaceMatch.Settings.Manage)]
     [InlineData(Permissions.FaceCapture.Cameras.Manage)]
-    public void BuildAppMenu_人脸比对合并入口_六个权限码任一就可见(string permission)
+    public void BuildAppMenu_人脸比对合并入口_任一相关权限码就可见(string permission)
     {
         var menu = _service.BuildAppMenu(CreateUser(new Claim("permission", permission)));
 
@@ -2077,11 +2186,11 @@ public class NavigationServiceTests
     }
 
     [Fact]
-    public void BuildAppMenu_人脸比对合并入口_没有任何人脸权限不可见_客流统计权限不算()
+    public void BuildAppMenu_人脸比对合并入口_没有任何人脸权限不可见_客流与员工登记权限不算()
     {
         Assert.DoesNotContain(_service.BuildAppMenu(CreateUser()), entry => entry.RouteName == "face-hub");
-        // 客流统计权限（FaceMatch.Traffic.View）与 Users.View 都不在六个码里：不能顺带打开合并入口。
-        foreach (var other in new[] { Permissions.FaceMatch.Traffic.View, Permissions.Users.View })
+        // 分店客流、员工人脸登记（手机上没有对应界面）与 Users.View 都不能顺带打开合并入口。
+        foreach (var other in new[] { Permissions.StoreTraffic.View, Permissions.FaceMatch.Manage, Permissions.Users.View })
         {
             Assert.DoesNotContain(
                 _service.BuildAppMenu(CreateUser(new Claim("permission", other))),
@@ -2123,11 +2232,16 @@ public class NavigationServiceTests
         Assert.Contains(review, entry => entry.RouteName == "face-unwelcome");
         Assert.DoesNotContain(review, entry => entry.RouteName is "face-match-settings" or "face-capture-results");
 
-        // 设置权限：旧设置入口仍在。
+        // 设置权限：合并入口与旧设置入口都在。
+        var settings = _service.BuildAppMenu(CreateUser(new Claim("permission", Permissions.FaceMatch.Settings.Manage)));
+        Assert.Contains(settings, entry => entry.RouteName == "face-hub");
+        Assert.Contains(settings, entry => entry.RouteName == "face-match-settings");
+        Assert.DoesNotContain(settings, entry => entry.RouteName is "face-unwelcome" or "face-capture-results");
+
+        // 员工登记权限：旧版 App 的设置页仍按它判断，旧设置入口保留；新版合并入口不再因它点亮。
         var manage = _service.BuildAppMenu(CreateUser(new Claim("permission", Permissions.FaceMatch.Manage)));
-        Assert.Contains(manage, entry => entry.RouteName == "face-hub");
+        Assert.DoesNotContain(manage, entry => entry.RouteName == "face-hub");
         Assert.Contains(manage, entry => entry.RouteName == "face-match-settings");
-        Assert.DoesNotContain(manage, entry => entry.RouteName is "face-unwelcome" or "face-capture-results");
     }
 
     [Fact]
@@ -2161,7 +2275,7 @@ public class NavigationServiceTests
 
     [Theory]
     [InlineData(Permissions.FaceMatch.Manage)]
-    [InlineData(Permissions.FaceMatch.Traffic.View)]
+    [InlineData(Permissions.StoreTraffic.View)]
     [InlineData(Permissions.FaceCapture.Cameras.Manage)]
     [InlineData(Permissions.FaceCapture.Images.View)]
     [InlineData(Permissions.Users.View)]
@@ -2209,6 +2323,7 @@ public class NavigationServiceTests
 
     [Theory]
     [InlineData(Permissions.FaceMatch.Manage)]
+    [InlineData(Permissions.FaceMatch.Settings.Manage)]
     [InlineData(Permissions.FaceCapture.Cameras.Manage)]
     public void BuildAppMenu_人脸比对设置_仅凭档案管理或摄像机管理权限可见(string permission)
     {
@@ -2221,10 +2336,12 @@ public class NavigationServiceTests
     }
 
     [Theory]
-    [InlineData(Permissions.FaceMatch.Traffic.View)]
+    [InlineData(Permissions.StoreTraffic.View)]
     [InlineData(Permissions.FaceMatch.Unwelcome.Manage)]
     [InlineData(Permissions.FaceMatch.Unwelcome.Approve)]
     [InlineData(Permissions.FaceMatch.Unwelcome.Review)]
+    [InlineData(Permissions.FaceMatch.Unwelcome.Hits.View)]
+    [InlineData(Permissions.FaceMatch.Unwelcome.Notify)]
     [InlineData(Permissions.FaceCapture.Images.View)]
     [InlineData(Permissions.Users.View)]
     public void BuildAppMenu_人脸比对设置_其他权限不可见(string permission)
@@ -2426,6 +2543,72 @@ public class NavigationServiceTests
         var menu = _service.BuildDeviceAppMenu("Mobile");
 
         Assert.DoesNotContain(menu, item => item.RouteName == "device-management");
+    }
+
+    [Fact]
+    public void BuildAppMenu_设备管家凭设备注册查看权限可见_排在设备管理后面()
+    {
+        var viewer = _service.BuildAppMenu(CreateUser(new Claim("permission", Permissions.DeviceRegistration.View)));
+        // 只有页内操作权限（看位置 / 查找 / 重置锁屏密码）读不到列表，入口不显示。
+        var findOnly = _service.BuildAppMenu(CreateUser(
+            new Claim("permission", Permissions.DeviceRegistration.DeviceAgent.ViewLocation),
+            new Claim("permission", Permissions.DeviceRegistration.DeviceAgent.FindDevice),
+            new Claim("permission", Permissions.DeviceRegistration.DeviceAgent.ResetLockPassword)));
+        var none = _service.BuildAppMenu(CreateUser(new Claim("permission", Permissions.Store.ManageOperations)));
+
+        var item = Assert.Single(viewer, item => item.RouteName == "device-agent");
+        Assert.Equal("tabs.deviceAgent", item.TitleKey);
+        Assert.Equal("cellphone-lock", item.Icon);
+        Assert.Equal(Permissions.DeviceRegistration.View, item.Permission);
+        var routeNames = viewer.Select(entry => entry.RouteName).ToList();
+        Assert.Equal(routeNames.IndexOf("device-management") + 1, routeNames.IndexOf("device-agent"));
+        Assert.DoesNotContain(findOnly, item => item.RouteName == "device-agent");
+        Assert.DoesNotContain(none, item => item.RouteName == "device-agent");
+    }
+
+    [Theory]
+    [InlineData("Mobile")]
+    [InlineData("WarehousePDA")]
+    public void BuildDeviceAppMenu_设备模式不显示设备管家(string deviceType)
+    {
+        var menu = _service.BuildDeviceAppMenu(deviceType);
+
+        Assert.DoesNotContain(menu, item => item.RouteName == "device-agent");
+    }
+
+    [Fact]
+    public void BuildAppMenu_收银屏消息凭查看权限可见_排在收银端设置后面_只有发送权限看不到()
+    {
+        var viewer = _service.BuildAppMenu(CreateUser(new Claim("permission", Permissions.PosMessages.View)));
+        // 列表与详情接口要 View：只有 Send 进去也读不到数据，入口不显示。
+        var sendOnly = _service.BuildAppMenu(CreateUser(new Claim("permission", Permissions.PosMessages.Send)));
+        var none = _service.BuildAppMenu(CreateUser(new Claim("permission", Permissions.PosSettings.View)));
+
+        var item = Assert.Single(viewer, item => item.RouteName == "pos-messages");
+        Assert.Equal("tabs.posMessages", item.TitleKey);
+        Assert.Equal("bullhorn-outline", item.Icon);
+        Assert.Equal(Permissions.PosMessages.View, item.Permission);
+        Assert.Equal(55, item.Order);
+        Assert.DoesNotContain(sendOnly, item => item.RouteName == "pos-messages");
+        Assert.DoesNotContain(none, item => item.RouteName == "pos-messages");
+
+        // Web 角色菜单预览按本菜单的源码顺序逐项对照：这一项紧跟在 pos-settings 后面、个人考勤前面。
+        var routeNames = _service
+            .BuildAppMenu(CreateUser(new Claim(ClaimTypes.Role, "Admin")))
+            .Select(entry => entry.RouteName)
+            .ToList();
+        Assert.Equal(routeNames.IndexOf("pos-settings") + 1, routeNames.IndexOf("pos-messages"));
+        Assert.True(routeNames.IndexOf("pos-messages") < routeNames.IndexOf("attendance-personal"));
+    }
+
+    [Theory]
+    [InlineData("Mobile")]
+    [InlineData("WarehousePDA")]
+    public void BuildDeviceAppMenu_设备模式不显示收银屏消息(string deviceType)
+    {
+        var menu = _service.BuildDeviceAppMenu(deviceType);
+
+        Assert.DoesNotContain(menu, item => item.RouteName == "pos-messages");
     }
 
     [Fact]
@@ -2639,10 +2822,8 @@ public class NavigationServiceTests
 
     private static void AssertWarehouseStaffStoreOrderAndPackingMenuOnly(List<NavigationMenuDto> menu)
     {
-        // 仓库员工：仓库组只有分店订货；另有「收银管理」组下的扫码打包（持有 Warehouse.Manage 即按别名具备打包权限），组里没有别的页面。
-        Assert.Equal(new[] { "/warehouse", "/pos-admin" }, menu.Select(node => node.Path).ToArray());
-        var posAdminMenu = menu.Single(node => node.Path == "/pos-admin");
-        Assert.Equal(new[] { "/packing" }, posAdminMenu.Children!.Select(child => child.Path).ToArray());
+        // 仓库员工：仓库组只有分店订货和仓库打包（持有 Warehouse.Manage 即按别名具备仓库打包权限）；不再有收银管理组。
+        Assert.Equal(new[] { "/warehouse" }, menu.Select(node => node.Path).ToArray());
         var warehouseMenu = menu.Single(node => node.Path == "/warehouse");
 
         var children = warehouseMenu.Children!;
@@ -2650,6 +2831,7 @@ public class NavigationServiceTests
             new[]
             {
                 "/warehouse/store-orders",
+                "/warehouse/packing",
             },
             children.Select(item => item.Path).ToArray()
         );

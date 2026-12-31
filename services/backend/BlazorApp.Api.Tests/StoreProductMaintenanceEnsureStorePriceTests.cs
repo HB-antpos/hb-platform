@@ -186,6 +186,65 @@ public sealed class StoreProductMaintenanceEnsureStorePriceTests : IDisposable
     }
 
     [Fact]
+    public async Task Apply_auto_price_writes_only_the_calculated_retail_price()
+    {
+        await SeedAutoPriced("P-auto", purchase: 3m, retail: 5m);
+        await SeedStorePrice("P-auto", "S-2", purchase: 3m, retail: 5m, auto: true);
+
+        var result = await ApplyAutoPriceAsync("P-auto", expected: 6m);
+
+        Assert.True(result.Success, result.Message);
+        Assert.Equal(6m, result.Data!.RetailPrice);
+        var row = await StorePriceAsync("P-auto");
+        Assert.Equal(6m, row.StoreRetailPriceValue);
+        // 进货价、折扣和自动定价开关原样保留。
+        Assert.Equal(3m, row.PurchasePrice);
+        Assert.Equal(.2m, row.DiscountRate);
+        Assert.True(row.IsAutoPricing);
+        Assert.Equal("clerk", row.UpdatedBy);
+        // 只改这一家店，并和店长改价一样进 HQ 同步队列。
+        Assert.Equal(5m, (await StorePriceAsync("P-auto", "S-2")).StoreRetailPriceValue);
+        _hq.Verify(x => x.EnqueueAsync(
+            It.IsAny<ISqlSugarClient>(),
+            It.IsAny<ProductMaintenanceHqMutationRequest>(),
+            It.IsAny<CancellationToken>()
+        ), Times.Once);
+    }
+
+    [Theory]
+    // 操作人看到的新价已经过时，或者自己编了一个价：拒绝。
+    [InlineData(true, 3, 5.5, "AUTO_PRICE_CHANGED")]
+    [InlineData(true, 3, null, "AUTO_PRICE_CHANGED")]
+    // 没开自动定价、没有有效进货价：没有可用的自动价。
+    [InlineData(false, 3, 6.0, "AUTO_PRICE_UNAVAILABLE")]
+    [InlineData(true, 0.05, 0.1, "AUTO_PRICE_UNAVAILABLE")]
+    public async Task Apply_auto_price_rejects_without_writing(
+        bool auto, double purchase, double? expected, string errorCode
+    )
+    {
+        await SeedAutoPriced("P-reject", (decimal)purchase, retail: 5m, auto);
+
+        var result = await ApplyAutoPriceAsync("P-reject", (decimal?)expected);
+
+        Assert.False(result.Success);
+        Assert.Equal(errorCode, result.ErrorCode);
+        Assert.Equal(5m, (await StorePriceAsync("P-reject")).StoreRetailPriceValue);
+        VerifyNoHqEnqueue();
+    }
+
+    [Fact]
+    public async Task Apply_auto_price_cannot_reach_a_store_outside_the_scope()
+    {
+        await SeedAutoPriced("P-scope", purchase: 3m, retail: 5m);
+
+        var result = await CreateService().ApplyAutoPriceAsync(
+            new() { ProductCode = "P-scope", StoreCode = "S-1", ExpectedRetailPrice = 6m }, "clerk", new() { "S-2" });
+
+        Assert.False(result.Success);
+        Assert.Equal(5m, (await StorePriceAsync("P-scope")).StoreRetailPriceValue);
+    }
+
+    [Fact]
     public async Task Hq_enqueue_failure_rolls_back_insert()
     {
         await Seed("P-rollback", "S-1", 3m, 9m);
@@ -431,6 +490,34 @@ public sealed class StoreProductMaintenanceEnsureStorePriceTests : IDisposable
             }).ExecuteCommandAsync();
         }
     }
+
+    private async Task SeedAutoPriced(string product, decimal purchase, decimal retail, bool auto = true)
+    {
+        await Seed(product, "S-1", purchase, retail, auto);
+        await SeedStorePrice(product, "S-1", purchase, retail, auto);
+    }
+
+    private Task SeedStorePrice(string product, string store, decimal purchase, decimal retail, bool auto) =>
+        _db.Insertable(new StoreRetailPrice
+        {
+            StoreCode = store,
+            ProductCode = product,
+            StoreProductCode = store + product,
+            SupplierCode = "SUP",
+            PurchasePrice = purchase,
+            StoreRetailPriceValue = retail,
+            DiscountRate = .2m,
+            IsAutoPricing = auto,
+            IsActive = true,
+            IsDeleted = false,
+        }).ExecuteCommandAsync();
+
+    private Task<StoreRetailPrice> StorePriceAsync(string product, string store = "S-1") =>
+        _db.Queryable<StoreRetailPrice>().SingleAsync(x => x.ProductCode == product && x.StoreCode == store);
+
+    private Task<ApiResponse<StoreProductStorePriceDto>> ApplyAutoPriceAsync(string product, decimal? expected) =>
+        CreateService().ApplyAutoPriceAsync(
+            new() { ProductCode = product, StoreCode = "S-1", ExpectedRetailPrice = expected }, "clerk", new() { "S-1" });
 
     private void VerifyNoHqEnqueue() => _hq.Verify(x => x.EnqueueAsync(
         It.IsAny<ISqlSugarClient>(),

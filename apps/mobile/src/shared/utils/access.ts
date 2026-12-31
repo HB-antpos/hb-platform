@@ -30,17 +30,28 @@ export const PERMISSIONS = {
     View: "PricingStrategy.View",
     Edit: "PricingStrategy.Edit",
   },
-  // 人脸比对（不受欢迎人员名单、门店档案）与摄像机管理：后端 Permissions.FaceMatch.* / FaceCapture.Cameras.Manage，Admin 靠角色放行。
+  // 分店客流统计（只读计数，不含照片与生物信息）：移动端「客流统计」页与后端 /face-match/traffic* 同一权限，
+  // 取代已下线的 FaceMatch.Traffic.View（2026-11-30 人脸权限拆分），归「报表」分类。
+  StoreTraffic: {
+    View: "StoreTraffic.View",
+  },
+  // 人脸比对（不受欢迎人员名单、命中、门店档案）与摄像机管理：后端 Permissions.FaceMatch.* / FaceCapture.Cameras.Manage，Admin 靠角色放行。
   FaceMatch: {
+    // 现在只管员工同意 / 登记照 / 审计（手机上没有这些界面）；门店档案改由 Settings.Manage 负责。
     Manage: "FaceMatch.Manage",
-    // 客流统计（只读计数，不含生物信息）：移动端「客流统计」页与后端 /face-match/traffic* 同一权限。
-    Traffic: {
-      View: "FaceMatch.Traffic.View",
+    Settings: {
+      Manage: "FaceMatch.Settings.Manage",
     },
     Unwelcome: {
       Manage: "FaceMatch.Unwelcome.Manage",
       Approve: "FaceMatch.Unwelcome.Approve",
       Review: "FaceMatch.Unwelcome.Review",
+      // 接收命中通知（推送 + 红色数字），隐含查看命中。
+      Notify: "FaceMatch.Unwelcome.Notify",
+      Hits: {
+        // 只读查看命中列表与详情（现场图 + 名单参考照片），不能复核。
+        View: "FaceMatch.Unwelcome.Hits.View",
+      },
     },
   },
   FaceCapture: {
@@ -66,6 +77,8 @@ export const PERMISSIONS = {
     // 数据范围（管理员全部分店 / 店长限管理分店、排除本人与受保护角色）由服务端强制，客户端只负责显示。
     ViewManagedStore: "EmployeeProfiles.ViewManagedStore",
     EditManagedStore: "EmployeeProfiles.EditManagedStore",
+    // 审核员工拍的本人半身照，看谁还没有头像。
+    ReviewAvatarManagedStore: "EmployeeProfiles.ReviewAvatarManagedStore",
   },
   Users: {
     View: "Users.View",
@@ -82,6 +95,8 @@ export const PERMISSIONS = {
     ManageStores: "Users.ManageStores",
     ManagePos: "Users.ManagePosTerminalPermissions",
     ManagePosTerminalPermissions: "Users.ManagePosTerminalPermissions",
+    // 给本店店员授予「上班期间的临时权限」；只能授自己本来就有的功能，范围由后端校验。
+    GrantTemporaryAccess: "Users.GrantTemporaryAccess",
   },
   CashRegisterUsers: {
     // 移动端「收银用户条码」独立权限：管理（查看/创建/更新/启停）与打印（查看/打印计数）分开授予。
@@ -130,6 +145,11 @@ export const PERMISSIONS = {
     View: "PosSettings.View",
     Manage: "PosSettings.Manage",
   },
+  // 收银屏消息：View 看消息记录与每台设备的回执；Send 才能发送、撤回（只能操作自己关联的分店，管理员不限，服务端把关）。
+  PosMessages: {
+    View: "PosMessages.View",
+    Send: "PosMessages.Send",
+  },
   StoreProducts: {
     View: "StoreProducts.View",
     Create: "StoreProducts.Create",
@@ -137,6 +157,12 @@ export const PERMISSIONS = {
     SyncToOtherStores: "StoreProducts.SyncToOtherStores",
     EditName: "StoreProducts.EditName",
     PriceUpdates: "StoreProducts.PriceUpdates",
+  },
+  StorePacking: {
+    // 分店打包：入口由后端菜单控制，这里只用来判断账号有没有正式权限。
+    Use: "StorePacking.Use",
+    // 重新开箱 / 开托：按钮显不显示看打包范围接口的 canReopen（店长、管理员自动有），这里登记给权限管理用。
+    Reopen: "StorePacking.Reopen",
   },
   Warehouse: {
     // 仓库商品管理：Web「价格变更任务」页撤销未完成任务的后端策略就是它，移动端撤销入口沿用同一权限。

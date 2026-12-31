@@ -1,4 +1,4 @@
-import { ClockCircleOutlined, RightOutlined } from '@ant-design/icons'
+import { ClockCircleOutlined, LineChartOutlined, RightOutlined } from '@ant-design/icons'
 import { Alert, Button, Empty, Segmented, Skeleton } from 'antd'
 import { useKeepAliveContext } from 'keepalive-for-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
@@ -8,6 +8,7 @@ import { reportPeriod, type DateSelection } from './ReportWorkbench/logic'
 import { ReportControls, useReportText } from './ReportWorkbench/ReportControls'
 import { useReportQuery } from './ReportWorkbench/useReportQuery'
 import CumulativeRevenuePanel from './RevenueReport/CumulativeRevenuePanel'
+import DailyCurveModal from './RevenueReport/DailyCurveModal'
 import HourlyCumulativeTable, { type HourlyTableMode } from './RevenueReport/HourlyCumulativeTable'
 import RevenueWeeklyHierarchy from './RevenueReport/RevenueWeeklyHierarchy'
 import {
@@ -48,6 +49,7 @@ import {
 import {
   buildStoreTimeZoneMap,
   formatClockTimeAtOffset,
+  getBranchShiftHours,
   getCutoffClockAnchorUtc,
   resolveCutoffClock,
   shiftHourlyRowsToClock,
@@ -78,6 +80,7 @@ export default function ExecutiveSalesIntelligence() {
   // 单日累计对比：null 表示默认截止（今天 = 最近完整整点，历史日期 = 全天）。
   const [selectedCutoffHour, setSelectedCutoffHour] = useState<number | null>(null)
   const [hourlyMode, setHourlyMode] = useState<HourlyTableMode>('cumulative')
+  const [dailyCurveOpen, setDailyCurveOpen] = useState(false)
 
   const managedStoreCodes = useMemo(() => {
     // 销售报表按全部关联分店读取，普通关联分店也可查看销售数据。
@@ -214,15 +217,19 @@ export default function ExecutiveSalesIntelligence() {
     return rawBranches
   }, [alignToCutoff, effectiveCutoffHour, lastDay, lastDaySeriesByBranch, rangeAlignActive, rangeCutoffHour, rawBranches, seriesByBranch])
   const rawWeekly = reportQuery.data?.weekly
-  const weeklyData = useMemo(() => {
+  // 对齐后、收窄到单店前的周层级：日曲线弹窗要能切换任意授权分店，不能只留页面选中的那家。
+  const aligned = useMemo(() => {
     if (!rawWeekly) return undefined
-    const aligned = alignToCutoff
+    return alignToCutoff
       ? alignWeeklyNodesToCutoff(rawWeekly, seriesByBranch, effectiveCutoffHour)
       : rangeAlignActive && lastDayDate
         ? alignRangeWeeklyToCutoff(rawWeekly, lastDayDate, lastDaySeriesByBranch, rangeCutoffHour)
         : rawWeekly
-    return scopeWeeklyToBranch(aligned, selectedBranchCode)
-  }, [alignToCutoff, effectiveCutoffHour, lastDayDate, lastDaySeriesByBranch, rangeAlignActive, rangeCutoffHour, rawWeekly, selectedBranchCode, seriesByBranch])
+  }, [alignToCutoff, effectiveCutoffHour, lastDayDate, lastDaySeriesByBranch, rangeAlignActive, rangeCutoffHour, rawWeekly, seriesByBranch])
+  const weeklyData = useMemo(
+    () => aligned ? scopeWeeklyToBranch(aligned, selectedBranchCode) : undefined,
+    [aligned, selectedBranchCode],
+  )
   const weeklyQuery = { ...reportQuery, data: weeklyData }
   const alignmentUnavailableReason = (selectedDate === todayKey || rangeEndsToday) && selection.compare && reportQuery.data
     && !cumulativeActive && !rangeAlignActive
@@ -330,6 +337,13 @@ export default function ExecutiveSalesIntelligence() {
     setSelectedCutoffHour(hour >= getDisplayCutoffHour(scopeSeries, defaultCutoff.cutoffHour) ? null : hour)
   }
 
+  // 截止整点按页面参考时钟计算；弹窗里换成别的分店时，减去该店的平移量还原成本店时间。
+  const getDailyCurveCutoffHour = (branchCode: string | null) => {
+    if (!rangeAlignActive) return null
+    const codes = branchCode ? [branchCode] : scopeBranchCodes
+    return Math.max(...codes.map(code => rangeCutoffHour - getBranchShiftHours(cutoffClock, code)))
+  }
+
   const openSalesDetail = (branchCode: string) => {
     navigate(buildSalesDetailPath(branchCode, selection))
   }
@@ -369,16 +383,23 @@ export default function ExecutiveSalesIntelligence() {
           message={text('当前账号没有可访问的分店范围', 'This account has no accessible branch scope')} />
       )}
 
-      <div className={styles.queryStatus} role="status" aria-live="polite">
-        {!hasStoreScope
-          ? text('未发送营业额查询。', 'No revenue query was sent.')
-          : anySlow
-          ? text('查询已超过 3 秒，整页统计快照仍在读取。', 'The query has taken over 3 seconds. The whole-page snapshot is still loading.')
-          : reportQuery.cached
-            ? text('已显示 30 秒内缓存，可手动刷新。', 'Showing the 30-second cache. Refresh to query again.')
-            : reportQuery.durationMs != null
-              ? text(`整页快照返回 ${Math.round(reportQuery.durationMs)} ms`, `Whole-page snapshot returned in ${Math.round(reportQuery.durationMs)} ms`)
-              : text('门店、时段与周层级从同一统计快照加载。', 'Branches, hourly data and weekly hierarchy load from one snapshot.')}
+      <div className={styles.statusRow}>
+        <div className={styles.queryStatus} role="status" aria-live="polite">
+          {!hasStoreScope
+            ? text('未发送营业额查询。', 'No revenue query was sent.')
+            : anySlow
+            ? text('查询已超过 3 秒，整页统计快照仍在读取。', 'The query has taken over 3 seconds. The whole-page snapshot is still loading.')
+            : reportQuery.cached
+              ? text('已显示 30 秒内缓存，可手动刷新。', 'Showing the 30-second cache. Refresh to query again.')
+              : reportQuery.durationMs != null
+                ? text(`整页快照返回 ${Math.round(reportQuery.durationMs)} ms`, `Whole-page snapshot returned in ${Math.round(reportQuery.durationMs)} ms`)
+                : text('门店、时段与周层级从同一统计快照加载。', 'Branches, hourly data and weekly hierarchy load from one snapshot.')}
+        </div>
+        {!selectedDate && Boolean(aligned?.length) && (
+          <Button size="small" icon={<LineChartOutlined />} onClick={() => setDailyCurveOpen(true)}>
+            {text('日曲线对比', 'Daily curve')}
+          </Button>
+        )}
       </div>
 
       {coreComparePending && (
@@ -635,6 +656,32 @@ export default function ExecutiveSalesIntelligence() {
             }} />
         )}
       </section>
+
+      <DailyCurveModal
+        // 页面保活：切到别的页面时弹窗挂在 body 上不会跟着隐藏，必须随 active 关闭。
+        open={dailyCurveOpen && active && !selectedDate}
+        onClose={() => setDailyCurveOpen(false)}
+        period={period}
+        branches={rawBranches}
+        initialBranch={selectedBranch}
+        weekly={aligned}
+        compareEnabled={selection.compare}
+        compareAvailable={weeklyCompareAvailable}
+        getCutoffHour={getDailyCurveCutoffHour}
+        endsToday={selection.endDate === todayKey}
+        notice={alignmentUnavailableReason
+          ? text(`今天暂未对齐到整点（${alignmentUnavailableReason}）；今天是已入账部分对比去年全天，会明显偏低。`,
+            `Today is not aligned to an hour yet (${alignmentUnavailableReason}); it compares sales so far against last year's full day and reads low.`)
+          : null}
+        loading={reportQuery.loading && !reportQuery.data}
+        error={reportQuery.error}
+        onRetry={refreshAllSections}
+        onCompareChange={change => commitFilters({ ...selection, ...change }, selectedBranch)}
+        onOpenRange={(range, branch) => {
+          setDailyCurveOpen(false)
+          commitFilters({ ...selection, ...range, quick: 'custom' }, branch)
+        }}
+      />
     </main>
   )
 }

@@ -23,6 +23,14 @@ public sealed record ZellerPairingCheck(ZellerPairingState State, ZellerErrorTyp
     public static ZellerPairingCheck NotChecked { get; } = new(ZellerPairingState.NotChecked);
 
     public bool IsPaired => State == ZellerPairingState.Paired;
+
+    /// <summary>
+    /// 失败原因提到 WebView2：Zeller SDK 的配对窗口要用的 WebView2 运行时缺失或起不来（多见于没装运行时的 Windows 10）。
+    /// 设置页据此显示能照着做的提示，而不是 SDK 的英文原文。
+    /// </summary>
+    public bool IsWebView2RuntimeProblem =>
+        State == ZellerPairingState.Failed
+        && Detail?.Contains("WebView2", StringComparison.OrdinalIgnoreCase) == true;
 }
 
 /// <summary>

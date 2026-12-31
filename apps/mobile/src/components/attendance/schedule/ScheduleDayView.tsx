@@ -252,7 +252,7 @@ const styles = StyleSheet.create({
   sub: { color: HB_COLORS.textSecondary, fontSize: 10.5 },
   track: { backgroundColor: HB_COLORS.surfaceMuted, borderRadius: 6, flex: 1, height: 26, overflow: "hidden", position: "relative" },
   available: { backgroundColor: "#D1FADF", bottom: 0, position: "absolute", top: 0 },
-  blocked: { ...StyleSheet.absoluteFillObject, backgroundColor: "#F9FAFB", overflow: "hidden" },
+  blocked: { ...StyleSheet.absoluteFill, backgroundColor: "#F9FAFB", overflow: "hidden" },
   leave: { backgroundColor: "#F4F3FF" },
   shift: {
     backgroundColor: "#53B1FD",

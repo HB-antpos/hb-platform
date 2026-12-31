@@ -17,6 +17,15 @@ public interface IAppUpdateDeviceIdentityValidator
         string deviceCode,
         CancellationToken cancellationToken) =>
         ValidateAsync(hardwareId, authorizationCode, cancellationToken);
+
+    /// <summary>按接口要求的设备系统核验：远程维护的安卓接口只认安卓平板收银，其余仍只认 Windows。</summary>
+    Task<AppUpdateValidatedDeviceIdentity?> ValidateAsync(
+        string hardwareId,
+        string authorizationCode,
+        string storeCode,
+        string deviceCode,
+        string deviceSystem,
+        CancellationToken cancellationToken);
 }
 
 public sealed record AppUpdateValidatedDeviceIdentity(
@@ -74,7 +83,7 @@ public sealed class AppUpdateDeviceIdentityValidator : IAppUpdateDeviceIdentityV
         string authorizationCode,
         CancellationToken cancellationToken)
     {
-        return await ValidateCoreAsync(hardwareId, authorizationCode, null, null, cancellationToken);
+        return await ValidateCoreAsync(hardwareId, authorizationCode, null, null, WindowsDeviceSystem, cancellationToken);
     }
 
     public Task<AppUpdateValidatedDeviceIdentity?> ValidateAsync(
@@ -83,13 +92,23 @@ public sealed class AppUpdateDeviceIdentityValidator : IAppUpdateDeviceIdentityV
         string storeCode,
         string deviceCode,
         CancellationToken cancellationToken) =>
-        ValidateCoreAsync(hardwareId, authorizationCode, storeCode, deviceCode, cancellationToken);
+        ValidateCoreAsync(hardwareId, authorizationCode, storeCode, deviceCode, WindowsDeviceSystem, cancellationToken);
+
+    public Task<AppUpdateValidatedDeviceIdentity?> ValidateAsync(
+        string hardwareId,
+        string authorizationCode,
+        string storeCode,
+        string deviceCode,
+        string deviceSystem,
+        CancellationToken cancellationToken) =>
+        ValidateCoreAsync(hardwareId, authorizationCode, storeCode, deviceCode, deviceSystem, cancellationToken);
 
     private async Task<AppUpdateValidatedDeviceIdentity?> ValidateCoreAsync(
         string hardwareId,
         string authorizationCode,
         string? storeCode,
         string? deviceCode,
+        string requiredDeviceSystem,
         CancellationToken cancellationToken)
     {
         var normalizedHardwareId = Normalize(hardwareId);
@@ -114,7 +133,7 @@ public sealed class AppUpdateDeviceIdentityValidator : IAppUpdateDeviceIdentityV
             (!string.IsNullOrEmpty(normalizedDeviceCode) && !string.Equals(registration.DeviceCode?.Trim(), normalizedDeviceCode, StringComparison.OrdinalIgnoreCase)) ||
             registration.DeviceStatus != EnabledStatus ||
             !string.Equals(registration.DeviceType, PosDeviceType, StringComparison.OrdinalIgnoreCase) ||
-            !string.Equals(registration.DeviceSystem, WindowsDeviceSystem, StringComparison.OrdinalIgnoreCase) ||
+            !string.Equals(registration.DeviceSystem, requiredDeviceSystem, StringComparison.OrdinalIgnoreCase) ||
             !string.Equals(registration.HardwareId?.Trim(), normalizedHardwareId, StringComparison.OrdinalIgnoreCase))
         {
             return null;

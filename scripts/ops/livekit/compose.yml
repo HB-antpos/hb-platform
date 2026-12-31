@@ -1,0 +1,36 @@
+# 员工 App 视频 / 语音通话的转发服务（LiveKit）。跑在 AWS 悉尼边缘机 hb-edge-syd 上，和 RustDesk、收银备用入口共用一台。
+# 步骤和排查见 README.md。
+#
+# 在机器的 /srv/hb-livekit 下启动（.env 也放这里，权限 600，字段见 env.example）：
+#   sudo docker compose -f compose.yml up -d
+#
+# 约束（改动前请先对照）：
+#   1. 7880 只能绑 127.0.0.1：登录和管理接口都在上面，公网只能从 Nginx 的 443 进来。Docker 映射的端口会绕过 ufw。
+#   2. 内存和 CPU 的上限不能去掉：通话再忙也不能拖慢远程控制和收银的悉尼备用入口。
+#   3. 没有数据卷，什么都不存。容器删了重建就行，正在打的电话会断。
+name: hbweb_livekit
+
+services:
+  livekit:
+    # 固定版本和摘要，升级时两个一起改。
+    image: livekit/livekit-server:v1.13.11@sha256:25cd902de7cacbd5f1f779f6a6ac1eae20ba8f56b0935934ce6b0ab80d1e3d20
+    container_name: hb-livekit
+    # 手机直接往这个地址发声音和画面，所以必须是公网地址；机器自己只认得内网地址，要写明。
+    command: ["--config", "/etc/livekit.yaml", "--node-ip", "${HBRTC_PUBLIC_IP:?必须填本机公网地址}"]
+    environment:
+      # 整项要加引号：冒号后面有空格，不加会被当成另一层。
+      - "LIVEKIT_KEYS=${HBRTC_API_KEY:?required}: ${HBRTC_API_SECRET:?required}"
+    volumes:
+      - ./livekit.yaml:/etc/livekit.yaml:ro
+    ports:
+      - "127.0.0.1:7880:7880"
+      - "7881:7881/tcp"
+      - "7882:7882/udp"
+    mem_limit: 512m
+    cpus: 1.0
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"

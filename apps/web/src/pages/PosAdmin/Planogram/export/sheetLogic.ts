@@ -19,9 +19,10 @@ import type {
 import { sanitizeFileNamePart } from '../../../Warehouse/StoreOrders/printUtils'
 import type { PdfPageFormat } from '../../../Warehouse/StoreOrders/printUtils'
 import { formatSydneyIsoDate } from '../../../../utils/sydneyDate'
-import { resolvePerHookQty, validateLayout, type LayoutConflict, type LayoutContext } from '../engine/geometry'
-import { buildLayoutContext, conflictsByItem, sortChecklistItems, wrapLabel, type DesignerItem } from '../Designer/designerLogic'
+import { BASE_DECK_ROW, isDeckItem, isFlatItem, resolveDeckFacingQty, resolveDeckSurfaces, resolvePerHookQty, validateLayout, type LayoutConflict, type LayoutContext } from '../engine/geometry'
+import { buildLayoutContext, conflictsByItem, estimateNameWidth, estimateTextWidth, sortChecklistItems, wrapLabel, type DesignerItem } from '../Designer/designerLogic'
 import { formatMoney, formatMoneyTotal, formatUpdatedAt } from '../planogramLogic'
+import { inWindowBays, planCloseups, type CloseupWindow, type ItemExtent } from './closeupLayout'
 
 export { formatMoney, formatMoneyTotal }
 
@@ -29,13 +30,17 @@ export { formatMoney, formatMoneyTotal }
 // 选项
 // ---------------------------------------------------------------------------
 
-export type PdfPaper = 'a3-landscape' | 'a4-landscape' | 'a4-portrait'
+export type PdfPaper = 'a3-landscape' | 'a3-portrait' | 'a4-landscape' | 'a4-portrait'
+/** 版面图怎么排：closeup 只画有商品的部分、放到最大，放不下就分页；whole 从板顶到底板整架画在一页上。 */
+export type PdfBoardStyle = 'closeup' | 'whole'
+/** 整架画在一页上时的比例；放大图总是放到最大，不看这一项。 */
 export type PdfScaleMode = 'auto' | '1:5' | '1:10'
 /** 中文 / 英文（给门店）/ 双语。 */
 export type PdfLang = 'zh' | 'en' | 'bi'
 
 export interface PdfOptions {
   paper: PdfPaper
+  boardStyle: PdfBoardStyle
   scale: PdfScaleMode
   lang: PdfLang
   /** 版面图。 */
@@ -48,7 +53,7 @@ export interface PdfOptions {
   prices: boolean
   /** 孔位列号 / 行号。 */
   coords: boolean
-  /** 商品实拍图（默认不印）。 */
+  /** 商品实拍图：版面图和清单里都用。 */
   images: boolean
   /** 清单加「条码」列（默认不加）。 */
   barcode: boolean
@@ -56,9 +61,10 @@ export interface PdfOptions {
   checkColumn: boolean
 }
 
-/** 弹窗默认值（设计图 04）：A3 横向、自动适配、版面图 + 清单 + 气泡 + 价格 + 孔位号，中文；实拍图 / 条码 / 检查栏默认不要。 */
+/** 弹窗默认值：A3 横向、放大图、版面图 + 清单 + 气泡 + 价格 + 孔位号 + 实拍图，中文；条码 / 检查栏默认不要。 */
 export const DEFAULT_PDF_OPTIONS: PdfOptions = {
   paper: 'a3-landscape',
+  boardStyle: 'closeup',
   scale: 'auto',
   lang: 'zh',
   board: true,
@@ -66,7 +72,7 @@ export const DEFAULT_PDF_OPTIONS: PdfOptions = {
   bubbles: true,
   prices: true,
   coords: true,
-  images: false,
+  images: true,
   barcode: false,
   checkColumn: false,
 }
@@ -203,6 +209,7 @@ export function sourceFromDetail(detail: PlanogramDetailDto): PdfSource {
     hookModels: detail.hookModels.filter((hook) => usedHooks.has(hook.guid)),
     products: detail.productSpecs.map(snapshotProductFromRow).filter((product): product is PlanogramSnapshotProductDto => product !== null),
     items: detail.items,
+    decks: detail.decks ?? [],
     stats: detail.stats,
   }
   return {
@@ -223,13 +230,18 @@ export function displayRowNumber(shelf: Pick<ShelfModelDto, 'rowNumberingFrom' |
   return shelf.rowNumberingFrom === 2 ? shelf.holeRows - row + 1 : row
 }
 
+/** 清单行摆在哪里：hook 挂在挂钩上；deck 摆在层板上；base 摆在底板上。 */
+export type PdfRowSurface = 'hook' | 'deck' | 'base'
+
 export interface PdfRow {
   /** 清单序号（节 → 行 → 列排序后的 1..N）。 */
   no: number
   itemGuid: string
+  productCode: string
   bay: number
+  /** 挂钩商品：孔位列；层板 / 底板上的商品：这一层左起第几个。 */
   col: number
-  /** 显示行号（见 displayRowNumber）。 */
+  /** 显示行号（见 displayRowNumber）；层板商品是所在层板的行，底板上的恒为 0。 */
   row: number
   /** 货号（没有货号时用商品编码）。 */
   code: string
@@ -244,11 +256,16 @@ export interface PdfRow {
   total: number
   price: number
   hasError: boolean
+  /** 摆在哪里。层板 / 底板上的商品没有挂钩（hookName、hookCode 为空），perHook 是每面位件数。 */
+  surface: PdfRowSurface
+  /** 平放在层板 / 底板上（一层一叠的片材、卡纸）：「挂钩」一栏写「层板·平放」，perHook 是这一叠的件数。 */
+  flat: boolean
 }
 
 export interface PdfRowGroup {
   bay: number
   row: number
+  surface: PdfRowSurface
   rows: PdfRow[]
 }
 
@@ -267,8 +284,10 @@ export interface PdfModel {
   errorCount: number
   warnCount: number
   stats: PlanogramStatsDto
-  /** 每节挂钩数（节号 → 个数）。 */
+  /** 每节挂钩数（节号 → 个数）；只数挂钩商品。 */
   hooksPerBay: Array<{ bay: number; count: number }>
+  /** 摆在层板 / 底板上的商品数（一面位算一个）。 */
+  deckItemCount: number
   /** 主要挂钩型号（用得最多的）与型号种数，页眉「挂钩 …」用。 */
   mainHook: HookModelDto | null
   hookKinds: number
@@ -276,27 +295,36 @@ export interface PdfModel {
   englishFallbackUsed: boolean
 }
 
-/** 打印用的商品名：返回中文名与英文名（缺英文名时 en = null）。 */
+/**
+ * 打印用的商品名：返回中文名与英文名（缺英文名时 en = null）。
+ * 不少供应商的商品，「中文名」里填的就是英文：没有另外登记英文名时，它就是英文名。
+ */
 export function productNames(info: Pick<ProductSpecListItemDto, 'productName' | 'englishName'> | undefined, fallbackCode: string): { zh: string; en: string | null } {
-  const zh = (info?.productName ?? '').trim() || fallbackCode
+  const name = (info?.productName ?? '').trim()
   const en = (info?.englishName ?? '').trim()
-  return { zh, en: en || null }
+  return { zh: name || fallbackCode, en: en || (name && !CJK_PATTERN.test(name) ? name : null) }
 }
 
 /**
- * 按导出语言决定画在版面图 / 清单里的商品名：
+ * 按导出语言决定印哪几个名字：
  * 中文 → 中文名；英文 → 英文名，缺英文名时回退中文名并在后面加 *（页脚说明「* 无英文名」）；双语 → 主行中文名，副行英文名（同样的回退规则）。
+ * 「中文名」本来就是英文时，双语也只写一遍。
  */
+function namesToPrint(lang: PdfLang, zh: string, en: string | null): { primary: string; secondary: string | null } {
+  const english = en ?? `${zh}*`
+  if (lang === 'zh') return { primary: zh, secondary: null }
+  if (lang === 'en' || !CJK_PATTERN.test(zh)) return { primary: english, secondary: null }
+  return { primary: zh, secondary: english }
+}
+
+/** 画在版面图里的商品名。 */
 export function printNameFor(
   info: Pick<ProductSpecListItemDto, 'productName' | 'englishName'> | undefined,
   fallbackCode: string,
   lang: PdfLang,
 ): { primary: string; secondary: string | null } {
   const { zh, en } = productNames(info, fallbackCode)
-  const english = en ?? `${zh}*`
-  if (lang === 'zh') return { primary: zh, secondary: null }
-  if (lang === 'en') return { primary: english, secondary: null }
-  return { primary: zh, secondary: english }
+  return namesToPrint(lang, zh, en)
 }
 
 function modelItemFrom(item: PlanogramSnapshotDto['items'][number]): DesignerItem {
@@ -310,6 +338,8 @@ function modelItemFrom(item: PlanogramSnapshotDto['items'][number]): DesignerIte
     perHookQty: item.perHookQty,
     // 导出的是固化 / 已保存版本，「参数已变」标记对它没有意义
     specChanged: false,
+    // 层板商品原样带上摆法（2 立放、3 平放）：版面图和清单都要分得出来
+    ...(isDeckItem(item) ? { itemType: isFlatItem(item) ? (3 as const) : (2 as const) } : {}),
   }
 }
 
@@ -348,6 +378,7 @@ export function buildPdfModel(source: PdfSource): PdfModel {
     bayCount: snapshot.plan.bayCount,
     gapXMm: snapshot.plan.gapXMm,
     gapYMm: snapshot.plan.gapYMm,
+    decks: snapshot.decks ?? [],
   })
   const conflicts = ctx ? validateLayout(ctx, items).conflicts : []
   const conflictsByGuid = conflictsByItem(conflicts)
@@ -360,17 +391,21 @@ export function buildPdfModel(source: PdfSource): PdfModel {
     const no = index + 1
     numbers.set(item.guid, no)
     const info = specs[item.productCode]
-    const hook = hooksByGuid.get(item.hookModelGuid)
+    const onDeck = isDeckItem(item)
+    const surface: PdfRowSurface = !onDeck ? 'hook' : item.holeRow === BASE_DECK_ROW ? 'base' : 'deck'
+    const hook = onDeck ? undefined : hooksByGuid.get(item.hookModelGuid)
     const layoutSpec = ctx?.specs[item.productCode]
-    const layoutHook = ctx?.hooks[item.hookModelGuid]
-    const perHook = layoutSpec && layoutHook ? resolvePerHookQty(item, layoutHook, layoutSpec) : 0
+    const layoutHook = onDeck ? undefined : ctx?.hooks[item.hookModelGuid]
+    // 层板 / 底板上的商品：每面位件数（有陈列参数就算）；挂钩商品：每钩挂数（参数和挂钩型号都在才算）
+    const perHook = !layoutSpec ? 0 : onDeck ? resolveDeckFacingQty(item) : layoutHook ? resolvePerHookQty(item, layoutHook, layoutSpec) : 0
     const names = productNames(info, item.productCode)
     return {
       no,
       itemGuid: item.guid,
+      productCode: item.productCode,
       bay: item.bayIndex,
       col: item.holeCol,
-      row: displayRowNumber(snapshot.shelfModel, item.holeRow),
+      row: surface === 'base' ? 0 : displayRowNumber(snapshot.shelfModel, item.holeRow),
       code: info?.itemNumber || item.productCode,
       barcode: info?.barcode ?? '',
       nameZh: names.zh,
@@ -381,23 +416,27 @@ export function buildPdfModel(source: PdfSource): PdfModel {
       total: perHook,
       price: info?.retailPrice ?? 0,
       hasError: errorItemGuids.has(item.guid),
+      surface,
+      flat: onDeck && isFlatItem(item),
     }
   })
 
-  // 分组：同一节、同一行挂孔为一组（自上而下上货），组内已按列排序
+  // 分组：同一节、同一行挂孔（或同一块层板 / 底板）为一组（自上而下上货），组内已按列排序
   const groups: PdfRowGroup[] = []
   for (const row of rows) {
     const last = groups[groups.length - 1]
-    if (last && last.bay === row.bay && last.row === row.row) last.rows.push(row)
-    else groups.push({ bay: row.bay, row: row.row, rows: [row] })
+    if (last && last.bay === row.bay && last.row === row.row && last.surface === row.surface) last.rows.push(row)
+    else groups.push({ bay: row.bay, row: row.row, surface: row.surface, rows: [row] })
   }
 
+  // 挂钩数、主要挂钩型号只看挂钩商品：层板 / 底板上的商品不用挂钩
+  const hookItems = items.filter((item) => !isDeckItem(item))
   const perBay = new Map<number, number>()
-  for (const item of items) perBay.set(item.bayIndex, (perBay.get(item.bayIndex) ?? 0) + 1)
+  for (const item of hookItems) perBay.set(item.bayIndex, (perBay.get(item.bayIndex) ?? 0) + 1)
   const hooksPerBay = [...perBay.entries()].sort((a, b) => a[0] - b[0]).map(([bay, count]) => ({ bay, count }))
 
   const hookUse = new Map<string, number>()
-  for (const item of items) hookUse.set(item.hookModelGuid, (hookUse.get(item.hookModelGuid) ?? 0) + 1)
+  for (const item of hookItems) hookUse.set(item.hookModelGuid, (hookUse.get(item.hookModelGuid) ?? 0) + 1)
   const topHookGuid = [...hookUse.entries()].sort((a, b) => b[1] - a[1])[0]?.[0]
 
   return {
@@ -414,10 +453,33 @@ export function buildPdfModel(source: PdfSource): PdfModel {
     warnCount: new Set(conflicts.filter((conflict) => conflict.severity === 'warn').map((conflict) => conflict.itemGuid)).size,
     stats: snapshot.stats,
     hooksPerBay,
+    deckItemCount: items.length - hookItems.length,
     mainHook: topHookGuid ? hooksByGuid.get(topHookGuid) ?? null : null,
     hookKinds: hookUse.size,
     englishFallbackUsed: rows.some((row) => row.nameEn === null),
   }
+}
+
+/** 方案里摆的是什么：hook 只有挂钩商品（或还没有商品）；deck 只有层板 / 底板上的商品；mixed 两种都有。 */
+export type PdfContentKind = 'hook' | 'deck' | 'mixed'
+
+/** 打印页按它取舍和挂钩有关的文字：只有层板 / 底板上的商品时，页眉的挂钩、图例的价签架、要点里的挂钩型号都用不上。 */
+export function pdfContentKind(model: Pick<PdfModel, 'items' | 'deckItemCount'>): PdfContentKind {
+  if (model.deckItemCount <= 0) return 'hook'
+  return model.deckItemCount >= model.items.length ? 'deck' : 'mixed'
+}
+
+/** 版面图上有没有层板要在图例里交代：有商品摆在层板 / 底板上，或者方案里加了层板（哪怕上面还没摆商品）。 */
+export function hasDeckContent(model: Pick<PdfModel, 'deckItemCount' | 'source'>): boolean {
+  return model.deckItemCount > 0 || (model.source.snapshot.decks?.length ?? 0) > 0
+}
+
+/**
+ * 图例比「只有挂钩商品」时多出几行：有层板就多一行「层板」。
+ * 只有层板 / 底板上的商品时不多占：用不上的「挂孔位置」「价签架」两行都不写，「层板」只占其中一行的位置。
+ */
+export function legendExtraLines(model: Pick<PdfModel, 'items' | 'deckItemCount' | 'source'>): number {
+  return hasDeckContent(model) && pdfContentKind(model) !== 'deck' ? 1 : 0
 }
 
 // ---------------------------------------------------------------------------
@@ -434,14 +496,11 @@ export const PAGE_MARGIN_TOP = 28
 export const FOOTER_BOTTOM = 26
 export const FOOTER_HEIGHT = 24
 /**
- * 英文 / 双语的页脚文案更长（校验行 + 「* 无英文名」说明 + 品牌行），一行放不下会被截断：
+ * 英文 / 双语的页脚文案更长（校验行 + 「* 无英文名」说明），一行放不下会被截断：
  * 页脚允许折成两行，所以高度加到 38；中文版保持 24（单行，版面与以前完全一致）。
  */
 export const FOOTER_HEIGHT_LATIN = 38
-/**
- * 窄页面（A4 纵向的版面图页，541 px 内容宽）上，英文 / 双语的校验行 + 「* 无英文名」说明要占三行，
- * 所以页脚加到 52，并把品牌行挪到底部页码那一行（见 PlanogramPrintPages 的 PageFooter）。
- */
+/** 窄页面（A4 纵向的版面图页，541 px 内容宽）上，英文 / 双语的校验行 + 「* 无英文名」说明要占三行，所以页脚加到 52。 */
 export const FOOTER_HEIGHT_LATIN_NARROW = 52
 export const NARROW_FRAME_MAX_WIDTH = 700
 
@@ -457,15 +516,23 @@ export const PAGE_NO_BOTTOM = 8
 /** 版面图 SVG 与右侧说明栏之间的空隙、说明栏最小宽度、A4 纵向底部说明栏高度。 */
 export const SIDE_GAP = 14
 export const SIDE_PANEL_MIN = 150
+/** 整架图旁边的说明栏双语时每项两行，栏太窄还会再折行、长到页脚下面去，所以要宽一些。 */
+const SIDE_PANEL_MIN_BILINGUAL = 230
 export const BOTTOM_PANEL_HEIGHT = 112
 /** 双语时图例 / 要点每项两行，下方说明栏要更高。 */
 export const BOTTOM_PANEL_HEIGHT_BILINGUAL = 196
 /** 纯英文时图例「Box: …」「Red box = …」两项在窄页折成两行，内容实测高 128（中文 99），按 136 留余量，否则最后一行会压到页脚分隔线上。 */
 export const BOTTOM_PANEL_HEIGHT_EN = 136
 
-export function bottomPanelHeight(lang: PdfLang): number {
-  if (lang === 'bi') return BOTTOM_PANEL_HEIGHT_BILINGUAL
-  return lang === 'en' ? BOTTOM_PANEL_HEIGHT_EN : BOTTOM_PANEL_HEIGHT
+/** 图例每多一行，下方说明栏加高这么多：一行 10 px × 1.45；双语每项两行（再加一行 9 px × 1.3 的英文）。 */
+export const BOTTOM_PANEL_LINE_HEIGHT = 15
+export const BOTTOM_PANEL_LINE_HEIGHT_BILINGUAL = 27
+
+/** A4 纵向版面图页下方说明栏的高度；extraLegendLines = 图例比平时多出的行数（见 legendExtraLines）。 */
+export function bottomPanelHeight(lang: PdfLang, extraLegendLines = 0): number {
+  const base = lang === 'bi' ? BOTTOM_PANEL_HEIGHT_BILINGUAL : lang === 'en' ? BOTTOM_PANEL_HEIGHT_EN : BOTTOM_PANEL_HEIGHT
+  const extra = Math.max(0, Math.floor(extraLegendLines))
+  return base + extra * (lang === 'bi' ? BOTTOM_PANEL_LINE_HEIGHT_BILINGUAL : BOTTOM_PANEL_LINE_HEIGHT)
 }
 /** 版面图 SVG 的标尺与留白（与 BoardCanvas 的 printMetrics 同值）。 */
 export const BOARD_RULER_LEFT = 36
@@ -491,6 +558,28 @@ export function checklistSummaryTop(frame: Pick<PdfPageFrame, 'widthPx' | 'conte
   return isNarrowBilingualChecklist(frame, lang) ? NARROW_BILINGUAL_SUMMARY_TOP : frame.contentTop
 }
 
+/** 清单页页头的说明最多占几行：窄页双语的页头本来就留得高。 */
+export function checklistMetaLines(frame: Pick<PdfPageFrame, 'widthPx'>, lang: PdfLang): number {
+  return isNarrowBilingualChecklist(frame, lang) ? 3 : 2
+}
+
+/** 合计行里的一项：16 px 粗体的数字，后面跟着 12 px 的名称。 */
+export interface SummaryTotal {
+  value: string
+  label: string
+}
+
+/** 合计行末尾的说明：几种写法依次试，取第一种放得下的；都放不下就不写，写了会折到表头底下。 */
+export function fitSummaryNote(totals: readonly SummaryTotal[], notes: readonly string[], frame: Pick<PdfPageFrame, 'widthPx'>, lang: PdfLang): string | null {
+  const content = frame.widthPx - 2 * PAGE_MARGIN_X
+  // 字号和间距与 sheetPages.css 一致；数字是粗体，多留一成
+  const used = totals.reduce((sum, { value, label }) => sum + estimateTextWidth(value, 16) * 1.1 + 4 + estimateTextWidth(label, 12) + 28, 0)
+  // 窄页双语留了两行：合计只占一行时，说明可以自己占一行
+  const lines = isNarrowBilingualChecklist(frame, lang) ? 2 : 1
+  const room = Math.ceil(used / content) < lines ? content : lines * content - used
+  return notes.find((note) => estimateTextWidth(note, 12) <= room) ?? null
+}
+
 /** 清单页合计行（含下方间距）占的高度，表格从「合计行顶边 + 这个高度」开始。 */
 export function checklistSummaryHeight(frame: Pick<PdfPageFrame, 'widthPx'>, lang: PdfLang): number {
   return isNarrowBilingualChecklist(frame, lang) ? NARROW_BILINGUAL_SUMMARY_HEIGHT : SUMMARY_HEIGHT
@@ -499,6 +588,9 @@ export const CHECKLIST_COLUMN_GAP = 16
 export const CONTINUED_NOTE_HEIGHT = 20
 export const CHECKLIST_ROW_HEIGHT = 27
 export const CHECKLIST_ROW_HEIGHT_BILINGUAL = 36
+/** 带商品图时，一行要放得下这么大的图。 */
+export const CHECKLIST_ROW_HEIGHT_PHOTO = 34
+export const CHECKLIST_PHOTO_SIZE = 30
 export const CHECKLIST_GROUP_HEIGHT = 24
 export const CHECKLIST_HEAD_HEIGHT = 26
 export const CHECKLIST_HEAD_HEIGHT_BILINGUAL = 38
@@ -519,11 +611,11 @@ export interface PdfPaperSpec {
   orientation: 'landscape' | 'portrait'
   widthMm: number
   heightMm: number
-  /** 版面图页：A3 横向每页 2 节，A4 横向 / 纵向每页 1 节；图例 / 合计 / 要点放在右侧，A4 纵向宽度不够就放在下方。 */
+  /** 版面图页（整架一页的排法）：A3 横向每页 2 节，其余每页 1 节；图例 / 合计 / 要点放在右侧，纵向的纸宽度不够就放在下方。 */
   board: PdfPageFrame & { maxBaysPerPage: number; panel: 'side' | 'bottom' }
   /**
-   * 执行清单页：两栏版式需要约 1100 px 以上的宽度，所以 A4 的清单页也按 A3 横向的逻辑尺寸排版（页面比例相同，
-   * 出图时整页缩小到 A4，字号约 7.6 pt，一页仍有两栏约 40 行），A4 纵向则用 861 × 1218 的单栏。
+   * 执行清单页：两栏版式需要约 1100 px 以上的宽度，所以 A4 横向、A3 纵向的清单页都按 1218 px 宽排版（页面比例不变，
+   * 出图时整页缩小，字号约 7.5 pt），只有 A4 纵向用 861 × 1218 的单栏。
    */
   checklist: PdfPageFrame & { columns: 1 | 2 }
 }
@@ -533,6 +625,11 @@ export const PDF_PAPERS: Record<PdfPaper, PdfPaperSpec> = {
     key: 'a3-landscape', format: { paper: 'a3', orientation: 'landscape' }, orientation: 'landscape', widthMm: 420, heightMm: 297,
     board: { widthPx: 1218, heightPx: 861, contentTop: 106, maxBaysPerPage: 2, panel: 'side' },
     checklist: { widthPx: 1218, heightPx: 861, contentTop: 106, columns: 2 },
+  },
+  'a3-portrait': {
+    key: 'a3-portrait', format: { paper: 'a3', orientation: 'portrait' }, orientation: 'portrait', widthMm: 297, heightMm: 420,
+    board: { widthPx: 861, heightPx: 1218, contentTop: 106, maxBaysPerPage: 1, panel: 'bottom' },
+    checklist: { widthPx: 1218, heightPx: 1723, contentTop: 106, columns: 2 },
   },
   'a4-landscape': {
     key: 'a4-landscape', format: { paper: 'a4', orientation: 'landscape' }, orientation: 'landscape', widthMm: 297, heightMm: 210,
@@ -551,8 +648,208 @@ export function footerTop(frame: Pick<PdfPageFrame, 'heightPx' | 'widthPx'>, lan
   return frame.heightPx - FOOTER_BOTTOM - footerHeight(lang, frame)
 }
 
+// 页头高多少是分页时就定好的，下面的图不会跟着往下让，所以标题和说明各有上限，放不下就缩小或少写
+
+/** 页面标题：「商品陈列图 · 方案名」；双语时方案名只写一遍，写两遍多半要折行。 */
+export function sheetTitle(text: PdfText, page: 'board' | 'checklist', name: string): string {
+  return `${text.joined(page === 'board' ? 'planogram.pdf.title' : 'planogram.pdf.checklist.title')} · ${name}`
+}
+
+/** 标题字号默认 20，方案名太长就缩小（最多折两行），总高不超过这么多。 */
+const HEAD_TITLE_FONT = 20
+const HEAD_TITLE_MIN_FONT = 10
+const HEAD_TITLE_LINE_HEIGHT = 1.25
+const HEAD_TITLE_MAX_HEIGHT = 28
+/** 标题是粗体，又按单词折行，一行装不满：估算时多留 8%。 */
+const HEAD_TITLE_SLACK = 1.08
+
+export function fitHeadTitle(title: string, widthPx: number): { title: string; font: number } {
+  const linesAt = (font: number) => Math.ceil((estimateTextWidth(title, font) * HEAD_TITLE_SLACK) / widthPx)
+  for (let font = HEAD_TITLE_FONT; font >= HEAD_TITLE_MIN_FONT; font -= 0.5) {
+    if (linesAt(font) * font * HEAD_TITLE_LINE_HEIGHT <= HEAD_TITLE_MAX_HEIGHT) return { title, font }
+  }
+  // 缩到最小两行还放不下：截短，留一个字的位置给省略号
+  const room = (2 * widthPx) / HEAD_TITLE_SLACK - HEAD_TITLE_MIN_FONT
+  return { title: `${headWithin(title, room, HEAD_TITLE_MIN_FONT)}…`, font: HEAD_TITLE_MIN_FONT }
+}
+
+/** 标题下面的说明。 */
+export interface HeadMeta {
+  /** 这一页画的是哪一块，加粗写在最前面。 */
+  position?: string
+  parts: readonly string[]
+  /** parts 里写版本的那一段：是不是最新、是不是草稿都靠它，再挤也要写。 */
+  version: string
+}
+
+/** 说明的字号和两段之间的间距（和 sheetPages.css 一致）。 */
+const HEAD_META_FONT = 12
+const HEAD_META_GAP = 16
+
+/** 说明从左往右排，放不下就换行：估算要占几行。 */
+function headMetaLines({ position, parts }: Pick<HeadMeta, 'position' | 'parts'>, widthPx: number): number {
+  // 估窄了会少算一行，所以多留 5%，加粗的多留 10%
+  const widths = [...(position ? [estimateTextWidth(position, HEAD_META_FONT) * 1.1] : []), ...parts.map((part) => estimateTextWidth(part, HEAD_META_FONT) * 1.05)]
+  let lines = 1
+  let used = 0
+  for (const width of widths) {
+    if (used > 0 && used + HEAD_META_GAP + width > widthPx) {
+      lines += 1
+      used = 0
+    }
+    used += (used > 0 ? HEAD_META_GAP : 0) + width
+    // 这一段比一整行还长，自己会折行，后面的另起一行
+    if (used > widthPx) {
+      lines += Math.ceil(used / widthPx) - 1
+      used = widthPx
+    }
+  }
+  return lines
+}
+
+/** 几种写法依次试，取第一种不超过 maxLines 行的；都放不下就用最后一种，从末尾开始一段一段不写，只剩版本为止。 */
+export function fitHeadMeta(choices: readonly HeadMeta[], widthPx: number, maxLines: number): HeadMeta {
+  const tries = [...choices]
+  const last = choices[choices.length - 1]
+  for (const part of [...last.parts].reverse()) {
+    if (part === last.version) continue
+    const { parts } = tries[tries.length - 1]
+    tries.push({ ...last, parts: parts.filter((entry) => entry !== part) })
+  }
+  return tries.find((choice) => headMetaLines(choice, widthPx) <= maxLines) ?? tries[tries.length - 1]
+}
+
+/** 页头右侧那一栏最多占多宽（和 sheetPages.css 的 max-width 一致）；页头左右两栏的间距。 */
+export const HEAD_RIGHT_MAX = 0.46
+export const HEAD_GAP = 16
+
+/** 页头右侧的说明（比例、孔距、编号从哪边数起）：双语时较窄的页面只写中文，否则会折成好几行。 */
+export function headerMetaLang(frame: Pick<PdfPageFrame, 'widthPx'>, lang: PdfLang): PdfLang {
+  return lang === 'bi' && frame.widthPx < NARROW_CHECKLIST_MAX_WIDTH ? 'zh' : lang
+}
+
+/** 页脚说明的字号和两句之间的间距（和 sheetPages.css 一致）。 */
+export const FOOT_NOTE_FONT = 10.5
+export const FOOT_NOTE_GAP = 14
+
+/**
+ * 页脚说明：按重要程度给，依次放，放不下的那句不写。
+ * 截图不会自动补省略号，写多了会在页边被裁掉半个字。
+ */
+export function fitFootNotes(notes: readonly string[], frame: Pick<PdfPageFrame, 'widthPx'>, lang: PdfLang): string[] {
+  const lines = lang === 'zh' ? 1 : isNarrowFrame(frame) ? 3 : 2
+  // 折行时每行右边会空出一点，多行按九成算
+  const capacity = (frame.widthPx - 2 * PAGE_MARGIN_X) * lines * (lines > 1 ? 0.9 : 1)
+  const kept: string[] = []
+  let used = 0
+  for (const note of notes) {
+    const need = estimateTextWidth(note, FOOT_NOTE_FONT) + (kept.length > 0 ? FOOT_NOTE_GAP : 0)
+    if (used + need > capacity) continue
+    kept.push(note)
+    used += need
+  }
+  return kept
+}
+
 // ---------------------------------------------------------------------------
-// 版面图：比例与分页
+// 放大图：只画有商品的部分；多于一页时前面加一张整架图
+// ---------------------------------------------------------------------------
+
+/** 图的左边写行号、上边写列号，各留这么宽。 */
+export const CLOSEUP_ROW_GUTTER = 20
+export const CLOSEUP_COL_GUTTER = 14
+/** 几节并排在一页时，图上面一行写「节 1」「节 2」。 */
+export const CLOSEUP_BAY_TITLE = 16
+/** 页头下沿：说明只占一行时，图可以从更靠上的地方开始。 */
+const CLOSEUP_TOP = 92
+const CLOSEUP_TOP_TWO_LINES = 110
+
+/** 整架图页头的说明最多占几行：窄页面的图本来就从更靠下的地方开始。 */
+export function overviewMetaLines(frame: Pick<PdfPageFrame, 'widthPx'>): number {
+  return isNarrowFrame(frame) ? 4 : 2
+}
+
+/** 放大图页头的说明占几行：较窄的页面和双语要折成两行。 */
+export function closeupMetaLines(frame: Pick<PdfPageFrame, 'widthPx'>, lang: PdfLang): 1 | 2 {
+  return lang !== 'bi' && frame.widthPx >= NARROW_CHECKLIST_MAX_WIDTH ? 1 : 2
+}
+
+export function closeupTop(frame: Pick<PdfPageFrame, 'widthPx'>, lang: PdfLang): number {
+  return closeupMetaLines(frame, lang) === 1 ? CLOSEUP_TOP : CLOSEUP_TOP_TWO_LINES
+}
+
+export interface CloseupArea {
+  width: number
+  height: number
+}
+
+/** 一页里能画板面的大小（px）：扣掉页头、页脚和行号 / 列号的边栏。 */
+export function closeupArea(frame: PdfPageFrame, options: Pick<PdfOptions, 'coords' | 'lang'>): CloseupArea {
+  return {
+    width: frame.widthPx - 2 * PAGE_MARGIN_X - (options.coords ? CLOSEUP_ROW_GUTTER : 0),
+    height: footerTop(frame, options.lang) - 8 - closeupTop(frame, options.lang) - (options.coords ? CLOSEUP_COL_GUTTER : 0),
+  }
+}
+
+const ratioOf = (scale: number) => Math.round((PX_PER_MM / scale) * 10) / 10
+
+export interface CloseupLayout {
+  /** 1 mm 对应的像素数，各页共用。 */
+  scale: number
+  ratio: number
+}
+
+/** 整架图：每一排上面写节号的高度。 */
+export const OVERVIEW_TITLE_HEIGHT = 16
+
+export interface OverviewLayout {
+  scale: number
+  ratio: number
+  width: number
+  height: number
+  /** 一排放几节：全部排成一行时图太小，就分成几排。 */
+  baysPerRow: number
+  /** 一排的高度（px），含上面的节号。 */
+  rowHeight: number
+  /** 图例 / 合计 / 要点放在图的右边还是下面。 */
+  panel: 'side' | 'bottom'
+}
+
+/** 整架图的排法：一排放几节、说明放哪边，都试一遍，取能画得最大的。 */
+export function computeOverviewLayout(
+  paper: PdfPaperSpec,
+  shelf: Pick<ShelfModelDto, 'bayWidthMm' | 'totalHeightMm'>,
+  bayCount: number,
+  lang: PdfLang = 'zh',
+  extraLegendLines = 0,
+): OverviewLayout {
+  const frame = paper.board
+  const bays = Math.max(1, bayCount)
+  const width = frame.widthPx - 2 * PAGE_MARGIN_X
+  const height = footerTop(frame, lang) - 8 - frame.contentTop
+  const sideWidth = width - (lang === 'bi' ? SIDE_PANEL_MIN_BILINGUAL : SIDE_PANEL_MIN) - SIDE_GAP
+  // 每一排四周各留 1 px 给边框
+  const fit = (availWidth: number, availHeight: number, perRow: number) =>
+    Math.min((availWidth - 2) / (shelf.bayWidthMm * perRow), (availHeight / Math.ceil(bays / perRow) - OVERVIEW_TITLE_HEIGHT - 2) / shelf.totalHeightMm)
+  const candidates = Array.from({ length: bays }, (_, index) => index + 1).flatMap((perRow) => [
+    ...(frame.panel === 'side' ? [{ perRow, panel: 'side' as const, scale: fit(sideWidth, height, perRow) }] : []),
+    { perRow, panel: 'bottom' as const, scale: fit(width, height - bottomPanelHeight(lang, extraLegendLines) - 8, perRow) },
+  ])
+  const { perRow, panel, scale } = candidates.reduce((best, entry) => (entry.scale > best.scale + 1e-9 ? entry : best))
+  const rowHeight = OVERVIEW_TITLE_HEIGHT + shelf.totalHeightMm * scale + 2
+  return {
+    scale,
+    ratio: ratioOf(scale),
+    width: shelf.bayWidthMm * perRow * scale + 2,
+    height: rowHeight * Math.ceil(bays / perRow),
+    baysPerRow: perRow,
+    rowHeight,
+    panel,
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 整架画在一页上：比例与分页
 // ---------------------------------------------------------------------------
 
 export interface BoardLayout {
@@ -587,11 +884,13 @@ export function computeBoardLayout(
   bayCount: number,
   mode: PdfScaleMode,
   lang: PdfLang = 'zh',
+  /** 图例比平时多出的行数：下方说明栏（A4 纵向）会加高，版面图相应让出这部分高度。 */
+  extraLegendLines = 0,
 ): BoardLayout {
   const bays = Math.max(1, bayCount)
   const frame = paper.board
   const regionWidth = frame.widthPx - 2 * PAGE_MARGIN_X - (frame.panel === 'side' ? SIDE_PANEL_MIN + SIDE_GAP : 0)
-  const bottomPanel = frame.panel === 'bottom' ? bottomPanelHeight(lang) + 8 : 0
+  const bottomPanel = frame.panel === 'bottom' ? bottomPanelHeight(lang, extraLegendLines) + 8 : 0
   const regionHeight = footerTop(frame, lang) - 8 - frame.contentTop - bottomPanel
   const availWidth = regionWidth - BOARD_RULER_LEFT - BOARD_PAD
   const byHeight = (regionHeight - BOARD_RULER_TOP - BOARD_PAD) / shelf.totalHeightMm
@@ -617,7 +916,7 @@ export function computeBoardLayout(
   for (let from = 1; from <= bays; from += baysPerPage) pages.push({ bayFrom: from, bayTo: Math.min(bays, from + baysPerPage - 1) })
   return {
     scale,
-    ratio: Math.round((PX_PER_MM / scale) * 10) / 10,
+    ratio: ratioOf(scale),
     baysPerPage,
     pages,
     svgWidth: BOARD_RULER_LEFT + shelf.bayWidthMm * baysPerPage * scale + BOARD_PAD,
@@ -630,27 +929,55 @@ export function computeBoardLayout(
 // 执行清单：列、分栏、分页
 // ---------------------------------------------------------------------------
 
-export type ChecklistColumnKey = 'no' | 'bay' | 'pos' | 'code' | 'barcode' | 'product' | 'hook' | 'perHook' | 'total' | 'retail' | 'checked' | 'notes'
+export type ChecklistColumnKey = 'no' | 'photo' | 'bay' | 'pos' | 'code' | 'barcode' | 'product' | 'hook' | 'perHook' | 'total' | 'retail' | 'checked' | 'notes'
 
-/** 列宽（px）；product 是弹性列（取剩余宽度，这里的值是下限）。条码 / 已上货两列只有勾选时才出现。 */
+/** 列宽（px）；product 是弹性列（取剩余宽度，这里的值是下限）。商品图 / 条码 / 已上货三列只有勾选时才出现。 */
 export const CHECKLIST_COLUMN_WIDTHS: Record<ChecklistColumnKey, number> = {
-  no: 28, bay: 24, pos: 52, code: 84, barcode: 104, product: CHECKLIST_PRODUCT_MIN, hook: 100, perHook: 46, total: 40, retail: 46, checked: 52, notes: 46,
+  no: 26, photo: 36, bay: 22, pos: 50, code: 84, barcode: 104, product: CHECKLIST_PRODUCT_MIN, hook: 84, perHook: 36, total: 34, retail: 50, checked: 52, notes: 38,
 }
 
 /**
- * 英文 / 双语的列标题更长（Bay / Col/Row / Per hook）：节、孔位、每钩三列放宽，挂钩列英文只显示型号编码所以可以收窄，
- * 这样两栏版式仍能给商品名留出 ≥ 96 px。条码 / 已上货两列各语言通用。
+ * 英文 / 双语的列标题更长（Bay / Col/Row / Per hook）：节、孔位、每钩三列放宽，挂钩列英文只显示型号编码所以可以收窄；
+ * 英文的「Per hook」允许折成两行，双语的不折。带商品图时，三种语言的商品名列仍 ≥ 96 px，保证 A3 横向两栏。
  */
 export function checklistColumnWidths(lang: PdfLang): Record<ChecklistColumnKey, number> {
-  // 英文 / 双语：表头（Bay / Col/Row / Per hook）留出 ≥ 15% 余量——字体不同（Windows 的 Arial / Segoe UI 比 macOS 宽）时也放得下；
-  // 英文版挂钩列只放型号编码所以收窄；两种语言商品名列都仍 ≥ 96 px，保证 A3 横向两栏。
-  if (lang === 'en') return { ...CHECKLIST_COLUMN_WIDTHS, bay: 32, pos: 58, hook: 76, perHook: 58, total: 40, notes: 44 }
-  if (lang === 'bi') return { ...CHECKLIST_COLUMN_WIDTHS, bay: 30, pos: 56, code: 72, hook: 100, perHook: 54, total: 38, retail: 44, notes: 36 }
+  if (lang === 'en') return { ...CHECKLIST_COLUMN_WIDTHS, photo: 38, bay: 28, code: 82, hook: 79, perHook: 42, total: 36, notes: 40 }
+  if (lang === 'bi') return { ...CHECKLIST_COLUMN_WIDTHS, photo: 38, bay: 28, code: 74, perHook: 50, notes: 36 }
   return CHECKLIST_COLUMN_WIDTHS
 }
 
+/** 货号、挂钩两列收窄到再窄列标题就放不下的宽度为止。 */
+const CHECKLIST_FITTED_MIN = 40
+/** 「列 / 行」「零售」两栏的固定宽度写得下这么长；行号、价格位数更多时，每多一个字加宽 CHECKLIST_DIGIT_WIDTH，不能印缺一位。 */
+const CHECKLIST_POS_SAMPLE = '44 / 44'
+const CHECKLIST_RETAIL_SAMPLE = '$44.44'
+const CHECKLIST_DIGIT_WIDTH = 7
+
+/** 货号、挂钩两列按这份方案里最长的内容收窄，省下的宽度全给商品名：名字写得全，才分得清是哪一款。 */
+function fitChecklistColumns(widths: Record<ChecklistColumnKey, number>, lang: PdfLang, rows: readonly PdfRow[]): Record<ChecklistColumnKey, number> {
+  if (rows.length === 0) return widths
+  const fit = (key: 'code' | 'hook', contentPx: number) =>
+    Math.min(widths[key], Math.max(CHECKLIST_FITTED_MIN, Math.ceil(contentPx) + 2 * CHECKLIST_CELL_PADDING_X + 2))
+  const code = Math.max(...rows.map((row) => row.code.length)) * CHECKLIST_CODE_CHAR * CHECKLIST_NAME_FONT
+  const hooks = rows.flatMap((row) => {
+    // 层板 / 底板上的商品这一栏写「层板」「底板」，不用收窄
+    if (row.surface !== 'hook') return [Infinity]
+    const { lines, secondary } = hookCellLines(lang, row, widths.hook)
+    return [...lines, ...secondary].map((line) => estimateNameWidth(line, CHECKLIST_HOOK_FONT))
+  })
+  const widen = (key: 'pos' | 'retail', sample: string, contentOf: (row: PdfRow) => string) =>
+    widths[key] + Math.max(0, ...rows.map((row) => contentOf(row).length - sample.length)) * CHECKLIST_DIGIT_WIDTH
+  return {
+    ...widths,
+    pos: widen('pos', CHECKLIST_POS_SAMPLE, positionCellText),
+    retail: widen('retail', CHECKLIST_RETAIL_SAMPLE, (row) => formatMoney(row.price)),
+    code: fit('code', code),
+    hook: fit('hook', Math.max(...hooks)),
+  }
+}
+
 // ---------------------------------------------------------------------------
-// 清单单元格文字：商品名 / 挂钩名按列宽折行（最多 2 行，放不下加省略号）
+// 清单单元格文字：商品名 / 挂钩名按列宽折行，最多 2 行
 // ---------------------------------------------------------------------------
 
 /** 单元格左右内边距（与 sheetPages.css 的 td padding 一致）与边框。 */
@@ -672,7 +999,7 @@ export function cellContentWidth(columnWidth: number): number {
   return Math.max(0, columnWidth - 2 * CHECKLIST_CELL_PADDING_X - 1)
 }
 
-/** 折行：宽度估算沿用设计器的 wrapLabel（中日韩字 1 倍字号、拉丁字 0.56 倍）；一个字都放不下时原样返回，不丢内容。 */
+/** 折行：宽度估算沿用设计器的 wrapLabel；一个字都放不下时原样返回，不丢内容。 */
 function fitLines(text: string, widthPx: number, fontPx: number, maxLines: number): string[] {
   const clean = text.trim()
   if (!clean) return []
@@ -680,18 +1007,86 @@ function fitLines(text: string, widthPx: number, fontPx: number, maxLines: numbe
   return lines.length > 0 ? lines : [clean]
 }
 
+/** 两个字是不是同一个词里的：英文、数字按空格分词，中日韩文字每个字都能断开。 */
+function inSameWord(left: string | undefined, right: string | undefined): boolean {
+  return left !== undefined && right !== undefined && !/\s/.test(left + right) && !CJK_PATTERN.test(left + right)
+}
+
+/** 从开头取，宽度不超过 widthPx，到一个完整的词为止，规格长串（40*60CM*2MM）可以停在符号后面；第一个词就放不下时只能从词中间断开。 */
+function headWithin(text: string, widthPx: number, fontPx: number): string {
+  const chars = [...text]
+  let end = 0
+  for (let used = 0; end < chars.length; end += 1) {
+    used += estimateNameWidth(chars[end], fontPx)
+    if (used > widthPx) break
+  }
+  let wordEnd = end
+  while (wordEnd > 0 && inSameWord(chars[wordEnd - 1], chars[wordEnd]) && !/[*/+,-]/.test(chars[wordEnd - 1])) wordEnd -= 1
+  return chars.slice(0, wordEnd > 0 ? wordEnd : end).join('').trim()
+}
+
 /**
- * 商品名单元格：中文版一行（与以前一致）；英文版最多 2 行；双语版中文名最多 2 行 + 英文名取剩余（合计最多 3 行，行高 36 px 放得下）。
- * 超出的部分在最后一行加「…」——截图（html2canvas）不支持 CSS 的 text-overflow，必须自己截。
+ * 省略号前面的开头：停在整个词会空出三成以上时，把下一个词也写上一截（后面有省略号，看得出没写完）。
+ * 带数字的词不截，截了会变成别的数；最后一个词也不截，它已经写在第二行了。
  */
+function headBeforeEllipsis(text: string, widthPx: number, fontPx: number): string {
+  const whole = headWithin(text, widthPx, fontPx)
+  if (estimateNameWidth(whole, fontPx) >= widthPx * 0.7) return whole
+  if (!/^[^\s\d*/+,-]+[\s*/+,-]/.test(text.slice(whole.length).trimStart())) return whole
+  let part = whole
+  for (const char of text.slice(whole.length)) {
+    if (estimateNameWidth(part + char, fontPx) > widthPx) break
+    part += char
+  }
+  return part.trim()
+}
+
+/** 从结尾往前取，宽度不超过 widthPx，从一个完整的词开始（不从规格中间开始，6mm*30cm 只写 30cm 会被当成完整的尺寸）；最后一个词就放不下时只能从词中间断开。 */
+function tailWithin(text: string, widthPx: number, fontPx: number): string {
+  const chars = [...text]
+  let start = chars.length
+  for (let used = 0; start > 0; start -= 1) {
+    used += estimateNameWidth(chars[start - 1], fontPx)
+    if (used > widthPx) break
+  }
+  let wordStart = start
+  while (wordStart < chars.length && inSameWord(chars[wordStart - 1], chars[wordStart])) wordStart += 1
+  return chars.slice(wordStart < chars.length ? wordStart : start).join('').trim()
+}
+
+/**
+ * 商品名折成一行或两行，放不下就省略中间、留住结尾：同一系列的几个商品，区别（颜色、尺寸、几件装）多半写在最后，截掉就分不清了。
+ * 省略号写在第一行的末尾，第二行整行留给结尾；省略号按一个字的宽度留位置。截图（html2canvas）不支持 CSS 的 text-overflow，必须自己截。
+ */
+function fitNameLines(text: string, widthPx: number, fontPx: number, maxLines: 1 | 2): string[] {
+  const clean = text.trim().replace(/\s+/g, ' ')
+  const lines = fitLines(clean, widthPx, fontPx, 99)
+  if (lines.length <= maxLines) return lines
+  const room = widthPx - fontPx
+  // 只有一行：前后各留一半
+  if (maxLines === 1) return [`${headWithin(clean, room / 2, fontPx)}…${tailWithin(clean, room / 2, fontPx)}`]
+  // 按空格折不下时，再试在规格的符号后面断开，能写全就不省略
+  const first = headWithin(clean, widthPx, fontPx)
+  const second = clean.slice(first.length).trimStart()
+  if (estimateNameWidth(second, fontPx) <= widthPx) return [first, second]
+  return [`${headBeforeEllipsis(clean, room, fontPx)}…`, tailWithin(clean, widthPx, fontPx)]
+}
+
+/** 商品名单元格：最多 2 行；双语版中文名最多 2 行、英文名取剩下的（合计最多 3 行，行高 36 px 放得下）。 */
 export function productCellLines(lang: PdfLang, row: Pick<PdfRow, 'nameZh' | 'nameEn'>, columnWidth: number): CellLines {
   const width = cellContentWidth(columnWidth)
-  const english = row.nameEn ?? `${row.nameZh}*`
-  if (lang === 'zh') return { lines: [row.nameZh], secondary: [] }
-  if (lang === 'en') return { lines: fitLines(english, width, CHECKLIST_NAME_FONT, 2), secondary: [] }
-  // 双语：中文名最多 2 行，英文名取剩下的（总行数 ≤ 3，行高 36 放得下）：中文长名字不再被截成「…横线 8」
-  const primary = fitLines(row.nameZh, width, CHECKLIST_NAME_FONT, 2)
-  return { lines: primary, secondary: fitLines(english, width, CHECKLIST_SECONDARY_FONT, Math.max(1, 3 - primary.length)) }
+  const { primary, secondary } = namesToPrint(lang, row.nameZh, row.nameEn)
+  const lines = fitNameLines(primary, width, CHECKLIST_NAME_FONT, 2)
+  return { lines, secondary: secondary === null ? [] : fitNameLines(secondary, width, CHECKLIST_SECONDARY_FONT, lines.length > 1 ? 1 : 2) }
+}
+
+/** 等宽字体一个字的宽度，约 0.61 倍字号。 */
+const CHECKLIST_CODE_CHAR = 0.61
+
+/** 货号要一行印全：长货号（HB246-MA-083 这种）把字号缩小到放得下。 */
+export function codeCellFont(code: string, columnWidth: number): number {
+  const fits = cellContentWidth(columnWidth) / (Math.max(1, code.length) * CHECKLIST_CODE_CHAR)
+  return Math.min(CHECKLIST_NAME_FONT, Math.floor(fits * 10) / 10)
 }
 
 /** 挂钩单元格：名称里常带臂长（「… 200」与「… 250」），所以最多折 2 行而不是截断；双语在名称下面再加一行型号编码。 */
@@ -704,9 +1099,23 @@ export function hookCellLines(lang: PdfLang, row: Pick<PdfRow, 'hookName' | 'hoo
   return { lines: fitLines(localizedModelName(lang, row.hookName, row.hookCode), width, CHECKLIST_HOOK_FONT, 2), secondary: [] }
 }
 
+/** 清单「列 / 行」一栏：挂钩商品写「孔位列 / 行」；层板 / 底板上的商品只写这一层左起第几个（哪一层写在分组标题里）。 */
+export function positionCellText(row: Pick<PdfRow, 'col' | 'row' | 'surface'>): string {
+  return row.surface === 'hook' ? `${row.col} / ${row.row}` : String(row.col)
+}
+
+/** 层板 / 底板上的商品不用挂钩：「挂钩」一栏写摆在哪里（层板 / 底板），平放的再写明「平放」；双语时英文放副行。 */
+export function surfaceCellLines(text: PdfText, surface: Exclude<PdfRowSurface, 'hook'>, flat = false): CellLines {
+  const lines = flat
+    ? text.line(surface === 'base' ? 'planogram.pdf.checklist.onBaseFlat' : 'planogram.pdf.checklist.onDeckFlat')
+    : text.line(surface === 'base' ? 'planogram.pdf.checklist.onBase' : 'planogram.pdf.checklist.onDeck')
+  return { lines: lines.slice(0, 1), secondary: lines.slice(1) }
+}
+
 /** 列标题文案键（字面量写在这里：契约测试按字面量核对中英文消息文件里都有）。 */
 export const CHECKLIST_COLUMN_LABEL_KEYS: Record<ChecklistColumnKey, string> = {
   no: 'planogram.pdf.col.no',
+  photo: 'planogram.pdf.col.photo',
   bay: 'planogram.pdf.col.bay',
   pos: 'planogram.pdf.col.pos',
   code: 'planogram.pdf.col.code',
@@ -720,8 +1129,8 @@ export const CHECKLIST_COLUMN_LABEL_KEYS: Record<ChecklistColumnKey, string> = {
   notes: 'planogram.pdf.col.notes',
 }
 
-export function checklistColumns(options: Pick<PdfOptions, 'barcode' | 'checkColumn'>): ChecklistColumnKey[] {
-  const columns: ChecklistColumnKey[] = ['no', 'bay', 'pos', 'code']
+export function checklistColumns(options: Pick<PdfOptions, 'images' | 'barcode' | 'checkColumn'>): ChecklistColumnKey[] {
+  const columns: ChecklistColumnKey[] = ['no', ...(options.images ? (['photo'] as const) : []), 'bay', 'pos', 'code']
   if (options.barcode) columns.push('barcode')
   columns.push('product', 'hook', 'perHook', 'total', 'retail')
   if (options.checkColumn) columns.push('checked')
@@ -730,7 +1139,7 @@ export function checklistColumns(options: Pick<PdfOptions, 'barcode' | 'checkCol
 }
 
 export type ChecklistEntry =
-  | { kind: 'group'; bay: number; row: number }
+  | { kind: 'group'; bay: number; row: number; surface: PdfRowSurface }
   | { kind: 'row'; row: PdfRow }
 
 export interface ChecklistLayout {
@@ -749,10 +1158,15 @@ export interface ChecklistLayout {
   headHeight: number
 }
 
-export function computeChecklistLayout(paper: PdfPaperSpec, options: Pick<PdfOptions, 'barcode' | 'checkColumn' | 'lang'>): ChecklistLayout {
+export function computeChecklistLayout(
+  paper: PdfPaperSpec,
+  options: Pick<PdfOptions, 'images' | 'barcode' | 'checkColumn' | 'lang'>,
+  /** 清单的全部行：货号、挂钩两列按它收窄；不传就用固定列宽。 */
+  rows: readonly PdfRow[] = [],
+): ChecklistLayout {
   const bilingual = options.lang === 'bi'
   const columns = checklistColumns(options)
-  const widths = checklistColumnWidths(options.lang)
+  const widths = fitChecklistColumns(checklistColumnWidths(options.lang), options.lang, rows)
   const fixedWidth = columns.filter((key) => key !== 'product').reduce((sum, key) => sum + widths[key], 0)
   const frame = paper.checklist
   const contentWidth = frame.widthPx - 2 * PAGE_MARGIN_X
@@ -770,7 +1184,7 @@ export function computeChecklistLayout(paper: PdfPaperSpec, options: Pick<PdfOpt
     columnWidths: widths,
     tableTop,
     bodyHeight,
-    rowHeight: bilingual ? CHECKLIST_ROW_HEIGHT_BILINGUAL : CHECKLIST_ROW_HEIGHT,
+    rowHeight: bilingual ? CHECKLIST_ROW_HEIGHT_BILINGUAL : options.images ? CHECKLIST_ROW_HEIGHT_PHOTO : CHECKLIST_ROW_HEIGHT,
     groupHeight: CHECKLIST_GROUP_HEIGHT,
     headHeight,
   }
@@ -826,7 +1240,7 @@ export function paginateChecklist(
         needHeader = true
       }
       if (needHeader) {
-        cursor.column.push({ kind: 'group', bay: group.bay, row: group.row })
+        cursor.column.push({ kind: 'group', bay: group.bay, row: group.row, surface: group.surface })
         cursor.used += layout.groupHeight
         needHeader = false
       }
@@ -844,6 +1258,7 @@ export function paginateChecklist(
 // 整体分页
 // ---------------------------------------------------------------------------
 
+/** 整架画在一页上（每页 1～2 节）。 */
 export interface BoardPagePlan {
   kind: 'board'
   pageNo: number
@@ -851,16 +1266,32 @@ export interface BoardPagePlan {
   bayTo: number
 }
 
+/** 放大图：某一节的一部分。 */
+export interface CloseupPagePlan {
+  kind: 'closeup'
+  pageNo: number
+  window: CloseupWindow
+}
+
+/** 整架图：所有节画在一页上，标出每张放大图画的是哪一块。 */
+export interface OverviewPagePlan {
+  kind: 'overview'
+  pageNo: number
+}
+
 export interface ChecklistPagePlan extends ChecklistPage {
   kind: 'checklist'
   pageNo: number
 }
 
-export type PdfPagePlan = BoardPagePlan | ChecklistPagePlan
+export type PdfPagePlan = BoardPagePlan | CloseupPagePlan | OverviewPagePlan | ChecklistPagePlan
 
 export interface PdfPlan {
   paper: PdfPaperSpec
   boardLayout: BoardLayout
+  /** 版面图用放大图时才有；整架画在一页上时是 null。 */
+  closeup: CloseupLayout | null
+  overview: OverviewLayout
   checklistLayout: ChecklistLayout
   pages: PdfPagePlan[]
   pageCount: number
@@ -872,17 +1303,45 @@ export interface PdfPlan {
 
 /** 某一页的逻辑尺寸与版式（版面图页与清单页可以不同）。 */
 export function pageFrameOf(paper: PdfPaperSpec, kind: PdfPagePlan['kind']): PdfPageFrame {
-  return kind === 'board' ? paper.board : paper.checklist
+  return kind === 'checklist' ? paper.checklist : paper.board
 }
 
-/** 先版面图页（每页 baysPerPage 节，超过一页自动续页），再执行清单页；页码一路连续。 */
-export function planPdfPages(model: PdfModel, options: PdfOptions): PdfPlan {
+/** 有没有层板不在任何一张放大图里（上面还没摆商品的）：门店要照图装层板，这时也得有整架图。 */
+function hasDeckOutside(model: PdfModel, windows: readonly CloseupWindow[]): boolean {
+  if (!model.ctx) return false
+  const { shelf, decks, bayCount } = model.ctx
+  return [...resolveDeckSurfaces(shelf, decks).values()]
+    .flat()
+    .some((deck) => deck.bayIndex <= bayCount && !windows.some((view) => inWindowBays(view, deck.bayIndex) && deck.top >= view.top && deck.top <= view.bottom))
+}
+
+/**
+ * 先版面图，再执行清单，页码一路连续。
+ * 版面图默认是放大图：只有一页时直接画；多于一页时前面加一张整架图。还没有商品时没有东西可放大，按整架画。
+ * extents 是每件商品画出来占的范围（closeupLayout.itemExtents），由调用方从画布的条目视图算好传进来。
+ */
+export function planPdfPages(model: PdfModel, options: PdfOptions, extents: readonly ItemExtent[]): PdfPlan {
   const paper = PDF_PAPERS[options.paper]
   const snapshot = model.source.snapshot
-  const boardLayout = computeBoardLayout(paper, snapshot.shelfModel, snapshot.plan.bayCount, options.scale, options.lang)
-  const checklistLayout = computeChecklistLayout(paper, options)
+  const legendLines = legendExtraLines(model)
+  const boardLayout = computeBoardLayout(paper, snapshot.shelfModel, snapshot.plan.bayCount, options.scale, options.lang, legendLines)
+  const checklistLayout = computeChecklistLayout(paper, options, model.rows)
+  const closeups =
+    options.boardStyle === 'closeup' && extents.length > 0
+      ? planCloseups({
+          extents,
+          shelf: snapshot.shelfModel,
+          area: closeupArea(paper.board, options),
+          bayTitlePx: CLOSEUP_BAY_TITLE,
+          pxPerMm: PX_PER_MM,
+          paperShortMm: Math.min(paper.widthMm, paper.heightMm),
+        })
+      : null
   const pages: PdfPagePlan[] = []
-  if (options.board) {
+  if (options.board && closeups) {
+    if (closeups.windows.length > 1 || hasDeckOutside(model, closeups.windows)) pages.push({ kind: 'overview', pageNo: 1 })
+    for (const view of closeups.windows) pages.push({ kind: 'closeup', pageNo: pages.length + 1, window: view })
+  } else if (options.board) {
     for (const span of boardLayout.pages) pages.push({ kind: 'board', pageNo: pages.length + 1, bayFrom: span.bayFrom, bayTo: span.bayTo })
   }
   const boardPageCount = pages.length
@@ -896,6 +1355,8 @@ export function planPdfPages(model: PdfModel, options: PdfOptions): PdfPlan {
   return {
     paper,
     boardLayout,
+    closeup: closeups ? { scale: closeups.scale, ratio: ratioOf(closeups.scale) } : null,
+    overview: computeOverviewLayout(paper, snapshot.shelfModel, snapshot.plan.bayCount, options.lang, legendLines),
     checklistLayout,
     pages,
     pageCount: pages.length,
@@ -903,6 +1364,27 @@ export function planPdfPages(model: PdfModel, options: PdfOptions): PdfPlan {
     checklistPageCount: pages.length - boardPageCount,
     rowCount: model.rows.length,
   }
+}
+
+/** 没选过纸张时按方案挑方向：版面图页数少的优先（一节一页最好认），页数一样就挑画得大的。 */
+export function suggestPaper(model: PdfModel, options: PdfOptions, extents: readonly ItemExtent[]): PdfPaper {
+  const plans = (['a3-landscape', 'a3-portrait'] as const).map((paper) => planPdfPages(model, { ...options, paper, board: true, checklist: false }, extents))
+  const scaleOf = (plan: PdfPlan) => (plan.closeup ?? plan.boardLayout).scale
+  const [landscape, portrait] = plans
+  const fewer = portrait.boardPageCount - landscape.boardPageCount
+  return (fewer < 0 || (fewer === 0 && scaleOf(portrait) > scaleOf(landscape)) ? portrait : landscape).paper.key
+}
+
+/**
+ * 图例里怎么说价签和货号：价签够大就带货号，太小的只印零售价。
+ * 价签上印不下的货号，有序号时按序号去清单里查，没有序号时印在照片上（画法见 BoardCanvas 的 ItemShape）。
+ */
+export function tagLegendKeys(options: Pick<PdfOptions, 'prices' | 'bubbles'>, tags: { withCode: boolean; withoutCode: boolean }): string[] {
+  const keys: string[] = []
+  if (tags.withCode) keys.push(options.prices ? 'planogram.pdf.legend.tagText' : 'planogram.pdf.legend.tagCode')
+  else if (options.prices) keys.push('planogram.pdf.legend.tagPrice')
+  if (tags.withoutCode) keys.push(options.bubbles ? 'planogram.pdf.legend.tagSmall' : 'planogram.pdf.legend.photo')
+  return keys
 }
 
 // ---------------------------------------------------------------------------
@@ -919,6 +1401,10 @@ export interface PdfHeaderInfo {
   title: string
   /** 页眉第二行的几段（货架 / 挂钩 / 版本日期 / 制图人）。 */
   meta: string[]
+  /** 其中单独的几段：放大图的页头地方小，只挑着写。 */
+  shelf: string
+  version: string
+  by: string | null
 }
 
 /** 页眉文案（版面图第 1 页的页眉，也是弹窗「页眉文案预览」的来源）。 */
@@ -931,15 +1417,22 @@ export function buildHeaderInfo(model: PdfModel, text: PdfText): PdfHeaderInfo {
   const versionText = model.source.published
     ? text.joined('planogram.pdf.metaVersionPublished', { version, date })
     : text.joined('planogram.pdf.metaVersionDraft', { version, date })
+  const shelf = text.joined('planogram.pdf.metaShelf', { shelf: shelfName, bays: snapshot.plan.bayCount })
+  const by = model.source.by ? text.joined('planogram.pdf.metaBy', { by: model.source.by }) : null
   const meta = [
-    text.joined('planogram.pdf.metaShelf', { shelf: shelfName, bays: snapshot.plan.bayCount }),
-    model.hookKinds > 1
-      ? text.joined('planogram.pdf.metaHookMany', { hook: hookName, count: model.hookKinds })
-      : text.joined('planogram.pdf.metaHook', { hook: hookName }),
+    shelf,
+    // 只有层板 / 底板上的商品：方案里没有挂钩，这一段不写（否则只会是「挂钩 —」）
+    ...(pdfContentKind(model) === 'deck'
+      ? []
+      : [
+          model.hookKinds > 1
+            ? text.joined('planogram.pdf.metaHookMany', { hook: hookName, count: model.hookKinds })
+            : text.joined('planogram.pdf.metaHook', { hook: hookName }),
+        ]),
     versionText,
+    ...(by ? [by] : []),
   ]
-  if (model.source.by) meta.push(text.joined('planogram.pdf.metaBy', { by: model.source.by }))
-  return { title: text.joined('planogram.pdf.title', { name: snapshot.plan.name }), meta }
+  return { title: sheetTitle(text, 'board', snapshot.plan.name), meta, shelf, version: versionText, by }
 }
 
 /** 导出弹窗里的页眉文案预览：用「 · 」连起来的一行（方案名 · 货架 · 间距 · 版本 · 日期 · 制图 · 页码）。 */
@@ -970,14 +1463,33 @@ export function normalizePdfFileName(input: string, fallback: string): string {
   return base ? `${base}.pdf` : fallback
 }
 
+/** 成品图的文件名：跟着 PDF 的文件名走，末尾加上第几节。 */
+export function posterFileName(pdfFileName: string, bay: string): string {
+  return `${pdfFileName.replace(/\.pdf$/i, '')}_bay${bay}.jpg`
+}
+
 /** 条目冲突 → 是否整体有 error 级冲突（导出弹窗底部「导出会在图上标红」用）。 */
 export function countErrorItems(conflicts: readonly Pick<ConflictDto, 'itemGuid' | 'severity'>[]): number {
   return new Set(conflicts.filter((conflict) => conflict.severity === 'error').map((conflict) => conflict.itemGuid)).size
 }
 
-/** 清单里「节 / 行」分组标题文案。 */
-export function groupTitle(text: PdfText, bay: number, row: number): string {
+/** 清单里「节 / 行」分组标题文案：挂孔行、某一行的层板、底板各一种说法。 */
+export function groupTitle(text: PdfText, bay: number, row: number, surface: PdfRowSurface = 'hook'): string {
+  if (surface === 'base') return text.joined('planogram.pdf.checklist.groupBase', { bay })
+  if (surface === 'deck') return text.joined('planogram.pdf.checklist.groupDeck', { bay, row })
   return text.joined('planogram.pdf.checklist.group', { bay, row })
+}
+
+/** 页脚最下面一行：左边是品牌行，右边是页码。方案名太长就截短，不压到页码（截图不会自动补省略号）。 */
+const PAGE_ROW_FONT = 10
+const PAGE_ROW_GAP = 24
+
+export function brandLine(text: PdfText, name: string, version: number, rowWidthPx: number, pageNo: string): string {
+  const full = text.one('planogram.pdf.brand', { name, version })
+  const over = estimateTextWidth(full, PAGE_ROW_FONT) + PAGE_ROW_GAP + estimateTextWidth(pageNo, PAGE_ROW_FONT) - rowWidthPx
+  if (over <= 0) return full
+  const kept = headWithin(name, estimateTextWidth(name, PAGE_ROW_FONT) - over - PAGE_ROW_FONT, PAGE_ROW_FONT)
+  return text.one('planogram.pdf.brand', { name: `${kept}…`, version })
 }
 
 /** 清单「续」页提示：下一页的页码与序号范围。 */

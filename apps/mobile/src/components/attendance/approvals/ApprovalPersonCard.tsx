@@ -44,7 +44,7 @@ export function ApprovalPersonCard({
   return (
     <View style={[styles.card, isSelf && !processed ? styles.selfCard : null]}>
       <View style={styles.header}>
-        <PersonAvatar name={first.employeeName} />
+        <PersonAvatar userGuid={first.applicantUserGuid} name={first.employeeName} />
         <View style={styles.headerBody}>
           <Text variant="titleMedium" style={styles.name} numberOfLines={1}>
             {isSelf ? t("approvals.board.selfName", { name: first.employeeName ?? "" }) : first.employeeName}

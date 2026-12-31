@@ -7,6 +7,7 @@ import type {
   PaymentProvider,
 } from "@/core/contracts";
 import { auditActorPayload } from "@/core/contracts";
+import { reportSwallowedError } from "@/core/logging/swallowed-error-log";
 import type {
   ApprovedPaymentOrderCompletionPlan,
   ApprovedPaymentOrderCompletionPlannerPort,
@@ -249,7 +250,14 @@ export class PaymentFinalCompletionPlanner
         receiptBytes: new Uint8Array(receiptBytes),
         isReprint: false,
       };
-    } catch {
+    } catch (error) {
+      // 自动打印小票被静默跳过（订单照常完成、小票不出）；记下渲染失败原因。
+      reportSwallowedError({
+        area: "payment",
+        action: "plan-auto-print-receipt",
+        error,
+        context: { orderGuid: input.orderGuid, method: input.method, attemptId: input.attemptId },
+      });
       return null;
     }
   }
@@ -331,7 +339,13 @@ async function safelyLoadSettings(
 ): Promise<PaymentCompletionSettings | null> {
   try {
     return await port.load();
-  } catch {
+  } catch (error) {
+    // 设置读不到时本单不自动打印 / 不开钱箱；记下原因，便于解释「这单没出小票、钱箱没弹」。
+    reportSwallowedError({
+      area: "payment",
+      action: "load-completion-settings",
+      error,
+    });
     return null;
   }
 }

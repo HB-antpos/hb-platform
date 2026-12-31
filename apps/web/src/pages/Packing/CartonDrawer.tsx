@@ -48,7 +48,7 @@ interface CartonDrawerProps {
 /** 箱详情抽屉：明细、操作记录、改去向、设置存放位置、发出、补打标签、重新开箱、作废；在路上或已被对方签收的只读。 */
 export default function CartonDrawer({ cartonGuid, onClose }: CartonDrawerProps) {
   const { t } = useTranslation()
-  const { ownerCode, isManager, notifyChanged, openPallet } = usePackingPage()
+  const { ownerCode, canReopen, notifyChanged, openPallet } = usePackingPage()
   const [carton, setCarton] = useState<PackCartonDetail | null>(null)
   const [events, setEvents] = useState<PackEvent[]>([])
   const [loading, setLoading] = useState(false)
@@ -76,7 +76,7 @@ export default function CartonDrawer({ cartonGuid, onClose }: CartonDrawerProps)
     }
   }, [cartonGuid, load])
 
-  /** 执行一个会改动箱的操作；失败时照实提示后端原因（如 403「只有店长或仓库经理可以重新开箱」）。 */
+  /** 执行一个会改动箱的操作；失败时照实提示后端原因（如 403「没有重新开箱的权限」）。 */
   const act = async (action: () => Promise<PackCartonDetail>, successText: string) => {
     setActing(true)
     try {
@@ -177,7 +177,7 @@ export default function CartonDrawer({ cartonGuid, onClose }: CartonDrawerProps)
                 </Button>
               </Popconfirm>
             ) : null}
-            {isSealed && !readOnly && isManager ? (
+            {isSealed && !readOnly && canReopen ? (
               <Popconfirm
                 title={t('packingUi.confirm.reopenCarton')}
                 okText={t('common.confirm')}
@@ -326,7 +326,7 @@ export default function CartonDrawer({ cartonGuid, onClose }: CartonDrawerProps)
               <Typography.Paragraph type="secondary" className="wh-packing-drawer-note">
                 {t('packingUi.note.cartonReceived')}
               </Typography.Paragraph>
-            ) : isSealed && isManager ? (
+            ) : isSealed && canReopen ? (
               <Typography.Paragraph type="secondary" className="wh-packing-drawer-note">
                 {t('packingUi.note.reopenCarton')}
               </Typography.Paragraph>

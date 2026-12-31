@@ -197,6 +197,9 @@
     "deviceAll": "全部设备",
     "keyword": "详情关键字",
     "keywordPlaceholder": "订单号 / 条码 / 商品编码 / 金额",
+    "keywordPlaceholderPos": "单号 / 小票号 / 收银员 / 设备",
+    "productKeyword": "商品",
+    "productKeywordPlaceholder": "货号 / 条码 / 商品名",
     "storeRequired": "至少选择一家分店",
     "optionsHint": "员工与设备选项来自上一次查询的分店和时间",
     "storePageTitle": "选择分店",
@@ -250,6 +253,7 @@
     "linklySettlement": "Linkly 结算",
     "linklySettlementReprint": "补打 Linkly 结算单",
     "cardPaymentSupervisorResolution": "主管付款结案",
+    "cardRefundSupervisorResolution": "主管退款结案",
     "permissionOverride": "主管授权",
     "installmentPickupConfirm": "分期确认提货",
     "catalogReset": "重置商品目录",
@@ -257,7 +261,8 @@
     "deviceReregister": "设备换绑门店",
     "apiServerChange": "切换服务器地址",
     "remoteMaintenanceInstall": "安装远程维护",
-    "posSettingOfflineOverride": "收银端设置离线修改"
+    "posSettingOfflineOverride": "收银端设置离线修改",
+    "posSettingChange": "收银设置变更"
   },
   "outcomes": {
     "Succeeded": "成功",

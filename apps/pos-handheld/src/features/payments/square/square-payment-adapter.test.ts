@@ -1324,6 +1324,70 @@ test("APPROVED 等待受恢复截止时间约束：截止前提前停止并保�
   assert.deepEqual(clock.sleeps, [2_000, 2_000]);
 });
 
+test("settlePending：断网和 5xx 期间继续按同一 checkout 只读查询，刷完卡即批准", async () => {
+  const clock = { now: 0, sleeps: [] as number[] };
+  const transport = new ScriptedTransport([
+    new HbposApiError("offline", { kind: "transport", code: "NO_HTTP_RESPONSE", networkCode: "ECONNRESET" }),
+    new HbposApiError("bad gateway", { kind: "http", status: 502 }),
+    completedCheckout(),
+    paymentWithStatus("COMPLETED"),
+  ]);
+  const result = await adapterWithClock(transport, clock).settlePending(
+    attempt({ state: "Pending", references: references({ checkoutId: "checkout-1" }) }),
+  );
+  assert.equal(result.state, "Approved");
+  assert.equal(result.references.paymentId, "payment-1");
+  assert.ok(transport.calls.every((call) => call.method === "GET"));
+  assert.deepEqual(clock.sleeps, [2_000, 2_000, 2_000]);
+});
+
+test("settlePending：缺少 checkoutId 时不创建结账；查询变成未知时立刻返回", async () => {
+  const missing = new ScriptedTransport([]);
+  const missingResult = await adapterWithClock(missing, { now: 0, sleeps: [] }).settlePending(
+    attempt({ state: "Pending" }),
+  );
+  assert.equal(missingResult.state, "Unknown");
+  assert.equal(missingResult.responseCode, "SQUARE_CHECKOUT_ID_REQUIRED");
+  assert.equal(missing.calls.length, 0);
+
+  const rejected = new ScriptedTransport([
+    new HbposApiError("bad request", { kind: "http", status: 400 }),
+  ]);
+  const rejectedResult = await adapterWithClock(rejected, { now: 0, sleeps: [] }).settlePending(
+    attempt({ state: "Pending", references: references({ checkoutId: "checkout-1" }) }),
+  );
+  assert.equal(rejectedResult.state, "Unknown");
+  assert.equal(rejectedResult.references.checkoutId, "checkout-1");
+  assert.equal(rejected.calls.length, 1);
+});
+
+test("settlePending：慢查询按 90 秒停，系统时间倒退按 45 次停，都保持 Pending 并带回 checkoutId", async () => {
+  const pending = () => ok({ checkoutId: "checkout-1", environment: "Sandbox", status: "PENDING", paymentIds: [] });
+  const waiting = attempt({ state: "Pending", references: references({ checkoutId: "checkout-1" }) });
+  // 每次查询都耗掉 15 秒（断网超时）：不能等满 45 次，否则要等十几分钟。
+  const slowClock = { now: 0, sleeps: [] as number[] };
+  const slow = new ScriptedTransport(
+    Array.from({ length: 45 }, () => () => {
+      slowClock.now += 15_000;
+      return pending();
+    }),
+  );
+  const slowResult = await adapterWithClock(slow, slowClock).settlePending(waiting);
+  assert.equal(slowResult.state, "Pending");
+  assert.equal(slowResult.references.checkoutId, "checkout-1");
+  assert.equal(slow.calls.length, 6);
+
+  const rewindClock = { now: 1_000_000, sleeps: [] as number[] };
+  const rewind = new ScriptedTransport(
+    Array.from({ length: 46 }, () => () => {
+      rewindClock.now -= 10_000;
+      return pending();
+    }),
+  );
+  assert.equal((await adapterWithClock(rewind, rewindClock).settlePending(waiting)).state, "Pending");
+  assert.equal(rewind.calls.length, 45);
+});
+
 test("退款 PENDING 但缺金额或原付款号无法核对时不当作已受理，保持 Pending", async () => {
   const transport = new ScriptedTransport([
     ok({ refundId: "refund-1", environment: "Sandbox", status: "PENDING", paymentId: "payment-original" }),

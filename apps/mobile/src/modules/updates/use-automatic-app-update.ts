@@ -9,7 +9,7 @@ import {
 import { checkAndDownloadAppUpdate, reloadAppToApplyUpdate } from "./app-update-runtime";
 
 export function useAutomaticAppUpdate(options: AutomaticAppUpdateOptions) {
-  const appStateRef = useRef<AppStateStatus>(AppState.currentState);
+  const appStateRef = useRef<AppStateStatus>(AppState.currentState as AppStateStatus);
   const controllerRef = useRef(
     createAutomaticAppUpdateController({
       checkAndDownload: checkAndDownloadAppUpdate,

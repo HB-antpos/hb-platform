@@ -13,12 +13,18 @@ import {
   HbposApiError,
   type HbposEnvelope,
   type HbposTransport,
+  isHbposApiUnreachable,
   unwrapHbposEnvelope,
 } from "@/core/api/hbpos-api";
+import { reportSwallowedError } from "@/core/logging/swallowed-error-log";
 import {
   normalizeLineSyncProvenance,
   type LineSyncProvenance,
 } from "@hb/pos-domain/core/contracts/line-sync-provenance";
+import {
+  printableItemNumber,
+  printableProductName,
+} from "@hb/pos-domain/core/contracts/product-display-name";
 import type { components } from "@hb/pos-api-client/openapi";
 import type {
   LocalReturnRecord,
@@ -164,6 +170,14 @@ export interface LocalReturnCatalogPort {
   }>): Promise<readonly LocalReturnCatalogItem[]>;
 }
 
+/** POS API 断线时，直接向 Square 核对并退回原卡。 */
+export type SquareOfflineRefundPort = Readonly<{
+  /** 总部开关和本机开关都打开。 */
+  isEnabled(): boolean;
+  /** 直接问 Square：这笔付款是不是本机收的、剩下的钱够不够退。任何一条核对不上都是 false。 */
+  canRefundToCard(input: Readonly<{ paymentId: string; remainingCents: number }>): Promise<boolean>;
+}>;
+
 export type ReturnLookupAdapterOptions = Readonly<{
   storeCode: string;
   historyApi: ReturnHistoryApiPort;
@@ -180,6 +194,8 @@ export type ReturnLookupAdapterOptions = Readonly<{
    * 缺省或返回 false 时 Zeller 原付款只能现金 / 代金券代替退款。
    */
   zellerOriginalRefundAvailable?: (() => boolean) | undefined;
+  /** 缺省或没打开时，断线查到的卡付款一律只能现金 / 代金券代替退款。 */
+  squareOfflineRefund?: SquareOfflineRefundPort | undefined;
   createOpaqueId(kind: "selection" | "source"): string;
 }>;
 
@@ -187,6 +203,7 @@ export type ReturnLookupAdapterOptions = Readonly<{
  * WPF 等价退货查询：
  * 关键字先解析 orderGuid，否则远端 history → return-context；
  * 仅传输故障允许回退同门店本地订单，并强制标记 return records 可能过期。
+ * Square 直连打开时，网关替 POS API 回的 5xx 也算断线。
  */
 export class ReturnLookupAdapter implements ReturnLookupPort {
   private readonly storeCode: string;
@@ -213,7 +230,12 @@ export class ReturnLookupAdapter implements ReturnLookupPort {
       if (!remote) return null;
       return this.mapRemoteContext(remote);
     } catch (error: unknown) {
-      if (!isTransportFailure(error)) throw error;
+      if (
+        !isTransportFailure(error) &&
+        !(this.options.squareOfflineRefund?.isEnabled() && isHbposApiUnreachable(error))
+      ) {
+        throw error;
+      }
 
       const local = await this.options.localOrders.findSameStore({
         storeCode: this.storeCode,
@@ -311,7 +333,14 @@ export class ReturnLookupAdapter implements ReturnLookupPort {
         originalOrderGuid,
         unsyncedOnly,
       });
-    } catch {
+    } catch (error) {
+      // 读失败按「记录可能过期」继续查单；原始异常写中心日志。
+      reportSwallowedError({
+        area: "return",
+        action: "read-local-return-records",
+        error,
+        context: { unsyncedOnly },
+      });
       return null;
     }
   }
@@ -408,10 +437,13 @@ export class ReturnLookupAdapter implements ReturnLookupPort {
       originalOrderGuid,
       context.paymentCapacities ?? [],
     );
+    // 读不到本机未同步的退货时，其中可能已有退到同一张卡的记录；
+    // 此时只允许现金 / 代金券代替退款，不再原路退卡（与 WPF MergeLocalReturnsOrFailClosedAsync 同口径）。
     const tenderCapacities = await this.protectCapacities(
       originalOrderGuid,
       "remote",
       materials,
+      localRecords === null,
     );
 
     return {
@@ -437,10 +469,9 @@ export class ReturnLookupAdapter implements ReturnLookupPort {
     const originalOrderGuid = requiredText(snapshot.originalOrderGuid);
     // 本地降级拿不到服务端的任何退货记录：把本机保存的全部退货（含已同步的）都扣掉；
     // 其它设备的退货仍然看不到，所以保持 returnRecordsMayBeStale=true。
-    const localRecords =
-      (await this.readLocalReturnRecords(originalOrderGuid, false)) ?? [];
+    const localRecords = await this.readLocalReturnRecords(originalOrderGuid, false);
     const returnedByDetail = new Map<string, { quantity: number; amountCents: number }>();
-    for (const record of localRecords) {
+    for (const record of localRecords ?? []) {
       if (record.originalOrderDetailGuid === null) continue;
       const prior = returnedByDetail.get(record.originalOrderDetailGuid);
       returnedByDetail.set(record.originalOrderDetailGuid, {
@@ -467,11 +498,19 @@ export class ReturnLookupAdapter implements ReturnLookupPort {
         throw new ReturnFeatureError("RETURN_SOURCE_MISMATCH");
       }
     }
-    const tenderCapacities = await this.protectCapacities(
+    // 本地降级看不到服务端与其它设备的退货记录，同一笔卡付款可能已被退过：
+    // 卡额度只能现金 / 代金券代替退款，等联网读到完整记录后才能原路退卡（与 WPF DisableCardRefunds 同口径）。
+    const substituteOnlyCapacities = await this.protectCapacities(
       originalOrderGuid,
       "local",
       snapshot.capacities,
+      true,
     );
+    // 例外：Square 的退款记录可以直接问 Square，问清楚的就能原路退。本机退货都读不出来时不例外。
+    const tenderCapacities =
+      localRecords === null
+        ? substituteOnlyCapacities
+        : await this.allowVerifiedSquareRefunds(substituteOnlyCapacities, snapshot.capacities);
     return {
       originalOrderGuid,
       receiptLabel: requiredText(snapshot.receiptLabel),
@@ -519,6 +558,7 @@ export class ReturnLookupAdapter implements ReturnLookupPort {
     originalOrderGuid: string,
     loadedFrom: "remote" | "local",
     materials: readonly ProtectedTenderCapacityMaterial[],
+    cardRefundsDisabled = false,
   ): Promise<readonly OriginalReturnTenderCapacity[]> {
     if (materials.length === 0) return [];
     for (const material of materials) {
@@ -583,13 +623,44 @@ export class ReturnLookupAdapter implements ReturnLookupPort {
             : null,
         // 手工刷卡没有集成刷卡机退款凭据，只能现金或代金券代替退款。
         // Zeller 原付款默认退回原卡；拿不到原交易号，或本机没有启用 Zeller 时，同样只能代替退款。
-        ...(isManualCardReturnMaterial(material) ||
+        ...((cardRefundsDisabled && material.method === "card") ||
+        isManualCardReturnMaterial(material) ||
         (isZellerCardReturnMaterial(material) &&
           !this.canRefundToZellerCard(material))
           ? { substituteOnly: true }
           : {}),
       };
     });
+  }
+
+  /** 向 Square 核对过、确实还能退的付款，去掉「只能代替退款」；额度数字不变。两个数组逐项对应。 */
+  private async allowVerifiedSquareRefunds(
+    capacities: readonly OriginalReturnTenderCapacity[],
+    materials: readonly ProtectedTenderCapacityMaterial[],
+  ): Promise<readonly OriginalReturnTenderCapacity[]> {
+    const port = this.options.squareOfflineRefund;
+    if (!port?.isEnabled()) return capacities;
+    return Promise.all(
+      capacities.map(async (capacity, index) => {
+        const paymentId = squarePaymentIdOf(materials[index]);
+        if (!paymentId || capacity.remainingCents <= 0) return capacity;
+        try {
+          if (!(await port.canRefundToCard({ paymentId, remainingCents: capacity.remainingCents }))) {
+            return capacity;
+          }
+        } catch (error) {
+          // 核对过程出错按核对不上处理，原单照常查出来，用现金或代金券代替。
+          reportSwallowedError({
+            area: "return",
+            action: "verify-square-offline-refund",
+            error,
+          });
+          return capacity;
+        }
+        const { substituteOnly: _substituteOnly, ...verified } = capacity;
+        return verified;
+      }),
+    );
   }
 
   /** Zeller 原付款能否原路退回：引用里要有原交易号，并且本机此刻启用着 Zeller。 */
@@ -599,8 +670,13 @@ export class ReturnLookupAdapter implements ReturnLookupPort {
     if (zellerOriginalPaymentOf(material) === null) return false;
     try {
       return this.options.zellerOriginalRefundAvailable?.() === true;
-    } catch {
+    } catch (error) {
       // 读不出本机通道状态时按不可用处理：最多是多走一次代替退款，不会把退款发到没配好的刷卡机上。
+      reportSwallowedError({
+        area: "return",
+        action: "read-zeller-refund-availability",
+        error,
+      });
       return false;
     }
   }
@@ -624,9 +700,9 @@ export class ReturnLookupAdapter implements ReturnLookupPort {
       selectionKey: this.options.createOpaqueId("selection"),
       returnSourceKey: this.options.createOpaqueId("source"),
       productCode: requiredText(item.productCode),
-      itemNumber: item.itemNumber?.trim() || null,
+      itemNumber: printableItemNumber(item.itemNumber?.trim() || null),
       lookupCode: requiredText(item.lookupCode),
-      displayName: requiredText(item.displayName),
+      displayName: requiredText(printableProductName(item.displayName)),
       unitRefundCents: item.retailPriceCents,
       syncProvenance: normalizeReturnLineSyncProvenance(
         item.syncProvenance,
@@ -742,9 +818,9 @@ function mapRemoteLine(
       line.returnSourceKey?.trim() ||
       `receipt:${originalOrderGuid}:${detailGuid}`,
     productCode: requiredText(line.productCode),
-    itemNumber: line.itemNumber?.trim() || null,
+    itemNumber: printableItemNumber(line.itemNumber?.trim() || null),
     lookupCode: requiredText(line.lookupCode),
-    displayName: requiredText(line.displayName),
+    displayName: requiredText(printableProductName(line.displayName)),
     availableQuantity,
     unitRefundCents,
     remainingAmountCents,
@@ -837,6 +913,15 @@ export function zellerOriginalPaymentOf(
   return parsed === null
     ? null
     : { transactionUuid: parsed.transactionUuid, originalReference };
+}
+
+/** 本地原单的 Square 付款号；不是 Square 卡付款返回 null。 */
+function squarePaymentIdOf(
+  material: ProtectedTenderCapacityMaterial | undefined,
+): string | null {
+  return material?.method === "card"
+    ? (/^SQ:([^:\s]+)$/u.exec(material.protectedProviderMaterial.reference ?? "")?.[1] ?? null)
+    : null;
 }
 
 function isTransportFailure(error: unknown): boolean {

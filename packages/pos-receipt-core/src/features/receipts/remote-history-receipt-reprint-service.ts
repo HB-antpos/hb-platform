@@ -21,7 +21,8 @@ export type RemoteHistoryReceiptReprintPreparationServiceOptions = Readonly<{
 }>;
 
 /**
- * 远程历史没有本地现金完成审计，因此只允许已精确对账的卡或券订单进入重打流程。
+ * 远程历史没有本地现金完成审计：卡或券订单只要精确对账即可重打；
+ * 含现金的订单必须带有服务端存下的找零（收款的那台收银机随订单上传），否则仍不允许重打，不能推算找零。
  */
 export function isRemoteHistoryReceiptReprintEligible(
   details: RemoteOrderHistoryDetails,
@@ -61,16 +62,45 @@ export function isRemoteHistoryReceiptReprintEligible(
 
   if (details.payments.some(
     (payment) =>
-      (payment.method !== "card" && payment.method !== "voucher")
+      (payment.method !== "card" && payment.method !== "voucher" && payment.method !== "cash")
       || !Number.isSafeInteger(payment.amountCents)
       || payment.amountCents <= 0,
   )) {
+    return false;
+  }
+  // 中文注释：含现金的订单只有在服务端确实存有找零时才可重打；缺失或不合法一律拒绝。
+  if (
+    details.payments.some((payment) => payment.method === "cash")
+    && remoteCashChangeCents(details) === null
+  ) {
     return false;
   }
   const paymentAmountCents = exactCentsSum(
     details.payments.map((payment) => payment.amountCents),
   );
   return paymentAmountCents === details.actualAmountCents;
+}
+
+/** 服务端存下的找零：必须是非负整数分，否则视为没有。 */
+function remoteCashChangeCents(details: RemoteOrderHistoryDetails): number | null {
+  const value = details.cashChangeCents;
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0
+    ? value
+    : null;
+}
+
+/** 服务端存下的实收：必须是不小于找零的整数分，否则只印找零。 */
+function remoteCashTenderedCents(
+  details: RemoteOrderHistoryDetails,
+  cashChangeCents: number | null,
+): number | null {
+  const value = details.cashTenderedCents;
+  return cashChangeCents !== null
+    && typeof value === "number"
+    && Number.isSafeInteger(value)
+    && value >= cashChangeCents
+    ? value
+    : null;
 }
 
 function isPositiveDecimal(value: string): boolean {
@@ -106,6 +136,9 @@ export class RemoteHistoryReceiptReprintPreparationService {
 
       // 中文注释：一次性读取并冻结本次动作的打印机、纸张、语言和门店抬头。
       const settings = await this.options.settings.getFrozenReceiptSettings();
+      // 中文注释：找零 / 实收只取服务端存下的值；票面是否打印由 buildSaleReceiptDocument 按「有现金付款」统一判断。
+      const cashChangeCents = remoteCashChangeCents(details);
+      const cashTenderedCents = remoteCashTenderedCents(details, cashChangeCents);
       if (!isValidSettings(settings)) return null;
 
       const document = buildSaleReceiptDocument({
@@ -139,7 +172,8 @@ export class RemoteHistoryReceiptReprintPreparationService {
           // 中文注释：远程合同只允许脱敏展示引用进入票据，不读取卡类型或掩码卡号等旁路字段。
           reference: payment.displayReference,
         })),
-        cashChangeCents: null,
+        cashChangeCents,
+        cashTenderedCents,
         statusText: defaultSaleStatusText(details.actualAmountCents),
         isReprint: true,
         includeMachineCodes: true,

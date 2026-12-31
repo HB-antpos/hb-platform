@@ -7,7 +7,9 @@ import type {
   PackCartonBatch,
   PackCartonDetail,
   PackCartonList,
+  PackCartonLookup,
   PackCartonSummary,
+  PackCopyResult,
   PackIncoming,
   PackLabelsPrintedResult,
   PackLocateResult,
@@ -43,6 +45,14 @@ const destinationSchema = z
 
 const emptyText = text.nullish().transform((value) => value ?? "");
 
+const candidateSchema = z.object({
+  productCode: text.min(1),
+  itemNumber: nullableText,
+  productName: nullableText,
+  barcode: nullableText,
+  productImage: nullableText,
+});
+
 const cartonSummaryShape = {
   cartonGuid: text.min(1),
   cartonNo: text.min(1),
@@ -69,6 +79,9 @@ const cartonSummaryShape = {
   receivedByName: nullableText,
   receivedAtUtc: nullableText,
   updatedAtUtc: text,
+  // 旧后端不返回这两个字段，按「没有」处理。
+  updatedByName: nullableText,
+  remark: nullableText,
   // 批量箱标字段：旧后端没有，按「不是空箱标、没打印过」处理。
   isBlank: z.boolean().nullish().transform((value) => value ?? false),
   batchGuid: nullableText,
@@ -77,16 +90,10 @@ const cartonSummaryShape = {
   activatedAtUtc: nullableText,
   labelPrintCount: count,
   labelPrintedAtUtc: nullableText,
+  // 只有箱列表接口带；空箱、详情接口和旧后端都没有。
+  coverProduct: candidateSchema.nullish().transform((value) => value ?? null),
 };
 const cartonSummarySchema = z.object(cartonSummaryShape);
-
-const candidateSchema = z.object({
-  productCode: text.min(1),
-  itemNumber: nullableText,
-  productName: nullableText,
-  barcode: nullableText,
-  productImage: nullableText,
-});
 
 const cartonItemSchema = z.object({
   productCode: text.min(1),
@@ -104,9 +111,17 @@ const cartonItemSchema = z.object({
 
 const cartonDetailSchema = z.object({
   ...cartonSummaryShape,
-  remark: nullableText,
   items: z.array(cartonItemSchema).nullish().transform((value) => value ?? []),
   changedProductCode: nullableText,
+});
+
+const cartonLookupSchema = z.object({
+  cartonGuid: text.min(1),
+  product: candidateSchema,
+  middlePackageQuantity: nullableNumber,
+  quantityInCarton: count,
+  // 旧后端没有这个字段：那时箱码本来就查不到商品。
+  isCaseCode: z.boolean().nullish().transform((value) => value ?? false),
 });
 
 const cartonListSchema = z.object({
@@ -117,6 +132,8 @@ const cartonListSchema = z.object({
   incomingCount: count,
   // 缺失（旧后端）与 0 要区分：缺失时批量箱标入口隐藏。
   blankCount: nullableNumber,
+  // 同样要区分缺失：旧后端没有总数，不能显示成「共 0 只」。
+  totalCount: nullableNumber,
 });
 
 const palletSummaryShape = {
@@ -144,11 +161,12 @@ const palletSummaryShape = {
   receivedByName: nullableText,
   receivedAtUtc: nullableText,
   updatedAtUtc: text,
+  updatedByName: nullableText,
+  remark: nullableText,
 };
 
 const palletDetailSchema = z.object({
   ...palletSummaryShape,
-  remark: nullableText,
   cartons: z.array(cartonSummarySchema).nullish().transform((value) => value ?? []),
   actualInTransitCartonCount: nullableNumber,
 });
@@ -171,6 +189,8 @@ const ownerSchema = z.object({
   code: text.min(1),
   name: emptyText,
   isWarehouse: z.boolean().nullish().transform((value) => value ?? false),
+  // 候选地点和旧后端没有这个字段：留成 null，由 canReopenAt 退回到「是不是店长」。
+  canReopen: z.boolean().nullish().transform((value) => value ?? null),
 });
 
 const scopeSchema = z.object({
@@ -243,6 +263,8 @@ const carrierSchema = z.object({
 
 const locateSchema = z.object({
   product: candidateSchema,
+  candidates: z.array(candidateSchema).nullish().transform((value) => value ?? []),
+  isCaseCode: z.boolean().nullish().transform((value) => value ?? false),
   middlePackageQuantity: nullableNumber,
   packingQuantity: nullableNumber,
   stockQuantity: nullableNumber,
@@ -328,6 +350,11 @@ const batchCreateSchema = z.object({
   createdAtUtc: emptyText,
   cartons: cartonSummaries,
 });
+const copySchema = z.object({
+  sourceCartonNo: emptyText,
+  duplicate: z.boolean().nullish().transform((value) => value ?? false),
+  cartons: cartonSummaries,
+});
 const batchListSchema = z.object({
   batches: z.array(batchSchema).nullish().transform((value) => value ?? []),
 });
@@ -352,6 +379,7 @@ function parse<T>(schema: z.ZodType<T>, payload: unknown): T {
 
 export const normalizeCartonList = (payload: unknown): PackCartonList => parse(cartonListSchema, payload);
 export const normalizeCartonDetail = (payload: unknown): PackCartonDetail => parse(cartonDetailSchema, payload);
+export const normalizeCartonLookup = (payload: unknown): PackCartonLookup => parse(cartonLookupSchema, payload);
 export const normalizePalletList = (payload: unknown): PackPalletList => parse(palletListSchema, payload);
 export const normalizePalletDetail = (payload: unknown): PackPalletDetail => parse(palletDetailSchema, payload);
 export const normalizeResolve = (payload: unknown): PackResolveResult => parse(resolveSchema, payload);
@@ -364,6 +392,7 @@ export const normalizeLocation = (payload: unknown): PackLocation => parse(locat
 export const normalizeIncoming = (payload: unknown): PackIncoming => parse(incomingSchema, payload);
 export const normalizeReceiveLookup = (payload: unknown): PackReceiveLookup => parse(receiveLookupSchema, payload);
 export const normalizeLocate = (payload: unknown): PackLocateResult => parse(locateSchema, payload);
+export const normalizeCopy = (payload: unknown): PackCopyResult => parse(copySchema, payload);
 export const normalizeBatchCreate = (payload: unknown): PackBatchCreateResult => parse(batchCreateSchema, payload);
 export const normalizeBatchList = (payload: unknown): PackCartonBatch[] => parse(batchListSchema, payload).batches;
 export const normalizeBatchDetail = (payload: unknown): PackBatchDetail => parse(batchDetailSchema, payload);

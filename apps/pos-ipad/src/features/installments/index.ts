@@ -5,3 +5,4 @@ export * from "./installment-models";
 export * from "./installment-presenter";
 export * from "./installment-runtime";
 export * from "./installment-screen";
+export * from "./installment-parking";

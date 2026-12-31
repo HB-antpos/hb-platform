@@ -9,6 +9,10 @@ import {
   normalizeLineSyncProvenance,
 } from "../../../core/contracts";
 import { multiplyCentsAwayFromZero } from "@hb/pos-domain/core/contracts/money";
+import {
+  printableItemNumber,
+  printableProductName,
+} from "@hb/pos-domain/core/contracts/product-display-name";
 
 import type {
   AddCartItemInput,
@@ -56,6 +60,15 @@ type PromotionLineAllocation = {
   cents: number;
   promotionIds: string[];
 };
+
+/**
+ * 自动促销计算预算，与 WPF PromotionComputationBudget 同口径：
+ * 按「实际会消费的展开单位」计费（已应用每单最大次数），单条规则 / 整单任一超限就整单不算自动促销，
+ * 购物车照常可售（手工折扣和目录折扣不受影响）。没有这个预算时，误输入超大数量会让促销展开
+ * 按件数逐件建对象，卡死或内存耗尽，而且购物车已持久化，重启恢复时还会再算一遍。
+ */
+const MAX_PROMOTION_WORK_UNITS_PER_RULE = 100_000;
+const MAX_PROMOTION_WORK_UNITS_PER_ORDER = 500_000;
 
 const MAX_SAFE_INTEGER_BIGINT = BigInt(Number.MAX_SAFE_INTEGER);
 const MIN_SAFE_INTEGER_BIGINT = BigInt(Number.MIN_SAFE_INTEGER);
@@ -488,24 +501,17 @@ export class PricingCart {
     if (kind === "sale") {
       // 一码多商品（套装码、共用条码）时同码可对应不同商品：与 WPF 一致，
       // 查询码与商品编码都相同才并入已有行，选了不同商品必须分行各按自身价格。
+      // 售卖来源（目录刷新或联网补查后可能变化）也要一致：不一致就另起一行，与扫码加购相同，
+      // 不能抛错让商品加不进购物车。
       const existing = this.lines.find(
         (line) =>
           line.kind === "sale" &&
           line.basePriceSource !== "open-item" &&
           normalizeLookupCode(line.lookupCode) === normalizedLookup &&
-          normalizeProductCode(line.productCode) === normalizedProduct,
+          normalizeProductCode(line.productCode) === normalizedProduct &&
+          hasSameSyncProvenance(line.syncProvenance, syncProvenance),
       );
       if (existing) {
-        if (
-          !hasSameSyncProvenance(
-            existing.syncProvenance,
-            syncProvenance,
-          )
-        ) {
-          throw new TypeError(
-            "cart line sync provenance conflicts with the existing lookup",
-          );
-        }
         const nextQuantity = sumSafe(
           [existing.quantity, quantity],
           "merged cart quantity",
@@ -989,9 +995,11 @@ export class PricingCart {
       return {
         lineId: line.lineId,
         productCode: line.productCode,
-        itemNumber: line.itemNumber,
+        // 付款、分期、小票和客显都从这份快照取货号和名称，而它们拒绝换行等控制字符，所以在出口整理。
+        // 内部状态（stateSnapshot）保留原文：取回挂单要拿它和服务器上的挂单逐字比对。
+        itemNumber: printableItemNumber(line.itemNumber),
         lookupCode: line.lookupCode,
-        displayName: line.displayName,
+        displayName: printableProductName(line.displayName),
         quantity: String(line.quantity),
         unitPrice: createAud(line.unitPriceCents),
         discount: createAud(discount),
@@ -1729,6 +1737,11 @@ export class PricingCart {
     const rulesToEvaluate = exclusive
       ? [exclusive]
       : applicableRules.filter((promotion) => !promotion.isExclusive);
+    // 旧的促销折扣已在方法入口清掉；超预算就直接不算自动促销。
+    if (this.exceedsPromotionBudget(rulesToEvaluate, eligibleLines)) {
+      return;
+    }
+
     const allocations = new Map<
       MutablePricingLine,
       PromotionLineAllocation
@@ -1750,11 +1763,9 @@ export class PricingCart {
     }
   }
 
-  private evaluatePromotion(
+  private promotionProductWeights(
     promotion: PromotionDefinition,
-    eligibleLines: readonly MutablePricingLine[],
-    allocations: Map<MutablePricingLine, PromotionLineAllocation>,
-  ): void {
+  ): Map<string, number> {
     const productWeights = new Map<string, number>();
     for (const product of promotion.products) {
       const productCode = normalizeProductCode(product.productCode);
@@ -1765,12 +1776,91 @@ export class PricingCart {
         );
       }
     }
+    return productWeights;
+  }
+
+  /**
+   * 展开前先按数量估算「实际会消费的展开单位」（不建任何对象）：
+   * 展开单位 = Σ ceil(数量) × 权重，再按每单最大次数换算；与 evaluatePromotion 的展开口径一致。
+   * 任何一步超出安全整数返回 +Infinity（视为超预算）。
+   */
+  private promotionWorkUnits(
+    promotion: PromotionDefinition,
+    productWeights: ReadonlyMap<string, number>,
+    eligibleLines: readonly MutablePricingLine[],
+  ): number {
+    let expandedUnits = 0;
+    for (const line of eligibleLines) {
+      const unitWeight = productWeights.get(
+        normalizeProductCode(line.productCode),
+      );
+      if (unitWeight === undefined) {
+        continue;
+      }
+      expandedUnits += Math.ceil(line.quantity) * unitWeight;
+      if (!Number.isSafeInteger(expandedUnits)) {
+        return Number.POSITIVE_INFINITY;
+      }
+    }
+
+    let applicationCount = Math.floor(expandedUnits / promotion.applyQuantity);
+    if (promotion.maxApplicationsPerOrder !== null) {
+      applicationCount = Math.min(
+        applicationCount,
+        promotion.maxApplicationsPerOrder,
+      );
+    }
+    const workUnits = Math.max(0, applicationCount) * promotion.applyQuantity;
+    return Number.isSafeInteger(workUnits)
+      ? workUnits
+      : Number.POSITIVE_INFINITY;
+  }
+
+  private exceedsPromotionBudget(
+    rules: readonly PromotionDefinition[],
+    eligibleLines: readonly MutablePricingLine[],
+  ): boolean {
+    let orderWorkUnits = 0;
+    for (const promotion of rules) {
+      const productWeights = this.promotionProductWeights(promotion);
+      if (productWeights.size === 0) {
+        continue;
+      }
+      const workUnits = this.promotionWorkUnits(
+        promotion,
+        productWeights,
+        eligibleLines,
+      );
+      if (workUnits > MAX_PROMOTION_WORK_UNITS_PER_RULE) {
+        return true;
+      }
+      orderWorkUnits += workUnits;
+      if (orderWorkUnits > MAX_PROMOTION_WORK_UNITS_PER_ORDER) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private evaluatePromotion(
+    promotion: PromotionDefinition,
+    eligibleLines: readonly MutablePricingLine[],
+    allocations: Map<MutablePricingLine, PromotionLineAllocation>,
+  ): void {
+    const productWeights = this.promotionProductWeights(promotion);
     if (productWeights.size === 0) {
       return;
     }
 
+    // 后面只会按「每单最大次数 × 每次数量」取前缀分组，超出的展开单位本来就被丢弃；
+    // 所以只展开到这个上限，不再按总件数逐件建对象。
+    const workUnits = this.promotionWorkUnits(
+      promotion,
+      productWeights,
+      eligibleLines,
+    );
     const units: PromotionUnit[] = [];
-    for (const line of eligibleLines) {
+    expand: for (const line of eligibleLines) {
       const unitWeight = productWeights.get(
         normalizeProductCode(line.productCode),
       );
@@ -1788,6 +1878,9 @@ export class PricingCart {
           weightIndex < unitWeight;
           weightIndex += 1
         ) {
+          if (units.length >= workUnits) {
+            break expand;
+          }
           units.push({
             line,
             quantityIndex,

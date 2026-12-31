@@ -13,6 +13,7 @@ import { SafeAreaView } from "react-native-safe-area-context";
 
 import type { NewTransactionGate } from "@/core/contracts/app-updates";
 import { businessStartupClock } from "@/core/performance/business-startup-clock";
+import { foregroundActivityPacer } from "@/core/performance/foreground-activity-pacer";
 import { usePosRuntime } from "@/core/runtime/pos-runtime-context";
 import type { PosAuthorizedFulfilmentActionResult } from "@/core/runtime/production-pos-service-composition";
 import {
@@ -93,6 +94,23 @@ export default function SalesRoute() {
     getUpdateGate,
     getUpdateGate,
   );
+  // 目录后台更新（含注册后首次全量导入）期间提示「扫码可能稍慢」。
+  // 旧测试替身可能没有 catalogRefresh，按「未在更新」处理。
+  const catalogRefresh = runtime.services?.catalogRefresh;
+  const subscribeCatalogRefresh = useCallback(
+    (listener: () => void) =>
+      catalogRefresh?.subscribe(listener) ?? (() => undefined),
+    [catalogRefresh],
+  );
+  const getCatalogUpdating = useCallback(
+    () => catalogRefresh?.getState().kind === "running",
+    [catalogRefresh],
+  );
+  const catalogUpdating = useSyncExternalStore(
+    subscribeCatalogRefresh,
+    getCatalogUpdating,
+    getCatalogUpdating,
+  );
   // 钱箱入口开关：只决定工具栏是否显示入口；旧组合 / 测试替身没有该能力时视为关闭。
   const cashMovementRuntime = runtime.services?.cashMovement;
   const subscribeCashMovementEnabled = useCallback(
@@ -163,6 +181,8 @@ export default function SalesRoute() {
   );
   const noteHidTextChange = useCallback(() => {
     scanTiming.noteHidCharacter();
+    // 中文注释：扫码首个字符就通知后台目录导入让路，后续查商品不必排在导入大事务后面。
+    foregroundActivityPacer.noteForegroundActivity();
   }, []);
   const handleToolbarOrderChange = useCallback(
     (nextOrder: readonly SalesToolbarActionId[]) => {
@@ -374,6 +394,7 @@ export default function SalesRoute() {
       />
       <SalesSoundBridge presenter={presenter} />
       <SalesScreen
+        catalogUpdating={catalogUpdating}
         locale={resolveSalesLocale(i18n.resolvedLanguage ?? i18n.language)}
         newTransactionGate={updateGate}
         onManualInputFocusChange={handleManualInputFocusChange}

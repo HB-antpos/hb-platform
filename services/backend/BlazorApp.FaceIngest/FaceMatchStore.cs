@@ -72,8 +72,12 @@ internal interface IFaceMatchStore
     /// <summary>当日访客库的登记行不存在则插入（幂等；并发插入撞主键视为已存在）。</summary>
     Task EnsureVisitGroupAsync(VisitGroupRecord group, CancellationToken cancellationToken);
 
-    /// <summary>整点桶 UPSERT（并发安全），并在同一事务里给访客库行的 VisitorCount 加数。</summary>
-    Task ApplyTrafficAsync(TrafficUpdate update, CancellationToken cancellationToken);
+    /// <summary>
+    /// 整点桶 UPSERT（并发安全），并在同一事务里给访客库行的 VisitorCount 加数；同一次往返里顺带写这条抓拍的评估行（可选）。
+    /// 计数失败抛异常；评估行写失败<b>不</b>抛异常、也不影响计数（计数已提交），只返回 false。
+    /// 评估行按 CaptureId 唯一，已存在（重处理）视为成功。没有评估行要写时返回 true。
+    /// </summary>
+    Task<bool> ApplyTrafficAsync(TrafficUpdate update, EvaluationRecord? evaluation, CancellationToken cancellationToken);
 
     /// <summary>按腾讯云 PersonId 找名单条目；找不到返回 null。</summary>
     Task<UnwelcomeEntryInfo?> FindUnwelcomeEntryAsync(string tencentPersonId, CancellationToken cancellationToken);
@@ -126,6 +130,32 @@ IF @VisitGroupId IS NOT NULL AND @VisitorsAdded > 0
     UPDATE [dbo].[FaceVisitGroup] SET [VisitorCount] = [VisitorCount] + @VisitorsAdded WHERE [GroupId] = @VisitGroupId;
 COMMIT TRANSACTION;
 """;
+
+    /// <summary>
+    /// 计数之后、同一次往返里写评估行（合并写库，docs/plans/2026-12-03-face-match-aws-self-hosted.md）。
+    /// 关键逻辑：评估行放在计数事务<b>提交之后</b>单独执行，并用 TRY/CATCH 兜住——它失败时计数已经提交，不会被连带回滚，
+    /// 这与原来「先写计数、再单独写评估行」的语义完全一样。主键 / 唯一冲突（2627 / 2601）= 已经记过，视为成功；
+    /// 其它错误只把结果标成失败、不往外抛。账号对 FaceMatchEvaluation 只有 INSERT 权限，所以不能先查再插。
+    /// 返回一行一列：1 = 评估行已写或不需要写，0 = 写失败。
+    /// </summary>
+    internal const string ApplyTrafficEvaluationTailSql = """
+DECLARE @EvaluationOk bit = 1;
+IF @EvaluationCaptureId IS NOT NULL
+BEGIN
+    BEGIN TRY
+        INSERT INTO [dbo].[FaceMatchEvaluation] ([CaptureId], [StaffScore], [VisitScore], [Decision])
+        VALUES (@EvaluationCaptureId, @EvaluationStaffScore, @EvaluationVisitScore, @EvaluationDecision);
+    END TRY
+    BEGIN CATCH
+        IF ERROR_NUMBER() NOT IN (2627, 2601)
+            SET @EvaluationOk = 0;
+    END CATCH;
+END;
+SELECT @EvaluationOk AS [EvaluationOk];
+""";
+
+    /// <summary>计数 + 评估行的整段 SQL（一次往返）。</summary>
+    internal static readonly string ApplyTrafficWithEvaluationSql = ApplyTrafficSql + ApplyTrafficEvaluationTailSql;
 
     // 中文注释：只认已生效（Status=1 Active）的条目。主 API 撤回/到期时先把状态改掉再去腾讯云 DeletePerson，
     // 这样在删除完成前的窗口里，接收端也不会再用已撤回的条目建复核任务（契约见主 API 侧 runbook 16.11）。
@@ -187,11 +217,15 @@ VALUES (@CaptureId, @StaffScore, @VisitScore, @Decision);
         }
     }
 
-    public Task ApplyTrafficAsync(TrafficUpdate update, CancellationToken cancellationToken)
-        => ExecuteAsync(
-            ApplyTrafficSql,
+    public async Task<bool> ApplyTrafficAsync(TrafficUpdate update, EvaluationRecord? evaluation, CancellationToken cancellationToken)
+        => await ExecuteScalarAsync(
+            ApplyTrafficWithEvaluationSql,
             parameters =>
             {
+                parameters.Add(Parameter("@EvaluationCaptureId", SqlDbType.Char, 32, evaluation?.CaptureId));
+                parameters.Add(DecimalParameter("@EvaluationStaffScore", evaluation?.StaffScore));
+                parameters.Add(DecimalParameter("@EvaluationVisitScore", evaluation?.VisitScore));
+                parameters.Add(Parameter("@EvaluationDecision", SqlDbType.TinyInt, 0, evaluation is null ? null : (byte)evaluation.Decision));
                 parameters.Add(Parameter("@StoreCode", SqlDbType.NVarChar, 32, update.StoreCode));
                 parameters.Add(Parameter("@BucketStartUtc", SqlDbType.DateTime2, 0, update.BucketStartUtc));
                 parameters.Add(Parameter("@CaptureCount", SqlDbType.Int, 0, update.Delta.Capture));
@@ -261,6 +295,29 @@ VALUES (@CaptureId, @StaffScore, @VisitScore, @Decision);
     }
 
     /// <summary>执行一条非查询命令；遇到死锁（1205）重试几次，其余异常原样抛出。</summary>
+    /// <summary>
+    /// 执行并读第一行第一列（bit）。死锁时整段重试：XACT_ABORT ON 下死锁发生在计数事务里，整段被回滚、评估行那段还没执行，
+    /// 所以重试不会重复计数；评估行那段自己的错误已在 TRY/CATCH 里吞掉，不会触发重试。
+    /// </summary>
+    private async Task<bool> ExecuteScalarAsync(string sql, Action<SqlParameterCollection> addParameters, CancellationToken cancellationToken)
+    {
+        for (var attempt = 1; ; attempt++)
+        {
+            try
+            {
+                await using var connection = new SqlConnection(_connectionString);
+                await connection.OpenAsync(cancellationToken);
+                await using var command = new SqlCommand(sql, connection) { CommandTimeout = CommandTimeoutSeconds };
+                addParameters(command.Parameters);
+                return await command.ExecuteScalarAsync(cancellationToken) is bool ok && ok;
+            }
+            catch (SqlException ex) when (ex.Number == DeadlockErrorNumber && attempt < MaxDeadlockRetries)
+            {
+                await Task.Delay(TimeSpan.FromMilliseconds(50 * attempt), cancellationToken);
+            }
+        }
+    }
+
     private async Task ExecuteAsync(string sql, Action<SqlParameterCollection> addParameters, CancellationToken cancellationToken)
     {
         for (var attempt = 1; ; attempt++)

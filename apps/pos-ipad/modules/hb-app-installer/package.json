@@ -1,0 +1,6 @@
+{
+  "name": "hb-app-installer",
+  "version": "0.1.0",
+  "description": "HB POS Android tablet self-update: native APK download with progress, verification and system installer handoff",
+  "private": true
+}

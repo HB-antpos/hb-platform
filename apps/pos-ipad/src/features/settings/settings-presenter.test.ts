@@ -35,13 +35,17 @@ import {
   type SettingsReceiptProfileDraft,
   type SettingsReceiptProfileSyncResult,
   type SettingsSnapshot,
+  type SettingsSquareDirectPort,
 } from "./settings-presenter";
 
 import {
   DEFAULT_RECEIPT_PRINTER_SETTINGS,
   type ReceiptPrinterSettings,
 } from "@/core/db/pos-settings-repository";
+import type { ApplicationLogDraft } from "@/core/logging/application-log";
+import { installSwallowedErrorSink } from "@/core/logging/swallowed-error-log";
 import type { CatalogRefreshState } from "@/features/catalog/catalog-refresh-coordinator";
+import type { SquareDirectView } from "@/features/payments/square/direct";
 import {
   SETTINGS_SQUARE_SANDBOX_CHECKOUT_DEVICES,
   type SettingsSquareDevice,
@@ -50,7 +54,7 @@ import {
   type SettingsSquareLocation,
   type SettingsSquareTokenStatus,
 } from "@hb/pos-domain/features/settings/settings-square-setup";
-import { derivePendingWorkBlockers } from "@hb/pos-domain";
+import { derivePendingWorkBlockers, type PendingWorkBlocker } from "@hb/pos-domain";
 import type {
   PosSettingsSyncResult,
   PosSettingsView,
@@ -127,6 +131,143 @@ test("支付方式保存进行中冻结编辑与重复提交", async () => {
   await save;
   assert.equal(presenter.getState().paymentMethods.useManualCard, true);
   presenter.destroy();
+});
+
+/** 模拟网关：开关、领令牌和通知都按真实顺序发生。 */
+function squareDirectPort(
+  refreshOutcome: "refreshed" | "disabled" | "failed" = "refreshed",
+) {
+  const events: string[] = [];
+  const listeners = new Set<() => void>();
+  let view: SquareDirectView = {
+    supported: true,
+    enabled: false,
+    serverState: "unknown",
+    serverCheckedAtIso: null,
+    credentialValidUntilIso: null,
+    pendingCount: 0,
+    pendingClaimCount: 0,
+  };
+  const port: SettingsSquareDirectPort = {
+    load: async () => view,
+    subscribe: (listener) => {
+      listeners.add(listener);
+      return () => { listeners.delete(listener); };
+    },
+    setEnabled: async (enabled) => {
+      events.push(`set:${String(enabled)}`);
+      view = { ...view, enabled, credentialValidUntilIso: null };
+    },
+    refresh: async () => {
+      events.push("refresh");
+      view = {
+        ...view,
+        serverState: refreshOutcome === "refreshed" ? "enabled" : refreshOutcome === "disabled" ? "disabled" : view.serverState,
+        credentialValidUntilIso: refreshOutcome === "refreshed" ? "2026-12-08T10:00:00.000Z" : null,
+      };
+      return { outcome: refreshOutcome, code: null };
+    },
+  };
+  return {
+    port,
+    events,
+    listeners,
+    publish: (patch: Partial<SquareDirectView>) => {
+      view = { ...view, ...patch };
+      for (const listener of [...listeners]) listener();
+    },
+  };
+}
+
+test("Square 直连：打开后接着领令牌，关闭不领；状态跟着读到的视图走", async () => {
+  const port = new FakeSettingsPort();
+  const direct = squareDirectPort();
+  Object.assign(port, { squareDirect: direct.port });
+  const presenter = new SettingsPresenter({ permissions: allPermissions, port });
+  assert.equal(presenter.getState().squareDirect, null);
+  await presenter.load();
+  assert.equal(presenter.getState().squareDirect?.enabled, false);
+
+  await presenter.setSquareDirectEnabled(true);
+  assert.deepEqual(direct.events, ["set:true", "refresh"]);
+  assert.equal(presenter.getState().squareDirect?.enabled, true);
+  assert.equal(presenter.getState().squareDirect?.serverState, "enabled");
+  assert.equal(presenter.getState().statusCode, "square-direct-on");
+
+  await presenter.setSquareDirectEnabled(false);
+  assert.deepEqual(direct.events, ["set:true", "refresh", "set:false"]);
+  assert.equal(presenter.getState().squareDirect?.enabled, false);
+  assert.equal(presenter.getState().statusCode, "square-direct-off");
+  presenter.destroy();
+});
+
+test("Square 直连：总部没开、领取失败各有提示，本机开关保持打开；「重新检查」只领令牌", async () => {
+  for (const [outcome, expected] of [
+    ["disabled", "square-direct-hq-disabled"],
+    ["failed", "square-direct-refresh-failed"],
+  ] as const) {
+    const port = new FakeSettingsPort();
+    const direct = squareDirectPort(outcome);
+    Object.assign(port, { squareDirect: direct.port });
+    const presenter = new SettingsPresenter({ permissions: allPermissions, port });
+    await presenter.load();
+    await presenter.setSquareDirectEnabled(true);
+    assert.equal(presenter.getState().statusCode, expected);
+    assert.equal(presenter.getState().squareDirect?.enabled, true);
+    await presenter.refreshSquareDirect();
+    assert.deepEqual(direct.events, ["set:true", "refresh", "refresh"]);
+    assert.equal(presenter.getState().statusCode, expected);
+    presenter.destroy();
+  }
+});
+
+test("Square 直连：保存被拒时不领令牌，开关显示实际值；没有权限不调用", async () => {
+  const port = new FakeSettingsPort();
+  const direct = squareDirectPort();
+  Object.assign(port, {
+    squareDirect: {
+      ...direct.port,
+      setEnabled: async () => { throw new Error("PAYMENT_METHOD_SETTINGS_BLOCKED"); },
+    },
+  });
+  const presenter = new SettingsPresenter({ permissions: allPermissions, port });
+  await presenter.load();
+  await presenter.setSquareDirectEnabled(true);
+  assert.equal(presenter.getState().statusCode, "payment-method-settings-blocked");
+  assert.equal(presenter.getState().squareDirect?.enabled, false);
+  assert.deepEqual(direct.events, []);
+  presenter.destroy();
+
+  Object.assign(port, { squareDirect: direct.port });
+  const restricted = new SettingsPresenter({ permissions: [SETTINGS_VIEW_PERMISSION], port });
+  await restricted.load();
+  await restricted.setSquareDirectEnabled(true);
+  await restricted.refreshSquareDirect();
+  assert.equal(restricted.getState().statusCode, "permission-required");
+  assert.deepEqual(direct.events, []);
+  restricted.destroy();
+});
+
+test("Square 直连：登记完成后笔数自动更新；读取失败不影响设置页；离开后取消订阅", async () => {
+  const port = new FakeSettingsPort();
+  const direct = squareDirectPort();
+  Object.assign(port, { squareDirect: direct.port });
+  const presenter = new SettingsPresenter({ permissions: allPermissions, port });
+  await presenter.load();
+  direct.publish({ pendingCount: 2 });
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  assert.equal(presenter.getState().squareDirect?.pendingCount, 2);
+  presenter.destroy();
+  assert.equal(direct.listeners.size, 0);
+
+  Object.assign(port, {
+    squareDirect: { ...direct.port, load: async () => { throw new Error("secure store locked"); } },
+  });
+  const unreadable = new SettingsPresenter({ permissions: allPermissions, port });
+  await unreadable.load();
+  assert.equal(unreadable.getState().kind, "ready");
+  assert.equal(unreadable.getState().squareDirect, null);
+  unreadable.destroy();
 });
 
 test("支付方式保存运行时门禁错误映射为可操作提示，保留已保存值", async () => {
@@ -1372,7 +1513,50 @@ for (const [nativeCode, expectedStatus] of [
   });
 }
 
-test("连接打印机成功后保存当前 draft 与 UUID", async () => {
+test("已插好的 USB 打印机排在蓝牙设备前面，preferred 仍最优先", async () => {
+  const port = new FakeSettingsPort();
+  port.printerDevices = [
+    { id: "ble-a", name: "Alpha", transport: "bluetooth-le", preferred: false },
+    { id: "usb:0FE6-811E", name: "Printer POS-80", transport: "usb", preferred: false },
+    { id: "ble-n160", name: "printer001", transport: "bluetooth-le", preferred: true },
+  ];
+  const presenter = createPresenter(port);
+  await presenter.load();
+
+  await presenter.scanPrinters();
+
+  assert.deepEqual(
+    presenter.getState().printerDevices.map((device) => device.id),
+    ["ble-n160", "usb:0FE6-811E", "ble-a"],
+  );
+  assert.equal(presenter.getState().printerDevices[1]?.transport, "usb");
+});
+
+for (const [nativeCode, expectedStatus] of [
+  ["PRINTER_USB_NOT_FOUND", "printer-usb-not-found"],
+  ["PRINTER_USB_DETACHED", "printer-usb-not-found"],
+  ["PRINTER_USB_PERMISSION_DENIED", "printer-usb-permission-denied"],
+  ["PRINTER_USB_PERMISSION_TIMEOUT", "printer-usb-permission-denied"],
+  ["PRINTER_SPP_PAIRING_REQUIRED", "printer-pairing-required"],
+  ["PRINTER_CONNECT_TIMEOUT", "printer-connect-failed"],
+] as const) {
+  test(`连接打印机失败 ${nativeCode} 显示 ${expectedStatus} 且不保存设置`, async () => {
+    const port = new FakeSettingsPort();
+    port.printerConnectError = Object.assign(new Error(nativeCode), {
+      code: nativeCode,
+    });
+    const presenter = createPresenter(port);
+    await presenter.load();
+
+    await presenter.connectPrinter("usb:0FE6-811E");
+
+    assert.equal(presenter.getState().statusCode, expectedStatus);
+    assert.deepEqual(port.savedPrinters, []);
+    assert.equal(presenter.getState().printer.peripheralId, null);
+  });
+}
+
+test("连接打印机成功后保存当前 draft 与 UUID，并默认打开钱箱", async () => {
   const port = new FakeSettingsPort();
   const presenter = createPresenter(port);
   await presenter.load();
@@ -1386,6 +1570,7 @@ test("连接打印机成功后保存当前 draft 与 UUID", async () => {
   assert.deepEqual(port.savedPrinters, [
     {
       ...DEFAULT_RECEIPT_PRINTER_SETTINGS,
+      drawerEnabled: true,
       peripheralId: "printer-2",
       paper: "58mm",
       locale: "zh-CN",
@@ -1393,8 +1578,29 @@ test("连接打印机成功后保存当前 draft 与 UUID", async () => {
     },
   ]);
   assert.equal(presenter.getState().printer.peripheralId, "printer-2");
+  assert.equal(presenter.getState().printer.drawerEnabled, true);
+  // 只默认打开钱箱；自动打印仍保持店员自己的选择。
+  assert.equal(presenter.getState().printer.printEnabled, false);
   assert.equal(presenter.getState().hardware.printerStatus, "connected");
   assert.equal(presenter.getState().statusCode, "printer-connected");
+});
+
+test("连接打印机后默认打开的钱箱可以手动关掉保存，下次手动连接才再次打开", async () => {
+  const port = new FakeSettingsPort();
+  const presenter = createPresenter(port);
+  await presenter.load();
+
+  await presenter.connectPrinter("printer-2");
+  presenter.setDrawerEnabled(false);
+  await presenter.savePrinterSettings();
+
+  assert.equal(port.savedPrinters.at(-1)?.drawerEnabled, false);
+  assert.equal(presenter.getState().printer.drawerEnabled, false);
+
+  await presenter.connectPrinter("printer-2");
+
+  assert.equal(port.savedPrinters.at(-1)?.drawerEnabled, true);
+  assert.equal(presenter.getState().printer.drawerEnabled, true);
 });
 
 test("连接失败与已连接但保存失败使用不同状态且保留真实硬件状态", async () => {
@@ -1419,6 +1625,11 @@ test("连接失败与已连接但保存失败使用不同状态且保留真实�
   assert.equal(
     connectFailurePresenter.getState().printer.peripheralId,
     null,
+  );
+  // 没连上就不打开钱箱。
+  assert.equal(
+    connectFailurePresenter.getState().printer.drawerEnabled,
+    false,
   );
   assert.equal(
     connectFailurePresenter.getState().hardware.printerStatus,
@@ -1455,6 +1666,8 @@ test("连接失败与已连接但保存失败使用不同状态且保留真实�
     saveFailurePresenter.getState().printer.peripheralId,
     "printer-save-fails",
   );
+  // 保存失败时开关仍留在 draft 里，点「保存」即可落库。
+  assert.equal(saveFailurePresenter.getState().printer.drawerEnabled, true);
   assert.equal(
     saveFailurePresenter.getState().hardware.printerStatus,
     "connected",
@@ -2547,6 +2760,56 @@ test("换店先只读预检并保存八类脱敏阻断；修改开通码清除�
   );
 });
 
+test("强行换店只能从「被本地数据挡住」进入，确认框带跳过清单，确认后跳过阻断换店", async () => {
+  const port = new FakeSettingsPort();
+  port.pending = safePending({ pendingDurableWriteCount: 1, pendingSaleCount: 2 });
+  const presenter = createPresenter(port);
+  await presenter.load();
+  presenter.setDeviceActivationCode(deviceActivationCode);
+  await presenter.previewDeviceReregistration();
+
+  // 还没检查：不可强行。
+  assert.equal(presenter.requestForcedDeviceReregistration(), false);
+  assert.equal(presenter.getState().confirmation, null);
+
+  await presenter.requestDeviceReregistration();
+  assert.equal(presenter.getState().statusCode, "pending-local-data");
+  const blockers = derivePendingWorkBlockers(port.pending);
+
+  assert.equal(presenter.requestForcedDeviceReregistration(), true);
+  const confirmation = presenter.getState().confirmation;
+  assert.equal(confirmation?.kind, "reregister-device");
+  assert.deepEqual(
+    confirmation?.kind === "reregister-device" ? confirmation.force : null,
+    { blockers },
+  );
+
+  await presenter.confirmDangerousAction();
+  assert.deepEqual(port.forcedReregistrationBlockers, [blockers]);
+  assert.equal(port.reregistrations.length, 1);
+  assert.equal(presenter.getState().confirmation, null);
+  assert.equal(presenter.getState().statusCode, "device-reregister-started");
+});
+
+test("强行换店：检查失败（非本地数据）或无换店权限时不给强行入口", async () => {
+  const port = new FakeSettingsPort();
+  port.failPreflight = true;
+  const presenter = createPresenter(port);
+  await presenter.load();
+  presenter.setDeviceActivationCode(deviceActivationCode);
+  await presenter.previewDeviceReregistration();
+  await presenter.requestDeviceReregistration();
+  assert.equal(
+    (presenter.getState() as unknown as {
+      deviceReregistrationPreflight: { kind: string };
+    }).deviceReregistrationPreflight.kind,
+    "failed",
+  );
+  assert.equal(presenter.requestForcedDeviceReregistration(), false);
+  assert.equal(presenter.getState().confirmation, null);
+  assert.equal(port.dangerousActionCalls, 0);
+});
+
 test("换店提交 side-channel 显示必须重启并保持 busy，销毁后退订", async () => {
   const port = new FakeSettingsPort();
   port.deviceReregistrationHold = new Promise<SettingsDangerousActionResult>(
@@ -2740,6 +3003,39 @@ test("确认期间锁定底层设置与其他确认，取消后才恢复编辑",
     presenter.getState().apiAddressDraft,
     "https://allowed.example.com",
   );
+});
+
+test("目录重置确认后立即关闭弹窗并在后台执行，期间不锁设置页，完成后更新目录状态", async () => {
+  const port = new FakeSettingsPort();
+  let releaseReset!: () => void;
+  port.catalogResetGate = new Promise<void>((resolve) => {
+    releaseReset = resolve;
+  });
+  const presenter = createPresenter(port);
+  await presenter.load();
+
+  assert.equal(presenter.requestCatalogReset(), true);
+  const resetting = presenter.confirmDangerousAction();
+  // 弹窗立即关闭、页面不进入 busy：收银员可以离开设置页回收银扫码，导入在后台继续。
+  assert.equal(presenter.getState().confirmation, null);
+  assert.equal(presenter.getState().busy, false);
+  assert.equal(presenter.selectPane("payments"), true);
+  await Promise.resolve();
+  assert.equal(port.dangerousActionCalls, 1);
+
+  // 重置仍在进行时再次确认不会发起第二次重置（返回的是同一个在途任务，这里不等它）。
+  assert.equal(presenter.requestCatalogReset(), true);
+  void presenter.confirmDangerousAction();
+  await Promise.resolve();
+  assert.equal(port.dangerousActionCalls, 1);
+  assert.equal(presenter.getState().confirmation, null);
+  assert.equal(presenter.getState().statusCode, "safety-check-failed");
+
+  releaseReset();
+  await resetting;
+  assert.equal(port.catalogResetCalls, 1);
+  assert.equal(presenter.getState().statusCode, "catalog-reset");
+  assert.equal(presenter.getState().confirmation, null);
 });
 
 test("destroy 会 abort 等待中的扫码并让端口释放硬件监听", async () => {
@@ -3310,6 +3606,37 @@ test("总部设置：立即同步结果映射为状态；更新 / 已最新 = �
   restricted.destroy();
 });
 
+test("打印机设置保存失败：状态码不变，原始异常写 settings.diagnostic；AbortError 不上报", async () => {
+  const seen: ApplicationLogDraft[] = [];
+  const uninstall = installSwallowedErrorSink((draft) => seen.push(draft));
+  try {
+    const port = new FakeSettingsPort();
+    port.failPrinterSave = true;
+    const presenter = createPresenter(port);
+    await presenter.load();
+
+    await presenter.savePrinterSettings();
+
+    assert.equal(presenter.getState().statusCode, "printer-settings-save-failed");
+    assert.equal(seen.length, 1);
+    assert.equal(seen[0]?.category, "settings.diagnostic");
+    assert.equal(seen[0]?.level, "Warning");
+    assert.equal((seen[0]?.error as Error).message, "printer settings save failed");
+    assert.equal(seen[0]?.properties?.action, "save-printer");
+    assert.equal(seen[0]?.properties?.errorCode, "printer-settings-save-failed");
+
+    // 页面关闭导致的取消属预期：不上报，界面结果照旧。
+    port.savePrinterSettings = async () => {
+      throw Object.assign(new Error("aborted"), { name: "AbortError" });
+    };
+    await presenter.savePrinterSettings();
+    assert.equal(presenter.getState().statusCode, "printer-settings-save-failed");
+    assert.equal(seen.length, 1);
+  } finally {
+    uninstall();
+  }
+});
+
 function createPresenter(port: FakeSettingsPort): SettingsPresenter {
   return new SettingsPresenter({ permissions: allPermissions, port });
 }
@@ -3579,9 +3906,13 @@ class FakeSettingsPort implements SettingsControlPort {
   public loadCalls = 0;
   public safetyCalls = 0;
   public dangerousActionCalls = 0;
+  /** 每次强行换店带过来的跳过清单。 */
+  public forcedReregistrationBlockers: (readonly PendingWorkBlocker[])[] = [];
   public reregistrationPreflightCalls = 0;
   public catalogDownloadCalls = 0;
   public catalogResetCalls = 0;
+  /** 设置后重置会挂起到它 resolve，用于验证后台执行期间的页面状态。 */
+  public catalogResetGate: Promise<void> | null = null;
   public printerTestCalls = 0;
   public cashDrawerTestCalls = 0;
   public clearSavedPrinterCalls = 0;
@@ -3617,6 +3948,7 @@ class FakeSettingsPort implements SettingsControlPort {
     status: "not-published",
   };
   public printerScanError: unknown = null;
+  public printerConnectError: unknown = null;
   public cashDrawerTestResult: SettingsCashDrawerTestResult = {
     status: "completed",
     errorCode: null,
@@ -3748,15 +4080,22 @@ class FakeSettingsPort implements SettingsControlPort {
         reason: "safety-check-failed" as const,
       };
     }
+    // 与生产控制层一致：强行换店跳过本地待处理阻断。
+    const forcedReregistration =
+      action.kind === "reregister-device" && action.force !== undefined;
+    if (forcedReregistration && action.kind === "reregister-device") {
+      this.forcedReregistrationBlockers.push(action.force?.blockers ?? []);
+    }
     if (
-      this.pending.hasActiveCart ||
+      !forcedReregistration &&
+      (this.pending.hasActiveCart ||
       this.pending.hasFulfilmentInFlight ||
       this.pending.hasSyncOrAuditInFlight ||
       this.pending.paymentConfigurationSensitiveOrderCount > 0 ||
       this.pending.pendingDurableWriteCount > 0 ||
       this.pending.pendingReturnCount > 0 ||
       this.pending.pendingSaleCount > 0 ||
-      this.pending.unresolvedPaymentCount > 0
+      this.pending.unresolvedPaymentCount > 0)
     ) {
       return {
         status: "blocked" as const,
@@ -3785,6 +4124,7 @@ class FakeSettingsPort implements SettingsControlPort {
         : { status: "completed" as const, kind: action.kind };
     }
     if (action.kind === "reset-catalog") {
+      if (this.catalogResetGate) await this.catalogResetGate;
       this.catalogResetCalls += 1;
       return {
         status: "completed" as const,
@@ -3870,6 +4210,7 @@ class FakeSettingsPort implements SettingsControlPort {
 
   public async connectPrinter(peripheralId: string): Promise<void> {
     this.connectedPrinterIds.push(peripheralId);
+    if (this.printerConnectError) throw this.printerConnectError;
     if (this.failPrinterConnect) {
       throw new Error("printer connect failed");
     }

@@ -22,6 +22,8 @@ export const P = {
     EditStoreStaff: 'Users.EditStoreStaff',
     ResetStoreStaffPassword: 'Users.ResetStoreStaffPassword',
     ViewStoreStaff: 'Users.ViewStoreStaff',
+    // 移动端「人员详情 > 临时权限」：给店员授予上班期间的临时功能，Web 端没有对应页面。
+    GrantTemporaryAccess: 'Users.GrantTemporaryAccess',
   },
   Roles: {
     View: 'Roles.View',
@@ -52,6 +54,8 @@ export const P = {
   },
   StorePacking: {
     Use: 'StorePacking.Use',
+    // 重新开箱 / 开托：按钮显不显示看 /packing/scope 返回的 canReopen（店长、管理员自动有），这里登记给权限管理用。
+    Reopen: 'StorePacking.Reopen',
   },
   Warehouse: {
     Manage: 'Warehouse.Manage',
@@ -110,6 +114,22 @@ export const P = {
     View: 'PosSettings.View',
     Manage: 'PosSettings.Manage',
   },
+  // 收银屏消息（员工 App「收银屏消息」）：与后端 Permissions.PosMessages 一致。
+  // View 看消息记录与每台设备的回执；Send 才能发送、撤回。Web 端目前只在「手机端菜单预览」里用到。
+  PosMessages: {
+    View: 'PosMessages.View',
+    Send: 'PosMessages.Send',
+  },
+  // 群聊（员工 App 底部「群聊」页签）：与后端 Permissions.Chat 一致。Web 端目前只在「手机端菜单预览」里用到。
+  Chat: {
+    Use: 'Chat.Use',
+  },
+  // 邮件：与后端 Permissions.Mail 一致。Manage 用于网页后台「分店邮箱」，StoreUse / PersonalUse 用于手机端菜单预览。
+  Mail: {
+    StoreUse: 'Mail.StoreUse',
+    PersonalUse: 'Mail.PersonalUse',
+    Manage: 'Mail.Manage',
+  },
   DomesticPurchase: {
     ManageSuppliers: 'DomesticPurchase.ManageSuppliers',
     ManageProducts: 'DomesticPurchase.ManageProducts',
@@ -149,6 +169,16 @@ export const P = {
     Manage: 'DeviceRegistration.Manage',
     ActivationCodesManage: 'DeviceRegistration.ActivationCodes.Manage',
     MobileActivationCodesManage: 'DeviceRegistration.MobileActivationCodes.Manage',
+    DeviceAgentResetLockPassword: 'DeviceRegistration.DeviceAgent.ResetLockPassword',
+    // 查找设备：看位置（地图、坐标、Wi-Fi、公网 IP）与下指令（立即定位、响铃）分成两个权限，都不默认授给任何角色。
+    DeviceAgentViewLocation: 'DeviceRegistration.DeviceAgent.ViewLocation',
+    DeviceAgentFindDevice: 'DeviceRegistration.DeviceAgent.FindDevice',
+    // 远程拍照：下拍照指令与看照片（列表、取图、下载、保全、删除）也分成两个权限，都不默认授给任何角色。
+    DeviceAgentTakePhoto: 'DeviceRegistration.DeviceAgent.TakePhoto',
+    DeviceAgentViewPhoto: 'DeviceRegistration.DeviceAgent.ViewPhoto',
+    // 丢失模式：标记 / 解除 / 看案件，与看解锁 PIN 分成两个权限，都不默认授给任何角色。
+    DeviceAgentLostMode: 'DeviceRegistration.DeviceAgent.LostMode',
+    DeviceAgentViewLostPin: 'DeviceRegistration.DeviceAgent.ViewLostPin',
   },
   EmployeeProfiles: {
     View: 'EmployeeProfiles.View',
@@ -180,7 +210,7 @@ export const P = {
     View: 'PricingStrategy.View',
     Edit: 'PricingStrategy.Edit',
   },
-  // 商品陈列图（「商品与价格」页内页签）：看方案 / 参数 / 型号、维护商品陈列参数、维护货架与挂钩型号并发布方案；
+  // 商品陈列图（「仓库管理」下的独立菜单项）：看方案 / 参数 / 型号、维护商品陈列参数、维护货架与挂钩型号并发布方案；
   // 与后端 Permissions.Planogram.* 一致，后端 PermissionAliases 设 Manage ⊇ Edit ⊇ View（新权限默认不授予任何角色，Admin 靠角色放行）。
   Planogram: {
     View: 'Planogram.View',
@@ -231,6 +261,10 @@ export const P = {
     Remaining: {
       ViewAllStores: 'SeasonalCards.Remaining.ViewAllStores',
     },
+    // 发送、修改、催办和结束填报任务（与后端 Permissions.SeasonalCards.Tasks.Manage 一致）；只看进度用上面的 ViewAllStores。
+    Tasks: {
+      Manage: 'SeasonalCards.Tasks.Manage',
+    },
   },
   // MYOB 对接（后台菜单「MYOB 对接」）：连接公司文件与分店映射，与后端 Permissions.Myob.Connection.Manage 一致（新权限默认不授予，Admin 靠角色放行）。
   Myob: {
@@ -252,16 +286,26 @@ export const P = {
     // 查看抓拍图片（敏感生物识别信息）：与管理摄像机分开授予；页面是否显示「查看图片」以后端返回的 canViewImages 为准。
     ImagesView: 'FaceCapture.Images.View',
   },
-  // 门店人脸比对服务（系统菜单「人脸比对」）：五个顶层权限码，与后端 Permissions.FaceMatch.* 完全一致（Admin 靠角色放行）。
+  // 分店客流统计（菜单「分店客流统计」/pos-admin/store-traffic 与移动端「分店客流」）：只有计数、没有照片，归「报表」分类；
+  // 2026-11-30 从人脸比对拆出，取代已下线的 FaceMatch.Traffic.View，与后端 Permissions.StoreTraffic.View 一致。
+  StoreTraffic: {
+    View: 'StoreTraffic.View',
+  },
+  // 门店人脸比对服务（系统菜单「人脸比对」）：顶层权限码与后端 Permissions.FaceMatch.* 完全一致（Admin 靠角色放行）。
+  // Manage = 员工同意 / 登记照 / 审计；Settings.Manage = 门店档案；Unwelcome.Hits.View = 只读看命中；Unwelcome.Notify = 收命中通知（含看命中）。
   FaceMatch: {
     Manage: 'FaceMatch.Manage',
-    Traffic: {
-      View: 'FaceMatch.Traffic.View',
+    Settings: {
+      Manage: 'FaceMatch.Settings.Manage',
     },
     Unwelcome: {
       Manage: 'FaceMatch.Unwelcome.Manage',
       Approve: 'FaceMatch.Unwelcome.Approve',
       Review: 'FaceMatch.Unwelcome.Review',
+      Hits: {
+        View: 'FaceMatch.Unwelcome.Hits.View',
+      },
+      Notify: 'FaceMatch.Unwelcome.Notify',
     },
   },
   Dashboard: {

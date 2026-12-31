@@ -1,13 +1,15 @@
 import { ReloadOutlined } from '@ant-design/icons'
-import { Alert, Button, Empty, Spin, Tabs, Tag } from 'antd'
+import { Alert, Badge, Button, Empty, Space, Spin, Tabs, Tag } from 'antd'
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import PageContainer from '../../../components/PageContainer'
 import { registerPageMessages } from '../../../i18n/registerPageMessages'
-import { getFaceMatchConfig } from '../../../services/faceMatchService'
+import { getFaceHitSummary, getFaceMatchConfig } from '../../../services/faceMatchService'
 import { getActiveStores, type StoreOption } from '../../../services/storeService'
+import type { FaceHitSummary } from '../../../types/faceMatch'
 import AuditTab from './AuditTab'
+import HitsView from './HitsView'
 import { describeFaceMatchError, getDisabledReasonKey, getVisibleTabs, isWriteBlocked, type FaceMatchTabKey } from './logic'
 import en from './messages.en.json'
 import zh from './messages.zh.json'
@@ -17,18 +19,20 @@ import ReviewTasksTab from './ReviewTasksTab'
 import type { FaceMatchTabContext } from './shared'
 import StaffTab from './StaffTab'
 import StatsTab from './StatsTab'
-import TrafficTab from './TrafficTab'
 import UnwelcomeEntriesTab from './UnwelcomeEntriesTab'
 import { useRemote } from './useRemote'
 
 // 页面文案随本页代码块懒注册，不进首屏 i18n 包（首屏体积预算很紧）；全局语言包只有菜单标题一个键。
 registerPageMessages({ zh, en })
 
+// 未读命中汇总（不带门店 / 时间条件 = 当前登录人在自己门店范围内的全部未读命中通知，口径同 App 红色数字）。
+const loadUnreadSummary = (signal: AbortSignal) => getFaceHitSummary({}, signal)
+
 // 文案键写成字面量映射而不是模板拼接：契约测试按字面量扫描键。
 const TAB_LABEL_KEYS: Record<FaceMatchTabKey, string> = {
+  hits: 'faceMatch.tabs.hits',
   profiles: 'faceMatch.tabs.profiles',
   staff: 'faceMatch.tabs.staff',
-  traffic: 'faceMatch.tabs.traffic',
   unwelcome: 'faceMatch.tabs.unwelcome',
   review: 'faceMatch.tabs.review',
   results: 'faceMatch.tabs.results',
@@ -66,6 +70,13 @@ export default function FaceMatchPage() {
   const [selectedTab, setSelectedTab] = useState<FaceMatchTabKey | null>(null)
   const activeTab = selectedTab && tabKeys.includes(selectedTab) ? selectedTab : tabKeys[0]
   const hasReviewTab = tabKeys.includes('review')
+  // 「命中」页签上的红色数字 = 本人未读命中通知数；没有命中页签时不请求。
+  const hasHitsTab = tabKeys.includes('hits')
+  const unreadSummary = useRemote<FaceHitSummary>(hasHitsTab ? loadUnreadSummary : null)
+  const unreadCount = unreadSummary.data?.unread ?? 0
+  const reloadUnread = unreadSummary.reload
+  // 名单目标图（参考照片）走命中流的参考照片接口，只认 referenceView（Hits.View / Review / Notify 任一，只有看图权限不行）。
+  const canViewTarget = config?.permissions.referenceView === true
   const context = useMemo<FaceMatchTabContext | null>(
     () =>
       config
@@ -75,20 +86,21 @@ export default function FaceMatchPage() {
             storeOptionsFailed,
             writeBlocked: isWriteBlocked(config),
             goToReview: hasReviewTab ? () => setSelectedTab('review') : undefined,
-            canViewTarget: hasReviewTab,
+            canViewTarget,
+            onHitsUnreadChanged: hasHitsTab ? reloadUnread : undefined,
           }
         : null,
-    [config, storeOptions, storeOptionsFailed, hasReviewTab],
+    [config, storeOptions, storeOptionsFailed, hasReviewTab, canViewTarget, hasHitsTab, reloadUnread],
   )
 
   const renderTab = (key: FaceMatchTabKey, tabContext: FaceMatchTabContext): ReactNode => {
     switch (key) {
+      case 'hits':
+        return <HitsView context={tabContext} onUnreadChanged={tabContext.onHitsUnreadChanged} />
       case 'profiles':
         return <ProfilesTab context={tabContext} />
       case 'staff':
         return <StaffTab context={tabContext} />
-      case 'traffic':
-        return <TrafficTab context={tabContext} />
       case 'unwelcome':
         return <UnwelcomeEntriesTab context={tabContext} />
       case 'review':
@@ -148,7 +160,12 @@ export default function FaceMatchPage() {
               items={tabKeys.map((key) => ({
                 key,
                 label:
-                  key === 'results' ? (
+                  key === 'hits' ? (
+                    <Space size={6}>
+                      <span>{t(TAB_LABEL_KEYS[key])}</span>
+                      {unreadCount > 0 ? <Badge count={unreadCount} size="small" overflowCount={99} title={t('faceMatch.tabs.hitsUnreadTitle', { count: unreadCount })} /> : null}
+                    </Space>
+                  ) : key === 'results' ? (
                     <span>
                       {t(TAB_LABEL_KEYS[key])} <Tag color="red" style={{ marginInlineEnd: 0 }}>{t('faceMatch.tabs.newBadge')}</Tag>
                     </span>

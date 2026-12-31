@@ -1,6 +1,7 @@
 import type { ApiResponse } from '../types/api'
 import type {
   AdvertisementDetailDto,
+  AdvertisementDeviceOptionDto,
   AdvertisementGridResult,
   AdvertisementListDto,
   AdvertisementMediaType,
@@ -84,12 +85,14 @@ export function normalizeAdvertisementMediaSize(
     : { mediaWidth: null, mediaHeight: null }
 }
 
-/** 列表 / 详情返回统一做版式与尺寸兜底，页面层只处理三种合法版式。 */
+/** 列表 / 详情返回统一做版式、尺寸与投放设备兜底，页面层只处理三种合法版式。 */
 function normalizeAdvertisementDto<T extends AdvertisementListDto>(item: T): T {
   return {
     ...item,
     orientation: normalizeAdvertisementOrientation(item.orientation),
     ...normalizeAdvertisementMediaSize(item.mediaWidth, item.mediaHeight),
+    targetDeviceSystems: item.targetDeviceSystems ?? [],
+    targetDeviceCodes: item.targetDeviceCodes ?? [],
   }
 }
 
@@ -108,6 +111,8 @@ export function buildAdvertisementUpsertPayload(
     fileSize: input.fileSize == null ? undefined : Number(input.fileSize),
     orientation: normalizeAdvertisementOrientation(input.orientation),
     ...normalizeAdvertisementMediaSize(input.mediaWidth, input.mediaHeight),
+    targetDeviceSystems: input.targetDeviceSystems ?? [],
+    targetDeviceCodes: input.targetDeviceCodes ?? [],
     effectiveStart: toIsoString(input.effectiveStart),
     effectiveEnd: toIsoString(input.effectiveEnd),
     isEnabled: input.isEnabled ?? true,
@@ -141,6 +146,12 @@ export async function getAdvertisementStoreOptions(): Promise<BrandedStoreOption
         brandName: store.brandName?.trim() || undefined,
       })),
   )
+}
+
+/** 「指定单台」的设备选项：同样走广告自己的接口，只有广告权限的角色也能选。 */
+export async function getAdvertisementDeviceOptions(): Promise<AdvertisementDeviceOptionDto[]> {
+  const response = await request.get<ApiResponse<AdvertisementDeviceOptionDto[]>>(`${API_BASE}/device-options`)
+  return unwrapApiData(response)
 }
 
 export async function getAdvertisementById(id: string): Promise<AdvertisementDetailDto> {

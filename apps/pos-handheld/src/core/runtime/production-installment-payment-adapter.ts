@@ -247,12 +247,21 @@ export type InstallmentPaymentAdapterErrorCode =
   | "INSTALLMENT_VOUCHER_MATERIAL_INVALID";
 
 export class InstallmentPaymentAdapterError extends Error {
+  /**
+   * 中文注释：为 true 表示该失败发生在任何 provider 调用与 attempt 计划落库之前，
+   * 没有任何金融动作发生过。运行时据此才可以安全地释放中央占用并结案为 Declined；
+   * 缺省 false（无法证明没碰过 provider 时一律保持 Unknown）。
+   */
+  public readonly providerUntouched: boolean;
+
   public constructor(
     public readonly code: InstallmentPaymentAdapterErrorCode,
     message: string,
+    options: Readonly<{ providerUntouched?: boolean }> = {},
   ) {
     super(message);
     this.name = "InstallmentPaymentAdapterError";
+    this.providerUntouched = options.providerUntouched === true;
   }
 }
 
@@ -637,7 +646,7 @@ export class ProductionInstallmentPaymentAdapter
 
     const candidate =
       action.action.kind === "cancel-refund"
-        ? await this.createRefundPlan(action)
+        ? await this.createRefundPlanBeforeAnyProviderContact(action)
         : await this.createPurchasePlan(action);
     let persisted: InstallmentProviderAttemptPlan;
     try {
@@ -716,6 +725,27 @@ export class ProductionInstallmentPaymentAdapter
       attempts: Object.freeze([record]),
       cashSettlements: Object.freeze([]),
     });
+  }
+
+  /**
+   * 建退款计划（取原付款凭据并校验）发生在计划落库、任何 provider 调用之前：
+   * 这里「确定性的校验失败」（凭据不完整 / 不同 scope / 金额不闭合等）没有任何金融动作，
+   * 打上 providerUntouched，让运行时可以干净地释放中央占用。
+   * 网络中断等暂时性失败不打标：原样抛出，仍走可恢复的 Unknown 路径等待重试。
+   */
+  private async createRefundPlanBeforeAnyProviderContact(
+    action: PersistedInstallmentAction,
+  ): Promise<InstallmentProviderAttemptPlan> {
+    try {
+      return await this.createRefundPlan(action);
+    } catch (error) {
+      if (error instanceof InstallmentPaymentAdapterError) {
+        throw new InstallmentPaymentAdapterError(error.code, error.message, {
+          providerUntouched: true,
+        });
+      }
+      throw error;
+    }
   }
 
   private async createRefundPlan(
@@ -834,8 +864,11 @@ export class ProductionInstallmentPaymentAdapter
   }>): InstallmentProviderAttemptRecord {
     const attemptId = generatedId(this.options.createId(), "provider attempt id");
     const nowIso = canonicalIso(this.options.nowIso(), "provider attempt time");
+    // 中文注释：Linkly 的 ACK 和 Square 的创建、查询、取消都只认建记录时冻结的环境，不看当前设置。
+    // 分期不经过 PaymentAttemptService，没有别处替它冻结；漏写时 Square 适配器不会发出请求，
+    // 直接判「结果未知」，恢复也一样，收银台会一直被这笔挡住。
     const providerEnvironment =
-      input.provider === "linkly-cloud"
+      input.provider === "linkly-cloud" || input.provider === "square"
         ? requiredProviderEnvironment(this.requireProvider(input.provider))
         : null;
     return Object.freeze({
@@ -993,9 +1026,16 @@ export class ProductionInstallmentPaymentAdapter
         continue;
       }
       if (execution.kind === "declined") {
-        return Object.freeze({
-          kind: providerRefundApproved ? "unknown" : "declined",
-        });
+        // 中文注释：此前（含历次恢复留下的）没有任何一笔 provider 退款被批准，现金退款也要等
+        // 全部 provider 成功后才批准——这正是运行时要求的「全部退款均被拒绝」证明，
+        // 必须显式带上 allRefundsDeclined，否则运行时无法证明而永久 Unknown。
+        // 一旦有任何一笔已批准，被拒只能说明部分退款，保持 Unknown 交主管核实。
+        return providerRefundApproved
+          ? Object.freeze({ kind: "unknown" as const })
+          : Object.freeze({
+              kind: "declined" as const,
+              allRefundsDeclined: true,
+            });
       }
       return Object.freeze({ kind: "unknown" });
     }
@@ -1106,7 +1146,8 @@ export class ProductionInstallmentPaymentAdapter
     }
 
     let execute: (attempt: PaymentAttempt) => Promise<PaymentProviderResult>;
-    if (record.attempt.state === "Created") {
+    const firstSubmission = record.attempt.state === "Created";
+    if (firstSubmission) {
       record = await this.transitionAttempt(record, "Submitted");
       execute =
         record.attempt.operation === "refund"
@@ -1125,7 +1166,22 @@ export class ProductionInstallmentPaymentAdapter
       );
     }
 
-    return this.callProvider(action, record, execute);
+    const execution = await this.callProvider(action, record, execute);
+    const settlePending = (provider as SettlingPurchasePort).settlePending;
+    if (
+      !firstSubmission ||
+      execution.record.attempt.operation !== "purchase" ||
+      execution.record.attempt.state !== "Pending" ||
+      typeof settlePending !== "function"
+    ) {
+      return execution;
+    }
+    // 中文注释：分期页提交后不会轮询等待中的付款，Square 又总是先回 PENDING。不在这里等的话，顾客还在刷卡，
+    // 这笔就已经进入「需要恢复」。必须先落 Pending 和 checkoutId 再等：等待期间 App 被杀，
+    // 重启后还能按 checkoutId 查询或取消。只有首次提交才等，收银员点「恢复」仍是查一次就返回。
+    return this.callProvider(action, execution.record, (attempt) =>
+      settlePending.call(provider, attempt),
+    );
   }
 
   /**
@@ -2053,6 +2109,12 @@ function cardTransaction(
   });
 }
 
+/** 通道可选提供的「等到有结果再返回」入口；没有的通道照常 submit 后由人工恢复。 */
+type SettlingPurchasePort = OnlinePaymentPort & {
+  /** 已经创建、正在等顾客刷卡的付款：有结果或等满时限再返回，期间只查询（目前只有 Square）。 */
+  settlePending?: (attempt: PaymentAttempt) => Promise<PaymentProviderResult>;
+};
+
 function cardReference(evidence: CardSyncEvidenceV1): string | null {
   return evidence.operation === "refund"
     ? evidence.txnRef
@@ -2165,14 +2227,19 @@ function requiredText(value: string | null | undefined, label: string): string {
   return value;
 }
 
+/** Square 适配器的字段叫 providerEnvironment，Linkly 的叫 environment；取法与 PaymentAttemptService 一致。 */
 function requiredProviderEnvironment(provider: OnlinePaymentPort): string {
-  const value = (provider as Readonly<{ environment?: unknown }>).environment;
+  const candidate = provider as Readonly<{
+    providerEnvironment?: unknown;
+    environment?: unknown;
+  }>;
+  const value = candidate.providerEnvironment ?? candidate.environment;
   if (typeof value !== "string") {
-    throw adapterError("INSTALLMENT_PROVIDER_UNAVAILABLE", "Linkly installment provider environment is unavailable.");
+    throw adapterError("INSTALLMENT_PROVIDER_UNAVAILABLE", "Installment card provider environment is unavailable.");
   }
   const environment = value.trim();
   if (!environment || environment.length > 64 || /[\u0000-\u001f\u007f]/u.test(environment)) {
-    throw adapterError("INSTALLMENT_PROVIDER_UNAVAILABLE", "Linkly installment provider environment is invalid.");
+    throw adapterError("INSTALLMENT_PROVIDER_UNAVAILABLE", "Installment card provider environment is invalid.");
   }
   return environment;
 }

@@ -4,17 +4,24 @@ using BlazorApp.Api.Interfaces;
 using BlazorApp.Shared.DTOs;
 using BlazorApp.Shared.Models;
 using BlazorApp.Shared.Models.HBweb;
+using BlazorApp.Shared.Models.POSM;
 using SqlSugar;
 
 namespace BlazorApp.Api.Services;
 
-public sealed class PosIpadOtaPolicyService(
+public sealed partial class PosIpadOtaPolicyService(
     ISqlSugarClient db,
-    ILogger<PosIpadOtaPolicyService> logger
+    ILogger<PosIpadOtaPolicyService> logger,
+    // 设备注册信息在 POSM 库；未注入时设备覆盖层自动关闭，行为与改造前一致（单测与旧调用方不受影响）。
+    ISqlSugarClient? posmDb = null
 ) : IPosIpadOtaPolicyService
 {
     private const string ProductionEnvironment = "production";
     private const string ReleaseChannelPrefix = "pos-ipad-release-";
+
+    // 安卓平板发布的 channel 统一带这个前缀（仍满足 POS API 的 pos-ipad-release- 校验），
+    // 一眼能分出平台，也防止把 iOS 发布登记成安卓或反过来。
+    private const string AndroidReleaseChannelPrefix = "pos-ipad-release-android-";
     private static readonly Regex ChannelPattern = new(
         "^pos-ipad-release-[a-z0-9](?:[a-z0-9._-]*[a-z0-9])?$",
         RegexOptions.Compiled
@@ -28,10 +35,24 @@ public sealed class PosIpadOtaPolicyService(
         RegexOptions.Compiled | RegexOptions.IgnoreCase
     );
 
-    public async Task<ApiResponse<List<PosIpadOtaReleaseDto>>> GetReleasesAsync()
+    public async Task<ApiResponse<List<PosIpadOtaReleaseDto>>> GetReleasesAsync(
+        string? platform = null
+    )
     {
+        if (!PosIpadOtaPlatforms.TryNormalize(platform, out var normalizedPlatform))
+        {
+            return ApiResponse<List<PosIpadOtaReleaseDto>>.Error(
+                PlatformInvalidMessage,
+                PlatformInvalidCode
+            );
+        }
+
         var releases = await db.Queryable<PosIpadOtaRelease>()
-            .Where(item => item.Environment == ProductionEnvironment && !item.IsDeleted)
+            .Where(item =>
+                item.Environment == ProductionEnvironment
+                && item.Platform == normalizedPlatform
+                && !item.IsDeleted
+            )
             .OrderByDescending(item => item.PublishedAtUtc)
             .Take(200)
             .ToListAsync();
@@ -78,19 +99,53 @@ public sealed class PosIpadOtaPolicyService(
         string currentUser
     )
     {
+        if (!PosIpadOtaPlatforms.TryNormalize(request.Platform, out var platform))
+        {
+            return ReleaseError(PlatformInvalidCode, PlatformInvalidMessage);
+        }
+
+        // 一条发布只属于一个平台：本平台的 update ID 必填，另一平台的必须为空。
+        var android = platform == PosIpadOtaPlatforms.Android;
         var updateGroupId = NormalizeGuid(request.UpdateGroupId);
-        var iosUpdateId = NormalizeGuid(request.IosUpdateId);
-        if (updateGroupId is null || iosUpdateId is null)
+        var platformUpdateId = NormalizeGuid(
+            android ? request.AndroidUpdateId : request.IosUpdateId
+        );
+        if (updateGroupId is null || platformUpdateId is null)
         {
             return ReleaseError(
                 "OTA_RELEASE_ID_INVALID",
-                "Update group ID 和 iOS update ID 必须是 UUID"
+                android
+                    ? "Update group ID 和 Android update ID 必须是 UUID"
+                    : "Update group ID 和 iOS update ID 必须是 UUID"
+            );
+        }
+
+        if (NormalizeOptional(android ? request.IosUpdateId : request.AndroidUpdateId) is not null)
+        {
+            return ReleaseError(
+                "OTA_RELEASE_PLATFORM_ID_UNEXPECTED",
+                android
+                    ? "安卓发布不能带 iOS update ID"
+                    : "iOS 发布不能带 Android update ID"
             );
         }
 
         if (!TryNormalizeReleaseChannel(request.Channel, out var channel))
         {
             return ReleaseError("OTA_CHANNEL_INVALID", "OTA channel 无效");
+        }
+
+        if (
+            channel.StartsWith(AndroidReleaseChannelPrefix, StringComparison.Ordinal)
+            != android
+        )
+        {
+            return ReleaseError(
+                "OTA_CHANNEL_PLATFORM_MISMATCH",
+                android
+                    ? $"安卓发布的 channel 必须以 {AndroidReleaseChannelPrefix} 开头"
+                    : $"iOS 发布的 channel 不能以 {AndroidReleaseChannelPrefix} 开头"
+            );
         }
 
         var runtimeVersion = NormalizeOptional(request.RuntimeVersion);
@@ -126,6 +181,7 @@ public sealed class PosIpadOtaPolicyService(
                 .FirstAsync(item =>
                     item.Id == request.RollbackOfReleaseId.Value
                     && item.Environment == ProductionEnvironment
+                    && item.Platform == platform
                     && !item.IsDeleted
                 );
             if (rollbackOf is null)
@@ -149,8 +205,10 @@ public sealed class PosIpadOtaPolicyService(
             ? NormalizeUtc(request.PublishedAtUtc!.Value)
             : DateTime.UtcNow;
         var facts = new NormalizedOtaReleaseFacts(
+            platform,
             updateGroupId,
-            iosUpdateId,
+            android ? null : platformUpdateId,
+            android ? platformUpdateId : null,
             channel,
             runtimeVersion!,
             gitCommit,
@@ -162,7 +220,7 @@ public sealed class PosIpadOtaPolicyService(
         );
         var existing = await FindReleaseConflictsAsync(
             updateGroupId,
-            iosUpdateId,
+            platformUpdateId,
             channel
         );
         if (existing.Count > 0)
@@ -180,7 +238,7 @@ public sealed class PosIpadOtaPolicyService(
 
             return ReleaseError(
                 "OTA_RELEASE_CONFLICT",
-                "Update group 或 iOS update ID 已登记不同的不可变发布事实"
+                "Update group、update ID 或 channel 已登记不同的不可变发布事实"
             );
         }
 
@@ -189,8 +247,10 @@ public sealed class PosIpadOtaPolicyService(
         {
             Id = Guid.NewGuid(),
             Environment = ProductionEnvironment,
+            Platform = facts.Platform,
             UpdateGroupId = facts.UpdateGroupId,
             IosUpdateId = facts.IosUpdateId,
+            AndroidUpdateId = facts.AndroidUpdateId,
             Channel = facts.Channel,
             RuntimeVersion = facts.RuntimeVersion,
             GitCommitHash = facts.GitCommitHash,
@@ -210,10 +270,10 @@ public sealed class PosIpadOtaPolicyService(
         }
         catch (Exception ex) when (AppUpdatePolicyMutationLock.IsUniqueConflict(ex))
         {
-            logger.LogInformation(ex, "iPad OTA 发布事实并发重复登记，转为读取既有记录");
+            logger.LogInformation(ex, "OTA 发布事实并发重复登记，转为读取既有记录");
             existing = await FindReleaseConflictsAsync(
                 updateGroupId,
-                iosUpdateId,
+                platformUpdateId,
                 channel
             );
             if (
@@ -229,39 +289,56 @@ public sealed class PosIpadOtaPolicyService(
 
             return ReleaseError(
                 "OTA_RELEASE_CONFLICT",
-                "Update group 或 iOS update ID 已登记不同的不可变发布事实"
+                "Update group、update ID 或 channel 已登记不同的不可变发布事实"
             );
         }
 
         return ApiResponse<PosIpadOtaReleaseDto>.OK(
             MapRelease(entity),
-            "iPad OTA 发布事实登记成功"
+            android ? "安卓平板 OTA 发布事实登记成功" : "iPad OTA 发布事实登记成功"
         );
     }
 
-    public async Task<ApiResponse<PosIpadOtaRolloutDto>> GetRolloutAsync()
+    public async Task<ApiResponse<PosIpadOtaRolloutDto>> GetRolloutAsync(string? platform = null)
     {
+        if (!PosIpadOtaPlatforms.TryNormalize(platform, out var normalizedPlatform))
+        {
+            return RolloutError(PlatformInvalidCode, PlatformInvalidMessage);
+        }
+
         var rollout = await db.Queryable<PosIpadOtaRollout>()
-            .Where(item => item.Environment == ProductionEnvironment && !item.IsDeleted)
+            .Where(item =>
+                item.Environment == ProductionEnvironment
+                && item.Platform == normalizedPlatform
+                && !item.IsDeleted
+            )
             .OrderByDescending(item => item.PolicyVersion)
             .FirstAsync();
         return ApiResponse<PosIpadOtaRolloutDto>.OK(
             rollout is null
-                ? EmptyRollout()
+                ? EmptyRollout(normalizedPlatform)
                 : await MapRolloutAsync(rollout)
         );
     }
 
     public async Task<ApiResponse<PosIpadOtaRolloutDto>> SetRolloutAsync(
         PosIpadOtaRolloutRequest request,
-        string currentUser
+        string currentUser,
+        string? platform = null
     )
     {
+        if (!PosIpadOtaPlatforms.TryNormalize(platform, out var normalizedPlatform))
+        {
+            return RolloutError(PlatformInvalidCode, PlatformInvalidMessage);
+        }
+
         if (!request.ExpectedPolicyVersion.HasValue)
         {
             var current = await db.Queryable<PosIpadOtaRollout>()
                 .Where(item =>
-                    item.Environment == ProductionEnvironment && !item.IsDeleted
+                    item.Environment == ProductionEnvironment
+                    && item.Platform == normalizedPlatform
+                    && !item.IsDeleted
                 )
                 .OrderByDescending(item => item.PolicyVersion)
                 .FirstAsync();
@@ -276,7 +353,8 @@ public sealed class PosIpadOtaPolicyService(
         {
             return await DisableRolloutAsync(
                 currentUser,
-                request.ExpectedPolicyVersion.Value
+                request.ExpectedPolicyVersion.Value,
+                normalizedPlatform
             );
         }
 
@@ -320,6 +398,16 @@ public sealed class PosIpadOtaPolicyService(
                 return;
             }
 
+            // 基线只能指向本平台的发布：iPad 基线指到安卓包（或反过来）会让设备下载到别的平台的更新。
+            if (release.Platform != normalizedPlatform)
+            {
+                validationError = RolloutError(
+                    ReleasePlatformMismatchCode,
+                    ReleasePlatformMismatchMessage
+                );
+                return;
+            }
+
             var targetValidation = await ValidateTargetsAsync(
                 request.TargetScope,
                 request.TargetStoreGuids
@@ -333,9 +421,11 @@ public sealed class PosIpadOtaPolicyService(
                 return;
             }
 
-            var rows = await db.Queryable<PosIpadOtaRollout>()
+            // 乐观并发只比对本平台的版本；新版本号仍取全环境最大值 + 1（PolicyVersion 在环境内唯一）。
+            var allRows = await db.Queryable<PosIpadOtaRollout>()
                 .Where(item => item.Environment == ProductionEnvironment && !item.IsDeleted)
                 .ToListAsync();
+            var rows = allRows.Where(item => item.Platform == normalizedPlatform).ToList();
             var activeRows = rows.Where(item => item.Enabled).ToList();
             var actualPolicyVersion = rows.Count == 0
                 ? 0
@@ -393,12 +483,13 @@ public sealed class PosIpadOtaPolicyService(
             {
                 Id = Guid.NewGuid(),
                 Environment = ProductionEnvironment,
+                Platform = normalizedPlatform,
                 ReleaseId = release.Id,
                 ForceUpdate = request.ForceUpdate,
                 TargetScope = targetValidation.TargetScope,
                 ReleaseMessage = message,
                 Enabled = true,
-                PolicyVersion = rows.Count == 0 ? 1 : rows.Max(item => item.PolicyVersion) + 1,
+                PolicyVersion = allRows.Count == 0 ? 1 : allRows.Max(item => item.PolicyVersion) + 1,
                 CreatedAt = now,
                 CreatedBy = NormalizeUser(currentUser),
                 UpdatedAt = now,
@@ -448,31 +539,79 @@ public sealed class PosIpadOtaPolicyService(
         PosIpadOtaDecisionRequest request
     )
     {
+        var selected = await ResolveDecisionAsync(request, PosIpadOtaPlatforms.Ios);
+        return selected is null
+            ? NoOtaDecision()
+            : new PosIpadOtaDecisionDto
+            {
+                State = selected.State,
+                PolicyVersion = selected.PolicyVersion,
+                Channel = selected.Release.Channel,
+                RuntimeVersion = selected.Release.RuntimeVersion,
+                IosUpdateId = selected.Release.IosUpdateId,
+                UpdateGroupId = selected.Release.UpdateGroupId,
+                ReleaseMessage = selected.ReleaseMessage,
+            };
+    }
+
+    public async Task<PosIpadAndroidOtaDecisionDto> GetAndroidDecisionAsync(
+        PosIpadOtaDecisionRequest request
+    )
+    {
+        var selected = await ResolveDecisionAsync(request, PosIpadOtaPlatforms.Android);
+        return selected is null
+            ? new PosIpadAndroidOtaDecisionDto()
+            : new PosIpadAndroidOtaDecisionDto
+            {
+                State = selected.State,
+                PolicyVersion = selected.PolicyVersion,
+                Channel = selected.Release.Channel,
+                RuntimeVersion = selected.Release.RuntimeVersion,
+                AndroidUpdateId = selected.Release.AndroidUpdateId,
+                UpdateGroupId = selected.Release.UpdateGroupId,
+                ReleaseMessage = selected.ReleaseMessage,
+            };
+    }
+
+    /// <summary>
+    /// 某平台的 OTA 决策；null 表示「不需要更新」。平台由调用入口决定（iPad / 安卓平板各一个内部接口），
+    /// 设备层、分店层、基线层与最终发布全部只看本平台的行，iPad 的覆盖不会遮住同店安卓平板，反之亦然。
+    /// </summary>
+    private async Task<SelectedOtaDecision?> ResolveDecisionAsync(
+        PosIpadOtaDecisionRequest request,
+        string platform
+    )
+    {
         var store = await ResolveActiveStoreAsync(request.StoreCode);
         if (store is null)
         {
-            return NoOtaDecision();
+            return null;
         }
 
-        var rollout = await db.Queryable<PosIpadOtaRollout>()
-            .FirstAsync(item =>
-                item.Environment == ProductionEnvironment
-                && item.Enabled
-                && !item.IsDeleted
-            );
-        if (rollout is null || !await MatchesTargetAsync(rollout, store.StoreGUID))
+        // 关键：三层按 设备 → 分店 → 全局基线 依次查找，先命中的层就是最终结论，
+        // 即使该层结论是「已是目标版本 / runtime 不符」也不再回落到下一层，
+        // 否则被钉在旧版本的设备一到目标就会立刻被基线拉走。
+        var layer = await ResolveDecisionLayerAsync(request, store, platform);
+        if (layer is null)
         {
-            return NoOtaDecision();
+            return null;
         }
 
         var release = await db.Queryable<PosIpadOtaRelease>()
             .FirstAsync(item =>
-                item.Id == rollout.ReleaseId
+                item.Id == layer.ReleaseId
                 && item.Environment == ProductionEnvironment
+                && item.Platform == platform
                 && !item.IsDeleted
             );
+        var targetUpdateId = release is null
+            ? null
+            : platform == PosIpadOtaPlatforms.Android
+                ? release.AndroidUpdateId
+                : release.IosUpdateId;
         if (
             release is null
+            || targetUpdateId is null
             || !string.Equals(
                 NormalizeOptional(request.RuntimeVersion),
                 release.RuntimeVersion,
@@ -480,7 +619,7 @@ public sealed class PosIpadOtaPolicyService(
             )
             || string.Equals(
                 NormalizeOptional(request.CurrentUpdateId),
-                release.IosUpdateId,
+                targetUpdateId,
                 StringComparison.OrdinalIgnoreCase
             )
             || string.Equals(
@@ -490,26 +629,86 @@ public sealed class PosIpadOtaPolicyService(
             )
         )
         {
-            return NoOtaDecision();
+            return null;
         }
 
-        return new PosIpadOtaDecisionDto
+        return new SelectedOtaDecision(
+            layer.ForceUpdate ? AppUpdateStates.Required : AppUpdateStates.Optional,
+            layer.PolicyVersion.ToString(CultureInfo.InvariantCulture),
+            release,
+            layer.ReleaseMessage
+        );
+    }
+
+    private async Task<OtaDecisionLayer?> ResolveDecisionLayerAsync(
+        PosIpadOtaDecisionRequest request,
+        Store store,
+        string platform
+    )
+    {
+        var now = DateTime.UtcNow;
+
+        // ① 设备覆盖：同硬件、同分店的所有注册记录都算同一台设备（重新激活会产生新注册 ID）。
+        var deviceIds = await ResolveDeviceRegistrationIdsAsync(request, store, platform);
+        if (deviceIds.Count > 0)
         {
-            State = rollout.ForceUpdate
-                ? AppUpdateStates.Required
-                : AppUpdateStates.Optional,
-            PolicyVersion = rollout.PolicyVersion.ToString(CultureInfo.InvariantCulture),
-            Channel = release.Channel,
-            RuntimeVersion = release.RuntimeVersion,
-            IosUpdateId = release.IosUpdateId,
-            UpdateGroupId = release.UpdateGroupId,
-            ReleaseMessage = rollout.ReleaseMessage,
-        };
+            var deviceAssignment = await db.Queryable<PosIpadOtaAssignment>()
+                .Where(item =>
+                    item.Environment == ProductionEnvironment
+                    && item.Platform == platform
+                    && item.Enabled
+                    && !item.IsDeleted
+                    && item.TargetType == PosIpadOtaAssignmentTargetTypes.Device
+                    && item.DeviceRegistrationId != null
+                    && deviceIds.Contains(item.DeviceRegistrationId.Value)
+                    && (item.ExpiresAtUtc == null || item.ExpiresAtUtc > now)
+                )
+                .OrderByDescending(item => item.PolicyVersion)
+                .FirstAsync();
+            if (deviceAssignment is not null)
+            {
+                return OtaDecisionLayer.From(deviceAssignment);
+            }
+        }
+
+        // ② 分店覆盖（只看本平台的覆盖）
+        var storeAssignment = await db.Queryable<PosIpadOtaAssignment>()
+            .Where(item =>
+                item.Environment == ProductionEnvironment
+                && item.Platform == platform
+                && item.Enabled
+                && !item.IsDeleted
+                && item.TargetType == PosIpadOtaAssignmentTargetTypes.Store
+                && item.StoreGuid == store.StoreGUID
+                && (item.ExpiresAtUtc == null || item.ExpiresAtUtc > now)
+            )
+            .OrderByDescending(item => item.PolicyVersion)
+            .FirstAsync();
+        if (storeAssignment is not null)
+        {
+            return OtaDecisionLayer.From(storeAssignment);
+        }
+
+        // ③ 全局基线（每个平台各自一条）
+        var rollout = await db.Queryable<PosIpadOtaRollout>()
+            .FirstAsync(item =>
+                item.Environment == ProductionEnvironment
+                && item.Platform == platform
+                && item.Enabled
+                && !item.IsDeleted
+            );
+        if (rollout is null || !await MatchesTargetAsync(rollout, store.StoreGUID))
+        {
+            return null;
+        }
+
+        return OtaDecisionLayer.From(rollout);
     }
 
     private async Task<ApiResponse<PosIpadOtaRolloutDto>> DisableRolloutAsync(
         string currentUser,
-        long expectedPolicyVersion
+        long expectedPolicyVersion,
+        string platform
     )
     {
         PosIpadOtaRolloutDto? saved = null;
@@ -520,11 +719,12 @@ public sealed class PosIpadOtaPolicyService(
                 db,
                 $"app-update-policy:ota-rollout:{ProductionEnvironment}"
             );
-            var rows = await db.Queryable<PosIpadOtaRollout>()
+            var allRows = await db.Queryable<PosIpadOtaRollout>()
                 .Where(item =>
                     item.Environment == ProductionEnvironment && !item.IsDeleted
                 )
                 .ToListAsync();
+            var rows = allRows.Where(item => item.Platform == platform).ToList();
             var activeRows = rows
                 .Where(item => item.Enabled)
                 .OrderByDescending(item => item.PolicyVersion)
@@ -538,7 +738,7 @@ public sealed class PosIpadOtaPolicyService(
                     .OrderByDescending(item => item.PolicyVersion)
                     .FirstOrDefault();
                 saved = latest is null
-                    ? EmptyRollout()
+                    ? EmptyRollout(platform)
                     : await MapRolloutAsync(latest);
                 return;
             }
@@ -573,12 +773,13 @@ public sealed class PosIpadOtaPolicyService(
             {
                 Id = Guid.NewGuid(),
                 Environment = ProductionEnvironment,
+                Platform = platform,
                 ReleaseId = source.ReleaseId,
                 ForceUpdate = source.ForceUpdate,
                 TargetScope = source.TargetScope,
                 ReleaseMessage = source.ReleaseMessage,
                 Enabled = false,
-                PolicyVersion = rows.Max(item => item.PolicyVersion) + 1,
+                PolicyVersion = allRows.Max(item => item.PolicyVersion) + 1,
                 CreatedAt = now,
                 CreatedBy = NormalizeUser(currentUser),
                 UpdatedAt = now,
@@ -720,16 +921,18 @@ public sealed class PosIpadOtaPolicyService(
 
     private async Task<List<PosIpadOtaRelease>> FindReleaseConflictsAsync(
         string updateGroupId,
-        string iosUpdateId,
+        string platformUpdateId,
         string channel
     ) =>
-        // 每个发布事实同时独占 group、iOS update 和 channel；任一维度复用都必须核对完整事实。
+        // 每个发布事实同时独占 group、update ID 和 channel；任一维度复用都必须核对完整事实。
+        // update ID 两个平台列都查：同一个 EAS update 不能被同时登记成 iOS 与安卓发布。
         await db.Queryable<PosIpadOtaRelease>()
             .Where(item =>
                 item.Environment == ProductionEnvironment
                 && (
                     item.UpdateGroupId == updateGroupId
-                    || item.IosUpdateId == iosUpdateId
+                    || item.IosUpdateId == platformUpdateId
+                    || item.AndroidUpdateId == platformUpdateId
                     || item.Channel == channel
                 )
                 && !item.IsDeleted
@@ -740,7 +943,8 @@ public sealed class PosIpadOtaPolicyService(
         PosIpadOtaRelease existing,
         NormalizedOtaReleaseFacts expected
     ) =>
-        string.Equals(
+        string.Equals(existing.Platform, expected.Platform, StringComparison.Ordinal)
+        && string.Equals(
             existing.UpdateGroupId,
             expected.UpdateGroupId,
             StringComparison.Ordinal
@@ -748,6 +952,11 @@ public sealed class PosIpadOtaPolicyService(
         && string.Equals(
             existing.IosUpdateId,
             expected.IosUpdateId,
+            StringComparison.Ordinal
+        )
+        && string.Equals(
+            existing.AndroidUpdateId,
+            expected.AndroidUpdateId,
             StringComparison.Ordinal
         )
         && string.Equals(existing.Channel, expected.Channel, StringComparison.Ordinal)
@@ -817,6 +1026,7 @@ public sealed class PosIpadOtaPolicyService(
         return new PosIpadOtaRolloutDto
         {
             Id = rollout.Id,
+            Platform = rollout.Platform,
             Enabled = rollout.Enabled,
             PolicyVersion = rollout.PolicyVersion,
             ReleaseId = rollout.ReleaseId,
@@ -835,8 +1045,10 @@ public sealed class PosIpadOtaPolicyService(
         {
             Id = item.Id,
             Environment = item.Environment,
+            Platform = item.Platform,
             UpdateGroupId = item.UpdateGroupId,
             IosUpdateId = item.IosUpdateId,
+            AndroidUpdateId = item.AndroidUpdateId,
             Channel = item.Channel,
             RuntimeVersion = item.RuntimeVersion,
             GitCommitHash = item.GitCommitHash,
@@ -848,7 +1060,19 @@ public sealed class PosIpadOtaPolicyService(
             CreatedBy = item.CreatedBy,
         };
 
-    private static PosIpadOtaRolloutDto EmptyRollout() => new();
+    private static PosIpadOtaRolloutDto EmptyRollout(string platform) =>
+        new() { Platform = platform };
+
+    private const string PlatformInvalidCode = "OTA_PLATFORM_INVALID";
+    private const string PlatformInvalidMessage = "OTA 平台只能是 ios 或 android";
+    private const string ReleasePlatformMismatchCode = "OTA_RELEASE_PLATFORM_MISMATCH";
+    private const string ReleasePlatformMismatchMessage = "所选 OTA 发布不属于这个平台";
+
+    /// <summary>平台对应的设备注册系统：ios → iPadOS，android → AndroidTablet。</summary>
+    private static string DeviceSystemFor(string platform) =>
+        platform == PosIpadOtaPlatforms.Android
+            ? DeviceRegistrationDeviceSystems.AndroidTablet
+            : DeviceRegistrationDeviceSystems.IpadOs;
 
     private static PosIpadOtaDecisionDto NoOtaDecision() => new();
 
@@ -925,9 +1149,39 @@ public sealed class PosIpadOtaPolicyService(
             }
         );
 
+    /// <summary>三层决策里被选中的那一层，统一成决策需要的四个字段。</summary>
+    private sealed record OtaDecisionLayer(
+        Guid ReleaseId,
+        bool ForceUpdate,
+        string? ReleaseMessage,
+        long PolicyVersion
+    )
+    {
+        public static OtaDecisionLayer From(PosIpadOtaRollout rollout) =>
+            new(rollout.ReleaseId, rollout.ForceUpdate, rollout.ReleaseMessage, rollout.PolicyVersion);
+
+        public static OtaDecisionLayer From(PosIpadOtaAssignment assignment) =>
+            new(
+                assignment.ReleaseId,
+                assignment.ForceUpdate,
+                assignment.ReleaseMessage,
+                assignment.PolicyVersion
+            );
+    }
+
+    /// <summary>决策命中的层与发布；由调用入口映射成各平台自己的响应结构。</summary>
+    private sealed record SelectedOtaDecision(
+        string State,
+        string PolicyVersion,
+        PosIpadOtaRelease Release,
+        string? ReleaseMessage
+    );
+
     private sealed record NormalizedOtaReleaseFacts(
+        string Platform,
         string UpdateGroupId,
-        string IosUpdateId,
+        string? IosUpdateId,
+        string? AndroidUpdateId,
         string Channel,
         string RuntimeVersion,
         string? GitCommitHash,

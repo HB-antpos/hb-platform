@@ -108,6 +108,8 @@ export type SharedHeldOrderCoordinatorOptions = Readonly<{
   localPublications: SharedHeldOrderLocalPublicationPort;
   activeCart: ActivePricingCartPort;
   identity: HeldOrderIdentity;
+  /** 这次取单的原订单是否已随异常付款移交恢复中心。 */
+  isRecallParked(binding: RecallActiveBinding): Promise<boolean>;
   createId(): string;
   nowIso(): string;
 }>;
@@ -1074,6 +1076,9 @@ export class SharedHeldOrderCoordinator {
     mismatches: SharedHeldOrderReconcileMismatch[],
   ): Promise<void> {
     try {
+      // 原订单还在恢复中心等结论：自动放回购物车会让同一单再收一次款。
+      // 保留 Active，由恢复中心继续原单，或由收银员在挂单页恢复 / 退回。
+      if (await this.options.isRecallParked(recallBinding(claim))) return;
       const result = await this.restoreClaim(
         claim,
         fromSharedSaleCart(claim.payload),

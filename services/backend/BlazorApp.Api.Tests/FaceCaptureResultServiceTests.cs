@@ -314,6 +314,47 @@ public sealed class FaceCaptureResultServiceTests : IDisposable
         Assert.Equal("FACE_IMAGE_NOT_FOUND", error.Code);
     }
 
+    [Fact]
+    public async Task 取建档用人脸图_只放行本条抓拍的人脸小图()
+    {
+        AddCapture("c1", "1013", "cam-a", T0);
+        AddCapture("c2", "1013", "cam-a", T0.AddMinutes(1));
+        AddImage("face1", "c1", kind: 0, partIndex: 0);
+        AddImage("scene1", "c1", kind: 1, partIndex: 1);
+        AddImage("face2", "c2", kind: 0, partIndex: 0);
+        _images.Setup(s => s.GetContentAsync("cam-a", "c1", "face1", It.IsAny<FaceCameraActor>(), true, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new FaceImageContent(FaceImageTestData.Jpeg, "image/jpeg"));
+
+        var content = await _service.GetFaceImageAsync("c1", "face1", Admin, canViewImages: true);
+        var scene = await Assert.ThrowsAsync<FaceMatchException>(() =>
+            _service.GetFaceImageAsync("c1", "scene1", Admin, canViewImages: true));
+        var otherCapture = await Assert.ThrowsAsync<FaceMatchException>(() =>
+            _service.GetFaceImageAsync("c1", "face2", Admin, canViewImages: true));
+        var forbidden = await Assert.ThrowsAsync<FaceMatchException>(() =>
+            _service.GetFaceImageAsync("c1", "face1", Admin, canViewImages: false));
+
+        Assert.Equal(FaceImageTestData.Jpeg, content.Bytes);
+        Assert.Equal(404, scene.StatusCode);
+        Assert.Equal(404, otherCapture.StatusCode);
+        Assert.Equal(403, forbidden.StatusCode);
+        _images.Verify(
+            s => s.GetContentAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<FaceCameraActor>(), true, It.IsAny<CancellationToken>()),
+            Times.Once);
+    }
+
+    [Fact]
+    public async Task 取建档用人脸图_不在自己门店范围是404_不读图()
+    {
+        AddCapture("other", "2001", "cam-b", T0);
+        AddImage("face9", "other", kind: 0, partIndex: 0);
+
+        var error = await Assert.ThrowsAsync<FaceMatchException>(() =>
+            _service.GetFaceImageAsync("other", "face9", QldManager, canViewImages: true));
+
+        Assert.Equal(404, error.StatusCode);
+        _images.VerifyNoOtherCalls();
+    }
+
     // ---------- 种子数据 ----------
 
     private void AddCapture(string id, string store, string camera, DateTime receivedAt, byte parseStatus = 0, int faceCount = 1) =>

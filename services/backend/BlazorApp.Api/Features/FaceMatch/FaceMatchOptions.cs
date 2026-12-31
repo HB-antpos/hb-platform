@@ -14,6 +14,9 @@ public sealed class FaceMatchOptions
     public FaceMatchTencentOptions Tencent { get; set; } = new();
     public FaceMatchUnwelcomeOptions Unwelcome { get; set; } = new();
 
+    /// <summary>本地人脸特征库（人脸接收服务本机）的同步配置；默认不启用。</summary>
+    public FaceMatchLocalOptions Local { get; set; } = new();
+
     /// <summary>Capture 模式的 FaceCaptureEvent / FaceCaptureImage 行保留天数（设计 13.4）；小于 1 视为 7。</summary>
     public int CaptureRetentionDays { get; set; } = 7;
 
@@ -23,8 +26,24 @@ public sealed class FaceMatchOptions
     /// <summary>后台任务总开关（紧急停用用）；默认开启，但没有门店启用 / 没有管理凭据时各任务本身就是空转。</summary>
     public bool BackgroundEnabled { get; set; } = true;
 
-    /// <summary>后台任务节拍（秒）；小于 10 视为 10。</summary>
-    public int BackgroundTickSeconds { get; set; } = 60;
+    /// <summary>后台任务节拍（秒）；小于 10 视为 10。默认 10：命中提醒要尽快到手机和收银端，其它任务各有自己的间隔，不受影响。</summary>
+    public int BackgroundTickSeconds { get; set; } = 10;
+
+    /// <summary>收银端读取比对照片用的公开基址；必须来自配置，不能取请求 Host。</summary>
+    public string PosPhotoBaseUrl { get; set; } = DefaultPosPhotoBaseUrl;
+
+    public const string DefaultPosPhotoBaseUrl = "https://hotbargain.vip";
+
+    /// <summary>规范化后的基址（不带末尾斜杠）：必须是 https、没有路径与参数，否则用默认值。</summary>
+    public string ResolvePosPhotoBaseUrl() =>
+        Uri.TryCreate(PosPhotoBaseUrl?.Trim(), UriKind.Absolute, out var uri)
+        && uri.Scheme == Uri.UriSchemeHttps
+        && uri.AbsolutePath == "/"
+        && string.IsNullOrEmpty(uri.Query)
+        && string.IsNullOrEmpty(uri.Fragment)
+        && string.IsNullOrEmpty(uri.UserInfo)
+            ? uri.GetLeftPart(UriPartial.Authority)
+            : DefaultPosPhotoBaseUrl;
 }
 
 /// <summary>
@@ -40,10 +59,34 @@ public sealed class FaceMatchTencentOptions
     public string? AdminSecretKey { get; set; }
 }
 
+/// <summary>
+/// 本地人脸特征库的同步配置（环境变量 <c>FaceMatch__Local__*</c>）。地址与密钥都配了才启用，见 <see cref="FaceLocalLibrarySettingsResolver"/>。
+/// </summary>
+public sealed class FaceMatchLocalOptions
+{
+    /// <summary>
+    /// 人脸接收服务的地址，例如同机 Docker 网络里的 <c>http://hb-face-ingest:8080</c>，或跨机房的 <c>https://face.example.com/face-ingest</c>。
+    /// 必须是 https；只有主机名不含点的服务名或本机回环地址才允许 http。
+    /// </summary>
+    public string? BaseUrl { get; set; }
+
+    /// <summary>内部管理接口的签名密钥（32–256 位可见字符），与接收服务的 <c>FaceMatch:Local:AdminKey</c> 同值。属于密钥。</summary>
+    public string? AdminKey { get; set; }
+
+    /// <summary>核对间隔（秒）；小于 30 视为 30。新批准 / 撤回的名单最晚这么久之后在本机生效。</summary>
+    public int SyncIntervalSeconds { get; set; } = 60;
+}
+
 public sealed class FaceMatchUnwelcomeOptions
 {
     /// <summary>复核页「较高」档位的相似度下限（0–100）；标定前取偏严的默认值，试点标定后由配置覆盖。</summary>
     public decimal HighBandScore { get; set; } = 90m;
+
+    /// <summary>
+    /// 名单条目到期后参考照片的宽限期（天，默认 30，上限 90）：到期当时就删腾讯云人员（停止比对），
+    /// 参考照片留在私有桶到宽限期结束，期内可以续期；0 = 到期即删（不可续期），负数视为默认值。
+    /// </summary>
+    public int ExpiredGraceDays { get; set; } = FaceMatchRules.DefaultUnwelcomeExpiredGraceDays;
 }
 
 /// <summary>功能关闭的原因（也是 GET /config 的 disabledReason 取值）。</summary>

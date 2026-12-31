@@ -1,6 +1,7 @@
 /* eslint-disable @typescript-eslint/no-require-imports -- Jest runtime mock must load before the component. */
 import { expect, jest, test } from "@jest/globals";
 import { act, fireEvent, render, waitFor } from "@testing-library/react-native";
+import { StyleSheet } from "react-native";
 
 let mockLanguage: "en" | "zh" = "en";
 
@@ -27,7 +28,8 @@ jest.doMock("expo-camera", () => {
   };
 });
 
-const { CameraScannerInline: InlineUnderTest } = require("./index") as typeof import("./index");
+const { CameraScannerInline: InlineUnderTest, CameraScannerModal } =
+  require("./index") as typeof import("./index");
 type CameraScannerPort = import("./index").CameraScannerPort;
 
 test("连续内联扫码串行提交，并在同码静默 1200ms 后解锁", async () => {
@@ -280,6 +282,86 @@ test("运行时替换扫码器实例后仍使用新实例提交并更新结果",
   expect(firstScanner.accepted).toEqual([]);
   expect(nextScanner.accepted).toEqual(["NEXT"]);
 
+  await rendered.unmount();
+});
+
+test("连续扫码默认前置、可切换：切换不打断扫码会话，常驻的弹窗再打开也跟着上次的方向", async () => {
+  mockLanguage = "zh";
+  const scanner = new CameraScannerPortStub();
+  const onScan = jest.fn(async (_value: string) => true);
+  const onClose = jest.fn();
+  const modalScanner = new CameraScannerPortStub();
+  // 设置页、注册页的弹窗一直挂载着，只切 visible。
+  const tree = (open: "inline" | "modal") => (
+    <>
+      <CameraScannerModal
+        context="device-activation"
+        onClose={jest.fn()}
+        onScan={jest.fn()}
+        scanner={modalScanner}
+        visible={open === "modal"}
+      />
+      <InlineUnderTest
+        context="product"
+        onClose={onClose}
+        onScan={onScan}
+        scanner={scanner}
+        visible={open === "inline"}
+      />
+    </>
+  );
+  const rendered = await render(tree("inline"));
+  expect((await rendered.findByTestId("camera-scanner-preview")).props.facing).toBe("front");
+
+  const switchButton = rendered.getByTestId("camera-scanner-switch-camera");
+  expect(rendered.getByText("切换镜头")).toBeTruthy();
+  expect(StyleSheet.flatten(switchButton.props.style).minHeight).toBeGreaterThanOrEqual(56);
+  await fireEvent.press(switchButton);
+  const preview = rendered.getByTestId("camera-scanner-preview");
+  expect(preview.props.facing).toBe("back");
+  expect(scanner.startCalls).toBe(1);
+  expect(scanner.stopCalls).toBe(0);
+  expect(onClose).not.toHaveBeenCalled();
+  await fireEvent(preview, "onBarcodeScanned", { data: "AFTER-SWITCH" });
+  await waitFor(() => expect(onScan).toHaveBeenCalledWith("AFTER-SWITCH"));
+
+  await rendered.rerender(tree("modal"));
+  expect((await rendered.findByTestId("camera-scanner-preview")).props.facing).toBe("back");
+  // 换回默认方向，不影响后面的用例。
+  await fireEvent.press(rendered.getByTestId("camera-scanner-switch-camera"));
+  expect(rendered.getByTestId("camera-scanner-preview").props.facing).toBe("front");
+  await rendered.unmount();
+});
+
+test("只有一个镜头的平板：手动切到打不开的方向会自动退回，两个都打不开才停用", async () => {
+  const scanner = new CameraScannerPortStub();
+  const rendered = await render(
+    <InlineUnderTest
+      context="product"
+      onClose={jest.fn()}
+      onScan={jest.fn(async () => true)}
+      scanner={scanner}
+      visible
+    />,
+  );
+  const preview = () => rendered.getByTestId("camera-scanner-preview");
+  const failMount = () => fireEvent(preview(), "onMountError", new Error("no camera"));
+  await rendered.findByTestId("camera-scanner-preview");
+
+  // 没有前置：自动换成后置。
+  await failMount();
+  expect(preview().props.facing).toBe("back");
+  // 手动再切回前置，又打不开：仍退回后置，不停用相机。
+  await fireEvent.press(rendered.getByTestId("camera-scanner-switch-camera"));
+  expect(preview().props.facing).toBe("front");
+  await failMount();
+  expect(preview().props.facing).toBe("back");
+  expect(scanner.stopCalls).toBe(0);
+
+  await failMount();
+  expect(rendered.getByTestId("camera-scanner-unavailable")).toBeTruthy();
+  expect(rendered.queryByTestId("camera-scanner-switch-camera")).toBeNull();
+  await waitFor(() => expect(scanner.stopCalls).toBe(1));
   await rendered.unmount();
 });
 

@@ -76,6 +76,8 @@ namespace BlazorApp.Api.Tests
                 typeof(AttendanceStoreHoliday),
                 typeof(AttendanceLeaveRequest),
                 typeof(AttendanceSettings),
+                // 生产由迁移 20261215.002 创建；测试库用 CodeFirst 建同样的表。
+                typeof(AttendanceTimingRule),
                 typeof(EmployeeProfile),
                 typeof(EmployeeMinorCompliance),
                 typeof(AttendancePosQrKey)
@@ -93,7 +95,25 @@ namespace BlazorApp.Api.Tests
                 ,typeof(AttendancePayPeriodNote)
                 ,typeof(AttendancePayPeriodLeaveApproval)
                 ,typeof(AttendancePublicHolidayPay)
+                // 公假 / 带薪假现金金额手填：生产由迁移 20261120.001 创建；测试库同样用 CodeFirst。
+                ,typeof(AttendancePayPeriodCashOverride)
+                // 打卡「共用设备」标记按登录审计表和打卡表反查当天用过同一台手机的账号（见 AttendanceReactServiceDeviceFlagTests.cs）。
+                ,typeof(UserLoginDeviceRecord)
+                // 迟到早退记录：生产由迁移 20261226.001 创建；测试库用 CodeFirst 建同样的表。
+                ,typeof(AttendanceLatenessRecord)
+                // 分店审核起算日：生产由迁移 20261228.002 创建；测试库用 CodeFirst 建同样的表。
+                ,typeof(AttendanceReviewStart)
             );
+            _db.Ado.ExecuteCommand(
+                "CREATE UNIQUE INDEX UX_Test_AttendanceReviewStart_StoreCode "
+                + "ON AttendanceReviewStart(StoreCode)");
+            _db.Ado.ExecuteCommand(
+                "CREATE UNIQUE INDEX UX_Test_AttendanceLatenessRecord_Schedule "
+                + "ON AttendanceLatenessRecord(ScheduleGuid, IsEarlyLeave)");
+            _db.Ado.ExecuteCommand(
+                "CREATE UNIQUE INDEX UX_Test_AttendanceApproval_MakeupWeek "
+                + "ON AttendanceApproval(ApplicantUserGuid, StoreCode, MakeupWeekStart) "
+                + "WHERE MakeupWeekStart IS NOT NULL");
             _db.Ado.ExecuteCommand(
                 "CREATE UNIQUE INDEX UX_Test_EmployeePayRate_User_EffectiveFrom "
                 + "ON EmployeePayRate(UserGuid, EffectiveFrom)");
@@ -133,6 +153,9 @@ namespace BlazorApp.Api.Tests
                 + "ON AttendancePunchAdjustment(OriginalPunchGuid) "
                 + "WHERE OriginalPunchGuid IS NOT NULL AND IsDeleted = 0 "
                 + "AND Status IN ('Pending', 'Applied')");
+            _db.Ado.ExecuteCommand(
+                "CREATE UNIQUE INDEX UX_Test_AttendanceTimingRule_Scope_EffectiveDate "
+                + "ON AttendanceTimingRule(StoreCode, EffectiveDate) WHERE IsDeleted = 0");
             SeedAttendanceSigningKeyAsync().GetAwaiter().GetResult();
         }
 
@@ -706,13 +729,13 @@ namespace BlazorApp.Api.Tests
 
             var updated = await admin.UpdateSettingsAsync(new UpdateAttendanceSettingsDto
             {
-                LateGraceMinutes = 12,
+                NoShowGraceMinutes = 45,
             });
 
             Assert.True(updated.Success, updated.Message);
             var row = Assert.Single(await _db.Queryable<AttendanceSettings>().ToListAsync());
             Assert.True(row.Id > 0);
-            Assert.Equal(12, row.LateGraceMinutes);
+            Assert.Equal(45, row.NoShowGraceMinutes);
         }
 
         // 并发首建的“输家”路径：另一个请求在本请求查完没有、准备插入之前先插入了一行。
@@ -770,6 +793,64 @@ namespace BlazorApp.Api.Tests
 
             Assert.False(result.Success);
             Assert.Equal("FORBIDDEN_STORE", result.ErrorCode);
+        }
+
+        [Fact]
+        public async Task GetPunchesAsync_FillsEmployeeNamesIncludingUsersOutsideStoreRoster()
+        {
+            // 管理员不在分店名单里（也没绑本店），但在店里扫码打了卡：打卡列表仍要带回全名 / 昵称 / 名，
+            // 管理端才能显示「Sean / admin Pan」而不是 GUID；已删除的账号同样保留名字。
+            await SeedStoreScopeAsync();
+            await _db.Insertable(new[]
+            {
+                new User
+                {
+                    UserGUID = "admin-user",
+                    Username = "admin",
+                    Email = "admin@example.com",
+                    PasswordHash = "hash",
+                    FullName = "admin Pan",
+                    GivenName = "admin",
+                    Nickname = " Sean ",
+                    CreatedAt = DateTime.UtcNow,
+                },
+                new User
+                {
+                    UserGUID = "left-user",
+                    Username = "left",
+                    Email = "left@example.com",
+                    PasswordHash = "hash",
+                    FullName = "Left Staff",
+                    GivenName = "Lefty",
+                    IsDeleted = true,
+                    CreatedAt = DateTime.UtcNow,
+                },
+            }).ExecuteCommandAsync();
+            await _db.Insertable(new[]
+            {
+                CreateStoredPunchForSchedule("admin-in", null!, "BRI", "admin-user", "ClockIn", new DateTime(2026, 5, 18, 9, 0, 0)),
+                CreateStoredPunchForSchedule("left-in", null!, "BRI", "left-user", "ClockIn", new DateTime(2026, 5, 18, 9, 5, 0)),
+                CreateStoredPunchForSchedule("staff-in", null!, "BRI", "staff-user", "ClockIn", new DateTime(2026, 5, 18, 9, 10, 0)),
+                CreateStoredPunchForSchedule("ghost-in", null!, "BRI", "ghost-user", "ClockIn", new DateTime(2026, 5, 18, 9, 15, 0)),
+            }).ExecuteCommandAsync();
+
+            var result = await CreateService("manager-user", "manager", "StoreManager")
+                .GetPunchesAsync(new AttendancePunchQueryDto { StoreCode = "BRI" });
+
+            Assert.True(result.Success, result.Message);
+            var byGuid = result.Data!.ToDictionary(item => item.PunchGuid);
+            Assert.Equal("admin Pan", byGuid["admin-in"].EmployeeName);
+            Assert.Equal("Sean", byGuid["admin-in"].EmployeeNickname);
+            Assert.Equal("admin", byGuid["admin-in"].EmployeeGivenName);
+            Assert.Equal("Left Staff", byGuid["left-in"].EmployeeName);
+            Assert.Null(byGuid["left-in"].EmployeeNickname);
+            Assert.Equal("Lefty", byGuid["left-in"].EmployeeGivenName);
+            // 没填全名的退回登录名；昵称 / 名都没填就留空
+            Assert.Equal("staff", byGuid["staff-in"].EmployeeName);
+            Assert.Null(byGuid["staff-in"].EmployeeNickname);
+            Assert.Null(byGuid["staff-in"].EmployeeGivenName);
+            // 用户表里查不到的 GUID 不报错，名字留空交给前端显示 GUID
+            Assert.Null(byGuid["ghost-in"].EmployeeName);
         }
 
         [Fact]
@@ -1219,6 +1300,149 @@ namespace BlazorApp.Api.Tests
         }
 
         [Fact]
+        public async Task GetMyStoreWeekAsync_ReturnsColleaguesPublishedShiftsOfRelatedStoreOnly()
+        {
+            await SeedStoreScopeAsync();
+            await _db.Updateable<User>()
+                .SetColumns(item => item.Nickname == "Manny")
+                .Where(item => item.UserGUID == "manager-user")
+                .ExecuteCommandAsync();
+            await SeedScheduleAsync("mine", "BRI", "staff-user", new DateTime(2026, 5, 18), "Active");
+            await SeedScheduleAsync("colleague", "BRI", "manager-user", new DateTime(2026, 5, 18), "Active",
+                new TimeSpan(7, 0, 0), new TimeSpan(15, 30, 0));
+            await SeedScheduleAsync("draft", "BRI", "manager-user", new DateTime(2026, 5, 19), "Draft");
+            await SeedScheduleAsync("cancelled", "BRI", "manager-user", new DateTime(2026, 5, 20), "Cancelled");
+            await SeedScheduleAsync("next-week", "BRI", "manager-user", new DateTime(2026, 5, 25), "Active");
+            await SeedScheduleAsync("other-store", "OTHER", "manager-user", new DateTime(2026, 5, 18), "Active");
+            var service = CreateService("staff-user", "staff", "StoreStaff");
+
+            var result = await service.GetMyStoreWeekAsync(new DateTime(2026, 5, 20), "BRI");
+
+            Assert.True(result.Success);
+            Assert.Equal(new DateTime(2026, 5, 18), result.Data!.WeekStartDate);
+            var store = Assert.Single(result.Data.Stores);
+            Assert.Equal("BRI", store.StoreCode);
+            Assert.Equal("Brisbane", store.StoreName);
+            Assert.True(store.Published);
+            // 按日期、开始时间排序：同一天 07:00 的同事排在 09:00 的我前面；草稿 / 已取消 / 下周 / 别的分店都不在里面。
+            Assert.Collection(
+                store.Shifts,
+                first =>
+                {
+                    Assert.Equal("Manny", first.DisplayName);
+                    Assert.False(first.IsMine);
+                    Assert.Equal(new TimeSpan(7, 0, 0), first.StartTime);
+                    Assert.Equal(new TimeSpan(15, 30, 0), first.EndTime);
+                },
+                second =>
+                {
+                    Assert.Equal("staff", second.DisplayName);
+                    Assert.True(second.IsMine);
+                });
+        }
+
+        [Fact]
+        public async Task GetMyStoreWeekAsync_WhenOnlyDraftsExist_ReportsNotPublished()
+        {
+            await SeedStoreScopeAsync();
+            await SeedScheduleAsync("draft", "BRI", "manager-user", new DateTime(2026, 5, 19), "Draft");
+            var service = CreateService("staff-user", "staff", "StoreStaff");
+
+            var result = await service.GetMyStoreWeekAsync(new DateTime(2026, 5, 18), "BRI");
+
+            Assert.True(result.Success);
+            var store = Assert.Single(result.Data!.Stores);
+            Assert.False(store.Published);
+            Assert.Empty(store.Shifts);
+        }
+
+        [Fact]
+        public async Task GetMyStoreWeekAsync_HidesColleagueLeaveButKeepsOwnShift()
+        {
+            await SeedStoreScopeAsync();
+            await SeedScheduleAsync("colleague-on-leave", "BRI", "manager-user", new DateTime(2026, 5, 18), "Active");
+            await SeedScheduleAsync("colleague-working", "BRI", "manager-user", new DateTime(2026, 5, 19), "Active");
+            await SeedScheduleAsync("mine-on-leave", "BRI", "staff-user", new DateTime(2026, 5, 18), "Active");
+            await _db.Insertable(new[]
+            {
+                new AttendanceLeaveRequest
+                {
+                    LeaveGuid = "colleague-leave", StoreCode = "BRI", UserGuid = "manager-user", LeaveType = "SickLeave",
+                    StartDate = new DateTime(2026, 5, 18), EndDate = new DateTime(2026, 5, 18), Status = "Approved",
+                    CreatedAt = DateTime.UtcNow,
+                },
+                new AttendanceLeaveRequest
+                {
+                    LeaveGuid = "my-leave", StoreCode = "BRI", UserGuid = "staff-user", LeaveType = "AnnualLeave",
+                    StartDate = new DateTime(2026, 5, 18), EndDate = new DateTime(2026, 5, 18), Status = "Approved",
+                    CreatedAt = DateTime.UtcNow,
+                },
+            }).ExecuteCommandAsync();
+            var service = CreateService("staff-user", "staff", "StoreStaff");
+
+            var result = await service.GetMyStoreWeekAsync(new DateTime(2026, 5, 18), "BRI");
+
+            var shifts = Assert.Single(result.Data!.Stores).Shifts;
+            // 同事请假那天对员工就是「没班」；自己的班照常返回；响应里没有任何请假类型字段可泄露。
+            Assert.DoesNotContain(shifts, item => !item.IsMine && item.WorkDate == new DateTime(2026, 5, 18));
+            Assert.Contains(shifts, item => item.IsMine && item.WorkDate == new DateTime(2026, 5, 18));
+            Assert.Contains(shifts, item => !item.IsMine && item.WorkDate == new DateTime(2026, 5, 19));
+        }
+
+        [Fact]
+        public async Task GetMyStoreWeekAsync_WhenAllColleaguesOnLeave_StillReportsPublished()
+        {
+            await SeedStoreScopeAsync();
+            await SeedScheduleAsync("colleague-on-leave", "BRI", "manager-user", new DateTime(2026, 5, 18), "Active");
+            await _db.Insertable(new AttendanceLeaveRequest
+            {
+                LeaveGuid = "colleague-leave", StoreCode = "BRI", UserGuid = "manager-user", LeaveType = "SickLeave",
+                StartDate = new DateTime(2026, 5, 18), EndDate = new DateTime(2026, 5, 18), Status = "Approved",
+                CreatedAt = DateTime.UtcNow,
+            }).ExecuteCommandAsync();
+            var service = CreateService("staff-user", "staff", "StoreStaff");
+
+            var result = await service.GetMyStoreWeekAsync(new DateTime(2026, 5, 18), "BRI");
+
+            var store = Assert.Single(result.Data!.Stores);
+            Assert.True(store.Published);
+            Assert.Empty(store.Shifts);
+        }
+
+        [Fact]
+        public async Task GetMyStoreWeekAsync_WithoutStoreCode_ListsAllRelatedStoresIncludingEmptyOnes()
+        {
+            await SeedStoreScopeAsync();
+            await _db.Insertable(new UserStore
+            {
+                UserStoreGUID = "staff-store-other", UserGUID = "staff-user", StoreGUID = "store-other", CreatedAt = DateTime.UtcNow,
+            }).ExecuteCommandAsync();
+            await SeedScheduleAsync("bri-shift", "BRI", "staff-user", new DateTime(2026, 5, 18), "Active");
+            var service = CreateService("staff-user", "staff", "StoreStaff");
+
+            var result = await service.GetMyStoreWeekAsync(new DateTime(2026, 5, 18));
+
+            Assert.True(result.Success);
+            // 按店名排序（Brisbane、Other）；没有排班的分店也要列出来，前端的分店切换才有得选。
+            Assert.Equal(new[] { "BRI", "OTHER" }, result.Data!.Stores.Select(item => item.StoreCode).ToArray());
+            Assert.True(result.Data.Stores[0].Published);
+            Assert.False(result.Data.Stores[1].Published);
+        }
+
+        [Fact]
+        public async Task GetMyStoreWeekAsync_WhenStoreNotRelated_IsForbidden()
+        {
+            await SeedStoreScopeAsync();
+            await SeedScheduleAsync("other-store", "OTHER", "manager-user", new DateTime(2026, 5, 18), "Active");
+            var service = CreateService("staff-user", "staff", "StoreStaff");
+
+            var result = await service.GetMyStoreWeekAsync(new DateTime(2026, 5, 18), "OTHER");
+
+            Assert.False(result.Success);
+            Assert.Equal("FORBIDDEN_STORE", result.ErrorCode);
+        }
+
+        [Fact]
         public async Task GetMyTodayAsync_WhenWorkDateProvided_ReturnsSelectedDateData()
         {
             await SeedStoreScopeAsync();
@@ -1436,8 +1660,8 @@ namespace BlazorApp.Api.Tests
                 .ApproveAsync(approval.ApprovalGuid, new ReviewAttendanceApprovalDto { ReviewRemark = "同意" });
 
             Assert.True(approved.Success, $"{approved.ErrorCode}: {approved.Message}");
-            var appliedPunch = await _db.Queryable<AttendancePunch>()
-                .FirstAsync(item => item.AdjustmentGuid == created.Data!.AdjustmentGuid);
+            var appliedPunch = Assert.Single(await WorkTimePunchesAsync("schedule-1"));
+            Assert.Equal(created.Data!.AdjustmentGuid, appliedPunch.AdjustmentGuid);
             Assert.Equal(requestedUtc, appliedPunch.PunchTimeUtc);
             Assert.Equal(new DateTime(2026, 5, 18, 9, 0, 0), appliedPunch.PunchTimeLocal);
         }
@@ -1868,10 +2092,9 @@ namespace BlazorApp.Api.Tests
             Assert.Equal("Final", finalOut.Data!.SegmentStatus);
             Assert.False(overflow.Success);
             Assert.Equal("SEGMENT_LIMIT_REACHED", overflow.ErrorCode);
-            var overtime = await _db.Queryable<AttendanceApproval>()
-                .FirstAsync(item => item.SourceType == "Overtime");
-            Assert.Equal(30, overtime.CandidateOvertimeMinutes);
-            Assert.Equal("Pending", overtime.ReviewStatus);
+            // 早到 18 分、晚走 22 分：只按排班计工时，不生成加班待审。
+            Assert.Equal(0, await _db.Queryable<AttendanceApproval>()
+                .CountAsync(item => item.SourceType == "Overtime"));
             Assert.All(
                 await _db.Queryable<AttendancePunch>().ToListAsync(),
                 item => Assert.Equal("schedule-1", item.ScheduleGuid));
@@ -1900,7 +2123,7 @@ namespace BlazorApp.Api.Tests
         }
 
         [Fact]
-        public async Task CreateMyPunchAdjustmentAsync_ManagerSelfDirect_AutoAppliesFullOvertime()
+        public async Task CreateMyPunchAdjustmentAsync_ManagerSelfDirect_DoesNotCreateOvertime()
         {
             await SeedStoreScopeAsync();
             await SeedStoreManagerRoleAsync("manager-user");
@@ -1935,12 +2158,9 @@ namespace BlazorApp.Api.Tests
             Assert.True(result.Success, result.Message);
             Assert.Equal("Applied", result.Data!.Status);
             Assert.True(result.Data.IsManagerSelfDirect);
-            var overtime = await _db.Queryable<AttendanceApproval>()
-                .FirstAsync(item => item.SourceType == "Overtime");
-            Assert.Equal("Approved", overtime.ReviewStatus);
-            Assert.Equal(45, overtime.CandidateOvertimeMinutes);
-            Assert.Equal(45, overtime.ApprovedOvertimeMinutes);
-            Assert.Equal("system", overtime.ReviewerUserGuid);
+            // 店长直接改卡也不再自动批准加班。
+            Assert.Equal(0, await _db.Queryable<AttendanceApproval>()
+                .CountAsync(item => item.SourceType == "Overtime"));
         }
 
         [Fact]
@@ -1998,7 +2218,8 @@ namespace BlazorApp.Api.Tests
             Assert.Equal("manager-user", result.Data.RequestedByUserGuid);
             Assert.Equal("manager-user", result.Data.ReviewedByUserGuid);
             Assert.False(result.Data.IsManagerSelfDirect);
-            var punch = await _db.Queryable<AttendancePunch>().SingleAsync();
+            Assert.Empty(await _db.Queryable<AttendancePunch>().ToListAsync());
+            var punch = Assert.Single(await WorkTimePunchesAsync("schedule-1"));
             Assert.Equal("staff-user", punch.UserGuid);
             Assert.Equal("ManualAdjustment", punch.Source);
             Assert.Equal(result.Data.AdjustmentGuid, punch.AdjustmentGuid);
@@ -2975,7 +3196,7 @@ namespace BlazorApp.Api.Tests
                 Status = "Normal",
                 CreatedAt = DateTime.UtcNow,
             }).ExecuteCommandAsync();
-            _timeProvider.SetUtcNow(new DateTime(2026, 5, 18, 8, 0, 0, DateTimeKind.Utc));
+            _timeProvider.SetUtcNow(new DateTime(2026, 5, 18, 14, 30, 0, DateTimeKind.Utc));
 
             var result = await CreateService("staff-user", "staff", "StoreStaff")
                 .GetMyTodayAsync(new DateTime(2026, 5, 18), "BRI");
@@ -3432,6 +3653,27 @@ namespace BlazorApp.Api.Tests
         }
 
         [Fact]
+        public async Task GetMyTodayAsync_PayrollPaidMinutes_CountsOnlyApprovedOvertime()
+        {
+            // 排班 09:00–17:00、打卡 09:00–17:23：未批加班时工资口径只计排班内 480 − 用餐 30 = 450，
+            // 旧 PaidMinutes（实际工时 − 用餐）会把未批的 23 分钟也算进去；批准 15 分钟后变 465。
+            var approval = await SeedCompletedOvertimeAndGetPendingAsync("payroll-paid");
+            var before = await CreateService("staff-user", "staff", "StoreStaff")
+                .GetMyTodayAsync(new DateTime(2026, 5, 18), "BRI");
+            var pendingDay = Assert.Single(before.Data!.Schedules);
+            Assert.Equal(450, pendingDay.PayrollPaidMinutes);
+            Assert.True(pendingDay.PaidMinutes > pendingDay.PayrollPaidMinutes);
+
+            var reviewed = await CreateService("admin-user", "admin", "Admin")
+                .ApproveAsync(approval.ApprovalGuid, new ReviewAttendanceApprovalDto { ApprovedOvertimeMinutes = 15, ReviewRemark = "只批十五分钟" });
+            var after = await CreateService("staff-user", "staff", "StoreStaff")
+                .GetMyTodayAsync(new DateTime(2026, 5, 18), "BRI");
+
+            Assert.True(reviewed.Success, reviewed.Message);
+            Assert.Equal(465, Assert.Single(after.Data!.Schedules).PayrollPaidMinutes);
+        }
+
+        [Fact]
         public async Task RejectAsync_Overtime_DoesNotRegenerateProcessedMinutes()
         {
             var approval = await SeedCompletedOvertimeAndGetPendingAsync("rejected-terminal");
@@ -3456,7 +3698,7 @@ namespace BlazorApp.Api.Tests
         }
 
         [Fact]
-        public async Task ApproveAsync_WhenOvertimeCandidateChanged_RejectsStaleApprovalInsideDailyLock()
+        public async Task ApproveAsync_LegacySystemOvertimePending_IsCancelledInsteadOfApproved()
         {
             await SeedStoreScopeAsync();
             await SeedScheduleAsync("stale-overtime", "BRI", "staff-user", new DateTime(2026, 5, 18), "Active");
@@ -3486,10 +3728,10 @@ namespace BlazorApp.Api.Tests
                 });
 
             Assert.False(result.Success);
-            Assert.Equal("OVERTIME_CANDIDATE_CHANGED", result.ErrorCode);
+            Assert.Equal("OVERTIME_APPROVAL_STALE", result.ErrorCode);
             var stored = await _db.Queryable<AttendanceApproval>()
                 .FirstAsync(item => item.ApprovalGuid == "stale-approval");
-            Assert.Equal("Pending", stored.ReviewStatus);
+            Assert.Equal("Cancelled", stored.ReviewStatus);
             Assert.Null(stored.ApprovedOvertimeMinutes);
         }
 
@@ -3641,7 +3883,7 @@ namespace BlazorApp.Api.Tests
         }
 
         [Fact]
-        public async Task ManagerDirectEarlyOvertime_DoesNotAutoApproveLaterNormalLateOvertime()
+        public async Task ManagerDirectAdjustAndLateClockOut_NeverCreateOvertime()
         {
             await SeedStoreScopeAsync();
             await SeedStoreManagerRoleAsync("manager-user");
@@ -3658,35 +3900,14 @@ namespace BlazorApp.Api.Tests
 
             Assert.True(direct.Success, direct.Message);
             Assert.True(finalOut.Success, finalOut.Message);
-            var overtime = await _db.Queryable<AttendanceApproval>()
-                .Where(item => item.SourceType == "Overtime" && item.SourceGuid == "manager-schedule")
-                .OrderBy(item => item.CreatedAt).ToListAsync();
-            Assert.Contains(overtime, item => item.ReviewStatus == "Approved" && item.ApprovedOvertimeMinutes == 15);
-            Assert.Contains(overtime, item => item.ReviewStatus == "Pending" && item.CandidateOvertimeMinutes == 30);
-
             var today = await service.GetMyTodayAsync(new DateTime(2026, 5, 18), "BRI");
             var schedule = Assert.Single(today.Data!.Schedules);
-            Assert.Equal(45, schedule.CandidateOvertimeMinutes);
-            Assert.Equal(15, schedule.ApprovedOvertimeMinutes);
-            Assert.Equal("Pending", schedule.OvertimeApprovalStatus);
-
-            var pending = overtime.Single(item => item.ReviewStatus == "Pending");
-            var approved = await CreateService("admin-user", "admin", "Admin")
-                .ApproveAsync(pending.ApprovalGuid, new ReviewAttendanceApprovalDto
-                {
-                    ApprovedOvertimeMinutes = 30,
-                    ReviewRemark = "批准剩余加班",
-                });
-            Assert.True(approved.Success, approved.Message);
-            Assert.Equal(1, await _db.Queryable<AttendanceSchedule>().CountAsync(item =>
-                !item.IsDeleted && item.Status == "Active" && item.ScheduleGuid == "manager-schedule"));
-            var afterApproval = await CreateService("manager-user", "manager", "StoreManager")
-                .GetMyTodayAsync(new DateTime(2026, 5, 18), "BRI");
-            Assert.True(afterApproval.Success, afterApproval.Message);
-            var approvedSchedule = Assert.Single(afterApproval.Data!.Schedules);
-            Assert.Equal(45, approvedSchedule.CandidateOvertimeMinutes);
-            Assert.Equal(45, approvedSchedule.ApprovedOvertimeMinutes);
-            Assert.Equal("Approved", approvedSchedule.OvertimeApprovalStatus);
+            // 早到 18 分 + 晚走 22 分（22:30 四舍五入后 23）只作提示，不计薪、不进待审。
+            Assert.InRange(schedule.OutsideScheduleMinutes, 40, 41);
+            Assert.Equal(0, schedule.ApprovedOvertimeMinutes);
+            Assert.Null(schedule.OvertimeApprovalStatus);
+            Assert.Equal(0, await _db.Queryable<AttendanceApproval>()
+                .CountAsync(item => item.SourceType == "Overtime"));
         }
 
         [Fact]
@@ -3696,7 +3917,7 @@ namespace BlazorApp.Api.Tests
             await SeedScheduleAsync();
             await _db.Insertable(CreateStoredPunch("open-in", "ClockIn", new DateTime(2026, 5, 18, 8, 40, 0)))
                 .ExecuteCommandAsync();
-            _timeProvider.SetUtcNow(new DateTime(2026, 5, 18, 8, 0, 0, DateTimeKind.Utc));
+            _timeProvider.SetUtcNow(new DateTime(2026, 5, 18, 14, 30, 0, DateTimeKind.Utc));
             var service = CreateService("staff-user", "staff", "StoreStaff");
             await service.GetMyTodayAsync(new DateTime(2026, 5, 18), "BRI");
             await _db.Insertable(CreateStoredPunch("final-out", "ClockOut", new DateTime(2026, 5, 18, 17, 0, 0)))
@@ -3724,7 +3945,7 @@ namespace BlazorApp.Api.Tests
             await SeedScheduleAsync();
             await _db.Insertable(CreateStoredPunch("reopen-in", "ClockIn", new DateTime(2026, 5, 18, 9, 0, 0)))
                 .ExecuteCommandAsync();
-            _timeProvider.SetUtcNow(new DateTime(2026, 5, 18, 8, 0, 0, DateTimeKind.Utc));
+            _timeProvider.SetUtcNow(new DateTime(2026, 5, 18, 14, 30, 0, DateTimeKind.Utc));
             var service = CreateService("staff-user", "staff", "StoreStaff");
 
             await service.GetMyTodayAsync(new DateTime(2026, 5, 18), "BRI");
@@ -3980,8 +4201,7 @@ namespace BlazorApp.Api.Tests
             Assert.Equal(1, results.Count(item => item.ErrorCode == "SEGMENT_LIMIT_REACHED"));
             Assert.Equal(1, await _db.Queryable<AttendancePunchAdjustment>()
                 .CountAsync(item => item.Status == "Applied"));
-            Assert.Equal(1, await _db.Queryable<AttendancePunch>()
-                .CountAsync(item => !item.IsDeleted && item.AdjustmentGuid != null));
+            Assert.Equal(4, await _db.Queryable<AttendancePunch>().CountAsync());
         }
 
         [Fact]
@@ -3991,7 +4211,7 @@ namespace BlazorApp.Api.Tests
             await SeedScheduleAsync();
             await _db.Insertable(CreateStoredPunch("concurrent-open", "ClockIn", new DateTime(2026, 5, 18, 9, 0, 0)))
                 .ExecuteCommandAsync();
-            _timeProvider.SetUtcNow(new DateTime(2026, 5, 18, 8, 0, 0, DateTimeKind.Utc));
+            _timeProvider.SetUtcNow(new DateTime(2026, 5, 18, 14, 30, 0, DateTimeKind.Utc));
             var service = CreateService("staff-user", "staff", "StoreStaff");
 
             await Task.WhenAll(
@@ -4044,8 +4264,8 @@ namespace BlazorApp.Api.Tests
             Assert.True(clockOut.Success, clockOut.Message);
             Assert.Equal(0, await _db.Queryable<AttendanceApproval>()
                 .CountAsync(item => item.SourceType == "MissingClockOut" && item.ReviewStatus == "Pending"));
-            Assert.Equal(1, await _db.Queryable<AttendanceApproval>()
-                .CountAsync(item => item.SourceType == "MissingClockOut" && item.ReviewStatus == "Cancelled"));
+            // 当天没过完不生成漏下班，也就没有要取消的。
+            Assert.False(await _db.Queryable<AttendanceApproval>().AnyAsync(item => item.SourceType == "MissingClockOut"));
         }
 
         [Fact]
@@ -5208,6 +5428,12 @@ namespace BlazorApp.Api.Tests
         private AttendanceReactService CreateService(string userGuid, string username, params string[] roles)
             => CreateService(userGuid, username, true, roles);
 
+        /// <summary>计入工时口径的打卡（原始打卡 + 店长改过的时间），按时间排序。</summary>
+        private async Task<List<AttendancePunch>> WorkTimePunchesAsync(string scheduleGuid) =>
+            (await AttendanceReactService.LoadWorkTimePunchesAsync(_db, new[] { scheduleGuid }))
+                .OrderBy(item => item.PunchTimeUtc)
+                .ToList();
+
         private AttendanceReactService CreateService(
             string userGuid,
             string username,
@@ -5255,7 +5481,10 @@ namespace BlazorApp.Api.Tests
                 _punchAuthorizationProtector,
                 new StubAuthorizationService(_deniedPermissions),
                 // 默认 null：老用例不接通知平台；审批推送用例通过 UseApprovalNotifications 注入。
-                _approvalNotifier
+                _approvalNotifier,
+                _chatPunchChangeNotifier,
+                _chatPunchCardSender,
+                _chatRosterPinSender
             );
         }
 
@@ -5293,13 +5522,22 @@ namespace BlazorApp.Api.Tests
                 CreateStoredPunchForSchedule($"{scheduleGuid}-out", scheduleGuid, "BRI", "staff-user", "ClockOut", new DateTime(2026, 5, 18, 17, 23, 0)),
             }).ExecuteCommandAsync();
             _timeProvider.SetUtcNow(new DateTime(2026, 5, 18, 8, 0, 0, DateTimeKind.Utc));
-            var today = await CreateService("staff-user", "staff", "StoreStaff")
-                .GetMyTodayAsync(new DateTime(2026, 5, 18), "BRI");
-            Assert.True(today.Success, today.Message);
-            return await _db.Queryable<AttendanceApproval>().FirstAsync(item =>
-                item.SourceType == "Overtime"
-                && item.SourceGuid == scheduleGuid
-                && item.ReviewStatus == "Pending");
+            // 店长提交、等别人批的加班申请 30 分钟（打卡只超出 23 分钟，允许多填）。
+            var approval = new AttendanceApproval
+            {
+                ApprovalGuid = $"{scheduleGuid}-overtime",
+                SourceType = "Overtime",
+                SourceGuid = scheduleGuid,
+                StoreCode = "BRI",
+                ApplicantUserGuid = "staff-user",
+                ReviewStatus = "Pending",
+                ReviewRemark = "收货加班",
+                CandidateOvertimeMinutes = 30,
+                IsManagerCreated = true,
+                CreatedAt = DateTime.UtcNow,
+            };
+            await _db.Insertable(approval).ExecuteCommandAsync();
+            return approval;
         }
 
         private sealed class StubAuthorizationService(IReadOnlySet<string> deniedPermissions)

@@ -1,7 +1,10 @@
 {
-  "platforms": ["apple"],
+  "platforms": ["apple", "android"],
   "apple": {
     "modules": ["HBExternalDisplayModule"],
     "appDelegateSubscribers": ["HBExternalDisplayAppDelegateSubscriber"]
+  },
+  "android": {
+    "modules": ["expo.modules.hbexternaldisplay.HBExternalDisplayModule"]
   }
 }

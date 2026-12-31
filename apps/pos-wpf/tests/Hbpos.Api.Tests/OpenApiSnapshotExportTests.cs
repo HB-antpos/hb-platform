@@ -49,6 +49,9 @@ public sealed class OpenApiSnapshotExportTests
         Assert.Contains("/api/v1/stores/current/pos-settings/sync", document, StringComparison.Ordinal);
         Assert.Contains("/api/v1/stores/current/pos-settings/ack", document, StringComparison.Ordinal);
         Assert.Contains("PosSettingsSyncDto", document, StringComparison.Ordinal);
+        Assert.Contains("/api/v1/stores/current/screen-messages/pending", document, StringComparison.Ordinal);
+        Assert.Contains("/api/v1/stores/current/screen-messages/{id}/ack", document, StringComparison.Ordinal);
+        Assert.Contains("PosScreenMessageSyncDto", document, StringComparison.Ordinal);
 
         AssertSharedSaleCartOpenApiContract(document);
         AssertDeviceActivationRequestOpenApiContract(document);
@@ -574,6 +577,10 @@ public sealed class OpenApiSnapshotExportTests
                 services.AddSingleton<IDailyCloseSchemaInitializer>(new NoOp());
                 services.RemoveAll<ICashMovementSchemaInitializer>();
                 services.AddSingleton<ICashMovementSchemaInitializer>(new NoOp());
+                services.RemoveAll<IReceiptDeviceLinkSchemaInitializer>();
+                services.AddSingleton<IReceiptDeviceLinkSchemaInitializer>(new NoOp());
+                services.RemoveAll<IOrderCashSettlementSchemaInitializer>();
+                services.AddSingleton<IOrderCashSettlementSchemaInitializer>(new NoOp());
                 services.RemoveAll<IInstallmentRepaymentClaimSchemaInitializer>();
                 services.AddSingleton<IInstallmentRepaymentClaimSchemaInitializer>(new NoOp());
                 services.RemoveAll<IInstallmentCancelClaimSchemaInitializer>();
@@ -690,6 +697,8 @@ public sealed class OpenApiSnapshotExportTests
         ILinklySettlementSchemaInitializer,
         IDailyCloseSchemaInitializer,
         ICashMovementSchemaInitializer,
+        IReceiptDeviceLinkSchemaInitializer,
+        IOrderCashSettlementSchemaInitializer,
         IInstallmentRepaymentClaimSchemaInitializer,
         IInstallmentCancelClaimSchemaInitializer,
         ISquareWebhookSchemaInitializer,

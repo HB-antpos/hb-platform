@@ -35,7 +35,7 @@ import type {
   StoreProductPriceQueryDto,
   SyncToOtherStoresDto,
 } from '../../../types/storeProductPrice'
-import { CopyOutlined, PrinterOutlined } from '@ant-design/icons'
+import { BarcodeOutlined, CopyOutlined, PrinterOutlined } from '@ant-design/icons'
 import { copyTextToClipboard } from '../../../utils/clipboard'
 import { discountRateToDecimal, formatDiscountRate } from '../../../utils/discountRate'
 import { useAuthStore } from '../../../store/auth'
@@ -57,15 +57,21 @@ import {
 import { createLatestRequestGate } from './latestRequestGate'
 import multiStoreMessagesEn from './multiStoreMessages.en.json'
 import multiStoreMessagesZh from './multiStoreMessages.zh.json'
+import setCodeMessagesEn from './setCodeMessages.en.json'
+import setCodeMessagesZh from './setCodeMessages.zh.json'
+// 与进货单页共用的多码 / 套装维护弹窗
+import ProductSetCodeMaintenanceModal from '../LocalSupplierInvoices/InvoiceEdit/ProductSetCodeMaintenanceModal'
 
-// 多分店相关文案随本页代码块懒注册，不进首屏 i18n 包
+// 多分店、多码 / 套装相关文案随本页代码块懒注册，不进首屏 i18n 包
 registerPageMessages({ zh: multiStoreMessagesZh, en: multiStoreMessagesEn })
+registerPageMessages({ zh: setCodeMessagesZh, en: setCodeMessagesEn })
 
 type DataType = StoreProductPriceRow
 
 const productTypeMap: Record<number, { labelKey: string; color: string }> = {
   0: { labelKey: 'posAdmin.productPrice.normalProduct', color: 'default' },
-  1: { labelKey: 'posAdmin.productPrice.weighProduct', color: 'blue' },
+  // ProductType 1 是套装（与商品管理一致），此前误显示成「称重」
+  1: { labelKey: 'posAdmin.products.setProduct', color: 'blue' },
   2: { labelKey: 'posAdmin.productPrice.multiCodeProductType', color: 'purple' },
 }
 
@@ -102,6 +108,11 @@ export default function StoreProductPricePage() {
   const [copying, setCopying] = useState(false)
   const eventSourceRef = useRef<EventSource | null>(null)
 
+  // 多码 / 套装弹窗：按行的分店打开；focusBarcode 为子项条码命中时要定位的条码
+  const [setCodeTarget, setSetCodeTarget] = useState<{ productCode: string; storeCode: string; focusBarcode?: string } | null>(null)
+  // 保存多码 / 套装会同步全部启用分店，后端只允许超级管理员；其他人只能查看
+  const canEditSetCodes = access.isAdmin
+
   // 促销海报弹窗：打开时对「分店 + 选中商品」取快照，关闭动画结束后置空卸载
   const [promoPosterSession, setPromoPosterSession] = useState<{ storeCode: string; products: PromoPosterProduct[] } | null>(null)
 
@@ -125,6 +136,7 @@ export default function StoreProductPricePage() {
         storeCodes: selectedStoreCodes,
         search: values.search || undefined,
         localSupplierCode: values.localSupplierCode || undefined,
+        productType: values.productType ?? undefined,
         pageNumber: page,
         pageSize,
         sortBy: sortField,
@@ -413,6 +425,17 @@ export default function StoreProductPricePage() {
     [sortField, sortOrder],
   )
 
+  const openSetCodeModal = useCallback((row: DataType, focusBarcode?: string) => {
+    const productCode = row.productCode?.trim()
+    const storeCode = row.storeCode?.trim()
+    if (!productCode) return
+    if (!storeCode) {
+      message.warning(t('posAdmin.productPrice.setCodes.missingStore', '这一行没有分店，无法打开多码 / 套装'))
+      return
+    }
+    setSetCodeTarget({ productCode, storeCode, focusBarcode: focusBarcode?.trim() || undefined })
+  }, [t])
+
   const columns: ColumnsType<DataType> = useMemo(() => [
     {
       title: t('posAdmin.productPrice.rowIndex', '序号'),
@@ -481,7 +504,7 @@ export default function StoreProductPricePage() {
       dataIndex: 'barcode',
       key: 'barcode',
       width: 132,
-      render: (v: string) => (
+      render: (v: string, row: DataType) => (
         <div className="store-product-price-barcode-cell">
           <BarcodePreview
             value={v}
@@ -493,6 +516,36 @@ export default function StoreProductPricePage() {
             textMaxWidth={104}
             textNoWrap
           />
+          {/* 关键字只靠子项条码命中时，提示命中的是哪个子项条码 */}
+          {row.matchedSetBarcode ? (
+            <Tooltip
+              title={row.matchedSetType === 1
+                ? t('posAdmin.productPrice.setCodes.matchedSetTooltip', '通过套装子项条码 {{barcode}} 匹配到本商品，点击打开并定位', { barcode: row.matchedSetBarcode })
+                : t('posAdmin.productPrice.setCodes.matchedMultiTooltip', '通过多码条码 {{barcode}} 匹配到本商品，点击打开并定位', { barcode: row.matchedSetBarcode })}
+            >
+              <Tag
+                color="orange"
+                role="button"
+                tabIndex={0}
+                style={{ cursor: 'pointer', marginTop: 2, maxWidth: '100%', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', display: 'block' }}
+                onClick={() => openSetCodeModal(row, row.matchedSetBarcode)}
+                onKeyDown={(event) => {
+                  if (event.key !== 'Enter' && event.key !== ' ') return
+                  event.preventDefault()
+                  openSetCodeModal(row, row.matchedSetBarcode)
+                }}
+              >
+                {'↳ '}
+                {row.matchedSetType === 1
+                  ? t('posAdmin.productPrice.setCodes.matchedSet', '子项 {{barcode}}', { barcode: row.matchedSetBarcode })
+                  : t('posAdmin.productPrice.setCodes.matchedMulti', '多码 {{barcode}}', { barcode: row.matchedSetBarcode })}
+                {row.matchedSetActive === false ? ` · ${t('posAdmin.productPrice.setCodes.matchedInactive', '已停用')}` : ''}
+                {(row.matchedSetCount ?? 0) > 1
+                  ? ` · ${t('posAdmin.productPrice.setCodes.matchedMore', '等 {{count}} 个', { count: row.matchedSetCount })}`
+                  : ''}
+              </Tag>
+            </Tooltip>
+          ) : null}
         </div>
       ),
     },
@@ -507,11 +560,39 @@ export default function StoreProductPricePage() {
       title: t('posAdmin.productPrice.productType', '商品类型'),
       dataIndex: 'productType',
       key: 'productType',
-      width: 76,
+      width: 88,
       align: 'center',
-      render: (v: number) => {
-        const info = productTypeMap[v] || { labelKey: String(v), color: 'default' }
-        return <Tag color={info.color}>{t(info.labelKey)}</Tag>
+      render: (v: number | null | undefined, row: DataType) => {
+        // 商品类型为空按普通商品显示
+        const type = v ?? 0
+        const info = productTypeMap[type] || { labelKey: String(type), color: 'default' }
+        const isCodeType = type === 1 || type === 2
+        const label = isCodeType
+          ? t('posAdmin.productPrice.setCodes.typeWithCount', '{{type}} · {{count}}', { type: t(info.labelKey), count: row.setCodeCount ?? 0 })
+          : t(info.labelKey)
+        // 超级管理员点任何类型都能编辑（普通商品可改成多码 / 套装）；其他人只能查看已有的多码 / 套装
+        if (!canEditSetCodes && !isCodeType) return <Tag color={info.color}>{label}</Tag>
+        return (
+          <Tooltip title={canEditSetCodes
+            ? t('posAdmin.productPrice.setCodes.editTooltip', '点击编辑多码 / 套装')
+            : t('posAdmin.productPrice.setCodes.viewTooltip', '点击查看多码 / 套装')}
+          >
+            <Tag
+              color={info.color}
+              role="button"
+              tabIndex={0}
+              style={{ cursor: 'pointer' }}
+              onClick={() => openSetCodeModal(row)}
+              onKeyDown={(event) => {
+                if (event.key !== 'Enter' && event.key !== ' ') return
+                event.preventDefault()
+                openSetCodeModal(row)
+              }}
+            >
+              {label}
+            </Tag>
+          </Tooltip>
+        )
       },
     },
    
@@ -598,7 +679,25 @@ export default function StoreProductPricePage() {
       width: 80,
       render: (v: string) => <span className="store-product-price-code-cell">{v || '-'}</span>,
     },
-  ], [t, isMultiStore, formatStoreName, sortOrderFor])
+    {
+      title: t('column.action', '操作'),
+      key: 'setCodeAction',
+      width: 104,
+      fixed: 'right',
+      align: 'center',
+      render: (_: unknown, row: DataType) => {
+        const isCodeType = row.productType === 1 || row.productType === 2
+        if (!canEditSetCodes && !isCodeType) return '-'
+        return (
+          <Button type="link" size="small" icon={<BarcodeOutlined />} onClick={() => openSetCodeModal(row, row.matchedSetBarcode)}>
+            {canEditSetCodes
+              ? t('posAdmin.productPrice.setCodes.actionEdit', '多码 / 套装')
+              : t('posAdmin.productPrice.setCodes.actionView', '查看')}
+          </Button>
+        )
+      },
+    },
+  ], [t, isMultiStore, formatStoreName, sortOrderFor, canEditSetCodes, openSetCodeModal])
 
   const selectedCount = selectedRowKeys.length
 
@@ -653,8 +752,19 @@ export default function StoreProductPricePage() {
               allowClear
             />
           </Form.Item>
+          <Form.Item name="productType" label={t('posAdmin.productPrice.productType', '商品类型')}>
+            <Select
+              allowClear
+              placeholder={t('posAdmin.productPrice.setCodes.allTypes', '全部类型')}
+              style={{ width: 120 }}
+              options={[
+                { label: t('posAdmin.products.setProduct', '套装'), value: 1 },
+                { label: t('posAdmin.productPrice.multiCodeProductType', '多码'), value: 2 },
+              ]}
+            />
+          </Form.Item>
           <Form.Item name="search" label={t('common.query', '查询')}>
-            <Input allowClear placeholder={t('posAdmin.productPrice.searchPlaceholder', '商品代码/名称/货号/条码')} style={{ width: 240 }} />
+            <Input allowClear placeholder={t('posAdmin.productPrice.setCodes.searchPlaceholder', '商品代码/名称/货号/条码/子项条码')} style={{ width: 280 }} />
           </Form.Item>
           <Form.Item>
             <Space>
@@ -694,7 +804,7 @@ export default function StoreProductPricePage() {
           loading={loading}
           dataSource={data}
           columns={columns}
-          scroll={{ x: isMultiStore ? 1630 : 1520, y: 600 }}
+          scroll={{ x: isMultiStore ? 1734 : 1624, y: 600 }}
           virtual
           rowSelection={{
             selectedRowKeys,
@@ -713,6 +823,16 @@ export default function StoreProductPricePage() {
           size="small"
         />
       </Card>
+
+      <ProductSetCodeMaintenanceModal
+        open={setCodeTarget != null}
+        productCode={setCodeTarget?.productCode}
+        storeCode={setCodeTarget?.storeCode}
+        focusBarcode={setCodeTarget?.focusBarcode}
+        readOnly={!canEditSetCodes}
+        onClose={() => setSetCodeTarget(null)}
+        onSaved={() => loadData()}
+      />
 
       <Modal
         open={batchModalOpen}

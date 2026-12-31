@@ -27,11 +27,17 @@ import type zhCopy from "@/locales/zh/releaseOverview.json";
 
 export type ReleaseOverviewCopy = typeof zhCopy;
 
-export type OverviewTerminal = "mobile" | "ipad" | "handheld" | "wpf";
+export type OverviewTerminal =
+  | "mobile"
+  | "ipad"
+  | "android-pad"
+  | "handheld"
+  | "wpf";
 
 export const OVERVIEW_TERMINALS: readonly OverviewTerminal[] = [
   "mobile",
   "ipad",
+  "android-pad",
   "handheld",
   "wpf",
 ];
@@ -43,6 +49,8 @@ export type ReleaseLaneKey =
   | "mobile-android-ota"
   | "ipad-ios-native"
   | "ipad-ios-ota"
+  | "android-pad-android-native"
+  | "android-pad-android-ota"
   | "handheld-android-native"
   | "handheld-ios-native"
   | "handheld-android-ota"
@@ -88,6 +96,18 @@ export const RELEASE_LANES: readonly ReleaseLaneDefinition[] = [
     key: "ipad-ios-ota",
     terminal: "ipad",
     target: { terminal: "ipad", channel: "ota", platform: "ios" },
+  },
+  // 安卓平板原生最低构建号策略：落到 APK（原生）页签，策略与安装包同屏。
+  {
+    key: "android-pad-android-native",
+    terminal: "android-pad",
+    target: { terminal: "android-pad", channel: "native", platform: "android" },
+  },
+  // 安卓平板 OTA 基线：与 iPad 同一套接口，platform=android。
+  {
+    key: "android-pad-android-ota",
+    terminal: "android-pad",
+    target: { terminal: "android-pad", channel: "ota", platform: "android" },
   },
   {
     key: "handheld-android-native",
@@ -196,9 +216,16 @@ export interface MobileAndroidNativePolicy extends LaneAudit {
   enabled: boolean;
   minimumSupportedBuildNumber: number | null;
   latestBuild: { appVersion: string; appBuildVersion: number } | null;
+  /** 投放范围：只有安卓平板可按分店 / 设备灰度；缺省按全部。 */
+  targetScope?: "all" | "stores" | "devices";
+  targetStoreGuids?: string[];
+  targetDeviceRegistrationIds?: number[];
 }
 
-/** 员工端安卓原生策略（/app-update-policies/mobile-android），现有移动端 API 未覆盖。 */
+/**
+ * 安卓原生最低构建号策略：员工端（/app-update-policies/mobile-android）与
+ * 安卓平板（/app-update-policies/pos-ipad-android）同一形状。
+ */
 export function normalizeMobileAndroidNativePolicy(
   raw: unknown,
 ): MobileAndroidNativePolicy {
@@ -221,6 +248,24 @@ export function normalizeMobileAndroidNativePolicy(
             appBuildVersion: buildVersion,
           }
         : null,
+    // 旧后端不返回作用域字段、或返回未知值：按 all，不臆造灰度范围（同 Web）。
+    targetScope:
+      record.targetScope === "stores" || record.targetScope === "devices"
+        ? record.targetScope
+        : "all",
+    targetStoreGuids: Array.isArray(record.targetStoreGuids)
+      ? record.targetStoreGuids.filter(
+          (value): value is string => typeof value === "string",
+        )
+      : [],
+    targetDeviceRegistrationIds: Array.isArray(
+      record.targetDeviceRegistrationIds,
+    )
+      ? record.targetDeviceRegistrationIds.filter(
+          (value): value is number =>
+            Number.isInteger(value) && Number(value) > 0,
+        )
+      : [],
     ...readLaneAudit(raw),
   };
 }
@@ -246,6 +291,9 @@ export interface ReleaseOverviewSources {
   mobileAndroidOta?: LaneSource<AuditedOtaPolicy>;
   ipadNative?: LaneSource<{ policy: NativePolicy; releases: NativeRelease[] }>;
   ipadOta?: LaneSource<AuditedIpadOtaRollout>;
+  androidPadNative?: LaneSource<MobileAndroidNativePolicy>;
+  /** 安卓平板 OTA 基线：同 iPad 的接口，platform=android。 */
+  androidPadOta?: LaneSource<AuditedIpadOtaRollout>;
   /** 手持 4 条线路共用一个接口，失败时 4 条一起标 error。 */
   handheld?: LaneSource<AuditedHandheldPolicy[]>;
   /** WPF 通道的全量版本（含停用），用于策略摘要。 */
@@ -471,18 +519,24 @@ export function summarizeNativeLane(
   );
 }
 
-/** 员工端安卓原生：目标固定为当前公开的 production 包，只设最低支持构建号。 */
+/**
+ * 安卓原生（员工端 / 安卓平板同一形状）：目标固定为当前公开的 production 包，只设最低支持构建号。
+ */
 export function summarizeMobileAndroidNativeLane(
   policy: MobileAndroidNativePolicy,
   copy: ReleaseOverviewCopy,
+  key:
+    | "mobile-android-native"
+    | "android-pad-android-native" = "mobile-android-native",
 ): ReleaseLaneSummary {
   const latest = policy.latestBuild;
   const minimum =
     policy.minimumSupportedBuildNumber !== null
       ? `build ${policy.minimumSupportedBuildNumber}`
       : null;
+  const targetScope = policy.targetScope ?? "all";
   return finalize(
-    "mobile-android-native",
+    key,
     {
       enabled: policy.enabled,
       target: latest
@@ -491,7 +545,14 @@ export function summarizeMobileAndroidNativeLane(
       detail: null,
       minimum,
       mode: minimum ? "minimum" : "optional",
-      scope: copy.scope.all,
+      // 安卓平板可按分店 / 设备灰度：总览不能把灰度显示成「全部」，否则会让人以为所有平板都被强制。
+      scope: formatScope(
+        targetScope,
+        targetScope === "devices"
+          ? (policy.targetDeviceRegistrationIds?.length ?? 0)
+          : (policy.targetStoreGuids?.length ?? 0),
+        copy,
+      ),
       updatedAt: policy.updatedAt,
       updatedBy: policy.updatedBy,
       attentions: [],
@@ -525,13 +586,19 @@ export function summarizeMobileOtaLane(
   );
 }
 
+/**
+ * 大屏收银 OTA 基线（iPad / 安卓平板共用）：线路键取自基线自身的 platform。
+ * 旧版主后台不认 platform 时，安卓请求会拿到 iPad 基线（键为 ipad-ios-ota），
+ * 汇总时在安卓平板的数据源里找不到 android-pad-android-ota，该线路自然显示读取失败，
+ * 不会把 iPad 策略冒充成安卓平板的。
+ */
 export function summarizeIpadOtaLane(
   rollout: AuditedIpadOtaRollout,
   copy: ReleaseOverviewCopy,
 ): ReleaseLaneSummary {
   const release = rollout.release;
   return finalize(
-    "ipad-ios-ota",
+    rollout.platform === "android" ? "android-pad-android-ota" : "ipad-ios-ota",
     {
       enabled: rollout.enabled,
       target: release?.runtimeVersion
@@ -743,6 +810,24 @@ export function buildReleaseLanes(
     ...fromSource(["ipad-ios-ota"], sources.ipadOta, copy, (rollout) => [
       summarizeIpadOtaLane(rollout, copy),
     ]),
+    ...fromSource(
+      ["android-pad-android-native"],
+      sources.androidPadNative,
+      copy,
+      (policy) => [
+        summarizeMobileAndroidNativeLane(
+          policy,
+          copy,
+          "android-pad-android-native",
+        ),
+      ],
+    ),
+    ...fromSource(
+      ["android-pad-android-ota"],
+      sources.androidPadOta,
+      copy,
+      (rollout) => [summarizeIpadOtaLane(rollout, copy)],
+    ),
     ...fromSource(
       Object.values(HANDHELD_LANE_KEYS),
       sources.handheld,

@@ -1,13 +1,20 @@
 import Constants from "expo-constants";
+import Storage from "expo-sqlite/kv-store";
 
+import { createExpoOtaChannelBindingStore } from "../../features/app-updates/expo-ota-channel-binding";
 import { ExpoOtaUpdatePort } from "../../features/app-updates/expo-ota-update-port";
 import { HbposPosIpadOtaUpdateApi } from "../../features/app-updates/hbpos-pos-ipad-ota-update-api";
-import { OtaUpdateCoordinator } from "../../features/app-updates/ota-update-coordinator";
+import {
+  OtaUpdateCoordinator,
+  shouldCheckOtaPolicy,
+} from "../../features/app-updates/ota-update-coordinator";
 import {
   createStartupOtaRecoveryPolicyStore,
   StartupOtaRecovery,
 } from "../../features/app-updates/startup-ota-recovery";
 import { createAxiosHbposTransport } from "../api/axios-transport";
+import { HBPOS_DEVICE_SYSTEM } from "../api/hbpos-api";
+import { otaUpdatePlatformForDeviceSystem } from "../contracts/ota-app-updates";
 import { ExpoSecureStoreAdapter } from "../security/expo-secure-store";
 import {
   DeviceCredentialStore,
@@ -79,8 +86,12 @@ export async function loadExpoStartupOtaRecovery(
     Updates.runtimeVersion,
     appVersion,
   );
-  // 与完整 runtime 的 automaticChecksConfigured 完全一致。
-  const enabled = extra?.hbpos?.automaticOtaChecks === true;
+  // 与完整 runtime 的判定完全一致（iPad 与安卓平板都按原生包是否配置 OTA 决定；安卓平板查自己的策略端点）。
+  const enabled = shouldCheckOtaPolicy({
+    automaticChecksConfigured: extra?.hbpos?.automaticOtaChecks === true,
+    updatesEnabled: Updates.isEnabled,
+    deviceSystem: HBPOS_DEVICE_SYSTEM,
+  });
   const coordinator = new OtaUpdateCoordinator({
     automaticChecksEnabled: enabled,
     metadata: {
@@ -89,16 +100,22 @@ export async function loadExpoStartupOtaRecovery(
       currentUpdateGroupId: readCurrentUpdateGroupId(Updates.manifest),
     },
     policyStore: createStartupOtaRecoveryPolicyStore(),
-    remote: new HbposPosIpadOtaUpdateApi(transport),
+    remote: new HbposPosIpadOtaUpdateApi(
+        transport,
+        otaUpdatePlatformForDeviceSystem(HBPOS_DEVICE_SYSTEM),
+      ),
     installer: new ExpoOtaUpdatePort({
       enabled: Updates.isEnabled,
       runtimeVersion: Updates.runtimeVersion,
+      launchChannel: Updates.channel ?? null,
+      nativeBuild: Constants.nativeBuildVersion ?? "0",
+      channelBinding: createExpoOtaChannelBindingStore(Storage),
+      platform: otaUpdatePlatformForDeviceSystem(HBPOS_DEVICE_SYSTEM),
       updates: {
         setUpdateRequestHeadersOverride: (headers) =>
           Updates.setUpdateRequestHeadersOverride(headers),
         checkForUpdateAsync: () => Updates.checkForUpdateAsync(),
         fetchUpdateAsync: () => Updates.fetchUpdateAsync(),
-        reloadAsync: () => Updates.reloadAsync(),
       },
     }),
   });

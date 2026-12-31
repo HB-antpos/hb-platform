@@ -26,6 +26,9 @@ internal sealed class FakeFaceEngine : IFaceMatcher, IVisitorRegistry
 
     public List<string> CreatedGroups { get; } = [];
 
+    /// <summary>建库时收到的到期时间（验证流水线把门店本地次日 02:00 传给了引擎）。</summary>
+    public Dictionary<string, DateTime> GroupDeadlines { get; } = new(StringComparer.Ordinal);
+
     public List<(string GroupId, string PersonId)> CreatedPersons { get; } = [];
 
     /// <summary>接下来要抛出的异常（先进先出）；队列空了才正常返回。</summary>
@@ -37,6 +40,9 @@ internal sealed class FakeFaceEngine : IFaceMatcher, IVisitorRegistry
 
     /// <summary>搜索前先 await 它（用来在测试里卡住第一个搜索，观察第二个是否被串行挡住）。</summary>
     public Func<Task>? SearchGate { get; set; }
+
+    /// <summary>同上，但能看到请求（按要搜的库判断是哪家店，只卡住某一家店的搜索）。</summary>
+    public Func<FaceSearchRequest, Task>? SearchGateFor { get; set; }
 
     public bool AllowEmptyGroupSearch { get; set; } = true;
 
@@ -86,6 +92,11 @@ internal sealed class FakeFaceEngine : IFaceMatcher, IVisitorRegistry
                 await gate();
             }
 
+            if (SearchGateFor is { } gateFor)
+            {
+                await gateFor(request);
+            }
+
             if (SearchFailures.TryDequeue(out var failure))
             {
                 throw failure;
@@ -133,7 +144,7 @@ internal sealed class FakeFaceEngine : IFaceMatcher, IVisitorRegistry
         }
     }
 
-    public Task CreateGroupAsync(string groupId, CancellationToken cancellationToken)
+    public Task CreateGroupAsync(string groupId, DateTime deleteAfterUtc, CancellationToken cancellationToken)
     {
         if (CreateGroupFailures.TryDequeue(out var failure))
         {
@@ -143,6 +154,7 @@ internal sealed class FakeFaceEngine : IFaceMatcher, IVisitorRegistry
         lock (_gate)
         {
             CreatedGroups.Add(groupId);
+            GroupDeadlines[groupId] = deleteAfterUtc;
             _groups.TryAdd(groupId, new HashSet<string>(StringComparer.Ordinal));
         }
 
@@ -213,6 +225,15 @@ internal sealed class FakeFaceMatchStore : IFaceMatchStore
 
     public int EvaluationFailuresRemaining { get; set; }
 
+    /// <summary>某家店是否已有计数（加锁读：并行处理的测试会在处理线程写入的同时来查）。</summary>
+    public bool HasBucketFor(string storeCode)
+    {
+        lock (_gate)
+        {
+            return Buckets.Keys.Any(key => key.StoreCode == storeCode);
+        }
+    }
+
     public TrafficDelta Total()
     {
         lock (_gate)
@@ -249,7 +270,8 @@ internal sealed class FakeFaceMatchStore : IFaceMatchStore
         return Task.CompletedTask;
     }
 
-    public Task ApplyTrafficAsync(TrafficUpdate update, CancellationToken cancellationToken)
+    /// <summary>计数 + 可选的评估行（与真实实现一样：计数先提交，评估行失败不抛、不影响计数，只返回 false）。</summary>
+    public Task<bool> ApplyTrafficAsync(TrafficUpdate update, EvaluationRecord? evaluation, CancellationToken cancellationToken)
     {
         lock (_gate)
         {
@@ -280,9 +302,25 @@ internal sealed class FakeFaceMatchStore : IFaceMatchStore
             {
                 VisitorCounts[update.VisitGroupId] = VisitorCounts.GetValueOrDefault(update.VisitGroupId) + update.VisitorsAdded;
             }
+
+            if (evaluation is null)
+            {
+                return Task.FromResult(true);
+            }
+
+            if (EvaluationFailuresRemaining > 0)
+            {
+                EvaluationFailuresRemaining--;
+                return Task.FromResult(false);
+            }
+
+            if (Evaluations.All(existing => existing.CaptureId != evaluation.CaptureId))
+            {
+                Evaluations.Add(evaluation);
+            }
         }
 
-        return Task.CompletedTask;
+        return Task.FromResult(true);
     }
 
     public Task<UnwelcomeEntryInfo?> FindUnwelcomeEntryAsync(string tencentPersonId, CancellationToken cancellationToken)

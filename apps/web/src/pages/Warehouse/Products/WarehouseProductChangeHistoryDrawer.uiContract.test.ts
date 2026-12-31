@@ -41,4 +41,24 @@ for (const locale of [zh, en]) {
   assert(locale.containers?.actions?.viewProductHistory, '货柜明细历史入口文案必须提供中英文')
 }
 
+// 商品陈列图里改价 / 打折的来源名称：放在随抽屉懒加载的文案里（不进首屏语言包），由抽屉自己注册。
+const lazyZh = JSON.parse(readFileSync(path.resolve(process.cwd(), 'src/pages/Warehouse/Products/changeHistoryMessages.zh.json'), 'utf8'))
+const lazyEn = JSON.parse(readFileSync(path.resolve(process.cwd(), 'src/pages/Warehouse/Products/changeHistoryMessages.en.json'), 'utf8'))
+assert(
+  drawerSource.includes('registerPageMessages({ zh: changeHistoryMessagesZh, en: changeHistoryMessagesEn })'),
+  '修改记录抽屉必须自己注册懒加载的来源名称，货柜明细里打开时才不会显示成英文代码',
+)
+assert(lazyZh.warehouse?.changeHistory?.sources?.Planogram === '商品陈列图', '陈列图来源必须有中文名称')
+assert(typeof lazyEn.warehouse?.changeHistory?.sources?.Planogram === 'string' && lazyEn.warehouse.changeHistory.sources.Planogram, '陈列图来源必须有英文名称')
+for (const [name, lazy, global] of [['zh', lazyZh, zh], ['en', lazyEn, en]] as const) {
+  // 注册时不覆盖已有键：同一个来源代码两边都写的话，懒加载这份会被悄悄忽略
+  for (const code of Object.keys(lazy.warehouse.changeHistory.sources)) {
+    assert(!(code in (global.warehouse?.changeHistory?.sources ?? {})), `${name}: 来源 ${code} 已在全局语言包里，不要在懒加载文案里重复定义`)
+  }
+}
+assert(
+  JSON.stringify(Object.keys(lazyZh.warehouse.changeHistory.sources)) === JSON.stringify(Object.keys(lazyEn.warehouse.changeHistory.sources)),
+  '懒加载的来源名称中英文键必须一致',
+)
+
 console.log('WarehouseProductChangeHistoryDrawer.uiContract.test: ok')

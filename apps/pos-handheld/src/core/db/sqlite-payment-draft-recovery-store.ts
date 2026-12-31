@@ -458,6 +458,30 @@ implements PersistedOrderDraftPort {
   }
 
   /**
+   * 该订单是否是「进行中的退货单」：return_actions 里有未结案（processing / unknown）的退货，
+   * 且退货单在 local_orders 里仍是 Draft。
+   *
+   * 退货退款的 attempt 复用 PaymentAttemptService，其订单 GUID 是退货单：退货单在 prepare 阶段
+   * 以 Draft 写入 local_orders，耐久事实在退货执行账本，永远没有「支付草稿绑定」。
+   * assertPersisted 要求支付草稿绑定，所以对退货单必然失败——调用方先用本方法放行退货单，
+   * 再对其余订单走 assertPersisted。只读；已结案（declined / completed）的退货不放行，
+   * 结案之后不应再有任何 provider 动作。
+   */
+  public async isActiveReturnRefundOrder(orderGuidInput: string): Promise<boolean> {
+    const orderGuid = strictId(orderGuidInput, "return refund order guid");
+    const row = await this.connection.getFirst<{ present: unknown }>(
+      `SELECT 1 AS present
+       FROM return_actions a
+       INNER JOIN local_orders o ON o.order_guid = a.return_order_guid
+       WHERE a.return_order_guid = ?
+         AND a.state IN ('processing', 'unknown')
+         AND o.state = 'Draft'`,
+      [orderGuid],
+    );
+    return row !== null && row !== undefined;
+  }
+
+  /**
    * 运行时公开投影只读取订单和活动 tender 真相。定价状态、provider 引用、
    * idempotency key 及受保护字段均不越过此边界。
    */
@@ -896,11 +920,23 @@ implements PersistedOrderDraftPort {
       const actionCount = integer(usage?.action_count, "draft action count");
       // 单个 binding 尚无 attempt 时，Abandoned 与 attempt INSERT 在同一排他事务序列化；
       // 旧异步流程之后会被 abandoned-draft 触发器拒绝，无法越过首次 provider 调用门。
+      // 界面每次点付款都会生成新动作号，断网时连点两次会留下多条「从未建 attempt」的绑定；
+      // 只要全部都没有 attempt 且没有手动刷卡，就都是未触碰的动作，可以放弃（否则只能等联网或强退重来）。
+      const bindingSignatures = await transaction.getAll<{ request_signature: unknown }>(
+        "SELECT request_signature FROM payment_action_bindings WHERE order_guid = ?",
+        [orderGuid],
+      );
+      const hasManualCardBinding = bindingSignatures.some(
+        (row) =>
+          parseBoundActionSignature(
+            text(row.request_signature, "payment action request signature"),
+          ).provider === "manual-card",
+      );
       const untouchedBoundAction =
         attemptCount === 0 &&
-        actionCount === 1 &&
+        actionCount >= 1 &&
         unresolvedBoundAction !== null &&
-        unresolvedBoundAction.provider !== "manual-card";
+        !hasManualCardBinding;
       const resolvedHistory = attemptCount === actionCount && unresolvedBoundAction === null;
       if (
         tenderCount !== 0 ||
@@ -1439,8 +1475,10 @@ function normalizeLine(
     throw new TypeError("Payment cart line mode is inconsistent.");
   }
   const actualAmount = audInteger(input.actualAmount, "line actual amount");
+  // 销售行允许 0 元：送一件、行折扣 100%、整单折扣分摊到小件，收银页都放行。
+  // 少收钱由 normalizeCart 的整单合计大于 0 把关，不靠逐行大于 0。
   if (
-    (mode === "sale" && actualAmount.cents <= 0) ||
+    (mode === "sale" && actualAmount.cents < 0) ||
     (mode === "return" && actualAmount.cents >= 0)
   ) {
     throw new TypeError("Payment cart line amount sign is invalid.");
@@ -1836,12 +1874,33 @@ async function readBoundAction(
   // 先校验每条不可变历史，再忽略可证明安全的终态，避免损坏记录被 SQL 过滤掉。
   const candidates = rows.flatMap((row) => {
     const candidate = recoverBoundActionCandidate(row, orderGuid);
-    return candidate ? [candidate] : [];
+    return candidate
+      ? [{
+          action: candidate,
+          started: nullableText(row.persisted_attempt_id) !== null,
+          // 已取消且没有 tender 就是没扣钱，不算未决；recoverBoundActionCandidate 已核对过身份。
+          cancelled:
+            row.attempt_state === "Cancelled" && Number(row.tender_count) === 0,
+        }]
+      : [];
   });
-  if (candidates.length > 1) {
+  // 已经建出 attempt 的绑定才可能有外部副作用，多于一条未决是真正需要人工支持的歧义，仍然 fail closed。
+  const started = candidates.filter((candidate) => candidate.started);
+  const unresolved = started.filter((candidate) => !candidate.cancelled);
+  if (unresolved.length > 1) {
     throw new Error("Multiple payment action bindings require support.");
   }
-  return candidates[0] ?? null;
+  if (unresolved[0]) return unresolved[0].action;
+  // 先收了部分现金或券、再刷卡取消两次，会留下多条已取消的绑定。旧实现当成歧义抛错，
+  // 第三次刷卡失败，重启后整台设备停在启动失败页。取最近一次取消，沿用单次取消的恢复流程。
+  const lastCancelled = started.at(-1);
+  if (lastCancelled) return lastCancelled.action;
+  // 没有任何 attempt 的绑定（动作号已绑定，但在建 attempt 之前就被离线 / 配置门禁拦下）从未调用过任何 provider，
+  // 也没有 tender，可证明安全：界面每次点付款都会生成新动作号，断网时连点两次、或刷卡两次都没走到建 attempt，
+  // 同一订单就会留下两条这样的绑定。旧实现把它们当成「多个未决动作」抛错，本单卡死，
+  // 而启动恢复也走同一查询，重启后整台设备停在启动失败页。绑定表有不可变触发器无法清理，
+  // 所以恢复时取最新的一条（rows 按创建时间升序），更早的一律忽略。
+  return candidates.at(-1)?.action ?? null;
 }
 
 function recoverBoundActionCandidate(

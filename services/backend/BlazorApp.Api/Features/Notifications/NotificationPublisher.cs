@@ -22,7 +22,7 @@ internal sealed class NotificationPublisher(
     TimeProvider timeProvider,
     ILogger<NotificationPublisher> logger,
     IOptionsMonitor<ExpoPushOptions>? pushOptions = null
-) : INotificationPublisher
+) : INotificationPublisher, IPushOnlyNotificationPublisher
 {
     internal const int MaxTypeLength = 64;
     internal const int MaxTitleLength = 200;
@@ -127,6 +127,70 @@ internal sealed class NotificationPublisher(
 
         await DispatchRealtimeAsync(recipients, NotificationMapper.ToDto(notification, readAtUtc: null));
         return new NotificationPublishResult(notification.NotificationId, rows.Count, Deduplicated: false);
+    }
+
+    public async Task<PushOnlyPublishResult> PublishPushOnlyAsync(
+        NotificationPublishRequest request,
+        CancellationToken cancellationToken = default
+    )
+    {
+        // 与 PublishAsync 同样的限制：SqlSugar 不支持事务嵌套，必须在业务事务提交之后调用。
+        if (_db.Ado.IsAnyTran())
+        {
+            throw new InvalidOperationException(
+                "通知必须在业务事务提交之后发布：当前连接上已有未结束的事务。"
+            );
+        }
+
+        var normalized = Normalize(request);
+        if (normalized.DedupeKey != null
+            && await FindIdByDedupeKeyAsync(normalized.DedupeKey, cancellationToken) != null)
+        {
+            return new PushOnlyPublishResult(0, Deduplicated: true);
+        }
+
+        var recipients = await recipientResolver.ResolveAsync(request.Audience, cancellationToken);
+        var now = timeProvider.GetUtcNow().UtcDateTime;
+        var notification = new AppNotification
+        {
+            NotificationId = Guid.NewGuid().ToString("N"),
+            Type = normalized.Type,
+            Priority = normalized.Priority,
+            Title = normalized.Title,
+            Body = normalized.Body,
+            DataJson = normalized.DataJson,
+            StoreCode = normalized.StoreCode,
+            DedupeKey = normalized.DedupeKey,
+            CreatedAtUtc = now,
+            ExpiresAtUtc = normalized.ExpiresAtUtc,
+            CreatedBy = normalized.CreatedBy,
+        };
+        // 没有一台手机要推（总开关没开、都没登记过手机）就什么都不写：正文不该平白在主库留一份。
+        var deliveries = await BuildPushDeliveriesAsync(notification, recipients, now, cancellationToken);
+        if (deliveries.Count == 0)
+        {
+            return new PushOnlyPublishResult(0, Deduplicated: false);
+        }
+
+        // 不写接收人行，所以任何人的收件箱和未读数都不受影响；也不走实时通道。
+        var transaction = await _db.Ado.UseTranAsync(async () =>
+        {
+            await _db.Insertable(notification).ExecuteCommandAsync(cancellationToken);
+            await _db.Insertable(deliveries).ExecuteCommandAsync(cancellationToken);
+        });
+        if (transaction.IsSuccess)
+        {
+            return new PushOnlyPublishResult(deliveries.Count, Deduplicated: false);
+        }
+
+        var error = transaction.ErrorException ?? new InvalidOperationException("保存通知失败");
+        // 并发下同一幂等键被别的请求抢先写入：以先写入的那条为准。
+        if (normalized.DedupeKey != null && SqlErrorClassifier.IsUniqueViolation(error))
+        {
+            return new PushOnlyPublishResult(0, Deduplicated: true);
+        }
+
+        throw error;
     }
 
     public async Task<bool> RevokeAsync(string dedupeKey, CancellationToken cancellationToken = default)

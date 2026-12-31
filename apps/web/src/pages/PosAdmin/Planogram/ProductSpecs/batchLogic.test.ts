@@ -202,7 +202,7 @@ const rows = (prefix: string, count: number, hasSpec = true) =>
 
 // ---------- 目标与请求体 ----------
 const filter: ProductSpecBatchFilter = {
-  keyword: '', status: 'all', warehouseCategoryGuids: ['wh-a'], localSupplierCode: null, supplierCategoryGuids: [], supplierCategoryUnassignedOnly: false, grades: ['A', 'none'],
+  keyword: '', status: 'all', warehouseCategoryGuids: ['wh-a'], localSupplierCode: null, supplierCategoryGuids: [], supplierCategoryUnassignedOnly: false, grades: ['A', 'none'], supplyStatuses: ['delisted'],
 }
 {
   const selection = selectionAdd(EMPTY_BATCH_SELECTION, [{ productCode: 'B', hasSpec: false }, { productCode: 'A', hasSpec: true }]).selection

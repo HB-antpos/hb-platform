@@ -29,8 +29,12 @@ interface TrafficQuery extends TrafficRange {
   store: string
 }
 
-/** 客流统计页签（Traffic.View）：门店 + 日期范围，按天汇总，单日显示分小时。唯一访客数全程标注「估算」。 */
-export default function TrafficTab({ context }: { context: FaceMatchTabContext }) {
+/**
+ * 客流统计（StoreTraffic.View）：门店 + 日期范围，按天汇总，单日显示分小时。唯一访客数全程标注「估算」。
+ * 2026-11-30 起不再是人脸比对页的页签，由独立页面 /pos-admin/store-traffic（pages/PosAdmin/StoreTraffic）渲染，
+ * 所以只依赖分店选项，不需要人脸比对的配置与权限标志。
+ */
+export default function TrafficTab({ context }: { context: Pick<FaceMatchTabContext, 'storeOptions' | 'storeOptionsFailed'> }) {
   const { t } = useTranslation()
   const { storeOptions, storeOptionsFailed } = context
   const [store, setStore] = useState<string | null>(null)

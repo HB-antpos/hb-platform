@@ -65,7 +65,7 @@ async function run() {
     fetchExecutiveHourlyTraffic,
   } = await import("./api");
   const { fetchStatisticsFreshness } = await import("./statistics-freshness");
-  const requests: { url: string; timeout?: number; signal?: AbortSignal }[] = [];
+  const requests: { url: string; timeout?: number; signal?: AbortSignal; params?: unknown }[] = [];
   const freshStatisticMetadata = {
     statisticStatus: "Fresh",
     statisticUpdatedAt: "2026-09-01T00:00:00.000Z",
@@ -104,8 +104,8 @@ async function run() {
     return [];
   };
   const originalGet = apiClient.get;
-  apiClient.get = (async (url: string, config?: { timeout?: number; signal?: AbortSignal }) => {
-    requests.push({ url, timeout: config?.timeout, signal: config?.signal });
+  apiClient.get = (async (url: string, config?: { timeout?: number; signal?: AbortSignal; params?: unknown }) => {
+    requests.push({ url, timeout: config?.timeout, signal: config?.signal, params: config?.params });
     return { data: responseFor(url) };
   }) as typeof apiClient.get;
 
@@ -117,7 +117,9 @@ async function run() {
     await fetchProductReportTotalRevenue(query);
     await fetchSupplierReportRows("australia", query);
     await fetchProductReportProductRows("china", query, undefined, 1);
-    await fetchSupplierBranchBreakdown("australia", query, "S1");
+    await fetchSupplierBranchBreakdown("australia", query, ["S1", "S2"]);
+    assert.deepEqual((requests.at(-1)?.params as URLSearchParams).getAll("supplierCodes"), ["S1", "S2"],
+      "供应商多选时每个代码各传一个 supplierCodes 参数，后端按列表接收");
     await fetchProductBranchBreakdown(query, "P1");
     await fetchProductReportStoreOptions();
     assert.equal(requests.at(-1)?.url, "/react/v1/mobile-reports/store-options",

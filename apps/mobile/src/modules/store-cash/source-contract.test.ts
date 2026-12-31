@@ -124,4 +124,17 @@ for (const name of expectedRoutes) {
   }
 }
 
+// ───────── 离开守卫：先解除拦截再重发 ─────────
+{
+  const guard = readFileSync(join(moduleDir, "use-leave-guard.ts"), "utf8");
+  // SDK 58：拦截还开着时重发同一个动作会再被拦、又回到回调再重发，页面卡死（2026-12-21 人脸名单「提交后卡住」同一原因）。
+  // 必须用 usePreventRemove 返回的解除函数先解除拦截，再重发并显式写回 source。
+  assert.ok(/const disablePrevention = usePreventRemove\(/.test(guard), "离开守卫要拿到 usePreventRemove 返回的解除函数");
+  assert.ok(
+    /disablePrevention\(\);\s*navigation\.dispatch\(\{ \.\.\.action, source: action\.source \}\)/.test(guard),
+    "重发离开动作前先解除拦截，并显式写回 source",
+  );
+  assert.ok(!/navigation\.dispatch\(data\.action\)/.test(guard), "不能在拦截未解除时直接重发 data.action");
+}
+
 console.log("source-contract.test.ts: ok");

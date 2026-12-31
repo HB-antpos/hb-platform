@@ -23,11 +23,32 @@ public sealed record RemoteMaintenanceCommitInternalRequest(
     string ClientVersion,
     string Password);
 
+public sealed record RemoteMaintenanceAndroidRegisterInternalRequest(
+    Guid OperationId,
+    string HardwareId,
+    string RustdeskId,
+    string ClientVersion,
+    string Password,
+    string DeviceModel);
+
 public sealed class RemoteMaintenanceService
 {
     private const int EnabledDeviceStatus = 1;
     private const string PosDeviceType = "POS";
     private const string WindowsDeviceSystem = "Windows";
+    private const string AndroidTabletDeviceSystem = "AndroidTablet";
+    /// <summary>定制版 RustDesk 安卓包名；配置的 PackageName 不等于它时安卓包视为未就绪。</summary>
+    public const string AndroidRustdeskPackageName = "com.hbweb.rustdesk";
+    public const string AndroidRustdeskArtifactKind = "rustdesk-android";
+    private const string AndroidNotReadyCode = "REMOTE_MAINTENANCE_ANDROID_NOT_READY";
+    public const string AndroidRegistrationDisabledCode = "REMOTE_MAINTENANCE_ANDROID_REGISTRATION_DISABLED";
+    /// <summary>收银 App 生成的固定密码最短长度；RustDesk 登记接口同样要求至少 8 位。</summary>
+    private const int MinAndroidPasswordLength = 8;
+    // 安卓包按 4MB 分段下载，每段都会过就绪校验；文件路径、大小、修改时间与期望哈希都没变时复用上次的哈希结果，
+    // 避免每段都把整个 APK 重新算一遍 SHA-256。任一项变化（换包、改配置）都会重新计算。
+    private static readonly object AndroidHashCacheLock = new();
+    // 正式包与试点包各占一格，交替校验两个包时不会互相把对方的缓存挤掉。
+    private static readonly Dictionary<string, string> AndroidVerifiedHashKeys = new(StringComparer.Ordinal);
     private const int MaxComputerNameLength = 120;
     private const int MaxRustdeskIdLength = 120;
     private const int MaxVersionLength = 80;
@@ -74,16 +95,7 @@ public sealed class RemoteMaintenanceService
         var dbQuery = _dbContext.Db.Queryable<RemoteMaintenanceDevice>()
             .Where(x => !x.IsDeleted);
 
-        var keyword = Normalize(query.Keyword, 120);
-        if (!string.IsNullOrWhiteSpace(keyword))
-        {
-            dbQuery = dbQuery.Where(x => x.StoreCode.Contains(keyword)
-                || x.DeviceCode.Contains(keyword)
-                || x.ComputerName.Contains(keyword)
-                || (x.RustdeskId != null && x.RustdeskId.Contains(keyword)));
-        }
-        var storeCode = Normalize(query.StoreCode, 50);
-        if (!string.IsNullOrWhiteSpace(storeCode)) dbQuery = dbQuery.Where(x => x.StoreCode == storeCode);
+        // 服务状态和在线状态是快照自己的字段，继续在数据库里过滤；分店和关键字要按当前登记比对，放到下面解析之后。
         var serviceStatus = Normalize(query.ServiceStatus, 20);
         if (!string.IsNullOrWhiteSpace(serviceStatus)) dbQuery = dbQuery.Where(x => x.ServiceStatus == serviceStatus);
         var onlineStatus = Normalize(query.OnlineStatus, 20)?.ToLowerInvariant();
@@ -92,20 +104,101 @@ public sealed class RemoteMaintenanceService
         if (onlineStatus == RemoteMaintenanceOnlineStatuses.Offline) dbQuery = dbQuery.Where(x => x.LastSeenAtUtc != null && x.LastSeenAtUtc < threshold);
 
         cancellationToken.ThrowIfCancellationRequested();
-        var total = await dbQuery.CountAsync();
+        // 一台收银设备一行，总量是百级：全部取出后在内存里筛选和分页。只取列表要用的列，不读凭据和 token。
         var rows = await dbQuery.OrderByDescending(x => x.LastSeenAtUtc)
             .OrderByDescending(x => x.RegisteredAtUtc)
-            .Skip((page - 1) * pageSize).Take(pageSize).ToListAsync();
+            .Select(x => new RemoteMaintenanceDevice
+            {
+                Id = x.Id, DeviceRegistrationId = x.DeviceRegistrationId, HardwareId = x.HardwareId,
+                StoreCode = x.StoreCode, DeviceCode = x.DeviceCode, ComputerName = x.ComputerName,
+                RustdeskId = x.RustdeskId, ClientVersion = x.ClientVersion, AgentVersion = x.AgentVersion,
+                ObservedRustDeskVersion = x.ObservedRustDeskVersion, ServiceStatus = x.ServiceStatus,
+                LastSeenAtUtc = x.LastSeenAtUtc, RegisteredAtUtc = x.RegisteredAtUtc
+            })
+            .ToListAsync();
+        var visible = await ApplyCurrentRegistrationAsync(rows, cancellationToken);
+
+        IEnumerable<RemoteMaintenanceDevice> matched = visible;
+        var keyword = Normalize(query.Keyword, 120);
+        if (!string.IsNullOrWhiteSpace(keyword))
+        {
+            matched = matched.Where(x => ContainsIgnoreCase(x.StoreCode, keyword)
+                || ContainsIgnoreCase(x.DeviceCode, keyword)
+                || ContainsIgnoreCase(x.ComputerName, keyword)
+                || ContainsIgnoreCase(x.RustdeskId, keyword));
+        }
+        var storeCode = Normalize(query.StoreCode, 50);
+        if (!string.IsNullOrWhiteSpace(storeCode))
+            matched = matched.Where(x => string.Equals(x.StoreCode, storeCode, StringComparison.OrdinalIgnoreCase));
+        var filtered = matched.ToList();
+        var skip = (int)Math.Min(int.MaxValue, ((long)page - 1) * pageSize);
         var response = new RemoteMaintenanceDeviceListResponseDto
         {
-            Items = rows.Select(x => MapListItem(x, threshold, GetConfiguredRustdeskVersion())).ToList(),
-            Total = total,
+            Items = filtered.Skip(skip).Take(pageSize).Select(x => MapListItem(x, threshold, GetConfiguredRustdeskVersion())).ToList(),
+            Total = filtered.Count,
             Page = page,
             PageSize = pageSize,
             ServerTimeUtc = now
         };
         return RemoteMaintenanceResult<RemoteMaintenanceDeviceListResponseDto>.Ok(response);
     }
+
+    /// <summary>
+    /// 把列表行的登记 ID、分店和设备号换成这台设备当前的登记（与公司通讯录同一套解析），并去掉已经失效的行。
+    /// 快照里的值只在收银端对账成功时才更新，设备换店后没人登录就一直是旧分店；这里每次读取都现算，不写回快照。
+    /// 失效的行 = 解析不到当前登记，且快照记下的那条登记已停用或已不存在（设备停用，或安卓平板换店后留下的旧行）。
+    /// 这种行通讯录不收、密码也读不了，列表里不再显示；只是不显示，不改数据，登记重新启用后会自动回来。
+    /// 解析不出但登记仍启用的行保留快照里的值；POSM 查询失败时全部照常返回，不隐藏任何行。
+    /// </summary>
+    private async Task<IReadOnlyList<RemoteMaintenanceDevice>> ApplyCurrentRegistrationAsync(
+        IReadOnlyList<RemoteMaintenanceDevice> rows, CancellationToken cancellationToken)
+    {
+        if (rows.Count == 0) return rows;
+        Dictionary<Guid, POSM_设备注册信息表> registrations;
+        HashSet<int> enabledSnapshotRegistrationIds;
+        try
+        {
+            registrations = await RemoteMaintenanceRegistrationResolver.ResolveAsync(_posmContext, rows, cancellationToken);
+            // 只对解析不出的行补查一次：快照记下的登记是否还启用。正常情况下这批很少（个位数）。
+            var unresolvedRegistrationIds = rows
+                .Where(row => !registrations.ContainsKey(row.Id))
+                .Select(row => row.DeviceRegistrationId)
+                .Distinct()
+                .ToArray();
+            enabledSnapshotRegistrationIds = unresolvedRegistrationIds.Length == 0
+                ? []
+                : (await _posmContext.Db.Queryable<POSM_设备注册信息表>()
+                    .Where(x => unresolvedRegistrationIds.Contains(x.ID) && x.设备状态 == EnabledDeviceStatus)
+                    .Select(x => x.ID)
+                    .ToListAsync()).ToHashSet();
+        }
+        catch (OperationCanceledException) { throw; }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "读取设备当前登记失败，远程维护列表沿用快照里的分店和设备号");
+            return rows;
+        }
+
+        var visible = new List<RemoteMaintenanceDevice>(rows.Count);
+        foreach (var row in rows)
+        {
+            if (registrations.TryGetValue(row.Id, out var registration))
+            {
+                row.DeviceRegistrationId = registration.ID;
+                row.StoreCode = Normalize(registration.分店代码, 50) ?? row.StoreCode;
+                row.DeviceCode = Normalize(registration.系统设备编号, 100) ?? row.DeviceCode;
+                visible.Add(row);
+            }
+            else if (enabledSnapshotRegistrationIds.Contains(row.DeviceRegistrationId))
+            {
+                visible.Add(row);
+            }
+        }
+        return visible;
+    }
+
+    private static bool ContainsIgnoreCase(string? value, string keyword) =>
+        value is not null && value.Contains(keyword, StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
     /// 设备管理列表用：按设备注册 ID 批量取 RustDesk 客户端版本（只读，只带版本号，不碰 ID/密码/令牌）。
@@ -209,11 +302,17 @@ public sealed class RemoteMaintenanceService
         var readiness = ValidateArtifactReadiness();
         if (!readiness.Success)
             return RemoteMaintenanceResult<RemoteMaintenanceManifestDto>.Fail(readiness.Code!, readiness.Message!);
-        return RemoteMaintenanceResult<RemoteMaintenanceManifestDto>.Ok(BuildManifest());
+        // 管理端额外带出安卓包；安卓包未就绪只是不带这一项，Windows 清单照常返回。
+        var android = ValidateAndroidArtifactReadiness();
+        return RemoteMaintenanceResult<RemoteMaintenanceManifestDto>.Ok(BuildManifest(
+            android.Success ? BuildAndroidArtifact(android.Data!, "/api/remote-maintenance/admin/artifacts/" + AndroidRustdeskArtifactKind) : null));
     }
 
     public RemoteMaintenanceResult<RemoteMaintenanceArtifactFile> GetArtifactFile(string kind)
     {
+        // 安卓包单独校验，不受 Windows 两个包是否就绪影响，也不改变 Windows 包的校验流程。
+        if (string.Equals(kind.Trim(), AndroidRustdeskArtifactKind, StringComparison.OrdinalIgnoreCase))
+            return GetAndroidArtifactFile();
         var readiness = ValidateArtifactReadiness();
         if (!readiness.Success)
             return RemoteMaintenanceResult<RemoteMaintenanceArtifactFile>.Fail(readiness.Code!, readiness.Message!);
@@ -358,10 +457,164 @@ public sealed class RemoteMaintenanceService
     public async Task<RemoteMaintenanceResult<RemoteMaintenanceArtifactFile>> GetArtifactFileForHardwareAsync(
         string kind, string hardwareId, CancellationToken cancellationToken = default)
     {
+        // 安卓包只给安卓平板 POS；Windows 设备拿不到 APK，安卓平板也拿不到 Windows 的 rustdesk / status-agent。
+        if (string.Equals(kind.Trim(), AndroidRustdeskArtifactKind, StringComparison.OrdinalIgnoreCase))
+        {
+            if (!IsFeatureEnabled()) return RemoteMaintenanceResult<RemoteMaintenanceArtifactFile>.Fail("REMOTE_MAINTENANCE_DISABLED", "远程维护功能未启用");
+            var androidRegistration = await ResolveEnabledPosAsync(hardwareId, AndroidTabletDeviceSystem, cancellationToken);
+            if (androidRegistration is null)
+                return RemoteMaintenanceResult<RemoteMaintenanceArtifactFile>.Fail("REMOTE_MAINTENANCE_DEVICE_DISABLED", "当前设备不是有效的安卓平板 POS 设备");
+            return GetAndroidArtifactFile();
+        }
         var registration = await ResolveEnabledWindowsPosAsync(hardwareId, cancellationToken);
         if (registration is null)
             return RemoteMaintenanceResult<RemoteMaintenanceArtifactFile>.Fail("REMOTE_MAINTENANCE_DEVICE_DISABLED", "设备已失效");
         return GetArtifactFile(kind);
+    }
+
+    /// <summary>
+    /// 安卓平板 POS 拉取 RustDesk 服务器配置与 APK 信息。只认最新一条注册为 启用 + POS + AndroidTablet 的设备；
+    /// 下载地址指向设备接口 artifacts/rustdesk-android（POS API 转发时再改写成本地相对路径）。
+    /// </summary>
+    public async Task<RemoteMaintenanceResult<RemoteMaintenanceAndroidClientDto>> GetAndroidClientAsync(
+        string hardwareId, CancellationToken cancellationToken = default)
+    {
+        if (!IsFeatureEnabled()) return RemoteMaintenanceResult<RemoteMaintenanceAndroidClientDto>.Fail("REMOTE_MAINTENANCE_DISABLED", "远程维护功能未启用");
+        // 先核设备再校验文件：不符合的设备不触发整包哈希。
+        var registration = await ResolveEnabledPosAsync(hardwareId, AndroidTabletDeviceSystem, cancellationToken);
+        if (registration is null)
+            return RemoteMaintenanceResult<RemoteMaintenanceAndroidClientDto>.Fail("REMOTE_MAINTENANCE_DEVICE_DISABLED", "当前设备不是有效的安卓平板 POS 设备");
+        var readiness = ValidateAndroidArtifactReadiness();
+        if (!readiness.Success) return RemoteMaintenanceResult<RemoteMaintenanceAndroidClientDto>.Fail(readiness.Code!, readiness.Message!);
+        return RemoteMaintenanceResult<RemoteMaintenanceAndroidClientDto>.Ok(new()
+        {
+            IdServer = _options.Value.IdServer,
+            RelayServer = _options.Value.RelayServer,
+            PublicKey = _options.Value.PublicKey,
+            Artifact = BuildAndroidArtifact(readiness.Data!, "/api/remote-maintenance/artifacts/" + AndroidRustdeskArtifactKind)
+        });
+    }
+
+    /// <summary>
+    /// 安卓平板 POS 登记公司版 RustDesk 的 ID 与固定密码，登记后进公司地址簿、可用 monitor token 发心跳。
+    /// 安卓 RustDesk 装好后才登记，所以一步完成（WPF 是先 prepare、装完再 commit）。按 DeviceRegistrationId 一台一行。
+    /// 同一 operationId 重放：密码必须一致，RustDesk ID/版本变了就刷新（重装）。
+    /// 换了 operationId（收银 App 数据被清后重新登记）：覆盖密码、换 monitor token、心跳序号清零（2026-12-01 定：
+    /// 设备凭据 + 收银员票据已证明是这台平板，不像 WPF 那样报冲突）。
+    /// </summary>
+    public async Task<RemoteMaintenanceResult<RemoteMaintenanceCommitResponseDto>> RegisterAndroidAsync(
+        RemoteMaintenanceAndroidRegisterInternalRequest request, CancellationToken cancellationToken = default)
+    {
+        static RemoteMaintenanceResult<RemoteMaintenanceCommitResponseDto> Fail(string code, string message) =>
+            RemoteMaintenanceResult<RemoteMaintenanceCommitResponseDto>.Fail(code, message);
+
+        if (!IsFeatureEnabled()) return Fail("REMOTE_MAINTENANCE_DISABLED", "远程维护功能未启用");
+        if (!_options.Value.AndroidRegistrationEnabled) return Fail(AndroidRegistrationDisabledCode, "安卓平板远程协助登记未开放");
+        if (!await _schemaReadiness.IsReadyAsync(cancellationToken)) return Fail("REMOTE_MAINTENANCE_NOT_READY", "远程维护数据库迁移尚未完成");
+        if (request.OperationId == Guid.Empty) return Fail("OPERATION_ID_REQUIRED", "operationId 必须提供");
+        var rustdeskId = Normalize(request.RustdeskId, MaxRustdeskIdLength + 1);
+        var clientVersion = Normalize(request.ClientVersion, MaxVersionLength + 1);
+        var password = request.Password ?? string.Empty;
+        if (rustdeskId is null || rustdeskId.Length > MaxRustdeskIdLength || !rustdeskId.All(char.IsAsciiLetterOrDigit)
+            || clientVersion is null || clientVersion.Length > MaxVersionLength
+            || password.Length < MinAndroidPasswordLength || password.Length > 256)
+            return Fail("REMOTE_MAINTENANCE_INVALID_REQUEST", "RustDesk ID、版本或密码无效");
+        var computerName = Normalize(request.DeviceModel, MaxComputerNameLength) ?? "Android";
+
+        var registration = await ResolveEnabledPosAsync(request.HardwareId, AndroidTabletDeviceSystem, cancellationToken);
+        if (registration is null) return Fail("REMOTE_MAINTENANCE_DEVICE_NOT_ELIGIBLE", "当前设备不是有效的安卓平板 POS 设备");
+        var hardwareId = Normalize(request.HardwareId, 100)!;
+        var storeCode = Normalize(registration.分店代码, 50) ?? string.Empty;
+        var deviceCode = Normalize(registration.系统设备编号, 100) ?? string.Empty;
+        var row = await _dbContext.Db.Queryable<RemoteMaintenanceDevice>()
+            .FirstAsync(x => x.DeviceRegistrationId == registration.ID && !x.IsDeleted);
+
+        if (row is not null && row.LastOperationId == request.OperationId && IsCommitted(row))
+            return await ReplayAndroidRegistrationAsync(row, request.OperationId, rustdeskId, clientVersion, password, computerName);
+
+        var token = GenerateToken();
+        var deviceId = row?.Id ?? Guid.NewGuid();
+        var response = new RemoteMaintenanceCommitResponseDto { DeviceId = deviceId, MonitorToken = token, HeartbeatUrl = BuildHeartbeatUrl(deviceId) };
+        var commitCiphertext = _secretProtector.ProtectOperationResponse(JsonSerializer.Serialize(response));
+        var credentialCiphertext = _secretProtector.ProtectPassword(password);
+        var tokenHash = Hash(token);
+        if (row is null)
+        {
+            var inserted = new RemoteMaintenanceDevice
+            {
+                Id = deviceId, DeviceRegistrationId = registration.ID, HardwareId = hardwareId, StoreCode = storeCode,
+                DeviceCode = deviceCode, ComputerName = computerName, RustdeskId = rustdeskId, ClientVersion = clientVersion,
+                RegisteredAtUtc = EnsureUtc(_utcNow()), LastAcceptedSequence = 0, LastOperationId = request.OperationId,
+                MonitorTokenHash = tokenHash, CredentialCiphertext = credentialCiphertext, CommitResponseCiphertext = commitCiphertext,
+                IsDeleted = false
+            };
+            try { await _dbContext.Db.Insertable(inserted).ExecuteCommandAsync(); }
+            catch (Exception ex) when (ex.Message.Contains("UX_HBweb_RemoteMaintenanceDevice_DeviceRegistrationId", StringComparison.OrdinalIgnoreCase))
+            {
+                return Fail("REMOTE_MAINTENANCE_OPERATION_CONFLICT", "设备登记正在被其他操作处理");
+            }
+            _logger.LogInformation("Android remote assist registered. DeviceId={DeviceId}, RegistrationId={RegistrationId}", deviceId, registration.ID);
+            return RemoteMaintenanceResult<RemoteMaintenanceCommitResponseDto>.Ok(response);
+        }
+
+        // 覆盖旧登记：条件带上旧操作号，和并发的另一次登记交错时只有一方成功。
+        var previousOperationId = row.LastOperationId;
+        var update = _dbContext.Db.Updateable<RemoteMaintenanceDevice>()
+            .SetColumns(x => new RemoteMaintenanceDevice
+            {
+                HardwareId = hardwareId, StoreCode = storeCode, DeviceCode = deviceCode, ComputerName = computerName,
+                RustdeskId = rustdeskId, ClientVersion = clientVersion, LastOperationId = request.OperationId,
+                MonitorTokenHash = tokenHash, CredentialCiphertext = credentialCiphertext, CommitResponseCiphertext = commitCiphertext,
+                LastAcceptedSequence = 0, LastAcceptedAtUtc = null
+            });
+        // 显式判空：SqlSugar 对可空 Guid 与变量比较时不会生成 IS NULL。
+        var affected = previousOperationId.HasValue
+            ? await update.Where(x => x.Id == row.Id && !x.IsDeleted && x.LastOperationId == previousOperationId.Value).ExecuteCommandAsync()
+            : await update.Where(x => x.Id == row.Id && !x.IsDeleted && x.LastOperationId == null).ExecuteCommandAsync();
+        if (affected != 1) return Fail("REMOTE_MAINTENANCE_OPERATION_CONFLICT", "设备登记正在被其他操作处理");
+        _logger.LogWarning(
+            "Android remote assist re-registered; credential and monitor token replaced. DeviceId={DeviceId}, RegistrationId={RegistrationId}, OldRustdeskId={OldRustdeskId}, NewRustdeskId={NewRustdeskId}",
+            row.Id, registration.ID, row.RustdeskId, rustdeskId);
+        return RemoteMaintenanceResult<RemoteMaintenanceCommitResponseDto>.Ok(response);
+    }
+
+    /// <summary>同一 operationId 重放：核对密码，ID/版本/型号有变化就刷新，返回首次登记的响应（token 不变）。</summary>
+    private async Task<RemoteMaintenanceResult<RemoteMaintenanceCommitResponseDto>> ReplayAndroidRegistrationAsync(
+        RemoteMaintenanceDevice row, Guid operationId, string rustdeskId, string clientVersion, string password, string computerName)
+    {
+        try
+        {
+            var expected = _secretProtector.UnprotectPassword(row.CredentialCiphertext ?? string.Empty);
+            if (!FixedTimeEquals(expected, password))
+                return RemoteMaintenanceResult<RemoteMaintenanceCommitResponseDto>.Fail("REMOTE_MAINTENANCE_PASSWORD_MISMATCH", "远程维护密码不匹配");
+        }
+        catch
+        {
+            return RemoteMaintenanceResult<RemoteMaintenanceCommitResponseDto>.Fail("REMOTE_MAINTENANCE_CREDENTIAL_UNAVAILABLE", "远程维护密码暂不可用");
+        }
+        if (!string.Equals(row.RustdeskId, rustdeskId, StringComparison.Ordinal)
+            || !string.Equals(row.ClientVersion, clientVersion, StringComparison.Ordinal)
+            || !string.Equals(row.ComputerName, computerName, StringComparison.Ordinal))
+        {
+            var refreshed = await _dbContext.Db.Updateable<RemoteMaintenanceDevice>()
+                .SetColumns(x => new RemoteMaintenanceDevice { RustdeskId = rustdeskId, ClientVersion = clientVersion, ComputerName = computerName })
+                .Where(x => x.Id == row.Id && !x.IsDeleted && x.LastOperationId == operationId && x.CommitResponseCiphertext != null)
+                .ExecuteCommandAsync();
+            if (refreshed != 1)
+                return RemoteMaintenanceResult<RemoteMaintenanceCommitResponseDto>.Fail("REMOTE_MAINTENANCE_OPERATION_CONFLICT", "设备登记正在被其他操作处理");
+            _logger.LogInformation(
+                "Android remote assist registration refreshed. DeviceId={DeviceId}, OldRustdeskId={OldRustdeskId}, NewRustdeskId={NewRustdeskId}",
+                row.Id, row.RustdeskId, rustdeskId);
+        }
+        try
+        {
+            return RemoteMaintenanceResult<RemoteMaintenanceCommitResponseDto>.Ok(
+                JsonSerializer.Deserialize<RemoteMaintenanceCommitResponseDto>(_secretProtector.UnprotectOperationResponse(row.CommitResponseCiphertext!))!);
+        }
+        catch
+        {
+            return RemoteMaintenanceResult<RemoteMaintenanceCommitResponseDto>.Fail("REMOTE_MAINTENANCE_OPERATION_UNAVAILABLE", "操作响应无法恢复");
+        }
     }
 
     public async Task<RemoteMaintenanceResult<object>> HeartbeatAsync(
@@ -437,7 +690,11 @@ public sealed class RemoteMaintenanceService
         return source;
     }
 
-    private async Task<POSM_设备注册信息表?> ResolveEnabledWindowsPosAsync(string hardwareId, CancellationToken cancellationToken)
+    private Task<POSM_设备注册信息表?> ResolveEnabledWindowsPosAsync(string hardwareId, CancellationToken cancellationToken) =>
+        ResolveEnabledPosAsync(hardwareId, WindowsDeviceSystem, cancellationToken);
+
+    /// <summary>该硬件码最新一条注册必须是 启用 + POS + 指定设备系统，否则返回 null。</summary>
+    private async Task<POSM_设备注册信息表?> ResolveEnabledPosAsync(string hardwareId, string deviceSystem, CancellationToken cancellationToken)
     {
         var normalized = Normalize(hardwareId, 100);
         if (string.IsNullOrWhiteSpace(normalized)) return null;
@@ -445,7 +702,7 @@ public sealed class RemoteMaintenanceService
         var latest = await _posmContext.Db.Queryable<POSM_设备注册信息表>()
             .Where(x => x.设备硬件识别码 == normalized)
             .OrderByDescending(x => x.ID).FirstAsync();
-        return latest is not null && latest.设备状态 == EnabledDeviceStatus && string.Equals(latest.设备类型, PosDeviceType, StringComparison.OrdinalIgnoreCase) && string.Equals(latest.设备系统, WindowsDeviceSystem, StringComparison.OrdinalIgnoreCase)
+        return latest is not null && latest.设备状态 == EnabledDeviceStatus && string.Equals(latest.设备类型, PosDeviceType, StringComparison.OrdinalIgnoreCase) && string.Equals(latest.设备系统, deviceSystem, StringComparison.OrdinalIgnoreCase)
             ? latest : null;
     }
 
@@ -467,14 +724,98 @@ public sealed class RemoteMaintenanceService
         return RemoteMaintenanceResult<object>.Ok(new { });
     }
 
-    private RemoteMaintenanceManifestDto BuildManifest() => new()
+    private RemoteMaintenanceManifestDto BuildManifest(RemoteMaintenanceAndroidArtifactDto? rustdeskAndroid = null) => new()
     {
         IdServer = _options.Value.IdServer,
         RelayServer = _options.Value.RelayServer,
         PublicKey = _options.Value.PublicKey,
         Rustdesk = BuildArtifact(_options.Value.RustdeskArtifact, "rustdesk"),
-        StatusAgent = BuildArtifact(_options.Value.StatusAgentArtifact, "status-agent")
+        StatusAgent = BuildArtifact(_options.Value.StatusAgentArtifact, "status-agent"),
+        RustdeskAndroid = rustdeskAndroid
     };
+
+    private RemoteMaintenanceResult<RemoteMaintenanceArtifactFile> GetAndroidArtifactFile()
+    {
+        var readiness = ValidateAndroidArtifactReadiness();
+        if (!readiness.Success) return RemoteMaintenanceResult<RemoteMaintenanceArtifactFile>.Fail(readiness.Code!, readiness.Message!);
+        var artifact = readiness.Data!;
+        return RemoteMaintenanceResult<RemoteMaintenanceArtifactFile>.Ok(new(
+            AndroidRustdeskArtifactKind, artifact.FileName.Trim(), ResolveArtifactPath(artifact.Path), artifact.SizeBytes, artifact.Sha256));
+    }
+
+    /// <summary>
+    /// 公司版 RustDesk 试点安装包（配置项 AndroidRustdeskPilotArtifact），只给设备管家按门店试点用；
+    /// 校验规则与正式包完全相同。收银 App 引导安装、远程维护清单都不读它。
+    /// </summary>
+    public RemoteMaintenanceResult<RemoteMaintenanceArtifactFile> GetAndroidPilotArtifactFile()
+    {
+        var readiness = ValidateAndroidArtifactReadiness(pilot: true);
+        if (!readiness.Success) return RemoteMaintenanceResult<RemoteMaintenanceArtifactFile>.Fail(readiness.Code!, readiness.Message!);
+        var artifact = readiness.Data!;
+        return RemoteMaintenanceResult<RemoteMaintenanceArtifactFile>.Ok(new(
+            AndroidRustdeskArtifactKind, artifact.FileName.Trim(), ResolveArtifactPath(artifact.Path), artifact.SizeBytes, artifact.Sha256));
+    }
+
+    /// <summary>
+    /// 安卓 APK 就绪校验，独立于 Windows 的 <see cref="ValidateArtifactReadiness"/>：
+    /// 功能开关、服务器配置、清单字段完整、包名必须是 com.hbweb.rustdesk、签名证书指纹格式、文件存在且大小与 SHA-256 一致。
+    /// </summary>
+    private RemoteMaintenanceResult<RemoteMaintenanceAndroidArtifactOptions> ValidateAndroidArtifactReadiness(bool pilot = false)
+    {
+        var label = pilot ? "安卓 RustDesk 试点安装包" : "安卓 RustDesk 安装包";
+        var cacheSlot = pilot ? "pilot" : "stable";
+        static RemoteMaintenanceResult<RemoteMaintenanceAndroidArtifactOptions> NotReady(string message) =>
+            RemoteMaintenanceResult<RemoteMaintenanceAndroidArtifactOptions>.Fail(AndroidNotReadyCode, message);
+        if (!IsFeatureEnabled()) return RemoteMaintenanceResult<RemoteMaintenanceAndroidArtifactOptions>.Fail("REMOTE_MAINTENANCE_DISABLED", "远程维护功能未启用");
+        if (string.IsNullOrWhiteSpace(_options.Value.IdServer) || string.IsNullOrWhiteSpace(_options.Value.RelayServer) || string.IsNullOrWhiteSpace(_options.Value.PublicKey))
+            return NotReady("远程维护服务器配置不完整");
+        var artifact = pilot ? _options.Value.AndroidRustdeskPilotArtifact : _options.Value.AndroidRustdeskArtifact;
+        if (artifact is null) return NotReady(label + "未配置");
+        if (string.IsNullOrWhiteSpace(artifact.Version) || artifact.VersionCode <= 0 || string.IsNullOrWhiteSpace(artifact.VersionName)
+            || string.IsNullOrWhiteSpace(artifact.FileName) || string.IsNullOrWhiteSpace(artifact.Path) || artifact.SizeBytes <= 0
+            || !IsSha256Hex(artifact.Sha256?.Trim()))
+            return NotReady(label + "清单不完整");
+        if (!string.Equals(artifact.PackageName?.Trim(), AndroidRustdeskPackageName, StringComparison.Ordinal))
+            return NotReady(label + "包名不是 " + AndroidRustdeskPackageName);
+        if (!IsSha256Hex(NormalizeCertificateSha256(artifact.SigningCertificateSha256)))
+            return NotReady(label + "签名证书指纹无效");
+        var path = ResolveArtifactPath(artifact.Path);
+        if (!File.Exists(path)) return NotReady(label + "文件不存在");
+        var info = new FileInfo(path);
+        if (info.Length != artifact.SizeBytes) return NotReady(label + "大小校验失败");
+        var expectedSha = artifact.Sha256!.Trim();
+        var cacheKey = string.Join('|', info.FullName, info.Length, info.LastWriteTimeUtc.Ticks, expectedSha.ToUpperInvariant());
+        lock (AndroidHashCacheLock)
+        {
+            if (AndroidVerifiedHashKeys.TryGetValue(cacheSlot, out var verified) && string.Equals(verified, cacheKey, StringComparison.Ordinal))
+                return RemoteMaintenanceResult<RemoteMaintenanceAndroidArtifactOptions>.Ok(artifact);
+        }
+        string actual;
+        using (var stream = File.OpenRead(path)) actual = Convert.ToHexString(SHA256.HashData(stream));
+        if (!string.Equals(actual, expectedSha, StringComparison.OrdinalIgnoreCase)) return NotReady(label + " SHA-256 校验失败");
+        lock (AndroidHashCacheLock) AndroidVerifiedHashKeys[cacheSlot] = cacheKey;
+        return RemoteMaintenanceResult<RemoteMaintenanceAndroidArtifactOptions>.Ok(artifact);
+    }
+
+    private static RemoteMaintenanceAndroidArtifactDto BuildAndroidArtifact(RemoteMaintenanceAndroidArtifactOptions artifact, string downloadUrl) => new()
+    {
+        Version = artifact.Version.Trim(),
+        VersionCode = artifact.VersionCode,
+        VersionName = artifact.VersionName.Trim(),
+        FileName = artifact.FileName.Trim(),
+        Sha256 = artifact.Sha256.Trim().ToLowerInvariant(),
+        SizeBytes = artifact.SizeBytes,
+        PackageName = artifact.PackageName.Trim(),
+        SigningCertificateSha256 = NormalizeCertificateSha256(artifact.SigningCertificateSha256),
+        DownloadUrl = downloadUrl
+    };
+
+    /// <summary>证书指纹统一成大写、去掉冒号与空白（keytool / apksigner 输出常带冒号）。</summary>
+    internal static string NormalizeCertificateSha256(string? value) =>
+        new string((value ?? string.Empty).Where(ch => ch != ':' && !char.IsWhiteSpace(ch)).ToArray()).ToUpperInvariant();
+
+    private static bool IsSha256Hex(string? value) =>
+        value is { Length: 64 } && value.All(Uri.IsHexDigit);
 
     private RemoteMaintenanceArtifactDto BuildArtifact(RemoteMaintenanceArtifactOptions artifact, string kind) => new()
     {
@@ -484,7 +825,8 @@ public sealed class RemoteMaintenanceService
     };
 
     private string BuildHeartbeatUrl(Guid id) => $"{(_options.Value.HeartbeatBaseUrl ?? "https://hotbargain.vip").TrimEnd('/')}/api/remote-maintenance/devices/{id:D}/heartbeat";
-    private string ResolveArtifactPath(RemoteMaintenanceArtifactOptions artifact) => Path.IsPathRooted(artifact.Path) ? artifact.Path : Path.Combine(_options.Value.ArtifactRootPath ?? string.Empty, artifact.Path);
+    private string ResolveArtifactPath(RemoteMaintenanceArtifactOptions artifact) => ResolveArtifactPath(artifact.Path);
+    private string ResolveArtifactPath(string path) => Path.IsPathRooted(path) ? path : Path.Combine(_options.Value.ArtifactRootPath ?? string.Empty, path);
     private bool IsFeatureEnabled() => _options.Value.Enabled;
     internal static RemoteMaintenanceDeviceListItemDto MapListItem(RemoteMaintenanceDevice x, DateTime threshold, string? expectedRustDeskVersion = null) => new() { Id = x.Id, DeviceRegistrationId = x.DeviceRegistrationId, StoreCode = x.StoreCode, DeviceCode = x.DeviceCode, ComputerName = x.ComputerName, RustdeskId = x.RustdeskId, ClientVersion = x.ClientVersion, ObservedRustDeskVersion = x.ObservedRustDeskVersion, RustDeskVersionStatus = ResolveRustDeskVersionStatus(x.ObservedRustDeskVersion, x.ServiceStatus, expectedRustDeskVersion), AgentVersion = x.AgentVersion, OnlineStatus = x.LastSeenAtUtc is null ? RemoteMaintenanceOnlineStatuses.Never : x.LastSeenAtUtc >= threshold ? RemoteMaintenanceOnlineStatuses.Online : RemoteMaintenanceOnlineStatuses.Offline, ServiceStatus = x.ServiceStatus, LastSeenAtUtc = x.LastSeenAtUtc.HasValue ? EnsureUtc(x.LastSeenAtUtc.Value) : null, RegisteredAtUtc = EnsureUtc(x.RegisteredAtUtc), IsStale = x.LastSeenAtUtc.HasValue && x.LastSeenAtUtc < threshold };
     /// <summary>

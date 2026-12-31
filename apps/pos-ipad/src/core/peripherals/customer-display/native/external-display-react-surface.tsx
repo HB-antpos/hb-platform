@@ -1,10 +1,22 @@
 import { MaterialCommunityIcons } from "@expo/vector-icons";
+import {
+  receiptQrMatrix,
+  type ReceiptQrMatrix,
+} from "@hb/pos-receipt-core/features/local-history/receipt-qr-matrix";
 import type { TFunction } from "i18next";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { useTranslation } from "react-i18next";
 import {
   AppRegistry,
   Image,
+  PixelRatio,
+  Platform,
   StyleSheet,
   Text,
   useWindowDimensions,
@@ -17,6 +29,11 @@ import {
   CustomerDisplaySnapshotSchema,
   type CustomerDisplaySnapshot,
 } from "../../../contracts/external-display";
+import {
+  getCustomerDisplayReceiptQr,
+  subscribeCustomerDisplayReceiptQr,
+  type CustomerDisplayReceiptQr,
+} from "../receipt-qr-store";
 
 import type { ExternalDisplayNativeModule } from "./external-display-bridge";
 
@@ -211,6 +228,83 @@ export function fitCustomerDisplayFontSize(input: {
   return fontSize * Math.max(ratio, 0);
 }
 
+// ---- 小票二维码卡片（单位：WPF 像素，使用时乘 scale） ----
+/** 二维码本体（不含白边）的目标边长：16:9 画布上约 232。 */
+const WPF_RECEIPT_QR_BODY = 232;
+/** 二维码四周的静区：4 个模块的白边，扫码器靠它定位。 */
+const RECEIPT_QR_QUIET_ZONE_MODULES = 4;
+const WPF_RECEIPT_CARD_PADDING = 16;
+/** 卡片里除二维码白底方块以外的内容（标签、标题、副标题、脚注与间距）预留的高度。 */
+const WPF_RECEIPT_CARD_TEXT_RESERVE = 200;
+
+/**
+ * 小票二维码每个模块的边长（布局单位）。
+ *
+ * 规则：
+ * 1. 目标是二维码本体约 232×scale；含 4 格白边后不能超出卡片可用宽 / 高（4:3 窄屏会因此变小一档）。
+ * 2. 每个模块必须落在整数个物理像素上，否则模块边缘发虚、扫码变慢。
+ *    pixelRatio = 一个布局单位对应的物理像素数，结果向下取到 1 / pixelRatio 的整数倍。
+ */
+export function resolveCustomerDisplayQrModuleSize(input: {
+  moduleCount: number;
+  scale: number;
+  maxBoxWidth: number;
+  maxBoxHeight: number;
+  pixelRatio: number;
+}): number {
+  const { moduleCount, scale, maxBoxWidth, maxBoxHeight } = input;
+  const pixelRatio =
+    Number.isFinite(input.pixelRatio) && input.pixelRatio > 0
+      ? input.pixelRatio
+      : 1;
+  const onePixel = 1 / pixelRatio;
+  if (!(moduleCount > 0) || !Number.isFinite(scale) || scale <= 0) {
+    return onePixel;
+  }
+  const byTarget = (WPF_RECEIPT_QR_BODY * scale) / moduleCount;
+  const byBox =
+    Math.min(maxBoxWidth, maxBoxHeight) /
+    (moduleCount + RECEIPT_QR_QUIET_ZONE_MODULES * 2);
+  const raw = Math.min(byTarget, byBox);
+  if (!Number.isFinite(raw) || raw <= 0) return onePixel;
+  // 加一个极小量再取整，抵消 7.000000001 → 6.999999 这类浮点误差导致的少取一像素。
+  return Math.max(onePixel, Math.floor(raw * pixelRatio + 1e-6) / pixelRatio);
+}
+
+/**
+ * 外屏上一个布局单位对应多少物理像素。
+ * - 安卓：外屏 surface 沿用主屏密度换算 dp → px（原生层特意用主 Activity 的 context），所以取主屏 PixelRatio。
+ * - iOS：外屏窗口按「点」布局，外接显示器通常是 1 倍（或整数倍），整数点一定落在整数像素上，按 1 处理。
+ */
+function customerDisplayPixelRatio(): number {
+  return Platform.OS === "android" ? PixelRatio.get() : 1;
+}
+
+type QrRun = Readonly<{ dark: boolean; length: number }>;
+
+/** 把一行模块合并成同色连续段：少画几百个小方块，同色段内部也不会出现接缝。 */
+function qrRowRuns(row: readonly boolean[]): readonly QrRun[] {
+  const runs: { dark: boolean; length: number }[] = [];
+  for (const dark of row) {
+    const last = runs[runs.length - 1];
+    if (last && last.dark === dark) {
+      last.length += 1;
+    } else {
+      runs.push({ dark, length: 1 });
+    }
+  }
+  return runs;
+}
+
+function safeReceiptQrMatrix(url: string): ReceiptQrMatrix | null {
+  try {
+    return receiptQrMatrix(url);
+  } catch {
+    // 客显是独立的 React root、没有错误边界：生成失败只是不画二维码，不能让整块外屏白掉。
+    return null;
+  }
+}
+
 let registeredNativeModule: ExternalDisplayNativeModule | null = null;
 
 function parseSnapshot(value: unknown): CustomerDisplaySnapshot | null {
@@ -398,6 +492,12 @@ export function ExternalDisplaySurface({
   const [snapshot, setSnapshot] = useState(() =>
     parseSnapshot(initialSnapshot),
   );
+  // 小票二维码不走快照（原生白名单会丢掉新增字段），而是读同一个 JS 运行时里的侧通道 store。
+  const receiptQr = useSyncExternalStore(
+    subscribeCustomerDisplayReceiptQr,
+    getCustomerDisplayReceiptQr,
+    getCustomerDisplayReceiptQr,
+  );
 
   useEffect(() => {
     const nativeModule = registeredNativeModule;
@@ -444,6 +544,10 @@ export function ExternalDisplaySurface({
     snapshot.mode === "idle" &&
     snapshot.items.length === 0 &&
     snapshot.advert !== null;
+  // 只有「success 快照 + 侧通道里有链接」同时成立才画二维码卡片；
+  // 任一条件不满足（没点按钮、已收起、已清屏）都保持原来的画面。
+  const receiptQrCard =
+    snapshot !== null && snapshot.mode === "success" ? receiptQr : null;
 
   if (showsFullScreenAdvert) {
     return (
@@ -547,11 +651,21 @@ export function ExternalDisplaySurface({
         )}
       </View>
 
-      {/* 该透明窗口由 UIKit 本地媒体层承载，不在 React 上叠加广告文案；矩形与 Swift advertContainer 同公式。 */}
-      <View
-        style={styles.nativeAdvertWindow}
-        testID="external-display-advert-window"
-      />
+      {receiptQrCard === null ? (
+        // 该透明窗口由 UIKit 本地媒体层承载，不在 React 上叠加广告文案；矩形与 Swift advertContainer 同公式。
+        <View
+          style={styles.nativeAdvertWindow}
+          testID="external-display-advert-window"
+        />
+      ) : (
+        // 小票二维码画面：同一个矩形改画不透明卡片，盖住下面原生层的广告。
+        <ReceiptQrCard
+          layout={layout}
+          receiptQr={receiptQrCard}
+          styles={styles}
+          t={t}
+        />
+      )}
 
       <View style={styles.summaryPanel} testID="external-display-summary-panel">
         <View
@@ -601,7 +715,9 @@ export function ExternalDisplaySurface({
 
         <View style={styles.amountDue} testID="external-display-amount-due">
           <Text numberOfLines={1} style={styles.amountDueLabel}>
-            {t("customerDisplay.summary.totalToPay")}
+            {receiptQrCard === null
+              ? t("customerDisplay.summary.totalToPay")
+              : t("customerDisplay.summary.totalPaid")}
           </Text>
           <Text
             adjustsFontSizeToFit
@@ -623,9 +739,31 @@ export function ExternalDisplaySurface({
             >
               {status.title}
             </Text>
-            <Text numberOfLines={2} style={styles.statusSubtitle}>
-              {status.subtitle}
-            </Text>
+            {receiptQrCard !== null &&
+            snapshot !== null &&
+            snapshot.change.cents !== 0 ? (
+              // 小票二维码画面有找零：小字「Change」+ 大号金额。
+              <View
+                style={styles.statusChangeRow}
+                testID="external-display-status-change"
+              >
+                <Text numberOfLines={1} style={styles.statusChangeLabel}>
+                  {t("customerDisplay.receipt.change")}
+                </Text>
+                <Text
+                  adjustsFontSizeToFit
+                  minimumFontScale={0.6}
+                  numberOfLines={1}
+                  style={styles.statusChangeAmount}
+                >
+                  {formatMoney(snapshot.change)}
+                </Text>
+              </View>
+            ) : (
+              <Text numberOfLines={2} style={styles.statusSubtitle}>
+                {status.subtitle}
+              </Text>
+            )}
           </View>
         </View>
       </View>
@@ -634,6 +772,134 @@ export function ExternalDisplaySurface({
 }
 
 type SurfaceStyles = ReturnType<typeof createStyles>;
+
+/**
+ * 「付款完成 + 二维码」画面右侧的电子小票卡片：占原广告位矩形、不透明。
+ * 自上而下：E-RECEIPT 标签、标题、副标题、白底二维码（四周 4 格白边）、小票短码脚注。
+ */
+function ReceiptQrCard({
+  receiptQr,
+  layout,
+  styles,
+  t,
+}: {
+  receiptQr: CustomerDisplayReceiptQr;
+  layout: CustomerDisplayLayout;
+  styles: SurfaceStyles;
+  t: TFunction;
+}) {
+  const scale = layout.scale;
+  const matrix = useMemo(
+    () => safeReceiptQrMatrix(receiptQr.url),
+    [receiptQr.url],
+  );
+  const innerWidth = Math.max(
+    0,
+    layout.advertPanel.width -
+      2 * Math.max(1, scale) -
+      2 * WPF_RECEIPT_CARD_PADDING * scale,
+  );
+  const moduleSize =
+    matrix === null
+      ? 0
+      : resolveCustomerDisplayQrModuleSize({
+          moduleCount: matrix.length,
+          scale,
+          maxBoxWidth: innerWidth,
+          maxBoxHeight: Math.max(
+            0,
+            layout.advertPanel.height - WPF_RECEIPT_CARD_TEXT_RESERVE * scale,
+          ),
+          pixelRatio: customerDisplayPixelRatio(),
+        });
+  const title = t("customerDisplay.receipt.title");
+  const subtitle = t("customerDisplay.receipt.subtitle");
+
+  return (
+    <View style={styles.receiptCard} testID="external-display-receipt-card">
+      <View style={styles.receiptBadge}>
+        <Text numberOfLines={1} style={styles.receiptBadgeText}>
+          {t("customerDisplay.receipt.badge")}
+        </Text>
+      </View>
+      <Text
+        adjustsFontSizeToFit
+        minimumFontScale={0.5}
+        numberOfLines={1}
+        style={[
+          styles.receiptTitle,
+          {
+            // 4:3 窄屏卡片较窄：标题按可用宽度等比缩小，保持一行。
+            fontSize: fitCustomerDisplayFontSize({
+              text: title,
+              fontSize: 30 * scale,
+              maxWidth: innerWidth,
+              maxHeight: 40 * scale,
+            }),
+          },
+        ]}
+      >
+        {title}
+      </Text>
+      <Text
+        adjustsFontSizeToFit
+        minimumFontScale={0.5}
+        numberOfLines={1}
+        style={[
+          styles.receiptSubtitle,
+          {
+            fontSize: fitCustomerDisplayFontSize({
+              text: subtitle,
+              fontSize: 16 * scale,
+              maxWidth: innerWidth,
+              maxHeight: 24 * scale,
+            }),
+          },
+        ]}
+      >
+        {subtitle}
+      </Text>
+      {matrix === null ? null : (
+        <View
+          // 白底方块的内边距就是 4 格静区；二维码必须白底黑码，不跟随客显深色配色。
+          style={[
+            styles.receiptQrBox,
+            { padding: moduleSize * RECEIPT_QR_QUIET_ZONE_MODULES },
+          ]}
+          testID="external-display-receipt-qr"
+        >
+          {matrix.map((row, rowIndex) => (
+            <View
+              key={`row-${rowIndex}`}
+              style={[styles.receiptQrRow, { height: moduleSize }]}
+              testID="external-display-receipt-qr-row"
+            >
+              {qrRowRuns(row).map((run, runIndex) => (
+                <View
+                  key={`${rowIndex}-${runIndex}`}
+                  style={[
+                    { width: run.length * moduleSize, height: moduleSize },
+                    run.dark ? styles.receiptQrDark : null,
+                  ]}
+                />
+              ))}
+            </View>
+          ))}
+        </View>
+      )}
+      <Text
+        numberOfLines={1}
+        style={styles.receiptReference}
+        testID="external-display-receipt-reference"
+      >
+        {`${t("customerDisplay.receipt.reference")} `}
+        <Text style={styles.receiptReferenceCode}>
+          {`#${receiptQr.shortCode}`}
+        </Text>
+      </Text>
+    </View>
+  );
+}
 
 function Metric({
   label,
@@ -1134,6 +1400,86 @@ function createStyles(layout: CustomerDisplayLayout) {
       marginTop: 4 * s,
       color: colors.text,
       fontSize: 15 * s,
+    },
+    // ---- 小票二维码画面 ----
+    statusChangeRow: {
+      marginTop: 4 * s,
+      flexDirection: "row",
+      alignItems: "baseline",
+    },
+    statusChangeLabel: {
+      marginRight: 10 * s,
+      color: colors.muted,
+      fontSize: 15 * s,
+    },
+    statusChangeAmount: {
+      flexShrink: 1,
+      color: colors.text,
+      fontSize: 24 * s,
+      fontWeight: "900",
+      fontVariant: ["tabular-nums"],
+    },
+    receiptCard: {
+      position: "absolute",
+      left: layout.advertPanel.x,
+      top: layout.advertPanel.y,
+      width: layout.advertPanel.width,
+      height: layout.advertPanel.height,
+      overflow: "hidden",
+      alignItems: "center",
+      justifyContent: "center",
+      padding: WPF_RECEIPT_CARD_PADDING * s,
+      // 不透明：盖住下面原生层在同一矩形里播放的广告。
+      backgroundColor: colors.surface,
+      borderWidth: border,
+      borderColor: colors.divider,
+      borderRadius: 18 * s,
+    },
+    receiptBadge: {
+      paddingHorizontal: 12 * s,
+      paddingVertical: 4 * s,
+      backgroundColor: colors.accentSurface,
+      borderWidth: border,
+      borderColor: colors.accent,
+      borderRadius: 999,
+    },
+    receiptBadgeText: {
+      color: colors.accent,
+      fontSize: 13 * s,
+      fontWeight: "800",
+      letterSpacing: 1.2 * s,
+    },
+    receiptTitle: {
+      marginTop: 14 * s,
+      color: colors.text,
+      fontWeight: "900",
+      textAlign: "center",
+    },
+    receiptSubtitle: {
+      marginTop: 6 * s,
+      color: colors.muted,
+      textAlign: "center",
+    },
+    receiptQrBox: {
+      marginTop: 20 * s,
+      backgroundColor: "#FFFFFF",
+      borderRadius: 14 * s,
+    },
+    receiptQrRow: {
+      flexDirection: "row",
+    },
+    receiptQrDark: {
+      backgroundColor: "#111111",
+    },
+    receiptReference: {
+      marginTop: 18 * s,
+      color: colors.muted,
+      fontSize: 14 * s,
+    },
+    receiptReferenceCode: {
+      color: colors.text,
+      fontWeight: "800",
+      fontVariant: ["tabular-nums"],
     },
   });
 

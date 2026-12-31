@@ -3,7 +3,7 @@ import { Alert, Button, Descriptions, Drawer, Space, Spin, Tag, Timeline, Toolti
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { fetchFaceCaptureResultImage, fetchFaceHitDetail, fetchFaceHitImage, fetchUnwelcomeReferenceImage } from '../../../services/faceMatchService'
+import { fetchFaceCaptureResultImage, fetchFaceHitDetail, fetchFaceHitImage, fetchFaceHitReferenceImage } from '../../../services/faceMatchService'
 import type { FaceCaptureResult, FaceCaptureResultHit, FaceHitDetail } from '../../../types/faceMatch'
 import { formatDateTime } from '../FaceCameras/logic'
 import {
@@ -41,8 +41,13 @@ import { useRemote } from './useRemote'
 interface ResultDetailDrawerProps {
   /** 要查看的抓拍快照。父组件只在点击「查看」后才挂载本组件，并以 captureId 作 key：切换抓拍即重新挂载。 */
   result: FaceCaptureResult
-  /** 能否查看名单目标图：等于有「复核任务」页签权限（目标图走复核任务的参考照片接口，只认复核权限）。 */
+  /** 能否查看名单目标图：等于后端 referenceView（Hits.View / Review / Notify 任一；目标图走命中流的参考照片接口）。 */
   canViewTarget: boolean
+  /**
+   * 是否有复核权限（FaceMatch.Unwelcome.Review）。只由「命中」页签传入：为 false 时详情只读——不放「去复核」按钮，
+   * 顶部提示「看到本人请按店内流程通知店长，不要自行处置」。不传（抓拍与比对页签）时保持原样。
+   */
+  canReview?: boolean
   /** 切到复核任务页签；没有复核任务页签权限时为 undefined（按钮禁用）。 */
   onGoReview?: () => void
   onClose: () => void
@@ -133,8 +138,9 @@ interface TargetPhotoBlockProps {
 }
 
 /**
- * 名单目标图（敏感生物识别信息）：与抓拍人脸小图并排对照，多张时可切换。只在「有复核权限且详情给出张数大于 0」时才挂载。
- * 图片读取复用复核任务的参考照片接口（每次查看服务端写审计），会话复用复核弹框的生命周期：
+ * 名单目标图（敏感生物识别信息）：与抓拍人脸小图并排对照，多张时可切换。只在「有 referenceView 且详情给出张数大于 0」时才挂载。
+ * 图片读取走命中流的参考照片接口 results/hits/{taskId}/reference/{index}（每次查看服务端写审计；复核任务的参考照片接口仍只给复核弹框用），
+ * 会话复用复核弹框的生命周期：
  * 挂载后只取第 1 张，切换到哪张才取哪张（不预取）；卸载 / 切换抓拍时 effect 清理函数 dispose 会话：中止在途请求并撤销全部 objectURL。
  */
 function TargetPhotoBlock({ taskId, count, faceCrop, faceCaption }: TargetPhotoBlockProps) {
@@ -148,7 +154,7 @@ function TargetPhotoBlock({ taskId, count, faceCrop, faceCaption }: TargetPhotoB
   useEffect(() => {
     const session = createReferenceImageSession({
       referenceCount: count,
-      fetchReference: (referenceIndex, signal) => fetchUnwelcomeReferenceImage(taskId, referenceIndex, signal),
+      fetchReference: (referenceIndex, signal) => fetchFaceHitReferenceImage(taskId, referenceIndex, signal),
       onChange: setStates,
     })
     sessionRef.current = session
@@ -301,7 +307,7 @@ function HitSections({ hit, canViewTarget, faceCrop, faceCaption }: HitSectionsP
   const detailStatus = detail ? 'ready' : remote.error ? 'error' : 'loading'
   const timeline = useMemo(() => buildNotifyTimeline(hit), [hit])
 
-  // 没有复核权限一律不读目标图；有权限也要详情给出张数大于 0 才读。
+  // 没有参考照片权限（referenceView）一律不读目标图；有权限也要详情给出张数大于 0 才读。
   const targetPhotoCount = detail?.targetPhotoCount ?? 0
   const targetView = resolveTargetAreaView({ canViewTarget, status: detailStatus, targetPhotoCount })
 
@@ -370,10 +376,10 @@ function HitSections({ hit, canViewTarget, faceCrop, faceCaption }: HitSectionsP
  * 2. 图片只以 Blob → objectURL 的形式存在于 state 里；关闭 / 切换 / 卸载时 effect 清理函数调用 session.dispose()；
  * 3. 通知时间线只显示人数与已读数；收件人姓名只来自命中详情接口的 displayName，且只显示「姓名 + 已读状态（+ 已读时间）」，
  *    不显示、不保存任何账号标识（用户编号、用户名、邮箱）；通知文案是固定英文原文（中英文界面一致）；
- *    名单目标图只在有复核权限（canViewTarget）且详情给出张数大于 0 时才读取，复用复核任务的参考照片接口（每次查看服务端写审计）；
+ *    名单目标图只在有参考照片权限（canViewTarget = referenceView）且详情给出张数大于 0 时才读取，走命中流的参考照片接口（每次查看服务端写审计）；
  * 4. 相似度只写「不等于是同一个人的概率」；「去复核」只是切到复核任务页签，是否能判断仍由复核页的后端 canReview 决定。
  */
-export default function ResultDetailDrawer({ result, canViewTarget, onGoReview, onClose, origin = 'results' }: ResultDetailDrawerProps) {
+export default function ResultDetailDrawer({ result, canViewTarget, canReview, onGoReview, onClose, origin = 'results' }: ResultDetailDrawerProps) {
   const { t } = useTranslation()
   const [states, setStates] = useState<ResultImageStates>(() => new Map())
   // 字节已拿到但浏览器解码失败（内容损坏）的图片槽位。
@@ -445,8 +451,10 @@ export default function ResultDetailDrawer({ result, canViewTarget, onGoReview, 
   const primaryView = hitOnly ? hitView : faceView
   const primaryCaption = hitOnly ? t('faceMatch.results.drawer.hitImage') : t('faceMatch.results.drawer.faceImage')
 
+  // 明确没有复核权限（只从「命中」页签传入）：详情只读，不放「去复核」按钮。
+  const readOnly = canReview === false
   const goReviewButton =
-    hit !== null ? (
+    hit !== null && !readOnly ? (
       <Tooltip title={!reviewable ? t('faceMatch.results.drawer.goReviewImageGone') : !onGoReview ? t('faceMatch.results.drawer.goReviewNoAccess') : undefined}>
         <span>
           <Button type="primary" disabled={!reviewable || !onGoReview} onClick={onGoReview}>
@@ -472,6 +480,7 @@ export default function ResultDetailDrawer({ result, canViewTarget, onGoReview, 
     >
       <Space direction="vertical" size={16} style={{ width: '100%' }}>
         <Alert type="warning" showIcon message={t('faceMatch.results.drawer.sensitiveNotice')} />
+        {readOnly ? <Alert type="info" showIcon message={t('faceMatch.hits.readOnlyNotice')} /> : null}
 
         {!hitOnly ? (
           <div>

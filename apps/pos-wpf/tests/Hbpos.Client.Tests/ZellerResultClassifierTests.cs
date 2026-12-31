@@ -291,9 +291,8 @@ public sealed class ZellerResultClassifierTests
 
     [Theory]
     [InlineData(ZellerCallDecision.VerifyThenNotPaid)]
-    [InlineData(ZellerCallDecision.VerifyThenDeclined)]
     [InlineData(ZellerCallDecision.Unknown)]
-    public void One_approved_transaction_found_is_approved_whatever_the_sdk_returned(ZellerCallDecision pending)
+    public void One_approved_transaction_found_is_approved_unless_the_sdk_reported_a_card_error(ZellerCallDecision pending)
     {
         // 查到的交易没有 ReceiptText 和 ApprovalCode，但照样算批准。
         var found = Transaction();
@@ -302,6 +301,42 @@ public sealed class ZellerResultClassifierTests
 
         Assert.Equal(ZellerVerificationDecision.Approved, verification.Decision);
         Assert.Same(found, verification.Transaction);
+    }
+
+    [Fact]
+    public void Approval_found_after_the_sdk_reported_a_card_error_is_disputed_not_approved()
+    {
+        // 生产 2026-12-10：读卡失败 0.45 秒后查询返回批准，Zeller 后台最终是拒付。两个说法矛盾时不能当批准。
+        var found = Transaction();
+
+        var verification = ZellerResultClassifier.ClassifyVerification(ZellerCallDecision.VerifyThenDeclined, ZellerQueryResult.Found(found), Purchase);
+
+        Assert.Equal(ZellerVerificationDecision.KeepUnknown, verification.Decision);
+        Assert.Equal(ZellerUnknownReason.ApprovedAfterCardError, verification.UnknownReason);
+        // 交易带出来落库：主管核对后确认已付款时订单引用要用它的交易号。
+        Assert.Same(found, verification.Transaction);
+    }
+
+    [Fact]
+    public void Disputed_approval_recheck_only_closes_on_an_explicit_decline()
+    {
+        var approved = Transaction();
+        var declined = Transaction(ZellerTransactionStatus.Declined);
+
+        var stillApproved = ZellerResultClassifier.ClassifyDisputedApprovalRecheck(ZellerQueryResult.Found(approved), Purchase);
+        var nowDeclined = ZellerResultClassifier.ClassifyDisputedApprovalRecheck(ZellerQueryResult.Found(declined), Purchase);
+        var nothingFound = ZellerResultClassifier.ClassifyDisputedApprovalRecheck(ZellerQueryResult.Found(), Purchase);
+        var queryFailed = ZellerResultClassifier.ClassifyDisputedApprovalRecheck(ZellerQueryResult.Failed(ZellerErrorType.NetworkFailure), Purchase);
+
+        Assert.Equal(ZellerVerificationDecision.KeepUnknown, stillApproved.Decision);
+        Assert.Equal(ZellerUnknownReason.ApprovedAfterCardError, stillApproved.UnknownReason);
+        Assert.Equal(ZellerVerificationDecision.Declined, nowDeclined.Decision);
+        Assert.Same(declined, nowDeclined.Transaction);
+        // 查到过批准之后又查不到：不能当成没付。
+        Assert.Equal(ZellerVerificationDecision.KeepUnknown, nothingFound.Decision);
+        Assert.Equal(ZellerUnknownReason.ApprovedAfterCardError, nothingFound.UnknownReason);
+        Assert.Equal(ZellerVerificationDecision.KeepUnknown, queryFailed.Decision);
+        Assert.Equal(ZellerUnknownReason.VerificationFailed, queryFailed.UnknownReason);
     }
 
     [Fact]

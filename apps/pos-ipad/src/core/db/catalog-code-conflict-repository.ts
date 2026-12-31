@@ -91,6 +91,52 @@ export class SqliteCatalogCodeConflictRepository {
   }
 }
 
+/**
+ * 在线校准带回的同码候选写回本地候选表，须由调用方放在覆盖层写入的同一事务里。
+ * 只更新 / 新增，不删除服务端没带回的商品：收银员面前可能正显示着它的待选卡片，
+ * 删掉会让点下去变成“商品不存在”；多余的行由下一次整店同步清掉。
+ * 服务端查询不含税率，已有行的税率保持不变。
+ */
+export async function upsertCatalogCodeConflictCandidates(
+  transaction: Pick<SqliteConnectionPort, "run">,
+  storeCode: string,
+  candidates: readonly CatalogStoredItem[],
+): Promise<void> {
+  const rows = prepareConflictRows(storeCode, candidates);
+  // 同一商品的主条码价与套装价在这里只算一个商品，不构成需要选择的候选。
+  if (rows.length < 2) return;
+  for (const row of rows) {
+    await transaction.run(
+      `INSERT INTO catalog_code_conflicts (
+         store_code, lookup_code_normalized, product_code, candidate_order,
+         reference_code, item_number, display_name, barcode, lookup_code,
+         retail_price_cents, price_source, price_source_label,
+         quantity_factor, tax_rate_basis_points, updated_at_iso,
+         row_version, product_image, discount_rate, is_special_product
+       ) VALUES ${CODE_CONFLICT_ROW_PLACEHOLDER}
+       ON CONFLICT (
+         store_code, lookup_code_normalized, product_code
+       ) DO UPDATE SET
+         candidate_order = excluded.candidate_order,
+         reference_code = excluded.reference_code,
+         item_number = excluded.item_number,
+         display_name = excluded.display_name,
+         barcode = excluded.barcode,
+         lookup_code = excluded.lookup_code,
+         retail_price_cents = excluded.retail_price_cents,
+         price_source = excluded.price_source,
+         price_source_label = excluded.price_source_label,
+         quantity_factor = excluded.quantity_factor,
+         updated_at_iso = excluded.updated_at_iso,
+         row_version = excluded.row_version,
+         product_image = excluded.product_image,
+         discount_rate = excluded.discount_rate,
+         is_special_product = excluded.is_special_product`,
+      conflictRowParameters(row),
+    );
+  }
+}
+
 type PreparedConflictRow = Readonly<{
   storeCode: string;
   candidateOrder: number;

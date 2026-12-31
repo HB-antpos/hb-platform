@@ -507,6 +507,73 @@ public sealed class CatalogServiceTests
     }
 
     [Fact]
+    public async Task LookupSellableItemAsync_returns_every_product_of_a_shared_code_with_live_store_prices()
+    {
+        // 门店案例：商品自己的主条码又被另一个套装商品登记成子码，收银员选的是没有胜出的主条码商品。
+        await using var fixture = await CatalogSqliteFixture.CreateAsync();
+        await fixture.SeedStoreAsync("S01");
+        await fixture.SeedProductAsync(new Product
+        {
+            UUID = "MAIN-UUID", ProductCode = "P-MAIN", ProductName = "Main", ItemNumber = "MAIN-ITEM",
+            Barcode = "SHARED-BAR", RetailPrice = 6.50m, IsActive = true, IsDeleted = false
+        });
+        await fixture.SeedProductAsync(new Product
+        {
+            UUID = "SET-UUID", ProductCode = "P-SET", ProductName = "Set", ItemNumber = "SET-ITEM",
+            Barcode = "SET-OWN-BAR", RetailPrice = 5.99m, IsActive = true, IsDeleted = false
+        });
+        await fixture.SeedStoreRetailPriceAsync("S01", "P-MAIN", 7.99m, "MAIN-PRICE-UUID");
+        await fixture.SeedStoreRetailPriceAsync("S01", "P-SET", 7.99m, "SET-PRICE-UUID");
+        await fixture.SeedStoreMultiCodeProductAsync("S01", "P-SET", "SET-CHILD", "SHARED-BAR", 6.99m, "SET-MULTI-UUID");
+        await fixture.SeedProductSetCodeAsync("P-SET", "SET-CHILD", "SHARED-BAR", 6.99m, "SET-CODE-UUID");
+        var service = new CatalogService(fixture.DbContext, new PriceIndexBuilder(), new CatalogIndexCache());
+
+        var response = await service.LookupSellableItemAsync("S01", "shared-bar", null, CancellationToken.None);
+
+        // Item 口径不变，旧版收银端照旧；候选里带着每个商品自己的价格行编号，收银端据此认出选中的那个。
+        Assert.Equal("P-SET", response!.Item!.ProductCode);
+        Assert.Equal(response.Item, response.Candidates![0]);
+        Assert.Equal(
+            [("P-SET", 6.99m, "SET-MULTI-UUID"), ("P-MAIN", 7.99m, "MAIN-PRICE-UUID")],
+            response.Candidates.Select(item => (item.ProductCode, item.RetailPrice, item.ReferenceCode!)));
+        // 与整目录下发的码冲突逐项一致，两边口径不能分叉。
+        var conflicts = await service.GetCodeConflictsAsync("S01", CancellationToken.None);
+        Assert.Equal(
+            conflicts!.Items.Where(item => item.LookupCodeNormalized == "SHARED-BAR"),
+            response.Candidates);
+        // 只有一个商品的码不带候选。
+        Assert.Null((await service.LookupSellableItemAsync("S01", "SET-OWN-BAR", null, CancellationToken.None))!.Candidates);
+    }
+
+    [Fact]
+    public async Task LookupSellableItemAsync_keeps_the_other_products_when_it_creates_the_winner_store_price()
+    {
+        // 两个商品都还没有本店价：补建胜出商品的分店价后会重建结果，另一个商品不能因此丢掉。
+        await using var fixture = await CatalogSqliteFixture.CreateAsync();
+        await fixture.SeedStoreAsync("S01");
+        foreach (var (code, price) in new[] { ("P-ONE", 3m), ("P-TWO", 4m) })
+        {
+            await fixture.SeedProductAsync(new Product
+            {
+                UUID = $"{code}-UUID", ProductCode = code, ProductName = code, ItemNumber = $"{code}-ITEM",
+                Barcode = "SHARED-BASE", RetailPrice = price, IsActive = true, IsDeleted = false
+            });
+        }
+
+        var service = new CatalogService(fixture.DbContext, new PriceIndexBuilder(), new CatalogIndexCache());
+
+        var response = await service.LookupSellableItemAsync("S01", "SHARED-BASE", null, CancellationToken.None);
+
+        var created = Assert.Single(await fixture.LoadStoreRetailPricesAsync());
+        Assert.Equal(PriceSourceKind.StoreRetailPrice, response!.Item!.PriceSource);
+        Assert.Equal(created.UUID, response.Item.ReferenceCode);
+        Assert.Equal(["P-ONE", "P-TWO"], response.Candidates!.Select(item => item.ProductCode).Order());
+        Assert.Contains(response.Item, response.Candidates!);
+        var other = Assert.Single(response.Candidates!, item => item.ProductCode != response.Item.ProductCode);
+        Assert.Equal(PriceSourceKind.ProductBase, other.PriceSource);
+    }
+
+    [Fact]
     public async Task LookupSellableItemAsync_miss_returns_found_false_without_full_index_input()
     {
         await using var fixture = await CatalogSqliteFixture.CreateAsync();

@@ -77,6 +77,19 @@ public sealed class CardRecoveryCenterViewRuntimeTests(PaymentViewRuntimeStaTest
                     Assert.True(button.ActualWidth > 120, $"结果卡片过窄：{button.ActualWidth}");
                 }
 
+                // 已付 / 未付两个结论必须是实心色块：浅底细边在反光的触屏上会看成普通文字。
+                foreach (var (command, brushKey) in new[]
+                         {
+                             (viewModel.OpenConfirmPaidDialogCommand, "PosSuccessBrush"),
+                             (viewModel.OpenConfirmNotPaidDialogCommand, "PosDangerBrush")
+                         })
+                {
+                    var button = FindCommandButton(view, command);
+                    var expected = Assert.IsType<SolidColorBrush>(view.FindResource(brushKey));
+                    Assert.Equal(expected.Color, Assert.IsType<SolidColorBrush>(button.Background).Color);
+                    Assert.Equal(Colors.White, Assert.IsType<SolidColorBrush>(button.Foreground).Color);
+                }
+
                 SaveScreenshot(view, width, height, $"manual-{culture}");
 
                 // 结案弹窗：点“未付款”后表单整体居中弹出，取消 / 确认按钮必须在屏幕内且保持触屏尺寸；

@@ -121,6 +121,7 @@ try {
   await settle(3)
   assert.equal(api().scopeKey, key1)
   api().setGrades(['none', 'A'])
+  api().setSupplyStatuses(['outOfStock', 'delisted'])
   api().setSupplierPath(['S1', SUPPLIER_CATEGORY_UNASSIGNED_VALUE])
   await settle(3)
   assert.deepEqual(api().scope, {
@@ -128,8 +129,20 @@ try {
     localSupplierCode: 'S1',
     supplierCategoryUnassignedOnly: true,
     grades: ['A', 'none'],
+    supplyStatuses: ['delisted', 'outOfStock'],
   })
-  assert.equal(api().activeCount, 3)
+  assert.equal(api().activeCount, 4)
+  assert.deepEqual(api().chips.map((chip) => chip.id), ['warehouse', 'supplier', 'grades', 'supply'])
+  assert.equal(api().chips[3].label, 'Delisted、Out of stock', '标签文案与价签图例同一份')
+  // 逐个删除条件标签：删上下架不能误删等级，删等级也不能误删上下架
+  api().removeGroup('supply')
+  await settle(3)
+  assert.deepEqual([api().state.supplyStatuses, api().state.grades], [[], ['A', 'none']])
+  api().setSupplyStatuses(['delisted'])
+  await settle(3)
+  api().removeGroup('grades')
+  await settle(3)
+  assert.deepEqual([api().state.supplyStatuses, api().state.grades], [['delisted'], []])
   assert.deepEqual(api().cascader.value, ['S1', SUPPLIER_CATEGORY_UNASSIGNED_VALUE], '级联显示值由状态派生')
   api().clear()
   await settle(3)

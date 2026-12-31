@@ -18,6 +18,11 @@ import {
 } from "./pos-shell-store";
 
 import { createSettingsApiHealthProbe } from "@/core/runtime/expo-settings-configuration";
+import {
+  posLinkStateStore,
+  resolvePosLinkState,
+  type DeviceReachability,
+} from "@/core/runtime/pos-link-state";
 import { resolveHbposApiUrl } from "@/core/runtime/runtime-config";
 import { ExpoSecureStoreAdapter } from "@/core/security/expo-secure-store";
 import {
@@ -86,6 +91,8 @@ export function NetworkStatusBridge() {
     let active = true;
     // 最近一次设备网络状态（expo-network 判定结果）。
     let deviceStatus: ConnectivityStatus = "checking";
+    // 最近一次系统网络状态原值；用来区分「服务器断开」和「没有网络」。
+    let deviceReachability: DeviceReachability | null = null;
     // 最近一次后端 health 探测结果（null = 尚未完成探测）。
     let backendReachable: boolean | null = null;
     let probeTimer: ReturnType<typeof setInterval> | null = null;
@@ -104,6 +111,10 @@ export function NetworkStatusBridge() {
       if (!active) return;
       setConnectivity(
         resolveBackendAwareConnectivity(deviceStatus, backendReachable),
+      );
+      // 同一次发布里更新三态：离线再细分成「服务器断开」和「没有网络」，供支付方式可用性使用。
+      posLinkStateStore.set(
+        resolvePosLinkState(deviceReachability, backendReachable),
       );
     };
 
@@ -139,6 +150,7 @@ export function NetworkStatusBridge() {
     // 设备网络变化后旧探测不再代表当前链路，先失效再立即重新验证后端。
     const applyDeviceState = (state: Parameters<typeof mapReachabilityToConnectivity>[0]) => {
       deviceStatus = mapReachabilityToConnectivity(state);
+      deviceReachability = state;
       backendReachable = null;
       probeGeneration += 1;
       publish();
@@ -153,6 +165,7 @@ export function NetworkStatusBridge() {
       .catch(() => {
         if (active) {
           deviceStatus = "checking";
+          deviceReachability = null;
           backendReachable = null;
           probeGeneration += 1;
           publish();

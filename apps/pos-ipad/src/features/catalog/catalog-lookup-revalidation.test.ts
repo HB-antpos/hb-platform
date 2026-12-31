@@ -45,6 +45,35 @@ test("同一门店、目录代次和规范化条码只发一次远程请求，�
   assert.equal(overlay.upserts[0]?.item.retailPriceCents, 734);
 });
 
+test("一码多商品的全部候选随结果返回并和胜出项一起落库；单商品码不带候选", async () => {
+  const overlay = new Overlay();
+  const winner = remoteItem();
+  const other = remoteItem({ productCode: "P-OTHER", referenceCode: "REF-OTHER", retailPrice: 7.99 });
+  const results: CatalogRemoteLookupResult[] = [
+    { ...foundResult(winner), candidates: [winner, other] },
+    foundResult(winner),
+  ];
+  const service = new RemoteCatalogLookupRevalidationService({
+    storeCode: "S1",
+    remote: { lookup: async () => results.shift()! },
+    overlay,
+    isOnline: () => true,
+  });
+
+  const conflict = await service.revalidate("930000000001");
+  assert.ok(conflict.kind === "found");
+  assert.equal(conflict.item.productCode, "P-TEA");
+  assert.deepEqual(
+    conflict.candidates?.map((item) => [item.productCode, item.referenceCode, item.retailPriceCents]),
+    [["P-TEA", "REF-TEA", 734], ["P-OTHER", "REF-OTHER", 799]],
+  );
+  assert.deepEqual(overlay.upserts[0]?.candidates, conflict.candidates);
+
+  const single = await service.revalidate("930000000001");
+  assert.equal("candidates" in single, false);
+  assert.equal("candidates" in overlay.upserts[1]!, false);
+});
+
 test("远程期间目录换代时旧结果不落库，并按新代次重新查询一次", async () => {
   const overlay = new Overlay();
   const remoteResults = [
@@ -215,6 +244,7 @@ class Overlay implements CatalogLookupOverlayWritePort {
   public readonly upserts: {
     baseSnapshotId: string | null;
     item: LocalCatalogMatch;
+    candidates?: readonly LocalCatalogMatch[];
   }[] = [];
   public readonly tombstones: {
     baseSnapshotId: string | null;
@@ -229,6 +259,7 @@ class Overlay implements CatalogLookupOverlayWritePort {
   public async upsert(input: {
     baseSnapshotId: string | null;
     item: LocalCatalogMatch;
+    candidates?: readonly LocalCatalogMatch[];
   }): Promise<"applied" | "stale-generation"> {
     if (input.baseSnapshotId !== this.activeSnapshotId) {
       return "stale-generation";

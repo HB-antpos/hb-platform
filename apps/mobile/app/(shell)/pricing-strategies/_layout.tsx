@@ -1,7 +1,7 @@
 import { Stack } from "expo-router";
 
 export const unstable_settings = {
-  initialRouteName: "index",
+  anchor: "index",
 };
 
 /** 列表与编辑页各自渲染标题栏，因此整组隐藏原生 header。 */

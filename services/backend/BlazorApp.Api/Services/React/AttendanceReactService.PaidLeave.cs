@@ -159,8 +159,7 @@ namespace BlazorApp.Api.Services.React
                 {
                     return Fail($"带薪病假须在生病当天起 {settings.SickLeaveSubmitDays} 天内提交", "SICK_LEAVE_SUBMIT_WINDOW");
                 }
-                var punched = await _db.Queryable<AttendancePunch>()
-                    .AnyAsync(item => !item.IsDeleted && item.ScheduleGuid != null && scheduleGuids.Contains(item.ScheduleGuid));
+                var punched = (await LoadScheduleGuidsWithWorkTimeAsync(scheduleGuids)).Count > 0;
                 if (punched)
                 {
                     return Fail("已打卡的排班不能申请病假", "SICK_LEAVE_SCHEDULE_PUNCHED");
@@ -178,27 +177,18 @@ namespace BlazorApp.Api.Services.React
             var start = request.StartDate.Date;
             var end = request.EndDate.Date;
             var days = (end - start).Days + 1;
-            if (leaveType == PaidAnnualLeaveType)
+            // 年假发放已取消：新申请一律拒绝（旧版手机端仍可能提交，这里统一挡住）；历史记录不受影响。
+            if (leaveType == AnnualCashOutLeaveType)
             {
-                if (start < storeToday.AddDays(Math.Max(0, settings.AnnualLeaveLeadWeeks) * 7))
-                {
-                    return Fail($"带薪年假须提前 {settings.AnnualLeaveLeadWeeks} 周以上申请", "ANNUAL_LEAVE_LEAD_TIME");
-                }
-                if (days > Math.Max(1, settings.AnnualLeaveMaxWeeks) * 7)
-                {
-                    return Fail($"带薪年假单次最多 {settings.AnnualLeaveMaxWeeks} 周", "ANNUAL_LEAVE_TOO_LONG");
-                }
+                return Fail("年假发放已取消，请改为申请带薪年假", "ANNUAL_CASH_OUT_RETIRED");
             }
-            else
+            if (start < storeToday.AddDays(Math.Max(0, settings.AnnualLeaveLeadWeeks) * 7))
             {
-                if (start < storeToday.AddDays(Math.Max(0, settings.AnnualCashOutLeadDays)))
-                {
-                    return Fail($"年假发放须提前 {settings.AnnualCashOutLeadDays} 天以上申请", "ANNUAL_CASH_OUT_LEAD_TIME");
-                }
-                if (days > Math.Max(1, settings.AnnualCashOutMaxWeeks) * 7)
-                {
-                    return Fail($"年假发放单次最多 {settings.AnnualCashOutMaxWeeks} 周", "ANNUAL_CASH_OUT_TOO_LONG");
-                }
+                return Fail($"带薪年假须提前 {settings.AnnualLeaveLeadWeeks} 周以上申请", "ANNUAL_LEAVE_LEAD_TIME");
+            }
+            if (days > Math.Max(1, settings.AnnualLeaveMaxWeeks) * 7)
+            {
+                return Fail($"带薪年假单次最多 {settings.AnnualLeaveMaxWeeks} 周", "ANNUAL_LEAVE_TOO_LONG");
             }
             if (attachments.Count > MaxLeaveCertificatePhotos)
             {
@@ -330,6 +320,11 @@ namespace BlazorApp.Api.Services.React
                         .Where(item => item.SourceType == "Leave" && item.SourceGuid == leaveGuid && item.ReviewStatus == "Pending")
                         .ExecuteCommandAsync();
                     await ClearLeaveUnavailabilityAsync(leaveGuid, now, username);
+                    if (model.LeaveType == PaidSickLeaveType)
+                    {
+                        // 缺勤转成的病假被撤销：原来那张缺勤卡作废，下次对账会重新生成待审。
+                        await CancelSickLeaveNoShowApprovalsAsync(ParseJsonStringList(model.ScheduleGuids));
+                    }
                     await _db.Ado.CommitTranAsync();
                 }
                 catch
@@ -510,15 +505,7 @@ namespace BlazorApp.Api.Services.React
                 var sickSchedules = sickScheduleGuids.Count == 0
                     ? new List<AttendanceSchedule>()
                     : await _db.Queryable<AttendanceSchedule>().Where(item => sickScheduleGuids.Contains(item.ScheduleGuid)).ToListAsync();
-                var punchedScheduleGuids = sickScheduleGuids.Count == 0
-                    ? new HashSet<string>(StringComparer.OrdinalIgnoreCase)
-                    : (await _db.Queryable<AttendancePunch>()
-                            .Where(item => !item.IsDeleted && item.ScheduleGuid != null && sickScheduleGuids.Contains(item.ScheduleGuid))
-                            .Select(item => item.ScheduleGuid)
-                            .ToListAsync())
-                        .Where(item => item != null)
-                        .Select(item => item!)
-                        .ToHashSet(StringComparer.OrdinalIgnoreCase);
+                var punchedScheduleGuids = await LoadScheduleGuidsWithWorkTimeAsync(sickScheduleGuids);
                 foreach (var approval in approvals.Where(item => item.SourceType == "Leave"))
                 {
                     if (!leaves.TryGetValue(approval.SourceGuid, out var leave))
@@ -645,15 +632,7 @@ namespace BlazorApp.Api.Services.React
                 .Where(item => item.WorkDate.Date <= storeToday)
                 .ToList();
             var candidateGuids = sickCandidates.Select(item => item.ScheduleGuid).ToList();
-            var punched = candidateGuids.Count == 0
-                ? new HashSet<string>(StringComparer.OrdinalIgnoreCase)
-                : (await _db.Queryable<AttendancePunch>()
-                        .Where(item => !item.IsDeleted && item.ScheduleGuid != null && candidateGuids.Contains(item.ScheduleGuid))
-                        .Select(item => item.ScheduleGuid)
-                        .ToListAsync())
-                    .Where(item => item != null)
-                    .Select(item => item!)
-                    .ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var punched = await LoadScheduleGuidsWithWorkTimeAsync(candidateGuids);
             var names = await ResolveUserDisplayNamesAsync(new[] { userGuid });
             return ApiResponse<AttendanceLeaveOptionsDto>.OK(new AttendanceLeaveOptionsDto
             {

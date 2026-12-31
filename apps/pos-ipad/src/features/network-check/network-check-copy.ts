@@ -1,8 +1,14 @@
+import {
+  CURRENT_DEVICE_SYSTEM,
+  DEVICE_SYSTEM_ANDROID_TABLET,
+} from "@/core/contracts/security";
+import { fillCopyTemplate } from "@/i18n/device-noun";
+
 export const networkCheckEnglishCopy = {
   "eyebrow": "NETWORK CHECK",
   "title": "Network check",
   "subtitle":
-    "Tests each server entry, the public internet and this iPad. Read-only: changes nothing.",
+    "Tests each server entry, the public internet and this device. Read-only: changes nothing.",
   "action.back": "Back",
   "action.start": "Start check",
   "action.restart": "Check again",
@@ -34,7 +40,7 @@ export const networkCheckEnglishCopy = {
   "entry.fallbackRole": "Fallback",
   "entry.configuredRole": "Only entry",
   "section.summary": "Summary",
-  "section.device": "This iPad and the internet",
+  "section.device": "This device and the internet",
   "section.entries": "Server entries",
   "section.report": "Report",
   "row.local": "Network",
@@ -58,11 +64,11 @@ export const networkCheckEnglishCopy = {
     "{{succeeded}}/{{attempts}} ok · avg {{avg}} · slowest {{max}} · jitter {{jitter}}",
   "detail.burst": "{{succeeded}}/{{attempts}} ok · slowest {{max}}",
   "detail.burstSkipped": "Skipped: no request got through one at a time",
-  "detail.local": "{{type}} · iPad IP {{ip}}",
+  "detail.local": "{{type}} · local IP {{ip}}",
   "detail.localOffline": "{{type}} · not connected",
   "detail.localUnknown": "Network state unavailable",
   "detail.clockUnknown": "Server time unavailable",
-  "detail.clockOff": "This iPad is {{offset}} off server time",
+  "detail.clockOff": "This device is {{offset}} off server time",
   "detail.clockOk": "Within {{seconds}} s of server time",
   "detail.publicIp": "{{ip}}",
   "detail.publicIpFailed": "Could not fetch",
@@ -79,12 +85,12 @@ export const networkCheckEnglishCopy = {
   "verdict.running.advice": "Keep this page open until the check finishes.",
   "verdict.cancelled.title": "Check stopped",
   "verdict.cancelled.advice": "Results measured so far are kept below.",
-  "verdict.noLocalNetwork.title": "This iPad is not connected to a network",
+  "verdict.noLocalNetwork.title": "This {{device}} is not connected to a network",
   "verdict.noLocalNetwork.advice":
-    "Check Wi-Fi in iPad Settings, or move closer to the router and check again.",
+    "Check Wi-Fi in {{device}} Settings, or move closer to the router and check again.",
   "verdict.internetUnreachable.title": "No internet access",
   "verdict.internetUnreachable.advice":
-    "The iPad is connected, but neither the server nor the public internet answers. Restart the router or check the store's internet service.",
+    "The {{device}} is connected, but neither the server nor the public internet answers. Restart the router or check the store's internet service.",
   "verdict.notPosApi.title": "The reply is not from the POS server",
   "verdict.notPosApi.advice":
     "The network may need a sign-in page (guest Wi-Fi) or is intercepting requests. Switch to the store's own Wi-Fi.",
@@ -100,10 +106,10 @@ export const networkCheckEnglishCopy = {
   "verdict.entryDownBackup.title": "{{entry}} (fallback) is down; the preferred entry works",
   "verdict.entryDownBackup.advice":
     "Checkout is not affected because the app uses the preferred entry first, but there is one fewer fallback if it fails too.",
-  "verdict.clockSkew.title": "The iPad clock is wrong",
+  "verdict.clockSkew.title": "The {{device}} clock is wrong",
   "verdict.clockSkew.advice":
-    "Turn on Set Automatically in iPad Settings > General > Date & Time.",
-  "verdict.linkUnstable.title": "This iPad's connection is unstable",
+    "Turn on Set Automatically in {{device}} Settings > General > Date & Time.",
+  "verdict.linkUnstable.title": "This device's connection is unstable",
   "verdict.linkUnstable.advice":
     "Both the server and the public internet lose requests, so the problem is the Wi-Fi or the store's internet line. Move closer to the router, restart it, or use a wired network.",
   "verdict.entryLossy.title": "{{entry}} loses requests",
@@ -226,12 +232,12 @@ export const networkCheckChineseCopy = {
   "verdict.running.advice": "检测完成前请停留在本页。",
   "verdict.cancelled.title": "检测已停止",
   "verdict.cancelled.advice": "已测到的结果保留在下方。",
-  "verdict.noLocalNetwork.title": "这台 iPad 没有连上网络",
+  "verdict.noLocalNetwork.title": "这台 {{device}} 没有连上网络",
   "verdict.noLocalNetwork.advice":
-    "请在 iPad 设置里检查 Wi-Fi，或靠近路由器后重新检测。",
+    "请在 {{device}} 设置里检查 Wi-Fi，或靠近路由器后重新检测。",
   "verdict.internetUnreachable.title": "上不了外网",
   "verdict.internetUnreachable.advice":
-    "iPad 已连上网络，但服务器和公共互联网都没有回应。请重启路由器，或检查门店宽带。",
+    "{{device}} 已连上网络，但服务器和公共互联网都没有回应。请重启路由器，或检查门店宽带。",
   "verdict.notPosApi.title": "返回的不是 POS 服务器的内容",
   "verdict.notPosApi.advice":
     "可能是需要网页登录的访客 Wi-Fi，或网络在拦截请求。请换到门店自己的 Wi-Fi。",
@@ -247,9 +253,9 @@ export const networkCheckChineseCopy = {
   "verdict.entryDownBackup.title": "备用入口（{{entry}}）不通，首选入口正常",
   "verdict.entryDownBackup.advice":
     "本机优先走首选入口，收银不受影响；但首选入口再出问题时备用线路会少一条。",
-  "verdict.clockSkew.title": "iPad 时间不对",
+  "verdict.clockSkew.title": "{{device}} 时间不对",
   "verdict.clockSkew.advice":
-    "请在 iPad「设置 > 通用 > 日期与时间」里打开「自动设置」。",
+    "请在 {{device}}「设置 > 通用 > 日期与时间」里打开「自动设置」。",
   "verdict.linkUnstable.title": "本机网络不稳定",
   "verdict.linkUnstable.advice":
     "服务器和公共互联网都有请求失败，问题在 Wi-Fi 或门店宽带。请靠近路由器、重启路由器，或改用有线网络。",
@@ -304,15 +310,31 @@ export function isNetworkCheckCopyKey(key: string): key is NetworkCheckCopyKey {
   return Object.prototype.hasOwnProperty.call(networkCheckEnglishCopy, key);
 }
 
+/**
+ * 安卓平板专用的少量改写：iPad 的系统设置路径（设置 > 通用 > 日期与时间）在安卓上不存在，
+ * 换成安卓通用的说法；其余文案只靠 {{device}} 换称呼即可。
+ */
+const androidTabletOverrides: Readonly<
+  Record<NetworkCheckLocale, Partial<Record<NetworkCheckCopyKey, string>>>
+> = {
+  en: {
+    "verdict.clockSkew.advice":
+      "Turn on automatic date and time in the {{device}}'s Settings > Date and time.",
+  },
+  zh: {
+    "verdict.clockSkew.advice":
+      "请在{{device}}「设置」里搜索「日期和时间」，打开「自动日期和时间」。",
+  },
+};
+
 export function networkCheckText(
   locale: NetworkCheckLocale,
   key: NetworkCheckCopyKey,
   values?: Readonly<Record<string, string | number>>,
 ): string {
-  const template: string = networkCheckCopy[locale][key];
-  if (!values) return template;
-  return template.replace(/\{\{(\w+)\}\}/g, (placeholder, name: string) => {
-    const value = values[name];
-    return value === undefined ? placeholder : String(value);
-  });
+  const template =
+    (CURRENT_DEVICE_SYSTEM === DEVICE_SYSTEM_ANDROID_TABLET
+      ? androidTabletOverrides[locale][key]
+      : undefined) ?? networkCheckCopy[locale][key];
+  return fillCopyTemplate(template, locale, values);
 }

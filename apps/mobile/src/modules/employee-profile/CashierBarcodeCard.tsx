@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { AccessibilityInfo, Alert, AppState, findNodeHandle, InteractionManager, Modal, Platform, Pressable, ScrollView, StyleSheet, View } from "react-native";
+import { AccessibilityInfo, Alert, AppState, findNodeHandle, Modal, Platform, Pressable, ScrollView, StyleSheet, View, type ViewInstance } from "react-native";
+import { runAfterInteractions } from "@/shared/utils/run-after-interactions";
 import * as Crypto from "expo-crypto";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "expo-router";
@@ -72,8 +73,8 @@ export function CashierBarcodeCard({
   const { t } = useAppTranslation(["employeeProfile", "common", "settings"]);
   const router = useRouter();
   const [expanded, setExpanded] = useState(false);
-  const modalHeadingRef = useRef<View>(null);
-  const compactTriggerRef = useRef<View>(null);
+  const modalHeadingRef = useRef<ViewInstance>(null);
+  const compactTriggerRef = useRef<ViewInstance>(null);
   const queryClient = useQueryClient();
   const [pendingConfirmation, setPendingConfirmation] =
     useState<PendingCashierBarcodePrintConfirmation | null>(null);
@@ -359,7 +360,7 @@ export function CashierBarcodeCard({
   );
   if (!compact) return detail;
   const restoreTriggerFocus = () => {
-    InteractionManager.runAfterInteractions(() => {
+    runAfterInteractions(() => {
       const handle = findNodeHandle(compactTriggerRef.current);
       if (handle) AccessibilityInfo.setAccessibilityFocus(handle);
     });
@@ -433,7 +434,7 @@ export function CashierBarcodeCard({
       )}
       <Modal visible={expanded} transparent animationType="fade" onRequestClose={dismiss}
         onDismiss={restoreTriggerFocus}
-        onShow={() => { InteractionManager.runAfterInteractions(() => { const handle = findNodeHandle(modalHeadingRef.current); if (handle) AccessibilityInfo.setAccessibilityFocus(handle); }); }}>
+        onShow={() => { runAfterInteractions(() => { const handle = findNodeHandle(modalHeadingRef.current); if (handle) AccessibilityInfo.setAccessibilityFocus(handle); }); }}>
         <View style={styles.modalBackdrop} accessibilityViewIsModal>
           <View style={styles.modalSheet}>
             <ScrollView contentContainerStyle={styles.modalContent}>{detail}</ScrollView>

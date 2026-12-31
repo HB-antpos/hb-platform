@@ -46,6 +46,7 @@ import { NETWORK_TEST_ROUTE, useNetworkTestAvailable } from "@/modules/network-t
 import {
   collectLoginDeviceLocation,
   collectOptionalLoginDeviceLocation,
+  isPreciseLocationRequiredError,
   isRequiredLocationError,
 } from "@/modules/attendance/required-location";
 import { resolveDefaultTabRoute } from "@/modules/navigation/default-route";
@@ -483,7 +484,10 @@ export default function Login() {
       const descriptor = isRequiredLocationError(err)
         ? null
         : getFriendlyDeviceLoginErrorDescriptor(err);
-      setError(descriptor ? translateLoginError(descriptor) : t("errors.locationRequired"));
+      setError(descriptor
+        ? translateLoginError(descriptor)
+        // 权限已给但只有大致位置：提示去打开「使用确切位置」，而不是笼统地说需要定位。
+        : t(isPreciseLocationRequiredError(err) ? "errors.preciseLocationRequired" : "errors.locationRequired"));
       setErrorRetry(descriptor?.retryable ? "device" : null);
       // 可重试的失败由登录按钮下方的失败卡片展示，不再弹提示条。
       setSnackbarVisible(!descriptor?.retryable);
@@ -659,7 +663,7 @@ export default function Login() {
       behavior={Platform.OS === "ios" ? "padding" : "height"}
       keyboardVerticalOffset={0}
     >
-      <StatusBar barStyle="light-content" backgroundColor={BRAND_RED} />
+      <StatusBar barStyle="light-content" />
 
       {/* 软键盘弹出时让品牌区和表单一起滚动，避免固定品牌区把输入框挤到键盘后面。 */}
       <ScrollView

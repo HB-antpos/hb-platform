@@ -218,7 +218,7 @@ export function ManagedProfileList({ chrome }: { chrome: PeopleHubChrome }) {
           ListEmptyComponent={
             listQuery.isError ? (
               <AdminError error={listQuery.error} onRetry={() => void refetch()} />
-            ) : isFetching ? null : (
+            ) : isFetching ? undefined : (
               <AdminEmpty text={pendingOnly ? t("peopleProfiles:list.emptyPending") : t("peopleProfiles:list.empty")} />
             )
           }

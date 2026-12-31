@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Pressable, StyleSheet, TextInput, View } from "react-native";
+import { Pressable, StyleSheet, TextInput, View, type TextInputInstance } from "react-native";
 import { ActivityIndicator, Button, Icon, Switch, Text } from "react-native-paper";
 import { MonthDatePicker } from "@/components/attendance/MonthDatePicker";
 import {
@@ -157,22 +157,22 @@ export function ProductPromotionQuickCreateSheet({
   };
   const routeScan = (barcode: string) => scanBarcodeRef.current(barcode);
   // 输入框聚焦时扫码枪会把条码写进框里：恢复原值，条码改为加入同组商品。
-  const searchGuard = useScannerGuardedInput<TextInput>({
+  const searchGuard = useScannerGuardedInput<TextInputInstance>({
     value: searchText,
     onChangeText: setSearchText,
     onScan: routeScan,
   });
-  const nameGuard = useScannerGuardedInput<TextInput>({
+  const nameGuard = useScannerGuardedInput<TextInputInstance>({
     value: draft?.name ?? "",
     onChangeText: (name) => patchDraftField({ name: name.replace(/[\r\n]+/g, " ") }),
     onScan: routeScan,
   });
-  const priceGuard = useScannerGuardedInput<TextInput>({
+  const priceGuard = useScannerGuardedInput<TextInputInstance>({
     value: draft?.fixedPriceText ?? "",
     onChangeText: (text) => patchDraftField({ fixedPriceText: sanitizeMoneyInput(text) }),
     onScan: routeScan,
   });
-  const maxPerOrderGuard = useScannerGuardedInput<TextInput>({
+  const maxPerOrderGuard = useScannerGuardedInput<TextInputInstance>({
     value: draft?.maxPerOrderText ?? "",
     onChangeText: (text) => patchDraftField({ maxPerOrderText: text.replace(/[^\d]/g, "") }),
     onScan: routeScan,

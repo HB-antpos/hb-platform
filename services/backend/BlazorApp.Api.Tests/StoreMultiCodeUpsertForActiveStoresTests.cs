@@ -44,10 +44,10 @@ public sealed class StoreMultiCodeUpsertForActiveStoresTests : IDisposable
     }
 
     [Fact]
-    public async Task 同步零售价时每个分店的每个子码都改为子码自己的零售价()
+    public async Task 同步零售价时套装每个分店的每个子码都改为子码自己的零售价()
     {
         await SeedStoresAsync("S01", "S02");
-        await SeedProductAsync("P-MULTI", setType: 2, ("P-MULTI-A", 8m), ("P-MULTI-B", 9m));
+        await SeedProductAsync("P-MULTI", setType: 1, ("P-MULTI-A", 8m), ("P-MULTI-B", 9m));
         // 分店价已漂移：S01 的 A、S02 的 B 与子码价不一致。
         await SeedStoreChildRowAsync("S01", "P-MULTI", "P-MULTI-A", retail: 7m);
         await SeedStoreChildRowAsync("S01", "P-MULTI", "P-MULTI-B", retail: 9m);
@@ -69,6 +69,32 @@ public sealed class StoreMultiCodeUpsertForActiveStoresTests : IDisposable
         Assert.All(rows.Where(r => r.MultiCodeProductCode == "P-MULTI-A"), r => Assert.Equal(8m, r.MultiCodeRetailPrice));
         Assert.All(rows.Where(r => r.MultiCodeProductCode == "P-MULTI-B"), r => Assert.Equal(9m, r.MultiCodeRetailPrice));
         Assert.DoesNotContain(rows, r => r.MultiCodeRetailPrice == 12.5m);
+    }
+
+    [Fact]
+    public async Task 同步零售价时一品多码改为各分店自己的主价而不是总部子码价()
+    {
+        await SeedStoresAsync("S01", "S02");
+        await SeedProductAsync("P-FOLLOW", setType: 2, ("P-FOLLOW-A", 8m), ("P-FOLLOW-B", 8m));
+        await _db.Updateable<StoreRetailPrice>()
+            .SetColumns(x => x.StoreRetailPriceValue == 9.99m)
+            .Where(x => x.StoreCode == "S02" && x.ProductCode == "P-FOLLOW")
+            .ExecuteCommandAsync();
+        await SeedStoreChildRowAsync("S01", "P-FOLLOW", "P-FOLLOW-A", retail: 7m);
+
+        var result = await CreateService().UpsertForActiveStoresAsync(
+            new List<StoreMultiCodePriceUpsertForActiveStoresItemDto>
+            {
+                new() { ProductCode = "P-FOLLOW", PurchasePrice = 5m, MultiCodeRetailPrice = 20m },
+            },
+            "tester"
+        );
+
+        Assert.True(result.Success, result.Message);
+        var rows = await StoreChildRowsAsync("P-FOLLOW");
+        Assert.Equal(4, rows.Count);
+        Assert.All(rows.Where(r => r.StoreCode == "S01"), r => Assert.Equal(12.5m, r.MultiCodeRetailPrice));
+        Assert.All(rows.Where(r => r.StoreCode == "S02"), r => Assert.Equal(9.99m, r.MultiCodeRetailPrice));
     }
 
     [Fact]

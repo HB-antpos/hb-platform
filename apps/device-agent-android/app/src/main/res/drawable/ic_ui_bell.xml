@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 管家界面图标：响铃。24 网格，颜色由代码着色。 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+  <path
+      android:fillColor="#FF000000"
+      android:pathData="M12,2.2a1.7,1.7 0 0 0 -1.7,1.7v0.5A6.9,6.9 0 0 0 5.1,11v4.8L3,18.2v1.1h18v-1.1l-2.1,-2.4V11a6.9,6.9 0 0 0 -5.2,-6.6v-0.5A1.7,1.7 0 0 0 12,2.2zM9.5,20.6a2.5,2.5 0 0 0 5,0z" />
+</vector>

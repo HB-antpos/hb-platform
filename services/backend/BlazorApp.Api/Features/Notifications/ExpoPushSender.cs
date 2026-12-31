@@ -498,6 +498,51 @@ internal sealed class ExpoPushSender(
 
     // ------------------------------------------------------------------ 清理
 
+    /// <summary>群聊推送在主库里留的正文保留多久。</summary>
+    internal static readonly TimeSpan ChatMessageRetention = TimeSpan.FromDays(7);
+
+    /// <summary>
+    /// 删掉 7 天前的群聊推送：先删它们的发件箱行，再删通知本身（标题是群名，正文是聊天内容，不该在主库长期留着）。
+    /// 只认 <see cref="AppNotificationTypes.ChatMessage"/> 这一种类型，其他通知一条都不碰。
+    /// 由后台任务每小时调用一次；推送总开关关着时后台任务整个不动，重新打开后的第一轮补删。返回删除的通知数。
+    /// </summary>
+    public async Task<int> CleanupChatMessagesAsync(CancellationToken cancellationToken)
+    {
+        var cutoff = Now() - ChatMessageRetention;
+        var deleted = 0;
+        for (var batch = 0; batch < MaxCleanupBatchesPerRun; batch++)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var ids = await _db.Queryable<AppNotification>()
+                .Where(notification =>
+                    notification.Type == AppNotificationTypes.ChatMessage && notification.CreatedAtUtc < cutoff)
+                .Take(CleanupBatchSize)
+                .Select(notification => notification.NotificationId)
+                .ToListAsync(cancellationToken);
+            if (ids.Count == 0)
+            {
+                break;
+            }
+
+            // 先删发件箱行再删通知：中途失败时留下的是还能被下一轮找到的通知，不会留下没有正文的待发记录。
+            await _db.Deleteable<AppPushDelivery>()
+                .Where(delivery => ids.Contains(delivery.NotificationId))
+                .ExecuteCommandAsync(cancellationToken);
+            // DELETE 自带类型与时间条件，不能只靠 Id 列表。
+            deleted += await _db.Deleteable<AppNotification>()
+                .Where(notification => ids.Contains(notification.NotificationId)
+                    && notification.Type == AppNotificationTypes.ChatMessage
+                    && notification.CreatedAtUtc < cutoff)
+                .ExecuteCommandAsync(cancellationToken);
+            if (ids.Count < CleanupBatchSize)
+            {
+                break;
+            }
+        }
+
+        return deleted;
+    }
+
     /// <summary>
     /// 清理（分批、每批限定条数；DELETE 一律带明确的状态与时间条件）：
     /// ① 已结束（Delivered / Failed / Skipped）且创建时间早于保留期的发件箱记录；

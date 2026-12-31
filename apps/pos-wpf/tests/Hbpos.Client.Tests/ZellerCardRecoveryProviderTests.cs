@@ -144,6 +144,62 @@ public sealed class ZellerCardRecoveryProviderTests
     }
 
     [Fact]
+    public async Task Zeller_approval_found_before_the_supervisor_decision_completes_the_order_without_a_journal()
+    {
+        // 主管结案前先只读查一次（和大屏收银一致）：Zeller 明确批准就直接采用，哪怕主管点的是「未付款」。
+        await using var fixture = await RecoveryFixture.CreateAsync();
+        var attempt = await fixture.CreateUnknownSaleAsync(10m);
+        fixture.Gateway.OnQuery = (reference, _) => ZellerQueryResult.Found(Approved(1000, reference));
+
+        var result = await fixture.Provider.ResolveAttemptAsync(
+            attempt.AttemptGuid,
+            CardRecoverySupervisorDecision.ConfirmNotProcessed,
+            "terminal showed DECLINED",
+            null,
+            null,
+            new PosCartService(),
+            fixture.Session);
+
+        Assert.True(result.Succeeded, result.Message);
+        Assert.False(result.RetryAllowed);
+        Assert.False(result.LockRetained);
+        Assert.False(result.ResolutionPersisted);
+        Assert.Equal(CardPaymentRecoveryOutcome.OrderCompleted, result.RecoveryResult!.Outcome);
+        var payment = Assert.Single(result.RecoveryResult.Order!.Payments, payment => payment.Method == PaymentMethodKind.Card);
+        Assert.True(ZellerPaymentReference.TryParsePayment(payment.Reference, out var parts));
+        Assert.Equal(TransactionUuid, parts.TransactionUuid);
+        Assert.Equal(ZellerAttemptStatus.OrderCompleted, (await fixture.Attempts.GetAsync(attempt.AttemptGuid))!.Status);
+        Assert.Equal(0, await fixture.CountJournalAsync("ConfirmNotProcessed"));
+    }
+
+    [Fact]
+    public async Task Zeller_decline_found_before_the_supervisor_decision_closes_the_attempt_without_an_order()
+    {
+        await using var fixture = await RecoveryFixture.CreateAsync();
+        var attempt = await fixture.CreateUnknownSaleAsync(10m);
+        fixture.Gateway.OnQuery = (reference, _) => ZellerQueryResult.Found(
+            Approved(1000, reference) with { Status = ZellerTransactionStatus.Declined, ResponseCode = "51", ResponseText = "DECLINED" });
+
+        var result = await fixture.Provider.ResolveAttemptAsync(
+            attempt.AttemptGuid,
+            CardRecoverySupervisorDecision.ConfirmProcessed,
+            "customer says it went through",
+            null,
+            "264753970917",
+            new PosCartService(),
+            fixture.Session);
+
+        Assert.True(result.Succeeded, result.Message);
+        Assert.True(result.RetryAllowed);
+        Assert.False(result.LockRetained);
+        Assert.False(result.ResolutionPersisted);
+        Assert.Null(result.RecoveryResult);
+        Assert.Equal(ZellerAttemptStatus.Declined, (await fixture.Attempts.GetAsync(attempt.AttemptGuid))!.Status);
+        Assert.Equal(0, await fixture.CountJournalAsync("ConfirmProcessed"));
+        Assert.Empty(await fixture.Orders.GetRecentOrdersAsync());
+    }
+
+    [Fact]
     public async Task Supervisor_continue_waiting_keeps_the_lock_and_the_attempt_open()
     {
         await using var fixture = await RecoveryFixture.CreateAsync();
@@ -292,6 +348,35 @@ public sealed class ZellerCardRecoveryProviderTests
                 attempt with { ResponseText = "Insufficient funds", CallErrorType = "Cancelled" },
                 "Production",
                 isOpen: true).ResponseText);
+    }
+
+    [Fact]
+    public void Recovery_queue_does_not_show_a_disputed_approval_as_approved()
+    {
+        // 批准存疑：落库的响应文字来自查询到的那笔交易（写着批准），原样显示会让主管以为钱已经收到。
+        var attempt = new LocalZellerPaymentAttempt(
+            Guid.NewGuid(), ZellerAttemptOperation.Sale, "HBZ-799287a33dc24df1bca3d33eea19b35a", 399, ZellerAttemptStatus.Unknown,
+            "{}", "S001", "POS-01", "C001", DateTimeOffset.UtcNow, DateTimeOffset.UtcNow)
+        {
+            UnknownReason = ZellerUnknownReason.ApprovedAfterCardError,
+            ResponseText = "Approved or completed successfully",
+            CallErrorType = "CardReadFailure",
+            CallErrorMessage = "Card Read Failure"
+        };
+
+        var shown = ZellerCardRecoveryProvider.ToQueueItem(attempt, "Production", isOpen: true).ResponseText;
+
+        Assert.NotNull(shown);
+        Assert.DoesNotContain("Approved or completed successfully", shown, StringComparison.Ordinal);
+        Assert.Contains("CardReadFailure: Card Read Failure", shown, StringComparison.Ordinal);
+        Assert.Contains("Zeller Dashboard", shown, StringComparison.Ordinal);
+        // 主管结案之后（不再是结果未知）照常显示交易自己的文字。
+        Assert.Equal(
+            "Approved or completed successfully",
+            ZellerCardRecoveryProvider.ToQueueItem(
+                attempt with { Status = ZellerAttemptStatus.Approved, UnknownReason = ZellerUnknownReason.None },
+                "Production",
+                isOpen: false).ResponseText);
     }
 
     private static CardPaymentOrderDraft DraftOf(LocalZellerPaymentAttempt attempt) =>

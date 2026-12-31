@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 管家界面图标：显示在上层。24 网格，颜色由代码着色。 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+  <path
+      android:pathData="M12,3.5l9,4.5 -9,4.5 -9,-4.5zM3,12.5l9,4.5 9,-4.5M3,16.5l9,4.5 9,-4.5"
+      android:strokeColor="#FF000000"
+      android:strokeWidth="1.9"
+      android:strokeLineCap="round"
+      android:strokeLineJoin="round" />
+</vector>

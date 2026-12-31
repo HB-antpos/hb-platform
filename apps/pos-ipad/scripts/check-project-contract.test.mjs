@@ -17,6 +17,10 @@ const appProvidersSource = readFileSync(
   "utf8",
 );
 const appEntrySource = readFileSync(new URL("index.js", appRoot), "utf8");
+function introspectablePlatforms(source) {
+  const match = /platforms:\s*\[([^\]]*)\]/u.exec(source);
+  return match ? [...match[1].matchAll(/"([^"]+)"/gu)].map((item) => item[1]) : [];
+}
 const routeFiles = readdirSync(new URL("app/", appRoot), {
   recursive: true,
   withFileTypes: true,
@@ -41,7 +45,10 @@ assert.equal(
   "自定义入口必须先捕获无依赖性能原点，再注册计时器、客显与 Sentry，最后交给 Expo Router。",
 );
 assert.equal(packageJson.private, true);
-assert.equal(packageJson.scripts.android, undefined);
+// 安卓平板版与 iPad 共用工程：必须有安卓启动与 prebuild 入口。
+assert.match(packageJson.scripts.android ?? "", /expo run:android/);
+assert.match(packageJson.scripts["prebuild:android"] ?? "", /expo prebuild --platform android/);
+assert.deepEqual(introspectablePlatforms(appConfigSource), ["ios", "android"]);
 assert.match(
   packageJson.scripts["test:sync-history"],
   /src\/features\/sync-history\/\*\.rntl\.test\.tsx/,
@@ -49,7 +56,17 @@ assert.match(
 );
 assert.match(appConfigSource, /com\.hbweb\.posipad/);
 assert.match(appConfigSource, /supportedInterfaceOrientations/);
-assert.match(appConfigSource, /UIRequiresFullScreen/);
+// iPadOS 26+ 声明全屏的 App 被当作不可缩放，外屏只镜像、不创建客显场景，所以禁止重新声明全屏。
+assert.doesNotMatch(
+  appConfigSource,
+  /UIRequiresFullScreen\s*:|requireFullScreen:\s*true/u,
+  "HB POS 不能声明全屏，否则 iPadOS 26+ 外接客显永远拿不到外屏场景。",
+);
+assert.match(
+  appConfigSource,
+  /"expo-screen-orientation",\s*\{\s*initialOrientation:\s*"LANDSCAPE"\s*\}/u,
+  "去掉全屏声明后必须由 expo-screen-orientation 在原生层锁定横屏。",
+);
 assert.match(
   appConfigSource,
   /isTabletOnly:\s*true/,
@@ -77,6 +94,13 @@ assert.equal(
 assert.equal(easConfig.build.development.developmentClient, true);
 assert.equal(easConfig.build.preview.distribution, "internal");
 assert.equal(easConfig.build.production.distribution, "store");
+for (const profile of ["preview", "production"]) {
+  assert.equal(
+    easConfig.build[profile].android?.buildType,
+    "apk",
+    `${profile} 安卓构建必须产出签名 APK（受控安装，不上 Google Play）。`,
+  );
+}
 assert.equal(
   easConfig.cli.appVersionSource,
   "remote",
@@ -152,6 +176,71 @@ assert.equal(
   androidPermissions.includes("android.permission.RECORD_AUDIO"),
   false,
   "最终 Android 配置不得申请录音权限。",
+);
+
+// BLE 扫码枪接入后仍只在前台用蓝牙：不得出现后台蓝牙模式。
+assert.equal(
+  backgroundModes.includes("bluetooth-central"),
+  false,
+  "最终 iOS 配置不得启用后台蓝牙（bluetooth-central）。",
+);
+assert.equal(
+  backgroundModes.includes("bluetooth-peripheral"),
+  false,
+  "最终 iOS 配置不得启用蓝牙外设后台模式。",
+);
+// 系统权限弹窗要和 App 界面同一种语言：Info.plist 默认英文，中文系统由 locales 覆盖。
+// 写死中文曾被 App Store 以 Guideline 4 拒审；这里看的是所有插件写完之后的最终值，新增权限也会被检查到。
+const permissionPrompts = Object.fromEntries(
+  Object.entries(finalInfoPlist).filter(([key]) => key.endsWith("UsageDescription")),
+);
+for (const key of [
+  "NSBluetoothAlwaysUsageDescription",
+  "NSCameraUsageDescription",
+  "NSLocalNetworkUsageDescription",
+  "NSFaceIDUsageDescription",
+]) {
+  assert.ok(permissionPrompts[key], `最终 iOS 配置缺少 ${key}。`);
+}
+for (const [key, value] of Object.entries(permissionPrompts)) {
+  assert.doesNotMatch(value, /\p{Script=Han}/u, `${key} 默认说明必须是英文。`);
+}
+assert.deepEqual(
+  introspectedConfig.locales?.en?.ios,
+  permissionPrompts,
+  "英文本地化必须与 Info.plist 默认说明完全一致。",
+);
+for (const locale of ["zh-Hans", "zh-Hant"]) {
+  const localized = introspectedConfig.locales?.[locale]?.ios ?? {};
+  assert.deepEqual(
+    Object.keys(localized).sort(),
+    Object.keys(permissionPrompts).sort(),
+    `${locale} 必须覆盖每一条权限说明。`,
+  );
+  for (const [key, value] of Object.entries(localized)) {
+    assert.match(value, /\p{Script=Han}/u, `${locale} 的 ${key} 必须是中文。`);
+  }
+}
+assert.match(
+  permissionPrompts.NSBluetoothAlwaysUsageDescription,
+  /receipt printer.*cash drawer.*barcode scanner/u,
+  "蓝牙用途说明必须覆盖小票打印机、钱箱和蓝牙扫码枪。",
+);
+
+// 明文 http 只对 TXK（澳洲供应商订货，整站没有 https）单域名放开；不得全局放开，也不得丢掉局域网放行。
+assert.deepEqual(
+  finalInfoPlist.NSAppTransportSecurity,
+  {
+    NSAllowsArbitraryLoads: false,
+    NSAllowsLocalNetworking: true,
+    NSExceptionDomains: {
+      "txkorders.inzantsales.com": {
+        NSExceptionAllowsInsecureHTTPLoads: true,
+        NSIncludesSubdomains: false,
+      },
+    },
+  },
+  "ATS 只允许 TXK 单域名明文例外，并保留 NSAllowsArbitraryLoads=false、NSAllowsLocalNetworking=true。",
 );
 
 console.log("pos-ipad project contract: ok");

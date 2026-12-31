@@ -231,6 +231,7 @@ export function buildMyobPayslipParams(query: MyobPayslipQuery) {
     storeCode: query.storeCode || undefined,
     from: query.from || undefined,
     to: query.to || undefined,
+    dateBasis: query.dateBasis || undefined,
     keyword: query.keyword?.trim() || undefined,
     onlyUnassigned: query.onlyUnassigned ? true : undefined,
   }

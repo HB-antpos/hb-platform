@@ -20,6 +20,18 @@ internal static class FaceMatchRules
     public const int MaxUnwelcomePhotos = 5;
     public const int MaxUnwelcomeLifetimeMonths = 12;
     public const int ExpiryReminderDays = 30;
+
+    /// <summary>名单条目到期后参考照片的宽限期（天）：期内可续期，过后照片删除。配置为 0 表示到期即删（不可续期）。</summary>
+    public const int DefaultUnwelcomeExpiredGraceDays = 30;
+
+    public const int MaxUnwelcomeExpiredGraceDays = 90;
+
+    /// <summary>
+    /// 续期截止之后再等这么久才真正删照片：续期要调用腾讯云重新建人（秒级），
+    /// 留出这段间隔，保证「截止前一刻发起的续期」不会和后台删照片撞在一起。
+    /// </summary>
+    public static readonly TimeSpan UnwelcomePurgeSafetyMargin = TimeSpan.FromMinutes(10);
+
     public const int NswNoticeMinDays = 14;
     public const int MaxStoreScopeStores = 20;
 
@@ -174,6 +186,43 @@ internal static class FaceMatchRules
         FaceUnwelcomeEntryStatus.Withdrawn => "withdrawn",
         _ => "unknown",
     };
+
+    /// <summary>宽限期天数：负数（配置写错）回到默认值，超过上限按上限。</summary>
+    public static int NormalizeExpiredGraceDays(int configured) =>
+        configured < 0 ? DefaultUnwelcomeExpiredGraceDays : Math.Min(configured, MaxUnwelcomeExpiredGraceDays);
+
+    /// <summary>
+    /// 已到期条目的续期截止时间（到期日 + 宽限期）；不具备续期资格时返回 null。
+    /// 资格：状态是 Expired、曾经生效过（ActivatedAtUtc 有值；从未批准就过期的条目不享受宽限期，
+    /// 否则续期会绕过「提交人 ≠ 批准人」「其他类别两人批准」）、参考照片还在、宽限期大于 0。
+    /// </summary>
+    public static DateTime? RenewableUntilUtc(FaceUnwelcomeEntry entry, int graceDays)
+    {
+        if (entry.Status != FaceUnwelcomeEntryStatus.Expired
+            || entry.ActivatedAtUtc == null
+            || graceDays <= 0
+            || ParseKeys(entry.PhotoObjectKeysJson).Count == 0)
+        {
+            return null;
+        }
+
+        return entry.ExpiresAtUtc.AddDays(graceDays);
+    }
+
+    /// <summary>已到期且仍在宽限期内（此刻还能续期、照片还能看）。</summary>
+    public static bool IsInExpiredGrace(FaceUnwelcomeEntry entry, DateTime nowUtc, int graceDays) =>
+        RenewableUntilUtc(entry, graceDays) is DateTime until && nowUtc < until;
+
+    /// <summary>
+    /// 已到期条目的参考照片此刻是否还要保留：宽限期内保留，截止后再过 <see cref="UnwelcomePurgeSafetyMargin"/> 才删。
+    /// </summary>
+    public static bool ShouldKeepExpiredPhotos(FaceUnwelcomeEntry entry, DateTime nowUtc, int graceDays) =>
+        RenewableUntilUtc(entry, graceDays) is DateTime until && nowUtc < until + UnwelcomePurgeSafetyMargin;
+
+    /// <summary>条目的参考照片此刻能不能查看：待批准 / 已生效，或已到期但仍在宽限期内（续期前要能核对是谁）。</summary>
+    public static bool IsEntryPhotoViewable(FaceUnwelcomeEntry entry, DateTime nowUtc, int graceDays) =>
+        entry.Status is FaceUnwelcomeEntryStatus.Pending or FaceUnwelcomeEntryStatus.Active
+        || IsInExpiredGrace(entry, nowUtc, graceDays);
 
     public static string CategoryName(byte category) => category switch
     {

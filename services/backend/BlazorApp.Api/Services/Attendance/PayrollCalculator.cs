@@ -31,7 +31,15 @@ public sealed record PayrollDayResult(
     int MealDeductionMinutes,
     int MealAddBackMinutes,
     int OvertimeMinutes,
-    int PaidMinutes);
+    int PaidMinutes,
+    int EarlyOutsideMinutes)
+{
+    /// <summary>落在排班时段外的实际分钟（早到 + 晚走），不计薪。</summary>
+    public int OutsideScheduleMinutes => WorkedMinutes - InScheduleMinutes;
+
+    /// <summary>晚走分钟：用合计减早到得出，两项相加一定等于合计（分别取整可能差 1 分钟）。</summary>
+    public int LateOutsideMinutes => OutsideScheduleMinutes - EarlyOutsideMinutes;
+}
 
 /// <summary>某天、某档的计薪工时（分钟），工资按这一天有效的时薪记录定价。</summary>
 public sealed record PayrollWorkItem(DateTime Date, PayrollBucket Bucket, int Minutes);
@@ -74,6 +82,15 @@ public sealed class PayrollPayInput
     public IReadOnlyList<PayrollRate> Rates { get; init; } = Array.Empty<PayrollRate>();
     public IReadOnlyList<PayrollWorkItem> WorkItems { get; init; } = Array.Empty<PayrollWorkItem>();
     public IReadOnlyList<PayrollLeaveItem> LeaveItems { get; init; } = Array.Empty<PayrollLeaveItem>();
+
+    /// <summary>
+    /// 手填的「公假」现金金额：**覆盖**该档的系统现金金额（现金工时 × 现金时薪），不是叠加；null = 不覆盖。
+    /// 只在该档确实有现金工时时生效（工时已全部在转账里的档位没有现金部分，忽略并给出 CASH_OVERRIDE_IGNORED 警告）。
+    /// </summary>
+    public decimal? PublicHolidayCashOverride { get; init; }
+
+    /// <summary>手填的「带薪假」现金金额，规则同 <see cref="PublicHolidayCashOverride"/>。</summary>
+    public decimal? LeaveCashOverride { get; init; }
 }
 
 /// <summary>按档位汇总的小时数（转账 / 现金桶用同一形状）。</summary>
@@ -110,7 +127,16 @@ public sealed class PayrollPayResult
     public PayrollBucketHours TransferHours { get; init; } = new();
     public PayrollBucketHours CashHours { get; init; } = new();
     public decimal TransferAmount { get; init; }
+    /// <summary>现金金额（含手填覆盖，不含补贴）。</summary>
     public decimal CashAmount { get; init; }
+    /// <summary>「公假」档的系统现金金额（现金工时 × 现金时薪，不含手填）；展示与留痕用。</summary>
+    public decimal PublicHolidayCashSystemAmount { get; init; }
+    /// <summary>「带薪假」档的系统现金金额，规则同上。</summary>
+    public decimal LeaveCashSystemAmount { get; init; }
+    /// <summary>「公假」档的手填金额是否已生效（有手填且该档有现金工时）。</summary>
+    public bool PublicHolidayCashOverridden { get; init; }
+    /// <summary>「带薪假」档的手填金额是否已生效。</summary>
+    public bool LeaveCashOverridden { get; init; }
     /// <summary>现金单一时薪（主记录）；仅展示，计算按每天有效记录。</summary>
     public decimal? CashRate { get; init; }
     public decimal Allowance { get; init; }
@@ -124,7 +150,8 @@ public sealed class PayrollPayResult
 /// - 扣餐 = max(0, min(排班有效次数, ⌊实际工时 / 4h⌋) − 段间满 30 分钟空档数) × 30；
 /// - 小时 = round(分钟 / 60, 2)，金额 = round(小时 × 时薪, 2)，逐档相加，一律四舍五入（AwayFromZero）；
 /// - 周末、公假按实际工时不乘系数，转账时薪分四档，带薪假用平日转账时薪；现金时薪只有一个价；
-/// - 转账 + 现金：转账容量 = 固定工时/周 × 周数，按 周日 → 周六 → 带薪假 → 公假 → 平日 依次装入，剩下的 × 现金时薪，再 ± 补贴。
+/// - 转账 + 现金：转账容量 = 固定工时/周 × 周数，按 周日 → 周六 → 带薪假 → 公假 → 平日 依次装入，剩下的 × 现金时薪，再 ± 补贴；
+///   2026-11-23 起的周期，公假上班先装且整档进转账（可超出限额、按公假倍率价、不落现金），见 <see cref="IsPublicHolidayTransferOnly"/>。
 /// 不读数据库，所有输入由服务层准备好。
 /// </summary>
 public static class PayrollCalculator
@@ -140,6 +167,8 @@ public static class PayrollCalculator
     public const string WarningMissingTransferRate = "MISSING_TRANSFER_RATE";
     public const string WarningMissingCashRate = "MISSING_CASH_RATE";
     public const string WarningBelowMinimumRate = "BELOW_MINIMUM_RATE";
+    /// <summary>有手填的公假 / 带薪假现金金额，但该档已没有现金工时（例如工时后来改过），手填值不生效。</summary>
+    public const string WarningCashOverrideIgnored = "CASH_OVERRIDE_IGNORED";
 
     /// <summary>转账装填顺序（10-26 定）。</summary>
     public static readonly IReadOnlyList<PayrollBucket> TransferFillOrder = new[]
@@ -150,6 +179,20 @@ public static class PayrollCalculator
         PayrollBucket.PublicHoliday,
         PayrollBucket.Weekday,
     };
+
+    /// <summary>
+    /// 「公假上班一律走转账」新规则的生效周期（2026-11-23 定）：周期起始日不早于这一天才生效，更早的周期（含已提交的）保持旧算法，
+    /// 否则工资表是每次打开实时重算的，历史周期的数字会被悄悄改掉。
+    /// </summary>
+    public static readonly DateTime PublicHolidayTransferOnlyFrom = new(2026, 11, 23);
+
+    /// <summary>
+    /// 这个周期、这种发放方式下，公假上班工时是否「先占转账限额并全部进转账、按公假倍率价付，不落现金」。
+    /// 只有「转账 + 现金」才有意义：全转账本来就全进转账；全现金没有公假价（保存时存空），公假工时仍按现金时薪付，不变。
+    /// 工资表（<see cref="CalculatePay"/>）与 MYOB 推送规划器必须用同一个判断，两边转账总工时才一致。
+    /// </summary>
+    public static bool IsPublicHolidayTransferOnly(string? payMode, DateTime periodStart) =>
+        payMode == PayModeMixed && periodStart.Date >= PublicHolidayTransferOnlyFrom;
 
     public static bool IsValidPayMode(string? payMode) =>
         payMode is PayModeTransfer or PayModeCash or PayModeMixed;
@@ -191,12 +234,56 @@ public static class PayrollCalculator
     public static decimal AnnualLeaveRequestedHours(DateTime startDate, DateTime endDate, ISet<DateTime> publicHolidays) =>
         CountLeaveWorkdays(startDate, endDate, publicHolidays) * AnnualLeaveHoursPerWorkday;
 
+    /// <summary>
+    /// 把带薪年假的「合计小时数」摊到区间内的每个工作日（周末 / 公共假期为 0，不出现在结果里）。
+    /// - 合计为空（旧数据没记）：每个工作日 8 h，与改造前一致；
+    /// - 否则平均摊，每天向下取到 2 位小数，余数全部补到最后一个工作日，保证各天相加正好等于合计
+    ///   （老数据合计 = 工作日 × 8，摊出来仍是每天 8，历史工资不变）。
+    /// 工资表与 MYOB 推送都按这里摊出的每天小时数走，所以摊算必须只有这一处实现。
+    /// </summary>
+    public static IReadOnlyDictionary<DateTime, decimal> SpreadAnnualLeaveHours(
+        DateTime startDate, DateTime endDate, ISet<DateTime> publicHolidays, decimal? totalHours)
+    {
+        var workdays = new List<DateTime>();
+        for (var day = startDate.Date; day <= endDate.Date; day = day.AddDays(1))
+        {
+            if (day.DayOfWeek is not DayOfWeek.Saturday and not DayOfWeek.Sunday && !publicHolidays.Contains(day))
+            {
+                workdays.Add(day);
+            }
+        }
+        var result = new Dictionary<DateTime, decimal>();
+        if (workdays.Count == 0)
+        {
+            return result;
+        }
+        if (totalHours is not { } total)
+        {
+            foreach (var day in workdays)
+            {
+                result[day] = AnnualLeaveHoursPerWorkday;
+            }
+            return result;
+        }
+        var perDay = Math.Floor(total / workdays.Count * 100m) / 100m;
+        var allocated = 0m;
+        for (var index = 0; index < workdays.Count; index++)
+        {
+            var isLast = index == workdays.Count - 1;
+            var hours = isLast ? Round2(total - allocated) : perDay;
+            result[workdays[index]] = hours;
+            allocated += hours;
+        }
+        return result;
+    }
+
     /// <summary>当天计薪分钟。PaidMinutes（排班 DTO 上的旧字段）的含义不变，这里是工资口径的独立计算。</summary>
     public static PayrollDayResult CalculateDay(PayrollDayInput input)
     {
         var segments = input.Segments.OrderBy(item => item.StartLocal).ToList();
         var worked = 0;
         var inSchedule = 0;
+        var early = 0;
         foreach (var segment in segments)
         {
             // 午夜自动下班段的 24:00 不是真实下班时间：既不算实际工时，也不算排班内工时。
@@ -210,6 +297,12 @@ public static class PayrollCalculator
             if (overlapEnd > overlapStart)
             {
                 inSchedule += RoundMinutes(overlapEnd - overlapStart);
+            }
+            // 早到：这一段落在排班开始之前的部分（整段都在开始之前时就是整段）。
+            var earlyEnd = segment.EndLocal < input.ScheduleStartLocal ? segment.EndLocal : input.ScheduleStartLocal;
+            if (earlyEnd > segment.StartLocal)
+            {
+                early += RoundMinutes(earlyEnd - segment.StartLocal);
             }
         }
 
@@ -228,7 +321,9 @@ public static class PayrollCalculator
         var addBack = Math.Clamp(input.ApprovedMealAddBackMinutes, 0, deduction);
         var overtime = Math.Max(0, input.ApprovedOvertimeMinutes);
         var paid = Math.Max(0, inSchedule + overtime - deduction + addBack);
-        return new PayrollDayResult(worked, inSchedule, deduction, addBack, overtime, paid);
+        // 各段分别取整，早到最多等于排班外合计，避免晚走出现负数。
+        early = Math.Clamp(early, 0, worked - inSchedule);
+        return new PayrollDayResult(worked, inSchedule, deduction, addBack, overtime, paid, early);
     }
 
     /// <summary>当天时薪记录：生效日期不晚于该天的最新一条。</summary>
@@ -306,17 +401,28 @@ public static class PayrollCalculator
         var transferHours = new PayrollBucketHours();
         var cashHours = new PayrollBucketHours();
         var transferAmount = 0m;
-        var cashHoursByRate = new Dictionary<string, (PayrollRate? Rate, decimal Hours)>();
-        foreach (var bucket in TransferFillOrder)
+        // 现金工时按（档位，时薪记录）记下来：先全部记录，装填结束后再决定哪些档位被手填金额覆盖。
+        var cashByBucketAndRate = new Dictionary<(PayrollBucket Bucket, string RateKey), (PayrollRate? Rate, decimal Hours)>();
+        // 新规则（见 IsPublicHolidayTransferOnly）：公假上班先装、整档进转账（按公假倍率价），装完仍占用转账限额，
+        // 其余档位按原顺序装剩下的额度；公假超过限额时额度记为 0，其它档位全部落现金，但公假本身一分钱现金都没有。
+        var publicHolidayFirst = IsPublicHolidayTransferOnly(payMode, input.PeriodStart);
+        var fillOrder = publicHolidayFirst
+            ? TransferFillOrder.Where(item => item == PayrollBucket.PublicHoliday)
+                .Concat(TransferFillOrder.Where(item => item != PayrollBucket.PublicHoliday))
+                .ToList()
+            : TransferFillOrder;
+        foreach (var bucket in fillOrder)
         {
             // 同一档内按时薪记录的生效先后装入（多条记录时早的先进转账）。
             foreach (var group in groups.Values
                 .Where(item => item.Bucket == bucket)
                 .OrderBy(item => item.Rate?.EffectiveFrom ?? DateTime.MaxValue))
             {
-                var take = Round2(Math.Min(group.Hours, Math.Max(0, left)));
+                var forcedTransfer = publicHolidayFirst && bucket == PayrollBucket.PublicHoliday;
+                var take = forcedTransfer ? group.Hours : Round2(Math.Min(group.Hours, Math.Max(0, left)));
                 var cash = Round2(group.Hours - take);
-                left -= take;
+                // 强制转账的公假可以超出限额：剩余额度最低扣到 0，不能变成负数去影响后面的档位。
+                left = forcedTransfer ? Math.Max(0m, left - take) : left - take;
                 transferHours.Add(bucket, take);
                 cashHours.Add(bucket, cash);
                 if (take > 0)
@@ -333,14 +439,46 @@ public static class PayrollCalculator
                 }
                 if (cash > 0)
                 {
-                    var key = group.RateKey;
-                    var existingHours = cashHoursByRate.TryGetValue(key, out var existing) ? existing.Hours : 0m;
-                    cashHoursByRate[key] = (group.Rate, existingHours + cash);
+                    // 同一（档位，时薪记录）只会出现一个分组，直接记录即可。
+                    cashByBucketAndRate[(bucket, group.RateKey)] = (group.Rate, cash);
                 }
             }
         }
 
-        // 现金单一时薪：同一条时薪记录下的现金工时先合计（舍 2 位）再乘现金时薪。
+        // 手填的公假 / 带薪假现金金额：只在该档确实有现金工时时生效；否则忽略并提示（例如工时后来改成全在转账里）。
+        var publicHolidayOverridden = input.PublicHolidayCashOverride.HasValue && cashHours.PublicHoliday > 0;
+        var leaveOverridden = input.LeaveCashOverride.HasValue && cashHours.Leave > 0;
+        if ((input.PublicHolidayCashOverride.HasValue && !publicHolidayOverridden)
+            || (input.LeaveCashOverride.HasValue && !leaveOverridden))
+        {
+            AddWarning(warnings, WarningCashOverrideIgnored);
+        }
+
+        // 现金单一时薪：同一条时薪记录下的现金工时先合计（舍 2 位）再乘现金时薪。被手填覆盖的档位不参与这里的合计，
+        // 它的金额改由手填值给出；没有手填时所有档位都进来，结果与引入手填前完全一致。
+        var cashHoursByRate = new Dictionary<string, (PayrollRate? Rate, decimal Hours)>();
+        var publicHolidaySystemAmount = 0m;
+        var leaveSystemAmount = 0m;
+        foreach (var ((bucket, key), (rate, groupHours)) in cashByBucketAndRate)
+        {
+            // 「系统值」= 该档自己的现金工时 × 现金时薪（展示 / 留痕用）；没有现金时薪就是 0，缺时薪的警告由下面的合计统一给出。
+            if (bucket is PayrollBucket.PublicHoliday or PayrollBucket.Leave && rate?.CashRate is { } bucketRate)
+            {
+                var bucketAmount = Round2(Round2(groupHours) * bucketRate);
+                if (bucket == PayrollBucket.PublicHoliday) publicHolidaySystemAmount += bucketAmount;
+                else leaveSystemAmount += bucketAmount;
+            }
+
+            var overridden = bucket == PayrollBucket.PublicHoliday ? publicHolidayOverridden
+                : bucket == PayrollBucket.Leave && leaveOverridden;
+            if (overridden)
+            {
+                continue;
+            }
+            var existingHours = cashHoursByRate.TryGetValue(key, out var existing) ? existing.Hours : 0m;
+            cashHoursByRate[key] = (rate, existingHours + groupHours);
+        }
+
         var cashAmount = 0m;
         foreach (var (rate, cashTotal) in cashHoursByRate.Values)
         {
@@ -352,6 +490,14 @@ public static class PayrollCalculator
             {
                 AddWarning(warnings, rate == null ? WarningNoRate : WarningMissingCashRate);
             }
+        }
+        if (publicHolidayOverridden)
+        {
+            cashAmount += Round2(input.PublicHolidayCashOverride!.Value);
+        }
+        if (leaveOverridden)
+        {
+            cashAmount += Round2(input.LeaveCashOverride!.Value);
         }
 
         var usedRates = groups.Values
@@ -379,6 +525,10 @@ public static class PayrollCalculator
             CashHours = cashHours,
             TransferAmount = transferAmount,
             CashAmount = cashAmount,
+            PublicHolidayCashSystemAmount = Round2(publicHolidaySystemAmount),
+            LeaveCashSystemAmount = Round2(leaveSystemAmount),
+            PublicHolidayCashOverridden = publicHolidayOverridden,
+            LeaveCashOverridden = leaveOverridden,
             CashRate = primary.CashRate,
             Allowance = allowance,
             GrossPay = Round2(transferAmount + cashAmount + allowance),
