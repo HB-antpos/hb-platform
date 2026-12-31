@@ -184,6 +184,8 @@ internal sealed class SchemaMigrationCoordinator
     internal const string SeasonalCardCostPriceMigrationId = "20261231.001-seasonal-card-cost-price";
     // 贺卡填报任务：新建三张空表和一个权限码，要先于主 API 上线。
     internal const string SeasonalCardTaskMigrationId = "20261231.002-seasonal-card-task";
+    // 贺卡填报任务的供应商可以只指定给部分分店：加一个可空列，不回填，要先于主 API 上线。
+    internal const string SeasonalCardTaskSupplierStoreMigrationId = "20261231.003-seasonal-card-task-supplier-store";
     internal const string PosmMigrationId = "20260827.001-hbweb-posm-baseline";
     internal const string MobileDeviceActivationMigrationId =
         "20260831.001-mobile-device-activation";
@@ -780,6 +782,11 @@ internal sealed class SchemaMigrationCoordinator
             SeasonalCardTaskMigrationId,
             static (runtime, cancellationToken) =>
                 runtime.ApplySeasonalCardTaskAsync(cancellationToken)
+        ),
+        new(
+            SeasonalCardTaskSupplierStoreMigrationId,
+            static (runtime, cancellationToken) =>
+                runtime.ApplySeasonalCardTaskSupplierStoreAsync(cancellationToken)
         ),
     ];
 

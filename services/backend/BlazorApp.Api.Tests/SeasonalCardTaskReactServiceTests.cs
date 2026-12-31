@@ -163,6 +163,46 @@ public sealed class SeasonalCardTaskReactServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task 发送_供应商只指定给部分店_其他店不用填也不影响完成()
+    {
+        var request = Request();
+        request.LocalSupplierCodes = [SupplierA, SupplierB, "SUP-C"];
+        request.SupplierStores = [new() { LocalSupplierCode = "sup-c", StoreCodes = ["1013", "9999"] }];
+        var task = (await Admin().CreateAsync(request)).Data!.Task;
+
+        // 1002 两家都填过了，Oceana 没指定给它，照样算完成；任务以外的分店被忽略。
+        Assert.Equal((1, 3), (task.CompletedStoreCount, task.NotStartedStoreCount));
+        Assert.Equal(new[] { null, null, "1013" }, task.Suppliers.Select(item => item.StoreCodes == null ? null : string.Join(',', item.StoreCodes)));
+        Assert.Equal(3, task.Stores.Single(item => item.StoreCode == "1013").Suppliers.Count);
+        Assert.All(task.Stores.Where(item => item.StoreCode != "1013"), item => Assert.Equal(2, item.Suppliers.Count));
+
+        // 店长 App 只看到自己店要填的。
+        Assert.All((await Manager("ben").GetMyTasksAsync()).Data!.Tasks.Single().Stores, item => Assert.Equal(2, item.Suppliers.Count));
+        await SubmitAsync("amy", "1013", SupplierA, 1, 0, 0, 0);
+        await SubmitAsync("amy", "1013", SupplierB, 1, 0, 0, 0);
+        Assert.Equal(1, (await Manager("amy").GetMyTasksAsync()).Data!.PendingCount);
+        await SubmitAsync("amy", "1013", "SUP-C", 0, 0, 0, 0);
+        Assert.Equal(0, (await Manager("amy").GetMyTasksAsync()).Data!.PendingCount);
+    }
+
+    [Fact]
+    public async Task 发送_指定的分店一家都不在任务里_或有店没有要填的供应商_都拒绝()
+    {
+        var request = Request();
+        request.SupplierStores = [new() { LocalSupplierCode = SupplierB, StoreCodes = [] }];
+        Assert.Equal("SUPPLIER_STORE_REQUIRED", (await Admin().CreateAsync(request)).ErrorCode);
+        request.SupplierStores = [new() { LocalSupplierCode = SupplierB, StoreCodes = ["1039"] }];
+        Assert.Equal("SUPPLIER_STORE_REQUIRED", (await Admin().CreateAsync(request)).ErrorCode);
+
+        request.LocalSupplierCodes = [SupplierB];
+        request.SupplierStores = [new() { LocalSupplierCode = SupplierB, StoreCodes = ["1013"] }];
+        var result = await Admin().CreateAsync(request);
+        Assert.Equal("STORE_WITHOUT_SUPPLIER", result.ErrorCode);
+        Assert.Contains("1002、1025、1031", result.Message);
+        Assert.Equal(0, await _db.Queryable<SeasonalCardTask>().CountAsync());
+    }
+
+    [Fact]
     public async Task 发送抽屉_给出能发的节日_已填的店和供应商_没店长和收不到推送的店()
     {
         var active = (await Admin().CreateAsync(Request())).Data!.Task.TaskGuid;
@@ -357,6 +397,46 @@ public sealed class SeasonalCardTaskReactServiceTests : IDisposable
         // 去掉这家供应商又变回完成。
         request.LocalSupplierCodes = [SupplierB, SupplierA];
         Assert.Equal(1, (await Admin().UpdateAsync(taskGuid, request)).Data!.Task.CompletedStoreCount);
+    }
+
+    [Fact]
+    public async Task 修改_给没填完的店单独加供应商_只通知这几家并让App立刻弹_其他店不受影响()
+    {
+        var request = Request();
+        var taskGuid = (await Admin().CreateAsync(request)).Data!.Task.TaskGuid;
+        _publisher.Published.Clear();
+        _clock.Now = _clock.Now.AddHours(1);
+
+        request.LocalSupplierCodes = [SupplierA, SupplierB, "SUP-C"];
+        request.SupplierStores = [new() { LocalSupplierCode = "SUP-C", StoreCodes = ["1013"] }];
+        var result = (await Admin().UpdateAsync(taskGuid, request)).Data!;
+
+        Assert.Equal((1, 1), (result.Task.CompletedStoreCount, result.Notify.PendingStoreCount));
+        Assert.Equal("amy", Assert.Single(_publisher.Published).Audience.UserGuids.Single());
+        Assert.Equal(_clock.Now.UtcDateTime, (await Manager("amy").GetMyTasksAsync()).Data!.Tasks.Single().Stores.Single().AlertedAt);
+        Assert.All((await Manager("ben").GetMyTasksAsync()).Data!.Tasks.Single().Stores,
+            item => Assert.Equal(_clock.Now.AddHours(-1).UtcDateTime, item.AlertedAt));
+
+        // 旧版网页不带「指定分店」：改别的内容时沿用原来的指定，也不重复通知。
+        _publisher.Published.Clear();
+        request.SupplierStores = null;
+        request.Message = "Last call.";
+        var kept = (await Admin().UpdateAsync(taskGuid, request)).Data!.Task;
+        Assert.Equal(new[] { "1013" }, kept.Suppliers.Single(item => item.LocalSupplierCode == "SUP-C").StoreCodes);
+        Assert.Equal(1, kept.CompletedStoreCount);
+        Assert.Empty(_publisher.Published);
+
+        // 从任务里去掉唯一指定的店：不能变成所有店都要填。
+        request.StoreCodes = ["1002", "1025"];
+        Assert.Equal("SUPPLIER_STORE_REQUIRED", (await Admin().UpdateAsync(taskGuid, request)).ErrorCode);
+
+        // 明确取消指定（空列表）才是所有店都要填，已填完的 1002 变回没完成并收到通知。
+        request.StoreCodes = Request().StoreCodes;
+        request.SupplierStores = [];
+        var opened = (await Admin().UpdateAsync(taskGuid, request)).Data!.Task;
+        Assert.Equal(0, opened.CompletedStoreCount);
+        Assert.All(opened.Suppliers, item => Assert.Null(item.StoreCodes));
+        Assert.Equal("zoe", Assert.Single(_publisher.Published).Audience.UserGuids.Single());
     }
 
     [Fact]
