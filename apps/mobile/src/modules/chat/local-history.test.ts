@@ -18,6 +18,19 @@ const OTHER_ID = "22222222-2222-2222-2222-222222222222";
 const NOW = new Date("2026-12-27T00:00:00Z");
 const CURSOR = "2026-12-26T00:00:00Z";
 const settle = () => new Promise((resolve) => setTimeout(resolve, 5));
+/** 反复检查到通过为止，一直不过才失败。加解密多久做完要看机器忙不忙，不能等一段固定的时间就下结论。 */
+async function until(check: () => unknown, timeoutMs = 5_000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    try {
+      await check();
+      return;
+    } catch (error) {
+      if (Date.now() > deadline) throw error;
+    }
+    await settle();
+  }
+}
 
 const portOf = (db: DatabaseSync): SqliteConnectionPort => ({
   exec: async (sql) => db.exec(sql),
@@ -324,21 +337,26 @@ async function setupSync({ total = 230, error, pageError }: { total?: number; er
       isBusy: () => busy-- > 0,
       wait: () => settle().then(() => undefined),
     });
-  return { ...run, start, requests, recalled, setBusy: (times: number) => { busy = times; } };
+  /** 等到请求正好是这些，再看一会儿，确认没有多出来的。 */
+  const expectRequests = async (expected: string[]) => {
+    await until(() => assert.deepEqual(requests, expected));
+    await finish();
+    assert.deepEqual(requests.splice(0), expected);
+  };
+  return { ...run, start, requests, expectRequests, recalled, setBusy: (times: number) => { busy = times; } };
 }
+/** 只用来看「没有多出来的」；要等某件事发生，用 until。 */
 const finish = () => new Promise((resolve) => setTimeout(resolve, 150));
 
 test("先问变化，再给每个会话补最新的，再往深处补；总部不在的群不碰；第二次连上不重复下载", async () => {
   const run = await setupSync();
   run.setBusy(3);
   run.start();
-  await finish();
-  assert.deepEqual(run.requests.splice(0), [`变化 ${CURSOR}`, "甲 231", "乙 4", "甲 151", "甲 51"]);
+  await run.expectRequests([`变化 ${CURSOR}`, "甲 231", "乙 4", "甲 151", "甲 51"]);
   assert.equal(run.recalled.length, 1);
   assert.equal(await run.store.nextGap(ROOM_ID, 230), null);
   run.start();
-  await finish();
-  assert.deepEqual(run.requests, [`变化 ${CURSOR}`]);
+  await run.expectRequests([`变化 ${CURSOR}`]);
 });
 
 test("停下以后不再请求，下次从缺的地方接着补", async () => {
@@ -349,8 +367,7 @@ test("停下以后不再请求，下次从缺的地方接着补", async () => {
   await finish();
   assert.ok(run.requests.length <= 2);
   run.start();
-  await finish();
-  assert.equal(await run.store.nextGap(ROOM_ID, 230), null);
+  await until(async () => assert.equal(await run.store.nextGap(ROOM_ID, 230), null));
 });
 
 test("群聊服务是旧版、账号停用：不存，已经存的删掉；断网时留着", async () => {
@@ -366,8 +383,7 @@ test("群聊服务是旧版、账号停用：不存，已经存的删掉；断�
 test("一个会话取不了就跳过；补过还说缺的不会一直要", async () => {
   const run = await setupSync({ pageError: new ChatError("CHAT_CONVERSATION_NOT_FOUND", 404) });
   run.start();
-  await finish();
-  assert.deepEqual(run.requests, [`变化 ${CURSOR}`, "甲 231", "乙 4", "甲 231"]);
+  await run.expectRequests([`变化 ${CURSOR}`, "甲 231", "乙 4", "甲 231"]);
 });
 
 // ------------------------------------------------------------------ 接到聊天页上
@@ -406,7 +422,7 @@ async function setupRoom({ stored, total, isMember = true }: { stored: [number, 
       return { observer, close: observer.subscribe(() => undefined) };
     },
     older: () => loadOlderMessages(deps, ROOM_ID),
-    /** 放行一个请求。 */
+    /** 放行一个请求。放行以后到写进内存，中间没有加解密，让出一轮就够，不用等条件。 */
     answer: async (error?: Error) => {
       while (!waiting.length) await settle();
       waiting.shift()!(error);
@@ -420,8 +436,8 @@ async function setupRoom({ stored, total, isMember = true }: { stored: [number, 
 test("刚打开 App 点进去：不等网络先显示手机上的，核对完换成最新的，并存回手机", async () => {
   const run = await setupRoom({ stored: [1, 80], total: 85 });
   const { observer, close } = run.open();
-  await settle();
-  assert.deepEqual([run.seqs(), observer.getCurrentResult().isLoading], [[31, 80, 50], false]);
+  // 这时还没放行任何请求，能等到就说明显示的是手机上存的，不是服务器给的。
+  await until(() => assert.deepEqual([run.seqs(), observer.getCurrentResult().isLoading], [[31, 80, 50], false]));
   assert.equal(run.waiting.length, 1, "显示的同时已经在核对");
   await run.answer();
   assert.deepEqual(run.seqs(), [31, 85, 55]);
@@ -454,7 +470,8 @@ test("往前翻：先显示手机上的，核对后改过的名字跟着变；�
   await run.answer();
   assert.deepEqual([run.seqs(), run.room()!.items[29].sender?.displayName], [[31, 130, 100], "Benny"]);
   const loading = run.older();
-  await settle();
+  // 请求发出去了，说明手机上已经找过、确实没有。只等一小会儿的话，可能还没找完就检查，看不出问题。
+  await until(() => assert.equal(run.waiting.length, 1));
   assert.deepEqual(run.seqs(), [31, 130, 100], "这一页手机上没有，要等");
   await run.answer();
   await loading;

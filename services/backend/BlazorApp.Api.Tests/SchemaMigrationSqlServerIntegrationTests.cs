@@ -6883,6 +6883,14 @@ IF COL_LENGTH(N'dbo.PricingStrategyDetail', N'StartRetailPrice') IS NOT NULL
         await ExecuteNonQueryAsync(main, SeasonalCardTaskSchema.VerifySql);
         Assert.Equal(1, await ScalarIntAsync(main, grants));
 
+        // 供应商指定分店的列是后一条迁移加的：缺列时门禁要拦住，重复执行不报错。
+        Assert.Equal(53335, await ErrorAsync(SeasonalCardTaskSupplierStoreSchema.VerifySql));
+        for (var round = 0; round < 2; round++)
+        {
+            await ExecuteNonQueryAsync(main, SeasonalCardTaskSupplierStoreSchema.ApplySql);
+            await ExecuteNonQueryAsync(main, SeasonalCardTaskSupplierStoreSchema.VerifySql);
+        }
+
         // 真实服务跑在真实表上：两个人同时点发送，每一轮都只成功一个，另一个拿到明确提示。
         db.CodeFirst.InitTables(typeof(User), typeof(Store), typeof(UserStore), typeof(UserRole), typeof(AppPushDevice));
         db.CodeFirst.InitTables(typeof(HBLocalSupplier), typeof(SeasonalCardRemainingSubmission));
@@ -6936,6 +6944,14 @@ IF COL_LENGTH(N'dbo.PricingStrategyDetail', N'StartRetailPrice') IS NOT NULL
         var updated = await Service().UpdateAsync(taskGuid, request);
         Assert.True(updated.Success, updated.Message);
         Assert.Equal(1, await ScalarIntAsync(main, "SELECT COUNT(*) FROM dbo.SeasonalCardTask WHERE Status = N'Active' AND Message IS NULL AND DueDate = '20270112'"));
+        // 指定分店、再取消指定，在真实的可空列上都写得进去。
+        const string assignedRows = "SELECT COUNT(*) FROM dbo.SeasonalCardTaskSupplier WHERE StoreCodes = N'1013'";
+        request.SupplierStores = [new() { LocalSupplierCode = "SUP-A", StoreCodes = ["1013"] }];
+        Assert.True((await Service().UpdateAsync(taskGuid, request)).Success);
+        Assert.Equal(1, await ScalarIntAsync(main, assignedRows));
+        request.SupplierStores = [];
+        Assert.True((await Service().UpdateAsync(taskGuid, request)).Success);
+        Assert.Equal(0, await ScalarIntAsync(main, assignedRows));
         clock.Now = new DateTimeOffset(2027, 1, 8, 23, 1, 0, TimeSpan.Zero);
         Assert.Equal(1, await Notifier(databases.CreateMainContext()).RunAutoAsync(CancellationToken.None));
         Assert.Equal(0, await Notifier(databases.CreateMainContext()).RunAutoAsync(CancellationToken.None));
@@ -6950,6 +6966,8 @@ IF COL_LENGTH(N'dbo.PricingStrategyDetail', N'StartRetailPrice') IS NOT NULL
         Assert.Equal(53332, await ErrorAsync(SeasonalCardTaskSchema.VerifySql));
         await ExecuteNonQueryAsync(main, "ALTER TABLE dbo.SeasonalCardTask ALTER COLUMN Message nvarchar(50) NULL;");
         Assert.Equal(53331, await ErrorAsync(SeasonalCardTaskSchema.VerifySql));
+        await ExecuteNonQueryAsync(main, "ALTER TABLE dbo.SeasonalCardTaskSupplier ALTER COLUMN StoreCodes nvarchar(50) NULL;");
+        Assert.Equal(53335, await ErrorAsync(SeasonalCardTaskSupplierStoreSchema.VerifySql));
     }
 
     private sealed class SeasonalCardTaskClock(DateTimeOffset now) : TimeProvider
@@ -7664,7 +7682,7 @@ IF COL_LENGTH(N'dbo.PricingStrategyDetail', N'StartRetailPrice') IS NOT NULL
 
         const int workers = 16;
         using var startLine = new ManualResetEventSlim(false);
-        var tasks = Enumerable.Range(0, workers).Select(index => Task.Run(async () =>
+        var tasks = Enumerable.Range(0, workers).Select(index => Task.Run(() => RetryOnDeadlockAsync(async () =>
         {
             using var db = CreateAttendanceSettingsClient(main);
             startLine.Wait();
@@ -7680,18 +7698,138 @@ IF COL_LENGTH(N'dbo.PricingStrategyDetail', N'StartRetailPrice') IS NOT NULL
                 await db.Ado.CommitTranAsync();
                 return settings.Id;
             }
-            catch
+            catch (Exception exception)
             {
-                await db.Ado.RollbackTranAsync();
+                try
+                {
+                    await db.Ado.RollbackTranAsync();
+                }
+                catch when (IsDeadlockVictim(exception))
+                {
+                    // 死锁时服务器已回滚整个事务，这里再回滚可能报错；不能让它盖住原始的 1205。
+                }
+
                 throw;
             }
-        })).ToArray();
+        }))).ToArray();
         startLine.Set();
         var ids = await Task.WhenAll(tasks);
 
         Assert.All(ids, id => Assert.True(id > 0));
         Assert.Single(ids.Distinct());
         Assert.Equal(1, await ScalarIntAsync(main, "SELECT COUNT(*) FROM dbo.AttendanceSettings WHERE IsDeleted = 0"));
+        Assert.Equal(1, await ScalarIntAsync(main, "SELECT COUNT(*) FROM dbo.AttendanceSettings"));
+    }
+
+    // 十六路同时插入时 SQL Server 偶尔会选一路作死锁牺牲品（1205），这不是本用例要验证的内容。
+    // 死锁会回滚整个事务，所以必须换新连接整段重做，不能只重试里面的一步；其它错误和用完次数后的死锁照常抛出。
+    private static async Task<T> RetryOnDeadlockAsync<T>(Func<Task<T>> action)
+    {
+        const int maxAttempts = 5;
+        for (var attempt = 1; ; attempt++)
+        {
+            try
+            {
+                return await action();
+            }
+            catch (Exception exception) when (attempt < maxAttempts && IsDeadlockVictim(exception))
+            {
+                await Task.Delay(50 * attempt);
+            }
+        }
+    }
+
+    private static bool IsDeadlockVictim(Exception? exception)
+    {
+        for (var current = exception; current != null; current = current.InnerException)
+        {
+            if (current is SqlException { Number: 1205 })
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    // 把上面那条偶发的死锁交错固定下来：两个事务内的输家自增 Id 都比赢家小，并且都在等赢家的唯一索引键。
+    // 赢家提交后，先拿到索引键锁的输家报唯一冲突并重读；重读若去等另一个输家未回滚的行，两边就会互等成死锁。
+    [SchemaMigrationSqlServerFact]
+    public async Task 考勤设置首次创建_事务内两个输家的Id都比赢家小_重读不互等()
+    {
+        const int winnerId = 1000;
+        await using var databases = await IsolatedSchemaDatabases.CreateAsync();
+        var main = databases.MainConnectionString;
+        using (var setup = CreateAttendanceSettingsClient(main))
+        {
+            setup.CodeFirst.InitTables(typeof(BlazorApp.Shared.Models.AttendanceSettings));
+            // 赢家行先以“已删除”占住大 Id，再把自增种子拨回去，让输家拿到更小的 Id。
+            await ExecuteNonQueryAsync(main, $"DBCC CHECKIDENT (N'dbo.AttendanceSettings', RESEED, {winnerId}) WITH NO_INFOMSGS;");
+            setup.Insertable(new BlazorApp.Shared.Models.AttendanceSettings { CreatedBy = "winner", IsDeleted = true })
+                .ExecuteCommand();
+            await ExecuteNonQueryAsync(main, "DBCC CHECKIDENT (N'dbo.AttendanceSettings', RESEED, 1) WITH NO_INFOMSGS;");
+        }
+        Assert.Equal(winnerId, await ScalarIntAsync(main, "SELECT MAX(Id) FROM dbo.AttendanceSettings"));
+        await ExecuteNonQueryAsync(main, AttendanceSettingsSingleActiveSchema.ApplySql);
+
+        using var losersReadyToInsert = new CountdownEvent(2);
+        using var winnerHoldsKey = new ManualResetEventSlim(false);
+        var losers = Enumerable.Range(0, 2).Select(_ => Task.Run(async () =>
+        {
+            using var db = CreateAttendanceSettingsClient(main);
+            db.Aop.OnLogExecuting = (sql, _) =>
+            {
+                if (sql.StartsWith("INSERT", StringComparison.OrdinalIgnoreCase))
+                {
+                    // 两个输家都已查过“没有设置行”，停在插入前，等赢家先占住唯一索引键。
+                    losersReadyToInsert.Signal();
+                    Assert.True(winnerHoldsKey.Wait(TimeSpan.FromSeconds(60)));
+                }
+            };
+            await db.Ado.BeginTranAsync();
+            try
+            {
+                var settings = await BlazorApp.Api.Services.React.AttendanceReactService.GetOrCreateSettingsAsync(db);
+                await db.Ado.CommitTranAsync();
+                return settings.Id;
+            }
+            catch
+            {
+                await db.Ado.RollbackTranAsync();
+                throw;
+            }
+        })).ToArray();
+
+        try
+        {
+            Assert.True(losersReadyToInsert.Wait(TimeSpan.FromSeconds(60)));
+            await using var winner = new SqlConnection(main);
+            await winner.OpenAsync();
+            await using var transaction = (SqlTransaction)await winner.BeginTransactionAsync();
+            await using (var activate = new SqlCommand(
+                $"UPDATE dbo.AttendanceSettings SET IsDeleted = 0 WHERE Id = {winnerId};", winner, transaction))
+            {
+                Assert.Equal(1, await activate.ExecuteNonQueryAsync());
+            }
+            winnerHoldsKey.Set();
+
+            // 等两个输家都插好自己的行、排在唯一索引键上，再提交赢家。
+            var deadline = DateTime.UtcNow.AddSeconds(60);
+            while (await ScalarIntAsync(main,
+                "SELECT COUNT(*) FROM sys.dm_tran_locks WHERE resource_database_id = DB_ID() AND resource_type = 'KEY' AND request_status = 'WAIT'") < 2)
+            {
+                Assert.True(DateTime.UtcNow < deadline, "两个输家没有同时等在唯一索引键上。");
+                await Task.Delay(50);
+            }
+            await transaction.CommitAsync();
+        }
+        finally
+        {
+            winnerHoldsKey.Set();
+        }
+
+        var ids = await Task.WhenAll(losers);
+        Assert.All(ids, id => Assert.Equal(winnerId, id));
         Assert.Equal(1, await ScalarIntAsync(main, "SELECT COUNT(*) FROM dbo.AttendanceSettings"));
     }
 

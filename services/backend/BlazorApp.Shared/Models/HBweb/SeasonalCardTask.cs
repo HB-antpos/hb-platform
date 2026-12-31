@@ -60,7 +60,7 @@ namespace BlazorApp.Shared.Models
         public const string Closed = "Closed";
     }
 
-    /// <summary>任务要求填报的供应商；每家都有生效的填报批次，这家分店才算完成。</summary>
+    /// <summary>任务要求填报的供应商；一家分店要填的供应商都有生效的填报批次，这家分店才算完成。</summary>
     [SugarTable("SeasonalCardTaskSupplier")]
     public sealed class SeasonalCardTaskSupplier
     {
@@ -76,6 +76,10 @@ namespace BlazorApp.Shared.Models
         /// <summary>发送时的供应商名称快照。</summary>
         [SugarColumn(IsNullable = false, Length = 128)]
         public string SupplierName { get; set; } = string.Empty;
+
+        /// <summary>只有这些分店要填（逗号分隔的分店编码，迁移 20261231.003）；空 = 任务里的所有分店都要填。</summary>
+        [SugarColumn(IsNullable = true, Length = 2000)]
+        public string? StoreCodes { get; set; }
     }
 
     /// <summary>任务发给的分店。收件人不存：谁是店长按当前授权实时判断，换店长后新店长自动接手。</summary>

@@ -4543,12 +4543,18 @@ namespace BlazorApp.Api.Services.React
         private Task<AttendanceSettings> GetOrCreateSettingsModelAsync() =>
             GetOrCreateSettingsAsync(_db);
 
-        private static async Task<AttendanceSettings?> FindActiveSettingsAsync(ISqlSugarClient db)
+        private static async Task<AttendanceSettings?> FindActiveSettingsAsync(
+            ISqlSugarClient db,
+            bool skipLockedRows = false)
         {
-            return await db.Queryable<AttendanceSettings>()
-                .Where(item => !item.IsDeleted)
-                .OrderBy(item => item.Id)
-                .FirstAsync();
+            var query = db.Queryable<AttendanceSettings>().Where(item => !item.IsDeleted);
+            if (skipLockedRows && db.CurrentConnectionConfig.DbType == SqlSugar.DbType.SqlServer)
+            {
+                // READPAST 不能单独用在 Serializable 事务里（报 650），所以同时写明按读已提交加锁。
+                query = query.With("WITH(READCOMMITTEDLOCK,READPAST)");
+            }
+
+            return await query.OrderBy(item => item.Id).FirstAsync();
         }
 
         // internal static：测试用多个独立连接并发调用它，验证真实 SQL Server 上“首次创建”只会留下一行。
@@ -4588,7 +4594,11 @@ namespace BlazorApp.Api.Services.React
                 // 关键逻辑：多个请求同时发现没有设置行时，数据库过滤唯一索引（迁移 20261030.004）只放行一条；
                 // 输掉竞争的请求在这里重读赢家那一行。必须在本方法内处理：调用方可能正处在打卡事务里，
                 // PunchAsync 外层的唯一冲突处理会把它误当成“重复扫码”。
-                var winner = await FindActiveSettingsAsync(db);
+                // 重读要跳过被锁的行：在事务里插入失败后，唯一索引键上的 X 锁会留到事务结束；这时按 Id 往后扫，
+                // 会等另一个输家还没回滚的行，而那个输家正等着这把索引键锁，两边互等成死锁。
+                // 能报唯一冲突说明赢家已经提交，跳过的只会是注定回滚的行；万一赢家行正被别人修改，再退回普通读取。
+                var winner = await FindActiveSettingsAsync(db, skipLockedRows: true)
+                    ?? await FindActiveSettingsAsync(db);
                 if (winner != null)
                 {
                     return winner;
