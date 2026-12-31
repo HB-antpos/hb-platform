@@ -184,6 +184,7 @@
       "switch": "Switch task",
       "switchItem": "{{task}} · {{status}} · sent {{time}}",
       "supplierMissing": "Missing",
+      "supplierNotAsked": "Not needed",
       "completedBeforeSent": "Done before sending",
       "completedLate": "After due date",
       "notifyFailed": "Push failed for {{count}} manager(s). They will still see the popup when they open the app.",
@@ -204,7 +205,8 @@
         "dueToday": "due today",
         "overdue": "{{count}} day(s) overdue",
         "sent": "Sent by {{name}} {{time}}",
-        "closed": "Ended by {{name}} {{time}}"
+        "closed": "Ended by {{name}} {{time}}",
+        "supplierStores": "{{supplier}} ({{count}} store(s))"
       },
       "progress": {
         "ofStores": "/ {{count}} stores done",
@@ -255,6 +257,12 @@
         "suppliers": "Suppliers to count",
         "suppliersPlaceholder": "Search supplier name or code",
         "suppliersHint": "A store is done when every supplier is entered. Stores with nothing left tap \"No cards left\".",
+        "supplierStores": "Stores for each supplier",
+        "supplierAllStores": "All stores",
+        "supplierSomeStores": "Chosen stores",
+        "supplierScopeLabel": "Which stores count {{supplier}}",
+        "supplierStoresLabel": "Stores counting {{supplier}}",
+        "supplierStoresPlaceholder": "Choose stores",
         "dueDate": "Due date",
         "dueDateHint": "{{date}} at the latest. Unfinished stores are reminded at 10 am, 3 days and 1 day before.",
         "stores": "Stores",
@@ -277,6 +285,8 @@
         "gapSuppliers": "Choose at least one supplier",
         "gapDueDate": "Choose a due date",
         "gapStores": "Choose at least one store",
+        "gapSupplierStores": "Choose the stores for each supplier",
+        "gapIdleStores": "A store has no supplier to count. Remove it from the stores.",
         "cancel": "Cancel",
         "submit": "Send to {{count}} store(s)",
         "save": "Save changes",
@@ -298,6 +308,7 @@
         "dueDate": "The due date is out of range. Choose another date.",
         "storeWithoutManager": "A store no longer has a manager account. Close and reopen this panel, then choose stores again.",
         "choiceGone": "A supplier or store is no longer active. Close and reopen this panel, then choose again.",
+        "supplierStores": "A supplier has no stores chosen, or a store has no supplier to count. Check and save again.",
         "nothingToRemind": "These stores are already done.",
         "failed": "That didn't work. Please try again later."
       }

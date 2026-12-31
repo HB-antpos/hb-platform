@@ -14,8 +14,23 @@ namespace BlazorApp.Api.Services.React
         DateTime? FirstFilledAtUtc
     );
 
+    /// <summary>供应商指定给哪些分店（SeasonalCardTaskSupplier.StoreCodes 的读写）；null = 任务里的所有分店。</summary>
+    internal static class SeasonalCardTaskSupplierStores
+    {
+        public static List<string>? Parse(string? stored) => string.IsNullOrWhiteSpace(stored)
+            ? null
+            : stored.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToList();
+
+        public static string? Format(IReadOnlyCollection<string>? storeCodes) =>
+            storeCodes == null ? null : string.Join(',', storeCodes);
+
+        /// <summary>这家供应商要不要这家店填。</summary>
+        public static bool Includes(IReadOnlyCollection<string>? supplierStores, string storeCode) =>
+            supplierStores == null || supplierStores.Contains(storeCode, StringComparer.OrdinalIgnoreCase);
+    }
+
     /// <summary>
-    /// 任务里一家店的完成情况。口径：任务指定的每家供应商都有生效批次才算完成；
+    /// 任务里一家店的完成情况。Suppliers 只含这家店要填的供应商。口径：这些供应商都有生效批次才算完成；
     /// 直接从填报记录推算，所以发送前填的、旧版 App 填的都算数，另外加填的供应商不影响完成。
     /// </summary>
     internal sealed record SeasonalCardTaskStoreState(
@@ -97,7 +112,11 @@ namespace BlazorApp.Api.Services.React
                         .Select(item => new SeasonalCardTaskStoreState(
                             item,
                             stores.GetValueOrDefault(item.StoreCode),
-                            ResolveSuppliers(taskSuppliers, submissions[item.StoreCode])
+                            ResolveSuppliers(
+                                taskSuppliers.Where(supplier => SeasonalCardTaskSupplierStores.Includes(
+                                    SeasonalCardTaskSupplierStores.Parse(supplier.StoreCodes), item.StoreCode)),
+                                submissions[item.StoreCode]
+                            )
                         ))
                         .ToList()
                 ));

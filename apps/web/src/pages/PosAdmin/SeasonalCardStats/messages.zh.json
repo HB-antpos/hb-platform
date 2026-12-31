@@ -184,6 +184,7 @@
       "switch": "切换任务",
       "switchItem": "{{task}} · {{status}} · {{time}} 发送",
       "supplierMissing": "未填",
+      "supplierNotAsked": "不用填",
       "completedBeforeSent": "发送前已填完",
       "completedLate": "过了截止日",
       "notifyFailed": "有 {{count}} 位店长的推送没发出去，他们打开 App 仍会看到弹窗。",
@@ -204,7 +205,8 @@
         "dueToday": "今天截止",
         "overdue": "已超期 {{count}} 天",
         "sent": "{{name}} {{time}} 发送",
-        "closed": "{{name}} {{time}} 结束"
+        "closed": "{{name}} {{time}} 结束",
+        "supplierStores": "{{supplier}}（{{count}} 家店）"
       },
       "progress": {
         "ofStores": "/ {{count}} 家已完成",
@@ -255,6 +257,12 @@
         "suppliers": "要填哪些供应商",
         "suppliersPlaceholder": "搜索供应商名称或编码",
         "suppliersHint": "每家都填了才算完成。没有剩余的店，店长点「No cards left」就行。",
+        "supplierStores": "每家供应商由哪些店填",
+        "supplierAllStores": "全部分店",
+        "supplierSomeStores": "指定分店",
+        "supplierScopeLabel": "{{supplier}} 由哪些店填",
+        "supplierStoresLabel": "要填 {{supplier}} 的分店",
+        "supplierStoresPlaceholder": "选择要填的分店",
         "dueDate": "截止日期",
         "dueDateHint": "最晚 {{date}}。截止前 3 天和前 1 天上午 10 点自动提醒没做完的店。",
         "stores": "发给哪些分店",
@@ -277,6 +285,8 @@
         "gapSuppliers": "还没选供应商",
         "gapDueDate": "还没选截止日期",
         "gapStores": "还没选分店",
+        "gapSupplierStores": "有供应商还没选要填的分店",
+        "gapIdleStores": "有分店一家供应商都不用填，请从分店里去掉它",
         "cancel": "取消",
         "submit": "发送给 {{count}} 家",
         "save": "保存修改",
@@ -298,6 +308,7 @@
         "dueDate": "截止日期不在可选范围内，请重新选择。",
         "storeWithoutManager": "有分店现在没有店长账号，发不了。请关掉重新打开，再选一次分店。",
         "choiceGone": "有供应商或分店已经停用，请关掉重新打开再选。",
+        "supplierStores": "有供应商还没选要填的分店，或者有分店一家供应商都不用填，请检查后再保存。",
         "nothingToRemind": "这些分店都已经填完，不用催办。",
         "failed": "操作没有成功，请稍后重试。"
       }

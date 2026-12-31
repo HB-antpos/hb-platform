@@ -10,6 +10,7 @@ import type {
 import {
   addDays,
   applyHoliday,
+  assignedStores,
   buildSavePayload,
   buildStoreChoices,
   classifyTaskError,
@@ -105,7 +106,7 @@ const task: SeasonalCardTaskDetail = {
   sentByName: 'Admin',
   closedAt: null,
   closedByName: null,
-  suppliers: [SUPPLIERS[1], { localSupplierCode: 'OLD', supplierName: 'Stopped supplier' }],
+  suppliers: [{ ...SUPPLIERS[1], storeCodes: null }, { localSupplierCode: 'OLD', supplierName: 'Stopped supplier', storeCodes: null }],
   storeCount: 3,
   completedStoreCount: 1,
   partialStoreCount: 0,
@@ -140,6 +141,7 @@ const created = createTaskForm(options)
 assert.deepEqual(created, {
   cardType: 1,
   supplierCodes: ['ART', 'BLO'],
+  supplierStores: {},
   dueDate: '2027-01-11',
   storeCodes: ['1002', '1004', '1022'],
   message: '',
@@ -166,6 +168,7 @@ assert.deepEqual(buildSavePayload({ ...created, cardType: 1, message: '  ', stor
   message: null,
   localSupplierCodes: ['ART', 'BLO'],
   storeCodes: ['1002', '1022'],
+  supplierStores: [],
 }, '空白的话按没写处理，分店按编码顺序提交')
 
 // ───────── 分店状态与人数预估 ─────────
@@ -207,6 +210,45 @@ assert.equal(
   summarizeSelection(editChoices, [...editing.storeCodes, '1004'], task).notify,
   2,
   '新加的店会收到通知，原来就没填完的店不重复打扰',
+)
+
+// ───────── 供应商只指定给部分分店 ─────────
+
+const scoped = { ...created, cardType: 1 as const, supplierCodes: ['ART', 'BLO', 'OCE'], supplierStores: { OCE: ['1022', '1004', '1099'] } }
+assert.equal(assignedStores(scoped, 'ART'), null, '没指定 = 所有分店')
+assert.deepEqual(assignedStores(scoped, 'OCE'), ['1004', '1022'], '只算任务里选中的分店')
+assert.deepEqual(buildSavePayload(scoped).supplierStores, [{ localSupplierCode: 'OCE', storeCodes: ['1004', '1022'] }])
+assert.deepEqual(buildSavePayload({ ...scoped, supplierCodes: ['ART'] }).supplierStores, [], '去掉的供应商不再提交')
+assert.equal(
+  buildStoreChoices(options, scoped, null).find((item) => item.storeCode === '1002')?.state,
+  'filled',
+  'Oceana 没指定给 1002，它填完另外两家就算完成',
+)
+assert.equal(findFormGap(scoped), null)
+assert.equal(findFormGap({ ...scoped, supplierStores: { OCE: [] } }), 'supplierStores', '选了指定分店却没挑，不能当成所有分店')
+assert.equal(findFormGap({ ...scoped, supplierStores: { OCE: ['1099'] } }), 'supplierStores', '指定的店都不在任务里')
+assert.equal(findFormGap({ ...scoped, supplierCodes: ['OCE'] }), 'idleStores', '1002 一家供应商都不用填')
+
+const running: SeasonalCardTaskDetail = {
+  ...task,
+  suppliers: SUPPLIERS.slice(0, 2).map((supplier) => ({ ...supplier, storeCodes: null })),
+  stores: [
+    storeRow({ storeCode: '1002', isCompleted: true, suppliers: SUPPLIERS.slice(0, 2).map((item) => ({ ...item, isDone: true, totalQuantity: 1 })) }),
+    ...['1004', '1022'].map((storeCode) =>
+      storeRow({ storeCode, suppliers: SUPPLIERS.slice(0, 2).map((item) => ({ ...item, isDone: false, totalQuantity: null })) }),
+    ),
+  ],
+}
+const runningForm = { ...editTaskForm(running), supplierCodes: ['ART', 'BLO', 'OCE'] }
+const notifyCount = (form: typeof runningForm) =>
+  summarizeSelection(buildStoreChoices(options, form, running), form.storeCodes, running).notify
+assert.equal(notifyCount({ ...runningForm, supplierStores: { OCE: ['1004'] } }), 1, '专门指定给没填完的店：只通知这一家')
+assert.equal(notifyCount(runningForm), 1, '所有店都加：只通知原来已经填完的店')
+assert.equal(notifyCount({ ...runningForm, supplierCodes: ['ART', 'BLO'] }), 0, '没有新要求就不通知')
+assert.deepEqual(
+  editTaskForm({ ...running, suppliers: [{ ...SUPPLIERS[0], storeCodes: null }, { ...SUPPLIERS[2], storeCodes: ['1004'] }] }).supplierStores,
+  { OCE: ['1004'] },
+  '修改时带出原来指定的分店',
 )
 
 // ───────── 进度 ─────────

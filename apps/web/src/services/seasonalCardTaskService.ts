@@ -24,7 +24,7 @@ export function normalizeTaskSummary<T extends SeasonalCardTaskSummary>(raw: T):
     message: raw.message ?? null,
     closedAt: raw.closedAt ?? null,
     closedByName: raw.closedByName ?? null,
-    suppliers: raw.suppliers ?? [],
+    suppliers: (raw.suppliers ?? []).map((item) => ({ ...item, storeCodes: item.storeCodes ?? null })),
   }
 }
 

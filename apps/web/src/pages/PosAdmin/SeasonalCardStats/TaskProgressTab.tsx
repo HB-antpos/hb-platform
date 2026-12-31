@@ -302,7 +302,7 @@ export default function TaskProgressTab({
           {row.isCompleted
             ? t('seasonalCardStats.tasks.filter.completed')
             : row.doneSupplierCount > 0
-              ? t('seasonalCardStats.tasks.status.partial', { count: task.suppliers.length - row.doneSupplierCount })
+              ? t('seasonalCardStats.tasks.status.partial', { count: row.suppliers.length - row.doneSupplierCount })
               : t('seasonalCardStats.tasks.status.notStarted')}
         </span>
       ),
@@ -315,8 +315,10 @@ export default function TaskProgressTab({
       align: 'right' as const,
       render: (_: unknown, row: SeasonalCardTaskStoreRow) => {
         const progress = row.suppliers.find((item) => item.localSupplierCode === supplier.localSupplierCode)
+        // 这家供应商没指定给这家店：不是「没填」，不能标红
+        if (!progress) return <span className="is-muted">{t('seasonalCardStats.tasks.supplierNotAsked')}</span>
         // 填了 0 张也是填了，照样显示 0
-        return progress?.isDone ? (
+        return progress.isDone ? (
           formatCount(progress.totalQuantity)
         ) : (
           <span className="is-missing">{t('seasonalCardStats.tasks.supplierMissing')}</span>
@@ -454,7 +456,12 @@ export default function TaskProgressTab({
             {t('seasonalCardStats.columns.suppliers')}{' '}
             <b>
               {task.suppliers
-                .map((supplier) => supplier.supplierName || supplier.localSupplierCode)
+                .map((supplier) => {
+                  const name = supplier.supplierName || supplier.localSupplierCode
+                  return supplier.storeCodes
+                    ? t('seasonalCardStats.tasks.meta.supplierStores', { supplier: name, count: supplier.storeCodes.length })
+                    : name
+                })
                 .join(t('seasonalCardStats.listSeparator'))}
             </b>
           </span>

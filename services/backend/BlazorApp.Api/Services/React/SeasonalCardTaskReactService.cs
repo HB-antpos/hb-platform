@@ -17,6 +17,7 @@ namespace BlazorApp.Api.Services.React
     /// 贺卡填报任务。规则见 docs/plans/2026-12-31-seasonal-card-tasks.md：
     /// - 只有填报窗口开放中的节日能发，同一年份 + 节日最多一个进行中的任务（数据库唯一索引兜底）；
     /// - 完成情况始终从填报记录推算（SeasonalCardTaskState），不另存；
+    /// - 供应商可以只指定给部分分店，其余的店不用填它，完成判断、进度和弹窗都不算；
     /// - 店长是谁按当前授权实时判断（SeasonalCardTaskManagers）；
     /// - 通知在事务提交之后才发，发送失败不影响任务。
     /// </summary>
@@ -215,7 +216,7 @@ namespace BlazorApp.Api.Services.React
             try
             {
                 await _db.Insertable(task).ExecuteCommandAsync();
-                await _db.Insertable(NewSuppliers(task.TaskGuid, input.AddedSuppliers)).ExecuteCommandAsync();
+                await _db.Insertable(NewSuppliers(task.TaskGuid, input)).ExecuteCommandAsync();
                 await _db.Insertable(NewStores(task.TaskGuid, input.StoreCodes, now)).ExecuteCommandAsync();
                 await _db.Ado.CommitTranAsync();
             }
@@ -275,6 +276,11 @@ namespace BlazorApp.Api.Services.React
                 .Where(item => !input.SupplierCodes.Contains(item.LocalSupplierCode, StringComparer.OrdinalIgnoreCase))
                 .Select(item => item.Id)
                 .ToList();
+            // 保留下来的供应商里，指定的分店有变化的。
+            var reassignedSuppliers = before.Suppliers
+                .Where(item => input.SupplierStores.TryGetValue(item.LocalSupplierCode, out var stores)
+                    && SeasonalCardTaskSupplierStores.Format(stores) != item.StoreCodes)
+                .ToList();
             await _db.Ado.BeginTranAsync();
             try
             {
@@ -313,7 +319,17 @@ namespace BlazorApp.Api.Services.React
 
                 if (input.AddedSuppliers.Count > 0)
                 {
-                    await _db.Insertable(NewSuppliers(guid, input.AddedSuppliers)).ExecuteCommandAsync();
+                    await _db.Insertable(NewSuppliers(guid, input)).ExecuteCommandAsync();
+                }
+
+                foreach (var supplier in reassignedSuppliers)
+                {
+                    var supplierId = supplier.Id;
+                    var assigned = SeasonalCardTaskSupplierStores.Format(input.SupplierStores[supplier.LocalSupplierCode]);
+                    await _db.Updateable<SeasonalCardTaskSupplier>()
+                        .SetColumns(item => item.StoreCodes == assigned)
+                        .Where(item => item.Id == supplierId)
+                        .ExecuteCommandAsync();
                 }
 
                 await _db.Ado.CommitTranAsync();
@@ -329,26 +345,37 @@ namespace BlazorApp.Api.Services.React
                 throw;
             }
 
-            // 只通知新加的店，以及原来已经填完、因为加了供应商又变成没填完的店；其余的店没有新要求，不打扰。
+            // 只通知三种店，其余的不打扰：新加的；原来已经填完、因为加了供应商又变成没填完的；
+            // 有供应商专门指定给它、而它还没填的（冲着这几家店加的，本来就没填完也要知道）。
             var after = (await FindStateAsync(guid))!;
             var completedBefore = before.Stores
                 .Where(item => item.IsCompleted)
                 .Select(item => item.Row.StoreCode)
                 .ToHashSet(StringComparer.OrdinalIgnoreCase);
-            var reopened = after.Stores
-                .Where(item => !item.IsCompleted && completedBefore.Contains(item.Row.StoreCode))
+            var suppliersBefore = before.Stores.ToDictionary(
+                item => item.Row.StoreCode,
+                item => item.Suppliers.Select(supplier => supplier.Supplier.LocalSupplierCode).ToHashSet(StringComparer.OrdinalIgnoreCase),
+                StringComparer.OrdinalIgnoreCase
+            );
+            var askedAgain = after.Stores
+                .Where(item => !item.IsCompleted
+                    && suppliersBefore.TryGetValue(item.Row.StoreCode, out var known)
+                    && (completedBefore.Contains(item.Row.StoreCode)
+                        || item.Suppliers.Any(supplier => supplier.CurrentBatch == null
+                            && supplier.Supplier.StoreCodes != null
+                            && !known.Contains(supplier.Supplier.LocalSupplierCode))))
+                .Select(item => item.Row.StoreCode)
                 .ToList();
-            if (reopened.Count > 0)
+            if (askedAgain.Count > 0)
             {
-                // 这些店的店长可能从没弹过窗：记一次催办时间，App 才会立刻弹。
-                await _notifier.MarkRemindedAsync(guid, reopened.Select(item => item.Row.StoreCode).ToList(), now);
+                // 这些店的店长可能从没弹过窗，或者刚点过「稍后」：记一次催办时间，App 才会立刻弹。
+                await _notifier.MarkRemindedAsync(guid, askedAgain, now);
                 after = (await FindStateAsync(guid))!;
             }
 
             var toNotify = after.Stores
                 .Where(item => !item.IsCompleted
-                    && (completedBefore.Contains(item.Row.StoreCode)
-                        || addedStores.Contains(item.Row.StoreCode, StringComparer.OrdinalIgnoreCase)))
+                    && askedAgain.Concat(addedStores).Contains(item.Row.StoreCode, StringComparer.OrdinalIgnoreCase))
                 .ToList();
             return await BuildSaveResultAsync(after, toNotify, $"update-{now:yyyyMMddHHmmss}", "任务已修改");
         }
@@ -533,6 +560,8 @@ namespace BlazorApp.Api.Services.React
             List<string> SupplierCodes,
             List<HBLocalSupplier> AddedSuppliers,
             List<string> StoreCodes,
+            // 每家供应商指定的分店；值为 null = 所有分店都要填。
+            Dictionary<string, List<string>?> SupplierStores,
             ApiResponse<SeasonalCardTaskSaveResultDto>? Error = null
         );
 
@@ -548,7 +577,7 @@ namespace BlazorApp.Api.Services.React
         )
         {
             static ValidatedInput Invalid(string message, string code) =>
-                new(default, null, new(), new(), new(), Fail(message, code));
+                new(default, null, new(), new(), new(), new(), Fail(message, code));
 
             if (!DateOnly.TryParseExact(request.DueDate?.Trim(), "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var dueDate))
             {
@@ -616,16 +645,61 @@ namespace BlazorApp.Api.Services.React
                 );
             }
 
+            // 统一成分店表里的写法。
+            storeCodes = storeCodes.Select(code => eligible.TryGetValue(code, out var store) ? store.StoreCode : code).ToList();
+            var assignedStores = ResolveAssignedStores(request.SupplierStores, existing);
+            var supplierStores = new Dictionary<string, List<string>?>(StringComparer.OrdinalIgnoreCase);
+            foreach (var code in supplierCodes)
+            {
+                // 只留任务里有的分店：从任务里去掉一家店时，不用再逐个供应商改一遍。
+                var stores = assignedStores.GetValueOrDefault(code) is { } assigned
+                    ? storeCodes.Where(storeCode => SeasonalCardTaskSupplierStores.Includes(assigned, storeCode)).ToList()
+                    : null;
+                if (stores is { Count: 0 })
+                {
+                    // 不能当成「所有分店」：那样会让不相干的店突然多一项要填。
+                    return Invalid($"请选择哪些分店要填供应商 {code}", "SUPPLIER_STORE_REQUIRED");
+                }
+
+                supplierStores[code] = stores;
+            }
+
+            // 一家供应商都不用填的店永远完成不了，不能留在任务里。
+            var idleStores = storeCodes
+                .Where(code => !supplierStores.Values.Any(stores => SeasonalCardTaskSupplierStores.Includes(stores, code)))
+                .ToList();
+            if (idleStores.Count > 0)
+            {
+                return Invalid($"这些分店没有要填的供应商：{string.Join("、", idleStores)}", "STORE_WITHOUT_SUPPLIER");
+            }
+
             return new ValidatedInput(
                 dueDate,
                 message,
                 supplierCodes,
                 // 按请求里的顺序落库，后台表格和 App 清单就按发送人选的顺序显示。
                 newSupplierCodes.Select(code => suppliersByCode[code]).ToList(),
-                // 统一成分店表里的写法。
-                storeCodes.Select(code => eligible.TryGetValue(code, out var store) ? store.StoreCode : code).ToList()
+                storeCodes,
+                supplierStores
             );
         }
+
+        /// <summary>请求里没带「供应商指定分店」时沿用任务原来的：旧版网页改个截止日期，不能把只给几家店的供应商变成所有店都要填。</summary>
+        private static Dictionary<string, List<string>?> ResolveAssignedStores(
+            List<SeasonalCardTaskSupplierStoresDto>? requested,
+            SeasonalCardTaskState? existing
+        ) => requested == null
+            ? (existing?.Suppliers ?? []).ToDictionary(
+                item => item.LocalSupplierCode,
+                item => SeasonalCardTaskSupplierStores.Parse(item.StoreCodes),
+                StringComparer.OrdinalIgnoreCase)
+            : requested
+                .Where(item => !string.IsNullOrWhiteSpace(item?.LocalSupplierCode))
+                .GroupBy(item => item.LocalSupplierCode.Trim(), StringComparer.OrdinalIgnoreCase)
+                .ToDictionary(
+                    group => group.Key,
+                    group => (List<string>?)Normalize(group.SelectMany(item => item.StoreCodes ?? [])),
+                    StringComparer.OrdinalIgnoreCase);
 
         private async Task<ApiResponse<SeasonalCardTaskSaveResultDto>> BuildSaveResultAsync(
             SeasonalCardTaskState state,
@@ -708,10 +782,11 @@ namespace BlazorApp.Api.Services.React
             dto.ClosedAt = StoreCashClock.AsUtc(state.Task.ClosedAtUtc);
             dto.ClosedByName = state.Task.ClosedByName;
             dto.Suppliers = state.Suppliers
-                .Select(item => new SeasonalCardTaskSupplierRefDto
+                .Select(item => new SeasonalCardTaskSupplierDto
                 {
                     LocalSupplierCode = item.LocalSupplierCode,
                     SupplierName = item.SupplierName,
+                    StoreCodes = SeasonalCardTaskSupplierStores.Parse(item.StoreCodes),
                 })
                 .ToList();
             dto.StoreCount = state.Stores.Count;
@@ -744,13 +819,14 @@ namespace BlazorApp.Api.Services.React
             StoresWithoutManager = outcome.StoresWithoutManager.Select(item => item.StoreName).ToList(),
         };
 
-        private static List<SeasonalCardTaskSupplier> NewSuppliers(string taskGuid, IEnumerable<HBLocalSupplier> suppliers) =>
-            suppliers
+        private static List<SeasonalCardTaskSupplier> NewSuppliers(string taskGuid, ValidatedInput input) =>
+            input.AddedSuppliers
                 .Select(item => new SeasonalCardTaskSupplier
                 {
                     TaskGuid = taskGuid,
                     LocalSupplierCode = item.LocalSupplierCode,
                     SupplierName = item.Name,
+                    StoreCodes = SeasonalCardTaskSupplierStores.Format(input.SupplierStores.GetValueOrDefault(item.LocalSupplierCode)),
                 })
                 .ToList();
 

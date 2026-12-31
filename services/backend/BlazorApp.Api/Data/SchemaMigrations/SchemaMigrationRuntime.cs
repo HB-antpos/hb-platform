@@ -480,6 +480,10 @@ internal interface ISchemaMigrationRuntime
 
     Task VerifySeasonalCardTaskAsync(CancellationToken cancellationToken);
 
+    Task ApplySeasonalCardTaskSupplierStoreAsync(CancellationToken cancellationToken);
+
+    Task VerifySeasonalCardTaskSupplierStoreAsync(CancellationToken cancellationToken);
+
     Task ApplyMyobPayslipAsync(CancellationToken cancellationToken);
 
     Task VerifyMyobPayslipAsync(CancellationToken cancellationToken);
@@ -2984,6 +2988,28 @@ internal sealed class SqlServerSchemaMigrationRuntime : ISchemaMigrationRuntime
         await SqlServerSchemaMigrationStore.ExecuteReadOnlyBatchAsync(
             _mainDatabase.ConnectionString,
             SeasonalCardTaskSchema.VerifySql,
+            _commandTimeoutSeconds,
+            cancellationToken
+        );
+    }
+
+    public async Task ApplySeasonalCardTaskSupplierStoreAsync(CancellationToken cancellationToken)
+    {
+        await SqlServerSchemaMigrationStore.ExecuteBatchAsync(
+            _mainDatabase.ConnectionString,
+            SeasonalCardTaskSupplierStoreSchema.ApplySql,
+            _commandTimeoutSeconds,
+            cancellationToken
+        );
+        // 新列通过校验后协调器才登记账本。
+        await VerifySeasonalCardTaskSupplierStoreAsync(cancellationToken);
+    }
+
+    public async Task VerifySeasonalCardTaskSupplierStoreAsync(CancellationToken cancellationToken)
+    {
+        await SqlServerSchemaMigrationStore.ExecuteReadOnlyBatchAsync(
+            _mainDatabase.ConnectionString,
+            SeasonalCardTaskSupplierStoreSchema.VerifySql,
             _commandTimeoutSeconds,
             cancellationToken
         );
