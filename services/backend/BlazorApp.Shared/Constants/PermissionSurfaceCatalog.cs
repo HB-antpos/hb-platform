@@ -92,6 +92,7 @@ namespace BlazorApp.Shared.Constants
             "SalesDashboard.SalesData.View",
             "SalesDashboard.SalesDetail.View",
             "SeasonalCards.Remaining.ViewAllStores",
+            "SeasonalCards.Tasks.Manage",
             "Store.ManageInfo",
             "StoreProducts.Create",
             "StoreProducts.Edit",

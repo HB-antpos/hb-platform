@@ -1662,6 +1662,10 @@ builder.Services.AddScoped<IAttendanceApproverResolver, AttendanceApproverResolv
 builder.Services.AddScoped<IAttendanceApprovalNotifier, AttendanceApprovalNotifier>();
 builder.Services.AddScoped<ISeasonalCardRemainingReactService, SeasonalCardRemainingReactService>();
 builder.Services.AddScoped<ISeasonalCardStatsReactService, SeasonalCardStatsReactService>();
+// 贺卡填报任务：后台发任务，店长 App 弹窗去填；截止前 3 天、前 1 天自动提醒（SeasonalCards:TaskReminderEnabled 可关）。依赖迁移 20261231.002 的新表。
+builder.Services.AddScoped<ISeasonalCardTaskReactService, SeasonalCardTaskReactService>();
+builder.Services.AddScoped<SeasonalCardTaskNotifier>();
+builder.Services.AddHostedService<BlazorApp.Api.Services.Background.SeasonalCardTaskReminderWorker>();
 builder.Services.AddScoped<IPDACartToOrderService, PDACartToOrderService>();
 builder.Services.AddScoped<IPDAWarehouseOrderService, PDAWarehouseOrderService>();
 builder.Services.AddScoped<IPosmSalesOrderReactService, PosmSalesOrderReactService>();

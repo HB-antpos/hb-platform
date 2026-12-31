@@ -472,6 +472,10 @@ internal interface ISchemaMigrationRuntime
 
     Task VerifyStorePackingReopenPermissionAsync(CancellationToken cancellationToken);
 
+    Task ApplySeasonalCardTaskAsync(CancellationToken cancellationToken);
+
+    Task VerifySeasonalCardTaskAsync(CancellationToken cancellationToken);
+
     Task ApplyMyobPayslipAsync(CancellationToken cancellationToken);
 
     Task VerifyMyobPayslipAsync(CancellationToken cancellationToken);
@@ -2932,6 +2936,28 @@ internal sealed class SqlServerSchemaMigrationRuntime : ISchemaMigrationRuntime
         await SqlServerSchemaMigrationStore.ExecuteReadOnlyBatchAsync(
             _mainDatabase.ConnectionString,
             StorePackingReopenPermissionSchema.VerifySql,
+            _commandTimeoutSeconds,
+            cancellationToken
+        );
+    }
+
+    public async Task ApplySeasonalCardTaskAsync(CancellationToken cancellationToken)
+    {
+        await SqlServerSchemaMigrationStore.ExecuteBatchAsync(
+            _mainDatabase.ConnectionString,
+            SeasonalCardTaskSchema.ApplySql,
+            _commandTimeoutSeconds,
+            cancellationToken
+        );
+        // 新表、索引和权限码通过校验后协调器才登记账本。
+        await VerifySeasonalCardTaskAsync(cancellationToken);
+    }
+
+    public async Task VerifySeasonalCardTaskAsync(CancellationToken cancellationToken)
+    {
+        await SqlServerSchemaMigrationStore.ExecuteReadOnlyBatchAsync(
+            _mainDatabase.ConnectionString,
+            SeasonalCardTaskSchema.VerifySql,
             _commandTimeoutSeconds,
             cancellationToken
         );
