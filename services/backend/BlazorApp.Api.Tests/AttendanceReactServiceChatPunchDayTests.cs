@@ -167,6 +167,90 @@ namespace BlazorApp.Api.Tests
             Assert.Equal(card, await CreateService("staff-user", "staff", "StoreStaff").AttachPunchDayAsync(card));
         }
 
+        private static UpdateAttendanceScheduleDto NewTimes(string start, string end, DateTime? workDate = null) =>
+            new() { WorkDate = workDate ?? CardDate, StartTime = TimeSpan.Parse(start), EndTime = TimeSpan.Parse(end) };
+
+        [Fact]
+        public async Task 改排班_打过卡的换成新的排班时间_颜色按新排班重算()
+        {
+            await SeedStoreScopeAsync();
+            await SeedScheduleAsync();
+            await _db.Insertable(Scan("schedule-1", "ClockIn", "09:12")).ExecuteCommandAsync();
+            SetStoreLocalNow(CardDate.Add(new TimeSpan(9, 14, 0)));
+            var probe = UseChatPunchCardProbe();
+            var admin = CreateService("admin-user", "admin", "Admin");
+
+            var updated = await admin.UpdateScheduleAsync("schedule-1", NewTimes("09:10", "19:00"));
+
+            Assert.True(updated.Success, $"{updated.ErrorCode}: {updated.Message}");
+            var card = Assert.Single(probe.Cards);
+            Assert.Equal(ChatPunchCard.ForDayUpdate("BRI", "staff-user", CardDate), card);
+            var day = (await admin.AttachPunchDayAsync(card))!.Day!;
+            Assert.Equal(("bri|staff-user|2026-05-18", "09:10-19:00 09:12/on_time>?"), (day.Key, Write(day.Shifts)));
+        }
+
+        [Fact]
+        public async Task 改排班_未打卡之后把上班时间改晚_当天内容变空_排着队的未打卡也不发了()
+        {
+            var probe = await SeedNotClockedInAsync();
+            SetStoreLocalNow(CardDate.Add(new TimeSpan(9, 20, 0)));
+            Assert.Equal(1, await Manager().SendNotClockedInCardsAsync());
+            var notClockedIn = Assert.Single(probe.Cards);
+            probe.Cards.Clear();
+            var admin = CreateService("admin-user", "admin", "Admin");
+
+            Assert.True((await admin.UpdateScheduleAsync("schedule-1", NewTimes("12:00", "17:00"))).Success);
+
+            Assert.Empty((await admin.AttachPunchDayAsync(Assert.Single(probe.Cards)))!.Day!.Shifts);
+            Assert.Null(await admin.AttachPunchDayAsync(notClockedIn));
+
+            // 到了新的时间还没来，照样再报。
+            SetStoreLocalNow(CardDate.Add(new TimeSpan(12, 20, 0)));
+            Assert.Equal("12:00-17:00", Write((await admin.AttachPunchDayAsync(notClockedIn))!.Day!.Shifts));
+        }
+
+        [Fact]
+        public async Task 改排班_挪到别的天两天都换_删除_找回_发布也换_以后的日子和没改成的不管()
+        {
+            await SeedStoreScopeAsync();
+            await SeedScheduleAsync();
+            await _db.Insertable(Scan("schedule-1", "ClockIn", "09:00")).ExecuteCommandAsync();
+            SetStoreLocalNow(CardDate.AddDays(1).AddHours(12));
+            var probe = UseChatPunchCardProbe();
+            var admin = CreateService("admin-user", "admin", "Admin");
+
+            Assert.True((await admin.UpdateScheduleAsync("schedule-1", NewTimes("09:00", "17:00", CardDate.AddDays(1)))).Success);
+            Assert.Equal([CardDate, CardDate.AddDays(1)], TakeDays());
+            Assert.True((await admin.DeleteScheduleAsync("schedule-1")).Success);
+            Assert.Equal([CardDate.AddDays(1)], TakeDays());
+            Assert.True((await admin.RestoreScheduleAsync("schedule-1")).Success);
+            Assert.Equal([CardDate.AddDays(1)], TakeDays());
+
+            await SeedScheduleAsync("draft-past", "BRI", "staff-user", CardDate, "Draft");
+            await SeedScheduleAsync("draft-future", "BRI", "staff-user", CardDate.AddDays(4), "Draft");
+            var publish = new PublishAttendanceWeekDto { StoreCode = "BRI", WeekStartDate = CardDate };
+            Assert.True((await admin.PublishWeekAsync(publish)).Success);
+            Assert.Equal([CardDate, CardDate.AddDays(1)], TakeDays().Order());
+            Assert.True((await admin.PublishWeekAsync(publish)).Success);
+            Assert.Empty(TakeDays());
+
+            Assert.True((await admin.UpdateScheduleAsync("draft-future", NewTimes("10:00", "17:00", CardDate.AddDays(4)))).Success);
+            Assert.False((await CreateService("staff-user", "staff", "StoreStaff").DeleteScheduleAsync("schedule-1")).Success);
+            // 当前登录的人是全局的，上一行换成了店员，要重新换回管理员。
+            admin = CreateService("admin-user", "admin", "Admin");
+            probe.IsEnabled = false;
+            Assert.True((await admin.DeleteScheduleAsync("schedule-1")).Success);
+            Assert.Empty(TakeDays());
+
+            List<DateTime> TakeDays()
+            {
+                Assert.All(probe.Cards, item => Assert.Equal(("BRI", "staff-user", true), (item.StoreCode, item.UserGuid, item.IsDayUpdate)));
+                var days = probe.Cards.Select(item => item.WorkDate).ToList();
+                probe.Cards.Clear();
+                return days;
+            }
+        }
+
         [Fact]
         public async Task 补报_最近30分钟的按先后再报一遍_编号和第一次一样()
         {

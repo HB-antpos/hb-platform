@@ -210,9 +210,9 @@ internal sealed partial class FaceIngestSettings
                 tokenHashBytes = Convert.FromHexString(tokenHash);
             }
 
-            // 中文注释：缺省（null）视为启用；写了就必须是 true / false。JSON 里的 null 经配置系统变成空字符串，同样不合法。
-            var enabled = true;
-            if (camera.Enabled is not null && !bool.TryParse(camera.Enabled, out enabled))
+            // 中文注释：没写 = 启用（属性自带默认值 "true"）；写了就必须是 true / false。
+            // JSON 里写 null：.NET 9 及以前配置系统把它变成空字符串，.NET 10 起原样给 null，两种都不合法。
+            if (!bool.TryParse(camera.Enabled, out var enabled))
             {
                 problems.Add($"{prefix}:Enabled for camera '{cameraId}' must be true or false.");
                 valid = false;

@@ -52,6 +52,27 @@ test("新消息：列表和聊天页一起更新", () => {
   run.done();
 });
 
+test("改了排班：打卡卡片用原来的序号再来一次，聊天页、另开的那一段、列表都就地换掉，不多一条、不算未读", () => {
+  const run = setup();
+  const card = (seq: number, rosterEnd: string) =>
+    messageOf(seq, { kind: "punch", sender: null, body: null, payload: { event: "clock_in", day: { key: "k", rosterEnd } } });
+  run.client.setQueryData<RoomWindow>(historyKey, { items: [messageOf(3), card(4, "19:00")], hasOlder: true, hasNewer: true });
+  for (const message of [card(4, "19:00"), card(4, "17:30")]) run.cache.handleEvent("message", message);
+  const endOf = (message: ChatMessage | null) => (message?.payload?.day as { rosterEnd: string }).rosterEnd;
+  assert.deepEqual([run.seqs(), endOf(run.items()[3])], [[1, 2, 3, 4], "17:30"]);
+  const past = run.client.getQueryData<RoomWindow>(historyKey)!;
+  assert.deepEqual([past.items.map((message) => message.seq), endOf(past.items[1]), past.hasNewer], [[3, 4], "17:30", true]);
+  assert.deepEqual([run.conversation().lastSeq, run.conversation().unreadCount, endOf(run.conversation().lastMessage)], [4, 0, "17:30"]);
+
+  // 后面已经有新消息：只换那一张，列表最后一行还是新消息；没在另开那一段里的，不往里加。
+  run.cache.handleEvent("message", messageOf(5));
+  run.cache.handleEvent("message", card(4, "18:00"));
+  assert.deepEqual([run.seqs(), endOf(run.items()[3]), run.conversation().lastMessage?.seq], [[1, 2, 3, 4, 5], "18:00", 5]);
+  assert.deepEqual(run.client.getQueryData<RoomWindow>(historyKey)!.items.map((message) => message.seq), [3, 4]);
+  assert.equal(run.isStale(roomKey) || run.isStale(listKey), false);
+  run.done();
+});
+
 test("中间缺了消息：聊天页标成过期去重新同步，不硬接", () => {
   const run = setup();
   run.cache.handleEvent("message", messageOf(6));

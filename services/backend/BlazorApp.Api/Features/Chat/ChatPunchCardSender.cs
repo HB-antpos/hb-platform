@@ -16,6 +16,7 @@ namespace BlazorApp.Api.Features.Chat;
 /// <param name="RosterEnd">排班结束。</param>
 /// <param name="WorkDate">门店当地哪一天。只在主后台里用，发送前按它去读当天的打卡，不发出去。</param>
 /// <param name="Day">这个人当天的全部打卡，发送前才填。App 靠它把一天合成一张；没有时照旧一次打卡一张。</param>
+/// <param name="IsDayUpdate">不是新卡片：排班改了，群里已有的那张就地换成新的 <paramref name="Day"/>。见 <see cref="ForDayUpdate"/>。</param>
 public sealed record ChatPunchCard(
     string Key,
     string StoreCode,
@@ -28,8 +29,17 @@ public sealed record ChatPunchCard(
     string? RosterStart = null,
     string? RosterEnd = null,
     [property: JsonIgnore] DateTime WorkDate = default,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ChatPunchDay? Day = null
-);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ChatPunchDay? Day = null,
+    [property: JsonIgnore] bool IsDayUpdate = false
+)
+{
+    /// <summary>
+    /// 和卡片排同一个队：改排班前后刚好有人打卡时，后处理的那个读到的一定是最新的排班，不会被旧内容盖回去。
+    /// 群聊服务只用分店和当天内容，姓名这些留空；编号只写在日志里。
+    /// </summary>
+    public static ChatPunchCard ForDayUpdate(string storeCode, string userGuid, DateTime workDate) =>
+        new($"day-update:{userGuid}:{workDate:yyyy-MM-dd}", storeCode, userGuid, string.Empty, string.Empty, WorkDate: workDate.Date, IsDayUpdate: true);
+}
 
 public static class ChatPunchCardEvents
 {
@@ -143,8 +153,8 @@ internal sealed class ChatPunchCardSender(
                 return;
             }
 
-            // 当天的打卡一直读不出来：最后一次照旧发单独的一张，总比什么都没有好。
-            if (failure == null || isLastAttempt)
+            // 当天的打卡一直读不出来：最后一次照旧发单独的一张，总比什么都没有好。只是换内容的，没有内容就没什么可发。
+            if (failure == null || (isLastAttempt && !card.IsDayUpdate))
             {
                 failure = await TrySendAsync(ready ?? card, cancellationToken);
             }
@@ -194,7 +204,7 @@ internal sealed class ChatPunchCardSender(
         try
         {
             using var request = new HttpRequestMessage(
-                HttpMethod.Post, $"{current.BaseUrl!.Trim().TrimEnd('/')}/internal/punch-card")
+                HttpMethod.Post, $"{current.BaseUrl!.Trim().TrimEnd('/')}/internal/{(card.IsDayUpdate ? "punch-day" : "punch-card")}")
             {
                 Content = JsonContent.Create(card),
             };
