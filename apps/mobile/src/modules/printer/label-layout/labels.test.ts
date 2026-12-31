@@ -105,6 +105,68 @@ test("清货标签：614×205，二维码在 CLEARANCE 上方、左边 5 点", a
   assertPrintable(doc);
 });
 
+/** 位图实际占用区（EG / CG 按字节补齐整行）与矩形是否相交。 */
+function hits(entry: LabelDocBitmap, box: { left: number; top: number; right: number; bottom: number }) {
+  return (
+    entry.x < box.right &&
+    box.left < entry.x + entry.bitmap.rowBytes * 8 &&
+    entry.y < box.bottom &&
+    box.top < entry.y + entry.bitmap.height
+  );
+}
+
+test("清货标签：商品名两行时第二行从二维码右边起排，文字互不相压、不压二维码和价格", async () => {
+  const doc = await buildClearanceLabelDoc({ ...product, clearanceBarcode: "1042270101537", clearancePrice: 4.5 }, ctx());
+  const all = bitmaps(doc);
+  // 顺序：商品名第一行、第二行、价格四块、CLEARANCE、货号、日期。
+  assert.equal(all.length, 9);
+  const [line1, line2, , , , currency, banner, item, date] = all;
+  const qrY = Number(/^BARCODE QR 5 (\d+) /.exec(commands(doc)[0])![1]);
+  const qrBox = { left: 5, top: qrY, right: 5 + 64, bottom: qrY + 64 };
+  assert.equal(line1.x, 5);
+  assert.ok(line1.y + line1.bitmap.height <= qrBox.top, "第一行在二维码上方");
+  assert.equal(line2.x, 79);
+  assert.ok(line2.y + line2.bitmap.height > qrBox.top, "第二行已经落进二维码的高度范围（所以必须靠右排）");
+  for (const entry of all) assert.equal(hits(entry, qrBox), false, `bitmap at ${entry.x},${entry.y} covers the QR code`);
+  // 第二行、货号、日期自上而下依次排开，都在 CLEARANCE 上方、价格左边。
+  assert.deepEqual([item.x, date.x], [79, 79]);
+  assert.ok(line2.y + line2.bitmap.height <= item.y);
+  assert.ok(item.y + item.bitmap.height <= date.y);
+  assert.ok(date.y + date.bitmap.height <= banner.y);
+  for (const entry of [line1, line2, item, date]) {
+    assert.ok(entry.x + entry.bitmap.rowBytes * 8 <= currency.x, `text at ${entry.x},${entry.y} runs into the price`);
+  }
+  assertPrintable(doc);
+});
+
+test("清货标签：商品名一行时版式不变（货号比二维码上沿低 5 点）；第二行放不下以省略号结尾；超长货号缩字不进价格", async () => {
+  const short = await buildClearanceLabelDoc({ ...product, productName: "Gift Box", clearanceBarcode: "C123", clearancePrice: 4.5 }, ctx());
+  const [name, , , , , banner, item] = bitmaps(short);
+  assert.equal(bitmaps(short).length, 8);
+  assert.deepEqual([name.x, name.y], [5, 21]);
+  assert.deepEqual([item.x, item.y], [79, banner.y - 5 - 64 + 5]);
+
+  const { renderer, calls } = ctx();
+  const long = await buildClearanceLabelDoc(
+    {
+      ...product,
+      productName: "Christmas LED Light Chain Warm White 200 Bulbs Indoor Outdoor 20m Extra Long Cable",
+      itemNumber: "XM2026-LED-200WW-EXTRA-LONG",
+      clearanceBarcode: "C123",
+      clearancePrice: 129.99,
+    },
+    { renderer, now }
+  );
+  const rendered = calls.filter((call) => call.op === "render").flatMap((call) => call.items.map((entry) => entry.text));
+  assert.ok(rendered.some((text) => text.endsWith("...")), "second line should end with an ellipsis");
+  const longAll = bitmaps(long);
+  const currency = longAll[5];
+  for (const entry of [longAll[0], longAll[1], longAll[7], longAll[8]]) {
+    assert.ok(entry.x + entry.bitmap.rowBytes * 8 <= currency.x, `text at ${entry.x},${entry.y} runs into the price`);
+  }
+  assertPrintable(long);
+});
+
 test("大折扣标签：表头三种（指定标题 / 1/2 PRICE / Special）与删除线、条码", async () => {
   const titled = await buildBigDiscountLabelDoc(product, " HOT DEAL ", ctx());
   assert.equal(titled.width, 480);

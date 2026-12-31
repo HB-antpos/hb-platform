@@ -14,6 +14,7 @@ import {
   formatOptionalQuantity,
   formatPriceParts,
   formatSupplierAbbreviation,
+  ifBlankSpace,
   isValidEan13,
   payloadNumber,
   payloadString,
@@ -344,6 +345,43 @@ export async function buildDiscountLabelDoc(
 
 // ---------- 清货标签 ----------
 
+/**
+ * 清货标签商品名：最多两行，逐字换行（规则同 longTextBitmap）。
+ * 纸高 205 点放不下「两行商品名 + 二维码 + CLEARANCE」上下叠放，第二行会落进二维码的高度范围，
+ * 所以两行分开出图：第一行限宽 firstWidth（通栏），第二行限宽 secondWidth（二维码右边那一栏），放不下时以省略号结尾。
+ * 注意：安卓原生回退排版（HbPrinterModule.kt buildClearanceLabelCommand，JS 排版出错时才用）仍是旧版式，没有同步这一处。
+ */
+async function clearanceNameLines(renderer: LabelTextRenderer, productName: string, firstWidth: number, secondWidth: number) {
+  const font = androidFont("Arial", false, renderer.fonts);
+  const size = pt(8);
+  const lines = await wrapChars(renderer, ifBlankSpace(cpclText(productName)), font, size, firstWidth, 2);
+  if (lines.length === 2) {
+    // 第二行比第一行窄：放不下时从长到短批量量「前缀 + ...」，取第一个放得下的，不把字切掉半个。
+    const rest = lines[1].trimStart();
+    const [full] = await renderer.measure([{ text: ifBlankSpace(rest), font, size }]);
+    if (full.advance <= secondWidth) {
+      lines[1] = rest;
+    } else {
+      const chars = Array.from(rest);
+      const candidates = chars.map((_, index) => `${chars.slice(0, chars.length - 1 - index).join("").trimEnd()}...`);
+      const fitted = await renderer.measure(candidates.map((text) => ({ text, font, size })));
+      lines[1] = candidates[fitted.findIndex((metric) => metric.advance <= secondWidth)] ?? "...";
+    }
+  }
+  const metrics = await renderer.measure(lines.map((text) => ({ text: ifBlankSpace(text), font, size })));
+  const lineHeight = Math.ceil(metrics[0].descent + metrics[0].ascent);
+  // 两行一次画完（一次原生往返）再按行裁开。
+  const canvas = await drawLines(renderer, lines, font, size, Math.max(firstWidth, secondWidth), lineHeight, metrics[0].ascent);
+  return {
+    lineHeight,
+    lines: lines.map((_, index) => {
+      const maxWidth = index === 0 ? firstWidth : secondWidth;
+      const width = Math.max(1, Math.min(maxWidth, Math.ceil(metrics[index].advance)));
+      return canvas.crop(0, index * lineHeight, width, lineHeight);
+    }),
+  };
+}
+
 export async function buildClearanceLabelDoc(
   payload: ProductLabelPrintPayload,
   { renderer, now }: LabelBuildContext
@@ -357,27 +395,35 @@ export async function buildClearanceLabelDoc(
   const discountRate = payloadNumber(payload.discountRate) ?? 0;
   const clearancePrice = payloadNumber(payload.clearancePrice) ?? retailPrice * (1 - discountRate);
 
-  const [clearanceLabel, date, item] = await textBitmaps(renderer, [
+  const [clearanceLabel, date, itemFull] = await textBitmaps(renderer, [
     black("CLEARANCE", 30, { inverse: true, padding: 2 }),
     black(todayString(now), 7, { inverse: true, padding: 2 }),
     black(itemNumber, 7),
   ]);
   const price = await priceParts(renderer, formatPriceParts(clearancePrice), { currency: 20, integer: 40, dot: 20, decimal: 20 }, false);
-  const infoAreaLeft = (barcode ? QR_BOX : 0) + 15;
-  const nameMaxWidth = Math.max(1, w - price.width - infoAreaLeft - 15);
-  const name = await longTextBitmap(renderer, cpclText(productName), 8, false, "Arial", 2, nameMaxWidth);
 
   const nameY = 21;
   const priceStartY = nameY + 8;
   const priceStartX = w - price.decimal.width - 68;
+  const priceLeft = priceStartX - price.dot.width - price.integer.width - price.currency.width;
+  // 文字一律排到价格左边 15 点为止；货号、日期（和商品名第二行）从二维码右边起排。
+  const textRight = priceLeft - 15;
+  const infoAreaLeft = barcode ? 5 + QR_BOX + 10 : 5;
+  const infoMaxWidth = Math.max(1, textRight - infoAreaLeft);
+  const name = await clearanceNameLines(renderer, productName, Math.max(1, textRight - 5), infoMaxWidth);
+  // 货号太长会伸进价格：只在放不下时才缩字（多一次原生往返），正常货号保持 7 号字。
+  const item = itemFull.width <= infoMaxWidth ? itemFull : await fittedText(renderer, black(itemNumber, 7), infoMaxWidth, 28);
+
   const clearanceLabelY = h - clearanceLabel.height - 5;
   const clearanceLabelX = Math.max(0, Math.trunc((w - clearanceLabel.width) / 2));
   const qrY = clearanceLabelY - QR_BOX - 5;
-  const infoY = qrY + 5;
+  // 货号、日期跟在商品名下面：商品名一行时保持原位置（比二维码上沿低 5 点），两行时顺次下移，不叠在第二行上。
+  const infoY = Math.max(qrY + 5, nameY + name.lineHeight * name.lines.length + 3);
   const dateY = infoY + Math.max(item.height, date.height) + 3;
 
   const items: LabelDocItem[] = [
-    bitmapItem(5, nameY, name),
+    // 第一行通栏；第二行已经落进二维码的高度范围，改从二维码右边起排，不压二维码。
+    ...name.lines.map((line, index) => bitmapItem(index === 0 ? 5 : infoAreaLeft, nameY + index * name.lineHeight, line)),
     bitmapItem(priceStartX, priceStartY, price.decimal),
     bitmapItem(priceStartX - price.dot.width, priceStartY + price.integer.height - 10, price.dot),
     bitmapItem(priceStartX - price.dot.width - price.integer.width, priceStartY, price.integer),
