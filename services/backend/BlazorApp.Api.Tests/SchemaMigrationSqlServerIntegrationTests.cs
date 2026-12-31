@@ -7734,6 +7734,87 @@ IF COL_LENGTH(N'dbo.PricingStrategyDetail', N'StartRetailPrice') IS NOT NULL
         return false;
     }
 
+    // 把上面那条偶发的死锁交错固定下来：两个事务内的输家自增 Id 都比赢家小，并且都在等赢家的唯一索引键。
+    // 赢家提交后，先拿到索引键锁的输家报唯一冲突并重读；重读若去等另一个输家未回滚的行，两边就会互等成死锁。
+    [SchemaMigrationSqlServerFact]
+    public async Task 考勤设置首次创建_事务内两个输家的Id都比赢家小_重读不互等()
+    {
+        const int winnerId = 1000;
+        await using var databases = await IsolatedSchemaDatabases.CreateAsync();
+        var main = databases.MainConnectionString;
+        using (var setup = CreateAttendanceSettingsClient(main))
+        {
+            setup.CodeFirst.InitTables(typeof(BlazorApp.Shared.Models.AttendanceSettings));
+            // 赢家行先以“已删除”占住大 Id，再把自增种子拨回去，让输家拿到更小的 Id。
+            await ExecuteNonQueryAsync(main, $"DBCC CHECKIDENT (N'dbo.AttendanceSettings', RESEED, {winnerId}) WITH NO_INFOMSGS;");
+            setup.Insertable(new BlazorApp.Shared.Models.AttendanceSettings { CreatedBy = "winner", IsDeleted = true })
+                .ExecuteCommand();
+            await ExecuteNonQueryAsync(main, "DBCC CHECKIDENT (N'dbo.AttendanceSettings', RESEED, 1) WITH NO_INFOMSGS;");
+        }
+        Assert.Equal(winnerId, await ScalarIntAsync(main, "SELECT MAX(Id) FROM dbo.AttendanceSettings"));
+        await ExecuteNonQueryAsync(main, AttendanceSettingsSingleActiveSchema.ApplySql);
+
+        using var losersReadyToInsert = new CountdownEvent(2);
+        using var winnerHoldsKey = new ManualResetEventSlim(false);
+        var losers = Enumerable.Range(0, 2).Select(_ => Task.Run(async () =>
+        {
+            using var db = CreateAttendanceSettingsClient(main);
+            db.Aop.OnLogExecuting = (sql, _) =>
+            {
+                if (sql.StartsWith("INSERT", StringComparison.OrdinalIgnoreCase))
+                {
+                    // 两个输家都已查过“没有设置行”，停在插入前，等赢家先占住唯一索引键。
+                    losersReadyToInsert.Signal();
+                    Assert.True(winnerHoldsKey.Wait(TimeSpan.FromSeconds(60)));
+                }
+            };
+            await db.Ado.BeginTranAsync();
+            try
+            {
+                var settings = await BlazorApp.Api.Services.React.AttendanceReactService.GetOrCreateSettingsAsync(db);
+                await db.Ado.CommitTranAsync();
+                return settings.Id;
+            }
+            catch
+            {
+                await db.Ado.RollbackTranAsync();
+                throw;
+            }
+        })).ToArray();
+
+        try
+        {
+            Assert.True(losersReadyToInsert.Wait(TimeSpan.FromSeconds(60)));
+            await using var winner = new SqlConnection(main);
+            await winner.OpenAsync();
+            await using var transaction = (SqlTransaction)await winner.BeginTransactionAsync();
+            await using (var activate = new SqlCommand(
+                $"UPDATE dbo.AttendanceSettings SET IsDeleted = 0 WHERE Id = {winnerId};", winner, transaction))
+            {
+                Assert.Equal(1, await activate.ExecuteNonQueryAsync());
+            }
+            winnerHoldsKey.Set();
+
+            // 等两个输家都插好自己的行、排在唯一索引键上，再提交赢家。
+            var deadline = DateTime.UtcNow.AddSeconds(60);
+            while (await ScalarIntAsync(main,
+                "SELECT COUNT(*) FROM sys.dm_tran_locks WHERE resource_database_id = DB_ID() AND resource_type = 'KEY' AND request_status = 'WAIT'") < 2)
+            {
+                Assert.True(DateTime.UtcNow < deadline, "两个输家没有同时等在唯一索引键上。");
+                await Task.Delay(50);
+            }
+            await transaction.CommitAsync();
+        }
+        finally
+        {
+            winnerHoldsKey.Set();
+        }
+
+        var ids = await Task.WhenAll(losers);
+        Assert.All(ids, id => Assert.Equal(winnerId, id));
+        Assert.Equal(1, await ScalarIntAsync(main, "SELECT COUNT(*) FROM dbo.AttendanceSettings"));
+    }
+
     private static SqlSugar.SqlSugarClient CreateAttendanceSettingsClient(string connectionString) =>
         new(new SqlSugar.ConnectionConfig
         {
