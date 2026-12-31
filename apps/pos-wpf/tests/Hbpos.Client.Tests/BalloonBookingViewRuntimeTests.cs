@@ -108,12 +108,33 @@ public sealed class BalloonBookingViewRuntimeTests(PaymentViewRuntimeStaTestHost
         Check(new BalloonBookingListView { DataContext = list }, width, height - ChromeHeight, culture, "list-keyboard");
         list.IsKeyboardOpen = false;
         list.Detail.ChangeTimeCommand.Execute(null);
-        Check(new BalloonBookingListView { DataContext = list }, width, height - ChromeHeight, culture, "list-change-time");
-        list.Action!.CloseCommand.Execute(null);
+        CheckChangeTime(list, "list-change-time");
+
+        // 没连上服务器：底部多出一行报错，选择器要让出这一行的高度。
+        scene.Service.RescheduleHandler = (booking, _) =>
+            new BalloonBookingRescheduleResult(BalloonBookingRescheduleStatus.Offline, booking);
+        list.Action!.Picker!.Hours.First(hour => hour.Label == "5 PM").PressCommand.Execute(null);
+        await list.Action.ConfirmRescheduleCommand.ExecuteAsync(null);
+        Assert.True(list.Action is { IsReschedule: true, HasError: true });
+        CheckChangeTime(list, "list-change-time-offline");
+        list.Action.CloseCommand.Execute(null);
         list.Tabs[1].PressCommand.Execute(null);
         await list.PendingSearch;
         Assert.Null(list.Detail);
         Check(new BalloonBookingListView { DataContext = list }, width, height - ChromeHeight, culture, "list-empty");
+
+        void CheckChangeTime(BalloonBookingListViewModel page, string name)
+        {
+            var view = new BalloonBookingListView { DataContext = page };
+            Check(view, width, height - ChromeHeight, culture, name);
+            // 选择器会跟着屏幕变矮：日期、点、分每一格仍要完整露在自己那一排里，不能互相压住。
+            var picker = Assert.Single(PaymentViewRuntimeStaTestHost.FindVisualDescendants<BalloonPickupPicker>(view));
+            var rows = PaymentViewRuntimeStaTestHost.FindVisualDescendants<ItemsControl>(picker).ToList();
+            Assert.Equal(3, rows.Count);
+            Assert.All(rows, row => Assert.All(
+                PaymentViewRuntimeStaTestHost.FindVisualDescendants<Button>(row).Where(button => IsShown(button, view)),
+                button => AssertInside(view, button, row)));
+        }
     });
 
     [Theory]
@@ -197,25 +218,27 @@ public sealed class BalloonBookingViewRuntimeTests(PaymentViewRuntimeStaTestHost
             SaveScreenshot(view, width, (int)(height - ChromeHeight), culture, $"paid-booked-{isBooked}-qr-{hasReceiptQr}");
             var card = Find<Border>(view, "PaymentSuccessCard");
             AssertInside(view, card, view);
-            var booking = Find<Button>(
-                view,
-                hasReceiptQr ? "PaymentSuccessCardBalloonBookingCompactButton" : "PaymentSuccessCardBalloonBookingButton");
-            var hidden = Find<Button>(
-                view,
-                hasReceiptQr ? "PaymentSuccessCardBalloonBookingButton" : "PaymentSuccessCardBalloonBookingCompactButton");
-            Assert.False(hidden.IsVisible && hidden.ActualHeight > 0 && hidden.Visibility == Visibility.Visible);
+            // 本机开着小票二维码时三个按钮并排，没开时两个。
+            var qr = Find<Button>(view, "PaymentSuccessCardReceiptQrButton");
+            Assert.Equal(hasReceiptQr, qr.Visibility == Visibility.Visible);
+            var booking = Find<Button>(view, "PaymentSuccessCardBalloonBookingButton");
             var print = Find<Button>(view, "PaymentSuccessCardPrintButton");
-            foreach (var button in new[] { booking, print })
+            var buttons = hasReceiptQr ? new[] { qr, booking, print } : [booking, print];
+            foreach (var button in buttons)
             {
                 AssertInside(view, button, card);
                 Assert.False(button.Focusable);
                 Assert.False(button.IsTabStop);
+                // 和原有的付款完成卡片同一条规则：卡片缩小以后，按钮实际高度也不能低于 60。
+                var bounds = BoundsIn(view, button);
+                Assert.True(bounds.Height >= 60, $"{Describe(button)} 只有 {bounds.Height:0} 高。");
+                Assert.All(buttons.Where(other => other != button), other => Assert.False(bounds.IntersectsWith(BoundsIn(view, other))));
+                // 窄按钮里的字要完整，不能被按钮边裁掉。
+                AssertInside(view, Assert.Single(PaymentViewRuntimeStaTestHost.FindVisualDescendants<TextBlock>(button)), button);
             }
 
-            // 打印仍然是最好按的那个，两个按钮不重叠。
-            Assert.True(BoundsIn(view, print).Height >= 60, $"打印按钮只有 {BoundsIn(view, print).Height:0} 高。");
-            Assert.True(BoundsIn(view, booking).Height >= 44, $"充气预定按钮只有 {BoundsIn(view, booking).Height:0} 高。");
-            Assert.False(BoundsIn(view, booking).IntersectsWith(BoundsIn(view, print)));
+            // 打印是最宽的那个。
+            Assert.True(print.ActualWidth >= booking.ActualWidth);
             AssertInside(view, Find<TextBlock>(view, "PaymentSuccessCardBalloonBookingText"), card);
         });
 

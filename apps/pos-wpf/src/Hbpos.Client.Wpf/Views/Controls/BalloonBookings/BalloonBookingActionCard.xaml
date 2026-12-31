@@ -20,13 +20,14 @@
             <DropShadowEffect BlurRadius="32" ShadowDepth="10" Opacity="0.3" />
         </Border.Effect>
         <Grid>
+            <!-- 中间一行用 *：屏幕够高时就是内容的高度，不够高时只压缩这一行，上下两行始终看得见。 -->
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto" />
-                <RowDefinition Height="Auto" />
+                <RowDefinition Height="*" />
                 <RowDefinition Height="Auto" />
             </Grid.RowDefinitions>
 
-            <Border Padding="26,18,26,14" BorderBrush="{DynamicResource PosDividerBrush}" BorderThickness="0,0,0,1">
+            <Border Padding="26,12,26,10" BorderBrush="{DynamicResource PosDividerBrush}" BorderThickness="0,0,0,1">
                 <Grid>
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="Auto" />
@@ -80,9 +81,9 @@
                 </Grid>
             </Border>
 
-            <Grid Grid.Row="1" Margin="26,18">
+            <Grid Grid.Row="1" Margin="26,10">
                 <!-- 延后 -->
-                <StackPanel Visibility="{Binding IsSnooze, Converter={StaticResource BoolToVis}}">
+                <StackPanel Margin="0,8" Visibility="{Binding IsSnooze, Converter={StaticResource BoolToVis}}">
                     <TextBlock Text="{loc:Loc balloonBooking.snooze.label}" Margin="0,0,0,6" Style="{StaticResource BookingSectionTextStyle}" />
                     <Grid Margin="-3,0">
                         <Grid.ColumnDefinitions>
@@ -156,7 +157,7 @@
                 </StackPanel>
 
                 <!-- 取消 -->
-                <StackPanel Visibility="{Binding IsCancel, Converter={StaticResource BoolToVis}}">
+                <StackPanel Margin="0,8" Visibility="{Binding IsCancel, Converter={StaticResource BoolToVis}}">
                     <TextBlock Text="{loc:Loc balloonBooking.cancel.reason}" Margin="0,0,0,6" Style="{StaticResource BookingSectionTextStyle}" />
                     <ItemsControl Height="76"
                                   Margin="-3,0"
@@ -185,21 +186,22 @@
                     </Border>
                 </StackPanel>
 
-                <!-- 改取货时间 -->
-                <controls:BalloonPickupPicker Height="412"
-                                              DataContext="{Binding Picker}"
+                <!-- 改取货时间：空白块把这一行撑到 412 高；1080×720 的小屏放不下时（例如多出一行报错），
+                     选择器跟着这一行变矮。选择器自己不能写死高度，否则底部按钮会被挤出屏幕。 -->
+                <Border Height="412" Visibility="{Binding IsReschedule, Converter={StaticResource BoolToVis}}" />
+                <controls:BalloonPickupPicker DataContext="{Binding Picker}"
                                               Visibility="{Binding DataContext.IsReschedule, RelativeSource={RelativeSource AncestorType={x:Type controls:BalloonBookingActionCard}}, Converter={StaticResource BoolToVis}, FallbackValue=Collapsed}" />
             </Grid>
 
             <Border Grid.Row="2"
-                    Padding="26,14,26,16"
+                    Padding="26,12"
                     CornerRadius="0,0,12,12"
                     Background="{DynamicResource PosSurfaceAltBrush}"
                     BorderBrush="{DynamicResource PosDividerBrush}"
                     BorderThickness="0,1,0,0">
                 <StackPanel>
                     <TextBlock Text="{Binding ErrorText}"
-                               Margin="0,0,0,10"
+                               Margin="0,0,0,6"
                                Style="{StaticResource BookingErrorTextStyle}"
                                Visibility="{Binding HasError, Converter={StaticResource BoolToVis}}"
                                AutomationProperties.AutomationId="BalloonActionError" />
