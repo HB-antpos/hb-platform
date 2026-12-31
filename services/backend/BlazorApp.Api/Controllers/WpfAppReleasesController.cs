@@ -118,6 +118,31 @@ namespace BlazorApp.Api.Controllers
             return Ok(await _targetingService.GetDeviceOptionsAsync(page, pageSize, keyword));
         }
 
+        // ---- 新装机匿名下载入口 ----
+        // 门店电脑浏览器直接打开（移动端「App 安装」页展示的短地址 /wpf 会跳到这里）。
+        // 只开放 production 渠道；每次请求都按当前生产策略重新解析安装程序地址，发新版后旧链接不会失效。
+        [HttpGet("latest/download")]
+        [AllowAnonymous]
+        public async Task<IActionResult> LatestDownload()
+        {
+            var result = await _service.GetPolicyTargetReleaseAsync("production");
+            if (!result.Success)
+            {
+                return BadRequest(
+                    ApiResponse<object>.Error(result.Message, result.ErrorCode, result.Details)
+                );
+            }
+
+            // 只跳转到绝对 http(s) 地址，异常数据不生成重定向。
+            var downloadUrl = result.Data?.DownloadUrl?.Trim();
+            return Uri.TryCreate(downloadUrl, UriKind.Absolute, out var uri)
+                && (uri.Scheme == Uri.UriSchemeHttps || uri.Scheme == Uri.UriSchemeHttp)
+                ? Redirect(uri.AbsoluteUri)
+                : NotFound(
+                    ApiResponse<object>.Error("未找到可下载的安装程序", "WPF_INSTALLER_NOT_FOUND")
+                );
+        }
+
         [HttpGet("check")]
         [AllowAnonymous]
         public async Task<IActionResult> Check(

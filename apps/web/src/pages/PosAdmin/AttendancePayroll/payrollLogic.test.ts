@@ -7,6 +7,8 @@ import {
   PERIOD_PRESETS,
   birthdayRateReviews,
   calculatePay,
+  employeeDisplayName,
+  isPublicHolidayTransferOnly,
   cellHoursText,
   findRatesBelowMinimum,
   formatHours,
@@ -22,6 +24,7 @@ import {
   resolvePeriodStart,
   shiftPeriod,
   summarizeCashOverrides,
+  visibleCashOverrideBuckets,
   summarizeEmployeeHours,
   resolvePublicHolidayRate,
 } from './payrollLogic'
@@ -64,6 +67,33 @@ assert.equal(jack.transfer.amount, 1816.92)
 assert.equal(jack.cash.hours, 5.88)
 assert.equal(jack.cash.amount, 167.58)
 assert.equal(jack.grossPay, 1964.5)
+
+// 新规则（11-23 起的周期）：转账 + 现金，公假先占限额、整档进转账，其余档位装剩下的额度
+const ph = {
+  hours: { sunday: 3, saturday: 4, leave: 6, publicHoliday: 5, weekday: 8 },
+  payMode: 'Mixed' as const,
+  fixedTransferHoursPerWeek: 14,
+  weeks: 1,
+  rates: { transferWeekdayRate: 20, transferSaturdayRate: 30, transferSundayRate: 40, transferPublicHolidayRate: 50, cashRate: 18 },
+}
+const phNew = calculatePay({ ...ph, periodStart: '2026-11-23' })
+assert.deepEqual(phNew.transfer.buckets, { sunday: 3, saturday: 4, leave: 2, publicHoliday: 5, weekday: 0 })
+assert.equal(phNew.cash.buckets.publicHoliday, 0, '新规则公假没有现金部分')
+assert.equal(phNew.transfer.amount, 530)
+assert.equal(phNew.cash.amount, 216)
+// 公假超过限额：照样全进转账，其它档位全部落现金（额度不会变成负数）
+const phOver = calculatePay({ ...ph, fixedTransferHoursPerWeek: 4, periodStart: '2026-11-23' })
+assert.equal(phOver.transfer.buckets.publicHoliday, 5)
+assert.equal(phOver.transfer.hours, 5)
+assert.equal(phOver.cash.hours, 21)
+// 生效日之前 / 不传周期：旧顺序（公假排在带薪假后，装不下的落现金）
+assert.equal(calculatePay({ ...ph, periodStart: '2026-11-16' }).cash.buckets.publicHoliday, 4)
+assert.equal(calculatePay(ph).cash.buckets.publicHoliday, 4)
+// 只对转账 + 现金生效
+assert.equal(isPublicHolidayTransferOnly('Mixed', '2026-11-22'), false)
+assert.equal(isPublicHolidayTransferOnly('Mixed', '2026-11-23'), true)
+assert.equal(isPublicHolidayTransferOnly('Cash', '2026-12-07'), false)
+assert.equal(isPublicHolidayTransferOnly('Transfer', '2026-12-07'), false)
 
 // 全现金：所有工时（含带薪假）× 现金单一价
 const mia = calculatePay({
@@ -284,4 +314,27 @@ assert.deepEqual(Object.keys(EMPLOYMENT_TYPE_TAG_COLORS).sort(), ['Casual', 'Ful
   assert.deepEqual(summarizeCashOverrides(restored.rows), { count: 0, delta: 0 })
 }
 
+// 工时表 / 工资表员工姓名：有昵称用全角括号拼在全名后，空昵称或与全名相同只显示全名
+{
+  assert.equal(employeeDisplayName('Zhan Chen', 'Zoe'), 'Zhan Chen（Zoe）')
+  assert.equal(employeeDisplayName('Zhan Chen', '  Zoe  '), 'Zhan Chen（Zoe）')
+  assert.equal(employeeDisplayName('Zhan Chen', null), 'Zhan Chen')
+  assert.equal(employeeDisplayName('Zhan Chen', '   '), 'Zhan Chen')
+  assert.equal(employeeDisplayName('Zhan Chen', 'zhan chen'), 'Zhan Chen')
+}
+
 console.log('payrollLogic.test.ts: ok')
+
+// 现金区「公假 $ / 假 $」列：全员都在转账里（不可填、也没存手填值）时整列隐藏；任一人可填或存着手填值就显示
+{
+  const bucket = (patch: Partial<{ editable: boolean; isManual: boolean; manualAmount: number | null }> = {}) => ({
+    hours: 0, amount: 0, systemAmount: 0, isManual: false, manualAmount: null, editable: false, ...patch,
+  })
+  const row = (publicHoliday = bucket(), leave = bucket()) => ({ cash: { publicHoliday, leave } }) as unknown as Parameters<typeof visibleCashOverrideBuckets>[0][number]
+  const keys = (rows: Parameters<typeof visibleCashOverrideBuckets>[0]) => visibleCashOverrideBuckets(rows).map((item) => item.key)
+  assert.deepEqual(keys([row(), row()]), [], '全员转账：两列都隐藏')
+  assert.deepEqual(keys([row(), row(bucket(), bucket({ editable: true }))]), ['leave'], '有人带薪假有现金工时：只显示假 $')
+  assert.deepEqual(keys([row(bucket({ manualAmount: 80 }))]), ['publicHoliday'], '存着没生效的手填值也要显示，让店长看到告警')
+  assert.deepEqual(keys([row(bucket({ editable: true }), bucket({ isManual: true, editable: true }))]), ['publicHoliday', 'leave'])
+  assert.deepEqual(keys([]), [])
+}

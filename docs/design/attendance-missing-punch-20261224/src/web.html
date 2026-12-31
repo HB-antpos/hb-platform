@@ -1,0 +1,91 @@
+<!doctype html><html lang="zh"><head><meta charset="utf-8">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@tabler/icons-webfont@3.19.0/dist/tabler-icons.min.css">
+<link rel="stylesheet" href="common.css"><link rel="stylesheet" href="shell.css"><link rel="stylesheet" href="ot.css"><link rel="stylesheet" href="mp.css">
+<style>
+.rule{background:#fff;border:1px solid var(--line2);border-radius:10px;padding:18px 22px;margin:10px 0 26px;width:1440px}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-bottom:18px}
+.two>div{border:1px solid var(--line2);border-radius:9px;padding:13px 16px;font-size:13.5px;line-height:1.6}
+.two b{font-size:15.5px;display:flex;gap:7px;align-items:center;margin-bottom:2px}
+.rg{display:grid;grid-template-columns:150px 330px 330px 260px 1fr;gap:4px}
+.rg .z{padding:11px 13px;border-radius:7px;font-size:13px;line-height:1.55}
+.rg .z b{display:block;font-size:14.5px;margin-bottom:3px}
+.rg .h{font-size:13px;font-weight:700;padding-bottom:5px;font-variant-numeric:tabular-nums}
+.wb{display:grid;grid-template-columns:1fr 500px;gap:14px}
+.box{background:#fff;border:1px solid var(--line2);border-radius:8px;overflow:hidden}
+table{width:100%;border-collapse:collapse;font-size:13px}
+th{background:#FAFAFA;text-align:left;color:var(--t2);font-size:12.5px;padding:9px 12px;border-bottom:1px solid var(--line2)}
+td{padding:13px 12px;border-bottom:1px solid var(--line2);line-height:1.55;vertical-align:top}
+tr:last-child td{border-bottom:0}
+tr.on td{background:#E6F4FF}
+.pp{display:flex;gap:9px;align-items:center}.pp .av{width:32px;height:32px;font-size:12px}
+.dt{display:flex;flex-direction:column}.dt section{padding:13px 18px;border-bottom:1px solid var(--line2);display:flex;flex-direction:column;gap:8px;font-size:13px}
+.ft{padding:12px 18px;display:flex;justify-content:flex-end;gap:8px;border-top:1px solid var(--line2)}
+.panels{display:grid;grid-template-columns:repeat(4,1fr);gap:18px;margin-top:28px;width:1440px;align-items:start}
+.panel{background:#fff;border:1px solid var(--line2);border-radius:10px;box-shadow:0 8px 22px rgba(16,24,40,.1);overflow:hidden;margin-top:10px}
+.bd2{padding:14px 16px;display:flex;flex-direction:column;gap:12px}
+.panel .ft .btn{flex:1}
+.day td:nth-child(3){background:var(--muted);color:var(--t2)}
+.day td{font-variant-numeric:tabular-nums}
+.lk{color:var(--action);font-weight:600}
+</style></head><body><div class="canvas" style="width:1504px">
+<h1>漏打卡审核改版 · 网页（第 5 版）</h1>
+<div class="sub">审核只能改「计入工时」的时间，员工扫码留下的原始打卡谁都不能改。样例数据，今天是 2026-12-24 周四。</div>
+<div class="cap"><span>规则</span>两种时间分开；以 09:00–17:00 的班为例，第一次扫码的时间决定怎么审核</div>
+<div class="rule"><div class="two">
+<div style="background:var(--muted)"><b><i class="ti ti-lock"></i>原始打卡：只读</b>员工扫码留下的时间、设备和位置。店长和管理员都不能加、改、删，没打就一直显示「未打卡」。</div>
+<div style="background:var(--accbg)"><b style="color:var(--action)"><i class="ti ti-pencil"></i>计入工时：审核时可以改</b>用来算工资的时间。没改过就按打卡算，改过会显示谁改的和原因，也可以恢复按打卡计算。</div></div>
+<div class="rg">
+<div class="h">09:10 前</div><div class="h">09:10 – 13:00</div><div class="h">13:00 – 17:00（超过一半）</div><div class="h">17:00 以后</div><div class="h">第二天 00:00</div>
+<div class="z" style="background:var(--okbg);color:var(--ok)"><b>不用审核</b>晚到的只记为小迟到</div>
+<div class="z" style="background:var(--muted);color:var(--t2)"><b>迟到审核（和现在一样）</b>按打卡计算，或修改计入工时</div>
+<div class="z" style="background:var(--warnbg);color:var(--warn)"><b>迟到审核，提示可能漏打上班卡</b>照常记上班卡，下班卡正常打</div>
+<div class="z" style="background:var(--badbg);color:var(--bad)"><b>不收卡，按缺勤审核</b>马上生成审核卡，这个班今天不能再打卡</div>
+<div class="z" style="background:var(--accbg);color:var(--acc)"><b>检查昨天的班</b>有上班卡、没下班卡：漏下班审核<br>一次都没打：缺勤审核</div>
+</div></div>
+
+<div class="cap"><span>A</span>考勤审核：漏打下班卡，店长录入计入工时的下班时间</div>
+<div class="screen" style="margin-top:10px"><div class="top"><div class="logo">HB</div><div class="crumb">门店运营 / 排班考勤 / <b>考勤审核</b></div></div>
+<div class="body"><div class="side"><div><i class="ti ti-calendar"></i></div><div class="on"><i class="ti ti-clipboard-check"></i><span class="bd">4</span></div><div><i class="ti ti-table"></i></div></div>
+<div class="main">
+<div class="ph"><h2>考勤审核</h2><div style="flex:1"></div><div class="sel">Chermside <i class="ti ti-chevron-down"></i></div><div class="sel">12-21 ~ 12-27 <i class="ti ti-calendar"></i></div><div class="btn pri" style="height:32px"><i class="ti ti-plus"></i>创建加班</div></div>
+<div class="ptabs"><div class="on">待审核 4</div><div>已处理</div><div>全部</div></div>
+<div class="wb"><div class="box"><div style="display:flex;gap:8px;padding:11px 12px;border-bottom:1px solid var(--line2)"><span class="chip on">全部 4</span><span class="chip">漏下班 1</span><span class="chip">缺勤 2</span><span class="chip">打卡异常 1</span></div>
+<table><tr><th style="width:92px">类型</th><th style="width:180px">员工</th><th style="width:86px">工作日</th><th>内容</th><th style="width:100px">生成</th></tr>
+<tr class="on"><td><span class="pill p-bad">漏下班</span></td><td><div class="pp"><div class="av" style="background:#0E9384">JN</div><div><b>Jack Nguyen</b><div class="k">全职</div></div></div></td><td>周三<br>12-23</td><td><b>最后上班卡 13:33，没有下班卡</b><div class="k">排班 09:00–17:30</div></td><td class="k">今天 00:02</td></tr>
+<tr><td><span class="pill p-bad">缺勤</span></td><td><div class="pp"><div class="av" style="background:#7A5AF8">OC</div><div><b>Olivia Chen</b><div class="k">兼职</div></div></div></td><td>周三<br>12-23</td><td><b>整班没有打卡</b><div class="k">排班 10:00–16:00</div></td><td class="k">今天 00:02</td></tr>
+<tr><td><span class="pill p-bad">缺勤</span></td><td><div class="pp"><div class="av" style="background:#DC6803">LP</div><div><b>Liam Patel</b><div class="k">临时</div></div></div></td><td>周三<br>12-23</td><td><b>下班后才扫码（15:34），没有收卡</b><div class="k">排班 10:00–15:30</div></td><td class="k">昨天 15:34</td></tr>
+<tr><td><span class="pill p-warn">打卡异常</span></td><td><div class="pp"><div class="av" style="background:#175CD3">EW</div><div><b>Emma Walsh</b><div class="k">兼职</div></div></div></td><td>周三<br>12-23</td><td><b>13:42 才打上班卡，可能漏打</b><div class="k">排班 09:00–17:00，已过一半</div></td><td class="k">昨天 13:42</td></tr></table></div>
+<div class="box dt"><section style="flex-direction:row;align-items:center;gap:12px"><div class="av" style="background:#0E9384;width:42px;height:42px;border-radius:21px">JN</div><div style="flex:1"><b style="font-size:16px">Jack Nguyen · 漏下班</b><div class="k">周三 12-23 · 排班 09:00–17:30</div></div><span class="pill p-warn">待审核</span></section>
+<section><div class="cmp"><div class="r hd"><div><i class="ti ti-lock"></i>原始打卡（只读）</div><div><i class="ti ti-pencil"></i>计入工时（可改）</div></div>
+<div class="r"><div>08:58 – 13:02</div><div><span class="f">09:00</span>–<span class="f">13:02</span></div></div>
+<div class="r"><div>13:33 – <em>未打卡</em></div><div><span class="f">13:33</span>–<span class="f c">17:30</span></div></div></div>
+<div class="k">17:30 是排班结束时间，请核实后修改。08:58 早于排班，从 09:00 算起。</div>
+<div class="inp" style="color:var(--t2)">原因（必填）：员工忘记扫码，关店后离开</div></section>
+<section style="border:0"><div style="display:flex;justify-content:space-between;align-items:center"><span>当天计薪工时</span><span><span class="k">3.53 h → </span><b style="font-size:19px">7.98 h</b></span></div></section>
+<div class="ft" style="margin-top:auto"><div class="btn dan">这段不计工时</div><div class="btn pri">按 17:30 计入工时</div></div></div></div>
+</div></div></div>
+
+<div class="panels" id="p"></div>
+
+<div class="cap" style="margin-top:30px"><span>F</span>工时统计 · 当天明细：处理完以后，两种时间都看得到</div>
+<div class="box day" style="width:1440px;margin-top:10px"><table>
+<tr><th style="width:200px">员工</th><th style="width:130px">排班</th><th style="width:230px"><i class="ti ti-lock"></i> 原始打卡</th><th style="width:210px">计入工时</th><th style="width:100px">计薪</th><th>修改记录</th><th style="width:140px"></th></tr>
+<tr><td><b>Jack Nguyen</b></td><td>09:00–17:30</td><td>08:58–13:02<br>13:33–<b style="color:var(--bad)">未打卡</b></td><td>09:00–13:02<br>13:33–<b class="lk">17:30</b></td><td><b>7.98 h</b></td><td>Grace Lee 今天 09:42 修改<div class="k">员工忘记扫码，关店后离开</div></td><td class="lk">恢复按打卡计算</td></tr>
+<tr><td><b>Olivia Chen</b></td><td>10:00–16:00</td><td><b style="color:var(--bad)">未打卡</b></td><td><b class="lk">10:00–16:00</b></td><td><b>5.5 h</b></td><td>Grace Lee 今天 09:44 录入<div class="k">手机没电，整天没打卡</div></td><td class="lk">恢复按打卡计算</td></tr>
+<tr><td><b>Emma Walsh</b></td><td>09:00–17:00</td><td>13:42–17:01</td><td><b class="lk">09:00</b>–17:00</td><td><b>7.5 h</b></td><td>Grace Lee 今天 09:47 修改<div class="k">准时到店，忘记扫码</div></td><td class="lk">恢复按打卡计算</td></tr>
+</table></div>
+</div><script>
+const who=(i,c,n,t,s)=>`<div style="display:flex;gap:10px;align-items:center"><div class="av" style="background:${c}">${i}</div><div><b>${n}</b> <span class="bg b-ty">${t}</span><div class="k">周三 12-23 · 排班 ${s}</div></div></div>`;
+const raw=t=>`<div class="cmp"><div class="r" style="display:block"><div style="border:0"><i class="ti ti-lock"></i><b>原始打卡</b><span style="margin-left:auto">${t}</span></div></div></div>`;
+const tt=(a,b)=>`<div class="tt"><div><span class="k">上班</span><div class="inp">${a} <i class="ti ti-clock"></i></div></div><div><span class="k">下班</span><div class="inp">${b} <i class="ti ti-clock"></i></div></div></div>`;
+const op=(c,h,d='',x='')=>`<div class="op ${c}"><h4>${h}</h4>${d?`<div class="k" style="margin-left:23px">${d}</div>`:''}${x}</div>`;
+const sum=(a,b)=>`<div class="sum"><span>计薪工时</span><span><span class="k">${a} → </span><b>${b}</b></span></div>`;
+const rs=t=>`<div class="inp" style="color:var(--t2)">原因（必填）：${t}</div>`;
+const oc=who('OC','#7A5AF8','Olivia Chen','兼职','10:00–16:00')+raw('<em>未打卡</em>');
+const P=[['缺勤：录入计入工时',oc,`<div class="ch">${op('','确认缺勤','没来上班，这个班记 0 工时')}${op('on','录入计入工时','来上班了，只是没打卡',tt('10:00','16:00'))}${op('','转病假','按排班给带薪病假')}</div>${rs('手机没电，整天没打卡')}${sum('0 h','5.5 h')}`,'按 10:00–16:00 计入工时'],
+['缺勤：转病假',oc,`<div class="ch">${op('','确认缺勤','没来上班，这个班记 0 工时')}${op('','录入计入工时','来上班了，只是没打卡')}${op('on','转病假','按排班 6 小时扣用餐 30 分钟')}</div>${rs('早上来电说发烧')}<div class="sum"><span>带薪病假</span><b>5.5 h</b></div>`,'转为病假 5.5 h'],
+['缺勤：下班后才扫码',who('LP','#DC6803','Liam Patel','临时','10:00–15:30')+raw('<em>未打卡</em>'),`<div class="bad"><b>昨天 15:34 扫过码，没有收卡</b><br>当时已过下班时间，又没有上班卡。</div><div class="ch">${op('','确认缺勤')}${op('on','录入计入工时','下班时间带出扫码时间，超出排班不算',tt('10:00','15:34'))}${op('no','转病假','临时员工没有带薪病假')}</div>${rs('早上忘记打上班卡')}${sum('0 h','5 h')}`,'按 10:00–15:30 计入工时'],
+['打卡异常：迟到超过一半',who('EW','#175CD3','Emma Walsh','兼职','09:00–17:00')+raw('13:42 – 17:01'),`<div class="wn"><b>可能漏打上班卡</b><br>13:42 才打上班卡，已过班次一半（13:00）。</div><div class="ch">${op('','按打卡计算','13:42–17:00，计薪 3.3 h')}${op('on','修改计入工时','打卡记录仍是 13:42',tt('09:00','17:00'))}</div>${rs('准时到店，忘记扫码')}${sum('3.3 h','7.5 h')}`,'按 09:00–17:00 计入工时']];
+p.innerHTML=P.map(([c,w,b,k],i)=>`<div><div class="cap"><span>${'BCDE'[i]}</span>${c}</div><div class="panel"><div class="bd2">${w}${b}</div><div class="ft"><div class="btn pri">${k}</div></div></div></div>`).join('');
+document.documentElement.dataset.h=Math.ceil(document.querySelector('.canvas').getBoundingClientRect().height)
+</script></body></html>

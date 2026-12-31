@@ -31,14 +31,30 @@ public sealed record FaceMatchPageDto<T>
 
 public sealed record FaceMatchPermissionFlagsDto
 {
+    /// <summary>FaceMatch.Manage：员工同意、登记照、审计（门店档案已拆到 <see cref="SettingsManage"/>）。</summary>
     public bool Manage { get; init; }
+
+    /// <summary>FaceMatch.Settings.Manage：门店档案（运行模式、开关、阈值、时区、合规记录）。</summary>
+    public bool SettingsManage { get; init; }
+
+    /// <summary>StoreTraffic.View（过渡期也认已下线的 FaceMatch.Traffic.View）。</summary>
     public bool TrafficView { get; init; }
+
     public bool UnwelcomeManage { get; init; }
     public bool UnwelcomeApprove { get; init; }
     public bool UnwelcomeReview { get; init; }
 
     /// <summary>可看「抓拍与比对结果」页（持有 FaceCapture.Images.View：结果里的照片是生物识别信息）。</summary>
     public bool ResultsView { get; init; }
+
+    /// <summary>可看命中流（Images.View / Hits.View / Review / Notify 任一）。</summary>
+    public bool HitsView { get; init; }
+
+    /// <summary>接收命中通知、显示红色数字（FaceMatch.Unwelcome.Notify）。</summary>
+    public bool HitsNotify { get; init; }
+
+    /// <summary>可在命中详情里看名单参考照片（Hits.View / Review / Notify 任一）。</summary>
+    public bool ReferenceView { get; init; }
 }
 
 /// <summary>
@@ -128,6 +144,15 @@ public sealed record FaceStoreProfileDto
     /// <summary>名单命中自动确认阈值（生效值）：0 = 不自动确认；没有档案行或未设置时为默认 90。</summary>
     public decimal UnwelcomeAutoConfirmScore { get; init; } = BlazorApp.Shared.Models.FaceStoreProfile.DefaultUnwelcomeAutoConfirmScore;
 
+    /// <summary>比对引擎：0 跟随接收服务配置（默认）、1 腾讯云、2 本地引擎。</summary>
+    public int Engine { get; init; }
+
+    /// <summary>命中后员工 App 弹出两张照片。</summary>
+    public bool HitPhotoPhoneEnabled { get; init; }
+
+    /// <summary>命中后本店收银设备弹出两张照片。</summary>
+    public bool HitPhotoPosEnabled { get; init; }
+
     public string? AllowedSubjects { get; init; }
     public string? PiaReference { get; init; }
     public string? SignageInstalledOn { get; init; }
@@ -171,6 +196,10 @@ public sealed record FaceStoreProfileListItemDto
     public bool StaffExclusionEnabled { get; init; }
     public bool TrafficDedupEnabled { get; init; }
     public bool UnwelcomeListEnabled { get; init; }
+
+    /// <summary>比对引擎：0 跟随接收服务配置、1 腾讯云、2 本地引擎。</summary>
+    public int Engine { get; init; }
+
     public bool CrossBorderReviewValid { get; init; }
 
     /// <summary>
@@ -193,6 +222,18 @@ public sealed record FaceStoreProfileUpdateRequest
 
     /// <summary>名单命中自动确认阈值：省略 / null = 保持库里原值（旧版 App 的保存不带它）；0 = 关闭；50–100（最多两位小数）= 阈值。</summary>
     public decimal? UnwelcomeAutoConfirmScore { get; init; }
+
+    /// <summary>
+    /// 比对引擎：省略 / null = 保持库里原值（员工 App 与旧版页面的保存不带它，不能把它悄悄改回默认）；
+    /// 0 跟随接收服务配置、1 腾讯云、2 本地引擎。
+    /// </summary>
+    public int? Engine { get; init; }
+
+    /// <summary>命中后员工 App 弹照片：省略 / null = 保持库里原值（旧版页面的保存不带它）。</summary>
+    public bool? HitPhotoPhoneEnabled { get; init; }
+
+    /// <summary>命中后收银端弹照片：省略 / null = 保持库里原值；打开须补齐四项合规记录，否则 409。</summary>
+    public bool? HitPhotoPosEnabled { get; init; }
 
     public string? AllowedSubjects { get; init; }
     public string? PiaReference { get; init; }
@@ -352,6 +393,16 @@ public sealed record FaceAuditItemDto
 
 // ---------- 不受欢迎人员名单 ----------
 
+/// <summary>条目已生效、但需要提示操作人的情况（<see cref="FaceUnwelcomeEntryDto.ActivationNotices"/> 的取值）。</summary>
+public static class FaceUnwelcomeActivationNotices
+{
+    /// <summary>自建引擎已收下，腾讯云没有收下：门店切回腾讯云引擎时认不出这个人。</summary>
+    public const string TencentBackupMissing = "tencent-backup-missing";
+
+    /// <summary>部分参考照片自建引擎用不了（其余照片已生效）。</summary>
+    public const string PhotosRejected = "photos-rejected";
+}
+
 /// <summary>名单条目。不含姓名、不含照片本身；照片只能经 reference 内容接口并排查看（仅 Review 权限）。</summary>
 public sealed record FaceUnwelcomeEntryDto
 {
@@ -391,17 +442,56 @@ public sealed record FaceUnwelcomeEntryDto
 
     public int DaysToExpiry { get; init; }
 
+    /// <summary>
+    /// 只在批准 / 续期的响应里有值：条目已经生效，但有需要让操作人知道的事（见 <see cref="FaceUnwelcomeActivationNotices"/>）。
+    /// 列表与其他响应恒为空。
+    /// </summary>
+    public IReadOnlyList<string> ActivationNotices { get; init; } = [];
+
+    /// <summary>
+    /// 条目生效中，但自建引擎核对时发现参考照片里一张可用的人脸都没有：用自建引擎的门店认不出这个人，要换照片重新提交。
+    /// 来自核对任务的进程内记录，主后台重启后要等下一轮核对才会重新出现。
+    /// </summary>
+    public bool LocalPhotosUnusable { get; init; }
+
     /// <summary>当前登录人是否可以批准（持有 Approve 权限、不是提交人、尚未批准过、条目仍是 Pending）。</summary>
     public bool CanApprove { get; init; }
 
-    /// <summary>条目已撤回 / 过期，但腾讯云人员或参考照片还没删干净（后台任务会继续重试）。</summary>
+    /// <summary>
+    /// 条目已撤回 / 过期，但腾讯云人员或参考照片还没删干净（后台任务会继续重试）。
+    /// 到期后处于宽限期、照片按规则保留的条目不算（那是有意保留，不是没清完）。
+    /// </summary>
     public bool CleanupPending { get; init; }
+
+    /// <summary>
+    /// 当前登录人此刻能否续期（服务端算好，页面不自己推断）：持有 Approve 权限，且条目生效中，
+    /// 或已到期但仍在宽限期内（曾经生效过、参考照片还在、腾讯云人员已停用完毕）。
+    /// </summary>
+    public bool CanRenew { get; init; }
+
+    /// <summary>
+    /// 已到期条目的续期截止时间（到期日 + 宽限期），过后参考照片删除、只能重新提交；
+    /// 不在宽限期内（含生效中 / 待批准 / 已撤回 / 照片已清理）为 null。期内参考照片仍可查看。
+    /// </summary>
+    public DateTime? RenewableUntilUtc { get; init; }
 }
 
 /// <summary>入名单的事件类别（没有「一般偷窃」）。</summary>
 public sealed record FaceUnwelcomeDisputeRequest
 {
     public string? Note { get; init; }
+}
+
+/// <summary>续期：新的到期日（UTC），必须晚于当前时间与原到期日，且距今不超过 12 个月。</summary>
+public sealed record FaceUnwelcomeRenewRequest
+{
+    public DateTime? ExpiresAtUtc { get; init; }
+}
+
+/// <summary>条目缩略图批量请求：1–30 个条目编号，每个条目取第 1 张参考照片。</summary>
+public sealed record FaceUnwelcomeEntryThumbnailRequest
+{
+    public IReadOnlyList<string?>? EntryIds { get; init; }
 }
 
 public sealed record FaceUnwelcomeWithdrawRequest
@@ -556,6 +646,12 @@ public interface IFaceCaptureResultService
     /// <summary>读一张抓拍图：先校验门店范围，再走与摄像机管理页相同的受保护读取（含审计）。</summary>
     Task<FaceMatchImageContent> GetImageAsync(
         string captureId, string imageId, FaceMatchActor actor, bool canViewImages, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// 同 <see cref="GetImageAsync"/>，但只接受这条抓拍的<b>人脸小图</b>（拿去建档用）；背景大图或别的抓拍的图一律 404。
+    /// </summary>
+    Task<FaceMatchImageContent> GetFaceImageAsync(
+        string captureId, string imageId, FaceMatchActor actor, bool canViewImages, CancellationToken cancellationToken = default);
 }
 
 public sealed record FaceUnwelcomeReviewRequest
@@ -632,6 +728,15 @@ public sealed record FaceConsentCreateRequest
     public string? NswNoticeDate { get; init; }
 }
 
+/// <summary>抓拍详情「设为员工」：ConsentId 在该员工已有有效登记（追加照片）时可以省略。</summary>
+public sealed record FaceCaptureEnrollmentRequest
+{
+    public string? UserGuid { get; init; }
+    public string? ConsentId { get; init; }
+    public string? CaptureId { get; init; }
+    public string? ImageId { get; init; }
+}
+
 public sealed record FaceEnrollmentCreateRequest
 {
     public string? UserGuid { get; init; }
@@ -648,6 +753,12 @@ public sealed record FaceUnwelcomeEntryCreateRequest
     public IReadOnlyList<string>? StoreScope { get; init; }
 
     public DateTime? ExpiresAtUtc { get; init; }
+
+    /// <summary>
+    /// 第 1 张参考照片是服务端从抓拍复制的（由控制器按 sourceCaptureId / sourceImageId 设置，客户端不能直接传）。
+    /// 只用于审计留痕。
+    /// </summary>
+    public bool FromCapture { get; init; }
 }
 
 // ---------- 服务接口 ----------
@@ -678,6 +789,9 @@ public interface IFaceStaffService
     Task<FaceEnrollmentDto> CreateEnrollmentAsync(
         FaceEnrollmentCreateRequest request, IReadOnlyList<FaceMatchUpload> photos, FaceMatchActor actor, CancellationToken cancellationToken = default);
 
+    Task<FaceEnrollmentDto> EnrollFromCaptureAsync(
+        FaceCaptureEnrollmentRequest request, FaceMatchUpload face, FaceMatchActor actor, CancellationToken cancellationToken = default);
+
     Task<FaceEnrollmentDto> WithdrawEnrollmentAsync(
         string enrollmentId, FaceEnrollmentWithdrawRequest request, FaceMatchActor actor, CancellationToken cancellationToken = default);
 }
@@ -686,9 +800,14 @@ public interface IFaceTrafficService
 {
     Task<FaceTrafficDto> GetTrafficAsync(string storeCode, string? from, string? to, FaceMatchActor actor, CancellationToken cancellationToken = default);
 
-    /// <summary>移动端客流总览：按周期（day / week / month）一次返回当期与对照期，口径（今天、周起点、对照期）全部由服务端按门店时区算。</summary>
+    /// <summary>
+    /// 移动端客流总览：按周期（day / week / month）一次返回当期与对照期，口径（今天、周起点、对照期）全部由服务端按门店时区算。
+    /// compare = lastWeek 时 day 的对照日为上周同一天，缺省为前一天。
+    /// includeSales 由控制器按营业额报表权限决定：为 true 时同一批日子 / 小时附带营业额与客单数。
+    /// </summary>
     Task<FaceTrafficOverviewDto> GetOverviewAsync(
-        string storeCode, string? period, string? anchor, FaceMatchActor actor, CancellationToken cancellationToken = default);
+        string storeCode, string? period, string? anchor, FaceMatchActor actor, string? compare = null, bool includeSales = false,
+        CancellationToken cancellationToken = default);
 
     Task<FaceMatchPageDto<FaceAuditItemDto>> ListAuditAsync(
         string? storeCode, string? action, DateTime? fromUtc, DateTime? toUtc, int page, int pageSize, CancellationToken cancellationToken = default);
@@ -703,6 +822,25 @@ public interface IFaceUnwelcomeService
         FaceUnwelcomeEntryCreateRequest request, IReadOnlyList<FaceMatchUpload> photos, FaceMatchActor actor, CancellationToken cancellationToken = default);
 
     Task<FaceUnwelcomeEntryDto> ApproveEntryAsync(string entryId, FaceMatchActor actor, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// 续期（Approve 权限由控制器策略保证）：生效中的条目直接延长到期日；
+    /// 已到期但仍在宽限期内的条目用留存的参考照片重新在腾讯云建人并恢复生效。
+    /// </summary>
+    Task<FaceUnwelcomeEntryDto> RenewEntryAsync(
+        string entryId, FaceUnwelcomeRenewRequest request, FaceMatchActor actor, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// 名单条目参考照片（条目列表「查看照片」）：门店范围同条目列表，只给待批准 / 已生效 / 到期后仍在宽限期内的条目，每次查看写审计。
+    /// </summary>
+    Task<FaceMatchImageContent> GetEntryPhotoAsync(string entryId, int index, FaceMatchActor actor, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// 条目列表的缩略图（每个条目第 1 张参考照片，最长边 128 像素的 JPEG）：门店范围与可见规则同「查看照片」，
+    /// 不存在 / 越权 / 编号非法一律 denied，单项失败不拖垮整批，一次请求恰好写一条审计。
+    /// </summary>
+    Task<FaceThumbnailResponse> GetEntryThumbnailsAsync(
+        FaceUnwelcomeEntryThumbnailRequest request, FaceMatchActor actor, CancellationToken cancellationToken = default);
 
     Task<FaceUnwelcomeEntryDto> WithdrawEntryAsync(
         string entryId, FaceUnwelcomeWithdrawRequest request, FaceMatchActor actor, CancellationToken cancellationToken = default);

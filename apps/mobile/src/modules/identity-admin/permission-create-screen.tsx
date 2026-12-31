@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Alert, ScrollView, StyleSheet, View } from "react-native";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { usePreventRemove, type NavigationAction } from "@react-navigation/native";
+import { usePreventRemove, type NavigationAction } from "expo-router/react-navigation";
 import { useNavigation, useRouter } from "expo-router";
 import { Button, Chip, Icon, IconButton, Snackbar, Text, TextInput } from "react-native-paper";
 import { InfoCard, SectionTitle, StickyActionBar } from "@/modules/people";
@@ -149,7 +149,9 @@ function PermissionCreateContent() {
     if (pendingActionRef.current) {
       const action = pendingActionRef.current;
       pendingActionRef.current = null;
-      navigation.dispatch(action);
+      // source 显式写回原值（多半是 undefined）：不写的话 SDK 58 会补上本页的 route key，
+      // 从底部导航「回工作台」放弃修改时，发给外层壳栈的动作找不到目标，页面原地不动。
+      navigation.dispatch({ ...action, source: action.source });
       return;
     }
     // 创建成功：单条直接进入详情页，批量生成则回到列表。

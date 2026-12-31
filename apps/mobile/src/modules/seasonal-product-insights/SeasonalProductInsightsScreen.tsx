@@ -1,11 +1,9 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Keyboard, StyleSheet, TextInput, View } from "react-native";
 import { CameraView } from "expo-camera";
-import { useLocalSearchParams, useRouter } from "expo-router";
-import { useIsFocused } from "@react-navigation/native";
+import { useLocalSearchParams, useRouter, useIsFocused } from "expo-router";
 import { ActivityIndicator, Button, Text } from "react-native-paper";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { SeasonalCandidateSheet } from "@/components/seasonal-product-insights/SeasonalCandidateSheet";
 import { SeasonalProductInsightsView } from "@/components/seasonal-product-insights/SeasonalProductInsightsView";
 import { SeasonalRangeSheet } from "@/components/seasonal-product-insights/SeasonalRangeSheet";
 import { BusinessSheet } from "@/components/ui/BusinessSheet";
@@ -19,6 +17,8 @@ import { useStores } from "@/modules/shop/use-stores";
 import { resolveLocalizedErrorMessage } from "@/shared/i18n/error-message";
 import { useAppTranslation } from "@/shared/i18n/use-app-translation";
 import { HB_COLORS } from "@/shared/theme/tokens";
+import { useIsTemporaryRoute } from "@/modules/navigation/store";
+import { resolveTemporaryStoreScope } from "@/modules/temporary-access/logic";
 import { useAuthStore } from "@/store/auth-store";
 import { fetchSeasonalProductInsight, lookupSeasonalProducts } from "./api";
 import { canViewSeasonalProductInsights } from "./logic";
@@ -36,13 +36,15 @@ export function SeasonalProductInsightsScreen() {
   const isAuthenticated = useAuthStore((state) => state.isAuthenticated);
   const hasPermission = useAuthStore((state) => state.access.hasPermission);
   const review = useAuthStore((state) => state.iosReviewOfflineGuardActive);
+  // 没有正式权限、靠店长临时授权进来的店员也能看；接口由服务端逐次核对是否还在班。
+  const temporary = useIsTemporaryRoute("seasonal-product-insights");
   const params = useLocalSearchParams<{ productCode?: string | string[]; storeCode?: string | string[] }>();
   const goBack = () => (router.canGoBack() ? router.back() : router.replace("/(shell)/workbench"));
 
   if (review || sessionKind === "iosReview") {
     return <ScreenMessage message={t("messages.reviewUnavailable")} onBack={goBack} />;
   }
-  if (!canViewSeasonalProductInsights(isAuthenticated, hasPermission, false)) {
+  if (!temporary && !canViewSeasonalProductInsights(isAuthenticated, hasPermission, false)) {
     return <ScreenMessage message={t("messages.notAllowed")} onBack={goBack} />;
   }
 
@@ -72,7 +74,28 @@ function ScreenMessage({ message, loading = false, onBack, onRetry }: { message:
 
 function StoreScoped({ initialProductCode, initialStoreCode, onBack }: { initialProductCode: string; initialStoreCode: string; onBack: () => void }) {
   const { t } = useAppTranslation("seasonalProductInsights");
-  const { stores, selectedStore, isStoreSelectionReady, isLoading, error, refetch } = useStores();
+  const {
+    stores: assignedStores,
+    selectedStore: assignedSelectedStore,
+    isStoreSelectionReady,
+    isLoading,
+    error,
+    refetch,
+  } = useStores();
+  // 店员靠临时权限进来时，只能查店长授权的那家店，分店选择器一并收窄；正式权限原样不变。
+  const temporary = useIsTemporaryRoute("seasonal-product-insights");
+  const temporaryAccess = useAuthStore((state) => state.user?.temporaryAccess);
+  const { stores, selectedStore } = useMemo(
+    () =>
+      resolveTemporaryStoreScope({
+        temporary,
+        stores: assignedStores,
+        selectedStore: assignedSelectedStore,
+        items: temporaryAccess ?? [],
+        featureKey: "seasonal-product-insights",
+      }),
+    [assignedSelectedStore, assignedStores, temporary, temporaryAccess],
+  );
   const [overrideStoreCode, setOverrideStoreCode] = useState(initialStoreCode);
   const [productCode, setProductCode] = useState(initialProductCode);
   const [pickerVisible, setPickerVisible] = useState(false);
@@ -207,8 +230,10 @@ function Content({
   );
 
   const search = useCallback(
-    async (value: string) => {
+    async (value: string, overrideRanges?: SeasonalRanges) => {
       const keyword = value.trim();
+      // 刚在区间弹层里改了区间时，state 还没更新，用调用方传入的新区间。
+      const effectiveRanges = overrideRanges ?? ranges;
       if (!keyword) return;
       const lease = gate.begin();
       retryProduct.current = "";
@@ -223,12 +248,12 @@ function Content({
       setLoading(true);
       setEmptyState("initial");
       try {
-        const result = await lookupSeasonalProducts(store.storeCode, keyword, ranges, lease.signal);
+        const result = await lookupSeasonalProducts(store.storeCode, keyword, effectiveRanges, lease.signal);
         if (!lease.isCurrent()) return;
-        rememberRanges(result.ranges, ranges);
+        rememberRanges(result.ranges, effectiveRanges);
         setMatchMode(result.matchMode);
         setLookupKeyword(keyword);
-        // 唯一命中直接加载详情；多个命中弹窗选择。
+        // 唯一命中直接加载详情；多个命中在页面里列成进销卡片供选择。
         if (result.items.length === 1) {
           await loadProduct(result.items[0].productCode, result.ranges);
           return;
@@ -288,7 +313,9 @@ function Content({
     }
   };
   const hid = useHidBarcodeScanner({
-    enabled: focused && !queryFocused && !cameraVisible && !rangeVisible && !pickerVisible && !lookup && !loading,
+    enabled: focused && !queryFocused && !cameraVisible && !rangeVisible && !pickerVisible,
+    // 请求在途只暂停交付、不拆原生按键监听：拆掉后连扫的下一枪会丢前几位，残码被当成新条码。
+    paused: loading,
     onScan: search,
   });
   useEffect(() => {
@@ -303,6 +330,8 @@ function Content({
     setRangeVisible(false);
     setRanges(next);
     if (retryProduct.current) void loadProduct(retryProduct.current, next);
+    // 还停在候选列表上：按新区间重新检索，进货 / 销量 / 售罄率随之刷新。
+    else if (lookup && lookupKeyword) void search(lookupKeyword, next);
   };
 
   return (
@@ -318,6 +347,7 @@ function Content({
           onSelectedProductCode("");
           setQuery(value);
           setData(null);
+          setLookup(null);
           setMatchMode(null);
           setLoading(false);
           setError(null);
@@ -334,6 +364,12 @@ function Content({
         onSearch={() => void search(query)}
         onScan={() => void openCamera()}
         data={data}
+        lookup={lookup}
+        lookupKeyword={lookupKeyword}
+        onSelectCandidate={(code) => {
+          const selectedRanges = lookup?.ranges ?? ranges;
+          void loadProduct(code, selectedRanges);
+        }}
         today={today}
         loading={loading}
         error={error}
@@ -351,25 +387,15 @@ function Content({
       {hid.textInputProps ? (
         <TextInput {...hid.textInputProps} style={styles.hiddenInput} accessible={false} importantForAccessibility="no-hide-descendants" />
       ) : null}
-      {data && today ? (
+      {(data || lookup) && today ? (
         <SeasonalRangeSheet
           visible={rangeVisible}
-          ranges={data.ranges}
+          ranges={(data ?? lookup)!.ranges}
           today={today}
           onClose={() => setRangeVisible(false)}
           onApply={applyRanges}
         />
       ) : null}
-      <SeasonalCandidateSheet
-        keyword={lookupKeyword}
-        result={lookup}
-        onClose={() => setLookup(null)}
-        onSelect={(code) => {
-          const selectedRanges = lookup?.ranges ?? ranges;
-          setLookup(null);
-          void loadProduct(code, selectedRanges);
-        }}
-      />
       <BusinessSheet
         visible={cameraVisible && focused}
         title={t("camera.title")}

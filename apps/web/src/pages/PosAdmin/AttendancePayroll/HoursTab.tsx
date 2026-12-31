@@ -1,7 +1,7 @@
 import { CheckOutlined, PaperClipOutlined } from '@ant-design/icons'
-import { Avatar, Button, Empty, Popconfirm, Popover, Space, Spin, Tag, message } from 'antd'
+import { Avatar, Button, Empty, Popover, Space, Spin, Tag, message } from 'antd'
 import dayjs from 'dayjs'
-import { useMemo, useState, type KeyboardEvent, type ReactElement } from 'react'
+import { useEffect, useMemo, useState, type KeyboardEvent, type ReactElement } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useNavigate } from 'react-router-dom'
 import { reviewAttendanceApproval } from '../../../services/attendancePayrollService'
@@ -11,12 +11,16 @@ import type {
   AttendanceHoursDayHeaderDto,
   AttendanceHoursEmployeeDto,
   AttendanceHoursResultDto,
+  AttendanceOvertimeShiftDto,
 } from '../../../types/attendancePayroll'
 import { avatarColorOf, initialsOf } from '../AttendanceReview/reviewLogic'
 import BirthdayRateReviewBanner from './BirthdayRateReviewBanner'
+import { CellDetailContent } from './HoursCellPopover'
+import { buildCellDetail } from './hoursCellDetailLogic'
 import type { ManualEntryPreset } from './ManualEntryDrawer'
+import { cellOvertimeBadges, toOvertimeShift } from './managerOvertimeLogic'
 import { collectMissingPunches, manualEntryCellKind } from './manualEntryLogic'
-import { EMPLOYMENT_TYPE_TAG_COLORS, MANAGER_TAG_COLOR, cellHoursText, formatHours, isoWeekNumber, round2, showsAgeBadge, summarizeEmployeeHours, type BirthdayRateReview } from './payrollLogic'
+import { EMPLOYMENT_TYPE_TAG_COLORS, MANAGER_TAG_COLOR, cellHoursText, employeeDisplayName, formatHours, isoWeekNumber, round2, showsAgeBadge, summarizeEmployeeHours, type BirthdayRateReview } from './payrollLogic'
 
 interface HoursTabProps {
   data: AttendanceHoursResultDto | null
@@ -34,7 +38,18 @@ interface HoursTabProps {
   manualEntry?: {
     onOpen: (preset?: ManualEntryPreset) => void
     onRevoke: (userGuid: string, date: string) => Promise<void>
+    /** 撤销补录建的假（带薪病假 / 年假）；传的是请假记录的 leaveGuid。 */
+    onRevokeLeave: (leaveGuid: string) => Promise<void>
   }
+  /** 店长创建 / 修改 / 撤销加班：没有审核权限或本期已锁定时不传。 */
+  overtime?: {
+    onOpen: (shift: AttendanceOvertimeShiftDto, editingGuid?: string) => void
+    onRevoke: (approvalGuid: string) => Promise<void>
+  }
+  /** 恢复按打卡计算：没有补录权限或本期已锁定时不传。 */
+  onRestoreWorkTime?: (scheduleGuid: string) => Promise<void>
+  /** 从工资表点某一天跳过来：滚动到该员工该日的格子并闪一下；nonce 变化才重新触发。 */
+  flashCell?: { userGuid: string; date: string; nonce: number } | null
 }
 
 const TOTAL_KEYS = ['weekday', 'saturday', 'sunday', 'publicHoliday', 'leave', 'total'] as const
@@ -55,6 +70,24 @@ export default function HoursTab(props: HoursTabProps) {
   const [acting, setActing] = useState<string>()
   const manualEntry = props.manualEntry
   const today = dayjs().format('YYYY-MM-DD')
+  const flashCell = props.flashCell
+  const [flashing, setFlashing] = useState<string | null>(null)
+  // 从工资表跳来：等表格渲染出来后滚到那一格并闪 2 秒
+  useEffect(() => {
+    if (!flashCell || !data) return undefined
+    const key = `${flashCell.userGuid}|${flashCell.date}`
+    const frame = window.requestAnimationFrame(() => {
+      document.querySelector(`[data-cell="${CSS.escape(key)}"]`)?.scrollIntoView({ block: 'center', inline: 'center', behavior: 'smooth' })
+      setFlashing(key)
+    })
+    const timer = window.setTimeout(() => setFlashing(null), 2200)
+    return () => {
+      window.cancelAnimationFrame(frame)
+      window.clearTimeout(timer)
+    }
+    // data 变化（重载）不应再次闪烁：只跟 nonce
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [flashCell?.nonce, Boolean(data)])
 
   const employees = data?.employees ?? []
   const days = data?.days ?? []
@@ -77,6 +110,11 @@ export default function HoursTab(props: HoursTabProps) {
   const missingPunches = useMemo(() => collectMissingPunches(employees), [employees])
   const publicHolidayPending = useMemo(
     () => employees.reduce((count, employee) => count + employee.days.filter((day) => day.publicHolidayPay?.state === 'Pending').length, 0),
+    [employees],
+  )
+  // 待确认的缺勤（整班未打卡）条数：一天按一条算，和待处理卡片的说明对应
+  const noShowPending = useMemo(
+    () => employees.reduce((count, employee) => count + employee.days.filter((day) => day.pending.includes('NoShow')).length, 0),
     [employees],
   )
 
@@ -225,7 +263,7 @@ export default function HoursTab(props: HoursTabProps) {
     const openEntry = () => manualEntry?.onOpen({ userGuid: employee.userGuid, dates: [day.date] })
     if (entryKind === 'missing') classes.push('atp-cell-missing')
     if (entryKind === 'addable') classes.push('atp-cell-addable')
-    if (day.manualEntry) classes.push('atp-cell-manual')
+    if (day.manualEntry || day.leave?.manualEntry) classes.push('atp-cell-manual')
 
     const badges: ReactElement[] = []
     if (header.isPublicHoliday && (day.paidHours ?? 0) > 0) badges.push(<span key="ph" className="atp-badge atp-badge-holiday">{t('attendancePayroll.badges.publicHoliday')}</span>)
@@ -235,6 +273,10 @@ export default function HoursTab(props: HoursTabProps) {
     if (holidayPay?.state === 'Pending') badges.push(<span key="phq" className="atp-badge atp-badge-pending">{t('attendancePayroll.badges.holidayPending')}</span>)
     if (day.leave?.type === 'PaidSick') {
       badges.push(<span key="sick" className="atp-badge atp-badge-sick">{t('attendancePayroll.badges.sick')}{day.leave.hasCertificate ? <PaperClipOutlined /> : null}</span>)
+      // 补录的病假可以没有医嘱：格子上直接标出来，方便事后核对
+      if (day.leave.manualEntry && !day.leave.hasCertificate) {
+        badges.push(<span key="nocert" className="atp-badge atp-badge-pending">{t('attendancePayroll.manualLeave.noCertificateBadge')}</span>)
+      }
     }
     if (day.leave?.type === 'PaidAnnual') badges.push(<span key="annual" className="atp-badge atp-badge-annual">{t('attendancePayroll.badges.annual')}</span>)
     if (day.leave?.type === 'AnnualCashOut') {
@@ -245,60 +287,95 @@ export default function HoursTab(props: HoursTabProps) {
     }
     if (day.isBirthday) badges.push(<span key="bday" className="atp-badge atp-badge-birthday" role="img" aria-label={t('attendancePayroll.legend.birthday')}>🎂</span>)
     if (pending) badges.push(<span key="pend" className="atp-badge atp-badge-pending">{t('attendancePayroll.badges.pending')}</span>)
-    if (!pending && day.approvedMarks.length) badges.push(<span key="ok" className="atp-badge atp-badge-ok"><CheckOutlined /></span>)
-    if (day.manualEntry) {
-      const trace = day.manualEntry
-      badges.push(
-        <Popover
-          key="manual"
-          trigger="hover"
-          title={t('attendancePayroll.manualEntry.traceTitle')}
-          content={(
-            <div className="atp-me-trace">
-              <div>{t('attendancePayroll.manualEntry.traceReason', { reason: trace.reason ?? '—' })}</div>
-              <div>{t('attendancePayroll.manualEntry.traceBy', { by: trace.createdBy ?? '—', at: trace.createdAt ? dayjs(trace.createdAt).format('MM-DD HH:mm') : '—' })}</div>
-              {trace.createdSchedule ? <div className="atp-me-trace-sub">{t('attendancePayroll.manualEntry.traceSchedule')}</div> : null}
-              {manualEntry ? (
-                <Popconfirm
-                  title={t('attendancePayroll.manualEntry.revokeConfirm')}
-                  okText={t('attendancePayroll.manualEntry.revoke')}
-                  cancelText={t('attendancePayroll.manualEntry.cancel')}
-                  onConfirm={() => manualEntry.onRevoke(employee.userGuid, day.date)}
-                >
-                  <Button type="link" size="small" danger>{t('attendancePayroll.manualEntry.revoke')}</Button>
-                </Popconfirm>
-              ) : null}
-            </div>
-          )}
-        >
-          <span className="atp-badge atp-badge-manual">{t('attendancePayroll.manualEntry.badge')}</span>
-        </Popover>,
-      )
+    const overtimeBadges = cellOvertimeBadges(day)
+    if (overtimeBadges.overtime > 0) {
+      badges.push(<span key="ot" className="atp-badge atp-badge-overtime">{t('attendancePayroll.badges.overtime', { minutes: overtimeBadges.overtime })}</span>)
+    }
+    if (overtimeBadges.outside > 0) {
+      badges.push(<span key="outside" className="atp-badge atp-badge-outside">{t('attendancePayroll.badges.outside', { minutes: overtimeBadges.outside })}</span>)
+    }
+    // 已确认的缺勤直接显示「缺勤」文字，不再叠一个 ✓；加班有自己的「加班 N」标，也不叠
+    if (!pending && day.approvedMarks.some((type) => type !== 'NoShow' && !(type === 'Overtime' && overtimeBadges.overtime > 0))) badges.push(<span key="ok" className="atp-badge atp-badge-ok"><CheckOutlined /></span>)
+    // 「补」角标：补录的打卡（撤销 = 按员工 + 日期）或补录的假（撤销 = 按请假记录）；
+    // 原因 / 补录人 / 时间与撤销按钮都在单元格气泡里（鼠标放在格子上就能看到）
+    const manualLeaveGuid = day.leave?.manualEntry ? day.leave.leaveGuid : undefined
+    const manualTrace = day.manualEntry ?? day.leave?.manualEntry
+    if (manualTrace) {
+      badges.push(<span key="manual" className="atp-badge atp-badge-manual">{t('attendancePayroll.manualEntry.badge')}</span>)
     }
 
-    const restText = day.isUnavailable ? t('attendancePayroll.hours.unavailable') : t('attendancePayroll.hours.rest')
+    const restText = day.noShowConfirmed
+      ? t('attendancePayroll.hours.noShow')
+      // 打过卡、店长选了「这段不计工时」：没有数字，但不能写成「休」
+      : day.shifts?.some((shift) => shift.workTime?.isSegmentExcluded) ? t('attendancePayroll.workTime.excludedShort')
+      : day.isUnavailable ? t('attendancePayroll.hours.unavailable') : t('attendancePayroll.hours.rest')
+    if (day.noShowConfirmed && value === null) classes.push('atp-cell-noshow')
+    const flashKey = `${employee.userGuid}|${day.date}`
+    const cellNode = (
+      <div
+        data-cell={flashKey}
+        className={[...classes, flashing === flashKey ? 'atp-cell-flash' : ''].filter(Boolean).join(' ')}
+        {...(entryKind !== 'none'
+          ? {
+            role: 'button',
+            tabIndex: 0,
+            onClick: openEntry,
+            onKeyDown: (event: KeyboardEvent) => { if (event.key === 'Enter') openEntry() },
+          }
+          : {})}
+      >
+        {entryKind === 'missing' ? (
+          <span className="atp-cell-missing-text">
+            {t('attendancePayroll.manualEntry.cellMissing')}
+            {day.scheduleStart && day.scheduleEnd ? <small>{t('attendancePayroll.manualEntry.cellScheduled', { start: day.scheduleStart, end: day.scheduleEnd })}</small> : null}
+          </span>
+        ) : value !== null ? <span className="atp-cell-value">{value}</span> : <span className="atp-cell-rest-text">{restText}</span>}
+        {entryKind === 'addable' ? <span className="atp-cell-add-text">{t('attendancePayroll.manualEntry.cellAdd')}</span> : null}
+        {badges.length ? <span className="atp-cell-badges">{badges}</span> : null}
+      </div>
+    )
+    const overtimeShiftAt = (index: number) => {
+      const shift = day.shifts?.[index]
+      return shift ? toOvertimeShift(shift, { storeCode: data?.storeCode ?? '', userGuid: employee.userGuid, userName: employee.userName, workDate: day.date }) : null
+    }
+    const openOvertime = (index: number, editingGuid?: string) => {
+      const shift = overtimeShiftAt(index)
+      if (shift) props.overtime?.onOpen(shift, editingGuid)
+    }
+    // 悬停气泡：该格对应的打卡记录（排班 / 班段 / 来源 / 偏差 / 用餐扣除）与补录留痕；休息格没有内容就不弹
+    const showPopover = buildCellDetail(day).hasContent
     return (
       <td key={day.date} className={[weekStart ? 'atp-week-divider' : '', header.isPublicHoliday ? 'atp-col-holiday' : ''].join(' ')}>
-        <div
-          className={classes.join(' ')}
-          {...(entryKind !== 'none'
-            ? {
-              role: 'button',
-              tabIndex: 0,
-              onClick: openEntry,
-              onKeyDown: (event: KeyboardEvent) => { if (event.key === 'Enter') openEntry() },
-            }
-            : {})}
-        >
-          {entryKind === 'missing' ? (
-            <span className="atp-cell-missing-text">
-              {t('attendancePayroll.manualEntry.cellMissing')}
-              {day.scheduleStart && day.scheduleEnd ? <small>{t('attendancePayroll.manualEntry.cellScheduled', { start: day.scheduleStart, end: day.scheduleEnd })}</small> : null}
-            </span>
-          ) : value !== null ? <span className="atp-cell-value">{value}</span> : <span className="atp-cell-rest-text">{restText}</span>}
-          {entryKind === 'addable' ? <span className="atp-cell-add-text">{t('attendancePayroll.manualEntry.cellAdd')}</span> : null}
-          {badges.length ? <span className="atp-cell-badges">{badges}</span> : null}
-        </div>
+        {showPopover ? (
+          <Popover
+            trigger="hover"
+            placement="bottom"
+            mouseEnterDelay={0.35}
+            destroyOnHidden
+            classNames={{ root: 'atp-cell-pop' }}
+            content={(
+              <CellDetailContent
+                employeeName={employeeDisplayName(employee.userName, employee.nickname)}
+                day={day}
+                trace={manualTrace}
+                overtime={props.overtime ? {
+                  onCreate: (index) => openOvertime(index),
+                  onEdit: openOvertime,
+                  onRevoke: props.overtime.onRevoke,
+                } : undefined}
+                onRestore={props.onRestoreWorkTime}
+                noCertificate={Boolean(manualLeaveGuid && day.leave?.type === 'PaidSick' && !day.leave.hasCertificate)}
+                onAddHours={entryKind === 'missing' ? openEntry : undefined}
+                onRevoke={manualEntry && manualTrace
+                  ? () => (manualLeaveGuid ? manualEntry.onRevokeLeave(manualLeaveGuid) : manualEntry.onRevoke(employee.userGuid, day.date))
+                  : undefined}
+                revokeConfirmTitle={manualLeaveGuid ? t('attendancePayroll.manualLeave.revokeConfirm') : t('attendancePayroll.manualEntry.revokeConfirm')}
+              />
+            )}
+          >
+            {cellNode}
+          </Popover>
+        ) : cellNode}
       </td>
     )
   }
@@ -397,7 +474,9 @@ export default function HoursTab(props: HoursTabProps) {
             </strong>
             <span className="atp-stat-sub">
               {data.pendingCount > 0
-                ? t('attendancePayroll.hours.pendingSub', { count: publicHolidayPending })
+                ? noShowPending > 0
+                  ? t('attendancePayroll.hours.pendingSubWithNoShow', { count: publicHolidayPending, noShow: noShowPending })
+                  : t('attendancePayroll.hours.pendingSub', { count: publicHolidayPending })
                 : t('attendancePayroll.hours.pendingClear')}
             </span>
           </div>
@@ -453,7 +532,7 @@ export default function HoursTab(props: HoursTabProps) {
                         <div className="atp-person">
                           <Avatar size={30} style={{ background: avatarColorOf(employee.userName), fontSize: 12 }}>{initialsOf(employee.userName)}</Avatar>
                           <div>
-                            <div className="atp-person-name">{employee.userName}</div>
+                            <div className="atp-person-name">{employeeDisplayName(employee.userName, employee.nickname)}</div>
                             <Space size={4} wrap>
                               {typeLabel(employee) ? <Tag color={employee.employmentType ? EMPLOYMENT_TYPE_TAG_COLORS[employee.employmentType] : undefined} className="atp-tag">{typeLabel(employee)}</Tag> : null}
                               {employee.isManager ? <Tag color={MANAGER_TAG_COLOR} className="atp-tag">{t('attendancePayroll.manager')}</Tag> : null}
@@ -499,6 +578,8 @@ export default function HoursTab(props: HoursTabProps) {
               <span><span className="atp-badge atp-badge-birthday">🎂</span> {t('attendancePayroll.legend.birthday')}</span>
               <span><span className="atp-badge atp-badge-store">SB 4</span> {t('attendancePayroll.legend.otherStore')}</span>
               <span><span className="atp-badge atp-badge-pending">{t('attendancePayroll.badges.pending')}</span> {t('attendancePayroll.legend.pending')}</span>
+              <span><span className="atp-badge atp-badge-outside">{t('attendancePayroll.badges.outside', { minutes: 45 })}</span> {t('attendancePayroll.legend.outside')}</span>
+              <span><span className="atp-badge atp-badge-overtime">{t('attendancePayroll.badges.overtime', { minutes: 30 })}</span> {t('attendancePayroll.legend.overtime')}</span>
             </div>
             <div className="atp-legend-note">{t('attendancePayroll.legend.note')}</div>
             {addEmployeeButton}

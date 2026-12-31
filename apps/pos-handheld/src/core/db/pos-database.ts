@@ -41,6 +41,12 @@ import { PosSettingsSyncRepository } from "./pos-settings-sync-repository";
 
 import { SqliteCatalogCodeConflictRepository } from "./catalog-code-conflict-repository";
 import { SqliteCatalogLookupOverlayRepository } from "./catalog-lookup-overlay-repository";
+import {
+  CatalogReadRouter,
+  type CatalogReadOptions,
+  type CatalogReadRouterDiagnostic,
+  type ReadOnlySqliteConnection,
+} from "./catalog-read-connection";
 import { SqliteCatalogSnapshotRepository } from "./catalog-repository";
 import { applyMigrations } from "./migrations";
 import { PosHandheldOtaUpdatePolicyRepository } from "./pos-handheld-ota-update-policy-repository";
@@ -55,10 +61,14 @@ import {
   SqliteCashMovementRepository,
   SqliteCashMovementUploadRepository,
 } from "@hb/pos-db/core/db/sqlite-cash-movement-repository";
+import { isRecallParkedInRecoveryCenter } from "@hb/pos-db/core/db/parked-recall-order";
 import { SqliteDailyCloseRepository } from "@hb/pos-db/core/db/sqlite-daily-close-repository";
 import { SqliteDailyCloseUploadRepository } from "@hb/pos-db/core/db/sqlite-daily-close-upload-repository";
 import { SqliteOrderSyncStatusRepository } from "@hb/pos-db";
-import { SqliteManualPaymentOrderCommitter } from "@hb/pos-db/core/db/sqlite-manual-payment-committer";
+import {
+  SqliteManualPaymentOrderCommitter,
+  type ManualPaymentRecallPort,
+} from "@hb/pos-db/core/db/sqlite-manual-payment-committer";
 import { SqlitePaymentRecoveryCenterStore } from "@hb/pos-db/core/db/sqlite-payment-recovery-center-store";
 import { SqliteLocalReturnRecordReader } from "@hb/pos-db/core/db/sqlite-local-return-records";
 import { SqliteSquareRefundSettlementStore } from "@hb/pos-db/core/db/sqlite-square-refund-settlement-store";
@@ -123,18 +133,45 @@ import {
   SqliteVoucherTenderReversalStore,
   type VoucherTenderReversalPersistenceIds,
 } from "./sqlite-voucher-tender-reversal-store";
-import type { PosDatabaseOptions, SqliteConnectionPort } from "@hb/pos-db/core/db/types";
+import type {
+  PosDatabaseOptions,
+  SqliteConnectionPort,
+  SqliteDriverPort,
+} from "@hb/pos-db/core/db/types";
 
 import type { LocalSyncHistorySupportContext } from "@/features/sync-history";
 
 type LocalSequenceRow = Readonly<{ next_sequence: number | string }>;
 type SqlCipherVersionRow = Readonly<{ cipher_version?: unknown }>;
 
+/**
+ * 能额外打开一条独立原生连接的驱动（Expo SQLite 需 useNewConnection，否则同名库会复用同一连接）。
+ * 不支持时扫码读取继续走主连接，行为与以前一致。
+ */
+export interface ReadConnectionCapableDriver extends SqliteDriverPort {
+  openReadConnection(databaseName: string): Promise<ReadOnlySqliteConnection>;
+}
+
+/** 扫码 / 搜索在同一只读快照内可用的目录读取面；只读，不得用于写入。 */
+export type CatalogScanReader = Readonly<{
+  overlay: SqliteCatalogLookupOverlayRepository;
+  codeConflicts: SqliteCatalogCodeConflictRepository;
+}>;
+
 export class PosDatabase implements DatabasePort {
+  /** 扫码路径的目录读取路由：只读连接可用时不排在写事务后面，否则回退主连接。 */
+  private readonly catalogReads: CatalogReadRouter;
+  private catalogReaderOpening: Promise<void> = Promise.resolve();
+
   private constructor(
     private readonly connection: SqliteConnectionPort,
     private readonly nowIso: () => string,
-  ) {}
+  ) {
+    this.catalogReads = new CatalogReadRouter(
+      connection,
+      logCatalogReadDiagnostic,
+    );
+  }
 
   public static async open(options: PosDatabaseOptions): Promise<PosDatabase> {
     const key = await options.keyProvider.getOrCreateDatabaseKey();
@@ -174,7 +211,16 @@ export class PosDatabase implements DatabasePort {
         connection.exec("PRAGMA busy_timeout = 5000;"),
       );
       await applyMigrations(connection, options.nowIso);
-      return new PosDatabase(connection, options.nowIso);
+      const database = new PosDatabase(connection, options.nowIso);
+      const driver = options.driver;
+      if (isReadConnectionCapableDriver(driver)) {
+        // 中文注释：迁移完成后才在后台打开第二条连接（SQLCipher 每次开库都要做一次密钥派生，
+        // 放后台不拖慢启动）；打开前和打开失败时扫码读取照常走主连接。
+        database.catalogReaderOpening = database.catalogReads.attach(() =>
+          openUnlockedReadConnection(driver, options.databaseName, keyPragma),
+        );
+      }
+      return database;
     } catch (error) {
       await connection.close();
       throw error;
@@ -213,8 +259,38 @@ export class PosDatabase implements DatabasePort {
     });
   }
 
-  public close(): Promise<void> {
-    return this.connection.close();
+  /** 先关只读连接（含等待其后台打开结束），再关主连接，绝不留下游离的已解锁连接。 */
+  public async close(): Promise<void> {
+    await this.catalogReads.close();
+    await this.connection.close();
+  }
+
+  /**
+   * 扫码 / 搜索专用的目录只读入口。默认用读事务（BEGIN DEFERRED）包住，
+   * 一次扫码的多条查询看到同一快照，不会跨在目录切换中间。
+   * 订单、支付、账本等需要「读到自己刚写入」的查询不得经过这里。
+   */
+  public readCatalogForScan<T>(
+    operation: (reader: CatalogScanReader) => Promise<T>,
+    options?: CatalogReadOptions,
+  ): Promise<T> {
+    return this.catalogReads.read(
+      (connection) =>
+        operation({
+          overlay: new SqliteCatalogLookupOverlayRepository(
+            connection,
+            this.nowIso,
+          ),
+          codeConflicts: new SqliteCatalogCodeConflictRepository(connection),
+        }),
+      options,
+    );
+  }
+
+  /** 诊断 / 测试用：等待只读连接的后台打开结束，返回它是否可用。 */
+  public async catalogReaderReady(): Promise<boolean> {
+    await this.catalogReaderOpening;
+    return this.catalogReads.isReaderActive();
   }
 
   /** 顶部状态只读取订单同步去重数量，不向 route 暴露底层 SQLite。 */
@@ -558,7 +634,11 @@ export class PosDatabase implements DatabasePort {
 
   /** 人工确认已收款只经专用事务写入 manual tender，不能伪造 provider Approved。 */
   public manualPaymentOrderCommitter(): SqliteManualPaymentOrderCommitter {
-    return new SqliteManualPaymentOrderCommitter(this.connection, this.nowIso);
+    return new SqliteManualPaymentOrderCommitter(
+      this.connection,
+      this.nowIso,
+      createManualPaymentRecallPort(),
+    );
   }
 
   public returnExecutionLedger(
@@ -744,6 +824,65 @@ function createSqlCipherKeyPragma(key: string): string {
   return `PRAGMA key = '${key}';`;
 }
 
+function isReadConnectionCapableDriver(
+  driver: SqliteDriverPort,
+): driver is ReadConnectionCapableDriver {
+  return (
+    typeof (driver as Partial<ReadConnectionCapableDriver>).openReadConnection ===
+    "function"
+  );
+}
+
+/**
+ * 第二条连接按主连接同样的顺序解锁：key → 确认 SQLCipher → 校验 key → 内存保护 → busy_timeout
+ * （主连接没设 cipher_log_level，这里也不设，保持进程级日志行为不变），最后设 query_only，连接级拒绝任何写入。任一步失败都关闭这条连接并抛出，
+ * 由路由回退主连接。journal_mode=WAL 已持久写在库文件里，无需（也不能在 query_only 下）再设。
+ */
+async function openUnlockedReadConnection(
+  driver: ReadConnectionCapableDriver,
+  databaseName: string,
+  keyPragma: string,
+): Promise<ReadOnlySqliteConnection> {
+  const reader = await driver.openReadConnection(databaseName);
+  try {
+    await runDatabaseOpenStep("read connection key", () =>
+      reader.exec(keyPragma),
+    );
+    await runDatabaseOpenStep("read connection cipher version", async () => {
+      const row = await reader.getFirst<SqlCipherVersionRow>(
+        "PRAGMA cipher_version;",
+      );
+      if (
+        typeof row?.cipher_version !== "string" ||
+        row.cipher_version.trim().length === 0
+      ) {
+        throw new Error("SQLCipher cipher_version is unavailable.");
+      }
+    });
+    await runDatabaseOpenStep("read connection key verification", () =>
+      reader.getFirst("SELECT count(*) AS object_count FROM sqlite_master;"),
+    );
+    await runDatabaseOpenStep("read connection cipher memory security", () =>
+      reader.exec("PRAGMA cipher_memory_security = ON;"),
+    );
+    await runDatabaseOpenStep("read connection busy timeout", () =>
+      reader.exec("PRAGMA busy_timeout = 5000;"),
+    );
+    await runDatabaseOpenStep("read connection query only", () =>
+      reader.exec("PRAGMA query_only = ON;"),
+    );
+    return reader;
+  } catch (error: unknown) {
+    await reader.close().catch(() => undefined);
+    throw error;
+  }
+}
+
+/** 只读连接回退只影响速度不影响收银；记一行诊断，不含 SQL 参数或商品信息。 */
+function logCatalogReadDiagnostic(event: CatalogReadRouterDiagnostic): void {
+  console.warn("[HBPOS][Handheld][CatalogRead]", JSON.stringify(event));
+}
+
 async function runDatabaseOpenStep<T>(
   step: string,
   operation: () => Promise<T>,
@@ -821,6 +960,7 @@ export class SqliteAtomicCashOrderCommitter implements DurableCashOrderCommitPor
         transaction,
         input.command.order.storeCode,
         input.command.order.deviceCode,
+        recallCompletion === null ? input.command.order.orderGuid : null,
       );
       validateTerminalFenceForCheckout(
         input,
@@ -1027,6 +1167,7 @@ export class SqliteApprovedPaymentOrderCommitter implements ApprovedPaymentOrder
         transaction,
         intentText(order.store_code),
         intentText(order.device_code),
+        recalledHoldCompletion === null ? input.orderGuid : null,
       );
       validateApprovedPaymentRecallFence(
         recalledHoldCompletion,
@@ -1563,6 +1704,8 @@ async function readTerminalCartFenceForCheckout(
   transaction: SqliteConnectionPort,
   storeCodeInput: string,
   deviceCodeInput: string,
+  /** 正在入账的普通单；取单订单传 null，必须看到自己的围栏。 */
+  ordinaryOrderGuid: string | null,
 ): Promise<TerminalCartFenceCheckoutState | null> {
   const storeCode = strictIdentifier(storeCodeInput, "cash order store code");
   const deviceCode = strictIdentifier(
@@ -1594,6 +1737,23 @@ async function readTerminalCartFenceForCheckout(
   }
   if (kind !== "HoldClear" && kind !== "RecallActive") {
     throw new Error("Terminal cart fence has an invalid kind.");
+  }
+  // 挂单已随异常付款移交恢复中心：购物车早已清空，围栏留给恢复中心结案，不拦后面的普通单。
+  if (
+    ordinaryOrderGuid !== null &&
+    recallAttemptId !== null &&
+    await isRecallParkedInRecoveryCenter(
+      transaction,
+      {
+        kind: "recalled",
+        scope: { storeCode, deviceCode },
+        holdId: strictIdentifier(row.hold_id, "terminal fence hold id"),
+        recallAttemptId,
+      },
+      ordinaryOrderGuid,
+    )
+  ) {
+    return null;
   }
   return {
     fence: {
@@ -1842,6 +2002,55 @@ async function completeRecalledHoldInApprovedPaymentTransaction(
   if (completion.recallAudit.orderGuid !== orderGuid) {
     throw new Error("Recall audit order changed during approved payment completion.");
   }
+}
+
+/**
+ * 恢复中心主管判「已收款」时，取单订单的最后一笔人工 tender 与取单收尾同事务完成。
+ * 围栏校验与写库都复用卡通道最后一笔 tender 的那一套（validateApprovedPaymentRecallFence /
+ * completeRecalledHoldInApprovedPaymentTransaction），两条路径对取单围栏、挂单与共享 claim 的处理保持一致。
+ */
+export function createManualPaymentRecallPort(): ManualPaymentRecallPort {
+  return {
+    async prepare(transaction, input) {
+      const { binding, orderGuid, stamp } = input;
+      const completion: RecalledHoldCompletion = {
+        binding,
+        recalledAtIso: stamp.recalledAtIso,
+        recallAudit: {
+          eventId: stamp.eventId,
+          eventType: "ORDER_RECALL",
+          occurredAtIso: stamp.recalledAtIso,
+          orderGuid,
+          correlationId: binding.holdId,
+          payload: {
+            source: "pos-handheld",
+            action: "recall",
+            result: "completed",
+            storeCode: binding.scope.storeCode,
+            deviceCode: binding.scope.deviceCode,
+            cashierId: stamp.actor.cashierId,
+            cashierName: stamp.actor.cashierName,
+            userGuid: stamp.actor.userGuid,
+          },
+        },
+      };
+      const fence = await readTerminalCartFenceForCheckout(
+        transaction,
+        binding.scope.storeCode,
+        binding.scope.deviceCode,
+        null,
+      );
+      validateApprovedPaymentRecallFence(completion, fence);
+      return completion;
+    },
+    async complete(transaction, input) {
+      await completeRecalledHoldInApprovedPaymentTransaction(
+        transaction,
+        input.orderGuid,
+        input.completion,
+      );
+    },
+  };
 }
 
 async function completeRecalledHoldInCashTransaction(

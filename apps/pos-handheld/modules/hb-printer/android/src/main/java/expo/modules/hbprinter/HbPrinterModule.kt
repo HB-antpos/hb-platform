@@ -191,6 +191,7 @@ class HbPrinterModule : Module() {
               @Suppress("DEPRECATION")
               intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE)
             } ?: return@postState
+            if (!isClassicCapable(device)) return@postState
             val rssi = intent.getShortExtra(BluetoothDevice.EXTRA_RSSI, Short.MIN_VALUE)
               .takeUnless { it == Short.MIN_VALUE }
               ?.toInt()
@@ -212,7 +213,8 @@ class HbPrinterModule : Module() {
    */
   private val linkStateReceiver = object : BroadcastReceiver() {
     override fun onReceive(context: Context?, intent: Intent?) {
-      when (intent?.action) {
+      if (intent == null || isLeLinkEvent(intent)) return
+      when (intent.action) {
         BluetoothDevice.ACTION_ACL_DISCONNECTED -> {
           val address = aclAddress(intent) ?: return
           postState { scheduleSppLinkLoss(address) }
@@ -496,13 +498,7 @@ class HbPrinterModule : Module() {
     scanIncludeAll = includeAll
 
     adapter.bondedDevices.orEmpty().forEach { device ->
-      if (
-        device.type == BluetoothDevice.DEVICE_TYPE_CLASSIC ||
-        device.type == BluetoothDevice.DEVICE_TYPE_DUAL ||
-        device.type == BluetoothDevice.DEVICE_TYPE_UNKNOWN
-      ) {
-        addDiscoveredDevice(device, TransportKind.SPP, null, null)
-      }
+      if (isClassicCapable(device)) addDiscoveredDevice(device, TransportKind.SPP, null, null)
     }
 
     val context = appContext.reactContext?.applicationContext
@@ -516,10 +512,11 @@ class HbPrinterModule : Module() {
         addAction(BluetoothAdapter.ACTION_DISCOVERY_FINISHED)
       }
       if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        // 必须导出才收得到蓝牙广播，原因见 ensureLinkStateReceiverRegistered。
         context.registerReceiver(
           classicScanReceiver,
           filter,
-          Context.RECEIVER_NOT_EXPORTED,
+          Context.RECEIVER_EXPORTED,
         )
       } else {
         @Suppress("DEPRECATION")
@@ -759,10 +756,11 @@ class HbPrinterModule : Module() {
       addAction(BluetoothDevice.ACTION_ACL_CONNECTED)
       addAction(BluetoothAdapter.ACTION_STATE_CHANGED)
     }
-    // 两个都是系统受保护广播，NOT_EXPORTED 仍可收到，且不接受其他 App 伪造。
+    // 蓝牙广播由蓝牙进程（不是系统进程）发出，安卓 13 起 NOT_EXPORTED 收不到，必须导出。
+    // 这几个都是系统受保护广播，其他 App 无法伪造。
     runCatching {
       if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-        context.registerReceiver(linkStateReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+        context.registerReceiver(linkStateReceiver, filter, Context.RECEIVER_EXPORTED)
       } else {
         @Suppress("DEPRECATION")
         context.registerReceiver(linkStateReceiver, filter)
@@ -778,6 +776,22 @@ class HbPrinterModule : Module() {
       runCatching { context.unregisterReceiver(linkStateReceiver) }
     }
     linkReceiverRegistered = false
+  }
+
+  /**
+   * 双模打印机的低功耗链路也会发 ACL 广播，与串口（经典）连接无关：
+   * 比如刚从低功耗蓝牙切到串口时，旧链路的断开不能把新连接清掉。
+   * 安卓 13 以前没有这个字段，按经典链路处理。
+   */
+  private fun isLeLinkEvent(intent: Intent): Boolean =
+    intent.getIntExtra(BluetoothDevice.EXTRA_TRANSPORT, BluetoothDevice.ERROR) ==
+      BluetoothDevice.TRANSPORT_LE
+
+  /** 能走经典蓝牙串口的设备：只排除纯低功耗设备，类型未知的保留。 */
+  @SuppressLint("MissingPermission")
+  private fun isClassicCapable(device: BluetoothDevice): Boolean {
+    val type = runCatching { device.type }.getOrDefault(BluetoothDevice.DEVICE_TYPE_UNKNOWN)
+    return type != BluetoothDevice.DEVICE_TYPE_LE
   }
 
   private fun aclAddress(intent: Intent): String? {

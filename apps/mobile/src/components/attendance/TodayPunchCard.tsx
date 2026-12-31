@@ -29,11 +29,13 @@ import {
   shiftProgress,
   shiftWindow,
 } from "@/modules/attendance/attendance-punch-hero";
+import { buildWorkTimeRows, hasWorkTimeChange } from "@/modules/attendance/work-time-review";
 import { useAppTranslation } from "@/shared/i18n/use-app-translation";
 import { HB_COLORS, HB_RADIUS, HB_SPACING } from "@/shared/theme/tokens";
 import { type AttendanceStatusTone, StatusPill } from "./AdjustmentFormControls";
 import { LocationUsageNotice } from "./LocationUsageNotice";
 import { LocationUsageSheet } from "./LocationUsageSheet";
+import { WorkTimeEditNotes, WorkTimeTable } from "./work-time/work-time-ui";
 
 function formatTime(value?: string) {
   if (!value) {
@@ -190,7 +192,7 @@ export function TodayPunchCard({
   const lastRealClockOut = [...allSegments].reverse().find((segment) => segment.clockOut && !segment.clockOut.isSystemAutoClockOut)?.clockOut;
   const paidTotal = allSessions.reduce((sum, session) => sum + (session.paidMinutes ?? session.workedMinutes ?? 0), 0);
   const breakTotal = allSessions.reduce((sum, session) => sum + (session.breakMinutes ?? 0), 0);
-  const overtimeTotal = allSessions.reduce((sum, session) => sum + (session.overtime.approvedMinutes || session.overtime.candidateMinutes), 0);
+  const overtimeTotal = allSessions.reduce((sum, session) => sum + session.overtime.approvedMinutes, 0);
   const mealDeductionTotal = allSessions.reduce((sum, session) => sum + (session.mealDeductionMinutes ?? 0), 0);
   const isOnBreak = mealPanel?.kind === "onBreak";
   const heroVariant = status === "readyToClockOut" || isOnBreak ? "working" : status === "readyToClockIn" && allowPunch ? "before" : "summary";
@@ -612,6 +614,19 @@ export function TodayPunchCard({
                   })}
                 </View>
 
+                {/* 店长改过计入工时：员工要能看到自己打的卡、按几点算、为什么改、谁改的。 */}
+                {session.workTime && hasWorkTimeChange(session.workTime) ? (
+                  <>
+                    <WorkTimeTable rows={buildWorkTimeRows(session.segments, session.workTime)} />
+                    <WorkTimeEditNotes trace={session.workTime} />
+                  </>
+                ) : null}
+                {(session.makeupMinutes ?? 0) > 0 ? (
+                  <Text variant="bodySmall" style={styles.muted}>
+                    {t("weeklyMakeup.includedInDay", { minutes: session.makeupMinutes })}
+                  </Text>
+                ) : null}
+
                 {/* 只有一个班次时，工时 / 休息 / 加班已在主卡片里实时显示，这里不再重复（后端汇总值不随时间走，会和主卡片矛盾）。 */}
                 {allSessions.length > 1 ? (
                 <View style={styles.summary}>
@@ -625,7 +640,7 @@ export function TodayPunchCard({
                   </View>
                   <View style={styles.summaryTile}>
                     <Text variant="titleMedium" style={styles.tabularText}>
-                      {formatDuration(session.overtime.approvedMinutes || session.overtime.candidateMinutes)}
+                      {formatDuration(session.overtime.approvedMinutes)}
                     </Text>
                     <Text variant="labelSmall" style={styles.muted}>{t("today.summary.overtime")}</Text>
                   </View>
@@ -650,13 +665,10 @@ export function TodayPunchCard({
                     ].filter(Boolean).join(" · ")}
                   </Text>
                 ) : null}
-                {(session.overtime.rawMinutes > 0 ||
-                  session.overtime.candidateMinutes > 0 ||
-                  session.overtime.approvedMinutes > 0) ? (
+                {/* 只写已生效的加班；超出排班但没创建加班的时间不计薪，不给员工看，免得误会。 */}
+                {session.overtime.approvedMinutes > 0 ? (
                   <Text variant="bodySmall" style={styles.muted}>
                     {t("today.timeline.overtimeSummary", {
-                      raw: session.overtime.rawMinutes,
-                      candidate: session.overtime.candidateMinutes,
                       approved: session.overtime.approvedMinutes,
                     })}
                   </Text>

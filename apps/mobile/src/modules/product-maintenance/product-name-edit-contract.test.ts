@@ -24,12 +24,12 @@ assert.match(seed, /Permissions\.StoreProducts\.EditName/, "后端权限种子�
 assert.match(api, /apiClient\.put\(\s*`\$\{BASE_PATH\}\/products\/\$\{encodeURIComponent\(productCode\)\}\/name`/);
 assert.match(api, /\/products\/\$\{encodeURIComponent\(productCode\)\}\/name-history/);
 
-// 页面入口：必须是「已登录 + 非设备模式 + 非离线 + 持有 EditName」，缺一个都会把全局改名暴露给不该有的人。
+// 页面入口：必须是「已登录 + 非设备模式 + 非离线且非只读（editingLocked）+ 持有 EditName」，缺一个都会把全局改名暴露给不该有的人。
 const gate = page.slice(page.indexOf("const canEditProductName ="), page.indexOf("const printerAutoReconnectPaused"));
 for (const part of [
   "!isDeviceMode",
   "isAuthenticated",
-  "!offlineMode",
+  "!editingLocked",
   "access.hasPermission(PERMISSIONS.StoreProducts.EditName)",
 ]) {
   assert.ok(gate.includes(part), `改名入口条件缺少：${part}`);

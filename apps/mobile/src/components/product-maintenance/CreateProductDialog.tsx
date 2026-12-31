@@ -9,6 +9,8 @@ import {
   View,
   type LayoutChangeEvent,
   type TextInputProps,
+  type ScrollViewInstance,
+  type TextInputInstance,
 } from "react-native";
 import { Button, IconButton, Modal, Switch, Text } from "react-native-paper";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -47,15 +49,15 @@ export const CreateProductDialog = memo(function CreateProductDialog(props: Prop
   const { height, width } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const [keyboardHeight, setKeyboardHeight] = useState(0);
-  const nameRef = useRef<TextInput>(null);
-  const itemRef = useRef<TextInput>(null);
-  const barcodeRef = useRef<TextInput>(null);
-  const purchaseRef = useRef<TextInput>(null);
-  const retailRef = useRef<TextInput>(null);
+  const nameRef = useRef<TextInputInstance>(null);
+  const itemRef = useRef<TextInputInstance>(null);
+  const barcodeRef = useRef<TextInputInstance>(null);
+  const purchaseRef = useRef<TextInputInstance>(null);
+  const retailRef = useRef<TextInputInstance>(null);
   const busy = props.saving || props.generating;
   const restricted = props.values.localSupplierCode.trim() === "200";
   const errorField = props.error?.field ?? null;
-  const scrollRef = useRef<ScrollView>(null);
+  const scrollRef = useRef<ScrollViewInstance>(null);
   // 各字段所在行在滚动内容里的纵坐标，出错时据此滚动定位。
   const fieldYRef = useRef<Partial<Record<CreateProductErrorField, number>>>({});
   const trackY =
@@ -97,7 +99,7 @@ export const CreateProductDialog = memo(function CreateProductDialog(props: Prop
     const target = props.error.field;
     const inputs: Record<
       Exclude<CreateProductErrorField, "supplier">,
-      RefObject<TextInput | null>
+      RefObject<TextInputInstance | null>
     > = {
       productName: nameRef,
       itemNumber: itemRef,
@@ -392,7 +394,7 @@ export const CreateProductDialog = memo(function CreateProductDialog(props: Prop
 });
 
 const Field = forwardRef<
-  TextInput,
+  TextInputInstance,
   TextInputProps & {
     label: string;
     hideLabel?: boolean;

@@ -5,6 +5,16 @@ import {
   resolveInstallmentsAccess,
   type InstallmentsAccess,
 } from "@hb/pos-domain/features/installments/installment-authorization";
+import {
+  appendInstallmentAudit,
+  installmentAuditFailureCode,
+  installmentCreateMethodLabel,
+  installmentMethodLabel,
+  isRepaymentFailureAuditedByActionStore,
+  isUnexpectedInstallmentFailure,
+  type InstallmentAuditPort,
+  type InstallmentAuditRecord,
+} from "./installment-audit";
 import { isValidInstallmentDateFilter } from "./installment-date-filter";
 import type {
   InstallmentCancelRefundMode,
@@ -22,6 +32,7 @@ import type {
 } from "./installment-models";
 
 import type { InstallmentStatus, InstallmentSummary } from "@/core/contracts";
+import { reportSwallowedError } from "@/core/logging/swallowed-error-log";
 import type { PaymentProviderAvailability } from "@/features/payments/runtime/payment-provider-registry";
 
 export const INSTALLMENT_MINIMUM_TOTAL_CENTS = 5_000;
@@ -101,6 +112,13 @@ export interface InstallmentWorkflowPort {
    * 旧测试/管理页实现可省略，调用方会按 fail-closed 处理。
    */
   hasRecoveryRequired?(): Promise<boolean>;
+  /**
+   * 当前阻断动作能否移交到恢复中心（仅续付 / 取消退款 / 作废 / 提货；新建分期首付永远不可）。
+   * 只读判定，失败一律 false；旧测试 / 非生产实现可省略。
+   */
+  canParkBlocking?(): Promise<boolean>;
+  /** 把当前阻断动作移交到恢复中心，之后销售页不再被它拉回付款页；旧实现可省略。 */
+  parkBlockingForRecoveryCenter?(): Promise<void>;
   listPaymentProviderAvailability?(): Promise<
     readonly PaymentProviderAvailability[]
   >;
@@ -306,6 +324,8 @@ export type InstallmentPresenterCapabilities = Readonly<{
 }>;
 
 export type InstallmentPresenterOptions = Readonly<{
+  /** 员工操作审计（旁路尽力写）；缺省不写，旧测试 / 非生产实现不受影响。 */
+  audit?: InstallmentAuditPort | null;
   createDrafts: InstallmentCreateDraftPort;
   initialOnline: boolean;
   permissions: readonly string[];
@@ -661,6 +681,13 @@ export class InstallmentPresenter {
       });
     } catch (error) {
       if (!this.isCurrentLoad(generation)) return;
+      // 历史列表失败只显示固定状态码；原始异常写中心日志（过期的加载不报，避免切换筛选时的噪声）。
+      reportSwallowedError({
+        area: "installment",
+        action: "load-history",
+        errorCode: workflowFailureCode(error),
+        error,
+      });
       this.applyHistoryFailure(error, false);
     }
   }
@@ -690,6 +717,13 @@ export class InstallmentPresenter {
       });
     } catch (error) {
       if (!this.isCurrentLoad(generation)) return;
+      reportSwallowedError({
+        area: "installment",
+        action: "load-more-history",
+        errorCode: workflowFailureCode(error),
+        error,
+        context: { skip },
+      });
       this.applyHistoryFailure(error, true);
     }
   }
@@ -724,6 +758,14 @@ export class InstallmentPresenter {
     } catch (error) {
       if (!this.isCurrentDetail(generation, installmentGuid)) return;
       const statusCode = workflowFailureCode(error);
+      // 详情加载失败界面只给 details-failed 等固定码；原始异常写中心日志。
+      reportSwallowedError({
+        area: "installment",
+        action: "load-details",
+        errorCode: statusCode,
+        error,
+        context: { installmentGuid },
+      });
       if (
         statusCode === "online-required" ||
         statusCode === "authorization-declined"
@@ -751,7 +793,14 @@ export class InstallmentPresenter {
     let pending: InstallmentPendingCardRepayment | null = null;
     try {
       pending = await this.workflow.getPendingCardRepayment(installmentGuid);
-    } catch {
+    } catch (error) {
+      // 读不到占用信息时按「没有」处理（主管结案入口不出现）；上报原始异常便于排查。
+      reportSwallowedError({
+        area: "installment",
+        action: "load-pending-card-repayment",
+        error,
+        context: { installmentGuid },
+      });
       pending = null;
     }
     if (!this.isCurrentDetail(generation, installmentGuid)) return;
@@ -841,14 +890,45 @@ export class InstallmentPresenter {
       decision === "charged"
         ? "supervisor-charged-complete"
         : "supervisor-not-charged-complete";
-    const running = this.runAction(async () => {
-      const details = await resolve.call(this.workflow, {
-        installmentGuid: pending.installmentGuid,
-        operationGuid: pending.operationGuid,
-        decision,
-        reason,
-        reference,
-      });
+    const supervisorAudit = (
+      outcome: "Succeeded" | "Failed",
+      safeMessage: string,
+    ): InstallmentAuditRecord => ({
+      eventType: "INSTALLMENT_REPAYMENT_COMPLETE",
+      action: "installment-card-repayment-supervisor-resolve",
+      screen: "installments",
+      outcome,
+      reasonCode:
+        decision === "charged" ? "SUPERVISOR_CHARGED" : "SUPERVISOR_NOT_CHARGED",
+      installmentGuid: pending.installmentGuid,
+      methodLabel: "Card",
+      provider: pending.provider,
+      // 判「未扣款」只是释放占用、没有收款，金额只进排障文本，不计入付款金额。
+      tenderAmountCents: decision === "charged" ? pending.amountCents : null,
+      result: decision,
+      // 原因 / 核实依据是主管手填的自由文本（可能含交易引用），服务端结案时已留痕，这里不重复写。
+      safeMessage,
+    });
+    const supervisorContext = `provider=${pending.provider}; claimantDevice=${
+      pending.claimantDeviceCode ?? "-"
+    }; claimAmountCents=${String(pending.amountCents)}`;
+    const running = this.runAction("supervisor-resolve", async () => {
+      const details = await this.withAudit(
+        () =>
+          resolve.call(this.workflow, {
+            installmentGuid: pending.installmentGuid,
+            operationGuid: pending.operationGuid,
+            decision,
+            reason,
+            reference,
+          }),
+        () => supervisorAudit("Succeeded", supervisorContext),
+        (error) =>
+          supervisorAudit(
+            "Failed",
+            `${installmentAuditFailureCode(error)}; ${supervisorContext}`,
+          ),
+      );
       // 结论已落账：占用信息与对话框随之收起；失败时对话框保持打开，方便修正后重试。
       this.patch({
         pendingCardRepayment: null,
@@ -864,8 +944,13 @@ export class InstallmentPresenter {
         if (await this.workflow.hasRecoveryRequired?.()) {
           this.patch({ recoveryRequired: true });
         }
-      } catch {
+      } catch (error) {
         // 无法核实本地事实时不改动界面状态，下一次进入分期页会重新读取。
+        reportSwallowedError({
+          area: "installment",
+          action: "supervisor-resolve-recovery-check",
+          error,
+        });
       }
     });
   }
@@ -900,7 +985,15 @@ export class InstallmentPresenter {
         this.patch({
           reprint: { kind: "succeeded", installmentGuid },
         });
-      } catch {
+      } catch (error) {
+        // 重打失败界面只显示「失败」；打印机 / 通道的原始异常写中心日志。
+        reportSwallowedError({
+          area: "installment",
+          action: "reprint",
+          errorCode: "reprint-failed",
+          error,
+          context: { installmentGuid },
+        });
         if (!this.isCurrentReprint(generation, installmentGuid)) return;
         this.patch({
           reprint: { kind: "failed", installmentGuid },
@@ -960,8 +1053,38 @@ export class InstallmentPresenter {
     // 中文注释：券码只在本次调用闭包中短暂保留；workflow 开始前先从公开状态清除，
     // 即使在线 query/lock 失败也不得恢复到可观察 state。
     this.patch({ createVoucherReference: "" });
+    const createAudit = (
+      outcome: "Succeeded" | "Failed",
+    ): Omit<InstallmentAuditRecord, "installmentGuid" | "reasonCode"> => ({
+      eventType: "SALE_COMPLETE",
+      action: "installment-create",
+      screen: "installments",
+      outcome,
+      methodLabel: installmentCreateMethodLabel(input.method),
+      tenderAmountCents: downPaymentCents,
+      itemCount: draft.lines.length,
+    });
     return this.runAction(
-      () => this.workflow.create(input),
+      "create",
+      () =>
+        this.withAudit(
+          () => this.workflow.create(input),
+          (details) => ({
+            ...createAudit("Succeeded"),
+            reasonCode: "INSTALLMENT_CREATE",
+            installmentGuid: details.installmentGuid,
+            installmentNumber: details.installmentNumber,
+          }),
+          (error) => ({
+            ...createAudit("Failed"),
+            // 对齐 WPF：业务失败记 INSTALLMENT_CREATE，未预期异常记 INSTALLMENT_CREATE_EXCEPTION。
+            reasonCode: isUnexpectedInstallmentFailure(error)
+              ? "INSTALLMENT_CREATE_EXCEPTION"
+              : "INSTALLMENT_CREATE",
+            installmentGuid: null,
+            safeMessage: installmentAuditFailureCode(error),
+          }),
+        ),
       "create-complete",
       true,
     );
@@ -974,6 +1097,7 @@ export class InstallmentPresenter {
       return Promise.resolve();
     }
     return this.runAction(
+      "recover",
       () => this.workflow.recoverBlocking(),
       "recovery-complete",
     );
@@ -1012,8 +1136,37 @@ export class InstallmentPresenter {
       voucherReservationToken: null,
     };
     this.patch({ repaymentVoucherReference: "" });
+    const repaymentAudit = (
+      outcome: "Succeeded" | "Failed",
+    ): InstallmentAuditRecord => ({
+      eventType: "INSTALLMENT_REPAYMENT_COMPLETE",
+      action: "installment-repayment",
+      screen: "installments",
+      outcome,
+      reasonCode: "REPAYMENT",
+      installmentGuid: input.installmentGuid,
+      installmentNumber: details.installmentNumber,
+      methodLabel: installmentMethodLabel(input.method),
+      tenderAmountCents: amountCents,
+    });
     return this.runAction(
-      () => this.workflow.addRepayment(input),
+      "add-repayment",
+      () =>
+        this.withAudit(
+          () => this.workflow.addRepayment(input),
+          (result) =>
+            // 返回的不是本单时说明 workflow 实际恢复了另一笔阻断动作，不能记成本次续付成功。
+            result.installmentGuid === input.installmentGuid
+              ? repaymentAudit("Succeeded")
+              : null,
+          (error) =>
+            isRepaymentFailureAuditedByActionStore(error)
+              ? null
+              : {
+                  ...repaymentAudit("Failed"),
+                  safeMessage: installmentAuditFailureCode(error),
+                },
+        ),
       "repayment-complete",
     );
   }
@@ -1034,12 +1187,28 @@ export class InstallmentPresenter {
     }
     const refundMode = this.effectiveCancelRefundMode();
     return this.runAction(
+      "cancel-with-refund",
       () =>
-        this.workflow.cancelWithRefund({
-          installmentGuid: details.installmentGuid,
-          reason: optionalTrimmed(this.state.cancelReason),
-          refundMode,
-        }),
+        this.withLifecycleAudit(
+          () =>
+            this.workflow.cancelWithRefund({
+              installmentGuid: details.installmentGuid,
+              reason: optionalTrimmed(this.state.cancelReason),
+              refundMode,
+            }),
+          details,
+          {
+            eventType: "INSTALLMENT_REPAYMENT_CANCEL",
+            action: "installment-cancel-with-refund",
+            // 对齐 WPF：原路退 CANCEL_WITH_REFUND，统一改发退款代金券 CANCEL_WITH_VOUCHER_REFUND。
+            reasonCode:
+              refundMode === "voucher"
+                ? "CANCEL_WITH_VOUCHER_REFUND"
+                : "CANCEL_WITH_REFUND",
+            mode: refundMode,
+            expectedStatus: "Cancelled",
+          },
+        ),
       "cancel-complete",
     );
   }
@@ -1060,12 +1229,25 @@ export class InstallmentPresenter {
       return Promise.resolve();
     }
     return this.runAction(
+      "void",
       () =>
-        this.workflow.void({
-          installmentGuid: details.installmentGuid,
-          reason:
-            optionalTrimmed(this.state.voidReason) ?? "作废分期单",
-        }),
+        this.withLifecycleAudit(
+          () =>
+            this.workflow.void({
+              installmentGuid: details.installmentGuid,
+              reason:
+                optionalTrimmed(this.state.voidReason) ?? "作废分期单",
+            }),
+          details,
+          {
+            // 对齐 WPF VoidCancel：作废（不退款）取消整张分期单也记 INSTALLMENT_REPAYMENT_CANCEL + VOID。
+            eventType: "INSTALLMENT_REPAYMENT_CANCEL",
+            action: "installment-void",
+            reasonCode: "VOID",
+            mode: null,
+            expectedStatus: "Cancelled",
+          },
+        ),
       "void-complete",
     );
   }
@@ -1082,12 +1264,84 @@ export class InstallmentPresenter {
       return Promise.resolve();
     }
     return this.runAction(
+      "pickup",
       () =>
-        this.workflow.confirmPickup({
-          installmentGuid: details.installmentGuid,
-          note: optionalTrimmed(this.state.pickupNote),
-        }),
+        this.withLifecycleAudit(
+          () =>
+            this.workflow.confirmPickup({
+              installmentGuid: details.installmentGuid,
+              note: optionalTrimmed(this.state.pickupNote),
+            }),
+          details,
+          {
+            eventType: "INSTALLMENT_PICKUP_CONFIRM",
+            action: "installment-pickup-confirm",
+            reasonCode: "PICKUP",
+            mode: null,
+            expectedStatus: "PickedUp",
+          },
+        ),
       "pickup-complete",
+    );
+  }
+
+  /**
+   * 给一次 workflow 写动作套上员工操作审计：服务端确认结果后写成功，失败写失败后原样抛出，
+   * 界面状态仍由 runAction 照旧处理。审计在旁路尽力写，任何审计故障都不改变业务结果。
+   */
+  private async withAudit(
+    operation: () => Promise<InstallmentDetails>,
+    succeeded: (details: InstallmentDetails) => InstallmentAuditRecord | null,
+    failed: (error: unknown) => InstallmentAuditRecord | null,
+  ): Promise<InstallmentDetails> {
+    let details: InstallmentDetails;
+    try {
+      details = await operation();
+    } catch (error) {
+      await appendInstallmentAudit(this.options.audit, failed(error));
+      throw error;
+    }
+    await appendInstallmentAudit(this.options.audit, succeeded(details));
+    return details;
+  }
+
+  /** 取消退款 / 作废 / 提货：与 WPF 一样不带付款方式与金额，只记分期单与原因码。 */
+  private withLifecycleAudit(
+    operation: () => Promise<InstallmentDetails>,
+    target: InstallmentDetails,
+    spec: Readonly<{
+      eventType: InstallmentAuditRecord["eventType"];
+      action: string;
+      reasonCode: string;
+      mode: string | null;
+      expectedStatus: InstallmentStatus;
+    }>,
+  ): Promise<InstallmentDetails> {
+    const record = (
+      outcome: "Succeeded" | "Failed",
+    ): InstallmentAuditRecord => ({
+      eventType: spec.eventType,
+      action: spec.action,
+      screen: "installments",
+      outcome,
+      reasonCode: spec.reasonCode,
+      installmentGuid: target.installmentGuid,
+      installmentNumber: target.installmentNumber,
+      mode: spec.mode,
+    });
+    return this.withAudit(
+      operation,
+      (details) =>
+        // 中文注释：本机有阻断动作时 workflow 会先恢复它并返回它的详情；
+        // 只有返回的是本单且已到目标状态，才算本次动作成功。
+        details.installmentGuid === target.installmentGuid &&
+        details.status === spec.expectedStatus
+          ? record("Succeeded")
+          : null,
+      (error) => ({
+        ...record("Failed"),
+        safeMessage: installmentAuditFailureCode(error),
+      }),
     );
   }
 
@@ -1146,7 +1400,11 @@ export class InstallmentPresenter {
     return null;
   }
 
+  /**
+   * @param action 动作名，只用于诊断上报（如 add-repayment），不参与任何判断。
+   */
   private runAction(
+    action: string,
     operation: () => Promise<InstallmentDetails>,
     successCode: InstallmentStatusCode,
     returnToHistory = false,
@@ -1175,8 +1433,22 @@ export class InstallmentPresenter {
           statusCode: successCode,
         });
       } catch (error) {
-        if (this.destroyed) return;
         const statusCode = workflowFailureCode(error);
+        // 界面只显示归类后的状态码；原始异常写中心日志。页面已销毁也照样上报：失败本身真实发生过。
+        reportSwallowedError({
+          area: "installment",
+          action,
+          errorCode: statusCode,
+          error,
+          level:
+            statusCode === "payment-recovery-required" ||
+            statusCode === "action-failed" ||
+            statusCode === "service-unavailable"
+              ? "Error"
+              : "Warning",
+          context: { installmentGuid: this.state.selectedGuid },
+        });
+        if (this.destroyed) return;
         this.patch({
           busy: false,
           recoveryRequired:

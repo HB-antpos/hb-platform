@@ -13,6 +13,10 @@ import {
   type ExternalDisplayNativeModule,
   type NativeExternalDisplayStatus,
 } from "@/core/peripherals/customer-display/native/external-display-bridge";
+import {
+  getCustomerDisplayReceiptQr,
+  setCustomerDisplayReceiptQr,
+} from "@/core/peripherals/customer-display/receipt-qr-store";
 
 test("安全清屏在第三次发布成功时不触发原生兜底", async () => {
   let publishCalls = 0;
@@ -47,6 +51,37 @@ test("安全清屏在第三次发布成功时不触发原生兜底", async () =>
   assert.equal(publishCalls, 3);
   assert.equal(forceBlankCalls, 0);
   assert.equal(disableCalls, 0);
+});
+
+test("保留广告的选项每次重试都原样交给协调器，连续失败仍走原生清屏", async () => {
+  const received: unknown[] = [];
+  let forceBlankCalls = 0;
+  const capableDisplay = Object.assign(fakeDisplay({ onDisable: () => undefined }), {
+    async forceBlank() {
+      forceBlankCalls += 1;
+    },
+  });
+  const guard = new CustomerDisplaySensitiveContentGuard(
+    {
+      async clearSensitiveContent(options) {
+        received.push(options);
+        return failedResult(received.length);
+      },
+    },
+    capableDisplay,
+  );
+
+  assert.deepEqual(
+    await guard.clearSensitiveContent({ keepAdvert: true }),
+    failedResult(3),
+  );
+  assert.deepEqual(received, [
+    { keepAdvert: true },
+    { keepAdvert: true },
+    { keepAdvert: true },
+  ]);
+  // 广告留不留是次要的：客显发不出清屏帧时照样要求原生清空。
+  assert.equal(forceBlankCalls, 1);
 });
 
 test("安全清屏发布连续失败后调用窄原生 forceBlank 能力", async () => {
@@ -237,6 +272,34 @@ test("真实 bridge 的旧原生拒绝隐藏时 guard 最终拒绝", async () =>
     /safe disable was rejected.*producer-session-expired/i,
   );
   assert.deepEqual(setEnabledArguments, [false]);
+});
+
+test("安全清屏第一步就同步清空小票二维码侧通道，发布失败或抛错也不保留上一单的链接", async () => {
+  setCustomerDisplayReceiptQr({
+    url: "https://hotbargain.vip/r/PVB5A3S1KCWH",
+    shortCode: "7F3A9C2E",
+  });
+  let seenDuringPublish: unknown = "not-called";
+  const display = Object.assign(fakeDisplay({ onDisable: () => undefined }), {
+    async forceBlank() {},
+  });
+  const guard = new CustomerDisplaySensitiveContentGuard(
+    {
+      async clearSensitiveContent() {
+        // 发布 idle 快照之前侧通道已经是空的。
+        seenDuringPublish = getCustomerDisplayReceiptQr();
+        throw new Error("coordinator is destroyed");
+      },
+    },
+    display,
+    { publishAttempts: 1, operationTimeoutMs: 50 },
+  );
+
+  const pending = guard.clearSensitiveContent();
+  assert.equal(getCustomerDisplayReceiptQr(), null, "调用返回前已同步清空");
+  await pending;
+  assert.equal(seenDuringPublish, null);
+  assert.equal(getCustomerDisplayReceiptQr(), null);
 });
 
 function failedResult(revision: number) {

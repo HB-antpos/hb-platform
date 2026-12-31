@@ -208,6 +208,18 @@ public class ControllerAuthorizationMetadataTests
             nameof(ReactStoreUsersController.UpdatePassword),
             Permissions.Users.ResetStoreStaffPassword
         );
+        yield return Policy<ReactStoreUsersController>(
+            nameof(ReactStoreUsersController.GetTemporaryAccess),
+            Permissions.Users.GrantTemporaryAccess
+        );
+        yield return Policy<ReactStoreUsersController>(
+            nameof(ReactStoreUsersController.GrantTemporaryAccess),
+            Permissions.Users.GrantTemporaryAccess
+        );
+        yield return Policy<ReactStoreUsersController>(
+            nameof(ReactStoreUsersController.RevokeTemporaryAccess),
+            Permissions.Users.GrantTemporaryAccess
+        );
 
         yield return Policy<ReactPromotionsController>(
             nameof(ReactPromotionsController.Grid),
@@ -762,6 +774,10 @@ public class ControllerAuthorizationMetadataTests
             Permissions.Advertisements.View
         );
         yield return Policy<ReactAdvertisementsController>(
+            nameof(ReactAdvertisementsController.DeviceOptions),
+            Permissions.Advertisements.View
+        );
+        yield return Policy<ReactAdvertisementsController>(
             nameof(ReactAdvertisementsController.Create),
             Permissions.Advertisements.Edit
         );
@@ -830,6 +846,46 @@ public class ControllerAuthorizationMetadataTests
         yield return Policy<SeasonalCardRemainingController>(
             nameof(SeasonalCardRemainingController.GetAdminStoreDetail),
             Permissions.SeasonalCards.Remaining.ViewAllStores
+        );
+        yield return Policy<SeasonalCardRemainingController>(
+            nameof(SeasonalCardRemainingController.GetCostPrices),
+            Permissions.SeasonalCards.Remaining.ViewAllStores
+        );
+        yield return Policy<SeasonalCardTaskController>(
+            nameof(SeasonalCardTaskController.GetOptions),
+            Permissions.SeasonalCards.Tasks.Manage
+        );
+        yield return Policy<SeasonalCardTaskController>(
+            nameof(SeasonalCardTaskController.Create),
+            Permissions.SeasonalCards.Tasks.Manage
+        );
+        yield return Policy<SeasonalCardTaskController>(
+            nameof(SeasonalCardTaskController.Update),
+            Permissions.SeasonalCards.Tasks.Manage
+        );
+        yield return Policy<SeasonalCardTaskController>(
+            nameof(SeasonalCardTaskController.Remind),
+            Permissions.SeasonalCards.Tasks.Manage
+        );
+        yield return Policy<SeasonalCardTaskController>(
+            nameof(SeasonalCardTaskController.Close),
+            Permissions.SeasonalCards.Tasks.Manage
+        );
+        yield return Policy<SeasonalCardTaskController>(
+            nameof(SeasonalCardTaskController.GetTasks),
+            Permissions.SeasonalCards.Remaining.ViewAllStores
+        );
+        yield return Policy<SeasonalCardTaskController>(
+            nameof(SeasonalCardTaskController.GetTask),
+            Permissions.SeasonalCards.Remaining.ViewAllStores
+        );
+        yield return Policy<SeasonalCardTaskController>(
+            nameof(SeasonalCardTaskController.GetMyTasks),
+            Permissions.SeasonalCards.Remaining.ViewManagedStore
+        );
+        yield return Policy<SeasonalCardTaskController>(
+            nameof(SeasonalCardTaskController.MarkSeen),
+            Permissions.SeasonalCards.Remaining.ViewManagedStore
         );
         yield return Policy<SeasonalProductInsightsController>(
             nameof(SeasonalProductInsightsController.Lookup),

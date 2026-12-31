@@ -55,10 +55,12 @@
     "workbench": "工作台",
     "scan": "扫码查询",
     "checkIn": "打卡",
+    "chat": "聊天",
     "reports": "报表",
-    "trafficStats": "客流统计",
+    "trafficStats": "分店客流",
     "me": "我的",
     "unreadHitsLabel": "{{label}}，{{count}} 条未读不受欢迎命中",
+    "unreadMessagesLabel": "{{label}}，{{count}} 条未读消息",
     "logDangerLabel": "{{label}}，员工操作日志有危险操作待核查",
     "logWarningLabel": "{{label}}，员工操作日志有异常待核查",
     "home": "商品",
@@ -66,10 +68,12 @@
     "orders": "订单",
     "salesOrders": "POS 订单",
     "cart": "购物车",
+    "supplierAssistant": "订货助手",
     "warehouse": "商品和货位管理",
     "containers": "货柜管理",
     "warehousePicking": "订单拣货",
-    "packing": "扫码打包",
+    "warehousePacking": "仓库打包",
+    "packing": "分店打包",
     "warehouseProductInsights": "仓库商品进销",
     "seasonalProductInsights": "季节商品查询",
     "containerNewProducts": "HB新品",
@@ -93,6 +97,8 @@
     "productInsights": "商品进销查询",
     "priceUpdates": "价格和标签",
     "posSettings": "收银端设置",
+    "posMessages": "收银屏消息",
+    "mail": "邮件",
     "specialProductCategories": "特殊商品分类",
     "pricingStrategies": "自动价格策略",
     "users": "人员管理",
@@ -108,6 +114,7 @@
     "faceCaptureResults": "抓拍与比对",
     "notifications": "通知",
     "deviceManagement": "设备管理",
+    "deviceAgent": "设备管家",
     "settings": "设置",
     "appInstall": "App 安装",
     "appDownloads": "版本发布中心",
@@ -192,7 +199,13 @@
     "multipleLookup": "条码匹配到多个商品，请选择查看",
     "multipleCart": "条码匹配到多个商品，请选择后加入购物车",
     "failed": "扫码处理失败",
-    "selected": "已选择匹配商品"
+    "selected": "已选择匹配商品",
+    "caseTitle": "扫到外箱，请输入件数",
+    "caseTitleExisting": "扫到外箱，购物车已有 {{count}} 件",
+    "caseInCart": "购物车已有",
+    "caseThis": "这一箱",
+    "caseAfter": "加购后",
+    "caseConfirm": "加入购物车 {{count}} 件"
   },
   "reports": {
     "title": "报表中心",
@@ -221,6 +234,35 @@
       "time": "时段",
       "week": "周",
       "month": "月"
+    },
+    "holidayAlign": {
+      "title": "按节日对比同期",
+      "compareDay": "同期 {{date}} {{weekday}}",
+      "compareRange": "同期 {{start}} 至 {{end}}",
+      "pairedDay": "去年 {{date}} {{weekday}}",
+      "notes": {
+        "lastYearHoliday": "去年{{holiday}}",
+        "collision": "去年是{{holiday}}",
+        "sameDay": "同为{{holiday}}当天",
+        "oneDayBefore": "同为{{holiday}}前 1 天",
+        "daysBefore": "同为{{holiday}}前 {{count}} 天",
+        "oneWeekBefore": "{{holiday}}前约 1 周",
+        "weeksBefore": "{{holiday}}前约 {{count}} 周",
+        "week": "按{{holiday}}倒推"
+      },
+      "holidays": {
+        "newYear": "元旦",
+        "australiaDay": "澳洲国庆",
+        "valentinesDay": "情人节",
+        "goodFriday": "耶稣受难日",
+        "easterSaturday": "复活节周六",
+        "easter": "复活节",
+        "easterMonday": "复活节周一",
+        "mothersDay": "母亲节",
+        "fathersDay": "父亲节",
+        "halloween": "万圣节",
+        "christmas": "圣诞节"
+      }
     },
     "weekdaysShort": {
       "0": "周日",
@@ -327,6 +369,8 @@
       "store": "分店",
       "allStores": "全部分店",
       "selectedStores": "已选 {{count}} 家分店",
+      "allSuppliers": "全部供应商",
+      "selectedSuppliers": "已选 {{count}} 家供应商",
       "startDate": "开始日期",
       "endDate": "结束日期",
       "productSearch": "货号或条码"
@@ -373,7 +417,6 @@
     "actions": {
       "branchDetail": "分店",
       "filterProducts": "筛商品",
-      "clearSupplier": "清除供应商",
       "searchProduct": "查询",
       "clearProductSearch": "清除查询",
       "previous": "上一页",
@@ -419,6 +462,7 @@
       "productCount": "{{count}} 款",
       "branchCount": "{{count}} 家",
       "linkOnly": "只在页面里联动筛选（不弹窗）",
+      "unlink": "取消该供应商的筛选",
       "rowDetailHint": "明细",
       "branchProductsSubtitle": "该分店的商品明细",
       "totalCount": "共 {{count}} 条 · 每页 {{pageSize}}",
@@ -462,7 +506,7 @@
       "clearBranch": "移除分店筛选",
       "clearSupplier": "移除供应商筛选",
       "branchChipA11y": "分店筛选：{{name}}，点按更换分店",
-      "supplierChipA11y": "供应商筛选：{{name}}，点按跳到供应商表",
+      "supplierChipA11y": "供应商筛选：{{name}}，点按更换供应商",
       "anchorBranches": "分店",
       "anchorSuppliers": "供应商",
       "anchorProducts": "明细",
@@ -470,7 +514,11 @@
       "anchorUpdatingA11y": "跳到{{section}}，正在更新",
       "updating": "更新中",
       "updateFailed": "联动数据没有更新成功，当前显示的是上一次结果",
+      "supplierCount": "{{count}} 家",
+      "supplierScope": "只看所选 {{shown}} / {{total}} 家",
       "supplierMissing": "{{supplier}} 在 {{branch}} 本期无销售",
+      "suppliersMissing": "所选供应商中有 {{count}} 家在 {{branch}} 本期无销售",
+      "removeMissing": "移除",
       "branchScope": "{{branch}} 的供应商",
       "emptyFiltered": "当前筛选组合下没有销售记录",
       "clearFilters": "清除筛选",
@@ -478,6 +526,14 @@
       "selectedBranchA11y": "{{branch}}，已选中，再点取消",
       "selectSupplierA11y": "{{supplier}}，点按联动分店与商品明细",
       "selectedSupplierA11y": "{{supplier}}，已选中，再点取消"
+    },
+    "supplierPicker": {
+      "title": "选择供应商",
+      "searchPlaceholder": "搜索供应商名称或代码",
+      "selectedCount": "已选 {{count}} 家供应商",
+      "noSales": "本期无销售",
+      "empty": "当前日期和分店范围内没有供应商销售",
+      "noMatch": "没有匹配的供应商"
     }
   },
   "orderRow": {
@@ -503,5 +559,68 @@
     "caption": "快捷数量（起订 {{step}} 的倍数）",
     "clear": "清零",
     "set": "设为 {{quantity}}"
+  },
+  "imagePreview": {
+    "open": "查看大图：{{name}}",
+    "close": "关闭预览",
+    "hint": "双指缩放 · 双击放大 · 下滑关闭",
+    "zoomedHint": "双击还原 · 单指拖动查看细节",
+    "loadFailed": "图片加载失败",
+    "imageLabel": "{{name}} 的大图",
+    "tooltip": "点图片可全屏查看",
+    "tooltipDismiss": "知道了"
+  },
+  "dateWheel": {
+    "title": "选择日期",
+    "start": "开始日期",
+    "end": "结束日期",
+    "confirm": "确定",
+    "columns": {
+      "year": "年",
+      "month": "月",
+      "day": "日"
+    },
+    "year": "{{year}}年",
+    "day": "{{day}}日",
+    "months": {
+      "1": "1月",
+      "2": "2月",
+      "3": "3月",
+      "4": "4月",
+      "5": "5月",
+      "6": "6月",
+      "7": "7月",
+      "8": "8月",
+      "9": "9月",
+      "10": "10月",
+      "11": "11月",
+      "12": "12月"
+    },
+    "weekdays": {
+      "0": "周日",
+      "1": "周一",
+      "2": "周二",
+      "3": "周三",
+      "4": "周四",
+      "5": "周五",
+      "6": "周六"
+    },
+    "valueWithWeekday": "{{date}}（{{weekday}}）",
+    "rangeSummary_one": "{{start}}（{{startWeekday}}）至 {{end}}（{{endWeekday}}）· 共 {{count}} 天",
+    "rangeSummary_other": "{{start}}（{{startWeekday}}）至 {{end}}（{{endWeekday}}）· 共 {{count}} 天",
+    "clear": "清除日期",
+    "done": "完成",
+    "notSet": "未填写"
+  },
+  "quantityPad": {
+    "empty": "未输入",
+    "clear": "清空",
+    "backspace": "退格",
+    "enterFirst": "先输入件数",
+    "finishFirst": "先确认这一个，再扫下一个",
+    "caseCode": "外箱箱码 {{code}}",
+    "remember": "记住这个箱码是 {{count}} 件，下次自动填",
+    "rememberPlain": "记住这个箱码的件数，下次自动填",
+    "tooMany": "合计不能超过 {{max}} 件"
   }
 }

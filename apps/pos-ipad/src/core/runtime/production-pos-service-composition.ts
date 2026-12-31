@@ -1,4 +1,5 @@
 import type {
+  AppUpdateRestartBlockDetail,
   AppUpdateRestartSafetySnapshot,
   UpdateTransitionLeaseCoordinator,
 } from "../../features/app-updates";
@@ -47,14 +48,23 @@ import {
   type ProductImageCacheFileSystemPort,
 } from "../../features/customer-display";
 import { CustomerDisplaySensitiveContentGuard } from "../../features/customer-display/customer-display-sensitive-content-guard";
+import {
+  createReceiptQrRuntime,
+  type PosReceiptQrRuntimeService,
+} from "../../features/receipt-share/receipt-qr-runtime";
 import type { PosCashMovementRuntimeService } from "../../features/cash-movement/cash-movement-runtime";
-import { DailyClosePresenter } from "../../features/daily-close/daily-close-presenter";
+import {
+  DAILY_CLOSE_PRINTER_CONNECT_FAILED_CODE,
+  DAILY_CLOSE_PRINTER_NOT_SELECTED_CODE,
+  DailyClosePresenter,
+} from "../../features/daily-close/daily-close-presenter";
 import type { DailyCloseRuntimeFactory } from "../../features/daily-close/daily-close-runtime";
 import {
   FulfilmentService,
   type FulfilmentActionResult,
   type FulfilmentAuthorizationContext,
 } from "@hb/pos-domain/features/fulfilment/index";
+import { MANUAL_DRAWER_BLOCK_CODES } from "../../features/fulfilment/manual-drawer-block";
 import {
   type ActivePricingCartPort,
   type HeldOrderActionResult,
@@ -85,8 +95,21 @@ import {
   type SupervisorBarcodeScanResult,
 } from "../../features/operation-authorization";
 import type { PaymentConnectivityPort } from "@hb/pos-payments-core/features/payments/payment-attempt-service";
+import { settleSquareDirectBeforeUpload } from "../../features/payments/square/direct";
 import { SQUARE_REFUND_SETTLEMENT_CHECK_INTERVAL_MS } from "@hb/pos-payments-core/features/payments/square-refund-settlement-tracker";
+import type { PaymentDiagnosticReporter } from "../../features/payments/diagnostics/payment-diagnostics";
+import { ZELLER_LATE_RECHECK_POLL_INTERVAL_MS } from "../../features/payments/zeller/zeller-late-recheck";
+import type { ReturnDiagnosticReporter } from "../../features/returns/diagnostics/return-diagnostics";
+import type { InstallmentParkReporter } from "../logging/installment-park-log";
+import type { TakeoverReporter } from "../logging/takeover-log";
+import { reportSwallowedError } from "../logging/swallowed-error-log";
+import {
+  observeFulfilmentHardware,
+  observeFulfilmentStore,
+} from "./fulfilment-port-diagnostics";
 import { VoucherHbposApi } from "../../features/payments/voucher";
+import { createVoucherBalanceLookup } from "../../features/payments/voucher/voucher-shortfall";
+import { InstallmentReceiptAutoPrintService } from "../../features/receipts/installment-receipt-auto-print-service";
 import { InstallmentRefundVoucherPrintService } from "../../features/receipts/installment-refund-voucher-print-service";
 import {
   CashFulfilmentPlanner,
@@ -176,7 +199,10 @@ import {
 } from "../../features/shared-held-orders/shared-held-order-publication-worker";
 import { HbposSpecialProductCategoriesApi } from "@hb/pos-api-client/features/special-products/hbpos-special-product-categories-api";
 import { HbposSpecialProductsApi } from "@hb/pos-api-client/features/special-products/hbpos-special-products-api";
-import { SPECIAL_PRODUCTS_ADD_TO_CART_PERMISSION } from "@hb/pos-domain/features/special-products/special-products-authorization";
+import {
+  SPECIAL_PRODUCTS_ADD_TO_CART_PERMISSION,
+  SPECIAL_PRODUCTS_MANAGE_PERMISSION,
+} from "@hb/pos-domain/features/special-products/special-products-authorization";
 import { SpecialProductsPresenter } from "../../features/special-products/special-products-presenter";
 import type { SpecialProductsRuntimeFactory } from "../../features/special-products/special-products-runtime";
 import type { LocalSyncHistoryPort } from "@hb/pos-sync/features/sync-history/sync-history-domain";
@@ -220,6 +246,7 @@ import type {
   PosRepositoryBundle,
   SensitivePayloadEncryptor,
 } from "../db/sqlite-repositories";
+import { foregroundActivityPacer } from "../performance/foreground-activity-pacer";
 import type {
   CashierAuthenticationService,
 } from "../security/cashier-authentication";
@@ -246,6 +273,7 @@ import {
   type TrustedCashierSession,
 } from "./current-cashier-session";
 import type { PaymentProviderRuntimeBootstrap } from "./payment-provider-runtime-bootstrap";
+import { isPosServerReachable, type PosLinkState } from "./pos-link-state";
 import {
   createProductionAttendanceAuditRuntime,
   type ProductionAttendanceAuditRuntimeDependencies,
@@ -271,6 +299,11 @@ import {
   ProductionReturnOnlineRefundRouter,
 } from "./production-return-online-refund-router";
 import {
+  createRecoveryCenterSummary,
+  type PosRecoveryCenterSummaryService,
+} from "./recovery-center-pending-count";
+import { projectPaymentRecoveryRecord } from "./payment-recovery-center-adapter";
+import {
   createProductionReturnRecoveryProbe,
   createProductionReturnRuntime,
   type PosReturnRuntimeService,
@@ -280,6 +313,8 @@ import {
   type ProductionSettingsCompositionInput,
 } from "./production-settings-composition";
 import {
+  appendRefundVouchersToReprint,
+  drainPrintQueueAfterReturnFulfilment,
   renderRefundReceiptWithVouchers,
   ReturnFulfilmentRuntime,
 } from "./return-fulfilment-runtime";
@@ -342,6 +377,11 @@ export type PosCatalogRuntimeService = Readonly<{
 export type PosReceiptSettingsService = Readonly<{
   get(): Promise<ReceiptPrinterSettings>;
   save(input: ReceiptPrinterSettings): Promise<ReceiptPrinterSettings>;
+  /**
+   * 订阅「用户保存了小票打印设置」（设置页保存、清除已保存打印机），回调拿到落盘后的设置。
+   * 顶栏用它跟随打印机的连接方式；可选，旧测试桩不必补。
+   */
+  subscribe?(listener: (settings: ReceiptPrinterSettings) => void): () => void;
 }>;
 
 export type PosAuthorizedFulfilmentActionResult =
@@ -420,6 +460,11 @@ export type PosCustomerDisplayRuntimeService =
       ): Promise<AdvertisementRefreshResult | "unavailable">;
       advanceAdvertisement(): Promise<boolean>;
       stopAdvertisements(): void;
+      /**
+       * 收银员登录页是否在前台。没有收银员登录时，只有它为 true 客显才播广告，
+       * 首页入口、订货页等其他页面保持待机画面；有收银员登录时不受它影响。
+       */
+      setCashierLoginScreenActive(active: boolean): void;
     }>
   | Readonly<{
       status: "unavailable";
@@ -539,12 +584,22 @@ export type ProductionPosRuntimeServices = Readonly<{
    * 开关 cashMovement.enabled 只控制入口是否显示，不参与记录的汇总、上传与日结。
    */
   cashMovement?: PosCashMovementRuntimeService;
+  /**
+   * 客显小票二维码（付款成功页「显示小票二维码」按钮）。可选字段：
+   * 运行时没有注入本机小票令牌服务时缺省，付款成功页不出现该按钮。
+   */
+  receiptQr?: PosReceiptQrRuntimeService;
   sales: PosSalesRuntimeService;
   heldOrders: PosHeldOrdersRuntimeService;
   sharedHeldOrders: PosSharedHeldOrdersRuntimeService;
   syncHistory: PosSyncHistoryRuntimeService;
   returns: PosReturnsRuntimeService;
   installments: PosInstallmentsRuntimeService;
+  /**
+   * 恢复中心未结数量汇总（付款 + 分期 + 退货，只读），销售页入口角标用。
+   * 可选字段：旧测试替身不提供时销售页不显示角标。
+   */
+  recoveryCenterSummary?: PosRecoveryCenterSummaryService;
   settings: PosSettingsRuntimeService;
   capabilities: PosRuntimeCapabilities;
 }>;
@@ -597,6 +652,7 @@ export type ProductionSettingsRuntimeConfiguration = Pick<
   | "apiBaseUrl"
   | "appVersion"
   | "updateChannel"
+  | "squareDirect"
   | "squareSetup"
   | "linklySetup"
   | "readDevicePresentation"
@@ -608,6 +664,7 @@ export type ProductionSettingsRuntimeConfiguration = Pick<
   | "runtimeReload"
   | "device"
   | "scanner"
+  | "scanRepeatWindow"
   | "appUpdate"
 > &
   Readonly<{
@@ -658,6 +715,17 @@ export type ProductionPosRuntimeCompositionDependencies = Readonly<{
   reportPaymentRecoveryFallback?:
     | ((fallback: PaymentCartDurableRecoveryFallback) => void)
     | undefined;
+  /** 付款流程被改报成错误码的原始异常诊断；缺省时静默。 */
+  reportPaymentDiagnostic?: PaymentDiagnosticReporter | undefined;
+  /** 退货流程里被吞成「结果未知」的原始异常诊断；缺省时静默。 */
+  reportReturnDiagnostic?: ReturnDiagnosticReporter | undefined;
+  /**
+   * 换班后另一位收银员接手前一位留下的未结退货 / 分期续付时，写一条中心日志
+   * （return.takeover / installment.takeover）；缺省时静默。
+   */
+  reportTakeover?: TakeoverReporter | undefined;
+  /** 分期移交到恢复中心 / 取回时写一条中心日志（installment.park）；缺省时静默。 */
+  reportInstallmentPark?: InstallmentParkReporter | undefined;
   clock: RuntimeClock;
   systemUptimeMilliseconds?: (() => number) | undefined;
   installmentPerformanceRecorder?: InstallmentPerformanceRecorder | undefined;
@@ -669,6 +737,13 @@ export type ProductionPosRuntimeCompositionDependencies = Readonly<{
   /** 整文件目录下载；省略时只走分页协议（服务端开关未开时也会自动回退分页）。 */
   catalogFileSync?: CatalogFileSyncPort | undefined;
   createPrinter(): FulfilmentHardwarePort;
+  /**
+   * 顾客在线小票令牌（本机密钥按订单派生，见 features/receipt-share）。
+   * 可选：缺省时没有「客显小票二维码」功能，订单上传也不带小票令牌。
+   */
+  receiptShare?:
+    | Readonly<{ tokenForOrder(orderGuid: string): Promise<string> }>
+    | undefined;
   externalDisplay?: ExternalCustomerDisplayPort | undefined;
   customerDisplayAdvertisementCacheRootUri?: string | undefined;
   advertisementCache?:
@@ -688,6 +763,11 @@ export type ProductionPosRuntimeCompositionDependencies = Readonly<{
     | undefined;
   businessTimeZone?: string | undefined;
   connectivity: PaymentConnectivityPort;
+  /**
+   * 当前联网状态（在线 / 服务器断开 / 没有网络）；缺省按在线处理。
+   * connectivity 只回答「设备有没有网络」，经我们服务器的功能（分期、退款代金券）还要看这个。
+   */
+  readLinkState?: (() => PosLinkState) | undefined;
   cashierAuthentication: Pick<CashierAuthenticationService, "login">;
   cashierSessionSecurity: CashierSessionSecurityConfiguration;
   /** 未获得远端或可信缓存策略时保持 unchecked，必须 fail-closed。 */
@@ -725,13 +805,21 @@ export function createProductionPosRuntimeServices(
     input.createId,
     input.auditMetadata,
   );
+  // 客显广告的两个放行条件：有收银员登录，或收银员登录页在前台。
+  // 不用 currentCashier.require() 判断：它在应急授权到期时有副作用，不能被广告轮播定时调用。
+  let cashierSignedIn = false;
+  let cashierLoginScreenActive = false;
   const currentCashier = new CurrentCashierSession(
     input.systemUptimeMilliseconds,
     () => {
+      cashierSignedIn = false;
       // 内存 session/lease 已由 CurrentCashierSession 先失效；Keychain 清理异步收口。
       void input.cashierSessionSecurity
         .clearAuthorization()
         .catch(() => undefined);
+      // 应急授权到期同样要让界面回登录页：否则界面仍显示收银员，每个操作都报
+      // CURRENT_CASHIER_REQUIRED，收银员连锁屏都点不动，只能重启 App。
+      input.cashierLock?.onLocked();
     },
   );
   let customerDisplayAdvertisementPlayback:
@@ -754,12 +842,18 @@ export function createProductionPosRuntimeServices(
     : null;
   const invalidateCurrentCashier = () => {
     sharedHeldOrderPublicationLoop?.pause();
-    customerDisplayAdvertisementPlayback?.stop();
+    cashierSignedIn = false;
+    // 没有收银员时，客显只在收银员登录页在前台时播广告。
+    // 登录页此刻就在前台（停在登录页时票据失效）：广告不断，只清交易内容。
+    // 其他页面（收银页点锁屏的那一刻、首页入口、订货页）：照旧停播并清成待机画面；
+    // 平板回到登录页后由 setCashierLoginScreenActive(true) 接着播。
+    const keepAdvert = cashierLoginScreenActive;
+    if (!keepAdvert) customerDisplayAdvertisementPlayback?.stop();
     currentCashier.clear();
     operationAuthorization?.clearRequestingCashier();
     try {
       void customerDisplaySensitiveContentGuard
-        ?.clearSensitiveContent()
+        ?.clearSensitiveContent({ keepAdvert })
         .catch(() => {
           // 原生 producer end 仍会在 JS 销毁时清空旧快照。
         });
@@ -831,39 +925,44 @@ export function createProductionPosRuntimeServices(
   const catalogRepository = input.database.catalogSnapshots();
   const catalogLookupOverlay = input.database.catalogLookupOverlay();
   const catalogCodeConflicts = input.database.catalogCodeConflicts();
+  // 中文注释：扫码 / 搜索的目录读取走第二条只读连接（不排在目录导入等写事务后面），
+  // 不可用或出错时自动回退主连接。覆盖层写入、清理仍用上面的主连接实例。
   const localSalesCatalog = {
     findExact: (lookupCode: string) =>
-      catalogLookupOverlay.findExact(
-        input.auditMetadata.storeCode,
-        lookupCode,
+      input.database.readCatalogForScan(
+        ({ overlay }) =>
+          overlay.findExact(input.auditMetadata.storeCode, lookupCode),
+        // 单条查询自成快照，省掉 BEGIN / COMMIT 两次原生调用。
+        { snapshot: false },
       ),
     // 中文注释：目录（含在线覆盖层）仍有该码时才并入冲突候选，与 WPF 合并口径一致。
+    // 两条查询放在同一读事务里，不会一条读旧目录、一条读新目录。
     findExactCandidates: (lookupCode: string) =>
-      findExactCatalogCandidates(
-        {
-          findExact: (code) =>
-            catalogLookupOverlay.findExact(
-              input.auditMetadata.storeCode,
-              code,
-            ),
-          findConflicts: (storeCode, lookupCodeNormalized) =>
-            catalogCodeConflicts.findCandidates(
-              storeCode,
-              lookupCodeNormalized,
-            ),
-        },
-        lookupCode,
+      input.database.readCatalogForScan(({ overlay, codeConflicts }) =>
+        findExactCatalogCandidates(
+          {
+            findExact: (code) =>
+              overlay.findExact(input.auditMetadata.storeCode, code),
+            findConflicts: (storeCode, lookupCodeNormalized) =>
+              codeConflicts.findCandidates(storeCode, lookupCodeNormalized),
+          },
+          lookupCode,
+        ),
       ),
     searchByName: (
       query: string,
       limit: number,
       offset?: number,
     ) =>
-      catalogLookupOverlay.searchByName(
-        input.auditMetadata.storeCode,
-        query,
-        limit,
-        offset,
+      input.database.readCatalogForScan(
+        ({ overlay }) =>
+          overlay.searchByName(
+            input.auditMetadata.storeCode,
+            query,
+            limit,
+            offset,
+          ),
+        { snapshot: false },
       ),
   };
   const promotionSnapshotLoader = new ActivePromotionSnapshotLoader(
@@ -940,7 +1039,14 @@ export function createProductionPosRuntimeServices(
       ? new CustomerDisplayAdvertisementPlayback({
           remote: new HbposAdvertisementApi(input.transport),
           cache: input.advertisementCache,
-          sink: customerDisplayCoordinator,
+          sink: {
+            // 广告上客显前的最后一道关口：没有收银员、登录页也不在前台时一律发「无广告」。
+            // 停播前在途的清单刷新、清屏引起的广告位切换都会走到这里，不能只靠停定时器。
+            setAdvert: (advert) =>
+              customerDisplayCoordinator.setAdvert(
+                cashierSignedIn || cashierLoginScreenActive ? advert : null,
+              ),
+          },
           now: input.clock.now,
         })
       : null;
@@ -952,18 +1058,75 @@ export function createProductionPosRuntimeServices(
       void advertisementPlayback.setSlot(slot).catch(() => undefined);
     });
   }
+  // 收银员登录页到前台、且没有收银员时开始（或接着）播广告。广告清单只认设备凭据，
+  // 不依赖收银员。未注册 / 已锁定的设备读不到设备身份，保持待机画面。
+  let advertisementAutoStartAllowed = true;
+  const resumeAdvertisementsOnLoginScreen = async (): Promise<void> => {
+    const playback = customerDisplayAdvertisementPlayback;
+    if (!playback) return;
+    try {
+      const identity = await input.cashierSessionSecurity.getDeviceIdentity();
+      // 读身份期间情况可能已变：runtime 已关闭、已离开登录页、收银员已登录（登录时自己会启动），
+      // 或设备身份与本 runtime 绑定的分店 / 设备不一致（不能把别的分店的广告放上来）。
+      if (
+        !advertisementAutoStartAllowed ||
+        !cashierLoginScreenActive ||
+        cashierSignedIn ||
+        identity === null ||
+        identity.storeCode !== input.auditMetadata.storeCode ||
+        identity.deviceCode !== input.auditMetadata.deviceCode
+      ) {
+        return;
+      }
+      playback.resume(identity.storeCode);
+    } catch {
+      // 读不到设备身份或分店号不合法：不播广告，不影响收银员登录。
+    }
+  };
   // 登录后立刻拉一次最新促销；刷新器在目录协调器之后才创建，这里先放占位，创建后再接上。
   let requestPromotionRefreshAfterLogin: () => void = () => undefined;
   const cashierSession: PosCashierSessionRuntimeService = {
     signIn: async (userBarcode) => {
-      const summary = await baseCashierSession.signIn(userBarcode);
+      let summary: PosCashierSummary;
+      try {
+        summary = await baseCashierSession.signIn(userBarcode);
+      } catch (error: unknown) {
+        // 登录失败 / 被拒也记 CASHIER_LOGIN：只写错误码与异常类型，
+        // 绝不写员工码、紧急令牌、票据或服务端原文；没有可信身份就不写 actor 字段。
+        const failure = cashierLoginFailureAudit(error);
+        if (failure) {
+          try {
+            await repositories.audit.append([{
+              eventId: createOperationAuditId(),
+              eventType: "CASHIER_LOGIN",
+              occurredAtIso: input.clock.nowIso(),
+              orderGuid: null,
+              correlationId: createOperationAuditId(),
+              payload: {
+                outcome: failure.outcome,
+                reasonCode: failure.reasonCode,
+                safeMessage: failure.safeMessage,
+                source: "ipad-pos",
+                action: "cashier-login",
+                result: failure.outcome === "Denied" ? "denied" : "failed",
+              },
+            }]);
+          } catch {
+            // 旁路审计失败（含设备未注册时的 AUDIT_SCOPE_REQUIRED）不能改变登录失败本身。
+          }
+        }
+        throw error;
+      }
       await promotionSnapshotLoader.load({
         storeCode: summary.storeCode,
         asOfIso: input.clock.nowIso(),
       });
       // 先装入本机快照（上面），再在后台拉远端最新规则；不等待它，失败不影响登录。
       requestPromotionRefreshAfterLogin();
+      cashierSignedIn = true;
       customerDisplayAdvertisementPlayback?.start(summary.storeCode);
+      // 锁屏期间客显只播广告、不带购物车；重新登录后把保留的购物车放回客显。
+      void customerDisplayCoordinator?.revealCart()?.catch(() => undefined);
       try {
         await repositories.audit.append([{
           eventId: createOperationAuditId(),
@@ -987,9 +1150,14 @@ export function createProductionPosRuntimeServices(
       }
       try {
         await reconcileSharedHeldOrdersAfterSignIn?.();
-      } catch {
+      } catch (error) {
         // 本地 OfflineOrigin 已在远端调用前恢复；claims/mine 离线或事实冲突
         // 只能保留 durable 状态等待重试，不能回滚已经成功的收银员登录。
+        reportSwallowedError({
+          area: "held-order",
+          action: "reconcile-after-sign-in",
+          error,
+        });
       }
       sharedHeldOrderPublicationLoop?.resume();
       return summary;
@@ -1035,6 +1203,7 @@ export function createProductionPosRuntimeServices(
     storeCode: input.auditMetadata.storeCode,
     readDevicePresentation: input.settings?.readDevicePresentation,
   });
+  const receiptSettingsListeners = new Set<(settings: ReceiptPrinterSettings) => void>();
   const receiptSettings: PosReceiptSettingsService = {
     get: () => baseReceiptSettings.get(),
     save: async (settings) => {
@@ -1044,7 +1213,21 @@ export function createProductionPosRuntimeServices(
       const resolved = await baseReceiptSettings.get();
       dailyCloseReceiptSettings = resolved;
       void recoverVoucherBalancePrints();
+      // 通知订阅者（顶栏打印机连接方式）；订阅者出错不能让保存失败。
+      for (const listener of receiptSettingsListeners) {
+        try {
+          listener(resolved);
+        } catch {
+          // 忽略：顶栏显示不是保存成败的一部分。
+        }
+      }
       return resolved;
+    },
+    subscribe: (listener) => {
+      receiptSettingsListeners.add(listener);
+      return () => {
+        receiptSettingsListeners.delete(listener);
+      };
     },
   };
   // 总部下发小票资料同步：纯 TS 控制器，本机存储/网络/时钟都从这里注入。
@@ -1110,6 +1293,30 @@ export function createProductionPosRuntimeServices(
   // 总部「收银端设置下发」：共享同步服务 + 本机存储 / 审计适配。总部值写穿回各开关原来的存储，消费方不改。
   const posSettingsSyncStore = input.database.posSettingsSync();
   const posSettingsPaymentMethods = input.settings?.paymentMethods;
+  // 「客显小票二维码」：开关（默认关）的本机值与上面的下发快照放在同一个设置仓储里；
+  // 内存值由这份运行时胶水持有，设置页手动改与总部下发改都经它写穿，
+  // 付款成功页的按钮、订单上传带不带小票令牌随之立刻生效。
+  const receiptQrRuntime = input.receiptShare
+    ? createReceiptQrRuntime({
+        tokens: input.receiptShare,
+        display: customerDisplayCoordinator,
+        localSwitch: {
+          load: () =>
+            posSettingsSyncStore.loadCustomerDisplayReceiptQrEnabled(),
+          save: (enabled) =>
+            posSettingsSyncStore.saveCustomerDisplayReceiptQrEnabled(enabled),
+        },
+        hasTrustedCashier: () => {
+          // 锁屏 / 未登录时取不到可信收银员：不能再把小票二维码推上客显。
+          try {
+            currentCashier.require();
+            return true;
+          } catch {
+            return false;
+          }
+        },
+      })
+    : null;
   const posSettingsService = new PosSettingsService({
     api: {
       sync: (knownHash, signal) => receiptProfileApi.syncPosSettings(knownHash, signal),
@@ -1123,6 +1330,9 @@ export function createProductionPosRuntimeServices(
         save: (enabled) => posSettingsSyncStore.saveCashMovementEnabled(enabled),
       },
       paymentMethods: posSettingsPaymentMethods,
+      ...(receiptQrRuntime
+        ? { customerDisplayReceiptQr: receiptQrRuntime.settingStore }
+        : {}),
     }),
     boundStoreCode: () => {
       // 与小票资料同口径：未注册设备没有可信门店，不发同步请求。
@@ -1183,6 +1393,8 @@ export function createProductionPosRuntimeServices(
         storage: catalogCodeConflicts,
       }),
       ...(input.catalogFileSync ? { fileSync: input.catalogFileSync } : {}),
+      // 中文注释：目录导入 / 清理每批写入前给前台收银让路（扫码、加购时等安静并切小批）。
+      batchPacer: foregroundActivityPacer,
     },
   );
   catalogue.resumeRetiredCleanup();
@@ -1227,8 +1439,10 @@ export function createProductionPosRuntimeServices(
       signal,
       observer,
     ).then((outcome) => {
-      void catalogLookupOverlay
-        .cleanupOldGenerations()
+      // 中文注释：overlay 旧代际是一次 DELETE，同样等前台安静后再执行。
+      void foregroundActivityPacer
+        .beforeBatch()
+        .then(() => catalogLookupOverlay.cleanupOldGenerations())
         .catch(() => undefined);
       return outcome;
     });
@@ -1338,11 +1552,63 @@ export function createProductionPosRuntimeServices(
         }
         return session;
       };
+      // 主管为「加购」扫码放行的那一次操作执行期间为 true：下面 addToCart 的权限复核只在这时认主管。
+      let supervisorAddToCartActive = false;
       return new SpecialProductsPresenter({
         storeCode: initialSession.storeCode,
         permissions: initialSession.permissionCodes,
         // route 会马上发布真实网络状态；默认离线可避免首帧误开放管理写操作。
         initialOnline: false,
+        // 没有权限时请主管扫码（与 WPF 一致）；没配主管授权的环境保持「没权限直接拒绝」。
+        authorization: operationAuthorization
+          ? {
+              authorizeAndRun: async (request, operation) => {
+                requireActiveSession();
+                const result = await operationAuthorization.authorizeAndRun(
+                  {
+                    actionId: input.createId(),
+                    permissionCode:
+                      request.permission === "manage"
+                        ? SPECIAL_PRODUCTS_MANAGE_PERMISSION
+                        : SPECIAL_PRODUCTS_ADD_TO_CART_PERMISSION,
+                    screen: "special-products",
+                    action: request.action,
+                  },
+                  async () => {
+                    // 等主管扫码期间锁屏 / 换人：会话已变，不再执行。
+                    requireActiveSession();
+                    const addToCart = request.permission === "add-to-cart";
+                    if (addToCart) supervisorAddToCartActive = true;
+                    try {
+                      await operation();
+                    } finally {
+                      if (addToCart) supervisorAddToCartActive = false;
+                    }
+                  },
+                );
+                if (result.authorized) return "authorized";
+                return result.reason === "CANCELLED" ||
+                  result.reason === "REVOKED"
+                  ? "cancelled"
+                  : "denied";
+              },
+            }
+          : null,
+        // 「已在购物车」标签与卡片角标：只数当前购物车里的销售行（退货行不算），同一商品多行相加。
+        cartQuantities: () => {
+          requireActiveSession();
+          const quantities = new Map<string, number>();
+          for (const line of activePricingCart.getSnapshot().lines) {
+            if (line.kind !== "sale") continue;
+            const quantity = Number(line.quantity);
+            if (!Number.isFinite(quantity) || quantity <= 0) continue;
+            quantities.set(
+              line.productCode,
+              (quantities.get(line.productCode) ?? 0) + quantity,
+            );
+          }
+          return quantities;
+        },
         repository: {
           list: async (storeCode, limit, offset) => {
             assertStore(storeCode);
@@ -1485,7 +1751,9 @@ export function createProductionPosRuntimeServices(
         addToCart: {
           add: async (item) => {
             const session = assertStore(item.storeCode);
+            // 自己有加购权限，或者这一次是主管刚扫码放行的；两者都不是就拒绝。
             if (
+              !supervisorAddToCartActive &&
               !session.permissionCodes.includes(
                 SPECIAL_PRODUCTS_ADD_TO_CART_PERMISSION,
               )
@@ -1535,6 +1803,41 @@ export function createProductionPosRuntimeServices(
     settlements: receiptSettlements,
     nowIso: input.clock.nowIso,
   });
+  // 退货单补打（「重新打印上一单」/ 精确订单补打）：先出带「重打」标记的退款小票，
+  // 退货单含退款券时再追加每张券面（与 WPF 对齐、与首次出票同口径）。
+  // 有冻结计划却渲染不出券面时整体抛错（失败关闭），绝不只补出小票而让顾客拿不到代金券；
+  // 反查不到计划（如取消分期签发的券，不走退货履约）保持原行为，只补小票。
+  const reprintRefundVoucherMaterial =
+    input.database.refundVoucherPrintMaterial(input.encryptor);
+  const reprintRefundVoucherRenderer =
+    new ProtectedRefundVoucherReceiptRenderer(
+      repositories.orders,
+      reprintRefundVoucherMaterial,
+      returnReceiptSettings(baseReceiptSettings),
+      input.clock.now,
+      input.businessTimeZone,
+    );
+  const withRefundVouchers = <
+    P extends Readonly<{
+      orderGuid: string;
+      printerId: string;
+      receiptBytes: Uint8Array;
+    }>,
+  >(prepared: P | null) =>
+    appendRefundVouchersToReprint(prepared, {
+      hasRefundVoucherTender: async (orderGuid) =>
+        hasRefundVoucherTender(await repositories.orders.getByGuid(orderGuid)),
+      resolveActionId: (orderGuid) =>
+        reprintRefundVoucherMaterial.resolveActionIdByReturnOrder(orderGuid),
+      renderRefundVouchers: (actionId, orderGuid) =>
+        reprintRefundVoucherRenderer.render(actionId, orderGuid),
+    });
+  const receiptReprintWithVouchers = {
+    prepareLast: async () =>
+      withRefundVouchers(await receiptReprint.prepareLast()),
+    prepareCurrent: async (orderGuid: string) =>
+      withRefundVouchers(await receiptReprint.prepareCurrent(orderGuid)),
+  };
   const remoteHistoryReceiptReprint =
     new RemoteHistoryReceiptReprintPreparationService({
       history: {
@@ -1581,16 +1884,28 @@ export function createProductionPosRuntimeServices(
         refundVouchers: installmentRefundVoucherPrinter,
       })
     : null;
+  // 分期动作（新建首付、还款、取消、作废）成功后自动出分期小票（与 WPF 对齐）。渲染复用补打的
+  // 准备服务，它用的冻结设置不看「打印」开关，只要求配了打印机。
+  const installmentReceiptAutoPrinter = installmentHistoryReceiptReprint
+    ? new InstallmentReceiptAutoPrintService({
+        receipts: installmentHistoryReceiptReprint,
+        printQueue: fulfilmentStore,
+        requestPrintDrain: (): Promise<unknown> => fulfilment.drainAutomaticQueue(),
+      })
+    : null;
   const localHistoryReceiptPreview = new LocalHistoryReceiptPreviewService({
     orders: receiptOrderSource,
     settings: receiptPreviewSettings(baseReceiptSettings),
     settlements: receiptSettlements,
   });
   const printer = input.createPrinter();
+  // 中文注释：pos-domain 的 FulfilmentService 会吞掉端口异常（落 Failed / Ambiguous / 恢复态），
+  // 这里只给它看的端口包一层诊断观察：抛错先写中心日志再原样抛回，返回值透传。
+  const observedFulfilmentHardware = observeFulfilmentHardware(printer);
   const fulfilment = new FulfilmentService({
-    store: fulfilmentStore,
-    printer,
-    drawer: printer,
+    store: observeFulfilmentStore(fulfilmentStore),
+    printer: observedFulfilmentHardware,
+    drawer: observedFulfilmentHardware,
     nowIso: input.clock.nowIso,
     createAuditId: input.createId,
     createCorrelationId: input.createId,
@@ -1598,7 +1913,7 @@ export function createProductionPosRuntimeServices(
       storeCode: input.auditMetadata.storeCode,
       deviceCode: input.auditMetadata.deviceCode,
     },
-    prepareLastReceiptReprint: () => receiptReprint.prepareLast(),
+    prepareLastReceiptReprint: () => receiptReprintWithVouchers.prepareLast(),
     prepareReceiptReprint: (orderGuid, source) => {
       if (source === "remote-history") {
         return remoteHistoryReceiptReprint.prepare(orderGuid);
@@ -1609,14 +1924,14 @@ export function createProductionPosRuntimeServices(
           : Promise.resolve(null);
       }
       if (source === "payment-success") {
-        return receiptReprint.prepareCurrent(orderGuid).then((prepared) => {
+        return receiptReprintWithVouchers.prepareCurrent(orderGuid).then((prepared) => {
           // 中文注释：普通销售优先使用本地已结账事实；仅在精确 GUID 不存在时回退可信分期详情。
           return prepared ?? (installmentHistoryReceiptReprint
             ? installmentHistoryReceiptReprint.prepare(orderGuid)
             : null);
         });
       }
-      return receiptReprint.prepareCurrent(orderGuid);
+      return receiptReprintWithVouchers.prepareCurrent(orderGuid);
     },
     prepareManualDrawerOpen: async () => {
       // 手动动作只能使用本次从持久设置读取并冻结的外设；配置损坏或禁用时不猜测。
@@ -1737,17 +2052,34 @@ export function createProductionPosRuntimeServices(
     // 现金存入 / 取出上传：与开关 cashMovement.enabled 无关，注入即传（关闭开关后已有记录照常上传）。
     // scope 每轮现取可信终端范围，其它范围的行保持 pending 不动。
     cashMovementUpload,
-    orderSync: new HbposOrderSyncAdapter(
-      input.transport,
-      repositories.orders,
-      {
-        resolver: input.database.orderSyncMaterial(
-          input.encryptor,
-          input.createId,
-        ),
-        linklyEnvironment: input.payments?.linklyEnvironment ?? null,
-      },
-      voucherBalancePostSync,
+    orderSync: settleSquareDirectBeforeUpload(
+      new HbposOrderSyncAdapter(
+        input.transport,
+        repositories.orders,
+        {
+          resolver: input.database.orderSyncMaterial(
+            input.encryptor,
+            input.createId,
+          ),
+          linklyEnvironment: input.payments?.linklyEnvironment ?? null,
+        },
+        voucherBalancePostSync,
+        // 顾客在线小票令牌：只有「客显小票二维码」开关打开时才随订单上传（关闭时不带该字段）。
+        receiptQrRuntime?.orderSyncTokens ?? null,
+        {
+          // 现金实收 / 找零：读本机收款时落库的审计，随订单上传给服务端另存，
+          // 供别的收银机重打小票和顾客在线小票打印找零。刷卡或用券收尾的混合单
+          // 若完成审计尚不可用，用已追加的现金记录兜底；两者都证明不了就不带。
+          settlementForOrder: async (orderGuid: string) => {
+            const settlements = input.database.receiptCompletionSettlements();
+            return (
+              (await settlements.getByOrderGuid(orderGuid)) ??
+              (await settlements.getAppendedMixedCashSettlement(orderGuid))
+            );
+          },
+        },
+      ),
+      input.payments?.bootstrap.squareDirectUploads,
     ),
     auditUploader: new HbposAuditBatchAdapter(
       input.transport,
@@ -1826,8 +2158,10 @@ export function createProductionPosRuntimeServices(
             signal,
             onProgress,
           );
-          void catalogLookupOverlay
-            .cleanupOldGenerations()
+          // 中文注释：overlay 旧代际是一次 DELETE，同样等前台安静后再执行。
+          void foregroundActivityPacer
+            .beforeBatch()
+            .then(() => catalogLookupOverlay.cleanupOldGenerations())
             .catch(() => undefined);
           return outcome;
         },
@@ -1861,11 +2195,36 @@ export function createProductionPosRuntimeServices(
     action: "open-cash-drawer",
     createActionId: input.createId,
     createAuthorization: createTerminalActionAuthorization,
-    execute: (authorization, assertActive) =>
-      fulfilment.openDrawerManually(authorization, assertActive),
+    execute: async (authorization, assertActive) => {
+      const result = await fulfilment.openDrawerManually(
+        authorization,
+        assertActive,
+      );
+      if (result.state !== "not-found") return result;
+      // not-found 表示没有发出任何指令，只可能是本机设置挡住了；补上原因码让收银页指明去哪里改。
+      const current = await settingsRepository.getReceiptPrinterSettings();
+      let errorCode: string | null = null;
+      if (!isValidPeripheralId(current.peripheralId)) {
+        errorCode = MANUAL_DRAWER_BLOCK_CODES.printerMissing;
+      } else if (!current.drawerEnabled) {
+        errorCode = MANUAL_DRAWER_BLOCK_CODES.disabled;
+      }
+      return { state: result.state, errorCode };
+    },
   });
 
+  // 只读查券余额：付款页在发起收款前用它提示「余额不足、请混合支付」。门店号取本机可信注册信息。
+  const lookupVoucherBalance = createVoucherBalanceLookup(
+    new VoucherHbposApi(input.transport),
+    input.auditMetadata.storeCode,
+  );
+  // 后台复核查到迟到的批准时，通知停在销售页的恢复中心角标重新读取。
+  const zellerLateApprovalListeners = new Set<() => void>();
   const paymentRuntime = createProductionPaymentRuntime({
+    onZellerLateApproval: () => {
+      for (const listener of [...zellerLateApprovalListeners]) listener();
+    },
+    lookupVoucherBalance,
     database: input.database,
     repositories,
     encryptor: input.encryptor,
@@ -1879,11 +2238,8 @@ export function createProductionPosRuntimeServices(
     receiptSettings: {
       getReceiptPrinterSettings: () => baseReceiptSettings.get(),
     },
-    // returnRecoveryProbe 在本组合根稍后初始化；此闭包只会在付款运行时实际执行
-    // 金融操作前调用，届时 probe 已就绪，避免活动退货期间启动新的扣款/退款。
-    hasReturnRecoveryRequired: () =>
-      returnRecoveryProbe.hasRecoveryRequired(),
     reportPaymentRecoveryFallback: input.reportPaymentRecoveryFallback,
+    reportPaymentDiagnostic: input.reportPaymentDiagnostic,
     drainFulfilment: postCommitWork,
     // Blocked 礼券撤券的人工作废必须走现有主管扫码授权，且强制第二人复核；
     // 主管身份只取自授权回调，绝不使用当前登录员工或 UI 勾选。
@@ -1948,6 +2304,13 @@ export function createProductionPosRuntimeServices(
     : null;
   // Node 测试环境下不让这个后台定时器拖住进程退出；RN 的定时器没有 unref。
   (refundSettlementTimer as { unref?: () => void } | null)?.unref?.();
+  // Zeller 按没付款收尾约 60 秒后再只读查一次（对齐 WPF）；没查成的记在登记表上，之后自然重试。
+  const zellerLateRecheckTimer = paymentRuntime.zellerLateRechecks
+    ? setInterval(() => {
+        void paymentRuntime.zellerLateRechecks?.checkDue().catch(() => undefined);
+      }, ZELLER_LATE_RECHECK_POLL_INTERVAL_MS)
+    : null;
+  (zellerLateRecheckTimer as { unref?: () => void } | null)?.unref?.();
   const installmentConfiguration = input.installments;
   const installmentActionStore = installmentConfiguration
     ? input.database.installmentActions(input.encryptor)
@@ -2026,7 +2389,13 @@ export function createProductionPosRuntimeServices(
           currentCashier,
           terminal: input.auditMetadata,
           activeCart: activePricingCart,
-          connectivity: input.connectivity,
+          // 分期全程经我们的服务器：设备有网络但服务器断开时也按离线处理，
+          // 收银员直接看到「需要联网」，而不是请求发出去再失败。
+          connectivity: {
+            isOnline: async () =>
+              (await input.connectivity.isOnline()) &&
+              isPosServerReachable(input.readLinkState?.() ?? "online"),
+          },
           api: new HbposInstallmentsApi(
             input.transport,
             input.auditMetadata.storeCode,
@@ -2036,6 +2405,10 @@ export function createProductionPosRuntimeServices(
           snapshotRepository: installmentSnapshotRepository,
           actionStore,
           payments: installmentPayments,
+          squareDirect: {
+            isEnabled: () => bootstrap.isSquareDirectEnabled?.() ?? false,
+            prepare: () => bootstrap.prepareSquareDirect?.(),
+          },
           ...(prepareInstallmentAcknowledgementRecovery
             ? {
                 prepareProviderAcknowledgementRecovery:
@@ -2043,6 +2416,7 @@ export function createProductionPosRuntimeServices(
               }
             : {}),
           refundVoucherPrinter: installmentRefundVoucherPrinter,
+          installmentReceiptPrinter: installmentReceiptAutoPrinter,
           receiptReprint: {
             canReprint: isInstallmentReceiptReprintEligible,
             execute: (installmentGuid, authorization, assertActive) =>
@@ -2054,6 +2428,9 @@ export function createProductionPosRuntimeServices(
               ),
           },
           voucherIntents: persistence.voucherIntents,
+          lookupVoucherBalance,
+          // 分期新建 / 续付 / 取消 / 作废 / 提货的员工操作审计（旁路尽力写）。
+          audit: repositories.audit,
           sha256Hex: input.sha256Hex,
           createId: input.createId,
           businessTimeZone: resolveRuntimeBusinessTimeZone(
@@ -2066,6 +2443,12 @@ export function createProductionPosRuntimeServices(
             : {}),
           ...(input.installmentPerformanceRecorder
             ? { performanceRecorder: input.installmentPerformanceRecorder }
+            : {}),
+          ...(input.reportTakeover
+            ? { reportTakeover: input.reportTakeover }
+            : {}),
+          ...(input.reportInstallmentPark
+            ? { reportPark: input.reportInstallmentPark }
             : {}),
         });
       })()
@@ -2097,11 +2480,40 @@ export function createProductionPosRuntimeServices(
         acknowledgements: paymentRuntime.acknowledgements,
         supervisorAcknowledgements: paymentRuntime.supervisorAcknowledgements,
         requestOrderSyncDrain: () => coordinator.requestDrain(),
+        requestPrintDrain: () => fulfilment.drainAutomaticQueue(),
+        refundVoucherMaterial: reprintRefundVoucherMaterial,
       })
     : {
         status: "unavailable",
         reason: "SUPERVISOR_AUTHENTICATION_MISSING",
       };
+  // 恢复中心未结数量汇总：各路来源都是只读入口，读取失败由角标侧吞掉（不显示），不影响销售。
+  // 分期工厂在 unavailable 时没有 createPresenter 等方法，按「不支持」处理。
+  const installmentsForSummary =
+    "createPresenter" in installments ? installments : null;
+  const recoveryCenterSummary = createRecoveryCenterSummary({
+    payments: payments.recoveryCenter
+      ? async () =>
+          (await payments.recoveryCenter!.list()).map(projectPaymentRecoveryRecord)
+      : undefined,
+    installmentsParked: installmentsForSummary?.parkedRecovery
+      ? () => installmentsForSummary.parkedRecovery!.list()
+      : undefined,
+    installmentsBlocking: installmentsForSummary
+      ? () => installmentsForSummary.hasRecoveryRequired()
+      : undefined,
+    // 用独立的只读探针而不是 returns 服务：退货运行时不可用（缺主管授权）时，本机遗留的未结退货仍要计数。
+    returns: () => returnRecoveryProbe.listUnfinishedForRecoveryCenter(),
+    lateApprovals: payments.recoveryCenter
+      ? () => payments.recoveryCenter!.listLateApprovals()
+      : undefined,
+    subscribe: (listener) => {
+      zellerLateApprovalListeners.add(listener);
+      return () => {
+        zellerLateApprovalListeners.delete(listener);
+      };
+    },
+  });
   const settings: PosSettingsRuntimeService = input.settings
     ? createProductionSettingsComposition({
         ...input.settings,
@@ -2124,9 +2536,55 @@ export function createProductionPosRuntimeServices(
           subscribe: (listener) => posSettingsService.subscribe(listener),
           load: () => posSettingsService.load(),
           syncNow: () => posSettingsService.syncNow(),
+          ...(receiptQrRuntime
+            ? {
+                // 设置页「客显小票二维码」开关：即点即存，同样先过总部策略（在线锁定时拒绝、离线修改记审计）。
+                setCustomerDisplayReceiptQr: (enabled: boolean) =>
+                  posSettingsService.trySet([
+                    {
+                      key: POS_SETTING_KEYS.customerDisplayReceiptQr,
+                      value: enabled,
+                    },
+                  ]),
+              }
+            : {}),
         },
         currentCashier,
         terminal: input.auditMetadata,
+        // 设置页系统操作的员工审计：普通写入用本运行时冻结的终端 scope；
+        // 换绑提交后改用新终端身份另建审计仓储写入，绝不留下旧 scope 的待传事件。
+        systemAudit: {
+          nowIso: input.clock.nowIso,
+          append: async (events, options) => {
+            await repositories.audit.append(events);
+            if (!options.requestUpload) return;
+            try {
+              void coordinator.requestDrain().catch(() => undefined);
+            } catch {
+              // 唤醒上传只是尽力而为；待传事件仍会在下一次 drain 时上传。
+            }
+          },
+          appendAfterDeviceRebind: async (build) => {
+            const identity =
+              await input.cashierSessionSecurity.getDeviceIdentity();
+            const next = identity
+              ? {
+                  storeCode: identity.storeCode.trim(),
+                  deviceCode: identity.deviceCode.trim(),
+                }
+              : null;
+            if (!next?.storeCode || !next.deviceCode) {
+              throw new Error("SETTINGS_AUDIT_REBOUND_SCOPE_UNAVAILABLE");
+            }
+            const previous = {
+              storeCode: input.auditMetadata.storeCode,
+              deviceCode: input.auditMetadata.deviceCode,
+            };
+            await input.database
+              .repositories(input.encryptor, input.createId, next)
+              .audit.append(build({ previous, next }));
+          },
+        },
         activeCart: activePricingCart,
         createId: input.createId,
         catalog: {
@@ -2189,9 +2647,16 @@ export function createProductionPosRuntimeServices(
             ] = await Promise.all([
               paymentRuntime.recoveryProbe.hasRecoveryRequired(),
               returnRecoveryProbe.hasRecoveryRequired(),
+              // 被移交到恢复中心的分期动作不再挡销售，但仍是未结资金事实：切换支付配置必须照常阻断。
               installmentRecoveryActionStore
                 .loadBlocking(input.auditMetadata)
-                .then((action) => action !== null),
+                .then(
+                  async (action) =>
+                    action !== null ||
+                    (await installmentRecoveryActionStore.hasParked(
+                      input.auditMetadata,
+                    )),
+                ),
             ]);
             return Object.freeze({
               ...durable,
@@ -2213,6 +2678,14 @@ export function createProductionPosRuntimeServices(
               ),
             });
           },
+        },
+        // 换店检查前先立即跑一轮同步（单飞：已在跑就并入当前这轮），不等后台定时。
+        pendingUploads: {
+          drain: () =>
+            Promise.all([
+              coordinator.requestDrain(),
+              input.settings?.squareDirect?.settlePending(),
+            ]),
         },
         cashDrawerTest: {
           execute: () => openCashDrawer.execute(),
@@ -2326,6 +2799,7 @@ export function createProductionPosRuntimeServices(
     async () => {
       dailyCloseReceiptSettings = await baseReceiptSettings.get();
       await initializeCashMovementEnabled();
+      await receiptQrRuntime?.initialize();
       await customerDisplayCoordinator?.initialize();
       await recoverVoucherBalancePrints();
     },
@@ -2360,6 +2834,8 @@ export function createProductionPosRuntimeServices(
       identity: session,
       createId: input.createId,
       nowIso: input.clock.nowIso,
+      // 取单 / 删除 / 强制释放的员工审计（旁路尽力写，scope 为本运行时终端身份）。
+      audit: repositories.audit,
     });
   };
   const sharedHeldOrdersApi = new SharedHeldOrderNetworkApi(input.transport);
@@ -2401,6 +2877,8 @@ export function createProductionPosRuntimeServices(
       localPublications,
       activeCart: createHeldActiveCartPort(activePricingCart),
       identity: session,
+      isRecallParked: (binding) =>
+        repositories.heldOrderRecords.isRecallParkedForRecovery(binding),
       createId: input.createId,
       nowIso: input.clock.nowIso,
     });
@@ -2582,6 +3060,16 @@ export function createProductionPosRuntimeServices(
       // 进程内 cashier/cart 的 fail-closed 边界不能依赖外部回调成功。
     }
     invalidateCurrentCashier();
+    // 设备换了分店 / 设备号：旧分店的广告不能留在客显上，停播并连广告一起清。
+    advertisementAutoStartAllowed = false;
+    customerDisplayAdvertisementPlayback?.stop();
+    try {
+      void customerDisplaySensitiveContentGuard
+        ?.clearSensitiveContent()
+        .catch(() => undefined);
+    } catch {
+      // 客显尚未初始化时没有内容可清。
+    }
     activePricingCart.invalidateForDeviceScope();
   });
 
@@ -2596,9 +3084,14 @@ export function createProductionPosRuntimeServices(
         receiptProfileSync.dispose();
         posSettingsService.dispose();
         cashMovementEnabledListeners.clear();
+        receiptQrRuntime?.dispose();
         if (refundSettlementTimer !== null) clearInterval(refundSettlementTimer);
+        if (zellerLateRecheckTimer !== null) clearInterval(zellerLateRecheckTimer);
         // 停止商品缩略图的排队与完成回调，退出后不再触发客显刷新。
         customerDisplayProductImageResolver?.dispose();
+        // 广告在登录页就可能已启动（没有收银员），关闭 runtime 时必须停掉定时器，也不再允许晚到的启动。
+        advertisementAutoStartAllowed = false;
+        customerDisplayAdvertisementPlayback?.stop();
         shutdown ??= Promise.all([
           catalogRefreshCoordinator.shutdown(),
           sharedHeldOrderPublicationLoop!.shutdown(),
@@ -2616,11 +3109,20 @@ export function createProductionPosRuntimeServices(
             true;
         let hasUnresolvedPayment = true;
         let hasRecoveryRequired = true;
+        // 具体是哪本账在拦：只用于更新提示与中心日志，不影响上面两个布尔值的失败关闭语义。
+        const blockingDetails: AppUpdateRestartBlockDetail[] = [];
         try {
-          hasUnresolvedPayment =
-            await paymentRuntime.recoveryProbe.hasRecoveryRequired();
+          const probe = paymentRuntime.recoveryProbe;
+          if (typeof probe.describeBlocking === "function") {
+            const kinds = await probe.describeBlocking();
+            blockingDetails.push(...kinds);
+            hasUnresolvedPayment = kinds.length > 0;
+          } else {
+            hasUnresolvedPayment = await probe.hasRecoveryRequired();
+          }
         } catch {
           // 支付耐久状态无法证明稳定时保持阻断，不影响独立核验退货状态。
+          blockingDetails.push("payment-check-failed");
         }
         try {
           // 分期 legacy 发现只冻结可验证环境；不提交金融操作，随后统一检查三类耐久恢复。
@@ -2648,24 +3150,45 @@ export function createProductionPosRuntimeServices(
               "Multiple installment actions require recovery.",
             );
           }
+          if (payment !== null) blockingDetails.push("installment-payment");
+          if (lifecycle !== null) blockingDetails.push("installment-lifecycle");
+          if (acknowledgement !== null) blockingDetails.push("installment-ack");
           hasUnresolvedPayment =
             hasUnresolvedPayment ||
             payment !== null ||
             lifecycle !== null ||
             acknowledgement !== null;
+          // 被移交到恢复中心的分期动作（parked）不再挡销售，但仍是未结资金事实：
+          // App 更新重启必须照常阻断，不能被「移交」绕过。hasParked 只数行、不解密，保守阻断；
+          // 放在上面三类明细记录之后，读取它失败时不会丢掉已经确定的阻断来源。
+          if (
+            await installmentRecoveryActionStore.hasParked(
+              input.auditMetadata,
+            )
+          ) {
+            blockingDetails.push("installment-parked");
+            hasUnresolvedPayment = true;
+          }
         } catch {
           // 分期 action、lifecycle 或 ACK 读取失败时仍按需要恢复处理。
           hasUnresolvedPayment = true;
+          blockingDetails.push("installment-check-failed");
         }
         try {
           hasRecoveryRequired =
             await terminalReturnRecoveryLedger.hasRecoverableForTerminal(
               input.auditMetadata,
             );
+          if (hasRecoveryRequired) blockingDetails.push("return-recovery");
         } catch {
           // 退货终端恢复读取失败同样不能当成安全。
+          blockingDetails.push("return-check-failed");
         }
         return Object.freeze({
+          // 只有确实被拦时才带细项，空闲快照保持原有形状。
+          ...(blockingDetails.length > 0
+            ? { blockingDetails: Object.freeze([...blockingDetails]) }
+            : {}),
           hasActiveCart:
             cartBefore ||
             activePricingCart.getSnapshot().lines.length > 0,
@@ -2774,12 +3297,32 @@ export function createProductionPosRuntimeServices(
             stopAdvertisements: () => {
               customerDisplayAdvertisementPlayback?.stop();
             },
+            setCashierLoginScreenActive: (active) => {
+              if (cashierLoginScreenActive === active) return;
+              cashierLoginScreenActive = active;
+              // 有收银员登录时广告照常播，和停在哪个页面无关。
+              if (cashierSignedIn) return;
+              if (active) {
+                void resumeAdvertisementsOnLoginScreen();
+                return;
+              }
+              // 没有收银员又离开了登录页（回首页入口、去网络检测等）：停播并撤下广告，客显回到待机画面。
+              customerDisplayAdvertisementPlayback?.stop();
+              try {
+                void customerDisplayCoordinator
+                  .setAdvert(null)
+                  .catch(() => undefined);
+              } catch {
+                // 协调器已销毁（旧 runtime）时没有画面可撤。
+              }
+            },
           }
         : {
             status: "unavailable",
             reason: "EXTERNAL_DISPLAY_ADAPTER_MISSING",
           },
     cashMovement,
+    ...(receiptQrRuntime ? { receiptQr: receiptQrRuntime.service } : {}),
     dailyClose: {
       createPresenter: () => {
         assertRuntimeInitialized(initialize);
@@ -2828,6 +3371,18 @@ export function createProductionPosRuntimeServices(
           brandName: receipt.brandName,
           storeName: receipt.storeName || session.storeCode,
           returnPolicy: receipt.returnPolicy,
+          // 日结保存并打印成功后自动锁定：复用手动锁屏链路，审计原因区分为 DAILY_CLOSE_AUTO_LOCK。
+          ...(cashierLock
+            ? {
+                autoLock: {
+                  lock: () =>
+                    cashierLock.lock(
+                      trustedSalesSession(cashierLease, input.auditMetadata),
+                      "DAILY_CLOSE_AUTO_LOCK",
+                    ),
+                },
+              }
+            : {}),
           repository: {
             async summarize(scope) {
               assertActiveScope(scope.storeCode, scope.deviceCode);
@@ -2903,11 +3458,15 @@ export function createProductionPosRuntimeServices(
               );
               const currentSettings =
                 dailyCloseReceiptSettings ?? receipt;
-              if (
-                !currentSettings.printEnabled ||
-                !currentSettings.peripheralId
-              ) {
-                throw new Error("DAILY_CLOSE_PRINTER_UNAVAILABLE");
+              // 故意不看「自动打印」（printEnabled）：那个开关管的是付款、现金存取后要不要自动出票，
+              // 日结是店员自己点「保存并打印」或「补打」，点了就要出纸。
+              // 2026-12-13 Kotara：开关被关掉后，保存和补打都直接报失败，店员看不出原因。
+              const printerId = currentSettings.peripheralId;
+              if (!printerId) {
+                throw Object.assign(
+                  new Error(DAILY_CLOSE_PRINTER_NOT_SELECTED_CODE),
+                  { code: DAILY_CLOSE_PRINTER_NOT_SELECTED_CODE },
+                );
               }
               // 有存入 / 取出时回单要打印按原因的明细：存档只存合计，明细按存档自己的营业日窗口重新汇总；
               // 读取失败只丢明细（回单只打合计），不影响日结回单本身。
@@ -2941,8 +3500,15 @@ export function createProductionPosRuntimeServices(
                 storeName:
                   currentSettings.storeName || session.storeCode,
                 returnPolicy: currentSettings.returnPolicy,
+                // 平板日结单与现金单的 Archive 行改印 8 位短码并新增 Code128 条码（closeId 非 GUID 的历史记录自动保持原样）。
+                // 手持端的同一段组合代码没有传这个开关，出纸内容不变。
+                archiveBarcode: true,
               };
-              await printer.connect(currentSettings.peripheralId);
+              try {
+                await printer.connect(printerId);
+              } catch (error) {
+                throw dailyClosePrinterConnectError(error);
+              }
               const result = await printer.print(
                 `daily-close:${job.archive.closeId}:${input.createId()}`,
                 dailyCloseReceiptToEscPosBytes(
@@ -3121,6 +3687,7 @@ export function createProductionPosRuntimeServices(
     syncHistory,
     returns,
     installments,
+    recoveryCenterSummary,
     settings,
     capabilities,
   };
@@ -3318,7 +3885,13 @@ function createAuthorizedFulfilmentAction<
                   errorCode: result.reason,
                 }),
           );
-      } catch {
+      } catch (error) {
+        reportSwallowedError({
+          area: "fulfilment",
+          action: input.action,
+          errorCode: "NO_ACTIVE_CASHIER",
+          error,
+        });
         started = Promise.resolve(
           Object.freeze({
             state: "denied" as const,
@@ -3539,6 +4112,12 @@ function createAvailableReturnRuntime(input: Readonly<{
     typeof createProductionPaymentRuntime
   >["supervisorAcknowledgements"];
   requestOrderSyncDrain: () => Promise<unknown>;
+  /** 消费打印 / 钱箱队列；物化只写 Queued 任务，不会自己出纸。 */
+  requestPrintDrain: () => Promise<unknown>;
+  /** 与「重新打印上一单」共用同一份二次加密券面材料端口（每次组合只创建一份）。 */
+  refundVoucherMaterial: ReturnType<
+    PosDatabase["refundVoucherPrintMaterial"]
+  >;
 }>): PosReturnsRuntimeService {
   const receiptRenderer = new OrderRepositoryReturnReceiptRenderer(
     input.repositories.orders,
@@ -3547,9 +4126,7 @@ function createAvailableReturnRuntime(input: Readonly<{
   const refundVoucherReceiptRenderer =
     new ProtectedRefundVoucherReceiptRenderer(
       input.repositories.orders,
-      input.input.database.refundVoucherPrintMaterial(
-        input.input.encryptor,
-      ),
+      input.refundVoucherMaterial,
       returnReceiptSettings(input.receiptSettings),
       input.input.clock.now,
       // 券面「Valid until」按业务时区取日历日，不用设备时区；缺省由渲染器沿用布里斯班。
@@ -3610,16 +4187,32 @@ function createAvailableReturnRuntime(input: Readonly<{
     ...(input.supervisorAcknowledgements
       ? { supervisorAcknowledgements: input.supervisorAcknowledgements }
       : {}),
+    // 退货端口抛错 / 返回「未知」时的原始异常诊断（执行器会把它们吞成「结果未知」）。
+    reportDiagnostic: input.input.reportReturnDiagnostic,
+    reportTakeover: input.input.reportTakeover,
     // 中文注释：Zeller 原付款默认退回原卡，前提是本机此刻选的刷卡通道就是 Zeller（每次查单时现读）。
     // 选的是别家通道、改用手动刷卡，或这个构建不开放 Zeller 时，Zeller 原付款只能现金 / 代金券代替退款。
-    zellerOriginalRefundAvailable: () =>
-      input.input.payments?.bootstrap.providers.getAvailability("zeller")
-        .available === true,
+    // 这里不看联网状态（getSelectionAvailability）：原卡退的路由不随「服务器断开 / 没有网络」改变。
+    zellerOriginalRefundAvailable: () => {
+      const providers = input.input.payments?.bootstrap.providers;
+      return (
+        (
+          providers?.getSelectionAvailability?.("zeller") ??
+          providers?.getAvailability("zeller")
+        )?.available === true
+      );
+    },
+    squareOfflineRefund: input.input.payments?.bootstrap.squareOfflineRefund,
+    isServerReachable: () =>
+      isPosServerReachable(input.input.readLinkState?.() ?? "online"),
     fulfilment: {
       materializeAction: (actionId) =>
         fulfilment.materializeAction(actionId),
       drainPending: createPostCommitWorkDrain(
-        () => fulfilment.drainPending(),
+        drainPrintQueueAfterReturnFulfilment(
+          () => fulfilment.drainPending(),
+          input.requestPrintDrain,
+        ),
         input.requestOrderSyncDrain,
       ),
     },
@@ -3633,6 +4226,11 @@ function createAvailableReturnRuntime(input: Readonly<{
   return Object.freeze({
     status: "available" as const,
     ...runtime,
+    createPresenter: () => {
+      // 进退货页就在后台准备好令牌：断线以后再领就来不及了。
+      input.input.payments?.bootstrap.prepareSquareDirect?.();
+      return runtime.createPresenter();
+    },
   });
 }
 
@@ -3730,6 +4328,8 @@ async function initializeTerminalCartFence(
   }
 
   const binding = recallBindingFromFence(fence);
+  // 这笔取单已随异常付款移交恢复中心：购物车不再属于它，锁车只会挡住后面的收银。
+  if (await repository.isRecallParkedForRecovery(binding)) return;
   // 启动时绝不读取或展示上一位收银员的冻结购物车；只保存私有 binding 并锁住
   // 普通编辑。之后必须由已登录收银员完成双权限 recover/release 才能继续。
   activeCart.blockForRecallRecovery(binding);
@@ -4087,6 +4687,90 @@ function createOperationAuditId(): string {
   );
 }
 
+const LOGIN_AUDIT_CODE_PATTERN = /^[A-Z][A-Z0-9_]{0,63}$/u;
+
+/**
+ * 「被拒」= 服务端或本机明确不允许这台设备 / 这名员工登录（设备停用、门店范围不符、403）；
+ * 其余（条码无效、离线缓存缺失、网络 / 服务端故障、紧急码过期等）记 Failed。
+ * 服务端对「条码无效」与「员工已停用」统一回 401 CASHIER_LOGIN_FAILED，无法再细分。
+ */
+const LOGIN_DENIED_CODES: ReadonlySet<string> = new Set([
+  "DEVICE_LOCKED",
+  "DEVICE_SCOPE_FORBIDDEN",
+  "CASHIER_SESSION_SCOPE_INVALID",
+  "CASHIER_SESSION_REVOKED",
+  "EMERGENCY_TOKEN_WRONG_STORE",
+]);
+
+/**
+ * 登录失败的审计结论。只读取错误对象上的结构化字段（code / kind / status / networkCode / name），
+ * 绝不读 message：服务端原文或本地异常文本不进审计。返回 null 表示不是一次真实的登录尝试。
+ */
+function cashierLoginFailureAudit(error: unknown): Readonly<{
+  outcome: "Failed" | "Denied";
+  reasonCode: string;
+  safeMessage: string;
+}> | null {
+  const details =
+    error && typeof error === "object"
+      ? (error as {
+          code?: unknown;
+          kind?: unknown;
+          status?: unknown;
+          networkCode?: unknown;
+          name?: unknown;
+        })
+      : {};
+  const code =
+    typeof details.code === "string" &&
+    LOGIN_AUDIT_CODE_PATTERN.test(details.code)
+      ? details.code
+      : null;
+  // 上一次登录仍在进行时的重复提交没有触达认证，不算一次登录尝试。
+  if (code === "CASHIER_SIGN_IN_IN_PROGRESS") return null;
+  const kind =
+    details.kind === "transport" ||
+    details.kind === "http" ||
+    details.kind === "envelope"
+      ? details.kind
+      : null;
+  const status =
+    typeof details.status === "number" && Number.isSafeInteger(details.status)
+      ? details.status
+      : null;
+  const denied =
+    (code !== null && LOGIN_DENIED_CODES.has(code)) ||
+    (kind === "http" && status === 403);
+  const reasonCode =
+    code ??
+    (kind === "transport"
+      ? "LOGIN_NETWORK_ERROR"
+      : kind === "http" && status !== null
+        ? `LOGIN_HTTP_${String(status)}`
+        : "LOGIN_EXCEPTION");
+  const name =
+    typeof details.name === "string" &&
+    /^[A-Za-z][A-Za-z0-9_]{0,63}$/u.test(details.name)
+      ? details.name
+      : "Error";
+  const networkCode =
+    typeof details.networkCode === "string" &&
+    /^[A-Za-z][A-Za-z0-9_]{0,63}$/u.test(details.networkCode)
+      ? details.networkCode
+      : null;
+  const safeMessage = [
+    name,
+    ...(kind ? [`kind=${kind}`] : []),
+    ...(status !== null ? [`status=${String(status)}`] : []),
+    ...(networkCode ? [`network=${networkCode}`] : []),
+  ].join(" ");
+  return Object.freeze({
+    outcome: denied ? "Denied" : "Failed",
+    reasonCode,
+    safeMessage,
+  });
+}
+
 function requiredCashierSessionText(value: unknown, label: string): string {
   const normalized =
     typeof value === "string" && value.trim() ? value.trim() : null;
@@ -4094,6 +4778,21 @@ function requiredCashierSessionText(value: unknown, label: string): string {
     throw new Error(`${label} is required in the authenticated cashier session.`);
   }
   return normalized;
+}
+
+/** 连不上打印机：换成日结页认得的错误码，原始错误码和说明留在 message 里供中心日志排查。 */
+function dailyClosePrinterConnectError(error: unknown): Error {
+  const nativeCode =
+    typeof error === "object" && error !== null && "code" in error
+      ? String(error.code)
+      : "UNKNOWN";
+  const detail = error instanceof Error ? error.message : String(error);
+  return Object.assign(
+    new Error(
+      `${DAILY_CLOSE_PRINTER_CONNECT_FAILED_CODE} [${nativeCode}] ${detail}`,
+    ),
+    { code: DAILY_CLOSE_PRINTER_CONNECT_FAILED_CODE },
+  );
 }
 
 /**
@@ -4107,7 +4806,14 @@ export function createPostCommitFulfilmentCashCheckout(
   return {
     async complete(input) {
       const result = await checkout.complete(input);
-      void drainFulfilment().catch(() => undefined);
+      void drainFulfilment().catch((error: unknown) => {
+        // 提交后的打印 / 开箱排空失败不改写现金结果；原因只留诊断，队列稍后会重试。
+        reportSwallowedError({
+          area: "fulfilment",
+          action: "post-commit-drain",
+          error,
+        });
+      });
       return result;
     },
   };
@@ -4123,9 +4829,20 @@ export function createPostCommitWorkDrain<T>(
 ): () => Promise<T> {
   return () => {
     try {
-      void requestOrderSyncDrain().catch(() => undefined);
-    } catch {
+      void requestOrderSyncDrain().catch((error: unknown) => {
+        reportSwallowedError({
+          area: "sales",
+          action: "post-commit-order-sync-drain",
+          error,
+        });
+      });
+    } catch (error) {
       // 同步唤醒异常只保留耐久 outbox，后续定时或生命周期触发会继续处理。
+      reportSwallowedError({
+        area: "sales",
+        action: "post-commit-order-sync-drain",
+        error,
+      });
     }
     return drainFulfilment();
   };
@@ -4248,8 +4965,12 @@ function receiptPreviewSettings(
 }
 
 /**
- * 每次退货履约物化只读取一次当前持久化设置。未明确启用打印或外设身份
- * 损坏时保持 plan pending，由设置页修复后人工重试，不能猜测旧打印机。
+ * 每次退货履约物化只读取一次当前持久化设置。外设身份损坏（没配好打印机）时保持
+ * plan pending，由设置页修复后人工重试，不能猜测旧打印机。
+ *
+ * 这里故意不看设置页的「打印」开关（printEnabled）：退款小票、退款券券面、取消分期的券面、
+ * 代金券余额凭证都是顾客必须拿到的凭据，只要配了打印机就一律出票。那个开关只管普通刷卡销售。
+ *
  * 同时带出总部下发的退款券使用说明正文（空串 = 未定制）；导出仅供测试核对冻结设置的字段映射。
  */
 export function returnReceiptSettings(
@@ -4258,7 +4979,7 @@ export function returnReceiptSettings(
   return {
     async getFrozenReturnReceiptSettings() {
       const current = await settings.get();
-      if (!current.printEnabled || !isValidPeripheralId(current.peripheralId)) {
+      if (!isValidPeripheralId(current.peripheralId)) {
         return null;
       }
       return {

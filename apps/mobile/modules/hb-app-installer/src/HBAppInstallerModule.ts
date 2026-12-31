@@ -1,4 +1,6 @@
-import { requireOptionalNativeModule } from "expo-modules-core";
+// Expo SDK 58 起 expo-modules-core 只作为 expo 的内部依赖安装（不再提升到顶层 node_modules），
+// 原生模块 API 统一从 expo 主包导入（expo 原样再导出同一实现）。
+import { requireOptionalNativeModule } from "expo";
 
 import type {
   ApkDownloadProgressEvent,
@@ -10,6 +12,11 @@ import type {
 } from "./HBAppInstaller.types";
 
 export type HBAppInstallerNativeModule = {
+  /**
+   * 本安装包能否自己下载安装 APK。商店版（Google Play）为 false；
+   * 旧原生包没有该常量（undefined），按支持处理。
+   */
+  readonly selfUpdateSupported?: boolean;
   /** 新原生包才会发出 onDownloadProgress；旧包或测试替身可能收不到事件。 */
   addListener?(
     eventName: "onDownloadProgress",

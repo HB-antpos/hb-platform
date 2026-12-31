@@ -12,15 +12,22 @@ import type {
   AttendanceManualEntryPreview,
 } from '../../../types/attendancePayroll'
 import { avatarColorOf, initialsOf } from '../AttendanceReview/reviewLogic'
+// 复用排班页的固定常用班次（所有门店一致），不另造一套
+import { SHIFT_PRESETS } from '../ScheduleAttendance/scheduleCellEditorLogic'
+import ManualEntryModeSwitch from './ManualEntryModeSwitch'
 import {
   MANUAL_ENTRY_REASON_MAX,
+  applyShiftToRows,
   buildManualSegments,
   defaultManualRows,
   manualEntryDayState,
   manualEntryErrorText,
   manualPreviewHoursText,
+  rowsMatchShift,
   validateManualRows,
+  type ManualEntryMode,
   type ManualEntryRow,
+  type ManualShiftPreset,
 } from './manualEntryLogic'
 import { round2, summarizeEmployeeHours } from './payrollLogic'
 
@@ -42,6 +49,8 @@ interface ManualEntryDrawerProps {
   onClose: () => void
   /** 至少保存成功了一天：外层据此重载工时与工资。 */
   onSaved: () => void
+  /** 顶部切换到「补带薪假」模式：外层换成补假抽屉，并带上已选员工；不传就不显示切换。 */
+  onSwitchMode?: (mode: ManualEntryMode, userGuid?: string) => void
 }
 
 interface DayForm {
@@ -61,7 +70,7 @@ const PREVIEW_DEBOUNCE_MS = 450
 const toDayjsTime = (value: string) => (value ? dayjs(`2000-01-01T${value}`) : null)
 
 export default function ManualEntryDrawer(props: ManualEntryDrawerProps) {
-  const { open, storeCode, days, employees, preset, onClose, onSaved } = props
+  const { open, storeCode, days, employees, preset, onClose, onSaved, onSwitchMode } = props
   const { t } = useTranslation()
   const [staff, setStaff] = useState<{ userGuid: string; label: string }[]>([])
   const [userGuid, setUserGuid] = useState<string>()
@@ -151,6 +160,19 @@ export default function ManualEntryDrawer(props: ManualEntryDrawerProps) {
     updateForm(date, { rows })
   }
 
+  // 快捷班次：一次套用到所有已选日期（每天按 applyShiftToRows 的规则填），之后各天仍可单独手改；
+  // 只改 rows，校验、实时预览、保存都沿用原来的流程（预览由 forms 变化自动触发）。
+  const applyShiftToSelected = (shift: ManualShiftPreset) => {
+    setForms((current) => {
+      const next = { ...current }
+      for (const date of selected) {
+        const form = current[date] ?? { rows: defaultManualRows(dayOf(date)), meal: null }
+        next[date] = { ...form, rows: applyShiftToRows(form.rows, shift) }
+      }
+      return next
+    })
+  }
+
   const buildPayload = useCallback(
     (date: string, form: DayForm, text: string): AttendanceManualEntryPayload => ({
       storeCode,
@@ -164,7 +186,7 @@ export default function ManualEntryDrawer(props: ManualEntryDrawerProps) {
     [storeCode, userGuid],
   )
 
-  // 实时预览：某天的班段填完整且通过本地校验后，防抖请求后端预览（工时、是否新建排班、加班候选）。
+  // 实时预览：某天的班段填完整且通过本地校验后，防抖请求后端预览（工时、是否新建排班、超出排班的分钟）。
   useEffect(() => {
     if (!open || !userGuid) return
     for (const date of selected) {
@@ -265,9 +287,9 @@ export default function ManualEntryDrawer(props: ManualEntryDrawerProps) {
             ? t('attendancePayroll.manualEntry.previewNewSchedule', { start: data.scheduleStart, end: data.scheduleEnd })
             : t('attendancePayroll.manualEntry.previewExistingSchedule', { start: data.scheduleStart, end: data.scheduleEnd })}
         </div>
-        {data.candidateOvertimeMinutes > 0 ? (
+        {data.outsideScheduleMinutes > 0 ? (
           <div className="atp-me-preview atp-me-preview-warn">
-            {t('attendancePayroll.manualEntry.previewOvertime', { minutes: data.candidateOvertimeMinutes })}
+            {t('attendancePayroll.manualEntry.previewOvertime', { minutes: data.outsideScheduleMinutes })}
           </div>
         ) : null}
       </>
@@ -375,6 +397,8 @@ export default function ManualEntryDrawer(props: ManualEntryDrawerProps) {
         {t('attendancePayroll.manualEntry.subtitle', { store: props.storeName ?? storeCode, from: days[0]?.date.slice(5), to: days[days.length - 1]?.date.slice(5) })}
       </div>
 
+      {onSwitchMode ? <ManualEntryModeSwitch value="hours" disabled={saving} onChange={(mode) => onSwitchMode(mode, userGuid)} /> : null}
+
       <div className="atp-me-field">
         <div className="atp-me-field-label">{t('attendancePayroll.manualEntry.employee')}</div>
         <Select
@@ -435,6 +459,30 @@ export default function ManualEntryDrawer(props: ManualEntryDrawerProps) {
         </div>
         <div className="atp-me-hint">{t('attendancePayroll.manualEntry.daysHint')}</div>
       </div>
+
+      {selected.length > 0 ? (
+        <div className="atp-me-field">
+          <div className="atp-me-field-label">{t('attendancePayroll.manualEntry.quickShift')}</div>
+          <div className="atp-me-quick">
+            {SHIFT_PRESETS.map((preset) => {
+              // 所有已选日期都正好是这个班次时高亮
+              const on = selected.every((date) => forms[date] && rowsMatchShift(forms[date].rows, preset))
+              return (
+                <button
+                  key={`${preset.start}-${preset.end}`}
+                  type="button"
+                  disabled={saving}
+                  className={`atp-me-quick-btn${on ? ' is-on' : ''}`}
+                  onClick={() => applyShiftToSelected(preset)}
+                >
+                  {`${preset.start}–${preset.end}`}
+                </button>
+              )
+            })}
+          </div>
+          <div className="atp-me-hint">{t('attendancePayroll.manualEntry.quickShiftHint')}</div>
+        </div>
+      ) : null}
 
       {selected.map(renderDay)}
 

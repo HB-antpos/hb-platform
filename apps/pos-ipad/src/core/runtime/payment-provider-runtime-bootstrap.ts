@@ -32,7 +32,15 @@ import type {
   PaymentProvider,
 } from "../contracts";
 
+import {
+  squareEnvironmentName,
+  type SquareDirectGateway,
+  type SquareDirectUploadPort,
+  type SquareEnvironmentName,
+} from "../../features/payments/square/direct";
+import type { SquareOfflineRefundPort } from "../../features/returns/adapters/return-lookup-adapter";
 import { DeferredVoucherContextProvider } from "./deferred-voucher-context-provider";
+import type { PosLinkState } from "./pos-link-state";
 import {
   DEFAULT_PAYMENT_METHOD_SETTINGS,
   type PaymentMethodSettings,
@@ -45,16 +53,28 @@ import {
   type PosPaymentPublicExtra,
 } from "./payment-runtime-config";
 
+import { paymentLinkBlocker } from "@/features/payments/runtime/payment-link-availability";
 import {
   zellerTerminalRegistry,
   type ZellerTerminalSource,
 } from "@/features/payments/zeller/zeller-terminal-registry";
+
+/**
+ * 手动刷卡兜底的保留时间：刷卡机因联网状态不能用时放出手动刷卡，联网恢复后再留这么久。
+ * 收银员可能正在独立刷卡机上收款（网络这时恢复了），回来确认时不能发现手动刷卡又被收回去。
+ */
+export const MANUAL_CARD_FALLBACK_GRACE_MS = 10 * 60_000;
 
 export interface RuntimePaymentProviderRegistry
   extends PaymentProviderRegistryPort,
     PaymentProviderAvailabilityPort {
   listAvailableProviders(): readonly PaymentProvider[];
   getVoucherApprovedPurchaseReleasePort(): VoucherApprovedPurchaseReleasePort;
+  /**
+   * 只看配置和设置里的选择、不看联网状态的可用性。
+   * 退款路由（原付款能不能退回原卡）和后台领 Square 令牌用它，这两处不该随联网状态改变。
+   */
+  getSelectionAvailability?(provider: PaymentProvider): PaymentProviderAvailability;
 }
 
 export type PaymentProviderRuntimeBootstrap = Readonly<{
@@ -66,6 +86,16 @@ export type PaymentProviderRuntimeBootstrap = Readonly<{
     port: LinklyTerminalSelectionPort;
   }> | null;
   linklyPaymentSelection?: LinklyPaymentTerminalSelectionBindingPort | null;
+  /** 本机已配置的 Square 环境；没配置为 null。 */
+  squareEnvironment?: SquareEnvironmentName | null;
+  /** 进付款页时在后台准备 Square 直连（领令牌、补登归属）。不等结果、不抛异常。 */
+  prepareSquareDirect?: () => void;
+  /** Square 直连的本机开关是否打开；打开时刷卡不一定经过 POS API。 */
+  isSquareDirectEnabled?: () => boolean;
+  /** POS API 断线时能不能直接退回 Square 原卡；没配置 Square 时缺省。 */
+  squareOfflineRefund?: SquareOfflineRefundPort;
+  /** 传订单前先登记、认领直连的收款和退款。 */
+  squareDirectUploads?: SquareDirectUploadPort;
   bindVoucherContextProvider(provider: VoucherPaymentContextProvider): void;
   createLinklyOperator(input: Readonly<{
     attempts: PaymentAttemptService;
@@ -95,6 +125,12 @@ export async function createPaymentProviderRuntimeBootstrap(input: Readonly<{
   allowManualCard?: boolean;
   /** Zeller 终端来源；缺省用界面层登记的进程内登记处。测试可注入。 */
   zellerTerminals?: ZellerTerminalSource;
+  /** Square 直连；销售和分期必须传同一个实例，令牌、冷却和待登记清单才一致。 */
+  squareDirect?: SquareDirectGateway;
+  /** 当前联网状态；缺省按在线处理（不因联网状态禁用任何方式）。 */
+  readLinkState?: () => PosLinkState;
+  /** 手动刷卡兜底保留时间用的时钟；测试可注入。 */
+  nowMs?: () => number;
 }>): Promise<PaymentProviderRuntimeBootstrapWithVoucherRelease> {
   const sources = createPaymentConfigurationSources(input.extra);
   const methods = () => input.readPaymentMethods?.() ?? input.paymentMethods ?? DEFAULT_PAYMENT_METHOD_SETTINGS;
@@ -119,7 +155,12 @@ export async function createPaymentProviderRuntimeBootstrap(input: Readonly<{
       ? { linklyTerminalSelection: linklySelectionCandidate }
       : {}),
     ...(input.zellerTerminals ? { zellerTerminals: input.zellerTerminals } : {}),
+    squareDirect: input.squareDirect,
   });
+  const squareEnvironment = providers.getAvailability("square").available
+    ? squareEnvironmentName(providers.get("square").providerEnvironment)
+    : null;
+  const { squareDirect } = input;
   const selectedCardProvider = configuredCardProvider(input.extra);
   // 设置里选中了 Zeller：启动时就让界面层去加载 Zeller SDK，收银员第一次刷卡时终端已经就绪。
   // 没选中的门店不会走到这里，SDK 不加载。
@@ -138,6 +179,9 @@ export async function createPaymentProviderRuntimeBootstrap(input: Readonly<{
     selectedCardProvider,
     methods,
     input.allowManualCard !== false,
+    input.readLinkState ?? (() => "online"),
+    () => squareDirect?.canChargeWithoutServer(squareEnvironment) ?? false,
+    input.nowMs ?? Date.now,
   );
 
   return {
@@ -151,6 +195,26 @@ export async function createPaymentProviderRuntimeBootstrap(input: Readonly<{
           })
         : null,
     linklyPaymentSelection,
+    squareEnvironment,
+    isSquareDirectEnabled: () => input.squareDirect?.isEnabled() ?? false,
+    ...(squareDirect ? { squareDirectUploads: squareDirect } : {}),
+    ...(squareDirect && squareEnvironment
+      ? {
+          squareOfflineRefund: {
+            isEnabled: () => squareDirect.isRefundEnabled(),
+            canRefundToCard: (payment) =>
+              squareDirect.canRefundToCard({ environment: squareEnvironment, ...payment }),
+          },
+        }
+      : {}),
+    prepareSquareDirect: () => {
+      // 没选 Square（或改用手动刷卡）时不领令牌，但之前直连收的款仍要补登归属。
+      // 看的是「设置里选没选 Square」，不看联网状态：服务器断开时也要照常补登归属。
+      const environment = runtimeProviders.getSelectionAvailability("square").available
+        ? squareEnvironment
+        : null;
+      void input.squareDirect?.warmUp(environment).catch(() => undefined);
+    },
     voucherApprovedPurchaseRelease:
       providers.getVoucherApprovedPurchaseReleasePort(),
     bindVoucherContextProvider: (provider) => voucherContext.bind(provider),
@@ -187,7 +251,13 @@ class SelectedCardProviderRegistry
     private readonly selected: ConfiguredCardProvider | null,
     private readonly readMethods: () => PaymentMethodSettings,
     private readonly allowManualCard: boolean,
+    private readonly readLinkState: () => PosLinkState,
+    private readonly squareDirectReady: () => boolean,
+    private readonly nowMs: () => number,
   ) {}
+
+  /** 手动刷卡兜底保留到什么时候；0 = 没在兜底。 */
+  private manualCardFallbackUntilMs = 0;
 
   /**
    * 旧 attempt 的恢复必须继续取得它原来绑定的 provider；只有 availability
@@ -197,7 +267,59 @@ class SelectedCardProviderRegistry
     return this.configured.get(provider);
   }
 
+  /**
+   * 新付款此刻能不能用这种方式：先看配置和设置里的选择，再看联网状态。
+   * 付款页的按钮和发起付款前的检查都读这里，所以两处结论一定一致。
+   */
   public getAvailability(
+    provider: PaymentProvider,
+  ): PaymentProviderAvailability {
+    const selection = this.getSelectionAvailability(provider);
+    if (provider === "manual-card") {
+      if (selection.available || !this.manualCardFallbackActive()) return selection;
+      return Object.freeze({ provider, available: true, blocker: null });
+    }
+    if (!selection.available) return selection;
+    const blocker = paymentLinkBlocker(
+      provider,
+      this.readLinkState(),
+      this.squareDirectReady,
+    );
+    return blocker
+      ? Object.freeze({ provider, available: false, blocker })
+      : selection;
+  }
+
+  /**
+   * 手动刷卡兜底：设置里选的是刷卡机（Zeller / Square / Linkly），但它此刻因联网状态不能用，
+   * 这时放出手动刷卡，收银员可以在独立刷卡机上收款，不至于只剩现金。
+   * 设置里已经开了手动刷卡、没选任何刷卡机、或这条收款线不允许手动刷卡时，不走这里。
+   */
+  private manualCardFallbackActive(): boolean {
+    if (
+      !this.allowManualCard ||
+      this.selected === null ||
+      !this.configured.getAvailability("manual-card").available ||
+      !this.getSelectionAvailability(this.selected).available
+    ) {
+      return false;
+    }
+    const nowMs = this.nowMs();
+    const blocked =
+      paymentLinkBlocker(
+        this.selected,
+        this.readLinkState(),
+        this.squareDirectReady,
+      ) !== null;
+    if (blocked) {
+      this.manualCardFallbackUntilMs = nowMs + MANUAL_CARD_FALLBACK_GRACE_MS;
+      return true;
+    }
+    // 联网刚恢复：兜底再保留一段时间，见 MANUAL_CARD_FALLBACK_GRACE_MS。
+    return nowMs < this.manualCardFallbackUntilMs;
+  }
+
+  public getSelectionAvailability(
     provider: PaymentProvider,
   ): PaymentProviderAvailability {
     const configured = this.configured.getAvailability(provider);

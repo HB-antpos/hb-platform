@@ -7,6 +7,52 @@ import {
 } from "@/core/contracts";
 import { businessDayUtcRange } from "@hb/pos-sync/features/sync-history/business-day-range";
 
+/** 单个面额张数 / 枚数的输入上限：5 位足够覆盖任何真实点钞量，也防止误按成超长数字。 */
+export const DAILY_CLOSE_MAX_QUANTITY = 99_999;
+
+export type DailyCloseKeypadKey =
+  | "0"
+  | "1"
+  | "2"
+  | "3"
+  | "4"
+  | "5"
+  | "6"
+  | "7"
+  | "8"
+  | "9"
+  | "backspace"
+  | "clear";
+
+/**
+ * 应用内数字键盘对「当前面额张数」的一次按键。
+ *
+ * `replaceOnNext` 等价于旧系统输入框的「聚焦即全选」：刚切到某个面额格时，
+ * 第一次按数字是整体替换已有张数，而不是接在后面；按退格则直接清零。
+ * 超过上限的数字被忽略（张数与「替换」标记保持不变），避免输入被悄悄截断。
+ */
+export function applyDailyCloseKeypadKey(input: {
+  key: DailyCloseKeypadKey;
+  quantity: number;
+  replaceOnNext: boolean;
+}): { quantity: number; replaceOnNext: boolean } {
+  const { key, quantity, replaceOnNext } = input;
+  if (key === "clear") return { quantity: 0, replaceOnNext: false };
+  if (key === "backspace") {
+    if (replaceOnNext) return { quantity: 0, replaceOnNext: false };
+    const digits = String(quantity);
+    return {
+      quantity: digits.length <= 1 ? 0 : Number(digits.slice(0, -1)),
+      replaceOnNext: false,
+    };
+  }
+  // 张数为 0 时不保留前导 0：0 后面再按 5 得到 5，而不是 05。
+  const base = replaceOnNext || quantity === 0 ? "" : String(quantity);
+  const next = Number(`${base}${key}`);
+  if (next > DAILY_CLOSE_MAX_QUANTITY) return { quantity, replaceOnNext };
+  return { quantity: next, replaceOnNext: false };
+}
+
 export type DailyCloseIdentity = Readonly<{
   cashierId: string;
   cashierName: string;

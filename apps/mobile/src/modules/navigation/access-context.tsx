@@ -18,6 +18,8 @@ export interface AppNavigationAccessValue {
   refreshPriceTasks: () => Promise<PriceTaskOverview | null>;
   /** 当前分店 HB新品 列表里的商品品种数（按商品去重），用于工作台入口角标。 */
   newProductKindCount: number;
+  /** 贺卡填报任务里还没填完的分店数，用于工作台「季节卡片」入口角标；没有任务的账号为 0。 */
+  seasonalCardPendingCount: number;
   /**
    * 当前登录人还没看的「黑名单命中」通知数（GET /notifications/unread-count?type=face.unwelcome-hit），
    * 用于工作台「人脸比对」入口角标、底部「工作台」页签红色徽标、合并页「抓拍 / 名单」页签。没有权限或取不到时为 0。
@@ -28,6 +30,8 @@ export interface AppNavigationAccessValue {
    * 否则有待核查的异常 → "warning"（橙），否则 null。用于工作台入口、折叠分组头与底部「工作台」页签。
    */
   legacyLogBadgeLevel: LogBadgeLevel | null;
+  /** 群聊未读消息数（不含免打扰的群），用于底部「群聊」页签。不能用群聊时为 0。 */
+  chatUnreadCount: number;
   isDeviceMode: boolean;
   isWarehouseStaffOnly: boolean;
 }

@@ -5,7 +5,7 @@ import {
   waitFor,
   within,
 } from "@testing-library/react-native";
-import { Dimensions, StyleSheet } from "react-native";
+import { Dimensions, Platform, StyleSheet } from "react-native";
 
 import type { InstallmentDetails } from "./installment-models";
 import type { InstallmentPresenterState } from "./installment-presenter";
@@ -1363,3 +1363,26 @@ function details(
     note: "Friday",
   };
 }
+
+test("安卓平板：历史搜索框有键盘图标，App 内键盘改搜索词，「搜索」键收起并提交查询", async () => {
+  const original = Platform.OS;
+  Platform.OS = "android";
+  try {
+    const { presenter, spies } = createPresenter({ orders: [summary()] });
+    const screen = await render(<InstallmentScreen presenter={presenter} />);
+    await waitFor(() => expect(spies.load).toHaveBeenCalledTimes(1));
+    spies.load.mockClear();
+
+    await fireEvent.press(screen.getByTestId("installments-search-keyboard"));
+    expect(screen.getByTestId("installments-manual-keyboard-dock")).toBeTruthy();
+    expect(screen.getByTestId("installments-search").props.showSoftInputOnFocus).toBe(false);
+    await fireEvent.press(screen.getByTestId("installments-manual-keyboard-key-B"));
+    expect(spies.setSearchQuery).toHaveBeenLastCalledWith("B");
+
+    await fireEvent.press(screen.getByTestId("installments-manual-keyboard-key-search"));
+    expect(screen.queryByTestId("installments-manual-keyboard-dock")).toBeNull();
+    expect(spies.load).toHaveBeenCalledTimes(1);
+  } finally {
+    Platform.OS = original;
+  }
+});

@@ -15,6 +15,7 @@ import { useAuthStore } from "@/store/auth-store";
 import { buildHoursView, parsePayslipKeyParams } from "./detail-model";
 import { describePayslipError } from "./errors";
 import { formatAbn } from "./format";
+import { formatPayslipWeeks } from "./period";
 import { MONO, NoticeBar, PAYSLIP_COLORS, PayslipErrorCard, PayslipFrame, PayslipLoading, PayslipMessage, Tag } from "./payslip-ui";
 import { PayslipEmailSheet } from "./PayslipEmailSheet";
 import { PayslipPaper } from "./PayslipPaper";
@@ -140,6 +141,8 @@ export function PayslipDetailContent({ payslipKey, onBack }: { payslipKey: Paysl
 function HeadCard({ detail }: { detail: PayslipDetail }) {
   const { t } = useAppTranslation("payslips");
   const abn = formatAbn(detail.companyAbn);
+  // 年周只放头卡：纸面卡片与 MYOB 的 PDF 同版式，不往里加 MYOB 没有的内容
+  const weeks = formatPayslipWeeks(t, detail.periodStart, detail.periodEnd);
   return (
     <View style={styles.card}>
       <Text style={styles.name}>
@@ -149,6 +152,7 @@ function HeadCard({ detail }: { detail: PayslipDetail }) {
       <Text style={styles.company}>{abn ? `${detail.companyName} · ABN ${abn}` : detail.companyName}</Text>
       <View style={styles.tags}>
         <Tag label={t("detail.paid")} tone="success" />
+        {weeks ? <Tag label={weeks} /> : null}
         {detail.payFrequency ? <Tag label={detail.payFrequency} /> : null}
         {detail.stores.map((store) => (
           <Tag key={store.storeCode} label={store.storeLabel} tone="info" />

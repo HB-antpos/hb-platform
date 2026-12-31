@@ -177,6 +177,17 @@ assertEqual(
 
 assertEqual(
   buildSystemLogLink({
+    deviceCode: 'TAB-01',
+    deviceSystem: 'AndroidTablet',
+    traceId: 'trace-tablet',
+    occurredAtUtc: '2026-07-10T01:02:03.000Z',
+  }),
+  '/system/center-logs?projectCode=hbpos_ipad&deviceCode=TAB-01&traceId=trace-tablet&fromUtc=2026-07-10T00%3A57%3A03.000Z&toUtc=2026-07-10T01%3A07%3A03.000Z',
+  '安卓平板与 iPad 是同一个大屏收银 App，日志跳转同样限定到 hbpos_ipad 项目',
+)
+
+assertEqual(
+  buildSystemLogLink({
     deviceCode: 'POS-UNKNOWN',
     deviceSystem: null,
     traceId: 'trace-unknown',
@@ -234,6 +245,7 @@ assertDeepEqual(
     'LINKLY_SETTLEMENT',
     'LINKLY_SETTLEMENT_REPRINT',
     'CARD_PAYMENT_SUPERVISOR_RESOLUTION',
+    'CARD_REFUND_SUPERVISOR_RESOLUTION',
     'PERMISSION_OVERRIDE',
     'INSTALLMENT_PICKUP_CONFIRM',
     'INSTALLMENT_LINES_AMEND',
@@ -244,7 +256,9 @@ assertDeepEqual(
     'API_SERVER_CHANGE',
     'REMOTE_MAINTENANCE_INSTALL',
     'SYSTEM_RESTART',
+    'SYSTEM_HIBERNATE',
     'POS_SETTING_OFFLINE_OVERRIDE',
+    'POS_SETTING_CHANGE',
   ],
   '固定事件代码应完整覆盖核心收银链路',
 )
@@ -257,6 +271,16 @@ assertEqual(
   operationTypeKeys.CARD_PAYMENT_SUPERVISOR_RESOLUTION,
   'operationLogs.operations.cardPaymentSupervisorResolution',
   '主管付款结案应映射到固定的本地化键',
+)
+assertEqual(
+  operationTypeKeys.CARD_REFUND_SUPERVISOR_RESOLUTION,
+  'operationLogs.operations.cardRefundSupervisorResolution',
+  '主管退款结案应映射到固定的本地化键',
+)
+assertEqual(
+  operationTypeKeys.POS_SETTING_CHANGE,
+  'operationLogs.operations.posSettingChange',
+  '收银设置变更应映射到固定的本地化键',
 )
 
 assertEqual(
@@ -304,6 +328,16 @@ assertEqual(
   '离线修改总部下发设置应提供中文文案',
 )
 assertEqual(
+  zhLocale.operationLogs.operations.posSettingChange,
+  '收银设置变更',
+  '收银设置变更应提供中文文案',
+)
+assertEqual(
+  enLocale.operationLogs.operations.posSettingChange,
+  'POS setting change',
+  '收银设置变更应提供英文文案',
+)
+assertEqual(
   zhLocale.operationLogs.operations.systemRestart,
   '收银机重启',
   '收银机重启应提供中文文案',
@@ -312,6 +346,16 @@ assertEqual(
   enLocale.operationLogs.operations.systemRestart,
   'POS restart',
   '收银机重启应提供英文文案',
+)
+assertEqual(
+  zhLocale.operationLogs.operations.systemHibernate,
+  '收银机凌晨休眠',
+  '收银机凌晨休眠应提供中文文案',
+)
+assertEqual(
+  enLocale.operationLogs.operations.systemHibernate,
+  'POS overnight hibernate',
+  '收银机凌晨休眠应提供英文文案',
 )
 // 收银机重启被拦下时 Outcome 为 Skipped，页面标签与筛选依赖 outcomes.skipped 文案。
 assertEqual(zhLocale.operationLogs.outcomes.skipped, '已跳过', 'Skipped 应提供中文文案')
@@ -337,9 +381,21 @@ assertEqual(
   '主管付款结案应提供英文文案',
 )
 assertEqual(
+  zhLocale.operationLogs.operations.cardRefundSupervisorResolution,
+  '主管退款结案',
+  '主管退款结案应提供中文文案',
+)
+assertEqual(
   zhLocale.operationLogs.platforms.iPadOS,
   'iPadOS',
   'iPadOS 应提供中文平台文案',
+)
+assertEqual(zhLocale.operationLogs.platforms.AndroidTablet, '安卓平板', '安卓平板应提供中文平台文案')
+assertEqual(enLocale.operationLogs.platforms.AndroidTablet, 'Android tablet', '安卓平板应提供英文平台文案')
+assertEqual(
+  operationLogsLogic.OPERATION_AUDIT_DEVICE_SYSTEM_OPTIONS.includes('AndroidTablet'),
+  true,
+  '操作日志平台筛选应包含安卓平板',
 )
 assertEqual(
   enLocale.operationLogs.platforms.Unknown,

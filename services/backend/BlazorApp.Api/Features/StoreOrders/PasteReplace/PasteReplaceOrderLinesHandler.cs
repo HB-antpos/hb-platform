@@ -1,3 +1,4 @@
+using BlazorApp.Api.Features.StoreOrders.Common;
 using BlazorApp.Shared.DTOs;
 
 namespace BlazorApp.Api.Features.StoreOrders.PasteReplace;
@@ -9,8 +10,13 @@ internal sealed class PasteReplaceOrderLinesHandler(
     ILogger<PasteReplaceOrderLinesHandler> logger
 ) : IStoreOrderPasteReplaceExecutor
 {
-    public async Task<ApiResponse<bool>> PasteReplaceOrderLinesAsync(
+    public Task<ApiResponse<bool>> PasteReplaceOrderLinesAsync(
         PasteReplaceOrderLinesDto request
+    ) => PasteReplaceOrderLinesAsync(request, canRecordReturns: false);
+
+    public async Task<ApiResponse<bool>> PasteReplaceOrderLinesAsync(
+        PasteReplaceOrderLinesDto request,
+        bool canRecordReturns
     )
     {
         try
@@ -36,9 +42,20 @@ internal sealed class PasteReplaceOrderLinesHandler(
                 };
             }
 
-            var plan = await query.PrepareAsync(order, request.Items, request.TargetField);
+            var plan = await query.PrepareAsync(
+                order,
+                request.Items,
+                request.TargetField,
+                canRecordReturns
+            );
             await command.ExecuteAsync(plan);
             return new ApiResponse<bool> { Success = true, Data = true };
+        }
+        catch (StoreOrderReturnRuleException ex)
+        {
+            // 退货行不合规（缺原因、本单已有订货等）是业务校验失败，不是系统错误：
+            // 此时还没写库，整批不落库，中文原因原样回给前端，不记错误日志。
+            return new ApiResponse<bool> { Success = false, Message = ex.Message };
         }
         catch (Exception ex)
         {

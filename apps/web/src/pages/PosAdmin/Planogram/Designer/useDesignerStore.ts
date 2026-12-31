@@ -5,17 +5,19 @@ import { savePlan } from '../../../../services/planogramService'
 import type {
   ConflictDto,
   HookModelDto,
+  PlanogramDeckDto,
   PlanogramDetailDto,
   PlanogramListItemDto,
   PlanogramStatsDto,
   ProductSpecListItemDto,
   ShelfModelDto,
 } from '../../../../types/planogram'
-import { resolvePlanogramError, type ResolvedPlanogramError } from '../planogramLogic'
+import { newerRow, resolvePlanogramError, type ResolvedPlanogramError } from '../planogramLogic'
 import {
   buildSaveInput,
   clampInt,
   docFromDetail,
+  findDeck,
   MAX_BAYS,
   MAX_GAP_MM,
   MAX_PLAN_ITEMS,
@@ -23,7 +25,10 @@ import {
   patchItem,
   pushHistory,
   removeItemByGuid,
+  renumberDeckItems,
   sameConflictSet,
+  sameDeckRef,
+  type DeckRef,
   type DesignerDoc,
   type DesignerItem,
   type Slot,
@@ -31,7 +36,7 @@ import {
 
 /**
  * 设计器状态（zustand，一个设计器页面实例一个 store，所以保活的多个方案互不干扰）：
- * - doc：正在编辑的整份内容（头字段 + 明细），不可变更新；past / future 是撤销 / 重做快照栈（上限 50，快照只是引用，很便宜）；
+ * - doc：正在编辑的整份内容（头字段 + 明细 + 层板），不可变更新；past / future 是撤销 / 重做快照栈（上限 50，快照只是引用，很便宜）；
  * - savedDoc：最近一次载入 / 保存成功时的 doc 引用，dirty = (doc !== savedDoc)，撤销回到保存点就不再算有改动；
  * - 保存失败（网络、校验、并发冲突）一律不动 doc，本地改动不丢；
  * - 冲突以本地实时复算为准（见 useDesignerLayout）；保存成功后以服务端返回为准，直到下一次编辑。
@@ -65,6 +70,8 @@ export interface DesignerState {
   past: DesignerDoc[]
   future: DesignerDoc[]
   selectedGuid: string | null
+  /** 选中的层板（节 + 行）；和 selectedGuid 最多有一个不为空。 */
+  selectedDeck: DeckRef | null
   /** productCode → 商品参数行：方案内商品 + 从左栏拖入过的商品（含零售价、图片、名称）。 */
   specs: Record<string, ProductSpecListItemDto>
   hooks: HookModelDto[]
@@ -77,7 +84,10 @@ export interface DesignerState {
 }
 
 export interface DesignerActions {
+  /** 选中一个条目（null = 什么都不选）；同时取消选中的层板。 */
   select: (guid: string | null) => void
+  /** 选中一块层板（null = 取消）；同时取消选中的条目。 */
+  selectDeck: (deck: DeckRef | null) => void
   addItem: (item: DesignerItem, spec?: ProductSpecListItemDto) => void
   /** coalesce：右栏数字框里连续改孔位时合并成一个撤销快照。 */
   moveItem: (guid: string, slot: Slot, options?: { coalesce?: boolean }) => void
@@ -85,10 +95,17 @@ export interface DesignerActions {
   removeItem: (guid: string) => void
   /** 整体替换明细（整行均分等批量操作），一次操作一个撤销快照。 */
   replaceItems: (items: readonly DesignerItem[], selectGuid?: string | null) => void
+  /**
+   * 整体替换层板（以及受它影响的明细：移层板时上面的商品跟着走，删层板时一起删），一次操作一个撤销快照。
+   * selectDeck：操作后选中哪块层板（不传 = 不动选中状态）；coalesce：右栏数字框里连续改行号 / 厚度时合并成一个快照。
+   */
+  replaceLayout: (next: { decks: readonly PlanogramDeckDto[]; items?: readonly DesignerItem[] }, options?: { selectDeck?: DeckRef | null; coalesce?: string }) => void
   setHeader: (patch: Partial<Pick<DesignerDoc, 'name' | 'notes' | 'shelfModelGuid' | 'bayCount' | 'gapXMm' | 'gapYMm'>>) => void
   undo: () => void
   redo: () => void
   registerSpecs: (items: readonly ProductSpecListItemDto[]) => void
+  /** 切回本页时重新取到的方案：只更新商品资料，以及服务端按最新尺寸算的冲突 / 统计，不动正在编辑的内容。 */
+  refreshProducts: (detail: PlanogramDetailDto) => void
   setShelfModels: (models: readonly ShelfModelDto[]) => void
   setReadOnly: (readOnly: boolean) => void
   dismissStale: () => void
@@ -109,7 +126,7 @@ const COALESCE_WINDOW_MS = 1000
 function mergeSpecs(current: Record<string, ProductSpecListItemDto>, items: readonly ProductSpecListItemDto[]): Record<string, ProductSpecListItemDto> {
   if (items.length === 0) return current
   const next = { ...current }
-  for (const item of items) next[item.productCode] = item
+  for (const item of items) next[item.productCode] = newerRow(next[item.productCode], item)
   return next
 }
 
@@ -153,6 +170,7 @@ export function createDesignerStore(detail: PlanogramDetailDto, options: { readO
       past: [],
       future: [],
       selectedGuid: null,
+      selectedDeck: null,
       specs,
       hooks: detail.hookModels,
       shelfModels: mergeShelfModels([], detail.shelfModel),
@@ -161,7 +179,15 @@ export function createDesignerStore(detail: PlanogramDetailDto, options: { readO
       stale: false,
 
       select: (guid) => {
-        if (get().selectedGuid !== guid) set({ selectedGuid: guid })
+        const state = get()
+        if (state.selectedGuid !== guid || state.selectedDeck) set({ selectedGuid: guid, selectedDeck: null })
+      },
+
+      selectDeck: (deck) => {
+        const state = get()
+        if (sameDeckRef(state.selectedDeck, deck) || (!state.selectedDeck && !deck)) return
+        // 选中层板时条目的选中状态让出来；取消选中层板不动条目
+        set(deck ? { selectedDeck: { bayIndex: deck.bayIndex, holeRow: deck.holeRow }, selectedGuid: null } : { selectedDeck: null })
       },
 
       addItem: (item, spec) => {
@@ -170,7 +196,7 @@ export function createDesignerStore(detail: PlanogramDetailDto, options: { readO
         if (state.doc.items.length >= MAX_PLAN_ITEMS) return
         if (spec) set({ specs: mergeSpecs(state.specs, [spec]) })
         commit({ ...state.doc, items: [...state.doc.items, item] })
-        set({ selectedGuid: item.guid })
+        set({ selectedGuid: item.guid, selectedDeck: null })
       },
 
       moveItem: (guid, slot, options) => {
@@ -193,7 +219,8 @@ export function createDesignerStore(detail: PlanogramDetailDto, options: { readO
         const state = get()
         const items = removeItemByGuid(state.doc.items, guid)
         if (items === state.doc.items) return
-        commit({ ...state.doc, items })
+        // 删的是层板商品时，这一层后面的依次补上来：每一层的左起顺序始终是 1..n，之后「接在最后」才不会插到中间
+        commit({ ...state.doc, items: renumberDeckItems(items) })
         if (state.selectedGuid === guid) set({ selectedGuid: null })
       },
 
@@ -201,7 +228,18 @@ export function createDesignerStore(detail: PlanogramDetailDto, options: { readO
         if (guard()) return
         const state = get()
         if (items !== state.doc.items) commit({ ...state.doc, items })
-        if (selectGuid !== undefined) set({ selectedGuid: selectGuid })
+        if (selectGuid !== undefined) set(selectGuid ? { selectedGuid: selectGuid, selectedDeck: null } : { selectedGuid: selectGuid })
+      },
+
+      replaceLayout: (next, options) => {
+        if (guard()) return
+        const state = get()
+        const items = next.items ?? state.doc.items
+        if (next.decks !== state.doc.decks || items !== state.doc.items) commit({ ...state.doc, decks: next.decks, items }, options?.coalesce)
+        if (options?.selectDeck !== undefined) {
+          const deck = options.selectDeck
+          set(deck ? { selectedDeck: { bayIndex: deck.bayIndex, holeRow: deck.holeRow }, selectedGuid: null } : { selectedDeck: null })
+        }
       },
 
       setHeader: (patch) => {
@@ -246,6 +284,8 @@ export function createDesignerStore(detail: PlanogramDetailDto, options: { readO
         // 名称 / 备注 / 间距：连续输入合并快照；货架与节数是一次性选择，每次一个快照
         const key = patch.name !== undefined ? 'name' : patch.notes !== undefined ? 'notes' : patch.gapXMm !== undefined ? 'gapX' : patch.gapYMm !== undefined ? 'gapY' : undefined
         commit(next, key)
+        // 减少节数后，选中的层板所在的那一节不在画面上了（层板本身留着，加回节数还在）
+        if (state.selectedDeck && state.selectedDeck.bayIndex > next.bayCount) set({ selectedDeck: null })
       },
 
       undo: () => {
@@ -259,6 +299,7 @@ export function createDesignerStore(detail: PlanogramDetailDto, options: { readO
           past: state.past.slice(0, -1),
           future: [...state.future, state.doc],
           selectedGuid: state.selectedGuid && previous.items.some((item) => item.guid === state.selectedGuid) ? state.selectedGuid : null,
+          selectedDeck: state.selectedDeck && findDeck(previous.decks, state.selectedDeck) ? state.selectedDeck : null,
         })
       },
 
@@ -273,12 +314,24 @@ export function createDesignerStore(detail: PlanogramDetailDto, options: { readO
           past: pushHistory(state.past, state.doc),
           future: state.future.slice(0, -1),
           selectedGuid: state.selectedGuid && next.items.some((item) => item.guid === state.selectedGuid) ? state.selectedGuid : null,
+          selectedDeck: state.selectedDeck && findDeck(next.decks, state.selectedDeck) ? state.selectedDeck : null,
         })
       },
 
       registerSpecs: (items) => {
         const next = mergeSpecs(get().specs, items)
         if (next !== get().specs) set({ specs: next })
+      },
+
+      refreshProducts: (detail) => {
+        const current = get()
+        // rowVersion 不跟着换：别人刚存过新版的话，本地再保存仍要提示「已被他人更新」，也不能拿新版算的冲突配本地的内容
+        const sameVersion = detail.rowVersion === current.rowVersion
+        const fromSave = current.serverResult?.fromSave ?? false
+        set({
+          specs: mergeSpecs(current.specs, detail.productSpecs),
+          serverResult: sameVersion ? { doc: current.savedDoc, conflicts: detail.conflicts, stats: detail.stats, fromSave } : null,
+        })
       },
 
       setShelfModels: (models) => {

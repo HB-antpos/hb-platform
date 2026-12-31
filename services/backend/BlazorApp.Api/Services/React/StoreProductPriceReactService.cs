@@ -7,6 +7,7 @@ using System.Threading.Channels;
 using System.Threading.Tasks;
 using BlazorApp.Api.Data;
 using BlazorApp.Api.Interfaces.React;
+using BlazorApp.Api.Services.ProductCosts;
 using BlazorApp.Shared.DTOs;
 using BlazorApp.Shared.Helper;
 using BlazorApp.Shared.Models;
@@ -74,7 +75,11 @@ namespace BlazorApp.Api.Services.React
                 }
 
                 var storeCode = storeCodes.FirstOrDefault();
-                var baseQuery = BuildGridProductQuery(db, query);
+                var setCodeMatchedProductCodes = await FindSetCodeMatchedProductCodesAsync(
+                    db,
+                    query.Search
+                );
+                var baseQuery = BuildGridProductQuery(db, query, setCodeMatchedProductCodes);
 
                 var joinQuery = baseQuery
                     .LeftJoin<StoreRetailPrice>(
@@ -197,6 +202,7 @@ namespace BlazorApp.Api.Services.React
                             }
                     )
                     .ToPageListAsync(pageIndex, pageSize, totalRef);
+                await FillSetCodeInfoAsync(db, items, query.Search);
                 return GridResponseDto<StoreProductPriceListDto>.OK(items, totalRef.Value);
             }
             catch (Exception ex)
@@ -264,7 +270,11 @@ namespace BlazorApp.Api.Services.React
             var pageSize = Math.Max(1, query.PageSize);
             var storeCount = storeCodes.Count;
 
-            var productQuery = BuildGridProductQuery(db, query);
+            var setCodeMatchedProductCodes = await FindSetCodeMatchedProductCodesAsync(
+                db,
+                query.Search
+            );
+            var productQuery = BuildGridProductQuery(db, query, setCodeMatchedProductCodes);
             var productTotal = await productQuery.Clone().CountAsync();
             var rowTotal = (long)productTotal * storeCount;
             var total = (int)Math.Min(rowTotal, int.MaxValue);
@@ -391,11 +401,93 @@ namespace BlazorApp.Api.Services.React
                 }
             }
 
+            await FillSetCodeInfoAsync(db, items, query.Search);
             return GridResponseDto<StoreProductPriceListDto>.OK(items, total);
         }
 
         private static string BuildStoreProductKey(string? storeCode, string? productCode) =>
             $"{storeCode?.Trim()}\u001f{productCode?.Trim()}";
+
+        /// <summary>
+        /// 给本页行补子码信息：子码数量（未删除的多码条码 / 套装子项，含停用）；
+        /// 关键字没有命中货号、名称、商品编码、主条码，而是靠子项条码命中时，带上命中的子码，供列表提示「通过子项条码匹配」。
+        /// 只按本页商品编码查一次子码主表，不进主查询，不影响分页与排序。
+        /// </summary>
+        private static async Task FillSetCodeInfoAsync(
+            ISqlSugarClient db,
+            List<StoreProductPriceListDto> items,
+            string? search
+        )
+        {
+            var productCodes = items
+                .Select(item => item.ProductCode)
+                .Where(code => !string.IsNullOrWhiteSpace(code))
+                .Select(code => code!)
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList();
+            if (productCodes.Count == 0)
+            {
+                return;
+            }
+
+            var setCodes = await db.Queryable<ProductSetCode>()
+                .With(SqlWith.NoLock)
+                .Where(sc => sc.IsDeleted == false && productCodes.Contains(sc.ProductCode))
+                .Select(sc => new
+                {
+                    sc.ProductCode,
+                    sc.SetBarcode,
+                    sc.SetType,
+                    sc.IsActive,
+                })
+                .ToListAsync();
+            if (setCodes.Count == 0)
+            {
+                return;
+            }
+
+            var codesByProduct = setCodes
+                .GroupBy(sc => sc.ProductCode, StringComparer.OrdinalIgnoreCase)
+                .ToDictionary(group => group.Key, group => group.ToList(), StringComparer.OrdinalIgnoreCase);
+            var keyword = search?.Trim();
+            foreach (var item in items)
+            {
+                if (item.ProductCode == null || !codesByProduct.TryGetValue(item.ProductCode, out var codes))
+                {
+                    continue;
+                }
+
+                item.SetCodeCount = codes.Count;
+                if (string.IsNullOrEmpty(keyword) || MatchesProductOwnFields(item, keyword))
+                {
+                    continue;
+                }
+
+                // 与 SQL Server 默认排序规则一致按不区分大小写匹配；完整匹配优先，其次启用的，再按条码排序保证稳定
+                var matched = codes
+                    .Where(sc => sc.SetBarcode != null
+                        && sc.SetBarcode.Contains(keyword, StringComparison.OrdinalIgnoreCase))
+                    .OrderByDescending(sc => string.Equals(sc.SetBarcode!.Trim(), keyword, StringComparison.OrdinalIgnoreCase))
+                    .ThenByDescending(sc => sc.IsActive)
+                    .ThenBy(sc => sc.SetBarcode, StringComparer.OrdinalIgnoreCase)
+                    .ToList();
+                if (matched.Count == 0)
+                {
+                    continue;
+                }
+
+                item.MatchedSetBarcode = matched[0].SetBarcode;
+                item.MatchedSetType = matched[0].SetType;
+                item.MatchedSetActive = matched[0].IsActive;
+                item.MatchedSetCount = matched.Count;
+            }
+        }
+
+        private static bool MatchesProductOwnFields(StoreProductPriceListDto item, string keyword) =>
+            (item.ProductName?.Contains(keyword, StringComparison.OrdinalIgnoreCase) ?? false)
+            || (item.ProductCode?.Contains(keyword, StringComparison.OrdinalIgnoreCase) ?? false)
+            || (item.ItemNumber?.Contains(keyword, StringComparison.OrdinalIgnoreCase) ?? false)
+            || (item.Barcode?.Contains(keyword, StringComparison.OrdinalIgnoreCase) ?? false);
 
         /// <summary>
         /// 多分店网格的商品排序：只支持商品自身字段；价格类排序依赖单个分店的价格，多分店时回落到默认顺序。
@@ -431,9 +523,54 @@ namespace BlazorApp.Api.Services.React
         /// <summary>
         /// 网格的商品侧筛选（单店与多分店共用）
         /// </summary>
+        /// <summary>
+        /// 关键字命中子项条码的主商品不超过这个数量时，展开成 IN 列表；超过就改回 EXISTS 子查询。
+        /// 生产库实测（17.7 万商品、约 9,700 条子码）：命中很少时 EXISTS 会让分页查询逐行探测子码表，多花约 2.5 秒，IN 列表不多花；
+        /// 命中上千个时反过来，IN 列表光编译就要 0.5–1.3 秒，EXISTS 很快凑满一页。500 以内两种写法都测过不慢。
+        /// </summary>
+        private const int MaxSetCodeMatchedProductCodesInList = 500;
+
+        /// <summary>
+        /// 关键字搜索用：先在全局子码主表里查出条码包含关键字的主商品编码（未删除，含停用）。
+        /// 返回空列表 = 没有子项条码命中；返回 null = 命中的商品太多，调用方改用 EXISTS 子查询。
+        /// 只认 ProductSetCode：分店投影表 StoreMultiCodeProduct 有历史孤儿行，按它匹配会把已删除的条码又搜出来。
+        /// </summary>
+        private static async Task<List<string>?> FindSetCodeMatchedProductCodesAsync(
+            ISqlSugarClient db,
+            string? search
+        )
+        {
+            if (string.IsNullOrWhiteSpace(search))
+            {
+                return new List<string>();
+            }
+
+            var keyword = search.Trim();
+            var productCodes = await db.Queryable<ProductSetCode>()
+                .With(SqlWith.NoLock)
+                .Where(sc =>
+                    sc.IsDeleted == false
+                    && sc.SetBarcode != null
+                    && sc.SetBarcode.Contains(keyword)
+                )
+                .Select(sc => sc.ProductCode)
+                .Distinct()
+                .ToListAsync();
+
+            var distinctCodes = productCodes
+                .Where(code => !string.IsNullOrWhiteSpace(code))
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList();
+            return distinctCodes.Count > MaxSetCodeMatchedProductCodesInList ? null : distinctCodes;
+        }
+
+        /// <param name="setCodeMatchedProductCodes">
+        /// <see cref="FindSetCodeMatchedProductCodesAsync"/> 的结果：空 = 关键字没有命中任何子项条码；null = 命中太多，用 EXISTS。
+        /// </param>
         private static ISugarQueryable<Product> BuildGridProductQuery(
             ISqlSugarClient db,
-            StoreProductPriceQueryDto query
+            StoreProductPriceQueryDto query,
+            IReadOnlyCollection<string>? setCodeMatchedProductCodes
         )
         {
             var baseQuery = db.Queryable<Product>()
@@ -450,12 +587,48 @@ namespace BlazorApp.Api.Services.React
             if (!string.IsNullOrWhiteSpace(query.Search))
             {
                 var keyword = query.Search.Trim();
-                baseQuery = baseQuery.Where(p =>
-                    p.ProductName.Contains(keyword)
-                    || (p.ProductCode != null && p.ProductCode.Contains(keyword))
-                    || (p.ItemNumber != null && p.ItemNumber.Contains(keyword))
-                    || (p.Barcode != null && p.Barcode.Contains(keyword))
-                );
+                // 子项条码（多码条码 / 套装子项，含停用）也能搜到主商品。三种写法只差最后一个条件：
+                if (setCodeMatchedProductCodes == null)
+                {
+                    // 命中子项条码的商品太多：用 EXISTS 子查询，命中多时分页很快凑满一页
+                    baseQuery = baseQuery.Where(p =>
+                        p.ProductName.Contains(keyword)
+                        || (p.ProductCode != null && p.ProductCode.Contains(keyword))
+                        || (p.ItemNumber != null && p.ItemNumber.Contains(keyword))
+                        || (p.Barcode != null && p.Barcode.Contains(keyword))
+                        || SqlFunc
+                            .Subqueryable<ProductSetCode>()
+                            .Where(sc =>
+                                sc.ProductCode == p.ProductCode
+                                && sc.IsDeleted == false
+                                && sc.SetBarcode != null
+                                && sc.SetBarcode.Contains(keyword)
+                            )
+                            .Any()
+                    );
+                }
+                else if (setCodeMatchedProductCodes.Count > 0)
+                {
+                    // 命中少：直接按预查到的商品编码过滤，避免分页查询逐行探测子码表
+                    var matchedProductCodes = setCodeMatchedProductCodes.ToList();
+                    baseQuery = baseQuery.Where(p =>
+                        p.ProductName.Contains(keyword)
+                        || (p.ProductCode != null && p.ProductCode.Contains(keyword))
+                        || (p.ItemNumber != null && p.ItemNumber.Contains(keyword))
+                        || (p.Barcode != null && p.Barcode.Contains(keyword))
+                        || matchedProductCodes.Contains(p.ProductCode)
+                    );
+                }
+                else
+                {
+                    // 没有子项条码命中：只按商品自身字段搜，和加子项条码搜索之前的查询完全一样
+                    baseQuery = baseQuery.Where(p =>
+                        p.ProductName.Contains(keyword)
+                        || (p.ProductCode != null && p.ProductCode.Contains(keyword))
+                        || (p.ItemNumber != null && p.ItemNumber.Contains(keyword))
+                        || (p.Barcode != null && p.Barcode.Contains(keyword))
+                    );
+                }
             }
 
             if (!string.IsNullOrWhiteSpace(query.ProductName))
@@ -592,6 +765,17 @@ namespace BlazorApp.Api.Services.React
                         );
 
                     var affectedRows = await query.ExecuteCommandAsync();
+
+                    if (dto.StoreRetailPriceValue.HasValue)
+                    {
+                        // 本店主价变了，同商品的一品多码要一起变，否则扫多码仍按旧价卖。
+                        await StoreMultiCodeRetailPriceFollower.FollowProductsAsync(
+                            db,
+                            dto.ProductCodes,
+                            new[] { dto.StoreCode },
+                            updatedBy
+                        );
+                    }
 
                     if (dto.PurchasePrice.HasValue)
                     {
@@ -902,6 +1086,22 @@ namespace BlazorApp.Api.Services.React
                             .ToList();
                     }
 
+                    // 「只补空值」模式只有原来没价的分店会被写入，多码也只跟随这些分店，不顺带改其它店。
+                    var onlyFillEmptyRetail = dto.Mode == SyncModeConstants.OnlyUpdateNull;
+                    var retailTargets = dto.SyncRetailPrice
+                        ? await db.Queryable<StoreRetailPrice>()
+                            .Where(x =>
+                                x.StoreCode != null
+                                && dto.TargetStoreCodes.Contains(x.StoreCode)
+                                && x.ProductCode != null
+                                && dto.ProductCodes.Contains(x.ProductCode)
+                                && x.IsDeleted == false
+                            )
+                            .WhereIF(onlyFillEmptyRetail, x => x.StoreRetailPriceValue == null)
+                            .Select(x => new { x.StoreCode, x.ProductCode })
+                            .ToListAsync()
+                        : null;
+
                     var affectedRows = await updateable
                         .Where(x =>
                             x.StoreCode != null
@@ -911,6 +1111,14 @@ namespace BlazorApp.Api.Services.React
                             && x.IsDeleted == false
                         )
                         .ExecuteCommandAsync();
+                    if (retailTargets != null)
+                    {
+                        await StoreMultiCodeRetailPriceFollower.FollowAsync(
+                            db,
+                            retailTargets.Select(x => (x.StoreCode, x.ProductCode)),
+                            updatedBy
+                        );
+                    }
 
                     if (
                         _priceTaskService != null
@@ -1886,6 +2094,8 @@ namespace BlazorApp.Api.Services.React
                 .GroupBy(x => x.ProductCode!, StringComparer.OrdinalIgnoreCase)
                 .ToDictionary(x => x.Key, x => x.First(), StringComparer.OrdinalIgnoreCase);
             var count = 0;
+            // 目标分店主价真正被写入的商品；不复制多码时也要让已有的一品多码跟上。
+            var retailWrittenProductCodes = new List<string?>();
 
             foreach (var source in sources.Where(x => !string.IsNullOrWhiteSpace(x.ProductCode)))
             {
@@ -1905,13 +2115,14 @@ namespace BlazorApp.Api.Services.React
                         IsActive = true, IsDeleted = false, CreatedAt = DateTime.UtcNow,
                         CreatedBy = updatedBy, UpdatedAt = DateTime.UtcNow, UpdatedBy = updatedBy,
                     }).ExecuteCommandAsync();
+                    if (dto.SyncRetailPrice) retailWrittenProductCodes.Add(source.ProductCode);
                     count++;
                     continue;
                 }
 
                 var update = db.Updateable<StoreRetailPrice>().Where(x => x.UUID == target.UUID && !x.IsDeleted);
                 var changed = false;
-                if (dto.SyncRetailPrice && source.StoreRetailPriceValue.HasValue && (dto.Mode == "Overwrite" || !target.StoreRetailPriceValue.HasValue)) { update = update.SetColumns(x => x.StoreRetailPriceValue == source.StoreRetailPriceValue); changed = true; }
+                if (dto.SyncRetailPrice && source.StoreRetailPriceValue.HasValue && (dto.Mode == "Overwrite" || !target.StoreRetailPriceValue.HasValue)) { update = update.SetColumns(x => x.StoreRetailPriceValue == source.StoreRetailPriceValue); changed = true; retailWrittenProductCodes.Add(source.ProductCode); }
                 if (dto.SyncDiscountRate && source.DiscountRate.HasValue && (dto.Mode == "Overwrite" || !target.DiscountRate.HasValue)) { update = update.SetColumns(x => x.DiscountRate == source.DiscountRate); changed = true; }
                 if (dto.SyncIsAutoPricing && (dto.Mode == "Overwrite" || !target.IsAutoPricing)) { update = update.SetColumns(x => x.IsAutoPricing == source.IsAutoPricing); changed = true; }
                 if (dto.SyncIsSpecialProduct && (dto.Mode == "Overwrite" || !target.IsSpecialProduct)) { update = update.SetColumns(x => x.IsSpecialProduct == source.IsSpecialProduct); changed = true; }
@@ -1922,6 +2133,12 @@ namespace BlazorApp.Api.Services.React
                 }
             }
 
+            await StoreMultiCodeRetailPriceFollower.FollowProductsAsync(
+                db,
+                retailWrittenProductCodes,
+                new[] { targetStoreCode },
+                updatedBy
+            );
             return count;
         }
 
@@ -2168,6 +2385,8 @@ namespace BlazorApp.Api.Services.React
                 .Select(x => new { x.ProductCode, x.SetProductCode, x.SetType, x.IsActive, x.IsDeleted })
                 .ToListAsync();
             var count = 0;
+            // 本批新建或改写了售价的多码；源分店的多码价不能直接照搬，要跟随目标分店自己的主价。
+            var retailWrittenRows = new List<StoreMultiCodeProduct>();
 
             foreach (var source in sources.Where(x => !string.IsNullOrWhiteSpace(x.ProductCode)))
             {
@@ -2188,13 +2407,14 @@ namespace BlazorApp.Api.Services.React
                         IsActive = true, IsDeleted = false, CreatedAt = DateTime.UtcNow, CreatedBy = updatedBy,
                         UpdatedAt = DateTime.UtcNow, UpdatedBy = updatedBy,
                     }).ExecuteCommandAsync();
+                    retailWrittenRows.Add(source);
                     count++;
                     continue;
                 }
 
                 var update = db.Updateable<StoreMultiCodeProduct>().Where(x => x.UUID == target.UUID && !x.IsDeleted);
                 var changed = false;
-                if (dto.SyncMultiCodeRetailPrice && source.MultiCodeRetailPrice.HasValue && (dto.Mode == "Overwrite" || !target.MultiCodeRetailPrice.HasValue)) { update = update.SetColumns(x => x.MultiCodeRetailPrice == source.MultiCodeRetailPrice); changed = true; }
+                if (dto.SyncMultiCodeRetailPrice && source.MultiCodeRetailPrice.HasValue && (dto.Mode == "Overwrite" || !target.MultiCodeRetailPrice.HasValue)) { update = update.SetColumns(x => x.MultiCodeRetailPrice == source.MultiCodeRetailPrice); changed = true; retailWrittenRows.Add(source); }
                 if (dto.SyncDiscountRate && source.DiscountRate.HasValue && (dto.Mode == "Overwrite" || !target.DiscountRate.HasValue)) { update = update.SetColumns(x => x.DiscountRate == source.DiscountRate); changed = true; }
                 if (dto.SyncIsAutoPricing && (dto.Mode == "Overwrite" || !target.IsAutoPricing)) { update = update.SetColumns(x => x.IsAutoPricing == source.IsAutoPricing); changed = true; }
                 if (dto.SyncIsSpecialProduct && (dto.Mode == "Overwrite" || !target.IsSpecialProduct)) { update = update.SetColumns(x => x.IsSpecialProduct == source.IsSpecialProduct); changed = true; }
@@ -2205,6 +2425,12 @@ namespace BlazorApp.Api.Services.React
                 }
             }
 
+            await StoreMultiCodeRetailPriceFollower.FollowAsync(
+                db,
+                retailWrittenRows.Select(x => ((string?)targetStoreCode, x.ProductCode)),
+                updatedBy,
+                retailWrittenRows.Select(x => x.MultiCodeProductCode)
+            );
             return count;
         }
 

@@ -192,6 +192,8 @@ public sealed class CameraSourceTests
     [Theory]
     [InlineData("FaceIngest:ProcessingIntervalSeconds", "0")]
     [InlineData("FaceIngest:ProcessingBatchSize", "0")]
+    [InlineData("FaceIngest:ProcessingParallelism", "0")]
+    [InlineData("FaceIngest:ProcessingParallelism", "33")]
     [InlineData("FaceIngest:ProcessingMaxAttempts", "-1")]
     [InlineData("FaceIngest:Database:CameraRefreshSeconds", "0")]
     public void P1数值配置非法_启动失败(string key, string value)

@@ -15,7 +15,7 @@ function assertFocusedHidOwner(fileName: string, componentName: string): void {
 
   assert.match(
     source,
-    /import \{[^}]*useIsFocused[^}]*\} from "@react-navigation\/native";/s,
+    /import \{[^}]*useIsFocused[^}]*\} from "expo-router";/s,
     `${componentName} 必须读取当前路由焦点`,
   );
   assert.match(
@@ -58,8 +58,13 @@ assert.match(
 );
 assert.match(
   productQueryHidUsage,
-  /enabled:\s*isFocused\s*&&\s*!scannerInputBlocked,/,
-  "商品维护 HID 必须同时受路由焦点和页面 busy 状态门禁",
+  /enabled:\s*isFocused\s*&&\s*!isProductQueryBusy\(\{ ignoreLookupInFlight: true \}\),/,
+  "商品维护 HID 监听必须受路由焦点和非查询类 busy 状态门禁",
+);
+assert.match(
+  productQueryHidUsage,
+  /paused:\s*scannerInputBlocked,/,
+  "商品维护 HID 必须在页面 busy（含查询在途）时暂停交付",
 );
 assert.match(
   productQueryContentSource,

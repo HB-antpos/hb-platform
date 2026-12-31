@@ -42,7 +42,7 @@ import { formatAppDownloadLocalDateTime } from './time'
 import { MeasuredTable } from '../../../components/MeasuredTable'
 
 interface AndroidApkBuildsPanelProps {
-  /** 所属终端的应用：Mobile 员工端或手持收银端，由所在轨道决定，不再在面板内切换。 */
+  /** 所属终端的应用：Mobile 员工端、手持收银端或安卓 Pad 收银端，由所在轨道决定，不再在面板内切换。 */
   appKey: AppDownloadAppKey
   /** 外部刷新信号：数值变化时按当前筛选重新加载。 */
   refreshVersion?: number

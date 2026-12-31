@@ -359,6 +359,6 @@ const styles = StyleSheet.create({
   footerRow: { flexDirection: "row", gap: HB_SPACING.xs },
   footerButton: { flex: 1 },
   confirmTitle: { fontSize: 15, fontWeight: "700", color: HB_COLORS.textPrimary },
-  zoom: { ...StyleSheet.absoluteFillObject, backgroundColor: "rgba(0,0,0,0.94)" },
+  zoom: { ...StyleSheet.absoluteFill, backgroundColor: "rgba(0,0,0,0.94)" },
   zoomClose: { alignSelf: "flex-end" },
 });

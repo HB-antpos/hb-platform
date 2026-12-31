@@ -72,6 +72,8 @@ public sealed partial class SettingsViewModel
                 ZellerPairingState.Paired => T("settings.zeller.status.paired"),
                 ZellerPairingState.NotPaired => T("settings.zeller.status.notPaired"),
                 ZellerPairingState.Cancelled => T("settings.zeller.status.cancelled"),
+                // 中文注释：缺 WebView2 运行时是本机环境问题，重试和查网络都没用，直接告诉店员怎么补装。
+                ZellerPairingState.Failed when _zellerPairing.IsWebView2RuntimeProblem => T("settings.zeller.status.webView2Missing"),
                 ZellerPairingState.Failed => string.IsNullOrWhiteSpace(_zellerPairing.Detail)
                     ? T("settings.zeller.status.failed")
                     : Format("settings.zeller.status.failedWithReason", _zellerPairing.Detail.ReplaceLineEndings(" ").Trim()),

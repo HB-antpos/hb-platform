@@ -46,7 +46,7 @@ public sealed class AdvertisementServiceTests
 
         var service = new AdvertisementPlaybackService(fixture.DbContext);
 
-        var response = await service.GetActiveAsync(" S01 ", 20, CancellationToken.None);
+        var response = await service.GetActiveAsync(" S01 ", "Windows", "POS_S01_0001", 20, CancellationToken.None);
 
         Assert.Equal("S01", response.StoreCode);
         Assert.Equal(["AD-009", "AD-002", "AD-003", "AD-001"], response.Items.Select(item => item.Id).ToArray());
@@ -86,7 +86,7 @@ public sealed class AdvertisementServiceTests
 
         var service = new AdvertisementPlaybackService(fixture.DbContext);
 
-        var response = await service.GetActiveAsync("S01", requestedTake, CancellationToken.None);
+        var response = await service.GetActiveAsync("S01", "Windows", "POS_S01_0001", requestedTake, CancellationToken.None);
 
         Assert.Equal(expectedCount, response.Items.Count);
     }
@@ -120,7 +120,7 @@ public sealed class AdvertisementServiceTests
 
         var service = new AdvertisementPlaybackService(fixture.DbContext);
 
-        var response = await service.GetActiveAsync("S01", 20, CancellationToken.None);
+        var response = await service.GetActiveAsync("S01", "Windows", "POS_S01_0001", 20, CancellationToken.None);
 
         // 库里大小写不规范的值也按版式识别；空值与未知值一律回落为 any。
         Assert.Equal(["AD-L", "AD-P", "AD-A", "AD-U", "AD-E"], response.Items.Select(item => item.Id).ToArray());
@@ -133,6 +133,122 @@ public sealed class AdvertisementServiceTests
         Assert.Equal(1920, response.Items[1].MediaHeight);
         Assert.Null(response.Items[2].MediaWidth);
         Assert.Null(response.Items[2].MediaHeight);
+    }
+
+    [Theory]
+    [InlineData("Windows", "POS_S01_0001", "AD-ALL,AD-WIN")]
+    [InlineData("AndroidTablet", "POS_S01_0002", "AD-ALL,AD-TABLET,AD-ONE")]
+    [InlineData("AndroidTablet", "POS_S01_0003", "AD-ALL,AD-TABLET")]
+    [InlineData("iPadOS", "pos_s01_0004", "AD-ALL,AD-TABLET,AD-ONE")]
+    // 手持 Android 不是安卓平板；设备身份缺失时只播不限设备的广告。
+    [InlineData("Android", "POS_S01_0005", "AD-ALL")]
+    [InlineData(null, null, "AD-ALL")]
+    public async Task GetActiveAsync_FiltersByDeviceSystemOrSingleDevice(
+        string? deviceSystem,
+        string? deviceCode,
+        string expectedIds)
+    {
+        await using var fixture = await AdvertisementSqliteFixture.CreateAsync();
+        await fixture.SeedTargetedAsync("AD-ALL", 1, null, null);
+        await fixture.SeedTargetedAsync("AD-WIN", 2, ",Windows,", null);
+        await fixture.SeedTargetedAsync("AD-TABLET", 3, ",AndroidTablet,iPadOS,", null);
+        await fixture.SeedTargetedAsync("AD-ONE", 4, null, ",POS_S01_0002,POS_S01_0004,");
+        // 指定了本机但投放分店不是本店：分店与设备要同时满足。
+        await fixture.SeedTargetedAsync("AD-OTHER-STORE", 5, null, ",POS_S01_0002,", storeCode: "S02");
+
+        var response = await new AdvertisementPlaybackService(fixture.DbContext)
+            .GetActiveAsync("S01", deviceSystem, deviceCode, 20, CancellationToken.None);
+
+        Assert.Equal(expectedIds.Split(','), response.Items.Select(item => item.Id).ToArray());
+    }
+
+    [Fact]
+    public async Task GetActiveAsync_AppliesTakeAfterDeviceFilter()
+    {
+        await using var fixture = await AdvertisementSqliteFixture.CreateAsync();
+        for (var index = 1; index <= 25; index++)
+        {
+            await fixture.SeedTargetedAsync($"AD-WIN-{index:D2}", index, ",Windows,", null);
+        }
+
+        await fixture.SeedTargetedAsync("AD-TABLET", 99, ",AndroidTablet,", null);
+
+        // 排在前面的 25 条都投给 Windows，不能占掉平板的 20 条名额。
+        var response = await new AdvertisementPlaybackService(fixture.DbContext)
+            .GetActiveAsync("S01", "AndroidTablet", "POS_S01_0002", 20, CancellationToken.None);
+
+        Assert.Equal(["AD-TABLET"], response.Items.Select(item => item.Id).ToArray());
+    }
+
+    [Theory]
+    [InlineData("1.0.120", true)]
+    [InlineData("1.0.121", true)]
+    [InlineData("1.1.0", true)]
+    [InlineData(" 1.0.120-beta ", true)]
+    [InlineData("1.0.119", false)]
+    [InlineData("1.0.114", false)]
+    [InlineData("1.0.87", false)]
+    // 开发构建、没上报、乱码都当旧版。
+    [InlineData("0.0.0-local", false)]
+    [InlineData(null, false)]
+    [InlineData("", false)]
+    [InlineData("unknown", false)]
+    public async Task GetActiveAsync_WindowsNeedsRegisteredVersionAtLeast1_0_120(string? appVersion, bool expectAds)
+    {
+        await using var fixture = await AdvertisementSqliteFixture.CreateAsync();
+        await fixture.SeedTargetedAsync("AD-ALL", 1, null, null);
+        await fixture.SeedDeviceAsync("S01", "POS_S01_0009", "Windows", appVersion);
+
+        var response = await new AdvertisementPlaybackService(fixture.DbContext)
+            .GetActiveAsync("S01", "Windows", "POS_S01_0009", 20, CancellationToken.None);
+
+        Assert.Equal(expectAds ? ["AD-ALL"] : [], response.Items.Select(item => item.Id).ToArray());
+        Assert.Equal("S01", response.StoreCode);
+    }
+
+    [Fact]
+    public async Task GetActiveAsync_WindowsWithoutRegistrationGetsNoAds()
+    {
+        await using var fixture = await AdvertisementSqliteFixture.CreateAsync();
+        await fixture.SeedTargetedAsync("AD-ALL", 1, null, null);
+        // 同编号登记在别的分店，不算本店这台。
+        await fixture.SeedDeviceAsync("S02", "POS_S01_0009", "Windows", "1.0.120");
+
+        var response = await new AdvertisementPlaybackService(fixture.DbContext)
+            .GetActiveAsync("S01", "Windows", "POS_S01_0009", 20, CancellationToken.None);
+
+        Assert.Empty(response.Items);
+    }
+
+    [Fact]
+    public async Task GetActiveAsync_RegisteredWindowsIsGatedEvenWithoutSystemClaim()
+    {
+        await using var fixture = await AdvertisementSqliteFixture.CreateAsync();
+        await fixture.SeedTargetedAsync("AD-ALL", 1, null, null);
+        await fixture.SeedDeviceAsync("S01", "POS_S01_0009", "Windows", "1.0.110");
+
+        // 令牌里没有设备系统时以登记表为准，旧令牌的旧版 WPF 也拦得住。
+        var response = await new AdvertisementPlaybackService(fixture.DbContext)
+            .GetActiveAsync("S01", null, "POS_S01_0009", 20, CancellationToken.None);
+
+        Assert.Empty(response.Items);
+    }
+
+    [Theory]
+    [InlineData("AndroidTablet", "0.2.0 (22)+ota.01a25932")]
+    [InlineData("AndroidTablet", "0.2.0 (1)")]
+    [InlineData("iPadOS", null)]
+    [InlineData("iPadOS", "0.2.0")]
+    public async Task GetActiveAsync_TabletsGetAdsRegardlessOfVersion(string deviceSystem, string? appVersion)
+    {
+        await using var fixture = await AdvertisementSqliteFixture.CreateAsync();
+        await fixture.SeedTargetedAsync("AD-ALL", 1, null, null);
+        await fixture.SeedDeviceAsync("S01", "POS_S01_0009", deviceSystem, appVersion);
+
+        var response = await new AdvertisementPlaybackService(fixture.DbContext)
+            .GetActiveAsync("S01", deviceSystem, "POS_S01_0009", 20, CancellationToken.None);
+
+        Assert.Equal(["AD-ALL"], response.Items.Select(item => item.Id).ToArray());
     }
 
     [Fact]
@@ -209,7 +325,18 @@ public sealed class AdvertisementServiceTests
                 IsAutoCloseConnection = true
             });
 
-            client.CodeFirst.InitTables<Advertisement, AdvertisementStore>();
+            client.CodeFirst.InitTables<Advertisement, AdvertisementStore, AdvertisementDeviceTarget>();
+            // 版本门槛查 POSM 登记表；测试里 PosmDb 与 MainDb 是同一个 SQLite 库，只建用到的列。
+            client.Ado.ExecuteCommand("""
+                CREATE TABLE [POSM_设备注册信息表] (
+                    [分店代码] TEXT NOT NULL,
+                    [系统设备编号] TEXT NOT NULL,
+                    [设备系统] TEXT NULL,
+                    [应用版本] TEXT NULL
+                );
+                """);
+            // 既有用例里的 Windows 收银机 POS_S01_0001 默认登记为 1.0.120，保持「能收到广告」的原意。
+            SeedDeviceAsync("S01", "POS_S01_0001", "Windows", "1.0.120").GetAwaiter().GetResult();
             DbContext = CreateDbContext(client);
         }
 
@@ -240,6 +367,40 @@ public sealed class AdvertisementServiceTests
                 CreatedAt = advertisement.CreatedAt,
                 IsDeleted = storeIsDeleted
             }).ExecuteCommandAsync();
+        }
+
+        public async Task SeedTargetedAsync(
+            string id,
+            int sortOrder,
+            string? targetDeviceSystems,
+            string? targetDeviceCodes,
+            string storeCode = "S01")
+        {
+            var now = DateTime.UtcNow;
+            var advertisement = CreateAdvertisement(
+                id, id, "video", sortOrder, now.AddMinutes(-1), now.AddHours(-1), now.AddHours(1));
+            await SeedAdvertisementAsync(advertisement, storeCode);
+            if (targetDeviceSystems is null && targetDeviceCodes is null)
+            {
+                return;
+            }
+
+            await client.Insertable(new AdvertisementDeviceTarget
+            {
+                AdvertisementId = id,
+                TargetDeviceSystems = targetDeviceSystems,
+                TargetDeviceCodes = targetDeviceCodes
+            }).ExecuteCommandAsync();
+        }
+
+        public Task SeedDeviceAsync(string storeCode, string deviceCode, string? deviceSystem, string? appVersion)
+        {
+            return client.Ado.ExecuteCommandAsync(
+                "INSERT INTO [POSM_设备注册信息表] ([分店代码], [系统设备编号], [设备系统], [应用版本]) VALUES (@StoreCode, @DeviceCode, @DeviceSystem, @AppVersion)",
+                new SugarParameter("@StoreCode", storeCode),
+                new SugarParameter("@DeviceCode", deviceCode),
+                new SugarParameter("@DeviceSystem", deviceSystem),
+                new SugarParameter("@AppVersion", appVersion));
         }
 
         public ValueTask DisposeAsync()

@@ -2,6 +2,7 @@ using AutoMapper;
 using BlazorApp.Api.Data;
 using BlazorApp.Api.Interfaces.React;
 using BlazorApp.Api.Services;
+using BlazorApp.Api.Services.ProductCosts;
 using BlazorApp.Shared.DTOs;
 using BlazorApp.Shared.Helper;
 using BlazorApp.Shared.Models;
@@ -946,6 +947,17 @@ namespace BlazorApp.Api.Services.React
                                 srp.UpdatedAt == DateTime.UtcNow
                             );
                             totalAffected += await srpUpdate.ExecuteCommandAsync();
+
+                            if (dto.OEMPrice.HasValue)
+                            {
+                                // 全部分店主价都改了，一品多码跟着改；套装子项保留自身定价。
+                                await StoreMultiCodeRetailPriceFollower.FollowProductsAsync(
+                                    db,
+                                    productCodes,
+                                    storeCodes: null,
+                                    actorName
+                                );
+                            }
 
                             if (dto.ImportPrice.HasValue)
                             {

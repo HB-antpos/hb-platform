@@ -7,7 +7,7 @@ using Microsoft.AspNetCore.Mvc;
 namespace BlazorApp.Api.Controllers;
 
 /// <summary>
-/// 移动端「App 安装」页只读接口：只暴露两端最新正式版的版本号与安装地址，
+/// 移动端「App 安装」页只读接口：只暴露员工 App 两端、安卓平板 POS、WPF 收银端最新正式版的版本号与安装地址，
 /// 不含策略、历史与回撤等版本管理数据，因此使用独立权限而不复用 System.ViewAppDownloads。
 /// </summary>
 [ApiController]
@@ -15,7 +15,8 @@ namespace BlazorApp.Api.Controllers;
 [Authorize]
 public sealed class MobileAppInstallLinksController(
     IMobileAppBuildService buildService,
-    IIosAppStoreReleaseService iosReleaseService
+    IIosAppStoreReleaseService iosReleaseService,
+    IWpfAppReleaseService wpfReleaseService
 ) : ControllerBase
 {
     private const string ProductionProfile = "production";
@@ -39,11 +40,30 @@ public sealed class MobileAppInstallLinksController(
             return Ok(ApiResponse<MobileAppInstallLinksDto>.Error(androidResult.Message, androidResult.ErrorCode, androidResult.Details));
         }
 
+        // 收银端两项是后加的入口：查询失败只让对应选项显示「暂无」，不拖垮员工 App 的安装链接。
+        var tabletResult = await buildService.GetLatestAsync(MobileAppKeys.PosIpad, ProductionProfile);
+        var wpfResult = await wpfReleaseService.GetPolicyTargetReleaseAsync(ProductionProfile);
+
         return Ok(ApiResponse<MobileAppInstallLinksDto>.OK(new MobileAppInstallLinksDto
         {
             Ios = MapIos(iosResult.Data),
             Android = MapAndroid(androidResult.Data),
+            AndroidTablet = tabletResult.Success ? MapAndroid(tabletResult.Data) : null,
+            Wpf = wpfResult.Success ? MapWpf(wpfResult.Data) : null,
         }));
+    }
+
+    private static MobileAppInstallWpfDto? MapWpf(WpfAppReleaseDto? release)
+    {
+        return release == null || string.IsNullOrWhiteSpace(release.DownloadUrl)
+            ? null
+            : new MobileAppInstallWpfDto
+            {
+                Version = release.Version,
+                DownloadUrl = release.DownloadUrl,
+                FileSize = release.FileSize,
+                PublishedAt = release.PublishedAt,
+            };
     }
 
     private static MobileAppInstallIosDto? MapIos(IEnumerable<IosAppStoreReleaseDto>? releases)

@@ -22,18 +22,21 @@ export function PhotoPickerField({
   error,
   onAppend,
   onRemove,
+  reserved = 0,
 }: {
   photos: FacePhotoDraft[];
   disabled?: boolean;
   error?: string;
   onAppend: (photos: FacePhotoDraft[]) => void;
   onRemove: (key: string) => void;
+  /** 服务端会另外加上的张数（抓拍人脸图），占用同一个张数上限。 */
+  reserved?: number;
 }) {
   const { t } = useAppTranslation("faceMatch");
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const [blockedKind, setBlockedKind] = useState<"camera" | "library" | null>(null);
-  const remaining = remainingPhotoSlots(photos.length, UNWELCOME_PHOTO_MAX);
+  const remaining = remainingPhotoSlots(photos.length + reserved, UNWELCOME_PHOTO_MAX);
   const locked = disabled || busy;
 
   /** 压缩一批选中资源并加入列表；个别失败不影响其余，最后统一提示第一条原因。 */
@@ -118,7 +121,7 @@ export function PhotoPickerField({
           {t("form.photos")}
           <Text style={styles.required}>{" *"}</Text>
         </Text>
-        <Text style={styles.count}>{t("photo.count", { count: photos.length, max: UNWELCOME_PHOTO_MAX })}</Text>
+        <Text style={styles.count}>{t("photo.count", { count: photos.length + reserved, max: UNWELCOME_PHOTO_MAX })}</Text>
       </View>
       <Text style={styles.hint}>{t("form.photosHint")}</Text>
       <View style={styles.grid}>

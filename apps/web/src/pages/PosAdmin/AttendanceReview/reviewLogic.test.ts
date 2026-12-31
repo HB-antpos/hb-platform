@@ -4,14 +4,16 @@ import type { AttendanceApprovalDto, AttendanceScheduleDto } from '../../../type
 import {
   buildDayPreviewFromRecord,
   buildTimelineModel,
+  canRejectItem,
   canReviewItem,
   canSelectForBatch,
   countByCategory,
   describeSubmittedTime,
-  findAutoClockOutPunchGuid,
+  paidHoursAfterOvertime,
   getReviewCategory,
   initialsOf,
   isBatchableCategory,
+  isSystemGenerated,
   pickNextApprovalGuid,
   summarizePending,
   tierOfWorkDate,
@@ -37,10 +39,26 @@ assert.equal(getReviewCategory(item({ sourceType: 'PublicHolidayPay' })), 'Publi
 
 // 批量只开放给补卡、请假、打卡异常
 assert.deepEqual(
-  (['PunchAdjustment', 'Leave', 'Punch', 'Overtime', 'MealBreak', 'MissingClockOut', 'PaidSick', 'PaidAnnual', 'AnnualCashOut', 'PublicHolidayPay'] as const)
+  (['PunchAdjustment', 'Leave', 'Punch', 'Overtime', 'MealBreak', 'MissingClockOut', 'NoShow', 'PaidSick', 'PaidAnnual', 'AnnualCashOut', 'PublicHolidayPay', 'WeeklyMakeup'] as const)
     .filter(isBatchableCategory),
   ['PunchAdjustment', 'Leave', 'Punch'],
 )
+
+// 缺勤（整班未打卡）：独立分类、系统生成、只能确认不能驳回、不能批量
+const noShow = item({ sourceType: 'NoShow', scheduleStartTime: '09:00', scheduleEndTime: '17:00' })
+assert.equal(getReviewCategory(noShow), 'NoShow')
+assert.equal(isSystemGenerated(noShow), true)
+assert.equal(isSystemGenerated({ sourceType: 'Overtime' }), true, '没有店长标记的加班是改版前系统生成的')
+assert.equal(isSystemGenerated({ sourceType: 'Overtime', isManagerCreated: true }), false, '店长创建的加班不算系统生成')
+assert.equal(canRejectItem(noShow), false)
+assert.equal(canRejectItem(item({ sourceType: 'MissingClockOut' })), false, '漏下班只有录入下班时间或这段不计工时')
+const latePunch = { punchGuid: 'p', punchType: 'ClockIn' as const, punchTimeLocal: '2026-12-21T13:42:00', status: 'Late', mayHaveMissedClockIn: true }
+assert.equal(canRejectItem(item({ sourceType: 'Punch', scheduleStartTime: '09:00', punch: latePunch })), false, '有排班的打卡异常没有拒绝')
+assert.equal(canRejectItem(item({ sourceType: 'Punch', punch: { ...latePunch, status: 'NoSchedule' } })), true, '没有排班的打卡仍是批准 / 拒绝')
+assert.equal(canRejectItem(item({ sourceType: 'WeeklyMakeup' })), true)
+assert.equal(getReviewCategory(item({ sourceType: 'WeeklyMakeup' })), 'WeeklyMakeup')
+assert.equal(isSystemGenerated({ sourceType: 'WeeklyMakeup' }), true)
+assert.equal(canSelectForBatch(noShow, MANAGER), false)
 
 // 本人申请：不能勾选批量；没有 ReviewSelf 不能审，有则可逐条审（GUID 大小写不敏感）
 const own = item({ applicantUserGuid: 'u-manager' })
@@ -127,11 +145,6 @@ assert.equal(jackPreview.workedHoursAfter, 8.02)
 assert.equal(jackPreview.workedHours, 3.55)
 assert.equal(jackPreview.paidHours, 3.5)
 assert.equal(jackPreview.tier, 'sunday')
-assert.equal(findAutoClockOutPunchGuid(jackRecord), 'auto-2')
-// 漏下班：店长填 21:30，只改最后一段的结束
-const missing = buildDayPreviewFromRecord(jackRecord, item({ sourceType: 'MissingClockOut', workDate: '2026-10-18' }), '17:30')
-assert.deepEqual(missing.proposedSegments, [{ start: '13:02', end: '17:30' }])
-assert.equal(missing.workedHoursAfter, 8.02)
 // 改上班卡：新段从申请时间到原下班
 const clockInPreview = buildDayPreviewFromRecord(jackRecord, item({
   sourceType: 'PunchAdjustment',
@@ -166,4 +179,31 @@ console.log('reviewLogic.test.ts: ok')
   assert.equal(one.outside, 1, '范围外只数当前选的店')
   assert.equal(one.outsideFrom, '2026-11-10')
   assert.deepEqual(summarizePending([], '2026-11-16', '2026-11-22'), { byStore: {}, outside: 0, outsideFrom: undefined, outsideTo: undefined })
+}
+
+// 加班审核的计薪工时（工资口径）：Breanna 11-24 排班 09:00–17:30、打卡约 07:45–17:5x，候选加班 75 分钟。
+// 「现在」只计排班内 510 − 用餐 30 = 480（8.00 h），不再把未批的早到 / 晚走算进去；
+// 批准后按输入实时推算，超过候选分钟按候选封顶。
+{
+  const record: AttendanceScheduleDto = {
+    ...jackRecord,
+    workedMinutes: 583,
+    paidMinutes: 553,
+    payrollPaidMinutes: 480,
+    candidateOvertimeMinutes: 75,
+    approvedOvertimeMinutes: 0,
+  }
+  const preview = buildDayPreviewFromRecord(record, item({ sourceType: 'Overtime', workDate: '2026-11-24' }))
+  assert.equal(preview.paidHours, 8, '计薪工时（现在）用工资口径，不含未批加班')
+  assert.equal(paidHoursAfterOvertime(preview, 0), 8, '批 0 分钟＝只计排班内')
+  assert.equal(paidHoursAfterOvertime(preview, 75), 9.25)
+  assert.equal(paidHoursAfterOvertime(preview, 30), 8.5)
+  assert.equal(paidHoursAfterOvertime(preview, 120), 10, '店长创建的加班可以多于打卡，不按打卡封顶')
+  assert.equal(paidHoursAfterOvertime(preview, null), 8)
+  // 已有另一条已批 30 分钟：工资口径已含这 30，本次再批 30 → 共 60
+  assert.equal(paidHoursAfterOvertime({ payrollPaidMinutes: 510 }, 30), 9)
+  // 旧后端没有工资口径字段：退回旧 paidMinutes，且不做批准后推算
+  const legacy = buildDayPreviewFromRecord({ ...record, payrollPaidMinutes: undefined }, item({ sourceType: 'Overtime', workDate: '2026-11-24' }))
+  assert.equal(legacy.paidHours, 9.22)
+  assert.equal(paidHoursAfterOvertime(legacy, 75), undefined)
 }

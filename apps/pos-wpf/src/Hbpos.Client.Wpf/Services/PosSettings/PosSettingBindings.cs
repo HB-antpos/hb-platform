@@ -89,6 +89,28 @@ internal sealed class AutoRestartBinding(ISystemRestartSettingsStore store) : IP
 }
 
 /// <summary>
+/// 凌晨自动休眠、早上自动唤醒：本机默认关，只有明确存成开才算开；与服务端「三层都没设置沿用本机值」一致，
+/// 升级后不会有收银机凭空开始休眠。存储与 <see cref="SystemHibernateSettingsStore"/> 是同一个键，协调器读到的就是这里写的值。
+/// </summary>
+internal sealed class AutoHibernateBinding(ISystemHibernateSettingsStore store) : IPosSettingBinding
+{
+    public string Key => PosSettingKeys.AutoHibernate;
+
+    public Task<bool> ReadAsync(CancellationToken cancellationToken = default) =>
+        store.IsEnabledAsync(cancellationToken);
+
+    public async Task WriteAsync(bool value, CancellationToken cancellationToken = default)
+    {
+        if (await ReadAsync(cancellationToken) == value)
+        {
+            return;
+        }
+
+        await store.SetEnabledAsync(value, cancellationToken);
+    }
+}
+
+/// <summary>
 /// 现金存入 / 取出：这是新功能，本机之前没有对应设置，所以单独存一个键；没存过按「关」，
 /// 与服务端「三层都没设置时缺省为关」一致。
 /// </summary>
@@ -139,6 +161,33 @@ internal sealed class CustomerDisplayAdvertisementsBinding(ICustomerDisplayWindo
     }
 }
 
+/// <summary>
+/// 客显小票二维码：付款成功卡片上是否出现「显示小票二维码」按钮（点了客显才显示二维码），以及上传订单时是否登记小票令牌。
+/// 本机默认关——只有明确存成 "true" 才算开；与服务端「三层都没设置沿用本机值」一致，升级后不会凭空多出按钮。
+/// </summary>
+internal sealed class CustomerDisplayReceiptQrBinding(ILocalAppSettingsRepository repository) : IPosSettingBinding
+{
+    internal const string StorageKey = "PosSettings:CustomerDisplayReceiptQr";
+
+    public string Key => PosSettingKeys.CustomerDisplayReceiptQr;
+
+    public async Task<bool> ReadAsync(CancellationToken cancellationToken = default) =>
+        string.Equals(
+            (await repository.GetValueAsync(StorageKey, cancellationToken))?.Trim(),
+            bool.TrueString,
+            StringComparison.OrdinalIgnoreCase);
+
+    public async Task WriteAsync(bool value, CancellationToken cancellationToken = default)
+    {
+        if (await ReadAsync(cancellationToken) == value)
+        {
+            return;
+        }
+
+        await repository.SetValueAsync(StorageKey, value ? bool.TrueString : bool.FalseString, cancellationToken);
+    }
+}
+
 /// <summary>按 <see cref="PosSettingCatalog"/> 里 WPF 支持的项，创建全部本机存储适配。</summary>
 public static class PosSettingBindings
 {
@@ -179,8 +228,10 @@ public static class PosSettingBindings
                 settings => settings.ShowOrderList,
                 (settings, value) => settings with { ShowOrderList = value }),
             new AutoRestartBinding(restartStore),
+            new AutoHibernateBinding(new SystemHibernateSettingsStore(repository)),
             new ZellerUnmatchedRefundBinding(cardTerminalStore),
             new CustomerDisplayAdvertisementsBinding(customerDisplayPreferences),
+            new CustomerDisplayReceiptQrBinding(repository),
         ];
     }
 }

@@ -1,0 +1,2 @@
+# 只用于 prepare_face_models.py 的 YuNet 转换。版本固定：转换结果的 SHA-256 与这个版本绑定（见脚本里的 EXPECTED_DYNAMIC_SHA256）。
+onnx==1.23.2

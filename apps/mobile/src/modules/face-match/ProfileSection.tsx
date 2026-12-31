@@ -229,6 +229,8 @@ function ProfileForm({
       <SwitchRow label={t("settings.profile.fields.staffExclusionEnabled")} hint={t("settings.profile.hints.staffExclusion")} value={edits.staffExclusionEnabled} disabled={readOnly} onChange={(staffExclusionEnabled) => patch({ staffExclusionEnabled })} />
       <SwitchRow label={t("settings.profile.fields.trafficDedupEnabled")} hint={t("settings.profile.hints.trafficDedup")} value={edits.trafficDedupEnabled} disabled={readOnly} onChange={(trafficDedupEnabled) => patch({ trafficDedupEnabled })} />
       <SwitchRow label={t("settings.profile.fields.unwelcomeListEnabled")} hint={t("settings.profile.hints.unwelcomeList")} value={edits.unwelcomeListEnabled} disabled={readOnly} onChange={(unwelcomeListEnabled) => patch({ unwelcomeListEnabled })} />
+      <SwitchRow label={t("settings.profile.fields.hitPhotoPhoneEnabled")} hint={t("settings.profile.hints.hitPhotoPhone")} value={edits.hitPhotoPhoneEnabled} disabled={readOnly} onChange={(hitPhotoPhoneEnabled) => patch({ hitPhotoPhoneEnabled })} />
+      <SwitchRow label={t("settings.profile.fields.hitPhotoPosEnabled")} hint={t("settings.profile.hints.hitPhotoPos")} value={edits.hitPhotoPosEnabled} disabled={readOnly} onChange={(hitPhotoPosEnabled) => patch({ hitPhotoPosEnabled })} />
 
       {/* 命中自动确认阈值：紧跟「启用不受欢迎人员名单」开关。输入框存文本，校验与解析见 profile-form；填 0 表示不自动确认。 */}
       <TextInput

@@ -45,8 +45,8 @@ assert.match(apiCore, /"\/react\/v1\/face-match\/traffic\/overview"/);
 assert.match(apiCore, /if \(query\.anchor\) params\.anchor = query\.anchor/);
 assert.match(apiCore, /"Cache-Control": "no-store"/);
 
-// 6) 入口守卫：登录、非审核壳、FaceMatch.Traffic.View；页面进入前先过守卫，再渲染内容。
-assert.match(access, /isAuthenticated && !isReview && hasPermission\(PERMISSIONS\.FaceMatch\.Traffic\.View\)/);
+// 6) 入口守卫：登录、非审核壳、StoreTraffic.View（取代已下线的 FaceMatch.Traffic.View）；页面进入前先过守卫，再渲染内容。
+assert.match(access, /isAuthenticated && !isReview && hasPermission\(PERMISSIONS\.StoreTraffic\.View\)/);
 assert.match(screen, /iosReviewOfflineGuardActive/);
 assert.match(screen, /canViewTrafficStats\(isAuthenticated, hasPermission, review\)/);
 assert.match(screen, /if \(blocked\) return <FaceScreenMessage/);
@@ -60,5 +60,15 @@ assert.match(body, /compare\.hours/);
 // 8) 自动刷新只在页面前台、且当期（含今天）时进行。
 const hook = read("use-traffic.ts");
 assert.match(hook, /refetchInterval: \(query\) => \(focused && query\.state\.data\?\.isCurrent \? LIVE_REFRESH_MS : false\)/);
+
+// 9) 营业额 / 客单数只在后端按「营业额报表」权限带回时展示；没带回（无权限或旧后端）时页面与以前一样。
+const normalize = read("normalize.ts");
+const sales = read("sales.ts");
+assert.match(normalize, /if \(!salesIncluded \|\| !value \|\| typeof value !== "object"\) return null/);
+assert.match(body, /sales=\{overview\.salesIncluded \? buildHeroSales\(/);
+assert.match(body, /const activeMetric: TrafficMetric = overview\.salesIncluded \? metric : "visits"/);
+// 营业额涨跌只比收银统计已完整的小时（统计整点、半点才刷新，比客流慢）。
+assert.match(sales, /export function completedSalesHourCount/);
+assert.match(sales, /if \(!updated \|\| updated\.date !== overview\.today\) return 0/);
 
 console.log("traffic-stats source-contract tests passed");

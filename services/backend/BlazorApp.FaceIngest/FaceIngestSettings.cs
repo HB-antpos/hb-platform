@@ -32,6 +32,7 @@ internal sealed partial class FaceIngestSettings
         ProcessingEnabled = options.ProcessingEnabled;
         ProcessingIntervalSeconds = options.ProcessingIntervalSeconds;
         ProcessingBatchSize = options.ProcessingBatchSize;
+        ProcessingParallelism = options.ProcessingParallelism;
         ProcessingMaxAttempts = options.ProcessingMaxAttempts;
         DatabaseConnectionString = databaseConnectionString;
         CameraRefreshSeconds = options.Database.CameraRefreshSeconds;
@@ -84,6 +85,9 @@ internal sealed partial class FaceIngestSettings
 
     /// <summary>每轮最多处理条数。</summary>
     public int ProcessingBatchSize { get; }
+
+    /// <summary>同时处理的门店数（同店串行、跨店并行）。</summary>
+    public int ProcessingParallelism { get; }
 
     /// <summary>单条最多尝试次数。</summary>
     public int ProcessingMaxAttempts { get; }
@@ -145,6 +149,10 @@ internal sealed partial class FaceIngestSettings
 
         RequirePositive(problems, nameof(FaceIngestOptions.ProcessingIntervalSeconds), options.ProcessingIntervalSeconds);
         RequirePositive(problems, nameof(FaceIngestOptions.ProcessingBatchSize), options.ProcessingBatchSize);
+        if (options.ProcessingParallelism is < 1 or > 32)
+        {
+            problems.Add("FaceIngest:ProcessingParallelism must be between 1 and 32.");
+        }
         RequirePositive(problems, nameof(FaceIngestOptions.ProcessingMaxAttempts), options.ProcessingMaxAttempts);
         var databaseConnectionString = ValidateDatabase(problems, options.Database);
         ValidateCos(problems, options.Cos);
@@ -202,9 +210,9 @@ internal sealed partial class FaceIngestSettings
                 tokenHashBytes = Convert.FromHexString(tokenHash);
             }
 
-            // 中文注释：缺省（null）视为启用；写了就必须是 true / false。JSON 里的 null 经配置系统变成空字符串，同样不合法。
-            var enabled = true;
-            if (camera.Enabled is not null && !bool.TryParse(camera.Enabled, out enabled))
+            // 中文注释：没写 = 启用（属性自带默认值 "true"）；写了就必须是 true / false。
+            // JSON 里写 null：.NET 9 及以前配置系统把它变成空字符串，.NET 10 起原样给 null，两种都不合法。
+            if (!bool.TryParse(camera.Enabled, out var enabled))
             {
                 problems.Add($"{prefix}:Enabled for camera '{cameraId}' must be true or false.");
                 valid = false;

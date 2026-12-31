@@ -58,6 +58,15 @@ jest.mock("../db/pos-database", () => {
   throw new Error("Startup OTA recovery must not load PosDatabase.");
 });
 jest.mock("expo-updates", () => mockUpdates);
+// OTA channel 记录走本机 KV；测试里换成空存储（真模块是 ESM，Jest 不转换）。
+jest.mock("expo-sqlite/kv-store", () => ({
+  __esModule: true,
+  default: {
+    getItemSync: () => null,
+    setItemSync: () => undefined,
+    removeItemSync: () => true,
+  },
+}));
 jest.mock("expo-constants", () => ({
   __esModule: true,
   default: {
@@ -155,9 +164,10 @@ describe("loadExpoStartupOtaRecovery", () => {
     mockTransportFactory.mockClear();
     mockUpdates.setUpdateRequestHeadersOverride.mockClear();
     mockUpdates.reloadAsync.mockClear();
+    mockUpdates.fetchUpdateAsync.mockClear();
   });
 
-  it("只用 Keychain 设备凭据请求受控 OTA 策略，套用后 reload 且不清除本地数据", async () => {
+  it("只用 Keychain 设备凭据请求受控 OTA 策略，只下载不 reload，且不清除本地数据", async () => {
     await seedRegisteredDevice();
     const before = new Map(mockSecureValues);
     const recovery = await loadExpoStartupOtaRecovery({
@@ -169,7 +179,7 @@ describe("loadExpoStartupOtaRecovery", () => {
       requirement: "required",
       releaseMessage: null,
     });
-    await recovery.apply();
+    await expect(recovery.apply()).resolves.toEqual({ phase: "downloaded" });
 
     const [baseUrl, , , failureHandler] =
       mockTransportFactory.mock.calls[0] ?? [];
@@ -193,14 +203,14 @@ describe("loadExpoStartupOtaRecovery", () => {
         },
       },
     });
-    // iPad 执行端口在核验期间定向分店 channel，reload 前已清除覆盖。
-    expect(mockUpdates.setUpdateRequestHeadersOverride).toHaveBeenCalledWith({
+    // iPad 执行端口在核验期间定向分店 channel；下载成功后保留该覆盖，
+    // 否则 expo-updates 冷启动会因请求头不一致跳过这个更新（2026-11-27 build 20 真机）。
+    expect(mockUpdates.setUpdateRequestHeadersOverride).toHaveBeenLastCalledWith({
       "expo-channel-name": "pos-ipad-production-store-1013",
     });
-    expect(mockUpdates.setUpdateRequestHeadersOverride).toHaveBeenLastCalledWith(
-      null,
-    );
-    expect(mockUpdates.reloadAsync).toHaveBeenCalledTimes(1);
+    expect(mockUpdates.fetchUpdateAsync).toHaveBeenCalledTimes(1);
+    // expo-modules-core 3.0.30 在进程内 reload 拆运行时会闪退：生产装配必须从不调用。
+    expect(mockUpdates.reloadAsync).not.toHaveBeenCalled();
     expect(mockSecureValues).toEqual(before);
   });
 

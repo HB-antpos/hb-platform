@@ -22,11 +22,15 @@ const WEB_MENU: MenuSource[] = ([
   ["/warehouse/store-orders", "Store orders", "分店订货", ["Warehouse.ManageOrders"]],
   ["/warehouse/preorders", "Preorders", "预订单", ["Warehouse.ManageOrders"]],
   ["/warehouse/store-order-import-price-variance", "Import price variance", "导入价格差异", ["Warehouse.ManageOrders"]],
+  // 仓库打包（Web「仓库管理」组）：Warehouse.Packing；管理仓库 / 管理仓库订货按后端别名自动具备。
+  ["/warehouse/packing", "Warehouse packing", "仓库打包", ["Warehouse.Packing", "Warehouse.Manage", "Warehouse.ManageOrders"]],
   ["/warehouse/containers", "Containers", "货柜管理", ["Container.View"]],
   ["/warehouse/products", "Warehouse products", "仓库商品", ["Warehouse.ManageProducts"]],
   ["/warehouse/categories", "Categories", "分类管理", ["Warehouse.ManageCategories"]],
   ["/warehouse/locations", "Locations", "库位管理", ["Warehouse.ManageLocations"]],
   ["/warehouse/product-grade-management", "Product grades", "商品等级", ["Warehouse.ManageProducts"]],
+  // 商品陈列图是 Web「仓库管理」下的独立菜单项（地址仍是 /pos-admin/planograms）；与后端 FullMenu 一致，入口只认 Planogram.View（Edit / Manage 经后端别名自动满足）。
+  ["/pos-admin/planograms", "Planograms", "商品陈列图", ["Planogram.View"]],
   ["/domestic-purchase/china-suppliers", "China suppliers", "国内供应商", ["DomesticPurchase.ManageSuppliers"]],
   ["/domestic-purchase/domestic-products", "Domestic products", "国内商品", ["Products.View"]],
   ["/domestic-purchase/prefix-code-management", "Prefix codes", "前缀编码", ["DomesticPurchase.ManagePrefixCodes"]],
@@ -48,11 +52,11 @@ const WEB_MENU: MenuSource[] = ([
   ["/pos-admin/store-product-price", "Store product prices", "分店商品价格", ["StoreProducts.View"]],
   ["/pos-admin/pricing-strategies", "Pricing strategies", "定价策略", ["PricingStrategy.View"]],
   ["/pos-admin/promotions", "Promotions", "促销管理", ["Promotions.View"]],
-  // 商品陈列图是「商品与价格」合并页的页签；与后端 FullMenu 一致，入口只认 Planogram.View（Edit / Manage 经后端别名自动满足）。
-  ["/pos-admin/planograms", "Planograms", "商品陈列图", ["Planogram.View"]],
   ["/pos-admin/advertisements", "Advertisements", "广告管理", ["Advertisements.View"]],
   ["/pos-admin/cash-register-users", "Cashier barcodes", "收银用户", ["Store.ManageOperations"]],
   ["/pos-admin/operation-logs", "Operation logs", "操作日志", ["Permissions.PosTerminal.Audit.View"]],
+  // 与后端 FullMenu 一致：分店客流统计（只有计数）2026-11-30 从人脸比对页挪出，只认 StoreTraffic.View（紧跟操作日志）。
+  ["/pos-admin/store-traffic", "Store traffic", "分店客流统计", ["StoreTraffic.View"]],
   ["/pos-admin/linkly-settlements", "Linkly settlements", "Linkly 结算", [], { requireAdmin: true }],
   // 与后端 FullMenu 一致：日结记录只认独立权限码 DailyCloseRecords.View（紧跟 Linkly 结算）。
   ["/pos-admin/daily-closes", "Daily closes", "日结记录", ["DailyCloseRecords.View"]],
@@ -65,8 +69,8 @@ const WEB_MENU: MenuSource[] = ([
   ["/pos-admin/myob", "MYOB integration", "MYOB 对接", ["Myob.Connection.Manage", "Myob.Employee.Bind", "Myob.Payslip.ViewManagedStore", "Myob.Payslip.ViewAllStores", "Attendance.Payroll.Edit"]],
   ["/pos-admin/sales-orders", "Sales orders", "销售订单", ["Orders.View"]],
   ["/pos-admin/local-supplier-invoices", "Local supplier invoices", "本地供应商发票", ["LocalPurchase.View"]],
-  // 扫码打包（分店 + 总仓共用，在 Web「收银管理」组下）：分店 StorePacking.Use，总仓 Warehouse.Packing；管理仓库 / 管理仓库订货按后端别名自动具备。
-  ["/packing", "Scan packing", "扫码打包", ["StorePacking.Use", "Warehouse.Packing", "Warehouse.Manage", "Warehouse.ManageOrders"]],
+  // 分店打包（Web「收银管理」组）：只认 StorePacking.Use；总仓打包在「仓库管理 → 仓库打包」。
+  ["/packing", "Store packing", "分店打包", ["StorePacking.Use"]],
 ] as MenuRow[]).map(toSource("web"));
 
 const MOBILE_MENU: MenuSource[] = ([
@@ -74,20 +78,23 @@ const MOBILE_MENU: MenuSource[] = ([
   ["orders", "Orders", "订单", ["OrderFront", "Orders.View", "Warehouse.ManageOrders", "Warehouse.Manage"]],
   ["sales-orders", "POS orders", "POS 订单", ["SalesOrders.View"]],
   ["cart", "Cart", "购物车", ["Orders.Create"]],
+  // 与后端 FullAppMenu 的 supplier-assistant 一致：只认 OrderFront.View（订货助手接口对非管理员同样要求它）。
+  ["supplier-assistant", "Ordering assistant", "订货助手", ["OrderFront"]],
   ["warehouse", "Products & locations", "商品和货位管理", ["Warehouse.ManageProducts"]],
   ["containers", "Containers", "货柜管理", ["Container.View"]],
   // 与后端 FullAppMenu 的 AnyPermissions 一致：拣货专用权限，或管理仓库 / 管理仓库订货任一即可见。
   ["warehouse-picking", "Order picking", "订单拣货", ["Warehouse.Picking", "Warehouse.Manage", "Warehouse.ManageOrders"]],
-  // 与后端 FullAppMenu 的 AnyPermissions 一致：分店打包权限、总仓打包权限，或管理仓库 / 管理仓库订货任一即可见（分店、总仓共用）。
-  ["packing", "Packing", "扫码打包", ["StorePacking.Use", "Warehouse.Packing", "Warehouse.Manage", "Warehouse.ManageOrders"]],
+  // 与后端 FullAppMenu 一致：仓库打包认 Warehouse.Packing 或管理仓库 / 管理仓库订货；分店打包只认 StorePacking.Use。
+  ["warehouse-packing", "Warehouse packing", "仓库打包", ["Warehouse.Packing", "Warehouse.Manage", "Warehouse.ManageOrders"]],
+  ["packing", "Store packing", "分店打包", ["StorePacking.Use"]],
   ["domestic-purchase", "China purchasing", "国内采购", ["DomesticPurchase.ManageProducts"]],
   ["local-supplier-invoices", "Local supplier invoices", "本地供应商发票", ["LocalPurchase.MobileView", "LocalPurchase.View"]],
   ["advertisements", "Advertisements", "广告", ["Advertisements.View"]],
   ["promotions", "Promotions", "促销", ["Promotions.View"]],
   ["product-query", "Product query", "商品查询", ["StoreProducts.View"]],
   ["seasonal-product-insights", "Seasonal products", "季节商品查询", ["SeasonalProductInsights.View"]],
-  // 与后端 FullAppMenu 的 traffic-stats 一致：只认 FaceMatch.Traffic.View（只读计数，不含生物信息）。
-  ["traffic-stats", "Foot traffic", "客流统计", ["FaceMatch.Traffic.View"]],
+  // 与后端 FullAppMenu 的 traffic-stats 一致：只认 StoreTraffic.View（只读计数，不含生物信息；取代已下线的 FaceMatch.Traffic.View）。
+  ["traffic-stats", "Store traffic", "分店客流", ["StoreTraffic.View"]],
   // 与后端 FullAppMenu 的 pricing-strategies 一致：只认 PricingStrategy.View（Edit 只决定页面里能不能改，不决定入口）。
   ["pricing-strategies", "Pricing rules", "自动价格策略", ["PricingStrategy.View"]],
   // 与后端 FullAppMenu 的 special-product-categories 一致：入口按「管理特殊商品」授权（页面内的读接口另按 View 校验）。
@@ -98,7 +105,13 @@ const MOBILE_MENU: MenuSource[] = ([
   ["store-cash", "Cash", "现金", ["Cash.Overview.View"]],
   // 与后端 FullAppMenu 的 pos-settings 一致：入口只认 PosSettings.View（Manage 只决定页面里能不能改）。
   ["pos-settings", "POS Settings", "收银端设置", ["PosSettings.View"]],
+  // 与后端 FullAppMenu 的 pos-messages 一致：入口只认 PosMessages.View（Send 只决定页面里能不能发送、撤回）。
+  ["pos-messages", "POS Screen Messages", "收银屏消息", ["PosMessages.View"]],
+  // 与后端 FullAppMenu 的 mail 一致：分店邮箱或个人工作邮箱任一权限即可进入（任一即可，所以两个码都列）。
+  ["mail", "Mail", "邮件", ["Mail.StoreUse", "Mail.PersonalUse"]],
   ["attendance-personal", "My attendance", "我的考勤", ["Attendance.Schedule.ViewSelf"]],
+  // 与后端 FullAppMenu 的 chat 一致：入口只认 Chat.Use（拉人、管群、对讲各有单独的权限，只决定页面里能做什么）。
+  ["chat", "Group chat", "群聊", ["Chat.Use"]],
   ["attendance-management", "Attendance management", "考勤管理", [
     "Attendance.Schedule.ViewStore", "Attendance.Schedule.EditManagedStore", "Attendance.Availability.ViewManagedStore",
     "Attendance.Punch.ViewManagedStore", "Attendance.Approval.ViewManagedStore", "Attendance.Approval.ReviewManagedStore",
@@ -122,10 +135,12 @@ const MOBILE_MENU: MenuSource[] = ([
   ["permissions", "Permission management", "权限管理", ["Roles.View"]],
   ["employee-profile", "Employee profile", "员工档案", ["EmployeeProfiles.View"]],
   ["employee-profile-review", "Profile review", "档案审核", ["EmployeeProfiles.ReviewSensitiveManagedStore"]],
-  // 「人脸比对」合并入口：与后端 FullAppMenu 的 face-hub 一致，持有下面六个码任一即可见（合并的是入口不是权限，页签与区域仍各按各自的码）。
+  // 「人脸比对」合并入口：与后端 FullAppMenu 的 face-hub 一致，持有下面八个码任一即可见（合并的是入口不是权限，页签与区域仍各按各自的码）。
+  // FaceMatch.Manage 现在只管员工同意 / 登记照 / 审计，手机上没有这些界面，不再点亮此入口。
   ["face-hub", "Face matching", "人脸比对", [
-    "FaceCapture.Images.View", "FaceMatch.Unwelcome.Manage", "FaceMatch.Unwelcome.Approve",
-    "FaceMatch.Unwelcome.Review", "FaceMatch.Manage", "FaceCapture.Cameras.Manage",
+    "FaceCapture.Images.View", "FaceMatch.Unwelcome.Hits.View", "FaceMatch.Unwelcome.Notify",
+    "FaceMatch.Unwelcome.Manage", "FaceMatch.Unwelcome.Approve", "FaceMatch.Unwelcome.Review",
+    "FaceMatch.Settings.Manage", "FaceCapture.Cameras.Manage",
   ]],
   // 下面旧三项仅为兼容旧版 App（后端 FullAppMenu 仍下发，新版 App 不显示），待旧版普及更新后与后端一起清理。
   // 与后端 FullAppMenu 的 AnyPermissions 一致：名单管理 / 批准 / 复核任一即可见；不新增权限码。
@@ -133,8 +148,11 @@ const MOBILE_MENU: MenuSource[] = ([
   // 与后端 FullAppMenu 的 AnyPermissions 一致：门店档案管理或摄像机管理任一即可见。
   // 与后端 FullAppMenu 一致：抓拍与比对结果只认 FaceCapture.Images.View（结果里的照片是生物识别信息）。
   ["face-capture-results", "Captures and matches", "抓拍与比对", ["FaceCapture.Images.View"]],
-  ["face-match-settings", "Face match settings", "人脸比对设置", ["FaceMatch.Manage", "FaceCapture.Cameras.Manage"]],
+  // 与后端一致：门店档案改认 FaceMatch.Settings.Manage，旧版 App 仍按 FaceMatch.Manage 判断，故两码都列。
+  ["face-match-settings", "Face match settings", "人脸比对设置", ["FaceMatch.Manage", "FaceMatch.Settings.Manage", "FaceCapture.Cameras.Manage"]],
   ["device-management", "Device management", "设备管理", ["DeviceRegistration.View"]],
+  // 与后端 FullAppMenu 的 device-agent 一致：入口只认 DeviceRegistration.View（列表接口同口径），页内操作再按各自权限。
+  ["device-agent", "Device Agent", "设备管家", ["DeviceRegistration.View"]],
   ["reports", "Reports", "报表", ["Reports.ProductMovement.View"]],
   // 与后端 FullAppMenu 的 AnyPermissions 一致：老收银或新收银任一查看权限即可见。
   ["legacy-employee-logs", "Employee operation logs", "员工操作日志", ["LegacyEmployeeLogs.View", "Permissions.PosTerminal.Audit.View"]],

@@ -17,6 +17,7 @@ import {
   InboxOutlined,
   IdcardOutlined,
   KeyOutlined,
+  LineChartOutlined,
   LinkOutlined,
   MailOutlined,
   MoneyCollectOutlined,
@@ -56,6 +57,7 @@ import { shouldIncludeLocalMenuRoute } from './menuVisibility'
 
 const DashboardPage = lazy(() => import('../pages/Dashboard'))
 const PosSettingsPage = lazy(() => import('../pages/System/PosSettings'))
+const StoreMailboxesPage = lazy(() => import('../pages/System/StoreMailboxes'))
 const DomesticChinaSuppliersPage = lazy(() => import('../pages/DomesticPurchase/ChinaSuppliers'))
 const DomesticProductsPage = lazy(() => import('../pages/DomesticPurchase/DomesticProducts'))
 const ProductPrefixCodeManagementPage = lazy(() => import('../pages/DomesticPurchase/ProductPrefixCodeManagement'))
@@ -91,12 +93,15 @@ const PosAdminAttendancePayrollPage = lazy(() => import('../pages/PosAdmin/Atten
 const PosAdminMyobPage = lazy(() => import('../pages/PosAdmin/Myob'))
 const PosAdminPayslipsPage = lazy(() => import('../pages/PosAdmin/Payslips'))
 const PosAdminDeviceRegistrationPage = lazy(() => import('../pages/PosAdmin/DeviceRegistration'))
+const PosAdminDeviceAgentPage = lazy(() => import('../pages/PosAdmin/DeviceAgent'))
 const PosAdminSupplierManagementPage = lazy(() => import('../pages/PosAdmin/SupplierManagement'))
 const PosAdminProductManagementPage = lazy(() => import('../pages/PosAdmin/ProductManagement'))
 const PosAdminStoreProductPricePage = lazy(() => import('../pages/PosAdmin/StoreProductPrice'))
 const PosAdminAdvertisementsPage = lazy(() => import('../pages/PosAdmin/Advertisements'))
 // 员工操作日志合并页：老收银 / 新收银两个来源在页内切换。
 const PosAdminEmployeeLogsPage = lazy(() => import('../pages/PosAdmin/EmployeeLogs'))
+// 分店客流统计：独立懒加载代码块（只有计数，2026-11-30 从人脸比对页拆出）。
+const PosAdminStoreTrafficPage = lazy(() => import('../pages/PosAdmin/StoreTraffic'))
 const LinklySettlementsPage = lazy(() => import('../pages/PosAdmin/LinklySettlements'))
 const LinklySettlementDetailPage = lazy(() => import('../pages/PosAdmin/LinklySettlementDetail'))
 const DailyClosesPage = lazy(() => import('../pages/PosAdmin/DailyCloses'))
@@ -187,6 +192,7 @@ const iconMap = {
   GiftOutlined: <GiftOutlined />,
   InboxOutlined: <InboxOutlined />,
   IdcardOutlined: <IdcardOutlined />,
+  LineChartOutlined: <LineChartOutlined />,
   LinkOutlined: <LinkOutlined />,
   MailOutlined: <MailOutlined />,
   UserOutlined: <UserOutlined />,
@@ -219,6 +225,9 @@ const DEVICES_NAV_GROUP: NavGroupDefinition = {
   icon: 'BuildOutlined',
   tabs: [
     { path: '/system/device-registration', title: 'menu.deviceRegistration', accessKey: 'canViewDeviceRegistration', keepAlive: true, element: <PosAdminDeviceRegistrationPage /> },
+    // 设备管家（门店安卓平板）：沿用设备注册的查看权限。与设备管理页一样保活（切走再回来不丢没保存的策略修改）；
+    // 开通码明文只活在结果弹窗里，关闭弹窗即清空。
+    { path: '/system/device-agent', title: 'menu.deviceAgent', accessKey: 'canViewDeviceRegistration', keepAlive: true, element: <PosAdminDeviceAgentPage /> },
     { path: '/system/emergency-login-keys', title: 'menu.emergencyLoginKeys', accessKey: 'canManageSystemSettings', keepAlive: true, element: <EmergencyLoginKeysPage /> },
     // 离开含临时凭据的页面时卸载，及时清空内存密码与轮询。
     { path: '/system/remote-maintenance', title: 'menu.remoteMaintenance', accessKey: 'isAdmin', keepAlive: false, element: <SystemRemoteMaintenancePage /> },
@@ -281,8 +290,6 @@ const PRODUCTS_PRICING_NAV_GROUP: NavGroupDefinition = {
     { path: '/pos-admin/store-product-price', title: 'menu.storeProductPrice', accessKey: 'canManageStoreProducts', keepAlive: true, element: <PosAdminStoreProductPricePage /> },
     { path: '/pos-admin/pricing-strategies', title: 'menu.pricingStrategies', accessKey: 'canManagePricing', keepAlive: true, element: <PosAdminPricingStrategiesPage /> },
     { path: '/pos-admin/promotions', title: 'menu.promotions', accessKey: 'canManagePromotions', keepAlive: true, element: <PosAdminPromotionsPage /> },
-    // 商品陈列图：Planogram.View（Edit / Manage 隐含）；页内页签与按钮再按 canEditPlanogram / canManagePlanogram 显隐。保活：切走再回来保留页签、筛选与分页。
-    { path: '/pos-admin/planograms', title: 'menu.planogram', accessKey: 'canViewPlanogram', keepAlive: true, element: <PosAdminPlanogramPage /> },
   ],
 }
 
@@ -418,8 +425,21 @@ export const appRoutes: AppRouteItem[] = [
         },
         element: <PosSettingsPage />,
       },
+      {
+        // 分店邮箱：只管接入状态和发信记录，看不到邮件内容（Mail.Manage）。
+        path: '/system/store-mailboxes',
+        meta: {
+          title: 'menu.storeMailboxes',
+          icon: 'MailOutlined',
+          keepAlive: true,
+          accessKey: 'canManageStoreMailboxes',
+        },
+        element: <StoreMailboxesPage />,
+      },
       ...navGroupRoutes(DEVICES_NAV_GROUP),
       ...navGroupRoutes(ACCOUNTS_NAV_GROUP),
+      // 工时与工资（含工资单、MYOB 对接）：菜单在「系统管理」下，地址仍是 /pos-admin/*，旧书签和 MYOB 授权回跳不受影响。
+      ...navGroupRoutes(ATTENDANCE_PAYROLL_NAV_GROUP),
       ...navGroupRoutes(MONITORING_NAV_GROUP),
       ...navGroupRoutes(PAYMENTS_INVOICES_NAV_GROUP),
       ...navGroupRoutes(FACE_RECOGNITION_NAV_GROUP),
@@ -551,6 +571,17 @@ export const appRoutes: AppRouteItem[] = [
           accessKey: 'canManageStoreOrderImportPriceVariance',
         },
         element: <StoreOrderImportPriceVariancePage />,
+      },
+      {
+        // 仓库打包：总仓扫码装箱 / 组托盘 / 发往分店，页面只显示总仓；与「收银管理 → 分店打包」共用同一个页面组件、分开授权。
+        path: '/warehouse/packing',
+        meta: {
+          title: 'menu.warehousePacking',
+          icon: 'InboxOutlined',
+          keepAlive: true,
+          accessKey: 'canUseWarehousePacking',
+        },
+        element: <PackingPage side="warehouse" />,
       },
       {
         path: '/warehouse/store-order/detail/:id',
@@ -708,6 +739,35 @@ export const appRoutes: AppRouteItem[] = [
           accessKey: 'canManageWarehouseProducts',
         },
         element: <ProductGradeManagementPage />,
+      },
+      {
+        // 商品陈列图：菜单放在「仓库管理」下（排在最后），地址仍是 /pos-admin/planograms，
+        // 书签、已打开的方案页签和设计器地址都不变；菜单挂在哪个分组下只由路由树的父节点决定，和地址前缀无关。
+        // Planogram.View 即可进入（Edit / Manage 隐含 View）；页内页签与按钮再按 canEditPlanogram / canManagePlanogram 显隐。
+        // 保活：切走再回来保留页签、筛选与分页。仓库员工的受限菜单是写死的白名单，不包含这一项。
+        path: '/pos-admin/planograms',
+        meta: {
+          title: 'menu.planogram',
+          icon: 'PictureOutlined',
+          keepAlive: true,
+          accessKey: 'canViewPlanogram',
+        },
+        element: <PosAdminPlanogramPage />,
+      },
+      {
+        // 陈列方案设计器：从「商品陈列图」的方案列表「打开」进入，不进菜单；每个方案一个页签（保活缓存键 = 路径），
+        // 方案 guid 在页面里经保活路由上下文读取。查看权限即可进入（只读），编辑能力页内再按 canEditPlanogram 控制。
+        // 跟着「商品陈列图」挂在「仓库管理」下：打开设计器时展开仓库管理、高亮商品陈列图。
+        path: '/pos-admin/planograms/:guid/design',
+        meta: {
+          title: 'menu.planogramDesigner',
+          hidden: true,
+          keepAlive: true,
+          accessKey: 'canViewPlanogram',
+          activeMenu: '/pos-admin/planograms',
+          dynamicTitle: () => i18n.t('menu.planogramDesigner'),
+        },
+        element: <PosAdminPlanogramDesignerPage />,
       },
     ],
   },
@@ -920,9 +980,8 @@ export const appRoutes: AppRouteItem[] = [
         },
         element: <PosAdminAdvertisementsPage />,
       },
-      // 排班考勤（含考勤审核）、工时与工资（含 MYOB 对接）各合并为一个侧栏菜单项，标签沿用原地址。
+      // 排班考勤（含考勤审核）合并为一个侧栏菜单项，标签沿用原地址。
       ...navGroupRoutes(SCHEDULE_ATTENDANCE_NAV_GROUP),
-      ...navGroupRoutes(ATTENDANCE_PAYROLL_NAV_GROUP),
       {
         path: '/pos-admin/cash-register-users',
         meta: {
@@ -946,6 +1005,17 @@ export const appRoutes: AppRouteItem[] = [
         element: <PosAdminEmployeeLogsPage />,
       },
       {
+        // 分店客流统计（StoreTraffic.View）：与后端 NavigationService 一致，放在员工操作日志之后。
+        path: '/pos-admin/store-traffic',
+        meta: {
+          title: 'menu.storeTraffic',
+          icon: 'LineChartOutlined',
+          keepAlive: true,
+          accessKey: 'canViewStoreTraffic',
+        },
+        element: <PosAdminStoreTrafficPage />,
+      },
+      {
         // 旧「考勤审核」地址（书签、分享链接、工时页「去审核」）转到排班考勤页内的「考勤审核」子标签。
         path: '/pos-admin/attendance-review',
         meta: {
@@ -966,20 +1036,6 @@ export const appRoutes: AppRouteItem[] = [
           activeMenu: '/pos-admin/operation-logs',
         },
         element: <Navigate to="/pos-admin/operation-logs?source=legacy" replace />,
-      },
-      {
-        // 陈列方案设计器：从「商品陈列图」的方案列表「打开」进入，不进菜单；每个方案一个页签（保活缓存键 = 路径），
-        // 方案 guid 在页面里经保活路由上下文读取。查看权限即可进入（只读），编辑能力页内再按 canEditPlanogram 控制。
-        path: '/pos-admin/planograms/:guid/design',
-        meta: {
-          title: 'menu.planogramDesigner',
-          hidden: true,
-          keepAlive: true,
-          accessKey: 'canViewPlanogram',
-          activeMenu: PRODUCTS_PRICING_NAV_GROUP.path,
-          dynamicTitle: () => i18n.t('menu.planogramDesigner'),
-        },
-        element: <PosAdminPlanogramDesignerPage />,
       },
       {
         path: '/pos-admin/linkly-settlements/:id',
@@ -1024,16 +1080,16 @@ export const appRoutes: AppRouteItem[] = [
         element: <LocalSupplierInvoicesPage />,
       },
       {
-        // 扫码打包（分店 + 总仓共用）：打包台 / 箱 / 托盘 / 到货签收 / 商品位置 / 存放位置 / 运输公司，一个页面七个标签。
-        // 放在分店侧的「收银管理」组里；分店用 StorePacking.Use，总仓用 Warehouse.Packing（管理仓库 / 管理仓库订货按别名具备）。
+        // 分店打包：打包台 / 箱 / 托盘 / 到货签收 / 商品位置 / 存放位置 / 运输公司，一个页面七个标签，只显示账号所属的分店。
+        // 放在「收银管理」组里，只认 StorePacking.Use；总仓打包在「仓库管理 → 仓库打包」（/warehouse/packing）。
         path: '/packing',
         meta: {
-          title: 'menu.packing',
+          title: 'menu.storePacking',
           icon: 'InboxOutlined',
           keepAlive: true,
-          accessKey: 'canUsePacking',
+          accessKey: 'canUseStorePacking',
         },
-        element: <PackingPage />,
+        element: <PackingPage side="store" />,
       },
       {
         // 旧地址兼容：页面已挪到销售看板，书签与历史链接重定向到新路径。
@@ -1207,28 +1263,33 @@ function isWarehouseStaffNavigationLimited(access: AccessControl) {
 
 function buildWarehouseStaffMenus(access: AccessControl): MenuProps['items'] {
   const menus: NonNullable<MenuProps['items']> = []
+  // 仓库员工侧边栏的仓库组只保留分店订货列表和仓库打包；首柜价差异属于仓库管理员报表，不跟随只读订货入口开放。
+  const warehouseChildren: NonNullable<MenuProps['items']> = []
   if (access.canManageWarehouseOrders) {
-    // 仓库员工侧边栏只保留分店订货列表；首柜价差异属于仓库管理员报表，不跟随只读订货入口开放。
+    warehouseChildren.push({
+      key: '/warehouse/store-orders',
+      icon: iconMap.ReconciliationOutlined,
+      label: i18n.t('menu.storeOrders'),
+    })
+  }
+  if (access.canUseWarehousePacking) {
+    warehouseChildren.push({ key: '/warehouse/packing', icon: iconMap.InboxOutlined, label: i18n.t('menu.warehousePacking') })
+  }
+  if (warehouseChildren.length > 0) {
     menus.push({
       key: '/warehouse',
       icon: iconMap.DatabaseOutlined,
       label: i18n.t('menu.warehouse'),
-      children: [
-        {
-          key: '/warehouse/store-orders',
-          icon: iconMap.ReconciliationOutlined,
-          label: i18n.t('menu.storeOrders'),
-        },
-      ],
+      children: warehouseChildren,
     })
   }
-  if (access.canUsePacking) {
-    // 扫码打包：仓库员工在总仓装箱要用；入口在「收银管理」组下，组里其他页面仍不对仓库员工开放。
+  if (access.canUseStorePacking) {
+    // 分店打包：仓库员工一般没有；单独授了 StorePacking.Use 时仍在「收银管理」组下，组里其他页面不对仓库员工开放。
     menus.push({
       key: '/pos-admin',
       icon: iconMap.WalletOutlined,
       label: i18n.t('menu.posAdmin'),
-      children: [{ key: '/packing', icon: iconMap.InboxOutlined, label: i18n.t('menu.packing') }],
+      children: [{ key: '/packing', icon: iconMap.InboxOutlined, label: i18n.t('menu.storePacking') }],
     })
   }
   return menus
@@ -1331,18 +1392,42 @@ export function getAffixTabs(): TabItem[] {
     }))
 }
 
+const navGroupPaths = new Set(NAV_GROUPS.map((group) => group.path))
+
 /**
- * 本地存储里的旧页签归一化：合并前按单页地址存的页签（如 /system/users）改成所属合并页的 key，
- * 同 key 只留第一个，避免升级后出现两个指向同一合并页的顶部页签。
+ * 本地存储里的旧页签归一化，两个方向都要管：
+ * - 并入合并页：合并前按单页地址存的页签（如 /system/users）改成所属合并页的 key；
+ * - 搬出合并页：页签是按合并页存的（key 是合并页地址），但它记住的地址后来成了独立页面
+ *   （商品陈列图从「商品与价格」移到「仓库管理」），改回按自己的地址登记。不改的话，这个页签会顶着合并页的 key
+ *   显示独立页面的标题，之后点合并页菜单还会复用它，出现「标题是商品陈列图、内容是商品与价格」的页签。
+ *   记住的地址解析不到页面、或者现在只是跳转用的旧地址时不动它。
+ * 同 key 只留第一个，避免升级后出现两个指向同一页面的顶部页签。
  */
 export function normalizePersistedTabs(tabs: TabItem[]): TabItem[] {
   const seen = new Set<string>()
   const result: TabItem[] = []
   for (const tab of tabs) {
-    const navGroup = resolveRoute(tab.path)?.meta.navGroup
-    const next = navGroup
-      ? { ...tab, key: navGroup, routePath: navGroup, title: i18n.t(titleMap.get(navGroup) ?? tab.title), keepAlive: true }
-      : tab
+    const route = resolveRoute(tab.path)
+    const navGroup = route?.meta.navGroup
+    let next = tab
+    if (navGroup) {
+      next = { ...tab, key: navGroup, routePath: navGroup, title: i18n.t(titleMap.get(navGroup) ?? tab.title), keepAlive: true }
+    } else if (
+      route &&
+      navGroupPaths.has(tab.key) &&
+      // 只做跳转的旧地址（如考勤审核旧地址）不单独登记：toTabItem 也不给它生成页签，单独登记会多出一个点了就跳走的页签。
+      // 保持原样即可，下次打开所属合并页时 ensureTab 会按 key 复用这个页签并纠正地址。
+      !(isValidElement(route.element) && REDIRECT_ELEMENT_TYPES.has(route.element.type))
+    ) {
+      // 与 toTabItem 给独立页面生成的页签同口径：key 是地址，routePath 是路由模式，标题和保活按路由自己的设置。
+      next = {
+        ...tab,
+        key: tab.path,
+        routePath: route.path,
+        title: route.meta.dynamicTitle?.(route.params) || i18n.t(route.meta.title),
+        keepAlive: route.meta.keepAlive,
+      }
+    }
     if (seen.has(next.key)) continue
     seen.add(next.key)
     result.push(next)

@@ -8,6 +8,7 @@ import {
   createAud,
   type CartSnapshot,
 } from "@/core/contracts";
+import { reportSwallowedError } from "@/core/logging/swallowed-error-log";
 import type { CashDrawerDisposition } from "@/features/checkout/cash/cash-checkout-service";
 import {
   calculateCashSettlement,
@@ -15,6 +16,10 @@ import {
   roundCashAmount,
   type MergeCompatibleCartLinesResult,
 } from "@/features/sales/domain";
+import {
+  beginOpenItemTiming,
+  finishOpenItemTiming,
+} from "@/features/sales/runtime/open-item-timing";
 import { scanTiming } from "@/features/sales/runtime/scan-timing";
 
 export const MIN_TOUCH_TARGET = 44;
@@ -29,19 +34,32 @@ export type SalesUiPhase =
 
 export type SalesSearchStatus = "idle" | "searching" | "ready";
 
+/** 收银页「结账」的去向：合计大于 0 进付款页；合计恰好 0 元走零元结账（presenter 已打开确认弹窗）。 */
+export type SalesCheckoutRoute =
+  | Readonly<{ kind: "payment"; cart: CartSnapshot }>
+  | Readonly<{ kind: "zero-total" }>;
+
 export type SalesErrorCode =
   | "search-required"
   | "search-failed"
   | "product-add-failed"
+  /** 本机商品库里还没有「无码商品」主档（OPENITEM），在线补查也没拿到：等目录下载完或联网后再试。 */
+  | "open-item-unavailable"
   | "terminal-recovery-required"
   | "authorization-denied"
   | "cart-update-failed"
+  /** 取回的挂单只剩最后一行，删除 / 减到 0 被保护机制拒绝：须用「清空购物车」整单释放。 */
+  | "recalled-cart-clear-required"
   | "invalid-quantity"
   | "invalid-price"
   /** 手工输入的单价超过 MAX_MANUAL_UNIT_PRICE_CENTS（9999）：拒绝本次输入，购物车不变。 */
   | "price-too-high"
   | "invalid-discount"
   | "empty-cart"
+  /** 购物车合计为负数：付款页与现金结账都不接收，提示检查折扣与价格。合计恰好为 0 元走零元结账，不在此列。 */
+  | "total-not-payable"
+  /** 购物车含 0 元单价的商品行：与 WPF 一致，改价或删除后才能结账（折扣折到 0 的行不算）。 */
+  | "zero-price-item"
   | "cash-invalid"
   | "cash-insufficient"
   | "cash-failed"
@@ -108,6 +126,12 @@ export type SalesLookupSelection = Readonly<{
   candidates: readonly SalesLookupCandidate[];
 }>;
 
+/** 待选期间核价返回的同码候选现价；只用来刷新卡片，按商品编码对应。 */
+export type SalesLookupSelectionRefresh = Readonly<{
+  lookupCode: string;
+  candidates: readonly SalesLookupCandidate[];
+}>;
+
 /**
  * 一码多商品待选的生命周期日志（对齐 WPF PosScan pending choice created / resolved /
  * abandoned / rejected）。路由层桥接到中心程序日志；只带查询码末 4 位与长度，不带完整条码。
@@ -136,6 +160,8 @@ export type SalesFeedbackEvent = Readonly<{
     | "query-found"
     | "query-empty"
     | "query-error"
+    /** 一个码匹配到多个商品，等收银员挑选。 */
+    | "choice-needed"
     | "added"
     | "incremented"
     | "not-found"
@@ -198,11 +224,18 @@ export type SalesPresenterState = Readonly<{
   errorCode: SalesErrorCode | null;
   success: SalesSuccessState | null;
   capabilities: SalesCapabilities;
+  /**
+   * 终端有未完成的取单恢复（购物车会话装了恢复围栏，所有编辑都会被拒）。
+   * 这是终端状态而不是一次性错误：收银页常驻提示，直到恢复取单或退回挂单。
+   */
+  terminalRecoveryRequired: boolean;
 }>;
 
 export interface SalesCartPort {
   getSnapshot(): CartSnapshot;
   subscribe(listener: () => void): () => void;
+  /** 终端是否处于取单待恢复状态；状态变化同样经 subscribe 通知。 */
+  isTerminalRecoveryRequired(): boolean;
   hasMergeCompatibleLines(): boolean;
   mergeCompatibleLines(): Promise<MergeCompatibleCartLinesResult>;
   increaseLine(lineId: string): Promise<void>;
@@ -257,6 +290,10 @@ export interface SalesWorkflowPort {
   /** 精确查码命中多个不同商品时发布候选；该次查码不加购，等待收银员选择。 */
   subscribeLookupSelection?(
     listener: (selection: SalesLookupSelection) => void,
+  ): () => void;
+  /** 候选待选期间核价完成时发布现价，页面据此刷新同码的全部待选卡片。 */
+  subscribeLookupSelectionRefresh?(
+    listener: (refresh: SalesLookupSelectionRefresh) => void,
   ): () => void;
   /** 收银员选定候选后按查询码 + 商品编码重新读取本地目录并加购。 */
   addLookupCandidate?(
@@ -313,6 +350,19 @@ export const EMPTY_SALE_CART: CartSnapshot = {
   actualAmount: createAud(0),
 };
 
+/** 加无码商品时目录里查不到 OPENITEM：只在 presenter 内部把工作流的 CATALOG_LOOKUP_NOT_FOUND 换成专用提示。 */
+const OPEN_ITEM_CATALOG_UNAVAILABLE = "OPEN_ITEM_CATALOG_UNAVAILABLE";
+
+/**
+ * 扫码 / 查码加购被拒后值得打断收银员的原因：他能看懂并处理。
+ * 查不到商品、离线、远程超时等不在其中，保持只响提示音、不弹文字。
+ */
+const LOOKUP_BLOCKING_ERROR_CODES: ReadonlySet<SalesErrorCode> = new Set([
+  "terminal-recovery-required",
+  "authorization-denied",
+  "new-transactions-disabled",
+]);
+
 const DISCONNECTED_CAPABILITIES: SalesCapabilities = {
   catalog: false,
   cartEditing: false,
@@ -336,6 +386,7 @@ export class SalesPresenter {
   private readonly unsubscribeScanTarget: () => void;
   private readonly unsubscribeLookupOutcome: () => void;
   private readonly unsubscribeLookupSelection: () => void;
+  private readonly unsubscribeLookupSelectionRefresh: () => void;
   private readonly lookupSelectionLogListeners = new Set<
     (event: SalesLookupSelectionLogEvent) => void
   >();
@@ -378,9 +429,14 @@ export class SalesPresenter {
       errorCode: null,
       success: null,
       capabilities: dependencies.capabilities,
+      // 启动时遗留的恢复围栏先于 presenter 安装，不会再有通知，须在此读一次。
+      terminalRecoveryRequired: dependencies.cart.isTerminalRecoveryRequired(),
     };
     this.unsubscribeCart = dependencies.cart.subscribe(() => {
       this.applyCartSnapshot(dependencies.cart.getSnapshot());
+      this.applyTerminalRecoveryState(
+        dependencies.cart.isTerminalRecoveryRequired(),
+      );
     });
     this.unsubscribePendingCatalogWork =
       dependencies.workflow.subscribePendingCatalogWork(() => {
@@ -405,6 +461,10 @@ export class SalesPresenter {
     this.unsubscribeLookupSelection =
       dependencies.workflow.subscribeLookupSelection?.((selection) => {
         this.showLookupSelection(selection);
+      }) ?? (() => undefined);
+    this.unsubscribeLookupSelectionRefresh =
+      dependencies.workflow.subscribeLookupSelectionRefresh?.((refresh) => {
+        this.refreshLookupSelectionPrices(refresh);
       }) ?? (() => undefined);
   }
 
@@ -444,6 +504,7 @@ export class SalesPresenter {
       this.unsubscribeScanTarget();
       this.unsubscribeLookupOutcome();
       this.unsubscribeLookupSelection();
+      this.unsubscribeLookupSelectionRefresh();
       this.listeners.clear();
       this.feedbackListeners.clear();
       this.lookupSelectionLogListeners.clear();
@@ -532,6 +593,12 @@ export class SalesPresenter {
                 ? "authorization-denied"
                 : "search-failed"),
           });
+          reportSwallowedError({
+            area: "sales",
+            action: "search",
+            errorCode: this.state.errorCode,
+            error,
+          });
           this.publishFeedback({ kind: "query-error" });
         }
         return false;
@@ -581,12 +648,7 @@ export class SalesPresenter {
         return true;
       })
       .catch((error: unknown) => {
-        if (hasErrorCode(error, "NEW_TRANSACTIONS_DISABLED")) {
-          this.patchState({ errorCode: "new-transactions-disabled" });
-        } else if (hasErrorCode(error, "SALES_OPERATION_NOT_AUTHORIZED")) {
-          this.patchState({ errorCode: "authorization-denied" });
-        }
-        // 未找到、离线和远程超时均保留当前交易，不用噪声错误打断收银。
+        this.reportBlockedLookup(error);
         return false;
       });
   }
@@ -641,10 +703,18 @@ export class SalesPresenter {
         lookupCode,
         timingId === undefined ? { source } : { source, timingId },
       )
-      .then(() => true)
-      .catch(() => {
+      .then(() => {
+        // 这次扫码已放行：撤掉之前扫码 / 查码留下的阻断提示，其它提示不动。
+        const { errorCode } = this.state;
+        if (errorCode && LOOKUP_BLOCKING_ERROR_CODES.has(errorCode)) {
+          this.patchState({ errorCode: null });
+        }
+        return true;
+      })
+      .catch((error: unknown) => {
         // runtime 会优先发布权威失败；这里只为失效会话等未发布分支兜底。
         completeRejectedHid();
+        this.reportBlockedLookup(error);
         return false;
       });
   }
@@ -710,6 +780,12 @@ export class SalesPresenter {
           lookupSelectionPending: false,
           errorCode: productMutationErrorCode(error),
         });
+        reportSwallowedError({
+          area: "sales",
+          action: "choose-lookup-candidate",
+          errorCode: productMutationErrorCode(error),
+          error,
+        });
         return false;
       });
   }
@@ -772,9 +848,30 @@ export class SalesPresenter {
       this.publishBlockedAddAttempt("manual");
       return Promise.resolve(false);
     }
-    return this.runManualProductAdd(() =>
-      this.dependencies.workflow.addOpenItem(unitPriceCents),
-    );
+    // 分段计时（诊断旁路）：从工作流开始计，到结果合并进 presenter 状态（弹窗随后关闭）结束。
+    // runManualProductAdd 会忽略在途期间的重复点击；只有真正启动了加购的这一次才允许 finish，
+    // 否则被忽略的重复点击会误结束正在计时的那一次。
+    let timed = false;
+    return this.runManualProductAdd(() => {
+      timed = true;
+      beginOpenItemTiming();
+      // 目录查不到 OPENITEM（本机商品库还没下载完且在线补查也没拿到）单独提示，
+      // 不落到笼统的「商品无法加入购物车」；审计已在工作流里按原因码记录。
+      return this.dependencies.workflow
+        .addOpenItem(unitPriceCents)
+        .catch((error: unknown) => {
+          throw hasErrorCode(error, "CATALOG_LOOKUP_NOT_FOUND")
+            ? Object.assign(new Error("Open item catalog entry is unavailable."), {
+                code: OPEN_ITEM_CATALOG_UNAVAILABLE,
+              })
+            : error;
+        });
+    }).then((added) => {
+      if (timed) {
+        finishOpenItemTiming(added ? "success" : "failure", this.state.errorCode);
+      }
+      return added;
+    });
   }
 
   public increaseLine(lineId: string): Promise<boolean> {
@@ -833,6 +930,12 @@ export class SalesPresenter {
             )
               ? "authorization-denied"
               : "cart-update-failed"),
+        });
+        reportSwallowedError({
+          area: "sales",
+          action: "merge-lines",
+          errorCode: this.state.errorCode,
+          error,
         });
         return false;
       })
@@ -1002,6 +1105,41 @@ export class SalesPresenter {
       return false;
     }
 
+    this.enterCashPhase(cart);
+    return true;
+  }
+
+  /**
+   * 收银页「结账」入口：先做结账预备，再按合计决定去向。
+   * - 合计大于 0：交给调用方进入付款页（kind = "payment"）。
+   * - 合计恰好 0 元（整单折扣 / 改价后无款可收）：付款页不接收 0 元订单，
+   *   改走现金结账服务的零元单路径（无款项、不开钱箱，只保存订单并按设置打印），
+   *   这里直接进入确认弹窗（kind = "zero-total"），由收银员确认后提交。
+   * 结账预备失败（购物车为空 / 合计为负 / 待选未处理等）返回 null，错误码已写入状态。
+   */
+  public async startCheckout(): Promise<SalesCheckoutRoute | null> {
+    const cart = await this.prepareCheckout();
+    if (!cart) {
+      return null;
+    }
+    if (cart.actualAmount.cents !== 0) {
+      return { kind: "payment", cart };
+    }
+    if (!this.dependencies.capabilities.cashCheckout) {
+      this.releasePreparedCheckout();
+      this.patchState({ errorCode: "runtime-unavailable" });
+      return null;
+    }
+    this.enterCashPhase(cart);
+    return { kind: "zero-total" };
+  }
+
+  public prepareOnlineCheckout(): Promise<CartSnapshot | null> {
+    return this.prepareCheckout();
+  }
+
+  /** 进入现金确认阶段：生成本次结账的幂等意图，清掉上一次的输入与成功态。 */
+  private enterCashPhase(cart: CartSnapshot): void {
     this.cashIntentId = this.dependencies.createCheckoutIntentId();
     this.patchState({
       cart,
@@ -1010,11 +1148,6 @@ export class SalesPresenter {
       errorCode: null,
       success: null,
     });
-    return true;
-  }
-
-  public prepareOnlineCheckout(): Promise<CartSnapshot | null> {
-    return this.prepareCheckout();
   }
 
   public releasePreparedCheckout(): void {
@@ -1120,8 +1253,17 @@ export class SalesPresenter {
             if (cartAfterCommit.lines.length > 0) {
               clearCartSignalled = false;
             }
-          } catch {
-            clearCartSignalled = false;
+          } catch (error) {
+            reportSwallowedError({
+              area: "sales",
+              action: "clear-cart-after-cash",
+              error,
+              context: { orderGuid: result.orderGuid },
+            });
+            // 清车可能已在提交租约内完成（connected-sales-runtime 先清一次），这里只是重复信号失败；
+            // 以购物车实际是否为空为准，空车就不要把「新交易」挡住。
+            cartAfterCommit = this.readCartAfterFailedClear(cartAtConfirmation);
+            clearCartSignalled = cartAfterCommit.lines.length === 0;
           }
 
           this.cashIntentId = null;
@@ -1140,7 +1282,16 @@ export class SalesPresenter {
           });
           return true;
         },
-        () => {
+        (error: unknown) => {
+          // 中文注释：现金结账异常只显示 cash-failed，原始异常写中心日志（收银员被卡在现金页）。
+          reportSwallowedError({
+            area: "sales",
+            action: "complete-cash",
+            errorCode: "cash-failed",
+            error,
+            level: "Error",
+            context: { checkoutIntentId },
+          });
           this.patchState({
             phase: "cash",
             errorCode: "cash-failed",
@@ -1163,7 +1314,9 @@ export class SalesPresenter {
       return false;
     }
     if (this.state.success?.clearCartSignalled !== true) {
-      this.patchState({ errorCode: "cart-clear-failed" });
+      // 已提交订单的清车信号失败：点「新交易」即重试清车（按订单号幂等），成功后直接进入下一单。
+      // 车里仍留着已提交订单的商品时绝不放行，避免下一单把它们再收一次钱。
+      this.retryClearAfterCommittedOrder(this.state.success?.orderGuid ?? null);
       return false;
     }
     const cart = this.dependencies.cart.getSnapshot();
@@ -1214,7 +1367,13 @@ export class SalesPresenter {
         });
         return true;
       })
-      .catch(() => {
+      .catch((error: unknown) => {
+        reportSwallowedError({
+          area: "sales",
+          action: "hold-cart",
+          errorCode: "hold-failed",
+          error,
+        });
         this.patchState({ errorCode: "hold-failed" });
         return false;
       });
@@ -1236,7 +1395,13 @@ export class SalesPresenter {
         });
         return true;
       })
-      .catch(() => {
+      .catch((error: unknown) => {
+        reportSwallowedError({
+          area: "sales",
+          action: "lock-terminal",
+          errorCode: "lock-failed",
+          error,
+        });
         this.patchState({ errorCode: "lock-failed" });
         return false;
       });
@@ -1246,6 +1411,64 @@ export class SalesPresenter {
    * 手点「添加 / 确认」：弹窗要等异步加购完成才关闭，期间连点会把同一次输入重复加购
    * （开价商品每次都是一条独立新行）。加购完成前忽略重复触发；扫码入口不走这里，不受影响。
    */
+  private readCartAfterFailedClear(fallback: CartSnapshot): CartSnapshot {
+    try {
+      return this.dependencies.cart.getSnapshot();
+    } catch (error) {
+      reportSwallowedError({
+        area: "sales",
+        action: "read-cart-after-failed-clear",
+        error,
+      });
+      return fallback;
+    }
+  }
+
+  private clearRetryInFlight = false;
+
+  private retryClearAfterCommittedOrder(orderGuid: string | null): void {
+    if (!orderGuid) {
+      this.patchState({ errorCode: "cart-clear-failed" });
+      return;
+    }
+    if (this.clearRetryInFlight) return;
+    this.clearRetryInFlight = true;
+    void this.dependencies.cart
+      .clearAfterCommittedOrder(orderGuid)
+      .then(
+        () => undefined,
+        (error: unknown) => {
+          // 重试结果以购物车实际是否为空为准；失败原因只留诊断。
+          reportSwallowedError({
+            area: "sales",
+            action: "retry-clear-after-commit",
+            errorCode: "cart-clear-failed",
+            error,
+            context: { orderGuid },
+          });
+          return undefined;
+        },
+      )
+      .then(() => {
+        this.clearRetryInFlight = false;
+        const success = this.state.success;
+        if (this.destroyed || this.state.phase !== "success" || success?.orderGuid !== orderGuid) {
+          return;
+        }
+        const cart = this.readCartAfterFailedClear(this.state.cart);
+        if (cart.lines.length > 0) {
+          this.patchState({ cart, errorCode: "cart-clear-failed" });
+          return;
+        }
+        this.patchState({
+          cart,
+          errorCode: null,
+          success: { ...success, clearCartSignalled: true },
+        });
+        this.startNewSale();
+      });
+  }
+
   private runManualProductAdd(operation: () => Promise<void>): Promise<boolean> {
     if (this.manualProductAddInFlight) return Promise.resolve(false);
     this.manualProductAddInFlight = true;
@@ -1290,6 +1513,12 @@ export class SalesPresenter {
       })
       .catch((error: unknown) => {
         this.patchState({ errorCode: productMutationErrorCode(error) });
+        reportSwallowedError({
+          area: "sales",
+          action: "product-add",
+          errorCode: productMutationErrorCode(error),
+          error,
+        });
         return false;
       });
   }
@@ -1329,7 +1558,15 @@ export class SalesPresenter {
           timeoutMs: 2_000,
         }),
       )
-      .catch(() => ({ timedOut: true }))
+      .catch((error: unknown) => {
+        // 结账前等待目录任务异常按超时处理；原因只留诊断。
+        reportSwallowedError({
+          area: "sales",
+          action: "settle-catalog-work",
+          error,
+        });
+        return { timedOut: true };
+      })
       .then(() => {
         const cart = this.dependencies.cart.getSnapshot();
         if (this.destroyed || this.state.phase !== "verifying-checkout") {
@@ -1357,6 +1594,18 @@ export class SalesPresenter {
           });
           return null;
         }
+        // 与 WPF（HasZeroPriceLine → cart.status.zeroPriceItem）同口径：含 0 元单价商品行的购物车不能结账。
+        // 单价为 0 通常是目录价格缺失 / 被写成 0 的数据问题，不能静默 0 元卖出；
+        // 单价大于 0、靠折扣折到 0 的行不受影响（零元结账只给这类整单）。
+        if (cart.lines.some((line) => line.unitPrice.cents === 0)) {
+          return this.rejectPreparedCheckout(cart, "zero-price-item");
+        }
+        // 合计为负数的购物车付款页与现金结账都会拒收；此前这里照常放行、到付款入口才静默返回，
+        // 收银员点了「结账」毫无反馈。在收银页明确提示，让收银员检查折扣与价格。
+        // 合计恰好 0 元不在此拦：它有零元结账路径（见 startCheckout），由调用方按合计分流。
+        if (cart.actualAmount.cents < 0) {
+          return this.rejectPreparedCheckout(cart, "total-not-payable");
+        }
         this.patchState({
           cart,
           pendingLookupCount:
@@ -1371,6 +1620,22 @@ export class SalesPresenter {
       });
     this.checkoutPreparation = preparation;
     return preparation;
+  }
+
+  /** 结账预备被业务规则拒绝：释放预备、回到收银态并给出明确提示。 */
+  private rejectPreparedCheckout(
+    cart: CartSnapshot,
+    errorCode: SalesErrorCode,
+  ): null {
+    this.releasePreparedCheckout();
+    this.patchState({
+      phase: "selling",
+      cart,
+      pendingLookupCount:
+        this.dependencies.workflow.getPendingCatalogWorkCount(),
+      errorCode,
+    });
+    return null;
   }
 
   private canMutateNewTransaction(): boolean {
@@ -1410,10 +1675,40 @@ export class SalesPresenter {
               "SALES_OPERATION_NOT_AUTHORIZED",
             )
               ? "authorization-denied"
-              : "cart-update-failed"),
+              : hasErrorCode(
+                    error,
+                    "ACTIVE_PRICING_CART_RECALLED_CART_CLEAR_REQUIRED",
+                  )
+                ? "recalled-cart-clear-required"
+                : "cart-update-failed"),
+        });
+        reportSwallowedError({
+          area: "sales",
+          action: "cart-mutation",
+          errorCode: this.state.errorCode,
+          error,
         });
         return false;
       });
+  }
+
+  /** 扫码与搜索框回车查码共用：只有能明确归类、收银员能处理的拒绝才显示文字。 */
+  private reportBlockedLookup(error: unknown): void {
+    const errorCode = productMutationErrorCode(error);
+    if (LOOKUP_BLOCKING_ERROR_CODES.has(errorCode)) {
+      this.patchState({ errorCode });
+    }
+  }
+
+  private applyTerminalRecoveryState(required: boolean): void {
+    if (required === this.state.terminalRecoveryRequired) return;
+    this.patchState({
+      terminalRecoveryRequired: required,
+      // 恢复处理完毕后一并撤掉扫码 / 手点留下的同名错误，避免回到收银页仍显示「未完成」。
+      ...(!required && this.state.errorCode === "terminal-recovery-required"
+        ? { errorCode: null }
+        : {}),
+    });
   }
 
   private applyCartSnapshot(cart: CartSnapshot): void {
@@ -1549,8 +1844,19 @@ export class SalesPresenter {
     this.publishFeedback({
       attemptId: selection.selectionId,
       source: selection.source,
-      kind: "query-found",
+      kind: "choice-needed",
     });
+  }
+
+  /** 核价返回后刷新队列里所有同码条目（不只队首）；价格没变就不重绘，不打断正在点选的收银员。 */
+  private refreshLookupSelectionPrices(
+    refresh: SalesLookupSelectionRefresh,
+  ): void {
+    if (this.destroyed) return;
+    const changed = this.lookupSelectionQueue.updatePayloads((entry) =>
+      withLatestCandidatePrices(entry.payload, refresh),
+    );
+    if (changed) this.syncLookupSelectionState();
   }
 
   /** 付款 / 挂单前有待选：拒绝并展开待选弹窗，提示收银员先处理。 */
@@ -1693,6 +1999,38 @@ export class SalesPresenter {
   }
 }
 
+/** 只换价格相关字段，不增删候选、不调顺序；没有变化时返回原引用。 */
+function withLatestCandidatePrices(
+  selection: SalesLookupSelection,
+  refresh: SalesLookupSelectionRefresh,
+): SalesLookupSelection {
+  const key = (value: string) => value.trim().toUpperCase();
+  if (key(selection.lookupCode) !== key(refresh.lookupCode)) return selection;
+  let changed = false;
+  const candidates = selection.candidates.map((candidate) => {
+    const latest = refresh.candidates.find(
+      (item) => key(item.productCode) === key(candidate.productCode),
+    );
+    if (
+      !latest ||
+      (latest.unitPriceCents === candidate.unitPriceCents &&
+        latest.discountRate === candidate.discountRate)
+    ) {
+      return candidate;
+    }
+    changed = true;
+    return Object.freeze({
+      ...candidate,
+      unitPriceCents: latest.unitPriceCents,
+      discountRate: latest.discountRate,
+      priceSource: latest.priceSource,
+    });
+  });
+  return changed
+    ? Object.freeze({ ...selection, candidates: Object.freeze(candidates) })
+    : selection;
+}
+
 function productMutationErrorCode(error: unknown): SalesErrorCode {
   return (
     transportFailureErrorCode(error) ??
@@ -1702,7 +2040,9 @@ function productMutationErrorCode(error: unknown): SalesErrorCode {
         ? "terminal-recovery-required"
         : hasErrorCode(error, "SALES_OPERATION_NOT_AUTHORIZED")
           ? "authorization-denied"
-          : "product-add-failed")
+          : hasErrorCode(error, OPEN_ITEM_CATALOG_UNAVAILABLE)
+            ? "open-item-unavailable"
+            : "product-add-failed")
   );
 }
 
@@ -1828,6 +2168,7 @@ export function createDisconnectedSalesPresenter(): SalesPresenter {
   const cart: SalesCartPort = {
     getSnapshot: () => EMPTY_SALE_CART,
     subscribe: () => () => undefined,
+    isTerminalRecoveryRequired: () => false,
     hasMergeCompatibleLines: () => false,
     mergeCompatibleLines: unavailable,
     increaseLine: unavailable,

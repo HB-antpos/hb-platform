@@ -12,7 +12,8 @@ export const IOS_REVIEW_EXCLUDED_ROUTE_NAMES = [
   "warehouse-product-insights",
   // 订单拣货依赖真实分店订单与拣货记录，审核模式没有离线演示数据。
   "warehouse-picking",
-  // 扫码打包依赖真实的箱、托盘与分店间调货数据，并要连接标签打印机，审核模式没有离线演示数据。
+  // 扫码打包（仓库打包 / 分店打包）依赖真实的箱、托盘与分店间调货数据，并要连接标签打印机，审核模式没有离线演示数据。
+  "warehouse-packing",
   "packing",
   // 季节商品查询依赖真实进销与其他分店库存，审核模式没有离线演示数据。
   "seasonal-product-insights",
@@ -30,6 +31,14 @@ export const IOS_REVIEW_EXCLUDED_ROUTE_NAMES = [
   "store-cash",
   // 收银端设置会改真实门店收银机的业务开关，审核模式没有离线演示数据，不展示。
   "pos-settings",
+  // 收银屏消息会直接显示在真实门店的收银屏上，审核模式没有离线演示数据，不展示。
+  "pos-messages",
+  // 邮件是真实员工的工作邮箱，审核模式没有离线演示数据，不展示。
+  "mail",
+  // 群聊是真实员工之间的消息，审核模式没有离线演示数据，不展示。
+  "chat",
+  // 设备管家是真实门店平板的位置与远程锁机 / 响铃，审核模式没有离线演示数据，不展示。
+  "device-agent",
   // 日结记录是真实门店现金对账数据，审核模式没有离线演示数据。
   "daily-closes",
   // 自动价格策略直接影响真实门店售价，审核模式没有离线演示数据。
@@ -50,6 +59,8 @@ export const IOS_REVIEW_EXCLUDED_ROUTE_NAMES = [
   "attendance-hours",
   // 工资单是真实员工薪酬数据，审核模式没有离线演示数据，不展示。
   "payslips",
+  // 订货助手打开真实供应商网站并显示真实分店订货 / 销量，审核模式没有离线演示数据，不展示。
+  "supplier-assistant",
   "workbench",
 ] as const;
 

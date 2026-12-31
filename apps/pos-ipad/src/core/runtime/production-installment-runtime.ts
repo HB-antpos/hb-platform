@@ -1,12 +1,27 @@
 import {
+  reportInstallmentPark,
+  type InstallmentParkReporter,
+} from "@/core/logging/installment-park-log";
+import { reportSwallowedError } from "@/core/logging/swallowed-error-log";
+import {
+  reportTakeover,
+  type TakeoverReporter,
+} from "@/core/logging/takeover-log";
+import {
   CurrentCashierSession,
   type TrustedCashierLease,
   type TrustedCashierSession,
 } from "./current-cashier-session";
+import {
+  autoParkReasonOf,
+  isCurrentCashierRequiredError,
+  type AutoParkOutcome,
+} from "./interrupted-recovery-auto-park";
 import type { InstallmentVoucherIntentVaultPort } from "./production-installment-payment-adapter";
 
 import { HbposApiError } from "@/core/api/hbpos-api";
 import type {
+  AuditRepositoryPort,
   InstallmentSnapshot,
   InstallmentStatus,
   InstallmentSummary,
@@ -29,6 +44,7 @@ import {
   INSTALLMENTS_REPRINT_PERMISSION,
   INSTALLMENTS_VIEW_PERMISSION,
 } from "@hb/pos-domain/features/installments/installment-authorization";
+import type { InstallmentAuditPort } from "@/features/installments/installment-audit";
 import { InstallmentCheckoutPresenter } from "@/features/installments/installment-checkout-presenter";
 import { resolveInstallmentDateRange } from "@/features/installments/installment-date-filter";
 import type {
@@ -69,6 +85,14 @@ import {
   type InstallmentWorkflowPort,
   type InstallmentWorkflowRepaymentInput,
 } from "@/features/installments/installment-presenter";
+import {
+  InstallmentParkError,
+  isInstallmentParkError,
+  type InstallmentParkedRecoveryService,
+  type ParkableInstallmentKind,
+  type ParkableInstallmentLedger,
+  type ParkedInstallmentRecord,
+} from "@/features/installments/installment-parking";
 import type { InstallmentsRuntimeFactory } from "@/features/installments/installment-runtime";
 import { PAYMENT_PERMISSION } from "@/features/payments/runtime/payment-checkout-runtime";
 import { ZELLER_MINIMUM_PURCHASE_CENTS } from "@/features/payments/zeller/zeller-payment-adapter";
@@ -77,6 +101,7 @@ import {
   type InstallmentCreatePaymentEntry,
   type InstallmentRepaymentPaymentEntry,
 } from "@/features/payments/ui/unified-payment-entry";
+import type { VoucherBalanceLookup } from "@/features/payments/voucher/voucher-shortfall";
 import type {
   ActivePricingCartSession,
   ActivePricingCartLease,
@@ -208,7 +233,21 @@ type PersistedInstallmentBlockingOperation =
       action: PersistedInstallmentLifecycleAction;
     }>;
 
+/** 被移交到恢复中心、仍未结案的分期动作（含创建时间，供恢复中心展示日期）。 */
+export type ParkedInstallmentOperation =
+  | Readonly<{
+      ledger: "payment";
+      createdAtIso: string;
+      action: PersistedInstallmentAction;
+    }>
+  | Readonly<{
+      ledger: "lifecycle";
+      createdAtIso: string;
+      action: PersistedInstallmentLifecycleAction;
+    }>;
+
 export interface InstallmentActionStorePort {
+  /** 只返回「未结且未移交」的支付 action；被移交的（parked）不再占用本机阻断位。 */
   loadBlocking(
     terminal: TerminalScope,
   ): Promise<PersistedInstallmentAction | null>;
@@ -238,6 +277,29 @@ export interface InstallmentActionStorePort {
     operationGuid: string;
     terminal: TerminalScope;
   }>): Promise<void>;
+  /**
+   * 移交到恢复中心：把未结的续付 / 取消退款 / 作废 / 提货挪出本机唯一阻断位。
+   * create 必须拒绝（InstallmentParkError INSTALLMENT_PARK_CREATE_NOT_ALLOWED）。旧实现可省略，运行时会失败关闭。
+   */
+  park?(input: Readonly<{
+    ledger: ParkableInstallmentLedger;
+    id: string;
+    terminal: TerminalScope;
+  }>): Promise<void>;
+  /** 从恢复中心取回；本机已有另一笔未结时抛 INSTALLMENT_UNPARK_BLOCKED_BY_ACTIVE。 */
+  unpark?(input: Readonly<{
+    ledger: ParkableInstallmentLedger;
+    id: string;
+    terminal: TerminalScope;
+  }>): Promise<void>;
+  listParked?(
+    terminal: TerminalScope,
+  ): Promise<readonly ParkedInstallmentOperation[]>;
+  /**
+   * 是否存在被移交的未结动作（不解密）。App 更新 / 支付配置切换等安全检查必须把它当作阻断：
+   * 移交只让销售不被打断，不代表资金事实已经处理完。
+   */
+  hasParked?(terminal: TerminalScope): Promise<boolean>;
   /**
    * claim 在 provider 前确定性拒绝时，原子地终结 Created；实现必须保证不存在
    * 可观察的 ProviderPending 中间态，也不得删除审计事实。
@@ -390,6 +452,12 @@ export type ProductionInstallmentRuntimeDependencies = Readonly<{
   snapshotRepository?: SqliteInstallmentSnapshotRepository;
   actionStore: InstallmentActionStorePort;
   payments: InstallmentMutationPaymentPort;
+  /** Square 直连；缺省表示刷卡一定经过 POS API。 */
+  squareDirect?: Readonly<{
+    isEnabled(): boolean;
+    /** 进分期付款页时在后台领令牌、补登归属；不等结果、不抛异常。 */
+    prepare(): void;
+  }>;
   /** 仅将服务端当前未确认 session 强匹配到旧账本，绝不重放金融操作。 */
   prepareProviderAcknowledgementRecovery?: () => Promise<void>;
   receiptReprint?: InstallmentReceiptReprintRuntimePort | null;
@@ -397,7 +465,18 @@ export type ProductionInstallmentRuntimeDependencies = Readonly<{
   refundVoucherPrinter?: Readonly<{
     printAfterCancel(installmentGuid: string, orderLabel: string): Promise<unknown>;
   }> | null;
+  /**
+   * 新建首付、还款、取消、作废提交成功后自动出一张分期小票；只是收尾，失败不影响动作结果。
+   * actionKey 是本次动作的标识，同一动作重放时不会重复出票。
+   */
+  installmentReceiptPrinter?: Readonly<{
+    printAfterAction(details: InstallmentDetails, actionKey: string): Promise<unknown>;
+  }> | null;
   voucherIntents: InstallmentVoucherIntentVaultPort;
+  /** 只读查券余额，用于收款前的「余额不足」提示；缺省时不预查。 */
+  lookupVoucherBalance?: VoucherBalanceLookup;
+  /** 员工操作审计仓储；缺省时分期页 / 分期支付页不写员工操作审计。 */
+  audit?: Pick<AuditRepositoryPort, "append"> | null;
   sha256Hex(material: string): Promise<string>;
   createId(): string;
   businessTimeZone: string;
@@ -405,6 +484,10 @@ export type ProductionInstallmentRuntimeDependencies = Readonly<{
   nowIso(): string;
   monotonicNowMilliseconds?: () => number;
   performanceRecorder?: InstallmentPerformanceRecorder;
+  /** 换班后另一位收银员接手续付时写一条中心日志（installment.takeover）；缺省时静默。 */
+  reportTakeover?: TakeoverReporter | undefined;
+  /** 分期移交到恢复中心 / 从恢复中心取回时写一条中心日志（installment.park）；缺省时静默。 */
+  reportPark?: InstallmentParkReporter | undefined;
 }>;
 
 /**
@@ -412,8 +495,20 @@ export type ProductionInstallmentRuntimeDependencies = Readonly<{
  * 独占购物车 lease 均封装在闭包内，route 不能伪造任一输入。
  */
 export function createProductionInstallmentRuntime(
-  input: ProductionInstallmentRuntimeDependencies,
+  rawInput: ProductionInstallmentRuntimeDependencies,
 ): InstallmentsRuntimeFactory {
+  // 「进行中 vs 中断遗留」保护（销售页入口自动移交用）：
+  // 1) 分期页 / 分期付款页 presenter 的存活计数：页面还开着就是用户正在操作，不能自动移交；
+  // 2) 经 payments 端口发出且尚未返回的调用数：presenter 已卸载但 provider 调用仍在跑时同样拒绝。
+  // 两者冷启动后恒为 0，因此「中断遗留」才会被自动移交；计数泄漏只会让自动移交回落旧行为，方向安全。
+  const liveInstallmentPresenters = { count: 0 };
+  const inFlightPaymentCalls = { count: 0 };
+  const input: ProductionInstallmentRuntimeDependencies = rawInput.payments
+    ? {
+        ...rawInput,
+        payments: trackInFlightPaymentCalls(rawInput.payments, inFlightPaymentCalls),
+      }
+    : rawInput;
   const terminal = normalizeTerminal(input.terminal);
   const capabilityCache = new Map<
     string,
@@ -445,22 +540,27 @@ export function createProductionInstallmentRuntime(
     createPresenter(): InstallmentPresenter {
       const lease = input.currentCashier.createLease();
       const session = requireScopedLease(lease, terminal);
+      input.squareDirect?.prepare();
       const workflow = new LeaseBoundInstallmentWorkflow({
         input,
         lease,
         terminal,
         capabilities: () => cachedCapabilities(session),
       });
-      return new InstallmentPresenter({
-        createDrafts: new ActiveCartInstallmentDraftPort(input.activeCart),
-        // 实际请求仍会调用 connectivity；这个初值仅避免 route 注入不可信状态。
-        initialOnline: true,
-        permissions: session.permissionCodes,
-        reprintPort: createInstallmentReprintPort(input, lease, terminal),
-        trustedDeviceCode: terminal.deviceCode,
-        trustedStoreCode: terminal.storeCode,
-        workflow,
-      });
+      return trackLivePresenter(
+        new InstallmentPresenter({
+          audit: installmentAuditPort(input, session),
+          createDrafts: new ActiveCartInstallmentDraftPort(input.activeCart),
+          // 实际请求仍会调用 connectivity；这个初值仅避免 route 注入不可信状态。
+          initialOnline: true,
+          permissions: session.permissionCodes,
+          reprintPort: createInstallmentReprintPort(input, lease, terminal),
+          trustedDeviceCode: terminal.deviceCode,
+          trustedStoreCode: terminal.storeCode,
+          workflow,
+        }),
+        liveInstallmentPresenters,
+      );
     },
     prepareCreateCheckout(): InstallmentCreatePaymentEntry {
       const session = requireScopedLease(
@@ -482,26 +582,34 @@ export function createProductionInstallmentRuntime(
     ): InstallmentCheckoutPresenter {
       const lease = input.currentCashier.createLease();
       const session = requireScopedLease(lease, terminal);
+      input.squareDirect?.prepare();
       const workflow = new LeaseBoundInstallmentWorkflow({
         input,
         lease,
         terminal,
         capabilities: () => cachedCapabilities(session),
       });
-      return new InstallmentCheckoutPresenter({
-        entry,
-        createDrafts: new ActiveCartInstallmentDraftPort(input.activeCart),
-        initialOnline: true,
-        permissions: session.permissionCodes,
-        workflow,
-        createTenderId: input.createId,
-        ...(input.monotonicNowMilliseconds
-          ? { monotonicNowMilliseconds: input.monotonicNowMilliseconds }
-          : {}),
-        ...(input.performanceRecorder
-          ? { performanceRecorder: input.performanceRecorder }
-          : {}),
-      });
+      return trackLivePresenter(
+        new InstallmentCheckoutPresenter({
+          entry,
+          ...(input.lookupVoucherBalance
+            ? { lookupVoucherBalance: input.lookupVoucherBalance }
+            : {}),
+          audit: installmentAuditPort(input, session),
+          createDrafts: new ActiveCartInstallmentDraftPort(input.activeCart),
+          initialOnline: true,
+          permissions: session.permissionCodes,
+          workflow,
+          createTenderId: input.createId,
+          ...(input.monotonicNowMilliseconds
+            ? { monotonicNowMilliseconds: input.monotonicNowMilliseconds }
+            : {}),
+          ...(input.performanceRecorder
+            ? { performanceRecorder: input.performanceRecorder }
+            : {}),
+        }),
+        liveInstallmentPresenters,
+      );
     },
     async hasRecoveryRequired(): Promise<boolean> {
       const lease = input.currentCashier.createLease();
@@ -519,6 +627,241 @@ export function createProductionInstallmentRuntime(
       }
       return payment !== null || lifecycle !== null || acknowledgement != null;
     },
+    /**
+     * 销售页入口专用：把「中断遗留」的未结分期动作（续付 / 取消退款 / 作废 / 提货）自动移交到恢复中心。
+     * 复用 workflow 的 parkBlockingForRecoveryCenter：新建分期首付（create）仍然不可移交（抛
+     * INSTALLMENT_PARK_CREATE_NOT_ALLOWED），只剩 provider ACK、当前收银员无权限等同样回落旧行为。
+     * 页面还开着 / 有 provider 调用在跑时拒绝（进行中，不是中断遗留）。永不抛出（收银员会话失效除外）。
+     */
+    async autoParkInterrupted(): Promise<AutoParkOutcome> {
+      try {
+        const lease = input.currentCashier.createLease();
+        const session = requireScopedLease(lease, terminal);
+        if (liveInstallmentPresenters.count > 0) {
+          throw new Error("INSTALLMENT_AUTO_PARK_PAGE_ACTIVE");
+        }
+        if (inFlightPaymentCalls.count > 0) {
+          throw new Error("INSTALLMENT_AUTO_PARK_ACTION_IN_FLIGHT");
+        }
+        const workflow = new LeaseBoundInstallmentWorkflow({
+          input,
+          lease,
+          terminal,
+          capabilities: () => cachedCapabilities(session),
+        });
+        await workflow.parkBlockingForRecoveryCenter();
+        return { parked: true, kind: "installment" };
+      } catch (error: unknown) {
+        // 会话失效必须原样上抛，由销售页回登录；其余一律返回原因让销售页回落并记日志。
+        if (isCurrentCashierRequiredError(error)) throw error;
+        return {
+          parked: false,
+          kind: "installment",
+          reason: autoParkReasonOf(error),
+        };
+      }
+    },
+    /**
+     * 分期支付完成页「打印小票」：复用分期管理页同一条补打链路（同一可信 lease、Installments.Reprint 权限、
+     * 重新读取服务端分期事实后按冻结设置打印），不经过按订单补打。没有补打能力时抛稳定错误码，页面显示打印失败。
+     */
+    async reprintInstallmentReceipt(installmentGuid: string): Promise<void> {
+      const lease = input.currentCashier.createLease();
+      requireScopedLease(lease, terminal);
+      const port = createInstallmentReprintPort(input, lease, terminal);
+      if (!port) {
+        throw Object.assign(new Error("Installment receipt reprint is unavailable."), {
+          code: "REPRINT_UNAVAILABLE",
+        });
+      }
+      await port.reprintExistingInstallment(installmentGuid);
+    },
+    /**
+     * 恢复中心「分期」分组：列出被移交的动作，并允许把其中一笔取回本机阻断位。
+     * 取回之后真正的恢复仍走付款页既有入口，不绕过 requireRepaymentHandler / 钱箱核对。
+     */
+    parkedRecovery: createParkedRecoveryService(input, terminal),
+  });
+}
+
+/** 给 payments 端口套一层「在途调用计数」：只计数，不改任何参数 / 返回值 / 异常语义。导出仅供单测。 */
+export function trackInFlightPaymentCalls(
+  payments: InstallmentMutationPaymentPort,
+  counter: { count: number },
+): InstallmentMutationPaymentPort {
+  return new Proxy(payments, {
+    get(target, property) {
+      const value: unknown = Reflect.get(target, property, target);
+      if (typeof value !== "function") return value;
+      return (...args: unknown[]): unknown => {
+        const result: unknown = (value as (...a: unknown[]) => unknown).apply(
+          target,
+          args,
+        );
+        if (
+          typeof result === "object" &&
+          result !== null &&
+          typeof (result as { then?: unknown }).then === "function"
+        ) {
+          counter.count += 1;
+          return (result as PromiseLike<unknown>).then(
+            (resolved) => {
+              counter.count -= 1;
+              return resolved;
+            },
+            (error: unknown) => {
+              counter.count -= 1;
+              throw error;
+            },
+          );
+        }
+        return result;
+      };
+    },
+  });
+}
+
+/** 登记 presenter 存活，destroy 时恰好注销一次（页面卸载 / 重新绑定都会走 destroy）。 */
+function trackLivePresenter<T extends { destroy(): void }>(
+  presenter: T,
+  counter: { count: number },
+): T {
+  counter.count += 1;
+  const destroy = presenter.destroy.bind(presenter);
+  let released = false;
+  Object.defineProperty(presenter, "destroy", {
+    configurable: true,
+    enumerable: false,
+    writable: true,
+    value: (): void => {
+      if (!released) {
+        released = true;
+        counter.count -= 1;
+      }
+      destroy();
+    },
+  });
+  return presenter;
+}
+
+/** 与移交 / 取回共用的授权规则：原收银员本人，或持有该类动作对应权限者。 */
+function requireParkAuthorization(
+  session: TrustedCashierSession,
+  kind: ParkableInstallmentKind,
+  initiatorCashierId: string,
+): void {
+  if (session.cashierId === initiatorCashierId) return;
+  requirePermission(
+    session,
+    kind === "repayment"
+      ? INSTALLMENTS_ADD_REPAYMENT_PERMISSION
+      : kind === "pickup"
+        ? INSTALLMENTS_CONFIRM_PICKUP_PERMISSION
+        : INSTALLMENTS_CANCEL_PERMISSION,
+  );
+}
+
+function parkedOperationKind(
+  operation: ParkedInstallmentOperation,
+): ParkableInstallmentKind | null {
+  if (operation.ledger === "lifecycle") return operation.action.kind;
+  const kind = operation.action.action.kind;
+  // create 不应出现在被移交列表里（迁移触发器也禁止）；防御性地不当作可恢复项展示。
+  return kind === "create" ? null : kind;
+}
+
+function parkedOperationId(operation: ParkedInstallmentOperation): string {
+  return operation.ledger === "lifecycle"
+    ? operation.action.operationGuid
+    : operation.action.action.actionId;
+}
+
+function toParkedInstallmentRecord(
+  operation: ParkedInstallmentOperation,
+): ParkedInstallmentRecord | null {
+  const kind = parkedOperationKind(operation);
+  if (kind === null) return null;
+  // 展示行只取类型 / 金额 / 方式 / 原收银员姓名 / 日期；客户资料、冻结命令一律不外露。
+  return Object.freeze({
+    id: parkedOperationId(operation),
+    ledger: operation.ledger,
+    kind,
+    amountCents:
+      operation.ledger === "payment" ? operation.action.action.amountCents : null,
+    method:
+      operation.ledger === "payment" ? operation.action.action.method : null,
+    cashierName: operation.action.command.cashierName,
+    createdAtIso: operation.createdAtIso,
+  });
+}
+
+function createParkedRecoveryService(
+  input: ProductionInstallmentRuntimeDependencies,
+  terminal: TerminalScope,
+): InstallmentParkedRecoveryService {
+  const store = input.actionStore;
+  const loadParked = async (
+    lease: TrustedCashierLease,
+  ): Promise<readonly ParkedInstallmentOperation[]> => {
+    if (!store.listParked) return [];
+    const parked = await store.listParked(terminal);
+    requireScopedLease(lease, terminal);
+    return parked;
+  };
+  return Object.freeze({
+    async list() {
+      const lease = input.currentCashier.createLease();
+      requireScopedLease(lease, terminal);
+      const records: ParkedInstallmentRecord[] = [];
+      for (const operation of await loadParked(lease)) {
+        const record = toParkedInstallmentRecord(operation);
+        if (record !== null) records.push(record);
+      }
+      return Object.freeze(records);
+    },
+    async recover(id: string) {
+      const lease = input.currentCashier.createLease();
+      const session = requireScopedLease(lease, terminal);
+      if (!store.unpark) {
+        throw new InstallmentParkError("INSTALLMENT_PARK_UNAVAILABLE");
+      }
+      const target = (await loadParked(lease)).find(
+        (operation) => parkedOperationId(operation) === id,
+      );
+      const kind = target ? parkedOperationKind(target) : null;
+      if (!target || kind === null) {
+        throw new InstallmentParkError("INSTALLMENT_PARK_NOT_FOUND");
+      }
+      // 取回同样要求：原收银员本人或持对应动作权限；取回后的恢复入口还会再各自复核一次。
+      requireParkAuthorization(session, kind, target.action.command.cashierId);
+      await store.unpark({ ledger: target.ledger, id, terminal });
+      requireScopedLease(lease, terminal);
+      reportInstallmentPark(input.reportPark, {
+        stage: "unpark",
+        actionKind: kind,
+        actionId: id,
+        cashierId: session.cashierId,
+      });
+    },
+  });
+}
+
+/** 审计身份取创建 presenter 时的同一可信会话；会话失效后 workflow 自身会拒绝写动作。 */
+function installmentAuditPort(
+  input: ProductionInstallmentRuntimeDependencies,
+  session: TrustedCashierSession,
+): InstallmentAuditPort | null {
+  const audit = input.audit;
+  if (!audit) return null;
+  return Object.freeze({
+    audit,
+    createId: input.createId,
+    nowIso: input.nowIso,
+    actor: Object.freeze({
+      cashierId: session.cashierId,
+      cashierName: session.cashierName,
+      userGuid: session.userGuid,
+    }),
   });
 }
 
@@ -663,7 +1006,13 @@ class LeaseBoundInstallmentWorkflow implements InstallmentWorkflowPort {
       return capabilities.cardRepaymentProviders === undefined
         ? null
         : new Set(capabilities.cardRepaymentProviders.map(cardProviderFamily));
-    } catch {
+    } catch (error) {
+      // 能力读取失败按「不限制通道」处理；上报原始异常。
+      reportSwallowedError({
+        area: "installment",
+        action: "load-card-provider-capabilities",
+        error,
+      });
       return null;
     }
   }
@@ -710,7 +1059,14 @@ class LeaseBoundInstallmentWorkflow implements InstallmentWorkflowPort {
         status: claim.status,
         updatedAtIso: claim.updatedAtIso,
       });
-    } catch {
+    } catch (error) {
+      // 读不到占用时按「没有」处理，主管结案入口不出现；上报原始异常便于排查。
+      reportSwallowedError({
+        area: "installment",
+        action: "load-pending-card-repayment",
+        error,
+        context: { installmentGuid },
+      });
       return null;
     }
   }
@@ -770,8 +1126,14 @@ class LeaseBoundInstallmentWorkflow implements InstallmentWorkflowPort {
     try {
       const blocking = await this.loadBlockingOperation();
       if (blocking) await this.recoverBlockingOperation(blocking);
-    } catch {
+    } catch (error) {
       // 不吞掉资金事实：中央结论已生效，本机残留 action 由 hasRecoveryRequired / recoverBlocking 继续处理。
+      reportSwallowedError({
+        area: "installment",
+        action: "supervisor-resolve-local-finalize",
+        error,
+        context: { installmentGuid },
+      });
     }
 
     try {
@@ -805,7 +1167,13 @@ class LeaseBoundInstallmentWorkflow implements InstallmentWorkflowPort {
       online =
         input.online &&
         (await this.context.input.connectivity.isOnline());
-    } catch {
+    } catch (error) {
+      reportSwallowedError({
+        area: "installment",
+        action: "history-connectivity-check",
+        errorCode: "online-required",
+        error,
+      });
       throw workflowError(
         "online-required",
         "Installment history requires an online connection.",
@@ -869,7 +1237,13 @@ class LeaseBoundInstallmentWorkflow implements InstallmentWorkflowPort {
       online =
         input.online &&
         (await this.context.input.connectivity.isOnline());
-    } catch {
+    } catch (error) {
+      reportSwallowedError({
+        area: "installment",
+        action: "details-connectivity-check",
+        errorCode: "online-required",
+        error,
+      });
       throw workflowError(
         "online-required",
         "Installment details require an online connection.",
@@ -906,6 +1280,95 @@ class LeaseBoundInstallmentWorkflow implements InstallmentWorkflowPort {
     return (await this.loadBlockingOperation()) !== null;
   }
 
+  /**
+   * 当前阻断动作能否移交到恢复中心：仅续付 / 取消退款 / 作废 / 提货，且当前收银员是原收银员或持对应权限。
+   * 新建分期首付（create）、只剩 provider ACK、无阻断动作一律 false。页面只用它决定是否显示按钮。
+   */
+  public async canParkBlocking(): Promise<boolean> {
+    try {
+      await this.resolveParkTarget();
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  /**
+   * 移交：把当前阻断动作耐久地挪出本机阻断位，销售页随即不再被拉回付款页。
+   * 这是纯本地操作（不需要在线）：既不调用 provider 也不改动 action 状态，资金事实原样保留，
+   * 恢复时（取回后）仍走 recoverBlocking 的既有入口——接手守卫与现金钱箱核对都不会被绕过。
+   * 现金 Prepared（钱箱未核对）也允许移交；内存里「已核对过 / 已持有 claim」的确认凭据一并清掉，
+   * 保证取回后必须重新核对，不会凭移交前的内存状态直接确认收款。
+   */
+  public async parkBlockingForRecoveryCenter(): Promise<void> {
+    const target = await this.resolveParkTarget();
+    await target.store.park({
+      ledger: target.ledger,
+      id: target.id,
+      terminal: this.context.terminal,
+    });
+    const session = requireScopedLease(
+      this.context.lease,
+      this.context.terminal,
+    );
+    this.preparedCashActionId = null;
+    this.preparedCashClaim = null;
+    this.preparedCashPath = null;
+    reportInstallmentPark(this.context.input.reportPark, {
+      stage: "park",
+      actionKind: target.kind,
+      actionId: target.id,
+      cashierId: session.cashierId,
+    });
+  }
+
+  private async resolveParkTarget(): Promise<
+    Readonly<{
+      store: Required<Pick<InstallmentActionStorePort, "park">>;
+      ledger: ParkableInstallmentLedger;
+      id: string;
+      kind: ParkableInstallmentKind;
+    }>
+  > {
+    const store = this.context.input.actionStore;
+    if (!store.park) {
+      throw new InstallmentParkError("INSTALLMENT_PARK_UNAVAILABLE");
+    }
+    const blocking = await this.loadBlockingOperation();
+    if (!blocking || blocking.type === "acknowledgement") {
+      throw new InstallmentParkError("INSTALLMENT_PARK_NOTHING_TO_PARK");
+    }
+    const session = requireScopedLease(
+      this.context.lease,
+      this.context.terminal,
+    );
+    if (blocking.type === "lifecycle") {
+      requireParkAuthorization(
+        session,
+        blocking.action.kind,
+        blocking.action.command.cashierId,
+      );
+      return {
+        store: { park: store.park.bind(store) },
+        ledger: "lifecycle",
+        id: blocking.action.operationGuid,
+        kind: blocking.action.kind,
+      };
+    }
+    const kind = blocking.action.action.kind;
+    if (kind === "create") {
+      // 新建分期首付绑定冻结购物车指纹且首付已扣：只保证它在原页稳定恢复，不允许移交。
+      throw new InstallmentParkError("INSTALLMENT_PARK_CREATE_NOT_ALLOWED");
+    }
+    requireParkAuthorization(session, kind, blocking.action.command.cashierId);
+    return {
+      store: { park: store.park.bind(store) },
+      ledger: "payment",
+      id: blocking.action.action.actionId,
+      kind,
+    };
+  }
+
   public create(input: InstallmentWorkflowCreateInput): Promise<InstallmentDetails> {
     return this.context.input.activeCart.runExclusive(async (cartLease) => {
       await this.assertOnlineAndScoped();
@@ -930,8 +1393,9 @@ class LeaseBoundInstallmentWorkflow implements InstallmentWorkflowPort {
       assertCreateAcceptedByServer(input, cart.cart);
 
       const candidate = await this.createCreateAction(input, cart.cart);
+      await this.assertDirectDepositCanCommit(candidate.persisted);
       const persisted = await this.persistCandidate(candidate);
-      return this.executePersistedAction(persisted, cartLease);
+      return this.executePersistedAction(persisted, cartLease, true);
     });
   }
 
@@ -1093,7 +1557,10 @@ class LeaseBoundInstallmentWorkflow implements InstallmentWorkflowPort {
     ) {
       return null;
     }
-    this.requireOriginalCashier(blocking.action);
+    const initiatorName = this.requireRepaymentHandler(
+      blocking.action,
+      "inspect-cash-repayment",
+    );
     let settlementState: Awaited<
       ReturnType<InstallmentMutationPaymentPort["inspectCashSettlement"]>
     >;
@@ -1103,7 +1570,12 @@ class LeaseBoundInstallmentWorkflow implements InstallmentWorkflowPort {
       settlementState = await this.context.input.payments.inspectCashSettlement(
         blocking.action.action.actionId,
       );
-    } catch {
+    } catch (error) {
+      reportSwallowedError({
+        area: "installment",
+        action: "inspect-prepared-collection",
+        error,
+      });
       return null;
     }
     if (
@@ -1129,6 +1601,7 @@ class LeaseBoundInstallmentWorkflow implements InstallmentWorkflowPort {
       operationHash: operationHashFor(armed),
       path: "recovery" as const,
       collection: collectedKindOf(armed) ?? ("cash" as const),
+      ...(initiatorName ? { initiatorName } : {}),
     });
   }
 
@@ -1145,7 +1618,7 @@ class LeaseBoundInstallmentWorkflow implements InstallmentWorkflowPort {
         "No prepared repayment requires confirmation.",
       );
     }
-    this.requireOriginalCashier(blocking.action);
+    this.requireRepaymentHandler(blocking.action, "confirm-cash-repayment");
     const metricPath = this.preparedCashPath ?? "recovery";
     let persisted = blocking.action;
     let approvedPayment: InstallmentPaymentCommand | undefined;
@@ -1172,7 +1645,15 @@ class LeaseBoundInstallmentWorkflow implements InstallmentWorkflowPort {
         confirmation = await this.context.input.payments.confirmCashRepayment(
           persisted.action.actionId,
         );
-      } catch {
+      } catch (error) {
+        // 现金已收但入账确认失败，只能走主管恢复；改抛的固定错误丢了原因，这里上报原始异常。
+        reportSwallowedError({
+          area: "installment",
+          action: "confirm-cash-repayment",
+          errorCode: "payment-recovery-required",
+          error,
+          level: "Error",
+        });
         throw paymentRecoveryError(
           "Cash receipt confirmation requires supervisor recovery.",
         );
@@ -1258,9 +1739,14 @@ class LeaseBoundInstallmentWorkflow implements InstallmentWorkflowPort {
       settlementState = await this.context.input.payments.inspectCashSettlement(
         persisted.action.actionId,
       );
-    } catch {
+    } catch (error) {
       // 中文注释：plan 缺失或无法证明仍为 Prepared 时，只返回不可取消；
       // inspection 不得补建 plan、attempt 或改变任何 action 状态。
+      reportSwallowedError({
+        area: "installment",
+        action: "inspect-cancellable-collection-settlement",
+        error,
+      });
       return null;
     }
     requireScopedLease(this.context.lease, this.context.terminal);
@@ -1274,7 +1760,12 @@ class LeaseBoundInstallmentWorkflow implements InstallmentWorkflowPort {
         persisted.action.actionId,
       );
       validateClaimBinding(binding);
-    } catch {
+    } catch (error) {
+      reportSwallowedError({
+        area: "installment",
+        action: "inspect-cancellable-collection-binding",
+        error,
+      });
       return null;
     }
     requireScopedLease(this.context.lease, this.context.terminal);
@@ -1467,15 +1958,25 @@ class LeaseBoundInstallmentWorkflow implements InstallmentWorkflowPort {
       const persisted = blocking.action;
       const provider = cancellableCardProviderOf(persisted);
       if (provider === null) return null;
-      // 中文注释：别的收银员 / 收银机占用的卡续付走主管结案（A4），这里只给原发起人。
-      if (persisted.command.cashierId !== session.cashierId) return null;
+      // 中文注释：别的收银机占用的卡续付走主管结案（A4，loadBlockingOperation 已是本机范围）。
+      // 同一台机器上，原发起人本人可取消；换班后的另一位收银员需持「添加续付」权限才可接手取消。
+      const takeover = persisted.command.cashierId !== session.cashierId;
+      if (takeover && !session.permissionCodes.includes(INSTALLMENTS_ADD_REPAYMENT_PERMISSION)) {
+        return null;
+      }
       requireScopedLease(this.context.lease, this.context.terminal);
       return Object.freeze({
         installmentGuid: persisted.action.installmentGuid,
         amountCents: persisted.action.amountCents ?? 0,
         provider,
       });
-    } catch {
+    } catch (error) {
+      // 只读探测失败关闭（按不可取消）；上报以便排查「取消刷卡」按钮缺失。
+      reportSwallowedError({
+        area: "installment",
+        action: "inspect-cancellable-card-repayment",
+        error,
+      });
       return null;
     }
   }
@@ -1497,7 +1998,7 @@ class LeaseBoundInstallmentWorkflow implements InstallmentWorkflowPort {
     if (cancellableCardProviderOf(persisted) === null) {
       throw workflowError("conflict", "No pending card repayment can be cancelled.");
     }
-    this.requireOriginalCashier(persisted);
+    this.requireRepaymentHandler(persisted, "cancel-card-repayment");
     this.requireCurrentPermission(INSTALLMENTS_ADD_REPAYMENT_PERMISSION);
     if (!this.context.input.payments.cancelCardRepayment) {
       throw workflowError(
@@ -1839,9 +2340,11 @@ class LeaseBoundInstallmentWorkflow implements InstallmentWorkflowPort {
         }),
       ),
     }) satisfies PersistedInstallmentLifecycleAction;
-    const result = await this.context.input.actionStore.createLifecycleIfNone(
-      candidate,
-    );
+    const result = await this.context.input.actionStore
+      .createLifecycleIfNone(candidate)
+      .catch((error: unknown) => {
+        throw mapParkedInstallmentConflict(error);
+      });
     requireScopedLease(this.context.lease, this.context.terminal);
     return validatePersistedLifecycleAction(
       result.action,
@@ -1885,10 +2388,23 @@ class LeaseBoundInstallmentWorkflow implements InstallmentWorkflowPort {
         operationGuid: persisted.operationGuid,
         terminal: this.context.terminal,
       });
-    } catch {
+    } catch (error) {
+      // 服务端已提交、本地收尾失败：改抛的固定错误丢了本地存储的真实原因，这里上报。
+      reportSwallowedError({
+        area: "installment",
+        action: "lifecycle-local-settlement",
+        errorCode: "payment-recovery-required",
+        error,
+        level: "Error",
+        context: { operationGuid: persisted.operationGuid },
+      });
       throw paymentRecoveryError(
         "Installment lifecycle committed remotely but local settlement failed; recovery is required.",
       );
+    }
+    if (persisted.kind === "void") {
+      // 作废后出一张标着已取消的分期小票；单独的「确认取货」不出票（与 WPF 一致）。
+      await this.printInstallmentReceiptAfterAction(details, persisted.operationGuid);
     }
     return details;
   }
@@ -1901,14 +2417,23 @@ class LeaseBoundInstallmentWorkflow implements InstallmentWorkflowPort {
         // 中文注释：券材料必须先按候选 actionId 耐久化；竞争失败只留下孤儿，
         // 绝不能把 losing candidate 的材料重绑到 terminal scope 的 winning action。
         await this.context.input.voucherIntents.stage(candidate.voucherIntent);
-      } catch {
+      } catch (error) {
+        // 券材料无法耐久化会直接挡住本次分期；改抛的固定错误丢了存储层原因，这里上报。
+        reportSwallowedError({
+          area: "installment",
+          action: "stage-voucher-intent",
+          error,
+          level: "Error",
+        });
         throw new Error("Installment voucher intent could not be protected.");
       }
       requireScopedLease(this.context.lease, this.context.terminal);
     }
-    const result = await this.context.input.actionStore.createIfNone(
-      candidate.persisted,
-    );
+    const result = await this.context.input.actionStore
+      .createIfNone(candidate.persisted)
+      .catch((error: unknown) => {
+        throw mapParkedInstallmentConflict(error);
+      });
     requireScopedLease(this.context.lease, this.context.terminal);
     return validatePersistedAction(result.action, this.context.terminal);
   }
@@ -2133,6 +2658,9 @@ class LeaseBoundInstallmentWorkflow implements InstallmentWorkflowPort {
       }
     }
 
+    // 接手别人的续付：claim 为 Prepared / 不存在时不得走下面的 prepare / begin（见 assertTakeoverClaimRegistered）。
+    this.assertTakeoverClaimRegistered(persisted, claim);
+
     const prepareProvider = async () => {
       capabilities ??= await this.getRequiredRepaymentCapabilities();
       if (capabilities.repaymentClaimPrepareProviderV1) {
@@ -2190,9 +2718,35 @@ class LeaseBoundInstallmentWorkflow implements InstallmentWorkflowPort {
     return Object.freeze({ persisted, claim, binding });
   }
 
+  /**
+   * 首付在建分期单之前就会扣下。刷卡走 POS API 时，断线自然扣不了款；
+   * Square 直连打开后断线也能扣到款，分期单却建不了，收银台会一直锁到 POS API 恢复。
+   * 所以扣款前先问一次 POS API，没有回应就不扣。续付不用问：刷卡前本来就要向 POS API 占用。
+   */
+  private async assertDirectDepositCanCommit(
+    { action, command }: PersistedInstallmentAction,
+  ): Promise<void> {
+    if (
+      command.kind !== "create" ||
+      action.method !== "card" ||
+      (command.cardProvider !== undefined && command.cardProvider !== "square") ||
+      !this.context.input.squareDirect?.isEnabled()
+    ) {
+      return;
+    }
+    try {
+      // 不用缓存的能力位，那是进页面时读的，证明不了现在连得上。
+      await this.context.input.api.getCapabilities();
+    } catch (error) {
+      throw mapRemoteError(error);
+    }
+    requireScopedLease(this.context.lease, this.context.terminal);
+  }
+
   private async executePersistedAction(
     persistedInput: PersistedInstallmentAction,
     cartLease?: ActivePricingCartLease,
+    depositCanCommit = false,
   ): Promise<InstallmentDetails> {
     let persisted = validatePersistedAction(
       persistedInput,
@@ -2209,6 +2763,10 @@ class LeaseBoundInstallmentWorkflow implements InstallmentWorkflowPort {
     }
     if (persisted.action.kind === "cancel-refund") {
       return this.executeCancelClaimAction(persisted);
+    }
+    // 上次记下了首付、还没开始扣款就中断：现在接着扣，同样要先确认。
+    if (persisted.state === "Created" && !depositCanCommit) {
+      await this.assertDirectDepositCanCommit(persisted);
     }
 
     let result: Awaited<
@@ -2228,7 +2786,16 @@ class LeaseBoundInstallmentWorkflow implements InstallmentWorkflowPort {
           persisted.action.actionId,
         );
       }
-    } catch {
+    } catch (error) {
+      // 支付通道请求失败统一改成「须恢复」；通道 / 网络的原始异常只能从这里留痕。
+      reportSwallowedError({
+        area: "installment",
+        action: "provider-request",
+        errorCode: "payment-recovery-required",
+        error,
+        level: "Error",
+        context: { actionState: persisted.state },
+      });
       throw paymentRecoveryError(
         "Payment provider request must be recovered before another action.",
       );
@@ -2255,7 +2822,14 @@ class LeaseBoundInstallmentWorkflow implements InstallmentWorkflowPort {
           terminal: this.context.terminal,
         });
         await this.acknowledgeCompletedAction(persisted.action.actionId);
-      } catch {
+      } catch (error) {
+        reportSwallowedError({
+          area: "installment",
+          action: "release-declined-payment",
+          errorCode: "payment-recovery-required",
+          error,
+          level: "Error",
+        });
         throw paymentRecoveryError(
           "Declined payment could not be released from durable recovery.",
         );
@@ -2326,6 +2900,7 @@ class LeaseBoundInstallmentWorkflow implements InstallmentWorkflowPort {
       });
       await this.acknowledgeCompletedAction(persisted.action.actionId);
       requireScopedLease(this.context.lease, this.context.terminal);
+      await this.printInstallmentReceiptAfterAction(details, persisted.action.actionId);
       return details;
     } catch (error) {
       if (
@@ -2379,9 +2954,18 @@ class LeaseBoundInstallmentWorkflow implements InstallmentWorkflowPort {
       operationGuid: action.actionId,
     });
 
-    let claim =
+    const loadedClaim =
       options.knownClaim ??
-      (await this.loadOrCreateRepaymentClaim(persisted, identity));
+      (this.isTakeover(persisted)
+        ? await this.loadExistingClaimForTakeover(identity, action)
+        : await this.loadOrCreateRepaymentClaim(persisted, identity));
+    // 守卫必须在 begin / finalizeCreatedClaimFailure 之前：Prepared claim 只能由创建者开始。
+    this.assertTakeoverClaimRegistered(persisted, loadedClaim);
+    if (loadedClaim === null) {
+      // 仅防御：非接手路径 loadOrCreate 总会返回 claim。
+      throw workflowError("conflict", "Repayment claim is unavailable.");
+    }
+    let claim: InstallmentRepaymentClaim = loadedClaim;
     const metricPath =
       options.metricPath ??
       (options.recovery
@@ -2425,8 +3009,13 @@ class LeaseBoundInstallmentWorkflow implements InstallmentWorkflowPort {
           if (released.status === "Released") {
             await this.releaseUnapprovedRepayment(persisted);
           }
-        } catch {
+        } catch (releaseError) {
           // 释放失败时保留本地阻塞 action，避免不确定的 claim 被其他操作越过。
+          reportSwallowedError({
+            area: "installment",
+            action: "release-prepared-repayment-claim",
+            error: releaseError,
+          });
         }
       }
       throw paymentRecoveryError(
@@ -2510,7 +3099,16 @@ class LeaseBoundInstallmentWorkflow implements InstallmentWorkflowPort {
             : authorize
               ? await this.context.input.payments.beginOrRecover(action.actionId)
               : await this.context.input.payments.recoverBlocking(action.actionId);
-    } catch {
+    } catch (error) {
+      // 刷卡 / 现金通道失败被改成「须恢复」，原始通道异常只能从这里留痕。
+      reportSwallowedError({
+        area: "installment",
+        action: "repayment-provider-request",
+        errorCode: "payment-recovery-required",
+        error,
+        level: "Error",
+        context: { operationGuid: identity.operationGuid },
+      });
       await this.markRepaymentUnknown(
         persisted,
         identity,
@@ -2617,18 +3215,80 @@ class LeaseBoundInstallmentWorkflow implements InstallmentWorkflowPort {
     );
   }
 
-  private requireOriginalCashier(
+  /**
+   * 查看 / 确认 / 取消「已准备的续付」的执行人校验。
+   * - 原收银员本人：行为不变，返回 null；
+   * - 换班后的另一位收银员（同一台机器，blocking 查询本就是整台范围）：持有「添加续付」权限才可接手，
+   *   没有权限抛 authorization-declined。接手时返回原发起人姓名供页面提示，并写一条 installment.takeover 中心日志。
+   * 注意：接手后提交给服务端的 claim / 付款记录仍使用冻结在 persisted.command 里的原收银员身份
+   * （本类所有校验与服务端回包比对都取 persisted.command.cashierId），实际操作人只进审计 / 中心日志。
+   * 服务端契约的真实边界（InstallmentRepaymentClaimService）：claim 已登记通道（ProviderPending / Unknown /
+   * Committed）后，同店同设备的别的收银员才能做恢复重放，付款记录记 claim 创建者；但 claim 仍是 **Prepared**
+   * （尚未登记通道）时，begin / prepare-provider 只允许创建者，别人会收到 409 CLAIM_MISMATCH。
+   * 所以 Prepared claim 不能被别人完成，由 assertTakeoverClaimRegistered 在调用服务端之前拒绝（见该方法）。
+   */
+  private requireRepaymentHandler(
     persisted: PersistedInstallmentAction,
-  ): void {
+    stage: string,
+  ): string | null {
     const session = requireScopedLease(
       this.context.lease,
       this.context.terminal,
     );
-    if (persisted.command.cashierId !== session.cashierId) {
+    if (persisted.command.cashierId === session.cashierId) return null;
+    requirePermission(session, INSTALLMENTS_ADD_REPAYMENT_PERMISSION);
+    reportTakeover(this.context.input.reportTakeover, {
+      domain: "installment",
+      stage,
+      actionId: persisted.action.actionId,
+      takeoverCashierId: session.cashierId,
+      initiatorCashierId: persisted.command.cashierId,
+    });
+    return persisted.command.cashierName;
+  }
+
+  /** 当前收银员是否在接手别人（冻结命令里的原收银员）留下的续付。 */
+  private isTakeover(persisted: PersistedInstallmentAction): boolean {
+    const session = requireScopedLease(
+      this.context.lease,
+      this.context.terminal,
+    );
+    return persisted.command.cashierId !== session.cashierId;
+  }
+
+  /**
+   * 接手路径守卫：只有 claim 已登记通道（ProviderPending / Unknown / Committed / 已结案）才允许别人继续。
+   * claim 仍是 Prepared，或服务端还没有 claim（接手人去创建会让 claim 归接手人，与冻结的原收银员对不上），
+   * 一律在调用服务端之前抛清晰的冲突错误，**不 begin、不 finalize**：若放任到 begin，服务端 409
+   * CLAIM_MISMATCH 会被当成确定性失败，把原收银员准备好的续付在本地收尾为失败（现金可能已进钱箱）。
+   * 释放别人准备的续付只能走取消 / 释放路径（持 INSTALLMENTS_CANCEL_PERMISSION）。
+   */
+  private assertTakeoverClaimRegistered(
+    persisted: PersistedInstallmentAction,
+    claim: InstallmentRepaymentClaim | null,
+  ): void {
+    if (!this.isTakeover(persisted)) return;
+    if (claim === null || claim.status === "Prepared") {
       throw workflowError(
-        "authorization-declined",
-        "Prepared cash repayment belongs to the original cashier.",
+        "conflict",
+        `This repayment was prepared by ${persisted.command.cashierName}; only that cashier can complete it. ` +
+          "Ask them to sign in, or have someone with cancel permission release it and collect again.",
       );
+    }
+  }
+
+  /** 接手路径只读取已有 claim，绝不创建（创建会让 claim 归接手人）；不存在返回 null。 */
+  private async loadExistingClaimForTakeover(
+    identity: Readonly<{ installmentGuid: string; operationGuid: string }>,
+    action: PersistedInstallmentAction["action"],
+  ): Promise<InstallmentRepaymentClaim | null> {
+    try {
+      const claim = await this.context.input.api.getRepaymentClaim(identity);
+      validateRepaymentClaim(claim, action);
+      return claim;
+    } catch (error) {
+      if (repaymentClaimNotFound(error)) return null;
+      throw mapRemoteError(error);
     }
   }
 
@@ -2766,8 +3426,14 @@ class LeaseBoundInstallmentWorkflow implements InstallmentWorkflowPort {
         outcome: "Unknown",
       });
       validateRepaymentClaim(unknown, action, binding);
-    } catch {
+    } catch (error) {
       // 本地 Unknown 已先耐久化；远端失败留待同一 action 的下一轮恢复。
+      reportSwallowedError({
+        area: "installment",
+        action: "mark-repayment-claim-unknown",
+        error,
+        context: { operationGuid: identity.operationGuid },
+      });
     }
   }
 
@@ -2777,12 +3443,26 @@ class LeaseBoundInstallmentWorkflow implements InstallmentWorkflowPort {
     binding: Readonly<{ provider: string; providerAttemptId: string }>,
     recovery: boolean,
   ): Promise<InstallmentRepaymentClaim> {
+    // 中文注释：现金还款把本机存下的实收和算出的找零随提交带给服务端，只用于分期小票；
+    // 恢复重发用的是同一条已落盘的动作，所以带上去的值不变。
+    const settled = withCashSettlement(
+      payment,
+      persisted.command.kind === "repayment"
+        ? persisted.command.cashTenderedCents
+        : undefined,
+    );
     const command = Object.freeze({
       installmentGuid: persisted.action.installmentGuid,
       operationGuid: persisted.action.actionId,
       reference: payment.reference,
       reservationToken: payment.reservationToken,
       cardTransactions: payment.cardTransactions,
+      ...(settled.cashChangeCents === undefined
+        ? {}
+        : {
+            cashTenderedCents: settled.cashTenderedCents,
+            cashChangeCents: settled.cashChangeCents,
+          }),
     });
     const validate = (claim: InstallmentRepaymentClaim) => {
       validateRepaymentClaim(claim, persisted.action, binding);
@@ -2808,7 +3488,16 @@ class LeaseBoundInstallmentWorkflow implements InstallmentWorkflowPort {
             operationGuid: command.operationGuid,
           }),
         );
-      } catch {
+      } catch (observeError) {
+        // 抛出的恢复错误只带首次提交的消息；回查失败的原因在这里单独上报。
+        reportSwallowedError({
+          area: "installment",
+          action: "repayment-claim-commit-observe",
+          errorCode: "payment-recovery-required",
+          error: observeError,
+          level: "Error",
+          context: { operationGuid: command.operationGuid },
+        });
         throw paymentRecoveryError(
           firstError instanceof Error
             ? firstError.message
@@ -2909,6 +3598,7 @@ class LeaseBoundInstallmentWorkflow implements InstallmentWorkflowPort {
     });
     requireScopedLease(this.context.lease, this.context.terminal);
     await this.acknowledgeCompletedAction(action.actionId);
+    await this.printInstallmentReceiptAfterAction(claim.commit.details, action.actionId);
     return claim.commit.details;
   }
 
@@ -3109,8 +3799,13 @@ class LeaseBoundInstallmentWorkflow implements InstallmentWorkflowPort {
           ...identity,
           outcome: "Released",
         });
-      } catch {
+      } catch (error) {
         // 远端 Prepared claim 会按 TTL 过期；本地未调用任何退款 provider，可安全终结。
+        reportSwallowedError({
+          area: "installment",
+          action: "release-prepared-cancel-claim",
+          error,
+        });
       }
     }
     await this.finalizeCreatedClaimFailure(persisted, "ClaimMismatch");
@@ -3155,8 +3850,14 @@ class LeaseBoundInstallmentWorkflow implements InstallmentWorkflowPort {
     }
     try {
       await this.context.input.api.resolveCancelClaim({ ...identity, outcome: "Unknown" });
-    } catch {
+    } catch (error) {
       // 本地 Unknown 已先耐久化，远端锁由同一发起机恢复时继续处理。
+      reportSwallowedError({
+        area: "installment",
+        action: "mark-cancel-claim-unknown",
+        error,
+        context: { operationGuid: identity.operationGuid },
+      });
     }
   }
 
@@ -3180,7 +3881,16 @@ class LeaseBoundInstallmentWorkflow implements InstallmentWorkflowPort {
       let observed: InstallmentCancelClaim;
       try {
         observed = validate(await this.context.input.api.getCancelClaim(command));
-      } catch {
+      } catch (observeError) {
+        // 抛出的恢复错误只带首次提交的消息；回查失败的原因在这里单独上报。
+        reportSwallowedError({
+          area: "installment",
+          action: "cancel-claim-commit-observe",
+          errorCode: "payment-recovery-required",
+          error: observeError,
+          level: "Error",
+          context: { operationGuid: command.operationGuid },
+        });
         throw paymentRecoveryError(firstError instanceof Error ? firstError.message : "Cancel claim commit requires recovery.");
       }
       if (observed.status === "Committed") return observed;
@@ -3219,8 +3929,30 @@ class LeaseBoundInstallmentWorkflow implements InstallmentWorkflowPort {
     await this.cacheDetails(details);
     await this.context.input.actionStore.complete({ actionId: persisted.action.actionId, expectedState: "BackendPending", terminal: this.context.terminal });
     await this.acknowledgeCompletedAction(persisted.action.actionId);
+    // 先出取消后的分期小票，再出退款券券面（与 WPF 顺序一致）；原路退没有券面，也有这张小票。
+    await this.printInstallmentReceiptAfterAction(details, persisted.action.actionId);
     await this.printRefundVouchersAfterCancel(details);
     return details;
+  }
+
+  // 与 WPF 对齐：分期动作成功后自动出分期小票；打印失败只能补打，绝不回滚或改写动作结果。
+  private async printInstallmentReceiptAfterAction(
+    details: InstallmentDetails,
+    actionKey: string,
+  ): Promise<void> {
+    const printer = this.context.input.installmentReceiptPrinter;
+    if (!printer) return;
+    try {
+      await printer.printAfterAction(details, actionKey);
+    } catch (error) {
+      // 动作已提交；打印异常留给分期管理补打，不向动作流程抛出。原始异常要进中心日志。
+      reportSwallowedError({
+        area: "installment",
+        action: "print-receipt-after-action",
+        error,
+        context: { installmentGuid: details.installmentGuid },
+      });
+    }
   }
 
   // 与 WPF 对齐：取消（含恢复后完成）成功后自动出退款券；打印失败只能补打，绝不回滚或改写取消结果。
@@ -3229,8 +3961,15 @@ class LeaseBoundInstallmentWorkflow implements InstallmentWorkflowPort {
     if (!printer) return;
     try {
       await printer.printAfterCancel(details.installmentGuid, details.installmentNumber);
-    } catch {
+    } catch (error) {
       // 券已签发且取消已提交；打印异常留给交易记录补打，不向取消流程抛出。
+      // 门店会反映「取消后没出券」，原始打印异常要进中心日志。
+      reportSwallowedError({
+        area: "installment",
+        action: "print-refund-after-cancel",
+        error,
+        context: { installmentGuid: details.installmentGuid },
+      });
     }
   }
 
@@ -3313,23 +4052,29 @@ class LeaseBoundInstallmentWorkflow implements InstallmentWorkflowPort {
         cartFingerprint: _cartFingerprint,
         draftRevision: _draftRevision,
         cardProvider: _cardProvider,
-        cashTenderedCents: _cashTenderedCents,
+        cashTenderedCents,
         ...command
       } =
         persisted.command;
       return this.context.input.api.create(
-        Object.freeze({ ...command, downPayment: payment }),
+        Object.freeze({
+          ...command,
+          downPayment: withCashSettlement(payment, cashTenderedCents),
+        }),
       );
     }
     if (persisted.command.kind === "repayment" && payment) {
       const {
         kind: _kind,
         cardProvider: _cardProvider,
-        cashTenderedCents: _cashTenderedCents,
+        cashTenderedCents,
         ...command
       } = persisted.command;
       return this.context.input.api.appendPayment(
-        Object.freeze({ ...command, payment }),
+        Object.freeze({
+          ...command,
+          payment: withCashSettlement(payment, cashTenderedCents),
+        }),
       );
     }
     if (persisted.command.kind === "cancel-refund" && refunds) {
@@ -3509,7 +4254,13 @@ async function sha256Digest(
   let digest: string;
   try {
     digest = (await input.sha256Hex(material)).trim().toLowerCase();
-  } catch {
+  } catch (error) {
+    reportSwallowedError({
+      area: "installment",
+      action: "intent-digest",
+      error,
+      level: "Error",
+    });
     throw new Error("Installment intent digest could not be created.");
   }
   if (!/^[0-9a-f]{64}$/.test(digest)) {
@@ -3909,6 +4660,20 @@ function requireScopedLease(
     throw workflowError("authorization-declined", "Cashier terminal scope changed.");
   }
   return session;
+}
+
+/** 同一分期单已有被移交的未结动作：按「冲突」告诉收银员先去恢复中心处理，其余错误原样抛出。 */
+function mapParkedInstallmentConflict(error: unknown): unknown {
+  if (
+    isInstallmentParkError(error) &&
+    error.code === "INSTALLMENT_PARKED_FOR_SAME_INSTALLMENT"
+  ) {
+    return workflowError(
+      "conflict",
+      "This installment has a parked action in the recovery center; finish it there first.",
+    );
+  }
+  return error;
 }
 
 function requirePermission(
@@ -4411,7 +5176,37 @@ function validateLifecycleMutationResult(
   }
 }
 
+/**
+ * 远程错误映射成工作流错误码时，原始 HbposApiError（HTTP 状态、服务端错误码、网络错误码）会被丢弃，
+ * InstallmentWorkflowError 也不支持 cause。所以在映射处把原始异常写进中心日志，错误码与消息保持不变。
+ * 已经是工作流错误的直接透传，不重复上报。
+ */
 function mapRemoteError(error: unknown): Error {
+  const mapped = mapRemoteErrorUnreported(error);
+  if (mapped !== error) {
+    reportSwallowedError({
+      area: "installment",
+      action: "remote-request",
+      errorCode:
+        mapped instanceof InstallmentWorkflowError
+          ? mapped.code
+          : "remote-request-failed",
+      error,
+      context:
+        error instanceof HbposApiError
+          ? {
+              apiErrorKind: error.kind,
+              httpStatus: error.status,
+              networkCode: error.networkCode,
+              apiEnvelope: error.apiEnvelope,
+            }
+          : undefined,
+    });
+  }
+  return mapped;
+}
+
+function mapRemoteErrorUnreported(error: unknown): Error {
   if (error instanceof InstallmentWorkflowError) return error;
   if (error instanceof HbposApiError) {
     const code = error.code?.trim().toLowerCase() ?? "";
@@ -4677,6 +5472,29 @@ function isProviderUntouchedFailure(error: unknown): boolean {
 
 function paymentRecoveryError(message: string): InstallmentWorkflowError {
   return workflowError("payment-recovery-required", message);
+}
+
+/**
+ * 现金付款时，把顾客递来的金额和找零（实收 − 入账金额）附到付款命令上，随请求带给服务端供分期小票打印。
+ * 只是小票上的辅助信息：不是现金、没有实收（旧版动作）、或实收小于入账金额时原样返回，不影响收款。
+ */
+function withCashSettlement(
+  payment: InstallmentPaymentCommand,
+  cashTenderedCents: number | undefined,
+): InstallmentPaymentCommand {
+  if (
+    payment.method !== "cash" ||
+    cashTenderedCents === undefined ||
+    !Number.isSafeInteger(cashTenderedCents) ||
+    cashTenderedCents < payment.amountCents
+  ) {
+    return payment;
+  }
+  return Object.freeze({
+    ...payment,
+    cashTenderedCents,
+    cashChangeCents: cashTenderedCents - payment.amountCents,
+  });
 }
 
 function paymentCommandMetadata(

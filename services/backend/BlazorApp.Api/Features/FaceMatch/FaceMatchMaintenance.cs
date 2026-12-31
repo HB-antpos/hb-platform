@@ -29,6 +29,7 @@ public sealed class FaceMatchMaintenance(
     FaceUnwelcomeService unwelcomeService,
     INotificationPublisher notificationPublisher,
     IFaceMatchAudit audit,
+    FaceHitAlerts hitAlerts,
     TimeProvider timeProvider,
     ILogger<FaceMatchMaintenance> logger)
 {
@@ -54,7 +55,8 @@ public sealed class FaceMatchMaintenance(
     /// <summary>
     /// 命中任务自动确认（用户 2026-10-13 决定）：相似度达到或超过门店阈值（FaceStoreProfile.UnwelcomeAutoConfirmScore，
     /// 默认 90，0 = 关闭）的任务不再等人工复核，由系统直接标为 Confirmed（复核人记为 system，页面显示「自动确认」）。
-    /// 1. 只处理已经提示过店员（NotifiedAtUtc 非空）、仍待复核、没人判断过、命中图还在的任务——提示一定先发出去，自动确认只是替人结案；
+    /// 1. 只处理提示发出已满 30 分钟（<see cref="FaceHitAlerts.HandleWindow"/>，用户 2026-12-24 决定）、仍待复核、没人判断过、
+    ///    命中图还在的任务——先留时间给人判断，没人处理才替人结案；合并进来的命中不单独处理，跟随主任务的结论；
     /// 2. 条件更新（仍是 Pending 且没有复核人才写）：与人工复核并发时谁先写谁生效，不会覆盖人工结论；
     /// 3. 每个任务写一条审计（Result = auto:confirmed;min=阈值）；单条失败只记日志，下一轮重试；
     /// 4. 「已确认」只是任务状态：系统不会因此拒绝服务或通知警方。
@@ -64,10 +66,12 @@ public sealed class FaceMatchMaintenance(
     {
         var nowUtc = timeProvider.GetUtcNow().UtcDateTime;
         var pendingStatus = FaceMatchReviewStatus.Pending;
+        var notifiedBefore = nowUtc - FaceHitAlerts.HandleWindow;
         var tasks = await _db.Queryable<FaceMatchTask>()
             .Where(t => t.ReviewStatus == pendingStatus
                 && t.FirstReviewerId == null
-                && t.NotifiedAtUtc != null
+                && t.MergedIntoTaskId == null
+                && t.NotifiedAtUtc <= notifiedBefore
                 && t.ImageDeleteAtUtc > nowUtc)
             .OrderBy(t => t.CapturedAtUtc)
             .Take(BatchSize)
@@ -116,6 +120,7 @@ public sealed class FaceMatchMaintenance(
                 }
 
                 handled++;
+                await hitAlerts.OnConcludedAsync(task.TaskId, SystemActor.Name, cancellationToken);
                 await audit.WriteAsync(
                     SystemActor, FaceMatchAuditActions.TaskReview, task.StoreCode, task.TaskId,
                     $"auto:confirmed;min={threshold.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture)}",
@@ -350,7 +355,8 @@ public sealed class FaceMatchMaintenance(
     // ---------- 4. 名单条目 ----------
 
     /// <summary>
-    /// 到期条目自动停用（Pending / Active → Expired，接收端立即停止匹配）并清理腾讯云人员与参考照片；
+    /// 到期条目自动停用（Pending / Active → Expired，接收端立即停止匹配）并清理：腾讯云人员当轮就删；
+    /// 参考照片——生效过的条目留到宽限期结束（期内可续期），撤回的与从未生效就过期的立即删。
     /// 另重试 Withdrawn / Expired 但没清理干净的条目。返回本轮处理（停用或清理）的条目数。
     /// </summary>
     public async Task<int> ProcessUnwelcomeEntriesAsync(CancellationToken cancellationToken)
@@ -367,22 +373,48 @@ public sealed class FaceMatchMaintenance(
             .ToListAsync(cancellationToken);
         foreach (var entry in due)
         {
-            var rows = await _db.Updateable<FaceUnwelcomeEntry>()
-                .SetColumns(e => new FaceUnwelcomeEntry { Status = expiredStatus })
-                .Where(e => e.EntryId == entry.EntryId && (e.Status == pendingStatus || e.Status == activeStatus))
-                .ExecuteCommandAsync(cancellationToken);
+            // 条件更新认「状态没变、而且此刻仍然过期」：上面读出来之后条目可能刚被续期（到期日已延后），那就不能停用。
+            var originalStatus = entry.Status;
+            // 旧版接口批准生效的条目没有 ActivatedAtUtc：停用时按批准时间补上，否则它到期后不算「生效过」、拿不到宽限期。
+            var healActivated = originalStatus == FaceUnwelcomeEntryStatus.Active && entry.ActivatedAtUtc == null;
+            DateTime? activatedAt = entry.SecondApprovedAtUtc ?? entry.ApprovedAtUtc ?? entry.SubmittedAtUtc;
+            var rows = healActivated
+                ? await _db.Updateable<FaceUnwelcomeEntry>()
+                    .SetColumns(e => new FaceUnwelcomeEntry { Status = expiredStatus, ActivatedAtUtc = activatedAt })
+                    .Where(e => e.EntryId == entry.EntryId && e.Status == originalStatus && e.ExpiresAtUtc <= nowUtc)
+                    .ExecuteCommandAsync(cancellationToken)
+                : await _db.Updateable<FaceUnwelcomeEntry>()
+                    .SetColumns(e => new FaceUnwelcomeEntry { Status = expiredStatus })
+                    .Where(e => e.EntryId == entry.EntryId && e.Status == originalStatus && e.ExpiresAtUtc <= nowUtc)
+                    .ExecuteCommandAsync(cancellationToken);
             if (rows > 0)
             {
                 entry.Status = FaceUnwelcomeEntryStatus.Expired;
+                if (healActivated)
+                {
+                    entry.ActivatedAtUtc = activatedAt;
+                }
+
                 await audit.WriteAsync(SystemActor, FaceMatchAuditActions.EntryExpire, null, entry.EntryId, "ok", cancellationToken);
                 processed++;
             }
         }
 
-        // 失效但没清理干净的条目（含上面刚到期的）：DeletePerson + 删参考照片，照片键清空即完成。
+        // 失效但还有清理要做的条目（含上面刚到期的）：腾讯云人员没删的、照片不该再留的。
+        // 宽限期内「人员已删、照片留着等续期」的条目不选进来——它们没有事可做，选进来只会占掉每轮的批量名额。
         var withdrawnStatus = FaceUnwelcomeEntryStatus.Withdrawn;
+        var graceDays = FaceMatchRules.NormalizeExpiredGraceDays(settingsProvider.Options.Unwelcome.ExpiredGraceDays);
+        // 到期日早于这个时间点的条目已经过了宽限期（再加删照片前的安全间隔），照片该删了；没有宽限期时就是现在。
+        var purgeCutoff = graceDays > 0
+            ? nowUtc.AddDays(-graceDays) - FaceMatchRules.UnwelcomePurgeSafetyMargin
+            : nowUtc;
         var cleanupRows = await _db.Queryable<FaceUnwelcomeEntry>()
-            .Where(e => (e.Status == expiredStatus || e.Status == withdrawnStatus) && e.PhotoObjectKeysJson != "[]")
+            .Where(e => (e.Status == expiredStatus || e.Status == withdrawnStatus)
+                && e.PhotoObjectKeysJson != "[]"
+                && (e.Status == withdrawnStatus
+                    || e.PersonDeletedAtUtc == null
+                    || e.ActivatedAtUtc == null
+                    || e.ExpiresAtUtc <= purgeCutoff))
             .Take(BatchSize)
             .ToListAsync(cancellationToken);
         foreach (var entry in cleanupRows)
@@ -398,7 +430,8 @@ public sealed class FaceMatchMaintenance(
 
     /// <summary>
     /// 到期前 30 天提醒复核（ReviewDueAtUtc 已到、尚未到期的 Active 条目），经通知平台发给提交人与批准人。
-    /// DedupeKey = unwelcome-expiry:{EntryId}，重复发布自动去重；发布在业务事务之外、失败只记日志下轮重试。
+    /// DedupeKey = unwelcome-expiry:{EntryId}:{到期日 yyyyMMdd}，重复发布自动去重；键里带到期日是因为条目可以续期——
+    /// 续期后到了新到期日前 30 天要再提醒一次，键不变的话会被上一轮的提醒去重掉。发布在业务事务之外、失败只记日志下轮重试。
     /// 文案不含姓名与事件细节。返回本轮新发出的提醒数。
     /// </summary>
     public async Task<int> PublishExpiryRemindersAsync(CancellationToken cancellationToken)
@@ -428,7 +461,7 @@ public sealed class FaceMatchMaintenance(
                     Body = $"有名单条目将在 {days} 天内到期，请复核是否需要续期或撤回。",
                     Audience = NotificationAudience.ForUsers(recipients),
                     Data = new Dictionary<string, string> { ["entryId"] = entry.EntryId },
-                    DedupeKey = $"unwelcome-expiry:{entry.EntryId}",
+                    DedupeKey = $"unwelcome-expiry:{entry.EntryId}:{entry.ExpiresAtUtc:yyyyMMdd}",
                     ExpiresAtUtc = entry.ExpiresAtUtc,
                     CreatedBy = "system:face-match",
                 }, cancellationToken);
@@ -602,16 +635,20 @@ public sealed class FaceMatchMaintenance(
 }
 
 /// <summary>
-/// 命中提示发布：轮询 NotifiedAtUtc IS NULL 的新任务，经通知平台发给该店持有 FaceMatch.Unwelcome.Review 的人。
+/// 命中提示发布：轮询 NotifiedAtUtc IS NULL 的新任务，经通知平台发给该店持有 FaceMatch.Unwelcome.Notify 的人
+/// （2026-11-30 起接收人与复核权限分开：收提醒的人不一定负责复核；迁移已给所有持有 Review 的角色 / 用户补上 Notify）。
 /// 1. 发布在业务事务之外：通知发布器内部自带 UseTranAsync（N1），绝不能放进外层事务；
 /// 2. 每条任务单独 try/catch，失败只记日志（不含内容）、下轮重试，不阻塞其他任务；
 /// 3. DedupeKey = unwelcome-hit:{TaskId}（撤回后同键不可再发，所以这里从不撤回）；
 /// 4. 文案固定且只用英文（用户 2026-10 的通知文案规则）："Possible match (similarity NN%). The score is not the probability that this is the same person; a reviewer must check it."，不含姓名与事件细节；
-/// 5. 没有接收人的任务在命中图到期前继续重试（也许稍后有人被授权）；已复核结束或图片已到期的任务直接标记已处理。
+/// 5. 没有接收人的任务在命中图到期前继续重试（也许稍后有人被授权）；已复核结束或图片已到期的任务直接标记已处理；
+/// 6. 离上一次拍到同一个人不超过 30 分钟的任务并入那一条，不再发通知（<see cref="FaceHitAlerts"/>）；
+/// 7. 门店打开了收银端照片时，先给本店收银设备生成照片提醒，再发手机通知；收银端失败不影响手机。
 /// </summary>
 public sealed class FaceHitNotifier(
     SqlSugarContext context,
     INotificationPublisher notificationPublisher,
+    FaceHitAlerts hitAlerts,
     TimeProvider timeProvider,
     ILogger<FaceHitNotifier> logger)
 {
@@ -644,13 +681,21 @@ public sealed class FaceHitNotifier(
             {
                 try
                 {
-                    var percent = (int)Math.Clamp(Math.Round(task.Score, MidpointRounding.AwayFromZero), 0, 100);
+                    // 按抓拍时间从早到晚逐条处理，所以同一批里后面的能并进前面刚提醒过的那条。
+                    if (await hitAlerts.FindMergeRootAsync(task, cancellationToken) is { } rootTaskId)
+                    {
+                        handled += await hitAlerts.MergeAsync(task, rootTaskId, cancellationToken) ? 1 : 0;
+                        continue;
+                    }
+
+                    await hitAlerts.ShowOnPosAsync(task, cancellationToken);
+                    var percent = FaceHitAlerts.ToPercent(task.Score);
                     var result = await notificationPublisher.PublishAsync(new NotificationPublishRequest
                     {
                         Type = AppNotificationTypes.FaceUnwelcomeHit,
                         Title = "Possible match alert",
                         Body = $"Possible match (similarity {percent}%). The score is not the probability that this is the same person; a reviewer must check it.",
-                        Audience = NotificationAudience.ForStore(task.StoreCode, Permissions.FaceMatch.Unwelcome.Review),
+                        Audience = NotificationAudience.ForStore(task.StoreCode, Permissions.FaceMatch.Unwelcome.Notify),
                         Priority = AppNotificationPriorities.High,
                         StoreCode = task.StoreCode,
                         Data = new Dictionary<string, string> { ["taskId"] = task.TaskId, ["storeCode"] = task.StoreCode },

@@ -5,6 +5,7 @@ import {
   anchorForPeriodSwitch,
   formatMonthDay,
   formatYearMonth,
+  isComparedWithLastWeek,
   isValidDate,
   nextAnchor,
   parseAsOf,
@@ -77,6 +78,12 @@ assert.deepEqual(
   ),
   { kind: "lastMonth" },
 );
+
+// 对照日以服务端返回的 prevFrom 为准：正好 7 天前才算「上周同一天」，旧后端返回前一天时不能标成上周
+assert.equal(isComparedWithLastWeek({ from: "2026-10-24", prevFrom: "2026-10-17" }), true);
+assert.equal(isComparedWithLastWeek({ from: "2026-10-03", prevFrom: "2026-09-26" }), true); // 跨月
+assert.equal(isComparedWithLastWeek({ from: "2026-10-24", prevFrom: "2026-10-23" }), false);
+assert.equal(isComparedWithLastWeek({ from: "", prevFrom: "" }), false);
 
 // 步进：往前一个周期用起始日 -1；当前周期不能往后
 assert.equal(previousAnchor({ from: "2026-10-19" }), "2026-10-18");

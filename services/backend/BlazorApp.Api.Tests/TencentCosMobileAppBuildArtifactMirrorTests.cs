@@ -156,6 +156,27 @@ public sealed class TencentCosMobileAppBuildArtifactMirrorTests
     }
 
     [Fact]
+    public async Task MirrorAsync_安卓平板PosIpad使用独立AppKey对象路径()
+    {
+        var content = new ByteArrayContent([1, 2, 3, 4]);
+        content.Headers.ContentLength = 4;
+        var artifactHandler = new StubHttpMessageHandler(_ =>
+            new HttpResponseMessage(HttpStatusCode.OK) { Content = content }
+        );
+        var uploadHandler = new CaptureHttpMessageHandler(_ => new HttpResponseMessage(HttpStatusCode.OK));
+        var mirror = CreateMirror(artifactHandler, uploadHandler);
+        var build = CreateBuild("https://expo.dev/artifacts/eas/build-123.apk");
+        build.AppKey = "pos-ipad";
+        build.BuildProfile = "preview";
+
+        var result = await mirror.MirrorAsync(build);
+
+        // 与 Mobile / 手持 POS 的同名 buildId 分目录存放，避免 COS 对象互相覆盖。
+        Assert.Equal("mobile-app-builds/pos-ipad/preview/build-123.apk", result.ObjectKey);
+        Assert.Equal(4, result.FileSize);
+    }
+
+    [Fact]
     public async Task ComputeMirroredChecksumAsync_用签名GET读取COS对象计算SHA256与大小()
     {
         var content = new ByteArrayContent([1, 2, 3, 4]);

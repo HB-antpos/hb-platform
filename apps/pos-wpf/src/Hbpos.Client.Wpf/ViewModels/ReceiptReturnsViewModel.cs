@@ -391,7 +391,8 @@ public sealed partial class ReceiptReturnsViewModel : ObservableObject, IScanner
                 result.Order,
                 line,
                 T("returns.priceSource.receipt", "Receipt return"),
-                CountReturnQuantityInCart(result.Order.OrderGuid, line.OrderLineGuid)));
+                CountReturnQuantityInCart(result.Order.OrderGuid, line.OrderLineGuid),
+                CountReturnAmountInCart(result.Order.OrderGuid, line.OrderLineGuid)));
         }
 
         OnPendingLinesChanged();
@@ -413,6 +414,24 @@ public sealed partial class ReceiptReturnsViewModel : ObservableObject, IScanner
                 line.OriginalOrderGuid == originalOrderGuid &&
                 line.OriginalOrderLineGuid == originalOrderLineGuid)
             .Sum(line => line.Quantity);
+    }
+
+    /// <summary>
+    /// 购物车里已有的、指向同一原单行的退货金额（取正值，按原单号 + 原单行号匹配）。
+    /// 分次退货按累计数量重算取整时用它换算本次应加的金额，保证整行退完总额精确。
+    /// </summary>
+    private decimal CountReturnAmountInCart(Guid originalOrderGuid, Guid originalOrderLineGuid)
+    {
+        if (_cart is null)
+        {
+            return 0m;
+        }
+
+        return _cart.Lines
+            .Where(line => line.IsReturnLine &&
+                line.OriginalOrderGuid == originalOrderGuid &&
+                line.OriginalOrderLineGuid == originalOrderLineGuid)
+            .Sum(line => Math.Abs(line.ActualAmount));
     }
 
     private async Task AddNoReceiptProductAsync(
@@ -1010,9 +1029,11 @@ public sealed partial class ReceiptReturnOrderLineViewModel : ObservableObject
         ReceiptReturnOrder order,
         ReceiptReturnOrderLine line,
         string priceSourceLabel,
-        decimal inCartQuantity = 0m)
+        decimal inCartQuantity = 0m,
+        decimal inCartAmount = 0m)
     {
         InCartQuantity = Math.Max(0m, inCartQuantity);
+        InCartReturnAmount = Math.Max(0m, inCartAmount);
         OrderGuid = order.OrderGuid;
         OrderLineGuid = line.OrderLineGuid;
         StoreCode = order.StoreCode;
@@ -1024,6 +1045,8 @@ public sealed partial class ReceiptReturnOrderLineViewModel : ObservableObject
         OriginalQuantity = line.OriginalQuantity;
         ReturnedQuantity = line.ReturnedQuantity;
         ReturnUnitAmount = line.ReturnUnitAmount;
+        RemainingReturnQuantity = line.AvailableQuantity;
+        RemainingReturnAmount = line.RemainingAmount;
         PriceSource = PriceSourceKind.ProductBase;
         PriceSourceLabel = priceSourceLabel;
     }
@@ -1050,6 +1073,11 @@ public sealed partial class ReceiptReturnOrderLineViewModel : ObservableObject
 
     public decimal ReturnUnitAmount { get; }
 
+    /// <summary>原行扣掉已退部分后还可退的数量与金额（不含本次待退），用于入购物车时对齐取整误差。</summary>
+    public decimal RemainingReturnQuantity { get; }
+
+    public decimal RemainingReturnAmount { get; }
+
     public PriceSourceKind PriceSource { get; }
 
     public string PriceSourceLabel { get; }
@@ -1060,6 +1088,12 @@ public sealed partial class ReceiptReturnOrderLineViewModel : ObservableObject
     /// 否则同一件商品能分多次确认重复退，直到上传时才被服务端拒收（款已退出）。
     /// </summary>
     public decimal InCartQuantity { get; }
+
+    /// <summary>
+    /// 与 <see cref="InCartQuantity"/> 对应的、同一原单行已在购物车里的退货金额（取正值）。
+    /// 分次退货按累计数量重算取整时，用它换算出「本次还要加多少」，保证整行总额精确等于剩余金额。
+    /// </summary>
+    public decimal InCartReturnAmount { get; }
 
     [ObservableProperty]
     private decimal _pendingQuantity;
@@ -1134,7 +1168,19 @@ public sealed partial class PendingReturnLineViewModel : ObservableObject
 
     public Guid? OriginalOrderLineGuid { get; }
 
-    public decimal NegativeSubtotal => -decimal.Round(Quantity * UnitPrice, 2, MidpointRounding.AwayFromZero);
+    // 界面小计要和实际入购物车的金额一致：reconcile 算的是「已入车 + 本次」的累计总额，
+    // 这里再减去购物车里已有的退货金额，得到本次确认实际会加进去的那部分。
+    public decimal NegativeSubtotal
+    {
+        get
+        {
+            var cumulativeAmount = ReceiptReturnsWorkflowService
+                .ReconcileWithRemainingAmount(ToPendingReturnLine())
+                .Sum(line => decimal.Round(line.Quantity * line.UnitPrice, 2, MidpointRounding.AwayFromZero));
+            var inCartAmount = ReceiptLine?.InCartReturnAmount ?? 0m;
+            return -Math.Max(0m, cumulativeAmount - inCartAmount);
+        }
+    }
 
     public PendingReturnLine ToPendingReturnLine()
     {
@@ -1152,7 +1198,11 @@ public sealed partial class PendingReturnLineViewModel : ObservableObject
             PriceSourceLabel,
             ReturnSourceKey,
             OriginalOrderGuid,
-            OriginalOrderLineGuid);
+            OriginalOrderLineGuid,
+            ReceiptLine?.RemainingReturnAmount,
+            ReceiptLine?.RemainingReturnQuantity,
+            ReceiptLine?.InCartQuantity ?? 0m,
+            ReceiptLine?.InCartReturnAmount ?? 0m);
     }
 }
 

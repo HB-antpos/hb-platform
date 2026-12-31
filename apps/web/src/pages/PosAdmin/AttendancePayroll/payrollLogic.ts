@@ -15,8 +15,29 @@ import type {
 // - 转账 + 现金：转账容量 = 固定转账工时/周 × 周数，按 周日 → 周六 → 带薪假 → 公假 → 平日 依次装入；
 // - 各档用该档转账时薪，带薪假用平日转账时薪；剩余工时合计 × 现金时薪（现金只有一个价）；
 // - 先把各档工时舍到 2 位小数再乘时薪，金额舍到分，逐档相加；再 ± 每期现金补贴。
+/**
+ * 工时表 / 工资表员工姓名：有昵称时显示「全名（昵称）」，用全角括号；
+ * 昵称为空或与全名相同（忽略大小写）时只显示全名，避免「Zhan Chen（Zhan Chen）」。
+ */
+export function employeeDisplayName(name: string, nickname?: string | null): string {
+  const nick = nickname?.trim()
+  if (!nick || nick.toLowerCase() === name.trim().toLowerCase()) return name
+  return `${name}（${nick}）`
+}
+
 export const TRANSFER_FILL_ORDER = ['sunday', 'saturday', 'leave', 'publicHoliday', 'weekday'] as const
 export type PayBucketKey = (typeof TRANSFER_FILL_ORDER)[number]
+
+/** 「公假上班一律走转账」新规则的生效周期（周期起始日不早于它才生效；与后端 PayrollCalculator.PublicHolidayTransferOnlyFrom 一致）。 */
+export const PUBLIC_HOLIDAY_TRANSFER_ONLY_FROM = '2026-11-23'
+
+/**
+ * 新规则：转账 + 现金的员工，公假上班先装、整档进转账（可超出转账限额，按公假倍率价），不落现金；
+ * 全转账本来就全进转账，全现金没有公假价、公假仍按现金时薪，所以只对 Mixed 生效。更早的周期保持旧顺序。
+ */
+export function isPublicHolidayTransferOnly(payMode: AttendancePayMode, periodStart?: string | null): boolean {
+  return payMode === 'Mixed' && Boolean(periodStart) && (periodStart as string) >= PUBLIC_HOLIDAY_TRANSFER_ONLY_FROM
+}
 
 /**
  * 工时页员工姓名下的类型标签颜色：全职蓝、兼职绿、临时紫、店长洋红，一眼分得清。
@@ -79,6 +100,8 @@ export interface PayCalculationInput {
   weeks: number
   rates: PayRates
   allowance?: number
+  /** 工资周期起始日（YYYY-MM-DD）：用来判断是否适用「公假先占限额并整档进转账」的新规则；不传按旧规则。 */
+  periodStart?: string | null
 }
 
 export interface PayCalculationResult {
@@ -116,12 +139,18 @@ export function calculatePay(input: PayCalculationInput): PayCalculationResult {
   const transferBuckets = emptyBuckets()
   const cashBuckets = emptyBuckets()
   let left = capacity
-  for (const key of TRANSFER_FILL_ORDER) {
+  // 新规则：公假先装、整档进转账（装完仍占用限额，但剩余额度最低扣到 0）；其余档位按原顺序装剩下的额度。
+  const publicHolidayFirst = isPublicHolidayTransferOnly(payMode, input.periodStart)
+  const fillOrder = publicHolidayFirst
+    ? (['publicHoliday', ...TRANSFER_FILL_ORDER.filter((key) => key !== 'publicHoliday')] as PayBucketKey[])
+    : TRANSFER_FILL_ORDER
+  for (const key of fillOrder) {
     const bucketHours = round2(hours[key])
-    const take = round2(Math.min(bucketHours, Math.max(0, left)))
+    const forcedTransfer = publicHolidayFirst && key === 'publicHoliday'
+    const take = forcedTransfer ? bucketHours : round2(Math.min(bucketHours, Math.max(0, left)))
     transferBuckets[key] = take
     cashBuckets[key] = round2(bucketHours - take)
-    left -= take
+    left = forcedTransfer ? Math.max(0, left - take) : left - take
   }
 
   const missingRates: string[] = []
@@ -298,6 +327,20 @@ export const CASH_OVERRIDE_BUCKETS = [
 ] as const satisfies readonly { key: 'publicHoliday' | 'leave'; apiBucket: AttendanceCashOverrideBucket }[]
 
 export type CashOverrideBucketKey = (typeof CASH_OVERRIDE_BUCKETS)[number]['key']
+
+/**
+ * 工资表现金区要显示的手填档（「公假 $」「假 $」列）：本期至少有一人这一档可手填（有现金工时），
+ * 或存着手填值（含因改成全转账而没生效的，要让店长看到告警）时才显示；全员都在转账里时整列隐藏。
+ * 导出不受影响，仍固定带这两列。
+ */
+export function visibleCashOverrideBuckets(
+  rows: readonly Pick<AttendancePayRowDto, 'cash'>[],
+): (typeof CASH_OVERRIDE_BUCKETS)[number][] {
+  return CASH_OVERRIDE_BUCKETS.filter(({ key }) => rows.some((row) => {
+    const bucket = row.cash[key]
+    return bucket.editable || bucket.isManual || (bucket.manualAmount !== null && bucket.manualAmount !== undefined)
+  }))
+}
 
 /**
  * 本页手填汇总：手填了几项，手填合计比系统值多（正）或少（负）多少。

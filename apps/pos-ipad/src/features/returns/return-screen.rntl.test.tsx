@@ -1,6 +1,6 @@
 import { expect, jest, test } from "@jest/globals";
 import { fireEvent, render, waitFor } from "@testing-library/react-native";
-import { StyleSheet } from "react-native";
+import { Platform, StyleSheet } from "react-native";
 
 import type {
   NoReceiptReturnItem,
@@ -30,6 +30,53 @@ jest.mock("react-i18next", () => ({
     t: (key: string) => key,
   }),
 }));
+
+test("原单已找到但没有可退商品时显示明确提示，而不是「请查询原单」", async () => {
+  const presenter = createScreenPresenter(new ScreenExecution(), {
+    receiptContext: { ...screenReceiptContext(), lines: [] },
+  });
+  const screen = await render(
+    <ReturnScreen locale="en" presenter={presenter} />,
+  );
+  // 查询前仍是普通空状态，不能误报「无可退商品」。
+  expect(screen.queryByTestId("return-none-returnable")).toBeNull();
+
+  await fireEvent.changeText(
+    screen.getByTestId("return-order-query"),
+    "HB-1001",
+  );
+  await fireEvent.press(screen.getByTestId("return-order-search"));
+  await waitFor(() =>
+    expect(screen.getByTestId("return-none-returnable")).toBeTruthy(),
+  );
+  expect(screen.getByTestId("return-order-summary")).toBeTruthy();
+  expect(screen.getByText(/no returnable items/i)).toBeTruthy();
+});
+
+test("断线查到的原单：银行卡不能原路退时说明原因；Square 核对通过时说明可以退回原卡", async () => {
+  for (const [substituteOnly, expected] of [
+    [true, /cannot be refunded to the original card/i],
+    [false, /Square confirmed the card payment directly/i],
+  ] as const) {
+    const context = screenReceiptContext();
+    const presenter = createScreenPresenter(new ScreenExecution(), {
+      receiptContext: {
+        ...context,
+        loadedFrom: "local",
+        returnRecordsMayBeStale: true,
+        tenderCapacities: context.tenderCapacities.map((capacity) =>
+          capacity.method === "card" && substituteOnly ? { ...capacity, substituteOnly } : capacity,
+        ),
+      },
+    });
+    const screen = await render(<ReturnScreen locale="en" presenter={presenter} />);
+    await fireEvent.changeText(screen.getByTestId("return-order-query"), "HB-1001");
+    await fireEvent.press(screen.getByTestId("return-order-search"));
+    await waitFor(() => expect(screen.getByTestId("return-stale-warning")).toBeTruthy());
+    expect(screen.getByText(expected)).toBeTruthy();
+    await screen.unmount();
+  }
+});
 
 test("小票退货覆盖查询、数量、容量选择、Unknown 恢复和成功页", async () => {
   expect(RETURN_MIN_TOUCH_TARGET).toBe(44);
@@ -136,6 +183,63 @@ test("无小票 OPENITEM 走在线主管路径并提供中英文一致的 44pt �
   expect(screen.queryByTestId("return-method-card")).toBeNull();
   expect(screen.queryByTestId("return-method-voucher")).toBeNull();
   expect(presenter.getState().preferredMethod).toBe("cash");
+});
+
+test("扫码输入框有清除按钮：有值才显示，点一下清空；中英文无障碍名称与 44pt 触控区", async () => {
+  for (const [locale, clearName] of [["en", "Clear input"], ["zh", "清除输入"]] as const) {
+    const presenter = createScreenPresenter(new ScreenExecution());
+    const screen = await render(
+      <ReturnScreen locale={locale} presenter={presenter} />,
+    );
+
+    // 小票号输入框：空时不显示，输入后出现。
+    expect(screen.queryByTestId("return-order-query-clear")).toBeNull();
+    await fireEvent.changeText(screen.getByTestId("return-order-query"), "HB-1001");
+    const clear = screen.getByTestId("return-order-query-clear");
+    expect(clear.props.accessibilityLabel).toBe(clearName);
+    expect(clear.props.accessibilityRole).toBe("button");
+    expect(StyleSheet.flatten(clear.props.style)).toMatchObject({
+      minHeight: RETURN_MIN_TOUCH_TARGET,
+      minWidth: RETURN_MIN_TOUCH_TARGET,
+    });
+    await fireEvent.press(clear);
+    expect(screen.getByTestId("return-order-query").props.value).toBe("");
+    expect(screen.queryByTestId("return-order-query-clear")).toBeNull();
+
+    // 无小票商品条码输入框同样有清除按钮；OPENITEM 输入框没有。
+    await fireEvent.press(screen.getByTestId("return-mode-no-receipt"));
+    expect(screen.queryByTestId("return-product-query-clear")).toBeNull();
+    await fireEvent.changeText(screen.getByTestId("return-product-query"), "9300000000017");
+    await fireEvent.changeText(screen.getByTestId("return-open-item-name"), "Mug");
+    expect(screen.queryByTestId("return-open-item-name-clear")).toBeNull();
+    await fireEvent.press(screen.getByTestId("return-product-query-clear"));
+    expect(screen.getByTestId("return-product-query").props.value).toBe("");
+    // 清除只动被点的那个框，不影响其他输入。
+    expect(screen.getByTestId("return-open-item-name").props.value).toBe("Mug");
+    await screen.unmount();
+  }
+});
+
+test("输入框焦点变化上报给路由（让 HID 全局捕获让位 / 恢复）；聚焦时被卸载也会补报失焦", async () => {
+  const presenter = createScreenPresenter(new ScreenExecution());
+  const reports: boolean[] = [];
+  const screen = await render(
+    <ReturnScreen
+      locale="en"
+      onManualInputFocusChange={(focused) => reports.push(focused)}
+      presenter={presenter}
+    />,
+  );
+
+  await fireEvent(screen.getByTestId("return-order-query"), "focus");
+  await fireEvent(screen.getByTestId("return-order-query"), "blur");
+  expect(reports).toEqual([true, false]);
+
+  // 聚焦中切到无小票模式：小票号输入框整棵卸载，不会有 onBlur，卸载清理必须补报失焦。
+  await fireEvent(screen.getByTestId("return-order-query"), "focus");
+  await fireEvent.press(screen.getByTestId("return-mode-no-receipt"));
+  expect(reports).toEqual([true, false, true, false]);
+  await screen.unmount();
 });
 
 test("OPENITEM 金额只接受正数且最多两位小数", () => {
@@ -767,3 +871,48 @@ function deferred<T>(): {
   });
   return { promise, resolve };
 }
+
+test("安卓平板：查单 / 加商品扫码框各有键盘图标，App 内键盘改对应输入框；切换退货模式自动收起", async () => {
+  const original = Platform.OS;
+  Platform.OS = "android";
+  try {
+    const presenter = createScreenPresenter(new ScreenExecution());
+    const screen = await render(<ReturnScreen locale="zh" presenter={presenter} />);
+
+    await fireEvent.press(screen.getByTestId("return-order-query-keyboard"));
+    expect(screen.getByTestId("return-manual-keyboard-dock")).toBeTruthy();
+    // 键盘对着这个框时不再让系统输入法一起弹出。
+    expect(screen.getByTestId("return-order-query").props.showSoftInputOnFocus).toBe(false);
+    for (const key of ["H", "B", "1"]) {
+      await fireEvent.press(screen.getByTestId(`return-manual-keyboard-key-${key}`));
+    }
+    expect(screen.getByTestId("return-order-query").props.value).toBe("HB1");
+    await fireEvent.press(screen.getByTestId("return-manual-keyboard-key-backspace"));
+    expect(screen.getByTestId("return-order-query").props.value).toBe("HB");
+
+    // 切到无小票模式：旧输入框不在了，键盘随之收起；商品条码框有自己的键盘图标。
+    await fireEvent.press(screen.getByTestId("return-mode-no-receipt"));
+    expect(screen.queryByTestId("return-manual-keyboard-dock")).toBeNull();
+    await fireEvent.press(screen.getByTestId("return-product-query-keyboard"));
+    await fireEvent.press(screen.getByTestId("return-manual-keyboard-key-9"));
+    expect(screen.getByTestId("return-product-query").props.value).toBe("9");
+    // OPENITEM 的名称 / 金额不是扫码框，不带键盘图标。
+    expect(screen.queryByTestId("return-open-item-name-keyboard")).toBeNull();
+    await fireEvent.press(screen.getByTestId("return-product-query-keyboard"));
+    expect(screen.queryByTestId("return-manual-keyboard-dock")).toBeNull();
+  } finally {
+    Platform.OS = original;
+  }
+});
+
+test("iPad 退货页不显示 App 内键盘入口", async () => {
+  const original = Platform.OS;
+  Platform.OS = "ios";
+  try {
+    const presenter = createScreenPresenter(new ScreenExecution());
+    const screen = await render(<ReturnScreen locale="zh" presenter={presenter} />);
+    expect(screen.queryByTestId("return-order-query-keyboard")).toBeNull();
+  } finally {
+    Platform.OS = original;
+  }
+});

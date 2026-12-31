@@ -21,6 +21,9 @@ import {
   getAttendancePayrollPay,
   getAttendancePayRates,
   revokeAttendanceManualEntry,
+  restoreAttendanceWorkTime,
+  revokeAttendanceManualLeave,
+  revokeAttendanceOvertime,
   submitAttendancePayPeriod,
   unlockAttendancePayPeriod,
 } from '../../../services/attendancePayrollService'
@@ -45,20 +48,24 @@ import {
 import messagesEn from './attendancePayrollMessages.en.json'
 import messagesZh from './attendancePayrollMessages.zh.json'
 import HoursTab from './HoursTab'
+import LatenessTab from './LatenessTab'
 import ManualEntryDrawer, { type ManualEntryPreset } from './ManualEntryDrawer'
-import { manualEntryErrorText } from './manualEntryLogic'
+import ManagerOvertimeDrawer, { type ManagerOvertimeTarget } from './ManagerOvertimeDrawer'
+import { manualEntryErrorText, pickHoursInView, type ManualEntryMode } from './manualEntryLogic'
+import ManualLeaveDrawer from './ManualLeaveDrawer'
 import MyobPayRateSyncDrawer from './MyobPayRateSyncDrawer'
 import PayTab from './PayTab'
 import RatesTab from './RatesTab'
 import { exportPayrollWorkbook } from './payrollExport'
 import { PERIOD_PRESETS, birthdayRateReviews, isoWeekNumber, periodEnd, presetPeriodStart, shiftPeriod, type PeriodPreset } from './payrollLogic'
 import { useAttendanceStores } from './useAttendanceStores'
+import WeeklyMakeupTab from './WeeklyMakeupTab'
 import { usePayrollMyobPush } from './usePayrollMyobPush'
 import './attendancePayroll.css'
 
 registerPageMessages({ zh: messagesZh, en: messagesEn })
 
-type PayrollTabKey = 'hours' | 'pay' | 'rates'
+type PayrollTabKey = 'hours' | 'makeup' | 'lateness' | 'pay' | 'rates'
 
 // 快捷定位按钮文案：1 周统计期叫 上周 / 本周 / 下周；2 周统计期里「上周」会误导（实际是上一个两周期），改叫 上期 / 本期 / 下期。
 // 键名写成完整字面量，页面文案契约测试（pageMessagesContract）靠它静态核对键是否存在。
@@ -152,9 +159,10 @@ export default function AttendancePayrollPage() {
     [includePending, mergeStores, requested, storeCode],
   )
 
-  const loadHours = useCallback(async () => {
+  // silent：后台补载（工资表页签为逐日明细气泡、补录抽屉准备数据），不触发页面级的加载转圈
+  const loadHours = useCallback(async (options?: { silent?: boolean }) => {
     if (!periodQuery || !canViewHours) return
-    setLoading(true)
+    if (!options?.silent) setLoading(true)
     try {
       const result = await getAttendancePayrollHours(periodQuery)
       setHours(result)
@@ -162,7 +170,7 @@ export default function AttendancePayrollPage() {
     } catch (error) {
       message.error(error instanceof Error ? error.message : t('attendancePayroll.messages.loadFailed'))
     } finally {
-      setLoading(false)
+      if (!options?.silent) setLoading(false)
     }
   }, [canViewHours, periodQuery, t])
 
@@ -197,6 +205,8 @@ export default function AttendancePayrollPage() {
 
   useEffect(() => {
     if (activeTab === 'hours') void loadHours()
+    // 这两个页签自己取数，但翻期后的期起点由工时接口给出（两周期按后端对齐）
+    if (activeTab === 'makeup' || activeTab === 'lateness') void loadHours({ silent: true })
     if (activeTab === 'pay') void loadPay()
     if (activeTab === 'rates') {
       void loadRates()
@@ -280,16 +290,68 @@ export default function AttendancePayrollPage() {
   const manualEntryEnabled = access.canAdjustAttendancePunches && canViewHours && !isSubmitted && Boolean(storeCode)
   const [manualEntryOpen, setManualEntryOpen] = useState(false)
   const [manualEntryPreset, setManualEntryPreset] = useState<ManualEntryPreset | null>(null)
+  // 补录抽屉的模式：补工时，或补带薪病假 / 年假 / 年假发放（两个抽屉按模式二选一打开）
+  const [manualEntryMode, setManualEntryMode] = useState<ManualEntryMode>('hours')
+  // 抽屉只能用「所看周期」的工时数据：在工资表页签翻期只重载工资数据，hours 可能还停在旧的一期，
+  // 直接给抽屉会让日期范围 / 每天状态 / 员工排班全是旧期的（切到上周后日期只能选本周今天就是这个原因）。
+  const hoursInView = pickHoursInView(hours, periodStart, weeks)
+  useEffect(() => {
+    // 工时统计页签自己会随翻期重载，不用补载；其它页签（工资表要给应付工时数字弹逐日明细气泡、补录抽屉要用）
+    // 工时数据缺失或周期对不上就静默补载一次
+    if ((manualEntryOpen || activeTab === 'pay') && activeTab !== 'hours' && !hoursInView) void loadHours({ silent: true })
+  }, [activeTab, hoursInView, loadHours, manualEntryOpen])
+  // 工资表气泡里点某一天：切到工时统计并让那一格闪一下（nonce 保证同一格连点也能再闪）
+  const [flashCell, setFlashCell] = useState<{ userGuid: string; date: string; nonce: number } | null>(null)
+  const showDayInHours = (userGuid: string, date: string) => {
+    setFlashCell({ userGuid, date, nonce: Date.now() })
+    setActiveTab('hours')
+  }
   const openManualEntry = (preset?: ManualEntryPreset) => {
     setManualEntryPreset(preset ?? null)
+    setManualEntryMode('hours')
     setManualEntryOpen(true)
-    // 在工资表页签进来时工时数据可能还没加载（抽屉要用它判断每天的状态）
-    if (!hours) void loadHours()
   }
   /** 补录 / 撤销后：工时统计与工资表都要重算，两边一起重载。 */
   const reloadAfterManualEntry = () => {
     void loadHours()
     void loadPay()
+  }
+  /** 抽屉顶部切换模式：带上已选员工，日期 / 时间不带（两种模式要填的东西不一样）。 */
+  const switchManualEntryMode = (mode: ManualEntryMode, userGuid?: string) => {
+    setManualEntryPreset(userGuid ? { userGuid } : null)
+    setManualEntryMode(mode)
+  }
+  /** 撤销补录建的假（工时表格子「补」角标气泡里的按钮）。 */
+  const revokeManualLeave = async (leaveGuid: string) => {
+    if (!storeCode) return
+    try {
+      await revokeAttendanceManualLeave({ storeCode, leaveGuid })
+      message.success(t('attendancePayroll.manualLeave.revoked'))
+      reloadAfterManualEntry()
+    } catch (error) {
+      message.error(manualEntryErrorText(error, t('attendancePayroll.manualLeave.revokeFailed')))
+    }
+  }
+  // 店长创建加班：要「审核管理分店」权限；本期已锁定时没有入口（后端同样拒绝）
+  const overtimeEnabled = access.canReviewAttendance && !isSubmitted && Boolean(storeCode)
+  const [overtimeTarget, setOvertimeTarget] = useState<ManagerOvertimeTarget | null>(null)
+  const revokeOvertime = async (approvalGuid: string) => {
+    try {
+      await revokeAttendanceOvertime(approvalGuid)
+      message.success(t('attendancePayroll.overtime.revoked'))
+      reloadAfterManualEntry()
+    } catch (error) {
+      message.error(manualEntryErrorText(error, t('attendancePayroll.overtime.revokeFailed')))
+    }
+  }
+  const restoreWorkTime = async (scheduleGuid: string) => {
+    try {
+      await restoreAttendanceWorkTime({ scheduleGuid })
+      message.success(t('attendancePayroll.workTime.restored'))
+      reloadAfterManualEntry()
+    } catch (error) {
+      message.error(manualEntryErrorText(error, t('attendancePayroll.messages.actionFailed')))
+    }
   }
   const revokeManualEntry = async (userGuid: string, date: string) => {
     if (!storeCode) return
@@ -358,6 +420,7 @@ export default function AttendancePayrollPage() {
 
   const handleExport = async () => {
     const storeName = storeOptions.find((option) => option.value === storeCode)?.label ?? storeCode ?? ''
+    if (activeTab === 'makeup' || activeTab === 'lateness') return
     if (!periodStart && activeTab !== 'rates') return
     try {
       await exportPayrollWorkbook({
@@ -407,7 +470,7 @@ export default function AttendancePayrollPage() {
     </>
   )
 
-  const lockControl = activeTab !== 'rates' && canViewPay ? (
+  const lockControl = (activeTab === 'hours' || activeTab === 'pay') && canViewPay ? (
     isSubmitted ? (
       <Space>
         <Tag color="green" icon={<LockOutlined />}>{t('attendancePayroll.submit.locked')}</Tag>
@@ -473,9 +536,23 @@ export default function AttendancePayrollPage() {
           onReload={() => void loadHours()}
           onOpenRates={canViewPay ? () => setActiveTab('rates') : undefined}
           rateReviews={periodRateReviews}
-          manualEntry={manualEntryEnabled ? { onOpen: openManualEntry, onRevoke: revokeManualEntry } : undefined}
+          manualEntry={manualEntryEnabled ? { onOpen: openManualEntry, onRevoke: revokeManualEntry, onRevokeLeave: revokeManualLeave } : undefined}
+          overtime={overtimeEnabled ? {
+            onOpen: (shift, editingGuid) => setOvertimeTarget({ mode: 'shift', shift, editingGuid }),
+            onRevoke: revokeOvertime,
+          } : undefined}
+          onRestoreWorkTime={manualEntryEnabled ? restoreWorkTime : undefined}
+          flashCell={flashCell}
         />
       ),
+    }, {
+      key: 'makeup',
+      label: t('attendancePayroll.tabs.makeup'),
+      children: activeTab === 'makeup' ? <WeeklyMakeupTab storeCode={storeCode} periodStart={periodStart} weeks={weeks} /> : null,
+    }, {
+      key: 'lateness',
+      label: t('attendancePayroll.tabs.lateness'),
+      children: activeTab === 'lateness' ? <LatenessTab storeCode={storeCode} periodStart={periodStart} weeks={weeks} /> : null,
     }] : []),
     ...(canViewPay ? [
       {
@@ -491,7 +568,9 @@ export default function AttendancePayrollPage() {
             rateReviews={periodRateReviews}
             onOpenRates={() => setActiveTab('rates')}
             myobPush={myobPush.cells}
-            onManualEntry={manualEntryEnabled ? (userGuid) => openManualEntry({ userGuid }) : undefined}
+            onManualEntry={manualEntryEnabled ? (userGuid) => openManualEntry(userGuid ? { userGuid } : undefined) : undefined}
+            dayDetail={hoursInView}
+            onShowDay={canViewHours ? showDayInHours : undefined}
           />
         ),
       },
@@ -604,7 +683,9 @@ export default function AttendancePayrollPage() {
             {activeTab === 'rates' && canEdit && access.canBindMyobEmployees ? (
               <Button icon={<SyncOutlined />} disabled={!storeCode} onClick={() => setSyncOpen(true)}>{t('attendancePayroll.rates.sync.open')}</Button>
             ) : null}
-            <Button icon={<DownloadOutlined />} onClick={() => void handleExport()}>{t('attendancePayroll.exportExcel')}</Button>
+            {activeTab === 'makeup' || activeTab === 'lateness' ? null : (
+              <Button icon={<DownloadOutlined />} onClick={() => void handleExport()}>{t('attendancePayroll.exportExcel')}</Button>
+            )}
             {myobPushButton}
             {lockControl}
           </Space>
@@ -615,14 +696,38 @@ export default function AttendancePayrollPage() {
       {myobPush.modals}
 
       {manualEntryEnabled && storeCode ? (
-        <ManualEntryDrawer
-          open={manualEntryOpen}
-          storeCode={storeCode}
-          storeName={storeOptions.find((option) => option.value === storeCode)?.label}
-          days={hours?.days ?? []}
-          employees={hours?.employees ?? []}
-          preset={manualEntryPreset}
-          onClose={() => setManualEntryOpen(false)}
+        <>
+          <ManualEntryDrawer
+            open={manualEntryOpen && manualEntryMode === 'hours'}
+            storeCode={storeCode}
+            storeName={storeOptions.find((option) => option.value === storeCode)?.label}
+            days={hoursInView?.days ?? []}
+            employees={hoursInView?.employees ?? []}
+            preset={manualEntryPreset}
+            onClose={() => setManualEntryOpen(false)}
+            onSaved={reloadAfterManualEntry}
+            onSwitchMode={switchManualEntryMode}
+          />
+          <ManualLeaveDrawer
+            open={manualEntryOpen && manualEntryMode !== 'hours'}
+            storeCode={storeCode}
+            storeName={storeOptions.find((option) => option.value === storeCode)?.label}
+            days={hoursInView?.days ?? []}
+            employees={hoursInView?.employees ?? []}
+            leaveType={manualEntryMode === 'hours' ? 'PaidSick' : manualEntryMode}
+            preset={manualEntryPreset}
+            onClose={() => setManualEntryOpen(false)}
+            onSaved={reloadAfterManualEntry}
+            onSwitchMode={switchManualEntryMode}
+          />
+        </>
+      ) : null}
+
+      {overtimeEnabled ? (
+        <ManagerOvertimeDrawer
+          target={overtimeTarget}
+          storeOptions={storeOptions}
+          onClose={() => setOvertimeTarget(null)}
           onSaved={reloadAfterManualEntry}
         />
       ) : null}

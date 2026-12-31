@@ -374,7 +374,8 @@ public partial class PaymentViewModel : ObservableObject, IDisposable
 
     public async Task RefreshLinklyCloudTerminalsAsync()
     {
-        if (!IsIntegratedCardPaymentVisible || !_paymentMethodSettingsReady ||
+        // 这里按「设置里用的是集成刷卡」判断，不看联网状态：断网时也要读配置，才知道这条刷卡通道该不该禁用。
+        if (!IsIntegratedCardConfigured || !_paymentMethodSettingsReady ||
             _cardTerminalSetupService is null || IsLinklyCloudTerminalRefreshing)
         {
             return;
@@ -390,6 +391,8 @@ public partial class PaymentViewModel : ObservableObject, IDisposable
             // 用不联网的版本，免得每次进付款页都多等一次到新加坡的往返（约 0.9 秒）才放行刷卡。
             var configuration = await _cardTerminalSetupService.LoadConfigurationWithoutTokenStatusAsync();
             CardProviderBadgeText = GetCardProviderBadgeText(configuration.Processor);
+            // 这条刷卡通道靠什么才能刷（局域网 / 外网 / 我们的服务器），联网状态不允许时提前禁用。
+            await RefreshCardLinkDependencyAsync(configuration);
             _zellerUnmatchedRefundEnabled =
                 configuration.Processor == CardProcessorKind.Zeller && configuration.ZellerAllowUnmatchedRefund;
             if (configuration.Processor == CardProcessorKind.Square)
@@ -953,12 +956,14 @@ public partial class PaymentViewModel : ObservableObject, IDisposable
         }
 
         PendingSyncCount = value.PendingSyncCount;
-        NotifyPaymentCommandStates();
+        // 联网状态随会话下发：服务器断开 / 没有网络时按规则禁用付款方式并更新提示。
+        OnSessionLinkStateMayHaveChanged();
     }
 
     partial void OnPaymentModeChanged(PaymentEntryMode value)
     {
         RaiseLocalizedProperties();
+        RaisePaymentLinkProperties();
         OnPropertyChanged(nameof(IsRefundMode));
         OnPropertyChanged(nameof(IsZeroSettlementMode));
         OnPropertyChanged(nameof(IsPaymentMode));
@@ -2730,7 +2735,7 @@ public partial class PaymentViewModel : ObservableObject, IDisposable
             if (_installmentRepaymentOrder is { } repaymentOrder)
             {
                 InstallmentOrderActionResult repaymentResult;
-                var repaymentDraft = CreateInstallmentPaymentDraft(appliedTender);
+                var repaymentDraft = CreateInstallmentPaymentDraft(appliedTender, tender);
                 // 中文注释：续付的刷卡草稿在这里才真正调用刷卡终端；进行中显示和销售相同的取消按钮，取消信号传到终端。
                 var cardRepaymentCts = IsDeferredInstallmentRepaymentCardTender(appliedTender)
                     ? BeginInstallmentCardRepayment(appliedTender.Amount)
@@ -2823,7 +2828,7 @@ public partial class PaymentViewModel : ObservableObject, IDisposable
                         InstallmentCustomerName.Trim(),
                         InstallmentCustomerPhone.Trim(),
                         appliedTender.Amount,
-                        CreateInstallmentPaymentDraft(appliedTender),
+                        CreateInstallmentPaymentDraft(appliedTender, tender),
                         string.Empty));
             }
             catch (Exception ex) when (ex is not OutOfMemoryException and not StackOverflowException)
@@ -3870,11 +3875,27 @@ public partial class PaymentViewModel : ObservableObject, IDisposable
             _cart.ActualAmount.ToString(CultureInfo.InvariantCulture));
     }
 
-    private InstallmentPaymentDraft CreateInstallmentPaymentDraft(PaymentTender tender)
+    /// <param name="tender">实际入账的付款（现金多付时已截到应收金额）。</param>
+    /// <param name="tenderedTender">顾客递来的原始付款；现金时用它算实收和找零，供分期小票打印。</param>
+    private InstallmentPaymentDraft CreateInstallmentPaymentDraft(PaymentTender tender, PaymentTender? tenderedTender = null)
     {
         var (reference, reservationToken) = tender.Method == PaymentMethodKind.Voucher
             ? OrderUploadService.ParseVoucherReference(tender.Reference)
             : (tender.Reference, null);
+        // 中文注释：现金付款把顾客递来的金额和找零一起带上。找零用付款页显示的同一套公式（应收先按 5 分取整），
+        // 所以小票上的找零和收银员在屏幕上看到的一致。
+        // 这两个值故意不进下面的指纹：指纹变了会换付款号，「结果未知后改了递来金额再重试」就可能把同一笔钱记两次；
+        // 小票上的实收偶尔是第一次提交的值，远比重复入账轻。
+        decimal? cashTenderedAmount = null;
+        decimal? cashChangeAmount = null;
+        if (tender.Method == PaymentMethodKind.Cash &&
+            tenderedTender is { Method: PaymentMethodKind.Cash } &&
+            tenderedTender.Amount >= tender.Amount)
+        {
+            cashTenderedAmount = tenderedTender.Amount;
+            cashChangeAmount = Math.Max(0m, _workflowService.CalculateChange([tenderedTender], GetPaymentTargetAmount()));
+        }
+
         // 仅同一订单、金额和付款方式的重试可复用身份，旧草稿不能放行新的已禁用付款。
         var fingerprint = CreateInstallmentPaymentFingerprint(tender);
         if (!string.Equals(_installmentDraftFingerprint, fingerprint, StringComparison.Ordinal))
@@ -3894,7 +3915,9 @@ public partial class PaymentViewModel : ObservableObject, IDisposable
             reference,
             reservationToken,
             tender.CardTransactions,
-            tender.IdempotencyKey ?? _installmentDraftCardIdempotencyKey);
+            tender.IdempotencyKey ?? _installmentDraftCardIdempotencyKey,
+            cashTenderedAmount,
+            cashChangeAmount);
     }
 
     private void ResetInstallmentPaymentDraft()
@@ -4480,6 +4503,7 @@ public partial class PaymentViewModel : ObservableObject, IDisposable
         nameof(NoTendersText),
         nameof(CashMethodText),
         nameof(CardMethodText),
+        nameof(PaymentLinkNoticeText),
         nameof(VoucherMethodText),
         nameof(InstallmentMethodText),
         nameof(InstallmentCustomerNameDisplay),

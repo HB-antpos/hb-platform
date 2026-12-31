@@ -180,6 +180,11 @@ public sealed partial class TransactionHistoryViewModel : ObservableObject, ISca
     private readonly Func<InstallmentOrderSummary, Task>? _continueInstallmentPaymentAsync;
     // 「分期中心」入口回调：由导航器注入，负责切到分期中心整页（历史页本身不依赖分期中心视图模型）。
     private readonly Action? _openInstallmentCenter;
+
+    /// <summary>
+    /// 修改分期商品行保存成功后自动出一张最新的分期小票（由主界面提供）。没有提供时不打印。
+    /// </summary>
+    public Func<Guid, Task>? PrintInstallmentReceiptAsync { get; set; }
     private readonly Action? _returnToPos;
     private readonly ILocalizationService? _localization;
     private readonly ICashierSessionContext _cashierSessionContext;
@@ -1183,7 +1188,10 @@ public sealed partial class TransactionHistoryViewModel : ObservableObject, ISca
     public void ResetDateRangeToToday()
     {
         var today = _timeProvider.GetLocalNow().Date;
-        DateFrom = today;
+        // 视图模型常驻复用：上次离开时若停在 Lay-by 页签，再进入仍按 Lay-by 的默认「最近 60 天」。
+        DateFrom = SelectedSource == TransactionHistorySource.InstallmentOrders
+            ? today.AddDays(-(InstallmentDefaultRangeDays - 1))
+            : today;
         DateTo = today;
         // 跨夜后最早可选日期也跟着往后挪一天。
         OnPropertyChanged(nameof(EarliestSelectableDate));
@@ -1224,6 +1232,13 @@ public sealed partial class TransactionHistoryViewModel : ObservableObject, ISca
 
     partial void OnSelectedSourceOptionChanged(HistorySourceOption? value)
     {
+        // 来源列表被清空重建时 value 为 null，不算切换；只在来源真的变了才套用默认筛选。
+        if (value is not null && value.Source != _defaultsAppliedForSource)
+        {
+            _defaultsAppliedForSource = value.Source;
+            ApplySourceDefaults(value.Source);
+        }
+
         if (value?.Source == TransactionHistorySource.HeldOrders)
         {
             // 每次进入挂单页都从本机开始，避免沿用上次离开时的非本机页签。
@@ -1517,6 +1532,46 @@ public sealed partial class TransactionHistoryViewModel : ObservableObject, ISca
     // 两端互相收拢时会再次触发变更回调，用它挡住递归。
     private bool _isAdjustingDateRange;
 
+    /// <summary>Lay-by 页签默认查最近 60 天（含今天），同时也是该页签日期跨度的上限。</summary>
+    private const int InstallmentDefaultRangeDays = 60;
+
+    private static bool IsWithinInstallmentSpan(DateTime from, DateTime to) =>
+        (to.Date - from.Date).Days + 1 <= InstallmentDefaultRangeDays;
+
+    // 上一次已套用默认值的来源。语言切换会重建来源列表并再次触发来源变更回调，
+    // 不记录的话会把收银员当前选的终端 / 日期冲回默认值。
+    private TransactionHistorySource _defaultsAppliedForSource = TransactionHistorySource.LocalOrders;
+
+    /// <summary>
+    /// 切到某个来源页签时套用该页签的默认筛选：
+    /// Online 与 Lay-by 默认查「全部收银机」；Lay-by 默认查最近 60 天；
+    /// 离开 Lay-by 回到其他页签时，若日期跨度超过 1 个日历月就回到当天，免得被订单查询窗口规则拒绝。
+    /// </summary>
+    private void ApplySourceDefaults(TransactionHistorySource source)
+    {
+        if (source is TransactionHistorySource.RemoteOrders or TransactionHistorySource.InstallmentOrders)
+        {
+            var allTerminals = TerminalOptions.FirstOrDefault(option => option.DeviceCode is null);
+            if (allTerminals is not null)
+            {
+                SelectedTerminalOption = allTerminals;
+            }
+        }
+
+        var today = _timeProvider.GetLocalNow().Date;
+        if (source == TransactionHistorySource.InstallmentOrders)
+        {
+            DateFrom = today.AddDays(-(InstallmentDefaultRangeDays - 1));
+            DateTo = today;
+        }
+        else if (DateFrom is { } from && DateTo is { } to &&
+                 !OrderQueryWindowRules.IsWithinSpan(from, to, OrderQueryWindowRules.DefaultMaxSpanMonths))
+        {
+            DateFrom = today;
+            DateTo = today;
+        }
+    }
+
     /// <summary>
     /// 查询区间最长 1 个日历月（含首尾，规则见 OrderQueryWindowRules，与 POS API 一致）：收银员改了一端导致超出时，
     /// 把另一端收拢到 1 个月内，而不是等查询被服务端拒绝；开始晚于结束时另一端跟着对齐到同一天。
@@ -1531,6 +1586,8 @@ public sealed partial class TransactionHistoryViewModel : ObservableObject, ISca
         }
 
         var spanMonths = OrderQueryWindowRules.DefaultMaxSpanMonths;
+        // 中文注释：Lay-by 页签查的是分期单的更新时间，不走订单查询的 1 个月窗口，跨度上限放宽为 60 天；其余页签仍是 1 个日历月。
+        var installmentSource = SelectedSource == TransactionHistorySource.InstallmentOrders;
         DateTime? adjustedFrom = null;
         DateTime? adjustedTo = null;
         if (from.Date > to.Date)
@@ -1544,18 +1601,24 @@ public sealed partial class TransactionHistoryViewModel : ObservableObject, ISca
                 adjustedFrom = to.Date;
             }
         }
-        else if (!OrderQueryWindowRules.IsWithinSpan(from, to, spanMonths))
+        else if (installmentSource
+            ? !IsWithinInstallmentSpan(from, to)
+            : !OrderQueryWindowRules.IsWithinSpan(from, to, spanMonths))
         {
             if (changedFrom)
             {
-                // 改的是开始日期：结束日期收到「开始 + 1 个月 − 1 天」，但不越过今天（日期控件不允许未来日期）。
-                var latestTo = OrderQueryWindowRules.DefaultToDate(from, spanMonths);
+                // 改的是开始日期：结束日期收到跨度内最晚一天，但不越过今天（日期控件不允许未来日期）。
+                var latestTo = installmentSource
+                    ? from.Date.AddDays(InstallmentDefaultRangeDays - 1)
+                    : OrderQueryWindowRules.DefaultToDate(from, spanMonths);
                 var today = _timeProvider.GetLocalNow().Date;
                 adjustedTo = latestTo > today && today >= from.Date ? today : latestTo;
             }
             else
             {
-                adjustedFrom = OrderQueryWindowRules.DefaultFromDate(to, spanMonths);
+                adjustedFrom = installmentSource
+                    ? to.Date.AddDays(-(InstallmentDefaultRangeDays - 1))
+                    : OrderQueryWindowRules.DefaultFromDate(to, spanMonths);
             }
         }
 
@@ -4086,6 +4149,28 @@ public sealed partial class TransactionHistoryViewModel : ObservableObject, ISca
         }
     }
 
+    // 中文注释：修改已经保存，商品和余额都变了，自动出一张新的分期小票给客人替换旧的。
+    // 打印慢或失败不能把保存结果改成失败：只记日志，可在交易记录补打。
+    private async Task PrintInstallmentReceiptAfterAmendAsync(Guid installmentGuid)
+    {
+        if (PrintInstallmentReceiptAsync is null)
+        {
+            return;
+        }
+
+        try
+        {
+            await PrintInstallmentReceiptAsync(installmentGuid);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException and not StackOverflowException)
+        {
+            LogHistoryWarning(
+                $"installment receipt auto print failed installmentGuid={installmentGuid:D} error={ex.GetType().Name}",
+                installmentGuid.ToString("D"),
+                ex);
+        }
+    }
+
     private async Task ApplyInstallmentAmendResultAsync(
         HistoryOrderListItem orderSnapshot,
         LocalInstallmentOrder baseline,
@@ -4108,6 +4193,7 @@ public sealed partial class TransactionHistoryViewModel : ObservableObject, ISca
                 await RefreshOrderAfterAmendAsync(orderSnapshot, result.Summary);
                 ShowInstallmentEditorNotice(message, isError: false);
                 StatusMessage = message;
+                await PrintInstallmentReceiptAfterAmendAsync(installmentGuid);
                 return;
             }
 

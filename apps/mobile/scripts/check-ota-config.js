@@ -43,7 +43,7 @@ function main() {
   const androidManifest = readText(ANDROID_MANIFEST_PATH);
   const androidRuntimeVersion = extractXmlValue(
     androidStrings,
-    /<string name="expo_runtime_version">([^<]+)<\/string>/,
+    /<string name="expo_runtime_version"[^>]*>([^<]+)<\/string>/,
     "Android expo_runtime_version"
   );
 
@@ -66,7 +66,7 @@ function main() {
     }
   }
 
-  for (const profileName of ["development", "preview", "production"]) {
+  for (const profileName of ["development", "preview", "production", "play-store"]) {
     const profile = easBuildProfiles[profileName];
     // EAS 会把平台 env 合并到通用 env；Android 原生资源必须与合并后的运行时一致。
     const iosRuntimeVersion = profile?.ios?.env?.EXPO_PUBLIC_RUNTIME_VERSION

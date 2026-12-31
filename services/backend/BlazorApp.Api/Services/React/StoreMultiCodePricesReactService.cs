@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using BlazorApp.Api.Data;
 using BlazorApp.Api.Interfaces.React;
+using BlazorApp.Api.Services.ProductCosts;
 using BlazorApp.Shared.DTOs;
 using BlazorApp.Shared.Helper;
 using BlazorApp.Shared.Models;
@@ -598,6 +599,8 @@ namespace BlazorApp.Api.Services.React
                             $"{x.StoreCode}|{x.ProductCode}|{x.MultiCodeProductCode}"
                         )
                         .ToDictionary(g => g.Key, g => g.OrderByDescending(x => x.UpdatedAt ?? x.CreatedAt).First());
+                    // 只有本次提交了零售价的行才需要跟随主价，单纯改状态 / 折扣不碰售价。
+                    var retailWrittenRows = new List<StoreMultiCodeProduct>();
                     foreach (var it in items)
                     {
                         try
@@ -692,6 +695,8 @@ namespace BlazorApp.Api.Services.React
                                 entity.UpdatedBy = updatedBy;
                                 updateList.Add(entity);
                             }
+                            if (it.MultiCodeRetailPrice.HasValue)
+                                retailWrittenRows.Add(entity);
                         }
                         catch (Exception exItem)
                         {
@@ -715,6 +720,14 @@ namespace BlazorApp.Api.Services.React
                                 x.UpdatedBy,
                             })
                             .ExecuteCommandAsync();
+
+                    // 套装子项保留提交价；一品多码不单独定价，统一改成本店主商品售价。
+                    await StoreMultiCodeRetailPriceFollower.FollowAsync(
+                        db,
+                        retailWrittenRows.Select(x => (x.StoreCode, x.ProductCode)),
+                        updatedBy,
+                        retailWrittenRows.Select(x => x.MultiCodeProductCode)
+                    );
 
                     var affectedRows = insertList
                         .Concat(updateList)
@@ -1153,8 +1166,8 @@ namespace BlazorApp.Api.Services.React
                                     MultiCodeProductCode = child.SetProductCode,
                                     // 套装/多码子项进货价由 BatchUpsertAsync 内的成本重算统一写回，这里仅作触发。
                                     PurchasePrice = it.PurchasePrice,
-                                    // 子码零售价只取子码自己的零售价，与建档口径一致；调用方传来的父商品零售价只表示
-                                    // 「需要同步零售价」。分店缺行时补齐也用子码价，避免成本重算因零售价为空而整批失败。
+                                    // 这里先带子码自己的总部价：套装子项就用它，分店缺行时也避免成本重算因零售价为空而整批失败；
+                                    // 一品多码由 BatchUpsertAsync 写库后改成各分店自己的主价。调用方传来的父商品零售价只表示「需要同步零售价」。
                                     MultiCodeRetailPrice = it.MultiCodeRetailPrice.HasValue || !rowExists ? childRetailPrice : null,
                                     DiscountRate = it.DiscountRate,
                                     IsActive = it.IsActive ?? true,

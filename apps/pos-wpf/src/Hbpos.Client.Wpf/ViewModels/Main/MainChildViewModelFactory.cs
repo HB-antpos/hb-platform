@@ -442,6 +442,9 @@ internal sealed class MainChildViewModelFactory
     /// </summary>
     public Func<IPostDailyCloseRestartCoordinator?>? RestartCoordinatorProvider { get; set; }
 
+    /// <summary>凌晨自动休眠协调器提供者（设置页「休眠测试」用）；与重启协调器同理延迟解析。</summary>
+    public Func<INightlyHibernateCoordinator?>? HibernateCoordinatorProvider { get; set; }
+
     /// <summary>日结保存成功后请主界面自动登出收银员（参数为排定的凌晨重启时间），返回登出前的等待时间；由 MainViewModel 配置。</summary>
     public Func<DateTimeOffset?, TimeSpan?>? RequestAutoLogoutAfterDailyClose { get; set; }
 
@@ -463,7 +466,8 @@ internal sealed class MainChildViewModelFactory
     public DailyCloseViewModel CreateDailyCloseViewModel(
         PosSessionState session,
         Action? returnToPos = null,
-        Func<DateTime, Task<bool>>? confirmLinklySettlementAsync = null)
+        Func<DateTime, Task<bool>>? confirmLinklySettlementAsync = null,
+        Func<string, Task<bool>>? confirmDailyCloseSaveAsync = null)
     {
         return new DailyCloseViewModel(
             _dailyCloseService,
@@ -478,7 +482,8 @@ internal sealed class MainChildViewModelFactory
             _linklySettlementService,
             confirmLinklySettlementAsync,
             RestartCoordinatorProvider,
-            RequestAutoLogoutAfterDailyClose);
+            RequestAutoLogoutAfterDailyClose,
+            confirmDailyCloseSaveAsync);
     }
 
     public SettingsViewModel CreateSettingsViewModel(
@@ -525,7 +530,8 @@ internal sealed class MainChildViewModelFactory
             // 设置页改了直接保存；离开时有保存失败 / 未生效的修改会提示。
             autoSaveSettings: true,
             zellerSettingsCoordinator: ZellerSettingsCoordinator,
-            posSettingsService: PosSettingsService);
+            posSettingsService: PosSettingsService,
+            hibernateCoordinatorProvider: HibernateCoordinatorProvider);
     }
 
     public CustomerDisplayViewModel CreateCustomerDisplayViewModel()

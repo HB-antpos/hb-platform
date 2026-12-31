@@ -1216,6 +1216,28 @@
   text-align: right;
 }
 
+/* 批量改为退货：跳过原因列表放在警告条里，去掉默认缩进以对齐标题。 */
+.wh-order-return-skip-list {
+  margin: 0;
+  padding-left: 18px;
+}
+
+/* Excel 粘贴里的退货设置块：沿用退货预览的浅红底，提示这一块只对退货行生效。 */
+.wh-order-return-paste-block {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 16px;
+  border: 1px solid #ffccc7;
+  border-radius: 8px;
+  background: #fff5f4;
+}
+
+.wh-order-return-paste-block-title {
+  color: #cf1322;
+  font-weight: 600;
+}
+
 @media (max-width: 640px) {
   .wh-order-detail-steps {
     grid-template-columns: minmax(0, 1fr);

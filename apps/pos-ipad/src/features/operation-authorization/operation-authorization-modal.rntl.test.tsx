@@ -1,6 +1,6 @@
 import { expect, jest, test } from "@jest/globals";
 import { act, fireEvent, render, waitFor } from "@testing-library/react-native";
-import { ScrollView, StyleSheet } from "react-native";
+import { Platform, ScrollView, StyleSheet } from "react-native";
 
 import {
   OPERATION_AUTHORIZATION_MIN_TOUCH_TARGET,
@@ -12,6 +12,7 @@ import {
 } from "./operation-authorization-service";
 
 import type { CashierSessionDto } from "@/core/api/hbpos-api";
+import { HidScannerRouter } from "@/core/peripherals/scanner/hid-scanner";
 import type { CashierLoginResult } from "@/core/security/cashier-authentication";
 import { posColors } from "@/ui/theme";
 
@@ -91,7 +92,7 @@ function deferred<T>() {
 test("仅在待授权时显示，中英双语且输入与按钮满足安全和触控约束", async () => {
   const { service } = createHarness();
   const screen = await render(
-    <OperationAuthorizationModal locale="zh-CN" service={service} />,
+    <OperationAuthorizationModal locale="zh-CN" scanner={null} service={service} />,
   );
   expect(screen.queryByTestId("operation-authorization-modal")).toBeNull();
 
@@ -135,7 +136,7 @@ test("仅在待授权时显示，中英双语且输入与按钮满足安全和�
   }
 
   await screen.rerender(
-    <OperationAuthorizationModal locale="en-AU" service={service} />,
+    <OperationAuthorizationModal locale="en-AU" scanner={null} service={service} />,
   );
   expect(screen.getByText("Approval required")).toBeTruthy();
   expect(screen.getByText("Requested action: change-price")).toBeTruthy();
@@ -167,7 +168,7 @@ test.each([
   const { service } = createHarness();
   const authorization = startAuthorization(service, undefined, action);
   const screen = await render(
-    <OperationAuthorizationModal locale={locale} service={service} />,
+    <OperationAuthorizationModal locale={locale} scanner={null} service={service} />,
   );
 
   expect(screen.getByText(expected)).toBeTruthy();
@@ -185,7 +186,7 @@ test("扫码输入默认静默软键盘，仅按钮手动开启，失焦与重�
   const { service } = createHarness();
   const authorization = startAuthorization(service);
   const screen = await render(
-    <OperationAuthorizationModal locale="zh" service={service} />,
+    <OperationAuthorizationModal locale="zh" scanner={null} service={service} />,
   );
 
   expect(
@@ -251,7 +252,7 @@ test("主管手动键盘聚焦时由弹窗内滚动容器揭示输入，HID 聚�
   const { service } = createHarness();
   const authorization = startAuthorization(service);
   const screen = await render(
-    <OperationAuthorizationModal locale="zh" service={service} />,
+    <OperationAuthorizationModal locale="zh" scanner={null} service={service} />,
   );
 
   try {
@@ -294,7 +295,7 @@ test("HID CR/LF 只提交一次、立即清空遮罩输入，核验期间仍可�
   const { service, submittedBarcodes } = createHarness(() => login.promise);
   const authorization = startAuthorization(service);
   const screen = await render(
-    <OperationAuthorizationModal locale="zh" service={service} />,
+    <OperationAuthorizationModal locale="zh" scanner={null} service={service} />,
   );
   const input = screen.getByTestId("operation-authorization-barcode");
 
@@ -311,9 +312,10 @@ test("HID CR/LF 只提交一次、立即清空遮罩输入，核验期间仍可�
     screen.getByTestId("operation-authorization-submit").props
       .accessibilityState,
   ).toEqual({ disabled: true });
+  // 核验中仍可编辑：安卓不会把焦点交给弹窗里的其它按钮，被拒后再扫主管卡仍能进框（2026-12-09）。
   expect(
     screen.getByTestId("operation-authorization-barcode").props.editable,
-  ).toBe(false);
+  ).toBe(true);
   expect(
     screen.getByTestId("operation-authorization-barcode").props
       .showSoftInputOnFocus,
@@ -322,6 +324,18 @@ test("HID CR/LF 只提交一次、立即清空遮罩输入，核验期间仍可�
     screen.getByTestId("operation-authorization-show-keyboard").props
       .accessibilityState,
   ).toEqual({ disabled: true });
+  // 核验中又扫一枪：不收、不留在框里、不重复提交。
+  await act(async () => {
+    fireEvent.changeText(
+      screen.getByTestId("operation-authorization-barcode"),
+      "SUP-008\r",
+    );
+    await Promise.resolve();
+  });
+  expect(screen.getByTestId("operation-authorization-barcode").props.value).toBe(
+    "",
+  );
+  expect(submittedBarcodes).toEqual(["SUP-007"]);
 
   await act(async () => {
     fireEvent.press(screen.getByTestId("operation-authorization-submit"));
@@ -354,7 +368,7 @@ test("拒绝后保留弹窗并恢复扫码，重试成功且界面不泄漏条�
   });
   const authorization = startAuthorization(service);
   const screen = await render(
-    <OperationAuthorizationModal locale="zh" service={service} />,
+    <OperationAuthorizationModal locale="zh" scanner={null} service={service} />,
   );
 
   await act(async () => {
@@ -401,11 +415,96 @@ test("拒绝后保留弹窗并恢复扫码，重试成功且界面不泄漏条�
   expect(submittedBarcodes).toEqual(["LEAK-ME", "APPROVED"]);
 });
 
+test("扫码枪把主管码连读两遍：只提交第一遍并批准", async () => {
+  // 整码两遍（26 位）与第一遍回车处理前只挤进第二遍开头 2 位（15 位），登录页线上都出现过。
+  const code = "2900000000012";
+  for (const nativeText of [code + code, code + code.slice(0, 2)]) {
+    const { service, submittedBarcodes } = createHarness();
+    const authorization = startAuthorization(service);
+    const screen = await render(
+      <OperationAuthorizationModal locale="zh" scanner={null} service={service} />,
+    );
+    await act(async () => {
+      fireEvent.changeText(
+        screen.getByTestId("operation-authorization-barcode"),
+        nativeText,
+      );
+    });
+    await act(async () => {
+      fireEvent(
+        screen.getByTestId("operation-authorization-barcode"),
+        "submitEditing",
+        { nativeEvent: { text: nativeText } },
+      );
+      await Promise.resolve();
+    });
+    await expect(authorization).resolves.toEqual({
+      authorized: true,
+      value: "completed",
+    });
+    expect(submittedBarcodes).toEqual([code]);
+    await screen.unmount();
+  }
+});
+
+test("核验期间挤进来的第二遍剩余数字作废：被拒后框是空的，下一枪不会拼接", async () => {
+  const firstLogin = deferred<CashierLoginResult>();
+  let attempt = 0;
+  const { service, submittedBarcodes } = createHarness(async () => {
+    attempt += 1;
+    return attempt === 1
+      ? firstLogin.promise
+      : { session: supervisor(), source: "online" };
+  });
+  const authorization = startAuthorization(service);
+  const screen = await render(
+    <OperationAuthorizationModal locale="zh" scanner={null} service={service} />,
+  );
+  const first = "2900000000012";
+  const second = "2900000000029";
+  const input = screen.getByTestId("operation-authorization-barcode");
+  await act(async () => {
+    input.props.onSubmitEditing({ nativeEvent: { text: first } });
+    // 同一轮里输入框还没变成不可编辑，第二遍又挤进 4 位。
+    input.props.onChangeText(first.slice(0, 4));
+    await Promise.resolve();
+  });
+  await waitFor(() => expect(submittedBarcodes).toEqual([first]));
+  expect(
+    screen.getByTestId("operation-authorization-barcode").props.value,
+  ).toBe("");
+
+  await act(async () => {
+    firstLogin.resolve({ session: supervisor([]), source: "online" });
+    await Promise.resolve();
+  });
+  await waitFor(() =>
+    expect(screen.getByText("该主管没有批准此操作的权限。")).toBeTruthy(),
+  );
+  expect(
+    screen.getByTestId("operation-authorization-barcode").props.value,
+  ).toBe("");
+
+  await act(async () => {
+    fireEvent.changeText(
+      screen.getByTestId("operation-authorization-barcode"),
+      `${second}\r`,
+    );
+    await Promise.resolve();
+  });
+  await expect(authorization).resolves.toEqual({
+    authorized: true,
+    value: "completed",
+  });
+  expect(submittedBarcodes).toEqual([first, second]);
+  await screen.unmount();
+});
+
 test("主管授权弹窗点击面板外遮罩取消", async () => {
   const { service } = createHarness();
   const authorization = startAuthorization(service);
   const screen = await render(
-    <OperationAuthorizationModal locale="zh" service={service} />,
+    <OperationAuthorizationModal locale="zh" scanner={null} service={service} />,
   );
 
   expect(screen.getByTestId("operation-authorization-modal")).toBeTruthy();
@@ -428,7 +527,7 @@ test("弹窗按新布局放大：条码框与键盘方键 76、取消 180×72、
     "payment-recovery-paid",
   );
   const screen = await render(
-    <OperationAuthorizationModal locale="zh" service={service} />,
+    <OperationAuthorizationModal locale="zh" scanner={null} service={service} />,
   );
 
   expect(screen.getByText("申请操作：人工确认刷卡已收款")).toBeTruthy();
@@ -485,4 +584,175 @@ test("弹窗按新布局放大：条码框与键盘方键 76、取消 180×72、
   await act(async () => {
     await Promise.resolve();
   });
+});
+
+test("蓝牙扫码枪扫主管码：弹窗直接收码提交，核验中的重复扫码忽略，关闭后释放扫码场景", async () => {
+  const router = new HidScannerRouter();
+  const login = deferred<CashierLoginResult>();
+  const { service, submittedBarcodes } = createHarness(() => login.promise);
+  const screen = await render(
+    <OperationAuthorizationModal locale="zh" scanner={router} service={service} />,
+  );
+  // 弹窗没出现时不占扫码场景。
+  expect(router.acceptBleText("BEFORE-OPEN")).toBe(false);
+
+  let authorization!: Promise<OperationAuthorizationResult<string>>;
+  await act(async () => {
+    authorization = startAuthorization(service);
+    await Promise.resolve();
+  });
+
+  await act(async () => {
+    expect(router.acceptBleText("SUP-BLE-1\r\r")).toBe(true);
+    await Promise.resolve();
+  });
+  expect(submittedBarcodes).toEqual(["SUP-BLE-1"]);
+  expect(JSON.stringify(screen.toJSON())).not.toContain("SUP-BLE-1");
+
+  // 核验中再扫一枪：仍归弹窗（不落到别处），但不会二次提交。
+  await act(async () => {
+    expect(router.acceptBleText("SUP-BLE-2")).toBe(true);
+    await Promise.resolve();
+  });
+  expect(submittedBarcodes).toEqual(["SUP-BLE-1"]);
+
+  await act(async () => {
+    login.resolve({ session: supervisor(), source: "online" });
+    await Promise.resolve();
+  });
+  await expect(authorization).resolves.toEqual({
+    authorized: true,
+    value: "completed",
+  });
+  await waitFor(() =>
+    expect(screen.queryByTestId("operation-authorization-modal")).toBeNull(),
+  );
+  expect(router.acceptBleText("AFTER-CLOSE")).toBe(false);
+});
+
+test("蓝牙扫到无权限主管码后可直接再扫一枪重试，取消后释放扫码场景", async () => {
+  const router = new HidScannerRouter();
+  let attempt = 0;
+  const { service, submittedBarcodes } = createHarness(async () => {
+    attempt += 1;
+    return {
+      session: supervisor(attempt === 1 ? [] : [PERMISSION]),
+      source: "online",
+    };
+  });
+  const authorization = startAuthorization(service);
+  const screen = await render(
+    <OperationAuthorizationModal locale="zh" scanner={router} service={service} />,
+  );
+
+  await act(async () => {
+    router.acceptBleText("NO-PERMISSION");
+    await Promise.resolve();
+  });
+  await waitFor(() =>
+    expect(screen.getByText("该主管没有批准此操作的权限。")).toBeTruthy(),
+  );
+  await act(async () => {
+    router.acceptBleText("APPROVED-BLE");
+    await Promise.resolve();
+  });
+  await expect(authorization).resolves.toEqual({
+    authorized: true,
+    value: "completed",
+  });
+  expect(submittedBarcodes).toEqual(["NO-PERMISSION", "APPROVED-BLE"]);
+
+  let second!: Promise<OperationAuthorizationResult<string>>;
+  await act(async () => {
+    second = startAuthorization(
+      service,
+      "00000000-0000-4000-8000-000000000102",
+    );
+    await Promise.resolve();
+  });
+  expect(screen.getByTestId("operation-authorization-modal")).toBeTruthy();
+  await act(async () => {
+    fireEvent.press(screen.getByTestId("operation-authorization-cancel"));
+    await Promise.resolve();
+  });
+  await expect(second).resolves.toEqual({
+    authorized: false,
+    reason: "CANCELLED",
+  });
+  await waitFor(() =>
+    expect(screen.queryByTestId("operation-authorization-modal")).toBeNull(),
+  );
+  expect(router.acceptBleText("AFTER-CANCEL")).toBe(false);
+});
+
+test("安卓平板：键盘图标开 App 内键盘，手输主管码经面板「确定」提交；不再请求系统键盘", async () => {
+  const original = Platform.OS;
+  Platform.OS = "android";
+  try {
+    const { service, submittedBarcodes } = createHarness();
+    const authorization = startAuthorization(service);
+    const screen = await render(
+      <OperationAuthorizationModal locale="zh" scanner={null} service={service} />,
+    );
+    expect(
+      screen.queryByTestId("operation-authorization-manual-keyboard-dock"),
+    ).toBeNull();
+
+    await fireEvent.press(
+      screen.getByTestId("operation-authorization-show-keyboard"),
+    );
+    expect(
+      screen.getByTestId("operation-authorization-manual-keyboard-dock"),
+    ).toBeTruthy();
+    // 系统软键盘在插着扫码枪时本来就弹不出；这里确认不会再去请求它。
+    expect(
+      screen.getByTestId("operation-authorization-barcode").props
+        .showSoftInputOnFocus,
+    ).toBe(false);
+
+    for (const key of ["S", "U", "P", "1"]) {
+      await fireEvent.press(
+        screen.getByTestId(`operation-authorization-manual-keyboard-key-${key}`),
+      );
+    }
+    expect(
+      screen.getByTestId("operation-authorization-barcode").props.value,
+    ).toBe("SUP1");
+
+    await act(async () => {
+      fireEvent.press(
+        screen.getByTestId("operation-authorization-manual-keyboard-key-search"),
+      );
+      await Promise.resolve();
+    });
+    await expect(authorization).resolves.toMatchObject({ authorized: true });
+    expect(submittedBarcodes).toEqual(["SUP1"]);
+  } finally {
+    Platform.OS = original;
+  }
+});
+
+test("iPad 上授权弹窗键盘图标保持原行为：不出现 App 内键盘面板", async () => {
+  const original = Platform.OS;
+  Platform.OS = "ios";
+  try {
+    const { service } = createHarness();
+    const authorization = startAuthorization(service);
+    const screen = await render(
+      <OperationAuthorizationModal locale="zh" scanner={null} service={service} />,
+    );
+    await fireEvent.press(
+      screen.getByTestId("operation-authorization-show-keyboard"),
+    );
+    expect(
+      screen.queryByTestId("operation-authorization-manual-keyboard-dock"),
+    ).toBeNull();
+    await act(async () => {
+      fireEvent.press(screen.getByTestId("operation-authorization-cancel"));
+      await Promise.resolve();
+    });
+    await authorization;
+  } finally {
+    Platform.OS = original;
+  }
 });

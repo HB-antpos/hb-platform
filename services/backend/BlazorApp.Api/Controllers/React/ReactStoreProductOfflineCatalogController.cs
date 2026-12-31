@@ -2,6 +2,7 @@ using System.Diagnostics;
 using BlazorApp.Api.Interfaces.React;
 using BlazorApp.Api.Services.React;
 using BlazorApp.Api.Services.React.OfflineCatalog;
+using BlazorApp.Shared.Constants;
 using BlazorApp.Shared.DTOs;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -21,18 +22,22 @@ namespace BlazorApp.Api.Controllers.React
         public const string SnapshotExpiredErrorCode = "OFFLINE_CATALOG_SNAPSHOT_EXPIRED";
         public const string CapacityBusyErrorCode = "OFFLINE_CATALOG_CAPACITY_BUSY";
         public const string StoreForbiddenErrorCode = "OFFLINE_CATALOG_STORE_FORBIDDEN";
+        public const string PermissionRequiredErrorCode = "OFFLINE_CATALOG_PERMISSION_REQUIRED";
 
         private readonly IStoreProductOfflineCatalogService _service;
         private readonly StoreAccessContextResolver _accessResolver;
+        private readonly IAuthorizationService _authorizationService;
         private readonly ILogger<ReactStoreProductOfflineCatalogController> _logger;
 
         public ReactStoreProductOfflineCatalogController(
             IStoreProductOfflineCatalogService service,
             StoreAccessContextResolver accessResolver,
+            IAuthorizationService authorizationService,
             ILogger<ReactStoreProductOfflineCatalogController> logger)
         {
             _service = service;
             _accessResolver = accessResolver;
+            _authorizationService = authorizationService;
             _logger = logger;
         }
 
@@ -203,6 +208,19 @@ namespace BlazorApp.Api.Controllers.React
                 return (access, StatusCode(
                     StatusCodes.Status403Forbidden,
                     ApiResponse<T>.Error("当前账号或设备无权访问该分店", StoreForbiddenErrorCode)));
+            }
+
+            // 离线目录含整店进货价：登录账号必须有正式的 StoreProducts.View，店长临时授权的店员不能下载。
+            // 匿名绑定设备和全店角色（StoreCodes 为 null）维持原样。
+            if (
+                User.Identity?.IsAuthenticated == true
+                && access.StoreCodes != null
+                && !(await _authorizationService.AuthorizeAsync(User, resource: null, Permissions.StoreProducts.View)).Succeeded
+            )
+            {
+                return (access, StatusCode(
+                    StatusCodes.Status403Forbidden,
+                    ApiResponse<T>.Error("当前账号没有扫码查询权限，不能下载离线商品", PermissionRequiredErrorCode)));
             }
 
             return (access, null);

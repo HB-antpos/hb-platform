@@ -58,6 +58,8 @@ export type DeviceRegistrationResetDependencies = Readonly<{
   createOperationId(): string;
   nowIso(): string;
   invalidateCurrentCashier(): void;
+  /** 删除本机保存的支付令牌（目前只有 Square 直连）。失败时保留 marker，下次启动重试。 */
+  clearPaymentSecrets?(): Promise<void>;
   apiPartitionGuard?: DeviceRegistrationApiPartitionGuard;
 }>;
 
@@ -323,6 +325,8 @@ export class DeviceRegistrationResetCoordinator {
 
   private async clearLocalRegistration(): Promise<void> {
     await this.input.cashierAuthorization.clear();
+    // 先清支付令牌再清设备身份：中途失败时 marker 还在，下次启动会整段重来。
+    await this.input.clearPaymentSecrets?.();
     await this.input.credentials.clear();
     await this.input.presentation.clear();
     await this.input.pendingRegistration.clear();

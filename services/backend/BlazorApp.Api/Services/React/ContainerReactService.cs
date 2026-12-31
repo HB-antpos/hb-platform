@@ -6892,6 +6892,70 @@ namespace BlazorApp.Api.Services.React
         }
 
         /// <summary>
+        /// 计算新套装的默认整套零售价：子项零售价合计。返回值只包含能算出默认价的商品编码。
+        /// 以下情况不给默认价，保持缺价由人工处理：
+        /// 1. 不是套装（多码商品的各条码是同一件商品，相加没有意义）；
+        /// 2. 商品已建档：明细价大于 0 会在整柜提交时回写仓库零售价，默认价会盖掉现价；
+        /// 3. 没有子项，或有子项缺零售价：只加一部分会得到偏低的整套价。
+        /// </summary>
+        private async Task<Dictionary<string, decimal>> LoadDefaultSetRetailPricesAsync(
+            List<string> productCodes
+        )
+        {
+            var defaults = new Dictionary<string, decimal>(StringComparer.OrdinalIgnoreCase);
+            if (productCodes.Count == 0)
+            {
+                return defaults;
+            }
+
+            const int setProductType = (int)ProductTypeEnum.Set;
+            var newSets = await _context
+                .Db.Queryable<DomesticProduct>()
+                .LeftJoin<Product>((dp, lp) => dp.ProductCode == lp.ProductCode)
+                .Where((dp, lp) =>
+                    productCodes.Contains(dp.ProductCode)
+                    && dp.ProductType == setProductType
+                    && !dp.IsDeleted
+                    && lp.ProductCode == null
+                )
+                .Select((dp, lp) => new { dp.ProductCode, dp.HBProductNo })
+                .ToListAsync();
+            if (newSets.Count == 0)
+            {
+                return defaults;
+            }
+
+            var newSetCodes = newSets.Select(product => product.ProductCode).ToList();
+            var relationsByProductCode = (
+                await _context
+                    .Db.Queryable<DomesticSetProduct>()
+                    .Where(item => newSetCodes.Contains(item.ProductCode) && !item.IsDeleted)
+                    .ToListAsync()
+            ).ToLookup(item => item.ProductCode, StringComparer.OrdinalIgnoreCase);
+
+            foreach (var product in newSets)
+            {
+                var mainItemNumber = product.HBProductNo?.Trim();
+                // 与主货号同名的关系行代表「整套」本身，不是子项，算进去会重复计价。
+                var children = relationsByProductCode[product.ProductCode]
+                    .Where(item =>
+                        !string.Equals(
+                            item.SetProductNo?.Trim(),
+                            mainItemNumber,
+                            StringComparison.OrdinalIgnoreCase
+                        )
+                    )
+                    .ToList();
+                if (children.Count > 0 && children.All(item => item.OEMPrice > 0))
+                {
+                    defaults[product.ProductCode] = children.Sum(item => item.OEMPrice!.Value);
+                }
+            }
+
+            return defaults;
+        }
+
+        /// <summary>
         /// 将商品分配到货柜
         /// 支持三种冲突处理策略：replace（替换）、merge（合并）、keep（保留原数据）
         /// </summary>
@@ -6978,6 +7042,15 @@ namespace BlazorApp.Api.Services.React
                         .ToDictionary(product => product.ProductCode!);
                 }
 
+                // 新套装没给整套零售价时，默认取子项零售价合计（只查缺价的商品）。
+                var defaultSetRetailPrices = await LoadDefaultSetRetailPricesAsync(
+                    items
+                        .Where(i => !string.IsNullOrWhiteSpace(i.ProductCode) && !(i.OEMPrice > 0))
+                        .Select(i => i.ProductCode)
+                        .Distinct()
+                        .ToList()
+                );
+
                 // 逐个处理商品
                 foreach (var item in items)
                 {
@@ -6998,6 +7071,10 @@ namespace BlazorApp.Api.Services.React
 
                         // 从预加载字典中查找货柜明细（修复 N+1 查询）
                         detailDict.TryGetValue(item.ProductCode, out var detail);
+                        var hasDefaultSetRetailPrice = defaultSetRetailPrices.TryGetValue(
+                            item.ProductCode,
+                            out var defaultSetRetailPrice
+                        );
 
                         if (detail == null)
                         {
@@ -7012,7 +7089,7 @@ namespace BlazorApp.Api.Services.React
                                 PackingQuantity = item.PackingQuantity,
                                 UnitVolume = item.UnitVolume,
                                 DomesticPrice = item.DomesticPrice,
-                                OEMPrice = item.OEMPrice,
+                                OEMPrice = hasDefaultSetRetailPrice ? defaultSetRetailPrice : item.OEMPrice,
                                 // 上次价格仅在新建明细时快照；后续仓库商品调价不自动覆盖历史货柜。
                                 LastImportPrice = warehouseProduct?.ImportPrice,
                                 LastOEMPrice = warehouseProduct?.OEMPrice,
@@ -7061,6 +7138,11 @@ namespace BlazorApp.Api.Services.React
                             if (item.OEMPrice.HasValue)
                             {
                                 detail.OEMPrice = item.OEMPrice.Value;
+                            }
+                            // 再次发送时只补空价，不覆盖已经填好的整套零售价
+                            if (hasDefaultSetRetailPrice && !(detail.OEMPrice > 0))
+                            {
+                                detail.OEMPrice = defaultSetRetailPrice;
                             }
                             // 追加备注
                             var noteText = string.IsNullOrWhiteSpace(item.Notes)

@@ -1,22 +1,32 @@
 import { CloseOutlined, FilterOutlined, LockOutlined, PlusOutlined, SearchOutlined } from '@ant-design/icons'
 import { useDraggable } from '@dnd-kit/core'
 import { Alert, Button, Checkbox, Empty, Input, Popover, Segmented, Select, Spin, Tabs, Tooltip, message } from 'antd'
+import { useKeepAliveContext } from 'keepalive-for-react'
 import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 import ProductListImage from '../../../../components/ProductListImage'
 import { listProductSpecs } from '../../../../services/planogramService'
 import type { HookModelDto, ProductSpecListItemDto, ProductSpecScopeFilter } from '../../../../types/planogram'
-import { GradeChips, SupplierCategorySelect, WarehouseCategorySelect } from '../categoryFilter/CategoryFilterControls'
+import { GradeChips, SupplierCategorySelect, SupplyStatusChips, WarehouseCategorySelect } from '../categoryFilter/CategoryFilterControls'
 import { scopeFilterKey } from '../categoryFilter/categoryFilterLogic'
 import { useCategoryFilter } from '../categoryFilter/useCategoryFilter'
+import type { DisplayImage } from '../displayImage/displayImage'
+import { useDisplayImages } from '../displayImage/useDisplayImages'
 import GradeTag from '../GradeTag'
 import { resolveHookQty } from '../engine/hookQty'
-import { FILTER_DEBOUNCE_MS, formatNumber, planogramErrorText, resolvePlanogramError, SEARCH_DEBOUNCE_MS } from '../planogramLogic'
+import { FILTER_DEBOUNCE_MS, formatNumber, newerRow, planogramErrorText, resolvePlanogramError, SEARCH_DEBOUNCE_MS } from '../planogramLogic'
+import TagToneBadge from '../TagToneBadge'
+import { useOnReturn } from '../useOnReturn'
 import { useDebouncedValue } from '../usePlanogramRequest'
+import CroppedThumb from './CroppedThumb'
 import { pickHookForProduct, productColor } from './designerLogic'
+import { CollapseButton, type SidePanel } from './SidePanels'
+import { tagToneOf } from './tagDisplay'
 
 /** 左栏商品库每页条数。 */
 const LIBRARY_PAGE_SIZE = 30
+/** 接口一页最多返回这么多条。 */
+const LIBRARY_REFRESH_MAX = 500
 /** 多选上限：一次最多勾选这么多个商品「添加到方案」。 */
 export const LIBRARY_SELECT_LIMIT = 200
 
@@ -76,7 +86,24 @@ function useProductLibrary(keyword: string, status: LibraryStatus, scope: Produc
     load(state.page + 1, true)
   }, [load, state.items.length, state.loading, state.page, state.total])
   const reload = useCallback(() => load(1, false), [load])
-  return { ...state, loadMore, reload }
+  /** 就地换掉几行：重新取数会丢掉「加载更多」和滚动位置。 */
+  const replaceRows = useCallback((rows: readonly ProductSpecListItemDto[]) => setState((current) => ({ ...current, items: withRows(current.items, rows) })), [])
+  /** 把已经列出来的重新查一遍；查不到就返回空，先用手里的。 */
+  const fetchListed = useCallback(async (): Promise<ProductSpecListItemDto[]> => {
+    const pageSize = Math.min(state.items.length, LIBRARY_REFRESH_MAX)
+    if (pageSize === 0) return []
+    return listProductSpecs({ keyword: keyword || undefined, status, ...scope, page: 1, pageSize }).then((result) => result.items, () => [])
+  }, [keyword, scope, state.items.length, status])
+  return { ...state, loadMore, reload, replaceRows, fetchListed }
+}
+
+/** 按商品编码换掉列表里的几行，顺序不变。 */
+function withRows(items: ProductSpecListItemDto[], rows: readonly ProductSpecListItemDto[]): ProductSpecListItemDto[] {
+  const updated = new Map(rows.map((row) => [row.productCode, row]))
+  return items.map((item) => {
+    const row = updated.get(item.productCode)
+    return row ? newerRow(item, row) : item
+  })
 }
 
 // ---------------------------------------------------------------------------
@@ -86,23 +113,33 @@ function useProductLibrary(keyword: string, status: LibraryStatus, scope: Produc
 interface CardInfo {
   item: ProductSpecListItemDto
   language: string
-  /** 按默认挂钩（没有就按左栏当前挂钩）算出的每钩挂数；没有可用挂钩时为 null。 */
+  /** 按默认挂钩（没有就按左栏当前挂钩）算出的每钩挂数；没有可用挂钩、或选了「层板摆放」时为 null。 */
   qty: number | null
   placed: number
+  /** 陈列图；校对过的显示裁剪后的样子。 */
+  image?: DisplayImage
 }
 
 function cardName(item: ProductSpecListItemDto, language: string): string {
   return language.toLowerCase().startsWith('en') && item.englishName ? item.englishName : item.productName
 }
 
-function Thumb({ item, size }: { item: ProductSpecListItemDto; size: number }) {
+function Thumb({ item, size, image }: { item: ProductSpecListItemDto; size: number; image?: DisplayImage }) {
   const { t } = useTranslation()
-  if (item.productImage) return <ProductListImage src={item.productImage} size={size} radius={6} />
-  return (
+  const uncropped = item.productImage ? <ProductListImage src={item.productImage} size={size} radius={6} /> : (
     <div className="planogram-designer-thumb" style={{ width: size, height: size, background: item.hasSpec ? productColor(item.productCode) : undefined }}>
       {item.hasSpec ? cardName(item, 'zh').slice(0, 2) : t('planogram.spec.noImage')}
     </div>
   )
+  if (!image?.crop) return uncropped
+  // 裁剪图多半又高又窄：占的宽度不变，文字才对得齐；高一点看得更清楚
+  return <span className="planogram-designer-crop-thumb" style={{ width: size }}><CroppedThumb image={image} maxWidth={size} maxHeight={size + 10} fallback={uncropped} /></span>
+}
+
+/** 卡片上的小标签：商品等级，以及下架 / 断货（上架的不标）。 */
+function CardTags({ item }: { item: ProductSpecListItemDto }) {
+  const tone = tagToneOf(item.supplyStatus)
+  return <><GradeTag grade={item.grade} />{tone ? <> <TagToneBadge tone={tone} /></> : null}</>
 }
 
 /** 卡片的静态外观：列表里的卡片与拖动时跟手的 DragOverlay 共用。 */
@@ -112,7 +149,7 @@ export function LibraryCardBody({ info, overlay }: { info: CardInfo; overlay?: b
   const spec = item.spec
   return (
     <>
-      <Thumb item={item} size={overlay ? 34 : 38} />
+      <Thumb item={item} size={overlay ? 34 : 38} image={info.image} />
       <div className="planogram-designer-card-text">
         <div className="planogram-designer-card-name">{cardName(item, info.language)}</div>
         <div className="planogram-designer-card-meta planogram-mono">{item.itemNumber || item.productCode}</div>
@@ -123,8 +160,8 @@ export function LibraryCardBody({ info, overlay }: { info: CardInfo; overlay?: b
               !overlay && info.qty !== null && info.qty > 0 ? t('planogram.designer.library.perHook', { count: info.qty }) : null,
               !overlay ? t('planogram.designer.library.placed', { count: info.placed }) : null,
             ].filter(Boolean).join(' · ')}
-            {/* 商品等级小标签（拖动时跟手的卡片不画，保持紧凑） */}
-            {overlay ? null : <> <GradeTag grade={item.grade} /></>}
+            {/* 商品等级、下架 / 断货小标签（拖动时跟手的卡片不画，保持紧凑） */}
+            {overlay ? null : <> <CardTags item={item} /></>}
           </div>
         ) : null}
       </div>
@@ -161,7 +198,8 @@ function LibraryCard({ info, disabled, onAdd, onGoSpecs, canEdit, selectedOrder,
         <Thumb item={item} size={38} />
         <div className="planogram-designer-card-text">
           <div className="planogram-designer-card-name">{cardName(item, info.language)}</div>
-          <div className="planogram-designer-card-meta planogram-mono">{item.itemNumber || item.productCode} <GradeTag grade={item.grade} /></div>
+          {/* 等宽字体只给货号：整行加 planogram-mono 就不换行了，放不下的小标签会被截掉 */}
+          <div className="planogram-designer-card-meta"><span className="planogram-mono">{item.itemNumber || item.productCode}</span> <CardTags item={item} /></div>
           <div className="planogram-designer-card-meta planogram-warn-text">
             {t('planogram.designer.library.unset')}
             {canEdit ? <> · <Button type="link" size="small" className="planogram-inline-link" onClick={onGoSpecs}>{t('planogram.designer.library.addSpec')}</Button></> : null}
@@ -240,12 +278,20 @@ function LibraryCard({ info, disabled, onAdd, onGoSpecs, canEdit, selectedOrder,
 // ---------------------------------------------------------------------------
 
 interface ProductLibraryPanelProps {
+  /** 收起后面板只是隐藏，不卸载：搜索词和勾选的商品都还在。 */
+  collapsed: boolean
+  onToggle: (panel: SidePanel) => void
   tab: LibraryTab
   onTabChange: (tab: LibraryTab) => void
   /** 启用中的挂钩型号（新条目只能用启用的型号）。 */
   hooks: readonly HookModelDto[]
   currentHookGuid: string | null
   onCurrentHookChange: (guid: string) => void
+  /** 「层板摆放」：新放的商品摆到层板 / 底板上，不用挂钩（也不看商品自己的默认挂钩）。 */
+  placeOnDeck: boolean
+  /** 「层板平放」：摆到层板 / 底板上，并且是平放的（只在 placeOnDeck 时有意义）。 */
+  placeFlat: boolean
+  onPlaceOnDeckChange: (placeOnDeck: boolean, flat?: boolean) => void
   placedCounts: ReadonlyMap<string, number>
   /** 页面只读：卡片不能拖，也没有「＋」。 */
   readOnly: boolean
@@ -257,10 +303,18 @@ interface ProductLibraryPanelProps {
   /** 鼠标移到「添加到方案」上时预览落点（null = 收起预览）。 */
   onPreviewMany: (items: readonly ProductSpecListItemDto[] | null) => void
   onGoSpecs: () => void
+  /** 刚更新过的商品（调整了图片，或者切回来重新取到的）。 */
+  changedRows: readonly ProductSpecListItemDto[]
+  /** 切回来时商品库重新取到的行。 */
+  onRefreshed: (rows: readonly ProductSpecListItemDto[]) => void
 }
 
+/** 「当前挂钩」下拉里「层板摆放」「层板平放」两项的值（不是挂钩型号的 guid）。 */
+const ON_DECK_OPTION = '__on-deck__'
+const ON_DECK_FLAT_OPTION = '__on-deck-flat__'
+
 export default function ProductLibraryPanel(props: ProductLibraryPanelProps) {
-  const { tab, onTabChange, hooks, currentHookGuid, onCurrentHookChange, placedCounts, readOnly, canEdit, language, onAdd, onAddMany, onPreviewMany, onGoSpecs } = props
+  const { collapsed, onToggle, tab, onTabChange, hooks, currentHookGuid, onCurrentHookChange, placeOnDeck, placeFlat, onPlaceOnDeckChange, placedCounts, readOnly, canEdit, language, onAdd, onAddMany, onPreviewMany, onGoSpecs, changedRows, onRefreshed } = props
   const { t, i18n } = useTranslation()
   const [keywordDraft, setKeywordDraft] = useState('')
   const [status, setStatus] = useState<LibraryStatus>('set')
@@ -270,7 +324,13 @@ export default function ProductLibraryPanel(props: ProductLibraryPanelProps) {
   const scope = useDebouncedValue(categoryFilter.scope, FILTER_DEBOUNCE_MS)
   const [filterOpen, setFilterOpen] = useState(false)
   const library = useProductLibrary(keyword, status, scope)
+  const displayImages = useDisplayImages(library.items)
   const hooksByGuid = new Map(hooks.map((hook) => [hook.guid, hook]))
+  // 选一个挂钩型号 = 回到挂钩方式；选「层板摆放」只切换方式，原来选的挂钩留着
+  const pickHook = (guid: string) => {
+    onPlaceOnDeckChange(false)
+    onCurrentHookChange(guid)
+  }
 
   // ---- 多选：按勾选顺序保存整行参数（翻页 / 换筛选后已选仍保留），上限 LIBRARY_SELECT_LIMIT ----
   const [selection, setSelection] = useState<ProductSpecListItemDto[]>([])
@@ -279,6 +339,22 @@ export default function ProductLibraryPanel(props: ProductLibraryPanelProps) {
   useEffect(() => {
     if (readOnly) setSelection([])
   }, [readOnly])
+  // 勾选的行也要换：之后「添加到方案」会把整行交给设计器
+  const { fetchListed, replaceRows } = library
+  const applyRows = useCallback((rows: readonly ProductSpecListItemDto[]) => {
+    if (rows.length === 0) return
+    replaceRows(rows)
+    setSelection((current) => withRows(current, rows))
+  }, [replaceRows])
+  useEffect(() => applyRows(changedRows), [applyRows, changedRows])
+  // 切到别的页签再回来：列出来的商品重新取一遍，就地换掉，翻到哪还在哪
+  const { active } = useKeepAliveContext()
+  useOnReturn(active, () => {
+    void fetchListed().then((rows) => {
+      applyRows(rows)
+      onRefreshed(rows)
+    })
+  })
   const applySelection = useCallback((next: ProductSpecListItemDto[]) => {
     if (next.length > LIBRARY_SELECT_LIMIT) {
       message.warning(t('planogram.designer.library.selectLimit', { count: LIBRARY_SELECT_LIMIT }))
@@ -328,10 +404,10 @@ export default function ProductLibraryPanel(props: ProductLibraryPanelProps) {
   })()
 
   const cardInfo = (item: ProductSpecListItemDto): CardInfo => {
-    const guid = pickHookForProduct(item.spec?.defaultHookGuid, hooks, currentHookGuid)
+    const guid = placeOnDeck ? null : pickHookForProduct(item.spec?.defaultHookGuid, hooks, currentHookGuid)
     const hook = guid ? hooksByGuid.get(guid) : undefined
     const qty = hook && item.spec ? resolveHookQty(hook, item.spec.depthMm, item.spec.hookQtyOverrides).effective : null
-    return { item, language, qty, placed: placedCounts.get(item.productCode) ?? 0 }
+    return { item, language, qty, placed: placedCounts.get(item.productCode) ?? 0, image: displayImages.get(item.productCode) }
   }
 
   const productsPane = (
@@ -346,7 +422,7 @@ export default function ProductLibraryPanel(props: ProductLibraryPanelProps) {
             value={keywordDraft}
             onChange={(event) => setKeywordDraft(event.target.value)}
           />
-          {/* 「筛选」按钮 + 弹层：有条件时按钮高亮并显示条数；弹层里是仓库分类 / 本地供应商分类 / 商品等级 */}
+          {/* 「筛选」按钮 + 弹层：有条件时按钮高亮并显示条数；弹层里是仓库分类 / 本地供应商分类 / 商品等级 / 上下架 */}
           <Popover
             trigger="click"
             placement="bottomLeft"
@@ -365,6 +441,8 @@ export default function ProductLibraryPanel(props: ProductLibraryPanelProps) {
                 <SupplierCategorySelect filter={categoryFilter} variant="popover" />
                 <div className="planogram-filter-pop-label">{t('planogram.grade.title')}</div>
                 <GradeChips filter={categoryFilter} size="sm" />
+                <div className="planogram-filter-pop-label">{t('planogram.supply.label')}</div>
+                <SupplyStatusChips filter={categoryFilter} size="sm" />
                 <div className="planogram-filter-pop-foot">
                   <span className="planogram-muted-text planogram-small" aria-live="polite">
                     {library.loading ? '…' : t('planogram.designer.library.matchCount', { count: library.total })}
@@ -478,12 +556,21 @@ export default function ProductLibraryPanel(props: ProductLibraryPanelProps) {
         <Select
           size="small"
           className="planogram-designer-hook-select"
-          value={currentHookGuid ?? undefined}
-          onChange={onCurrentHookChange}
-          disabled={readOnly || hooks.length === 0}
+          value={placeOnDeck ? (placeFlat ? ON_DECK_FLAT_OPTION : ON_DECK_OPTION) : currentHookGuid ?? undefined}
+          onChange={(value) => {
+            if (value === ON_DECK_OPTION) onPlaceOnDeckChange(true, false)
+            else if (value === ON_DECK_FLAT_OPTION) onPlaceOnDeckChange(true, true)
+            else pickHook(value)
+          }}
+          disabled={readOnly}
           aria-label={t('planogram.designer.library.currentHook')}
           placeholder={t('planogram.designer.library.noHooks')}
-          options={hooks.map((hook) => ({ value: hook.guid, label: t('planogram.designer.hookOption', { name: hook.name, arm: formatNumber(hook.armLengthMm) }) }))}
+          options={[
+            ...hooks.map((hook) => ({ value: hook.guid, label: t('planogram.designer.hookOption', { name: hook.name, arm: formatNumber(hook.armLengthMm) }) })),
+            // 不挂的商品：摆到层板 / 底板上（立着放），或者平放（片材、卡纸这类一层一叠的）
+            { value: ON_DECK_OPTION, label: t('planogram.designer.library.onDeck') },
+            { value: ON_DECK_FLAT_OPTION, label: t('planogram.designer.library.onDeckFlat') },
+          ]}
         />
       </div>
     </div>
@@ -495,7 +582,7 @@ export default function ProductLibraryPanel(props: ProductLibraryPanelProps) {
       <div className="planogram-designer-library-list" role="radiogroup" aria-label={t('planogram.designer.library.currentHook')}>
         {hooks.length === 0 ? <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t('planogram.spec.hookTable.empty')} /> : null}
         {hooks.map((hook) => {
-          const selected = hook.guid === currentHookGuid
+          const selected = !placeOnDeck && hook.guid === currentHookGuid
           return (
             <button
               key={hook.guid}
@@ -504,7 +591,7 @@ export default function ProductLibraryPanel(props: ProductLibraryPanelProps) {
               aria-checked={selected}
               disabled={readOnly}
               className={`planogram-designer-hook-card${selected ? ' is-selected' : ''}`}
-              onClick={() => onCurrentHookChange(hook.guid)}
+              onClick={() => pickHook(hook.guid)}
             >
               <span className="planogram-designer-hook-name">{hook.name}</span>
               <span className="planogram-designer-card-meta planogram-mono">{hook.code}</span>
@@ -524,10 +611,11 @@ export default function ProductLibraryPanel(props: ProductLibraryPanelProps) {
   )
 
   return (
-    <div className="planogram-designer-library">
+    <div className="planogram-designer-library" hidden={collapsed}>
       <Tabs
         size="small"
         className="planogram-designer-library-tabs"
+        tabBarExtraContent={{ right: <CollapseButton panel="library" onToggle={onToggle} /> }}
         activeKey={tab}
         onChange={(key) => onTabChange(key as LibraryTab)}
         items={[

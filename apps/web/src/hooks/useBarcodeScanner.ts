@@ -1,7 +1,15 @@
 import { useEffect, useRef } from 'react'
 
+import { createBarcodeKeyBuffer } from './barcodeKeyBuffer'
+
 interface UseBarcodeScannerOptions {
   enabled: boolean
+  /**
+   * 暂停交付但保持监听，给页面短暂忙碌（如查询请求在途）用。
+   * 不要把忙碌写进 enabled：停用会清空缓冲、停止收键，连扫时下一枪只剩后半段，残码会被当成新条码去查。
+   * 暂停期间照常收键：扫完时仍在暂停就整码丢弃，已恢复就交付完整条码。
+   */
+  paused?: boolean
   minLength?: number
   idleMs?: number
   resetMs?: number
@@ -27,6 +35,7 @@ function isEditableElement(target: EventTarget | null) {
 
 export function useBarcodeScanner({
   enabled,
+  paused = false,
   minLength = 3,
   idleMs = 300,
   resetMs = 2000,
@@ -34,108 +43,40 @@ export function useBarcodeScanner({
 }: UseBarcodeScannerOptions) {
   const onScanRef = useRef(onScan)
   onScanRef.current = onScan
-
-  const bufferRef = useRef('')
-  const timerRef = useRef<number | null>(null)
-  const startedAtRef = useRef<number | null>(null)
+  // 渲染期同步更新：忙碌状态一变，正在收集的这一枪按最新状态决定交付或丢弃。
+  const pausedRef = useRef(paused)
+  pausedRef.current = paused
 
   useEffect(() => {
-    const clearTimer = () => {
-      if (timerRef.current !== null) {
-        window.clearTimeout(timerRef.current)
-        timerRef.current = null
-      }
-    }
-
-    const resetBuffer = () => {
-      clearTimer()
-      bufferRef.current = ''
-      startedAtRef.current = null
-    }
-
-    const submit = () => {
-      clearTimer()
-      const value = bufferRef.current.trim()
-      bufferRef.current = ''
-      startedAtRef.current = null
-
-      if (value.length >= minLength) {
-        setTimeout(() => onScanRef.current?.(value), 0)
-      }
-    }
-
-    const handleIdle = () => {
-      clearTimer()
-
-      const value = bufferRef.current.trim()
-      if (!value) {
-        resetBuffer()
-        return
-      }
-
-      if (value.length >= minLength) {
-        submit()
-        return
-      }
-
-      const elapsed = startedAtRef.current ? Date.now() - startedAtRef.current : 0
-      if (elapsed >= resetMs) {
-        resetBuffer()
-        return
-      }
-
-      timerRef.current = window.setTimeout(handleIdle, idleMs)
-    }
-
-    const scheduleFlush = () => {
-      clearTimer()
-      timerRef.current = window.setTimeout(handleIdle, idleMs)
-    }
-
     if (!enabled) {
-      resetBuffer()
-      return resetBuffer
+      return undefined
     }
+
+    const buffer = createBarcodeKeyBuffer({
+      minLength,
+      idleMs,
+      resetMs,
+      isPaused: () => pausedRef.current,
+      onScan: (value) => {
+        setTimeout(() => onScanRef.current?.(value), 0)
+      },
+      setTimeoutFn: (callback, ms) => window.setTimeout(callback, ms),
+      clearTimeoutFn: (handle) => window.clearTimeout(handle as number),
+    })
 
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey) {
-        return
-      }
-
-      if (isEditableElement(event.target)) {
-        resetBuffer()
-        return
-      }
-
-      if (event.key === 'Enter') {
-        if (bufferRef.current) {
-          submit()
-        }
-        return
-      }
-
-      if (event.key === 'Escape') {
-        resetBuffer()
-        return
-      }
-
-      if (event.key.length !== 1) {
-        return
-      }
-
-      if (!bufferRef.current) {
-        startedAtRef.current = Date.now()
-      }
-
-      bufferRef.current += event.key
-      scheduleFlush()
+      buffer.handleKey({
+        key: event.key,
+        ignored: event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey,
+        editableTarget: isEditableElement(event.target),
+      })
     }
 
     window.addEventListener('keydown', handleKeyDown, true)
 
     return () => {
       window.removeEventListener('keydown', handleKeyDown, true)
-      resetBuffer()
+      buffer.reset()
     }
   }, [enabled, idleMs, minLength, resetMs])
 }

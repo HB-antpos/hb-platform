@@ -60,6 +60,48 @@ assert.equal(normalizeTrafficCounts(null).visitCount, 0);
   assert.equal(isUsableTrafficOverview(overview), true);
 }
 
+// 营业额：有权限时规范化金额（保留负数、取到分）与客单数；周视图的小时没有营业额 → null
+{
+  const overview = normalizeTrafficOverview(
+    {
+      period: "day",
+      salesIncluded: true,
+      salesUpdatedLocal: "2026-10-24T14:02",
+      current: {
+        days: [{ date: "2026-10-24", counts: {}, sales: { amount: 120.555, orderCount: 6.4 } }],
+        hours: [{ hour: 10, counts: {}, sales: { amount: -12.3, orderCount: -1 } }, { hour: 11, counts: {}, sales: null }],
+        total: {},
+        salesTotal: { amount: "x", orderCount: 3 },
+      },
+      previous: {},
+    },
+    "day",
+  );
+  assert.equal(overview.salesIncluded, true);
+  assert.equal(overview.salesUpdatedLocal, "2026-10-24T14:02");
+  assert.deepEqual(overview.current.days[0].sales, { amount: 120.56, orderCount: 6 });
+  assert.deepEqual(overview.current.hours[10].sales, { amount: -12.3, orderCount: 0 });
+  assert.equal(overview.current.hours[11].sales, null);
+  assert.equal(overview.current.hours[3].sales, null, "补齐的小时没有营业额");
+  assert.deepEqual(overview.current.salesTotal, { amount: 0, orderCount: 3 });
+  assert.equal(overview.previous.salesTotal, null);
+}
+
+// 没有营业额权限（或旧后端）：即使响应里带了金额也不展示
+{
+  const overview = normalizeTrafficOverview(
+    {
+      salesUpdatedLocal: "2026-10-24T14:02",
+      current: { days: [{ date: "2026-10-24", counts: {}, sales: { amount: 9, orderCount: 1 } }], salesTotal: { amount: 9, orderCount: 1 } },
+    },
+    "day",
+  );
+  assert.equal(overview.salesIncluded, false);
+  assert.equal(overview.salesUpdatedLocal, null);
+  assert.equal(overview.current.days[0].sales, null);
+  assert.equal(overview.current.salesTotal, null);
+}
+
 // period 非法时回退到请求的周期
 assert.equal(normalizeTrafficOverview({ period: "year" }, "month").period, "month");
 

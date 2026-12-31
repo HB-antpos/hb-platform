@@ -1,7 +1,7 @@
 import { beforeEach, expect, jest, test } from "@jest/globals";
 import { render, waitFor } from "@testing-library/react-native";
 
-import DailyCloseRoute from "../../../app/daily-close";
+import DailyCloseRoute from "../../../app/(pos)/daily-close";
 
 let mockRuntime: any;
 let mockActiveCashier: any;
@@ -87,13 +87,13 @@ jest.mock("@/features/daily-close", () => {
   };
 });
 
-jest.mock("@/ui/screens/bootstrap-screen", () => {
+jest.mock("@/ui/screens/pos-route-loading-screen", () => {
   const React = jest.requireActual<typeof import("react")>("react");
   const { Text } =
     jest.requireActual<typeof import("react-native")>("react-native");
   return {
-    BootstrapScreen: () =>
-      React.createElement(Text, { testID: "bootstrap" }, "bootstrap"),
+    PosRouteLoadingScreen: ({ active }: { active: string }) =>
+      React.createElement(Text, { testID: "route-loading" }, active),
   };
 });
 

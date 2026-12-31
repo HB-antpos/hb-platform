@@ -17,6 +17,7 @@ type WebPortalAccess = Pick<
   | 'canEditLocalPurchase'
   | 'canManageSystemSettings'
   | 'canViewAppDownloads'
+  | 'canManageStoreMailboxes'
   | 'canViewPerformanceBaseline'
   | 'canViewOperationAudits'
   | 'canViewDeviceRegistration'
@@ -121,13 +122,18 @@ const ADMIN_ENTRY_RULES: readonly AdminEntryRule[] = [
     canAccess: (access) => access.canManageSystemSettings,
   },
   {
+    defaultPath: '/system/store-mailboxes',
+    targetPrefixes: ['/system/store-mailboxes'],
+    canAccess: (access) => access.canManageStoreMailboxes,
+  },
+  {
     defaultPath: '/system/app-downloads',
     targetPrefixes: ['/system/app-downloads', '/system/wpf-versions'],
     canAccess: (access) => access.canViewAppDownloads,
   },
   {
     defaultPath: '/system/device-registration',
-    targetPrefixes: ['/system/device-registration', '/system/devices'],
+    targetPrefixes: ['/system/device-registration', '/system/device-agent', '/system/devices'],
     canAccess: (access) => access.canViewDeviceRegistration,
   },
   {
@@ -190,33 +196,48 @@ const ADMIN_ENTRY_RULES: readonly AdminEntryRule[] = [
       access.hasPermission(P.Myob.PayslipViewManagedStore) || access.hasPermission(P.Myob.PayslipViewAllStores),
   },
   {
-    // 商品陈列图（「商品与价格」合并页的页签）：只有 Planogram.* 之一的账号也要能进入后台；放在 MYOB / 工资单入口之后，组合权限用户沿用原默认入口。
+    // 商品陈列图（「仓库管理」下的独立菜单项，地址仍是 /pos-admin/planograms）：只有 Planogram.* 之一的账号也要能进入后台；
+    // 放在 MYOB / 工资单入口之后，组合权限用户沿用原默认入口。它已不是「商品与价格」合并页的页签，所以不再放行合并页地址。
     // 后端 Permissions 的 Manage ⊇ Edit ⊇ View 在登录时已展开，这里三个码都判一次，只拿到精确码时也不漏。
     defaultPath: '/pos-admin/planograms',
-    targetPrefixes: ['/pos-admin/planograms', '/pos-admin/products-pricing'],
+    targetPrefixes: ['/pos-admin/planograms'],
     canAccess: (access) =>
       access.hasPermission(P.Planogram.View) ||
       access.hasPermission(P.Planogram.Edit) ||
       access.hasPermission(P.Planogram.Manage),
   },
   {
-    // 人脸比对：只有五个 FaceMatch.* 权限之一的账号也要能进入后台；放在摄像机管理之后，组合权限用户沿用原默认入口。
+    // 人脸比对：只有 FaceMatch.* 权限之一的账号也要能进入后台；放在摄像机管理之后，组合权限用户沿用原默认入口。
     defaultPath: '/system/face-match',
     targetPrefixes: ['/system/face-match', '/system/face-recognition'],
     canAccess: (access) =>
       access.hasPermission(P.FaceMatch.Manage) ||
-      access.hasPermission(P.FaceMatch.Traffic.View) ||
+      access.hasPermission(P.FaceMatch.Settings.Manage) ||
       access.hasPermission(P.FaceMatch.Unwelcome.Manage) ||
       access.hasPermission(P.FaceMatch.Unwelcome.Approve) ||
-      access.hasPermission(P.FaceMatch.Unwelcome.Review),
+      access.hasPermission(P.FaceMatch.Unwelcome.Review) ||
+      access.hasPermission(P.FaceMatch.Unwelcome.Hits.View) ||
+      access.hasPermission(P.FaceMatch.Unwelcome.Notify),
   },
   {
-    // 扫码打包：只有 StorePacking.Use（分店）或 Warehouse.Packing（总仓）的账号也要能进入后台；放在既有入口之后，组合权限用户沿用原默认入口。
-    // 管理仓库 / 管理仓库订货按后端别名自动具备打包权限，这里一并放行。
+    // 分店客流统计：只有 StoreTraffic.View 的账号（原来靠 FaceMatch.Traffic.View 进人脸比对页看客流）也要能进入后台；
+    // 放在人脸比对之后，组合权限用户（例如店长）沿用原默认入口。
+    defaultPath: '/pos-admin/store-traffic',
+    targetPrefixes: ['/pos-admin/store-traffic'],
+    canAccess: (access) => access.hasPermission(P.StoreTraffic.View),
+  },
+  {
+    // 仓库打包：只有 Warehouse.Packing 的账号也要能进入后台；管理仓库 / 管理仓库订货按后端别名自动具备。
+    // 放在既有入口之后，组合权限用户沿用原默认入口（例如管理订货仍落到分店订货）。
+    defaultPath: '/warehouse/packing',
+    targetPrefixes: ['/warehouse/packing'],
+    canAccess: (access) => access.hasPermission(P.Warehouse.Packing) || access.canManageWarehouseOrders,
+  },
+  {
+    // 分店打包：只有 StorePacking.Use 的店员也要能进入后台。
     defaultPath: '/packing',
     targetPrefixes: ['/packing'],
-    canAccess: (access) =>
-      access.hasPermission(P.StorePacking.Use) || access.hasPermission(P.Warehouse.Packing) || access.canManageWarehouseOrders,
+    canAccess: (access) => access.hasPermission(P.StorePacking.Use),
   },
   {
     // 放在既有入口之后，组合权限用户继续沿用原默认入口。

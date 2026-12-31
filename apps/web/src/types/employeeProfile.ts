@@ -105,7 +105,6 @@ export interface SaveEmployeeProfilePayload {
   hireDate?: string | null
   gender?: EmployeeProfileGender
   employmentType?: EmployeeEmploymentType
-  avatarUrl?: string
   identityId?: string
   identityType?: string
   identityPhotoUrl?: string

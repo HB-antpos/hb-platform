@@ -118,7 +118,11 @@ public sealed class RemoteOrderHistoryService(IOrderHistoryApiClient apiClient) 
                 ItemNumber = line.ItemNumber
             }).ToList(),
             // 中文注释：与本地 CreateReceipt 一致，纯退代金券单也是普通退款小票；补打时打印服务再另出券面。
-            payments);
+            payments,
+            // 中文注释：现金实收 / 找零由收款的那台收银机随订单上传；服务端存有才有值，
+            // 旧订单与旧服务端都是 null，小票按「不印找零」处理（打印规则见 ReceiptTextFormatter.ShouldPrintCashChange）。
+            TenderedAmount: details.CashTenderedAmount,
+            ChangeAmount: details.CashChangeAmount);
     }
 
     public Task<OrderReturnContextDto?> GetReturnContextAsync(

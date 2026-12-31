@@ -19,25 +19,47 @@ public sealed class PackingController(
     ILogger<PackingController> logger
 ) : ControllerBase
 {
-    /// <summary>当前账号能操作的地点（分店 / 总仓），界面据此显示分店切换。</summary>
+    /// <summary>
+    /// 当前账号能操作的地点（分店 / 总仓），界面据此显示分店切换。
+    /// side：store = 只要分店（「分店打包」入口）、warehouse = 只要总仓（「仓库打包」入口）；
+    /// 不传时返回全部地点（兼容还没拆入口的旧版手机）。IsManager 按返回的这些地点计算；
+    /// 能不能重新开箱 / 开托按地点给（owners[].canReopen），界面据此决定显不显示按钮。
+    /// </summary>
     [HttpGet("scope")]
-    public Task<IActionResult> GetScope() =>
-        RunAsync(nameof(GetScope), op => Task.FromResult(PackingResult<PackingScopeDto>.Ok(new PackingScopeDto
+    public Task<IActionResult> GetScope([FromQuery] string? side = null) =>
+        RunAsync(nameof(GetScope), op =>
         {
-            IsManager = op.IsManager,
-            IsAdmin = op.IsAdmin,
-            Owners = op.Owners.Select(owner => new PackingOwnerDto { Code = owner.Code, Name = owner.Name, IsWarehouse = owner.IsWarehouse }).ToList(),
-        })));
+            var owners = PackingScopeSides.Filter(op.Owners, side);
+            return Task.FromResult(PackingResult<PackingScopeDto>.Ok(new PackingScopeDto
+            {
+                IsManager = owners.Any(owner => op.IsManagerOf(owner.Code)),
+                IsAdmin = op.IsAdmin,
+                Owners = owners.Select(owner => new PackingOwnerDto
+                {
+                    Code = owner.Code,
+                    Name = owner.Name,
+                    IsWarehouse = owner.IsWarehouse,
+                    CanReopen = op.CanReopenAt(owner.Code),
+                }).ToList(),
+            }));
+        });
 
     // ---- 箱 ----
 
     /// <summary>
     /// 箱列表；filter：all / packing / stored / outgoing / blank，mine=true 只看自己建的。
     /// 未启用的空箱标只在 filter=blank 里出现（计数在 blankCount），其它筛选与装箱中计数都不含它们。
+    /// take 不传取最近更新的 200 只，最多 1000；totalCount 是符合条件的总数。
     /// </summary>
     [HttpGet("cartons")]
-    public Task<IActionResult> ListCartons([FromQuery] string? ownerCode, [FromQuery] string? filter, [FromQuery] string? keyword, [FromQuery] bool mine = false) =>
-        RunAsync(nameof(ListCartons), op => packingService.ListCartonsAsync(op, ownerCode, filter, keyword, mine));
+    public Task<IActionResult> ListCartons(
+        [FromQuery] string? ownerCode,
+        [FromQuery] string? filter,
+        [FromQuery] string? keyword,
+        [FromQuery] bool mine = false,
+        [FromQuery] int? take = null
+    ) =>
+        RunAsync(nameof(ListCartons), op => packingService.ListCartonsAsync(op, ownerCode, filter, keyword, mine, take));
 
     [HttpPost("cartons")]
     public Task<IActionResult> CreateCarton([FromBody] PackingCreateCartonRequestDto request) =>
@@ -83,6 +105,19 @@ public sealed class PackingController(
     public Task<IActionResult> ScanIntoCarton(string cartonGuid, [FromBody] PackingScanRequestDto request) =>
         RunAsync(nameof(ScanIntoCarton), op => packingService.ScanIntoCartonAsync(op, cartonGuid.Trim(), request ?? new PackingScanRequestDto()));
 
+    /// <summary>
+    /// 只查不装：认出扫到的商品，带回它在这只箱里已有多少件。一码多品同样返回 409 CODE_AMBIGUOUS 和候选商品，
+    /// 界面选定后带 productCode 重新查。
+    /// </summary>
+    [HttpGet("cartons/{cartonGuid}/lookup")]
+    public Task<IActionResult> LookupForCarton(string cartonGuid, [FromQuery] string? code, [FromQuery] string? productCode) =>
+        RunAsync(nameof(LookupForCarton), op => packingService.LookupForCartonAsync(op, cartonGuid.Trim(), code, productCode));
+
+    /// <summary>清空箱内全部商品；箱号、去向、备注保留，箱仍在装箱中。本来就是空箱时什么都不改。</summary>
+    [HttpDelete("cartons/{cartonGuid}/items")]
+    public Task<IActionResult> ClearCartonItems(string cartonGuid) =>
+        RunAsync(nameof(ClearCartonItems), op => packingService.ClearCartonItemsAsync(op, cartonGuid.Trim()));
+
     /// <summary>直接设置某商品在箱里的总数量；0 表示移除。</summary>
     [HttpPut("cartons/{cartonGuid}/items/{productCode}")]
     public Task<IActionResult> SetCartonItemQuantity(string cartonGuid, string productCode, [FromBody] PackingSetQuantityRequestDto request) =>
@@ -94,14 +129,24 @@ public sealed class PackingController(
         RunAsync(nameof(UpdateCartonHeader), op =>
             packingService.UpdateCartonHeaderAsync(op, cartonGuid.Trim(), request ?? new PackingCartonHeaderRequestDto()));
 
+    /// <summary>只改箱备注（封箱后也能改，发出后不能）；传空表示删掉备注。</summary>
+    [HttpPut("cartons/{cartonGuid}/remark")]
+    public Task<IActionResult> SetCartonRemark(string cartonGuid, [FromBody] PackingRemarkRequestDto? request) =>
+        RunAsync(nameof(SetCartonRemark), op => packingService.SetCartonRemarkAsync(op, cartonGuid.Trim(), request?.Remark));
+
     [HttpPost("cartons/{cartonGuid}/seal")]
     public Task<IActionResult> SealCarton(string cartonGuid, [FromBody] PackingSealRequestDto? request) =>
         RunAsync(nameof(SealCarton), op => packingService.SealCartonAsync(op, cartonGuid.Trim(), request ?? new PackingSealRequestDto()));
 
-    /// <summary>重新开箱：箱号不变，原标签继续有效；只有店长 / 仓库经理 / 管理员可以操作。</summary>
+    /// <summary>重新开箱：箱号不变，原标签继续有效；分店要店长或有「分店重新开箱」权限，总仓要仓库经理。</summary>
     [HttpPost("cartons/{cartonGuid}/reopen")]
     public Task<IActionResult> ReopenCarton(string cartonGuid) =>
         RunAsync(nameof(ReopenCarton), op => packingService.ReopenCartonAsync(op, cartonGuid.Trim()));
+
+    /// <summary>复制箱：照这只已封箱的箱建 1–20 只一样的新箱，直接已封箱；能打包的人都能用，重放不会重复建。</summary>
+    [HttpPost("cartons/{cartonGuid}/copy")]
+    public Task<IActionResult> CopyCarton(string cartonGuid, [FromBody] PackingCopyCartonRequestDto? request) =>
+        RunAsync(nameof(CopyCarton), op => packingService.CopyCartonAsync(op, cartonGuid.Trim(), request ?? new PackingCopyCartonRequestDto()));
 
     [HttpPost("cartons/{cartonGuid}/void")]
     public Task<IActionResult> VoidCarton(string cartonGuid) =>
@@ -156,11 +201,16 @@ public sealed class PackingController(
         RunAsync(nameof(UpdatePalletHeader), op =>
             packingService.UpdatePalletHeaderAsync(op, palletGuid.Trim(), request ?? new PackingPalletHeaderRequestDto()));
 
+    /// <summary>只改托盘备注（封托后也能改，发出后不能）；传空表示删掉备注。</summary>
+    [HttpPut("pallets/{palletGuid}/remark")]
+    public Task<IActionResult> SetPalletRemark(string palletGuid, [FromBody] PackingRemarkRequestDto? request) =>
+        RunAsync(nameof(SetPalletRemark), op => packingService.SetPalletRemarkAsync(op, palletGuid.Trim(), request?.Remark));
+
     [HttpPost("pallets/{palletGuid}/seal")]
     public Task<IActionResult> SealPallet(string palletGuid, [FromBody] PackingSealRequestDto? request) =>
         RunAsync(nameof(SealPallet), op => packingService.SealPalletAsync(op, palletGuid.Trim(), request ?? new PackingSealRequestDto()));
 
-    /// <summary>重新开托：托盘号不变；只有店长 / 仓库经理 / 管理员可以操作。</summary>
+    /// <summary>重新开托：托盘号不变；谁能开和重新开箱一样。</summary>
     [HttpPost("pallets/{palletGuid}/reopen")]
     public Task<IActionResult> ReopenPallet(string palletGuid) =>
         RunAsync(nameof(ReopenPallet), op => packingService.ReopenPalletAsync(op, palletGuid.Trim()));
@@ -226,10 +276,18 @@ public sealed class PackingController(
     public Task<IActionResult> Resolve([FromQuery] string? code) =>
         RunAsync(nameof(Resolve), op => packingService.ResolveCodeAsync(op, code));
 
-    /// <summary>商品位置查询：这个商品在哪些箱 / 托盘 / 位置，各有多少。allStores 只有店长 / 管理员可用。</summary>
+    /// <summary>
+    /// 商品位置查询：这个商品在哪些箱 / 托盘 / 位置，各有多少。allStores 只有店长 / 管理员可用。
+    /// code 可以是条码、外箱箱码、货号；对应多个商品时带回 candidates，选定后把 productCode 一起传来再查。
+    /// </summary>
     [HttpGet("locate")]
-    public Task<IActionResult> Locate([FromQuery] string? ownerCode, [FromQuery] string? code, [FromQuery] bool allStores = false) =>
-        RunAsync(nameof(Locate), op => packingService.LocateProductAsync(op, ownerCode, code, allStores));
+    public Task<IActionResult> Locate(
+        [FromQuery] string? ownerCode,
+        [FromQuery] string? code,
+        [FromQuery] bool allStores = false,
+        [FromQuery] string? productCode = null
+    ) =>
+        RunAsync(nameof(Locate), op => packingService.LocateProductAsync(op, ownerCode, code, allStores, productCode));
 
     [HttpGet("carriers")]
     public Task<IActionResult> ListCarriers([FromQuery] bool includeInactive = false) =>

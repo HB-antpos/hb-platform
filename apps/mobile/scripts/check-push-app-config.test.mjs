@@ -30,7 +30,10 @@ function resolveExpoConfig(env) {
   assert.match(plugin[1].color, /^#[0-9A-Fa-f]{6}$/);
   assert.equal("icon" in plugin[1], false, "不配自定义小图标，使用默认");
   assert.ok(appJson.android.permissions.includes("android.permission.POST_NOTIFICATIONS"), "Android 13+ 通知需要运行时授权，须声明 POST_NOTIFICATIONS");
-  assert.equal(appJson.android.permissions.includes("android.permission.RECORD_AUDIO"), false);
+  assert.equal(appJson.android.permissions.includes("android.permission.RECORD_AUDIO"), true, "群聊语音消息要录音");
+  for (const permission of ["FOREGROUND_SERVICE", "FOREGROUND_SERVICE_MEDIA_PLAYBACK", "FOREGROUND_SERVICE_MICROPHONE"]) {
+    assert.equal(appJson.android.permissions.includes(`android.permission.${permission}`), true, `门店对讲要 ${permission}`);
+  }
   assert.equal("googleServicesFile" in appJson.android, false, "凭据路径只来自环境变量，不写进 app.json");
   assert.equal(JSON.stringify(appJson).includes("google-services.json"), false, "app.json 里不出现凭据文件名");
 }
@@ -64,7 +67,10 @@ function resolveExpoConfig(env) {
 {
   const manifest = read("android/app/src/main/AndroidManifest.xml");
   assert.match(manifest, /<uses-permission android:name="android\.permission\.POST_NOTIFICATIONS"\s*\/>/);
-  assert.match(manifest, /<uses-permission android:name="android\.permission\.RECORD_AUDIO" tools:node="remove"\s*\/>/, "既有的录音权限移除不能被动到");
+  assert.match(manifest, /<uses-permission android:name="android\.permission\.RECORD_AUDIO"\s*\/>/, "群聊语音消息要录音");
+  for (const permission of ["FOREGROUND_SERVICE", "FOREGROUND_SERVICE_MEDIA_PLAYBACK", "FOREGROUND_SERVICE_MICROPHONE"]) {
+    assert.ok(manifest.includes(`<uses-permission android:name="android.permission.${permission}"/>`), `门店对讲要 ${permission}`);
+  }
   const colors = read("android/app/src/main/res/values/colors.xml");
   const color = /<color name="notification_icon_color">(#[0-9A-Fa-f]{6})<\/color>/.exec(colors)?.[1];
   assert.ok(color, "缺少 notification_icon_color");
@@ -89,7 +95,7 @@ function resolveExpoConfig(env) {
 {
   const pkg = JSON.parse(read("package.json"));
   assert.equal(pkg.scripts["eas-build-post-install"], "node scripts/prepare-android-google-services.mjs");
-  assert.equal(pkg.scripts["eas-build-pre-install"], "node scripts/check-ios-review-build-config.mjs", "既有的 iOS 审核构建前置校验保持不变");
+  assert.equal(pkg.scripts["eas-build-pre-install"], "node scripts/check-ios-review-build-config.mjs && node scripts/check-play-store-build.mjs", "既有的 iOS 审核构建前置校验保持不变");
   assert.match(read(".gitignore"), /^google-services\.json$/m, "凭据文件必须被忽略");
   const tracked = execFileSync("git", ["ls-files", "--", "."], { cwd: projectRoot, encoding: "utf8" }).split("\n");
   const leaked = tracked.filter((file) => /google-services\.json$|GoogleService-Info\.plist$/.test(file));

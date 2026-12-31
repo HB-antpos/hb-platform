@@ -440,6 +440,27 @@ namespace BlazorApp.Shared.DTOs
         public bool? GenerateTasks { get; set; }
 
         /// <summary>
+        /// 发起来源代码，写进商品修改记录和分店价格任务的「来源」。不传 = 仓库商品页（<see cref="DefaultSource"/>）；
+        /// 商品陈列图设计器里就地改价传 <see cref="PlanogramSource"/>。只认 <see cref="ResolveSource"/> 名单里的值。
+        /// </summary>
+        public string? Source { get; set; }
+
+        /// <summary>不带来源时的默认来源：仓库商品页的行内改价。</summary>
+        public const string DefaultSource = "WarehouseProducts";
+
+        /// <summary>商品陈列图设计器里就地改价。</summary>
+        public const string PlanogramSource = "Planogram";
+
+        /// <summary>
+        /// 把请求带来的来源代码收敛到已知名单：来源会进审计记录、也会展示给分店，不能让客户端随手写一个字符串进去。
+        /// 认不出的（包括旧客户端不传）一律按默认来源记，不因此拒绝改价。
+        /// </summary>
+        public static string ResolveSource(string? source) =>
+            string.Equals(source?.Trim(), PlanogramSource, StringComparison.OrdinalIgnoreCase)
+                ? PlanogramSource
+                : DefaultSource;
+
+        /// <summary>
         /// 校验 PATCH 请求：无字段、多字段或负值返回错误消息，合法返回 null。
         /// </summary>
         public static string? Validate(WarehouseProductPatchDto dto)

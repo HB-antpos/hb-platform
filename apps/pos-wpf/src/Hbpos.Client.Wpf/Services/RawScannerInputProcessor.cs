@@ -6,11 +6,14 @@ public enum RawScannerCompletionKind
     Timeout
 }
 
+/// <param name="CompletedAt">收尾按键的事件时间。</param>
+/// <param name="HandledAt">程序处理到收尾按键的时刻；未提供时与 <paramref name="CompletedAt"/> 相同。</param>
 public sealed record RawScannerInputResult(
     string Barcode,
     string DevicePath,
     RawScannerCompletionKind CompletionKind,
-    DateTimeOffset CompletedAt = default);
+    DateTimeOffset CompletedAt = default,
+    DateTimeOffset HandledAt = default);
 
 public sealed class RawScannerInputProcessor
 {

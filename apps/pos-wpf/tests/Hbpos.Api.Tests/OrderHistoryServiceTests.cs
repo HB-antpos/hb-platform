@@ -103,6 +103,100 @@ public sealed class OrderHistoryServiceTests
     }
 
     [Fact]
+    public async Task GetDetailsAsync_returns_cash_tendered_and_change_for_cash_order()
+    {
+        // 现金单：收银机上传时存下的实收 / 找零随详情返回，异地重打小票才印得出找零。
+        using var database = await OrderHistorySqliteFixture.CreateAsync(orderCount: 1);
+        var orderGuid = OrderHistorySqliteFixture.TargetOrderGuid;
+        await InsertPaymentAsync(database, orderGuid, PaymentMethodKind.Cash, 20m);
+        var store = new StubCashSettlementStore(new OrderCashSettlement(50m, 30m));
+
+        var details = await new SqlSugarOrderHistoryRepository(database.DbContext, new StubStoreTimeZoneResolver(), store)
+            .GetDetailsAsync(orderGuid, CancellationToken.None);
+
+        Assert.Equal(50m, details!.CashTenderedAmount);
+        Assert.Equal(30m, details.CashChangeAmount);
+        Assert.Equal(new[] { orderGuid }, store.Lookups);
+    }
+
+    [Fact]
+    public async Task GetDetailsAsync_leaves_cash_settlement_empty_when_not_stored_or_store_fails()
+    {
+        using var database = await OrderHistorySqliteFixture.CreateAsync(orderCount: 1);
+        var orderGuid = OrderHistorySqliteFixture.TargetOrderGuid;
+        await InsertPaymentAsync(database, orderGuid, PaymentMethodKind.Cash, 20m);
+
+        // 没存过（旧订单）：两个字段都是 null。
+        var missing = await new SqlSugarOrderHistoryRepository(
+                database.DbContext, new StubStoreTimeZoneResolver(), new StubCashSettlementStore(null))
+            .GetDetailsAsync(orderGuid, CancellationToken.None);
+        // 读找零出错：订单详情照常返回，只是不带找零。
+        var failed = await new SqlSugarOrderHistoryRepository(
+                database.DbContext,
+                new StubStoreTimeZoneResolver(),
+                new StubCashSettlementStore(null, new InvalidOperationException("db down")))
+            .GetDetailsAsync(orderGuid, CancellationToken.None);
+
+        Assert.Null(missing!.CashTenderedAmount);
+        Assert.Null(missing.CashChangeAmount);
+        Assert.Single(failed!.Payments);
+        Assert.Null(failed.CashChangeAmount);
+    }
+
+    [Fact]
+    public async Task GetDetailsAsync_does_not_read_cash_settlement_for_card_only_order()
+    {
+        using var database = await OrderHistorySqliteFixture.CreateAsync(orderCount: 1);
+        var orderGuid = OrderHistorySqliteFixture.TargetOrderGuid;
+        await InsertPaymentAsync(database, orderGuid, PaymentMethodKind.Card, 20m);
+        var store = new StubCashSettlementStore(new OrderCashSettlement(50m, 30m));
+
+        var details = await new SqlSugarOrderHistoryRepository(database.DbContext, new StubStoreTimeZoneResolver(), store)
+            .GetDetailsAsync(orderGuid, CancellationToken.None);
+
+        // 纯刷卡单不存在找零：不查表，也不返回。
+        Assert.Empty(store.Lookups);
+        Assert.Null(details!.CashChangeAmount);
+    }
+
+    private static async Task InsertPaymentAsync(
+        OrderHistorySqliteFixture database,
+        Guid orderGuid,
+        PaymentMethodKind method,
+        decimal amount)
+    {
+        // 夹具默认不建银行交易表，读详情时会查它：这里幂等补建。
+        database.DbContext.PosmDb.CodeFirst.InitTables<BankTransaction>();
+        await database.DbContext.PosmDb.Insertable(new PaymentDetail
+        {
+            PaymentGuid = Guid.NewGuid().ToString("D"),
+            OrderGuid = orderGuid.ToString("D"),
+            PaymentMethod = (int)method,
+            Amount = amount
+        }).ExecuteCommandAsync();
+    }
+
+    private sealed class StubCashSettlementStore(
+        OrderCashSettlement? settlement,
+        Exception? failure = null) : IOrderCashSettlementStore
+    {
+        public List<Guid> Lookups { get; } = [];
+
+        public Task<bool> InsertIfAbsentAsync(
+            Guid orderGuid,
+            string storeCode,
+            string deviceCode,
+            OrderCashSettlement settlement,
+            CancellationToken cancellationToken) => Task.FromResult(false);
+
+        public Task<OrderCashSettlement?> FindAsync(Guid orderGuid, CancellationToken cancellationToken)
+        {
+            Lookups.Add(orderGuid);
+            return failure is not null ? throw failure : Task.FromResult(settlement);
+        }
+    }
+
+    [Fact]
     [Trait("Category", "Performance")]
     public async Task QueryAsync_matches_item_number_and_barcode_within_two_seconds_without_global_detail_materialization()
     {

@@ -15,6 +15,7 @@ import {
   canDispatchCarton,
   assignIncomingOrderEntries,
   canDispatchPallet,
+  canReopenAt,
   cartonStateKind,
   checkScannedCarton,
   classifyOrderReceiveFailure,
@@ -34,6 +35,7 @@ import {
   isSameDestination,
   isShippableDestination,
   looksLikePackNo,
+  newUnitDestination,
   normalizeLocationName,
   palletStateKind,
   parsePackUtc,
@@ -80,6 +82,12 @@ assertEqual(resolveInitialOwnerCode(owners, ' warehouse '), 'WAREHOUSE', '忽略
 assertEqual(resolveInitialOwnerCode(owners, '9999'), '1008', '记住的地点已不可操作时取第一个')
 assertEqual(resolveInitialOwnerCode(owners, null), '1008', '没记住过取第一个')
 assertEqual(resolveInitialOwnerCode([], '1008'), null, '没有可操作地点')
+
+// ---- 重新开箱权限：以服务端按地点给的 canReopen 为准 ----
+assertEqual(canReopenAt({ ...owners[0], canReopen: true }, false), true, '单独授了权限的店员能开')
+assertEqual(canReopenAt({ ...owners[0], canReopen: false }, true), false, '服务端说不能开就不显示')
+assertEqual(canReopenAt(owners[0], true), true, '旧后端没有该字段：店长照旧能开')
+assertEqual(canReopenAt(owners[0], false), false, '旧后端没有该字段：店员照旧不能开')
 
 // ---- 去向 ----
 assertDeepEqual(
@@ -129,6 +137,12 @@ assertDeepEqual(
   '没有运输公司即自己送',
 )
 assertDeepEqual(destinationToValue(null), UNASSIGNED_DESTINATION, '没有去向即未指定')
+assertDeepEqual(
+  destinationToRequest(newUnitDestination(false)),
+  { destinationType: 1, destinationCode: null, carrierGuid: null },
+  '分店新建箱 / 托盘默认本店存放',
+)
+assertDeepEqual(newUnitDestination(true), UNASSIGNED_DESTINATION, '总仓新建仍从未指定开始')
 assertEqual(
   isSameDestination(
     { destinationType: 1, destinationCode: 'x', carrierGuid: 'y' },

@@ -32,9 +32,9 @@ const performSubmitSource = preorderDetail.slice(
   preorderDetail.indexOf("const confirmSubmit")
 );
 
-assertIncludes(shellLayout, 'initialRouteName: "workbench"', "Shell stack anchors preorder navigation at workbench");
+assertIncludes(shellLayout, 'anchor: "workbench"', "Shell stack anchors preorder navigation at workbench");
 assertIncludes(preorderLayout, "headerShown: false", "preorder is a standalone full-screen stack");
-assertIncludes(preorderLayout, 'initialRouteName: "index"', "preorder detail deep links retain the list parent");
+assertIncludes(preorderLayout, 'anchor: "index"', "preorder detail deep links retain the list parent");
 assertIncludes(home, "PreorderGateBanner", "home exposes the preorder gate");
 assertIncludes(home, "canBypassPreorderGate(access)", "warehouse users bypass the home preorder prompt");
 assertIncludes(cart, "PreorderGateBanner", "cart exposes the preorder gate");

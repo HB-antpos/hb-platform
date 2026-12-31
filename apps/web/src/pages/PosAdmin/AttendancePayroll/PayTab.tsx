@@ -1,5 +1,5 @@
 import { UndoOutlined } from '@ant-design/icons'
-import { Avatar, Button, Empty, Input, InputNumber, Spin, Tag, Tooltip, message } from 'antd'
+import { Avatar, Button, Empty, Input, InputNumber, Popover, Spin, Tag, Tooltip, message } from 'antd'
 import { useEffect, useMemo, useRef, useState, type ReactElement } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -10,19 +10,23 @@ import type {
   AttendancePayBuckets,
   AttendancePayCashBucketDto,
   AttendancePayResultDto,
+  AttendanceHoursResultDto,
   AttendancePayRowDto,
 } from '../../../types/attendancePayroll'
 import { avatarColorOf, initialsOf } from '../AttendanceReview/reviewLogic'
 import { formatMyobTime } from '../Myob/myobLogic'
 
 import BirthdayRateReviewBanner from './BirthdayRateReviewBanner'
+import { BreakdownContent } from './HoursCellPopover'
+import { breakdownMismatch, buildBreakdown, type BreakdownKey } from './hoursCellDetailLogic'
 import {
-  CASH_OVERRIDE_BUCKETS,
   TRANSFER_FILL_ORDER,
+  employeeDisplayName,
   formatHours,
   formatMoney,
   formatSignedMoney,
   resolveCashOverrideCommit,
+  visibleCashOverrideBuckets,
   round2,
   showsAgeBadge,
   summarizeCashOverrides,
@@ -42,8 +46,19 @@ interface PayTabProps {
   onOpenRates?: () => void
   /** 每人的 MYOB 推送状态；有值才显示「MYOB 推送」这一列（没权限 / 服务器没开放 / 本期未锁定时为空）。 */
   myobPush?: Readonly<Record<string, PayrollPushCell>> | null
-  /** 手动补录工时入口：没权限 / 本期已锁定时不传（行上就没有「补录」按钮）。 */
-  onManualEntry?: (userGuid: string) => void
+  /**
+   * 手动补录工时入口：没权限 / 本期已锁定时不传（行上就没有「补录」按钮）。
+   * 带 userGuid = 从某一行进来（预选该员工）；不带 = 从表格下方「添加员工补录」进来，在抽屉里选人
+   * （本期一个工时都没有的人不在工资表里，只能走这个入口）。
+   */
+  onManualEntry?: (userGuid?: string) => void
+  /**
+   * 同一周期的工时统计数据：应付工时各数字悬停时弹出「这个数字是哪几天、各多少小时」。
+   * 没有（没权限 / 还没加载 / 周期对不上）就不弹气泡，表格照常。
+   */
+  dayDetail?: AttendanceHoursResultDto | null
+  /** 点气泡里的某一天：跳到工时统计并定位到那一格。 */
+  onShowDay?: (userGuid: string, date: string) => void
 }
 
 const HOUR_KEYS = ['weekday', 'saturday', 'sunday', 'publicHoliday'] as const
@@ -229,9 +244,39 @@ function CashBucketInput(props: {
   )
 }
 
-export default function PayTab({ data, loading, weeks, canEdit, onReload, rateReviews, onOpenRates, myobPush, onManualEntry }: PayTabProps) {
+export default function PayTab({ data, loading, weeks, canEdit, onReload, rateReviews, onOpenRates, myobPush, onManualEntry, dayDetail, onShowDay }: PayTabProps) {
   const { t } = useTranslation()
   const rows = data?.rows ?? []
+  const detailByUser = useMemo(() => new Map((dayDetail?.employees ?? []).map((employee) => [employee.userGuid, employee])), [dayDetail])
+
+  /** 数字悬停气泡：逐日明细；拿不到工时统计数据或这个数字没有对应的天就原样返回。 */
+  const withBreakdown = (row: AttendancePayRowDto, key: BreakdownKey, node: ReactElement) => {
+    const employee = detailByUser.get(row.userGuid)
+    if (!employee) return node
+    const breakdown = buildBreakdown(employee, key)
+    if (breakdown.items.length === 0) return node
+    const tableValue = key === 'leave' ? row.hours.leave : key === 'total' ? row.hours.total : row.hours[key]
+    return (
+      <Popover
+        trigger="hover"
+        placement="bottom"
+        mouseEnterDelay={0.35}
+        destroyOnHidden
+        classNames={{ root: 'atp-cell-pop' }}
+        content={(
+          <BreakdownContent
+            employeeName={employeeDisplayName(row.userName, row.nickname)}
+            breakdownKey={key}
+            breakdown={breakdown}
+            mismatch={breakdownMismatch(breakdown, tableValue)}
+            onShowDay={onShowDay ? (date) => onShowDay(row.userGuid, date) : undefined}
+          />
+        )}
+      >
+        {node}
+      </Popover>
+    )
+  }
 
   const totals = useMemo(() => {
     const sum = (pick: (row: AttendancePayRowDto) => number) => round2(rows.reduce((acc, row) => acc + pick(row), 0))
@@ -255,6 +300,8 @@ export default function PayTab({ data, loading, weeks, canEdit, onReload, rateRe
   }, [rows])
   // 本页手填了几项、比系统值多（少）多少：显示在「现金合计」卡上，方便财务核对差额。
   const overrides = useMemo(() => summarizeCashOverrides(rows), [rows])
+  // 「公假 $ / 假 $」列：本期没人能手填（全在转账里）时隐藏，减少一屏的空列
+  const cashOverrideColumns = useMemo(() => visibleCashOverrideBuckets(rows), [rows])
 
   const periodKey = data ? { storeCode: data.storeCode, periodStart: data.periodStart, weeks: data.weeks } : null
 
@@ -320,7 +367,7 @@ export default function PayTab({ data, loading, weeks, canEdit, onReload, rateRe
     if (cashOut) parts.push(approvalPart(cashOut, 'attendancePayroll.pay.leaveCashOut'))
     return (
       <div className="atp-pay-cell">
-        <span>{formatHours(row.hours.leave)}</span>
+        {withBreakdown(row, 'leave', <span className="atp-bd-trigger">{formatHours(row.hours.leave)}</span>)}
         {parts.length ? <span className="atp-pay-sub">{parts.reduce<(ReactElement | string)[]>((acc, part, index) => (index ? [...acc, ' · ', part] : [part]), [])}</span> : null}
       </div>
     )
@@ -328,6 +375,15 @@ export default function PayTab({ data, loading, weeks, canEdit, onReload, rateRe
 
   if (!data && loading) return <div className="atp-loading"><Spin /></div>
   if (!data) return <Empty description={t('attendancePayroll.empty')} />
+
+  // 工资表只列本期有工时的人：一个工时都没有（没排班也没打卡）的人不在表里，要从这里选人补录
+  const addEmployeeButton = onManualEntry ? (
+    <div className="atp-me-add-row">
+      <Button type="dashed" onClick={() => onManualEntry()}>
+        {t('attendancePayroll.manualEntry.addEmployee')}
+      </Button>
+    </div>
+  ) : null
 
   return (
     <Spin spinning={loading}>
@@ -391,20 +447,23 @@ export default function PayTab({ data, loading, weeks, canEdit, onReload, rateRe
                   <th rowSpan={2} className="atp-sticky atp-employee-col">{t('attendancePayroll.pay.employeeMode')}</th>
                   <th colSpan={6}>{t('attendancePayroll.pay.payableHours')}</th>
                   <th colSpan={2} className="atp-week-divider atp-head-transfer">{t('attendancePayroll.pay.transfer')}</th>
-                  <th colSpan={5} className="atp-week-divider atp-head-cash">{t('attendancePayroll.pay.cash')}</th>
+                  <th colSpan={3 + cashOverrideColumns.length} className="atp-week-divider atp-head-cash">{t('attendancePayroll.pay.cash')}</th>
                   <th rowSpan={2} className="atp-week-divider">{t('attendancePayroll.pay.gross')}</th>
                   {myobPush ? <th rowSpan={2}>{t('attendancePayroll.pay.myobPush')}</th> : null}
                   <th rowSpan={2}>{t('attendancePayroll.pay.note')}</th>
                 </tr>
                 <tr>
                   {HOUR_KEYS.map((key) => <th key={key}>{t(`attendancePayroll.tierLong.${key}`)}</th>)}
-                  <th>{t('attendancePayroll.tierLong.leave')}</th>
+                  <th className="atp-leave-col">{t('attendancePayroll.tierLong.leave')}</th>
                   <th>{t('attendancePayroll.tierLong.total')}</th>
                   <th className="atp-week-divider atp-head-transfer">{t('attendancePayroll.pay.hoursByTier')}</th>
                   <th className="atp-head-transfer">{t('attendancePayroll.pay.amount')}</th>
                   <th className="atp-week-divider atp-head-cash">{t('attendancePayroll.pay.hoursByTier')}</th>
-                  <th className="atp-head-cash">{t('attendancePayroll.pay.cashPublicHoliday')}</th>
-                  <th className="atp-head-cash">{t('attendancePayroll.pay.cashLeave')}</th>
+                  {cashOverrideColumns.map(({ key }) => (
+                    <th key={key} className="atp-head-cash">
+                      {t(key === 'publicHoliday' ? 'attendancePayroll.pay.cashPublicHoliday' : 'attendancePayroll.pay.cashLeave')}
+                    </th>
+                  ))}
                   <th className="atp-head-cash">{t('attendancePayroll.pay.allowance')}</th>
                   <th className="atp-head-cash">{t('attendancePayroll.pay.amount')}</th>
                 </tr>
@@ -417,7 +476,7 @@ export default function PayTab({ data, loading, weeks, canEdit, onReload, rateRe
                         <Avatar size={30} style={{ background: avatarColorOf(row.userName), fontSize: 12 }}>{initialsOf(row.userName)}</Avatar>
                         <div>
                           <div className="atp-person-name">
-                            {row.userName}{' '}
+                            {employeeDisplayName(row.userName, row.nickname)}{' '}
                             <span className="atp-muted atp-small">
                               {row.employmentType ? t(`attendancePayroll.employmentType.${row.employmentType}`) : ''}
                               {showsAgeBadge(row.ageYears) ? ` · ${t('attendancePayroll.ageYears', { age: row.ageYears })}` : ''}
@@ -448,9 +507,9 @@ export default function PayTab({ data, loading, weeks, canEdit, onReload, rateRe
                         </div>
                       </div>
                     </td>
-                    {HOUR_KEYS.map((key) => <td key={key} className="atp-num">{formatHours(row.hours[key])}</td>)}
-                    <td className="atp-num">{renderLeave(row)}</td>
-                    <td className="atp-num atp-num-strong">{formatHours(row.hours.total)}</td>
+                    {HOUR_KEYS.map((key) => <td key={key} className="atp-num">{withBreakdown(row, key, <span className="atp-bd-trigger">{formatHours(row.hours[key])}</span>)}</td>)}
+                    <td className="atp-num atp-leave-col">{renderLeave(row)}</td>
+                    <td className="atp-num atp-num-strong">{withBreakdown(row, 'total', <span className="atp-bd-trigger">{formatHours(row.hours.total)}</span>)}</td>
                     <td className="atp-num atp-week-divider atp-col-transfer">
                       <div className="atp-pay-cell">
                         <span>{formatHours(row.transfer.hours)}</span>
@@ -464,7 +523,7 @@ export default function PayTab({ data, loading, weeks, canEdit, onReload, rateRe
                         {row.cash.hours > 0 ? <span className="atp-pay-sub">{bucketText(row.cash.buckets)}</span> : null}
                       </div>
                     </td>
-                    {CASH_OVERRIDE_BUCKETS.map(({ key, apiBucket }) => (
+                    {cashOverrideColumns.map(({ key, apiBucket }) => (
                       <td key={key} className="atp-num atp-col-cash atp-cash-bucket-col">
                         <CashBucketInput
                           bucket={row.cash[key]}
@@ -513,8 +572,9 @@ export default function PayTab({ data, loading, weeks, canEdit, onReload, rateRe
                   <td className="atp-num atp-week-divider">{formatHours(totals.transferHours)}</td>
                   <td className="atp-num">{formatMoney(totals.transferAmount)}</td>
                   <td className="atp-num atp-week-divider">{formatHours(totals.cashHours)}</td>
-                  <td className="atp-num">{formatMoney(totals.publicHolidayCash)}</td>
-                  <td className="atp-num">{formatMoney(totals.leaveCash)}</td>
+                  {cashOverrideColumns.map(({ key }) => (
+                    <td key={key} className="atp-num">{formatMoney(key === 'publicHoliday' ? totals.publicHolidayCash : totals.leaveCash)}</td>
+                  ))}
                   <td className="atp-num">{formatMoney(totals.allowance)}</td>
                   <td className="atp-num">{formatMoney(totals.cashAmount)}</td>
                   <td className="atp-num atp-num-strong atp-week-divider">{formatMoney(totals.gross)}</td>
@@ -524,9 +584,13 @@ export default function PayTab({ data, loading, weeks, canEdit, onReload, rateRe
               </tfoot>
             </table>
             <div className="atp-legend-note">{t('attendancePayroll.pay.footnote', { weeks })}</div>
+            {addEmployeeButton}
           </div>
         ) : (
-          <Empty description={t('attendancePayroll.empty')} />
+          <>
+            <Empty description={t('attendancePayroll.empty')} />
+            {addEmployeeButton}
+          </>
         )}
       </div>
     </Spin>

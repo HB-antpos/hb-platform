@@ -4,6 +4,7 @@ import { StyleSheet, Text } from "react-native";
 import { SafeAreaInsetsContext } from "react-native-safe-area-context";
 
 import { PosPageHeader, PosScreenFrame } from "./pos-screen-frame";
+import { SystemTaskbarProvider } from "./system-taskbar";
 
 import { applyPosTheme, POS_THEMES } from "@/ui/theme";
 
@@ -61,6 +62,39 @@ test("顶部安全区铺成顶栏颜色，随主题变化；没有安全区或�
     </SafeAreaInsetsContext.Provider>,
   );
   expect(hiddenTopBar.queryByTestId("pos-top-inset-fill")).toBeNull();
+});
+
+test("系统任务栏：受管平板藏栏后照样留出下边距；不受管时安全区和以前一样", async () => {
+  const frame = (managed: boolean) => (
+    <SafeAreaInsetsContext.Provider value={INSETS}>
+      <SystemTaskbarProvider readManaged={() => Promise.resolve(managed)}>
+        <PosScreenFrame rail="none" testID="frame">
+          <Text>content</Text>
+        </PosScreenFrame>
+      </SystemTaskbarProvider>
+    </SafeAreaInsetsContext.Provider>
+  );
+
+  const unmanaged = await render(frame(false));
+  const plain = unmanaged.getByTestId("frame").props;
+  expect(plain.edges).toEqual({
+    bottom: "additive",
+    left: "additive",
+    right: "additive",
+    top: "off",
+  });
+  expect(StyleSheet.flatten(plain.style).paddingBottom).toBeUndefined();
+  await unmanaged.unmount();
+
+  const managed = await render(frame(true));
+  const reserved = managed.getByTestId("frame").props;
+  expect(reserved.edges).toEqual({
+    bottom: "maximum",
+    left: "additive",
+    right: "additive",
+    top: "off",
+  });
+  expect(StyleSheet.flatten(reserved.style).paddingBottom).toBe(INSETS.bottom);
 });
 
 test("页头：有返回回调与文案才显示返回键，标题、副标题与右侧操作都在", async () => {

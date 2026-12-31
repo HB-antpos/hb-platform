@@ -54,7 +54,11 @@ export type PaymentRecoveryCenterRecord = Readonly<{
   terminalName: string | null;
   occurredAtIso: string;
   amountCents: number;
-  provider: "square" | "linkly-cloud" | "zeller";
+  /**
+   * "manual-card" 仅在恢复中心 store 打开 allowManualCardParking 开关（大屏收银）时才会出现；
+   * 手持端不开该开关，永远读不到这个取值。
+   */
+  provider: "square" | "linkly-cloud" | "zeller" | "manual-card";
   attemptState: PaymentAttempt["state"];
   orderState: string;
   isParked: boolean;

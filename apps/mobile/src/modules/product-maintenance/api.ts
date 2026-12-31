@@ -2,6 +2,7 @@ import type { AxiosRequestConfig } from "axios";
 import { apiClient } from "@/shared/api/client";
 import { useDeviceStore } from "@/store/device-store";
 import type {
+  ApplyAutoPriceRequest,
   CreateProductWithPricesRequest,
   CreateProductWithPricesResult,
   CreateSetCodeRequest,
@@ -541,6 +542,16 @@ export async function evaluateAutoPricing(
     buildRequestConfig()
   );
   return normalizeAutoPricingEvaluation(response.data);
+}
+
+/** 把开着自动定价的商品更新成系统算出的价；需要「价格更新」权限，店长临时授权也算。 */
+export async function applyAutoPrice(payload: ApplyAutoPriceRequest): Promise<StorePriceEditable> {
+  const response = await apiClient.post(
+    `${BASE_PATH}/price-update-tasks/apply-auto-price`,
+    payload,
+    buildRequestConfig()
+  );
+  return normalizeStorePrice(response.data)!;
 }
 
 export async function updateProductType(

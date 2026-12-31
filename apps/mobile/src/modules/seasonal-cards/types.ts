@@ -132,6 +132,40 @@ export interface SeasonalCardSupplierOption {
   supplierName: string;
 }
 
+/** 任务里一家供应商的填报情况；没填时合计为 null，填了 0 张是 0。 */
+export interface SeasonalCardTaskSupplier {
+  localSupplierCode: string;
+  supplierName: string;
+  isDone: boolean;
+  totalQuantity: number | null;
+  /** UTC ISO 字符串；没填为空字符串。 */
+  submittedAt: string;
+}
+
+export interface SeasonalCardTaskStore {
+  storeCode: string;
+  storeName: string;
+  isCompleted: boolean;
+  /** 距截止日还有几天（门店本地日期）；0 = 今天截止，负数 = 已超期。 */
+  daysLeft: number;
+  /** 最近一次发送或催办的时间，只用来比较「变没变」，不和手机时钟比。 */
+  alertedAt: string;
+  suppliers: SeasonalCardTaskSupplier[];
+}
+
+/** 后台发来的填报任务，只含当前店长可管理的分店；填完的分店也在内。 */
+export interface SeasonalCardTask {
+  taskGuid: string;
+  seasonYear: number;
+  cardType: SeasonalCardType;
+  /** yyyy-MM-dd */
+  dueDate: string;
+  /** 填报窗口最后一天（含当天），yyyy-MM-dd。 */
+  closesOn: string;
+  message: string;
+  stores: SeasonalCardTaskStore[];
+}
+
 export interface SeasonalCardSubmissionPayload {
   storeCode: string;
   catalogGuid: string;

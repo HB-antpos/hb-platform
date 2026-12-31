@@ -123,7 +123,9 @@ const distribution = normalizeAppVersionDistribution({
   },
 });
 assertEqual(distribution.total, 3, "distribution total");
-assertEqual(distribution.items[0], { deviceSystem: "Android", appVersion: "1.0.12", appBuildVersion: "76", total: 2, online: 1 }, "distribution row");
+assertEqual(distribution.items[0], { deviceSystem: "Android", appVersion: "1.0.12", appBuildVersion: "76", total: 2, online: 1, ota: 1, embedded: 1 }, "distribution row");
+// 旧版后端没有 ota / embedded 两个字段时按 0 处理，不能出现 undefined 或 NaN。
+assertEqual([distribution.items[1].ota, distribution.items[1].embedded], [0, 0], "missing ota / embedded default to 0");
 assertEqual(distribution.items[1].appVersion, undefined, "device without version");
 
 console.log("version-api ok");

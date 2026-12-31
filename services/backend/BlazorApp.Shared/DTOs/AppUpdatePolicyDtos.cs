@@ -8,6 +8,12 @@ public static class AppUpdateApps
     public const string MobileAndroid = "mobile-android";
     public const string PosIpad = "pos-ipad";
     public const string PosHandheld = "pos-handheld";
+
+    /// <summary>
+    /// 安卓 Pad POS（EAS 项目 hb-pos-ipad 的安卓 APK）原生最低构建号策略的 PolicyKey，
+    /// 与 Mobile 安卓共用 MobileAndroidNativeUpdatePolicy 表、按 PolicyKey 隔离。
+    /// </summary>
+    public const string PosIpadAndroid = "pos-ipad-android";
 }
 
 public static class AppUpdateStates
@@ -52,6 +58,9 @@ public static class AppUpdateTargetScopes
 {
     public const string All = "all";
     public const string Stores = "stores";
+
+    /// <summary>按设备投放；目前只有安卓原生强制策略支持。</summary>
+    public const string Devices = "devices";
 }
 
 public sealed class IosAppStoreReleaseCreateRequest
@@ -122,7 +131,7 @@ public sealed class NativeUpdatePolicyDto
 }
 
 /// <summary>
-/// Mobile 安卓原生最低构建号策略保存错误码（版本冲突沿用 <see cref="AppUpdatePolicyErrorCodes"/>）。
+/// 安卓原生最低构建号策略保存错误码（Mobile 安卓与安卓 Pad POS 共用；版本冲突沿用 <see cref="AppUpdatePolicyErrorCodes"/>）。
 /// </summary>
 public static class MobileAndroidNativeUpdatePolicyErrorCodes
 {
@@ -130,7 +139,18 @@ public static class MobileAndroidNativeUpdatePolicyErrorCodes
     public const string MinimumBuildRequired = "MINIMUM_BUILD_REQUIRED";
     public const string MinimumBuildInvalid = "MINIMUM_BUILD_INVALID";
     public const string MinimumBuildAboveLatest = "MINIMUM_BUILD_ABOVE_LATEST";
+
+    // 投放作用域（仅安卓 Pad POS 支持非 all）。
+    public const string TargetScopeInvalid = "TARGET_SCOPE_INVALID";
+    public const string TargetScopeNotSupported = "TARGET_SCOPE_NOT_SUPPORTED";
+    public const string TargetStoresRequired = "TARGET_STORES_REQUIRED";
+    public const string TargetStoresInvalid = "TARGET_STORES_INVALID";
+    public const string TargetDevicesRequired = "TARGET_DEVICES_REQUIRED";
+    public const string TargetDevicesInvalid = "TARGET_DEVICES_INVALID";
+    public const string DeviceDbUnavailable = "TARGET_DEVICE_DB_UNAVAILABLE";
+
     public const string SaveFailed = "MOBILE_ANDROID_NATIVE_POLICY_SAVE_FAILED";
+    public const string PosIpadAndroidSaveFailed = "POS_IPAD_ANDROID_NATIVE_POLICY_SAVE_FAILED";
 }
 
 public sealed class MobileAndroidNativeUpdatePolicyRequest
@@ -139,6 +159,19 @@ public sealed class MobileAndroidNativeUpdatePolicyRequest
     public bool Enabled { get; set; }
     public int? MinimumSupportedBuildNumber { get; set; }
     public string? ReleaseMessage { get; set; }
+
+    /// <summary>
+    /// 投放作用域 all / stores / devices。缺省（不传）= 保持策略当前的灰度范围，
+    /// 这样还不认识作用域的旧管理页只改更新说明再保存时，不会把灰度中的强制安装悄悄放大到全量；
+    /// 要改成全量必须显式传 all。没有现有策略时缺省等同 all。Mobile 安卓只接受 all。
+    /// </summary>
+    public string? TargetScope { get; set; }
+
+    /// <summary>stores 作用域的目标门店 GUID。</summary>
+    public List<string> TargetStoreGuids { get; set; } = new();
+
+    /// <summary>devices 作用域的目标设备（POSM 设备注册 ID）。</summary>
+    public List<int> TargetDeviceRegistrationIds { get; set; } = new();
 }
 
 /// <summary>
@@ -154,6 +187,16 @@ public sealed class MobileAndroidNativeUpdatePolicyDto
     [JsonIgnore(Condition = JsonIgnoreCondition.Never)]
     public string? ReleaseMessage { get; set; }
 
+    public string TargetScope { get; set; } = AppUpdateTargetScopes.All;
+    public List<string> TargetStoreGuids { get; set; } = new();
+    public List<int> TargetDeviceRegistrationIds { get; set; } = new();
+
+    /// <summary>
+    /// 已选设备的可读信息（设备编号、门店、备注），供管理页直接显示，免得只看到一串注册 ID。
+    /// 只在读到 / 保存后的响应里附带；设备库不可用或设备记录已不存在时，对应设备没有条目。
+    /// </summary>
+    public List<AndroidNativeTargetDeviceDto> TargetDevices { get; set; } = new();
+
     public long PolicyVersion { get; set; }
 
     [JsonIgnore(Condition = JsonIgnoreCondition.Never)]
@@ -167,6 +210,18 @@ public sealed class MobileAndroidNativeUpdatePolicyDto
     /// </summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.Never)]
     public MobileAndroidLatestBuildDto? LatestBuild { get; set; }
+}
+
+public sealed class AndroidNativeTargetDeviceDto
+{
+    public int DeviceRegistrationId { get; set; }
+    public string SystemDeviceNumber { get; set; } = string.Empty;
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.Never)]
+    public string? StoreCode { get; set; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.Never)]
+    public string? Remarks { get; set; }
 }
 
 public sealed class MobileAndroidLatestBuildDto
@@ -236,10 +291,44 @@ public sealed class PosIpadNativeDecisionRequest
     public string? Build { get; set; }
 }
 
+/// <summary>
+/// HB POS 大屏收银（同一个 hb-pos-ipad 项目）OTA 的平台维度：ios = iPad，android = 安卓平板。
+/// EAS Update 按平台分别产出更新，所以发布、基线、覆盖都按平台隔离。
+/// </summary>
+public static class PosIpadOtaPlatforms
+{
+    public const string Ios = "ios";
+    public const string Android = "android";
+
+    /// <summary>
+    /// 缺省（null / 空白）按 ios 处理，兼容平台维度上线前的调用方（旧发布脚本、旧后台页面）；
+    /// 其他值只认 ios / android（忽略大小写），其余一律无效。
+    /// </summary>
+    public static bool TryNormalize(string? value, out string platform)
+    {
+        var trimmed = value?.Trim();
+        if (string.IsNullOrEmpty(trimmed))
+        {
+            platform = Ios;
+            return true;
+        }
+
+        platform = trimmed.ToLowerInvariant();
+        return platform is Ios or Android;
+    }
+}
+
 public sealed class PosIpadOtaReleaseCreateRequest
 {
+    /// <summary>ios / android；缺省 ios。</summary>
+    public string? Platform { get; set; }
     public string UpdateGroupId { get; set; } = string.Empty;
-    public string IosUpdateId { get; set; } = string.Empty;
+
+    /// <summary>iOS 发布必填，安卓发布必须为空。</summary>
+    public string? IosUpdateId { get; set; }
+
+    /// <summary>安卓发布必填，iOS 发布必须为空。</summary>
+    public string? AndroidUpdateId { get; set; }
     public string Channel { get; set; } = string.Empty;
     public string RuntimeVersion { get; set; } = string.Empty;
     public string? GitCommitHash { get; set; }
@@ -264,8 +353,10 @@ public sealed class PosIpadOtaReleaseDto
 {
     public Guid Id { get; set; }
     public string Environment { get; set; } = string.Empty;
+    public string Platform { get; set; } = PosIpadOtaPlatforms.Ios;
     public string UpdateGroupId { get; set; } = string.Empty;
-    public string IosUpdateId { get; set; } = string.Empty;
+    public string? IosUpdateId { get; set; }
+    public string? AndroidUpdateId { get; set; }
     public string Channel { get; set; } = string.Empty;
     public string RuntimeVersion { get; set; } = string.Empty;
     public string? GitCommitHash { get; set; }
@@ -291,6 +382,7 @@ public sealed class PosIpadOtaRolloutRequest
 public sealed class PosIpadOtaRolloutDto
 {
     public Guid? Id { get; set; }
+    public string Platform { get; set; } = PosIpadOtaPlatforms.Ios;
     public bool Enabled { get; set; }
     public long PolicyVersion { get; set; }
     public Guid? ReleaseId { get; set; }
@@ -346,6 +438,7 @@ public sealed class PosIpadOtaAssignmentRequest
 public sealed class PosIpadOtaAssignmentDto
 {
     public Guid Id { get; set; }
+    public string Platform { get; set; } = PosIpadOtaPlatforms.Ios;
     public string TargetType { get; set; } = PosIpadOtaAssignmentTargetTypes.Store;
     public string? StoreGuid { get; set; }
     public string? StoreCode { get; set; }
@@ -392,6 +485,31 @@ public sealed class PosIpadOtaDecisionDto
 
     [JsonIgnore(Condition = JsonIgnoreCondition.Never)]
     public string? IosUpdateId { get; set; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.Never)]
+    public string? UpdateGroupId { get; set; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.Never)]
+    public string? ReleaseMessage { get; set; }
+}
+
+/// <summary>
+/// 安卓平板 OTA 决策。字段与 <see cref="PosIpadOtaDecisionDto"/> 一一对应，只是用 androidUpdateId 代替 iosUpdateId；
+/// 单独成类是为了让 iPad 的七字段合同保持原样（POS API 与 App 都按字段集严格校验）。
+/// </summary>
+public sealed class PosIpadAndroidOtaDecisionDto
+{
+    public string State { get; set; } = AppUpdateStates.None;
+    public string PolicyVersion { get; set; } = AppUpdateStates.None;
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.Never)]
+    public string? Channel { get; set; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.Never)]
+    public string? RuntimeVersion { get; set; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.Never)]
+    public string? AndroidUpdateId { get; set; }
 
     [JsonIgnore(Condition = JsonIgnoreCondition.Never)]
     public string? UpdateGroupId { get; set; }

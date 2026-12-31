@@ -55,11 +55,13 @@ export function CameraScannerInline({
     availability,
     cameraStartedRef,
     deactivateSession,
-    markCameraUnavailable,
+    facing,
+    handleMountUnavailable,
     permissionDenied,
     permissionGranted,
     requestCameraPermission,
     showCamera,
+    switchFacing,
   } = useCameraScannerSession({
     scanner,
     visible,
@@ -249,14 +251,21 @@ export function CameraScannerInline({
           <>
             <CameraScannerCameraView
               accessibilityLabel={t("preview.label")}
+              facing={facing}
               onBarcodeScanned={handleBarcodeScanned}
-              onMountUnavailable={() => {
-                // 原生 view 启动失败时不允许回调继续被当作有效扫码。
-                markCameraUnavailable();
-              }}
+              onMountUnavailable={handleMountUnavailable}
               style={styles.preview}
             />
             <View pointerEvents="none" style={styles.target} />
+            <PosButton
+              icon="camera-flip-outline"
+              label={t("action.switchCamera")}
+              onPress={switchFacing}
+              size="medium"
+              sound="navigate"
+              style={styles.switchButton}
+              testID="camera-scanner-switch-camera"
+            />
           </>
         ) : (
           <CameraScannerState
@@ -403,6 +412,8 @@ const styles = createPosStyles((colors) => ({
     backgroundColor: colors.blueSoft,
     borderColor: colors.blueBorder,
   },
+  // 叠在取景画面右下角：画面高 210，对准框下方有 67，放 56 高的按钮不会压到框，也不挤占下面的键盘。
+  switchButton: { bottom: 5, position: "absolute", right: 6 },
   target: {
     borderColor: CAMERA_SCANNER_TARGET_BORDER,
     borderRadius: 6,

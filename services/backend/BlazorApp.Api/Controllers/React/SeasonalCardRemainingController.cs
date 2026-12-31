@@ -68,5 +68,15 @@ namespace BlazorApp.Api.Controllers.React
             string storeCode,
             [FromQuery] SeasonalCardStatsStoreDetailQueryDto query
         ) => Ok(await _statsService.GetStoreDetailAsync(storeCode, query));
+
+        [HttpGet("admin/cost-prices")]
+        [Authorize(Policy = Permissions.SeasonalCards.Remaining.ViewAllStores)]
+        public async Task<IActionResult> GetCostPrices() => Ok(await _statsService.GetCostPricesAsync());
+
+        // 查看统计的权限不能顺带改成本：保存只给管理员。
+        [HttpPut("admin/cost-prices")]
+        [Authorize(Roles = "Admin,管理员")]
+        public async Task<IActionResult> SaveCostPrices([FromBody] SaveSeasonalCardCostPricesDto request) =>
+            Ok(await _statsService.SaveCostPricesAsync(request));
     }
 }

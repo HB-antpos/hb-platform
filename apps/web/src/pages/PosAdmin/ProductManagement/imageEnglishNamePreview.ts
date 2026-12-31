@@ -32,6 +32,7 @@ export function buildPosProductImageDescriptionItems(rows: PreviewSourceRow[]): 
       key: row.key,
       imageUrl: row.productImage?.trim() || undefined,
       chineseName: row.productName?.trim() || undefined,
+      productCode: row.productCode.trim(),
     }))
     .filter((item) => Boolean(item.imageUrl || item.chineseName))
 }

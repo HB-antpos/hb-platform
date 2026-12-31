@@ -7,6 +7,7 @@ import {
   type LayoutChangeEvent,
   type NativeScrollEvent,
   type NativeSyntheticEvent,
+  type ViewInstance,
 } from "react-native";
 import { Text } from "react-native-paper";
 import { LINKED_COLORS } from "@/modules/product-report/linked-colors";
@@ -177,7 +178,7 @@ function SupplierReportTableImpl({
   hint: string;
   sort: ReportSort;
   onSort: (field: ReportSortField) => void;
-  firstRowRef?: RefObject<View | null>;
+  firstRowRef?: RefObject<ViewInstance | null>;
   onFirstRowLayout?: () => void;
 }) {
   const { t } = useAppTranslation("common");

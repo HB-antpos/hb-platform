@@ -24,6 +24,7 @@ const columns: ContainerDetailExportColumn[] = [
   { header: '件数', key: 'containerPieces', width: 12, valueType: 'integer' },
   { header: '单件体积', key: 'unitVolume', width: 12, valueType: 'volume' },
   { header: '国内价格', key: 'domesticPrice', width: 12, valueType: 'money' },
+  { header: '成率', key: 'markupRate', width: 10, valueType: 'ratio' },
 ]
 
 const result = populateContainerDetailsWorksheet(
@@ -34,6 +35,7 @@ const result = populateContainerDetailsWorksheet(
       containerPieces: 12,
       unitVolume: 0.123456,
       domesticPrice: 4.5,
+      markupRate: 2.5,
     },
   ],
   {
@@ -64,6 +66,7 @@ assertEqual(worksheet.getColumn('index').numFmt, undefined, '列级格式不应�
 assertEqual(worksheet.getRow(result.dataStartRowNumber).getCell(1).numFmt, '#,##0', '数量应使用整数格式')
 assertEqual(worksheet.getRow(result.dataStartRowNumber).getCell(3).numFmt, '#,##0.0000', '体积应使用 4 位小数格式')
 assertEqual(worksheet.getRow(result.dataStartRowNumber).getCell(4).numFmt, '¥#,##0.00', '国内价格应使用人民币 2 位小数格式')
+assertEqual(worksheet.getRow(result.dataStartRowNumber).getCell(5).numFmt, '#,##0.00', '成率应固定显示 2 位小数，且不带货币符号')
 assertEqual((worksheet.views[0] as { ySplit?: number } | undefined)?.ySplit, result.headerRowNumber, '冻结行应落在明细表头行')
 
 const imageWorkbook = new ExcelJS.Workbook()

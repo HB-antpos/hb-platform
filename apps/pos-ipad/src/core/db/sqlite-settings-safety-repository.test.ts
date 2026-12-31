@@ -27,8 +27,8 @@ test("真实 SQLite：每类待处理事实均从持久状态计数，Rejected �
     });
     await insertOutbox(connection, "pending-outbox", "blocked403");
     await insertAudit(connection, "pending-audit", null);
-    await insertPrintJob(connection, "pending-print", "Ambiguous");
-    await insertDrawerEvent(connection, "pending-drawer", "Unknown");
+    await insertPrintJob(connection, "pending-print", "Queued");
+    await insertDrawerEvent(connection, "pending-drawer", "Required");
 
     const snapshot = await new SqliteSettingsSafetyRepository(
       connection,
@@ -87,6 +87,46 @@ test("真实 SQLite：仅明确终态和已上传事实排除，Approved 完成�
   });
 });
 
+test("真实 SQLite：打印与钱箱仅尚未下发的任务阻断，无处理出口的历史结果不阻断且原样保留", async () => {
+  await withMigratedDatabase(async (connection) => {
+    for (const state of ["Printed", "Sending", "Failed", "Ambiguous"]) {
+      await insertPrintJob(connection, `print-${state}`, state);
+    }
+    for (const state of ["Completed", "Requested", "Failed", "Unknown"]) {
+      await insertDrawerEvent(connection, `drawer-${state}`, state);
+    }
+    const repository = new SqliteSettingsSafetyRepository(connection);
+    assert.equal((await repository.read()).pendingDurableWriteCount, 0);
+
+    // 尚未下发的任务在切换配置后仍会被自动队列发出，必须继续阻断。
+    await insertPrintJob(connection, "print-Queued", "Queued");
+    assert.equal((await repository.read()).pendingDurableWriteCount, 1);
+    await insertDrawerEvent(connection, "drawer-Required", "Required");
+    assert.equal((await repository.read()).pendingDurableWriteCount, 2);
+
+    // 安全判定只读：不改写、不清理任何硬件记录。
+    const kept = await connection.getAll<{ id: string; state: string }>(
+      `SELECT job_id AS id, state FROM print_jobs
+       UNION ALL SELECT event_id, state FROM drawer_events`,
+    );
+    assert.equal(kept.length, 10);
+    assert.ok(kept.every((row) => row.id.endsWith(`-${row.state}`)));
+
+    // 不认识的状态仍须失败关闭。
+    await connection.run(
+      "UPDATE print_jobs SET state = 'Corrupt' WHERE job_id = 'print-Failed'",
+    );
+    await assert.rejects(() => repository.read(), /safety print state/);
+    await connection.run(
+      "UPDATE print_jobs SET state = 'Failed' WHERE job_id = 'print-Failed'",
+    );
+    await connection.run(
+      "UPDATE drawer_events SET state = 'Corrupt' WHERE event_id = 'drawer-Unknown'",
+    );
+    await assert.rejects(() => repository.read(), /safety drawer state/);
+  });
+});
+
 test("真实 SQLite：Approved 未消费或订单尚未完成均保持 unresolved", async () => {
   await withMigratedDatabase(async (connection) => {
     await insertOrder(connection, "approved-unconsumed", "CompletedLocal", "sale");
@@ -127,6 +167,35 @@ test("真实 SQLite：Approved 未消费或订单尚未完成均保持 unresolve
       ).unresolvedPaymentCount,
       3,
     );
+  });
+});
+
+test("真实 SQLite：Linkly 付款已冻结环境时，未同步订单不再挡住切换刷卡通道", async () => {
+  await withMigratedDatabase(async (connection) => {
+    // 连不上服务器时订单传不上去；上传用的是付款时冻结的环境，换到 Zeller 也不影响补传。
+    await insertOrder(connection, "linkly-frozen", "PendingSync", "sale");
+    await insertPaymentAttempt(connection, {
+      attemptId: "linkly-frozen-attempt",
+      orderGuid: "linkly-frozen",
+      state: "Approved",
+      provider: "linkly-cloud",
+      providerEnvironment: "Production",
+    });
+    await insertTender(connection, {
+      tenderGuid: "linkly-frozen-tender",
+      orderGuid: "linkly-frozen",
+      paymentAttemptId: "linkly-frozen-attempt",
+    });
+    const repository = new SqliteSettingsSafetyRepository(connection);
+    const snapshot = await repository.read();
+    assert.equal(snapshot.paymentConfigurationSensitiveOrderCount, 0);
+    assert.equal(snapshot.pendingSaleCount, 1);
+
+    // 环境不是上传认得的值时，补传要退回当前配置或直接失败，继续阻断。
+    await connection.run(
+      "UPDATE payment_attempts SET provider_environment = NULL WHERE attempt_id = 'linkly-frozen-attempt'",
+    );
+    assert.equal((await repository.read()).paymentConfigurationSensitiveOrderCount, 1);
   });
 });
 
@@ -282,6 +351,76 @@ test("真实 SQLite：手动刷卡支付按正式 provider 计数，不再让安
   });
 });
 
+test("真实 SQLite：付款草稿已关闭的订单不再算待同步销售，进行中与无绑定的草稿照旧阻断", async () => {
+  await withMigratedDatabase(async (connection) => {
+    // 12-07 联想 1042-0713：付款取消后的草稿单按设计永久停在 Draft/Completing，
+    // 却被算成「待同步销售」，换分店永远过不去（同步记录里看不到、也没有任何操作能清掉）。
+    await insertOrder(connection, "abandoned-draft", "Draft", "sale");
+    await insertAudit(connection, "abandon-audit", NOW);
+    await insertDraftBinding(connection, {
+      orderGuid: "abandoned-draft",
+      state: "Abandoned",
+      auditEventId: "abandon-audit",
+    });
+    await insertOrder(connection, "cancelled-draft", "Completing", "sale");
+    await insertPaymentAttempt(connection, {
+      attemptId: "terminal-cancelled",
+      orderGuid: "cancelled-draft",
+      state: "Cancelled",
+    });
+    await insertAudit(connection, "close-audit", NOW);
+    await insertDraftBinding(connection, {
+      orderGuid: "cancelled-draft",
+      state: "CancelledClosed",
+      auditEventId: "close-audit",
+      closeAttemptId: "terminal-cancelled",
+    });
+
+    assert.deepEqual(
+      await new SqliteSettingsSafetyRepository(connection).read(),
+      {
+        pendingDurableWriteCount: 0,
+        pendingReturnCount: 0,
+        pendingSaleCount: 0,
+        unresolvedPaymentCount: 0,
+        paymentConfigurationSensitiveOrderCount: 0,
+      },
+    );
+
+    // 进行中的付款草稿、没有付款绑定的草稿仍是待处理；关闭草稿上若有未决付款，照样由未决支付计数阻断。
+    // 草稿关闭后触发器禁止再插付款尝试，所以未决付款要在关闭前落库（模拟脏数据），
+    // 证明这里只放行「待同步销售」，不放行钱的事实。
+    await insertOrder(connection, "active-draft", "Draft", "sale");
+    await insertDraftBinding(connection, {
+      orderGuid: "active-draft",
+      state: "Active",
+    });
+    await insertOrder(connection, "unbound-draft", "Draft", "sale");
+    await insertOrder(connection, "closed-unknown-draft", "Completing", "sale");
+    await insertPaymentAttempt(connection, {
+      attemptId: "closed-unknown-cancelled",
+      orderGuid: "closed-unknown-draft",
+      state: "Cancelled",
+    });
+    await insertPaymentAttempt(connection, {
+      attemptId: "closed-draft-unknown",
+      orderGuid: "closed-unknown-draft",
+      state: "Unknown",
+    });
+    await insertAudit(connection, "closed-unknown-audit", NOW);
+    await insertDraftBinding(connection, {
+      orderGuid: "closed-unknown-draft",
+      state: "CancelledClosed",
+      auditEventId: "closed-unknown-audit",
+      closeAttemptId: "closed-unknown-cancelled",
+    });
+
+    const blocked = await new SqliteSettingsSafetyRepository(connection).read();
+    assert.equal(blocked.pendingSaleCount, 2);
+    assert.equal(blocked.unresolvedPaymentCount, 1);
+  });
+});
+
 test("真实 SQLite：已拒收审计是投递终态，不再永久阻断危险设置操作", async () => {
   await withMigratedDatabase(async (connection) => {
     await insertAudit(connection, "pending-audit", null);
@@ -307,6 +446,50 @@ test("真实 SQLite：已拒收审计是投递终态，不再永久阻断危险�
       new SqliteSettingsSafetyRepository(connection).read(),
       /Invalid persisted settings safety audit delivery/,
     );
+  });
+});
+
+test("真实 SQLite：系统操作与登录失败审计照常待传，但不计入危险操作门禁（避免改服务器的恢复路径被自己拦住）", async () => {
+  await withMigratedDatabase(async (connection) => {
+    const insertTyped = (eventId: string, eventType: string, payload: object) =>
+      connection.run(
+        `INSERT INTO audit_events (
+          event_id, event_type, occurred_at_iso, order_guid,
+          correlation_id, payload_json, uploaded_at_iso
+        ) VALUES (?, ?, ?, NULL, ?, ?, NULL)`,
+        [eventId, eventType, NOW, `${eventId}-correlation`, JSON.stringify(payload)],
+      );
+    for (const eventType of [
+      "API_SERVER_CHANGE",
+      "DEVICE_REREGISTER",
+      "CATALOG_RESET",
+      "SYSTEM_RESTART",
+      "REMOTE_MAINTENANCE_INSTALL",
+      "POS_SETTING_CHANGE",
+    ]) {
+      await insertTyped(`audit-${eventType}`, eventType, { outcome: "Failed" });
+    }
+    await insertTyped("login-failed", "CASHIER_LOGIN", { outcome: "Failed" });
+    await insertTyped("login-denied", "CASHIER_LOGIN", { outcome: "Denied" });
+    assert.equal(
+      (await new SqliteSettingsSafetyRepository(connection).read())
+        .pendingDurableWriteCount,
+      0,
+    );
+
+    // 成功登录与其他业务审计口径不变：仍计入待处理。
+    await insertTyped("login-ok", "CASHIER_LOGIN", { outcome: "Succeeded" });
+    await insertTyped("tender-failed", "PAYMENT_TENDER_ADD", { outcome: "Failed" });
+    assert.equal(
+      (await new SqliteSettingsSafetyRepository(connection).read())
+        .pendingDurableWriteCount,
+      2,
+    );
+    // 这些行仍是 pending，会被上传器正常选中。
+    const pending = await connection.getAll<{ n: number }>(
+      "SELECT COUNT(*) AS n FROM audit_events WHERE delivery_state = 'pending'",
+    );
+    assert.equal(Number(pending[0]?.n), 10);
   });
 });
 
@@ -494,6 +677,7 @@ async function insertPaymentAttempt(
     provider?: "square" | "linkly-cloud" | "voucher" | "manual-card";
     operation?: "purchase" | "refund";
     amountCents?: number;
+    providerEnvironment?: "Sandbox" | "Production";
   }>,
 ): Promise<void> {
   const operation = input.operation ?? "purchase";
@@ -502,8 +686,8 @@ async function insertPaymentAttempt(
   await connection.run(
     `INSERT INTO payment_attempts (
       attempt_id, idempotency_key, order_guid, provider, operation,
-      amount_cents, state, created_at_iso, updated_at_iso
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      amount_cents, state, created_at_iso, updated_at_iso, provider_environment
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [
       input.attemptId,
       `${input.attemptId}-idempotency`,
@@ -514,6 +698,7 @@ async function insertPaymentAttempt(
       input.state,
       NOW,
       NOW,
+      input.providerEnvironment ?? null,
     ],
   );
 }
@@ -555,6 +740,42 @@ async function insertOutbox(
       next_attempt_at_iso, created_at_iso, updated_at_iso
     ) VALUES (?, ?, 'audit-batch', '{}', ?, 0, ?, ?, ?)`,
     [messageId, `${messageId}-aggregate`, state, NOW, NOW, NOW],
+  );
+}
+
+async function insertDraftBinding(
+  connection: SqliteConnectionPort,
+  input: Readonly<{
+    orderGuid: string;
+    state: "Active" | "Abandoned" | "CancelledClosed";
+    auditEventId?: string;
+    closeAttemptId?: string;
+  }>,
+): Promise<void> {
+  const abandoned = input.state === "Abandoned";
+  const closed = input.state === "CancelledClosed";
+  await connection.run(
+    `INSERT INTO payment_order_draft_bindings (
+      draft_id, request_fingerprint, pricing_state_json, order_guid,
+      store_code, device_code, state,
+      abandon_action_id, abandon_audit_event_id, abandoned_at_iso,
+      close_action_id, close_attempt_id, close_audit_event_id, closed_at_iso,
+      created_at_iso
+    ) VALUES (?, ?, '{}', ?, 'STORE-1', 'DEVICE-1', ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [
+      `${input.orderGuid}-draft`,
+      `${input.orderGuid}-fingerprint`,
+      input.orderGuid,
+      input.state,
+      abandoned ? `${input.orderGuid}-abandon` : null,
+      abandoned ? (input.auditEventId ?? null) : null,
+      abandoned ? NOW : null,
+      closed ? `${input.orderGuid}-close` : null,
+      closed ? (input.closeAttemptId ?? null) : null,
+      closed ? (input.auditEventId ?? null) : null,
+      closed ? NOW : null,
+      NOW,
+    ],
   );
 }
 

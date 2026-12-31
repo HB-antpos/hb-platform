@@ -1,5 +1,5 @@
 import type { PlanogramExportDto, PlanogramImportUnresolvedItem } from '../../../types/planogram'
-import { PLANOGRAM_EXPORT_FORMAT_VERSION } from '../../../types/planogram'
+import { PLANOGRAM_EXPORT_FORMAT_VERSIONS } from '../../../types/planogram'
 import { sanitizeFileNamePart } from '../../Warehouse/StoreOrders/printUtils'
 import { normalizeExportFile } from '../../../services/planogramService'
 
@@ -45,9 +45,9 @@ export function parseImportFile(text: string, sizeBytes: number): ImportParseRes
   return { ok: true, file: normalizeExportFile(parsed as Partial<PlanogramExportDto>) }
 }
 
-/** 文件里的格式版本是不是当前支持的（用于在弹窗里提前提示；真正的校验仍在后端）。 */
+/** 文件里的格式版本是不是当前支持的（1 = 只有挂钩商品，2 = 带层板；用于在弹窗里提前提示，真正的校验仍在后端）。 */
 export function isSupportedFormatVersion(file: Pick<PlanogramExportDto, 'formatVersion'>): boolean {
-  return file.formatVersion === PLANOGRAM_EXPORT_FORMAT_VERSION
+  return PLANOGRAM_EXPORT_FORMAT_VERSIONS.includes(file.formatVersion)
 }
 
 /** 下载文件名：<方案名>.planogram.json（非法字符换成 _；名称为空回退到 planogram）。 */

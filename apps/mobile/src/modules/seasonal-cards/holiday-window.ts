@@ -190,6 +190,19 @@ export function pickSeasonalCardDefaultHoliday(
   return sorted[0]?.cardType ?? null;
 }
 
+/**
+ * 从任务进来时节日已经定好：任务只会发给窗口开着的节日，所以总览没回来前先按开放处理；
+ * 总览说已经关闭（或已经是下一年的窗口）时返回 null，不能再填。
+ */
+export function resolveSeasonalCardTargetHoliday(
+  overview: SeasonalCardOverview | null,
+  target: { cardType: SeasonalCardType; seasonYear: number }
+): SeasonalCardType | null {
+  const holiday = overview?.holidays.find((item) => item.cardType === target.cardType);
+  const isClosed = holiday?.isOpen === false || (holiday?.seasonYear ?? target.seasonYear) !== target.seasonYear;
+  return holiday && isClosed ? null : target.cardType;
+}
+
 /** 没有开放节日时提示「下一个」：未开放节日中 opensOn 最早的。 */
 export function findNextSeasonalCardOpening(windows: SeasonalCardHolidayWindow[]) {
   const candidates = windows

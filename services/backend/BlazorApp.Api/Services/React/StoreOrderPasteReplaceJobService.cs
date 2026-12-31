@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using BlazorApp.Api.Features.StoreOrders.PasteReplace;
+using BlazorApp.Api.Features.StoreOrders.PasteReplace.Domain;
 using BlazorApp.Api.Interfaces.React;
 using BlazorApp.Shared.DTOs;
 
@@ -40,6 +41,12 @@ namespace BlazorApp.Api.Services.React
         public Task<StoreOrderPasteReplaceJobDto> StartJobAsync(
             PasteReplaceOrderLinesDto request,
             CancellationToken cancellationToken = default
+        ) => StartJobAsync(request, canRecordReturns: false, cancellationToken);
+
+        public Task<StoreOrderPasteReplaceJobDto> StartJobAsync(
+            PasteReplaceOrderLinesDto request,
+            bool canRecordReturns,
+            CancellationToken cancellationToken = default
         )
         {
             CleanupExpiredJobs();
@@ -50,11 +57,19 @@ namespace BlazorApp.Api.Services.React
             {
                 JobId = Guid.NewGuid().ToString("N"),
                 Request = normalizedRequest,
+                // 退货权限快照：后台任务没有登录人，执行时只认建任务这一刻判定好的结果。
+                CanRecordReturns = canRecordReturns,
                 OrderGUID = normalizedRequest.OrderGUID,
                 TargetField = normalizedRequest.TargetField,
                 CreatedAt = now,
                 TotalCount = normalizedRequest.Items.Count,
-                ImportedCount = CountImportableItems(normalizedRequest.Items),
+                ImportedCount = CountImportableItems(
+                    normalizedRequest.Items,
+                    PasteReplaceOrderLinesRules.AllowsReturnLines(
+                        normalizedRequest.TargetField,
+                        canRecordReturns
+                    )
+                ),
                 Status = StoreOrderPasteReplaceJobStatusConstants.Queued,
                 Message = "Excel 粘贴导入任务已提交",
             };
@@ -94,7 +109,10 @@ namespace BlazorApp.Api.Services.React
 
                 using var scope = _serviceScopeFactory.CreateScope();
                 var service = scope.ServiceProvider.GetRequiredService<IStoreOrderPasteReplaceExecutor>();
-                var result = await service.PasteReplaceOrderLinesAsync(jobState.Request);
+                var result = await service.PasteReplaceOrderLinesAsync(
+                    jobState.Request,
+                    jobState.CanRecordReturns
+                );
 
                 CompleteJob(
                     jobState,
@@ -170,22 +188,23 @@ namespace BlazorApp.Api.Services.React
                         Quantity = item.Quantity,
                         ImportPrice = item.ImportPrice,
                         Action = item.Action?.Trim(),
+                        // 退货字段要跟着进后台任务，否则负数行会因为缺原因被整批拒绝。
+                        ReturnReason = item.ReturnReason,
+                        ReturnDisposition = item.ReturnDisposition,
+                        ReturnNote = item.ReturnNote,
                     })
                     .ToList(),
             };
         }
 
-        private static int CountImportableItems(IEnumerable<ProductQuantityDto> items)
+        private static int CountImportableItems(
+            IEnumerable<ProductQuantityDto> items,
+            bool allowReturnLines
+        )
         {
+            // 与实际粘贴写入共用同一个判定：0 可用于清零已有明细；负数只有放行退货行时才计入导入，否则计入跳过。
             return items.Count(item =>
-                !string.IsNullOrWhiteSpace(item.ProductCode)
-                // 与实际粘贴写入规则一致：0 可用于清零已有明细，负数才跳过。
-                && item.Quantity >= 0
-                && !string.Equals(
-                    item.Action,
-                    StoreOrderPasteActions.Skip,
-                    StringComparison.OrdinalIgnoreCase
-                )
+                PasteReplaceOrderLinesRules.IsImportableItem(item, allowReturnLines)
             );
         }
 
@@ -216,6 +235,7 @@ namespace BlazorApp.Api.Services.React
             public object SyncRoot { get; } = new();
             public string JobId { get; init; } = string.Empty;
             public PasteReplaceOrderLinesDto Request { get; init; } = new();
+            public bool CanRecordReturns { get; init; }
             public string OrderGUID { get; init; } = string.Empty;
             public string TargetField { get; init; } = StoreOrderPasteTargetFields.Quantity;
             public string Status { get; set; } = StoreOrderPasteReplaceJobStatusConstants.Queued;

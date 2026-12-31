@@ -29,10 +29,17 @@ export type SalesUiPhase =
 
 export type SalesSearchStatus = "idle" | "searching" | "ready";
 
+/** 收银页「结账」的去向：合计大于 0 进付款页；合计恰好 0 元走零元结账（presenter 已打开确认弹窗）。 */
+export type SalesCheckoutRoute =
+  | Readonly<{ kind: "payment"; cart: CartSnapshot }>
+  | Readonly<{ kind: "zero-total" }>;
+
 export type SalesErrorCode =
   | "search-required"
   | "search-failed"
   | "product-add-failed"
+  /** 本机商品库里还没有「无码商品」主档（OPENITEM），在线补查也没拿到：等目录下载完或联网后再试。 */
+  | "open-item-unavailable"
   | "terminal-recovery-required"
   | "authorization-denied"
   | "cart-update-failed"
@@ -42,6 +49,10 @@ export type SalesErrorCode =
   | "price-too-high"
   | "invalid-discount"
   | "empty-cart"
+  /** 购物车合计为负数：付款页与现金结账都不接收，提示检查折扣与价格。合计恰好为 0 元走零元结账，不在此列。 */
+  | "total-not-payable"
+  /** 购物车含 0 元单价的商品行：与 WPF 一致，改价或删除后才能结账（折扣折到 0 的行不算）。 */
+  | "zero-price-item"
   | "cash-invalid"
   | "cash-insufficient"
   | "cash-failed"
@@ -196,11 +207,18 @@ export type SalesPresenterState = Readonly<{
   errorCode: SalesErrorCode | null;
   success: SalesSuccessState | null;
   capabilities: SalesCapabilities;
+  /**
+   * 终端有未完成的取单恢复（购物车会话装了恢复围栏，所有编辑都会被拒）。
+   * 这是终端状态而不是一次性错误：收银页常驻提示，直到恢复取单或退回挂单。
+   */
+  terminalRecoveryRequired: boolean;
 }>;
 
 export interface SalesCartPort {
   getSnapshot(): CartSnapshot;
   subscribe(listener: () => void): () => void;
+  /** 终端是否处于取单待恢复状态；状态变化同样经 subscribe 通知。 */
+  isTerminalRecoveryRequired(): boolean;
   hasMergeCompatibleLines(): boolean;
   mergeCompatibleLines(): Promise<MergeCompatibleCartLinesResult>;
   increaseLine(lineId: string): Promise<void>;
@@ -311,6 +329,19 @@ export const EMPTY_SALE_CART: CartSnapshot = {
   actualAmount: createAud(0),
 };
 
+/**
+ * 扫码 / 查码加购被拒后值得打断收银员的原因：他能看懂并处理。
+ * 查不到商品、离线、远程超时等不在其中，保持只响提示音、不弹文字。
+ */
+const LOOKUP_BLOCKING_ERROR_CODES: ReadonlySet<SalesErrorCode> = new Set([
+  "terminal-recovery-required",
+  "authorization-denied",
+  "new-transactions-disabled",
+]);
+
+/** 加无码商品时目录里查不到 OPENITEM：只在 presenter 内部把工作流的 CATALOG_LOOKUP_NOT_FOUND 换成专用提示。 */
+const OPEN_ITEM_CATALOG_UNAVAILABLE = "OPEN_ITEM_CATALOG_UNAVAILABLE";
+
 const DISCONNECTED_CAPABILITIES: SalesCapabilities = {
   catalog: false,
   cartEditing: false,
@@ -376,9 +407,14 @@ export class SalesPresenter {
       errorCode: null,
       success: null,
       capabilities: dependencies.capabilities,
+      // 启动时遗留的恢复围栏先于 presenter 安装，不会再有通知，须在此读一次。
+      terminalRecoveryRequired: dependencies.cart.isTerminalRecoveryRequired(),
     };
     this.unsubscribeCart = dependencies.cart.subscribe(() => {
       this.applyCartSnapshot(dependencies.cart.getSnapshot());
+      this.applyTerminalRecoveryState(
+        dependencies.cart.isTerminalRecoveryRequired(),
+      );
     });
     this.unsubscribePendingCatalogWork =
       dependencies.workflow.subscribePendingCatalogWork(() => {
@@ -579,12 +615,7 @@ export class SalesPresenter {
         return true;
       })
       .catch((error: unknown) => {
-        if (hasErrorCode(error, "NEW_TRANSACTIONS_DISABLED")) {
-          this.patchState({ errorCode: "new-transactions-disabled" });
-        } else if (hasErrorCode(error, "SALES_OPERATION_NOT_AUTHORIZED")) {
-          this.patchState({ errorCode: "authorization-denied" });
-        }
-        // 未找到、离线和远程超时均保留当前交易，不用噪声错误打断收银。
+        this.reportBlockedLookup(error);
         return false;
       });
   }
@@ -639,10 +670,18 @@ export class SalesPresenter {
         lookupCode,
         timingId === undefined ? { source } : { source, timingId },
       )
-      .then(() => true)
-      .catch(() => {
+      .then(() => {
+        // 这次扫码已放行：撤掉之前扫码 / 查码留下的阻断提示，其它提示不动。
+        const { errorCode } = this.state;
+        if (errorCode && LOOKUP_BLOCKING_ERROR_CODES.has(errorCode)) {
+          this.patchState({ errorCode: null });
+        }
+        return true;
+      })
+      .catch((error: unknown) => {
         // runtime 会优先发布权威失败；这里只为失效会话等未发布分支兜底。
         completeRejectedHid();
+        this.reportBlockedLookup(error);
         return false;
       });
   }
@@ -770,8 +809,18 @@ export class SalesPresenter {
       this.publishBlockedAddAttempt("manual");
       return Promise.resolve(false);
     }
+    // 目录查不到 OPENITEM（本机商品库还没下载完且在线补查也没拿到）单独提示，
+    // 不落到笼统的「商品无法加入购物车」；审计已在工作流里按原因码记录。
     return this.runManualProductAdd(() =>
-      this.dependencies.workflow.addOpenItem(unitPriceCents),
+      this.dependencies.workflow
+        .addOpenItem(unitPriceCents)
+        .catch((error: unknown) => {
+          throw hasErrorCode(error, "CATALOG_LOOKUP_NOT_FOUND")
+            ? Object.assign(new Error("Open item catalog entry is unavailable."), {
+                code: OPEN_ITEM_CATALOG_UNAVAILABLE,
+              })
+            : error;
+        }),
     );
   }
 
@@ -1000,6 +1049,41 @@ export class SalesPresenter {
       return false;
     }
 
+    this.enterCashPhase(cart);
+    return true;
+  }
+
+  /**
+   * 收银页「结账」入口：先做结账预备，再按合计决定去向。
+   * - 合计大于 0：交给调用方进入付款页（kind = "payment"）。
+   * - 合计恰好 0 元（整单折扣 / 改价后无款可收）：付款页不接收 0 元订单，
+   *   改走现金结账服务的零元单路径（无款项、不开钱箱，只保存订单并按设置打印），
+   *   这里直接进入确认弹窗（kind = "zero-total"），由收银员确认后提交。
+   * 结账预备失败（购物车为空 / 合计为负 / 待选未处理等）返回 null，错误码已写入状态。
+   */
+  public async startCheckout(): Promise<SalesCheckoutRoute | null> {
+    const cart = await this.prepareCheckout();
+    if (!cart) {
+      return null;
+    }
+    if (cart.actualAmount.cents !== 0) {
+      return { kind: "payment", cart };
+    }
+    if (!this.dependencies.capabilities.cashCheckout) {
+      this.releasePreparedCheckout();
+      this.patchState({ errorCode: "runtime-unavailable" });
+      return null;
+    }
+    this.enterCashPhase(cart);
+    return { kind: "zero-total" };
+  }
+
+  public prepareOnlineCheckout(): Promise<CartSnapshot | null> {
+    return this.prepareCheckout();
+  }
+
+  /** 进入现金确认阶段：生成本次结账的幂等意图，清掉上一次的输入与成功态。 */
+  private enterCashPhase(cart: CartSnapshot): void {
     this.cashIntentId = this.dependencies.createCheckoutIntentId();
     this.patchState({
       cart,
@@ -1008,11 +1092,6 @@ export class SalesPresenter {
       errorCode: null,
       success: null,
     });
-    return true;
-  }
-
-  public prepareOnlineCheckout(): Promise<CartSnapshot | null> {
-    return this.prepareCheckout();
   }
 
   public releasePreparedCheckout(): void {
@@ -1355,6 +1434,18 @@ export class SalesPresenter {
           });
           return null;
         }
+        // 与 WPF（HasZeroPriceLine → cart.status.zeroPriceItem）同口径：含 0 元单价商品行的购物车不能结账。
+        // 单价为 0 通常是目录价格缺失 / 被写成 0 的数据问题，不能静默 0 元卖出；
+        // 单价大于 0、靠折扣折到 0 的行不受影响（零元结账只给这类整单）。
+        if (cart.lines.some((line) => line.unitPrice.cents === 0)) {
+          return this.rejectPreparedCheckout(cart, "zero-price-item");
+        }
+        // 合计为负数的购物车付款页与现金结账都会拒收；此前这里照常放行、到付款入口才静默返回，
+        // 收银员点了「结账」毫无反馈。在收银页明确提示，让收银员检查折扣与价格。
+        // 合计恰好 0 元不在此拦：它有零元结账路径（见 startCheckout），由调用方按合计分流。
+        if (cart.actualAmount.cents < 0) {
+          return this.rejectPreparedCheckout(cart, "total-not-payable");
+        }
         this.patchState({
           cart,
           pendingLookupCount:
@@ -1369,6 +1460,22 @@ export class SalesPresenter {
       });
     this.checkoutPreparation = preparation;
     return preparation;
+  }
+
+  /** 结账预备被业务规则拒绝：释放预备、回到收银态并给出明确提示。 */
+  private rejectPreparedCheckout(
+    cart: CartSnapshot,
+    errorCode: SalesErrorCode,
+  ): null {
+    this.releasePreparedCheckout();
+    this.patchState({
+      phase: "selling",
+      cart,
+      pendingLookupCount:
+        this.dependencies.workflow.getPendingCatalogWorkCount(),
+      errorCode,
+    });
+    return null;
   }
 
   private canMutateNewTransaction(): boolean {
@@ -1412,6 +1519,25 @@ export class SalesPresenter {
         });
         return false;
       });
+  }
+
+  /** 扫码与搜索框回车查码共用：只有能明确归类、收银员能处理的拒绝才显示文字。 */
+  private reportBlockedLookup(error: unknown): void {
+    const errorCode = productMutationErrorCode(error);
+    if (LOOKUP_BLOCKING_ERROR_CODES.has(errorCode)) {
+      this.patchState({ errorCode });
+    }
+  }
+
+  private applyTerminalRecoveryState(required: boolean): void {
+    if (required === this.state.terminalRecoveryRequired) return;
+    this.patchState({
+      terminalRecoveryRequired: required,
+      // 恢复处理完毕后一并撤掉扫码 / 手点留下的同名错误，避免回到收银页仍显示「未完成」。
+      ...(!required && this.state.errorCode === "terminal-recovery-required"
+        ? { errorCode: null }
+        : {}),
+    });
   }
 
   private applyCartSnapshot(cart: CartSnapshot): void {
@@ -1707,7 +1833,9 @@ function productMutationErrorCode(error: unknown): SalesErrorCode {
         ? "terminal-recovery-required"
         : hasErrorCode(error, "SALES_OPERATION_NOT_AUTHORIZED")
           ? "authorization-denied"
-          : "product-add-failed")
+          : hasErrorCode(error, OPEN_ITEM_CATALOG_UNAVAILABLE)
+            ? "open-item-unavailable"
+            : "product-add-failed")
   );
 }
 
@@ -1833,6 +1961,7 @@ export function createDisconnectedSalesPresenter(): SalesPresenter {
   const cart: SalesCartPort = {
     getSnapshot: () => EMPTY_SALE_CART,
     subscribe: () => () => undefined,
+    isTerminalRecoveryRequired: () => false,
     hasMergeCompatibleLines: () => false,
     mergeCompatibleLines: unavailable,
     increaseLine: unavailable,

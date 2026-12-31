@@ -203,6 +203,7 @@
     "title": "资料完整度",
     "count": "{{filled}}/{{total}}",
     "missing": "还差：{{items}}",
+    "avatarPending": "头像（审核中）",
     "complete": "资料已全部填写，感谢配合。"
   },
   "security": {

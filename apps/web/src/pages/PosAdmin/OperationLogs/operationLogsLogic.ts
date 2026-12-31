@@ -50,7 +50,7 @@ export const OPERATION_AUDIT_SORT_FIELDS = [
   'outcome',
 ] as const satisfies readonly OperationAuditSortField[]
 
-export const OPERATION_AUDIT_DEVICE_SYSTEM_OPTIONS = ['Windows', 'iPadOS', 'Unknown'] as const
+export const OPERATION_AUDIT_DEVICE_SYSTEM_OPTIONS = ['Windows', 'iPadOS', 'AndroidTablet', 'Unknown'] as const
 
 export const DEFAULT_OPERATION_AUDIT_SORT = {
   sortBy: 'occurredAtUtc',
@@ -145,6 +145,7 @@ export const OPERATION_TYPE_KEYS: Record<string, string> = {
   LINKLY_SETTLEMENT: 'operationLogs.operations.linklySettlement',
   LINKLY_SETTLEMENT_REPRINT: 'operationLogs.operations.linklySettlementReprint',
   CARD_PAYMENT_SUPERVISOR_RESOLUTION: 'operationLogs.operations.cardPaymentSupervisorResolution',
+  CARD_REFUND_SUPERVISOR_RESOLUTION: 'operationLogs.operations.cardRefundSupervisorResolution',
   PERMISSION_OVERRIDE: 'operationLogs.operations.permissionOverride',
   INSTALLMENT_PICKUP_CONFIRM: 'operationLogs.operations.installmentPickupConfirm',
   INSTALLMENT_LINES_AMEND: 'operationLogs.operations.installmentLinesAmend',
@@ -155,7 +156,9 @@ export const OPERATION_TYPE_KEYS: Record<string, string> = {
   API_SERVER_CHANGE: 'operationLogs.operations.apiServerChange',
   REMOTE_MAINTENANCE_INSTALL: 'operationLogs.operations.remoteMaintenanceInstall',
   SYSTEM_RESTART: 'operationLogs.operations.systemRestart',
+  SYSTEM_HIBERNATE: 'operationLogs.operations.systemHibernate',
   POS_SETTING_OFFLINE_OVERRIDE: 'operationLogs.operations.posSettingOfflineOverride',
+  POS_SETTING_CHANGE: 'operationLogs.operations.posSettingChange',
 }
 
 export function normalizeOperationAuditPage<T>(payload: {
@@ -271,7 +274,8 @@ export function buildSystemLogLink(_input: {
   const occurredAt = new Date(_input.occurredAtUtc)
   const projectCode = _input.deviceSystem === 'Windows'
     ? 'hbpos_win'
-    : _input.deviceSystem === 'iPadOS'
+    // 安卓平板与 iPad 是同一个大屏收银 App，系统日志同样写在 hbpos_ipad 项目下。
+    : _input.deviceSystem === 'iPadOS' || _input.deviceSystem === 'AndroidTablet'
       ? 'hbpos_ipad'
       : undefined
   const traceId = _input.traceId?.trim()

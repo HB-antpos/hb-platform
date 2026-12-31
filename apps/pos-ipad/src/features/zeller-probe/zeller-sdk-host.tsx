@@ -5,7 +5,9 @@ import {
   type ReactNode,
 } from "react";
 
+import { loadZellerSdk } from "./load-zeller-sdk";
 import type { ZellerProbeTerminal } from "./zeller-probe-runner";
+
 import { usePosThemeVersion } from "@/ui/theme";
 
 /**
@@ -42,19 +44,21 @@ type LoadState =
 
 export type ZellerSdkHostProps = Readonly<{
   vendor: ZellerSdkVendor;
+  /** 换一个值就整个重建 SDK 的 Provider（重新加载它的网页）；SDK 包本身不会重新加载。 */
+  generation?: number;
   children: (state: ZellerSdkHostState) => ReactNode;
 }>;
 
-export function ZellerSdkHost({ vendor, children }: ZellerSdkHostProps) {
+export function ZellerSdkHost({ vendor, generation = 0, children }: ZellerSdkHostProps) {
   usePosThemeVersion();
   const [load, setLoad] = useState<LoadState>({ status: "loading" });
 
   useEffect(() => {
     let active = true;
-    void import("@zeller-public/payments-sdk-react-native")
+    void loadZellerSdk()
       .then((module) => {
         if (!active) return;
-        const sdk = module as unknown as Partial<ZellerSdkModule>;
+        const sdk = module as Partial<ZellerSdkModule>;
         if (typeof sdk.Provider !== "function" || typeof sdk.useTerminal !== "function") {
           setLoad({ status: "failed", reason: "unexpected SDK exports" });
           return;
@@ -77,7 +81,7 @@ export function ZellerSdkHost({ vendor, children }: ZellerSdkHostProps) {
 
   const { Provider, useTerminal } = load.sdk;
   return (
-    <Provider {...vendor}>
+    <Provider key={generation} {...vendor}>
       <TerminalBridge useTerminal={useTerminal}>{children}</TerminalBridge>
     </Provider>
   );

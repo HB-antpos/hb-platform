@@ -160,7 +160,25 @@ public sealed class TencentCloudUploadServiceTests
         Assert.Equal(new DateTime(2026, 6, 23, 0, 5, 0, DateTimeKind.Utc), signed.ExpiresAtUtc);
     }
 
-    private static TencentCloudUploadService CreateService(HttpMessageHandler handler)
+    [Fact]
+    public void GetStableSignedDownloadUrl_同一时间段地址不变_跨段才变_至少还能用一整段()
+    {
+        const string key = "employee-avatars/a/photo.jpg";
+        var window = TimeSpan.FromHours(1);
+        var start = new DateTimeOffset(2026, 12, 27, 5, 0, 0, TimeSpan.Zero);
+        string UrlAt(DateTimeOffset now) => CreateService(new CaptureHandler(), now).GetStableSignedDownloadUrl(key, window);
+
+        var first = UrlAt(start);
+
+        Assert.Equal(first, UrlAt(start.AddMinutes(59)));
+        Assert.NotEqual(first, UrlAt(start.AddHours(1)));
+        var from = start.ToUnixTimeSeconds();
+        Assert.Contains($"q-sign-time={from};{from + 7200}", Uri.UnescapeDataString(first));
+        Assert.StartsWith("https://hb-sales-2019-1300114625.cos.ap-singapore.myqcloud.com/employee-avatars/a/photo.jpg?", first);
+        Assert.DoesNotContain("secret-key", first);
+    }
+
+    private static TencentCloudUploadService CreateService(HttpMessageHandler handler, DateTimeOffset? now = null)
     {
         return new TencentCloudUploadService(
             Options.Create(
@@ -174,7 +192,7 @@ public sealed class TencentCloudUploadServiceTests
             ),
             NullLogger<TencentCloudUploadService>.Instance,
             new HttpClient(handler),
-            new FixedTimeProvider(new DateTimeOffset(2026, 6, 23, 0, 0, 0, TimeSpan.Zero))
+            new FixedTimeProvider(now ?? new DateTimeOffset(2026, 6, 23, 0, 0, 0, TimeSpan.Zero))
         );
     }
 

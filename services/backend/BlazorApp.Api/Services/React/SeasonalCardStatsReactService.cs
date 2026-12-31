@@ -14,18 +14,26 @@ namespace BlazorApp.Api.Services.React
     /// - 每个 分店 + 年份 + 节日 + 供应商 以最新一批为当前生效值（见 SeasonalCardBatchResolver）；
     /// - 「已填报」只看该分店在这个年份 + 节日下有没有任一生效数据，供应商 / 价格筛选只影响数量，
     ///   否则不卖某供应商贺卡的分店会被误判为未填报。
+    /// - 成本为估算：数量 × 该供应商该价格档的成本价（见 SeasonalCardCostCalculator），没设成本价的数量单独计数。
+    ///   成本字段只加在统计 DTO 上，不能加进与移动端共用的 SeasonalCardBatchDto，否则会传到店长 App。
     /// 权限由控制器的 SeasonalCards.Remaining.ViewAllStores 策略把关（管理员隐含），这里不再按分店收口。
     /// </summary>
-    public class SeasonalCardStatsReactService : ISeasonalCardStatsReactService
+    public partial class SeasonalCardStatsReactService : ISeasonalCardStatsReactService
     {
         internal static readonly IReadOnlyList<string> DefaultExcludedStoreCodes = new[] { "1006", "1042" };
 
         private readonly ISqlSugarClient _db;
         private readonly HashSet<string> _excludedStoreCodes;
+        private readonly ICurrentUserService _currentUserService;
 
-        public SeasonalCardStatsReactService(SqlSugarContext context, IConfiguration configuration)
+        public SeasonalCardStatsReactService(
+            SqlSugarContext context,
+            IConfiguration configuration,
+            ICurrentUserService currentUserService
+        )
         {
             _db = context.Db;
+            _currentUserService = currentUserService;
             var configured = configuration
                 .GetSection("SeasonalCards:StatsExcludedStoreCodes")
                 .Get<string[]>();
@@ -80,6 +88,7 @@ namespace BlazorApp.Api.Services.React
             var rowsByStore = rows.ToLookup(item => item.StoreCode, StringComparer.OrdinalIgnoreCase);
             var supplierFilter = SeasonalCardBatchResolver.SupplierKey(query.LocalSupplierCode);
             var priceOptions = Enum.GetValues<SeasonalCardPriceOptionType>();
+            var costs = new SeasonalCardCostCalculator(await LoadCostPricesAsync());
 
             var storeRows = new List<SeasonalCardStatsStoreRowDto>();
             var countedLines = new List<SeasonalCardRemainingSubmission>();
@@ -102,6 +111,7 @@ namespace BlazorApp.Api.Services.React
                     .OrderByDescending(row => row.SubmittedAt)
                     .FirstOrDefault();
 
+                var storeCost = costs.Sum(filtered);
                 storeRows.Add(new SeasonalCardStatsStoreRowDto
                 {
                     StoreCode = store.StoreCode,
@@ -110,6 +120,8 @@ namespace BlazorApp.Api.Services.React
                     Prices = BuildPriceQuantities(filtered, priceOptions),
                     TotalQuantity = filtered.Sum(row => row.RemainingQuantity),
                     TotalAmount = filtered.Sum(SeasonalCardBatchResolver.LineAmount),
+                    TotalCost = storeCost.Amount,
+                    UncostedQuantity = storeCost.UncostedQuantity,
                     Suppliers = filtered
                         .GroupBy(row => SeasonalCardBatchResolver.SupplierKey(row.LocalSupplierCode), StringComparer.OrdinalIgnoreCase)
                         .Select(group => ToSupplierRef(group.Key, group.First().SupplierName))
@@ -120,6 +132,7 @@ namespace BlazorApp.Api.Services.React
                 });
             }
 
+            var totalCost = costs.Sum(countedLines);
             var filledCount = storeRows.Count(item => item.IsFilled);
             return ApiResponse<SeasonalCardStatsSummaryDto>.OK(new SeasonalCardStatsSummaryDto
             {
@@ -131,6 +144,8 @@ namespace BlazorApp.Api.Services.React
                 UnfilledStoreCount = storeRows.Count - filledCount,
                 TotalQuantity = countedLines.Sum(row => row.RemainingQuantity),
                 TotalAmount = countedLines.Sum(SeasonalCardBatchResolver.LineAmount),
+                TotalCost = totalCost.Amount,
+                UncostedQuantity = totalCost.UncostedQuantity,
                 Stores = storeRows,
                 PriceTotals = BuildPriceQuantities(countedLines, priceOptions),
                 SupplierTotals = countedLines
@@ -138,6 +153,7 @@ namespace BlazorApp.Api.Services.React
                     .Select(group =>
                     {
                         var supplier = ToSupplierRef(group.Key, group.First().SupplierName);
+                        var supplierCost = costs.Sum(group);
                         return new SeasonalCardStatsSupplierTotalDto
                         {
                             LocalSupplierCode = supplier.LocalSupplierCode,
@@ -148,6 +164,8 @@ namespace BlazorApp.Api.Services.React
                                 .Count(),
                             Quantity = group.Sum(row => row.RemainingQuantity),
                             Amount = group.Sum(SeasonalCardBatchResolver.LineAmount),
+                            Cost = supplierCost.Amount,
+                            UncostedQuantity = supplierCost.UncostedQuantity,
                         };
                     })
                     .OrderByDescending(item => item.Quantity)
@@ -207,6 +225,9 @@ namespace BlazorApp.Api.Services.React
                 rows.Where(item => item.SeasonYear == previousYear)
             );
 
+            var costs = new SeasonalCardCostCalculator(await LoadCostPricesAsync());
+            var totalCost = costs.Sum(effective);
+
             return ApiResponse<SeasonalCardStatsStoreDetailDto>.OK(new SeasonalCardStatsStoreDetailDto
             {
                 StoreCode = store.StoreCode,
@@ -217,6 +238,21 @@ namespace BlazorApp.Api.Services.React
                 IsFilled = effective.Count > 0,
                 TotalQuantity = effective.Sum(row => row.RemainingQuantity),
                 TotalAmount = effective.Sum(SeasonalCardBatchResolver.LineAmount),
+                TotalCost = totalCost.Amount,
+                UncostedQuantity = totalCost.UncostedQuantity,
+                SupplierCosts = effective
+                    .GroupBy(row => SeasonalCardBatchResolver.SupplierKey(row.LocalSupplierCode), StringComparer.OrdinalIgnoreCase)
+                    .Select(group =>
+                    {
+                        var supplierCost = costs.Sum(group);
+                        return new SeasonalCardStatsSupplierCostDto
+                        {
+                            LocalSupplierCode = group.Key.Length == 0 ? null : group.Key,
+                            Cost = supplierCost.Amount,
+                            UncostedQuantity = supplierCost.UncostedQuantity,
+                        };
+                    })
+                    .ToList(),
                 CurrentBatches = effective
                     .GroupBy(row => SeasonalCardBatchResolver.SupplierKey(row.LocalSupplierCode), StringComparer.OrdinalIgnoreCase)
                     .Select(group => SeasonalCardBatchResolver.ToBatchDto(group.ToList(), store.StoreName, true))

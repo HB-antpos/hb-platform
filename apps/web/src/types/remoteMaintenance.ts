@@ -55,10 +55,23 @@ export interface RemoteMaintenanceArtifact {
   sizeBytes: number
 }
 
+/** 安卓平板 POS 用的定制版 RustDesk APK（包名 com.hbweb.rustdesk）。 */
+export interface RemoteMaintenanceAndroidArtifact extends RemoteMaintenanceArtifact {
+  versionCode: number
+  versionName: string
+  packageName: string
+  /** 大写十六进制、无冒号 */
+  signingCertificateSha256: string
+}
+
+export type RemoteMaintenanceArtifactKind = 'rustdesk' | 'status-agent' | 'rustdesk-android'
+
 export interface RemoteMaintenanceManifest {
   idServer: string
   relayServer: string
   publicKey: string
   rustdesk: RemoteMaintenanceArtifact
   statusAgent: RemoteMaintenanceArtifact
+  /** 只在中心安卓包就绪时有值；旧版后端或未配置时为 null */
+  rustdeskAndroid: RemoteMaintenanceAndroidArtifact | null
 }

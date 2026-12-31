@@ -7,6 +7,7 @@ import {
   LINKLY_SAFE_OPERATOR_KEYS,
   PaymentPresenter,
   parseAudInput,
+  paymentLinkNotice,
   isQuickCashSufficient,
   nextQuickCashAmountText,
 } from "./payment-presenter";
@@ -24,10 +25,12 @@ import type {
   LinklyTerminalSelectionPort,
   LinklyTerminalSelectionSnapshot,
 } from "@/features/payments/linkly";
-import type {
-  PaymentCheckoutPublicSnapshot,
-  PaymentCheckoutRuntimePort,
+import {
+  PaymentCheckoutRuntimeError,
+  type PaymentCheckoutPublicSnapshot,
+  type PaymentCheckoutRuntimePort,
 } from "@/features/payments/runtime/payment-checkout-runtime";
+import type { PaymentDiagnosticEvent } from "@/features/payments/diagnostics/payment-diagnostics";
 import type {
   PaymentProviderAvailability,
 } from "@/features/payments/runtime/payment-provider-registry";
@@ -898,6 +901,34 @@ test("运行时未公开 TakeCash 能力时现金不默认选中、不可选且�
   assert.equal(presenter.selectMethod("cash"), false);
 });
 
+test("恢复出来的单没有购物车入口，也能改收现金；没有收现金权限时仍然不行", async () => {
+  for (const takeCash of [true, false]) {
+    const runtime = new FakePaymentRuntime();
+    runtime.canTakeCash = () => takeCash;
+    // 刷卡被拒后从恢复中心「继续收款」，或 App 重启后接着收：订单已存在，entry 为 null。
+    runtime.recovery = snapshot({
+      status: "draft-prepared",
+      remaining: aud(1_000),
+      allowedActions: actions({ start: true, changeProvider: true, addCash: true }),
+    });
+    let action = 0;
+    const presenter = new PaymentPresenter({
+      runtime,
+      entry: null,
+      createActionId: () => `recovered-action-${++action}`,
+    });
+
+    assert.equal(await presenter.initialize(), true);
+    assert.equal(presenter.getState().allowedActions.addCash, takeCash);
+    assert.equal(presenter.selectMethod("cash"), takeCash);
+    if (!takeCash) continue;
+    presenter.setAmountText("10.00");
+    await presenter.submitSelected();
+    assert.equal(runtime.addCashCalls, 1);
+    assert.equal(runtime.startCashCalls.length, 0);
+  }
+});
+
 test("cashAvailable 缺失时现金 fail closed，不能选择或提交", async () => {
   const runtime = new FakePaymentRuntime();
   Object.defineProperty(runtime, "canTakeCash", {
@@ -1048,6 +1079,33 @@ test("Linkly UI 仅发送 attemptId 与枚举安全键，完成后走同一 atte
   );
 });
 
+test("Linkly 订单已入账（成功页）后，状态读取返回 recovery-required 也不能把成功页改回恢复页", async () => {
+  const runtime = new FakePaymentRuntime();
+  runtime.recovery = snapshot({
+    status: "completed",
+    remaining: aud(0),
+    provider: "linkly-cloud",
+    attemptId: "attempt-linkly-done",
+    tenders: [
+      { tenderGuid: "tender-card-done", method: "card", amount: aud(1_000), reversible: false },
+    ],
+    allowedActions: actions(),
+  });
+  const linkly = new FakeLinklyOperator();
+  linkly.read = async (input) => ({
+    attemptId: input.attemptId,
+    status: "recovery-required",
+    errorCode: null,
+    allowedKeys: [],
+  });
+  const presenter = createPresenter(runtime, linkly);
+  await presenter.initialize();
+
+  // 订单已完成、购物车已清：成功页（含「新交易」）必须保留，否则收银员被困在付款页。
+  assert.equal(presenter.getState().phase, "success");
+  assert.equal(presenter.getState().linkly.status, "recovery-required");
+});
+
 test("销毁后异步结果不回流；未知异常只映射稳定失败码且不泄露 message", async () => {
   const recovery = deferred<PaymentCheckoutPublicSnapshot | null>();
   const runtime = new FakePaymentRuntime();
@@ -1082,6 +1140,77 @@ test("销毁后异步结果不回流；未知异常只映射稳定失败码且�
     JSON.stringify(failing.getState()).includes("provider-token-secret"),
     false,
   );
+});
+
+test("付款页动作失败时把原始异常与动作名上报诊断，界面仍只显示兜底码", async () => {
+  // 复现 2026-12-04 Kotara：现金暂存后点完成付款，界面只剩 PAYMENT_CHECKOUT_FAILED。
+  const runtime = new FakePaymentRuntime();
+  const original = new Error("cash-tender-store-broken");
+  runtime.startCashImpl = async () => {
+    throw original;
+  };
+  const events: PaymentDiagnosticEvent[] = [];
+  let action = 0;
+  const presenter = new PaymentPresenter({
+    runtime,
+    entry: {
+      checkoutIntentId: "checkout-local-1",
+      expectedCartRevision: 7,
+      total: aud(3_044),
+    },
+    createActionId: () => `action-${++action}`,
+    reportDiagnostic: (event) => events.push(event),
+  });
+  await presenter.initialize();
+  assert.equal(presenter.getState().selectedMethod, "cash");
+  presenter.setAmountText("40.00");
+
+  assert.equal(await presenter.submitSelected(), false);
+  assert.equal(presenter.getState().runtimeErrorCode, "PAYMENT_CHECKOUT_FAILED");
+  assert.equal(events.length, 1);
+  const [event] = events;
+  assert.equal(event?.stage, "presenter-action");
+  assert.equal(event?.action, "submit-selected");
+  assert.equal(event?.errorCode, "PAYMENT_CHECKOUT_FAILED");
+  assert.equal(event?.provider, "cash");
+  // 原始异常对象原样交给上报方，由中心日志负责脱敏与截断；公开状态里仍然没有异常消息。
+  assert.equal(event?.error, original);
+  assert.equal(
+    JSON.stringify(presenter.getState()).includes("cash-tender-store-broken"),
+    false,
+  );
+});
+
+test("诊断上报自身抛错不影响付款页结果；带稳定码的异常按原码上报", async () => {
+  const runtime = new FakePaymentRuntime();
+  runtime.startImpl = async () => {
+    throw new PaymentCheckoutRuntimeError("ONLINE_REQUIRED");
+  };
+  const codes: (string | null)[] = [];
+  let action = 0;
+  const presenter = new PaymentPresenter({
+    runtime,
+    entry: {
+      checkoutIntentId: "checkout-local-1",
+      expectedCartRevision: 7,
+      total: aud(1_000),
+    },
+    createActionId: () => `action-${++action}`,
+    reportDiagnostic: (event) => {
+      codes.push(event.errorCode);
+      throw new Error("log-sink-down");
+    },
+  });
+  await presenter.initialize();
+  assert.equal(presenter.selectMethod("square"), true);
+
+  assert.equal(await presenter.submitSelected(), false);
+  assert.equal(
+    presenter.getState().runtimeErrorCode,
+    "ONLINE_REQUIRED",
+  );
+  assert.deepEqual(codes, ["ONLINE_REQUIRED"]);
+  assert.equal(presenter.getState().busy, false);
 });
 
 test("手动刷卡要求人工确认、固定全部余额且重复提交只调用一次 runtime", async () => {
@@ -1166,6 +1295,100 @@ test("Zeller 在普通销售、分期首付和分期续付里都可选；发起�
   assert.equal(runtime.startCalls.length, 1);
   assert.equal((runtime.startCalls[0] as { provider?: string } | undefined)?.provider, "zeller");
   presenter.destroy();
+});
+
+test("联网状态变化后重读可用性：断网时刷卡和购物券变灰、手动刷卡兜底放出，恢复后放开；没变化不通知界面", async () => {
+  const runtime = new FakePaymentRuntime();
+  let providers: readonly PaymentProviderAvailability[] = [
+    availability("zeller"),
+    availability("voucher"),
+    { provider: "manual-card", available: false, blocker: "MANUAL_CARD_CONFIGURATION_DISABLED" },
+  ];
+  runtime.listProviderAvailability = () => providers;
+  const presenter = createPresenter(runtime);
+  await presenter.initialize();
+  let notified = 0;
+  presenter.subscribe(() => {
+    notified += 1;
+  });
+  assert.equal(canSelectPaymentMethod(presenter.getState(), "zeller"), true);
+  assert.equal(canSelectPaymentMethod(presenter.getState(), "voucher"), true);
+  assert.equal(paymentLinkNotice(presenter.getState().providers), null);
+
+  presenter.refreshProviderAvailability();
+  assert.equal(notified, 0, "可用性没变不重画");
+
+  // 完全没有网络。
+  providers = [
+    { provider: "zeller", available: false, blocker: "NETWORK_UNAVAILABLE" },
+    { provider: "voucher", available: false, blocker: "NETWORK_UNAVAILABLE" },
+    availability("manual-card"),
+  ];
+  presenter.refreshProviderAvailability();
+  assert.equal(notified, 1);
+  const offline = presenter.getState();
+  assert.equal(canSelectPaymentMethod(offline, "zeller"), false);
+  assert.equal(canSelectPaymentMethod(offline, "voucher"), false);
+  assert.equal(canSelectPaymentMethod(offline, "manual-card"), true);
+  assert.equal(canSelectPaymentMethod(offline, "cash"), true);
+  assert.deepEqual(paymentLinkNotice(offline.providers), { kind: "no-network" });
+  assert.equal(presenter.selectMethod("voucher"), false);
+
+  // 联网恢复。
+  providers = [availability("zeller"), availability("voucher"), availability("manual-card")];
+  presenter.refreshProviderAvailability();
+  assert.equal(canSelectPaymentMethod(presenter.getState(), "zeller"), true);
+  assert.equal(paymentLinkNotice(presenter.getState().providers), null);
+  presenter.destroy();
+});
+
+test("付款方式区的联网提示：只有被联网状态挡住的方式才提示，并指出是哪条刷卡通道", () => {
+  const blocked = (
+    provider: PaymentProvider,
+    blocker: PaymentProviderAvailability["blocker"],
+  ): PaymentProviderAvailability => ({ provider, available: false, blocker });
+
+  // 服务器断开、刷卡用的是 Zeller：只有购物券受影响。
+  assert.deepEqual(
+    paymentLinkNotice([availability("zeller"), blocked("voucher", "SERVER_UNREACHABLE")]),
+    { kind: "server-unreachable", blockedCardChannel: null },
+  );
+  // 服务器断开、刷卡经我们的服务器（Linkly / 没开直连的 Square）：点名这条通道。
+  assert.deepEqual(
+    paymentLinkNotice([
+      blocked("voucher", "SERVER_UNREACHABLE"),
+      blocked("linkly-cloud", "SERVER_UNREACHABLE"),
+      availability("manual-card"),
+    ]),
+    { kind: "server-unreachable", blockedCardChannel: "linkly-cloud" },
+  );
+  assert.deepEqual(
+    paymentLinkNotice([blocked("square", "SERVER_UNREACHABLE")]),
+    { kind: "server-unreachable", blockedCardChannel: "square" },
+  );
+  // 设置里关掉的、没选中的方式不算联网问题，不提示。
+  assert.equal(
+    paymentLinkNotice([
+      availability("zeller"),
+      blocked("voucher", "VOUCHER_CONFIGURATION_DISABLED"),
+      blocked("square", "PAYMENT_PROVIDER_UNKNOWN"),
+    ]),
+    null,
+  );
+  for (const locale of ["en", "zh"] as const) {
+    for (const key of [
+      "method.link.noNetwork",
+      "method.link.serverUnreachable",
+      "error.SERVER_UNREACHABLE",
+      "error.NETWORK_UNAVAILABLE",
+    ] as const) {
+      assert.notEqual(paymentText(locale, key), key);
+    }
+    assert.match(
+      paymentText(locale, "method.link.serverUnreachableCard", { name: "Linkly" }),
+      /Linkly/,
+    );
+  }
 });
 
 test("手动刷卡不能绕过普通销售限制或 unknown 恢复锁", async () => {

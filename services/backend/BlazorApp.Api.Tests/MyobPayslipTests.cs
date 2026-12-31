@@ -536,6 +536,70 @@ public sealed partial class MyobPayslipTests : IDisposable
         AssertNoMyobRequestsSinceSync();
     }
 
+    [Fact]
+    public async Task 列表_按上班日期_工资周期与区间有重叠就显示_不看发薪日()
+    {
+        // Slip 的周期结束日 = 发薪日 − 4 天。
+        _api.Slips[Inv] =
+        [
+            Slip(CardTom, "Tom Sample", "2026-10-08", periodStart: "2026-09-28"), // 周期 09-28 ~ 10-04：区间前一天结束，不含
+            Slip(CardTom, "Tom Sample", "2026-10-09", periodStart: "2026-09-29"), // 周期 09-29 ~ 10-05：只有最后一天落在区间起点，含
+            Slip(CardTom, "Tom Sample", "2026-10-22", periodStart: "2026-10-12"), // 周期 10-12 ~ 10-18：发薪日在区间之后，含
+            Slip(CardTom, "Tom Sample", "2026-10-23", periodStart: "2026-10-18"), // 周期 10-18 ~ 10-19：第一天就是区间终点，含
+            Slip(CardTom, "Tom Sample", "2026-10-29", periodStart: "2026-10-19"), // 周期 10-19 ~ 10-25：区间后一天才开始，不含
+        ];
+        await SyncAllAsync();
+        AsAdmin();
+
+        var query = Q(connection: Inv, from: "2026-10-05", to: "2026-10-18");
+        query.DateBasis = "period";
+        var byPeriod = (await Service().ListAsync(query, CancellationToken.None)).Data!;
+        Assert.Equal(["2026-10-18", "2026-10-12", "2026-09-29"], byPeriod.Rows.Select(row => row.PeriodStart).ToArray());
+        Assert.Equal(3, byPeriod.Companies.Single().Count);
+        Assert.Equal(byPeriod.Rows.Sum(row => row.GrossPay ?? 0m), byPeriod.GrossTotal);
+
+        // 同一区间：不传（旧版 App）与 payment 都按发薪日期，结果相同。
+        foreach (var basis in new[] { null, "", "payment", "PAYMENT" })
+        {
+            query.DateBasis = basis;
+            var byPayment = (await Service().ListAsync(query, CancellationToken.None)).Data!;
+            Assert.Equal(["2026-10-09", "2026-10-08"], byPayment.Rows.Select(row => row.PaymentDate).ToArray());
+        }
+
+        AssertNoMyobRequestsSinceSync();
+    }
+
+    [Fact]
+    public async Task 列表_按上班日期_周期缺日期时_按起始日或发薪日兜底_不会消失()
+    {
+        _api.Slips[Inv] =
+        [
+            Slip(CardTom, "Tom Sample", "2026-10-15") with { PeriodStart = null, PeriodEnd = null },           // 没有周期：按发薪日，含
+            Slip(CardTom, "Tom Sample", "2026-10-22") with { PeriodStart = null, PeriodEnd = null },           // 没有周期：发薪日在区间外，不含
+            Slip(CardJane, "Jane Sample", "2026-10-22", periodStart: "2026-10-12") with { PeriodEnd = null },  // 只有起始日：在区间内，含
+            Slip(CardJane, "Jane Sample", "2026-10-08", periodStart: "2026-09-28") with { PeriodEnd = null },  // 只有起始日：在区间前，不含
+        ];
+        await SyncAllAsync();
+        AsAdmin();
+
+        var query = Q(connection: Inv, from: "2026-10-05", to: "2026-10-18");
+        query.DateBasis = "period";
+        var list = (await Service().ListAsync(query, CancellationToken.None)).Data!;
+        Assert.Equal(["2026-10-22", "2026-10-15"], list.Rows.Select(row => row.PaymentDate).ToArray());
+    }
+
+    [Fact]
+    public async Task 列表_日期口径不认识_返回InvalidRange()
+    {
+        await GivenSyncedSlipsAsync();
+        AsAdmin();
+        var query = Q();
+        query.DateBasis = "worked";
+        var response = await Service().ListAsync(query, CancellationToken.None);
+        Assert.False(response.Success);
+        Assert.Equal(MyobPayslipErrorCodes.InvalidRange, response.ErrorCode);
+    }
+
     [Theory]
     [InlineData("2026-10-30", "2026-10-01")]   // 开始晚于结束
     [InlineData("2024-01-01", "2026-10-29")]   // 超过 24 个月

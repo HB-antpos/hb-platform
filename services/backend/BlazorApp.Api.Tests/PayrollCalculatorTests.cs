@@ -193,6 +193,24 @@ public sealed class PayrollCalculatorTests
         Assert.Equal(330, day.InScheduleMinutes);
         Assert.Equal(30, day.MealDeductionMinutes);
         Assert.Equal(330, day.PaidMinutes); // 330 + 30 − 30
+        Assert.Equal((2, 32), (day.EarlyOutsideMinutes, day.LateOutsideMinutes));
+    }
+
+    [Theory]
+    [InlineData("08:40:00", "17:45:00", 20, 45)]
+    [InlineData("09:05:00", "16:50:00", 0, 0)]
+    [InlineData("07:00:00", "08:30:00", 90, 0)] // 整段都在排班开始之前
+    [InlineData("18:00:00", "18:30:00", 0, 30)] // 整段都在排班结束之后
+    [InlineData("08:39:35", "17:45:25", 20, 46)] // 带秒：分别取整是 20 + 45，合计是 66，晚走取余数
+    public void 当天计薪_早到与晚走分开_相加等于排班外合计(string clockIn, string clockOut, int early, int late)
+    {
+        var day = PayrollCalculator.CalculateDay(new PayrollDayInput(
+            At(0, "09:00"), At(0, "17:00"),
+            new[] { new PayrollSegment(At(0, "00:00") + TimeSpan.Parse(clockIn), At(0, "00:00") + TimeSpan.Parse(clockOut)) },
+            EffectiveMealBreakCount: 0));
+
+        Assert.Equal((early, late), (day.EarlyOutsideMinutes, day.LateOutsideMinutes));
+        Assert.Equal(day.OutsideScheduleMinutes, day.EarlyOutsideMinutes + day.LateOutsideMinutes);
     }
 
     [Fact]
@@ -248,6 +266,7 @@ public sealed class PayrollCalculatorTests
             EffectiveMealBreakCount: 0));
 
         Assert.Equal(239, day.PaidMinutes);
+        Assert.Equal((5, 5), (day.EarlyOutsideMinutes, day.LateOutsideMinutes));
     }
 
     // ---------------- 档位与舍入 ----------------
@@ -541,6 +560,111 @@ public sealed class PayrollCalculatorTests
         Assert.DoesNotContain(PayrollCalculator.WarningCashOverrideIgnored, applied.Warnings);
     }
 
+    // ---------------- 公假上班一律走转账（2026-11-23 起的周期） ----------------
+
+    /// <summary>新规则生效后的第一个周期起始日（周一）。</summary>
+    private static readonly DateTime NewRulePeriodStart = new(2026, 11, 23);
+
+    private static PayrollPayResult CalculateMixedWithPublicHoliday(
+        DateTime periodStart, decimal fixedPerWeek, int publicHolidayMinutes, decimal? publicHolidayCashOverride = null) =>
+        PayrollCalculator.CalculatePay(new PayrollPayInput
+        {
+            PeriodStart = periodStart,
+            Weeks = 1,
+            Rates = new[] { Mixed(fixedPerWeek, 20m, 30m, 40m, 50m, cash: 18m) },
+            WorkItems = new[]
+            {
+                new PayrollWorkItem(periodStart, PayrollBucket.PublicHoliday, publicHolidayMinutes),
+                new PayrollWorkItem(periodStart.AddDays(1), PayrollBucket.Weekday, 480),     // 8 h
+                new PayrollWorkItem(periodStart.AddDays(5), PayrollBucket.Saturday, 240),    // 4 h
+                new PayrollWorkItem(periodStart.AddDays(6), PayrollBucket.Sunday, 180),      // 3 h
+            },
+            LeaveItems = new[] { new PayrollLeaveItem(periodStart.AddDays(2), 6m) },
+            PublicHolidayCashOverride = publicHolidayCashOverride,
+        });
+
+    [Fact]
+    public void 新规则_转账加现金_公假先占限额且整档进转账_其余档位装剩下的额度()
+    {
+        var result = CalculateMixedWithPublicHoliday(NewRulePeriodStart, 14m, 300);   // 公假 5 h
+
+        // 限额 14 h：公假 5 先装 → 剩 9：日 3 → 六 4 → 带薪假 2（剩 4 走现金）→ 平日 0（8 走现金）。
+        Assert.Equal(5m, result.TransferHours.PublicHoliday);
+        Assert.Equal(0m, result.CashHours.PublicHoliday);
+        Assert.Equal(3m, result.TransferHours.Sunday);
+        Assert.Equal(4m, result.TransferHours.Saturday);
+        Assert.Equal(2m, result.TransferHours.Leave);
+        Assert.Equal(4m, result.CashHours.Leave);
+        Assert.Equal(8m, result.CashHours.Weekday);
+        // 转账：5×50（公假倍率价）+ 3×40 + 4×30 + 2×20 = 530；现金：12 h × 18 = 216，没有任何公假现金。
+        Assert.Equal(530m, result.TransferAmount);
+        Assert.Equal(216m, result.CashAmount);
+        Assert.Equal(0m, result.PublicHolidayCashSystemAmount);
+        Assert.Equal(746m, result.GrossPay);
+    }
+
+    [Fact]
+    public void 新规则_公假超过转账限额_公假仍全部进转账_其余档位全落现金()
+    {
+        var result = CalculateMixedWithPublicHoliday(NewRulePeriodStart, 4m, 300);    // 限额 4 h，公假 5 h
+
+        Assert.Equal(5m, result.TransferHours.PublicHoliday);
+        Assert.Equal(0m, result.CashHours.PublicHoliday);
+        // 剩余额度不能扣成负数：其它档一律没有转账，全部走现金（日 3 + 六 4 + 假 6 + 平 8 = 21 h）。
+        Assert.Equal(0m, result.TransferHours.Sunday + result.TransferHours.Saturday + result.TransferHours.Leave + result.TransferHours.Weekday);
+        Assert.Equal(250m, result.TransferAmount);
+        Assert.Equal(378m, result.CashAmount);
+        Assert.DoesNotContain(PayrollCalculator.WarningMissingTransferRate, result.Warnings);
+    }
+
+    [Fact]
+    public void 新规则_以前手填的公假现金不再生效_并提示()
+    {
+        var result = CalculateMixedWithPublicHoliday(NewRulePeriodStart, 14m, 300, publicHolidayCashOverride: 100m);
+
+        Assert.False(result.PublicHolidayCashOverridden);
+        Assert.Equal(216m, result.CashAmount);
+        Assert.Contains(PayrollCalculator.WarningCashOverrideIgnored, result.Warnings);
+    }
+
+    [Fact]
+    public void 新规则_生效日之前的周期保持旧算法_公假排在带薪假后面_装不下的落现金()
+    {
+        var result = CalculateMixedWithPublicHoliday(new DateTime(2026, 11, 16), 14m, 300);
+
+        // 与旧规则一致：容量 14 h：日 3 → 六 4 → 假 6 → 公 1，公假剩 4 h 走现金。
+        Assert.Equal(1m, result.TransferHours.PublicHoliday);
+        Assert.Equal(4m, result.CashHours.PublicHoliday);
+        Assert.Equal(410m, result.TransferAmount);
+    }
+
+    [Fact]
+    public void 新规则_全现金没有公假价_公假仍按现金时薪付_不受影响()
+    {
+        var result = PayrollCalculator.CalculatePay(new PayrollPayInput
+        {
+            PeriodStart = NewRulePeriodStart,
+            Weeks = 1,
+            Rates = new[] { Cash(18m) },
+            WorkItems = new[] { new PayrollWorkItem(NewRulePeriodStart, PayrollBucket.PublicHoliday, 300) },
+        });
+
+        Assert.Equal(0m, result.TransferHours.PublicHoliday);
+        Assert.Equal(5m, result.CashHours.PublicHoliday);
+        Assert.Equal(90m, result.CashAmount);
+        Assert.Equal(0m, result.TransferAmount);
+    }
+
+    [Fact]
+    public void 新规则_只对转账加现金生效_生效日边界()
+    {
+        Assert.False(PayrollCalculator.IsPublicHolidayTransferOnly(PayrollCalculator.PayModeMixed, new DateTime(2026, 11, 22)));
+        Assert.True(PayrollCalculator.IsPublicHolidayTransferOnly(PayrollCalculator.PayModeMixed, new DateTime(2026, 11, 23)));
+        Assert.False(PayrollCalculator.IsPublicHolidayTransferOnly(PayrollCalculator.PayModeCash, new DateTime(2026, 12, 7)));
+        Assert.False(PayrollCalculator.IsPublicHolidayTransferOnly(PayrollCalculator.PayModeTransfer, new DateTime(2026, 12, 7)));
+        Assert.False(PayrollCalculator.IsPublicHolidayTransferOnly(null, new DateTime(2026, 12, 7)));
+    }
+
     [Fact]
     public void 期中调薪_系统值按当天有效的现金时薪分别算_手填只取代带薪假那一档()
     {
@@ -595,6 +719,40 @@ public sealed class PayrollCalculatorTests
             new DateTime(2026, 10, 5), new DateTime(2026, 10, 7), PublicHolidays));
         Assert.Equal(0m, PayrollCalculator.AnnualLeaveRequestedHours(
             new DateTime(2026, 10, 10), new DateTime(2026, 10, 11), PublicHolidays));
+    }
+
+    [Fact]
+    public void 年假合计小时数摊算_整除_有余数_空合计_公假与周末不分摊()
+    {
+        var none = new HashSet<DateTime>();
+        // 11-17 周二 ~ 11-20 周五共 4 个工作日：合计 10 h → 每天 2.5 h。
+        var even = PayrollCalculator.SpreadAnnualLeaveHours(new DateTime(2026, 11, 17), new DateTime(2026, 11, 20), none, 10m);
+        Assert.Equal(4, even.Count);
+        Assert.All(even.Values, hours => Assert.Equal(2.5m, hours));
+
+        // 合计 10.01 h：前三天向下取 2.50，余数补到最后一天 2.51，总和不变。
+        var remainder = PayrollCalculator.SpreadAnnualLeaveHours(new DateTime(2026, 11, 17), new DateTime(2026, 11, 20), none, 10.01m);
+        Assert.Equal(10.01m, remainder.Values.Sum());
+        Assert.Equal(2.51m, remainder[new DateTime(2026, 11, 20)]);
+        Assert.Equal(2.5m, remainder[new DateTime(2026, 11, 17)]);
+
+        // 合计 38 h 摊 5 个工作日（含跨周末的区间）：每天 7.6，周末不出现。
+        var spanWeekend = PayrollCalculator.SpreadAnnualLeaveHours(new DateTime(2026, 11, 16), new DateTime(2026, 11, 22), none, 38m);
+        Assert.Equal(5, spanWeekend.Count);
+        Assert.All(spanWeekend.Values, hours => Assert.Equal(7.6m, hours));
+        Assert.DoesNotContain(new DateTime(2026, 11, 21), spanWeekend.Keys);
+
+        // 旧数据没记合计：每个工作日 8 h，与改造前一致；老数据合计 = 工作日 × 8 摊出来也是每天 8。
+        var legacy = PayrollCalculator.SpreadAnnualLeaveHours(new DateTime(2026, 11, 17), new DateTime(2026, 11, 20), none, null);
+        Assert.All(legacy.Values, hours => Assert.Equal(8m, hours));
+        var legacyTotal = PayrollCalculator.SpreadAnnualLeaveHours(new DateTime(2026, 11, 17), new DateTime(2026, 11, 20), none, 32m);
+        Assert.All(legacyTotal.Values, hours => Assert.Equal(8m, hours));
+
+        // 公共假期的工作日不分摊；没有工作日时结果为空。
+        var withHoliday = PayrollCalculator.SpreadAnnualLeaveHours(new DateTime(2026, 10, 5), new DateTime(2026, 10, 7), PublicHolidays, 12m);
+        Assert.Equal(2, withHoliday.Count);
+        Assert.Equal(12m, withHoliday.Values.Sum());
+        Assert.Empty(PayrollCalculator.SpreadAnnualLeaveHours(new DateTime(2026, 10, 10), new DateTime(2026, 10, 11), PublicHolidays, 8m));
     }
 
     [Fact]

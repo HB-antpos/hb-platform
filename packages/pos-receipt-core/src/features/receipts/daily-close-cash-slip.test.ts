@@ -99,7 +99,7 @@ test("保存日与营业日期不一致时追加加粗的核对提示（如隔�
   assert.match(zh.lines.join("\n"), /请核对日期/);
 });
 
-test("现金单只含面额明细、纸币/硬币合计与实盘金额，带随现金保存提示和签名栏，不含销售汇总与长短款", () => {
+test("现金单含面额明细、纸币/硬币合计与对账三行，带随现金保存提示和签名栏，不含销售汇总", () => {
   for (const paper of ["58mm", "80mm"] as const) {
     const slip = buildDailyCloseCashSlip(input({ paper }));
     const text = slip.lines.join("\n");
@@ -114,10 +114,43 @@ test("现金单只含面额明细、纸币/硬币合计与实盘金额，带随�
     assert.match(text, /Counted by:/);
     assert.match(text, /Checked by:/);
     assert.match(text, /Archive: close-1/);
-    assert.doesNotMatch(text, /Variance|Expected|Orders|SALES/);
+    assert.doesNotMatch(text, /Variance|Orders|SALES/);
     assert.ok(slip.lines.every((line) => dailyCloseReceiptDisplayWidth(line) <= slip.width));
     const countedIndex = slip.lines.findIndex((line) => line.startsWith("Cash Counted"));
     assert.ok(slip.emphasizedLines?.includes(countedIndex));
+  }
+});
+
+test("现金单对账三行：应有、实点、长短款依次相邻，短款 / 长款 / 平账用不同文字和正负号，差额行加粗", () => {
+  const cases = [
+    { expectedCashCents: 11_935, varianceCents: -1_235, en: "CASH SHORT", zh: "短款/Cash Short", amount: "-$12.35" },
+    { expectedCashCents: 10_290, varianceCents: 410, en: "CASH OVER", zh: "长款/Cash Over", amount: "+$4.10" },
+    { expectedCashCents: 10_700, varianceCents: 0, en: "CASH BALANCED", zh: "平账/Cash Balanced", amount: "$0.00" },
+    // 四位数短款：58mm 金额列只有 10 格，金额也不能被截断。
+    { expectedCashCents: 134_250, varianceCents: -123_550, en: "CASH SHORT", zh: "短款/Cash Short", amount: "-$1235.50" },
+  ];
+  for (const paper of ["58mm", "80mm"] as const) {
+    for (const locale of ["en", "zh-CN"] as const) {
+      const zh = locale === "zh-CN";
+      for (const item of cases) {
+        const { expectedCashCents, varianceCents } = item;
+        const slip = buildDailyCloseCashSlip(
+          input({ paper, locale, archive: archive({ expectedCashCents, varianceCents }) }),
+        );
+        const label = zh ? item.zh : item.en;
+        const index = slip.lines.findIndex((line) => line.startsWith(label));
+        const expected = slip.lines[index - 2] ?? "";
+
+        assert.ok(index >= 2, label);
+        assert.equal(slip.lines[index]?.slice(label.length).trim(), item.amount);
+        assert.ok(slip.lines[index - 1]?.startsWith(zh ? "实点现金/Cash Counted" : "Cash Counted"));
+        assert.ok(expected.startsWith(zh ? "应有现金/Expected" : "Cash Expected"));
+        assert.ok(expected.endsWith(` $${(expectedCashCents / 100).toFixed(2)}`));
+        assert.ok(slip.emphasizedLines?.includes(index));
+        assert.ok(!slip.emphasizedLines?.includes(index - 2));
+        assert.ok(slip.lines.every((line) => dailyCloseReceiptDisplayWidth(line) <= slip.width));
+      }
+    }
   }
 });
 

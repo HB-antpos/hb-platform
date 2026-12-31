@@ -120,6 +120,7 @@ internal sealed partial class PackingService
                 DestinationType = destination.Type,
                 DestinationCode = destination.Code,
                 CarrierGUID = destination.CarrierGuid,
+                Remark = Truncate(request.Remark, MaxRemarkLength),
                 CreatedAtUtc = now,
                 CreatedByUserGuid = op.UserGuid,
                 CreatedByName = op.Name,
@@ -197,7 +198,7 @@ internal sealed partial class PackingService
             var mismatch = PackDestinationTypes.IsShippable(carton.DestinationType)
                 && PackDestinationTypes.IsShippable(pallet.DestinationType)
                 && !SameCode(carton.DestinationCode, pallet.DestinationCode);
-            if (mismatch && !(request.AllowDestinationMismatch && op.IsManager))
+            if (mismatch && !(request.AllowDestinationMismatch && op.IsManagerOf(pallet.OwnerCode)))
             {
                 return await PalletBlockedAsync(
                     pallet,
@@ -211,9 +212,9 @@ internal sealed partial class PackingService
             carton.PalletGUID = pallet.PalletGUID;
             // 上托盘后位置以托盘为准，清掉箱自己的存放位置，避免查询时出现两个位置。
             carton.LocationCode = null;
-            carton.UpdatedAtUtc = now;
+            MarkUpdated(carton, op, now);
             await _db.Updateable(carton).ExecuteCommandAsync();
-            await TouchPalletAsync(pallet, now);
+            await TouchPalletAsync(pallet, op, now);
             await AddEventAsync(PackTargetTypes.Carton, carton.CartonGUID, PackEventActions.AddedToPallet, pallet.PalletNo, op, now);
             await AddEventAsync(
                 PackTargetTypes.Pallet,
@@ -250,9 +251,9 @@ internal sealed partial class PackingService
 
             var now = UtcNow();
             carton.PalletGUID = null;
-            carton.UpdatedAtUtc = now;
+            MarkUpdated(carton, op, now);
             await _db.Updateable(carton).ExecuteCommandAsync();
-            await TouchPalletAsync(pallet, now);
+            await TouchPalletAsync(pallet, op, now);
             await AddEventAsync(PackTargetTypes.Carton, carton.CartonGUID, PackEventActions.RemovedFromPallet, pallet.PalletNo, op, now);
             await AddEventAsync(PackTargetTypes.Pallet, pallet.PalletGUID, PackEventActions.RemovedFromPallet, carton.CartonNo, op, now);
             return PackingResult<PackingPalletDetailDto>.Ok(await BuildPalletDetailAsync(pallet));
@@ -304,12 +305,38 @@ internal sealed partial class PackingService
             pallet.CarrierGUID = destination.CarrierGuid;
             pallet.ConsignmentNo = Truncate(request.ConsignmentNo, 100);
             pallet.WeightKg = request.WeightKg;
-            pallet.Remark = Truncate(request.Remark, 200);
-            pallet.UpdatedAtUtc = now;
+            pallet.Remark = Truncate(request.Remark, MaxRemarkLength);
+            MarkUpdated(pallet, op, now);
             await _db.Updateable(pallet).ExecuteCommandAsync();
             if (destinationChanged)
             {
                 await AddEventAsync(PackTargetTypes.Pallet, pallet.PalletGUID, PackEventActions.HeaderChanged, "去向已更改", op, now);
+            }
+
+            return PackingResult<PackingPalletDetailDto>.Ok(await BuildPalletDetailAsync(pallet));
+        });
+    }
+
+    public async Task<PackingResult<PackingPalletDetailDto>> SetPalletRemarkAsync(PackingOperator op, string palletGuid, string? remark)
+    {
+        return await ExecuteInTransactionAsync(async () =>
+        {
+            var pallet = await LockPalletAsync(palletGuid);
+            // 封托后还能补备注；发出后不能改。
+            var denied = CheckPalletEditable(op, pallet, requireBuilding: false, null);
+            if (denied != null)
+            {
+                return denied;
+            }
+
+            var normalized = Truncate(remark, MaxRemarkLength);
+            if (!string.Equals(pallet!.Remark, normalized, StringComparison.Ordinal))
+            {
+                var now = UtcNow();
+                pallet.Remark = normalized;
+                MarkUpdated(pallet, op, now);
+                await _db.Updateable(pallet).ExecuteCommandAsync();
+                await AddEventAsync(PackTargetTypes.Pallet, pallet.PalletGUID, PackEventActions.HeaderChanged, normalized == null ? "备注已删除" : "备注已更改", op, now);
             }
 
             return PackingResult<PackingPalletDetailDto>.Ok(await BuildPalletDetailAsync(pallet));
@@ -358,7 +385,7 @@ internal sealed partial class PackingService
                 pallet.WeightKg = request.WeightKg;
             }
 
-            pallet.UpdatedAtUtc = now;
+            MarkUpdated(pallet, op, now);
             await _db.Updateable(pallet).ExecuteCommandAsync();
             await AddEventAsync(PackTargetTypes.Pallet, pallet.PalletGUID, PackEventActions.Sealed, null, op, now);
             return PackingResult<PackingPalletDetailDto>.Ok(await BuildPalletDetailAsync(pallet));
@@ -367,11 +394,6 @@ internal sealed partial class PackingService
 
     public async Task<PackingResult<PackingPalletDetailDto>> ReopenPalletAsync(PackingOperator op, string palletGuid)
     {
-        if (!op.IsManager)
-        {
-            return PalletFail(403, PackingErrorCodes.NotAllowed, "只有店长或仓库经理可以重新开托");
-        }
-
         return await ExecuteInTransactionAsync(async () =>
         {
             var pallet = await LockPalletAsync(palletGuid);
@@ -381,7 +403,13 @@ internal sealed partial class PackingService
                 return denied;
             }
 
-            if (pallet!.Status != PackPalletStatuses.Sealed)
+            // 和重新开箱同一条规则，按托盘所属地点判断：箱在已封的托盘上时要先开托，两个权限分开没有意义。
+            if (!op.CanReopenAt(pallet!.OwnerCode))
+            {
+                return PalletFail(403, PackingErrorCodes.NotAllowed, "你没有重新开托的权限，请找店长或仓库经理");
+            }
+
+            if (pallet.Status != PackPalletStatuses.Sealed)
             {
                 return PalletFail(409, PackingErrorCodes.PalletNotSealed, "只有已封托的托盘可以重新开托");
             }
@@ -391,7 +419,7 @@ internal sealed partial class PackingService
             pallet.SealedAtUtc = null;
             pallet.SealedByUserGuid = null;
             pallet.SealedByName = null;
-            pallet.UpdatedAtUtc = now;
+            MarkUpdated(pallet, op, now);
             await _db.Updateable(pallet).ExecuteCommandAsync();
             await AddEventAsync(PackTargetTypes.Pallet, pallet.PalletGUID, PackEventActions.Reopened, null, op, now);
             return PackingResult<PackingPalletDetailDto>.Ok(await BuildPalletDetailAsync(pallet));
@@ -417,7 +445,7 @@ internal sealed partial class PackingService
 
             var now = UtcNow();
             pallet!.Status = PackPalletStatuses.Voided;
-            pallet.UpdatedAtUtc = now;
+            MarkUpdated(pallet, op, now);
             await _db.Updateable(pallet).ExecuteCommandAsync();
             await AddEventAsync(PackTargetTypes.Pallet, pallet.PalletGUID, PackEventActions.Voided, null, op, now);
             return PackingResult<PackingPalletDetailDto>.Ok(await BuildPalletDetailAsync(pallet));
@@ -452,7 +480,7 @@ internal sealed partial class PackingService
 
             var now = UtcNow();
             pallet!.LocationCode = location.Code;
-            pallet.UpdatedAtUtc = now;
+            MarkUpdated(pallet, op, now);
             await _db.Updateable(pallet).ExecuteCommandAsync();
             await AddEventAsync(PackTargetTypes.Pallet, pallet.PalletGUID, PackEventActions.LocationChanged, location.Code ?? "清除位置", op, now);
             return PackingResult<PackingPalletDetailDto>.Ok(await BuildPalletDetailAsync(pallet));
@@ -475,11 +503,12 @@ internal sealed partial class PackingService
         );
     }
 
-    private async Task TouchPalletAsync(PackPallet pallet, DateTime now)
+    private async Task TouchPalletAsync(PackPallet pallet, PackingOperator op, DateTime now)
     {
-        pallet.UpdatedAtUtc = now;
+        MarkUpdated(pallet, op, now);
+        var updatedBy = op.Name;
         await _db.Updateable<PackPallet>()
-            .SetColumns(item => item.UpdatedAtUtc == now)
+            .SetColumns(item => new PackPallet { UpdatedAtUtc = now, UpdatedByName = updatedBy })
             .Where(item => item.PalletGUID == pallet.PalletGUID)
             .ExecuteCommandAsync();
     }

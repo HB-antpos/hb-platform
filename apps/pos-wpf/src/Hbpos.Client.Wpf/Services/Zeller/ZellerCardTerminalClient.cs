@@ -14,11 +14,18 @@ public sealed record ZellerClientOptions
     /// <summary>按未付款收尾之后，过多久再复核一次，防止迟到的批准被漏掉。</summary>
     public TimeSpan LateRecheckDelay { get; init; } = TimeSpan.FromSeconds(60);
 
+    /// <summary>
+    /// 批准存疑（调用报了卡片类错误、查询却显示批准）时自动重查多久，之后交给恢复中心。
+    /// 比普通的结果未知短：只是给 Zeller 一点时间把记录改成拒付，不值得让收银员在付款页等三分钟。
+    /// </summary>
+    public TimeSpan DisputedApprovalWindow { get; init; } = TimeSpan.FromSeconds(30);
+
     internal void Validate()
     {
         Require(VerificationInterval, nameof(VerificationInterval));
         Require(VerificationWindow, nameof(VerificationWindow));
         Require(LateRecheckDelay, nameof(LateRecheckDelay));
+        Require(DisputedApprovalWindow, nameof(DisputedApprovalWindow));
     }
 
     private static void Require(TimeSpan value, string name)
@@ -578,7 +585,15 @@ public sealed class ZellerCardTerminalClient
             return Outcome(unknown, ZellerPaymentState.Unknown, evidence);
         }
 
-        var deadline = _time.GetUtcNow() + _options.VerificationWindow;
+        // 中文注释：批准存疑（调用报了卡片类错误、查询却显示批准）走专用的复查规则：
+        // 只有 Zeller 把记录改成拒付才收尾，查询仍然显示批准也绝不建单；等待时间也更短，到点交恢复中心由主管核实。
+        var disputedApproval = reason == ZellerUnknownReason.ApprovedAfterCardError;
+        if (disputedApproval)
+        {
+            Log($"attempt {unknown.AttemptGuid}: the call reported a card error but the query shows an approval; not treating it as approved");
+        }
+
+        var deadline = _time.GetUtcNow() + (disputedApproval ? _options.DisputedApprovalWindow : _options.VerificationWindow);
         var rounds = 0;
         try
         {
@@ -587,7 +602,9 @@ public sealed class ZellerCardTerminalClient
                 rounds++;
                 progress?.Report(new ZellerPaymentProgress(ZellerPaymentProgressKind.Verifying, rounds));
                 var query = await _gateway.GetTransactionsAsync(expectation.Reference, cancellationToken).ConfigureAwait(false);
-                var verification = ZellerResultClassifier.ClassifyVerification(ZellerCallDecision.Unknown, query, expectation);
+                var verification = disputedApproval
+                    ? ZellerResultClassifier.ClassifyDisputedApprovalRecheck(query, expectation)
+                    : ZellerResultClassifier.ClassifyVerification(ZellerCallDecision.Unknown, query, expectation);
                 var counted = unknown with { VerificationRounds = unknown.VerificationRounds + rounds };
 
                 switch (verification.Decision)

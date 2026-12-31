@@ -3,14 +3,17 @@ import type {
   SalesCartPort,
   SalesLookupCandidate,
   SalesLookupSelection,
+  SalesLookupSelectionRefresh,
   SalesPresenterDependencies,
   SalesProductSearchItem,
   SalesWorkflowPort,
 } from "../ui/sales-presenter";
-import { SalesPresenter } from "../ui/sales-presenter";
+import { SalesPresenter, transportFailureErrorCode } from "../ui/sales-presenter";
 
 import { createAud, type CartSnapshot } from "@/core/contracts";
+import { reportSwallowedError } from "@/core/logging/swallowed-error-log";
 import type { LocalCatalogMatch } from "@/core/db/catalog-repository";
+import { foregroundActivityPacer } from "@/core/performance/foreground-activity-pacer";
 import type {
   CatalogLookupRevalidationPort,
 } from "@/features/catalog/catalog-lookup-revalidation";
@@ -36,11 +39,14 @@ import {
   type SalesOperationSecurity,
 } from "@hb/pos-domain/features/sales/runtime/sales-operation-security";
 import { getLeadingZeroBarcodeVariant } from "@hb/pos-domain/features/sales/scan/barcode-variants";
+import { markOpenItemTiming } from "@/features/sales/runtime/open-item-timing";
 import { scanTiming } from "@/features/sales/runtime/scan-timing";
 
 export const SALES_NEW_TRANSACTIONS_DISABLED =
   "NEW_TRANSACTIONS_DISABLED";
 export const SALES_CHECKOUT_PREPARED = "SALES_CHECKOUT_PREPARED";
+/** 「无码商品」在目录里的固定售卖码（与 WPF 退货 / 统计口径一致，主档 G006243）。 */
+const OPEN_ITEM_LOOKUP_CODE = "OPENITEM";
 
 export type LookupSource = "manual" | "hid" | "camera";
 
@@ -208,6 +214,11 @@ export class PricingCartSalesAdapter implements SalesCartPort {
   public getSnapshot(): CartSnapshot {
     this.sessionGuard.assertActive();
     return this.activeCart.getSnapshot();
+  }
+
+  public isTerminalRecoveryRequired(): boolean {
+    this.sessionGuard.assertActive();
+    return this.activeCart.read().terminalRecoveryRequired;
   }
 
   public subscribe(listener: () => void): () => void {
@@ -765,6 +776,9 @@ class ConnectedSalesWorkflow implements SalesWorkflowPort {
   private readonly lookupSelectionListeners = new Set<
     (selection: SalesLookupSelection) => void
   >();
+  private readonly lookupSelectionRefreshListeners = new Set<
+    (refresh: SalesLookupSelectionRefresh) => void
+  >();
   // 本地未命中、正在「远程补查并等待加购」的扫码，按（查询码, 交易世代, 结账围栏）登记。
   // 同一世代只有第一次扫码等待结果并加购，补查期间重复扫到只提示不加购（对齐 WPF c7ae10476）；
   // 清空 / 换单 / 结账后重扫属于新世代，不会被旧扫码吞掉。
@@ -797,6 +811,8 @@ class ConnectedSalesWorkflow implements SalesWorkflowPort {
   public async searchProducts(
     query: string,
   ): Promise<readonly SalesProductSearchItem[]> {
+    // 中文注释：收银员在等搜索结果，后台目录导入先让路（只记时间戳，不影响搜索本身）。
+    foregroundActivityPacer.noteForegroundActivity();
     return this.operations.runRead(
       SALES_PERMISSIONS.view,
       "search-products",
@@ -825,11 +841,15 @@ class ConnectedSalesWorkflow implements SalesWorkflowPort {
   }
 
   public async addProduct(product: SalesProductSearchItem): Promise<void> {
+    foregroundActivityPacer.noteForegroundActivity();
     const attempt = this.createLookupAttempt("manual");
     try {
       this.sessionGuard.assertActive();
       this.preparedCheckoutGate.assertMutable();
       this.assertCanStartOrContinueTransaction();
+      const checkoutFence = this.checkoutFence;
+      const transactionEpoch = this.activeCart.read().transactionEpoch;
+      const added: { anchor: CatalogIdentity | null } = { anchor: null };
       await this.operations.runCartMutation({
       permissionCode: SALES_PERMISSIONS.addItem,
       action: "add-selected",
@@ -857,8 +877,16 @@ class ConnectedSalesWorkflow implements SalesWorkflowPort {
           match,
           this.createLineId(),
         );
+        added.anchor = catalogIdentity(match);
         this.completeLookupAttempt(attempt, disposition);
       },
+      });
+      // 搜索结果的价格来自本地目录，选定加购后与扫码一样在线校准（对齐 WPF 手工选择）。
+      this.revalidateSelectedItem({
+        anchor: added.anchor,
+        checkoutFence,
+        transactionEpoch,
+        attempt,
       });
     } catch (error) {
       this.notifyFailedLookupAttempt(attempt, error);
@@ -870,6 +898,9 @@ class ConnectedSalesWorkflow implements SalesWorkflowPort {
     lookupCode: string,
     options: LookupAttemptOptions = {},
   ): Promise<string | null> {
+    // 中文注释：扫码 / 手输加购覆盖 HID、蓝牙、相机全部来源；接下来的本地查询与写购物车
+    // 不应排在目录导入的大事务后面。
+    foregroundActivityPacer.noteForegroundActivity();
     const attempt = this.createLookupAttempt(
       options.source ?? "manual",
       options.timingId,
@@ -927,8 +958,13 @@ class ConnectedSalesWorkflow implements SalesWorkflowPort {
           candidates = await this.findLocalCatalogCandidates(
             normalizedLookupCode,
           );
-        } catch {
+        } catch (error) {
           // 本地目录暂不可读仍可进入在线校准；失败结果保持当前购物车。
+          reportSwallowedError({
+            area: "sales",
+            action: "local-catalog-lookup",
+            error,
+          });
         }
         this.sessionGuard.assertActive();
         // 授权或本地查询可能跨越结账准备边界，回调真正继续前必须再次检查。
@@ -948,8 +984,13 @@ class ConnectedSalesWorkflow implements SalesWorkflowPort {
           let variantCandidates: readonly LocalCatalogMatch[] = [];
           try {
             variantCandidates = await this.findLocalCatalogCandidates(variant);
-          } catch {
+          } catch (error) {
             // 变体回查失败按原码未命中处理，仍走原码远程补查。
+            reportSwallowedError({
+              area: "sales",
+              action: "local-catalog-lookup-variant",
+              error,
+            });
           }
           this.sessionGuard.assertActive();
           this.preparedCheckoutGate.assertMutable();
@@ -983,7 +1024,9 @@ class ConnectedSalesWorkflow implements SalesWorkflowPort {
       },
     });
     if (selectionRequested) {
-      // 服务端单品回查只知道目录胜出项；候选待选时启动远程续作会把胜出项自动加购。
+      // 候选待选时不能走扫码的远程续作（会把胜出项自动加购），只核价刷新卡片：
+      // 收银员选之前就能看到现价。不计入待完成目录任务，结账不必等它。
+      void this.refreshLookupSelectionPrices(matchedLookupCode);
       return null;
     }
     if (!this.preparedCheckoutGate.isMutable()) {
@@ -1043,7 +1086,7 @@ class ConnectedSalesWorkflow implements SalesWorkflowPort {
   /**
    * 收银员从一码多商品候选中选定商品。与扫码同一加购权限、审计、结账围栏与定位；
    * 按与 WPF 选择弹窗一致的全局合并口径加购（同码且同商品才并入已有行），不同商品分行。
-   * 远程回查只返回目录胜出项，锚点为所选商品，身份不同则绝不改写该行。
+   * 远程回查带回全部候选，锚点为所选商品，只取身份相同的那一条；认不出来就绝不改写该行。
    */
   public async addLookupCandidate(
     input: Readonly<{
@@ -1102,21 +1145,12 @@ class ConnectedSalesWorkflow implements SalesWorkflowPort {
           this.completeLookupAttempt(attempt, disposition);
         },
       });
-      if (
-        added.anchor === null ||
-        !this.catalogRevalidation ||
-        !this.preparedCheckoutGate.isMutable()
-      ) {
-        return added.lineId;
-      }
-      const task = this.applyRemoteScanResult({
-        lookupCode: normalizedLookupCode,
+      this.revalidateSelectedItem({
         anchor: added.anchor,
         checkoutFence,
         transactionEpoch,
         attempt,
       });
-      this.trackCatalogWork(task);
       return added.lineId;
     } catch (error) {
       this.notifyFailedLookupAttempt(attempt, error);
@@ -1133,6 +1167,18 @@ class ConnectedSalesWorkflow implements SalesWorkflowPort {
       if (!subscribed) return;
       subscribed = false;
       this.lookupSelectionListeners.delete(listener);
+    };
+  }
+
+  public subscribeLookupSelectionRefresh(
+    listener: (refresh: SalesLookupSelectionRefresh) => void,
+  ): () => void {
+    this.lookupSelectionRefreshListeners.add(listener);
+    let subscribed = true;
+    return () => {
+      if (!subscribed) return;
+      subscribed = false;
+      this.lookupSelectionRefreshListeners.delete(listener);
     };
   }
 
@@ -1202,7 +1248,12 @@ class ConnectedSalesWorkflow implements SalesWorkflowPort {
     let timedOut: boolean;
     try {
       timedOut = await Promise.race([completed, timeout]);
-    } catch {
+    } catch (error) {
+      reportSwallowedError({
+        area: "sales",
+        action: "settle-catalog-work-wait",
+        error,
+      });
       timedOut = true;
     } finally {
       // 已捕获 pending 在等待期内可正常收敛；返回结账 revision 前统一换代，
@@ -1239,13 +1290,24 @@ class ConnectedSalesWorkflow implements SalesWorkflowPort {
       this.sessionGuard.assertActive();
       this.preparedCheckoutGate.assertMutable();
       this.assertCanStartOrContinueTransaction();
+      // 本机目录还没有 OPENITEM（新装机整店目录未下载 / 启用完）时，先在线补查写入覆盖层；
+      // 放在购物车互斥之外，网络等待不占住购物车。补查不到时下面照旧按「目录查不到」失败。
+      await this.ensureOpenItemCatalogEntry();
+      this.sessionGuard.assertActive();
+      this.preparedCheckoutGate.assertMutable();
+      this.assertCanStartOrContinueTransaction();
       await this.operations.runCartMutation({
       permissionCode: SALES_PERMISSIONS.addOpenItem,
       action: "add-open-item",
       eventType: "CART_ITEM_ADD",
       getCart: () => this.cart.getSnapshot(),
       operation: async () => {
-        const match = await this.requireExactCatalogItem("OPENITEM");
+        // 分段计时（诊断旁路）：进入回调 = 授权已通过；回调内依次是目录查询、购物车写入；
+        // runCartMutation 返回时剩下的耗时即审计写入与授权收尾。授权与审计在共享包里，
+        // 这里只取回调两侧的时间差，不改共享包。
+        markOpenItemTiming("authorized");
+        const match = await this.requireExactCatalogItem(OPEN_ITEM_LOOKUP_CODE);
+        markOpenItemTiming("catalog");
         this.assertCanStartOrContinueTransaction();
         const lineId = this.createLineId();
         this.cart.addOpenCatalogItem(
@@ -1253,9 +1315,11 @@ class ConnectedSalesWorkflow implements SalesWorkflowPort {
           lineId,
           unitPriceCents,
         );
+        markOpenItemTiming("cart");
         this.completeLookupAttempt(attempt, { lineId, kind: "added" });
       },
       });
+      markOpenItemTiming("audited");
     } catch (error) {
       this.notifyFailedLookupAttempt(attempt, error);
       throw error;
@@ -1306,8 +1370,14 @@ class ConnectedSalesWorkflow implements SalesWorkflowPort {
       try {
         // 先在同一 lease 内清车，阻止另一个 presenter 在 durable commit 后插入商品。
         lease.clearAfterCommittedOrder(result.orderGuid);
-      } catch {
+      } catch (error) {
         // 已提交订单不能降级成“现金失败”；Presenter 会再次发出 clear 信号并显示明确告警。
+        reportSwallowedError({
+          area: "sales",
+          action: "clear-cart-in-cash-lease",
+          error,
+          context: { orderGuid: result.orderGuid },
+        });
       }
       return result;
     });
@@ -1434,7 +1504,13 @@ class ConnectedSalesWorkflow implements SalesWorkflowPort {
           normalizeLookupCode(candidate.lookupCodeNormalized) ===
             normalizedQuery,
       );
-    } catch {
+    } catch (error) {
+      // 精确候选只作增强，读取失败退回普通关键词搜索；原因只留诊断。
+      reportSwallowedError({
+        area: "sales",
+        action: "search-exact-candidates",
+        error,
+      });
       return [];
     }
   }
@@ -1473,6 +1549,69 @@ class ConnectedSalesWorkflow implements SalesWorkflowPort {
     }
   }
 
+  /** 收银员选定的商品已加购：排入在线校准，按它自己的身份取价。冻结后不得再登记新的目录续作。 */
+  private revalidateSelectedItem(input: Readonly<{
+    anchor: CatalogIdentity | null;
+    checkoutFence: number;
+    transactionEpoch: number;
+    attempt: LookupAttempt;
+  }>): void {
+    if (
+      input.anchor === null ||
+      !this.catalogRevalidation ||
+      !this.preparedCheckoutGate.isMutable()
+    ) {
+      return;
+    }
+    this.trackCatalogWork(
+      this.applyRemoteScanResult({
+        ...input,
+        lookupCode: normalizeLookupCode(input.anchor.lookupCode),
+      }),
+    );
+  }
+
+  /**
+   * 待选卡片的价格来自本地目录，可能还是改价前的旧价：核价后把同码候选的现价发给页面。
+   * 只影响显示，不碰购物车；离线、查不到或失败都保留卡片上的本地价。
+   */
+  private async refreshLookupSelectionPrices(
+    lookupCode: string,
+  ): Promise<void> {
+    const revalidation = this.catalogRevalidation;
+    if (!revalidation || this.lookupSelectionRefreshListeners.size === 0) {
+      return;
+    }
+    try {
+      await this.catalogWorkScheduler.yieldToUi();
+      const result = await revalidation.revalidate(lookupCode);
+      if (this.catalogWorkDisposed || result.kind !== "found") return;
+      this.sessionGuard.assertActive();
+      const refresh: SalesLookupSelectionRefresh = Object.freeze({
+        lookupCode,
+        candidates: Object.freeze(
+          this.scopeLookupCandidates(
+            result.candidates ?? [result.item],
+            lookupCode,
+          ).map(toLookupCandidate),
+        ),
+      });
+      for (const listener of [...this.lookupSelectionRefreshListeners]) {
+        try {
+          listener(refresh);
+        } catch {
+          // 已卸载页面的监听器不能阻断其他订阅者。
+        }
+      }
+    } catch (error) {
+      reportSwallowedError({
+        area: "sales",
+        action: "lookup-selection-price-refresh",
+        error,
+      });
+    }
+  }
+
   private async requireExactCatalogItem(
     lookupCode: string,
   ): Promise<LocalCatalogMatch> {
@@ -1486,6 +1625,34 @@ class ConnectedSalesWorkflow implements SalesWorkflowPort {
       );
     }
     return match;
+  }
+
+  /**
+   * 「无码商品」主档（OPENITEM）的就绪保障。
+   *
+   * 中文注释：
+   * 1. 本机目录（含在线覆盖层）已有本店 OPENITEM → 什么都不做。
+   * 2. 没有（新装机整店目录还在下载、尚未启用）→ 走与扫码相同的在线单品校准；
+   *    它会把服务端结果可靠写入覆盖层，随后的精确查询就能从覆盖层命中。
+   * 3. 离线、服务端也查不到或本地暂不可读都静默返回：由调用方的精确查询按「目录查不到」失败，
+   *    不在这里改变失败口径，也不绕过授权与审计。
+   */
+  private async ensureOpenItemCatalogEntry(): Promise<void> {
+    const revalidation = this.catalogRevalidation;
+    if (!revalidation) return;
+    try {
+      const local = await this.requireCatalog().findExact(OPEN_ITEM_LOOKUP_CODE);
+      if (local && local.storeCode === this.identity.storeCode) return;
+    } catch (error) {
+      // 本地目录暂不可读时仍尝试在线补查；补查结果只写覆盖层。
+      reportSwallowedError({
+        area: "sales",
+        action: "open-item-local-lookup",
+        error,
+      });
+    }
+    this.sessionGuard.assertActive();
+    await revalidation.revalidate(OPEN_ITEM_LOOKUP_CODE);
   }
 
   private async applyRemoteScanResult(input: Readonly<{
@@ -1573,7 +1740,14 @@ class ConnectedSalesWorkflow implements SalesWorkflowPort {
         });
         return;
       }
-      if (!hasSameCatalogIdentity(anchor, result.item)) return;
+      // 一码多商品时胜出项不一定是收银员选的那个：在全部候选里按身份找回所选商品，
+      // 找不到（含旧版服务端只回胜出项）就保留本地价，绝不套用另一个商品的价格。
+      const refreshed = (result.candidates ?? [result.item]).find(
+        (candidate) =>
+          candidate.storeCode === this.identity.storeCode &&
+          hasSameCatalogIdentity(anchor, candidate),
+      );
+      if (!refreshed) return;
       await this.operations.runTrustedCartMutation({
         permissionCode: SALES_PERMISSIONS.addItem,
         action: "catalog-revalidation",
@@ -1582,12 +1756,20 @@ class ConnectedSalesWorkflow implements SalesWorkflowPort {
         operation: () =>
           this.cart.refreshCatalogItemFromTrustedContinuation(
             anchor,
-            result.item,
+            refreshed,
             input.transactionEpoch,
           ),
       });
-    } catch {
+    } catch (error) {
       // 在线失败、锁屏、换收银员或支付 exclusive lease 均只保留本地结果。
+      // 断网属预期（每次扫码都会碰到），不上报；其余异常留诊断。
+      if (transportFailureErrorCode(error) === null) {
+        reportSwallowedError({
+          area: "sales",
+          action: "remote-scan-revalidation",
+          error,
+        });
+      }
       if (this.isCurrentRemoteLookupAttempt(input)) {
         this.completeLookupAttempt(input.attempt, {
           kind: "failed-blocked",

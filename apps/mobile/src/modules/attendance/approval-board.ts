@@ -40,6 +40,15 @@ export function resolveWorkDateTier(workDate: string, holidayName?: string): Wor
   return "weekday";
 }
 
+/** 分组用的日期：整周补工时归到那一周的周日，不能沉到周一那组去。 */
+function approvalGroupDate(item: AttendanceApproval) {
+  if (item.sourceType === "WeeklyMakeup") {
+    const weekStart = item.makeupWeekStart ?? item.workDate?.slice(0, 10);
+    return weekStart ? shiftDateOnly(weekStart, 6) : "";
+  }
+  return item.workDate?.slice(0, 10) ?? "";
+}
+
 /**
  * 按工作日分组，最近的在上；组内按提交时间倒序（新提交的在上）。
  * 同组任一条带公假名就整组按公假时薪显示。
@@ -47,7 +56,7 @@ export function resolveWorkDateTier(workDate: string, holidayName?: string): Wor
 export function groupApprovalsByWorkDate(items: AttendanceApproval[]): ApprovalDayGroup[] {
   const groups = new Map<string, AttendanceApproval[]>();
   for (const item of items) {
-    const workDate = item.workDate?.slice(0, 10) ?? "";
+    const workDate = approvalGroupDate(item);
     const key = DATE_PATTERN.test(workDate) ? workDate : "";
     groups.set(key, [...(groups.get(key) ?? []), item]);
   }
@@ -111,16 +120,6 @@ export function shiftDateOnly(value: string, days: number) {
   if (!date) return value;
   date.setUTCDate(date.getUTCDate() + days);
   return date.toISOString().slice(0, 10);
-}
-
-/** 批准分钟只能选 15 的倍数，且不超过候选加班（向下取整到 15）。 */
-export function listOvertimeMinuteOptions(candidateMinutes: number) {
-  const max = Math.max(0, Math.floor(candidateMinutes / 15) * 15);
-  return Array.from({ length: max / 15 + 1 }, (_, index) => index * 15);
-}
-
-export function defaultOvertimeMinutes(candidateMinutes: number) {
-  return Math.max(0, Math.floor(candidateMinutes / 15) * 15);
 }
 
 /** 时长统一写成「4h 04m」；不足 1 小时写「45m」。 */
@@ -261,25 +260,6 @@ export function timelinePercent(minutes: number, range: { start: number; end: nu
   return Math.min(100, Math.max(0, ((minutes - range.start) / span) * 100));
 }
 
-/** 漏下班：上班时间与系统自动下班时间（最后一段）。 */
-export function resolveMissingClockOutTimes(session: AttendanceScheduleSession) {
-  const workDate = session.workDate.slice(0, 10);
-  const last = session.segments[session.segments.length - 1];
-  const clockIn = minutesFromWorkDay(punchLocalDateTime(last?.clockIn), workDate);
-  const autoPunch = last?.clockOut?.isSystemAutoClockOut ? last.clockOut : undefined;
-  return {
-    clockIn,
-    autoClockOutPunchGuid: autoPunch?.punchGuid || undefined,
-    autoClockOut: autoPunch ? minutesFromWorkDay(punchLocalDateTime(autoPunch), workDate) : undefined,
-  };
-}
-
-/** 年月日 + 分钟 → 本地 YYYY-MM-DDTHH:mm（补卡请求用）。 */
-export function workDayMinutesToLocal(workDate: string, minutes: number) {
-  const dayOffset = Math.floor(minutes / 1440);
-  return `${shiftDateOnly(workDate.slice(0, 10), dayOffset)}T${formatClockMinutes(minutes)}`;
-}
-
 // ───────────────────────── 按人合并（同一工作日） ─────────────────────────
 
 export interface ApprovalPersonGroup {
@@ -290,6 +270,8 @@ export interface ApprovalPersonGroup {
 }
 
 function personKey(item: AttendanceApproval) {
+  // 整周补工时说的是一整周，不和周日当天的审核并成一张卡。
+  if (item.sourceType === "WeeklyMakeup") return item.approvalGuid;
   return item.applicantUserGuid?.trim().toLowerCase() || item.employeeName?.trim() || item.approvalGuid;
 }
 
@@ -301,6 +283,8 @@ export function approvalEventMinutes(item: AttendanceApproval) {
   if (item.sourceType === "PunchAdjustment" && item.adjustment) {
     return minutesFromWorkDay(item.adjustment.originalPunchTimeLocal ?? item.adjustment.requestedPunchTimeLocal, workDate);
   }
+  // 缺勤：没有打卡时间，按排班开始时间排进同人同天的顺序里。
+  if (item.sourceType === "NoShow") return clockToMinutes(item.scheduleStartTime);
   return undefined;
 }
 

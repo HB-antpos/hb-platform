@@ -3,6 +3,7 @@ import {
   useEffect,
   useState,
   useSyncExternalStore,
+  type ReactNode,
 } from "react";
 import { useTranslation } from "react-i18next";
 import {
@@ -11,7 +12,6 @@ import {
   ScrollView,
   StyleSheet,
   Text,
-  useWindowDimensions,
   View,
 } from "react-native";
 
@@ -46,7 +46,14 @@ import {
 import { PosPill, type PosPillTone } from "@/ui/controls/pos-pill";
 import { PosPressable } from "@/ui/controls/pos-pressable";
 import { PosSegmented } from "@/ui/controls/pos-segmented";
+import {
+  applyManualKeyboardKey,
+  PosManualKeyboardDock,
+  PosManualKeyboardToggle,
+  usePosManualKeyboard,
+} from "@/ui/keyboard/pos-manual-keyboard";
 import { PosPageHeader, PosScreenFrame } from "@/ui/shell/pos-screen-frame";
+import { usePosViewport } from "@/ui/shell/pos-viewport-fit";
 import {
   createPosStyles,
   posColors,
@@ -94,9 +101,14 @@ export function localHistoryLayoutForWidth(
       };
 }
 
+/** 路由收到 BLE 扫码枪的码后交给页面：id 递增保证同一个码连扫两次也会再次触发筛选。 */
+export type HistoryScannedKeyword = Readonly<{ id: number; value: string }>;
+
 type LocalHistoryScreenProps = Readonly<{
   presenter: LocalHistoryScreenPresenter;
   onBack?(): void;
+  /** BLE 扫码枪扫到的小票短码 / 订单号：填入关键字并立即按当前日期范围筛选。 */
+  scannedKeyword?: HistoryScannedKeyword | null;
 }>;
 
 export type LocalHistoryScreenPresenter = Pick<
@@ -124,6 +136,7 @@ type DetailsPaneKey = "details" | "receiptPreview";
 export function LocalHistoryScreen({
   presenter,
   onBack,
+  scannedKeyword = null,
 }: LocalHistoryScreenProps) {
   usePosThemeVersion();
   const state = useSyncExternalStore(
@@ -131,7 +144,8 @@ export function LocalHistoryScreen({
     presenter.getState,
     presenter.getState,
   );
-  const { width } = useWindowDimensions();
+  // 用缩放前的排版尺寸分档：iPad 竖屏 / 小窗口时整套界面按横屏尺寸排版再缩小，分档要跟实际排版一致。
+  const { width } = usePosViewport();
   const layout = localHistoryLayoutForWidth(width);
   const { i18n } = useTranslation();
   const locale = resolveLocalHistoryLocale(
@@ -151,6 +165,8 @@ export function LocalHistoryScreen({
     ),
   );
   const [keyword, setKeyword] = useState(state.filters.keyword ?? "");
+  // 安卓平板插着扫码枪时系统不弹软键盘：搜索框配一个 App 内键盘。
+  const manualKeyboard = usePosManualKeyboard();
   const [filterError, setFilterError] = useState<
     "date" | "query" | null
   >(null);
@@ -166,6 +182,7 @@ export function LocalHistoryScreen({
       from: fromDate,
       to: toDate,
     },
+    keywordOverride: string = keyword,
   ) => {
     const range = localHistoryBusinessDayRange(
       dates.from,
@@ -179,7 +196,7 @@ export function LocalHistoryScreen({
     try {
       presenter.setFilters({
         ...range,
-        keyword: nullableText(keyword),
+        keyword: nullableText(keywordOverride),
       });
     } catch {
       setFilterError("query");
@@ -189,9 +206,40 @@ export function LocalHistoryScreen({
     void presenter.refresh();
   };
 
+  // 路由交来的扫码关键字：立刻填入并筛选（只在 id 变化时触发，重渲染不会重复筛选）。
+  useEffect(() => {
+    if (!scannedKeyword) return;
+    setKeyword(scannedKeyword.value);
+    applyFilters(undefined, scannedKeyword.value);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [scannedKeyword?.id]);
+
   return (
     <PosScreenFrame
       active="local-history"
+      footer={
+        manualKeyboard.visible ? (
+          <PosManualKeyboardDock
+            locale={locale}
+            onClose={manualKeyboard.close}
+            onEditKey={(key) => {
+              setKeyword((current) =>
+                applyManualKeyboardKey(current, key).slice(
+                  0,
+                  LOCAL_HISTORY_KEYWORD_MAX_LENGTH,
+                ),
+              );
+              if (filterError === "query") setFilterError(null);
+            }}
+            onSubmit={() => {
+              manualKeyboard.close();
+              applyFilters();
+            }}
+            submitLabel={t("action.apply")}
+            testID="local-history-manual-keyboard"
+          />
+        ) : null
+      }
       header={
         <PosPageHeader
           actions={
@@ -286,6 +334,17 @@ export function LocalHistoryScreen({
             setKeyword(value);
             if (filterError === "query") setFilterError(null);
           }}
+          keyboardToggle={
+            manualKeyboard.supported ? (
+              <PosManualKeyboardToggle
+                active={manualKeyboard.visible}
+                locale={locale}
+                onPress={manualKeyboard.toggle}
+                testID="local-history-keyword-keyboard"
+              />
+            ) : null
+          }
+          keyboardActive={manualKeyboard.visible}
           placeholder={t("filters.keywordPlaceholder")}
           testID="local-history-keyword"
           value={keyword}
@@ -914,6 +973,8 @@ function SummaryRow({
 /** 搜索框：放大镜图标 + 输入框，外框与日期框同高（56）。 */
 function SearchField({
   compact,
+  keyboardActive = false,
+  keyboardToggle = null,
   label,
   maxLength,
   onChangeText,
@@ -922,6 +983,10 @@ function SearchField({
   value,
 }: Readonly<{
   compact: boolean;
+  /** App 内键盘正对着这个框：不再让系统输入法一起弹出。 */
+  keyboardActive?: boolean;
+  /** 输入框右侧的键盘图标键（仅安卓平板传入）。 */
+  keyboardToggle?: ReactNode;
   label: string;
   maxLength?: number;
   onChangeText(value: string): void;
@@ -947,10 +1012,12 @@ function SearchField({
         placeholder={placeholder}
         placeholderTextColor={posColors.placeholder}
         selectionColor={posColors.accent}
+        showSoftInputOnFocus={!keyboardActive}
         style={styles.searchInput}
         testID={testID}
         value={value}
       />
+      {keyboardToggle}
     </View>
   );
 }

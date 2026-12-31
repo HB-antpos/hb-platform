@@ -71,6 +71,18 @@ export interface PunchDiagnosticEvent {
   permissionBefore?: PunchPermissionSnapshot;
   permissionAfter?: PunchPermissionSnapshot;
   verification?: PunchVerificationSummary;
+  /** 出事前各阶段已花的时间（毫秒），用来分清时间耗在网络还是等定位。 */
+  stageMs?: Partial<Record<PunchDiagnosticTimedStage, number>>;
+  /** 本次扫码期间 App 离开前台的次数与时长：等定位时切走 / 锁屏会让打卡丢失。 */
+  appAway?: { count: number; inactiveMs: number; backgroundMs: number };
+}
+
+/** 上报耗时的阶段：解析二维码、读今日状态、等定位、提交。 */
+export type PunchDiagnosticTimedStage = "resolve" | "today" | "location" | "punch";
+const TIMED_STAGES: PunchDiagnosticTimedStage[] = ["resolve", "today", "location", "punch"];
+
+function toMs(value: number | undefined) {
+  return typeof value === "number" && Number.isFinite(value) ? Math.max(0, Math.round(value)) : undefined;
 }
 
 export interface PunchDiagnosticContext {
@@ -215,6 +227,13 @@ export function buildPunchDiagnosticLog(input: {
     put("verifyLocationPermission", clipDiagnosticText(event.verification.locationPermission, 40));
     put("verifyNetworkStatus", clipDiagnosticText(event.verification.networkStatus, 40));
     put("verifyNetworkMode", clipDiagnosticText(event.verification.networkVerification, 40));
+  }
+  // 只取白名单里的阶段，属性名固定为 resolveMs / todayMs / locationMs / punchMs。
+  for (const stage of TIMED_STAGES) put(`${stage}Ms`, toMs(event.stageMs?.[stage]));
+  if (event.appAway) {
+    put("awayCount", toMs(event.appAway.count));
+    put("awayInactiveMs", toMs(event.appAway.inactiveMs));
+    put("awayBackgroundMs", toMs(event.appAway.backgroundMs));
   }
   for (const [key, value] of Object.entries(context.properties ?? {})) {
     if (value !== undefined && value !== null && !(key in properties)) properties[key] = value;

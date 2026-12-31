@@ -2,6 +2,7 @@ import type {
   WpfPolicySummary,
   WpfRelease,
   WpfReleasePolicyRequest,
+  WpfStoreSummary,
   WpfTargetScope,
 } from "./types";
 
@@ -134,6 +135,102 @@ export function inferRollback(
     normalizeVersion(currentTargetVersion),
   );
   return comparison !== null && comparison < 0;
+}
+
+/**
+ * 被当前策略引用（等于目标版本或最低支持版本）的版本不能禁用，否则检查更新会失去有效目标。
+ * 与 Web isPolicyReferencedRelease 同口径；版本号按后端 VersionsEqual 的做法先归一化再比。
+ */
+export function isPolicyReferencedRelease(
+  release: Pick<
+    WpfRelease,
+    "version" | "targetVersion" | "minimumSupportedVersion"
+  >,
+) {
+  const version = normalizeVersion(release.version);
+  if (!version) return false;
+  return [release.targetVersion, release.minimumSupportedVersion].some(
+    (referenced) => normalizeVersion(referenced ?? "") === version,
+  );
+}
+
+/** 行内「设为发布目标 / 回退到该版本」是否可用（与 Web cannotPromote 同口径）：策略已读到、版本已启用且不是当前目标。 */
+export function canPromoteRelease(
+  release: Pick<WpfRelease, "isActive" | "isCurrent">,
+  policyReady: boolean,
+) {
+  return policyReady && release.isActive && !release.isCurrent;
+}
+
+/**
+ * 换目标版本时沿用的最低支持版本（与 Web getEffectiveWpfMinimumSupportedVersion 同口径）：
+ * 没填就取目标版本；高于目标（回退到比旧最低版本还低的版本）时压到目标版本，避免生成非法区间。
+ */
+export function getEffectiveMinimumSupportedVersion(
+  targetVersion: string,
+  minimumSupportedVersion: string | null | undefined,
+) {
+  const target = normalizeVersion(targetVersion);
+  const minimum = normalizeVersion(minimumSupportedVersion ?? "");
+  if (!target) return minimum;
+  if (!minimum) return target;
+  const comparison = compareVersions(minimum, target);
+  return comparison !== null && comparison > 0 ? target : minimum;
+}
+
+/**
+ * 行内「设为发布目标 / 回退到该版本」要提交的策略（与 Web handleSetCurrent 同口径）：
+ * 只换目标版本，强制更新开关与投放范围沿用服务器当前策略；尚无策略时按「全部机器、不强制」创建首条。
+ * 低于当前策略目标即回退，带上 rollbackConfirmed（后端只认这个字段，没带会拒绝）。
+ */
+export function buildPromotePolicyRequest(
+  release: Pick<WpfRelease, "channel" | "version" | "minimumSupportedVersion">,
+  summary: WpfPolicySummary | null,
+): WpfReleasePolicyRequest {
+  const targetVersion = normalizeVersion(release.version);
+  const targetScope = normalizeTargetScope(summary?.targetScope);
+  const isRollback = inferRollback(targetVersion, summary?.targetVersion);
+  return {
+    channel: release.channel,
+    targetVersion,
+    minimumSupportedVersion: getEffectiveMinimumSupportedVersion(
+      targetVersion,
+      summary?.minimumSupportedVersion ||
+        release.minimumSupportedVersion ||
+        release.version,
+    ),
+    forceUpdate: Boolean(summary?.forceUpdate),
+    isRollback,
+    rollbackConfirmed: isRollback || undefined,
+    targetScope,
+    targetStoreGuids:
+      targetScope === "stores" ? [...(summary?.targetStoreGuids ?? [])] : [],
+    targetDeviceRegistrationIds:
+      targetScope === "devices"
+        ? [...(summary?.targetDeviceRegistrationIds ?? [])]
+        : [],
+  };
+}
+
+/** 分店显示名：「代码 · 名称」，都没有时退回分店标识。 */
+export function getStoreLabel(
+  store: Pick<WpfStoreSummary, "storeGuid" | "storeCode" | "storeName">,
+) {
+  return (
+    [store.storeCode, store.storeName].filter(Boolean).join(" · ") ||
+    store.storeGuid
+  );
+}
+
+/** 目标分店搜索：按显示名（分店代码 / 名称）不区分大小写过滤，关键字为空时原样返回。 */
+export function filterStoresByKeyword<
+  T extends Pick<WpfStoreSummary, "storeGuid" | "storeCode" | "storeName">,
+>(stores: readonly T[], keyword: string): T[] {
+  const needle = keyword.trim().toLowerCase();
+  if (!needle) return [...stores];
+  return stores.filter((store) =>
+    getStoreLabel(store).toLowerCase().includes(needle),
+  );
 }
 
 export function getPolicySummary(

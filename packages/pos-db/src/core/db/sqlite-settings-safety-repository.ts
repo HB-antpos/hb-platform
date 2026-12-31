@@ -37,7 +37,13 @@ export class SqliteSettingsSafetyRepository {
                THEN 1
                ELSE 0
              END
-           ) AS invalid_line_count
+           ) AS invalid_line_count,
+           EXISTS (
+             SELECT 1
+             FROM payment_order_draft_bindings closed_draft
+             WHERE closed_draft.order_guid = orders.order_guid
+               AND closed_draft.state IN ('Abandoned', 'CancelledClosed')
+           ) AS closed_payment_draft
          FROM local_orders orders
          LEFT JOIN local_order_lines lines
            ON lines.order_guid = orders.order_guid
@@ -54,6 +60,7 @@ export class SqliteSettingsSafetyRepository {
            attempts.provider,
            attempts.operation,
            attempts.amount_cents,
+           attempts.provider_environment,
            orders.state AS order_state,
            COUNT(tenders.tender_guid) AS bound_tender_count,
            SUM(
@@ -95,6 +102,7 @@ export class SqliteSettingsSafetyRepository {
            attempts.provider,
            attempts.operation,
            attempts.amount_cents,
+           attempts.provider_environment,
            orders.state
          ORDER BY attempts.attempt_id`,
       );
@@ -108,7 +116,10 @@ export class SqliteSettingsSafetyRepository {
          ORDER BY message_id`,
       );
       const auditRows = await transaction.getAll<AuditSafetyRow>(
-        `SELECT event_id, uploaded_at_iso, delivery_state
+        `SELECT event_id, uploaded_at_iso, delivery_state, event_type,
+           CASE WHEN json_valid(payload_json)
+             THEN json_extract(payload_json, '$.outcome')
+           END AS outcome
          FROM audit_events
          ORDER BY event_id`,
       );
@@ -147,6 +158,7 @@ type OrderSafetyRow = Readonly<{
   sale_line_count: unknown;
   return_line_count: unknown;
   invalid_line_count: unknown;
+  closed_payment_draft: unknown;
 }>;
 
 type PaymentSafetyRow = Readonly<{
@@ -156,6 +168,7 @@ type PaymentSafetyRow = Readonly<{
   provider: unknown;
   operation: unknown;
   amount_cents: unknown;
+  provider_environment: unknown;
   order_state: unknown;
   bound_tender_count: unknown;
   invalid_tender_count: unknown;
@@ -172,7 +185,37 @@ type AuditSafetyRow = Readonly<{
   event_id: unknown;
   uploaded_at_iso: unknown;
   delivery_state: unknown;
+  event_type: unknown;
+  outcome: unknown;
 }>;
+
+/**
+ * 收银端系统操作（改服务器、换绑、重置目录、重启、安装远程维护、保存收银设置）的员工审计，以及登录失败 / 被拒，
+ * 恰恰产生在服务器不通、地址填错或设备身份失效的时候。它们若计入待处理数据，会把「改回正确地址 /
+ * 重新注册」这条唯一的恢复路径一起拦住，让设备卡死；它们也不是会因切换而孤立的销售数据。
+ * 所以这些审计照常排队上传，但不计入危险动作的待处理门禁；其余审计（含成功登录）口径不变。
+ */
+const NON_BLOCKING_AUDIT_EVENT_TYPES: ReadonlySet<string> = new Set([
+  "API_SERVER_CHANGE",
+  "DEVICE_REREGISTER",
+  "CATALOG_RESET",
+  "TEST_SALES_DATA_RESET",
+  "SYSTEM_RESTART",
+  "REMOTE_MAINTENANCE_INSTALL",
+  "POS_SETTING_CHANGE",
+]);
+
+function auditBlocksDangerousActions(row: AuditSafetyRow): boolean {
+  const eventType = typeof row.event_type === "string" ? row.event_type : "";
+  if (NON_BLOCKING_AUDIT_EVENT_TYPES.has(eventType)) return false;
+  if (
+    eventType === "CASHIER_LOGIN" &&
+    (row.outcome === "Failed" || row.outcome === "Denied")
+  ) {
+    return false;
+  }
+  return true;
+}
 
 type PrintSafetyRow = Readonly<{
   job_id: unknown;
@@ -226,7 +269,16 @@ function countPendingOrders(
     ) {
       throw new Error("Invalid persisted settings safety order lines.");
     }
+    const closedPaymentDraft = sqliteBoolean(
+      row.closed_payment_draft,
+      "closed payment draft",
+    );
     if (state === "Synced") continue;
+    // 付款草稿已关闭（终端明确取消、从未付款即放弃、全额冲正后关闭）时，订单按设计永久停在
+    // Draft/Completing：不进上传队列，同步记录、本机历史、支付恢复中心都不显示，也没有任何操作能清掉它。
+    // 算作「待同步销售」会让换分店、重新注册永远被挡（12-07 联想 1042-0713 实测）。钱的事实不靠这里把关：
+    // 这类订单上任何未决的付款尝试仍由下面的未决支付计数照常阻断。
+    if ((state === "Draft" || state === "Completing") && closedPaymentDraft) continue;
     // 一笔订单若同时包含销售和退货行，两类风险都必须显式保留。
     if (saleLineCount > 0) {
       pendingSaleCount = incrementSafe(
@@ -308,9 +360,15 @@ function countPaymentConfigurationSensitiveOrders(
       row.matching_tender_count,
       "matching payment tender count",
     );
-    // 订单同步仍会读取当前 Linkly 环境，因此只保护已精确落成 card tender 的订单。
+    // 订单上传用付款时冻结的 Linkly 环境，换通道或换环境都不影响补传；
+    // 只有没冻结环境的历史付款仍要读当前配置，才保护已精确落成 card tender 的订单。
+    // 否则连不上服务器时，刚用 Linkly 收完款、还没传上去的订单会挡住改用 Zeller。
+    const environmentFrozen =
+      row.provider_environment === "Sandbox" ||
+      row.provider_environment === "Production";
     if (
       provider === "linkly-cloud" &&
+      !environmentFrozen &&
       persistedOrderState !== "Synced" &&
       matchingTenderCount === 1
     ) {
@@ -343,22 +401,26 @@ function countPendingDurableWrites(input: Readonly<{
       }
       // rejected 是投递终态：服务端已拒收或本地诊断被隔离，上传器永不再选中；
       // 计入待处理只会让危险操作永久阻断且无可处理路径，业务事实仍保留在本地。
-      if (deliveryState === "pending") {
+      if (deliveryState === "pending" && auditBlocksDangerousActions(row)) {
         count = incrementSafe(count, "pending durable write count");
       }
     } else {
       canonicalIso(row.uploaded_at_iso, "audit uploaded timestamp");
     }
   }
+  // 打印与钱箱只计“尚未下发、仍会被自动队列发出”的任务。其余未成功状态没有处理出口：
+  // Ambiguous / Unknown 禁止重放且无结案流程，Failed 的人工重试没有界面入口，进程中断遗留的
+  // Sending / Requested 也不会恢复；计入只会让换绑、改服务器等恢复路径永久阻断。正在执行的
+  // 硬件动作由组合根的 hasFulfilmentInFlight 另行拦截。记录原样保留，状态损坏仍失败关闭。
   for (const row of input.printRows) {
     requiredIdentifier(row.job_id, "print job id");
-    if (printState(row.state) !== "Printed") {
+    if (printState(row.state) === "Queued") {
       count = incrementSafe(count, "pending durable write count");
     }
   }
   for (const row of input.drawerRows) {
     requiredIdentifier(row.event_id, "drawer event id");
-    if (drawerState(row.state) !== "Completed") {
+    if (drawerState(row.state) === "Required") {
       count = incrementSafe(count, "pending durable write count");
     }
   }
@@ -522,6 +584,15 @@ function nonNegativeInteger(value: unknown, label: string): number {
     throw new Error(`Invalid persisted settings safety ${label}.`);
   }
   return parsed;
+}
+
+/** SQLite 的 EXISTS 只会是 0 / 1；其它值说明查询或驱动异常，失败关闭。 */
+function sqliteBoolean(value: unknown, label: string): boolean {
+  const parsed = safeInteger(value, label);
+  if (parsed !== 0 && parsed !== 1) {
+    throw new Error(`Invalid persisted settings safety ${label}.`);
+  }
+  return parsed === 1;
 }
 
 function incrementSafe(value: number, label: string): number {

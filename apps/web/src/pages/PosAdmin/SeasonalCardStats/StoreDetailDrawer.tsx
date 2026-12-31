@@ -49,6 +49,8 @@ function DetailBody({
   const unassigned = t('seasonalCardStats.unassignedSupplier')
   const matrix = buildSupplierMatrix(detail.currentBatches, unassigned)
   const comparison = buildYearComparison(detail.totalQuantity, detail.previousYearTotalQuantity)
+  const costOf = (code: string | null) => detail.supplierCosts.find((item) => item.localSupplierCode === code)
+  const costText = (cost: number | null) => (cost === null ? t('seasonalCardStats.cost.unset') : formatMoney(cost))
   const lineLabels = {
     other: otherLabel,
     unitPrice: (price: string) => t('seasonalCardStats.drawer.unitPriceSuffix', { price }),
@@ -68,6 +70,13 @@ function DetailBody({
         <div>
           <small>{t('seasonalCardStats.drawer.remainingAmount')}</small>
           <strong>{detail.isFilled ? formatMoney(detail.totalAmount) : EMPTY_VALUE}</strong>
+        </div>
+        <div>
+          <small>{t('seasonalCardStats.drawer.remainingCost')}</small>
+          <strong>{detail.isFilled ? costText(detail.totalCost) : EMPTY_VALUE}</strong>
+          {detail.totalCost !== null && detail.uncostedQuantity > 0 ? (
+            <small>{t('seasonalCardStats.cost.partial', { count: formatCount(detail.uncostedQuantity) })}</small>
+          ) : null}
         </div>
       </div>
 
@@ -108,7 +117,12 @@ function DetailBody({
                     })}
                     <td className="is-num">
                       <b>{formatCount(row.totalQuantity)}</b>
-                      <small className="seasonal-card-stats-unit">{formatMoney(row.totalAmount)}</small>
+                      <small className="seasonal-card-stats-unit">
+                        {t('seasonalCardStats.bySupplier.retail', { amount: formatMoney(row.totalAmount) })}
+                      </small>
+                      <small className="seasonal-card-stats-unit">
+                        {t('seasonalCardStats.bySupplier.cost', { amount: costText(costOf(row.supplierCode)?.cost ?? null) })}
+                      </small>
                     </td>
                   </tr>
                 ))}

@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 管家界面图标：屏幕共享。24 网格，颜色由代码着色。 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+  <path
+      android:pathData="M4.5,4h15A1.5,1.5 0 0 1 21,5.5v9A1.5,1.5 0 0 1 19.5,16h-15A1.5,1.5 0 0 1 3,14.5v-9A1.5,1.5 0 0 1 4.5,4zM8,20h8M12,16v4"
+      android:strokeColor="#FF000000"
+      android:strokeWidth="1.9"
+      android:strokeLineCap="round"
+      android:strokeLineJoin="round" />
+</vector>

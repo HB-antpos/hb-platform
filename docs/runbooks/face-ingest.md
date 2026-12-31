@@ -77,7 +77,7 @@ sudo chmod 600 .env
 | `FACE_INGEST_STORAGE_HOST_PATH` | 必填 | 原始报文宿主机目录 |
 | `FACE_INGEST_CONFIG_HOST_PATH` | 必填 | `cameras.json` 所在宿主机目录（整个目录只读挂载） |
 | `FACE_INGEST_CAPTURE_ENABLED` | `false` | 是否落盘；关闭时鉴权通过照样回 200，但请求体读掉丢弃 |
-| `FACE_INGEST_RETENTION_DAYS` | `7` | 保留天数 |
+| `FACE_INGEST_RETENTION_DAYS` | `7` | 保留天数（新加坡生产 2026-12-05 起为 `5`，见第 10 节） |
 | `FACE_INGEST_MAX_TOTAL_BYTES` | `5368709120`（5 GB） | 已存 `.bin` + `.json` 总量上限 |
 | `FACE_INGEST_MAX_FILE_COUNT` | `100000` | 已存文件数上限：`.bin`、`.json` 各算 1 个（10 万个文件约 5 万条报文），与 `/health` 的 `storedFileCount` 同口径 |
 | `FACE_INGEST_MIN_FREE_DISK_BYTES` | `10737418240`（10 GB） | 存储所在盘剩余低于此值即停止落盘 |
@@ -438,7 +438,7 @@ find /www/wwwlogs -type f | {
 1. 在门店内网用浏览器登录摄像机 Web 页面（菜单名称随固件不同，试点机型多为国内固件）。
 2. **配置 → 网络 → 高级配置 → 报警主机**（Alarm Server；老固件叫 HTTP 监听 / HTTP Listening），选一个空闲条目：
    - 协议：**HTTPS**
-   - 地址类型：域名；域名：**`hotbargain.vip`**
+   - 地址类型：域名；域名：**`hotbargain.vip`**（1013 的 001 改用 `face.hotbargain.vip`，只改域名，步骤见 17.13「改摄像头」）
    - 端口：**443**
    - URL：**`/face-ingest/hik/v1/<token>`**（token 见第 4 节）
    - 认证方式：none（token 已在 URL 里；只有 URL 带不了 token 时才按 4.1 节改用 Basic）
@@ -554,6 +554,7 @@ ssh -i "$HOTBARGAIN_SSH_KEY" ubuntu@hotbargain.vip "sudo rm -rf '/www/HBWeb/face
   清理跑在容器里：容器停止或起不来期间自动清理暂停，恢复后启动的第一轮会补删超期报文；容器被删除（第 12 节下线）后就不会再清理。
 - 调大上限前先看盘：剩余空间必须明显高于 `FACE_INGEST_MIN_FREE_DISK_BYTES`，给主后端、收银后端和 Docker 构建留余量；改 `.env` 后按第 6 节方式重建容器。
 - 容器日志 json-file `50m × 5`，最多约 250 MB。
+- **2026-12-05 事件**：新加坡只有 1013 一台摄像机，原始报文每天约 0.6–1.0 GB，保留 7 天就超过 5 GB 上限。UTC 04:26:49（悉尼 15:26）起，日志持续出现 `Face ingest storage guard tripped; request body discarded reason=MaxTotalBytes`，推送被全部丢弃到闭店：腾讯云比对、客流计数、名单提醒都停了，悉尼影子机靠镜像照常收到。清理日志一直是 `deletedFiles=0`，因为没有文件超过保留期。处理（用户拍板）：`.env` 的 `FACE_INGEST_RETENTION_DAYS` 从 7 改为 5（备份 `.env.bak-retention-5d-20261205221050`），只重建 `face-ingest`（`up -d --no-build face-ingest`），重建前后用 `docker compose ... config` 和运行中的容器逐项比对，只有 `FaceIngest__RetentionDays` 一项不同。启动后第一轮清理删掉 24,864 个文件、1.66 GB（截止到 UTC 11-30 11:11，按文件名里的接收时间，不按整天），剩 3.71 GB，磁盘占用 87% → 85%。回滚：换回备份的 `.env` 再重建。**以后再看到这条 Warning**，先用 `du -sh raw/*` 看每天的量；新增摄像机之前，按「每天的量 × 保留天数 < 5 GB」重新算一遍保留天数。
 
 ```bash
 df -h /www
@@ -606,7 +607,7 @@ sudo find "${DATA_DIR:?}/raw" -mindepth 1 | wc -l                               
 ```text
 摄像机 → Nginx → 接收端点（P0 逻辑不变：鉴权 → 原样落盘 raw/ → 立刻 200）
                      ↓（完全解耦，处理慢 / 库挂 / COS 挂都不影响回 200）
-         后台处理器 CaptureProcessingService（每 5 秒一轮，每轮最多 50 条，串行）
+         后台处理器 CaptureProcessingService（每 5 秒一轮，每轮最多 50 条；同店串行、跨店并行，最多同时 4 家店）
            找 raw/ 下有 .json、没有 .processed / .failed、.retry 已到期的报文
            → 宽容解析（JSON / XML / 裸 XML、不规范 multipart，失败也不丢：记 ParseStatus / ParseNote）
            → 存图（COS 开：私有桶；COS 关：本地 images/）
@@ -682,7 +683,7 @@ FACE_INGEST_DB_CONNECTION=Server=db.example.invalid,1433;Database=HBweb;User ID=
 ```
 
 启动校验：连接串格式非法、`FACE_INGEST_COS_ENABLED=true` 但桶 / 地域 / 两个密钥缺任何一个 → 容器起不来，`docker logs` 只报键名、不打印值；
-连接串格式对但连不上 → 照常启动，接收端点 503（13.1）。处理节奏（`ProcessingIntervalSeconds=5`、`ProcessingBatchSize=50`、`ProcessingMaxAttempts=10`）、
+连接串格式对但连不上 → 照常启动，接收端点 503（13.1）。处理节奏（`ProcessingIntervalSeconds=5`、`ProcessingBatchSize=50`、`ProcessingParallelism=4`、`ProcessingMaxAttempts=10`）、
 摄像机表刷新周期（30 秒）、COS 键前缀（`face-ingest`）与是否上传原始报文（`UploadRawBody=false`）沿用 appsettings 默认，不开放 `.env` 覆盖。
 
 ### 13.5 从 `cameras.json` 迁到 `FaceCamera` 表
@@ -910,17 +911,22 @@ sqlcmd -S <主库地址> -d HBweb -U <管理员账号> -I -b -i services/backend
 
 | 项目 | 值 |
 | --- | --- |
-| 页面 | Web 后台 → 系统 → **人脸比对**，路由 `/system/face-match`；页签按权限显示：门店档案、员工同意与登记、客流统计、不受欢迎人员名单、复核任务、误报统计、审计 |
+| 页面 | Web 后台 → 系统 → **人脸比对**，路由 `/system/face-match`；页签按权限显示：命中、门店档案、员工同意与登记、不受欢迎人员名单、复核任务、误报统计、审计（客流统计已挪到 `/pos-admin/store-traffic`） |
 | 接口 | `/api/react/v1/face-match/...`，所有响应 `Cache-Control: no-store`；图片只经服务端转发（`Content-Type` 只会是 `image/jpeg` / `image/png`，`nosniff`），浏览器永远拿不到 COS 地址 |
-| 管理员 | Admin 角色靠角色放行；下面五个权限**都不挂任何角色模板**，其他账号只有被管理员在「角色管理」里显式授予才可见，五个码互相独立 |
+| 管理员 | Admin 角色靠角色放行；下面的人脸权限**都不挂任何角色模板**（只有 `StoreTraffic.View` 默认给店长），其他账号只有被管理员在「角色管理」里显式授予才可见，各码互相独立 |
+
+> 2026-11-30 起权限已拆分，见 16.14；下表为拆分后的口径。
 
 | 权限码 | 能做什么 |
 | --- | --- |
-| `FaceMatch.Manage` | 门店档案与闸门、员工同意（含同意书扫描件）、员工登记与撤回、审计查询 |
-| `FaceMatch.Traffic.View` | 客流统计页（只有计数，没有任何生物信息）；非管理员只能看自己所属门店 |
+| `FaceMatch.Manage`（管理员工人脸登记） | 员工同意（含同意书扫描件）、员工登记与撤回、审计查询 |
+| `FaceMatch.Settings.Manage`（管理人脸比对设置） | 门店档案与闸门（运行模式、开关、自动确认阈值、允许拍摄对象、时区、合规记录、启用前置检查） |
+| `StoreTraffic.View`（查看分店客流统计，分类「报表」） | 客流统计（只有计数，没有任何生物信息）；Web `/pos-admin/store-traffic`、App「分店客流」；非管理员只能看自己所属门店。取代已下线的 `FaceMatch.Traffic.View` |
 | `FaceMatch.Unwelcome.Manage` | 提交、查看、撤回不受欢迎人员名单条目（含参考照片上传）、录入申诉说明 |
 | `FaceMatch.Unwelcome.Approve` | 批准条目；非管理员的批准人必须不同于提交人，**管理员一个人批准即可生效**（可批准自己提交的条目） |
-| `FaceMatch.Unwelcome.Review` | 收到命中提示、人工复核（一个人就够）、**服务端转发查看命中图与参考照片**（每次查看写持久审计）；非管理员只能处理自己所属门店的任务 |
+| `FaceMatch.Unwelcome.Hits.View`（查看不受欢迎命中） | 只读看所属门店的命中列表与详情（现场图 + 名单参考照片，逐次审计），不能复核 |
+| `FaceMatch.Unwelcome.Notify`（接收不受欢迎命中通知） | 接收命中推送与红色数字；隐含查看命中 |
+| `FaceMatch.Unwelcome.Review` | 人工复核（一个人就够）、**服务端转发查看命中图与参考照片**（每次查看写持久审计）；隐含查看命中；非管理员只能处理自己所属门店的任务 |
 
 接口一览（`GET /config` 任一权限可读；`unwelcome/entries` 列表需 Manage 或 Approve；`unwelcome/stats` 需三个名单权限任一）：
 
@@ -934,6 +940,9 @@ sqlcmd -S <主库地址> -d HBweb -U <管理员账号> -I -b -i services/backend
 | `GET /traffic?store&from&to` | 客流（按门店本地营业日；单日带分小时），**唯一访客数为估算** |
 | `GET /audit` | 持久审计查询 |
 | `GET/POST /unwelcome/entries`、`POST …/{id}/approve`、`…/withdraw`、`…/dispute-note` | 名单条目 |
+| `POST /unwelcome/entries/{id}/renew` | 续期（`Unwelcome.Approve`；请求体 `{ expiresAtUtc }`）：生效中的条目延长到期日；到期后仍在宽限期内的条目重新在腾讯云建人并恢复生效。规则见 16.5，审计 `unwelcome.entry.renew`（`Result` = `extended` / `reactivated`） |
+| `GET /unwelcome/entries/{id}/photos/{index}` | 名单条目参考照片（条目列表「查看照片」；`Unwelcome.Manage` 或 `Approve` 任一，门店范围同条目列表，只给待批准 / 已生效 / 到期后仍在宽限期内的条目，每次查看审计 `unwelcome.entry.view-photo`） |
+| `POST /unwelcome/entries/thumbnails` | 条目列表的缩略图（请求体 `{ entryIds: [...] }`，1–30 个；每个条目返回第 1 张参考照片的 128 像素 JPEG）：权限与可见规则同上一行；编号非法 / 不存在 / 不在门店范围一律 `denied`；**每次批量请求只记一条审计** `unwelcome.entry.thumbnails.view`（`Result` = `n=成功张数`，不含条目编号） |
 | `GET /unwelcome/tasks`、`POST …/{id}/review`、`GET …/{id}/image`、`GET …/{id}/reference/{index}` | 复核任务、一人复核、命中图、条目参考照片 |
 | `GET /unwelcome/stats` | 误报统计（按条目与相似度区间的驳回率） |
 
@@ -948,6 +957,7 @@ sqlcmd -S <主库地址> -d HBweb -U <管理员账号> -I -b -i services/backend
 | `FACE_MATCH_CAPTURE_RETENTION_DAYS` | `7` | `FaceCaptureEvent` / `FaceCaptureImage` 行的保留天数（后台任务③）；小于 1 视为 7 |
 | `FACE_MATCH_ENROLLMENT_QUALITY_CONTROL` | `2` | 员工登记照 / 名单参考照片的腾讯云质量控制等级（0 不控制 … 4 很高）；非法值回到 2 |
 | `FACE_MATCH_UNWELCOME_HIGH_BAND_SCORE` | `90` | 复核页「较高」档位的相似度下限（0–100）。**试点标定前的偏严占位值**，标定后改这里；页面本身不写死阈值 |
+| `FACE_MATCH_UNWELCOME_EXPIRED_GRACE_DAYS` | `30` | 名单条目到期后参考照片的宽限期（天，上限 90）：期内可以续期，过后照片删除。`0` = 到期即删（不可续期）；负数视为默认值。**这是「到期后还保留生物识别信息多久」，改动前须与隐私告知 / 律师意见一致** |
 | `FACE_MATCH_BACKGROUND_ENABLED` | `true` | 后台任务总开关（紧急停用用）；功能关闭时各任务本来就是空转 |
 
 「功能关闭」时的表现：`GET /config` 返回 `enabled=false` 与原因（`region-missing` / `region-not-allowed` / `credentials-missing` / `credentials-invalid`）；
@@ -962,7 +972,7 @@ sqlcmd -S <主库地址> -d HBweb -U <管理员账号> -I -b -i services/backend
 | --- | --- | --- |
 | `face-match/consent/{consentId}/` | 同意书扫描件（撤回同意时**保留**，作为同意与撤回的证据） | PutObject |
 | `face-match/enrollment/{enrollmentId}/` | 员工登记照（撤回即删） | PutObject、DeleteObject |
-| `face-match/unwelcome/{entryId}/` | 名单条目参考照片（撤回 / 到期即删） | PutObject、DeleteObject、GetObject（批准时读出发往腾讯云、复核页并排显示） |
+| `face-match/unwelcome/{entryId}/` | 名单条目参考照片（撤回即删；到期后保留一个宽限期再删，见 16.5） | PutObject、DeleteObject、GetObject（批准时读出发往腾讯云、复核页并排显示） |
 | 命中图（接收端写入，键由接收端决定） | 命中抓拍，保留期默认 7 天 | GetObject（复核页）、DeleteObject（到期删除） |
 
 > **注意：14.8 推荐的「只授 `cos:GetObject` 于 `face-ingest/images/*`」的专用只读子账号不够用**。要么给它**追加**一条语句
@@ -1019,7 +1029,34 @@ sqlcmd -S <主库地址> -d HBweb -U <管理员账号> -I -b -i services/backend
 - 证据引用必填（事件记录编号或警方报告编号，不填个人隐私细节）；到期日必填，**上限 12 个月**；到期前 30 天提醒复核；生效门店至少一个，非管理员只能为自己所属门店提交。
 - 流程：提交（Manage）→ 参考照片存私有桶 `face-match/unwelcome/{entryId}/`，**此时不会调用腾讯云** → 批准（Approve；非管理员须提交人 ≠ 批准人，**管理员一个人批准即可生效，可批准自己提交的条目，自批 / 单人批准在审计里记 `active;self-approved` / `active;admin-solo`**；命中后的复核另行规定（见 16.6，现在一个人就够）**不受影响**）→
   最后一位批准人通过时才读出参考照片、创建 `unwelcome` 人员库（幂等）并建人，条目变 Active。**批准要求至少一个生效门店已开启名单（`UnwelcomeListEnabled`，只看这个开关；专项评估 / 律师确认等记录缺口在门店档案里是警告，不在批准时拦截），否则 409 `FACE_MATCH_UNWELCOME_NOT_ENABLED`——开关没开，照片不会发往腾讯云。**
+- **照片能不能用由门店实际使用的引擎说了算（2026-12-30 用户决定；批准与到期后续期同一套规则）**。条目的生效门店里，开了名单的门店**全部**选「本地引擎」（`FaceStoreProfile.Engine = 2`）时：
+  - 先让自建引擎当场入库：一张可用人脸都没有 → 422 `FACE_MATCH_PHOTO_UNUSABLE`，也不再把照片发往腾讯云；部分照片用不了 → 照样生效，页面提示；
+  - 自建引擎收下后，腾讯云仍尽力写一份备份（供切回腾讯云用），**失败不影响生效**：页面提示一次，审计结果带后缀 `;no-tencent`；
+  - 自建引擎连不上（夜间关机、故障，探测 8 秒）→ 退回「腾讯云收下才生效」，自建那份开机后由每分钟的核对任务补上；腾讯云也不收 → 503 `FACE_MATCH_LOCAL_ENGINE_OFFLINE`，等开机后再批准；
+  - 关机时批准的条目，开机核对若发现照片一张都用不了，名单列表会标红「照片用不了」（进程内记录，主后台重启后等下一轮核对重新出现）。
+  - 只要有一家店用腾讯云或「跟随接收服务配置」，就仍以腾讯云为准。员工登记照不在这套规则里，仍要过腾讯云的质量检查。
+  - **把门店从自建引擎切回腾讯云之前**，先查出没有腾讯云备份的生效条目，这些人切回去后认不出来，要换清晰照片重新提交：
+    ```sql
+    SELECT e.EntryId, e.StoreScope, e.ExpiresAtUtc
+    FROM dbo.FaceUnwelcomeEntry e
+    CROSS APPLY (
+        SELECT TOP (1) a.Result FROM dbo.FaceAuditLog a
+        WHERE a.TargetRef = e.EntryId
+          AND (a.Action = 'unwelcome.entry.approve' OR (a.Action = 'unwelcome.entry.renew' AND a.Result LIKE 'reactivated%'))
+        ORDER BY a.AuditId DESC) last
+    WHERE e.Status = 1 AND last.Result LIKE '%;no-tencent';
+    ```
+- **从抓拍直接提交（2026-12-03 起，手机端抓拍详情「加入不受欢迎名单」）**：`POST unwelcome/entries` 可选带 `sourceCaptureId` + `sourceImageId`，服务端把这条抓拍的**人脸小图**复制为第 1 张参考照片（背景大图、别的抓拍的图一律 404），另需 `FaceCapture.Images.View`，门店范围与看图审计照常；总张数仍是 1–5，提交审计结果记 `category=N;capture`。其余规则（证据引用、到期日、批准）不变。抓拍图较小或模糊时，批准那一步可能被拒绝（以腾讯云为准的门店看它的质量检查，自建引擎的门店只看能否检出人脸），此时撤回后改用清晰照片重新提交。
+- **从抓拍设为员工（2026-12-03 起，手机端抓拍详情「设为员工」）**：`POST enrollments/from-capture`（JSON：`userGuid`、`consentId`、`captureId`、`imageId`），需要 `FaceMatch.Manage` + `FaceCapture.Images.View`，服务端复制这条抓拍的人脸小图。没有有效登记时用它建登记（抓拍来源**最少 1 张**，网页上传仍是 3–5 张）；已有有效登记时追加到现有登记（每人最多 5 张，`consentId` 可省，沿用原同意记录；审计结果 `face-added;capture`，新建为 `ok;capture`）。**同意要求不变**：手机上缺同意时由店长在员工在场时记录一份电子同意（版本号、NSW 通知日期照旧校验），这份记录没有扫描件，证据只是店长的录入；纸质同意仍在网页上录。抓拍图较小或模糊时腾讯云会当场拒绝（`FACE_MATCH_PHOTO_UNUSABLE`），已记下的同意保留，换一条清晰抓拍重试即可。
 - 撤回 / 到期：**先把状态改成 Withdrawn / Expired**（接收端只用 Active 条目，立即停止匹配），再 `DeletePerson` 并删参考照片；删不干净的（条目上 `cleanupPending=true`）由后台任务④继续重试，参考照片键清空即清理完成。
+- **到期后的宽限期与续期（2026-12-03 用户决定，迁移 `20261203.001-face-unwelcome-renewal`）**：
+  - 生效过的条目到期时，腾讯云人员**照旧当轮删除**（比对立即停止，记在 `PersonDeletedAtUtc`），但参考照片在私有桶里多留 `FACE_MATCH_UNWELCOME_EXPIRED_GRACE_DAYS` 天（默认 30）。条目上 `renewableUntilUtc` 就是截止时间；期内照片仍可按「查看照片」的权限查看（续期前要能核对是谁），每次查看照常审计。
+  - **续期**（`POST …/{id}/renew`，要 `Unwelcome.Approve`——续期等同于重新批准保留这个人的生物识别信息）：生效中的条目只把到期日往后延（腾讯云人员不动）；到期后在宽限期内的条目用留存的参考照片重新建人并恢复生效，同样要求至少一个生效门店开着名单。新到期日必须晚于当前时间与原到期日，且距今不超过 12 个月。
+  - 条目刚到期、后台任务还没把腾讯云人员删完时（`cleanupPending=true`、`canRenew=false`），续期返回 409 `FACE_MATCH_ENTRY_CLEANUP_IN_PROGRESS`，等下一轮后台任务（最多 10 分钟）后再续；腾讯云不可用期间同理。这样「删除」与「重新建人」不会交叉。
+  - 宽限期结束后再过 10 分钟后台任务才删照片（留给「截止前一刻发起的续期」完成）；删完后只能重新提交条目。
+  - **不享受宽限期**：已撤回的条目、从未批准生效就过期的条目（否则续期会绕过「提交人 ≠ 批准人」「其他类别两人批准」）——两者都是立即清理。宽限期内的条目可以撤回来提前删照片（被识别者要求删除时用）。
+  - 存量数据：迁移只加两个可空列、不回填。迁移前批准的条目没有 `ActivatedAtUtc`，后台任务在它到期时按批准时间补上，所以同样享受宽限期；迁移前就已过期 / 撤回的条目照片早已清理，不受影响。
+  - **合规提示**：宽限期意味着条目到期后参考照片最多还保留 30 天，须写进隐私告知 / 保留期说明；不想保留就把变量设为 `0`。
 - 申诉 / 更正：条目上有「申诉说明」（`dispute-note`）；被识别者查询或更正须在 30 天内处理，固定流程由门店 / 法务制定。
 
 ### 16.6 命中提示与一人复核
@@ -1049,7 +1086,7 @@ sqlcmd -S <主库地址> -d HBweb -U <管理员账号> -I -b -i services/backend
 | ① 访客库清理 | 5 分钟 | 门店本地营业日结束（本地次日 0 点）或接收端写的 `DeleteAfterUtc` 先到者即 `DeleteGroup`，更新 `FaceVisitGroup.DeletedAtUtc`；另每 6 小时扫描腾讯云里遗漏的过期访客库（命名 `v{门店}_{yyyyMMdd}`、早于两天、且库表登记过或门店确实存在才删，绝不碰 `staff` / `unwelcome` 或别的系统的库） | 无管理凭据不调用腾讯云；没有未删除的库时只是一条查询 |
 | ② 员工库完整性 | 24 小时 | 对比腾讯云员工库人数与 `Status=Active` 的登记数，不一致写审计 `enrollment.integrity-mismatch` 并记 Warning | 无管理凭据，或没有门店启用 |
 | ③ Capture 记录保留清理 | 1 小时 | 删除超过保留天数（默认 7）的 `FaceCaptureEvent` / `FaceCaptureImage` 行及同一批 `CaptureId` 的 `FaceMatchEvaluation` 评估行（评估表没有外键、不级联，按评估 → 图片 → 事件显式删；2026-10-16 之前已孤立的评估行不在此范围内），分批（每轮约 1 万行）；只清理数据库行，COS 图片仍由接收端与桶生命周期清理 | **没有任何门店档案不是 Off 时不运行**（存量试点数据不会在功能未启用时被删） |
-| ④ 名单条目 | 10 分钟 | 到期（Pending / Active）自动改 Expired 并 `DeletePerson` + 删参考照片；重试撤回 / 到期后没清理干净的条目；到期前 30 天经通知平台提醒提交人与批准人（`unwelcome-expiry:{EntryId}`） | 没有到期 / 待清理条目时只是查询 |
+| ④ 名单条目 | 10 分钟 | 到期（Pending / Active）自动改 Expired 并 `DeletePerson`；参考照片：生效过的条目留到宽限期结束再删，从未生效的立即删（见 16.5）；重试撤回 / 到期后没清理干净的条目；到期前 30 天经通知平台提醒提交人与批准人（`unwelcome-expiry:{EntryId}:{到期日 yyyyMMdd}`，续期后到了新到期日前 30 天会再提醒一次） | 没有到期 / 待清理条目时只是查询 |
 | ⑤ 命中图到期删除 | 10 分钟 | 删除 `ImageDeleteAtUtc` 已到（含已驳回提前到期）的命中图并把 `ImageObjectKey` 置空串；只删形态合法且不在管理端三个私有前缀下的键 | 私有桶未配置 |
 | ⑥ 命中提示发布 + 撤回补偿 | 每个节拍 / 10 分钟 | 发布命中提示（见 16.6）；重试「同意已撤回但腾讯云删除未完成」的登记、补删已撤回登记遗留的登记照 | 命中提示只是一条索引查询 |
 | ⑦ 地域改动作废审查 | 10 分钟 | 把审查地域 ≠ 当前配置地域的档案**只清空审查记录**并写审计 `profile.region-invalidated`（`Result=review-cleared`），**不再把任何档案关成 `Off`**（见 16.3） | 配置地域无效 / 功能未开启时什么都不动（配置写错不波及门店档案） |
@@ -1065,6 +1102,12 @@ sqlcmd -S <主库地址> -d HBweb -U <管理员账号> -I -b -i services/backend
    **分时客流表**：`20261016.001-face-traffic-hourly`（只建 `FaceTrafficHourly` 一张表，见 16.12）与上面同一次 `--schema=migrate` 一起执行，同样须先迁移、再部署主 API；没有新环境变量、没有新权限码、没有新接口。
    **自动确认阈值列**：`20261016.002-face-unwelcome-auto-confirm`（只给 `FaceStoreProfile` 加一列 `UnwelcomeAutoConfirmScore decimal(5,2) NOT NULL DEFAULT 90`，`CHECK` 为 0 或 50–100；已有门店档案行得到默认 90；错误号 `52830` 档案表缺失、`52831` 列签名不兼容）。
    同样**先迁移、再部署新版主 API**（新实体会 SELECT 这一列，缺列会让档案相关查询失败）；对旧版 API / 接收端无害（它们 INSERT 省略该列时取默认值、UPDATE 只写自己认识的列）。**回滚**：旧版主 API 不认识这一列，直接换回旧镜像即可，该列可以留着；若要删列，须先 `DROP CONSTRAINT` 两个约束（`DF_…` 与 `CK_FaceStoreProfile_UnwelcomeAutoConfirmScore`）再 `DROP COLUMN`。
+   **名单续期两列**：`20261203.001-face-unwelcome-renewal`（只给 `FaceUnwelcomeEntry` 加两个可空列 `ActivatedAtUtc`、`PersonDeletedAtUtc`，都是 `datetime2 NULL`，不回填、不改现有数据；错误号 `52840` 条目表缺失、`52841` 列签名不兼容）。
+   同样**先迁移、再部署新版主 API**（新实体会 SELECT 这两列，缺列会让名单条目相关查询与后台任务④失败）；对旧版 API / 接收端无害（接收端只 SELECT 自己列出的列，旧版 API INSERT 时两列为 NULL）。没有新权限码；新环境变量 `FACE_MATCH_UNWELCOME_EXPIRED_GRACE_DAYS` 带默认值，不设也能启动。
+   **回滚**：直接换回旧镜像即可，两列可以留着（旧版不认识、也不读）。注意旧版主 API 的后台任务对到期条目是「立即删参考照片」：回滚期间处于宽限期的条目会被旧版清理掉照片，之后不能再续期，只能重新提交。若要删列，两列没有约束 / 索引依赖，直接 `DROP COLUMN`。
+   **门店档案的比对引擎列**：`20261204.001-face-store-profile-engine`（只给 `FaceStoreProfile` 加一列 `Engine tinyint NOT NULL DEFAULT 0`，`CHECK` 为 0 / 1 / 2；0 = 跟随接收服务配置、1 = 腾讯云、2 = 本地引擎；已有门店档案行得到 0，行为与迁移前完全一样；错误号 `52850` 档案表缺失、`52851` 列签名不兼容）。
+   同样**先迁移、再部署新版主 API**（新实体会 SELECT 这一列）；之后再部署 Web。人脸接收服务对顺序不敏感：新版读档案时如果库里还没有这一列，会自动退回旧查询并把引擎当作 0，所以它先于或晚于迁移上线都可以；但**要让页面上选的引擎生效，接收服务必须是新版**（旧版不读这一列，等同全部跟随配置）。没有新权限码、没有新环境变量；员工 App 不用发版（它保存档案时不带这个字段，后端保持库里原值）。
+   **回滚**：直接换回旧镜像即可，列可以留着。回滚接收服务后，页面上选过的引擎不再生效，各店回到按配置选引擎——**如果有门店在页面上选了「本地引擎」，回滚接收服务会让它改回配置里的引擎（出厂是腾讯云）**，回滚前先在页面上确认这些门店。
 2. **权限入库 SQL**（手工执行一次，规则同 14.2）：`services/backend/BlazorApp.Api/Data/Migrations/20261014_AddFaceMatchPermissions.sql`（登记五个权限码，幂等，`CreatedBy = Migration_20261014_FaceMatch`，不授予任何角色）。
    ```bash
    sqlcmd -S <主库地址> -d HBweb -U <管理员账号> -I -b -i services/backend/BlazorApp.Api/Data/Migrations/20261014_AddFaceMatchPermissions.sql
@@ -1124,10 +1167,11 @@ sqlcmd -S <主库地址> -d HBweb -U <管理员账号> -I -b -i services/backend
 ### 16.10 审计、日志与隐私
 
 - 持久审计表 `FaceAuditLog`（保留期由律师定，起步建议 2 年）：谁、何时、什么动作、对哪个编号、结果。动作包括：`profile.update`、`profile.region-invalidated`、`consent.create`、`consent.withdraw`、`enrollment.create`、`enrollment.withdraw`、`enrollment.integrity-mismatch`、
-  `unwelcome.entry.submit` / `approve` / `withdraw` / `expire` / `dispute-note`、`unwelcome.task.review` / `view-capture` / `view-reference` / `image-delete`、`visit-group.delete`、`capture.retention-cleanup`、
+  `unwelcome.entry.submit` / `approve` / `withdraw` / `expire` / `dispute-note` / `view-photo` / `renew`（`Result`：`extended` = 生效中延长到期日，`reactivated` = 到期后宽限期内重新入名单）、
+  `unwelcome.entry.thumbnails.view`（条目列表缩略图，**每次批量请求一条**，`Result` = `n=成功张数`，不含条目编号）、`unwelcome.task.review` / `view-capture` / `view-reference` / `image-delete`、`visit-group.delete`、`capture.retention-cleanup`、
   `capture.thumbnails.view`（手机端列表缩略图，**每次批量请求一条**，口径见 16.13）。
   **不含图片、对象键、密钥、姓名、事件细节**；被拒绝的看图尝试 `Result` 为错误码；后台任务的操作人是 `system`。
-  `profile.update` 的 `Result`：`mode=N`（无合规记录警告）、`mode=N;warnings=M`（带着 M 条警告保存，留下「缺口下启用」的痕迹）、`gate-not-met`（被阻塞项拒绝）；
+  `profile.update` 的 `Result`：`mode=N`（无合规记录警告）、`mode=N;warnings=M`（带着 M 条警告保存，留下「缺口下启用」的痕迹）、`gate-not-met`（被阻塞项拒绝）；比对引擎被改动时**另记一条** `engine=default` / `engine=tencent` / `engine=local`（引擎决定这家店的人脸发往哪里；没改动不记）；
   `profile.region-invalidated` 的 `Result` 固定为 `review-cleared`（只清空审查记录，不再有 `disabled`）。
 - 日志（容器日志 / 中心日志）同样不含密钥、签名、完整请求体、图片、对象键或腾讯云错误原文；腾讯云调用失败只记动作、HTTP 状态、错误码与 RequestId（可向腾讯云反查）。
 - 腾讯云只会收到：照片、不透明的人员库 / 人员编号（`staff`、`unwelcome`、`v{门店}_{日期}`、`st_{登记编号}`、`uw_{条目编号}`）；**没有姓名、员工编号、事件类别或证据编号**。
@@ -1372,6 +1416,16 @@ ORDER BY StoreCode, StatDate, StatHour;
 4. 上线后核对：用持有 `FaceMatch.Unwelcome.Review` 的账号调 `GET /notifications/unread-count?type=face.unwelcome-hit`（应与「命中流汇总的未读数」一致，除了上面说的移出门店的偏差）；
    用持有 `FaceCapture.Images.View` 的账号调一次缩略图接口后，在 Web「审计」页签按 `capture.thumbnails.view` 筛选，应看到**恰好一条**，`TargetRef` 为空、`Result` 为 `n=…`。
 
+### 16.14 权限拆分（2026-11-30）：分店客流 / 比对设置 / 只读看命中 / 命中通知
+
+- **分店客流**：新码 `StoreTraffic.View`（报表），默认给 StoreManager 与「店长」角色；Web 独立页 `/pos-admin/store-traffic`，`/system/face-match` 不再有客流页签。旧码 `FaceMatch.Traffic.View` 停用（迁移置 IsDeleted），客流接口过渡期仍接受旧码（`FaceMatchController.RetiredTrafficPermission`），下个版本删除。
+- **比对设置**：门店档案四个接口（`GET /profiles`、`GET/PUT /profiles/{storeCode}`、`POST .../check`）改要 `FaceMatch.Settings.Manage`；`FaceMatch.Manage` 只剩员工同意 / 登记照 / 审计，手机「人脸比对」入口不再因它点亮。
+- **命中流**：`results/hits`、`/summary`、`/{taskId}/read`、`/{taskId}/detail`、`/{taskId}/image` 改为 `Permissions.FaceMatch.Unwelcome.HitViewPermissions` 任一（`FaceCapture.Images.View` / `Hits.View` / `Review` / `Notify`）。新增 `GET results/hits/{taskId}/reference/{index}`：要 `Hits.View` / `Review` / `Notify` 任一（只有 `Images.View` 不行），复用复核页同一套读取与 `unwelcome.task.view-reference` 审计。`POST results/thumbnails`：没有 `Images.View` 的人只能请求 `kind=hit`，含 capture 项整批 403。
+- **命中通知**：`FaceHitNotifier` 的接收人从 `Review` 改为 `Notify`；App 红色数字也只对 `Notify` 持有人取数。
+- **`GET /config`** 权限标志新增 `settingsManage`、`hitsView`、`hitsNotify`、`referenceView`。
+- **迁移** `Data/Migrations/20261130_SplitFacePermissions.sql`（**必须先于新版主 API 执行**，否则没人收到命中提醒）：登记 4 个新码；人脸码分类统一改「人脸比对」并同步名称说明；把 `Review` 的角色授予与用户直授复制为 `Notify` + `Hits.View`、`FaceMatch.Manage` 复制为 `Settings.Manage`、旧客流码复制为 `StoreTraffic.View`；给 StoreManager / 店长授 `StoreTraffic.View`；停用旧客流码。回退办法写在脚本末尾（按 `Migration_20261130_SplitFacePermissions` 精确定位）。
+- 部署顺序：迁移 → 主 API → Web → App OTA（纯 JS）。
+
 ## 17. 人脸比对：接收端
 
 设计依据：`docs/design/face-matching-service-20261012.md` 第 5、8、13、14、15 节（**合规部分未经律师确认；2026-10-13 起设计里的各道合规闸门在 Match 下改为非阻塞警告，但对真实顾客运行前这些记录法律上仍然必须完成**）。
@@ -1400,7 +1454,7 @@ ORDER BY StoreCode, StatDate, StatHour;
 
 1. 同摄像机、同请求体哈希在 `DuplicateBodyWindowSeconds`（300 秒）内重复 → 不搜索、不计数（断网续传的重复推送）。
 2. 员工排除开启且该摄像机 `StaffSuppressSeconds`（30 秒）内刚命中过员工 → 直接计 `StaffMatchCount`，不搜索。
-3. 质量闸门（本地免费）：人脸图最短边 < `Quality:MinEdgePixels`（80）或体积 < `Quality:MinBytes`（4096 字节）或解析不出宽高 → `LowQualityCount+1`，不调用腾讯云。
+3. 质量闸门（本地免费）：人脸图最短边 < `Quality:MinEdgePixels`（80）或体积 < `Quality:MinBytes`（4096 字节）或解析不出宽高 → `LowQualityCount+1`，不调用腾讯云。另可设 `Quality:MinCameraScore`（环境变量 `FACE_MATCH_MIN_CAMERA_SCORE`，0–100，默认 0 = 不启用）：摄像机人脸评分（海康 `faceScore`）低于它的同样计低质量、不搜访客库、不建当日访客库；摄像机没给评分的抓拍不受影响。**名单比对不受评分门槛限制**：开了名单的门店，评分不达标的抓拍仍会单独搜一次名单库（开了员工排除时连员工库一起搜，员工命中优先），命中照常建任务；所以门槛开着时，这类抓拍每张仍要调用一次比对。尺寸与体积不达标的抓拍什么都不搜。
 4. 一次搜索，groups 按档案开关：员工排除 → `staff`；去重 → 当日访客库 `v{店}_{yyyyMMdd}`；名单 → `unwelcome`。
 5. 判定：员工命中（≥ 员工阈值）→ `StaffMatchCount+1`；否则名单命中（≥ 名单阈值，且条目未过期、门店在范围内）→ 建 `FaceMatchTask`（见 17.8）；
    去重开启时访客命中（≥ 访客阈值）→ `RepeatCount+1`，无命中 → 在当日访客库建一人并 `UniqueVisitorCount+1`、`FaceVisitGroup.VisitorCount+1`；
@@ -1412,6 +1466,9 @@ ORDER BY StoreCode, StatDate, StatHour;
 其它口径：
 
 - **同一家店串行**（每店一把锁）：相邻两条抓拍不会同时判成「新访客」而重复建人；不同店互不阻塞。
+- **按门店并行处理**（`FaceIngest:ProcessingParallelism`，1–32，默认 4，写错时容器起不来）：每轮的待处理报文按门店分组，同一家店的报文按接收时间一条接一条处理（先到的那条才是「新访客」），不同门店同时处理，最多同时几家店由这一项决定。只有一家店有摄像机时与逐条处理完全相同；设为 1 即退回逐条处理。分组按摄像机表里的门店，摄像机表里找不到的摄像机单独成组。
+- **合并写库**：每条抓拍的数据库往返从约 9 次降到 2 次——事件行与图片行一次发完（`SqlCaptureEventWriter.WriteAsync`，事务在 SQL 批处理里，任何一步出错整段回滚）；计数与评估行一次发完（`SqlFaceMatchStore.ApplyTrafficAsync`，评估行在计数事务提交之后单独执行，它失败不影响计数，仍记 `Face match evaluation row in Match mode failed`）。服务搬到悉尼、库留在新加坡后，每次往返约 240 毫秒，这一步每条省约 1.7 秒。图片超过 64 张的异常报文退回逐条发送（SQL Server 单个请求最多 2100 个参数），结果相同。数据库账号权限不变。
+- **写库 SQL 的实测**：CI 上没有 SQL Server，这几段 SQL 的真实行为（受限账号权限下能执行、重复判定、整段回滚、评估行失败不回滚计数、并发累加不丢）用一组默认不编译的测试验证。改了写库 SQL 之后在本机跑一遍：起一个一次性 SQL Server（`mcr.microsoft.com/mssql/server:2022-latest`），设置 `HB_FACE_SQLSERVER_TEST_CONNECTION` 为它的管理员连接串，`dotnet test BlazorApp.FaceIngest.Tests -p:HbFaceSqlServerTests=true --filter FaceIngestSqlServerTests`。测试自己建临时库与临时登录（权限照抄本文的授权脚本），用完删掉；连接串不要指向任何真实环境。
 - `CaptureCount` 按**人脸张数**计（一条报文通常只有一张）。没有人脸图的报文（移动侦测、解析失败）照 `Capture` 入库，不计数、不写评估行。
 - 访客库营业日 = 抓拍接收时刻在门店时区的本地日期；`FaceVisitGroup.DeleteAfterUtc` = 营业日次日本地 02:00 对应的 UTC。
   处理时已过该时间的**迟到积压抓拍**不再建库建人（只计抓拍数），避免重建一个没人清理的库。
@@ -1429,12 +1486,51 @@ ORDER BY StoreCode, StatDate, StatHour;
 | `FACE_MATCH_UNWELCOME_THRESHOLD` | `95` | 名单阈值（很严）。**不得低于员工 / 访客阈值**，否则匹配整体关闭 |
 | `FACE_MATCH_STAFF_SUPPRESS_SECONDS` | `30` | 员工命中后同摄像机抑制窗口；`0` 关闭 |
 | `FACE_MATCH_MIN_EDGE_PIXELS` / `FACE_MATCH_MIN_FACE_BYTES` | `80` / `4096` | 质量闸门 |
+| `FACE_MATCH_MIN_CAMERA_SCORE` | `0` | 质量闸门：摄像机人脸评分下限（0–100）；`0` 不启用。只拦客流与员工比对，名单比对不受它限制 |
+| `FACE_MATCH_ENGINE` | `tencent` | 比对引擎：`tencent` 或 `local`（本机模型）。按门店覆盖用配置键 `FaceMatch:Stores:{门店}:Engine`（环境变量形如 `FaceMatch__Stores__1013__Engine=local`，需自行加进 compose）。**写错不猜**：值不是这两个之一时比对整体关闭。**选了 `local` 而本地引擎不可用时，该门店不做比对、计入失败并告警，绝不改用腾讯云** |
 
 不开放 `.env` 覆盖、沿用 appsettings 默认的项：重试次数 / 退避（`FaceMatch:Retry:*`）、熔断时长（`FatalCooldownSeconds=60`）、档案刷新（`ProfileRefreshSeconds=30`）、
 Match 处理失败上限（`MatchMaxAttempts=3`、`MatchMaxLocalAgeMinutes=15`；2026-10-16 起不再使用，入库重试按 `ProcessingMaxAttempts`）、命中图保留（`Unwelcome:ImageRetentionDays=7`）。
 **按门店覆盖阈值**需要改配置：在 `appsettings.json` 或额外挂载的配置里写 `FaceMatch:Stores:<门店编码>:StaffThreshold` / `VisitorThreshold` / `UnwelcomeThreshold`（环境变量写法 `FaceMatch__Stores__S1013__StaffThreshold`）。
 
 任一取值非法（阈值不在 0–100、格式错误等）→ 匹配整体关闭，原因（只含键名）记在启动日志；**不会让容器起不来**，接收落盘不受影响。
+
+**本地引擎的配置**（`FaceMatch:Local:*`，方案见 `docs/plans/2026-12-03-face-match-aws-self-hosted.md`；compose 里的映射在叠加文件 `docker-compose.face-ingest.local-engine.yml`，部署步骤见 17.13）：
+
+| 配置键 | 默认 | 说明 |
+| --- | --- | --- |
+| `FaceMatch:Local:ModelDirectory` | 空 | 模型目录（绝对路径），里面要有 `yunet_dynamic.onnx` 与 `auraface.onnx`（准备方法见 `scripts/ops/face-eval/README.md`）。**空 = 不加载本地引擎**。模型常驻内存约 400MB，容器内存上限（现为 256MB）须先调大 |
+| `FaceMatch:Local:LibraryDirectory` | 空 | 人脸特征库目录（绝对路径）。配了模型目录就必须配它，不给默认位置。**特征是生物识别信息，目录必须在加密硬盘上**；要挂成持久卷，否则容器重建后当天访客全部重新计数 |
+| `FaceMatch:Local:Threads` | `2` | 推理线程数（1–16） |
+| `FaceMatch:Local:StaffThreshold` / `VisitorThreshold` / `UnwelcomeThreshold` | `45` / `48` / `45` | 本地引擎的三个阈值，刻度是「余弦相似度 × 100」，**与腾讯云的分数不可比**，所以单独一套；依据 `docs/plans/2026-12-03-face-match-phase0-eval-results.md`。员工阈值尚未用真实员工数据标定。这里名单阈值低于去重阈值是正常的，不触发「名单阈值必须最高」的检查。按门店覆盖：`FaceMatch:Stores:<门店编码>:Local:*` |
+
+- **按门店选引擎有两处，后台页面优先**：后台「人脸比对 → 门店档案」里的「比对引擎」（跟随系统配置 / 腾讯云 / 本地引擎，改完约 30 秒内生效，不用重启，改动写审计）；以及配置键 `FaceMatch:Stores:<门店编码>:Engine`（改完要重启接收服务）。页面上明确选了腾讯云或本地引擎时以页面为准；选「跟随系统配置」时才看配置（先看按门店的键，再看全局 `FaceMatch:Engine`）。档案里的引擎值不认识（正常不会出现，库里有约束）时该门店按 Off 处理并记 Warning `unknown-engine`，不猜。
+- **名单库 / 员工库的内部管理接口**（主后台用它把名单与员工同步到本机；主后台那一侧的同步任务是后续步骤）：
+  - 开关：配置键 `FaceMatch:Local:AdminKey`（**密钥**，32–256 位可见字符、不含空白；环境变量 `FaceMatch__Local__AdminKey`）。**不配 = 整组接口不存在（一律 404）**。主后台那边必须配同一个值。写得不合格时比对整体关闭并在启动日志指出这一项。
+  - 路径都在 `/internal/face-library/groups/{staff|unwelcome}` 下：`GET` 列出库里的人（编号、同步标签、照片张数、是否已核对）；`PUT .../persons/{人员编号}` 用一组参考照片整体替换这个人（请求体 `{"tag":"…","images":["Base64",…]}`，最多 8 张、每张最多 5MB）；`DELETE .../persons/{人员编号}` 删人（不存在也算成功）；`POST .../synced` 标记「已核对」。只能操作 `staff` 与 `unwelcome`，当日访客库碰不到。
+  - 每个请求带 `X-HB-Timestamp`（Unix 秒）、`X-HB-Content-SHA256`（请求体哈希）与 `X-HB-Signature`（对「方法、路径、时间戳、请求体哈希」做 HMAC-SHA256）。服务端先验签、通过后才读请求体并核对哈希。签名不对或时间戳偏差超过 5 分钟一律 401，不说明原因。**两台机器的时钟偏差必须小于 5 分钟。**
+  - **部署时必须在入口（Nginx）上只放行主后台访问 `/internal/`**：签名是第二道防线，不是唯一一道——能往名单库里加人，就能让店员收到针对任意顾客的提醒。服务端路由不区分大小写，所以入口要连 `/face-ingest/INTERNAL/...` 这类写法一起挡住（`hotbargain-face-ingest.location.conf` 约束 12）。新加坡入口 2026-12-04 起公网一律 404（17.13 第 10 步）；跑本地引擎的机器按 17.13 第 7 步只放行主后台。
+  - **「已核对」只记在内存里**：本服务每次启动后，名单库 / 员工库在主后台重新核对并标记之前不能用来比对（日志 `code=Local.GroupNotSynced`，计入失败）。原因是停机期间可能有名单被撤回、员工撤回同意，磁盘上的旧特征不能没核对就继续生效。主后台的同步任务上线后，这个空档通常只有一两分钟。
+  - 照片里一张可用的人脸都没有时返回 422，不会存一个「没有脸」的人，库里原来的这个人（如果有）保持不动；部分照片不可用时其余照片照常入库，返回里指出是第几张。
+  - 日志只有库名、张数与结论（`Local face library person stored / removed / group is now synced`），不含人员编号、图片与密钥。
+- **影子模式**（悉尼试点用，方案阶段 2）：这台机器收到的是生产抓拍的镜像副本，只用本地引擎判定、把结果记到本机文件，**不写生产库、不存图、不存原始报文、不建复核任务、不更新摄像机最近在线时间**，处理完本地报文即删。所有门店强制用本地引擎（门店档案或配置里选了腾讯云也一样），不需要腾讯云凭据（不配时不会创建腾讯云客户端）。
+  - 配置：`FaceMatch:Shadow:Enabled=true`、`FaceMatch:Shadow:ResultDirectory`（结果目录，绝对路径）、`FaceMatch:Shadow:RetentionDays`（默认 30）；同时要配好本地引擎（`FaceMatch:Local:ModelDirectory` 与 `LibraryDirectory`）。
+  - **只要 `Shadow:Enabled` 不是空也不是 `false`，就按影子模式对待**：即使其余配置写错（比对被整体关闭、启动日志有 Error），也只会把抓拍丢掉，绝不会退回正常入库把同一批抓拍在生产库里写第二遍。启动日志有一行 Warning `Face ingest is running in SHADOW MODE`。
+  - 门店档案、摄像机表、名单条目仍从生产库**只读**（决定每家店做哪些比对、名单命中是否有效）。建议影子机器用一个只有这三张表 SELECT 权限的数据库账号，从权限上保证不会写库。名单库 / 员工库要靠主后台的同步任务（`FaceMatch__Local__BaseUrl` 指向影子机器）。
+  - 名单命中只记「会命中」（日志 `list hit in shadow mode` 与结果里的 `unwelcomeHits`），不存命中图、不建任务——店员不会因为影子机器收到提醒。
+  - 结果文件：每天（UTC）一个 `shadow-yyyyMMdd.jsonl`，一行一条抓拍，字段有接收时间、摄像机、门店、报文哈希、判定（`NewVisitor` / `RepeatVisitor` / `Staff` / `LowQuality` / `NoMatch`，比对失败时为空）、员工 / 访客分数（本地刻度，余弦 × 100）、各项计数、名单「会命中」数、耗时。不含图片、特征与人员编号。
+  - 和线上对比：按「摄像机编号 + 报文哈希」对应生产库 `FaceCaptureEvent` 的 `CameraId`、`BodySha256`，再按 `CaptureId` 取 `FaceMatchEvaluation` 的判定与分数（镜像转发的是同一份请求体，哈希相同；接收编号两边不同）。
+- 启动日志：可用时有一行 `Local face engine ready`；配置里有门店选了本地引擎而它不可用时有一行 Error（`Local face engine is selected by configuration but is NOT available status=...`），`status` 取值 `not-configured` / `model-files-missing` / `load-failed`。模型文件缺失或加载失败只是本地引擎不可用，**不会让容器起不来**，也不影响用腾讯云的门店。
+- 特征库文件：每个人员库一个 `<库编号>.faces`。当日访客库到门店本地次日 02:00 自动删除（后台每分钟清一次；即使没清，到期后也查不到）。换了模型文件后旧库自动作废删除。
+- **主后台那一侧的同步任务还没上线**（下一步）。在那之前名单库 / 员工库不会有人去同步和标记「已核对」，开了名单或员工排除的门店切到本地引擎后，每条抓拍都会计入失败并告警（`code=Local.GroupNotFound` 或 `Local.GroupNotSynced`），不会被当成「没命中」悄悄放过——所以目前本地引擎只适合只开了去重的门店。
+- 目前本地引擎仍要求腾讯云的地域与密钥配置有效（总开关沿用现状）；两个引擎的熔断各记各的，腾讯云欠费不会连带停掉用本地引擎的门店。
+- **主后台把名单库 / 员工库同步到本机（定期核对）**：主后台每隔一段时间（默认 60 秒）从数据库算出「此刻应该在库里的人」，和接收服务本机的特征库对一遍——多出来的删掉，缺的、照片变了的补上，核对完告诉接收服务「这个库已核对」。新批准、撤回、到期、接收服务重启，全走这一条路。
+  - 主后台配置（环境变量）：`FaceMatch__Local__BaseUrl`（接收服务地址，如同机的 `http://hb-face-ingest:8080`；必须是 https，只有主机名不含点的服务名或回环地址才允许 http）、`FaceMatch__Local__AdminKey`（**密钥**，与接收服务的 `FaceMatch:Local:AdminKey` 同值）、`FaceMatch__Local__SyncIntervalSeconds`（默认 60，最小 30）。**两项都不配 = 不启用，不发任何请求**；只配一半或写得不合格同样不启用。接收服务那一侧要先上线带内部管理接口的版本并配好同一个密钥。
+  - 该有的人：名单 = 条目生效中且未到期、有参考照片；员工 = 登记有效且对应的同意没有撤回、有登记照。
+  - 生效时间：新批准 / 撤回 / 到期的名单，最晚一个核对间隔之后在本机生效。撤回后的这一小段时间里即使比对到了，流水线也会因为条目已失效而不建任务。
+  - **只有多出来的人全部删干净才会标记「已核对」**（防止撤回 / 到期的人继续被比对）。补人失败只是暂时少认一个人，记 Error 并在下一轮重试，不会让整个库不可用。
+  - 主后台日志：`本地人脸特征库核对完成: Stored=… Removed=… Failed=…`（有变化才记）；`核对已暂停：接收服务不可用（代码）` 只在刚出问题的那一轮记一次，恢复时记 `核对已恢复`。代码含义：`network` 连不上；`http-401` 两边密钥不一致或两台机器时钟偏差超过 5 分钟；`http-404` 接收服务没配密钥；`http-503` 接收服务的本地引擎没启用。`无法使用这个人的参考照片（没有可用的人脸）` 是 Error：这条名单 / 这位员工在本地引擎下不生效，需要换参考照片。日志不含人员编号与对象键。
+  - 腾讯云那边的名单库 / 员工库照旧由原有流程维护，这个任务不碰；两边同时有人，门店可以随时在两个引擎之间切换。
 
 ### 17.4 有效模式与功能前提（合规记录缺口只记 Warning，不再降级）
 
@@ -1574,3 +1670,126 @@ sudo grep -c '^FACE_MATCH_TENCENT_SECRET_' .env       # 只核对行数应为 2�
 - Match 模式下计数写库失败的重试，可能让该条的「新访客」变成「重复」（重试时能搜到自己上次建的访客）：只影响极少数数据库抖动的抓拍。
 - 摄像机持续推送而档案读不到（已配凭据）时，抓拍会被丢弃而不是积压；这是「宁可不识别」的设计取舍。
 
+### 17.13 本地引擎的部署（悉尼试点机，2026-12-04）
+
+方案与阶段划分见 `docs/plans/2026-12-03-face-match-aws-self-hosted.md`。这里是**部署配套**：仓库里的文件都备好了，但**没有动任何服务器**。下面每一步都要用户明确同意后再做（合并 ≠ 部署）。
+
+用到的文件：
+
+| 文件 | 作用 |
+| --- | --- |
+| `scripts/ops/face-models/prepare_face_models.py` + `requirements.txt` | 按固定版本下载两份模型，逐个核对大小与 SHA-256，转换 YuNet，写出模型目录与 `MANIFEST.txt` |
+| `services/backend/BlazorApp.FaceIngest/docker-compose.face-ingest.local-engine.yml` | 本地引擎叠加文件：内存上限、模型 / 特征库 / 影子结果三个挂载、本地引擎与影子模式的环境变量。**只在跑本地引擎的机器上叠加** |
+| `scripts/ops/nginx/face-ingest-local-engine.internal.location.conf` | 那台机器上 `/face-ingest/internal/` 只放行主后台出口 IP |
+| `scripts/ops/nginx/hotbargain-face-ingest.location.conf` | 新加坡现有片段，新增「`/face-ingest/internal/` 公网一律 404」（约束 12） |
+| `scripts/ops/nginx/hotbargain-face-ingest.shadow-mirror.conf` | 阶段 2：新加坡入口把推送镜像一份给悉尼影子机（默认不启用） |
+| `scripts/ops/nginx/face-ingest-camera-forward.conf` | 阶段 3 过渡：悉尼入口把摄像头直推的请求转给新加坡，摄像头可以先改、引擎以后再切（2026-12-08 已启用） |
+| `scripts/ops/nginx/face-ingest-standby.conf` | 备用入口：新加坡也能接 `face.hotbargain.vip`，悉尼整机故障时改 DNS 就能切过去（2026-12-08 已启用） |
+| `services/backend/SqlScripts/face-ingest-shadow-db-login.sql` | 影子机专用只读数据库账号 `face_ingest_shadow`（三张表只读，名单表只给五列，带自检） |
+
+**模型**（不进镜像：镜像保持与新加坡同一份 Dockerfile，换模型不用重建镜像）：
+
+- YuNet：OpenCV Zoo 提交 `f12e127` 的 `face_detection_yunet_2023mar.onnx`（MIT，SHA-256 `8f2383e4…`），转换后 `yunet_dynamic.onnx`（`5a7616f9…`）。
+- AuraFace-v1：Hugging Face `fal/AuraFace-v1` 版本 `af6d057` 的 `glintr100.onnx`（Apache-2.0，SHA-256 `a7933ea5…`），改名 `auraface.onnx`。AuraFace 包里的 scrfd 等其它文件来自 InsightFace、不可商用，脚本不下载。
+- 接收服务启动时会核对这两份文件：是评测过的版本时日志 `Local face engine models are the evaluated versions`；不是时记 Warning `models DIFFER from the evaluated versions`（照常加载，但阈值 45 / 48 是在评测版本上标定的，换模型要重新评测）。
+
+**阶段 2（影子试点）部署步骤**（悉尼试点机，AWS 悉尼区 t4g.large，arm64；2026-12-04 已在本机 arm64 用同一份 Dockerfile 与两个 compose 文件冒烟通过）：
+
+1. **机器**：数据盘用加密的 EBS 卷；安全组只开 443（入）与出站；绑定弹性 IP；给它一个域名（方案建议 `face.hotbargain.vip`）并签证书。**这个域名直接解析到这台机器，不要经过 CDN**：内部接口按来源 IP 放行，经过 CDN 时看到的是 CDN 节点。主后台的出口 IP 要在主后台服务器上实际查一次（`curl -s https://checkip.amazonaws.com`；2026-12-05 实查为 `43.160.208.238`，与 `hotbargain.vip` 的解析结果相同，主站没有挂 CDN）。
+2. **模型**：在任意有 Python 的机器上准备好再拷过去（模型不是密钥）：
+   `python3 -m venv .venv && .venv/bin/pip install -r scripts/ops/face-models/requirements.txt && .venv/bin/python scripts/ops/face-models/prepare_face_models.py /opt/hb-face-models`
+   脚本任何一项核对不通过都以非 0 退出、不写最终文件。它会调用 `scripts/ops/face-eval/make_dynamic_yunet.py` 转换 YuNet，只拷部分目录到服务器时这个文件也要带上。
+3. **目录**：存储目录、配置目录同 13 节；另建特征库目录与影子结果目录，都用 `sudo install -d -o 1000 -g 1000 -m 700`，放在加密盘上、不放在任何会被 `rsync --delete` 的目录下。
+4. **数据库账号**：在主库执行 `face-ingest-shadow-db-login.sql`（用法见文件头），影子机 `.env` 的 `FACE_INGEST_DB_CONNECTION` 用这个只读账号。自检不通过（52761 / 52762）时不要用。
+5. **`.env`**（除 13 节的基础项外）：`FACE_MATCH_MODEL_HOST_PATH`、`FACE_MATCH_LIBRARY_HOST_PATH`、`FACE_MATCH_SHADOW_HOST_PATH`（三个宿主机路径）、`FACE_MATCH_SHADOW_ENABLED=true`、`FACE_MATCH_LOCAL_ADMIN_KEY`（`openssl rand -hex 24` 生成，**密钥**，只写在 `.env`）。影子模式不需要腾讯云凭据，也不需要 COS。
+6. **启动**：
+   `sudo docker compose -p hbweb_face_ingest --env-file .env -f BlazorApp.FaceIngest/docker-compose.face-ingest.yml -f BlazorApp.FaceIngest/docker-compose.face-ingest.local-engine.yml up -d --build`
+   期望日志：`tencentAvailable=False`、`models are the evaluated versions`、`Local face engine ready`、Warning `running in SHADOW MODE`；`docker stats` 约 350–400MB。
+7. **Nginx（悉尼）**：复用 `hotbargain-face-ingest.location.conf` 的 `/face-ingest/`、`/hik/` 两块（`/face-ingest/` 块里嵌套的「大小写变体 404」要一起带上），加上 `face-ingest-local-engine.internal.location.conf`（填主后台出口 IP）。按两个文件头部的自测命令验证；从别处访问 `/face-ingest/internal/...` 期望 403，`/face-ingest/INTERNAL/...` 从任何地方都期望 404。
+8. **主后台**：主 API 的 `.env` 加 `FACE_MATCH_LOCAL_BASE_URL=https://<悉尼域名>/face-ingest` 与 `FACE_MATCH_LOCAL_ADMIN_KEY`（同第 5 步），重建主 API 容器（compose 没有 `env_file`，靠 `docker-compose.yml` 里的 `FaceMatch__Local__*` 两行映射传进容器）。几十秒内主后台日志出现 `本地人脸特征库核对完成`，接收服务日志出现 `group is now synced`（staff 与 unwelcome 各一次）。
+9. **新加坡入口镜像**：按 `hotbargain-face-ingest.shadow-mirror.conf` 启用（`proxy_ssl_verify_depth` 不能省，见文件里的约束 6）。之后悉尼影子机的 `shadow-yyyyMMdd.jsonl` 每条抓拍多一行；按 17.3「影子模式」一段与线上判定对比两周。
+10. **新加坡入口加固**（与试点无关）：**2026-12-04 已上线**。443 server 块里加了 `/face-ingest/internal/` 的 404 块，并在 `/face-ingest/` 块里嵌套了不区分大小写的 404（服务端路由不区分 ASCII 大小写，只有前者时 `/face-ingest/INTERNAL/...` 仍会被转给服务）。公网实测各种大小写与百分号编码写法都回 Nginx 自己的 404，健康检查、错误 token、漏写前缀、明文 HTTP 与改动前一致，重载后真实抓拍照常处理。改动前的配置备份在 vhost 同目录 `www.hotbargain.vip.conf.bak-face-internal-20261204182815`（两块都没加）与 `.bak-face-internal-case-20261204183255`（只加了独立 404 块）；回退：`sudo cp -p <备份> www.hotbargain.vip.conf && sudo nginx -t && sudo systemctl reload nginx`。
+
+**阶段 2 回退**：先删新加坡 Nginx 里的两行 `mirror`（新加坡的处理从头到尾不受影响）；再停悉尼容器；主后台 `.env` 去掉 `FACE_MATCH_LOCAL_*` 两项并重建主 API 容器（同步任务即停）。影子机的特征库与结果文件按需删除（只有判定与分数、特征可由参考照片重建）。
+
+**部署记录（2026-12-05 上线，用户拍板：新开 t4g.large、域名 `face.hotbargain.vip`、主后台一起部署）**：
+
+| 项 | 实际值 / 位置 | 回退 |
+| --- | --- | --- |
+| 实例 | `hb-face-syd`（i-0383dd6bd39bcb1f2，t4g.large arm64，Ubuntu 24.04，CPU 积分 standard，开了终止保护），根盘 30GB gp3 加密 | 先关终止保护再终止（需要有终止权限的账号） |
+| 公网 IP / 安全组 | 弹性 IP `32.237.25.185`；安全组 `hb-face-syd`：443 只放新加坡 `43.160.208.238` 与管理员 IP，80 全网（只服务证书验证，其余直接断开），22 只放管理员 IP | 释放弹性 IP、删安全组 |
+| 域名 / 证书 | DNSPod `face` A 记录 TTL 60；Let's Encrypt（certbot webroot `/var/www/letsencrypt`，自动续期，续期后 reload） | 删 DNS 记录 |
+| 库主机防火墙 | 新增 1433 ← `32.237.25.185` | 删这一条 |
+| 数据库账号 | `face_ingest_shadow`（脚本自检通过：两表整表只读、名单表五列只读） | 文件头的 `DROP USER` / `DROP LOGIN` |
+| 影子机目录 | 源码 `/opt/hb-face/src`（仓库导出）、`.env` `/opt/hb-face/.env`（root 600）、模型 `/opt/hb-face-models`、数据 `/var/lib/hb-face/{storage,config,library,shadow}`（1000:1000 700）；原始报文保留 1 天（影子模式处理完即删，只有处理失败的会留到期） | 停容器后按需删除 |
+| 影子机 Nginx | `/etc/nginx/sites-available/face-ingest.conf`：由仓库两份片段生成（`/face-ingest/`、`/hik/` 两块 + 只放行主后台的 `internal` 块）。Ubuntu 自带的 nginx 1.24 不认 `http2 on;`，要写在 `listen` 上 | — |
+| 主后台 | Api / Shared / compose 与 main `8bf96db15` 相同（含 #1584、#1587、#1596；部署时用的是 #1596 合入前的头提交 `9e9b15233`，合入后核对三处无差异），预演删除 0、变更 12 个文件；迁移 `20261204.001-face-store-profile-engine` 已执行（只加了这一项）；`.env` 追加 `FACE_MATCH_LOCAL_*` 两项 | 镜像回滚标签 `blazorapphbweb_hb-api_vite:rollback-face-local-sync-20261205062508`；源码备份 `master-Vite/backups/face-local-sync-20261205062427`；`.env` 备份 `.env.bak-face-local-20261205063501`。`Engine` 列旧版 API 无害，回滚不用删 |
+| 新加坡镜像 | 443 块加 `upstream face_ingest_shadow`、`/face-ingest/` 里两行 `mirror`、`location = /__face_ingest_shadow`（含 `proxy_ssl_verify_depth 3`） | 删两行 `mirror`；整文件备份 `.bak-face-shadow-mirror-20261205063722`（镜像前）与 `.bak-face-shadow-depth-20261205063848` |
+| 影子机评分门槛（12-05 13:24 悉尼时间） | 影子机 `.env` 追加 `FACE_MATCH_MIN_CAMERA_SCORE=40`，用上面的启动命令 `up -d --no-build` 重建；只影响影子机，新加坡（腾讯云）不变 | 删掉这一行再重建；`.env` 备份 `/opt/hb-face/.env.bak-min-camera-score-20261205132436` |
+| 影子机升级到 #1609（名单不受评分门槛，12-05 21:55 悉尼时间） | `git archive` main `4e53bbb30`（与原来同一组目录）传到影子机，和旧目录比对只差 #1609 的 3 个文件及新加坡用的镜像片段；在影子机上重建 `hb-face-ingest:local`（`358c482df3d8`），换目录后用上面的启动命令 `up -d --no-build` 重建容器。门槛仍是 40；启动 37 秒后主后台重新核对完名单库、员工库 | 旧镜像标签 `hb-face-ingest:rollback-unwelcome-gate-20261205215127`：`docker tag` 回 `:local` 再重建；旧源码目录 `/opt/hb-face/src.bak-90b1992d2-20261205215534` |
+| 过渡入口（12-08 08:56 悉尼时间） | 影子机 Nginx 按 `face-ingest-camera-forward.conf` 加三段；安全组 `hb-face-syd` 加一条 443 ← `0.0.0.0/0`（`sgr-033f1f05a64ed7e35`，原有两条没动）。容器、`.env`、新加坡都没改 | 见下面「过渡入口」。Nginx 整文件备份 `/etc/nginx/sites-available/face-ingest.conf.bak-camera-forward-20261207215636`；安全组删这一条规则 |
+| 备用入口（12-08 09:13–09:17 悉尼时间） | 新加坡新增站点文件 `/www/server/panel/vhost/nginx/face.hotbargain.vip.conf`（主站配置没动）、验证目录 `/var/www/face-acme`、certbot 证书 `face.hotbargain.vip`（到期 2027-03-07，`certbot.timer` 自动续期）；悉尼 80 端口加验证转发 | 新加坡删站点文件并 reload，再 `certbot delete --cert-name face.hotbargain.vip`；悉尼整文件备份 `face-ingest.conf.bak-standby-acme-20261207221421`（含过渡入口、不含验证转发） |
+
+上线核对：影子机启动日志依次出现 `tencentAvailable=False`、模型是评测版本、本地引擎就绪、`SHADOW MODE`，用只读账号读到 4 台摄像机（启用 1 台），内存约 300MB（入库后约 520MB）；主后台首次核对 `Stored=4, Removed=0, Failed=0`，影子机名单库、员工库各 2 人并标记已核对；新加坡公网自测（健康检查、错误 token、漏写前缀、明文 HTTP、内部接口）与改动前一致，错误 token 的推送在影子机日志里出现 `rejected status=401 ... source=43.160.208.238`，说明镜像已通。上线时门店未营业；12-05 开门后真实抓拍已走完影子流程，结果见下面「首个营业上午对照」。
+
+已修复（2026-12-05 当天）：主后台的 HttpClient 原本默认按 Information 记录每次请求的完整地址，`face-match-local` 的请求路径里带名单 / 员工的人员编号（不可逆哈希，不含姓名），每分钟还多出十几行日志。#1598 把类别 `System.Net.Http.HttpClient.face-match-local` 过滤到 Warning，06:59 部署（只换 `Program.cs` 与 `FaceLocalLibraryClient.cs`，无迁移；回滚标签 `blazorapphbweb_hb-api_vite:rollback-face-local-log-warning-20261205065019`，源码备份 `master-Vite/backups/face-local-log-warning-20261205064958`）。部署后这一类日志为 0 行。同步任务只在有增删或失败时打日志（`本地人脸特征库核对完成` / `核对已暂停` 等），平时不出声；要确认它在跑，可以在影子机上统计来自新加坡的 443 包（门店营业时间会混入镜像流量）。
+
+**首个营业上午对照（12-05，截至 UTC 01:00，1013）**：按报文的 `BodySha256` 把影子机 `shadow-20261205.jsonl` 与生产库 `FaceMatchEvaluation.Decision` 逐条对上（2 回头客、3 新访客、4 质量不达标）。
+
+- 新加坡 1,330 条全部镜像到悉尼并处理完，0 遗漏、0 失败；名单命中 2 / 2 与腾讯云是同两条抓拍、同一名单条目，员工命中两边都是 0。
+- 逐条一致只有 50.8%，差异几乎全在质量判定：腾讯云判「质量不达标」的 709 条里，本地引擎（当时没有评分门槛）照常比对了 588 条，所以本地新访客 988 条，腾讯云只有 479 条。两边都判为可用的 621 条里，新访客 / 回头客一致 89.2%。
+- 用 `FaceCaptureImage.FaceScore`（海康评分）模拟门槛：30 → 逐条一致 76.6%；**40 → 81.9%（质量判定一致 85.4%，新访客 466 对 479）**；50 → 76.4%。这是近似值，被拦下的抓拍本来不会进本地访客库，没有逐条重放。
+- 负载：单条处理中位 482ms、九成 533ms；CPU 平均约 10%、峰值 19%，低于 t4g.large 的 30% 基线，积分持续上涨。
+
+据此在影子机开了评分门槛 40（上表最后一行）。重建后约 2 秒，名单库、员工库就被主后台重新核对完（各 2 人）。开门槛后的头 7 分钟（UTC 02:24–02:31）共 96 条：评分 < 40 的 55 条全部判为质量不达标；逐条一致 85.4%，质量判定一致 88.5%，新访客本地 31 对腾讯云 34，0 失败。
+
+**评分门槛原先也会拦名单比对（#1609 已改，12-05 21:55 部署到影子机）。** 原来同一个质量闸门挡在访客 / 员工比对和名单比对前面，评分低于门槛的抓拍连名单库也不搜。生产库里从 11-28 有摄像机评分起，名单命中共 29 次，评分 36 的有 2 次（12-04 05:00、12-05 00:29 UTC），其余都 ≥ 41。这两次的前后十几分钟内，同一人都有评分更高的命中，按到店次数算没有漏掉，但名单提醒宁可多查。用户 12-05 拍板「名单不受门槛」：闸门拆成尺寸体积 / 摄像机评分两段，评分不达标时客流照常计低质量，名单另搜一次（见第 3 步）。评估名单召回时，12-05 13:24–21:55（门槛开着、改动未部署）这段里「评分低于门槛、腾讯云命中」的抓拍要单独列出，不能算作本地引擎漏检；这段时间腾讯云没有名单命中，实际为 0 条（注意 UTC 04:26 起新加坡因本地存储到了 `FACE_INGEST_MAX_TOTAL_BYTES` 上限，推送全被丢弃、没有入库，腾讯云那边本来就没有数据；影子机靠镜像照常收到）。部署后的确认方法：门店开门后，看 `shadow-yyyyMMdd.jsonl` 里判为 `LowQuality` 的行，耗时应从约 0.5ms 升到几百毫秒（另搜了一次名单库）。
+
+**过渡入口（2026-12-08 上线）：摄像头先改，引擎以后再切。** 影子机不写生产库，直接把摄像头指到悉尼会让 1013 的客流和名单提醒断掉。所以悉尼入口把摄像头直推的请求原样转给新加坡：
+
+- 摄像头 → 悉尼 Nginx → 新加坡（腾讯云引擎，照常入库）→ 镜像回悉尼影子机。改摄像头之前、之后，两边都各收到 1 次。
+- 两道防循环：来源是新加坡出口 IP 的、带 `X-HB-Face-Forwarded` 头的，一律在悉尼本机处理、不再转发。
+- 代价：摄像头改过之后，悉尼 Nginx 或机器停了，1013 的推送就断（摄像头拿到的是连接失败或 5xx，不会误以为已送达）。影子容器停了没有影响，推送照常到新加坡。
+- 新加坡元数据里的 `X-Real-IP` 会从门店出口 IP 变成悉尼 IP `32.237.25.185`，门店 IP 看 `X-Forwarded-For`。7.2 里按 `source=` 认门店的办法对这台摄像机不再适用。
+- 上线前用悉尼的真实配置和同版本 Nginx（1.24.0）在本机模拟了 11 种情况，包括 3.5MB 大包、大小写变体、`..` 路径、新加坡出口 IP 变化、影子容器停止、新加坡不可达（回 504）。上线后从公网发错误 token，回 401，新加坡日志 `source=32.237.25.185`、悉尼日志 `source=43.160.208.238` 各一条。
+
+**改摄像头**（1013 的 001，在门店内网操作，只改一处）：
+
+1. **配置 → 网络 → 高级配置 → 报警主机**，打开**现在正在用的那一条**，域名从 `hotbargain.vip` 改成 **`face.hotbargain.vip`**。协议 HTTPS、端口 443、URL（含 token）、图片上传方式 binary 都不动。不要新增第二条，否则每张抓拍会推两遍。
+2. 保存后**重新打开页面**，确认协议、域名、端口没被固件写回 HTTP / `0.0.0.0` / 80。
+3. 点「测试」，再让人从镜头前走过。新加坡最新抓拍的元数据里应出现 `X-HB-Face-Forwarded: syd`（没有这个头说明还在直推新加坡），影子结果文件同时多一行。
+
+**摄像头改过之后的回退**：把 `face` 域名指到新加坡（见下一段），或在门店内网把摄像机域名改回 `hotbargain.vip`。不要只删悉尼 Nginx 的转发段：那样推送只进影子机，生产会断。
+
+**悉尼整机故障时：把域名指到新加坡（备用入口，2026-12-08 上线）。** 新加坡也能接 `face.hotbargain.vip`，有自己的证书，平时没有流量。
+
+1. 确认悉尼真的不可用：`curl -m 10 -sS -o /dev/null -w '%{http_code}\n' https://face.hotbargain.vip/face-ingest/health` 连不上或超时。只是影子容器停了不用切。
+2. 确认备用入口正常，期望 200：
+   `curl -sS -o /dev/null -w '%{http_code}\n' --resolve face.hotbargain.vip:443:43.160.208.238 https://face.hotbargain.vip/face-ingest/health`
+3. 在 DNSPod 把 `face` 的 A 记录从 `32.237.25.185` 改成 `43.160.208.238`（TTL 60）。摄像头不用动。
+4. 新加坡最新抓拍的元数据里 `X-HB-Face-Forwarded` 消失、`X-Real-IP` 变回门店出口 IP，说明摄像头已经切过来。**摄像机多久重新解析一次域名还没实测**，摄像头改完域名后找一个不忙的时段演练一次。
+5. 悉尼恢复后把 A 记录改回 `32.237.25.185`。
+
+切过去期间，影子对照没有数据，主后台往悉尼同步名单会失败，都不影响生产。
+
+备用入口的配置与约束在 `scripts/ops/nginx/face-ingest-standby.conf`。新加坡那张证书的验证请求先到悉尼 80 端口，悉尼没有对应文件时转给新加坡（`@acme_singapore`）。删掉这段转发，新加坡的证书会在到期后失效，平时看不出来。
+
+**定时开关机（2026-12-09 上线，方案阶段 4 第 3 步提前做）。** 悉尼这台机器只在营业时段开着。1013 营业时间是每天 8:00–19:00、周四到 21:00（门店时间，布里斯班，全年 UTC+10），前后各留 30 分钟：
+
+| 定时（定时组 `hb-face`，时区 `Australia/Brisbane`） | 时间 | 动作 |
+| --- | --- | --- |
+| `hb-face-syd-start` | 每天 07:30 | 开机 |
+| `hb-face-syd-start-backup` | 每天 07:45 | 再开一次（机器已开时是空操作，只为兜住第一次调用失败） |
+| `hb-face-syd-stop` | 周五至周三 19:30 | 关机 |
+| `hb-face-syd-stop-thu` | 周四 21:30 | 关机 |
+
+- 用的是 AWS EventBridge Scheduler（悉尼区），直接调 EC2 的开机 / 关机接口，不依赖我们任何一台机器在线。角色 `hb-face-syd-scheduler` 只允许对 `i-0383dd6bd39bcb1f2` 开机和关机。每条定时失败后最多重试 5 次、30 分钟内有效。
+- **改时间、停用、新建定时都要 root**（`aws login --profile hb`，用完 `aws logout --profile hb`）：运维账号 `claude-ops` 能手动开关这台机器，但没有 Scheduler 和 IAM 权限。改时间：`aws scheduler get-schedule` 取出现有定义，改 `--schedule-expression` 后用 `aws scheduler update-schedule` 整条写回（它是整条覆盖，不带的字段会被清掉）。
+- **临时要它一直开着**（延长营业、夜里排查）：把两条关机定时改成 `--state DISABLED`，事后改回 `ENABLED`。手动开机：`aws ec2 start-instances --profile hb-ops --region ap-southeast-2 --instance-ids i-0383dd6bd39bcb1f2`。
+- 关机期间：固定 IP 不变；主后台往悉尼同步名单会记一条「本地人脸特征库核对已暂停」，开机后自动继续；新加坡那张备用证书的验证请求要经过悉尼，关机时那一次续期会失败，证书服务每天重试两次，不影响。
+- **早上没开起来 = 1013 当天的客流和名单提醒全断**（摄像头先推悉尼再转新加坡）。处理办法就是上一段「悉尼整机故障时」：先手动开机，开不起来就把 `face` 域名指到新加坡。**开机失败的自动告警还没有做**。
+- 演练记录（12-09 门店时间 23:33–23:47，闭店时段）：手动停机再开机一次、用一次性定时停机再开机一次，都通过。停机约 30 秒；开机后 21–23 秒公网健康检查恢复；接收服务容器自动起来（`unless-stopped`），仍是影子模式、评测版本模型，当天访客库照常从磁盘加载；名单库、员工库在开机后 20–55 秒重新核对完（主后台每分钟试一次）；错误令牌自测悉尼、新加坡日志各一条。机器上线后第一次重启，顺带装上了待重启的内核更新。
+- 以后要注意：门店延长营业（圣诞前后）要先改关机时间；接入其他时区的门店后，开关机时间取各店营业时间的并集；切换引擎之后，名单库要等主后台重新核对完才参与比对，开机时间要留够这段余量。
+- 回退：删四条定时、定时组 `hb-face` 和角色 `hb-face-syd-scheduler`（先删角色的内联策略 `start-stop-face-instance`），机器保持开机，就回到原来的状态。
+
+**阶段 3（切换引擎）之前**还要另外拍板的事：去掉 `FACE_MATCH_SHADOW_ENABLED`，换成正常写库账号 `face_ingest_app`；门店档案页选「本地引擎」；摄像机评分门槛定多少（名单比对已不受门槛限制）；内存上限、推理线程数与 `FaceIngest:ProcessingParallelism` 按门店数调整（线程数 × 门店并行数不要远超 vCPU 数）。注意：本地引擎目前仍要求腾讯云的地域与密钥配置有效才会启用比对（只有影子模式例外），这一条在切换前要先拆掉。

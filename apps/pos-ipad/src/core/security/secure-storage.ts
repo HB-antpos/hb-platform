@@ -975,7 +975,21 @@ function validateCashierSession(
     ...optionalStoredTextProperty(record, "authorizationToken", label),
     ...optionalStoredDateProperty(record, "authorizationExpiresAtUtc", label),
     ...optionalStoredTextProperty(record, "emergencyGrantId", label),
+    ...optionalStoredDisplayNameProperty(record, "nickname"),
+    ...optionalStoredDisplayNameProperty(record, "givenName"),
   };
+}
+
+/**
+ * 只用于界面显示的姓名字段，离线登录也要带上。昵称允许为空串或缺失，
+ * 异常值直接丢弃：绝不能因为显示字段让在线登录写缓存或离线登录失败。
+ */
+function optionalStoredDisplayNameProperty(
+  record: Readonly<Record<string, unknown>>,
+  key: "nickname" | "givenName",
+): Partial<Record<typeof key, string>> {
+  const value = record[key];
+  return typeof value === "string" && value.trim() ? { [key]: value } : {};
 }
 
 function optionalStoredTextArrayProperty(

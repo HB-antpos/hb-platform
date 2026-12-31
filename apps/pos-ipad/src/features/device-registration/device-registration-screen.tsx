@@ -16,6 +16,7 @@ import {
   ScrollView,
   StyleSheet,
   Text,
+  type TextInput,
   View,
 } from "react-native";
 
@@ -24,6 +25,7 @@ import { serverConnectionPanelCopy } from "./server-connection-copy";
 import { ServerConnectionPanel } from "./server-connection-panel";
 
 import {
+  HBPOS_DEVICE_SYSTEM,
   HbposApiError,
   type DeviceActivationPreviewResponse,
   type DeviceRegistrationStore,
@@ -35,6 +37,7 @@ import {
 } from "@/core/security/device-activation-code";
 import type { DeviceSessionState } from "@/core/security/device-session";
 import { CameraScannerModal } from "@/features/scanner-camera/camera-scanner-modal";
+import { BleScannerLoginPanel } from "@/features/settings/ble-scanner-settings";
 import {
   describeDeviceRegistrationFailure,
   type RegistrationTranslate,
@@ -46,7 +49,9 @@ import {
   PosKeyboardAwareTextInput,
 } from "@/ui/controls/pos-keyboard-aware-scroll-view";
 import { PosPressable } from "@/ui/controls/pos-pressable";
+import { describeBleScannerIndicator } from "@/ui/shell/ble-scanner-indicator";
 import { PosScreenFrame } from "@/ui/shell/pos-screen-frame";
+import { usePosShellStore } from "@/ui/shell/pos-shell-store";
 import { createPosStyles, posColors, usePosThemeVersion } from "@/ui/theme";
 
 type StoreLoadState = "idle" | "loading" | "ready" | "failed";
@@ -61,13 +66,28 @@ type ActivationPreview = Readonly<{
  * 新布局才有的版式文案（全局语言包里没有对应键）；中英文两套键保持一致。
  */
 const layoutCopy = {
-  en: { manualEntryDivider: "or enter it manually" },
-  zh: { manualEntryDivider: "或手动输入" },
+  en: {
+    manualEntryDivider: "or enter it manually",
+    bleTitle: "Bluetooth scanner",
+    blePairHint: "Tap to connect a scanner, then scan the code.",
+    bleReadyHint: "Just scan the registration code.",
+    clearCode: "Clear registration code",
+  },
+  zh: {
+    manualEntryDivider: "或手动输入",
+    bleTitle: "蓝牙扫码枪",
+    blePairHint: "点此连接扫码枪，连上后直接扫注册码。",
+    bleReadyHint: "直接扫注册码即可。",
+    clearCode: "清除注册码",
+  },
 } as const;
 
 export function DeviceRegistrationScreen({
+  onBackToEntry,
   onOpenNetworkCheck,
 }: Readonly<{
+  /** 回到首页（「收银 / 订货」两个入口）；不传则不显示按钮。 */
+  onBackToEntry?: () => void;
   /** 开通 / 待审批时也能打开只读网络检测，排查连不上服务器的问题。 */
   onOpenNetworkCheck?: () => void;
 }> = {}) {
@@ -89,11 +109,19 @@ export function DeviceRegistrationScreen({
   const [storeLoadError, setStoreLoadError] = useState<string | null>(null);
   const [selectedStoreCode, setSelectedStoreCode] = useState("");
   const [pickerVisible, setPickerVisible] = useState(false);
+  const [blePanelVisible, setBlePanelVisible] = useState(false);
   const serverOperation = useRef<AbortController | null>(null);
   const previewRequestId = useRef(0);
+  const codeInputRef = useRef<TextInput>(null);
   const deviceSession = runtime.services?.deviceSession;
   const scannerRouter = runtime.services?.scanner.router;
   const serverConnection = runtime.services?.serverConnection;
+  // 旧原生包没有 BLE 服务时为 null：不显示蓝牙扫码枪卡片，也不申请扫码租约。
+  const bleScanner = runtime.services?.scanner.ble ?? null;
+  const bleSnapshot = usePosShellStore((state) => state.bleScanner);
+  const setBleScannerOpenPairing = usePosShellStore(
+    (state) => state.setBleScannerOpenPairing,
+  );
   const selectedStore =
     stores.find((store) => store.storeCode === selectedStoreCode) ?? null;
 
@@ -222,7 +250,8 @@ export function DeviceRegistrationScreen({
       const storeCode = response.storeCode?.trim() ?? "";
       const storeName = response.storeName?.trim() ?? "";
       const expiresAtUtc = response.expiresAtUtc?.trim() ?? "";
-      const platformMatches = response.deviceSystem === "iPadOS";
+      // 激活码绑定平台：iPad 只认 iPadOS 的码，安卓平板只认 AndroidTablet 的码。
+      const platformMatches = response.deviceSystem === HBPOS_DEVICE_SYSTEM;
       if (
         !response.isAllowed ||
         !storeCode ||
@@ -273,6 +302,41 @@ export function DeviceRegistrationScreen({
     setRegistrationCode(rawCode);
     setRegistrationKind("app-review");
   }, [previewActivation, t]);
+
+  /*
+   * 蓝牙扫码枪（新设备进不了登录页 / 设置页，只能在注册页配对）：
+   * 1. 配对面板复用登录页的 BleScannerLoginPanel；顶栏「未配对」也登记为打开它的入口。
+   * 2. 注册码是设备秘密，路由器不会把它广播给订阅者；这里用 captureDeviceActivation
+   *    直接收 BLE 原文，走与相机扫码相同的 identifyRegistrationCode。
+   * 3. 相机弹窗 / 配对面板打开或正在请求服务器时让出租约，避免一枪进两处或打断请求。
+   */
+  const registrationInputPhase = runtime.state.phase === "registration-required";
+  const openBlePanel = useCallback(() => {
+    Keyboard.dismiss();
+    setBlePanelVisible(true);
+  }, []);
+
+  useEffect(() => {
+    if (!bleScanner || !registrationInputPhase) return undefined;
+    setBleScannerOpenPairing(openBlePanel);
+    return () => setBleScannerOpenPairing(null);
+  }, [bleScanner, openBlePanel, registrationInputPhase, setBleScannerOpenPairing]);
+
+  const identifyRef = useRef(identifyRegistrationCode);
+  identifyRef.current = identifyRegistrationCode;
+  const bleCaptureActive =
+    !!bleScanner &&
+    registrationInputPhase &&
+    !cameraVisible &&
+    !blePanelVisible &&
+    operation === null;
+
+  useEffect(() => {
+    if (!bleCaptureActive || !scannerRouter) return undefined;
+    return scannerRouter.captureDeviceActivation((raw) => {
+      identifyRef.current(raw);
+    });
+  }, [bleCaptureActive, scannerRouter]);
 
   // 语言切换并入外壳顶栏；切换只改界面语言，已输入的注册码留在本页状态里。
   const switchLanguage = useCallback(() => {
@@ -351,6 +415,15 @@ export function DeviceRegistrationScreen({
     setRequestError(null);
   };
 
+  // 注册码是密码样式（只显示圆点），扫错或输错时看不出哪里错，一键清空重来。
+  // 走 changeRegistrationCode 而不是只清 value：已识别的分店、选店弹窗和错误提示也要一起复位，
+  // 并让进行中的识别请求作废；清空后把光标放回输入框，方便直接重扫或重输。
+  const clearRegistrationCode = () => {
+    codeInputRef.current?.clear();
+    changeRegistrationCode("");
+    codeInputRef.current?.focus();
+  };
+
   const registrationBusy = operation !== null;
   const registrationReady = registrationCode.trim().length > 0;
   const phase = runtime.state.phase;
@@ -369,7 +442,11 @@ export function DeviceRegistrationScreen({
         ? "zh"
         : "en"
     ];
-  const networkCheckButton = onOpenNetworkCheck ? (
+  const bleIndicator =
+    bleScanner && bleSnapshot ? describeBleScannerIndicator(bleSnapshot) : null;
+  const bleReady =
+    bleSnapshot?.state === "ready" || bleSnapshot?.state === "learning";
+  const networkCheckOnly = onOpenNetworkCheck ? (
     <PosButton
       icon="access-point-network"
       label={t("registration.networkCheck")}
@@ -380,6 +457,26 @@ export function DeviceRegistrationScreen({
       tone="quiet"
     />
   ) : null;
+  const backToEntryButton = onBackToEntry ? (
+    <PosButton
+      disabled={registrationBusy}
+      icon="home-outline"
+      label={t("registration.backToEntry")}
+      onPress={onBackToEntry}
+      size="medium"
+      sound="navigate"
+      testID="registration-back-to-entry"
+      tone="quiet"
+    />
+  ) : null;
+  // 「返回首页」和「网络检测」并排放在页面底部（服务器面板的操作区或单独一行）。
+  const networkCheckButton =
+    networkCheckOnly || backToEntryButton ? (
+      <>
+        {backToEntryButton}
+        {networkCheckOnly}
+      </>
+    ) : null;
 
   return (
     <PosScreenFrame
@@ -478,15 +575,67 @@ export function DeviceRegistrationScreen({
             </View>
           ) : (
             <>
-              <PosButton
-                disabled={registrationBusy || !scannerRouter}
-                icon="qrcode-scan"
-                label={t("registration.scan")}
-                onPress={() => setCameraVisible(true)}
-                size={staged ? "button" : "primary"}
-                testID="registration-scan"
-                tone={staged ? "secondary" : "primary"}
-              />
+              <View style={styles.scanRow}>
+                <View style={styles.scanCamera}>
+                  <PosButton
+                    disabled={registrationBusy || !scannerRouter}
+                    icon="camera-outline"
+                    label={t("registration.scan")}
+                    onPress={() => setCameraVisible(true)}
+                    size={staged ? "button" : "primary"}
+                    testID="registration-scan"
+                    tone={staged ? "secondary" : "primary"}
+                  />
+                </View>
+                {bleIndicator ? (
+                  <PosPressable
+                    accessibilityHint={bleReady ? text.bleReadyHint : text.blePairHint}
+                    accessibilityLabel={`${text.bleTitle}: ${t(bleIndicator.labelKey)}`}
+                    accessibilityRole="button"
+                    accessibilityState={{ disabled: registrationBusy }}
+                    disabled={registrationBusy}
+                    onPress={openBlePanel}
+                    sound="navigate"
+                    style={({ pressed }) => [
+                      styles.bleCard,
+                      staged && styles.bleCardCompact,
+                      bleReady && styles.bleCardReady,
+                      pressed && !registrationBusy && styles.pressed,
+                    ]}
+                    testID="registration-ble-scanner"
+                  >
+                    <View style={[styles.bleIcon, bleReady && styles.bleIconReady]}>
+                      <MaterialCommunityIcons
+                        color={bleReady ? posColors.green : posColors.blue}
+                        name={bleIndicator.icon}
+                        size={26}
+                      />
+                    </View>
+                    <View style={styles.bleCopy}>
+                      <View style={styles.bleTitleRow}>
+                        <Text numberOfLines={1} style={styles.bleTitle}>
+                          {text.bleTitle}
+                        </Text>
+                        <Text
+                          numberOfLines={1}
+                          style={[styles.bleState, bleReady && styles.bleStateReady]}
+                          testID="registration-ble-scanner-state"
+                        >
+                          {t(bleIndicator.labelKey)}
+                        </Text>
+                      </View>
+                      <Text numberOfLines={2} style={styles.bleHint}>
+                        {bleReady ? text.bleReadyHint : text.blePairHint}
+                      </Text>
+                    </View>
+                    <MaterialCommunityIcons
+                      color={posColors.mutedInk}
+                      name="chevron-right"
+                      size={22}
+                    />
+                  </PosPressable>
+                ) : null}
+              </View>
 
               <View style={styles.divider}>
                 <View style={styles.dividerLine} />
@@ -501,6 +650,7 @@ export function DeviceRegistrationScreen({
                 <View style={styles.codeRow}>
                   <View style={styles.codeInputContainer}>
                     <PosKeyboardAwareTextInput
+                      ref={codeInputRef}
                       accessibilityLabel={t("registration.activationCode")}
                       autoCapitalize="none"
                       autoCorrect={false}
@@ -515,7 +665,7 @@ export function DeviceRegistrationScreen({
                       secureTextEntry
                       style={[
                         styles.codeInput,
-                        // 占位提示用正文字号；有内容后放大遮罩圆点。
+                        // 占位提示用正文字号；有内容后放大遮罩圆点，并给右侧清除按钮让出位置。
                         registrationCode.length > 0 && styles.codeInputFilled,
                         registrationBusy && styles.codeInputDisabled,
                       ]}
@@ -535,6 +685,31 @@ export function DeviceRegistrationScreen({
                         size={32}
                       />
                     </View>
+                    {registrationCode.length > 0 ? (
+                      <PosPressable
+                        accessibilityLabel={text.clearCode}
+                        accessibilityRole="button"
+                        accessibilityState={{ disabled: registrationBusy }}
+                        disabled={registrationBusy}
+                        hitSlop={8}
+                        onPress={clearRegistrationCode}
+                        style={({ pressed }) => [
+                          styles.codeClearButton,
+                          pressed && !registrationBusy && styles.pressed,
+                        ]}
+                        testID="registration-activation-code-clear"
+                      >
+                        <MaterialCommunityIcons
+                          color={
+                            registrationBusy
+                              ? posColors.disabledInk
+                              : posColors.mutedInk
+                          }
+                          name="close-circle"
+                          size={30}
+                        />
+                      </PosPressable>
+                    ) : null}
                   </View>
                   {staged ? null : (
                     <PosButton
@@ -790,6 +965,20 @@ export function DeviceRegistrationScreen({
           }}
           scanner={scannerRouter}
           visible={cameraVisible}
+        />
+      ) : null}
+      {blePanelVisible && bleScanner ? (
+        <BleScannerLoginPanel
+          locale={
+            (i18n.resolvedLanguage ?? i18n.language ?? "zh")
+              .toLowerCase()
+              .startsWith("zh")
+              ? "zh"
+              : "en"
+          }
+          onClose={() => setBlePanelVisible(false)}
+          router={scannerRouter}
+          service={bleScanner}
         />
       ) : null}
     </PosScreenFrame>
@@ -1055,7 +1244,12 @@ const styles = createPosStyles((colors) => ({
     paddingLeft: 62,
     paddingRight: 18,
   },
-  codeInputFilled: { fontSize: 26, fontWeight: "900", letterSpacing: 3 },
+  codeInputFilled: {
+    fontSize: 26,
+    fontWeight: "900",
+    letterSpacing: 3,
+    paddingRight: 64,
+  },
   codeInputDisabled: {
     backgroundColor: colors.disabledSurface,
     borderColor: colors.disabledBorder,
@@ -1067,6 +1261,16 @@ const styles = createPosStyles((colors) => ({
     left: 18,
     position: "absolute",
     top: 0,
+  },
+  // 清除按钮压在输入框右侧，触控区 56pt 宽、与输入框等高，手指好按。
+  codeClearButton: {
+    alignItems: "center",
+    bottom: 0,
+    justifyContent: "center",
+    position: "absolute",
+    right: 4,
+    top: 0,
+    width: 56,
   },
   continueButton: {
     minHeight: CODE_FIELD_HEIGHT,
@@ -1219,6 +1423,48 @@ const styles = createPosStyles((colors) => ({
     minWidth: 240,
   },
   pressed: { opacity: 0.72 },
+  // 相机按钮与蓝牙扫码枪卡片并排：相机为主（更宽），卡片与主按钮同高。
+  scanRow: { alignItems: "stretch", flexDirection: "row", gap: 14 },
+  scanCamera: { flex: 1.3, justifyContent: "center" },
+  bleCard: {
+    alignItems: "center",
+    backgroundColor: colors.surface,
+    borderColor: colors.border,
+    borderRadius: 14,
+    borderWidth: 1.5,
+    flex: 1,
+    flexDirection: "row",
+    gap: 12,
+    minHeight: 88,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+  },
+  bleCardCompact: { minHeight: 64, paddingVertical: 6 },
+  bleCardReady: { backgroundColor: colors.greenSoft, borderColor: colors.greenBorder },
+  bleIcon: {
+    alignItems: "center",
+    backgroundColor: colors.blueSoft,
+    borderRadius: 12,
+    height: 48,
+    justifyContent: "center",
+    width: 48,
+  },
+  bleIconReady: { backgroundColor: colors.surface },
+  bleCopy: { flex: 1, gap: 3, minWidth: 0 },
+  bleTitleRow: { alignItems: "center", flexDirection: "row", gap: 8 },
+  bleTitle: { color: colors.ink, flexShrink: 1, fontSize: 18, fontWeight: "900" },
+  bleState: {
+    backgroundColor: colors.surfaceSunken,
+    borderRadius: 9,
+    color: colors.mutedInk,
+    fontSize: 12.5,
+    fontWeight: "800",
+    overflow: "hidden",
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+  },
+  bleStateReady: { backgroundColor: colors.surface, color: colors.green },
+  bleHint: { color: colors.mutedInk, fontSize: 13, fontWeight: "600", lineHeight: 18 },
   modalBackdrop: {
     ...StyleSheet.absoluteFillObject,
     zIndex: 20,

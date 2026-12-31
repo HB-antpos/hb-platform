@@ -340,7 +340,8 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
         bool autoSaveSettings = false,
         Func<TimeSpan, CancellationToken, Task>? autoSaveDelay = null,
         ZellerSettingsCoordinator? zellerSettingsCoordinator = null,
-        IPosSettingsService? posSettingsService = null)
+        IPosSettingsService? posSettingsService = null,
+        Func<INightlyHibernateCoordinator?>? hibernateCoordinatorProvider = null)
     {
         _setupService = setupService;
         _posSettingsService = posSettingsService;
@@ -351,6 +352,8 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
         InitializeScannerCommands();
         InitializeZellerCommands();
         RestartComputerCommand = new AsyncRelayCommand(RestartComputerAsync, CanRestartComputer);
+        _hibernateCoordinatorProvider = hibernateCoordinatorProvider;
+        HibernateTestCommand = new AsyncRelayCommand(RunHibernateTestAsync, CanRunHibernateTest);
         _receiptProfileSyncService = receiptProfileSyncService;
         _operationAuditLogger = operationAuditLogger;
         _paymentMethodSettingsService = paymentMethodSettingsService;
@@ -3299,6 +3302,7 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
         DownloadCatalogCommand.NotifyCanExecuteChanged();
         ResetCatalogCommand.NotifyCanExecuteChanged();
         RestartComputerCommand.NotifyCanExecuteChanged();
+        HibernateTestCommand.NotifyCanExecuteChanged();
         ResetTestSalesDataCommand.NotifyCanExecuteChanged();
         ReregisterDeviceCommand.NotifyCanExecuteChanged();
         CheckForAppUpdateCommand.NotifyCanExecuteChanged();

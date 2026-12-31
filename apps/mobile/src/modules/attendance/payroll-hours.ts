@@ -14,8 +14,10 @@ import {
   type RawRecord,
 } from "./raw-fields";
 import type {
+  PayrollDayOvertime,
   PayrollDayPending,
   PayrollDaySegment,
+  PayrollDayShift,
   PayrollHoursAlert,
   PayrollHoursDay,
   PayrollHoursEmployee,
@@ -24,6 +26,7 @@ import type {
   PayrollHoursTotals,
   PayrollTierHours,
 } from "./payroll-hours-types";
+import { normalizeWorkTimeTrace } from "./work-time-review";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -205,6 +208,10 @@ export function pendingLabelKey(type: string): string {
       return "leave";
     case "PublicHolidayPay":
       return "publicHolidayPay";
+    case "NoShow":
+      return "noShow";
+    case "WeeklyMakeup":
+      return "weeklyMakeup";
     default:
       return "other";
   }
@@ -218,6 +225,7 @@ export type PayrollDayKind =
   | "sickLeave" // 病假：红色
   | "annualLeave" // 年假休息：紫色
   | "publicHoliday" // 公假当天没上班，有带薪公假（已确认或待确认）
+  | "noShow" // 店长已确认缺勤：0 工时，灰色「缺勤」
   | "pending" // 没有计薪工时，但有待审事项（如待审补卡）
   | "scheduled" // 有排班但没有计薪工时
   | "worked"; // 有计薪工时
@@ -235,7 +243,8 @@ export interface PayrollDayDisplay {
 
 /**
  * 判定某天怎么显示。优先级：有计薪工时 → worked；否则病假 / 年假休息 → 对应假别；
- * 公假带薪（含待确认）→ publicHoliday；不能上班 → unavailable；有待审 → pending；有排班 → scheduled；其余 rest。
+ * 公假带薪（含待确认）→ publicHoliday；不能上班 → unavailable；已确认缺勤 → noShow；有待审 → pending；
+ * 有排班 → scheduled；其余 rest。
  */
 export function resolveDayDisplay(day: PayrollHoursDay): PayrollDayDisplay {
   const base = {
@@ -252,9 +261,26 @@ export function resolveDayDisplay(day: PayrollHoursDay): PayrollDayDisplay {
     return { ...base, kind: "publicHoliday", hours: day.publicHolidayPay.state === "Confirmed" ? (day.publicHolidayPay.hours ?? 0) : 0 };
   }
   if (day.isUnavailable) return { ...base, kind: "unavailable", hours: 0 };
+  // 已确认缺勤：当天没有其他计薪工时时显示「缺勤」（同天另有待审仍保留待审边框）。
+  if (day.noShowConfirmed) return { ...base, kind: "noShow", hours: 0 };
   if (day.pending.length > 0) return { ...base, kind: "pending", hours: 0 };
   if (day.isScheduled) return { ...base, kind: "scheduled", hours: 0 };
   return { ...base, kind: "rest", hours: 0 };
+}
+
+/**
+ * 某天的加班提示：outsideMinutes 是「超出排班、不计薪」的提示，overtimeMinutes 是已计入工时的加班；
+ * scheduleGuids 是可以点进加班页的班次（有提示或已有记录）。旧后端没有 scheduleGuid，因此不可点。
+ */
+export function resolveDayOvertime(day: PayrollHoursDay): { outsideMinutes: number; overtimeMinutes: number; scheduleGuids: string[] } {
+  const shifts = day.shifts ?? [];
+  return {
+    outsideMinutes: shifts.reduce((sum, shift) => sum + (shift.suggestOvertime ? shift.outsideScheduleMinutes : 0), 0),
+    overtimeMinutes: shifts.reduce((sum, shift) => sum + shift.overtimeMinutes, 0),
+    scheduleGuids: shifts
+      .filter((shift) => shift.scheduleGuid && (shift.suggestOvertime || shift.overtimes.length > 0))
+      .map((shift) => shift.scheduleGuid),
+  };
 }
 
 /** 分档小计：平 · 六 · 日 · 公 · 假，只列非零项。 */
@@ -399,7 +425,7 @@ function normalizePending(raw: unknown): PayrollDayPending[] {
     .filter((item): item is PayrollDayPending => Boolean(item));
 }
 
-function normalizeSegments(raw: unknown): PayrollDaySegment[] | undefined {
+export function normalizePayrollSegments(raw: unknown): PayrollDaySegment[] | undefined {
   if (!Array.isArray(raw)) return undefined;
   return asRecordArray(raw)
     .map((item) => ({
@@ -409,6 +435,32 @@ function normalizeSegments(raw: unknown): PayrollDaySegment[] | undefined {
       isAutoClockOut: asBoolean(pick(item, "isAutoClockOut", "IsAutoClockOut", "isSystemAutoClockOut", "IsSystemAutoClockOut")),
     }))
     .filter((segment) => Boolean(segment.start));
+}
+
+export function normalizeOvertimeRecords(raw: unknown): PayrollDayOvertime[] {
+  return asRecordArray(raw)
+    .map((item) => ({
+      approvalGuid: asString(pick(item, "approvalGuid", "ApprovalGuid")),
+      minutes: asNumber(pick(item, "minutes", "Minutes")),
+      status: asString(pick(item, "status", "Status")),
+      reason: asOptionalString(pick(item, "reason", "Reason")),
+      createdByName: asOptionalString(pick(item, "createdByName", "CreatedByName")),
+      createdAt: asOptionalString(pick(item, "createdAt", "CreatedAt")),
+      isManagerCreated: asBoolean(pick(item, "isManagerCreated", "IsManagerCreated")),
+    }))
+    .filter((item) => Boolean(item.approvalGuid));
+}
+
+function normalizeDayShifts(raw: unknown): PayrollDayShift[] {
+  return asRecordArray(raw).map((item) => ({
+    scheduleGuid: asString(pick(item, "scheduleGuid", "ScheduleGuid")),
+    outsideScheduleMinutes: asNumber(pick(item, "outsideScheduleMinutes", "OutsideScheduleMinutes")),
+    overtimeMinutes: asNumber(pick(item, "overtimeMinutes", "OvertimeMinutes")),
+    suggestOvertime: asBoolean(pick(item, "suggestOvertime", "SuggestOvertime")),
+    overtimes: normalizeOvertimeRecords(pick(item, "overtimes", "Overtimes")),
+    makeupMinutes: asNumber(pick(item, "makeupMinutes", "MakeupMinutes")),
+    workTime: normalizeWorkTimeTrace(pick(item, "workTime", "WorkTime")),
+  }));
 }
 
 function normalizeDay(raw: RawRecord): PayrollHoursDay | undefined {
@@ -450,7 +502,9 @@ function normalizeDay(raw: RawRecord): PayrollHoursDay | undefined {
     holidayName: asOptionalString(pick(raw, "holidayName", "HolidayName")),
     isUnavailable: asBoolean(pick(raw, "isUnavailable", "IsUnavailable")),
     isScheduled: isScheduledRaw === undefined ? undefined : asBoolean(isScheduledRaw),
-    segments: normalizeSegments(pick(raw, "segments", "Segments")),
+    segments: normalizePayrollSegments(pick(raw, "segments", "Segments")),
+    shifts: normalizeDayShifts(pick(raw, "shifts", "Shifts")),
+    noShowConfirmed: asBoolean(pick(raw, "noShowConfirmed", "NoShowConfirmed")),
   };
 }
 

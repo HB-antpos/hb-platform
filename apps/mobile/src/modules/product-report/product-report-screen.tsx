@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import {
-  InteractionManager,
   Pressable,
   RefreshControl,
   ScrollView,
@@ -9,7 +8,10 @@ import {
   useWindowDimensions,
   View,
   type LayoutChangeEvent,
+  type ViewInstance,
+  type ScrollViewInstance,
 } from "react-native";
+import { runAfterInteractions } from "@/shared/utils/run-after-interactions";
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ActivityIndicator,
@@ -46,10 +48,20 @@ import {
 import {
   getCustomProductReportRange,
   getDefaultProductReportRange,
+  getProductReportCompareRange,
+  getProductReportHolidayRule,
+  getProductReportMaxDate,
   getProductReportQuickRange,
   isValidProductReportDateRange,
+  PRODUCT_REPORT_MIN_DATE,
   type ProductReportQuickRangeKey,
 } from "@/modules/product-report/date-ranges";
+import {
+  DateRangeWheelSheet,
+  DateWheelFieldButton,
+  useWheelWeekdayLabel,
+} from "@/components/ui/date-wheel/DateWheelSheets";
+import type { WheelDateRange, WheelRangeEdge } from "@/components/ui/date-wheel/wheel-date";
 import {
   DEFAULT_REPORT_SORT,
   getReportSortKey,
@@ -59,6 +71,8 @@ import {
   type ReportSortField,
   type ReportSortValues,
 } from "@/modules/product-report/sorting";
+import { HolidayAlignRow } from "@/modules/reports/HolidayAlignRow";
+import { getHolidayAlignment } from "@/modules/reports/holiday-alignment";
 import { formatWholeMoney } from "@/modules/reports/format";
 import {
   getCashierEnabledStoreCodes,
@@ -119,17 +133,27 @@ import {
   ProductReportCard,
 } from "@/modules/product-report/product-report-rows";
 import { SupplierDetailSheet } from "@/modules/product-report/supplier-detail-sheet";
+import { SupplierPickerSheet } from "@/modules/product-report/supplier-picker-sheet";
 import { SupplierReportTable, type SupplierTableRow } from "@/modules/product-report/supplier-report-table";
 import {
   FRESH_LINKED_SECTIONS,
   filterRowsByBranch,
-  findRowPage,
   getLinkedTransitionStaleness,
   getScopedRevenue,
   isSameLinkedCode,
   type LinkedSectionStaleness,
   type ProductReportDisplayContext,
 } from "@/modules/product-report/linked-selection";
+import {
+  EMPTY_SUPPLIER_SELECTIONS,
+  buildSupplierPickerOptions,
+  getMissingSupplierCodes,
+  getVisibleSupplierRows,
+  isSupplierSelected,
+  toggleSupplierSelection,
+  withSupplierSelection,
+  type SupplierSelections,
+} from "@/modules/product-report/supplier-selection";
 import { useAppTranslation } from "@/shared/i18n/use-app-translation";
 import { StorePickerModal } from "@/components/ui/StorePickerModal";
 import type { Store } from "@/modules/shop/types";
@@ -143,6 +167,9 @@ interface ProductReportScreenProps {
   onRefreshFreshness?: () => Promise<unknown>;
   onRefreshReport?: () => Promise<unknown>;
   reportNavigationActionId?: number | null;
+  /** 「按节日对比同期」开关，两个报告页签共用，状态由报表中心持有。 */
+  holidayAligned: boolean;
+  onHolidayAlignedChange: (value: boolean) => void;
 }
 
 interface ProductPageSummary {
@@ -163,6 +190,8 @@ const MAIN_REPORT_CACHE_VERSION_REFETCH_LIMIT = 2;
 const LINKED_FILTER_BAR_INDEX = 2;
 // 「全部分店」的稳定空引用，避免过渡期间每次渲染都让依赖它的 useMemo 重算。
 const EMPTY_BRANCH_CODES: readonly string[] = [];
+// 「全部供应商」的稳定空引用，用途同上。
+const EMPTY_SUPPLIER_CODES: readonly string[] = [];
 
 type SupplierMetricSortRow = Pick<
   SupplierReportRow,
@@ -305,8 +334,10 @@ export function ProductReportScreen({
   onRefreshFreshness,
   onRefreshReport,
   reportNavigationActionId = null,
+  holidayAligned,
+  onHolidayAlignedChange,
 }: ProductReportScreenProps) {
-  const { t } = useAppTranslation("common");
+  const { t, language } = useAppTranslation("common");
   const { height, width } = useWindowDimensions();
   const queryClient = useQueryClient();
   const accountIdentity = useAuthStore((state) => state.isAuthenticated
@@ -317,8 +348,8 @@ export function ProductReportScreen({
   const productLoadSessionKeyRef = useRef<object | null>(null);
   const firstProductReportDataVisibleRef = useRef(false);
   // 首数据指标只认真实明细行，汇总卡可见不能代替供应商或商品行可见。
-  const firstSupplierReportRowRef = useRef<View>(null);
-  const firstProductReportRowRef = useRef<View>(null);
+  const firstSupplierReportRowRef = useRef<ViewInstance>(null);
+  const firstProductReportRowRef = useRef<ViewInstance>(null);
   const drilldownLoadGate = useRef(new ReportLoadVisibilityGate()).current;
   const drilldownLoadQueryKeyRef = useRef<readonly unknown[] | null>(null);
   const drilldownLoadKindRef = useRef<"product" | null>(null);
@@ -336,22 +367,28 @@ export function ProductReportScreen({
     sessionKey: null,
     attemptCount: 0,
   });
-  const scrollRef = useRef<ScrollView>(null);
+  const scrollRef = useRef<ScrollViewInstance>(null);
   // 各区块在滚动内容里的纵向位置与吸顶联动条高度，供锚点跳转时让区块标题落在联动条下方。
   const sectionOffsetsRef = useRef<Record<LinkedAnchorKey, number>>({ branches: 0, suppliers: 0, products: 0 });
   const linkedBarHeightRef = useRef(0);
   const lastDisplayedMainReportRef = useRef<DisplayedMainReport | null>(null);
-  // 已选供应商在新分店无销售时不在当前排行里，联动条与提示仍要显示它的名称。
+  // 已选供应商在新日期或新分店下无销售时不在当前排行里，联动条与提示仍要显示它的名称。
+  // 键带页签：两个页签的供应商代码各成一套，同一个代码可能是两家供应商。
   const supplierNamesRef = useRef(new Map<string, string>());
-  const supplierPageAnchorRef = useRef<SupplierReportRow[] | null>(null);
   const [kind, setKind] = useState<SupplierReportKind>("australia");
   const [range, setRange] = useState(() => getDefaultProductReportRange());
   const [draftStartDate, setDraftStartDate] = useState(range.startDate);
   const [draftEndDate, setDraftEndDate] = useState(range.endDate);
+  // 日期滚轮弹层：null = 关着；否则是点开时先改的那一头。
+  const [dateSheetEdge, setDateSheetEdge] = useState<WheelRangeEdge | null>(null);
+  const weekdayLabel = useWheelWeekdayLabel();
   // 所选分店（多选）；空数组代表全部分店。
   const [selectedStoreCodes, setSelectedStoreCodes] = useState<string[]>([]);
   const [isStoreModalVisible, setStoreModalVisible] = useState(false);
-  const [selectedSupplierCode, setSelectedSupplierCode] = useState<string | null>(null);
+  // 所选供应商（多选），两个页签各记各的；空数组代表全部供应商。
+  const [supplierSelections, setSupplierSelections] = useState<SupplierSelections>(EMPTY_SUPPLIER_SELECTIONS);
+  const selectedSupplierCodes = supplierSelections[kind];
+  const [isSupplierPickerVisible, setSupplierPickerVisible] = useState(false);
   const [supplierPage, setSupplierPage] = useState(1);
   const [productPage, setProductPage] = useState(1);
   // 每页条数：供应商表前端切页，商品明细交给后端分页；切换时回到第 1 页（见 handle*PageSizeChange）。
@@ -374,6 +411,9 @@ export function ProductReportScreen({
     () => (dateRangeValid ? getCustomProductReportRange(draftStartDate, draftEndDate) ?? range : range),
     [dateRangeValid, draftEndDate, draftStartDate, range]
   );
+  // 月和超过 7 天的区间没有节日对齐：开关行不显示，已打开的开关也不影响同期。
+  const holidayRowRule = dateRangeValid ? getProductReportHolidayRule(range.key, activeRange) : null;
+  const holidayRule = holidayAligned ? holidayRowRule : null;
 
   const storeOptionsQuery = useQuery({
     queryKey: ["product-report", "stores", accountIdentity],
@@ -400,13 +440,13 @@ export function ProductReportScreen({
   // 权限范围重验期间仍可展示同条件的完整快照；重验失败会同步关闭显示门槛。
   const snapshotQueryParams = useMemo(
     () => reportScopeValid && dateRangeValid && branchCodes.length > 0
-      ? buildProductReportDateQuery(activeRange, branchCodes) : null,
-    [activeRange, branchCodes, dateRangeValid, reportScopeValid],
+      ? buildProductReportDateQuery(activeRange, branchCodes, holidayRule) : null,
+    [activeRange, branchCodes, dateRangeValid, holidayRule, reportScopeValid],
   );
   const drilldownSnapshotQueryParams = useMemo(
     () => reportScopeValid && dateRangeValid
-      ? buildProductReportDateQuery(activeRange, cashierEnabledStoreCodes) : null,
-    [activeRange, cashierEnabledStoreCodes, dateRangeValid, reportScopeValid],
+      ? buildProductReportDateQuery(activeRange, cashierEnabledStoreCodes, holidayRule) : null,
+    [activeRange, cashierEnabledStoreCodes, dateRangeValid, holidayRule, reportScopeValid],
   );
 
   const queryParams = useMemo(
@@ -417,10 +457,10 @@ export function ProductReportScreen({
       && storeOptionsQuery.isSuccess
       && !storeOptionsQuery.isFetching
       && branchCodes.length > 0
-        ? buildProductReportDateQuery(activeRange, branchCodes)
+        ? buildProductReportDateQuery(activeRange, branchCodes, holidayRule)
         : null
     ),
-    [activeRange, branchCodes, dateRangeValid, storeOptionsQuery.isFetching, storeOptionsQuery.isSuccess],
+    [activeRange, branchCodes, dateRangeValid, holidayRule, storeOptionsQuery.isFetching, storeOptionsQuery.isSuccess],
   );
   // 三表联动：总营业额、分店中国货合计和「选中供应商在各分店」固定按全部收银启用分店取数，
   // 选中分店只在前端切片（汇总卡、占比分母），切换分店时不必重取；只有供应商表与商品明细跟随所选分店。
@@ -431,10 +471,10 @@ export function ProductReportScreen({
       && storeOptionsQuery.isSuccess
       && !storeOptionsQuery.isFetching
       && cashierEnabledStoreCodes.length > 0
-        ? buildProductReportDateQuery(activeRange, cashierEnabledStoreCodes)
+        ? buildProductReportDateQuery(activeRange, cashierEnabledStoreCodes, holidayRule)
         : null
     ),
-    [activeRange, cashierEnabledStoreCodes, dateRangeValid, storeOptionsQuery.isFetching, storeOptionsQuery.isSuccess],
+    [activeRange, cashierEnabledStoreCodes, dateRangeValid, holidayRule, storeOptionsQuery.isFetching, storeOptionsQuery.isSuccess],
   );
   useLayoutEffect(() => {
     if (reportNavigationActionId === null) return;
@@ -463,7 +503,7 @@ export function ProductReportScreen({
     }
     // 所选分店在刷新期间全部被停用：先阻断旧范围请求，再清空与旧选择相关的局部状态。
     setSelectedStoreCodes([]);
-    setSelectedSupplierCode(null);
+    setSupplierSelections(EMPTY_SUPPLIER_SELECTIONS);
     setSupplierPage(1);
     setProductPage(1);
     setDrilldown(null);
@@ -484,6 +524,7 @@ export function ProductReportScreen({
     setDrilldown(null);
     setSheetSupplier(null);
     setStoreModalVisible(false);
+    setSupplierPickerVisible(false);
   }, [cashierEnabledStoreCodes.length, storeOptionsQuery.isFetching, storeOptionsQuery.isSuccess]);
 
   // 商品分店弹窗也要完整分店数据，不继承顶部单店筛选。
@@ -494,14 +535,14 @@ export function ProductReportScreen({
       && storeOptionsQuery.isSuccess
       && !storeOptionsQuery.isFetching
       && cashierEnabledStoreCodes.length > 0
-        ? buildProductReportDateQuery(activeRange, cashierEnabledStoreCodes)
+        ? buildProductReportDateQuery(activeRange, cashierEnabledStoreCodes, holidayRule)
         : null
     ),
-    [activeRange, cashierEnabledStoreCodes, dateRangeValid, storeOptionsQuery.isFetching, storeOptionsQuery.isSuccess],
+    [activeRange, cashierEnabledStoreCodes, dateRangeValid, holidayRule, storeOptionsQuery.isFetching, storeOptionsQuery.isSuccess],
   );
   const supplierFilterCodes = useMemo(
-    () => (selectedSupplierCode ? [selectedSupplierCode] : undefined),
-    [selectedSupplierCode]
+    () => (selectedSupplierCodes.length > 0 ? [...selectedSupplierCodes] : undefined),
+    [selectedSupplierCodes]
   );
   const totalRevenueQueryKey = useMemo(
     () => ["product-report", "total-revenue", accountIdentity, cashierStoreScopeVersion, allBranchQueryParams] as const,
@@ -532,19 +573,19 @@ export function ProductReportScreen({
     () => ["product-report", "china-branch-totals", accountIdentity, cashierStoreScopeVersion, allBranchQueryParams] as const,
     [accountIdentity, allBranchQueryParams, cashierStoreScopeVersion],
   );
-  // 中国页签选中供应商后，分店表显示该供应商在全部授权分店的销售；它和分店合计一样不随所选分店变化。
-  const linkedSupplierCode = isChinaKind ? selectedSupplierCode : null;
-  const hasChinaSupplierBranches = Boolean(linkedSupplierCode);
+  // 中国页签选中供应商后，分店表显示所选供应商在全部授权分店的销售；它和分店合计一样不随所选分店变化。
+  const linkedSupplierCodes = isChinaKind ? selectedSupplierCodes : EMPTY_SUPPLIER_CODES;
+  const hasChinaSupplierBranches = linkedSupplierCodes.length > 0;
   const chinaSupplierBranchesQueryKey = useMemo(
     () => [
       "product-report",
       "china-supplier-branch-link",
       accountIdentity,
       cashierStoreScopeVersion,
-      linkedSupplierCode,
+      linkedSupplierCodes,
       allBranchQueryParams,
     ] as const,
-    [accountIdentity, allBranchQueryParams, cashierStoreScopeVersion, linkedSupplierCode],
+    [accountIdentity, allBranchQueryParams, cashierStoreScopeVersion, linkedSupplierCodes],
   );
   const productLoadSessionKey = useMemo(
     () => ({
@@ -578,7 +619,8 @@ export function ProductReportScreen({
           compareMode: snapshotQueryParams.compareMode,
           branchCodes: snapshotQueryParams.branchCodes ?? [],
           supplierKind: kind,
-          supplierCode: selectedSupplierCode,
+          // 选择集已排序，序列化后同一组供应商对应同一份快照；未选时为 null。
+          supplierCode: selectedSupplierCodes.length > 0 ? JSON.stringify(selectedSupplierCodes) : null,
           search: productSearch,
           page: productPage,
           pageSize: productPageSize,
@@ -586,7 +628,7 @@ export function ProductReportScreen({
           sort: productSortKey,
         })
       : null,
-    [accountIdentity, kind, productPage, productPageSize, productSearch, productSortKey, snapshotQueryParams, range.key, selectedSupplierCode],
+    [accountIdentity, kind, productPage, productPageSize, productSearch, productSortKey, snapshotQueryParams, range.key, selectedSupplierCodes],
   );
 
   const startProductLoad = useCallback((cacheState: ReportLoadCacheState) => {
@@ -749,14 +791,14 @@ export function ProductReportScreen({
     enabled: Boolean(allBranchQueryParams) && isChinaKind,
     ...REPORT_QUERY_OPTIONS,
   });
-  // 中国页签选中供应商时的第 5 块主数据：该供应商在各分店的销售，作为分店表的分子。
+  // 中国页签选中供应商时的第 5 块主数据：所选供应商在各分店的销售，作为分店表的分子。
   // cacheVersion 只由日期决定、与分店和供应商参数无关，因此可以并入同一统计批次校验。
   const chinaSupplierBranchesQuery = useQuery({
     queryKey: chinaSupplierBranchesQueryKey,
     queryFn: async ({ signal }) => {
       ensureProductLoadStarted();
       try {
-        return await fetchSupplierBranchBreakdown("china", allBranchQueryParams!, linkedSupplierCode!, { signal });
+        return await fetchSupplierBranchBreakdown("china", allBranchQueryParams!, linkedSupplierCodes, { signal });
       } catch (error) {
         failProductLoad();
         throw error;
@@ -1035,14 +1077,14 @@ export function ProductReportScreen({
           compareEndDate: snapshotQueryParams.compareEndDate,
           compareMode: snapshotQueryParams.compareMode,
           branchCodes: selectedStoreCodes,
-          supplierCode: selectedSupplierCode,
+          supplierCodes: selectedSupplierCodes,
           productSearch,
           productPage,
           productPageSize,
           productSort: productSortKey,
         }
       : null,
-    [kind, linkedScopeKey, productPage, productPageSize, productSearch, productSortKey, selectedStoreCodes, selectedSupplierCode, snapshotQueryParams],
+    [kind, linkedScopeKey, productPage, productPageSize, productSearch, productSortKey, selectedStoreCodes, selectedSupplierCodes, snapshotQueryParams],
   );
   // 联动点选或明细翻页后，新条件的数据到齐前沿用最近一次完整展示的结果：
   // 只有依赖变化的区块变淡并显示「更新中」，其余区块保持可读可点，避免整页闪成加载态或空表。
@@ -1074,24 +1116,38 @@ export function ProductReportScreen({
     () => displayedMainReport?.supplier.data ?? [],
     [displayedMainReport?.supplier.data],
   );
+  // 选择弹层的供应商：当前日期、分店范围的完整排行；重取期间用同条件快照，不拿旧分店的过渡数据充数。
+  const supplierPickerRows = supplierQuery.data?.isComplete
+    ? supplierQuery.data.data
+    : mainReportSnapshot?.data.supplier.data;
   useEffect(() => {
-    // 供应商只能从已展示的行里点选，所以在行展示后缓存名称即可覆盖所有已选供应商。
-    supplierRows.forEach((row) => supplierNamesRef.current.set(row.supplierCode, getSupplierTitle(row)));
-  }, [supplierRows]);
-  const getSupplierLabel = (supplierCode: string | null | undefined) =>
-    supplierCode ? supplierNamesRef.current.get(supplierCode) ?? supplierCode : null;
+    // 供应商只能从已展示的行或选择弹层里点选，这两处出现过的名称都缓存下来即可覆盖所有已选供应商。
+    [supplierRows, supplierPickerRows ?? []].forEach((rows) => rows.forEach((row) =>
+      supplierNamesRef.current.set(`${kind}:${row.supplierCode}`, getSupplierTitle(row))));
+  }, [kind, supplierPickerRows, supplierRows]);
+  const getSupplierName = (supplierCode: string) =>
+    supplierNamesRef.current.get(`${kind}:${supplierCode}`) ?? supplierCode;
+  // 供应商选择集的标签：选一家显示名称，选多家显示「已选 N 家供应商」，未选为「全部供应商」。
+  const getSupplierSelectionLabel = (codes: readonly string[]) => getStoreSelectionLabel(codes, getSupplierName, {
+    all: t("productReport.filters.allSuppliers"),
+    multiple: (count) => t("productReport.filters.selectedSuppliers", { count }),
+  });
   const getStoreLabel = (storeCode: string | null | undefined) =>
     storeCode
       ? storeOptionsQuery.data?.find((item) => isSameLinkedCode(item.value, storeCode))?.label ?? storeCode
       : null;
-  const selectedSupplierLabel = getSupplierLabel(selectedSupplierCode);
-  // 供应商表是全量数据、前端分页：先排序再分页，# 即当前排序下的名次；小计与顺序无关，仍用原数组。
+  // 供应商表是全量数据、前端筛选与分页：先排序定名次，再只留所选供应商，最后分页；
+  // # 始终是全部供应商里的名次。小计是占比分母，与筛选、顺序都无关，仍用原数组。
   const sortedSupplierRows = useMemo(
     () => sortReportRows(supplierRows, supplierSort, SUPPLIER_METRIC_SORT_VALUES, (row) => row.supplierCode),
     [supplierRows, supplierSort],
   );
-  const supplierPageCount = Math.max(1, Math.ceil(sortedSupplierRows.length / supplierPageSize));
-  const supplierPageRows = getPageRows(sortedSupplierRows, supplierPage, supplierPageSize);
+  const visibleSupplierRows = useMemo(
+    () => getVisibleSupplierRows(sortedSupplierRows, selectedSupplierCodes),
+    [selectedSupplierCodes, sortedSupplierRows],
+  );
+  const supplierPageCount = Math.max(1, Math.ceil(visibleSupplierRows.length / supplierPageSize));
+  const supplierPageRows = getPageRows(visibleSupplierRows, supplierPage, supplierPageSize);
   const supplierSubtotal = supplierRows.reduce((sum, row) => sum + row.revenue, 0);
   const supplierCompareSubtotal = supplierRows.reduce((sum, row) => sum + row.compareRevenue, 0);
   // 总营业额固定按全部授权分店取数：汇总卡按当前所选分店即时切片；
@@ -1099,18 +1155,10 @@ export function ProductReportScreen({
   const summaryRevenue = getScopedRevenue(displayedMainReport?.totalRevenue, selectedStoreCodes);
   const supplierScopeBranchCodes = displayedContext?.branchCodes ?? EMPTY_BRANCH_CODES;
   const supplierScopeRevenue = getScopedRevenue(displayedMainReport?.totalRevenue, supplierScopeBranchCodes);
-  const selectedSupplierMissing = Boolean(selectedSupplierCode && selectedStoreCodes.length > 0)
-    && displayedMainReport !== undefined
-    && !linkedStaleness.supplierTable
-    && !supplierRows.some((row) => isSameLinkedCode(row.supplierCode, selectedSupplierCode));
-  // 换分店后供应商排行重排：若已选供应商仍在榜上，翻到它所在的页，让高亮行看得见；用户手动翻页不受影响。
-  useEffect(() => {
-    if (supplierPageAnchorRef.current === supplierRows) return;
-    supplierPageAnchorRef.current = supplierRows;
-    if (!selectedSupplierCode) return;
-    const page = findRowPage(sortedSupplierRows, supplierPageSize, (row) => isSameLinkedCode(row.supplierCode, selectedSupplierCode));
-    if (page !== null) setSupplierPage(page);
-  }, [selectedSupplierCode, sortedSupplierRows, supplierPageSize, supplierRows]);
+  // 换日期或分店后本期无销售的已选供应商；排行还在按新条件重取时不下结论。
+  const missingSupplierCodes = displayedMainReport !== undefined && !linkedStaleness.supplierTable
+    ? getMissingSupplierCodes(supplierRows, selectedSupplierCodes)
+    : EMPTY_SUPPLIER_CODES;
   // 明细的行号与「本页合计」说明按表里实际显示的那一页计算，过渡期间不把旧行标成新页码。
   const displayedProductPage = displayedContext?.productPage ?? productPage;
   const displayedProductPageSize = displayedContext?.productPageSize ?? productPageSize;
@@ -1272,17 +1320,19 @@ export function ProductReportScreen({
     ),
     [chinaBranchTotalRows, supplierScopeBranchCodes, supplierScopeRevenue.compareRevenue, supplierScopeRevenue.revenue],
   );
-  // 分店表只随供应商变化：选了供应商就改用该供应商在各分店的销售作分子，分母仍是分店营业额。
-  const branchTableSupplierCode = isChinaKind ? displayedContext?.supplierCode ?? null : null;
+  // 分店表只随供应商变化：选了供应商就改用所选供应商在各分店的销售作分子，分母仍是分店营业额。
+  const branchTableSupplierCodes = isChinaKind
+    ? displayedContext?.supplierCodes ?? EMPTY_SUPPLIER_CODES
+    : EMPTY_SUPPLIER_CODES;
   const chinaSupplierBranchRows = displayedMainReport?.chinaSupplierBranches?.data;
   const chinaBranchShareRows = useMemo(
     () => buildChinaBranchShareRows(
       reportBranchRevenues,
-      branchTableSupplierCode && chinaSupplierBranchRows
+      branchTableSupplierCodes.length > 0 && chinaSupplierBranchRows
         ? mergeSupplierBranchSales(chinaSupplierBranchRows)
         : chinaBranchTotalRows,
     ),
-    [branchTableSupplierCode, chinaBranchTotalRows, chinaSupplierBranchRows, reportBranchRevenues],
+    [branchTableSupplierCodes, chinaBranchTotalRows, chinaSupplierBranchRows, reportBranchRevenues],
   );
   const chinaProductPageTotals = useMemo(() => summarizeProductPage(productRows), [productRows]);
   // 占比细条以当前页签全量供应商中的最大金额为满格，只表达相对集中度。
@@ -1453,7 +1503,7 @@ export function ProductReportScreen({
     recordReportLoadPerformance("product-branches", measurement);
   }, []);
   const updateDrilldownFirstDataVisibility = useCallback((visible: boolean) => {
-    // 该回调已在 InteractionManager 后测量视口，因此同时证明弹窗展示完成。
+    // 该回调已在 runAfterInteractions 后测量视口，因此同时证明弹窗展示完成。
     drilldownPhysicalPresentationReadyRef.current = true;
     drilldownPhysicalRowVisibleRef.current = visible;
     recordDrilldownMeasurement(drilldownLoadGate.setPresentationReady(true));
@@ -1531,15 +1581,22 @@ export function ProductReportScreen({
     setRange(next);
     setDraftStartDate(next.startDate);
     setDraftEndDate(next.endDate);
-    setSelectedSupplierCode(null);
+    // 改日期保留已选供应商（与分店一致），方便对比同一批供应商的不同时段；无销售时由提示条说明。
+    setSupplierPage(1);
+    setProductPage(1);
+  };
+
+  const applyHolidayAligned = (next: boolean) => {
+    onHolidayAlignedChange(next);
+    // 换同期等同于换数据：同期有售的商品会增减，和改日期一样回到第 1 页。
     setSupplierPage(1);
     setProductPage(1);
   };
 
   const applyKind = (nextKind: string) => {
     const next = nextKind as SupplierReportKind;
+    // 两个页签的供应商代码不通用：各自的选择单独保存，切过去看那边自己的选择，切回来仍在。
     setKind(next);
-    setSelectedSupplierCode(null);
     setSupplierPage(1);
     setProductPage(1);
     // 两个页签的商品明细默认排序不同，切换页签时回到该页签的默认值，不把数量排序带回澳洲页签。
@@ -1560,20 +1617,22 @@ export function ProductReportScreen({
     applyStore(toggleStoreSelection(selectedStoreCodes, branchCode));
   };
 
-  // 供应商名称点按：选中供应商，再点同一行取消；明细回到第 1 页。
-  const toggleLinkedSupplier = (supplierCode: string) => {
-    setSelectedSupplierCode((current) => (isSameLinkedCode(current, supplierCode) ? null : supplierCode));
+  // 供应商筛选的唯一写入口：只改当前页签；供应商表行数会变、明细要重取，两处都回到第 1 页。
+  const applySuppliers = (supplierCodes: readonly string[]) => {
+    setSupplierSelections((current) => withSupplierSelection(current, kind, supplierCodes));
+    setSupplierPickerVisible(false);
+    setSupplierPage(1);
     setProductPage(1);
   };
 
-  const clearLinkedSupplier = () => {
-    setSelectedSupplierCode(null);
-    setProductPage(1);
+  // 供应商弹窗里的「联动筛选」：加入筛选，已在筛选里则移出（供应商可多选）。
+  const toggleLinkedSupplier = (supplierCode: string) => {
+    applySuppliers(toggleSupplierSelection(selectedSupplierCodes, supplierCode));
   };
 
   const clearLinkedSelection = () => {
     applyStore([]);
-    clearLinkedSupplier();
+    applySuppliers([]);
   };
 
   const recordSectionOffset = (key: LinkedAnchorKey) => (event: LayoutChangeEvent) => {
@@ -1588,24 +1647,19 @@ export function ProductReportScreen({
     });
   };
 
-  const updateDraftStartDate = (value: string) => {
-    setDraftStartDate(value);
-    const nextRange = getCustomProductReportRange(value, draftEndDate);
+  // 滚轮弹层点「确定」：开始、结束一起生效，只查一次（两头的联动已在弹层里处理，区间始终有效）。
+  const applyDraftRange = (next: WheelDateRange) => {
+    setDateSheetEdge(null);
+    // 确定的还是原来的日期不算改动：保留快捷按钮高亮和当前页码。
+    if (next.startDate === draftStartDate && next.endDate === draftEndDate) {
+      return;
+    }
+    setDraftStartDate(next.startDate);
+    setDraftEndDate(next.endDate);
+    const nextRange = getCustomProductReportRange(next.startDate, next.endDate);
     if (nextRange) {
       setRange(nextRange);
     }
-    setSelectedSupplierCode(null);
-    setSupplierPage(1);
-    setProductPage(1);
-  };
-
-  const updateDraftEndDate = (value: string) => {
-    setDraftEndDate(value);
-    const nextRange = getCustomProductReportRange(draftStartDate, value);
-    if (nextRange) {
-      setRange(nextRange);
-    }
-    setSelectedSupplierCode(null);
     setSupplierPage(1);
     setProductPage(1);
   };
@@ -1648,12 +1702,18 @@ export function ProductReportScreen({
   });
   // 联动条的分店标签：未选分店时不显示。
   const selectedBranchName = selectedStoreCodes.length > 0 ? getBranchSelectionLabel(selectedStoreCodes) : null;
+  // 联动条的供应商标签：chip 已带「供应商」字样，多选时只写家数，避免窄屏截断。
+  const selectedSupplierName = selectedSupplierCodes.length === 0
+    ? null
+    : selectedSupplierCodes.length === 1
+      ? getSupplierName(selectedSupplierCodes[0])
+      : t("productReport.linked.supplierCount", { count: selectedSupplierCodes.length });
   // 锚点行数：分店与明细取表里实际显示的数据，正在按新条件重取的区块显示省略号。
   const linkedAnchors: LinkedAnchor[] = [
     ...(isChinaKind
       ? [{ key: "branches" as const, count: chinaBranchShareRows.length, updating: linkedStaleness.branchTable }]
       : []),
-    { key: "suppliers", count: supplierRows.length, updating: linkedStaleness.supplierTable },
+    { key: "suppliers", count: visibleSupplierRows.length, updating: linkedStaleness.supplierTable },
     { key: "products", count: productTotal, updating: linkedStaleness.productTable },
   ];
 
@@ -1688,7 +1748,7 @@ export function ProductReportScreen({
     item: SupplierReportRow;
     rowNumber: number;
   }): SupplierTableRow => {
-    const isSelected = isSameLinkedCode(item.supplierCode, selectedSupplierCode);
+    const isSelected = isSupplierSelected(selectedSupplierCodes, item.supplierCode);
     const showComparison = isChinaKind;
     // 同期值一律经过 compareText：澳洲页签返回 null，表格上不出现任何同期数值。
     const compareText = (value: string) => (showComparison ? value : null);
@@ -1786,9 +1846,9 @@ export function ProductReportScreen({
         .join(" · ")
     : undefined;
 
-  const supplierTableRows = supplierPageRows.map((item, index) => buildSupplierTableRow({
-    item,
-    rowNumber: (supplierPage - 1) * supplierPageSize + index + 1,
+  const supplierTableRows = supplierPageRows.map(({ row, rank }) => buildSupplierTableRow({
+    item: row,
+    rowNumber: rank,
   }));
 
   return (
@@ -1819,26 +1879,23 @@ export function ProductReportScreen({
           />
         </View>
 
-        {/* 第 2 个直接子元素：日期卡。原「日期区间」文字并入两个日期输入框，格式错误提示写在卡内。 */}
+        {/* 第 2 个直接子元素：日期卡。开始 / 结束日期点开底部的年月日滚轮选（与营业额报告同一套组件），不弹键盘手输；
+            可选 2020-01-01 到今天。格式错误提示保留作兜底，正常操作不会出现。 */}
         <View style={styles.dateCard}>
           <View style={styles.dateInputs}>
-            <TextInput
-              mode="outlined"
-              dense
-              label={t("productReport.filters.startDate")}
+            <DateWheelFieldButton
               value={draftStartDate}
-              onChangeText={updateDraftStartDate}
+              suffix={weekdayLabel(draftStartDate)}
+              label={t("productReport.filters.startDate")}
+              onPress={() => setDateSheetEdge("start")}
               style={styles.dateInput}
-              autoCapitalize="none"
             />
-            <TextInput
-              mode="outlined"
-              dense
-              label={t("productReport.filters.endDate")}
+            <DateWheelFieldButton
               value={draftEndDate}
-              onChangeText={updateDraftEndDate}
+              suffix={weekdayLabel(draftEndDate)}
+              label={t("productReport.filters.endDate")}
+              onPress={() => setDateSheetEdge("end")}
               style={styles.dateInput}
-              autoCapitalize="none"
             />
           </View>
           {!dateRangeValid ? (
@@ -1854,23 +1911,32 @@ export function ProductReportScreen({
               />
             ))}
           </View>
+          {holidayRowRule ? (
+            <HolidayAlignRow
+              compare={getProductReportCompareRange(activeRange, holidayRule)}
+              alignment={holidayRule ? getHolidayAlignment(activeRange, holidayRule) : null}
+              value={holidayAligned}
+              onValueChange={applyHolidayAligned}
+            />
+          ) : null}
         </View>
 
         {/* 吸顶联动条：ScrollView 第 3 个直接子元素（LINKED_FILTER_BAR_INDEX），前面两个子元素不能增删。 */}
         <LinkedFilterBar
           branchName={selectedBranchName}
-          supplierName={selectedSupplierLabel}
+          supplierName={selectedSupplierName}
           hint={isChinaKind ? t("productReport.linked.hintChina") : t("productReport.linked.hintAustralia")}
           branchPickerDisabled={
             !storeOptionsQuery.isSuccess
             || storeOptionsQuery.isFetching
             || cashierEnabledStoreCodes.length === 0
           }
+          supplierPickerDisabled={!snapshotQueryParams}
           anchors={linkedAnchors}
           onOpenBranchPicker={() => setStoreModalVisible(true)}
           onClearBranch={() => applyStore([])}
-          onPressSupplier={() => scrollToLinkedSection("suppliers")}
-          onClearSupplier={clearLinkedSupplier}
+          onOpenSupplierPicker={() => setSupplierPickerVisible(true)}
+          onClearSupplier={() => applySuppliers([])}
           onClearAll={clearLinkedSelection}
           onPressAnchor={scrollToLinkedSection}
           onLayout={(event) => {
@@ -1943,7 +2009,7 @@ export function ProductReportScreen({
                   rows={chinaBranchShareRows}
                   selectedBranchCodes={selectedStoreCodes}
                   onSelectBranch={toggleLinkedBranch}
-                  supplierName={getSupplierLabel(branchTableSupplierCode)}
+                  supplierName={branchTableSupplierCodes.length > 0 ? getSupplierSelectionLabel(branchTableSupplierCodes) : null}
                   updating={linkedStaleness.branchTable}
                   onLayout={recordSectionOffset("branches")}
                 />
@@ -1970,8 +2036,19 @@ export function ProductReportScreen({
             <View style={styles.reportSection} onLayout={recordSectionOffset("suppliers")}>
               <SupplierSectionHeader
                 title={t("productReport.sections.suppliers")}
-                badges={displayedContext?.branchCodes.length ? (
-                  <ScopePill tone="branch" label={t("productReport.linked.branchScope", { branch: getBranchSelectionLabel(displayedContext.branchCodes) })} />
+                badges={displayedContext?.branchCodes.length || selectedSupplierCodes.length > 0 ? (
+                  <>
+                    {displayedContext?.branchCodes.length ? (
+                      <ScopePill tone="branch" label={t("productReport.linked.branchScope", { branch: getBranchSelectionLabel(displayedContext.branchCodes) })} />
+                    ) : null}
+                    {selectedSupplierCodes.length > 0 ? (
+                      // 表里只剩所选供应商：写明「显示几家 / 共几家」，避免误以为本期只有这几家。
+                      <ScopePill
+                        tone="supplier"
+                        label={t("productReport.linked.supplierScope", { shown: visibleSupplierRows.length, total: supplierRows.length })}
+                      />
+                    ) : null}
+                  </>
                 ) : null}
                 updating={linkedStaleness.supplierTable}
                 page={supplierPage}
@@ -1981,15 +2058,31 @@ export function ProductReportScreen({
                 previousLabel={t("productReport.actions.previous")}
                 nextLabel={t("productReport.actions.next")}
               />
-              {selectedSupplierMissing ? (
-                // 已选供应商在所选分店本期无销售：保留选择，不自动清除，由用户决定。
+              {missingSupplierCodes.length > 0 ? (
+                // 已选供应商在当前日期、分店下无销售：保留选择，不自动清除，由用户决定。
                 <View style={styles.supplierMissingNotice}>
                   <View style={styles.supplierMissingDot} />
                   <Text variant="bodySmall" style={styles.supplierMissingText}>
-                    {t("productReport.linked.supplierMissing", { supplier: selectedSupplierLabel, branch: selectedBranchName })}
+                    {missingSupplierCodes.length === 1
+                      ? t("productReport.linked.supplierMissing", {
+                          supplier: getSupplierName(missingSupplierCodes[0]),
+                          branch: getBranchSelectionLabel(selectedStoreCodes),
+                        })
+                      : t("productReport.linked.suppliersMissing", {
+                          count: missingSupplierCodes.length,
+                          branch: getBranchSelectionLabel(selectedStoreCodes),
+                        })}
                   </Text>
-                  <Button compact mode="outlined" textColor={LINKED_COLORS.supplierText} onPress={clearLinkedSupplier}>
-                    {t("productReport.actions.clearSupplier")}
+                  <Button
+                    compact
+                    mode="outlined"
+                    textColor={LINKED_COLORS.supplierText}
+                    // 只移除无销售的几家，其余所选供应商继续生效。
+                    onPress={() => applySuppliers(
+                      selectedSupplierCodes.filter((code) => !isSupplierSelected(missingSupplierCodes, code)),
+                    )}
+                  >
+                    {t("productReport.linked.removeMissing")}
                   </Button>
                 </View>
               ) : null}
@@ -1999,7 +2092,11 @@ export function ProductReportScreen({
                 // 供应商紧凑表直接排在页面 ScrollView 里（纵向仍是单一滚动），只有表内右侧指标列横向滑动。
                 <View style={linkedStaleness.supplierTable ? styles.staleSection : null}>
                   {supplierPageRows.length === 0 ? (
-                    <EmptyState label={t("productReport.states.emptySuppliers")} />
+                    <EmptyState
+                      label={t(selectedSupplierCodes.length > 0
+                        ? "productReport.linked.emptyFiltered"
+                        : "productReport.states.emptySuppliers")}
+                    />
                   ) : (
                     <SupplierReportTable
                       rows={supplierTableRows}
@@ -2044,13 +2141,13 @@ export function ProductReportScreen({
               <SectionHeader
                 title={t("productReport.sections.products")}
                 hint={t("productReport.chinaGoods.productHint")}
-                badges={displayedContext?.branchCodes.length || displayedContext?.supplierCode ? (
+                badges={displayedContext?.branchCodes.length || displayedContext?.supplierCodes.length ? (
                   <>
                     {displayedContext.branchCodes.length ? (
                       <ScopePill tone="branch" label={getBranchSelectionLabel(displayedContext.branchCodes)} />
                     ) : null}
-                    {displayedContext.supplierCode ? (
-                      <ScopePill tone="supplier" label={getSupplierLabel(displayedContext.supplierCode) ?? ""} />
+                    {displayedContext.supplierCodes.length ? (
+                      <ScopePill tone="supplier" label={getSupplierSelectionLabel(displayedContext.supplierCodes)} />
                     ) : null}
                   </>
                 ) : null}
@@ -2102,7 +2199,7 @@ export function ProductReportScreen({
                     {productRows.length === 0 ? (
                       displayedContext?.productSearch ? (
                         <EmptyState label={t("productReport.states.emptyProductSearch")} />
-                      ) : displayedContext?.branchCodes.length || displayedContext?.supplierCode ? (
+                      ) : displayedContext?.branchCodes.length || displayedContext?.supplierCodes.length ? (
                         // 分店与供应商的交集没有销售：说明是筛选组合为空，并给出清除入口。
                         <EmptyState
                           label={t("productReport.linked.emptyFiltered")}
@@ -2153,6 +2250,18 @@ export function ProductReportScreen({
         )}
       </ScrollView>
 
+      {/* 日期滚轮：开始 / 结束两格切换，取消、× 或点空白处不改日期。 */}
+      <DateRangeWheelSheet
+        visible={dateSheetEdge !== null}
+        initialEdge={dateSheetEdge ?? "start"}
+        startDate={draftStartDate}
+        endDate={draftEndDate}
+        minDate={PRODUCT_REPORT_MIN_DATE}
+        maxDate={getProductReportMaxDate()}
+        onDismiss={() => setDateSheetEdge(null)}
+        onConfirm={applyDraftRange}
+      />
+
       {/* 与其他页面统一：共用分店选择抽屉（多选模式：复选框 + 取消 / 确认），列表限高可滚动，按分店名排序。 */}
       <StorePickerModal
         presentation="sheet"
@@ -2174,6 +2283,22 @@ export function ProductReportScreen({
           onApply: applyStore,
         }}
       />
+      {isSupplierPickerVisible && snapshotQueryParams ? (
+        <SupplierPickerSheet
+          state={supplierPickerRows
+            ? "ready"
+            : supplierQuery.isError || mainReportStatisticsIncomplete ? "error" : "loading"}
+          options={buildSupplierPickerOptions(supplierPickerRows ?? [], selectedSupplierCodes, getSupplierName, language)}
+          selectedCodes={selectedSupplierCodes}
+          scopeLabel={`${activeRange.startDate} ~ ${activeRange.endDate} · ${getBranchSelectionLabel(selectedStoreCodes)}`}
+          onRetry={() => {
+            resetMainReportVersionSync();
+            void storeOptionsQuery.refetch();
+          }}
+          onDismiss={() => setSupplierPickerVisible(false)}
+          onApply={applySuppliers}
+        />
+      ) : null}
       {sheetSupplier ? (
         <SupplierDetailSheet
           // 换供应商时整体重建，视图、排序、页码都回到初始状态。
@@ -2190,6 +2315,7 @@ export function ProductReportScreen({
           growthNewLabel={growthNewLabel}
           costPendingLabel={costPendingLabel}
           costNoActivityLabel={costNoActivityLabel}
+          isLinked={isSupplierSelected(selectedSupplierCodes, sheetSupplier.supplierCode)}
           onClose={() => setSheetSupplier(null)}
           onLinkFilter={toggleLinkedSupplier}
         />
@@ -2390,7 +2516,7 @@ function SupplierSectionHeader({
   const { t } = useAppTranslation("common");
   return (
     <View style={styles.supplierHeaderRow}>
-      <View style={styles.sectionTitleLine}>
+      <View style={[styles.sectionTitleLine, styles.supplierHeaderTitle]}>
         <Text style={styles.sectionTitle}>{title}</Text>
         {badges}
         {updating ? (
@@ -2514,14 +2640,14 @@ function BranchDrilldownModal({
     () => sortReportRows(productRows, sort, PRODUCT_BRANCH_SORT_VALUES, (row) => row.branchCode),
     [productRows, sort],
   );
-  const firstRowRef = useRef<View>(null);
+  const firstRowRef = useRef<ViewInstance>(null);
   const visibilityTaskRef = useRef<{ cancel: () => void } | null>(null);
   const visibilityGenerationRef = useRef(0);
   const scheduleFirstRowVisibilityCheck = useCallback(() => {
     visibilityTaskRef.current?.cancel();
     const generation = visibilityGenerationRef.current + 1;
     visibilityGenerationRef.current = generation;
-    visibilityTaskRef.current = InteractionManager.runAfterInteractions(() => {
+    visibilityTaskRef.current = runAfterInteractions(() => {
       if (
         visibilityGenerationRef.current !== generation
         || !visible
@@ -2691,7 +2817,6 @@ const styles = StyleSheet.create({
   dateInput: {
     flex: 1,
     minWidth: 0,
-    backgroundColor: REPORT_UI.card,
   },
   dateError: {
     color: "#B42318",
@@ -2789,6 +2914,11 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "space-between",
     gap: 8,
+  },
+  // 分店、供应商两个范围标签同时出现时在标题区内换行，不把右侧翻页挤出屏幕。
+  supplierHeaderTitle: {
+    flex: 1,
+    minWidth: 0,
   },
   // 供应商表底部：左侧每页条数，右侧翻页。
   supplierFooter: {

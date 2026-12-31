@@ -59,6 +59,11 @@ export interface ReceiptReprintSettingsSource {
  */
 export type ReceiptCompletionSettlement = Readonly<{
   cashChangeCents: number;
+  /**
+   * 顾客实际递来的现金（分），同样只取自完成审计。缺失或 null 表示审计里证明不了实收，
+   * 票面只印找零、不印实收；它不参与「能否重打」的判断。
+   */
+  cashTenderedCents?: number | null;
 }>;
 
 export interface ReceiptCompletionSettlementSource {
@@ -103,16 +108,17 @@ export class ReceiptReprintPreparationService {
     const settings = await this.options.settings.getFrozenReceiptSettings();
     if (!isValidReprintSettings(settings)) return null;
 
-    const cashChangeCents = await this.readCashChange(order);
-    if (cashChangeCents === undefined) return null;
+    const cashSettlement = await this.readCashSettlement(order);
+    if (cashSettlement === undefined) return null;
 
     // 中文注释：重打时间在任务准备阶段冻结，后续排队或重试不得重新取时钟。
     const printedAtIso = this.options.nowIso?.() ?? order.soldAtIso;
     const receiptBytes = renderReceiptReprint(
       order,
       settings,
-      cashChangeCents,
+      cashSettlement?.cashChangeCents ?? null,
       printedAtIso,
+      cashSettlement?.cashTenderedCents ?? null,
     );
     return receiptBytes
       ? {
@@ -124,12 +130,15 @@ export class ReceiptReprintPreparationService {
       : null;
   }
 
-  private async readCashChange(order: LocalOrder): Promise<number | null | undefined> {
+  /** null：这张单不需要现金结算记录；undefined：需要却证明不了，调用方必须拒绝重打。 */
+  private async readCashSettlement(
+    order: LocalOrder,
+  ): Promise<ReceiptCompletionSettlement | null | undefined> {
     if (!requiresCashSettlementAudit(order)) return null;
 
     const settlement = await this.options.settlements.getCompletionSettlement(order.orderGuid);
     if (!settlement || !isNonNegativeCents(settlement.cashChangeCents)) return undefined;
-    return settlement.cashChangeCents;
+    return settlement;
   }
 }
 
@@ -139,6 +148,7 @@ export function renderReceiptReprint(
   settings: FrozenReceiptReprintSettings,
   cashChangeCents: number | null,
   printedAtIso: string = order.soldAtIso,
+  cashTenderedCents: number | null = null,
 ): Uint8Array | null {
   if (!isValidReprintSettings(settings)) return null;
 
@@ -146,7 +156,7 @@ export function renderReceiptReprint(
     order,
     settings,
     cashChangeCents,
-    { isReprint: true, printedAtIso },
+    { isReprint: true, printedAtIso, cashTenderedCents },
   );
   return document ? documentToEscPosBytes(document) : null;
 }
@@ -158,7 +168,12 @@ export function renderLocalOrderReceiptDocument(
   order: LocalOrder,
   settings: FrozenReceiptDocumentSettings,
   cashChangeCents: number | null,
-  context: Readonly<{ isReprint: boolean; printedAtIso: string }>,
+  context: Readonly<{
+    isReprint: boolean;
+    printedAtIso: string;
+    /** 现金实收（分）；证明不了就不传，票面只印找零。 */
+    cashTenderedCents?: number | null;
+  }>,
 ): EscPosDocument | null {
   if (!isRenderableOrder(order) || !isValidDocumentSettings(settings)) return null;
   if (requiresCashSettlementAudit(order) && !isNonNegativeCents(cashChangeCents)) return null;
@@ -199,6 +214,7 @@ export function renderLocalOrderReceiptDocument(
         reference: tender.reference,
       })),
       cashChangeCents,
+      cashTenderedCents: context.cashTenderedCents ?? null,
       statusText: defaultSaleStatusText(order.actualAmount.cents),
       isReprint: context.isReprint,
       includeMachineCodes: true,

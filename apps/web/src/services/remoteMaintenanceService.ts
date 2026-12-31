@@ -1,5 +1,6 @@
 import request, { unwrapApiData } from '../utils/request'
 import type {
+  RemoteMaintenanceAndroidArtifact,
   RemoteMaintenanceDevice,
   RemoteMaintenanceDevicePage,
   RemoteMaintenanceDeviceQuery,
@@ -98,6 +99,19 @@ function normalizeArtifact(value: unknown) {
   }
 }
 
+function normalizeAndroidArtifact(value: unknown): RemoteMaintenanceAndroidArtifact | null {
+  // 中心安卓包未就绪时不返回该字段（或为 null），页面就不显示安卓下载行。
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null
+  const raw = asRecord(value)
+  return {
+    ...normalizeArtifact(raw),
+    versionCode: Math.max(0, finiteNumber(raw, 'versionCode')),
+    versionName: text(raw, 'versionName'),
+    packageName: text(raw, 'packageName'),
+    signingCertificateSha256: text(raw, 'signingCertificateSha256'),
+  }
+}
+
 export function normalizeRemoteMaintenanceManifest(value: unknown): RemoteMaintenanceManifest {
   const raw = asRecord(unwrapApiData(value as never))
   return {
@@ -106,6 +120,7 @@ export function normalizeRemoteMaintenanceManifest(value: unknown): RemoteMainte
     publicKey: text(raw, 'publicKey'),
     rustdesk: normalizeArtifact(raw.rustdesk),
     statusAgent: normalizeArtifact(raw.statusAgent),
+    rustdeskAndroid: normalizeAndroidArtifact(raw.rustdeskAndroid),
   }
 }
 
@@ -134,6 +149,7 @@ export async function getRemoteMaintenanceManifest(signal?: AbortSignal) {
   return normalizeRemoteMaintenanceManifest(response)
 }
 
-export function getRemoteMaintenanceArtifactUrl(kind: 'rustdesk' | 'status-agent') {
+// 下载类型与中心 admin/artifacts/{kind} 一致：Windows 两个包 + 安卓平板 POS 的 APK。
+export function getRemoteMaintenanceArtifactUrl(kind: 'rustdesk' | 'status-agent' | 'rustdesk-android') {
   return `${BASE_PATH}/artifacts/${kind}`
 }

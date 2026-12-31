@@ -98,6 +98,14 @@ async function run() {
     assert.deepEqual(calls[3].data, { verdict: "notMatch" });
     await api.reviewTask("t1", "match");
     assert.deepEqual(calls[4].data, { verdict: "match" });
+    // 续期：POST .../renew，请求体只有新的到期时刻；响应归一化成条目（含 canRenew / renewableUntilUtc）
+    const renewed = await api.renewEntry("e/1", "2027-06-01T14:00:00.000Z");
+    assert.equal(calls[5].method, "post");
+    assert.equal(calls[5].url, "/react/v1/face-match/unwelcome/entries/e%2F1/renew", "条目编号做 URL 编码");
+    assert.deepEqual(calls[5].data, { expiresAtUtc: "2027-06-01T14:00:00.000Z" });
+    assert.equal((calls[5].config?.headers as Record<string, string>)["Cache-Control"], "no-store");
+    assert.equal(renewed.entryId, "e/1");
+    assert.equal(renewed.canRenew, false, "响应里没有 canRenew 时按 false");
   }
 
   // ───────── 提交条目：multipart 字节、长超时、禁止 axios 再序列化 ─────────
@@ -148,6 +156,31 @@ async function run() {
       assert.equal(headers.Accept, "image/jpeg, image/png");
       assert.equal(call.config?.timeout, IMAGE_TIMEOUT_MS);
     }
+  }
+
+  // 名单条目参考照片：GET /unwelcome/entries/{entryId}/photos/{index}，同样取字节 → data URI、no-store、不进中心日志、不带查询串
+  {
+    const entryId = "3f2b9c1a-7d4e-4a10-9b8c-1234567890ab";
+    const { http, calls } = fakeHttp(() => JPEG.buffer.slice(0));
+    const api = createFaceMatchApi(http);
+    const uri = await api.fetchEntryPhoto(entryId, 4);
+    assert.equal(uri, `data:image/jpeg;base64,${fromByteArray(JPEG)}`);
+    assert.equal(calls[0].method, "get");
+    assert.equal(calls[0].url, `/react/v1/face-match/unwelcome/entries/${entryId}/photos/4`);
+    assert.equal(calls[0].config?.responseType, "arraybuffer");
+    assert.equal(calls[0].config?.params, undefined, "图片地址不带查询参数");
+    assert.equal(calls[0].config?.timeout, IMAGE_TIMEOUT_MS);
+    const headers = calls[0].config?.headers as Record<string, string>;
+    assert.equal(headers["Cache-Control"], "no-store");
+    assert.equal(headers["X-Skip-Center-Log"], "1", "条目照片请求不进中心日志上报");
+    assert.equal(headers.Accept, "image/jpeg, image/png");
+    const signal = new AbortController().signal;
+    await api.fetchEntryPhoto(entryId, 0, signal);
+    assert.equal(calls[1].config?.signal, signal, "关闭弹框时能中止请求");
+    for (const [bad, index] of [["../../etc", 0], ["a/b", 0], ["", 0], ["x".repeat(65), 0], ["e1?x=1", 0], [entryId, -1], [entryId, 10], [entryId, 1.5], [entryId, Number.NaN]] as const) {
+      await assert.rejects(() => api.fetchEntryPhoto(bad, index), (error) => classifyReviewImageError(error) === "gone", `${bad} ${index}`);
+    }
+    assert.equal(calls.length, 2, "校验失败不会向服务端发任何请求");
   }
 
   // 返回的不是图片字节：当作失败，不当图片显示
@@ -328,6 +361,51 @@ async function run() {
     await assert.rejects(() => createFaceMatchApi(html.http).fetchHitImage(taskId), (error) => classifyReviewImageError(error) === "failed");
   }
   {
+    // 命中详情补充信息：只取参考照片张数，收件人展示名丢弃（App 不显示姓名）
+    const taskId = "0a1b2c3d4e5f60718293a4b5c6d7e8f9";
+    const { http, calls } = fakeHttp(() => ({
+      taskId,
+      targetPhotoCount: 3,
+      notificationRevoked: false,
+      recipients: [{ displayName: "Alice", read: true, readAtUtc: "2026-11-30T01:00:00Z" }],
+    }));
+    const api = createFaceMatchApi(http);
+    const detail = await api.getHitDetail(taskId);
+    assert.deepEqual(
+      detail,
+      { taskId, targetPhotoCount: 3, photoAlertEnabled: false, mergedCount: 0, lastCapturedAtUtc: null, reviewedByName: null, reviewedAtUtc: null, posShown: false, posAcks: [] },
+      "收件人姓名不进内存与缓存；旧后端没有照片提醒字段时按没开处理",
+    );
+    assert.equal(JSON.stringify(detail).includes("Alice"), false);
+    assert.equal(calls[0].method, "get");
+    assert.equal(calls[0].url, `/react/v1/face-match/results/hits/${taskId}/detail`);
+    assert.equal((calls[0].config?.headers as Record<string, string>)["Cache-Control"], "no-store");
+    for (const bad of ["", "a/b", "../x", "t?x=1"]) {
+      await assert.rejects(() => api.getHitDetail(bad), (error) => (error as { code?: string }).code === "FACE_MATCH_INVALID_ID", JSON.stringify(bad));
+    }
+    assert.equal(calls.length, 1, "校验失败不会向服务端发任何请求");
+    const missing = fakeHttp(() => ({ taskId }));
+    assert.equal((await createFaceMatchApi(missing.http).getHitDetail(taskId)).targetPhotoCount, 0, "缺字段按 0 张，不请求参考照片");
+  }
+  {
+    // 命中的名单参考照片：GET /results/hits/{taskId}/reference/{index}（referenceView，服务端写审计），与复核弹框的 /unwelcome/tasks/... 分开
+    const taskId = "0a1b2c3d4e5f60718293a4b5c6d7e8f9";
+    const { http, calls } = fakeHttp(() => PNG.buffer.slice(0));
+    const api = createFaceMatchApi(http);
+    const uri = await api.fetchHitReferenceImage(taskId, 0);
+    assert.equal(uri, `data:image/png;base64,${fromByteArray(PNG)}`);
+    assert.equal(calls[0].url, `/react/v1/face-match/results/hits/${taskId}/reference/0`);
+    assert.equal(calls[0].config?.responseType, "arraybuffer");
+    assert.equal(calls[0].config?.params, undefined, "图片地址不带查询参数");
+    const headers = calls[0].config?.headers as Record<string, string>;
+    assert.equal(headers["Cache-Control"], "no-store");
+    assert.equal(headers["X-Skip-Center-Log"], "1", "参考照片请求不进中心日志上报");
+    for (const [bad, index] of [["a/b", 0], [taskId, -1], [taskId, 1.5], [taskId, 10]] as const) {
+      await assert.rejects(() => api.fetchHitReferenceImage(bad, index), (error) => classifyReviewImageError(error) === "gone", `${bad} ${index}`);
+    }
+    assert.equal(calls.length, 1, "校验失败不会向服务端发任何请求");
+  }
+  {
     // 「全部标为已读」：POST /notifications/read-all?type=face.unwelcome-hit（只标命中通知），返回条数与该类型的剩余未读数
     const { http, calls } = fakeHttp(() => ({ updated: 3, unreadCount: 0 }));
     const api = createFaceMatchApi(http);
@@ -432,6 +510,57 @@ async function run() {
     const { http } = fakeHttp(() => ({ items: [{ kind: "capture", id: "c1", status: "ok", imageBase64: "/9j/AAAA" }, { kind: "capture", id: "stranger", status: "ok", imageBase64: "/9j/BBBB" }] }));
     const results = await createFaceMatchApi(http).fetchThumbnails([{ kind: "capture", id: "c1" }, { kind: "capture", id: "c2" }]);
     assert.deepEqual(results.map((item) => item.id), ["c1"]);
+  }
+
+  // ───────── 名单条目缩略图：走条目自己的接口，只发编号，结果 kind 固定为 entry ─────────
+  {
+    const E1 = "0a1b2c3d4e5f60718293a4b5c6d7e8f9";
+    const E2 = "ffeeddccbbaa99887766554433221100";
+    const E3 = "11111111111111111111111111111111";
+    const { http, calls } = fakeHttp((call) => ({
+      items: (call.data as { entryIds: string[] }).entryIds.map((id) => ({
+        kind: "entry",
+        id,
+        status: id === E2 ? "gone" : "ok",
+        imageBase64: id === E2 ? null : "/9j/AAAA",
+      })),
+    }));
+    const api = createFaceMatchApi(http);
+    const controller = new AbortController();
+    const results = await api.fetchEntryThumbnails([E1, "../x", E2, E3], controller.signal);
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].method, "post");
+    assert.equal(calls[0].url, "/react/v1/face-match/unwelcome/entries/thumbnails");
+    assert.equal(calls[0].url.includes("?"), false, "编号只放请求体，不拼进 URL");
+    assert.deepEqual(calls[0].data, { entryIds: [E1, E2, E3] }, "只发合法的编号");
+    const headers = calls[0].config?.headers as Record<string, string>;
+    assert.equal(headers["Cache-Control"], "no-store");
+    assert.equal(headers["X-Skip-Center-Log"], "1", "条目缩略图批请求不进中心日志上报");
+    assert.equal(calls[0].config?.timeout, IMAGE_TIMEOUT_MS);
+    assert.equal(calls[0].config?.signal, controller.signal, "清空时可中止在途请求");
+    assert.deepEqual(results.map((item) => [item.kind, item.id, item.status, item.imageBase64]), [
+      ["entry", E1, "ok", "/9j/AAAA"],
+      ["entry", "../x", "denied", null],
+      ["entry", E2, "gone", null],
+      ["entry", E3, "ok", "/9j/AAAA"],
+    ]);
+
+    // 空入参 / 全都不合法：不发请求；超过 30 个是调用方的编程错误，直接抛错
+    assert.deepEqual(await api.fetchEntryThumbnails([]), []);
+    assert.deepEqual(await api.fetchEntryThumbnails(["a/b"]), [{ kind: "entry", id: "a/b", status: "denied", imageBase64: null }]);
+    assert.equal(calls.length, 1);
+    const many = Array.from({ length: THUMBNAIL_BATCH_MAX + 1 }, (_, index) => `e${index}`);
+    await assert.rejects(() => api.fetchEntryThumbnails(many), (error) => (error as { code?: string }).code === "FACE_MATCH_THUMBNAIL_BATCH_TOO_LARGE");
+    assert.equal(calls.length, 1, "超限不发请求");
+
+    // 服务端回了别的种类或不在请求里的条目：一律不采用；少回的不编造
+    const odd = fakeHttp(() => ({ items: [{ kind: "capture", id: E1, status: "ok", imageBase64: "/9j/AAAA" }, { kind: "entry", id: E3, status: "ok", imageBase64: "/9j/BBBB" }] }));
+    assert.deepEqual(await createFaceMatchApi(odd.http).fetchEntryThumbnails([E1, E2]), []);
+
+    // 反过来：抓拍 / 命中的缩略图接口不接受 entry，直接当 denied、不发请求（两类编号不混发）
+    const mixed = fakeHttp(() => ({ items: [] }));
+    assert.deepEqual(await createFaceMatchApi(mixed.http).fetchThumbnails([{ kind: "entry", id: E1 }]), [{ kind: "entry", id: E1, status: "denied", imageBase64: null }]);
+    assert.equal(mixed.calls.length, 0);
   }
 
   // ───────── 摄像头：只读列表 + 启停（整体替换时带回其余字段） ─────────
@@ -549,7 +678,46 @@ async function run() {
   }
 }
 
-run().then(
+// ───────── 抓拍「设为员工」：请求形状 ─────────
+async function runStaffEnroll() {
+  const { http, calls } = fakeHttp((call) => {
+    if (call.url.endsWith("/staff")) return [{ userGuid: "u1", displayName: "Alex", enrollmentState: "active", requiresNswNotice: true }, { displayName: "缺编号的丢弃" }];
+    if (call.url.endsWith("/consents") && call.method === "get") return [{ consentId: "c1", userGuid: "u1" }];
+    if (call.url.endsWith("/consents")) return { consentId: "c2", userGuid: "u1", active: true };
+    return { enrollmentId: "e1", userGuid: "u1", photoCount: 2 };
+  });
+  const api = createFaceMatchApi(http);
+
+  const list = await api.listStaff("1013", "  al ");
+  assert.equal(list.length, 1);
+  assert.equal(list[0].enrollmentState, "active");
+  assert.equal(calls[0].url, "/react/v1/face-match/staff");
+  assert.deepEqual(calls[0].config?.params, { storeCode: "1013", keyword: "al" });
+  assert.equal((calls[0].config?.headers as Record<string, string>)["Cache-Control"], "no-store");
+  await api.listStaff("1013", "   ");
+  assert.deepEqual(calls[1].config?.params, { storeCode: "1013" }, "空关键字不带参数");
+
+  const consents = await api.listConsents("u1");
+  assert.equal(consents[0].active, false, "没有明确 active=true 的记录当作不可用");
+  assert.deepEqual(calls[2].config?.params, { userGuid: "u1" });
+
+  await api.createElectronicConsent({ userGuid: "u1", consentVersion: "v2", signedAtUtc: "2026-12-03T01:00:00.000Z", nswNoticeDate: "" });
+  assert.equal(calls[3].url, "/react/v1/face-match/consents");
+  const body = new TextDecoder().decode(new Uint8Array(calls[3].data as ArrayBuffer));
+  for (const [name, value] of [["userGuid", "u1"], ["consentVersion", "v2"], ["signedAtUtc", "2026-12-03T01:00:00.000Z"], ["method", "electronic"]]) {
+    assert.ok(body.includes(`name="${name}"\r\n\r\n${value}\r\n`), `缺字段 ${name}`);
+  }
+  assert.equal(body.includes("nswNoticeDate"), false, "没有通知日期就不带该字段");
+  assert.equal(body.includes("filename="), false, "手机端的电子同意不带任何文件");
+
+  const enrollment = await api.enrollFromCapture({ userGuid: "u1", consentId: null, captureId: "cap1", imageId: "img1" });
+  assert.equal(enrollment.photoCount, 2);
+  assert.equal(calls[4].url, "/react/v1/face-match/enrollments/from-capture");
+  assert.deepEqual(calls[4].data, { userGuid: "u1", consentId: null, captureId: "cap1", imageId: "img1" }, "只传编号，不传图片字节");
+  assert.equal(calls[4].config?.timeout, CREATE_ENTRY_TIMEOUT_MS);
+}
+
+run().then(runStaffEnroll).then(
   () => console.log("api-core.test.ts: ok"),
   (error) => {
     console.error(error);

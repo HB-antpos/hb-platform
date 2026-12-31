@@ -53,12 +53,12 @@
           "storeRequired": "Select a target store",
           "selectStore": "Select a store",
           "deviceStore": "Store (pick first)",
-          "deviceStoreHelp": "Pick a store first, then pick a device under it. Leave empty to list all iPad devices.",
+          "deviceStoreHelp": "Pick a store first, then pick a device under it. Leave empty to list all devices on this platform ({{platform}}).",
           "allStores": "All stores",
           "device": "Target device",
           "deviceRequired": "Select a target device",
           "selectDevice": "Search by device number / remarks and select",
-          "deviceSearchEmpty": "No matching iPad devices",
+          "deviceSearchEmpty": "No matching devices on this platform ({{platform}})",
           "deviceLoadFailed": "Failed to load devices",
           "deviceLoadMore": "Load more ({{loaded}} / {{total}})",
           "deviceRemarks": "Remarks",
@@ -97,7 +97,21 @@
           "releaseRequired": "Select an OTA release",
           "messageTooLong": "The release message cannot exceed 1000 characters",
           "noteTooLong": "The note cannot exceed 200 characters",
-          "targetInvalid": "Invalid target store / device (the store must be active and the device an enabled iPad)"
+          "targetInvalid": "Invalid target store / device (the store must be active and the device must be enabled and on the same platform as the selected release)"
+        }
+      },
+      "posOta": {
+        "platformLabel": "Platform",
+        "platform": {
+          "ios": "iPad",
+          "android": "Android tablet"
+        },
+        "platformHint": "The same large-screen POS app runs on iPad and Android tablets. OTA releases, the global baseline and store / device overrides are managed separately per platform.",
+        "androidUpdateId": "Android Update ID",
+        "androidLoadFailed": "Failed to load Android tablet OTA releases and rollout policy",
+        "error": {
+          "releasePlatformMismatch": "The selected OTA release belongs to a different platform (iPad and Android tablet releases cannot be mixed). Refresh and pick a release for this platform.",
+          "platformInvalid": "Invalid platform (only iPad / Android tablet are supported). Refresh the page and try again."
         }
       }
     }

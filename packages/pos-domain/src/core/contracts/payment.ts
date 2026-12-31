@@ -60,6 +60,11 @@ export type PaymentAttempt = Readonly<{
    */
   providerEnvironment?: string | null;
   /**
+   * 首次落库前冻结的商户引用号，目前只有 Square 直连会写。同一幂等键必须发同样的请求内容，
+   * 恢复时以这里为准；为空表示按旧格式（订单号）创建，不能重新计算。
+   */
+  providerRequestReference?: string | null;
+  /**
    * provider 已确认最终会话后才写入；它是本地耐久 ACK 队列的完成标记，
    * 不能改变已经确定的金融结果。
    */
@@ -89,6 +94,11 @@ export interface OnlinePaymentPort {
   readonly provider: PaymentProvider;
   /** 新 attempt 在首次落库前冻结的 provider 环境；无环境的 provider 可省略。 */
   readonly providerEnvironment?: string;
+  /**
+   * 新收款首次落库前要冻结的商户引用号；返回 null 或没有实现就按旧格式创建。
+   * 只在建记录时调用一次，恢复时一律用已落库的值。
+   */
+  requestReferenceForNewAttempt?(attemptId: string): string | null;
   submit(attempt: PaymentAttempt): Promise<PaymentProviderResult>;
   recover(attempt: PaymentAttempt): Promise<PaymentProviderResult>;
   cancel(attempt: PaymentAttempt): Promise<PaymentProviderResult>;

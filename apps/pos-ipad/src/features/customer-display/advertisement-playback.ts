@@ -97,6 +97,35 @@ export class CustomerDisplayAdvertisementPlayback {
     const storeCode = normalizeStoreCode(requestedStoreCode);
     this.stop();
     void this.refresh(storeCode, true).catch(() => undefined);
+    this.startTimers(storeCode);
+  }
+
+  /**
+   * 停播后接着播：同一分店、清单还在刷新间隔内时，立即重发当前这条并恢复定时器，
+   * 不重新拉清单，也不从第一条重播（锁屏回到登录页时用）；否则等同 start。
+   */
+  public resume(requestedStoreCode: string): void {
+    const storeCode = normalizeStoreCode(requestedStoreCode);
+    if (
+      this.storeCode !== storeCode ||
+      this.items.length === 0 ||
+      this.nowMs() - this.lastRefreshMs >= this.refreshIntervalMs
+    ) {
+      this.start(storeCode);
+      return;
+    }
+    this.stop();
+    // 停播期间广告位可能变了（锁屏前在收银右侧位）：当前这条不适合就换下一条。
+    const current =
+      this.currentIndex >= 0 ? this.items[this.currentIndex] : undefined;
+    if (!current || !this.isEligible(current)) {
+      this.currentIndex = this.findNextEligibleIndex(this.currentIndex);
+    }
+    void this.publishCurrent().catch(() => undefined);
+    this.startTimers(storeCode);
+  }
+
+  private startTimers(storeCode: string): void {
     const scheduler = this.options.scheduler ?? defaultScheduler;
     this.stopRefreshTimer = scheduler.every(
       this.refreshIntervalMs,

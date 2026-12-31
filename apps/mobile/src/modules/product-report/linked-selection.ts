@@ -1,4 +1,5 @@
 import type { ProductReportTotalRevenue, SupplierReportKind } from "@/modules/product-report/api";
+import { isSameSupplierSelection } from "@/modules/product-report/supplier-selection";
 import { isSameStoreSelection, isStoreSelected } from "@/modules/reports/store-selection";
 
 /**
@@ -16,7 +17,8 @@ export interface ProductReportDisplayContext {
   compareMode: string;
   /** 所选分店（多选）；空数组代表全部分店。 */
   branchCodes: readonly string[];
-  supplierCode: string | null;
+  /** 所选供应商（多选）；空数组代表全部供应商。 */
+  supplierCodes: readonly string[];
   productSearch: string;
   productPage: number;
   /** 明细每页条数：页码相同但条数不同，取回的是另一批行，必须当作条件变化。 */
@@ -62,7 +64,7 @@ export function getLinkedTransitionStaleness(
   ) return null;
 
   const branchChanged = !isSameStoreSelection(displayed.branchCodes, requested.branchCodes);
-  const supplierChanged = !isSameLinkedCode(displayed.supplierCode, requested.supplierCode);
+  const supplierChanged = !isSameSupplierSelection(displayed.supplierCodes, requested.supplierCodes);
   return {
     branchTable: requested.kind === "china" && supplierChanged,
     supplierTable: branchChanged,
@@ -117,11 +119,4 @@ export function getCollapsedRowsWithSelection<T>(
   return selectedTail.length > 0
     ? { rows: [...head, ...selectedTail], appendedSelected: true }
     : { rows: head, appendedSelected: false };
-}
-
-/** 返回第一条满足条件的行所在页（从 1 开始）；找不到时返回 null。 */
-export function findRowPage<T>(rows: readonly T[], pageSize: number, predicate: (row: T) => boolean): number | null {
-  if (pageSize <= 0) return null;
-  const index = rows.findIndex(predicate);
-  return index < 0 ? null : Math.floor(index / pageSize) + 1;
 }

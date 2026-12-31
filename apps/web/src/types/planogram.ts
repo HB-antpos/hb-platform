@@ -120,6 +120,65 @@ export interface ProductDisplaySpecDto {
   hookQtyOverrides: Record<string, number>
   source: PlanogramSpecSource
   notes?: string | null
+  /** 陈列专用图地址；空 = 用商品原图。 */
+  displayImageUrl?: string | null
+  /** 裁剪框；待校对时没有，需换图时只有图片地址、修改时间和原因。 */
+  imageCrop?: ProductImageCropDto | null
+  /** 缺省按待校对。 */
+  imageStatus?: ProductImageStatus
+}
+
+/** 图片状态：0 待校对 / 1 已确认 / 2 需换图。只有「已确认」的裁剪框才用于画布和 PDF。 */
+export type ProductImageStatus = 0 | 1 | 2
+export const PRODUCT_IMAGE_PENDING: ProductImageStatus = 0
+export const PRODUCT_IMAGE_CONFIRMED: ProductImageStatus = 1
+export const PRODUCT_IMAGE_NEEDS_REPLACEMENT: ProductImageStatus = 2
+
+/**
+ * 裁剪框：坐标是占整张图宽高的比例（0～1），以摆正后的图为准；rotation 是裁剪之后再顺时针转多少度。
+ * sourceUrl / sourceVersion 记着框是照着哪张图画的，和现在的图对不上时框就不再生效（判断见 displayImage/displayImage.ts）。
+ */
+export interface ProductImageCropDto {
+  sourceUrl?: string | null
+  /** 画框时那张图在存储桶里的修改时间（Unix 秒）；查不到时为空，之后只比地址。 */
+  sourceVersion?: string | null
+  naturalWidth?: number | null
+  naturalHeight?: number | null
+  x?: number | null
+  y?: number | null
+  width?: number | null
+  height?: number | null
+  rotation?: number
+  /** 需换图的原因。 */
+  note?: string | null
+}
+
+/** 保存单个商品的图片设置：给的就是保存后的全部内容，displayImageUrl 为空 = 不用陈列专用图。 */
+export interface ProductImageSettingsInput {
+  displayImageUrl: string | null
+  imageCrop: ProductImageCropDto | null
+  imageStatus: ProductImageStatus
+  /** 列表行上的 imageRevision 原样带回：和现在的对不上，说明图片刚在别处改过，后端不会保存。 */
+  imageRevision: string | null
+}
+
+/** 批量保存的一项：只确认框或标记状态，不会动已经上传的陈列专用图。 */
+export interface ProductImageBatchItemInput {
+  productCode: string
+  imageCrop: ProductImageCropDto | null
+  imageStatus: ProductImageStatus
+  /** 同 ProductImageSettingsInput.imageRevision；有一个对不上就整批不保存。 */
+  imageRevision: string | null
+}
+
+/** 一次批量保存最多的商品数，与后端 MaxImageBatchItems 一致。 */
+export const PRODUCT_IMAGE_BATCH_MAX = 500
+
+/** 上传陈列专用图的签名：PUT 到 uploadUrl（请求头照 headers 带），成功后把 imageUrl 填进 displayImageUrl。 */
+export interface DisplayImageUploadSignature {
+  uploadUrl: string
+  imageUrl: string
+  headers: Record<string, string>
 }
 
 /** 商品陈列参数列表行（联 Product）。 */
@@ -137,9 +196,13 @@ export interface ProductSpecListItemDto {
   grade?: PlanogramGradeLetter | null
   /** 仓库分类完整路径，分隔符「 > 」（如「手工 > 纸品 > 皱纹纸」），没有仓库分类为 null；按原样显示。 */
   warehouseCategoryPath?: string | null
+  /** 现在的供货状态（上架 / 下架 / 断货），与价签底色同一套规则；只读。接口没给时是 null，不当成上架。 */
+  supplyStatus?: PlanogramSupplyStatus | null
   hasSpec: boolean
   referencedPlanCount: number
   spec?: ProductDisplaySpecDto | null
+  /** 图片设置的版本标记，只跟图片状态、陈列专用图和裁剪框走；没有陈列参数的商品没有。 */
+  imageRevision?: string | null
   updatedAt?: string | null
   updatedBy?: string | null
 }
@@ -171,7 +234,8 @@ export type PlanogramGradeLetter = Exclude<PlanogramProductGrade, typeof PLANOGR
  * - warehouseCategoryGuids：仓库分类，服务端按分类树展开含全部子分类；
  * - localSupplierCode：单个本地供应商；
  * - supplierCategoryGuids：本地供应商分类（含子分类）；supplierCategoryUnassignedOnly：只看「未归类」；
- * - grades：商品等级（11-04 追加，协调人口头补充，附录 D 稍后补）。
+ * - grades：商品等级（11-04 追加，协调人口头补充，附录 D 稍后补）；
+ * - supplyStatuses：供货状态（上架 / 下架 / 断货），多选取并集，与价签底色同一套规则。
  */
 export interface ProductSpecScopeFilter {
   warehouseCategoryGuids?: string[]
@@ -179,11 +243,18 @@ export interface ProductSpecScopeFilter {
   supplierCategoryGuids?: string[]
   supplierCategoryUnassignedOnly?: boolean
   grades?: PlanogramProductGrade[]
+  supplyStatuses?: PlanogramSupplyStatus[]
 }
 
 export interface ProductSpecListQuery extends ProductSpecScopeFilter {
   keyword?: string
   status: ProductSpecStatusFilter
+  /** 只看某种图片状态的；没有陈列参数的商品不算待校对。 */
+  imageStatus?: ProductImageStatus
+  /** 只看方案里用到的商品（归档方案也算）。 */
+  usedInPlansOnly?: boolean
+  /** 按货号排，同系列挨在一起；默认按内部商品编码排（编码是随机的）。 */
+  sortByItemNumber?: boolean
   page: number
   pageSize: number
 }
@@ -205,6 +276,24 @@ export type PlanogramStatus = 0 | 1 | 2
 export const PLANOGRAM_STATUS_DRAFT: PlanogramStatus = 0
 export const PLANOGRAM_STATUS_PUBLISHED: PlanogramStatus = 1
 export const PLANOGRAM_STATUS_ARCHIVED: PlanogramStatus = 2
+
+/** 缩略图里的一件商品：位置（mm，以这一块的左上角为原点，只露出一部分的会超出边界）和图片设置。 */
+export interface PlanogramCoverItemDto extends Pick<ProductDisplaySpecDto, 'displayImageUrl' | 'imageCrop' | 'imageStatus'> {
+  x: number
+  y: number
+  width: number
+  height: number
+  /** 平放在层板上：图压扁铺满这一条。 */
+  flat: boolean
+  productImage?: string | null
+}
+
+/** 方案列表的缩略图：货架上商品最密的一块。取哪一块由后端定，这里只管画。 */
+export interface PlanogramCoverDto {
+  widthMm: number
+  heightMm: number
+  items: PlanogramCoverItemDto[]
+}
 
 /** 方案列表行；同时是详情里的 header。 */
 export interface PlanogramListItemDto {
@@ -229,14 +318,32 @@ export interface PlanogramListItemDto {
   hasUnpublishedChanges: boolean
   updatedAt?: string | null
   updatedBy?: string | null
+  /** 列表缩略图；方案里没有能画的商品时为空，详情里的 header 不带。 */
+  cover?: PlanogramCoverDto | null
 }
 
-/** 方案明细（一钩一行）。face 恒 0、itemType 恒 1（二期才放开）；perHookQty 为 null = 按规则（规格覆盖 > 建议值）。 */
+/** 明细的条目类型：1 挂在挂钩上（一钩一行）；2 摆在层板 / 底板上（一个面位一行）；3 平放在层板 / 底板上（一叠一行）。 */
+export const PLANOGRAM_ITEM_TYPE_HOOK = 1
+export const PLANOGRAM_ITEM_TYPE_DECK = 2
+/** 平放的层板商品：字段同层板商品，正面图上占的高 = 包装厚 × 叠的件数（有下限）。 */
+export const PLANOGRAM_ITEM_TYPE_DECK_FLAT = 3
+export type PlanogramItemType = typeof PLANOGRAM_ITEM_TYPE_HOOK | typeof PLANOGRAM_ITEM_TYPE_DECK | typeof PLANOGRAM_ITEM_TYPE_DECK_FLAT
+/** 摆在层板 / 底板上的两种摆法：立放、平放。 */
+export type PlanogramDeckItemType = typeof PLANOGRAM_ITEM_TYPE_DECK | typeof PLANOGRAM_ITEM_TYPE_DECK_FLAT
+
+/**
+ * 方案明细。face 恒 0。
+ * 挂钩商品（itemType 1）：一钩一行；perHookQty 为 null = 按规则（规格覆盖 > 建议值）。
+ * 层板商品（itemType 2）：一个面位一行；hookModelGuid 为空串，holeRow = 所在层板的行（0 = 底板），
+ * holeCol = 在这一层上左起第几个，perHookQty = 这个面位摆几件（null = 1）。
+ * 平放的层板商品（itemType 3）：字段同上，perHookQty = 这一叠摞几件（null = 1）；
+ * 正面图上它占「包装宽 × max(30, 包装厚 × 件数)」，不是包装宽 × 高。
+ */
 export interface PlanogramItemDto {
   guid: string
   bayIndex: number
   face: 0
-  itemType: 1
+  itemType: PlanogramItemType
   productCode: string
   hookModelGuid: string
   holeCol: number
@@ -247,7 +354,24 @@ export interface PlanogramItemDto {
   specChanged?: boolean
 }
 
-/** 附录 B.1 的冲突代码（前后端一致）。 */
+/**
+ * 方案里的一块层板：属于第 bayIndex 节，上表面对齐第 holeRow 行孔（自板顶起 1），厚 thicknessMm（含前沿价签条）。
+ * 同一节同一行最多一块。底板每节都有，不在清单里（层板商品用 holeRow = 0 表示摆在底板上）。
+ */
+export interface PlanogramDeckDto {
+  bayIndex: number
+  holeRow: number
+  thicknessMm: number
+}
+
+/** 层板厚度的缺省值与范围（与后端 PlanogramDeckDefaults 一致）。 */
+export const PLANOGRAM_DECK_THICKNESS_MM = 30
+export const PLANOGRAM_DECK_THICKNESS_MIN_MM = 1
+export const PLANOGRAM_DECK_THICKNESS_MAX_MM = 200
+/** 一个方案最多多少块层板。 */
+export const PLANOGRAM_MAX_DECKS = 240
+
+/** 附录 B.1 + 二期层板摆放（docs/plans/2026-12-28-planogram-deck-items.md 第 3 节）的冲突代码（前后端一致）。 */
 export const PLANOGRAM_CONFLICT_CODES = [
   'BAY_OUT_OF_RANGE',
   'PRODUCT_SPEC_MISSING',
@@ -258,6 +382,10 @@ export const PLANOGRAM_CONFLICT_CODES = [
   'EDGE_GAP',
   'OVERLAP',
   'OVERLOAD',
+  'DECK_MISSING',
+  'DECK_OVERFLOW',
+  'DECK_HEADROOM',
+  'DECK_BLOCKED',
 ] as const
 export type PlanogramConflictCode = (typeof PLANOGRAM_CONFLICT_CODES)[number]
 export type PlanogramConflictSeverity = 'error' | 'warn'
@@ -287,6 +415,8 @@ export interface PlanogramDetailDto {
   /** 乐观并发令牌：保存时原样带回；不一致返回 PLANOGRAM_STALE。 */
   rowVersion: string
   items: PlanogramItemDto[]
+  /** 方案里的层板（按节、行排序）；没有层板是空数组。 */
+  decks: PlanogramDeckDto[]
   shelfModel: ShelfModelDto
   /** 全部启用的挂钩型号 + 本方案引用到的停用型号。 */
   hookModels: HookModelDto[]
@@ -300,6 +430,8 @@ export interface PlanogramDetailDto {
 export interface PlanogramListQuery {
   shelfModelGuid?: string
   status?: PlanogramStatus
+  /** true = 不带已归档的方案（方案列表页的默认视图）。和 status 是「并且」的关系；不传时各状态都带。 */
+  excludeArchived?: boolean
   keyword?: string
   page: number
   pageSize: number
@@ -319,7 +451,10 @@ export interface PlanogramCreateInput {
 /** PUT / validate 请求里的明细：specChanged 不提交。 */
 export type PlanogramItemInput = Omit<PlanogramItemDto, 'specChanged'>
 
-/** 整体保存（PUT）请求体；校验（POST validate）用同一结构但不带 rowVersion。 */
+/**
+ * 整体保存（PUT）请求体；校验（POST validate）用同一结构但不带 rowVersion。
+ * decks 每次都带（空数组 = 清空层板）；后端对「没带 decks」的理解是沿用原有层板，那是给旧版页面留的。
+ */
 export interface PlanogramSaveInput {
   name: string
   notes?: string | null
@@ -328,6 +463,7 @@ export interface PlanogramSaveInput {
   gapXMm: number
   gapYMm: number
   items: PlanogramItemInput[]
+  decks: PlanogramDeckDto[]
   rowVersion: string
 }
 export type PlanogramValidateInput = Omit<PlanogramSaveInput, 'rowVersion'>
@@ -392,12 +528,15 @@ export interface PlanogramSnapshotDto {
   hookModels: HookModelDto[]
   products: PlanogramSnapshotProductDto[]
   items: PlanogramItemDto[]
+  /** 发布时的层板；一期发布的快照里没有这个字段，读出来是空数组。 */
+  decks: PlanogramDeckDto[]
   stats: PlanogramStatsDto
 }
 
-/** 方案导出文件的明细：用型号编码和商品货号，不带 guid。 */
+/** 方案导出文件的明细：用型号编码和商品货号，不带 guid。itemType 缺省 1；层板商品（2 立放、3 平放）没有 hookModelCode。 */
 export interface PlanogramExportItemDto {
   bayIndex: number
+  itemType?: PlanogramItemType
   productCode: string
   hookModelCode: string
   holeCol: number
@@ -412,6 +551,8 @@ export interface PlanogramExportDto {
   plan: { name: string; notes?: string | null; bayCount: number; gapXMm: number; gapYMm: number }
   shelfModelCode: string
   items: PlanogramExportItemDto[]
+  /** 层板清单；一期导出的文件里没有。 */
+  decks?: PlanogramDeckDto[] | null
 }
 
 /** 导入请求体 = 导出文件内容，另可带 name 覆盖方案名称。 */
@@ -423,7 +564,10 @@ export interface PlanogramImportUnresolvedItem {
   code: string
 }
 
+/** 导出格式版本：1 = 只有挂钩商品；2 = 带层板（decks）和层板商品（items[].itemType = 2 立放、3 平放）。导入两个都认。 */
 export const PLANOGRAM_EXPORT_FORMAT_VERSION = 1
+export const PLANOGRAM_EXPORT_FORMAT_VERSION_DECKS = 2
+export const PLANOGRAM_EXPORT_FORMAT_VERSIONS: readonly number[] = [PLANOGRAM_EXPORT_FORMAT_VERSION, PLANOGRAM_EXPORT_FORMAT_VERSION_DECKS]
 
 // ---------------------------------------------------------------------------
 // 附录 D.2：商品陈列参数批量修改 POST /product-specs/batch（权限 Planogram.Edit）
@@ -438,6 +582,7 @@ export interface ProductSpecBatchFilter {
   supplierCategoryGuids: string[]
   supplierCategoryUnassignedOnly: boolean
   grades: PlanogramProductGrade[]
+  supplyStatuses: PlanogramSupplyStatus[]
 }
 
 /** 二选一：勾选的货号（≤ 2000），或按当前筛选。 */
@@ -536,4 +681,39 @@ export interface ProductSpecBatchResultDto {
   changedTotal: number
   /** 改前改后明细：按货号排序取前 50 条，dryRun 与真正执行都返回。 */
   changedItems: ProductSpecBatchChangedItem[]
+}
+
+// ---------------------------------------------------------------------------
+// 价签附加信息：供货状态（下架 / 断货）与区间销量（POST product-insights，权限 Planogram.View，只读）
+// ---------------------------------------------------------------------------
+
+/**
+ * 商品现在的供货状态，陈列图上用价签底色表示，商品列表和商品库按它筛选：
+ * normal 上架（不标色；不归仓库供货的商品也算）/ delisted 下架（红：仓库已下架，或商品已停用）/
+ * outOfStock 断货（黄：仓库已下架但登记了会补货）。
+ */
+export const PLANOGRAM_SUPPLY_STATUS_VALUES = ['normal', 'delisted', 'outOfStock'] as const
+export type PlanogramSupplyStatus = (typeof PLANOGRAM_SUPPLY_STATUS_VALUES)[number]
+
+/** salesFrom / salesTo 是营业日（YYYY-MM-DD，含两端），要么都给、要么都不给；都不给就只要供货状态，不查销量。 */
+export interface PlanogramProductInsightsRequest {
+  /** 商品编码，最多 2000 个（一个方案的明细上限）。 */
+  productCodes: string[]
+  salesFrom?: string | null
+  salesTo?: string | null
+}
+
+export interface PlanogramProductInsightItemDto {
+  productCode: string
+  supplyStatus: PlanogramSupplyStatus
+  /** 区间内全部门店的销售件数（退货已扣，可能为负）；区间内没卖过是 0，没查销量是 null。 */
+  salesQuantity: number | null
+}
+
+export interface PlanogramProductInsightsDto {
+  /** 这次销量用的区间，原样回显；没查销量时为 null。用来判断手里的数字是不是当前所选区间的。 */
+  salesFrom: string | null
+  salesTo: string | null
+  /** 主档里查得到的商品各一条。 */
+  items: PlanogramProductInsightItemDto[]
 }

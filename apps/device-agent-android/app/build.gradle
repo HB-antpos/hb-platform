@@ -1,0 +1,103 @@
+plugins {
+  id 'com.android.application'
+  id 'org.jetbrains.kotlin.android'
+}
+
+// 正式签名只在出包的机器上配置：一个不入库的 keystore.properties
+// （storeFile / storePassword / keyAlias / keyPassword）。没有这个文件时 release 包不签名。
+// 默认找工程根目录；口令文件最好和密钥库放在一起、不放进工程目录，用 -PagentKeystoreProperties=<绝对路径> 指过去。
+def keystoreProperties = new Properties()
+def keystorePropertiesFile = project.hasProperty('agentKeystoreProperties')
+    ? file(project.property('agentKeystoreProperties').toString())
+    : rootProject.file('keystore.properties')
+if (project.hasProperty('agentKeystoreProperties') && !keystorePropertiesFile.exists()) {
+  // 明确指了口令文件却找不到：直接失败，不能悄悄编出一个未签名的包。
+  throw new GradleException("找不到 -PagentKeystoreProperties 指的文件：${keystorePropertiesFile}")
+}
+if (keystorePropertiesFile.exists()) {
+  keystorePropertiesFile.withInputStream { keystoreProperties.load(it) }
+}
+
+// 版本号的默认值写在这里，发新版时随提交改。验证升级路径（同一份源码出两个版本号）时
+// 用 -PagentVersionCode / -PagentVersionName 临时覆盖。管家是设备所有者，安卓不允许降级，版本号只能往上走。
+def agentVersionCode = (project.findProperty('agentVersionCode') ?: '1').toString()
+if (!(agentVersionCode ==~ /[1-9][0-9]{0,8}/)) {
+  throw new GradleException("agentVersionCode 必须是正整数，收到：${agentVersionCode}")
+}
+def agentVersionName = (project.findProperty('agentVersionName') ?: '0.1.0').toString()
+if (!(agentVersionName ==~ /[0-9A-Za-z][0-9A-Za-z.\-]{0,31}/)) {
+  throw new GradleException("agentVersionName 只能是字母、数字、点和连字符，收到：${agentVersionName}")
+}
+
+android {
+  namespace 'com.hbweb.deviceagent'
+  compileSdk 36
+
+  defaultConfig {
+    // 包名与组件名写进开通二维码，发出去之后不能改。
+    applicationId 'com.hbweb.deviceagent'
+    // 门店平板都是安卓 14 及以上；扫码开通必需的两个页面从安卓 12 起才是强制流程。
+    minSdk 31
+    targetSdk 36
+    versionCode agentVersionCode as Integer
+    versionName agentVersionName
+
+    buildConfigField 'String', 'SERVER_BASE_URL', '"https://hotbargain.vip"'
+    // 只有调试包允许用开通参数改服务器地址（连本机的模拟服务做联调）。
+    buildConfigField 'boolean', 'ALLOW_SERVER_OVERRIDE', 'false'
+    // 锁机期间是否真的禁用 USB 调试（策略 kiosk.blockDebugging）。调试包不执行：
+    // 试验平板要靠 adb（dpm remove-active-admin、读系统日志）兜底，禁了就没有退路。
+    buildConfigField 'boolean', 'ENFORCE_DEBUG_BLOCK', 'true'
+  }
+
+  signingConfigs {
+    if (keystorePropertiesFile.exists()) {
+      release {
+        // 相对路径按口令文件所在目录算（两者放在一起）；写绝对路径也可以。
+        storeFile new File(keystoreProperties['storeFile'].toString()).isAbsolute()
+            ? new File(keystoreProperties['storeFile'].toString())
+            : new File(keystorePropertiesFile.parentFile, keystoreProperties['storeFile'].toString())
+        storePassword keystoreProperties['storePassword']
+        keyAlias keystoreProperties['keyAlias']
+        keyPassword keystoreProperties['keyPassword']
+      }
+    }
+  }
+
+  buildTypes {
+    debug {
+      buildConfigField 'boolean', 'ALLOW_SERVER_OVERRIDE', 'true'
+      buildConfigField 'boolean', 'ENFORCE_DEBUG_BLOCK', 'false'
+    }
+    release {
+      minifyEnabled true
+      shrinkResources true
+      proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+      if (keystorePropertiesFile.exists()) {
+        signingConfig signingConfigs.release
+      }
+    }
+  }
+
+  buildFeatures {
+    buildConfig true
+  }
+
+  compileOptions {
+    sourceCompatibility JavaVersion.VERSION_17
+    targetCompatibility JavaVersion.VERSION_17
+  }
+
+  kotlinOptions {
+    jvmTarget = '17'
+  }
+}
+
+dependencies {
+  // 运行时尽量只用平台自带接口，安装包才能保持在几百 KB。唯一的例外是登记页扫码用的二维码解码：
+  // 平台没有、自己写不划算。ZXing core 是纯 Java、没有别的依赖，R8 只留下用到的二维码部分；版本与收银、员工 App 一致。
+  implementation 'com.google.zxing:core:3.5.3'
+  testImplementation 'junit:junit:4.13.2'
+  // 安卓自带的 org.json 在本机单元测试里只是空壳，测试时换成真实实现。
+  testImplementation 'org.json:json:20240303'
+}

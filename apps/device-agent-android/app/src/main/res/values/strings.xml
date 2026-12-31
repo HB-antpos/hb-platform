@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <string name="app_name">HB Device Agent</string>
+
+  <!-- 中 / 英文切换按钮（照收银 App 顶栏）：按钮上写要切到的语言，读屏念整句。 -->
+  <string name="language_switch_glyph">中</string>
+  <string name="language_switch_label">Switch interface language to Chinese</string>
+
+  <string name="status_none">none</string>
+
+  <string name="sync_ok">OK</string>
+  <string name="sync_not_owner">not device owner</string>
+  <string name="sync_not_enrolled">not registered</string>
+  <string name="sync_enroll_failed">registration failed: %1$s</string>
+  <string name="sync_policy_failed">could not get policy: %1$s</string>
+  <string name="sync_apps_pending">waiting on: %1$s</string>
+  <string name="sync_busy">already running</string>
+
+  <string name="kiosk_store_line">Store %1$s</string>
+  <!-- 门店名称 · 门店号。 -->
+  <string name="store_name_and_number" translatable="false">%1$s · %2$s</string>
+  <string name="kiosk_lock_locked">Locked</string>
+  <string name="kiosk_lock_maintenance">Maintenance</string>
+  <string name="kiosk_lock_grace">Grace period</string>
+  <string name="kiosk_lock_pending">Locking soon</string>
+  <string name="kiosk_lock_suspended">Unlocked for now</string>
+  <string name="kiosk_lock_off">Not locked</string>
+  <string name="kiosk_lock_problem">Kiosk problem</string>
+  <string name="kiosk_app_missing">This app can\'t be opened right now</string>
+  <string name="kiosk_unlock_not_enrolled">This tablet isn\'t registered with head office yet, so reply codes can\'t be used.</string>
+  <string name="kiosk_unlock_maintenance">Maintenance mode is on. Minutes until it ends: %1$d</string>
+  <string name="kiosk_unlock_suspended">Kiosk mode is off for up to 24 hours. If head office changes the policy, it locks again at the next sync.</string>
+
+  <string name="find_wake_channel">Find device</string>
+  <string name="find_wake_notification">HB Device Agent: Find device is on</string>
+  <string name="find_ring_channel">Find device ringing</string>
+  <string name="find_ring_notification">Head office is locating this tablet</string>
+  <string name="find_ring_stop">Stop</string>
+
+  <string name="find_photo_channel">Find device photos</string>
+  <string name="find_photo_notification">HB Device Agent: Find device is taking photos</string>
+
+  <string name="lost_channel">Lost mode</string>
+  <string name="lost_notification">This device has been reported lost and is being located</string>
+</resources>

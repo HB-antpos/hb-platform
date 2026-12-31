@@ -1048,6 +1048,8 @@ export class PaymentPresenter {
       snapshot.tenderReversalRecovery,
     );
     const activeMethods = tenders.map((tender) => tender.method);
+    // 有快照就有订单：加现金走 runtime.addCash，不需要购物车入口，恢复出来的单也能改收现金。
+    const cashAvailable = isCashAvailable(this.dependencies, true);
     const currentMethod = this.state.selectedMethod;
     const selectedMethod =
       currentMethod &&
@@ -1055,20 +1057,21 @@ export class PaymentPresenter {
         currentMethod,
         snapshot,
         this.state.providers,
-        this.state.cashAvailable === true,
+        cashAvailable,
         activeMethods,
       )
         ? currentMethod
         : firstAvailableMethod(
             snapshot,
             this.state.providers,
-            this.state.cashAvailable === true,
+            cashAvailable,
             activeMethods,
           );
     this.state = {
       ...this.state,
       phase: phaseForSnapshot(snapshot),
       initialized: true,
+      cashAvailable,
       selectedMethod,
       manualCardConfirmed: false,
       amountText: defaultAmountText(selectedMethod, snapshot.remaining),
@@ -1084,7 +1087,7 @@ export class PaymentPresenter {
       runtimeStatus: snapshot.status,
       allowedActions: Object.freeze({
         ...snapshot.allowedActions,
-        ...(this.state.cashAvailable ? {} : { addCash: false }),
+        ...(cashAvailable ? {} : { addCash: false }),
         ...(tenderReversalRecovery?.status === "blocked"
           ? { recover: false }
           : {}),
@@ -1447,14 +1450,17 @@ function resolveInitialMethod(
 }
 
 /**
- * 现金结账是否可用：存在结账入口，且当前可信收银员具备 TakeCash 权限。
+ * 现金结账是否可用：存在结账入口或已有订单（hasOrder），且当前可信收银员具备 TakeCash 权限。
  * 默认支付方式与初始 addCash 权限（含无恢复时的 ready 分支）共用同一判定，
  * 避免失配。
  */
-function isCashAvailable(dependencies: PaymentPresenterDependencies): boolean {
+function isCashAvailable(
+  dependencies: PaymentPresenterDependencies,
+  hasOrder = false,
+): boolean {
   try {
     return (
-      dependencies.entry !== null &&
+      (hasOrder || dependencies.entry !== null) &&
       typeof dependencies.runtime.startCash === "function" &&
       dependencies.runtime.canTakeCash?.() === true
     );

@@ -1,0 +1,14 @@
+# Gradle / Android Studio 产物
+.gradle/
+.kotlin/
+build/
+.idea/
+*.iml
+*.hprof
+local.properties
+
+# 签名证书与口令一律不入库：正式证书一旦发出永远不能换，只放在出包的机器上。
+keystore.properties
+*.jks
+*.keystore
+*.p12

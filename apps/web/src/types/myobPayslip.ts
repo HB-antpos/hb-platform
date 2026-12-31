@@ -143,12 +143,17 @@ export interface MyobPayslipHours {
   totalLeaveHours: number
 }
 
+/** 列表日期按哪种口径过滤：period = 上班日期（工资周期与区间有重叠）；payment = 发薪日期。 */
+export type MyobPayslipDateBasis = 'period' | 'payment'
+
 export interface MyobPayslipQuery {
   connectionGuid?: string
   storeCode?: string
   /** yyyy-MM-dd，含首尾；都不传时后端默认最近 90 天。 */
   from?: string
   to?: string
+  /** 不传时后端按发薪日期（兼容旧版 App）；本页每次都显式传。 */
+  dateBasis?: MyobPayslipDateBasis
   keyword?: string
   onlyUnassigned?: boolean
 }

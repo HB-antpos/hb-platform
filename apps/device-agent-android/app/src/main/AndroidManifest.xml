@@ -1,0 +1,321 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+  <!-- 权限申报保持最小：不碰短信、通知监听、无障碍，也故意不申请 REQUEST_INSTALL_PACKAGES
+       （设备所有者的静默安装不需要它）。申报越少，越不容易被 Play 保护机制当成可疑应用。 -->
+  <uses-permission android:name="android.permission.INTERNET" />
+  <!-- 定时同步只在有网络时跑，JobScheduler 的网络条件要求这个权限。 -->
+  <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+  <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+  <!-- 设备所有者读硬件序列号需要它（自己给自己授权）。 -->
+  <uses-permission android:name="android.permission.READ_PHONE_STATE" />
+
+  <!-- 查找设备（第 1 期：定位上报、远程响铃、唤醒通道）。策略 findDevice 开着时由设备所有者自己给自己授权
+       （策略固定、店员改不了），关着时三项定位权限固定为拒绝。 -->
+  <!-- 取位置：精确与大概两项都申报，系统按提供者给精度。 -->
+  <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+  <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+  <!-- 管家取位置时总在后台（定时同步、唤醒通道），没有后台定位系统不给位置。 -->
+  <uses-permission android:name="android.permission.ACCESS_BACKGROUND_LOCATION" />
+  <!-- 读当前连着的 Wi-Fi 名称与 BSSID（拿不到经纬度时靠它判断还在不在店里）。不扫描周边 Wi-Fi。 -->
+  <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+  <!-- 唤醒通道常驻、响铃期间各挂一个前台服务；安卓 14 起类型用 systemExempted（设备所有者可用）。 -->
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SYSTEM_EXEMPTED" />
+  <!-- 前台服务的通知（「查找设备已开启」、响铃时的「停止」按钮）要能显示出来。 -->
+  <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
+  <!-- CAMERA 两处用：登记页扫开通码（点了扫码才开，登记后收回），和查找设备 · 远程拍照（第 1 期）。
+       策略 findDevice.photo 开着时设备所有者给自己授 CAMERA（策略固定），关着时固定为拒绝。拍照走只带 camera 类型的前台服务（安卓 14 起要申报 FOREGROUND_SERVICE_CAMERA），
+       systemExempted 不给相机访问权，所以单独一个服务。 -->
+  <uses-permission android:name="android.permission.CAMERA" />
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CAMERA" />
+  <!-- 申报 CAMERA 会隐含「必须有相机 / 自动对焦」：都标成可选，没有某只镜头的平板照样能装（拍照回 NO_CAMERA）。 -->
+  <uses-feature
+      android:name="android.hardware.camera"
+      android:required="false" />
+  <uses-feature
+      android:name="android.hardware.camera.front"
+      android:required="false" />
+  <uses-feature
+      android:name="android.hardware.camera.autofocus"
+      android:required="false" />
+
+  <!-- 丢失模式的高频定位：location 类型的前台服务（安卓 14 起要申报 FOREGROUND_SERVICE_LOCATION），没有它后台每小时只给几次位置。
+       定位权限沿用上面查找设备的三项（丢失期间总部下发的策略里查找设备一定开着）。
+       唤醒锁只在丢失模式里用：定位循环期间不让 CPU 睡下；lockNow 熄屏后把「已锁」的心跳发出去。都带超时。 -->
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
+  <uses-permission android:name="android.permission.WAKE_LOCK" />
+
+  <!-- 受管的两个应用；锁机时桌面页还要看得见浏览器、维护名单里的应用（取启动入口、判断装没装）
+       以及当前的默认主屏。用意图查询而不是 QUERY_ALL_PACKAGES，申报保持最小。 -->
+  <queries>
+    <package android:name="com.hbweb.posipad" />
+    <package android:name="com.hbweb.rustdesk" />
+    <package android:name="com.android.chrome" />
+    <intent>
+      <action android:name="android.intent.action.MAIN" />
+      <category android:name="android.intent.category.LAUNCHER" />
+    </intent>
+    <intent>
+      <action android:name="android.intent.action.MAIN" />
+      <category android:name="android.intent.category.HOME" />
+    </intent>
+    <!-- 远程协助一键配置要打开的两页（无障碍、悬浮窗）：锁机时要找出它们所在的系统包临时放进名单，见 KioskController。 -->
+    <intent>
+      <action android:name="android.settings.ACCESSIBILITY_SETTINGS" />
+    </intent>
+    <intent>
+      <action android:name="android.settings.action.MANAGE_OVERLAY_PERMISSION" />
+    </intent>
+    <!-- 锁机时要找出系统安装器放进名单（App 自己的更新确认框要能弹出来），见 KioskController。 -->
+    <intent>
+      <action android:name="android.intent.action.VIEW" />
+      <data android:scheme="content" android:mimeType="application/vnd.android.package-archive" />
+    </intent>
+  </queries>
+
+  <!-- localeConfig：页面上的「EN / 中」按钮切管家自己的语言（见 AgentLocale），名单外的语言在管家升级后会被系统重置。
+       它和按钮都只在安卓 13 起有用（targetApi 标明这一点），安卓 12 上系统忽略这个属性、按钮也不显示。 -->
+  <application
+      tools:targetApi="33"
+      android:name=".AgentApplication"
+      android:allowBackup="false"
+      android:dataExtractionRules="@xml/data_extraction_rules"
+      android:icon="@mipmap/ic_launcher"
+      android:label="@string/app_name"
+      android:localeConfig="@xml/locales_config"
+      android:theme="@android:style/Theme.DeviceDefault.Light.NoActionBar">
+
+    <!-- 组件名 com.hbweb.deviceagent/.AdminReceiver 写进开通二维码与 adb 命令，不能改名。 -->
+    <receiver
+        android:name=".AdminReceiver"
+        android:exported="true"
+        android:directBootAware="true"
+        android:permission="android.permission.BIND_DEVICE_ADMIN">
+      <meta-data
+          android:name="android.app.device_admin"
+          android:resource="@xml/device_admin" />
+      <intent-filter>
+        <action android:name="android.app.action.DEVICE_ADMIN_ENABLED" />
+        <action android:name="android.app.action.PROFILE_PROVISIONING_COMPLETE" />
+      </intent-filter>
+    </receiver>
+
+    <!-- 安卓 12 起扫码开通必须有这两个页面，缺一个开机向导直接失败。
+         两个页面都只允许系统（持有 BIND_DEVICE_ADMIN）调起。 -->
+    <activity
+        android:name=".provisioning.ProvisioningModeActivity"
+        android:exported="true"
+        android:permission="android.permission.BIND_DEVICE_ADMIN">
+      <intent-filter>
+        <action android:name="android.app.action.GET_PROVISIONING_MODE" />
+        <category android:name="android.intent.category.DEFAULT" />
+      </intent-filter>
+    </activity>
+    <activity
+        android:name=".provisioning.PolicyComplianceActivity"
+        android:exported="true"
+        android:permission="android.permission.BIND_DEVICE_ADMIN">
+      <intent-filter>
+        <action android:name="android.app.action.ADMIN_POLICY_COMPLIANCE" />
+        <category android:name="android.intent.category.DEFAULT" />
+      </intent-filter>
+    </activity>
+
+    <!-- 「检查这台平板」；没登记时是登记页（键盘弹出时页面要跟着让开）。组件名写进了调试用的 adb 命令，不改。 -->
+    <activity
+        android:name=".StatusActivity"
+        android:exported="true"
+        android:launchMode="singleTop"
+        android:windowSoftInputMode="adjustResize">
+      <intent-filter>
+        <action android:name="android.intent.action.MAIN" />
+        <category android:name="android.intent.category.LAUNCHER" />
+      </intent-filter>
+    </activity>
+
+    <!-- 「远程协助」页：远程号、六项清单、一键配置。只由桌面页和检查页打开，不加 NEW_TASK，
+         所以跟着打开它的页面待在同一个任务里（锁机时就是桌面页那个被锁的任务）。 -->
+    <activity
+        android:name=".remote.RemoteHelpActivity"
+        android:exported="false" />
+
+    <!-- 登记页的扫码页，只由登记页打开。 -->
+    <activity
+        android:name=".provisioning.ScanCodeActivity"
+        android:exported="false" />
+
+    <!-- 安装 / 卸载会话的结果回调，只接收本应用自己发出的 PendingIntent。 -->
+    <receiver
+        android:name=".install.InstallResultReceiver"
+        android:exported="false" />
+
+    <!-- 开机、以及管家自己被覆盖升级之后，重新挂上定时同步。三条都是只有系统能发的受保护广播。
+         directBootAware：平板重启后还没解锁时也要能收到开机广播并同步，
+         这样店员忘了密码又重启过的平板仍能收到「重置锁屏密码」。只有下面标了这一项的组件会在未解锁时运行。 -->
+    <receiver
+        android:name=".BootReceiver"
+        android:directBootAware="true"
+        android:exported="true">
+      <intent-filter>
+        <action android:name="android.intent.action.LOCKED_BOOT_COMPLETED" />
+        <action android:name="android.intent.action.BOOT_COMPLETED" />
+        <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+      </intent-filter>
+    </receiver>
+
+    <!-- 收银 App 报门店号与设备号的本机接口。导出但不设权限：调用方身份在代码里核对
+         （包名必须是收银 App，且签名证书在管家内置名单里）。authorities 写进了收银 App 的原生层，不能改。 -->
+    <provider
+        android:name=".link.CashierLinkProvider"
+        android:authorities="com.hbweb.deviceagent.cashierlink"
+        android:exported="true" />
+
+    <!-- 锁机时的桌面页（第 3 期）。默认停用：锁机打开时管家才启用它并设为默认主屏，
+         否则没锁机的平板按主屏键会弹「选择主屏幕应用」。包在锁定任务名单里时一启动就自动锁。
+         taskAffinity 单独一个：不然管家自己拉起桌面页时它会叠进状态页的任务里（联想实测）。
+         stateNotNeeded：管家进程没了，系统直接重新拉起它（锁机期间崩溃时进程是安静退出的，见 AgentApplication）。 -->
+    <activity
+        android:name=".kiosk.KioskHomeActivity"
+        android:enabled="false"
+        android:exported="true"
+        android:excludeFromRecents="true"
+        android:launchMode="singleTask"
+        android:lockTaskMode="if_whitelisted"
+        android:stateNotNeeded="true"
+        android:taskAffinity="com.hbweb.deviceagent.kiosk">
+      <intent-filter>
+        <action android:name="android.intent.action.MAIN" />
+        <category android:name="android.intent.category.HOME" />
+        <category android:name="android.intent.category.DEFAULT" />
+      </intent-filter>
+    </activity>
+
+    <!-- 总部解锁页：从桌面页按住「总部解锁」2 秒进来。taskAffinity 与桌面页相同，留在同一个被锁的任务里，
+         按主屏键、解锁完都回到桌面页。 -->
+    <activity
+        android:name=".kiosk.KioskUnlockActivity"
+        android:exported="false"
+        android:excludeFromRecents="true"
+        android:launchMode="singleTop"
+        android:taskAffinity="com.hbweb.deviceagent.kiosk" />
+
+    <!-- 维护模式到点收回临时放行的包；不要求联网。任务跨重启保留，闹钟不受温控限制，两个都排，谁先到谁收回。 -->
+    <service
+        android:name=".kiosk.KioskTimerJobService"
+        android:exported="false"
+        android:permission="android.permission.BIND_JOB_SERVICE" />
+    <!-- 维护到点、以及锁机期间崩溃后重新锁上的闹钟。只收本应用自己排的闹钟。 -->
+    <receiver
+        android:name=".kiosk.KioskAlarmReceiver"
+        android:exported="false" />
+
+    <!-- 同步看门狗：温控把定时同步压住时补一次加急同步。开机还没解锁时也要能跑（状态存在开机即可读的位置）。 -->
+    <receiver
+        android:name=".sync.SyncWatchdogReceiver"
+        android:directBootAware="true"
+        android:exported="false" />
+
+    <!-- 电池采样闹钟（非唤醒、不精确）：采一条电池样本进本机缓冲，随下一次心跳上报。只收本应用自己排的闹钟；
+         不需要任何新权限。开机还没解锁时也要采（缓冲在开机即可读的位置）。 -->
+    <receiver
+        android:name=".battery.BatterySampleReceiver"
+        android:directBootAware="true"
+        android:exported="false" />
+
+    <service
+        android:name=".sync.PolicySyncJobService"
+        android:directBootAware="true"
+        android:exported="false"
+        android:permission="android.permission.BIND_JOB_SERVICE" />
+
+    <!-- 查找设备的唤醒通道：常驻前台服务里长轮询总部的「等指令」接口，让定位 / 响铃几秒内到平板。
+         不标 directBootAware：平板重启后解锁了才运行（开机广播 BOOT_COMPLETED 时恢复）。
+         systemExempted 类型：lint 按接口注解要求再申报精确闹钟权限，但官方的允许名单里设备所有者本身就在列，
+         不需要精确闹钟权限（申报保持最小），所以这两个服务压掉 ForegroundServicePermission。 -->
+    <service
+        android:name=".finddevice.WakeChannelService"
+        android:exported="false"
+        android:foregroundServiceType="systemExempted"
+        tools:ignore="ForegroundServicePermission" />
+
+    <!-- 响铃期间的前台服务：60 秒里不让系统把管家当后台进程结束。通知上的「停止」也发到这里（只收本应用的 PendingIntent）。 -->
+    <service
+        android:name=".finddevice.RingService"
+        android:exported="false"
+        android:foregroundServiceType="systemExempted"
+        tools:ignore="ForegroundServicePermission" />
+
+    <!-- 响铃时的全屏页：亮屏、锁屏上可见。单独一个任务且不进最近任务，按停之后结束整个任务，
+         下面的收银 App（或锁机桌面页）直接回到前台。锁机时管家包在锁定任务名单里，可以弹出来。 -->
+    <activity
+        android:name=".finddevice.RingActivity"
+        android:exported="false"
+        android:excludeFromRecents="true"
+        android:launchMode="singleTask"
+        android:showWhenLocked="true"
+        android:taskAffinity="com.hbweb.deviceagent.ring"
+        android:turnScreenOn="true" />
+
+    <!-- 远程拍照（主路线）：只带 camera 类型的前台服务，收到 photo 指令时才启动，开机 / 升级恢复流程里不碰它
+         （安卓 15 起开机广播不能起 camera 类型前台服务）。不标 directBootAware：未解锁时不拍。 -->
+    <service
+        android:name=".finddevice.PhotoService"
+        android:exported="false"
+        android:foregroundServiceType="camera" />
+
+    <!-- 远程拍照（备用路线，代码常量 PhotoRoute.USE_ACTIVITY_ROUTE 打开时才用）：先弹这个全屏页再拍。写法照响铃页；
+         configChanges：拍的那几秒里转屏不重建页面。 -->
+    <activity
+        android:name=".finddevice.PhotoActivity"
+        android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation"
+        android:exported="false"
+        android:excludeFromRecents="true"
+        android:launchMode="singleTask"
+        android:showWhenLocked="true"
+        android:taskAffinity="com.hbweb.deviceagent.photo"
+        android:turnScreenOn="true" />
+
+    <!-- 拍完提示页：亮屏、锁屏上可见，10 秒自动关。单独一个任务且不进最近任务，关掉后下面的收银 App（或锁机桌面页）回到前台；
+         锁机时管家包在锁定任务名单里，可以弹出来。 -->
+    <activity
+        android:name=".finddevice.PhotoNoticeActivity"
+        android:exported="false"
+        android:excludeFromRecents="true"
+        android:launchMode="singleTask"
+        android:showWhenLocked="true"
+        android:taskAffinity="com.hbweb.deviceagent.photonotice"
+        android:turnScreenOn="true" />
+
+    <!-- 丢失模式的高频定位：只带 location 类型的前台服务，在案且要定位时常驻。不标 directBootAware：平板重启后解锁了才运行
+         （location 不在安卓 15「开机广播不能起」的类型名单里，BOOT_COMPLETED 时恢复）。设 PIN、锁屏、解除走同步，未解锁时也能做。 -->
+    <service
+        android:name=".lostmode.LostModeService"
+        android:exported="false"
+        android:foregroundServiceType="location" />
+
+    <!-- 丢失全屏页：熄屏时盖到系统锁屏上面（见 LostNotice）。写法照响铃页，但不主动亮屏。
+         directBootAware：平板重启后还没解锁时也要能显示，捡到平板的人多半会先重启。 -->
+    <activity
+        android:name=".lostmode.LostNoticeActivity"
+        android:directBootAware="true"
+        android:exported="false"
+        android:excludeFromRecents="true"
+        android:launchMode="singleTask"
+        android:showWhenLocked="true"
+        android:taskAffinity="com.hbweb.deviceagent.lostnotice"
+        android:theme="@style/OverLockScreen" />
+
+    <!-- 解除丢失模式后的提示页：写法照拍完提示页，10 秒自动关。 -->
+    <activity
+        android:name=".lostmode.LostReleasedActivity"
+        android:exported="false"
+        android:excludeFromRecents="true"
+        android:launchMode="singleTask"
+        android:showWhenLocked="true"
+        android:taskAffinity="com.hbweb.deviceagent.lostreleased"
+        android:turnScreenOn="true" />
+  </application>
+</manifest>

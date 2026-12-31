@@ -2,12 +2,13 @@ import type { ApiResponse } from '../types/api'
 import request from '../utils/request'
 
 /**
- * 月度日销售下载：各分店某个月每天的营业额 / 刷卡 / 现金 / 其他。
+ * 月度日销售下载：各分店某个月每天的营业额 / 刷卡 / 现金 / 实点现金 / 券付款 / 退成券。
  *
  * 空值语义（不能当 0）：
  * - revenue 为 null：该日统计尚未发布（缺数）。
- * - revenue 有值但 card / cash / other 为 null：该日没有可靠的支付方式拆分
+ * - revenue 有值但 card / cash / voucherPaid / voucherRefunded 为 null：该日没有可靠的支付方式拆分
  *   （营业额含旧系统来源，或统计尚未追上 POSM 迟到上传，两边对不上）。
+ * - countedCash 为 null：该日没有收银端日结（含老系统收银的日子），与支付方式拆分无关。
  * - 休业日是 0，不是 null。
  */
 export interface MonthlyStoreDay {
@@ -15,9 +16,14 @@ export interface MonthlyStoreDay {
   date: string
   revenue: number | null
   card: number | null
+  /** 现金：系统里的现金收款净额 */
   cash: number | null
-  /** 其他 = 营业额 − 刷卡 − 现金（代金券等），服务端已算好，前端不重算。 */
-  other: number | null
+  /** 实点现金：当天各台收银机日结时点钱的金额之和；不参与「各支付方式相加 = 营业额」。 */
+  countedCash: number | null
+  /** 券付款：顾客用代金券付的金额，正数 */
+  voucherPaid: number | null
+  /** 退成券：退货时退成代金券的金额，负数；刷卡 + 现金 + 券付款 + 退成券 = 营业额 */
+  voucherRefunded: number | null
 }
 
 export interface MonthlyStoreDailySalesStore {
@@ -88,7 +94,9 @@ function normalizeDay(raw: unknown, month: string): MonthlyStoreDay | null {
     revenue: readNullableNumber(raw.revenue ?? raw.Revenue),
     card: readNullableNumber(raw.card ?? raw.Card),
     cash: readNullableNumber(raw.cash ?? raw.Cash),
-    other: readNullableNumber(raw.other ?? raw.Other),
+    countedCash: readNullableNumber(raw.countedCash ?? raw.CountedCash),
+    voucherPaid: readNullableNumber(raw.voucherPaid ?? raw.VoucherPaid),
+    voucherRefunded: readNullableNumber(raw.voucherRefunded ?? raw.VoucherRefunded),
   }
 }
 

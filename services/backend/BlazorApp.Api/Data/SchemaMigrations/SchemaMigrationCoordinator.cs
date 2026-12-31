@@ -126,6 +126,64 @@ internal sealed class SchemaMigrationCoordinator
     internal const string PosIpadOtaAssignmentMigrationId = "20261119.001-pos-ipad-ota-assignment";
     internal const string AttendancePayCashOverrideMigrationId = "20261120.001-attendance-pay-cash-override";
     internal const string AttendanceOvertimeThresholdMigrationId = "20261120.002-attendance-overtime-threshold";
+    internal const string AttendanceNoShowApprovalMigrationId = "20261125.001-attendance-no-show-approval";
+    internal const string PosIpadOtaPlatformMigrationId = "20261130.001-pos-ipad-ota-platform";
+    internal const string AndroidNativeUpdatePolicyScopeMigrationId =
+        "20261202.001-android-native-update-policy-scope";
+    internal const string FaceUnwelcomeRenewalMigrationId = "20261203.001-face-unwelcome-renewal";
+    internal const string FaceStoreProfileEngineMigrationId = "20261204.001-face-store-profile-engine";
+    internal const string DeviceAgentMigrationId = "20261205.001-device-agent";
+    internal const string DeviceAgentCommandMigrationId = "20261206.001-device-agent-command";
+    internal const string DeviceAgentLocationMigrationId = "20261206.002-device-agent-location";
+    internal const string DeviceAgentBatteryMigrationId = "20261206.003-device-agent-battery";
+    internal const string DeviceAgentPhotoMigrationId = "20261206.004-device-agent-photo";
+    // .005 留给电池监控第 2 期（PR #1642）；本步骤用 .006，两者互不依赖。
+    internal const string DeviceAgentKioskOverrideMigrationId = "20261206.006-device-agent-kiosk-override";
+    // 电池提醒权限码：号段 .005 早于 .006 登记，但 PR 后合入，按约定追加在迁移链末尾（与 .006 互不依赖，先后都能跑）。
+    internal const string DeviceAgentBatteryAlertMigrationId = "20261206.005-device-agent-battery-alert";
+    // 依赖 20261206.002 建的位置表（给它加一列）。
+    internal const string DeviceAgentLostModeMigrationId = "20261207.001-device-agent-lost-mode";
+    internal const string AdvertisementDeviceTargetMigrationId = "20261207.002-advertisement-device-target";
+    internal const string TemporaryAccessGrantMigrationId = "20261207.003-temporary-access-grant";
+    // 收银屏消息：五张新表 + 两个权限码，要先于 POS API 与主 API 上线。
+    internal const string PosScreenMessageMigrationId = "20261209.001-pos-screen-message";
+    // 群聊与对讲：只有五个权限码，不建表，不授予任何角色。
+    internal const string ChatPermissionMigrationId = "20261214.001-chat-permissions";
+    // 扫码打包的箱 / 托盘各加「最新修改人」列，要先于主 API 上线。
+    internal const string PackUpdatedByMigrationId = "20261215.001-pack-updated-by";
+    // 考勤时间规则（分店覆盖 + 生效日）新表，要先于主 API 上线。
+    internal const string AttendanceTimingRuleMigrationId = "20261215.002-attendance-timing-rules";
+    // 考勤时间规则加「严重迟到」列，要先于主 API 上线。
+    internal const string AttendanceSevereLateMigrationId = "20261215.003-attendance-severe-late";
+    // 群聊里的视频和语音通话：只有一个权限码，不建表，不授予任何角色。
+    internal const string ChatCallPermissionMigrationId = "20261216.001-chat-call-permission";
+    // 员工 App 邮件：三张新表 + 三个权限码，要先于主 API 上线。
+    internal const string MailAccountMigrationId = "20261216.002-mail-accounts";
+    // 员工 App 邮件：一个人可以接入多个工作邮箱，只重建一个索引，要先于主 API 上线。
+    internal const string MailMultiPersonalMigrationId = "20261217.001-mail-multi-personal";
+    // 员工 App 邮件：几家分店可以共用一个邮箱地址，只重建一个索引，要先于主 API 上线。
+    internal const string MailStoreSharedAddressMigrationId = "20261217.002-mail-store-shared-address";
+    // 加班改为店长主动创建：AttendanceApproval 加一列「店长创建」标记，要先于主 API 上线。
+    internal const string AttendanceManagerOvertimeMigrationId = "20261222.001-attendance-manager-overtime";
+    internal const string StoreLocationMigrationId = "20261222.002-store-location";
+    internal const string ProductCaseCodeMigrationId = "20261223.001-product-case-code";
+    internal const string FaceHitPhotoAlertMigrationId = "20261224.001-face-hit-photo-alert";
+    // 商品陈列图：陈列参数加陈列专用图、裁剪框、图片状态三列，要先于主 API 上线。
+    internal const string PlanogramDisplayImageMigrationId = "20261225.001-planogram-display-image";
+    // 漏打卡审核改版：补卡记录加五列、审核加三列、新建迟到早退记录表，要先于主 API 上线。
+    internal const string AttendanceWorkTimeReviewMigrationId = "20261226.001-attendance-work-time-review";
+
+    internal const string EmployeeAvatarSubmissionMigrationId = "20261227.001-employee-avatar-submission";
+    // 商品陈列图：方案头加层板清单一列（DecksJson），要先于主 API 上线。
+    internal const string PlanogramDecksMigrationId = "20261228.001-planogram-decks";
+    // 分店考勤审核起算日：新建一张空表，要先于主 API 上线。
+    internal const string AttendanceReviewStartMigrationId = "20261228.002-attendance-review-start";
+    // 分店打包「重新开箱」单独授权：只有一个权限码，不建表，不授予任何角色。
+    internal const string StorePackingReopenPermissionMigrationId = "20261230.001-store-packing-reopen-permission";
+    // 节日贺卡估算成本价：新建一张表并预填 5 个进价，要先于主 API 上线。
+    internal const string SeasonalCardCostPriceMigrationId = "20261231.001-seasonal-card-cost-price";
+    // 贺卡填报任务：新建三张空表和一个权限码，要先于主 API 上线。
+    internal const string SeasonalCardTaskMigrationId = "20261231.002-seasonal-card-task";
     internal const string PosmMigrationId = "20260827.001-hbweb-posm-baseline";
     internal const string MobileDeviceActivationMigrationId =
         "20260831.001-mobile-device-activation";
@@ -542,6 +600,186 @@ internal sealed class SchemaMigrationCoordinator
             AttendanceOvertimeThresholdMigrationId,
             static (runtime, cancellationToken) =>
                 runtime.ApplyAttendanceOvertimeThresholdAsync(cancellationToken)
+        ),
+        new(
+            AttendanceNoShowApprovalMigrationId,
+            static (runtime, cancellationToken) =>
+                runtime.ApplyAttendanceNoShowApprovalAsync(cancellationToken)
+        ),
+        new(
+            PosIpadOtaPlatformMigrationId,
+            static (runtime, cancellationToken) =>
+                runtime.ApplyPosIpadOtaPlatformAsync(cancellationToken)
+        ),
+        new(
+            AndroidNativeUpdatePolicyScopeMigrationId,
+            static (runtime, cancellationToken) =>
+                runtime.ApplyAndroidNativeUpdatePolicyScopeAsync(cancellationToken)
+        ),
+        new(
+            FaceUnwelcomeRenewalMigrationId,
+            static (runtime, cancellationToken) =>
+                runtime.ApplyFaceUnwelcomeRenewalAsync(cancellationToken)
+        ),
+        new(
+            FaceStoreProfileEngineMigrationId,
+            static (runtime, cancellationToken) =>
+                runtime.ApplyFaceStoreProfileEngineAsync(cancellationToken)
+        ),
+        new(
+            DeviceAgentMigrationId,
+            static (runtime, cancellationToken) =>
+                runtime.ApplyDeviceAgentAsync(cancellationToken)
+        ),
+        new(
+            DeviceAgentCommandMigrationId,
+            static (runtime, cancellationToken) =>
+                runtime.ApplyDeviceAgentCommandAsync(cancellationToken)
+        ),
+        new(
+            DeviceAgentLocationMigrationId,
+            static (runtime, cancellationToken) =>
+                runtime.ApplyDeviceAgentLocationAsync(cancellationToken)
+        ),
+        new(
+            DeviceAgentBatteryMigrationId,
+            static (runtime, cancellationToken) =>
+                runtime.ApplyDeviceAgentBatteryAsync(cancellationToken)
+        ),
+        new(
+            DeviceAgentPhotoMigrationId,
+            static (runtime, cancellationToken) =>
+                runtime.ApplyDeviceAgentPhotoAsync(cancellationToken)
+        ),
+        new(
+            DeviceAgentKioskOverrideMigrationId,
+            static (runtime, cancellationToken) =>
+                runtime.ApplyDeviceAgentKioskOverrideAsync(cancellationToken)
+        ),
+        new(
+            DeviceAgentBatteryAlertMigrationId,
+            static (runtime, cancellationToken) =>
+                runtime.ApplyDeviceAgentBatteryAlertAsync(cancellationToken)
+        ),
+        new(
+            DeviceAgentLostModeMigrationId,
+            static (runtime, cancellationToken) =>
+                runtime.ApplyDeviceAgentLostModeAsync(cancellationToken)
+        ),
+        new(
+            AdvertisementDeviceTargetMigrationId,
+            static (runtime, cancellationToken) =>
+                runtime.ApplyAdvertisementDeviceTargetAsync(cancellationToken)
+        ),
+        new(
+            TemporaryAccessGrantMigrationId,
+            static (runtime, cancellationToken) =>
+                runtime.ApplyTemporaryAccessGrantAsync(cancellationToken)
+        ),
+        new(
+            PosScreenMessageMigrationId,
+            static (runtime, cancellationToken) =>
+                runtime.ApplyPosScreenMessageAsync(cancellationToken)
+        ),
+        new(
+            ChatPermissionMigrationId,
+            static (runtime, cancellationToken) =>
+                runtime.ApplyChatPermissionAsync(cancellationToken)
+        ),
+        new(
+            PackUpdatedByMigrationId,
+            static (runtime, cancellationToken) =>
+                runtime.ApplyPackUpdatedByAsync(cancellationToken)
+        ),
+        new(
+            AttendanceTimingRuleMigrationId,
+            static (runtime, cancellationToken) =>
+                runtime.ApplyAttendanceTimingRuleAsync(cancellationToken)
+        ),
+        new(
+            AttendanceSevereLateMigrationId,
+            static (runtime, cancellationToken) =>
+                runtime.ApplyAttendanceSevereLateAsync(cancellationToken)
+        ),
+        new(
+            ChatCallPermissionMigrationId,
+            static (runtime, cancellationToken) =>
+                runtime.ApplyChatCallPermissionAsync(cancellationToken)
+        ),
+        new(
+            MailAccountMigrationId,
+            static (runtime, cancellationToken) =>
+                runtime.ApplyMailAccountAsync(cancellationToken)
+        ),
+        new(
+            MailMultiPersonalMigrationId,
+            static (runtime, cancellationToken) =>
+                runtime.ApplyMailMultiPersonalAsync(cancellationToken)
+        ),
+        new(
+            MailStoreSharedAddressMigrationId,
+            static (runtime, cancellationToken) =>
+                runtime.ApplyMailStoreSharedAddressAsync(cancellationToken)
+        ),
+        new(
+            AttendanceManagerOvertimeMigrationId,
+            static (runtime, cancellationToken) =>
+                runtime.ApplyAttendanceManagerOvertimeAsync(cancellationToken)
+        ),
+        new(
+            StoreLocationMigrationId,
+            static (runtime, cancellationToken) =>
+                runtime.ApplyStoreLocationAsync(cancellationToken)
+        ),
+        new(
+            ProductCaseCodeMigrationId,
+            static (runtime, cancellationToken) =>
+                runtime.ApplyProductCaseCodeAsync(cancellationToken)
+        ),
+        new(
+            FaceHitPhotoAlertMigrationId,
+            static (runtime, cancellationToken) =>
+                runtime.ApplyFaceHitPhotoAlertAsync(cancellationToken)
+        ),
+        new(
+            PlanogramDisplayImageMigrationId,
+            static (runtime, cancellationToken) =>
+                runtime.ApplyPlanogramDisplayImageAsync(cancellationToken)
+        ),
+        new(
+            AttendanceWorkTimeReviewMigrationId,
+            static (runtime, cancellationToken) =>
+                runtime.ApplyAttendanceWorkTimeReviewAsync(cancellationToken)
+        ),
+        new(
+            EmployeeAvatarSubmissionMigrationId,
+            static (runtime, cancellationToken) =>
+                runtime.ApplyEmployeeAvatarSubmissionAsync(cancellationToken)
+        ),
+        new(
+            PlanogramDecksMigrationId,
+            static (runtime, cancellationToken) =>
+                runtime.ApplyPlanogramDecksAsync(cancellationToken)
+        ),
+        new(
+            AttendanceReviewStartMigrationId,
+            static (runtime, cancellationToken) =>
+                runtime.ApplyAttendanceReviewStartAsync(cancellationToken)
+        ),
+        new(
+            StorePackingReopenPermissionMigrationId,
+            static (runtime, cancellationToken) =>
+                runtime.ApplyStorePackingReopenPermissionAsync(cancellationToken)
+        ),
+        new(
+            SeasonalCardCostPriceMigrationId,
+            static (runtime, cancellationToken) =>
+                runtime.ApplySeasonalCardCostPriceAsync(cancellationToken)
+        ),
+        new(
+            SeasonalCardTaskMigrationId,
+            static (runtime, cancellationToken) =>
+                runtime.ApplySeasonalCardTaskAsync(cancellationToken)
         ),
     ];
 

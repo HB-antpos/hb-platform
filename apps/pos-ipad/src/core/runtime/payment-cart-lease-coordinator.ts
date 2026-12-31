@@ -214,6 +214,11 @@ implements PaymentCartLeasePort {
         "A current sale must be completed or cleared before payment recovery.",
       );
     }
+    if (normalized.recallBinding) {
+      // 移交时取单绑定已随购物车一起清掉；要先按原绑定建立门禁，购物车会话才接受带绑定的换车。
+      // 门禁被另一张挂单占用时这里直接拒绝。
+      this.activeCart.blockForRecallRecovery(normalized.recallBinding);
+    }
     const lease = await this.restoreRecoveryLease(normalized);
     assertSession();
     return lease;

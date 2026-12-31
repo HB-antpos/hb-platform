@@ -1120,6 +1120,46 @@ public sealed class InstallmentRepaymentClaimServiceTests
     }
 
     [Fact]
+    public async Task 现金还款提交带实收和找零时存下来并补到返回的详情上_重放不改写()
+    {
+        var store = new InMemoryInstallmentPaymentCashSettlementStore();
+        var harness = CreateHarness(cashSettlements: new InstallmentPaymentCashSettlementService(store));
+        var request = CreateRequest(amount: 10m, method: PaymentMethodKind.Cash);
+        await harness.Service.CreateAsync(harness.InstallmentGuid, request, Identity(), CancellationToken.None);
+        await harness.Service.BeginProviderAsync(
+            harness.InstallmentGuid,
+            request.OperationGuid,
+            new InstallmentRepaymentClaimBeginProviderRequest("cash", "attempt-cash-change"),
+            Identity(),
+            CancellationToken.None);
+
+        var first = await harness.Service.CommitAsync(
+            harness.InstallmentGuid,
+            request.OperationGuid,
+            new InstallmentRepaymentClaimCommitRequest(CashTenderedAmount: 20m, CashChangeAmount: 10m),
+            Identity(),
+            CancellationToken.None);
+        var replay = await harness.Service.CommitAsync(
+            harness.InstallmentGuid,
+            request.OperationGuid,
+            new InstallmentRepaymentClaimCommitRequest(CashTenderedAmount: 50m, CashChangeAmount: 40m),
+            Identity(),
+            CancellationToken.None);
+
+        Assert.Equal(new OrderCashSettlement(20m, 10m), store.Rows[request.PaymentGuid]);
+        foreach (var claim in new[] { first, replay })
+        {
+            var recorded = claim.Commit!.Details.Payments.Single(payment => payment.PaymentGuid == request.PaymentGuid);
+            Assert.Equal(20m, recorded.CashTenderedAmount);
+            Assert.Equal(10m, recorded.CashChangeAmount);
+        }
+        // 找零只补在返回值上：持久化的提交结果保持原样，重放仍然只入账一次。
+        Assert.Equal(1, harness.Installments.AppendCount);
+        var storedClaim = await harness.Repository.GetAsync(request.OperationGuid, CancellationToken.None);
+        Assert.DoesNotContain("\"cashChangeAmount\":10", storedClaim!.CommitResponseJson);
+    }
+
+    [Fact]
     public async Task Cash_claim_amount_cannot_exceed_balance_and_is_not_treated_as_tendered_amount()
     {
         var harness = CreateHarness();
@@ -2046,7 +2086,8 @@ public sealed class InstallmentRepaymentClaimServiceTests
         bool crossDeviceEnabled = false,
         string installmentDeviceCode = "POS-01",
         string installmentStoreCode = "S01",
-        string? cardRepaymentProviders = null)
+        string? cardRepaymentProviders = null,
+        IInstallmentPaymentCashSettlementService? cashSettlements = null)
     {
         var installmentGuid = Guid.NewGuid();
         var repository = new InMemoryClaimRepository();
@@ -2067,7 +2108,8 @@ public sealed class InstallmentRepaymentClaimServiceTests
                 CardRepaymentProviders = cardRepaymentProviders
             }),
             time,
-            cardTenderVerifier: verifier);
+            cardTenderVerifier: verifier,
+            cashSettlements: cashSettlements);
         return new Harness(installmentGuid, service, repository, installments, commitRepository, time, verifier);
     }
 

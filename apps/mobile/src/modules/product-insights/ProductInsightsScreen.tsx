@@ -1,8 +1,7 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Keyboard, StyleSheet, TextInput, View } from "react-native";
 import { CameraView } from "expo-camera";
-import { useLocalSearchParams, useRouter } from "expo-router";
-import { useIsFocused } from "@react-navigation/native";
+import { useLocalSearchParams, useRouter, useIsFocused } from "expo-router";
 import { ActivityIndicator, Button, Text } from "react-native-paper";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { ProductInsightsView } from "@/components/product-insights/ProductInsightsView";
@@ -16,6 +15,8 @@ import { useStores } from "@/modules/shop/use-stores";
 import type { Store } from "@/modules/shop/types";
 import { useCameraScan } from "@/modules/scanner/use-camera-scan";
 import { useHidBarcodeScanner } from "@/modules/scanner/use-hid-barcode-scanner";
+import { useIsTemporaryRoute } from "@/modules/navigation/store";
+import { resolveTemporaryStoreScope } from "@/modules/temporary-access/logic";
 import { useAuthStore } from "@/store/auth-store";
 import { useDeviceStore } from "@/store/device-store";
 import { useAppTranslation } from "@/shared/i18n/use-app-translation";
@@ -122,14 +123,28 @@ function StoreScopedInsights({
 }) {
   const { t } = useAppTranslation("productInsights");
   const {
-    stores,
-    selectedStore,
+    stores: assignedStores,
+    selectedStore: assignedSelectedStore,
     isDeviceMode,
     isStoreSelectionReady,
     isLoading,
     error,
     refetch,
   } = useStores();
+  // 店员靠临时权限进来时，只能查店长授权的那家店，分店选择器一并收窄；正式权限原样不变。
+  const temporary = useIsTemporaryRoute("product-insights");
+  const temporaryAccess = useAuthStore((state) => state.user?.temporaryAccess);
+  const { stores, selectedStore } = useMemo(
+    () =>
+      resolveTemporaryStoreScope({
+        temporary,
+        stores: assignedStores,
+        selectedStore: assignedSelectedStore,
+        items: temporaryAccess ?? [],
+        featureKey: "product-insights",
+      }),
+    [assignedSelectedStore, assignedStores, temporary, temporaryAccess],
+  );
   const [overrideStoreCode, setOverrideStoreCode] = useState(initialStoreCode);
   const [productCode, setProductCode] = useState(initialProductCode);
   const [storePickerVisible, setStorePickerVisible] = useState(false);
@@ -300,11 +315,13 @@ function ProductInsightsContent({
       setCandidates([]);
       setBranchVisible(false);
       try {
+        const current = periodRef.current;
         const result = await fetchStoreProductInsight(
           store.storeCode,
           code,
           lease.signal,
           range,
+          current.kind === "preset" ? current.days : undefined,
         );
         if (!lease.isCurrent()) return;
         if (!range) {
@@ -428,9 +445,9 @@ function ProductInsightsContent({
       !cameraVisible &&
       !branchVisible &&
       !storePickerVisible &&
-      !candidates.length &&
-      !loading &&
-      !periodLoading,
+      !candidates.length,
+    // 请求在途只暂停交付、不拆原生按键监听：拆掉后连扫的下一枪会丢前几位，残码被当成新条码。
+    paused: loading || periodLoading,
     onScan: search,
   });
   useEffect(() => {

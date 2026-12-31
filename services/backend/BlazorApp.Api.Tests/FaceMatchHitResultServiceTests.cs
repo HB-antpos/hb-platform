@@ -518,7 +518,10 @@ public sealed class FaceMatchHitResultServiceTests : IDisposable
         Assert.DoesNotContain("email", json, StringComparison.OrdinalIgnoreCase);
         // DTO 的公开成员固定（新增字段必须有意识地改这里与 Web 的契约测试）。
         Assert.Equal(
-            ["NotificationRevoked", "Recipients", "TargetPhotoCount", "TaskId"],
+            [
+                "LastCapturedAtUtc", "MergedCount", "MergedIntoTaskId", "NotificationRevoked", "PhotoAlertEnabled", "PosAcks", "PosShown",
+                "Recipients", "ReviewedAtUtc", "ReviewedByName", "TargetPhotoCount", "TaskId",
+            ],
             typeof(FaceHitDetailDto).GetProperties().Select(p => p.Name).Where(n => n != "EqualityContract").Order());
         Assert.Equal(
             ["DisplayName", "Read", "ReadAtUtc"],

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Alert, StyleSheet, View } from "react-native";
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { usePreventRemove, type NavigationAction } from "@react-navigation/native";
+import { usePreventRemove, type NavigationAction } from "expo-router/react-navigation";
 import { useLocalSearchParams, useNavigation, useRouter } from "expo-router";
 import { ActivityIndicator, Button, IconButton, Snackbar, Text } from "react-native-paper";
 import en from "@/locales/en/identityRoles.json";
@@ -466,7 +466,9 @@ function RoleDetailScreenContent({ roleGuid }: { roleGuid: string }) {
     if (pendingActionRef.current) {
       const action = pendingActionRef.current;
       pendingActionRef.current = null;
-      navigation.dispatch(action);
+      // source 显式写回原值（多半是 undefined）：不写的话 SDK 58 会补上本页的 route key，
+      // 从底部导航「回工作台」放弃修改时，发给外层壳栈的动作找不到目标，页面原地不动。
+      navigation.dispatch({ ...action, source: action.source });
       return;
     }
     if (isCreate && createdRoleGuidRef.current) {

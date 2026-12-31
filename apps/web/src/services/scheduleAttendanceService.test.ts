@@ -5,6 +5,7 @@ import {
   normalizeAttendanceSchedule,
   normalizeAttendanceSettings,
   normalizeAttendancePunchAdjustmentPreview,
+  normalizeAttendanceReviewStarts,
   unwrapAttendanceApiData,
   normalizeAttendancePagedResult,
 } from './scheduleAttendanceService'
@@ -91,6 +92,21 @@ assertEqual(
   normalizeAttendancePunch({ punchGuid: 'punch-shared', sharedDeviceAccountCount: 2 }).sharedDeviceAccountCount,
   2,
   '应兼容 camelCase 的共用设备账号数',
+)
+assertEqual(punch.sharedDeviceAccounts, undefined, '后端没返回共用设备账号名单时应保持为空')
+assertEqual(
+  JSON.stringify(normalizeAttendancePunch({
+    punchGuid: 'punch-shared',
+    sharedDeviceAccounts: [
+      { userGuid: 'user-a', employeeName: 'Ming Li', employeeNickname: 'Leo', employeeGivenName: 'Ming' },
+      { UserGuid: 'user-b', EmployeeName: 'Fang Wang' },
+    ],
+  }).sharedDeviceAccounts),
+  JSON.stringify([
+    { userGuid: 'user-a', userName: 'Ming Li', userNickname: 'Leo', userGivenName: 'Ming' },
+    { userGuid: 'user-b', userName: 'Fang Wang' },
+  ]),
+  '共用设备账号名单应兼容两种大小写并保持后端顺序',
 )
 
 const approval = normalizeAttendanceApproval({
@@ -265,5 +281,20 @@ const legacyEmployee = normalizeAttendanceEmployee({ userGuid: 'old-1', username
 assertEqual(legacyEmployee.nickname, null, '旧后端缺昵称字段时为 null')
 assertEqual(legacyEmployee.givenName, null, '旧后端缺名字段时为 null')
 assertEqual(legacyEmployee.age, null, '没有年龄时为 null')
+
+// 审核起算日：后端日期带时间部分，统一截成 YYYY-MM-DD；缺字段不报错
+const reviewStarts = normalizeAttendanceReviewStarts({
+  canEdit: true,
+  cancelledCount: 195,
+  stores: [{ storeCode: '1014', storeName: 'Kawana', startDate: '2026-12-28T00:00:00', updatedBy: 'admin' }],
+})
+assertEqual(reviewStarts.canEdit, true, '能否修改以后端为准')
+assertEqual(reviewStarts.cancelledCount, 195, '保存时取消的旧待审核条数要带回')
+assertEqual(reviewStarts.stores[0].startDate, '2026-12-28', '起算日只留日期部分')
+assertEqual(reviewStarts.stores[0].updatedBy, 'admin', '设置人照旧映射')
+const emptyReviewStarts = normalizeAttendanceReviewStarts(undefined)
+assertEqual(emptyReviewStarts.canEdit, false, '没有数据时默认不能改')
+assertEqual(emptyReviewStarts.stores.length, 0, '没有数据时分店列表为空')
+assertEqual(emptyReviewStarts.cancelledCount, 0, '没有数据时取消条数为 0')
 
 console.log('scheduleAttendanceService.test.ts: ok')

@@ -40,6 +40,54 @@ namespace BlazorApp.Shared.DTOs
         /// <summary>HH:mm；系统午夜自动下班为 24:00，未闭合为 null。</summary>
         public string? End { get; set; }
         public bool IsAutoClockOut { get; set; }
+        /// <summary>上班打卡的来源（PosQr 收银机扫码 / ManualAdjustment 店长修改 / ManualEntry 补录 / App …）；页面气泡显示用。</summary>
+        public string? InSource { get; set; }
+        /// <summary>下班打卡的来源；未闭合为 null。</summary>
+        public string? OutSource { get; set; }
+        /// <summary>上班打卡的收银机设备码（如 POS_1003_1308），非收银机打卡为 null。不含手机设备标识。</summary>
+        public string? DeviceCode { get; set; }
+    }
+
+    /// <summary>
+    /// 一个排班在工时统计格子上的明细（气泡展示用）：排班窗口、各班段打卡、用餐扣除与加班。
+    /// 一天有几个排班就有几项；未打卡的班 Segments 为空。分钟数口径与工资计算完全一致（同一次 CalculateDay 的结果）。
+    /// </summary>
+    public class AttendancePayrollShiftDto
+    {
+        /// <summary>排班开始 HH:mm（门店本地）。</summary>
+        public string ScheduleStart { get; set; } = string.Empty;
+        /// <summary>排班结束 HH:mm；跨午夜的班为次日的时刻。</summary>
+        public string ScheduleEnd { get; set; } = string.Empty;
+        /// <summary>实际打卡工作分钟（所有闭合班段之和）。</summary>
+        public int WorkedMinutes { get; set; }
+        /// <summary>落在排班窗口内的分钟。</summary>
+        public int InScheduleMinutes { get; set; }
+        /// <summary>扣除的用餐分钟。</summary>
+        public int MealDeductionMinutes { get; set; }
+        /// <summary>批准的用餐加回分钟。</summary>
+        public int MealAddBackMinutes { get; set; }
+        /// <summary>已批准计入的加班分钟。</summary>
+        public int OvertimeMinutes { get; set; }
+        /// <summary>已批准的整周补工时分到这一天的分钟；已含在 PaidMinutes 里，不属于加班。</summary>
+        public int MakeupMinutes { get; set; }
+        /// <summary>该排班最终计薪分钟。</summary>
+        public int PaidMinutes { get; set; }
+        /// <summary>员工原始打卡、店长改过的时间；Segments 是计入工时口径。</summary>
+        public AttendanceWorkTimeTraceDto WorkTime { get; set; } = new();
+        public List<AttendancePayrollSegmentDto> Segments { get; set; } = new();
+        public string ScheduleGuid { get; set; } = string.Empty;
+        /// <summary>打卡落在排班时段外的实际分钟（早到 + 晚走），不计薪。</summary>
+        public int OutsideScheduleMinutes { get; set; }
+        /// <summary>其中早到的分钟；创建加班页分开显示用，计薪不区分。</summary>
+        public int EarlyOutsideMinutes { get; set; }
+        /// <summary>其中晚走的分钟；与早到相加等于 OutsideScheduleMinutes。</summary>
+        public int LateOutsideMinutes { get; set; }
+        /// <summary>班次已完成且本期未提交锁定，可以创建 / 修改 / 撤销加班。</summary>
+        public bool CanCreateOvertime { get; set; }
+        /// <summary>超出排班较多、还没有加班记录：格子灰标「超 N」用。</summary>
+        public bool SuggestOvertime { get; set; }
+        /// <summary>这个班次上已生效与待审的加班记录。</summary>
+        public List<AttendanceOvertimeRecordDto> Overtimes { get; set; } = new();
     }
 
     public class AttendancePayrollDayLeaveDto
@@ -50,6 +98,8 @@ namespace BlazorApp.Shared.DTOs
         public decimal Hours { get; set; }
         public bool HasCertificate { get; set; }
         public string? LeaveGuid { get; set; }
+        /// <summary>店长补录建的假：留痕（原因 / 补录人 / 时间），页面显示「补」角标并允许撤销；员工自己申请的为 null。</summary>
+        public AttendancePayrollDayManualEntryDto? ManualEntry { get; set; }
     }
 
     public class AttendancePayrollDayPublicHolidayPayDto
@@ -82,15 +132,19 @@ namespace BlazorApp.Shared.DTOs
         public string? HolidayName { get; set; }
         public AttendancePayrollDayLeaveDto? Leave { get; set; }
         public AttendancePayrollDayPublicHolidayPayDto? PublicHolidayPay { get; set; }
-        /// <summary>当天待处理的审批类型码（Punch / PunchAdjustment / Overtime / MissingClockOut / MealBreak / Leave / PublicHolidayPay）。</summary>
+        /// <summary>当天待处理的审批类型码（Punch / PunchAdjustment / Overtime / MissingClockOut / MealBreak / Leave / PublicHolidayPay / NoShow）。</summary>
         public List<string> Pending { get; set; } = new();
         /// <summary>当天已批准的审批类型码。</summary>
         public List<string> ApprovedMarks { get; set; } = new();
         public List<AttendancePayrollOtherStoreHoursDto> OtherStores { get; set; } = new();
         public bool IsBirthday { get; set; }
         public List<AttendancePayrollSegmentDto> Segments { get; set; } = new();
+        /// <summary>当天每个排班的明细（排班窗口 / 打卡段与来源 / 用餐扣除 / 加班），气泡展示用；没有排班的天为空。</summary>
+        public List<AttendancePayrollShiftDto> Shifts { get; set; } = new();
         /// <summary>有排班、排班窗口已过去、却一次打卡都没有（目前按 0 工时计）；可在页面上补录。</summary>
         public bool MissingPunch { get; set; }
+        /// <summary>店长已确认缺勤（NoShow 待审已批准）：该班 0 工时，格子显示「缺勤」，MissingPunch 置 false。</summary>
+        public bool NoShowConfirmed { get; set; }
         /// <summary>未打卡班的排班窗口（HH:mm），补录表单预填用；只在 MissingPunch 时返回。</summary>
         public string? ScheduleStart { get; set; }
         public string? ScheduleEnd { get; set; }
@@ -117,6 +171,8 @@ namespace BlazorApp.Shared.DTOs
     {
         public string UserGuid { get; set; } = string.Empty;
         public string UserName { get; set; } = string.Empty;
+        /// <summary>员工昵称；页面显示为「全名（昵称）」，没填为 null。</summary>
+        public string? Nickname { get; set; }
         /// <summary>FullTime / PartTime / Casual；员工资料没填时为 null。</summary>
         public string? EmploymentType { get; set; }
         public bool IsManager { get; set; }
@@ -268,6 +324,8 @@ namespace BlazorApp.Shared.DTOs
     {
         public string UserGuid { get; set; } = string.Empty;
         public string UserName { get; set; } = string.Empty;
+        /// <summary>员工昵称；页面显示为「全名（昵称）」，没填为 null。</summary>
+        public string? Nickname { get; set; }
         public string? EmploymentType { get; set; }
         public int? AgeYears { get; set; }
         /// <summary>Transfer / Cash / Mixed；还没有时薪记录时为 null。</summary>

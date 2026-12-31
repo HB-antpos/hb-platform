@@ -289,16 +289,25 @@ try {
     'PATCH 只传了一个开关时，另一个不应出现在请求体里（交给后端默认值）',
   )
 
-  // 类型上已禁止，运行时再兜底一次：不含零售价的补丁绝不携带这两个开关。
+  // 商品陈列图设计器里改价：带上发起来源，后端据此把修改记录和价格任务的来源记成陈列图。
+  await patchWarehouseProduct('HB 001', { oemPrice: 9.9, syncStoreRetailPrices: false, generateTasks: true, source: 'Planogram' })
+  assertDeepEqual(
+    capturedBody,
+    { OEMPrice: 9.9, SyncStoreRetailPrices: false, GenerateTasks: true, Source: 'Planogram' },
+    '带来源的改零售价 PATCH 应把来源作为 Source 发送',
+  )
+
+  // 类型上已禁止，运行时再兜底一次：不含零售价的补丁绝不携带这两个开关和来源。
   await patchWarehouseProduct('HB 001', {
     importPrice: 3.5,
     syncStoreRetailPrices: false,
     generateTasks: false,
+    source: 'Planogram',
   } as unknown as PatchWarehouseProductPayload)
   assertDeepEqual(
     capturedBody,
     { ImportPrice: 3.5 },
-    '不含零售价的 PATCH 不应携带 SyncStoreRetailPrices / GenerateTasks',
+    '不含零售价的 PATCH 不应携带 SyncStoreRetailPrices / GenerateTasks / Source',
   )
 
   capturedMethod = undefined

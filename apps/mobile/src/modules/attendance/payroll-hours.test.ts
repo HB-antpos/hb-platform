@@ -14,6 +14,7 @@ import {
   periodStartForWeeksSwitch,
   periodWeekNumbers,
   resolveDayDisplay,
+  resolveDayOvertime,
   shiftPeriodStart,
   tierSummaryParts,
   weekendHoursOf,
@@ -67,6 +68,30 @@ assert.deepEqual(groups.map((group) => [group.weekNumber, group.start, group.end
   [42, "2026-10-12", "2026-10-18", 8],
 ]);
 
+// ── 加班提示：只认后端的 suggestOvertime；旧后端没有新字段时不提示、不可点 ──
+const shiftReport = (shifts: unknown[]) =>
+  normalizePayrollHoursReport({
+    periodStart: "2026-10-12",
+    periodEnd: "2026-10-18",
+    weeks: 1,
+    employees: [{ userGuid: "u1", name: "A", days: [{ date: "2026-10-12", shifts }] }],
+  }, { storeCode: "S1", weeks: 1 }).employees[0].days.find((item) => item.date === "2026-10-12")!;
+assert.deepEqual(resolveDayOvertime(day("2026-10-12")), { outsideMinutes: 0, overtimeMinutes: 0, scheduleGuids: [] });
+assert.deepEqual(
+  resolveDayOvertime(shiftReport([{ scheduleStart: "09:00", scheduleEnd: "17:00", overtimeMinutes: 0 }])),
+  { outsideMinutes: 0, overtimeMinutes: 0, scheduleGuids: [] },
+  "旧后端的班次没有 scheduleGuid",
+);
+assert.deepEqual(
+  resolveDayOvertime(shiftReport([
+    { scheduleGuid: "s1", outsideScheduleMinutes: 45, suggestOvertime: true, overtimeMinutes: 0, overtimes: [] },
+    { scheduleGuid: "s2", outsideScheduleMinutes: 5, suggestOvertime: false, overtimeMinutes: 0, overtimes: [] },
+    { ScheduleGuid: "s3", OutsideScheduleMinutes: 30, SuggestOvertime: false, OvertimeMinutes: 30, Overtimes: [{ ApprovalGuid: "a1", Minutes: 30, Status: "Approved", IsManagerCreated: true }] },
+  ])),
+  { outsideMinutes: 45, overtimeMinutes: 30, scheduleGuids: ["s1", "s3"] },
+  "几分钟的超出不提示，也不能点",
+);
+
 // ── 某天显示状态 ──
 assert.equal(resolveDayDisplay(day("2026-10-14")).kind, "rest");
 assert.equal(resolveDayDisplay(day("2026-10-14", { isScheduled: true })).kind, "scheduled");
@@ -84,6 +109,13 @@ assert.equal(resolveDayDisplay(day("2026-10-05", { publicHolidayPay: { state: "N
 assert.equal(resolveDayDisplay(day("2026-10-18", { pending: [{ type: "PunchAdjustment" }] })).kind, "pending");
 const sunday = resolveDayDisplay(day("2026-10-18", { paidHours: 3.5, pending: [{ type: "PunchAdjustment" }] }));
 assert.deepEqual([sunday.kind, sunday.hours, sunday.isPending, sunday.isWeekend], ["worked", 3.5, true, true]);
+// 缺勤：待确认算待审；店长确认后（noShowConfirmed）显示「缺勤」0 工时，不再算待审。
+const noShowPending = resolveDayDisplay(day("2026-10-14", { isScheduled: true, pending: [{ type: "NoShow" }] }));
+assert.deepEqual([noShowPending.kind, noShowPending.isPending], ["pending", true]);
+const noShowConfirmed = resolveDayDisplay(day("2026-10-14", { isScheduled: true, noShowConfirmed: true }));
+assert.deepEqual([noShowConfirmed.kind, noShowConfirmed.hours, noShowConfirmed.isPending], ["noShow", 0, false]);
+assert.equal(resolveDayDisplay(day("2026-10-14", { paidHours: 4, noShowConfirmed: true })).kind, "worked", "同天另有计薪工时仍按上班显示");
+assert.equal(resolveDayDisplay(day("2026-10-14", { noShowConfirmed: true, leave: { type: "PaidSick", hours: 8, hasCertificate: false } })).kind, "sickLeave");
 const cashOut = resolveDayDisplay(day("2026-10-12", { paidHours: 5.5, approvedMarks: ["AnnualCashOut"] }));
 assert.deepEqual([cashOut.kind, cashOut.isCashOut, cashOut.isWeekend], ["worked", true, false], "年假发放照常上班，只打角标");
 
@@ -98,6 +130,7 @@ assert.deepEqual(tierSummaryParts({ weekday: 0, saturday: 0, sunday: 0, publicHo
 // ── 待审类型 → 文案 key ──
 assert.equal(pendingLabelKey("PunchAdjustment"), "punchAdjustment");
 assert.equal(pendingLabelKey("Late"), "late");
+assert.equal(pendingLabelKey("NoShow"), "noShow");
 assert.equal(pendingLabelKey("Whatever"), "other");
 
 // ── 头像首字母 ──
@@ -144,6 +177,26 @@ assert.equal(personA.hasOtherStores, false);
 assert.deepEqual(personA.days[0].pending.map((item) => item.type), ["Late"], "字符串形式的待审也接受");
 assert.deepEqual(normalized.totals, { paidHours: 21.48, weekendHours: 3.5, publicHolidayHours: 0, leaveHours: 8, pendingCount: 1 });
 assert.deepEqual(normalized.alerts.map((alert) => [alert.type, alert.count]), [["Pending", 1]]);
+assert.equal(personA.days[0].noShowConfirmed, false, "缺字段时按未确认缺勤");
+
+// 缺勤字段：PascalCase / camelCase 都认，pending 里的 NoShow 原样保留。
+const noShowReport = normalizePayrollHoursReport(
+  {
+    employees: [{
+      userGuid: "u-ns",
+      days: [
+        { date: "2026-10-14", paidHours: 0, pending: ["NoShow"], missingPunch: true },
+        { Date: "2026-10-15", PaidHours: 0, NoShowConfirmed: true, MissingPunch: false },
+      ],
+    }],
+  },
+  { storeCode: "S1", periodStart: "2026-10-12", weeks: 1 },
+);
+const [noShowDay1, noShowDay2] = noShowReport.employees[0].days;
+assert.deepEqual(noShowDay1.pending.map((item) => item.type), ["NoShow"]);
+assert.equal(noShowDay1.noShowConfirmed, false);
+assert.equal(noShowDay2.noShowConfirmed, true);
+assert.equal(resolveDayDisplay(noShowDay2).kind, "noShow");
 
 const empty = normalizePayrollHoursReport(null, { storeCode: "S2", periodStart: "2026-10-05", weeks: 2 });
 assert.deepEqual([empty.storeCode, empty.periodStart, empty.periodEnd, empty.weeks, empty.employees.length], ["S2", "2026-10-05", "2026-10-18", 2, 0]);

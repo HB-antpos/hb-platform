@@ -89,7 +89,8 @@ function createEmptyAccess(): AccessControl {
     canOrderSupplierPreorders: false,
     canManageWarehouseCategories: false,
     canManageWarehouseLocations: false,
-    canUsePacking: false,
+    canUseWarehousePacking: false,
+    canUseStorePacking: false,
     canViewContainers: false,
     canCreateContainer: false,
     canEditContainer: false,
@@ -125,6 +126,7 @@ function createEmptyAccess(): AccessControl {
     canViewAttendanceAvailability: false,
     canViewAttendancePunches: false,
     canReviewAttendance: false,
+    canViewAttendanceLocationAnomalies: false,
     canViewAttendanceHoliday: false,
     canEditAttendanceHoliday: false,
     canEditAttendanceSettings: false,
@@ -153,10 +155,12 @@ function createEmptyAccess(): AccessControl {
     canViewMyobPayslips: false,
     canViewAllMyobPayslips: false,
     canAccessFaceMatch: false,
+    canViewStoreTraffic: false,
     canManageSystemSettings: false,
     canManageScheduledTasks: false,
     canViewAppDownloads: false,
     canManageAppDownloads: false,
+    canManageStoreMailboxes: false,
     canViewDeviceRegistration: false,
     canManageDeviceRegistration: false,
     canManageMobileDeviceActivationCodes: false,
@@ -345,9 +349,11 @@ export function buildAccess(currentUser?: CurrentUser | null): AccessControl {
     isAdmin || hasPermission(P.Warehouse.ManageCategories) || hasPermission(P.Warehouse.Manage)
   const canManageWarehouseLocations =
     isAdmin || hasPermission(P.Warehouse.ManageLocations) || hasPermission(P.Warehouse.Manage)
-  // 扫码打包：分店用 StorePacking.Use；总仓用 Warehouse.Packing，管理仓库 / 管理仓库订货与后端别名同一口径，无需重新授权。
-  // canManageWarehouseOrders 已含管理员 / ManageOrders / Manage，这里直接复用，避免重复写权限码（首屏包体预算很紧）。
-  const canUsePacking = canManageWarehouseOrders || hasPermission(P.StorePacking.Use) || hasPermission(P.Warehouse.Packing)
+  // 扫码打包拆成两个入口、各自授权：
+  // 仓库打包 = Warehouse.Packing，管理仓库 / 管理仓库订货与后端别名同一口径（canManageWarehouseOrders 已含管理员 / ManageOrders / Manage，直接复用，首屏包体预算很紧）；
+  // 分店打包 = StorePacking.Use（管理员由 hasPermission 统一放行）。
+  const canUseWarehousePacking = canManageWarehouseOrders || hasPermission(P.Warehouse.Packing)
+  const canUseStorePacking = hasPermission(P.StorePacking.Use)
   const canViewContainers = isAdmin || hasPermission(P.Container.View)
   const canCreateContainer = isAdmin || hasPermission(P.Container.Create)
   const canEditContainer = isAdmin || hasPermission(P.Container.Edit)
@@ -426,6 +432,8 @@ export function buildAccess(currentUser?: CurrentUser | null): AccessControl {
     hasPermission(P.Attendance.PunchViewManagedStore)
   // 与后端口径一致：审批 / 驳回接口只认 Attendance.Approval.ReviewManagedStore（请假审核也走同一接口）。
   const canReviewAttendance = isAdmin || hasPermission(P.Attendance.ApprovalReviewManagedStore)
+  // 位置异常报告含员工打卡坐标，只给能查看全部考勤的管理员；与后端 GET attendance/location-anomalies 同口径
+  const canViewAttendanceLocationAnomalies = isAdmin || hasPermission(P.Attendance.AdminView)
   // 「公共假期」页签是否显示：后端 GET attendance/holidays 只认 Holiday.ViewStore（别名表里没有 EditManagedStore / Admin.View），
   // 这里与后端严格一致，避免页签显示出来、点进去却 403。
   const canViewAttendanceHoliday = isAdmin || hasPermission(P.Attendance.HolidayViewStore)
@@ -470,14 +478,19 @@ export function buildAccess(currentUser?: CurrentUser | null): AccessControl {
   // 工资单只认两个独立权限码（含薪资等敏感信息）：编辑工资 / 员工绑定 / 连接管理都不连带；Admin 角色放行。
   const canViewAllMyobPayslips = isAdmin || hasPermission(P.Myob.PayslipViewAllStores)
   const canViewMyobPayslips = canViewAllMyobPayslips || hasPermission(P.Myob.PayslipViewManagedStore)
-  // 人脸比对页任一 FaceMatch.* 权限即可进入；各页签（档案 / 统计 / 名单 / 复核）页内再按各自权限码显示。
+  // 人脸比对页任一 FaceMatch.* 权限即可进入；各页签（命中 / 档案 / 员工 / 名单 / 复核 / 审计）页内再按后端 config 的权限标志显示。
+  // 客流统计已拆成独立页面与独立权限码 StoreTraffic.View，不再是进入本页的理由。
   const canAccessFaceMatch =
     isAdmin ||
     hasPermission(P.FaceMatch.Manage) ||
-    hasPermission(P.FaceMatch.Traffic.View) ||
+    hasPermission(P.FaceMatch.Settings.Manage) ||
     hasPermission(P.FaceMatch.Unwelcome.Manage) ||
     hasPermission(P.FaceMatch.Unwelcome.Approve) ||
-    hasPermission(P.FaceMatch.Unwelcome.Review)
+    hasPermission(P.FaceMatch.Unwelcome.Review) ||
+    hasPermission(P.FaceMatch.Unwelcome.Hits.View) ||
+    hasPermission(P.FaceMatch.Unwelcome.Notify)
+  // 分店客流统计页：只有计数、没有照片，独立权限码（归「报表」），不连带任何人脸比对权限。
+  const canViewStoreTraffic = isAdmin || hasPermission(P.StoreTraffic.View)
   // 合并页只要能看其中一个来源即可进入，页内只显示有权限的来源。
   const canViewEmployeeOperationLogs = canViewOperationAudits || canViewLegacyEmployeeLogs
   const canManageScheduledTasks = isAdmin || hasPermission(P.System.ManageScheduledTasks)
@@ -487,6 +500,8 @@ export function buildAccess(currentUser?: CurrentUser | null): AccessControl {
   // 管理权限隐含页面可见性，避免只有发布权限时前端路由仍被错误隐藏。
   const canViewAppDownloads =
     isAdmin || canManageAppDownloads || hasPermission(P.System.ViewAppDownloads)
+  // 分店邮箱（网页后台）：只管接入状态和发信记录，看不到邮件内容。
+  const canManageStoreMailboxes = isAdmin || hasPermission(P.Mail.Manage)
   const canManageDeviceRegistration = isAdmin || hasPermission(P.DeviceRegistration.Manage)
   const canManageMobileDeviceActivationCodes =
     isAdmin || hasPermission(P.DeviceRegistration.MobileActivationCodesManage)
@@ -515,6 +530,7 @@ export function buildAccess(currentUser?: CurrentUser | null): AccessControl {
       canEditLocalPurchase,
       canManageSystemSettings,
       canViewAppDownloads,
+      canManageStoreMailboxes,
       canViewPerformanceBaseline,
       canViewOperationAudits,
       canViewDeviceRegistration,
@@ -584,7 +600,8 @@ export function buildAccess(currentUser?: CurrentUser | null): AccessControl {
     canOrderSupplierPreorders,
     canManageWarehouseCategories,
     canManageWarehouseLocations,
-    canUsePacking,
+    canUseWarehousePacking,
+    canUseStorePacking,
     canViewContainers,
     canCreateContainer,
     canEditContainer,
@@ -620,6 +637,7 @@ export function buildAccess(currentUser?: CurrentUser | null): AccessControl {
     canViewAttendanceAvailability,
     canViewAttendancePunches,
     canReviewAttendance,
+    canViewAttendanceLocationAnomalies,
     canViewAttendanceHoliday,
     canEditAttendanceHoliday,
     canEditAttendanceSettings,
@@ -648,10 +666,12 @@ export function buildAccess(currentUser?: CurrentUser | null): AccessControl {
     canViewMyobPayslips,
     canViewAllMyobPayslips,
     canAccessFaceMatch,
+    canViewStoreTraffic,
     canManageScheduledTasks,
     canManageSystemSettings,
     canViewAppDownloads,
     canManageAppDownloads,
+    canManageStoreMailboxes,
     canViewDeviceRegistration,
     canManageDeviceRegistration,
     canManageMobileDeviceActivationCodes,

@@ -27,18 +27,25 @@ const easConfig = JSON.parse(
 );
 assert.equal(
   easConfig.build?.production?.ios?.image,
-  "macos-sequoia-15.6-xcode-26.0",
-  "production iOS 构建必须固定使用 Xcode 26.0 镜像"
+  "macos-tahoe-26.6-xcode-27.2",
+  // Expo SDK 58 要求 Xcode 26.4 以上，且模板已采用 UIScene 生命周期；固定与 preview 相同的 Xcode 27.2 镜像，
+  // 避免 EAS 默认镜像变化导致正式包与内测包用不同 SDK 编译。
+  "production iOS 构建必须固定使用 Xcode 27.2 镜像"
 );
 assert.equal("key" in (config.extra?.logCenter ?? {}), false, "客户端 extra.logCenter 不得包含 key 字段");
-assert.equal(config.ios?.infoPlist?.NSMicrophoneUsageDescription, undefined, "iOS 不得声明麦克风用途");
+// 麦克风给群聊语音消息和门店对讲用。iOS 上没有这条说明就申请麦克风，系统会直接结束 App。
+const microphoneUsage = config.ios?.infoPlist?.NSMicrophoneUsageDescription ?? "";
+assert.match(microphoneUsage, /voice messages/i, "麦克风文案应写明用于语音消息");
+assert.match(microphoneUsage, /intercom/i, "麦克风文案应写明用于对讲");
+assert.match(microphoneUsage, /voice and video calls/i, "麦克风文案应写明用于通话");
 assert.match(config.ios?.infoPlist?.NSCameraUsageDescription ?? "", /barcode|scan/i, "相机文案应覆盖扫码");
+assert.match(config.ios?.infoPlist?.NSCameraUsageDescription ?? "", /video calls/i, "相机文案应写明用于视频通话");
 assert.match(config.ios?.infoPlist?.NSCameraUsageDescription ?? "", /silent advertisement videos/i, "相机文案应覆盖静音广告录像");
 assert.match(config.ios?.infoPlist?.NSPhotoLibraryUsageDescription ?? "", /advertisement photos or videos/i, "照片库文案应覆盖广告媒体");
 assert.equal(
   config.android?.permissions?.includes("android.permission.RECORD_AUDIO") ?? false,
-  false,
-  "Android 配置不得声明录音权限"
+  true,
+  "Android 配置必须声明录音权限（群聊语音消息）"
 );
 const androidManifest = readFileSync(
   resolve(process.cwd(), "android/app/src/main/AndroidManifest.xml"),
@@ -46,8 +53,8 @@ const androidManifest = readFileSync(
 );
 assert.match(
   androidManifest,
-  /<uses-permission\s+android:name="android\.permission\.RECORD_AUDIO"\s+tools:node="remove"\s*\/>/,
-  "现有 Android 原生工程必须在 Manifest merge 时显式移除录音权限"
+  /<uses-permission\s+android:name="android\.permission\.RECORD_AUDIO"\s*\/>/,
+  "Android 原生工程的 Manifest 必须声明录音权限（群聊语音消息）"
 );
 
 const pluginMap = new Map(
@@ -57,10 +64,11 @@ const pluginMap = new Map(
 );
 for (const pluginName of ["expo-camera", "expo-image-picker", "expo-audio"]) {
   const options = pluginMap.get(pluginName);
-  assert.equal(options?.microphonePermission, false, `${pluginName} 必须关闭 iOS 麦克风权限`);
+  // 传 false 会把 Info.plist 里的说明删掉，不传会写成默认文案，所以三个插件都要写同一句。
+  assert.equal(options?.microphonePermission, microphoneUsage, `${pluginName} 的麦克风文案必须和 infoPlist 一致`);
 }
-assert.equal(pluginMap.get("expo-camera")?.recordAudioAndroid, false, "expo-camera 必须关闭 Android 录音");
-assert.equal(pluginMap.get("expo-audio")?.recordAudioAndroid, false, "expo-audio 必须关闭 Android 录音");
+assert.equal(pluginMap.get("expo-camera")?.recordAudioAndroid, false, "expo-camera 必须关闭 Android 录音（广告录像是静音的）");
+assert.equal(pluginMap.get("expo-audio")?.recordAudioAndroid, true, "expo-audio 必须打开 Android 录音");
 
 // ===== 班中后台定位已取消：只在扫码上班/下班那一刻取一次前台位置 =====
 // 原因：后台定位耗电，且员工用私人手机、抵触被持续定位。原生层一旦重新声明后台定位能力，
@@ -119,6 +127,7 @@ const introspectResult = spawnSync(
 assert.equal(introspectResult.status, 0, introspectResult.stderr || "Expo introspect config 生成失败");
 const introspected = JSON.parse(introspectResult.stdout);
 const finalInfoPlist = introspected.ios?.infoPlist ?? {};
+assert.equal(finalInfoPlist.NSMicrophoneUsageDescription, microphoneUsage, "最终 Info.plist 必须保留麦克风说明（可能被插件删掉或改写）");
 assert.equal(
   (finalInfoPlist.UIBackgroundModes ?? []).includes("location"),
   false,
@@ -132,8 +141,78 @@ assert.ok(
     finalInfoPlist.NSLocationWhenInUseUsageDescription.length > 0,
   "最终 Info.plist 必须保留 NSLocationWhenInUseUsageDescription"
 );
+// 明文 http 只对 TXK（澳洲供应商订货，整站没有 https）单域名放开；不得全局放开，也不得丢掉局域网放行。
+assert.deepEqual(
+  finalInfoPlist.NSAppTransportSecurity,
+  {
+    NSAllowsArbitraryLoads: false,
+    NSAllowsLocalNetworking: true,
+    NSExceptionDomains: {
+      "txkorders.inzantsales.com": {
+        NSExceptionAllowsInsecureHTTPLoads: true,
+        NSIncludesSubdomains: false,
+      },
+    },
+  },
+  "ATS 只允许 TXK 单域名明文例外，并保留 NSAllowsArbitraryLoads=false、NSAllowsLocalNetworking=true"
+);
+// ===== BLE 扫码枪（react-native-ble-plx）：只在前台连接，不开后台蓝牙 =====
+// 打印机插件与 ble-plx 插件都会写 NSBluetoothAlwaysUsageDescription，最终文案必须同时覆盖打印机与扫码枪。
+const blePlxOptions = pluginMap.get("react-native-ble-plx");
+assert.ok(blePlxOptions, "必须配置 react-native-ble-plx 插件（BLE 扫码枪）");
+assert.equal(blePlxOptions.isBackgroundEnabled, false, "ble-plx 不得开启后台蓝牙");
+assert.deepEqual(blePlxOptions.modes, [], "ble-plx 不得声明蓝牙后台模式");
+assert.match(finalInfoPlist.NSBluetoothAlwaysUsageDescription ?? "", /printers/i, "蓝牙文案必须覆盖打印机");
+assert.match(finalInfoPlist.NSBluetoothAlwaysUsageDescription ?? "", /barcode scanners/i, "蓝牙文案必须覆盖扫码枪");
+// expo-audio 的后台播放保持关闭：语音消息和提示音只在前台放，它那套播放控制服务用不上。
+assert.equal(pluginMap.get("expo-audio")?.enableBackgroundPlayback, false, "expo-audio 必须关闭后台播放");
+for (const mode of ["bluetooth-central", "bluetooth-peripheral"]) {
+  assert.equal((finalInfoPlist.UIBackgroundModes ?? []).includes(mode), false, `最终 Info.plist 不得包含后台模式 ${mode}`);
+}
+// ===== 门店对讲（系统 PushToTalk 框架）=====
+// 后台模式要 push-to-talk 和 audio 两项都在：真机验证过，只有前一项时锁屏收到推送也出不了声。
+// 这两项只给对讲用；审核说明（docs/ios-app-review-notes.md）里写了对应功能，去掉对讲时要一起去掉。
+for (const mode of ["push-to-talk", "audio"]) {
+  assert.equal((finalInfoPlist.UIBackgroundModes ?? []).includes(mode), true, `最终 Info.plist 必须包含后台模式 ${mode}（门店对讲）`);
+}
+// 视频 / 语音通话的来电：没有 voip 后台模式，锁屏时收不到来电推送。
+assert.equal((finalInfoPlist.UIBackgroundModes ?? []).includes("voip"), true, "最终 Info.plist 必须包含后台模式 voip（来电）");
+assert.equal(
+  introspected.ios?.entitlements?.["com.apple.developer.push-to-talk"],
+  true,
+  "最终 entitlements 必须带 Push to Talk 能力（没有它加入对讲频道会直接失败）"
+);
+assert.ok(
+  introspected.ios?.entitlements?.["aps-environment"],
+  "最终 entitlements 必须带 aps-environment（对讲靠推送叫醒）"
+);
+
 const finalAndroidPermissions = introspected.android?.permissions ?? [];
 assert.ok(finalAndroidPermissions.length > 0, "introspect 结果缺少 android.permissions，无法核对最终权限");
+assert.ok(finalAndroidPermissions.includes("android.permission.RECORD_AUDIO"), "最终 Android 权限必须包含录音");
+// 对讲：放别人的声音用 mediaPlayback 前台服务，自己说话用 microphone 前台服务。
+for (const permission of [
+  "android.permission.FOREGROUND_SERVICE",
+  "android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK",
+  "android.permission.FOREGROUND_SERVICE_MICROPHONE",
+]) {
+  assert.ok(finalAndroidPermissions.includes(permission), `最终 Android 权限必须包含 ${permission}（门店对讲）`);
+  assert.ok(androidManifest.includes(`<uses-permission android:name="${permission}"/>`), `Android 原生工程的 Manifest 必须声明 ${permission}（门店对讲）`);
+}
+// 通话：锁屏全屏来电、通话中的前台服务；没有谷歌推送的 PDA 靠一条常驻连接等来电，重启后要自己恢复。
+for (const permission of [
+  "android.permission.USE_FULL_SCREEN_INTENT",
+  "android.permission.MANAGE_OWN_CALLS",
+  "android.permission.FOREGROUND_SERVICE_PHONE_CALL",
+  "android.permission.FOREGROUND_SERVICE_CAMERA",
+  "android.permission.FOREGROUND_SERVICE_SPECIAL_USE",
+  "android.permission.RECEIVE_BOOT_COMPLETED",
+  "android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS",
+  "android.permission.WAKE_LOCK",
+]) {
+  assert.ok(finalAndroidPermissions.includes(permission), `最终 Android 权限必须包含 ${permission}（通话）`);
+  assert.ok(androidManifest.includes(`<uses-permission android:name="${permission}"/>`), `Android 原生工程的 Manifest 必须声明 ${permission}（通话）`);
+}
 for (const permission of [
   "android.permission.ACCESS_BACKGROUND_LOCATION",
   "android.permission.FOREGROUND_SERVICE_LOCATION",

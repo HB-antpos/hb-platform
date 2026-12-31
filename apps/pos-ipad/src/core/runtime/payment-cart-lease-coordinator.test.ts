@@ -186,6 +186,34 @@ test("异常支付耐久移交后清空当前车，并可按原材料精确恢�
   assert.equal(active.read().cart.lines.length, 0);
 });
 
+test("移交的取单订单放回空购物车时先按原取单绑定建立围栏，别的取单占用时拒绝", async () => {
+  const original = cartWithDiscount();
+  const binding = {
+    kind: "recalled" as const,
+    scope: { storeCode: "S001", deviceCode: "POS-1" },
+    holdId: "hold-parked",
+    recallAttemptId: "recall-parked",
+  };
+  const material = {
+    checkoutIntentId: "checkout-parked-recall",
+    cart: original.snapshot(),
+    pricingState: original.stateSnapshot(),
+    recallBinding: binding,
+  };
+  const active = session();
+  const lease = await createCoordinator(active, null).prepareParkedRecovery(material);
+  assert.equal(lease.checkoutIntentId, "checkout-parked-recall");
+  assert.deepEqual(active.read().recallBinding, binding);
+  assert.equal(active.read().terminalRecoveryRequired, false);
+
+  const occupied = session();
+  occupied.blockForRecallRecovery({ ...binding, holdId: "hold-other", recallAttemptId: "recall-other" });
+  await assert.rejects(
+    createCoordinator(occupied, null).prepareParkedRecovery(material),
+    hasCode("ACTIVE_PRICING_CART_TERMINAL_RECOVERY_REQUIRED"),
+  );
+});
+
 test("设备 scope 失效后已耐久完成订单仍由原支付 lease 清车并释放", async () => {
   const active = session(cartWithDiscount());
   const leaseCoordinator = createCoordinator(active, null);

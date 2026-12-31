@@ -9,7 +9,7 @@ import {
   type PromoPosterQueueSnapshot,
   type QueueAdditionResult,
 } from "./logic";
-import type { PromoPosterQueueItem, PromoPosterSize, PromoPosterSpec, PromoPosterStyle } from "./types";
+import type { PromoPosterOrientation, PromoPosterQueueItem, PromoPosterSize, PromoPosterSpec, PromoPosterStyle } from "./types";
 
 const STORAGE_KEY = "hbweb_promo_poster_queue";
 
@@ -27,6 +27,8 @@ interface PromoPosterQueueState extends PromoPosterQueueSnapshot {
   clear: () => void;
   setStyle: (style: PromoPosterStyle) => void;
   setSize: (size: PromoPosterSize) => void;
+  /** 记住编辑页上次选的方向（与风格、尺寸一致，只影响下一张海报的默认值）。 */
+  setOrientation: (orientation: PromoPosterOrientation) => void;
   setImpose: (impose: boolean) => void;
   setShowLogo: (showLogo: boolean) => void;
 }
@@ -46,7 +48,14 @@ function toQueueItem(input: { storeCode: string; productName: string; poster: Pr
 }
 
 function snapshotOf(state: PromoPosterQueueSnapshot): PromoPosterQueueSnapshot {
-  return { items: state.items, style: state.style, size: state.size, impose: state.impose, showLogo: state.showLogo };
+  return {
+    items: state.items,
+    style: state.style,
+    size: state.size,
+    orientation: state.orientation,
+    impose: state.impose,
+    showLogo: state.showLogo,
+  };
 }
 
 let persistChain: Promise<void> = Promise.resolve();
@@ -97,6 +106,7 @@ export const usePromoPosterQueueStore = create<PromoPosterQueueState>((set, get)
     clear: () => update({ items: [] }),
     setStyle: (style) => update({ style }),
     setSize: (size) => update({ size }),
+    setOrientation: (orientation) => update({ orientation }),
     setImpose: (impose) => update({ impose }),
     setShowLogo: (showLogo) => update({ showLogo }),
   };
@@ -120,6 +130,7 @@ export function hydratePromoPosterQueue() {
           items: [...stored.items, ...current.items].slice(0, PROMO_POSTER_QUEUE_LIMIT),
           style: stored.style,
           size: stored.size,
+          orientation: stored.orientation,
           impose: stored.impose,
           showLogo: stored.showLogo,
           hydrated: true,

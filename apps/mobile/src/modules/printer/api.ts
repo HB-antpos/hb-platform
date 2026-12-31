@@ -24,6 +24,7 @@ import {
 } from "@/modules/printer/native";
 import {
   describeLinkError,
+  describePrintWriteFailure,
   recordPrinterLink,
   recordPrinterNativeStatus,
   recordPrinterPrintSuccess,
@@ -72,6 +73,43 @@ let labelsPrinted = 0;
 const connectFailedBeforeSendErrors = new WeakSet<object>();
 // 原生蓝牙状态上一次的指纹：只在变化时才取走原生事件，避免每 5 秒轮询都调一次原生。
 let lastNativeDrainKey: string | null = null;
+
+// —— iOS：空闲后先重连再打 ——
+// 现象（2026-12-11 中心日志两条样本）：同一条连接上连着打没事，停一分钟以上再打，整张写入卡到超时，
+// 而 iOS 这边一直显示「已连接」。超时后重连只要不到 1 秒，新连接又能正常打。
+// 做法：标签连接空闲超过阈值时，打印前先断开重连，换一条新连接再写。
+// 只对出过写入超时的手机启用（本机记一次，之后一直生效），没出过问题的手机行为完全不变。
+/** 成功阶段的打印间隔最长十几秒，两次失败前分别空闲约 64 秒和 121 秒，阈值取两者之间。 */
+const IDLE_RECONNECT_THRESHOLD_MS = 30_000;
+/** 断开后原生层要等系统的断开回调才允许再连同一台打印机（实测不到 100 毫秒），先等一下再连。 */
+const IDLE_RECONNECT_SETTLE_MS = 200;
+/** 仍撞上「上一个连接还在断开中」时的重试次数（含第一次）。 */
+const IDLE_RECONNECT_MAX_ATTEMPTS = 3;
+// 标签连接最近一次有数据往来的时刻：连接成功或标签打印成功。null = 本次进程里还没有过。
+let labelLinkLastActiveAtMs: number | null = null;
+// 这台手机是否出过标签打印写入超时。null = 还没从本地存储读过。
+let idleReconnectArmed: boolean | null = null;
+
+// —— iOS：写入超时后，下一张之前先把打印机里的半张标签冲掉 ——
+// 现象：超时后的下一张，商品名称印成黑条，其余内容正常。
+// 推断（没有在打印机上验证过）：超时那张停在某块位图数据的中间，打印机断开重连后并不丢弃这半条指令，
+// 还在等剩下的位图数据，于是把下一张开头的内容当成数据吞掉。
+// 做法：超时后的下一次打印，先单独发一段填充，再发正常标签——
+//   1. 先发一行标签开头：打印机若其实是空闲的（比如中途被关机重开），后面的填充落在一张不会打印的标签里，
+//      不会被当成普通文字印出来；
+//   2. 再发一串十六进制 0（位图里是白点），长度不少于上一张的总字节数，足够把没收完的位图数满；
+//      多出来的部分是打印机不认识的指令行，会被忽略；
+//   3. 随后正常标签自己的开头行重新开一张，之前残留的内容不再出纸。
+// 只在 iOS、且出过写入超时之后的那一次打印才发，平时的打印完全不变。
+/** 填充行：64 个十六进制 0 加换行。分成短行，避免一整行过长撑爆打印机的行缓冲。 */
+const STALE_LABEL_FLUSH_LINE = `${"0".repeat(64)}\r\n`;
+/** 旧原生包不带回上一张的字节数时的填充长度：一张商品价签约 17–19KB，取 32KB 留足余量。 */
+const STALE_LABEL_FLUSH_DEFAULT_BYTES = 32 * 1024;
+const STALE_LABEL_FLUSH_MAX_BYTES = 64 * 1024;
+/** 填充前的标签开头行。高度取商品价签的常用值：个别固件若不认第二个开头行，下一张仍按正常页高出纸。 */
+const STALE_LABEL_FLUSH_HEADER = "! 0 200 200 320 1\r\n";
+// 待冲刷的残留：哪台打印机、填充多少字节。null = 没有。只记在内存里，App 重启后不再补发。
+let staleLabelFlush: { address: string | null; bytes: number } | null = null;
 
 /** 已成功发出的标签总数（单调递增）。 */
 export function getPrintedLabelCount() {
@@ -141,6 +179,8 @@ async function connectPrinterLogged(
     const connected = await connectPrinter(printer.address, printer.transport);
     // 耗时在连接结束的那一刻取，不能把随后取走原生事件的时间算进去。
     const elapsedMs = Date.now() - startedAtMs;
+    // 标签连接刚建立：空闲计时从这里开始。
+    if (connected && role === "label") labelLinkLastActiveAtMs = Date.now();
     await recordNativeLinkEvents();
     recordPrinterLink(connected ? "connect.ok" : "connect.fail", {
       role,
@@ -168,19 +208,121 @@ async function connectPrinterLogged(
   }
 }
 
+async function isIdleReconnectArmed() {
+  if (idleReconnectArmed === null) {
+    try {
+      idleReconnectArmed = (await PrinterStorage.getIdleReconnectArmedAtMs()) !== null;
+    } catch {
+      // 读不到就当没出过，保持原有行为。
+      idleReconnectArmed = false;
+    }
+  }
+  return idleReconnectArmed;
+}
+
+/** 这台 iPhone 出了一次标签打印写入超时：记下来，之后空闲后的打印都先重连。 */
+function armIdleReconnect() {
+  if (Platform.OS !== "ios" || idleReconnectArmed === true) return;
+  idleReconnectArmed = true;
+  try {
+    void PrinterStorage.setIdleReconnectArmedAtMs(Date.now()).catch(() => undefined);
+  } catch {
+    // 存不下只影响下次启动后是否还记得，本次进程内已生效。
+  }
+}
+
+/** 这台 iPhone 的标签写入超时了：打印机里可能留着半张标签，记下来，下一次打印前先冲掉。 */
+function markStaleLabelData(error: unknown) {
+  if (Platform.OS !== "ios") return;
+  const { writeTotalBytes, writeSentBytes } = describePrintWriteFailure(error);
+  // 带诊断的新原生包明确说一个字节都没发出去：打印机里没有残留，不用冲。
+  if (writeSentBytes === 0) return;
+  const total = typeof writeTotalBytes === "number" && writeTotalBytes > 0 ? writeTotalBytes : STALE_LABEL_FLUSH_DEFAULT_BYTES;
+  staleLabelFlush = {
+    address: usePrinterStore.getState().savedPrinter?.address ?? null,
+    bytes: Math.min(STALE_LABEL_FLUSH_MAX_BYTES, Math.max(staleLabelFlush?.bytes ?? 0, total)),
+  };
+}
+
+function buildStaleLabelFlushCommand(bytes: number) {
+  return STALE_LABEL_FLUSH_HEADER + STALE_LABEL_FLUSH_LINE.repeat(Math.ceil(bytes / 64));
+}
+
+/** 上一张写入超时后的第一次打印：先发填充把打印机里的半张标签冲掉。发送失败时保留标记，下次再冲。 */
+async function flushStaleLabelData() {
+  const pending = staleLabelFlush;
+  if (!pending) return;
+  // 中途换了打印机：残留在原来那台上，对新打印机没有意义。
+  if (pending.address !== (usePrinterStore.getState().savedPrinter?.address ?? null)) {
+    staleLabelFlush = null;
+    return;
+  }
+  recordPrinterLink("print.flush", { bytes: pending.bytes });
+  await printRawCommand(buildStaleLabelFlushCommand(pending.bytes));
+  staleLabelFlush = null;
+}
+
+function isPreviousConnectionStillDisconnecting(error: unknown) {
+  const message = typeof error === "object" && error !== null ? (error as { message?: unknown }).message : null;
+  return typeof message === "string" && /still disconnecting/i.test(message);
+}
+
+function wait(ms: number) {
+  return new Promise<void>((resolve) => { setTimeout(resolve, ms); });
+}
+
+/**
+ * iOS：标签连接空闲超过阈值时，打印前先断开重连（原因见文件顶部说明）。
+ * 只处理界面认为「连着」的热连接；已断开、已暂停、已作废的连接仍走原有的补连流程。
+ * 重连失败会照常抛出：此时数据一个字节都没发，调用方可以安全地重新连接后重试。
+ */
+async function refreshIdleLabelConnection() {
+  if (Platform.OS !== "ios" || isIosReviewSessionActive()) return;
+  const store = usePrinterStore.getState();
+  if (labelConnectionInvalidated || store.autoReconnectPaused || !store.hydrated ||
+      store.status !== "connected" || !store.savedPrinter?.address) {
+    return;
+  }
+  // 本次进程里没记录过连接时刻（例如连接是原生层留下的）也按空闲处理。
+  if (labelLinkLastActiveAtMs !== null && Date.now() - labelLinkLastActiveAtMs < IDLE_RECONNECT_THRESHOLD_MS) return;
+  if (!(await isIdleReconnectArmed())) return;
+
+  // 作废旧连接：即使断开调用失败，后面的补连也会走完整流程，不会把旧连接当热连接直接写。
+  labelConnectionInvalidated = true;
+  try {
+    await disconnectPrinter();
+  } catch {
+    // 断开失败不拦打印，交给下面的连接去处理。
+  }
+  for (let attempt = 1; ; attempt += 1) {
+    await wait(IDLE_RECONNECT_SETTLE_MS);
+    try {
+      await ensureConnectedPrinter({ idleRefresh: true });
+      return;
+    } catch (error) {
+      if (attempt >= IDLE_RECONNECT_MAX_ATTEMPTS || !isPreviousConnectionStillDisconnecting(error)) throw error;
+    }
+  }
+}
+
 async function runLabelPrint(print: () => Promise<boolean>) {
   return runPrinterOperation(async () => {
     try {
+      await refreshIdleLabelConnection();
       await ensureConnectedPrinter({ preferHotWrite: true });
     } catch (error) {
       // 补连接失败：还没有任何数据发出，标记出来供界面提供「重新连接并重试」。
       if (typeof error === "object" && error !== null) connectFailedBeforeSendErrors.add(error);
       throw error;
     }
+    // 从开始下发到失败的耗时：原生层的写入看门狗是 15–120 秒，耗时贴着它就说明是整张卡死而不是立刻报错。
+    const printStartedAtMs = Date.now();
     try {
+      await flushStaleLabelData();
       const printed = await print();
       if (printed) {
         labelsPrinted += 1;
+        labelLinkLastActiveAtMs = Date.now();
         // 累计本次连接会话内的打印次数与最近打印时间（诊断用：判断是不是空闲一段时间后断线）。
         recordPrinterPrintSuccess();
       }
@@ -189,7 +331,20 @@ async function runLabelPrint(print: () => Promise<boolean>) {
       if (isPrinterConnectionError(error)) {
         const { code, message } = describeLinkError(error);
         // 打印写入时才发现连接已断：蓝牙链路诊断里的一次“断线”。
-        recordPrinterLink("link.lost", { source: "print", code, message });
+        // 带诊断的新 iOS 原生包会随错误带回写入现场（卡在等应答还是等发送缓冲、已发多少字节）。
+        recordPrinterLink("link.lost", {
+          source: "print",
+          code,
+          message,
+          printElapsedMs: Date.now() - printStartedAtMs,
+          ...describePrintWriteFailure(error),
+        });
+        // 写入超时：这台手机之后空闲后的打印都先重连（仅 iOS）。
+        if (code === "PRINT_TIMEOUT") {
+          armIdleReconnect();
+          // 这张可能只发了一半：下一次打印前先把打印机里的残留冲掉（仅 iOS）。
+          markStaleLabelData(error);
+        }
         // 兼容旧原生包：写失败后主动丢弃仍被标记为 connected 的 socket。
         // 数据可能已部分发送，只恢复连接状态，不重放本次标签。
         labelConnectionInvalidated = true;
@@ -299,20 +454,28 @@ function normalizeWarehouseLocationLabelPayload(
   };
 }
 
-async function ensureConnectedPrinter(options?: { status?: "connecting" | "reconnecting"; force?: boolean; preferHotWrite?: boolean }) {
+async function ensureConnectedPrinter(options?: {
+  status?: "connecting" | "reconnecting";
+  force?: boolean;
+  preferHotWrite?: boolean;
+  /** 打印前因连接空闲而主动重连：只影响诊断里记的连接发起方。 */
+  idleRefresh?: boolean;
+}) {
   if (isIosReviewSessionActive()) {
     // 审核模式只展示打印成功结果，不能读取蓝牙状态或连接真实设备。
     return;
   }
   const store = usePrinterStore.getState();
   // 连接发起方：打印前补连 / 自动重连 / 启动或恢复自动连接 / 设置页手动重连。
-  const trigger: PrinterLinkTrigger = options?.preferHotWrite
-    ? "print"
-    : options?.status === "reconnecting"
-      ? "auto"
-      : options?.force
-        ? "start"
-        : "manual";
+  const trigger: PrinterLinkTrigger = options?.idleRefresh
+    ? "idle-refresh"
+    : options?.preferHotWrite
+      ? "print"
+      : options?.status === "reconnecting"
+        ? "auto"
+        : options?.force
+          ? "start"
+          : "manual";
   if (store.autoReconnectPaused) {
     recordPrinterLink("connect.skip", { role: "label", trigger, reason: "auto-reconnect-paused" });
     store.setStatus("paused");

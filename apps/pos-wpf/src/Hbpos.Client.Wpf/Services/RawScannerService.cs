@@ -50,7 +50,10 @@ public sealed class RawBarcodeScannedEventArgs(string barcode, string devicePath
 
 internal interface IScannerInputDeduplicator
 {
-    bool TryAcceptScanDelivery(string barcode, string source, DateTimeOffset timestamp);
+    /// <summary>判断这份扫码是否要提交；同一次扫码的另一份拷贝返回 false。</summary>
+    /// <param name="timestamp">按键的事件时间（见 <see cref="ScannerInputTiming.ResolveEventTime"/>）。</param>
+    /// <param name="handledAt">程序处理到它的时刻；调用方没有事件时间、直接传当前时刻时可省略。</param>
+    bool TryAcceptScanDelivery(string barcode, string source, DateTimeOffset timestamp, DateTimeOffset? handledAt = null);
 }
 
 /// <summary>
@@ -93,25 +96,33 @@ internal sealed class ScannerInputDuplicateGuard
     // 明显的小峰（峰值约 250ms，7 天 242 次、集中在 11 台机器），500ms 之后才是正常的人工重扫曲线；
     // 没有 Raw 通道的键盘兜底机器 500ms 内只有 4 次。所以 Raw 通道同条码窗口内的第二次读码按重复丢弃，
     // 窗口默认 600ms，门店可在设置页的 100～1000ms 内手动调节（见 IScannerSettingsStore）。
-    private readonly Func<TimeSpan> _rawRepeatWindowProvider;
+    private readonly Func<TimeSpan> _repeatWindowProvider;
+
+    // 只有键盘兜底通道的机器（没有 Raw 投递）同样会连读，但上限只能到 400ms，不能直接套用设置页的窗口。
+    // 12-01～12-14 生产日志：POS_1003_1308 的误加集中在 400ms 以内（33 次里 17 次被店员当场减回），
+    // 而 POS_1013_0239 在 500～600ms 就有 133 次、只减回 3 次，是店员真的在连扫同一件，按 600ms 过滤会少收钱。
+    private static readonly TimeSpan KeyboardRepeatWindowCap = TimeSpan.FromMilliseconds(400);
 
     private readonly object _gate = new();
-    private readonly List<(string Barcode, DateTimeOffset AcceptedAt)> _unpairedRawDeliveries = [];
+    private readonly List<(string Barcode, ScanMoment AcceptedAt)> _unpairedRawDeliveries = [];
     private string? _lastBarcode;
     private string? _lastSource;
-    private DateTimeOffset _lastAcceptedAt = DateTimeOffset.MinValue;
+    private ScanMoment _lastAcceptedAt;
     private string? _lastRawBarcode;
     private DateTimeOffset _lastRawAt = DateTimeOffset.MinValue;
+    private string? _lastKeyboardBarcode;
+    private DateTimeOffset _lastKeyboardAt = DateTimeOffset.MinValue;
     private string? _lastFullScanBarcode;
-    private DateTimeOffset _lastFullScanAt = DateTimeOffset.MinValue;
+    private string? _lastFullScanSource;
+    private ScanMoment _lastFullScanAt;
 
-    public ScannerInputDuplicateGuard(Func<TimeSpan>? rawRepeatWindowProvider = null)
+    public ScannerInputDuplicateGuard(Func<TimeSpan>? repeatWindowProvider = null)
     {
-        _rawRepeatWindowProvider = rawRepeatWindowProvider ??
+        _repeatWindowProvider = repeatWindowProvider ??
             (() => TimeSpan.FromMilliseconds(ScannerSettingsStore.DefaultRepeatWindowMs));
     }
 
-    public bool TryAccept(string barcode, string source, DateTimeOffset timestamp)
+    public bool TryAccept(string barcode, string source, DateTimeOffset timestamp, DateTimeOffset? handledAt = null)
     {
         var normalizedBarcode = barcode.Trim();
         if (string.IsNullOrWhiteSpace(normalizedBarcode))
@@ -119,11 +130,13 @@ internal sealed class ScannerInputDuplicateGuard
             return true;
         }
 
+        var moment = new ScanMoment(timestamp, handledAt ?? timestamp);
         var isRaw = string.Equals(source, RawSource, StringComparison.OrdinalIgnoreCase);
-        var isScannerChannel = isRaw || string.Equals(source, KeyboardFallbackSource, StringComparison.OrdinalIgnoreCase);
+        var isKeyboardFallback = string.Equals(source, KeyboardFallbackSource, StringComparison.OrdinalIgnoreCase);
+        var isScannerChannel = isRaw || isKeyboardFallback;
         lock (_gate)
         {
-            if (!isRaw && TryPairWithRawDelivery(normalizedBarcode, timestamp))
+            if (!isRaw && TryPairWithRawDelivery(normalizedBarcode, moment))
             {
                 // 关键逻辑：按次配对——每次 Raw 投递只抵消随后到来的一份同条码拷贝，与到达延迟无关；
                 // 连续快速扫同一商品时 Raw 额度逐次累积，拷贝逐个消耗，不会把真实的第二次扫码吞掉；
@@ -131,9 +144,9 @@ internal sealed class ScannerInputDuplicateGuard
                 return false;
             }
 
-            if (isScannerChannel && IsTruncatedRepeat(normalizedBarcode, timestamp))
+            if (isScannerChannel && IsTruncatedRepeat(normalizedBarcode, source, moment))
             {
-                DropTruncatedRepeat(normalizedBarcode, source, isRaw, timestamp);
+                DropTruncatedRepeat(normalizedBarcode, source, isRaw, moment);
                 return false;
             }
 
@@ -141,7 +154,7 @@ internal sealed class ScannerInputDuplicateGuard
             {
                 var isRawRepeat =
                     string.Equals(_lastRawBarcode, normalizedBarcode, StringComparison.OrdinalIgnoreCase) &&
-                    (timestamp - _lastRawAt).Duration() <= _rawRepeatWindowProvider();
+                    (timestamp - _lastRawAt).Duration() <= _repeatWindowProvider();
                 // 无论放行与否都刷新基准：扫码枪持续对着条码连读时，每次间隔都在窗口内，整串连读只放行第一次。
                 _lastRawBarcode = normalizedBarcode;
                 _lastRawAt = timestamp;
@@ -149,9 +162,29 @@ internal sealed class ScannerInputDuplicateGuard
                 {
                     // 关键逻辑：这次重复读码在键盘通道同样会留下一份拷贝，照样登记一次配对额度让它被抵消，
                     // 否则拷贝会被当成「没有 Raw 对应的真实键盘扫码」放行，同一商品仍被加购两次。
-                    PruneExpiredRawDeliveries(timestamp);
-                    _unpairedRawDeliveries.Add((normalizedBarcode, timestamp));
-                    RememberFullScan(normalizedBarcode, timestamp);
+                    PruneExpiredRawDeliveries(moment);
+                    _unpairedRawDeliveries.Add((normalizedBarcode, moment));
+                    RememberFullScan(normalizedBarcode, source, moment);
+                    return false;
+                }
+            }
+
+            if (isKeyboardFallback)
+            {
+                var gap = (timestamp - _lastKeyboardAt).Duration();
+                var isKeyboardRepeat =
+                    string.Equals(_lastKeyboardBarcode, normalizedBarcode, StringComparison.OrdinalIgnoreCase) &&
+                    gap <= KeyboardRepeatWindow();
+                // 走到这里的键盘提交都没有 Raw 与之配对（配上的在前面已抵消），通常是没有 Raw 投递的机器在独立扫码；
+                // 与 Raw 通道同理，无论放行与否都刷新基准，整串连读只放行第一次。
+                _lastKeyboardBarcode = normalizedBarcode;
+                _lastKeyboardAt = timestamp;
+                if (isKeyboardRepeat)
+                {
+                    RememberFullScan(normalizedBarcode, source, moment);
+                    ConsoleLog.Write(
+                        "RawScanner",
+                        $"scan duplicate suppressed source={source} barcodeInfo={BarcodeLogFormatter.FormatBarcodeInfo(normalizedBarcode)} gapMs={gap.TotalMilliseconds:0.###}");
                     return false;
                 }
             }
@@ -159,57 +192,69 @@ internal sealed class ScannerInputDuplicateGuard
             var isCrossSourceDuplicate =
                 !string.Equals(_lastSource, source, StringComparison.OrdinalIgnoreCase) &&
                 string.Equals(_lastBarcode, normalizedBarcode, StringComparison.OrdinalIgnoreCase) &&
-                (timestamp - _lastAcceptedAt).Duration() <= CrossSourceDuplicateWindow;
+                moment.GapTo(_lastAcceptedAt) <= CrossSourceDuplicateWindow;
             if (isCrossSourceDuplicate)
             {
                 return false;
             }
 
-            // 非 Raw 来源的同来源连续扫码必须保留；Raw 通道只丢过滤窗口内的同条码连读（见上），
+            // 输入框来源的连续提交必须保留（可能是手输）；两条扫码枪通道只丢各自过滤窗口内的同条码连读（见上），
             // 其余只消除 Raw Input 与键盘兜底产生的同一次跨来源提交。
             _lastBarcode = normalizedBarcode;
             _lastSource = source;
-            _lastAcceptedAt = timestamp;
+            _lastAcceptedAt = moment;
             if (isRaw)
             {
                 // Raw 投递成功：登记一次待配对额度，等它的键盘 / 输入框拷贝来抵消。
-                PruneExpiredRawDeliveries(timestamp);
-                _unpairedRawDeliveries.Add((normalizedBarcode, timestamp));
+                PruneExpiredRawDeliveries(moment);
+                _unpairedRawDeliveries.Add((normalizedBarcode, moment));
             }
 
             if (isScannerChannel)
             {
-                RememberFullScan(normalizedBarcode, timestamp);
+                RememberFullScan(normalizedBarcode, source, moment);
             }
 
             return true;
         }
     }
 
+    /// <summary>键盘兜底通道的连读窗口：跟随设置页，但不超过上限；调用方须已持有 <c>_gate</c>。</summary>
+    private TimeSpan KeyboardRepeatWindow()
+    {
+        var configured = _repeatWindowProvider();
+        return configured < KeyboardRepeatWindowCap ? configured : KeyboardRepeatWindowCap;
+    }
+
     /// <summary>判断这次读码是否只是上一次完整条码被截断后的结尾；调用方须已持有 <c>_gate</c>。</summary>
-    private bool IsTruncatedRepeat(string normalizedBarcode, DateTimeOffset timestamp)
+    private bool IsTruncatedRepeat(string normalizedBarcode, string source, ScanMoment moment)
     {
         return _lastFullScanBarcode is { } fullBarcode &&
             normalizedBarcode.Length < fullBarcode.Length &&
             fullBarcode.EndsWith(normalizedBarcode, StringComparison.OrdinalIgnoreCase) &&
-            (timestamp - _lastFullScanAt).Duration() <= TruncatedRepeatWindow;
+            GapToLastFullScan(source, moment) <= TruncatedRepeatWindow;
     }
 
     /// <summary>丢弃被截断的连读，并按完整条码的连读更新基准；调用方须已持有 <c>_gate</c>。</summary>
-    private void DropTruncatedRepeat(string normalizedBarcode, string source, bool isRaw, DateTimeOffset timestamp)
+    private void DropTruncatedRepeat(string normalizedBarcode, string source, bool isRaw, ScanMoment moment)
     {
         var fullBarcode = _lastFullScanBarcode!;
-        var gapMs = (timestamp - _lastFullScanAt).Duration().TotalMilliseconds;
+        var gapMs = GapToLastFullScan(source, moment).TotalMilliseconds;
         // 与连读同理，无论放行与否都刷新基准：扫码枪还对着条码时，后面的读码继续按连读处理。
-        RememberFullScan(fullBarcode, timestamp);
+        RememberFullScan(fullBarcode, source, moment);
         if (isRaw)
         {
             _lastRawBarcode = fullBarcode;
-            _lastRawAt = timestamp;
+            _lastRawAt = moment.EventAt;
             // 关键逻辑：Raw 被截断时键盘通道可能收到完整的一份，登记完整条码的额度抵消它，否则同一商品被加购两次。
             // 只有 Raw 能登记：没有 Raw 通道的机器上额度没有对应的拷贝，会吞掉之后的真实重扫。
-            PruneExpiredRawDeliveries(timestamp);
-            _unpairedRawDeliveries.Add((fullBarcode, timestamp));
+            PruneExpiredRawDeliveries(moment);
+            _unpairedRawDeliveries.Add((fullBarcode, moment));
+        }
+        else
+        {
+            _lastKeyboardBarcode = fullBarcode;
+            _lastKeyboardAt = moment.EventAt;
         }
 
         ConsoleLog.WriteWarning(
@@ -218,34 +263,57 @@ internal sealed class ScannerInputDuplicateGuard
             ScannerInputTiming.CreateContext("scan-tail-suppressed", source, gapMs));
     }
 
-    private void RememberFullScan(string normalizedBarcode, DateTimeOffset timestamp)
+    private void RememberFullScan(string normalizedBarcode, string source, ScanMoment moment)
     {
         _lastFullScanBarcode = normalizedBarcode;
-        _lastFullScanAt = timestamp;
+        _lastFullScanSource = source;
+        _lastFullScanAt = moment;
+    }
+
+    /// <summary>距上一次完整读码多久：同一通道直接比事件时间，跨通道比区间（见 <see cref="ScanMoment"/>）。</summary>
+    private TimeSpan GapToLastFullScan(string source, ScanMoment moment)
+    {
+        return string.Equals(_lastFullScanSource, source, StringComparison.OrdinalIgnoreCase)
+            ? (moment.EventAt - _lastFullScanAt.EventAt).Duration()
+            : moment.GapTo(_lastFullScanAt);
     }
 
     /// <summary>尝试用一次待配对的 Raw 投递抵消这份拷贝；调用方须已持有 <c>_gate</c>。</summary>
-    private bool TryPairWithRawDelivery(string normalizedBarcode, DateTimeOffset timestamp)
+    private bool TryPairWithRawDelivery(string normalizedBarcode, ScanMoment moment)
     {
-        PruneExpiredRawDeliveries(timestamp);
-        for (var index = 0; index < _unpairedRawDeliveries.Count; index++)
+        PruneExpiredRawDeliveries(moment);
+        // 先到先配：最早的同条码额度先消耗，对应「第 N 次 Raw 配第 N 份拷贝」。过期的额度上一步已清掉。
+        var index = _unpairedRawDeliveries.FindIndex(entry =>
+            string.Equals(entry.Barcode, normalizedBarcode, StringComparison.OrdinalIgnoreCase));
+        if (index < 0)
         {
-            var (barcode, acceptedAt) = _unpairedRawDeliveries[index];
-            if (string.Equals(barcode, normalizedBarcode, StringComparison.OrdinalIgnoreCase) &&
-                (timestamp - acceptedAt).Duration() <= RawPairingMaxAge)
-            {
-                // 先到先配：最早的同条码额度先消耗，对应「第 N 次 Raw 配第 N 份拷贝」。
-                _unpairedRawDeliveries.RemoveAt(index);
-                return true;
-            }
+            return false;
         }
 
-        return false;
+        _unpairedRawDeliveries.RemoveAt(index);
+        return true;
     }
 
-    private void PruneExpiredRawDeliveries(DateTimeOffset now)
+    private void PruneExpiredRawDeliveries(ScanMoment now)
     {
-        _unpairedRawDeliveries.RemoveAll(entry => (now - entry.AcceptedAt) > RawPairingMaxAge);
+        _unpairedRawDeliveries.RemoveAll(entry => now.GapTo(entry.AcceptedAt) > RawPairingMaxAge);
+    }
+
+    /// <summary>
+    /// 一份扫码的两个时刻：按键的事件时间与程序处理到它的时刻，真实发生时刻一定落在两者之间。
+    /// 两条通道的事件时间不能直接相减：12-12～12-14 POS_1028_2322 的 WM_INPUT 消息时间比系统计时每天多落后约 0.4 秒，
+    /// 落后 1.1 秒后，0.5 秒内到达的键盘拷贝看起来晚了 1.6 秒，配对超时，同一次扫码加购两次。
+    /// 只比处理时刻也不行：界面卡顿会把两份拷贝的处理时刻拉开。所以跨通道比较区间之间的空隙，两种情况都不受影响。
+    /// 同一通道内的连读仍直接比事件时间：落后量相减即抵消，用区间反而会把落后期间的真实重扫当成连读。
+    /// </summary>
+    private readonly record struct ScanMoment(DateTimeOffset EventAt, DateTimeOffset HandledAt)
+    {
+        /// <summary>两份扫码至少相隔多久；区间重叠时为 0。</summary>
+        public TimeSpan GapTo(ScanMoment other)
+        {
+            var gap = EventAt > other.HandledAt ? EventAt - other.HandledAt : other.EventAt - HandledAt;
+            return gap > TimeSpan.Zero ? gap : TimeSpan.Zero;
+        }
     }
 }
 
@@ -298,7 +366,8 @@ public sealed class RawScannerService(
     bool IScannerInputDeduplicator.TryAcceptScanDelivery(
         string barcode,
         string source,
-        DateTimeOffset timestamp)
+        DateTimeOffset timestamp,
+        DateTimeOffset? handledAt)
     {
         if (ShouldSuppressLoginBoxSubmission(source, timestamp))
         {
@@ -316,7 +385,7 @@ public sealed class RawScannerService(
             ConsoleLog.Write("RawScanner", $"non-raw scan delivered source={source} active={IsActive} {_diagnostics.Describe()} boundDevice={!string.IsNullOrWhiteSpace(_boundDevicePath)}");
         }
 
-        return _duplicateGuard.TryAccept(barcode, source, timestamp);
+        return _duplicateGuard.TryAccept(barcode, source, timestamp, handledAt);
     }
 
     internal RawScannerDiagnostics Diagnostics => _diagnostics;
@@ -528,7 +597,7 @@ public sealed class RawScannerService(
 
             if (result is not null)
             {
-                DispatchResult(result);
+                DispatchResult(result with { HandledAt = handledAt });
             }
         }
         finally
@@ -599,6 +668,8 @@ public sealed class RawScannerService(
 
         var dispatchAt = DateTimeOffset.Now;
         var completedAt = result.CompletedAt == default ? dispatchAt : result.CompletedAt;
+        // 超时收尾等没有单独处理时刻的结果，完成时刻就是处理时刻。
+        var handledAt = result.HandledAt == default ? completedAt : result.HandledAt;
         var scannedEvent = new RawBarcodeScannedEventArgs(result.Barcode, result.DevicePath, completedAt);
         if (_globalBarcodeInterceptor?.Invoke(scannedEvent) == true)
         {
@@ -643,7 +714,7 @@ public sealed class RawScannerService(
             _ = PersistBoundDevicePathAsync(result.DevicePath);
         }
 
-        if (!_duplicateGuard.TryAccept(result.Barcode, "raw", completedAt))
+        if (!_duplicateGuard.TryAccept(result.Barcode, "raw", completedAt, handledAt))
         {
             ConsoleLog.Write(
                 "RawScanner",
@@ -654,7 +725,8 @@ public sealed class RawScannerService(
         if (preferredOverFocusedTextInput)
         {
             // 登录框里这次扫码的回车紧随其后到达（符号串或同串数字），由 TryAcceptScanDelivery 抵消一次。
-            _rawPreferredBoxSubmissionArmedAt = completedAt;
+            // 登录框提交只有处理时刻，这里也要记处理时刻：消息时间落后超过 1 秒时用事件时间会错过窗口，同一次扫码登录两次。
+            _rawPreferredBoxSubmissionArmedAt = handledAt;
         }
 
         _diagnostics.RecordDispatched();

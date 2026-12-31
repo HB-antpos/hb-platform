@@ -463,7 +463,8 @@ public sealed partial class PosTerminalViewModel : ObservableObject, IScannerInp
 
     public string ReregisterDeviceText => T("pos.terminal.actions.reregisterDevice");
 
-    public string OnlineText => T(Session.IsOnline ? "pos.status.online" : "pos.status.offline");
+    // 离线分两种显示：服务器断开（直连刷卡机还能用）/ 没有网络（只剩现金和手动刷卡）。
+    public string OnlineText => T(Session.LinkState.ToStatusTextKey());
 
     public string PendingSyncText => Format("pos.status.pendingSync", Session.PendingSyncCount);
 
@@ -524,6 +525,8 @@ public sealed partial class PosTerminalViewModel : ObservableObject, IScannerInp
     private void OnCultureChanged(object? sender, EventArgs e)
     {
         RaiseLocalizedProperties();
+        // 成功卡片可能正开着时切换语言：日期要跟着换版式。
+        LastSale?.RefreshLocalizedText();
     }
 
     partial void OnSelectedItemChanged(SellableItemDto? value)
@@ -715,6 +718,9 @@ public sealed partial class PosTerminalViewModel : ObservableObject, IScannerInp
     public void DismissLastSale()
     {
         IsLastSaleVisible = false;
+        // 成功卡片收起（扫了下一件、购物车有了商品、点了关闭）= 这一单已经翻篇：
+        // 客显上如果还亮着这张单的小票二维码，要跟着收起，不能留给下一位顾客看。
+        LastSale?.RequestHideReceiptQr();
     }
 
     private static (string StoreCode, string DeviceCode, string CashierId) GetSessionIdentity(PosSessionState session)

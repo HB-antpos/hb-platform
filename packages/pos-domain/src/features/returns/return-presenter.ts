@@ -63,6 +63,8 @@ export type ReturnPresenterState = Readonly<{
   supervisorResolutionAvailable: boolean;
   /** 主管选择“继续等待”并已记录审计；仍保持锁定，用于给出明确反馈。 */
   supervisorWaitingRecorded: boolean;
+  /** unknown 阶段由另一位收银员接手时，原发起人姓名（页面提示「此退款由 X 发起」）；无则缺省。 */
+  recoveryInitiatorName?: string;
   errorCode: ReturnErrorCode | null;
   result: Readonly<{
     returnOrderSummary: string;
@@ -267,6 +269,10 @@ export class ReturnPresenter {
                 ? "failed"
                 : "selecting",
           errorCode: code,
+          // 本会话内确认退款失败会直接冻结为 Unknown：必须同步结案入口，
+          // 否则页面整页锁定却没有任何出口（只能杀进程后靠恢复重建才出现）。
+          supervisorResolutionAvailable:
+            this.supervisorResolutionOffered(workflowStatus),
         });
         return false;
       }
@@ -285,6 +291,8 @@ export class ReturnPresenter {
         this.patch({
           phase: workflowStatus === "unknown" ? "unknown" : "failed",
           errorCode: returnErrorCode(error, "RETURN_RECOVERY_FAILED"),
+          supervisorResolutionAvailable:
+            this.supervisorResolutionOffered(workflowStatus),
         });
         return false;
       }
@@ -319,6 +327,8 @@ export class ReturnPresenter {
         this.patch({
           phase: workflowStatus === "unknown" ? "unknown" : "failed",
           errorCode: returnErrorCode(error, "RETURN_RECOVERY_FAILED"),
+          supervisorResolutionAvailable:
+            this.supervisorResolutionOffered(workflowStatus),
         });
         return false;
       }
@@ -440,6 +450,10 @@ export class ReturnPresenter {
       supervisorResolutionAvailable:
         snapshot.status === "unknown" && this.workflow.supportsSupervisorResolution(),
       supervisorWaitingRecorded: false,
+      // 有值才带，避免改变没有发起人的端（手持）的状态形状。
+      ...(snapshot.recoveryInitiatorName
+        ? { recoveryInitiatorName: snapshot.recoveryInitiatorName }
+        : {}),
       errorCode: snapshot.lastErrorCode,
       result: this.state.result,
     };
@@ -460,6 +474,16 @@ export class ReturnPresenter {
     this.publicIdBySelectionKey.clear();
     this.selectionKeyByPublicId.clear();
     this.nextPublicLineId = 1;
+  }
+
+  /** 工作流处于 Unknown 且该端接了主管结案端口时，才展示结案入口。 */
+  private supervisorResolutionOffered(
+    workflowStatus: ReturnWorkflowSnapshot["status"],
+  ): boolean {
+    return (
+      workflowStatus === "unknown" &&
+      this.workflow.supportsSupervisorResolution()
+    );
   }
 
   private fail(code: ReturnErrorCode): false {

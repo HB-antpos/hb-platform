@@ -2,7 +2,7 @@ import { Stack } from "expo-router";
 import { useAppTranslation } from "@/shared/i18n/use-app-translation";
 
 export const unstable_settings = {
-  initialRouteName: "index",
+  anchor: "index",
 };
 
 export default function EmployeeProfileReviewStackLayout() {

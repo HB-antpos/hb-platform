@@ -1,4 +1,4 @@
-import type { ContainerDetail, ContainerDetailQuery, ContainerDetailQueryResult, ContainerMain, UpdateContainerDetailRequest } from '../../../types/container'
+import type { ContainerDetail, ContainerDetailQuery, ContainerDetailQueryResult, ContainerDomesticSetCodeItem, ContainerMain, UpdateContainerDetailRequest } from '../../../types/container'
 import type { PushProductsToHqItem, PushProductsToHqResult } from '../../../types/posProduct'
 import type { ProductImageDescriptionItem } from '../../../services/productDescriptionService'
 
@@ -686,6 +686,8 @@ export type ContainerDetailTableColumnKey =
   // 「成本核算 / 上架定价」视图专用的合成列：商品（图+货号+标签+名称）与问题标签，「全部列」不显示。
   | 'product'
   | 'issues'
+  // 成率由前端用两列价格算出，后端不认识这个字段，所以不放进 ContainerDetailSortField（不可排序、筛选）。
+  | 'markupRate'
   | ContainerDetailSortField
 
 export interface ContainerDetailCategoryFilterLookup {
@@ -715,6 +717,7 @@ export type ContainerDetailExportColumnKey =
   | 'unitTransportCost'
   | 'floatRate'
   | 'importPrice'
+  | 'markupRate'
   | 'lastImportPrice'
   | 'lastOEMPrice'
   | 'oemPrice'
@@ -724,7 +727,7 @@ export type ContainerDetailExportColumnKey =
   | 'warehouseStatus'
   | 'remark'
 
-export type ContainerDetailExportValueType = 'text' | 'number' | 'integer' | 'money' | 'volume'
+export type ContainerDetailExportValueType = 'text' | 'number' | 'integer' | 'money' | 'volume' | 'ratio'
 
 export interface ContainerDetailExportColumnDefinition {
   key: ContainerDetailExportColumnKey
@@ -815,6 +818,7 @@ export const ALL_CONTAINER_DETAIL_EXPORT_COLUMN_KEYS: ContainerDetailExportColum
   'floatRate',
   'middlePackQuantity',
   'importPrice',
+  'markupRate',
   'lastImportPrice',
   'lastOEMPrice',
   'productType',
@@ -847,6 +851,7 @@ export const CONTAINER_DETAIL_EXPORT_COLUMNS: ContainerDetailExportColumnDefinit
   { key: 'unitTransportCost', labelKey: 'containers.fields.unitTransportCost', fallbackLabel: '单件运输成本', width: 16, valueType: 'money' },
   { key: 'floatRate', labelKey: 'containers.fields.floatRate', fallbackLabel: '调整浮率', width: 12, valueType: 'number' },
   { key: 'importPrice', labelKey: 'containers.fields.importPrice', fallbackLabel: '本次进口价', width: 12, valueType: 'money' },
+  { key: 'markupRate', labelKey: 'containers.fields.markupRate', fallbackLabel: '本次零售价/本次进货价', width: 24, valueType: 'ratio' },
   { key: 'productType', labelKey: 'containers.fields.productType', fallbackLabel: '类型', width: 14, valueType: 'text' },
   { key: 'newProduct', labelKey: 'containers.fields.newProduct', fallbackLabel: '新商品', width: 12, valueType: 'text' },
   { key: 'matchType', labelKey: 'containers.fields.matchType', fallbackLabel: '匹配方式', width: 16, valueType: 'text' },
@@ -902,6 +907,11 @@ export function isContainerDetailSortField(value: unknown): value is ContainerDe
   return typeof value === 'string' && containerDetailSortFields.has(value)
 }
 
+/** 后加的列紧跟在哪一列后面。用户本机存过列顺序时，新列按默认补法会落到最末尾，找不到它该在的位置。 */
+const CONTAINER_DETAIL_ADDED_COLUMN_ANCHORS: Partial<Record<ContainerDetailTableColumnKey, ContainerDetailTableColumnKey>> = {
+  markupRate: 'importPrice',
+}
+
 export function mergeContainerDetailColumnOrder(
   savedOrder: readonly unknown[] | null | undefined,
   availableOrder: readonly ContainerDetailTableColumnKey[],
@@ -923,7 +933,14 @@ export function mergeContainerDetailColumnOrder(
   }
 
   for (const key of availableOrder) {
-    if (!seen.has(key)) {
+    if (seen.has(key)) {
+      continue
+    }
+    const anchor = CONTAINER_DETAIL_ADDED_COLUMN_ANCHORS[key]
+    const anchorIndex = anchor ? merged.indexOf(anchor) : -1
+    if (anchorIndex >= 0) {
+      merged.splice(anchorIndex + 1, 0, key)
+    } else {
       merged.push(key)
     }
   }
@@ -1392,6 +1409,23 @@ export function calculateContainerDetailUnitTransportCost(row: ContainerDetail):
   return roundToDigits(row.运输成本 * row.单件装箱数, 2)
 }
 
+/** 成率 = 本次零售价 ÷ 本次进口价，保留两位小数；任一价格没填或不大于 0 时算不出，返回 undefined。 */
+export function calculateContainerDetailMarkupRate(row: ContainerDetail): number | undefined {
+  const importPrice = row.进口价格 ?? 0
+  const retailPrice = getContainerDetailVisibleOemPrice(row) ?? 0
+  if (!(importPrice > 0) || !(retailPrice > 0)) return undefined
+  return roundToDigits(retailPrice / importPrice, 2)
+}
+
+export type ContainerDetailMarkupLevel = 'low' | 'normal' | 'high'
+
+/** 成率分档（决定底色）：小于 2 偏低，2～3（含两端）正常，大于 3 偏高。传入显示用的两位小数值，底色才和看到的数字一致。 */
+export function resolveContainerDetailMarkupLevel(rate?: number): ContainerDetailMarkupLevel | undefined {
+  if (rate == null) return undefined
+  if (rate < 2) return 'low'
+  return rate > 3 ? 'high' : 'normal'
+}
+
 export function getContainerDetailExportColumns(
   selectedKeys: readonly ContainerDetailExportColumnKey[] = DEFAULT_CONTAINER_DETAIL_EXPORT_COLUMN_KEYS,
 ) {
@@ -1452,6 +1486,7 @@ export function buildContainerDetailExportRow(
     unitTransportCost: calculateContainerDetailUnitTransportCost(row) ?? missingNumericValue,
     floatRate: row.调整浮率 ?? missingNumericValue,
     importPrice: row.进口价格 ?? missingNumericValue,
+    markupRate: calculateContainerDetailMarkupRate(row) ?? missingNumericValue,
     lastImportPrice: getContainerDetailRealtimeImportPrice(row) ?? missingNumericValue,
     lastOEMPrice: getContainerDetailRealtimeRetailPrice(row) ?? missingNumericValue,
     oemPrice: getContainerDetailVisibleOemPrice(row) ?? missingNumericValue,
@@ -2115,6 +2150,7 @@ export function buildContainerDetailImageDescriptionItems(rows: ContainerDetail[
       key: row.hguid,
       imageUrl: getContainerDetailImageUrl(row),
       chineseName: getContainerDetailTranslationSource(row)?.trim() || undefined,
+      productCode: getContainerDetailProductCode(row),
     }))
     .filter((item) => Boolean(item.imageUrl || item.chineseName))
 }
@@ -2373,6 +2409,29 @@ export function calculateContainerSetCodePurchasePrice(
 
   // 套装子项进货价按子项售价占比，从货柜明细当前主商品进口价中分摊。
   return roundToDigits((mainPurchasePrice * itemRetailPrice) / totalRetailPrice, 2)
+}
+
+/**
+ * 新套装的默认整套零售价：没填整套价时取子项零售价合计；不该给默认价时返回 undefined。
+ * 口径与后端 LoadDefaultSetRetailPricesAsync 一致：
+ * - 只给未建档的套装：已建档商品以仓库零售价为准，默认价会在整柜提交时盖掉现价；
+ * - 与主货号同名的行代表「整套」本身，不是子项，不参与合计；
+ * - 没有子项或有子项缺价时不给，避免只加一部分得到偏低的整套价。
+ */
+export function resolveContainerSetDefaultRetailPrice(
+  row: ContainerDetail,
+  items: ReadonlyArray<Pick<ContainerDomesticSetCodeItem, 'setItemNumber' | 'retailPrice'>>,
+): number | undefined {
+  if (!row.是否新商品 || getContainerDetailProductType(row) !== '套装商品') return undefined
+  if ((resolveContainerDetailOemPrice(row) ?? 0) > 0) return undefined
+
+  const mainItemNumber = normalizeMatchKey(getContainerDetailItemNumber(row))
+  const childPrices = items
+    .filter((item) => !mainItemNumber || normalizeMatchKey(item.setItemNumber) !== mainItemNumber)
+    .map((item) => item.retailPrice ?? 0)
+  if (!childPrices.length || childPrices.some((price) => !(price > 0))) return undefined
+
+  return roundToDigits(childPrices.reduce((sum, price) => sum + price, 0), 2)
 }
 
 export function buildContainerDetailFloatRateUpdates(

@@ -160,6 +160,12 @@ namespace BlazorApp.Shared.DTOs
 
         /// <summary>仓库本职业务（订货 / 发货、拣货、仓库商品等）是否不限分店：管理员与仓库经理为 true（只在当前用户接口填写）。</summary>
         public bool? HasWarehouseWideScope { get; set; }
+
+        /// <summary>
+        /// 店长授的「上班期间临时权限」及其此刻状态（只在当前用户接口填写，其他接口为 null）。
+        /// 故意不并进 Permissions：临时权限只给员工 App 用，Web 按 Permissions 判断的页面和按钮不受影响。
+        /// </summary>
+        public List<TemporaryAccessItemDto>? TemporaryAccess { get; set; }
     }
 
     /// <summary>

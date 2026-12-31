@@ -62,11 +62,22 @@ export interface AppUpdateTargetStoreOption {
   storeName: string
 }
 
+/**
+ * HB POS 大屏收银 OTA 的平台维度：同一套代码（EAS 项目 hb-pos-ipad）跑在 iPad 与安卓平板上，
+ * EAS Update 按平台分别产出更新，所以发布、全局基线、分店 / 设备覆盖都按平台隔离。
+ * ios = iPad（后端缺省值），android = 安卓平板。
+ */
+export type PosIpadOtaPlatform = 'ios' | 'android'
+
 export interface PosIpadOtaRelease {
   id: string
   environment: string
+  platform: PosIpadOtaPlatform
   updateGroupId: string
-  iosUpdateId: string
+  /** iPad 发布的 EAS update ID；安卓发布为 null。 */
+  iosUpdateId: string | null
+  /** 安卓平板发布的 EAS update ID；iPad 发布为 null。 */
+  androidUpdateId: string | null
   channel: string
   runtimeVersion: string
   gitCommitHash: string | null
@@ -88,8 +99,10 @@ export interface PosIpadOtaRolloutRequest {
   releaseMessage: string | null
 }
 
+/** 每个平台各有一条全局基线；platform 标明这条基线属于哪个平台。 */
 export interface PosIpadOtaRollout {
   id: string | null
+  platform: PosIpadOtaPlatform
   enabled: boolean
   policyVersion: number
   releaseId: string | null
@@ -107,6 +120,8 @@ export type PosIpadOtaAssignmentTargetType = 'store' | 'device'
 
 export interface PosIpadOtaAssignment {
   id: string
+  /** 覆盖的平台由所选发布决定，创建 / 修改请求体不带平台。 */
+  platform: PosIpadOtaPlatform
   targetType: PosIpadOtaAssignmentTargetType
   storeGuid: string | null
   storeCode: string | null
@@ -185,10 +200,28 @@ export interface MobileAndroidLatestBuild {
   completedAt: string | null
 }
 
+/**
+ * 安卓原生强制策略的投放作用域。只有安卓 Pad POS 支持 stores / devices（灰度强制安装）；
+ * Mobile 安卓恒为 all。单独成类型，避免把 iPad 策略的 all | stores 一并放宽。
+ */
+export type AndroidNativeTargetScope = 'all' | 'stores' | 'devices'
+
+/** 后端随策略返回的已选设备可读信息，管理页直接显示设备编号而不是注册 ID。 */
+export interface AndroidNativeTargetDevice {
+  deviceRegistrationId: number
+  systemDeviceNumber: string
+  storeCode: string | null
+  remarks: string | null
+}
+
 export interface MobileAndroidNativeUpdatePolicy {
   enabled: boolean
   minimumSupportedBuildNumber: number | null
   releaseMessage: string | null
+  targetScope: AndroidNativeTargetScope
+  targetStoreGuids: string[]
+  targetDeviceRegistrationIds: number[]
+  targetDevices: AndroidNativeTargetDevice[]
   policyVersion: number
   updatedAt: string | null
   updatedBy: string | null
@@ -200,4 +233,11 @@ export interface MobileAndroidNativeUpdatePolicyRequest {
   enabled: boolean
   minimumSupportedBuildNumber: number | null
   releaseMessage: string | null
+  /**
+   * 仅安卓 Pad POS 传：不传 = 后端保持现有灰度范围（旧管理页不会把灰度放大到全量）；
+   * 本页一律显式传，包括「全部」。Mobile 安卓不传。
+   */
+  targetScope?: AndroidNativeTargetScope
+  targetStoreGuids?: string[]
+  targetDeviceRegistrationIds?: number[]
 }

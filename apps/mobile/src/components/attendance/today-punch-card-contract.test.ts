@@ -22,8 +22,8 @@ assert.match(source, /isBreakAfter/,
   "中间 ClockOut 必须展示休息中状态");
 assert.match(source, /relatedStoreReminders/,
   "跨店未下班/已上班必须显示关联提醒");
-assert.match(source, /overtime\.candidateMinutes/,
-  "必须展示后端给出的候选加班结果");
+assert.doesNotMatch(source, /overtime\.(candidateMinutes|rawMinutes)/,
+  "员工今日页只显示已生效的加班，不显示候选或超出排班");
 assert.match(source, /overtime\.approvedMinutes/,
   "必须展示后端给出的批准加班结果");
 assert.match(source, /today\.timeline\.unscheduledPunches/,

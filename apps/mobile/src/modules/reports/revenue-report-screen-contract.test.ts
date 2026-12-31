@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { useHolidayAlignStore } from "./holiday-align-store";
 
 const directory = dirname(fileURLToPath(import.meta.url));
 const source = readFileSync(join(directory, "RevenueReportScreen.tsx"), "utf8");
@@ -19,7 +20,7 @@ assert.match(
 );
 assert.match(
   source,
-  /buildQuery\(period, cashierEnabledStoreCodes\)/,
+  /buildQuery\(period, cashierEnabledStoreCodes, holidayAligned\)/,
   "营业额排行、搜索、分店数与汇总必须来自收银启用范围内的服务端结果",
 );
 assert.match(
@@ -100,7 +101,7 @@ const flatListSource = screenSource.slice(flatListStart);
 
 assert.match(
   flatListSource,
-  /ListHeaderComponent=\{\s*<View style=\{styles\.listHeader\}>[\s\S]*?<View style=\{styles\.filtersCard\}>[\s\S]*?<PeriodSegment[\s\S]*?setBranchPickerVisible\(true\)[\s\S]*?<View style=\{styles\.toolbar\}>[\s\S]*?<MonthDatePickerField[\s\S]*?getPeriodLabel\(period\)/,
+  /ListHeaderComponent=\{\s*<View style=\{styles\.listHeader\}>[\s\S]*?<View style=\{styles\.filtersCard\}>[\s\S]*?<PeriodSegment[\s\S]*?setBranchPickerVisible\(true\)[\s\S]*?<View style=\{styles\.toolbar\}>[\s\S]*?<WheelDateField[\s\S]*?getPeriodLabel\(period\)/,
   "期间卡（日周月分段、分店选择、翻期 + 日期 + 快捷键）必须完整放入 ListHeaderComponent",
 );
 assert.doesNotMatch(
@@ -167,7 +168,7 @@ assert.match(
   /onViewableItemsChanged=\{onDetailViewableItemsChanged\}/,
   "营业额下钻必须以真实可见行完成性能计时",
 );
-assert.match(source, /InteractionManager\.runAfterInteractions/, "营业额下钻必须等待 Paper Modal 展示动画完成");
+assert.match(source, /runAfterInteractions\(/, "营业额下钻必须等待 Paper Modal 展示动画完成");
 assert.match(source, /detailLoadGate\.setPresentationReady\(true\)/, "弹窗展示完成必须成为独立计时门禁");
 assert.match(
   source,
@@ -229,7 +230,14 @@ assert.doesNotMatch(
   /summaryQuery\.refetch\(\)|detailQuery\.refetch\(\)/,
   "营业额人工重试不得与权威白名单重验并发使用旧范围",
 );
-assert.match(flatListSource, /<MonthDatePickerField\s+compact/, "营业额日期控件必须使用紧凑模式，为排行保留首屏空间");
+assert.match(flatListSource, /<WheelDateField\s+compact/, "营业额日期控件必须使用紧凑模式，为排行保留首屏空间");
+// 2026-12-18：日期改为底部年月日滚轮，不弹键盘；范围仍按最近 18 个月到今天。
+assert.doesNotMatch(screenSource, /MonthDatePickerField/, "营业额日期已改为滚轮，不再用日历字段");
+assert.match(
+  flatListSource,
+  /<WheelDateField\s+compact\s+value=\{selectedDate\}\s+minDate=\{dateBounds\.minDate\}\s+maxDate=\{dateBounds\.maxDate\}[\s\S]*?onChange=\{\(date\) => setActivePeriod\(getRevenuePeriodForDate\(mode, date\), date\)\}/,
+  "滚轮沿用营业额的可选范围，选完按所选日期切换期间",
+);
 assert.doesNotMatch(flatListSource, /supplierPage|pageSize|pagination|slice\(/i, "营业额分店排行不得分页或截断");
 assert.match(flatListSource, /<RefreshControl[\s\S]*?onRefresh=\{refresh\}/, "主列表必须保留下拉刷新");
 assert.match(flatListSource, /summaryLoading/, "主列表必须合并白名单与营业额加载状态");
@@ -352,5 +360,25 @@ for (const field of [
   assert.ok(heroSource.includes(field), `全店汇总卡必须仍显示 ${field}`);
 }
 assert.doesNotMatch(source, /detailHorizontalScroll|detailHorizontalContent|minWidth: 500/, "明细抽屉卡片不再需要横向滚动");
+
+// ===== 按节日对比同期 =====
+assert.equal(useHolidayAlignStore.getState().enabledAccount, null, "节日对比开关必须默认关闭");
+assert.match(
+  hubSource,
+  /const holidayAligned = Boolean\(accountIdentity\) && holidayAlignedAccount === accountIdentity;/,
+  "离开报表页会重建页面，开关必须放在页面外的 store；按账号判断，换人登录仍是关闭",
+);
+assert.equal(
+  (hubSource.match(/holidayAligned=\{holidayAligned\}\s*onHolidayAlignedChange=\{setHolidayAligned\}/g) ?? []).length,
+  2,
+  "营业额与商品两个页签必须共用报表中心的同一个开关状态",
+);
+assert.match(source, /buildQuery\(period, detailBranchCodes, holidayAligned\)/, "分店明细必须与汇总使用同一个同期");
+assert.match(source, /mode !== "month" \? \(\s*<HolidayAlignRow/, "月视图不显示节日对比开关");
+assert.match(
+  detailRowSource,
+  /holidayAlignment && isDailyRow\(item\) \?[\s\S]*?getPairedCompareDate\(item\.date, detailParams\.startDate, detailParams\.compareStartDate\)/,
+  "打开开关后每日明细必须写明去年对应的日期",
+);
 
 console.log("revenue-report-screen-contract.test.ts: ok");

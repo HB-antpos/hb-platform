@@ -5,7 +5,7 @@ import { IconButton, Text } from "react-native-paper";
 import { BusinessSheet } from "@/components/ui/BusinessSheet";
 import { HB_COLORS, HB_SPACING } from "@/shared/theme/tokens";
 import { appDownloadsApi } from "./api";
-import { fmt, formatDateTime, type Copy } from "./copy";
+import { fmt, formatUtcDateTime, type Copy } from "./copy";
 import { buildStableAndroidDownloadUrl } from "./logic";
 import { safeHttpUrl, useLinkActions, type QrTarget } from "./share-sheet";
 import type {
@@ -289,7 +289,7 @@ export function AndroidBuildCard({
               {mirror ? <StatusDot tone={mirror.tone} /> : null}
               <Text style={[ui.caption, ui.flexText]}>
                 {fmt(copy.download.builtAt, {
-                  time: formatDateTime(build.completedAt ?? build.createdAt),
+                  time: formatUtcDateTime(build.completedAt ?? build.createdAt),
                 })}
                 {mirror ? ` · ${mirror.label}` : ""}
               </Text>
@@ -438,7 +438,7 @@ export function BuildHistorySheet({
                     {build.appVersion ?? "—"} ({build.appBuildVersion ?? "—"})
                   </Text>
                   <Text style={ui.caption}>
-                    {formatDateTime(build.completedAt ?? build.createdAt)} ·{" "}
+                    {formatUtcDateTime(build.completedAt ?? build.createdAt)} ·{" "}
                     {build.status ?? "—"}
                   </Text>
                 </View>

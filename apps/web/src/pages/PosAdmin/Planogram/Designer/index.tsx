@@ -14,6 +14,7 @@ import zh from '../planogramMessages.zh.json'
 import { PLANOGRAM_PATH, planogramErrorText, resolvePlanogramError } from '../planogramLogic'
 import { usePlanogramRequest } from '../usePlanogramRequest'
 import DesignerWorkspace from './DesignerWorkspace'
+import ProductActionsHost from './ProductActionsHost'
 import { createDesignerStore, DesignerStoreProvider, useDesignerStore, type DesignerStoreApi } from './useDesignerStore'
 import '../planogram.css'
 import './designer.css'
@@ -55,7 +56,10 @@ export default function PlanogramDesignerPage() {
     return (
       <DesignerStoreProvider store={store}>
         <TabTitle />
-        <DesignerWorkspace canEdit={access.canEditPlanogram} canManage={access.canManagePlanogram} canView={access.canViewPlanogram} onReload={() => setNonce((value) => value + 1)} />
+        {/* 选中商品的改价 / 打折 / 改等级：宿主包在工作区外面，弹窗也由它渲染（原因见 ProductActionsHost） */}
+        <ProductActionsHost>
+          <DesignerWorkspace canEdit={access.canEditPlanogram} canManage={access.canManagePlanogram} canView={access.canViewPlanogram} onReload={() => setNonce((value) => value + 1)} />
+        </ProductActionsHost>
       </DesignerStoreProvider>
     )
   }

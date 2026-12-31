@@ -82,7 +82,7 @@ export function useForegroundUpdateCheckInterval(
       onTick: () => onTickRef.current(),
       intervalMs,
     });
-    interval.sync(AppState.currentState);
+    interval.sync(AppState.currentState as AppStateStatus);
     const subscription = AppState.addEventListener("change", (nextState) => {
       interval.sync(nextState);
     });

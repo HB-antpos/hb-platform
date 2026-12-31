@@ -35,6 +35,14 @@ namespace BlazorApp.Api.Controllers.React
             return Ok(await _service.GetStoreOptionsAsync());
         }
 
+        // 「指定单台」的设备选项同理：只要求广告查看权限，不要求设备管理权限。
+        [HttpGet("device-options")]
+        [Authorize(Policy = Permissions.Advertisements.View)]
+        public async Task<ActionResult<ApiResponse<List<AdvertisementDeviceOptionDto>>>> DeviceOptions()
+        {
+            return Ok(await _service.GetDeviceOptionsAsync());
+        }
+
         [HttpGet("{id}")]
         [Authorize(Policy = Permissions.Advertisements.View)]
         public async Task<ActionResult<ApiResponse<AdvertisementDetailDto>>> Get(string id)

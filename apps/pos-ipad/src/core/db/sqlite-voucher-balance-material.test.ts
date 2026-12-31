@@ -93,6 +93,43 @@ test("启动恢复只枚举已 Synced 的正余额确认，零余额和不可确
   });
 });
 
+test("启动恢复带时间窗时只枚举不早于时间窗的订单", async () => {
+  await withFixture(async ({ connection, materials }) => {
+    await materials.saveConfirmation("voucher-attempt-1", {
+      status: "confirmed",
+      remainingCents: 625,
+      confirmedAtIso: NOW,
+    });
+    await connection.run(
+      "UPDATE local_orders SET state = 'Synced' WHERE order_guid = ?",
+      [ORDER_GUID],
+    );
+
+    // 订单售出时间 = NOW：时间窗起点不晚于它才列出。
+    assert.equal(
+      (await materials.listSyncedPendingPrints(200, NOW)).length,
+      1,
+    );
+    assert.equal(
+      (
+        await materials.listSyncedPendingPrints(
+          200,
+          "2026-07-30T12:00:00.000Z",
+        )
+      ).length,
+      1,
+    );
+    assert.deepEqual(
+      await materials.listSyncedPendingPrints(200, "2026-07-31T00:00:00.001Z"),
+      [],
+    );
+    await assert.rejects(
+      materials.listSyncedPendingPrints(200, " "),
+      /cutoff is invalid/u,
+    );
+  });
+});
+
 test("启动恢复会越过前 200 笔不可打印快照继续找到后续正余额", async () => {
   const rows = Array.from({ length: 201 }, (_, index) => {
     const suffix = String(index).padStart(3, "0");

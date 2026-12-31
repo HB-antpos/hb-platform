@@ -2,6 +2,8 @@ import type { SqliteConnectionPort } from "@hb/pos-db/core/db/types";
 
 export type StoredReceiptCompletionSettlement = Readonly<{
   cashChangeCents: number;
+  /** 顾客实际递来的现金；审计里证明不了时为 null，票面只印找零、不印实收。 */
+  cashTenderedCents: number | null;
 }>;
 
 type CompletionAuditRow = Readonly<{
@@ -62,60 +64,8 @@ export class ReceiptCompletionSettlementRepository {
     const correlationId = strictText(completion?.correlation_id);
     if (!correlationId) return null;
 
-    const mixedCashRows = await this.connection.getAll<CompletionAuditRow>(
-      `SELECT event_type, correlation_id, payload_json
-       FROM audit_events
-       WHERE order_guid = ?
-         AND event_type = 'MIXED_CASH_TENDER_APPENDED'
-       ORDER BY occurred_at_iso ASC, event_id ASC`,
-      [orderGuid],
-    );
-
-    const cashTenderRows = await this.connection.getAll<TenderProofRow>(
-      `SELECT
-         tender_guid,
-         method,
-         amount_cents,
-         payment_attempt_id,
-         (SELECT COUNT(*)
-          FROM payment_tender_reversal_links reversal
-          WHERE reversal.order_guid = order_tenders.order_guid
-            AND reversal.source_tender_guid = order_tenders.tender_guid) AS reversal_count
-       FROM order_tenders
-       WHERE order_guid = ?
-         AND method = 'cash'
-         AND amount_cents > 0
-         AND NOT EXISTS (
-           SELECT 1
-           FROM payment_tender_reversal_links reversal
-           WHERE reversal.order_guid = order_tenders.order_guid
-             AND reversal.source_tender_guid = order_tenders.tender_guid
-         )
-       ORDER BY created_at_iso ASC, tender_guid ASC`,
-      [orderGuid],
-    );
-    if (cashTenderRows.length === 0) return null;
-
-    const cashProofs: MixedCashAppendProof[] = [];
-    for (const tender of cashTenderRows) {
-      const tenderGuid = strictText(tender.tender_guid);
-      if (
-        !tenderGuid ||
-        tender.method !== "cash" ||
-        !isPositiveCents(tender.amount_cents) ||
-        tender.payment_attempt_id !== null ||
-        tender.reversal_count !== 0
-      ) {
-        return null;
-      }
-      const matchingRows = mixedCashRows.filter((row) =>
-        auditPayload(row.payload_json)?.tenderGuid === tenderGuid
-      );
-      if (matchingRows.length !== 1) return null;
-      const proof = mixedCashAppendProof(matchingRows[0]);
-      if (!proof || proof.appliedCents !== tender.amount_cents) return null;
-      cashProofs.push(proof);
-    }
+    const cashProofs = await this.readMixedCashProofs(orderGuid);
+    if (!cashProofs) return null;
 
     if (completion.event_type === "PAYMENT_MIXED_CASH_COMPLETE") {
       const payload = auditPayload(completion.payload_json);
@@ -182,14 +132,106 @@ export class ReceiptCompletionSettlementRepository {
       return null;
     }
 
-    const cashChangeCents = cashProofs.reduce(
-      (total, proof) => total + proof.cashChangeCents,
-      0,
-    );
-    return Number.isSafeInteger(cashChangeCents)
-      ? { cashChangeCents }
-      : null;
+    return sumCashProofs(cashProofs);
   }
+
+  /**
+   * 刷卡或用券收尾的混合单，小票在完成审计落库之前就要渲染；这里用已追加的现金记录给出实收与找零。
+   *
+   * 此时还没有完成审计可依据，所以只认「每笔现金都未撤销、逐笔对得上追加审计、且都是部分现金的精确结算」；
+   * 任何一项对不上都返回 null，调用方按「不印实收 / 找零」处理，不能推算。
+   */
+  public async getAppendedMixedCashSettlement(
+    orderGuid: string,
+  ): Promise<StoredReceiptCompletionSettlement | null> {
+    if (typeof orderGuid !== "string" || !orderGuid.trim()) return null;
+
+    const cashProofs = await this.readMixedCashProofs(orderGuid);
+    if (!cashProofs || cashProofs.some((proof) => !isExactCashAppendProof(proof))) {
+      return null;
+    }
+    return sumCashProofs(cashProofs);
+  }
+
+  /** 未撤销的现金 tender 必须逐笔对上唯一一条追加审计；没有现金或任何一笔对不上都返回 null。 */
+  private async readMixedCashProofs(
+    orderGuid: string,
+  ): Promise<readonly MixedCashAppendProof[] | null> {
+    const mixedCashRows = await this.connection.getAll<CompletionAuditRow>(
+      `SELECT event_type, correlation_id, payload_json
+       FROM audit_events
+       WHERE order_guid = ?
+         AND event_type = 'MIXED_CASH_TENDER_APPENDED'
+       ORDER BY occurred_at_iso ASC, event_id ASC`,
+      [orderGuid],
+    );
+
+    const cashTenderRows = await this.connection.getAll<TenderProofRow>(
+      `SELECT
+         tender_guid,
+         method,
+         amount_cents,
+         payment_attempt_id,
+         (SELECT COUNT(*)
+          FROM payment_tender_reversal_links reversal
+          WHERE reversal.order_guid = order_tenders.order_guid
+            AND reversal.source_tender_guid = order_tenders.tender_guid) AS reversal_count
+       FROM order_tenders
+       WHERE order_guid = ?
+         AND method = 'cash'
+         AND amount_cents > 0
+         AND NOT EXISTS (
+           SELECT 1
+           FROM payment_tender_reversal_links reversal
+           WHERE reversal.order_guid = order_tenders.order_guid
+             AND reversal.source_tender_guid = order_tenders.tender_guid
+         )
+       ORDER BY created_at_iso ASC, tender_guid ASC`,
+      [orderGuid],
+    );
+    if (cashTenderRows.length === 0) return null;
+
+    const cashProofs: MixedCashAppendProof[] = [];
+    for (const tender of cashTenderRows) {
+      const tenderGuid = strictText(tender.tender_guid);
+      if (
+        !tenderGuid ||
+        tender.method !== "cash" ||
+        !isPositiveCents(tender.amount_cents) ||
+        tender.payment_attempt_id !== null ||
+        tender.reversal_count !== 0
+      ) {
+        return null;
+      }
+      const matchingRows = mixedCashRows.filter((row) =>
+        auditPayload(row.payload_json)?.tenderGuid === tenderGuid
+      );
+      if (matchingRows.length !== 1) return null;
+      const proof = mixedCashAppendProof(matchingRows[0]);
+      if (!proof || proof.appliedCents !== tender.amount_cents) return null;
+      cashProofs.push(proof);
+    }
+    return cashProofs;
+  }
+}
+
+function sumCashProofs(
+  proofs: readonly MixedCashAppendProof[],
+): StoredReceiptCompletionSettlement | null {
+  let cashChangeCents = 0;
+  let cashTenderedCents = 0;
+  for (const proof of proofs) {
+    cashChangeCents += proof.cashChangeCents;
+    cashTenderedCents += proof.tenderedCents;
+  }
+  if (!Number.isSafeInteger(cashChangeCents)) return null;
+  return {
+    cashChangeCents,
+    cashTenderedCents:
+      Number.isSafeInteger(cashTenderedCents) && cashTenderedCents >= cashChangeCents
+        ? cashTenderedCents
+        : null,
+  };
 }
 
 function completionSettlement(
@@ -204,7 +246,19 @@ function completionSettlement(
   }
   const payload = auditPayload(row.payload_json);
   const changeCents = payload?.changeCents;
-  return isNonNegativeCents(changeCents) ? { cashChangeCents: changeCents } : null;
+  if (!isNonNegativeCents(changeCents)) return null;
+  // 纯现金完成审计同时记了取整后的现金应收，实收 = 应收 + 找零；退款单应收为负，不存在实收。
+  const cashDueCents = payload?.cashDueCents;
+  const cashTenderedCents = isNonNegativeCents(cashDueCents)
+    ? cashDueCents + changeCents
+    : null;
+  return {
+    cashChangeCents: changeCents,
+    cashTenderedCents:
+      cashTenderedCents !== null && Number.isSafeInteger(cashTenderedCents)
+        ? cashTenderedCents
+        : null,
+  };
 }
 
 type MixedCashAppendProof = Readonly<{

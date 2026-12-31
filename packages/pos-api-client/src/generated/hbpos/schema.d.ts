@@ -4853,6 +4853,47 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/app-updates/pos-ipad/android-ota": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: {
+                    runtimeVersion?: string;
+                    currentUpdateId?: string;
+                    currentUpdateGroupId?: string;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "text/plain": components["schemas"]["PosIpadAndroidOtaUpdateResponseApiResult"];
+                        "application/json": components["schemas"]["PosIpadAndroidOtaUpdateResponseApiResult"];
+                        "text/json": components["schemas"]["PosIpadAndroidOtaUpdateResponseApiResult"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/stores/current/pos-settings/sync": {
         parameters: {
             query?: never;
@@ -5053,6 +5094,125 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/remote-maintenance/android-client": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "text/plain": components["schemas"]["RemoteMaintenanceAndroidClientResponse"];
+                        "application/json": components["schemas"]["RemoteMaintenanceAndroidClientResponse"];
+                        "text/json": components["schemas"]["RemoteMaintenanceAndroidClientResponse"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/remote-maintenance/android-register": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": components["schemas"]["RemoteMaintenanceAndroidRegisterRequest"];
+                    "text/json": components["schemas"]["RemoteMaintenanceAndroidRegisterRequest"];
+                    "application/*+json": components["schemas"]["RemoteMaintenanceAndroidRegisterRequest"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "text/plain": components["schemas"]["RemoteMaintenanceCommitResponse"];
+                        "application/json": components["schemas"]["RemoteMaintenanceCommitResponse"];
+                        "text/json": components["schemas"]["RemoteMaintenanceCommitResponse"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/remote-maintenance/android-heartbeat": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": components["schemas"]["RemoteMaintenanceAndroidHeartbeatRequest"];
+                    "text/json": components["schemas"]["RemoteMaintenanceAndroidHeartbeatRequest"];
+                    "application/*+json": components["schemas"]["RemoteMaintenanceAndroidHeartbeatRequest"];
+                };
+            };
+            responses: {
+                /** @description No Content */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/remote-maintenance/artifacts/{kind}": {
         parameters: {
             query?: never;
@@ -5082,6 +5242,91 @@ export interface paths {
         };
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/stores/current/screen-messages/pending": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: {
+                    knownHash?: string;
+                    caps?: string;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "text/plain": components["schemas"]["PosScreenMessageSyncDtoApiResult"];
+                        "application/json": components["schemas"]["PosScreenMessageSyncDtoApiResult"];
+                        "text/json": components["schemas"]["PosScreenMessageSyncDtoApiResult"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/stores/current/screen-messages/{id}/ack": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": components["schemas"]["PosScreenMessageAckRequest"];
+                    "text/json": components["schemas"]["PosScreenMessageAckRequest"];
+                    "application/*+json": components["schemas"]["PosScreenMessageAckRequest"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "text/plain": components["schemas"]["PosScreenMessageAckResultDtoApiResult"];
+                        "application/json": components["schemas"]["PosScreenMessageAckResultDtoApiResult"];
+                        "text/json": components["schemas"]["PosScreenMessageAckResultDtoApiResult"];
+                    };
+                };
+            };
+        };
         delete?: never;
         options?: never;
         head?: never;
@@ -5435,6 +5680,51 @@ export interface paths {
                         "text/plain": components["schemas"]["SquareDirectOriginResponseApiResult"];
                         "application/json": components["schemas"]["SquareDirectOriginResponseApiResult"];
                         "text/json": components["schemas"]["SquareDirectOriginResponseApiResult"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/square/refunds/{refundId}/claim": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    refundId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": components["schemas"]["SquareDirectRefundClaimRequest"];
+                    "text/json": components["schemas"]["SquareDirectRefundClaimRequest"];
+                    "application/*+json": components["schemas"]["SquareDirectRefundClaimRequest"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "text/plain": components["schemas"]["SquareDirectRefundClaimResponseApiResult"];
+                        "application/json": components["schemas"]["SquareDirectRefundClaimResponseApiResult"];
+                        "text/json": components["schemas"]["SquareDirectRefundClaimResponseApiResult"];
                     };
                 };
             };
@@ -5847,6 +6137,43 @@ export interface paths {
                         "text/plain": components["schemas"]["StoreReceiptProfileAckResultDtoApiResult"];
                         "application/json": components["schemas"]["StoreReceiptProfileAckResultDtoApiResult"];
                         "text/json": components["schemas"]["StoreReceiptProfileAckResultDtoApiResult"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/supplier-assistant/token": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "text/plain": components["schemas"]["SupplierAssistantTokenResponseApiResult"];
+                        "application/json": components["schemas"]["SupplierAssistantTokenResponseApiResult"];
+                        "text/json": components["schemas"]["SupplierAssistantTokenResponseApiResult"];
                     };
                 };
             };
@@ -6375,6 +6702,7 @@ export interface components {
             lookupCodeNormalized?: string | null;
             found?: boolean;
             item?: components["schemas"]["CatalogLookupItemDto"];
+            candidates?: components["schemas"]["CatalogLookupItemDto"][] | null;
         };
         CatalogLookupResponseApiResult: {
             success?: boolean;
@@ -6856,6 +7184,10 @@ export interface components {
             reservationToken?: string | null;
             cardTransactions?: components["schemas"]["CardTransactionDto"][] | null;
             idempotencyKey?: string | null;
+            /** Format: double */
+            cashTenderedAmount?: number | null;
+            /** Format: double */
+            cashChangeAmount?: number | null;
         };
         InstallmentAppendPaymentResponse: {
             /** Format: uuid */
@@ -7118,6 +7450,10 @@ export interface components {
             reservationToken?: string | null;
             cardTransactions?: components["schemas"]["CardTransactionDto"][] | null;
             idempotencyKey?: string | null;
+            /** Format: double */
+            cashTenderedAmount?: number | null;
+            /** Format: double */
+            cashChangeAmount?: number | null;
         };
         InstallmentPaymentDto: {
             /** Format: uuid */
@@ -7134,6 +7470,10 @@ export interface components {
             cardTransactions?: components["schemas"]["CardTransactionDto"][] | null;
             idempotencyKey?: string | null;
             cashierName?: string | null;
+            /** Format: double */
+            cashTenderedAmount?: number | null;
+            /** Format: double */
+            cashChangeAmount?: number | null;
         };
         /**
          * Format: int32
@@ -7200,6 +7540,10 @@ export interface components {
             reference?: string | null;
             reservationToken?: string | null;
             cardTransactions?: components["schemas"]["CardTransactionDto"][] | null;
+            /** Format: double */
+            cashTenderedAmount?: number | null;
+            /** Format: double */
+            cashChangeAmount?: number | null;
         };
         InstallmentRepaymentClaimCreateRequest: {
             /** Format: uuid */
@@ -7870,6 +8214,10 @@ export interface components {
             actualAmount?: number;
             lines?: components["schemas"]["OrderHistoryLineDto"][] | null;
             payments?: components["schemas"]["OrderHistoryPaymentDto"][] | null;
+            /** Format: double */
+            cashTenderedAmount?: number | null;
+            /** Format: double */
+            cashChangeAmount?: number | null;
         };
         OrderHistoryDetailsDtoApiResult: {
             success?: boolean;
@@ -8070,6 +8418,11 @@ export interface components {
             lines?: components["schemas"]["OrderLineSyncDto"][] | null;
             payments?: components["schemas"]["PaymentSyncDto"][] | null;
             heldOrderSource?: components["schemas"]["HeldOrderSourceDto"];
+            receiptShareToken?: string | null;
+            /** Format: double */
+            cashTenderedAmount?: number | null;
+            /** Format: double */
+            cashChangeAmount?: number | null;
         };
         OrderSyncResponse: {
             /** Format: uuid */
@@ -8144,6 +8497,21 @@ export interface components {
             errorCode?: string | null;
             message?: string | null;
         };
+        PosIpadAndroidOtaUpdateResponse: {
+            state?: string | null;
+            policyVersion?: string | null;
+            channel?: string | null;
+            runtimeVersion?: string | null;
+            androidUpdateId?: string | null;
+            updateGroupId?: string | null;
+            releaseMessage?: string | null;
+        };
+        PosIpadAndroidOtaUpdateResponseApiResult: {
+            success?: boolean;
+            data?: components["schemas"]["PosIpadAndroidOtaUpdateResponse"];
+            errorCode?: string | null;
+            message?: string | null;
+        };
         PosIpadAppUpdateResponse: {
             enabled?: boolean;
             minimumSupportedVersion?: string | null;
@@ -8170,6 +8538,63 @@ export interface components {
         PosIpadOtaUpdateResponseApiResult: {
             success?: boolean;
             data?: components["schemas"]["PosIpadOtaUpdateResponse"];
+            errorCode?: string | null;
+            message?: string | null;
+        };
+        PosScreenMessageAckRequest: {
+            cashierId?: string | null;
+            cashierName?: string | null;
+            /** Format: int32 */
+            minimizeCount?: number;
+            appVersion?: string | null;
+        };
+        PosScreenMessageAckResultDto: {
+            id?: string | null;
+            /** Format: date-time */
+            ackedAtUtc?: string;
+        };
+        PosScreenMessageAckResultDtoApiResult: {
+            success?: boolean;
+            data?: components["schemas"]["PosScreenMessageAckResultDto"];
+            errorCode?: string | null;
+            message?: string | null;
+        };
+        PosScreenMessageDto: {
+            id?: string | null;
+            body?: string | null;
+            isUrgent?: boolean;
+            senderName?: string | null;
+            targetAllDevices?: boolean;
+            /** Format: date-time */
+            createdAtUtc?: string;
+            /** Format: date-time */
+            expiresAtUtc?: string;
+            images?: components["schemas"]["PosScreenMessageImageDto"][] | null;
+            kind?: string | null;
+            /** Format: int32 */
+            scorePercent?: number | null;
+            /** Format: date-time */
+            capturedAtUtc?: string | null;
+        };
+        PosScreenMessageImageDto: {
+            id?: string | null;
+            url?: string | null;
+            /** Format: int32 */
+            width?: number | null;
+            /** Format: int32 */
+            height?: number | null;
+            role?: string | null;
+        };
+        PosScreenMessageSyncDto: {
+            changed?: boolean;
+            hash?: string | null;
+            messages?: components["schemas"]["PosScreenMessageDto"][] | null;
+            /** Format: date-time */
+            serverTimeUtc?: string;
+        };
+        PosScreenMessageSyncDtoApiResult: {
+            success?: boolean;
+            data?: components["schemas"]["PosScreenMessageSyncDto"];
             errorCode?: string | null;
             message?: string | null;
         };
@@ -8260,12 +8685,54 @@ export interface components {
         };
         /** @enum {string} */
         ProviderSubmissionState: "NotSubmitted" | "Submitted" | "Unknown";
+        RemoteMaintenanceAndroidArtifact: {
+            version?: string | null;
+            /** Format: int64 */
+            versionCode?: number;
+            versionName?: string | null;
+            fileName?: string | null;
+            sha256?: string | null;
+            /** Format: int64 */
+            sizeBytes?: number;
+            packageName?: string | null;
+            signingCertificateSha256?: string | null;
+            downloadUrl?: string | null;
+        };
+        RemoteMaintenanceAndroidClientResponse: {
+            idServer?: string | null;
+            relayServer?: string | null;
+            publicKey?: string | null;
+            artifact?: components["schemas"]["RemoteMaintenanceAndroidArtifact"];
+        };
+        RemoteMaintenanceAndroidHeartbeatRequest: {
+            /** Format: uuid */
+            deviceId?: string;
+            monitorToken?: string | null;
+            /** Format: int64 */
+            sequence?: number;
+            clientVersion?: string | null;
+            serviceStatus?: string | null;
+        };
+        RemoteMaintenanceAndroidRegisterRequest: {
+            /** Format: uuid */
+            operationId?: string;
+            rustdeskId?: string | null;
+            clientVersion?: string | null;
+            password?: string | null;
+            deviceModel?: string | null;
+        };
         RemoteMaintenanceCommitRequest: {
             /** Format: uuid */
             operationId?: string;
             rustdeskId?: string | null;
             clientVersion?: string | null;
             password?: string | null;
+        };
+        RemoteMaintenanceCommitResponse: {
+            /** Format: uuid */
+            deviceId?: string;
+            monitorToken?: string | null;
+            heartbeatUrl?: string | null;
         };
         RemoteMaintenancePrepareRequest: {
             /** Format: uuid */
@@ -8715,6 +9182,24 @@ export interface components {
             errorCode?: string | null;
             message?: string | null;
         };
+        SquareDirectRefundClaimRequest: {
+            environment?: string | null;
+            paymentId?: string | null;
+            amountMoney?: components["schemas"]["SquareMoneyDto"];
+            cashierId?: string | null;
+            authorizedBy?: string | null;
+        };
+        SquareDirectRefundClaimResponse: {
+            refundId?: string | null;
+            environment?: string | null;
+            paymentId?: string | null;
+        };
+        SquareDirectRefundClaimResponseApiResult: {
+            success?: boolean;
+            data?: components["schemas"]["SquareDirectRefundClaimResponse"];
+            errorCode?: string | null;
+            message?: string | null;
+        };
         SquareLocationDto: {
             id?: string | null;
             name?: string | null;
@@ -8981,6 +9466,20 @@ export interface components {
         StringApiResult: {
             success?: boolean;
             data?: string | null;
+            errorCode?: string | null;
+            message?: string | null;
+        };
+        SupplierAssistantTokenResponse: {
+            accessToken?: string | null;
+            /** Format: date-time */
+            expiresAtUtc?: string;
+            storeCode?: string | null;
+            deviceCode?: string | null;
+            apiOrigin?: string | null;
+        };
+        SupplierAssistantTokenResponseApiResult: {
+            success?: boolean;
+            data?: components["schemas"]["SupplierAssistantTokenResponse"];
             errorCode?: string | null;
             message?: string | null;
         };

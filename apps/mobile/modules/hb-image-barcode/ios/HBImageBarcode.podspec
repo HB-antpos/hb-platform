@@ -5,7 +5,7 @@ Pod::Spec.new do |s|
   s.description    = '用 Vision 框架识别相册图片中的一维 / 二维条码；expo-camera 的 scanFromURLAsync 在 iOS 上只支持二维码。'
   s.author         = 'HB'
   s.homepage       = 'https://docs.expo.dev/modules/'
-  s.platforms      = { :ios => '15.1' }
+  s.platforms      = { :ios => '16.4' }
   s.source         = { git: '' }
   s.static_framework = true
 

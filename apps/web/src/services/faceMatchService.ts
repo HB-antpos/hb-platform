@@ -10,6 +10,7 @@ import type {
   FaceConsent,
   FaceConsentWithdrawResult,
   FaceEnrollment,
+  FaceEntryThumbnail,
   FaceGateFacet,
   FaceGateReport,
   FaceHitDetail,
@@ -100,6 +101,12 @@ export function normalizeFaceMatchConfig(value: unknown): FaceMatchConfig {
     unwelcomeReview: permissions.unwelcomeReview === true,
     // 老后端没有这个字段：按没有「抓拍与比对」权限处理。
     resultsView: permissions.resultsView === true,
+    // 2026-11-30 权限拆分新增的四个标志：老后端没有这些字段时按拆分前的口径回退（档案仍归 Manage、命中流仍归看图权限、
+    // 通知仍归复核），页面不因后端先后上线而丢页签；参考照片新接口老后端没有，回退为 false。
+    settingsManage: typeof permissions.settingsManage === 'boolean' ? permissions.settingsManage : permissions.manage === true,
+    hitsView: typeof permissions.hitsView === 'boolean' ? permissions.hitsView : permissions.resultsView === true,
+    hitsNotify: typeof permissions.hitsNotify === 'boolean' ? permissions.hitsNotify : permissions.unwelcomeReview === true,
+    referenceView: permissions.referenceView === true,
   }
   return {
     enabled: raw.enabled === true,
@@ -163,6 +170,8 @@ export function normalizeFaceStoreProfile(value: unknown): FaceStoreProfile {
     privacyContact: asNullableString(raw.privacyContact),
     // 生效值：老后端没有这个字段 / 不是数字时按默认 90（0 是合法值，表示不自动确认，不能被当成缺失）。
     unwelcomeAutoConfirmScore: asNumber(raw.unwelcomeAutoConfirmScore, DEFAULT_UNWELCOME_AUTO_CONFIRM_SCORE),
+    // 老后端没有这个字段时按 0（跟随系统配置）；不认识的数字原样保留，由表单按「不改动」处理。
+    engine: asNumber(raw.engine),
     updatedAtUtc: asNullableString(raw.updatedAtUtc),
     updatedBy: asNullableString(raw.updatedBy),
     effectiveTimeZoneId: asString(raw.effectiveTimeZoneId),
@@ -182,6 +191,7 @@ function normalizeProfileListItem(value: unknown): FaceStoreProfileListItem {
     staffExclusionEnabled: raw.staffExclusionEnabled === true,
     trafficDedupEnabled: raw.trafficDedupEnabled === true,
     unwelcomeListEnabled: raw.unwelcomeListEnabled === true,
+    engine: asNumber(raw.engine),
     crossBorderReviewValid: raw.crossBorderReviewValid === true,
     gateWarningCount: Math.max(0, Math.trunc(asNumber(raw.gateWarningCount))),
     updatedAtUtc: asNullableString(raw.updatedAtUtc),
@@ -330,6 +340,12 @@ export function normalizeFaceUnwelcomeEntry(value: unknown): FaceUnwelcomeEntry 
     daysToExpiry: asNumber(raw.daysToExpiry),
     canApprove: raw.canApprove === true,
     cleanupPending: raw.cleanupPending === true,
+    activationNotices: asStringArray(raw.activationNotices),
+    localPhotosUnusable: raw.localPhotosUnusable === true,
+    // 续期：能否续期只认服务端的 canRenew；renewableUntilUtc 只有「已到期、照片还留着等续期」的条目才有值。
+    // 老后端没有这两个字段时按「不能续期 / 不在保留期内」处理。
+    canRenew: raw.canRenew === true,
+    renewableUntilUtc: asNullableString(raw.renewableUntilUtc),
   }
 }
 
@@ -570,13 +586,19 @@ export async function getFaceStoreProfile(storeCode: string, signal?: AbortSigna
 }
 
 /**
- * 档案请求体（PUT 与 POST .../check 共用）：unwelcomeAutoConfirmScore 始终出现在 JSON 里。
+ * 档案请求体（PUT 与 POST .../check 共用）：unwelcomeAutoConfirmScore 与 engine 始终出现在 JSON 里。
  * 后端把「省略」和 null 都当作「保持库里原值」，所以这里把缺失 / 非数字统一写成 null，绝不静默改写成别的数字；
  * 保存前页面一定先校验过阈值，真正保存时这里就是用户填的数字。
  */
 export function buildProfileRequestBody(payload: FaceStoreProfileUpdateRequest): FaceStoreProfileUpdateRequest {
   const score = payload.unwelcomeAutoConfirmScore
-  return { ...payload, unwelcomeAutoConfirmScore: typeof score === 'number' && Number.isFinite(score) ? score : null }
+  const engine = payload.engine
+  return {
+    ...payload,
+    unwelcomeAutoConfirmScore: typeof score === 'number' && Number.isFinite(score) ? score : null,
+    // 引擎决定人脸发往哪里：只发 0 / 1 / 2，其余一律 null（保持原值），不猜。
+    engine: engine === 0 || engine === 1 || engine === 2 ? engine : null,
+  }
 }
 
 /** 只检查闸门，不保存：用于表单实时提示「缺哪一项」。 */
@@ -676,7 +698,7 @@ export async function withdrawFaceEnrollment(enrollmentId: string, reason: strin
   return normalizeFaceEnrollment(unwrapApiData(response))
 }
 
-// ----- 客流统计（Traffic.View）与审计（Manage） -----
+// ----- 客流统计（StoreTraffic.View，页面 /pos-admin/store-traffic）与审计（Manage） -----
 
 /** from / to 为 yyyy-MM-dd；单日（from == to）时返回分小时明细。 */
 export async function getFaceTraffic(store: string, from: string, to: string, signal?: AbortSignal): Promise<FaceTraffic> {
@@ -769,6 +791,16 @@ export async function setUnwelcomeDisputeNote(entryId: string, note: string): Pr
   return normalizeFaceUnwelcomeEntry(unwrapApiData(response))
 }
 
+/**
+ * 续期：POST /unwelcome/entries/{entryId}/renew，请求体 { expiresAtUtc }（需 Unwelcome.Approve）。
+ * 生效中的条目只是把到期日往后延；已到期且仍在保留期内的条目会用留着的参考照片重新建档并恢复生效。
+ * 新到期时刻必须晚于现在、严格晚于原到期时刻、且不超过现在起 12 个月（服务端强制，页面先按同样规则校验）。
+ */
+export async function renewUnwelcomeEntry(entryId: string, expiresAtUtc: string): Promise<FaceUnwelcomeEntry> {
+  const response = await request.post<Envelope>(`${entryPath(entryId)}/renew`, { expiresAtUtc }, NO_STORE)
+  return normalizeFaceUnwelcomeEntry(unwrapApiData(response))
+}
+
 // ----- 不受欢迎人员名单：复核任务（Review）与误报统计 -----
 
 export async function getUnwelcomeTasks(
@@ -847,6 +879,51 @@ export async function fetchUnwelcomeReferenceImage(taskId: string, index: number
   return fetchImageBlob(`${API_BASE}/unwelcome/tasks/${taskId}/reference/${index}`, signal)
 }
 
+/**
+ * 名单条目的参考照片：GET /unwelcome/entries/{entryId}/photos/{index}（index 从 0 起，张数见条目的 photoCount）。
+ * 权限同「名单条目」列表（Unwelcome.Manage / Approve 任一），服务端每次读取写审计 unwelcome.entry.view-photo；
+ * 待批准 / 生效中 / 到期后仍在保留期内的条目能看，已撤回或保留期已过的返回 FACE_MATCH_IMAGE_GONE。
+ * 只由「查看照片」弹框在切到某张时按需调用，不预取；
+ * 编号与下标发请求前先校验，非法值不发请求。
+ */
+export async function fetchFaceEntryPhoto(entryId: string, index: number, signal?: AbortSignal): Promise<Blob> {
+  if (!IMAGE_PATH_TASK_ID.test(entryId) || !Number.isInteger(index) || index < 0 || index > MAX_REFERENCE_INDEX) {
+    throw invalidImageTarget()
+  }
+  return fetchImageBlob(`${API_BASE}/unwelcome/entries/${entryId}/photos/${index}`, signal)
+}
+
+/** 条目缩略图接口一批最多 30 个条目编号（与后端一致）。 */
+export const ENTRY_THUMBNAIL_BATCH_MAX = 30
+
+/**
+ * 名单条目列表的缩略图批量读取：POST /unwelcome/entries/thumbnails，请求体 { entryIds }，每个条目取第 1 张参考照片。
+ * 权限与条目列表 / 「查看照片」一致（Unwelcome.Manage / Approve 任一）；服务端每个请求只写一条审计 unwelcome.entry.thumbnails.view。
+ * 与命中图缩略图（fetchFaceHitThumbnails，走 results/thumbnails）是两个接口、两批权限：条目编号只发到这里，两边的编号不混发。
+ * 编号不合法的项不发给服务端，结果按 denied 返回；全不合法 / 入参为空不发请求；超过 30 项属于调用方错误，直接抛错。
+ * 返回值是最长边 ≤128 的 JPEG base64：只能交给调用方转成 objectURL 放内存，不得写缓存、存储或日志。
+ */
+export async function fetchFaceEntryThumbnails(entryIds: readonly string[], signal?: AbortSignal): Promise<FaceEntryThumbnail[]> {
+  if (entryIds.length > ENTRY_THUMBNAIL_BATCH_MAX) throw new Error('FACE_MATCH_THUMBNAIL_BATCH_TOO_LARGE')
+  const valid = [...new Set(entryIds.filter((id) => IMAGE_PATH_TASK_ID.test(id)))]
+  const returned = new Map<string, FaceEntryThumbnail>()
+  if (valid.length > 0) {
+    const response = await request.post<Envelope>(
+      `${API_BASE}/unwelcome/entries/thumbnails`,
+      { entryIds: valid },
+      { signal, ...NO_STORE },
+    )
+    for (const item of asArray(asRecord(unwrapApiData(response)).items, asRecord)) {
+      // 这个接口只会返回 kind=entry；别的种类一律丢弃，不当成条目缩略图。
+      if (item.kind !== 'entry') continue
+      const entryId = asString(item.id)
+      const status = asString(item.status, 'denied')
+      returned.set(entryId, { entryId, status, imageBase64: status === 'ok' ? asNullableString(item.imageBase64) : null })
+    }
+  }
+  return entryIds.map((entryId) => returned.get(entryId) ?? { entryId, status: 'denied', imageBase64: null })
+}
+
 // ───────────── 抓拍与比对结果 ─────────────
 
 /** 后端单页上限 50。 */
@@ -878,7 +955,7 @@ export async function getFaceCaptureResults(
 }
 
 /**
- * 抓拍详情抽屉的补充信息：GET /results/hits/{taskId}/detail（需 FaceCapture.Images.View，门店范围同命中流）。
+ * 抓拍详情抽屉的补充信息：GET /results/hits/{taskId}/detail（能看命中流 hitsView 即可，门店范围同命中流）。
  * 名单目标图张数 + 命中通知的收件人姓名与已读状态；不含图片、不含账号标识，服务端不写审计。
  * 只在抽屉打开且这条抓拍有命中时调用一次；任务编号发请求前先校验，非法编号不发请求（按「任务不存在」处理）。
  */
@@ -899,7 +976,7 @@ export async function fetchFaceCaptureResultImage(captureId: string, imageId: st
   return fetchImageBlob(`${API_BASE}/results/${captureId}/images/${imageId}`, signal)
 }
 
-// ───────────── 名单命中流（以命中任务为主表，FaceCapture.Images.View） ─────────────
+// ───────────── 名单命中流（以命中任务为主表，hitsView = Images.View / Hits.View / Review / Notify 任一） ─────────────
 
 const HIT_STATUSES: readonly FaceHitStatus[] = ['all', 'unread', 'pending', 'autoConfirmed', 'confirmed', 'dismissed']
 
@@ -951,10 +1028,22 @@ export async function markAllFaceHitsRead(): Promise<void> {
   await request.post<Envelope>(`${NOTIFICATIONS_API_BASE}/read-all`, undefined, { params: { type: FACE_HIT_NOTIFICATION_TYPE }, ...NO_STORE })
 }
 
-/** 命中图原图：GET /results/hits/{taskId}/image（FaceCapture.Images.View，服务端每次读取写审计）。只由详情抽屉按需调用。 */
+/** 命中图原图：GET /results/hits/{taskId}/image（能看命中流 hitsView 即可，服务端每次读取写审计）。只由详情抽屉按需调用。 */
 export async function fetchFaceHitImage(taskId: string, signal?: AbortSignal): Promise<Blob> {
   if (!IMAGE_PATH_TASK_ID.test(taskId)) throw invalidImageTarget()
   return fetchImageBlob(`${API_BASE}/results/hits/${taskId}/image`, signal)
+}
+
+/**
+ * 命中的名单参考照片：GET /results/hits/{taskId}/reference/{index}（index 从 0 起，张数见命中详情的 targetPhotoCount）。
+ * 需要 referenceView（Hits.View / Review / Notify 任一；只有 Images.View 不行），服务端每次查看写审计。
+ * 只由详情抽屉的名单目标图按需调用；编号与下标发请求前先校验，非法值不发请求。
+ */
+export async function fetchFaceHitReferenceImage(taskId: string, index: number, signal?: AbortSignal): Promise<Blob> {
+  if (!IMAGE_PATH_TASK_ID.test(taskId) || !Number.isInteger(index) || index < 0 || index > MAX_REFERENCE_INDEX) {
+    throw invalidImageTarget()
+  }
+  return fetchImageBlob(`${API_BASE}/results/hits/${taskId}/reference/${index}`, signal)
 }
 
 /** 后端缩略图接口一批最多 30 项。 */

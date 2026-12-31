@@ -3,7 +3,7 @@
 // 内容抽成 SettingsPanel（不含页面框架与权限守卫），供「人脸比对」合并页（FaceHubScreen）的「设置」页签嵌入；
 // FaceMatchSettingsScreen 保留原页面外壳（框架 + 守卫）。旧路由 face-match-settings 现在重定向到合并页，外壳不再被路由使用。
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Alert, KeyboardAvoidingView, Platform, ScrollView, StyleSheet, View } from "react-native";
+import { Alert, KeyboardAvoidingView, Platform, ScrollView, StyleSheet, View, type ViewInstance } from "react-native";
 import { useRouter } from "expo-router";
 import { ActivityIndicator, Snackbar, Text } from "react-native-paper";
 import { EmptyState } from "@/components/ui/EmptyState";
@@ -52,7 +52,7 @@ export function SettingsPanel() {
   const allowLeaveRef = useRef(false);
   // 键盘避让要知道本区域顶部离窗口顶部多远：嵌进合并页后上面多了页签条，KeyboardAvoidingView 自己只量得出相对父容器的位置，
   // 所以在外层容器上量一次「窗口内 y」当作 keyboardVerticalOffset（布局变化、页签重新显示时都会重新量）。
-  const areaRef = useRef<View>(null);
+  const areaRef = useRef<ViewInstance>(null);
   const [keyboardOffset, setKeyboardOffset] = useState(0);
   const measureArea = useCallback(() => {
     areaRef.current?.measureInWindow((_x, y) => setKeyboardOffset((previous) => (previous === y ? previous : y)));

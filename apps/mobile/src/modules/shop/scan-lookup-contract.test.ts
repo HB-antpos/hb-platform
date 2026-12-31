@@ -21,6 +21,7 @@ for (const matchType of [
   "productCode",
   "locationBarcode",
   "locationCode",
+  "caseCode",
 ]) {
   assert.match(
     orderTypesSource,
@@ -37,5 +38,13 @@ assert.match(
   /return normalizeStoreOrderScanLookupResult\(response\.data, barcode\)/,
   "扫码 API 必须把后端 matchType 交给统一 normalizer",
 );
+
+// 只有「先查、再问件数」的入口声明认箱码；查完直接加购的旧接口不能带，否则一箱会按起订量加进去。
+const lookupSource = apiSource.slice(
+  apiSource.indexOf("export async function lookupProductsByBarcode"),
+  apiSource.indexOf("export async function scanLookupAndAddToCart"),
+);
+assert.match(lookupSource, /acceptCaseCode: true/);
+assert.equal(apiSource.split("acceptCaseCode").length - 1, 1, "scan-lookup-add 不得声明 acceptCaseCode");
 
 console.log("scan-lookup-contract.test.ts: ok");

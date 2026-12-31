@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import {
   normalizeCartonDetail,
   normalizeCartonList,
+  normalizeCartonLookup,
+  normalizeCopy,
   normalizeDestinations,
   normalizeIncoming,
   normalizeLocate,
@@ -14,13 +16,18 @@ import {
   readPackingError,
 } from "./api-normalization";
 import {
+  adjustScanSession,
   allCartonsChecked,
   buildCartonLabelPayload,
   buildPalletLabelPayload,
+  canLoadMoreCartons,
+  canReopenAt,
   cartonDisplayState,
   cartonLabelPreview,
+  cartonPlace,
   cartonViewMode,
   clampCopies,
+  clampCopyCount,
   destinationFormError,
   destinationFormOf,
   destinationRequestOf,
@@ -29,11 +36,17 @@ import {
   findCartonItemByCode,
   findPalletCartonByCode,
   formatLabelTime,
+  formatStamp,
   groupLocateRows,
   groupLocateSections,
   inTransitCartons,
   isShippableDestination,
+  itemsByQuantity,
+  lastModification,
+  newUnitDestinationForm,
   looksLikePackCode,
+  nextScanSession,
+  normalizeRemark,
   orderCartonItems,
   orderProgress,
   packTopUp,
@@ -43,18 +56,23 @@ import {
   palletViewMode,
   parseQuantityInput,
   parseWeightInput,
+  productCodesText,
   receiveBlockKind,
   receiveOwnerCode,
+  reconcileScanSession,
   resolveActiveOwner,
   resolveScanQuantity,
   savedOwnerCode,
+  scanSessionTotal,
   sharedOrderNo,
   splitDestinations,
   splitPackNumber,
   sumCartonWeight,
   toDestinationRequest,
   validCheckedGuids,
+  visibleItemCount,
 } from "./packing-logic";
+import { packRoutes } from "./pack-routes";
 import { shouldHidePrimaryTabBar } from "../navigation/primary-navigation";
 import type { PackCartonItem, PackLocateRow } from "./types";
 
@@ -105,6 +123,12 @@ assert.equal(carton.items[1].orderQuantity, null, "订货单外商品没有配�
 assert.equal(carton.items[1].packedInOtherCartons, 0);
 assert.equal(carton.items[1].middlePackageQuantity, null);
 assert.throws(() => normalizeCartonDetail({ cartonNo: "BX1" }), /Invalid warehouse packing response/, "缺关键字段时拒绝");
+// 备注与最近修改人：旧后端不返回，按「没有」处理；列表和详情都带。
+assert.equal(carton.remark, null);
+assert.equal(carton.updatedByName, null);
+const noted = normalizeCartonList({ items: [{ ...cartonPayload, remark: "易碎，上面别压重物", updatedByName: "Ben Lee" }] }).items[0];
+assert.equal(noted.remark, "易碎，上面别压重物");
+assert.equal(noted.updatedByName, "Ben Lee");
 // 去向整段省略时按「未指定」处理
 const noDestination = normalizeCartonDetail({ ...cartonPayload, destination: undefined });
 assert.equal(noDestination.destination.destinationType, 0);
@@ -121,6 +145,38 @@ assert.deepEqual(
   [cartonList.packingCount, cartonList.storedCount, cartonList.outgoingCount, cartonList.incomingCount],
   [2, 18, 3, 3],
 );
+
+// ---- 箱列表里的商品与总数：旧后端没有时不显示「加载更多」，不能当成 0 只 ----
+assert.equal(cartonList.totalCount, null, "旧后端没有总数");
+assert.equal(cartonList.items[0].coverProduct, null, "旧后端的列表不带商品");
+assert.equal(canLoadMoreCartons(cartonList, 200), false);
+assert.equal(canLoadMoreCartons(undefined, 200), false, "还没加载完");
+const paged = normalizeCartonList({
+  items: [{ ...cartonPayload, coverProduct: { productCode: "P1", itemNumber: "HB23817", productName: "Mug" } }],
+  totalCount: 236,
+});
+assert.equal(paged.items[0].coverProduct?.itemNumber, "HB23817");
+assert.equal(paged.items[0].coverProduct?.productImage, null, "没有图的商品补成 null");
+assert.equal(canLoadMoreCartons(paged, 200), true);
+assert.equal(canLoadMoreCartons(paged, 1000), false, "已经到一次能取的上限");
+assert.equal(canLoadMoreCartons({ ...paged, totalCount: 1 }, 200), false, "已经全部显示");
+
+// ---- 箱内商品：件数多的在前，4 款以内全显示，5 款起先显示 3 款 ----
+assert.deepEqual(
+  itemsByQuantity([{ ...carton.items[1], quantity: 2 }, carton.items[0], { ...carton.items[1], productCode: "P0", itemNumber: "HB1", quantity: 2 }]).map((item) => item.itemNumber),
+  ["HB23817", "HB1", "HB25031"],
+  "同件数按货号排",
+);
+assert.deepEqual([1, 4, 5, 10].map((total) => visibleItemCount(total, false)), [1, 4, 3, 3]);
+assert.equal(visibleItemCount(10, true), 10);
+assert.equal(productCodesText(carton.items[0]), "HB23817 · 9345678123457");
+assert.equal(productCodesText({ productCode: "P7", itemNumber: null, barcode: null }), "P7", "货号条码都没有时退回商品编码");
+
+// ---- 复制箱 ----
+const copied = normalizeCopy({ success: true, data: { sourceCartonNo: "BX2611130042", cartons: [{ ...cartonPayload, status: 2, items: undefined }] } });
+assert.equal(copied.duplicate, false, "省略的 duplicate 按 false");
+assert.equal(copied.cartons[0].status, 2, "复制出来的箱直接已封箱");
+assert.deepEqual([0, 1, 3.9, 20, 21, Number.NaN].map(clampCopyCount), [1, 1, 3, 20, 20, 1], "一次 1 到 20 只");
 
 const palletPayload = {
   ...base,
@@ -183,6 +239,16 @@ assert.equal(incoming.pending.length, 2);
 assert.equal(incoming.pending[0].receivedCartonCount, 2);
 assert.equal(incoming.pending[1].receivedCartonCount, 0, "散箱没有已签收箱数");
 assert.deepEqual(incoming.recent, []);
+
+// ---- 重新开箱权限：以服务端按地点给的 canReopen 为准，旧后端没给时按是不是店长 ----
+const staffScope = normalizeScope({ owners: [{ code: "S01", name: "Sunnybank", canReopen: true }, { code: "S02", name: "Inala", canReopen: false }] });
+assert.equal(canReopenAt(staffScope, "s01"), true, "单独授了权限的店员在自己店里能开");
+assert.equal(canReopenAt(staffScope, "S02"), false, "没授权的店不能开");
+assert.equal(canReopenAt(staffScope, "S09"), false, "不属于自己的店不能开");
+assert.equal(canReopenAt(null, "S01"), false, "范围还没加载完不显示按钮");
+assert.equal(scope.owners[0].canReopen, null, "旧后端没有 canReopen");
+assert.equal(canReopenAt(scope, "S01"), true, "旧后端：店长照旧能开");
+assert.equal(canReopenAt({ ...scope, isManager: false }, "S01"), false, "旧后端：店员照旧不能开");
 
 // ---- 签收查找：托盘标签丢了，扫箱标签找到托盘 ----
 const lookupVia = normalizeReceiveLookup({
@@ -298,7 +364,7 @@ assert.deepEqual(splitPackNumber("BX2611130042"), { prefix: "BX261113", tail: "0
 assert.deepEqual(splitPackNumber("PL261113007"), { prefix: "PL261113", tail: "007" });
 assert.deepEqual(splitPackNumber("BX1"), { prefix: "", tail: "BX1" });
 
-// ---- 三种计数方式 ----
+// ---- 计数方式 ----
 const mug = carton.items[0];
 const paper = carton.items[1];
 assert.equal(findCartonItemByCode(carton.items, "9345678123457"), mug, "按条码找到箱内商品");
@@ -310,14 +376,98 @@ assert.equal(resolveScanQuantity("each", mug), 1, "每扫 +1");
 assert.equal(resolveScanQuantity("pack", mug), 12, "按中包：箱里已有且有中包数时加一个中包");
 assert.equal(resolveScanQuantity("pack", paper), 1, "没有中包数时加 1");
 assert.equal(resolveScanQuantity("pack", null), 1, "商品第一次进箱先加 1");
-assert.equal(resolveScanQuantity("ask", mug, 30), 30, "扫后输数量用输入值");
-assert.equal(resolveScanQuantity("ask", null, 0), 1);
-assert.equal(resolveScanQuantity("ask", null, 999999), 100000, "不超过后端单品上限");
 assert.equal(packTopUp({ ...mug, quantity: 1 }, 1), 12, "第一次进箱补到整中包");
 assert.equal(packTopUp({ ...mug, quantity: 25 }, 1), 36, "已有数量上再补 11 件");
 assert.equal(packTopUp(mug, 12), null, "已经按中包加过就不再补");
 assert.equal(packTopUp(paper, 1), null, "没有中包数不补");
 assert.equal(packTopUp(null, 1), null);
+
+// ---- 已有商品：原有数量、累加 / 覆盖 ----
+// 箱里原有 12 件，按中包扫入 6 件。
+const firstScan = nextScanSession(null, { productCode: "P1", added: 6, totalAfter: 18 });
+assert.deepEqual(firstScan, { productCode: "P1", original: 12, added: 6, mode: "add" }, "原有数量 = 服务端总数 − 本次");
+assert.equal(scanSessionTotal(firstScan, "add"), 18);
+assert.equal(scanSessionTotal(firstScan, "replace"), 6, "覆盖只算本次");
+assert.equal(nextScanSession(null, { productCode: "P9", added: 1, totalAfter: 1 }).original, 0, "新商品没有原有数量，不显示累加 / 覆盖");
+// 接着扫同一个商品：本次累计，原有数量不变。
+const secondScan = nextScanSession(firstScan, { productCode: "P1", added: 6, totalAfter: 24 });
+assert.deepEqual(secondScan, { productCode: "P1", original: 12, added: 12, mode: "add" });
+// 已经切到覆盖（总数 6）再扫一枪：沿用覆盖，切回累加仍能算出正确总数。
+const replacedScan = nextScanSession({ ...firstScan, mode: "replace" }, { productCode: "P1", added: 6, totalAfter: 12 });
+assert.deepEqual(replacedScan, { productCode: "P1", original: 12, added: 12, mode: "replace" });
+assert.equal(scanSessionTotal(replacedScan, "add"), 24);
+// 扫别的商品就重新开始。
+assert.deepEqual(nextScanSession(secondScan, { productCode: "P2", added: 1, totalAfter: 13 }), {
+  productCode: "P2",
+  original: 12,
+  added: 1,
+  mode: "add",
+});
+// 别的设备同时加了 4 件：以服务端总数为准，从这一枪重新算。
+assert.deepEqual(nextScanSession(firstScan, { productCode: "P1", added: 6, totalAfter: 28 }), {
+  productCode: "P1",
+  original: 22,
+  added: 6,
+  mode: "add",
+});
+
+// 加减键改总数：差额算在本次上；减到本次不足 1 件就收起。
+assert.equal(adjustScanSession(firstScan, "P1", 17)?.added, 5);
+assert.equal(adjustScanSession({ ...firstScan, mode: "replace" }, "P1", 7)?.added, 7);
+assert.equal(adjustScanSession(firstScan, "P1", 12), null, "减回原有数量，本次为 0");
+assert.equal(adjustScanSession(firstScan, "P1", 0), null, "删除后没有本次");
+assert.equal(adjustScanSession(firstScan, "P2", 5), null, "改的是别的商品");
+assert.equal(adjustScanSession(null, "P1", 5), null);
+
+// 箱的数据刷新后核对。
+const bag: PackCartonItem = { ...mug, quantity: 18 };
+assert.equal(reconcileScanSession(firstScan, [bag]), firstScan, "数量对得上，保留");
+assert.equal(reconcileScanSession(firstScan, [{ ...bag, quantity: 20 }]), null, "别处改过数量，作废");
+assert.equal(reconcileScanSession(firstScan, []), null, "商品已不在箱里");
+assert.equal(reconcileScanSession(null, [bag]), null);
+
+// 关掉自动添加时的「只查不装」。
+const lookup = normalizeCartonLookup({
+  success: true,
+  data: { cartonGuid: "c-1", product: { productCode: "P1", itemNumber: "HB23817" }, middlePackageQuantity: 6, quantityInCarton: 12 },
+});
+assert.equal(lookup.quantityInCarton, 12);
+assert.equal(lookup.product.barcode, null);
+assert.equal(resolveScanQuantity("pack", lookup), 6, "本次数量默认一个中包");
+assert.equal(resolveScanQuantity("each", lookup), 1);
+assert.equal(
+  normalizeCartonLookup({ cartonGuid: "c-1", product: { productCode: "P3" } }).quantityInCarton,
+  0,
+  "箱里没有时按 0 件",
+);
+assert.throws(() => normalizeCartonLookup({ cartonGuid: "c-1" }), /Invalid warehouse packing response/);
+assert.equal(lookup.isCaseCode, false, "旧后端没有这个字段时按普通条码");
+assert.equal(normalizeCartonLookup({ cartonGuid: "c-1", product: { productCode: "P3" }, isCaseCode: true }).isCaseCode, true);
+
+// ---- 创建人 / 最近修改人、备注 ----
+const pad2 = (value: number) => String(value).padStart(2, "0");
+const stampDate = new Date("2026-12-14T22:12:00Z");
+assert.equal(
+  formatStamp("2026-12-14T22:12:00"),
+  `${pad2(stampDate.getMonth() + 1)}-${pad2(stampDate.getDate())} ${pad2(stampDate.getHours())}:${pad2(stampDate.getMinutes())}`,
+  "不带 Z 也按 UTC 换成本机时间，始终带月日",
+);
+assert.equal(formatStamp(null), "");
+assert.equal(formatStamp("不是时间"), "");
+const created = { createdAtUtc: "2026-12-14T22:12:00", updatedAtUtc: "2026-12-14T22:12:00", updatedByName: null };
+assert.equal(lastModification(created), null, "建好后没改过，不显示修改");
+assert.equal(lastModification({ ...created, updatedAtUtc: "2026-12-14T22:12:00Z" }), null, "只差一个 Z 不算改过");
+assert.deepEqual(lastModification({ ...created, updatedAtUtc: "2026-12-14T23:46:00", updatedByName: "Ben Lee" }), {
+  name: "Ben Lee",
+  at: "2026-12-14T23:46:00",
+});
+assert.deepEqual(
+  lastModification({ ...created, updatedAtUtc: "2026-12-14T23:46:00" }),
+  { name: null, at: "2026-12-14T23:46:00" },
+  "旧数据查不到是谁改的，时间仍然显示",
+);
+assert.equal(normalizeRemark("  易碎 \n"), "易碎");
+assert.equal(normalizeRemark("   "), null, "清空后保存就是删掉备注");
 
 assert.equal(parseQuantityInput("24"), 24);
 assert.equal(parseQuantityInput(""), null);
@@ -470,7 +620,8 @@ assert.deepEqual(cartonLabel, {
 assert.equal(buildCartonLabelPayload(carton, labelTime).operatorName, "Lily", "没有封箱人时用建箱人");
 const cartonPreview = cartonLabelPreview(cartonLabel);
 assert.equal(cartonPreview.statLine, "2 SKU - 36 PCS");
-assert.equal(cartonPreview.fromLine, "FROM SUNNYBANK - VIA BORDER EXPRESS", "预览与打印同源");
+assert.equal(cartonPreview.fromLine, "FROM SUNNYBANK", "预览与打印同源");
+assert.equal(cartonPreview.routeLine, "VIA BORDER EXPRESS", "路线行与打印同源");
 assert.equal(cartonPreview.destinationName, "INALA");
 assert.equal(cartonLabelPreview({ ...cartonLabel, destinationType: 0, destinationName: null, carrierName: null }).destinationName, "UNASSIGNED");
 assert.equal(cartonLabelPreview({ ...cartonLabel, destinationType: 1, destinationName: null, carrierName: null }).destinationName, "STORAGE");
@@ -483,14 +634,16 @@ assert.equal(palletLabel.originName, "HB Warehouse", "FROM 取后端返回的发
 assert.equal(palletLabel.consignmentNo, "BEX 4471 0932 18");
 assert.equal(palletLabel.orderNo, null, "托盘上的箱订货单不一致时不打单号");
 const palletPreview = palletLabelPreview(palletLabel, 2);
-assert.equal(palletPreview.fromLine, "FROM HB WAREHOUSE - VIA BORDER EXPRESS");
+assert.equal(palletPreview.fromLine, "FROM HB WAREHOUSE");
+assert.equal(palletPreview.routeLine, "VIA BORDER EXPRESS");
 assert.equal(palletPreview.referenceLine, "CN BEX 4471 0932 18");
 assert.equal(palletPreview.sheetText, "1/2");
 const directPallet = buildPalletLabelPayload(
   { ...pallet, destination: { ...pallet.destination, carrierGuid: null, carrierName: null }, consignmentNo: null },
   labelTime,
 );
-assert.equal(palletLabelPreview(directPallet, 1).fromLine, "FROM HB WAREHOUSE - DIRECT", "要发出且没有运输公司打 DIRECT");
+assert.equal(palletLabelPreview(directPallet, 1).fromLine, "FROM HB WAREHOUSE");
+assert.equal(palletLabelPreview(directPallet, 1).routeLine, "DIRECT", "要发出且没有运输公司打 DIRECT");
 assert.equal(sharedOrderNo([{ orderNo: "A" }, { orderNo: "B" }]), null, "多张订货单混装不打单号");
 assert.equal(sharedOrderNo([{ orderNo: "A" }, { orderNo: null }]), null);
 assert.equal(sharedOrderNo([{ orderNo: "A" }, { orderNo: "A" }]), "A");
@@ -505,3 +658,34 @@ assert.equal(shouldHidePrimaryTabBar("/packing/receive"), true);
 assert.equal(shouldHidePrimaryTabBar("/packingx"), false);
 
 console.log("packing.test.ts passed");
+
+// ---- 新建默认去向：分店默认本店存放，总仓仍从未指定开始；批量空箱标用的空表单不变 ----
+assert.equal(newUnitDestinationForm(false).destinationType, 1);
+assert.equal(newUnitDestinationForm(true).destinationType, 0);
+assert.equal(emptyDestinationForm().destinationType, 0, "批量空箱标的 TO 要留横线手写");
+assert.deepEqual(toDestinationRequest(newUnitDestinationForm(false)), { destinationType: 1, destinationCode: null, carrierGuid: null });
+
+// ---- 箱卡片第三行「在哪 / 去哪」：标签已经写明的不重复 ----
+const localPlace = { locationCode: null, destination: { destinationType: 1, code: null, name: null, carrierGuid: null, carrierName: null } };
+assert.equal(cartonPlace(localPlace, "stored"), null, "右上角已经写了本店存放");
+assert.equal(cartonPlace({ ...localPlace, locationCode: "后仓 A3" }, "stored"), "location");
+assert.equal(cartonPlace({ ...localPlace, destination: noDestination.destination }, "stored"), "destination", "没定去向的要写出来");
+assert.equal(cartonPlace(localPlace, "packing"), "destination");
+assert.equal(cartonPlace(localPlace, "onPallet"), "pallet");
+assert.equal(cartonPlace(localPlace, "toDispatch"), "sendTo");
+assert.equal(cartonPlace(localPlace, "outgoing"), "sendTo");
+assert.equal(cartonPlace(localPlace, "received"), "receivedBy");
+
+// ---- 查商品：一码多品带回候选，扫外箱箱码要提示；旧后端没有这两个字段 ----
+const located = { product: { productCode: "P1" }, packedQuantity: 4, cartonCount: 1, palletCount: 0, rows: [] };
+assert.deepEqual(normalizeLocate(located).candidates, []);
+assert.equal(normalizeLocate(located).isCaseCode, false);
+const ambiguousLocate = normalizeLocate({ ...located, isCaseCode: true, candidates: [{ productCode: "P1", itemNumber: "73085" }, { productCode: "P9", itemNumber: "73085" }] });
+assert.deepEqual(ambiguousLocate.candidates.map((item) => item.productCode), ["P1", "P9"]);
+assert.equal(ambiguousLocate.isCaseCode, true);
+assert.deepEqual(packRoutes("store").locateCode("73085"), { pathname: "/(shell)/packing/locate", params: { code: "73085" } });
+assert.deepEqual(
+  packRoutes("warehouse").locateCode("73085", "P9"),
+  { pathname: "/(shell)/warehouse-packing/locate", params: { code: "73085", productCode: "P9" } },
+  "从仓库打包进来的留在仓库打包",
+);

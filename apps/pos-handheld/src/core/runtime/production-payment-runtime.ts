@@ -6,6 +6,7 @@ import {
 import {
   ActivePricingCartPaymentLeaseCoordinator,
   type PaymentCartDurableRecoveryFallback,
+  type PaymentCartRecoveryMaterial,
   type PaymentCartRecoveryMaterialPort,
 } from "./payment-cart-lease-coordinator";
 import {
@@ -294,6 +295,14 @@ export function createProductionPaymentRuntime(
         payloadJson: JSON.stringify({ orderGuid: completion.record.orderGuid }),
         nextAttemptAtIso: occurredAtIso,
       },
+      // 取单订单的最后一笔人工已收款要与取单收尾（挂单置 Recalled、删围栏、共享 claim）同事务完成。
+      // 是不是取单订单由提交器从草稿指纹里的取单绑定判断，不看活动购物车（恢复中心场景下它可能早已不在）；
+      // 这里只提供取单审计的事件号、时刻和操作人（与完成审计同为主管）。
+      recallStamp: {
+        eventId: input.createId(),
+        recalledAtIso: occurredAtIso,
+        actor: completion.supervisorActor,
+      },
     });
   };
   const cartLease = new ActivePricingCartPaymentLeaseCoordinator(
@@ -302,6 +311,28 @@ export function createProductionPaymentRuntime(
     input.createId,
     input.reportPaymentRecoveryFallback,
   );
+  /**
+   * 把移交的原订单放回购物车。取单订单要先确认挂单仍归这次取单：挂单退回待取后，
+   * 原订单已无法连同挂单一起入账，放回来只会刷了卡却写不进账。
+   */
+  const prepareParkedCart = async (
+    recovery: PaymentCartRecoveryMaterial,
+    assertRecoveryLease: () => void,
+  ): Promise<void> => {
+    const binding = recovery.recallBinding;
+    if (binding) {
+      const fence = await input.repositories.heldOrderRecords.getTerminalFence(terminalScope);
+      assertRecoveryLease();
+      if (
+        fence?.kind !== "RecallActive" ||
+        fence.holdId !== binding.holdId ||
+        fence.recallAttemptId !== binding.recallAttemptId
+      ) {
+        throw new Error("PAYMENT_RECOVERY_RECALLED_HOLD_RELEASED");
+      }
+    }
+    await cartLease.prepareParkedRecovery(recovery, assertRecoveryLease);
+  };
   let recoveryInitialized = false;
   // 主管结案 ACK 的补发入口：bootstrap（含 Linkly provider）就绪后才绑定；未绑定时队列行原样保留。
   let drainSupervisorAcknowledgements: (() => Promise<unknown>) | null = null;
@@ -342,7 +373,7 @@ export function createProductionPaymentRuntime(
     const recovery = await drafts.readRecoveryCart(record.orderGuid, terminalScope);
     assertRecoveryLease();
     if (!recovery) throw new Error("PAYMENT_RECOVERY_EXACT_ORDER_MISMATCH");
-    await cartLease.prepareParkedRecovery(recovery, assertRecoveryLease);
+    await prepareParkedCart(recovery, assertRecoveryLease);
     assertRecoveryLease();
     await recoveryCenterStore.resumeExact(terminalScope, record.recordId);
     assertRecoveryLease();
@@ -736,6 +767,13 @@ export function createProductionPaymentRuntime(
       renderer: new OrderRepositoryPaymentReceiptRenderer(
         input.repositories.orders,
         receiptSettings,
+        {
+          // 惰性取仓储：只在真要出混合单小票时才读，读不到由渲染器按「不印实收 / 找零」处理。
+          getAppendedMixedCashSettlement: (orderGuid) =>
+            input.database
+              .receiptCompletionSettlements()
+              .getAppendedMixedCashSettlement(orderGuid),
+        },
       ),
       createId: input.createId,
       nowIso: input.clock.nowIso,
@@ -1003,7 +1041,7 @@ export function createProductionPaymentRuntime(
       throw new Error("PAYMENT_RECOVERY_EXACT_ORDER_MISMATCH");
     }
     // 先验证当前销售车为空并取得原购物车 lease，再解除 parked；失败时不会重新污染全局阻断。
-    await cartLease.prepareParkedRecovery({
+    await prepareParkedCart({
       checkoutIntentId: recovery.checkoutIntentId,
       cart: recovery.cart,
       pricingState: recovery.pricingState,

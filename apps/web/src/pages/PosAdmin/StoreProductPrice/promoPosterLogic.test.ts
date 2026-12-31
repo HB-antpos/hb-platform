@@ -10,15 +10,21 @@ import {
   createLoadingPosterRow,
   createPosterDraft,
   findUnprintablePosterChars,
+  formatPosterMm,
   isPrintablePosterChar,
   normalizePromoPosterDefaults,
   parsePosterPageCount,
   parsePosterPdfFileName,
   pickDefaultPosterKind,
   preparePosterProducts,
+  PROMO_POSTER_A3_MM,
+  PROMO_POSTER_A3_TILED_MM,
   PROMO_POSTER_MAX_COUNT,
+  PROMO_POSTER_ORIENTATIONS,
+  PROMO_POSTER_SIZES,
   PROMO_POSTER_STYLES,
   resolvePosterKindAvailability,
+  resolvePosterPaperSize,
   resolvePosterPriceMismatch,
   runWithConcurrency,
   summarizePosterBlockers,
@@ -210,6 +216,30 @@ async function main() {
     assert.equal(countPosterPages(0, 'A6', true), 0)
   })
 
+  await test('A3 页数：拼版每张拆 2 张 A4，不拼版每张一整页 A3', () => {
+    assert.equal(countPosterPages(1, 'A3', true), 2)
+    assert.equal(countPosterPages(5, 'A3', true), 10)
+    assert.equal(countPosterPages(5, 'A3', false), 5)
+    assert.equal(countPosterPages(0, 'A3', true), 0)
+  })
+
+  await test('出纸尺寸：拼版一律 A4，不拼版按海报尺寸', () => {
+    assert.equal(resolvePosterPaperSize('A3', true), 'A4', 'A3 拼版拆成 A4')
+    assert.equal(resolvePosterPaperSize('A3', false), 'A3', 'A3 不拼版整页 A3')
+    assert.equal(resolvePosterPaperSize('A6', true), 'A4')
+    assert.equal(resolvePosterPaperSize('A6', false), 'A6')
+    assert.equal(resolvePosterPaperSize('A4', false), 'A4')
+  })
+
+  await test('尺寸顺序 A3 在最前，方向只有竖版 / 横版；毫米尺寸横版宽高对调', () => {
+    assert.deepEqual(PROMO_POSTER_SIZES, ['A3', 'A4', 'A5', 'A6', 'A7'])
+    assert.deepEqual(PROMO_POSTER_ORIENTATIONS, ['portrait', 'landscape'])
+    assert.equal(formatPosterMm(PROMO_POSTER_A3_MM, 'portrait'), '297 × 420 mm')
+    assert.equal(formatPosterMm(PROMO_POSTER_A3_MM, 'landscape'), '420 × 297 mm')
+    assert.equal(formatPosterMm(PROMO_POSTER_A3_TILED_MM, 'portrait'), '267 × 378 mm')
+    assert.equal(formatPosterMm(PROMO_POSTER_A3_TILED_MM, 'landscape'), '378 × 267 mm')
+  })
+
   await test('选中商品去重并截断到 200 个', () => {
     const many = Array.from({ length: 205 }, (_, index) => ({ productCode: `P${index}` }))
     const result = preparePosterProducts([{ productCode: ' P0 ' }, ...many, { productCode: '' }])
@@ -254,6 +284,7 @@ async function main() {
     const body = buildPromoPosterPdfRequest('S01', [special, clearance, fresh, multibuy, loading], {
       style: 'modern',
       size: 'A6',
+      orientation: 'portrait',
       impose: true,
       today: '2026-09-19',
     })
@@ -263,16 +294,16 @@ async function main() {
     assert.equal(body.showLogo, true, '旧调用未传 showLogo 时默认开启')
     assert.equal(body.posters.length, 4, '非 ready 行不进请求')
     assert.deepEqual(body.posters[0], {
-      kind: 'special', style: 'modern', size: 'A6', productCode: 'P001', itemNumber: 'HB-1001', title: 'Steel Mug', price: 9.09, wasPrice: 12.99,
+      kind: 'special', style: 'modern', size: 'A6', orientation: 'portrait', productCode: 'P001', itemNumber: 'HB-1001', title: 'Steel Mug', price: 9.09, wasPrice: 12.99,
     })
     assert.deepEqual(body.posters[1], {
-      kind: 'clearance', style: 'modern', size: 'A6', productCode: 'P002', itemNumber: 'ROW-2', title: 'Big Mug', price: 5, wasPrice: 12.99,
+      kind: 'clearance', style: 'modern', size: 'A6', orientation: 'portrait', productCode: 'P002', itemNumber: 'ROW-2', title: 'Big Mug', price: 5, wasPrice: 12.99,
     }, '品名合并空白；defaults 无货号时回退到列表行货号')
     assert.deepEqual(body.posters[2], {
-      kind: 'new', style: 'modern', size: 'A6', productCode: 'P003', title: 'Steel Mug', price: 12.99, inStoreSince: '2026-09-19',
+      kind: 'new', style: 'modern', size: 'A6', orientation: 'portrait', productCode: 'P003', title: 'Steel Mug', price: 12.99, inStoreSince: '2026-09-19',
     }, '没有货号时不带 itemNumber')
     assert.deepEqual(body.posters[3], {
-      kind: 'multibuy', style: 'modern', size: 'A6', productCode: 'P004', itemNumber: 'HB-1001', title: 'Steel Mug', price: 30,
+      kind: 'multibuy', style: 'modern', size: 'A6', orientation: 'portrait', productCode: 'P004', itemNumber: 'HB-1001', title: 'Steel Mug', price: 30,
       quantity: 3, mixAndMatch: true, validFrom: '2026-09-19', validTo: '2026-10-02',
     }, '多件价：零售价为空时不带 unitPrice，日期只取日期部分')
 
@@ -282,12 +313,12 @@ async function main() {
     const single = buildPromoPosterPdfRequest('S01', [{
       ...readyRow(singleProductOffer),
       draft: applyPosterKind(createPosterDraft(singleProductOffer), singleProductOffer, 'multibuy'),
-    }], { style: 'classic', size: 'A4', impose: false, today: '2026-09-19' })
+    }], { style: 'classic', size: 'A4', orientation: 'portrait', impose: false, today: '2026-09-19' })
     assert.equal(single.posters[0].mixAndMatch, false, '促销只含一个商品时不是 Mix & match')
     assert.equal(single.posters[0].unitPrice, 12.99)
 
     const withoutLogo = buildPromoPosterPdfRequest('S01', [special], {
-      style: 'classic', size: 'A4', impose: false, showLogo: false, today: '2026-09-19',
+      style: 'classic', size: 'A4', orientation: 'portrait', impose: false, showLogo: false, today: '2026-09-19',
     })
     assert.equal(withoutLogo.showLogo, false)
 
@@ -295,6 +326,7 @@ async function main() {
       const seasonalBody = buildPromoPosterPdfRequest('S01', [special, clearance, fresh, multibuy], {
         style: seasonalStyle,
         size: 'A6',
+        orientation: 'portrait',
         impose: true,
         showLogo: false,
         today: '2026-09-19',
@@ -307,6 +339,33 @@ async function main() {
       )
       assert.deepEqual(seasonalBody.posters.map((poster) => poster.style), Array(4).fill(seasonalStyle))
     }
+  })
+
+  await test('A3 / 横版：每张海报都带同一尺寸与方向，其余字段不变', () => {
+    const defaults = makeDefaults()
+    const special = readyRow(defaults)
+    const newDefaults = makeDefaults({ productCode: 'P003', itemNumber: '' })
+    const fresh: PromoPosterRowState = {
+      ...readyRow(newDefaults),
+      draft: applyPosterKind(createPosterDraft(newDefaults), newDefaults, 'new'),
+    }
+    const portrait = buildPromoPosterPdfRequest('S01', [special, fresh], {
+      style: 'classic', size: 'A6', orientation: 'portrait', impose: true, today: '2026-09-19',
+    })
+    for (const impose of [true, false]) {
+      const landscape = buildPromoPosterPdfRequest('S01', [special, fresh], {
+        style: 'classic', size: 'A3', orientation: 'landscape', impose, today: '2026-09-19',
+      })
+      assert.equal(landscape.impose, impose, 'A3 拼版开关原样传给后端')
+      assert.deepEqual(landscape.posters.map((poster) => poster.size), ['A3', 'A3'])
+      assert.deepEqual(landscape.posters.map((poster) => poster.orientation), ['landscape', 'landscape'], '整批共用一个方向')
+      assert.deepEqual(
+        landscape.posters.map(({ size, orientation, ...poster }) => poster),
+        portrait.posters.map(({ size, orientation, ...poster }) => poster),
+        '尺寸 / 方向不改变其它请求字段',
+      )
+    }
+    assert.ok(portrait.posters.every((poster) => poster.orientation === 'portrait'), '竖版也显式传 orientation')
   })
 
   await test('风格列表包含现有风格与两种节日风格', () => {

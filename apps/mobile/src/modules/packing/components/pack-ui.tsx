@@ -155,12 +155,57 @@ export function Chip({ label, selected, onPress }: { label: string; selected: bo
   );
 }
 
-export function SectionTitle({ title, right }: { title: string; right?: string | null }) {
+/** 小节标题；right 是右侧的统计。右侧要放操作（如「清空」）时传 action，统计改为紧跟在标题后面。 */
+export function SectionTitle({ title, right, action }: { title: string; right?: string | null; action?: ReactNode }) {
+  const summary = right ? <Text style={styles.sectionRight}>{right}</Text> : null;
   return (
     <View style={styles.sectionRow}>
-      <Text style={styles.sectionTitle}>{title}</Text>
-      {right ? <Text style={styles.sectionRight}>{right}</Text> : null}
+      {action ? (
+        <View style={styles.sectionLeft}>
+          <Text style={styles.sectionTitle}>{title}</Text>
+          {summary}
+        </View>
+      ) : (
+        <>
+          <Text style={styles.sectionTitle}>{title}</Text>
+          {summary}
+        </>
+      )}
+      {action}
     </View>
+  );
+}
+
+/** 图标 + 文字的小操作（清空、删除、加备注）；按下区域不小于 44。 */
+export function InlineAction({
+  icon,
+  label,
+  onPress,
+  danger = false,
+  disabled = false,
+}: {
+  icon: IconName;
+  label: string;
+  onPress: () => void;
+  danger?: boolean;
+  disabled?: boolean;
+}) {
+  const color = disabled ? PACK_COLORS.inkMuted : danger ? PACK_COLORS.danger : PACK_COLORS.action;
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      accessibilityState={{ disabled }}
+      disabled={disabled}
+      onPress={onPress}
+      hitSlop={{ top: 8, bottom: 8 }}
+      style={styles.inlineAction}
+    >
+      <MaterialCommunityIcons name={icon} size={18} color={color} />
+      <Text numberOfLines={1} style={[styles.inlineActionText, { color }]}>
+        {label}
+      </Text>
+    </Pressable>
   );
 }
 
@@ -171,6 +216,7 @@ export function UnitRow({
   title,
   monoTitle = false,
   subtitle,
+  note,
   right,
   onPress,
   divider = false,
@@ -181,6 +227,8 @@ export function UnitRow({
   title: string;
   monoTitle?: boolean;
   subtitle?: string | null;
+  /** 副标题下面再加一行醒目的字（箱自己的备注）。 */
+  note?: string | null;
   right?: ReactNode;
   onPress?: () => void;
   divider?: boolean;
@@ -198,6 +246,11 @@ export function UnitRow({
         {subtitle ? (
           <Text numberOfLines={2} style={styles.unitSubtitle}>
             {subtitle}
+          </Text>
+        ) : null}
+        {note ? (
+          <Text numberOfLines={2} style={styles.unitNote}>
+            {note}
           </Text>
         ) : null}
       </View>
@@ -225,6 +278,7 @@ export function KeyValueRow({
   placeholder,
   onPress,
   first = false,
+  multiline = false,
   children,
 }: {
   label: string;
@@ -232,6 +286,8 @@ export function KeyValueRow({
   placeholder?: string;
   onPress?: () => void;
   first?: boolean;
+  /** 值可能很长（备注）：换行显示全文，不截断。 */
+  multiline?: boolean;
   children?: ReactNode;
 }) {
   const body = (
@@ -239,7 +295,7 @@ export function KeyValueRow({
       <Text style={styles.kvLabel}>{label}</Text>
       {children ?? (
         <View style={styles.kvValueWrap}>
-          <Text numberOfLines={1} style={[styles.kvValue, value ? null : styles.kvPlaceholder]}>
+          <Text numberOfLines={multiline ? undefined : 1} style={[styles.kvValue, value ? null : styles.kvPlaceholder]}>
             {value || placeholder || "—"}
           </Text>
           {onPress ? <Chevron /> : null}
@@ -247,7 +303,7 @@ export function KeyValueRow({
       )}
     </>
   );
-  const rowStyle = [styles.kvRow, first ? null : styles.kvDivider];
+  const rowStyle = [styles.kvRow, first ? null : styles.kvDivider, multiline ? styles.kvMultiline : null];
   return onPress ? (
     <Pressable accessibilityRole="button" accessibilityLabel={`${label} ${value || placeholder || ""}`} onPress={onPress} style={rowStyle}>
       {body}
@@ -257,12 +313,13 @@ export function KeyValueRow({
   );
 }
 
-/** − 数字 + 步进器；点数字由调用方弹数字键盘。 */
+/** − 数字 + 步进器；点数字由调用方弹数字键盘，传 input 时中间就是可直接输入的框（已经在弹层里，不再叠一层）。 */
 export function Stepper({
   value,
   onDecrease,
   onIncrease,
   onPressValue,
+  input,
   decreaseLabel,
   increaseLabel,
   valueLabel,
@@ -273,6 +330,7 @@ export function Stepper({
   onDecrease: () => void;
   onIncrease: () => void;
   onPressValue?: () => void;
+  input?: { text: string; onChangeText: (text: string) => void; onSubmit: () => void };
   decreaseLabel: string;
   increaseLabel: string;
   valueLabel: string;
@@ -291,15 +349,28 @@ export function Stepper({
       >
         <MaterialCommunityIcons name="minus" size={compact ? 18 : 22} color={PACK_COLORS.ink} />
       </Pressable>
-      <Pressable
-        accessibilityRole={onPressValue ? "button" : "text"}
-        accessibilityLabel={valueLabel}
-        disabled={disabled || !onPressValue}
-        onPress={onPressValue}
-        style={[styles.stepValue, compact ? styles.stepValueCompact : null]}
-      >
-        <Text style={[styles.stepValueText, compact ? styles.stepValueTextCompact : null]}>{value}</Text>
-      </Pressable>
+      {input ? (
+        <TextInput
+          accessibilityLabel={valueLabel}
+          value={input.text}
+          onChangeText={input.onChangeText}
+          onSubmitEditing={input.onSubmit}
+          editable={!disabled}
+          keyboardType="number-pad"
+          selectTextOnFocus
+          style={[styles.stepValue, styles.stepValueText, styles.stepInput]}
+        />
+      ) : (
+        <Pressable
+          accessibilityRole={onPressValue ? "button" : "text"}
+          accessibilityLabel={valueLabel}
+          disabled={disabled || !onPressValue}
+          onPress={onPressValue}
+          style={[styles.stepValue, compact ? styles.stepValueCompact : null]}
+        >
+          <Text style={[styles.stepValueText, compact ? styles.stepValueTextCompact : null]}>{value}</Text>
+        </Pressable>
+      )}
       <Pressable
         accessibilityRole="button"
         accessibilityLabel={increaseLabel}
@@ -387,6 +458,9 @@ const styles = StyleSheet.create({
   chipText: { fontSize: 13, fontWeight: "500", color: PACK_COLORS.neutralChipText, fontVariant: ["tabular-nums"] },
   chipTextActive: { fontWeight: "700", color: PACK_COLORS.action },
   sectionRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8, marginTop: 4 },
+  sectionLeft: { flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", flexWrap: "wrap", columnGap: 8 },
+  inlineAction: { minHeight: 28, flexDirection: "row", alignItems: "center", gap: 4 },
+  inlineActionText: { fontSize: 13, lineHeight: 18, fontWeight: "700" },
   sectionTitle: { fontSize: 13, lineHeight: 18, fontWeight: "700", color: PACK_COLORS.textSecondary },
   sectionRight: { fontSize: 12, lineHeight: 18, color: PACK_COLORS.textSecondary, fontVariant: ["tabular-nums"] },
   unitRow: { minHeight: 56, flexDirection: "row", alignItems: "center", gap: 10, paddingVertical: 6 },
@@ -395,9 +469,11 @@ const styles = StyleSheet.create({
   unitMid: { flex: 1, minWidth: 0 },
   unitTitle: { fontSize: 15, lineHeight: 20, fontWeight: "700", color: PACK_COLORS.ink },
   unitSubtitle: { fontSize: 12, lineHeight: 17, color: PACK_COLORS.textSecondary },
+  unitNote: { fontSize: 12, lineHeight: 17, fontWeight: "600", color: PACK_COLORS.ink },
   mono: { fontFamily: MONO_FONT },
   kvRow: { minHeight: 48, flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 12 },
   kvDivider: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: PACK_COLORS.outlineMuted },
+  kvMultiline: { paddingVertical: 10 },
   kvLabel: { fontSize: 14, lineHeight: 20, color: PACK_COLORS.textSecondary },
   kvValueWrap: { flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", justifyContent: "flex-end", gap: 2 },
   kvValue: { flexShrink: 1, fontSize: 14, lineHeight: 20, fontWeight: "600", color: PACK_COLORS.ink, textAlign: "right" },
@@ -408,5 +484,6 @@ const styles = StyleSheet.create({
   stepValueCompact: { flex: 0, minWidth: 44, borderWidth: 0, backgroundColor: "transparent" },
   stepValueText: { fontFamily: MONO_FONT, fontSize: 24, fontWeight: "700", color: PACK_COLORS.ink },
   stepValueTextCompact: { fontSize: 16 },
+  stepInput: { textAlign: "center", paddingVertical: 0 },
   warningCard: { backgroundColor: PACK_COLORS.warningBg, borderWidth: 1, borderColor: PACK_COLORS.warningBorder, borderRadius: 12, padding: 12, gap: 8 },
 });

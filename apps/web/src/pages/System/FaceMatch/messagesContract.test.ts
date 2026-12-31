@@ -316,10 +316,18 @@ for (const { name, text } of sources) {
   }
   // 用词统一（2026-10-16 用户定，与 App 一致）：命中概念一律叫「不受欢迎命中」/ Unwelcome hit，
   // 不再出现「名单命中」/ List hit 这种第三种叫法；正式全称「不受欢迎人员名单命中」不受影响。
-  const views = zhResults.views as Record<string, unknown>
-  if (views.hits !== '不受欢迎命中' || (enResults.views as Record<string, unknown>).hits !== 'Unwelcome hits') {
-    throw new Error('「全部抓拍 / 不受欢迎命中」视图名必须是「不受欢迎命中」/ Unwelcome hits')
-  }
+  // 2026-11-30 权限拆分：命中流从「抓拍与比对」里的分段视图挪成独立的第一个页签「命中」/ Hits。
+  expectEqual(zh.faceMatch.tabs.hits, '命中', '中文命中页签名')
+  expectEqual(en.faceMatch.tabs.hits, 'Hits', '英文命中页签名')
+  if ('views' in zhResults || 'views' in enResults) throw new Error('「全部抓拍 / 不受欢迎命中」分段视图已拆成独立页签，不应再有 results.views 文案')
+  // 只有查看权限、没有复核权限时的只读提示（用户定稿原文）
+  expectEqual(
+    (zh.faceMatch.hits as Record<string, unknown>).readOnlyNotice,
+    '你有查看权限，没有复核权限。看到本人请按店内流程通知店长，不要自行处置。',
+    '中文命中只读提示',
+  )
+  if (!/notify the store manager/i.test(String((en.faceMatch.hits as Record<string, unknown>).readOnlyNotice))) throw new Error('英文命中只读提示必须写明 notify the store manager')
+  if (!String((zh.faceMatch.hits as Record<string, unknown>).intro).includes('相似度不等于是同一个人的概率')) throw new Error('中文命中页签说明必须写明「相似度不等于是同一个人的概率」')
   const zhAll = JSON.stringify(pageMessages.zh).split('不受欢迎人员名单命中').join('')
   if (zhAll.split('不受欢迎命中').join('').includes('名单命中') ||/\blist hits?\b/i.test(JSON.stringify(pageMessages.en))) {
     throw new Error('命中用词统一为「不受欢迎命中」/ Unwelcome hit，不得再用「名单命中」/ List hit')
@@ -364,12 +372,12 @@ for (const { name, text } of sources) {
   expectEqual(zhRecipients.failed, '接收人加载失败', '中文接收人加载失败提示')
   expectEqual(enRecipients.summary, '{{read}} of {{total}} read', '英文接收人摘要')
   expectEqual(enRecipients.revoked, 'Notification revoked', '英文通知已撤回标签')
-  // 名单目标图：没有复核权限、已清理 / 已失效、第 i / n 张的口径固定
+  // 名单目标图：没有参考照片权限（referenceView：查看 / 复核 / 通知任一）、已清理 / 已失效、第 i / n 张的口径固定
   expectEqual(zhDrawer.targetImage, '名单目标图', '中文目标图标题')
-  expectEqual(zhDrawer.targetNoPermission, '查看名单目标图需要复核权限', '中文目标图无权限提示')
+  expectEqual(zhDrawer.targetNoPermission, '查看名单目标图需要「查看不受欢迎命中」权限', '中文目标图无权限提示')
   expectEqual(zhDrawer.targetGone, '名单目标图已清理或条目已失效', '中文目标图已清理提示')
   expectEqual(zhDrawer.targetPosition, '第 {{index}} / {{total}} 张', '中文目标图张数')
-  if (!/review permission/i.test(String(enDrawer.targetNoPermission))) throw new Error('英文目标图无权限提示必须写明 review permission')
+  if (!/View unwelcome-list matches permission/.test(String(enDrawer.targetNoPermission))) throw new Error('英文目标图无权限提示必须写明 View unwelcome-list matches permission')
   // 通知文案是固定英文原文，由代码里的常量展示，不进消息文件（中英文界面都原样展示，也就不会被误翻译）
   for (const text of [JSON.stringify(zh), JSON.stringify(en)]) {
     if (/Possible match alert/.test(text) || /Possible match \(similarity/.test(text)) throw new Error('通知英文原文不得放进页面消息文件（固定英文，不翻译）')
@@ -399,10 +407,11 @@ for (const language of ['zh', 'en'] as const) {
     'FACE_MATCH_DISABLED', 'FACE_MATCH_STORE_NOT_CONFIGURED', 'FACE_MATCH_FORBIDDEN', 'FACE_MATCH_STORE_FORBIDDEN',
     'FACE_MATCH_STORE_INVALID', 'FACE_MATCH_STORE_NOT_FOUND', 'FACE_MATCH_FIELD_INVALID', 'FACE_MATCH_NOT_FOUND',
     'FACE_MATCH_GATE_NOT_MET', 'FACE_MATCH_CONSENT_WITHDRAWN', 'FACE_MATCH_NSW_NOTICE_REQUIRED', 'FACE_MATCH_NSW_NOTICE_TOO_RECENT',
-    'FACE_MATCH_ENROLLMENT_EXISTS', 'FACE_MATCH_PHOTO_UNUSABLE', 'FACE_MATCH_WITHDRAW_PENDING', 'FACE_MATCH_TENCENT_AUTH',
+    'FACE_MATCH_ENROLLMENT_EXISTS', 'FACE_MATCH_PHOTO_UNUSABLE', 'FACE_MATCH_LOCAL_ENGINE_OFFLINE', 'FACE_MATCH_WITHDRAW_PENDING', 'FACE_MATCH_TENCENT_AUTH',
     'FACE_MATCH_TENCENT_BUSY', 'FACE_MATCH_TENCENT_LIMIT', 'FACE_MATCH_TENCENT_CONFLICT', 'FACE_MATCH_TENCENT_UNAVAILABLE',
     'FACE_MATCH_TENCENT_ERROR', 'FACE_MATCH_ENTRY_NOT_PENDING', 'FACE_MATCH_APPROVER_IS_SUBMITTER', 'FACE_MATCH_ALREADY_APPROVED_BY_YOU',
     'FACE_MATCH_ENTRY_EXPIRED', 'FACE_MATCH_UNWELCOME_NOT_ENABLED', 'FACE_MATCH_ENTRY_CHANGED', 'FACE_MATCH_TASK_CLOSED',
+    'FACE_MATCH_ENTRY_NOT_RENEWABLE', 'FACE_MATCH_ENTRY_CLEANUP_IN_PROGRESS',
     'FACE_MATCH_SAME_REVIEWER', 'FACE_MATCH_TASK_CHANGED', 'FACE_MATCH_IMAGE_GONE', 'FACE_MATCH_IMAGE_TOO_LARGE',
     'FACE_MATCH_IMAGE_UNSUPPORTED', 'FACE_MATCH_STORE_DENIED', 'FACE_MATCH_STORE_TIMEOUT', 'FACE_MATCH_STORE_ERROR',
     'FACE_MATCH_AUDIT_FAILED', 'FACE_MATCH_TIMEZONE_UNAVAILABLE',
@@ -438,6 +447,52 @@ for (const language of ['zh', 'en'] as const) {
 for (const language of ['zh', 'en'] as const) {
   const intro = getLeaf(pageMessages[language], 'faceMatch.audit.intro')
   if (!intro.includes('capture.thumbnails.view')) throw new Error(`${language} 审计页签说明里缺少缩略图查看动作 capture.thumbnails.view`)
+  // 名单条目列表缩略图与续期是两个新动作：条目缩略图口径同上（一批一条、n= 为张数）；续期的结果 extended / reactivated 要解释清楚。
+  for (const action of ['unwelcome.entry.thumbnails.view', 'unwelcome.entry.renew']) {
+    if (!intro.includes(action)) throw new Error(`${language} 审计页签说明里缺少动作 ${action}`)
+  }
+  for (const result of ['extended', 'reactivated']) {
+    if (!intro.includes(result)) throw new Error(`${language} 审计页签说明里缺少续期结果 ${result} 的解释`)
+  }
+}
+
+// 11) 续期与到期后的保留期：
+//     · 到期后是「自动停用，参考照片保留一段时间以便续期，之后删除」，不能再写成到期即删除；
+//     · 保留天数由服务端配置（默认 30 天），文案里不写死天数；
+//     · 续期被拒的错误码文案要告诉用户下一步（重新提交 / 稍后再试 / 刷新）。
+{
+  const zhUnwelcome = (pageMessages.zh as { faceMatch: { unwelcome: Json } }).faceMatch.unwelcome
+  const enUnwelcome = (pageMessages.en as { faceMatch: { unwelcome: Json } }).faceMatch.unwelcome
+  const zhHint = getLeaf(zhUnwelcome, 'form.expiresHint')
+  const enHint = getLeaf(enUnwelcome, 'form.expiresHint')
+  if (zhHint.includes('停用并删除') || /deactivated and deleted/.test(enHint)) throw new Error('到期日提示不能再写「到期后自动停用并删除」')
+  if (!zhHint.includes('到期后自动停用') || !zhHint.includes('保留一段时间') || !zhHint.includes('续期') || !zhHint.includes('之后删除')) {
+    throw new Error(`中文到期日提示必须写明：到期后自动停用，参考照片保留一段时间以便续期，之后删除。实际: ${zhHint}`)
+  }
+  if (!/deactivated when it expires/.test(enHint) || !/kept for a while/.test(enHint) || !/renewed/.test(enHint) || !/then deleted/.test(enHint)) {
+    throw new Error(`英文到期日提示必须写明到期停用、照片保留一段时间以便续期、之后删除。实际: ${enHint}`)
+  }
+  // 涉及保留期的文案都不写死天数（{{until}} / {{date}} 由服务端的 renewableUntilUtc 给出）。
+  const retentionKeys = ['intro', 'form.expiresHint', 'renewableUntil', 'renewableUntilTip', 'renew.contentActive', 'renew.contentExpired', 'withdraw.warningExpired']
+  for (const key of retentionKeys) {
+    for (const [language, node] of [['zh', zhUnwelcome], ['en', enUnwelcome]] as const) {
+      const text = getLeaf(node, key)
+      if (text === '') throw new Error(`${language} 缺少文案 faceMatch.unwelcome.${key}`)
+      if (/\d+\s*天|\d+\s*days?\b/i.test(text)) throw new Error(`${language} faceMatch.unwelcome.${key} 不得写死保留天数: ${text}`)
+    }
+  }
+  for (const [language, errors] of [
+    ['zh', (pageMessages.zh as { faceMatch: { errors: Json } }).faceMatch.errors],
+    ['en', (pageMessages.en as { faceMatch: { errors: Json } }).faceMatch.errors],
+  ] as const) {
+    for (const key of ['FACE_MATCH_ENTRY_NOT_RENEWABLE', 'FACE_MATCH_ENTRY_CLEANUP_IN_PROGRESS']) {
+      if (/\d+\s*天|\d+\s*days?\b/i.test(getLeaf(errors, key))) throw new Error(`${language} ${key} 不得写死保留天数`)
+    }
+  }
+  const zhErrorTexts = (pageMessages.zh as { faceMatch: { errors: Record<string, string> } }).faceMatch.errors
+  if (!zhErrorTexts.FACE_MATCH_ENTRY_NOT_RENEWABLE.includes('重新提交')) throw new Error('FACE_MATCH_ENTRY_NOT_RENEWABLE 文案必须告诉用户照片清理后要重新提交')
+  if (!zhErrorTexts.FACE_MATCH_ENTRY_CLEANUP_IN_PROGRESS.includes('几分钟后')) throw new Error('FACE_MATCH_ENTRY_CLEANUP_IN_PROGRESS 文案必须告诉用户几分钟后再续期')
+  if (getLeaf(zhUnwelcome, 'renewableUntil') !== '可续期至 {{date}}') throw new Error('保留期内条目的提示应为「可续期至 {{date}}」')
 }
 
 console.log('FaceMatch messagesContract.test: ok')

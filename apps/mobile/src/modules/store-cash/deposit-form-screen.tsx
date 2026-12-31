@@ -8,6 +8,7 @@ import {
   StyleSheet,
   View,
   type LayoutChangeEvent,
+  type ScrollViewInstance,
 } from "react-native";
 import { useQuery } from "@tanstack/react-query";
 import { useLocalSearchParams, useRouter, type Href } from "expo-router";
@@ -170,7 +171,7 @@ function DepositForm({
   const nextSlipKey = () => `slip-${++slipKeyCounter.current}`;
   const allowLeaveRef = useRef(false);
   const initialSnapshotRef = useRef("");
-  const scrollRef = useRef<ScrollView>(null);
+  const scrollRef = useRef<ScrollViewInstance>(null);
   const sectionY = useRef<Record<string, number>>({});
   const overrideInputRef = useRef<{ focus: () => void } | null>(null);
 

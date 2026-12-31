@@ -39,7 +39,16 @@ assert.equal(matchesFilters(freshArrived, { ...DEFAULT_CONTAINER_NEW_PRODUCT_FIL
 assert.equal(matchesFilters(restockArrived, DEFAULT_CONTAINER_NEW_PRODUCT_FILTERS, "productType"), true);
 
 assert.equal(countActiveFilters(DEFAULT_CONTAINER_NEW_PRODUCT_FILTERS), 0);
-assert.equal(countActiveFilters({ productType: "all", warehouse: "transit", containerCodes: ["C-1"] }), 3);
+assert.equal(countActiveFilters({ productType: "all", warehouse: "transit", containerCodes: ["C-1"], itemNumber: "" }), 3);
+
+// 货号与其他筛选叠加：都满足才显示；货号不计入筛选条数量（它有自己的清除按钮）
+const numbered = item({ productCode: "P-NO", hbProductNo: "HB138-066", isNewProduct: false });
+assert.equal(matchesFilters(numbered, { ...DEFAULT_CONTAINER_NEW_PRODUCT_FILTERS, productType: "all", itemNumber: "138" }), true);
+assert.equal(matchesFilters(numbered, { ...DEFAULT_CONTAINER_NEW_PRODUCT_FILTERS, itemNumber: "138" }), false, "默认只看新商品，补货商品搜货号也不显示");
+assert.equal(matchesFilters(numbered, { ...DEFAULT_CONTAINER_NEW_PRODUCT_FILTERS, productType: "all", itemNumber: "022" }), false);
+assert.equal(matchesFilters(numbered, { ...DEFAULT_CONTAINER_NEW_PRODUCT_FILTERS, productType: "all", itemNumber: "022" }, "itemNumber"), true);
+assert.equal(matchesFilters(freshArrived, { ...DEFAULT_CONTAINER_NEW_PRODUCT_FILTERS, itemNumber: "P-NEW" }), false, "没有货号时不拿商品编码匹配");
+assert.equal(countActiveFilters({ ...DEFAULT_CONTAINER_NEW_PRODUCT_FILTERS, itemNumber: "138" }), 0);
 
 // 货柜汇总：按到仓库日期排序，柜号缺失时用 ContainerCode，新/已有按商品去重
 const options = summarizeContainers([freshArrived, restockArrived, item({ productCode: "p-old", containerCode: "c-1", isNewProduct: false }), freshTransit]);

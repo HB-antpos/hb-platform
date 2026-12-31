@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <string name="app_name">HB 设备管家</string>
+
+  <string name="language_switch_glyph">EN</string>
+  <string name="language_switch_label">将界面语言切换为英文</string>
+
+  <string name="status_none">无</string>
+
+  <string name="sync_ok">正常</string>
+  <string name="sync_not_owner">不是设备所有者</string>
+  <string name="sync_not_enrolled">未登记</string>
+  <string name="sync_enroll_failed">登记失败：%1$s</string>
+  <string name="sync_policy_failed">取不到策略：%1$s</string>
+  <string name="sync_apps_pending">还在等：%1$s</string>
+  <string name="sync_busy">已经在同步</string>
+
+  <string name="kiosk_store_line">门店 %1$s</string>
+  <string name="kiosk_lock_locked">已锁定</string>
+  <string name="kiosk_lock_maintenance">维护中</string>
+  <string name="kiosk_lock_grace">登记宽限期</string>
+  <string name="kiosk_lock_pending">即将锁定</string>
+  <string name="kiosk_lock_suspended">已暂时解除</string>
+  <string name="kiosk_lock_off">未锁定</string>
+  <string name="kiosk_lock_problem">锁机异常</string>
+  <string name="kiosk_app_missing">这个应用现在打不开</string>
+  <string name="kiosk_unlock_not_enrolled">这台平板还没在总部登记，不能用应答码。</string>
+  <string name="kiosk_unlock_maintenance">已进入维护模式，%1$d 分钟后自动恢复。</string>
+  <string name="kiosk_unlock_suspended">已解除锁机，最长 24 小时后自动重新锁上；总部改动策略后，平板下一次同步就会提前锁上。</string>
+
+  <string name="find_wake_channel">查找设备</string>
+  <string name="find_wake_notification">HB 设备管家：查找设备已开启</string>
+  <string name="find_ring_channel">查找设备响铃</string>
+  <string name="find_ring_notification">总部正在查找这台平板</string>
+  <string name="find_ring_stop">停止</string>
+
+  <string name="find_photo_channel">查找设备拍照</string>
+  <string name="find_photo_notification">HB 设备管家：查找设备正在拍照</string>
+
+  <string name="lost_channel">丢失模式</string>
+  <string name="lost_notification">此设备已报失，正在定位</string>
+</resources>

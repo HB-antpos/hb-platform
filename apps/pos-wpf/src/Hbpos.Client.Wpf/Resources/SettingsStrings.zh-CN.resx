@@ -571,6 +571,7 @@
   <data name="settings.network.confirm.apply" xml:space="preserve"><value>确认修改</value></data>
   <data name="settings.network.fixed.passed" xml:space="preserve"><value>已修改，复测通过：收银机能连上服务器了。如果仍显示 Offline，请等几秒或重启 HB POS。</value></data>
   <data name="settings.network.fixed.stillFailing" xml:space="preserve"><value>已修改，但复测仍发现问题。请看上面的结果，或复制报告发给技术支持。</value></data>
+  <data name="settings.network.fixed.retestFailed" xml:space="preserve"><value>已修改，但复测没能运行。请再点一次检测，确认结果。</value></data>
   <data name="settings.network.fixed.cancelled" xml:space="preserve"><value>没有修改：未获得授权。</value></data>
   <data name="settings.network.fixed.failed" xml:space="preserve"><value>修改没能完成。</value></data>
   <data name="settings.network.undone" xml:space="preserve"><value>已还原修改。</value></data>
@@ -646,6 +647,7 @@
   <data name="settings.zeller.status.cancelled" xml:space="preserve"><value>已取消配对。</value></data>
   <data name="settings.zeller.status.failed" xml:space="preserve"><value>连不上 Zeller，请检查网络后重试。</value></data>
   <data name="settings.zeller.status.failedWithReason" xml:space="preserve"><value>连不上 Zeller：{0}</value></data>
+  <data name="settings.zeller.status.webView2Missing" xml:space="preserve"><value>这台电脑缺少 Zeller 需要的 Microsoft Edge WebView2 运行时（或者它启动不了）。升级或重新安装 HB POS 会自动装上；也可以从微软官网安装「WebView2 Runtime」。装好后重启收银软件再试。</value></data>
   <data name="settings.zeller.status.checkDone" xml:space="preserve"><value>检查完成：这台收银机还没有和 Zeller 刷卡机配对。</value></data>
   <data name="settings.zeller.active.yes" xml:space="preserve"><value>已启用 Zeller：这台收银机的刷卡走 Zeller 刷卡机。</value></data>
   <data name="settings.zeller.active.no" xml:space="preserve"><value>这台收银机还没有启用 Zeller。</value></data>
@@ -706,8 +708,12 @@
   <data name="settings.posSettings.item.orderList.description" xml:space="preserve"><value>付款页左侧显示商品列表</value></data>
   <data name="settings.posSettings.item.autoRestart.title" xml:space="preserve"><value>日结后凌晨自动重启</value></data>
   <data name="settings.posSettings.item.autoRestart.description" xml:space="preserve"><value>日结后提示并在凌晨重启收银机</value></data>
+  <data name="settings.posSettings.item.autoHibernate.title" xml:space="preserve"><value>凌晨自动休眠、早上自动唤醒</value></data>
+  <data name="settings.posSettings.item.autoHibernate.description" xml:space="preserve"><value>凌晨 2 点到 5 点没有收银员登录、也没有新版本时休眠，早上 7:30 自动唤醒</value></data>
   <data name="settings.posSettings.item.zellerUnmatchedRefund.title" xml:space="preserve"><value>Zeller 无关联退款</value></data>
   <data name="settings.posSettings.item.zellerUnmatchedRefund.description" xml:space="preserve"><value>允许不关联原交易直接退款</value></data>
   <data name="settings.posSettings.item.customerDisplayAdvertisements.title" xml:space="preserve"><value>客显广告</value></data>
   <data name="settings.posSettings.item.customerDisplayAdvertisements.description" xml:space="preserve"><value>关闭后客显只显示购物车，不再获取广告</value></data>
+  <data name="settings.posSettings.item.customerDisplayReceiptQr.title" xml:space="preserve"><value>客显小票二维码</value></data>
+  <data name="settings.posSettings.item.customerDisplayReceiptQr.description" xml:space="preserve"><value>开启后付款完成时多一个「显示小票二维码」按钮，点了客显才显示，顾客扫码可在手机上查看和保存小票</value></data>
 </root>

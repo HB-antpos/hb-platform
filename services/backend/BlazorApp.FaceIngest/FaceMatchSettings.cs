@@ -27,7 +27,18 @@ internal sealed partial class FaceMatchSettings
     public const double DefaultVisitorThreshold = 85;
     public const double DefaultUnwelcomeThreshold = 95;
 
+    // 本地引擎的出厂阈值。刻度是「余弦相似度 × 100」，与腾讯云的分数不可比，所以单独一套。
+    // 依据 docs/plans/2026-12-03-face-match-phase0-eval-results.md（YuNet + AuraFace，1013 店两万张抓拍）：
+    // 名单 15 次真命中最低 47、不同人最高 37 → 名单取 45；去重取 48 时与腾讯云的判定最接近。
+    // 员工阈值还没有用真实员工数据标定，先与名单同值（同样是「拿登记照比对」），启用员工排除前须复核。
+    // 注意：这里名单阈值低于去重阈值，腾讯云那套「名单阈值必须最高」的规则对本地引擎不成立。
+    public const double DefaultLocalStaffThreshold = 45;
+    public const double DefaultLocalVisitorThreshold = 48;
+    public const double DefaultLocalUnwelcomeThreshold = 45;
+
     private readonly Dictionary<string, StoreThresholds> _storeThresholds;
+    private readonly Dictionary<string, StoreThresholds> _storeLocalThresholds = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, FaceEngineKind> _storeEngines = new(StringComparer.OrdinalIgnoreCase);
 
     private FaceMatchSettings()
     {
@@ -36,6 +47,26 @@ internal sealed partial class FaceMatchSettings
 
     /// <summary>匹配整体是否可用：地域合法、凭据齐全、其余配置合法。为 false 时不会发出任何腾讯云请求。</summary>
     public bool MatcherEnabled { get; private set; }
+
+    /// <summary>
+    /// 腾讯云引擎是否可用：比对可用，且腾讯云地域与凭据齐全有效。通常与 <see cref="MatcherEnabled"/> 相同；
+    /// 只有影子模式允许不配腾讯云（那时为 false，腾讯云客户端不会被创建，也不会发出任何腾讯云请求）。
+    /// </summary>
+    public bool TencentAvailable { get; private set; }
+
+    /// <summary>
+    /// 影子模式（<c>FaceMatch:Shadow:Enabled</c>）：本服务照常收抓拍并用本地引擎判定，但<b>不写生产库、不存图</b>，
+    /// 只把判定记到 <see cref="ShadowResultDirectory"/>。所有门店强制用本地引擎。
+    /// 注意：只要配置里要求了影子模式，这里就是 true——即使其余配置不合格、<see cref="MatcherEnabled"/> 为 false，
+    /// 处理器也只会丢弃抓拍，绝不退回正常入库。
+    /// </summary>
+    public bool ShadowEnabled { get; private set; }
+
+    /// <summary>影子模式结果文件的目录（<c>FaceMatch:Shadow:ResultDirectory</c>，绝对路径）。</summary>
+    public string ShadowResultDirectory { get; private set; } = string.Empty;
+
+    /// <summary>影子模式结果文件保留天数（<c>FaceMatch:Shadow:RetentionDays</c>，默认 30）。</summary>
+    public int ShadowRetentionDays { get; private set; } = 30;
 
     /// <summary>不可用的原因（只含键名与结论，不含任何值）；可用时为 null。</summary>
     public string? DisabledReason { get; private set; }
@@ -71,6 +102,13 @@ internal sealed partial class FaceMatchSettings
     /// <summary>质量闸门：人脸图最小体积（字节），低于此值多半是空白 / 损坏图。</summary>
     public int MinFaceBytes { get; private set; } = 4096;
 
+    /// <summary>
+    /// 质量闸门：摄像机人脸评分下限（海康 faceScore，0–100）。0 = 不启用（默认，行为与加这项之前一致）。
+    /// 2026-12 用 1013 店实测：门槛 35 可少发约三成搜索，而被挡掉的图里只有约 3.5% 原本能得出有效判定。
+    /// 只拦客流与员工比对；名单比对不受它限制（评分低的抓拍仍会单独搜一次名单库）。
+    /// </summary>
+    public int MinCameraFaceScore { get; private set; }
+
     /// <summary>档案刷新周期（秒），设计第 13.5 节为 30。</summary>
     public int ProfileRefreshSeconds { get; private set; } = 30;
 
@@ -97,11 +135,56 @@ internal sealed partial class FaceMatchSettings
     /// <summary>名单命中任务的人脸图保留天数（设计第 14.3 节为 7 天）。</summary>
     public int UnwelcomeImageRetentionDays { get; private set; } = 7;
 
-    /// <summary>取某门店的阈值：先看 <c>FaceMatch:Stores:{storeCode}:*</c> 覆盖，没有则用全局值。</summary>
-    public StoreThresholds ThresholdsFor(string storeCode)
-        => _storeThresholds.TryGetValue(storeCode, out var overrides)
+    /// <summary>全局比对引擎（<c>FaceMatch:Engine</c>：tencent / local，默认 tencent）。</summary>
+    public FaceEngineKind Engine { get; private set; } = FaceEngineKind.Tencent;
+
+    /// <summary>配置里是否有任何地方（全局或某个门店）选了本地引擎。</summary>
+    public bool UsesLocalEngine => Engine == FaceEngineKind.Local || _storeEngines.ContainsValue(FaceEngineKind.Local);
+
+    /// <summary>取某门店用哪个引擎：先看 <c>FaceMatch:Stores:{storeCode}:Engine</c>，没有则用全局值。</summary>
+    public FaceEngineKind EngineFor(string storeCode)
+        => _storeEngines.TryGetValue(storeCode, out var engine) ? engine : Engine;
+
+    /// <summary>本地引擎的全局阈值（<c>FaceMatch:Local:StaffThreshold / VisitorThreshold / UnwelcomeThreshold</c>）。</summary>
+    public StoreThresholds LocalThresholds { get; private set; }
+        = new(DefaultLocalStaffThreshold, DefaultLocalVisitorThreshold, DefaultLocalUnwelcomeThreshold);
+
+    /// <summary>
+    /// 本地引擎的模型目录（<c>FaceMatch:Local:ModelDirectory</c>，绝对路径）。空 = 没配本地引擎，不加载模型。
+    /// 目录里要有 yunet_dynamic.onnx 与 auraface.onnx（准备方法见 scripts/ops/face-eval/README.md）。
+    /// </summary>
+    public string LocalModelDirectory { get; private set; } = string.Empty;
+
+    /// <summary>本地人脸特征库目录（<c>FaceMatch:Local:LibraryDirectory</c>，绝对路径，必须在加密硬盘上）。</summary>
+    public string LocalLibraryDirectory { get; private set; } = string.Empty;
+
+    /// <summary>本地引擎推理用的线程数（<c>FaceMatch:Local:Threads</c>）。</summary>
+    public int LocalThreads { get; private set; } = 2;
+
+    /// <summary>
+    /// 内部管理接口的签名密钥（<c>FaceMatch:Local:AdminKey</c>）：主后台用它给「往本机名单库 / 员工库里加人、删人」的请求签名。
+    /// 空 = 内部管理接口整体关闭（一律 404）。与主后台那边配置的必须是同一个值；属于密钥，不打印、不写日志。
+    /// </summary>
+    internal string LocalAdminKey { get; private set; } = string.Empty;
+
+    /// <summary>是否配置了本地引擎（配了模型目录）。配了不代表可用：模型加载失败时本地引擎仍不可用。</summary>
+    public bool LocalConfigured => LocalModelDirectory.Length > 0;
+
+    /// <summary>
+    /// 取某门店在某个引擎下的阈值。两个引擎的分数刻度不同，阈值各有一套，绝不能混用：
+    /// 腾讯云看 <c>FaceMatch:Stores:{storeCode}:*</c>，本地引擎看 <c>FaceMatch:Stores:{storeCode}:Local:*</c>，没有覆盖则用各自的全局值。
+    /// </summary>
+    public StoreThresholds ThresholdsFor(string storeCode, FaceEngineKind engine)
+    {
+        if (engine == FaceEngineKind.Local)
+        {
+            return _storeLocalThresholds.TryGetValue(storeCode, out var localOverrides) ? localOverrides : LocalThresholds;
+        }
+
+        return _storeThresholds.TryGetValue(storeCode, out var overrides)
             ? overrides
             : new StoreThresholds(StaffThreshold, VisitorThreshold, UnwelcomeThreshold);
+    }
 
     /// <summary>
     /// 从配置读取并校验。任何问题都只关闭匹配，原因汇总进 <see cref="DisabledReason"/>（只含键名）。
@@ -111,6 +194,8 @@ internal sealed partial class FaceMatchSettings
     {
         var settings = new FaceMatchSettings();
         var problems = new List<string>();
+        // 腾讯云地域 / 凭据的问题单独收集：影子模式只跑本地引擎，不要求腾讯云配置（见下面「影子模式」一段）。
+        var tencentProblems = new List<string>();
 
         var section = configuration.GetSection(SectionName);
         var secretId = section["Tencent:SecretId"]?.Trim() ?? string.Empty;
@@ -121,11 +206,11 @@ internal sealed partial class FaceMatchSettings
         var region = section["Tencent:Region"]?.Trim() ?? string.Empty;
         if (region.Length == 0)
         {
-            problems.Add("FaceMatch:Tencent:Region is missing");
+            tencentProblems.Add("FaceMatch:Tencent:Region is missing");
         }
         else if (!AllowedRegions.Contains(region, StringComparer.Ordinal))
         {
-            problems.Add("FaceMatch:Tencent:Region is not in the allowed list (" + string.Join(", ", AllowedRegions) + ")");
+            tencentProblems.Add("FaceMatch:Tencent:Region is not in the allowed list (" + string.Join(", ", AllowedRegions) + ")");
         }
         else
         {
@@ -134,20 +219,20 @@ internal sealed partial class FaceMatchSettings
 
         if (secretId.Length == 0)
         {
-            problems.Add("FaceMatch:Tencent:SecretId is missing");
+            tencentProblems.Add("FaceMatch:Tencent:SecretId is missing");
         }
         else if (!SecretIdPattern().IsMatch(secretId))
         {
-            problems.Add("FaceMatch:Tencent:SecretId has an invalid format");
+            tencentProblems.Add("FaceMatch:Tencent:SecretId has an invalid format");
         }
 
         if (secretKey.Length == 0)
         {
-            problems.Add("FaceMatch:Tencent:SecretKey is missing");
+            tencentProblems.Add("FaceMatch:Tencent:SecretKey is missing");
         }
         else if (!SecretKeyPattern().IsMatch(secretKey))
         {
-            problems.Add("FaceMatch:Tencent:SecretKey has an invalid format");
+            tencentProblems.Add("FaceMatch:Tencent:SecretKey has an invalid format");
         }
 
         settings.StaffThreshold = ReadDouble(section, "StaffThreshold", DefaultStaffThreshold, problems);
@@ -159,6 +244,7 @@ internal sealed partial class FaceMatchSettings
         settings.DuplicateBodyWindowSeconds = ReadInt(section, "DuplicateBodyWindowSeconds", 300, 0, 86400, problems);
         settings.MinFaceEdgePixels = ReadInt(section, "Quality:MinEdgePixels", 80, 64, 4000, problems);
         settings.MinFaceBytes = ReadInt(section, "Quality:MinBytes", 4096, 1, 5_000_000, problems);
+        settings.MinCameraFaceScore = ReadInt(section, "Quality:MinCameraScore", 0, 0, 100, problems);
         settings.ProfileRefreshSeconds = ReadInt(section, "ProfileRefreshSeconds", 30, 1, 3600, problems);
         settings.ApiMaxAttempts = ReadInt(section, "Retry:MaxAttempts", 3, 1, 10, problems);
         settings.ApiRetryBaseDelayMilliseconds = ReadInt(section, "Retry:BaseDelayMilliseconds", 500, 1, 60_000, problems);
@@ -168,7 +254,46 @@ internal sealed partial class FaceMatchSettings
         settings.MatchMaxLocalAgeMinutes = ReadInt(section, "MatchMaxLocalAgeMinutes", 15, 1, 1440, problems);
         settings.UnwelcomeImageRetentionDays = ReadInt(section, "Unwelcome:ImageRetentionDays", 7, 1, 30, problems);
 
-        // 按门店覆盖阈值：FaceMatch:Stores:{storeCode}:StaffThreshold / VisitorThreshold / UnwelcomeThreshold。
+        settings.Engine = ReadEngine(section, "Engine", FaceEngineKind.Tencent, problems, "FaceMatch:");
+
+        // 本地引擎：阈值、模型目录、特征库目录。
+        var localSection = section.GetSection("Local");
+        settings.LocalThresholds = ReadLocalThresholds(localSection, settings.LocalThresholds, problems, "FaceMatch:Local:");
+        settings.LocalThreads = ReadInt(section, "Local:Threads", 2, 1, 16, problems);
+        var adminKey = localSection["AdminKey"]?.Trim() ?? string.Empty;
+        if (adminKey.Length > 0 && !AdminKeyPattern().IsMatch(adminKey))
+        {
+            // 太短的密钥等于没有：能往名单库里加人的人，就能让店员收到针对任意顾客的提醒。
+            problems.Add("FaceMatch:Local:AdminKey must be 32-256 printable ASCII characters without spaces");
+            adminKey = string.Empty;
+        }
+
+        var modelDirectory = localSection["ModelDirectory"]?.Trim() ?? string.Empty;
+        var libraryDirectory = localSection["LibraryDirectory"]?.Trim() ?? string.Empty;
+        if (modelDirectory.Length > 0)
+        {
+            // 关键逻辑：两个目录都要求绝对路径，不依赖进程当前目录；配了模型目录就必须同时配特征库目录，
+            // 不给默认位置——特征是生物识别信息，落在哪块盘上必须是部署时明确决定的。
+            if (!Path.IsPathFullyQualified(modelDirectory))
+            {
+                problems.Add("FaceMatch:Local:ModelDirectory must be an absolute path");
+            }
+            else if (libraryDirectory.Length == 0)
+            {
+                problems.Add("FaceMatch:Local:LibraryDirectory is required when FaceMatch:Local:ModelDirectory is set");
+            }
+            else if (!Path.IsPathFullyQualified(libraryDirectory))
+            {
+                problems.Add("FaceMatch:Local:LibraryDirectory must be an absolute path");
+            }
+            else
+            {
+                settings.LocalModelDirectory = modelDirectory;
+                settings.LocalLibraryDirectory = libraryDirectory;
+            }
+        }
+
+        // 按门店覆盖阈值与引擎：FaceMatch:Stores:{storeCode}:StaffThreshold / VisitorThreshold / UnwelcomeThreshold / Engine。
         foreach (var storeSection in section.GetSection("Stores").GetChildren())
         {
             var storeKey = storeSection.Key;
@@ -183,13 +308,65 @@ internal sealed partial class FaceMatchSettings
             var unwelcome = ReadDouble(storeSection, "UnwelcomeThreshold", settings.UnwelcomeThreshold, problems, "FaceMatch:Stores:*:");
             CheckThresholdOrder("FaceMatch:Stores:*", staff, visitor, unwelcome, problems);
             settings._storeThresholds[storeKey] = new StoreThresholds(staff, visitor, unwelcome);
+            if (!string.IsNullOrWhiteSpace(storeSection["Engine"]))
+            {
+                settings._storeEngines[storeKey] = ReadEngine(storeSection, "Engine", settings.Engine, problems, "FaceMatch:Stores:*:");
+            }
+
+            var storeLocalSection = storeSection.GetSection("Local");
+            if (storeLocalSection.Exists())
+            {
+                settings._storeLocalThresholds[storeKey] = ReadLocalThresholds(storeLocalSection, settings.LocalThresholds, problems, "FaceMatch:Stores:*:Local:");
+            }
+        }
+
+        // 影子模式（docs/plans/2026-12-03-face-match-aws-self-hosted.md 阶段 2）：照常收抓拍、用本地引擎判定，
+        // 但不写生产库、不存图，只把判定记到本机。
+        var shadowRaw = section["Shadow:Enabled"]?.Trim() ?? string.Empty;
+        // 关键逻辑：只要这一项不是空 / false，就按影子模式对待（即使下面的配置不合格、比对被整体关闭）。
+        // 影子机器收到的是生产抓拍的镜像副本，配置写错时宁可什么都不做，也绝不能退回「正常入库」把同一批抓拍在生产库里再写一遍。
+        settings.ShadowEnabled = shadowRaw.Length > 0 && !shadowRaw.Equals("false", StringComparison.OrdinalIgnoreCase);
+        if (settings.ShadowEnabled)
+        {
+            if (!shadowRaw.Equals("true", StringComparison.OrdinalIgnoreCase))
+            {
+                problems.Add("FaceMatch:Shadow:Enabled must be true or false");
+            }
+
+            if (!settings.LocalConfigured)
+            {
+                problems.Add("FaceMatch:Shadow:Enabled requires the local engine (FaceMatch:Local:ModelDirectory and LibraryDirectory)");
+            }
+
+            var resultDirectory = section["Shadow:ResultDirectory"]?.Trim() ?? string.Empty;
+            if (resultDirectory.Length == 0 || !Path.IsPathFullyQualified(resultDirectory))
+            {
+                problems.Add("FaceMatch:Shadow:ResultDirectory must be an absolute path");
+            }
+            else
+            {
+                settings.ShadowResultDirectory = resultDirectory;
+            }
+
+            settings.ShadowRetentionDays = ReadInt(section, "Shadow:RetentionDays", 30, 1, 365, problems);
+            // 影子模式下有没有腾讯云凭据都算「功能已配置」：门店按档案走，没有档案的门店按 Off。
+            settings.CredentialsConfigured = true;
+        }
+        else
+        {
+            problems.InsertRange(0, tencentProblems);
         }
 
         if (problems.Count == 0)
         {
             settings.MatcherEnabled = true;
-            settings.SecretId = secretId;
-            settings.SecretKey = secretKey;
+            settings.LocalAdminKey = adminKey;
+            if (tencentProblems.Count == 0)
+            {
+                settings.TencentAvailable = true;
+                settings.SecretId = secretId;
+                settings.SecretKey = secretKey;
+            }
         }
         else
         {
@@ -210,6 +387,13 @@ internal sealed partial class FaceMatchSettings
         }
     }
 
+    /// <summary>读一套本地引擎阈值；没写的项沿用 <paramref name="defaults"/>。不做「名单必须最高」的检查（见出厂阈值的说明）。</summary>
+    private static StoreThresholds ReadLocalThresholds(IConfiguration section, StoreThresholds defaults, List<string> problems, string labelPrefix)
+        => new(
+            ReadDouble(section, "StaffThreshold", defaults.Staff, problems, labelPrefix),
+            ReadDouble(section, "VisitorThreshold", defaults.Visitor, problems, labelPrefix),
+            ReadDouble(section, "UnwelcomeThreshold", defaults.Unwelcome, problems, labelPrefix));
+
     private static double ReadDouble(IConfiguration section, string key, double defaultValue, List<string> problems, string labelPrefix = "FaceMatch:")
     {
         var raw = section[key];
@@ -227,6 +411,32 @@ internal sealed partial class FaceMatchSettings
         }
 
         return value;
+    }
+
+    /// <summary>
+    /// 读引擎种类。只认 tencent / local（不分大小写）；写错不猜，记为配置问题——
+    /// 引擎决定人脸发往哪里，拼错时悄悄落回默认值是不能接受的。
+    /// </summary>
+    private static FaceEngineKind ReadEngine(IConfiguration section, string key, FaceEngineKind defaultValue, List<string> problems, string labelPrefix)
+    {
+        var raw = section[key]?.Trim();
+        if (string.IsNullOrEmpty(raw))
+        {
+            return defaultValue;
+        }
+
+        if (raw.Equals("tencent", StringComparison.OrdinalIgnoreCase))
+        {
+            return FaceEngineKind.Tencent;
+        }
+
+        if (raw.Equals("local", StringComparison.OrdinalIgnoreCase))
+        {
+            return FaceEngineKind.Local;
+        }
+
+        problems.Add(labelPrefix + key + " must be tencent or local");
+        return defaultValue;
     }
 
     private static int ReadInt(IConfiguration section, string key, int defaultValue, int min, int max, List<string> problems)
@@ -252,6 +462,9 @@ internal sealed partial class FaceMatchSettings
 
     [GeneratedRegex(@"^[\x21-\x7E]{8,128}\z", RegexOptions.CultureInvariant)]
     private static partial Regex SecretKeyPattern();
+
+    [GeneratedRegex(@"^[\x21-\x7E]{32,256}\z", RegexOptions.CultureInvariant)]
+    private static partial Regex AdminKeyPattern();
 }
 
 /// <summary>某门店生效的三个相似度阈值（0–100）。</summary>

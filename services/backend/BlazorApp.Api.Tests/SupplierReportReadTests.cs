@@ -126,8 +126,24 @@ public sealed class SupplierReportReadTests : IDisposable
             transaction.SetupGet(value => value.IsolationLevel).Returns(System.Data.IsolationLevel.Snapshot);
             ado.Object.Transaction = transaction.Object;
         }).Returns(Task.CompletedTask);
-        ado.Setup(value => value.CommitTranAsync()).Callback(() => ado.Object.Transaction = null).Returns(Task.CompletedTask);
-        ado.Setup(value => value.RollbackTranAsync()).Callback(() => ado.Object.Transaction = null).Returns(Task.CompletedTask);
+        // 隔离级别必须在事务还没结束时复位：提交 / 回滚后连接已还回连接池。
+        var isolationReset = false;
+        ado.SetupProperty(value => value.CancellationToken);
+        ado.Setup(value => value.RemoveCancellationToken()).Callback(() => ado.Object.CancellationToken = null);
+        ado.Setup(value => value.ExecuteCommandAsync(SnapshotTransaction.ResetSql, It.IsAny<SugarParameter[]>()))
+            .Callback(() =>
+            {
+                Assert.NotNull(ado.Object.Transaction);
+                isolationReset = true;
+            }).ReturnsAsync(0);
+        void EndTransaction()
+        {
+            Assert.True(isolationReset, "结束快照事务前没有把隔离级别改回 READ COMMITTED");
+            isolationReset = false;
+            ado.Object.Transaction = null;
+        }
+        ado.Setup(value => value.CommitTranAsync()).Callback(EndTransaction).Returns(Task.CompletedTask);
+        ado.Setup(value => value.RollbackTranAsync()).Callback(EndTransaction).Returns(Task.CompletedTask);
         var db = new Mock<ISqlSugarClient>(MockBehavior.Strict);
         db.SetupGet(value => value.Ado).Returns(ado.Object);
         db.SetupGet(value => value.CurrentConnectionConfig).Returns(new ConnectionConfig { DbType = DbType.SqlServer });

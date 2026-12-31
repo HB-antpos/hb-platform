@@ -79,6 +79,13 @@ internal sealed class ControlledRemoteLookup(bool ignoreCancellation = false)
         Pending(lookupCode).TrySetResult(new RemoteLookupRefreshResult(item.StoreCode, lookupCode, Found: true, item, DeletedCount: 0));
     }
 
+    /// <summary>一码多品：服务端带回整组候选，首条是目录胜出项（与真实接口的口径一致）。</summary>
+    public void FoundCandidates(string lookupCode, params SellableItemDto[] candidates)
+    {
+        Pending(lookupCode).TrySetResult(new RemoteLookupRefreshResult(
+            candidates[0].StoreCode, lookupCode, Found: true, candidates[0], DeletedCount: 0, candidates));
+    }
+
     public void NotFound(string lookupCode)
     {
         Pending(lookupCode).TrySetResult(new RemoteLookupRefreshResult("S001", lookupCode, Found: false, Item: null, DeletedCount: 1));

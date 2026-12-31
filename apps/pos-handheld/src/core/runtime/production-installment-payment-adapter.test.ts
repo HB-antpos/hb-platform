@@ -15,7 +15,9 @@ import {
 } from "./production-installment-payment-adapter";
 import type { PersistedInstallmentAction } from "./production-installment-runtime";
 import { ManualCardPaymentAdapter } from "@/features/payments/manual/manual-card-payment-adapter";
+import { SquarePaymentAdapter } from "@/features/payments/square/square-payment-adapter";
 
+import type { HbposTransport, HbposTransportRequest } from "@/core/api";
 import type {
   CardSyncEvidenceV1,
   OnlinePaymentPort,
@@ -642,6 +644,292 @@ test("可用通道枚举包含手动刷卡，且只有注册表里真有适配�
     (await withoutManual.listProviderAvailability()).map((entry) => [entry.provider, entry.available]),
   );
   assert.equal(missing.get("manual-card"), false);
+});
+
+const SQUARE_CHECKOUT_ID = "checkout-installment-1";
+const SQUARE_PAYMENT_ID = "payment-installment-1";
+
+/**
+ * 真的 Square 适配器接假网络和虚拟时钟。
+ *
+ * 中文注释：以前分期只用 ScriptedProvider 测 Square，适配器自己的前置校验（环境必填）从没跑到，
+ * 「请求根本发不出去」才会一直是绿的。这里必须用真适配器。
+ */
+function squareHarness(
+  steps: readonly (unknown | Error)[],
+  options: Readonly<{ hangOnSleep?: boolean }> = {},
+) {
+  const calls: HbposTransportRequest[] = [];
+  const sleeps: number[] = [];
+  const clock = { now: Date.parse(NOW) };
+  let markSleeping: () => void = () => undefined;
+  const sleeping = new Promise<void>((resolve) => {
+    markSleeping = resolve;
+  });
+  const pendingSteps = [...steps];
+  const transport: HbposTransport = {
+    async request<T>(request: HbposTransportRequest) {
+      calls.push(request);
+      if (pendingSteps.length === 0) throw new Error("Unexpected Square request.");
+      const step = pendingSteps.shift();
+      if (step instanceof Error) throw step;
+      return { status: 200, data: { success: true, data: step } as T };
+    },
+  };
+  const square = new SquarePaymentAdapter(
+    transport,
+    async () => ({
+      environment: "Production",
+      deviceId: "device:terminal-1",
+      locationId: "location-1",
+    }),
+    "Production",
+    {
+      nowMs: () => clock.now,
+      sleep: async (delayMs) => {
+        sleeps.push(delayMs);
+        clock.now += delayMs;
+        markSleeping();
+        if (options.hangOnSleep) await new Promise<never>(() => undefined);
+      },
+    },
+  );
+  return { square, calls, sleeps, clock, sleeping };
+}
+
+function squareCheckout(status: string, over: Record<string, unknown> = {}) {
+  return {
+    checkoutId: SQUARE_CHECKOUT_ID,
+    environment: "Production",
+    status,
+    paymentIds: status === "COMPLETED" ? [SQUARE_PAYMENT_ID] : [],
+    ...over,
+  };
+}
+
+function squarePayment(status = "COMPLETED") {
+  return {
+    paymentId: SQUARE_PAYMENT_ID,
+    status,
+    approvedMoney: { amount: 2_500, currency: "AUD" },
+    cardBrand: "VISA",
+    authCode: "456321",
+    updatedAt: "2026-07-29T11:02:30+10:00",
+  };
+}
+
+function squareInstallmentAdapter(
+  store: MemoryAttemptStore,
+  square: SquarePaymentAdapter,
+) {
+  return createAdapter({
+    store,
+    providers: new ProviderRegistry(square),
+    configuredCardProviders: ["square"],
+  });
+}
+
+/** 首付动作；金额、付款号与续付夹具一致，便于同一组网络脚本复用。 */
+function squareDownPaymentAction(): PersistedInstallmentAction {
+  const repayment = paymentAction("card", "square");
+  return Object.freeze({
+    ...repayment,
+    action: Object.freeze({ ...repayment.action, kind: "create" as const }),
+    command: Object.freeze({
+      kind: "create" as const,
+      installmentGuid: INSTALLMENT_GUID,
+      deviceCode: DEVICE_CODE,
+      cashierId: "cashier-1",
+      cashierName: "Alice",
+      cardProvider: "square" as const,
+      createdAtIso: NOW,
+      totalCents: 10_000,
+      downPaymentCents: 2_500,
+      lines: Object.freeze([]),
+      customerName: "Customer",
+      customerPhone: "0400000000",
+      note: null,
+      cartFingerprint: "{}",
+      draftRevision: 1,
+    }),
+  });
+}
+
+test("Square 分期首付（真适配器）：和续付一样写入环境、发出请求并等到批准", async () => {
+  const store = new MemoryAttemptStore(squareDownPaymentAction());
+  const h = squareHarness([
+    squareCheckout("PENDING"),
+    squareCheckout("COMPLETED"),
+    squarePayment(),
+  ]);
+
+  const result = await squareInstallmentAdapter(store, h.square).beginOrRecover(ACTION_ID);
+
+  assert.equal(result.kind, "approved");
+  assert.equal(
+    store.plans.get(ACTION_ID)!.attempts[0]!.attempt.providerEnvironment,
+    "Production",
+  );
+  assert.equal(h.calls.filter((call) => call.method === "POST").length, 1);
+});
+
+test("Square 分期续付（真适配器）：环境随 Created 落库，请求真的发出，等顾客刷完卡再返回", async () => {
+  const store = new MemoryAttemptStore(paymentAction("card", "square"));
+  const h = squareHarness([
+    squareCheckout("PENDING"),
+    squareCheckout("IN_PROGRESS"),
+    squareCheckout("COMPLETED"),
+    squarePayment(),
+  ]);
+  const adapter = squareInstallmentAdapter(store, h.square);
+
+  const result = await adapter.beginOrRecover(ACTION_ID);
+
+  const attempt = store.plans.get(ACTION_ID)!.attempts[0]!.attempt;
+  assert.equal(attempt.providerEnvironment, "Production");
+  assert.equal(result.kind, "approved");
+  assert.deepEqual(
+    h.calls.map((call) => `${call.method} ${call.url}`),
+    [
+      "POST /api/v1/square/checkouts",
+      `GET /api/v1/square/checkouts/${SQUARE_CHECKOUT_ID}`,
+      `GET /api/v1/square/checkouts/${SQUARE_CHECKOUT_ID}`,
+      `GET /api/v1/square/payments/${SQUARE_PAYMENT_ID}`,
+    ],
+  );
+  const request = h.calls[0]!.data as Readonly<{
+    environment: string;
+    idempotencyKey: string;
+    amountMoney: unknown;
+  }>;
+  assert.equal(request.environment, "Production");
+  assert.equal(request.idempotencyKey, attempt.idempotencyKey);
+  assert.deepEqual(request.amountMoney, { amount: 2_500, currency: "AUD" });
+  assert.deepEqual(h.sleeps, [2_000, 2_000]);
+  // 先落 Pending（带 checkoutId）再等结果，等待期间不落「结果未知」。
+  assert.deepEqual(store.events, [
+    "bind-plan",
+    "attempt:Created->Submitted",
+    "attempt:Submitted->Pending",
+    "attempt:Pending->Approved",
+  ]);
+  assert.equal(attempt.references.checkoutId, SQUARE_CHECKOUT_ID);
+  assert.equal(attempt.references.paymentId, SQUARE_PAYMENT_ID);
+
+  // 已批准后的恢复不再请求 Square。
+  await adapter.recoverBlocking(ACTION_ID);
+  assert.equal(h.calls.length, 4);
+});
+
+test("Square 分期付款：顾客在终端上取消就按未付款收尾，不进入需要恢复", async () => {
+  const store = new MemoryAttemptStore(paymentAction("card", "square"));
+  const h = squareHarness([
+    squareCheckout("PENDING"),
+    squareCheckout("CANCELED", { cancelReason: "BUYER_CANCELED" }),
+  ]);
+
+  assert.deepEqual(
+    await squareInstallmentAdapter(store, h.square).beginOrRecover(ACTION_ID),
+    { kind: "declined" },
+  );
+  assert.equal(
+    store.plans.get(ACTION_ID)!.attempts[0]!.attempt.state,
+    "Cancelled",
+  );
+});
+
+test("Square 分期付款：90 秒没刷卡就停下并保留 checkoutId，恢复只查原结账，绝不重新创建", async () => {
+  const store = new MemoryAttemptStore(paymentAction("card", "square"));
+  const h = squareHarness([
+    ...Array.from({ length: 46 }, () => squareCheckout("PENDING")),
+    squareCheckout("COMPLETED"),
+    squarePayment(),
+  ]);
+  const adapter = squareInstallmentAdapter(store, h.square);
+
+  assert.deepEqual(await adapter.beginOrRecover(ACTION_ID), { kind: "unknown" });
+  const attempt = () => store.plans.get(ACTION_ID)!.attempts[0]!.attempt;
+  // 落成 Pending（不是 Unknown）：收银员还能点恢复，也还能向 Square 发取消。
+  assert.equal(attempt().state, "Pending");
+  assert.equal(attempt().references.checkoutId, SQUARE_CHECKOUT_ID);
+  assert.equal(h.clock.now - Date.parse(NOW), 90_000);
+
+  const recovered = await adapter.recoverBlocking(ACTION_ID);
+  assert.equal(recovered.kind, "approved");
+  assert.equal(h.calls.filter((call) => call.method === "POST").length, 1);
+});
+
+test("Square 分期付款：等刷卡期间 App 被杀，重启后按已落库的 checkoutId 查询或取消，不重新创建", async () => {
+  for (const ending of ["recover", "cancel"] as const) {
+    const store = new MemoryAttemptStore(paymentAction("card", "square"));
+    const killed = squareHarness([squareCheckout("PENDING")], { hangOnSleep: true });
+    // 第一次运行停在等待里，永远不返回，相当于进程被杀。
+    void squareInstallmentAdapter(store, killed.square).beginOrRecover(ACTION_ID);
+    await killed.sleeping;
+    const attempt = () => store.plans.get(ACTION_ID)!.attempts[0]!.attempt;
+    assert.equal(attempt().state, "Pending");
+    assert.equal(attempt().references.checkoutId, SQUARE_CHECKOUT_ID);
+
+    const restarted = squareHarness(
+      ending === "recover"
+        ? [squareCheckout("COMPLETED"), squarePayment()]
+        : [squareCheckout("CANCELED", { cancelReason: "SELLER_CANCELED" })],
+    );
+    const adapter = squareInstallmentAdapter(store, restarted.square);
+    if (ending === "recover") {
+      assert.equal((await adapter.recoverBlocking(ACTION_ID)).kind, "approved");
+      assert.equal(restarted.calls[0]?.method, "GET");
+    } else {
+      assert.deepEqual(await adapter.cancelCardRepayment(ACTION_ID), { kind: "declined" });
+      assert.equal(
+        restarted.calls[0]?.url,
+        `/api/v1/square/checkouts/${SQUARE_CHECKOUT_ID}/cancel`,
+      );
+    }
+    assert.ok(restarted.calls.every((call) => call.url !== "/api/v1/square/checkouts"));
+    assert.deepEqual(restarted.sleeps, []);
+  }
+});
+
+test("Square 分期付款：创建请求没有回音时记为结果未知，恢复用同一个幂等键重发，不会建第二笔", async () => {
+  const store = new MemoryAttemptStore(paymentAction("card", "square"));
+  const h = squareHarness([
+    new Error("socket closed"),
+    squareCheckout("COMPLETED"),
+    squarePayment(),
+  ]);
+  const adapter = squareInstallmentAdapter(store, h.square);
+
+  assert.deepEqual(await adapter.beginOrRecover(ACTION_ID), { kind: "unknown" });
+  assert.equal(
+    store.plans.get(ACTION_ID)!.attempts[0]!.attempt.state,
+    "Unknown",
+  );
+  assert.equal((await adapter.recoverBlocking(ACTION_ID)).kind, "approved");
+
+  const keys = h.calls
+    .filter((call) => call.method === "POST")
+    .map((call) => (call.data as Readonly<{ idempotencyKey: string }>).idempotencyKey);
+  assert.equal(keys.length, 2);
+  assert.equal(keys[0], keys[1]);
+});
+
+test("Square 适配器没有给出环境时，分期在落库和请求之前就失败关闭", async () => {
+  const store = new MemoryAttemptStore(paymentAction("card", "square"));
+  const broken = new ScriptedProvider("square");
+  Object.defineProperty(broken, "environment", { value: undefined });
+  await assert.rejects(
+    createAdapter({
+      store,
+      providers: new ProviderRegistry(broken),
+      configuredCardProviders: ["square"],
+    }).beginOrRecover(ACTION_ID),
+    (error: unknown) =>
+      error instanceof InstallmentPaymentAdapterError &&
+      error.code === "INSTALLMENT_PROVIDER_UNAVAILABLE",
+  );
+  assert.equal(store.plans.size, 0);
+  assert.equal(broken.calls.length, 0);
 });
 
 test("Linkly Pending/Unknown 只恢复同一 attempt，Approved 前不创建第二套身份", async () => {

@@ -28,6 +28,128 @@ public sealed class CustomerDisplayViewModelTests
     }
 
     [Fact]
+    public void ShowReceiptQr_shows_the_completed_order_and_HideReceiptQr_clears_only_the_qr_fields()
+    {
+        var viewModel = new CustomerDisplayViewModel();
+        viewModel.LoadAdvertisements([]);
+        Assert.False(viewModel.IsReceiptQrVisible);
+
+        viewModel.ShowReceiptQr(new CustomerDisplayReceiptQr(
+            "https://hotbargain.vip/r/PVB5A3S1KCWH",
+            "#7F3A9C2E",
+            [
+                new CustomerDisplayLine("Water Bottle", "9341234500127", 1m, 7m, 7m),
+                new CustomerDisplayLine("Gift Wrap", "9341234509120", 2m, 3m, 4.80m) { GrossAmount = 6m, HasDiscount = true, DiscountRateText = "-20%" }
+            ],
+            Subtotal: 13m,
+            SavingsAmount: 1.20m,
+            ChangeAmount: 2.20m,
+            IsRefund: false));
+
+        Assert.True(viewModel.IsReceiptQrVisible);
+        Assert.Equal("https://hotbargain.vip/r/PVB5A3S1KCWH", viewModel.ReceiptQrUrl);
+        Assert.Equal("#7F3A9C2E", viewModel.ReceiptShortCodeDisplay);
+        // 左侧显示这张订单本身的商品行与金额（购物车此时已经清空）。
+        Assert.Equal(2, viewModel.Lines.Count);
+        Assert.Equal(11.80m, viewModel.TotalToPay);
+        // 商品行非空，所以不会落进空闲全屏广告布局。
+        Assert.False(viewModel.IsIdleAdvertisementVisible);
+        Assert.True(viewModel.HasReceiptChange);
+        Assert.Equal("$2.20", viewModel.ReceiptChangeDisplay);
+        Assert.Equal("customer.totalPaid", viewModel.ReceiptTotalLabelKey);
+        Assert.Equal("customer.paymentComplete", viewModel.ReceiptStatusTitleKey);
+
+        viewModel.HideReceiptQr();
+
+        Assert.False(viewModel.IsReceiptQrVisible);
+        Assert.Null(viewModel.ReceiptQrUrl);
+        Assert.Equal(string.Empty, viewModel.ReceiptShortCodeDisplay);
+        Assert.False(viewModel.HasReceiptChange);
+        // 只清二维码字段，不动商品行：调用方随后按当前购物车重新装载。
+        Assert.Equal(2, viewModel.Lines.Count);
+    }
+
+    [Fact]
+    public void Receipt_qr_suspends_advertisement_playback_until_it_is_hidden()
+    {
+        var viewModel = new CustomerDisplayViewModel();
+        viewModel.LoadAdvertisements([
+            CreateAdvertisement("video-1", "video", "https://cdn.example.com/video-1.mp4"),
+            CreateAdvertisement("image-1", "image", "https://cdn.example.com/image-1.png")
+        ]);
+        var changed = new List<string?>();
+        viewModel.PropertyChanged += (_, e) => changed.Add(e.PropertyName);
+        Assert.False(viewModel.IsAdvertisementPlaybackSuspended);
+
+        viewModel.ShowReceiptQr(new CustomerDisplayReceiptQr(
+            "https://hotbargain.vip/r/PVB5A3S1KCWH",
+            "#7F3A9C2E",
+            [new CustomerDisplayLine("Water Bottle", "9341234500127", 1m, 7m, 7m)],
+            Subtotal: 7m,
+            SavingsAmount: 0m,
+            ChangeAmount: null,
+            IsRefund: false));
+
+        // 二维码一出现就要通知视图停广告：视频广告的原生子窗口画在 WPF 之上，不停就会把二维码盖住。
+        Assert.True(viewModel.IsAdvertisementPlaybackSuspended);
+        Assert.Contains(nameof(CustomerDisplayViewModel.IsAdvertisementPlaybackSuspended), changed);
+
+        // 展示期间轮播照常能切到下一条（列表刷新、过期剔除都会触发），但暂停状态不变，视图不会开播。
+        viewModel.AdvanceAdvertisement();
+        Assert.True(viewModel.IsAdvertisementPlaybackSuspended);
+        Assert.NotNull(viewModel.CurrentAdvertisement);
+
+        changed.Clear();
+        viewModel.HideReceiptQr();
+
+        // 收起后要再通知一次，视图据此从当前这条广告重新开始播。
+        Assert.False(viewModel.IsAdvertisementPlaybackSuspended);
+        Assert.Contains(nameof(CustomerDisplayViewModel.IsAdvertisementPlaybackSuspended), changed);
+        Assert.True(viewModel.IsAdvertisementAvailable);
+        Assert.NotNull(viewModel.CurrentAdvertisement);
+    }
+
+    [Fact]
+    public void CustomerDisplayView_stops_advertisement_playback_while_receipt_qr_is_showing()
+    {
+        var (_, codeBehind) = ReadCustomerDisplayViewFiles();
+
+        // 暂停状态变化必须触发重新评估播放：出现时停、收起时恢复。
+        Assert.Contains("or nameof(CustomerDisplayViewModel.IsAdvertisementPlaybackSuspended))", codeBehind);
+
+        // 暂停判断要排在「按素材类型开播」之前，并且走停止分支（停播放器、销毁原生子窗口）。
+        var refreshStart = codeBehind.IndexOf("private void RefreshAdvertisementPlayback()", StringComparison.Ordinal);
+        var refreshEnd = codeBehind.IndexOf("private void ShowImageAdvertisement(", StringComparison.Ordinal);
+        Assert.True(refreshStart >= 0 && refreshEnd > refreshStart);
+        var refreshBody = codeBehind[refreshStart..refreshEnd];
+        var suspendedCheck = refreshBody.IndexOf("_viewModel?.IsAdvertisementPlaybackSuspended == true", StringComparison.Ordinal);
+        var stop = refreshBody.IndexOf("StopAdvertisementPlayback();", StringComparison.Ordinal);
+        var showVideo = refreshBody.IndexOf("ShowVideoAdvertisement(mediaUrl);", StringComparison.Ordinal);
+        var showImage = refreshBody.IndexOf("ShowImageAdvertisement(mediaUrl);", StringComparison.Ordinal);
+        Assert.True(suspendedCheck >= 0, "RefreshAdvertisementPlayback 必须检查 IsAdvertisementPlaybackSuspended");
+        Assert.True(suspendedCheck < stop && stop < showVideo && stop < showImage);
+    }
+
+    [Fact]
+    public void Receipt_qr_screen_uses_refund_wording_and_no_change_for_card_payments()
+    {
+        var viewModel = new CustomerDisplayViewModel();
+
+        viewModel.ShowReceiptQr(new CustomerDisplayReceiptQr(
+            "https://hotbargain.vip/r/PVB5A3S1KCWH",
+            "#7F3A9C2E",
+            [new CustomerDisplayLine("Returned Item", "9341234500127", -1m, 7m, -7m)],
+            Subtotal: -7m,
+            SavingsAmount: 0m,
+            ChangeAmount: null,
+            IsRefund: true));
+
+        Assert.False(viewModel.HasReceiptChange);
+        Assert.Equal("success.card.refundTotal", viewModel.ReceiptTotalLabelKey);
+        Assert.Equal("success.card.refundComplete", viewModel.ReceiptStatusTitleKey);
+    }
+
+    [Fact]
     public void LoadLines_rounds_and_applies_normal_positive_savings()
     {
         var viewModel = new CustomerDisplayViewModel();
@@ -160,16 +282,22 @@ public sealed class CustomerDisplayViewModelTests
     [Fact]
     public void CustomerDisplayView_scales_advertisement_media_inside_promotion_panel()
     {
-        var (xaml, codeBehind) = ReadCustomerDisplayViewFiles();
+        var (xaml, _) = ReadCustomerDisplayViewFiles();
+        var players = ReadAdvertisementVideoPlayersFile();
 
         var document = XDocument.Parse(xaml);
         XNamespace presentation = "http://schemas.microsoft.com/winfx/2006/xaml/presentation";
-        var image = Assert.Single(document.Descendants(presentation + "Image"));
+        XNamespace xamlLanguage = "http://schemas.microsoft.com/winfx/2006/xaml";
+        // 客显里现在有两张图：广告图与小票二维码。这条用例只约束广告图，所以按名字定位，
+        // 不再假设整个视图只有一个 Image。
+        var image = Assert.Single(
+            document.Descendants(presentation + "Image"),
+            element => element.Attribute(xamlLanguage + "Name")?.Value == "AdvertisementImage");
 
         Assert.Equal("Uniform", image.Attribute("Stretch")?.Value);
         // 视频播放器改由代码按条新建，XAML 里不再放固定的 MediaElement，缩放方式在代码里保持一致。
         Assert.Empty(document.Descendants(presentation + "MediaElement"));
-        Assert.Contains("Stretch = Stretch.Uniform,", codeBehind);
+        Assert.Contains("Stretch = Stretch.Uniform,", players);
         Assert.DoesNotContain("Stretch=\"UniformToFill\"", xaml);
     }
 
@@ -177,10 +305,13 @@ public sealed class CustomerDisplayViewModelTests
     public void CustomerDisplayView_creates_fresh_video_player_per_advertisement_and_defers_switching()
     {
         var (_, codeBehind) = ReadCustomerDisplayViewFiles();
+        var players = ReadAdvertisementVideoPlayersFile();
 
-        // 复用同一个 MediaElement 换源会让硬解码器残留上一条的状态（多条视频轮播花屏/卡住），每条都要新建、播完 Close。
-        Assert.Contains("var player = new MediaElement", codeBehind);
+        // 复用同一个播放器换源会让硬解码器残留上一条的状态（多条视频轮播花屏/卡住），每条都要新建、播完 Close。
+        Assert.Contains("var player = AdvertisementVideoPlayerFactory.Create(", codeBehind);
+        Assert.Contains("new MediaElement", players);
         Assert.Contains("player.Close();", codeBehind);
+        Assert.Contains("_player.Close();", players);
         Assert.Contains("AdvertisementVideoHost.Child = null;", codeBehind);
         // MediaEnded / MediaFailed 不能在事件里同步切换，要延后到事件处理完之后。
         Assert.Contains("DispatcherPriority.Background", codeBehind);
@@ -188,7 +319,8 @@ public sealed class CustomerDisplayViewModelTests
         Assert.Contains("RunAfterCurrentVideoEvent(SkipCurrentAdvertisementPlayback);", codeBehind);
         // 失败、超时都要写日志，MediaFailed 要带上异常。
         Assert.Contains("reason=media-failed", codeBehind);
-        Assert.Contains("exception: e.ErrorException", codeBehind);
+        Assert.Contains("exception: exception", codeBehind);
+        Assert.Contains("Failed?.Invoke(this, e.ErrorException)", players);
         Assert.Contains("advertisement video timeout action=", codeBehind);
         Assert.Contains("advertisement video opened reason=", codeBehind);
     }
@@ -597,7 +729,8 @@ public sealed class CustomerDisplayViewModelTests
         Assert.Contains("Foreground=\"{StaticResource PosCustomerDisplayAmountBrush}\"", viewXaml);
         Assert.DoesNotContain("Background=\"White\"", viewXaml);
         Assert.DoesNotContain("<LinearGradientBrush", viewXaml);
-        Assert.Equal(4, viewXaml.Split("StretchDirection=\"DownOnly\"", StringSplitOptions.None).Length - 1);
+        // 只缩不放的 Viewbox 共 5 处：原有 4 处，加上小票二维码面板（小屏客显上整块等比缩小，不裁切二维码）。
+        Assert.Equal(5, viewXaml.Split("StretchDirection=\"DownOnly\"", StringSplitOptions.None).Length - 1);
         Assert.Contains("Background=\"{StaticResource PosCustomerDisplayBackgroundBrush}\"", windowXaml);
         Assert.Contains("Foreground=\"{StaticResource PosCustomerDisplayTextBrush}\"", windowXaml);
     }
@@ -1025,5 +1158,18 @@ public sealed class CustomerDisplayViewModelTests
             "CustomerDisplayView.xaml");
 
         return (File.ReadAllText(viewPath), File.ReadAllText(viewPath + ".cs"));
+    }
+
+    private static string ReadAdvertisementVideoPlayersFile()
+    {
+        return File.ReadAllText(Path.Combine(
+            FindRepoRoot(),
+            "apps",
+            "pos-wpf",
+            "src",
+            "Hbpos.Client.Wpf",
+            "Views",
+            "Screens",
+            "AdvertisementVideoPlayers.cs"));
     }
 }

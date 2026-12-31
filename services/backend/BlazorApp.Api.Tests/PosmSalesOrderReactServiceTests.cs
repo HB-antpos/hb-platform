@@ -213,7 +213,7 @@ public sealed class PosmSalesOrderReactServiceTests : IDisposable
                 {
                     ProductCode = "81C5AF52",
                     ItemNumber = "HB034-80",
-                    Barcode = "9528503423080",
+                    Barcode = "9528503423085",
                     ProductName = "Vinal Roll",
                 }
             )
@@ -229,6 +229,9 @@ public sealed class PosmSalesOrderReactServiceTests : IDisposable
             new PosmSalesOrderQueryParams { Keyword = "HB034-80" }
         );
         Assert.Equal("ORDER-ITEM", Assert.Single(list.Items).OrderGuid);
+        // 扫外箱箱码：换算成单件条码后命中同一张订单。
+        var byCaseCode = await service.GetSalesOrderListAsync(new PosmSalesOrderQueryParams { Keyword = "19528503423082" });
+        Assert.Equal("ORDER-ITEM", Assert.Single(byCaseCode.Items).OrderGuid);
 
         var matched = await service.GetMatchedProductsAsync(new[] { "ORDER-ITEM", "ORDER-OTHER" }, "HB034-80");
         var hit = Assert.Single(matched["ORDER-ITEM"]);

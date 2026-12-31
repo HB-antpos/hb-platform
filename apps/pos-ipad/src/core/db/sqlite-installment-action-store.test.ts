@@ -151,6 +151,8 @@ test("真实 SQLite：createIfNone 原子保留 terminal 唯一 blocking，冻�
       "updated_at_iso",
       "resolved_at_iso",
       "resolution_code",
+      // M62：分期移交标记，默认 0（未移交）。
+      "parked",
     ]);
     assert.ok(row.command_ciphertext instanceof Uint8Array);
     const plainColumns = JSON.stringify(row);

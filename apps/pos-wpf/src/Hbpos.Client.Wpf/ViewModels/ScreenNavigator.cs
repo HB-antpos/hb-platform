@@ -27,6 +27,8 @@ internal sealed class ScreenNavigator
     private readonly Func<Task<bool>>? _recoverActiveCardPaymentSessionFromPaymentAsync;
     private readonly Func<InstallmentOrderSummary, Task> _onInstallmentOrderCreatedAsync;
     private readonly Func<Guid, Task<string?>>? _printInstallmentRefundVouchersAsync;
+    // 中文注释：分期动作（中心还款 / 取消 / 修改商品行）完成后自动出分期小票，由 MainViewModel 提供。
+    private readonly Func<Guid, Task>? _printInstallmentReceiptAsync;
 
     // Callbacks provided by MainViewModel for integration points.
     private readonly Action<object?> _setScreen;
@@ -79,7 +81,8 @@ internal sealed class ScreenNavigator
         Action<string> setStatusMessage,
         Func<LocalOrder?> getLastCompletedOrder,
         Action<LocalOrder?> setLastCompletedOrder,
-        Func<Guid, Task<string?>>? printInstallmentRefundVouchersAsync = null)
+        Func<Guid, Task<string?>>? printInstallmentRefundVouchersAsync = null,
+        Func<Guid, Task>? printInstallmentReceiptAsync = null)
     {
         _factory = factory;
         _cart = cart;
@@ -99,6 +102,7 @@ internal sealed class ScreenNavigator
         _recoverActiveCardPaymentSessionFromPaymentAsync = recoverActiveCardPaymentSessionFromPaymentAsync;
         _onInstallmentOrderCreatedAsync = onInstallmentOrderCreatedAsync;
         _printInstallmentRefundVouchersAsync = printInstallmentRefundVouchersAsync;
+        _printInstallmentReceiptAsync = printInstallmentReceiptAsync;
         _setScreen = setScreen;
         _onPaymentCreated = onPaymentCreated;
         _onPaymentDisposed = onPaymentDisposed;
@@ -433,7 +437,8 @@ internal sealed class ScreenNavigator
         DailyClose ??= _factory.CreateDailyCloseViewModel(
             Session,
             ShowPos,
-            _confirmationDialogService.ConfirmLinklySettlementAsync);
+            _confirmationDialogService.ConfirmLinklySettlementAsync,
+            _confirmationDialogService.ConfirmDailyCloseSaveAsync);
         DailyClose.Session = Session;
         await DailyClose.LoadAsync();
         SetCurrentScreen(DailyClose);
@@ -717,7 +722,7 @@ internal sealed class ScreenNavigator
 
     public TransactionHistoryViewModel CreateTransactionHistoryViewModel()
     {
-        return _factory.CreateTransactionHistoryViewModel(
+        var viewModel = _factory.CreateTransactionHistoryViewModel(
             Session,
             OnSuspendedOrderRecalledAsync,
             ShowPos,
@@ -725,16 +730,20 @@ internal sealed class ScreenNavigator
             ShowInstallmentRepaymentAsync,
             _confirmationDialogService,
             ShowInstallmentCenterFromHistory);
+        viewModel.PrintInstallmentReceiptAsync = _printInstallmentReceiptAsync;
+        return viewModel;
     }
 
     public InstallmentCenterViewModel CreateInstallmentCenterViewModel()
     {
-        return _factory.CreateInstallmentCenterViewModel(
+        var viewModel = _factory.CreateInstallmentCenterViewModel(
             Session,
             ShowInstallmentCreateAsync,
             // 「返回」按分期中心当前的去向分流：历史页入口回历史页，付款页入口回付款页。
             BackFromInstallmentCenter,
             _printInstallmentRefundVouchersAsync);
+        viewModel.PrintInstallmentReceiptAsync = _printInstallmentReceiptAsync;
+        return viewModel;
     }
 
     public InstallmentCreateViewModel CreateInstallmentCreateViewModel()

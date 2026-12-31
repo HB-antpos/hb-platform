@@ -1,11 +1,14 @@
 import type { ApiResponse } from '../types/api'
 import type {
   ConflictDto,
+  DisplayImageUploadSignature,
   HookModelDto,
   HookModelInput,
   ModelListQuery,
   PlanogramConflictSeverity,
+  PlanogramCoverDto,
   PlanogramCreateInput,
+  PlanogramDeckDto,
   PlanogramDetailDto,
   PlanogramExportDto,
   PlanogramExportItemDto,
@@ -13,10 +16,13 @@ import type {
   PlanogramHangHoleType,
   PlanogramImportInput,
   PlanogramItemDto,
+  PlanogramItemType,
   PlanogramListItemDto,
   PlanogramListQuery,
   PlanogramPaged,
-  PlanogramProductGrade,
+  PlanogramProductInsightItemDto,
+  PlanogramProductInsightsDto,
+  PlanogramProductInsightsRequest,
   PlanogramProngCount,
   PlanogramRowNumberingFrom,
   PlanogramSaveInput,
@@ -26,10 +32,15 @@ import type {
   PlanogramSpecSource,
   PlanogramStatsDto,
   PlanogramStatus,
+  PlanogramSupplyStatus,
   PlanogramValidateInput,
   PlanogramValidateResult,
   PlanogramVersionSummaryDto,
   ProductDisplaySpecDto,
+  ProductImageBatchItemInput,
+  ProductImageCropDto,
+  ProductImageSettingsInput,
+  ProductImageStatus,
   ProductSpecBatchChangedItem,
   ProductSpecBatchChangeValues,
   ProductSpecBatchRequest,
@@ -41,7 +52,8 @@ import type {
   ShelfModelDto,
   ShelfModelInput,
 } from '../types/planogram'
-import { PLANOGRAM_GRADE_VALUES } from '../types/planogram'
+import { PLANOGRAM_DECK_THICKNESS_MM, PLANOGRAM_GRADE_VALUES, PLANOGRAM_SUPPLY_STATUS_VALUES } from '../types/planogram'
+import { reportExternalFetchError } from '../utils/centerLogClient'
 import request, { unwrapApiData, unwrapPagedResult } from '../utils/request'
 
 /**
@@ -158,6 +170,24 @@ function normalizeOverrides(raw: unknown): Record<string, number> {
   return result
 }
 
+/** 裁剪框原样转类型，不在这里判断能不能用（字段不全、越界由 displayImage.ts 的 usableCrop 判断）。 */
+function normalizeImageCrop(raw: unknown): ProductImageCropDto | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+  const r = raw as Record<string, unknown>
+  return {
+    sourceUrl: nullableText(r.sourceUrl),
+    sourceVersion: nullableText(r.sourceVersion),
+    naturalWidth: nullableNum(r.naturalWidth),
+    naturalHeight: nullableNum(r.naturalHeight),
+    x: nullableNum(r.x),
+    y: nullableNum(r.y),
+    width: nullableNum(r.width),
+    height: nullableNum(r.height),
+    rotation: num(r.rotation),
+    note: nullableText(r.note),
+  }
+}
+
 export function normalizeProductSpec(raw: Partial<ProductDisplaySpecDto> | null | undefined): ProductDisplaySpecDto | null {
   if (!raw || typeof raw !== 'object') return null
   const r = raw as Record<string, unknown>
@@ -173,6 +203,9 @@ export function normalizeProductSpec(raw: Partial<ProductDisplaySpecDto> | null 
     hookQtyOverrides: normalizeOverrides(r.hookQtyOverrides),
     source: pick<PlanogramSpecSource>(r.source, [1, 2, 3], 1),
     notes: nullableText(r.notes),
+    displayImageUrl: nullableText(r.displayImageUrl),
+    imageCrop: normalizeImageCrop(r.imageCrop),
+    imageStatus: pick<ProductImageStatus>(r.imageStatus, [0, 1, 2], 0),
   }
 }
 
@@ -196,10 +229,13 @@ export function normalizeProductSpecItem(raw: Partial<ProductSpecListItemDto> | 
     categoryName: nullableText(r.categoryName),
     grade: normalizeGradeLetter(r.grade),
     warehouseCategoryPath: nullableText(r.warehouseCategoryPath),
+    // 接口没给就是「不知道」（列表显示「—」），不能说成上架
+    supplyStatus: nullableText(r.supplyStatus) === null ? null : normalizeSupplyStatus(r.supplyStatus),
     // hasSpec 缺失时以 spec 是否存在为准，避免已设参数的行被显示成「补充参数」。
     hasSpec: typeof r.hasSpec === 'boolean' ? r.hasSpec : spec !== null,
     referencedPlanCount: num(r.referencedPlanCount),
     spec,
+    imageRevision: nullableText(r.imageRevision),
     updatedAt: nullableText(r.updatedAt),
     updatedBy: nullableText(r.updatedBy),
   }
@@ -302,11 +338,10 @@ function cleanStringList(values: readonly string[] | undefined): string[] | unde
   return result.length > 0 ? result : undefined
 }
 
-/** 等级列表：只认 A / B / C / D / none，去重；其余丢掉。 */
-function cleanGradeList(values: readonly PlanogramProductGrade[] | undefined): PlanogramProductGrade[] | undefined {
+/** 固定取值的列表（等级、供货状态）：只认 known 里的，去重；其余丢掉。 */
+function cleanKnownList<T extends string>(values: readonly T[] | undefined, known: readonly T[]): T[] | undefined {
   if (!values) return undefined
-  const known = new Set<string>(PLANOGRAM_GRADE_VALUES)
-  const result = [...new Set(values)].filter((value) => known.has(value))
+  const result = [...new Set(values)].filter((value) => known.includes(value))
   return result.length > 0 ? result : undefined
 }
 
@@ -320,7 +355,8 @@ export function productSpecScopeParams(filter: ProductSpecScopeFilter) {
     localSupplierCode: filter.localSupplierCode?.trim() || undefined,
     supplierCategoryGuids: cleanStringList(filter.supplierCategoryGuids),
     supplierCategoryUnassignedOnly: filter.supplierCategoryUnassignedOnly ? true : undefined,
-    grades: cleanGradeList(filter.grades),
+    grades: cleanKnownList(filter.grades, PLANOGRAM_GRADE_VALUES),
+    supplyStatuses: cleanKnownList(filter.supplyStatuses, PLANOGRAM_SUPPLY_STATUS_VALUES),
   }
 }
 
@@ -335,6 +371,9 @@ export async function listProductSpecs(
       keyword: query.keyword?.trim() || undefined,
       status: query.status,
       ...productSpecScopeParams(query),
+      imageStatus: query.imageStatus,
+      usedInPlansOnly: query.usedInPlansOnly ? true : undefined,
+      sortByItemNumber: query.sortByItemNumber ? true : undefined,
       page: query.page,
       pageSize: query.pageSize,
     },
@@ -455,10 +494,130 @@ export async function deleteProductSpec(productCode: string): Promise<void> {
   unwrapApiData(payload)
 }
 
+// ---------------- 价签附加信息：供货状态（下架 / 断货）、区间销量 ----------------
+
+/** 不认识的状态按正常算（不标色）：宁可少标，也不把正常商品标成下架。 */
+function normalizeSupplyStatus(value: unknown): PlanogramSupplyStatus {
+  return value === 'delisted' || value === 'outOfStock' ? value : 'normal'
+}
+
+export function normalizeProductInsights(raw: Partial<PlanogramProductInsightsDto> | null | undefined): PlanogramProductInsightsDto {
+  const r = (raw ?? {}) as Record<string, unknown>
+  return {
+    salesFrom: nullableText(r.salesFrom),
+    salesTo: nullableText(r.salesTo),
+    items: (Array.isArray(r.items) ? r.items : []).flatMap((entry): PlanogramProductInsightItemDto[] => {
+      const item = (entry ?? {}) as Record<string, unknown>
+      const productCode = text(item.productCode)
+      if (!productCode) return []
+      return [{ productCode, supplyStatus: normalizeSupplyStatus(item.supplyStatus), salesQuantity: nullableNum(item.salesQuantity) }]
+    }),
+  }
+}
+
+/**
+ * 陈列图价签用（权限 Planogram.View，只读）：一批商品现在的供货状态，给了区间再加上区间内全部门店的销售件数。
+ * 用 POST 只是因为一个方案最多 2000 个商品，编码放不进地址栏。
+ */
+export async function getProductInsights(input: PlanogramProductInsightsRequest, signal?: AbortSignal): Promise<PlanogramProductInsightsDto> {
+  const payload = await request<Envelope<PlanogramProductInsightsDto>>(planogramUrl('product-insights'), {
+    method: 'POST',
+    data: input,
+    signal,
+  })
+  return normalizeProductInsights(unwrapApiData(payload))
+}
+
+// ---------------- 陈列用的图片：裁剪框、校对状态、陈列专用图 ----------------
+
+/**
+ * 保存单个商品的图片设置，返回保存后的列表行。没有陈列参数的商品返回 PLANOGRAM_NOT_FOUND；
+ * 图片刚在别处改过的返回 PLANOGRAM_IMAGE_STALE、不保存，details 是它现在的列表行（见 displayImage/imageSaveError.ts）。
+ */
+export async function saveProductImage(productCode: string, input: ProductImageSettingsInput): Promise<ProductSpecListItemDto> {
+  const payload = await request<Envelope<ProductSpecListItemDto>>(
+    planogramUrl(`product-specs/${encodeURIComponent(productCode)}/image`),
+    { method: 'PUT', data: input },
+  )
+  return normalizeProductSpecItem(unwrapApiData(payload))
+}
+
+/** 一次保存多个商品的裁剪框和状态（最多 PRODUCT_IMAGE_BATCH_MAX 个），要么全部成功要么一个都不改；返回保存后的列表行。 */
+export async function batchSaveProductImages(items: ProductImageBatchItemInput[]): Promise<ProductSpecListItemDto[]> {
+  const payload = await request<Envelope<{ items?: Partial<ProductSpecListItemDto>[] }>>(planogramUrl('product-specs/images/batch'), {
+    method: 'POST',
+    data: { items },
+  })
+  const saved = unwrapApiData(payload)?.items
+  return (Array.isArray(saved) ? saved : []).map(normalizeProductSpecItem)
+}
+
+/** 取陈列专用图的上传签名：存到哪由服务端决定，每次都是新地址，不会覆盖商品原图。 */
+export async function createDisplayImageUpload(contentType: string, fileSize: number): Promise<DisplayImageUploadSignature> {
+  const payload = await request<Envelope<DisplayImageUploadSignature>>(planogramUrl('display-images/upload-signature'), {
+    method: 'POST',
+    data: { contentType, fileSize },
+  })
+  const r = (unwrapApiData(payload) ?? {}) as unknown as Record<string, unknown>
+  return { uploadUrl: text(r.uploadUrl), imageUrl: text(r.imageUrl), headers: (r.headers ?? {}) as Record<string, string> }
+}
+
+/** 把文件直接传到存储桶，返回图片地址；商品资料要等保存图片设置之后才会用上它。 */
+export async function uploadDisplayImage(file: File): Promise<string> {
+  const signature = await createDisplayImageUpload(file.type, file.size)
+  if (!signature.uploadUrl || !signature.imageUrl) throw new Error('Upload URL is empty')
+  const report = (error: unknown, statusCode?: number) => {
+    // 上传失败的日志旁路发送：不等它，也不让它盖掉原来的错误
+    reportExternalFetchError({ url: signature.uploadUrl, method: 'PUT', statusCode, error })
+  }
+  const response = await fetch(signature.uploadUrl, { method: 'PUT', headers: signature.headers, body: file }).catch((error: unknown) => {
+    report(error)
+    throw error
+  })
+  if (!response.ok) {
+    const error = new Error(`Upload failed: ${response.status}`)
+    report(error, response.status)
+    throw error
+  }
+  return signature.imageUrl
+}
+
+/** 一次最多查这么多张图的修改时间，与后端 ProductImageVersionService.MaxUrlsPerRequest 一致。 */
+export const IMAGE_LAST_MODIFIED_BATCH_SIZE = 200
+
+/** 图片在存储桶里的修改时间（Unix 秒）；missing 是桶里已经没有的图。查不了的地址两边都不出现。fresh = 不用后端那 10 分钟缓存，现查一次。 */
+export async function listImageLastModified(urls: string[], fresh = false): Promise<{ versions: Record<string, string>; missing: string[] }> {
+  const payload = await request<Envelope<{ versions?: Record<string, string>; missing?: string[] }>>(
+    '/api/react/v1/product-images/versions/last-modified',
+    { method: 'POST', data: { urls, fresh } },
+  )
+  const result = unwrapApiData(payload)
+  return { versions: result?.versions ?? {}, missing: result?.missing ?? [] }
+}
+
 // ---------------- 陈列方案（批 2，附录 B.2） ----------------
 
 function normalizeStatus(value: unknown): PlanogramStatus {
   return pick<PlanogramStatus>(value, [0, 1, 2], 0)
+}
+
+/** 缩略图；没有、或者字段不全时返回 null，列表里就不画。 */
+export function normalizePlanCover(raw: Partial<PlanogramCoverDto> | null | undefined): PlanogramCoverDto | null {
+  const r = (raw ?? {}) as Record<string, unknown>
+  const widthMm = num(r.widthMm)
+  const heightMm = num(r.heightMm)
+  const items = asArray<Record<string, unknown>>(r.items).map((item) => ({
+    x: num(item.x),
+    y: num(item.y),
+    width: num(item.width),
+    height: num(item.height),
+    flat: item.flat === true,
+    productImage: nullableText(item.productImage),
+    displayImageUrl: nullableText(item.displayImageUrl),
+    imageCrop: normalizeImageCrop(item.imageCrop),
+    imageStatus: pick<ProductImageStatus>(item.imageStatus, [0, 1, 2], 0),
+  }))
+  return widthMm > 0 && heightMm > 0 && items.length > 0 ? { widthMm, heightMm, items } : null
 }
 
 export function normalizePlanListItem(raw: Partial<PlanogramListItemDto> | null | undefined): PlanogramListItemDto {
@@ -486,6 +645,7 @@ export function normalizePlanListItem(raw: Partial<PlanogramListItemDto> | null 
     hasUnpublishedChanges: r.hasUnpublishedChanges === true,
     updatedAt: nullableText(r.updatedAt),
     updatedBy: nullableText(r.updatedBy),
+    cover: normalizePlanCover(r.cover as Partial<PlanogramCoverDto> | undefined),
   }
 }
 
@@ -496,7 +656,8 @@ export function normalizePlanItem(raw: Partial<PlanogramItemDto> | null | undefi
     guid: text(r.guid),
     bayIndex: num(r.bayIndex, 1),
     face: 0,
-    itemType: 1,
+    // 1 挂钩商品（缺省，一期的数据都没有别的值）；2 层板商品；3 平放的层板商品
+    itemType: pick<PlanogramItemType>(r.itemType, [1, 2, 3], 1),
     productCode: text(r.productCode),
     hookModelGuid: text(r.hookModelGuid),
     holeCol: num(r.holeCol),
@@ -536,6 +697,16 @@ function asArray<R>(value: unknown): R[] {
   return Array.isArray(value) ? (value as R[]) : []
 }
 
+/** 一块层板。只做字段兜底，不判对错：行号、厚度合不合法由后端校验（导入文件也走这里）。 */
+export function normalizeDeck(raw: Partial<PlanogramDeckDto> | null | undefined): PlanogramDeckDto {
+  const r = (raw ?? {}) as Record<string, unknown>
+  return {
+    bayIndex: num(r.bayIndex, 1),
+    holeRow: num(r.holeRow),
+    thicknessMm: num(r.thicknessMm, PLANOGRAM_DECK_THICKNESS_MM),
+  }
+}
+
 /**
  * 详情归一化。契约是 { header: {...}, rowVersion, items, shelfModel, hookModels, productSpecs, conflicts, stats }；
  * 为稳妥也兼容「header 字段直接平铺在顶层」的写法（附录 B.2 文字是「header(同 ListItem 字段) + rowVersion + …」，两种读法都说得通）。
@@ -547,6 +718,8 @@ export function normalizePlanDetail(raw: Partial<PlanogramDetailDto> | null | un
     header: normalizePlanListItem(headerSource),
     rowVersion: text(r.rowVersion),
     items: asArray<Partial<PlanogramItemDto>>(r.items).map(normalizePlanItem),
+    // 老版本后端没有这个字段：按没有层板处理
+    decks: asArray<Partial<PlanogramDeckDto>>(r.decks).map(normalizeDeck),
     shelfModel: normalizeShelfModel(r.shelfModel as Partial<ShelfModelDto> | undefined),
     hookModels: asArray<Partial<HookModelDto>>(r.hookModels).map(normalizeHookModel),
     productSpecs: asArray<Partial<ProductSpecListItemDto>>(r.productSpecs).map(normalizeProductSpecItem),
@@ -562,6 +735,8 @@ export async function listPlans(query: PlanogramListQuery, signal?: AbortSignal)
     params: {
       shelfModelGuid: query.shelfModelGuid || undefined,
       status: query.status,
+      // 只在为 true 时带上：不传 = 各状态都带（导入方案时的重名检查靠这个，已归档的也要算进去）
+      excludeArchived: query.excludeArchived ? true : undefined,
       keyword: query.keyword?.trim() || undefined,
       page: query.page,
       pageSize: query.pageSize,
@@ -715,6 +890,8 @@ export function normalizeSnapshot(raw: Partial<PlanogramSnapshotDto> | null | un
       .map(normalizeSnapshotProduct)
       .filter((product): product is PlanogramSnapshotProductDto => product !== null),
     items: asArray<Partial<PlanogramItemDto>>(r.items).map(normalizePlanItem),
+    // 一期发布的快照里没有层板
+    decks: asArray<Partial<PlanogramDeckDto>>(r.decks).map(normalizeDeck),
     stats: normalizePlanStats(r.stats as Partial<PlanogramStatsDto> | undefined),
   }
 }
@@ -731,8 +908,11 @@ export async function getPlanVersion(guid: string, version: number, signal?: Abo
 function normalizeExportItem(raw: Partial<PlanogramExportItemDto> | null | undefined): PlanogramExportItemDto {
   const r = (raw ?? {}) as Record<string, unknown>
   const perHookQty = nullableNum(r.perHookQty)
+  // 缺省 1（挂钩商品）不写进文件；别的值原样带上，认不认由后端判
+  const itemType = num(r.itemType, 1)
   return {
     bayIndex: num(r.bayIndex, 1),
+    ...(itemType !== 1 ? { itemType: itemType as PlanogramItemType } : {}),
     productCode: text(r.productCode),
     hookModelCode: text(r.hookModelCode),
     holeCol: num(r.holeCol),
@@ -758,6 +938,8 @@ export function normalizeExportFile(raw: Partial<PlanogramExportDto> | null | un
     },
     shelfModelCode: text(r.shelfModelCode),
     items: asArray<Partial<PlanogramExportItemDto>>(r.items).map(normalizeExportItem),
+    // 没有层板就不带这个键：只有挂钩商品的文件和一期导出的一模一样
+    ...(Array.isArray(r.decks) && r.decks.length > 0 ? { decks: (r.decks as Partial<PlanogramDeckDto>[]).map(normalizeDeck) } : {}),
   }
 }
 

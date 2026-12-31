@@ -48,6 +48,37 @@ namespace BlazorApp.Shared.Helper
         }
 
         /// <summary>
+        /// 群聊和私聊里显示的名字：昵称（没有就用名）+ 姓的首字母，例如 Tommy W。
+        /// 没拆分姓名的老账号从全名里取第一个词和最后一个词。取不出姓的首字母时（没填姓、最后一段不是字母开头、
+        /// 中日韩姓名）：有昵称只写昵称，没有昵称写全名。连全名都没有时用登录账号名，不拆。都为空返回空串。
+        /// </summary>
+        public static string ChatName(string? nickname, string? givenName, string? familyName, string? fullName, string? username)
+        {
+            var nick = Normalize(nickname);
+            var given = Normalize(givenName);
+            var family = Normalize(familyName);
+            var full = Normalize(fullName) ?? Compose(given, null, family);
+
+            // 全名只有一个词时分不清是名还是姓，不拿它当姓。
+            var words = full?.Split(' ') ?? [];
+            if (words.Length > 1)
+            {
+                given ??= words[0];
+                family ??= words[^1];
+            }
+
+            var first = nick ?? given;
+            if (first is null || family is null || !char.IsLetter(family[0]) || ContainsCjk(first) || ContainsCjk(family))
+            {
+                return nick ?? full ?? Normalize(username) ?? string.Empty;
+            }
+
+            var suffix = $" {char.ToUpperInvariant(family[0])}";
+            // 有人把昵称直接填成「Ben C」，不再重复加一次。
+            return first.EndsWith(suffix, StringComparison.OrdinalIgnoreCase) ? first : first + suffix;
+        }
+
+        /// <summary>
         /// 把一段文本规范化：Trim、折叠内部连续空白为单个空格；空白串返回 null。
         /// </summary>
         public static string? Normalize(string? value)

@@ -184,7 +184,7 @@ export function QuickJumpPanel({
 
 const styles = StyleSheet.create({
   scrim: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
     backgroundColor: "rgba(16, 24, 40, 0.45)",
   },
   panel: {

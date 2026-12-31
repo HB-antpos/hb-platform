@@ -1,6 +1,8 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
-    <TargetFramework>net9.0</TargetFramework>
+    <TargetFramework>net10.0</TargetFramework>
+    <!-- 固定 C# 13，别删：net10.0 默认的 C# 14 会让 SqlSugar 查询报错或悄悄查错数，原因和放开条件见 scripts/ci/dotnet-lang-version.mjs -->
+    <LangVersion>13</LangVersion>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <IsPackable>false</IsPackable>
@@ -10,8 +12,8 @@
 
   <ItemGroup>
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.11.1" />
-    <PackageReference Include="Microsoft.AspNetCore.TestHost" Version="9.0.15" />
-    <PackageReference Include="Microsoft.AspNetCore.SignalR.Client" Version="9.0.15" />
+    <PackageReference Include="Microsoft.AspNetCore.TestHost" Version="10.0.16" />
+    <PackageReference Include="Microsoft.AspNetCore.SignalR.Client" Version="10.0.16" />
     <PackageReference Include="Moq" Version="4.20.72" />
     <PackageReference Include="xunit" Version="2.9.2" />
     <PackageReference Include="xunit.runner.visualstudio" Version="2.8.2">
@@ -28,10 +30,13 @@
   <ItemGroup>
     <Compile Include="StoreDiscountRateTests.cs" />
     <Compile Include="PosIpadOtaAssignmentTests.cs" />
+    <Compile Include="AndroidNativeUpdatePolicyScopeTests.cs" />
+    <Compile Include="BrowserExtensionPosDeviceTests.cs" />
     <Compile Include="NewStaffProfileRulesTests.cs" />
     <Compile Include="PosReceiptTests.cs" />
     <Compile Include="PermissionSurfaceCatalogTests.cs" />
     <Compile Include="ProductImageDescriptionTests.cs" />
+    <Compile Include="SeparatelySoldSetLookupTests.cs" />
     <Compile Include="CancelPriceUpdateTasksPermissionTests.cs" />
     <Compile Include="ClientAbortCancellationTests.cs" />
     <Compile Include="CurrentUserManageableStoreScopeServiceTests.cs" />
@@ -43,6 +48,9 @@
     <Compile Include="PackingServiceTests.cs" />
     <Compile Include="PackBlankCartonTests.cs" />
     <Compile Include="PackingAccessServiceTests.cs" />
+    <Compile Include="TemporaryAccessServiceTests.cs" />
+    <Compile Include="TemporaryAccessGrantServiceTests.cs" />
+    <Compile Include="TemporaryAccessIntegrationPointTests.cs" />
     <Compile Include="PickingPackingTestSupport.cs" />
     <Compile Include="WarehousePickingPackingTests.cs" />
     <Compile Include="WarehousePickingAssignmentServiceTests.cs" />
@@ -51,6 +59,15 @@
     <Compile Include="WarehousePickingControllerTests.cs" />
     <Compile Include="WarehousePickingCodeLookupVariantTests.cs" />
     <Compile Include="NotificationPlatformTests.cs" />
+    <Compile Include="ChatIntegrationServiceTests.cs" />
+    <Compile Include="ChatPushTests.cs" />
+    <Compile Include="ChatPunchChangeNotifierTests.cs" />
+    <Compile Include="AttendanceReactServiceChatPunchChangeTests.cs" />
+    <Compile Include="ChatPunchCardSenderTests.cs" />
+    <Compile Include="AttendanceReactServiceChatPunchCardTests.cs" />
+    <Compile Include="AttendanceReactServiceChatPunchDayTests.cs" />
+    <Compile Include="ChatRosterPinSenderTests.cs" />
+    <Compile Include="AttendanceReactServiceChatRosterPinTests.cs" />
     <Compile Include="ExpoPushTestSupport.cs" />
     <Compile Include="ExpoPushContentTests.cs" />
     <Compile Include="ExpoPushDeviceTests.cs" />
@@ -62,6 +79,7 @@
     <Compile Include="StorePriceUpdateNotificationSqlServerTests.cs" />
     <Compile Include="FaceCameraAdminTests.cs" />
     <Compile Include="FaceCameraPipelineTests.cs" />
+    <Compile Include="FacePermissionSplitTests.cs" />
     <Compile Include="FaceCameraAdminSqlServerTests.cs" />
     <Compile Include="FaceCaptureImageTests.cs" />
     <Compile Include="FaceImageStoreTests.cs" />
@@ -71,10 +89,14 @@
     <Compile Include="FaceStoreProfileTests.cs" />
     <Compile Include="FaceStaffTests.cs" />
     <Compile Include="FaceUnwelcomeTests.cs" />
+    <Compile Include="FaceUnwelcomeRenewalTests.cs" />
+    <Compile Include="FaceUnwelcomeLocalEngineTests.cs" />
     <Compile Include="FaceCaptureResultServiceTests.cs" />
     <Compile Include="FaceMatchHitResultServiceTests.cs" />
     <Compile Include="FaceCaptureThumbnailServiceTests.cs" />
     <Compile Include="FaceMatchMaintenanceTests.cs" />
+    <Compile Include="FaceHitPhotoAlertTests.cs" />
+    <Compile Include="FaceLocalLibrarySyncTests.cs" />
     <Compile Include="FaceTrafficTests.cs" />
     <Compile Include="FaceTrafficHourlyTests.cs" />
     <Compile Include="FaceTrafficOverviewTests.cs" />
@@ -94,6 +116,7 @@
     <Compile Include="SetChildPurchasePriceAllocatorTests.cs" />
     <Compile Include="SetChildPurchasePriceServiceTests.cs" />
     <Compile Include="StoreMultiCodeUpsertForActiveStoresTests.cs" />
+    <Compile Include="StoreMultiCodeRetailPriceFollowerTests.cs" />
     <Compile Include="SetChildPurchasePriceSqlServerIntegrationTests.cs" />
     <Compile Include="SetChildPurchasePriceMutationLockTests.cs" />
     <Compile Include="ReactProductIntegrityControllerTests.cs" />
@@ -107,6 +130,8 @@
     <Compile Include="DeviceRegistrationRustDeskVersionTests.cs" />
     <Compile Include="DeviceRegistrationReactServiceTests.cs" />
     <Compile Include="DeviceActivationCodeManagementTests.cs" />
+    <Compile Include="RemoteMaintenanceAndroidClientTests.cs" />
+    <Compile Include="RemoteMaintenanceAndroidRegisterTests.cs" />
     <Compile Include="RemoteMaintenanceCommitTests.cs" />
     <Compile Include="RemoteMaintenanceContractTests.cs" />
     <Compile Include="RemoteMaintenancePrepareTests.cs" />
@@ -123,6 +148,13 @@
     <Compile Include="StoreCashServiceTests.cs" />
     <Compile Include="StoreCashRulesTests.cs" />
     <Compile Include="PosSettingMergerTests.cs" />
+    <Compile Include="PosMessageAckNotifierTests.cs" />
+    <Compile Include="PosMessageServiceTests.cs" />
+    <Compile Include="MailServiceTests.cs" />
+    <Compile Include="EmployeeAvatarServiceTests.cs" />
+    <Compile Include="EmployeeAvatarPhotoInspectorTests.cs" />
+    <Compile Include="MailTranslationServiceTests.cs" />
+    <Compile Include="MailTranslationTrialTests.cs" />
     <Compile Include="PosSettingsServiceTests.cs" />
     <Compile Include="PosmCashDailyCloseSourceTests.cs" />
     <Compile Include="PosmCashDailyCloseSourceSqlServerTests.cs" />
@@ -164,13 +196,22 @@
     <Compile Include="AttendanceReactServiceMealBreakTests.cs" />
     <Compile Include="AttendanceReactServiceApprovalNotificationTests.cs" />
     <Compile Include="AttendanceReactServiceManualEntryTests.cs" />
+    <Compile Include="AttendanceReactServiceManagerOvertimeTests.cs" />
     <Compile Include="AttendanceReactServiceLocationBatchTests.cs" />
     <Compile Include="AttendancePunchDeviceFlagEvaluatorTests.cs" />
     <Compile Include="AttendanceReactServiceDeviceFlagTests.cs" />
+    <Compile Include="AttendancePunchLocationEvaluatorTests.cs" />
+    <Compile Include="AttendanceReactServiceLocationAnomalyTests.cs" />
+    <Compile Include="StoreLocationServiceTests.cs" />
+    <Compile Include="ProductCaseCodeServiceTests.cs" />
     <Compile Include="AttendanceReactServiceReviewRoundTests.cs" />
     <Compile Include="AttendanceReactServiceUnscheduledAdoptionTests.cs" />
     <Compile Include="PayrollCalculatorTests.cs" />
     <Compile Include="AttendanceReactServicePayrollTests.cs" />
+    <Compile Include="AttendanceReactServiceNoShowTests.cs" />
+    <Compile Include="AttendanceReactServiceWorkTimeReviewTests.cs" />
+    <Compile Include="AttendanceReactServiceTimingRuleTests.cs" />
+    <Compile Include="AttendanceReactServiceReviewStartTests.cs" />
     <Compile Include="AttendanceApproverResolverTests.cs" />
     <Compile Include="AttendanceMealBreakRulesTests.cs" />
     <Compile Include="AutoPricingServiceTests.cs" />
@@ -203,6 +244,7 @@
     <Compile Include="RoleServicePermissionTests.cs" />
     <Compile Include="SeasonalCardRemainingReactServiceTests.cs" />
     <Compile Include="SeasonalCardStatsReactServiceTests.cs" />
+    <Compile Include="SeasonalCardTaskReactServiceTests.cs" />
     <Compile Include="LocalSupplierInvoicesReactServiceTests.cs" />
     <Compile Include="LocalSupplierInvoiceCreateProductDetailBackfillTests.cs" />
     <Compile Include="LocalSupplierInvoiceCreatedHereProductTests.cs" />
@@ -225,6 +267,7 @@
     <Compile Include="WarehouseProductBatchUpdateJobServiceTests.cs" />
     <Compile Include="WarehouseStorePriceSyncContractTests.cs" />
     <Compile Include="StoreProductPriceMultiStoreGridTests.cs" />
+    <Compile Include="StoreProductPriceGridSetCodeSearchTests.cs" />
     <Compile Include="WarehouseStorePriceSyncServiceTests.cs" />
     <Compile Include="WarehouseStorePriceHqSyncTests.cs" />
     <Compile Include="WarehouseStorePriceHqSyncEnqueuerTests.cs" />
@@ -241,6 +284,7 @@
     <Compile Include="SalesStatisticsAlignmentServiceTests.cs" />
     <Compile Include="SalesStatisticsDateExecutionGuardSqlServerTests.cs" />
     <Compile Include="SalesStatisticsPosmWatermarkSqlServerTests.cs" />
+    <Compile Include="SnapshotTransactionSqlServerTests.cs" />
     <Compile Include="SalesStatisticsJobServiceTests.cs" />
     <Compile Include="HqPurchasePriceSyncGuardTests.cs" />
     <Compile Include="SalesCostBackfillTests.cs" />
@@ -375,6 +419,8 @@
     <Compile Include="LocalSupplierListLastPurchaseTests.cs" />
     <Compile Include="ProductIntegrityServiceTests.cs" />
     <Compile Include="ProductStoreSyncServiceTests.cs" />
+    <Compile Include="ProductStoreSyncPriceTaskTests.cs" />
+    <Compile Include="ProductStoreSyncPlannerTests.cs" />
     <Compile Include="ProductStoreSyncJobServiceTests.cs" />
     <Compile Include="ReactProductStoreSyncJobContractTests.cs" />
     <Compile Include="ProductSyncServiceTests.cs" />
@@ -422,6 +468,8 @@
     <Compile Include="ApplicationLogSchemaMigratorTests.cs" />
     <Compile Include="ApplicationLogQueueTests.cs" />
     <Compile Include="ApplicationLogBackgroundServiceTests.cs" />
+    <Compile Include="ApplicationLogCleanupTests.cs" />
+    <Compile Include="ApplicationLogCleanupSqlServerTests.cs" />
     <Compile Include="ServiceApiTokenAuthenticationHandlerTests.cs" />
     <Compile Include="ServiceApiTokenServiceTests.cs" />
     <Compile Include="PerformanceBaselineCoreTests.cs" />
@@ -439,12 +487,20 @@
     <Compile Include="MobileAppBuildServiceTests.cs" />
     <Compile Include="MobileAppBuildCosChecksumSqlServerTests.cs" />
     <Compile Include="MobileAppBuildAppKeyIsolationTests.cs" />
+    <Compile Include="MobileAppBuildPosIpadAndroidTests.cs" />
     <Compile Include="MobileAppDeviceStatusServiceTests.cs" />
     <Compile Include="DeviceVersionStateResolverTests.cs" />
     <Compile Include="DeviceVersionFilterTests.cs" />
     <Compile Include="AppOtaReleaseSqlParameterTests.cs" />
     <Compile Include="AppUpdatePolicyServiceTests.cs" />
     <Compile Include="MobileAndroidNativeUpdatePolicyServiceTests.cs" />
+    <Compile Include="DeviceAgentBatteryTests.cs" />
+    <Compile Include="DeviceAgentBatteryPhase2Tests.cs" />
+    <Compile Include="DeviceAgentLostModeTests.cs" />
+    <Compile Include="DeviceAgentPhotoTests.cs" />
+    <Compile Include="DeviceAgentServiceTests.cs" />
+    <Compile Include="DeviceAgentServiceTests.CashierRegister.cs" />
+    <Compile Include="DeviceAgentServiceTests.KioskOverride.cs" />
     <Compile Include="AppUpdatePolicySchemaMigratorSqlServerIntegrationTests.cs" />
     <Compile Include="PosHandheldUpdateDecisionServiceTests.cs" />
     <Compile Include="PosHandheldUpdatePolicyServiceTests.cs" />
@@ -511,6 +567,9 @@
     <Compile Include="SupplierPreorderHistoryRulesTests.cs" />
     <Compile Include="SupplierPreorderHistorySqliteTests.cs" />
     <Compile Include="SupplierPreorderImageCopyTests.cs" />
+    <Compile Include="SupplierPreorderEmbeddedImagesTests.cs" />
+    <Compile Include="UntrustedImageTestSupport.cs" />
+    <Compile Include="UntrustedImageDecodingTests.cs" />
     <Compile Include="SupplierPreorderRevisionTests.cs" />
     <Compile Include="PosApiEntryTests.cs" />
     <Compile Include="PosApiEntryUsageTests.cs" />
@@ -533,8 +592,12 @@
     <Compile Include="PlanogramTests.cs" />
     <Compile Include="StoreSpecialProductCategoryTests.cs" />
     <Compile Include="PlanogramPlanTests.cs" />
+    <Compile Include="PlanogramPricingTests.cs" />
     <Compile Include="PlanogramPublishTests.cs" />
     <Compile Include="PlanogramBatchTests.cs" />
+    <Compile Include="PlanogramImageTests.cs" />
+    <Compile Include="PlanogramInsightTests.cs" />
+    <Compile Include="PlanogramDeckTests.cs" />
     <Compile Include="StaffNotificationTemplateLogicTests.cs" />
     <Compile Include="StaffNotificationServiceTests.cs" />
   </ItemGroup>

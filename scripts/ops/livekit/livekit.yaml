@@ -1,0 +1,17 @@
+# LiveKit 配置。密钥和公网地址不写在这里，由 compose.yml 从 .env 带进来。
+port: 7880
+
+rtc:
+  # 声音和画面走 UDP 7882；UDP 不通的网络退到 TCP 7881。两个都要在安全组里对公网开放。
+  udp_port: 7882
+  tcp_port: 7881
+  # 公网地址用 --node-ip 写明，不靠外面的服务器去猜。
+  use_external_ip: false
+
+room:
+  # 只有群聊服务能开房间。关着的时候，拿着没过期的进房令牌也进不了已经结束的通话。
+  auto_create: false
+
+logging:
+  level: info
+  pion_level: error

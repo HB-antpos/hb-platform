@@ -1,7 +1,10 @@
+import type { OperationAuditUploadState } from "@hb/pos-domain/features/attendance-audit/operation-audit-presenter";
+
 import type {
   AttendanceAuditPresenterState,
 } from "./attendance-audit-presenter";
-import type { OperationAuditUploadState } from "@hb/pos-domain/features/attendance-audit/operation-audit-presenter";
+
+import { fillCopyTemplate } from "@/i18n/device-noun";
 
 export const attendanceAuditEnglishCopy = {
   "header.eyebrow": "Store security",
@@ -16,7 +19,7 @@ export const attendanceAuditEnglishCopy = {
   "panel.offline": "Signed offline",
   "panel.device": "POS device {{device}}",
   "panel.rotate": "New code every 15 sec",
-  "panel.collapseNote": "Once the first item is scanned, this code moves to \"Clock in\" in the left rail. Tap it any time to enlarge.",
+  "panel.collapseNote": "Once the first item is scanned, this code moves to the \"Clock in\" tile on the right. Tap it any time to enlarge.",
   "panel.loginHint": "No cashier sign-in needed. Open the staff app → Clock in and scan the code below. Same code for starting and finishing a shift.",
   "panel.railLabel": "Clock in",
   "panel.railHint": "Shows the staff clock-in QR code",
@@ -28,7 +31,7 @@ export const attendanceAuditEnglishCopy = {
   "panel.state.enable-online.title": "Connect to enable",
   "panel.state.enable-online.body": "First use (or a new device key) must be registered online. The code appears by itself once connected.",
   "panel.state.clock-rollback.title": "Clock changed — re-sync needed",
-  "panel.state.clock-rollback.body": "This iPad's clock was set back, so the code is locked. It unlocks after the next online time sync.",
+  "panel.state.clock-rollback.body": "This device's clock was set back, so the code is locked. It unlocks after the next online time sync.",
   "panel.state.setup-failed.title": "Setup failed — retrying",
   "panel.state.setup-failed.body": "Check the network connection. It retries automatically every 15 seconds.",
   "qr.title": "Attendance QR",
@@ -108,7 +111,7 @@ const attendanceAuditChineseCopy = {
   "panel.offline": "离线签名",
   "panel.device": "POS 设备 {{device}}",
   "panel.rotate": "每 15 秒换新码",
-  "panel.collapseNote": "扫入第一件商品后，这个码收进左侧栏「考勤」，随时点开放大。",
+  "panel.collapseNote": "扫入第一件商品后，这个码收进右侧的「考勤」格，随时点开放大。",
   "panel.loginHint": "不用登录收银。打开员工 App → 打卡，对准下面的码扫一下，上班、下班都扫这一个。",
   "panel.railLabel": "考勤",
   "panel.railHint": "显示员工打卡二维码",
@@ -201,12 +204,7 @@ export function attendanceAuditText(
   key: AttendanceAuditCopyKey,
   values?: Readonly<Record<string, string | number>>,
 ): string {
-  const template = attendanceAuditCopy[locale][key];
-  if (!values) return template;
-  return template.replace(/\{\{(\w+)\}\}/g, (placeholder, name: string) => {
-    const value = values[name];
-    return value === undefined ? placeholder : String(value);
-  });
+  return fillCopyTemplate(attendanceAuditCopy[locale][key], locale, values);
 }
 
 export function attendanceAuditQrStatusCopyKey(

@@ -6,6 +6,7 @@ import {
 import {
   ActivePricingCartPaymentLeaseCoordinator,
   type PaymentCartDurableRecoveryFallback,
+  type PaymentCartRecoveryMaterial,
   type PaymentCartRecoveryMaterialPort,
 } from "./payment-cart-lease-coordinator";
 import {
@@ -15,16 +16,23 @@ import {
   type PaymentReceiptSettingsPort,
 } from "./payment-completion-runtime";
 import type { PaymentProviderRuntimeBootstrap } from "./payment-provider-runtime-bootstrap";
+import {
+  autoParkReasonOf,
+  isCurrentCashierRequiredError,
+  type AutoParkOutcome,
+} from "./interrupted-recovery-auto-park";
 import { ProductionReturnRefundAdapter } from "./production-return-refund-adapter";
 import { withPersistedLinklyAcknowledgementRecovery } from "@/features/payments/runtime/linkly-acknowledgement-recovery-runtime";
+import { createPaymentAttemptAuditObserver } from "@/features/payments/runtime/payment-attempt-audit";
 
-import type {
-  AuditActorSnapshot,
-  CartSnapshot,
-  Money,
-  OrderTender,
-  PaymentAttempt,
-  PaymentProviderResult,
+import {
+  auditActorPayload,
+  type AuditActorSnapshot,
+  type CartSnapshot,
+  type Money,
+  type OrderTender,
+  type PaymentAttempt,
+  type PaymentProviderResult,
 } from "@/core/contracts";
 import type { PosDatabase } from "@/core/db/pos-database";
 import type {
@@ -46,11 +54,14 @@ import type {
   VoucherTenderReversalRecoveryStorePort,
   VoucherTenderReversalStorePort,
 } from "@/core/db/sqlite-voucher-tender-reversal-store";
+import type { ZellerLateApprovalRecord } from "@/core/db/sqlite-zeller-late-recheck-store";
+import { reportSwallowedError } from "@/core/logging/swallowed-error-log";
 import { instrumentPaymentPresenter } from "@/core/performance/payment-performance";
 import type { HbposAuditMetadata } from "@hb/pos-sync/core/sync/hbpos-sync-adapters";
 import {
   ApprovedPaymentOrderCompletionService,
 } from "@/features/payments/approved-payment-order-completion";
+import type { PaymentDiagnosticReporter } from "@/features/payments/diagnostics/payment-diagnostics";
 import {
   MixedPaymentCoordinator,
   type MixedPaymentOrderTruthPort,
@@ -62,6 +73,7 @@ import {
 import {
   PaymentAttemptService,
   PaymentAttemptOfflineError,
+  hasInFlightOrderAction,
   type PaymentConnectivityPort,
   type PersistedOrderDraftPort,
   type PaymentProviderRegistryPort,
@@ -105,6 +117,12 @@ import {
   PaymentPresenter,
   type PaymentCheckoutEntryContext,
 } from "@/features/payments/ui/payment-presenter";
+import type { VoucherBalanceLookup } from "@/features/payments/voucher/voucher-shortfall";
+import { ZellerLateRecheckRunner } from "@/features/payments/zeller/zeller-late-recheck";
+import {
+  zellerTerminalRegistry,
+  type ZellerTerminalSource,
+} from "@/features/payments/zeller/zeller-terminal-registry";
 import type {
   DurableOnlineReturnRefundPort,
 } from "@hb/pos-domain/features/returns/adapters/durable-return-execution-orchestrator";
@@ -149,6 +167,11 @@ export type PosPaymentRuntimeService =
       ): PaymentPresenter;
       /** 仅返回脱敏布尔值，供登录后的路由把崩溃恢复导向支付页。 */
       hasRecoveryRequired(): Promise<boolean>;
+      /**
+       * 销售页入口专用：把「中断遗留」的未结付款自动移交到恢复中心（不含进行中的支付）。
+       * 付款页仍开着 / 进程内有支付动作在跑时拒绝；失败返回 reason，供销售页回落并记日志。
+       */
+      autoParkInterrupted?(): Promise<AutoParkOutcome>;
       recoveryCenter?: ProductionPaymentRecoveryCenterService;
     }>
   | Readonly<{
@@ -161,7 +184,8 @@ export type PaymentRecoveryAuthorizationAction =
   | "payment-recovery-paid"
   | "payment-recovery-unpaid"
   | "payment-recovery-uncertain"
-  | "payment-recovery-square-refund-otherwise";
+  | "payment-recovery-square-refund-otherwise"
+  | "payment-recovery-zeller-late-approval";
 
 export type PaymentRecoveryAuthorization = Readonly<{
   authorizationId: string;
@@ -181,6 +205,10 @@ export type ProductionPaymentRecoveryCenterService = Readonly<{
   checkRefundSettlements(): Promise<void>;
   /** 被 Square 拒绝的退款：主管授权确认已改用其他方式退给顾客。 */
   acknowledgeRefundSettlementFailure(input: Readonly<{ attemptId: string; note: string }>): Promise<void>;
+  /** 本机按没付款收尾、之后 Zeller 却查到批准（或需要核对）的刷卡，只含还没处理的。 */
+  listLateApprovals(): Promise<readonly ZellerLateApprovalRecord[]>;
+  /** 主管授权确认已对照 Zeller 后台处理；只记处理说明，不改付款记录和订单。 */
+  acknowledgeLateApproval(input: Readonly<{ attemptId: string; note: string }>): Promise<void>;
 }>;
 
 export type ProductionPaymentRuntime = Readonly<{
@@ -188,6 +216,8 @@ export type ProductionPaymentRuntime = Readonly<{
   /** 不依赖 provider bootstrap 的窄恢复探针，只暴露当前终端是否存在阻断状态。 */
   recoveryProbe: Readonly<{
     hasRecoveryRequired(): Promise<boolean>;
+    /** 同一组检查，但说明是哪几类记录在阻断（供更新提示与中心日志诊断）；空数组 = 不阻断。 */
+    describeBlocking(): Promise<readonly PaymentRecoveryBlockingKind[]>;
   }>;
   /** 仅供生产组合根接入退货编排；不会进入 route 可见的 payments service。 */
   returnRefund: DurableOnlineReturnRefundPort | null;
@@ -197,8 +227,15 @@ export type ProductionPaymentRuntime = Readonly<{
   supervisorAcknowledgements: Readonly<{ drain(): Promise<unknown> }> | null;
   /** Square 退款结算的后台检查入口，仅供组合根定时调用；Square 未配置时为 null。 */
   refundSettlements: Readonly<{ checkSettling(): Promise<unknown> }> | null;
+  /** Zeller 迟到批准复核的后台入口，仅供组合根定时调用；没有付款通道时为 null。 */
+  zellerLateRechecks: Readonly<{ checkDue(): Promise<void> }> | null;
   initializeRecovery(): Promise<void>;
 }>;
+
+export type PaymentRecoveryBlockingKind =
+  | "payment-draft-recovery"
+  | "payment-voucher-reversal"
+  | "payment-linkly-ack";
 
 export type ProductionPaymentRuntimeDependencies = Readonly<{
   database: PosDatabase;
@@ -215,15 +252,21 @@ export type ProductionPaymentRuntimeDependencies = Readonly<{
   connectivity: PaymentConnectivityPort;
   bootstrap?: PaymentProviderRuntimeBootstrap | undefined;
   receiptSettings?: PaymentReceiptSettingsPort | undefined;
-  /** 退货存在活动恢复时封锁新的付款/退款金融操作。 */
-  hasReturnRecoveryRequired?: (() => Promise<boolean>) | undefined;
+  /** 只读查券余额，用于收款前的「余额不足」提示；缺省时不预查。 */
+  lookupVoucherBalance?: VoucherBalanceLookup | undefined;
   /** 缺失时 Blocked 撤券仍保持阻断（失败关闭），不提供人工作废入口。 */
   authorizeTenderReversalVoid?: TenderReversalVoidAuthorizer | undefined;
   /** 冷启动支付草稿无法精确重算、已改按耐久购物车恢复时的诊断旁路（只含字段路径）。 */
   reportPaymentRecoveryFallback?:
     | ((fallback: PaymentCartDurableRecoveryFallback) => void)
     | undefined;
+  /** 付款协调器把被改报成错误码的原始异常交给中心日志；缺省时静默，不影响付款结果。 */
+  reportPaymentDiagnostic?: PaymentDiagnosticReporter | undefined;
   drainFulfilment(): Promise<unknown>;
+  /** Zeller 终端来源；缺省用界面层登记的进程内登记处，必须与收款适配器是同一个。测试可注入。 */
+  zellerTerminals?: ZellerTerminalSource | undefined;
+  /** 后台复核查到迟到的批准并落库后调用，供销售页刷新恢复中心角标。 */
+  onZellerLateApproval?: (() => void) | undefined;
   /** 人工支付结论必须在回调内完成；UI checkbox 永远不能作为主管身份。 */
   authorizeRecovery?<T>(
     request: Readonly<{
@@ -253,6 +296,9 @@ export function createProductionPaymentRuntime(
   // 只提供部分仓储的组合（如窄测试替身）没有结算工厂时降级为“无结算记录”，不影响支付主流程。
   const refundSettlementStore = typeof input.database.squareRefundSettlements === "function"
     ? input.database.squareRefundSettlements(input.encryptor)
+    : null;
+  const zellerLateRecheckStore = typeof input.database.zellerLateRechecks === "function"
+    ? input.database.zellerLateRechecks(terminalScope)
     : null;
   // Square provider 可用时才由 bootstrap 段赋值；恢复中心列表不依赖它。
   let checkRefundSettlementsNow: (() => Promise<unknown>) | null = null;
@@ -294,6 +340,14 @@ export function createProductionPaymentRuntime(
         payloadJson: JSON.stringify({ orderGuid: completion.record.orderGuid }),
         nextAttemptAtIso: occurredAtIso,
       },
+      // 取单订单的最后一笔人工已收款要与取单收尾（挂单置 Recalled、删围栏、共享 claim）同事务完成。
+      // 是不是取单订单由提交器从草稿指纹里的取单绑定判断，不看活动购物车（恢复中心场景下它可能早已不在）；
+      // 这里只提供取单审计的事件号、时刻和操作人（与完成审计同为主管）。
+      recallStamp: {
+        eventId: input.createId(),
+        recalledAtIso: occurredAtIso,
+        actor: completion.supervisorActor,
+      },
     });
   };
   const cartLease = new ActivePricingCartPaymentLeaseCoordinator(
@@ -302,11 +356,70 @@ export function createProductionPaymentRuntime(
     input.createId,
     input.reportPaymentRecoveryFallback,
   );
+  /**
+   * 把移交的原订单放回购物车。取单订单要先确认挂单仍归这次取单：挂单退回待取后，
+   * 原订单已无法连同挂单一起入账，放回来只会刷了卡却写不进账。
+   */
+  const prepareParkedCart = async (
+    recovery: PaymentCartRecoveryMaterial,
+    assertRecoveryLease: () => void,
+  ): Promise<void> => {
+    const binding = recovery.recallBinding;
+    if (binding) {
+      const fence = await input.repositories.heldOrderRecords.getTerminalFence(terminalScope);
+      assertRecoveryLease();
+      if (
+        fence?.kind !== "RecallActive" ||
+        fence.holdId !== binding.holdId ||
+        fence.recallAttemptId !== binding.recallAttemptId
+      ) {
+        throw new Error("PAYMENT_RECOVERY_RECALLED_HOLD_RELEASED");
+      }
+    }
+    await cartLease.prepareParkedRecovery(recovery, assertRecoveryLease);
+  };
   let recoveryInitialized = false;
   // 主管结案 ACK 的补发入口：bootstrap（含 Linkly provider）就绪后才绑定；未绑定时队列行原样保留。
   let drainSupervisorAcknowledgements: (() => Promise<unknown>) | null = null;
   const kickSupervisorAcknowledgements = (): void => {
-    void drainSupervisorAcknowledgements?.().catch(() => undefined);
+    void drainSupervisorAcknowledgements?.().catch((error: unknown) => {
+      // 主管结案 ACK 补发失败会让后端会话一直挂着；未登录收银员属正常跳过，不上报。
+      if (isCurrentCashierRequiredError(error)) return undefined;
+      reportSwallowedError({ area: "payment", action: "supervisor-ack-drain", error });
+      return undefined;
+    });
+  };
+  // 恢复中心「继续收款」把暂存的异常单交回收银车：记一次 ORDER_RECALL（原因码 PAYMENT_RECOVERY_RESUME）。
+  // 员工审计是旁路，写失败不影响继续收款。
+  const recordRecoveryResume = async (record: Readonly<{
+    orderGuid: string;
+    attemptId: string;
+    status: string;
+    provider: string;
+    amountCents: number;
+  }>): Promise<void> => {
+    try {
+      const actor = paymentAuditActor(requireScopedCurrentCashier(input));
+      await input.repositories.audit.append([{
+        eventId: input.createId(),
+        eventType: "ORDER_RECALL",
+        occurredAtIso: input.clock.nowIso(),
+        orderGuid: record.orderGuid,
+        correlationId: record.attemptId,
+        payload: {
+          source: "ipad-pos",
+          action: "payment-recovery-resume",
+          reasonCode: "PAYMENT_RECOVERY_RESUME",
+          result: record.status,
+          provider: record.provider,
+          methodLabel: "Card",
+          tenderAmountCents: record.amountCents,
+          ...auditActorPayload(actor),
+        },
+      }]);
+    } catch {
+      // 本地库或 scope 异常时放弃这条旁路记录。
+    }
   };
   let recoverParkedPayment: ((recordId: string) => Promise<void | "completed">) | null = null;
   recoverParkedPayment = async (recordId) => {
@@ -342,10 +455,67 @@ export function createProductionPaymentRuntime(
     const recovery = await drafts.readRecoveryCart(record.orderGuid, terminalScope);
     assertRecoveryLease();
     if (!recovery) throw new Error("PAYMENT_RECOVERY_EXACT_ORDER_MISMATCH");
-    await cartLease.prepareParkedRecovery(recovery, assertRecoveryLease);
+    await prepareParkedCart(recovery, assertRecoveryLease);
     assertRecoveryLease();
     await recoveryCenterStore.resumeExact(terminalScope, record.recordId);
     assertRecoveryLease();
+    await recordRecoveryResume(record);
+  };
+  // 付款页 presenter 的存活计数：只要付款页还开着（presenter 未 destroy），用户就在「进行中」的收款里，
+  // 销售页入口绝不能把它自动移交走。冷启动后恒为 0，所以只有「中断遗留」才可能被自动移交；
+  // presenter 泄漏（忘了 destroy）只会让自动移交回落到旧行为，方向安全。
+  let livePaymentPresenters = 0;
+  /**
+   * 把当前异常付款移交到恢复中心的唯一实现。
+   * - 默认（恢复中心页 / 付款页主动点「移交」）：行为与以前完全一致。
+   * - interrupted = true（销售页入口自动移交）：先做「进行中 vs 中断遗留」保护，并且「没有可移交的 attempt」
+   *   不再静默返回而是抛错，让销售页明确回落到付款页（例如现金 / 券未结、没有 attempt 行的 prepared-only 手动刷卡）。
+   */
+  const parkCurrentExact = async (
+    options: Readonly<{ interrupted?: boolean }> = {},
+  ): Promise<void> => {
+    requireScopedCurrentCashier(input);
+    if (options.interrupted && livePaymentPresenters > 0) {
+      throw new Error("PAYMENT_AUTO_PARK_PAYMENT_PAGE_ACTIVE");
+    }
+    const candidate = await recoveryCenterStore.findCurrentCandidate(terminalScope);
+    if (!candidate) {
+      const heldIntent = cartLease.heldCheckoutIntentId();
+      if (!heldIntent) {
+        if (options.interrupted) throw new Error("PAYMENT_AUTO_PARK_NOTHING_PARKABLE");
+        return;
+      }
+      const parked = (await recoveryCenterStore.list(terminalScope))
+        .find((record) => record.checkoutIntentId === heldIntent);
+      if (!parked) throw new Error("PAYMENT_RECOVERY_PARKED_LEASE_MISMATCH");
+      await cartLease.clearAfterRecoveryParked(parked.checkoutIntentId, parked.orderGuid);
+      return;
+    }
+    if (options.interrupted) {
+      // 进程内仍有支付动作在跑（provider 调用 / 恢复 / 取消）= 进行中的支付，不是中断遗留；
+      // 这张表由 PaymentAttemptService 维护，冷启动后为空。紧贴 parkExact 之前再查一次，缩小竞态窗口。
+      if (livePaymentPresenters > 0) throw new Error("PAYMENT_AUTO_PARK_PAYMENT_PAGE_ACTIVE");
+      if (hasInFlightOrderAction(candidate.orderGuid)) throw new Error("PAYMENT_AUTO_PARK_ACTION_IN_FLIGHT");
+    }
+    const actor = paymentAuditActor(requireScopedCurrentCashier(input));
+    await recoveryCenterStore.parkExact({
+      ...terminalScope,
+      orderGuid: candidate.orderGuid,
+      attemptId: candidate.attemptId,
+      actionId: input.createId(),
+      actor,
+    });
+    await cartLease.clearAfterRecoveryParked(candidate.checkoutIntentId, candidate.orderGuid);
+  };
+  const autoParkInterrupted = async (): Promise<AutoParkOutcome> => {
+    try {
+      await parkCurrentExact({ interrupted: true });
+      return { parked: true, kind: "payment" };
+    } catch (error) {
+      // 会话失效必须原样上抛，由销售页回登录；其余一律返回原因让销售页回落并记日志。
+      if (isCurrentCashierRequiredError(error)) throw error;
+      return { parked: false, kind: "payment", reason: autoParkReasonOf(error) };
+    }
   };
   const recoveryCenter: ProductionPaymentRecoveryCenterService = Object.freeze({
     async list() {
@@ -355,26 +525,7 @@ export function createProductionPaymentRuntime(
       return recoveryCenterStore.list(terminalScope);
     },
     async parkCurrent() {
-      requireScopedCurrentCashier(input);
-      const candidate = await recoveryCenterStore.findCurrentCandidate(terminalScope);
-      if (!candidate) {
-        const heldIntent = cartLease.heldCheckoutIntentId();
-        if (!heldIntent) return;
-        const parked = (await recoveryCenterStore.list(terminalScope))
-          .find((record) => record.checkoutIntentId === heldIntent);
-        if (!parked) throw new Error("PAYMENT_RECOVERY_PARKED_LEASE_MISMATCH");
-        await cartLease.clearAfterRecoveryParked(parked.checkoutIntentId, parked.orderGuid);
-        return;
-      }
-      const actor = paymentAuditActor(requireScopedCurrentCashier(input));
-      await recoveryCenterStore.parkExact({
-        ...terminalScope,
-        orderGuid: candidate.orderGuid,
-        attemptId: candidate.attemptId,
-        actionId: input.createId(),
-        actor,
-      });
-      await cartLease.clearAfterRecoveryParked(candidate.checkoutIntentId, candidate.orderGuid);
+      return parkCurrentExact();
     },
     async listRefundSettlements() {
       requireScopedCurrentCashier(input);
@@ -412,6 +563,34 @@ export function createProductionPaymentRuntime(
         });
       });
     },
+    async listLateApprovals() {
+      requireScopedCurrentCashier(input);
+      return zellerLateRecheckStore ? zellerLateRecheckStore.listFlagged() : [];
+    },
+    async acknowledgeLateApproval(command) {
+      const commandSnapshot = Object.freeze({ ...command });
+      requireScopedCurrentCashier(input);
+      const store = zellerLateRecheckStore;
+      const current = (await store?.listFlagged())
+        ?.find((record) => record.attemptId === commandSnapshot.attemptId);
+      if (!store || !current) throw new Error("PAYMENT_RECOVERY_RECORD_NOT_FOUND");
+      const authorize = input.authorizeRecovery;
+      if (!authorize) throw new Error("PAYMENT_RECOVERY_SUPERVISOR_REQUIRED");
+      // 主管必须在回调内授权；这里只记处理说明，退款和补单都由店员按 Zeller 后台的结果另行处理。
+      await authorize({
+        action: "payment-recovery-zeller-late-approval",
+        screen: "payment-recovery",
+        orderGuid: current.sourceGuid,
+        attemptId: current.attemptId,
+      }, async (authorization) => {
+        requireScopedCurrentCashier(input);
+        await store.acknowledge({
+          attemptId: current.attemptId,
+          note: commandSnapshot.note,
+          actor: authorization.authorizingActor,
+        });
+      });
+    },
     async recoverOriginalPayment(recordId) {
       if (!recoverParkedPayment) throw new Error("PAYMENT_RECOVERY_PROVIDER_UNAVAILABLE");
       return recoverParkedPayment(recordId);
@@ -421,6 +600,9 @@ export function createProductionPaymentRuntime(
       requireScopedCurrentCashier(input);
       const current = await recoveryCenterStore.getExact(terminalScope, commandSnapshot.recordId);
       if (!current) throw new Error("PAYMENT_RECOVERY_RECORD_NOT_FOUND");
+      // 手动刷卡没有支付方可查（M59 对账 CHECK 也不含 manual-card），明确关闭「已付款 / 未付款 / 仍不确定」
+      // 全部人工结论，不弹主管授权；只能走 recoverOriginalPayment 的本地重放补记原已确认的刷卡 tender。
+      if (current.provider === "manual-card") throw new Error("PAYMENT_RECOVERY_MANUAL_CARD_FINDING_UNSUPPORTED");
       const authorize = input.authorizeRecovery;
       if (!authorize) throw new Error("PAYMENT_RECOVERY_SUPERVISOR_REQUIRED");
       const action = `payment-recovery-${commandSnapshot.finding}` as PaymentRecoveryAuthorizationAction;
@@ -457,7 +639,18 @@ export function createProductionPaymentRuntime(
                 queryCompleted = true;
                 queryUnresolved = result.state === "Unknown" || result.state === "Pending";
               }).recoverAttempt(current.attemptId);
-            } catch {
+            } catch (error) {
+              // 按主管结论继续（不改行为），但记下支付方查询为何失败，事后核对「已收款」结论时要用。
+              reportSwallowedError({
+                area: "payment",
+                action: "supervisor-reconcile-query",
+                error,
+                context: {
+                  orderGuid: current.orderGuid,
+                  attemptId: current.attemptId,
+                  provider: current.provider,
+                },
+              });
               // 人工确认为准（用户 10-24 决定）：刷卡机 / 支付方离线或查询报错不再拦住主管的“已收款”结论。
               queryCompleted = false;
               queryUnresolved = false;
@@ -495,23 +688,36 @@ export function createProductionPaymentRuntime(
       });
       // 人工结论（含 paid 的 tender 提交）已耐久，再关闭后端会话。ACK 失败不回滚结论，
       // 队列会在打开恢复中心或冷启动时继续重试。
-      await drainSupervisorAcknowledgements?.().catch(() => undefined);
+      await drainSupervisorAcknowledgements?.().catch((error: unknown) => {
+        // 结论已耐久，ACK 失败只留待重试；记下失败原因。
+        if (isCurrentCashierRequiredError(error)) return undefined;
+        reportSwallowedError({ area: "payment", action: "supervisor-ack-drain", error });
+        return undefined;
+      });
     },
   });
   const voucherReversalStore = voucherTenderReversalStore(input);
   // legacy 发现只在冷启动/显式恢复时执行一次；普通 read 不应触发 provider 查询。
   let discoverLegacyForRecoveryProbe:
     ((retry?: boolean) => Promise<void>) | null = null;
+  const describeBlocking = async (): Promise<readonly PaymentRecoveryBlockingKind[]> => {
+    await discoverLegacyForRecoveryProbe?.();
+    const [draftRecovery, voucherReversal, pendingAcknowledgement] = await Promise.all([
+      drafts.findBlockingRecovery(terminalScope),
+      voucherReversalStore.findBlocking(terminalScope),
+      drafts.findPendingLinklyAcknowledgement(terminalScope),
+    ]);
+    const kinds: PaymentRecoveryBlockingKind[] = [];
+    if (draftRecovery !== null) kinds.push("payment-draft-recovery");
+    if (voucherReversal !== null) kinds.push("payment-voucher-reversal");
+    if (pendingAcknowledgement !== null) kinds.push("payment-linkly-ack");
+    return Object.freeze(kinds);
+  };
   const recoveryProbe = Object.freeze({
     async hasRecoveryRequired(): Promise<boolean> {
-      await discoverLegacyForRecoveryProbe?.();
-      const [draftRecovery, voucherReversal, pendingAcknowledgement] = await Promise.all([
-        drafts.findBlockingRecovery(terminalScope),
-        voucherReversalStore.findBlocking(terminalScope),
-        drafts.findPendingLinklyAcknowledgement(terminalScope),
-      ]);
-      return draftRecovery !== null || voucherReversal !== null || pendingAcknowledgement !== null;
+      return (await describeBlocking()).length > 0;
     },
+    describeBlocking,
   });
 
   if (!input.bootstrap) {
@@ -524,6 +730,7 @@ export function createProductionPaymentRuntime(
       acknowledgements: null,
       supervisorAcknowledgements: null,
       refundSettlements: null,
+      zellerLateRechecks: null,
       service: {
         status: "unavailable",
         recoveryCenter,
@@ -563,6 +770,13 @@ export function createProductionPaymentRuntime(
       await drafts.assertPersisted(orderGuid);
     },
   };
+  // 卡 / 手动刷卡 / 礼券每次进入终态（批准、拒绝、取消、结果未知）都记员工操作审计；
+  // 正常收款与恢复中心只读查询共用同一观察者，同一次状态变化只会记一次。
+  const attemptAudit = createPaymentAttemptAuditObserver({
+    audit: input.repositories.audit,
+    createId: input.createId,
+    nowIso: input.clock.nowIso,
+  });
   const attempts = new PaymentAttemptService({
     ledger: input.repositories.payments,
     actionBindings: input.database.paymentActionBindings(),
@@ -572,6 +786,7 @@ export function createProductionPaymentRuntime(
     createAttemptId: input.createId,
     createIdempotencyKey: input.createId,
     nowIso: input.clock.nowIso,
+    onAttemptTransition: attemptAudit,
     ...(legacyReconciler
       ? { legacyPaymentRecoveryEnvironment: legacyReconciler.reconcileLegacy }
       : {}),
@@ -592,6 +807,29 @@ export function createProductionPaymentRuntime(
   if (refundSettlementTracker) {
     checkRefundSettlementsNow = () => refundSettlementTracker.checkSettling(terminalScope);
   }
+  // 迟到批准复核与收款适配器共用同一个终端来源，也就共用同一个 SDK 闸门，两边不会同时占用 SDK。
+  const zellerLateRechecks = zellerLateRecheckStore
+    ? new ZellerLateRecheckRunner({
+        store: zellerLateRecheckStore,
+        terminals: input.zellerTerminals ?? zellerTerminalRegistry,
+        onFlagged: (candidate, reason) => {
+          // 写中心日志，总部不用等门店报就能看到；单号可由 attemptId 推出，不带任何卡资料。
+          reportSwallowedError({
+            area: "payment",
+            action: "zeller-late-recheck",
+            errorCode: "ZELLER_LATE_APPROVAL_FOUND",
+            error: new Error(`ZELLER_LATE_APPROVAL_FOUND:${reason}`),
+            level: "Error",
+            context: {
+              attemptId: candidate.attemptId,
+              operation: candidate.operation,
+              amountCents: candidate.amountCents,
+            },
+          });
+          input.onZellerLateApproval?.();
+        },
+      })
+    : null;
   const createQueryOnlyAttempts = (onQueryCompleted?: (result: PaymentStatusQueryResult) => void) => new PaymentAttemptService({
     ledger: input.repositories.payments,
     actionBindings: input.database.paymentActionBindings(),
@@ -601,6 +839,7 @@ export function createProductionPaymentRuntime(
     createAttemptId: input.createId,
     createIdempotencyKey: input.createId,
     nowIso: input.clock.nowIso,
+    onAttemptTransition: attemptAudit,
     trustedRefundReferenceSeed: () => {
       throw new Error("PAYMENT_RECOVERY_QUERY_ONLY_REFUND_FORBIDDEN");
     },
@@ -656,7 +895,11 @@ export function createProductionPaymentRuntime(
         if (environment !== session.environment) continue;
         await input.repositories.payments.verifyProviderEnvironment?.(attempt, environment);
       }
-    })().catch(() => {
+    })().catch((error: unknown) => {
+      // 网络 / 本地库失败时记下原因；未登录收银员属正常等待，不上报。
+      if (!isCurrentCashierRequiredError(error)) {
+        reportSwallowedError({ area: "payment", action: "linkly-legacy-discovery", error });
+      }
       // 权限/网络失败不是“已完成发现”；登录后 probe 必须允许重试。
       legacyDiscoveryAttempted = false;
     }).finally(() => {
@@ -739,6 +982,13 @@ export function createProductionPaymentRuntime(
       renderer: new OrderRepositoryPaymentReceiptRenderer(
         input.repositories.orders,
         receiptSettings,
+        {
+          // 惰性取仓储：只在真要出混合单小票时才读，读不到由渲染器按「不印实收 / 找零」处理。
+          getAppendedMixedCashSettlement: (orderGuid) =>
+            input.database
+              .receiptCompletionSettlements()
+              .getAppendedMixedCashSettlement(orderGuid),
+        },
       ),
       createId: input.createId,
       nowIso: input.clock.nowIso,
@@ -817,6 +1067,15 @@ export function createProductionPaymentRuntime(
         cash: tenders,
         voucher: voucherReversal,
       }),
+      ...(input.reportPaymentDiagnostic
+        ? { diagnostics: input.reportPaymentDiagnostic }
+        : {}),
+      // 发起即失败、现金入账失败、撤销抛错：没有账本事实的失败也要留员工审计。
+      audit: {
+        store: input.repositories.audit,
+        createId: input.createId,
+        nowIso: input.clock.nowIso,
+      },
     });
     const runtime = new PaymentCheckoutRuntime({
       mixed,
@@ -841,22 +1100,21 @@ export function createProductionPaymentRuntime(
           return prepared;
         },
       },
+      // 收银员取消收款（部分已付取消、取消失败、结果未明时点取消）写 PAYMENT_CANCEL。
+      cancelAudit: {
+        audit: input.repositories.audit,
+        actor,
+        createId: input.createId,
+        nowIso: input.clock.nowIso,
+      },
     });
     // 履约基于本地完成事实触发；ACK 网络故障不能推迟已入队的小票，也不能在 ACK-only 重试时重放履约。
     const committedRuntime = withPostCommitFulfilment(runtime, input.drainFulfilment);
-    // 退货恢复封门必须位于 ACK wrapper 之外：没有 Linkly/ACK 能力时也要阻止
-    // 新的付款金融操作；ACK-only 已持久终态快路径仍由外层 wrapper 直接处理。
-    const financialGuardedRuntime = withReturnRecoveryFinancialGate(
-      committedRuntime,
-      async () => {
-        await guard.assertActive();
-        if (await input.hasReturnRecoveryRequired?.()) {
-          await guard.assertActive();
-          throw new PaymentCheckoutRuntimeError("RETURN_RECOVERY_REQUIRED");
-        }
-        await guard.assertActive();
-      },
-    );
+    // 注意：未结退货（Unknown / 处理中）不再封门付款：「退货等任何未处理订单都不能影响继续下一个收银」。
+    // 此前这里有一道 RETURN_RECOVERY_REQUIRED 财务封门，只要本机有未结退货，start / startCash / addCash /
+    // removeTender 等全部抛错，连现金收银也被挡；退货恢复探针去掉收银员条件后它会变成对所有收银员生效，故整体移除。
+    // 提供方级别的冲突（如同一台刷卡机上在途退款与新付款）应表现为付款页上的可恢复错误，现金路径始终可用。
+    const financialGuardedRuntime = committedRuntime;
     const acknowledgedRuntime = acknowledgements
       ? withPersistedLinklyAcknowledgementRecovery({
           runtime: financialGuardedRuntime,
@@ -963,7 +1221,10 @@ export function createProductionPaymentRuntime(
     if (record.status === "manual-uncertain") return "completed";
     if (record.status === "review-required") return "completed";
     if (!["Draft", "Completing"].includes(record.orderState)) {
-      if (record.attemptState !== "Created" &&
+      // 手动刷卡的结果完全由本机已耐久的人工确认决定，没有 provider 可查：订单已完成时直接视为已处理，
+      // 绝不进入只读查询（queryExistingPayment 不存在，会抛 PAYMENT_RECOVERY_QUERY_ONLY_UNAVAILABLE）。
+      if (record.provider !== "manual-card" &&
+          record.attemptState !== "Created" &&
           !["Approved", "Declined", "Cancelled"].includes(record.attemptState)) {
         await queryOnlyAttempts.recoverAttempt(record.attemptId);
         assertRecoveryLease();
@@ -1006,7 +1267,7 @@ export function createProductionPaymentRuntime(
       throw new Error("PAYMENT_RECOVERY_EXACT_ORDER_MISMATCH");
     }
     // 先验证当前销售车为空并取得原购物车 lease，再解除 parked；失败时不会重新污染全局阻断。
-    await cartLease.prepareParkedRecovery({
+    await prepareParkedCart({
       checkoutIntentId: recovery.checkoutIntentId,
       cart: recovery.cart,
       pricingState: recovery.pricingState,
@@ -1015,6 +1276,7 @@ export function createProductionPaymentRuntime(
     assertRecoveryLease();
     await recoveryCenterStore.resumeExact(terminalScope, record.recordId);
     assertRecoveryLease();
+    await recordRecoveryResume(record);
     // 明确失败及人工结论只恢复原订单继续付款；绝不重试原失败/人工确认的 provider attempt。
     if (record.status === "manual-unpaid" || record.status === "manual-uncertain" ||
         record.status === "payment-failed" || manualPaidRecovery) {
@@ -1027,6 +1289,9 @@ export function createProductionPaymentRuntime(
     }
     assertRecoveryLease();
     const context = createContext();
+    // 手动刷卡的「本地重放」就是这一步：ManualCardPaymentAdapter 只重放收银员已耐久确认的外部付款，
+    // 不联网、不查支付方（attemptService 对 manual-card 也跳过 assertOnline），把 attempt 置 Approved 后补记 tender；
+    // 同一 attempt 的 tender 受 ux_order_tenders_payment_attempt 唯一索引约束，重复恢复不会重复入账。
     await context.runtime.recover({
       orderGuid: record.orderGuid,
       attemptId: record.attemptId,
@@ -1048,6 +1313,7 @@ export function createProductionPaymentRuntime(
           },
         })
       : null,
+    zellerLateRechecks,
     recoveryProbe,
     initializeRecovery: async () => {
       await cartLease.initializeRecovery();
@@ -1058,9 +1324,11 @@ export function createProductionPaymentRuntime(
     service: {
       status: "available",
       recoveryCenter,
+      autoParkInterrupted,
       createPresenter(entry) {
         const context = createContext();
-        return instrumentPaymentPresenter(new PaymentPresenter({
+        input.bootstrap!.prepareSquareDirect?.();
+        const presenter = instrumentPaymentPresenter(new PaymentPresenter({
           runtime: context.runtime,
           ...(context.linkly
             ? { linklyOperator: context.linkly }
@@ -1070,7 +1338,31 @@ export function createProductionPaymentRuntime(
             : {}),
           entry: normalizeEntry(entry, input.activeCart.getSnapshot()),
           createActionId: input.createId,
+          ...(input.lookupVoucherBalance
+            ? { lookupVoucherBalance: input.lookupVoucherBalance }
+            : {}),
+          // 付款页动作失败（界面多为兜底的 PAYMENT_CHECKOUT_FAILED）时把原始异常写进中心日志。
+          ...(input.reportPaymentDiagnostic
+            ? { reportDiagnostic: input.reportPaymentDiagnostic }
+            : {}),
         }));
+        // 登记存活：destroy 时恰好注销一次（页面卸载 / 切换绑定都会走 destroy）。
+        livePaymentPresenters += 1;
+        const destroy = presenter.destroy.bind(presenter);
+        let released = false;
+        Object.defineProperty(presenter, "destroy", {
+          configurable: true,
+          enumerable: false,
+          writable: true,
+          value: (): void => {
+            if (!released) {
+              released = true;
+              livePaymentPresenters -= 1;
+            }
+            destroy();
+          },
+        });
+        return presenter;
       },
       async hasRecoveryRequired() {
         const context = createContext();
@@ -1758,56 +2050,6 @@ function paymentSessionGuard(
   };
 }
 
-function withReturnRecoveryFinancialGate(
-  runtime: PaymentCheckoutRuntimePort,
-  assertFinancialAvailable: () => Promise<void>,
-): PaymentCheckoutRuntimePort {
-  return {
-    listProviderAvailability: () => runtime.listProviderAvailability(),
-    canTakeCash: () => runtime.canTakeCash?.() === true,
-    read: (orderGuid) => runtime.read(orderGuid),
-    findRecoveryRequired: () => runtime.findRecoveryRequired(),
-    async resumeCurrent(input) {
-      await assertFinancialAvailable();
-      return runtime.resumeCurrent(input);
-    },
-    async start(input) {
-      await assertFinancialAvailable();
-      return runtime.start(input);
-    },
-    ...(runtime.startCash
-      ? {
-          async startCash(input) {
-            await assertFinancialAvailable();
-            return runtime.startCash!(input);
-          },
-        }
-      : {}),
-    async recover(input) {
-      await assertFinancialAvailable();
-      return runtime.recover(input);
-    },
-    ...(runtime.retryTenderReversal
-      ? {
-          async retryTenderReversal(input: Parameters<NonNullable<PaymentCheckoutRuntimePort["retryTenderReversal"]>>[0]) {
-            await assertFinancialAvailable();
-            return runtime.retryTenderReversal!(input);
-          },
-        }
-      : {}),
-    cancel: (input) => runtime.cancel(input),
-    abandonPrepared: (input) => runtime.abandonPrepared(input),
-    async addCash(input) {
-      await assertFinancialAvailable();
-      return runtime.addCash(input);
-    },
-    async removeTender(input) {
-      await assertFinancialAvailable();
-      return runtime.removeTender(input);
-    },
-  };
-}
-
 function withPostCommitFulfilment(
   runtime: PaymentCheckoutRuntimePort,
   drain: () => Promise<unknown>,
@@ -1817,7 +2059,16 @@ function withPostCommitFulfilment(
   ) => {
     const snapshot = await operation;
     if (snapshot?.status === "completed") {
-      void drain().catch(() => undefined);
+      void drain().catch((error: unknown) => {
+        // 付款已完成，打印 / 开钱箱的后续任务失败不影响结果，但门店会问「为什么没出小票 / 钱箱没弹」。
+        reportSwallowedError({
+          area: "payment",
+          action: "post-commit-fulfilment-drain",
+          error,
+          context: { orderGuid: snapshot.orderGuid },
+        });
+        return undefined;
+      });
     }
     return snapshot;
   };

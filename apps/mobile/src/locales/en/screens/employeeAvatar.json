@@ -1,0 +1,178 @@
+{
+  "photoLabel": "Your half-body photo",
+  "photoOf": "Half-body photo of {{name}}",
+  "reminder": {
+    "dueTitle": "Take your profile photo",
+    "due": "Due by {{date}}. It takes about a minute and helps your team recognise you in chat.",
+    "noDeadline": "It takes about a minute and helps your team recognise you in chat.",
+    "overdueTitle": "Your profile photo is missing",
+    "overdue": "It was due by {{date}}. Your store manager can see it is not done. Clocking in, rosters and pay are not affected.",
+    "rejectedTitle": "Your photo was sent back",
+    "rejected": "See the reason and take a new one.",
+    "shootNow": "Take photo",
+    "seeReason": "See reason",
+    "later": "Remind me tomorrow"
+  },
+  "capture": {
+    "title": "Profile photo",
+    "openCamera": "Open camera",
+    "goodTitle": "Do this",
+    "good": {
+      "alone": "Only you in the photo",
+      "facing": "Face the camera, whole face showing",
+      "chestUp": "Head to chest in the frame",
+      "light": "Good light, not blurry",
+      "recent": "How you look now"
+    },
+    "badTitle": "These get sent back",
+    "bad": {
+      "faceCovered": "Face covered",
+      "tooFar": "Too far away",
+      "twoPeople": "Other people",
+      "notAPerson": "Not you"
+    },
+    "allowed": "Glasses and religious or medical head coverings are fine if your face shows.",
+    "purposeTitle": "What the photo is for",
+    "purpose": "It only helps your team recognise you. Your store manager reviews it. It is never used for face matching or shown to customers."
+  },
+  "camera": {
+    "title": "Take photo",
+    "tip": "Line up your head and shoulders",
+    "requirements": "Tips",
+    "flip": "Flip camera",
+    "shoot": "Take photo",
+    "liveOnly": "Live photo only, not from your library",
+    "failed": "The photo was not taken. Try again.",
+    "permissionTitle": "Camera access needed",
+    "permissionBody": "Profile photos are taken live, so the app needs your camera.",
+    "allow": "Allow camera",
+    "openSettings": "Open system settings"
+  },
+  "confirm": {
+    "title": "Check photo",
+    "othersSee": "What others see",
+    "inLists": "In lists",
+    "inChat": "In chat",
+    "checking": "Checking photo…",
+    "checkFailed": "Photo not checked",
+    "passedTitle": "Automatic check passed",
+    "passed": "One person, facing the camera, right size, clear.",
+    "uncheckedTitle": "Automatic check unavailable",
+    "unchecked": "Make sure the photo is clear. Your store manager will review it.",
+    "nextTitle": "After you submit",
+    "next": {
+      "review": "Your store manager reviews it",
+      "reviewHint": "Admins review photos of managers and admins. Your team can't see this photo until it is approved.",
+      "noMatching": "Never used for face matching",
+      "noMatchingHint": "It is only your profile photo. You can change or remove it at any time."
+    },
+    "retake": "Retake",
+    "submit": "Submit",
+    "submitFailed": "Photo not submitted",
+    "forceReview": "Still not passing? Send it to your manager"
+  },
+  "issues": {
+    "NoFace": { "title": "No face found", "fix": "Face the camera with your whole face showing, somewhere brighter." },
+    "MultipleFaces": { "title": "More than one person", "fix": "Take it on your own with nobody behind you." },
+    "TooFar": { "title": "Too far away", "fix": "Move closer until your head and shoulders fill the outline." },
+    "TooClose": { "title": "Too close", "fix": "Move back until your head and chest are in the outline." },
+    "OffCentre": { "title": "Not centred", "fix": "Line up your head and shoulders with the outline." },
+    "NotFrontal": { "title": "Not facing the camera", "fix": "Keep your head straight and look at the camera." },
+    "TooDark": { "title": "Too dark", "fix": "Move somewhere brighter and face the light." },
+    "TooBright": { "title": "Too bright", "fix": "Move out of strong light." },
+    "Blurry": { "title": "Blurry photo", "fix": "Hold the phone steady and wipe the lens." }
+  },
+  "checkPoints": {
+    "onePerson": { "ok": "One person", "bad": "More than one person" },
+    "halfBody": { "ok": "Good size and position", "bad": "Wrong size or position" },
+    "frontal": { "ok": "Facing the camera", "bad": "Not facing the camera" },
+    "light": { "ok": "Good light", "bad": "Too dark or too bright" },
+    "sharp": { "ok": "Clear", "bad": "Blurry" }
+  },
+  "tag": {
+    "missing": "No photo",
+    "missingBy": "No photo · due {{date}}",
+    "pending": "Photo in review",
+    "rejected": "Photo sent back"
+  },
+  "mine": {
+    "reviewTitle": "Photo review",
+    "currentTitle": "My photo",
+    "currentHint": "Your team sees this photo in chat, staff lists and attendance. People who can chat with you can open the full photo.",
+    "submitted": "Submitted",
+    "status": "Status",
+    "waiting": "Waiting for review",
+    "pendingHint": "Only you and the reviewer can see this photo. Your team sees your initial until it is approved.",
+    "pendingHintOld": "Only you and the reviewer can see this photo. Your team sees your old photo until it is approved.",
+    "rejectedHint": "Photos that are sent back are deleted automatically.",
+    "rejectedHintOld": "Your team still sees your old photo. Photos that are sent back are deleted automatically.",
+    "note": "Note: {{note}}",
+    "shoot": "Take profile photo",
+    "shootAgain": "Take a new photo",
+    "shootAnother": "Retake",
+    "withdraw": "Withdraw",
+    "withdrawTitle": "Withdraw this photo?",
+    "withdrawHint": "The reviewer will no longer see it and it will be deleted. You can take a new one later.",
+    "remove": "Remove photo",
+    "removeTitle": "Remove your photo?",
+    "removeHint": "Your team will see your initial again and the photo will be deleted. You will need to take a new one."
+  },
+  "strip": {
+    "pending": "Photos to review: {{count}}",
+    "missing": "No photo: {{count}}"
+  },
+  "review": {
+    "title": "Photo review",
+    "detailTitle": "Review photo",
+    "tabs": { "pending": "To review", "missing": "No photo" },
+    "empty": { "pending": "No photos to review", "missing": "Everyone has a photo" },
+    "managersByAdmin": "Admins review photos of store managers",
+    "today": "Today",
+    "waited": "{{count}}d waiting",
+    "submittedAt": "Submitted {{time}}",
+    "checkPassed": "Automatic check passed",
+    "notChecked": "Not checked automatically, look closely",
+    "open": "Review ›",
+    "lastRejected": "Last one sent back",
+    "overdue": "Was due {{date}}",
+    "dueBy": "Due {{date}}",
+    "inUse": "Photo in use now",
+    "confirmTitle": "Please confirm",
+    "confirm": {
+      "isThem": "It is them and their face is not covered",
+      "recent": "It is how they look now",
+      "notRephoto": "It is not a photo of a photo or screen"
+    },
+    "autoChecked": "Already checked: one person, facing the camera, size, clarity.",
+    "notCheckedHint": "The automatic check was unavailable. Also check that it is clear and shows one person.",
+    "checkFailedTitle": "Failed the automatic check, sent for you to decide",
+    "alreadyDecided": "This photo has already been handled",
+    "reloadPhoto": "Photo did not load. Reload",
+    "reject": "Send back",
+    "approve": "Approve"
+  },
+  "rejectReasons": {
+    "NotSelf": "Not this person",
+    "FaceCovered": "Face covered (sunglasses, mask, hat)",
+    "NotHalfBody": "Not head to chest, or too far away",
+    "DarkOrBlurry": "Too dark or blurry",
+    "PhotoOfPhoto": "Photo of a photo or screen",
+    "Other": "Other"
+  },
+  "reject": {
+    "title": "Reason",
+    "subtitle": "{{name}} will be notified and can retake it right away",
+    "note": "Note (optional)",
+    "submit": "Send back and notify"
+  },
+  "errors": {
+    "network": "Check your connection and try again",
+    "AVATAR_NOT_OPEN": "Profile photos are not available for you yet",
+    "AVATAR_FORBIDDEN": "You don't have permission to review photos",
+    "AVATAR_NOT_FOUND": "This photo is no longer here",
+    "AVATAR_CONFLICT": "This photo was already handled or replaced",
+    "AVATAR_STORAGE_FAILED": "The photo was not saved. Try again later.",
+    "AVATAR_IMAGE_INVALID": "This photo can't be read. Take a new one.",
+    "AVATAR_CHECK_FAILED": "The photo didn't pass the automatic check. Take a new one."
+  }
+}

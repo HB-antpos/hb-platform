@@ -192,7 +192,8 @@ public sealed class ZellerCardRecoveryProvider
     // ───────────── 主管结案 ─────────────
 
     /// <summary>
-    /// 恢复中心的主管结案。以人工确认为准；决定和本地结案日志在同一个事务里写入，提交后上传审计。
+    /// 恢复中心的主管结案。确认已付款 / 未付款之前恢复服务会先只读查一次，Zeller 给出明确的批准或拒绝就直接采用；
+    /// 查不出结论才以人工确认为准，决定和本地结案日志在同一个事务里写入，提交后上传审计。
     /// 确认已付款时随即按草稿补单。确认未付款不把草稿交回付款页：付款页再「检查上一笔」时这条已结，自然解锁。
     /// </summary>
     public async Task<CardRecoveryResolutionResult> ResolveAttemptAsync(
@@ -245,6 +246,27 @@ public sealed class ZellerCardRecoveryProvider
         if (!result.Succeeded)
         {
             return new CardRecoveryResolutionResult(false, result.Error ?? UnknownMessage(), LockRetained: true);
+        }
+
+        if (result.ProviderOutcome is not null)
+        {
+            // 中文注释：结案前的查询里 Zeller 自己给出了明确结论，按它处理，和「重新检查」查到结论时一样：
+            // 批准就按草稿补单，拒绝就放行重新收款。主管的决定没有落库，所以没有结案日志要上传，ResolutionPersisted 保持 false。
+            Log($"zeller answered before the supervisor decision attemptGuid={attemptGuid:D} status={result.Attempt?.Status} decision={decision}");
+            if (result.Attempt?.Status == ZellerAttemptStatus.Approved)
+            {
+                var completedByZeller = await CompleteOrderAsync(result.Attempt);
+                return new CardRecoveryResolutionResult(
+                    completedByZeller.Outcome == CardPaymentRecoveryOutcome.OrderCompleted,
+                    completedByZeller.Message,
+                    completedByZeller,
+                    LockRetained: completedByZeller.Outcome != CardPaymentRecoveryOutcome.OrderCompleted);
+            }
+
+            return new CardRecoveryResolutionResult(
+                true,
+                T("cardRecovery.zeller.notPaid", "Zeller reports this payment was not approved. The customer was not charged."),
+                RetryAllowed: true);
         }
 
         await PersistAuditAfterCommitAsync(result.Journal, attemptGuid);
@@ -440,7 +462,8 @@ public sealed class ZellerCardRecoveryProvider
             null,
             attempt.ResponseCode,
             // 中文注释：恢复中心这一栏只做显示。没有交易响应文字时显示 SDK 错误，主管能看出是刷卡机拒绝、超时还是取消。
-            attempt.ResponseText ?? FormatCallError(attempt),
+            // 批准存疑的记录不能显示落库的响应文字：那是查询到的那笔交易的文字（写着批准），主管照着它就会确认已付款。
+            IsDisputedApproval(attempt) ? FormatDisputedApproval(attempt) : attempt.ResponseText ?? FormatCallError(attempt),
             null,
             attempt.TransactionUuid,
             attempt.OperationGuid,
@@ -449,6 +472,14 @@ public sealed class ZellerCardRecoveryProvider
             IsOpen = isOpen,
             ReceiptApprovalReference = attempt.ApprovalCode ?? attempt.Rrn
         };
+
+    private static bool IsDisputedApproval(LocalZellerPaymentAttempt attempt) =>
+        attempt is { Status: ZellerAttemptStatus.Unknown, UnknownReason: ZellerUnknownReason.ApprovedAfterCardError };
+
+    /// <summary>批准存疑的记录在恢复中心显示的说明：刷卡机报了什么错，以及结案前要去 Zeller 后台核对。</summary>
+    internal static string FormatDisputedApproval(LocalZellerPaymentAttempt attempt) =>
+        $"The terminal reported {FormatCallError(attempt) ?? "a card error"}, but Zeller's lookup showed this {(attempt.OperationKind == ZellerAttemptOperation.Refund ? "refund" : "payment")} as approved. " +
+        "Check it in Zeller Dashboard before confirming: if Zeller shows Declined, confirm it as not paid.";
 
     internal static string? FormatCallError(LocalZellerPaymentAttempt attempt) =>
         attempt.CallErrorType is null

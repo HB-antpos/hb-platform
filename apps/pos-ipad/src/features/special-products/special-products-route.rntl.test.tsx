@@ -2,7 +2,7 @@ import { beforeEach, expect, jest, test } from "@jest/globals";
 import { act, render, waitFor } from "@testing-library/react-native";
 import { create } from "zustand";
 
-import SpecialProductsRoute from "../../../app/special-products";
+import SpecialProductsRoute from "../../../app/(pos)/special-products";
 
 let mockRuntime: any;
 let mockActiveCashier: any;
@@ -128,13 +128,13 @@ jest.mock("@/features/special-products", () => {
   };
 });
 
-jest.mock("@/ui/screens/bootstrap-screen", () => {
+jest.mock("@/ui/screens/pos-route-loading-screen", () => {
   const React = jest.requireActual<typeof import("react")>("react");
   const { Text } =
     jest.requireActual<typeof import("react-native")>("react-native");
   return {
-    BootstrapScreen: () =>
-      React.createElement(Text, { testID: "bootstrap" }, "bootstrap"),
+    PosRouteLoadingScreen: ({ active }: { active: string }) =>
+      React.createElement(Text, { testID: "route-loading" }, active),
   };
 });
 
@@ -268,7 +268,7 @@ test("设备绑定不一致时清除活动收银员且不创建 presenter", asyn
   await waitFor(() => {
     expect(mockClearActiveCashier).toHaveBeenCalledTimes(1);
   });
-  expect(screen.getByTestId("bootstrap")).toBeTruthy();
+  expect(screen.getByTestId("route-loading")).toBeTruthy();
   expect(mockCreatePresenter).not.toHaveBeenCalled();
 });
 

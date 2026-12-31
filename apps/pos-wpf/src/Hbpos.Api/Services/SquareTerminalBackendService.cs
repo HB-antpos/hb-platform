@@ -164,6 +164,27 @@ public sealed class SquareTerminalBackendService(
         return await restClient.GetPaymentAsync(context.Environment, context.AccessToken, paymentId, cancellationToken);
     }
 
+    public async Task<string?> GetPaymentCheckoutIdAsync(
+        string environment,
+        string paymentId,
+        CancellationToken cancellationToken)
+    {
+        var context = await GetRequestContextAsync(environment, cancellationToken);
+        try
+        {
+            return await restClient.GetPaymentCheckoutIdAsync(
+                context.Environment,
+                context.AccessToken,
+                paymentId,
+                cancellationToken);
+        }
+        catch (SquareTerminalRestException ex) when (ex.StatusCode == HttpStatusCode.NotFound)
+        {
+            // 只有「查无此付款」是明确答复；限流、超时、5xx 照常抛出，不能当成没有归属。
+            return null;
+        }
+    }
+
     public async Task<SquareCheckoutStatusResponse> CancelCheckoutAsync(
         string checkoutId,
         SquareCheckoutActionRequest request,

@@ -61,6 +61,10 @@ export type SquarePaymentAdapterOptions = Readonly<{
 /** 结账已 COMPLETED 但 payment 仍是 APPROVED（已授权未入账）时，最多再等这么久（对齐 WPF #700）。 */
 export const SQUARE_APPROVED_PAYMENT_WAIT_MS = 30_000;
 const SQUARE_APPROVED_PAYMENT_POLL_INTERVAL_MS = 2_000;
+/** settlePending 等顾客刷卡的上限与间隔，与付款页自动查询的窗口一致（2 秒一次、最多 45 次、90 秒）。 */
+const SQUARE_TERMINAL_WAIT_MS = 90_000;
+const SQUARE_TERMINAL_POLL_INTERVAL_MS = 2_000;
+const SQUARE_TERMINAL_MAX_POLLS = 45;
 /** 等待顾客刷卡期间幂等查询遇瞬时错误时的响应码：保持 Pending，由付款页自动轮询在其窗口内继续重查。 */
 export const SQUARE_RECOVERY_TRANSIENT_ERROR = "SQUARE_RECOVERY_TRANSIENT_ERROR";
 /** Square 已受理退款（PENDING）：退货当场完成，结算由后台跟踪（对齐 WPF #674）。 */
@@ -100,6 +104,31 @@ export class SquarePaymentAdapter implements OnlinePaymentPort {
             ),
           );
     });
+  }
+
+  /**
+   * 结账已经创建、正在等顾客刷卡：每 2 秒查一次，有结果就返回，等满仍没有就原样返回 Pending。
+   * 给不会自动查询等待中付款的流程用（分期首付、续付）；普通销售由付款页自己查。
+   *
+   * 中文注释：调用前 Pending 和 checkoutId 必须已经落库，等待期间 App 被杀也能接着查询或取消。
+   * 这里只做只读查询：缺少 checkoutId 时返回未知，绝不重新创建；断网和 5xx 保持 Pending，下一轮再查。
+   */
+  public async settlePending(attempt: PaymentAttempt): Promise<PaymentProviderResult> {
+    const waitUntilMs = this.nowMs() + SQUARE_TERMINAL_WAIT_MS;
+    let current = attempt;
+    for (let polls = 1; ; polls += 1) {
+      await this.sleep(SQUARE_TERMINAL_POLL_INTERVAL_MS);
+      const result = await this.getStatus(current);
+      // 同时限制时长和次数：断网时单次查询可能很久才超时，系统时间也可能被往回调。
+      if (
+        result.state !== "Pending" ||
+        polls >= SQUARE_TERMINAL_MAX_POLLS ||
+        this.nowMs() >= waitUntilMs
+      ) {
+        return result;
+      }
+      current = { ...current, references: result.references };
+    }
   }
 
   public recover(attempt: PaymentAttempt): Promise<PaymentProviderResult> {

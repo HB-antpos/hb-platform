@@ -146,6 +146,86 @@ test("开始播放按五分钟刷新、十秒轮播，停止后取消两个计�
   assert.equal(cancellations, 2);
 });
 
+test("resume：清单还新鲜时原地续播当前这条并恢复计时器，不重新拉清单；换店或清单过期则重新开始", async () => {
+  let nowMs = Date.parse("2026-07-28T00:00:00.000Z");
+  let remoteCalls = 0;
+  let activeTimers = 0;
+  const published: unknown[] = [];
+  const playback = new CustomerDisplayAdvertisementPlayback({
+    now: () => new Date(nowMs),
+    remote: {
+      async getActive(storeCode) {
+        remoteCalls += 1;
+        return {
+          storeCode,
+          generatedAtIso: "2026-07-28T00:00:00.000Z",
+          items: [
+            advert("first", { sortOrder: 1 }),
+            advert("second", { sortOrder: 2 }),
+          ],
+        };
+      },
+    },
+    cache: {
+      async cache(items) {
+        return items.map(
+          (item): CachedCustomerDisplayAdvertisement => ({
+            ...item,
+            localUri: `file:///cache/${item.id}.png`,
+          }),
+        );
+      },
+    },
+    sink: {
+      async setAdvert(advertisement) {
+        published.push(advertisement?.localUri ?? null);
+      },
+    },
+    scheduler: {
+      every() {
+        activeTimers += 1;
+        return () => {
+          activeTimers -= 1;
+        };
+      },
+    },
+  });
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+  playback.start("S001");
+  await settle();
+  await playback.advance();
+  assert.deepEqual(published, [
+    "file:///cache/first.png",
+    "file:///cache/second.png",
+  ]);
+  playback.stop();
+  assert.equal(activeTimers, 0);
+
+  // 同一分店、清单还新鲜：立即重发停播前的那一条，不拉清单，两个计时器恢复。
+  playback.resume("S001");
+  await settle();
+  assert.equal(remoteCalls, 1);
+  assert.equal(published.at(-1), "file:///cache/second.png");
+  assert.equal(published.length, 3);
+  assert.equal(activeTimers, 2);
+
+  // 清单超过刷新间隔：等同重新开始，重新拉清单并从第一条播。
+  playback.stop();
+  nowMs += 5 * 60 * 1_000;
+  playback.resume("S001");
+  await settle();
+  assert.equal(remoteCalls, 2);
+  assert.equal(published.at(-1), "file:///cache/first.png");
+
+  // 换了分店：同样重新开始。
+  playback.resume("S002");
+  await settle();
+  assert.equal(remoteCalls, 3);
+  assert.equal(activeTimers, 2);
+  playback.stop();
+});
+
 type Published = Readonly<{ kind: "image" | "video"; localUri: string }> | null;
 
 /** 构造一个固定返回给定素材的播放器，sink 记录每次发布的本地 URI。 */

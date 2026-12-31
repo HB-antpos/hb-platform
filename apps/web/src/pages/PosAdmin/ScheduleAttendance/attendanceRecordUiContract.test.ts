@@ -50,7 +50,8 @@ assert(filterBarSource.includes('locale={enGB}'), '排班周选择器应显式�
 assert(!filterBarSource.includes('formatBusinessDisplay'), '筛选器与日期输入控件不应追加星期显示')
 assert(pageSource.includes("type TabKey = 'schedules' | 'records'"), '考勤页应有独立记录 tab，不改变排班 CRUD')
 assert(pageSource.includes('buildAttendanceRecordSummary'), '记录表应复用首上班/最终下班与班段工时逻辑')
-assert(pageSource.includes('candidateOvertimeMinutes'), '记录与审批 UI 应显示候选加班')
+assert(pageSource.includes('outsideScheduleMinutes'), '记录 UI 应显示超出排班的分钟')
+assert(!pageSource.includes('candidateOvertimeMinutes'), '加班改由店长创建，记录 UI 不应再显示候选加班')
 assert(pageSource.includes('approvedOvertimeMinutes'), '记录与审批 UI 应显示批准加班')
 assert(pageSource.includes('const formatBusinessDisplayText = useCallback'), '业务日期应通过独立格式化入口插入本地化星期')
 assert(pageSource.includes('const renderBusinessDisplay = useCallback'), '独立日期列应通过统一的两行渲染入口显示星期')
@@ -153,7 +154,7 @@ const requiredLocalePaths = [
   'recordLabels.earlyLeave',
   'recordLabels.earlyArrival',
   'recordLabels.lateDeparture',
-  'recordLabels.candidateOvertime',
+  'recordLabels.outsideSchedule',
   'recordLabels.approvedOvertime',
   'recordLabels.duration.minutes',
   'recordLabels.duration.hours',
@@ -162,7 +163,7 @@ const requiredLocalePaths = [
   'recordLabels.original',
   'recordLabels.effective',
   'recordLabels.workedMinutesChange',
-  'recordLabels.candidateOvertimeChange',
+  'recordLabels.outsideScheduleChange',
   'status.missingClockOut',
   'status.scheduleState.NotStarted',
   'status.scheduleState.InProgress',
@@ -194,7 +195,7 @@ for (const pathValue of requiredLocalePaths) {
 
 assert(recordColumnsSource.includes('buildAttendanceMealPaySummary(record)'), '考勤记录应展示用餐扣除、加回与计薪工时')
 
-// 打卡「共用设备」标记：同一台手机近期登录过多个账号时，在打卡记录的状态列提示店长复核（只提示，不改状态、不拦截）。
+// 打卡「共用设备」标记：同一天同一台手机上用过多个账号时，在打卡记录的状态列提示店长复核（只提示，不改状态、不拦截）。
 {
   assert(
     serviceSource.includes("sharedDeviceAccountCount: readCompat<number>(source, 'sharedDeviceAccountCount', 'SharedDeviceAccountCount')"),
@@ -208,14 +209,19 @@ assert(recordColumnsSource.includes('buildAttendanceMealPaySummary(record)'), '�
     pageSource.includes('getSharedDeviceAccountCount(record)') && pageSource.includes("t('posAdmin.scheduleAttendance.deviceFlag.shared')"),
     '共用设备标记必须经 getSharedDeviceAccountCount 判定（≥2 才显示），文案走多语言',
   )
+  assert(
+    pageSource.includes('record.sharedDeviceAccounts.map(') && pageSource.includes('resolveEmployeeDisplay(account.userGuid, account)'),
+    '共用设备提示要列出账号，叫法与员工列共用 resolveEmployeeDisplay',
+  )
   const deviceFlagKeys = (file: string) => Object.keys(JSON.parse(readFileSync(path.resolve(process.cwd(), 'src/pages/PosAdmin/ScheduleAttendance', file), 'utf8')).posAdmin.scheduleAttendance.deviceFlag)
-  for (const key of ['shared', 'sharedTip']) {
+  for (const key of ['shared', 'sharedTip', 'sharedAccounts', 'sharedAccountName']) {
     assert(
       deviceFlagKeys('scheduleAttendanceMessages.zh.json').includes(key) && deviceFlagKeys('scheduleAttendanceMessages.en.json').includes(key),
       `共用设备文案 ${key} 中英文都要有`,
     )
   }
   const sharedTipZh = JSON.parse(readFileSync(path.resolve(process.cwd(), 'src/pages/PosAdmin/ScheduleAttendance/scheduleAttendanceMessages.zh.json'), 'utf8')).posAdmin.scheduleAttendance.deviceFlag.sharedTip as string
+  assert(sharedTipZh.includes('当天') && !sharedTipZh.includes('90 天'), '提示口径要与后端一致：只看打卡当天')
   assert(sharedTipZh.includes('{{count}}') && sharedTipZh.includes('核实'), '提示要带账号数，并说明只是复核线索、请与员工核实（不能写成违规结论）')
 }
 

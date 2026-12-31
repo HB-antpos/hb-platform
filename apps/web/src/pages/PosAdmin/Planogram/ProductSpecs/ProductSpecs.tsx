@@ -14,11 +14,13 @@ import type {
   ProductSpecListQuery,
   ProductSpecStatusFilter,
 } from '../../../../types/planogram'
-import { GradeChips, SupplierCategorySelect, WarehouseCategorySelect } from '../categoryFilter/CategoryFilterControls'
+import { GradeChips, SupplierCategorySelect, SupplyStatusChips, WarehouseCategorySelect } from '../categoryFilter/CategoryFilterControls'
 import { scopeFilterKey, toBatchFilter } from '../categoryFilter/categoryFilterLogic'
 import { useCategoryFilter } from '../categoryFilter/useCategoryFilter'
+import { tagToneOf } from '../Designer/tagDisplay'
 import GradeTag from '../GradeTag'
 import {
+  DEFAULT_IMAGE_REVIEW,
   DEFAULT_PAGE_SIZE,
   effectivePage,
   EMPTY_CELL,
@@ -31,8 +33,11 @@ import {
   planogramErrorText,
   resolvePlanogramError,
   SEARCH_DEBOUNCE_MS,
+  type ImageReviewQuery,
   type PagingState,
 } from '../planogramLogic'
+import { SUPPLY_STATUS_TEXT } from '../supplyStatusDisplay'
+import TagToneBadge from '../TagToneBadge'
 import { useDebouncedValue, usePlanogramRequest } from '../usePlanogramRequest'
 import BatchEditModal from './BatchEditModal'
 import {
@@ -44,6 +49,7 @@ import {
   selectionSyncRows,
   type BatchSelection,
 } from './batchLogic'
+import ImageReview from './ImageReview'
 import ProductSpecDrawer from './ProductSpecDrawer'
 
 interface ProductSpecsProps {
@@ -56,6 +62,9 @@ interface ProductSpecsProps {
   hooksReady: boolean
   hooksFailed: boolean
   onReloadHooks: () => void
+  /** 正在用「图片校对」视图时的筛选；没有就是列表视图。 */
+  review?: ImageReviewQuery
+  onReviewChange: (review: ImageReviewQuery) => void
 }
 
 /** 未设参数的行把「包装 … 每钩挂数」五列并成一格，显示一句提示。 */
@@ -71,10 +80,11 @@ interface BatchSession {
 }
 
 /**
- * 商品陈列参数：一排筛选条（搜索 / 状态 / 仓库分类 / 本地供应商分类 / 等级 / 清除）+ 列表（带缩略图）+ 右侧抽屉编辑；
+ * 商品陈列参数：一排筛选条（搜索 / 状态 / 仓库分类 / 本地供应商分类 / 等级 / 上下架 / 清除）+ 列表（带缩略图）+ 右侧抽屉编辑；
  * 有编辑权限时多一列勾选（跨页保留，最多 2000 个）和蓝色操作条，可「批量修改参数」（已选）或「按当前筛选的全部 N 个批量修改」。
+ * 「图片校对」是同一批商品的另一种视图（ImageReview），共用搜索和分类 / 等级 / 上下架筛选。
  */
-export default function ProductSpecs({ canEdit, canManage, hooks, hooksReady, hooksFailed, onReloadHooks }: ProductSpecsProps) {
+export default function ProductSpecs({ canEdit, canManage, hooks, hooksReady, hooksFailed, onReloadHooks, review, onReviewChange }: ProductSpecsProps) {
   const { t, i18n } = useTranslation()
   const [keywordDraft, setKeywordDraft] = useState('')
   const [status, setStatus] = useState<ProductSpecStatusFilter>('all')
@@ -98,6 +108,8 @@ export default function ProductSpecs({ canEdit, canManage, hooks, hooksReady, ho
   const request = usePlanogramRequest<PlanogramPaged<ProductSpecListItemDto>>(
     JSON.stringify(query),
     (signal) => listProductSpecs(query, signal),
+    // 图片校对视图自己取数，列表先不发请求
+    !review,
   )
 
   const hooksByGuid = useMemo(() => new Map(hooks.map((hook) => [hook.guid, hook])), [hooks])
@@ -217,6 +229,16 @@ export default function ProductSpecs({ canEdit, canManage, hooks, hooksReady, ho
         render: (_: unknown, row) => <GradeTag grade={row.grade} />,
       },
       {
+        // 下架 / 断货用与价签同色的小标签，上架只写灰字，免得满屏标签；接口没给状态时写「—」
+        title: t('planogram.supply.label'),
+        key: 'supply',
+        render: (_: unknown, row) => {
+          const tone = tagToneOf(row.supplyStatus)
+          if (tone) return <TagToneBadge tone={tone} />
+          return <span className="planogram-muted-text">{row.supplyStatus ? t(SUPPLY_STATUS_TEXT[row.supplyStatus].label) : EMPTY_CELL}</span>
+        },
+      },
+      {
         // 仓库分类完整路径（「 > 」分隔）按原样显示，过长省略并在悬浮里给全路径
         title: t('planogram.spec.col.warehouse'),
         key: 'warehouse',
@@ -301,26 +323,52 @@ export default function ProductSpecs({ canEdit, canManage, hooks, hooksReady, ho
     return resolved.kind === 'error' ? planogramErrorText(resolved, i18n.language, (key) => t(key)) : null
   }, [i18n.language, request.error, t])
 
-  const hasAnyFilter = keywordDraft.trim() !== '' || status !== 'all' || categoryFilter.hasActive
+  const hasAnyFilter = keywordDraft.trim() !== '' || categoryFilter.hasActive || (review ? review.filter !== 'all' || review.usedOnly : status !== 'all')
   const clearAllFilters = () => {
     setKeywordDraft('')
     setStatus('all')
     categoryFilter.clear()
+    if (review) onReviewChange(DEFAULT_IMAGE_REVIEW)
   }
   const total = data?.total ?? 0
+
+  // 两种视图共用的筛选控件
+  const searchInput = (
+    <Input
+      className="planogram-search is-wide"
+      allowClear
+      prefix={<SearchOutlined aria-hidden="true" />}
+      placeholder={t('planogram.spec.searchPlaceholder')}
+      aria-label={t('planogram.spec.searchPlaceholder')}
+      value={keywordDraft}
+      onChange={(event) => setKeywordDraft(event.target.value)}
+    />
+  )
+  const scopeControls = (
+    <>
+      <WarehouseCategorySelect filter={categoryFilter} />
+      <SupplierCategorySelect filter={categoryFilter} />
+      <div className="planogram-filter-grades">
+        <span className="planogram-filter-caption">{t('planogram.grade.label')}</span>
+        <GradeChips filter={categoryFilter} />
+      </div>
+      <div className="planogram-filter-grades">
+        <span className="planogram-filter-caption">{t('planogram.supply.label')}</span>
+        <SupplyStatusChips filter={categoryFilter} />
+      </div>
+      <Button type="link" className="planogram-filter-clear" icon={<FilterOutlined />} disabled={!hasAnyFilter} onClick={clearAllFilters}>
+        {t('planogram.categoryFilter.clear')}
+      </Button>
+    </>
+  )
+  if (review) {
+    return <ImageReview canEdit={canEdit} keyword={keyword} scope={scope} review={review} onReviewChange={onReviewChange} searchInput={searchInput} scopeControls={scopeControls} />
+  }
 
   return (
     <div className="planogram-pane">
       <div className="planogram-toolbar">
-        <Input
-          className="planogram-search is-wide"
-          allowClear
-          prefix={<SearchOutlined aria-hidden="true" />}
-          placeholder={t('planogram.spec.searchPlaceholder')}
-          aria-label={t('planogram.spec.searchPlaceholder')}
-          value={keywordDraft}
-          onChange={(event) => setKeywordDraft(event.target.value)}
-        />
+        {searchInput}
         <Segmented<ProductSpecStatusFilter>
           value={status}
           onChange={setStatus}
@@ -331,15 +379,7 @@ export default function ProductSpecs({ canEdit, canManage, hooks, hooksReady, ho
             { label: t('planogram.spec.status.unset'), value: 'unset' },
           ]}
         />
-        <WarehouseCategorySelect filter={categoryFilter} />
-        <SupplierCategorySelect filter={categoryFilter} />
-        <div className="planogram-filter-grades">
-          <span className="planogram-filter-caption">{t('planogram.grade.label')}</span>
-          <GradeChips filter={categoryFilter} />
-        </div>
-        <Button type="link" className="planogram-filter-clear" icon={<FilterOutlined />} disabled={!hasAnyFilter} onClick={clearAllFilters}>
-          {t('planogram.categoryFilter.clear')}
-        </Button>
+        {scopeControls}
         <div className="planogram-toolbar-actions">
           <Tooltip title={t('planogram.common.refresh')}>
             <Button icon={<ReloadOutlined />} aria-label={t('planogram.common.refresh')} loading={request.loading} onClick={request.reload} />

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Alert,
+  AppState,
   Linking,
   Modal,
   RefreshControl,
@@ -10,7 +11,7 @@ import {
 } from "react-native";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { CameraView } from "expo-camera";
-import { useRouter } from "expo-router";
+import { useLocalSearchParams, useRouter } from "expo-router";
 import {
   ActivityIndicator,
   Button,
@@ -36,6 +37,11 @@ import { PersonalNextShift } from "@/components/attendance/personal/PersonalNext
 import { PersonalWeekStrip } from "@/components/attendance/personal/PersonalWeekStrip";
 import { nextShiftAfter } from "@/modules/attendance/attendance-punch-hero";
 import { PunchAdjustmentCard } from "@/components/attendance/PunchAdjustmentCard";
+import { LatenessRecordsSheet } from "@/components/attendance/work-time/LatenessRecordsSheet";
+import { ShiftEndedNotice, type ShiftEndedInfo } from "@/components/attendance/work-time/ShiftEndedNotice";
+import { WeeklyMakeupSheet } from "@/components/attendance/work-time/WeeklyMakeupSheet";
+import { findEndedShift } from "@/modules/attendance/work-time-review";
+import { invalidateAfterWorkTimeChange } from "@/modules/attendance/work-time-review-api";
 import { ScheduleManagementCard } from "@/components/attendance/ScheduleManagementCard";
 import { TodayPunchCard } from "@/components/attendance/TodayPunchCard";
 import { MyRequestsPanel } from "@/components/attendance/MyRequestsPanel";
@@ -88,6 +94,10 @@ import {
   updateAvailability,
 } from "@/modules/attendance/api";
 import {
+  getAttendanceApprovalErrorKey,
+  shouldRefreshAfterApprovalError,
+} from "@/modules/attendance/attendance-approval";
+import {
   applyAttendanceTrackingLifecycle,
   buildAttendanceQrPunchPayload,
   getAttendancePunchErrorCode,
@@ -112,6 +122,7 @@ import {
   type AttendanceMealCheckAnswer,
 } from "@/modules/attendance/attendance-meal-break";
 import { createAttendanceQrPerformance } from "@/modules/attendance/attendance-qr-performance";
+import { createAppAwayTracker } from "@/modules/attendance/app-away-tracker";
 import { stopAttendanceLocationTracking } from "@/modules/attendance/location-tracking";
 import { syncForegroundShiftLocationContext } from "@/modules/attendance/foreground-shift-location-runtime";
 import { readHttpStatus, type PunchDiagnosticEvent } from "@/modules/attendance/punch-diagnostics";
@@ -143,6 +154,8 @@ import { playAttendancePunchSuccessSound } from "@/modules/scanner/scan-sound";
 import { useCameraScan } from "@/modules/scanner/use-camera-scan";
 import type { Store } from "@/modules/shop/types";
 import { useStores } from "@/modules/shop/use-stores";
+import { refreshIntercomAfterPunch } from "@/modules/chat/intercom-refresh";
+import { refreshTemporaryAccessAfterPunch } from "@/modules/temporary-access/refresh";
 import {
   getPosEnabledStores,
   resolveScopedStoreCode,
@@ -258,13 +271,16 @@ export function AttendanceScreen({ mode = "combined" }: AttendanceScreenProps) {
   const [activeMainTab, setActiveMainTab] = useState<AttendanceMainTab>(
     mode === "management" ? "management" : "personal",
   );
+  // 从群聊门店群顶上的排班点「打开完整排班页」过来（?view=roster）：直接停在排班上，
+  // 店员是「我的排班 → 整店排班」，店长是排班管理。别处进来不带这个参数，和原来一样。
+  const openRoster = useLocalSearchParams<{ view?: string }>().view === "roster";
   const [activePersonalTab, setActivePersonalTab] =
-    useState<PersonalAttendanceTab>("punchRecords");
+    useState<PersonalAttendanceTab>(openRoster ? "availabilityWeek" : "punchRecords");
   // 「我的排班」页签里：我的班次 / 整店排班（只读，看同事的已发布班次）。
-  const [myScheduleScope, setMyScheduleScope] = useState<MyScheduleScope>("mine");
+  const [myScheduleScope, setMyScheduleScope] = useState<MyScheduleScope>(openRoster ? "store" : "mine");
   const [activeManagementTab, setActiveManagementTab] =
     useState<AttendanceManagementTab>(() =>
-      access.canViewAttendancePunchRecords ? "punches" : "schedule");
+      !openRoster && access.canViewAttendancePunchRecords ? "punches" : "schedule");
   // 审核「已处理」页签第一次打开后才拉取，避免每次进审核多一个请求。
   const [processedApprovalsRequested, setProcessedApprovalsRequested] = useState(false);
   const [leaveRegisterVisible, setLeaveRegisterVisible] = useState(false);
@@ -306,6 +322,12 @@ export function AttendanceScreen({ mode = "combined" }: AttendanceScreenProps) {
     attendanceScannerSessionGateRef.current = createAttendanceQrScanSessionGate();
   }
   const attendanceScannerSessionGate = attendanceScannerSessionGateRef.current;
+  // 诊断：记下扫码打卡期间 App 离开前台的次数和时长（每次扫码开始时清零）。
+  const [appAwayTracker] = useState(createAppAwayTracker);
+  useEffect(() => {
+    const subscription = AppState.addEventListener("change", (next) => appAwayTracker.onChange(next));
+    return () => subscription.remove();
+  }, [appAwayTracker]);
 
   useEffect(() => () => {
     attendanceScannerSessionGate.invalidate();
@@ -366,6 +388,9 @@ export function AttendanceScreen({ mode = "combined" }: AttendanceScreenProps) {
     [selectedDate],
   );
   const todayDate = useMemo(() => toDateString(new Date()), []);
+  const currentWeekStartDate = getWeekStartDate(todayDate);
+  const [personalSheet, setPersonalSheet] = useState<"makeup" | "lateness">();
+  const [shiftEndedInfo, setShiftEndedInfo] = useState<ShiftEndedInfo>();
 
   useEffect(() => {
     setSelectedStoreCode((current) => {
@@ -618,36 +643,38 @@ export function AttendanceScreen({ mode = "combined" }: AttendanceScreenProps) {
       ),
   });
 
+  // 审核失败：认识的错误码（缺勤已自动取消 / 缺勤不能驳回）给本地文案；
+  // 后端已自动取消的待审（NO_SHOW_RESOLVED）顺手刷新列表，让卡片消失。
+  const handleApprovalError = (error: unknown) => {
+    const code = getAttendancePunchErrorCode(error);
+    const key = getAttendanceApprovalErrorKey(code);
+    showMessage(key ? t(key) : getErrorMessage(error, "messages.approvalFailed"));
+    if (shouldRefreshAfterApprovalError(code)) {
+      void queryClient.invalidateQueries({ queryKey: ["attendance", "approvals"] });
+      void invalidateEmployeeData();
+    }
+  };
+
   const approveMutation = useMutation({
     mutationFn: approveAttendanceApproval,
     onSuccess: async () => {
-      await queryClient.invalidateQueries({
-        // 待审与已处理两个列表一起刷新。
-        queryKey: ["attendance", "approvals"],
-      });
+      // 待审与已处理两个列表，连同工时统计、补工时合计一起刷新。
+      await invalidateAfterWorkTimeChange(queryClient);
       await invalidateEmployeeData();
       showMessage(t("messages.approvalApproved"));
     },
-    onError: (error) =>
-      showMessage(
-        getErrorMessage(error, "messages.approvalFailed"),
-      ),
+    onError: (error) => handleApprovalError(error),
   });
 
   const rejectMutation = useMutation({
     mutationFn: rejectAttendanceApproval,
     onSuccess: async () => {
-      await queryClient.invalidateQueries({
-        // 待审与已处理两个列表一起刷新。
-        queryKey: ["attendance", "approvals"],
-      });
+      // 待审与已处理两个列表，连同工时统计、补工时合计一起刷新。
+      await invalidateAfterWorkTimeChange(queryClient);
       await invalidateEmployeeData();
       showMessage(t("messages.approvalRejected"));
     },
-    onError: (error) =>
-      showMessage(
-        getErrorMessage(error, "messages.approvalFailed"),
-      ),
+    onError: (error) => handleApprovalError(error),
   });
 
   const createScheduleMutation = useMutation({
@@ -1109,10 +1136,11 @@ export function AttendanceScreen({ mode = "combined" }: AttendanceScreenProps) {
     });
   }, [showMessage, t]);
 
-  const showLocationPermissionSettingsPrompt = useCallback(() => {
+  const showLocationPermissionSettingsPrompt = useCallback((kind: "denied" | "precise" = "denied") => {
+    // precise：权限已给但只有大致位置，文案要指到系统设置里的「使用确切位置」开关。
     Alert.alert(
-      t("locationPermission.title"),
-      t("locationPermission.description"),
+      t(kind === "precise" ? "locationPermission.preciseTitle" : "locationPermission.title"),
+      t(kind === "precise" ? "locationPermission.preciseDescription" : "locationPermission.description"),
       [
         {
           text: t("common:actions.cancel"),
@@ -1149,9 +1177,10 @@ export function AttendanceScreen({ mode = "combined" }: AttendanceScreenProps) {
   const failAttendanceQrProcessing = (
     session: AttendanceQrScanSession,
     message: string,
+    silent = false,
   ) => {
     if (!attendanceScannerSessionGate.isActive(session)) return;
-    showMessage(message);
+    if (!silent) showMessage(message);
     attendanceScannerSessionGate.finishSubmitting(session);
     attendanceScannerSessionGate.invalidate();
     attendanceScannerSessionRef.current = null;
@@ -1192,6 +1221,7 @@ export function AttendanceScreen({ mode = "combined" }: AttendanceScreenProps) {
     const timing = createAttendanceQrPerformance();
     // 诊断上报：失败发生在哪个阶段、业务错误码、HTTP 状态；严禁带入二维码 token、打卡授权凭证与请求体。
     const scanStartedAtMs = Date.now();
+    appAwayTracker.reset(AppState.currentState ?? "active");
     const reportQrFailure = (
       stage: PunchDiagnosticEvent["stage"],
       error: unknown,
@@ -1203,6 +1233,8 @@ export function AttendanceScreen({ mode = "combined" }: AttendanceScreenProps) {
       httpStatus: readHttpStatus(error),
       errorMessage: error instanceof Error ? error.message : undefined,
       elapsedMs: Date.now() - scanStartedAtMs,
+      stageMs: timing.durations(),
+      appAway: appAwayTracker.snapshot(),
       ...extra,
     });
     try {
@@ -1300,12 +1332,17 @@ export function AttendanceScreen({ mode = "combined" }: AttendanceScreenProps) {
     if (preparation.status !== "ready") {
       // 诊断：定位准备没通过（GPS / 网络），连同当时系统给出的权限读数一起上报。
       const failedVerification = latestVerification;
+      // 耗时和离开前台的读数要在失败这一刻取，不能等权限读数的异步回来再取。
+      const locatingStageMs = timing.durations();
+      const locatingAppAway = appAwayTracker.snapshot();
       void readLocationPermissionSnapshot().then((permissionAfter) => reportPunchDiagnostic({
         stage: "locating",
         outcome: "failed",
         reason: preparation.status,
         punchType: qrToday.nextPunchType,
         elapsedMs: Date.now() - scanStartedAtMs,
+        stageMs: locatingStageMs,
+        appAway: locatingAppAway,
         permissionAfter,
         ...(failedVerification
           ? {
@@ -1320,14 +1357,28 @@ export function AttendanceScreen({ mode = "combined" }: AttendanceScreenProps) {
           : {}),
       }));
       if (preparation.status === "gpsRequired"
+          && latestVerification?.location.reason === "interrupted") {
+        // 员工扫完码、定位还没拿到就切走或锁屏了：打卡没有提交，授权凭证也已过期。
+        // 回到扫码界面并把原因写在上面，点「重新扫描」即可重来，不能只弹一句「信号不好」。
+        failAttendanceQrReturnToScanner(session, t("messages.qrPunchInterrupted"));
+        return;
+      }
+      const preciseRequired = preparation.status === "gpsRequired"
+        && latestVerification?.location.reason === "preciseRequired";
+      if (preciseRequired) {
+        // 只有大致位置：引导去系统设置打开「使用确切位置」，不能让员工以为是信号问题。
+        showLocationPermissionSettingsPrompt("precise");
+      } else if (preparation.status === "gpsRequired"
           && latestVerification?.location.status === "permissionDenied") {
         // 前台定位被拒绝时，同样引导用户前往系统设置恢复授权。
         showLocationPermissionSettingsPrompt();
       }
       const messageKey = preparation.status === "gpsRequired"
-        ? latestVerification?.location.reason === "timeout"
-          ? "messages.qrGpsTimeout"
-          : "messages.qrGpsRequired"
+        ? preciseRequired
+          ? "messages.qrPreciseLocationRequired"
+          : latestVerification?.location.reason === "timeout"
+            ? "messages.qrGpsTimeout"
+            : "messages.qrGpsRequired"
         : "messages.qrNetworkRequired";
       failAttendanceQrProcessing(session, t(messageKey));
       return;
@@ -1351,11 +1402,22 @@ export function AttendanceScreen({ mode = "combined" }: AttendanceScreenProps) {
       // 提交失败不论会话是否还有效都要记：服务端业务失败是 HTTP 200，nginx 与后端日志都看不到。
       reportQrFailure("punch", error, { punchType: qrToday.nextPunchType });
       if (attendanceScannerSessionGate.isActive(session)) {
-        const errorKey = getAttendancePunchErrorKey(getAttendancePunchErrorCode(error), qrToday.nextPunchType);
+        const errorCode = getAttendancePunchErrorCode(error);
+        const errorKey = getAttendancePunchErrorKey(errorCode, qrToday.nextPunchType);
+        const shiftEnded = errorCode === "SHIFT_ENDED_NO_PUNCH";
         failAttendanceQrProcessing(
           session,
           errorKey ? t(errorKey) : getErrorMessage(error, "messages.punchFailed"),
+          // 整班没打卡、下班后才扫码：用整页说明代替一闪而过的提示条。
+          shiftEnded,
         );
+        if (shiftEnded) {
+          const now = new Date();
+          const scannedAt = `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
+          const shift = findEndedShift(qrToday, qrStore.storeCode, scannedAt);
+          setShiftEndedInfo({ scannedAt, schedule: shift ? `${shift.startTime}–${shift.endTime}` : undefined });
+          void invalidateEmployeeData();
+        }
       }
       return;
     }
@@ -1379,7 +1441,12 @@ export function AttendanceScreen({ mode = "combined" }: AttendanceScreenProps) {
               })
             : t("messages.qrPunchSuccess", { punchType: punchTypeLabel }));
         },
-        refresh: () => timing.measure("refresh", invalidateEmployeeData),
+        refresh: () => {
+          refreshIntercomAfterPunch(queryClient);
+          // 打卡决定临时权限能不能用：上班后临时页面出现，下班后收回。自己容错，不拖慢打卡后的刷新。
+          void refreshTemporaryAccessAfterPunch();
+          return timing.measure("refresh", invalidateEmployeeData);
+        },
         onRefreshError: () => console.warn("[attendance] saved punch refresh failed"),
         // 班中后台定位已取消：上班不再启动任何后台任务；下班时兜底停掉旧版本可能留下的任务。
         // 服务端成功后必须跑完，不受 UI 会话失效影响；失败不影响已保存的打卡，也无需员工处理。
@@ -1775,6 +1842,36 @@ export function AttendanceScreen({ mode = "combined" }: AttendanceScreenProps) {
                     </Card.Content>
                   </Card>
                 </View>
+                {/* 补工时进度和迟到早退记录：只在员工自己点开时看，不提醒、不推送。 */}
+                <View style={styles.personalLinks}>
+                  {([
+                    ["makeup", "calendar-sync-outline", selectedDate >= currentWeekStartDate ? "weeklyMakeup.title" : "weeklyMakeup.pastTitle"],
+                    ["lateness", "clock-alert-outline", "lateness.title"],
+                  ] as const).map(([key, icon, titleKey]) => (
+                    <Card
+                      key={key}
+                      mode="outlined"
+                      style={[styles.personalLeaveTile, styles.personalLinkTile]}
+                      onPress={() => setPersonalSheet(key)}
+                      accessibilityRole="button"
+                    >
+                      <Card.Content style={styles.personalLeaveContent}>
+                        <Icon source={icon} size={20} color={HB_COLORS.action} />
+                        <View style={styles.personalLeaveText}>
+                          <Text variant="titleSmall">{t(titleKey)}</Text>
+                        </View>
+                      </Card.Content>
+                    </Card>
+                  ))}
+                </View>
+                {personalSheet === "makeup" ? (
+                  <WeeklyMakeupSheet
+                    weekStart={employeeWeekStartDate}
+                    title={t(selectedDate >= currentWeekStartDate ? "weeklyMakeup.title" : "weeklyMakeup.pastTitle")}
+                    onDismiss={() => setPersonalSheet(undefined)}
+                  />
+                ) : null}
+                {personalSheet === "lateness" ? <LatenessRecordsSheet onDismiss={() => setPersonalSheet(undefined)} /> : null}
                 {nextShift && selectedDate === todayDate ? (
                   <PersonalNextShift schedule={nextShift} weekdayIndex={(new Date(`${nextShift.workDate.slice(0, 10)}T00:00:00Z`).getUTCDay() + 6) % 7} />
                 ) : null}
@@ -2056,13 +2153,16 @@ export function AttendanceScreen({ mode = "combined" }: AttendanceScreenProps) {
                   // 详情页要等提交结果决定是否关闭，所以用 mutateAsync；失败提示仍由 mutation 的 onError 统一弹出。
                   onApprove={async (payload) => { await approveMutation.mutateAsync(payload); }}
                   onReject={async (payload) => { await rejectMutation.mutateAsync(payload); }}
-                  onMissingClockOutResolved={async (message) => {
-                    await Promise.all([
-                      queryClient.invalidateQueries({ queryKey: ["attendance", "approvals"] }),
-                      queryClient.invalidateQueries({ queryKey: ["attendance", "managed", "records"] }),
-                    ]);
-                    showMessage(message);
-                  }}
+                  onResolved={showMessage}
+                  onCreateOvertime={
+                    canReviewAttendance && selectedStoreCode
+                      ? () =>
+                          router.push({
+                            pathname: "/(shell)/attendance-overtime-shifts",
+                            params: { storeCode: selectedStoreCode, ...(selectedStoreName ? { storeName: selectedStoreName } : {}) },
+                          })
+                      : undefined
+                  }
                 />
                 <Button
                   mode="outlined"
@@ -2179,6 +2279,7 @@ export function AttendanceScreen({ mode = "combined" }: AttendanceScreenProps) {
         </SafeAreaView>
         </Modal>
       ) : null}
+      {shiftEndedInfo ? <ShiftEndedNotice info={shiftEndedInfo} onClose={() => setShiftEndedInfo(undefined)} /> : null}
       <Snackbar
         visible={snackbarVisible}
         onDismiss={() => setSnackbarVisible(false)}

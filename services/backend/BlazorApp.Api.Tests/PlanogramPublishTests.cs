@@ -60,7 +60,7 @@ public sealed class PlanogramPublishTests : IDisposable
         _db.CodeFirst.InitTables(
             typeof(PlanogramShelfModel), typeof(PlanogramHookModel), typeof(ProductDisplaySpec),
             typeof(PlanogramHeader), typeof(PlanogramItem), typeof(PlanogramVersion),
-            typeof(Product), typeof(ProductCategory), typeof(ProductGrade));
+            typeof(Product), typeof(ProductCategory), typeof(ProductGrade), typeof(WarehouseProduct));
         // 与迁移 20261104.001 的 UX_PlanogramVersion_Plan_Version 一致：同一方案同一版本号只能有一份快照（并发发布的最后防线）。
         _db.Ado.ExecuteCommand("CREATE UNIQUE INDEX UX_PlanogramVersion_Plan_Version ON PlanogramVersion (PlanogramGuid, Version)");
         _models = new PlanogramModelService(_db, new FixedTime(Now));
@@ -996,7 +996,7 @@ public sealed class PlanogramPublishTests : IDisposable
 
     [Theory]
     [InlineData(0)]
-    [InlineData(2)]
+    [InlineData(3)]
     [InlineData(-1)]
     public async Task 导入_formatVersion不认识_返回PLANOGRAM_VALIDATION_且指向formatVersion字段(int formatVersion)
     {
@@ -1305,7 +1305,7 @@ public sealed class PlanogramPublishTests : IDisposable
     public void JSON契约_快照_导出文件_版本列表_发布请求_字段名与附录C完全一致()
     {
         Assert.Equal(
-            Sorted("version", "publishedAt", "publishedBy", "plan", "shelfModel", "hookModels", "products", "items", "stats"),
+            Sorted("version", "publishedAt", "publishedBy", "plan", "shelfModel", "hookModels", "products", "items", "decks", "stats"),
             JsonKeys(new PlanogramSnapshotDto()));
         Assert.Equal(Sorted("guid", "name", "notes", "bayCount", "gapXMm", "gapYMm"), JsonKeys(new PlanogramSnapshotPlanDto()));
         Assert.Equal(
@@ -1316,13 +1316,13 @@ public sealed class PlanogramPublishTests : IDisposable
             JsonKeys(new PlanogramVersionSummaryDto()));
         Assert.Equal(Sorted("rowVersion"), JsonKeys(new PlanogramPublishRequest()));
 
-        Assert.Equal(Sorted("formatVersion", "exportedAt", "plan", "shelfModelCode", "items"), JsonKeys(new PlanogramExportDto()));
+        Assert.Equal(Sorted("formatVersion", "exportedAt", "plan", "shelfModelCode", "items", "decks"), JsonKeys(new PlanogramExportDto()));
         Assert.Equal(Sorted("name", "notes", "bayCount", "gapXMm", "gapYMm"), JsonKeys(new PlanogramExportPlanDto()));
         Assert.Equal(
-            Sorted("bayIndex", "productCode", "hookModelCode", "holeCol", "holeRow", "perHookQty"),
+            Sorted("bayIndex", "itemType", "productCode", "hookModelCode", "holeCol", "holeRow", "perHookQty"),
             JsonKeys(new PlanogramExportItemDto()));
         // 导入请求体 = 导出文件 + 可选的 name。
-        Assert.Equal(Sorted("formatVersion", "exportedAt", "plan", "shelfModelCode", "items", "name"), JsonKeys(new PlanogramImportRequest()));
+        Assert.Equal(Sorted("formatVersion", "exportedAt", "plan", "shelfModelCode", "items", "decks", "name"), JsonKeys(new PlanogramImportRequest()));
         Assert.Equal(Sorted("kind", "code"), JsonKeys(new PlanogramImportUnresolvedDto("hook", "x")));
     }
 
@@ -1398,7 +1398,7 @@ public sealed class PlanogramPublishPipelineTests : IDisposable
         _db.CodeFirst.InitTables(
             typeof(PlanogramShelfModel), typeof(PlanogramHookModel), typeof(ProductDisplaySpec),
             typeof(PlanogramHeader), typeof(PlanogramItem), typeof(PlanogramVersion),
-            typeof(Product), typeof(ProductCategory), typeof(ProductGrade));
+            typeof(Product), typeof(ProductCategory), typeof(ProductGrade), typeof(WarehouseProduct));
         _db.Ado.ExecuteCommand("CREATE UNIQUE INDEX UX_PlanogramVersion_Plan_Version ON PlanogramVersion (PlanogramGuid, Version)");
         _models = new PlanogramModelService(_db, new FixedTime(Now));
         _specs = new ProductDisplaySpecService(_db, new FixedTime(Now));
@@ -2124,12 +2124,16 @@ public sealed class PlanogramPublishSqlServerTests
             var database = new IsolatedDatabase(server, name, connectionString);
             using (var db = database.CreateClient())
             {
-                db.CodeFirst.InitTables(typeof(Product), typeof(ProductCategory), typeof(ProductGrade));
+                db.CodeFirst.InitTables(typeof(Product), typeof(ProductCategory), typeof(ProductGrade), typeof(WarehouseProduct));
             }
 
             // 真实迁移建表脚本（含 UX_PlanogramVersion_Plan_Version），并跑一遍只读门禁。
             await database.ExecuteAsync(Data.SchemaMigrations.PlanogramSchema.ApplySql);
             await database.ExecuteAsync(Data.SchemaMigrations.PlanogramSchema.VerifySql);
+            await database.ExecuteAsync(Data.SchemaMigrations.PlanogramDisplayImageSchema.ApplySql);
+            await database.ExecuteAsync(Data.SchemaMigrations.PlanogramDisplayImageSchema.VerifySql);
+            await database.ExecuteAsync(Data.SchemaMigrations.PlanogramDecksSchema.ApplySql);
+            await database.ExecuteAsync(Data.SchemaMigrations.PlanogramDecksSchema.VerifySql);
             return database;
         }
 

@@ -5,6 +5,8 @@ import type {
   EmergencyPublicKeyPackage,
 } from "@hb/pos-api-client/features/attendance-audit/hbpos-attendance-security-api";
 
+import { reportSwallowedError } from "@/core/logging/swallowed-error-log";
+
 export const EMERGENCY_LOGIN_MAX_TOKEN_LENGTH = 2_048;
 const EMERGENCY_TRUSTED_TIME_MAX_ACK_RTT_MS = 5_000;
 const EMERGENCY_TRUSTED_TIME_UNCERTAINTY_MS =
@@ -294,7 +296,8 @@ export class EmergencyPublicKeySyncService
         systemUptimeMs: responseReceivedSystemUptimeMs,
       });
       return true;
-    } catch {
+    } catch (error) {
+      reportEmergencyLoginFailure("persist-trusted-time-anchor", null, error);
       return false;
     }
   }
@@ -373,7 +376,9 @@ export class EmergencyLoginSecurityService {
           lowerNowEpochMs,
         );
       }
-    } catch {
+    } catch (error) {
+      // 中文注释：只报动作与异常类型，令牌与密钥一律不进日志（见 reportEmergencyLoginFailure）。
+      reportEmergencyLoginFailure("verify-token", "EMERGENCY_TOKEN_KEY_UNKNOWN", error, "Error");
       return failed("EMERGENCY_TOKEN_KEY_UNKNOWN");
     }
     if (!verified.ok) {
@@ -392,7 +397,8 @@ export class EmergencyLoginSecurityService {
         serverEpochMs: lowerNowEpochMs,
         systemUptimeMs,
       });
-    } catch {
+    } catch (error) {
+      reportEmergencyLoginFailure("replace-trusted-time-anchor", "EMERGENCY_TRUSTED_TIME_UNAVAILABLE", error, "Error");
       return failed("EMERGENCY_TRUSTED_TIME_UNAVAILABLE");
     }
     try {
@@ -405,7 +411,8 @@ export class EmergencyLoginSecurityService {
         systemUptimeMs,
         trustedNowEpochMs: upperNowEpochMs,
       });
-    } catch {
+    } catch (error) {
+      reportEmergencyLoginFailure("activate-emergency-session", "EMERGENCY_SESSION_ACTIVATION_FAILED", error, "Error");
       return failed("EMERGENCY_SESSION_ACTIVATION_FAILED");
     }
     return Object.freeze({
@@ -471,7 +478,8 @@ export class EmergencyLoginSecurityService {
         systemUptimeMs,
         upperNowEpochMs,
       };
-    } catch {
+    } catch (error) {
+      reportEmergencyLoginFailure("read-trusted-time", "EMERGENCY_TRUSTED_TIME_UNAVAILABLE", error);
       return {
         errorCode: "EMERGENCY_TRUSTED_TIME_UNAVAILABLE",
         ok: false,
@@ -600,6 +608,46 @@ async function validatePublicKeyPackage(
     keys: Object.freeze(keys),
     version: value.version,
   });
+}
+
+/**
+ * 紧急登录吞掉的异常写中心日志（类别 emergency-login.diagnostic）。
+ * 安全约束：只报动作名、错误码与异常类型；原生加密层的 message / stack 可能夹带令牌、公钥或授权片段，
+ * 所以原始异常先换成只保留类型与自带错误码的替身再上报。
+ */
+function reportEmergencyLoginFailure(
+  action: string,
+  errorCode: string | null,
+  error: unknown,
+  level: "Warning" | "Error" = "Warning",
+): void {
+  reportSwallowedError({
+    area: "emergency-login",
+    action,
+    errorCode,
+    error: redactedDiagnosticError(error),
+    level,
+  });
+}
+
+/** 只保留异常类型与形如错误码的 code 字段，丢弃 message / stack（考勤码诊断共用）。 */
+export function redactedDiagnosticError(error: unknown): Error {
+  const redacted = new Error("details redacted");
+  redacted.name =
+    error instanceof Error
+      ? error.name || "Error"
+      : error === null
+        ? "null"
+        : typeof error;
+  redacted.stack = `${redacted.name}: details redacted`;
+  const code =
+    error && typeof error === "object" && "code" in error
+      ? (error as { code?: unknown }).code
+      : undefined;
+  if (typeof code === "string" && /^[A-Za-z0-9_.:-]{1,80}$/u.test(code)) {
+    Object.assign(redacted, { code });
+  }
+  return redacted;
 }
 
 function validClaims(

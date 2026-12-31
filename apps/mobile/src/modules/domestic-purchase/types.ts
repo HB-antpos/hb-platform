@@ -68,6 +68,46 @@ export interface ProductPrefixOption {
   prefixDescription?: string | null;
 }
 
+/**
+ * 前缀管理里的一条前缀。prefixCode 是前缀记录的主键（UUID），prefixName 才是写进货号的前缀文本（如 "ABC"）。
+ */
+export interface ProductPrefixCodeItem {
+  prefixCode: string;
+  supplierCode: string;
+  supplierName?: string | null;
+  prefixName: string;
+  prefixDescription?: string | null;
+  isActive: boolean;
+  sortOrder?: number | null;
+  createdAt?: string | null;
+  updatedAt?: string | null;
+}
+
+/** 新增 / 编辑前缀的请求体；编辑时不带 supplierCode（后端不允许改供应商）。 */
+export interface SavePrefixCodePayload {
+  supplierCode?: string;
+  prefixName: string;
+  prefixDescription?: string;
+  isActive: boolean;
+  sortOrder?: number;
+}
+
+/** 某前缀下的国内商品（前缀管理页里展开查看）。 */
+export interface PrefixCodeProductItem {
+  productCode: string;
+  hbProductNo: string;
+  barcode: string;
+  productName: string;
+  productType: number;
+  domesticPrice?: number | null;
+  isActive: boolean;
+}
+
+export interface PagedItems<T> {
+  items: T[];
+  total: number;
+}
+
 export interface DomesticProductBatch {
   batchNumber: string;
   supplierCode: string;

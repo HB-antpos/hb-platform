@@ -42,7 +42,8 @@ public sealed class SqlSugarOperationAuditIngestService(
         "CART_ITEM_PRICE_CHANGE", "CART_LINE_DISCOUNT_CHANGE", "CART_ORDER_DISCOUNT_CHANGE", "CART_CLEAR",
         "ORDER_HOLD", "ORDER_RECALL", "ORDER_CANCEL",
         "CASH_DRAWER_OPEN", "CASH_IN", "CASH_OUT", "CASH_MOVEMENT_VOID", "PAYMENT_TENDER_ADD", "PAYMENT_TENDER_REMOVE", "PAYMENT_CANCEL", "SALE_COMPLETE",
-        "CARD_PAYMENT_SUPERVISOR_RESOLUTION",
+        // 刷卡付款 / 退款结果未知时由主管结案；退款版由 WPF Linkly / Square / Zeller 退款恢复发出。
+        "CARD_PAYMENT_SUPERVISOR_RESOLUTION", "CARD_REFUND_SUPERVISOR_RESOLUTION",
         "RETURN_REFUND_COMPLETE", "SALE_VOID", "RECEIPT_REPRINT",
         "INSTALLMENT_REPAYMENT_COMPLETE", "INSTALLMENT_REPAYMENT_CANCEL",
         "DAILY_CLOSE_SAVE", "DAILY_CLOSE_REPRINT",
@@ -51,7 +52,13 @@ public sealed class SqlSugarOperationAuditIngestService(
         // 收银端系统级操作：重置商品目录、重置测试销售数据、设备换绑、切换服务器地址、安装远程维护、收银机重启、
         // 离线时在本机临时修改总部下发的业务开关（POS_SETTING_OFFLINE_OVERRIDE，ReasonCode 为 OFFLINE / DETECTED）。
         "CATALOG_RESET", "TEST_SALES_DATA_RESET", "DEVICE_REREGISTER", "API_SERVER_CHANGE",
-        "REMOTE_MAINTENANCE_INSTALL", "SYSTEM_RESTART", "POS_SETTING_OFFLINE_OVERRIDE"
+        "REMOTE_MAINTENANCE_INSTALL", "SYSTEM_RESTART", "POS_SETTING_OFFLINE_OVERRIDE",
+        // 收银机凌晨自动休眠 / 早上唤醒（WPF）：Succeeded = 已休眠或已唤醒，Failed = 休眠命令失败，Skipped = 被拦 / 取消 / 不支持唤醒。
+        "SYSTEM_HIBERNATE",
+        // 收银端在设置页保存付款方式 / 付款终端 / 打印机等本机设置（POS_SETTING_CHANGE）：
+        // ReasonCode 为分区 PAYMENT_METHODS / PAYMENT_TERMINAL / PRINTER；改动摘要放在 SafeMessage，绝不含密钥；
+        // 属性只用已有白名单键 action / screen / mode / result，不新增键。
+        "POS_SETTING_CHANGE"
     };
 
     // 仅个别操作类型才允许的额外 Outcome：收银机重启可能被购物车/付款/更新等条件拦下，记为 Skipped。
@@ -59,7 +66,8 @@ public sealed class SqlSugarOperationAuditIngestService(
     private static readonly Dictionary<string, string> OperationSpecificOutcomes =
         new(StringComparer.OrdinalIgnoreCase)
         {
-            ["SYSTEM_RESTART"] = "Skipped"
+            ["SYSTEM_RESTART"] = "Skipped",
+            ["SYSTEM_HIBERNATE"] = "Skipped"
         };
 
     private static readonly HashSet<string> AllowedPropertyKeys = new(StringComparer.OrdinalIgnoreCase)
@@ -67,7 +75,9 @@ public sealed class SqlSugarOperationAuditIngestService(
         "source", "action", "status", "screen", "mode", "reason", "result",
         "paymentMethod", "cashDrawerMode", "itemCount", "requestingCashierId",
         "authorizingCashierId", "authorizingUserGuid", "permissionCode", "authorizationMode",
-        "attemptGuid", "operationGuid", "sessionId", "evidence", "financialReference"
+        "attemptGuid", "operationGuid", "sessionId", "evidence", "financialReference",
+        // Zeller 主管结案没有 sessionId，靠 Zeller 交易 reference / transactionUuid 才能回到 Zeller 后台对账。
+        "reference", "transactionUuid"
     };
 
     private static readonly Regex UrlQueryRegex = new(
@@ -374,9 +384,28 @@ public sealed class SqlSugarOperationAuditIngestService(
                string.Equals(outcome.Trim(), "ContinueWaiting", StringComparison.OrdinalIgnoreCase);
     }
 
+    private static bool IsCardRefundSupervisorDecisionOutcome(string operationType, string outcome)
+    {
+        // WPF Linkly / Square 退款主管结案把决定（CardRefundSupervisorDecision）直接写进 Outcome，
+        // 现役客户端仍在发，不只是旧 outbox；决定本身另在 ReasonCode 里，入库统一归一为 Succeeded。
+        // Zeller 退款结案发的就是 Succeeded，走通用 Outcome 校验。
+        if (!string.Equals(
+                operationType.Trim(),
+                "CARD_REFUND_SUPERVISOR_RESOLUTION",
+                StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        return string.Equals(outcome.Trim(), "ConfirmRefunded", StringComparison.OrdinalIgnoreCase) ||
+               string.Equals(outcome.Trim(), "ConfirmNotRefunded", StringComparison.OrdinalIgnoreCase) ||
+               string.Equals(outcome.Trim(), "ContinueWaiting", StringComparison.OrdinalIgnoreCase);
+    }
+
     private static bool ShouldNormalizeOutcomeToSucceeded(string operationType, string outcome)
     {
-        if (IsLegacyCardPaymentSupervisorOutcome(operationType, outcome))
+        if (IsLegacyCardPaymentSupervisorOutcome(operationType, outcome) ||
+            IsCardRefundSupervisorDecisionOutcome(operationType, outcome))
         {
             return true;
         }

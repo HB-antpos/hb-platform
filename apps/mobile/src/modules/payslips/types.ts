@@ -65,11 +65,15 @@ export interface PayslipListResult {
   fetchedAt: string | null;
 }
 
+/** 列表日期按哪种口径过滤：period = 上班日期（工资周期与区间有重叠）；payment = 发薪日期。 */
+export type PayslipDateBasis = "period" | "payment";
+
 export interface PayslipListQuery {
   connectionGuid: string | null;
   storeCode: string | null;
   from: string;
   to: string;
+  dateBasis: PayslipDateBasis;
   keyword: string;
   onlyUnassigned: boolean;
   /** 下拉刷新时为 true，让后端绕过缓存。 */

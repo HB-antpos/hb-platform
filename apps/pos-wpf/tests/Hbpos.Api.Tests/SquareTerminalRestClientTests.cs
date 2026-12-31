@@ -77,6 +77,79 @@ public sealed class SquareTerminalRestClientTests
     }
 
     [Fact]
+    public async Task GetLocationsAsync_ProductionBaseUrlOverride_RewritesHost()
+    {
+        // 出口被 Square 的 Cloudflare 按 IP 拦截时，生产基址改走我方干净 IP 的反代；相对路径仍正确拼接。
+        var handler = new CapturingHandler(_ => CreateJsonResponse("""{ "locations": [] }"""));
+        using var httpClient = new HttpClient(handler);
+        var client = new HttpSquareTerminalRestClient(
+            httpClient,
+            Options.Create(new SquareTerminalRestOptions
+            {
+                ProductionBaseUrlOverride = "https://pos-syd.hotbargain.vip/square-egress/v2/"
+            }));
+
+        await client.GetLocationsAsync("Production", "secret-square-token", CancellationToken.None);
+
+        Assert.NotNull(handler.LastRequest);
+        Assert.Equal(
+            "https://pos-syd.hotbargain.vip/square-egress/v2/locations",
+            handler.LastRequest!.RequestUri!.AbsoluteUri);
+    }
+
+    [Fact]
+    public async Task ProductionBaseUrlOverride_WithoutTrailingSlash_StillResolvesRelativePaths()
+    {
+        var handler = new CapturingHandler(_ => CreateJsonResponse("""{ "locations": [] }"""));
+        using var httpClient = new HttpClient(handler);
+        var client = new HttpSquareTerminalRestClient(
+            httpClient,
+            Options.Create(new SquareTerminalRestOptions
+            {
+                // 结尾缺 '/'，构造时应自动补齐，否则相对路径会丢掉最后一段
+                ProductionBaseUrlOverride = "https://pos-syd.hotbargain.vip/square-egress/v2"
+            }));
+
+        await client.GetLocationsAsync("Production", "secret-square-token", CancellationToken.None);
+
+        Assert.Equal(
+            "https://pos-syd.hotbargain.vip/square-egress/v2/locations",
+            handler.LastRequest!.RequestUri!.AbsoluteUri);
+    }
+
+    [Fact]
+    public async Task ProductionBaseUrlOverride_DoesNotAffectSandbox()
+    {
+        var handler = new CapturingHandler(_ => CreateJsonResponse("""{ "locations": [] }"""));
+        using var httpClient = new HttpClient(handler);
+        var client = new HttpSquareTerminalRestClient(
+            httpClient,
+            Options.Create(new SquareTerminalRestOptions
+            {
+                ProductionBaseUrlOverride = "https://pos-syd.hotbargain.vip/square-egress/v2/"
+            }));
+
+        await client.GetLocationsAsync("Sandbox", "secret-square-token", CancellationToken.None);
+
+        Assert.Equal(
+            "https://connect.squareupsandbox.com/v2/locations",
+            handler.LastRequest!.RequestUri!.AbsoluteUri);
+    }
+
+    [Fact]
+    public void Constructor_RejectsInvalidProductionBaseUrlOverride()
+    {
+        using var httpClient = new HttpClient(new CapturingHandler(_ => CreateJsonResponse("{}")));
+
+        Assert.Throws<InvalidOperationException>(() => new HttpSquareTerminalRestClient(
+            httpClient,
+            Options.Create(new SquareTerminalRestOptions
+            {
+                ProductionBaseUrlOverride = "not-a-valid-url"
+            })));
+    }
+
+    [Fact]
     public void Constructor_RejectsInvalidSquareVersion()
     {
         using var httpClient = new HttpClient(new CapturingHandler(_ => CreateJsonResponse("{}")));
@@ -240,6 +313,32 @@ public sealed class SquareTerminalRestClientTests
         Assert.Equal("****1111", response.MaskedCardNumber);
         Assert.Equal("68aLBM", response.AuthCode);
         Assert.Equal(["refund-a", "refund-b"], response.RefundIds);
+    }
+
+    [Theory]
+    [InlineData("""{"payment":{"id":"payment-001","terminal_checkout_id":"checkout-001"}}""", "checkout-001")]
+    // 不是终端收的款（例如网上付款）没有结账号。
+    [InlineData("""{"payment":{"id":"payment-001"}}""", null)]
+    [InlineData("""{"payment":{"id":"payment-001","terminal_checkout_id":" "}}""", null)]
+    // 返回了别的付款：不能用它的结账号。
+    [InlineData("""{"payment":{"id":"payment-002","terminal_checkout_id":"checkout-002"}}""", null)]
+    [InlineData("{}", null)]
+    public async Task GetPaymentCheckoutIdAsync_ReadsCheckoutOfRequestedPayment(string json, string? expected)
+    {
+        var handler = new CapturingHandler(_ => CreateJsonResponse(json));
+        using var httpClient = new HttpClient(handler);
+        var client = new HttpSquareTerminalRestClient(httpClient);
+
+        var checkoutId = await client.GetPaymentCheckoutIdAsync(
+            "Production",
+            "secret-square-token",
+            "payment-001",
+            CancellationToken.None);
+
+        Assert.Equal(expected, checkoutId);
+        Assert.Equal(HttpMethod.Get, handler.LastRequest!.Method);
+        Assert.Equal("https://connect.squareup.com/v2/payments/payment-001", handler.LastRequest.RequestUri!.AbsoluteUri);
+        Assert.Equal("secret-square-token", handler.LastRequest.Headers.Authorization?.Parameter);
     }
 
     [Fact]

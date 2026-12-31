@@ -1,11 +1,11 @@
 # =============================================================================
 # HB Platform 后端API Docker配置
-# 基于.NET 9 ASP.NET Core Web API
+# 基于.NET 10 ASP.NET Core Web API
 # 支持JWT认证、CORS、Swagger文档
 # =============================================================================
 
 # 构建阶段 - 使用官方.NET SDK镜像
-FROM mcr.microsoft.com/dotnet/sdk:9.0 AS build
+FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
 WORKDIR /src
 
 # 配置 NuGet 缓存目录（跨构建重用）
@@ -22,6 +22,10 @@ RUN dotnet restore "BlazorApp.Api/BlazorApp.Api.csproj" --verbosity minimal
 # 复制所有源代码文件
 COPY BlazorApp.Api/ ./BlazorApp.Api/
 COPY BlazorApp.Shared/ ./BlazorApp.Shared/
+# 邮件翻译和群聊翻译共用的几个源码文件（见 BlazorApp.Api.csproj）
+COPY BlazorApp.Chat/Translation/ ./BlazorApp.Chat/Translation/
+# 员工头像自动检查和人脸接收服务共用的找脸代码（见 BlazorApp.Api.csproj）
+COPY BlazorApp.FaceIngest/LocalEngine/YuNetDetector.cs ./BlazorApp.FaceIngest/LocalEngine/
 
 # 构建应用程序（Release模式，优化性能）
 # 先尝试 --no-restore，失败则自动回退到完整 restore
@@ -33,10 +37,25 @@ RUN dotnet build "BlazorApp.Api.csproj" -c Release -o /app/build --no-restore ||
 
 # 发布应用程序（生成运行时所需的所有文件）
 FROM build AS publish
-RUN dotnet publish "BlazorApp.Api.csproj" -c Release -o /app/publish --no-restore
+# 这个镜像只在 Linux 上跑。发布不限定平台时，NuGet 包会把每个操作系统的原生库都放进 runtimes/，
+# 单是 Microsoft.ML.OnnxRuntime 的 iOS、安卓、Windows、macOS 版本就有约 300MB，在 Linux 上永远不会被加载。
+# 发布完把「明确不是 Linux」的平台目录删掉。要点：
+# - 和 publish 写在同一个 RUN 里，这样构建缓存里也不会留着那 300MB；
+# - 只按操作系统前缀删，linux-*、unix 等一律保留，以后换 ARM 服务器或新加别的原生库都不用改这里；
+# - 运行时只按当前平台去找原生库，别的平台的目录不在了不影响启动和加载。
+RUN dotnet publish "BlazorApp.Api.csproj" -c Release -o /app/publish --no-restore && \
+    if [ -d /app/publish/runtimes ]; then \
+        echo "runtimes before prune: $(du -sm /app/publish/runtimes | cut -f1) MB" && \
+        find /app/publish/runtimes -mindepth 1 -maxdepth 1 -type d \
+            \( -name 'win*' -o -name 'osx*' -o -name 'ios*' -o -name 'android*' \
+               -o -name 'maccatalyst*' -o -name 'tvos*' -o -name 'browser*' \) \
+            -exec rm -rf {} + && \
+        echo "runtimes after prune: $(du -sm /app/publish/runtimes | cut -f1) MB" && \
+        ls /app/publish/runtimes; \
+    fi
 
 # 运行时阶段 - 使用轻量级运行时镜像
-FROM mcr.microsoft.com/dotnet/aspnet:9.0 AS final
+FROM mcr.microsoft.com/dotnet/aspnet:10.0 AS final
 
 WORKDIR /app
 
@@ -46,7 +65,14 @@ RUN apt-get update && \
     rm -rf /var/lib/apt/lists/*
 
 # 创建非root用户以增强安全性
-RUN adduser --disabled-password --gecos "" appuser && chown -R appuser /app
+# 关键逻辑：运行账号必须是 1000:1000。宿主机上的密钥目录按 1000:1000、权限 700 建的，换了编号程序就读不了密钥。
+# .NET 10 的官方镜像是 Ubuntu 24.04：没有 adduser，还自带一个占着 1000 号的 ubuntu 账号，
+# 所以先把占着 1000 的账号和组删掉，再用 groupadd / useradd 指定 1000，最后当场核对，不是 1000 就让构建失败。
+RUN if getent passwd 1000 >/dev/null; then userdel --remove "$(getent passwd 1000 | cut -d: -f1)"; fi && \
+    if getent group 1000 >/dev/null; then groupdel "$(getent group 1000 | cut -d: -f1)"; fi && \
+    groupadd --gid 1000 appuser && \
+    useradd --uid 1000 --gid 1000 --create-home --shell /bin/bash appuser && \
+    test "$(id -u appuser):$(id -g appuser)" = "1000:1000" && chown -R appuser /app
 USER appuser
 
 # 从发布阶段复制应用程序文件

@@ -927,7 +927,8 @@ namespace BlazorApp.Api.Tests
             Assert.True(result.Success);
             var profile = await _db.Queryable<EmployeeProfile>()
                 .FirstAsync(item => item.UserGUID == "user-other");
-            Assert.Equal("https://new/avatar.jpg", profile.AvatarUrl);
+            // 头像不能手填链接，管理员保存也不改。
+            Assert.Equal("https://old/avatar.jpg", profile.AvatarUrl);
             Assert.Equal("https://old/identity.jpg", profile.IdentityPhotoUrl);
             Assert.Equal("employee-profiles/user-other/identity/private.jpg", profile.IdentityPhotoObjectKey);
             Assert.Equal("admin changed address", profile.Address);

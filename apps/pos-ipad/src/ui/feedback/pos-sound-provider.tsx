@@ -1,16 +1,20 @@
 import {
   createAudioPlayer,
   setAudioModeAsync,
+  setIsAudioActiveAsync,
   type AudioPlayer,
 } from "expo-audio";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Platform } from "react-native";
 
+import { keepPlayerOffHdmi } from "./native-audio-output";
 import {
   PosSoundContext,
   type PosSoundContextValue,
   type PosSoundCue,
 } from "./pos-sound-context";
 
+import { registerReloadSoundHolder } from "@/core/runtime/sound-reload";
 import {
   readButtonSoundEnabled,
   readSpecialNodeSoundEnabled,
@@ -29,6 +33,7 @@ const SOUND_GROUP_BY_CUE: Readonly<Record<PosSoundCue, PosSoundGroup>> = {
   "query-found": "special-node",
   "query-empty": "special-node",
   "query-error": "special-node",
+  "choice-needed": "special-node",
   "cart-added": "special-node",
   "cart-incremented": "special-node",
   "cart-not-found": "special-node",
@@ -42,6 +47,14 @@ const AUDIO_MODE = {
   shouldPlayInBackground: false,
 } as const;
 
+/**
+ * 安卓预载后停靠的播放位置（秒）。
+ * 短音效在暂停状态下就整段写进了音轨，输出层随即 stop() 并记下「已停止」，之后的 play() 会跳过真正的播放。
+ * 首次播放前的 seekTo(0) 若与当前位置相同，播放器直接忽略这次跳转、清不掉该标记，
+ * 结果每个提示音在重启后第一次都是静音。先把位置挪开，首次 seekTo(0) 就是一次真正的跳转。
+ */
+const ANDROID_PRELOAD_POSITION_SECONDS = 0.005;
+
 const SOURCES: Readonly<Record<PosSoundCue, number>> = {
   tap: require("../../../assets/sounds/tap.wav"),
   key: require("../../../assets/sounds/key.wav"),
@@ -54,6 +67,7 @@ const SOURCES: Readonly<Record<PosSoundCue, number>> = {
   "cart-incremented": require("../../../assets/sounds/cart-incremented.wav"),
   "cart-not-found": require("../../../assets/sounds/cart-not-found.wav"),
   "cart-failed-blocked": require("../../../assets/sounds/cart-failed-blocked.wav"),
+  "choice-needed": require("../../../assets/sounds/choice-needed.wav"),
 };
 
 type ActivePlayback = Readonly<{
@@ -72,6 +86,8 @@ export function PosSoundProvider({
   const [specialNodeSoundEnabled, setSpecialNodeSoundEnabledState] = useState(
     readSpecialNodeSoundEnabled,
   );
+  /** 重载失败后加一，让下面的预载重新执行。 */
+  const [playersGeneration, setPlayersGeneration] = useState(0);
   const enabledByGroup = useRef<Record<PosSoundGroup, boolean>>({
     button: buttonSoundEnabled,
     "special-node": specialNodeSoundEnabled,
@@ -98,12 +114,23 @@ export function PosSoundProvider({
         const player = createAudioPlayer(SOURCES[cue]);
         players.current[cue] = player;
         createdPlayers.push(player);
+        // 安卓平板接顾客屏时系统会把声音整个送去 HDMI，收银员听不到提示音。
+        keepPlayerOffHdmi(player);
+        if (Platform.OS === "android") {
+          void player
+            .seekTo(ANDROID_PRELOAD_POSITION_SECONDS)
+            .catch(() => undefined);
+        }
       } catch {
         // 个别资源不可用时保留其他 cue，播放时会安全 no-op。
       }
     }
 
-    return () => {
+    let released = false;
+    const releasePlayers = () => {
+      // 重载前会先释放一次，随后组件卸载不能重复释放。
+      if (released) return;
+      released = true;
       // 使所有未完成的原生 seek 失效，防止卸载后异步回调反播。
       mounted.current = false;
       playbackSequence.current += 1;
@@ -129,7 +156,29 @@ export function PosSoundProvider({
         }
       }
     };
-  }, []);
+
+    // 只有安卓限制单个 App 的音轨数；iOS 重载保持原样。
+    const unregister =
+      Platform.OS === "android"
+        ? registerReloadSoundHolder({
+            release: async () => {
+              releasePlayers();
+              // release() 只是把原生释放排进主线程队列。这一步也要在主线程上执行，
+              // 它返回就说明排在前面的释放都做完了。
+              await setIsAudioActiveAsync(false);
+            },
+            restore: () => {
+              void setIsAudioActiveAsync(true).catch(() => undefined);
+              setPlayersGeneration((current) => current + 1);
+            },
+          })
+        : null;
+
+    return () => {
+      unregister?.();
+      releasePlayers();
+    };
+  }, [playersGeneration]);
 
   const requestPlayback = useCallback((cue: PosSoundCue) => {
     const group = SOUND_GROUP_BY_CUE[cue];

@@ -778,7 +778,7 @@ test("员工审计用 canonical UUID 匹配回执，写回仍保留本地原始 
   );
 });
 
-test("历史本地审计事件确定性映射到后端枚举，诊断事件隔离且单批最多 8 条", async () => {
+test("历史本地审计事件确定性映射到后端枚举，放弃支付草稿上传为取消收款，迁移诊断隔离且单批最多 8 条", async () => {
   const ids = [
     "018f1b9b-47c5-7c1b-9f8e-39c5cb3b9d11",
     "018f1b9b-47c5-7c1b-9f8e-39c5cb3b9d12",
@@ -791,7 +791,7 @@ test("历史本地审计事件确定性映射到后端枚举，诊断事件隔�
   ] as const;
   const transport = new FakeTransport({
     status: 200,
-    data: { results: ids.slice(0, 6).map((eventId) => ({ eventId, status: "accepted" })) },
+    data: { results: ids.slice(0, 7).map((eventId) => ({ eventId, status: "accepted" })) },
   });
   const returned = order();
   const returnedOrder: LocalOrder = {
@@ -828,9 +828,8 @@ test("历史本地审计事件确定性映射到后端枚举，诊断事件隔�
 
   assert.deepEqual(await adapter.upload(persistedAudits(events)), {
     kind: "acknowledged",
-    uploadedEventIds: ids.slice(0, 6),
+    uploadedEventIds: ids.slice(0, 7),
     rejected: [
-      { eventId: ids[6], code: "AUDIT_LOCAL_DIAGNOSTIC" },
       { eventId: ids[7], code: "AUDIT_LOCAL_DIAGNOSTIC" },
     ],
   });
@@ -841,6 +840,7 @@ test("历史本地审计事件确定性映射到后端枚举，诊断事件隔�
     "RETURN_REFUND_COMPLETE",
     "PAYMENT_TENDER_ADD",
     "PAYMENT_TENDER_REMOVE",
+    "PAYMENT_CANCEL",
     "PAYMENT_CANCEL",
   ]);
 

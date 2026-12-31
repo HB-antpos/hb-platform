@@ -15,6 +15,9 @@ public sealed class ProductImageDescriptionItemDto
 
     /// <summary>中文商品名：看图时作参考，没图或看图失败时用于文字翻译兜底。</summary>
     public string? ChineseName { get; set; }
+
+    /// <summary>商品编码：用来查是不是「拆开单卖的套装」，是的话英文名只写单件。不传按普通商品处理。</summary>
+    public string? ProductCode { get; set; }
 }
 
 public sealed class ProductImageDescriptionResponseDto
@@ -74,6 +77,16 @@ public interface IProductVisionClient
         ProductImagePayload image,
         string? chineseName,
         int maxLength,
+        bool namesSinglePiece,
+        CancellationToken cancellationToken
+    );
+}
+
+public interface ISeparatelySoldSetLookup
+{
+    /// <summary>返回其中属于「拆开单卖的套装」的商品编码。</summary>
+    Task<IReadOnlySet<string>> FindAsync(
+        IReadOnlyCollection<string> productCodes,
         CancellationToken cancellationToken
     );
 }

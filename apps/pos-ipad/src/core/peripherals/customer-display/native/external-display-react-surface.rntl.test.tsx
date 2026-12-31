@@ -12,10 +12,15 @@ import {
   fitCustomerDisplayFontSize,
   registerExternalDisplayReactSurface,
   resolveCustomerDisplayLayout,
+  resolveCustomerDisplayQrModuleSize,
 } from "./external-display-react-surface";
 
 import type { CustomerDisplaySnapshot } from "@/core/contracts";
 import type { ExternalDisplayNativeModule } from "@/core/peripherals/customer-display/native/external-display-bridge";
+import {
+  clearCustomerDisplayReceiptQr,
+  setCustomerDisplayReceiptQr,
+} from "@/core/peripherals/customer-display/receipt-qr-store";
 import en from "@/i18n/locales/en.json";
 import zh from "@/i18n/locales/zh.json";
 
@@ -26,6 +31,8 @@ const advert: NonNullable<CustomerDisplaySnapshot["advert"]> = {
 
 afterEach(() => {
   registerExternalDisplayReactSurface(null);
+  // 小票二维码侧通道是模块级状态：每个用例结束后清空，互不影响。
+  clearCustomerDisplayReceiptQr();
 });
 
 const SCREEN_1080P = { width: 1_920, height: 1_080 } as const;
@@ -803,4 +810,212 @@ test("idle 全屏广告分支的根视图同样上报尺寸：之后切回购物
   );
   const valid = resolveCustomerDisplayLayout({ width: 1_366, height: 768 });
   expect(advertWindowStyle(screen)).toMatchObject({ width: valid.advertPanel.width });
+});
+
+// ---- 小票二维码画面（付款完成 + 二维码） ----
+
+const RECEIPT_QR = {
+  url: "https://hotbargain.vip/r/PVB5A3S1KCWH",
+  shortCode: "7F3A9C2E",
+} as const;
+/** 上面这条链接生成的二维码是版本 3：每边 29 个模块。 */
+const RECEIPT_QR_MODULES = 29;
+
+function receiptSnapshot(changeCents = 220) {
+  return designedSnapshot("success", {
+    change: { currency: "AUD", cents: changeCents },
+  });
+}
+
+function qrRowWidths(screen: Awaited<ReturnType<typeof renderSurface>>) {
+  return screen
+    .getAllByTestId("external-display-receipt-qr-row")
+    .map((row) =>
+      row.children.reduce((sum: number, run) => {
+        if (typeof run === "string") return sum;
+        const style = StyleSheet.flatten(run.props.style) as { width: number };
+        return sum + style.width;
+      }, 0),
+    );
+}
+
+test("二维码模块尺寸：16:9 每格 8、4:3 每格 7；按物理像素取整且至少一个像素", () => {
+  const wide = resolveCustomerDisplayLayout({ width: 1_366, height: 768 });
+  expect(
+    resolveCustomerDisplayQrModuleSize({
+      moduleCount: RECEIPT_QR_MODULES,
+      scale: wide.scale,
+      maxBoxWidth: wide.advertPanel.width - 34,
+      maxBoxHeight: wide.advertPanel.height - 200,
+      pixelRatio: 1,
+    }),
+  ).toBe(8);
+
+  const narrow = resolveCustomerDisplayLayout({ width: 1_024, height: 768 });
+  expect(
+    resolveCustomerDisplayQrModuleSize({
+      moduleCount: RECEIPT_QR_MODULES,
+      scale: narrow.scale,
+      maxBoxWidth: narrow.advertPanel.width - 34,
+      maxBoxHeight: narrow.advertPanel.height - 200,
+      pixelRatio: 1,
+    }),
+  ).toBe(7);
+
+  // 安卓 1080p 外屏、主屏密度 2：布局是 960×540dp，每格 5.5dp = 11 个物理像素（整数）。
+  const android = resolveCustomerDisplayQrModuleSize({
+    moduleCount: RECEIPT_QR_MODULES,
+    scale: 540 / 768,
+    maxBoxWidth: 1_000,
+    maxBoxHeight: 1_000,
+    pixelRatio: 2,
+  });
+  expect(android).toBe(5.5);
+  expect(Number.isInteger(android * 2)).toBe(true);
+  // 非整数密度同样落在整数物理像素上。
+  const fractional = resolveCustomerDisplayQrModuleSize({
+    moduleCount: RECEIPT_QR_MODULES,
+    scale: 0.6,
+    maxBoxWidth: 1_000,
+    maxBoxHeight: 1_000,
+    pixelRatio: 2.625,
+  });
+  expect(Math.abs(fractional * 2.625 - Math.round(fractional * 2.625))).toBeLessThan(1e-9);
+
+  // 空间不够或入参异常时仍至少一个物理像素，不出现 0 / NaN。
+  expect(
+    resolveCustomerDisplayQrModuleSize({
+      moduleCount: RECEIPT_QR_MODULES,
+      scale: 1,
+      maxBoxWidth: 0,
+      maxBoxHeight: 0,
+      pixelRatio: 2,
+    }),
+  ).toBe(0.5);
+  expect(
+    resolveCustomerDisplayQrModuleSize({
+      moduleCount: 0,
+      scale: Number.NaN,
+      maxBoxWidth: 100,
+      maxBoxHeight: 100,
+      pixelRatio: Number.NaN,
+    }),
+  ).toBe(1);
+});
+
+test("小票二维码：success 快照 + 侧通道有链接时，右侧广告位改画不透明电子小票卡片", async () => {
+  setWindow(1_366, 768);
+  setCustomerDisplayReceiptQr(RECEIPT_QR);
+  const layout = resolveCustomerDisplayLayout({ width: 1_366, height: 768 });
+  const screen = await renderSurface(receiptSnapshot());
+
+  // 卡片占原广告位矩形、不透明（盖住下面原生层的广告），透明广告窗口不再渲染。
+  expect(screen.queryByTestId("external-display-advert-window")).toBeNull();
+  expect(
+    StyleSheet.flatten(
+      screen.getByTestId("external-display-receipt-card").props.style,
+    ),
+  ).toMatchObject({
+    position: "absolute",
+    left: layout.advertPanel.x,
+    top: layout.advertPanel.y,
+    width: layout.advertPanel.width,
+    height: layout.advertPanel.height,
+    backgroundColor: "#101B2D",
+    borderColor: "rgba(255,255,255,0.12)",
+    borderRadius: 18,
+  });
+  expect(screen.getByText("E-RECEIPT")).toBeTruthy();
+  expect(screen.getByText("Scan for your receipt")).toBeTruthy();
+  expect(screen.getByText("View or save it on your phone")).toBeTruthy();
+  const reference = screen.getByTestId("external-display-receipt-reference");
+  expect(within(reference).getByText("#7F3A9C2E")).toBeTruthy();
+  expect(reference).toHaveTextContent("Receipt #7F3A9C2E");
+
+  // 二维码：白底、四周 4 格白边；16:9 每格 8，本体 232。
+  const qr = screen.getByTestId("external-display-receipt-qr");
+  expect(StyleSheet.flatten(qr.props.style)).toMatchObject({
+    backgroundColor: "#FFFFFF",
+    padding: 32,
+  });
+  const widths = qrRowWidths(screen);
+  expect(widths).toHaveLength(RECEIPT_QR_MODULES);
+  expect(new Set(widths)).toEqual(new Set([RECEIPT_QR_MODULES * 8]));
+
+  // 左侧本单明细与底部汇总条保留；标签改为 Total Paid，状态卡显示找零金额。
+  expect(screen.getByText("Tea")).toBeTruthy();
+  expect(screen.getByText("Total Paid")).toBeTruthy();
+  expect(screen.queryByText("Total To Pay")).toBeNull();
+  expect(screen.getByText("Payment complete")).toBeTruthy();
+  const change = screen.getByTestId("external-display-status-change");
+  expect(within(change).getByText("Change")).toBeTruthy();
+  expect(within(change).getByText("$2.20")).toBeTruthy();
+  expect(screen.queryByText("Change $2.20")).toBeNull();
+  // 链接本身不以文字出现在客显上。
+  expect(screen.queryByText(/hotbargain/u)).toBeNull();
+});
+
+test("小票二维码：无找零时状态卡显示感谢语；4:3 窄屏每格 7 且仍留 4 格白边", async () => {
+  setWindow(1_024, 768);
+  setCustomerDisplayReceiptQr(RECEIPT_QR);
+  const screen = await renderSurface(receiptSnapshot(0));
+
+  expect(screen.queryByTestId("external-display-status-change")).toBeNull();
+  expect(screen.getByText("Thank you for shopping with us")).toBeTruthy();
+  expect(
+    StyleSheet.flatten(
+      screen.getByTestId("external-display-receipt-qr").props.style,
+    ),
+  ).toMatchObject({ padding: 28 });
+  expect(new Set(qrRowWidths(screen))).toEqual(
+    new Set([RECEIPT_QR_MODULES * 7]),
+  );
+});
+
+test("小票二维码：侧通道清空（收起 / 锁屏清屏）后立刻回到原来的 success 画面", async () => {
+  setWindow(1_366, 768);
+  setCustomerDisplayReceiptQr(RECEIPT_QR);
+  const screen = await renderSurface(receiptSnapshot());
+  expect(screen.getByTestId("external-display-receipt-card")).toBeTruthy();
+
+  await act(async () => {
+    clearCustomerDisplayReceiptQr();
+  });
+  expect(screen.queryByTestId("external-display-receipt-card")).toBeNull();
+  expect(screen.getByTestId("external-display-advert-window")).toBeTruthy();
+  expect(screen.getByText("Total To Pay")).toBeTruthy();
+  expect(screen.getByText("Change $2.20")).toBeTruthy();
+
+  // 侧通道后写入也会即时出现（主界面写、客显 surface 订阅读）。
+  await act(async () => {
+    setCustomerDisplayReceiptQr(RECEIPT_QR);
+  });
+  expect(screen.getByTestId("external-display-receipt-card")).toBeTruthy();
+});
+
+test.each(["idle", "cart", "payment", "change"] as const)(
+  "小票二维码：%s 模式下即使侧通道有链接也不画卡片",
+  async (mode) => {
+    setWindow(1_366, 768);
+    setCustomerDisplayReceiptQr(RECEIPT_QR);
+    const screen = await renderSurface(designedSnapshot(mode));
+
+    expect(screen.queryByTestId("external-display-receipt-card")).toBeNull();
+    expect(screen.getByTestId("external-display-advert-window")).toBeTruthy();
+    expect(screen.queryByText("Total Paid")).toBeNull();
+  },
+);
+
+test("小票二维码：快照从 success 变回 idle（客显收起）后卡片消失", async () => {
+  setWindow(1_366, 768);
+  const nativeModule = installNativeModule();
+  setCustomerDisplayReceiptQr(RECEIPT_QR);
+  const screen = await renderSurface({ ...receiptSnapshot(), revision: 5 });
+  expect(screen.getByTestId("external-display-receipt-card")).toBeTruthy();
+
+  await nativeModule.emit({
+    ...designedSnapshot("idle", { items: [] }),
+    revision: 6,
+  });
+  expect(screen.queryByTestId("external-display-receipt-card")).toBeNull();
 });

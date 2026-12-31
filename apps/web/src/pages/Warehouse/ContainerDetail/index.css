@@ -259,6 +259,29 @@
   font-weight: 600;
 }
 
+/* 本次零售价 ÷ 本次进价的三档底色。底色铺在内容块上（负外边距伸进单元格内边距），不动 td 底色，选中行、斑马纹和悬停仍各自生效。 */
+.container-detail-markup-rate {
+  display: block;
+  margin: -2px -4px;
+  padding: 5px 4px;
+  border-radius: 4px;
+}
+
+.container-detail-markup-rate-low {
+  background: #fffb8f;
+  color: #614700;
+}
+
+.container-detail-markup-rate-normal {
+  background: #d9f7be;
+  color: #135200;
+}
+
+.container-detail-markup-rate-high {
+  background: #ffc069;
+  color: #612500;
+}
+
 .container-detail-barcode-cell {
   white-space: nowrap;
 }

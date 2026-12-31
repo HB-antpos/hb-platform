@@ -27,8 +27,12 @@ using InstallmentPickupInfoDto = Hbpos.Contracts.Installments.InstallmentPickupI
 namespace Hbpos.Client.Tests;
 
 [Collection(ProductThumbnailImageSourceConverterTestCollection.Name)]
-public sealed class MainViewModelScannerTests
+public sealed class MainViewModelScannerTests : IDisposable
 {
+    // 测试结束时关掉本条测试创建的所有假客屏窗口，让编排器取消周期广告刷新循环，
+    // 不把后台循环留到测试进程退出（原因见 CustomerDisplayCloseRegistry）。
+    public void Dispose() => FakeCustomerDisplayWindowService.Created.CloseAll();
+
     private const string DeviceActivationCode = "HBDEV1-0123456789ABCDEFGHJKMNPQRS-6789ABCDEFGHJKMNPQRSTVWXYZ";
 
     [Fact]
@@ -174,6 +178,40 @@ public sealed class MainViewModelScannerTests
         cart.Clear();
         Assert.False(viewModel.AppUpdate.IsTransactionInProgress);
         Assert.True(viewModel.AppUpdate.CanInstallFromNotice);
+    }
+
+    [Fact]
+    public async Task Update_install_guard_waits_while_daily_close_is_counting_or_busy()
+    {
+        var cart = new PosCartService();
+        var viewModel = CreateAuthorizedMainViewModel(
+            new FakeCustomerDisplayWindowService(),
+            cart: cart);
+        await viewModel.InitializeAsync(new AppStartupOptions([], false, null, null));
+        var guard = new ShellAppUpdateInstallSafetyGuard(cart, viewModel);
+        var dailyClose = new DailyCloseViewModel(
+            new StubDailyCloseService(),
+            new StubDailyClosePrintService(),
+            viewModel.Session);
+        viewModel.DailyClose = dailyClose;
+
+        // 刚打开日结页、没有点钞草稿也没在保存：可以安装。
+        Assert.True(guard.CanInstallUpdate(out _, out _));
+
+        // 点钞草稿只存在内存里，安装器退出收银端会丢掉已录入的数量，夜间无人值守安装必须等它结束。
+        dailyClose.HasDailyCloseDraft = true;
+        Assert.False(guard.CanInstallUpdate(out var statusKey, out _));
+        Assert.Equal("appUpdate.install.activeTransaction", statusKey);
+        Assert.False(guard.CanInterruptForUpdatePrompt(out _, out _));
+
+        // 保存 / 打印 / 日结后自动 Linkly 结算期间 IsBusy 为 true，同样不能安装。
+        dailyClose.HasDailyCloseDraft = false;
+        dailyClose.IsBusy = true;
+        Assert.False(guard.CanInstallUpdate(out statusKey, out _));
+        Assert.Equal("appUpdate.install.activeTransaction", statusKey);
+
+        dailyClose.IsBusy = false;
+        Assert.True(guard.CanInstallUpdate(out _, out _));
     }
 
     [Fact]
@@ -955,6 +993,35 @@ public sealed class MainViewModelScannerTests
         Assert.False(viewModel.Session.IsOnline);
         var report = Assert.Single(runtimeStatus.Reports);
         Assert.False(report.IsOnline);
+    }
+
+    [Fact]
+    public async Task Connectivity_refresh_records_server_down_and_no_network_separately()
+    {
+        // 响应队列为空：服务器一直连不上；具体是哪一种离线由 OfflineLinkState 决定。
+        var connectivity = new FakeConnectivityApiClient { OfflineLinkState = PosLinkState.NoNetwork };
+        var viewModel = CreateAuthorizedMainViewModel(
+            new FakeCustomerDisplayWindowService(),
+            connectivityApiClient: connectivity);
+        await viewModel.InitializeAsync(new AppStartupOptions([], false, null, null));
+
+        Assert.False(await InvokeRefreshOnlineStateAsync(viewModel, autoRetryOrders: true));
+        Assert.False(viewModel.Session.IsOnline);
+        Assert.False(viewModel.Session.IsNetworkAvailable);
+        Assert.Equal(PosLinkState.NoNetwork, viewModel.Session.LinkState);
+
+        // 设备网络恢复、我们的服务器仍连不上：付款页据此放开直连的刷卡机。
+        connectivity.OfflineLinkState = PosLinkState.ServerUnreachable;
+        Assert.False(await InvokeRefreshOnlineStateAsync(viewModel, autoRetryOrders: true));
+        Assert.False(viewModel.Session.IsOnline);
+        Assert.True(viewModel.Session.IsNetworkAvailable);
+        Assert.Equal(PosLinkState.ServerUnreachable, viewModel.Session.LinkState);
+
+        var onlineResponse = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        onlineResponse.SetResult(true);
+        connectivity.PendingResponse = onlineResponse;
+        Assert.True(await InvokeRefreshOnlineStateAsync(viewModel, autoRetryOrders: true));
+        Assert.Equal(PosLinkState.Online, viewModel.Session.LinkState);
     }
 
     [Fact]
@@ -2320,6 +2387,114 @@ public sealed class MainViewModelScannerTests
         Assert.Empty(printService.Calls);
         Assert.Equal(1, cashDrawerService.OpenCallCount);
     }
+
+    [Fact]
+    public async Task Cash_refund_completion_auto_prints_refund_receipt()
+    {
+        var printService = new RecordingReceiptPrintService();
+        var cashDrawerService = new RecordingCashDrawerService();
+        var viewModel = CreateAuthorizedMainViewModel(
+            new FakeCustomerDisplayWindowService(),
+            printService,
+            cashDrawerService: cashDrawerService);
+        await viewModel.InitializeAsync(new AppStartupOptions([], false, null, null));
+        var order = CreateCashRefundOrder();
+
+        InvokePaymentCompleted(viewModel, order);
+
+        await WaitUntilAsync(() =>
+            IsShowingCompletedSale(viewModel) &&
+            printService.Calls.Count == 1 &&
+            cashDrawerService.OpenCallCount == 1);
+        await Task.Delay(50);
+        // 纯现金退款：只出一张带商品明细的退款小票，没有退款券券面；钱箱照常打开。
+        var call = Assert.Single(printService.Calls);
+        Assert.Equal(order.OrderGuid, call.OrderGuid);
+        Assert.Equal(ReceiptPrintReason.RefundAuto, call.Reason);
+        Assert.Null(call.Receipt!.RefundVoucher);
+        AssertOrdinaryRefundReceipt(call.Receipt, order.SoldAt);
+        Assert.Equal(1, cashDrawerService.OpenCallCount);
+    }
+
+    [Fact]
+    public async Task Cash_refund_completion_auto_prints_without_receipt_permission()
+    {
+        var printService = new RecordingReceiptPrintService();
+        var cashierContext = new CashierSessionContext();
+        cashierContext.SetCurrent(CreateCashierSession(Permissions.PosTerminal.Sales.AddItem));
+        var viewModel = CreateAuthorizedMainViewModel(
+            new FakeCustomerDisplayWindowService(),
+            printService,
+            cashierSessionContext: cashierContext,
+            enforceCashierPermissions: true);
+        await viewModel.InitializeAsync(new AppStartupOptions([], false, null, null));
+        var order = CreateCashRefundOrder();
+
+        InvokePaymentCompleted(viewModel, order);
+
+        // 自动出退款小票是系统完成交易的一部分，不看「补打上一张」权限。
+        await WaitUntilAsync(() => IsShowingCompletedSale(viewModel) && printService.Calls.Count == 1);
+        Assert.Equal(ReceiptPrintReason.RefundAuto, Assert.Single(printService.Calls).Reason);
+        Assert.False(cashierContext.RequirePermission(Permissions.PosTerminal.Receipt.PrintLast, out _));
+    }
+
+    [Fact]
+    public async Task Card_recovery_center_completed_refund_auto_prints_refund_receipt()
+    {
+        var printService = new RecordingReceiptPrintService();
+        var viewModel = CreateAuthorizedMainViewModel(
+            new FakeCustomerDisplayWindowService(),
+            printService);
+        await viewModel.InitializeAsync(new AppStartupOptions([], false, null, null));
+        var order = CreateReceiptPrintOrder(PaymentMethodKind.Card) with
+        {
+            TotalAmount = -10m,
+            ActualAmount = -10m,
+            Payments =
+            [
+                new LocalPayment(
+                    Guid.NewGuid(),
+                    PaymentMethodKind.Card,
+                    -10m,
+                    "CARD-REFUND-RECOVERED")
+            ]
+        };
+
+        await InvokeHandleCardRecoveryCenterResultAsync(
+            viewModel,
+            new CardPaymentRecoveryResult(CardPaymentRecoveryOutcome.OrderCompleted, "Recovered", Order: order));
+
+        // 从恢复中心补完成的退款和正常完成的退款一样出退款小票。
+        var call = Assert.Single(printService.Calls);
+        Assert.Equal(order.OrderGuid, call.OrderGuid);
+        Assert.Equal(ReceiptPrintReason.CardAuto, call.Reason);
+    }
+
+    [Fact]
+    public async Task Card_recovery_center_completed_sale_does_not_auto_print_receipt()
+    {
+        var printService = new RecordingReceiptPrintService();
+        var viewModel = CreateAuthorizedMainViewModel(
+            new FakeCustomerDisplayWindowService(),
+            printService);
+        await viewModel.InitializeAsync(new AppStartupOptions([], false, null, null));
+        var order = CreateReceiptPrintOrder(PaymentMethodKind.Card);
+
+        await InvokeHandleCardRecoveryCenterResultAsync(
+            viewModel,
+            new CardPaymentRecoveryResult(CardPaymentRecoveryOutcome.OrderCompleted, "Recovered", Order: order));
+
+        // 这次只补退款；销售的补单仍和正常刷卡销售一样不自动出小票。
+        Assert.Empty(printService.Calls);
+    }
+
+    private static LocalOrder CreateCashRefundOrder() =>
+        CreateReceiptPrintOrder(PaymentMethodKind.Cash) with
+        {
+            TotalAmount = -10m,
+            ActualAmount = -10m,
+            Payments = [new LocalPayment(Guid.NewGuid(), PaymentMethodKind.Cash, -10m, null)]
+        };
 
     [Fact]
     public async Task Payment_page_new_installment_auto_prints_receipt_and_returns_to_pos()
@@ -8442,6 +8617,36 @@ public sealed class MainViewModelScannerTests
         Assert.Equal("keep-me", history.SearchText);
     }
 
+    [Fact]
+    public async Task Navigator_wires_the_auto_installment_receipt_into_the_center_and_transaction_history()
+    {
+        var printService = new RecordingReceiptPrintService();
+        var installmentService = new RecordingInstallmentOrderService();
+        installmentService.SeedCancelledVoucherRefundOrder();
+        var viewModel = CreateAuthorizedMainViewModel(
+            new FakeCustomerDisplayWindowService(),
+            printService,
+            installmentOrderService: installmentService);
+        await viewModel.InitializeAsync(new AppStartupOptions([], false, null, null));
+        printService.Calls.Clear();
+        var installmentGuid = installmentService.CreatedLocalOrder!.InstallmentGuid;
+
+        // 导航器创建的分期中心和交易记录都必须接上主界面的分期小票自动打印回调。
+        var navigator = typeof(MainViewModel).GetField("_screenNavigator", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(viewModel)!;
+        var center = (InstallmentCenterViewModel)navigator.GetType().GetMethod("CreateInstallmentCenterViewModel", BindingFlags.Instance | BindingFlags.Public)!.Invoke(navigator, null)!;
+        var history = (TransactionHistoryViewModel)navigator.GetType().GetMethod("CreateTransactionHistoryViewModel", BindingFlags.Instance | BindingFlags.Public)!.Invoke(navigator, null)!;
+        Assert.NotNull(center.PrintInstallmentReceiptAsync);
+        Assert.NotNull(history.PrintInstallmentReceiptAsync);
+
+        await center.PrintInstallmentReceiptAsync!(installmentGuid);
+
+        // 出的是整张分期小票（不是退款券券面），原因是自动打印，不看补打权限。
+        var call = Assert.Single(printService.Calls);
+        Assert.Equal(ReceiptPrintReason.InstallmentAuto, call.Reason);
+        Assert.Equal(installmentService.CreatedLocalOrder.OrderGuid, call.OrderGuid);
+        Assert.Null(call.Receipt!.RefundVoucher);
+    }
+
     private static async Task InvokeShowInstallmentRepaymentAsync(MainViewModel viewModel, InstallmentOrderSummary order)
     {
         var navigatorField = typeof(MainViewModel).GetField("_screenNavigator", BindingFlags.Instance | BindingFlags.NonPublic);
@@ -8843,6 +9048,42 @@ public sealed class MainViewModelScannerTests
         public bool ProcessScannerBarcode(string barcode) => false;
         public void Cancel() { }
         public void RevokeAll() { }
+    }
+
+    // 只用于构造 DailyCloseViewModel（构造函数会读币种列表）；守卫测试不会触发任何保存 / 打印。
+    private sealed class StubDailyCloseService : IDailyCloseService
+    {
+        public IReadOnlyList<CashDenomination> Denominations => DailyCloseService.AustralianDenominations;
+
+        public Task<DailyCloseReport> LoadReportAsync(
+            PosSessionState session,
+            DateTime businessDate,
+            CancellationToken cancellationToken = default) => throw new NotSupportedException();
+
+        public Task<DailyCloseArchive> SaveAsync(
+            PosSessionState session,
+            DateTime businessDate,
+            IReadOnlyList<CashDenominationCount> cashCounts,
+            DailyCloseReport? expectedReport = null,
+            CancellationToken cancellationToken = default) => throw new NotSupportedException();
+
+        public Task<IReadOnlyList<DailyCloseArchive>> GetArchivesAsync(
+            PosSessionState session,
+            DateTime businessDate,
+            CancellationToken cancellationToken = default) => throw new NotSupportedException();
+    }
+
+    private sealed class StubDailyClosePrintService : IDailyClosePrintService
+    {
+        public Task<ReceiptPrintDocument> BuildDocumentAsync(
+            DailyCloseArchive archive,
+            ReceiptPrintReason reason = ReceiptPrintReason.Manual,
+            CancellationToken cancellationToken = default) => throw new NotSupportedException();
+
+        public Task<ReceiptPrintResult> PrintAsync(
+            DailyCloseArchive archive,
+            ReceiptPrintReason reason = ReceiptPrintReason.Manual,
+            CancellationToken cancellationToken = default) => throw new NotSupportedException();
     }
 
     private sealed class FakeOperationAuthorizationService : IOperationAuthorizationService
@@ -9553,6 +9794,12 @@ public sealed class MainViewModelScannerTests
         public TaskCompletionSource? CheckOnlineStarted { get; set; }
 
         public TaskCompletionSource<bool>? PendingResponse { get; set; }
+
+        /// <summary>服务器连不上时报哪一种离线；默认与接口默认实现一致（有网络、服务器断开）。</summary>
+        public PosLinkState OfflineLinkState { get; set; } = PosLinkState.ServerUnreachable;
+
+        public async Task<PosLinkState> CheckLinkStateAsync(CancellationToken cancellationToken = default) =>
+            await CheckOnlineAsync(cancellationToken) ? PosLinkState.Online : OfflineLinkState;
 
         public Task<bool> CheckOnlineAsync(CancellationToken cancellationToken = default)
         {
@@ -10806,6 +11053,13 @@ public sealed class MainViewModelScannerTests
 
     private sealed class FakeCustomerDisplayWindowService : ICustomerDisplayWindowService
     {
+        internal static readonly CustomerDisplayCloseRegistry Created = new();
+
+        public FakeCustomerDisplayWindowService()
+        {
+            Created.Register(RaiseClosed);
+        }
+
         public CustomerDisplayWindowResult SetModeResult { get; init; } = new(
             CustomerDisplayWindowMode.Fullscreen,
             CustomerDisplayWindowService.OpenedFullscreenStatusKey);

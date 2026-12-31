@@ -131,9 +131,23 @@ test("未登录更新探针仅按终端检查退货恢复，不要求收银员�
       ...terminal, deviceCode: "IPAD-2",
     }), false);
 
-    // 只查询终端布尔值没有放开原有恢复明细的收银员范围。
-    assert.deepEqual(await ledger.listRecoverable({
+    // 原断言「别的收银员查不到恢复明细」已按新行为改写：每台机器同时只允许一笔未结退货（唯一索引不分
+    // 收银员），换班后的收银员必须能看到旧人留下的那一笔并接手恢复；结果带上原发起人供页面提示。
+    const takenOver = await ledger.listRecoverable({
       ...terminal, cashierId: "OTHER-CASHIER", sessionEpoch: "other-epoch",
+    });
+    assert.equal(takenOver.length, 1);
+    assert.equal(takenOver[0]?.actionId, noReceiptDraft().actionId);
+    assert.deepEqual(takenOver[0]?.initiator, {
+      cashierId: noReceiptDraft().identity.cashierId,
+      cashierName: noReceiptDraft().identity.cashierName,
+    });
+    // 其他店 / 其他设备仍然看不到。
+    assert.deepEqual(await ledger.listRecoverable({
+      ...terminal, storeCode: "S02", cashierId: "OTHER-CASHIER", sessionEpoch: "other-epoch",
+    }), []);
+    assert.deepEqual(await ledger.listRecoverable({
+      ...terminal, deviceCode: "IPAD-2", cashierId: "OTHER-CASHIER", sessionEpoch: "other-epoch",
     }), []);
     for (const [state, blocked] of [
       ["unknown", true], ["completed", false], ["declined", false],
@@ -143,6 +157,41 @@ test("未登录更新探针仅按终端检查退货恢复，不要求收银员�
       ]);
       assert.equal(await readOnlyLedger.hasRecoverableForTerminal(terminal), blocked);
     }
+  } finally {
+    await connection.close();
+  }
+});
+
+test("每台机器同时只允许一笔未结退货：另一位收银员新建退货撞唯一索引，错误消息可被执行器识别", async () => {
+  const connection = new NodeSqliteConnection();
+  try {
+    await applyMigrations(connection, () => NOW_ISO);
+    const ledger = new SqliteReturnExecutionLedger(connection, plaintextEncryptor, {
+      createTenderGuid: () => "tender-1",
+      createAuditEventId: () => "audit-1",
+    }, () => NOW_ISO);
+    await ledger.prepareOrLoad(noReceiptDraft());
+
+    const first = noReceiptDraft();
+    const other: PrepareDurableReturnAction = {
+      ...first,
+      actionId: "action-provenance-2",
+      requestFingerprint: "fingerprint-provenance-2",
+      returnOrderGuid: "return-order-provenance-2",
+      actionRecoveryToken: "recovery-token-provenance-2",
+      supervisorGrantKey: "supervisor-grant-provenance-2",
+      identity: { ...first.identity, cashierId: "CASHIER-2", cashierName: "Other Cashier" },
+      lines: first.lines.map((line) => ({
+        ...line,
+        lineId: "return-line-provenance-2",
+        selectionKey: "selection-provenance-2",
+      })),
+    };
+    // 执行器（classifyTerminalRecoveryBlocked）靠这段消息把它映射成 RETURN_TERMINAL_RECOVERY_BLOCKED。
+    await assert.rejects(
+      ledger.prepareOrLoad(other),
+      /UNIQUE constraint failed: return_actions\.store_code, return_actions\.device_code/,
+    );
   } finally {
     await connection.close();
   }

@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using BlazorApp.Api.Interfaces.React;
+using BlazorApp.Api.Services.ProductCosts;
 using BlazorApp.Shared.DTOs;
 using BlazorApp.Shared.Models;
 using Microsoft.Extensions.Logging;
@@ -138,6 +139,12 @@ internal sealed class WarehouseStoreRetailPriceOverwriter
                 })
                 .ExecuteCommandAsync();
         }
+        // 只对真正改了价的分店行带上一品多码；特殊商品 / 自动定价行没被覆盖，多码也不动。
+        await StoreMultiCodeRetailPriceFollower.FollowAsync(
+            _db,
+            changed.Select(price => (price.StoreCode, price.ProductCode)),
+            updatedBy
+        );
         await RecordOverwritesAsync(overwrites, updatedBy, policy.GenerateTasks);
 
         if (policy.ShouldSyncHqImmediately && _hqPriceSyncEnqueuer != null)

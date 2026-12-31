@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 管家支持的界面语言（清单里的 android:localeConfig）。安卓 14 起应用升级后，系统会把不在这个名单里的
+     「应用语言」重置回跟随系统，所以按钮切到的两种（core/AgentLanguage）都要在这里。
+     英文按语言和文字匹配：系统是 en-US / en-GB 时沿用系统地区也算在名单内。 -->
+<locale-config xmlns:android="http://schemas.android.com/apk/res/android">
+  <locale android:name="en-AU" />
+  <locale android:name="zh-CN" />
+</locale-config>

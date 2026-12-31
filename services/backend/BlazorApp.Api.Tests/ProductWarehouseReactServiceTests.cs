@@ -2366,6 +2366,8 @@ namespace BlazorApp.Api.Tests
             );
 
             Assert.True(result.Success, result.Message);
+            // 主档要记下「套装」，否则后续改价分不清子项是单独定价还是跟随主价。
+            Assert.Equal(1, (await _db.Queryable<Product>().SingleAsync(x => x.ProductCode == productCode)).ProductType);
             var setRows = await _db.Queryable<ProductSetCode>()
                 .Where(x => x.ProductCode == productCode)
                 .OrderBy(x => x.SetRetailPrice)
@@ -2379,6 +2381,81 @@ namespace BlazorApp.Api.Tests
                 .ToListAsync();
             Assert.Equal(new decimal?[] { 10m, 10m }, storeRows.Select(x => x.PurchasePrice));
             Assert.Equal(new decimal?[] { 20m, 30m }, storeRows.Select(x => x.MultiCodeRetailPrice));
+        }
+
+        [Theory]
+        [InlineData("patch")]
+        [InlineData("full")]
+        [InlineData("full-keep-store-price")]
+        public async Task 仓库改零售价时一品多码跟随分店主价而套装子项不动(string entry)
+        {
+            const string multiCode = "P-FOLLOW-MULTI";
+            const string setCode = "P-FOLLOW-SET";
+            await SeedStoreAsync("S01", isActive: true, isDeleted: false);
+            foreach (var (productCode, type) in new[] { (multiCode, 2), (setCode, 1) })
+            {
+                await SeedPriceSyncProductAsync(productCode, 1m, 3.5m, 1m, 3.5m);
+                await _db.Updateable<Product>()
+                    .SetColumns(x => x.ProductType == type)
+                    .Where(x => x.ProductCode == productCode)
+                    .ExecuteCommandAsync();
+                await SeedStoreRetailPriceAsync("S01", productCode, purchasePrice: 1m, retailPrice: 3.5m);
+                await _db.Insertable(new ProductSetCode
+                {
+                    SetCodeId = $"SET-{productCode}",
+                    ProductCode = productCode,
+                    SetProductCode = $"CHILD-{productCode}",
+                    SetRetailPrice = 2m,
+                    SetQuantity = 1,
+                    SetType = type,
+                    IsActive = true,
+                    IsDeleted = false,
+                }).ExecuteCommandAsync();
+                await _db.Insertable(new StoreMultiCodeProduct
+                {
+                    UUID = $"MC-{productCode}",
+                    StoreCode = "S01",
+                    ProductCode = productCode,
+                    MultiCodeProductCode = $"CHILD-{productCode}",
+                    PurchasePrice = 1m,
+                    MultiCodeRetailPrice = 2m,
+                    IsActive = true,
+                    IsDeleted = false,
+                }).ExecuteCommandAsync();
+
+                if (entry == "patch")
+                {
+                    var result = await CreateService().PatchAsync(
+                        productCode,
+                        new WarehouseProductPatchDto { OEMPrice = 4.2m },
+                        "仓库员"
+                    );
+                    Assert.True(result!.Success, result.Message);
+                }
+                else
+                {
+                    var result = await CreateService().FullUpdateAsync(
+                        productCode,
+                        new WarehouseProductFullUpdateDto
+                        {
+                            IsActive = true,
+                            ProductType = type,
+                            OEMPrice = 4.2m,
+                            SyncStoreRetailPrices = entry == "full",
+                        },
+                        "仓库员"
+                    );
+                    Assert.True(result.Success, result.Message);
+                }
+            }
+
+            var rows = await _db.Queryable<StoreMultiCodeProduct>().ToListAsync();
+            // 不勾选「同步分店零售价」时分店主价没变，多码也保持原样。
+            Assert.Equal(
+                entry == "full-keep-store-price" ? 2m : 4.2m,
+                rows.Single(x => x.ProductCode == multiCode).MultiCodeRetailPrice
+            );
+            Assert.Equal(2m, rows.Single(x => x.ProductCode == setCode).MultiCodeRetailPrice);
         }
 
         [Fact]
@@ -2870,6 +2947,65 @@ namespace BlazorApp.Api.Tests
             Assert.Equal(originalCreatedAt, restored.CreatedAt);
             Assert.Equal("旧操作人", restored.CreatedBy);
             Assert.Equal("仓库员H", restored.UpdatedBy);
+        }
+
+        [Fact]
+        public async Task ImportNonHotbargain_新建与软删除恢复均不生成分店价格任务()
+        {
+            // 回归：仓库行建出来时零售价（OEMPrice）占位为 0，有效零售价会从商品原价「变」成 0，
+            // 若不跳过价格任务，各分店会收到「零售价 → $0.00」的改价通知。
+            const string newCode = "P-NON-HB-NO-TASK-CREATE";
+            const string restoredCode = "P-NON-HB-NO-TASK-RESTORE";
+            await _db.Insertable(new List<Product>
+            {
+                new()
+                {
+                    UUID = $"uuid-{newCode}",
+                    ProductCode = newCode,
+                    ProductName = "非国内新建不建任务商品",
+                    PurchasePrice = 4.28m,
+                    RetailPrice = 9.9m,
+                    IsActive = true,
+                    IsDeleted = false,
+                },
+                new()
+                {
+                    UUID = $"uuid-{restoredCode}",
+                    ProductCode = restoredCode,
+                    ProductName = "非国内恢复不建任务商品",
+                    PurchasePrice = 5.28m,
+                    RetailPrice = 12.9m,
+                    IsActive = true,
+                    IsDeleted = false,
+                },
+            }).ExecuteCommandAsync();
+            await _db.Insertable(new WarehouseProduct
+            {
+                ProductCode = restoredCode,
+                CreatedBy = "旧操作人",
+                UpdatedBy = "旧操作人",
+                IsActive = false,
+                IsDeleted = true,
+            }).ExecuteCommandAsync();
+            var contexts = new List<WarehouseProductChangeHistoryContextDto>();
+
+            var result = await CreateService(
+                changeHistoryService: CreateCapturingChangeHistoryService(contexts)
+            ).ImportNonHotbargainProductsAsync(
+                new ImportNonHotbargainRequestDto
+                {
+                    ProductCodes = new List<string> { newCode, restoredCode },
+                },
+                "仓库员NoTask"
+            );
+
+            Assert.True(result.Success, result.Message);
+            Assert.NotEmpty(contexts);
+            Assert.All(contexts, context =>
+            {
+                Assert.Equal("NonDomesticImport", context.Source);
+                Assert.True(context.SkipPriceTasks);
+            });
         }
 
         [Fact]
@@ -3505,6 +3641,35 @@ namespace BlazorApp.Api.Tests
             Assert.NotNull(detailItem);
             Assert.False(detailItem!.WarehouseIsActive);
             Assert.False(detailItem.IsActive);
+        }
+
+        [Fact]
+        public async Task LookupMobileProductsAsync_扫外箱箱码没登记时换算成单件条码再查()
+        {
+            await _db.Insertable(new Product
+            {
+                UUID = "product-uuid-case-1",
+                ProductCode = "P-CASE-001",
+                ProductName = "Bauble Drink Jar with Straw Asst",
+                ItemNumber = "XK0000052",
+                Barcode = "9333527854094",
+                IsActive = true,
+                IsDeleted = false,
+            }).ExecuteCommandAsync();
+            await _db.Insertable(new WarehouseProduct
+            {
+                ProductCode = "P-CASE-001",
+                IsActive = true,
+                StockQuantity = 12,
+                IsDeleted = false,
+            }).ExecuteCommandAsync();
+
+            var service = CreateService();
+
+            var item = Assert.Single(await service.LookupMobileProductsAsync("19333527854091"));
+            Assert.Equal("P-CASE-001", item.ProductCode);
+            // 校验位不对的 14 位码不是标准箱码，不换算。
+            Assert.Empty(await service.LookupMobileProductsAsync("19333527854092"));
         }
 
         [Fact]

@@ -1,0 +1,211 @@
+/* 图片校对：左边原图加框、右边放进包装框的效果。卡片至少 290px 宽，一行放得下几张由页面宽度决定。 */
+
+.planogram-review-used {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.planogram-review-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: #fafafa;
+  font-size: 13px;
+}
+
+.planogram-review-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  color: rgba(0, 0, 0, 0.65);
+  font-size: 12px;
+}
+
+.planogram-review-legend > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.planogram-review-legend i {
+  width: 16px;
+  height: 12px;
+  border: 2px dashed #52c41a;
+  border-radius: 2px;
+}
+
+.planogram-review-legend i.is-confirmed {
+  border-style: solid;
+}
+
+.planogram-review-legend i.is-unsure {
+  border-color: #fa8c16;
+}
+
+.planogram-review-pages {
+  margin-left: auto;
+}
+
+.planogram-review-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(290px, 100%), 1fr));
+  gap: 12px;
+}
+
+.planogram-review-empty {
+  min-height: 240px;
+  padding-top: 48px;
+}
+
+.planogram-review-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid #ececec;
+  border-radius: 10px;
+  background: #fff;
+}
+
+.planogram-review-card.is-confirmed {
+  border-color: #d9f7be;
+  background: #fcfffa;
+}
+
+.planogram-review-card.is-replace,
+.planogram-review-card.is-broken,
+.planogram-review-card.is-none {
+  border-color: #ffccc7;
+  background: #fffafa;
+}
+
+.planogram-review-figures {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+
+.planogram-review-figures.is-clickable {
+  cursor: pointer;
+}
+
+.planogram-review-source {
+  position: relative;
+  flex: none;
+  overflow: hidden;
+  border: 1px solid #f0f0f0;
+  border-radius: 6px;
+}
+
+.planogram-review-placeholder {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #fafafa;
+  color: #8c8c8c;
+  font-size: 12px;
+}
+
+.planogram-review-arrow {
+  color: rgba(0, 0, 0, 0.3);
+}
+
+.planogram-review-result {
+  position: relative;
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+}
+
+.planogram-review-need {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #cf1322;
+  font-size: 12px;
+  text-align: center;
+}
+
+.planogram-review-chip {
+  position: absolute;
+  padding: 3px 6px;
+  border-radius: 4px;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.planogram-review-chip.is-unsure {
+  top: 4px;
+  left: 4px;
+  background: #fa8c16;
+  color: #fff;
+}
+
+.planogram-review-chip.is-mismatch {
+  bottom: 4px;
+  left: 50%;
+  border: 1px solid #ffe58f;
+  background: #fffbe6;
+  color: #ad6800;
+  transform: translateX(-50%);
+}
+
+.planogram-review-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+}
+
+.planogram-review-line .ant-tag {
+  margin: 0;
+}
+
+.planogram-review-code {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.planogram-review-actions {
+  display: flex;
+  gap: 6px;
+  margin-left: auto;
+}
+
+.planogram-review-name {
+  overflow: hidden;
+  color: rgba(0, 0, 0, 0.75);
+  font-size: 13px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.planogram-review-meta {
+  overflow: hidden;
+  color: #667085;
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@media (max-width: 767px) {
+  .planogram-review-pages {
+    margin-left: 0;
+  }
+}

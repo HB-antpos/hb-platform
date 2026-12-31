@@ -1,4 +1,5 @@
 import type {
+  AuditRepositoryPort,
   CartSnapshot,
   HeldOrderActor,
   HeldOrderRecordRepositoryPort,
@@ -81,6 +82,11 @@ export type HeldOrdersOrchestratorOptions = Readonly<{
   identity: HeldOrderIdentity;
   createId(): string;
   nowIso(): string;
+  /**
+   * 取单 / 删除 / 强制释放的员工审计（可选，缺省不写）。业务动作完成后旁路尽力追加，
+   * 写入失败绝不改变动作结果；挂单本身的 ORDER_HOLD 仍随挂单事务原子写入。
+   */
+  audit?: Pick<AuditRepositoryPort, "append"> | undefined;
 }>;
 
 export type HeldOrderActionCode =
@@ -262,21 +268,151 @@ export function createHoldAudit(
   });
 }
 
+/**
+ * 取单成功当时的 ORDER_RECALL（result "recalled"）。付款完成时另有一条
+ * result "completed" 的 ORDER_RECALL（由收款事务写入），两者并存。
+ * afterActualAmountCents 缺省表示读不到整单金额（共享取单），不编造金额。
+ */
 export function createRecallAudit(
   input: Readonly<{
     identity: HeldOrderIdentity;
     holdId: string;
     occurredAtIso: string;
-    afterActualAmountCents: number;
+    afterActualAmountCents?: number | undefined;
+    reasonCode: "SUSPENDED_ORDER" | "SHARED_HELD_ORDER" | "SHARED_HELD_ORDER_OFFLINE";
     createId(): string;
   }>,
 ): AuditEventDraft {
-  return createHeldOrderAudit({
+  return createHeldOrderOperationAudit({
     ...input,
-    action: "recall",
     eventType: "ORDER_RECALL",
-    beforeActualAmountCents: 0,
+    action: "recall",
+    result: "recalled",
+    outcome: "Succeeded",
+    amounts:
+      input.afterActualAmountCents === undefined
+        ? null
+        : { before: 0, after: input.afterActualAmountCents },
   });
+}
+
+/** 删除挂单成功（本地删除完成，已发布的挂单远端也已取消）。 */
+export function createCancelAudit(
+  input: Readonly<{
+    identity: HeldOrderIdentity;
+    holdId: string;
+    occurredAtIso: string;
+    reasonCode: "SUSPENDED_ORDER" | "SHARED_HELD_ORDER";
+    createId(): string;
+  }>,
+): AuditEventDraft {
+  return createHeldOrderOperationAudit({
+    ...input,
+    eventType: "ORDER_CANCEL",
+    action: "delete",
+    result: "deleted",
+    outcome: "Succeeded",
+    amounts: null,
+  });
+}
+
+/**
+ * 强制释放其他设备占用的共享挂单：与 WPF 同口径记 ORDER_HOLD + FORCE_RELEASE
+ * （挂单退回挂单池），safeMessage 保留主管填写的原因。
+ */
+export function createForceReleaseAudit(
+  input: Readonly<{
+    identity: HeldOrderIdentity;
+    holdId: string;
+    occurredAtIso: string;
+    outcome: "Succeeded" | "Failed";
+    reason: string;
+    failureCode?: string | undefined;
+    createId(): string;
+  }>,
+): AuditEventDraft {
+  const reason = sanitizeAuditText(input.reason);
+  return createHeldOrderOperationAudit({
+    ...input,
+    eventType: "ORDER_HOLD",
+    action: "force-release",
+    result: input.outcome === "Succeeded" ? "force-released" : "failed",
+    reasonCode: "FORCE_RELEASE",
+    amounts: null,
+    safeMessage:
+      input.outcome === "Succeeded" || !input.failureCode
+        ? reason
+        : `${input.failureCode}: ${reason}`,
+  });
+}
+
+const UPLOADABLE_UUID_PATTERN =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu;
+const SAFE_MESSAGE_MAX_LENGTH = 500;
+const AUDIT_TEXT_CONTROL_CHARACTERS = /[\u0000-\u001F\u007F-\u009F]/gu;
+
+function createHeldOrderOperationAudit(
+  input: Readonly<{
+    identity: HeldOrderIdentity;
+    holdId: string;
+    occurredAtIso: string;
+    eventType: "ORDER_HOLD" | "ORDER_RECALL" | "ORDER_CANCEL";
+    action: "recall" | "delete" | "force-release";
+    result: string;
+    outcome: "Succeeded" | "Failed";
+    reasonCode: string;
+    amounts: Readonly<{ before: number; after: number }> | null;
+    safeMessage?: string | null | undefined;
+    createId(): string;
+  }>,
+): AuditEventDraft {
+  assertIso(input.occurredAtIso);
+  if (input.amounts) {
+    assertMoney(input.amounts.before);
+    assertMoney(input.amounts.after);
+  }
+  const holdId = requiredText(input.holdId, "Hold id");
+  const safeMessage = input.safeMessage
+    ? input.safeMessage.slice(0, SAFE_MESSAGE_MAX_LENGTH)
+    : null;
+  return {
+    eventId: requiredText(input.createId(), "Audit event id"),
+    eventType: input.eventType,
+    occurredAtIso: input.occurredAtIso,
+    orderGuid: null,
+    // 上传端只接受 UUID 形状的 correlationId；本机 / 共享挂单号由 UUID 工厂生成，
+    // 不是 UUID 时另取一个，避免整条审计被永久拒收（挂单号仍留在 holdId 里）。
+    correlationId: UPLOADABLE_UUID_PATTERN.test(holdId)
+      ? holdId
+      : requiredText(input.createId(), "Audit correlation id"),
+    // 中文注释：审计仅记录动作、范围和汇总金额，绝不复制商品、条码、顾客或付款资料。
+    payload: {
+      source: "ipad-pos",
+      action: input.action,
+      result: input.result,
+      outcome: input.outcome,
+      reasonCode: input.reasonCode,
+      ...(safeMessage ? { safeMessage } : {}),
+      holdId,
+      storeCode: requiredText(input.identity.storeCode, "Store code"),
+      deviceCode: requiredText(input.identity.deviceCode, "Device code"),
+      cashierId: requiredText(input.identity.cashierId, "Cashier id"),
+      ...(input.amounts
+        ? {
+            beforeActualAmountCents: input.amounts.before,
+            afterActualAmountCents: input.amounts.after,
+          }
+        : {}),
+      ...auditActorPayload(input.identity),
+    },
+  };
+}
+
+function sanitizeAuditText(value: string): string {
+  return value
+    .replace(AUDIT_TEXT_CONTROL_CHARACTERS, " ")
+    .trim()
+    .slice(0, SAFE_MESSAGE_MAX_LENGTH);
 }
 
 function createHeldOrderAudit(

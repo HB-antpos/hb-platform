@@ -1287,6 +1287,64 @@ test("真实 SQLite：M53 Square 退款 PENDING 批准时同事务登记结算�
   }
 });
 
+test("真实 SQLite：M63 升级前的付款引用号为空；新付款的引用号只在插入时写一次，状态更新不改它", async () => {
+  const folder = mkdtempSync(join(tmpdir(), "hb-pos-m63-request-reference-"));
+  const connection = new SystemSqliteConnection(join(folder, "payment.db"));
+  try {
+    const m63 = POS_DATABASE_MIGRATIONS.find((migration) => migration.version === 63);
+    assert.ok(m63);
+    await connection.exec(
+      POS_DATABASE_MIGRATIONS.filter((migration) => migration.version < 63).map((migration) => migration.sql).join("\n"),
+    );
+    await insertDraftOrder(connection, "m63-legacy", 1, 500);
+    await insertDraftOrder(connection, "m63-direct", 2, 500);
+    await connection.run(
+      "INSERT INTO payment_attempts (attempt_id,idempotency_key,order_guid,provider,operation,amount_cents,state,created_at_iso,updated_at_iso,provider_environment) VALUES (?,?,?,?,?,?,?,?,?,?)",
+      ["m63-legacy-attempt", "m63-legacy-key", "m63-legacy", "square", "purchase", 500, "Submitted", "2026-07-28T00:00:00.000Z", "2026-07-28T00:00:00.000Z", "Production"],
+    );
+    await connection.exec(m63.sql);
+
+    const { payments } = createSqliteRepositories(connection, {
+      nowIso: () => "2026-07-28T00:00:00.000Z",
+      createLeaseId: () => "lease-m63",
+      encryptor: {
+        async encrypt(plaintext: string) { return new TextEncoder().encode(plaintext); },
+        async decrypt(ciphertext: Uint8Array) { return new TextDecoder().decode(ciphertext); },
+      },
+    });
+    const legacy = await payments.get("m63-legacy-attempt");
+    assert.ok(legacy);
+    assert.equal("providerRequestReference" in legacy, false);
+    const reference = "POS_1042_0047-89bd9d8d69a248038f8d830ec6";
+    const created = payment({
+      attemptId: "m63-direct-attempt",
+      idempotencyKey: "m63-direct-key",
+      orderGuid: "m63-direct",
+      providerEnvironment: "Production",
+      providerRequestReference: reference,
+    });
+    // 引用号不合规的记录不能落库，避免恢复时发出和首次不一样的内容。
+    await assert.rejects(payments.insertIfUnblocked({ ...created, providerRequestReference: "x".repeat(41) }), /request reference is invalid/);
+    // 旧付款没有结果前挡住同一台终端的下一笔；先结束它。
+    assert.equal(
+      await payments.compareAndUpdate(legacy, { ...legacy, state: "Cancelled", updatedAtIso: "2026-07-28T00:00:01.000Z" }),
+      true,
+    );
+    assert.equal(await payments.insertIfUnblocked(created), null);
+    const stored = await payments.get(created.attemptId);
+    assert.equal(stored?.providerRequestReference, reference);
+    const submitted = { ...created, state: "Submitted" as const, updatedAtIso: "2026-07-28T00:00:02.000Z", providerRequestReference: "changed" };
+    assert.equal(await payments.compareAndUpdate(created, submitted), true);
+    const updated = await payments.get(created.attemptId);
+    assert.equal(updated?.state, "Submitted");
+    assert.equal(updated.providerRequestReference, reference);
+    assert.equal(updated.references.txnRef, null, "订单上传要求 Square 付款的 txn_ref 为空");
+  } finally {
+    await connection.close();
+    rmSync(folder, { recursive: true, force: true });
+  }
+});
+
 async function insertDraftOrder(
   connection: SqliteConnectionPort,
   orderGuid: string,

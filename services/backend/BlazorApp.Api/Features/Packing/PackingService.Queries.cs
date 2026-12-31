@@ -44,7 +44,8 @@ internal sealed partial class PackingService
         PackingOperator op,
         string? ownerCode,
         string? code,
-        bool allStores
+        bool allStores,
+        string? productCode = null
     )
     {
         var owner = RequireOwner(op, ownerCode);
@@ -54,7 +55,7 @@ internal sealed partial class PackingService
         }
 
         // 跨店查询只给店长 / 管理员：店员只看本店。
-        if (allStores && !op.IsManager)
+        if (allStores && !op.IsManagerOf(owner.Code))
         {
             return PackingResult<PackingLocateDto>.Fail(403, PackingErrorCodes.NotAllowed, "只有店长可以查看其他分店");
         }
@@ -66,14 +67,34 @@ internal sealed partial class PackingService
             return PackingResult<PackingLocateDto>.Fail(400, PackingErrorCodes.InvalidRequest, "请输入条码或货号");
         }
 
-        var matches = await FindProductsByCodeAsync(normalized, me);
-        if (matches.Count == 0)
+        // 位置查询是只读的：一码多品时先按第一个查，同时带回全部候选让界面问人；选定后带 productCode 再查就只认那一个。
+        var candidates = new List<PackingProductCandidateDto>();
+        ProductMatch product;
+        if (string.IsNullOrWhiteSpace(productCode))
         {
-            return PackingResult<PackingLocateDto>.Fail(404, PackingErrorCodes.CodeNotFound, "找不到该条码对应的商品");
+            var matches = await FindProductsByCodeAsync(normalized, me);
+            if (matches.Count == 0)
+            {
+                return PackingResult<PackingLocateDto>.Fail(404, PackingErrorCodes.CodeNotFound, "找不到该条码对应的商品");
+            }
+
+            product = matches[0];
+            if (matches.Count > 1)
+            {
+                candidates = matches.Select(match => match.ToCandidate()).ToList();
+            }
+        }
+        else
+        {
+            var selected = await ResolveScannedProductAsync(normalized, productCode, me);
+            if (selected.Product == null)
+            {
+                return PackingResult<PackingLocateDto>.Fail(selected.StatusCode, selected.ErrorCode!, selected.Message!);
+            }
+
+            product = selected.Product;
         }
 
-        // 位置查询是只读的：一码多品时取第一个，不打断查询。
-        var product = matches[0];
         var items = await _db.Queryable<PackCartonItem>().Where(item => item.ProductCode == product.ProductCode).ToListAsync();
         var cartonGuids = items.Select(item => item.CartonGUID).Distinct().ToList();
         var cartonQuery = _db.Queryable<PackCarton>()
@@ -132,6 +153,8 @@ internal sealed partial class PackingService
         return PackingResult<PackingLocateDto>.Ok(new PackingLocateDto
         {
             Product = product.ToCandidate(),
+            Candidates = candidates.Count == 0 ? null : candidates,
+            IsCaseCode = product.IsCaseCode,
             MiddlePackageQuantity = product.MiddlePackageQuantity,
             PackingQuantity = warehouseProduct?.PackingQuantity,
             StockQuantity = warehouseProduct?.StockQuantity,
@@ -328,6 +351,12 @@ internal sealed partial class PackingService
             }
 
             ownerCode = existing.OwnerCode;
+        }
+
+        // 主管身份按位置所属地点判断（入口处的 IsManager 只是「至少在一个地点是主管」的快速拦截）。
+        if (!op.IsManagerOf(ownerCode))
+        {
+            return PackingResult<PackingLocationDto>.Fail(403, PackingErrorCodes.NotAllowed, "只有店长可以维护存放位置");
         }
 
         var nameTaken = await _db.Queryable<PackLocation>()

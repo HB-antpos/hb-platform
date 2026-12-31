@@ -437,5 +437,17 @@
     "overNotice": "Packed — {{count}} more than picked",
     "notInOrder": "{{code}} isn't on this order",
     "notProductCode": "Scan product barcodes here"
+  },
+  "caseCode": {
+    "title": "Case barcode scanned",
+    "thisCase": "This case",
+    "pickTitleExisting": "Case scanned, {{count}} picked",
+    "pickExisting": "Picked",
+    "pickAfter": "New total",
+    "pickConfirm": "Pick {{count}} pcs",
+    "packTitleExisting": "Case scanned, {{count}} in carton",
+    "packExisting": "In carton",
+    "packAfter": "New total",
+    "packConfirm": "Pack {{count}} pcs"
   }
 }

@@ -11,13 +11,40 @@ import {
   type PosIpadUpdatePolicyStorePort,
 } from "@/core/contracts/app-updates";
 
-export type AppUpdateRefreshReason = "startup" | "foreground" | "network";
+/** timer = 运行期间的定时后台检查（收银平板常驻前台，只靠回前台检查会一整天都查不到新版本）。 */
+export type AppUpdateRefreshReason =
+  | "startup"
+  | "foreground"
+  | "network"
+  | "timer";
 
 export type AppUpdateRefreshResult = Readonly<{
   reason: AppUpdateRefreshReason;
   source: "remote" | "memory" | "cache" | "unchecked";
   gate: NewTransactionGate;
 }>;
+
+/**
+ * 「未结付款 / 需恢复」具体卡在哪本账、哪类记录。只用于界面说明与中心日志诊断，不参与是否放行的判断。
+ * 这些记录多数不会出现在支付恢复中心的列表里（如 Linkly 待确认、礼券撤销、分期 / 退货账本），
+ * 不写明的话店员只看到「请先完成当前交易或支付恢复」却找不到任何没完成的东西。
+ */
+export const APP_UPDATE_RESTART_BLOCK_DETAILS = [
+  "payment-draft-recovery",
+  "payment-voucher-reversal",
+  "payment-linkly-ack",
+  "payment-check-failed",
+  "installment-payment",
+  "installment-lifecycle",
+  "installment-ack",
+  "installment-parked",
+  "installment-check-failed",
+  "return-recovery",
+  "return-check-failed",
+] as const;
+
+export type AppUpdateRestartBlockDetail =
+  (typeof APP_UPDATE_RESTART_BLOCK_DETAILS)[number];
 
 export type AppUpdateRestartSafetySnapshot = Readonly<{
   hasActiveCart: boolean;
@@ -27,12 +54,16 @@ export type AppUpdateRestartSafetySnapshot = Readonly<{
   hasCatalogRefreshInFlight: boolean;
   hasSyncOrAuditInFlight: boolean;
   hasFulfilmentInFlight: boolean;
+  /** 可选：拦截的具体来源，按检查顺序排列。 */
+  blockingDetails?: readonly AppUpdateRestartBlockDetail[];
 }>;
 
 export type AppUpdateRestartDecision =
   | Readonly<{ canRestart: true; reason: null }>
   | Readonly<{
       canRestart: false;
+      /** 只在 unresolved-payment / recovery-required 时可能有值：具体是哪本账拦住的。 */
+      detail?: AppUpdateRestartBlockDetail | null;
       reason:
         | "active-cart"
         | "unresolved-payment"
@@ -101,6 +132,10 @@ export class AppUpdateCoordinator {
 
   public refreshOnNetworkAvailable(): Promise<AppUpdateRefreshResult> {
     return this.refresh("network");
+  }
+
+  public refreshOnTimer(): Promise<AppUpdateRefreshResult> {
+    return this.refresh("timer");
   }
 
   public refresh(reason: AppUpdateRefreshReason): Promise<AppUpdateRefreshResult> {
@@ -212,7 +247,11 @@ export function decideAppUpdateRestart(
     return Object.freeze({ canRestart: false, reason: "active-cart" });
   }
   if (snapshot.hasUnresolvedPayment) {
-    return Object.freeze({ canRestart: false, reason: "unresolved-payment" });
+    return Object.freeze({
+      canRestart: false,
+      reason: "unresolved-payment",
+      ...detailField(snapshot, PAYMENT_DETAIL_PREFIXES),
+    });
   }
   if (snapshot.hasPendingDurableWrite) {
     return Object.freeze({
@@ -224,6 +263,7 @@ export function decideAppUpdateRestart(
     return Object.freeze({
       canRestart: false,
       reason: "recovery-required",
+      ...detailField(snapshot, RETURN_DETAIL_PREFIXES),
     });
   }
   if (snapshot.hasCatalogRefreshInFlight) {
@@ -271,7 +311,41 @@ function isSafetySnapshot(
         "hasCatalogRefreshInFlight",
         "hasSyncOrAuditInFlight",
         "hasFulfilmentInFlight",
+        "blockingDetails",
       ].includes(key),
-    )
+    ) &&
+    (snapshot.blockingDetails === undefined ||
+      (Array.isArray(snapshot.blockingDetails) &&
+        snapshot.blockingDetails.every(isBlockDetail)))
+  );
+}
+
+const PAYMENT_DETAIL_PREFIXES = ["payment-", "installment-"] as const;
+const RETURN_DETAIL_PREFIXES = ["return-"] as const;
+
+function isBlockDetail(value: unknown): value is AppUpdateRestartBlockDetail {
+  return (
+    typeof value === "string" &&
+    (APP_UPDATE_RESTART_BLOCK_DETAILS as readonly string[]).includes(value)
+  );
+}
+
+/** 只有拿到具体来源时才带 detail 字段，保持原有决策对象形状不变。 */
+function detailField(
+  snapshot: AppUpdateRestartSafetySnapshot,
+  prefixes: readonly string[],
+): Readonly<{ detail?: AppUpdateRestartBlockDetail }> {
+  const detail = firstDetail(snapshot, prefixes);
+  return detail ? { detail } : {};
+}
+
+function firstDetail(
+  snapshot: AppUpdateRestartSafetySnapshot,
+  prefixes: readonly string[],
+): AppUpdateRestartBlockDetail | null {
+  return (
+    snapshot.blockingDetails?.find((detail) =>
+      prefixes.some((prefix) => detail.startsWith(prefix)),
+    ) ?? null
   );
 }

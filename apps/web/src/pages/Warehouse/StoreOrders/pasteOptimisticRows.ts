@@ -1,5 +1,11 @@
 import type { StoreOrderDetailLine, StoreOrderPasteReplaceJobResult, StoreOrderPasteTargetField } from '../../../types/storeOrder'
-import { getPasteSubmitQuantity, type StoreOrderPastePreviewItem, type StoreOrderPasteQuantityMode } from './pastePreview'
+import {
+  getPasteSubmitQuantity,
+  type StoreOrderPastePreviewItem,
+  type StoreOrderPasteQuantityMode,
+  type StoreOrderPasteReturnInfo,
+} from './pastePreview'
+import { buildReturnPayloadFields } from './storeOrderReturnLogic'
 
 export interface StoreOrderPasteOptimisticPending {
   jobId: string
@@ -11,6 +17,8 @@ interface BuildPasteOptimisticRowsOptions {
   previewItems: StoreOrderPastePreviewItem[]
   targetField: StoreOrderPasteTargetField
   quantityMode?: StoreOrderPasteQuantityMode
+  /** 本次导入的退货行共用的原因 / 处置 / 备注；临时预览行据此显示退货原因。 */
+  returnInfo?: StoreOrderPasteReturnInfo
 }
 
 function toNumber(value: number | undefined | null) {
@@ -69,14 +77,17 @@ function applyPasteQuantity(
   item: StoreOrderPastePreviewItem,
   targetField: StoreOrderPasteTargetField,
   quantityMode: StoreOrderPasteQuantityMode,
+  returnInfo: StoreOrderPasteReturnInfo | undefined,
 ) {
   const writeQuantity = getPasteSubmitQuantity(item, quantityMode)
   const currentQuantity = targetField === 'quantity' ? toNumber(line.quantity) : toNumber(line.allocQuantity)
-  const nextQuantity = item.action === 'append' ? currentQuantity + writeQuantity : writeQuantity
+  // 退货行固定按「覆盖」写入（设置为 −N），与提交给后端的口径一致。
+  const nextQuantity = item.action === 'append' && !item.isReturn ? currentQuantity + writeQuantity : writeQuantity
   const nextLine: StoreOrderDetailLine = {
     ...line,
     importPrice: item.price ?? line.importPrice,
     [targetField]: nextQuantity,
+    ...(item.isReturn ? buildReturnPayloadFields(nextQuantity, returnInfo ?? {}) : {}),
   }
 
   return recalculateLine(nextLine)
@@ -87,6 +98,7 @@ export function buildPasteOptimisticRows({
   previewItems,
   targetField,
   quantityMode = 'direct',
+  returnInfo,
 }: BuildPasteOptimisticRowsOptions): StoreOrderDetailLine[] {
   const lineMap = new Map<string, StoreOrderDetailLine>()
   const rowOrder: string[] = []
@@ -108,7 +120,7 @@ export function buildPasteOptimisticRows({
 
     const productCodeKey = productCode.toLocaleLowerCase()
     const baseLine = lineMap.get(productCodeKey) ?? createLineFromPreview(item, targetField)
-    const nextLine = applyPasteQuantity(baseLine, item, targetField, quantityMode)
+    const nextLine = applyPasteQuantity(baseLine, item, targetField, quantityMode, returnInfo)
     lineMap.set(productCodeKey, nextLine)
 
     // 当前页不存在但本次 Excel 有效的商品也要临时显示，给用户即时反馈。

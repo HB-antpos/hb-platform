@@ -21,7 +21,7 @@ for (let index = source.indexOf('{', start); index < source.length; index += 1) 
 }
 assert.notEqual(end, -1, 'could not extract patched DatabaseLauncher method');
 const actualMethod = source.slice(start, end);
-const patchText = readFileSync(new URL('../patches/expo-updates+29.0.20.patch', import.meta.url), 'utf8');
+const patchText = readFileSync(new URL('../patches/expo-updates+58.0.23.patch', import.meta.url), 'utf8');
 assert.equal((patchText.match(/^diff --git /gm) ?? []).length, 1, 'OTA patch must contain only DatabaseLauncher.kt');
 test('native patch keeps exact embedded identity and existing launch gates', () => {
   assert.match(patchText, /^diff --git a\/node_modules\/expo-updates\/android\/src\/main\/java\/expo\/modules\/updates\/launcher\/DatabaseLauncher\.kt /m);
@@ -39,10 +39,11 @@ import kotlin.coroutines.*
 data class Uri(val value: String)
 class Context
 class JSONObject(val value: String)
-enum class UpdateStatus { PENDING, READY, EMBEDDED }
-class UpdateEntity(val id: String, val runtimeVersion: String, val status: UpdateStatus, val commitTime: Long, val manifestFilter: String)
+enum class UpdateStatus { PENDING, READY, EMBEDDED, DEVELOPMENT }
+class UpdateEntity(val id: String, val runtimeVersion: String, val status: UpdateStatus, val commitTime: Long, val manifestFilter: String) { fun debugInfo() = id }
 class UpdatesConfiguration(val scopeKey: String, val hasEmbeddedUpdate: Boolean, val updateUrl: Uri, val originalEmbeddedUpdateUrl: Uri, private val runtime: String) { fun getRuntimeVersion() = runtime }
-class UpdateDao(private val updates: List<UpdateEntity>) { suspend fun loadLaunchableUpdatesForScope(scope: String) = updates.filter { it.status == UpdateStatus.READY || it.status == UpdateStatus.EMBEDDED } }
+class UpdateDao(private val updates: List<UpdateEntity>) { suspend fun loadLaunchableUpdatesForScope(scope: String) = updates.filter { it.status == UpdateStatus.READY || it.status == UpdateStatus.EMBEDDED }; suspend fun loadLaunchAssetForUpdate(id: String): Any? = Any() }
+class Logger { fun warn(message: String) {} }
 class UpdatesDatabase(private val dao: UpdateDao) { fun updateDao() = dao }
 class EmbeddedUpdate(val updateEntity: UpdateEntity)
 object EmbeddedManifestUtils { var current: EmbeddedUpdate? = null; fun getOriginalEmbeddedUpdate(context: Context, configuration: UpdatesConfiguration) = current }
@@ -51,6 +52,7 @@ object SelectionPolicies { fun matchesFilters(update: UpdateEntity, filters: JSO
 interface SelectionPolicy { fun selectUpdateToLaunch(updates: List<UpdateEntity>, filters: JSONObject?): UpdateEntity? }
 class NullSelectionPolicy : SelectionPolicy { override fun selectUpdateToLaunch(updates: List<UpdateEntity>, filters: JSONObject?) = updates.firstOrNull { it.status == UpdateStatus.READY && it.manifestFilter == filters?.value && it.id.startsWith("ota-") } }
 class DatabaseLauncherHarness(private val context: Context, private val configuration: UpdatesConfiguration, private val selectionPolicy: SelectionPolicy) {
+private val logger = Logger()
 ${actualMethod}
 }
 fun runSuspend(block: suspend () -> UpdateEntity?): UpdateEntity? { var result: Result<UpdateEntity?>? = null; block.startCoroutine(object : Continuation<UpdateEntity?> { override val context = EmptyCoroutineContext; override fun resumeWith(value: Result<UpdateEntity?>) { result = value } }); return result!!.getOrThrow() }

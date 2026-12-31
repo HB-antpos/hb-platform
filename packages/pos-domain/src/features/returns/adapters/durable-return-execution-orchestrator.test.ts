@@ -59,9 +59,10 @@ test("离线现金先耐久 prepare，成功后一次事务完成退货记录、
 test("完成事务按 WPF 规则冻结现金、券、卡及混合退款履约策略", async () => {
   const cases = [
     {
+      // 现金退款：自动打印退款小票并开钱箱。
       name: "现金",
       plan: planForMethods(["cash"]),
-      receiptKind: "none",
+      receiptKind: "refund-receipt",
       drawerRequired: true,
     },
     {
@@ -96,10 +97,10 @@ test("完成事务按 WPF 规则冻结现金、券、卡及混合退款履约策
       drawerRequired: true,
     },
     {
-      // 与 WPF 对齐：现金+退款券的混合退款同样打印退款券并开钱箱。
+      // 现金+退款券：退款小票 + 追加退款券券面（同一 print job），并开钱箱。
       name: "现金加券",
       plan: planForMethods(["cash", "voucher"]),
-      receiptKind: "refund-voucher",
+      receiptKind: "refund-receipt",
       drawerRequired: true,
     },
   ] as const;
@@ -112,11 +113,8 @@ test("完成事务按 WPF 规则冻结现金、券、卡及混合退款履约策
     assert.equal(outcome.status, "completed", item.name);
     const fulfilment = harness.ledger.completeInputs[0]!.fulfilment;
     assert.equal(fulfilment.receiptKind, item.receiptKind, item.name);
-    assert.equal(
-      fulfilment.printJobId !== null,
-      item.receiptKind !== "none",
-      item.name,
-    );
+    // 所有退款方式完成后都自动出票（现金 / 刷卡出退款小票，纯券出券面）。
+    assert.notEqual(fulfilment.printJobId, null, item.name);
     assert.equal(fulfilment.drawerRequired, item.drawerRequired, item.name);
     assert.equal(
       fulfilment.drawerEventId !== null,
@@ -338,10 +336,11 @@ test("最终事务已提交但响应丢失时读取同一 action，绝不生成�
   assert.equal(outcome.status, "completed");
   assert.equal(harness.ledger.completeInputs.length, 1);
   assert.equal(harness.cash.submitCalls.length, 1);
-  assert.equal(harness.ledger.completeInputs[0]?.fulfilment.printJobId, null);
+  // 现金退款同样自动打印退款小票（并开钱箱）。
+  assert.ok(harness.ledger.completeInputs[0]?.fulfilment.printJobId);
   assert.equal(
     harness.ledger.completeInputs[0]?.fulfilment.receiptKind,
-    "none",
+    "refund-receipt",
   );
   assert.equal(
     harness.ledger.completeInputs[0]?.fulfilment.drawerRequired,
@@ -584,11 +583,114 @@ test("不同门店、设备或收银员均不能恢复原 action", async () => {
   }
 });
 
+test("allowCrossCashierRecovery 开启：不同收银员可恢复原 action，退货单仍记原收银员；换店 / 换设备仍被拒", async () => {
+  const harness = createHarness({ extraOptions: { allowCrossCashierRecovery: true } });
+  harness.online.submitOutcomes = [{ status: "unknown", protectedRecoveryKey: null }];
+  const command = receiptCommand(onlineCardPlan());
+  await harness.orchestrator.execute(command);
+  harness.identity.current = {
+    ...harness.identity.current,
+    cashierId: "cashier-2",
+    cashierName: "Bob",
+    sessionEpoch: "next-shift",
+  };
+
+  const recovered = await harness.orchestrator.recover({ actionId: command.actionId, recoveryKey: null });
+  assert.equal(recovered.status, "completed");
+  assert.equal(harness.online.submitCalls.length, 1, "不重放 provider submit");
+  assert.equal(harness.online.recoverCalls.length, 1);
+  // 落单 / 对账仍取 action 冻结的原收银员，不是接手人。
+  assert.equal(harness.ledger.completeInputs.length, 1);
+  assert.equal((await harness.ledger.load(command.actionId))?.identity.cashierId, "cashier-1");
+
+  for (const changed of [{ storeCode: "S02" }, { deviceCode: "IPAD-2" }] as const) {
+    const other = createHarness({ extraOptions: { allowCrossCashierRecovery: true } });
+    other.online.submitOutcomes = [{ status: "unknown", protectedRecoveryKey: null }];
+    const otherCommand = receiptCommand(onlineCardPlan());
+    await other.orchestrator.execute(otherCommand);
+    other.identity.current = { ...other.identity.current, ...changed, sessionEpoch: "x" };
+    await assert.rejects(
+      () => other.orchestrator.recover({ actionId: otherCommand.actionId, recoveryKey: null }),
+      hasReturnCode("RETURN_SESSION_EXPIRED"),
+    );
+    assert.equal(other.online.recoverCalls.length, 0);
+  }
+});
+
+test("allowCrossCashierRecovery 开启：不同收银员可 resolveUnknown；默认关闭仍抛 RETURN_SESSION_EXPIRED（手持行为不变）", async () => {
+  const resolved: string[] = [];
+  const supervisorResolution = {
+    async resolve(record: { actionId: string; requestingActor: { cashierId: string } }) {
+      resolved.push(`${record.actionId}:${record.requestingActor.cashierId}`);
+      return "waiting" as const;
+    },
+  };
+  const authorization = {
+    authorizationId: "auth-1",
+    supervisorActor: { cashierId: "cashier-2", cashierName: "Bob", userGuid: null },
+    requestingActor: { cashierId: "cashier-2", cashierName: "Bob", userGuid: null },
+  };
+  for (const allow of [true, false]) {
+    const harness = createHarness({
+      extraOptions: { supervisorResolution, ...(allow ? { allowCrossCashierRecovery: true } : {}) },
+    });
+    harness.online.submitOutcomes = [{ status: "unknown", protectedRecoveryKey: null }];
+    const command = receiptCommand(onlineCardPlan());
+    await harness.orchestrator.execute(command);
+    harness.identity.current = { ...harness.identity.current, cashierId: "cashier-2", cashierName: "Bob", sessionEpoch: "n" };
+    const attempt = harness.orchestrator.resolveUnknown({
+      actionId: command.actionId,
+      finding: "keep-waiting",
+      evidenceReference: "receipt",
+      note: "note",
+      authorization,
+    });
+    if (allow) {
+      assert.equal((await attempt).status, "unknown");
+      assert.deepEqual(resolved, [`${command.actionId}:cashier-2`]);
+    } else {
+      await assert.rejects(() => attempt, hasReturnCode("RETURN_SESSION_EXPIRED"));
+    }
+  }
+});
+
+test("classifyTerminalRecoveryBlocked：新退货撞唯一索引映射成 RETURN_TERMINAL_RECOVERY_BLOCKED，未写入、未动钱；默认关闭保持原异常", async () => {
+  const unique = new Error(
+    "UNIQUE constraint failed: return_actions.store_code, return_actions.device_code",
+  );
+  const enabled = createHarness({ extraOptions: { classifyTerminalRecoveryBlocked: true } });
+  enabled.ledger.prepareFailure = unique;
+  await assert.rejects(
+    () => enabled.orchestrator.execute(receiptCommand(onlineCardPlan())),
+    hasReturnCode("RETURN_TERMINAL_RECOVERY_BLOCKED"),
+  );
+  assert.equal(enabled.online.prepareCalls.length, 0);
+  assert.equal(enabled.online.submitCalls.length, 0);
+
+  // 其他账本异常（非该唯一约束）不被误判成「本机有未结退货」。
+  const other = createHarness({ extraOptions: { classifyTerminalRecoveryBlocked: true } });
+  other.ledger.prepareFailure = new Error("disk I/O error");
+  await assert.rejects(
+    () => other.orchestrator.execute(receiptCommand(onlineCardPlan())),
+    (error: unknown) => error instanceof Error && error.message === "disk I/O error",
+  );
+
+  // 默认关闭（手持端）：原样抛出底层异常。
+  const disabled = createHarness();
+  disabled.ledger.prepareFailure = unique;
+  await assert.rejects(
+    () => disabled.orchestrator.execute(receiptCommand(onlineCardPlan())),
+    (error: unknown) => error === unique,
+  );
+});
+
 function createHarness(input: Readonly<{
   onAllocationFinalized?(input: Readonly<{
     action: DurableReturnAction;
     allocation: DurableReturnAllocation;
   }>): Promise<boolean>;
+  /** 额外的执行器选项（如默认关闭的 allowCrossCashierRecovery / classifyTerminalRecoveryBlocked）。 */
+  extraOptions?: Partial<DurableReturnExecutionOptions>;
 }> = {}): Readonly<{
   orchestrator: DurableReturnExecutionOrchestrator;
   ledger: MemoryReturnLedger;
@@ -618,6 +720,7 @@ function createHarness(input: Readonly<{
     createOpaqueId: (kind) => `${kind}-${++nextId}`,
     nowIso: () => "2026-07-28T01:02:03.000Z",
     onAllocationFinalized: input.onAllocationFinalized,
+    ...input.extraOptions,
   };
   return {
     orchestrator: new DurableReturnExecutionOrchestrator(options),
@@ -769,6 +872,8 @@ class MemoryReturnLedger implements ReturnExecutionLedgerPort {
   public failRecordOutcomeOnce = false;
   public loseSubmittedResponseOnce = false;
   public loseCompleteResponseOnce = false;
+  /** 非 null 时 prepareOrLoad 对「新」action 抛出该错误（模拟账本唯一索引拒绝），不写入任何记录。 */
+  public prepareFailure: Error | null = null;
   private readonly records = new Map<string, DurableReturnAction>();
 
   public constructor(private readonly events: string[]) {}
@@ -779,6 +884,7 @@ class MemoryReturnLedger implements ReturnExecutionLedgerPort {
     this.prepareInputs.push(clone(draft));
     const existing = this.records.get(draft.actionId);
     if (existing) return clone(existing);
+    if (this.prepareFailure) throw this.prepareFailure;
     this.events.push("ledger:prepare");
     const created: DurableReturnAction = {
       ...clone(draft),

@@ -9,7 +9,7 @@ namespace BlazorApp.Api.Tests
 {
     /// <summary>
     /// 打卡设备 ID 与「共用设备」标记：打卡请求带的设备 ID 要落库（去空白、截到列宽），
-    /// 店长看打卡列表时同一台手机登录过多个账号的打卡带标记；标记查询出错不能拖垮打卡列表。
+    /// 店长看打卡列表时，当天同一台手机上用过多个账号的打卡带标记；标记查询出错不能拖垮打卡列表。
     /// 夹具与造数方法共用 AttendanceReactServiceTests。
     /// </summary>
     public sealed partial class AttendanceReactServiceTests
@@ -74,9 +74,12 @@ namespace BlazorApp.Api.Tests
             var own = CreateStoredPunchForSchedule(
                 "own-in", null!, "BRI", "manager-user", "ClockIn", new DateTime(2026, 5, 18, 9, 5, 0));
             own.DeviceId = "hbmobile-own-phone";
+            var nextDay = CreateStoredPunchForSchedule(
+                "next-day-in", null!, "BRI", "staff-user", "ClockIn", new DateTime(2026, 5, 19, 8, 0, 0));
+            nextDay.DeviceId = SharedPhone;
             var legacy = CreateStoredPunchForSchedule(
                 "legacy-in", null!, "BRI", "staff-user", "ClockIn", new DateTime(2026, 5, 19, 9, 0, 0));
-            await _db.Insertable(new[] { shared, own, legacy }).ExecuteCommandAsync();
+            await _db.Insertable(new[] { shared, own, nextDay, legacy }).ExecuteCommandAsync();
 
             var result = await CreateService("manager-user", "manager", "StoreManager")
                 .GetPunchesAsync(new AttendancePunchQueryDto { StoreCode = "BRI" });
@@ -84,7 +87,14 @@ namespace BlazorApp.Api.Tests
             Assert.True(result.Success, result.Message);
             var byGuid = result.Data!.ToDictionary(item => item.PunchGuid);
             Assert.Equal(2, byGuid["shared-in"].SharedDeviceAccountCount);
+            // 名单要能直接认出是谁：打卡人在前，姓名口径与员工列一致。
+            Assert.Equal(
+                new[] { "staff-user", "manager-user" },
+                byGuid["shared-in"].SharedDeviceAccounts!.Select(item => item.UserGuid));
+            Assert.All(byGuid["shared-in"].SharedDeviceAccounts!, item => Assert.False(string.IsNullOrWhiteSpace(item.EmployeeName)));
             Assert.Null(byGuid["own-in"].SharedDeviceAccountCount);
+            // 第二天只有本人在用这台手机：前一天共用过不能带到今天。
+            Assert.Null(byGuid["next-day-in"].SharedDeviceAccountCount);
             // 旧版 App 打的卡没有设备 ID：证据不足，不标记。
             Assert.Null(byGuid["legacy-in"].SharedDeviceAccountCount);
         }
@@ -127,11 +137,12 @@ namespace BlazorApp.Api.Tests
             // 先确认今日视图里确实有这条带设备 ID 的打卡，避免对空集合的断言空转。
             Assert.Contains(result.Data!.Punches, punch => punch.PunchGuid == "shared-in");
             Assert.All(result.Data.Punches, punch => Assert.Null(punch.SharedDeviceAccountCount));
+            Assert.All(result.Data.Punches, punch => Assert.Null(punch.SharedDeviceAccounts));
         }
 
         private async Task SeedDeviceFlagLoginsAsync()
         {
-            // staff-user 与 manager-user 先后在同一台手机上登录过（打卡日 2026-05-18 之前）。
+            // staff-user 与 manager-user 在打卡当天（门店当地 2026-05-18，UTC 还是 17 日）先后登录过同一台手机。
             await _db.Insertable(new[]
             {
                 new UserLoginDeviceRecord
@@ -139,7 +150,7 @@ namespace BlazorApp.Api.Tests
                     HardwareId = SharedPhone,
                     UserGuid = "manager-user",
                     LoginSource = "AppLogin",
-                    LoginAtUtc = new DateTime(2026, 5, 1, 0, 0, 0, DateTimeKind.Utc),
+                    LoginAtUtc = new DateTime(2026, 5, 17, 18, 0, 0, DateTimeKind.Utc),
                     CreatedAt = DateTime.UtcNow,
                 },
                 new UserLoginDeviceRecord

@@ -23,7 +23,8 @@ internal sealed record ExpoPushMessage(
 /// <summary>
 /// 把一条通知 + 一个令牌变成 Expo 消息的<b>纯函数</b>集合（不碰数据库、网络、时钟），便于单测隐私规则。
 /// <para>
-/// 隐私：类型命中 <see cref="ExpoPushOptions.SensitiveTypePrefixes"/> 的通知（默认 <c>face.</c>、<c>approval.</c>），
+/// 隐私：类型命中 <see cref="ExpoPushOptions.SensitiveTypePrefixes"/> 的通知（默认 <c>face.</c>、<c>approval.</c>、<c>device-agent.</c>；
+/// <see cref="ExpoPushOptions.NonSensitiveTypes"/> 里精确列出的类型除外，默认是设备管家电池告警与电池每日汇总），
 /// 推送 title / body 一律换成通用英文文案，<c>data</c> 只放 <c>notificationId</c> 与 <c>type</c>，不合并通知的 DataJson
 /// （里面有 taskId / storeCode / entryId 等标识）。原因：推送会显示在锁屏上，旁人看得到；并且会经过第三方 Expo 服务器。
 /// 点开通知后 App 凭登录态从收件箱接口拉取完整内容。
@@ -36,6 +37,9 @@ internal static class ExpoPushContent
 
     /// <summary>敏感类型推送的通用正文。</summary>
     internal const string GenericBody = "You have a new notification. Open the app to view it.";
+
+    /// <summary>名单比对提醒的正文：只说店里有提醒，不提照片、比对、相似度与门店。</summary>
+    internal const string FaceHitBody = "Store alert. Open the app to view it.";
 
     /// <summary><c>data</c> 的 UTF-8 序列化大小上限（Expo 单条消息总上限 4096 字节）。</summary>
     internal const int MaxDataBytes = 4096;
@@ -57,6 +61,11 @@ internal static class ExpoPushContent
     {
         var sensitive = options.IsSensitiveType(notification.Type);
         var (title, body) = ResolveText(sensitive, notification.Title, notification.Body);
+        if (sensitive && notification.Type == AppNotificationTypes.FaceUnwelcomeHit)
+        {
+            body = FaceHitBody;
+        }
+
         return new ExpoPushMessage(
             To: token,
             Title: title,

@@ -1,12 +1,20 @@
 import { beforeEach, expect, jest, test } from "@jest/globals";
 import {
+  act,
   fireEvent,
   render,
   waitFor,
 } from "@testing-library/react-native";
 import { StyleSheet } from "react-native";
 
-import ReturnsRoute from "../../../app/returns";
+import ReturnsRoute from "../../../app/(pos)/returns";
+
+import type { PosNavModel } from "@/ui/shell/pos-app-rail";
+import {
+  PosNavigationContext,
+  type PosNavigationContextValue,
+} from "@/ui/shell/pos-navigation-context";
+import { PosShellChromeStore, PosShellHost } from "@/ui/shell/pos-shell-host";
 
 let mockRuntime: any;
 let mockActiveCashier: any;
@@ -17,6 +25,35 @@ const mockSignOut = jest.fn();
 const mockCreatePresenter = jest.fn<() => Promise<any>>();
 const mockDestroyPresenter = jest.fn();
 const mockRouterDismissTo = jest.fn();
+
+let mockBleScanOptions: any;
+let mockHidCaptureProps: any;
+// 扫码路由桥依赖真实导航容器；路由测试只关心页面把码交给了谁，所以替换成可调用的 mock。
+jest.mock("@/ui/scanner/scanner-route-bridge", () => ({
+  RouteHidScannerCapture: (props: unknown) => {
+    mockHidCaptureProps = props;
+    return null;
+  },
+  useRouteBleScan: (options: unknown) => {
+    mockBleScanOptions = options;
+  },
+}));
+
+// 外壳的侧栏 / 顶栏换成假组件：这里只验证出错页向常驻外壳登记了什么。
+jest.mock("@/ui/shell/pos-app-rail", () => {
+  const { Text: MockText } =
+    jest.requireActual<typeof import("react-native")>("react-native");
+  return {
+    PosAppRail: (props: { active: string }) => (
+      <MockText testID="mock-rail">{`rail:${props.active}`}</MockText>
+    ),
+  };
+});
+jest.mock("@/ui/shell/status-strip", () => {
+  const { Text: MockText } =
+    jest.requireActual<typeof import("react-native")>("react-native");
+  return { PosStatusStrip: () => <MockText testID="mock-status-strip" /> };
+});
 
 jest.mock("expo-router", () => {
   const React = jest.requireActual<typeof import("react")>("react");
@@ -78,19 +115,21 @@ jest.mock("@/features/returns", () => {
   };
 });
 
-jest.mock("@/ui/screens/bootstrap-screen", () => {
+jest.mock("@/ui/screens/pos-route-loading-screen", () => {
   const React = jest.requireActual<typeof import("react")>("react");
   const { Text } =
     jest.requireActual<typeof import("react-native")>("react-native");
   return {
-    BootstrapScreen: () =>
-      React.createElement(Text, { testID: "bootstrap" }, "bootstrap"),
+    PosRouteLoadingScreen: ({ active }: { active: string }) =>
+      React.createElement(Text, { testID: "route-loading" }, active),
   };
 });
 
 beforeEach(() => {
   jest.clearAllMocks();
   mockReturnScreenProps = null;
+  mockHidCaptureProps = undefined;
+  mockBleScanOptions = undefined;
   mockSearchParams = {};
   mockActiveCashier = {
     cashierId: "C1",
@@ -112,7 +151,8 @@ test("available 时保持稳定加载占位，异步创建窄 presenter 并在�
   mockCreatePresenter.mockReturnValueOnce(pending.promise);
   const screen = await render(<ReturnsRoute />);
 
-  expect(screen.getByTestId("bootstrap")).toBeTruthy();
+  // 占位提前高亮「退货」：外壳左侧栏不会在 presenter 建好前消失。
+  expect(screen.getByTestId("route-loading").props.children).toBe("returns");
   pending.resolve({ destroy: mockDestroyPresenter });
   await waitFor(() => {
     expect(screen.getByTestId("return-screen")).toBeTruthy();
@@ -121,6 +161,7 @@ test("available 时保持稳定加载占位，异步创建窄 presenter 并在�
   expect(mockCreatePresenter).toHaveBeenCalledWith();
   expect(Object.keys(mockReturnScreenProps).sort()).toEqual([
     "onBack",
+    "onManualInputFocusChange",
     "presenter",
   ]);
 
@@ -129,6 +170,36 @@ test("available 时保持稳定加载占位，异步创建窄 presenter 并在�
 
   await screen.unmount();
   expect(mockDestroyPresenter).toHaveBeenCalledTimes(1);
+});
+
+test("在常驻外壳里退货出错页仍登记左侧栏并高亮退货，侧栏不会消失", async () => {
+  mockRuntime = readyRuntime({
+    status: "unavailable",
+    reason: "SUPERVISOR_AUTHENTICATION_MISSING",
+  });
+  const model: PosNavModel = { entries: [], pinned: [] };
+  const navigation: PosNavigationContextValue = {
+    appVersionLabel: null,
+    language: "zh",
+    model,
+    openSales: () => undefined,
+    switchLanguage: () => undefined,
+  };
+  const store = new PosShellChromeStore();
+  const screen = await render(
+    <PosNavigationContext.Provider value={navigation}>
+      <PosShellHost store={store}>
+        <ReturnsRoute />
+      </PosShellHost>
+    </PosNavigationContext.Provider>,
+  );
+
+  await waitFor(() => {
+    expect(screen.getByTestId("returns-route-error")).toBeTruthy();
+  });
+  expect(store.getSnapshot()).toMatchObject({ active: "returns", model });
+  expect(screen.getByTestId("mock-rail")).toHaveTextContent("rail:returns");
+  await screen.unmount();
 });
 
 test("returns unavailable 时显示可恢复错误并允许返回销售", async () => {
@@ -211,7 +282,7 @@ test("Returns.View 明确拒绝时退回既有销售页，不清空 cashier 或 
   expect(screen.queryByTestId("returns-route-error")).toBeNull();
 });
 
-test("route 只向 ReturnScreen 传 presenter/back，不读取或泄露私有依赖", async () => {
+test("route 只向 ReturnScreen 传 presenter/back/输入框焦点回调，不读取或泄露私有依赖", async () => {
   const privateAccess = jest.fn();
   const returns = {
     status: "available",
@@ -240,6 +311,7 @@ test("route 只向 ReturnScreen 传 presenter/back，不读取或泄露私有依
   expect(mockCreatePresenter).toHaveBeenCalledWith();
   expect(mockReturnScreenProps).toEqual({
     onBack: expect.any(Function),
+    onManualInputFocusChange: expect.any(Function),
     presenter: expect.objectContaining({
       destroy: mockDestroyPresenter,
     }),
@@ -272,3 +344,152 @@ function deferred<T>(): Readonly<{
     resolve: resolvePromise,
   };
 }
+
+function bleReturnPresenter(state: Record<string, unknown>) {
+  return {
+    destroy: mockDestroyPresenter,
+    getState: () => ({ busy: false, phase: "search", mode: "receipt", ...state }),
+    loadReceipt: jest.fn(async (_query: string) => true),
+    addNoReceiptProduct: jest.fn(async (_query: string) => true),
+  };
+}
+
+test("BLE 扫码枪：有小票模式扫小票条码直接查单，无小票模式扫商品码直接加行", async () => {
+  for (const [mode, expectLoad] of [["receipt", true], ["no-receipt", false]] as const) {
+    const presenter = bleReturnPresenter({ mode });
+    mockCreatePresenter.mockResolvedValueOnce(presenter);
+    mockBleScanOptions = undefined;
+    const screen = await render(<ReturnsRoute />);
+    await waitFor(() => {
+      expect(screen.getByTestId("return-screen")).toBeTruthy();
+    });
+
+    expect(mockBleScanOptions.path).toBe("/returns");
+    // 没有输入框聚焦时由 RouteHidScannerCapture 统一收码（含 BLE 来源），BLE 单独订阅此时关闭，避免一个码处理两次。
+    expect(mockBleScanOptions.enabled).toBe(false);
+    // 输入框聚焦（HID 让位）后，BLE 订阅接手：蓝牙数据模式的枪仍能扫进来。
+    await act(async () => {
+      mockReturnScreenProps.onManualInputFocusChange(true);
+    });
+    expect(mockBleScanOptions.enabled).toBe(true);
+    mockBleScanOptions.onScan("6E0F13AB");
+    expect(presenter.loadReceipt).toHaveBeenCalledTimes(expectLoad ? 1 : 0);
+    expect(presenter.addNoReceiptProduct).toHaveBeenCalledTimes(expectLoad ? 0 : 1);
+    expect(
+      (expectLoad ? presenter.loadReceipt : presenter.addNoReceiptProduct).mock.calls[0]?.[0],
+    ).toBe("6E0F13AB");
+    await screen.unmount();
+  }
+});
+
+test("BLE 扫码枪：提交中 / 结果页 / 处理中的退货页不处理扫码，避免打断正在进行的退款", async () => {
+  for (const state of [
+    { busy: true },
+    { phase: "submitting" },
+    { phase: "unknown" },
+    { phase: "success" },
+    { phase: "failed" },
+  ]) {
+    const presenter = bleReturnPresenter(state);
+    mockCreatePresenter.mockResolvedValueOnce(presenter);
+    const screen = await render(<ReturnsRoute />);
+    await waitFor(() => {
+      expect(screen.getByTestId("return-screen")).toBeTruthy();
+    });
+
+    mockBleScanOptions.onScan("6E0F13AB");
+    expect(presenter.loadReceipt).not.toHaveBeenCalled();
+    expect(presenter.addNoReceiptProduct).not.toHaveBeenCalled();
+    await screen.unmount();
+  }
+});
+
+test("HID 扫码枪：不要求光标在输入框内，全局捕获整码后有小票查单、无小票加行", async () => {
+  for (const [mode, expectLoad] of [["receipt", true], ["no-receipt", false]] as const) {
+    const presenter = bleReturnPresenter({ mode });
+    mockCreatePresenter.mockResolvedValueOnce(presenter);
+    mockHidCaptureProps = undefined;
+    const screen = await render(<ReturnsRoute />);
+    await waitFor(() => {
+      expect(screen.getByTestId("return-screen")).toBeTruthy();
+    });
+
+    // 没有任何输入框聚焦：HID 全局捕获开着，用 product 场景，只挂在 /returns。
+    expect(mockHidCaptureProps.path).toBe("/returns");
+    expect(mockHidCaptureProps.context).toBe("product");
+    expect(mockHidCaptureProps.enabled).toBe(true);
+    mockHidCaptureProps.onScan("6E0F13AB", "hid");
+    expect(presenter.loadReceipt).toHaveBeenCalledTimes(expectLoad ? 1 : 0);
+    expect(presenter.addNoReceiptProduct).toHaveBeenCalledTimes(expectLoad ? 0 : 1);
+    expect(
+      (expectLoad ? presenter.loadReceipt : presenter.addNoReceiptProduct).mock.calls[0]?.[0],
+    ).toBe("6E0F13AB");
+    await screen.unmount();
+  }
+});
+
+test("HID 扫码枪：提交中 / 结果页 / 处理中的退货页同样不处理全局捕获到的码", async () => {
+  for (const state of [
+    { busy: true },
+    { phase: "submitting" },
+    { phase: "unknown" },
+    { phase: "success" },
+    { phase: "failed" },
+  ]) {
+    const presenter = bleReturnPresenter(state);
+    mockCreatePresenter.mockResolvedValueOnce(presenter);
+    const screen = await render(<ReturnsRoute />);
+    await waitFor(() => {
+      expect(screen.getByTestId("return-screen")).toBeTruthy();
+    });
+
+    mockHidCaptureProps.onScan("6E0F13AB", "hid");
+    expect(presenter.loadReceipt).not.toHaveBeenCalled();
+    expect(presenter.addNoReceiptProduct).not.toHaveBeenCalled();
+    await screen.unmount();
+  }
+});
+
+test("输入框聚焦时 HID 全局捕获让位、BLE 订阅接手；失焦后恢复，两者任何时刻只开一个", async () => {
+  jest.useFakeTimers();
+  try {
+    const presenter = bleReturnPresenter({ mode: "receipt" });
+    mockCreatePresenter.mockResolvedValueOnce(presenter);
+    const screen = await render(<ReturnsRoute />);
+    await waitFor(() => {
+      expect(screen.getByTestId("return-screen")).toBeTruthy();
+    });
+    expect(typeof mockReturnScreenProps.onManualInputFocusChange).toBe("function");
+    expect(mockHidCaptureProps.enabled).toBe(true);
+    expect(mockBleScanOptions.enabled).toBe(false);
+
+    // 光标进入输入框：键盘模式的枪直接往输入框打字，隐藏输入让位；蓝牙枪仍要有租约才收得到码。
+    await act(async () => {
+      mockReturnScreenProps.onManualInputFocusChange(true);
+    });
+    expect(mockHidCaptureProps.enabled).toBe(false);
+    expect(mockBleScanOptions.enabled).toBe(true);
+    mockBleScanOptions.onScan("6E0F13AB");
+    expect(presenter.loadReceipt).toHaveBeenCalledTimes(1);
+
+    // 失焦要等下一轮事件循环才恢复：输入框之间交接（先 blur 再 focus）时不让隐藏输入抢焦点。
+    await act(async () => {
+      mockReturnScreenProps.onManualInputFocusChange(false);
+    });
+    expect(mockHidCaptureProps.enabled).toBe(false);
+    await act(async () => {
+      mockReturnScreenProps.onManualInputFocusChange(true);
+      jest.runOnlyPendingTimers();
+    });
+    expect(mockHidCaptureProps.enabled).toBe(false);
+    await act(async () => {
+      mockReturnScreenProps.onManualInputFocusChange(false);
+      jest.runOnlyPendingTimers();
+    });
+    expect(mockHidCaptureProps.enabled).toBe(true);
+    expect(mockBleScanOptions.enabled).toBe(false);
+    await screen.unmount();
+  } finally {
+    jest.useRealTimers();
+  }
+});

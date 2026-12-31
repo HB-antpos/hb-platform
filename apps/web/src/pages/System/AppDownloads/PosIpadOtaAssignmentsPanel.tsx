@@ -29,6 +29,7 @@ import { appUpdatePolicyService } from '../../../services/appUpdatePolicyService
 import type {
   AppUpdateTargetStoreOption,
   PosIpadOtaAssignment,
+  PosIpadOtaPlatform,
   PosIpadOtaRelease,
   PosIpadOtaTargetDeviceOption,
 } from '../../../types/appUpdatePolicy'
@@ -43,7 +44,9 @@ import {
   buildUpdatePosIpadOtaAssignmentRequest,
   classifyPosIpadOtaAssignmentError,
   filterAssignableReleases,
+  formatPosIpadOtaReleaseLabel,
   isExpiresAtValid,
+  keepPosIpadOtaPlatformRows,
   OTA_ASSIGNMENT_NOTE_MAX_LENGTH,
   OTA_ASSIGNMENT_RELEASE_MESSAGE_MAX_LENGTH,
   parseUtcTimestamp,
@@ -65,7 +68,9 @@ const DEVICE_SEARCH_DEBOUNCE_MS = 300
 
 interface PosIpadOtaAssignmentsPanelProps {
   canManage: boolean
-  /** 已登记的 OTA 发布（由外层统一加载，覆盖与基线共用同一份）。 */
+  /** 当前平台：覆盖列表与设备候选只取该平台（ios = iPad / android = 安卓平板）。 */
+  platform: PosIpadOtaPlatform
+  /** 已登记的 OTA 发布（由外层按同一平台统一加载，覆盖与基线共用同一份）。 */
   releases: PosIpadOtaRelease[]
   /** 外层发布列表是否已成功加载；未就绪时不允许新增 / 修改覆盖。 */
   releasesReady: boolean
@@ -86,10 +91,6 @@ type ModalState =
   | { mode: 'create'; assignment: null }
   | { mode: 'edit'; assignment: PosIpadOtaAssignment }
 
-function formatReleaseLabel(release: PosIpadOtaRelease) {
-  return `${release.channel} · ${release.runtimeVersion} · ${release.iosUpdateId.slice(0, 8)}`
-}
-
 function storeLabel(store: AppUpdateTargetStoreOption) {
   return `${store.storeCode} · ${store.storeName}`
 }
@@ -109,6 +110,7 @@ function describeTarget(assignment: PosIpadOtaAssignment, unknownStore: string) 
 interface AssignmentFormModalProps {
   state: ModalState
   saving: boolean
+  platform: PosIpadOtaPlatform
   releases: PosIpadOtaRelease[]
   storeOptions: AppUpdateTargetStoreOption[]
   baselineRuntimeVersion: string | null
@@ -119,6 +121,7 @@ interface AssignmentFormModalProps {
 function AssignmentFormModal({
   state,
   saving,
+  platform,
   releases,
   storeOptions,
   baselineRuntimeVersion,
@@ -126,6 +129,7 @@ function AssignmentFormModal({
   onSubmit,
 }: AssignmentFormModalProps) {
   const { t } = useTranslation()
+  const platformName = t(`system.appDownloads.posOta.platform.${platform}`)
   const [form] = Form.useForm<PosIpadOtaAssignmentFormValue>()
   const editing = state.mode === 'edit' ? state.assignment : null
   const initialValues = useMemo(() => {
@@ -153,7 +157,7 @@ function AssignmentFormModal({
   const releaseOptions = useMemo(
     () => filterAssignableReleases(releases, baselineRuntimeVersion, editing?.releaseId)
       .map((release) => ({
-        label: formatReleaseLabel(release),
+        label: formatPosIpadOtaReleaseLabel(release),
         value: release.id,
       })),
     [baselineRuntimeVersion, editing?.releaseId, releases],
@@ -173,7 +177,9 @@ function AssignmentFormModal({
     setDeviceFailed(false)
     const result = await executeLatestRequestLane(
       deviceLaneRef.current,
+      // 设备候选只列当前平台（iPadOS / AndroidTablet），后端也会拒绝与发布平台不一致的设备。
       (signal) => appUpdatePolicyService.getPosIpadOtaTargetDevices(
+        platform,
         {
           storeGuid,
           keyword: debouncedKeyword,
@@ -198,13 +204,13 @@ function AssignmentFormModal({
       },
     )
     if (result.status === 'failed') {
-      console.error('Failed to load iPad OTA target devices', result.error)
+      console.error('Failed to load POS OTA target devices', platform, result.error)
       setDeviceFailed(true)
     }
     if (result.status !== 'stale') {
       setDeviceLoading(false)
     }
-  }, [debouncedKeyword, storeGuid])
+  }, [debouncedKeyword, platform, storeGuid])
 
   // 设备模式下，分店 / 关键字变化都从第 1 页重新拉取；切回分店模式则作废进行中的请求。
   useEffect(() => {
@@ -327,7 +333,7 @@ function AssignmentFormModal({
                 <Form.Item
                   name="storeGuid"
                   label={t(`${K}.form.deviceStore`)}
-                  extra={t(`${K}.form.deviceStoreHelp`)}
+                  extra={t(`${K}.form.deviceStoreHelp`, { platform: platformName })}
                 >
                   <Select
                     allowClear
@@ -369,7 +375,12 @@ function AssignmentFormModal({
                               </Button>
                             </Space>
                           )
-                          : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t(`${K}.form.deviceSearchEmpty`)} />
+                          : (
+                            <Empty
+                              image={Empty.PRESENTED_IMAGE_SIMPLE}
+                              description={t(`${K}.form.deviceSearchEmpty`, { platform: platformName })}
+                            />
+                          )
                     }
                     popupRender={(menu) => (
                       <>
@@ -474,6 +485,7 @@ function AssignmentFormModal({
 
 export default function PosIpadOtaAssignmentsPanel({
   canManage,
+  platform,
   releases,
   releasesReady,
   storeOptions,
@@ -492,17 +504,18 @@ export default function PosIpadOtaAssignmentsPanel({
     setStatus((current) => ({ ...current, loading: true, failed: false }))
     const result = await executeLatestRequestLane(
       laneRef.current,
-      (signal) => appUpdatePolicyService.getPosIpadOtaAssignments(signal),
-      (rows) => setAssignments(sortPosIpadOtaAssignments(rows)),
+      (signal) => appUpdatePolicyService.getPosIpadOtaAssignments(platform, signal),
+      // 只保留当前平台的覆盖：后端已按 platform 过滤，这里再防旧版接口把 iPad 覆盖混进安卓列表。
+      (rows) => setAssignments(sortPosIpadOtaAssignments(keepPosIpadOtaPlatformRows(rows, platform))),
     )
     if (result.status === 'applied') {
       setStatus({ loading: false, loaded: true, failed: false })
     } else if (result.status === 'failed') {
-      console.error('Failed to load iPad OTA assignments', result.error)
+      console.error('Failed to load POS OTA assignments', platform, result.error)
       setStatus((current) => ({ ...current, loading: false, failed: true }))
     }
     return result.status
-  }, [])
+  }, [platform])
 
   useEffect(() => {
     const lane = laneRef.current
@@ -553,6 +566,12 @@ export default function PosIpadOtaAssignmentsPanel({
         return false
       case 'target-invalid':
         message.error(t(`${K}.message.targetInvalid`))
+        return false
+      case 'platform-mismatch':
+        message.error(t('system.appDownloads.posOta.error.releasePlatformMismatch'))
+        return false
+      case 'platform-invalid':
+        message.error(t('system.appDownloads.posOta.error.platformInvalid'))
         return false
       default:
         message.error(t(`${K}.message.${fallbackKey}`))
@@ -895,6 +914,7 @@ export default function PosIpadOtaAssignmentsPanel({
           key={`${modalState.mode}:${modalState.assignment?.id ?? 'new'}:${modalState.assignment?.policyVersion ?? 0}`}
           state={modalState}
           saving={saving}
+          platform={platform}
           releases={releases}
           storeOptions={storeOptions}
           baselineRuntimeVersion={baselineRuntimeVersion}

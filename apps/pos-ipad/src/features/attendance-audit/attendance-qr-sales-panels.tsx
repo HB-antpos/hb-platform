@@ -6,8 +6,9 @@ import {
   Image,
   Modal,
   Text,
-  useWindowDimensions,
   View,
+  type StyleProp,
+  type ViewStyle,
 } from "react-native";
 import Svg, { Circle } from "react-native-svg";
 
@@ -24,6 +25,8 @@ import {
 
 import { PosButton } from "@/ui/controls/pos-button";
 import { PosPressable } from "@/ui/controls/pos-pressable";
+import { POS_RAIL_METRICS } from "@/ui/shell/pos-navigation";
+import { usePosViewport } from "@/ui/shell/pos-viewport-fit";
 import {
   createPosStyles,
   posColors,
@@ -338,7 +341,8 @@ export function AttendanceQrLoginCard({
 }: Readonly<{ language?: string; state: AttendanceQrState }>) {
   usePosThemeVersion();
   const t = useAttendanceQrCopy(language);
-  const { height } = useWindowDimensions();
+  // 登录页在缩放画布里，二维码大小按缩放前的排版高度算。
+  const { height } = usePosViewport();
   const qrSize = Math.min(
     ATTENDANCE_SALES_QR_SIZE,
     Math.max(176, height - 516),
@@ -470,18 +474,33 @@ export function AttendanceQrRailTile({
   disabled = false,
   language,
   onPress,
+  qrSize = RAIL_QR_SIZE,
+  showLabel = true,
   state,
+  style,
 }: Readonly<{
   active: boolean;
   disabled?: boolean;
   language?: string;
   onPress(): void;
+  /** 缩略码边长（默认 46）；收银页三栏右栏按各档行高传入。 */
+  qrSize?: number;
+  /**
+   * 是否在码下面写「考勤」二字。收银页三栏右栏只画二维码（false），
+   * 两栏左侧导航栏仍写字；读屏文案（accessibilityLabel）两种都念「考勤」。
+   */
+  showLabel?: boolean;
   state: AttendanceQrState;
+  /** 放进宽屏收银页最右栏的功能键网格时，由收银页覆盖尺寸（不再按侧栏预留的最小高度）。 */
+  style?: StyleProp<ViewStyle>;
 }>) {
   usePosThemeVersion();
   const t = useAttendanceQrCopy(language);
   const warning =
     state.kind === "clock-invalid" || state.kind === "setup-failed";
+  // 倒计时徽标跟着缩略码等比缩小（默认 46 码配 20 徽标），避免小码被徽标盖住太多。
+  const badgeSize = Math.max(14, Math.round((qrSize * 20) / RAIL_QR_SIZE));
+  const placeholderBox = { height: qrSize + 6, width: qrSize + 6 };
   return (
     <PosPressable
       accessibilityHint={t("panel.railHint")}
@@ -493,6 +512,7 @@ export function AttendanceQrRailTile({
       sound="navigate"
       style={({ pressed }) => [
         styles.railTile,
+        style,
         active && styles.railTileActive,
         pressed && !disabled && styles.railTilePressed,
       ]}
@@ -501,20 +521,20 @@ export function AttendanceQrRailTile({
       {hasImage(state) ? (
         <View style={styles.railQrFrame}>
           <QrWithCountdown
-            badgeSize={20}
+            badgeSize={badgeSize}
             imageTestID="sales-attendance-qr-rail-image"
-            qrSize={RAIL_QR_SIZE}
+            qrSize={qrSize}
             state={state}
             t={t}
           />
         </View>
       ) : (
-        <View style={styles.railIconBox}>
+        <View style={[styles.railIconBox, placeholderBox]}>
           <MaterialCommunityIcons
             accessible={false}
             color={warning ? posColors.red : posColors.mutedInk}
             name="qrcode"
-            size={34}
+            size={Math.round((qrSize * 34) / RAIL_QR_SIZE)}
           />
           <View
             style={[
@@ -524,9 +544,11 @@ export function AttendanceQrRailTile({
           />
         </View>
       )}
-      <Text style={[styles.railLabel, active && { color: posColors.accent }]}>
-        {t("panel.railLabel")}
-      </Text>
+      {showLabel ? (
+        <Text style={[styles.railLabel, active && { color: posColors.accent }]}>
+          {t("panel.railLabel")}
+        </Text>
+      ) : null}
     </PosPressable>
   );
 }
@@ -931,7 +953,8 @@ const styles = createPosStyles((colors) => ({
     borderWidth: 1.5,
     gap: 6,
     justifyContent: "center",
-    minHeight: 96,
+    // 侧栏按这个高度预留考勤格位置来算能固定几个入口，两处共用一个常量。
+    minHeight: POS_RAIL_METRICS.accessoryHeight,
     paddingVertical: 8,
   },
   railTileActive: {

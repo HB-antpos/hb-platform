@@ -1,7 +1,12 @@
 import type { ProductCodeMode } from '../../../../services/storeProductSetCodeMaintenanceService'
 import type { SetCodeDraftRow } from '../../ProductManagement/setCodeColumnPaste'
 
-export type MaintenanceSetCodeDraftRow = SetCodeDraftRow & {
+// setProductCode：子项商品编码，只用于套装进货价分摊预估的排序（与后端尾差归属一致），不参与保存
+export type LoadedSetCodeRow = SetCodeDraftRow & {
+  setProductCode?: string
+}
+
+export type MaintenanceSetCodeDraftRow = LoadedSetCodeRow & {
   sourceSetType: ProductCodeMode
 }
 
@@ -21,8 +26,8 @@ export function resolveProductSetCodeMaintenanceLoadState({
   typeTwoRows,
 }: {
   productType?: number | null
-  typeOneRows: SetCodeDraftRow[]
-  typeTwoRows: SetCodeDraftRow[]
+  typeOneRows: LoadedSetCodeRow[]
+  typeTwoRows: LoadedSetCodeRow[]
 }): ProductSetCodeMaintenanceLoadState {
   const normalizedTypeOneRows = typeOneRows.map((row) => ({ ...row, sourceSetType: 1 as const }))
   const normalizedTypeTwoRows = typeTwoRows.map((row) => ({

@@ -69,6 +69,66 @@ export async function renderRefundReceiptWithVouchers(input: Readonly<{
 }
 
 /**
+ * 退货履约物化后的打印消费：物化只把退款小票 / 券面 / 钱箱写成 Queued 任务，不会自己出纸，
+ * 必须再触发一次队列消费（销售提交后同理）。不等待打印机、失败只留耐久队列
+ * （启动 / 回前台 / 联网时会继续消费），绝不影响已完成的退款结果。
+ */
+export function drainPrintQueueAfterReturnFulfilment<T>(
+  drainPending: () => Promise<T>,
+  requestPrintDrain: () => Promise<unknown>,
+): () => Promise<T> {
+  return async () => {
+    const report = await drainPending();
+    try {
+      void requestPrintDrain().catch(() => undefined);
+    } catch {
+      // 同步抛错同样只保留队列，不回头改写退款结果。
+    }
+    return report;
+  };
+}
+
+/**
+ * 「重新打印上一单 / 精确订单补打」对退货单追加退款券面（与首次出票同口径）。
+ * - 不含退款券：原样返回；
+ * - 含退款券但反查不到冻结计划（如取消分期签发的券，不走退货履约）：保持原行为，只补小票；
+ * - 有冻结计划却渲染不出券面（材料缺失 / 打印机身份分歧）：整体抛错，失败关闭，
+ *   绝不只补出小票而让顾客拿不到代金券。
+ */
+export async function appendRefundVouchersToReprint<
+  P extends Readonly<{
+    orderGuid: string;
+    printerId: string;
+    receiptBytes: Uint8Array;
+  }>,
+>(
+  prepared: P | null,
+  deps: Readonly<{
+    hasRefundVoucherTender(orderGuid: string): Promise<boolean>;
+    resolveActionId(orderGuid: string): Promise<string | null>;
+    renderRefundVouchers(
+      actionId: string,
+      orderGuid: string,
+    ): Promise<RenderedReturnReceipt>;
+  }>,
+): Promise<P | null> {
+  if (!prepared) return null;
+  if (!(await deps.hasRefundVoucherTender(prepared.orderGuid))) return prepared;
+  const actionId = await deps.resolveActionId(prepared.orderGuid);
+  if (!actionId) return prepared;
+  const combined = await renderRefundReceiptWithVouchers({
+    renderReceipt: async () => ({
+      printerId: prepared.printerId,
+      receiptBytes: prepared.receiptBytes,
+    }),
+    hasRefundVoucherTender: async () => true,
+    renderRefundVouchers: () =>
+      deps.renderRefundVouchers(actionId, prepared.orderGuid),
+  });
+  return { ...prepared, receiptBytes: combined.receiptBytes };
+}
+
+/**
  * 退货账本完成后的唯一履约物化边界。
  *
  * 本服务没有 return ledger 或 outbox 写接口：渲染及物化失败只会让冻结 plan

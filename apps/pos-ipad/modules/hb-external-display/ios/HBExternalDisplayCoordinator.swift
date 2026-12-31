@@ -161,7 +161,8 @@ final class HBExternalDisplayCoordinator {
       return
     }
 
-    window.makeKeyAndVisible()
+    // 客显只需要可见，绝不能成为 key window：否则主界面会按外屏尺寸排版、弹窗弹到客显上。
+    window.isHidden = false
     renderActiveEndpoints(reason: "external-display-connected")
   }
 
@@ -209,7 +210,7 @@ final class HBExternalDisplayCoordinator {
     for endpoint in endpoints.values {
       guard let window = endpoint.window else { continue }
       if nextEnabled {
-        window.makeKeyAndVisible()
+        window.isHidden = false
       } else {
         endpoint.controller?.stopMedia()
         window.isHidden = true

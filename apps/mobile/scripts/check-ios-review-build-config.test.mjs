@@ -92,7 +92,7 @@ assert.equal(
 const packageJson = JSON.parse(readFileSync(path.join(projectDirectory, "package.json"), "utf8"));
 assert.equal(
   packageJson.scripts["eas-build-pre-install"],
-  "node scripts/check-ios-review-build-config.mjs"
+  "node scripts/check-ios-review-build-config.mjs && node scripts/check-play-store-build.mjs"
 );
 assert.equal(
   packageJson.scripts["test:ios-review-build-config"],

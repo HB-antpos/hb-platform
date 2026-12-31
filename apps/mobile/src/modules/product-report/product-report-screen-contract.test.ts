@@ -23,7 +23,7 @@ assert.match(
   "商品报告的分店多选必须受收银启用白名单约束",
 );
 assert.equal(
-  (source.match(/buildProductReportDateQuery\(activeRange, cashierEnabledStoreCodes\)/g) ?? []).length,
+  (source.match(/buildProductReportDateQuery\(activeRange, cashierEnabledStoreCodes, holidayRule\)/g) ?? []).length,
   3,
   "三表联动的全店数据、商品分店下钻及完整快照都必须显式限定在全部收银启用分店（供应商弹窗的全店范围由 allBranchQueryParams 传入）",
 );
@@ -152,7 +152,16 @@ assert.match(source, /product-report-format"/, "主页面必须使用共享格�
 assert.match(sheetSource, /product-report-rows"/, "供应商弹窗必须使用与主页面同一套商品卡与分店行");
 assert.match(source, /productReport\.states\.costPending/);
 assert.match(rowsSource, /styles\.rowNumberColumn/);
-assert.match(source, /rowNumber: \(supplierPage - 1\) \* supplierPageSize \+ index \+ 1/);
+assert.match(
+  source,
+  /getVisibleSupplierRows\(sortedSupplierRows, selectedSupplierCodes\)[\s\S]*?getPageRows\(visibleSupplierRows, supplierPage, supplierPageSize\)[\s\S]*?supplierPageRows\.map\(\(\{ row, rank \}\) => buildSupplierTableRow\(\{\s*item: row,\s*rowNumber: rank,/,
+  "供应商表先按全部供应商排出名次，再筛所选供应商、最后分页；序号始终是全部供应商里的名次",
+);
+assert.match(
+  source,
+  /const supplierSubtotal = supplierRows\.reduce\(/,
+  "占比分母按全部供应商合计，筛选供应商后占比不得变成只在所选供应商之间分摊",
+);
 assert.match(
   source,
   /rowNumber: \(displayedProductPage - 1\) \* displayedProductPageSize \+ index \+ 1/,
@@ -322,7 +331,7 @@ assert.match(
 );
 assert.match(
   sheetSource,
-  /fetchSupplierBranchBreakdown\(kind, queryParams!, supplierCode, \{ signal \}\)/,
+  /fetchSupplierBranchBreakdown\(kind, queryParams!, supplierCodes, \{ signal \}\)/,
   "供应商弹窗的分店数据请求必须接收并透传 React Query 取消信号",
 );
 assert.match(
@@ -348,7 +357,7 @@ assert.match(
 );
 assert.match(
   source,
-  /InteractionManager\.runAfterInteractions[\s\S]*?firstRowRef\.current\?\.measureInWindow/,
+  /runAfterInteractions\([\s\S]*?firstRowRef\.current\?\.measureInWindow/,
   "分店下钻必须等弹窗动画结束并复测第一行与真实视口的交集",
 );
 assert.match(
@@ -383,7 +392,7 @@ assert.doesNotMatch(
 );
 assert.match(
   source,
-  /const firstSupplierReportRowRef = useRef<View>\(null\);[\s\S]*?const firstProductReportRowRef = useRef<View>\(null\);/,
+  /const firstSupplierReportRowRef = useRef<ViewInstance>\(null\);[\s\S]*?const firstProductReportRowRef = useRef<ViewInstance>\(null\);/,
   "商品主报表必须分别追踪第一条供应商行和第一条商品行",
 );
 assert.match(
@@ -677,7 +686,7 @@ assertSourceOrder(
 ].forEach((marker) => assert.ok(productBranchRowSource.includes(marker), `商品分店原有的同期小字不得减少：${marker}`));
 
 // —— 供应商弹窗：先选「商品明细 / 分店数据」，两处都能继续下钻 ——
-assert.match(source, /<SupplierDetailSheet[\s\S]*?queryParams=\{allBranchQueryParams\}[\s\S]*?onLinkFilter=\{toggleLinkedSupplier\}/, "弹窗看的是全部授权分店，并保留「只联动筛选页面」入口");
+assert.match(source, /<SupplierDetailSheet[\s\S]*?queryParams=\{allBranchQueryParams\}[\s\S]*?isLinked=\{isSupplierSelected\(selectedSupplierCodes, sheetSupplier\.supplierCode\)\}[\s\S]*?onLinkFilter=\{toggleLinkedSupplier\}/, "弹窗看的是全部授权分店，并保留「只联动筛选页面」入口");
 assert.match(sheetSource, /\| \{ name: "choose" \}[\s\S]*?\| \{ name: "products" \}[\s\S]*?\| \{ name: "branches" \}[\s\S]*?\| \{ name: "productBranches"[\s\S]*?\| \{ name: "branchProducts"/, "弹窗五个视图：选择、商品明细、分店数据、商品的分店数据、分店的商品明细");
 assert.match(sheetSource, /const goBack = \(\) => setStack\(\(current\) => \(current\.length > 1 \? current\.slice\(0, -1\) : current\)\);/, "下钻后左上角返回弹出视图栈，回到真正的上一层（分店 → 商品 → 商品分店 返回到分店商品）");
 assert.match(sheetSource, /onPress=\{\(\) => pushView\(\{ name: "productBranches", product: item \}\)\}/, "商品明细里点商品看该商品各分店的销售");
@@ -754,17 +763,17 @@ assert.match(
 // ===== 中国页签三表联动（2026-09-29）=====
 assert.match(
   source,
-  /<ChinaBranchShareSection[\s\S]*?selectedBranchCodes=\{selectedStoreCodes\}[\s\S]*?onSelectBranch=\{toggleLinkedBranch\}[\s\S]*?supplierName=\{getSupplierLabel\(branchTableSupplierCode\)\}[\s\S]*?updating=\{linkedStaleness\.branchTable\}/,
+  /<ChinaBranchShareSection[\s\S]*?selectedBranchCodes=\{selectedStoreCodes\}[\s\S]*?onSelectBranch=\{toggleLinkedBranch\}[\s\S]*?supplierName=\{branchTableSupplierCodes\.length > 0 \? getSupplierSelectionLabel\(branchTableSupplierCodes\) : null\}[\s\S]*?updating=\{linkedStaleness\.branchTable\}/,
   "分店表点行加入或移出所选分店（与顶部分店多选共用状态），选中供应商时显示该供应商在各分店的销售，重取期间标记更新中",
 );
 assert.match(
   source,
-  /const chinaSupplierBranchesQuery = useQuery\(\{[\s\S]*?fetchSupplierBranchBreakdown\("china", allBranchQueryParams!, linkedSupplierCode!, \{ signal \}\)[\s\S]*?enabled: Boolean\(allBranchQueryParams\) && hasChinaSupplierBranches,/,
+  /const chinaSupplierBranchesQuery = useQuery\(\{[\s\S]*?fetchSupplierBranchBreakdown\("china", allBranchQueryParams!, linkedSupplierCodes, \{ signal \}\)[\s\S]*?enabled: Boolean\(allBranchQueryParams\) && hasChinaSupplierBranches,/,
   "选中中国供应商后，分店表数据按全部授权分店请求该供应商的分店分解",
 );
 assert.match(
   source,
-  /const linkedSupplierCode = isChinaKind \? selectedSupplierCode : null;/,
+  /const linkedSupplierCodes = isChinaKind \? selectedSupplierCodes : EMPTY_SUPPLIER_CODES;/,
   "分店表按供应商联动只在中国页签生效",
 );
 assert.match(
@@ -785,10 +794,52 @@ assert.match(
 const applyStoreStart = source.indexOf("const applyStore = ");
 assert.ok(applyStoreStart >= 0, "必须保留分店选择入口");
 const applyStoreSource = source.slice(applyStoreStart, source.indexOf("\n  };", applyStoreStart));
-assert.doesNotMatch(applyStoreSource, /setSelectedSupplierCode/, "三表联动：换分店必须保留已选供应商");
+assert.doesNotMatch(applyStoreSource, /setSupplierSelections|applySuppliers/, "三表联动：换分店必须保留已选供应商");
+// —— 供应商筛选（2026-12-16）：两个页签都能从吸顶条打开可搜索的多选弹层 ——
+const functionSource = (name: string) => {
+  const start = source.indexOf(`const ${name} = `);
+  assert.ok(start >= 0, `必须保留 ${name}`);
+  return source.slice(start, source.indexOf("\n  };", start));
+};
+["setQuickRange", "applyDraftRange"].forEach((name) => assert.doesNotMatch(
+  functionSource(name),
+  /setSupplierSelections|applySuppliers/,
+  "改日期与换分店一致，保留已选供应商",
+));
+assert.doesNotMatch(
+  functionSource("applyKind"),
+  /setSupplierSelections|applySuppliers/,
+  "切页签不清空也不互带：两个页签的供应商选择分开保存",
+);
+assert.match(source, /const selectedSupplierCodes = supplierSelections\[kind\];/, "页面只读当前页签自己的供应商选择");
+assert.match(
+  functionSource("applySuppliers"),
+  /withSupplierSelection\(current, kind, supplierCodes\)[\s\S]*?setSupplierPage\(1\);\s*setProductPage\(1\);/,
+  "改供应商只写当前页签，供应商表与明细都回到第 1 页",
+);
+assert.match(
+  mainReturnSource,
+  /<LinkedFilterBar[\s\S]*?supplierPickerDisabled=\{!snapshotQueryParams\}[\s\S]*?onOpenSupplierPicker=\{\(\) => setSupplierPickerVisible\(true\)\}[\s\S]*?onClearSupplier=\{\(\) => applySuppliers\(\[\]\)\}/,
+  "吸顶条在两个页签都提供供应商筛选入口与清除；日期或授权范围无效时不可打开",
+);
+assert.match(
+  mainReturnSource,
+  /\{isSupplierPickerVisible && snapshotQueryParams \? \(\s*<SupplierPickerSheet[\s\S]*?onRetry=\{\(\) => \{\s*resetMainReportVersionSync\(\);\s*void storeOptionsQuery\.refetch\(\);[\s\S]*?onApply=\{applySuppliers\}/,
+  "授权范围失效时不显示供应商列表；重试与主报表同一条路径，先重验分店白名单",
+);
+assert.match(
+  source,
+  /const supplierPickerRows = supplierQuery\.data\?\.isComplete\s*\? supplierQuery\.data\.data\s*: mainReportSnapshot\?\.data\.supplier\.data;/,
+  "弹层只列当前日期、分店范围的供应商，不使用联动过渡期的旧分店数据",
+);
+assert.match(
+  source,
+  /createReportSnapshotKey\(\{[\s\S]*?supplierCode: selectedSupplierCodes\.length > 0 \? JSON\.stringify\(selectedSupplierCodes\) : null,/,
+  "完整快照必须按所选的整组供应商区分",
+);
 assert.doesNotMatch(
   productMainRowSource,
-  /toggleLinked|setSelectedStoreCode|setSelectedSupplierCode|applyStore/,
+  /toggleLinked|setSelectedStoreCode|setSupplierSelections|applySuppliers|applyStore/,
   "明细不反向联动：点商品行只打开商品分店弹窗，不改变分店与供应商选择",
 );
 assert.match(
@@ -803,7 +854,7 @@ assert.match(
 );
 assert.match(
   mainReturnSource,
-  /supplierPageRows\.length === 0 \? \(\s*<EmptyState label=\{t\("productReport\.states\.emptySuppliers"\)\} \/>/,
+  /supplierPageRows\.length === 0 \? \(\s*<EmptyState\s+label=\{t\(selectedSupplierCodes\.length > 0\s*\? "productReport\.linked\.emptyFiltered"\s*: "productReport\.states\.emptySuppliers"\)\}\s*\/>/,
   "供应商空态直接放在卡片列表里，不再受宽表视口宽度约束",
 );
 assert.match(
@@ -823,6 +874,40 @@ assert.match(
   /<View style=\{styles\.dateCard\}>[\s\S]*?productReport\.filters\.startDate[\s\S]*?productReport\.filters\.endDate[\s\S]*?!dateRangeValid \? \([\s\S]*?productReport\.states\.invalidDate[\s\S]*?"today", "yesterday", "thisWeek", "lastWeek", "thisMonth", "lastMonth"/,
   "日期卡保留开始 / 结束日期、日期格式错误提示与 6 个快捷键",
 );
+{
+  // 日期卡：开始 / 结束日期只能点开底部的年月日滚轮选，不能再弹键盘手输（2026-12-18 改滚轮）。
+  const dateCardSource = source.slice(
+    source.indexOf("<View style={styles.dateCard}>"),
+    source.indexOf("<View style={styles.quickBar}>"),
+  );
+  assert.ok(dateCardSource.length > 0, "找不到日期卡源码");
+  assert.doesNotMatch(dateCardSource, /<TextInput/, "日期卡不能用键盘输入框");
+  assert.doesNotMatch(source, /MonthDatePickerField/, "商品报告不再用日历字段");
+  assert.equal(dateCardSource.match(/<DateWheelFieldButton/g)?.length, 2, "开始、结束日期各一个滚轮字段");
+  assert.match(
+    dateCardSource,
+    /<DateWheelFieldButton\s+value=\{draftStartDate\}[\s\S]*?onPress=\{\(\) => setDateSheetEdge\("start"\)\}/,
+    "点开始日期打开滚轮，先改开始",
+  );
+  assert.match(
+    dateCardSource,
+    /<DateWheelFieldButton\s+value=\{draftEndDate\}[\s\S]*?onPress=\{\(\) => setDateSheetEdge\("end"\)\}/,
+    "点结束日期打开滚轮，先改结束",
+  );
+  // 弹层：2020-01-01 到今天，只有「确定」才改区间（取消只关弹层）。
+  assert.match(
+    source,
+    /<DateRangeWheelSheet\s+visible=\{dateSheetEdge !== null\}[\s\S]*?minDate=\{PRODUCT_REPORT_MIN_DATE\}\s+maxDate=\{getProductReportMaxDate\(\)\}\s+onDismiss=\{\(\) => setDateSheetEdge\(null\)\}\s+onConfirm=\{applyDraftRange\}/,
+    "滚轮范围 2020 年起到今天，确定才生效",
+  );
+  assert.match(
+    functionSource("applyDraftRange"),
+    /setDraftStartDate\(next\.startDate\);\s+setDraftEndDate\(next\.endDate\);[\s\S]*?setRange\(nextRange\)/,
+    "确定后开始、结束一起生效，只更新一次区间",
+  );
+  assert.doesNotMatch(source, /pickDraftDate|pickProductReportRangeEdge/, "日历版逐端更新的回调应已移除");
+  assert.doesNotMatch(source, /updateDraftStartDate|updateDraftEndDate/, "手输日期的旧回调应已移除");
+}
 assert.match(
   source,
   /const scrollToLinkedSection = \(key: LinkedAnchorKey\) => \{[\s\S]*?sectionOffsetsRef\.current\[key\] - linkedBarHeightRef\.current/,
@@ -858,3 +943,12 @@ assert.match(source, /productPage,\s*productPageSize,\s*productSortKey,\s*\] as 
 assert.match(source, /productPage,\s*productPageSize,\s*productSearch,\s*productSort,/, "商品明细请求必须带上所选每页条数");
 assert.match(source, /setProductPageSize\(size\); setProductPage\(1\)/, "切换商品明细每页条数回到第 1 页");
 assert.match(source, /setSupplierPageSize\(size\); setSupplierPage\(1\)/, "切换供应商每页条数回到第 1 页");
+
+// ===== 按节日对比同期 =====
+assert.doesNotMatch(
+  source,
+  /buildProductReportDateQuery\(activeRange, (?:branchCodes|cashierEnabledStoreCodes)\)/,
+  "所有查询都必须带上节日对齐规则，否则同一页各表的同期会不一致",
+);
+assert.match(source, /getProductReportHolidayRule\(range\.key, activeRange\)/, "规则必须看原始快捷键，activeRange 的 key 恒为 custom");
+assert.match(source, /\{holidayRowRule \? \(\s*<HolidayAlignRow/, "月和超过 7 天的区间不显示节日对比开关");

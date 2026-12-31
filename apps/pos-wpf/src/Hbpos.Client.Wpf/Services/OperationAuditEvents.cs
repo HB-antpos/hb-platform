@@ -53,9 +53,18 @@ internal static class OperationAuditTypes
     // 日结后提示并重启收银机；Outcome 取 Succeeded（已下发重启）/ Failed（命令失败）/ Skipped（稍后、取消、被拦）。
     public const string SystemRestart = "SYSTEM_RESTART";
 
+    // 凌晨自动休眠、早上自动唤醒；Outcome 取 Succeeded（已休眠 INITIATED / 已醒来 RESUMED_*）/ Failed（休眠命令失败）
+    // / Skipped（倒计时取消、本机不支持定时唤醒等）。服务端白名单须先于客户端发布，否则事件会被永久放弃。
+    public const string SystemHibernate = "SYSTEM_HIBERNATE";
+
     // 离线期间在本机临时改了总部下发的业务开关（恢复联网后会被总部值覆盖）；ReasonCode 取 OFFLINE（在业务开关页改的）
     // / DETECTED（重连时发现某项与总部值不一致、但没有登记过修改，例如在原来的付款方式页里改的）。
     public const string PosSettingOfflineOverride = "POS_SETTING_OFFLINE_OVERRIDE";
+
+    // 收银设置变更：在设置页保存付款方式 / 付款终端 / 打印机等本机设置；ReasonCode 取分区
+    // PAYMENT_METHODS / PAYMENT_TERMINAL / PRINTER，改动摘要放 SafeMessage（绝不含密钥）。
+    // 目前由大屏收银（iPad / 安卓平板）发出；WPF 暂不发出，只登记常量，保持各端事件代码同一口径。
+    public const string PosSettingChange = "POS_SETTING_CHANGE";
 }
 
 internal sealed record OperationAuditCartSnapshot(

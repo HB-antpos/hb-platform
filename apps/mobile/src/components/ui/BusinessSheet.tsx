@@ -11,6 +11,7 @@ import {
   Text as NativeText,
   useWindowDimensions,
   View,
+  type TextInstance,
 } from "react-native";
 import { IconButton, Text } from "react-native-paper";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -27,6 +28,8 @@ interface BusinessSheetProps {
   dismissable?: boolean;
   /** 传入后标题左侧显示返回键（弹层内的二级页用）；不传则与原来完全一致。 */
   onBack?: () => void;
+  /** 键盘顶起时也不盖到状态栏（又高又要打字的弹层用）；不传则与原来完全一致。 */
+  keepBelowStatusBar?: boolean;
 }
 
 /** 仅由新业务界面显式使用；不改变已有公共弹窗和设置页的默认行为。 */
@@ -39,11 +42,12 @@ export function BusinessSheet({
   footer,
   dismissable = true,
   onBack,
+  keepBelowStatusBar = false,
 }: BusinessSheetProps) {
   const { t } = useAppTranslation("common");
   const insets = useSafeAreaInsets();
   const { height } = useWindowDimensions();
-  const titleRef = useRef<NativeText>(null);
+  const titleRef = useRef<TextInstance>(null);
   const close = () => { if (dismissable) onDismiss(); };
 
   // 关闭即卸载内容，避免隐藏的相机或输入控件仍接受事件。
@@ -67,7 +71,7 @@ export function BusinessSheet({
         behavior 为空时键盘会直接盖住底部弹层里的输入框。KeyboardAvoidingView 按「键盘与自身的实际重叠量」
         补 padding，若某些机型窗口已被系统缩小则重叠为 0，不会重复避让。
       */}
-      <KeyboardAvoidingView style={styles.overlay} behavior="padding">
+      <KeyboardAvoidingView style={[styles.overlay, keepBelowStatusBar && { paddingTop: insets.top }]} behavior="padding">
         <Pressable
           style={styles.backdrop}
           onPress={close}
@@ -120,7 +124,7 @@ export function BusinessSheet({
 
 const styles = StyleSheet.create({
   overlay: { flex: 1, justifyContent: "flex-end", alignItems: "center" },
-  backdrop: { ...StyleSheet.absoluteFillObject, backgroundColor: "rgba(16,24,40,0.44)" },
+  backdrop: { ...StyleSheet.absoluteFill, backgroundColor: "rgba(16,24,40,0.44)" },
   // flexShrink：键盘顶起后可用高度变小，弹层要允许收缩（内部 ScrollView 随之滚动），否则顶部会被挤出屏幕。
   sheet: { width: "100%", maxWidth: 680, flexShrink: 1, backgroundColor: HB_COLORS.white, borderTopLeftRadius: HB_RADIUS.sheet, borderTopRightRadius: HB_RADIUS.sheet, overflow: "hidden" },
   handle: { width: 44, height: 4, marginTop: 10, marginBottom: 4, borderRadius: 2, backgroundColor: HB_COLORS.outline, alignSelf: "center" },

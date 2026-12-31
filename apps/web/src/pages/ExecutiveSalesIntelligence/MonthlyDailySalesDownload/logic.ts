@@ -10,8 +10,11 @@ import type {
  * 金额一律先转成整数「分」再累加，最后才换回元，避免浮点误差让合计与明细对不上。
  * 空值语义（绝不能当 0）：
  * - revenue 为 null  → 该日统计尚未发布（缺数），不计入任何合计；
- * - revenue 有值但刷卡 / 现金 / 其他不全 → 该日没有可靠的支付方式拆分，营业额照常计入，
- *   刷卡 / 现金 / 其他三列的合计不含这些日子；
+ * - revenue 有值但刷卡 / 现金 / 券付款 / 退成券不全 → 该日没有可靠的支付方式拆分，营业额照常计入，
+ *   这四列的合计不含这些日子；
+ * - countedCash（实点现金）为 null → 该日没有收银端日结，不计入实点现金合计；它与支付方式拆分互不影响；
+ * - 差额 = 实点现金 − 现金，只有两边都有数的日子才有；合计差额是逐日差额相加，不是两列合计相减
+ *   （没有日结的日子现金照常计入，直接相减会得出一大笔假短款）；
  * - 休业日是 0，正常计入。
  */
 
@@ -111,6 +114,30 @@ export function formatAmount(cents: number | null): string {
   return cents === null ? EMPTY_CELL : amountFormatter.format(cents / 100)
 }
 
+/** 差额的类型：short 短款（实点少于系统现金）、over 长款、even 正好、none 没有差额可算。 */
+export type DifferenceKind = 'short' | 'over' | 'even' | 'none'
+
+export function differenceKind(cents: number | null): DifferenceKind {
+  if (cents === null) return 'none'
+  if (cents === 0) return 'even'
+  return cents < 0 ? 'short' : 'over'
+}
+
+/** 按整数美元显示时的差额类型：不足 $0.50 会显示成 $0，算「正好」不上色，避免出现红色或绿色的 $0。 */
+export function differenceKindInDollars(cents: number | null): DifferenceKind {
+  return cents !== null && Math.abs(cents) < 50 ? 'even' : differenceKind(cents)
+}
+
+/** 差额显示：正数补「+」，与颜色一起表示长短款，不只靠颜色区分。 */
+export function formatSignedAmount(cents: number | null): string {
+  return `${cents !== null && cents > 0 ? '+' : ''}${formatAmount(cents)}`
+}
+
+/** 整数美元的差额，如 +$12 / -$862；不足 $0.50 的四舍五入成 $0，不带符号。 */
+export function formatSignedDollars(cents: number | null): string {
+  return `${cents !== null && cents >= 50 ? '+' : ''}${formatDollars(cents)}`
+}
+
 /** 占比文字，如 70.1%；分母为 0 或不可用时显示「—」。 */
 export function formatPercent(part: number, whole: number): string {
   return whole > 0 ? `${((part / whole) * 100).toFixed(1)}%` : EMPTY_CELL
@@ -120,7 +147,7 @@ export function formatPercent(part: number, whole: number): string {
 // 每日行与合计
 // ---------------------------------------------------------------------------
 
-/** 一天的数据（金额为整数分）；缺数日全部为 null，无拆分日只有 revenue 有值。 */
+/** 一天的数据（金额为整数分）；缺数日全部为 null，无拆分日只有 revenue 与 countedCash 可能有值。 */
 export interface DayRow {
   date: string
   day: number
@@ -129,7 +156,14 @@ export interface DayRow {
   revenue: number | null
   card: number | null
   cash: number | null
-  other: number | null
+  /** 实点现金；没有收银端日结时为 null */
+  countedCash: number | null
+  /** 差额 = 实点现金 − 现金；任一边没有数时为 null */
+  difference: number | null
+  /** 券付款（正数） */
+  voucherPaid: number | null
+  /** 退成券（负数） */
+  voucherRefunded: number | null
 }
 
 export interface Totals {
@@ -137,26 +171,43 @@ export interface Totals {
   revenue: number
   card: number
   cash: number
-  other: number
-  /** 有可靠拆分的日子的营业额，作为刷卡 / 现金 / 其他占比的分母 */
+  /** 实点现金合计：只含有收银端日结的日子 */
+  countedCash: number
+  /** 差额合计：逐日差额相加 */
+  difference: number
+  voucherPaid: number
+  voucherRefunded: number
+  /** 有可靠拆分的日子的营业额，作为刷卡 / 现金占比与支付构成的分母 */
   splitRevenue: number
   /** 计入营业额的天数，为 0 表示一天都没有，合计应显示「—」而不是 0 */
   revenueDays: number
-  /** 计入刷卡 / 现金 / 其他的天数 */
+  /** 计入刷卡 / 现金 / 券付款 / 退成券的天数 */
   splitDays: number
+  /** 计入实点现金的天数 */
+  countedCashDays: number
+  /** 有差额可算（现金与实点现金都有数）的天数 */
+  differenceDays: number
 }
 
-export const ZERO_TOTALS: Totals = Object.freeze({ revenue: 0, card: 0, cash: 0, other: 0, splitRevenue: 0, revenueDays: 0, splitDays: 0 })
+export const ZERO_TOTALS: Totals = Object.freeze({
+  revenue: 0, card: 0, cash: 0, countedCash: 0, difference: 0, voucherPaid: 0, voucherRefunded: 0,
+  splitRevenue: 0, revenueDays: 0, splitDays: 0, countedCashDays: 0, differenceDays: 0,
+})
 
 export function addTotals(left: Totals, right: Totals): Totals {
   return {
     revenue: left.revenue + right.revenue,
     card: left.card + right.card,
     cash: left.cash + right.cash,
-    other: left.other + right.other,
+    countedCash: left.countedCash + right.countedCash,
+    difference: left.difference + right.difference,
+    voucherPaid: left.voucherPaid + right.voucherPaid,
+    voucherRefunded: left.voucherRefunded + right.voucherRefunded,
     splitRevenue: left.splitRevenue + right.splitRevenue,
     revenueDays: left.revenueDays + right.revenueDays,
     splitDays: left.splitDays + right.splitDays,
+    countedCashDays: left.countedCashDays + right.countedCashDays,
+    differenceDays: left.differenceDays + right.differenceDays,
   }
 }
 
@@ -164,7 +215,12 @@ export interface DisplayTotals {
   revenue: number | null
   card: number | null
   cash: number | null
-  other: number | null
+  countedCash: number | null
+  difference: number | null
+  /** 券付款（正数） */
+  voucherPaid: number | null
+  /** 退成券（负数） */
+  voucherRefunded: number | null
 }
 
 /** 没有任何贡献日的合计项为 null（显示「—」/ 文件里留空），不写成 0。 */
@@ -173,7 +229,10 @@ export function displayTotals(totals: Totals): DisplayTotals {
     revenue: totals.revenueDays > 0 ? totals.revenue : null,
     card: totals.splitDays > 0 ? totals.card : null,
     cash: totals.splitDays > 0 ? totals.cash : null,
-    other: totals.splitDays > 0 ? totals.other : null,
+    countedCash: totals.countedCashDays > 0 ? totals.countedCash : null,
+    difference: totals.differenceDays > 0 ? totals.difference : null,
+    voucherPaid: totals.splitDays > 0 ? totals.voucherPaid : null,
+    voucherRefunded: totals.splitDays > 0 ? totals.voucherRefunded : null,
   }
 }
 
@@ -192,15 +251,24 @@ export function buildDayRows(store: MonthlyStoreDailySalesStore, month: string, 
     const revenue = toCents(source?.revenue)
     const card = toCents(source?.card)
     const cash = toCents(source?.cash)
-    const other = toCents(source?.other)
+    const countedCash = toCents(source?.countedCash)
+    const voucherPaid = toCents(source?.voucherPaid)
+    const voucherRefunded = toCents(source?.voucherRefunded)
     const weekday = weekdayOf(date)
     if (revenue === null) {
-      rows.push({ date, day, weekday, status: 'missing', revenue: null, card: null, cash: null, other: null })
-    } else if (card === null || cash === null || other === null) {
-      // 拆分不全就整体视为不可靠：三列都不显示、不计入合计，避免出现只有一半的支付构成。
-      rows.push({ date, day, weekday, status: 'noSplit', revenue, card: null, cash: null, other: null })
+      rows.push({
+        date, day, weekday, status: 'missing', revenue: null, card: null, cash: null,
+        countedCash: null, difference: null, voucherPaid: null, voucherRefunded: null,
+      })
+    } else if (card === null || cash === null || voucherPaid === null || voucherRefunded === null) {
+      // 拆分不全就整体视为不可靠：各支付方式都不显示、不计入合计，避免出现只有一半的支付构成。
+      rows.push({
+        date, day, weekday, status: 'noSplit', revenue, card: null, cash: null,
+        countedCash, difference: null, voucherPaid: null, voucherRefunded: null,
+      })
     } else {
-      rows.push({ date, day, weekday, status: 'ok', revenue, card, cash, other })
+      const difference = countedCash === null ? null : countedCash - cash
+      rows.push({ date, day, weekday, status: 'ok', revenue, card, cash, countedCash, difference, voucherPaid, voucherRefunded })
     }
   }
   return rows
@@ -215,12 +283,19 @@ export function totalsOfRows(rows: readonly DayRow[]): Totals {
       revenue: totals.revenue + row.revenue,
       revenueDays: totals.revenueDays + 1,
     }
-    if (row.status === 'ok' && row.card !== null && row.cash !== null && row.other !== null) {
+    if (row.countedCash !== null) {
+      totals = { ...totals, countedCash: totals.countedCash + row.countedCash, countedCashDays: totals.countedCashDays + 1 }
+    }
+    if (row.difference !== null) {
+      totals = { ...totals, difference: totals.difference + row.difference, differenceDays: totals.differenceDays + 1 }
+    }
+    if (row.status === 'ok' && row.card !== null && row.cash !== null && row.voucherPaid !== null && row.voucherRefunded !== null) {
       totals = {
         ...totals,
         card: totals.card + row.card,
         cash: totals.cash + row.cash,
-        other: totals.other + row.other,
+        voucherPaid: totals.voucherPaid + row.voucherPaid,
+        voucherRefunded: totals.voucherRefunded + row.voucherRefunded,
         splitRevenue: totals.splitRevenue + row.revenue,
         splitDays: totals.splitDays + 1,
       }
@@ -238,6 +313,13 @@ export interface StoreSummary {
   missingDates: string[]
   /** 有营业额但没有支付方式拆分的日期 */
   noSplitDates: string[]
+  /** 有营业但没有收银端日结（没有实点现金）的日期；休业日不算 */
+  noCountDates: string[]
+}
+
+/** 只有一部分日子有实点现金：这时实点现金合计不能直接和现金合计比，要提示缺了哪些天。 */
+export function hasPartialCountedCash(store: Pick<StoreSummary, 'totals' | 'noCountDates'>): boolean {
+  return store.totals.countedCashDays > 0 && store.noCountDates.length > 0
 }
 
 export function summarizeStore(store: MonthlyStoreDailySalesStore, month: string, throughDay: number): StoreSummary {
@@ -249,6 +331,7 @@ export function summarizeStore(store: MonthlyStoreDailySalesStore, month: string
     totals: totalsOfRows(rows),
     missingDates: rows.filter(row => row.status === 'missing').map(row => row.date),
     noSplitDates: rows.filter(row => row.status === 'noSplit').map(row => row.date),
+    noCountDates: rows.filter(row => row.revenue !== null && row.revenue !== 0 && row.countedCash === null).map(row => row.date),
   }
 }
 
@@ -298,6 +381,8 @@ export interface SelectionSummary {
   /** 有无拆分日的分店及总店日数 */
   noSplitStores: StoreSummary[]
   noSplitStoreDays: number
+  /** 有营业但没有实点现金的店日数 */
+  noCountStoreDays: number
   /** CSV 长表行数：每店每个已计入的日子一行（缺数日也保留一行，金额留空） */
   csvRowCount: number
 }
@@ -306,12 +391,14 @@ export function summarizeSelection(stores: readonly StoreSummary[]): SelectionSu
   let totals: Totals = ZERO_TOTALS
   let missingStoreDays = 0
   let noSplitStoreDays = 0
+  let noCountStoreDays = 0
   let csvRowCount = 0
   const missingStores: StoreSummary[] = []
   const noSplitStores: StoreSummary[] = []
   for (const store of stores) {
     totals = addTotals(totals, store.totals)
     csvRowCount += store.rows.length
+    noCountStoreDays += store.noCountDates.length
     if (store.missingDates.length > 0) {
       missingStores.push(store)
       missingStoreDays += store.missingDates.length
@@ -321,15 +408,15 @@ export function summarizeSelection(stores: readonly StoreSummary[]): SelectionSu
       noSplitStoreDays += store.noSplitDates.length
     }
   }
-  return { storeCount: stores.length, totals, missingStores, missingStoreDays, noSplitStores, noSplitStoreDays, csvRowCount }
+  return { storeCount: stores.length, totals, missingStores, missingStoreDays, noSplitStores, noSplitStoreDays, noCountStoreDays, csvRowCount }
 }
 
-/** 支付构成条的三段宽度（0–100）；没有可靠拆分的日子时返回 null。 */
-export function compositionOf(totals: Totals): { card: number; cash: number; other: number } | null {
+/** 支付构成条的三段宽度（0–100），代金券一段是券付款与退成券的净额，净额为负时宽度为 0；没有可靠拆分的日子时返回 null。 */
+export function compositionOf(totals: Totals): { card: number; cash: number; voucher: number } | null {
   if (totals.splitRevenue <= 0 || totals.splitDays === 0) return null
   const card = Math.min(100, Math.max(0, (totals.card / totals.splitRevenue) * 100))
   const cash = Math.min(100 - card, Math.max(0, (totals.cash / totals.splitRevenue) * 100))
-  return { card, cash, other: Math.max(0, 100 - card - cash) }
+  return { card, cash, voucher: Math.max(0, 100 - card - cash) }
 }
 
 // ---------------------------------------------------------------------------
@@ -463,7 +550,7 @@ export function guardCsvText(value: string): string {
 
 /**
  * CSV 长表：一行一店一天；UTF-8 带 BOM，Excel 直接打开不乱码。
- * 先按分店编码、再按日期排序；缺数日与无拆分日的金额留空，不写 0。
+ * 先按分店编码、再按日期排序；缺数日、无拆分日与没有日结的实点现金与差额留空，不写 0。
  */
 export function buildCsv(stores: readonly StoreSummary[], header: readonly string[]): string {
   const lines: string[] = [header.map(escapeCsvField).join(',')]
@@ -473,7 +560,9 @@ export function buildCsv(stores: readonly StoreSummary[], header: readonly strin
     for (const row of [...store.rows].sort((left, right) => left.date.localeCompare(right.date))) {
       lines.push([
         row.date, code, name,
-        formatCsvAmount(row.revenue), formatCsvAmount(row.card), formatCsvAmount(row.cash), formatCsvAmount(row.other),
+        formatCsvAmount(row.revenue), formatCsvAmount(row.card), formatCsvAmount(row.cash),
+        formatCsvAmount(row.countedCash), formatCsvAmount(row.difference),
+        formatCsvAmount(row.voucherPaid), formatCsvAmount(row.voucherRefunded),
       ].join(','))
     }
   }

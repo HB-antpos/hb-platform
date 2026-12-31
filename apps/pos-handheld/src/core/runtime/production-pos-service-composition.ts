@@ -38,7 +38,11 @@ import {
   type CashMovementHardwarePort,
   type PosCashMovementRuntimeService,
 } from "../../features/cash-movement/cash-movement-runtime";
-import { DailyClosePresenter } from "../../features/daily-close/daily-close-presenter";
+import {
+  DAILY_CLOSE_PRINTER_CONNECT_FAILED_CODE,
+  DAILY_CLOSE_PRINTER_NOT_SELECTED_CODE,
+  DailyClosePresenter,
+} from "../../features/daily-close/daily-close-presenter";
 import type { DailyCloseRuntimeFactory } from "../../features/daily-close/daily-close-runtime";
 import {
   FulfilmentService,
@@ -206,6 +210,7 @@ import type {
   PosRepositoryBundle,
   SensitivePayloadEncryptor,
 } from "../db/sqlite-repositories";
+import { foregroundActivityPacer } from "../performance/foreground-activity-pacer";
 import type {
   CashierAuthenticationService,
 } from "../security/cashier-authentication";
@@ -266,6 +271,8 @@ import {
   type ProductionSettingsCompositionInput,
 } from "./production-settings-composition";
 import {
+  appendRefundVouchersToReprint,
+  drainPrintQueueAfterReturnFulfilment,
   renderRefundReceiptWithVouchers,
   ReturnFulfilmentRuntime,
 } from "./return-fulfilment-runtime";
@@ -737,39 +744,44 @@ export function createProductionPosRuntimeServices(
   const catalogRepository = input.database.catalogSnapshots();
   const catalogLookupOverlay = input.database.catalogLookupOverlay();
   const catalogCodeConflicts = input.database.catalogCodeConflicts();
+  // 中文注释：扫码 / 搜索的目录读取走第二条只读连接（不排在目录导入等写事务后面），
+  // 不可用或出错时自动回退主连接。覆盖层写入、清理仍用上面的主连接实例。
   const localSalesCatalog = {
     findExact: (lookupCode: string) =>
-      catalogLookupOverlay.findExact(
-        input.auditMetadata.storeCode,
-        lookupCode,
+      input.database.readCatalogForScan(
+        ({ overlay }) =>
+          overlay.findExact(input.auditMetadata.storeCode, lookupCode),
+        // 单条查询自成快照，省掉 BEGIN / COMMIT 两次原生调用。
+        { snapshot: false },
       ),
     // 中文注释：目录（含在线覆盖层）仍有该码时才并入冲突候选，与 WPF 合并口径一致。
+    // 两条查询放在同一读事务里，不会一条读旧目录、一条读新目录。
     findExactCandidates: (lookupCode: string) =>
-      findExactCatalogCandidates(
-        {
-          findExact: (code) =>
-            catalogLookupOverlay.findExact(
-              input.auditMetadata.storeCode,
-              code,
-            ),
-          findConflicts: (storeCode, lookupCodeNormalized) =>
-            catalogCodeConflicts.findCandidates(
-              storeCode,
-              lookupCodeNormalized,
-            ),
-        },
-        lookupCode,
+      input.database.readCatalogForScan(({ overlay, codeConflicts }) =>
+        findExactCatalogCandidates(
+          {
+            findExact: (code) =>
+              overlay.findExact(input.auditMetadata.storeCode, code),
+            findConflicts: (storeCode, lookupCodeNormalized) =>
+              codeConflicts.findCandidates(storeCode, lookupCodeNormalized),
+          },
+          lookupCode,
+        ),
       ),
     searchByName: (
       query: string,
       limit: number,
       offset?: number,
     ) =>
-      catalogLookupOverlay.searchByName(
-        input.auditMetadata.storeCode,
-        query,
-        limit,
-        offset,
+      input.database.readCatalogForScan(
+        ({ overlay }) =>
+          overlay.searchByName(
+            input.auditMetadata.storeCode,
+            query,
+            limit,
+            offset,
+          ),
+        { snapshot: false },
       ),
   };
   const promotionSnapshotLoader = new ActivePromotionSnapshotLoader(
@@ -998,6 +1010,8 @@ export function createProductionPosRuntimeServices(
         storage: catalogCodeConflicts,
       }),
       ...(input.catalogFileSync ? { fileSync: input.catalogFileSync } : {}),
+      // 中文注释：目录导入 / 清理每批写入前给前台收银让路（扫码、加购时等安静并切小批）。
+      batchPacer: foregroundActivityPacer,
     },
   );
   catalogue.resumeRetiredCleanup();
@@ -1042,8 +1056,10 @@ export function createProductionPosRuntimeServices(
       signal,
       observer,
     ).then((outcome) => {
-      void catalogLookupOverlay
-        .cleanupOldGenerations()
+      // 中文注释：overlay 旧代际是一次 DELETE，同样等前台安静后再执行。
+      void foregroundActivityPacer
+        .beforeBatch()
+        .then(() => catalogLookupOverlay.cleanupOldGenerations())
         .catch(() => undefined);
       return outcome;
     });
@@ -1220,6 +1236,41 @@ export function createProductionPosRuntimeServices(
     settlements: receiptSettlements,
     nowIso: input.clock.nowIso,
   });
+  // 退货单补打（「重新打印上一单」/ 精确订单补打）：先出带「重打」标记的退款小票，
+  // 退货单含退款券时再追加每张券面（与 WPF 对齐、与首次出票同口径）。
+  // 有冻结计划却渲染不出券面时整体抛错（失败关闭），绝不只补出小票而让顾客拿不到代金券；
+  // 反查不到计划（如取消分期签发的券，不走退货履约）保持原行为，只补小票。
+  const reprintRefundVoucherMaterial =
+    input.database.refundVoucherPrintMaterial(input.encryptor);
+  const reprintRefundVoucherRenderer =
+    new ProtectedRefundVoucherReceiptRenderer(
+      repositories.orders,
+      reprintRefundVoucherMaterial,
+      returnReceiptSettings(baseReceiptSettings),
+      input.clock.now,
+      input.businessTimeZone,
+    );
+  const withRefundVouchers = <
+    P extends Readonly<{
+      orderGuid: string;
+      printerId: string;
+      receiptBytes: Uint8Array;
+    }>,
+  >(prepared: P | null) =>
+    appendRefundVouchersToReprint(prepared, {
+      hasRefundVoucherTender: async (orderGuid) =>
+        hasRefundVoucherTender(await repositories.orders.getByGuid(orderGuid)),
+      resolveActionId: (orderGuid) =>
+        reprintRefundVoucherMaterial.resolveActionIdByReturnOrder(orderGuid),
+      renderRefundVouchers: (actionId, orderGuid) =>
+        reprintRefundVoucherRenderer.render(actionId, orderGuid),
+    });
+  const receiptReprintWithVouchers = {
+    prepareLast: async () =>
+      withRefundVouchers(await receiptReprint.prepareLast()),
+    prepareCurrent: async (orderGuid: string) =>
+      withRefundVouchers(await receiptReprint.prepareCurrent(orderGuid)),
+  };
   const remoteHistoryReceiptReprint =
     new RemoteHistoryReceiptReprintPreparationService({
       history: {
@@ -1283,7 +1334,7 @@ export function createProductionPosRuntimeServices(
       storeCode: input.auditMetadata.storeCode,
       deviceCode: input.auditMetadata.deviceCode,
     },
-    prepareLastReceiptReprint: () => receiptReprint.prepareLast(),
+    prepareLastReceiptReprint: () => receiptReprintWithVouchers.prepareLast(),
     prepareReceiptReprint: (orderGuid, source) => {
       if (source === "remote-history") {
         return remoteHistoryReceiptReprint.prepare(orderGuid);
@@ -1294,14 +1345,14 @@ export function createProductionPosRuntimeServices(
           : Promise.resolve(null);
       }
       if (source === "payment-success") {
-        return receiptReprint.prepareCurrent(orderGuid).then((prepared) => {
+        return receiptReprintWithVouchers.prepareCurrent(orderGuid).then((prepared) => {
           // 中文注释：普通销售优先使用本地已结账事实；仅在精确 GUID 不存在时回退可信分期详情。
           return prepared ?? (installmentHistoryReceiptReprint
             ? installmentHistoryReceiptReprint.prepare(orderGuid)
             : null);
         });
       }
-      return receiptReprint.prepareCurrent(orderGuid);
+      return receiptReprintWithVouchers.prepareCurrent(orderGuid);
     },
     prepareManualDrawerOpen: async () => {
       // 手动动作只能使用本次从持久设置读取并冻结的外设；配置损坏或禁用时不猜测。
@@ -1433,6 +1484,20 @@ export function createProductionPosRuntimeServices(
         linklyEnvironment: input.payments?.linklyEnvironment ?? null,
       },
       voucherBalancePostSync,
+      // 本端不上传顾客在线小票令牌。
+      null,
+      {
+        // 现金实收 / 找零：读本机收款时落库的审计，随订单上传给服务端另存，
+        // 供别的收银机重打小票和顾客在线小票打印找零。刷卡或用券收尾的混合单
+        // 若完成审计尚不可用，用已追加的现金记录兜底；两者都证明不了就不带。
+        settlementForOrder: async (orderGuid: string) => {
+          const settlements = input.database.receiptCompletionSettlements();
+          return (
+            (await settlements.getByOrderGuid(orderGuid)) ??
+            (await settlements.getAppendedMixedCashSettlement(orderGuid))
+          );
+        },
+      },
     ),
     auditUploader: new HbposAuditBatchAdapter(
       input.transport,
@@ -1610,8 +1675,10 @@ export function createProductionPosRuntimeServices(
             signal,
             onProgress,
           );
-          void catalogLookupOverlay
-            .cleanupOldGenerations()
+          // 中文注释：overlay 旧代际是一次 DELETE，同样等前台安静后再执行。
+          void foregroundActivityPacer
+            .beforeBatch()
+            .then(() => catalogLookupOverlay.cleanupOldGenerations())
             .catch(() => undefined);
           return outcome;
         },
@@ -1873,6 +1940,8 @@ export function createProductionPosRuntimeServices(
         acknowledgements: paymentRuntime.acknowledgements,
         supervisorAcknowledgements: paymentRuntime.supervisorAcknowledgements,
         requestOrderSyncDrain: () => coordinator.requestDrain(),
+        requestPrintDrain: () => fulfilment.drainAutomaticQueue(),
+        refundVoucherMaterial: reprintRefundVoucherMaterial,
       })
     : {
         status: "unavailable",
@@ -2101,6 +2170,8 @@ export function createProductionPosRuntimeServices(
       localPublications,
       activeCart: createHeldActiveCartPort(activePricingCart),
       identity: session,
+      isRecallParked: (binding) =>
+        repositories.heldOrderRecords.isRecallParkedForRecovery(binding),
       createId: input.createId,
       nowIso: input.clock.nowIso,
     });
@@ -2555,11 +2626,15 @@ export function createProductionPosRuntimeServices(
               );
               const currentSettings =
                 dailyCloseReceiptSettings ?? receipt;
-              if (
-                !currentSettings.printEnabled ||
-                !currentSettings.peripheralId
-              ) {
-                throw new Error("DAILY_CLOSE_PRINTER_UNAVAILABLE");
+              // 故意不看「自动打印」（printEnabled）：那个开关管的是付款、现金存取后要不要自动出票，
+              // 日结是店员自己点「保存并打印」或「补打」，点了就要出纸。
+              // 2026-12-13 Kotara：开关被关掉后，保存和补打都直接报失败，店员看不出原因。
+              const printerId = currentSettings.peripheralId;
+              if (!printerId) {
+                throw Object.assign(
+                  new Error(DAILY_CLOSE_PRINTER_NOT_SELECTED_CODE),
+                  { code: DAILY_CLOSE_PRINTER_NOT_SELECTED_CODE },
+                );
               }
               // 有现金存取才需要按原因拆分（取自同一营业日窗口的明细，不受开关与上传状态影响）；
               // 读不到就不带拆分，回单仍会打印存入 / 取出合计。
@@ -2588,7 +2663,11 @@ export function createProductionPosRuntimeServices(
                   currentSettings.storeName || session.storeCode,
                 returnPolicy: currentSettings.returnPolicy,
               };
-              await printer.connect(currentSettings.peripheralId);
+              try {
+                await printer.connect(printerId);
+              } catch (error) {
+                throw dailyClosePrinterConnectError(error);
+              }
               const result = await printer.print(
                 `daily-close:${job.archive.closeId}:${input.createId()}`,
                 dailyCloseReceiptToEscPosBytes(
@@ -3202,6 +3281,12 @@ function createAvailableReturnRuntime(input: Readonly<{
     typeof createProductionPaymentRuntime
   >["supervisorAcknowledgements"];
   requestOrderSyncDrain: () => Promise<unknown>;
+  /** 消费打印 / 钱箱队列；物化只写 Queued 任务，不会自己出纸。 */
+  requestPrintDrain: () => Promise<unknown>;
+  /** 与「重新打印上一单」共用同一份二次加密券面材料端口（每次组合只创建一份）。 */
+  refundVoucherMaterial: ReturnType<
+    PosDatabase["refundVoucherPrintMaterial"]
+  >;
 }>): PosReturnsRuntimeService {
   const receiptRenderer = new OrderRepositoryReturnReceiptRenderer(
     input.repositories.orders,
@@ -3210,9 +3295,7 @@ function createAvailableReturnRuntime(input: Readonly<{
   const refundVoucherReceiptRenderer =
     new ProtectedRefundVoucherReceiptRenderer(
       input.repositories.orders,
-      input.input.database.refundVoucherPrintMaterial(
-        input.input.encryptor,
-      ),
+      input.refundVoucherMaterial,
       returnReceiptSettings(input.receiptSettings),
       input.input.clock.now,
       // 券面「Valid until」按业务时区取日历日，不用设备时区；缺省由渲染器沿用布里斯班。
@@ -3277,7 +3360,10 @@ function createAvailableReturnRuntime(input: Readonly<{
       materializeAction: (actionId) =>
         fulfilment.materializeAction(actionId),
       drainPending: createPostCommitWorkDrain(
-        () => fulfilment.drainPending(),
+        drainPrintQueueAfterReturnFulfilment(
+          () => fulfilment.drainPending(),
+          input.requestPrintDrain,
+        ),
         input.requestOrderSyncDrain,
       ),
     },
@@ -3388,6 +3474,8 @@ async function initializeTerminalCartFence(
   }
 
   const binding = recallBindingFromFence(fence);
+  // 这笔取单已随异常付款移交恢复中心：购物车不再属于它，锁车只会挡住后面的收银。
+  if (await repository.isRecallParkedForRecovery(binding)) return;
   // 启动时绝不读取或展示上一位收银员的冻结购物车；只保存私有 binding 并锁住
   // 普通编辑。之后必须由已登录收银员完成双权限 recover/release 才能继续。
   activeCart.blockForRecallRecovery(binding);
@@ -3752,6 +3840,21 @@ function requiredCashierSessionText(value: unknown, label: string): string {
     throw new Error(`${label} is required in the authenticated cashier session.`);
   }
   return normalized;
+}
+
+/** 连不上打印机：换成日结页认得的错误码，原始错误码和说明留在 message 里供中心日志排查。 */
+function dailyClosePrinterConnectError(error: unknown): Error {
+  const nativeCode =
+    typeof error === "object" && error !== null && "code" in error
+      ? String(error.code)
+      : "UNKNOWN";
+  const detail = error instanceof Error ? error.message : String(error);
+  return Object.assign(
+    new Error(
+      `${DAILY_CLOSE_PRINTER_CONNECT_FAILED_CODE} [${nativeCode}] ${detail}`,
+    ),
+    { code: DAILY_CLOSE_PRINTER_CONNECT_FAILED_CODE },
+  );
 }
 
 /**

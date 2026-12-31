@@ -9,6 +9,8 @@ using BlazorApp.Shared.DTOs;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using BlazorApp.Api.Utils;
+using System.Security.Claims;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace BlazorApp.Api.Controllers.React
 {
@@ -30,6 +32,7 @@ namespace BlazorApp.Api.Controllers.React
         private readonly IProductStoreSyncJobService? _productStoreSyncJobService;
         private readonly ILogger<ReactProductController> _logger;
         private readonly ICurrentUserService _currentUserService;
+        private readonly IAuthorizationService? _authorizationService;
 
         public ReactProductController(
             IProductReactService service,
@@ -40,9 +43,11 @@ namespace BlazorApp.Api.Controllers.React
             ICurrentUserService currentUserService,
             IProductSupplierImageBatchUpdateJobService? supplierImageJobService = null,
             IProductStoreSyncJobService? productStoreSyncJobService = null,
-            IProductPushToHqJobService? productPushToHqJobService = null
+            IProductPushToHqJobService? productPushToHqJobService = null,
+            IAuthorizationService? authorizationService = null
         )
         {
+            _authorizationService = authorizationService;
             _service = service;
             _productStoreSyncService = productStoreSyncService;
             _productHqSyncService = productHqSyncService;
@@ -1014,6 +1019,11 @@ namespace BlazorApp.Api.Controllers.React
                 {
                     return forbidden;
                 }
+                if (!await CanSyncProductsToStoresAsync())
+                {
+                    return Forbid();
+                }
+                StampSyncRequestActor(request);
 
                 _logger.LogInformation(
                     "同步商品到分店: {ProductCount} 个商品, {StoreCount} 个分店",
@@ -1079,6 +1089,11 @@ namespace BlazorApp.Api.Controllers.React
                 {
                     return forbidden;
                 }
+                if (!await CanSyncProductsToStoresAsync())
+                {
+                    return Forbid();
+                }
+                StampSyncRequestActor(request);
 
                 var jobService = ResolveProductStoreSyncJobService();
                 var job = await jobService.StartJobAsync(request, cancellationToken);
@@ -1101,6 +1116,54 @@ namespace BlazorApp.Api.Controllers.React
             {
                 _logger.LogError(ex, "创建商品同步到分店任务失败");
                 return StatusCode(500, new { success = false, message = "创建商品同步到分店任务失败" });
+            }
+        }
+
+        /// <summary>
+        /// 同步到分店预览（只读）：逐店「现值 → 新值」和提交后的任务结果，与提交共用同一套规则。
+        /// 分店列表可以为空，此时只返回商品主档值和各店已有记录数（弹窗打开时用）。
+        /// </summary>
+        [HttpPost("sync-to-stores/preview")]
+        [Authorize(Policy = Permissions.PosProducts.Manage)]
+        public async Task<IActionResult> PreviewSyncProductsToStores(
+            [FromBody] SyncProductsToStoresRequest request,
+            CancellationToken cancellationToken
+        )
+        {
+            try
+            {
+                if (request == null)
+                {
+                    return BadRequest(new { success = false, message = "请求参数不能为空" });
+                }
+
+                var forbidden = await ValidateAndNormalizeSyncTargetStoresAsync(request);
+                if (forbidden != null)
+                {
+                    return forbidden;
+                }
+                if (!await CanSyncProductsToStoresAsync())
+                {
+                    return Forbid();
+                }
+
+                var result = await _productStoreSyncService.PreviewSyncProductsToStoresAsync(request, cancellationToken);
+                if (!result.Success)
+                {
+                    return BadRequest(new { success = false, message = result.Message, errorCode = result.ErrorCode });
+                }
+
+                return Ok(new { success = true, data = result.Data });
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                // 前端改了条件会取消上一次预览，这里不记错误。
+                return StatusCode(499);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "同步到分店预览失败");
+                return StatusCode(500, new { success = false, message = "同步预览加载失败" });
             }
         }
 
@@ -1155,6 +1218,36 @@ namespace BlazorApp.Api.Controllers.React
                 StringComparer.OrdinalIgnoreCase
             );
             return normalizedStoreCodes.All(allowedStoreCodes.Contains) ? null : Forbid();
+        }
+
+        /// <summary>
+        /// 商品管理同步到分店：在商品管理权限之外，还要有「同步到其它分店」权限（Admin 由权限策略自动放行）。
+        /// 拿不到授权服务时一律拒绝，不能默认放行。
+        /// </summary>
+        private async Task<bool> CanSyncProductsToStoresAsync()
+        {
+            var authorizationService = _authorizationService
+                ?? HttpContext?.RequestServices?.GetService<IAuthorizationService>();
+            if (authorizationService == null)
+            {
+                return false;
+            }
+
+            var principal = User ?? new ClaimsPrincipal(new ClaimsIdentity());
+            var authorized = await authorizationService.AuthorizeAsync(
+                principal,
+                resource: null,
+                Permissions.StoreProducts.SyncToOtherStores
+            );
+            return authorized.Succeeded;
+        }
+
+        /// <summary>操作人只认当前登录账号；任务引用由后台 job 自己填，客户端传入的一律清掉。</summary>
+        private void StampSyncRequestActor(SyncProductsToStoresRequest request)
+        {
+            var username = _currentUserService.GetCurrentUsername();
+            request.RequestedBy = string.IsNullOrWhiteSpace(username) ? null : username.Trim();
+            request.PriceTaskReference = null;
         }
 
         private static List<string> NormalizeStoreCodes(IEnumerable<string>? storeCodes)

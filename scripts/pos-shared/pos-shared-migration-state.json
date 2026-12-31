@@ -1,7 +1,7 @@
 {
   "schemaVersion": 3,
   "baseline": "ddcca999b9d6a90e07b7b3d88c5b93a28d0c7b13",
-  "reviewedModuleTopologySha256": "92110421207569701b803c85d8ea498c88d19abeee516fcd0fd56239d5777b55",
+  "reviewedModuleTopologySha256": "3ba4727ada615e73d10266ee20b098880609bad6d8be7957a656d3e733d60702",
   "migratedPaths": {
     "pos-domain": [
       "core/contracts/audit-actor.test.ts",
@@ -161,6 +161,18 @@
   ],
   "testAdaptations": [
     {
+      "path": "core/db/sqlite-payment-protected-material.test.ts",
+      "package": "pos-db",
+      "reason": "覆盖卡号检查误判：手动刷卡 MANUAL:<UUID> 与 Zeller HBZ-<十六进制> 编号不得判为卡号，连续、空格、连字符、点分隔的真实卡号仍拦截",
+      "requiredAssertion": "卡号检查不把付款编号里的十六进制当卡号，真实卡号的常见写法仍拦截"
+    },
+    {
+      "path": "core/sync/hbpos-order-sync-post-accept.test.ts",
+      "package": "pos-sync",
+      "reason": "服务端已收下订单、只差余额联时改用专用代码，大屏靠它放行等着原单的退货单",
+      "requiredAssertion": "订单已被服务端接受后，余额查询 400 只保留重试且绝不改写为 Rejected"
+    },
+    {
       "path": "core/sync/sync-coordinator.test.ts",
       "package": "pos-sync",
       "reason": "共享包测试改用只实现 UpdateOperationLeasePort 的测试租约，避免反向依赖 App-local OTA 状态机",
@@ -195,16 +207,34 @@
       "package": "pos-receipt-core",
       "reason": "券面材料端口改为返回数组，新增混合退款（卡+两张券）逐张出券面与券材料张数不一致失败关闭的行为测试",
       "requiredAssertion": "assert.equal(countSequence([...rendered.receiptBytes], [0x1d, 0x56, 0x00]), 2);"
+    },
+    {
+      "path": "features/receipts/receipt-code128.test.ts",
+      "package": "pos-receipt-core",
+      "reason": "Code128 集合 C 数字对改为数值字节（ESC/POS Function B 规范），解码器按规范解码，新增 C8A16203 事故回归与随机短码属性测试",
+      "requiredAssertion": "回归：订单短码 C8A16203 的集合 C 数字对必须是数值字节"
+    },
+    {
+      "path": "features/remote-history/remote-history-api.test.ts",
+      "package": "pos-api-client",
+      "reason": "新增商品名称、货号带换行的历史订单仍能打开、换成单行的行为测试",
+      "requiredAssertion": "历史订单里商品名称、货号带换行时换成空格，整单仍能打开"
+    },
+    {
+      "path": "features/special-products/hbpos-special-products-api.test.ts",
+      "package": "pos-api-client",
+      "reason": "新增一件商品名称、货号带换行时整页快捷商品仍能加载、换成单行的行为测试",
+      "requiredAssertion": "快捷商品名称、货号带换行时换成空格，不会让整页商品都加载失败"
     }
   ],
   "runtimeAdaptations": [
     {
       "path": "core/sync/hbpos-sync-adapters.ts",
       "package": "pos-sync",
-      "reason": "人工结案与 provider 终态冲突时必须交回 outbox 重试，不能按业务拒绝永久丢弃订单；历史已付款小数订单仅对专用数量错误保留耐久重试，并携带安全错误码供主管核对；无明细审计上传空数组，避免服务端隐式必填整批 400；员工审计上传白名单新增 CASH_IN / CASH_OUT / CASH_MOVEMENT_VOID（现金进出，服务端白名单已有）；订单上传失败映射中 404 / 405 / 413 / 408 与「2xx 但正文不是 API 信封」按可重试保留待传，只有 400 / 409 / 422 或带业务信封的其它 4xx 才永久拒绝（反向代理配错时积压订单不再被永久作废）",
+      "reason": "人工结案与 provider 终态冲突时必须交回 outbox 重试，不能按业务拒绝永久丢弃订单；历史已付款小数订单仅对专用数量错误保留耐久重试，并携带安全错误码供主管核对；无明细审计上传空数组，避免服务端隐式必填整批 400；员工审计上传白名单新增 CASH_IN / CASH_OUT / CASH_MOVEMENT_VOID（现金进出，服务端白名单已有）；订单上传失败映射中 404 / 405 / 413 / 408 与「2xx 但正文不是 API 信封」按可重试保留待传，只有 400 / 409 / 422 或带业务信封的其它 4xx 才永久拒绝（反向代理配错时积压订单不再被永久作废）；主管结案与支付异常类本地审计不再被判 AUDIT_EVENT_INVALID 永久拒绝：恢复中心主管判定 / 需冲正、退款主管结案上传为 CARD_PAYMENT_SUPERVISOR_RESOLUTION（带 WPF 同口径原因码，需冲正为 Failed 并带实扣金额、通道与交易引用），人工核实收款补完成的 PAYMENT_COMPLETE 按订单映射为销售完成，分期还款卡支付不支持 / 认领待复核上传为 INSTALLMENT_REPAYMENT_COMPLETE + Failed，恢复中心暂存 / 再暂存隔离为本地诊断；补齐大屏收银员工操作审计上传：卡 / 手动刷卡 / 礼券付款尝试终态（本地 PAYMENT_ATTEMPT_RESULT）上传为 PAYMENT_TENDER_ADD（批准 Succeeded，拒绝 / 取消 / 结果未知 Failed + 原因码，带通道、金额、响应码），混合现金 tender 带 Cash 与金额，礼券撤券 voided-unreleased 映射为 Succeeded（此前判 AUDIT_OUTCOME_INVALID 永久拒收），放弃支付草稿上传为 PAYMENT_CANCEL，移交 / 再次移交恢复中心上传为 PAYMENT_TENDER_ADD Failed（RECOVERY_PARKED / RECOVERY_REPARKED），退款主管结案改用服务端已有的 CARD_REFUND_SUPERVISOR_RESOLUTION，快速现金完成记录带现金应收与找零；上传白名单补齐服务端已放行的主管结案、分期提货 / 改行、结算、系统操作类型，SYSTEM_RESTART 允许 Skipped；业务 payload 可直给 reasonCode / methodLabel / tenderAmountCents / safeMessage / linkedOrderGuid（合法才带出，缺省保持原上传形状）；上传白名单新增 POS_SETTING_CHANGE（收银设置变更：保存付款方式 / 付款终端 / 打印机，POS API 需先部署登记）；订单上传新增可选的顾客在线小票令牌来源（OrderReceiptShareTokenPort，由 App 组合根注入）：注入且返回合法 12 位令牌时请求体带 receiptShareToken，不注入、返回 null、抛错或格式不对都不带该字段且不影响订单上传；服务端已收下订单、只差余额联时固定返回 ORDER_ACCEPTED_FOLLOW_UP_PENDING，仍按原来的失败类别重试；新增可选的现金结算来源 OrderCashSettlementPort：销售单有现金付款且本机存有找零时随订单上传 cashChangeAmount / cashTenderedAmount，不注入、取不到、抛错或数值不合法都不带且不影响订单上传",
       "baselineCanonicalRuntimeSha256": "1320cf6ac0ade04e774ee613faf5fff1c562384f7e8d6397c3a45a3e3adaac58",
-      "canonicalRuntimeSha256": "f3e15f563c21c944420938ecc2910798e6e7065955537fb6a549c7c0f6870f24",
-      "canonicalTypeSha256": "6b167c7c95bba0fb6b9d61e1844777c335c2995334ac449d43da17a5cc65caa3",
+      "canonicalRuntimeSha256": "3faf0aeb9b44e96d9bbbf42c9c570d7537af65856cd19d637210f666e1a2c3c1",
+      "canonicalTypeSha256": "41fd2e66c8f5695061df61dbeb7450fb7b00cb099758db0cd8bf23864d80428c",
       "behaviorTests": [
         {
           "workspace": "apps/pos-ipad",
@@ -223,10 +253,10 @@
     {
       "path": "core/sync/sync-coordinator.ts",
       "package": "pos-sync",
-      "reason": "换店门禁需要同步协调器在更新切换释放后补做定时唤醒，并向双端运行时发布脱敏的单飞 drain 终态；历史已付款小数订单仅对专用数量错误保留耐久重试，并携带安全错误码供主管核对；新增可选的日结上传端口：每次 drain 末尾补传本地日结（异常隔离、关闭感知、重试时间参与定时唤醒并钳到至少 1 秒）；新增可选 cashMovementUpload：每次 drain 在日结上传之前先传现金进出，异常隔离、关闭感知，并入定时唤醒；日结与现金进出共用同一唤醒钳制",
+      "reason": "换店门禁需要同步协调器在更新切换释放后补做定时唤醒，并向双端运行时发布脱敏的单飞 drain 终态；历史已付款小数订单仅对专用数量错误保留耐久重试，并携带安全错误码供主管核对；新增可选的日结上传端口：每次 drain 末尾补传本地日结（异常隔离、关闭感知、重试时间参与定时唤醒并钳到至少 1 秒）；新增可选 cashMovementUpload：每次 drain 在日结上传之前先传现金进出，异常隔离、关闭感知，并入定时唤醒；日结与现金进出共用同一唤醒钳制；ORDER_ACCEPTED_FOLLOW_UP_PENDING 原样写进上传队列，大屏靠它判断服务端已有原单；连不上服务器且租约方在等本轮结束时，归还未开始的项目并提前收尾（切换结束后补传），服务器正常时仍传完本轮",
       "baselineCanonicalRuntimeSha256": "3ea1a760b8bef7d1df2cd3e2db0a3a10597e193bfa8fb3dd5b9af5e5657cc7dc",
-      "canonicalRuntimeSha256": "9a866a0107a04cc3e1255ddf1584ae499dfb6860354ad66a3cd206d20cd9b012",
-      "canonicalTypeSha256": "5482d0ecd7da326889c43db1dc460113fece32c82c9ff0f99a7e9eaa52e65c56",
+      "canonicalRuntimeSha256": "c0c6243c0a1779f3210e591dd94df156716655f70a343b02028ce5b4a19eafaf",
+      "canonicalTypeSha256": "e28f542179438a841950db9eafc94864400fa71bb9c660bc094f7813d1dd34e8",
       "behaviorTests": [
         {
           "workspace": "packages/pos-sync",
@@ -269,10 +299,10 @@
     {
       "path": "features/payments/payment-attempt-service.ts",
       "package": "pos-payments-core",
-      "reason": "Square 与 Linkly 首次提交前冻结环境，旧未决交易只读强匹配后按原环境恢复；已有阻塞优先于新提交，停止查询不改写金融状态；手动刷卡使用同一支付动作恢复，人工确认后不能取消或重新收款；Linkly 在 Created→Submitted 的同一次 CAS 预置由 attemptId 派生的 TxnRef（与 Hbpos.Contracts 算法一致，供创建响应丢失后认领会话），旧后端忽略 attemptGuid 时以首次创建响应带回的 TxnRef 取代派生值；zeller 在 Created→Submitted 的同一次 CAS 预置由 attemptId 派生的 reference（扣款 HBZ-…，退款 HBZR-…）；zeller 原路退款的可信种子是原交易 transactionUuid，写入 paymentId",
+      "reason": "Square 与 Linkly 首次提交前冻结环境，旧未决交易只读强匹配后按原环境恢复；已有阻塞优先于新提交，停止查询不改写金融状态；手动刷卡使用同一支付动作恢复，人工确认后不能取消或重新收款；Linkly 在 Created→Submitted 的同一次 CAS 预置由 attemptId 派生的 TxnRef（与 Hbpos.Contracts 算法一致，供创建响应丢失后认领会话），旧后端忽略 attemptGuid 时以首次创建响应带回的 TxnRef 取代派生值；zeller 在 Created→Submitted 的同一次 CAS 预置由 attemptId 派生的 reference（扣款 HBZ-…，退款 HBZR-…）；zeller 原路退款的可信种子是原交易 transactionUuid，写入 paymentId；新增可选 onAttemptTransition：状态 CAS 成功且前后状态不同后通知员工审计旁路（带 action 首次绑定时冻结的收银员），观察者异常一律吞掉，不改变或阻塞支付结果；新增只读导出 hasInFlightOrderAction(orderGuid)（进程内订单锁表是否有支付动作在跑，供销售页入口自动移交区分「进行中」与「中断遗留」，不改任何既有行为）；Square 扣款首次落库前向适配器取可选的请求引用号并冻结（大屏直连用，取不到按没有处理，手持不提供）",
       "baselineCanonicalRuntimeSha256": "01187d0550a2ad7d1371aa00575202e9e68bd705258e88042795e4d9feef781f",
-      "canonicalRuntimeSha256": "05d99639d40810478a42cdf36e253470b5af1a6b9004ab91ae2fa205f73a1dc1",
-      "canonicalTypeSha256": "02a547539d41f514028cd1c8e7ee7124420e0de66764cef771febd25ae2e55ef",
+      "canonicalRuntimeSha256": "0c647506ae8b1331025e6e97f5d5fc481223de029abe2dc23ba5c52a2d3618b6",
+      "canonicalTypeSha256": "0ef040ad30a8e78deda6ad669f7a679456e3b6260b65da6c9c0f62b78b740355",
       "behaviorTests": [
         {
           "workspace": "packages/pos-payments-core",
@@ -327,10 +357,10 @@
     {
       "path": "features/returns/adapters/durable-return-execution-orchestrator.ts",
       "package": "pos-domain",
-      "reason": "Linkly 多笔退款在单笔结果与证据耐久后逐笔确认；确认失败暂停后续退款，冷恢复只确认原退款后继续原计划；履约策略与 WPF 对齐：含刷卡打退货小票（追加各张退款券），不含刷卡但有退款券时逐张打印退款券（含现金+券、多券）；退款结果未知新增主管结案出口 resolveUnknown：先按原 attempt 恢复一次让 provider 真实结果优先，仍未知才经 ReturnSupervisorResolutionPort 落主管结论（未退款作废 / 继续等待仅审计）",
+      "reason": "Linkly 多笔退款在单笔结果与证据耐久后逐笔确认；确认失败暂停后续退款，冷恢复只确认原退款后继续原计划；履约策略：含现金或刷卡一律打退款小票（同单含退款券则其后追加各张券面，现金仍开钱箱），纯退款券时逐张打印券面（多券同理）；退款结果未知新增主管结案出口 resolveUnknown：先按原 attempt 恢复一次让 provider 真实结果优先，仍未知才经 ReturnSupervisorResolutionPort 落主管结论（未退款作废 / 继续等待仅审计）；跨收银员恢复：新增默认关闭的可选开关 allowCrossCashierRecovery（recover / resolveUnknown 只校验店+设备，退货单仍记 action 冻结的原收银员）与 classifyTerminalRecoveryBlocked（新退货撞「每台机器同时只允许一笔未结退货」唯一索引时映射成 RETURN_TERMINAL_RECOVERY_BLOCKED，不冻结假 Unknown），恢复列表投影新增可选发起人 initiator；手持不传开关，行为不变",
       "baselineCanonicalRuntimeSha256": "305c8af43381ef0d83ee69c80f602b7b777a7efc8715282ce8a4f27a44a9b84e",
-      "canonicalRuntimeSha256": "c42ea82e56d42424b37065fd25ae492c6564812c78c5647f81b83e0968e546e8",
-      "canonicalTypeSha256": "49d50f694b42892ebd980d2852103b2f7ab7f5aae87166d3eb69db842de40384",
+      "canonicalRuntimeSha256": "651109c16b452f618bc8c406d9d8a90243ba735fd3ebd7f39735f576ad6a8c80",
+      "canonicalTypeSha256": "53526e0b235f123b020c2a3c76d0e973975681ade8051ec412af4bb1007ebdd4",
       "behaviorTests": [
         {
           "workspace": "packages/pos-domain",
@@ -361,7 +391,7 @@
     {
       "path": "core/db/sqlite-payment-protected-material.ts",
       "package": "pos-db",
-      "reason": "手动刷卡确认材料绑定同一支付动作，允许安全读取和恢复 manual-card 的耐久账本证据；受保护卡证据的通道白名单加入 zeller（Zeller 直连刷卡）",
+      "reason": "手动刷卡确认材料绑定同一支付动作，允许安全读取和恢复 manual-card 的耐久账本证据；受保护卡证据的通道白名单加入 zeller（Zeller 直连刷卡）；卡号检查不再把字母当分隔符整串折叠，只认空格、连字符、点分隔的数字段，修复 MANUAL:<UUID> / HBZ-<十六进制> 编号被误判为卡号导致已批准付款写不进账本；检查前先把标准 UUID 与 16 位以上含 a-f 字母的十六进制串整段换成占位符，修复 UUID 连字符分段被拼成 13–19 位数字的残留误判（约 0.2% 手动刷卡），纯数字的真实卡号仍按原规则拦截",
       "behaviorTests": [
         {
           "workspace": "apps/pos-ipad",
@@ -371,13 +401,13 @@
         }
       ],
       "baselineCanonicalRuntimeSha256": "19f5246f756e9f2f8c9f93646df9dee23615978fe24492541b565fccb3a91543",
-      "canonicalRuntimeSha256": "6345581aca91f9bd5c46de0850fb70ce74ff49ae8cd51baa428ea381e31bf431",
-      "canonicalTypeSha256": "a0dd6b7acfbcf0e0ba768a91c89b42822b5afd87e9f9fb70f04b62bb10eb2fae"
+      "canonicalRuntimeSha256": "1bbc247c6f871bb5eb7f313c3f79142b6a3438cea05570cccfe726f8ae9a3e2a",
+      "canonicalTypeSha256": "ea739e8e6194f08754cab4f1db3db9ba947bda07fe655967a53540a0742a969f"
     },
     {
       "path": "core/db/sqlite-settings-safety-repository.ts",
       "package": "pos-db",
-      "reason": "手动刷卡已入账的批准记录不再阻塞设置保存，未完成交易仍然保留安全门禁；manual-card 按正式 provider 校验，已拒收审计视为投递终态不再计入待处理；刷卡通道集合加入 zeller，与 PaymentProvider 契约保持一致",
+      "reason": "手动刷卡已入账的批准记录不再阻塞设置保存，未完成交易仍然保留安全门禁；manual-card 按正式 provider 校验，已拒收审计视为投递终态不再计入待处理；刷卡通道集合加入 zeller，与 PaymentProvider 契约保持一致；收银端系统操作（改服务器、换绑、重置目录、重启、安装远程维护）审计与登录失败 / 被拒审计照常待传，但不计入危险操作的待处理门禁：它们正产生于服务器不通或地址填错时，计入会把改回正确地址的恢复路径一起拦住；其余审计（含成功登录）口径不变；收银设置变更审计 POS_SETTING_CHANGE 同样不计入危险操作的待处理门禁；打印与钱箱只计尚未下发的 Queued / Required，结果不确定、失败与中断遗留记录没有处理出口，原样保留但不再永久阻断，在途硬件动作由组合根的在途门禁拦截；付款草稿已关闭（Abandoned / CancelledClosed）的 Draft / Completing 订单按设计永久停留、没有任何清理出口，不再计为待同步销售（否则换分店与重新注册被永久挡住），其上的未决付款仍由未决支付计数阻断；Linkly 配置敏感订单只计没有冻结 provider_environment 的历史付款：上传已改用付款时冻结的环境，连不上服务器时未同步的 Linkly 订单不再挡住改用 Zeller",
       "behaviorTests": [
         {
           "workspace": "apps/pos-ipad",
@@ -393,13 +423,13 @@
         }
       ],
       "baselineCanonicalRuntimeSha256": "948600d0fb3c5027f60f8cfe9c57fc2bbc192abc1901915e86418c2b09fb92a7",
-      "canonicalRuntimeSha256": "1a48f80784b52bc7466c8782285854f34de9ab4328462427d649d75a0fe54188",
-      "canonicalTypeSha256": "6b57a95e475a11c9c2d10e777a41481f6e23f1994e50520620bbed9d2308589f"
+      "canonicalRuntimeSha256": "9e2bba5e3ebb6e5ceb4ddf921f79f865ff3131636e22303088f9014aa8305487",
+      "canonicalTypeSha256": "fc9cedcc77757472b02194203beea051560353c790483723361a86affdb074d4"
     },
     {
       "path": "core/contracts/payment.ts",
       "package": "pos-domain",
-      "reason": "手动刷卡同步使用 Manual 处理器并校验人工确认引用，保留原集成支付环境合同；PaymentProvider 与卡同步证据加入 zeller / Zeller，并强制通道与 Processor 一一对应",
+      "reason": "手动刷卡同步使用 Manual 处理器并校验人工确认引用，保留原集成支付环境合同；PaymentProvider 与卡同步证据加入 zeller / Zeller，并强制通道与 Processor 一一对应；PaymentAttempt 与 OnlinePaymentPort 加入可选的请求引用号（大屏 Square 直连用）",
       "behaviorTests": [
         {
           "workspace": "apps/pos-ipad",
@@ -422,15 +452,15 @@
       ],
       "baselineCanonicalRuntimeSha256": "ba43dc821fb08fde8f1d2070f072222a42d078c0f5c8d92a1680faaf32b45c24",
       "canonicalRuntimeSha256": "cab9ddf398cac8c6a53c2c98792a6cf4eaf0da3bcea89b67a517bcec6a901592",
-      "canonicalTypeSha256": "cdb59d555d3bec4e4b4cd6e3b80b3d20d1aab9a9db31cbce755510e894496926"
+      "canonicalTypeSha256": "5caf3fd7da7c66958a74d834df53b483ebc3db1feac884ff791bb880df467b14"
     },
     {
       "path": "features/returns/return-domain.ts",
       "package": "pos-domain",
-      "reason": "原支付不能原路退回的额度（手工刷卡 MANUAL）标记 substituteOnly，只允许现金或礼券代替并绑定原额度；分期额度不能礼券代替；与 WPF 对齐\"代金券买的商品不能退现金/退卡\"：按原单代金券原始付款占比向上取整预留须退代金券部分（优先原券额度，不足以其他额度改发代金券），原券额度只能退券，离线须退券时拒绝，多笔原支付逐笔签券；新增主管结案相关稳定错误码 RETURN_SUPERVISOR_RESOLUTION_UNSUPPORTED / RETURN_RESOLUTION_EVIDENCE_REQUIRED / RETURN_SUPERVISOR_NOT_REFUNDED；无小票退货只允许现金（银行卡 / 礼券无原额度可绑定，生产退款适配器会在账本写入后才失败而卡成未知），新增稳定错误码 RETURN_NO_RECEIPT_CASH_ONLY，在写账本之前拒绝",
+      "reason": "原支付不能原路退回的额度（手工刷卡 MANUAL）标记 substituteOnly，只允许现金或礼券代替并绑定原额度；分期额度不能礼券代替；与 WPF 对齐\"代金券买的商品不能退现金/退卡\"：按原单代金券原始付款占比向上取整预留须退代金券部分（优先原券额度，不足以其他额度改发代金券），原券额度只能退券，离线须退券时拒绝，多笔原支付逐笔签券；新增主管结案相关稳定错误码 RETURN_SUPERVISOR_RESOLUTION_UNSUPPORTED / RETURN_RESOLUTION_EVIDENCE_REQUIRED / RETURN_SUPERVISOR_NOT_REFUNDED；无小票退货只允许现金（银行卡 / 礼券无原额度可绑定，生产退款适配器会在账本写入后才失败而卡成未知），新增稳定错误码 RETURN_NO_RECEIPT_CASH_ONLY，在写账本之前拒绝；新增错误码 RETURN_TERMINAL_RECOVERY_BLOCKED（本机已有未完成退货，新退货在落账本前被拒）",
       "baselineCanonicalRuntimeSha256": "3797772fd2f5077d3dee899186d28a0e52201d024b6c77be1b6b31f48dd71257",
       "canonicalRuntimeSha256": "cc441669d37a0fd8285095bea102ad066cbf685ec106f7e5ede218ef4e0224e0",
-      "canonicalTypeSha256": "7b67879b7a9bb82f87f9d4f04ce6e685a2730a12a9d46e1fc95e0a733102aea6",
+      "canonicalTypeSha256": "0699d46ab12339cb9e78efa6442d9ec3bfe921a8792b7bcc69c072b5c43e9184",
       "behaviorTests": [
         {
           "workspace": "packages/pos-domain",
@@ -455,10 +485,10 @@
     {
       "path": "features/returns/return-presenter.ts",
       "package": "pos-domain",
-      "reason": "容量汇总暴露 originalRefundAvailable，界面据此隐藏无法原路退回的退款方式按钮；state 暴露 requiredVoucherRefundCents，提示代金券买的部分至少须退代金券的金额；暴露 resolveBySupervisor 与 supervisorResolutionAvailable / supervisorWaitingRecorded，供 Unknown 页展示主管结案",
+      "reason": "容量汇总暴露 originalRefundAvailable，界面据此隐藏无法原路退回的退款方式按钮；state 暴露 requiredVoucherRefundCents，提示代金券买的部分至少须退代金券的金额；暴露 resolveBySupervisor 与 supervisorResolutionAvailable / supervisorWaitingRecorded，供 Unknown 页展示主管结案；本会话内确认 / 恢复 / 结案失败冻结为 Unknown 时同步重算 supervisorResolutionAvailable，避免整页锁定却无结案入口；跨收银员接手时页面状态可选暴露 recoveryInitiatorName（仅有值才带键，手持状态形状不变）",
       "baselineCanonicalRuntimeSha256": "c31c130fc7b0d8ecf8d6ad9be3b1a32e7edbd9ecca17d831f22a1f1cdfa9ba8c",
-      "canonicalRuntimeSha256": "65a9f44bca443bdbeb52365676fbc27a7ce39f77d2c0e2ec7961845ab2ef1481",
-      "canonicalTypeSha256": "a41f0b1ea180c11128a7a986ef9f20427ebdd044bf46da4c5a4a0331b54f8a88",
+      "canonicalRuntimeSha256": "b497738e7db51aaf51777df25f49f9283f4726849eee93c3b5585aa4d26fdf66",
+      "canonicalTypeSha256": "b1da0cd44106473b4ccd7331e9bc40043096b543ab2b4a284f9caf995d4b3273",
       "behaviorTests": [
         {
           "workspace": "packages/pos-domain",
@@ -489,10 +519,10 @@
     {
       "path": "features/returns/return-workflow.ts",
       "package": "pos-domain",
-      "reason": "查单结果含只能代替退款的额度（手工刷卡）时默认现金兜底，避免按原支付方式发起无法完成的原卡退款；快照携带代金券占比依据 voucherFundedBasis 并传给退款计划；新增 resolveUnknownBySupervisor：在 Unknown 状态下先取得强制另一名主管的授权，再调用执行端口 resolveUnknown，授权失败不改变 Unknown 锁定；确认时在生成退款计划阶段（需联网 / 额度 / 退款方式 / 无小票只能现金等校验类错误）失败，没有创建 actionId、没写账本，工作流回到草稿而不是冻结成 failed，收银员改选后可重试",
+      "reason": "查单结果含只能代替退款的额度（手工刷卡）时默认现金兜底，避免按原支付方式发起无法完成的原卡退款；快照携带代金券占比依据 voucherFundedBasis 并传给退款计划；新增 resolveUnknownBySupervisor：在 Unknown 状态下先取得强制另一名主管的授权，再调用执行端口 resolveUnknown，授权失败不改变 Unknown 锁定；确认时在生成退款计划阶段（需联网 / 额度 / 退款方式 / 无小票只能现金等校验类错误）失败，没有创建 actionId、没写账本，工作流回到草稿而不是冻结成 failed，收银员改选后可重试；新增默认关闭的 allowSelfResolution（授权人可等于请求人，iPad 持 Returns.Confirm 直接结案）、hydrateRecovery 可选 initiatorName、execute 遇 RETURN_TERMINAL_RECOVERY_BLOCKED 回到草稿并释放 actionId（不冻结 Unknown）",
       "baselineCanonicalRuntimeSha256": "55a8b7b7f0db17efa15f1d7591e4fb8624b4b4b35b1efe4443927704ef262afc",
-      "canonicalRuntimeSha256": "bdb11b887fddb3017e5d9014e86377bc4043f36e00e95faa84fd2b3f3bc3e034",
-      "canonicalTypeSha256": "aa6643d9fec04984466103f2afa464a7ef844c0f2af0aa406b50e39221a2c1fd",
+      "canonicalRuntimeSha256": "730083cd1567b230fa7f1818c672fbbb9a876128b23a0e2818476911b07265a2",
+      "canonicalTypeSha256": "220ec18718353986e5cd3a1335a59bb7b93de3b8be59da47a6bed6449e2d807a",
       "behaviorTests": [
         {
           "workspace": "packages/pos-domain",
@@ -523,10 +553,10 @@
     {
       "path": "features/receipts/receipt-reprint-service.ts",
       "package": "pos-receipt-core",
-      "reason": "退单（实收为负）没有找零结算，现金退单的历史重打与预览不再要求结算记录，按 WPF 打负数金额整单小票；状态行默认值按净额判断，退款单打印 Refund（defaultSaleStatusText，对齐 WPF #885）",
+      "reason": "退单（实收为负）没有找零结算，现金退单的历史重打与预览不再要求结算记录，按 WPF 打负数金额整单小票；状态行默认值按净额判断，退款单打印 Refund（defaultSaleStatusText，对齐 WPF #885）；完成结算记录新增可选 cashTenderedCents（现金实收），随找零一起传给销售小票文档用于印「Cash Tendered / Change」，它不参与能否重打的判断",
       "baselineCanonicalRuntimeSha256": "684c7d190c53bc82ae8b0aec7c52e7eec4c5dc3e3fc2ea76a3d774c962c59b04",
-      "canonicalRuntimeSha256": "ce68be79337f2d1c42fc8e951c182d5a143908f54b6153c4a9f338a9030dc5ff",
-      "canonicalTypeSha256": "a775d2e8e23b6431eacf25ec02e6caacd54ac481800663edd0f9f04e19b6e6c6",
+      "canonicalRuntimeSha256": "2175982f1589f27d824c15bfe6d82b26c46ec037b179b68a1e61ecb3008c9e40",
+      "canonicalTypeSha256": "20d81fcedc001e55d7c7b08a1b78610098fd7b86c450aead93c0077a744f31c1",
       "behaviorTests": [
         {
           "workspace": "apps/pos-ipad",
@@ -613,10 +643,10 @@
     {
       "path": "features/receipts/receipt-document.ts",
       "package": "pos-receipt-core",
-      "reason": "销售小票文档新增可选 termsBlock 条款块（退货政策之后、条码之前，含控制字符校验），仅分期补打传入；未传入时输出与固定基线一致。同时保留抽取 ReceiptStoreHeading 命名类型的原适配；状态行默认值按净额判断，退款单打印 Refund（defaultSaleStatusText，对齐 WPF #885）；新增可选 orderBarcode 顶部单号条码（Order 行之前，含控制字符校验，放不下或非可打印 ASCII 时静默省略）与 receiptOrderShortCode（取显示单号末 8 位转大写，对齐 WPF #1207），仅分期补打传入，未传入时输出与此前逐字节一致",
+      "reason": "销售小票文档新增可选 termsBlock 条款块（退货政策之后、条码之前，含控制字符校验），仅分期补打传入；未传入时输出与固定基线一致。同时保留抽取 ReceiptStoreHeading 命名类型的原适配；状态行默认值按净额判断，退款单打印 Refund（defaultSaleStatusText，对齐 WPF #885）；新增可选 orderBarcode 顶部单号条码（Order 行之前，含控制字符校验，放不下或非可打印 ASCII 时静默省略）与 receiptOrderShortCode（取显示单号末 8 位转大写，对齐 WPF #1207），仅分期补打传入，未传入时输出与此前逐字节一致；销售小票对齐 WPF 的订单单号打印：普通销售 / 退货（orderPresentation 为 guid-only）未传 orderBarcode 时，顶部自动印订单 GUID 去横杠末 8 位大写短码的一维条码（receiptOrderShortCodeFromGuid，非标准 GUID 回退印完整 GUID 文本），条码行新增 presentation=order（条宽首选 3 点放不下退回 2 点、高 80、下方印可读短码，对齐 WPF）；不再印底部完整 GUID 一维码与二维码（includeMachineCodes 保留为空操作，对齐 WPF 2026-10-31 产品决定）；新增 isReceiptOrderShortCode / matchesReceiptOrderShortCode 供退货本机查单使用；其余条码与未传入的小票输出保持不变；现金销售（正数金额、含现金付款、cashChangeCents 非 null）在付款行之后印「Cash Tendered / Change」（找零为 0 也印，对齐 WPF；2026-12-10 业主要求所有收银端小票带找零），新增可选 cashTenderedCents，实收缺失或对不上时只印找零；退款单、无现金付款、找零未知时输出不变",
       "baselineCanonicalRuntimeSha256": "be588d9a3581e769fb819e30d22bc72e1f4873eaf98c2aa754416e1ccc9af8bc",
-      "canonicalRuntimeSha256": "b9dc9646bb7114692f0c667afef62893370ffde912c14fbbec65392d4d2d0aef",
-      "canonicalTypeSha256": "f798093a040108611613b73b6e2bf12938509e3851d59f5b4ba58a3f1ae6a979",
+      "canonicalRuntimeSha256": "a34380924bd5bba2262548d863749fd5d4bf8943efc2d4e38200ff9561264b13",
+      "canonicalTypeSha256": "a3ccaad3b5eebe5bd3509f56e842addd8e5ce9afc7d5e250dea032caa3dce29e",
       "behaviorTests": [
         {
           "workspace": "packages/pos-receipt-core",
@@ -715,10 +745,10 @@
     {
       "path": "features/receipts/daily-close-receipt.ts",
       "package": "pos-receipt-core",
-      "reason": "日结对齐 WPF #914：日结小票在应有现金前新增 Cash Rounding（现金进位）一行，应有现金取含进位的存档值；日结小票营业日期单独成块并加粗、保存日与营业日期不一致时追加核对提示，新增日结现金单（对齐 WPF #478）；日结回单有现金存入 / 取出时在应有现金前打印 Cash In（Change top-up / Other cash in）与 Cash Out（Safe drop / Paid out），没有记录时整段不打",
+      "reason": "日结对齐 WPF #914：日结小票在应有现金前新增 Cash Rounding（现金进位）一行，应有现金取含进位的存档值；日结小票营业日期单独成块并加粗、保存日与营业日期不一致时追加核对提示，新增日结现金单（对齐 WPF #478）；日结回单有现金存入 / 取出时在应有现金前打印 Cash In（Change top-up / Other cash in）与 Cash Out（Safe drop / Paid out），没有记录时整段不打；对齐 WPF 日结条码：archiveBarcode 开启且 closeId 是 GUID 时，日结单与现金单的 Archive 行改印 8 位日结短码（GUID 前 8 位，与 WPF ShortArchiveId、Web shortGuid 同口径），其下新增 Code128 条码（80mm 3 点宽 / 58mm 退 2 点宽，高 80 点，放不下省略），缺省与非 GUID 的历史 closeId 保持原输出，不带条码时字节不变；日结现金单新增应有 / 实点 / 长短款三行对账，短款 / 长款 / 平账用文字加正负号区分，差额取存档值，日结单不变",
       "baselineCanonicalRuntimeSha256": "bb57fd4e6d35bb7ee0915adf32f0e46462df76f70a7e087797e4451e05808f3b",
-      "canonicalRuntimeSha256": "2484e9d83047414888530acaff09bebdf753254d787d93a17de7d0b30d0ebd65",
-      "canonicalTypeSha256": "b467e6fb0be632a23218d3236c96903b3230ff611adc6cd13b62de1691e490a2",
+      "canonicalRuntimeSha256": "56f5c38bc519da7acbd77cac3ea2b58651b5079d615f4e851c1de9b72dceac36",
+      "canonicalTypeSha256": "235a768a0dacdbd4f87679c687cf6baa7b014f65126aed6f99bac1c190d9e02b",
       "behaviorTests": [
         {
           "workspace": "apps/pos-ipad",
@@ -736,6 +766,12 @@
           "workspace": "packages/pos-receipt-core",
           "script": "test",
           "path": "src/features/receipts/daily-close-cash-slip.test.ts",
+          "pattern": "src/**/*.test.ts"
+        },
+        {
+          "workspace": "packages/pos-receipt-core",
+          "script": "test",
+          "path": "src/features/receipts/daily-close-barcode.test.ts",
           "pattern": "src/**/*.test.ts"
         }
       ]
@@ -765,10 +801,10 @@
     {
       "path": "features/receipts/remote-history-receipt-reprint-service.ts",
       "package": "pos-receipt-core",
-      "reason": "远程历史订单补打的小票状态行按净额判断：退款单（实收为负）打印 Refund，不再写死 Paid（对齐 WPF #885）",
+      "reason": "远程历史订单补打的小票状态行按净额判断：退款单（实收为负）打印 Refund，不再写死 Paid（对齐 WPF #885）；含现金的远程订单在服务端存有找零时允许重打并印 Cash Tendered / Change，没有找零仍拒绝重打",
       "baselineCanonicalRuntimeSha256": "c86fef6188b45d8fc6d6043dd13bf46e83011213dfec136930205d0a45fdb9f2",
-      "canonicalRuntimeSha256": "d298ad1fadc768cb60cf18d19fd5f2ff26f89318a9717257aa4eb2f837c65456",
-      "canonicalTypeSha256": "d2d52af11d21d91aa355a302f902db043d1fc75fa240b3dbafc40833b71d5c76",
+      "canonicalRuntimeSha256": "2db341c0b6fd5a8fbad6e122bdd871488fbbbd3046ba0665b35a010895475832",
+      "canonicalTypeSha256": "3377444d90301352f7ca775e7b20c594254fe16bc9b4e59c2e55b70e8f208f6a",
       "behaviorTests": [
         {
           "workspace": "apps/pos-ipad",
@@ -783,9 +819,105 @@
           "pattern": "src/features/receipts/*.test.ts"
         }
       ]
+    },
+    {
+      "path": "features/receipts/receipt-code128.ts",
+      "package": "pos-receipt-core",
+      "reason": "receiptCode128ModuleWidth 新增可选首选模块宽度参数（订单短码条码用 3 点，放不下退回 2 点）；不传时仍只用 2 点，行为与固定基线一致；集合 C 的数字对在 ESC/POS 载荷中改为 0–99 数值字节（此前发成 ASCII 数字，打印机按数值解读，C8A16203 扫出 C8A154504851）",
+      "baselineCanonicalRuntimeSha256": "05d042990a95ffae650fd4cae7d5cfbd1a4a4d52e8cebc37404e495c3505a385",
+      "canonicalRuntimeSha256": "66482df334f719374b2ad18b4138e54caf253f3981cce43dd2a6fd0581c73ef9",
+      "canonicalTypeSha256": "667b7780b49ba3bc4e8ba0a1b063dede30c83d0fb75142c3ca699776ccb2c087",
+      "behaviorTests": [
+        {
+          "workspace": "apps/pos-ipad",
+          "script": "test:receipts",
+          "path": "src/features/receipts/receipt-document.test.ts",
+          "pattern": "src/features/receipts/*.test.ts"
+        },
+        {
+          "workspace": "apps/pos-handheld",
+          "script": "test:receipts",
+          "path": "src/features/receipts/receipt-document.test.ts",
+          "pattern": "src/features/receipts/*.test.ts"
+        }
+      ]
+    },
+    {
+      "path": "features/remote-history/remote-history-api.ts",
+      "package": "pos-api-client",
+      "reason": "商品资料里有名称中间带换行的在用商品，历史订单行先用 printableProductName 把控制字符换成空格再校验，避免整单打不开；名称正常的订单结果不变，空名称与超长名称仍拒绝；货号同样先用 printableItemNumber 整理，只有空白的货号当作没有；详情带回可选的现金实收 / 找零，缺失或不合法一律当作没有、不影响整单读取",
+      "baselineCanonicalRuntimeSha256": "975199f428f0455f252701fef775a09b61d16aa6198930ebe9925f32d767f7f8",
+      "canonicalRuntimeSha256": "a99ad6bde738fb2fed1f04ddbff64788c1566b83b173e7bb022610bcf0070a79",
+      "canonicalTypeSha256": "0f70ac6e766d9c91deb699eb7f1747d6def5a0804777680b496d6332f093e5cd",
+      "behaviorTests": [
+        {
+          "workspace": "packages/pos-api-client",
+          "script": "test",
+          "path": "src/features/remote-history/remote-history-api.test.ts",
+          "pattern": "src/**/*.test.ts"
+        }
+      ]
+    },
+    {
+      "path": "features/special-products/hbpos-special-products-api.ts",
+      "package": "pos-api-client",
+      "reason": "商品资料里有名称中间带换行的在用商品，快捷商品先用 printableProductName 把控制字符换成空格再校验，避免一件商品让整页响应判为无效；名称正常的商品结果不变，空名称仍拒绝；货号同样先用 printableItemNumber 整理，只有空白的货号当作没有",
+      "baselineCanonicalRuntimeSha256": "1531ad35759733fd0cadcbf83e70de2e3986a192a7f894560ab0a4b5d0f57eb6",
+      "canonicalRuntimeSha256": "eb77aaefd33d61c5f87f5560acdbe4ec6a7c971bfa73e54fab0e1f82898491db",
+      "canonicalTypeSha256": "859cdb3328b12dde7e88f97cbfbf07fa49630c5567680e2e62bc8bcc5f1fff1b",
+      "behaviorTests": [
+        {
+          "workspace": "packages/pos-api-client",
+          "script": "test",
+          "path": "src/features/special-products/hbpos-special-products-api.test.ts",
+          "pattern": "src/**/*.test.ts"
+        }
+      ]
+    },
+    {
+      "path": "core/db/sqlite-special-products-repository.ts",
+      "package": "pos-db",
+      "reason": "快捷商品候选搜索直接读目录原文，读出时把名称、货号里的控制字符换成空格再校验，避免一件名称或货号带换行的商品让整次搜索失败；正常商品结果不变，空名称仍拒绝",
+      "baselineCanonicalRuntimeSha256": "7f5854eb8e0ad46aa940eed39e1fdeb6728bd95a2ddf21bcbabc48ec3764a38b",
+      "canonicalRuntimeSha256": "86fea5ffb12fa8203e3dc82ee6d69c8dbaebb53b55efdb6f606b9132fcb33647",
+      "canonicalTypeSha256": "e52e481bb657bb91a8e0c0076f1b1459b26be7f60988d7e85bb4314bf336d541",
+      "behaviorTests": [
+        {
+          "workspace": "apps/pos-ipad",
+          "script": "test:db",
+          "path": "src/core/db/sqlite-special-products-repository.test.ts",
+          "pattern": "src/core/db/*.test.ts"
+        },
+        {
+          "workspace": "apps/pos-handheld",
+          "script": "test:db",
+          "path": "src/core/db/sqlite-special-products-repository.test.ts",
+          "pattern": "src/core/db/*.test.ts"
+        }
+      ]
     }
   ],
   "semanticAdaptations": [
+    {
+      "path": "core/contracts/remote-history.ts",
+      "package": "pos-domain",
+      "reason": "远程订单详情新增可选的 cashChangeCents / cashTenderedCents（收款收银机随订单上传、服务端存下的现金找零与实收）；缺省或 null 表示没有，含现金的订单没有找零仍不可重打",
+      "canonicalTypeSha256": "9edec0256abd43bb102d76bf728d6aae475e10a37cc70fd140f906d29943e079",
+      "behaviorTests": [
+        {
+          "workspace": "apps/pos-ipad",
+          "script": "test:receipts",
+          "path": "src/features/receipts/remote-history-receipt-reprint-service.test.ts",
+          "pattern": "src/features/receipts/*.test.ts"
+        },
+        {
+          "workspace": "apps/pos-handheld",
+          "script": "test:receipts",
+          "path": "src/features/receipts/remote-history-receipt-reprint-service.test.ts",
+          "pattern": "src/features/receipts/*.test.ts"
+        }
+      ]
+    },
     {
       "path": "core/contracts/repositories.ts",
       "package": "pos-domain",
@@ -2096,6 +2228,14 @@
       "version": "2.1.1",
       "workspaces": [],
       "reason": "react-native-svg 15.12.1 的传递依赖（纯 JS，解析 SVG 样式）"
+    },
+    {
+      "name": "react-native-ble-plx",
+      "version": "3.5.1",
+      "workspaces": [
+        "apps/pos-ipad"
+      ],
+      "reason": "BLE 数据模式蓝牙扫码枪的连接、订阅与读电量（iOS CoreBluetooth / Android BluetoothGatt，MIT，零传递依赖）；手机端 apps/mobile 用同一版本；含原生模块，iPad 需出新 TestFlight 包，不开后台蓝牙"
     }
   ]
 }

@@ -117,7 +117,8 @@
     "warehouseProducts": "Warehouse Products",
     "categories": "Categories",
     "warehouseLocations": "Locations",
-    "packing": "Scan Packing",
+    "warehousePacking": "Warehouse Packing",
+    "storePacking": "Store Packing",
     "productGradeManagement": "Product Grades",
     "posAdmin": "POS Admin",
     "suppliers": "Suppliers",
@@ -128,6 +129,7 @@
     "advertisements": "Advertisements",
     "cashRegisterUsers": "Cashier Barcodes",
     "operationLogs": "Employee Operation Logs",
+    "storeTraffic": "Store traffic",
     "linklySettlements": "Linkly Settlements",
     "linklySettlementDetail": "Linkly Settlement Detail",
     "dailyCloses": "Daily Closes",
@@ -142,6 +144,8 @@
     "myob": "MYOB Integration",
     "payslips": "Payslips",
     "deviceRegistration": "Device Management",
+    "deviceAgent": "Device Agent",
+    "storeMailboxes": "Store Mailboxes",
     "appDownloads": "Release Center",
     "remoteMaintenance": "RustDesk Remote Maintenance",
     "salesOrders": "Sales Records",
@@ -216,7 +220,6 @@
       "confirmPush": "Send",
       "backToList": "Back to List",
       "saveContainer": "Save Container",
-      "editContainer": "Edit Container",
       "batchTranslate": "Batch Translate",
       "batchEditEnglishName": "Batch Edit English Name",
       "clearEnglishNames": "Clear English Names",
@@ -238,15 +241,12 @@
       "clearFilters": "Clear",
       "applyColumnFilter": "Apply",
       "resetColumnFilter": "Reset",
-      "clearColumnFilters": "Clear Column Filters",
       "exportOptions": "Export Options",
       "exportFormat": "Export Format",
       "exportExcel": "Export Excel",
       "exportPdf": "Export PDF",
       "exportAllExcelWithImages": "Export All (with Images)",
       "resetColumns": "Reset Columns",
-      "selectExportColumns": "Select Export Columns",
-      "exportSelectedColumns": "Export Selected Columns",
       "selectAllExportColumns": "Select All",
       "resetDefaultExportColumns": "Reset Default",
       "backfillLastPrices": "Backfill Last Prices",
@@ -366,18 +366,13 @@
       "cancelled": "Cancelled"
     },
     "stats": {
-      "currentPageContainers": "Containers on Page",
-      "currentPagePieces": "Pieces on Page",
-      "currentPageAmount": "Amount on Page",
-      "currentPageVolume": "Volume on Page"
+      "currentPageAmount": "Amount on Page"
     },
     "validation": {
       "enterContainerNumber": "Enter container number",
       "selectLoadingDate": "Select loading date"
     },
     "placeholders": {
-      "searchItemNumber": "Search by item number",
-      "filterContainerNumber": "Filter container number",
       "selectStatus": "Select status",
       "filterItemNumber": "Filter item number",
       "filterBarcode": "Filter barcode",
@@ -390,8 +385,6 @@
       "maxValue": "Max"
     },
     "modals": {
-      "syncTitle": "Sync Containers from HQ",
-      "syncContent": "Incrementally sync recent container headers and details into the local database. Continue?",
       "pushTitle": "Send to HBSales",
       "pushContent": "Send the selected {{count}} containers to HBSales?",
       "deleteDetailsTitle": "Delete Container Details",
@@ -407,8 +400,6 @@
       "batchActionContent": "Run this batch action for {{count}} details?",
       "batchActionAllHint": "No products are selected. Confirming will run this for all details matching the current filters.",
       "batchEditEnglishNameTitle": "Batch Edit English Name",
-      "clearEnglishNamesTitle": "Clear English Names",
-      "clearEnglishNamesContent": "Clear English names for products linked to the current {{count}} target details? This affects the same products anywhere else they are shown.",
       "submitContainerTitle": "Submit Container",
       "submitContainerContent": "Submit all {{total}} details in the current container? This will create {{created}} new products and update prices for {{updated}} existing products.",
       "submitContainerScopeHint": "Scope is all undeleted details in the current container, regardless of current filters or selections. On success, the container status will be marked completed.",
@@ -468,14 +459,9 @@
       "productsDeactivated": "Deactivated {{count}} products",
       "missingContainerNumberForHqTranslation": "The current container is missing a container number, so HQ data cannot be translated.",
       "noNamesToTranslate": "No product names to translate",
-      "namesTranslated": "Translated {{count}} product names",
       "namesTranslatedPending": "Generated {{count}} English names. Click Save Details to submit them.",
-      "invalidTranslatedNamesSkipped": "{{count}} translation results still contain Chinese and were skipped",
       "enterEnglishName": "Enter an English name",
       "enterValidEnglishName": "Enter an English name without Chinese characters",
-      "englishNamesUpdated": "Updated {{count}} English names",
-      "englishNamesUpdateFailed": "Failed to batch edit English names",
-      "englishNamesCleared": "Cleared {{count}} English names",
       "englishNamesPending": "Added {{count}} English-name changes. Click Save Details to submit them.",
       "englishNamesClearPending": "Added {{count}} English-name clears. Click Save Details to submit them.",
       "englishNameContainsChinese": "English names cannot contain Chinese characters",
@@ -500,7 +486,6 @@
       "detailNotFound": "The container detail no longer exists.",
       "detailSaveContextMissing": "The container detail save context is no longer available.",
       "productNameRequired": "Product name cannot be empty.",
-      "detailPricesSaved": "Saved prices for {{count}} details",
       "noPendingDetails": "No pending detail changes to save",
       "detailsSaved": "Saved {{count}} details",
       "detailFieldsNotSaved": "{{count}} details have fields that were not saved: {{reasons}}",
@@ -524,7 +509,6 @@
       "hqTranslationResultSummary": "{{candidates}} candidates, {{translated}} translated, {{skipped}} skipped, {{failed}} failed",
       "noEligibleNewProducts": "No eligible new products",
       "createProductsMissingRetailPrice": "Enter a retail price greater than 0 before creating new products: {{items}}",
-      "newProductsCreated": "Created {{count}} new products",
       "noExistingProductsToUpdate": "No existing products to update",
       "noPurchasePriceDiff": "No valid product price to update",
       "purchasePricesUpdated": "Updated product prices for {{count}} products",
@@ -568,14 +552,11 @@
       "newCreatedHint": "New in this container; product already created from it"
     },
     "filters": {
-      "allTags": "All Tags",
       "allCategories": "All Categories",
       "uncategorized": "Uncategorized",
-      "missingOemPrice": "Missing RRP",
-      "abnormalImportPrice": "Abnormal Import Price"
+      "missingOemPrice": "Missing RRP"
     },
     "text": {
-      "showingRows": "Showing {{filtered}} / {{total}} rows",
       "loadedRows": "Loaded {{loaded}} / {{total}} rows",
       "autoSavingFields": "Saving {{count}} fields",
       "autoSaveFailedFields": "{{count}} fields not saved",
@@ -584,9 +565,6 @@
       "pageRows": "Page {{loaded}} / {{total}} rows",
       "paginationTotal": "{{total}} rows",
       "visibleRows": "{{count}} visible",
-      "selectedFilters": "Selected Filters",
-      "selectedFirst": "Selected First",
-      "allDisplayed": "All Displayed",
       "hqTranslationSamples": "Translation Samples",
       "warehouseInventoriesCreated": "Warehouse inventories created",
       "warehouseInventoriesUpdated": "Warehouse inventories updated",
@@ -651,8 +629,7 @@
       "price": "Price",
       "tools": "Tools",
       "columnSettings": "Columns",
-      "searchEnterHint": "press Enter to search",
-      "filterValueAny": "Set"
+      "searchEnterHint": "press Enter to search"
     },
     "query": "Query",
     "reset": "Reset",
@@ -2304,7 +2281,6 @@
     "failureReason": "Failure Reason",
     "productManagement": "Products",
     "productManagementSubtitle": "Manage warehouse products with search, filter, edit, set item maintenance and batch operations.",
-    "productTotalCount": "{{count}} items",
     "activeFilter": { "keyword": "Keyword" },
     "onlyUncategorized": "Uncategorized only",
     "hqSync": "Sync Warehouse Inventory from HQ",
@@ -3049,10 +3025,10 @@
         "batchHoliday": "Batch Set",
         "addShift": "Add Shift",
         "publishWeek": "Publish This Week",
-        "adjustPunch": "Add / Correct Punch",
+        "adjustPunch": "Edit work time",
         "preview": "Preview Changes",
-        "createMissingPunch": "Create Missing Punch (Keep Existing Records)",
-        "replacePunch": "Correct Existing Punch",
+        "createMissingPunch": "Add a missed time",
+        "replacePunch": "Change an existing time",
         "approve": "Approve",
         "reject": "Reject",
         "approveOvertime": "Approve overtime",
@@ -3065,7 +3041,7 @@
       "drawer": {
         "createSchedule": "New Schedule",
         "editSchedule": "Edit Schedule",
-        "adjustPunch": "Add or Correct Punch",
+        "adjustPunch": "Edit work time",
         "createHoliday": "New Public Holiday",
         "editHoliday": "Edit Public Holiday",
         "batchHoliday": "Batch Set Public Holidays",
@@ -3092,7 +3068,7 @@
         "boundaries": "First Clock-in / Final Clock-out",
         "workedAndBreak": "Worked / Break",
         "exceptions": "Late / Early Leave",
-        "overtime": "Early Arrival / Late Departure / Candidate / Approved",
+        "overtime": "Early Arrival / Late Departure / Past Roster / Overtime",
         "weekStartDate": "Week Start",
         "availableDate": "Available Date",
         "availableTime": "Available Time",
@@ -3100,8 +3076,8 @@
         "punchType": "Punch Type",
         "punchTimeLocal": "Local Punch Time",
         "adjustmentMode": "Adjustment Mode",
-        "originalPunch": "Original Punch to Correct",
-        "requestedPunchTimeLocal": "Requested Punch Time (Local)",
+        "originalPunch": "Matching original punch",
+        "requestedPunchTimeLocal": "Work time (local)",
         "preview": "Change Preview",
         "timeZone": "Time Zone",
         "location": "Location",
@@ -3143,8 +3119,8 @@
         "earlyLeave": "Early leave: {{duration}}",
         "earlyArrival": "Early arrival: {{duration}}",
         "lateDeparture": "Late departure: {{duration}}",
-        "candidateOvertime": "Candidate overtime: {{duration}}",
-        "approvedOvertime": "Approved overtime: {{duration}}",
+        "outsideSchedule": "Past roster: {{duration}}",
+        "approvedOvertime": "Overtime: {{duration}}",
         "duration": {
           "minutes": "{{minutes}} min",
           "hours": "{{hours}} h",
@@ -3154,7 +3130,7 @@
         "original": "Original: {{time}}",
         "effective": "Effective: {{time}}",
         "workedMinutesChange": "Worked time: {{before}} → {{after}}",
-        "candidateOvertimeChange": "Candidate overtime: {{before}} → {{after}}"
+        "outsideScheduleChange": "Past roster (not paid): {{delta}}"
       },
       "approvalPresentation": {
         "Punch": {
@@ -3166,7 +3142,7 @@
           "detail": "Leave request starting {{workDate}}"
         },
         "PunchAdjustment": {
-          "title": "Punch correction"
+          "title": "Time change request"
         },
         "Overtime": {
           "title": "Overtime approval"
@@ -3224,7 +3200,7 @@
         "sourceType": {
           "Punch": "Punch Exception",
           "Leave": "Leave Request",
-          "PunchAdjustment": "Punch correction",
+          "PunchAdjustment": "Time change request",
           "Overtime": "Overtime",
           "MissingClockOut": "Missing clock-out"
         },
@@ -3238,8 +3214,8 @@
         "userGuidRequired": "Please enter employee GUID",
         "holidayNameRequired": "Please enter holiday name",
         "storeCodesRequired": "Please select at least one store",
-        "originalPunchRequired": "Select the original punch when correcting an existing record",
-        "reasonRequired": "Enter a reason for the punch adjustment",
+        "originalPunchRequired": "Select the matching original punch first",
+        "reasonRequired": "Enter a reason",
         "overtime": {
           "outOfRange": "Approved overtime must be between 0 and the candidate minutes",
           "invalidIncrement": "Approved overtime must be a multiple of 15 minutes",
@@ -3289,20 +3265,20 @@
         "publishWeekFailed": "Failed to publish this week's schedule",
         "reviewSuccess": "Review submitted",
         "reviewFailed": "Failed to submit review",
-        "adjustmentPreviewInvalid": "The punch adjustment preview did not pass server validation",
-        "adjustmentPreviewFailed": "Failed to preview the punch adjustment",
+        "adjustmentPreviewInvalid": "This time can't be used. Check it and try again",
+        "adjustmentPreviewFailed": "Preview failed",
         "previewRevisionMissing": "The server preview did not include a revision. Run preview again before saving.",
-        "previewExpired": "The punch adjustment changed. Preview it again before saving.",
-        "adjustmentApplied": "The punch adjustment took effect immediately",
-        "adjustmentSubmitted": "The punch adjustment was submitted for approval",
-        "adjustmentFailed": "Failed to save the punch adjustment",
+        "previewExpired": "Punches or the roster just changed. Preview again before saving.",
+        "adjustmentApplied": "Work time updated. Original punches are unchanged",
+        "adjustmentSubmitted": "Time change request submitted for approval",
+        "adjustmentFailed": "Failed to save",
         "previewBeforeSave": "Preview the changes before saving",
-        "originalPunchAudit": "Preview and save will use the same original punch and preserve the replacement audit trail.",
-        "noOriginalPunch": "No original punch is available to correct. Choose Create Missing Punch instead.",
-        "newPunchAudit": "Creating a punch will not replace existing clock-in or clock-out records; originalPunchGuid will remain empty.",
+        "originalPunchAudit": "Only the time used for pay changes. Original punches stay as they are.",
+        "noOriginalPunch": "No matching original punch. Choose \"Add a missed time\" instead.",
+        "newPunchAudit": "This only adds a time used for pay. It does not create a punch.",
         "proposedPunchStatusUnavailable": "The server did not return a status for this punch",
-        "adjustmentWillAutoApprove": "Server preview: because the manager is adjusting their own punch in a managed store, this change will take effect immediately.",
-        "adjustmentWillReview": "Server preview: this adjustment will be submitted for approval.",
+        "adjustmentWillAutoApprove": "You are editing your own work time in a store you manage, so it applies as soon as you save.",
+        "adjustmentWillReview": "This will be sent for approval.",
         "directAdjustment": "Manager self-adjustment",
         "locationNotRecorded": "Location not recorded",
         "externalMapNotice": "External maps are not loaded by default. Opening the map sends this coordinate to the map provider.",
@@ -3394,6 +3370,7 @@
       "hardwareId": "Hardware ID",
       "deviceType": "Device Type",
       "deviceSystem": "System",
+      "deviceSystemAndroidTablet": "Android tablet",
       "onlineStatus": "Online",
       "online": "Online",
       "offline": "Offline",
@@ -3994,6 +3971,7 @@
     "platforms": {
       "Windows": "Windows",
       "iPadOS": "iPadOS",
+      "AndroidTablet": "Android tablet",
       "Unknown": "Unknown"
     },
     "outcomes": {
@@ -4065,6 +4043,7 @@
       "linklySettlement": "Linkly Settlement",
       "linklySettlementReprint": "Reprint Linkly Settlement",
       "cardPaymentSupervisorResolution": "Card Payment Supervisor Resolution",
+      "cardRefundSupervisorResolution": "Card Refund Supervisor Resolution",
       "permissionOverride": "Supervisor Authorization",
       "installmentPickupConfirm": "Lay-by Pickup Confirmed",
       "installmentLinesAmend": "Lay-by Items Amended",
@@ -4075,7 +4054,9 @@
       "apiServerChange": "API Server Changed",
       "remoteMaintenanceInstall": "Remote Maintenance Install",
       "systemRestart": "POS restart",
-      "posSettingOfflineOverride": "POS setting changed offline"
+      "systemHibernate": "POS overnight hibernate",
+      "posSettingOfflineOverride": "POS setting changed offline",
+      "posSettingChange": "POS setting change"
     }
   },
   "performanceBaseline": {
@@ -4458,9 +4439,6 @@
       "noPermissions": "No permissions",
       "savePermissions": "Save Permissions",
       "permUpToDate": "Permissions are up to date",
-      "expandAllPermissionGroups": "Expand all",
-      "collapseAllPermissionGroups": "Collapse all",
-      "permissionGroupSelectedCount": "{{checked}}/{{total}} selected",
       "menuPreview": "Menu Preview",
       "menuPreviewTitle": "Menu Preview - {{name}}",
       "loadMenuPreviewFailed": "Failed to load menu preview",
@@ -4618,7 +4596,6 @@
       "birthday": "Birthday",
       "identityType": "Identity type",
       "identityId": "Identity ID",
-      "avatarUrl": "Avatar URL",
       "identityPhotoUrl": "Identity Photo URL",
       "identityPhotoPreview": "Identity Photo Preview",
       "bankBsb": "BSB",
@@ -4675,7 +4652,6 @@
         "birthday": "Select birthday",
         "identityType": "Enter identity type",
         "identityId": "Enter identity ID",
-        "avatarUrl": "Enter avatar URL",
         "identityPhotoUrl": "Enter identity photo URL",
         "bankBsb": "Enter BSB",
         "bankAccountNumber": "Enter bank account number",
@@ -4928,6 +4904,7 @@
       "relayServer": "Relay Server",
       "rustdeskArtifact": "RustDesk client",
       "statusAgentArtifact": "Status agent",
+      "rustdeskAndroidArtifact": "RustDesk Android (tablet POS)",
       "downloadArtifact": "Download component",
       "onlineStatuses": {
         "online": "Online",

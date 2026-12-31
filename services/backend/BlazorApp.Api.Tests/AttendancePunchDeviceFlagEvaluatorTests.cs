@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Threading.Tasks;
 using BlazorApp.Api.Services.Attendance;
 using BlazorApp.Shared.DTOs;
@@ -8,17 +9,18 @@ using BlazorApp.Shared.Models;
 using Microsoft.Data.Sqlite;
 using SqlSugar;
 using Xunit;
-using Evidence = BlazorApp.Api.Services.Attendance.AttendancePunchDeviceFlagEvaluator.DeviceLoginEvidence;
+using Evidence = BlazorApp.Api.Services.Attendance.AttendancePunchDeviceFlagEvaluator.DeviceUsageEvidence;
 
 namespace BlazorApp.Api.Tests
 {
     /// <summary>
-    /// 打卡「共用设备」标记：同一台手机在打卡前 90 天内登录过 2 个及以上账号才标记；
+    /// 打卡「共用设备」标记：打卡当天（门店当地日期）同一台手机上用过 2 个及以上账号才标记，登录或打卡都算「用过」；
     /// 门店登记设备（设备登录）、没有设备 ID、证据不足都不标记。
     /// </summary>
     public sealed class AttendancePunchDeviceFlagEvaluatorTests : IDisposable
     {
         private static readonly DateTime PunchAt = new(2026, 11, 20, 1, 0, 0, DateTimeKind.Utc);
+        private static readonly TimeSpan StoreOffset = TimeSpan.FromHours(10);
         private const string Device = "hbmobile-aaa-1111";
 
         private readonly string _dbPath;
@@ -37,7 +39,7 @@ namespace BlazorApp.Api.Tests
                 IsAutoCloseConnection = false,
                 InitKeyType = InitKeyType.Attribute,
             });
-            _db.CodeFirst.InitTables(typeof(UserLoginDeviceRecord));
+            _db.CodeFirst.InitTables(typeof(UserLoginDeviceRecord), typeof(AttendancePunch), typeof(User));
         }
 
         public void Dispose()
@@ -57,107 +59,138 @@ namespace BlazorApp.Api.Tests
             string hardwareId = Device) =>
             new(hardwareId, userGuid, source, PunchAt - beforePunch);
 
+        private static Evidence PunchBy(string userGuid, TimeSpan beforePunch) =>
+            Login(userGuid, beforePunch, AttendancePunchDeviceFlagEvaluator.PunchSource);
+
+        /// <summary>按布里斯班时区（UTC+10）判断，打卡时刻固定为当地 11:00。</summary>
+        private static IReadOnlyList<string>? Find(string? punchUserGuid, string? deviceId, IEnumerable<Evidence> usages) =>
+            AttendancePunchDeviceFlagEvaluator.FindSharedAccounts(
+                punchUserGuid,
+                deviceId,
+                PunchAt,
+                PunchAt + StoreOffset,
+                usages);
+
         [Fact]
-        public void CountSharedAccounts_WhenAnotherAccountLoggedInOnSameDevice_ReturnsAccountCount()
+        public void FindSharedAccounts_WhenAnotherAccountLoggedInSameDay_Flags()
         {
-            var logins = new[]
+            var usages = new[]
             {
-                Login("user-a", TimeSpan.FromDays(10)),
+                Login("user-a", TimeSpan.FromHours(2)),
                 Login("user-b", TimeSpan.FromMinutes(3)),
             };
 
-            var count = AttendancePunchDeviceFlagEvaluator.CountSharedAccounts("user-b", Device, PunchAt, logins);
-
-            Assert.Equal(2, count);
+            Assert.Equal(new[] { "user-b", "user-a" }, Find("user-b", Device, usages));
         }
 
         [Fact]
-        public void CountSharedAccounts_WhenThreeAccountsSeen_CountsAll()
+        public void FindSharedAccounts_WhenOtherAccountOnlyUsedDeviceOnAnotherDay_IsNotFlagged()
         {
-            var logins = new[]
+            // 真实案例：同事一个多月前借这台手机登录过一次，之后各用各的手机，不能一直带标记。
+            var usages = new[]
             {
-                Login("user-a", TimeSpan.FromDays(20)),
-                Login("user-b", TimeSpan.FromDays(5)),
-                Login("user-c", TimeSpan.FromMinutes(2)),
-            };
-
-            Assert.Equal(3, AttendancePunchDeviceFlagEvaluator.CountSharedAccounts("user-c", Device, PunchAt, logins));
-        }
-
-        [Fact]
-        public void CountSharedAccounts_WhenOnlyPunchUserLoggedIn_ReturnsNull()
-        {
-            var logins = new[]
-            {
-                Login("user-b", TimeSpan.FromDays(30)),
+                Login("user-a", TimeSpan.FromDays(45)),
+                PunchBy("user-a", TimeSpan.FromDays(1)),
                 Login("user-b", TimeSpan.FromMinutes(3)),
+                PunchBy("user-b", TimeSpan.Zero),
             };
 
-            Assert.Null(AttendancePunchDeviceFlagEvaluator.CountSharedAccounts("user-b", Device, PunchAt, logins));
+            Assert.Null(Find("user-b", Device, usages));
         }
 
         [Fact]
-        public void CountSharedAccounts_WhenPunchUserHasNoLoginRecordButOtherAccountDoes_StillFlags()
+        public void FindSharedAccounts_WhenOtherAccountOnlyPunchedSameDay_StillFlags()
         {
-            // 打卡人是在旧版 App 登录的（登录没带设备 ID），但这台手机上出现过别人的账号：仍要标记。
-            var logins = new[] { Login("user-a", TimeSpan.FromDays(3)) };
+            // A 早就登录、会话一直有效，今天没有登录记录，但用这台手机打过卡；随后换 B 的账号打卡：仍要标记。
+            var usages = new[]
+            {
+                Login("user-a", TimeSpan.FromDays(30)),
+                PunchBy("user-a", TimeSpan.FromMinutes(5)),
+                Login("user-b", TimeSpan.FromMinutes(1)),
+                PunchBy("user-b", TimeSpan.Zero),
+            };
 
-            Assert.Equal(2, AttendancePunchDeviceFlagEvaluator.CountSharedAccounts("user-b", Device, PunchAt, logins));
+            Assert.Equal(new[] { "user-b", "user-a" }, Find("user-b", Device, usages));
         }
 
         [Fact]
-        public void CountSharedAccounts_WhenOtherLoginIsOlderThanLookBack_IsIgnored()
+        public void FindSharedAccounts_WhenOtherAccountUsedDeviceLaterSameDay_FlagsBothDirections()
         {
-            var logins = new[] { Login("user-a", TimeSpan.FromDays(91)) };
+            // 同一天先后用同一台手机的两个人都要标记，不分谁先谁后。
+            var usages = new[]
+            {
+                PunchBy("user-b", TimeSpan.Zero),
+                PunchBy("user-a", TimeSpan.FromHours(-6)),
+            };
 
-            Assert.Null(AttendancePunchDeviceFlagEvaluator.CountSharedAccounts("user-b", Device, PunchAt, logins));
-        }
-
-        [Fact]
-        public void CountSharedAccounts_WhenOtherLoginIsJustInsideLookBack_IsCounted()
-        {
-            var logins = new[] { Login("user-a", TimeSpan.FromDays(89)) };
-
-            Assert.Equal(2, AttendancePunchDeviceFlagEvaluator.CountSharedAccounts("user-b", Device, PunchAt, logins));
+            Assert.Equal(new[] { "user-b", "user-a" }, Find("user-b", Device, usages));
         }
 
         [Theory]
-        [InlineData(3, true)]
-        [InlineData(10, false)]
-        public void CountSharedAccounts_LoginAfterPunchOnlyCountsWithinClockSkew(int minutesAfter, bool counted)
+        // 打卡是门店当地 11:00：当天范围是 11 小时前的 00:00 到 13 小时后的 24:00（不含）。
+        [InlineData(11 * 60, true)]
+        [InlineData((11 * 60) + 1, false)]
+        [InlineData((-13 * 60) + 1, true)]
+        [InlineData(-13 * 60, false)]
+        public void FindSharedAccounts_UsesStoreLocalDayNotUtcDay(int minutesBeforePunch, bool flagged)
         {
-            // 「之后」的登录：容差内算（时钟误差），超过容差说明是打卡之后才发生的事，不能回头给这次打卡定性。
-            var logins = new[] { Login("user-a", TimeSpan.FromMinutes(-minutesAfter)) };
+            var usages = new[] { Login("user-a", TimeSpan.FromMinutes(minutesBeforePunch)) };
 
-            var count = AttendancePunchDeviceFlagEvaluator.CountSharedAccounts("user-b", Device, PunchAt, logins);
-
-            Assert.Equal(counted ? 2 : (int?)null, count);
+            Assert.Equal(flagged ? 2 : (int?)null, Find("user-b", Device, usages)?.Count);
         }
 
         [Fact]
-        public void CountSharedAccounts_WhenDeviceIsStoreRegistered_NeverFlags()
+        public void FindSharedAccounts_ListsPunchUserFirstThenOthersByLatestUse()
         {
-            // 设备登录记录很久以前也算（不受 90 天窗口限制）：门店登记设备本来就多人共用。
-            var logins = new[]
+            var usages = new[]
+            {
+                Login("user-a", TimeSpan.FromHours(2)),
+                Login("user-b", TimeSpan.FromHours(9)),
+                // 同一账号多次使用只列一次，按最近一次排序；GUID 大小写不同也算同一个账号。
+                Login("user-c", TimeSpan.FromHours(8)),
+                PunchBy("USER-C", TimeSpan.FromHours(1)),
+                Login("USER-B", TimeSpan.FromMinutes(3)),
+            };
+
+            Assert.Equal(new[] { "user-b", "user-c", "user-a" }, Find("user-b", Device, usages), StringComparer.OrdinalIgnoreCase);
+        }
+
+        [Fact]
+        public void FindSharedAccounts_WhenOnlyPunchUserUsedDevice_ReturnsNull()
+        {
+            var usages = new[]
+            {
+                Login("user-b", TimeSpan.FromHours(3)),
+                PunchBy("USER-B", TimeSpan.Zero),
+            };
+
+            Assert.Null(Find("user-b", Device, usages));
+        }
+
+        [Fact]
+        public void FindSharedAccounts_WhenDeviceIsStoreRegistered_NeverFlags()
+        {
+            // 设备登录不限当天，很久以前登录过也算：门店登记设备本来就多人共用。
+            var usages = new[]
             {
                 Login(null, TimeSpan.FromDays(200), "DeviceLogin"),
-                Login("user-a", TimeSpan.FromDays(10)),
+                Login("user-a", TimeSpan.FromHours(1)),
                 Login("user-b", TimeSpan.FromMinutes(3)),
             };
 
-            Assert.Null(AttendancePunchDeviceFlagEvaluator.CountSharedAccounts("user-b", Device, PunchAt, logins));
+            Assert.Null(Find("user-b", Device, usages));
         }
 
         [Fact]
-        public void CountSharedAccounts_IgnoresOtherDevicesAndComparesHardwareIdCaseInsensitively()
+        public void FindSharedAccounts_IgnoresOtherDevicesAndComparesHardwareIdCaseInsensitively()
         {
-            var logins = new[]
+            var usages = new[]
             {
-                Login("user-a", TimeSpan.FromDays(3), hardwareId: "hbmobile-other-2222"),
-                Login("user-c", TimeSpan.FromDays(3), hardwareId: Device.ToUpperInvariant()),
+                Login("user-a", TimeSpan.FromHours(3), hardwareId: "hbmobile-other-2222"),
+                Login("user-c", TimeSpan.FromHours(3), hardwareId: Device.ToUpperInvariant()),
             };
 
-            Assert.Equal(2, AttendancePunchDeviceFlagEvaluator.CountSharedAccounts("user-b", Device, PunchAt, logins));
+            Assert.Equal(new[] { "user-b", "user-c" }, Find("user-b", Device, usages));
         }
 
         [Theory]
@@ -166,21 +199,21 @@ namespace BlazorApp.Api.Tests
         [InlineData("   ", "user-b")]
         [InlineData(Device, null)]
         [InlineData(Device, "")]
-        public void CountSharedAccounts_WithoutDeviceIdOrUser_ReturnsNull(string? deviceId, string? userGuid)
+        public void FindSharedAccounts_WithoutDeviceIdOrUser_ReturnsNull(string? deviceId, string? userGuid)
         {
-            var logins = new[] { Login("user-a", TimeSpan.FromDays(3)) };
+            var usages = new[] { Login("user-a", TimeSpan.FromHours(3)) };
 
-            Assert.Null(AttendancePunchDeviceFlagEvaluator.CountSharedAccounts(userGuid, deviceId, PunchAt, logins));
+            Assert.Null(Find(userGuid, deviceId, usages));
         }
 
         [Fact]
-        public async Task PopulateAsync_FlagsOnlyPunchesFromSharedDevices()
+        public async Task PopulateAsync_FlagsOnlyPunchesFromDevicesSharedThatDay()
         {
-            await InsertLoginAsync(Device, "user-a", PunchAt.AddDays(-10));
+            await InsertLoginAsync(Device, "user-a", PunchAt.AddHours(-2));
             await InsertLoginAsync(Device, "user-b", PunchAt.AddMinutes(-3));
-            await InsertLoginAsync("hbmobile-solo-3333", "user-c", PunchAt.AddDays(-2));
+            await InsertLoginAsync("hbmobile-solo-3333", "user-c", PunchAt.AddHours(-2));
             // 已软删除的登录记录不算证据。
-            await InsertLoginAsync("hbmobile-solo-3333", "user-d", PunchAt.AddDays(-1), isDeleted: true);
+            await InsertLoginAsync("hbmobile-solo-3333", "user-d", PunchAt.AddHours(-1), isDeleted: true);
             var shared = Punch("user-b", Device);
             var solo = Punch("user-c", "hbmobile-solo-3333");
             var noDevice = Punch("user-b", null);
@@ -194,13 +227,65 @@ namespace BlazorApp.Api.Tests
             Assert.Null(solo.SharedDeviceAccountCount);
             Assert.Null(noDevice.SharedDeviceAccountCount);
             Assert.Null(unknownDevice.SharedDeviceAccountCount);
+            Assert.Null(solo.SharedDeviceAccounts);
+            Assert.Null(noDevice.SharedDeviceAccounts);
+            Assert.Null(unknownDevice.SharedDeviceAccounts);
         }
 
         [Fact]
-        public async Task PopulateAsync_StoreRegisteredDeviceLoginOlderThanWindow_StillExemptsDevice()
+        public async Task PopulateAsync_FindsColleaguePunchEvenWhenItIsNotInTheList()
+        {
+            // 店长按员工筛选时，列表里只有 B 的打卡；A 当天用同一台手机打的卡要从表里查出来。
+            await InsertPunchAsync("user-a", Device, PunchAt.AddMinutes(-5));
+            await InsertPunchAsync("user-b", Device, PunchAt);
+            // 已删除的打卡不算证据。
+            await InsertPunchAsync("user-c", Device, PunchAt.AddMinutes(-4), isDeleted: true);
+            var punch = Punch("user-b", Device);
+
+            await AttendancePunchDeviceFlagEvaluator.PopulateAsync(_db, new[] { punch });
+
+            Assert.Equal(new[] { "user-b", "user-a" }, punch.SharedDeviceAccounts!.Select(item => item.UserGuid));
+        }
+
+        [Fact]
+        public async Task PopulateAsync_FillsAccountNamesIncludingDeletedUsers()
+        {
+            await InsertLoginAsync(Device, "user-a", PunchAt.AddHours(-1));
+            await InsertLoginAsync(Device, "user-b", PunchAt.AddMinutes(-3));
+            await InsertLoginAsync(Device, "user-gone", PunchAt.AddHours(-2));
+            await InsertUserAsync("user-b", "leo", "Ming Li", nickname: " Leo ");
+            // 没填全名用登录名；已删除的账号也要认得出是谁。
+            await InsertUserAsync("user-a", "former-staff", null, isDeleted: true);
+            var punch = Punch("user-b", Device);
+
+            await AttendancePunchDeviceFlagEvaluator.PopulateAsync(_db, new[] { punch });
+
+            Assert.Equal(3, punch.SharedDeviceAccountCount);
+            Assert.Equal(
+                new (string, string?, string?)[] { ("user-b", "Ming Li", "Leo"), ("user-a", "former-staff", null), ("user-gone", null, null) },
+                punch.SharedDeviceAccounts!.Select(item => (item.UserGuid, item.EmployeeName, item.EmployeeNickname)));
+        }
+
+        [Fact]
+        public async Task PopulateAsync_WhenNameLookupFails_KeepsFlagAndAccountCount()
+        {
+            await InsertLoginAsync(Device, "user-a", PunchAt.AddHours(-1));
+            var punch = Punch("user-b", Device);
+            _db.Ado.ExecuteCommand("DROP TABLE [User]");
+
+            // 异常由调用方（打卡列表）记日志后忽略；这里确认标记在查姓名之前就已填好。
+            await Assert.ThrowsAnyAsync<Exception>(
+                () => AttendancePunchDeviceFlagEvaluator.PopulateAsync(_db, new[] { punch }));
+
+            Assert.Equal(2, punch.SharedDeviceAccountCount);
+            Assert.Equal(new[] { "user-b", "user-a" }, punch.SharedDeviceAccounts!.Select(item => item.UserGuid));
+        }
+
+        [Fact]
+        public async Task PopulateAsync_StoreRegisteredDeviceLoginLongAgo_StillExemptsDevice()
         {
             await InsertLoginAsync(Device, null, PunchAt.AddDays(-200), source: "DeviceLogin");
-            await InsertLoginAsync(Device, "user-a", PunchAt.AddDays(-10));
+            await InsertLoginAsync(Device, "user-a", PunchAt.AddHours(-1));
             await InsertLoginAsync(Device, "user-b", PunchAt.AddMinutes(-3));
             var punch = Punch("user-b", Device);
 
@@ -210,19 +295,19 @@ namespace BlazorApp.Api.Tests
         }
 
         [Fact]
-        public async Task PopulateAsync_JudgesEachPunchAsOfItsOwnTime()
+        public async Task PopulateAsync_JudgesEachPunchByItsOwnDay()
         {
-            // 手机原本只有 B 在用；A 的账号在第一次打卡之后、第二次打卡之前才登录上来：
-            // 第一次打卡当时手机上只有 B，不能事后给它定性；只有第二次打卡被标记。
-            await InsertLoginAsync(Device, "user-b", PunchAt.AddDays(-5));
-            await InsertLoginAsync(Device, "user-a", PunchAt.AddDays(1));
-            var early = Punch("user-b", Device, PunchAt);
-            var late = Punch("user-b", Device, PunchAt.AddDays(1).AddMinutes(10));
+            // A 只在第二天用过这台手机：B 前一天和后一天的打卡不标记，只有当天那条标记。
+            await InsertLoginAsync(Device, "user-a", PunchAt.AddDays(1).AddHours(2));
+            var before = Punch("user-b", Device, PunchAt);
+            var sameDay = Punch("user-b", Device, PunchAt.AddDays(1));
+            var after = Punch("user-b", Device, PunchAt.AddDays(2));
 
-            await AttendancePunchDeviceFlagEvaluator.PopulateAsync(_db, new[] { early, late });
+            await AttendancePunchDeviceFlagEvaluator.PopulateAsync(_db, new[] { before, sameDay, after });
 
-            Assert.Null(early.SharedDeviceAccountCount);
-            Assert.Equal(2, late.SharedDeviceAccountCount);
+            Assert.Null(before.SharedDeviceAccountCount);
+            Assert.Equal(2, sameDay.SharedDeviceAccountCount);
+            Assert.Null(after.SharedDeviceAccountCount);
         }
 
         [Fact]
@@ -246,7 +331,37 @@ namespace BlazorApp.Api.Tests
             UserGuid = userGuid,
             DeviceId = deviceId,
             PunchTimeUtc = at ?? PunchAt,
+            PunchTimeLocal = (at ?? PunchAt) + StoreOffset,
         };
+
+        private Task<int> InsertPunchAsync(string userGuid, string deviceId, DateTime punchTimeUtc, bool isDeleted = false) =>
+            _db.Insertable(new AttendancePunch
+            {
+                StoreCode = "BRI",
+                UserGuid = userGuid,
+                DeviceId = deviceId,
+                WorkDate = (punchTimeUtc + StoreOffset).Date,
+                PunchTimeUtc = punchTimeUtc,
+                PunchTimeLocal = punchTimeUtc + StoreOffset,
+                IsDeleted = isDeleted,
+                CreatedAt = punchTimeUtc,
+            }).ExecuteCommandAsync();
+
+        private Task<int> InsertUserAsync(
+            string userGuid,
+            string username,
+            string? fullName,
+            string? nickname = null,
+            bool isDeleted = false) =>
+            _db.Insertable(new User
+            {
+                UserGUID = userGuid,
+                Username = username,
+                FullName = fullName,
+                Nickname = nickname,
+                IsDeleted = isDeleted,
+                CreatedAt = PunchAt,
+            }).ExecuteCommandAsync();
 
         private Task<int> InsertLoginAsync(
             string hardwareId,

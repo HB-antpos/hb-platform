@@ -7,9 +7,9 @@ using Microsoft.Extensions.Logging;
 namespace BlazorApp.Api.Services.Background;
 
 /// <summary>
-/// 午夜自动下班的定时触发器：每隔几分钟检查一次，门店时区过了 00:00 仍未闭合的班段由服务补系统下班卡。
-/// 具体规则（不计薪、生成漏下班、结案不重开）在 AttendanceReactService.RunMidnightAutoClockOutAsync。
-/// 总开关在考勤设置 AutoClockOutAtMidnight；这里的配置节只用于运维临时停掉后台任务。
+/// 每天过完后收尾的定时触发器：每隔几分钟检查一次，门店时区过了 00:00 就由服务生成漏下班审核、
+/// 迟到早退记录和整周补工时。具体规则在 AttendanceReactService.RunDayCloseReconcileAsync。
+/// 类名和配置节沿用「午夜自动下班」时的名字（现在不再补下班卡）；配置节只用于运维临时停掉后台任务。
 /// </summary>
 public sealed class AttendanceAutoClockOutWorker : BackgroundService
 {
@@ -45,10 +45,10 @@ public sealed class AttendanceAutoClockOutWorker : BackgroundService
             {
                 using var scope = _scopeFactory.CreateScope();
                 var service = scope.ServiceProvider.GetRequiredService<IAttendanceReactService>();
-                var created = await service.RunMidnightAutoClockOutAsync(stoppingToken);
-                if (created > 0)
+                var processed = await service.RunDayCloseReconcileAsync(stoppingToken);
+                if (processed > 0)
                 {
-                    _logger.LogInformation("本轮午夜自动下班补卡 {Count} 张", created);
+                    _logger.LogInformation("本轮考勤日收尾处理排班 {Count} 个", processed);
                 }
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
@@ -57,7 +57,27 @@ public sealed class AttendanceAutoClockOutWorker : BackgroundService
             }
             catch (Exception ex)
             {
-                _logger.LogError(ex, "午夜自动下班定时任务失败");
+                _logger.LogError(ex, "考勤日收尾定时任务失败");
+            }
+
+            // 缺勤待审检测与日收尾同一节拍，但各自独立：一边失败不影响另一边。开关在考勤设置 NoShowApprovalEnabled。
+            try
+            {
+                using var scope = _scopeFactory.CreateScope();
+                var service = scope.ServiceProvider.GetRequiredService<IAttendanceReactService>();
+                var candidates = await service.RunNoShowDetectionAsync(stoppingToken);
+                if (candidates > 0)
+                {
+                    _logger.LogInformation("本轮缺勤待审对账排班 {Count} 个", candidates);
+                }
+            }
+            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+            {
+                break;
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "缺勤待审检测定时任务失败");
             }
 
             await DelayAsync(TimeSpan.FromMinutes(intervalMinutes), stoppingToken);
