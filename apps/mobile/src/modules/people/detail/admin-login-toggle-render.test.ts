@@ -131,6 +131,8 @@ async function run() {
   mockModule(require.resolve("../../printer/state"), {
     usePrinterStore: (selector: (state: Record<string, unknown>) => unknown) => selector({ savedPrinter: null, status: "idle" }),
   });
+  // 头像照片取不到会每分钟补问一次、最多 5 次，留下的定时器会让本文件跑完后再等 5 分钟才退出；这里只看字母头像那一层。
+  mockModule(require.resolve("../../employee-avatar/avatar-photo"), { AvatarPhoto: () => null });
 
   // 登录态：假的 zustand 形状（页面只用 selector 与 getState）。
   const { buildAccess } = await import("../../../shared/utils/access");
