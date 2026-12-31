@@ -44,8 +44,10 @@
       "cardUnit": "cards",
       "average": "Average {{count}} cards per store",
       "averageNone": "No submitted stores yet",
-      "totalAmount": "Total remaining value",
-      "amountHint": "Estimated as unit price × quantity"
+      "totalAmount": "Total remaining value (retail)",
+      "amountHint": "Estimated as unit price × quantity",
+      "totalCost": "Total remaining cost (est.)",
+      "costHint": "Estimated as cost price × quantity"
     },
     "table": {
       "title": "Stores",
@@ -57,10 +59,11 @@
       "store": "Store",
       "status": "Status",
       "totalQuantity": "Total qty",
-      "totalAmount": "Total value",
+      "totalAmount": "Retail value",
       "suppliers": "Suppliers",
       "lastSubmitted": "Last submitted",
-      "action": "Action"
+      "action": "Action",
+      "totalCost": "Cost (est.)"
     },
     "actions": {
       "view": "View details",
@@ -89,7 +92,9 @@
     "bySupplier": {
       "title": "By supplier",
       "stores": "{{count}} stores",
-      "empty": "No submissions yet"
+      "empty": "No submissions yet",
+      "retail": "Retail {{amount}}",
+      "cost": "Cost {{amount}}"
     },
     "unfilled": {
       "title": "Stores not submitted",
@@ -106,7 +111,8 @@
       "excludedNone": "Stores to report are all active stores.",
       "filter": "Supplier / price filters only change quantities and values, not submission status.",
       "amount": "Values are unit price × quantity; \"Other price\" unit prices vary, so the table shows quantity only and the value is included in totals.",
-      "time": "Submission times are shown in this computer's time zone."
+      "time": "Submission times are shown in this computer's time zone.",
+      "cost": "Cost is an estimate: quantity × the cost price set for that supplier and price type, not the actual purchase price. Changing a cost price also changes estimates for past years."
     },
     "export": {
       "button": "Export Excel",
@@ -122,14 +128,15 @@
         "storeCode": "Store code",
         "storeName": "Store name",
         "lastSubmittedAt": "Last submitted at",
-        "lastSubmittedBy": "Submitted by"
+        "lastSubmittedBy": "Submitted by",
+        "uncosted": "Cards without cost"
       }
     },
     "drawer": {
       "title": "{{name}} ({{code}})",
       "close": "Close",
       "remainingQuantity": "Remaining quantity",
-      "remainingAmount": "Remaining value",
+      "remainingAmount": "Remaining value (retail)",
       "matrixTitle": "Supplier × price type (current)",
       "supplier": "Supplier",
       "rowTotal": "Total",
@@ -143,7 +150,24 @@
       "unitPriceSuffix": " ({{price}})",
       "compareTitle": "Compared with last year's holiday",
       "previousNone": "Not submitted last year",
-      "compareDelta": "{{delta}} cards vs last year"
+      "compareDelta": "{{delta}} cards vs last year",
+      "remainingCost": "Remaining cost (est.)"
+    },
+    "cost": {
+      "button": "Cost prices",
+      "title": "Card cost prices",
+      "hint": "Cost per card by supplier and price type, used for every holiday. Clear a field to leave it not set; it is never counted as 0.",
+      "readOnlyHint": "Cost per card by supplier and price type, used for every holiday. Only admins can change it.",
+      "unset": "Not set",
+      "partial": "{{count}} cards without cost",
+      "updated": "{{time}} · {{name}}",
+      "system": "Pre-filled",
+      "inputLabel": "Cost price for {{supplier}} {{price}}",
+      "save": "Save",
+      "saved": "Cost prices saved",
+      "saveFailed": "Could not save cost prices. Please try again later.",
+      "loadFailed": "Could not load cost prices. Please try again later.",
+      "empty": "No supplier has card submissions yet."
     }
   }
 }

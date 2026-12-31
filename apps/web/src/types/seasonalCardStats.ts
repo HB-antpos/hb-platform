@@ -41,6 +41,10 @@ export interface SeasonalCardStatsStoreRow {
   prices: SeasonalCardStatsPriceQuantity[]
   totalQuantity: number
   totalAmount: number
+  /** 估算成本；有剩余数量但都没设成本价时为 null。 */
+  totalCost: number | null
+  /** 没设成本价、没算进成本的张数。 */
+  uncostedQuantity: number
   suppliers: SeasonalCardStatsSupplierRef[]
   /** UTC 时间字符串（可能不带 Z），前端按浏览器本地时区显示。 */
   lastSubmittedAt: string | null
@@ -53,6 +57,10 @@ export interface SeasonalCardStatsSupplierTotal {
   storeCount: number
   quantity: number
   amount: number
+  /** 估算成本；有剩余数量但都没设成本价时为 null。 */
+  cost: number | null
+  /** 没设成本价、没算进成本的张数。 */
+  uncostedQuantity: number
 }
 
 export interface SeasonalCardStatsSummary {
@@ -64,6 +72,10 @@ export interface SeasonalCardStatsSummary {
   unfilledStoreCount: number
   totalQuantity: number
   totalAmount: number
+  /** 估算成本；有剩余数量但都没设成本价时为 null。 */
+  totalCost: number | null
+  /** 没设成本价、没算进成本的张数。 */
+  uncostedQuantity: number
   stores: SeasonalCardStatsStoreRow[]
   priceTotals: SeasonalCardStatsPriceQuantity[]
   supplierTotals: SeasonalCardStatsSupplierTotal[]
@@ -115,10 +127,38 @@ export interface SeasonalCardStatsStoreDetail {
   isFilled: boolean
   totalQuantity: number
   totalAmount: number
+  /** 估算成本；有剩余数量但都没设成本价时为 null。 */
+  totalCost: number | null
+  /** 没设成本价、没算进成本的张数。 */
+  uncostedQuantity: number
+  /** 每个供应商的估算成本，按编码与 currentBatches 对应。 */
+  supplierCosts: SeasonalCardStatsSupplierCost[]
   /** 每个供应商当前生效的批次（供应商 × 价格矩阵）。 */
   currentBatches: SeasonalCardBatch[]
   /** 全部批次，按提交时间倒序。 */
   history: SeasonalCardBatch[]
   /** 去年同节日当前生效的剩余数量合计；去年没填为 null。 */
   previousYearTotalQuantity: number | null
+}
+
+export interface SeasonalCardStatsSupplierCost {
+  localSupplierCode: string | null
+  cost: number | null
+  uncostedQuantity: number
+}
+
+/** 一个供应商各价格档的估算成本价；没设为 null。 */
+export interface SeasonalCardSupplierCost {
+  localSupplierCode: string
+  supplierName: string
+  prices: Record<SeasonalCardPriceOption, number | null>
+  updatedAt: string | null
+  updatedBy: string | null
+}
+
+export interface SeasonalCardCostPriceChange {
+  localSupplierCode: string
+  priceOption: SeasonalCardPriceOption
+  /** null = 清除 */
+  unitCost: number | null
 }

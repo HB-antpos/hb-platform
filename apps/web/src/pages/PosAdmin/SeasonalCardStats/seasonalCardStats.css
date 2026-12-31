@@ -175,7 +175,7 @@
 
 .seasonal-card-stats-kpis {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(5, minmax(0, 1fr));
   gap: 12px;
   margin-top: 12px;
 }
@@ -552,6 +552,7 @@
 
 .seasonal-card-stats-drawer-footer {
   display: flex;
+  gap: 8px;
   justify-content: flex-end;
 }
 
@@ -563,7 +564,7 @@
 
 .seasonal-card-stats-detail-totals {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 12px;
 }
 
@@ -655,6 +656,24 @@
   text-align: center;
 }
 
+/* ───────── 成本价 ───────── */
+
+.seasonal-card-stats-cost-hint {
+  margin-bottom: 12px;
+}
+
+.seasonal-card-stats-cost-table td {
+  vertical-align: middle;
+}
+
+.seasonal-card-stats-cost-input {
+  width: 100px;
+}
+
+.seasonal-card-stats-cost-unset {
+  color: var(--scs-warn);
+}
+
 /* 提交记录时间线：当前生效实心蓝点，被取代的空心灰点、文字变淡 */
 .seasonal-card-stats-timeline {
   margin: 0;
@@ -728,6 +747,11 @@
 @media (max-width: 1199px) {
   .seasonal-card-stats-kpis {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  /* 第 5 张卡独占一行，不在右边留空 */
+  .seasonal-card-stats-kpis > :last-child {
+    grid-column: 1 / -1;
   }
 
   .seasonal-card-stats-panels {

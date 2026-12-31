@@ -2,6 +2,7 @@ import type { ApiResponse } from '../types/api'
 import type {
   SeasonalCardBatch,
   SeasonalCardBatchLine,
+  SeasonalCardCostPriceChange,
   SeasonalCardPriceOption,
   SeasonalCardStatsDetailQuery,
   SeasonalCardStatsPriceQuantity,
@@ -10,13 +11,15 @@ import type {
   SeasonalCardStatsStoreRef,
   SeasonalCardStatsStoreRow,
   SeasonalCardStatsSummary,
+  SeasonalCardStatsSupplierCost,
   SeasonalCardStatsSupplierRef,
   SeasonalCardStatsSupplierTotal,
+  SeasonalCardSupplierCost,
   SeasonalCardType,
 } from '../types/seasonalCardStats'
 import request, { unwrapApiData } from '../utils/request'
 
-// 节日贺卡分店填报统计（后台只读）：汇总 + 单店明细。
+// 节日贺卡分店填报统计：汇总 + 单店明细（只读），以及估算成本价的读取与保存（保存仅管理员）。
 // 返回 ApiResponse 信封，业务错误也是 HTTP 200 + success=false（unwrapApiData 会转成 RequestError）；
 // 权限 SeasonalCards.Remaining.ViewAllStores（管理员隐含）。
 export const SEASONAL_CARD_STATS_API_BASE = '/api/react/v1/seasonal-card-remaining/admin'
@@ -95,6 +98,8 @@ export function normalizeStoreRow(raw: Raw<SeasonalCardStatsStoreRow>): Seasonal
     prices,
     totalQuantity: toNumber(raw?.totalQuantity, prices.reduce((sum, item) => sum + item.quantity, 0)),
     totalAmount: toNumber(raw?.totalAmount, prices.reduce((sum, item) => sum + item.amount, 0)),
+    totalCost: toNumberOrNull(raw?.totalCost),
+    uncostedQuantity: toNumber(raw?.uncostedQuantity),
     suppliers: (asArray(raw?.suppliers) as Raw<SeasonalCardStatsSupplierRef>[]).map(normalizeSupplierRef),
     lastSubmittedAt: toTextOrNull(raw?.lastSubmittedAt),
     lastSubmittedByName: toTextOrNull(raw?.lastSubmittedByName),
@@ -108,6 +113,8 @@ function normalizeSupplierTotal(raw: Raw<SeasonalCardStatsSupplierTotal>): Seaso
     storeCount: toNumber(raw?.storeCount),
     quantity: toNumber(raw?.quantity),
     amount: toNumber(raw?.amount),
+    cost: toNumberOrNull(raw?.cost),
+    uncostedQuantity: toNumber(raw?.uncostedQuantity),
   }
 }
 
@@ -129,6 +136,8 @@ export function normalizeSeasonalCardStatsSummary(
     unfilledStoreCount: toNumber(raw?.unfilledStoreCount, storeCount - filledStoreCount),
     totalQuantity: toNumber(raw?.totalQuantity),
     totalAmount: toNumber(raw?.totalAmount),
+    totalCost: toNumberOrNull(raw?.totalCost),
+    uncostedQuantity: toNumber(raw?.uncostedQuantity),
     stores,
     priceTotals: normalizePriceQuantities(raw?.priceTotals),
     supplierTotals: (asArray(raw?.supplierTotals) as Raw<SeasonalCardStatsSupplierTotal>[]).map(normalizeSupplierTotal),
@@ -189,6 +198,13 @@ export function normalizeSeasonalCardStatsStoreDetail(raw: Raw<SeasonalCardStats
     isFilled: raw?.isFilled === true,
     totalQuantity: toNumber(raw?.totalQuantity),
     totalAmount: toNumber(raw?.totalAmount),
+    totalCost: toNumberOrNull(raw?.totalCost),
+    uncostedQuantity: toNumber(raw?.uncostedQuantity),
+    supplierCosts: (asArray(raw?.supplierCosts) as Raw<SeasonalCardStatsSupplierCost>[]).map((item) => ({
+      localSupplierCode: toTextOrNull(item?.localSupplierCode),
+      cost: toNumberOrNull(item?.cost),
+      uncostedQuantity: toNumber(item?.uncostedQuantity),
+    })),
     currentBatches: (asArray(raw?.currentBatches) as Raw<SeasonalCardBatch>[]).map(normalizeBatch),
     history: sortBySubmittedAtDesc((asArray(raw?.history) as Raw<SeasonalCardBatch>[]).map(normalizeBatch)),
     previousYearTotalQuantity: toNumberOrNull(raw?.previousYearTotalQuantity),
@@ -229,4 +245,30 @@ export async function getSeasonalCardStatsStoreDetail(
     { params: { seasonYear: query.seasonYear, cardType: query.cardType }, signal },
   )
   return normalizeSeasonalCardStatsStoreDetail(unwrapApiData(response) as Raw<SeasonalCardStatsStoreDetail>)
+}
+
+function normalizeSupplierCost(raw: Raw<SeasonalCardSupplierCost>): SeasonalCardSupplierCost {
+  const prices: SeasonalCardSupplierCost['prices'] = { 1: null, 2: null, 3: null, 4: null }
+  for (const item of asArray(raw?.prices) as { priceOption?: unknown; unitCost?: unknown }[]) {
+    const option = toNumber(item?.priceOption)
+    if (isPriceOption(option)) prices[option] = toNumberOrNull(item?.unitCost)
+  }
+  const localSupplierCode = toText(raw?.localSupplierCode)
+  return {
+    localSupplierCode,
+    supplierName: toText(raw?.supplierName) || localSupplierCode,
+    prices,
+    updatedAt: toTextOrNull(raw?.updatedAt),
+    updatedBy: toTextOrNull(raw?.updatedBy),
+  }
+}
+
+export async function getSeasonalCardCostPrices(signal?: AbortSignal): Promise<SeasonalCardSupplierCost[]> {
+  const response = await request.get<ApiResponse<unknown>>(`${SEASONAL_CARD_STATS_API_BASE}/cost-prices`, { signal })
+  return (asArray(unwrapApiData(response)) as Raw<SeasonalCardSupplierCost>[]).map(normalizeSupplierCost)
+}
+
+/** 只传改动过的格子；没传的保持不变。 */
+export async function saveSeasonalCardCostPrices(items: SeasonalCardCostPriceChange[]): Promise<void> {
+  unwrapApiData(await request.put<ApiResponse<unknown>>(`${SEASONAL_CARD_STATS_API_BASE}/cost-prices`, { items }))
 }

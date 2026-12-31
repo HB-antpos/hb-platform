@@ -112,13 +112,15 @@ export function fillStoreSheet(sheet: ExcelJS.Worksheet, input: ExportInput, for
     ...PRICE_OPTIONS.map((option) => priceHeader(option, text)),
     text('seasonalCardStats.columns.totalQuantity'),
     text('seasonalCardStats.columns.totalAmount'),
+    text('seasonalCardStats.columns.totalCost'),
+    text('seasonalCardStats.export.columns.uncosted'),
     text('seasonalCardStats.columns.suppliers'),
     text('seasonalCardStats.export.columns.lastSubmittedAt'),
     text('seasonalCardStats.export.columns.lastSubmittedBy'),
   ]
   const columnCount = headers.length
-  const numericColumns = new Set([4, 5, 6, 7, 8, 9])
-  ;[10, 26, 10, 9, 9, 9, 10, 12, 14, 32, 18, 14].forEach((width, index) => {
+  const numericColumns = new Set([4, 5, 6, 7, 8, 9, 10, 11])
+  ;[10, 26, 10, 9, 9, 9, 10, 18, 18, 16, 32, 18, 14].forEach((width, index) => {
     sheet.getColumn(index + 1).width = width
   })
 
@@ -153,6 +155,8 @@ export function fillStoreSheet(sheet: ExcelJS.Worksheet, input: ExportInput, for
       ...PRICE_OPTIONS.map((option) => (store.isFilled ? getPriceQuantity(store.prices, option) : null)),
       store.isFilled ? store.totalQuantity : null,
       store.isFilled ? store.totalAmount : null,
+      store.isFilled ? store.totalCost ?? text('seasonalCardStats.cost.unset') : null,
+      store.isFilled ? store.uncostedQuantity : null,
       store.isFilled ? formatSupplierList(store.suppliers, separator) : null,
       store.lastSubmittedAt ? formatTime(store.lastSubmittedAt) : null,
       store.lastSubmittedByName,
@@ -162,7 +166,7 @@ export function fillStoreSheet(sheet: ExcelJS.Worksheet, input: ExportInput, for
       cell.value = value
       const column = index + 1
       if (numericColumns.has(column)) {
-        cell.numFmt = column === 9 ? MONEY_FORMAT : COUNT_FORMAT
+        cell.numFmt = column === 9 || column === 10 ? MONEY_FORMAT : COUNT_FORMAT
         cell.alignment = { horizontal: 'right' }
       }
       cell.border = { bottom: { style: 'thin', color: { argb: COLORS.rowBorder } } }
@@ -189,6 +193,10 @@ export function fillStoreSheet(sheet: ExcelJS.Worksheet, input: ExportInput, for
   totalRow.getCell(8).numFmt = COUNT_FORMAT
   totalRow.getCell(9).value = footer.totalAmount
   totalRow.getCell(9).numFmt = MONEY_FORMAT
+  totalRow.getCell(10).value = footer.totalCost ?? text('seasonalCardStats.cost.unset')
+  totalRow.getCell(10).numFmt = MONEY_FORMAT
+  totalRow.getCell(11).value = footer.uncostedQuantity
+  totalRow.getCell(11).numFmt = COUNT_FORMAT
   for (let column = 1; column <= columnCount; column += 1) {
     const cell = totalRow.getCell(column)
     cell.font = { bold: true, color: { argb: COLORS.ink } }
@@ -208,6 +216,7 @@ export function fillStoreSheet(sheet: ExcelJS.Worksheet, input: ExportInput, for
       : text('seasonalCardStats.notes.excludedNone'),
     text('seasonalCardStats.notes.filter'),
     text('seasonalCardStats.notes.amount'),
+    text('seasonalCardStats.notes.cost'),
     text('seasonalCardStats.notes.time'),
   ]
   notes.forEach((note, index) => {

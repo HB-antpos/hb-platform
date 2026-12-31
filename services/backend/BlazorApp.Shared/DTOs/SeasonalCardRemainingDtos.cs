@@ -220,6 +220,13 @@ namespace BlazorApp.Shared.DTOs
         public List<SeasonalCardStatsPriceQuantityDto> Prices { get; set; } = new();
         public int TotalQuantity { get; set; }
         public decimal TotalAmount { get; set; }
+
+        /// <summary>估算成本合计；有剩余数量但都没设成本价时为 null。</summary>
+        public decimal? TotalCost { get; set; }
+
+        /// <summary>没设成本价、因此没算进成本的张数。</summary>
+        public int UncostedQuantity { get; set; }
+
         public List<SeasonalCardStatsSupplierRefDto> Suppliers { get; set; } = new();
         public DateTime? LastSubmittedAt { get; set; }
         public string? LastSubmittedByName { get; set; }
@@ -232,6 +239,12 @@ namespace BlazorApp.Shared.DTOs
         public int StoreCount { get; set; }
         public int Quantity { get; set; }
         public decimal Amount { get; set; }
+
+        /// <summary>估算成本合计；有剩余数量但都没设成本价时为 null。</summary>
+        public decimal? Cost { get; set; }
+
+        /// <summary>没设成本价、因此没算进成本的张数。</summary>
+        public int UncostedQuantity { get; set; }
     }
 
     public class SeasonalCardStatsSummaryDto
@@ -244,6 +257,13 @@ namespace BlazorApp.Shared.DTOs
         public int UnfilledStoreCount { get; set; }
         public int TotalQuantity { get; set; }
         public decimal TotalAmount { get; set; }
+
+        /// <summary>估算成本合计；有剩余数量但都没设成本价时为 null。</summary>
+        public decimal? TotalCost { get; set; }
+
+        /// <summary>没设成本价、因此没算进成本的张数。</summary>
+        public int UncostedQuantity { get; set; }
+
         public List<SeasonalCardStatsStoreRowDto> Stores { get; set; } = new();
         public List<SeasonalCardStatsPriceQuantityDto> PriceTotals { get; set; } = new();
         public List<SeasonalCardStatsSupplierTotalDto> SupplierTotals { get; set; } = new();
@@ -270,6 +290,15 @@ namespace BlazorApp.Shared.DTOs
         public int TotalQuantity { get; set; }
         public decimal TotalAmount { get; set; }
 
+        /// <summary>估算成本合计；有剩余数量但都没设成本价时为 null。</summary>
+        public decimal? TotalCost { get; set; }
+
+        /// <summary>没设成本价、因此没算进成本的张数。</summary>
+        public int UncostedQuantity { get; set; }
+
+        /// <summary>每个供应商的估算成本，按编码与 CurrentBatches 对应；不放进批次 DTO，因为批次 DTO 也返回给移动端。</summary>
+        public List<SeasonalCardStatsSupplierCostDto> SupplierCosts { get; set; } = new();
+
         /// <summary>每个供应商当前生效的数据（供应商 × 价格矩阵）。</summary>
         public List<SeasonalCardBatchDto> CurrentBatches { get; set; } = new();
 
@@ -278,5 +307,48 @@ namespace BlazorApp.Shared.DTOs
 
         /// <summary>去年同节日当前生效的剩余数量合计；去年没填为 null。</summary>
         public int? PreviousYearTotalQuantity { get; set; }
+    }
+
+    public class SeasonalCardStatsSupplierCostDto
+    {
+        public string? LocalSupplierCode { get; set; }
+        public decimal? Cost { get; set; }
+        public int UncostedQuantity { get; set; }
+    }
+
+    // ---- 估算成本价维护（仅后台） ----
+
+    public class SeasonalCardCostPriceDto
+    {
+        public SeasonalCardPriceOptionType PriceOption { get; set; }
+
+        /// <summary>每张卡的成本价；没设为 null。</summary>
+        public decimal? UnitCost { get; set; }
+    }
+
+    public class SeasonalCardSupplierCostDto
+    {
+        public string LocalSupplierCode { get; set; } = string.Empty;
+        public string SupplierName { get; set; } = string.Empty;
+
+        /// <summary>固定 4 项（$1/$2/$3/其他）。</summary>
+        public List<SeasonalCardCostPriceDto> Prices { get; set; } = new();
+        public DateTime? UpdatedAt { get; set; }
+        public string? UpdatedBy { get; set; }
+    }
+
+    public class SaveSeasonalCardCostPriceItemDto
+    {
+        public string LocalSupplierCode { get; set; } = string.Empty;
+        public SeasonalCardPriceOptionType PriceOption { get; set; }
+
+        /// <summary>null = 清除成本价（统计显示「未设置」）。</summary>
+        public decimal? UnitCost { get; set; }
+    }
+
+    public class SaveSeasonalCardCostPricesDto
+    {
+        /// <summary>只传改动过的格子，没传的保持不变。</summary>
+        public List<SaveSeasonalCardCostPriceItemDto> Items { get; set; } = new();
     }
 }
