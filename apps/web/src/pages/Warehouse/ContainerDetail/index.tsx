@@ -239,6 +239,7 @@ import {
   resolveContainerDetailFullPage,
   resolveContainerDetailInitialPage,
   resolveContainerDetailPendingPriceOnBlur,
+  resolveContainerSetDefaultRetailPrice,
   CONTAINER_DETAIL_EXPORT_COLUMNS,
   ALL_CONTAINER_DETAIL_EXPORT_COLUMN_KEYS,
   DEFAULT_CONTAINER_DETAIL_EXPORT_COLUMN_KEYS,
@@ -1102,7 +1103,17 @@ export default function ContainerDetailPage() {
     openSetCodeModal,
     closeSetCodeModal,
     saveSetCodePrices,
-  } = useContainerSetCode({ canEditContainer: access.canEditContainer })
+  } = useContainerSetCode({
+    canEditContainer: access.canEditContainer,
+    // 套装先进柜、后补子项价时，把子项合计带进该行「本次零售价」草稿，由用户点「保存明细」确认。
+    onPricesSaved: (row, items) => {
+      const latestRow = rowsRef.current.find((item) => rowKey(item) === rowKey(row))
+      const retailPrice = latestRow && resolveContainerSetDefaultRetailPrice(latestRow, items)
+      if (!latestRow || retailPrice === undefined) return
+      markPendingDetailPatch(latestRow, { 贴牌价格: retailPrice })
+      message.info(t('containers.messages.setRetailPriceDefaulted', { price: retailPrice.toFixed(2) }))
+    },
+  })
   const [detailTableRenderKey, setDetailTableRenderKey] = useState(0)
   const [gridContentElement, setGridContentElement] = useState<HTMLDivElement | null>(null)
   const [toolbarElement, setToolbarElement] = useState<HTMLDivElement | null>(null)

@@ -30,7 +30,8 @@
       "describingFromImages": "正在看图生成英文名 {{done}}/{{total}}…",
       "imageNamesPending": "已生成 {{count}} 条英文名（看图 {{image}} 条，文字翻译 {{text}} 条），请点击“保存明细”提交",
       "imageNamesFailed": "{{count}} 条没有生成英文名（没有图片也没有中文名，或调用失败）",
-      "imageNamesRequestFailed": "看图生成英文名失败"
+      "imageNamesRequestFailed": "看图生成英文名失败",
+      "setRetailPriceDefaulted": "本次零售价已按子项合计填为 ${{price}}，请点击“保存明细”提交"
     },
     "text": {
       "createProductsPushToHqAfterCreate": "创建完成后同时更新 HQ 数据库"
