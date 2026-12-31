@@ -19,9 +19,11 @@ import type { WarehouseCategoryNode } from '../../../services/warehouseCategoryS
 import {
   CONTAINER_DETAIL_ALL_CATEGORY_FILTER_KEY,
   CONTAINER_DETAIL_UNCATEGORIZED_FILTER_KEY,
+  calculateContainerDetailMarkupRate,
   getContainerDetailCategoryTooltipRecord,
   getContainerDetailImportPriceTrend,
   getContainerDetailVisibleOemPrice,
+  resolveContainerDetailMarkupLevel,
   type ContainerDetailSortField,
 } from './containerDetailLogic'
 import { resolveContainerDetailCategoryEnglishName } from './containerDetailViewLogic'
@@ -72,6 +74,14 @@ export function renderImportPriceCell(row: ContainerDetail, input?: ReactNode) {
       {renderImportPriceTrend(row)}
     </Space>
   )
+}
+
+/** 本次零售价 ÷ 本次进价：按档位铺底色（小于 2 黄、2～3 绿、大于 3 橘）；算不出时只显示 --。 */
+export function renderMarkupRateCell(row: ContainerDetail) {
+  const rate = calculateContainerDetailMarkupRate(row)
+  const level = resolveContainerDetailMarkupLevel(rate)
+  const cell = renderNumericCell(formatNumber(rate))
+  return level ? <span className={`container-detail-markup-rate container-detail-markup-rate-${level}`}>{cell}</span> : cell
 }
 
 /** 本次/已有价格差额超过阈值时给单元格内容套上高亮底色；未超过时原样返回。title 用于悬停说明差额。 */

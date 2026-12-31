@@ -378,6 +378,7 @@ import {
   renderCompactHeader,
   renderContainerDetailCategoryCell,
   renderImportPriceCell,
+  renderMarkupRateCell,
   renderNumericCell,
   renderOemPriceCell,
   renderPriceGapHighlight,
@@ -6892,6 +6893,14 @@ export default function ContainerDetailPage() {
           )))
           : renderConcurrentEditableField(row, '进口价格', renderImportPriceCell(row)))
       },
+    },
+    {
+      // 行数据已含未保存的草稿价，改任一价格这里会立即跟着变。
+      key: 'markupRate',
+      title: renderCompactHeader(t('containers.fields.markupRate', '本次零售价/本次进货价')),
+      width: 96,
+      align: 'right',
+      render: (_, row) => renderMarkupRateCell(row),
     },
     {
       title: renderColumnTitle('oemPrice', t('containers.fields.oemPrice')),

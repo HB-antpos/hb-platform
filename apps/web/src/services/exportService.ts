@@ -43,7 +43,7 @@ export interface ContainerDetailExportItem {
   [key: string]: string | number | boolean | undefined
 }
 
-export type ContainerDetailExportValueType = 'text' | 'number' | 'integer' | 'money' | 'volume'
+export type ContainerDetailExportValueType = 'text' | 'number' | 'integer' | 'money' | 'volume' | 'ratio'
 
 export interface ContainerDetailExportColumn {
   header: string
@@ -1437,6 +1437,7 @@ function formatContainerDetailPdfValue(
     if (valueType === 'integer') return value.toLocaleString('zh-CN', { maximumFractionDigits: 0 })
     if (valueType === 'money') return `${currencySymbol}${value.toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
     if (valueType === 'volume') return value.toLocaleString('zh-CN', { minimumFractionDigits: 4, maximumFractionDigits: 4 })
+    if (valueType === 'ratio') return value.toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
     return value.toLocaleString('zh-CN')
   }
   return String(value)
@@ -1501,6 +1502,8 @@ function getContainerExportNumberFormat(valueType?: ContainerDetailExportValueTy
   if (valueType === 'integer') return '#,##0'
   if (valueType === 'money') return `${currencySymbol}#,##0.00`
   if (valueType === 'volume') return '#,##0.0000'
+  // 倍率类数值固定两位小数；number 的可选小数位会把 2.50 显示成 2.5、3.00 显示成「3.」。
+  if (valueType === 'ratio') return '#,##0.00'
   if (valueType === 'number') return '#,##0.####'
   return undefined
 }
