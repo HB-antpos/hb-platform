@@ -374,6 +374,15 @@
         <DataTemplate DataType="{x:Type vm:DeviceRegistrationViewModel}">
             <views:DeviceRegistrationView />
         </DataTemplate>
+        <DataTemplate DataType="{x:Type vm:BalloonBookingListViewModel}">
+            <views:BalloonBookingListView />
+        </DataTemplate>
+        <DataTemplate DataType="{x:Type vm:BalloonBookingOrderPickerViewModel}">
+            <views:BalloonBookingOrderPickerView />
+        </DataTemplate>
+        <DataTemplate DataType="{x:Type vm:BalloonBookingRegisterViewModel}">
+            <views:BalloonBookingRegisterView />
+        </DataTemplate>
     </Window.Resources>
 
     <shell:WindowChrome.WindowChrome>
@@ -1898,6 +1907,26 @@
                                        Panel.ZIndex="97"
                                        DataContext="{Binding ScreenMessages}"
                                        Visibility="{Binding IsCardVisible, Converter={StaticResource BoolToVis}, FallbackValue=Collapsed}" />
+
+        <!-- 充气预定到点提醒：层级和行为与上面的收银屏消息完全一样；同一时间只会出现其中一个。 -->
+        <controls:BalloonReminderStrip Grid.Row="2"
+                                       DataContext="{Binding BalloonBookings.Reminder}"
+                                       Visibility="{Binding IsStripVisible, Converter={StaticResource BoolToVis}, FallbackValue=Collapsed}">
+            <controls:BalloonReminderStrip.Style>
+                <Style TargetType="{x:Type controls:BalloonReminderStrip}">
+                    <Setter Property="Panel.ZIndex" Value="10" />
+                    <Style.Triggers>
+                        <DataTrigger Binding="{Binding DataContext.IsCashierLoginOverlayOpen, RelativeSource={RelativeSource AncestorType={x:Type Window}}}" Value="True">
+                            <Setter Property="Panel.ZIndex" Value="97" />
+                        </DataTrigger>
+                    </Style.Triggers>
+                </Style>
+            </controls:BalloonReminderStrip.Style>
+        </controls:BalloonReminderStrip>
+        <controls:BalloonReminderOverlay Grid.RowSpan="3"
+                                         Panel.ZIndex="97"
+                                         DataContext="{Binding BalloonBookings.Reminder}"
+                                         Visibility="{Binding IsCardVisible, Converter={StaticResource BoolToVis}, FallbackValue=Collapsed}" />
 
         <!-- 单次操作授权遮罩：只接收授权扫码，不显示或保存条码内容。 -->
         <Grid Grid.RowSpan="3"

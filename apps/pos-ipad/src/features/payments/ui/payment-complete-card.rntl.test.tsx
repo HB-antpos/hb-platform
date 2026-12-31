@@ -165,6 +165,44 @@ test("小票二维码：客显未连接时置灰并说明原因；没显示成�
   await screen.unmount();
 });
 
+test("充气预定：没传就完全不出现；传了排在「打印小票」前面，已登记的改成查看", async () => {
+  const onPress = jest.fn();
+  const withBalloon = (booked: boolean) => (
+    <PaymentCompleteCard
+      balloonBooking={{
+        booked,
+        label: booked ? "查看预定" : "充气预定",
+        message: booked ? "已预定充气" : "这一单有 4 件要充气，要预约取货时间吗？",
+        onPress,
+      }}
+      locale="zh"
+      onPrintReceipt={jest.fn(async () => "completed" as const)}
+      orderGuid={ORDER}
+      summary={CASH}
+    />
+  );
+  const screen = await render(card(CASH));
+  expect(screen.queryByTestId("payment-success-balloon")).toBeNull();
+  expect(screen.queryByTestId("payment-success-balloon-booking")).toBeNull();
+
+  await screen.rerender(withBalloon(false));
+  expect(screen.getByTestId("payment-success-balloon")).toHaveTextContent(
+    "这一单有 4 件要充气，要预约取货时间吗？",
+  );
+  // 找零仍然是最大的数字，不被提示条挤小。
+  expect(styleOf(screen.getByTestId("payment-success-change")).fontSize).toBe(88);
+  expect(screen.getAllByRole("button")).toEqual([
+    screen.getByTestId("payment-success-balloon-booking"),
+    screen.getByTestId("payment-success-print"),
+  ]);
+  await fireEvent.press(screen.getByTestId("payment-success-balloon-booking"));
+  expect(onPress).toHaveBeenCalledTimes(1);
+
+  await screen.rerender(withBalloon(true));
+  expect(screen.getByText("查看预定")).toBeTruthy();
+  await screen.unmount();
+});
+
 test("金额口径：已收 = 应付 − 剩余；没有现金实收时找零按 0；付款方式去重", () => {
   const aud = (cents: number) => ({ currency: "AUD" as const, cents });
   const tender = (tenderGuid: string, method: "cash" | "card") => ({

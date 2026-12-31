@@ -13,6 +13,9 @@ const POS_CASH_MOVEMENT_ENABLED_KEY = "pos_cash_movement_enabled_v1";
 const POS_CUSTOMER_DISPLAY_RECEIPT_QR_KEY =
   "pos_customer_display_receipt_qr_enabled_v1";
 
+/** 「充气预定」开关的本机值；规则同上：只有字面量 true 算开，默认关。 */
+const POS_BALLOON_BOOKING_ENABLED_KEY = "pos_balloon_booking_enabled_v1";
+
 type SettingsRow = Readonly<{ setting_value: unknown }>;
 
 /**
@@ -68,6 +71,15 @@ export class PosSettingsSyncRepository implements PosSettingsLocalStorePort {
       POS_CUSTOMER_DISPLAY_RECEIPT_QR_KEY,
       JSON.stringify(enabled === true),
     );
+  }
+
+  /** 「充气预定」本机开关（默认关）：总部按店下发，关着时不出现按钮，也不拉预定。 */
+  public async loadBalloonBookingEnabled(): Promise<boolean> {
+    return this.loadBoolean(POS_BALLOON_BOOKING_ENABLED_KEY);
+  }
+
+  public async saveBalloonBookingEnabled(enabled: boolean): Promise<void> {
+    await this.upsert(POS_BALLOON_BOOKING_ENABLED_KEY, JSON.stringify(enabled === true));
   }
 
   /** 布尔开关读取：缺失、不是字符串、JSON 损坏或不是字面量 true，一律当作关闭。 */

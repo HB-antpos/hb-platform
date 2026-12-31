@@ -27,6 +27,8 @@ export const POS_SETTING_KEYS = {
    * 只有带客显的大屏端会绑定这个键；没绑定的端收到下发值时按「不认识的键」直接忽略（见 parseSettings）。
    */
   customerDisplayReceiptQr: "customerDisplay.receiptQr",
+  /** 气球充气预定：按店开关，默认关。只有大屏端会绑定，手持端收到按「不认识的键」忽略。 */
+  balloonBookingEnabled: "balloonBooking.enabled",
 } as const;
 
 export const POS_SETTINGS_SYNC_INTERVAL_MS = 60_000;

@@ -185,8 +185,10 @@ public sealed record BalloonBookingListDto(
 /// <summary>
 /// 充气商品清单（总部维护，全部门店共用）。订单里有其中任意一个商品，付款完成页才出现「充气预定」。
 /// 用商品编码而不是货号：同一个货号可能属于好几家供应商。Changed 为 false 时不带 ProductCodes。
+/// TimeZoneId 是本店时区（每次都带）：昆士兰和新州夏令时差 1 小时，收银机选取货时间要按门店的，不能按机器自己的。
 /// </summary>
 public sealed record BalloonInflationItemSyncDto(
     bool Changed,
     string Hash,
-    IReadOnlyList<string>? ProductCodes);
+    IReadOnlyList<string>? ProductCodes,
+    string? TimeZoneId = null);

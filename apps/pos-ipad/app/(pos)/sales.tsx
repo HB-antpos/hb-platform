@@ -35,6 +35,7 @@ import {
   resolveAttendanceAuditRuntimeFactory,
   type AttendanceQrDisplaySource,
 } from "@/features/attendance-audit/attendance-audit-runtime";
+import { useCompletedSaleBalloonBooking } from "@/features/balloon-booking/ui/use-completed-sale-balloon-booking";
 import {
   resolveProtectedSalesRouteGate,
   useCashierLoginStore,
@@ -55,6 +56,8 @@ import { registerPosDestinationGuard } from "@/features/navigation/pos-destinati
 import { createCompletedReceiptPrinter } from "@/features/payments/completed-receipt-printer";
 import {
   clearPaymentComplete,
+  clearPaymentCompleteOnLeave,
+  keepPaymentCompleteOnNextLeave,
   usePaymentComplete,
 } from "@/features/payments/payment-complete-handoff";
 import { PaymentCompleteCard } from "@/features/payments/ui/payment-complete-card";
@@ -272,8 +275,8 @@ export default function SalesRoute() {
       ? offeredPayment
       : null;
   useFocusEffect(
-    // 进了别的页面（退货、历史、锁屏……）就不再保留上一单的卡片。
-    useCallback(() => clearPaymentComplete, []),
+    // 进了别的页面（退货、历史、锁屏……）就不再保留上一单的卡片；去登记充气预定的除外。
+    useCallback(() => clearPaymentCompleteOnLeave, []),
   );
   useEffect(() => {
     if (!completedPayment || !presenter) return undefined;
@@ -310,6 +313,21 @@ export default function SalesRoute() {
             totalCents: completedPayment.totalCents,
           }
         : null,
+  });
+  const balloonBooking = useCompletedSaleBalloonBooking({
+    locale: resolveSalesLocale(i18n.resolvedLanguage ?? i18n.language),
+    onBook: (orderGuid) => {
+      keepPaymentCompleteOnNextLeave();
+      push(`/balloon-booking-new?orderGuid=${encodeURIComponent(orderGuid)}` as Href);
+    },
+    onView: (bookingGuid) => {
+      keepPaymentCompleteOnNextLeave();
+      push(`/balloon-bookings?bookingGuid=${encodeURIComponent(bookingGuid)}` as Href);
+    },
+    // 分期单还没付清，不能登记。
+    orderGuid:
+      completedPayment?.ledger === "regular" ? completedPayment.orderGuid : null,
+    service: runtime.services?.balloonBooking,
   });
   // 恢复中心入口的未结数量角标（付款 + 分期 + 退货）；presenter 就绪（已通过启动恢复检查 / 自动暂存）后才读取。
   const recoveryPendingCount = useRecoveryCenterPendingCount(
@@ -722,6 +740,7 @@ export default function SalesRoute() {
           ? {
               paymentCompleteCard: (
                 <PaymentCompleteCard
+                  {...(balloonBooking ? { balloonBooking } : {})}
                   locale={resolveSalesLocale(
                     i18n.resolvedLanguage ?? i18n.language,
                   )}

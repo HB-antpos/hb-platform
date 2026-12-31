@@ -1,0 +1,37 @@
+<UserControl x:Class="Hbpos.Client.Wpf.Views.Controls.BalloonNumberPad"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:controls="clr-namespace:Hbpos.Client.Wpf.Views.Controls"
+             xmlns:loc="clr-namespace:Hbpos.Client.Wpf.Localization"
+             xmlns:materialDesign="http://materialdesigninxaml.net/winfx/xaml/themes"
+             Focusable="False"
+             IsTabStop="False"
+             KeyboardNavigation.TabNavigation="None"
+             x:Name="Root">
+    <!-- 数字键盘：填电话和「其他」分钟共用。按键文字作为参数传给 KeyCommand（0–9、clear、backspace）。 -->
+    <UserControl.Resources>
+        <ResourceDictionary Source="/Hbpos.Client.Wpf;component/Views/Controls/BalloonBookings/BalloonBookingStyles.xaml" />
+    </UserControl.Resources>
+    <UniformGrid Rows="4" Columns="3">
+        <Button Style="{StaticResource BookingKeyStyle}" Command="{Binding KeyCommand, ElementName=Root}" CommandParameter="1" Content="1" />
+        <Button Style="{StaticResource BookingKeyStyle}" Command="{Binding KeyCommand, ElementName=Root}" CommandParameter="2" Content="2" />
+        <Button Style="{StaticResource BookingKeyStyle}" Command="{Binding KeyCommand, ElementName=Root}" CommandParameter="3" Content="3" />
+        <Button Style="{StaticResource BookingKeyStyle}" Command="{Binding KeyCommand, ElementName=Root}" CommandParameter="4" Content="4" />
+        <Button Style="{StaticResource BookingKeyStyle}" Command="{Binding KeyCommand, ElementName=Root}" CommandParameter="5" Content="5" />
+        <Button Style="{StaticResource BookingKeyStyle}" Command="{Binding KeyCommand, ElementName=Root}" CommandParameter="6" Content="6" />
+        <Button Style="{StaticResource BookingKeyStyle}" Command="{Binding KeyCommand, ElementName=Root}" CommandParameter="7" Content="7" />
+        <Button Style="{StaticResource BookingKeyStyle}" Command="{Binding KeyCommand, ElementName=Root}" CommandParameter="8" Content="8" />
+        <Button Style="{StaticResource BookingKeyStyle}" Command="{Binding KeyCommand, ElementName=Root}" CommandParameter="9" Content="9" />
+        <Button Style="{StaticResource BookingFunctionKeyStyle}"
+                Command="{Binding KeyCommand, ElementName=Root}"
+                CommandParameter="clear"
+                Content="{loc:Loc balloonBooking.key.clear}" />
+        <Button Style="{StaticResource BookingKeyStyle}" Command="{Binding KeyCommand, ElementName=Root}" CommandParameter="0" Content="0" />
+        <Button Style="{StaticResource BookingFunctionKeyStyle}"
+                Command="{Binding KeyCommand, ElementName=Root}"
+                CommandParameter="backspace"
+                AutomationProperties.Name="{loc:Loc balloonBooking.key.backspace}">
+            <materialDesign:PackIcon Kind="BackspaceOutline" Width="26" Height="26" Foreground="{DynamicResource PosTextSecondaryBrush}" />
+        </Button>
+    </UniformGrid>
+</UserControl>

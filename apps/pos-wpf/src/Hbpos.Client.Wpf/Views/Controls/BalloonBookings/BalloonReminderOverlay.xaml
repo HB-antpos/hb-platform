@@ -1,0 +1,330 @@
+<UserControl x:Class="Hbpos.Client.Wpf.Views.Controls.BalloonReminderOverlay"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:controls="clr-namespace:Hbpos.Client.Wpf.Views.Controls"
+             xmlns:loc="clr-namespace:Hbpos.Client.Wpf.Localization"
+             xmlns:materialDesign="http://materialdesigninxaml.net/winfx/xaml/themes"
+             Focusable="False"
+             IsTabStop="False"
+             KeyboardNavigation.TabNavigation="None"
+             KeyboardNavigation.DirectionalNavigation="None"
+             AutomationProperties.AutomationId="BalloonReminderOverlay">
+    <!-- 充气预定到点的大弹窗：DataContext 为 BalloonReminderViewModel，规则和收银屏消息大卡片一样：
+         没有任何能拿到键盘焦点的东西，扫码照常进购物车（扫了商品弹窗自动收回提示条）；点遮罩空白处没有反应。 -->
+    <UserControl.Resources>
+        <ResourceDictionary Source="/Hbpos.Client.Wpf;component/Views/Controls/BalloonBookings/BalloonBookingStyles.xaml" />
+    </UserControl.Resources>
+    <Grid Background="#99000000">
+        <Border x:Name="ReminderCard"
+                Width="860"
+                Margin="24"
+                HorizontalAlignment="Center"
+                VerticalAlignment="Center"
+                Background="{DynamicResource PosSurfaceBrush}"
+                CornerRadius="12"
+                AutomationProperties.AutomationId="BalloonReminderCard"
+                Visibility="{Binding IsReminderVisible, Converter={StaticResource BoolToVis}}">
+            <Border.Effect>
+                <DropShadowEffect BlurRadius="32" ShadowDepth="10" Opacity="0.3" />
+            </Border.Effect>
+            <Grid>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
+
+                <!-- 过了取货时间：顶上一条红。 -->
+                <Border Height="10"
+                        CornerRadius="12,12,0,0"
+                        Background="{DynamicResource PosDangerBrush}"
+                        AutomationProperties.AutomationId="BalloonReminderOverdueBar"
+                        Visibility="{Binding IsOverdue, Converter={StaticResource BoolToVis}}" />
+
+                <!-- 刚收完那一单：弹窗盖住了付款完成卡片，金额、找零（退现金）和打印小票在这里照样看得到、点得到。 -->
+                <Border Grid.Row="1"
+                        DataContext="{Binding CompletedSale}"
+                        Padding="26,10"
+                        BorderThickness="0,0,0,1"
+                        AutomationProperties.AutomationId="BalloonReminderCompletedSale"
+                        Visibility="{Binding DataContext.HasCompletedSale, ElementName=ReminderCard, Converter={StaticResource BoolToVis}, FallbackValue=Collapsed}">
+                    <Border.Style>
+                        <Style TargetType="Border">
+                            <Setter Property="Background" Value="{DynamicResource PosSuccessSoftBrush}" />
+                            <Setter Property="BorderBrush" Value="{DynamicResource PosSuccessBrush}" />
+                            <Setter Property="CornerRadius" Value="12,12,0,0" />
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding CardSummary.IsRefund}" Value="True">
+                                    <Setter Property="Background" Value="{DynamicResource PosPrimarySoftBrush}" />
+                                    <Setter Property="BorderBrush" Value="{DynamicResource PosPrimaryBrush}" />
+                                </DataTrigger>
+                                <DataTrigger Binding="{Binding DataContext.IsOverdue, ElementName=ReminderCard}" Value="True">
+                                    <Setter Property="CornerRadius" Value="0" />
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </Border.Style>
+                    <StackPanel>
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Style="{StaticResource BookingTextStyle}" FontSize="18" FontWeight="Bold" TextTrimming="CharacterEllipsis">
+                                <Run Text="{loc:LocKey CardSummary.HeaderTitleKey}" />
+                                <Run Text=" " />
+                                <Run Text="{Binding CardSummary.SummaryAmountDisplay, Mode=OneWay}" />
+                            </TextBlock>
+                            <!-- 找零、退现金最醒目；刷卡、代金券收款的金额左边已经有了，不重复。 -->
+                            <StackPanel Grid.Column="1" Orientation="Horizontal" Margin="16,0,0,0" VerticalAlignment="Center">
+                                <StackPanel.Style>
+                                    <Style TargetType="StackPanel">
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding CardSummary.IsPaid}" Value="True">
+                                                <Setter Property="Visibility" Value="Collapsed" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </StackPanel.Style>
+                                <TextBlock Text="{loc:LocKey CardSummary.HeroTitleKey}" Style="{StaticResource BookingTextStyle}" FontSize="18" FontWeight="SemiBold" />
+                                <TextBlock Text="{Binding CardSummary.HeroAmountDisplay}"
+                                           Margin="10,0,0,0"
+                                           AutomationProperties.AutomationId="BalloonReminderCompletedSaleHero">
+                                    <TextBlock.Style>
+                                        <Style TargetType="TextBlock" BasedOn="{StaticResource BookingTextStyle}">
+                                            <Setter Property="FontSize" Value="24" />
+                                            <Setter Property="FontWeight" Value="Black" />
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding CardSummary.IsCashToCustomer}" Value="True">
+                                                    <Setter Property="FontSize" Value="34" />
+                                                    <Setter Property="Foreground" Value="{DynamicResource PosCashToCustomerTextBrush}" />
+                                                </DataTrigger>
+                                                <DataTrigger Binding="{Binding CardSummary.IsNoChange}" Value="True">
+                                                    <Setter Property="Visibility" Value="Collapsed" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </TextBlock.Style>
+                                </TextBlock>
+                            </StackPanel>
+                            <Button Grid.Column="2"
+                                    Margin="20,0,0,0"
+                                    Style="{StaticResource BookingButtonStyle}"
+                                    Command="{Binding PrintReceiptCommand}"
+                                    AutomationProperties.AutomationId="BalloonReminderPrintReceipt">
+                                <StackPanel Orientation="Horizontal">
+                                    <materialDesign:PackIcon Kind="PrinterOutline" Width="22" Height="22" Margin="0,0,8,0" VerticalAlignment="Center" />
+                                    <TextBlock Text="{loc:LocKey CardSummary.PrintButtonTextKey}" />
+                                </StackPanel>
+                            </Button>
+                        </Grid>
+                        <!-- 收尾告警（钱箱没弹开、打印失败等）原本写在付款完成卡片上，被盖住时也要看得到。 -->
+                        <TextBlock Text="{loc:Loc payment.status.completedWarning}"
+                                   Margin="0,6,0,0"
+                                   Style="{StaticResource BookingErrorTextStyle}"
+                                   FontSize="13"
+                                   Visibility="{Binding HasPostCommitWarning, Converter={StaticResource BoolToVis}, FallbackValue=Collapsed}" />
+                    </StackPanel>
+                </Border>
+
+                <Border Grid.Row="2" Padding="26,18,26,14" BorderBrush="{DynamicResource PosDividerBrush}" BorderThickness="0,0,0,1">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <Border Width="52" Height="52" CornerRadius="26" VerticalAlignment="Center">
+                            <Border.Style>
+                                <Style TargetType="Border">
+                                    <Setter Property="Background" Value="{DynamicResource PosPrimarySoftBrush}" />
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding IsOverdue}" Value="True">
+                                            <Setter Property="Background" Value="{DynamicResource PosDangerSoftBrush}" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </Border.Style>
+                            <materialDesign:PackIcon Kind="Balloon" Width="28" Height="28" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                <materialDesign:PackIcon.Style>
+                                    <Style TargetType="materialDesign:PackIcon">
+                                        <Setter Property="Foreground" Value="{DynamicResource PosPrimaryTextBrush}" />
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding IsOverdue}" Value="True">
+                                                <Setter Property="Foreground" Value="{DynamicResource PosDangerTextBrush}" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </materialDesign:PackIcon.Style>
+                            </materialDesign:PackIcon>
+                        </Border>
+                        <StackPanel Grid.Column="1" Margin="14,0,12,0" VerticalAlignment="Center">
+                            <TextBlock Text="{Binding TitleText}" FontSize="23" FontWeight="ExtraBold" TextTrimming="CharacterEllipsis" AutomationProperties.AutomationId="BalloonReminderTitle">
+                                <TextBlock.Style>
+                                    <Style TargetType="TextBlock" BasedOn="{StaticResource BookingTextStyle}">
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding IsOverdue}" Value="True">
+                                                <Setter Property="Foreground" Value="{DynamicResource PosDangerTextBrush}" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </TextBlock.Style>
+                            </TextBlock>
+                            <TextBlock Text="{Binding SubtitleText}" Margin="0,3,0,0" Style="{StaticResource BookingMutedTextStyle}" FontSize="15" TextTrimming="CharacterEllipsis" />
+                        </StackPanel>
+                        <!-- 同时到点不止一个：翻着看，处理完一个自动到下一个。 -->
+                        <StackPanel Grid.Column="2"
+                                    Margin="0,0,18,0"
+                                    Orientation="Horizontal"
+                                    VerticalAlignment="Center"
+                                    AutomationProperties.AutomationId="BalloonReminderPager"
+                                    Visibility="{Binding HasQueue, Converter={StaticResource BoolToVis}}">
+                            <Button Width="48" Padding="0" Style="{StaticResource BookingButtonStyle}" Command="{Binding PreviousCommand}" AutomationProperties.Name="{loc:Loc balloonBooking.reminder.previous}">
+                                <materialDesign:PackIcon Kind="ChevronLeft" Width="26" Height="26" />
+                            </Button>
+                            <TextBlock Text="{Binding PositionText}" Margin="12,0" Style="{StaticResource BookingTextStyle}" FontSize="16" FontWeight="Bold" />
+                            <Button Width="48" Padding="0" Style="{StaticResource BookingButtonStyle}" Command="{Binding NextCommand}" AutomationProperties.Name="{loc:Loc balloonBooking.reminder.next}">
+                                <materialDesign:PackIcon Kind="ChevronRight" Width="26" Height="26" />
+                            </Button>
+                        </StackPanel>
+                        <StackPanel Grid.Column="3" VerticalAlignment="Center">
+                            <TextBlock Text="{Binding PickupClockText}" Style="{StaticResource BookingTextStyle}" FontSize="26" FontWeight="ExtraBold" HorizontalAlignment="Right" />
+                            <TextBlock Text="{Binding PickupDayText}" Style="{StaticResource BookingMutedTextStyle}" FontSize="15" HorizontalAlignment="Right" />
+                        </StackPanel>
+                    </Grid>
+                </Border>
+
+                <Grid Grid.Row="3" Margin="26,18" MaxHeight="230">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="350" />
+                    </Grid.ColumnDefinitions>
+                    <StackPanel Margin="0,0,24,0">
+                        <TextBlock Text="{Binding NameText}"
+                                   Style="{StaticResource BookingTextStyle}"
+                                   FontSize="30"
+                                   FontWeight="ExtraBold"
+                                   TextTrimming="CharacterEllipsis"
+                                   AutomationProperties.AutomationId="BalloonReminderName" />
+                        <StackPanel Orientation="Horizontal" Margin="0,4,0,0">
+                            <materialDesign:PackIcon Kind="Phone" Width="20" Height="20" Margin="0,0,8,0" VerticalAlignment="Center" Foreground="{DynamicResource PosIconBrush}" />
+                            <TextBlock Text="{Binding PhoneText}" Style="{StaticResource BookingTextStyle}" FontSize="22" FontWeight="Bold" />
+                        </StackPanel>
+                        <Border Margin="0,12,0,0" Style="{StaticResource BookingNoteStyle}">
+                            <TextBlock Text="{Binding NoteText}"
+                                       Style="{StaticResource BookingTextStyle}"
+                                       FontSize="16"
+                                       FontWeight="Bold"
+                                       Foreground="{DynamicResource PosWarningTextBrush}"
+                                       TextWrapping="Wrap" />
+                        </Border>
+                        <TextBlock Text="{Binding BookedByText}" Margin="0,12,0,0" Style="{StaticResource BookingMutedTextStyle}" TextTrimming="CharacterEllipsis" />
+                    </StackPanel>
+                    <Border Grid.Column="1"
+                            Padding="16,12,16,4"
+                            VerticalAlignment="Top"
+                            Style="{StaticResource BookingPanelStyle}"
+                            Background="{DynamicResource PosSurfaceAltBrush}">
+                        <DockPanel>
+                            <TextBlock DockPanel.Dock="Top" Text="{Binding ItemsTitleText}" Margin="0,0,0,8" Style="{StaticResource BookingSectionTextStyle}" />
+                            <ScrollViewer Style="{StaticResource PosVerticalTouchScrollViewerStyle}" Focusable="False" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                                <ItemsControl ItemsSource="{Binding Items}" ItemTemplate="{StaticResource BookingItemTemplate}" Focusable="False" IsTabStop="False" />
+                            </ScrollViewer>
+                        </DockPanel>
+                    </Border>
+                </Grid>
+
+                <Border Grid.Row="4"
+                        Padding="26,14,26,14"
+                        CornerRadius="0,0,12,12"
+                        Background="{DynamicResource PosSurfaceAltBrush}"
+                        BorderBrush="{DynamicResource PosDividerBrush}"
+                        BorderThickness="0,1,0,0">
+                    <StackPanel>
+                        <TextBlock Text="{Binding ErrorText}"
+                                   Margin="0,0,0,10"
+                                   Style="{StaticResource BookingErrorTextStyle}"
+                                   Visibility="{Binding HasError, Converter={StaticResource BoolToVis}}"
+                                   AutomationProperties.AutomationId="BalloonReminderError" />
+                        <Grid Height="76">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="3*" />
+                                <ColumnDefinition Width="12" />
+                                <ColumnDefinition Width="3*" />
+                                <ColumnDefinition Width="12" />
+                                <ColumnDefinition Width="3.4*" />
+                                <ColumnDefinition Width="12" />
+                                <ColumnDefinition Width="6*" />
+                            </Grid.ColumnDefinitions>
+                            <Button Style="{StaticResource BookingButtonStyle}"
+                                    Padding="6,0"
+                                    FontSize="19"
+                                    Command="{Binding CheckoutFirstCommand}"
+                                    AutomationProperties.AutomationId="BalloonReminderCheckoutFirst">
+                                <StackPanel>
+                                    <TextBlock Text="{loc:Loc balloonBooking.reminder.checkoutFirst}" HorizontalAlignment="Center" />
+                                    <TextBlock Text="{loc:Loc balloonBooking.reminder.checkoutFirstHint}" Margin="0,2,0,0" FontSize="12.5" FontWeight="SemiBold" Opacity="0.8" TextAlignment="Center" TextWrapping="Wrap" />
+                                </StackPanel>
+                            </Button>
+                            <Button Grid.Column="2"
+                                    Style="{StaticResource BookingDangerSoftButtonStyle}"
+                                    Padding="6,0"
+                                    FontSize="19"
+                                    Command="{Binding CancelBookingCommand}"
+                                    Content="{loc:Loc balloonBooking.reminder.cancel}"
+                                    AutomationProperties.AutomationId="BalloonReminderCancel" />
+                            <Button Grid.Column="4"
+                                    Style="{StaticResource BookingSoftButtonStyle}"
+                                    Padding="6,0"
+                                    FontSize="19"
+                                    Command="{Binding SnoozeCommand}"
+                                    AutomationProperties.AutomationId="BalloonReminderSnooze">
+                                <StackPanel>
+                                    <TextBlock Text="{loc:Loc balloonBooking.reminder.snooze}" HorizontalAlignment="Center" />
+                                    <TextBlock Text="{loc:Loc balloonBooking.reminder.snoozeHint}" Margin="0,2,0,0" FontSize="12.5" FontWeight="SemiBold" Opacity="0.8" TextAlignment="Center" TextWrapping="Wrap" />
+                                </StackPanel>
+                            </Button>
+                            <controls:BalloonHoldButton Grid.Column="6"
+                                                        DataContext="{Binding Done}"
+                                                        AutomationProperties.AutomationId="BalloonReminderDone" />
+                        </Grid>
+                        <Grid Margin="0,12,0,0">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Style="{StaticResource BookingMutedTextStyle}" TextTrimming="CharacterEllipsis">
+                                <Run Text="{loc:Loc balloonBooking.reminder.handledBy}" />
+                                <Run Text="{Binding CashierText, Mode=OneWay}" FontWeight="SemiBold" Foreground="{DynamicResource PosTextBrush}" />
+                                <Run Text="{Binding DeviceText, Mode=OneWay}" />
+                            </TextBlock>
+                            <TextBlock Grid.Column="1" Margin="16,0,0,0" Text="{loc:Loc balloonBooking.reminder.shared}" Style="{StaticResource BookingMutedTextStyle}" />
+                        </Grid>
+                    </StackPanel>
+                </Border>
+            </Grid>
+        </Border>
+
+        <!-- 延后 / 取消 / 改时间 / 没打印出来：换掉上面那张卡片，不叠两层。 -->
+        <controls:BalloonBookingActionCard Margin="24"
+                                           HorizontalAlignment="Center"
+                                           VerticalAlignment="Center"
+                                           DataContext="{Binding Action}">
+            <controls:BalloonBookingActionCard.Style>
+                <Style TargetType="{x:Type controls:BalloonBookingActionCard}">
+                    <Style.Triggers>
+                        <DataTrigger Binding="{Binding}" Value="{x:Null}">
+                            <Setter Property="Visibility" Value="Collapsed" />
+                        </DataTrigger>
+                    </Style.Triggers>
+                </Style>
+            </controls:BalloonBookingActionCard.Style>
+        </controls:BalloonBookingActionCard>
+        <controls:BalloonMinuteEntry DataContext="{Binding Action.Picker}"
+                                     Visibility="{Binding IsEnteringMinute, Converter={StaticResource BoolToVis}, FallbackValue=Collapsed}" />
+    </Grid>
+</UserControl>

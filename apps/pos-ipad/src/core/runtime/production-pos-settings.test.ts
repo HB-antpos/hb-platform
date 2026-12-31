@@ -24,6 +24,7 @@ const CASH = "cashMovement.enabled";
 const CARD = "payment.manualCard";
 const VOUCHER = "payment.voucher";
 const RECEIPT_QR = "customerDisplay.receiptQr";
+const BALLOON_BOOKING = "balloonBooking.enabled";
 
 /**
  * 模拟 expo-pos-runtime 的付款方式存储：repository（落盘值）+ 闭包内存快照（支付页读它）。
@@ -62,6 +63,7 @@ function build(options: {
   cash?: ReturnType<typeof cashStore>;
   /** 「客显小票二维码」本机开关存储；缺省 = 本构建不支持，不绑定这个键。 */
   receiptQr?: ReturnType<typeof cashStore>;
+  balloonBooking?: ReturnType<typeof cashStore>;
   sync?: () => Promise<PosSettingsSyncResponse>;
   initialState?: PosSettingsLocalState | null;
 } = {}) {
@@ -83,6 +85,9 @@ function build(options: {
       paymentMethods: payment ?? undefined,
       ...(options.receiptQr
         ? { customerDisplayReceiptQr: options.receiptQr }
+        : {}),
+      ...(options.balloonBooking
+        ? { balloonBooking: options.balloonBooking }
         : {}),
     }),
     boundStoreCode: () => "S001",
@@ -119,6 +124,19 @@ test("绑定：有付款方式存储时键顺序为 cashMovement、manualCard、
   const { service } = build();
   const view = await service.load();
   assert.deepEqual(view.items.map((item) => item.key), [CASH, CARD, VOUCHER]);
+});
+
+test("绑定：充气预定由总部按店打开，写进它自己的存储；没绑定的构建按不认识的键忽略", async () => {
+  const balloonBooking = cashStore(false);
+  const sync = async () => managed({ [BALLOON_BOOKING]: { value: true, source: "store" } });
+  const bound = build({ balloonBooking, sync });
+  await bound.service.load();
+  await bound.service.requestSync("startup");
+  assert.deepEqual(balloonBooking.writes, [true]);
+  const without = build({ sync });
+  await without.service.load();
+  await without.service.requestSync("startup");
+  assert.equal(without.service.getView().items.some((item) => item.key === BALLOON_BOOKING), false);
 });
 
 test("绑定：提供客显小票二维码存储时该键排在最后；不提供时不出现（旧行为）", async () => {

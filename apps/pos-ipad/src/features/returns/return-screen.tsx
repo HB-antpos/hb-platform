@@ -63,6 +63,8 @@ type ReturnScreenProps = Readonly<{
   locale?: ReturnLocale;
   initialReceiptQuery?: string | null;
   onBack?(): void;
+  /** 这张单另外要提醒的一句话（例如还有没充的气球预定）；只提醒，不影响退货。 */
+  orderNotice?: string;
   /** 退货页任一可见输入框获得 / 失去焦点；路由据此让 HID 全局捕获让位或恢复。 */
   onManualInputFocusChange?(focused: boolean): void;
 }>;
@@ -85,6 +87,7 @@ function ReturnScreenContent({
   locale: localeOverride,
   initialReceiptQuery,
   onBack,
+  orderNotice,
 }: ReturnScreenProps) {
   usePosThemeVersion();
   const state = useSyncExternalStore(
@@ -481,6 +484,14 @@ function ReturnScreenContent({
                 tone={state.loadedFrom === "remote" ? "good" : "info"}
               />
             </View>
+          ) : null}
+          {state.orderSummary && orderNotice ? (
+            <Notice
+              icon="balloon"
+              testID="return-order-notice"
+              text={orderNotice}
+              tone="warning"
+            />
           ) : null}
           {state.returnRecordsMayBeStale ? (
             <Notice

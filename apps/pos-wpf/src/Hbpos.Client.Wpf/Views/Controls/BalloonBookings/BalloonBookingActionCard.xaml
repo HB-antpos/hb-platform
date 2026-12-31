@@ -1,0 +1,234 @@
+<UserControl x:Class="Hbpos.Client.Wpf.Views.Controls.BalloonBookingActionCard"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:controls="clr-namespace:Hbpos.Client.Wpf.Views.Controls"
+             xmlns:loc="clr-namespace:Hbpos.Client.Wpf.Localization"
+             xmlns:materialDesign="http://materialdesigninxaml.net/winfx/xaml/themes"
+             Focusable="False"
+             IsTabStop="False"
+             KeyboardNavigation.TabNavigation="None"
+             AutomationProperties.AutomationId="BalloonBookingActionCard">
+    <!-- 延后、取消、改取货时间、没打印出来：DataContext 为 BalloonBookingActionViewModel，同一张卡片换内容。
+         到点弹窗和预定列表共用，外面的遮罩由使用的地方画。 -->
+    <UserControl.Resources>
+        <ResourceDictionary Source="/Hbpos.Client.Wpf;component/Views/Controls/BalloonBookings/BalloonBookingStyles.xaml" />
+    </UserControl.Resources>
+    <Border Width="860"
+            Background="{DynamicResource PosSurfaceBrush}"
+            CornerRadius="12">
+        <Border.Effect>
+            <DropShadowEffect BlurRadius="32" ShadowDepth="10" Opacity="0.3" />
+        </Border.Effect>
+        <Grid>
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
+
+            <Border Padding="26,18,26,14" BorderBrush="{DynamicResource PosDividerBrush}" BorderThickness="0,0,0,1">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <Border Width="52" Height="52" CornerRadius="26" VerticalAlignment="Center">
+                        <Border.Style>
+                            <Style TargetType="Border">
+                                <Setter Property="Background" Value="{DynamicResource PosPrimarySoftBrush}" />
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding IsCancel}" Value="True">
+                                        <Setter Property="Background" Value="{DynamicResource PosDangerSoftBrush}" />
+                                    </DataTrigger>
+                                    <DataTrigger Binding="{Binding IsNotPrinted}" Value="True">
+                                        <Setter Property="Background" Value="{DynamicResource PosWarningSoftBrush}" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </Border.Style>
+                        <materialDesign:PackIcon Width="28" Height="28" HorizontalAlignment="Center" VerticalAlignment="Center">
+                            <materialDesign:PackIcon.Style>
+                                <Style TargetType="materialDesign:PackIcon">
+                                    <Setter Property="Kind" Value="AlarmSnooze" />
+                                    <Setter Property="Foreground" Value="{DynamicResource PosPrimaryTextBrush}" />
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding IsCancel}" Value="True">
+                                            <Setter Property="Kind" Value="Cancel" />
+                                            <Setter Property="Foreground" Value="{DynamicResource PosDangerTextBrush}" />
+                                        </DataTrigger>
+                                        <DataTrigger Binding="{Binding IsReschedule}" Value="True">
+                                            <Setter Property="Kind" Value="CalendarEdit" />
+                                        </DataTrigger>
+                                        <DataTrigger Binding="{Binding IsNotPrinted}" Value="True">
+                                            <Setter Property="Kind" Value="PrinterAlert" />
+                                            <Setter Property="Foreground" Value="{DynamicResource PosWarningTextBrush}" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </materialDesign:PackIcon.Style>
+                        </materialDesign:PackIcon>
+                    </Border>
+                    <StackPanel Grid.Column="1" Margin="14,0,16,0" VerticalAlignment="Center">
+                        <TextBlock Text="{Binding TitleText}" Style="{StaticResource BookingTextStyle}" FontSize="23" FontWeight="ExtraBold" TextTrimming="CharacterEllipsis" />
+                        <TextBlock Text="{Binding SubtitleText}" Margin="0,3,0,0" Style="{StaticResource BookingMutedTextStyle}" FontSize="15" TextWrapping="Wrap" MaxHeight="42" TextTrimming="CharacterEllipsis" />
+                    </StackPanel>
+                    <StackPanel Grid.Column="2" VerticalAlignment="Center">
+                        <TextBlock Text="{Binding PickupClockText}" Style="{StaticResource BookingTextStyle}" FontSize="26" FontWeight="ExtraBold" HorizontalAlignment="Right" />
+                        <TextBlock Text="{Binding PickupDayText}" Style="{StaticResource BookingMutedTextStyle}" FontSize="15" HorizontalAlignment="Right" />
+                    </StackPanel>
+                </Grid>
+            </Border>
+
+            <Grid Grid.Row="1" Margin="26,18">
+                <!-- 延后 -->
+                <StackPanel Visibility="{Binding IsSnooze, Converter={StaticResource BoolToVis}}">
+                    <TextBlock Text="{loc:Loc balloonBooking.snooze.label}" Margin="0,0,0,6" Style="{StaticResource BookingSectionTextStyle}" />
+                    <Grid Margin="-3,0">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <Button Width="190"
+                                Height="84"
+                                Margin="3"
+                                DataContext="{Binding SnoozeNext}"
+                                Content="{Binding}"
+                                ContentTemplate="{StaticResource BookingOptionContentTemplate}"
+                                FontSize="18"
+                                AutomationProperties.AutomationId="BalloonSnoozeNext">
+                            <Button.Style>
+                                <Style TargetType="Button" BasedOn="{StaticResource BookingOptionButtonStyle}">
+                                    <Setter Property="Background" Value="{DynamicResource PosPrimaryBrush}" />
+                                    <Setter Property="BorderBrush" Value="{DynamicResource PosPrimaryBrush}" />
+                                    <Setter Property="Foreground" Value="White" />
+                                </Style>
+                            </Button.Style>
+                        </Button>
+                        <ItemsControl Grid.Column="1" ItemsSource="{Binding SnoozeOptions}" Focusable="False" IsTabStop="False" AutomationProperties.AutomationId="BalloonSnoozeOptions">
+                            <ItemsControl.ItemsPanel>
+                                <ItemsPanelTemplate>
+                                    <UniformGrid Rows="1" />
+                                </ItemsPanelTemplate>
+                            </ItemsControl.ItemsPanel>
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <Button Height="84"
+                                            Margin="3"
+                                            Content="{Binding}"
+                                            ContentTemplate="{StaticResource BookingOptionContentTemplate}"
+                                            FontSize="18">
+                                        <Button.Style>
+                                            <Style TargetType="Button" BasedOn="{StaticResource BookingOptionButtonStyle}">
+                                                <Setter Property="Background" Value="{DynamicResource PosPrimarySoftBrush}" />
+                                                <Setter Property="BorderBrush" Value="{DynamicResource PosPrimarySoftBorderBrush}" />
+                                                <Setter Property="Foreground" Value="{DynamicResource PosPrimaryTextBrush}" />
+                                            </Style>
+                                        </Button.Style>
+                                    </Button>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </Grid>
+                    <Border Margin="0,18,0,0" Padding="0,16,0,0" BorderBrush="{DynamicResource PosDividerBrush}" BorderThickness="0,1,0,0">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel VerticalAlignment="Center">
+                                <TextBlock Text="{loc:Loc balloonBooking.snooze.change}" Style="{StaticResource BookingTextStyle}" FontSize="17" FontWeight="Bold" />
+                                <TextBlock Text="{Binding ChangeHintText}" Margin="0,2,0,0" Style="{StaticResource BookingMutedTextStyle}" TextWrapping="Wrap" />
+                            </StackPanel>
+                            <Button Grid.Column="1"
+                                    Height="60"
+                                    Margin="16,0,0,0"
+                                    Style="{StaticResource BookingButtonStyle}"
+                                    Command="{Binding ChangeTimeCommand}"
+                                    AutomationProperties.AutomationId="BalloonChangeTimeButton">
+                                <StackPanel Orientation="Horizontal">
+                                    <materialDesign:PackIcon Kind="CalendarEdit" Width="22" Height="22" Margin="0,0,8,0" VerticalAlignment="Center" />
+                                    <TextBlock Text="{loc:Loc balloonBooking.snooze.changeButton}" />
+                                </StackPanel>
+                            </Button>
+                        </Grid>
+                    </Border>
+                </StackPanel>
+
+                <!-- 取消 -->
+                <StackPanel Visibility="{Binding IsCancel, Converter={StaticResource BoolToVis}}">
+                    <TextBlock Text="{loc:Loc balloonBooking.cancel.reason}" Margin="0,0,0,6" Style="{StaticResource BookingSectionTextStyle}" />
+                    <ItemsControl Height="76"
+                                  Margin="-3,0"
+                                  Focusable="False"
+                                  IsTabStop="False"
+                                  ItemsSource="{Binding CancelReasons}"
+                                  ItemTemplate="{StaticResource BookingOptionTemplate}"
+                                  AutomationProperties.AutomationId="BalloonCancelReasons">
+                        <ItemsControl.ItemsPanel>
+                            <ItemsPanelTemplate>
+                                <UniformGrid Rows="1" />
+                            </ItemsPanelTemplate>
+                        </ItemsControl.ItemsPanel>
+                    </ItemsControl>
+                    <Border Margin="0,14,0,0"
+                            Padding="14,10"
+                            CornerRadius="8"
+                            BorderThickness="1"
+                            Background="{DynamicResource PosWarningSoftBrush}"
+                            BorderBrush="{DynamicResource PosWarningBorderBrush}">
+                        <TextBlock Text="{loc:Loc balloonBooking.cancel.note}"
+                                   Style="{StaticResource BookingTextStyle}"
+                                   FontWeight="SemiBold"
+                                   Foreground="{DynamicResource PosWarningTextBrush}"
+                                   TextWrapping="Wrap" />
+                    </Border>
+                </StackPanel>
+
+                <!-- 改取货时间 -->
+                <controls:BalloonPickupPicker Height="412"
+                                              DataContext="{Binding Picker}"
+                                              Visibility="{Binding DataContext.IsReschedule, RelativeSource={RelativeSource AncestorType={x:Type controls:BalloonBookingActionCard}}, Converter={StaticResource BoolToVis}, FallbackValue=Collapsed}" />
+            </Grid>
+
+            <Border Grid.Row="2"
+                    Padding="26,14,26,16"
+                    CornerRadius="0,0,12,12"
+                    Background="{DynamicResource PosSurfaceAltBrush}"
+                    BorderBrush="{DynamicResource PosDividerBrush}"
+                    BorderThickness="0,1,0,0">
+                <StackPanel>
+                    <TextBlock Text="{Binding ErrorText}"
+                               Margin="0,0,0,10"
+                               Style="{StaticResource BookingErrorTextStyle}"
+                               Visibility="{Binding HasError, Converter={StaticResource BoolToVis}}"
+                               AutomationProperties.AutomationId="BalloonActionError" />
+
+                    <Grid Visibility="{Binding IsSnooze, Converter={StaticResource BoolToVis}}">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <Button Width="170" Height="64" Style="{StaticResource BookingButtonStyle}" FontSize="18" Command="{Binding CloseCommand}" Content="{loc:Loc balloonBooking.back}" AutomationProperties.AutomationId="BalloonSnoozeBack" />
+                        <TextBlock Grid.Column="1" Margin="16,0,0,0" Text="{Binding SnoozeNoteText}" Style="{StaticResource BookingMutedTextStyle}" TextWrapping="Wrap" />
+                    </Grid>
+
+                    <UniformGrid Rows="1" Columns="2" Margin="-6,0" Visibility="{Binding IsCancel, Converter={StaticResource BoolToVis}}">
+                        <Button Height="64" Margin="6,0" Style="{StaticResource BookingButtonStyle}" FontSize="18" Command="{Binding CloseCommand}" Content="{loc:Loc balloonBooking.cancel.keep}" AutomationProperties.AutomationId="BalloonCancelKeep" />
+                        <Button Height="64" Margin="6,0" Style="{StaticResource BookingDangerButtonStyle}" FontSize="18" Command="{Binding ConfirmCancelCommand}" Content="{loc:Loc balloonBooking.cancel.confirm}" AutomationProperties.AutomationId="BalloonCancelConfirm" />
+                    </UniformGrid>
+
+                    <UniformGrid Rows="1" Columns="2" Margin="-6,0" Visibility="{Binding IsReschedule, Converter={StaticResource BoolToVis}}">
+                        <Button Height="60" Margin="6,0" Style="{StaticResource BookingButtonStyle}" FontSize="18" Command="{Binding CloseCommand}" Content="{loc:Loc balloonBooking.back}" AutomationProperties.AutomationId="BalloonRescheduleBack" />
+                        <Button Height="60" Margin="6,0" Style="{StaticResource BookingPrimaryButtonStyle}" FontSize="18" Command="{Binding ConfirmRescheduleCommand}" Content="{Binding ConfirmRescheduleText}" AutomationProperties.AutomationId="BalloonRescheduleConfirm" />
+                    </UniformGrid>
+
+                    <UniformGrid Rows="1" Columns="2" Margin="-6,0" Visibility="{Binding IsNotPrinted, Converter={StaticResource BoolToVis}}">
+                        <Button Height="64" Margin="6,0" Style="{StaticResource BookingButtonStyle}" FontSize="18" Command="{Binding CloseCommand}" Content="{loc:Loc balloonBooking.result.done}" AutomationProperties.AutomationId="BalloonNotPrintedSkip" />
+                        <Button Height="64" Margin="6,0" Style="{StaticResource BookingPrimaryButtonStyle}" FontSize="18" Command="{Binding PrintAgainCommand}" Content="{Binding PrintAgainText}" AutomationProperties.AutomationId="BalloonNotPrintedAgain" />
+                    </UniformGrid>
+                </StackPanel>
+            </Border>
+        </Grid>
+    </Border>
+</UserControl>

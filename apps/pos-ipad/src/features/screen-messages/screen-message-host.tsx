@@ -21,6 +21,7 @@ import {
 } from "./screen-message-state";
 import { ScreenMessageStrip } from "./screen-message-strip";
 
+import { useFloatingBoardSlot } from "@/ui/shell/floating-board-slot";
 import { usePosThemeVersion } from "@/ui/theme";
 
 /**
@@ -297,9 +298,16 @@ export function ScreenMessageHost({
   }, [dispatch]);
 
   const view = authorized ? selectScreenMessageView(state) : null;
-  if (!view) return null;
   // 没人登录时不显示比对照片：只留中性的提示条，登录后按当前形态弹出。
-  const signInRequired = view.message.faceHit !== undefined && cashier === null;
+  const signInRequired =
+    view?.message.faceHit !== undefined && cashier === null;
+  const showCard = view?.form === "card" && !signInRequired;
+  // 充气预定提醒的大卡片正开着时先不出来，等店员处理完那张再显示。
+  const visible = useFloatingBoardSlot(
+    "message",
+    view ? (showCard ? "card" : "strip") : "none",
+  );
+  if (!view || !visible) return null;
   const ageMinutes = screenMessageAgeMinutes(
     view.message,
     nowMs,
@@ -312,7 +320,7 @@ export function ScreenMessageHost({
       style={styles.layer}
       testID="screen-message-layer"
     >
-      {view.form === "card" && !signInRequired ? (
+      {showCard ? (
         <ScreenMessageCard
           ageMinutes={ageMinutes}
           cashierName={cashier?.name ?? null}

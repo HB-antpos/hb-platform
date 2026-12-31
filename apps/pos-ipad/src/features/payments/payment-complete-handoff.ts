@@ -37,6 +37,22 @@ export function clearPaymentComplete(): void {
   publish(null);
 }
 
+let keepOnNextLeave = false;
+
+/** 从「支付完成」卡片点进充气预定：这一次离开收银页先不清，办完回来找零和打印小票还在。 */
+export function keepPaymentCompleteOnNextLeave(): void {
+  keepOnNextLeave = current !== null;
+}
+
+/** 收银页失去焦点时调用：除非刚打过上面的招呼，否则不再保留上一单的卡片。 */
+export function clearPaymentCompleteOnLeave(): void {
+  if (keepOnNextLeave) {
+    keepOnNextLeave = false;
+    return;
+  }
+  clearPaymentComplete();
+}
+
 export function getPaymentComplete(): PaymentCompleteResult | null {
   return current;
 }

@@ -144,6 +144,8 @@ function dragTargetIndex(
 }
 
 type SpecialProductsScreenProps = Readonly<{
+  /** 页头操作最前面的入口（充气预定）；没有就不传。 */
+  headerEntry?: ReactNode;
   onBack?(): void;
   presenter: SpecialProductsScreenPresenter;
 }>;
@@ -181,6 +183,7 @@ export type SpecialProductsScreenPresenter = Pick<
  * 排序与取消标记收在「整理」模式里，日常状态下卡片上没有小按钮，避免误触。
  */
 export function SpecialProductsScreen({
+  headerEntry,
   onBack,
   presenter,
 }: SpecialProductsScreenProps) {
@@ -292,6 +295,7 @@ export function SpecialProductsScreen({
         <PosPageHeader
           actions={
             <>
+              {headerEntry}
               <PosButton
                 disabled={state.busy || loading}
                 icon="refresh"

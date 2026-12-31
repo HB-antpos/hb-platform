@@ -933,6 +933,8 @@ public sealed class ScreenMessageViewModelTests
 
         public bool IsIdle { get; set; } = true;
 
+        public bool IsSelling { get; set; }
+
         public bool IsCardPaymentInProgress { get; set; }
 
         public PaymentSuccessViewModel? CompletedSale { get; set; }

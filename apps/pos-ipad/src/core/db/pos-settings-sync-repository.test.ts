@@ -195,6 +195,24 @@ test("客显小票二维码本机值：默认关，只有字面量 true 算开�
   });
 });
 
+test("充气预定本机值：默认关，只有字面量 true 算开，与其他开关各存各的键", async () => {
+  await withDatabase(async (connection) => {
+    const repository = new PosSettingsSyncRepository(connection, NOW);
+    assert.equal(await repository.loadBalloonBookingEnabled(), false);
+    await repository.saveBalloonBookingEnabled(true);
+    assert.equal(await repository.loadBalloonBookingEnabled(), true);
+    assert.equal(await repository.loadCashMovementEnabled(), false);
+    assert.equal(await repository.loadCustomerDisplayReceiptQrEnabled(), false);
+    for (const dirty of ['"true"', "1", "{not json", "null"]) {
+      await connection.run(
+        "UPDATE app_settings SET setting_value = ? WHERE setting_key = 'pos_balloon_booking_enabled_v1'",
+        [dirty],
+      );
+      assert.equal(await repository.loadBalloonBookingEnabled(), false, dirty);
+    }
+  });
+});
+
 test("两个键互不影响，也不碰付款方式设置键", async () => {
   await withDatabase(async (connection) => {
     await connection.run(

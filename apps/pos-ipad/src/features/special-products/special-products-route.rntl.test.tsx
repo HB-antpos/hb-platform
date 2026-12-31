@@ -33,7 +33,8 @@ const mockGetDeviceIdentity = jest.fn<
 const mockRouterDismissTo = jest.fn();
 // 模块级单例：声明在 jest.mock 之前（仓库既有模式），工厂引用无 TDZ 风险；
 // router 引用稳定，避免重渲染触发 SoundBridge 重订阅
-const mockRouter = { dismissTo: mockRouterDismissTo };
+const mockRouterPush = jest.fn();
+const mockRouter = { dismissTo: mockRouterDismissTo, push: mockRouterPush };
 
 // 用真实 zustand store 模拟 connectivity：setState 能驱动 React 重渲染。
 type MockShellState = Readonly<{ connectivity: string }>;
@@ -44,6 +45,10 @@ const mockShellStore = create<MockShellState>()(() => ({
 jest.mock("@/ui/shell/pos-shell-store", () => ({
   usePosShellStore: (selector: (state: MockShellState) => unknown) =>
     mockShellStore(selector),
+}));
+
+jest.mock("react-i18next", () => ({
+  useTranslation: () => ({ i18n: { language: "zh", resolvedLanguage: "zh" } }),
 }));
 
 jest.mock("@/ui/feedback/pos-sound-context", () => ({
@@ -183,6 +188,16 @@ test("复核设备身份后零参数创建受限 presenter，并同步在线状�
   expect(mockRouterDismissTo).toHaveBeenCalledWith("/sales");
   await screen.unmount();
   expect(mockDestroyPresenter).toHaveBeenCalledTimes(1);
+});
+
+test("页头的「充气预定」打开预定列表", async () => {
+  const screen = await render(<SpecialProductsRoute />);
+  await waitFor(() => {
+    expect(screen.getByTestId("special-products-screen")).toBeTruthy();
+  });
+  mockScreenProps.headerEntry.props.onPress();
+  expect(mockRouterPush).toHaveBeenCalledWith("/balloon-bookings");
+  await screen.unmount();
 });
 
 test("特殊商品反馈逐项映射声音 cue，并在路由卸载时解除订阅", async () => {

@@ -2553,6 +2553,11 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             return "shell.page.deviceRegistration";
         }
 
+        if (CurrentScreen is IBalloonBookingPage)
+        {
+            return "balloonBooking.title";
+        }
+
         return "shell.page.loading";
     }
 

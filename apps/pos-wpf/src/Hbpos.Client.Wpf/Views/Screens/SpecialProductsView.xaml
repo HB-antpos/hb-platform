@@ -3,6 +3,7 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:converters="clr-namespace:Hbpos.Client.Wpf.Converters"
              xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+             xmlns:loc="clr-namespace:Hbpos.Client.Wpf.Localization"
              xmlns:materialDesign="http://materialdesigninxaml.net/winfx/xaml/themes"
              xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
              xmlns:services="clr-namespace:Hbpos.Client.Wpf.Services"
@@ -185,8 +186,10 @@
             <Grid x:Name="SpecialProductsHeader" Grid.Row="0" Height="56" Margin="0,0,0,12">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="Auto" />
-                    <ColumnDefinition Width="*" />
+                    <!-- 多了「充气预定」按钮以后，小屏上由筛选框让位置，标题始终看得全。 -->
+                    <ColumnDefinition Width="*" MinWidth="240" />
                     <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="2*" MaxWidth="348" />
                     <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="Auto" />
@@ -215,9 +218,49 @@
                                VerticalAlignment="Center" />
                 </StackPanel>
 
+                <!-- 气球充气预定：进全店的预定列表；红点是今天还没充好的个数。按店开关，没开的店不显示。
+                     数据在主窗口的 BalloonBookings 上，本页的 ViewModel 不参与。 -->
+                <Button Grid.Column="2"
+                        x:Name="BalloonBookingsButton"
+                        DataContext="{Binding DataContext.BalloonBookings, RelativeSource={RelativeSource AncestorType={x:Type Window}}}"
+                        Command="{Binding OpenListCommand}"
+                        Style="{StaticResource SpecialFlatButtonBaseStyle}"
+                        Margin="0,0,8,0"
+                        BorderThickness="2"
+                        Background="{DynamicResource PosPrimarySoftBrush}"
+                        BorderBrush="{DynamicResource PosPrimaryBrush}"
+                        Foreground="{DynamicResource PosPrimaryTextBrush}"
+                        VerticalAlignment="Center"
+                        Visibility="{Binding IsEntryVisible, Converter={StaticResource BoolToVis}, FallbackValue=Collapsed}"
+                        AutomationProperties.AutomationId="SpecialProductsBalloonBookings"
+                        AutomationProperties.Name="{Binding EntryAccessibleText}">
+                    <StackPanel Orientation="Horizontal">
+                        <materialDesign:PackIcon Kind="Balloon" Width="20" Height="20" Margin="0,0,8,0" VerticalAlignment="Center" Foreground="{DynamicResource PosPrimaryTextBrush}" />
+                        <TextBlock Text="{loc:Loc balloonBooking.special.button}"
+                                   FontSize="16"
+                                   FontWeight="Bold"
+                                   Foreground="{DynamicResource PosPrimaryTextBrush}"
+                                   VerticalAlignment="Center" />
+                        <Border MinWidth="24"
+                                Height="24"
+                                Margin="8,0,0,0"
+                                Padding="7,0"
+                                CornerRadius="12"
+                                VerticalAlignment="Center"
+                                Background="{DynamicResource PosDangerBrush}"
+                                Visibility="{Binding HasTodayPending, Converter={StaticResource BoolToVis}}">
+                            <TextBlock Text="{Binding TodayPendingText}"
+                                       FontSize="14"
+                                       FontWeight="Bold"
+                                       Foreground="White"
+                                       HorizontalAlignment="Center"
+                                       VerticalAlignment="Center" />
+                        </Border>
+                    </StackPanel>
+                </Button>
+
                 <!-- 浏览模式：页内筛选；编辑模式筛选收起，右侧改为「添加商品」面板。 -->
-                <TextBox Grid.Column="2"
-                         Width="340"
+                <TextBox Grid.Column="3"
                          Height="48"
                          Margin="0,0,8,0"
                          VerticalAlignment="Center"
@@ -226,7 +269,7 @@
                          FontSize="16"
                          materialDesign:HintAssist.Hint="{Binding FilterPlaceholderText}" />
 
-                <Button Grid.Column="3"
+                <Button Grid.Column="4"
                         Command="{Binding RefreshCommand}"
                         Style="{StaticResource SpecialIconButtonStyle}"
                         Margin="0,0,8,0"
@@ -236,7 +279,7 @@
                     <materialDesign:PackIcon Kind="Refresh" Width="22" Height="22" Foreground="{DynamicResource PosIconBrush}" />
                 </Button>
 
-                <Button Grid.Column="4"
+                <Button Grid.Column="5"
                         Command="{Binding DownloadCommand}"
                         services:ButtonFeedback.Cue="Download"
                         Style="{StaticResource SpecialFlatButtonBaseStyle}"
@@ -248,7 +291,7 @@
                     </StackPanel>
                 </Button>
 
-                <Button Grid.Column="5"
+                <Button Grid.Column="6"
                         Command="{Binding ToggleEditModeCommand}"
                         Style="{StaticResource SpecialBrowseOnlyButtonStyle}"
                         VerticalAlignment="Center">

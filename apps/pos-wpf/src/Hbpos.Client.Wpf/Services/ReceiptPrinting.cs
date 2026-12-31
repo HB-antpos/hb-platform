@@ -31,7 +31,9 @@ public enum ReceiptPrintElementKind
     Text,
     Separator,
     Barcode,
-    QrCode
+    QrCode,
+    // 中文注释：文档中间切一刀，用于一次打印多联（充气预定单）；整份文档末尾的切纸由驱动自己做，不用加。
+    Cut
 }
 
 public enum ReceiptPrintAlignment
@@ -97,7 +99,9 @@ public sealed record ReceiptPrintElement(
     // 中文注释：仅 Barcode 元素使用。默认 2 点宽、100 点高（退款代金券、余额凭证沿用旧值）；
     // 小票单号条码用 3 点宽、80 点高，扫码枪读取更稳。位图降级时同样以此为期望模块宽。
     int BarcodeModuleWidth = ReceiptPrintElement.DefaultBarcodeModuleWidth,
-    int BarcodeHeight = ReceiptPrintElement.DefaultBarcodeHeight)
+    int BarcodeHeight = ReceiptPrintElement.DefaultBarcodeHeight,
+    // 中文注释：仅 Text 元素使用。双倍宽 + 双倍高，一行只放得下一半的字；IsEmphasized 只是双倍高。
+    bool IsLarge = false)
 {
     public const int DefaultBarcodeModuleWidth = 2;
 
@@ -1145,7 +1149,7 @@ public sealed class ReceiptTextFormatter : IReceiptTextFormatter
         return lines;
     }
 
-    private static IReadOnlyList<string> WrapByDisplayWidth(string? text, int maxColumns)
+    internal static IReadOnlyList<string> WrapByDisplayWidth(string? text, int maxColumns)
     {
         if (string.IsNullOrWhiteSpace(text) || maxColumns <= 0)
         {
@@ -1212,6 +1216,9 @@ public sealed class ReceiptTextFormatter : IReceiptTextFormatter
 
         return lines;
     }
+
+    /// <summary>一段文字占几列；中文、全角字符占 2 列。</summary>
+    internal static int DisplayWidth(string value) => ReceiptDisplayWidth(value);
 
     private static int ReceiptDisplayWidth(string value)
     {
@@ -2000,11 +2007,23 @@ public sealed class XpReceiptPrinterDriver(
                         }
 
                         break;
+                    case ReceiptPrintElementKind.Cut:
+                        trace.Stage = PrinterStages.Cut;
+                        var middleCutResult = GetSdkFailure(
+                            trace,
+                            CutPaperWithDistance(printer, Math.Max(1, settings.CutDistance)),
+                            T("receipt.printer.cutPaperFailed", "Printer paper could not be cut."));
+                        if (middleCutResult is not null)
+                        {
+                            return middleCutResult;
+                        }
+
+                        break;
                     default:
                         trace.Stage = PrinterStages.Text;
                         var textResult = GetSdkFailure(
                             trace,
-                            PrintText(printer, element.Text + "\r\n", (int)element.Alignment, element.IsEmphasized ? 1 : 0),
+                            PrintText(printer, element.Text + "\r\n", (int)element.Alignment, TextSizeOf(element)),
                             T("receipt.printer.textFailed", "Printer text could not be printed."));
                         if (textResult is not null)
                         {
@@ -2037,6 +2056,10 @@ public sealed class XpReceiptPrinterDriver(
             ReleasePrinter(printer);
         }
     }
+
+    /// <summary>SDK 把 textSize 原样放进 GS ! n：高 4 位是宽度倍数、低 4 位是高度倍数，0x11 = 宽高都双倍。</summary>
+    internal static int TextSizeOf(ReceiptPrintElement element) =>
+        element.IsLarge ? 0x11 : element.IsEmphasized ? 0x01 : 0x00;
 
     /// <summary>
     /// 打印一个条码元素并按「原生 → 位图 → 文字」降级。返回 null 表示这个元素已妥善处理（含降级成功），

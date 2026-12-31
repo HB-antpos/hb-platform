@@ -43,6 +43,13 @@ export type PosSettingsBindingsInput = Readonly<{
         save(enabled: boolean): Promise<void>;
       }>
     | undefined;
+  /** 「充气预定」本机开关（默认关）：save 必须同时刷新界面读的内存值。缺省时不绑定这个键。 */
+  balloonBooking?:
+    | Readonly<{
+        load(): Promise<boolean>;
+        save(enabled: boolean): Promise<void>;
+      }>
+    | undefined;
 }>;
 
 /** 绑定顺序即设置页与回执里的键顺序。 */
@@ -85,6 +92,14 @@ export function createPosSettingsBindings(
       key: POS_SETTING_KEYS.customerDisplayReceiptQr,
       read: () => receiptQr.load(),
       write: (value) => receiptQr.save(value),
+    });
+  }
+  const balloonBooking = input.balloonBooking;
+  if (balloonBooking) {
+    bindings.push({
+      key: POS_SETTING_KEYS.balloonBookingEnabled,
+      read: () => balloonBooking.load(),
+      write: (value) => balloonBooking.save(value),
     });
   }
   return Object.freeze(bindings);

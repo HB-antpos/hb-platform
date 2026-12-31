@@ -81,6 +81,7 @@ public sealed class ScreenMessageViewModel : ObservableObject, IDisposable
     private readonly IUserFeedbackService _feedback;
     private readonly TimeProvider _time;
     private readonly Action<Action> _runOnUi;
+    private readonly FloatingBoardCoordinator? _boards;
 
     private DispatcherTimer? _tickTimer;
     private DispatcherTimer? _holdTimer;
@@ -138,7 +139,8 @@ public sealed class ScreenMessageViewModel : ObservableObject, IDisposable
         ILocalizationService localization,
         IUserFeedbackService feedback,
         TimeProvider? timeProvider = null,
-        Action<Action>? runOnUi = null)
+        Action<Action>? runOnUi = null,
+        FloatingBoardCoordinator? boards = null)
     {
         _service = service;
         _shell = shell;
@@ -146,6 +148,7 @@ public sealed class ScreenMessageViewModel : ObservableObject, IDisposable
         _feedback = feedback;
         _time = timeProvider ?? TimeProvider.System;
         _runOnUi = runOnUi ?? (static action => action());
+        _boards = boards;
 
         MinimizeCommand = new RelayCommand(Minimize);
         ExpandCommand = new RelayCommand(Expand);
@@ -157,6 +160,11 @@ public sealed class ScreenMessageViewModel : ObservableObject, IDisposable
 
         _shell.ActivityChanged += OnShellActivityChanged;
         _localization.CultureChanged += OnCultureChanged;
+        if (_boards is not null)
+        {
+            _boards.Changed += OnBoardChanged;
+        }
+
         Refresh();
     }
 
@@ -567,6 +575,11 @@ public sealed class ScreenMessageViewModel : ObservableObject, IDisposable
         _disposed = true;
         _shell.ActivityChanged -= OnShellActivityChanged;
         _localization.CultureChanged -= OnCultureChanged;
+        if (_boards is not null)
+        {
+            _boards.Changed -= OnBoardChanged;
+        }
+
         if (_tickTimer is not null)
         {
             _tickTimer.Stop();
@@ -780,6 +793,12 @@ public sealed class ScreenMessageViewModel : ObservableObject, IDisposable
         var form = current is null
             ? ScreenMessageForm.None
             : needsSignIn ? ScreenMessageForm.Strip : _board.Form;
+        if (_boards?.Request(FloatingBoardOwner.ScreenMessage, ToBoardForm(form)) == false)
+        {
+            // 充气提醒正开着大弹窗：先不出来，等它处理完，不叠两张卡片。
+            form = ScreenMessageForm.None;
+        }
+
         if (form != ScreenMessageForm.Card)
         {
             // 卡片不在屏幕上时，按住计时和大图都收掉。
@@ -1088,6 +1107,21 @@ public sealed class ScreenMessageViewModel : ObservableObject, IDisposable
     }
 
     private void OnCultureChanged(object? sender, EventArgs e) => RunOnUi(Refresh);
+
+    private void OnBoardChanged(FloatingBoardOwner owner)
+    {
+        if (owner != FloatingBoardOwner.ScreenMessage && _board.Count > 0)
+        {
+            RunOnUi(Refresh);
+        }
+    }
+
+    private static FloatingBoardForm ToBoardForm(ScreenMessageForm form) => form switch
+    {
+        ScreenMessageForm.Card => FloatingBoardForm.Card,
+        ScreenMessageForm.Strip => FloatingBoardForm.Strip,
+        _ => FloatingBoardForm.None
+    };
 
     private void RunOnUi(Action action) => _runOnUi(() => RunGuarded(action));
 

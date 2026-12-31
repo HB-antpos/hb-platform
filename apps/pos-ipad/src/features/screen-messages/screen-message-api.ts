@@ -16,6 +16,8 @@ const SCREEN_MESSAGES_PATH = "/api/v1/stores/current/screen-messages";
 
 /** 告诉服务端本机会显示比对提醒的两张照片；没有这一项的旧版收不到这类消息。 */
 const SCREEN_MESSAGE_CAPABILITIES = "face-hit";
+/** 打开了「充气预定」的收银机才声明：服务端会把本店待充气的预定放进同一次返回。 */
+const BALLOON_BOOKING_CAPABILITY = "booking";
 const FACE_HIT_KIND = "face-hit";
 
 type PosScreenMessageImageDto = Readonly<{
@@ -45,6 +47,7 @@ type PosScreenMessageSyncDto = Readonly<{
   hash?: unknown;
   messages?: unknown;
   serverTimeUtc?: unknown;
+  bookings?: unknown;
 }>;
 
 export type ScreenMessageSync = Readonly<{
@@ -53,6 +56,8 @@ export type ScreenMessageSync = Readonly<{
   /** changed 为 false 时是 null：本机手里的列表已是最新。 */
   messages: readonly ScreenMessage[] | null;
   serverTimeMs: number | null;
+  /** 只有声明了要预定才有这一项：原样交给充气预定去整理，收银屏消息自己不看。 */
+  balloonBookings?: unknown;
 }>;
 
 export type ScreenMessageAckInput = Readonly<{
@@ -84,19 +89,27 @@ export type ScreenMessageRuntimeService = ScreenMessagePort &
 export class HbposScreenMessageApi implements ScreenMessagePort {
   public constructor(private readonly transport: HbposTransport) {}
 
-  public async fetchPending(knownHash: string): Promise<ScreenMessageSync> {
+  public async fetchPending(
+    knownHash: string,
+    options: Readonly<{ balloonBookings?: boolean }> = {},
+  ): Promise<ScreenMessageSync> {
+    const withBookings = options.balloonBookings === true;
     const response = await this.transport.request<
       HbposEnvelope<PosScreenMessageSyncDto>
     >({
       method: "GET",
       url: `${SCREEN_MESSAGES_PATH}/pending`,
       params: {
-        caps: SCREEN_MESSAGE_CAPABILITIES,
+        caps: withBookings
+          ? `${SCREEN_MESSAGE_CAPABILITIES},${BALLOON_BOOKING_CAPABILITY}`
+          : SCREEN_MESSAGE_CAPABILITIES,
         // 启动后第一次是空串：不带这个参数，服务端一定返回完整列表。
         ...(knownHash ? { knownHash } : {}),
       },
     });
-    return normalizeScreenMessageSync(unwrapHbposEnvelope(response.data));
+    const body = unwrapHbposEnvelope(response.data);
+    const sync = normalizeScreenMessageSync(body);
+    return withBookings ? { ...sync, balloonBookings: body.bookings } : sync;
   }
 
   public async acknowledge(

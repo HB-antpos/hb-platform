@@ -12,6 +12,8 @@ const placeholderPattern = /\{\{([A-Za-z][A-Za-z0-9_]*)\}\}/gu;
 // 新增页面必须在这里登记其实际承载可见文案的 source，避免路由已注册而未纳入双语审计。
 const registeredPageCopySurfaces = {
   "app/(pos)/attendance-audit.tsx": "src/features/attendance-audit/attendance-audit-copy.ts",
+  "app/(pos)/balloon-booking-new.tsx": "src/features/balloon-booking/balloon-booking-copy.ts",
+  "app/(pos)/balloon-bookings.tsx": "src/features/balloon-booking/balloon-booking-copy.ts",
   "app/(pos)/catalog-maintenance.tsx": "../../packages/pos-domain/src/features/catalog/maintenance/catalog-maintenance-copy.ts",
   "app/(pos)/daily-close.tsx": "src/features/daily-close/daily-close-copy.ts",
   "app/(pos)/held-orders.tsx": "src/features/held-orders/held-orders-copy.ts",

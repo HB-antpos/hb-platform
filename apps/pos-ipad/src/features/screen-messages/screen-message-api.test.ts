@@ -57,6 +57,22 @@ test("拉取：带上次的指纹；启动后第一次（空串）不带指纹�
   assert.deepEqual(requests[1]?.params, { caps: "face-hit", knownHash: "abc" });
 });
 
+test("打开了充气预定才声明 booking，并把预定原样带出来；消息照旧整理", async () => {
+  const bookings = [{ bookingGuid: "b1" }];
+  const { requests, transport } = transportReturning(() => ({
+    success: true,
+    data: { changed: true, hash: "h", messages: [], serverTimeUtc: null, bookings },
+  }));
+  const api = new HbposScreenMessageApi(transport);
+  const sync = await api.fetchPending("abc", { balloonBookings: true });
+  assert.deepEqual(requests[0]?.params, { caps: "face-hit,booking", knownHash: "abc" });
+  assert.deepEqual(sync.balloonBookings, bookings);
+  assert.deepEqual(sync.messages, []);
+  const off = await api.fetchPending("abc", { balloonBookings: false });
+  assert.deepEqual(requests[1]?.params, { caps: "face-hit", knownHash: "abc" });
+  assert.equal("balloonBookings" in off, false);
+});
+
 test("拉取结果整理成状态机用的结构，坏数据整条丢弃", () => {
   const sync = normalizeScreenMessageSync({
     changed: true,

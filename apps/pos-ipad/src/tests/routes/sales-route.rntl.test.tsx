@@ -9,6 +9,10 @@ import {
 } from "@/ui/scanner/pending-scan-handoff";
 
 import { createProductionInstallmentRuntime } from "@/core/runtime/production-installment-runtime";
+import {
+  createTestBalloonBookingService,
+  testBooking,
+} from "@/features/balloon-booking/balloon-booking-test-service";
 import { InstallmentParkError } from "@/features/installments/installment-parking";
 import { passesPosDestinationGuard } from "@/features/navigation/pos-destination-access";
 import {
@@ -2078,6 +2082,95 @@ test("支付完成卡片：离开收银页就清掉；换了收银员不显示�
   );
   expect(mockSalesScreenProps.paymentCompleteCard).toBeUndefined();
   await screen.unmount();
+});
+
+/** 有充气商品的一单；刚收完的订单号固定是 COMPLETED_ORDER_GUID。 */
+function balloonFixture(items = testBooking().items) {
+  return createTestBalloonBookingService([], {
+    loadOrder: async (orderGuid) => ({
+      items,
+      orderGuid,
+      orderNo: "6F1D2C4E",
+      soldAtMs: Date.now(),
+      totalCents: 4_780,
+    }),
+  });
+}
+
+async function focusSales() {
+  const cleanups: (() => void)[] = [];
+  await act(async () => {
+    for (const effect of mockSalesRouteFocusEffects) {
+      const cleanup = effect();
+      if (typeof cleanup === "function") cleanups.push(cleanup as () => void);
+    }
+    await Promise.resolve();
+  });
+  return () => act(async () => cleanups.forEach((cleanup) => cleanup()));
+}
+
+test("支付完成卡片的「充气预定」：去登记时卡片留着，回来还能看找零；登记好以后变成查看", async () => {
+  const { publish, service } = balloonFixture();
+  mockRuntime.services.balloonBooking = service;
+  const screen = await renderSalesWithEmptyCart();
+  let blur = await focusSales();
+  await act(async () => offerPaymentComplete(completedPayment()));
+  expect(cardProps().balloonBooking).toMatchObject({
+    booked: false,
+    message: "2 to inflate. Book a pick-up time?",
+  });
+
+  await act(async () => cardProps().balloonBooking.onPress());
+  expect(mockRouterPush).toHaveBeenCalledWith(
+    `/balloon-booking-new?orderGuid=${COMPLETED_ORDER_GUID}`,
+  );
+  await blur();
+  expect(getPaymentComplete()).not.toBeNull();
+
+  blur = await focusSales();
+  await act(async () =>
+    publish({
+      records: [
+        { booking: testBooking({ orderGuid: COMPLETED_ORDER_GUID }), sync: "synced" },
+      ],
+    }),
+  );
+  expect(cardProps().balloonBooking).toMatchObject({ booked: true });
+  // 顾客的姓名和电话不进网址。
+  await act(async () => cardProps().balloonBooking.onPress());
+  expect(mockRouterPush).toHaveBeenLastCalledWith(
+    "/balloon-bookings?bookingGuid=booking-1",
+  );
+  await blur();
+  // 只留这一次：之后从收银页去别的页面照常清掉。
+  blur = await focusSales();
+  await blur();
+  expect(getPaymentComplete()).toBeNull();
+  await screen.unmount();
+});
+
+test("支付完成卡片：没有充气商品、开关关着、分期单，都不出现「充气预定」", async () => {
+  const plates = testBooking().items.filter((item) => item.productCode === "plates");
+  mockRuntime.services.balloonBooking = balloonFixture(plates).service;
+  const screen = await renderSalesWithEmptyCart();
+  await act(async () => offerPaymentComplete(completedPayment()));
+  expect(cardProps()).toBeTruthy();
+  expect(cardProps().balloonBooking).toBeUndefined();
+  await screen.unmount();
+
+  const closed = balloonFixture();
+  mockRuntime.services.balloonBooking = closed.service;
+  const next = await renderSalesWithEmptyCart();
+  await act(async () => offerPaymentComplete(completedPayment()));
+  expect(cardProps().balloonBooking).toBeTruthy();
+  await act(async () => closed.setEnabled(false));
+  expect(cardProps().balloonBooking).toBeUndefined();
+  await act(async () => closed.setEnabled(true));
+  await act(async () =>
+    offerPaymentComplete(completedPayment({ ledger: "installment" })),
+  );
+  expect(cardProps().balloonBooking).toBeUndefined();
+  await next.unmount();
 });
 
 test("支付完成卡片的「打印小票」：普通订单按订单补打，分期走分期补打；没有能力时不传", async () => {

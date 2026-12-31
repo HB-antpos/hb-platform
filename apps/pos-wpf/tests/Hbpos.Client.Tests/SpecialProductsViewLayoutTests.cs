@@ -180,6 +180,7 @@ public sealed class SpecialProductsViewLayoutTests
             "{Binding MoveToFrontCommand}",
             "{Binding MoveUpCommand}",
             "{Binding OpenCategoryPickerCommand}",
+            "{Binding OpenListCommand}",
             "{Binding OpenPriceEditorCommand}",
             "{Binding PriceBackspaceCommand}",
             "{Binding PriceClearCommand}",

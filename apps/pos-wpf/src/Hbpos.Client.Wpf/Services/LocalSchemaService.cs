@@ -1780,6 +1780,28 @@ public sealed class LocalSchemaService(LocalSqliteStore store) : ILocalSchemaSer
         CREATE INDEX IF NOT EXISTS IX_LocalCashMovements_Device_OccurredAt
             ON LocalCashMovements (StoreCode, DeviceCode, OccurredAt);
         """,
+        // 气球充气预定：本机存着的预定（待充气的，加上还没传上去的），以及没传上去的操作。
+        // 预定内容整条存成 JSON；取货时间单独一列，用来清掉过期的顾客姓名和电话。
+        """
+        CREATE TABLE IF NOT EXISTS LocalBalloonBookings (
+            BookingGuid TEXT PRIMARY KEY,
+            StoreCode TEXT NOT NULL,
+            PickupAtMs INTEGER NOT NULL,
+            BookingJson TEXT NOT NULL,
+            ServerRevision INTEGER NULL,
+            SyncState TEXT NOT NULL,
+            ConfirmedAt TEXT NULL
+        );
+        """,
+        """
+        CREATE TABLE IF NOT EXISTS LocalBalloonBookingActions (
+            Seq INTEGER PRIMARY KEY,
+            StoreCode TEXT NOT NULL,
+            BookingGuid TEXT NOT NULL,
+            ActionGuid TEXT NOT NULL,
+            PayloadJson TEXT NOT NULL
+        );
+        """,
         """
         CREATE TABLE IF NOT EXISTS LocalDailyCloseCashCounts (
             Id INTEGER PRIMARY KEY AUTOINCREMENT,

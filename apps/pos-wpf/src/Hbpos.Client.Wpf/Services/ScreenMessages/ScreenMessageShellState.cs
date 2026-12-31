@@ -11,6 +11,12 @@ public interface IScreenMessageShellState
     /// <summary>空闲：可以安全装更新（购物车为空、没有付款 / 刷卡在进行），并且不在付款页、没有刷卡 / 恢复弹窗。</summary>
     bool IsIdle { get; }
 
+    /// <summary>
+    /// 正在收银：购物车有商品、在付款页，或刷卡正在进行。登录框盖着时没人在收银，算空闲。
+    /// 充气提醒按它决定弹大卡片还是只出提示条。
+    /// </summary>
+    bool IsSelling { get; }
+
     /// <summary>刷卡或刷卡恢复正在进行：此时绝不弹大卡片（会盖住刷卡终端弹窗），也不响紧急提示音。</summary>
     bool IsCardPaymentInProgress { get; }
 
