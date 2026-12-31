@@ -70,11 +70,11 @@ const tightenSelf = (t: ChatTranslate, text: string) =>
     .replace(new RegExp(`(${t("me")}) (?=[\\u3400-\\u9fff])`, "g"), "$1")
     .replace(new RegExp(`([\\u3400-\\u9fff]) (?=${t("me")})`, "g"), "$1");
 
-/** 非文字消息在列表和引用里显示成「[图片]」这样的短标签；商品带上名称。 */
+/** 非文字消息在列表和引用里显示成「[图片]」这样的短标签；商品和文件带上名称。 */
 function describeContent(t: ChatTranslate, kind: MessageKind, text: string | null): string {
   if (kind === "text") return (text ?? "").replace(/\s+/g, " ").trim();
   const label = t(`kinds.${kind}`);
-  return kind === "product" && text ? `${label} ${text}` : label;
+  return (kind === "product" || kind === "file") && text ? `${label} ${text}` : label;
 }
 
 const payloadText = (message: ChatMessage, field: string) => {

@@ -37,6 +37,50 @@ public sealed class AttachmentTests
     }
 
     [Fact]
+    public async Task 文件_带文件名和大小_引用和搜索认文件名_能置顶_撤回删文件()
+    {
+        await using var scenario = await ChatScenario.StartAsync();
+        var group = await scenario.CreateGroupAsync("mia", "liam");
+        var (hq, mia, liam) = (scenario.As("hq"), scenario.As("mia"), scenario.As("liam"));
+        var path = $"conversations/{group}";
+        var file = await scenario.UploadAsync("mia", group, "file");
+        // 对象路径里不带文件名。
+        Assert.EndsWith(".bin", Assert.Single(scenario.App.ObjectStore.Files).Key);
+
+        var sent = await SendAsync(scenario, "mia", group, "file", file);
+        var payload = sent.GetProperty("payload");
+        Assert.Equal(("圣诞排班表.xlsx", 1000L), (payload.GetProperty("name").GetString(), payload.GetProperty("sizeBytes").GetInt64()));
+        Assert.EndsWith(".bin?get", (await liam.GetAsync($"attachments/{file}/url")).GetProperty("url").GetString());
+
+        // 图片的内容形状没变，不多出文件的两项。
+        var image = await SendAsync(scenario, "mia", group, "image", await scenario.UploadAsync("mia", group));
+        Assert.False(image.GetProperty("payload").TryGetProperty("name", out _));
+        Assert.False(image.GetProperty("payload").TryGetProperty("sizeBytes", out _));
+
+        var seq = sent.GetProperty("seq").GetInt64();
+        var reply = await liam.SayAsync(group, "收到", replyToSeq: seq);
+        Assert.Equal("圣诞排班表.xlsx", reply.GetProperty("replyTo").GetProperty("text").GetString());
+        var found = await liam.GetAsync($"{path}/messages?keyword={Uri.EscapeDataString("排班")}");
+        Assert.Equal(seq, Assert.Single(found.GetProperty("items").EnumerateArray()).GetProperty("seq").GetInt64());
+
+        var pins = (await hq.PostAsync($"{path}/pins", new { seq })).GetProperty("pins");
+        Assert.Equal(seq, Assert.Single(pins.EnumerateArray()).GetProperty("message").GetProperty("seq").GetInt64());
+
+        await mia.PostAsync($"messages/{sent.GetProperty("id").GetString()}/recall");
+        Assert.DoesNotContain(scenario.App.ObjectStore.Files.Keys, key => key.EndsWith(".bin"));
+        await liam.FailAsync(HttpMethod.Get, $"attachments/{file}/url", null, HttpStatusCode.Gone, ChatErrorCodes.AttachmentGone);
+    }
+
+    [Fact]
+    public async Task 能发多大的文件_没配置对象存储时是零()
+    {
+        await using var scenario = await ChatScenario.StartAsync();
+        Assert.Equal(20 * 1024 * 1024, (await scenario.As("mia").GetAsync("me")).GetProperty("maxFileBytes").GetInt64());
+        scenario.App.ObjectStore.IsConfigured = false;
+        Assert.Equal(0, (await scenario.As("mia").GetAsync("me")).GetProperty("maxFileBytes").GetInt64());
+    }
+
+    [Fact]
     public async Task 同一条重试只发一次_同一个附件不能发两条_别人的附件不能用()
     {
         await using var scenario = await ChatScenario.StartAsync();
@@ -98,6 +142,11 @@ public sealed class AttachmentTests
     [InlineData("""{"kind":"voice","contentType":"audio/mp4","sizeBytes":1,"durationMs":999}""")]
     [InlineData("""{"kind":"voice","contentType":"audio/mp4","sizeBytes":1,"durationMs":61001}""")]
     [InlineData("""{"kind":"voice","contentType":"audio/mp4","sizeBytes":0,"durationMs":5000}""")]
+    [InlineData("""{"kind":"file","contentType":"application/pdf","sizeBytes":1,"name":"a.pdf"}""")]
+    [InlineData("""{"kind":"file","contentType":"application/octet-stream","sizeBytes":0,"name":"a.pdf"}""")]
+    [InlineData("""{"kind":"file","contentType":"application/octet-stream","sizeBytes":20971521,"name":"a.pdf"}""")]
+    [InlineData("""{"kind":"file","contentType":"application/octet-stream","sizeBytes":1}""")]
+    [InlineData("""{"kind":"file","contentType":"application/octet-stream","sizeBytes":1,"name":"  "}""")]
     [InlineData("""{"kind":"video","contentType":"video/mp4","sizeBytes":1}""")]
     public async Task 文件类型_大小_时长不对_不给上传地址(string body)
     {

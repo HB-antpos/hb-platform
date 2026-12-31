@@ -3,7 +3,7 @@ import { unwrapApiEnvelope } from "@/shared/api/api-envelope";
 
 /** 没收到群聊服务的回答：断网、超时、线路故障。 */
 export const CHAT_NETWORK_ERROR = "CHAT_NETWORK";
-/** 图片或语音没传上去，消息也就没有发。 */
+/** 图片、语音或文件没传上去，消息也就没有发。 */
 export const UPLOAD_FAILED = "CHAT_UPLOAD_FAILED";
 /** 请求发出后登录的账号变了，结果作废。 */
 export const ACCOUNT_SESSION_CHANGED = "ACCOUNT_SESSION_CHANGED";

@@ -1,10 +1,10 @@
-// 图片气泡和语音气泡。已发出的和「发送中」的共用，区别只在文件从哪里来。
+// 图片、语音和文件气泡。已发出的和「发送中」的共用，区别只在文件从哪里来。
 import { useState } from "react";
 import { ActivityIndicator, Image, Pressable, StyleSheet, Text, View } from "react-native";
 import { MaterialCommunityIcons } from "@expo/vector-icons";
 import { HB_COLORS } from "@/shared/theme/tokens";
 import { localImageUri } from "./attachment-files";
-import { fitImage, formatDuration, type AttachmentInfo } from "./attachments";
+import { describeFile, fileIconOf, fitImage, formatDuration, type AttachmentInfo } from "./attachments";
 import type { ChatTranslate } from "./display";
 import { isAttachmentGone } from "./errors";
 import { useIsVoiceHeard } from "./heard-voices";
@@ -121,6 +121,47 @@ export function VoiceBubble({ t, messageId, mine, durationMs, onPress, onLongPre
   );
 }
 
+/** 点一下下载并打开。文件名最多两行，截掉时看下面那行也知道是什么格式。 */
+export function FileBubble({ t, mine, name, sizeBytes, onOpen, onLongPress }: {
+  t: ChatTranslate;
+  mine: boolean;
+  name: string;
+  sizeBytes: number;
+  /** 打开或失败才结束，期间转圈。还没发出去的不传，不能点。 */
+  onOpen?: () => Promise<void>;
+  onLongPress?: () => void;
+}) {
+  const [opening, setOpening] = useState(false);
+  const color = mine ? HB_COLORS.white : HB_COLORS.action;
+  const meta = describeFile(name, sizeBytes);
+  const open = async () => {
+    if (!onOpen || opening) return;
+    setOpening(true);
+    await onOpen();
+    setOpening(false);
+  };
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={[t("file.open", { name }), meta].filter(Boolean).join(", ")}
+      accessibilityState={{ busy: opening }}
+      disabled={!onOpen}
+      delayLongPress={350}
+      onPress={() => void open()}
+      onLongPress={onLongPress}
+      style={({ pressed }) => [styles.file, mine ? styles.voiceMine : styles.voiceOther, pressed && styles.pressed]}
+    >
+      <View style={styles.fileIcon}>
+        {opening ? <ActivityIndicator size={26} color={color} /> : <MaterialCommunityIcons name={fileIconOf(name)} size={32} color={color} />}
+      </View>
+      <View style={styles.fileText}>
+        <Text style={[styles.fileName, mine && styles.durationMine]} numberOfLines={2}>{name}</Text>
+        {meta ? <Text style={[styles.fileMeta, mine && styles.fileMetaMine]} numberOfLines={1}>{meta}</Text> : null}
+      </View>
+    </Pressable>
+  );
+}
+
 const styles = StyleSheet.create({
   image: {
     alignItems: "center",
@@ -138,6 +179,13 @@ const styles = StyleSheet.create({
   bars: { flexDirection: "row", alignItems: "center", gap: 3, height: 24 },
   duration: { fontSize: 15, lineHeight: 20, color: HB_COLORS.textPrimary, fontVariant: ["tabular-nums"] },
   durationMine: { color: HB_COLORS.white },
+  file: { flexDirection: "row", alignItems: "center", gap: 10, width: 240, maxWidth: "100%", minHeight: 44, paddingHorizontal: 12, paddingVertical: 10, borderRadius: 14 },
+  // 转圈和图标大小不同，占一样宽，文件名不会左右跳。
+  fileIcon: { width: 32, height: 32, alignItems: "center", justifyContent: "center" },
+  fileText: { flex: 1, minWidth: 0, gap: 2 },
+  fileName: { fontSize: 15, lineHeight: 20, color: HB_COLORS.textPrimary },
+  fileMeta: { fontSize: 12, lineHeight: 16, color: HB_COLORS.textSecondary, fontVariant: ["tabular-nums"] },
+  fileMetaMine: { color: HB_COLORS.white, opacity: 0.85 },
   unheard: { width: 8, height: 8, borderRadius: 4, backgroundColor: CHAT_COLORS.unread },
   pressed: { opacity: 0.72 },
 });

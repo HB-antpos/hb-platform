@@ -6,6 +6,7 @@ import { AESEncryptionKey, AESSealedData, aesDecryptAsync, aesEncryptAsync } fro
 import * as SecureStore from "expo-secure-store";
 import { deleteDatabaseAsync } from "expo-sqlite";
 import { ExpoSqliteDriver } from "@/shared/db/expo-sqlite-driver";
+import { deleteChatFiles } from "./chat-files";
 import { LocalHistory, LocalHistoryStore, type HistoryCipher, type HistoryHost, NO_HISTORY } from "./local-history";
 
 const DATABASE_NAME = "hb-chat-history.db";
@@ -51,6 +52,8 @@ function inOrder<T>(operation: () => Promise<T>): Promise<T> {
 }
 
 async function destroyFiles(): Promise<void> {
+  // 下载过的、选好没发出去的文件没有加密，跟着一起删。
+  deleteChatFiles();
   // 先删密钥：就算后面删文件失败，留下的也打不开了。两步互不影响。
   await SecureStore.deleteItemAsync(KEY_NAME).catch(() => undefined);
   await deleteDatabaseAsync(DATABASE_NAME).catch(() => undefined);

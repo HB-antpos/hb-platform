@@ -23,6 +23,7 @@ internal static class PushText
         {
             MessageKinds.Image => "[图片]",
             MessageKinds.Voice => $"[语音 {Math.Max(1, (json!.RootElement.GetProperty("durationMs").GetInt32() + 500) / 1000)} 秒]",
+            MessageKinds.File => $"[文件] {OneLine(json!.RootElement.GetProperty("name").GetString()!)}",
             MessageKinds.Product => $"[商品] {OneLine(json!.RootElement.GetProperty("name").GetString()!)}",
             MessageKinds.Order => "[订货单]",
             _ => OneLine(body ?? ""),

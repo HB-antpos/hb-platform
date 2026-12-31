@@ -85,6 +85,7 @@
   "kinds": {
     "image": "[Photo]",
     "voice": "[Voice]",
+    "file": "[File]",
     "product": "[Product]",
     "order": "[Order]",
     "system": "[Group update]",
@@ -186,19 +187,27 @@
     "generic": "That didn't work. Please try again",
     "invalidRequest": "Something isn't valid. Check and try again",
     "storeGroupExists": "This store already has a group",
-    "storageUnavailable": "Photos and voice are unavailable right now. Try again soon",
+    "storageUnavailable": "Photos, voice and files are unavailable right now. Try again soon",
     "attachmentGone": "This file was recalled or has expired",
     "uploadFailed": "Upload failed. Please try again"
   },
   "plus": {
     "library": "Photos",
     "camera": "Camera",
+    "file": "File",
     "mention": "Mention"
   },
   "photo": {
     "cameraPermission": "Camera access is off. Turn it on in Settings",
     "libraryPermission": "Photo access is off. Turn it on in Settings",
     "failed": "Some photos couldn't be processed. Please choose them again"
+  },
+  "file": {
+    "open": "Open file {{name}}",
+    "openFailed": "Couldn't open the file. Check your network and try again",
+    "tooLarge": "Files over {{limit}} MB weren't sent",
+    "empty": "Empty files can't be sent",
+    "failed": "Some files couldn't be read. Please choose them again"
   },
   "attachment": {
     "expired": "Expired",
@@ -679,7 +688,7 @@
       "delete": "Delete chat history",
       "deleteTitle": "Delete your chat history with {{name}}?",
       "deleteHint": "This only deletes your side. {{name}} still has theirs. The chat will come back if they message you again.",
-      "kept": "Text kept 12 months, photos and voice 90 days"
+      "kept": "Text kept 12 months; photos, voice and files 90 days"
     }
   },
   "translate": {

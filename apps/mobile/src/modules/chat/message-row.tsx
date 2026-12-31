@@ -3,8 +3,8 @@ import { memo } from "react";
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from "react-native";
 import { MaterialCommunityIcons } from "@expo/vector-icons";
 import { HB_COLORS, HB_SPACING } from "@/shared/theme/tokens";
-import { ImageBubble, LocalImage, VoiceBubble } from "./attachment-bubbles";
-import { readAttachment, type AttachmentInfo } from "./attachments";
+import { FileBubble, ImageBubble, LocalImage, VoiceBubble } from "./attachment-bubbles";
+import { readAttachment, readFileInfo, type AttachmentInfo, type ChatFileInfo } from "./attachments";
 import {
   describeBody,
   describeRecalled,
@@ -44,6 +44,8 @@ export interface RoomRowContext {
   onPendingPress: (pending: PendingMessage) => void;
   onOpenImage: (uri: string, message: ChatMessage) => void;
   onToggleVoice: (message: ChatMessage, attachment: AttachmentInfo) => void;
+  /** 下载并打开文件；打开了或失败了才结束。 */
+  onOpenFile: (file: ChatFileInfo) => Promise<void>;
   /** 点「某某置顶了一条消息」：跳到被置顶的那条。 */
   onJumpTo: (seq: number) => void;
   /** 点排班提示后面的「查看」。没有排班可看（不是门店群、还没同步过）时为空，提示就只是一行字。 */
@@ -129,6 +131,8 @@ function renderRow(row: RoomRow, context: RoomRowContext, pinned: boolean, trans
             >
               {pending.attachment?.kind === "image" ? (
                 <LocalImage uri={pending.attachment.uri} width={pending.attachment.width ?? 0} height={pending.attachment.height ?? 0} />
+              ) : pending.attachment?.kind === "file" ? (
+                <FileBubble t={t} mine name={pending.attachment.name ?? ""} sizeBytes={pending.attachment.sizeBytes ?? 0} />
               ) : pending.attachment ? (
                 <VoiceBubble t={t} mine messageId={null} durationMs={pending.attachment.durationMs ?? 0} />
               ) : (
@@ -146,6 +150,7 @@ function renderRow(row: RoomRow, context: RoomRowContext, pinned: boolean, trans
       const readCount = message.readCount ?? 0;
       // 公告群的已读不实时广播，刚发出去时的 0 不可信，等有人数了再显示。
       const attachment = message.kind === "image" || message.kind === "voice" ? readAttachment(message.payload) : null;
+      const file = message.kind === "file" ? readFileInfo(message.payload) : null;
       const shownTranslation = translation && !translation.hidden ? translation : null;
       const showRead = showReadCount && message.readCount !== null && !(context.isAnnouncement && readCount === 0);
       return (
@@ -184,6 +189,15 @@ function renderRow(row: RoomRow, context: RoomRowContext, pinned: boolean, trans
               attachment={attachment}
               label={t("senderAndText", { name: mine ? t("me") : name, text: describeBody(t, message) })}
               onOpen={(uri) => context.onOpenImage(uri, message)}
+              onLongPress={() => context.onMessagePress(message)}
+            />
+          ) : file ? (
+            <FileBubble
+              t={t}
+              mine={mine}
+              name={file.name}
+              sizeBytes={file.sizeBytes}
+              onOpen={() => context.onOpenFile(file)}
               onLongPress={() => context.onMessagePress(message)}
             />
           ) : attachment ? (
