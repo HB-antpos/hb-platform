@@ -3,6 +3,7 @@
 // 触发：命中未读数每重取一次（前台收到推送、每分钟轮询、回到前台）就看一眼有没有该弹的，不读推送内容；
 //       PDA 收不到推送，靠每分钟轮询走同一条路。
 // 门店没开「员工 App 弹照片」的不弹，只更新未读数。同一条在这次登录里只弹一次；「稍后看」后仍是未读。
+// 两周内还没看的都弹（最新的先弹，关掉一条再弹下一条）；更早的只留在「人脸比对 · 命中」里。
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Keyboard, Pressable, StyleSheet, TextInput, View } from "react-native";
 import { MaterialCommunityIcons } from "@expo/vector-icons";

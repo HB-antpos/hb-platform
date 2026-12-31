@@ -704,6 +704,8 @@
     "captureTitle": "Current capture",
     "notProbability": "Not the probability of being the same person",
     "viewOnly": "You can view this but cannot submit a decision. Ask a colleague with review permission.",
+    "autoConfirmed": "Nobody handled this within 30 minutes, so the system confirmed it. You can only view it now.",
+    "reviewed": "This alert has already been handled. You can only view it now.",
     "alreadyHandled": "This alert has already been handled. See the result under Face matching > Hits.",
     "photoRetry": "Photo did not load. Tap to retry"
   }

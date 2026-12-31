@@ -17,6 +17,7 @@ import { HB_COLORS, HB_RADIUS, HB_SPACING } from "@/shared/theme/tokens";
 import { faceMatchApi } from "./api";
 import { formatCaptureFullTime } from "./capture-logic";
 import { extractHttpStatus } from "./errors";
+import { resolveReadOnlyReason } from "./hit-alert-logic";
 import { createReviewImageScrubber } from "./http-cache-scrub-runtime";
 import { CAPTURE_SLOT, createReviewImageSession, referenceSlot, type ReviewImageSession, type ReviewImageState, type ReviewImageStates } from "./image-session";
 import { BAND_LABEL_KEYS, canStepReference, stepReferenceIndex } from "./review-logic";
@@ -124,6 +125,16 @@ export function FaceHitAlertSheet({ hit, detail, onLater, onAcknowledge, onConcl
   };
 
   const referenceKey = referenceSlot(referenceIndex);
+  // 补弹的旧命中多半已由系统自动确认或同事处理过：提示写清是哪一种，而不是一律写成没有权限。
+  const readOnlyReason = resolveReadOnlyReason(hit);
+  const readOnlyText =
+    readOnlyReason === "autoConfirmed"
+      ? t("hitAlert.autoConfirmed")
+      : readOnlyReason === "reviewed"
+        ? t("hitAlert.reviewed")
+        : readOnlyReason === "noPermission"
+          ? t("hitAlert.viewOnly")
+          : null;
   const photo = (slot: string, alt: string, large = false) => (
     <PhotoSlot
       key={`${slot}-${attempt}`}
@@ -179,7 +190,7 @@ export function FaceHitAlertSheet({ hit, detail, onLater, onAcknowledge, onConcl
               <Tag label={t(BAND_LABEL_KEYS[hit.band])} tone={hit.band === "high" ? "danger" : "warning"} />
               <Text style={styles.muted}>{t("hitAlert.notProbability")}</Text>
             </View>
-            {hit.canReview ? null : <Notice text={t("hitAlert.viewOnly")} />}
+            {readOnlyText ? <Notice text={readOnlyText} /> : null}
             {errorText ? <Notice tone="danger" text={errorText} /> : null}
           </ScrollView>
         )}
