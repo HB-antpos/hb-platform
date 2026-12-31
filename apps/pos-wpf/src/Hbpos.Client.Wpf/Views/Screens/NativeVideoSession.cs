@@ -43,7 +43,7 @@ internal sealed class MfpVideoSession : INativeVideoSession
     private static readonly TimeSpan SlowShutdownThreshold = TimeSpan.FromSeconds(3);
 
     private static volatile bool s_unavailable;
-    // 只在视频线程读写。
+    // 只在视频线程读写；换过线程后新旧两条可能同时写，最多多记一条日志。
     private static bool s_shutdownLogged;
 
     private readonly Action<NativeVideoEvent> _notify;

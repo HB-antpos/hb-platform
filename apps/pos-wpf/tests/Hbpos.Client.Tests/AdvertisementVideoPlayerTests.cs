@@ -176,6 +176,82 @@ public sealed class AdvertisementVideoPlayerTests
         Assert.Equal(["close-begin", "close-end", "open-next"], order);
     }
 
+    [Fact]
+    public async Task Stuck_video_thread_is_replaced_and_still_cleans_up_when_it_recovers()
+    {
+        // 线上回归：一条视频卡死后，后面的打开、关闭全排在它后面，客显视频直到重启收银程序才恢复。
+        var threads = new AdvertisementVideoThreadProvider(TimeSpan.Zero);
+        var stuckThread = threads.Current;
+        using var release = new ManualResetEventSlim();
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var cleanedUp = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        stuckThread.Post(() =>
+        {
+            started.SetResult();
+            release.Wait(AsyncTestWaitSupport.DefaultTimeout);
+        }, "stuck-open");
+        stuckThread.Post(cleanedUp.SetResult, "queued-close");
+        await started.Task.WaitAsync(AsyncTestWaitSupport.DefaultTimeout);
+
+        var detail = threads.ReplaceIfStuck();
+
+        Assert.NotNull(detail);
+        Assert.Contains("stuckAction=stuck-open running=True", detail);
+        Assert.Contains($"replacement=1/{AdvertisementVideoThreadProvider.MaxReplacements}", detail);
+        Assert.NotSame(stuckThread, threads.Current);
+        var openedNext = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        threads.Current.Post(openedNext.SetResult);
+        await openedNext.Task.WaitAsync(AsyncTestWaitSupport.DefaultTimeout);
+        Assert.False(cleanedUp.Task.IsCompleted);
+
+        // 旧线程后来恢复了：排着的关闭动作仍要做完，否则播放器和子窗口漏清理。
+        release.Set();
+        await cleanedUp.Task.WaitAsync(AsyncTestWaitSupport.DefaultTimeout);
+    }
+
+    [Fact]
+    public async Task Video_thread_is_kept_while_idle_or_still_within_the_threshold()
+    {
+        // 收银机休眠醒来时线程是空闲的：没有没做完的动作就不算卡死，阈值为 0 也不能换。
+        var idle = new AdvertisementVideoThreadProvider(TimeSpan.Zero);
+        Assert.Null(idle.ReplaceIfStuck());
+        var idleThread = idle.Current;
+        var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        idleThread.Post(done.SetResult);
+        await done.Task.WaitAsync(AsyncTestWaitSupport.DefaultTimeout);
+        await AsyncTestWaitSupport.WaitUntilAsync(() => idleThread.DescribeStuckAction(TimeSpan.Zero) is null);
+        Assert.Null(idle.ReplaceIfStuck());
+        Assert.Same(idleThread, idle.Current);
+
+        // 正常关闭播放器约 0.25 秒，没到阈值不能换。
+        var busy = new AdvertisementVideoThreadProvider(TimeSpan.FromHours(1));
+        var busyThread = busy.Current;
+        using var release = new ManualResetEventSlim();
+        busyThread.Post(() => release.Wait(AsyncTestWaitSupport.DefaultTimeout));
+        Assert.Null(busy.ReplaceIfStuck());
+        Assert.Same(busyThread, busy.Current);
+        release.Set();
+    }
+
+    [Fact]
+    public void Video_thread_replacements_are_capped_per_process()
+    {
+        // 每条弃用的线程都占着没释放的解码器，不能无限换；到上限后由原来的「连续打不开」规则回退 MediaElement。
+        var threads = new AdvertisementVideoThreadProvider(TimeSpan.Zero);
+        using var release = new ManualResetEventSlim();
+        for (var i = 0; i < AdvertisementVideoThreadProvider.MaxReplacements; i++)
+        {
+            threads.Current.Post(() => release.Wait(AsyncTestWaitSupport.DefaultTimeout));
+            Assert.NotNull(threads.ReplaceIfStuck());
+        }
+
+        var last = threads.Current;
+        last.Post(() => release.Wait(AsyncTestWaitSupport.DefaultTimeout));
+        Assert.Null(threads.ReplaceIfStuck());
+        Assert.Same(last, threads.Current);
+        release.Set();
+    }
+
     private static string FindRepoRoot()
     {
         var current = new DirectoryInfo(AppContext.BaseDirectory);

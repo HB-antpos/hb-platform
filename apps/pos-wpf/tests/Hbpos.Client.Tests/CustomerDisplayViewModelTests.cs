@@ -325,6 +325,21 @@ public sealed class CustomerDisplayViewModelTests
         Assert.Contains("advertisement video opened reason=", codeBehind);
     }
 
+    [Fact]
+    public void CustomerDisplayView_replaces_stuck_video_thread_instead_of_counting_an_open_failure()
+    {
+        var (_, codeBehind) = ReadCustomerDisplayViewFiles();
+
+        // 线程卡死换一条就能恢复；若照样算「打不开」，连续两次就会整个进程回退到占满一个 CPU 核的 MediaElement。
+        Assert.Matches(
+            @"if \(!RecoverStuckVideoThread\(advertisement\)\)\s*\{\s*RecordNativeOpenFailure\(""open-timeout""\);",
+            codeBehind);
+        // 忙时购物车一直切换广告，30 秒超时总被重新计时，所以每次开新视频前也要检查，且要在新建播放器之前。
+        Assert.Matches(
+            @"RecoverStuckVideoThread\(advertisement\);(\s*//[^\n]*)*\s*var player = AdvertisementVideoPlayerFactory\.Create\(",
+            codeBehind);
+    }
+
     [Theory]
     // 没打开（卡在解码器）：第一次重试，重试过就移出本轮
     [InlineData(false, null, false, true, true)]
