@@ -1,7 +1,7 @@
 {
   "seasonalCardStats": {
     "title": "Seasonal card stats by store",
-    "subtitle": "Remaining seasonal cards; the latest submission per store + supplier + price type counts",
+    "subtitle": "Remaining seasonal cards",
     "refresh": "Refresh",
     "listSeparator": ", ",
     "unassignedSupplier": "No supplier",
@@ -168,6 +168,139 @@
       "saveFailed": "Could not save cost prices. Please try again later.",
       "loadFailed": "Could not load cost prices. Please try again later.",
       "empty": "No supplier has card submissions yet."
+    },
+    "tabs": {
+      "tasks": "Tasks",
+      "stats": "Quantities"
+    },
+    "tasks": {
+      "send": "Send task",
+      "edit": "Edit",
+      "close": "End task",
+      "remind": "Remind",
+      "remindAll": "Remind {{count}} unfinished store(s)",
+      "remindLabel": "Remind {{store}}",
+      "view": "View",
+      "switch": "Switch task",
+      "switchItem": "{{task}} · {{status}} · sent {{time}}",
+      "supplierMissing": "Missing",
+      "completedBeforeSent": "Done before sending",
+      "completedLate": "After due date",
+      "notifyFailed": "Push failed for {{count}} manager(s). They will still see the popup when they open the app.",
+      "remindedJustNow": "Already reminded just now. Repeats within a minute are not sent.",
+      "reminded": "Reminded {{stores}} store(s), {{people}} manager(s) notified.",
+      "noManager": "These stores have no manager account and can't be notified: {{stores}}",
+      "closed": "Task ended.",
+      "status": {
+        "active": "In progress",
+        "closed": "Ended",
+        "windowClosed": "Entry closed",
+        "partial": "{{count}} supplier(s) left",
+        "notStarted": "Not started"
+      },
+      "meta": {
+        "due": "Due",
+        "daysLeft": "{{count}} day(s) left",
+        "dueToday": "due today",
+        "overdue": "{{count}} day(s) overdue",
+        "sent": "Sent by {{name}} {{time}}",
+        "closed": "Ended by {{name}} {{time}}"
+      },
+      "progress": {
+        "ofStores": "/ {{count}} stores done",
+        "completed": "Done {{count}}",
+        "partial": "Partly done {{count}}",
+        "notStarted": "Not started {{count}}"
+      },
+      "filter": {
+        "label": "Filter by completion",
+        "pending": "Unfinished",
+        "completed": "Done",
+        "order": "Unfinished stores first"
+      },
+      "columns": {
+        "seen": "Popup seen",
+        "completedAt": "Completed"
+      },
+      "seen": {
+        "skipped": "Not shown",
+        "notYet": "Not seen",
+        "noPush": "No push",
+        "noManager": "No manager",
+        "lastReminded": "Reminded {{time}}"
+      },
+      "remindConfirm": {
+        "title": "Remind {{count}} unfinished store(s)?",
+        "content": "Their managers get a push notification and see the popup as soon as they open the app.",
+        "ok": "Remind"
+      },
+      "closeConfirm": {
+        "title": "End the {{task}} task?",
+        "content": "Managers will no longer see the popup, and the task can't be edited or chased. Quantities already entered are kept."
+      },
+      "empty": {
+        "title": "No tasks sent yet",
+        "holidayTitle": "No task sent for {{year}} {{holiday}} yet",
+        "filled": "{{filled}} of {{total}} stores have already entered quantities",
+        "upcoming": "{{year}} {{holiday}} opens {{date}}",
+        "allDone": "All stores are done"
+      },
+      "form": {
+        "sendTitle": "Send entry task",
+        "editTitle": "Edit entry task",
+        "holiday": "Holiday",
+        "opensOn": "Opens {{date}}",
+        "openUntil": "Open until {{date}}",
+        "holidayTaken": "Task in progress",
+        "suppliers": "Suppliers to count",
+        "suppliersPlaceholder": "Search supplier name or code",
+        "suppliersHint": "A store is done when every supplier is entered. Stores with nothing left tap \"No cards left\".",
+        "dueDate": "Due date",
+        "dueDateHint": "{{date}} at the latest. Unfinished stores are reminded at 10 am, 3 days and 1 day before.",
+        "stores": "Stores",
+        "selectedStores": "{{count}} selected",
+        "selectAll": "Select all",
+        "clearStores": "Clear",
+        "moreStores": "Scroll for {{count}} more",
+        "storeBlocked": "No manager account, can't send",
+        "storeUnreachable": "No manager account, can't notify",
+        "storeNoPush": "No push, popup when app opens",
+        "storeFilled": "Already done, no popup",
+        "storeManagers": "{{count}} manager(s)",
+        "message": "Message to managers",
+        "messageHint": "Optional, in English",
+        "messagePlaceholder": "e.g. Please count the shelf and the back room.",
+        "sendSummary": "{{popup}} store(s) get the popup, {{filled}} already done",
+        "updateNotify": "Saving notifies {{count}} store(s)",
+        "updateSilent": "Saving sends no notifications",
+        "gapHoliday": "No holiday is open for sending",
+        "gapSuppliers": "Choose at least one supplier",
+        "gapDueDate": "Choose a due date",
+        "gapStores": "Choose at least one store",
+        "cancel": "Cancel",
+        "submit": "Send to {{count}} store(s)",
+        "save": "Save changes",
+        "sent": "Task sent. No managers needed notifying.",
+        "updated": "Task updated.",
+        "sentNotified": "Task sent, {{count}} manager(s) notified.",
+        "updatedNotified": "Task updated, {{count}} manager(s) notified.",
+        "takenHint": "This holiday already has a task in progress. To change suppliers, due date or stores, close this panel and choose Edit on the task."
+      },
+      "errors": {
+        "loadFailed": "Couldn't load tasks. Please try again later.",
+        "optionsFailed": "Couldn't load holidays, suppliers and stores. Please try again later.",
+        "forbidden": "You don't have permission to send entry tasks. Ask an administrator for access.",
+        "alreadyActive": "Someone has just sent a task for this holiday. Edit that task instead.",
+        "windowClosed": "Entry for this holiday isn't open right now.",
+        "taskClosed": "This task has ended.",
+        "taskChanged": "Someone has just changed this task. Check the latest version first.",
+        "taskNotFound": "This task no longer exists.",
+        "dueDate": "The due date is out of range. Choose another date.",
+        "storeWithoutManager": "A store no longer has a manager account. Close and reopen this panel, then choose stores again.",
+        "choiceGone": "A supplier or store is no longer active. Close and reopen this panel, then choose again.",
+        "nothingToRemind": "These stores are already done.",
+        "failed": "That didn't work. Please try again later."
+      }
     }
   }
 }

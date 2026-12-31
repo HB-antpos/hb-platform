@@ -1,5 +1,5 @@
-import { CopyOutlined, DollarOutlined, DownloadOutlined, ReloadOutlined } from '@ant-design/icons'
-import { Button, Grid, Segmented, Select, Tooltip, message } from 'antd'
+import { CopyOutlined, DollarOutlined, DownloadOutlined, ReloadOutlined, SendOutlined } from '@ant-design/icons'
+import { Button, Grid, Segmented, Select, Tabs, Tooltip, message } from 'antd'
 import type { ColumnsType } from 'antd/es/table'
 import { useKeepAliveContext } from 'keepalive-for-react'
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
@@ -13,6 +13,7 @@ import { getActiveLocalSuppliers } from '../../../services/localSupplierService'
 import { getSeasonalCardStatsStoreDetail, getSeasonalCardStatsSummary } from '../../../services/seasonalCardStatsService'
 import { useAuthStore } from '../../../store/auth'
 import type { LocalSupplierDto } from '../../../types/localSupplier'
+import { P } from '../../../types/permissions'
 import type {
   SeasonalCardPriceOption,
   SeasonalCardStatsStoreDetail,
@@ -26,6 +27,7 @@ import { formatSydneyIsoDate } from '../../../utils/sydneyDate'
 
 import CostPriceDrawer from './CostPriceDrawer'
 import { exportSeasonalCardStatsWorkbook } from './export'
+import { CARD_TYPE_LABEL_KEYS } from './labelKeys'
 import {
   CARD_TYPES,
   EMPTY_VALUE,
@@ -62,20 +64,16 @@ import {
 import en from './messages.en.json'
 import zh from './messages.zh.json'
 import StoreDetailDrawer from './StoreDetailDrawer'
+import TaskFormDrawer, { type TaskFormTarget } from './TaskFormDrawer'
+import TaskProgressTab from './TaskProgressTab'
 import './seasonalCardStats.css'
 
 // 页面文案随本页代码块懒注册，不进首屏 i18n 包（首屏体积预算很紧）；全局语言包只有菜单标题一个键。
 registerPageMessages({ zh, en })
 
-// 文案键写成字面量映射而不是模板拼接：契约测试按字面量扫描键。
-const CARD_TYPE_LABEL_KEYS: Record<SeasonalCardType, string> = {
-  1: 'seasonalCardStats.cardTypes.christmas',
-  2: 'seasonalCardStats.cardTypes.valentines',
-  3: 'seasonalCardStats.cardTypes.mothersDay',
-  4: 'seasonalCardStats.cardTypes.easter',
-  5: 'seasonalCardStats.cardTypes.fathersDay',
-}
+type PageTab = 'tasks' | 'stats'
 
+// 文案键写成字面量映射而不是模板拼接：契约测试按字面量扫描键。
 const STATUS_LABEL_KEYS: Record<FillStatusFilter, string> = {
   all: 'seasonalCardStats.status.all',
   filled: 'seasonalCardStats.status.filled',
@@ -125,6 +123,12 @@ export default function SeasonalCardStatsPage() {
   const [detailError, setDetailError] = useState<StatsErrorKind | null>(null)
   const [detailTick, setDetailTick] = useState(0)
   const [detailGuard] = useState(createAbortableRequestGuard)
+
+  // 填报任务：看进度沿用本页权限，发送、修改、催办和结束要单独授权。带 ?store= 的旧链接仍然落在数量统计。
+  const canManageTasks = access.hasPermission(P.SeasonalCards.Tasks.Manage)
+  const [tab, setTab] = useState<PageTab>(urlStore ? 'stats' : 'tasks')
+  const [taskGuid, setTaskGuid] = useState<string | null>(null)
+  const [taskForm, setTaskForm] = useState<TaskFormTarget | null>(null)
 
   // ───────────── 供应商选项 ─────────────
   useEffect(() => {
@@ -448,29 +452,10 @@ export default function SeasonalCardStatsPage() {
   const percent = summary ? fillPercent(summary.filledStoreCount, summary.storeCount) : 0
   const unfilledStores = summary?.unfilledStores ?? []
 
-  return (
-    <PageContainer
-      compact
-      title={t('seasonalCardStats.title')}
-      subtitle={t('seasonalCardStats.subtitle')}
-      extra={
-        <div className="seasonal-card-stats-actions">
-          <Tooltip title={t('seasonalCardStats.refresh')}>
-            <Button
-              icon={<ReloadOutlined />}
-              aria-label={t('seasonalCardStats.refresh')}
-              onClick={() => setReloadTick((tick) => tick + 1)}
-            />
-          </Tooltip>
-          <Button icon={<DollarOutlined />} onClick={() => setCostOpen(true)}>
-            {t('seasonalCardStats.cost.button')}
-          </Button>
-          <Button icon={<DownloadOutlined />} loading={exporting} disabled={!summary || loading} onClick={handleExport}>
-            {t('seasonalCardStats.export.button')}
-          </Button>
-        </div>
-      }
-    >
+  const reloadAll = () => setReloadTick((tick) => tick + 1)
+
+  const statsView = (
+    <>
       <div className="seasonal-card-stats-card seasonal-card-stats-filter">
         <div className="seasonal-card-stats-field is-year">
           <label htmlFor={`${idPrefix}-year`}>{t('seasonalCardStats.filters.year')}</label>
@@ -784,6 +769,80 @@ export default function SeasonalCardStatsPage() {
           <li>{t('seasonalCardStats.notes.time')}</li>
         </ul>
       </div>
+    </>
+  )
+
+  return (
+    <PageContainer
+      compact
+      title={t('seasonalCardStats.title')}
+      subtitle={t('seasonalCardStats.subtitle')}
+      extra={
+        <div className="seasonal-card-stats-actions">
+          <Tooltip title={t('seasonalCardStats.refresh')}>
+            <Button icon={<ReloadOutlined />} aria-label={t('seasonalCardStats.refresh')} onClick={reloadAll} />
+          </Tooltip>
+          {tab === 'stats' ? (
+            <>
+              <Button icon={<DollarOutlined />} onClick={() => setCostOpen(true)}>
+                {t('seasonalCardStats.cost.button')}
+              </Button>
+              <Button icon={<DownloadOutlined />} loading={exporting} disabled={!summary || loading} onClick={handleExport}>
+                {t('seasonalCardStats.export.button')}
+              </Button>
+            </>
+          ) : null}
+          {canManageTasks ? (
+            <Button type="primary" icon={<SendOutlined />} onClick={() => setTaskForm({ task: null })}>
+              {t('seasonalCardStats.tasks.send')}
+            </Button>
+          ) : null}
+        </div>
+      }
+    >
+      <div className="seasonal-card-stats-card seasonal-card-stats-tabs">
+        <Tabs
+          activeKey={tab}
+          onChange={(key) => setTab(key as PageTab)}
+          items={[
+            { key: 'tasks', label: t('seasonalCardStats.tabs.tasks') },
+            { key: 'stats', label: t('seasonalCardStats.tabs.stats') },
+          ]}
+        />
+        {tab === 'tasks' ? (
+          <TaskProgressTab
+            canManage={canManageTasks}
+            taskGuid={taskGuid}
+            reloadTick={reloadTick}
+            onSelectTask={setTaskGuid}
+            onReload={reloadAll}
+            onEdit={(task) => setTaskForm({ task })}
+            onViewStore={(storeCode, task) => {
+              // 单店明细按统计页的年份和节日取数：先换成这个任务的节日，切到「数量统计」看到的也是同一个节日。
+              updateFilters({ seasonYear: task.seasonYear, cardType: task.cardType })
+              openDetail(storeCode)
+            }}
+          />
+        ) : null}
+      </div>
+
+      {tab === 'stats' ? statsView : null}
+
+      <TaskFormDrawer
+        target={taskForm}
+        active={active}
+        onClose={() => setTaskForm(null)}
+        onSaved={(savedTaskGuid) => {
+          setTaskForm(null)
+          setTaskGuid(savedTaskGuid)
+          setTab('tasks')
+          reloadAll()
+        }}
+        onStale={() => {
+          setTaskForm(null)
+          reloadAll()
+        }}
+      />
 
       <StoreDetailDrawer
         // 页面被缓存（切到别的标签页）时抽屉必须收起，否则它挂在 body 上会盖住别的页面。

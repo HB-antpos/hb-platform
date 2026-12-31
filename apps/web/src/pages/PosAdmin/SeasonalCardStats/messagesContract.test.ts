@@ -38,7 +38,17 @@ function stripComments(source: string) {
 
 const directory = 'src/pages/PosAdmin/SeasonalCardStats'
 const NAMESPACE = 'seasonalCardStats'
-const sources = ['index.tsx', 'StoreDetailDrawer.tsx', 'CostPriceDrawer.tsx', 'logic.ts', 'export.ts'].map((name) => ({
+const sources = [
+  'index.tsx',
+  'StoreDetailDrawer.tsx',
+  'CostPriceDrawer.tsx',
+  'TaskFormDrawer.tsx',
+  'TaskProgressTab.tsx',
+  'labelKeys.ts',
+  'logic.ts',
+  'taskLogic.ts',
+  'export.ts',
+].map((name) => ({
   name,
   text: stripComments(readFileSync(resolve(directory, name), 'utf8')),
 }))

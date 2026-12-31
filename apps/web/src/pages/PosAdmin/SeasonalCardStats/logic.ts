@@ -465,7 +465,7 @@ export function isAbortError(error: unknown): boolean {
   return typeof error === 'object' && error !== null && (error as ErrorLike).name === 'AbortError'
 }
 
-function readErrorCode(payload: unknown): string | undefined {
+export function readErrorCode(payload: unknown): string | undefined {
   if (typeof payload !== 'object' || payload === null) return undefined
   const record = payload as { code?: unknown; errorCode?: unknown }
   const code = record.errorCode ?? record.code
