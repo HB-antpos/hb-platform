@@ -268,7 +268,7 @@ namespace BlazorApp.Shared.DTOs
         public string? Status { get; set; }
     }
 
-    /// <summary>登录过同一台打卡手机的账号；姓名三项的口径与打卡列表的员工列一致，页面按「昵称 / 全名」开关显示。</summary>
+    /// <summary>打卡当天用过同一台手机的账号；姓名三项的口径与打卡列表的员工列一致，页面按「昵称 / 全名」开关显示。</summary>
     public class AttendanceSharedDeviceAccountDto
     {
         public string UserGuid { get; set; } = string.Empty;
@@ -292,13 +292,13 @@ namespace BlazorApp.Shared.DTOs
         public string Status { get; set; } = string.Empty;
         public string? DeviceId { get; set; }
         /// <summary>
-        /// 共用设备标记（仅店长查看打卡列表时计算；员工自己的视图恒为空）：这台手机在打卡前 90 天内登录过几个账号。
+        /// 共用设备标记（仅店长查看打卡列表时计算；员工自己的视图恒为空）：打卡当天（门店当地日期）这台手机上用过几个账号，登录或打卡都算。
         /// 2 及以上表示可能有人登录同事账号替人打卡，只是复核线索不是违规结论；空表示没有标记。
         /// </summary>
         public int? SharedDeviceAccountCount { get; set; }
         /// <summary>
-        /// 共用设备标记对应的账号名单（打卡人自己排第一，其余按最近登录时间倒序），条数与 <see cref="SharedDeviceAccountCount"/> 一致。
-        /// 没有标记时为空；员工自己的视图恒为空，不能让员工看到还有谁登录过。
+        /// 共用设备标记对应的账号名单（打卡人自己排第一，其余按最近使用时间倒序），条数与 <see cref="SharedDeviceAccountCount"/> 一致。
+        /// 没有标记时为空；员工自己的视图恒为空，不能让员工看到还有谁用过。
         /// </summary>
         public List<AttendanceSharedDeviceAccountDto>? SharedDeviceAccounts { get; set; }
         public double? LocationLatitude { get; set; }

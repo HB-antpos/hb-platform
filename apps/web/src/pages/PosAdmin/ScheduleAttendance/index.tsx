@@ -1061,7 +1061,7 @@ export default function ScheduleAttendancePage() {
     return <Tag color={color}>{statusLabel('punch', value)}</Tag>
   }
 
-  // 共用设备标记：同一台手机近期登录过多个账号，提示店长核实是否有人登录同事账号代打卡。
+  // 共用设备标记：同一天同一台手机上用过多个账号，提示店长核实是否有人登录同事账号代打卡。
   // 只是复核线索，不改打卡状态、不拦截；账号数不足 2 或后端没返回时不显示。
   // 提示里逐个列出账号，叫法与员工列一致（跟「昵称 / 全名」开关走，括号里补另一种叫法）。
   const sharedDeviceTag = (record: AttendancePunchDto) => {

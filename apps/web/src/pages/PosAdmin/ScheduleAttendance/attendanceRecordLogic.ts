@@ -360,7 +360,7 @@ export function buildLocalPunchAdjustmentPreview(
 }
 
 /**
- * 打卡的「共用设备」标记：后端告诉我们这台手机在打卡前 90 天内登录过几个账号。
+ * 打卡的「共用设备」标记：后端告诉我们打卡当天这台手机上用过几个账号（登录或打卡都算）。
  * 2 个及以上才算标记（可能有人登录同事账号代打卡，仅是复核线索）；没有标记、数据缺失或异常值一律返回 undefined。
  */
 export function getSharedDeviceAccountCount(punch: { sharedDeviceAccountCount?: number }): number | undefined {
