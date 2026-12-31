@@ -3,6 +3,7 @@ import { AppState } from "react-native";
 import { usePathname, useRouter } from "expo-router";
 import { LabelPrinterSetupSheet } from "@/components/printer/LabelPrinterSetupSheet";
 import { useAppNavigationAccess } from "@/modules/navigation/access-context";
+import { acquirePromptSlot, releasePromptSlot } from "@/modules/navigation/prompt-slot";
 import { usePrinterStore } from "@/modules/printer/state";
 import {
   buildPriceUpdatesRoute,
@@ -118,6 +119,8 @@ export function PriceReminderHost({ suppressed, isAdmin, isDeviceMode }: PriceRe
         busy: isPriceLabelPrintBusy(),
       });
       if (!shouldShow) return;
+      // 贺卡任务提醒正开着：这次不弹、也不记成已弹，等它关掉后由定时检查补上，两个弹窗不叠在一起。
+      if (!acquirePromptSlot("price-reminder")) return;
 
       lastShownRef.current = nowMs;
       void AppAsyncStorage.setString(key, String(nowMs)).catch(() => undefined);
@@ -160,6 +163,12 @@ export function PriceReminderHost({ suppressed, isAdmin, isDeviceMode }: PriceRe
       setOpen(false);
     }
   }, [open, viewModel]);
+
+  // 关掉（或整个宿主卸载）后让出位置，贺卡任务提醒才能弹。
+  useEffect(() => {
+    if (!open) releasePromptSlot("price-reminder");
+  }, [open]);
+  useEffect(() => () => releasePromptSlot("price-reminder"), []);
 
   const printerState: PriceReminderPrinterState =
     !isDeviceMode || viewModel?.variant !== "single"

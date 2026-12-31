@@ -23,7 +23,7 @@ namespace BlazorApp.Api.Services.Logging
 
     /// <summary>一次过期清理运行的结果。</summary>
     /// <param name="Deleted">本次共删除的行数。</param>
-    /// <param name="BatchCount">实际执行的删除批次数。</param>
+    /// <param name="BatchCount">实际执行成功的删除批次数。</param>
     /// <param name="HitTimeLimit">是否因总时长上限而提前停止（仍有过期日志待下次清理）。</param>
     /// <param name="Elapsed">本次运行耗时。</param>
     public sealed record ApplicationLogCleanupResult(
@@ -31,5 +31,19 @@ namespace BlazorApp.Api.Services.Logging
         int BatchCount,
         bool HitTimeLimit,
         TimeSpan Elapsed
-    );
+    )
+    {
+        /// <summary>
+        /// 本次运行里没能清理的条目；为空表示全部成功。
+        /// 一个条目失败只跳过它自己（本次不再重试），其余条目照常清理。
+        /// </summary>
+        public IReadOnlyList<ApplicationLogCleanupFailure> Failures { get; init; } =
+            Array.Empty<ApplicationLogCleanupFailure>();
+    }
+
+    /// <summary>一次过期清理运行里失败的一项。</summary>
+    /// <param name="ProjectCode">项目码。</param>
+    /// <param name="Level">日志级别；为 null 表示在列出该项目有哪些级别时就失败了，整个项目本次都没清理。</param>
+    /// <param name="Exception">失败原因。</param>
+    public sealed record ApplicationLogCleanupFailure(string ProjectCode, string? Level, Exception Exception);
 }

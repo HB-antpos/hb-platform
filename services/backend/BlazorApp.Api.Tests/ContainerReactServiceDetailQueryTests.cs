@@ -1214,6 +1214,121 @@ public sealed class ContainerReactServiceDetailQueryTests : IDisposable
     }
 
     [Fact]
+    public async Task AssignProductsAsync_新套装缺整套零售价时应默认取子项零售价合计()
+    {
+        await SeedContainerAsync("C-SET-DEFAULT", "FCIU0000001");
+        await SeedAssignableSetAsync("P-SET-BLANK", "HB137-637", 1, 49.99m, 34.99m, 14.99m);
+        await SeedAssignableSetAsync("P-SET-GIVEN", "HB137-638", 1, 13.99m, 11.99m);
+
+        await CreateService().AssignProductsAsync(
+            "C-SET-DEFAULT",
+            new List<AssignProductItemDto>
+            {
+                new() { ProductCode = "P-SET-BLANK", Quantity = 1m },
+                new() { ProductCode = "P-SET-GIVEN", Quantity = 1m, OEMPrice = 20m },
+            },
+            "increase",
+            null
+        );
+
+        // 与主货号同名的「整套」关系行（价格 999）不能算进合计。
+        Assert.Equal(99.97m, await GetAssignedOemPriceAsync("C-SET-DEFAULT", "P-SET-BLANK"));
+        // 明确给了整套价时以给定值为准。
+        Assert.Equal(20m, await GetAssignedOemPriceAsync("C-SET-DEFAULT", "P-SET-GIVEN"));
+    }
+
+    [Fact]
+    public async Task AssignProductsAsync_不满足条件时不应写入默认整套零售价()
+    {
+        await SeedContainerAsync("C-SET-NO-DEFAULT", "FCIU0000002");
+        await SeedAssignableSetAsync("P-SET-PARTIAL", "HB137-701", 1, 9.99m, null);
+        await SeedAssignableSetAsync("P-MULTI-CODE", "HB137-702", 2, 9.99m, 9.99m);
+        await SeedAssignableSetAsync("P-SET-EXISTING", "HB137-703", 1, 9.99m, 5.99m);
+        // 已建档套装：明细价大于 0 会在整柜提交时回写仓库零售价，不能用默认值覆盖现价。
+        await _localDb.Insertable(
+            new Product { UUID = "U-SET-EXISTING", ProductCode = "P-SET-EXISTING", ItemNumber = "HB137-703" }
+        ).ExecuteCommandAsync();
+
+        await CreateService().AssignProductsAsync(
+            "C-SET-NO-DEFAULT",
+            new List<AssignProductItemDto>
+            {
+                new() { ProductCode = "P-SET-PARTIAL", Quantity = 1m },
+                new() { ProductCode = "P-MULTI-CODE", Quantity = 1m },
+                new() { ProductCode = "P-SET-EXISTING", Quantity = 1m },
+            },
+            "increase",
+            null
+        );
+
+        Assert.Null(await GetAssignedOemPriceAsync("C-SET-NO-DEFAULT", "P-SET-PARTIAL"));
+        Assert.Null(await GetAssignedOemPriceAsync("C-SET-NO-DEFAULT", "P-MULTI-CODE"));
+        Assert.Null(await GetAssignedOemPriceAsync("C-SET-NO-DEFAULT", "P-SET-EXISTING"));
+    }
+
+    [Fact]
+    public async Task AssignProductsAsync_再次发送时应只补空价不覆盖已填整套零售价()
+    {
+        await SeedContainerAsync("C-SET-RESEND", "FCIU0000003");
+        await SeedAssignableSetAsync("P-RESEND-BLANK", "HB137-801", 1, 12.99m, 9.99m);
+        await SeedAssignableSetAsync("P-RESEND-FILLED", "HB137-802", 1, 12.99m, 9.99m);
+        await _localDb.Insertable(new List<ContainerDetail>
+        {
+            new() { DetailCode = "D-RESEND-BLANK", ContainerCode = "C-SET-RESEND", ProductCode = "P-RESEND-BLANK", LoadingPieces = 1m },
+            new() { DetailCode = "D-RESEND-FILLED", ContainerCode = "C-SET-RESEND", ProductCode = "P-RESEND-FILLED", LoadingPieces = 1m, OEMPrice = 18m },
+        }).ExecuteCommandAsync();
+
+        await CreateService().AssignProductsAsync(
+            "C-SET-RESEND",
+            new List<AssignProductItemDto>
+            {
+                new() { ProductCode = "P-RESEND-BLANK", Quantity = 1m },
+                new() { ProductCode = "P-RESEND-FILLED", Quantity = 1m },
+            },
+            "increase",
+            null
+        );
+
+        Assert.Equal(22.98m, await GetAssignedOemPriceAsync("C-SET-RESEND", "P-RESEND-BLANK"));
+        Assert.Equal(18m, await GetAssignedOemPriceAsync("C-SET-RESEND", "P-RESEND-FILLED"));
+    }
+
+    /// <summary>
+    /// 造一个可发送到货柜的国内商品：带一行与主货号同名的「整套」关系，以及若干子项。
+    /// </summary>
+    private async Task SeedAssignableSetAsync(
+        string productCode,
+        string itemNumber,
+        int productType,
+        params decimal?[] childRetailPrices
+    )
+    {
+        await _localDb.Insertable(
+            new DomesticProduct { ProductCode = productCode, HBProductNo = itemNumber, ProductType = productType, IsDeleted = false }
+        ).ExecuteCommandAsync();
+        var relations = new List<DomesticSetProduct>
+        {
+            new() { SetProductCode = $"{productCode}-SELF", ProductCode = productCode, ProductNo = itemNumber, SetProductNo = itemNumber, OEMPrice = 999m },
+        };
+        relations.AddRange(childRetailPrices.Select((price, index) => new DomesticSetProduct
+        {
+            SetProductCode = $"{productCode}-{index + 1:00}",
+            ProductCode = productCode,
+            ProductNo = itemNumber,
+            SetProductNo = $"{itemNumber}-{index + 1:00}",
+            OEMPrice = price,
+        }));
+        await _localDb.Insertable(relations).ExecuteCommandAsync();
+    }
+
+    private async Task<decimal?> GetAssignedOemPriceAsync(string containerCode, string productCode)
+    {
+        var detail = await _localDb.Queryable<ContainerDetail>()
+            .SingleAsync(x => x.ContainerCode == containerCode && x.ProductCode == productCode);
+        return detail.OEMPrice;
+    }
+
+    [Fact]
     public async Task QueryContainerDetailsAsync_应返回仓库分类到明细和商品信息()
     {
         await SeedContainerAsync("C-CATEGORY", "CSLU6099490");

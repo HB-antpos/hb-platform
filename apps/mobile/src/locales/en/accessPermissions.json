@@ -857,6 +857,10 @@
       "name": "View seasonal card stats for all stores",
       "description": "Web admin seasonal card stats: remaining-card totals, stores not yet submitted and each store's submission history."
     },
+    "SeasonalCards.Tasks.Manage": {
+      "name": "Send seasonal card count tasks",
+      "description": "Web admin seasonal card stats: send card count tasks to store managers, and edit, chase or close them."
+    },
     "Store.ManageOperations": {
       "name": "Manage store operations",
       "description": "Manage cashier barcodes on the web admin."

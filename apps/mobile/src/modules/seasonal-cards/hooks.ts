@@ -1,9 +1,11 @@
+import { useEffect, useRef } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   fetchSeasonalCardCatalog,
   fetchSeasonalCardOverview,
   fetchSeasonalCardSubmissionDetail,
   fetchSeasonalCardSubmissions,
+  fetchSeasonalCardTasks,
   submitSeasonalCardBatch,
 } from "@/modules/seasonal-cards/api";
 import { fetchActiveLocalSuppliers } from "@/modules/local-supplier-invoices/api";
@@ -12,6 +14,10 @@ import type {
   SeasonalCardOverviewQuery,
   SeasonalCardSubmissionQuery,
 } from "@/modules/seasonal-cards/types";
+
+/** 任务 30 秒内视为新鲜；前台每 5 分钟取一次，回到前台、收到推送、提交之后立即刷新。 */
+const TASKS_STALE_MS = 30_000;
+const TASKS_REFETCH_INTERVAL_MS = 5 * 60_000;
 
 export function seasonalCardQueryKeys() {
   return {
@@ -30,6 +36,9 @@ export function seasonalCardQueryKeys() {
     submissionsAll: ["seasonalCards", "submissions"] as const,
     submissions: (query: SeasonalCardSubmissionQuery) =>
       ["seasonalCards", "submissions", query] as const,
+    tasksAll: ["seasonalCards", "tasks"] as const,
+    /** 键里带账号：换账号不会读到上一个人的任务。 */
+    tasks: (userGuid: string) => ["seasonalCards", "tasks", userGuid] as const,
     detail: (submissionGuid: string) =>
       ["seasonalCards", "detail", submissionGuid] as const,
   };
@@ -104,17 +113,60 @@ export function useSeasonalCardSubmissionDetail(
   });
 }
 
+export function useSeasonalCardTasks({
+  userGuid,
+  enabled,
+  polling = false,
+}: {
+  userGuid: string;
+  enabled: boolean;
+  polling?: boolean;
+}) {
+  return useQuery({
+    queryKey: seasonalCardQueryKeys().tasks(userGuid),
+    enabled: enabled && Boolean(userGuid),
+    queryFn: fetchSeasonalCardTasks,
+    staleTime: TASKS_STALE_MS,
+    refetchInterval: polling ? TASKS_REFETCH_INTERVAL_MS : false,
+  });
+}
+
+/** Shell 布局用：首页红色数字和弹窗共用这一份，只在前台轮询，回到前台立即刷新。 */
+export function useSeasonalCardTaskFeed({
+  userGuid,
+  enabled,
+  appActive,
+}: {
+  userGuid: string;
+  enabled: boolean;
+  appActive: boolean;
+}) {
+  const query = useSeasonalCardTasks({ userGuid, enabled, polling: appActive });
+  const { refetch } = query;
+  const wasActive = useRef(appActive);
+  useEffect(() => {
+    const resumed = appActive && !wasActive.current;
+    wasActive.current = appActive;
+    // 首次挂载由 useQuery 自己取；refetch 会无视 enabled，没有任务功能的账号不能去请求。
+    if (resumed && enabled) {
+      void refetch();
+    }
+  }, [appActive, enabled, refetch]);
+  return query;
+}
+
 export function useSubmitSeasonalCardBatch() {
   const queryClient = useQueryClient();
   const keys = seasonalCardQueryKeys();
 
   return useMutation({
     mutationFn: (payload: SeasonalCardBatchPayload) => submitSeasonalCardBatch(payload),
-    // 成功或被拒（有人抢先提交 / 数量无变化）后，总览与历史都可能已过期，统一失效重拉。
+    // 成功或被拒（有人抢先提交 / 数量无变化）后，总览、历史和任务进度都可能已过期，统一失效重拉。
     onSettled: async () => {
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: keys.overviewAll }),
         queryClient.invalidateQueries({ queryKey: keys.submissionsAll }),
+        queryClient.invalidateQueries({ queryKey: keys.tasksAll }),
       ]);
     },
   });

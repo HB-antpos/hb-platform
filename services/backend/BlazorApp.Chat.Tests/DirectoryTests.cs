@@ -189,7 +189,20 @@ public sealed class DirectoryTests
     public async Task 打开选人页先补同步_后台刚授权的人马上选得到_店员打开不触发()
     {
         await using var scenario = await ChatScenario.StartAsync();
+
+        // 服务一启动会自己同步一次人员目录（这里的主后台默认连不上，所以这一次是失败的）。
+        // .NET 10 起后台服务整段在后台线程上跑，这一次不保证在 CreateClient 返回前问完主后台：
+        // 先等它问完，再换上计数器，下面数到的才只是「打开选人页」触发的同步。
+        var offline = scenario.App.MainApi.OnDirectory;
+        var startupSyncAsked = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        scenario.App.MainApi.OnDirectory = () =>
+        {
+            startupSyncAsked.TrySetResult();
+            return offline();
+        };
         var hq = scenario.As("hq");
+        await startupSyncAsked.Task.WaitAsync(TimeSpan.FromSeconds(30));
+
         var asked = 0;
         var directory = ChatScenario.DefaultDirectory;
         scenario.App.MainApi.OnDirectory = () =>
