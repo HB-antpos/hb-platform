@@ -208,6 +208,8 @@ public static class WindowsUpdateAgentRegistration
 // 中文注释：夜间无人值守安装：窗口内（默认本机 18:00-次日 08:00，周四 20:00-次日 08:00）只要有更新且收银机空闲，就直接拉起静默安装器，
 // 不管当前是否显示强更遮罩、是否有收银员登录。白天的提示与确认流程不受影响。
 // 当天日结保存后、收银员已登出时（IPostDailyCloseMaintenanceWindow）也算在窗口内，早关门的门店不必等到 18:00。
+// 白天只要没有收银员登录（开机后停在登录框、收银员登出后）同样算在窗口内：没人在用就不必等到晚上；
+// 照样要连续两轮空闲、能免 UAC 安装才拉起安装器。有收银员登录的白天仍然只提示、不自动安装。
 public sealed class AppUpdateUnattendedInstallScheduler(
     IAppUpdateCoordinator coordinator,
     IAppUpdateInstallSafetyGuard safetyGuard,
@@ -215,7 +217,8 @@ public sealed class AppUpdateUnattendedInstallScheduler(
     AppUpdateUnattendedInstallOptions options,
     TimeProvider? timeProvider = null,
     Func<TimeSpan, CancellationToken, Task>? delayAsync = null,
-    IPostDailyCloseMaintenanceWindow? postDailyCloseWindow = null) : IDisposable
+    IPostDailyCloseMaintenanceWindow? postDailyCloseWindow = null,
+    ICashierSessionContext? cashierSessionContext = null) : IDisposable
 {
     public static readonly TimeSpan TickInterval = TimeSpan.FromMinutes(5);
 
@@ -269,8 +272,11 @@ public sealed class AppUpdateUnattendedInstallScheduler(
         try
         {
             var localNow = _timeProvider.GetLocalNow();
-            if (!options.IsWithinWindow(localNow.DateTime) && postDailyCloseWindow?.IsOpen != true)
+            if (!options.IsWithinWindow(localNow.DateTime) &&
+                postDailyCloseWindow?.IsOpen != true &&
+                !IsSignedOutRegister())
             {
+                // 中文注释：白天有收银员登录即走到这里；登录会清掉空闲计数，登出后要重新累计两轮。
                 ResetWindowState();
                 return;
             }
@@ -368,6 +374,13 @@ public sealed class AppUpdateUnattendedInstallScheduler(
                 _nextAttemptUtc = utcNow + RetryInterval;
                 return;
         }
+    }
+
+    // 中文注释：没有收银员登录的收银机不分时段都可以自动安装。自动安装被配置关闭（off / Debug 构建）时不生效；
+    // 没注入登录状态（旧的构造方式）时按原来只看时段的口径。
+    private bool IsSignedOutRegister()
+    {
+        return options.IsEnabled && cashierSessionContext is { CurrentSession: null };
     }
 
     private void ResetWindowState()
