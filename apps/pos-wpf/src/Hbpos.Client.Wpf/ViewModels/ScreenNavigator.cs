@@ -741,7 +741,9 @@ internal sealed class ScreenNavigator
             ShowInstallmentCreateAsync,
             // 「返回」按分期中心当前的去向分流：历史页入口回历史页，付款页入口回付款页。
             BackFromInstallmentCenter,
-            _printInstallmentRefundVouchersAsync);
+            _printInstallmentRefundVouchersAsync,
+            // 作废二次确认用同一个全局确认弹窗服务。
+            _confirmationDialogService);
         viewModel.PrintInstallmentReceiptAsync = _printInstallmentReceiptAsync;
         return viewModel;
     }

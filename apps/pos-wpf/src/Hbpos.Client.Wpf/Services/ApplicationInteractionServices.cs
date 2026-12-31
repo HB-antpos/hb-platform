@@ -21,6 +21,12 @@ public interface IConfirmationDialogService
 
     Task<bool> ConfirmInstallmentPickupAfterPaidOffAsync();
 
+    /// <summary>
+    /// 分期「作废」（不退款）前的二次确认；message 由分期中心按语言拼好（含已收金额不退还的说明）。
+    /// 默认不确认（不作废）——缺实现时宁可不执行这个不可逆动作。
+    /// </summary>
+    Task<bool> ConfirmInstallmentVoidAsync(string message) => Task.FromResult(false);
+
     Task<bool> ConfirmLinklySettlementAsync(DateTime businessDate);
 
     /// <summary>日结保存前的营业日期 / 重复保存确认；message 由日结页按语言拼好。默认不确认（不保存）。</summary>
@@ -192,6 +198,15 @@ public sealed class WpfConfirmationDialogService :
             "payment.installment.confirmPickupAfterPaidOff.message",
             "common.confirm",
             isDestructive: false);
+
+    public Task<bool> ConfirmInstallmentVoidAsync(string message) =>
+        ShowAsync(
+            "installment.center.void.confirm.title",
+            "installment.center.void.confirm.message",
+            "installment.center.action.void",
+            // 作废不可逆、不退款：标红的危险确认，默认焦点在取消按钮（见 MainWindow 的确认遮罩）。
+            isDestructive: true,
+            messageOverride: message);
 
     public Task<bool> ConfirmLinklySettlementAsync(DateTime businessDate) =>
         ShowAsync(

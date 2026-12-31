@@ -1196,6 +1196,9 @@
   <data name="installment.center.action.cancel" xml:space="preserve"><value>Cancel and Refund</value></data>
   <data name="installment.center.action.cancelToVoucher" xml:space="preserve"><value>Cancel and Refund as Voucher</value></data>
   <data name="installment.center.action.void" xml:space="preserve"><value>Void</value></data>
+  <data name="installment.center.void.confirm.title" xml:space="preserve"><value>Void lay-by</value></data>
+  <data name="installment.center.void.confirm.message" xml:space="preserve"><value>Voiding does not refund; use it only for an incorrect lay-by that needs no refund.</value></data>
+  <data name="installment.center.void.confirm.paidNotRefunded" xml:space="preserve"><value>The {0:C2} already collected on this lay-by will not be refunded.</value></data>
   <data name="installment.center.action.confirmPickup" xml:space="preserve"><value>Confirm Pickup</value></data>
   <data name="installment.center.search" xml:space="preserve"><value>Search order no., name, or phone</value></data>
   <data name="installment.center.offline" xml:space="preserve"><value>Offline mode only supports local cached lay-by orders.</value></data>

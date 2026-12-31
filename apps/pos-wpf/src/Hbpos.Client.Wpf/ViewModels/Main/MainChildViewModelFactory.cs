@@ -217,7 +217,8 @@ internal sealed class MainChildViewModelFactory
         PosSessionState session,
         Func<PosCartServiceSnapshot?, Task> showInstallmentCreateAsync,
         Action showCashPayment,
-        Func<Guid, Task<string?>>? printRefundVouchersAsync = null)
+        Func<Guid, Task<string?>>? printRefundVouchersAsync = null,
+        IConfirmationDialogService? confirmationDialogService = null)
     {
         return new InstallmentCenterViewModel(
             _installmentOrderService,
@@ -230,7 +231,8 @@ internal sealed class MainChildViewModelFactory
             _enforceCashierPermissions,
             _operationAuditLogger,
             _operationAuthorizationService,
-            printRefundVouchersAsync);
+            printRefundVouchersAsync,
+            confirmationDialogService);
     }
 
     public InstallmentCreateViewModel CreateInstallmentCreateViewModel(

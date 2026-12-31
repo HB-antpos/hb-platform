@@ -413,7 +413,9 @@ public sealed class InstallmentCenterViewModelTests
             CreateSession(),
             _ => Task.CompletedTask,
             () => { },
-            operationAuditLogger: auditLogger);
+            operationAuditLogger: auditLogger,
+            // 作废需要二次确认；这里确认通过，断言作废仍照常调用服务端。
+            confirmationDialogService: new FakeVoidConfirmationDialogService(confirm: true));
 
         await viewModel.LoadAsync();
 
@@ -433,6 +435,165 @@ public sealed class InstallmentCenterViewModelTests
             ["CANCEL_WITH_REFUND", "VOID"],
             auditLogger.Events.Select(auditEvent => auditEvent.ReasonCode));
         Assert.Equal("客户改主意", service.LastVoidReason);
+    }
+
+    [Fact]
+    public async Task Void_requires_confirmation_and_message_states_amount_already_collected_is_not_refunded()
+    {
+        var targetOrder = CreateOrder("IO-VOID", "张三", "0400111222", "待补款", canVoidCancel: true);
+        var service = new FakeInstallmentOrderService
+        {
+            Orders = [targetOrder],
+            VoidCancelResult = new InstallmentOrderActionResult(true, "已作废")
+        };
+        var confirm = new FakeVoidConfirmationDialogService(confirm: true);
+        var viewModel = new InstallmentCenterViewModel(
+            service,
+            CreateSession(),
+            _ => Task.CompletedTask,
+            () => { },
+            confirmationDialogService: confirm);
+        await viewModel.LoadAsync();
+
+        await viewModel.VoidCancelCommand.ExecuteAsync(null);
+
+        // 确认通过后才真正作废，且作废的是确认框里显示的那一单。
+        Assert.Equal(1, confirm.VoidConfirmCount);
+        Assert.Equal(targetOrder.OrderId, service.LastVoidOrderId);
+        // 文案含「不退款」口径，并写明本单已收金额（CreateOrder 的已收为 30）不会退还。
+        Assert.NotNull(confirm.LastVoidMessage);
+        Assert.Contains("refund", confirm.LastVoidMessage!, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("30", confirm.LastVoidMessage!);
+    }
+
+    [Fact]
+    public async Task Void_confirmation_omits_amount_when_nothing_collected_yet()
+    {
+        // 已收为 0 的进行中单：确认文案不显示金额，避免误导。
+        var zeroPaidOrder = new InstallmentOrderSummary(
+            Guid.NewGuid(), "IO-VOID-0", "张三", "0400111222",
+            120m, 0m, 0m, 120m, 0,
+            false, false, false, true, "待补款", "POS-01", DateTimeOffset.Now);
+        var service = new FakeInstallmentOrderService
+        {
+            Orders = [zeroPaidOrder],
+            VoidCancelResult = new InstallmentOrderActionResult(true, "已作废")
+        };
+        var confirm = new FakeVoidConfirmationDialogService(confirm: true);
+        var viewModel = new InstallmentCenterViewModel(
+            service,
+            CreateSession(),
+            _ => Task.CompletedTask,
+            () => { },
+            confirmationDialogService: confirm);
+        await viewModel.LoadAsync();
+
+        await viewModel.VoidCancelCommand.ExecuteAsync(null);
+
+        Assert.Equal(zeroPaidOrder.OrderId, service.LastVoidOrderId);
+        Assert.NotNull(confirm.LastVoidMessage);
+        // 只有「不退款」的基础口径，不含「已收金额不退还」那句。
+        Assert.DoesNotContain("collected", confirm.LastVoidMessage!, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task Void_cancelled_at_confirmation_does_not_call_service_and_keeps_reason_and_state()
+    {
+        var targetOrder = CreateOrder("IO-VOID-NO", "张三", "0400111222", "待补款", canVoidCancel: true);
+        var service = new FakeInstallmentOrderService { Orders = [targetOrder] };
+        var confirm = new FakeVoidConfirmationDialogService(confirm: false);
+        var viewModel = new InstallmentCenterViewModel(
+            service,
+            CreateSession(),
+            _ => Task.CompletedTask,
+            () => { },
+            confirmationDialogService: confirm);
+        await viewModel.LoadAsync();
+        viewModel.VoidReason = "录错了";
+
+        await viewModel.VoidCancelCommand.ExecuteAsync(null);
+
+        // 取消确认：不调用服务端、原因输入保留、选中订单不变。
+        Assert.Equal(1, confirm.VoidConfirmCount);
+        Assert.Equal(Guid.Empty, service.LastVoidOrderId);
+        Assert.Equal("录错了", viewModel.VoidReason);
+        Assert.Same(targetOrder, viewModel.SelectedOrder);
+    }
+
+    [Fact]
+    public async Task Void_does_not_void_a_different_order_when_selection_changes_during_confirmation()
+    {
+        var orderA = CreateOrder("IO-A", "张三", "0400111222", "待补款", canVoidCancel: true);
+        var orderB = CreateOrder("IO-B", "李四", "0400222333", "待补款", canVoidCancel: true);
+        var service = new FakeInstallmentOrderService
+        {
+            Orders = [orderA, orderB],
+            VoidCancelResult = new InstallmentOrderActionResult(true, "已作废")
+        };
+        InstallmentCenterViewModel? viewModelRef = null;
+        // 确认框出现时切到另一单 B：确认通过后不得作废任何一单（A 已不再选中，B 不是确认的那一单）。
+        var confirm = new FakeVoidConfirmationDialogService(confirm: true, onShown: () => viewModelRef!.SelectedOrder = orderB);
+        var viewModel = new InstallmentCenterViewModel(
+            service,
+            CreateSession(),
+            _ => Task.CompletedTask,
+            () => { },
+            confirmationDialogService: confirm);
+        viewModelRef = viewModel;
+        await viewModel.LoadAsync();
+        viewModel.SelectedOrder = orderA;
+
+        await viewModel.VoidCancelCommand.ExecuteAsync(null);
+
+        Assert.Equal(Guid.Empty, service.LastVoidOrderId);
+    }
+
+    [Fact]
+    public async Task Void_does_not_run_when_view_model_is_disposed_during_confirmation()
+    {
+        var targetOrder = CreateOrder("IO-VOID-DISPOSED", "张三", "0400111222", "待补款", canVoidCancel: true);
+        var service = new FakeInstallmentOrderService
+        {
+            Orders = [targetOrder],
+            VoidCancelResult = new InstallmentOrderActionResult(true, "已作废")
+        };
+        InstallmentCenterViewModel? viewModelRef = null;
+        // 确认期间视图模型被释放（清屏）：确认通过后也不得作废。
+        var confirm = new FakeVoidConfirmationDialogService(confirm: true, onShown: () => viewModelRef!.Dispose());
+        var viewModel = new InstallmentCenterViewModel(
+            service,
+            CreateSession(),
+            _ => Task.CompletedTask,
+            () => { },
+            confirmationDialogService: confirm);
+        viewModelRef = viewModel;
+        await viewModel.LoadAsync();
+
+        await viewModel.VoidCancelCommand.ExecuteAsync(null);
+
+        Assert.Equal(Guid.Empty, service.LastVoidOrderId);
+    }
+
+    [Fact]
+    public async Task Void_still_requires_supervisor_authorization_after_confirmation()
+    {
+        var targetOrder = CreateOrder("IO-VOID-NOPERM", "张三", "0400111222", "待补款", canVoidCancel: true);
+        var service = new FakeInstallmentOrderService { Orders = [targetOrder] };
+        // 收银员会话没有「分期取消」权限，且没有配置授权服务：确认通过后授权仍然被拒。
+        var session = CreateSession() with { CashierSession = CreateCashierSession() };
+        var confirm = new FakeVoidConfirmationDialogService(confirm: true);
+        var viewModel = new InstallmentCenterViewModel(
+            service,
+            session,
+            _ => Task.CompletedTask,
+            () => { },
+            confirmationDialogService: confirm);
+        await viewModel.LoadAsync();
+
+        await viewModel.VoidCancelCommand.ExecuteAsync(null);
+
+        Assert.Equal(1, confirm.VoidConfirmCount);
+        Assert.Equal(Guid.Empty, service.LastVoidOrderId);
     }
 
     [Fact]
@@ -1469,6 +1630,39 @@ public sealed class InstallmentCenterViewModelTests
         {
             Events.Add(auditEvent);
         }
+    }
+
+    // 作废二次确认的测试替身：记录是否被调用与文案，可配置确认结果，并可在弹出瞬间执行回调（模拟切单 / 释放）。
+    private sealed class FakeVoidConfirmationDialogService : IConfirmationDialogService
+    {
+        private readonly bool _confirm;
+        private readonly Action? _onShown;
+
+        public FakeVoidConfirmationDialogService(bool confirm = true, Action? onShown = null)
+        {
+            _confirm = confirm;
+            _onShown = onShown;
+        }
+
+        public int VoidConfirmCount { get; private set; }
+
+        public string? LastVoidMessage { get; private set; }
+
+        public Task<bool> ConfirmInstallmentVoidAsync(string message)
+        {
+            VoidConfirmCount++;
+            LastVoidMessage = message;
+            _onShown?.Invoke();
+            return Task.FromResult(_confirm);
+        }
+
+        public Task<bool> ConfirmExitApplicationAsync() => Task.FromResult(false);
+        public Task<bool> ConfirmResetTestSalesDataAsync() => Task.FromResult(false);
+        public Task<bool> ConfirmInstallmentFullFirstPaymentAsync() => Task.FromResult(false);
+        public Task<bool> ConfirmInstallmentPickupAfterPaidOffAsync() => Task.FromResult(false);
+        public Task<bool> ConfirmLinklySettlementAsync(DateTime businessDate) => Task.FromResult(false);
+        public Task<bool> ConfirmHeldOrderCancellationAsync() => Task.FromResult(false);
+        public Task<bool> ConfirmOrderDateRangeReuploadAsync(int orderCount, int batchCount, DateTime dateFrom, DateTime dateTo) => Task.FromResult(false);
     }
 
     private sealed class ApprovedCardTerminalClient(
