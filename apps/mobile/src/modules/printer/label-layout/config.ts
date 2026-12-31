@@ -8,7 +8,9 @@ export type JsLabelPlatform = "android" | "ios";
  * 每个平台、每种标签是否改走 JS 排版。真机对纸确认与旧版一致后改成 true 发 OTA；有问题改回 false 再发 OTA 回退。
  * 只在新原生包（getLabelRenderInfo 可用）上生效，旧包始终走原生排版。
  * - 安卓：2026-11-23 TC26 对纸包（每次先 JS 后原生两张）6 种全部一致，已全开；
- * - iOS：还没在 iPhone 上对纸，先保持原生排版，等 iOS 新包进 TestFlight 对纸后再开。
+ * - iOS：还没在 iPhone 上对纸，先保持原生排版，等 iOS 新包进 TestFlight 对纸后再开；
+ *   清货标签例外（2027-01-01 打开）：iOS 原生没有清货位图排版，旧路径是纯文字 CPCL + 一维码，和 PDA 完全两样，
+ *   改走 JS 排版后与 PDA 同一份版式（二维码 + 位图文字）。渲染失败时仍回退旧的纯文字 CPCL。
  */
 export const JS_LABEL_LAYOUT: Readonly<Record<JsLabelPlatform, Readonly<Record<JsLabelKind, boolean>>>> = {
   android: {
@@ -22,7 +24,7 @@ export const JS_LABEL_LAYOUT: Readonly<Record<JsLabelPlatform, Readonly<Record<J
   ios: {
     product: false,
     discount: false,
-    clearance: false,
+    clearance: true,
     bigDiscount: false,
     warehouseProduct: false,
     warehouseLocation: false,
