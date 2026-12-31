@@ -41,7 +41,7 @@ internal sealed class NativeAdvertisementVideoHost : HwndHost, IAdvertisementVid
     private readonly List<UIElement> _overlays = [];
 
     public NativeAdvertisementVideoHost(Color background, double cornerRadius)
-        : this(background, cornerRadius, AdvertisementVideoThread.Shared, static notify => new MfpVideoSession(notify))
+        : this(background, cornerRadius, AdvertisementVideoPlayerFactory.VideoThreads.Current, static notify => new MfpVideoSession(notify))
     {
     }
 

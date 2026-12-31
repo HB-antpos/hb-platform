@@ -54,6 +54,9 @@ internal static class AdvertisementVideoPlayerFactory
     // 用 static：副屏插拔会重建客显视图，回退状态要跟着进程走；客显在 UI 线程，不需要额外同步。
     internal static readonly NativeVideoPlayerFallback NativeFallback = new();
 
+    internal static readonly AdvertisementVideoThreadProvider VideoThreads =
+        new(AdvertisementVideoThreadProvider.DefaultStuckThreshold);
+
     internal static bool UseNativePlayer =>
         Preference == AdvertisementVideoPlayerPreference.Native
         && !NativeFallback.IsDisabled

@@ -406,6 +406,9 @@ public partial class CustomerDisplayView : UserControl
 
     private void StartVideoPlayer(Uri mediaUri, AdvertisementPlaybackItemDto? advertisement)
     {
+        // 忙时购物车空 ↔ 非空不断切换广告，30 秒超时总被重新计时，所以每次开新视频前也要检查线程有没有卡死。
+        RecoverStuckVideoThread(advertisement);
+
         // 每条视频新建一个播放器、播完销毁：复用同一个控件换源时，显卡硬解码器可能残留上一条视频的状态，
         // 实测多条视频轮播会花屏或卡住打不开，而单独播任意一条都正常。
         var player = AdvertisementVideoPlayerFactory.Create(ResolveVideoBackgroundColor(), PromotionPanelInnerCornerRadius);
@@ -711,6 +714,21 @@ public partial class CustomerDisplayView : UserControl
             + DescribeAdvertisement(_activeVideoAdvertisement, _activeVideoUri));
     }
 
+    /// <summary>原生播放器的视频线程卡死时换一条新的，后面的视频才打得开；返回 true 表示刚换过。</summary>
+    private static bool RecoverStuckVideoThread(AdvertisementPlaybackItemDto? advertisement)
+    {
+        if (!AdvertisementVideoPlayerFactory.UseNativePlayer
+            || AdvertisementVideoPlayerFactory.VideoThreads.ReplaceIfStuck() is not { } detail)
+        {
+            return false;
+        }
+
+        ConsoleLog.WriteWarning(
+            LogCategory,
+            $"advertisement video thread replaced {detail} {DescribeAdvertisement(advertisement, null)}");
+        return true;
+    }
+
     private void RunAfterCurrentVideoEvent(Action action)
     {
         var player = _activeVideoPlayer;
@@ -737,7 +755,12 @@ public partial class CustomerDisplayView : UserControl
 
         var advertisement = _activeVideoAdvertisement;
         var naturalDuration = player.NaturalDuration;
-        RecordNativeOpenFailure("open-timeout");
+        // 线程卡死不是「这台机器放不了」：换一条线程就能恢复，不计入打不开次数，否则会一直用占 CPU 的 MediaElement 直到重启。
+        if (!RecoverStuckVideoThread(advertisement))
+        {
+            RecordNativeOpenFailure("open-timeout");
+        }
+
         var alreadyRetried = advertisement is not null
             && string.Equals(advertisement.Id, _videoTimeoutRetriedAdvertisementId, StringComparison.Ordinal);
         var action = ResolveVideoTimeoutAction(

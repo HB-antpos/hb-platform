@@ -86,6 +86,43 @@ public sealed class AdvertisementVideoHostTests
         });
     }
 
+    [Fact]
+    public void Next_video_opens_after_the_previous_player_never_finishes_closing()
+    {
+        RunInSta(() =>
+        {
+            var threads = new AdvertisementVideoThreadProvider(TimeSpan.Zero);
+            using var source = new HwndSource(new HwndSourceParameters("advertisement-video-test", 200, 100) { WindowStyle = 0 });
+            var container = new Border();
+            source.RootVisual = container;
+            var stuck = new FakeVideoSession();
+            var stuckHost = new NativeAdvertisementVideoHost(Colors.White, 0, threads.Current, _ => stuck);
+            container.Child = stuckHost;
+            stuckHost.Play(new Uri("https://example.test/stuck.mp4"));
+            PumpUntil(() => stuck.Hwnd != IntPtr.Zero);
+            stuckHost.Close();
+            container.Child = null;
+            Assert.True(stuck.ShutdownStarted.Wait(AsyncTestWaitSupport.DefaultTimeout));
+
+            Assert.Contains($"stuckAction={nameof(NativeAdvertisementVideoHost.Close)} running=True", threads.ReplaceIfStuck());
+            var next = new FakeVideoSession();
+            next.AllowShutdown.Set();
+            var nextHost = new NativeAdvertisementVideoHost(Colors.White, 0, threads.Current, _ => next);
+            container.Child = nextHost;
+            nextHost.Play(new Uri("https://example.test/next.mp4"));
+
+            // 上一个播放器仍卡在关闭里，下一条也必须能开始。
+            PumpUntil(() => next.Hwnd != IntPtr.Zero);
+            Assert.True(IsWindow(stuck.Hwnd));
+
+            stuck.AllowShutdown.Set();
+            PumpUntil(() => !IsWindow(stuck.Hwnd));
+            nextHost.Close();
+            container.Child = null;
+            PumpUntil(() => !IsWindow(next.Hwnd));
+        });
+    }
+
     private sealed class FakeVideoSession : INativeVideoSession
     {
         private long _hwnd;
