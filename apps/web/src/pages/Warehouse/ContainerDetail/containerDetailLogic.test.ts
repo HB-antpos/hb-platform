@@ -70,6 +70,7 @@ import {
   calculateContainerDetailImportPrice,
   calculateContainerFreight,
   calculateContainerSetCodePurchasePrice,
+  resolveContainerSetDefaultRetailPrice,
   calculateContainerDetailTransportCost,
   calculateContainerDetailUnitTransportCost,
   cancelContainerDetailAppendRequest,
@@ -4505,6 +4506,31 @@ assertDeepEqual(
 assertEqual(calculateContainerSetCodePurchasePrice(undefined, 4.99, 20.97), undefined, '缺少主商品进口价格时不自动分摊套装子项进货价')
 assertEqual(calculateContainerSetCodePurchasePrice(0, 4.99, 20.97), undefined, '主商品进口价格为 0 时不自动分摊套装子项进货价')
 assertEqual(calculateContainerSetCodePurchasePrice(6.1, 4.99, 0), undefined, '子项价格合计为 0 时不自动分摊套装子项进货价')
+{
+  const newSetRow = { id: 105, hguid: 'set-default', 是否新商品: true, 商品信息: { 货号: 'HB137-637', 商品类型: '套装商品' } } as ContainerDetail
+  const children = [
+    // 与主货号同名的「整套」行，即使有价格也不能算进合计
+    { setItemNumber: 'HB137-637', retailPrice: 999 },
+    { setItemNumber: 'HB137-637-01', retailPrice: 49.99 },
+    { setItemNumber: 'HB137-637-02', retailPrice: 34.99 },
+    { setItemNumber: 'HB137-637-03', retailPrice: 14.99 },
+  ]
+  assertEqual(resolveContainerSetDefaultRetailPrice(newSetRow, children), 99.97, '新套装缺整套价时应取子项零售价合计')
+  assertEqual(resolveContainerSetDefaultRetailPrice({ ...newSetRow, 贴牌价格: 0 }, children), 99.97, '整套价为 0 视同未填')
+  assertEqual(resolveContainerSetDefaultRetailPrice({ ...newSetRow, 贴牌价格: 88 }, children), undefined, '已填整套价时不覆盖')
+  assertEqual(resolveContainerSetDefaultRetailPrice({ ...newSetRow, 是否新商品: false }, children), undefined, '已建档套装不给默认价')
+  assertEqual(
+    resolveContainerSetDefaultRetailPrice({ ...newSetRow, 商品信息: { 货号: 'HB137-637', 商品类型: '多码商品' } } as ContainerDetail, children),
+    undefined,
+    '多码商品的各条码是同一件商品，不能相加',
+  )
+  assertEqual(
+    resolveContainerSetDefaultRetailPrice(newSetRow, [...children, { setItemNumber: 'HB137-637-04' }]),
+    undefined,
+    '有子项缺价时不给默认价，避免整套价偏低',
+  )
+  assertEqual(resolveContainerSetDefaultRetailPrice(newSetRow, children.slice(0, 1)), undefined, '没有子项时不给默认价')
+}
 assertEqual(pageSource.includes('value={row.调整浮率}'), true, '调整浮率输入框应受控，批量应用后立即刷新显示')
 assertEqual(pageSource.includes('defaultValue={row.调整浮率}'), false, '调整浮率输入框不能使用 defaultValue')
 assertEqual(

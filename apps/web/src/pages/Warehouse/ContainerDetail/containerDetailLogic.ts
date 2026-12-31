@@ -1,4 +1,4 @@
-import type { ContainerDetail, ContainerDetailQuery, ContainerDetailQueryResult, ContainerMain, UpdateContainerDetailRequest } from '../../../types/container'
+import type { ContainerDetail, ContainerDetailQuery, ContainerDetailQueryResult, ContainerDomesticSetCodeItem, ContainerMain, UpdateContainerDetailRequest } from '../../../types/container'
 import type { PushProductsToHqItem, PushProductsToHqResult } from '../../../types/posProduct'
 import type { ProductImageDescriptionItem } from '../../../services/productDescriptionService'
 
@@ -2374,6 +2374,29 @@ export function calculateContainerSetCodePurchasePrice(
 
   // 套装子项进货价按子项售价占比，从货柜明细当前主商品进口价中分摊。
   return roundToDigits((mainPurchasePrice * itemRetailPrice) / totalRetailPrice, 2)
+}
+
+/**
+ * 新套装的默认整套零售价：没填整套价时取子项零售价合计；不该给默认价时返回 undefined。
+ * 口径与后端 LoadDefaultSetRetailPricesAsync 一致：
+ * - 只给未建档的套装：已建档商品以仓库零售价为准，默认价会在整柜提交时盖掉现价；
+ * - 与主货号同名的行代表「整套」本身，不是子项，不参与合计；
+ * - 没有子项或有子项缺价时不给，避免只加一部分得到偏低的整套价。
+ */
+export function resolveContainerSetDefaultRetailPrice(
+  row: ContainerDetail,
+  items: ReadonlyArray<Pick<ContainerDomesticSetCodeItem, 'setItemNumber' | 'retailPrice'>>,
+): number | undefined {
+  if (!row.是否新商品 || getContainerDetailProductType(row) !== '套装商品') return undefined
+  if ((resolveContainerDetailOemPrice(row) ?? 0) > 0) return undefined
+
+  const mainItemNumber = normalizeMatchKey(getContainerDetailItemNumber(row))
+  const childPrices = items
+    .filter((item) => !mainItemNumber || normalizeMatchKey(item.setItemNumber) !== mainItemNumber)
+    .map((item) => item.retailPrice ?? 0)
+  if (!childPrices.length || childPrices.some((price) => !(price > 0))) return undefined
+
+  return roundToDigits(childPrices.reduce((sum, price) => sum + price, 0), 2)
 }
 
 export function buildContainerDetailFloatRateUpdates(

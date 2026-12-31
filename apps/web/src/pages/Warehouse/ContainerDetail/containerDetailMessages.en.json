@@ -30,7 +30,8 @@
       "describingFromImages": "Generating English names from photos {{done}}/{{total}}…",
       "imageNamesPending": "Generated {{count}} English names ({{image}} from photos, {{text}} by text translation). Click Save Details to submit them.",
       "imageNamesFailed": "{{count}} items got no English name (no photo and no Chinese name, or the request failed)",
-      "imageNamesRequestFailed": "Failed to generate English names from photos"
+      "imageNamesRequestFailed": "Failed to generate English names from photos",
+      "setRetailPriceDefaulted": "This-time retail price was filled with the sum of the set items (${{price}}). Click Save Details to submit it."
     },
     "text": {
       "createProductsPushToHqAfterCreate": "Also update the HQ database after creation"

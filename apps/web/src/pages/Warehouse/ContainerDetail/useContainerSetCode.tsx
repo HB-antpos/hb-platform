@@ -32,6 +32,8 @@ type ContainerSetCodePriceEdits = Record<string, { retailPrice?: number | null; 
 interface UseContainerSetCodeOptions {
   /** 当前用户权限 */
   canEditContainer: boolean
+  /** 子项价格保存成功后回调；items 已合并本次保存的零售价。 */
+  onPricesSaved?: (row: ContainerDetail, items: ContainerDomesticSetCodeItem[]) => void
 }
 
 interface UseContainerSetCodeReturn {
@@ -124,6 +126,7 @@ function buildSetCodeAutoPurchasePriceEdits(
 
 export default function useContainerSetCode({
   canEditContainer,
+  onPricesSaved,
 }: UseContainerSetCodeOptions): UseContainerSetCodeReturn {
   const { t } = useTranslation()
   const [setCodeModalOpen, setSetCodeModalOpen] = useState(false)
@@ -251,6 +254,11 @@ export default function useContainerSetCode({
       await updateContainerDomesticSetCodePrices(productCode, changedSetCodePriceItems)
       message.success(t('containers.setCode.saveSuccess'))
       if (setCodeModalRow) {
+        // 直接用本次保存的值，不等重新加载：弹窗中途被关掉时重新加载会中止。
+        onPricesSaved?.(setCodeModalRow, setCodeItems.map((item) => {
+          const retailPrice = setCodePriceEdits[getSetCodeRowKey(item)]?.retailPrice
+          return retailPrice === undefined ? item : { ...item, retailPrice: retailPrice ?? undefined }
+        }))
         await loadSetCodeItems(setCodeModalRow, setCodeManualPurchasePriceKeys)
       }
     } catch (error) {
