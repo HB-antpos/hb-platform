@@ -2,7 +2,8 @@
   "containers": {
     "fields": {
       "lastImportPriceSnapshot": "上次进口价",
-      "lastOemPriceSnapshot": "上次零售价"
+      "lastOemPriceSnapshot": "上次零售价",
+      "markupRate": "本次零售价/本次进货价"
     },
     "modals": {
       "recalculateCostsAfterDeleteNote": "删除明细后货柜总体积已变化，其余明细的运输成本和进口价格需要按新的总体积重算。",

@@ -2,7 +2,8 @@
   "containers": {
     "fields": {
       "lastImportPriceSnapshot": "Last Import Price",
-      "lastOemPriceSnapshot": "Last RRP"
+      "lastOemPriceSnapshot": "Last RRP",
+      "markupRate": "RRP/Import Price"
     },
     "modals": {
       "recalculateCostsAfterDeleteNote": "Deleting details changed the container total volume. Transport cost and import price of the remaining details need to be recalculated with the new total volume.",

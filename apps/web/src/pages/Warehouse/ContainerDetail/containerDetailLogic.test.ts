@@ -72,6 +72,8 @@ import {
   calculateContainerSetCodePurchasePrice,
   resolveContainerSetDefaultRetailPrice,
   calculateContainerDetailTransportCost,
+  calculateContainerDetailMarkupRate,
+  resolveContainerDetailMarkupLevel,
   calculateContainerDetailUnitTransportCost,
   cancelContainerDetailAppendRequest,
   cancelContainerDetailReadAheadRequest,
@@ -251,6 +253,7 @@ assertDeepEqual(
     'floatRate',
     'middlePackQuantity',
     'importPrice',
+    'markupRate',
     'lastImportPrice',
     'lastOEMPrice',
     'productType',
@@ -699,6 +702,7 @@ assertDeepEqual(
     floatRate: exportRow.floatRate,
     middlePackQuantity: exportRow.middlePackQuantity,
     importPrice: exportRow.importPrice,
+    markupRate: exportRow.markupRate,
     lastImportPrice: exportRow.lastImportPrice,
     lastOEMPrice: exportRow.lastOEMPrice,
     oemPrice: exportRow.oemPrice,
@@ -726,6 +730,7 @@ assertDeepEqual(
     floatRate: 1.2,
     middlePackQuantity: 12,
     importPrice: 0.67,
+    markupRate: 5.22,
     lastImportPrice: 0.52,
     lastOEMPrice: 4.8,
     oemPrice: 3.5,
@@ -945,6 +950,7 @@ assertDeepEqual(
       unitTransportCost: 0,
       floatRate: 0,
       importPrice: 0,
+      markupRate: 0,
       lastImportPrice: 0,
       lastOEMPrice: 0,
       oemPrice: 0,
@@ -2568,6 +2574,16 @@ assertDeepEqual(
   '货柜明细列顺序应过滤未知列、去重并补齐新增列',
 )
 assertDeepEqual(
+  mergeContainerDetailColumnOrder(['importPrice', 'remark', 'oemPrice'], ['importPrice', 'markupRate', 'oemPrice', 'remark']),
+  ['importPrice', 'markupRate', 'remark', 'oemPrice'],
+  '本机存过列顺序的用户，成率也应紧跟在本次进口价后面，而不是落到最末尾',
+)
+assertDeepEqual(
+  mergeContainerDetailColumnOrder(['markupRate', 'remark', 'importPrice'], ['importPrice', 'markupRate', 'remark']),
+  ['markupRate', 'remark', 'importPrice'],
+  '用户自己拖过成率后应保留拖拽位置',
+)
+assertDeepEqual(
   moveContainerDetailColumnOrder(defaultColumnOrder, 'barcode', 'image'),
   ['index', 'barcode', 'image', 'itemNumber', 'categoryName', 'productName', 'englishName'],
   '货柜明细列拖拽应把 active 列移动到 over 列位置',
@@ -2784,8 +2800,14 @@ const requiredContainerI18nKeys = [
   'posAdmin.products.pushToHqSucceeded',
 ]
 
+// 本页后加的文案在页面自己的懒注册文件里，不进首屏语言包，两处任一处有即可。
+const zhDetailPageMessages = JSON.parse(readFileSync('src/pages/Warehouse/ContainerDetail/containerDetailMessages.zh.json', 'utf8'))
+const enDetailPageMessages = JSON.parse(readFileSync('src/pages/Warehouse/ContainerDetail/containerDetailMessages.en.json', 'utf8'))
 assertDeepEqual(
-  requiredContainerI18nKeys.filter((key) => !getLocaleValue(zhLocale, key) || !getLocaleValue(enLocale, key)),
+  requiredContainerI18nKeys.filter((key) => (
+    !(getLocaleValue(zhLocale, key) || getLocaleValue(zhDetailPageMessages, key)) ||
+    !(getLocaleValue(enLocale, key) || getLocaleValue(enDetailPageMessages, key))
+  )),
   [],
   '货柜明细新增可见文案应同时补齐中英文 locale，避免英文模式回退中文兜底',
 )
@@ -2819,7 +2841,7 @@ assertEqual(
   '新商品行的仓库状态开关应禁用，并显示先创建再上下架提示',
 )
 assertDeepEqual(
-  CONTAINER_DETAIL_EXPORT_COLUMNS.map((column) => getLocaleValue(enLocale, column.labelKey)),
+  CONTAINER_DETAIL_EXPORT_COLUMNS.map((column) => getLocaleValue(enLocale, column.labelKey) ?? getLocaleValue(enDetailPageMessages, column.labelKey)),
   [
     'No.',
     'Item No.',
@@ -2843,6 +2865,7 @@ assertDeepEqual(
     'TP-cost/ CTN',
     'Float Rate',
     'Import Price',
+    'RRP/Import Price',
     'Type',
     'New Product',
     'Match Type',
@@ -4363,6 +4386,30 @@ assertEqual(
   1,
   '运输成本应按运费、明细体积、装柜数量、总体积分摊为单位成本并保留 2 位',
 )
+assertDeepEqual(
+  [
+    { 进口价格: 4, 贴牌价格: 9.99 },
+    { 进口价格: 3, 贴牌价格: 9 },
+    // 已有商品也用本行明细价，不取仓库现价。
+    { 进口价格: 2, 贴牌价格: 5, warehouseOEMPrice: 8 },
+    { 进口价格: 0, 贴牌价格: 9.99 },
+    { 贴牌价格: 9.99 },
+    { 进口价格: 4 },
+    { 进口价格: 4, 贴牌价格: 0 },
+  ].map((prices, index) => calculateContainerDetailMarkupRate({ id: 900 + index, hguid: `markup-${index}`, ...prices })),
+  [2.5, 3, 2.5, undefined, undefined, undefined, undefined],
+  '成率应为本次零售价除以本次进口价并保留两位小数；任一价格缺失或为 0 时不显示',
+)
+assertDeepEqual(
+  [0.5, 1.99, 2, 2.5, 3, 3.01, undefined].map(resolveContainerDetailMarkupLevel),
+  ['low', 'low', 'normal', 'normal', 'normal', 'high', undefined],
+  '成率分档：小于 2 黄、2～3 含两端绿、大于 3 橘，算不出时不上色',
+)
+assertEqual(
+  resolveContainerDetailMarkupLevel(calculateContainerDetailMarkupRate({ id: 920, hguid: 'markup-edge', 进口价格: 5, 贴牌价格: 9.99 })),
+  'normal',
+  '9.99 ÷ 5 = 1.998 显示为 2.00，底色应跟显示的数字一致，为绿色',
+)
 assertEqual(
   calculateContainerDetailUnitTransportCost({ id: 109, hguid: 'price-109', 运输成本: 0.05, 单件装箱数: 12 }),
   0.6,
@@ -5449,6 +5496,7 @@ const defaultColumnOrderMarkers = [
   "renderColumnTitle('middlePackQuantity'",
   "renderColumnTitle('warehouseImportPrice'",
   "renderColumnTitle('importPrice'",
+  "key: 'markupRate'",
   "renderColumnTitle('oemPrice'",
   "renderColumnTitle('lastOEMPrice'",
   "renderColumnTitle('newProduct'",
