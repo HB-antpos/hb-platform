@@ -708,7 +708,9 @@ public sealed class InstallmentCenterViewModelTests
             service,
             CreateSession(),
             _ => Task.CompletedTask,
-            () => { })
+            () => { },
+            // 作废需要二次确认；这里确认通过，断言作废成功后照常打印分期小票。
+            confirmationDialogService: new FakeVoidConfirmationDialogService(confirm: true))
         {
             PrintInstallmentReceiptAsync = orderId =>
             {
