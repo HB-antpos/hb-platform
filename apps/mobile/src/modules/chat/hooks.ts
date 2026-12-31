@@ -207,7 +207,7 @@ export function useChatRoom(conversationId: string) {
 
 const ATTACHMENT_URL_STALE_MS = 50 * 60_000;
 
-/** 图片和语音的地址，1 小时有效，提前 10 分钟换新的。 */
+/** 图片、语音和文件的地址，1 小时有效，提前 10 分钟换新的。 */
 function attachmentUrlOptions(myGuid: string, attachmentId: string) {
   return {
     queryKey: chatKeys.attachment(myGuid, attachmentId),
@@ -223,7 +223,7 @@ export function useAttachmentUrl(attachmentId: string, enabled: boolean) {
   return useQuery({ ...attachmentUrlOptions(myGuid, attachmentId), enabled: enabled && Boolean(myGuid) });
 }
 
-/** 点播放时才要语音的地址。 */
+/** 点播放、点开文件时才要地址。 */
 export function useLoadAttachmentUrl() {
   const queryClient = useQueryClient();
   const myGuid = useMyGuid();

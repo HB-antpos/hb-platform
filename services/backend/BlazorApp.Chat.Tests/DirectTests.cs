@@ -576,6 +576,8 @@ public sealed class DirectTests
         var picture = await scenario.UploadAsync("liam", direct);
         await scenario.As("liam").PostAsync($"conversations/{direct}/messages", new { clientMessageId = "p", kind = "image", attachmentId = picture });
         await scenario.As("liam").SayAsync(direct, "范围外的");
+        var file = await scenario.UploadAsync("liam", direct, "file");
+        await scenario.As("liam").PostAsync($"conversations/{direct}/messages", new { clientMessageId = "f", kind = "file", attachmentId = file });
         // 悉尼夏令时 UTC+11：第 1 条是 12-01 零点整，第 5 条是 12-03 零点整。
         await scenario.Database.ExecuteAsync(
             """
@@ -591,6 +593,7 @@ public sealed class DirectTests
         Assert.Contains("2. [2026-12-01 12:30:00] Ava（回复第 1 条）：别再发了", output);
         Assert.Contains("3. [2026-12-01 12:30:00] Liam：[", output);
         Assert.Contains("[图片] https://", output);
+        Assert.Contains("[文件] 圣诞排班表.xlsx https://", output);
         Assert.DoesNotContain("撤回的原文", output);
         Assert.DoesNotContain("范围外的", output);
         Assert.Equal("server:Sean|ava,liam|Kelvin|投诉 12-02|2026-12-01|2026-12-02", await scenario.Database.ScalarAsync<string>(

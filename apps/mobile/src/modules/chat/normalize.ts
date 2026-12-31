@@ -31,7 +31,7 @@ type Raw = Record<string, unknown>;
 
 const CONVERSATION_KINDS: ReadonlySet<string> = new Set(["store", "group", "announcement", "direct"]);
 const DIRECT_BLOCKS: ReadonlySet<string> = new Set(["peerDisabled", "peerNoAccess", "refusedByMe", "refusedByPeer"]);
-const MESSAGE_KINDS: ReadonlySet<string> = new Set(["text", "image", "voice", "product", "order", "system", "punch"]);
+const MESSAGE_KINDS: ReadonlySet<string> = new Set(["text", "image", "voice", "file", "product", "order", "system", "punch"]);
 
 const asRaw = (value: unknown): Raw | null =>
   value && typeof value === "object" && !Array.isArray(value) ? (value as Raw) : null;
@@ -246,6 +246,7 @@ export function normalizeMe(value: unknown): ChatMe {
     canCall: raw?.canCall === true,
     callMaxParticipants: asCount(raw?.callMaxParticipants) ?? 2,
     canTranslate: raw?.canTranslate === true,
+    maxFileBytes: Math.max(0, asCount(raw?.maxFileBytes) ?? 0),
   };
 }
 

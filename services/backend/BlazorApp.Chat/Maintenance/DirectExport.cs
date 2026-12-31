@@ -67,7 +67,7 @@ public sealed class DirectExport(NpgsqlDataSource dataSource, IChatObjectStore? 
         await output.WriteLineAsync($"私聊记录：{first.Label} 和 {second.Label}");
         await output.WriteLineAsync($"范围：{values["from"]} 到 {values["to"]}（悉尼时间，两头都包含）");
         await output.WriteLineAsync($"原因：{values["reason"]}　批准：{values["approved-by"]}　操作：{values["operator"]}");
-        await output.WriteLineAsync("撤回的消息、超过 12 个月的文字、超过 90 天的图片和语音已经不在库里，这里取不到。");
+        await output.WriteLineAsync("撤回的消息、超过 12 个月的文字、超过 90 天的图片、语音和文件已经不在库里，这里取不到。");
         await output.WriteLineAsync();
 
         var count = await WriteMessagesAsync(connection, conversations[0], from, to, output, cancellationToken);
@@ -84,7 +84,7 @@ public sealed class DirectExport(NpgsqlDataSource dataSource, IChatObjectStore? 
             SELECT to_char(msg.created_at AT TIME ZONE 'Australia/Sydney', 'YYYY-MM-DD HH24:MI:SS'), sender.display_name, msg.kind,
                    msg.body, msg.payload::text, msg.reply_to_seq, msg.seq,
                    to_char(msg.recalled_at AT TIME ZONE 'Australia/Sydney', 'YYYY-MM-DD HH24:MI:SS'),
-                   file.object_key, file.file_deleted_at IS NOT NULL
+                   file.object_key, file.file_deleted_at IS NOT NULL, file.file_name
             FROM message msg
             LEFT JOIN chat_user sender ON sender.user_guid = msg.sender_guid
             LEFT JOIN attachment file ON file.conversation_id = msg.conversation_id AND file.message_seq = msg.seq
@@ -106,6 +106,7 @@ public sealed class DirectExport(NpgsqlDataSource dataSource, IChatObjectStore? 
                 RecalledAt = reader.GetNullableString(7),
                 ObjectKey = reader.GetNullableString(8),
                 FileDeleted = reader.GetBoolean(9),
+                FileName = reader.GetNullableString(10),
             },
             cancellationToken);
         foreach (var row in rows)
@@ -117,6 +118,7 @@ public sealed class DirectExport(NpgsqlDataSource dataSource, IChatObjectStore? 
                     MessageKinds.Text => row.Body ?? "",
                     MessageKinds.Image => $"[图片] {DescribeFile(row.ObjectKey, row.FileDeleted)}",
                     MessageKinds.Voice => $"[语音] {DescribeFile(row.ObjectKey, row.FileDeleted)}",
+                    MessageKinds.File => $"[文件] {row.FileName} {DescribeFile(row.ObjectKey, row.FileDeleted)}",
                     _ => $"[{row.Kind}] {row.Payload}",
                 };
             var reply = row.ReplyTo == null ? "" : $"（回复第 {row.ReplyTo} 条）";

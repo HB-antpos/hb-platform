@@ -15,7 +15,7 @@ internal static class ChatEndpoints
 {
     public static void Map(RouteGroupBuilder v1)
     {
-        v1.MapGet("/me", (HttpContext http, CallService calls, TranslationService translation) =>
+        v1.MapGet("/me", (HttpContext http, CallService calls, TranslationService translation, AttachmentService attachments) =>
         {
             var user = http.GetChatUser();
             return ChatResponse.Ok(new
@@ -34,6 +34,8 @@ internal static class ChatEndpoints
                 CanDirect = user.DirectScope != null,
                 // 没开放翻译时是 false，App 里就没有翻译菜单和输入框里的翻译开关。
                 CanTranslate = translation.CanTranslate(user),
+                // 能发多大的文件。没配置对象存储时是 0，App 里就没有「文件」。
+                MaxFileBytes = attachments.FileLimit,
             });
         });
         v1.MapGet("/unread-summary", async (HttpContext http, ConversationService service, CancellationToken ct) =>

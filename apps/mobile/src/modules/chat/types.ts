@@ -4,7 +4,7 @@
 export type ConversationKind = "store" | "group" | "announcement" | "direct";
 
 /** unsupported：以后新加的消息类型，这个版本的 App 还不认识，提示去更新。 */
-export type MessageKind = "text" | "image" | "voice" | "product" | "order" | "system" | "punch" | "unsupported";
+export type MessageKind = "text" | "image" | "voice" | "file" | "product" | "order" | "system" | "punch" | "unsupported";
 
 export interface ChatPerson {
   userGuid: string;
@@ -48,7 +48,7 @@ export interface ChatReply {
   seq: number;
   kind: MessageKind;
   sender: ChatPerson | null;
-  /** 文字的前 100 个字，或商品名称；撤回后为空。 */
+  /** 文字的前 100 个字，或商品名称、文件名；撤回后为空。 */
   text: string | null;
   recalled: boolean;
 }
@@ -183,6 +183,8 @@ export interface ChatMe extends ChatPerson {
   callMaxParticipants: number;
   /** 能不能用中英翻译。旧版服务端不带，按不能算。 */
   canTranslate: boolean;
+  /** 能发多大的文件。0 表示不能发：旧版服务端不带，或者对象存储没配好。 */
+  maxFileBytes: number;
 }
 
 /** 建群、拉人时能选的人。总部看得到全部，店长只看得到自己分店的。 */
@@ -250,9 +252,9 @@ export interface SendMessageRequest {
   mentions: string[];
 }
 
-export type AttachmentKind = "image" | "voice";
+export type AttachmentKind = "image" | "voice" | "file";
 
-/** 手机上压缩好的照片，或刚录好的语音。 */
+/** 手机上压缩好的照片、刚录好的语音，或选好的文件。 */
 export interface AttachmentFile {
   kind: AttachmentKind;
   uri: string;
@@ -261,6 +263,9 @@ export interface AttachmentFile {
   height: number | null;
   /** 只有语音有。 */
   durationMs: number | null;
+  /** 这两项只有文件有。 */
+  name?: string;
+  sizeBytes?: number;
 }
 
 export interface PresignRequest extends Omit<AttachmentFile, "uri"> {
@@ -279,7 +284,7 @@ export interface UploadTicket {
 /** 还没发成功的消息，只在内存里。 */
 export interface PendingMessage {
   clientMessageId: string;
-  /** 图片和语音没有文字。 */
+  /** 图片、语音和文件没有文字。 */
   body: string;
   attachment: AttachmentFile | null;
   /** 文件已经传上去了；重发时不用再传一遍。 */

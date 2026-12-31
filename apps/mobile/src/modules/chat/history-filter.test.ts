@@ -13,7 +13,7 @@ import { BEN, messageOf, ROOM_ID } from "./test-data";
 process.env.TZ = "Australia/Sydney";
 
 test("没选条件：只列人说的话，群通知和打卡不列", () => {
-  assert.deepEqual(toHistoryQuery(NO_FILTER), { kinds: ["text", "image", "voice", "product", "order"] });
+  assert.deepEqual(toHistoryQuery(NO_FILTER), { kinds: ["text", "image", "voice", "file", "product", "order"] });
 });
 
 test("日期、说话人、图片一起用；结束那天整天都算", () => {
@@ -57,7 +57,7 @@ test("请求参数：类型要写成 kinds=a&kinds=b，服务端才认", async (
   assert.match(client, /paramsSerializer: \{ indexes: null \}/);
   const uris = requests.map(({ path, params }) => axios.getUri({ url: path, params, paramsSerializer: { indexes: null } }));
   assert.deepEqual(uris, [
-    `/conversations/${ROOM_ID}/messages?kinds=text&kinds=image&kinds=voice&kinds=product&kinds=order&senderGuid=${BEN.userGuid}&limit=30`,
+    `/conversations/${ROOM_ID}/messages?kinds=text&kinds=image&kinds=voice&kinds=file&kinds=product&kinds=order&senderGuid=${BEN.userGuid}&limit=30`,
     `/conversations/${ROOM_ID}/messages?kinds=image&limit=30&beforeSeq=8`,
   ]);
 });

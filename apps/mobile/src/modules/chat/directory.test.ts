@@ -56,6 +56,8 @@ test("解析：没给的权限一律当没有", () => {
   assert.deepEqual(detail.permissions, { canSend: true, canManage: false, canAddMembers: true, canLeave: false, canDissolve: false, canPin: false, canSetIcon: false });
   assert.deepEqual(detail.members.map(({ notInStore, canRemove }) => [notInStore, canRemove]), [[true, true], [false, false]]);
   assert.equal(normalizeMe({ ...ME }).isAdmin, false);
+  // 旧版服务端不带这一项：当作不能发文件，「+」面板里没有入口。
+  assert.deepEqual([undefined, -1, "9", 9].map((maxFileBytes) => normalizeMe({ ...ME, maxFileBytes }).maxFileBytes), [0, 0, 0, 9]);
   assert.deepEqual(normalizeDirectoryUsers([{ ...BEN, storeCodes: ["1028", 3], isManager: true, inConversation: true }, { displayName: "没有编号" }]), [
     { ...BEN, storeCodes: ["1028"], isManager: true, inConversation: true },
   ]);

@@ -85,6 +85,7 @@
   "kinds": {
     "image": "[图片]",
     "voice": "[语音]",
+    "file": "[文件]",
     "product": "[商品]",
     "order": "[订货单]",
     "system": "[群通知]",
@@ -186,19 +187,27 @@
     "generic": "操作没成功，请重试",
     "invalidRequest": "内容不符合要求，请检查后重试",
     "storeGroupExists": "这家店已经有门店群了",
-    "storageUnavailable": "图片和语音暂时用不了，请稍后再试",
+    "storageUnavailable": "图片、语音和文件暂时用不了，请稍后再试",
     "attachmentGone": "文件已撤回或已过期",
     "uploadFailed": "没传上去，请重试"
   },
   "plus": {
     "library": "相册",
     "camera": "拍照",
+    "file": "文件",
     "mention": "提醒成员"
   },
   "photo": {
     "cameraPermission": "没有相机权限，请到手机设置里打开",
     "libraryPermission": "没有相册权限，请到手机设置里打开",
     "failed": "有图片没处理成功，请重新选"
+  },
+  "file": {
+    "open": "打开文件 {{name}}",
+    "openFailed": "没打开，请检查网络后重试",
+    "tooLarge": "文件不能超过 {{limit}} MB，超过的没有发",
+    "empty": "空文件发不了",
+    "failed": "有文件没读出来，请重新选"
   },
   "attachment": {
     "expired": "已过期",
@@ -679,7 +688,7 @@
       "delete": "删除聊天记录",
       "deleteTitle": "删除和 {{name}} 的聊天记录？",
       "deleteHint": "只删你这边的，{{name}} 那边还在。对方再发消息时，这个聊天会重新出现。",
-      "kept": "文字保留 12 个月，图片和语音保留 90 天"
+      "kept": "文字保留 12 个月，图片、语音和文件保留 90 天"
     }
   },
   "translate": {

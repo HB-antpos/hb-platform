@@ -1,4 +1,4 @@
-// 发消息：先显示「发送中」，成功后换成正式消息，失败留在原处等重发。图片和语音先传文件，再发消息。
+// 发消息：先显示「发送中」，成功后换成正式消息，失败留在原处等重发。图片、语音和文件先传上去，再发消息。
 import type { ChatApi } from "./api";
 import type { ChatCache } from "./cache";
 import { ChatError, isRejected } from "./errors";
