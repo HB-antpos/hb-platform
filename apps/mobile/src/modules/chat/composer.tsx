@@ -45,6 +45,7 @@ export function ChatComposer({
   onCancelReply,
   onSend,
   onPickPhotos,
+  onPickFiles,
   onMention,
   onVoice,
   onVoiceProblem,
@@ -68,6 +69,8 @@ export function ChatComposer({
   onCancelReply: () => void;
   onSend: () => void;
   onPickPhotos: (source: "camera" | "library") => void;
+  /** 服务端还不能收文件时为空，「+」面板里就没有「文件」。 */
+  onPickFiles: (() => void) | null;
   onMention: () => void;
   onVoice: (file: AttachmentFile) => void;
   onVoiceProblem: (problem: VoiceProblem) => void;
@@ -115,6 +118,7 @@ export function ChatComposer({
   const panel: { icon: ComponentProps<typeof MaterialCommunityIcons>["name"]; label: string; run: () => void }[] = [
     { icon: "image-outline", label: t("plus.library"), run: () => onPickPhotos("library") },
     { icon: "camera-outline", label: t("plus.camera"), run: () => onPickPhotos("camera") },
+    ...(onPickFiles ? [{ icon: "file-outline" as const, label: t("plus.file"), run: onPickFiles }] : []),
     ...(canMention ? [{ icon: "at" as const, label: t("plus.mention"), run: onMention }] : []),
   ];
 

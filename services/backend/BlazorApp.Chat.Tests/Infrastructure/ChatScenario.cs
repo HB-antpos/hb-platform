@@ -121,9 +121,12 @@ internal sealed class ChatScenario : IAsyncDisposable
         return id;
     }
 
-    public static object PresignBody(string conversationId, string kind = "image") => kind == "image"
-        ? new { conversationId, kind, contentType = "image/jpeg", sizeBytes = 1000, width = 800, height = 600 }
-        : new { conversationId, kind, contentType = "audio/mp4", sizeBytes = 1000, durationMs = 8200 };
+    public static object PresignBody(string conversationId, string kind = "image") => kind switch
+    {
+        "image" => new { conversationId, kind, contentType = "image/jpeg", sizeBytes = 1000, width = 800, height = 600 },
+        "file" => new { conversationId, kind, contentType = "application/octet-stream", sizeBytes = 1000, name = " 圣诞排班表.xlsx " },
+        _ => new { conversationId, kind, contentType = "audio/mp4", sizeBytes = 1000, durationMs = 8200 },
+    };
 
     public async ValueTask DisposeAsync()
     {

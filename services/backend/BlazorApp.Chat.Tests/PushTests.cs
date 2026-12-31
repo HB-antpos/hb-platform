@@ -15,6 +15,7 @@ public sealed class PushTests
     [InlineData("image", null, """{"width":1}""", false, "Mia：[图片]")]
     [InlineData("voice", null, """{"durationMs":8200}""", false, "Mia：[语音 8 秒]")]
     [InlineData("voice", null, """{"durationMs":1000}""", false, "Mia：[语音 1 秒]")]
+    [InlineData("file", null, """{"name":"排班表.xlsx","sizeBytes":1000}""", false, "Mia：[文件] 排班表.xlsx")]
     [InlineData("product", null, """{"name":"圣诞彩灯 20m"}""", false, "Mia：[商品] 圣诞彩灯 20m")]
     [InlineData("order", null, """{"orderNo":"1"}""", false, "Mia：[订货单]")]
     public void 正文(string kind, string? body, string? payload, bool mentioned, string expected) =>

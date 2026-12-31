@@ -1,7 +1,17 @@
 // 图片和语音：上传的顺序和失败、气泡大小、时长；以及按住录音的先后顺序。
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createAttachmentUpload, fitImage, formatDuration, MAX_VOICE_MS, readAttachment } from "./attachments";
+import {
+  createAttachmentUpload,
+  describeFile,
+  diskFileName,
+  fileIconOf,
+  fitImage,
+  formatDuration,
+  MAX_VOICE_MS,
+  readAttachment,
+  readFileInfo,
+} from "./attachments";
 import { ChatError, isRejected } from "./errors";
 import { ROOM_ID } from "./test-data";
 import type { PresignRequest } from "./types";
@@ -30,6 +40,12 @@ test("上传：按文件真实大小要地址，再用签名里的格式传上�
     { conversationId: ROOM_ID, kind: "voice", contentType: "audio/mp4", sizeBytes: 1234, width: null, height: null, durationMs: 3200 },
   ]);
   assert.deepEqual(puts, [["https://cos/x", "audio/mp4", { size: 1234 }]]);
+
+  // 文件：带上文件名，大小以真正读到的为准。
+  await upload(ROOM_ID, { kind: "file", uri: "file:///a.pdf", name: "a.pdf", sizeBytes: 1, width: null, height: null, durationMs: null });
+  assert.deepEqual(requests[1], {
+    conversationId: ROOM_ID, kind: "file", contentType: "application/octet-stream", name: "a.pdf", sizeBytes: 1234, width: null, height: null, durationMs: null,
+  });
 
   const failing = (readFile: () => Promise<{ size: number }>, put: () => Promise<{ ok: boolean }>) =>
     createAttachmentUpload({ presign, readFile, put })(ROOM_ID, voice);
@@ -61,6 +77,21 @@ test("气泡：图片按比例缩小，太扁的留出最小边；时长写成�
   assert.equal(readAttachment(null), null);
   assert.equal(readAttachment({ width: 3 }), null);
   assert.deepEqual(readAttachment({ attachmentId: "f1", width: 8, height: null, durationMs: -1 }), { attachmentId: "f1", width: 8, height: 0, durationMs: 0 });
+});
+
+test("文件：读附加数据、下面那行小字、图标、存到手机上的名字", () => {
+  assert.deepEqual(readFileInfo({ attachmentId: "f1", name: "a.pdf", sizeBytes: 9 }), { attachmentId: "f1", name: "a.pdf", sizeBytes: 9 });
+  for (const payload of [null, { name: "a.pdf" }, { attachmentId: "f1" }, { attachmentId: "f1", name: "" }]) assert.equal(readFileInfo(payload), null);
+  assert.equal(describeFile("排班表.XLSX", 12_595), "XLSX · 12.3 KB");
+  assert.equal(describeFile("README", 0), "");
+  assert.deepEqual(["a.PDF", "b.csv", "c.tar.gz", ".bashrc", "没有扩展名", "x.中文"].map(fileIconOf), [
+    "file-pdf-box", "file-excel-outline", "folder-zip-outline", "file-outline", "file-outline", "file-outline",
+  ]);
+  assert.equal(diskFileName("../../etc/passwd"), "_.._etc_passwd");
+  assert.equal(diskFileName(".."), "file");
+  assert.equal(diskFileName("报价 100%.pdf"), "报价 100%.pdf");
+  const long = diskFileName(`${"字".repeat(250)}.xlsx`);
+  assert.ok(long.endsWith("字.xlsx") && Buffer.byteLength(long) <= 255);
 });
 
 function setupRecorder({ permission = "granted" as "granted" | "asked" | "denied", startFails = false } = {}) {

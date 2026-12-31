@@ -3,7 +3,7 @@ import { describeLastMessage, describeRoomTime, type ChatTranslate } from "./dis
 import type { ChatMessage, ConversationDetail, MessageKind, PinnedMessage } from "./types";
 
 /** 能置顶的消息类型，和服务端一致。语音在横条上看不出内容，群提示、打卡卡片也不行。 */
-const PINNABLE_KINDS: ReadonlySet<MessageKind> = new Set(["text", "image", "product", "order"]);
+const PINNABLE_KINDS: ReadonlySet<MessageKind> = new Set(["text", "image", "file", "product", "order"]);
 
 export const canPinMessage = (message: ChatMessage) => PINNABLE_KINDS.has(message.kind) && !message.recalledAt;
 
@@ -17,7 +17,7 @@ export function removePin(detail: ConversationDetail, seq: number): Conversation
   return isPinned(detail.pins, seq) ? { ...detail, pins: detail.pins.filter((pin) => pin.message.seq !== seq) } : detail;
 }
 
-/** 一条置顶的摘要：「Mia：周五 18:00 全店盘点」。图片写「[图片]」，商品带名称。 */
+/** 一条置顶的摘要：「Mia：周五 18:00 全店盘点」。图片写「[图片]」，商品、文件带名称。 */
 export const describePin = (t: ChatTranslate, pin: PinnedMessage, myGuid: string) => describeLastMessage(t, pin.message, myGuid);
 
 /** 列表里每条下面那行：「Mia 置顶 · 今天 09:20」。 */

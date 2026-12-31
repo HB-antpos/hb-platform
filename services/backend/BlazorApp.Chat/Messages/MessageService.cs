@@ -66,7 +66,7 @@ public sealed class MessageService(
             WHERE msg.conversation_id = $2
               AND ($3::bigint IS NULL OR msg.seq < $3) AND ($4::bigint IS NULL OR msg.seq > $4)
               AND ($5::text IS NULL OR msg.body ILIKE $5
-                   OR (msg.kind = 'product' AND (msg.payload ->> 'name' ILIKE $5 OR msg.payload ->> 'itemNumber' ILIKE $5)))
+                   OR (msg.kind IN ('product', 'file') AND (msg.payload ->> 'name' ILIKE $5 OR msg.payload ->> 'itemNumber' ILIKE $5)))
               AND ($6::text[] IS NULL OR (msg.kind = ANY ($6) AND msg.recalled_at IS NULL))
               AND msg.seq > $7
               AND ($8::text IS NULL OR msg.sender_guid = $8)
@@ -345,7 +345,7 @@ public sealed class MessageService(
             realtime.Publish(recipients, ChatEvents.ConversationChanged, new ConversationEvent(message.ConversationId));
         }
 
-        if (message.Kind is MessageKinds.Image or MessageKinds.Voice)
+        if (message.Kind is MessageKinds.Image or MessageKinds.Voice or MessageKinds.File)
         {
             await attachments.DeleteFilesOfAsync(message.ConversationId, message.Seq, cancellationToken);
         }
@@ -355,7 +355,7 @@ public sealed class MessageService(
 
     private static (string? Body, string? Payload) ReadContent(SendMessageRequest request)
     {
-        if ((request.Kind is MessageKinds.Image or MessageKinds.Voice) != (request.AttachmentId != null))
+        if ((request.Kind is MessageKinds.Image or MessageKinds.Voice or MessageKinds.File) != (request.AttachmentId != null))
         {
             throw ChatException.Invalid("消息类型不对，或者缺少内容");
         }
@@ -364,7 +364,7 @@ public sealed class MessageService(
         {
             case MessageKinds.Text:
                 return (ChatInput.Required(request.Body, MaxBodyLength, "消息"), null);
-            case MessageKinds.Image or MessageKinds.Voice:
+            case MessageKinds.Image or MessageKinds.Voice or MessageKinds.File:
                 return (null, null);
             case MessageKinds.Product when request.Product is { } product:
                 return (null, JsonSerializer.Serialize(

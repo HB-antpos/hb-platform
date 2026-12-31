@@ -119,6 +119,7 @@ test("列表第二行", () => {
   assert.equal(last({ body: "第一行\n第二行" }), "Ben：第一行 第二行");
   assert.equal(last({ sender: ME, kind: "image", body: null }), "你：[图片]");
   assert.equal(last({ kind: "product", body: null, payload: { name: "圣诞袜" } }), "Ben：[商品] 圣诞袜");
+  assert.equal(last({ kind: "file", body: null, payload: { name: "排班表.xlsx", sizeBytes: 9 } }), "Ben：[文件] 排班表.xlsx");
   assert.equal(last({ kind: "unsupported", body: null }), "Ben：[这个版本看不了，请更新 App]");
   assert.equal(last({ body: null, recalledAt: "2026-12-14T01:01:00Z", recalledBy: BEN }), "Ben 撤回了一条消息");
   assert.equal(describeLastMessage(t, null, ME.userGuid), "");

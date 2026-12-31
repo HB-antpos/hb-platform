@@ -22,7 +22,7 @@ export const NO_FILTER: HistoryFilter = { range: null, sender: null, imagesOnly:
 export const HISTORY_PAGE_SIZE = 30;
 
 /** 人说的话。群通知和打卡卡片一天几十条，会把要找的淹没，不列出来。 */
-const SPOKEN_KINDS: readonly MessageKind[] = ["text", "image", "voice", "product", "order"];
+const SPOKEN_KINDS: readonly MessageKind[] = ["text", "image", "voice", "file", "product", "order"];
 
 /** 手机时区里这一天的 0 点，和聊天页上显示的日期一致。跨夏令时的那天不是 24 小时，所以按日历加天数。 */
 function startOfDay(date: string, plusDays = 0): string | undefined {

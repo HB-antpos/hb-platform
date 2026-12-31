@@ -7,6 +7,7 @@ internal static class MessageKinds
     public const string Text = "text";
     public const string Image = "image";
     public const string Voice = "voice";
+    public const string File = "file";
     public const string Product = "product";
     public const string Order = "order";
     public const string System = "system";
@@ -18,7 +19,7 @@ internal static class MessageKinds
 public sealed record PersonDto(string UserGuid, string DisplayName);
 
 /// <param name="Body">文字消息的内容；撤回后为空。</param>
-/// <param name="Payload">图片、语音、商品卡片、订货单、系统消息、打卡卡片的附加数据；撤回后为空。</param>
+/// <param name="Payload">图片、语音、文件、商品卡片、订货单、系统消息、打卡卡片的附加数据；撤回后为空。</param>
 /// <param name="ReadCount">多少人已读，只有自己发的消息才有。</param>
 public sealed record MessageDto(
     Guid Id,
@@ -37,7 +38,7 @@ public sealed record MessageDto(
     long? ReadCount);
 
 /// <summary>被引用的消息，现查现拼：原消息撤回后这里也看不到内容。</summary>
-/// <param name="Text">文字的前 100 个字，或商品名称。</param>
+/// <param name="Text">文字的前 100 个字，或商品名称、文件名。</param>
 public sealed record ReplyDto(long Seq, string Kind, PersonDto? Sender, string? Text, bool Recalled);
 
 /// <summary>找聊天记录的条件，都可以不填，填了的要同时满足。</summary>
