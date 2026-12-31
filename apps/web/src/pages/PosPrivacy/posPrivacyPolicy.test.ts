@@ -72,7 +72,7 @@ for (const language of LANGUAGES) {
   // 1. 两种语言都能经加载器取到，且结构完整。
   assert.equal(policy, language === 'en' ? policyEn : policyZh, `${name} 加载器必须返回对应语言的 JSON`)
   assert.equal(policy.language, language)
-  assert.equal(policy.policyVersion, '2026-11-13')
+  assert.equal(policy.policyVersion, '2027-01-01')
   assertKeys(policy, POLICY_KEYS, name)
   assertKeys(policy.organization, ORGANIZATION_KEYS, `${name}.organization`)
   assertKeys(policy.footer, FOOTER_KEYS, `${name}.footer`)
@@ -154,6 +154,14 @@ assert.match(zhText, /不保存完整卡号、卡安全码或 PIN/)
 // 诊断只发到我们自己的服务器（生产 EAS 未配置 Sentry DSN）；若以后启用第三方诊断，必须先改政策再发版。
 assert.match(enText, /sent to our own servers/)
 assert.match(zhText, /发送至我们自己的服务器/)
+// 充气预定登记顾客姓名和电话；到期只清这两项，备注会保留，两种语言都要写明。
+// 90 天取自 POS 接口的 BalloonBookingPersonalDataCleanupService.RetentionDays，改期限时这里和政策要一起改。
+assert.match(enText, /Balloon inflation booking details: customer name, phone number, pick-up time and notes/)
+assert.match(zhText, /气球充气预定顾客资料：员工记录的顾客姓名、电话号码、取货时间和备注/)
+assert.match(enText, /names and phone numbers in balloon inflation bookings are removed automatically once 90 days have passed/)
+assert.match(zhText, /气球充气预定中的顾客姓名和电话号码，会在取货时间过去 90 天后自动清除/)
+assert.match(enText, /Other booking details, such as the items, pick-up time and notes, are kept/)
+assert.match(zhText, /预定的其他内容（例如商品、取货时间和备注）会作为业务记录保留/)
 assert.match(enText, /OAIC/)
 assert.match(zhText, /OAIC/)
 

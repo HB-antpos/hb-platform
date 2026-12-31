@@ -1,11 +1,11 @@
 {
-  "policyVersion": "2026-11-13",
+  "policyVersion": "2027-01-01",
   "language": "en",
   "title": "HB POS Privacy Policy",
   "subtitle": "Hot Bargain store checkout app for authorised iPads",
   "effectiveDateLabel": "Effective date",
-  "effectiveDate": "13 November 2026",
-  "summary": "This policy explains how HOT BARGAIN INTERNATIONAL PTY LTD (we, us or our) handles personal information when store staff use the HB POS iPad app and when customers' details are recorded in a sale, return or lay-by order. Please read it before using the app.",
+  "effectiveDate": "1 January 2027",
+  "summary": "This policy explains how HOT BARGAIN INTERNATIONAL PTY LTD (we, us or our) handles personal information when store staff use the HB POS iPad app and when customers' details are recorded in a sale, return, lay-by order or balloon inflation booking. Please read it before using the app.",
   "organization": {
     "label": "Responsible entity",
     "name": "HOT BARGAIN INTERNATIONAL PTY LTD",
@@ -35,6 +35,7 @@
         "Sale and return records: products, quantities, prices, discounts and promotions, orders, refunds, vouchers, payment method and time, and held orders.",
         "Payment information: card type, card BIN, masked card number, authorisation code, transaction reference, terminal and merchant identifiers, and refund references produced by supported payment providers. The app does not store full card numbers, card security codes or PINs.",
         "Lay-by (instalment) customer details: customer name, phone number and notes recorded by staff.",
+        "Balloon inflation booking details: customer name, phone number, pick-up time and notes recorded by staff.",
         "Attendance sign-in: a short-lived signed QR code shown on the device so staff can clock in with the Hot Bargain employee app.",
         "Diagnostics: app version, error type, trace identifier, error messages and stack traces, and the related store, device and cashier (identifier and name), sent to our own servers to keep the service reliable."
       ]
@@ -48,6 +49,7 @@
       "items": [
         "Authenticate staff and registered store devices, and enforce role, store and terminal access.",
         "Process sales, returns, vouchers and lay-by orders, issue receipts and keep an auditable ledger.",
+        "Record balloon inflation bookings, print booking slips, remind store staff before pick-up, and contact the customer about the booking when needed.",
         "Recover interrupted or uncertain card payments and prevent duplicate charges or fraud.",
         "Keep an encrypted local record so cash sales can continue and synchronise later when the connection is lost.",
         "Diagnose faults, maintain security and reliability, and meet legal and audit obligations."
@@ -96,6 +98,7 @@
       "title": "8. Retention and security",
       "paragraphs": [
         "We retain information according to business, employment, tax, audit, payment, security and statutory record requirements. Information that is no longer needed is deleted or de-identified where practicable. The period varies by record category and applicable law.",
+        "Customer names and phone numbers in balloon inflation bookings are removed automatically once 90 days have passed since the pick-up time. Other booking details, such as the items, pick-up time and notes, are kept as business records.",
         "We use device encryption for the local ledger, secure storage for credentials, transmission safeguards, access controls and audit logging appropriate to the sensitivity of the information. No storage or transmission method can guarantee absolute security."
       ],
       "items": []
@@ -104,7 +107,7 @@
       "id": "rights",
       "title": "9. Your choices and requests",
       "paragraphs": [
-        "You may ask your manager or organisational administrator to access, correct, export, restrict use of, or delete personal information, or contact us through the privacy email. We will verify identity and authority and explain the action taken, any legal or operational reason a request cannot be fulfilled, and any applicable complaint channel. Customers whose lay-by details were recorded may contact the store or us at the email below.",
+        "You may ask your manager or organisational administrator to access, correct, export, restrict use of, or delete personal information, or contact us through the privacy email. We will verify identity and authority and explain the action taken, any legal or operational reason a request cannot be fulfilled, and any applicable complaint channel. Customers whose lay-by or balloon inflation booking details were recorded may contact the store or us at the email below.",
         "When employment ends or access is no longer needed, the employer or authorised administrator disables the account and handles related information under the organisation's record-retention process."
       ],
       "items": []
