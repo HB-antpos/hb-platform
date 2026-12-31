@@ -20,7 +20,9 @@
         </Style>
     </UserControl.Resources>
 
+    <!-- 没写样式的按钮会套上 MaterialDesign 的默认样式，高度被定成 32；这里要撑满整条。 -->
     <Button Command="{Binding ExpandCommand}"
+            Height="Auto"
             Focusable="False"
             IsTabStop="False"
             Cursor="Hand"
