@@ -42,7 +42,7 @@ public interface IBalloonBookingService
     /// <summary>收银机轮询用：本店过点的和未来 48 小时内的待充气预定。</summary>
     Task<IReadOnlyList<BalloonBookingDto>> GetPendingAsync(string storeCode, CancellationToken cancellationToken);
 
-    Task<BalloonInflationItemSyncDto> GetInflationItemsAsync(string? knownHash, CancellationToken cancellationToken);
+    Task<BalloonInflationItemSyncDto> GetInflationItemsAsync(string storeCode, string? knownHash, CancellationToken cancellationToken);
 }
 
 /// <summary>
@@ -314,8 +314,12 @@ public sealed partial class BalloonBookingService(
         return rows.Select(ToDto).ToList();
     }
 
-    public async Task<BalloonInflationItemSyncDto> GetInflationItemsAsync(string? knownHash, CancellationToken cancellationToken)
+    public async Task<BalloonInflationItemSyncDto> GetInflationItemsAsync(
+        string storeCode,
+        string? knownHash,
+        CancellationToken cancellationToken)
     {
+        var timeZoneId = (await timeZoneResolver.ResolveAsync(storeCode, cancellationToken)).Id;
         var codes = (await repository.GetInflationProductCodesAsync(cancellationToken))
             .Select(code => code.Trim())
             .Where(code => code.Length > 0)
@@ -324,8 +328,8 @@ public sealed partial class BalloonBookingService(
             .ToList();
         var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(string.Join('\n', codes)))).ToLowerInvariant();
         return string.Equals(knownHash?.Trim(), hash, StringComparison.Ordinal)
-            ? new BalloonInflationItemSyncDto(false, hash, null)
-            : new BalloonInflationItemSyncDto(true, hash, codes);
+            ? new BalloonInflationItemSyncDto(false, hash, null, timeZoneId)
+            : new BalloonInflationItemSyncDto(true, hash, codes, timeZoneId);
     }
 
     /// <summary>

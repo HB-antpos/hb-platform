@@ -410,6 +410,14 @@ public static class ServiceRegistration
         })
         .AddRuntimeApiEndpoint()
         .AddHttpMessageHandler<DeviceAuthorizationMessageHandler>();
+        // 充气预定：登记和处理先存本机再上传，超时短一点，断网时登记页不用干等。
+        services.AddHttpClient<IBalloonBookingApiClient, BalloonBookingApiClient>(client =>
+        {
+            client.BaseAddress = initialApiAddress;
+            client.Timeout = TimeSpan.FromSeconds(8);
+        })
+        .AddRuntimeApiEndpoint()
+        .AddHttpMessageHandler<DeviceAuthorizationMessageHandler>();
         // 消息图片是发送时签好名的私有地址，直接下载，不带设备凭据（与客显广告素材同一做法）。
         services.AddHttpClient<IScreenMessageImageLoader, ScreenMessageImageLoader>(client =>
         {
@@ -572,12 +580,41 @@ public static class ServiceRegistration
             sp.GetRequiredService<DeviceAuthorizationState>(),
             sp.GetRequiredService<IOperationAuditLogger>(),
             sp.GetRequiredService<IAppVersionProvider>()));
+        // 充气预定：本机服务、查订单、打印两联。
+        services.AddSingleton<ILocalBalloonBookingRepository, LocalBalloonBookingRepository>();
+        services.AddSingleton<IBalloonBookingService>(sp => new BalloonBookingService(
+            sp.GetRequiredService<IBalloonBookingApiClient>(),
+            sp.GetRequiredService<ILocalBalloonBookingRepository>(),
+            sp.GetRequiredService<DeviceAuthorizationState>(),
+            sp.GetRequiredService<IPosSettingsService>()));
+        services.AddSingleton<IBalloonBookingOrderService, BalloonBookingOrderService>();
+        services.AddSingleton<IBalloonBookingPrintService, BalloonBookingPrintService>();
+        // 收银屏消息和充气提醒共用同一块地方，由它决定先显示谁。
+        services.AddSingleton<FloatingBoardCoordinator>();
+        services.AddSingleton(sp =>
+        {
+            // 与下面的 ScreenMessageViewModel 一样，必须在界面线程上解析。
+            var balloonBookings = new BalloonBookingsViewModel(
+                sp.GetRequiredService<IBalloonBookingService>(),
+                sp.GetRequiredService<IBalloonBookingOrderService>(),
+                sp.GetRequiredService<IBalloonBookingPrintService>(),
+                sp.GetRequiredService<IScreenMessageShellState>(),
+                sp.GetRequiredService<ILocalizationService>(),
+                sp.GetRequiredService<IUserFeedbackService>(),
+                sp.GetRequiredService<FloatingBoardCoordinator>(),
+                sp.GetRequiredService<IRawScannerService>(),
+                runOnUi: ScreenMessageViewModel.CreateDispatcherInvoker(
+                    System.Windows.Threading.Dispatcher.CurrentDispatcher));
+            balloonBookings.Start();
+            return balloonBookings;
+        });
         // 收银屏消息：业务编排、主界面状态读取、界面状态。
         services.AddSingleton<IScreenMessageService>(sp => new ScreenMessageService(
             sp.GetRequiredService<IScreenMessageApiClient>(),
             sp.GetRequiredService<IScreenMessageImageLoader>(),
             sp.GetRequiredService<DeviceAuthorizationState>(),
-            sp.GetRequiredService<IAppVersionProvider>()));
+            sp.GetRequiredService<IAppVersionProvider>(),
+            sp.GetRequiredService<IBalloonBookingService>()));
         // 主界面用委托延迟取得：ScreenMessageViewModel 是在创建 MainViewModel 的过程中解析的，这里不能直接要 MainViewModel。
         services.AddSingleton<IScreenMessageShellState>(sp => new ShellScreenMessageShellState(
             sp.GetRequiredService<PosCartService>(),
@@ -592,7 +629,8 @@ public static class ServiceRegistration
                 sp.GetRequiredService<ILocalizationService>(),
                 sp.GetRequiredService<IUserFeedbackService>(),
                 runOnUi: ScreenMessageViewModel.CreateDispatcherInvoker(
-                    System.Windows.Threading.Dispatcher.CurrentDispatcher));
+                    System.Windows.Threading.Dispatcher.CurrentDispatcher),
+                boards: sp.GetRequiredService<FloatingBoardCoordinator>());
             screenMessages.Start();
             return screenMessages;
         });
@@ -966,6 +1004,7 @@ public static class ServiceRegistration
             // 必须排在 ConfigurePosSettings 之后：它要订阅设置变化来显示 / 隐藏成功卡片上的「显示小票二维码」按钮。
             viewModel.ConfigureReceiptShareLinks(sp.GetRequiredService<IReceiptShareLinkService>());
             viewModel.ConfigureScreenMessages(sp.GetRequiredService<ScreenMessageViewModel>());
+            viewModel.ConfigureBalloonBookings(sp.GetRequiredService<BalloonBookingsViewModel>());
             viewModel.ConfigureCashierColorTheme(sp.GetRequiredService<ColorThemeOnboardingViewModel>().HandleCashierLoginAsync);
             viewModel.ConfigureCatalogAutoSync(sp.GetRequiredService<CatalogAutoSyncOptions>());
             viewModel.ConfigureAuditSyncCenter(

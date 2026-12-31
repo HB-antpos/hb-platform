@@ -211,6 +211,34 @@
                                                Foreground="{DynamicResource PosWarningTextBrush}"
                                                FontWeight="Bold"
                                                Margin="0,4,0,0" />
+                                    <!-- 这张单还有没充的气球预定：只提醒一句，不拦退货。
+                                         数据在主窗口的 BalloonBookings 上，本页的 ViewModel 不参与。 -->
+                                    <Border x:Name="BalloonBookingReturnNotice"
+                                            DataContext="{Binding DataContext.BalloonBookings, RelativeSource={RelativeSource AncestorType={x:Type Window}}}"
+                                            Visibility="{Binding HasReturnNotice, Converter={StaticResource BoolToVis}, FallbackValue=Collapsed}"
+                                            Margin="0,10,0,0"
+                                            Padding="12,8"
+                                            CornerRadius="8"
+                                            BorderThickness="1"
+                                            Background="{DynamicResource PosWarningSoftBrush}"
+                                            BorderBrush="{DynamicResource PosWarningBorderBrush}">
+                                        <DockPanel>
+                                            <materialDesign:PackIcon DockPanel.Dock="Left"
+                                                                     Kind="Balloon"
+                                                                     Width="20"
+                                                                     Height="20"
+                                                                     Margin="0,0,10,0"
+                                                                     VerticalAlignment="Center"
+                                                                     Foreground="{DynamicResource PosWarningTextBrush}" />
+                                            <TextBlock Text="{Binding ReturnNoticeText}"
+                                                       FontSize="15"
+                                                       FontWeight="Bold"
+                                                       TextWrapping="Wrap"
+                                                       VerticalAlignment="Center"
+                                                       Foreground="{DynamicResource PosWarningTextBrush}"
+                                                       AutomationProperties.AutomationId="ReturnsBalloonBookingNotice" />
+                                        </DockPanel>
+                                    </Border>
                                 </StackPanel>
                             </DockPanel>
                         </Border>

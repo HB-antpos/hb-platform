@@ -1686,6 +1686,7 @@
                             <RowDefinition Height="Auto" />
                             <RowDefinition Height="Auto" />
                             <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
                         </Grid.RowDefinitions>
 
                         <Grid Grid.Row="0">
@@ -1934,13 +1935,148 @@
                                        Foreground="{DynamicResource PosDangerTextBrush}" />
                         </Border>
 
-                        <!-- 底部一行有两种排法，由「客显小票二维码」开关（IsReceiptQrButtonVisible）决定：
-                             关（默认）：左边提示文字、右边打印按钮——与加这个功能之前完全一样，卡片高度不变。
-                             开：第 0 行并排两个等宽大按钮（显示小票二维码 | 打印），第 1 行是二维码状态，第 2 行才是提示文字。
+                        <!-- 这一单里有要充气的气球：一行说明；登记过的变成绿条，写着取货时间和姓名。没有充气商品时整行不出现。
+                             只占一行、放不下就省略：卡片每高一点，外面的 Viewbox 就把所有按钮一起缩小。 -->
+                        <Border Grid.Row="5"
+                                Margin="0,6,0,0"
+                                CornerRadius="8"
+                                AutomationProperties.AutomationId="PaymentSuccessCardBalloonBooking"
+                                Visibility="{Binding BalloonBookings.IsSaleEntryVisible, Converter={StaticResource BoolToVis}, FallbackValue=Collapsed, TargetNullValue=Collapsed}">
+                            <Border.Style>
+                                <Style TargetType="Border">
+                                    <Setter Property="Padding" Value="4,2" />
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding BalloonBookings.IsSaleBooked}" Value="True">
+                                            <Setter Property="Padding" Value="12,6" />
+                                            <Setter Property="Background" Value="{DynamicResource PosSuccessSoftBrush}" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </Border.Style>
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <materialDesign:PackIcon Kind="Balloon" Width="20" Height="20" Margin="0,0,8,0" VerticalAlignment="Center">
+                                    <materialDesign:PackIcon.Style>
+                                        <Style TargetType="materialDesign:PackIcon">
+                                            <Setter Property="Foreground" Value="{DynamicResource PosPrimaryTextBrush}" />
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding BalloonBookings.IsSaleBooked}" Value="True">
+                                                    <Setter Property="Foreground" Value="{DynamicResource PosSuccessTextBrush}" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </materialDesign:PackIcon.Style>
+                                </materialDesign:PackIcon>
+                                <TextBlock Grid.Column="1"
+                                           Text="{Binding BalloonBookings.SaleMessageText}"
+                                           FontSize="16"
+                                           FontWeight="Bold"
+                                           TextTrimming="CharacterEllipsis"
+                                           VerticalAlignment="Center"
+                                           AutomationProperties.AutomationId="PaymentSuccessCardBalloonBookingText">
+                                    <TextBlock.Style>
+                                        <Style TargetType="TextBlock" BasedOn="{StaticResource {x:Type TextBlock}}">
+                                            <Setter Property="Foreground" Value="{DynamicResource PosPrimaryTextBrush}" />
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding BalloonBookings.IsSaleBooked}" Value="True">
+                                                    <Setter Property="Foreground" Value="{DynamicResource PosSuccessTextBrush}" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </TextBlock.Style>
+                                </TextBlock>
+                            </Grid>
+                        </Border>
+
+                        <!-- 底部一行有两种排法，由「客显小票二维码」开关（IsReceiptQrButtonVisible）和有没有「充气预定」按钮决定：
+                             都没有（默认）：左边提示文字、右边打印按钮——与加这些功能之前完全一样，卡片高度不变。
+                             有其中一个：第 0 行并排两个等宽大按钮（显示小票二维码或充气预定 | 打印），第 1 行是二维码状态，第 2 行才是提示文字。
+                             两个都有：三个按钮并排，打印保持原来的宽度，左边两个平分剩下的位置。
+                             有「充气预定」时不显示提示文字：省下的高度留给按钮，否则小屏上打印按钮会缩到 60 以下。
                              打印按钮始终是同一个控件，只靠列宽与提示文字的行号切换，避免出现两个同名按钮。 -->
-                        <Grid Grid.Row="5" Margin="0,10,0,0">
+                        <Grid Grid.Row="6" Margin="0,10,0,0">
+                            <Grid.Resources>
+                                <!-- 小票二维码、充气预定两个按钮的内容：只有一个时图标在左、大字在右；
+                                     两个都有时每个只剩 148 宽，改成图标在上、文字在下。 -->
+                                <Style x:Key="SuccessCardActionPanelStyle" TargetType="StackPanel">
+                                    <Setter Property="Orientation" Value="Horizontal" />
+                                    <Style.Triggers>
+                                        <MultiDataTrigger>
+                                            <MultiDataTrigger.Conditions>
+                                                <Condition Binding="{Binding BalloonBookings.IsSaleEntryVisible}" Value="True" />
+                                                <Condition Binding="{Binding IsReceiptQrButtonVisible}" Value="True" />
+                                            </MultiDataTrigger.Conditions>
+                                            <Setter Property="Orientation" Value="Vertical" />
+                                        </MultiDataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                                <Style x:Key="SuccessCardActionIconStyle" TargetType="materialDesign:PackIcon">
+                                    <Setter Property="Width" Value="32" />
+                                    <Setter Property="Height" Value="32" />
+                                    <Setter Property="Margin" Value="0,0,10,0" />
+                                    <Setter Property="VerticalAlignment" Value="Center" />
+                                    <Style.Triggers>
+                                        <MultiDataTrigger>
+                                            <MultiDataTrigger.Conditions>
+                                                <Condition Binding="{Binding BalloonBookings.IsSaleEntryVisible}" Value="True" />
+                                                <Condition Binding="{Binding IsReceiptQrButtonVisible}" Value="True" />
+                                            </MultiDataTrigger.Conditions>
+                                            <Setter Property="Width" Value="24" />
+                                            <Setter Property="Height" Value="24" />
+                                            <Setter Property="Margin" Value="0,0,0,2" />
+                                            <Setter Property="HorizontalAlignment" Value="Center" />
+                                        </MultiDataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                                <Style x:Key="SuccessCardActionTextStyle" TargetType="TextBlock" BasedOn="{StaticResource {x:Type TextBlock}}">
+                                    <Setter Property="FontSize" Value="24" />
+                                    <Setter Property="FontWeight" Value="Black" />
+                                    <Setter Property="VerticalAlignment" Value="Center" />
+                                    <Style.Triggers>
+                                        <MultiDataTrigger>
+                                            <MultiDataTrigger.Conditions>
+                                                <Condition Binding="{Binding BalloonBookings.IsSaleEntryVisible}" Value="True" />
+                                                <Condition Binding="{Binding IsReceiptQrButtonVisible}" Value="True" />
+                                            </MultiDataTrigger.Conditions>
+                                            <Setter Property="FontSize" Value="17" />
+                                            <Setter Property="TextAlignment" Value="Center" />
+                                            <Setter Property="TextWrapping" Value="Wrap" />
+                                        </MultiDataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </Grid.Resources>
                             <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition>
+                                    <ColumnDefinition.Style>
+                                        <Style TargetType="ColumnDefinition">
+                                            <Setter Property="Width" Value="*" />
+                                            <Style.Triggers>
+                                                <MultiDataTrigger>
+                                                    <MultiDataTrigger.Conditions>
+                                                        <Condition Binding="{Binding BalloonBookings.IsSaleEntryVisible}" Value="True" />
+                                                        <Condition Binding="{Binding IsReceiptQrButtonVisible}" Value="False" />
+                                                    </MultiDataTrigger.Conditions>
+                                                    <Setter Property="Width" Value="0" />
+                                                </MultiDataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </ColumnDefinition.Style>
+                                </ColumnDefinition>
+                                <ColumnDefinition>
+                                    <ColumnDefinition.Style>
+                                        <Style TargetType="ColumnDefinition">
+                                            <Setter Property="Width" Value="Auto" />
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding BalloonBookings.IsSaleEntryVisible}" Value="True">
+                                                    <Setter Property="Width" Value="*" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </ColumnDefinition.Style>
+                                </ColumnDefinition>
                                 <ColumnDefinition>
                                     <ColumnDefinition.Style>
                                         <Style TargetType="ColumnDefinition">
@@ -1949,6 +2085,16 @@
                                                 <DataTrigger Binding="{Binding IsReceiptQrButtonVisible}" Value="True">
                                                     <Setter Property="Width" Value="*" />
                                                 </DataTrigger>
+                                                <DataTrigger Binding="{Binding BalloonBookings.IsSaleEntryVisible}" Value="True">
+                                                    <Setter Property="Width" Value="*" />
+                                                </DataTrigger>
+                                                <MultiDataTrigger>
+                                                    <MultiDataTrigger.Conditions>
+                                                        <Condition Binding="{Binding BalloonBookings.IsSaleEntryVisible}" Value="True" />
+                                                        <Condition Binding="{Binding IsReceiptQrButtonVisible}" Value="True" />
+                                                    </MultiDataTrigger.Conditions>
+                                                    <Setter Property="Width" Value="Auto" />
+                                                </MultiDataTrigger>
                                             </Style.Triggers>
                                         </Style>
                                     </ColumnDefinition.Style>
@@ -1968,8 +2114,11 @@
                                         <Style.Triggers>
                                             <DataTrigger Binding="{Binding IsReceiptQrButtonVisible}" Value="True">
                                                 <Setter Property="Grid.Row" Value="2" />
-                                                <Setter Property="Grid.ColumnSpan" Value="2" />
+                                                <Setter Property="Grid.ColumnSpan" Value="3" />
                                                 <Setter Property="Margin" Value="4,10,0,0" />
+                                            </DataTrigger>
+                                            <DataTrigger Binding="{Binding BalloonBookings.IsSaleEntryVisible}" Value="True">
+                                                <Setter Property="Visibility" Value="Collapsed" />
                                             </DataTrigger>
                                         </Style.Triggers>
                                     </Style>
@@ -1999,7 +2148,7 @@
                                     Grid.Column="0"
                                     Height="80"
                                     Margin="0,0,12,0"
-                                    Padding="14,0"
+                                    Padding="6,0"
                                     Focusable="False"
                                     IsTabStop="False"
                                     BorderThickness="2"
@@ -2021,10 +2170,10 @@
                                         </Style.Triggers>
                                     </Style>
                                 </Button.Style>
-                                <StackPanel Orientation="Horizontal">
-                                    <materialDesign:PackIcon Width="32" Height="32" Margin="0,0,10,0" VerticalAlignment="Center">
+                                <StackPanel Style="{StaticResource SuccessCardActionPanelStyle}">
+                                    <materialDesign:PackIcon>
                                         <materialDesign:PackIcon.Style>
-                                            <Style TargetType="materialDesign:PackIcon">
+                                            <Style TargetType="materialDesign:PackIcon" BasedOn="{StaticResource SuccessCardActionIconStyle}">
                                                 <Setter Property="Kind" Value="Qrcode" />
                                                 <Style.Triggers>
                                                     <DataTrigger Binding="{Binding IsReceiptQrShowing}" Value="True">
@@ -2034,15 +2183,45 @@
                                             </Style>
                                         </materialDesign:PackIcon.Style>
                                     </materialDesign:PackIcon>
-                                    <TextBlock Text="{loc:LocKey ReceiptQrButtonTextKey}"
-                                               VerticalAlignment="Center"
-                                               FontSize="24"
-                                               FontWeight="Black" />
+                                    <TextBlock Text="{loc:LocKey ReceiptQrButtonTextKey}" Style="{StaticResource SuccessCardActionTextStyle}" />
+                                </StackPanel>
+                            </Button>
+                            <!-- 「充气预定」：在打印按钮左边；登记过的变成浅蓝的「查看预定」。同样不可获得键盘焦点。 -->
+                            <Button Grid.Row="0"
+                                    Grid.Column="1"
+                                    Height="80"
+                                    Margin="0,0,12,0"
+                                    Padding="6,0"
+                                    Focusable="False"
+                                    IsTabStop="False"
+                                    BorderThickness="2"
+                                    Command="{Binding BalloonBookings.SaleEntryCommand}"
+                                    AutomationProperties.AutomationId="PaymentSuccessCardBalloonBookingButton">
+                                <Button.Style>
+                                    <Style TargetType="Button" BasedOn="{StaticResource PosPrimaryButtonStyle}">
+                                        <Setter Property="Visibility" Value="Collapsed" />
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding BalloonBookings.IsSaleEntryVisible}" Value="True">
+                                                <Setter Property="Visibility" Value="Visible" />
+                                            </DataTrigger>
+                                            <DataTrigger Binding="{Binding BalloonBookings.IsSaleBooked}" Value="True">
+                                                <Setter Property="Background" Value="{DynamicResource PosPrimarySoftBrush}" />
+                                                <Setter Property="BorderBrush" Value="{DynamicResource PosPrimarySoftBorderBrush}" />
+                                                <Setter Property="Foreground" Value="{DynamicResource PosPrimaryDarkBrush}" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </Button.Style>
+                                <StackPanel Style="{StaticResource SuccessCardActionPanelStyle}">
+                                    <materialDesign:PackIcon Kind="Balloon" Style="{StaticResource SuccessCardActionIconStyle}" />
+                                    <TextBlock Text="{Binding BalloonBookings.SaleButtonText}"
+                                               Style="{StaticResource SuccessCardActionTextStyle}"
+                                               Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" />
                                 </StackPanel>
                             </Button>
                             <!-- 二维码状态：正在显示（绿色）/ 客显没开 / 生成失败。没有状态时整行不占高度。 -->
                             <StackPanel Grid.Row="1"
-                                        Grid.ColumnSpan="2"
+                                        Grid.ColumnSpan="3"
                                         Orientation="Horizontal"
                                         Margin="4,10,0,0"
                                         Visibility="{Binding IsReceiptQrStatusVisible, Converter={StaticResource BoolToVis}}"
@@ -2079,7 +2258,7 @@
                             </StackPanel>
                             <!-- 触屏大按钮。不可获得键盘焦点：点过之后焦点若停在按钮上，下一次扫码枪尾部的 Enter 一旦没被扫码逻辑吃掉，
                                  就会再次激活本按钮、重复打印小票。 -->
-                            <Button Grid.Column="1"
+                            <Button Grid.Column="2"
                                     Height="80"
                                     MinWidth="280"
                                     Padding="26,0"

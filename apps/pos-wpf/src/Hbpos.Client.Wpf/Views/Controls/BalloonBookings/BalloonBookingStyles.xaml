@@ -1,0 +1,242 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                    xmlns:materialDesign="http://materialdesigninxaml.net/winfx/xaml/themes"
+                    xmlns:vm="clr-namespace:Hbpos.Client.Wpf.ViewModels">
+    <!-- 充气预定几个页面和弹窗共用的样式。
+         本字典由各控件自己合并，只能用 DynamicResource 引用配色和字体：独立字典里的 StaticResource 找不到 PosTheme.xaml 的键。
+         所有按钮都不接收键盘焦点：扫码枪尾部的回车碰不到它们。 -->
+    <BooleanToVisibilityConverter x:Key="BoolToVis" />
+
+    <Style x:Key="BookingTextStyle" TargetType="TextBlock">
+        <Setter Property="FontFamily" Value="{DynamicResource PosFontFamily}" />
+        <Setter Property="FontSize" Value="15" />
+        <Setter Property="Foreground" Value="{DynamicResource PosTextBrush}" />
+        <Setter Property="VerticalAlignment" Value="Center" />
+    </Style>
+
+    <Style x:Key="BookingMutedTextStyle" TargetType="TextBlock" BasedOn="{StaticResource BookingTextStyle}">
+        <Setter Property="FontSize" Value="14" />
+        <Setter Property="Foreground" Value="{DynamicResource PosMutedForegroundBrush}" />
+    </Style>
+
+    <!-- 小节标题：「日期」「点」「要充气 4 件」。 -->
+    <Style x:Key="BookingSectionTextStyle" TargetType="TextBlock" BasedOn="{StaticResource BookingMutedTextStyle}">
+        <Setter Property="FontWeight" Value="SemiBold" />
+        <Setter Property="TextTrimming" Value="CharacterEllipsis" />
+    </Style>
+
+    <Style x:Key="BookingErrorTextStyle" TargetType="TextBlock" BasedOn="{StaticResource BookingTextStyle}">
+        <Setter Property="FontWeight" Value="SemiBold" />
+        <Setter Property="Foreground" Value="{DynamicResource PosDangerTextBrush}" />
+        <Setter Property="TextWrapping" Value="Wrap" />
+    </Style>
+
+    <Style x:Key="BookingPanelStyle" TargetType="Border">
+        <Setter Property="Background" Value="{DynamicResource PosSurfaceBrush}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource PosDividerBrush}" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="CornerRadius" Value="12" />
+        <Setter Property="SnapsToDevicePixels" Value="True" />
+    </Style>
+
+    <!-- 按钮：次要（白底描边）。文字跟随按钮自己的字号、粗细和颜色。 -->
+    <Style x:Key="BookingButtonStyle" TargetType="Button">
+        <Style.Resources>
+            <Style TargetType="TextBlock">
+                <Setter Property="FontFamily" Value="{DynamicResource PosFontFamily}" />
+                <Setter Property="FontSize" Value="{Binding FontSize, RelativeSource={RelativeSource AncestorType=Button}}" />
+                <Setter Property="FontWeight" Value="{Binding FontWeight, RelativeSource={RelativeSource AncestorType=Button}}" />
+                <Setter Property="Foreground" Value="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" />
+                <Setter Property="VerticalAlignment" Value="Center" />
+            </Style>
+        </Style.Resources>
+        <Setter Property="Focusable" Value="False" />
+        <Setter Property="IsTabStop" Value="False" />
+        <Setter Property="Cursor" Value="Hand" />
+        <Setter Property="MinHeight" Value="48" />
+        <Setter Property="Padding" Value="16,0" />
+        <Setter Property="FontFamily" Value="{DynamicResource PosFontFamily}" />
+        <Setter Property="FontSize" Value="16" />
+        <Setter Property="FontWeight" Value="Bold" />
+        <Setter Property="Background" Value="{DynamicResource PosSurfaceBrush}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource PosBorderBrush}" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="Foreground" Value="{DynamicResource PosTextBrush}" />
+        <Setter Property="HorizontalContentAlignment" Value="Center" />
+        <Setter Property="VerticalContentAlignment" Value="Center" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="Button">
+                    <Border x:Name="Root"
+                            Background="{TemplateBinding Background}"
+                            BorderBrush="{TemplateBinding BorderBrush}"
+                            BorderThickness="{TemplateBinding BorderThickness}"
+                            CornerRadius="8"
+                            SnapsToDevicePixels="True">
+                        <ContentPresenter Margin="{TemplateBinding Padding}"
+                                          HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                          VerticalAlignment="{TemplateBinding VerticalContentAlignment}">
+                            <ContentPresenter.Resources>
+                                <!-- 纯文字按钮由系统生成 TextBlock，要在这里再声明一次才会跟随按钮的字号和颜色。 -->
+                                <Style TargetType="TextBlock">
+                                    <Setter Property="FontFamily" Value="{DynamicResource PosFontFamily}" />
+                                    <Setter Property="FontSize" Value="{Binding FontSize, RelativeSource={RelativeSource AncestorType=Button}}" />
+                                    <Setter Property="FontWeight" Value="{Binding FontWeight, RelativeSource={RelativeSource AncestorType=Button}}" />
+                                    <Setter Property="Foreground" Value="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" />
+                                    <Setter Property="TextAlignment" Value="Center" />
+                                    <Setter Property="TextWrapping" Value="Wrap" />
+                                </Style>
+                            </ContentPresenter.Resources>
+                        </ContentPresenter>
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsPressed" Value="True">
+                            <Setter TargetName="Root" Property="Opacity" Value="0.76" />
+                        </Trigger>
+                        <Trigger Property="IsEnabled" Value="False">
+                            <Setter TargetName="Root" Property="Opacity" Value="0.42" />
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <Style x:Key="BookingPrimaryButtonStyle" TargetType="Button" BasedOn="{StaticResource BookingButtonStyle}">
+        <Setter Property="Background" Value="{DynamicResource PosPrimaryBrush}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource PosPrimaryBrush}" />
+        <Setter Property="Foreground" Value="White" />
+    </Style>
+
+    <Style x:Key="BookingSoftButtonStyle" TargetType="Button" BasedOn="{StaticResource BookingButtonStyle}">
+        <Setter Property="Background" Value="{DynamicResource PosPrimarySoftBrush}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource PosPrimarySoftBorderBrush}" />
+        <Setter Property="Foreground" Value="{DynamicResource PosPrimaryTextBrush}" />
+    </Style>
+
+    <Style x:Key="BookingDangerSoftButtonStyle" TargetType="Button" BasedOn="{StaticResource BookingButtonStyle}">
+        <Setter Property="Background" Value="{DynamicResource PosDangerSoftBrush}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource PosDangerBorderBrush}" />
+        <Setter Property="Foreground" Value="{DynamicResource PosDangerTextBrush}" />
+    </Style>
+
+    <Style x:Key="BookingDangerButtonStyle" TargetType="Button" BasedOn="{StaticResource BookingButtonStyle}">
+        <Setter Property="Background" Value="{DynamicResource PosDangerBrush}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource PosDangerBrush}" />
+        <Setter Property="Foreground" Value="White" />
+    </Style>
+
+    <!-- 键盘按键；功能键（清空、删除、大写）底色深一档。 -->
+    <Style x:Key="BookingKeyStyle" TargetType="Button" BasedOn="{StaticResource BookingButtonStyle}">
+        <Setter Property="Background" Value="{DynamicResource PosSurfaceAltBrush}" />
+        <Setter Property="Margin" Value="3" />
+        <Setter Property="Padding" Value="0" />
+        <Setter Property="FontSize" Value="24" />
+    </Style>
+
+    <Style x:Key="BookingFunctionKeyStyle" TargetType="Button" BasedOn="{StaticResource BookingKeyStyle}">
+        <Setter Property="Background" Value="{DynamicResource PosSurfaceMutedBrush}" />
+        <Setter Property="Foreground" Value="{DynamicResource PosTextSecondaryBrush}" />
+        <Setter Property="FontSize" Value="17" />
+    </Style>
+
+    <!-- 可选的一格：日期、点、分、延后几分钟、取消原因、常用短语。DataContext 是 BalloonOptionItem。 -->
+    <Style x:Key="BookingOptionButtonStyle" TargetType="Button" BasedOn="{StaticResource BookingButtonStyle}">
+        <Setter Property="Command" Value="{Binding PressCommand}" />
+        <Setter Property="IsEnabled" Value="{Binding IsEnabled}" />
+        <Setter Property="Visibility" Value="{Binding IsVisible, Converter={StaticResource BoolToVis}}" />
+        <Setter Property="MinHeight" Value="40" />
+        <Setter Property="Padding" Value="4,0" />
+        <Style.Triggers>
+            <DataTrigger Binding="{Binding IsSelected}" Value="True">
+                <Setter Property="Background" Value="{DynamicResource PosPrimaryBrush}" />
+                <Setter Property="BorderBrush" Value="{DynamicResource PosPrimaryBrush}" />
+                <Setter Property="Foreground" Value="White" />
+            </DataTrigger>
+        </Style.Triggers>
+    </Style>
+
+    <DataTemplate x:Key="BookingOptionContentTemplate">
+        <StackPanel VerticalAlignment="Center">
+            <TextBlock Text="{Binding Label}" HorizontalAlignment="Center" TextAlignment="Center" TextTrimming="CharacterEllipsis" />
+            <TextBlock Text="{Binding Note}"
+                       Margin="0,1,0,0"
+                       HorizontalAlignment="Center"
+                       FontSize="12.5"
+                       FontWeight="SemiBold"
+                       Opacity="0.8"
+                       Visibility="{Binding HasNote, Converter={StaticResource BoolToVis}}" />
+        </StackPanel>
+    </DataTemplate>
+
+    <DataTemplate x:Key="BookingOptionTemplate">
+        <Button Margin="3"
+                Style="{StaticResource BookingOptionButtonStyle}"
+                Content="{Binding}"
+                ContentTemplate="{StaticResource BookingOptionContentTemplate}"
+                AutomationProperties.Name="{Binding Label}" />
+    </DataTemplate>
+
+    <!-- 状态小标签：绿、黄、红、灰。 -->
+    <DataTemplate x:Key="BookingPillTemplate" DataType="{x:Type vm:BalloonPill}">
+        <Border x:Name="Pill" Padding="9,3" CornerRadius="11" Background="{DynamicResource PosSurfaceMutedBrush}">
+            <TextBlock x:Name="PillText"
+                       Text="{Binding Text}"
+                       FontFamily="{DynamicResource PosFontFamily}"
+                       FontSize="13"
+                       FontWeight="Bold"
+                       Foreground="{DynamicResource PosTextSecondaryBrush}"
+                       TextTrimming="CharacterEllipsis" />
+        </Border>
+        <DataTemplate.Triggers>
+            <DataTrigger Binding="{Binding Tone}" Value="{x:Static vm:BalloonPillTone.Good}">
+                <Setter TargetName="Pill" Property="Background" Value="{DynamicResource PosSuccessSoftBrush}" />
+                <Setter TargetName="PillText" Property="Foreground" Value="{DynamicResource PosSuccessTextBrush}" />
+            </DataTrigger>
+            <DataTrigger Binding="{Binding Tone}" Value="{x:Static vm:BalloonPillTone.Warning}">
+                <Setter TargetName="Pill" Property="Background" Value="{DynamicResource PosWarningSoftBrush}" />
+                <Setter TargetName="PillText" Property="Foreground" Value="{DynamicResource PosWarningTextBrush}" />
+            </DataTrigger>
+            <DataTrigger Binding="{Binding Tone}" Value="{x:Static vm:BalloonPillTone.Danger}">
+                <Setter TargetName="Pill" Property="Background" Value="{DynamicResource PosDangerSoftBrush}" />
+                <Setter TargetName="PillText" Property="Foreground" Value="{DynamicResource PosDangerTextBrush}" />
+            </DataTrigger>
+        </DataTemplate.Triggers>
+    </DataTemplate>
+
+    <!-- 要充气的商品一行：蓝色件数 + 名称。 -->
+    <DataTemplate x:Key="BookingItemTemplate" DataType="{x:Type vm:BalloonItemLine}">
+        <Border Padding="0,8" BorderBrush="{DynamicResource PosDividerBrush}" BorderThickness="0,1,0,0">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" MinWidth="48" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+                <TextBlock Text="{Binding QuantityText}"
+                           Style="{StaticResource BookingTextStyle}"
+                           FontSize="20"
+                           FontWeight="ExtraBold"
+                           Foreground="{DynamicResource PosPrimaryTextBrush}" />
+                <TextBlock Grid.Column="1"
+                           Text="{Binding Name}"
+                           Style="{StaticResource BookingTextStyle}"
+                           FontWeight="SemiBold"
+                           TextWrapping="Wrap" />
+            </Grid>
+        </Border>
+    </DataTemplate>
+
+    <!-- 备注黄框：没有备注时不占位置。DataContext 是带 NoteText 的界面。 -->
+    <Style x:Key="BookingNoteStyle" TargetType="Border">
+        <Setter Property="Background" Value="{DynamicResource PosWarningSoftBrush}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource PosWarningBorderBrush}" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="CornerRadius" Value="8" />
+        <Setter Property="Padding" Value="12,8" />
+        <Style.Triggers>
+            <DataTrigger Binding="{Binding NoteText}" Value="">
+                <Setter Property="Visibility" Value="Collapsed" />
+            </DataTrigger>
+        </Style.Triggers>
+    </Style>
+</ResourceDictionary>

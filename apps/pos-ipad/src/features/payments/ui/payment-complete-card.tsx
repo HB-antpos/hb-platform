@@ -41,6 +41,19 @@ export type PaymentReceiptQrControl = Readonly<{
   onToggle(): void;
 }>;
 
+/**
+ * 「充气预定」按钮（由收银页按开关和这一单的商品算好后传入）。
+ * 不传 = 开关关闭或这一单没有要充气的商品：卡片上完全不出现。
+ */
+export type PaymentBalloonBookingControl = Readonly<{
+  /** 「这一单有 4 件要充气……」或「已预定充气：……」。 */
+  message: string;
+  label: string;
+  /** 已经登记过：按钮变成「查看预定」，不再是主按钮。 */
+  booked: boolean;
+  onPress(): void;
+}>;
+
 /** 卡片上的金额；付款页与收银页共用同一口径。 */
 export type PaymentCompleteSummary = Readonly<{
   paidCents: number;
@@ -140,6 +153,7 @@ export function useCompletedReceiptPrint(
  * 只放收银员当下要用的：找零、已收金额、打印小票、小票二维码、扫码继续。
  */
 export function PaymentCompleteCard({
+  balloonBooking,
   locale,
   onPrintReceipt,
   orderGuid,
@@ -147,6 +161,7 @@ export function PaymentCompleteCard({
   style,
   summary,
 }: Readonly<{
+  balloonBooking?: PaymentBalloonBookingControl;
   locale: PaymentLocale;
   onPrintReceipt?(orderGuid: string): Promise<PaymentReceiptPrintOutcome>;
   orderGuid: string;
@@ -282,7 +297,44 @@ export function PaymentCompleteCard({
           />
         ) : null}
 
+        {balloonBooking ? (
+          <View
+            style={[
+              styles.balloon,
+              balloonBooking.booked && styles.balloonBooked,
+            ]}
+            testID="payment-success-balloon"
+          >
+            <MaterialCommunityIcons
+              accessible={false}
+              color={balloonBooking.booked ? posColors.green : posColors.accent}
+              name={balloonBooking.booked ? "check-circle" : "balloon"}
+              size={22}
+            />
+            <Text
+              style={[
+                styles.balloonText,
+                balloonBooking.booked && styles.balloonTextBooked,
+              ]}
+            >
+              {balloonBooking.message}
+            </Text>
+          </View>
+        ) : null}
+
         <View style={styles.actions}>
+          {balloonBooking ? (
+            <PosButton
+              fill
+              icon="balloon"
+              label={balloonBooking.label}
+              onPress={balloonBooking.onPress}
+              size={buttonSize}
+              sound="navigate"
+              testID="payment-success-balloon-booking"
+              tone={balloonBooking.booked ? "secondary" : "primary"}
+            />
+          ) : null}
           <PosButton
             disabled={!onPrintReceipt || printState === "printing"}
             fill
@@ -518,6 +570,29 @@ const styles = createPosStyles((colors) => ({
     fontSize: 15,
     fontWeight: "800",
     lineHeight: 21,
+  },
+  balloon: {
+    alignItems: "center",
+    backgroundColor: colors.accentSoft,
+    borderRadius: 12,
+    flexDirection: "row",
+    gap: 12,
+    minHeight: 46,
+    paddingHorizontal: 16,
+    paddingVertical: 8,
+  },
+  balloonBooked: {
+    backgroundColor: colors.greenSoft,
+  },
+  balloonText: {
+    color: colors.accent,
+    flexShrink: 1,
+    fontSize: 17,
+    fontWeight: "800",
+    lineHeight: 23,
+  },
+  balloonTextBooked: {
+    color: colors.green,
   },
   actions: {
     flexDirection: "row",

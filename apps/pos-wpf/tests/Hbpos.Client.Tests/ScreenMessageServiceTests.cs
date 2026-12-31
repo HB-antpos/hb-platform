@@ -233,6 +233,75 @@ public sealed class ScreenMessageServiceTests
         Assert.Null(result.ServerTimeUtc);
     }
 
+    // ---- 顺带拉充气预定 ----
+
+    [Fact]
+    public async Task Balloon_capability_is_only_declared_for_stores_that_switched_it_on()
+    {
+        Uri? requested = null;
+        var client = CreateClient(request =>
+        {
+            requested = request.RequestUri;
+            return Json(HttpStatusCode.OK, new { success = true, data = new { changed = false, hash = "h1" } });
+        });
+
+        await client.GetPendingAsync("h1", includeBalloonBookings: true);
+        Assert.Equal("?caps=face-hit,booking&knownHash=h1", requested?.Query);
+        await client.GetPendingAsync("h1");
+        Assert.Equal("?caps=face-hit&knownHash=h1", requested?.Query);
+    }
+
+    [Fact]
+    public async Task Bookings_ride_along_with_the_poll_and_an_unchanged_answer_keeps_the_local_copy()
+    {
+        var api = new FakeApiClient();
+        var bookings = new FakeBalloonBookingService(TimeProvider.System);
+        var service = CreateService(api, bookings: bookings);
+        api.Pending.Enqueue(() => new PosScreenMessageSyncDto(true, "h1", [], ServerTime)
+        {
+            Bookings = [BalloonBookingTestData.Booking(ServerTime)]
+        });
+        api.Pending.Enqueue(() => new PosScreenMessageSyncDto(false, "h1", null, ServerTime));
+
+        await service.PollAsync();
+        await service.PollAsync();
+
+        Assert.Equal([true, true], api.BalloonBookingRequests);
+        // 没变 = null：不是「一个都没有」，本机的不能删。
+        Assert.Equal(["accept 1", "sync", "accept null", "sync"], bookings.Actions);
+    }
+
+    [Fact]
+    public async Task Bookings_that_could_not_be_stored_are_asked_for_again()
+    {
+        var api = new FakeApiClient();
+        var bookings = new FakeBalloonBookingService(TimeProvider.System) { NextFailure = new InvalidOperationException("disk") };
+        var service = CreateService(api, bookings: bookings);
+        api.Pending.Enqueue(() => new PosScreenMessageSyncDto(true, "h1", [], ServerTime));
+        api.Pending.Enqueue(() => new PosScreenMessageSyncDto(true, "h1", [], ServerTime));
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => service.PollAsync());
+        await service.PollAsync();
+
+        // 指纹没有更新，下一轮拿到的是整份。
+        Assert.Equal(["", ""], api.KnownHashes);
+    }
+
+    [Fact]
+    public async Task Switched_off_store_does_not_ask_for_bookings_but_still_sends_unfinished_actions()
+    {
+        var api = new FakeApiClient();
+        var bookings = new FakeBalloonBookingService(TimeProvider.System);
+        bookings.SetEnabled(false);
+        var service = CreateService(api, bookings: bookings);
+        api.Pending.Enqueue(() => new PosScreenMessageSyncDto(true, "h1", [], ServerTime));
+
+        await service.PollAsync();
+
+        Assert.Equal([false], api.BalloonBookingRequests);
+        Assert.Equal(["sync"], bookings.Actions);
+    }
+
     [Fact]
     public async Task Ack_sends_cashier_minimise_count_and_app_version()
     {
@@ -302,11 +371,14 @@ public sealed class ScreenMessageServiceTests
         Assert.Equal(expectedDegrees, (int)rotation * 90);
     }
 
-    private static ScreenMessageService CreateService(FakeApiClient api, IAppVersionProvider? version = null)
+    private static ScreenMessageService CreateService(
+        FakeApiClient api,
+        IAppVersionProvider? version = null,
+        IBalloonBookingService? bookings = null)
     {
         var authorization = new DeviceAuthorizationState();
         authorization.Set(new DeviceAuthorizationContext("POS_1013_0931", "1013", "HW", "AUTH"));
-        return new ScreenMessageService(api, new FakeImageLoader(), authorization, version);
+        return new ScreenMessageService(api, new FakeImageLoader(), authorization, version, bookings);
     }
 
     private static PosScreenMessageDto Message(string id) =>
@@ -344,11 +416,16 @@ public sealed class ScreenMessageServiceTests
         public Func<PosScreenMessageAckResultDto?> AckHandler { get; set; } =
             () => new PosScreenMessageAckResultDto("m1", ServerTime);
 
+        /// <summary>每次拉取有没有顺带要充气预定。</summary>
+        public List<bool> BalloonBookingRequests { get; } = [];
+
         public Task<PosScreenMessageSyncDto> GetPendingAsync(
             string? knownHash,
+            bool includeBalloonBookings = false,
             CancellationToken cancellationToken = default)
         {
             KnownHashes.Add(knownHash ?? string.Empty);
+            BalloonBookingRequests.Add(includeBalloonBookings);
             try
             {
                 return Task.FromResult(Pending.Dequeue()());

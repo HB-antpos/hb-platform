@@ -9,6 +9,12 @@ import { StyleSheet } from "react-native";
 
 import ReturnsRoute from "../../../app/(pos)/returns";
 
+import {
+  createTestBalloonBookingService,
+  testBooking,
+} from "@/features/balloon-booking/balloon-booking-test-service";
+import type { BalloonBookingRuntimeService } from "@/features/balloon-booking/balloon-booking-runtime";
+
 import type { PosNavModel } from "@/ui/shell/pos-app-rail";
 import {
   PosNavigationContext,
@@ -317,6 +323,94 @@ test("route 只向 ReturnScreen 传 presenter/back/输入框焦点回调，不�
     }),
   });
 });
+
+const BALLOON_ORDER = "11111111-2222-3333-4444-55558f2c41d7";
+
+test("查到的单还有没充的气球预定时提醒一句；取消以后、换了没有预定的单就不再提醒", async () => {
+  const booking = testBooking({ orderGuid: BALLOON_ORDER });
+  const bookings = createTestBalloonBookingService([booking]);
+  const order = await renderReturnsWithBookings(bookings.service);
+  expect(mockReturnScreenProps.orderNotice).toBeUndefined();
+
+  await act(async () => order.show("#8F2C41D7"));
+  expect(mockReturnScreenProps.orderNotice).toMatch(/^这张单有还没充的预定：.+ · Sarah Chen。/);
+  await act(async () => order.show("#00000000"));
+  expect(mockReturnScreenProps.orderNotice).toBeUndefined();
+
+  await act(async () => order.show("#8F2C41D7"));
+  expect(mockReturnScreenProps.orderNotice).toBeDefined();
+  await act(async () => bookings.patch(booking.bookingGuid, { status: "Cancelled" }));
+  expect(mockReturnScreenProps.orderNotice).toBeUndefined();
+});
+
+test("本机没有的预定问服务器；本机刚取消的不听服务器的；断网、没开这项功能时不提醒", async () => {
+  const booking = testBooking({ orderGuid: BALLOON_ORDER });
+  const search = jest.fn<BalloonBookingRuntimeService["search"]>(async () => ({
+    // 关键字也会匹配到姓名、电话，别的单不能算进来。
+    bookings: [testBooking({ bookingGuid: "other", customerName: "Tom", orderGuid: "order-2" }), booking],
+    hasMore: false,
+    serverTimeMs: Date.now(),
+  }));
+  const remote = await renderReturnsWithBookings(
+    createTestBalloonBookingService([], { search }).service,
+  );
+  await act(async () => remote.show("#8F2C41D7"));
+  expect(search).toHaveBeenCalledWith({ keyword: "8F2C41D7", status: "Pending" });
+  expect(mockReturnScreenProps.orderNotice).toContain("Sarah Chen");
+  await remote.unmount();
+
+  const cancelledHere = await renderReturnsWithBookings(
+    createTestBalloonBookingService([{ ...booking, status: "Cancelled" }], { search }).service,
+  );
+  await act(async () => cancelledHere.show("#8F2C41D7"));
+  expect(mockReturnScreenProps.orderNotice).toBeUndefined();
+  await cancelledHere.unmount();
+
+  const offline = await renderReturnsWithBookings(
+    createTestBalloonBookingService([], {
+      search: async () => {
+        throw new Error("offline");
+      },
+    }).service,
+  );
+  await act(async () => offline.show("#8F2C41D7"));
+  expect(mockReturnScreenProps.orderNotice).toBeUndefined();
+  await offline.unmount();
+
+  search.mockClear();
+  const disabled = createTestBalloonBookingService([booking], { search });
+  disabled.setEnabled(false);
+  const off = await renderReturnsWithBookings(disabled.service);
+  await act(async () => off.show("#8F2C41D7"));
+  expect(mockReturnScreenProps.orderNotice).toBeUndefined();
+  expect(search).not.toHaveBeenCalled();
+});
+
+/** 打开退货页，并能控制退货流程查到的是哪张单。 */
+async function renderReturnsWithBookings(balloonBooking: BalloonBookingRuntimeService) {
+  let orderSummary: string | null = null;
+  const listeners = new Set<() => void>();
+  mockCreatePresenter.mockResolvedValueOnce({
+    ...bleReturnPresenter({}),
+    getState: () => ({ busy: false, phase: "search", mode: "receipt", orderSummary }),
+    subscribe: (listener: () => void) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+  });
+  const runtime = readyRuntime();
+  mockRuntime = { ...runtime, services: { ...runtime.services, balloonBooking } };
+  mockReturnScreenProps = null;
+  const screen = await render(<ReturnsRoute />);
+  await waitFor(() => expect(mockReturnScreenProps).not.toBeNull());
+  return {
+    show(next: string | null) {
+      orderSummary = next;
+      for (const listener of [...listeners]) listener();
+    },
+    unmount: () => screen.unmount(),
+  };
+}
 
 function readyRuntime(
   returns: Readonly<Record<string, unknown>> = {

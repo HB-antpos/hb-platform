@@ -20,6 +20,8 @@ import {
   type ScreenMessage,
 } from "./screen-message-state";
 
+import { useFloatingBoardSlot } from "@/ui/shell/floating-board-slot";
+
 jest.mock("react-i18next", () => ({
   useTranslation: () => ({
     t: (key: string, values?: Record<string, unknown>) =>
@@ -128,6 +130,26 @@ async function hold(screen: Awaited<ReturnType<typeof render>>) {
   });
   await advance(SCREEN_MESSAGE_HOLD_MS);
 }
+
+test("充气提醒的大卡片正开着：消息先不出来，等它处理完马上出来", async () => {
+  function Balloon({ form }: Readonly<{ form: "card" | "none" }>) {
+    useFloatingBoardSlot("balloon", form);
+    return null;
+  }
+  const view = (form: "card" | "none") => (
+    <>
+      <Balloon form={form} />
+      <ScreenMessageHost {...props()} />
+    </>
+  );
+  fetchPending.mockResolvedValue(unchanged("h1"));
+  fetchPending.mockResolvedValueOnce(listed([message("m1")], "h1"));
+  const screen = await render(view("card"));
+  await advance(0);
+  expect(screen.queryByTestId("screen-message-layer")).toBeNull();
+  await screen.rerender(view("none"));
+  expect(screen.getByTestId("screen-message-card")).toBeTruthy();
+});
 
 test("启动后第一次用空指纹拉取，之后带上次的指纹，每 30 秒一次；后台不拉，回前台立即补一次", async () => {
   fetchPending.mockResolvedValue(unchanged("h0"));

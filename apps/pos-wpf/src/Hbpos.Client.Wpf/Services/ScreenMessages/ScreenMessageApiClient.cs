@@ -12,8 +12,12 @@ public interface IScreenMessageApiClient
     /// <summary>
     /// 带上次的指纹拉取本机应显示的收银屏消息：指纹没变时服务端只回 <c>Changed=false</c>。
     /// 门店与设备由认证头决定，不传任何门店 / 设备参数。请求失败抛 <see cref="CatalogApiException"/> 或网络异常。
+    /// <paramref name="includeBalloonBookings"/>：充气预定开着的店，同一趟把待充气的预定也带回来。
     /// </summary>
-    Task<PosScreenMessageSyncDto> GetPendingAsync(string? knownHash, CancellationToken cancellationToken = default);
+    Task<PosScreenMessageSyncDto> GetPendingAsync(
+        string? knownHash,
+        bool includeBalloonBookings = false,
+        CancellationToken cancellationToken = default);
 
     /// <summary>
     /// 确认一条消息。返回 null 表示服务端明确回了 404（消息已撤回 / 已过期 / 不属于本机），调用方直接把卡片撤掉；
@@ -31,6 +35,8 @@ public sealed class ScreenMessageApiClient(HttpClient httpClient) : IScreenMessa
     internal const string PendingPath = "api/v1/stores/current/screen-messages/pending";
     /// <summary>告诉服务端本机会显示比对提醒的两张照片；没有这一项的旧版收不到这类消息。</summary>
     internal const string CapabilitiesQuery = "?caps=face-hit";
+    /// <summary>本机还会显示充气预定提醒。能力之间用逗号隔开，由服务端拆分。</summary>
+    internal const string BalloonBookingCapability = $",{PosScreenMessageCapabilities.BalloonBooking}";
     internal const string NotFoundErrorCode = "SCREEN_MESSAGE_NOT_FOUND";
 
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
@@ -40,12 +46,14 @@ public sealed class ScreenMessageApiClient(HttpClient httpClient) : IScreenMessa
 
     public async Task<PosScreenMessageSyncDto> GetPendingAsync(
         string? knownHash,
+        bool includeBalloonBookings = false,
         CancellationToken cancellationToken = default)
     {
+        var capabilities = includeBalloonBookings ? CapabilitiesQuery + BalloonBookingCapability : CapabilitiesQuery;
         // 启动后第一次拉取指纹为空：不带指纹，服务端一定回完整列表。
         var query = string.IsNullOrWhiteSpace(knownHash)
-            ? CapabilitiesQuery
-            : $"{CapabilitiesQuery}&knownHash={Uri.EscapeDataString(knownHash.Trim())}";
+            ? capabilities
+            : $"{capabilities}&knownHash={Uri.EscapeDataString(knownHash.Trim())}";
         using var response = await httpClient.GetAsync(PendingPath + query, cancellationToken);
         var envelope = await ReadEnvelopeAsync<PosScreenMessageSyncDto>(response, cancellationToken);
         EnsureSuccess(response, envelope);

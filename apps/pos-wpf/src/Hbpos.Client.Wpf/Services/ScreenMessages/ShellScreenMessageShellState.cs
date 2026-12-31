@@ -41,6 +41,20 @@ public sealed class ShellScreenMessageShellState : IScreenMessageShellState, IDi
         }
     }
 
+    public bool IsSelling
+    {
+        get
+        {
+            if (IsCardPaymentInProgress)
+            {
+                return true;
+            }
+
+            var main = Main;
+            return !main.IsCashierLoginOverlayOpen && (!_cart.IsEmpty || main.IsCashPaymentScreenActive);
+        }
+    }
+
     public bool IsCardPaymentInProgress
     {
         get

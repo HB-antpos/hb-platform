@@ -53,6 +53,21 @@ test("原单已找到但没有可退商品时显示明确提示，而不是「�
   expect(screen.getByText(/no returnable items/i)).toBeTruthy();
 });
 
+test("路由给的提醒跟着查到的单一起出现，还没查单时不显示", async () => {
+  const presenter = createScreenPresenter(new ScreenExecution(), {
+    receiptContext: screenReceiptContext(),
+  });
+  const screen = await render(
+    <ReturnScreen locale="en" orderNotice="Balloons are booked" presenter={presenter} />,
+  );
+  expect(screen.queryByTestId("return-order-notice")).toBeNull();
+  await fireEvent.changeText(screen.getByTestId("return-order-query"), "HB-1001");
+  await fireEvent.press(screen.getByTestId("return-order-search"));
+  await waitFor(() =>
+    expect(screen.getByTestId("return-order-notice")).toHaveTextContent("Balloons are booked"),
+  );
+});
+
 test("断线查到的原单：银行卡不能原路退时说明原因；Square 核对通过时说明可以退回原卡", async () => {
   for (const [substituteOnly, expected] of [
     [true, /cannot be refunded to the original card/i],

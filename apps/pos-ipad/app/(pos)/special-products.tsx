@@ -3,6 +3,8 @@ import { useEffect, useRef, useState } from "react";
 
 import { reportSwallowedError } from "@/core/logging/swallowed-error-log";
 import { usePosRuntime } from "@/core/runtime/pos-runtime-context";
+import { BalloonBookingEntryButton } from "@/features/balloon-booking/ui/balloon-booking-entry-button";
+import { useBalloonBookingLocale } from "@/features/balloon-booking/ui/use-balloon-booking";
 import {
   isActiveCashierBoundToDevice,
   resolveProtectedSalesRouteGate,
@@ -34,6 +36,7 @@ export default function SpecialProductsRoute() {
   usePosThemeVersion();
   const router = useRouter();
   const runtime = usePosRuntime();
+  const locale = useBalloonBookingLocale();
   const activeCashier = useCashierLoginStore((state) => state.activeCashier);
   const clearActiveCashier = useCashierLoginStore(
     (state) => state.clearActiveCashier,
@@ -175,6 +178,13 @@ export default function SpecialProductsRoute() {
         router={router}
       />
       <SpecialProductsScreen
+        headerEntry={
+          <BalloonBookingEntryButton
+            locale={locale}
+            onPress={() => router.push("/balloon-bookings" as Href)}
+            service={runtime.services?.balloonBooking}
+          />
+        }
         onBack={() => router.dismissTo("/sales" as Href)}
         presenter={presenter}
       />

@@ -55,6 +55,10 @@ public sealed partial class PaymentSuccessViewModel : ObservableObject
     [ObservableProperty]
     private PaymentSuccessCardSummary _cardSummary = PaymentSuccessCardSummary.Empty;
 
+    /// <summary>成功卡片上的「充气预定」；没开充气预定功能时按钮不显示，卡片与原来完全一样。</summary>
+    [ObservableProperty]
+    private BalloonBookingsViewModel? _balloonBookings;
+
     // —— 客显小票二维码（成功卡片上的按钮）。这三个状态都由 MainViewModel 写入，这里只负责呈现与转发点击 ——
 
     /// <summary>本机开了「客显小票二维码」：成功卡片上多出「显示小票二维码」按钮。默认关，卡片与原来完全一样。</summary>

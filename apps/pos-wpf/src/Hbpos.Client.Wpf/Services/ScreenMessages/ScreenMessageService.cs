@@ -49,7 +49,9 @@ public sealed class ScreenMessageService(
     IScreenMessageApiClient apiClient,
     IScreenMessageImageLoader imageLoader,
     DeviceAuthorizationState deviceAuthorization,
-    IAppVersionProvider? appVersionProvider = null) : IScreenMessageService
+    IAppVersionProvider? appVersionProvider = null,
+    IBalloonBookingService? balloonBookings = null,
+    TimeProvider? timeProvider = null) : IScreenMessageService
 {
     // 进程启动后第一次拉取用空指纹，保证重启后屏幕上的消息能重新弹出来。
     private string _knownHash = string.Empty;
@@ -62,9 +64,28 @@ public sealed class ScreenMessageService(
             return null;
         }
 
+        // 充气预定搭同一趟轮询拉，不另开一条线。
+        var includeBookings = balloonBookings?.IsEnabled == true;
+        var requestedAt = (timeProvider ?? TimeProvider.System).GetUtcNow();
         var requestHash = Volatile.Read(ref _knownHash);
-        var sync = await apiClient.GetPendingAsync(requestHash, cancellationToken).ConfigureAwait(false);
+        var sync = await apiClient.GetPendingAsync(requestHash, includeBookings, cancellationToken).ConfigureAwait(false);
         DateTimeOffset? serverTime = sync.ServerTimeUtc == default ? null : sync.ServerTimeUtc;
+        if (balloonBookings is not null)
+        {
+            if (includeBookings)
+            {
+                // 预定没存成时抛异常，下面的指纹就不更新：下一轮重新拉整份，不会漏掉。
+                await balloonBookings.AcceptServerListAsync(
+                    sync.Changed ? sync.Bookings : null,
+                    requestedAt,
+                    serverTime,
+                    cancellationToken).ConfigureAwait(false);
+            }
+
+            // 开关刚关掉时，之前没传完的操作也要传完。
+            balloonBookings.SyncInBackground();
+        }
+
         if (!sync.Changed)
         {
             return new ScreenMessagePollResult(false, [], serverTime);

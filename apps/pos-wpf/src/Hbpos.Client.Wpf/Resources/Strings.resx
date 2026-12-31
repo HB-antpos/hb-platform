@@ -2346,4 +2346,165 @@ Logged with reference {1}</value></data>
   <data name="payment.link.notice.serverUnreachableCard" xml:space="preserve"><value>Server down: {0}, vouchers and Lay-by are unavailable. Use cash or manual card.</value></data>
   <data name="payment.link.status.noNetwork" xml:space="preserve"><value>No network. This payment method is unavailable for now. Use another payment method.</value></data>
   <data name="payment.link.status.serverUnreachable" xml:space="preserve"><value>Server connection lost. This payment method is unavailable for now. Use another payment method.</value></data>
+  <data name="balloonBooking.title" xml:space="preserve"><value>Balloon bookings</value></data>
+  <data name="balloonBooking.back" xml:space="preserve"><value>Back</value></data>
+  <data name="balloonBooking.required" xml:space="preserve"><value>Required</value></data>
+  <data name="balloonBooking.ok" xml:space="preserve"><value>OK</value></data>
+  <data name="balloonBooking.order" xml:space="preserve"><value>Order {0}</value></data>
+  <data name="balloonBooking.paid" xml:space="preserve"><value>Paid {0}</value></data>
+  <data name="balloonBooking.entry.question" xml:space="preserve"><value>{0} to inflate. Book a pick-up time?</value></data>
+  <data name="balloonBooking.entry.book" xml:space="preserve"><value>Book inflation</value></data>
+  <data name="balloonBooking.entry.booked" xml:space="preserve"><value>Booked: {0} · {1}</value></data>
+  <data name="balloonBooking.entry.view" xml:space="preserve"><value>View booking</value></data>
+  <data name="balloonBooking.new.title" xml:space="preserve"><value>New inflation booking</value></data>
+  <data name="balloonBooking.new.by" xml:space="preserve"><value>By {0}</value></data>
+  <data name="balloonBooking.field.pickup" xml:space="preserve"><value>Pick-up time</value></data>
+  <data name="balloonBooking.field.pickup.empty" xml:space="preserve"><value>Choose date and time</value></data>
+  <data name="balloonBooking.field.name" xml:space="preserve"><value>Customer name</value></data>
+  <data name="balloonBooking.field.phone" xml:space="preserve"><value>Phone</value></data>
+  <data name="balloonBooking.field.note" xml:space="preserve"><value>Note (optional)</value></data>
+  <data name="balloonBooking.field.note.empty" xml:space="preserve"><value>e.g. numbers 3 and 0, tied together</value></data>
+  <data name="balloonBooking.new.confirm" xml:space="preserve"><value>Confirm &amp; print 2 copies</value></data>
+  <data name="balloonBooking.new.saving" xml:space="preserve"><value>Saving…</value></data>
+  <data name="balloonBooking.new.printing" xml:space="preserve"><value>Printing…</value></data>
+  <data name="balloonBooking.next.name" xml:space="preserve"><value>Next: customer name</value></data>
+  <data name="balloonBooking.next.phone" xml:space="preserve"><value>Next: phone</value></data>
+  <data name="balloonBooking.next.note" xml:space="preserve"><value>Next: note</value></data>
+  <data name="balloonBooking.name.hint" xml:space="preserve"><value>Use English letters so the receipt printer can print the name.</value></data>
+  <data name="balloonBooking.phone.valid" xml:space="preserve"><value>10 digits, looks right</value></data>
+  <data name="balloonBooking.phone.invalid" xml:space="preserve"><value>Not a valid number</value></data>
+  <data name="balloonBooking.phone.hint" xml:space="preserve"><value>Mobile 04xx, or landline 02 / 03 / 07 / 08.</value></data>
+  <data name="balloonBooking.note.phrases" xml:space="preserve"><value>Tap to add</value></data>
+  <data name="balloonBooking.note.hint" xml:space="preserve"><value>Printed on both slips and shown in the reminder.</value></data>
+  <data name="balloonBooking.key.space" xml:space="preserve"><value>Space</value></data>
+  <data name="balloonBooking.key.clear" xml:space="preserve"><value>Clear</value></data>
+  <data name="balloonBooking.key.backspace" xml:space="preserve"><value>Delete</value></data>
+  <data name="balloonBooking.key.shift" xml:space="preserve"><value>Shift</value></data>
+  <data name="balloonBooking.pickup.label" xml:space="preserve"><value>Pick-up time · store local time</value></data>
+  <data name="balloonBooking.pickup.after" xml:space="preserve"><value>in {0}</value></data>
+  <data name="balloonBooking.pickup.minus" xml:space="preserve"><value>−10 min</value></data>
+  <data name="balloonBooking.pickup.plus" xml:space="preserve"><value>+10 min</value></data>
+  <data name="balloonBooking.pickup.date" xml:space="preserve"><value>Date (within 14 days)</value></data>
+  <data name="balloonBooking.pickup.hour" xml:space="preserve"><value>Hour</value></data>
+  <data name="balloonBooking.pickup.minute" xml:space="preserve"><value>Minute (tap Other for an exact minute)</value></data>
+  <data name="balloonBooking.pickup.other" xml:space="preserve"><value>Other</value></data>
+  <data name="balloonBooking.pickup.enterMinute" xml:space="preserve"><value>Enter minutes (0 to 59)</value></data>
+  <data name="balloonBooking.pickup.minuteUnavailable" xml:space="preserve"><value>Not available: choose 30 minutes to 14 days from now.</value></data>
+  <data name="balloonBooking.pickup.earliest" xml:space="preserve"><value>It is {0}; earliest is {1}.</value></data>
+  <data name="balloonBooking.pickup.reminders" xml:space="preserve"><value>Reminders at {0} on all registers.</value></data>
+  <data name="balloonBooking.pickup.tooSoon" xml:space="preserve"><value>That time is now less than 30 minutes away. Please choose again.</value></data>
+  <data name="balloonBooking.result.savedNotPrinted" xml:space="preserve"><value>Booking saved, but the slips did not print</value></data>
+  <data name="balloonBooking.result.printFailed" xml:space="preserve"><value>Check the printer has paper and is connected, then print again.</value></data>
+  <data name="balloonBooking.result.printAgain" xml:space="preserve"><value>Print again</value></data>
+  <data name="balloonBooking.result.done" xml:space="preserve"><value>Skip printing</value></data>
+  <data name="balloonBooking.result.offline" xml:space="preserve"><value>No connection: the booking is saved on this register and will reach the others once online.</value></data>
+  <data name="balloonBooking.error.cashierRequired" xml:space="preserve"><value>Sign in as a cashier first.</value></data>
+  <data name="balloonBooking.error.alreadyBooked" xml:space="preserve"><value>This sale is already booked: {0} · {1}</value></data>
+  <data name="balloonBooking.error.alreadyBookedUnknown" xml:space="preserve"><value>This sale was already booked on another register.</value></data>
+  <data name="balloonBooking.error.rejected" xml:space="preserve"><value>The server did not accept this booking. Check the pick-up time and phone, then try again.</value></data>
+  <data name="balloonBooking.error.unexpected" xml:space="preserve"><value>Not saved. Please try again.</value></data>
+  <data name="balloonBooking.picker.title" xml:space="preserve"><value>Which sale is this for?</value></data>
+  <data name="balloonBooking.picker.subtitle" xml:space="preserve"><value>Paid sales only</value></data>
+  <data name="balloonBooking.picker.scan" xml:space="preserve"><value>Scan the barcode on the receipt</value></data>
+  <data name="balloonBooking.picker.scanning" xml:space="preserve"><value>Looking up the receipt…</value></data>
+  <data name="balloonBooking.picker.notFound" xml:space="preserve"><value>Receipt not found. Check it is from this store and scan again.</value></data>
+  <data name="balloonBooking.picker.offline" xml:space="preserve"><value>This sale is not on this register and the server cannot be reached. Book it on the register that took the sale.</value></data>
+  <data name="balloonBooking.picker.recent" xml:space="preserve"><value>Or pick a recent sale with balloon items on this register</value></data>
+  <data name="balloonBooking.picker.empty" xml:space="preserve"><value>No balloon items sold on this register today.</value></data>
+  <data name="balloonBooking.picker.loading" xml:space="preserve"><value>Loading…</value></data>
+  <data name="balloonBooking.picker.booked" xml:space="preserve"><value>Booked</value></data>
+  <data name="balloonBooking.list.subtitle" xml:space="preserve"><value>Shared by all registers</value></data>
+  <data name="balloonBooking.list.new" xml:space="preserve"><value>New booking</value></data>
+  <data name="balloonBooking.list.pending" xml:space="preserve"><value>To do</value></data>
+  <data name="balloonBooking.list.completed" xml:space="preserve"><value>Done</value></data>
+  <data name="balloonBooking.list.cancelled" xml:space="preserve"><value>Cancelled</value></data>
+  <data name="balloonBooking.list.search" xml:space="preserve"><value>Name, phone or order no.</value></data>
+  <data name="balloonBooking.list.searchClear" xml:space="preserve"><value>Clear search</value></data>
+  <data name="balloonBooking.list.today" xml:space="preserve"><value>Today, {0} · {1}</value></data>
+  <data name="balloonBooking.list.later" xml:space="preserve"><value>Later · {0}</value></data>
+  <data name="balloonBooking.list.overdueGroup" xml:space="preserve"><value>Earlier, not handled · {0}</value></data>
+  <data name="balloonBooking.list.empty.Pending" xml:space="preserve"><value>No bookings to do.</value></data>
+  <data name="balloonBooking.list.empty.Completed" xml:space="preserve"><value>No recent completed bookings.</value></data>
+  <data name="balloonBooking.list.empty.Cancelled" xml:space="preserve"><value>No recent cancelled bookings.</value></data>
+  <data name="balloonBooking.list.empty.search" xml:space="preserve"><value>No matches.</value></data>
+  <data name="balloonBooking.list.offline" xml:space="preserve"><value>No connection. Showing only what is saved on this register.</value></data>
+  <data name="balloonBooking.list.more" xml:space="preserve"><value>Showing the first {0}. Search to find others.</value></data>
+  <data name="balloonBooking.list.loading" xml:space="preserve"><value>Loading…</value></data>
+  <data name="balloonBooking.list.pick" xml:space="preserve"><value>Tap a booking to see its details</value></data>
+  <data name="balloonBooking.list.unsynced" xml:space="preserve"><value>Not synced</value></data>
+  <data name="balloonBooking.list.rejected" xml:space="preserve"><value>Not sent</value></data>
+  <data name="balloonBooking.list.retry" xml:space="preserve"><value>Try again</value></data>
+  <data name="balloonBooking.detail.order" xml:space="preserve"><value>Order</value></data>
+  <data name="balloonBooking.detail.booked" xml:space="preserve"><value>Booked</value></data>
+  <data name="balloonBooking.detail.updated" xml:space="preserve"><value>Last change</value></data>
+  <data name="balloonBooking.detail.cancelReason" xml:space="preserve"><value>Reason</value></data>
+  <data name="balloonBooking.detail.nextReminder" xml:space="preserve"><value>Next reminder</value></data>
+  <data name="balloonBooking.detail.snoozedUntil" xml:space="preserve"><value>{0} (snoozed)</value></data>
+  <data name="balloonBooking.detail.purged" xml:space="preserve"><value>Name and phone removed after 90 days</value></data>
+  <data name="balloonBooking.action.changeTime" xml:space="preserve"><value>Edit time</value></data>
+  <data name="balloonBooking.action.reprint" xml:space="preserve"><value>Reprint</value></data>
+  <data name="balloonBooking.action.cancel" xml:space="preserve"><value>Cancel booking</value></data>
+  <data name="balloonBooking.action.reopen" xml:space="preserve"><value>Move back to To do</value></data>
+  <data name="balloonBooking.action.done" xml:space="preserve"><value>Done (hold 2 s)</value></data>
+  <data name="balloonBooking.action.holding" xml:space="preserve"><value>Keep holding…</value></data>
+  <data name="balloonBooking.action.saving" xml:space="preserve"><value>Saving…</value></data>
+  <data name="balloonBooking.print.printing" xml:space="preserve"><value>Printing…</value></data>
+  <data name="balloonBooking.print.printed" xml:space="preserve"><value>2 copies printed.</value></data>
+  <data name="balloonBooking.print.failed" xml:space="preserve"><value>Did not print. Check the printer and try again.</value></data>
+  <data name="balloonBooking.time.left" xml:space="preserve"><value>{0} left</value></data>
+  <data name="balloonBooking.time.now" xml:space="preserve"><value>Due now</value></data>
+  <data name="balloonBooking.time.late" xml:space="preserve"><value>{0} late</value></data>
+  <data name="balloonBooking.reminder.title" xml:space="preserve"><value>Balloon booking · {0}</value></data>
+  <data name="balloonBooking.reminder.hint" xml:space="preserve"><value>Mark as done once inflated to stop reminders</value></data>
+  <data name="balloonBooking.reminder.overdueHint" xml:space="preserve"><value>Nobody has handled this yet. It stays until someone does.</value></data>
+  <data name="balloonBooking.reminder.position" xml:space="preserve"><value>{0} / {1}</value></data>
+  <data name="balloonBooking.reminder.previous" xml:space="preserve"><value>Previous</value></data>
+  <data name="balloonBooking.reminder.next" xml:space="preserve"><value>Next</value></data>
+  <data name="balloonBooking.reminder.pickupDay" xml:space="preserve"><value>Pick-up: {0}</value></data>
+  <data name="balloonBooking.reminder.bookedBy" xml:space="preserve"><value>Order {0} · booked {1} by {2}</value></data>
+  <data name="balloonBooking.reminder.items" xml:space="preserve"><value>To inflate: {0}</value></data>
+  <data name="balloonBooking.reminder.checkoutFirst" xml:space="preserve"><value>Checkout first</value></data>
+  <data name="balloonBooking.reminder.checkoutFirstHint" xml:space="preserve"><value>Back after next sale</value></data>
+  <data name="balloonBooking.reminder.cancel" xml:space="preserve"><value>Cancel booking</value></data>
+  <data name="balloonBooking.reminder.snooze" xml:space="preserve"><value>Snooze</value></data>
+  <data name="balloonBooking.reminder.snoozeHint" xml:space="preserve"><value>or change time</value></data>
+  <data name="balloonBooking.reminder.done" xml:space="preserve"><value>Done (hold 2 s)</value></data>
+  <data name="balloonBooking.reminder.handledBy" xml:space="preserve"><value>Handled by </value></data>
+  <data name="balloonBooking.reminder.shared" xml:space="preserve"><value>Handled once = cleared on every register</value></data>
+  <data name="balloonBooking.reminder.failed" xml:space="preserve"><value>Not saved. Please try again.</value></data>
+  <data name="balloonBooking.strip.items" xml:space="preserve"><value>{0} · {1} to inflate: {2}</value></data>
+  <data name="balloonBooking.strip.opensAfter" xml:space="preserve"><value>Opens after this sale</value></data>
+  <data name="balloonBooking.strip.open" xml:space="preserve"><value>Open</value></data>
+  <data name="balloonBooking.snooze.title" xml:space="preserve"><value>Snooze · {0}</value></data>
+  <data name="balloonBooking.snooze.subtitle" xml:space="preserve"><value>Applies to every register in the store</value></data>
+  <data name="balloonBooking.snooze.label" xml:space="preserve"><value>Remind again later (pick-up time stays)</value></data>
+  <data name="balloonBooking.snooze.next" xml:space="preserve"><value>Next reminder</value></data>
+  <data name="balloonBooking.snooze.minutes" xml:space="preserve"><value>{0} min</value></data>
+  <data name="balloonBooking.snooze.change" xml:space="preserve"><value>Customer wants another time?</value></data>
+  <data name="balloonBooking.snooze.changeHint" xml:space="preserve"><value>Reminders are recalculated and the slip is reprinted</value></data>
+  <data name="balloonBooking.snooze.changeButton" xml:space="preserve"><value>Edit time</value></data>
+  <data name="balloonBooking.snooze.note" xml:space="preserve"><value>Skips any reminder inside this window. Cannot snooze past {0}.</value></data>
+  <data name="balloonBooking.snooze.overdueNote" xml:space="preserve"><value>Past the pick-up time: up to 30 minutes at a time.</value></data>
+  <data name="balloonBooking.cancel.title" xml:space="preserve"><value>Cancel booking · {0}</value></data>
+  <data name="balloonBooking.cancel.reason" xml:space="preserve"><value>Reason (required)</value></data>
+  <data name="balloonBooking.cancel.reason.CustomerDeclined" xml:space="preserve"><value>Customer cancelled</value></data>
+  <data name="balloonBooking.cancel.reason.WrongEntry" xml:space="preserve"><value>Entered by mistake</value></data>
+  <data name="balloonBooking.cancel.reason.Duplicate" xml:space="preserve"><value>Duplicate</value></data>
+  <data name="balloonBooking.cancel.reason.Other" xml:space="preserve"><value>Other</value></data>
+  <data name="balloonBooking.cancel.note" xml:space="preserve"><value>This does not refund the sale. Use Returns and scan the receipt to return money.</value></data>
+  <data name="balloonBooking.cancel.keep" xml:space="preserve"><value>Keep booking</value></data>
+  <data name="balloonBooking.cancel.confirm" xml:space="preserve"><value>Cancel booking</value></data>
+  <data name="balloonBooking.reschedule.title" xml:space="preserve"><value>Edit time · {0}</value></data>
+  <data name="balloonBooking.reschedule.current" xml:space="preserve"><value>Was {0}</value></data>
+  <data name="balloonBooking.reschedule.confirm" xml:space="preserve"><value>Confirm &amp; print 2 copies</value></data>
+  <data name="balloonBooking.reschedule.offline" xml:space="preserve"><value>Changing the pick-up time needs a connection. Check the network and try again.</value></data>
+  <data name="balloonBooking.reschedule.conflict" xml:space="preserve"><value>Another register just changed this booking. The latest is now shown; please check it.</value></data>
+  <data name="balloonBooking.notice.conflict" xml:space="preserve"><value>{1} already handled the booking for {0}. The change on this register was not applied.</value></data>
+  <data name="balloonBooking.notice.order-already-booked" xml:space="preserve"><value>This sale was already booked on another register. The one just made here was removed.</value></data>
+  <data name="balloonBooking.notice.not-found" xml:space="preserve"><value>This booking no longer exists on the server and was removed here.</value></data>
+  <data name="balloonBooking.notice.rejected" xml:space="preserve"><value>The server did not accept the booking for {0}. Please book it again.</value></data>
+  <data name="balloonBooking.notice.dismiss" xml:space="preserve"><value>OK</value></data>
+  <data name="balloonBooking.special.button" xml:space="preserve"><value>Bookings</value></data>
+  <data name="balloonBooking.special.today" xml:space="preserve"><value>{0} still to inflate today</value></data>
+  <data name="balloonBooking.return.notice" xml:space="preserve"><value>This sale has balloons booked and not inflated yet: {0} · {1}. If they are returned, cancel the booking too.</value></data>
 </root>

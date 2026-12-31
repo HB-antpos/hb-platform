@@ -89,14 +89,15 @@ public sealed class BalloonBookingsController(IBalloonBookingService service) : 
         CancellationToken cancellationToken) =>
         RunAsync(scope => service.RecordReprintAsync(scope, id, request, cancellationToken));
 
-    /// <summary>充气商品清单：全部门店共用一份，收银机带上次的指纹来问有没有变。</summary>
+    /// <summary>充气商品清单：全部门店共用一份，收银机带上次的指纹来问有没有变；顺带告诉它本店时区。</summary>
     [HttpGet("inflation-items")]
     public async Task<ActionResult<ApiResult<BalloonInflationItemSyncDto>>> InflationItems(
         [FromQuery] string? knownHash,
         CancellationToken cancellationToken)
     {
-        return ResolveScope() is not null
-            ? Ok(ApiResult<BalloonInflationItemSyncDto>.Ok(await service.GetInflationItemsAsync(knownHash, cancellationToken)))
+        return ResolveScope() is { } scope
+            ? Ok(ApiResult<BalloonInflationItemSyncDto>.Ok(
+                await service.GetInflationItemsAsync(scope.StoreCode, knownHash, cancellationToken)))
             : ScopeMissing<BalloonInflationItemSyncDto>();
     }
 

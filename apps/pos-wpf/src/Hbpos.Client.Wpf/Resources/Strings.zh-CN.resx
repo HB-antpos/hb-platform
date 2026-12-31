@@ -5594,4 +5594,165 @@
   <data name="payment.link.notice.serverUnreachableCard" xml:space="preserve"><value>服务器断开：{0}、代金券和分期暂时不能用，请收现金或手动刷卡。</value></data>
   <data name="payment.link.status.noNetwork" xml:space="preserve"><value>没有网络，这种付款方式暂时不能用，请改用其他付款方式。</value></data>
   <data name="payment.link.status.serverUnreachable" xml:space="preserve"><value>服务器连接已断开，这种付款方式暂时不能用，请改用其他付款方式。</value></data>
+  <data name="balloonBooking.title" xml:space="preserve"><value>充气预定</value></data>
+  <data name="balloonBooking.back" xml:space="preserve"><value>返回</value></data>
+  <data name="balloonBooking.required" xml:space="preserve"><value>必填</value></data>
+  <data name="balloonBooking.ok" xml:space="preserve"><value>确定</value></data>
+  <data name="balloonBooking.order" xml:space="preserve"><value>订单 {0}</value></data>
+  <data name="balloonBooking.paid" xml:space="preserve"><value>已付 {0}</value></data>
+  <data name="balloonBooking.entry.question" xml:space="preserve"><value>这一单有 {0} 件要充气，要预约取货时间吗？</value></data>
+  <data name="balloonBooking.entry.book" xml:space="preserve"><value>充气预定</value></data>
+  <data name="balloonBooking.entry.booked" xml:space="preserve"><value>已预定充气：{0} · {1}</value></data>
+  <data name="balloonBooking.entry.view" xml:space="preserve"><value>查看预定</value></data>
+  <data name="balloonBooking.new.title" xml:space="preserve"><value>新建充气预定</value></data>
+  <data name="balloonBooking.new.by" xml:space="preserve"><value>登记人 {0}</value></data>
+  <data name="balloonBooking.field.pickup" xml:space="preserve"><value>取货时间</value></data>
+  <data name="balloonBooking.field.pickup.empty" xml:space="preserve"><value>选日期和时间</value></data>
+  <data name="balloonBooking.field.name" xml:space="preserve"><value>顾客姓名</value></data>
+  <data name="balloonBooking.field.phone" xml:space="preserve"><value>电话</value></data>
+  <data name="balloonBooking.field.note" xml:space="preserve"><value>备注（可不填）</value></data>
+  <data name="balloonBooking.field.note.empty" xml:space="preserve"><value>例如：数字 3 和 0，绑在一起</value></data>
+  <data name="balloonBooking.new.confirm" xml:space="preserve"><value>确认并打印 2 联</value></data>
+  <data name="balloonBooking.new.saving" xml:space="preserve"><value>正在保存…</value></data>
+  <data name="balloonBooking.new.printing" xml:space="preserve"><value>正在打印…</value></data>
+  <data name="balloonBooking.next.name" xml:space="preserve"><value>下一项：顾客姓名</value></data>
+  <data name="balloonBooking.next.phone" xml:space="preserve"><value>下一项：电话</value></data>
+  <data name="balloonBooking.next.note" xml:space="preserve"><value>下一项：备注</value></data>
+  <data name="balloonBooking.name.hint" xml:space="preserve"><value>请写英文或拼音：小票打印机不一定印得出中文。</value></data>
+  <data name="balloonBooking.phone.valid" xml:space="preserve"><value>10 位，格式正确</value></data>
+  <data name="balloonBooking.phone.invalid" xml:space="preserve"><value>号码不对</value></data>
+  <data name="balloonBooking.phone.hint" xml:space="preserve"><value>手机 04 开头 10 位，或 02 / 03 / 07 / 08 开头的座机。</value></data>
+  <data name="balloonBooking.note.phrases" xml:space="preserve"><value>常用的点一下就加上</value></data>
+  <data name="balloonBooking.note.hint" xml:space="preserve"><value>备注会印在两联上，也会显示在提醒弹窗里。</value></data>
+  <data name="balloonBooking.key.space" xml:space="preserve"><value>空格</value></data>
+  <data name="balloonBooking.key.clear" xml:space="preserve"><value>清空</value></data>
+  <data name="balloonBooking.key.backspace" xml:space="preserve"><value>删除</value></data>
+  <data name="balloonBooking.key.shift" xml:space="preserve"><value>大写</value></data>
+  <data name="balloonBooking.pickup.label" xml:space="preserve"><value>取货时间 · 本店当地时间</value></data>
+  <data name="balloonBooking.pickup.after" xml:space="preserve"><value>{0}后</value></data>
+  <data name="balloonBooking.pickup.minus" xml:space="preserve"><value>−10 分</value></data>
+  <data name="balloonBooking.pickup.plus" xml:space="preserve"><value>+10 分</value></data>
+  <data name="balloonBooking.pickup.date" xml:space="preserve"><value>日期（今天起 14 天内）</value></data>
+  <data name="balloonBooking.pickup.hour" xml:space="preserve"><value>点</value></data>
+  <data name="balloonBooking.pickup.minute" xml:space="preserve"><value>分（要精确到某一分钟，点「其他」）</value></data>
+  <data name="balloonBooking.pickup.other" xml:space="preserve"><value>其他</value></data>
+  <data name="balloonBooking.pickup.enterMinute" xml:space="preserve"><value>输入分钟（0 到 59）</value></data>
+  <data name="balloonBooking.pickup.minuteUnavailable" xml:space="preserve"><value>这个时间不能选：要在 30 分钟以后、14 天以内。</value></data>
+  <data name="balloonBooking.pickup.earliest" xml:space="preserve"><value>现在 {0}，最早可选 {1}。</value></data>
+  <data name="balloonBooking.pickup.reminders" xml:space="preserve"><value>会在 {0} 提醒全店收银机。</value></data>
+  <data name="balloonBooking.pickup.tooSoon" xml:space="preserve"><value>刚才选的时间已经不到 30 分钟了，请重新选。</value></data>
+  <data name="balloonBooking.result.savedNotPrinted" xml:space="preserve"><value>预定已登记，但没有打印出来</value></data>
+  <data name="balloonBooking.result.printFailed" xml:space="preserve"><value>看一下打印机有没有纸、连没连上，再打一次。</value></data>
+  <data name="balloonBooking.result.printAgain" xml:space="preserve"><value>再打一次</value></data>
+  <data name="balloonBooking.result.done" xml:space="preserve"><value>不打了，完成</value></data>
+  <data name="balloonBooking.result.offline" xml:space="preserve"><value>现在没连上服务器：预定已存在这台机器上，联网后自动传给其他收银机。</value></data>
+  <data name="balloonBooking.error.cashierRequired" xml:space="preserve"><value>要先登录收银员才能操作。</value></data>
+  <data name="balloonBooking.error.alreadyBooked" xml:space="preserve"><value>这一单已经登记过了：{0} · {1}</value></data>
+  <data name="balloonBooking.error.alreadyBookedUnknown" xml:space="preserve"><value>这一单已经在别的收银机上登记过了。</value></data>
+  <data name="balloonBooking.error.rejected" xml:space="preserve"><value>服务器没有收下这个预定，请核对取货时间和电话后再试。</value></data>
+  <data name="balloonBooking.error.unexpected" xml:space="preserve"><value>没有存上，请再试一次。</value></data>
+  <data name="balloonBooking.picker.title" xml:space="preserve"><value>给哪一单登记预定？</value></data>
+  <data name="balloonBooking.picker.subtitle" xml:space="preserve"><value>只能选已付款的订单</value></data>
+  <data name="balloonBooking.picker.scan" xml:space="preserve"><value>扫顾客小票上的条码</value></data>
+  <data name="balloonBooking.picker.scanning" xml:space="preserve"><value>正在找这张小票…</value></data>
+  <data name="balloonBooking.picker.notFound" xml:space="preserve"><value>没找到这张小票。请确认是本店的小票，再扫一次。</value></data>
+  <data name="balloonBooking.picker.offline" xml:space="preserve"><value>这台机器上没有这张单，又连不上服务器。请到收这一单的收银机上登记。</value></data>
+  <data name="balloonBooking.picker.recent" xml:space="preserve"><value>或者选这台今天有充气商品的订单</value></data>
+  <data name="balloonBooking.picker.empty" xml:space="preserve"><value>这台今天还没有卖过充气商品。</value></data>
+  <data name="balloonBooking.picker.loading" xml:space="preserve"><value>正在读取…</value></data>
+  <data name="balloonBooking.picker.booked" xml:space="preserve"><value>已预定</value></data>
+  <data name="balloonBooking.list.subtitle" xml:space="preserve"><value>全店收银机共用一份</value></data>
+  <data name="balloonBooking.list.new" xml:space="preserve"><value>新建预定</value></data>
+  <data name="balloonBooking.list.pending" xml:space="preserve"><value>待充气</value></data>
+  <data name="balloonBooking.list.completed" xml:space="preserve"><value>已充好</value></data>
+  <data name="balloonBooking.list.cancelled" xml:space="preserve"><value>已取消</value></data>
+  <data name="balloonBooking.list.search" xml:space="preserve"><value>姓名、电话或订单号</value></data>
+  <data name="balloonBooking.list.searchClear" xml:space="preserve"><value>清除搜索</value></data>
+  <data name="balloonBooking.list.today" xml:space="preserve"><value>今天 {0} · {1}</value></data>
+  <data name="balloonBooking.list.later" xml:space="preserve"><value>以后 · {0}</value></data>
+  <data name="balloonBooking.list.overdueGroup" xml:space="preserve"><value>以前没处理的 · {0}</value></data>
+  <data name="balloonBooking.list.empty.Pending" xml:space="preserve"><value>没有待充气的预定。</value></data>
+  <data name="balloonBooking.list.empty.Completed" xml:space="preserve"><value>最近没有已充好的预定。</value></data>
+  <data name="balloonBooking.list.empty.Cancelled" xml:space="preserve"><value>最近没有取消的预定。</value></data>
+  <data name="balloonBooking.list.empty.search" xml:space="preserve"><value>没有找到。</value></data>
+  <data name="balloonBooking.list.offline" xml:space="preserve"><value>没连上服务器，只显示这台机器上存着的。</value></data>
+  <data name="balloonBooking.list.more" xml:space="preserve"><value>只显示前 {0} 条，用搜索找其他的。</value></data>
+  <data name="balloonBooking.list.loading" xml:space="preserve"><value>正在读取…</value></data>
+  <data name="balloonBooking.list.pick" xml:space="preserve"><value>点左边一条看明细</value></data>
+  <data name="balloonBooking.list.unsynced" xml:space="preserve"><value>未同步</value></data>
+  <data name="balloonBooking.list.rejected" xml:space="preserve"><value>没传上去</value></data>
+  <data name="balloonBooking.list.retry" xml:space="preserve"><value>重试</value></data>
+  <data name="balloonBooking.detail.order" xml:space="preserve"><value>订单</value></data>
+  <data name="balloonBooking.detail.booked" xml:space="preserve"><value>登记</value></data>
+  <data name="balloonBooking.detail.updated" xml:space="preserve"><value>最近处理</value></data>
+  <data name="balloonBooking.detail.cancelReason" xml:space="preserve"><value>取消原因</value></data>
+  <data name="balloonBooking.detail.nextReminder" xml:space="preserve"><value>下次提醒</value></data>
+  <data name="balloonBooking.detail.snoozedUntil" xml:space="preserve"><value>{0}（已延后）</value></data>
+  <data name="balloonBooking.detail.purged" xml:space="preserve"><value>已过 90 天，姓名和电话已清除</value></data>
+  <data name="balloonBooking.action.changeTime" xml:space="preserve"><value>改时间</value></data>
+  <data name="balloonBooking.action.reprint" xml:space="preserve"><value>补打</value></data>
+  <data name="balloonBooking.action.cancel" xml:space="preserve"><value>取消预定</value></data>
+  <data name="balloonBooking.action.reopen" xml:space="preserve"><value>改回待充气</value></data>
+  <data name="balloonBooking.action.done" xml:space="preserve"><value>已充好（按住 2 秒）</value></data>
+  <data name="balloonBooking.action.holding" xml:space="preserve"><value>继续按住…</value></data>
+  <data name="balloonBooking.action.saving" xml:space="preserve"><value>正在保存…</value></data>
+  <data name="balloonBooking.print.printing" xml:space="preserve"><value>正在打印…</value></data>
+  <data name="balloonBooking.print.printed" xml:space="preserve"><value>已打印 2 联。</value></data>
+  <data name="balloonBooking.print.failed" xml:space="preserve"><value>没有打印出来，请看一下打印机再试。</value></data>
+  <data name="balloonBooking.time.left" xml:space="preserve"><value>还有 {0}</value></data>
+  <data name="balloonBooking.time.now" xml:space="preserve"><value>现在取货</value></data>
+  <data name="balloonBooking.time.late" xml:space="preserve"><value>已过 {0}</value></data>
+  <data name="balloonBooking.reminder.title" xml:space="preserve"><value>充气预定 · {0}</value></data>
+  <data name="balloonBooking.reminder.hint" xml:space="preserve"><value>充好后点「已充好」，后面就不再提醒</value></data>
+  <data name="balloonBooking.reminder.overdueHint" xml:space="preserve"><value>还没有人处理，处理之前会一直留着</value></data>
+  <data name="balloonBooking.reminder.position" xml:space="preserve"><value>{0} / {1}</value></data>
+  <data name="balloonBooking.reminder.previous" xml:space="preserve"><value>上一个</value></data>
+  <data name="balloonBooking.reminder.next" xml:space="preserve"><value>下一个</value></data>
+  <data name="balloonBooking.reminder.pickupDay" xml:space="preserve"><value>{0}取货</value></data>
+  <data name="balloonBooking.reminder.bookedBy" xml:space="preserve"><value>订单 {0} · {1} 由 {2} 登记</value></data>
+  <data name="balloonBooking.reminder.items" xml:space="preserve"><value>要充气 {0} 件</value></data>
+  <data name="balloonBooking.reminder.checkoutFirst" xml:space="preserve"><value>先收银</value></data>
+  <data name="balloonBooking.reminder.checkoutFirstHint" xml:space="preserve"><value>收完下一单再弹</value></data>
+  <data name="balloonBooking.reminder.cancel" xml:space="preserve"><value>取消预定</value></data>
+  <data name="balloonBooking.reminder.snooze" xml:space="preserve"><value>延后</value></data>
+  <data name="balloonBooking.reminder.snoozeHint" xml:space="preserve"><value>或改取货时间</value></data>
+  <data name="balloonBooking.reminder.done" xml:space="preserve"><value>已充好（按住 2 秒）</value></data>
+  <data name="balloonBooking.reminder.handledBy" xml:space="preserve"><value>处理人 </value></data>
+  <data name="balloonBooking.reminder.shared" xml:space="preserve"><value>任何一台处理后，全店收银机一起收起</value></data>
+  <data name="balloonBooking.reminder.failed" xml:space="preserve"><value>没有存上，请再试一次。</value></data>
+  <data name="balloonBooking.strip.items" xml:space="preserve"><value>{0} · 要充 {1} 件：{2}</value></data>
+  <data name="balloonBooking.strip.opensAfter" xml:space="preserve"><value>收完这单就弹窗</value></data>
+  <data name="balloonBooking.strip.open" xml:space="preserve"><value>打开</value></data>
+  <data name="balloonBooking.snooze.title" xml:space="preserve"><value>延后 · {0}</value></data>
+  <data name="balloonBooking.snooze.subtitle" xml:space="preserve"><value>全店收银机一起延后</value></data>
+  <data name="balloonBooking.snooze.label" xml:space="preserve"><value>晚点再提醒（取货时间不变）</value></data>
+  <data name="balloonBooking.snooze.next" xml:space="preserve"><value>下一次提醒</value></data>
+  <data name="balloonBooking.snooze.minutes" xml:space="preserve"><value>{0} 分钟后</value></data>
+  <data name="balloonBooking.snooze.change" xml:space="preserve"><value>顾客要改取货时间？</value></data>
+  <data name="balloonBooking.snooze.changeHint" xml:space="preserve"><value>改完会重新算提醒时间，并重新打印预定单</value></data>
+  <data name="balloonBooking.snooze.changeButton" xml:space="preserve"><value>改取货时间</value></data>
+  <data name="balloonBooking.snooze.note" xml:space="preserve"><value>延后会跳过这段时间里原定的提醒；{0} 之后的时间不能选。</value></data>
+  <data name="balloonBooking.snooze.overdueNote" xml:space="preserve"><value>已经过了取货时间，一次最多延后 30 分钟。</value></data>
+  <data name="balloonBooking.cancel.title" xml:space="preserve"><value>取消预定 · {0}</value></data>
+  <data name="balloonBooking.cancel.reason" xml:space="preserve"><value>为什么取消（必选）</value></data>
+  <data name="balloonBooking.cancel.reason.CustomerDeclined" xml:space="preserve"><value>顾客不要了</value></data>
+  <data name="balloonBooking.cancel.reason.WrongEntry" xml:space="preserve"><value>登记错了</value></data>
+  <data name="balloonBooking.cancel.reason.Duplicate" xml:space="preserve"><value>重复登记</value></data>
+  <data name="balloonBooking.cancel.reason.Other" xml:space="preserve"><value>其他</value></data>
+  <data name="balloonBooking.cancel.note" xml:space="preserve"><value>这里只取消预定，不会退钱。要退款请到「退货」扫小票办理。</value></data>
+  <data name="balloonBooking.cancel.keep" xml:space="preserve"><value>不取消，返回</value></data>
+  <data name="balloonBooking.cancel.confirm" xml:space="preserve"><value>确认取消预定</value></data>
+  <data name="balloonBooking.reschedule.title" xml:space="preserve"><value>改取货时间 · {0}</value></data>
+  <data name="balloonBooking.reschedule.current" xml:space="preserve"><value>原来 {0}</value></data>
+  <data name="balloonBooking.reschedule.confirm" xml:space="preserve"><value>确认并打印 2 联</value></data>
+  <data name="balloonBooking.reschedule.offline" xml:space="preserve"><value>改取货时间要连上服务器才行，请检查网络后再试。</value></data>
+  <data name="balloonBooking.reschedule.conflict" xml:space="preserve"><value>这个预定刚刚被别的收银机改过了，已换成最新的，请再看一眼。</value></data>
+  <data name="balloonBooking.notice.conflict" xml:space="preserve"><value>「{0}」的预定已经由 {1} 先处理了，这台的操作没有生效。</value></data>
+  <data name="balloonBooking.notice.order-already-booked" xml:space="preserve"><value>这一单已经在别的收银机上登记过，这台刚登记的已去掉。</value></data>
+  <data name="balloonBooking.notice.not-found" xml:space="preserve"><value>这个预定在服务器上找不到了，已从这台去掉。</value></data>
+  <data name="balloonBooking.notice.rejected" xml:space="preserve"><value>「{0}」的预定服务器没有收下，请重新登记。</value></data>
+  <data name="balloonBooking.notice.dismiss" xml:space="preserve"><value>知道了</value></data>
+  <data name="balloonBooking.special.button" xml:space="preserve"><value>充气预定</value></data>
+  <data name="balloonBooking.special.today" xml:space="preserve"><value>今天还有 {0} 个待充气</value></data>
+  <data name="balloonBooking.return.notice" xml:space="preserve"><value>这张单有还没充的预定：{0} · {1}。退掉气球的话，记得把预定也取消。</value></data>
 </root>

@@ -3951,6 +3951,8 @@ test("收银端设置下发：总部值写穿本机存储并回执；在线锁�
       "cashMovement.enabled": true,
       "payment.manualCard": true,
       "payment.voucher": false,
+      // 总部没下发的项报本机现在的值：充气预定默认关。
+      "balloonBooking.enabled": false,
     },
     appVersion: "0.1.0-test",
     offlineOverrideCount: 0,
@@ -8206,6 +8208,9 @@ class MemoryPosSettingsSync {
   public customerDisplayReceiptQrEnabled = false;
   public async loadCustomerDisplayReceiptQrEnabled() { return this.customerDisplayReceiptQrEnabled; }
   public async saveCustomerDisplayReceiptQrEnabled(enabled: boolean) { this.customerDisplayReceiptQrEnabled = enabled; }
+  public balloonBookingEnabled = false;
+  public async loadBalloonBookingEnabled() { return this.balloonBookingEnabled; }
+  public async saveBalloonBookingEnabled(enabled: boolean) { this.balloonBookingEnabled = enabled; }
 }
 
 function databaseFor(
@@ -8618,6 +8623,19 @@ function databaseFor(
       options.dailyCloseUploads ?? new IdleDailyCloseUploadRepository(),
     cashMovements: () => cashMovementStore,
     cashMovementUploads: () => cashMovementStore,
+    // 充气预定：组合根只要求能读写，行为在 balloon-booking 自己的测试里用真库验证。
+    balloonBookings: () => ({
+      async load() { return { rows: [], actions: [], lastSeq: 0 }; },
+      async apply() {},
+      async purgeBefore() {},
+      async loadInflationItems() { return null; },
+      async saveInflationItems() {},
+    }),
+    balloonBookingOrders: () => ({
+      async find() { return null; },
+      async findByShortCode() { return null; },
+      async list() { return []; },
+    }),
     settings: () => settings,
     posSettingsSync: () => posSettingsSyncStore,
     settingsSafety: () => ({

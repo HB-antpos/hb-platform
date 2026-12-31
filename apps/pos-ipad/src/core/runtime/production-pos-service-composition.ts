@@ -52,6 +52,8 @@ import {
   createReceiptQrRuntime,
   type PosReceiptQrRuntimeService,
 } from "../../features/receipt-share/receipt-qr-runtime";
+import { HbposBalloonBookingApi } from "../../features/balloon-booking/balloon-booking-api";
+import type { BalloonBookingRuntimeService } from "../../features/balloon-booking/balloon-booking-runtime";
 import type { PosCashMovementRuntimeService } from "../../features/cash-movement/cash-movement-runtime";
 import {
   DAILY_CLOSE_PRINTER_CONNECT_FAILED_CODE,
@@ -220,7 +222,11 @@ import {
   type PosSettingsSyncResult,
   type PosSettingsSyncTrigger,
 } from "@hb/pos-sync/features/pos-settings/pos-settings-service";
-import { HbposStoreApi, type HbposTransport } from "../api/hbpos-api";
+import {
+  HbposStoreApi,
+  isHbposApiUnreachable,
+  type HbposTransport,
+} from "../api/hbpos-api";
 import { createAud, type CartSnapshot } from "../contracts";
 import type { NewTransactionGate } from "../contracts/app-updates";
 import type { CashDrawerPort } from "@hb/pos-domain/core/contracts/drawer";
@@ -323,6 +329,7 @@ import {
   createPosSettingsAuditPort,
   createPosSettingsBindings,
 } from "./production-pos-settings";
+import { createProductionBalloonBooking } from "./production-balloon-booking";
 import { createCashMovementRuntime } from "./production-cash-movement";
 import { resolveTrustedReceiptPrinterSettings } from "./trusted-receipt-settings";
 
@@ -584,6 +591,11 @@ export type ProductionPosRuntimeServices = Readonly<{
    * 开关 cashMovement.enabled 只控制入口是否显示，不参与记录的汇总、上传与日结。
    */
   cashMovement?: PosCashMovementRuntimeService;
+  /**
+   * 气球充气预定。可选字段：旧测试替身不提供时界面不出现按钮，也不弹提醒。
+   * 开关 balloonBooking.enabled 由总部按店下发，默认关。
+   */
+  balloonBooking?: BalloonBookingRuntimeService;
   /**
    * 客显小票二维码（付款成功页「显示小票二维码」按钮）。可选字段：
    * 运行时没有注入本机小票令牌服务时缺省，付款成功页不出现该按钮。
@@ -1317,6 +1329,74 @@ export function createProductionPosRuntimeServices(
         },
       })
     : null;
+  // 气球充气预定：预定、没传的操作和充气商品清单都在本机库里；门店、设备、收银员只取可信身份。
+  const balloonBookingScope = () => {
+    const storeCode = input.auditMetadata.storeCode.trim();
+    const deviceCode = input.auditMetadata.deviceCode.trim();
+    // 未注册设备以 "unregistered" 占位，没有可信门店。
+    return storeCode === "" || storeCode === "unregistered" || deviceCode === ""
+      ? null
+      : { storeCode, deviceCode };
+  };
+  const balloonBooking = createProductionBalloonBooking({
+    api: new HbposBalloonBookingApi(input.transport),
+    store: input.database.balloonBookings(),
+    scope: balloonBookingScope,
+    cashier: () => {
+      try {
+        const session = currentCashier.require();
+        assertTrustedCashierScope(session, input.auditMetadata);
+        return {
+          id: session.cashierId,
+          name: session.displayName ?? session.cashierName,
+        };
+      } catch {
+        // 锁屏、没登录或会话已失效。
+        return null;
+      }
+    },
+    fallbackTimeZoneId: balloonBookingFallbackTimeZone(input.businessTimeZone),
+    localSwitch: {
+      load: () => posSettingsSyncStore.loadBalloonBookingEnabled(),
+      save: (enabled) => posSettingsSyncStore.saveBalloonBookingEnabled(enabled),
+    },
+    localOrders: () => {
+      const scope = balloonBookingScope();
+      return scope ? input.database.balloonBookingOrders(scope) : null;
+    },
+    remoteOrders: () => {
+      const storeCode = balloonBookingScope()?.storeCode;
+      if (!storeCode) return null;
+      return {
+        search: async (keyword) =>
+          (
+            (
+              await new HbposReturnHistoryApi(input.transport).search({
+                storeCode,
+                keyword,
+                take: 20,
+              })
+            ).orders ?? []
+          ).flatMap((order) => (order.orderGuid ? [order.orderGuid] : [])),
+        getDetails: (orderGuid) =>
+          new HbposRemoteHistoryApi(input.transport, storeCode).getDetails(orderGuid),
+      };
+    },
+    now: () => input.clock.now().getTime(),
+    createId: input.createId,
+    setTimeout: (callback, delayMs) => setTimeout(callback, delayMs),
+    clearTimeout: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>),
+    readPrinterSettings: () => baseReceiptSettings.get(),
+    printer: {
+      connect: (peripheralId) => printer.connect(peripheralId),
+      print: (jobId, bytes) => printer.print(jobId, bytes),
+    },
+    reportError: (action, error) => {
+      // 断网是常态，每 30 秒重试一次，不往中心日志里刷；顾客姓名电话也绝不写进日志。
+      if (isHbposApiUnreachable(error)) return;
+      reportSwallowedError({ area: "balloon-booking", action, error });
+    },
+  });
   const posSettingsService = new PosSettingsService({
     api: {
       sync: (knownHash, signal) => receiptProfileApi.syncPosSettings(knownHash, signal),
@@ -1333,6 +1413,7 @@ export function createProductionPosRuntimeServices(
       ...(receiptQrRuntime
         ? { customerDisplayReceiptQr: receiptQrRuntime.settingStore }
         : {}),
+      balloonBooking: balloonBooking.settingStore,
     }),
     boundStoreCode: () => {
       // 与小票资料同口径：未注册设备没有可信门店，不发同步请求。
@@ -2800,6 +2881,7 @@ export function createProductionPosRuntimeServices(
       dailyCloseReceiptSettings = await baseReceiptSettings.get();
       await initializeCashMovementEnabled();
       await receiptQrRuntime?.initialize();
+      await balloonBooking.initialize();
       await customerDisplayCoordinator?.initialize();
       await recoverVoucherBalancePrints();
     },
@@ -3085,6 +3167,7 @@ export function createProductionPosRuntimeServices(
         posSettingsService.dispose();
         cashMovementEnabledListeners.clear();
         receiptQrRuntime?.dispose();
+        balloonBooking.dispose();
         if (refundSettlementTimer !== null) clearInterval(refundSettlementTimer);
         if (zellerLateRecheckTimer !== null) clearInterval(zellerLateRecheckTimer);
         // 停止商品缩略图的排队与完成回调，退出后不再触发客显刷新。
@@ -3322,6 +3405,7 @@ export function createProductionPosRuntimeServices(
             reason: "EXTERNAL_DISPLAY_ADAPTER_MISSING",
           },
     cashMovement,
+    balloonBooking: balloonBooking.runtime,
     ...(receiptQrRuntime ? { receiptQr: receiptQrRuntime.service } : {}),
     dailyClose: {
       createPresenter: () => {
@@ -5276,6 +5360,17 @@ function assertCashierPermissionSummary(
 
 function isValidPeripheralId(value: string | null): value is string {
   return typeof value === "string" && /^[A-Za-z0-9._:-]{1,128}$/.test(value);
+}
+
+/**
+ * 还没从服务器拿到本店时区之前先用平板自己的：安装包里写的时区全国一样（昆士兰），
+ * 新州的店夏令时会差 1 小时。平板时区不在澳洲（多半没设对）才退回安装包里的。
+ */
+function balloonBookingFallbackTimeZone(value?: string): string {
+  const deviceTimeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  return deviceTimeZone?.startsWith("Australia/")
+    ? deviceTimeZone
+    : resolveRuntimeBusinessTimeZone(value);
 }
 
 function resolveRuntimeBusinessTimeZone(value?: string): string {

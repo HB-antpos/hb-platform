@@ -37,6 +37,8 @@ import type {
 import type { TerminalCartFence } from "@hb/pos-domain/core/contracts/terminal-cart";
 import { SqliteApplicationLogOutbox } from "../logging/application-log";
 
+import { SqliteBalloonBookingOrders } from "./sqlite-balloon-booking-orders";
+import { SqliteBalloonBookingRepository } from "./sqlite-balloon-booking-repository";
 import { SqliteCatalogCodeConflictRepository } from "./catalog-code-conflict-repository";
 import { SqliteCatalogLookupOverlayRepository } from "./catalog-lookup-overlay-repository";
 import {
@@ -429,6 +431,18 @@ export class PosDatabase implements DatabasePort {
   /** 现金进出上传 outbox（认领 / 租约 / 退避）只经此窄 facade 访问上传状态列。 */
   public cashMovementUploads(): SqliteCashMovementUploadRepository {
     return new SqliteCashMovementUploadRepository(this.connection);
+  }
+
+  /** 气球充气预定：本机快照、没传的操作和充气商品清单只经此窄 facade 读写。 */
+  public balloonBookings(): SqliteBalloonBookingRepository {
+    return new SqliteBalloonBookingRepository(this.connection, this.nowIso);
+  }
+
+  /** 登记充气预定时找订单用：只读本店本机已付款的订单。 */
+  public balloonBookingOrders(
+    scope: LocalHistoryStoreScope,
+  ): SqliteBalloonBookingOrders {
+    return new SqliteBalloonBookingOrders(this.connection, scope);
   }
 
   /** 特殊商品全量替换、标记和设备本地顺序统一由同一事务仓储维护。 */

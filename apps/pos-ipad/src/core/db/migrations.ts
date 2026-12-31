@@ -7960,6 +7960,39 @@ BEFORE DELETE ON zeller_late_rechecks
 BEGIN SELECT RAISE(ABORT, 'ZELLER_LATE_RECHECK_IMMUTABLE'); END;
 `;
 
+/**
+ * M66：气球充气预定。
+ * - balloon_bookings：本机看到的预定（booking_json 已包含没传的操作）；server_revision 是服务器最后确认过的版本，
+ *   NULL 表示服务器还没收到登记。处理完并同步好的会删掉，不在本机长期留顾客姓名电话。
+ * - balloon_booking_actions：还没传上去的操作，按 seq 逐个补传。
+ * 只新增两张表，不动已有数据。
+ */
+const M66 = `
+CREATE TABLE balloon_bookings (
+  booking_guid TEXT PRIMARY KEY NOT NULL,
+  store_code TEXT NOT NULL,
+  pickup_at_ms INTEGER NOT NULL,
+  booking_json TEXT NOT NULL,
+  server_revision INTEGER NULL CHECK (server_revision IS NULL OR server_revision > 0),
+  sync_state TEXT NOT NULL CHECK (sync_state IN ('synced', 'pending', 'rejected')),
+  confirmed_at_ms INTEGER NULL,
+  updated_at_iso TEXT NOT NULL
+);
+CREATE INDEX ix_balloon_bookings_store_pickup
+  ON balloon_bookings (store_code, pickup_at_ms);
+
+CREATE TABLE balloon_booking_actions (
+  seq INTEGER PRIMARY KEY NOT NULL,
+  store_code TEXT NOT NULL,
+  booking_guid TEXT NOT NULL,
+  action_guid TEXT NOT NULL UNIQUE,
+  payload_json TEXT NOT NULL,
+  created_at_iso TEXT NOT NULL
+);
+CREATE INDEX ix_balloon_booking_actions_booking
+  ON balloon_booking_actions (booking_guid);
+`;
+
 export const POS_DATABASE_MIGRATIONS: readonly DatabaseMigration[] = [
   { version: 1, name: "M1_security_and_time", sql: M1 },
   { version: 2, name: "M2_catalog", sql: M2 },
@@ -8025,6 +8058,7 @@ export const POS_DATABASE_MIGRATIONS: readonly DatabaseMigration[] = [
   { version: 63, name: "M63_payment_request_reference", sql: M63 },
   { version: 64, name: "M64_installment_receipt_auto_print_jobs", sql: M64 },
   { version: 65, name: "M65_zeller_late_rechecks", sql: M65 },
+  { version: 66, name: "M66_balloon_bookings", sql: M66 },
 ];
 
 export async function applyMigrations(

@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, jest } from "@jest/globals";
 import { act, fireEvent, render, waitFor } from "@testing-library/react-native";
-import { Platform, StyleSheet } from "react-native";
+import { Platform, StyleSheet, Text } from "react-native";
 
 import {
   resolveSpecialProductsAccess,
@@ -47,6 +47,20 @@ describe("SpecialProductsScreen", () => {
   beforeEach(() => {
     mockLanguage = "zh";
     mockPlayTouchSound.mockClear();
+  });
+
+  it("页头入口（充气预定）由路由传入，排在刷新等操作里；没传就没有", async () => {
+    const presenter = new ScreenPresenter({ items: [product("A")], online: true });
+    const screen = await render(
+      <SpecialProductsScreen
+        headerEntry={<Text testID="header-entry">充气预定</Text>}
+        presenter={presenter}
+      />,
+    );
+    expect(screen.getByTestId("header-entry")).toBeTruthy();
+    await screen.rerender(<SpecialProductsScreen presenter={presenter} />);
+    expect(screen.queryByTestId("header-entry")).toBeNull();
+    await screen.unmount();
   });
 
   it("离线显示本地列表并允许加购，要联网的管理操作禁用，但能进入整理做本机排序，触控至少 44pt", async () => {

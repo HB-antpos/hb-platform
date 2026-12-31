@@ -2830,6 +2830,114 @@ public sealed class MainViewModelScannerTests : IDisposable
     }
 
     [Fact]
+    public async Task Balloon_reminder_waits_for_the_sale_then_opens_with_that_sales_change_and_yields_to_the_next_scan()
+    {
+        var cart = new PosCartService();
+        var viewModel = CreateAuthorizedMainViewModel(new FakeCustomerDisplayWindowService(), cart: cart);
+        await viewModel.InitializeAsync(new AppStartupOptions([], false, null, null));
+        var clock = new Microsoft.Extensions.Time.Testing.FakeTimeProvider(
+            BalloonBookingTestData.At("2027-01-02T04:33:00Z"));
+        var bookings = new FakeBalloonBookingService(clock);
+        using var shell = new ShellScreenMessageShellState(cart, () => viewModel, new DeviceAuthorizationState());
+        using var balloons = new BalloonBookingsViewModel(
+            bookings,
+            new FakeBalloonOrders(),
+            new FakeBalloonPrinter(),
+            shell,
+            new ResxLocalization(),
+            new RecordingUserFeedbackService(),
+            new FloatingBoardCoordinator(),
+            timers: new ManualUiTimers(),
+            timeProvider: clock);
+        viewModel.ConfigureBalloonBookings(balloons);
+        var reminder = viewModel.BalloonBookings!.Reminder;
+
+        // 没人登录：登录遮罩开着，购物车里留着东西也照样弹。
+        cart.AddItem(CreateItem("1042", "SKU-001", "930110"));
+        Assert.True(viewModel.IsCashierLoginOverlayOpen);
+        bookings.Add(BalloonBookingTestData.Booking(clock.GetUtcNow().AddMinutes(57)));
+        Assert.True(reminder is { IsStripVisible: false, IsCardVisible: true });
+
+        // 登录后购物车有商品：只留提示条。
+        viewModel.Session = CashierSessionContext.ApplyToSession(
+            viewModel.Session,
+            CreateCashierSession(Permissions.PosTerminal.Sales.AddItem, Permissions.PosTerminal.Payment.View));
+        Assert.True(shell.IsSelling);
+        balloons.Tick();
+        Assert.True(reminder is { IsStripVisible: true, IsCardVisible: false });
+
+        // 挂单或清空购物车也算收完：购物车一空马上弹，不等下一秒。
+        cart.Clear();
+        Assert.False(shell.IsSelling);
+        Assert.True(reminder is { IsCardVisible: true, HasCompletedSale: false });
+
+        // 在付款页（刷卡失败也停在这里）：购物车空着也不弹，会盖住付款。
+        cart.AddItem(CreateItem("1042", "SKU-001", "930110"));
+        viewModel.ShowCashPaymentCommand.Execute(null);
+        Assert.True(viewModel.IsCashPaymentScreenActive);
+        balloons.Tick();
+        clock.Advance(TimeSpan.FromMinutes(2));
+        balloons.Tick();
+        Assert.True(reminder is { IsStripVisible: true, IsCardVisible: false });
+
+        // 付款完成：下一秒的节拍就弹，顶部就是刚收的那一单。
+        cart.Clear();
+        InvokePaymentCompleted(viewModel, CreateReceiptPrintOrder(PaymentMethodKind.Cash));
+        await WaitUntilAsync(() => IsShowingCompletedSale(viewModel));
+        balloons.Tick();
+        Assert.True(reminder.IsCardVisible);
+        Assert.Same(viewModel.PaymentSuccess, reminder.CompletedSale);
+
+        // 弹窗开着时扫下一件：商品照常进购物车，弹窗立刻收回提示条。
+        cart.AddItem(CreateItem("1042", "SKU-002", "930120"));
+        Assert.True(reminder is { IsStripVisible: true, IsCardVisible: false });
+        Assert.Single(cart.Lines);
+    }
+
+    [Fact]
+    public async Task Balloon_pages_use_the_shell_navigation_and_receive_receipt_scans()
+    {
+        var scanner = new FakeRawScannerService();
+        var cart = new PosCartService();
+        var viewModel = CreateAuthorizedMainViewModel(
+            new FakeCustomerDisplayWindowService(),
+            cart: cart,
+            rawScannerService: scanner);
+        await viewModel.InitializeAsync(new AppStartupOptions([], false, null, null));
+        var clock = new Microsoft.Extensions.Time.Testing.FakeTimeProvider(
+            BalloonBookingTestData.At("2027-01-02T04:33:00Z"));
+        var bookings = new FakeBalloonBookingService(clock);
+        var orders = new FakeBalloonOrders();
+        var order = orders.Add(BalloonBookingTestData.Order(clock.GetUtcNow()));
+        orders.Lookup = _ => Task.FromResult(new BalloonBookingOrderLookup(BalloonBookingOrderLookupStatus.Found, order));
+        using var shell = new ShellScreenMessageShellState(cart, () => viewModel, new DeviceAuthorizationState());
+        using var balloons = new BalloonBookingsViewModel(
+            bookings,
+            orders,
+            new FakeBalloonPrinter(),
+            shell,
+            new ResxLocalization(),
+            new RecordingUserFeedbackService(),
+            new FloatingBoardCoordinator(),
+            scanner,
+            new ManualUiTimers(),
+            clock);
+        viewModel.ConfigureBalloonBookings(balloons);
+
+        balloons.OpenListCommand.Execute(null);
+        Assert.IsType<BalloonBookingListViewModel>(viewModel.CurrentScreen).NewCommand.Execute(null);
+        var picker = Assert.IsType<BalloonBookingOrderPickerViewModel>(viewModel.CurrentScreen);
+        Assert.Equal(BalloonBookingOrderPickerViewModel.PageId, scanner.ActivePageId);
+        scanner.Emit(order.OrderNo);
+        await picker.PendingLookup;
+
+        // 小票条码进了选订单页，没有被当成商品加进购物车；登记页不接收扫码。
+        Assert.IsType<BalloonBookingRegisterViewModel>(viewModel.CurrentScreen);
+        Assert.Empty(cart.Lines);
+        Assert.NotEqual(BalloonBookingOrderPickerViewModel.PageId, scanner.ActivePageId);
+    }
+
+    [Fact]
     public async Task Payment_completion_post_commit_warning_is_visible_on_the_success_screen()
     {
         var viewModel = CreateAuthorizedMainViewModel(new FakeCustomerDisplayWindowService());

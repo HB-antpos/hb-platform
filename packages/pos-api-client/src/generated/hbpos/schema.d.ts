@@ -7012,6 +7012,7 @@ export interface components {
             changed?: boolean;
             hash?: string | null;
             productCodes?: string[] | null;
+            timeZoneId?: string | null;
         };
         BalloonInflationItemSyncDtoApiResult: {
             success?: boolean;

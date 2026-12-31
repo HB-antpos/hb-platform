@@ -13,6 +13,8 @@ import {
 
 import { reportSwallowedError } from "@/core/logging/swallowed-error-log";
 import { usePosRuntime } from "@/core/runtime/pos-runtime-context";
+import { useBalloonBookingLocale } from "@/features/balloon-booking/ui/use-balloon-booking";
+import { useReturnBalloonBookingNotice } from "@/features/balloon-booking/ui/use-return-balloon-booking-notice";
 import {
   resolveProtectedSalesRouteGate,
   useCashierLoginStore,
@@ -62,6 +64,12 @@ export default function ReturnsRoute() {
     binding.cashier === activeCashier
       ? binding.presenter
       : null;
+  // 这张单还有没充的气球预定时，退货页上提醒一句。
+  const orderNotice = useReturnBalloonBookingNotice({
+    locale: useBalloonBookingLocale(),
+    presenter,
+    service: runtime.services?.balloonBooking,
+  });
   // 退货页上是否有可见输入框（小票号 / 商品码 / OPENITEM / 主管处理说明）正拿着焦点（有光标）。
   const [manualInputActive, setManualInputActive] = useState(false);
   const hidRestoreTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -221,6 +229,7 @@ export default function ReturnsRoute() {
         {...(initialReceiptQuery ? { initialReceiptQuery } : {})}
         onBack={() => dismissTo("/sales" as Href)}
         onManualInputFocusChange={handleManualInputFocusChange}
+        {...(orderNotice ? { orderNotice } : {})}
         presenter={presenter}
       />
     </>

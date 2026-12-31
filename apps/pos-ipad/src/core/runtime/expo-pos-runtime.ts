@@ -60,6 +60,7 @@ import { toReturnDiagnosticLogDraft } from "../../features/returns/diagnostics/r
 import { startInputDeviceLogging } from "../logging/input-device-log";
 import { toInstallmentParkLogDraft } from "../logging/installment-park-log";
 import { toTakeoverLogDraft } from "../logging/takeover-log";
+import { createBalloonBookingPolling } from "../../features/balloon-booking/balloon-booking-polling";
 import { loadRemoteAssistNativeModule } from "../../features/remote-assist/remote-assist-native";
 import { RemoteAssistRegistrar } from "../../features/remote-assist/remote-assist-registrar";
 import { RemoteAssistService } from "../../features/remote-assist/remote-assist-service";
@@ -1735,8 +1736,15 @@ async function createExpoPosRuntimeServicesCore(): Promise<ExpoPosRuntimeService
     const screenMessageApi = new HbposScreenMessageApi(transport);
     const screenMessages: ScreenMessageRuntimeService = Object.freeze({
       appVersion: heartbeatAppVersion,
-      fetchPending: (knownHash: string) =>
-        screenMessageApi.fetchPending(knownHash),
+      // 充气预定搭同一条轮询：开关打开的店才多要这一份。
+      fetchPending: services.balloonBooking
+        ? createBalloonBookingPolling({
+            fetchPending: (knownHash, options) =>
+              screenMessageApi.fetchPending(knownHash, options),
+            balloonBooking: services.balloonBooking,
+            now: () => Date.now(),
+          })
+        : (knownHash: string) => screenMessageApi.fetchPending(knownHash),
       acknowledge: (id: string, input: ScreenMessageAckInput) =>
         screenMessageApi.acknowledge(id, input),
     });

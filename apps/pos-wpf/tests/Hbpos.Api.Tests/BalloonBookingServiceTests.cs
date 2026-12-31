@@ -398,17 +398,19 @@ public sealed class BalloonBookingServiceTests
     public async Task 充气商品清单_指纹不受顺序影响_没变就不回内容()
     {
         repository.ProductCodes.AddRange(["P2", " P1 ", "P2", ""]);
-        var first = await service.GetInflationItemsAsync(null, CancellationToken.None);
+        var first = await service.GetInflationItemsAsync(Till1.StoreCode, null, CancellationToken.None);
         Assert.Equal(["P1", "P2"], first.ProductCodes);
 
         repository.ProductCodes.Clear();
         repository.ProductCodes.AddRange(["P1", "P2"]);
-        var same = await service.GetInflationItemsAsync(first.Hash, CancellationToken.None);
+        var same = await service.GetInflationItemsAsync(Till1.StoreCode, first.Hash, CancellationToken.None);
         Assert.False(same.Changed);
         Assert.Null(same.ProductCodes);
+        // 门店时区每次都带：清单没变的收银机也要拿得到。
+        Assert.Equal("Australia/Brisbane", same.TimeZoneId);
 
         repository.ProductCodes.Clear();
-        var empty = await service.GetInflationItemsAsync(first.Hash, CancellationToken.None);
+        var empty = await service.GetInflationItemsAsync(Till1.StoreCode, first.Hash, CancellationToken.None);
         Assert.True(empty.Changed);
         Assert.Empty(empty.ProductCodes!);
     }
