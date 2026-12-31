@@ -1,4 +1,5 @@
 using Hbpos.Client.Wpf.Services;
+using Hbpos.Contracts.Cashiers;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Time.Testing;
 
@@ -120,6 +121,81 @@ public sealed class AppUpdateUnattendedInstallSchedulerTests
 
         await harness.AdvanceAndTickAsync();
         Assert.Equal(1, harness.Coordinator.CallCount);
+    }
+
+    [Fact]
+    public async Task Signed_out_register_installs_during_the_day_after_two_idle_ticks()
+    {
+        // 中文注释：周一 13:00 不在夜间窗口、也没做日结；没有收银员登录就照样连续两轮空闲后安装。
+        var harness = new Harness(localTime: new TimeOnly(13, 0), cashier: new CashierSessionContext());
+
+        await harness.TickAsync();
+        Assert.Equal(0, harness.Coordinator.CallCount);
+
+        await harness.AdvanceAndTickAsync();
+        Assert.Equal(1, harness.Coordinator.CallCount);
+    }
+
+    [Fact]
+    public async Task Signed_in_register_does_not_install_during_the_day()
+    {
+        var cashier = new CashierSessionContext();
+        cashier.SetCurrent(Session());
+        var harness = new Harness(localTime: new TimeOnly(13, 0), cashier: cashier);
+
+        await harness.TickAsync();
+        await harness.AdvanceAndTickAsync();
+        await harness.AdvanceAndTickAsync();
+
+        Assert.Equal(0, harness.Coordinator.CallCount);
+    }
+
+    [Fact]
+    public async Task Cashier_signing_in_during_the_day_restarts_the_idle_count()
+    {
+        var cashier = new CashierSessionContext();
+        var harness = new Harness(localTime: new TimeOnly(13, 0), cashier: cashier);
+
+        await harness.TickAsync();
+        // 中文注释：收银员登录后白天不再自动安装，空闲计数清零；登出后要重新累计两轮。
+        cashier.SetCurrent(Session());
+        await harness.AdvanceAndTickAsync();
+        cashier.Clear();
+        await harness.AdvanceAndTickAsync();
+        Assert.Equal(0, harness.Coordinator.CallCount);
+
+        await harness.AdvanceAndTickAsync();
+        Assert.Equal(1, harness.Coordinator.CallCount);
+    }
+
+    [Fact]
+    public async Task Signed_in_register_still_installs_inside_the_night_window()
+    {
+        // 中文注释：夜间窗口原来就不看有没有人登录，加了白天的口径后不能变。
+        var cashier = new CashierSessionContext();
+        cashier.SetCurrent(Session());
+        var harness = new Harness(localTime: new TimeOnly(1, 0), cashier: cashier);
+
+        await harness.TickAsync();
+        await harness.AdvanceAndTickAsync();
+
+        Assert.Equal(1, harness.Coordinator.CallCount);
+    }
+
+    [Fact]
+    public async Task Signed_out_register_does_not_install_when_unattended_install_is_disabled()
+    {
+        // 中文注释：自动安装被配置关闭（off / Debug 构建）时，没人登录也不安装。
+        var harness = new Harness(
+            localTime: new TimeOnly(13, 0),
+            options: AppUpdateUnattendedInstallOptions.Disabled,
+            cashier: new CashierSessionContext());
+
+        await harness.TickAsync();
+        await harness.AdvanceAndTickAsync();
+        await harness.AdvanceAndTickAsync();
+
+        Assert.Equal(0, harness.Coordinator.CallCount);
     }
 
     [Fact]
@@ -374,13 +450,25 @@ public sealed class AppUpdateUnattendedInstallSchedulerTests
         };
     }
 
+    private static CashierSessionDto Session()
+    {
+        return new CashierSessionDto(
+            "C001", "U-1", "Alice", "S001", "POS-01", [], [], ["S001"], false, false, false);
+    }
+
     private sealed class Harness
     {
         private readonly AppUpdateUnattendedInstallScheduler _scheduler;
+        private readonly ICashierSessionContext? _cashier;
 
-        // 中文注释：默认日期 2026-09-28 是周一，不受周四推迟影响。
-        public Harness(TimeOnly localTime, AppUpdateUnattendedInstallOptions? options = null, DateOnly? date = null)
+        // 中文注释：默认日期 2026-09-28 是周一，不受周四推迟影响。不传 cashier 时调度器只看时段，和加白天口径之前一样。
+        public Harness(
+            TimeOnly localTime,
+            AppUpdateUnattendedInstallOptions? options = null,
+            DateOnly? date = null,
+            ICashierSessionContext? cashier = null)
         {
+            _cashier = cashier;
             Options = options ?? AppUpdateUnattendedInstallOptions.Default;
             var day = date ?? new DateOnly(2026, 9, 28);
             Time = new FakeTimeProvider(new DateTimeOffset(day.ToDateTime(localTime), TimeSpan.Zero));
@@ -403,7 +491,7 @@ public sealed class AppUpdateUnattendedInstallSchedulerTests
         public AppUpdateUnattendedInstallScheduler CreateScheduler(Func<TimeSpan, CancellationToken, Task>? delayAsync)
         {
             return new AppUpdateUnattendedInstallScheduler(
-                Coordinator, Guard, Probe, Options, Time, delayAsync, PostDailyCloseWindow);
+                Coordinator, Guard, Probe, Options, Time, delayAsync, PostDailyCloseWindow, _cashier);
         }
 
         public Task TickAsync() => _scheduler.TickAsync(CancellationToken.None);
