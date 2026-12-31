@@ -91,6 +91,27 @@ async function run() {
     assert.deepEqual(calls, ["native:product"]);
   });
 
+  test("默认开关：iOS 清货标签走 JS 排版，与 PDA 同一份版式；没有渲染能力的旧包回退纯文字 CPCL", async () => {
+    platform.OS = "ios";
+    const sent: string[] = [];
+    hbPrinterModule.print = async (command: string) => {
+      sent.push(command);
+      return true;
+    };
+    const clearance = { ...product, clearanceBarcode: "1042270101537", clearancePrice: 4.5 };
+    installNewNativePackage();
+    assert.equal(await native.printNativeClearanceLabel(clearance), true);
+    assert.equal(sent.length, 1);
+    assert.match(sent[0], /^! 0 200 200 205 1\r\nPAGE-WIDTH 614\r\nEG /);
+    assert.match(sent[0], /BARCODE QR 5 \d+ M 2 U 3\r\nLA,1042270101537\r\nENDQR/);
+
+    sent.length = 0;
+    delete hbPrinterModule.getLabelRenderInfo;
+    assert.equal(await native.printNativeClearanceLabel(clearance), true);
+    assert.equal(sent.length, 1);
+    assert.match(sent[0], /BARCODE 128 /);
+  });
+
   test("默认开关：安卓旧原生包（没有渲染能力）继续走原生排版", async () => {
     assert.equal(await native.printNativeProductLabel(product, null), true);
     assert.deepEqual(calls, ["native:product"]);
