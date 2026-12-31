@@ -89,10 +89,123 @@
                     <RowDefinition Height="Auto" />
                     <RowDefinition Height="Auto" />
                     <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
                 </Grid.RowDefinitions>
 
+                <!-- 刚收完那一单：大卡片会盖住收银主页的支付成功卡片，所以金额、找零（退现金）和打印小票在这里照样看得到、点得到。
+                     没有刚收完的单时整条不显示。 -->
+                <Border DataContext="{Binding CompletedSale}"
+                        Padding="26,10"
+                        BorderThickness="0,0,0,1"
+                        CornerRadius="12,12,0,0"
+                        AutomationProperties.AutomationId="ScreenMessageCompletedSale"
+                        Visibility="{Binding DataContext.HasCompletedSale, ElementName=MessageCard, Converter={StaticResource BoolToVis}, FallbackValue=Collapsed}">
+                    <Border.Style>
+                        <Style TargetType="Border">
+                            <Setter Property="Background" Value="{DynamicResource PosSuccessSoftBrush}" />
+                            <Setter Property="BorderBrush" Value="{DynamicResource PosSuccessBrush}" />
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding CardSummary.IsRefund}" Value="True">
+                                    <Setter Property="Background" Value="{DynamicResource PosPrimarySoftBrush}" />
+                                    <Setter Property="BorderBrush" Value="{DynamicResource PosPrimaryBrush}" />
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </Border.Style>
+                    <StackPanel>
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock VerticalAlignment="Center"
+                                       FontSize="18"
+                                       FontWeight="Bold"
+                                       Foreground="{DynamicResource PosTextBrush}"
+                                       TextTrimming="CharacterEllipsis">
+                                <Run Text="{loc:LocKey CardSummary.HeaderTitleKey}" />
+                                <Run Text=" " />
+                                <Run Text="{Binding CardSummary.SummaryAmountDisplay, Mode=OneWay}" />
+                            </TextBlock>
+                            <!-- 找零、退现金最醒目；刷卡、代金券收款的金额左边已经有了，不重复。 -->
+                            <StackPanel Grid.Column="1" Orientation="Horizontal" Margin="16,0,0,0" VerticalAlignment="Center">
+                                <StackPanel.Style>
+                                    <Style TargetType="StackPanel">
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding CardSummary.IsPaid}" Value="True">
+                                                <Setter Property="Visibility" Value="Collapsed" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </StackPanel.Style>
+                                <TextBlock Text="{loc:LocKey CardSummary.HeroTitleKey}"
+                                           FontSize="18"
+                                           FontWeight="SemiBold"
+                                           Foreground="{DynamicResource PosTextBrush}"
+                                           VerticalAlignment="Center" />
+                                <TextBlock Text="{Binding CardSummary.HeroAmountDisplay}"
+                                           Margin="10,0,0,0"
+                                           FontWeight="Black"
+                                           VerticalAlignment="Center"
+                                           AutomationProperties.AutomationId="ScreenMessageCompletedSaleHero">
+                                    <TextBlock.Style>
+                                        <Style TargetType="TextBlock" BasedOn="{StaticResource {x:Type TextBlock}}">
+                                            <Setter Property="FontSize" Value="24" />
+                                            <Setter Property="Foreground" Value="{DynamicResource PosTextBrush}" />
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding CardSummary.IsCashToCustomer}" Value="True">
+                                                    <Setter Property="FontSize" Value="34" />
+                                                    <Setter Property="Foreground" Value="{DynamicResource PosCashToCustomerTextBrush}" />
+                                                </DataTrigger>
+                                                <DataTrigger Binding="{Binding CardSummary.IsNoChange}" Value="True">
+                                                    <Setter Property="Visibility" Value="Collapsed" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </TextBlock.Style>
+                                </TextBlock>
+                            </StackPanel>
+                            <Button Grid.Column="2"
+                                    Style="{StaticResource ScreenMessageButtonStyle}"
+                                    Command="{Binding PrintReceiptCommand}"
+                                    Height="48"
+                                    Margin="20,0,0,0"
+                                    Padding="18,0"
+                                    Background="{DynamicResource PosSurfaceBrush}"
+                                    BorderBrush="{DynamicResource PosBorderStrongBrush}"
+                                    BorderThickness="1"
+                                    VerticalContentAlignment="Center"
+                                    AutomationProperties.AutomationId="ScreenMessagePrintReceiptButton">
+                                <StackPanel Orientation="Horizontal">
+                                    <materialDesign:PackIcon Kind="PrinterOutline"
+                                                             Width="22"
+                                                             Height="22"
+                                                             Margin="0,0,8,0"
+                                                             VerticalAlignment="Center"
+                                                             Foreground="{DynamicResource PosTextBrush}" />
+                                    <TextBlock Text="{loc:LocKey CardSummary.PrintButtonTextKey}"
+                                               FontSize="17"
+                                               FontWeight="Bold"
+                                               Foreground="{DynamicResource PosTextBrush}"
+                                               VerticalAlignment="Center" />
+                                </StackPanel>
+                            </Button>
+                        </Grid>
+                        <!-- 收尾告警（钱箱没弹开、打印失败等）原本写在支付成功卡片上，被盖住时也要看得到。 -->
+                        <TextBlock Text="{loc:Loc payment.status.completedWarning}"
+                                   Margin="0,6,0,0"
+                                   FontSize="13"
+                                   FontWeight="SemiBold"
+                                   TextWrapping="Wrap"
+                                   Foreground="{DynamicResource PosDangerTextBrush}"
+                                   Visibility="{Binding HasPostCommitWarning, Converter={StaticResource BoolToVis}, FallbackValue=Collapsed}" />
+                    </StackPanel>
+                </Border>
+
                 <!-- 标题行：图标、标题（紧急标记、1 / N）、谁发给谁；右侧是发送时间与「N 分钟前」。 -->
-                <Border Padding="26,20,26,16"
+                <Border Grid.Row="1"
+                        Padding="26,20,26,16"
                         BorderBrush="{DynamicResource PosDividerBrush}"
                         BorderThickness="0,0,0,1">
                     <Grid>
@@ -181,7 +294,7 @@
                 </Border>
 
                 <!-- 正文与图片。正文很长时只在这一块里上下滚动，按钮始终留在屏幕内。 -->
-                <Grid Grid.Row="1"
+                <Grid Grid.Row="2"
                       Margin="26,22"
                       Visibility="{Binding IsPlainMessage, Converter={StaticResource BoolToVis}}">
                     <Grid.ColumnDefinitions>
@@ -290,7 +403,7 @@
                 </Grid>
 
                 <!-- 名单比对提醒：左边名单原始照片，右边当前抓拍照片，最右是相似度和怎么做。没有判断按钮。 -->
-                <Grid Grid.Row="1"
+                <Grid Grid.Row="2"
                       Margin="26,20"
                       AutomationProperties.AutomationId="ScreenMessageFaceHit"
                       Visibility="{Binding IsFaceHit, Converter={StaticResource BoolToVis}}">
@@ -408,7 +521,7 @@
                 </Grid>
 
                 <!-- 按钮区。两个按钮都不接收键盘焦点。 -->
-                <Border Grid.Row="2"
+                <Border Grid.Row="3"
                         Padding="26,16,26,20"
                         Background="{DynamicResource PosSurfaceAltBrush}"
                         BorderBrush="{DynamicResource PosDividerBrush}"

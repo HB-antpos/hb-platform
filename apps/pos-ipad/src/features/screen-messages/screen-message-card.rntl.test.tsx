@@ -95,7 +95,7 @@ test("卡片文字：标题、紧急标记、发给谁、发送时间、按钮�
     "3 分钟前",
   );
   expect(screen.getByText("先收银")).toBeTruthy();
-  expect(screen.getByText("消息缩到顶栏，不会消失")).toBeTruthy();
+  expect(screen.getByText("缩到顶栏，收完下一单再弹")).toBeTruthy();
   expect(screen.getByText("按住 2 秒，确认已看到")).toBeTruthy();
   expect(screen.getByTestId("screen-message-receipt")).toHaveTextContent(
     "确认后告诉发送人：Amy 在 POS_1013_0256 看到了",
@@ -105,6 +105,64 @@ test("卡片文字：标题、紧急标记、发给谁、发送时间、按钮�
   ).toBeTruthy();
   // 只有一条时不显示「1 / N」。
   expect(screen.queryByTestId("screen-message-position")).toBeNull();
+});
+
+test("刚收完一单：卡片最上面显示已收金额、找零，并能打印小票；没收现金不显示找零", async () => {
+  const onPrintReceipt = jest.fn(
+    async (_orderGuid: string) => "completed" as const,
+  );
+  const sale = {
+    locale: "zh" as const,
+    onPrintReceipt,
+    orderGuid: "order-1",
+    summary: {
+      paidCents: 4_780,
+      tenderedCents: 5_000,
+      changeCents: 220,
+      methods: ["cash" as const],
+    },
+  };
+  const card = (completedSale: typeof sale | null) => (
+    <ScreenMessageCard
+      ageMinutes={0}
+      cashierName="Amy"
+      completedSale={completedSale}
+      deviceCode="POS_1013_0256"
+      onConfirm={jest.fn()}
+      onMinimize={jest.fn()}
+      view={view()}
+    />
+  );
+  const screen = await render(card(sale));
+
+  expect(screen.getByTestId("screen-message-completed-paid")).toHaveTextContent(
+    "$47.80",
+  );
+  expect(
+    screen.getByTestId("screen-message-completed-change"),
+  ).toHaveTextContent("$2.20");
+  await act(async () => {
+    fireEvent.press(screen.getByTestId("screen-message-completed-print"));
+  });
+  expect(onPrintReceipt).toHaveBeenCalledWith("order-1");
+  expect(
+    screen.getByTestId("screen-message-completed-print-status"),
+  ).toHaveTextContent("小票打印完成。");
+  // 和另外两个按钮一样不拿键盘焦点：扫码枪的回车不会触发打印。
+  expect(
+    screen.getByTestId("screen-message-completed-print").props.focusable,
+  ).toBe(false);
+
+  await screen.rerender(
+    card({
+      ...sale,
+      summary: { ...sale.summary, tenderedCents: 0, changeCents: 0 },
+    }),
+  );
+  expect(screen.queryByTestId("screen-message-completed-change")).toBeNull();
+
+  await screen.rerender(card(null));
+  expect(screen.queryByTestId("screen-message-completed-sale")).toBeNull();
 });
 
 test("只发给指定设备、没人登录、多条排队时的文字", async () => {

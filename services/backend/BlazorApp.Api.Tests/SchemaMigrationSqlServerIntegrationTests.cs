@@ -2427,6 +2427,42 @@ IF COL_LENGTH(N'dbo.PricingStrategyDetail', N'StartRetailPrice') IS NOT NULL
     }
 
     [SchemaMigrationSqlServerFact]
+    public async Task 充气商品清单新表_可重复执行不丢数据_真实服务加入移除再加入_识别漂移()
+    {
+        await using var databases = await IsolatedSchemaDatabases.CreateAsync();
+        var main = databases.MainConnectionString;
+        async Task AssertVerifyFailsAsync(int expectedNumber) => Assert.Equal(expectedNumber, (await Assert.ThrowsAsync<SqlException>(
+            () => ExecuteNonQueryAsync(main, PosBalloonInflationItemSchema.VerifySql))).Number);
+
+        await AssertVerifyFailsAsync(53340);
+        await ExecuteNonQueryAsync(main, PosBalloonInflationItemSchema.ApplySql);
+        await ExecuteNonQueryAsync(main, PosBalloonInflationItemSchema.VerifySql);
+
+        var db = databases.CreateMainContext().Db;
+        db.CodeFirst.InitTables<Product, HBLocalSupplier>();
+        await db.Insertable(new Product { ProductCode = "P-1", ItemNumber = "L307+", ProductName = "Balloon bunch" }).ExecuteCommandAsync();
+        var service = new BlazorApp.Api.Services.PosSettings.PosBalloonItemService(db, TimeProvider.System);
+        var admin = new BlazorApp.Api.Services.PosSettings.PosSettingsActor("admin", true, []);
+
+        // 查找用到的去空格、转大写在真实 SQL Server 上能翻译；L307 查不到 L307+。
+        var lookup = (await service.LookupAsync(admin, new() { ItemNumbers = [" l307+ ", "L307"] }, default)).Data!;
+        Assert.Equal("P-1", Assert.Single(lookup[0].Matches).ProductCode);
+        Assert.Empty(lookup[1].Matches);
+
+        Assert.Equal(1, (await service.AddAsync(admin, new() { ProductCodes = ["P-1"] }, default)).Data!.AddedCount);
+        Assert.True((await service.RemoveAsync(admin, new() { ProductCode = "P-1" }, default)).Success);
+        Assert.Empty((await service.ListAsync(default)).Data!);
+        Assert.Equal(1, (await service.AddAsync(admin, new() { ProductCodes = ["P-1"] }, default)).Data!.AddedCount);
+        await ExecuteNonQueryAsync(main, PosBalloonInflationItemSchema.ApplySql);
+        Assert.Equal("L307+", Assert.Single((await service.ListAsync(default)).Data!).ItemNumber);
+
+        await ExecuteNonQueryAsync(main, "ALTER TABLE dbo.PosBalloonInflationItem DROP CONSTRAINT PK_PosBalloonInflationItem;");
+        await AssertVerifyFailsAsync(53342);
+        await ExecuteNonQueryAsync(main, "ALTER TABLE dbo.PosBalloonInflationItem ALTER COLUMN ProductName nvarchar(50) NULL;");
+        await AssertVerifyFailsAsync(53341);
+    }
+
+    [SchemaMigrationSqlServerFact]
     public async Task 收银屏消息五张表_可重复执行不丢数据_幂等键过滤唯一_权限码只入库一次_并识别漂移()
     {
         await using var databases = await IsolatedSchemaDatabases.CreateAsync();

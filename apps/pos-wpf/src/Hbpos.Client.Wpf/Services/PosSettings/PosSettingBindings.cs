@@ -111,19 +111,20 @@ internal sealed class AutoHibernateBinding(ISystemHibernateSettingsStore store) 
 }
 
 /// <summary>
-/// 现金存入 / 取出：这是新功能，本机之前没有对应设置，所以单独存一个键；没存过按「关」，
+/// 后来新增的功能开关：本机之前没有对应设置，所以单独存一个键；没存过按「关」，
 /// 与服务端「三层都没设置时缺省为关」一致。
 /// </summary>
-internal sealed class CashMovementEnabledBinding(ILocalAppSettingsRepository repository) : IPosSettingBinding
+internal abstract class NewFeatureSwitchBinding(
+    ILocalAppSettingsRepository repository,
+    string key,
+    string storageKey) : IPosSettingBinding
 {
-    internal const string StorageKey = "PosSettings:CashMovementEnabled";
-
-    public string Key => PosSettingKeys.CashMovementEnabled;
+    public string Key => key;
 
     public async Task<bool> ReadAsync(CancellationToken cancellationToken = default) =>
         // 中文注释：只有明确存成 "true" 才算开启；没存过、存了别的值、读到乱码都按关闭处理。
         string.Equals(
-            (await repository.GetValueAsync(StorageKey, cancellationToken))?.Trim(),
+            (await repository.GetValueAsync(storageKey, cancellationToken))?.Trim(),
             bool.TrueString,
             StringComparison.OrdinalIgnoreCase);
 
@@ -134,8 +135,22 @@ internal sealed class CashMovementEnabledBinding(ILocalAppSettingsRepository rep
             return;
         }
 
-        await repository.SetValueAsync(StorageKey, value ? bool.TrueString : bool.FalseString, cancellationToken);
+        await repository.SetValueAsync(storageKey, value ? bool.TrueString : bool.FalseString, cancellationToken);
     }
+}
+
+/// <summary>现金存入 / 取出。</summary>
+internal sealed class CashMovementEnabledBinding(ILocalAppSettingsRepository repository)
+    : NewFeatureSwitchBinding(repository, PosSettingKeys.CashMovementEnabled, StorageKey)
+{
+    internal const string StorageKey = "PosSettings:CashMovementEnabled";
+}
+
+/// <summary>气球充气预定：由后台按店开启，没存过按关。</summary>
+internal sealed class BalloonBookingEnabledBinding(ILocalAppSettingsRepository repository)
+    : NewFeatureSwitchBinding(repository, PosSettingKeys.BalloonBookingEnabled, StorageKey)
+{
+    internal const string StorageKey = "PosSettings:BalloonBookingEnabled";
 }
 
 /// <summary>
@@ -232,6 +247,7 @@ public static class PosSettingBindings
             new ZellerUnmatchedRefundBinding(cardTerminalStore),
             new CustomerDisplayAdvertisementsBinding(customerDisplayPreferences),
             new CustomerDisplayReceiptQrBinding(repository),
+            new BalloonBookingEnabledBinding(repository),
         ];
     }
 }

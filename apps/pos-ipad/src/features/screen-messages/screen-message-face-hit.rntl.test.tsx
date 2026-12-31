@@ -159,7 +159,7 @@ test("没人登录：空闲也只出提示条、点不开；登录后才弹出�
       serverTimeMs: NOW,
     })),
   };
-  const readEnvironment = async () => ({ idle: true, cardBusy: false });
+  const readEnvironment = async () => ({ idle: true, cardBusy: false, selling: false });
   const host = (cashier: { id: string; name: string } | null) => (
     <ScreenMessageHost
       appVersion="test"

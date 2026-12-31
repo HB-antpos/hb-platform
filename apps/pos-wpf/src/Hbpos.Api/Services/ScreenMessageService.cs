@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Security.Cryptography;
 using System.Text;
 using Hbpos.Api.Data;
+using Hbpos.Contracts.BalloonBookings;
 using Hbpos.Contracts.Devices;
 using Hbpos.Contracts.ScreenMessages;
 using SqlSugar;
@@ -131,7 +132,8 @@ public interface IScreenMessageService
         string? deviceSystem,
         string? knownHash,
         CancellationToken cancellationToken,
-        bool supportsFaceHit = false);
+        bool supportsFaceHit = false,
+        bool supportsBalloonBooking = false);
 
     Task<PosScreenMessageAckLookupResult> AckAsync(
         string storeCode,
@@ -195,7 +197,8 @@ public sealed class ScreenMessageService(
     IScreenMessageRepository repository,
     ScreenMessageClientThrottle clientThrottle,
     TimeProvider? timeProvider = null,
-    ILogger<ScreenMessageService>? logger = null) : IScreenMessageService
+    ILogger<ScreenMessageService>? logger = null,
+    IBalloonBookingService? balloonBookings = null) : IScreenMessageService
 {
     public const string NotFoundCode = "SCREEN_MESSAGE_NOT_FOUND";
 
@@ -218,7 +221,8 @@ public sealed class ScreenMessageService(
         string? deviceSystem,
         string? knownHash,
         CancellationToken cancellationToken,
-        bool supportsFaceHit = false)
+        bool supportsFaceHit = false,
+        bool supportsBalloonBooking = false)
     {
         var now = clock.GetUtcNow();
         var store = storeCode?.Trim() ?? string.Empty;
@@ -227,7 +231,7 @@ public sealed class ScreenMessageService(
         // 手持机不在本功能范围内：永远是空列表，不读也不写任何表。
         if (store.Length == 0 || device.Length == 0 || IsHandheld(deviceSystem))
         {
-            return BuildSync([], knownHash, now);
+            return BuildSync([], BookingSlice.NotRequested, knownHash, now);
         }
 
         var nowUtc = now.UtcDateTime;
@@ -252,10 +256,15 @@ public sealed class ScreenMessageService(
 
         await TouchClientAsync(store, device, system, now, cancellationToken);
 
-        // 没有消息是绝大多数轮询的结果：到这里只跑了一条查询。
+        // 预定搭同一趟轮询：收银机不增加请求次数，这里也只多一条查询。
+        var bookings = supportsBalloonBooking
+            ? await GetBookingSliceAsync(store, cancellationToken)
+            : BookingSlice.NotRequested;
+
+        // 没有消息是绝大多数轮询的结果：到这里消息只跑了一条查询。
         if (visible.Count == 0)
         {
-            return BuildSync([], knownHash, now);
+            return BuildSync([], bookings, knownHash, now);
         }
 
         var images = await repository.GetImagesAsync(
@@ -296,7 +305,7 @@ public sealed class ScreenMessageService(
                 cancellationToken);
         }
 
-        return BuildSync(messages, knownHash, now);
+        return BuildSync(messages, bookings, knownHash, now);
     }
 
     public async Task<PosScreenMessageAckLookupResult> AckAsync(
@@ -376,7 +385,17 @@ public sealed class ScreenMessageService(
     /// 指纹：按下发顺序，每条消息一行 <c>m:{消息编号}</c>，后面跟它的每张图片一行 <c>i:{图片编号}</c>，
     /// 行尾都是 \n，整段按 UTF-8 算 SHA-256，输出小写十六进制。空列表是空串的 SHA-256。
     /// </summary>
-    internal static string ComputeHash(IReadOnlyList<PosScreenMessageDto> messages)
+    internal static string ComputeHash(IReadOnlyList<PosScreenMessageDto> messages) =>
+        ComputeHash(messages, BookingSlice.NotRequested);
+
+    /// <summary>
+    /// 收银端声明支持预定时，在消息后面接一段：<c>bookings:{条数}</c>，再每个预定一行 <c>b:{编号}:{Revision}</c>。
+    /// - 必须带 Revision：延后、改时间不换编号，只看编号的话别的收银机永远收不到变化；
+    /// - 「没有预定」和「这次没查到」写法不同：否则没查到的那一轮之后，即使预定已经处理完，指纹也对得上，
+    ///   收银端会一直留着旧的。
+    /// 没声明支持的旧版收银端不接这一段，指纹与以前逐字节相同。
+    /// </summary>
+    private static string ComputeHash(IReadOnlyList<PosScreenMessageDto> messages, BookingSlice bookings)
     {
         var builder = new StringBuilder();
         foreach (var message in messages)
@@ -385,6 +404,18 @@ public sealed class ScreenMessageService(
             foreach (var image in message.Images)
             {
                 builder.Append("i:").Append(image.Id).Append('\n');
+            }
+        }
+
+        if (bookings.Requested)
+        {
+            builder.Append("bookings:")
+                .Append(bookings.Items?.Count.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "unavailable")
+                .Append('\n');
+            foreach (var booking in bookings.Items ?? [])
+            {
+                builder.Append("b:").Append(booking.BookingGuid.ToString("N"))
+                    .Append(':').Append(booking.Revision).Append('\n');
             }
         }
 
@@ -410,15 +441,38 @@ public sealed class ScreenMessageService(
 
     private static PosScreenMessageSyncDto BuildSync(
         IReadOnlyList<PosScreenMessageDto> messages,
+        BookingSlice bookings,
         string? knownHash,
         DateTimeOffset now)
     {
-        var hash = ComputeHash(messages);
+        var hash = ComputeHash(messages, bookings);
 
         // 指纹相同就不回内容。客户端启动后第一次拉取用空指纹，一定不相等，会拿到完整列表（可能是空列表）。
         return string.Equals(knownHash?.Trim(), hash, StringComparison.Ordinal)
             ? new PosScreenMessageSyncDto(false, hash, null, now)
-            : new PosScreenMessageSyncDto(true, hash, messages, now);
+            : new PosScreenMessageSyncDto(true, hash, messages, now, bookings.Items);
+    }
+
+    /// <summary>这次轮询的预定部分。Requested 为 false = 收银端没声明支持；Items 为 null = 声明了但没查到。</summary>
+    private readonly record struct BookingSlice(bool Requested, IReadOnlyList<BalloonBookingDto>? Items)
+    {
+        public static BookingSlice NotRequested => default;
+    }
+
+    private async Task<BookingSlice> GetBookingSliceAsync(string storeCode, CancellationToken cancellationToken)
+    {
+        try
+        {
+            return new BookingSlice(
+                true,
+                balloonBookings is null ? null : await balloonBookings.GetPendingAsync(storeCode, cancellationToken));
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            // 预定在另一个库：它查不到不能连累总部消息上屏。
+            logger?.LogWarning(exception, "收银屏消息：查询气球预定失败，门店 {StoreCode}", storeCode);
+            return new BookingSlice(true, null);
+        }
     }
 
     private async Task TouchClientAsync(

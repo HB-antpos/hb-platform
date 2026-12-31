@@ -1,4 +1,6 @@
 import type {
+  PosBalloonItemCandidate,
+  PosBalloonItemLookup,
   PosSettingChange,
   PosSettingDefinition,
   PosSettingEffectiveValue,
@@ -205,6 +207,42 @@ export function describeChangeScope(
   }
   if (change.scope === 'device') return { scope: 'device', label: change.scopeKey }
   return { scope: 'unknown', label: change.scopeKey }
+}
+
+// ---------------------------------------------------------------------------
+// 充气商品清单
+// ---------------------------------------------------------------------------
+
+/** 一次最多查找的货号数，与后端上限一致。 */
+export const BALLOON_LOOKUP_LIMIT = 200
+
+/** 粘贴的文字 → 货号列表：按换行、空格、逗号、顿号、分号分开，不分大小写去重，其他字符（例如 L307+ 的加号）原样保留。 */
+export function parseItemNumbers(text: string): string[] {
+  const seen = new Set<string>()
+  return text.split(/[\s,;\uFF0C\u3001\uFF1B]+/).filter((item) => {
+    const key = item.toUpperCase()
+    if (!key || seen.has(key)) return false
+    seen.add(key)
+    return true
+  })
+}
+
+/** 查找结果里的一行商品；groupSize = 同一个货号匹配到几个商品，大于 1 时要用户自己选。 */
+export interface BalloonLookupRow extends PosBalloonItemCandidate {
+  groupSize: number
+}
+
+export function balloonLookupRows(results: readonly PosBalloonItemLookup[]): BalloonLookupRow[] {
+  return results.flatMap((item) => item.matches.map((match) => ({ ...match, groupSize: item.matches.length })))
+}
+
+export function balloonNotFound(results: readonly PosBalloonItemLookup[]): string[] {
+  return results.filter((item) => item.matches.length === 0).map((item) => item.itemNumber)
+}
+
+/** 默认勾选：只勾「一个货号只对应一个商品」且还没加入的；对应多个的一律不勾，免得把别家供应商的商品加进来。 */
+export function defaultBalloonSelection(rows: readonly BalloonLookupRow[]): string[] {
+  return rows.filter((row) => row.groupSize === 1 && !row.alreadyAdded).map((row) => row.productCode)
 }
 
 // ---------------------------------------------------------------------------

@@ -1,3 +1,5 @@
+using Hbpos.Client.Wpf.ViewModels;
+
 namespace Hbpos.Client.Wpf.Services;
 
 /// <summary>确认回执里带的当前登录收银员。</summary>
@@ -11,6 +13,12 @@ public interface IScreenMessageShellState
 
     /// <summary>刷卡或刷卡恢复正在进行：此时绝不弹大卡片（会盖住刷卡终端弹窗），也不响紧急提示音。</summary>
     bool IsCardPaymentInProgress { get; }
+
+    /// <summary>
+    /// 收银主页上正显示着的「刚收完的那一单」；没有时为 null。
+    /// 收完就弹的大卡片会盖住它，所以大卡片顶部要照样显示金额、找零和打印小票。
+    /// </summary>
+    PaymentSuccessViewModel? CompletedSale { get; }
 
     /// <summary>当前登录的收银员；没人登录（停在登录页）时为 null。</summary>
     ScreenMessageCashier? CurrentCashier { get; }

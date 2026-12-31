@@ -9,7 +9,7 @@ public sealed record PosSettingEffective(bool? Value, string Source);
 /// <summary>
 /// 三层合并与指纹。放在 BlazorApp.Shared，是为了让主后端（算「设备是否已应用」）与 POS API（给收银机下发）
 /// 用同一份代码，不会因为两边各写一遍而对不上。
-/// 规则：设备 → 门店 → 全局，取最具体那层「已设置」的值；三层都没设置时，有缺省值的项（现金存入 / 取出）按缺省值，
+/// 规则：设备 → 门店 → 全局，取最具体那层「已设置」的值；三层都没设置时，有缺省值的项（现金存入 / 取出、气球充气预定）按缺省值，
 /// 其余为 null（收银机沿用本机值）。传入 clientKind 时只保留该端适用的项。
 /// </summary>
 public static class PosSettingMerger

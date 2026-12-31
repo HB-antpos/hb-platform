@@ -716,4 +716,6 @@
   <data name="settings.posSettings.item.customerDisplayAdvertisements.description" xml:space="preserve"><value>关闭后客显只显示购物车，不再获取广告</value></data>
   <data name="settings.posSettings.item.customerDisplayReceiptQr.title" xml:space="preserve"><value>客显小票二维码</value></data>
   <data name="settings.posSettings.item.customerDisplayReceiptQr.description" xml:space="preserve"><value>开启后付款完成时多一个「显示小票二维码」按钮，点了客显才显示，顾客扫码可在手机上查看和保存小票</value></data>
+  <data name="settings.posSettings.item.balloonBooking.title" xml:space="preserve"><value>气球充气预定</value></data>
+  <data name="settings.posSettings.item.balloonBooking.description" xml:space="preserve"><value>付款完成后可登记取货时间和顾客信息，取货前在全店收银机弹窗提醒</value></data>
 </root>

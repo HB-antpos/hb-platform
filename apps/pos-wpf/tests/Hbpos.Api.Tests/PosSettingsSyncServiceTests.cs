@@ -16,7 +16,7 @@ public sealed class PosSettingsSyncServiceTests
         items.ToDictionary(item => item.Key, item => item.Value, StringComparer.Ordinal);
 
     [Fact]
-    public async Task GetSync_首次同步返回完整设置_现金进出缺省关_来源标为default()
+    public async Task GetSync_首次同步返回完整设置_现金进出和充气预定缺省关_来源标为default()
     {
         var service = CreateService(new FakeRepository());
 
@@ -24,11 +24,11 @@ public sealed class PosSettingsSyncServiceTests
 
         var sync = Assert.IsType<PosSettingsSyncDto>(result.Sync);
         Assert.True(sync.Changed);
-        var cash = sync.Settings![PosSettingKeys.CashMovementEnabled];
-        Assert.False(cash.Value);
-        Assert.Equal(PosSettingSources.Default, cash.Source);
         // 没有任何层设置的其它项不下发：收银机沿用本机值。
-        Assert.Equal([PosSettingKeys.CashMovementEnabled], sync.Settings.Keys);
+        Assert.Equal(
+            [PosSettingKeys.BalloonBookingEnabled, PosSettingKeys.CashMovementEnabled],
+            sync.Settings!.Keys.Order(StringComparer.Ordinal));
+        Assert.All(sync.Settings.Values, setting => Assert.Equal(new PosSettingValueDto(false, PosSettingSources.Default), setting));
     }
 
     [Fact]

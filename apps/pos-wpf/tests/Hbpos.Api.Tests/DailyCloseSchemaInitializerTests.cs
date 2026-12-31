@@ -343,3 +343,8 @@ internal sealed class TestNoOpOrderCashSettlementSchemaInitializer : IOrderCashS
 {
     public Task InitializeAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
 }
+
+internal sealed class TestNoOpBalloonBookingSchemaInitializer : IBalloonBookingSchemaInitializer
+{
+    public Task InitializeAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
+}

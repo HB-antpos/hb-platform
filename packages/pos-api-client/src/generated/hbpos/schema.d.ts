@@ -129,6 +129,401 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/stores/current/balloon-bookings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": components["schemas"]["BalloonBookingCreateRequest"];
+                    "text/json": components["schemas"]["BalloonBookingCreateRequest"];
+                    "application/*+json": components["schemas"]["BalloonBookingCreateRequest"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "text/plain": components["schemas"]["BalloonBookingDtoApiResult"];
+                        "application/json": components["schemas"]["BalloonBookingDtoApiResult"];
+                        "text/json": components["schemas"]["BalloonBookingDtoApiResult"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/stores/current/balloon-bookings/search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": components["schemas"]["BalloonBookingSearchRequest"];
+                    "text/json": components["schemas"]["BalloonBookingSearchRequest"];
+                    "application/*+json": components["schemas"]["BalloonBookingSearchRequest"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "text/plain": components["schemas"]["BalloonBookingListDtoApiResult"];
+                        "application/json": components["schemas"]["BalloonBookingListDtoApiResult"];
+                        "text/json": components["schemas"]["BalloonBookingListDtoApiResult"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/stores/current/balloon-bookings/{id}/complete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": components["schemas"]["BalloonBookingActionRequest"];
+                    "text/json": components["schemas"]["BalloonBookingActionRequest"];
+                    "application/*+json": components["schemas"]["BalloonBookingActionRequest"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "text/plain": components["schemas"]["BalloonBookingDtoApiResult"];
+                        "application/json": components["schemas"]["BalloonBookingDtoApiResult"];
+                        "text/json": components["schemas"]["BalloonBookingDtoApiResult"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/stores/current/balloon-bookings/{id}/reopen": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": components["schemas"]["BalloonBookingActionRequest"];
+                    "text/json": components["schemas"]["BalloonBookingActionRequest"];
+                    "application/*+json": components["schemas"]["BalloonBookingActionRequest"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "text/plain": components["schemas"]["BalloonBookingDtoApiResult"];
+                        "application/json": components["schemas"]["BalloonBookingDtoApiResult"];
+                        "text/json": components["schemas"]["BalloonBookingDtoApiResult"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/stores/current/balloon-bookings/{id}/snooze": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": components["schemas"]["BalloonBookingSnoozeRequest"];
+                    "text/json": components["schemas"]["BalloonBookingSnoozeRequest"];
+                    "application/*+json": components["schemas"]["BalloonBookingSnoozeRequest"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "text/plain": components["schemas"]["BalloonBookingDtoApiResult"];
+                        "application/json": components["schemas"]["BalloonBookingDtoApiResult"];
+                        "text/json": components["schemas"]["BalloonBookingDtoApiResult"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/stores/current/balloon-bookings/{id}/reschedule": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": components["schemas"]["BalloonBookingRescheduleRequest"];
+                    "text/json": components["schemas"]["BalloonBookingRescheduleRequest"];
+                    "application/*+json": components["schemas"]["BalloonBookingRescheduleRequest"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "text/plain": components["schemas"]["BalloonBookingDtoApiResult"];
+                        "application/json": components["schemas"]["BalloonBookingDtoApiResult"];
+                        "text/json": components["schemas"]["BalloonBookingDtoApiResult"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/stores/current/balloon-bookings/{id}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": components["schemas"]["BalloonBookingCancelRequest"];
+                    "text/json": components["schemas"]["BalloonBookingCancelRequest"];
+                    "application/*+json": components["schemas"]["BalloonBookingCancelRequest"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "text/plain": components["schemas"]["BalloonBookingDtoApiResult"];
+                        "application/json": components["schemas"]["BalloonBookingDtoApiResult"];
+                        "text/json": components["schemas"]["BalloonBookingDtoApiResult"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/stores/current/balloon-bookings/{id}/reprint": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": components["schemas"]["BalloonBookingReprintRequest"];
+                    "text/json": components["schemas"]["BalloonBookingReprintRequest"];
+                    "application/*+json": components["schemas"]["BalloonBookingReprintRequest"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "text/plain": components["schemas"]["BalloonBookingDtoApiResult"];
+                        "application/json": components["schemas"]["BalloonBookingDtoApiResult"];
+                        "text/json": components["schemas"]["BalloonBookingDtoApiResult"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/stores/current/balloon-bookings/inflation-items": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: {
+                    knownHash?: string;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "text/plain": components["schemas"]["BalloonInflationItemSyncDtoApiResult"];
+                        "application/json": components["schemas"]["BalloonInflationItemSyncDtoApiResult"];
+                        "text/json": components["schemas"]["BalloonInflationItemSyncDtoApiResult"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/cashiers/me/preferences/color-theme": {
         parameters: {
             query?: never;
@@ -6480,6 +6875,150 @@ export interface components {
             errorCode?: string | null;
             message?: string | null;
         };
+        BalloonBookingActionRequest: {
+            /** Format: uuid */
+            actionGuid?: string;
+            /** Format: int32 */
+            revision?: number;
+            cashierId?: string | null;
+            cashierName?: string | null;
+        };
+        BalloonBookingCancelRequest: {
+            /** Format: uuid */
+            actionGuid?: string;
+            /** Format: int32 */
+            revision?: number;
+            reason?: string | null;
+            cashierId?: string | null;
+            cashierName?: string | null;
+        };
+        BalloonBookingCreateRequest: {
+            /** Format: uuid */
+            bookingGuid?: string;
+            /** Format: uuid */
+            orderGuid?: string;
+            orderNo?: string | null;
+            /** Format: date-time */
+            pickupAtUtc?: string;
+            customerName?: string | null;
+            customerPhone?: string | null;
+            note?: string | null;
+            items?: components["schemas"]["BalloonBookingItemDto"][] | null;
+            /** Format: double */
+            orderTotal?: number | null;
+            /** Format: date-time */
+            registeredAtUtc?: string;
+            cashierId?: string | null;
+            cashierName?: string | null;
+        };
+        BalloonBookingDto: {
+            /** Format: uuid */
+            bookingGuid?: string;
+            /** Format: uuid */
+            orderGuid?: string;
+            orderNo?: string | null;
+            /** Format: date-time */
+            pickupAtUtc?: string;
+            timeZoneId?: string | null;
+            customerName?: string | null;
+            customerPhone?: string | null;
+            note?: string | null;
+            items?: components["schemas"]["BalloonBookingItemDto"][] | null;
+            /** Format: double */
+            orderTotal?: number | null;
+            status?: string | null;
+            /** Format: date-time */
+            scheduledAtUtc?: string;
+            /** Format: date-time */
+            snoozedUntilUtc?: string | null;
+            cancelReason?: string | null;
+            /** Format: int32 */
+            revision?: number;
+            /** Format: date-time */
+            createdAtUtc?: string;
+            createdByDeviceCode?: string | null;
+            createdByCashierName?: string | null;
+            /** Format: date-time */
+            updatedAtUtc?: string;
+            updatedByDeviceCode?: string | null;
+            updatedByCashierName?: string | null;
+        };
+        BalloonBookingDtoApiResult: {
+            success?: boolean;
+            data?: components["schemas"]["BalloonBookingDto"];
+            errorCode?: string | null;
+            message?: string | null;
+        };
+        BalloonBookingItemDto: {
+            productCode?: string | null;
+            itemNumber?: string | null;
+            name?: string | null;
+            /** Format: double */
+            quantity?: number;
+            /** Format: double */
+            lineTotal?: number | null;
+        };
+        BalloonBookingListDto: {
+            bookings?: components["schemas"]["BalloonBookingDto"][] | null;
+            hasMore?: boolean;
+            /** Format: date-time */
+            serverTimeUtc?: string;
+        };
+        BalloonBookingListDtoApiResult: {
+            success?: boolean;
+            data?: components["schemas"]["BalloonBookingListDto"];
+            errorCode?: string | null;
+            message?: string | null;
+        };
+        BalloonBookingReprintRequest: {
+            /** Format: uuid */
+            actionGuid?: string;
+            cashierId?: string | null;
+            cashierName?: string | null;
+        };
+        BalloonBookingRescheduleRequest: {
+            /** Format: uuid */
+            actionGuid?: string;
+            /** Format: int32 */
+            revision?: number;
+            /** Format: date-time */
+            pickupAtUtc?: string;
+            cashierId?: string | null;
+            cashierName?: string | null;
+        };
+        BalloonBookingSearchRequest: {
+            status?: string | null;
+            /** Format: date-time */
+            pickupFromUtc?: string | null;
+            /** Format: date-time */
+            pickupToUtc?: string | null;
+            keyword?: string | null;
+            /** Format: uuid */
+            orderGuid?: string | null;
+            /** Format: int32 */
+            limit?: number | null;
+        };
+        BalloonBookingSnoozeRequest: {
+            /** Format: uuid */
+            actionGuid?: string;
+            /** Format: int32 */
+            revision?: number;
+            /** Format: date-time */
+            snoozedUntilUtc?: string;
+            cashierId?: string | null;
+            cashierName?: string | null;
+        };
+        BalloonInflationItemSyncDto: {
+            changed?: boolean;
+            hash?: string | null;
+            productCodes?: string[] | null;
+        };
+        BalloonInflationItemSyncDtoApiResult: {
+            success?: boolean;
+            data?: components["schemas"]["BalloonInflationItemSyncDto"];
+            errorCode?: string | null;
+            message?: string | null;
+        };
         CardTransactionDto: {
             processor?: string | null;
             txnRef?: string | null;
@@ -8591,6 +9130,7 @@ export interface components {
             messages?: components["schemas"]["PosScreenMessageDto"][] | null;
             /** Format: date-time */
             serverTimeUtc?: string;
+            bookings?: components["schemas"]["BalloonBookingDto"][] | null;
         };
         PosScreenMessageSyncDtoApiResult: {
             success?: boolean;

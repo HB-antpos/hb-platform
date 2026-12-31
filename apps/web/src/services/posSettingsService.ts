@@ -1,5 +1,8 @@
 import type { ApiResponse } from '../types/api'
 import type {
+  AddPosBalloonItemsResult,
+  PosBalloonItem,
+  PosBalloonItemLookup,
   PosSettingChange,
   PosSettingChangeQuery,
   PosSettingDefinition,
@@ -180,4 +183,37 @@ export async function listPosSettingChanges(query: PosSettingChangeQuery = {}, s
     params: { scope: query.scope, scopeKey: query.scopeKey, limit: query.limit ?? 50 },
   })
   return arrayOf(unwrapApiData(payload))
+}
+
+// 充气商品清单（全部门店共用）。只有管理员能改，其他账号改会收到 403，payload 里带可直接展示的 message。
+
+export async function listPosBalloonItems(signal?: AbortSignal): Promise<PosBalloonItem[]> {
+  const payload = await request<Envelope<PosBalloonItem[]>>(url('balloon-items'), { method: 'GET', signal })
+  return arrayOf(unwrapApiData(payload))
+}
+
+export async function lookupPosBalloonItems(itemNumbers: string[]): Promise<PosBalloonItemLookup[]> {
+  const payload = await request<Envelope<PosBalloonItemLookup[]>>(url('balloon-items/lookup'), {
+    method: 'POST',
+    data: { itemNumbers },
+  })
+  return arrayOf(unwrapApiData(payload)).map((item) => ({ ...item, matches: arrayOf(item.matches) }))
+}
+
+export async function addPosBalloonItems(productCodes: string[]): Promise<AddPosBalloonItemsResult> {
+  const payload = await request<Envelope<AddPosBalloonItemsResult>>(url('balloon-items'), {
+    method: 'POST',
+    data: { productCodes },
+  })
+  const data = unwrapApiData(payload)
+  return {
+    addedCount: data?.addedCount ?? 0,
+    skippedCount: data?.skippedCount ?? 0,
+    invalidProductCodes: arrayOf(data?.invalidProductCodes),
+  }
+}
+
+export async function removePosBalloonItem(productCode: string): Promise<void> {
+  const payload = await request<Envelope<boolean>>(url('balloon-items/remove'), { method: 'POST', data: { productCode } })
+  unwrapApiData(payload)
 }

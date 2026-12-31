@@ -11,6 +11,7 @@ import {
   listPosSettingStores,
 } from '../../../services/posSettingsService'
 import { useAuthStore } from '../../../store/auth'
+import BalloonItemsTab from './BalloonItemsTab'
 import ChangesModal from './ChangesModal'
 import DevicesTab from './DevicesTab'
 import GlobalStoresTab from './GlobalStoresTab'
@@ -25,7 +26,7 @@ import './posSettings.css'
 // 页面文案随本页代码块懒注册，不进首屏 i18n 包（首屏体积预算很紧）。
 registerPageMessages({ zh, en })
 
-type PosSettingsTab = 'global' | 'devices'
+type PosSettingsTab = 'global' | 'devices' | 'balloon'
 
 const EMPTY_VALUES: Readonly<Record<string, boolean>> = {}
 
@@ -142,6 +143,18 @@ export default function PosSettingsPage() {
                       tr={tr}
                       errorText={errorText}
                       onChanged={storesRequest.reload}
+                    />
+                  ),
+                },
+                {
+                  key: 'balloon',
+                  label: tr('tabs.balloon'),
+                  children: (
+                    <BalloonItemsTab
+                      canManage={canManage}
+                      active={active && tab === 'balloon'}
+                      tr={tr}
+                      errorText={errorText}
                     />
                   ),
                 },

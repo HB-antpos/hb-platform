@@ -176,6 +176,10 @@
     "customerDisplay_receiptQr": {
       "name": "Receipt QR on customer display",
       "hint": "Adds a Show receipt QR button to the payment complete screen. The QR appears on the customer display only after the cashier taps it, so the customer can view and save the receipt on their phone; older POS versions ignore this setting"
+    },
+    "balloonBooking_enabled": {
+      "name": "Balloon inflation booking",
+      "hint": "Adds Book inflation to the payment complete screen (when the order has a balloon item) and to the special items page, and reminds the cashier before pick-up; older POS versions ignore this setting"
     }
   }
 }

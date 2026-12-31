@@ -20,13 +20,14 @@ public readonly record struct ScreenMessageBoardEffects(bool PlaySound);
 
 /// <summary>
 /// 收银屏消息的显示规则（纯逻辑，不依赖 WPF，时间全部由参数传入）：
-/// 显示列表里最早的一条；空闲时是大卡片，收银中是消息条；消息条连续空闲满 30 秒回弹成大卡片；
+/// 显示列表里最早的一条；空闲时是大卡片，收银中是消息条；这一单收完（不空闲 → 空闲）立刻弹回大卡片，
+/// 没确认前每收完一单弹一次；点「先收银」之后一直没有下一单的，连续空闲满 30 秒也弹回；
 /// 紧急消息没确认前每 60 秒响一次；记录每条消息被手动收起的次数。
 /// 规则出处：收银屏消息三端契约第 4 节，平板收银端必须与这里一致。
 /// </summary>
 public sealed class ScreenMessageBoard
 {
-    /// <summary>处于消息条时，连续空闲这么久就自动变回大卡片。</summary>
+    /// <summary>点「先收银」之后一直没有下一单：连续空闲这么久就自动变回大卡片。</summary>
     public static readonly TimeSpan IdleReopenDelay = TimeSpan.FromSeconds(30);
 
     /// <summary>紧急消息没确认前的提示音间隔。</summary>
@@ -45,6 +46,9 @@ public sealed class ScreenMessageBoard
 
     // 消息条状态下「连续空闲」的起点；不空闲时清空。
     private DateTimeOffset? _stripIdleSince;
+
+    // 消息条状态下收过银：这一单一结束（空闲）就弹回大卡片，不等 30 秒。
+    private bool _reopenWhenSaleEnds;
 
     // 上一次响提示音的时间，用来算紧急消息的 60 秒间隔。
     private DateTimeOffset? _lastSoundAt;
@@ -120,7 +124,7 @@ public sealed class ScreenMessageBoard
             }
             else if (Form == ScreenMessageForm.None)
             {
-                SetForm(ScreenMessageForm.Strip);
+                ShowStripUntilSaleEnds();
             }
 
             return new ScreenMessageBoardEffects(PlaySound: true);
@@ -129,7 +133,14 @@ public sealed class ScreenMessageBoard
         if (Form == ScreenMessageForm.None)
         {
             // 列表里都是见过的消息、屏幕上却什么都没有（极少见的先后顺序问题）：按是否空闲恢复显示，不再响。
-            SetForm(isIdle ? ScreenMessageForm.Card : ScreenMessageForm.Strip);
+            if (isIdle)
+            {
+                SetForm(ScreenMessageForm.Card);
+            }
+            else
+            {
+                ShowStripUntilSaleEnds();
+            }
         }
 
         return default;
@@ -180,13 +191,14 @@ public sealed class ScreenMessageBoard
             if (!isIdle)
             {
                 _stripIdleSince = null;
+                _reopenWhenSaleEnds = true;
             }
-            else
+            else if (!isCardPaymentInProgress)
             {
                 _stripIdleSince ??= now;
-                if (now - _stripIdleSince.Value >= IdleReopenDelay)
+                if (_reopenWhenSaleEnds || now - _stripIdleSince.Value >= IdleReopenDelay)
                 {
-                    // 连续空闲满 30 秒：变回大卡片。普通消息不再响，紧急消息照样响。
+                    // 这一单收完了，或点「先收银」后连续空闲满 30 秒：变回大卡片。普通消息不再响，紧急消息照样响。
                     SetForm(ScreenMessageForm.Card);
                     playSound = HasUrgent;
                 }
@@ -209,7 +221,7 @@ public sealed class ScreenMessageBoard
         return new ScreenMessageBoardEffects(playSound);
     }
 
-    /// <summary>点「先收银」：大卡片变消息条，这条消息的手动收起次数加 1，并从现在起重新计 30 秒。</summary>
+    /// <summary>点「先收银」：大卡片变消息条，这条消息的手动收起次数加 1；收完下一单再弹，没有下一单就 30 秒后弹。</summary>
     public bool Minimize(DateTimeOffset now)
     {
         if (Form != ScreenMessageForm.Card || Current is not { } current)
@@ -253,10 +265,18 @@ public sealed class ScreenMessageBoard
         }
     }
 
+    // 收银中到的消息：先用消息条。这一单可能在下一次推进之前就结束，所以在这里就记下「收完要弹」。
+    private void ShowStripUntilSaleEnds()
+    {
+        SetForm(ScreenMessageForm.Strip);
+        _reopenWhenSaleEnds = true;
+    }
+
     private void SetForm(ScreenMessageForm form)
     {
         Form = form;
         _stripIdleSince = null;
+        _reopenWhenSaleEnds = false;
         _cardPinnedWhileBusy = false;
     }
 

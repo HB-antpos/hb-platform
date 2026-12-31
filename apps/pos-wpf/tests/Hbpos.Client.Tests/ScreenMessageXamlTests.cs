@@ -187,6 +187,24 @@ public sealed class ScreenMessageXamlTests
     }
 
     [Fact]
+    public void The_sale_just_finished_stays_visible_on_the_card_with_its_receipt_button()
+    {
+        var root = LoadControl("ScreenMessageOverlay.xaml");
+        var sale = FindByAutomationId(root, "ScreenMessageCompletedSale");
+
+        // 收完就弹的卡片会盖住支付成功卡片：找零和打印小票必须在卡片上照样有。
+        Assert.Equal("{Binding CompletedSale}", (string?)sale.Attribute("DataContext"));
+        Assert.Contains("HasCompletedSale", (string?)sale.Attribute("Visibility"));
+        Assert.Contains("FallbackValue=Collapsed", (string?)sale.Attribute("Visibility"));
+        Assert.Equal(
+            "{Binding CardSummary.HeroAmountDisplay}",
+            (string?)FindByAutomationId(sale, "ScreenMessageCompletedSaleHero").Attribute("Text"));
+        Assert.Equal(
+            "{Binding PrintReceiptCommand}",
+            (string?)FindByAutomationId(sale, "ScreenMessagePrintReceiptButton").Attribute("Command"));
+    }
+
+    [Fact]
     public void Card_and_strip_follow_the_colour_themes_instead_of_fixed_colours()
     {
         foreach (var controlFile in new[] { "ScreenMessageOverlay.xaml", "ScreenMessageStrip.xaml" })

@@ -1,13 +1,17 @@
 import assert from 'node:assert/strict'
 import { resolvePosSettingsError } from '../pages/System/PosSettings/logic'
 import {
+  addPosBalloonItems,
   getPosSettingDevice,
   getPosSettingsCatalog,
   getPosSettingsGlobal,
   getPosSettingStore,
+  listPosBalloonItems,
   listPosSettingChanges,
   listPosSettingDevices,
   listPosSettingStores,
+  lookupPosBalloonItems,
+  removePosBalloonItem,
   savePosSettingDevice,
   savePosSettingsGlobal,
   savePosSettingStore,
@@ -124,6 +128,26 @@ try {
   nextStatus = 200
   nextBody = { success: false, message: '设置项不存在', errorCode: 'POS_SETTING_UNKNOWN_KEY' }
   await assert.rejects(savePosSettingStore('ORI', { values: { nope: true } }))
+
+  // 8) 充气商品清单：列表、按货号查找、按商品编码添加和移除（编码放请求体，不进路径）。
+  ok([{ productCode: 'P-1', itemNumber: 'L307+', productName: 'Balloon', supplierName: null, addedAtUtc: '2026-12-31T00:00:00Z', addedByName: 'admin' }])
+  assert.equal((await listPosBalloonItems())[0].itemNumber, 'L307+')
+  assert.equal(last().url.pathname, '/api/react/v1/pos-settings/balloon-items')
+  assert.equal(last().init?.method, 'GET')
+  ok([{ itemNumber: 'NOPE' }])
+  assert.deepEqual(await lookupPosBalloonItems(['NOPE']), [{ itemNumber: 'NOPE', matches: [] }], '没找到按空列表')
+  assert.equal(last().url.pathname, '/api/react/v1/pos-settings/balloon-items/lookup')
+  assert.equal(last().init?.method, 'POST')
+  assert.deepEqual(JSON.parse(String(last().init?.body)), { itemNumbers: ['NOPE'] })
+  ok({ addedCount: 1, skippedCount: 2 })
+  assert.deepEqual(await addPosBalloonItems(['P-1', 'P-2', 'P-3']), { addedCount: 1, skippedCount: 2, invalidProductCodes: [] })
+  assert.equal(last().url.pathname, '/api/react/v1/pos-settings/balloon-items')
+  assert.equal(last().init?.method, 'POST')
+  assert.deepEqual(JSON.parse(String(last().init?.body)), { productCodes: ['P-1', 'P-2', 'P-3'] })
+  ok(true)
+  await removePosBalloonItem('A/B')
+  assert.equal(last().url.pathname, '/api/react/v1/pos-settings/balloon-items/remove')
+  assert.deepEqual(JSON.parse(String(last().init?.body)), { productCode: 'A/B' })
 
   console.log('posSettingsService.test: ok')
 } finally {

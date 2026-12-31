@@ -52,6 +52,7 @@ function sync(
   options: Partial<{
     idle: boolean;
     cardBusy: boolean;
+    selling: boolean;
     hash: string;
     changed: boolean;
     serverTimeMs: number | null;
@@ -66,15 +67,18 @@ function sync(
     serverTimeMs: options.serverTimeMs ?? nowMs,
     idle: options.idle ?? true,
     cardBusy: options.cardBusy ?? false,
+    selling: options.selling ?? !(options.idle ?? true),
   };
 }
 
+/** 默认「不空闲」就是在收银；后台写库那种不空闲用 BACKGROUND_BUSY。 */
 function environment(
   nowMs: number,
   idle: boolean,
   cardBusy = false,
+  selling = !idle,
 ): ScreenMessageEvent {
-  return { type: "environment-sampled", nowMs, idle, cardBusy };
+  return { type: "environment-sampled", nowMs, idle, cardBusy, selling };
 }
 
 test("启动后指纹是空串，拿到列表后记下服务端给的指纹", () => {
@@ -180,7 +184,60 @@ test("点消息条：展开成大卡片，不响、不计次数；不空闲时�
   assert.deepEqual(effects.slice(1), [[], []]);
 });
 
-test("消息条状态下连续空闲满 30 秒自动变回大卡片，普通消息不再响", () => {
+test("收银中到的消息：这一单一收完马上变大卡片，普通消息不再响", () => {
+  const { state, effects } = run([
+    sync(T0, [message("a")], { idle: false }),
+    environment(T0 + 3_000, false),
+    environment(T0 + 6_000, true),
+  ]);
+  const view = selectScreenMessageView(state);
+  assert.equal(view?.form, "card");
+  assert.equal(view?.minimizeCount, 0);
+  assert.deepEqual(effects, [["chime"], [], []]);
+});
+
+test("没确认前每收完一单弹一次：扫商品让开，收完再回来", () => {
+  let current = run([sync(T0, [message("a")], { idle: true })]).state;
+  for (let sale = 1; sale <= 3; sale += 1) {
+    const at = T0 + sale * 60_000;
+    current = run([environment(at, false)], current).state;
+    assert.equal(selectScreenMessageView(current)?.form, "strip");
+    current = run([environment(at + 20_000, true)], current).state;
+    assert.equal(selectScreenMessageView(current)?.form, "card");
+  }
+  assert.equal(selectScreenMessageView(current)?.minimizeCount, 0);
+});
+
+test("点「先收银」后收完下一单马上弹；还没开始下一单、只是后台在写库时不弹", () => {
+  const minimized = run([
+    sync(T0, [message("a")], { idle: true }),
+    { type: "minimize-pressed", nowMs: T0 + 1_000 },
+    // 后台写库造成的一次短暂「不空闲」：不是收银，不能让卡片马上又弹回来。
+    environment(T0 + 2_000, false, false, false),
+    environment(T0 + 3_000, true),
+  ]);
+  assert.equal(selectScreenMessageView(minimized.state)?.form, "strip");
+
+  const sold = run(
+    [environment(T0 + 6_000, false), environment(T0 + 15_000, true)],
+    minimized.state,
+  );
+  assert.equal(selectScreenMessageView(sold.state)?.form, "card");
+  assert.equal(selectScreenMessageView(sold.state)?.minimizeCount, 1);
+});
+
+test("刷卡进行中绝不弹大卡片，刷完才弹", () => {
+  const paying = run([
+    sync(T0, [message("a")], { idle: false, cardBusy: true }),
+    environment(T0 + 40_000, true, true, true),
+    { type: "tick", nowMs: T0 + 90_000 },
+  ]);
+  assert.equal(selectScreenMessageView(paying.state)?.form, "strip");
+  const done = run([environment(T0 + 91_000, true)], paying.state);
+  assert.equal(selectScreenMessageView(done.state)?.form, "card");
+});
+
+test("点「先收银」后一直没有下一单：连续空闲满 30 秒自动变回大卡片，普通消息不再响", () => {
   const start = run([
     sync(T0, [message("a")], { idle: true }),
     { type: "minimize-pressed", nowMs: T0 + 1_000 },
@@ -201,13 +258,13 @@ test("消息条状态下连续空闲满 30 秒自动变回大卡片，普通消�
   assert.equal(selectScreenMessageView(after.state)?.minimizeCount, 1);
 });
 
-test("空闲被打断后重新计时：必须是连续的 30 秒", () => {
+test("没有收银、只是空闲被打断：重新计时，必须是连续的 30 秒", () => {
   const { state } = run([
-    sync(T0, [message("a")], { idle: false }),
-    environment(T0 + 1_000, true),
-    environment(T0 + 20_000, false),
+    sync(T0, [message("a")], { idle: true }),
+    { type: "minimize-pressed", nowMs: T0 + 1_000 },
+    environment(T0 + 20_000, false, false, false),
     environment(T0 + 25_000, true),
-    // 距第一次空闲已过 30 秒，但中间被打断过。
+    // 距缩起来已过 30 秒，但中间被打断过。
     { type: "tick", nowMs: T0 + 1_000 + SCREEN_MESSAGE_IDLE_REBOUND_MS },
   ]);
   assert.equal(selectScreenMessageView(state)?.form, "strip");
@@ -232,6 +289,15 @@ test("紧急消息：自动弹回大卡片时再响一声", () => {
   assert.deepEqual(after.effects, [["chime"]]);
 });
 
+test("紧急消息：收完一单弹回大卡片时再响一声", () => {
+  const { state, effects } = run([
+    sync(T0, [message("a", { isUrgent: true })], { idle: false }),
+    environment(T0 + 20_000, true),
+  ]);
+  assert.equal(selectScreenMessageView(state)?.form, "card");
+  assert.deepEqual(effects, [["chime"], ["chime"]]);
+});
+
 test("紧急消息：没确认前每 60 秒响一次，普通消息不会定时响", () => {
   const urgent = run([
     sync(T0, [message("a", { isUrgent: true })], { idle: true }),
@@ -254,6 +320,7 @@ test("紧急消息：刷卡进行中不响，刷完后补响", () => {
     sync(T0, [message("a", { isUrgent: true })], {
       idle: false,
       cardBusy: true,
+      selling: true,
     }),
     { type: "tick", nowMs: T0 + SCREEN_MESSAGE_URGENT_CHIME_INTERVAL_MS },
     { type: "tick", nowMs: T0 + 2 * SCREEN_MESSAGE_URGENT_CHIME_INTERVAL_MS },
@@ -464,6 +531,7 @@ test("比对提醒到期就在本机撤掉（断网也不留照片）；普通�
       serverTimeMs: T0,
       idle: true,
       cardBusy: false,
+      selling: false,
     },
     { type: "tick", nowMs: T0 + 59_000 },
   ]).state;

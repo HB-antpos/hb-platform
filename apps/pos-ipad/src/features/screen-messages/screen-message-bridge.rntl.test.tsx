@@ -7,6 +7,10 @@ import type { ScreenMessageSync } from "./screen-message-api";
 import { ScreenMessageBridge } from "./screen-message-bridge";
 
 import { useCashierLoginStore } from "@/features/cashier-login/cashier-login-store";
+import {
+  clearPaymentComplete,
+  offerPaymentComplete,
+} from "@/features/payments/payment-complete-handoff";
 import { usePosSound } from "@/ui/feedback/pos-sound-context";
 import { usePosShellStore } from "@/ui/shell/pos-shell-store";
 
@@ -25,6 +29,7 @@ jest.mock("@/ui/feedback/pos-sound-context", () => ({ usePosSound: jest.fn() }))
 
 jest.mock("react-i18next", () => ({
   useTranslation: () => ({
+    i18n: { language: "zh", resolvedLanguage: "zh" },
     t: (key: string, values?: Record<string, unknown>) =>
       jest
         .requireActual<typeof import("./screen-message-test-translation")>(
@@ -109,6 +114,7 @@ afterEach(async () => {
   mockPathname = "/sales";
   usePosShellStore.getState().reset();
   useCashierLoginStore.getState().clearActiveCashier();
+  clearPaymentComplete();
 });
 
 test("空闲（可以安全装更新、不在付款页）：弹大卡片，响现成的「需要处理」提示音；确认带顶栏同源的收银员和设备", async () => {
@@ -169,10 +175,65 @@ test("在付款页：即使安全判定说空闲也只显示消息条；离开�
 
   mockPathname = "/sales";
   await screen.rerender(<ScreenMessageBridge />);
-  // 换页后立即重新核一次空闲，之后连续空闲满 30 秒弹回大卡片。
+  // 换页后立即重新核一次空闲：付款已经结束，马上弹。
   await advance(0);
-  await advance(31_000);
   expect(screen.getByTestId("screen-message-card")).toBeTruthy();
+});
+
+test("付款一完成就弹：小票还在打印也不等，卡片顶上带刚收那单的找零；扫下一件商品就让开", async () => {
+  mockPathname = "/payment";
+  const printing = { canRestart: false, reason: "fulfilment-in-flight" };
+  const { readApplySafety } = runtimeWith(printing);
+  mockRuntime.services.fulfilment = { reprintCurrentReceipt: jest.fn() };
+  useCashierLoginStore.getState().setActiveCashier({
+    cashierId: "1001",
+    cashierName: "Amy Zhang",
+    deviceCode: "POS_1013_0256",
+    displayName: "Amy",
+    permissions: [],
+    source: "online",
+    storeCode: "1013",
+    userGuid: null,
+  });
+  const screen = await render(<ScreenMessageBridge />);
+  await advance(0);
+  expect(screen.getByTestId("screen-message-strip")).toBeTruthy();
+
+  // 付款页交接这一单并回到收银页。
+  await act(async () => {
+    offerPaymentComplete({
+      orderGuid: "order-1",
+      ledger: "regular",
+      cashier: useCashierLoginStore.getState().activeCashier!,
+      totalCents: 4_780,
+      summary: {
+        paidCents: 4_780,
+        tenderedCents: 5_000,
+        changeCents: 220,
+        methods: ["cash"],
+      },
+    });
+  });
+  mockPathname = "/sales";
+  await screen.rerender(<ScreenMessageBridge />);
+  await advance(0);
+  expect(screen.getByTestId("screen-message-card")).toBeTruthy();
+  expect(
+    screen.getByTestId("screen-message-completed-change"),
+  ).toHaveTextContent("$2.20");
+
+  // 扫了下一件商品：收银页清掉刚收那单，购物车不再为空。
+  readApplySafety.mockResolvedValue({ canRestart: false, reason: "active-cart" });
+  await act(async () => clearPaymentComplete());
+  await advance(0);
+  expect(screen.getByTestId("screen-message-strip")).toBeTruthy();
+});
+
+test("没有刚收完的单时，小票在打印仍算不空闲", async () => {
+  runtimeWith({ canRestart: false, reason: "fulfilment-in-flight" });
+  const screen = await render(<ScreenMessageBridge />);
+  await advance(0);
+  expect(screen.getByTestId("screen-message-strip")).toBeTruthy();
 });
 
 test("登录页没人登录也照常显示，回执只写设备", async () => {

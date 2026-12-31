@@ -23,6 +23,7 @@ export function settingName(key: string, tr: Tr): string {
     case 'zeller.unmatchedRefund': return tr('settings.zellerUnmatchedRefund.name')
     case 'customerDisplay.advertisements': return tr('settings.customerDisplayAdvertisements.name')
     case 'customerDisplay.receiptQr': return tr('settings.customerDisplayReceiptQr.name')
+    case 'balloonBooking.enabled': return tr('settings.balloonBooking.name')
     default: return key
   }
 }
@@ -42,6 +43,7 @@ export function settingDescription(key: string, tr: Tr): string | null {
     case 'zeller.unmatchedRefund': return tr('settings.zellerUnmatchedRefund.desc')
     case 'customerDisplay.advertisements': return tr('settings.customerDisplayAdvertisements.desc')
     case 'customerDisplay.receiptQr': return tr('settings.customerDisplayReceiptQr.desc')
+    case 'balloonBooking.enabled': return tr('settings.balloonBooking.desc')
     default: return null
   }
 }

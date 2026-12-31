@@ -98,6 +98,7 @@ public sealed class ScreenMessageViewModel : ObservableObject, IDisposable
 
     private bool _isCardVisible;
     private bool _isStripVisible;
+    private PaymentSuccessViewModel? _completedSale;
     private bool _isUrgent;
     private bool _hasQueue;
     private string _queueText = string.Empty;
@@ -190,6 +191,21 @@ public sealed class ScreenMessageViewModel : ObservableObject, IDisposable
         get => _isStripVisible;
         private set => SetProperty(ref _isStripVisible, value);
     }
+
+    /// <summary>大卡片顶部的「刚收完那一单」：金额、找零、打印小票。没有刚收完的单时为 null，这一条不显示。</summary>
+    public PaymentSuccessViewModel? CompletedSale
+    {
+        get => _completedSale;
+        private set
+        {
+            if (SetProperty(ref _completedSale, value))
+            {
+                OnPropertyChanged(nameof(HasCompletedSale));
+            }
+        }
+    }
+
+    public bool HasCompletedSale => _completedSale is not null;
 
     public bool IsUrgent
     {
@@ -783,6 +799,7 @@ public sealed class ScreenMessageViewModel : ObservableObject, IDisposable
         IsFaceHit = isFaceHit;
         IsCardVisible = form == ScreenMessageForm.Card;
         IsStripVisible = form == ScreenMessageForm.Strip;
+        CompletedSale = form == ScreenMessageForm.Card ? _shell.CompletedSale : null;
         UpdateTickTimer();
 
         if (current is null)
