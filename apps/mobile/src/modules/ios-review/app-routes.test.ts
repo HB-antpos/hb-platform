@@ -12,6 +12,7 @@ import {
   normalizeSeasonalCardCatalogResponse,
   normalizeSeasonalCardOverviewResponse,
   normalizeSeasonalCardSubmissionsResponse,
+  normalizeSeasonalCardTasksResponse,
 } from "../seasonal-cards/api";
 import {
   buildSeasonalCardBatchPayload,
@@ -523,6 +524,12 @@ async function run() {
       assertData: (data) => assert.ok(data.length > 0),
     },
     {
+      name: "seasonal card tasks",
+      method: "GET",
+      path: "/react/v1/seasonal-card-remaining/tasks/mine",
+      assertData: (data) => assert.ok(data.tasks.length > 0),
+    },
+    {
       name: "attendance personal",
       method: "GET",
       path: "/react/v1/attendance/my/today?storeCode=REV001",
@@ -1027,6 +1034,25 @@ async function run() {
   assert.equal(openHoliday.seasonYear, 2026);
   assert.equal(openHoliday.opensOn, "2026-07-16");
   assert.equal(openHoliday.closesOn, "2026-08-13");
+  // 填报任务：审核账号按店长的页面走，必须有一个当前开放节日的任务。
+  const loadSeasonalTasks = async () =>
+    normalizeSeasonalCardTasksResponse(
+      await request("GET", "/react/v1/seasonal-card-remaining/tasks/mine"),
+    );
+  const seasonalTask = (await loadSeasonalTasks())[0]!;
+  assert.equal(seasonalTask.cardType, openHoliday.cardType);
+  assert.equal(seasonalTask.seasonYear, openHoliday.seasonYear);
+  assert.equal(seasonalTask.closesOn, openHoliday.closesOn);
+  assert.equal(seasonalTask.dueDate, "2026-07-26");
+  assert.deepEqual(
+    seasonalTask.stores.map((store) => [store.storeCode, store.isCompleted, store.suppliers.length]),
+    [["REV001", false, 2], ["REV002", false, 2]],
+  );
+  assert.ok(seasonalTask.stores.every((store) => store.storeName !== store.storeCode), "分店显示名称");
+  assert.equal(
+    await request("POST", `/react/v1/seasonal-card-remaining/tasks/${seasonalTask.taskGuid}/seen`),
+    true,
+  );
   const closedHoliday = emptyOverview.holidays.find((holiday) => !holiday.isOpen)!;
   assert.equal(closedHoliday.cardType, 1);
   assert.equal(closedHoliday.opensOn, "2026-12-25", "未开放的节日带下一次开放日期");
@@ -1092,6 +1118,14 @@ async function run() {
     "提交后 overview 返回该批次为当前生效",
   );
   assert.equal(filledOverview.holidays[1]?.currentBatch, null);
+  assert.deepEqual(
+    (await loadSeasonalTasks())[0]!.stores[0]!.suppliers.map((supplier) => [
+      supplier.isDone,
+      supplier.totalQuantity,
+    ]),
+    [[true, 14], [false, null]],
+    "提交后任务里这家供应商变成已填",
+  );
   const prefilledDraft = createSeasonalCardDraft(
     "review",
     christmasOptions,

@@ -11,6 +11,9 @@ import type {
   SeasonalCardSubmissionPayload,
   SeasonalCardSubmissionQuery,
   SeasonalCardSubmissionRecord,
+  SeasonalCardTask,
+  SeasonalCardTaskStore,
+  SeasonalCardTaskSupplier,
   SeasonalCardType,
 } from "@/modules/seasonal-cards/types";
 
@@ -367,6 +370,60 @@ export function normalizeSeasonalCardOverviewResponse(payload: unknown): Seasona
   };
 }
 
+function normalizeSeasonalCardTaskSupplier(raw: unknown): SeasonalCardTaskSupplier {
+  const item = asRecord(raw) ?? {};
+  const code = asString(pick(item, "localSupplierCode", "LocalSupplierCode")).trim();
+  return {
+    localSupplierCode: code,
+    supplierName: asString(pick(item, "supplierName", "SupplierName")).trim() || code,
+    isDone: asBoolean(pick(item, "isDone", "IsDone")),
+    totalQuantity: asNullableInt(pick(item, "totalQuantity", "TotalQuantity")),
+    submittedAt: normalizeServerUtcTimestamp(pick(item, "submittedAt", "SubmittedAt")),
+  };
+}
+
+function normalizeSeasonalCardTaskStore(raw: unknown): SeasonalCardTaskStore {
+  const item = asRecord(raw) ?? {};
+  const code = asString(pick(item, "storeCode", "StoreCode")).trim();
+  return {
+    storeCode: code,
+    storeName: asString(pick(item, "storeName", "StoreName")).trim() || code,
+    isCompleted: asBoolean(pick(item, "isCompleted", "IsCompleted")),
+    daysLeft: asNullableInt(pick(item, "daysLeft", "DaysLeft")) ?? 0,
+    alertedAt: normalizeServerUtcTimestamp(pick(item, "alertedAt", "AlertedAt")),
+    suppliers: getArray(item, "suppliers", "Suppliers")
+      .map(normalizeSeasonalCardTaskSupplier)
+      .filter((supplier) => supplier.localSupplierCode),
+  };
+}
+
+/** 我的填报任务；认不出节日、年份或没有分店的任务丢掉，避免弹出一个打不开的提醒。 */
+export function normalizeSeasonalCardTasksResponse(payload: unknown): SeasonalCardTask[] {
+  return getArray(unwrapPayload(payload), "tasks", "Tasks").flatMap((raw) => {
+    const item = asRecord(raw) ?? {};
+    const taskGuid = asString(pick(item, "taskGuid", "TaskGuid", "TaskGUID")).trim();
+    const cardType = asSeasonalCardType(pick(item, "cardType", "CardType"));
+    const seasonYear = asNullableInt(pick(item, "seasonYear", "SeasonYear"));
+    const stores = getArray(item, "stores", "Stores")
+      .map(normalizeSeasonalCardTaskStore)
+      .filter((store) => store.storeCode);
+    if (!taskGuid || cardType == null || !seasonYear || !stores.length) {
+      return [];
+    }
+    return [
+      {
+        taskGuid,
+        seasonYear,
+        cardType,
+        dueDate: asIsoDay(pick(item, "dueDate", "DueDate")),
+        closesOn: asIsoDay(pick(item, "closesOn", "ClosesOn")),
+        message: asString(pick(item, "message", "Message")).trim(),
+        stores,
+      },
+    ];
+  });
+}
+
 export function normalizeSeasonalCardBatchResponse(payload: unknown) {
   return payload == null ? null : normalizeSeasonalCardBatch(unwrapPayload(payload));
 }
@@ -407,6 +464,19 @@ export async function fetchSeasonalCardOverview(query: SeasonalCardOverviewQuery
     params: buildSeasonalCardOverviewQuery(query),
   });
   return normalizeSeasonalCardOverviewResponse(response.data);
+}
+
+/** 后台发给我的填报任务（只有店长有；管理员、仓库经理服务端返回空）。 */
+export async function fetchSeasonalCardTasks(): Promise<SeasonalCardTask[]> {
+  const client = await getApiClient();
+  const response = await client.get(`${BASE_PATH}/tasks/mine`);
+  return normalizeSeasonalCardTasksResponse(response.data);
+}
+
+/** 告诉后台「店长看到这个任务了」；服务端只记第一次，重复调用没有影响。 */
+export async function markSeasonalCardTaskSeen(taskGuid: string): Promise<void> {
+  const client = await getApiClient();
+  await client.post(`${BASE_PATH}/tasks/${encodeURIComponent(taskGuid)}/seen`);
 }
 
 export async function submitSeasonalCardBatch(payload: SeasonalCardBatchPayload) {

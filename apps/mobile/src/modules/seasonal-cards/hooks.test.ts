@@ -70,3 +70,11 @@ assertEqual(
   true,
   "submission keys share the invalidation prefix"
 );
+
+const tasksKey = keys.tasks("user-1");
+assertEqual(
+  keys.tasksAll.every((part, index) => tasksKey[index] === part),
+  true,
+  "task keys share the invalidation prefix"
+);
+assertEqual(tasksKey.includes("user-1"), true, "task keys are separated by account");

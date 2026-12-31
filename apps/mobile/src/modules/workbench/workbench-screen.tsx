@@ -42,6 +42,7 @@ import {
   type WorkbenchNavigationItem,
 } from "@/modules/navigation/workbench";
 import { buildPriceUpdatesRoute } from "@/modules/price-updates/navigation";
+import { seasonalCardQueryKeys } from "@/modules/seasonal-cards/hooks";
 import { useCartSummary } from "@/modules/shop/use-cart-summary";
 import { useStores } from "@/modules/shop/use-stores";
 import type { Store } from "@/modules/shop/types";
@@ -255,6 +256,7 @@ export function WorkbenchScreen() {
     pendingPriceUpdateCount,
     priceTasks,
     newProductKindCount,
+    seasonalCardPendingCount,
     faceHitUnreadCount,
     legacyLogBadgeLevel,
     isDeviceMode,
@@ -265,6 +267,7 @@ export function WorkbenchScreen() {
     "employee-profile-review": pendingProfileReviewCount,
     "price-updates": pendingPriceUpdateCount,
     "container-new-products": newProductKindCount,
+    "seasonal-cards": seasonalCardPendingCount,
     // 「人脸比对」入口：当前登录人还没看的黑名单命中通知数（沿用浅红胶囊角标；折叠分组汇总会自动累加）。
     "face-hub": faceHitUnreadCount,
   };
@@ -486,6 +489,7 @@ export function WorkbenchScreen() {
         queryClient.invalidateQueries({ queryKey: ["userStores"] }),
         // HB新品角标缓存 5 分钟，下拉刷新时强制重取（按前缀匹配所有分店）
         queryClient.invalidateQueries({ queryKey: ["container-new-products"] }),
+        queryClient.invalidateQueries({ queryKey: seasonalCardQueryKeys().tasksAll }),
       ]);
     } finally {
       setRefreshing(false);

@@ -3,7 +3,8 @@
   "detailTitle": "Seasonal card details",
   "viewModes": {
     "submit": "Submit",
-    "history": "History"
+    "history": "History",
+    "todo": "To do"
   },
   "cardTypes": {
     "1": "Christmas",
@@ -15,6 +16,52 @@
   "store": {
     "select": "Select store",
     "pickerTitle": "Select store"
+  },
+  "tasks": {
+    "season": "{{holiday}} {{year}}",
+    "due": "Due {{date}}",
+    "daysLeft_one": "{{count}} day left",
+    "daysLeft_other": "{{count}} days left",
+    "dueToday": "Due today",
+    "overdue_one": "{{count}} day overdue",
+    "overdue_other": "{{count}} days overdue",
+    "progress": "{{done}} of {{total}} suppliers done",
+    "notCounted": "Not counted",
+    "count": "Count",
+    "countA11y": "Count {{supplier}}",
+    "cards_one": "{{count}} card",
+    "cards_other": "{{count}} cards",
+    "doneTitle": "{{season}} is done",
+    "doneBody": "You can still change the numbers until {{date}}.",
+    "addSupplier": "Add another supplier",
+    "addSupplierHint": "Only if you have cards from someone else",
+    "otherStores": "Other stores still to count",
+    "emptyTitle": "Nothing to count right now",
+    "emptyBody": "We'll let you know when this store needs a card count. Past counts are in History.",
+    "loadFailed": "Could not load your card counts",
+    "unavailableTitle": "This card count is no longer open",
+    "unavailableBody": "It has ended, or it isn't for a store you manage.",
+    "noCardsLeft": "No cards left",
+    "alert": {
+      "accessibility": "Card count reminder",
+      "titleSingle": "Count your {{holiday}} cards",
+      "titleSingleOverdue": "Your {{holiday}} cards still need counting",
+      "titleMulti_one": "{{count}} store needs a card count",
+      "titleMulti_other": "{{count}} stores need a card count",
+      "overdue_one": "{{count}} day overdue. You can't enter numbers after {{date}}.",
+      "overdue_other": "{{count}} days overdue. You can't enter numbers after {{date}}.",
+      "supplierDone_one": "{{count}} card counted",
+      "supplierDone_other": "{{count}} cards counted",
+      "notStarted": "Not started",
+      "allDone": "All done",
+      "start": "Start counting",
+      "continue": "Continue counting",
+      "startWith": "Start with {{store}}",
+      "later": "Later",
+      "footer": "Tap Later and we'll remind you in 4 hours.",
+      "footerDueToday": "Due today. We'll remind you every hour until it's done.",
+      "footerOverdue": "We'll remind you every hour until it's done."
+    }
   },
   "form": {
     "seasonYear": "Year",

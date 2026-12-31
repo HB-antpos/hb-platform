@@ -3,7 +3,8 @@
   "detailTitle": "季节卡详情",
   "viewModes": {
     "submit": "填报",
-    "history": "历史记录"
+    "history": "历史记录",
+    "todo": "待办"
   },
   "cardTypes": {
     "1": "圣诞节",
@@ -15,6 +16,52 @@
   "store": {
     "select": "选择分店",
     "pickerTitle": "选择分店"
+  },
+  "tasks": {
+    "season": "{{year}} {{holiday}}",
+    "due": "{{date}}截止",
+    "daysLeft_one": "还剩 {{count}} 天",
+    "daysLeft_other": "还剩 {{count}} 天",
+    "dueToday": "今天截止",
+    "overdue_one": "已超期 {{count}} 天",
+    "overdue_other": "已超期 {{count}} 天",
+    "progress": "已填 {{done}} / {{total}} 家供应商",
+    "notCounted": "还没填",
+    "count": "去填",
+    "countA11y": "填写 {{supplier}}",
+    "cards_one": "{{count}} 张",
+    "cards_other": "{{count}} 张",
+    "doneTitle": "{{season}}已填完",
+    "doneBody": "到{{date}}为止都可以修改数量。",
+    "addSupplier": "添加其他供应商",
+    "addSupplierHint": "店里有别家供应商的贺卡时才需要",
+    "otherStores": "其他还没填完的分店",
+    "emptyTitle": "现在没有要填的贺卡",
+    "emptyBody": "这家店需要盘点贺卡时会提醒你，以前填过的在「历史记录」里。",
+    "loadFailed": "贺卡任务加载失败",
+    "unavailableTitle": "这次贺卡盘点已经不能填了",
+    "unavailableBody": "任务已经结束，或者不是你管理的分店。",
+    "noCardsLeft": "没有剩余",
+    "alert": {
+      "accessibility": "贺卡盘点提醒",
+      "titleSingle": "请盘点{{holiday}}贺卡",
+      "titleSingleOverdue": "{{holiday}}贺卡还没盘点完",
+      "titleMulti_one": "{{count}} 家店要盘点贺卡",
+      "titleMulti_other": "{{count}} 家店要盘点贺卡",
+      "overdue_one": "已超期 {{count}} 天，{{date}}之后就不能填了",
+      "overdue_other": "已超期 {{count}} 天，{{date}}之后就不能填了",
+      "supplierDone_one": "已填 {{count}} 张",
+      "supplierDone_other": "已填 {{count}} 张",
+      "notStarted": "还没开始",
+      "allDone": "已填完",
+      "start": "开始填写",
+      "continue": "继续填写",
+      "startWith": "先填 {{store}}",
+      "later": "稍后",
+      "footer": "点「稍后」，4 小时后再提醒。",
+      "footerDueToday": "今天截止，每小时提醒一次，填完就不再弹。",
+      "footerOverdue": "超期后每小时提醒一次，填完就不再弹。"
+    }
   },
   "form": {
     "seasonYear": "年份",

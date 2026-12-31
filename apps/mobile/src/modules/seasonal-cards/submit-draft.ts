@@ -311,6 +311,11 @@ export function rebaseSeasonalCardDraft(
   return createSeasonalCardDraft(draft.comboKey, options, nextBaseline);
 }
 
+/** 「没有剩余」：清空全部数量和「其他」单价（空着按 0 提交），备注保留。 */
+export function clearSeasonalCardDraft(draft: SeasonalCardDraft): SeasonalCardDraft {
+  return { ...draft, quantities: {}, customUnitPrice: "" };
+}
+
 export function resolveSeasonalCardSubmitState(input: {
   ready: boolean;
   hasBaseline: boolean;
