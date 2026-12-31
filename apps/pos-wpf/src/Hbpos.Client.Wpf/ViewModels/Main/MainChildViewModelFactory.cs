@@ -180,7 +180,8 @@ internal sealed class MainChildViewModelFactory
         Action showPos,
         Func<TransactionHistoryViewModel, Task> printSelectedHistoryReceiptAsync,
         Func<InstallmentOrderSummary, Task>? continueInstallmentPaymentAsync = null,
-        IConfirmationDialogService? confirmationDialogService = null)
+        IConfirmationDialogService? confirmationDialogService = null,
+        Action? openInstallmentCenter = null)
     {
         var viewModel = new TransactionHistoryViewModel(
             _receiptQueryService,
@@ -206,7 +207,8 @@ internal sealed class MainChildViewModelFactory
             timeProvider: null,
             sharedHeldOrderPublicationWorker: _sharedHeldOrderPublicationWorker,
             localSellableItemIndex: _priceIndex,
-            rawScannerService: _rawScannerService);
+            rawScannerService: _rawScannerService,
+            openInstallmentCenter: openInstallmentCenter);
         viewModel.ReprintRequested += async (_, _) => await printSelectedHistoryReceiptAsync(viewModel);
         return viewModel;
     }
@@ -215,7 +217,8 @@ internal sealed class MainChildViewModelFactory
         PosSessionState session,
         Func<PosCartServiceSnapshot?, Task> showInstallmentCreateAsync,
         Action showCashPayment,
-        Func<Guid, Task<string?>>? printRefundVouchersAsync = null)
+        Func<Guid, Task<string?>>? printRefundVouchersAsync = null,
+        IConfirmationDialogService? confirmationDialogService = null)
     {
         return new InstallmentCenterViewModel(
             _installmentOrderService,
@@ -228,7 +231,8 @@ internal sealed class MainChildViewModelFactory
             _enforceCashierPermissions,
             _operationAuditLogger,
             _operationAuthorizationService,
-            printRefundVouchersAsync);
+            printRefundVouchersAsync,
+            confirmationDialogService);
     }
 
     public InstallmentCreateViewModel CreateInstallmentCreateViewModel(

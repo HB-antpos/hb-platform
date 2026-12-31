@@ -3343,6 +3343,9 @@
   <data name="installment.center.action.backToPayment" xml:space="preserve">
     <value>返回付款</value>
   </data>
+  <data name="installment.center.action.backToHistory" xml:space="preserve">
+    <value>返回历史</value>
+  </data>
   <data name="installment.center.action.search" xml:space="preserve">
     <value>搜索</value>
   </data>
@@ -3360,6 +3363,15 @@
   </data>
   <data name="installment.center.action.void" xml:space="preserve">
     <value>作废</value>
+  </data>
+  <data name="installment.center.void.confirm.title" xml:space="preserve">
+    <value>作废分期单</value>
+  </data>
+  <data name="installment.center.void.confirm.message" xml:space="preserve">
+    <value>作废不会退款；仅用于无需退款的错误分期单。</value>
+  </data>
+  <data name="installment.center.void.confirm.paidNotRefunded" xml:space="preserve">
+    <value>本单已收 {0:C2} 不会退还。</value>
   </data>
   <data name="installment.center.action.confirmPickup" xml:space="preserve">
     <value>确认提货</value>

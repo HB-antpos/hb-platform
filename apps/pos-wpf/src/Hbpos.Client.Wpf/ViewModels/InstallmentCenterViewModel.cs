@@ -27,6 +27,10 @@ public sealed partial class InstallmentCenterViewModel : ObservableObject, IDisp
     private readonly bool _enforcePermissions;
     private readonly IOperationAuditLogger? _operationAuditLogger;
     private readonly IOperationAuthorizationService? _operationAuthorizationService;
+    // 作废二次确认用的弹窗服务（由导航器注入）。缺失时作废不执行（见 ConfirmVoidAsync）。
+    private readonly IConfirmationDialogService? _confirmationDialogService;
+    // 视图模型是否已释放（清屏）。确认 / 授权等待期间若被释放，不再作废。
+    private bool _disposed;
     private EventHandler? _onCultureChanged;
     private string? _statusResourceKey;
     private string _statusFallback = string.Empty;
@@ -70,10 +74,12 @@ public sealed partial class InstallmentCenterViewModel : ObservableObject, IDisp
         bool enforcePermissionsWhenNoCashier = false,
         IOperationAuditLogger? operationAuditLogger = null,
         IOperationAuthorizationService? operationAuthorizationService = null,
-        Func<Guid, Task<string?>>? printRefundVouchersAsync = null)
+        Func<Guid, Task<string?>>? printRefundVouchersAsync = null,
+        IConfirmationDialogService? confirmationDialogService = null)
     {
         _installmentOrderService = installmentOrderService;
         _printRefundVouchersAsync = printRefundVouchersAsync;
+        _confirmationDialogService = confirmationDialogService;
         _session = session;
         _showCreateAsync = showCreateAsync;
         _backToPayment = backToPayment;
@@ -147,6 +153,26 @@ public sealed partial class InstallmentCenterViewModel : ObservableObject, IDisp
             pending.ClaimantDeviceCode ?? "-");
     public IRelayCommand BackToPaymentCommand { get; }
 
+    /// <summary>
+    /// 「返回」按钮的去向：付款页（旧入口）或历史页（历史页「在线」来源的入口）。
+    /// 分期中心视图模型由导航器常驻复用，所以每次进入前都由导航器重新设定；默认回付款页。
+    /// 实际跳转由构造时注入的回调完成，这里只决定按钮文案并让导航器知道该回哪里。
+    /// </summary>
+    public InstallmentCenterBackTarget BackTarget { get; private set; } = InstallmentCenterBackTarget.Payment;
+
+    public void SetBackTarget(InstallmentCenterBackTarget target)
+    {
+        if (BackTarget == target)
+        {
+            return;
+        }
+
+        BackTarget = target;
+        OnPropertyChanged(nameof(BackTarget));
+        // 返回按钮的文案随去向变化。
+        OnPropertyChanged(nameof(BackToPaymentText));
+    }
+
     public string PageTitleText => T("installment.center.title", "Lay-by Center");
     public string CurrentOrderSummaryText => CartSnapshot is null
         ? T("installment.center.currentOrder.none", "There is no current order available for a new lay-by.")
@@ -160,7 +186,9 @@ public sealed partial class InstallmentCenterViewModel : ObservableObject, IDisp
     public string LoadText => T("common.load", "Load");
     public string SearchButtonText => T("installment.center.action.search", "Search");
     public string SearchTextLabel => T("installment.center.search", "Search order no., name, or phone");
-    public string BackToPaymentText => T("installment.center.action.backToPayment", "Back to Payment");
+    public string BackToPaymentText => BackTarget == InstallmentCenterBackTarget.History
+        ? T("installment.center.action.backToHistory", "Back to History")
+        : T("installment.center.action.backToPayment", "Back to Payment");
     public string OfflineNoticeText => T("installment.center.offline", "Offline mode only supports local cached lay-by orders.");
     public string SelectedOrderNumberText => SelectedOrder?.OrderNumber ?? T("installment.center.selected.none", "No lay-by selected");
     public string SelectedOrderCustomerText => SelectedOrder?.CustomerName ?? T("installment.center.selected.customer.empty", "Select a lay-by order on the left");
@@ -621,6 +649,22 @@ public sealed partial class InstallmentCenterViewModel : ObservableObject, IDisp
             return;
         }
 
+        // 已锁 / 离线 / 该单不可作废 / 忙碌时直接返回，连确认框都不弹（与命令可用性一致）。
+        if (!CanVoidCancel())
+        {
+            return;
+        }
+
+        // 作废不可逆、也不退款：动手前先弹二次确认，并在文案里写明这一单的已收金额不会退还。
+        // 先捕获当前选中单及其标识——确认框显示的、以及确认通过后真正作废的，都是这一单。
+        var orderId = selectedOrder.OrderId;
+        if (!await ConfirmVoidAsync(selectedOrder))
+        {
+            // 取消确认：不授权、不调用服务端、不改页面状态，作废原因输入原样保留。
+            return;
+        }
+
+        // 主管授权照旧，二次确认不替代授权。
         using var authorization = await AuthorizeAsync(Permissions.PosTerminal.Installments.Cancel, "void-cancel");
         if (authorization is null)
         {
@@ -628,12 +672,13 @@ public sealed partial class InstallmentCenterViewModel : ObservableObject, IDisp
         }
         using var authorizationActivation = authorization.Activate();
 
-        // 授权期间可能切换订单；只有原订单仍被选中且锁状态明确时才允许写入。
-        if (SelectedOrder?.OrderId == selectedOrder.OrderId &&
+        // 确认与授权等待期间，选中订单可能被切换、视图模型可能被释放（清屏）。
+        // 只有未释放、仍选中确认时那一单、未锁、仍可作废时才写入——确认后作废的必须是弹窗里显示的那一单。
+        if (!_disposed &&
+            SelectedOrder?.OrderId == orderId &&
             !IsSelectedOrderLocked &&
             selectedOrder.CanVoidCancel)
         {
-            var orderId = selectedOrder.OrderId;
             var result = await RunOrderActionAsync(
                 () => _installmentOrderService.VoidCancelAsync(orderId, Session, VoidReason),
                 OperationAuditTypes.InstallmentRepaymentCancel,
@@ -644,6 +689,32 @@ public sealed partial class InstallmentCenterViewModel : ObservableObject, IDisp
                 await PrintInstallmentReceiptAfterActionAsync(orderId);
             }
         }
+    }
+
+    /// <summary>
+    /// 作废二次确认：文案口径对齐 iPad 的 confirmation.void（作废不退款、仅用于录错且无需退款的分期单）；
+    /// 已收金额 &gt; 0 时追加「本单已收 $X 不会退还」，已收为 0 时不显示金额，避免误导。
+    /// </summary>
+    private async Task<bool> ConfirmVoidAsync(InstallmentOrderSummary order)
+    {
+        if (_confirmationDialogService is null)
+        {
+            // 没有确认服务（生产由导航器必定注入；这里是防御）：作废不可逆，缺确认时宁可不作废。
+            return false;
+        }
+
+        var message = T(
+            "installment.center.void.confirm.message",
+            "Voiding does not refund; use it only for an incorrect lay-by that needs no refund.");
+        if (order.PaidAmount > 0m)
+        {
+            message = message + " " + string.Format(
+                GetCulture(),
+                T("installment.center.void.confirm.paidNotRefunded", "The {0:C2} already collected on this lay-by will not be refunded."),
+                order.PaidAmount);
+        }
+
+        return await _confirmationDialogService.ConfirmInstallmentVoidAsync(message);
     }
 
     private bool CanVoidCancel() => !IsBusy && !IsOffline && !IsSelectedOrderLocked && SelectedOrder is { CanVoidCancel: true };
@@ -1130,12 +1201,24 @@ public sealed partial class InstallmentCenterViewModel : ObservableObject, IDisp
 
     public void Dispose()
     {
+        // 标记已释放：确认 / 授权等待期间若清屏，作废前的 _disposed 检查会拦住，不作废错单。
+        _disposed = true;
         var onCultureChanged = Interlocked.Exchange(ref _onCultureChanged, null);
         if (_localization is not null && onCultureChanged is not null)
         {
             _localization.CultureChanged -= onCultureChanged;
         }
     }
+}
+
+/// <summary>分期中心「返回」按钮的去向。</summary>
+public enum InstallmentCenterBackTarget
+{
+    /// <summary>付款页（旧入口，从付款页进入分期中心）。</summary>
+    Payment,
+
+    /// <summary>历史页（历史页「在线」来源里的分期中心入口），返回时保持历史页原有的来源与查询状态。</summary>
+    History
 }
 
 /// <summary>主管结案刷卡续付的选项。</summary>
