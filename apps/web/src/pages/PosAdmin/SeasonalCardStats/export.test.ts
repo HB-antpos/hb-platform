@@ -34,6 +34,8 @@ const summary: SeasonalCardStatsSummary = {
   unfilledStoreCount: 1,
   totalQuantity: 300,
   totalAmount: 0,
+  totalCost: 100.5,
+  uncostedQuantity: 100,
   stores: [
     {
       storeCode: '1011',
@@ -42,6 +44,8 @@ const summary: SeasonalCardStatsSummary = {
       prices: prices([120, 80, 30, 0], 0),
       totalQuantity: 230,
       totalAmount: 370,
+      totalCost: 100.5,
+      uncostedQuantity: 30,
       suppliers: [
         { localSupplierCode: 'A', supplierName: '供应商 A' },
         { localSupplierCode: null, supplierName: '未指定供应商' },
@@ -56,6 +60,8 @@ const summary: SeasonalCardStatsSummary = {
       prices: prices([0, 0, 0, 0], 0),
       totalQuantity: 0,
       totalAmount: 0,
+      totalCost: 0,
+      uncostedQuantity: 0,
       suppliers: [],
       lastSubmittedAt: null,
       lastSubmittedByName: null,
@@ -67,6 +73,8 @@ const summary: SeasonalCardStatsSummary = {
       prices: prices([58, 0, 0, 12], 54),
       totalQuantity: 70,
       totalAmount: 112.1,
+      totalCost: null,
+      uncostedQuantity: 70,
       suppliers: [{ localSupplierCode: 'A', supplierName: '供应商 A' }],
       lastSubmittedAt: '2026-10-07T23:05:00Z',
       lastSubmittedByName: 'Li',
@@ -116,7 +124,9 @@ assert.deepEqual(header, [
   '$3',
   '其他价格',
   '合计数量',
-  '合计金额',
+  '金额（按售价）',
+  '成本（估算）',
+  '未设成本（张）',
   '供应商',
   '最后提交时间',
   '提交人',
@@ -128,9 +138,13 @@ assert.equal(row4.getCell(3).value, '已填报')
 assert.equal(row4.getCell(4).value, 120)
 assert.equal(row4.getCell(9).value, 370)
 assert.equal(row4.getCell(9).numFmt, '"$"#,##0.00', '金额列用 $ 格式')
-assert.equal(row4.getCell(10).value, '供应商 A、未指定供应商')
-assert.equal(row4.getCell(11).value, 'T:2026-10-08T03:32:00')
-assert.equal(row4.getCell(12).value, 'Wang')
+assert.equal(row4.getCell(12).value, '供应商 A、未指定供应商')
+assert.equal(row4.getCell(13).value, 'T:2026-10-08T03:32:00')
+assert.equal(row4.getCell(14).value, 'Wang')
+assert.equal(row4.getCell(10).value, 100.5)
+assert.equal(row4.getCell(10).numFmt, '"$"#,##0.00')
+assert.equal(row4.getCell(11).value, 30)
+assert.equal(stores.getRow(6).getCell(10).value, '未设置', '没设成本价不能写成 0')
 
 const row5 = stores.getRow(5)
 assert.equal(row5.getCell(3).value, '未填报')
@@ -144,6 +158,8 @@ assert.equal(total.getCell(3).value, '已填报 2 家')
 assert.deepEqual([4, 5, 6, 7].map((column) => total.getCell(column).value), [178, 80, 30, 12])
 assert.equal(total.getCell(8).value, 300)
 assert.equal(total.getCell(9).value, 482.1, '合计金额按分求和')
+assert.equal(total.getCell(10).value, 100.5)
+assert.equal(total.getCell(11).value, 100)
 
 assert.equal(stores.getCell('A9').value, text('seasonalCardStats.notes.latest'))
 assert.equal(stores.getCell('A10').value, '应填报分店为启用中的分店，不含：1006 HB Warehouse、1042 TestStore。', '口径里注明排除的分店')

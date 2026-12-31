@@ -1,4 +1,4 @@
-import { CopyOutlined, DownloadOutlined, ReloadOutlined } from '@ant-design/icons'
+import { CopyOutlined, DollarOutlined, DownloadOutlined, ReloadOutlined } from '@ant-design/icons'
 import { Button, Grid, Segmented, Select, Tooltip, message } from 'antd'
 import type { ColumnsType } from 'antd/es/table'
 import { useKeepAliveContext } from 'keepalive-for-react'
@@ -11,6 +11,7 @@ import PageContainer from '../../../components/PageContainer'
 import { registerPageMessages } from '../../../i18n/registerPageMessages'
 import { getActiveLocalSuppliers } from '../../../services/localSupplierService'
 import { getSeasonalCardStatsStoreDetail, getSeasonalCardStatsSummary } from '../../../services/seasonalCardStatsService'
+import { useAuthStore } from '../../../store/auth'
 import type { LocalSupplierDto } from '../../../types/localSupplier'
 import type {
   SeasonalCardPriceOption,
@@ -23,6 +24,7 @@ import type {
 import { copyTextToClipboard } from '../../../utils/clipboard'
 import { formatSydneyIsoDate } from '../../../utils/sydneyDate'
 
+import CostPriceDrawer from './CostPriceDrawer'
 import { exportSeasonalCardStatsWorkbook } from './export'
 import {
   CARD_TYPES,
@@ -81,11 +83,12 @@ const STATUS_LABEL_KEYS: Record<FillStatusFilter, string> = {
 }
 
 /** 各列宽度之和：容器比它窄时表格在卡片内横向滚动，「操作」列固定在右侧。 */
-const TABLE_MIN_WIDTH = 1296
+const TABLE_MIN_WIDTH = 1426
 
 export default function SeasonalCardStatsPage() {
   const { t } = useTranslation()
   const idPrefix = useId()
+  const { access } = useAuthStore()
   // keepAlive：页面被缓存（切到别的标签页）时 active 为 false，此时地址栏属于别的页面，不能再按它改本页状态。
   const { active } = useKeepAliveContext()
   // 窄屏（< md）不固定左右列：分店列 + 操作列会占满 390px 宽的手机屏，中间的数量列被挤得看不见。
@@ -105,6 +108,7 @@ export default function SeasonalCardStatsPage() {
   const [reloadTick, setReloadTick] = useState(0)
   const [listGuard] = useState(createAbortableRequestGuard)
   const [exporting, setExporting] = useState(false)
+  const [costOpen, setCostOpen] = useState(false)
 
   const [suppliers, setSuppliers] = useState<LocalSupplierDto[]>([])
   // 分店选项来自汇总接口本身（应填报分店），不依赖需要 Stores.View 的分店清单接口。
@@ -301,6 +305,17 @@ export default function SeasonalCardStatsPage() {
     }
   }
 
+  const renderCost = (cost: number | null, uncostedQuantity: number) => (
+    <>
+      {cost === null ? <span className="seasonal-card-stats-cost-unset">{t('seasonalCardStats.cost.unset')}</span> : formatMoney(cost)}
+      {cost !== null && uncostedQuantity > 0 ? (
+        <small className="seasonal-card-stats-unit">
+          {t('seasonalCardStats.cost.partial', { count: formatCount(uncostedQuantity) })}
+        </small>
+      ) : null}
+    </>
+  )
+
   const priceColumns: ColumnsType<SeasonalCardStatsStoreRow> = PRICE_OPTIONS.map((option) => ({
     key: `price-${option}`,
     title: priceLabel(option),
@@ -352,6 +367,13 @@ export default function SeasonalCardStatsPage() {
       width: 110,
       align: 'right',
       render: (_, record) => (record.isFilled ? formatMoney(record.totalAmount) : EMPTY_VALUE),
+    },
+    {
+      key: 'totalCost',
+      title: t('seasonalCardStats.columns.totalCost'),
+      width: 130,
+      align: 'right',
+      render: (_, record) => (record.isFilled ? renderCost(record.totalCost, record.uncostedQuantity) : EMPTY_VALUE),
     },
     {
       key: 'suppliers',
@@ -440,6 +462,9 @@ export default function SeasonalCardStatsPage() {
               onClick={() => setReloadTick((tick) => tick + 1)}
             />
           </Tooltip>
+          <Button icon={<DollarOutlined />} onClick={() => setCostOpen(true)}>
+            {t('seasonalCardStats.cost.button')}
+          </Button>
           <Button icon={<DownloadOutlined />} loading={exporting} disabled={!summary || loading} onClick={handleExport}>
             {t('seasonalCardStats.export.button')}
           </Button>
@@ -589,6 +614,17 @@ export default function SeasonalCardStatsPage() {
           </div>
           <small>{t('seasonalCardStats.kpi.amountHint')}</small>
         </div>
+        <div className="seasonal-card-stats-card seasonal-card-stats-kpi">
+          <span>{t('seasonalCardStats.kpi.totalCost')}</span>
+          <div className="seasonal-card-stats-kpi-value">
+            <b>{kpiValue(summary?.totalCost === null ? t('seasonalCardStats.cost.unset') : formatMoney(summary?.totalCost))}</b>
+          </div>
+          <small>
+            {summary && summary.uncostedQuantity > 0
+              ? t('seasonalCardStats.cost.partial', { count: formatCount(summary.uncostedQuantity) })
+              : t('seasonalCardStats.kpi.costHint')}
+          </small>
+        </div>
       </div>
 
       <div className="seasonal-card-stats-card seasonal-card-stats-results">
@@ -638,7 +674,12 @@ export default function SeasonalCardStatsPage() {
                   <MeasuredTable.Summary.Cell index={7} align="right">
                     <b>{formatMoney(footer.totalAmount)}</b>
                   </MeasuredTable.Summary.Cell>
-                  <MeasuredTable.Summary.Cell index={8} colSpan={3} />
+                  <MeasuredTable.Summary.Cell index={8} align="right">
+                    <b>{renderCost(footer.totalCost, footer.uncostedQuantity)}</b>
+                  </MeasuredTable.Summary.Cell>
+                  <MeasuredTable.Summary.Cell index={9} colSpan={2} />
+                  {/* 操作列固定在右侧：不能并进上面的合并单元格，否则整块跟着固定，会盖住成本合计。 */}
+                  <MeasuredTable.Summary.Cell index={11} />
                 </MeasuredTable.Summary.Row>
               </MeasuredTable.Summary>
             ) : null
@@ -680,7 +721,15 @@ export default function SeasonalCardStatsPage() {
                   </div>
                   <div className="seasonal-card-stats-supplier-figures">
                     <span>{t('seasonalCardStats.byPrice.quantity', { count: formatCount(supplier.quantity) })}</span>
-                    <small>{formatMoney(supplier.amount)}</small>
+                    <small>{t('seasonalCardStats.bySupplier.retail', { amount: formatMoney(supplier.amount) })}</small>
+                    <small>
+                      {t('seasonalCardStats.bySupplier.cost', {
+                        amount: supplier.cost === null ? t('seasonalCardStats.cost.unset') : formatMoney(supplier.cost),
+                      })}
+                    </small>
+                    {supplier.cost !== null && supplier.uncostedQuantity > 0 ? (
+                      <small>{t('seasonalCardStats.cost.partial', { count: formatCount(supplier.uncostedQuantity) })}</small>
+                    ) : null}
                   </div>
                 </li>
               ))}
@@ -731,6 +780,7 @@ export default function SeasonalCardStatsPage() {
           </li>
           <li>{t('seasonalCardStats.notes.filter')}</li>
           <li>{t('seasonalCardStats.notes.amount')}</li>
+          <li>{t('seasonalCardStats.notes.cost')}</li>
           <li>{t('seasonalCardStats.notes.time')}</li>
         </ul>
       </div>
@@ -747,6 +797,15 @@ export default function SeasonalCardStatsPage() {
         holidayLabel={holidayLabel}
         onClose={closeDetail}
         onRetry={() => setDetailTick((tick) => tick + 1)}
+      />
+      <CostPriceDrawer
+        open={costOpen && active}
+        canEdit={access.isAdmin}
+        onClose={() => setCostOpen(false)}
+        onSaved={() => {
+          setReloadTick((tick) => tick + 1)
+          setDetailTick((tick) => tick + 1)
+        }}
       />
     </PageContainer>
   )

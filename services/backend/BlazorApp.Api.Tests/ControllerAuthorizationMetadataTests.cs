@@ -847,6 +847,10 @@ public class ControllerAuthorizationMetadataTests
             nameof(SeasonalCardRemainingController.GetAdminStoreDetail),
             Permissions.SeasonalCards.Remaining.ViewAllStores
         );
+        yield return Policy<SeasonalCardRemainingController>(
+            nameof(SeasonalCardRemainingController.GetCostPrices),
+            Permissions.SeasonalCards.Remaining.ViewAllStores
+        );
         yield return Policy<SeasonalProductInsightsController>(
             nameof(SeasonalProductInsightsController.Lookup),
             Permissions.SeasonalProductInsights.View

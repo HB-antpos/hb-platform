@@ -44,8 +44,10 @@
       "cardUnit": "张",
       "average": "平均每店 {{count}} 张",
       "averageNone": "暂无已填报分店",
-      "totalAmount": "剩余金额合计",
-      "amountHint": "按单价 × 数量估算"
+      "totalAmount": "剩余金额合计（按售价）",
+      "amountHint": "按单价 × 数量估算",
+      "totalCost": "剩余成本合计（估算）",
+      "costHint": "按成本价 × 数量估算"
     },
     "table": {
       "title": "分店明细",
@@ -57,10 +59,11 @@
       "store": "分店",
       "status": "状态",
       "totalQuantity": "合计数量",
-      "totalAmount": "合计金额",
+      "totalAmount": "金额（按售价）",
       "suppliers": "供应商",
       "lastSubmitted": "最后提交",
-      "action": "操作"
+      "action": "操作",
+      "totalCost": "成本（估算）"
     },
     "actions": {
       "view": "查看明细",
@@ -89,7 +92,9 @@
     "bySupplier": {
       "title": "按供应商汇总",
       "stores": "{{count}} 家分店",
-      "empty": "暂无填报数据"
+      "empty": "暂无填报数据",
+      "retail": "售价 {{amount}}",
+      "cost": "成本 {{amount}}"
     },
     "unfilled": {
       "title": "未填报分店",
@@ -106,7 +111,8 @@
       "excludedNone": "应填报分店为启用中的分店。",
       "filter": "供应商 / 价格筛选只影响数量与金额，不改变填报状态。",
       "amount": "金额按单价 × 数量估算；「其他价格」单价各异，表格只列数量，金额计入合计。",
-      "time": "提交时间按本机时区显示。"
+      "time": "提交时间按本机时区显示。",
+      "cost": "成本为估算：数量 × 成本价设置里该供应商该价格类型的成本价，不是实际进货价；改成本价后，往年的估算也会跟着变。"
     },
     "export": {
       "button": "导出 Excel",
@@ -122,14 +128,15 @@
         "storeCode": "分店编码",
         "storeName": "分店名称",
         "lastSubmittedAt": "最后提交时间",
-        "lastSubmittedBy": "提交人"
+        "lastSubmittedBy": "提交人",
+        "uncosted": "未设成本（张）"
       }
     },
     "drawer": {
       "title": "{{name}}（{{code}}）",
       "close": "关闭",
       "remainingQuantity": "剩余数量",
-      "remainingAmount": "剩余金额",
+      "remainingAmount": "剩余金额（按售价）",
       "matrixTitle": "供应商 × 价格类型（当前生效）",
       "supplier": "供应商",
       "rowTotal": "合计",
@@ -143,7 +150,24 @@
       "unitPriceSuffix": "（{{price}}）",
       "compareTitle": "与去年同节日对比",
       "previousNone": "去年未填报",
-      "compareDelta": "比去年 {{delta}} 张"
+      "compareDelta": "比去年 {{delta}} 张",
+      "remainingCost": "剩余成本（估算）"
+    },
+    "cost": {
+      "button": "成本价",
+      "title": "贺卡成本价",
+      "hint": "每张卡的进价，按供应商和价格类型设置，各节日通用。清空表示未设置，不会按 0 计算。",
+      "readOnlyHint": "每张卡的进价，按供应商和价格类型设置，各节日通用。只有管理员可以修改。",
+      "unset": "未设置",
+      "partial": "{{count}} 张未设成本",
+      "updated": "{{time}} · {{name}}",
+      "system": "系统预填",
+      "inputLabel": "{{supplier}} {{price}} 的成本价",
+      "save": "保存",
+      "saved": "成本价已保存",
+      "saveFailed": "成本价保存失败，请稍后重试。",
+      "loadFailed": "成本价加载失败，请稍后重试。",
+      "empty": "还没有供应商填报过贺卡。"
     }
   }
 }

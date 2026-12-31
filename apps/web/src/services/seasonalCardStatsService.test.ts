@@ -4,6 +4,7 @@ import { classifyStatsError } from '../pages/PosAdmin/SeasonalCardStats/logic'
 
 import {
   buildSummaryParams,
+  getSeasonalCardCostPrices,
   getSeasonalCardStatsStoreDetail,
   getSeasonalCardStatsSummary,
   normalizeBatch,
@@ -11,6 +12,7 @@ import {
   normalizeSeasonalCardStatsStoreDetail,
   normalizeSeasonalCardStatsSummary,
   normalizeStoreRow,
+  saveSeasonalCardCostPrices,
 } from './seasonalCardStatsService'
 
 const originalFetch = globalThis.fetch
@@ -163,6 +165,23 @@ try {
   assert.equal(detail.currentBatches[0].totalAmount, 120 + 54)
   assert.deepEqual(detail.history.map((item) => item.batchGuid), ['b2', 'b1'], '时间线按提交时间倒序')
   assert.equal(detail.previousYearTotalQuantity, 344)
+  assert.equal(detail.totalCost, null, '旧接口没有成本字段时是未设置，不是 0')
+
+  // ───────── 成本价 ─────────
+  responseFactory = () =>
+    json({
+      success: true,
+      data: [{ localSupplierCode: '244', supplierName: 'Bloomsdae', prices: [{ priceOption: 1, unitCost: 0.465 }, { priceOption: 2 }] }],
+    })
+  calls.length = 0
+  const costs = await getSeasonalCardCostPrices()
+  assert.deepEqual(costs[0].prices, { 1: 0.465, 2: null, 3: null, 4: null })
+  await saveSeasonalCardCostPrices([{ localSupplierCode: '244', priceOption: 1, unitCost: null }])
+  assert.equal(calls[1].init?.method, 'PUT')
+  assert.equal(new URL(calls[1].url, 'http://localhost').pathname, '/api/react/v1/seasonal-card-remaining/admin/cost-prices')
+  assert.deepEqual(JSON.parse(String(calls[1].init?.body)), { items: [{ localSupplierCode: '244', priceOption: 1, unitCost: null }] })
+  responseFactory = () => json({ success: false, message: 'x', errorCode: 'COST_PRICE_INVALID_VALUE' })
+  await assert.rejects(() => saveSeasonalCardCostPrices([]), '业务错误必须抛出，不能当成保存成功')
 } finally {
   globalThis.fetch = originalFetch
 }

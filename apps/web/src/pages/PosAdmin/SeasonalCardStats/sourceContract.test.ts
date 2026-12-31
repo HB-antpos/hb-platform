@@ -23,7 +23,13 @@ const css = read(`${directory}/seasonalCardStats.css`)
 // 数据：只读，经服务层，路径固定；数组参数交给 request.ts 按重复键序列化
 assert(service.includes("'/api/react/v1/seasonal-card-remaining/admin'"), '服务必须请求约定的接口路径')
 assert(service.includes('/summary`') && service.includes('/stores/${encodeURIComponent(storeCode)}`'), '汇总与单店明细两个接口')
-assert(!/request\.(post|put|patch|delete)\(/.test(service), '统计页只读：服务层不能有写操作')
+assert(!/request\.(post|patch|delete)\b/.test(service), '统计数据只读：服务层不能有其他写操作')
+assert(
+  (service.match(/request\.put\b/g) ?? []).length === 1 && /request\.put<[^\n]*\/cost-prices`/.test(service),
+  '唯一允许的写操作是保存成本价',
+)
+assert(page.includes('canEdit={access.isAdmin}'), '成本价只有管理员能改（后端同样限定）')
+assert(page.includes('open={costOpen && active}'), '页面被缓存时成本价抽屉也要收起')
 assert(!/storeCodes\s*:\s*[^,\n]*\.join\(/.test(service), 'storeCodes 不能拼成逗号字符串（后端 List<string> 只认重复键）')
 assert(!page.includes('/api/react/v1/'), '页面必须经服务层调用接口')
 assert(
