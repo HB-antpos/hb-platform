@@ -12,6 +12,7 @@ import {
 import { resolveAvatarNotificationHref } from "../employee-avatar/routes";
 import type { FaceHubParams } from "../navigation/face-hub";
 import { normalizePosMessageId, POS_MESSAGE_NOTIFICATION_TYPE_ACKNOWLEDGED } from "../pos-messages/routes";
+import { resolveSeasonalCardNotificationHref } from "../seasonal-cards/routes";
 import type { NotificationItem, NotificationPage } from "./types";
 
 export const NOTIFICATION_PAGE_SIZE = 20;
@@ -51,7 +52,8 @@ export interface DeviceAgentListTarget {
  * - device-agent-list：设备管家列表，filter 指定筛选；
  * - pos-message-detail：收银屏消息的详情（每台设备的回执），messageId 已校验过格式；
  * - pos-messages-list：收银屏消息记录；
- * - employee-avatar：头像审核或个人信息页，路径由 employee-avatar/routes.ts 拼好。
+ * - employee-avatar：头像审核或个人信息页，路径由 employee-avatar/routes.ts 拼好；
+ * - seasonal-cards：贺卡页（可带分店），路径由 seasonal-cards/routes.ts 拼好。
  */
 export type NotificationTarget =
   | { kind: "route"; routeName: "face-hub"; params: FaceHubParams }
@@ -60,6 +62,7 @@ export type NotificationTarget =
   | { kind: "route"; routeName: "pos-message-detail"; params: { messageId: string } }
   | { kind: "route"; routeName: "pos-messages-list"; params: Record<string, never> }
   | { kind: "route"; routeName: "employee-avatar"; params: { href: string } }
+  | { kind: "route"; routeName: "seasonal-cards"; params: { href: string } }
   | { kind: "none" };
 
 /**
@@ -90,6 +93,7 @@ export interface NotificationTargetAccess {
  * 电池每日汇总：能进设备管家就去列表并打开「电池异常」筛选（不看 data）；进不了只标已读。
  * 收银屏消息被确认（发给发送人）：能进收银屏消息时，data.messageId 合法 → 这条消息的详情；缺失或不合法 → 消息记录。进不了只标已读。
  * 员工头像：有照片待审 → 那张照片；审核结果 → 自己的个人信息页。
+ * 贺卡填报任务（新任务、催办、截止前提醒）：进贺卡页，data 带分店就停在那家店；没有权限时由页面自己显示。
  * 其他类型（含将来新增的）一律是未知类型，只标已读、不跳转。
  */
 export function resolveNotificationTarget(
@@ -133,7 +137,11 @@ export function resolveNotificationTarget(
   }
   // 头像：有照片待审进那张照片，审核结果进自己的个人信息页；没有审核权限时由页面自己显示。
   const avatarHref = resolveAvatarNotificationHref(item.type, item.data);
-  return avatarHref ? { kind: "route", routeName: "employee-avatar", params: { href: avatarHref } } : { kind: "none" };
+  if (avatarHref) return { kind: "route", routeName: "employee-avatar", params: { href: avatarHref } };
+  const seasonalCardsHref = resolveSeasonalCardNotificationHref(item.type, item.data);
+  return seasonalCardsHref
+    ? { kind: "route", routeName: "seasonal-cards", params: { href: seasonalCardsHref } }
+    : { kind: "none" };
 }
 
 // ───────────── 已读状态写回缓存 ─────────────

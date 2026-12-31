@@ -85,6 +85,7 @@ for (const type of [
   "DEVICE-AGENT.PHOTO-UPLOADED",
   "device-agent.lost",
   "device-agent.lost-reconnected.v2",
+  "seasonal-card.task.v2",
   "DEVICE-AGENT.LOST-RECONNECTED",
 ]) {
   assert.deepEqual(
@@ -107,6 +108,17 @@ for (const type of [
     params: { href: "/(shell)/employee-profile" },
   });
 }
+// 贺卡填报任务：进贺卡页，一条通知只说一家店时停在那家店
+assert.deepEqual(resolveNotificationTarget({ type: "seasonal-card.task", data: { taskGuid: "t", storeCode: "1013" } }, ALL_ACCESS), {
+  kind: "route",
+  routeName: "seasonal-cards",
+  params: { href: "/(shell)/seasonal-cards?storeCode=1013" },
+});
+assert.deepEqual(resolveNotificationTarget({ type: "seasonal-card.task" }, ALL_ACCESS), {
+  kind: "route",
+  routeName: "seasonal-cards",
+  params: { href: "/(shell)/seasonal-cards" },
+});
 // 设备管家电池通知：能进设备管家才跳转；进不了只标已读
 {
   const deviceId = "0f3c2a9b8d7e6f5a4b3c2d1e0f9a8b7c";

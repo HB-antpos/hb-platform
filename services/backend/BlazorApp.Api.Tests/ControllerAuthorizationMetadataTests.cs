@@ -847,6 +847,46 @@ public class ControllerAuthorizationMetadataTests
             nameof(SeasonalCardRemainingController.GetAdminStoreDetail),
             Permissions.SeasonalCards.Remaining.ViewAllStores
         );
+        yield return Policy<SeasonalCardRemainingController>(
+            nameof(SeasonalCardRemainingController.GetCostPrices),
+            Permissions.SeasonalCards.Remaining.ViewAllStores
+        );
+        yield return Policy<SeasonalCardTaskController>(
+            nameof(SeasonalCardTaskController.GetOptions),
+            Permissions.SeasonalCards.Tasks.Manage
+        );
+        yield return Policy<SeasonalCardTaskController>(
+            nameof(SeasonalCardTaskController.Create),
+            Permissions.SeasonalCards.Tasks.Manage
+        );
+        yield return Policy<SeasonalCardTaskController>(
+            nameof(SeasonalCardTaskController.Update),
+            Permissions.SeasonalCards.Tasks.Manage
+        );
+        yield return Policy<SeasonalCardTaskController>(
+            nameof(SeasonalCardTaskController.Remind),
+            Permissions.SeasonalCards.Tasks.Manage
+        );
+        yield return Policy<SeasonalCardTaskController>(
+            nameof(SeasonalCardTaskController.Close),
+            Permissions.SeasonalCards.Tasks.Manage
+        );
+        yield return Policy<SeasonalCardTaskController>(
+            nameof(SeasonalCardTaskController.GetTasks),
+            Permissions.SeasonalCards.Remaining.ViewAllStores
+        );
+        yield return Policy<SeasonalCardTaskController>(
+            nameof(SeasonalCardTaskController.GetTask),
+            Permissions.SeasonalCards.Remaining.ViewAllStores
+        );
+        yield return Policy<SeasonalCardTaskController>(
+            nameof(SeasonalCardTaskController.GetMyTasks),
+            Permissions.SeasonalCards.Remaining.ViewManagedStore
+        );
+        yield return Policy<SeasonalCardTaskController>(
+            nameof(SeasonalCardTaskController.MarkSeen),
+            Permissions.SeasonalCards.Remaining.ViewManagedStore
+        );
         yield return Policy<SeasonalProductInsightsController>(
             nameof(SeasonalProductInsightsController.Lookup),
             Permissions.SeasonalProductInsights.View

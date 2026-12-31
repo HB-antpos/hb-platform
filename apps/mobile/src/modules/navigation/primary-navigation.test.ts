@@ -221,6 +221,8 @@ assert.equal(shouldHidePrimaryTabBar("/warehouse-pickingx"), false, "只按完�
 assert.equal(shouldHidePrimaryTabBar("/attendance-leave-paid"), true, "带薪假申请页底部有固定提交按钮，不显示全局底栏");
 assert.equal(shouldHidePrimaryTabBar("/attendance-overtime"), true, "加班页底部有固定按钮，不显示全局底栏");
 assert.equal(shouldHidePrimaryTabBar("/attendance-overtime-shifts"), false, "选班次页没有底部按钮，仍显示全局底栏");
+assert.equal(shouldHidePrimaryTabBar("/seasonal-card-count"), true, "贺卡填数量页底部是合计和提交按钮，不显示全局底栏");
+assert.equal(shouldHidePrimaryTabBar("/seasonal-cards"), false, "贺卡任务列表仍显示全局底栏");
 assert.equal(shouldHidePrimaryTabBar("/device-agent/policy"), true, "策略编辑底部是保存栏，不显示全局底栏");
 assert.equal(shouldHidePrimaryTabBar("/device-agent/policy/kiosk"), true, "策略分类页同样不显示全局底栏");
 assert.equal(shouldHidePrimaryTabBar("/device-agent/enroll"), true, "开通新平板底部是「生成开通码」按钮，不显示全局底栏");

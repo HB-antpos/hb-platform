@@ -866,6 +866,12 @@ namespace BlazorApp.Shared.Constants
                 public const string SubmitManagedStore = "SeasonalCards.Remaining.SubmitManagedStore";
                 public const string ViewAllStores = "SeasonalCards.Remaining.ViewAllStores";
             }
+
+            public static class Tasks
+            {
+                /// <summary>后台给店长发送、修改、催办、结束贺卡填报任务；看进度仍用 Remaining.ViewAllStores。</summary>
+                public const string Manage = "SeasonalCards.Tasks.Manage";
+            }
         }
 
         public static class System

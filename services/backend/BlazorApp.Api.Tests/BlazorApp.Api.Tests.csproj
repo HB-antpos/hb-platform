@@ -244,6 +244,7 @@
     <Compile Include="RoleServicePermissionTests.cs" />
     <Compile Include="SeasonalCardRemainingReactServiceTests.cs" />
     <Compile Include="SeasonalCardStatsReactServiceTests.cs" />
+    <Compile Include="SeasonalCardTaskReactServiceTests.cs" />
     <Compile Include="LocalSupplierInvoicesReactServiceTests.cs" />
     <Compile Include="LocalSupplierInvoiceCreateProductDetailBackfillTests.cs" />
     <Compile Include="LocalSupplierInvoiceCreatedHereProductTests.cs" />
@@ -468,6 +469,7 @@
     <Compile Include="ApplicationLogQueueTests.cs" />
     <Compile Include="ApplicationLogBackgroundServiceTests.cs" />
     <Compile Include="ApplicationLogCleanupTests.cs" />
+    <Compile Include="ApplicationLogCleanupSqlServerTests.cs" />
     <Compile Include="ServiceApiTokenAuthenticationHandlerTests.cs" />
     <Compile Include="ServiceApiTokenServiceTests.cs" />
     <Compile Include="PerformanceBaselineCoreTests.cs" />

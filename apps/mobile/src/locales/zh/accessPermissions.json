@@ -857,6 +857,10 @@
       "name": "查看全部分店季节卡填报统计",
       "description": "Web 后台「节日贺卡填报统计」- 查看全部分店的贺卡剩余填报汇总、未填报分店与单店提交历史"
     },
+    "SeasonalCards.Tasks.Manage": {
+      "name": "发送季节卡填报任务",
+      "description": "Web 后台「节日贺卡填报统计」- 给分店店长发送贺卡填报任务，修改、催办和结束任务"
+    },
     "Store.ManageOperations": {
       "name": "管理分店运营",
       "description": "Web 页面 /pos-admin/cash-register-users - 管理收银用户条码"

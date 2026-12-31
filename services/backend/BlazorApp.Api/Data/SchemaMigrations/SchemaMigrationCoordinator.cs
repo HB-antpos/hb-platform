@@ -180,6 +180,10 @@ internal sealed class SchemaMigrationCoordinator
     internal const string AttendanceReviewStartMigrationId = "20261228.002-attendance-review-start";
     // 分店打包「重新开箱」单独授权：只有一个权限码，不建表，不授予任何角色。
     internal const string StorePackingReopenPermissionMigrationId = "20261230.001-store-packing-reopen-permission";
+    // 节日贺卡估算成本价：新建一张表并预填 5 个进价，要先于主 API 上线。
+    internal const string SeasonalCardCostPriceMigrationId = "20261231.001-seasonal-card-cost-price";
+    // 贺卡填报任务：新建三张空表和一个权限码，要先于主 API 上线。
+    internal const string SeasonalCardTaskMigrationId = "20261231.002-seasonal-card-task";
     internal const string PosmMigrationId = "20260827.001-hbweb-posm-baseline";
     internal const string MobileDeviceActivationMigrationId =
         "20260831.001-mobile-device-activation";
@@ -766,6 +770,16 @@ internal sealed class SchemaMigrationCoordinator
             StorePackingReopenPermissionMigrationId,
             static (runtime, cancellationToken) =>
                 runtime.ApplyStorePackingReopenPermissionAsync(cancellationToken)
+        ),
+        new(
+            SeasonalCardCostPriceMigrationId,
+            static (runtime, cancellationToken) =>
+                runtime.ApplySeasonalCardCostPriceAsync(cancellationToken)
+        ),
+        new(
+            SeasonalCardTaskMigrationId,
+            static (runtime, cancellationToken) =>
+                runtime.ApplySeasonalCardTaskAsync(cancellationToken)
         ),
     ];
 

@@ -65,6 +65,13 @@ namespace BlazorApp.Shared.Constants
                     "季节卡片",
                     "Web 后台「节日贺卡填报统计」- 查看全部分店的贺卡剩余填报汇总、未填报分店与单店提交历史"
                 ),
+                // 仅注册，不写入角色模板；入库和授给 WarehouseManager 都由版本号迁移 20261231.002 幂等完成。
+                new(
+                    Permissions.SeasonalCards.Tasks.Manage,
+                    "发送季节卡填报任务",
+                    "季节卡片",
+                    "Web 后台「节日贺卡填报统计」- 给分店店长发送贺卡填报任务，修改、催办和结束任务"
+                ),
             };
 
         public static IReadOnlyList<PermissionSeedDefinition> SalesDashboardPermissions { get; } =

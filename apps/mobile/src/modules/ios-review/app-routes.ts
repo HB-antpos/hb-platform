@@ -1627,12 +1627,10 @@ export function registerIosReviewAppRoutes(
     data: { items: [{ grade: "A" }, { grade: "B" }] },
   }));
   register(transport, ["GET"], "/react/v1/local-suppliers/active", () => ({
-    data: [
-      {
-        supplierCode: "REV-SUP-001",
-        supplierName: "Demo Local Supplier",
-      },
-    ],
+    data: Object.entries(REVIEW_LOCAL_SUPPLIERS).map(([supplierCode, supplierName]) => ({
+      supplierCode,
+      supplierName,
+    })),
   }));
 
   register(transport, ["POST"], "/react/v1/store-order/products", () => ({
@@ -3388,6 +3386,18 @@ export function registerIosReviewAppRoutes(
   register(
     transport,
     ["GET"],
+    "/react/v1/seasonal-card-remaining/tasks/mine",
+    () => ({ data: reviewSeasonalTasks(state()) }),
+  );
+  register(
+    transport,
+    ["POST"],
+    /^\/react\/v1\/seasonal-card-remaining\/tasks\/[^/]+\/seen$/i,
+    () => ({ data: true }),
+  );
+  register(
+    transport,
+    ["GET"],
     "/react/v1/seasonal-card-remaining/overview",
     ({ query }) => {
       const current = state();
@@ -3546,13 +3556,69 @@ export function registerIosReviewAppRoutes(
   registerReportRoutes(transport, holder);
 }
 
-// 审核模式供应商只有 /local-suppliers/active 里那一家。
-const REVIEW_SEASONAL_SUPPLIERS: Record<string, string> = {
+// /local-suppliers/active 与贺卡填报共用；第三家不在贺卡任务里，供「添加其他供应商」选择。
+const REVIEW_LOCAL_SUPPLIERS: Record<string, string> = {
   "REV-SUP-001": "Demo Local Supplier",
+  "REV-SUP-002": "Demo Card Supplier",
+  "REV-SUP-003": "Demo Gift Supplier",
 };
+const REVIEW_SEASONAL_TASK_SUPPLIERS = ["REV-SUP-001", "REV-SUP-002"];
+const REVIEW_SEASONAL_TASK_STORES = ["REV001", "REV002"];
+const REVIEW_SEASONAL_TASK_DAYS = 10;
 
 function reviewSeasonalSupplierName(supplierCode: string) {
-  return REVIEW_SEASONAL_SUPPLIERS[supplierCode] ?? "";
+  return REVIEW_LOCAL_SUPPLIERS[supplierCode] ?? "";
+}
+
+/** 审核模式固定有一个开放节日的填报任务（10 天后截止），完成情况按已提交的数量推算。 */
+function reviewSeasonalTasks(state: AppRouteState) {
+  const today = reviewSeasonalToday(state, REVIEW_SEASONAL_TASK_STORES[0]);
+  const window = reviewSeasonalWindows(today).find((item) => item.isOpen);
+  if (!window) return { pendingCount: 0, tasks: [] };
+  const stores = REVIEW_SEASONAL_TASK_STORES.map((storeCode) => {
+    const suppliers = REVIEW_SEASONAL_TASK_SUPPLIERS.map((supplierCode) => {
+      const batch = reviewSeasonalLatestBatch(
+        state.seasonalSubmissions,
+        storeCode,
+        window.seasonYear ?? 0,
+        window.cardType,
+        supplierCode,
+      );
+      return {
+        localSupplierCode: supplierCode,
+        supplierName: reviewSeasonalSupplierName(supplierCode),
+        isDone: Boolean(batch),
+        totalQuantity: batch?.totalQuantity ?? null,
+        totalAmount: batch?.totalAmount ?? null,
+        submittedAt: batch?.submittedAt ?? null,
+        submittedByName: batch?.submittedByName ?? null,
+      };
+    });
+    return {
+      storeCode,
+      storeName: IOS_REVIEW_STORES.find((store) => store.storeCode === storeCode)?.storeName ?? storeCode,
+      isCompleted: suppliers.every((supplier) => supplier.isDone),
+      daysLeft: REVIEW_SEASONAL_TASK_DAYS,
+      alertedAt: state.now,
+      suppliers,
+    };
+  });
+  const due = new Date(Date.parse(`${today}T00:00:00Z`) + REVIEW_SEASONAL_TASK_DAYS * 24 * 60 * 60 * 1000);
+  return {
+    pendingCount: stores.filter((store) => !store.isCompleted).length,
+    tasks: [
+      {
+        taskGuid: "review-seasonal-task",
+        seasonYear: window.seasonYear,
+        cardType: window.cardType,
+        cardTypeName: "",
+        dueDate: due.toISOString().slice(0, 10),
+        closesOn: window.closesOn,
+        message: "Please count the shelf and the back room.",
+        stores,
+      },
+    ],
+  };
 }
 
 function reviewSeasonalToday(state: AppRouteState, storeCode: string) {

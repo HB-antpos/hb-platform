@@ -7,6 +7,7 @@ import {
   normalizeSeasonalCardCatalogResponse,
   normalizeSeasonalCardOverviewResponse,
   normalizeSeasonalCardSubmissionsResponse,
+  normalizeSeasonalCardTasksResponse,
   normalizeServerUtcTimestamp,
 } from "./api";
 
@@ -393,3 +394,62 @@ assertDeepEqual(
   },
   "batch request sends an explicit null previous batch and omits a blank remark"
 );
+
+// ---- 填报任务 ----
+const taskPayload = {
+  TaskGuid: "task-1",
+  SeasonYear: 2026,
+  CardType: 1,
+  DueDate: "2027-01-11T00:00:00",
+  ClosesOn: "2027-01-22",
+  Message: null,
+  Stores: [
+    {
+      StoreCode: "1013",
+      StoreName: "Orion",
+      IsCompleted: false,
+      DaysLeft: -2,
+      AlertedAt: "2027-01-07T00:00:00",
+      Suppliers: [
+        { LocalSupplierCode: "A", SupplierName: "Art", IsDone: true, TotalQuantity: 0, SubmittedAt: "2027-01-05T04:10:00" },
+        { LocalSupplierCode: "B", SupplierName: null, IsDone: false, TotalQuantity: null, SubmittedAt: null },
+        { SupplierName: "no code" },
+      ],
+    },
+  ],
+};
+assertDeepEqual(
+  normalizeSeasonalCardTasksResponse({ success: true, data: { PendingCount: 1, Tasks: [taskPayload] } }),
+  [
+    {
+      taskGuid: "task-1",
+      seasonYear: 2026,
+      cardType: 1,
+      dueDate: "2027-01-11",
+      closesOn: "2027-01-22",
+      message: "",
+      stores: [
+        {
+          storeCode: "1013",
+          storeName: "Orion",
+          isCompleted: false,
+          daysLeft: -2,
+          alertedAt: "2027-01-07T00:00:00Z",
+          suppliers: [
+            { localSupplierCode: "A", supplierName: "Art", isDone: true, totalQuantity: 0, submittedAt: "2027-01-05T04:10:00Z" },
+            { localSupplierCode: "B", supplierName: "B", isDone: false, totalQuantity: null, submittedAt: "" },
+          ],
+        },
+      ],
+    },
+  ],
+  "tasks normalize PascalCase payloads; 0 cards is kept apart from not counted"
+);
+assertDeepEqual(
+  normalizeSeasonalCardTasksResponse({
+    data: { tasks: [{ ...taskPayload, TaskGuid: "" }, { ...taskPayload, CardType: 9 }, { ...taskPayload, Stores: [] }] },
+  }),
+  [],
+  "tasks that could not be opened are dropped"
+);
+assertDeepEqual(normalizeSeasonalCardTasksResponse(null), [], "missing payload means no tasks");

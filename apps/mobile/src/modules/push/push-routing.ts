@@ -21,6 +21,8 @@
 //   其余是群里的新消息，data 带合法 conversationId → 那个群；都没有 → 通知收件箱；
 // - approval.avatar-submitted（有员工头像待审）→ 头像审核列表；approval.avatar-decided（我的头像审核结果）→ 个人信息页：
 //   属于敏感前缀，data 里没有照片编号，但这两个落点都不需要；
+// - seasonal-card.task（贺卡填报任务：新任务、催办、截止前提醒）→ 贺卡页；data 带合法 storeCode 就停在那家店，
+//   管几家店的没有 storeCode，由页面停在第一家没填完的店；
 // - 其它类型（其余 approval.* / store.* / container.* / system.* / 将来新增的）与缺字段 → 通知收件箱。
 // 本函数看不到权限：目标页签没有权限时，合并页自己的 resolveFaceHubActiveTab 会兜底到第一个可见页签，
 // 没有任何页签权限则显示既有的「无权限」提示；设备管家、收银屏消息页面没有查看权限时同样由页面自己显示「没有权限」，不会在这里做第二套权限判断。
@@ -36,6 +38,7 @@ import { buildChatRoomHref, CHAT_ROUTES, normalizeConversationId } from "../chat
 import type { FaceHubParams } from "../navigation/face-hub";
 import { resolveAvatarNotificationHref } from "../employee-avatar/routes";
 import { buildPosMessageDetailHref, normalizePosMessageId, POS_MESSAGE_NOTIFICATION_TYPE_ACKNOWLEDGED } from "../pos-messages/routes";
+import { resolveSeasonalCardNotificationHref } from "../seasonal-cards/routes";
 
 /** 后端 AppNotificationTypes.FaceUnwelcomeHit / FaceUnwelcomeExpiring。 */
 export const PUSH_TYPE_FACE_UNWELCOME_HIT = "face.unwelcome-hit";
@@ -56,6 +59,8 @@ export type PushTarget =
   | { kind: "chat"; href: string }
   /** 员工头像审核列表或个人信息页，由 employee-avatar/routes.ts 拼好。 */
   | { kind: "employee-avatar"; href: string }
+  /** 贺卡页（可带分店），由 seasonal-cards/routes.ts 拼好。 */
+  | { kind: "seasonal-cards"; href: string }
   | { kind: "notifications" };
 
 const INBOX: PushTarget = { kind: "notifications" };
@@ -118,6 +123,8 @@ export function resolvePushTarget(type: unknown, data?: unknown): PushTarget {
   if (normalized === PUSH_TYPE_CHAT_MESSAGE) return resolveChatTarget(data);
   const avatarHref = resolveAvatarNotificationHref(normalized, data);
   if (avatarHref) return { kind: "employee-avatar", href: avatarHref };
+  const seasonalCardsHref = resolveSeasonalCardNotificationHref(normalized, data);
+  if (seasonalCardsHref) return { kind: "seasonal-cards", href: seasonalCardsHref };
   if (normalized === PUSH_TYPE_FACE_UNWELCOME_HIT) return { kind: "face-hub", params: FACE_HIT_PUSH_PARAMS };
   if (normalized === PUSH_TYPE_FACE_UNWELCOME_EXPIRING) return { kind: "face-hub", params: { tab: "list", sub: "entries" } };
   if (normalized.startsWith("face.")) return { kind: "face-hub", params: {} };

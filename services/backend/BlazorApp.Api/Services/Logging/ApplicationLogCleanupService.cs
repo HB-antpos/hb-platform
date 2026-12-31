@@ -69,12 +69,27 @@ namespace BlazorApp.Api.Services.Logging
                 using var scope = _scopeFactory.CreateScope();
                 var service = scope.ServiceProvider.GetRequiredService<ApplicationLogService>();
                 var result = await service.CleanupExpiredLogsAsync(DateTime.UtcNow, _settings, stoppingToken);
-                _logger.LogInformation(
-                    "中心日志过期清理完成，删除 {Count} 条，批次 {Batches}，耗时 {ElapsedMs} ms{LimitNote}",
+                if (result.Failures.Count == 0)
+                {
+                    _logger.LogInformation(
+                        "中心日志过期清理完成，删除 {Count} 条，批次 {Batches}，耗时 {ElapsedMs} ms{LimitNote}",
+                        result.Deleted,
+                        result.BatchCount,
+                        (long)result.Elapsed.TotalMilliseconds,
+                        result.HitTimeLimit ? "，已达单次时长上限，剩余留待下次继续" : string.Empty
+                    );
+                    return;
+                }
+
+                // 部分失败：写清楚是哪些项目 / 级别没清掉（附第一条的异常），其余条目已照常清理。
+                _logger.LogWarning(
+                    result.Failures[0].Exception,
+                    "中心日志过期清理有 {FailureCount} 项失败：{FailedItems}；其余照常清理，删除 {Count} 条，批次 {Batches}，耗时 {ElapsedMs} ms；失败的将在下个周期重试",
+                    result.Failures.Count,
+                    string.Join("、", result.Failures.Select(DescribeFailure)),
                     result.Deleted,
                     result.BatchCount,
-                    (long)result.Elapsed.TotalMilliseconds,
-                    result.HitTimeLimit ? "，已达单次时长上限，剩余留待下次继续" : string.Empty
+                    (long)result.Elapsed.TotalMilliseconds
                 );
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
@@ -85,6 +100,13 @@ namespace BlazorApp.Api.Services.Logging
             {
                 _logger.LogWarning(ex, "中心日志过期清理失败，将在下个周期重试");
             }
+        }
+
+        /// <summary>失败条目的简短描述：项目/级别（异常类型）。级别为空表示整个项目本次都没清理。</summary>
+        private static string DescribeFailure(ApplicationLogCleanupFailure failure)
+        {
+            var target = failure.Level == null ? failure.ProjectCode : $"{failure.ProjectCode}/{failure.Level}";
+            return $"{target}（{failure.Exception.GetType().Name}）";
         }
     }
 }
