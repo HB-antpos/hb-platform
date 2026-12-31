@@ -1040,7 +1040,8 @@ public sealed class ScreenMessageServiceTests
             string? deviceSystem,
             string? knownHash,
             CancellationToken cancellationToken,
-            bool supportsFaceHit = false)
+            bool supportsFaceHit = false,
+            bool supportsBalloonBooking = false)
         {
             SupportsFaceHit = supportsFaceHit;
             PendingCall = (storeCode, deviceCode, deviceSystem, knownHash);

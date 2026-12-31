@@ -1,3 +1,5 @@
+using Hbpos.Contracts.BalloonBookings;
+
 namespace Hbpos.Contracts.ScreenMessages;
 
 /// <summary>
@@ -30,6 +32,13 @@ public static class PosScreenMessageKinds
     public const string FaceHit = "face-hit";
 }
 
+/// <summary>轮询参数 caps 里除消息种类之外的能力声明。</summary>
+public static class PosScreenMessageCapabilities
+{
+    /// <summary>同一次轮询顺带返回待充气的气球预定；不声明的旧版收银端结果和指纹都不变。</summary>
+    public const string BalloonBooking = "booking";
+}
+
 public sealed record PosScreenMessageDto(
     string Id,
     string Body,
@@ -55,7 +64,10 @@ public sealed record PosScreenMessageSyncDto(
     bool Changed,
     string Hash,
     IReadOnlyList<PosScreenMessageDto>? Messages,
-    DateTimeOffset ServerTimeUtc);
+    DateTimeOffset ServerTimeUtc,
+    // 只有声明了 booking 能力才可能有值：本店过点的和未来 48 小时内的待充气预定，按取货时间从早到晚。
+    // Changed 为 true 而这里是 null，表示预定这次没查到（不是没有预定）：收银端保留手里的，等下一轮。
+    IReadOnlyList<BalloonBookingDto>? Bookings = null);
 
 /// <summary>
 /// 确认回执。收银员信息取本机当前登录的收银员，登录页（没人登录）确认时两项都为空。

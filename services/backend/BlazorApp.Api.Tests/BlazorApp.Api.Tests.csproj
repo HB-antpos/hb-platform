@@ -156,6 +156,7 @@
     <Compile Include="MailTranslationServiceTests.cs" />
     <Compile Include="MailTranslationTrialTests.cs" />
     <Compile Include="PosSettingsServiceTests.cs" />
+    <Compile Include="PosBalloonItemServiceTests.cs" />
     <Compile Include="PosmCashDailyCloseSourceTests.cs" />
     <Compile Include="PosmCashDailyCloseSourceSqlServerTests.cs" />
     <Compile Include="SchemaMigrationSqlServerIntegrationTests.cs" />

@@ -44,6 +44,8 @@ public sealed class PosSettingBindingsTests
                 [PosSettingKeys.CustomerDisplayAdvertisements] = true,
                 // 客显小票二维码本机默认关：升级后成功卡片上不会凭空多出按钮，也不会开始登记小票令牌。
                 [PosSettingKeys.CustomerDisplayReceiptQr] = false,
+                // 气球充气预定是新功能，没存过按关，由后台按店开启。
+                [PosSettingKeys.BalloonBookingEnabled] = false,
             },
             await ReadAllAsync(bindings));
     }
@@ -61,6 +63,7 @@ public sealed class PosSettingBindingsTests
     [InlineData(PosSettingKeys.ZellerUnmatchedRefund)]
     [InlineData(PosSettingKeys.CustomerDisplayAdvertisements)]
     [InlineData(PosSettingKeys.CustomerDisplayReceiptQr)]
+    [InlineData(PosSettingKeys.BalloonBookingEnabled)]
     public async Task Writing_one_key_flips_only_that_key_and_round_trips_both_ways(string key)
     {
         var bindings = CreateBindings(new MemoryRepository(), out _);

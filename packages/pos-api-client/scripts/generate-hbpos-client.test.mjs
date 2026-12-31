@@ -9,11 +9,11 @@ assert.equal(existsSync(snapshotPath), true, "缺少由 Hbpos.Api 测试宿主�
 assert.equal(existsSync(generatedPath), true, "缺少由 openapi-typescript 生成的 DTO 类型");
 
 const document = JSON.parse(readFileSync(snapshotPath, "utf8"));
-assert.equal(Object.keys(document.paths ?? {}).length, 143, "共享 OpenAPI 必须锁定当前 143 条路径");
+assert.equal(Object.keys(document.paths ?? {}).length, 152, "共享 OpenAPI 必须锁定当前 152 条路径");
 assert.equal(
   Object.keys(document.components?.schemas ?? {}).length,
-  344,
-  "共享 OpenAPI 必须锁定当前 344 个 schema",
+  358,
+  "共享 OpenAPI 必须锁定当前 358 个 schema",
 );
 
 for (const route of [
@@ -26,6 +26,16 @@ for (const route of [
   // 收银屏消息：收银端拉取待显示的消息、按住确认后回执。
   "/api/v1/stores/current/screen-messages/pending",
   "/api/v1/stores/current/screen-messages/{id}/ack",
+  // 气球充气预定：登记、查询、完成 / 撤回完成 / 延后 / 改时间 / 取消 / 补打，以及充气商品清单。
+  "/api/v1/stores/current/balloon-bookings",
+  "/api/v1/stores/current/balloon-bookings/search",
+  "/api/v1/stores/current/balloon-bookings/{id}/complete",
+  "/api/v1/stores/current/balloon-bookings/{id}/reopen",
+  "/api/v1/stores/current/balloon-bookings/{id}/snooze",
+  "/api/v1/stores/current/balloon-bookings/{id}/reschedule",
+  "/api/v1/stores/current/balloon-bookings/{id}/cancel",
+  "/api/v1/stores/current/balloon-bookings/{id}/reprint",
+  "/api/v1/stores/current/balloon-bookings/inflation-items",
   "/api/v1/app-updates/pos-ipad",
   // 安卓平板 OTA 决策（只认 AndroidTablet 设备，响应带 androidUpdateId）。
   "/api/v1/app-updates/pos-ipad/android-ota",

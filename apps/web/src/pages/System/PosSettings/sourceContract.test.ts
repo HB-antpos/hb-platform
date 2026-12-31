@@ -16,6 +16,8 @@ const storeDrawer = read(`${directory}/StoreDrawer.tsx`)
 const deviceDrawer = read(`${directory}/DeviceDrawer.tsx`)
 const changesModal = read(`${directory}/ChangesModal.tsx`)
 const confirmModal = read(`${directory}/ConfirmChangesModal.tsx`)
+const balloonTab = read(`${directory}/BalloonItemsTab.tsx`)
+const balloonModal = read(`${directory}/AddBalloonItemsModal.tsx`)
 const parts = read(`${directory}/parts.tsx`)
 const logic = read(`${directory}/logic.ts`)
 const css = read(`${directory}/posSettings.css`)
@@ -29,11 +31,11 @@ const permissions = read('src/types/permissions.ts')
 const authTypes = read('src/types/auth.ts')
 const pkg = read('package.json')
 const navigation = read('../../services/backend/BlazorApp.Api/Services/NavigationService.cs')
-const pageSources = [page, globalTab, devicesTab, storeDrawer, deviceDrawer, changesModal, confirmModal, parts, logic]
+const pageSources = [page, globalTab, devicesTab, storeDrawer, deviceDrawer, changesModal, confirmModal, balloonTab, balloonModal, parts, logic]
 
 // 数据：只经服务层调用约定的接口，页面不直接写路径
 assert(service.includes("'/api/react/v1/pos-settings'"), '服务必须请求 api/react/v1/pos-settings')
-for (const path of ['catalog', 'global', 'stores', 'devices', 'changes']) {
+for (const path of ['catalog', 'global', 'stores', 'devices', 'changes', 'balloon-items']) {
   assert(service.includes(`url('${path}')`) || service.includes(`url(\`${path}`), `服务缺少 ${path} 接口`)
 }
 for (const source of pageSources) {
@@ -41,8 +43,8 @@ for (const source of pageSources) {
 }
 // 设置项清单以接口返回的 catalog 为准，页面不写死 9 个键的清单（文案映射在 parts.tsx 的 switch 里，不算清单）
 assert(page.includes('getPosSettingsCatalog') && page.includes('catalogData?.definitions'), '设置项清单来自 catalog 接口')
-for (const source of [page, globalTab, devicesTab, storeDrawer, deviceDrawer]) {
-  assert(!/['"](?:cashMovement|cashDrawer|returns|receipt|payment|maintenance|zeller)\.[A-Za-z]+['"]/.test(source), '页面组件不能写死设置项键')
+for (const source of [page, globalTab, devicesTab, storeDrawer, deviceDrawer, balloonTab, balloonModal]) {
+  assert(!/['"](?:cashMovement|cashDrawer|returns|receipt|payment|maintenance|zeller|balloonBooking)\.[A-Za-z]+['"]/.test(source), '页面组件不能写死设置项键')
 }
 
 // 保活页面：隐藏时不取数
@@ -88,16 +90,24 @@ assert(!read('src/pages/PosAdmin/DeviceRegistration/index.tsx').includes('posSet
 // 页头「修改记录」
 assert(page.includes('<ChangesModal') && page.includes("tr('historyButton')") && changesModal.includes('listPosSettingChanges({ limit: 50 }'), '页头修改记录按钮与弹窗')
 
-// 页面只有两个页签
-assert(page.includes("key: 'global'") && page.includes("key: 'devices'") && (page.match(/key: '/g) ?? []).length === 2, '只有「全局与门店」「设备」两个页签')
+// 页面只有三个页签
+assert(page.includes("key: 'global'") && page.includes("key: 'devices'") && page.includes("key: 'balloon'") && (page.match(/key: '/g) ?? []).length === 3, '只有「全局与门店」「设备」「充气商品」三个页签')
+
+// 充气商品清单：没有 Manage 只读；移除要确认；添加提交商品编码；同一个货号有几个商品时不给一键全选
+assert(page.includes("active && tab === 'balloon'"), '充气商品页签激活时才取清单')
+assert(balloonTab.includes('{canManage ? (') && balloonTab.includes('if (canManage) {'), '没有 Manage 时不显示添加和移除')
+assert(balloonTab.includes('<Popconfirm') && balloonTab.includes('onConfirm={() => remove(item)}'), '移除前必须确认')
+assert(balloonModal.includes('addPosBalloonItems(selected)') && balloonModal.includes('rowKey={(row) => row.productCode}'), '添加提交的是商品编码，不是货号')
+assert(balloonModal.includes('defaultBalloonSelection(') && balloonModal.includes('hideSelectAll: true') && balloonModal.includes('disabled: row.alreadyAdded'), '多家供应商的默认不勾、不能全选，已在清单里的不可选')
+assert(!page.includes('lazy('), '页签不能拆成 lazy 子组件')
 
 // 表格：只用 MeasuredTable，metricId 唯一
-const metricIds = [globalTab, devicesTab, storeDrawer, deviceDrawer, changesModal]
+const metricIds = [globalTab, devicesTab, storeDrawer, deviceDrawer, changesModal, balloonTab, balloonModal]
   .flatMap((source) => [...source.matchAll(/metricId="([^"]+)"/g)].map((match) => match[1]))
-assert(metricIds.length >= 6, '每张表都要有 metricId')
+assert(metricIds.length >= 8, '每张表都要有 metricId')
 assert(new Set(metricIds).size === metricIds.length, `metricId 必须唯一：${metricIds.join(',')}`)
 assert(metricIds.every((id) => id.startsWith('system.pos-settings.')), 'metricId 统一前缀 system.pos-settings.')
-for (const source of [globalTab, devicesTab, storeDrawer, deviceDrawer, changesModal]) {
+for (const source of [globalTab, devicesTab, storeDrawer, deviceDrawer, changesModal, balloonTab, balloonModal]) {
   assert(source.includes('<MeasuredTable'), '表格必须用 MeasuredTable')
   assert(!/import\s*\{[^}]*\bTable\b[^}]*\}\s*from\s*'antd'/.test(source), '不能直接从 antd 引入 Table')
 }

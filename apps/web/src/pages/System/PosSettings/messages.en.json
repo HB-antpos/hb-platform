@@ -5,7 +5,8 @@
     "historyButton": "Change history",
     "tabs": {
       "global": "Global & stores",
-      "devices": "Devices"
+      "devices": "Devices",
+      "balloon": "Balloon items"
     },
     "actions": {
       "retry": "Retry",
@@ -89,6 +90,10 @@
       "customerDisplayReceiptQr": {
         "name": "Receipt QR on customer display",
         "desc": "Adds a Show receipt QR button to the payment complete screen. The QR appears on the customer display only after the cashier taps it, so the customer can view and save the receipt on their phone; older POS versions ignore this setting"
+      },
+      "balloonBooking": {
+        "name": "Balloon inflation booking",
+        "desc": "Adds Book inflation to the payment complete screen (when the order has a balloon item) and to the special items page, and reminds the cashier before pick-up; older POS versions ignore this setting"
       }
     },
     "readOnlyNote": "You have view-only access and cannot change settings.",
@@ -148,6 +153,39 @@
       "empty": "No devices are registered in this store",
       "noStores": "No visible stores, so devices cannot be listed",
       "tableLabel": "Devices"
+    },
+    "balloon": {
+      "title": "Balloon item list",
+      "intro": "Book inflation appears on the payment complete screen only when the order has one of these items. All stores share this list. Registers pick up changes within a few minutes.",
+      "adminOnly": "This list affects every store. Only administrators can add or remove items.",
+      "add": "Add",
+      "colItemNumber": "Item no.",
+      "colName": "Name",
+      "colSupplier": "Supplier",
+      "colAddedBy": "Added by",
+      "colAddedAt": "Added at",
+      "noSupplier": "No supplier on record",
+      "count": "Items: {{count}}",
+      "empty": "No items in the list yet",
+      "tableLabel": "Balloon item list",
+      "remove": "Remove",
+      "removeConfirm": "Remove {{item}} from the list?",
+      "removeHint": "Book inflation will no longer appear for orders where this is the only balloon item.",
+      "removed": "Removed. Registers will update within a few minutes.",
+      "addTitle": "Add balloon items",
+      "inputLabel": "Paste item numbers, separated by new lines, spaces or commas. Up to {{limit}} at a time.",
+      "inputPlaceholder": "For example: L301, L307+, F45",
+      "lookup": "Find",
+      "tooMany": "You can look up {{limit}} item numbers at a time. You have {{count}}.",
+      "resultHint": "Item numbers with one match are ticked. If several products share an item number, none is ticked, so please choose.",
+      "colNote": "Note",
+      "tagMultiple": "{{count}} products share this item no. Please choose",
+      "tagAdded": "Already in the list",
+      "notFound": "Item numbers not found: {{items}}",
+      "noMatches": "No products found",
+      "addSelected": "Add selected ({{count}})",
+      "added": "Items added: {{count}}. Registers will update within a few minutes.",
+      "addedPartly": "Added: {{added}}. Already in the list: {{skipped}}. Deleted products, not added: {{invalid}}."
     },
     "deviceStatus": {
       "applied": "Up to date",

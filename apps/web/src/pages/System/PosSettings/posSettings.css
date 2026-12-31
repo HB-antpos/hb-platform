@@ -245,6 +245,11 @@
   margin-top: 12px;
 }
 
+/* 充气商品清单的添加按钮放在表格上面：清单有几十行，放底部要滚动才看得到。 */
+.pos-settings-balloon-actions {
+  margin: 0 0 10px;
+}
+
 .pos-settings-confirm-desc {
   margin: 0 0 8px;
   color: #344054;

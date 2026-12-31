@@ -8,13 +8,16 @@
  * - 大卡片（card）/ 消息条（strip）两种形态：
  *   新消息到达：空闲 → 大卡片，不空闲 → 消息条，都响一声；
  *   大卡片显示中变成不空闲 → 自动变消息条（不计次数）；
- *   点「先收银」→ 消息条，次数 +1；
- *   消息条状态下连续空闲满 30 秒 → 变回大卡片（只有紧急消息再响一声）。
+ *   这一单收完（付款完成、挂单、清空购物车）→ 立刻变回大卡片，没确认前每收完一单弹一次；
+ *   点「先收银」→ 消息条，次数 +1，收完下一单再弹；一直没有下一单，连续空闲满 30 秒也变回大卡片。
+ *   变回大卡片时只有紧急消息再响一声；刷卡进行中绝不弹。
  * - 紧急消息：没确认前每 60 秒响一次，刷卡进行中不响。
  * - 下一次拉取的列表里没有了（撤回、过期、同店别的设备已确认）→ 直接撤掉。
  */
 
-/** 消息条状态下，连续空闲满这么久自动变回大卡片。 */
+import type { ScreenMessageEnvironment } from "./screen-message-environment";
+
+/** 点「先收银」之后一直没有下一单：连续空闲满这么久自动变回大卡片。 */
 export const SCREEN_MESSAGE_IDLE_REBOUND_MS = 30_000;
 /** 紧急消息没确认前，每隔这么久响一次提示音。 */
 export const SCREEN_MESSAGE_URGENT_CHIME_INTERVAL_MS = 60_000;
@@ -77,6 +80,12 @@ export type ScreenMessageState = Readonly<{
   idleSinceMs: number | null;
   /** 当前这条是什么时候变成消息条的；大卡片时为 null。 */
   stripSinceMs: number | null;
+  /**
+   * 消息条状态下：一空闲就立刻变回大卡片，不等 30 秒。
+   * 收银中到的消息、因为收银让开的卡片，以及点「先收银」之后真的又收了一单，都是这样。
+   * 点「先收银」会清掉它：后台写库造成的短暂「不空闲」不能让卡片马上又弹回来。
+   */
+  reopenWhenIdle: boolean;
   /** 每条消息在本机被手动点「先收银」的次数。 */
   minimizeCounts: Readonly<Record<string, number>>;
   /** 上一次响提示音的时间；紧急消息的 60 秒间隔从它算起。 */
@@ -100,14 +109,17 @@ export type ScreenMessageEvent =
       /** 拿到结果这一刻采样的环境，新消息据此决定弹大卡片还是消息条。 */
       idle: boolean;
       cardBusy: boolean;
+      selling: boolean;
     }>
   | Readonly<{
       type: "environment-sampled";
       nowMs: number;
       idle: boolean;
       cardBusy: boolean;
+      /** 真的在收银：购物车有商品、在付款页或有没结清的付款（后台写库、打印小票不算）。 */
+      selling: boolean;
     }>
-  /** 定时推进：检查「空闲满 30 秒弹回」和「紧急消息每 60 秒响一次」。 */
+  /** 定时推进：检查「收完这一单 / 空闲满 30 秒弹回」和「紧急消息每 60 秒响一次」。 */
   | Readonly<{ type: "tick"; nowMs: number }>
   /** 点了「先收银」。 */
   | Readonly<{ type: "minimize-pressed"; nowMs: number }>
@@ -148,6 +160,7 @@ export function createInitialScreenMessageState(): ScreenMessageState {
     cardBusy: false,
     idleSinceMs: null,
     stripSinceMs: null,
+    reopenWhenIdle: false,
     minimizeCounts: Object.freeze({}),
     lastChimeAtMs: null,
     ack: null,
@@ -204,7 +217,7 @@ export function reduceScreenMessages(
       return onSyncReceived(state, event);
     case "environment-sampled":
       return advance(
-        applyEnvironment(state, event.idle, event.cardBusy, event.nowMs),
+        applyEnvironment(state, event, event.nowMs),
         event.nowMs,
         false,
       );
@@ -218,7 +231,12 @@ export function reduceScreenMessages(
         return { state, effects: NO_EFFECTS };
       }
       return {
-        state: { ...state, form: "card", stripSinceMs: null },
+        state: {
+          ...state,
+          form: "card",
+          stripSinceMs: null,
+          reopenWhenIdle: false,
+        },
         effects: NO_EFFECTS,
       };
     case "ack-started":
@@ -237,14 +255,21 @@ export function reduceScreenMessages(
 /**
  * 记下一次环境采样。
  * 空闲 → 不空闲：正显示大卡片就自动变消息条（不计入「先收银」次数），连续空闲计时清零；
- * 不空闲 → 空闲：从这一刻起算连续空闲。
+ * 不空闲 → 空闲：从这一刻起算连续空闲；
+ * 消息条状态下看到真的在收银：记下「收完就弹」。
  */
 function applyEnvironment(
-  state: ScreenMessageState,
-  idle: boolean,
-  cardBusy: boolean,
+  current: ScreenMessageState,
+  { cardBusy, idle, selling }: ScreenMessageEnvironment,
   nowMs: number,
 ): ScreenMessageState {
+  const state =
+    selling &&
+    !current.reopenWhenIdle &&
+    current.messages.length > 0 &&
+    current.form === "strip"
+      ? { ...current, reopenWhenIdle: true }
+      : current;
   if (state.idle === idle && state.cardBusy === cardBusy) return state;
   if (idle === state.idle) return { ...state, cardBusy };
   if (idle) {
@@ -256,7 +281,9 @@ function applyEnvironment(
     idle: false,
     cardBusy,
     idleSinceMs: null,
-    ...(collapse ? { form: "strip" as const, stripSinceMs: nowMs } : {}),
+    ...(collapse
+      ? { form: "strip" as const, stripSinceMs: nowMs, reopenWhenIdle: true }
+      : {}),
   };
 }
 
@@ -264,7 +291,7 @@ function onSyncReceived(
   state: ScreenMessageState,
   event: Extract<ScreenMessageEvent, { type: "sync-received" }>,
 ): ScreenMessageTransition {
-  let next = applyEnvironment(state, event.idle, event.cardBusy, event.nowMs);
+  let next = applyEnvironment(state, event, event.nowMs);
   if (event.serverTimeMs !== null && Number.isFinite(event.serverTimeMs)) {
     const clockOffsetMs = event.serverTimeMs - event.nowMs;
     if (clockOffsetMs !== next.clockOffsetMs) next = { ...next, clockOffsetMs };
@@ -290,17 +317,22 @@ function onSyncReceived(
   const headId = messages[0]?.id ?? null;
   let form = next.form;
   let stripSinceMs = next.stripSinceMs;
+  let reopenWhenIdle = next.reopenWhenIdle;
   const toIdleForm = () => {
     form = next.idle ? "card" : "strip";
     stripSinceMs = next.idle ? null : event.nowMs;
+    reopenWhenIdle = !next.idle;
   };
   if (headId === null) {
     form = "strip";
     stripSinceMs = null;
+    reopenWhenIdle = false;
   } else if (arrived.length > 0) {
     // 新消息到达：空闲 → 大卡片；不空闲 → 消息条。
     // 不空闲、而且店员正开着同一条的大卡片在看：不替他收起来，只响一声。
     if (next.idle || previousHeadId !== headId) toIdleForm();
+    // 同一条还缩在顶栏、后面又来了新的：空下来就弹，不等 30 秒。
+    else if (form === "strip") reopenWhenIdle = true;
   } else if (previousHeadId !== headId) {
     // 原来显示的那条被撤掉了（撤回、过期、别的设备已确认），换成下一条。
     toIdleForm();
@@ -315,6 +347,7 @@ function onSyncReceived(
     dismissedIds,
     form,
     stripSinceMs,
+    reopenWhenIdle,
     minimizeCounts,
     ack: next.ack !== null && next.ack.id === headId ? next.ack : null,
   };
@@ -337,6 +370,8 @@ function onMinimizePressed(
       form: "strip",
       // 「连续空闲满 30 秒」从缩起来这一刻重新算，不然点完马上又弹回来。
       stripSinceMs: nowMs,
+      // 还没开始下一单；采样到真的在收银时再置位。
+      reopenWhenIdle: false,
       minimizeCounts: { ...state.minimizeCounts, [head.id]: count },
     },
     effects: NO_EFFECTS,
@@ -372,11 +407,12 @@ function onAckFinished(
   if (headChanged) {
     next =
       messages.length > 0 && next.idle
-        ? { ...next, form: "card", stripSinceMs: null }
+        ? { ...next, form: "card", stripSinceMs: null, reopenWhenIdle: false }
         : {
             ...next,
             form: "strip",
             stripSinceMs: messages.length > 0 ? event.nowMs : null,
+            reopenWhenIdle: messages.length > 0,
           };
   }
   return advance(next, event.nowMs, false);
@@ -407,7 +443,7 @@ function dropExpiredFaceHits(
 
 /**
  * 按当前时间推进两条定时规则，并把这一步要不要响提示音合并成最多一声：
- * 1. 消息条 + 连续空闲满 30 秒 → 大卡片（只有紧急消息再响）；
+ * 1. 消息条 + 空闲（这一单刚收完，或连续空闲满 30 秒）→ 大卡片（只有紧急消息再响）；
  * 2. 列表里还有紧急消息：距上次响满 60 秒再响一次，刷卡进行中不响（刷完下一次推进时补响）。
  */
 function advance(
@@ -423,12 +459,19 @@ function advance(
   if (
     next.form === "strip" &&
     next.idle &&
-    next.idleSinceMs !== null &&
-    next.stripSinceMs !== null &&
-    nowMs - Math.max(next.idleSinceMs, next.stripSinceMs) >=
-      SCREEN_MESSAGE_IDLE_REBOUND_MS
+    !next.cardBusy &&
+    (next.reopenWhenIdle ||
+      (next.idleSinceMs !== null &&
+        next.stripSinceMs !== null &&
+        nowMs - Math.max(next.idleSinceMs, next.stripSinceMs) >=
+          SCREEN_MESSAGE_IDLE_REBOUND_MS))
   ) {
-    next = { ...next, form: "card", stripSinceMs: null };
+    next = {
+      ...next,
+      form: "card",
+      stripSinceMs: null,
+      reopenWhenIdle: false,
+    };
     if (head.isUrgent) chime = true;
   }
 

@@ -716,4 +716,6 @@
   <data name="settings.posSettings.item.customerDisplayAdvertisements.description" xml:space="preserve"><value>When off, the customer display shows only the cart and ads are not fetched</value></data>
   <data name="settings.posSettings.item.customerDisplayReceiptQr.title" xml:space="preserve"><value>Receipt QR on customer display</value></data>
   <data name="settings.posSettings.item.customerDisplayReceiptQr.description" xml:space="preserve"><value>Adds a Show receipt QR button after payment. The QR appears on the customer display only after it is tapped, so the customer can view and save the receipt on their phone</value></data>
+  <data name="settings.posSettings.item.balloonBooking.title" xml:space="preserve"><value>Balloon inflation booking</value></data>
+  <data name="settings.posSettings.item.balloonBooking.description" xml:space="preserve"><value>Adds a booking button after payment when the sale has inflation items, and reminds every till before pick-up</value></data>
 </root>

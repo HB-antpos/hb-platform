@@ -196,33 +196,74 @@ public sealed class ScreenMessageBoardTests
     }
 
     [Fact]
-    public void Strip_reopens_as_card_after_thirty_seconds_of_continuous_idle_without_sound()
+    public void A_message_that_arrived_during_a_sale_opens_the_moment_the_sale_ends_without_another_sound()
     {
         var board = new ScreenMessageBoard();
         board.ApplyServerList([Message("m1")], T0, isIdle: false);
-
-        // 空闲从第 10 秒开始算。
-        board.Tick(T0.AddSeconds(10), isIdle: true, isCardPaymentInProgress: false);
-        var before = board.Tick(T0.AddSeconds(39), isIdle: true, isCardPaymentInProgress: false);
+        board.Tick(T0.AddSeconds(1), isIdle: false, isCardPaymentInProgress: false);
         Assert.Equal(ScreenMessageForm.Strip, board.Form);
-        Assert.False(before.PlaySound);
 
-        var reopened = board.Tick(T0.AddSeconds(40), isIdle: true, isCardPaymentInProgress: false);
+        var effects = board.Tick(T0.AddSeconds(2), isIdle: true, isCardPaymentInProgress: false);
 
         Assert.Equal(ScreenMessageForm.Card, board.Form);
-        Assert.False(reopened.PlaySound);
+        Assert.False(effects.PlaySound);
+        Assert.Equal(0, board.GetMinimizeCount("m1"));
     }
 
     [Fact]
-    public void Any_activity_restarts_the_thirty_second_idle_window()
+    public void A_sale_that_ends_before_the_first_tick_after_the_message_arrived_still_opens_it_at_once()
     {
         var board = new ScreenMessageBoard();
         board.ApplyServerList([Message("m1")], T0, isIdle: false);
 
-        board.Tick(T0.AddSeconds(10), isIdle: true, isCardPaymentInProgress: false);
-        board.Tick(T0.AddSeconds(30), isIdle: false, isCardPaymentInProgress: false);
-        board.Tick(T0.AddSeconds(31), isIdle: true, isCardPaymentInProgress: false);
-        board.Tick(T0.AddSeconds(60), isIdle: true, isCardPaymentInProgress: false);
+        board.Tick(T0.AddMilliseconds(300), isIdle: true, isCardPaymentInProgress: false);
+
+        Assert.Equal(ScreenMessageForm.Card, board.Form);
+    }
+
+    [Fact]
+    public void An_unconfirmed_message_comes_back_after_every_sale()
+    {
+        var board = new ScreenMessageBoard();
+        board.ApplyServerList([Message("m1")], T0, isIdle: true);
+
+        for (var sale = 0; sale < 3; sale++)
+        {
+            // 扫第一件商品：让开；收完：马上回来。
+            board.Tick(T0.AddMinutes(sale).AddSeconds(5), isIdle: false, isCardPaymentInProgress: false);
+            Assert.Equal(ScreenMessageForm.Strip, board.Form);
+            board.Tick(T0.AddMinutes(sale).AddSeconds(30), isIdle: true, isCardPaymentInProgress: false);
+            Assert.Equal(ScreenMessageForm.Card, board.Form);
+        }
+
+        Assert.Equal(0, board.GetMinimizeCount("m1"));
+    }
+
+    [Fact]
+    public void Serve_first_then_a_sale_opens_the_card_as_soon_as_that_sale_ends()
+    {
+        var board = new ScreenMessageBoard();
+        board.ApplyServerList([Message("m1")], T0, isIdle: true);
+        board.Minimize(T0.AddSeconds(1));
+
+        // 点了「先收银」、还没开始扫：不马上弹回来。
+        board.Tick(T0.AddSeconds(5), isIdle: true, isCardPaymentInProgress: false);
+        Assert.Equal(ScreenMessageForm.Strip, board.Form);
+
+        board.Tick(T0.AddSeconds(10), isIdle: false, isCardPaymentInProgress: false);
+        board.Tick(T0.AddSeconds(18), isIdle: true, isCardPaymentInProgress: false);
+
+        Assert.Equal(ScreenMessageForm.Card, board.Form);
+        Assert.Equal(1, board.GetMinimizeCount("m1"));
+    }
+
+    [Fact]
+    public void Nothing_opens_over_a_card_payment_that_is_still_in_progress()
+    {
+        var board = new ScreenMessageBoard();
+        board.ApplyServerList([Message("m1")], T0, isIdle: false);
+
+        board.Tick(T0.AddSeconds(60), isIdle: true, isCardPaymentInProgress: true);
         Assert.Equal(ScreenMessageForm.Strip, board.Form);
 
         board.Tick(T0.AddSeconds(61), isIdle: true, isCardPaymentInProgress: false);
@@ -255,6 +296,18 @@ public sealed class ScreenMessageBoardTests
         board.Minimize(T0.AddSeconds(1));
 
         var effects = board.Tick(T0.AddSeconds(31), isIdle: true, isCardPaymentInProgress: false);
+
+        Assert.Equal(ScreenMessageForm.Card, board.Form);
+        Assert.True(effects.PlaySound);
+    }
+
+    [Fact]
+    public void Urgent_message_sounds_when_the_card_opens_after_a_sale()
+    {
+        var board = new ScreenMessageBoard();
+        board.ApplyServerList([Message("m1", urgent: true)], T0, isIdle: false);
+
+        var effects = board.Tick(T0.AddSeconds(20), isIdle: true, isCardPaymentInProgress: false);
 
         Assert.Equal(ScreenMessageForm.Card, board.Form);
         Assert.True(effects.PlaySound);

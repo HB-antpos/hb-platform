@@ -24,19 +24,24 @@ public sealed class PosSettingMergerTests
     }
 
     [Fact]
-    public void Merge_三层都没设置时沿用本机值_只有现金进出有缺省关()
+    public void Merge_三层都没设置时沿用本机值_只有两个新功能有缺省关()
     {
         var merged = PosSettingMerger.Merge(null, null, null);
 
-        // 现金存入 / 取出是新功能，本机没有对应设置：缺省按「关」。
-        Assert.Equal(new PosSettingEffective(false, PosSettingSources.Default), merged[PosSettingKeys.CashMovementEnabled]);
+        // 现金存入 / 取出、气球充气预定是新功能，本机没有对应设置：缺省按「关」。
+        string[] newKeys = [PosSettingKeys.CashMovementEnabled, PosSettingKeys.BalloonBookingEnabled];
+        foreach (var key in newKeys)
+        {
+            Assert.Equal(new PosSettingEffective(false, PosSettingSources.Default), merged[key]);
+        }
+
         // 其余项没设置 = 收银机沿用本机自己的值，绝不能被服务端当成「关」覆盖掉。
-        foreach (var definition in PosSettingCatalog.All.Where(item => item.Key != PosSettingKeys.CashMovementEnabled))
+        foreach (var definition in PosSettingCatalog.All.Where(item => !newKeys.Contains(item.Key)))
         {
             Assert.Equal(new PosSettingEffective(null, PosSettingSources.None), merged[definition.Key]);
         }
 
-        Assert.Equal([PosSettingKeys.CashMovementEnabled], PosSettingMerger.Managed(merged).Keys);
+        Assert.Equal(newKeys, PosSettingMerger.Managed(merged).Keys);
     }
 
     [Fact]
@@ -127,6 +132,33 @@ public sealed class PosSettingMergerTests
     }
 
     [Fact]
+    public void 气球充气预定开关_WPF与大屏平板有_手持端没有_没设置时按关_可按店开()
+    {
+        var definition = PosSettingCatalog.Find(PosSettingKeys.BalloonBookingEnabled);
+
+        Assert.NotNull(definition);
+        Assert.Equal("balloonBooking.enabled", definition.Key);
+        Assert.Equal([PosSettingClientKinds.Wpf, PosSettingClientKinds.Ipad], definition.ClientKinds);
+        Assert.False(definition.DefaultWhenUnset);
+        Assert.True(definition.IsNew);
+
+        var store = Layer((PosSettingKeys.BalloonBookingEnabled, true));
+        foreach (var kind in new[] { PosSettingClientKinds.Wpf, PosSettingClientKinds.Ipad })
+        {
+            Assert.Equal(
+                new PosSettingEffective(false, PosSettingSources.Default),
+                PosSettingMerger.Merge(null, null, null, kind)[PosSettingKeys.BalloonBookingEnabled]);
+            Assert.Equal(
+                new PosSettingEffective(true, PosSettingScopes.Store),
+                PosSettingMerger.Merge(null, store, null, kind)[PosSettingKeys.BalloonBookingEnabled]);
+        }
+
+        Assert.DoesNotContain(
+            PosSettingKeys.BalloonBookingEnabled,
+            PosSettingMerger.Merge(null, store, null, PosSettingClientKinds.Handheld).Keys);
+    }
+
+    [Fact]
     public void 凌晨自动休眠开关_只有WPF有_三层都没设置时沿用本机值()
     {
         var definition = PosSettingCatalog.Find(PosSettingKeys.AutoHibernate);
@@ -210,12 +242,14 @@ public sealed class PosSettingMergerTests
     }
 
     [Fact]
-    public void Catalog_键唯一且现金进出是唯一的新增项()
+    public void Catalog_键唯一且新增项只有现金进出和气球充气预定()
     {
         var keys = PosSettingCatalog.All.Select(item => item.Key).ToList();
 
         Assert.Equal(keys.Count, keys.Distinct().Count());
-        Assert.Equal([PosSettingKeys.CashMovementEnabled], PosSettingCatalog.All.Where(item => item.IsNew).Select(item => item.Key));
+        Assert.Equal(
+            [PosSettingKeys.CashMovementEnabled, PosSettingKeys.BalloonBookingEnabled],
+            PosSettingCatalog.All.Where(item => item.IsNew).Select(item => item.Key));
         Assert.All(PosSettingCatalog.All, item => Assert.NotEmpty(item.ClientKinds));
     }
 }

@@ -5,7 +5,8 @@
     "historyButton": "修改记录",
     "tabs": {
       "global": "全局与门店",
-      "devices": "设备"
+      "devices": "设备",
+      "balloon": "充气商品"
     },
     "actions": {
       "retry": "重试",
@@ -89,6 +90,10 @@
       "customerDisplayReceiptQr": {
         "name": "客显小票二维码",
         "desc": "开启后付款完成页出现「显示小票二维码」按钮，收银员点了客显才显示，顾客扫码可在手机上查看和保存小票；旧版收银端不识别此项"
+      },
+      "balloonBooking": {
+        "name": "气球充气预定",
+        "desc": "开启后付款完成页（订单里有充气商品时）和特殊商品页出现「充气预定」，并在取货前提醒收银员充气；旧版收银端不识别此项"
       }
     },
     "readOnlyNote": "你只有查看权限，不能修改设置。",
@@ -148,6 +153,39 @@
       "empty": "这家门店还没有注册设备",
       "noStores": "没有可见的门店，无法查看设备",
       "tableLabel": "设备列表"
+    },
+    "balloon": {
+      "title": "充气商品清单",
+      "intro": "订单里有这些商品时，收银机的付款完成页才会出现「充气预定」。全部门店共用这一份清单，收银机几分钟内自动同步。",
+      "adminOnly": "清单会影响所有门店，只有管理员可以添加和移除。",
+      "add": "添加",
+      "colItemNumber": "货号",
+      "colName": "名称",
+      "colSupplier": "供应商",
+      "colAddedBy": "加入人",
+      "colAddedAt": "加入时间",
+      "noSupplier": "供应商未登记",
+      "count": "共 {{count}} 个商品",
+      "empty": "清单里还没有商品",
+      "tableLabel": "充气商品清单",
+      "remove": "移除",
+      "removeConfirm": "把 {{item}} 从清单里移除？",
+      "removeHint": "移除后，订单里只有这个商品时，不再出现「充气预定」。",
+      "removed": "已移除，收银机几分钟内同步",
+      "addTitle": "添加充气商品",
+      "inputLabel": "粘贴货号，用换行、空格或逗号分开，一次最多 {{limit}} 个",
+      "inputPlaceholder": "例如：L301, L307+, F45",
+      "lookup": "查找",
+      "tooMany": "一次最多查找 {{limit}} 个货号，现在有 {{count}} 个",
+      "resultHint": "只对应一个商品的货号已经勾上；同一个货号有几个商品的没有勾，请自己选。",
+      "colNote": "说明",
+      "tagMultiple": "{{count}} 个商品都是这个货号，请选择",
+      "tagAdded": "已在清单里",
+      "notFound": "没有找到这些货号：{{items}}",
+      "noMatches": "没有找到商品",
+      "addSelected": "添加选中的 {{count}} 个",
+      "added": "已添加 {{count}} 个商品，收银机几分钟内同步",
+      "addedPartly": "添加了 {{added}} 个；{{skipped}} 个原来就在清单里；{{invalid}} 个已被删除，没有加入"
     },
     "deviceStatus": {
       "applied": "已应用最新",

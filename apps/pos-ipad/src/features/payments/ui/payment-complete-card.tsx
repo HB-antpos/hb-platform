@@ -25,7 +25,7 @@ import { createPosStyles, posColors, usePosThemeVersion } from "@/ui/theme";
 
 export type PaymentReceiptPrintOutcome = "completed" | "unknown" | "failed";
 
-type PaymentReceiptPrintState = "idle" | "printing" | PaymentReceiptPrintOutcome;
+export type PaymentReceiptPrintState = "idle" | "printing" | PaymentReceiptPrintOutcome;
 
 /**
  * 「显示小票二维码」按钮的控制面（由路由层接好开关、客显状态与运行时服务后传入）。
@@ -80,27 +80,16 @@ const METHOD_ICON: Record<
 };
 
 /**
- * 「支付完成」卡片：付款完成后盖在收银页购物车的位置，键盘和功能键照常可用。
- * 只放收银员当下要用的：找零、已收金额、打印小票、小票二维码、扫码继续。
+ * 「打印小票」按钮的状态：同一时间只发一次；换单或卸载后，迟到的结果一律作废。
+ * 「支付完成」卡片和收银屏消息卡片顶部的「刚收那单」共用。
  */
-export function PaymentCompleteCard({
-  locale,
-  onPrintReceipt,
-  orderGuid,
-  receiptQr,
-  style,
-  summary,
-}: Readonly<{
-  locale: PaymentLocale;
-  onPrintReceipt?(orderGuid: string): Promise<PaymentReceiptPrintOutcome>;
-  orderGuid: string;
-  receiptQr?: PaymentReceiptQrControl;
-  style?: StyleProp<ViewStyle>;
-  summary: PaymentCompleteSummary;
-}>) {
-  usePosThemeVersion();
-  const compact = usePosViewport().height < COMPACT_VIEWPORT_HEIGHT;
-  const t = (key: PaymentCopyKey) => paymentText(locale, key);
+export function useCompletedReceiptPrint(
+  orderGuid: string,
+  onPrintReceipt?: (orderGuid: string) => Promise<PaymentReceiptPrintOutcome>,
+): Readonly<{
+  printState: PaymentReceiptPrintState;
+  printReceipt(): Promise<void>;
+}> {
   const [printState, setPrintState] = useState<PaymentReceiptPrintState>("idle");
   const printInFlightRef = useRef(false);
   const printGenerationRef = useRef(0);
@@ -143,6 +132,35 @@ export function PaymentCompleteCard({
       }
     }
   };
+  return { printState, printReceipt: handlePrintReceipt };
+}
+
+/**
+ * 「支付完成」卡片：付款完成后盖在收银页购物车的位置，键盘和功能键照常可用。
+ * 只放收银员当下要用的：找零、已收金额、打印小票、小票二维码、扫码继续。
+ */
+export function PaymentCompleteCard({
+  locale,
+  onPrintReceipt,
+  orderGuid,
+  receiptQr,
+  style,
+  summary,
+}: Readonly<{
+  locale: PaymentLocale;
+  onPrintReceipt?(orderGuid: string): Promise<PaymentReceiptPrintOutcome>;
+  orderGuid: string;
+  receiptQr?: PaymentReceiptQrControl;
+  style?: StyleProp<ViewStyle>;
+  summary: PaymentCompleteSummary;
+}>) {
+  usePosThemeVersion();
+  const compact = usePosViewport().height < COMPACT_VIEWPORT_HEIGHT;
+  const t = (key: PaymentCopyKey) => paymentText(locale, key);
+  const { printReceipt, printState } = useCompletedReceiptPrint(
+    orderGuid,
+    onPrintReceipt,
+  );
 
   const hasCash = summary.tenderedCents > 0;
   const buttonSize = compact ? "button" : "large";
@@ -271,7 +289,7 @@ export function PaymentCompleteCard({
             icon="printer-outline"
             label={t("action.printReceipt")}
             onPress={() => {
-              void handlePrintReceipt();
+              void printReceipt();
             }}
             size={buttonSize}
             sound="tap"
@@ -342,7 +360,7 @@ function StatusLine({
   );
 }
 
-function printStateColor(
+export function printStateColor(
   state: Exclude<PaymentReceiptPrintState, "idle">,
 ): string {
   switch (state) {

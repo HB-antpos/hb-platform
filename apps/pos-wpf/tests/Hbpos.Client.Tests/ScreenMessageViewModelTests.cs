@@ -202,6 +202,37 @@ public sealed class ScreenMessageViewModelTests
     }
 
     [Fact]
+    public async Task When_a_sale_ends_the_card_opens_with_that_sale_on_top_and_gives_way_to_the_next_scan()
+    {
+        var harness = new Harness();
+        harness.Shell.IsIdle = false;
+        harness.Service.EnqueueList(Message("m1"));
+        await harness.ViewModel.PollAsync();
+        Assert.True(harness.ViewModel.IsStripVisible);
+        Assert.False(harness.ViewModel.HasCompletedSale);
+
+        // 付款完成：收银主页显示刚收完的那一单，购物车清空触发一次推进。
+        var sale = new PaymentSuccessViewModel();
+        harness.Shell.CompletedSale = sale;
+        harness.Shell.IsIdle = true;
+        harness.Shell.RaiseActivityChanged();
+
+        Assert.True(harness.ViewModel.IsCardVisible);
+        Assert.Same(sale, harness.ViewModel.CompletedSale);
+        Assert.True(harness.ViewModel.HasCompletedSale);
+        Assert.Single(harness.Feedback.Cues);
+
+        // 扫下一位顾客的第一件商品：卡片让开，刚收那单也跟着收起。
+        harness.Shell.CompletedSale = null;
+        harness.Shell.IsIdle = false;
+        harness.Shell.RaiseActivityChanged();
+
+        Assert.True(harness.ViewModel.IsStripVisible);
+        Assert.Null(harness.ViewModel.CompletedSale);
+        Assert.Equal(0, harness.ViewModel.CurrentMinimizeCount);
+    }
+
+    [Fact]
     public async Task Strip_turns_back_into_the_card_after_thirty_idle_seconds_without_a_sound()
     {
         var harness = new Harness();
@@ -903,6 +934,8 @@ public sealed class ScreenMessageViewModelTests
         public bool IsIdle { get; set; } = true;
 
         public bool IsCardPaymentInProgress { get; set; }
+
+        public PaymentSuccessViewModel? CompletedSale { get; set; }
 
         public ScreenMessageCashier? CurrentCashier { get; set; } = new("C001", "Alice");
 

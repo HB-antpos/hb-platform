@@ -24,7 +24,7 @@ public static class PosSettingClientKinds
 
 /// <summary>
 /// 生效值的来源：global / store / device 是对应层级设置的；default 是三层都没设置、但该项没有本机对应设置，
-/// 由服务端给定的缺省值（目前只有「现金存入 / 取出」，默认关）；none 表示三层都没设置、收银机沿用本机自己的值。
+/// 由服务端给定的缺省值（目前是「现金存入 / 取出」和「气球充气预定」，都默认关）；none 表示三层都没设置、收银机沿用本机自己的值。
 /// </summary>
 public static class PosSettingSources
 {
@@ -58,6 +58,12 @@ public static class PosSettingKeys
     /// 顾客扫码可在手机上查看 / 保存电子小票。关闭时按钮不出现，收银流程与客显都和原来一样。
     /// </summary>
     public const string CustomerDisplayReceiptQr = "customerDisplay.receiptQr";
+
+    /// <summary>
+    /// 气球充气预定：开启后付款完成页（订单里有充气商品时）和特殊商品页出现「充气预定」，并在取货前提醒收银员充气。
+    /// 默认关，由后台按店开启。哪些算充气商品见 PosBalloonInflationItem（后台维护，全部门店共用）。
+    /// </summary>
+    public const string BalloonBookingEnabled = "balloonBooking.enabled";
 }
 
 /// <summary>一个可下发的设置项。DefaultWhenUnset 为 null 表示三层都没设置时收银机沿用本机值。</summary>
@@ -97,6 +103,8 @@ public static class PosSettingCatalog
         new(PosSettingKeys.CustomerDisplayAdvertisements, WpfOnly, null, false),
         // 本机设置里有对应开关（默认关）；三层都没设置沿用本机值（null），升级后行为不变。手持端没有客显，不下发。
         new(PosSettingKeys.CustomerDisplayReceiptQr, WpfAndIpad, null, false),
+        // 新功能：本机没有对应设置，三层都没设置时按「关」处理，由后台按店开启。手持端不做充气预定，不下发。
+        new(PosSettingKeys.BalloonBookingEnabled, WpfAndIpad, false, true),
     ];
 
     private static readonly Dictionary<string, PosSettingDefinition> ByKey =

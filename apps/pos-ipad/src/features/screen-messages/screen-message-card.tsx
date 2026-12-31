@@ -5,6 +5,10 @@ import { Image, ScrollView, StyleSheet, Text, View } from "react-native";
 
 import { HoldToConfirmButton } from "./hold-to-confirm-button";
 import {
+  ScreenMessageCompletedSaleBar,
+  type ScreenMessageCompletedSale,
+} from "./screen-message-completed-sale-bar";
+import {
   loadedFaceHitImages,
   ScreenMessageFaceHitBody,
   useFaceHitPhotos,
@@ -35,6 +39,8 @@ export type ScreenMessageCardProps = Readonly<{
   cashierName: string | null;
   /** 本机设备编号；还没读到为 null。 */
   deviceCode: string | null;
+  /** 刚收完的那一单：显示在卡片最上面。没有为 null。 */
+  completedSale?: ScreenMessageCompletedSale | null;
   /** 点「先收银」。 */
   onMinimize(): void;
   /** 按住满 2 秒。 */
@@ -59,6 +65,7 @@ const NO_IMAGES: readonly ScreenMessageImage[] = [];
 export function ScreenMessageCard({
   ageMinutes,
   cashierName,
+  completedSale = null,
   deviceCode,
   loadPhoto,
   onConfirm,
@@ -125,6 +132,9 @@ export function ScreenMessageCard({
           style={styles.card}
           testID="screen-message-card"
         >
+          {completedSale ? (
+            <ScreenMessageCompletedSaleBar sale={completedSale} />
+          ) : null}
           <View style={styles.header}>
             <View style={styles.badge}>
               <MaterialCommunityIcons

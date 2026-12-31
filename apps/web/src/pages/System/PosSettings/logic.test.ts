@@ -1,13 +1,16 @@
 import assert from 'node:assert/strict'
-import type { PosSettingDefinition, PosSettingStoreSummary } from '../../../types/posSettings'
+import type { PosBalloonItemCandidate, PosSettingDefinition, PosSettingStoreSummary } from '../../../types/posSettings'
 import { RequestError } from '../../../utils/request'
 import {
   applyProgress,
+  balloonLookupRows,
+  balloonNotFound,
   buildDraft,
   buildSaveValues,
   chooseEffective,
   choosePosSettingsErrorText,
   countOverriddenStores,
+  defaultBalloonSelection,
   describeChangeScope,
   deviceStatusTone,
   deviceVisibleDefinitions,
@@ -16,6 +19,7 @@ import {
   formatDateTime,
   globalEffective,
   layerEffective,
+  parseItemNumbers,
   reportedState,
   resolvePosSettingsError,
   storeOverrideEntries,
@@ -179,6 +183,31 @@ assert.equal(formatDateTime('2026-07-01T00:00:00Z'), '2026-07-01 10:00', '7 月�
 assert.equal(formatDateTime('2026-11-13T13:30:00+00:00'), '2026-11-14 00:30', '跨日')
 assert.equal(formatDateTime(null), '—')
 assert.equal(formatDateTime('not-a-date'), '—')
+
+// ---------------------------------------------------------------------------
+// 充气商品清单：粘贴解析、默认勾选
+// ---------------------------------------------------------------------------
+
+assert.deepEqual(
+  parseItemNumbers(' L307\nL307+，F45,f45\t2、3；Inflation-1;\r\nBalloonset30-1  '),
+  ['L307', 'L307+', 'F45', '2', '3', 'Inflation-1', 'Balloonset30-1'],
+  '换行、空格、中英文逗号、顿号、分号都能分开；不分大小写去重；L307 与 L307+ 是两个货号',
+)
+assert.deepEqual(parseItemNumbers(' \n , '), [])
+
+const candidate = (productCode: string, alreadyAdded = false): PosBalloonItemCandidate =>
+  ({ productCode, itemNumber: 'x', productName: null, supplierName: null, alreadyAdded })
+const lookupResults = [
+  { itemNumber: 'F45', matches: [candidate('P-F45')] },
+  { itemNumber: '2', matches: [candidate('P-2A'), candidate('P-2B', true), candidate('P-2C')] },
+  { itemNumber: 'L301', matches: [candidate('P-L301', true)] },
+  { itemNumber: 'NOPE', matches: [] },
+]
+const lookupRows = balloonLookupRows(lookupResults)
+assert.deepEqual(lookupRows.map((row) => [row.productCode, row.groupSize]), [['P-F45', 1], ['P-2A', 3], ['P-2B', 3], ['P-2C', 3], ['P-L301', 1]])
+// 一个货号对应几个商品的一律不默认勾选；已在清单里的也不勾。
+assert.deepEqual(defaultBalloonSelection(lookupRows), ['P-F45'])
+assert.deepEqual(balloonNotFound(lookupResults), ['NOPE'])
 
 // ---------------------------------------------------------------------------
 // 错误：403 显示后端 message

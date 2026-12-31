@@ -34,11 +34,20 @@ jest.mock("react-i18next", () => ({
 // 固定为白天：夜间窗口会把拉取放慢到 5 分钟，测试不能依赖运行时刻。
 const NOON = new Date(2026, 11, 9, 12, 0, 0);
 
-const IDLE: ScreenMessageEnvironment = { idle: true, cardBusy: false };
-const SELLING: ScreenMessageEnvironment = { idle: false, cardBusy: false };
+const IDLE: ScreenMessageEnvironment = {
+  idle: true,
+  cardBusy: false,
+  selling: false,
+};
+const SELLING: ScreenMessageEnvironment = {
+  idle: false,
+  cardBusy: false,
+  selling: true,
+};
 const CARD_IN_PROGRESS: ScreenMessageEnvironment = {
   idle: false,
   cardBusy: true,
+  selling: true,
 };
 
 let previousAppState: typeof AppState.currentState;
@@ -209,7 +218,7 @@ test("空闲时来新消息：弹大卡片并响一声；浮层低于更新提�
   expect(playChime).toHaveBeenCalledTimes(1);
 });
 
-test("收银中来新消息：只显示消息条并响一声；连续空闲满 30 秒后自动弹回大卡片，不再响", async () => {
+test("收银中来新消息：只显示消息条并响一声；这一单收完马上弹大卡片，不再响", async () => {
   environment = SELLING;
   fetchPending.mockResolvedValue(unchanged("h1"));
   fetchPending.mockResolvedValueOnce(listed([message("a")], "h1"));
@@ -225,13 +234,25 @@ test("收银中来新消息：只显示消息条并响一声；连续空闲满 3
   expect(screen.getByTestId("screen-message-strip")).toBeTruthy();
 
   environment = IDLE;
-  // 消息条状态每 3 秒核一次空闲；从核到空闲那一刻起再满 30 秒。
-  await advance(3_000);
-  await advance(SCREEN_MESSAGE_IDLE_REBOUND_MS - 2_000);
-  expect(screen.getByTestId("screen-message-strip")).toBeTruthy();
+  // 消息条状态每 3 秒核一次空闲：核到空闲就弹，不再等 30 秒。
   await advance(3_000);
   expect(screen.getByTestId("screen-message-card")).toBeTruthy();
   expect(playChime).toHaveBeenCalledTimes(1);
+});
+
+test("空闲时点「先收银」、之后没有下一单：满 30 秒才弹回大卡片", async () => {
+  fetchPending.mockResolvedValue(unchanged("h1"));
+  fetchPending.mockResolvedValueOnce(listed([message("a")], "h1"));
+  const screen = await render(<ScreenMessageHost {...props()} />);
+  await advance(0);
+  await act(async () => {
+    fireEvent.press(screen.getByTestId("screen-message-later"));
+  });
+
+  await advance(SCREEN_MESSAGE_IDLE_REBOUND_MS - 1_000);
+  expect(screen.getByTestId("screen-message-strip")).toBeTruthy();
+  await advance(1_000);
+  expect(screen.getByTestId("screen-message-card")).toBeTruthy();
 });
 
 test("大卡片显示中扫了第一件商品（变成不空闲）：自动变消息条，不计入收起次数", async () => {

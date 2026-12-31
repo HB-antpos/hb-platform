@@ -100,3 +100,38 @@ export interface PosSettingChangeQuery {
   scopeKey?: string
   limit?: number
 }
+
+// 充气商品清单（全部门店共用），与后端 PosBalloonItemDtos.cs 一一对应。商品一律用 productCode 识别：
+// 同一个货号可能属于好几家供应商，货号只用于录入和显示。
+
+export interface PosBalloonItem {
+  productCode: string
+  itemNumber: string | null
+  productName: string | null
+  /** null = 供应商没登记。 */
+  supplierName: string | null
+  addedAtUtc: string
+  addedByName: string
+}
+
+export interface PosBalloonItemCandidate {
+  productCode: string
+  itemNumber: string | null
+  productName: string | null
+  supplierName: string | null
+  /** 已经在清单里，不用再加。 */
+  alreadyAdded: boolean
+}
+
+/** 一个货号的查找结果：matches 为空 = 没找到；多于一个 = 好几个商品都是这个货号，由用户选。 */
+export interface PosBalloonItemLookup {
+  itemNumber: string
+  matches: PosBalloonItemCandidate[]
+}
+
+export interface AddPosBalloonItemsResult {
+  addedCount: number
+  skippedCount: number
+  /** 商品不存在或已删除、没有加入的商品编码。 */
+  invalidProductCodes: string[]
+}

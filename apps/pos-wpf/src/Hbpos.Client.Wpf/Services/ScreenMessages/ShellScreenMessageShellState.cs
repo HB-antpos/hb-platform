@@ -57,6 +57,11 @@ public sealed class ShellScreenMessageShellState : IScreenMessageShellState, IDi
         }
     }
 
+    public PaymentSuccessViewModel? CompletedSale =>
+        Main is { IsPosTerminalScreenActive: true, CachedPosTerminalScreen: { IsLastSaleVisible: true } terminal }
+            ? terminal.LastSale
+            : null;
+
     public ScreenMessageCashier? CurrentCashier
     {
         get

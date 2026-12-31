@@ -29,7 +29,8 @@ public sealed partial class SettingsViewModel
         [PosSettingKeys.AutoHibernate] = "autoHibernate",
         [PosSettingKeys.ZellerUnmatchedRefund] = "zellerUnmatchedRefund",
         [PosSettingKeys.CustomerDisplayAdvertisements] = "customerDisplayAdvertisements",
-        [PosSettingKeys.CustomerDisplayReceiptQr] = "customerDisplayReceiptQr"
+        [PosSettingKeys.CustomerDisplayReceiptQr] = "customerDisplayReceiptQr",
+        [PosSettingKeys.BalloonBookingEnabled] = "balloonBooking"
     };
 
     private readonly Dictionary<string, PosSettingRowViewModel> _posSettingRowsByKey = new(StringComparer.Ordinal);

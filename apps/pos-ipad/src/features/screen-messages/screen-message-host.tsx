@@ -7,6 +7,7 @@ import { AppState, StyleSheet, View } from "react-native";
 
 import type { ScreenMessagePort } from "./screen-message-api";
 import { ScreenMessageCard } from "./screen-message-card";
+import type { ScreenMessageCompletedSale } from "./screen-message-completed-sale-bar";
 import {
   UNKNOWN_SCREEN_MESSAGE_ENVIRONMENT,
   type ScreenMessageEnvironment,
@@ -33,7 +34,7 @@ export const SCREEN_MESSAGE_CARD_ENVIRONMENT_POLL_MS = 1_000;
 /** 消息条状态：和「可选更新等交易结束」一样每 3 秒核一次。 */
 export const SCREEN_MESSAGE_STRIP_ENVIRONMENT_POLL_MS = 3_000;
 
-/** 推进「空闲满 30 秒弹回」「紧急每 60 秒响一次」的节拍。 */
+/** 推进「收完这一单 / 空闲满 30 秒弹回」「紧急每 60 秒响一次」的节拍。 */
 const TICK_INTERVAL_MS = 1_000;
 /** 「N 分钟前」这类文字多久重算一次。 */
 const AGE_REFRESH_BUCKET_MS = 10_000;
@@ -56,7 +57,8 @@ export type ScreenMessageHostProps = Readonly<{
   /** 网络在线。离线时不拉取，屏幕上已有的消息保留。 */
   online: boolean;
   /**
-   * 读一次环境（是否空闲、是否刷卡中）。引用变化（例如切到付款页）时会立刻重读一次。
+   * 读一次环境（是否空闲、是否刷卡中、是否在收银）。
+   * 引用变化（例如切到付款页、刚收完一单）时会立刻重读一次，所以付款一完成就能弹。
    * 抛错按「不空闲」处理。
    */
   readEnvironment(): Promise<ScreenMessageEnvironment>;
@@ -66,6 +68,8 @@ export type ScreenMessageHostProps = Readonly<{
   deviceCode: string | null;
   /** 当前登录收银员；没人登录为 null。 */
   cashier: Readonly<{ id: string; name: string }> | null;
+  /** 收银页上正显示着的「刚收完的那一单」：大卡片会盖住它，所以在卡片顶部照样显示。没有为 null。 */
+  completedSale?: ScreenMessageCompletedSale | null;
   /** 回执里带的 App 版本号。 */
   appVersion: string | null;
   /** 响一声提示音。 */
@@ -80,6 +84,7 @@ export function ScreenMessageHost({
   appVersion,
   authorized,
   cashier,
+  completedSale = null,
   deviceCode,
   identityKey,
   online,
@@ -166,6 +171,8 @@ export function ScreenMessageHost({
             : {
                 idle: stateRef.current.idle,
                 cardBusy: stateRef.current.cardBusy,
+                // 这一轮没有现读：不能凭它说「在收银」。
+                selling: false,
               };
         if (cancelled) return;
         dispatch({
@@ -175,8 +182,7 @@ export function ScreenMessageHost({
           hash: sync.hash,
           messages: sync.messages,
           serverTimeMs: sync.serverTimeMs,
-          idle: environment.idle,
-          cardBusy: environment.cardBusy,
+          ...environment,
         });
       } catch {
         // 请求失败：屏幕上已有的消息原样保留，不清空，等下一轮再拉。
@@ -218,8 +224,7 @@ export function ScreenMessageHost({
         dispatch({
           type: "environment-sampled",
           nowMs: Date.now(),
-          idle: environment.idle,
-          cardBusy: environment.cardBusy,
+          ...environment,
         });
       });
     };
@@ -311,6 +316,7 @@ export function ScreenMessageHost({
         <ScreenMessageCard
           ageMinutes={ageMinutes}
           cashierName={cashier?.name ?? null}
+          completedSale={completedSale}
           deviceCode={deviceCode}
           // 换了一条消息就重新挂载：图片序号、按住进度都从头开始。
           key={view.message.id}

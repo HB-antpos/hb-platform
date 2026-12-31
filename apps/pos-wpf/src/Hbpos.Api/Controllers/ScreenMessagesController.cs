@@ -22,7 +22,7 @@ public sealed class ScreenMessagesController(IScreenMessageService service) : Co
     public async Task<ActionResult<ApiResult<PosScreenMessageSyncDto>>> Pending(
         [FromQuery] string? knownHash,
         CancellationToken cancellationToken,
-        // 收银端声明自己支持的消息种类，逗号分隔；旧版不带。
+        // 收银端声明自己支持的消息种类和附带内容（如气球预定），逗号分隔；旧版不带。
         [FromQuery] string? caps = null)
     {
         var storeCode = User.FindFirstValue(DeviceAuthConstants.StoreCodeClaim);
@@ -34,13 +34,15 @@ public sealed class ScreenMessagesController(IScreenMessageService service) : Co
                 "门店或设备认证声明缺失"));
         }
 
+        var capabilities = caps?.Split(',', StringSplitOptions.TrimEntries) ?? [];
         var sync = await service.GetPendingAsync(
             storeCode,
             deviceCode,
             User.FindFirstValue(DeviceAuthConstants.DeviceSystemClaim),
             knownHash,
             cancellationToken,
-            supportsFaceHit: caps?.Split(',', StringSplitOptions.TrimEntries).Contains(PosScreenMessageKinds.FaceHit) == true);
+            supportsFaceHit: capabilities.Contains(PosScreenMessageKinds.FaceHit),
+            supportsBalloonBooking: capabilities.Contains(PosScreenMessageCapabilities.BalloonBooking));
         return Ok(ApiResult<PosScreenMessageSyncDto>.Ok(sync));
     }
 

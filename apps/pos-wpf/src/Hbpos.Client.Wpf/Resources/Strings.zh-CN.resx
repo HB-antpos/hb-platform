@@ -5557,7 +5557,7 @@
   <data name="screenMessage.unconfirmed.hours" xml:space="preserve"><value>{0} 小时没人确认</value></data>
   <data name="screenMessage.unconfirmed.days" xml:space="preserve"><value>{0} 天没人确认</value></data>
   <data name="screenMessage.card.later" xml:space="preserve"><value>先收银</value></data>
-  <data name="screenMessage.card.laterHint" xml:space="preserve"><value>消息缩到底部状态栏，不会消失</value></data>
+  <data name="screenMessage.card.laterHint" xml:space="preserve"><value>缩到底部状态栏，收完下一单再弹</value></data>
   <data name="screenMessage.card.hold" xml:space="preserve"><value>按住 2 秒，确认已看到</value></data>
   <data name="screenMessage.card.holding" xml:space="preserve"><value>继续按住…</value></data>
   <data name="screenMessage.card.confirming" xml:space="preserve"><value>正在确认…</value></data>
@@ -5576,7 +5576,7 @@
   <data name="screenMessage.faceHit.notProbability" xml:space="preserve"><value>不等于是同一个人的概率</value></data>
   <data name="screenMessage.faceHit.instruction" xml:space="preserve"><value>先看两张照片是不是同一个人。拿不准就告诉店长。</value></data>
   <data name="screenMessage.faceHit.noRefusal" xml:space="preserve"><value>系统不会自动拒绝服务。</value></data>
-  <data name="screenMessage.faceHit.laterHint" xml:space="preserve"><value>照片收起，提醒缩到底部状态栏</value></data>
+  <data name="screenMessage.faceHit.laterHint" xml:space="preserve"><value>照片收起，收完下一单再弹</value></data>
   <data name="screenMessage.faceHit.ackNoticeCashier" xml:space="preserve"><value>确认后记录：{0} 在 {1} 看到了</value></data>
   <data name="screenMessage.faceHit.note" xml:space="preserve"><value>是不是同一个人，由店长在手机上判断</value></data>
   <data name="screenMessage.faceHit.photoRetry" xml:space="preserve"><value>照片没加载出来，点一下重试</value></data>
