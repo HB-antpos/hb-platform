@@ -6857,6 +6857,108 @@ IF COL_LENGTH(N'dbo.PricingStrategyDetail', N'StartRetailPrice') IS NOT NULL
     }
 
     [SchemaMigrationSqlServerFact]
+    public async Task 贺卡填报任务新表_可重复执行_只授仓库经理_取消过的授权不加回_真实服务并发发送只成功一个_识别漂移()
+    {
+        await using var databases = await IsolatedSchemaDatabases.CreateAsync();
+        var main = databases.MainConnectionString;
+        async Task<int> ErrorAsync(string sql) =>
+            (await Assert.ThrowsAsync<SqlException>(() => ExecuteNonQueryAsync(main, sql))).Number;
+        Assert.Equal(53330, await ErrorAsync(SeasonalCardTaskSchema.VerifySql));
+        // 权限表不存在时也能跑，补建以后门禁要拦住缺码。
+        await ExecuteNonQueryAsync(main, SeasonalCardTaskSchema.ApplySql);
+        await ExecuteNonQueryAsync(main, SeasonalCardTaskSchema.VerifySql);
+
+        var db = databases.CreateMainContext().Db;
+        db.CodeFirst.InitTables<SysPermission, SysRolePermission, Role>();
+        Assert.Equal(53334, await ErrorAsync(SeasonalCardTaskSchema.VerifySql));
+        foreach (var name in new[] { "WarehouseManager", "StoreManager", "Admin" })
+        {
+            await db.Insertable(new Role { RoleGUID = name, RoleName = name, IsActive = true }).ExecuteCommandAsync();
+        }
+        await ExecuteNonQueryAsync(main, SeasonalCardTaskSchema.ApplySql);
+        const string grants = "SELECT COUNT(*) FROM dbo.HBwebSysRolePermissions WHERE PermissionCode = N'SeasonalCards.Tasks.Manage'";
+        Assert.Equal(1, await ScalarIntAsync(main, grants + " AND RoleGuid = N'WarehouseManager'"));
+        await ExecuteNonQueryAsync(main, "UPDATE dbo.HBwebSysRolePermissions SET IsDeleted = 1;");
+        await ExecuteNonQueryAsync(main, SeasonalCardTaskSchema.ApplySql);
+        await ExecuteNonQueryAsync(main, SeasonalCardTaskSchema.VerifySql);
+        Assert.Equal(1, await ScalarIntAsync(main, grants));
+
+        // 真实服务跑在真实表上：两个人同时点发送，每一轮都只成功一个，另一个拿到明确提示。
+        db.CodeFirst.InitTables(typeof(User), typeof(Store), typeof(UserStore), typeof(UserRole), typeof(AppPushDevice));
+        db.CodeFirst.InitTables(typeof(HBLocalSupplier), typeof(SeasonalCardRemainingSubmission));
+        await db.Insertable(new Store { StoreGUID = "s1", StoreCode = "1013", StoreName = "Orion", IsActive = true }).ExecuteCommandAsync();
+        await db.Insertable(new User { UserGUID = "amy", Username = "amy", FullName = "Amy Lee", Email = "amy@example.com", PasswordHash = "h", IsActive = true }).ExecuteCommandAsync();
+        await db.Insertable(new UserRole { UserGUID = "amy", RoleGUID = "StoreManager" }).ExecuteCommandAsync();
+        await db.Insertable(new UserStore { UserStoreGUID = "us1", UserGUID = "amy", StoreGUID = "s1", IsPrimary = true }).ExecuteCommandAsync();
+        await db.Insertable(new HBLocalSupplier { Guid = "sup", LocalSupplierCode = "SUP-A", Name = "Bloom", Status = 1 }).ExecuteCommandAsync();
+        var publisher = new PosMessageRecordingPublisher();
+        var clock = new SeasonalCardTaskClock(new DateTimeOffset(2027, 1, 4, 1, 0, 0, TimeSpan.Zero));
+        BlazorApp.Api.Services.React.SeasonalCardTaskNotifier Notifier(SqlSugarContext context) =>
+            new(context, publisher, NullLogger<BlazorApp.Api.Services.React.SeasonalCardTaskNotifier>.Instance, clock);
+        BlazorApp.Api.Services.React.SeasonalCardTaskReactService Service()
+        {
+            var context = databases.CreateMainContext();
+            return new(context, new IsolatedMigrationCurrentUserService(), null!, Notifier(context), new ConfigurationBuilder().Build(),
+                NullLogger<BlazorApp.Api.Services.React.SeasonalCardTaskReactService>.Instance, clock);
+        }
+        var request = new BlazorApp.Shared.DTOs.SaveSeasonalCardTaskDto
+        {
+            CardType = BlazorApp.Shared.DTOs.SeasonalCardType.Christmas, DueDate = "2027-01-11", Message = "Please count the shelf.",
+            LocalSupplierCodes = ["SUP-A"], StoreCodes = ["1013"],
+        };
+        var taskGuid = string.Empty;
+        for (var round = 0; round < 5; round++)
+        {
+            var results = await Task.WhenAll(Enumerable.Range(0, 4).Select(_ => Task.Run(() => Service().CreateAsync(request))));
+            taskGuid = Assert.Single(results, item => item.Success).Data!.Task.TaskGuid;
+            Assert.All(results.Where(item => !item.Success), item => Assert.Equal("TASK_ALREADY_ACTIVE", item.ErrorCode));
+            if (round < 4)
+            {
+                Assert.True((await Service().CloseAsync(taskGuid)).Success);
+            }
+        }
+        Assert.Equal(5, await ScalarIntAsync(main, "SELECT COUNT(*) FROM dbo.SeasonalCardTask"));
+        // 没成功的那几个整笔回滚，没有留下孤儿行。
+        Assert.Equal(5, await ScalarIntAsync(main, "SELECT COUNT(*) FROM dbo.SeasonalCardTaskStore"));
+        Assert.Equal(5, await ScalarIntAsync(main, "SELECT COUNT(*) FROM dbo.SeasonalCardTaskSupplier"));
+
+        // 上面的并发也可能被发送前的查询先拦住；这里绕过查询直接写第二条进行中的任务，确认数据库自己会挡，且能被认成「重复」。
+        var duplicate = await Assert.ThrowsAnyAsync<Exception>(() => db.Insertable(new SeasonalCardTask
+        {
+            TaskGuid = "dup", SeasonYear = 2026, CardType = BlazorApp.Shared.DTOs.SeasonalCardType.Christmas, DueDate = new DateTime(2027, 1, 11),
+            SentAtUtc = new DateTime(2027, 1, 4), SentByUserGuid = "u", SentByName = "u",
+        }).ExecuteCommandAsync());
+        Assert.True(BlazorApp.Api.Features.Notifications.SqlErrorClassifier.IsUniqueViolation(duplicate));
+
+        // 清空留言、催办、自动提醒在真实列类型（date、datetime2、可空）上都写得进去。
+        request.Message = null;
+        request.DueDate = "2027-01-12";
+        var updated = await Service().UpdateAsync(taskGuid, request);
+        Assert.True(updated.Success, updated.Message);
+        Assert.Equal(1, await ScalarIntAsync(main, "SELECT COUNT(*) FROM dbo.SeasonalCardTask WHERE Status = N'Active' AND Message IS NULL AND DueDate = '20270112'"));
+        clock.Now = new DateTimeOffset(2027, 1, 8, 23, 1, 0, TimeSpan.Zero);
+        Assert.Equal(1, await Notifier(databases.CreateMainContext()).RunAutoAsync(CancellationToken.None));
+        Assert.Equal(0, await Notifier(databases.CreateMainContext()).RunAutoAsync(CancellationToken.None));
+        Assert.Equal(1, (await Service().RemindAsync(taskGuid, new BlazorApp.Shared.DTOs.RemindSeasonalCardTaskDto())).Data!.PendingStoreCount);
+        var options = (await Service().GetOptionsAsync()).Data!;
+        Assert.Equal(taskGuid, options.Holidays[0].ActiveTaskGuid);
+        Assert.True(Assert.Single(options.Stores).CanSend);
+
+        await ExecuteNonQueryAsync(main, "DROP INDEX UX_SeasonalCardTaskStore_Task_Store ON dbo.SeasonalCardTaskStore;");
+        Assert.Equal(53333, await ErrorAsync(SeasonalCardTaskSchema.VerifySql));
+        await ExecuteNonQueryAsync(main, "DROP INDEX UX_SeasonalCardTask_Active ON dbo.SeasonalCardTask;");
+        Assert.Equal(53332, await ErrorAsync(SeasonalCardTaskSchema.VerifySql));
+        await ExecuteNonQueryAsync(main, "ALTER TABLE dbo.SeasonalCardTask ALTER COLUMN Message nvarchar(50) NULL;");
+        Assert.Equal(53331, await ErrorAsync(SeasonalCardTaskSchema.VerifySql));
+    }
+
+    private sealed class SeasonalCardTaskClock(DateTimeOffset now) : TimeProvider
+    {
+        public DateTimeOffset Now { get; set; } = now;
+        public override DateTimeOffset GetUtcNow() => Now;
+    }
+
+    [SchemaMigrationSqlServerFact]
     public async Task 外箱箱码件数新表_可重复执行_真实服务可记可改_识别漂移()
     {
         await using var databases = await IsolatedSchemaDatabases.CreateAsync();

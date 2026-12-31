@@ -163,6 +163,12 @@ public static class AppNotificationTypes
     public const string PosMessageAcknowledged = "pos-message.acknowledged";
 
     /// <summary>
+    /// 贺卡填报任务：发给任务分店的店长（新任务、手动催办、截止前自动提醒），一人管几家店合并成一条。
+    /// 正文为英文，只含节日、分店名与截止日期。Data 带 taskGuid、cardType，只涉及一家店时再带 storeCode，App 点开进贺卡任务页。
+    /// </summary>
+    public const string SeasonalCardTask = "seasonal-card.task";
+
+    /// <summary>
     /// 群聊新消息。由群聊服务发起，只有系统推送、不进收件箱（见 IPushOnlyNotificationPublisher）；标题是群名，正文直接显示消息内容，
     /// 这是用户定的，所以不要把 <c>chat.</c> 加进推送敏感前缀。主库里的这份正文 7 天后删掉，见 ExpoPushSender。
     /// </summary>
