@@ -97,7 +97,7 @@ namespace BlazorApp.Api.Tests
                 ,typeof(AttendancePublicHolidayPay)
                 // 公假 / 带薪假现金金额手填：生产由迁移 20261120.001 创建；测试库同样用 CodeFirst。
                 ,typeof(AttendancePayPeriodCashOverride)
-                // 打卡「共用设备」标记按登录审计表反查同一台手机登录过的账号（见 AttendanceReactServiceDeviceFlagTests.cs）。
+                // 打卡「共用设备」标记按登录审计表和打卡表反查当天用过同一台手机的账号（见 AttendanceReactServiceDeviceFlagTests.cs）。
                 ,typeof(UserLoginDeviceRecord)
                 // 迟到早退记录：生产由迁移 20261226.001 创建；测试库用 CodeFirst 建同样的表。
                 ,typeof(AttendanceLatenessRecord)

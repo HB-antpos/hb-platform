@@ -23,8 +23,8 @@
       },
       "deviceFlag": {
         "shared": "Shared phone",
-        "sharedTip": "This phone has been signed in to {{count}} accounts in the last 90 days, so someone may be clocking in with a colleague's account. For review only: it also appears after a phone change or on a shared phone, so please check with the employee.",
-        "sharedAccounts": "Accounts signed in:",
+        "sharedTip": "{{count}} accounts signed in or clocked on this phone that day, so someone may be clocking in with a colleague's account. For review only: it also appears when a phone is borrowed or shared, so please check with the employee.",
+        "sharedAccounts": "Accounts used that day:",
         "sharedAccountName": "{{name}} ({{alt}})"
       },
       "meal": {

@@ -23,8 +23,8 @@
       },
       "deviceFlag": {
         "shared": "共用设备",
-        "sharedTip": "这台手机近 90 天内登录过 {{count}} 个账号，可能有人用同事的账号代打卡。仅供复核：换手机、共用手机也会出现，请与员工核实。",
-        "sharedAccounts": "登录过的账号：",
+        "sharedTip": "当天有 {{count}} 个账号在这台手机上登录或打卡，可能有人用同事的账号代打卡。仅供复核：借用、共用手机也会出现，请与员工核实。",
+        "sharedAccounts": "当天用过的账号：",
         "sharedAccountName": "{{name}}（{{alt}}）"
       },
       "meal": {

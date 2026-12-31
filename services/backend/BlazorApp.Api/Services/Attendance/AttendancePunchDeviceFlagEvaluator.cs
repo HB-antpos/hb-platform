@@ -8,38 +8,37 @@ namespace BlazorApp.Api.Services.Attendance;
 /// 打卡「共用设备」标记：防止有人登录同事账号替人打卡。
 ///
 /// 判断思路：手机端登录时会把本机安装 ID（HardwareId）写进 UserLoginDeviceRecord，打卡时也会带同一个 ID。
-/// 如果某台手机在打卡之前的 90 天里登录过 2 个及以上账号，就说明这台手机上出现过别人的账号，
-/// 这类打卡打上标记交给店长复核。只标记、不拦截：换手机、家人共用手机、一个人两个账号都会命中，
-/// 因此结果仅作为「需要看一眼」的线索，不能当作违规结论。
+/// 如果打卡当天（门店当地日期）同一台手机上用过 2 个及以上账号，这台手机当天的打卡都打上标记交给店长复核。
+/// 「用过」＝当天登录过，或当天用它打过卡：员工登录一次后会话可长期保持，只看登录记录会漏掉
+/// 「A 早就登录、今天先打自己的卡，再换 B 的账号打卡」的情形。
+/// 只看当天：以前偶尔借同事手机登录过一次，不会让之后的打卡一直带标记。
+/// 只标记、不拦截：共用手机、一个人两个账号仍会命中，因此结果仅作为「需要看一眼」的线索，不能当作违规结论。
 /// </summary>
 public static class AttendancePunchDeviceFlagEvaluator
 {
-    /// <summary>回看窗口：员工登录一次后会话可长期保持，窗口太短会漏掉「A 很久前登录、B 昨天才登录」的情形。</summary>
-    public static readonly TimeSpan LookBack = TimeSpan.FromDays(90);
-
-    /// <summary>打卡请求与登录记录由不同时钟生成，留 5 分钟容差，避免临界登录被漏算。</summary>
-    public static readonly TimeSpan ClockSkewTolerance = TimeSpan.FromMinutes(5);
-
     private const string AppLoginSource = "AppLogin";
     private const string DeviceLoginSource = "DeviceLogin";
+    /// <summary>证据来自打卡记录而不是登录审计表；只用来区分证据来源，不会写进数据库。</summary>
+    public const string PunchSource = "Punch";
     private const int QueryChunkSize = 500;
 
-    /// <summary>规则只需要的登录证据字段，避免把整行实体带进纯规则里。</summary>
-    public readonly record struct DeviceLoginEvidence(
+    /// <summary>规则只需要的设备使用证据字段（一次登录或一次打卡），避免把整行实体带进纯规则里。</summary>
+    public readonly record struct DeviceUsageEvidence(
         string HardwareId,
         string? UserGuid,
-        string LoginSource,
-        DateTime LoginAtUtc);
+        string Source,
+        DateTime UsedAtUtc);
 
     /// <summary>
-    /// 纯规则：返回该设备在打卡时刻之前出现过的不同账号（打卡人自己排第一，其余按最近登录时间倒序）；
+    /// 纯规则：返回打卡当天在该设备上用过的不同账号（打卡人自己排第一，其余按最近使用时间倒序）；
     /// 不足 2 个、没有设备 ID、或这是门店登记设备（设备登录）时返回 null，表示不标记。
     /// </summary>
     public static IReadOnlyList<string>? FindSharedAccounts(
         string? punchUserGuid,
         string? deviceId,
         DateTime punchTimeUtc,
-        IEnumerable<DeviceLoginEvidence> deviceLogins)
+        DateTime punchTimeLocal,
+        IEnumerable<DeviceUsageEvidence> deviceUsages)
     {
         var hardwareId = deviceId?.Trim();
         if (string.IsNullOrWhiteSpace(hardwareId) || string.IsNullOrWhiteSpace(punchUserGuid))
@@ -47,36 +46,39 @@ public static class AttendancePunchDeviceFlagEvaluator
             return null;
         }
 
-        var windowStart = punchTimeUtc - LookBack;
-        var windowEnd = punchTimeUtc + ClockSkewTolerance;
+        // 登录时间只有 UTC，用这次打卡自带的时差换算成门店当地日期再比较：直接比 UTC 日期会把早班和晚班拆到两天。
+        // 夏令时切换当天凌晨会有 1 小时误差，不影响营业时间内的打卡。
+        var storeOffset = punchTimeLocal - punchTimeUtc;
+        var punchDate = punchTimeLocal.Date;
         var punchUser = punchUserGuid.Trim();
-        // 除打卡人之外的账号 → 窗口内最近一次登录时间（排序用）。
+        // 除打卡人之外的账号 → 当天最近一次使用时间（排序用）。
         var otherAccounts = new Dictionary<string, DateTime>(StringComparer.OrdinalIgnoreCase);
 
-        foreach (var login in deviceLogins)
+        foreach (var usage in deviceUsages)
         {
-            if (!string.Equals(login.HardwareId?.Trim(), hardwareId, StringComparison.OrdinalIgnoreCase)
-                || login.LoginAtUtc > windowEnd)
+            var usedDate = (usage.UsedAtUtc + storeOffset).Date;
+            if (!string.Equals(usage.HardwareId?.Trim(), hardwareId, StringComparison.OrdinalIgnoreCase)
+                || usedDate > punchDate)
             {
                 continue;
             }
 
             // 门店登记设备（设备登录）本来就是多人共用，不是借账号，整台设备不标记。
-            // 设备登录很少发生，所以不受 90 天窗口限制：只要登录过一次就算。
-            if (string.Equals(login.LoginSource, DeviceLoginSource, StringComparison.Ordinal))
+            // 设备登录很少发生，所以不限当天：打卡当天或以前登录过一次就算。
+            if (string.Equals(usage.Source, DeviceLoginSource, StringComparison.Ordinal))
             {
                 return null;
             }
 
-            if (login.LoginAtUtc >= windowStart
-                && string.Equals(login.LoginSource, AppLoginSource, StringComparison.Ordinal)
-                && !string.IsNullOrWhiteSpace(login.UserGuid))
+            if (usedDate == punchDate
+                && usage.Source is AppLoginSource or PunchSource
+                && !string.IsNullOrWhiteSpace(usage.UserGuid))
             {
-                var account = login.UserGuid.Trim();
+                var account = usage.UserGuid.Trim();
                 if (!string.Equals(account, punchUser, StringComparison.OrdinalIgnoreCase)
-                    && (!otherAccounts.TryGetValue(account, out var latest) || login.LoginAtUtc > latest))
+                    && (!otherAccounts.TryGetValue(account, out var latest) || usage.UsedAtUtc > latest))
                 {
-                    otherAccounts[account] = login.LoginAtUtc;
+                    otherAccounts[account] = usage.UsedAtUtc;
                 }
             }
         }
@@ -94,8 +96,7 @@ public static class AttendancePunchDeviceFlagEvaluator
     /// <summary>
     /// 批量给打卡 DTO 填 <see cref="AttendancePunchDto.SharedDeviceAccountCount"/> 与
     /// <see cref="AttendancePunchDto.SharedDeviceAccounts"/>。
-    /// 只查一次登录记录（按设备 ID 分批 IN 查询，走 IX_UserLoginDeviceRecord_Hardware_LoginAt 索引）；
-    /// 有打卡被标记时再查一次用户表补姓名。
+    /// 登录记录和打卡记录各查一次（按设备 ID 分批 IN 查询）；有打卡被标记时再查一次用户表补姓名。
     /// </summary>
     public static async Task PopulateAsync(
         ISqlSugarClient db,
@@ -113,15 +114,16 @@ public static class AttendancePunchDeviceFlagEvaluator
             .Select(item => item.DeviceId!.Trim())
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToList();
-        var earliestStart = candidates.Min(item => item.PunchTimeUtc) - LookBack;
-        var latestEnd = candidates.Max(item => item.PunchTimeUtc) + ClockSkewTolerance;
+        // 查询只按前后各放宽 1 天粗筛，保证覆盖打卡当天的整个门店当地日；是否同一天由 FindSharedAccounts 精确判断。
+        var earliestStart = candidates.Min(item => item.PunchTimeUtc).AddDays(-1);
+        var latestEnd = candidates.Max(item => item.PunchTimeUtc).AddDays(1);
 
-        var evidence = new List<DeviceLoginEvidence>();
+        var evidence = new List<DeviceUsageEvidence>();
         foreach (var chunk in hardwareIds.Chunk(QueryChunkSize))
         {
             var ids = chunk.ToList();
-            // 设备登录不受回看窗口限制（见 FindSharedAccounts），所以窗口条件用 OR 放行它。
-            var rows = await db.Queryable<UserLoginDeviceRecord>()
+            // 设备登录不限当天（见 FindSharedAccounts），所以时间条件用 OR 放行它。
+            var logins = await db.Queryable<UserLoginDeviceRecord>()
                 .Where(item => !item.IsDeleted
                     && item.HardwareId != null
                     && ids.Contains(item.HardwareId)
@@ -129,11 +131,26 @@ public static class AttendancePunchDeviceFlagEvaluator
                     && (item.LoginAtUtc >= earliestStart || item.LoginSource == DeviceLoginSource))
                 .Select(item => new { item.HardwareId, item.UserGuid, item.LoginSource, item.LoginAtUtc })
                 .ToListAsync();
-            evidence.AddRange(rows.Select(row => new DeviceLoginEvidence(
+            evidence.AddRange(logins.Select(row => new DeviceUsageEvidence(
                 row.HardwareId!,
                 row.UserGuid,
                 row.LoginSource,
                 row.LoginAtUtc)));
+
+            // 打卡要从表里重新查，不能只看传进来的这批：页面按员工、状态或分店筛选时，同事的那条打卡不在列表里。
+            var devicePunches = await db.Queryable<AttendancePunch>()
+                .Where(item => !item.IsDeleted
+                    && item.DeviceId != null
+                    && ids.Contains(item.DeviceId)
+                    && item.PunchTimeUtc >= earliestStart
+                    && item.PunchTimeUtc <= latestEnd)
+                .Select(item => new { item.DeviceId, item.UserGuid, item.PunchTimeUtc })
+                .ToListAsync();
+            evidence.AddRange(devicePunches.Select(row => new DeviceUsageEvidence(
+                row.DeviceId!,
+                row.UserGuid,
+                PunchSource,
+                row.PunchTimeUtc)));
         }
 
         var byDevice = evidence
@@ -142,9 +159,9 @@ public static class AttendancePunchDeviceFlagEvaluator
 
         foreach (var punch in candidates)
         {
-            if (!byDevice.TryGetValue(punch.DeviceId!.Trim(), out var logins))
+            if (!byDevice.TryGetValue(punch.DeviceId!.Trim(), out var usages))
             {
-                // 这台设备没有任何登录记录（例如旧版 App 登录没带设备 ID）：证据不足，不标记。
+                // 这台设备在时间范围内没有任何登录或打卡证据：不标记。
                 continue;
             }
 
@@ -152,7 +169,8 @@ public static class AttendancePunchDeviceFlagEvaluator
                 punch.UserGuid,
                 punch.DeviceId,
                 punch.PunchTimeUtc,
-                logins);
+                punch.PunchTimeLocal,
+                usages);
             punch.SharedDeviceAccountCount = accounts?.Count;
             punch.SharedDeviceAccounts = accounts?
                 .Select(userGuid => new AttendanceSharedDeviceAccountDto { UserGuid = userGuid })

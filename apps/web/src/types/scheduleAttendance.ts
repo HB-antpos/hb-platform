@@ -184,7 +184,7 @@ export interface AttendanceAvailabilityDto {
   isUnavailable?: boolean
 }
 
-/** 登录过同一台打卡手机的账号（后端 AttendanceSharedDeviceAccountDto）；姓名三项与打卡记录的员工列同口径。 */
+/** 打卡当天用过同一台手机的账号（后端 AttendanceSharedDeviceAccountDto）；姓名三项与打卡记录的员工列同口径。 */
 export interface AttendanceSharedDeviceAccountDto {
   userGuid: string
   userName?: string
@@ -212,7 +212,7 @@ export interface AttendancePunchDto {
   deviceId?: string
   /**
    * 共用设备标记（后端 SharedDeviceAccountCount，仅店长查看打卡列表时有值）：
-   * 这台手机在打卡前 90 天内登录过几个账号。≥2 表示可能有人登录同事账号代打卡，是复核线索而非违规结论。
+   * 打卡当天（门店当地日期）这台手机上用过几个账号，登录或打卡都算。≥2 表示可能有人登录同事账号代打卡，是复核线索而非违规结论。
    */
   sharedDeviceAccountCount?: number
   /** 共用设备标记对应的账号名单，打卡人自己排第一；旧后端不返回时为空，只显示账号数。 */
