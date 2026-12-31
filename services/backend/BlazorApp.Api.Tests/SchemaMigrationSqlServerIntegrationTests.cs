@@ -2463,6 +2463,117 @@ IF COL_LENGTH(N'dbo.PricingStrategyDetail', N'StartRetailPrice') IS NOT NULL
     }
 
     [SchemaMigrationSqlServerFact]
+    public async Task WPF推送规则两张表_可重复执行不丢数据_真实服务保存匹配删除_唯一索引兜底_识别漂移()
+    {
+        await using var databases = await IsolatedSchemaDatabases.CreateAsync();
+        var main = databases.MainConnectionString;
+        async Task AssertVerifyFailsAsync(int expectedNumber) => Assert.Equal(expectedNumber, (await Assert.ThrowsAsync<SqlException>(
+            () => ExecuteNonQueryAsync(main, WpfUpdateRuleSchema.VerifySql))).Number);
+
+        await AssertVerifyFailsAsync(53350);
+        await ExecuteNonQueryAsync(main, WpfUpdateRuleSchema.ApplySql);
+        await ExecuteNonQueryAsync(main, WpfUpdateRuleSchema.VerifySql);
+
+        var mainContext = databases.CreateMainContext();
+        var posmContext = databases.CreatePosmContext();
+        var db = mainContext.Db;
+        db.CodeFirst.InitTables<
+            BlazorApp.Shared.Models.HBweb.WpfAppRelease,
+            BlazorApp.Shared.Models.HBweb.WpfUpdatePolicy,
+            BlazorApp.Shared.Models.HBweb.WpfUpdatePolicyTarget,
+            Store>();
+        posmContext.Db.CodeFirst.InitTables<POSM_设备注册信息表>();
+        var releaseService = new WpfAppReleaseService(
+            db, NullLogger<WpfAppReleaseService>.Instance, posmDb: posmContext.Db);
+        var service = new WpfAppReleaseTargetingService(releaseService, mainContext, posmContext);
+        foreach (var version in new[] { "1.0.0", "1.1.0", "1.2.0" })
+        {
+            Assert.True((await releaseService.CreateReleaseAsync(new()
+            {
+                Channel = "production",
+                Version = version,
+                FileName = $"hbpos-{version}.exe",
+                FileSize = 100,
+                Sha256 = new string('a', 64),
+                DownloadUrl = $"https://example.test/wpf/hbpos-{version}.exe",
+                InstallerType = "exe",
+            }, "tester")).Success);
+        }
+        await db.Insertable(new Store { StoreGUID = "store-bri", StoreCode = "BRI", StoreName = "Brisbane", IsActive = true, CreatedAt = DateTime.UtcNow }).ExecuteCommandAsync();
+        async Task<int> AddDeviceAsync(string hardwareId, string? appVersion) => await posmContext.Db.Insertable(new POSM_设备注册信息表
+        {
+            设备硬件识别码 = hardwareId,
+            系统设备编号 = $"POS-{hardwareId}",
+            分店代码 = "BRI",
+            设备类型 = "POS",
+            设备系统 = "Windows",
+            设备状态 = (int)DeviceStatus.启用,
+            设备授权码 = $"auth-{hardwareId}",
+            应用版本 = appVersion,
+            创建时间 = DateTime.UtcNow,
+        }).ExecuteReturnIdentityAsync();
+        var pinned = await AddDeviceAsync("a1", "1.0.0");
+        await AddDeviceAsync("a2", "1.2.0");
+        Assert.True((await service.SetPolicyAsync(new()
+        {
+            Channel = "production", TargetVersion = "1.1.0", MinimumSupportedVersion = "1.0.0",
+        }, "admin")).Success);
+
+        // 真实 SQL Server 上保存、列表（含机器名单的子查询）、匹配都能跑通。
+        var storeRule = await service.SaveRuleAsync("production", null, new()
+        {
+            Name = "Brisbane", TargetVersion = "1.2.0", MinimumSupportedVersion = "1.0.0",
+            TargetScope = "stores", TargetStoreGuids = ["STORE-BRI"],
+        }, "admin");
+        Assert.True(storeRule.Success, storeRule.Message);
+        var deviceRule = await service.SaveRuleAsync("production", null, new()
+        {
+            Name = "钉住一台", TargetVersion = "1.0.0", MinimumSupportedVersion = "1.0.0",
+            TargetScope = "devices", TargetDeviceRegistrationIds = [pinned],
+        }, "admin");
+        Assert.True(deviceRule.Success, deviceRule.Message);
+        var list = (await service.GetRulesAsync("production")).Data!;
+        Assert.Equal(new[] { "钉住一台", "Brisbane" }, list.Rules.Select(rule => rule.Name).ToArray());
+        Assert.Equal(1, list.Rules[0].Stats!.Latest);
+        Assert.Equal(1, list.Rules[1].Stats!.Latest);
+        Assert.Equal(0, list.DefaultPolicyStats!.Total);
+        Assert.False((await service.CheckUpdateAsync("production", "1.0.0", "a1", "auth-a1")).Data!.UpdateAvailable);
+        Assert.Equal("1.2.0", (await service.CheckUpdateAsync("production", "1.0.0", "a2", "auth-a2")).Data!.TargetVersion);
+        var conflict = await service.SaveRuleAsync("production", null, new()
+        {
+            Name = "重复", TargetVersion = "1.1.0", MinimumSupportedVersion = "1.0.0",
+            TargetScope = "stores", TargetStoreGuids = ["store-bri"],
+        }, "admin");
+        Assert.Equal("WPF_RULE_TARGET_CONFLICT", conflict.Code);
+
+        // 绕过服务直接写：同一渠道同一家分店 / 同一台机器的第二条目标被唯一索引拦住；二选一约束拦住两头都空。
+        var otherRuleId = Guid.NewGuid();
+        Assert.Equal(2601, (await Assert.ThrowsAsync<SqlException>(() => ExecuteNonQueryAsync(main,
+            $"INSERT INTO dbo.WpfUpdateRuleTarget (Id, RuleId, Channel, StoreGuid, DeviceRegistrationId, CreatedAtUtc) VALUES (NEWID(), '{otherRuleId}', N'production', N'store-bri', NULL, SYSUTCDATETIME());"))).Number);
+        Assert.Equal(2601, (await Assert.ThrowsAsync<SqlException>(() => ExecuteNonQueryAsync(main,
+            $"INSERT INTO dbo.WpfUpdateRuleTarget (Id, RuleId, Channel, StoreGuid, DeviceRegistrationId, CreatedAtUtc) VALUES (NEWID(), '{otherRuleId}', N'production', NULL, {pinned}, SYSUTCDATETIME());"))).Number);
+        Assert.Equal(547, (await Assert.ThrowsAsync<SqlException>(() => ExecuteNonQueryAsync(main,
+            $"INSERT INTO dbo.WpfUpdateRuleTarget (Id, RuleId, Channel, StoreGuid, DeviceRegistrationId, CreatedAtUtc) VALUES (NEWID(), '{otherRuleId}', N'production', NULL, NULL, SYSUTCDATETIME());"))).Number);
+        // 另一个渠道不受影响。
+        await ExecuteNonQueryAsync(main,
+            $"INSERT INTO dbo.WpfUpdateRuleTarget (Id, RuleId, Channel, StoreGuid, DeviceRegistrationId, CreatedAtUtc) VALUES (NEWID(), '{otherRuleId}', N'preview', N'store-bri', NULL, SYSUTCDATETIME());");
+
+        // 重复执行迁移不丢已有规则。
+        await ExecuteNonQueryAsync(main, WpfUpdateRuleSchema.ApplySql);
+        await ExecuteNonQueryAsync(main, WpfUpdateRuleSchema.VerifySql);
+        Assert.Equal(2, (await service.GetRulesAsync("production")).Data!.Rules.Count);
+        Assert.True((await service.DeleteRuleAsync("production", deviceRule.Data!.Id, false, "admin")).Success);
+        Assert.Equal("1.2.0", (await service.CheckUpdateAsync("production", "1.0.0", "a1", "auth-a1")).Data!.TargetVersion);
+
+        await ExecuteNonQueryAsync(main, "DROP INDEX UX_WpfUpdateRuleTarget_Channel_StoreGuid ON dbo.WpfUpdateRuleTarget;");
+        await AssertVerifyFailsAsync(53353);
+        await ExecuteNonQueryAsync(main, WpfUpdateRuleSchema.ApplySql);
+        await ExecuteNonQueryAsync(main, WpfUpdateRuleSchema.VerifySql);
+        await ExecuteNonQueryAsync(main, "ALTER TABLE dbo.WpfUpdateRule ALTER COLUMN Name nvarchar(50) NOT NULL;");
+        await AssertVerifyFailsAsync(53351);
+    }
+
+    [SchemaMigrationSqlServerFact]
     public async Task 收银屏消息五张表_可重复执行不丢数据_幂等键过滤唯一_权限码只入库一次_并识别漂移()
     {
         await using var databases = await IsolatedSchemaDatabases.CreateAsync();

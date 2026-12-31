@@ -188,6 +188,8 @@ internal sealed class SchemaMigrationCoordinator
     internal const string SeasonalCardTaskSupplierStoreMigrationId = "20261231.003-seasonal-card-task-supplier-store";
     // 充气商品清单（收银端气球充气预定用）：新建一张空表，要先于主 API 上线。
     internal const string PosBalloonInflationItemMigrationId = "20261231.004-pos-balloon-inflation-item";
+    // WPF 收银端推送的额外规则（指定分店 / 指定机器各走各的版本）：新建两张空表，要先于主 API 上线。
+    internal const string WpfUpdateRuleMigrationId = "20270101.001-wpf-update-rule";
     internal const string PosmMigrationId = "20260827.001-hbweb-posm-baseline";
     internal const string MobileDeviceActivationMigrationId =
         "20260831.001-mobile-device-activation";
@@ -794,6 +796,11 @@ internal sealed class SchemaMigrationCoordinator
             PosBalloonInflationItemMigrationId,
             static (runtime, cancellationToken) =>
                 runtime.ApplyPosBalloonInflationItemAsync(cancellationToken)
+        ),
+        new(
+            WpfUpdateRuleMigrationId,
+            static (runtime, cancellationToken) =>
+                runtime.ApplyWpfUpdateRuleAsync(cancellationToken)
         ),
     ];
 

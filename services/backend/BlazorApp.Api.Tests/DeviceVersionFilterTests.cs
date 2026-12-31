@@ -40,6 +40,8 @@ public sealed class DeviceVersionFilterTests : IDisposable
             InitKeyType = InitKeyType.Attribute,
         });
         _db.CodeFirst.InitTables<WpfAppRelease, WpfUpdatePolicy, WpfUpdatePolicyTarget, Store>();
+        // 额外推送规则的两张表：生产由迁移 20270101.001 创建，更新检查和快照每次都会读。
+        _db.CodeFirst.InitTables<WpfUpdateRule, WpfUpdateRuleTarget>();
         _releaseService = new WpfAppReleaseService(_db, NullLogger<WpfAppReleaseService>.Instance);
     }
 

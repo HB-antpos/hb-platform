@@ -25,6 +25,8 @@ public sealed class WpfAppReleaseTargetingServiceTests : IDisposable
         _mainDb = CreateSqliteClient(_mainDbPath);
         _posmDb = CreateSqliteClient(_posmDbPath);
         _mainDb.CodeFirst.InitTables<WpfAppRelease, WpfUpdatePolicy, WpfUpdatePolicyTarget, Store>();
+        // 额外推送规则的两张表：生产由迁移 20270101.001 创建，更新检查和快照每次都会读。
+        _mainDb.CodeFirst.InitTables<WpfUpdateRule, WpfUpdateRuleTarget>();
         _posmDb.CodeFirst.InitTables<POSM_设备注册信息表>();
     }
 
