@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { RefreshControl, ScrollView, StyleSheet, View } from "react-native";
-import { ActivityIndicator, Text, TextInput } from "react-native-paper";
+import { ActivityIndicator, Button, Text, TextInput } from "react-native-paper";
 import { BUSINESS_UI } from "@/components/ui/business-ui";
 import { HB_COLORS, HB_SPACING } from "@/shared/theme/tokens";
 import { resolveLocalizedErrorMessage } from "@/shared/i18n/error-message";
@@ -23,6 +23,7 @@ import {
   formatSeasonalCardShortDay,
   pickSeasonalCardDefaultHoliday,
   resolveSeasonalCardHolidayWindows,
+  resolveSeasonalCardTargetHoliday,
 } from "@/modules/seasonal-cards/holiday-window";
 import { reconcileSeasonalCardRecentSuppliers } from "@/modules/seasonal-cards/recent-suppliers";
 import {
@@ -33,6 +34,7 @@ import {
   buildSeasonalCardBatchPayload,
   buildSeasonalCardComboKey,
   buildSeasonalCardComparison,
+  clearSeasonalCardDraft,
   createSeasonalCardDraft,
   formatQuantityDiff,
   getSeasonalCardOptionsForType,
@@ -70,19 +72,33 @@ interface SelectedSupplier extends SeasonalCardSupplierOption {
   storeCode: string;
 }
 
+/** 从任务进来：节日、年份和供应商都由后台定好，不再让店长选。 */
+export interface SeasonalCardSubmitTarget {
+  seasonYear: number;
+  cardType: SeasonalCardType;
+  supplierCode: string;
+  supplierName: string;
+}
+
 /**
  * 填报视图：节日 + 供应商定位一个组合，整组填写 4 个价格的剩余数量后一次提交。
  * 只有开放窗口内（节日当天起 4 周）的节日可以填报，年份由窗口决定、只读。
  * 已填过的组合进入即预填上次数量；改过才能「覆盖提交」，并先弹对比确认。
+ * 传了 target（从任务进来）时不显示选择区，多一个「没有剩余」按钮。
  */
 export function SeasonalCardSubmitView({
   storeCode,
   canSubmit,
+  target,
   onNotify,
+  onSubmitted,
 }: {
   storeCode: string;
   canSubmit: boolean;
+  target?: SeasonalCardSubmitTarget;
   onNotify: (message: string) => void;
+  /** 提交成功后由调用方接手（任务里填完一家就返回任务页）；不传则留在本页并提示。 */
+  onSubmitted?: () => void;
 }) {
   const { t, language } = useAppTranslation(["seasonalCards", "common"]);
   const localeTag = useMemo(() => resolveLocaleTag(language), [language]);
@@ -102,10 +118,14 @@ export function SeasonalCardSubmitView({
   const [staleComboKey, setStaleComboKey] = useState<string | null>(null);
   // 提交进行中或刚被「抢先提交」拒绝时，基线变化只换对比基准，不覆盖用户已填的数量。
   const preserveEditsRef = useRef(false);
+  // 点「没有剩余」之前的草稿：在对比确认里点「返回修改」时恢复，误点不会丢掉数量。
+  const beforeClearRef = useRef<SeasonalCardDraft | null>(null);
 
-  const supplierCode = supplier && supplier.storeCode === storeCode ? supplier.supplierCode : "";
+  const supplierCode =
+    target?.supplierCode ??
+    (supplier && supplier.storeCode === storeCode ? supplier.supplierCode : "");
   const catalogQuery = useSeasonalCardCatalog(canSubmit);
-  const suppliersQuery = useSeasonalCardSuppliers(canSubmit);
+  const suppliersQuery = useSeasonalCardSuppliers(canSubmit && !target);
   const overviewQuery = useSeasonalCardOverview(
     { storeCode, seasonYear: currentYear, localSupplierCode: supplierCode },
     canSubmit
@@ -123,6 +143,9 @@ export function SeasonalCardSubmitView({
     [activeSuppliers, recent, storeCode]
   );
   const selectedSupplierName = useMemo(() => {
+    if (target) {
+      return target.supplierName;
+    }
     if (!supplierCode) {
       return "";
     }
@@ -133,12 +156,12 @@ export function SeasonalCardSubmitView({
       overviewQuery.data?.supplierName ||
       supplierCode
     );
-  }, [activeSuppliers, overviewQuery.data?.supplierName, supplier?.supplierName, supplierCode]);
+  }, [activeSuppliers, overviewQuery.data?.supplierName, supplier?.supplierName, supplierCode, target]);
 
   // 进入或切换分店：读取该分店「最近使用」，默认选中最近一次用的供应商。
   useEffect(() => {
     let cancelled = false;
-    if (!storeCode) {
+    if (!storeCode || target) {
       return undefined;
     }
     void loadSeasonalCardRecentSuppliers(storeCode).then((items) => {
@@ -157,7 +180,7 @@ export function SeasonalCardSubmitView({
     return () => {
       cancelled = true;
     };
-  }, [storeCode]);
+  }, [storeCode, target]);
 
   // 已停用的供应商（不在启用列表里）不能提交，自动清掉，提示重新选择。
   useEffect(() => {
@@ -175,10 +198,16 @@ export function SeasonalCardSubmitView({
     () => resolveSeasonalCardHolidayWindows(overview, localToday),
     [localToday, overview]
   );
-  const cardType = pickSeasonalCardDefaultHoliday(windows, pickedCardType);
+  const cardType = target
+    ? resolveSeasonalCardTargetHoliday(overview, target)
+    : pickSeasonalCardDefaultHoliday(windows, pickedCardType);
   const selectedWindow = windows.find((item) => item.cardType === cardType) ?? null;
   // 年份只读：取选中开放节日的归属年份（圣诞节窗口跨年时，1 月填的仍是上一年）。
-  const seasonYear = selectedWindow?.isOpen ? selectedWindow.seasonYear : null;
+  const seasonYear = target
+    ? target.seasonYear
+    : selectedWindow?.isOpen
+      ? selectedWindow.seasonYear
+      : null;
   const nextOpening = cardType == null ? findNextSeasonalCardOpening(windows) : null;
 
   const options = useMemo<SeasonalCardCatalogItem[]>(
@@ -294,11 +323,10 @@ export function SeasonalCardSubmitView({
     ]);
   };
 
-  const submit = async () => {
-    if (!activeDraft || !summary || cardType == null || seasonYear == null) {
+  const submit = async (snapshot = activeDraft) => {
+    if (!snapshot || !summary || cardType == null || seasonYear == null) {
       return;
     }
-    const snapshot = activeDraft;
     const isOverwrite = Boolean(snapshot.baseline);
     const submittedCombo = comboText;
     const supplierSnapshot = { supplierCode, supplierName: selectedSupplierName };
@@ -322,6 +350,10 @@ export function SeasonalCardSubmitView({
         );
       }
       preserveEditsRef.current = false;
+      if (onSubmitted) {
+        onSubmitted();
+        return;
+      }
       onNotify(
         isOverwrite
           ? t("messages.overwriteSuccess")
@@ -366,6 +398,7 @@ export function SeasonalCardSubmitView({
       return;
     }
     if (submitState === "overwrite") {
+      beforeClearRef.current = null;
       setConfirmVisible(true);
       return;
     }
@@ -373,6 +406,26 @@ export function SeasonalCardSubmitView({
       void submit();
     }
   };
+
+  // 「没有剩余」= 全部价格按 0 提交。没填过就直接提交；填过的先看「上次 → 本次」对比再确认。
+  const handleNoCardsLeft = () => {
+    if (!activeDraft) {
+      return;
+    }
+    const cleared = clearSeasonalCardDraft(activeDraft);
+    setDraft(cleared);
+    if (activeDraft.baseline) {
+      beforeClearRef.current = activeDraft;
+      setConfirmVisible(true);
+      return;
+    }
+    void submit(cleared);
+  };
+  // 已经输入了数量（多半是误点）或上次就是 0 张时不能点。
+  const noCardsLeftDisabled =
+    !activeDraft ||
+    isBusy ||
+    (baseline ? summary?.previousTotalQuantity === 0 : (summary?.totalQuantity ?? 0) > 0);
 
   const describeLine = (option: SeasonalCardCatalogItem, line: SeasonalCardDraftLine | null) => {
     if (!line) {
@@ -442,6 +495,9 @@ export function SeasonalCardSubmitView({
       ) : (
         <StatusBanner tone="warning" title={t("banner.filledTitle", params)} body={t("banner.filledBody")} />
       );
+    }
+    if (target) {
+      return null;
     }
     return (
       <StatusBanner
@@ -555,8 +611,9 @@ export function SeasonalCardSubmitView({
 
   // 底部固定栏只放供应商编码：供应商全名可能很长，换行后会把固定栏撑高、挤占填写区域；
   // 全名在上方供应商框、覆盖确认弹窗和提交提示里完整显示。
-  const summaryLine =
-    cardType == null || seasonYear == null
+  const summaryLine = target
+    ? selectedSupplierName
+    : cardType == null || seasonYear == null
       ? t("banner.noOpenTitle")
       : [
           String(seasonYear),
@@ -596,8 +653,10 @@ export function SeasonalCardSubmitView({
         {cardType == null ? (
           // 没有任何开放中的节日：放在最上方说明原因；不显示价格行和备注，底部按钮禁用。
           <View style={[BUSINESS_UI.section, styles.closedCard]}>
-            <Text style={styles.closedTitle}>{t("banner.noOpenTitle")}</Text>
-            {nextOpening ? (
+            <Text style={styles.closedTitle}>
+              {t(target ? "errors.windowClosed" : "banner.noOpenTitle")}
+            </Text>
+            {nextOpening && !target ? (
               <Text style={styles.closedNext}>
                 {t("banner.noOpenNext", {
                   holiday: getCardTypeLabel(nextOpening.cardType),
@@ -609,46 +668,62 @@ export function SeasonalCardSubmitView({
           </View>
         ) : null}
 
-        <View style={[BUSINESS_UI.section, styles.selectorCard]}>
-          {/* 年份只读：由选中的开放节日决定，不能手动切换。 */}
-          <View style={styles.yearBlock}>
-            <Text style={styles.yearLabel}>{t("form.seasonYear")}</Text>
-            <Text style={styles.yearValue}>{seasonYear != null ? String(seasonYear) : "—"}</Text>
-            <Text style={styles.yearHint}>{t("form.seasonYearAuto")}</Text>
+        {target ? null : (
+          <View style={[BUSINESS_UI.section, styles.selectorCard]}>
+            {/* 年份只读：由选中的开放节日决定，不能手动切换。 */}
+            <View style={styles.yearBlock}>
+              <Text style={styles.yearLabel}>{t("form.seasonYear")}</Text>
+              <Text style={styles.yearValue}>{seasonYear != null ? String(seasonYear) : "—"}</Text>
+              <Text style={styles.yearHint}>{t("form.seasonYearAuto")}</Text>
+            </View>
+            <HolidayGrid
+              title={t("form.cardType")}
+              items={holidayItems}
+              selected={cardType}
+              disabled={isBusy}
+              statusLabels={{
+                filled: t("status.filled"),
+                pending: t("status.pending"),
+                unknown: t("status.unknown"),
+              }}
+              onSelect={setPickedCardType}
+            />
+            <SupplierField
+              title={t("form.supplier")}
+              placeholder={t("form.selectSupplier")}
+              pickerTitle={t("form.supplierPickerTitle")}
+              searchPlaceholder={t("form.supplierSearchPlaceholder")}
+              cancelLabel={t("common:actions.cancel")}
+              recentLabel={t("form.recentSuppliers")}
+              selectedCode={supplierCode}
+              selectedName={selectedSupplierName}
+              suppliers={activeSuppliers ?? []}
+              recentSuppliers={recentSuppliers}
+              loadErrorMessage={suppliersQuery.isError ? t("messages.supplierLoadFailed") : null}
+              disabled={isBusy || !storeCode}
+              language={language}
+              onSelect={(option) => setSupplier({ ...option, storeCode })}
+            />
           </View>
-          <HolidayGrid
-            title={t("form.cardType")}
-            items={holidayItems}
-            selected={cardType}
-            disabled={isBusy}
-            statusLabels={{
-              filled: t("status.filled"),
-              pending: t("status.pending"),
-              unknown: t("status.unknown"),
-            }}
-            onSelect={setPickedCardType}
-          />
-          <SupplierField
-            title={t("form.supplier")}
-            placeholder={t("form.selectSupplier")}
-            pickerTitle={t("form.supplierPickerTitle")}
-            searchPlaceholder={t("form.supplierSearchPlaceholder")}
-            cancelLabel={t("common:actions.cancel")}
-            recentLabel={t("form.recentSuppliers")}
-            selectedCode={supplierCode}
-            selectedName={selectedSupplierName}
-            suppliers={activeSuppliers ?? []}
-            recentSuppliers={recentSuppliers}
-            loadErrorMessage={suppliersQuery.isError ? t("messages.supplierLoadFailed") : null}
-            disabled={isBusy || !storeCode}
-            language={language}
-            onSelect={(option) => setSupplier({ ...option, storeCode })}
-          />
-        </View>
+        )}
 
         {cardType == null ? null : (
           <>
             {renderBanner()}
+
+            {target ? (
+              <Button
+                mode="outlined"
+                icon="package-variant-remove"
+                disabled={noCardsLeftDisabled}
+                onPress={handleNoCardsLeft}
+                textColor={HB_COLORS.textSecondary}
+                style={styles.noCardsLeft}
+                contentStyle={styles.noCardsLeftContent}
+              >
+                {t("tasks.noCardsLeft")}
+              </Button>
+            ) : null}
 
             <View style={BUSINESS_UI.section}>
               <View style={styles.priceHeader}>
@@ -718,7 +793,14 @@ export function SeasonalCardSubmitView({
         note={t("confirm.note")}
         cancelLabel={t("confirm.back")}
         confirmLabel={t("confirm.confirm")}
-        onCancel={() => setConfirmVisible(false)}
+        onCancel={() => {
+          setConfirmVisible(false);
+          const beforeClear = beforeClearRef.current;
+          beforeClearRef.current = null;
+          if (beforeClear) {
+            updateDraft((current) => ({ ...beforeClear, baseline: current.baseline }));
+          }
+        }}
         onConfirm={() => void submit()}
       />
     </View>
@@ -749,6 +831,8 @@ const styles = StyleSheet.create({
   closedTitle: { fontSize: 15, lineHeight: 22, fontWeight: "600", color: HB_COLORS.textPrimary },
   closedNext: { fontSize: 14, lineHeight: 20, color: HB_COLORS.action, fontWeight: "600" },
   closedRule: { fontSize: 12, lineHeight: 18, color: HB_COLORS.textSecondary },
+  noCardsLeft: { borderRadius: 10, borderColor: HB_COLORS.outline, backgroundColor: HB_COLORS.white },
+  noCardsLeftContent: { minHeight: 48 },
   priceHeader: {
     paddingHorizontal: HB_SPACING.md,
     paddingTop: 14,

@@ -5,6 +5,7 @@ import {
   formatSeasonalCardShortDay,
   pickSeasonalCardDefaultHoliday,
   resolveSeasonalCardHolidayWindows,
+  resolveSeasonalCardTargetHoliday,
   type SeasonalCardHolidayWindow,
 } from "./holiday-window";
 import type { SeasonalCardOverview } from "./types";
@@ -134,3 +135,12 @@ assertEqual(findNextSeasonalCardOpening(legacy), null, "no closed holidays → n
 assertEqual(formatSeasonalCardShortDay("2026-12-25", "zh"), "12/25", "Chinese short day is M/D");
 assertEqual(formatSeasonalCardShortDay("2027-01-22", "en"), "22 Jan", "English short day avoids M/D ambiguity");
 assertEqual(formatSeasonalCardShortDay("", "zh"), "", "unknown dates format to empty");
+
+// ---- 从任务进来：节日已定好 ----
+const christmasTarget = { cardType: 1 as const, seasonYear: 2026 };
+const overviewWith = (isOpen: boolean, seasonYear: number) =>
+  ({ holidays: [{ cardType: 1, isOpen, seasonYear }] }) as unknown as SeasonalCardOverview;
+assertEqual(resolveSeasonalCardTargetHoliday(null, christmasTarget), 1, "treated as open until the overview arrives");
+assertEqual(resolveSeasonalCardTargetHoliday(overviewWith(true, 2026), christmasTarget), 1, "open window keeps the holiday");
+assertEqual(resolveSeasonalCardTargetHoliday(overviewWith(false, 2026), christmasTarget), null, "closed window can't be filled");
+assertEqual(resolveSeasonalCardTargetHoliday(overviewWith(true, 2027), christmasTarget), null, "next year's window is not this task");

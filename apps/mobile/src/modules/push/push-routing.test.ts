@@ -240,4 +240,12 @@ assert.deepEqual(resolvePushTarget("approval.decided", null), INBOX);
   }
 }
 
+// ───────── 贺卡填报任务 ─────────
+{
+  const data = { notificationId: "n1", type: "seasonal-card.task", taskGuid: "t", cardType: "1", storeCode: "1013" };
+  assert.deepEqual(resolvePushTarget(" seasonal-card.task ", data), { kind: "seasonal-cards", href: "/(shell)/seasonal-cards?storeCode=1013" });
+  assert.deepEqual(resolvePushTarget("seasonal-card.task"), { kind: "seasonal-cards", href: "/(shell)/seasonal-cards" }, "管几家店的没有 storeCode");
+  assert.deepEqual(resolvePushTarget("seasonal-card.other", data), INBOX);
+}
+
 console.log("push-routing.test.ts: ok");

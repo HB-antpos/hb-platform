@@ -2,6 +2,7 @@ import {
   buildSeasonalCardBatchPayload,
   buildSeasonalCardComboKey,
   buildSeasonalCardComparison,
+  clearSeasonalCardDraft,
   createSeasonalCardDraft,
   formatQuantityDiff,
   getSeasonalCardOptionsForType,
@@ -328,6 +329,23 @@ assertEqual(
   "errors.windowClosed",
   "closed window maps to its local message"
 );
+
+// ---- 「没有剩余」----
+const clearedDraft = clearSeasonalCardDraft(
+  createSeasonalCardDraft("cleared", options, batch("before-clear", [3, 0, 1, 2], 4.5, "keep me"))
+);
+const clearedPayload = buildSeasonalCardBatchPayload(
+  combo,
+  clearedDraft,
+  options
+);
+assertDeepEqual(
+  clearedPayload.items.map((item) => [item.remainingQuantity, item.customUnitPrice ?? null]),
+  [[0, null], [0, null], [0, null], [0, null]],
+  "no cards left submits 0 for every price"
+);
+assertEqual(clearedPayload.remark, "keep me", "no cards left keeps the remark");
+assertEqual(clearedPayload.expectedPreviousBatchGuid, "before-clear", "and still replaces the last submission");
 
 // ---- 价格标签 ----
 assertEqual(getSeasonalCardPriceDisplayLabel(4, "其他", "Other"), "Other", "other price uses the localized label");

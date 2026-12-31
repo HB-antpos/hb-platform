@@ -41,6 +41,10 @@ import { usePushRegistration } from "@/modules/push/use-push-registration";
 import { shouldHidePrimaryTabBar } from "@/modules/navigation/primary-navigation";
 import { usePriceTaskOverview } from "@/modules/price-updates/use-price-task-overview";
 import { PriceReminderHost } from "@/modules/price-reminder/PriceReminderHost";
+import { useSeasonalCardTaskFeed } from "@/modules/seasonal-cards/hooks";
+import { SEASONAL_CARDS_ROUTE_NAME } from "@/modules/seasonal-cards/routes";
+import { SeasonalCardTaskAlertHost } from "@/modules/seasonal-cards/TaskAlertHost";
+import { countPendingTaskStores, usesSeasonalCardTasks } from "@/modules/seasonal-cards/task-logic";
 import { FloatingLanguageButton } from "@/modules/floating-language";
 import { AccountSwitchHost } from "@/modules/account-switch";
 import { canViewContainerNewProducts } from "@/modules/container-new-products/access";
@@ -96,6 +100,7 @@ export default function ShellLayout() {
   const canCreateOrder = useAuthStore((state) => state.access.canCreateOrder);
   const isAdmin = useAuthStore((state) => state.access.isAdmin);
   const isWarehouseManager = useAuthStore((state) => state.access.isWarehouseManager);
+  const canSubmitSeasonalCards = useAuthStore((state) => state.access.canSubmitSeasonalCardRemaining);
   const isOrderUser = useAuthStore((state) => state.access.onlyOrder);
   const canReadUsers = useAuthStore((state) => state.access.hasPermission("Users.View"));
   const canReadRoles = useAuthStore((state) => state.access.hasPermission("Roles.View"));
@@ -538,6 +543,19 @@ export default function ShellLayout() {
       void refetchFaceHitUnread();
     }
   }, [appActive, faceHitUnreadEnabled, refetchFaceHitUnread]);
+  // 贺卡填报任务：首页红色数字和弹窗共用一份。只有店长有任务，服务端也只返回他可管理的分店。
+  const seasonalCardTasksEnabled =
+    navigationReady
+    && hasUserSession
+    && (isIosReviewSession || !iosReviewOfflineGuardActive)
+    && canSubmitSeasonalCards
+    && visibleRouteNames.has(SEASONAL_CARDS_ROUTE_NAME)
+    && usesSeasonalCardTasks({ isDeviceMode, isAdmin, isWarehouseManager, isReviewSession: isIosReviewSession });
+  const seasonalCardTasksQuery = useSeasonalCardTaskFeed({
+    userGuid: userGuid ?? "",
+    enabled: seasonalCardTasksEnabled,
+    appActive,
+  });
   // 员工操作日志圆点（红 / 橙，无数字）：失败时 react-query 保留上一次的数据；账号切换靠查询键里的账号编号隔离。
   const legacyLogBadgeEnabled = shouldFetchLogBadge({
     isAuthenticated,
@@ -705,6 +723,7 @@ export default function ShellLayout() {
         priceTasks: priceTaskOverview,
         refreshPriceTasks,
         newProductKindCount,
+        seasonalCardPendingCount: seasonalCardTasksEnabled ? countPendingTaskStores(seasonalCardTasksQuery.data) : 0,
         faceHitUnreadCount: faceHitUnreadEnabled ? (faceHitUnreadQuery.data ?? 0) : 0,
         legacyLogBadgeLevel: legacyLogBadgeEnabled ? resolveLogBadgeLevel(legacyLogBadgeQuery.data) : null,
         chatUnreadCount,
@@ -730,6 +749,15 @@ export default function ShellLayout() {
           suppressed={isIosReviewSession || iosReviewOfflineGuardActive}
           isAdmin={isAdmin}
           isDeviceMode={isDeviceMode}
+        />
+        {/* 贺卡填报任务：新任务、催办立刻弹，点「稍后」4 小时后再弹。和价格提醒不叠在一起；iOS 审核态不弹。 */}
+        <SeasonalCardTaskAlertHost
+          enabled={seasonalCardTasksEnabled && !isIosReviewSession}
+          userGuid={userGuid ?? ""}
+          tasks={seasonalCardTasksQuery.data}
+          dataUpdatedAt={seasonalCardTasksQuery.dataUpdatedAt}
+          isFetching={seasonalCardTasksQuery.isFetching}
+          waitingForPriceTasks={visibleRouteNames.has(PRICE_UPDATES_ROUTE) && !priceTaskOverview.ready}
         />
         {/* 对讲：打完上班卡弹一次「开启对讲」，在哪个页面都能弹。没有对讲的包、没有群聊权限时什么都不画。 */}
         <IntercomPrompt />
