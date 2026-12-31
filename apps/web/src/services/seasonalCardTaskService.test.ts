@@ -64,13 +64,14 @@ const rawTask = {
   ],
 }
 const rawNotify = { pendingStoreCount: 1, notifiedUserCount: 2, failedUserCount: 0 }
-const payload = { cardType: 1 as const, dueDate: '2027-01-11', message: null, localSupplierCodes: ['ART'], storeCodes: ['1013'] }
+const payload = { cardType: 1 as const, dueDate: '2027-01-11', message: null, localSupplierCodes: ['ART'], storeCodes: ['1013'], supplierStores: [] }
 
 try {
   body = { success: true, data: [rawTask] }
   const tasks = await getSeasonalCardTasks()
   assert.deepEqual([lastCall().path, lastCall().method], [BASE, 'GET'])
   assert.deepEqual([tasks[0].message, tasks[0].closedAt, tasks[0].closedByName], [null, null, null], '后端省略的空字段补成 null')
+  assert.equal(tasks[0].suppliers[0].storeCodes, null, '供应商没有指定分店 = null')
 
   body = { success: true, data: rawTask }
   const detail = await getSeasonalCardTask('t 1')

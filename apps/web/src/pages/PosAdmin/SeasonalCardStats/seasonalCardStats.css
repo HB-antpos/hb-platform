@@ -921,6 +921,7 @@
 }
 
 .seasonal-card-stats-task-field > legend,
+.seasonal-card-stats-task-field > strong,
 .seasonal-card-stats-task-field > label {
   width: auto;
   margin: 0 0 8px;
@@ -932,6 +933,7 @@
   line-height: 22px;
 }
 
+.seasonal-card-stats-task-field > strong,
 .seasonal-card-stats-task-field > label {
   margin-bottom: 0;
 }
@@ -987,6 +989,38 @@
   background: #f5f5f5;
   color: var(--scs-sub);
   cursor: not-allowed;
+}
+
+/* 每家供应商一行：名称 + 全部 / 指定分店；指定时分店多选换到下一行 */
+.seasonal-card-stats-task-supplier-stores {
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--scs-line);
+  border-radius: 10px;
+  list-style: none;
+}
+
+.seasonal-card-stats-task-supplier-stores > li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 152px;
+  align-items: center;
+  gap: 8px 12px;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--scs-line);
+}
+
+.seasonal-card-stats-task-supplier-stores > li:last-child {
+  border-bottom: 0;
+}
+
+.seasonal-card-stats-task-supplier-stores > li > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.seasonal-card-stats-task-supplier-store-picker {
+  grid-column: 1 / -1;
 }
 
 .seasonal-card-stats-task-date {

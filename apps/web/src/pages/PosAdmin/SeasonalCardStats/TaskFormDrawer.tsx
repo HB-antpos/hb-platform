@@ -10,6 +10,7 @@ import { createAbortableRequestGuard, isAbortError } from './logic'
 import {
   MAX_MESSAGE_LENGTH,
   applyHoliday,
+  assignedStores,
   buildSavePayload,
   buildStoreChoices,
   canSendHoliday,
@@ -52,6 +53,8 @@ const GAP_KEYS: Record<TaskFormGap, string> = {
   suppliers: 'seasonalCardStats.tasks.form.gapSuppliers',
   dueDate: 'seasonalCardStats.tasks.form.gapDueDate',
   stores: 'seasonalCardStats.tasks.form.gapStores',
+  supplierStores: 'seasonalCardStats.tasks.form.gapSupplierStores',
+  idleStores: 'seasonalCardStats.tasks.form.gapIdleStores',
 }
 
 export default function TaskFormDrawer({ target, active, onClose, onSaved, onStale }: TaskFormDrawerProps) {
@@ -121,6 +124,15 @@ export default function TaskFormDrawer({ target, active, onClose, onSaved, onSta
     patchForm({ storeCodes: checked ? [...current, storeCode] : current.filter((code) => code !== storeCode) })
   }
 
+  /** storeCodes 为 null = 所有分店都要填 */
+  const assignSupplier = (supplierCode: string, storeCodes: string[] | null) => {
+    if (!form) return
+    const supplierStores = { ...form.supplierStores }
+    if (storeCodes) supplierStores[supplierCode] = storeCodes
+    else delete supplierStores[supplierCode]
+    patchForm({ supplierStores })
+  }
+
   const submit = async () => {
     if (!form?.cardType || gap || saving) return
     setSaving(true)
@@ -177,6 +189,51 @@ export default function TaskFormDrawer({ target, active, onClose, onSaved, onSta
       : t('seasonalCardStats.tasks.form.updateSilent')
   }
 
+  // 每家选中的供应商一行：所有分店都要填，还是只指定几家。
+  const renderSupplierStores = (currentOptions: SeasonalCardTaskOptions, currentForm: TaskFormState) => {
+    const storeOptions = [...currentOptions.stores]
+      .filter((store) => currentForm.storeCodes.includes(store.storeCode))
+      .sort((left, right) => left.storeCode.localeCompare(right.storeCode, 'en', { numeric: true }))
+      .map((store) => ({ value: store.storeCode, label: `${store.storeCode} ${store.storeName}` }))
+    return (
+      <div className="seasonal-card-stats-task-field" role="group" aria-labelledby={`${idPrefix}-supplier-stores`}>
+        <strong id={`${idPrefix}-supplier-stores`}>{t('seasonalCardStats.tasks.form.supplierStores')}</strong>
+        <ul className="seasonal-card-stats-task-supplier-stores">
+          {currentForm.supplierCodes.map((code) => {
+            const name = currentOptions.suppliers.find((supplier) => supplier.localSupplierCode === code)?.supplierName || code
+            const assigned = assignedStores(currentForm, code)
+            return (
+              <li key={code}>
+                <span title={name}>{name}</span>
+                <Select<'all' | 'some'>
+                  aria-label={t('seasonalCardStats.tasks.form.supplierScopeLabel', { supplier: name })}
+                  value={assigned ? 'some' : 'all'}
+                  options={[
+                    { value: 'all', label: t('seasonalCardStats.tasks.form.supplierAllStores') },
+                    { value: 'some', label: t('seasonalCardStats.tasks.form.supplierSomeStores') },
+                  ]}
+                  onChange={(scope) => assignSupplier(code, scope === 'some' ? [] : null)}
+                />
+                {assigned ? (
+                  <Select<string[]>
+                    className="seasonal-card-stats-task-supplier-store-picker"
+                    aria-label={t('seasonalCardStats.tasks.form.supplierStoresLabel', { supplier: name })}
+                    mode="multiple"
+                    placeholder={t('seasonalCardStats.tasks.form.supplierStoresPlaceholder')}
+                    value={assigned}
+                    options={storeOptions}
+                    optionFilterProp="label"
+                    onChange={(storeCodes: string[]) => assignSupplier(code, storeCodes)}
+                  />
+                ) : null}
+              </li>
+            )
+          })}
+        </ul>
+      </div>
+    )
+  }
+
   const renderFields = (currentOptions: SeasonalCardTaskOptions, currentForm: TaskFormState) => (
     <>
       <div className="seasonal-card-stats-task-field">
@@ -200,6 +257,8 @@ export default function TaskFormDrawer({ target, active, onClose, onSaved, onSta
         />
         <small>{t('seasonalCardStats.tasks.form.suppliersHint')}</small>
       </div>
+
+      {currentForm.supplierCodes.length ? renderSupplierStores(currentOptions, currentForm) : null}
 
       <div className="seasonal-card-stats-task-field">
         <label htmlFor={`${idPrefix}-due`}>{t('seasonalCardStats.tasks.form.dueDate')}</label>

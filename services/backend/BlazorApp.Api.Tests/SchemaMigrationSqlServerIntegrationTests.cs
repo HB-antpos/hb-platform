@@ -6883,6 +6883,14 @@ IF COL_LENGTH(N'dbo.PricingStrategyDetail', N'StartRetailPrice') IS NOT NULL
         await ExecuteNonQueryAsync(main, SeasonalCardTaskSchema.VerifySql);
         Assert.Equal(1, await ScalarIntAsync(main, grants));
 
+        // 供应商指定分店的列是后一条迁移加的：缺列时门禁要拦住，重复执行不报错。
+        Assert.Equal(53335, await ErrorAsync(SeasonalCardTaskSupplierStoreSchema.VerifySql));
+        for (var round = 0; round < 2; round++)
+        {
+            await ExecuteNonQueryAsync(main, SeasonalCardTaskSupplierStoreSchema.ApplySql);
+            await ExecuteNonQueryAsync(main, SeasonalCardTaskSupplierStoreSchema.VerifySql);
+        }
+
         // 真实服务跑在真实表上：两个人同时点发送，每一轮都只成功一个，另一个拿到明确提示。
         db.CodeFirst.InitTables(typeof(User), typeof(Store), typeof(UserStore), typeof(UserRole), typeof(AppPushDevice));
         db.CodeFirst.InitTables(typeof(HBLocalSupplier), typeof(SeasonalCardRemainingSubmission));
@@ -6936,6 +6944,14 @@ IF COL_LENGTH(N'dbo.PricingStrategyDetail', N'StartRetailPrice') IS NOT NULL
         var updated = await Service().UpdateAsync(taskGuid, request);
         Assert.True(updated.Success, updated.Message);
         Assert.Equal(1, await ScalarIntAsync(main, "SELECT COUNT(*) FROM dbo.SeasonalCardTask WHERE Status = N'Active' AND Message IS NULL AND DueDate = '20270112'"));
+        // 指定分店、再取消指定，在真实的可空列上都写得进去。
+        const string assignedRows = "SELECT COUNT(*) FROM dbo.SeasonalCardTaskSupplier WHERE StoreCodes = N'1013'";
+        request.SupplierStores = [new() { LocalSupplierCode = "SUP-A", StoreCodes = ["1013"] }];
+        Assert.True((await Service().UpdateAsync(taskGuid, request)).Success);
+        Assert.Equal(1, await ScalarIntAsync(main, assignedRows));
+        request.SupplierStores = [];
+        Assert.True((await Service().UpdateAsync(taskGuid, request)).Success);
+        Assert.Equal(0, await ScalarIntAsync(main, assignedRows));
         clock.Now = new DateTimeOffset(2027, 1, 8, 23, 1, 0, TimeSpan.Zero);
         Assert.Equal(1, await Notifier(databases.CreateMainContext()).RunAutoAsync(CancellationToken.None));
         Assert.Equal(0, await Notifier(databases.CreateMainContext()).RunAutoAsync(CancellationToken.None));
@@ -6950,6 +6966,8 @@ IF COL_LENGTH(N'dbo.PricingStrategyDetail', N'StartRetailPrice') IS NOT NULL
         Assert.Equal(53332, await ErrorAsync(SeasonalCardTaskSchema.VerifySql));
         await ExecuteNonQueryAsync(main, "ALTER TABLE dbo.SeasonalCardTask ALTER COLUMN Message nvarchar(50) NULL;");
         Assert.Equal(53331, await ErrorAsync(SeasonalCardTaskSchema.VerifySql));
+        await ExecuteNonQueryAsync(main, "ALTER TABLE dbo.SeasonalCardTaskSupplier ALTER COLUMN StoreCodes nvarchar(50) NULL;");
+        Assert.Equal(53335, await ErrorAsync(SeasonalCardTaskSupplierStoreSchema.VerifySql));
     }
 
     private sealed class SeasonalCardTaskClock(DateTimeOffset now) : TimeProvider

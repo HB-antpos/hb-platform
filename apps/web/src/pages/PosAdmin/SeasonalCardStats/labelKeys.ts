@@ -21,6 +21,7 @@ export const TASK_ERROR_KEYS: Record<TaskErrorKind, string> = {
   dueDate: 'seasonalCardStats.tasks.errors.dueDate',
   storeWithoutManager: 'seasonalCardStats.tasks.errors.storeWithoutManager',
   choiceGone: 'seasonalCardStats.tasks.errors.choiceGone',
+  supplierStores: 'seasonalCardStats.tasks.errors.supplierStores',
   nothingToRemind: 'seasonalCardStats.tasks.errors.nothingToRemind',
   failed: 'seasonalCardStats.tasks.errors.failed',
 }

@@ -53,11 +53,23 @@ export interface SaveSeasonalCardTaskPayload {
   message: string | null
   localSupplierCodes: string[]
   storeCodes: string[]
+  /** 只指定给部分分店的供应商；没列出的所有分店都要填。总是带上（可为空数组），不带会被后端当成「沿用原来的」。 */
+  supplierStores: SeasonalCardTaskSupplierStores[]
+}
+
+export interface SeasonalCardTaskSupplierStores {
+  localSupplierCode: string
+  storeCodes: string[]
 }
 
 // ───────── 列表与进度 ─────────
 
 export type SeasonalCardTaskStatus = 'Active' | 'Closed'
+
+export interface SeasonalCardTaskSupplier extends SeasonalCardTaskSupplierRef {
+  /** 只有这些分店要填；null = 任务里的所有分店都要填。 */
+  storeCodes: string[] | null
+}
 
 export interface SeasonalCardTaskSummary {
   taskGuid: string
@@ -75,7 +87,7 @@ export interface SeasonalCardTaskSummary {
   sentByName: string
   closedAt: string | null
   closedByName: string | null
-  suppliers: SeasonalCardTaskSupplierRef[]
+  suppliers: SeasonalCardTaskSupplier[]
   storeCount: number
   completedStoreCount: number
   partialStoreCount: number
@@ -93,7 +105,7 @@ export interface SeasonalCardTaskStoreRow {
   storeName: string
   isCompleted: boolean
   doneSupplierCount: number
-  /** 按任务的供应商顺序，每家一项。 */
+  /** 这家店要填的供应商，按任务的供应商顺序；没指定给这家店的不在内。 */
   suppliers: SeasonalCardTaskSupplierProgress[]
   totalQuantity: number
   totalAmount: number

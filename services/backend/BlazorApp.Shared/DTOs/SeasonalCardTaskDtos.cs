@@ -69,6 +69,18 @@ namespace BlazorApp.Shared.DTOs
         public string? Message { get; set; }
         public List<string> LocalSupplierCodes { get; set; } = new();
         public List<string> StoreCodes { get; set; } = new();
+
+        /// <summary>
+        /// 只指定给部分分店的供应商；没列出的供应商所有分店都要填。
+        /// 整个不传（旧版网页）= 修改时沿用原来的指定，发送时都不指定；要取消指定须传空列表。
+        /// </summary>
+        public List<SeasonalCardTaskSupplierStoresDto>? SupplierStores { get; set; }
+    }
+
+    public class SeasonalCardTaskSupplierStoresDto
+    {
+        public string LocalSupplierCode { get; set; } = string.Empty;
+        public List<string> StoreCodes { get; set; } = new();
     }
 
     public class RemindSeasonalCardTaskDto
@@ -120,13 +132,19 @@ namespace BlazorApp.Shared.DTOs
         public string SentByName { get; set; } = string.Empty;
         public DateTime? ClosedAt { get; set; }
         public string? ClosedByName { get; set; }
-        public List<SeasonalCardTaskSupplierRefDto> Suppliers { get; set; } = new();
+        public List<SeasonalCardTaskSupplierDto> Suppliers { get; set; } = new();
         public int StoreCount { get; set; }
         public int CompletedStoreCount { get; set; }
 
         /// <summary>填了一部分供应商的分店数。</summary>
         public int PartialStoreCount { get; set; }
         public int NotStartedStoreCount { get; set; }
+    }
+
+    public class SeasonalCardTaskSupplierDto : SeasonalCardTaskSupplierRefDto
+    {
+        /// <summary>只有这些分店要填；null = 任务里的所有分店都要填。</summary>
+        public List<string>? StoreCodes { get; set; }
     }
 
     public class SeasonalCardTaskDetailDto : SeasonalCardTaskSummaryDto
@@ -142,7 +160,7 @@ namespace BlazorApp.Shared.DTOs
         public bool IsCompleted { get; set; }
         public int DoneSupplierCount { get; set; }
 
-        /// <summary>按任务的供应商顺序，每家一项。</summary>
+        /// <summary>这家店要填的供应商，按任务的供应商顺序；没指定给这家店的不在内。</summary>
         public List<SeasonalCardTaskSupplierProgressDto> Suppliers { get; set; } = new();
         public int TotalQuantity { get; set; }
         public decimal TotalAmount { get; set; }
