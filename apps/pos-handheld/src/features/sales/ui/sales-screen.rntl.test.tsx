@@ -1234,6 +1234,92 @@ describe("SalesScreen", () => {
     await withoutNavigation.unmount();
   });
 
+  it("清仓商品在商品名上方显示「清仓」标记；普通商品和退货行不显示，价格来源变化后标记跟着变", async () => {
+    const base = cartSnapshot();
+    const clearanceProvenance = { referenceCode: null, priceSource: 4 } as const;
+    const line = (
+      lineId: string,
+      overrides: Partial<CartLine>,
+    ): CartLine => ({ ...base.lines[0]!, lineId, ...overrides });
+    const snapshot: CartSnapshot = {
+      ...base,
+      lines: [
+        line("normal", {
+          displayName: "Storage basket",
+          syncProvenance: { referenceCode: null, priceSource: 1 },
+        }),
+        line("clearance", {
+          displayName: "Glass vase",
+          syncProvenance: clearanceProvenance,
+        }),
+        // 手工改价只改 priceSource，售卖来源仍是清仓价，标记保留。
+        line("repriced", {
+          displayName: "Gift bag",
+          priceSource: "manual",
+          syncProvenance: clearanceProvenance,
+        }),
+        line("returned", {
+          displayName: "Candle",
+          kind: "return",
+          syncProvenance: clearanceProvenance,
+        }),
+      ],
+    };
+    const cart = new ScreenCartPort(snapshot);
+    const salesPresenter = presenter(cart);
+    const screen = await render(
+      <SalesScreen
+        locale="zh"
+        presenter={salesPresenter}
+        showStatusStrip={false}
+      />,
+    );
+
+    const tag = screen.getByTestId("sales-line-clearance-clearance-tag");
+    expect(tag.props.children).toBe("清仓");
+    expect(tag.props.numberOfLines).toBe(1);
+    expect(flattenedStyle(tag)).toMatchObject({
+      backgroundColor: posColors.yellowSoft,
+      borderColor: posColors.yellowBorder,
+      alignSelf: "flex-start",
+      color: posColors.yellowInk,
+      fontSize: 12,
+    });
+    expect(screen.getByTestId("sales-line-repriced-clearance-tag")).toBeTruthy();
+    expect(screen.queryByTestId("sales-line-normal-clearance-tag")).toBeNull();
+    expect(
+      screen.queryByTestId("sales-line-returned-clearance-tag"),
+    ).toBeNull();
+
+    // 其余字段都不变、只有售卖来源变成清仓价：行的刷新比较不能漏掉它。
+    await act(async () => {
+      cart.publish({
+        ...snapshot,
+        revision: snapshot.revision + 1,
+        lines: snapshot.lines.map((item) =>
+          item.lineId === "normal"
+            ? { ...item, syncProvenance: clearanceProvenance }
+            : item,
+        ),
+      });
+    });
+    expect(screen.getByTestId("sales-line-normal-clearance-tag")).toBeTruthy();
+
+    await screen.rerender(
+      <SalesScreen
+        locale="en"
+        presenter={salesPresenter}
+        showStatusStrip={false}
+      />,
+    );
+    expect(
+      screen.getByTestId("sales-line-clearance-clearance-tag").props.children,
+    ).toBe("Clearance");
+
+    salesPresenter.destroy();
+    await screen.unmount();
+  });
+
   it("单列交易列表包含购物车图片，交易汇总固定在列表外", async () => {
     const resolveCartProductImage = jest.fn(
       async (_input: { productCode: string; lookupCode: string }) =>

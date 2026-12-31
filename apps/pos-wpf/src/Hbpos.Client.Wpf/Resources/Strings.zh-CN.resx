@@ -390,6 +390,9 @@
   <data name="pos.terminal.cart.skuCount" xml:space="preserve">
     <value>SKU</value>
   </data>
+  <data name="pos.terminal.cart.clearanceTag" xml:space="preserve">
+    <value>清仓</value>
+  </data>
   <data name="pos.terminal.totals.total" xml:space="preserve">
     <value>最终合计</value>
   </data>
@@ -1666,6 +1669,9 @@
   </data>
   <data name="pos.status.orderDiscountNoSaleLines" xml:space="preserve">
     <value>购物车里没有可打折的销售商品。</value>
+  </data>
+  <data name="pos.status.orderDiscountClearanceExcluded" xml:space="preserve">
+    <value>清仓商品不参与整单折扣，购物车里没有其他可打折的商品。</value>
   </data>
   <data name="pos.status.returnLineQuantityBlocked" xml:space="preserve">
     <value>退货商品不能修改数量。</value>

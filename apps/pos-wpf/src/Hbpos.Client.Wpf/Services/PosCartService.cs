@@ -579,20 +579,25 @@ public sealed class PosCartService
     }
 
     /// <summary>
-    /// 整单折扣的可打折基数：只统计销售行（非退货、毛额大于 0）的毛额合计。
+    /// 整单折扣的可打折基数：只统计可打折销售行（非退货、非清仓、毛额大于 0）的毛额合计。
     /// 购物车含退货行时，退货行毛额为负，不能混进来：既不能把金额折扣的上限（TotalAmount 含退货行负数）拉低，
-    /// 也不能进百分比的计算基数和分摊比例的分母。无退货行时与 <see cref="TotalAmount"/> 一致。
+    /// 也不能进百分比的计算基数和分摊比例的分母。清仓行不参与整单折扣，同样不进基数。
+    /// 既无退货行也无清仓行时与 <see cref="TotalAmount"/> 一致。
     /// </summary>
     public decimal OrderDiscountableAmount => decimal.Round(
         _lines.Where(IsOrderDiscountableLine).Sum(line => line.GrossAmount),
         2,
         MidpointRounding.AwayFromZero);
 
+    /// <summary>购物车里有清仓行（扫清仓码加入的销售行）。清仓行不参与整单折扣，工作流据此选择提示文案。</summary>
+    public bool HasClearanceSaleLine => _lines.Any(line => line.IsClearanceLine);
+
     /// <summary>
-    /// 购物车含退货行，但没有可打折的销售行（只有退货行，或销售行全是零价）：整单折扣无处可落，
-    /// 设置时一律拒绝，工作流据此在弹授权之前给出明确提示。空购物车、没有退货行的购物车不在此列，维持各自既有行为。
+    /// 购物车含退货行或清仓行，但没有可打折的销售行（只有退货行 / 清仓行，或其余销售行全是零价）：整单折扣无处可落，
+    /// 设置时一律拒绝，工作流据此在弹授权之前给出明确提示。空购物车、既无退货行也无清仓行的购物车不在此列，维持各自既有行为。
     /// </summary>
-    public bool HasNoOrderDiscountableSaleLine => HasReturnLine && !_lines.Any(IsOrderDiscountableLine);
+    public bool HasNoOrderDiscountableSaleLine =>
+        (HasReturnLine || HasClearanceSaleLine) && !_lines.Any(IsOrderDiscountableLine);
 
     public bool SetOrderDiscountAmount(decimal discountAmount)
     {
@@ -1363,18 +1368,22 @@ public sealed class PosCartService
         return (value ?? string.Empty).Trim();
     }
 
-    /// <summary>整单折扣的可打折行：销售行且毛额大于 0；退货行（含任何异常的正毛额退货行）一律排除。</summary>
+    /// <summary>
+    /// 整单折扣的可打折行：销售行且毛额大于 0；退货行（含任何异常的正毛额退货行）和清仓行一律排除。
+    /// 清仓行只是不参与整单折扣，单行手工折扣、目录折扣和自动促销照旧。
+    /// </summary>
     private static bool IsOrderDiscountableLine(CartLine line)
     {
-        return !line.IsReturnLine && line.GrossAmount > 0m;
+        return !line.IsReturnLine && !line.IsClearanceLine && line.GrossAmount > 0m;
     }
 
     private void ApplyOrderDiscountAmount(
         decimal discountAmount,
         bool preserveManualOverrideWhenZero)
     {
-        // 分摊基数与对象都只取销售行：退货行不被分摊、不进比例分母，保持无折扣。
-        // 分摊口径（毛额大于 0 的行，含手工 / 目录 / 促销折扣行与自由商品行）与加入退货行之前完全一致。
+        // 分摊基数与对象都只取可打折的销售行：退货行不被分摊、不进比例分母，保持无折扣；
+        // 清仓行同样不被分摊，也不会被整单折扣清掉它自己的单行折扣。
+        // 其余行的分摊口径（毛额大于 0 的行，含手工 / 目录 / 促销折扣行与自由商品行）不变。
         var totalGrossAmount = OrderDiscountableAmount;
         var remainingDiscount = Math.Clamp(
             decimal.Round(discountAmount, 2, MidpointRounding.AwayFromZero),

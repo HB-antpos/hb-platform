@@ -85,7 +85,10 @@ import {
   AttendanceQrRailTile,
   useAttendanceQrState,
 } from "@/features/attendance-audit/attendance-qr-sales-panels";
-import { MAX_MANUAL_UNIT_PRICE_DISPLAY } from "@/features/sales/domain";
+import {
+  isClearanceCartLine,
+  MAX_MANUAL_UNIT_PRICE_DISPLAY,
+} from "@/features/sales/domain";
 import {
   CameraScannerInline,
   CameraScannerModal,
@@ -121,6 +124,8 @@ const CATALOG_VERIFYING_MIN_VISIBLE_MS = 500;
 const QUICK_DISCOUNTS = [0, 1_000, 2_000, 3_000, 4_000, 5_000] as const;
 const AVERAGE_CART_LINE_HEIGHT = 128;
 const CART_LINE_REMOVE_ACTION_WIDTH = 96;
+/** 商品名和「清仓」标记同排时，名称至少要有的宽度。 */
+const CART_LINE_NAME_MIN_INLINE_WIDTH = 110;
 const CART_LINE_SWIPE_ACTIVATION_DISTANCE = 12;
 /** 右栏键盘：5 行，行间距 6，右侧动作列宽 104。 */
 const KEYPAD_ROWS = 5;
@@ -3625,12 +3630,29 @@ const CartLineRow = memo(function CartLineRow({
               </View>
             ) : null}
             <View style={styles.cartLineIdentity}>
-              <Text
-                numberOfLines={2}
-                style={[styles.cartLineName, large && styles.cartLineNameLarge]}
-              >
-                {item.displayName}
-              </Text>
+              <View style={styles.cartLineNameRow}>
+                {isClearanceCartLine(item) ? (
+                  <Text
+                    numberOfLines={1}
+                    style={[
+                      styles.cartLineClearanceTag,
+                      large && styles.cartLineClearanceTagLarge,
+                    ]}
+                    testID={`sales-line-${item.lineId}-clearance-tag`}
+                  >
+                    {t("cart.clearanceTag")}
+                  </Text>
+                ) : null}
+                <Text
+                  numberOfLines={2}
+                  style={[
+                    styles.cartLineName,
+                    large && styles.cartLineNameLarge,
+                  ]}
+                >
+                  {item.displayName}
+                </Text>
+              </View>
               <Text
                 numberOfLines={large ? 1 : 2}
                 style={[styles.cartLineCode, large && styles.cartLineCodeLarge]}
@@ -3773,7 +3795,9 @@ function cartLineRowPropsEqual(
     before.unitPrice.cents === after.unitPrice.cents &&
     before.discount.cents === after.discount.cents &&
     before.actualAmount.cents === after.actualAmount.cents &&
-    before.priceSource === after.priceSource
+    before.priceSource === after.priceSource &&
+    // 价格来源变成（或不再是）清仓价时，标记要跟着出现或消失。
+    isClearanceCartLine(before) === isClearanceCartLine(after)
   );
 }
 
@@ -5179,6 +5203,22 @@ const styles = createPosStyles((colors) => ({
     lineHeight: 15,
   },
   cartLineNameLarge: { fontSize: 20, lineHeight: 24 },
+  // 「清仓」标记：字号比商品名小 3 号；标记加描边的高度等于商品名一行的行高，不撑高整行。
+  cartLineClearanceTag: {
+    backgroundColor: colors.yellowSoft,
+    borderColor: colors.yellowBorder,
+    borderRadius: 5,
+    borderWidth: 1,
+    color: colors.yellowInk,
+    flexShrink: 0,
+    fontSize: 12,
+    fontWeight: "800",
+    lineHeight: 16,
+    // iOS 的 Text 要裁切溢出，圆角才会作用到底色上。
+    overflow: "hidden",
+    paddingHorizontal: 6,
+  },
+  cartLineClearanceTagLarge: { fontSize: 17, lineHeight: 22 },
   cartLineCodeLarge: { fontSize: 14, lineHeight: 18, marginTop: 3 },
   cartLineUnitPriceLarge: { fontSize: 16, marginTop: 2 },
   cartLineTotalLarge: { width: CART_LINE_TOTAL_LARGE_WIDTH },
@@ -5227,11 +5267,23 @@ const styles = createPosStyles((colors) => ({
     flex: 1,
     minWidth: 0,
   },
+  // 名称至少留 CART_LINE_NAME_MIN_INLINE_WIDTH：标记旁边放得下就同排；放不下（iPad mini / 10.2 寸两栏、英文标记）
+  // 就换行，标记单独占上面一行、名称用整栏宽度，避免名称被挤得只剩一两个词。
+  // 换不换行由名称的 minWidth 决定：只写 flexBasis 又允许收缩时，Yoga 会硬挤在同一行。
+  cartLineNameRow: {
+    alignItems: "flex-start",
+    columnGap: 6,
+    flexDirection: "row",
+    flexWrap: "wrap",
+    rowGap: 2,
+  },
   cartLineName: {
     color: colors.ink,
+    flex: 1,
     fontSize: 15,
     fontWeight: "800",
     lineHeight: 18,
+    minWidth: CART_LINE_NAME_MIN_INLINE_WIDTH,
   },
   cartLineNumber: {
     color: colors.mutedInk,

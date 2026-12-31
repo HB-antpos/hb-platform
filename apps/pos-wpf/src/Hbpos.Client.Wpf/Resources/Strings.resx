@@ -140,6 +140,7 @@
   <data name="pos.terminal.cart.title" xml:space="preserve"><value>Current Order</value></data>
   <data name="pos.terminal.cart.itemQuantity" xml:space="preserve"><value>Items</value></data>
   <data name="pos.terminal.cart.skuCount" xml:space="preserve"><value>SKU</value></data>
+  <data name="pos.terminal.cart.clearanceTag" xml:space="preserve"><value>Clearance</value></data>
   <data name="pos.terminal.totals.total" xml:space="preserve"><value>Final Total</value></data>
   <data name="pos.terminal.payNow" xml:space="preserve"><value>Pay Now</value></data>
   <data name="pos.terminal.actions.clearCart" xml:space="preserve"><value>Clear Cart</value></data>
@@ -194,6 +195,7 @@
   <data name="pos.status.orderDiscountUpdated" xml:space="preserve"><value>Order discount applied.</value></data>
   <data name="pos.status.returnLineDiscountBlocked" xml:space="preserve"><value>Returned items cannot be discounted.</value></data>
   <data name="pos.status.orderDiscountNoSaleLines" xml:space="preserve"><value>There are no sale items in the cart to discount.</value></data>
+  <data name="pos.status.orderDiscountClearanceExcluded" xml:space="preserve"><value>Clearance items are not included in order discounts. There is nothing else in the cart to discount.</value></data>
   <data name="pos.status.returnLineQuantityBlocked" xml:space="preserve"><value>Returned item quantity cannot be changed.</value></data>
   <data name="pos.status.returnLinePriceBlocked" xml:space="preserve"><value>Returned item price cannot be changed.</value></data>
 

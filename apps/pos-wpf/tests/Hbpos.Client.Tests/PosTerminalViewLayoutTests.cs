@@ -455,6 +455,26 @@ public sealed class PosTerminalViewLayoutTests
             (string?)text.Attribute("Text") == "{loc:Loc ItemNumber}");
         Assert.DoesNotContain(itemColumn.Descendants(presentation + "TextBlock"), text =>
             (string?)text.Attribute("Text") == "{loc:Loc Barcode}");
+        // 清仓标记：停靠在商品名左侧，名称占剩余宽度并负责省略，标记自身不省略；颜色走主题色名。
+        var clearanceTag = Assert.Single(itemColumn.Descendants(presentation + "Border").Where(border =>
+            (string?)border.Attribute(x + "Name") == "CartItemClearanceTag"));
+        Assert.Equal("Left", (string?)clearanceTag.Attribute("DockPanel.Dock"));
+        Assert.Equal(
+            "{Binding IsClearanceLine, Converter={StaticResource BoolToVis}}",
+            (string?)clearanceTag.Attribute("Visibility"));
+        Assert.Equal("{DynamicResource PosWarningSoftBrush}", (string?)clearanceTag.Attribute("Background"));
+        Assert.Equal("{DynamicResource PosWarningBorderBrush}", (string?)clearanceTag.Attribute("BorderBrush"));
+        var clearanceTagText = Assert.Single(clearanceTag.Elements(presentation + "TextBlock"));
+        Assert.Equal("{loc:Loc pos.terminal.cart.clearanceTag}", (string?)clearanceTagText.Attribute("Text"));
+        Assert.Equal("{DynamicResource PosWarningTextBrush}", (string?)clearanceTagText.Attribute("Foreground"));
+        Assert.Null(clearanceTagText.Attribute("TextTrimming"));
+        var itemNameText = Assert.Single(clearanceTag.Parent!.Elements(presentation + "TextBlock"));
+        Assert.Equal(presentation + "DockPanel", clearanceTag.Parent.Name);
+        Assert.Equal("{Binding DisplayName}", (string?)itemNameText.Attribute("Text"));
+        Assert.Equal("CharacterEllipsis", (string?)itemNameText.Attribute("TextTrimming"));
+        // 两套字号里标记都比商品名小 2 号，不会撑高商品名那一行。
+        Assert.Equal(2d, MetricDouble(itemNameText, "FontSize") - MetricDouble(clearanceTagText, "FontSize"));
+        Assert.Equal(2d, ElderHomeMetric("PosHomeCartNameFontSize") - ElderHomeMetric("PosHomeCartTagFontSize"));
         var itemMetadataLine = Assert.Single(itemColumn.Descendants(presentation + "StackPanel").Where(panel =>
             (string?)panel.Attribute(x + "Name") == "CartItemMetadataLine"));
         Assert.Equal("Horizontal", (string?)itemMetadataLine.Attribute("Orientation"));

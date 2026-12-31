@@ -67,7 +67,10 @@ import {
 import type { CartLine, CartSnapshot } from "@/core/contracts";
 import type { NewTransactionGate } from "@/core/contracts/app-updates";
 import { foregroundActivityPacer } from "@/core/performance/foreground-activity-pacer";
-import { MAX_MANUAL_UNIT_PRICE_DISPLAY } from "@/features/sales/domain";
+import {
+  isClearanceCartLine,
+  MAX_MANUAL_UNIT_PRICE_DISPLAY,
+} from "@/features/sales/domain";
 import { scanTiming } from "@/features/sales/runtime/scan-timing";
 import {
   PosKeyboardAwareFlatList,
@@ -3358,6 +3361,15 @@ const CartLineRow = memo(function CartLineRow({
           ]}
           testID={`sales-line-${item.lineId}-identity`}
         >
+          {isClearanceCartLine(item) ? (
+            <Text
+              numberOfLines={1}
+              style={styles.cartLineClearanceTag}
+              testID={`sales-line-${item.lineId}-clearance-tag`}
+            >
+              {t("cart.clearanceTag")}
+            </Text>
+          ) : null}
           <Text numberOfLines={2} style={styles.cartLineName}>
             {item.displayName}
           </Text>
@@ -3462,7 +3474,9 @@ function cartLineRowPropsEqual(
     before.unitPrice.cents === after.unitPrice.cents &&
     before.discount.cents === after.discount.cents &&
     before.actualAmount.cents === after.actualAmount.cents &&
-    before.priceSource === after.priceSource
+    before.priceSource === after.priceSource &&
+    // 价格来源变成（或不再是）清仓价时，标记要跟着出现或消失。
+    isClearanceCartLine(before) === isClearanceCartLine(after)
   );
 }
 
@@ -4069,6 +4083,23 @@ const styles = StyleSheet.create({
   },
   cartLineIdentityCompact: {
     minWidth: 0,
+  },
+  // 「清仓」标记：字号比商品名小 3 号。手持屏商品名一栏只有约 120 宽，标记和名称同排会把
+  // 英文单词从中间断开，所以标记单独一行、紧贴在名称上方，名称仍用整栏宽度。
+  cartLineClearanceTag: {
+    alignSelf: "flex-start",
+    backgroundColor: posColors.yellowSoft,
+    borderColor: posColors.yellowBorder,
+    borderRadius: 5,
+    borderWidth: 1,
+    color: posColors.yellowInk,
+    fontSize: 12,
+    fontWeight: "800",
+    lineHeight: 16,
+    marginBottom: 2,
+    // iOS 的 Text 要裁切溢出，圆角才会作用到底色上。
+    overflow: "hidden",
+    paddingHorizontal: 6,
   },
   cartLineName: {
     color: posColors.ink,

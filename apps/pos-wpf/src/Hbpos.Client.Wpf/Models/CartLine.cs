@@ -248,7 +248,13 @@ public sealed class CartLine : ObservableObject
     public PriceSourceKind PriceSource
     {
         get => _priceSource;
-        private set => SetProperty(ref _priceSource, value);
+        private set
+        {
+            if (SetProperty(ref _priceSource, value))
+            {
+                OnPropertyChanged(nameof(IsClearanceLine));
+            }
+        }
     }
 
     public string PriceSourceLabel
@@ -277,6 +283,7 @@ public sealed class CartLine : ObservableObject
                 OnPropertyChanged(nameof(IsReturnLine));
                 OnPropertyChanged(nameof(IsOpenItem));
                 OnPropertyChanged(nameof(IsLocked));
+                OnPropertyChanged(nameof(IsClearanceLine));
                 OnAmountPropertiesChanged();
             }
         }
@@ -287,6 +294,12 @@ public sealed class CartLine : ObservableObject
     public bool IsOpenItem => Kind == CartLineKind.OpenItem;
 
     public bool IsLocked => IsReturnLine;
+
+    /// <summary>
+    /// 清仓行：价格来源是门店清仓价的销售行（扫清仓码加入）。手工改价不改价格来源，改价后仍是清仓行；退货行不算。
+    /// 购物车「清仓」标记与「整单折扣跳过清仓」共用这一个判定，保证看到的和算出来的一致。
+    /// </summary>
+    public bool IsClearanceLine => !IsReturnLine && PriceSource == PriceSourceKind.StoreClearancePrice;
 
     public decimal SignedQuantity => IsReturnLine ? -Quantity : Quantity;
 

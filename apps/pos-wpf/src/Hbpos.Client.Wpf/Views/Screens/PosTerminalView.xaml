@@ -1516,7 +1516,25 @@
                                             </Grid>
                                         </Border>
                                         <StackPanel Grid.Column="1" VerticalAlignment="Center">
-                                            <TextBlock Text="{Binding DisplayName}" FontSize="{DynamicResource PosHomeCartNameFontSize}" FontWeight="Black" TextTrimming="CharacterEllipsis" />
+                                            <!-- 清仓标记停靠在左、商品名占剩余宽度：名称过长时只省略名称，标记始终完整。 -->
+                                            <DockPanel>
+                                                <Border x:Name="CartItemClearanceTag"
+                                                        DockPanel.Dock="Left"
+                                                        Visibility="{Binding IsClearanceLine, Converter={StaticResource BoolToVis}}"
+                                                        Background="{DynamicResource PosWarningSoftBrush}"
+                                                        BorderBrush="{DynamicResource PosWarningBorderBrush}"
+                                                        BorderThickness="1"
+                                                        CornerRadius="4"
+                                                        Padding="5,0"
+                                                        Margin="0,0,6,0"
+                                                        VerticalAlignment="Center">
+                                                    <TextBlock Text="{loc:Loc pos.terminal.cart.clearanceTag}"
+                                                               FontSize="{DynamicResource PosHomeCartTagFontSize}"
+                                                               FontWeight="Bold"
+                                                               Foreground="{DynamicResource PosWarningTextBrush}" />
+                                                </Border>
+                                                <TextBlock Text="{Binding DisplayName}" FontSize="{DynamicResource PosHomeCartNameFontSize}" FontWeight="Black" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                                            </DockPanel>
                                             <StackPanel x:Name="CartItemMetadataLine" Margin="0,2,0,0" Orientation="Horizontal">
                                                 <TextBlock Text="{loc:Loc ItemNumber}" FontSize="{DynamicResource PosHomeCartMetaFontSize}" Foreground="{DynamicResource PosIconBrush}" />
                                                 <TextBlock Text=":" FontSize="{DynamicResource PosHomeCartMetaFontSize}" Foreground="{DynamicResource PosIconBrush}" />

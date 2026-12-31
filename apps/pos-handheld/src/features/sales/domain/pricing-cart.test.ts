@@ -524,6 +524,108 @@ test("order discounts allocate rounded remainders deterministically", () => {
   assert.equal(cents.snapshot().actualAmount.cents, 1);
 });
 
+// 清仓行：扫清仓码加入、售卖来源为清仓价（priceSource 4）的行。
+function clearanceItem(
+  lineId: string,
+  overrides: Partial<AddCartItemInput> = {},
+): AddCartItemInput {
+  return item(lineId, {
+    syncProvenance: { referenceCode: null, priceSource: 4 },
+    ...overrides,
+  });
+}
+
+test("整单折扣跳过清仓行：基数、上限和分摊都只算其他商品", () => {
+  const cart = new PricingCart({ asOfIso });
+  cart.addItem(item("normal-a", { unitPrice: createAud(1_000) }));
+  cart.addItem(clearanceItem("clearance", { unitPrice: createAud(500) }));
+  cart.addItem(item("normal-b", { unitPrice: createAud(3_000) }));
+
+  // 10% 只按 $40 的非清仓商品算，清仓行分文不摊。
+  assert.equal(cart.setOrderDiscountPercentBps(1_000), true);
+  assert.deepEqual(
+    cart.snapshot().lines.map((line) => [
+      line.lineId,
+      line.discount.cents,
+      line.discountSource,
+    ]),
+    [
+      ["normal-a", 100, "manual"],
+      ["clearance", 0, "none"],
+      ["normal-b", 300, "manual"],
+    ],
+  );
+  assert.equal(cart.snapshot().discount.cents, 400);
+  assert.equal(cart.snapshot().actualAmount.cents, 4_100);
+
+  // 金额上限是非清仓商品的毛额合计 $40，不是整车 $45。
+  assert.equal(cart.setOrderDiscountAmount(createAud(4_001)), false);
+  assert.equal(cart.snapshot().discount.cents, 400);
+  assert.equal(cart.setOrderDiscountAmount(createAud(4_000)), true);
+  assert.deepEqual(
+    cart.snapshot().lines.map((line) => line.discount.cents),
+    [1_000, 0, 3_000],
+  );
+  assert.equal(cart.snapshot().actualAmount.cents, 500);
+});
+
+test("整单折扣不动清仓行自己的单行折扣，清除整单折扣时也保留", () => {
+  const cart = new PricingCart({ asOfIso });
+  cart.addItem(item("normal", { unitPrice: createAud(1_000) }));
+  cart.addItem(clearanceItem("clearance", { unitPrice: createAud(500) }));
+  assert.equal(cart.setLineDiscountPercentBps("clearance", 2_000), true);
+
+  assert.equal(cart.setOrderDiscountPercentBps(5_000), true);
+  assert.deepEqual(
+    cart.snapshot().lines.map((line) => line.discount.cents),
+    [500, 100],
+  );
+  assert.deepEqual(cart.stateSnapshot().lines[1]?.discountState, {
+    kind: "manual-percent",
+    basisPoints: 2_000,
+  });
+
+  assert.equal(cart.setOrderDiscountPercentBps(0), true);
+  assert.deepEqual(
+    cart.snapshot().lines.map((line) => line.discount.cents),
+    [0, 100],
+  );
+});
+
+test("购物车只有清仓行时拒绝非零整单折扣，单行折扣照常可用", () => {
+  const cart = new PricingCart({ asOfIso });
+  cart.addItem(clearanceItem("clearance-a", { unitPrice: createAud(500) }));
+  cart.addItem(clearanceItem("clearance-b", { unitPrice: createAud(700) }));
+  const revision = cart.snapshot().revision;
+
+  assert.equal(cart.setOrderDiscountPercentBps(1_000), false);
+  assert.equal(cart.applyQuickOrderDiscount(2_000), false);
+  assert.equal(cart.setOrderDiscountAmount(createAud(1)), false);
+  assert.equal(cart.snapshot().revision, revision);
+  assert.equal(cart.snapshot().discount.cents, 0);
+
+  // 清除整单折扣（0）仍放行，且不影响清仓行。
+  assert.equal(cart.setOrderDiscountPercentBps(0), true);
+  assert.equal(cart.setOrderDiscountAmount(createAud(0)), true);
+  assert.equal(cart.snapshot().discount.cents, 0);
+
+  assert.equal(cart.applyQuickLineDiscount("clearance-a", 1_000), true);
+  assert.equal(cart.snapshot().lines[0]?.discount.cents, 50);
+});
+
+test("清仓行手工改价后仍不参与整单折扣", () => {
+  const cart = new PricingCart({ asOfIso });
+  cart.addItem(item("normal", { unitPrice: createAud(1_000) }));
+  cart.addItem(clearanceItem("clearance", { unitPrice: createAud(500) }));
+  assert.equal(cart.setLineUnitPrice("clearance", createAud(800)), true);
+
+  assert.equal(cart.setOrderDiscountPercentBps(1_000), true);
+  assert.deepEqual(
+    cart.snapshot().lines.map((line) => line.discount.cents),
+    [100, 0],
+  );
+});
+
 test("feature-private state restores percent behavior while frozen snapshots stay stable", () => {
   const first = new PricingCart({ asOfIso });
   first.addItem(item("line-a", { unitPrice: createAud(1_000) }));

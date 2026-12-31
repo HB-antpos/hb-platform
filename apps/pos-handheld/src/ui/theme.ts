@@ -12,6 +12,9 @@ export const posColors = {
   greenSoft: "#E5F3ED",
   yellow: "#B98516",
   yellowSoft: "#FFF5CF",
+  yellowBorder: "#E4CC84",
+  /** 黄色浅底上的文字。 */
+  yellowInk: "#7A5A0E",
   red: "#B73932",
   redSoft: "#F9E7E5",
   blue: "#235C8C",

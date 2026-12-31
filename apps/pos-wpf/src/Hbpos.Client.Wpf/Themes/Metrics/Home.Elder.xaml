@@ -12,6 +12,7 @@
     <sys:Double x:Key="PosHomeCartIndexFontSize">16</sys:Double>
     <sys:Double x:Key="PosHomeCartNameFontSize">21</sys:Double>
     <sys:Double x:Key="PosHomeCartMetaFontSize">15</sys:Double>
+    <sys:Double x:Key="PosHomeCartTagFontSize">19</sys:Double>
     <sys:Double x:Key="PosHomeCartPriceFontSize">19</sys:Double>
     <sys:Double x:Key="PosHomeCartDiscountFontSize">17</sys:Double>
     <sys:Double x:Key="PosHomeCartThumbSize">56</sys:Double>
