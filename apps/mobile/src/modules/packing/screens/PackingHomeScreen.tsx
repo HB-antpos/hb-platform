@@ -458,33 +458,36 @@ export function PackingHomeScreen() {
       <View style={packStyles.buttons}>
         <Button
           mode="contained"
+          compact
           icon="package-variant-closed"
           onPress={() => {
             setSheetError("");
             setCreating("carton");
           }}
-          style={[packStyles.button, packStyles.flex]}
+          style={[packStyles.button, styles.entryFill]}
           contentStyle={packStyles.buttonContent}
         >
           {t("home.newCarton")}
         </Button>
         <Button
           mode="contained-tonal"
+          compact
           icon="layers-triple-outline"
           onPress={() => {
             setSheetError("");
             setCreating("pallet");
           }}
-          style={[packStyles.button, packStyles.flex]}
+          style={[packStyles.button, styles.entryFill]}
           contentStyle={packStyles.buttonContent}
         >
           {t("home.newPallet")}
         </Button>
         <Button
           mode="outlined"
+          compact
           icon="map-marker-question-outline"
           onPress={() => router.push(routes.locate)}
-          style={[packStyles.button, packStyles.flex]}
+          style={[packStyles.button, styles.entryFill]}
           contentStyle={packStyles.buttonContent}
         >
           {t("home.locate")}
@@ -1080,18 +1083,22 @@ const styles = StyleSheet.create({
   statValue: { fontSize: 22, lineHeight: 28, fontWeight: "700", color: PACK_COLORS.ink, fontVariant: ["tabular-nums"] },
   statUnit: { fontSize: 12, fontWeight: "500", color: PACK_COLORS.textSecondary },
   entryRow: { flexDirection: "row", gap: 8 },
+  // 首页入口按文字长短分宽度，不平分：英文「New carton」「Receive goods」比同排的长，平分会被截断；中文字数相同，看起来仍是等宽。
+  entryFill: { flexGrow: 1, flexShrink: 1 },
   receiveRow: {
-    flex: 1,
+    flexGrow: 1,
+    flexShrink: 1,
     minHeight: 52,
     flexDirection: "row",
     alignItems: "center",
-    gap: 8,
-    paddingHorizontal: 12,
+    // 间距按 360 点宽的小屏手机收紧：再大「Receive goods」就放不下。
+    gap: 6,
+    paddingHorizontal: 10,
     borderRadius: 8,
     backgroundColor: PACK_COLORS.infoBg,
   },
   batchRow: { backgroundColor: PACK_COLORS.white, borderWidth: 1, borderColor: PACK_COLORS.infoBorder },
-  entryTextWrap: { flex: 1, minWidth: 0 },
+  entryTextWrap: { flexGrow: 1, flexShrink: 1, minWidth: 0 },
   receiveText: { fontSize: 15, fontWeight: "700", color: PACK_COLORS.action },
   entryHint: { fontSize: 12, lineHeight: 16, color: PACK_COLORS.textSecondary },
   cardSelected: { borderColor: PACK_COLORS.infoBorder, backgroundColor: PACK_COLORS.infoBg },

@@ -123,7 +123,7 @@
     "palletHeaderNotSaved": "Pallet created, but the consignment number was not saved. Add it with Change on the pallet page.",
     "batch": "Batch labels",
     "batchHint": "{{count}} still unused",
-    "batchHintEmpty": "Pre-print blank labels",
+    "batchHintEmpty": "Print blank labels",
     "filterBlank": "Blank {{count}}",
     "selectHint": "Long-press any carton to select several and reprint labels in one go.",
     "shownCount": "Showing {{shown}} of {{total}} cartons",
