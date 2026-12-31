@@ -5,12 +5,14 @@
 import type {
   SeasonalCardBatch,
   SeasonalCardBatchLine,
+  SeasonalCardCostPriceChange,
   SeasonalCardPriceOption,
   SeasonalCardStatsPriceQuantity,
   SeasonalCardStatsQuery,
   SeasonalCardStatsStoreRef,
   SeasonalCardStatsStoreRow,
   SeasonalCardStatsSupplierRef,
+  SeasonalCardSupplierCost,
   SeasonalCardType,
 } from '../../../types/seasonalCardStats'
 
@@ -115,6 +117,35 @@ export function sumMoney(values: readonly number[]): number {
   return values.reduce((sum, value) => sum + Math.round((isFiniteNumber(value) ? value : 0) * 100), 0) / 100
 }
 
+// ───────────────────────── 估算成本 ─────────────────────────
+
+/** 单张成本价：保留 2–4 位小数（$0.465、$0.90）；没设为 null，由调用方显示「未设置」。 */
+export function formatUnitCost(value: number | null | undefined): string | null {
+  if (!isFiniteNumber(value)) return null
+  const [whole, fraction = ''] = String(Math.round(value * 10000) / 10000).split('.')
+  return `$${whole}.${fraction.padEnd(2, '0')}`
+}
+
+export type CostDraft = Record<string, number | null>
+
+export function costDraftKey(supplierCode: string, option: SeasonalCardPriceOption): string {
+  return `${supplierCode}|${option}`
+}
+
+/** 与已保存的值比较，只留真正改过的格子（改了又改回去不算）。 */
+export function buildCostChanges(suppliers: readonly SeasonalCardSupplierCost[], draft: CostDraft): SeasonalCardCostPriceChange[] {
+  return suppliers.flatMap((supplier) =>
+    PRICE_OPTIONS.flatMap((option) => {
+      const key = costDraftKey(supplier.localSupplierCode, option)
+      if (!(key in draft)) return []
+      const unitCost = draft[key] ?? null
+      return unitCost === supplier.prices[option]
+        ? []
+        : [{ localSupplierCode: supplier.localSupplierCode, priceOption: option, unitCost }]
+    }),
+  )
+}
+
 /** 某价格类型的数量（行里没有该项按 0）。 */
 export function getPriceQuantity(prices: readonly SeasonalCardStatsPriceQuantity[], option: SeasonalCardPriceOption): number {
   return prices.find((item) => item.priceOption === option)?.quantity ?? 0
@@ -142,6 +173,8 @@ export interface FooterTotals {
   quantities: Record<SeasonalCardPriceOption, number>
   totalQuantity: number
   totalAmount: number
+  totalCost: number | null
+  uncostedQuantity: number
 }
 
 /** 表格合计行：只累加当前显示的行（未填报行本来就是 0）。 */
@@ -150,11 +183,17 @@ export function buildFooterTotals(rows: readonly SeasonalCardStatsStoreRow[]): F
   for (const row of rows) {
     for (const option of PRICE_OPTIONS) quantities[option] += getPriceQuantity(row.prices, option)
   }
+  const totalQuantity = rows.reduce((sum, row) => sum + row.totalQuantity, 0)
+  const uncostedQuantity = rows.reduce((sum, row) => sum + row.uncostedQuantity, 0)
   return {
     filledCount: rows.filter((row) => row.isFilled).length,
     quantities,
-    totalQuantity: rows.reduce((sum, row) => sum + row.totalQuantity, 0),
+    totalQuantity,
     totalAmount: sumMoney(rows.map((row) => row.totalAmount)),
+    // 与后端同口径：有剩余却一张都没有成本价时是「未设置」，不是 $0。
+    totalCost:
+      uncostedQuantity > 0 && uncostedQuantity >= totalQuantity ? null : sumMoney(rows.map((row) => row.totalCost ?? 0)),
+    uncostedQuantity,
   }
 }
 
@@ -232,6 +271,7 @@ export interface MatrixCell {
 
 export interface MatrixRow {
   key: string
+  supplierCode: string | null
   supplierName: string
   cells: Record<SeasonalCardPriceOption, MatrixCell>
   totalQuantity: number
@@ -260,6 +300,7 @@ export function buildSupplierMatrix(batches: readonly SeasonalCardBatch[], unass
     }
     return {
       key: batch.localSupplierCode ?? batch.batchGuid ?? `row-${index}`,
+      supplierCode: batch.localSupplierCode,
       supplierName: batch.supplierName || batch.localSupplierCode || unassignedLabel,
       cells,
       totalQuantity: batch.totalQuantity,

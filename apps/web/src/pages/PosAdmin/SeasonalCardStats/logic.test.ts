@@ -9,6 +9,7 @@ import type {
 import {
   MINUS_SIGN,
   averagePerFilledStore,
+  buildCostChanges,
   buildExportFileName,
   buildFooterTotals,
   buildPriceBars,
@@ -28,6 +29,7 @@ import {
   formatLocalTime,
   formatMoney,
   formatSignedCount,
+  formatUnitCost,
   formatSupplierList,
   hasQuantityFilter,
   isAbortError,
@@ -57,11 +59,42 @@ function row(storeCode: string, filled: boolean, q: [number, number, number, num
     prices: list,
     totalQuantity: list.reduce((sum, item) => sum + item.quantity, 0),
     totalAmount: list.reduce((sum, item) => sum + item.amount, 0),
+    totalCost: 0,
+    uncostedQuantity: 0,
     suppliers: filled ? [{ localSupplierCode: 'SUP-A', supplierName: 'Alpha' }] : [],
     lastSubmittedAt: filled ? '2026-10-08T03:32:00' : null,
     lastSubmittedByName: filled ? 'Wang' : null,
   }
 }
+
+// ───────── 估算成本 ─────────
+
+assert.equal(formatUnitCost(0.465), '$0.465')
+assert.equal(formatUnitCost(0.9), '$0.90')
+assert.equal(formatUnitCost(null), null)
+
+const costRow = (quantity: number, totalCost: number | null, uncostedQuantity: number) => ({
+  ...row('1', true, [quantity, 0, 0, 0]),
+  totalCost,
+  uncostedQuantity,
+})
+assert.equal(buildFooterTotals([costRow(5, null, 5), row('2', false)]).totalCost, null, '全都没设成本价：未设置，不是 $0')
+const partialCost = buildFooterTotals([costRow(5, null, 5), costRow(10, 4.65, 0)])
+assert.equal(partialCost.totalCost, 4.65)
+assert.equal(partialCost.uncostedQuantity, 5)
+assert.equal(buildFooterTotals([costRow(0, 0, 0)]).totalCost, 0, '没有剩余时成本就是 0')
+
+const costSuppliers = [
+  { localSupplierCode: 'A', supplierName: 'A', prices: { 1: 0.4, 2: 0.9, 3: null, 4: null }, updatedAt: null, updatedBy: null },
+]
+assert.deepEqual(
+  buildCostChanges(costSuppliers, { 'A|1': null, 'A|2': 0.9, 'A|3': 1.2, 'A|4': null }),
+  [
+    { localSupplierCode: 'A', priceOption: 1, unitCost: null },
+    { localSupplierCode: 'A', priceOption: 3, unitCost: 1.2 },
+  ],
+  '只提交真正改过的格子，清空传 null',
+)
 
 // ───────── 筛选与查询 ─────────
 

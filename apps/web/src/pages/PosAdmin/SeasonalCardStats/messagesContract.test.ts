@@ -41,6 +41,7 @@ const NAMESPACE = 'seasonalCardStats'
 const sources = [
   'index.tsx',
   'StoreDetailDrawer.tsx',
+  'CostPriceDrawer.tsx',
   'TaskFormDrawer.tsx',
   'TaskProgressTab.tsx',
   'labelKeys.ts',

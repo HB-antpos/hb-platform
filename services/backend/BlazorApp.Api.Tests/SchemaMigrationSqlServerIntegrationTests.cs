@@ -2125,6 +2125,47 @@ IF COL_LENGTH(N'dbo.PricingStrategyDetail', N'StartRetailPrice') IS NOT NULL
     }
 
     [SchemaMigrationSqlServerFact]
+    public async Task 贺卡成本价表_预填五个进价_重复执行不覆盖改动_签名门禁识别漂移()
+    {
+        await using var databases = await IsolatedSchemaDatabases.CreateAsync();
+        var main = databases.MainConnectionString;
+
+        var missing = await Assert.ThrowsAsync<SqlException>(() =>
+            ExecuteNonQueryAsync(main, SeasonalCardCostPriceSchema.VerifySql));
+        Assert.Equal(53320, missing.Number);
+
+        await ExecuteNonQueryAsync(main, SeasonalCardCostPriceSchema.ApplySql);
+        await ExecuteNonQueryAsync(main, SeasonalCardCostPriceSchema.VerifySql);
+        await ExecuteNonQueryAsync(main, """
+            IF (SELECT COUNT(*) FROM dbo.SeasonalCardCostPrice WHERE IsDeleted = 0) <> 5
+                THROW 53390, 'Five confirmed costs should be seeded.', 1;
+            IF NOT EXISTS (SELECT 1 FROM dbo.SeasonalCardCostPrice WHERE LocalSupplierCode = N'244' AND PriceOption = 1 AND UnitCost = 0.465)
+                THROW 53391, 'Cost should keep three decimals.', 1;
+            UPDATE dbo.SeasonalCardCostPrice SET UnitCost = 1.13 WHERE LocalSupplierCode = N'220' AND PriceOption = 3;
+            DELETE FROM dbo.SeasonalCardCostPrice WHERE LocalSupplierCode = N'250';
+            """);
+
+        // 表已存在：重复执行不改回用户改过的值，也不补回删掉的行。
+        await ExecuteNonQueryAsync(main, SeasonalCardCostPriceSchema.ApplySql);
+        await ExecuteNonQueryAsync(main, """
+            IF (SELECT COUNT(*) FROM dbo.SeasonalCardCostPrice) <> 4
+                THROW 53392, 'Re-run should not seed again.', 1;
+            IF NOT EXISTS (SELECT 1 FROM dbo.SeasonalCardCostPrice WHERE LocalSupplierCode = N'220' AND PriceOption = 3 AND UnitCost = 1.13)
+                THROW 53393, 'Re-run should not overwrite edited cost.', 1;
+            """);
+
+        await ExecuteNonQueryAsync(main, "DROP INDEX UX_SeasonalCardCostPrice_Supplier_Price ON dbo.SeasonalCardCostPrice;");
+        var missingIndex = await Assert.ThrowsAsync<SqlException>(() =>
+            ExecuteNonQueryAsync(main, SeasonalCardCostPriceSchema.VerifySql));
+        Assert.Equal(53321, missingIndex.Number);
+
+        await ExecuteNonQueryAsync(main, "ALTER TABLE dbo.SeasonalCardCostPrice ALTER COLUMN UnitCost decimal(18,2) NOT NULL;");
+        var scale = await Assert.ThrowsAsync<SqlException>(() =>
+            ExecuteNonQueryAsync(main, SeasonalCardCostPriceSchema.VerifySql));
+        Assert.Equal(53320, scale.Number);
+    }
+
+    [SchemaMigrationSqlServerFact]
     public async Task 客显广告版式三列_依赖原表_可重复执行_旧广告回填Any_约束生效且InitTables空操作并识别漂移()
     {
         await using var databases = await IsolatedSchemaDatabases.CreateAsync();
