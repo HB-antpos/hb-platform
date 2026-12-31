@@ -495,7 +495,7 @@ public sealed class ConversationService(
             throw ChatException.Invalid("这条消息不存在或已撤回");
         }
 
-        if (kinds[0] is not (MessageKinds.Text or MessageKinds.Image or MessageKinds.Product or MessageKinds.Order))
+        if (kinds[0] is not (MessageKinds.Text or MessageKinds.Image or MessageKinds.File or MessageKinds.Product or MessageKinds.Order))
         {
             throw ChatException.Invalid(kinds[0] == MessageKinds.Voice ? "语音消息不能置顶" : "这条消息不能置顶");
         }

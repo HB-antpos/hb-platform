@@ -6,10 +6,10 @@ using Microsoft.Extensions.Options;
 
 namespace BlazorApp.Chat.Attachments;
 
-/// <summary>存图片和语音的地方。App 用预签名地址直接上传下载，文件不经过本服务。</summary>
+/// <summary>存图片、语音和文件的地方。App 用预签名地址直接上传下载，文件不经过本服务。</summary>
 public interface IChatObjectStore
 {
-    /// <summary>没配置时图片和语音不可用，文字聊天不受影响。</summary>
+    /// <summary>没配置时图片、语音和文件不可用，文字聊天不受影响。</summary>
     bool IsConfigured { get; }
 
     /// <summary>上传时必须带同样的 Content-Type，否则签名对不上。</summary>

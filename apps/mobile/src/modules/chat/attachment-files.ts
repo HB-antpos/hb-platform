@@ -1,13 +1,17 @@
-// 图片和语音在手机上的文件：选图、拍照、压缩、上传、用完删掉。
+// 图片和语音在手机上的文件：选图、拍照、压缩、用完删掉；三种附件的上传也在这里。文件消息的见 chat-files.ts。
 // 不写日志：上传地址里带签名，文件内容是聊天内容。
 import { File, Paths } from "expo-file-system";
 import { reviewAwareFetch } from "@/modules/ios-review/network";
 import { processCashPhoto } from "@/modules/store-cash/image-processing";
 import { createAttachmentUpload, MAX_PHOTOS_PER_PICK } from "./attachments";
+import { releaseChatFile } from "./chat-files";
 import { chatApi } from "./client";
 import type { AttachmentFile } from "./types";
 
 const UPLOAD_TIMEOUT_MS = 90_000;
+/** 图片和语音都在 5 MB 以内；更大的只有文件，多等一会儿。 */
+const LARGE_BYTES = 5 * 1024 * 1024;
+const LARGE_UPLOAD_TIMEOUT_MS = 5 * 60_000;
 
 export const uploadAttachment = createAttachmentUpload<Blob>({
   presign: chatApi.presign,
@@ -15,7 +19,7 @@ export const uploadAttachment = createAttachmentUpload<Blob>({
   put: async (url, contentType, body) => {
     // 一条队伍里后面的消息都在等它，卡住了要能放弃。
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), UPLOAD_TIMEOUT_MS);
+    const timer = setTimeout(() => controller.abort(), body.size > LARGE_BYTES ? LARGE_UPLOAD_TIMEOUT_MS : UPLOAD_TIMEOUT_MS);
     try {
       return await reviewAwareFetch(url, { method: "PUT", headers: { "Content-Type": contentType }, body, signal: controller.signal });
     } finally {
@@ -29,7 +33,8 @@ const localImages = new Map<string, string>();
 export const localImageUri = (attachmentId: string) => localImages.get(attachmentId) ?? null;
 
 export function releaseAttachmentFile(file: AttachmentFile, attachmentId: string | null) {
-  if (file.kind === "image" && attachmentId) localImages.set(attachmentId, file.uri);
+  if (file.kind === "file") void releaseChatFile(file.uri, attachmentId);
+  else if (file.kind === "image" && attachmentId) localImages.set(attachmentId, file.uri);
   else deleteCacheFile(file.uri);
 }
 

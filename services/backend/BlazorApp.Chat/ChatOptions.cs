@@ -37,7 +37,7 @@ public sealed class ChatOptions
         public string? Token { get; set; }
     }
 
-    /// <summary>存图片和语音的腾讯云 COS 私有桶。四项要么都填，要么都不填；不填时只是不能收发图片和语音。</summary>
+    /// <summary>存图片、语音和文件的腾讯云 COS 私有桶。四项要么都填，要么都不填；不填时只是不能收发图片、语音和文件。</summary>
     public sealed class StorageOptions
     {
         public string? Bucket { get; set; }

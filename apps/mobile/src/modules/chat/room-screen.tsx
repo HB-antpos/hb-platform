@@ -28,6 +28,7 @@ import { useAuthStore } from "@/store/auth-store";
 import { pickPhotos } from "./attachment-files";
 import { CallPersonSheet } from "./call-person-sheet";
 import { isInCall, useCallStore } from "./call-store";
+import { pickFiles } from "./chat-files";
 import { chatApi } from "./client";
 import { ChatComposer, useKeyboardVisible } from "./composer";
 import { canFindAnyone, describeDirectBlock, describeStores, isDirect as isDirectKind } from "./direct";
@@ -74,6 +75,7 @@ import { ChatHeader, ChatPage, ChatTag, ConnectionBar, ConversationAvatar, Heade
 import { useCanCall } from "./use-call";
 import { useIntercomActions, useRoomIntercom } from "./use-intercom";
 import { useMessageJump } from "./use-message-jump";
+import { useOpenFile } from "./use-open-file";
 import { useCanTranslate, useDraftTranslation, useRoomTranslations } from "./use-translate";
 import { playVoice, stopVoice, useVoicePlayer } from "./voice-player";
 
@@ -158,6 +160,7 @@ function ChatRoom({ conversationId, targetSeq, onBack }: {
   const [toast, setToast] = useState("");
   const closeSheet = () => setSheet(null);
 
+  const openFile = useOpenFile((key) => setToast(t(key)));
   const toggleVoice = useVoiceToggle(myGuid, (error) => setToast(t(isInCall() ? "call.errors.duringCall" : chatErrorKey(error))));
 
   // 对讲：只有今天上班的这家店的门店群有。底部停在打字还是按住说话，记住上一次的选择。
@@ -291,6 +294,7 @@ function ChatRoom({ conversationId, targetSeq, onBack }: {
       onPersonPress: opensPerson ? (person) => setSheet({ type: "person", person }) : undefined,
       onOpenImage: (uri, message) => setSheet({ type: "image", uri, message }),
       onToggleVoice: toggleVoice,
+      onOpenFile: openFile,
       onJumpTo: (seq) => void jumpTo(seq),
       onOpenRoster: hasRoster ? () => openRosterRef.current() : undefined,
       onHideTranslation: (message) => translator.hide(conversationId, message.seq),
@@ -309,6 +313,7 @@ function ChatRoom({ conversationId, targetSeq, onBack }: {
       members,
       myGuid,
       myName,
+      openFile,
       opensPerson,
       t,
       toggleVoice,
@@ -340,6 +345,11 @@ function ChatRoom({ conversationId, targetSeq, onBack }: {
   const pick = async (source: "camera" | "library") => {
     const problem = await pickPhotos(source, sendFile);
     if (problem) setToast(t(problem));
+  };
+  const maxFileBytes = me?.maxFileBytes ?? 0;
+  const pickLocalFiles = async () => {
+    const problem = await pickFiles(maxFileBytes, sendFile);
+    if (problem) setToast(t(problem, { limit: Math.floor(maxFileBytes / 1024 / 1024) }));
   };
 
   // 私聊里只有对方一个人，不用 @。
@@ -570,6 +580,7 @@ function ChatRoom({ conversationId, targetSeq, onBack }: {
           intercom={intercom.usable && !inCall ? { active: intercom.openHere, onPress: switchToIntercom } : null}
           onMention={() => setSheet({ type: "mention", at: null })}
           onPickPhotos={(source) => void pick(source)}
+          onPickFiles={maxFileBytes > 0 ? () => void pickLocalFiles() : null}
           onVoice={sendFile}
           onVoiceProblem={(problem) => setToast(t(problem))}
         />

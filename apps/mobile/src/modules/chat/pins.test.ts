@@ -19,7 +19,7 @@ const tEn = translateOf("en");
 const local = (year: number, month: number, day: number, hour = 9, minute = 5) => new Date(year, month - 1, day, hour, minute);
 
 test("哪些消息能置顶：文字、图片、商品、订货单；语音、群提示、打卡卡片、撤回了的不行", () => {
-  for (const kind of ["text", "image", "product", "order"] as const) assert.equal(canPinMessage(messageOf(1, { kind })), true, kind);
+  for (const kind of ["text", "image", "file", "product", "order"] as const) assert.equal(canPinMessage(messageOf(1, { kind })), true, kind);
   for (const kind of ["voice", "system", "punch", "unsupported"] as const) assert.equal(canPinMessage(messageOf(1, { kind })), false, kind);
   assert.equal(canPinMessage(messageOf(1, { recalledAt: "2026-12-14T01:01:00Z" })), false);
 });

@@ -47,7 +47,7 @@ if (args.Contains(DirectExport.Switch))
 builder.WebHost.ConfigureKestrel(kestrel =>
 {
     kestrel.AddServerHeader = false;
-    // 图片和语音直接传到对象存储，这里只收 JSON。
+    // 图片、语音和文件直接传到对象存储，这里只收 JSON。
     kestrel.Limits.MaxRequestBodySize = 256 * 1024;
 });
 
@@ -153,7 +153,7 @@ app.Logger.LogInformation("群聊服务启动，表结构版本 {SchemaVersion}"
 var chatOptions = app.Services.GetRequiredService<IOptions<ChatOptions>>().Value;
 if (!chatOptions.Storage.IsConfigured)
 {
-    app.Logger.LogWarning("没有配置对象存储（Chat:Storage），图片和语音不可用");
+    app.Logger.LogWarning("没有配置对象存储（Chat:Storage），图片、语音和文件不可用");
 }
 
 if (!chatOptions.Intercom.Apns.IsConfigured || !chatOptions.Intercom.Fcm.IsConfigured)

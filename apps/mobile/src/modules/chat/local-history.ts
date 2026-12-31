@@ -3,15 +3,15 @@
 // 服务器上的才是准的，手机上的只是副本：丢了、坏了就删掉重新下载，绝不影响聊天。
 // 每 50 条一段，整段加密后存一行，库里看得到的只有会话编号、段号、条数和时间。
 // 打卡卡片只存这个账号开始在这台手机上存以后的：换账号登录，之前的卡片不再同步到手机上，要看时向服务器要。
-// 图片和语音只存「这里有一张图」，文件本身不存；译文、没发出去的消息、总部看的自己不在的群都不存。
+// 图片、语音和文件只存「这里有一张图」，文件本身不存；译文、没发出去的消息、总部看的自己不在的群都不存。
 import type { SqliteConnectionPort } from "@/shared/db/types";
 import { applyRecall, firstSeqOf, hasContentOf, MESSAGE_PAGE_SIZE, mergeItems, type RoomMessages } from "./messages";
 import type { ChatMessage, MessageChanges, MessagePage, RecalledMessage } from "./types";
 
 export const HISTORY_MONTHS = 6;
 const SEGMENT_SIZE = 50;
-/** 消息的格式变了就加一：旧的整个删掉重新下载，不写转换。 */
-const FORMAT_VERSION = 1;
+/** 消息的格式变了就加一：旧的整个删掉重新下载，不写转换。2：认得文件消息；以前的版本把它存成了「看不了」。 */
+const FORMAT_VERSION = 2;
 /** 读手机上的最多等这么久，等不到就当没有，直接问服务器。 */
 const READ_TIMEOUT_MS = 500;
 

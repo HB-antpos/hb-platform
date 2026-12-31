@@ -7,7 +7,7 @@ using Npgsql;
 
 namespace BlazorApp.Chat.Maintenance;
 
-/// <summary>每小时清理一次：文字保留 12 个月，图片和语音保留 90 天。管理操作记录不清。</summary>
+/// <summary>每小时清理一次：文字保留 12 个月，图片、语音和文件保留 90 天。管理操作记录不清。</summary>
 internal sealed class CleanupService(
     AttachmentService attachments, IntercomService intercom, CallService calls, RosterService roster, NpgsqlDataSource dataSource,
     TimeProvider timeProvider, ILogger<CleanupService> logger)
@@ -38,7 +38,7 @@ internal sealed class CleanupService(
     public async Task RunAsync(CancellationToken cancellationToken)
     {
         await RunStepAsync("过期文件", () => attachments.DeleteDueFilesAsync(FileRetention, cancellationToken), cancellationToken);
-        await RunStepAsync("图片已过期的置顶", () => UnpinExpiredImagesAsync(cancellationToken), cancellationToken);
+        await RunStepAsync("文件已过期的置顶", () => UnpinExpiredFilesAsync(cancellationToken), cancellationToken);
         await RunStepAsync("过期消息", () => DeleteOldMessagesAsync(cancellationToken), cancellationToken);
         await RunStepAsync("过期的对讲记录", () => intercom.DeleteOldRecordsAsync(cancellationToken), cancellationToken);
         await RunStepAsync("过期的通话记录", () => calls.DeleteOldRecordsAsync(cancellationToken), cancellationToken);
@@ -46,10 +46,10 @@ internal sealed class CleanupService(
     }
 
     /// <summary>
-    /// 图片文件删掉以后，置顶栏上只剩一张打不开的图，所以置顶跟着取消。要长期挂着的规矩写进群公告，群公告不过期。
+    /// 图片、文件删掉以后，置顶栏上只剩一个打不开的，所以置顶跟着取消。要长期挂着的规矩写进群公告，群公告不过期。
     /// 消息本身到期被删时不用管：置顶表的外键会跟着删。
     /// </summary>
-    private async Task<int> UnpinExpiredImagesAsync(CancellationToken cancellationToken)
+    private async Task<int> UnpinExpiredFilesAsync(CancellationToken cancellationToken)
     {
         await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
         return await connection.ExecuteAsync(

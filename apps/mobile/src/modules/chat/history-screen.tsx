@@ -11,7 +11,7 @@ import { ImagePreviewModal } from "@/components/ui/ImagePreviewModal";
 import { useAppTranslation } from "@/shared/i18n/use-app-translation";
 import { HB_COLORS, HB_SPACING } from "@/shared/theme/tokens";
 import { ImageBubble } from "./attachment-bubbles";
-import { formatDuration, readAttachment } from "./attachments";
+import { describeFile, formatDuration, readAttachment, readFileInfo } from "./attachments";
 import { describeBody, describeRoomTime, type ChatTranslate } from "./display";
 import { chatErrorKey } from "./errors";
 import { describeHistoryRange, earliestHistoryDate, NO_FILTER } from "./history-filter";
@@ -181,10 +181,19 @@ function ResultRow({ t, message, mine, now, onOpen, onOpenImage }: {
   const shownName = mine ? t("me") : name;
   const attachment = message.kind === "image" || message.kind === "voice" ? readAttachment(message.payload) : null;
   const time = describeRoomTime(t, message.createdAt, now);
+  const file = message.kind === "file" ? readFileInfo(message.payload) : null;
   const text = [describeBody(t, message), message.kind === "voice" && attachment ? formatDuration(attachment.durationMs) : ""]
     .filter(Boolean)
     .join(" ");
   let content: ReactNode = <Text style={styles.text} numberOfLines={3}>{text}</Text>;
+  if (file) {
+    content = (
+      <>
+        {content}
+        <Text style={styles.time}>{describeFile(file.name, file.sizeBytes)}</Text>
+      </>
+    );
+  }
   if (message.kind === "image" && attachment) {
     // 点图片是看大图，点这一行的其他地方是跳回聊天页。
     content = (
