@@ -2779,6 +2779,8 @@ public sealed partial class PosTerminalViewModel : ObservableObject, IScannerInp
             // 退货行的折扣 / 数量 / 价格被拒绝：沿用其它校验失败的错误态与错误音，不新增音效。
             "pos.status.returnLineDiscountBlocked" => (StatusFeedbackKind.Error, UserFeedbackCue.OperationError),
             "pos.status.orderDiscountNoSaleLines" => (StatusFeedbackKind.Error, UserFeedbackCue.OperationError),
+            // 购物车里除清仓商品外没有可打折的商品：整单折扣被拒绝，同样用错误态与错误音。
+            "pos.status.orderDiscountClearanceExcluded" => (StatusFeedbackKind.Error, UserFeedbackCue.OperationError),
             "pos.status.returnLineQuantityBlocked" => (StatusFeedbackKind.Error, UserFeedbackCue.OperationError),
             "pos.status.returnLinePriceBlocked" => (StatusFeedbackKind.Error, UserFeedbackCue.OperationError),
             _ => (StatusFeedbackKind.Neutral, null)

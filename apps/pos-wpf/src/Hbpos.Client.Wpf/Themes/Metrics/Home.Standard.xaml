@@ -10,6 +10,7 @@
     <sys:Double x:Key="PosHomeCartIndexFontSize">13</sys:Double>  <!-- 行序号 -->
     <sys:Double x:Key="PosHomeCartNameFontSize">13</sys:Double>  <!-- 商品名 -->
     <sys:Double x:Key="PosHomeCartMetaFontSize">11</sys:Double>  <!-- 货号 / 条码 -->
+    <sys:Double x:Key="PosHomeCartTagFontSize">11</sys:Double>  <!-- 商品名前的「清仓」标记（比商品名小 2 号） -->
     <sys:Double x:Key="PosHomeCartPriceFontSize">13</sys:Double>  <!-- 单价 / 小计 -->
     <sys:Double x:Key="PosHomeCartDiscountFontSize">10</sys:Double>  <!-- 折扣小字 -->
     <sys:Double x:Key="PosHomeCartThumbSize">52</sys:Double>  <!-- 缩略图边长 -->

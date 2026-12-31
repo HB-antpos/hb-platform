@@ -73,6 +73,28 @@ const MAX_PROMOTION_WORK_UNITS_PER_ORDER = 500_000;
 const MAX_SAFE_INTEGER_BIGINT = BigInt(Number.MAX_SAFE_INTEGER);
 const MIN_SAFE_INTEGER_BIGINT = BigInt(Number.MIN_SAFE_INTEGER);
 const NONE_DISCOUNT: PricingDiscountState = { kind: "none" };
+/**
+ * 清仓价来源，对应后端 PriceSourceKind.StoreClearancePrice：扫清仓码加入的行。
+ * 清仓行不参与整单折扣；单行手工折扣、目录折扣与自动促销照旧。
+ */
+const CLEARANCE_PRICE_SOURCE = 4;
+
+/**
+ * 清仓行：加入购物车时冻结的售卖来源是清仓价的销售行。之后手工改价只改 basePriceSource，
+ * 来源不变，仍是清仓行；退货行不算。
+ * 购物车「清仓」标记与「整单折扣跳过清仓」共用这一个判定，保证看到的和算出来的一致。
+ */
+export function isClearanceCartLine(
+  line: Readonly<{
+    kind: CartLineKind;
+    syncProvenance?: LineSyncProvenance | undefined;
+  }>,
+): boolean {
+  return (
+    line.kind !== "return" &&
+    line.syncProvenance?.priceSource === CLEARANCE_PRICE_SOURCE
+  );
+}
 
 function assertSafeInteger(value: number, label: string): void {
   if (!Number.isSafeInteger(value)) {
@@ -924,12 +946,14 @@ export class PricingCart {
       return false;
     }
 
-    const totalGross = this.totalGross();
-    if (discount.cents > totalGross) {
+    // 整单折扣只落在可打折行上（清仓行不参与），金额上限也按这些行的毛额合计算；
+    // 购物车里只有清仓行时合计为 0，任何非零金额都会被拒绝。
+    const discountableGross = this.orderDiscountableGross();
+    if (discount.cents > discountableGross) {
       return false;
     }
 
-    this.applyOrderDiscount(discount.cents, totalGross);
+    this.applyOrderDiscount(discount.cents, discountableGross);
     this.finishMutation();
     return true;
   }
@@ -945,16 +969,27 @@ export class PricingCart {
       return false;
     }
 
-    const totalGross = this.totalGross();
+    // 百分比同样只按可打折行毛额合计折算，清仓行不进基数。
+    const discountableGross = this.orderDiscountableGross();
+    if (
+      basisPoints > 0 &&
+      discountableGross === 0 &&
+      this.lines.some(isClearanceCartLine)
+    ) {
+      // 除清仓行外没有可打折的商品：非零整单折扣无处可落，拒绝，
+      // 否则界面会提示「已打折」而金额没变。百分比 0（清除整单折扣）仍放行。
+      return false;
+    }
+
     const discountCents = roundProductRatio(
-      totalGross,
+      discountableGross,
       basisPoints,
       10_000,
       "order percentage discount",
     );
     this.applyOrderDiscount(
       discountCents,
-      totalGross,
+      discountableGross,
       basisPoints > 0,
     );
     this.finishMutation();
@@ -1572,27 +1607,36 @@ export class PricingCart {
     this.revision = sumSafe([this.revision, 1], "cart revision");
   }
 
-  private totalGross(): number {
+  /** 整单折扣的可打折行：毛额大于 0，且不是清仓行。 */
+  private isOrderDiscountableLine(line: MutablePricingLine): boolean {
+    return this.lineGross(line) > 0 && !isClearanceCartLine(line);
+  }
+
+  /**
+   * 整单折扣的基数：可打折行的毛额合计。调用方已拒绝含退货行的购物车，
+   * 所以这里不需要处理退货行的负数。
+   */
+  private orderDiscountableGross(): number {
     return sumSafe(
-      this.lines.map((line) => {
-        const gross = this.lineGross(line);
-        return line.kind === "return" ? -gross : gross;
-      }),
-      "cart gross total",
+      this.lines
+        .filter((line) => this.isOrderDiscountableLine(line))
+        .map((line) => this.lineGross(line)),
+      "order discountable gross total",
     );
   }
 
   private applyOrderDiscount(
     discountCents: number,
-    totalGross: number,
+    discountableGross: number,
     preserveManualOverrideWhenZero = false,
   ): void {
     let remainingDiscount = Math.min(
-      totalGross,
+      discountableGross,
       Math.max(0, discountCents),
     );
-    const discountable = this.lines.filter(
-      (line) => this.lineGross(line) > 0,
+    // 清仓行不在分摊对象里：既不分到整单折扣，也不被整单折扣清掉它自己的单行折扣。
+    const discountable = this.lines.filter((line) =>
+      this.isOrderDiscountableLine(line),
     );
 
     if (remainingDiscount === 0) {
@@ -1615,7 +1659,7 @@ export class PricingCart {
           : roundProductRatio(
               discountCents,
               gross,
-              totalGross,
+              discountableGross,
               "order discount allocation",
             );
       const lineDiscount = Math.min(

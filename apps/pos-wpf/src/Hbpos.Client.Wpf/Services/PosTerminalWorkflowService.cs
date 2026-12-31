@@ -542,11 +542,19 @@ public sealed class PosTerminalWorkflowService : IPosTerminalWorkflowService
     {
         // 整单折扣只作用于销售行、跳过退货行（含退货行的购物车也能设置），而且作用于整张购物车、不看选中哪一行：
         // 即使当前选中的恰好是退货行，整单模式也必须放行，不能被下面的「退货商品不能修改折扣」误拦。
-        // 唯一的例外：购物车里只有退货行、没有可打折的销售行，整单折扣无处可落，直接提示，
-        // 收银页据此在弹授权 / 主管 PIN 之前就拦下。空购物车、无退货行的购物车不受影响，仍走各自既有的提示。
+        // 唯一的例外：购物车里只有退货行 / 清仓行、没有可打折的销售行，整单折扣无处可落，直接提示，
+        // 收银页据此在弹授权 / 主管 PIN 之前就拦下。空购物车、既无退货行也无清仓行的购物车不受影响，仍走各自既有的提示。
         if (isWholeOrderOperation)
         {
-            return _cart.HasNoOrderDiscountableSaleLine ? Status("pos.status.orderDiscountNoSaleLines") : null;
+            if (!_cart.HasNoOrderDiscountableSaleLine)
+            {
+                return null;
+            }
+
+            // 有清仓行时把原因说清楚：清仓商品不参与整单折扣；否则沿用「没有可打折的销售商品」。
+            return Status(_cart.HasClearanceSaleLine
+                ? "pos.status.orderDiscountClearanceExcluded"
+                : "pos.status.orderDiscountNoSaleLines");
         }
 
         return selectedLine is { IsReturnLine: true } ? Status("pos.status.returnLineDiscountBlocked") : null;
