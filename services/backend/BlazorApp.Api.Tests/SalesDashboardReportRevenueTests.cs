@@ -429,16 +429,21 @@ public sealed class SalesDashboardReportRevenueTests : IDisposable
         await SeedPosmOrderWithPaymentAsync("current-1", new DateTime(2026, 7, 4, 10, 15, 0), "S1", 120m, 2);
         await SeedPosmOrderWithPaymentAsync("current-2", new DateTime(2026, 7, 4, 11, 30, 0), "S2", 80m, 1);
         var service = CreateService();
+        var range = new DateRangeDto
+        {
+            StartDate = new DateTime(2026, 7, 4),
+            EndDate = new DateTime(2026, 7, 4),
+            CompareStartDate = new DateTime(2025, 7, 5),
+            CompareEndDate = new DateTime(2025, 7, 5),
+        };
 
-        var result = await service.GetExecutiveBranchPerformanceAsync(
-            new DateRangeDto
-            {
-                StartDate = new DateTime(2026, 7, 4),
-                EndDate = new DateTime(2026, 7, 4),
-                CompareStartDate = new DateTime(2025, 7, 5),
-                CompareEndDate = new DateTime(2025, 7, 5),
-            }
-        );
+        var result = await service.GetExecutiveBranchPerformanceAsync(range);
+        // 接口只等补算 250 毫秒，超时先返回旧快照并标记 Pending；构建机慢时要等补算完成再断言。
+        for (var attempt = 0; result.StatisticsPending && attempt < 200; attempt++)
+        {
+            await Task.Delay(50);
+            result = await service.GetExecutiveBranchPerformanceAsync(range);
+        }
 
         Assert.Equal(2, result.Items.Count);
         Assert.Contains(result.Items, row => row.BranchCode == "S1" && row.Revenue == 120m);
@@ -1100,17 +1105,21 @@ public sealed class SalesDashboardReportRevenueTests : IDisposable
         await SeedPosmOrderWithPaymentAsync("old-hour-1", new DateTime(2025, 7, 5, 10, 10, 0), "S1", 35m, 1);
         await SeedPosmOrderWithPaymentAsync("old-hour-2", new DateTime(2025, 7, 5, 10, 40, 0), "S1", 45m, 2);
         var service = CreateService();
+        var range = new DateRangeDto
+        {
+            StartDate = new DateTime(2026, 7, 4),
+            EndDate = new DateTime(2026, 7, 4),
+            CompareStartDate = new DateTime(2025, 7, 5),
+            CompareEndDate = new DateTime(2025, 7, 5),
+        };
 
-        var result = await service.GetExecutiveHourlyTrafficAsync(
-            new DateRangeDto
-            {
-                StartDate = new DateTime(2026, 7, 4),
-                EndDate = new DateTime(2026, 7, 4),
-                CompareStartDate = new DateTime(2025, 7, 5),
-                CompareEndDate = new DateTime(2025, 7, 5),
-            },
-            new List<string> { "S1" }
-        );
+        var result = await service.GetExecutiveHourlyTrafficAsync(range, new List<string> { "S1" });
+        // 接口只等补算 250 毫秒，超时先返回旧快照并标记 Pending；构建机慢时要等补算完成再断言。
+        for (var attempt = 0; result.StatisticsPending && attempt < 200; attempt++)
+        {
+            await Task.Delay(50);
+            result = await service.GetExecutiveHourlyTrafficAsync(range, new List<string> { "S1" });
+        }
 
         var row = Assert.Single(result);
         Assert.Equal(80m, row.RevenueLY);
