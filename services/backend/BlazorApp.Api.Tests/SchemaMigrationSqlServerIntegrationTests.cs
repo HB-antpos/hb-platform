@@ -7664,7 +7664,7 @@ IF COL_LENGTH(N'dbo.PricingStrategyDetail', N'StartRetailPrice') IS NOT NULL
 
         const int workers = 16;
         using var startLine = new ManualResetEventSlim(false);
-        var tasks = Enumerable.Range(0, workers).Select(index => Task.Run(async () =>
+        var tasks = Enumerable.Range(0, workers).Select(index => Task.Run(() => RetryOnDeadlockAsync(async () =>
         {
             using var db = CreateAttendanceSettingsClient(main);
             startLine.Wait();
@@ -7680,12 +7680,20 @@ IF COL_LENGTH(N'dbo.PricingStrategyDetail', N'StartRetailPrice') IS NOT NULL
                 await db.Ado.CommitTranAsync();
                 return settings.Id;
             }
-            catch
+            catch (Exception exception)
             {
-                await db.Ado.RollbackTranAsync();
+                try
+                {
+                    await db.Ado.RollbackTranAsync();
+                }
+                catch when (IsDeadlockVictim(exception))
+                {
+                    // 死锁时服务器已回滚整个事务，这里再回滚可能报错；不能让它盖住原始的 1205。
+                }
+
                 throw;
             }
-        })).ToArray();
+        }))).ToArray();
         startLine.Set();
         var ids = await Task.WhenAll(tasks);
 
@@ -7693,6 +7701,37 @@ IF COL_LENGTH(N'dbo.PricingStrategyDetail', N'StartRetailPrice') IS NOT NULL
         Assert.Single(ids.Distinct());
         Assert.Equal(1, await ScalarIntAsync(main, "SELECT COUNT(*) FROM dbo.AttendanceSettings WHERE IsDeleted = 0"));
         Assert.Equal(1, await ScalarIntAsync(main, "SELECT COUNT(*) FROM dbo.AttendanceSettings"));
+    }
+
+    // 十六路同时插入时 SQL Server 偶尔会选一路作死锁牺牲品（1205），这不是本用例要验证的内容。
+    // 死锁会回滚整个事务，所以必须换新连接整段重做，不能只重试里面的一步；其它错误和用完次数后的死锁照常抛出。
+    private static async Task<T> RetryOnDeadlockAsync<T>(Func<Task<T>> action)
+    {
+        const int maxAttempts = 5;
+        for (var attempt = 1; ; attempt++)
+        {
+            try
+            {
+                return await action();
+            }
+            catch (Exception exception) when (attempt < maxAttempts && IsDeadlockVictim(exception))
+            {
+                await Task.Delay(50 * attempt);
+            }
+        }
+    }
+
+    private static bool IsDeadlockVictim(Exception? exception)
+    {
+        for (var current = exception; current != null; current = current.InnerException)
+        {
+            if (current is SqlException { Number: 1205 })
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private static SqlSugar.SqlSugarClient CreateAttendanceSettingsClient(string connectionString) =>
