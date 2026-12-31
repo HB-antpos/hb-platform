@@ -2,6 +2,7 @@
 // 同一个人一天合成一张的新卡片在 punch-day.ts；以前的消息没有当天内容，仍用这里的。
 // 时间是门店当地的「HH:mm」，不按手机时区换算。
 import type { ChatTranslate } from "./display";
+import { isWithdrawnPunch } from "./punch-day";
 import type { ChatMessage } from "./types";
 
 /** 右边那一块的颜色。前四种配打卡时间，后两种配文字标签。 */
@@ -52,7 +53,8 @@ export function describePunchCard(t: ChatTranslate, message: ChatMessage): Punch
 
 /** 群聊列表第二行：「[打卡] Liam 下班 17:52」。英文放在句子中间，动作改小写。 */
 export function describePunchLine(t: ChatTranslate, message: ChatMessage): string {
-  const card = describePunchCard(t, message);
+  // 改排班后撤下的「未打卡」：群里已经不显示，列表上也不能还说谁没打卡。
+  const card = isWithdrawnPunch(message) ? null : describePunchCard(t, message);
   const label = t("kinds.punch");
   if (!card) return label;
   const lowerFirst = (text: string) => text.charAt(0).toLowerCase() + text.slice(1);

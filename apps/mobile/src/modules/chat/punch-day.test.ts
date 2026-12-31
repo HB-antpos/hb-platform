@@ -4,7 +4,8 @@ import test from "node:test";
 import { createInstance } from "i18next";
 import en from "@/locales/en/screens/chat.json";
 import zh from "@/locales/zh/screens/chat.json";
-import { describePunchDay, punchDayKey, type PunchCell } from "./punch-day";
+import { describeLastMessage } from "./display";
+import { describePunchDay, isWithdrawnPunch, punchDayKey, type PunchCell } from "./punch-day";
 import { buildRoomRows, loadedRowsOf, stalledSide } from "./room-rows";
 import { BEN, ME, messageOf } from "./test-data";
 
@@ -102,8 +103,9 @@ test("英文；以后新加的颜色先用灰色；没有当天内容或内容�
   const card = show([shift(DAY, ["09:12", "late", "16:00", "early"])], at("18:00"), { translate: translateOf("en") });
   assert.deepEqual([card.cells, card.shifts[0].roster], [[["late:In 09:12", "late:Out 16:00"]], "Roster 09:00–17:30"]);
   assert.equal(show([shift(DAY, ["09:12", "以后新加的", null, null])], at("10:00")).cells[0][0], "neutral:上班 09:12");
-  for (const bad of [undefined, null, {}, dayOf([]), dayOf([shift(DAY)], { key: "" }), dayOf([shift(DAY)], { workDate: "坏的" })]) {
+  for (const bad of [undefined, null, {}, dayOf([], { shifts: "坏的" }), dayOf([shift(DAY)], { key: "" }), dayOf([shift(DAY)], { workDate: "坏的" })]) {
     assert.equal(punchDayKey(punchOf(1, bad)), null);
+    assert.equal(isWithdrawnPunch(punchOf(1, bad)), false);
     assert.equal(describePunchDay(t, punchOf(1, bad), at("10:00"), false), null);
   }
 });
@@ -132,6 +134,18 @@ test("聊天页：同一个人一天只留最新一条，收起来的不占行�
   assert.deepEqual(rows.flatMap((row) => (row.type === "message" ? [row.showSender] : [])), [true, false]);
   assert.deepEqual(rows.flatMap((row) => (row.type === "punch" ? [row.joined] : [])), [false, true, true, true]);
   assert.equal(new Set(rows.map((row) => row.key)).size, rows.length, "键不重复");
+});
+
+test("改排班后没有班可写：这张不显示，也不露出同一天更早的；列表不再说谁没打卡；后来打了卡照常显示", () => {
+  const withdrawn = punchOf(3, dayOf([]), { createdAt: createdAt(2) });
+  withdrawn.payload = { ...withdrawn.payload, event: "not_clocked_in", rosterStart: "09:00", rosterEnd: "17:30" };
+  const earlier = [messageOf(1, { createdAt: createdAt(0) }), punchOf(2, samePerson, { createdAt: createdAt(1) })];
+  const seqsOf = (messages: Parameters<typeof buildRoomRows>[0]) =>
+    buildRoomRows(messages, [], ME.userGuid).flatMap((row) => ("message" in row ? [row.message.seq] : []));
+  assert.deepEqual(seqsOf([...earlier, withdrawn]), [1]);
+  assert.deepEqual(seqsOf([...earlier, withdrawn, punchOf(4, samePerson, { createdAt: createdAt(3) })]), [1, 4]);
+  assert.equal(describeLastMessage(t, withdrawn, ME.userGuid), "[打卡]");
+  assert.equal(describePunchDay(t, withdrawn, at("10:00"), false), null);
 });
 
 test("翻出来的一页全是收起来的：接着往那一头翻；多出了行、刚打开时不翻", () => {

@@ -63,7 +63,7 @@ function readPunchDay(message: ChatMessage): PunchDay | null {
       };
     }),
   }));
-  if (typeof day.key !== "string" || !day.key || !Number.isFinite(startsAt) || shifts.length === 0) return null;
+  if (typeof day.key !== "string" || !day.key || !Number.isFinite(startsAt) || !Array.isArray(day.shifts)) return null;
   const meals = listOf(day.meals).flatMap((meal) => {
     const start = clockOf(meal.start);
     return start ? [{ start, end: clockOf(meal.end) }] : [];
@@ -76,10 +76,14 @@ export function punchDayKey(message: ChatMessage): string | null {
   return message.kind === "punch" ? readPunchDay(message)?.key ?? null : null;
 }
 
+/** 改了排班，这张卡没有班可写了：「未打卡」报早了，或者那个班取消了。聊天页不显示它，也不露出同一天更早的那几条。 */
+export const isWithdrawnPunch = (message: ChatMessage): boolean =>
+  message.kind === "punch" && readPunchDay(message)?.shifts.length === 0;
+
 /** partial：后面还有没加载的消息（从置顶跳到以前的一段），后来下没下班不知道，不下结论。 */
 export function describePunchDay(t: ChatTranslate, message: ChatMessage, now: number, partial: boolean): PunchDayText | null {
   const day = readPunchDay(message);
-  if (!day) return null;
+  if (!day?.shifts.length) return null;
   const at = (clock: string) => day.startsAt + (Number(clock.slice(0, 2)) * 60 + Number(clock.slice(3))) * 60_000;
   const changes: number[] = [];
   /** 过了这个时刻没有；还没过就记下来，到点重画。 */

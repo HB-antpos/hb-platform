@@ -1,7 +1,7 @@
 // 聊天页一行一行怎么排：隔久了插时间，同一个人连着发的只在第一条显示头像和名字，已读人数只挂在连续几条的最后一条，
 // 连着的打卡卡片排成一组，同一个人同一天的只留最新一张。
 import { isSameUser, lastSeqOf, visiblePending } from "./messages";
-import { punchDayKey } from "./punch-day";
+import { isWithdrawnPunch, punchDayKey } from "./punch-day";
 import type { ChatMessage, PendingMessage } from "./types";
 
 export type RoomRow =
@@ -45,7 +45,7 @@ export function buildRoomRows(
   for (const message of messages) {
     const day = punchDayKey(message);
     // 收起来的当作不存在：不占行，也不影响时间和头像怎么分段。
-    if (day && latestPunch.get(day) !== message.seq) continue;
+    if (day && (latestPunch.get(day) !== message.seq || isWithdrawnPunch(message))) continue;
     // 自己发的用客户端编号做键：从「发送中」变成正式消息时还是同一行，不会闪。
     const key = message.clientMessageId ?? message.id;
     if (message.kind === "punch") {

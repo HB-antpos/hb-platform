@@ -63,7 +63,12 @@ export function applyNewMessage(
 ): ConversationSummary[] | null {
   const conversation = conversations.find((item) => item.id === message.conversationId);
   if (!conversation) return null;
-  if (message.seq <= conversation.lastSeq) return [...conversations];
+  if (message.seq <= conversation.lastSeq) {
+    // 改了排班，打卡卡片会用原来的序号再来一次：正好是最后一条的，列表上那行字也要跟着换。
+    return message.kind === "punch" && conversation.lastMessage?.seq === message.seq
+      ? update(conversations, conversation.id, (current) => ({ ...current, lastMessage: message }))
+      : [...conversations];
+  }
 
   // 断线漏了几条时，漏的先都算未读，重连后取到的列表以服务端为准。
   const arrived = message.seq - conversation.lastSeq;

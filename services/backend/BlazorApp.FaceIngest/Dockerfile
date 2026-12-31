@@ -6,7 +6,7 @@
 #   docker build -f services/backend/BlazorApp.FaceIngest/Dockerfile services/backend
 # =============================================================================
 
-FROM mcr.microsoft.com/dotnet/sdk:9.0 AS build
+FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
 WORKDIR /src
 
 # 清理 NuGet 本地缓存，保持容器构建和当前源代码依赖一致。
@@ -31,12 +31,14 @@ RUN dotnet build "BlazorApp.FaceIngest.csproj" -c Release -o /app/build --no-res
 FROM build AS publish
 RUN dotnet publish "BlazorApp.FaceIngest.csproj" -c Release -o /app/publish --no-restore
 
-FROM mcr.microsoft.com/dotnet/aspnet:9.0 AS final
+FROM mcr.microsoft.com/dotnet/aspnet:10.0 AS final
 WORKDIR /app
 
 # healthcheck 依赖 curl。
 # appuser 固定 uid 1000：宿主机存储目录与配置目录按 1000:1000、权限 700 创建（见 runbook），
 # uid 对不上时容器既写不进原始报文、也读不到 cameras.json。
+# .NET 10 的官方镜像是 Ubuntu 24.04：没有 adduser，还自带一个占着 1000 号的 ubuntu 账号，
+# 所以先把占着 1000 的账号和组删掉，再用 groupadd / useradd 指定 1000，最后当场核对，不是 1000 就让构建失败。
 # /app/App_Data/FaceIngest 与 /app/config 是挂载点，预先建好并交给 appuser，未挂载时也能直接调试。
 # 关键逻辑：只 chown 这两个挂载点，/app 本身保持 root 所有。若把 /app 交给 appuser，
 # appuser 虽改不了 root 所有的 DLL，却能在自己可写的目录里把它删除 / 改名后换成别的文件
@@ -44,7 +46,11 @@ WORKDIR /app
 RUN apt-get update && \
     apt-get install -y --no-install-recommends curl && \
     rm -rf /var/lib/apt/lists/* && \
-    adduser --disabled-password --gecos "" --uid 1000 appuser && \
+    if getent passwd 1000 >/dev/null; then userdel --remove "$(getent passwd 1000 | cut -d: -f1)"; fi && \
+    if getent group 1000 >/dev/null; then groupdel "$(getent group 1000 | cut -d: -f1)"; fi && \
+    groupadd --gid 1000 appuser && \
+    useradd --uid 1000 --gid 1000 --create-home --shell /bin/bash appuser && \
+    test "$(id -u appuser):$(id -g appuser)" = "1000:1000" && \
     mkdir -p /app/App_Data/FaceIngest /app/config && \
     chown -R appuser /app/App_Data /app/config
 

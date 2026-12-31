@@ -26,7 +26,7 @@ public sealed class ChatHub(OnlineUsers online) : Hub
 /// <summary>推给 App 的事件名。事件可能丢，也可能先后颠倒：App 按消息序号排，断线重连后重新取列表和最近一页消息。</summary>
 public static class ChatEvents
 {
-    /// <summary>新消息，内容与取消息接口的一条相同。</summary>
+    /// <summary>新消息，内容与取消息接口的一条相同。改了排班时打卡卡片会用原来的序号再推一次，App 按序号换掉。</summary>
     public const string Message = "message";
 
     public const string MessageRecalled = "messageRecalled";

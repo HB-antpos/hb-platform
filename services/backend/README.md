@@ -2,13 +2,13 @@
 
 ## 项目简介
 本项目是一个现代化的全栈应用，采用前后端分离架构。
-- **后端**: 基于 .NET 9 的高性能 API 服务。
+- **后端**: 基于 .NET 10 的高性能 API 服务。
 - **前端**: 基于 React 19 + Umi Max + Ant Design 5 的现代化单页应用 (SPA)。
 
 ## 项目结构
 ```
 blazor/
-├── BlazorApp.Api/       # 后端 API 项目 (.NET 9)
+├── BlazorApp.Api/       # 后端 API 项目 (.NET 10)
 ├── BlazorApp.Shared/    # 共享模型和 DTO (C# Class Library)
 ├── ReactUmi/
 │   └── my-app/          # 前端项目 (React + Umi Max)
@@ -18,7 +18,7 @@ blazor/
 ## 技术栈
 
 ### 后端 (Backend)
-- **框架**: .NET 9
+- **框架**: .NET 10
 - **ORM**: SqlSugar
 - **数据库支持**: PostgreSQL / SQL Server / SQLite (开发环境)
 - **认证**: JWT (JSON Web Token)
@@ -34,7 +34,7 @@ blazor/
 ## 快速开始
 
 ### 1. 启动后端 API
-确保已安装 .NET 9 SDK。
+确保已安装 .NET 10 SDK。
 
 ```bash
 # 进入 API 目录

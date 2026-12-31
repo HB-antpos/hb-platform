@@ -60,10 +60,12 @@ namespace BlazorApp.Api.Services.React
             var nowLocal = ConvertUtcToStoreLocal(nowUtc, timeZone);
 
             var shifts = BuildPunchShifts(schedules, punches, rules, nowLocal);
-            if (shifts.Count == 0)
+            // 改了排班后没有班可写（「未打卡」报早了、班取消了）：把空的发过去，App 就不再显示那张。
+            if (shifts.Count == 0 && !card.IsDayUpdate)
             {
-                // 只有店长补的卡、员工自己只点了用餐：没有扫码记录可写，照旧单独一张。
-                return card;
+                // 排队期间上班时间改晚了，还没到点，不能报「未打卡」。
+                // 其他的是只有店长补的卡、员工自己只点了用餐：没有扫码记录可写，照旧单独一张。
+                return card.Event == ChatPunchCardEvents.NotClockedIn ? null : card;
             }
             return card with
             {
@@ -81,6 +83,28 @@ namespace BlazorApp.Api.Services.React
                             item.EndUtc is { } end ? ToClock(ConvertUtcToStoreLocal(end, timeZone).TimeOfDay) : null))
                         .ToList()),
             };
+        }
+
+        /// <summary>
+        /// 排班变了（改时间、发布、删除、找回）：群里已经有这个人当天的打卡卡片，就地换成新内容，不发新卡片。
+        /// 只是排个队，不影响排班本身；当天没有卡片的，群聊服务什么都不会做。必须在事务提交之后调用。
+        /// </summary>
+        private void UpdateChatPunchDays(string storeCode, params (string UserGuid, DateTime WorkDate)[] days)
+        {
+            if (_chatPunchCardSender?.IsEnabled != true)
+            {
+                return;
+            }
+
+            // 澳洲门店的当地日期只可能是 UTC 的今天或明天，再往后的还没人打过卡。
+            var latest = _timeProvider.GetUtcNow().UtcDateTime.Date.AddDays(1);
+            foreach (var (userGuid, workDate) in days
+                         .Select(item => (item.UserGuid, WorkDate: item.WorkDate.Date))
+                         .Where(item => item.WorkDate <= latest)
+                         .Distinct())
+            {
+                _chatPunchCardSender.Send(ChatPunchCard.ForDayUpdate(storeCode, userGuid, workDate));
+            }
         }
 
         /// <summary>

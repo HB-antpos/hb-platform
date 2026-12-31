@@ -48,6 +48,17 @@ internal static class InternalEndpoints
                 return Results.Ok();
             });
 
+        // 改了排班：已经发出去的那张打卡卡片就地换成新内容，不发新消息。
+        MapPost<PunchDayRequest>(
+            app,
+            "/internal/punch-day",
+            request => request.IsValid,
+            async (request, services, ct) =>
+            {
+                await services.GetRequiredService<PunchCardService>().UpdateDayAsync(request, ct);
+                return Results.Ok();
+            });
+
         // 一家店一周的排班（整周内容）。有人改了排班时发，另外每 30 分钟全部重发一遍对账。
         MapPost<RosterPinRequest>(
             app,
