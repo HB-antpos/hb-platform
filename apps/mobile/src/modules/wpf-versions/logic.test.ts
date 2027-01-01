@@ -10,13 +10,19 @@ import {
   getPolicySummary,
   getPolicyValidationError,
   getStoreLabel,
+  getWpfErrorCode,
   getWpfNewerActiveVersions,
   getWpfPolicyMode,
+  getWpfRuleDeviceTotal,
+  getWpfRulePreemptedDevices,
+  getWpfRulesUsingVersion,
   inferRollback,
   isPolicyReferencedRelease,
   policySummaryMatchesRequest,
+  sortWpfRulesByPriority,
+  splitWpfNewerVersionsByRuleUse,
 } from "./logic";
-import type { WpfPolicySummary, WpfRelease } from "./types";
+import type { WpfPolicySummary, WpfRelease, WpfUpdateRule } from "./types";
 
 function assert(condition: unknown, message: string): asserts condition {
   if (!condition) throw new Error(message);
@@ -289,7 +295,7 @@ assert(
   "policy reference ignores the v prefix like the backend does",
 );
 
-// —— 行内「设为发布目标 / 回退到该版本」 ——
+// —— 行内「设为默认版本 / 回退到该版本」 ——
 assert(
   canPromoteRelease(wpfRelease({}), true) &&
     !canPromoteRelease(wpfRelease({}), false) &&
@@ -383,6 +389,154 @@ assert(
     filterStoresByKeyword(storeOptions, "101").map((store) => store.storeGuid).join(",") === "g1" &&
     filterStoresByKeyword(storeOptions, "zzz").length === 0,
   "store search matches code or name case-insensitively and blank keyword keeps everything",
+);
+
+
+// ---- 推送规则（只读） ----
+
+function wpfRule(patch: Partial<WpfUpdateRule>): WpfUpdateRule {
+  return {
+    id: "rule",
+    channel: "production",
+    name: "rule",
+    targetVersion: "1.0.141",
+    minimumSupportedVersion: "1.0.114",
+    forceUpdate: false,
+    targetScope: "stores",
+    targetStoreSummaries: [],
+    targetDeviceSummaries: [],
+    updatedAt: null,
+    updatedBy: null,
+    stats: { total: 1, latest: 0, behind: 1, ahead: 0, unreported: 0 },
+    ...patch,
+  };
+}
+
+const storeRule = wpfRule({
+  id: "store-rule",
+  name: "1013 trial",
+  targetStoreSummaries: [
+    { storeGuid: "g-1013", storeCode: "1013", storeName: "Store A" },
+  ],
+});
+const deviceRule = wpfRule({
+  id: "device-rule",
+  name: "0239 hold",
+  targetScope: "devices",
+  targetVersion: "v1.0.137",
+  minimumSupportedVersion: null,
+  targetDeviceSummaries: [
+    {
+      deviceRegistrationId: 239,
+      systemDeviceNumber: "0239",
+      storeCode: " 1013 ",
+      storeName: "Store A",
+      remarks: null,
+    },
+    {
+      deviceRegistrationId: 88,
+      systemDeviceNumber: "0088",
+      storeCode: "1042",
+      storeName: "Other",
+      remarks: null,
+    },
+  ],
+  stats: { total: 2, latest: 2, behind: 0, ahead: 0, unreported: 0 },
+});
+
+assert(
+  sortWpfRulesByPriority([storeRule, deviceRule])
+    .map((rule) => rule.id)
+    .join(",") === "device-rule,store-rule",
+  "device rules are matched before store rules, so they must be listed first",
+);
+assert(
+  sortWpfRulesByPriority([]).length === 0,
+  "sorting no rules should return an empty list",
+);
+
+assert(
+  getWpfRulesUsingVersion([storeRule, deviceRule], "1.0.137")
+    .map((rule) => rule.id)
+    .join(",") === "device-rule",
+  "a rule uses a version when it is the rule target, ignoring the v prefix",
+);
+assert(
+  getWpfRulesUsingVersion([storeRule, deviceRule], "1.0.114.0")
+    .map((rule) => rule.id)
+    .join(",") === "store-rule",
+  "a rule also uses its minimum supported version, and a missing minimum never matches",
+);
+assert(
+  getWpfRulesUsingVersion([storeRule, deviceRule], "1.0.140").length === 0 &&
+    getWpfRulesUsingVersion([storeRule, deviceRule], " ").length === 0,
+  "versions no rule references, or a blank version, must not be reported as in use",
+);
+
+assert(
+  getWpfRuleDeviceTotal([storeRule, deviceRule]) === 3,
+  "machines on rules are the sum of every rule's hit count",
+);
+assert(
+  getWpfRuleDeviceTotal([storeRule, wpfRule({ stats: null })]) === null,
+  "one rule without stats makes the total unknown rather than too small",
+);
+assert(
+  getWpfRuleDeviceTotal([]) === 0,
+  "no rules means no machines on rules",
+);
+
+const preempted = getWpfRulePreemptedDevices(storeRule, [storeRule, deviceRule]);
+assert(
+  preempted.length === 1 &&
+    preempted[0].device.systemDeviceNumber === "0239" &&
+    preempted[0].ruleName === "0239 hold",
+  "only device-rule machines in the store rule's stores are pre-empted",
+);
+assert(
+  getWpfRulePreemptedDevices(deviceRule, [storeRule, deviceRule]).length === 0,
+  "a device rule is never pre-empted by another rule",
+);
+assert(
+  getWpfRulePreemptedDevices(
+    wpfRule({
+      targetStoreSummaries: [
+        { storeGuid: "g", storeCode: "", storeName: "No code" },
+      ],
+    }),
+    [deviceRule],
+  ).length === 0,
+  "stores without a code cannot be matched to machines, so nothing is reported",
+);
+
+const split = splitWpfNewerVersionsByRuleUse(
+  ["1.0.142", "1.0.141"],
+  [storeRule, deviceRule],
+);
+assert(
+  split.notRolledOut.join(",") === "1.0.142" &&
+    split.pushedByRules.length === 1 &&
+    split.pushedByRules[0].version === "1.0.141" &&
+    split.pushedByRules[0].ruleNames.join(",") === "1013 trial",
+  "a newer version a rule already targets is not reported as not rolled out",
+);
+assert(
+  splitWpfNewerVersionsByRuleUse(["1.0.114"], [storeRule]).notRolledOut
+    .length === 1,
+  "being only a rule's minimum version does not count as being pushed by it",
+);
+
+assert(
+  getWpfErrorCode(
+    Object.assign(new Error("x"), { code: " WPF_RELEASE_REFERENCED_BY_RULE " }),
+  ) === "WPF_RELEASE_REFERENCED_BY_RULE",
+  "business error codes should be read from the thrown error",
+);
+assert(
+  getWpfErrorCode(new Error("x")) === null &&
+    getWpfErrorCode(null) === null &&
+    getWpfErrorCode({ code: 500 }) === null,
+  "errors without a string code have no business error code",
 );
 
 console.log("wpf versions logic tests passed");

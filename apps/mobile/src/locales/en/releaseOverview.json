@@ -43,7 +43,8 @@
   "scope": {
     "all": "All devices",
     "stores": "{count} store(s)",
-    "devices": "{count} device(s)"
+    "devices": "{count} device(s)",
+    "withRules": "{scope} · +{count} rule(s)"
   },
   "minimum": "Min {value}",
   "noTarget": "No target",
@@ -54,10 +55,15 @@
     "title": "Needs action · {count}",
     "pendingRelease": "{count} newer version(s) not rolled out, latest {latest}",
     "pendingReleaseDesc": "Registered, but the policy still targets an older version. Activate it in the lane when ready.",
+    "pendingReleaseByRules": "{latest} only goes out through push rules, not the default policy yet",
+    "pendingReleaseByRulesDesc": "For other machines to get it, change the default policy to this version in the lane.",
     "bindingInvalid": "Policy binding invalid",
     "bindingInvalidDesc": "Devices will reject the current binding. Pick a new candidate.",
     "partialRollout": "Staged rollout: {scope} only",
     "partialRolloutDesc": "Expand to all once verified.",
+    "partialRolloutWithRules": "Default policy: {scope} only · plus {rules} push rule(s)",
+    "partialRolloutWithRulesDesc": "{devices} machine(s) on rules follow their rule; widening the default scope won't change them.",
+    "partialRolloutWithRulesDescNoCount": "Machines on rules follow their rule; widening the default scope won't change them.",
     "go": "Review"
   },
   "statusTitle": "Rollout status",

@@ -43,7 +43,8 @@
   "scope": {
     "all": "全部设备",
     "stores": "{count} 个分店",
-    "devices": "{count} 台机器"
+    "devices": "{count} 台机器",
+    "withRules": "{scope} · 另 {count} 条规则"
   },
   "minimum": "最低 {value}",
   "noTarget": "未选择目标",
@@ -54,10 +55,15 @@
     "title": "待处理 · {count}",
     "pendingRelease": "{latest} 等 {count} 个新版本未投放",
     "pendingReleaseDesc": "已登记但当前策略仍指向旧版本，确认后在线路内激活",
+    "pendingReleaseByRules": "{latest} 只有推送规则在推，还没进默认策略",
+    "pendingReleaseByRulesDesc": "其他机器要收到，在线路内把默认策略改到这个版本",
     "bindingInvalid": "策略绑定失效",
     "bindingInvalidDesc": "设备会拒绝当前绑定，需重新选择候选版本",
     "partialRollout": "灰度中：仅 {scope}",
     "partialRolloutDesc": "确认无误后可扩大到全部范围",
+    "partialRolloutWithRules": "默认策略只推 {scope} · 另有 {rules} 条推送规则",
+    "partialRolloutWithRulesDesc": "规则里的 {devices} 台机器按规则走；扩大默认范围不会改到它们",
+    "partialRolloutWithRulesDescNoCount": "规则里的机器按规则走；扩大默认范围不会改到它们",
     "go": "去处理"
   },
   "statusTitle": "投放状态",
