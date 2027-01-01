@@ -300,7 +300,8 @@ public sealed class TransactionHistoryViewModelTests
                 new ReceiptPreviewLine("Metadata item", "HISTORY-4", 1m, 10m, 0m, 10m)
                 {
                     ProductCode = "P-4",
-                    ItemNumber = "ITEM-4"
+                    ItemNumber = "ITEM-4",
+                    SetSale = new SetSaleMark(SetSaleKind.Child, ItemNumber: "ITEM-4-RED")
                 },
                 new ReceiptPreviewLine("Identity mismatch", "BAR-5", 1m, 10m, 2m, 8m)
                 {
@@ -357,6 +358,10 @@ public sealed class TransactionHistoryViewModelTests
             line => Assert.Equal("catalog://image-3", line.ProductImage),
             line => Assert.Equal("catalog://image-4", line.ProductImage),
             line => Assert.Null(line.ProductImage));
+        Assert.Equal(
+            [false, false, false, true, false],
+            viewModel.OrderDetailLinesForTests.Select(line => line.HasSetSale));
+        Assert.Equal("ITEM-4-RED", viewModel.OrderDetailLinesForTests[3].SetSale?.ItemNumber);
         var firstLine = viewModel.OrderDetailLinesForTests[0];
         Assert.Equal("ITEM-1", firstLine.ItemNumberDisplay);
         Assert.Equal("BAR-1", firstLine.LookupCodeDisplay);

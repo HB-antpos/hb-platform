@@ -141,6 +141,11 @@
   <data name="pos.terminal.cart.itemQuantity" xml:space="preserve"><value>Items</value></data>
   <data name="pos.terminal.cart.skuCount" xml:space="preserve"><value>SKU</value></data>
   <data name="pos.terminal.cart.clearanceTag" xml:space="preserve"><value>Clearance</value></data>
+  <data name="pos.setSale.child" xml:space="preserve"><value>Set item</value></data>
+  <data name="pos.setSale.wholeSet" xml:space="preserve"><value>Whole set</value></data>
+  <data name="pos.setSale.wholeSetDetail" xml:space="preserve"><value>1 each of {0} items</value></data>
+  <data name="pos.setSale.unresolved" xml:space="preserve"><value>Item unknown</value></data>
+  <data name="pos.setSale.unresolvedDetail" xml:space="preserve"><value>Items share a barcode or a price</value></data>
   <data name="pos.terminal.totals.total" xml:space="preserve"><value>Final Total</value></data>
   <data name="pos.terminal.payNow" xml:space="preserve"><value>Pay Now</value></data>
   <data name="pos.terminal.actions.clearCart" xml:space="preserve"><value>Clear Cart</value></data>

@@ -158,7 +158,7 @@ internal sealed class StoreInventoryReader(ISqlSugarClient db)
                     product.ProductType,
                     setCodes[product.ProductCode!],
                     code => code.SetType,
-                    code => code.SetItemNumber,
+                    code => ProductSetStructure.ReadableItemNumber(code.SetItemNumber) ?? code.SetBarcode,
                     code => code.SetCodeId
                 );
                 result[product.ProductCode!] = new StockProduct(
@@ -178,7 +178,7 @@ internal sealed class StoreInventoryReader(ISqlSugarClient db)
                         .Select(child => new StockProductChild(
                             child.SetCodeId,
                             child.SetProductCode,
-                            child.SetItemNumber,
+                            ProductSetStructure.ReadableItemNumber(child.SetItemNumber),
                             child.SetBarcode,
                             child.SetRetailPrice,
                             child.CreatedAt - product.CreatedAt > AddedLaterThreshold ? child.CreatedAt : null

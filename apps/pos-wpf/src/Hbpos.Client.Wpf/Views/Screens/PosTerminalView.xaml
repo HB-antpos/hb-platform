@@ -25,6 +25,7 @@
         <converters:StringNullOrWhiteSpaceToVisibilityConverter x:Key="StringIsEmptyToVis" Invert="True" />
         <converters:LocalizationKeyConverter x:Key="LocalizationKeyConverter" />
         <converters:PriceSourceLabelConverter x:Key="PriceSourceLabelConverter" />
+        <converters:CartSetSaleLabelConverter x:Key="CartSetSaleLabelConverter" />
 
         <!-- 支付成功卡片主块文字：要给顾客现金时红字（黄底上），其余随主块配色。DataContext 为 PaymentSuccessViewModel。 -->
         <Style x:Key="SuccessHeroEmphasisTextStyle" TargetType="TextBlock">
@@ -1406,7 +1407,9 @@
                     BorderThickness="1"
                     CornerRadius="6"
                     ClipToBounds="True">
-                <!-- 购物车列表使用像素级触屏滚动，保持 Win7/10/11 可用的 WPF 基础属性。 -->
+                <!-- 购物车列表使用像素级触屏滚动，保持 Win7/10/11 可用的 WPF 基础属性。
+                     RowHeight 写 NaN（按内容）：共用表格样式给了固定 44，单元格会停在最小行高，带套装标签的行就会被裁掉。
+                     普通行的内容没有最小行高那么高，高度不变。 -->
                 <DataGrid ItemsSource="{Binding CartLines}"
                           AutomationProperties.AutomationId="CartItemsGrid"
                           SelectedItem="{Binding SelectedCartLine, Mode=TwoWay}"
@@ -1417,6 +1420,7 @@
                           AlternationCount="1000000"
                           AlternatingRowBackground="{DynamicResource PosCartAltRowBrush}"
                           RowBackground="{DynamicResource PosSurfaceBrush}"
+                          RowHeight="NaN"
                           MinRowHeight="{DynamicResource PosHomeCartMinRowHeight}"
                           ColumnHeaderHeight="{DynamicResource PosHomeCartHeaderHeight}"
                           EnableRowVirtualization="True"
@@ -1535,6 +1539,23 @@
                                                 </Border>
                                                 <TextBlock Text="{Binding DisplayName}" FontSize="{DynamicResource PosHomeCartNameFontSize}" FontWeight="Black" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
                                             </DockPanel>
+                                            <!-- 套装：这一行卖的是哪个子项，还是整套。只是显示，当场查本机清单；最后两项用来在清单换新、切换语言时重新算。 -->
+                                            <ContentControl x:Name="CartItemSetSale"
+                                                            Margin="0,2,0,0"
+                                                            FontSize="{DynamicResource PosHomeCartMetaFontSize}"
+                                                            Style="{StaticResource SetSaleTagStyle}">
+                                                <ContentControl.Content>
+                                                    <MultiBinding Converter="{StaticResource CartSetSaleLabelConverter}">
+                                                        <Binding Path="StoreCode" />
+                                                        <Binding Path="LookupCode" />
+                                                        <Binding Path="ProductCode" />
+                                                        <Binding Path="ReferenceCode" />
+                                                        <Binding Path="IsManualPrice" />
+                                                        <Binding Path="Revision" Source="{x:Static services:ProductSetCodeDirectory.Shared}" />
+                                                        <Binding Path="CurrentCulture" Source="{x:Static loc:LocalizationResourceProvider.Instance}" />
+                                                    </MultiBinding>
+                                                </ContentControl.Content>
+                                            </ContentControl>
                                             <StackPanel x:Name="CartItemMetadataLine" Margin="0,2,0,0" Orientation="Horizontal">
                                                 <TextBlock Text="{loc:Loc ItemNumber}" FontSize="{DynamicResource PosHomeCartMetaFontSize}" Foreground="{DynamicResource PosIconBrush}" />
                                                 <TextBlock Text=":" FontSize="{DynamicResource PosHomeCartMetaFontSize}" Foreground="{DynamicResource PosIconBrush}" />

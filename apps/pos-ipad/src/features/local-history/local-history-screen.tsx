@@ -36,6 +36,7 @@ import {
   quickHistoryDateRange,
   type HistoryQuickDateRange,
 } from "@hb/pos-domain/features/remote-history/quick-date-range";
+import { SetSaleTag } from "@/features/catalog/set-sale-tag";
 import { HistoryQuickRangeRow } from "@/ui/controls/history-quick-range-row";
 import { PosButton } from "@/ui/controls/pos-button";
 import { PosDatePickerField } from "@/ui/controls/pos-date-picker-field";
@@ -881,6 +882,13 @@ function OrderLine({
     <View style={[styles.itemRow, first && styles.itemRowFirst]}>
       <View style={styles.detailMain}>
         <Text style={styles.itemName}>{line.displayName}</Text>
+        {line.setSale ? (
+          <SetSaleTag
+            locale={locale}
+            mark={line.setSale}
+            testID={`local-history-line-${line.lineId}-set-sale`}
+          />
+        ) : null}
         {codes || discount ? (
           <Text numberOfLines={1} style={styles.itemMeta}>
             {codes}

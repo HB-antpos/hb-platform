@@ -130,6 +130,16 @@ public abstract class PosmSalesOrderSetSaleScenarios : IDisposable
         Assert.Single((await SearchAsync("KI2")).Items);
     }
 
+    protected async Task 子项没录货号_关键词不会碰上那串系统编号_搜条码照样找得到Async()
+    {
+        Data.AddSetSaleColumns();
+        Data.SetSystemItemNumber(AddSet()[0], "00112233445566778899aabbccddeeff");
+        var sold = Data.AddTicket(Day(10), ("SET", "c1", null, 4m, 2));
+
+        Assert.Empty((await SearchAsync("778899")).Items);
+        Assert.Equal([$"{sold} KI1/ x2"], Describe(await SearchAsync("c1")));
+    }
+
     protected async Task 详情_子项_整套_没分出_退货各显示各的Async()
     {
         Data.AddSetSaleColumns();
@@ -324,6 +334,9 @@ public sealed class PosmSalesOrderSetSaleTests() : PosmSalesOrderSetSaleScenario
     public Task 一品多码的副码_照旧只能按主商品搜() => 一品多码的副码_照旧只能按主商品搜Async();
 
     [Fact]
+    public Task 子项没录货号_关键词不会碰上那串系统编号_搜条码照样找得到() => 子项没录货号_关键词不会碰上那串系统编号_搜条码照样找得到Async();
+
+    [Fact]
     public Task 详情_子项_整套_没分出_退货各显示各的() => 详情_子项_整套_没分出_退货各显示各的Async();
 
     [Fact]
@@ -405,6 +418,9 @@ public sealed class PosmSalesOrderSetSaleSqlServerTests()
 
     [StoreInventorySqlServerFact]
     public Task 一品多码的副码_照旧只能按主商品搜() => 一品多码的副码_照旧只能按主商品搜Async();
+
+    [StoreInventorySqlServerFact]
+    public Task 子项没录货号_关键词不会碰上那串系统编号_搜条码照样找得到() => 子项没录货号_关键词不会碰上那串系统编号_搜条码照样找得到Async();
 
     [StoreInventorySqlServerFact]
     public Task 详情_子项_整套_没分出_退货各显示各的() => 详情_子项_整套_没分出_退货各显示各的Async();

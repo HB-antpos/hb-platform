@@ -32,7 +32,7 @@ class RecordingConnection implements SqliteConnectionPort {
     parameters: readonly SqlValue[] = [],
   ): Promise<T | null> {
     this.reads.push({ kind: "first", sql, parameters });
-    return this.getFirstResult as T | null;
+    return (sql.includes("catalog_set_codes") ? null : this.getFirstResult) as T | null;
   }
 
   public async getAll<T extends object>(
@@ -213,7 +213,11 @@ test("详情按同一可信 scope 和完成状态读取，仅映射安全行与�
     ],
     tenders: [{ method: "card", amountCents: 1_200 }],
   });
-  for (const read of connection.reads) {
+  const orderReads = connection.reads.filter(
+    (read) => !read.sql.includes("catalog_set_codes"),
+  );
+  assert.equal(orderReads.length, 3);
+  for (const read of orderReads) {
     assert.ok(read.parameters.includes("S1"));
     assert.ok(read.parameters.includes("IPAD-1"));
     assert.match(read.sql, /local_orders/u);

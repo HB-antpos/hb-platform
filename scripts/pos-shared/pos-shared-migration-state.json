@@ -1,7 +1,7 @@
 {
   "schemaVersion": 3,
   "baseline": "ddcca999b9d6a90e07b7b3d88c5b93a28d0c7b13",
-  "reviewedModuleTopologySha256": "3ba4727ada615e73d10266ee20b098880609bad6d8be7957a656d3e733d60702",
+  "reviewedModuleTopologySha256": "7cd33b5c059d0be3b255e3b8fc88fd2e63b490596b3f36fff9b9b32ca79202a0",
   "migratedPaths": {
     "pos-domain": [
       "core/contracts/audit-actor.test.ts",
@@ -231,10 +231,10 @@
     {
       "path": "core/sync/hbpos-sync-adapters.ts",
       "package": "pos-sync",
-      "reason": "人工结案与 provider 终态冲突时必须交回 outbox 重试，不能按业务拒绝永久丢弃订单；历史已付款小数订单仅对专用数量错误保留耐久重试，并携带安全错误码供主管核对；无明细审计上传空数组，避免服务端隐式必填整批 400；员工审计上传白名单新增 CASH_IN / CASH_OUT / CASH_MOVEMENT_VOID（现金进出，服务端白名单已有）；订单上传失败映射中 404 / 405 / 413 / 408 与「2xx 但正文不是 API 信封」按可重试保留待传，只有 400 / 409 / 422 或带业务信封的其它 4xx 才永久拒绝（反向代理配错时积压订单不再被永久作废）；主管结案与支付异常类本地审计不再被判 AUDIT_EVENT_INVALID 永久拒绝：恢复中心主管判定 / 需冲正、退款主管结案上传为 CARD_PAYMENT_SUPERVISOR_RESOLUTION（带 WPF 同口径原因码，需冲正为 Failed 并带实扣金额、通道与交易引用），人工核实收款补完成的 PAYMENT_COMPLETE 按订单映射为销售完成，分期还款卡支付不支持 / 认领待复核上传为 INSTALLMENT_REPAYMENT_COMPLETE + Failed，恢复中心暂存 / 再暂存隔离为本地诊断；补齐大屏收银员工操作审计上传：卡 / 手动刷卡 / 礼券付款尝试终态（本地 PAYMENT_ATTEMPT_RESULT）上传为 PAYMENT_TENDER_ADD（批准 Succeeded，拒绝 / 取消 / 结果未知 Failed + 原因码，带通道、金额、响应码），混合现金 tender 带 Cash 与金额，礼券撤券 voided-unreleased 映射为 Succeeded（此前判 AUDIT_OUTCOME_INVALID 永久拒收），放弃支付草稿上传为 PAYMENT_CANCEL，移交 / 再次移交恢复中心上传为 PAYMENT_TENDER_ADD Failed（RECOVERY_PARKED / RECOVERY_REPARKED），退款主管结案改用服务端已有的 CARD_REFUND_SUPERVISOR_RESOLUTION，快速现金完成记录带现金应收与找零；上传白名单补齐服务端已放行的主管结案、分期提货 / 改行、结算、系统操作类型，SYSTEM_RESTART 允许 Skipped；业务 payload 可直给 reasonCode / methodLabel / tenderAmountCents / safeMessage / linkedOrderGuid（合法才带出，缺省保持原上传形状）；上传白名单新增 POS_SETTING_CHANGE（收银设置变更：保存付款方式 / 付款终端 / 打印机，POS API 需先部署登记）；订单上传新增可选的顾客在线小票令牌来源（OrderReceiptShareTokenPort，由 App 组合根注入）：注入且返回合法 12 位令牌时请求体带 receiptShareToken，不注入、返回 null、抛错或格式不对都不带该字段且不影响订单上传；服务端已收下订单、只差余额联时固定返回 ORDER_ACCEPTED_FOLLOW_UP_PENDING，仍按原来的失败类别重试；新增可选的现金结算来源 OrderCashSettlementPort：销售单有现金付款且本机存有找零时随订单上传 cashChangeAmount / cashTenderedAmount，不注入、取不到、抛错或数值不合法都不带且不影响订单上传",
+      "reason": "人工结案与 provider 终态冲突时必须交回 outbox 重试，不能按业务拒绝永久丢弃订单；历史已付款小数订单仅对专用数量错误保留耐久重试，并携带安全错误码供主管核对；无明细审计上传空数组，避免服务端隐式必填整批 400；员工审计上传白名单新增 CASH_IN / CASH_OUT / CASH_MOVEMENT_VOID（现金进出，服务端白名单已有）；订单上传失败映射中 404 / 405 / 413 / 408 与「2xx 但正文不是 API 信封」按可重试保留待传，只有 400 / 409 / 422 或带业务信封的其它 4xx 才永久拒绝（反向代理配错时积压订单不再被永久作废）；主管结案与支付异常类本地审计不再被判 AUDIT_EVENT_INVALID 永久拒绝：恢复中心主管判定 / 需冲正、退款主管结案上传为 CARD_PAYMENT_SUPERVISOR_RESOLUTION（带 WPF 同口径原因码，需冲正为 Failed 并带实扣金额、通道与交易引用），人工核实收款补完成的 PAYMENT_COMPLETE 按订单映射为销售完成，分期还款卡支付不支持 / 认领待复核上传为 INSTALLMENT_REPAYMENT_COMPLETE + Failed，恢复中心暂存 / 再暂存隔离为本地诊断；补齐大屏收银员工操作审计上传：卡 / 手动刷卡 / 礼券付款尝试终态（本地 PAYMENT_ATTEMPT_RESULT）上传为 PAYMENT_TENDER_ADD（批准 Succeeded，拒绝 / 取消 / 结果未知 Failed + 原因码，带通道、金额、响应码），混合现金 tender 带 Cash 与金额，礼券撤券 voided-unreleased 映射为 Succeeded（此前判 AUDIT_OUTCOME_INVALID 永久拒收），放弃支付草稿上传为 PAYMENT_CANCEL，移交 / 再次移交恢复中心上传为 PAYMENT_TENDER_ADD Failed（RECOVERY_PARKED / RECOVERY_REPARKED），退款主管结案改用服务端已有的 CARD_REFUND_SUPERVISOR_RESOLUTION，快速现金完成记录带现金应收与找零；上传白名单补齐服务端已放行的主管结案、分期提货 / 改行、结算、系统操作类型，SYSTEM_RESTART 允许 Skipped；业务 payload 可直给 reasonCode / methodLabel / tenderAmountCents / safeMessage / linkedOrderGuid（合法才带出，缺省保持原上传形状）；上传白名单新增 POS_SETTING_CHANGE（收银设置变更：保存付款方式 / 付款终端 / 打印机，POS API 需先部署登记）；订单上传新增可选的顾客在线小票令牌来源（OrderReceiptShareTokenPort，由 App 组合根注入）：注入且返回合法 12 位令牌时请求体带 receiptShareToken，不注入、返回 null、抛错或格式不对都不带该字段且不影响订单上传；服务端已收下订单、只差余额联时固定返回 ORDER_ACCEPTED_FOLLOW_UP_PENDING，仍按原来的失败类别重试；新增可选的现金结算来源 OrderCashSettlementPort：销售单有现金付款且本机存有找零时随订单上传 cashChangeAmount / cashTenderedAmount，不注入、取不到、抛错或数值不合法都不带且不影响订单上传；新增可选的套装子项编号来源 OrderSetCodePort：查到这一行卖的是套装的哪个子项时，该行带 setCodeId，不注入、查不到、抛错都不带且不影响订单上传",
       "baselineCanonicalRuntimeSha256": "1320cf6ac0ade04e774ee613faf5fff1c562384f7e8d6397c3a45a3e3adaac58",
-      "canonicalRuntimeSha256": "3faf0aeb9b44e96d9bbbf42c9c570d7537af65856cd19d637210f666e1a2c3c1",
-      "canonicalTypeSha256": "41fd2e66c8f5695061df61dbeb7450fb7b00cb099758db0cd8bf23864d80428c",
+      "canonicalRuntimeSha256": "1850b37c408cf1be168618939f4fd28b0af8101bf5b0dc1a0eee472e2eae5450",
+      "canonicalTypeSha256": "ead49dbc389b114cb506cd2441e2e3112d05d4e842599299dc32353744f57d16",
       "behaviorTests": [
         {
           "workspace": "apps/pos-ipad",
@@ -247,6 +247,12 @@
           "script": "test:sync",
           "path": "src/core/sync/hbpos-sync-adapters.test.ts",
           "pattern": "src/core/sync/*.test.ts"
+        },
+        {
+          "workspace": "packages/pos-sync",
+          "script": "test",
+          "path": "src/core/sync/hbpos-order-sync-set-code.test.ts",
+          "pattern": "src/**/*.test.ts"
         }
       ]
     },
@@ -845,10 +851,10 @@
     {
       "path": "features/remote-history/remote-history-api.ts",
       "package": "pos-api-client",
-      "reason": "商品资料里有名称中间带换行的在用商品，历史订单行先用 printableProductName 把控制字符换成空格再校验，避免整单打不开；名称正常的订单结果不变，空名称与超长名称仍拒绝；货号同样先用 printableItemNumber 整理，只有空白的货号当作没有；详情带回可选的现金实收 / 找零，缺失或不合法一律当作没有、不影响整单读取",
+      "reason": "商品资料里有名称中间带换行的在用商品，历史订单行先用 printableProductName 把控制字符换成空格再校验，避免整单打不开；名称正常的订单结果不变，空名称与超长名称仍拒绝；货号同样先用 printableItemNumber 整理，只有空白的货号当作没有；详情带回可选的现金实收 / 找零，缺失或不合法一律当作没有、不影响整单读取；订单行带回服务端认出来的套装子项 / 整套 / 没分出子项，没有或认不得的值当作没有、不影响整单读取",
       "baselineCanonicalRuntimeSha256": "975199f428f0455f252701fef775a09b61d16aa6198930ebe9925f32d767f7f8",
-      "canonicalRuntimeSha256": "a99ad6bde738fb2fed1f04ddbff64788c1566b83b173e7bb022610bcf0070a79",
-      "canonicalTypeSha256": "0f70ac6e766d9c91deb699eb7f1747d6def5a0804777680b496d6332f093e5cd",
+      "canonicalRuntimeSha256": "baa62499ded0053f51e5de5ac7d2495de5ab86c5702a1e159ee9f68360b286f0",
+      "canonicalTypeSha256": "d7a12eccbbe977777675a7d22b0616f91679af392928e8064c56a8ef6f964a33",
       "behaviorTests": [
         {
           "workspace": "packages/pos-api-client",
@@ -901,8 +907,8 @@
     {
       "path": "core/contracts/remote-history.ts",
       "package": "pos-domain",
-      "reason": "远程订单详情新增可选的 cashChangeCents / cashTenderedCents（收款收银机随订单上传、服务端存下的现金找零与实收）；缺省或 null 表示没有，含现金的订单没有找零仍不可重打",
-      "canonicalTypeSha256": "9edec0256abd43bb102d76bf728d6aae475e10a37cc70fd140f906d29943e079",
+      "reason": "远程订单详情新增可选的 cashChangeCents / cashTenderedCents（收款收银机随订单上传、服务端存下的现金找零与实收）；缺省或 null 表示没有，含现金的订单没有找零仍不可重打；订单行新增可选的 setSale（服务端认出来的套装子项），缺省表示不是套装或还没认过",
+      "canonicalTypeSha256": "bbf99d1529b67590ce39efb9567551fdd96afe7d16ebfb361bb8495dd0b5433d",
       "behaviorTests": [
         {
           "workspace": "apps/pos-ipad",

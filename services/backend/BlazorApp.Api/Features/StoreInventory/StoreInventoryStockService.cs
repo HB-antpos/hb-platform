@@ -261,7 +261,7 @@ internal sealed class StoreInventoryStockService(
                     _ => null,
                 },
                 item.Match?.Child?.SetCodeId,
-                item.Match?.Child?.ItemNumber))
+                item.Match?.Child?.ItemNumber ?? item.Match?.Child?.Barcode))
             .ToList());
     }
 
@@ -350,7 +350,9 @@ internal sealed class StoreInventoryStockService(
                     || SqlFunc.Subqueryable<ProductSetCode>()
                         .Where(code =>
                             code.ProductCode == sold.ProductCode && code.IsActive && !code.IsDeleted
-                            && (code.SetItemNumber!.Contains(keyword!) || code.SetBarcode!.Contains(keyword!)))
+                            && ((code.SetItemNumber!.Contains(keyword!)
+                                    && SqlFunc.Length(code.SetItemNumber) != ProductSetStructure.SystemItemNumberLength)
+                                || code.SetBarcode!.Contains(keyword!)))
                         .Any())
             .OrderBy((sold, product) => sold.SalesQuantity, OrderByType.Desc)
             .OrderBy((sold, product) => sold.ProductCode)
@@ -374,7 +376,9 @@ internal sealed class StoreInventoryStockService(
                     || SqlFunc.Subqueryable<ProductSetCode>()
                         .Where(code =>
                             code.ProductCode == stock.ProductCode && code.IsActive && !code.IsDeleted
-                            && (code.SetItemNumber!.Contains(keyword!) || code.SetBarcode!.Contains(keyword!)))
+                            && ((code.SetItemNumber!.Contains(keyword!)
+                                    && SqlFunc.Length(code.SetItemNumber) != ProductSetStructure.SystemItemNumberLength)
+                                || code.SetBarcode!.Contains(keyword!)))
                         .Any())
             .Select((stock, product) => new StoreStock
             {
@@ -453,7 +457,8 @@ internal sealed class StoreInventoryStockService(
             .Select(row =>
             {
                 var code = codes.GetValueOrDefault(row.SetCodeId);
-                return StockFigures.BuildChild(row.SetCodeId, code?.SetItemNumber, code?.SetBarcode, row);
+                return StockFigures.BuildChild(
+                    row.SetCodeId, ProductSetStructure.ReadableItemNumber(code?.SetItemNumber), code?.SetBarcode, row);
             })
             .ToList();
     }

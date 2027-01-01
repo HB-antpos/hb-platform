@@ -247,6 +247,13 @@ internal sealed class StoreInventoryTestDatabase : IDisposable
         int Count(string code) => Db.Queryable<ProductSetCode>().Count(row => row.ProductCode == code);
     }
 
+    /// <summary>生产里没录货号的子项就是这样：货号一栏是 32 位的系统编号。</summary>
+    public void SetSystemItemNumber(string setCodeId, string systemNumber) =>
+        Db.Updateable<ProductSetCode>()
+            .SetColumns(row => row.SetItemNumber == systemNumber)
+            .Where(row => row.SetCodeId == setCodeId)
+            .ExecuteCommand();
+
     /// <param name="orderDate">单据日期；录单日期和它同一天，除非另给 createdAt。</param>
     public string AddInvoice(
         DateTime orderDate,

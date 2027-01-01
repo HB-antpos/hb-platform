@@ -142,6 +142,7 @@ import {
   VoucherBalancePostSyncService,
   VoucherBalanceReceiptRenderer,
 } from "../../features/receipts/voucher-balance-receipt";
+import { HbposCatalogSetCodesApi } from "@hb/pos-api-client/features/catalog/hbpos-catalog-set-codes-api";
 import { HbposRemoteHistoryApi } from "@hb/pos-api-client/features/remote-history/remote-history-api";
 import {
   PaymentAcknowledgementService,
@@ -207,6 +208,7 @@ import {
 } from "@hb/pos-domain/features/special-products/special-products-authorization";
 import { SpecialProductsPresenter } from "../../features/special-products/special-products-presenter";
 import type { SpecialProductsRuntimeFactory } from "../../features/special-products/special-products-runtime";
+import { CatalogSetCodeSynchronizer } from "@hb/pos-sync/features/catalog/catalog-set-code-synchronizer";
 import type { LocalSyncHistoryPort } from "@hb/pos-sync/features/sync-history/sync-history-domain";
 import { SyncHistoryPresenter } from "@hb/pos-sync/features/sync-history/sync-history-presenter";
 import {
@@ -229,6 +231,11 @@ import {
 } from "../api/hbpos-api";
 import { createAud, type CartSnapshot } from "../contracts";
 import type { NewTransactionGate } from "../contracts/app-updates";
+import {
+  setSaleMarkOf,
+  type CatalogSetCodeKey,
+  type SetSaleMark,
+} from "@hb/pos-domain/core/contracts/catalog-set-codes";
 import type { CashDrawerPort } from "@hb/pos-domain/core/contracts/drawer";
 import type {
   CustomerDisplaySnapshot,
@@ -359,6 +366,8 @@ export type PosCatalogRuntimeService = Readonly<{
   findExactCandidates?(
     lookupCode: string,
   ): Promise<readonly LocalCatalogMatch[]>;
+  /** 这一行卖的是套装的哪个子项还是整套，只用来显示；不是套装、本机清单里没有都是 null。 */
+  findSetSale?(line: CatalogSetCodeKey): Promise<SetSaleMark | null>;
   searchByName(
     query: string,
     limit: number,
@@ -561,6 +570,8 @@ export type ProductionPosRuntimeServices = Readonly<{
     ): Promise<PosSettingsSyncResult>;
     reportConnectivity(isOnline: boolean): void;
   }>;
+  /** 套装码清单的后台刷新：触发点同 receiptProfileSync，多久真去问一次由它自己管；永不 reject。 */
+  setCodeSync: Readonly<{ requestSync(): Promise<void> }>;
   /**
    * 促销规则的后台刷新入口：登录后、回前台、网络恢复、前台定时器调用。只拉促销、不碰商品目录；
    * 与目录刷新互斥，购物车忙（付款中）时延后装入，永不 reject（对齐 WPF 的定时促销刷新）。
@@ -937,6 +948,16 @@ export function createProductionPosRuntimeServices(
   const catalogRepository = input.database.catalogSnapshots();
   const catalogLookupOverlay = input.database.catalogLookupOverlay();
   const catalogCodeConflicts = input.database.catalogCodeConflicts();
+  const catalogSetCodes = input.database.catalogSetCodes();
+  const catalogSetCodeSync = new CatalogSetCodeSynchronizer({
+    storeCode: input.auditMetadata.storeCode,
+    remote: new HbposCatalogSetCodesApi(input.transport),
+    storage: catalogSetCodes,
+    batchPacer: foregroundActivityPacer,
+    now: () => input.clock.now().getTime(),
+    onFailure: (failure) =>
+      console.warn("[HBPOS][iPad][CatalogSetCodes]", JSON.stringify(failure)),
+  });
   // 中文注释：扫码 / 搜索的目录读取走第二条只读连接（不排在目录导入等写事务后面），
   // 不可用或出错时自动回退主连接。覆盖层写入、清理仍用上面的主连接实例。
   const localSalesCatalog = {
@@ -960,6 +981,14 @@ export function createProductionPosRuntimeServices(
           },
           lookupCode,
         ),
+      ),
+    findSetSale: (line: CatalogSetCodeKey) =>
+      input.database.readCatalogForScan(
+        async ({ setCodes }) =>
+          setSaleMarkOf(
+            await setCodes.find(input.auditMetadata.storeCode, line),
+          ),
+        { snapshot: false },
       ),
     searchByName: (
       query: string,
@@ -2159,6 +2188,11 @@ export function createProductionPosRuntimeServices(
             );
           },
         },
+        {
+          // 套装子项编号：本机清单查得到才带，服务端收单后会再核对一遍。
+          setCodeIdForLine: async (line) =>
+            (await catalogSetCodes.find(line.storeCode, line))?.setCodeId ?? null,
+        },
       ),
       input.payments?.bootstrap.squareDirectUploads,
     ),
@@ -3099,6 +3133,7 @@ export function createProductionPosRuntimeServices(
       localSalesCatalog.findExact(lookupCode),
     findExactCandidates: (lookupCode) =>
       localSalesCatalog.findExactCandidates(lookupCode),
+    findSetSale: (line) => localSalesCatalog.findSetSale(line),
     searchByName: (query, limit, offset) =>
       localSalesCatalog.searchByName(query, limit, offset),
     getCurrentCatalog: async (request) => {
@@ -3164,6 +3199,7 @@ export function createProductionPosRuntimeServices(
         disposeDeviceScopeListener();
         // 中止在途的下发资料同步请求，之后的触发一律跳过。
         receiptProfileSync.dispose();
+        catalogSetCodeSync.dispose();
         posSettingsService.dispose();
         cashMovementEnabledListeners.clear();
         receiptQrRuntime?.dispose();
@@ -3300,6 +3336,7 @@ export function createProductionPosRuntimeServices(
       reportConnectivity: (isOnline) =>
         posSettingsService.reportConnectivity(isOnline),
     },
+    setCodeSync: { requestSync: () => catalogSetCodeSync.requestSync() },
     promotionSync: {
       requestSync: (trigger) => requestPromotionRefresh(trigger),
     },

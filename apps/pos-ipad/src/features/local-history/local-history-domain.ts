@@ -1,3 +1,4 @@
+import type { SetSaleMark } from "@hb/pos-domain/core/contracts/catalog-set-codes";
 import type { EscPosDocument } from "@hb/pos-receipt-core/features/receipts/receipt-document";
 
 export type LocalHistoryOrderState =
@@ -37,6 +38,8 @@ export type LocalHistoryLine = Readonly<{
   discountCents: number;
   actualAmountCents: number;
   kind: "sale" | "return";
+  /** 卖的是套装的哪个子项还是整套；不是套装、本机清单里没有都不带。 */
+  setSale?: SetSaleMark;
 }>;
 
 export type LocalHistoryDetails = Readonly<{

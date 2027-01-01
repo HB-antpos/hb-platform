@@ -16,6 +16,7 @@
     <UserControl.Resources>
         <BooleanToVisibilityConverter x:Key="BoolToVis" />
         <converters:StringNullOrWhiteSpaceToVisibilityConverter x:Key="StringHasValueToVis" />
+        <converters:SetSaleLabelConverter x:Key="SetSaleLabelConverter" />
 
         <Style x:Key="HistoryPanelStyle" TargetType="Border">
             <Setter Property="Background" Value="{DynamicResource PosSurfaceBrush}" />
@@ -1787,6 +1788,8 @@
                                     <Grid Grid.Row="2">
                                         <Grid x:Name="OrderDetailsReadOnlyItemsHost"
                                               Visibility="{Binding IsInstallmentLinesReadOnlyMode, Converter={StaticResource BoolToVis}}">
+                                            <!-- RowHeight 写 NaN（按内容）：它管的是单元格那一层，共用表格样式给了固定 44，不改掉套装行撑不高。
+                                                 普通行仍由 RowStyle 固定成 48。 -->
                                             <DataGrid x:Name="OrderDetailsItemsGrid"
                                                       ItemsSource="{Binding OrderDetailLines}"
                                                       AutoGenerateColumns="False"
@@ -1798,7 +1801,7 @@
                                                       CanUserSortColumns="False"
                                                       HeadersVisibility="Column"
                                                       RowHeaderWidth="0"
-                                                      RowHeight="48"
+                                                      RowHeight="NaN"
                                                       MinRowHeight="48"
                                                       GridLinesVisibility="Horizontal"
                                                       HorizontalGridLinesBrush="{DynamicResource PosDividerBrush}"
@@ -1822,6 +1825,12 @@
                                                         <Setter Property="Height" Value="48" />
                                                         <Setter Property="MinHeight" Value="48" />
                                                         <Setter Property="Background" Value="{DynamicResource PosSurfaceBrush}" />
+                                                        <Style.Triggers>
+                                                            <!-- 套装行多一行标签，按内容撑高；其余行照旧 48。 -->
+                                                            <DataTrigger Binding="{Binding HasSetSale}" Value="True">
+                                                                <Setter Property="Height" Value="Auto" />
+                                                            </DataTrigger>
+                                                        </Style.Triggers>
                                                     </Style>
                                                 </DataGrid.RowStyle>
                                                 <DataGrid.Columns>
@@ -1862,7 +1871,7 @@
                                                                             </Rectangle>
                                                                         </Grid>
                                                                     </Border>
-                                                                    <StackPanel Grid.Column="1" Margin="10,0,0,0" VerticalAlignment="Center">
+                                                                    <StackPanel Grid.Column="1" Margin="10,4,0,4" VerticalAlignment="Center">
                                                                         <TextBlock Text="{Binding DisplayName}"
                                                                                    FontSize="14"
                                                                                    FontWeight="SemiBold"
@@ -1870,6 +1879,17 @@
                                                                                    TextWrapping="NoWrap"
                                                                                    TextTrimming="CharacterEllipsis"
                                                                                    ToolTip="{Binding DisplayName}" />
+                                                                        <ContentControl x:Name="OrderDetailItemSetSale"
+                                                                                        Margin="0,2,0,0"
+                                                                                        FontSize="12"
+                                                                                        Style="{StaticResource SetSaleTagStyle}">
+                                                                            <ContentControl.Content>
+                                                                                <MultiBinding Converter="{StaticResource SetSaleLabelConverter}">
+                                                                                    <Binding Path="SetSale" />
+                                                                                    <Binding Path="CurrentCulture" Source="{x:Static loc:LocalizationResourceProvider.Instance}" />
+                                                                                </MultiBinding>
+                                                                            </ContentControl.Content>
+                                                                        </ContentControl>
                                                                         <TextBlock x:Name="OrderDetailItemMetadata"
                                                                                    Margin="0,2,0,0"
                                                                                    FontSize="12"

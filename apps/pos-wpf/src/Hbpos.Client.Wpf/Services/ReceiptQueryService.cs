@@ -17,7 +17,10 @@ public interface IReceiptQueryService
     Task<ReceiptDetails?> GetLatestReceiptAsync(CancellationToken cancellationToken = default);
 }
 
-public sealed class ReceiptQueryService(ILocalOrderRepository orderRepository) : IReceiptQueryService
+public sealed class ReceiptQueryService(
+    ILocalOrderRepository orderRepository,
+    ProductSetCodeDirectory? productSetCodes = null,
+    LocalSellableItemIndex? catalogIndex = null) : IReceiptQueryService
 {
     public Task<IReadOnlyList<LocalOrderSummary>> GetRecentOrdersAsync(int take = 50, CancellationToken cancellationToken = default)
     {
@@ -42,9 +45,33 @@ public sealed class ReceiptQueryService(ILocalOrderRepository orderRepository) :
         return await Task.Run(async () =>
         {
             var order = await orderRepository.GetOrderAsync(orderGuid, cancellationToken);
-            return order is null ? null : CreateReceipt(order);
+            return order is null ? null : WithSetSale(CreateReceipt(order), order);
         }, cancellationToken);
     }
+
+    /// <summary>
+    /// 本机订单没存子项，也没存收银员改没改过价，打开时当场认：单价和目录里的现价对不上，就当改过价。
+    /// 卖完以后才调价的旧单会因此少标几行，但不会标错。只给交易历史显示，打出来的小票不变。
+    /// </summary>
+    private ReceiptDetails WithSetSale(ReceiptDetails receipt, LocalOrder order) => receipt with
+    {
+        Lines = receipt.Lines.Zip(order.Lines, (line, source) => line with
+        {
+            SetSale = SetSaleMark.FromCode(productSetCodes?.Find(
+                order.StoreCode,
+                source.LookupCode,
+                source.ProductCode,
+                source.ReferenceCode,
+                isManualPrice: !IsCatalogPrice(order.StoreCode, source)))
+        }).ToList()
+    };
+
+    // 主条码同时是某个子项的条码时，同一个码在目录里有两条、价格不同，所以引用号也要对上。
+    private bool IsCatalogPrice(string storeCode, LocalOrderLine line) =>
+        catalogIndex?.FindExactMatches(storeCode, line.LookupCode).Any(item =>
+            item.RetailPrice == line.UnitPrice
+            && string.Equals(item.ProductCode, line.ProductCode, StringComparison.OrdinalIgnoreCase)
+            && string.Equals(item.ReferenceCode, line.ReferenceCode, StringComparison.OrdinalIgnoreCase)) == true;
 
     public async Task<ReceiptDetails?> GetLatestReceiptAsync(CancellationToken cancellationToken = default)
     {

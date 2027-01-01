@@ -27,6 +27,7 @@ import type {
   RemoteOrderHistorySummary,
   RemoteOrderPaymentPreview,
 } from "@hb/pos-domain/core/contracts/remote-history";
+import { SetSaleTag } from "@/features/catalog/set-sale-tag";
 import { HistoryQuickRangeRow } from "@/ui/controls/history-quick-range-row";
 import { PosDatePickerField } from "@/ui/controls/pos-date-picker-field";
 import {
@@ -473,6 +474,13 @@ function RemoteOrderDetails({
         <View key={line.orderLineGuid} style={styles.detailRow}>
           <View style={styles.detailMain}>
             <Text style={styles.detailName}>{line.displayName}</Text>
+            {line.setSale ? (
+              <SetSaleTag
+                locale={locale}
+                mark={line.setSale}
+                testID={`remote-history-line-${line.orderLineGuid}-set-sale`}
+              />
+            ) : null}
             <Text style={styles.rowMeta}>
               {[line.lookupCode, line.itemNumber, line.productCode]
                 .filter((part): part is string => Boolean(part))

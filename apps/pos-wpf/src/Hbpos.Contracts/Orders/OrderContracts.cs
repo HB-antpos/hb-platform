@@ -89,7 +89,8 @@ public sealed record OrderLineSyncDto(
     string? ReturnSourceKey = null,
     Guid? OriginalOrderGuid = null,
     Guid? OriginalOrderDetailGuid = null,
-    // 卖的是套装里的哪个子项：目录行上的 SetCodeId 原样带回。可选且只在末尾追加：旧收银端不带，服务端就按扫的码去认。
+    // 卖的是套装里的哪个子项：套装码清单（CatalogSetCodeDto）里的 SetCodeId 原样带回。可选且只在末尾追加：旧收银端不带，服务端就按扫的码去认。
+    // 清单是按原价算的，收银员改过价的行照带不误：单价和那个子项的价对不上时，服务端不采信它。
     string? SetCodeId = null);
 
 public sealed record PaymentSyncDto(

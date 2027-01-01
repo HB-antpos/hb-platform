@@ -31,24 +31,7 @@ public sealed record SellableItemDto(
     DateTimeOffset? UpdatedAt,
     string? ProductImage = null,
     decimal? DiscountRate = null,
-    bool IsSpecialProduct = false)
-{
-    /// <summary>
-    /// 这个码卖的是套装里的哪个子项；套装 = 2 个及以上子项的商品。收银端显示在商品名下面，上传订单时原样带回。
-    /// 不是套装、卖的是整套、或分不出是哪个子项（几个子项共用一个条码、同价花色扫主码）时都没有值。
-    /// 这三项不进分页摘要，没有值也不写进 JSON：旧收银端照旧核对得上，没有套装的行下载内容和以前一样。
-    /// </summary>
-    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    public string? SetCodeId { get; init; }
-
-    /// <summary>上面那个子项的货号。</summary>
-    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    public string? SetItemNumber { get; init; }
-
-    /// <summary>这个码卖的是整套时才有：一套有几个子项，各 1 件。</summary>
-    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    public int? SetChildCount { get; init; }
-}
+    bool IsSpecialProduct = false);
 
 public sealed record SellableItemsResponse(
     string StoreCode,
@@ -77,20 +60,7 @@ public sealed record CatalogLookupItemDto(
     string? RowVersion,
     string? ProductImage = null,
     decimal? DiscountRate = null,
-    bool IsSpecialProduct = false)
-{
-    /// <inheritdoc cref="SellableItemDto.SetCodeId" />
-    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    public string? SetCodeId { get; init; }
-
-    /// <inheritdoc cref="SellableItemDto.SetItemNumber" />
-    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    public string? SetItemNumber { get; init; }
-
-    /// <inheritdoc cref="SellableItemDto.SetChildCount" />
-    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    public int? SetChildCount { get; init; }
-}
+    bool IsSpecialProduct = false);
 
 public sealed record CatalogLocalLookupVersionDto(
     string StoreCode,
@@ -256,3 +226,27 @@ public sealed record CatalogCodeConflictsResponse(
     DateTimeOffset GeneratedAt,
     bool Available,
     IReadOnlyList<CatalogLookupItemDto> Items);
+
+/// <summary>
+/// 套装（2 个及以上子项的商品）的一个售卖码卖的是什么：哪个子项（SetCodeId、SetItemNumber），或者整套（SetChildCount，每个子项各 1 件）。
+/// 三项都没有 = 分不出是哪个子项，收银端不显示。档案里没录货号的子项，SetItemNumber 是它的条码。
+/// ReferenceCode 平时没有，按「码 + 商品编码」认就行。只有同一个码、同一个商品有两种卖法时才有（主条码同时是某个子项的条码、两边价格又不同）：
+/// 先找引用号和目录行一样的那条，没有再用不带引用号的那条。
+/// </summary>
+public sealed record CatalogSetCodeDto(
+    string LookupCode,
+    string ProductCode,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ReferenceCode = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? SetCodeId = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? SetItemNumber = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? SetChildCount = null);
+
+/// <summary>
+/// 一家店的套装码清单，整份下发。只给收银端显示子项货号、上传订单时带上子项编号用，和商品目录、取价没有关系。
+/// Changed=false 表示和收银端手上那份（请求里的 knownVersion）一样，Items 为空，收银端留着原来的。
+/// </summary>
+public sealed record CatalogSetCodesResponse(
+    string StoreCode,
+    string Version,
+    bool Changed,
+    IReadOnlyList<CatalogSetCodeDto> Items);

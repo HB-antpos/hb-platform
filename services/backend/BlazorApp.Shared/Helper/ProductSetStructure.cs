@@ -23,6 +23,16 @@ namespace BlazorApp.Shared.Helper
         /// <summary>几个子项起才按子项管。</summary>
         public const int MinChildren = 2;
 
+        /// <summary>没录货号的子项，货号一栏存的是这么长的系统编号；真货号没有这么长的。</summary>
+        public const int SystemItemNumberLength = 32;
+
+        /// <summary>子项货号。没录的（空着，或者存的是系统编号）返回 null，给人看的地方改用条码。</summary>
+        public static string? ReadableItemNumber(string? itemNumber)
+        {
+            var text = itemNumber?.Trim();
+            return string.IsNullOrEmpty(text) || text.Length == SystemItemNumberLength ? null : text;
+        }
+
         /// <summary>
         /// 返回套装的子项，按子项货号排好（同样的数据每次顺序一样）；不是套装返回空。
         /// 档案里两个字段都有录错的，所以一起看：

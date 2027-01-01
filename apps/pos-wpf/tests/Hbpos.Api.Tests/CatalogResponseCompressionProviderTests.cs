@@ -7,7 +7,7 @@ using Microsoft.Extensions.Options;
 namespace Hbpos.Api.Tests;
 
 /// <summary>
-/// gzip 只对商品分页且 checksumVersion=2、码冲突候选两条白名单生效；v1/WPF 分页与其他端点保持未压缩，
+/// gzip 只对商品分页且 checksumVersion=2、码冲突候选、套装码清单三条白名单生效；v1/WPF 分页与其他端点保持未压缩，
 /// 保证 WPF v1 下载响应与修改前字节级一致。
 /// </summary>
 public sealed class CatalogResponseCompressionProviderTests
@@ -77,7 +77,8 @@ public sealed class CatalogResponseCompressionProviderTests
     [InlineData("/api/v1/catalog/sellable-items/code-conflicts", "?storeCode=S1")]
     [InlineData("/API/V1/Catalog/Sellable-Items/Code-Conflicts", "?storeCode=S1")]
     [InlineData("/api/v1/catalog/sellable-items/code-conflicts/", "?storeCode=S1")]
-    public void Compresses_code_conflicts_with_json_content_type(string path, string query)
+    [InlineData("/api/v1/catalog/sellable-items/set-codes", "?storeCode=S1&knownVersion=ABC")]
+    public void Compresses_code_conflicts_and_set_codes_with_json_content_type(string path, string query)
     {
         var provider = CreateProvider();
         var context = CreateContext(path, query);

@@ -1,3 +1,5 @@
+import type { SetSaleMark } from "./catalog-set-codes";
+
 export type RemoteOrderHistoryQuery = Readonly<{
   /** 调用方传入值不会覆盖当前可信收银会话门店。 */
   storeCode: string;
@@ -35,6 +37,8 @@ export type RemoteOrderHistoryLine = Readonly<{
   discountCents: number;
   actualAmountCents: number;
   kind: "sale" | "return";
+  /** 服务端收单后认出来的套装子项；不是套装、旧小票还没认过、旧服务端都没有这个字段。 */
+  setSale?: SetSaleMark;
 }>;
 
 /**

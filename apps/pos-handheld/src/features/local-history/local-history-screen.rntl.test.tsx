@@ -2,6 +2,7 @@ import { beforeEach, expect, jest, test } from "@jest/globals";
 import {
   fireEvent,
   render,
+  within,
 } from "@testing-library/react-native";
 import { Dimensions, StyleSheet } from "react-native";
 
@@ -847,4 +848,46 @@ test("中文页面本地化付款摘要与订单状态", async () => {
   expect(order.props.accessibilityLabel).toContain("本机 #42");
   expect(order.props.accessibilityLabel).toContain("现金、银行卡");
   expect(order.props.accessibilityLabel).toContain("待同步");
+});
+
+test("订单详情的套装商品带子项货号，整套的标「整套」，不是套装的照旧", async () => {
+  const details = readyState.details.value;
+  const [line] = details.lines;
+  const screen = await render(
+    <LocalHistoryScreen
+      presenter={createPresenter({
+        ...readyState,
+        details: {
+          ...readyState.details,
+          value: {
+            ...details,
+            lines: [
+              {
+                ...line,
+                lineId: "child",
+                setSale: { kind: "child", itemNumber: "KI093120-02" },
+              },
+              {
+                ...line,
+                lineId: "whole",
+                setSale: { kind: "whole-set", childCount: 3 },
+              },
+              { ...line, lineId: "plain" },
+            ],
+          },
+        },
+      })}
+    />,
+  );
+  await openOrderDetail(screen);
+
+  const child = screen.getByTestId("local-history-line-child-set-sale");
+  expect(within(child).getByText("Set item")).toBeTruthy();
+  expect(within(child).getByText("KI093120-02")).toBeTruthy();
+  expect(
+    within(screen.getByTestId("local-history-line-whole-set-sale")).getByText(
+      "1 each of 3 items",
+    ),
+  ).toBeTruthy();
+  expect(screen.queryByTestId("local-history-line-plain-set-sale")).toBeNull();
 });

@@ -68,6 +68,7 @@ import {
   SqliteCashMovementUploadRepository,
 } from "@hb/pos-db/core/db/sqlite-cash-movement-repository";
 import { isRecallParkedInRecoveryCenter } from "@hb/pos-db/core/db/parked-recall-order";
+import { SqliteCatalogSetCodeRepository } from "@hb/pos-db/core/db/sqlite-catalog-set-code-repository";
 import { SqliteDailyCloseRepository } from "@hb/pos-db/core/db/sqlite-daily-close-repository";
 import { SqliteDailyCloseUploadRepository } from "@hb/pos-db/core/db/sqlite-daily-close-upload-repository";
 import { SqliteOrderSyncStatusRepository } from "@hb/pos-db";
@@ -165,6 +166,7 @@ export interface ReadConnectionCapableDriver extends SqliteDriverPort {
 export type CatalogScanReader = Readonly<{
   overlay: SqliteCatalogLookupOverlayRepository;
   codeConflicts: SqliteCatalogCodeConflictRepository;
+  setCodes: SqliteCatalogSetCodeRepository;
 }>;
 
 export class PosDatabase implements DatabasePort {
@@ -299,6 +301,7 @@ export class PosDatabase implements DatabasePort {
             this.nowIso,
           ),
           codeConflicts: new SqliteCatalogCodeConflictRepository(connection),
+          setCodes: new SqliteCatalogSetCodeRepository(connection),
         }),
       options,
     );
@@ -411,6 +414,11 @@ export class PosDatabase implements DatabasePort {
   /** 一码多商品候选按门店整体替换，与目录快照表隔离，不参与快照激活与清理。 */
   public catalogCodeConflicts(): SqliteCatalogCodeConflictRepository {
     return new SqliteCatalogCodeConflictRepository(this.connection);
+  }
+
+  /** 套装码清单：认得出卖的是套装的哪个子项，只用来显示和提示，与目录快照互不影响。 */
+  public catalogSetCodes(): SqliteCatalogSetCodeRepository {
+    return new SqliteCatalogSetCodeRepository(this.connection);
   }
 
   /** 日结汇总与冻结归档只经专用 facade 访问，feature 不取得审计表或裸连接。 */

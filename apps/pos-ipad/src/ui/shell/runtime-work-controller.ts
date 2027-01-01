@@ -61,6 +61,8 @@ export type RuntimeBackgroundWorkPort = Readonly<{
         ): Promise<unknown>;
       }>
     | undefined;
+  /** 套装码清单的后台刷新，触发点同小票资料；多久真去问一次由它自己管，永不 reject。 */
+  setCodeSync?: Readonly<{ requestSync(): Promise<unknown> }> | undefined;
 }>;
 
 /**
@@ -78,6 +80,7 @@ export class RuntimeWorkController {
   public onApplicationStarted(): Promise<void> {
     this.requestReceiptProfileSync("startup");
     this.requestPosSettingsSync("startup");
+    this.requestSetCodeSync();
     return this.runWithHardware(
       () => this.services.sync.onApplicationStarted(),
       () => this.services.appUpdates?.refreshOnStartup(),
@@ -87,6 +90,7 @@ export class RuntimeWorkController {
   public onForeground(): Promise<void> {
     this.requestReceiptProfileSync("foreground");
     this.requestPosSettingsSync("foreground");
+    this.requestSetCodeSync();
     this.requestPromotionSync("foreground");
     return this.runWithHardware(
       () => this.services.sync.onForeground(),
@@ -101,6 +105,7 @@ export class RuntimeWorkController {
     if (isOnline) {
       this.requestReceiptProfileSync("network");
       this.requestPosSettingsSync("network");
+      this.requestSetCodeSync();
       this.requestPromotionSync("network");
       // 开机时离线的话 APK 首检会失败；联网后补查（不等它：可能包含长时间的后台下载）。
       this.requestApkCheck("network");
@@ -116,6 +121,7 @@ export class RuntimeWorkController {
     this.requestReceiptProfileSync("timer");
     // 收银端设置下发与小票资料共用同一个前台定时器（含夜间降频）。
     this.requestPosSettingsSync("timer");
+    this.requestSetCodeSync();
   }
 
   /**
@@ -219,6 +225,11 @@ export class RuntimeWorkController {
     } catch {
       // 同步入口抛出同步异常时同样不能影响启动、前台与联网流程。
     }
+  }
+
+  /** 清单只用来显示：不等它，出错也不影响其他触发器。 */
+  private requestSetCodeSync(): void {
+    void this.services.setCodeSync?.requestSync().catch(() => undefined);
   }
 
   private async runWithHardware(

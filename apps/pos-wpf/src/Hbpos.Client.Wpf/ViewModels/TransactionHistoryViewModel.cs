@@ -141,6 +141,10 @@ internal sealed record HistoryOrderDetailLine(
     public string MetadataDisplay => $"{ItemNumberDisplay}  {LookupCodeDisplay}";
 
     public string QuantityDisplay => Quantity.ToString("0.##");
+
+    public SetSaleMark? SetSale { get; init; }
+
+    public bool HasSetSale => SetSale is not null;
 }
 
 /// <summary>
@@ -4609,7 +4613,10 @@ public sealed partial class TransactionHistoryViewModel : ObservableObject, ISca
                 line.Quantity,
                 line.UnitPrice,
                 line.DiscountAmount,
-                line.ActualAmount));
+                line.ActualAmount)
+            {
+                SetSale = line.SetSale
+            });
         }
     }
 

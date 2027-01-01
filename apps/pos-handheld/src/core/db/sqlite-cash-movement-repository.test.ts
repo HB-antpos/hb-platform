@@ -64,9 +64,10 @@ function commitOf(overrides: Partial<BuildCashMovementInput> = {}): CashMovement
   });
 }
 
-test("迁移登记：现金进出迁移是最后一个迁移，SQL 与共享 DDL 字节一致，版本号连续", () => {
+test("迁移登记：现金进出迁移已登记（其后是 M59 套装码清单），SQL 与共享 DDL 字节一致，版本号连续", () => {
   assert.ok(CASH_MOVEMENT_MIGRATION);
-  assert.equal(POS_DATABASE_MIGRATIONS.at(-1), CASH_MOVEMENT_MIGRATION);
+  assert.equal(POS_DATABASE_MIGRATIONS.at(-2), CASH_MOVEMENT_MIGRATION);
+  assert.equal(POS_DATABASE_MIGRATIONS.at(-1)?.name, "M59_catalog_set_codes");
   assert.equal(CASH_MOVEMENT_MIGRATION.sql, CASH_MOVEMENT_MIGRATION_SQL);
   const versions = POS_DATABASE_MIGRATIONS.map((migration) => migration.version);
   assert.deepEqual(versions, versions.map((_, index) => index + 1));

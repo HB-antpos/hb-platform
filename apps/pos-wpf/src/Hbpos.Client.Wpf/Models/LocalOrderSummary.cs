@@ -41,6 +41,9 @@ public sealed record ReceiptPreviewLine(
     public string? ItemNumber { get; init; }
 
     public string? ProductImage { get; init; }
+
+    /// <summary>卖的是套装里的哪个子项，还是整套；只在交易历史里显示，小票不印。</summary>
+    public SetSaleMark? SetSale { get; init; }
 }
 
 public sealed record ReceiptPaymentLine(

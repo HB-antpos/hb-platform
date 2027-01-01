@@ -2,6 +2,7 @@ import { isDeviceRevocationCode } from "@hb/pos-api-client/forbidden-response";
 import { HbposApiError, type HbposEnvelope, type HbposTransport, unwrapHbposEnvelope } from "@hb/pos-api-client/transport";
 import { auditActorSnapshotFromPayload } from "@hb/pos-domain/core/contracts/audit-actor";
 import { freezeAuditScope, type AuditScope } from "@hb/pos-domain/core/contracts/audit-scope";
+import type { CatalogSetCodeKey } from "@hb/pos-domain/core/contracts/catalog-set-codes";
 import { normalizeLineSyncProvenance } from "@hb/pos-domain/core/contracts/line-sync-provenance";
 import type { AuditEventDraft, LocalOrder, OrderTender } from "@hb/pos-domain/core/contracts/order";
 import {
@@ -129,6 +130,18 @@ export type OrderCashSettlement = Readonly<{
   cashChangeCents: number;
   /** 顾客递来的现金合计（分）；证明不了时为 null，只带找零。 */
   cashTenderedCents: number | null;
+}>;
+
+/**
+ * 套装子项编号的可选来源（由 App 组合根注入，查本机的套装码清单）。
+ * 不注入 = 上传请求体里不出现 setCodeId，行为与之前完全一致。
+ * 服务端只当提示：没有它，收单后也会按扫的码和价格自己认子项。
+ */
+export type OrderSetCodePort = Readonly<{
+  /** 这一行卖的是套装的哪个子项；整套、不是套装、查不到都返回 null。 */
+  setCodeIdForLine(
+    line: CatalogSetCodeKey & Readonly<{ storeCode: string }>,
+  ): Promise<string | null>;
 }>;
 
 /** 令牌格式：12 位 Crockford Base32（不含 I L O U），与服务端 PosReceiptTokenFormat 同一约定。 */
@@ -490,6 +503,25 @@ function applyCashSettlement(
   }
 }
 
+/** 给卖子项的行带上子项编号；其余的行不出现这个字段。 */
+async function applySetCodeIds(
+  order: LocalOrder,
+  request: OrderSyncRequest,
+  setCodes: OrderSetCodePort,
+): Promise<void> {
+  for (const [index, line] of order.lines.entries()) {
+    const setCodeId = await setCodes.setCodeIdForLine({
+      storeCode: order.storeCode,
+      lookupCode: line.lookupCode,
+      productCode: line.productCode,
+      referenceCode: line.syncProvenance?.referenceCode ?? null,
+      manualPrice: line.priceSource === "manual",
+    });
+    const requestLine = request.lines?.[index];
+    if (setCodeId && requestLine) requestLine.setCodeId = setCodeId;
+  }
+}
+
 export class HbposOrderSyncAdapter implements OrderSyncPort {
   public constructor(
     private readonly transport: HbposTransport,
@@ -498,6 +530,7 @@ export class HbposOrderSyncAdapter implements OrderSyncPort {
     private readonly postAccept: OrderSyncPostAcceptPort | null = null,
     private readonly receiptShare: OrderReceiptShareTokenPort | null = null,
     private readonly cashSettlement: OrderCashSettlementPort | null = null,
+    private readonly setCodes: OrderSetCodePort | null = null,
   ) {}
 
   public async sync(orderGuid: string, payloadJson: string): Promise<SyncOrderResult> {
@@ -566,6 +599,14 @@ export class HbposOrderSyncAdapter implements OrderSyncPort {
         );
       } catch {
         // 不带实收 / 找零照常上传。
+      }
+    }
+    if (this.setCodes) {
+      // 子项编号也只是旁路：取不到、抛错都只是不带，订单照常上传，由服务端自己认子项。
+      try {
+        await applySetCodeIds(requestOrder, request, this.setCodes);
+      } catch {
+        // 已经带上的几行留着也没关系，每一行各管各的。
       }
     }
     let alreadySynced = false;

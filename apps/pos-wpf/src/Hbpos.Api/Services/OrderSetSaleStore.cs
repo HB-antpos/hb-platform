@@ -160,7 +160,7 @@ internal sealed class OrderSetSaleStore(HbposSqlSugarContext dbContext)
             var match = ProductSetSaleClassifier.Classify(
                 set,
                 !row.HasOriginal && uploaded?.GetValueOrDefault(row.RowId) is { } line
-                    ? new ProductSetSaleLine(line.SetCodeId, line.ReferenceCode, line.LookupCode, line.UnitPrice)
+                    ? new ProductSetSaleLine(ClaimedSetCodeId(set, line), line.ReferenceCode, line.LookupCode, line.UnitPrice)
                     : new ProductSetSaleLine(null, row.ReferenceCode, row.LookupCode, row.UnitPrice));
             marks.Add(new OrderSetSaleMark(
                 row.IsReturn,
@@ -172,6 +172,17 @@ internal sealed class OrderSetSaleStore(HbposSqlSugarContext dbContext)
 
         return marks;
     }
+
+    /// <summary>
+    /// 收银端带来的子项编号，是按这个码的原价认出来的。收银员把价改成了别的，卖的可能是共用这个码的另一个子项，也可能是整套：
+    /// 这时当没带，照样按引用号、扫的码和收的价去认。
+    /// </summary>
+    private static string? ClaimedSetCodeId(ProductSetDefinition set, OrderLineSyncDto line) =>
+        set.Children.Any(child =>
+            child.RetailPrice == line.UnitPrice
+            && string.Equals(child.SetCodeId.Trim(), line.SetCodeId?.Trim(), StringComparison.OrdinalIgnoreCase))
+            ? line.SetCodeId
+            : null;
 
     /// <summary>
     /// 按主键写回，只填还空着的行，返回真正写了几行。收单补记、上传重试、历史回填撞在一起也只有第一次算数。

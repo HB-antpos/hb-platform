@@ -3,6 +3,7 @@ import {
   fireEvent,
   render,
   waitFor,
+  within,
 } from "@testing-library/react-native";
 import { Platform, StyleSheet } from "react-native";
 
@@ -459,4 +460,44 @@ test("安卓平板：终端与关键字筛选框各有键盘图标，键盘改�
   } finally {
     Platform.OS = original;
   }
+});
+
+test("订单详情的套装商品带子项货号，没分出来的说明原因，不是套装的照旧", async () => {
+  const presenter = new RemoteHistoryPresenter({
+    port: {
+      ...port,
+      async getDetails(...input: Parameters<typeof port.getDetails>) {
+        const details = await port.getDetails(...input);
+        const [line] = details!.lines;
+        return {
+          ...details!,
+          lines: [
+            {
+              ...line!,
+              orderLineGuid: "child",
+              setSale: { kind: "child", itemNumber: "KI093120-02" },
+            },
+            { ...line!, orderLineGuid: "unknown", setSale: { kind: "unknown" } },
+            { ...line!, orderLineGuid: "plain" },
+          ],
+        };
+      },
+    },
+    trustedStoreCode: "S1",
+    currentDeviceCode: "IPAD-1",
+    online: true,
+    permissionCodes: [REMOTE_HISTORY_VIEW_PERMISSION],
+    now: () => new Date("2026-07-27T05:00:00Z"),
+  });
+  const screen = await render(<RemoteHistoryScreen presenter={presenter} />);
+
+  const child = await screen.findByTestId("remote-history-line-child-set-sale");
+  expect(within(child).getByText("Set item")).toBeTruthy();
+  expect(within(child).getByText("KI093120-02")).toBeTruthy();
+  expect(
+    within(screen.getByTestId("remote-history-line-unknown-set-sale")).getByText(
+      "Items share a barcode or a price",
+    ),
+  ).toBeTruthy();
+  expect(screen.queryByTestId("remote-history-line-plain-set-sale")).toBeNull();
 });

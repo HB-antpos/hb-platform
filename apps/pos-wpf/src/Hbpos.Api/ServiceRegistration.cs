@@ -366,7 +366,7 @@ public static class ServiceRegistration
         services.AddSingleton<ICatalogIndexCache, CatalogIndexCache>();
         services.AddSingleton<ICatalogBaseDataCache, CatalogBaseDataCache>();
         services.AddSingleton<IPriceIndexBuilder, PriceIndexBuilder>();
-        // 各店的套装和子项：目录标子项货号、收单后认子项、历史回填共用的一份内存数据。
+        // 各店的套装和子项：给收银端的套装码清单、收单后认子项、历史回填共用的一份内存数据。
         services.AddSingleton<IProductSetCatalog, ProductSetCatalog>();
         services.AddSingleton<IOrderSyncPlanner, OrderSyncPlanner>();
         // 门店时区缓存跨请求复用，内部按需创建作用域查询 HBweb 的门店表。

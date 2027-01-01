@@ -50,7 +50,8 @@ public sealed class ShellCatalogService(
     ILocalCatalogSyncService catalogSync,
     PosCartService cart,
     IUiPriorityCoordinator? uiPriorityCoordinator = null,
-    ICatalogSyncStatusService? catalogSyncStatus = null) : IShellCatalogService
+    ICatalogSyncStatusService? catalogSyncStatus = null,
+    IProductSetCodeService? productSetCodes = null) : IShellCatalogService
 {
     public ShellCatalogService(
         LocalSellableItemIndex priceIndex,
@@ -302,8 +303,34 @@ public sealed class ShellCatalogService(
         CancellationToken cancellationToken)
     {
         return Task.Run(
-            () => LoadAndReplaceLocalCatalogAsync(storeCode, cancellationToken),
+            async () =>
+            {
+                var result = await LoadAndReplaceLocalCatalogAsync(storeCode, cancellationToken)
+                    .ConfigureAwait(false);
+                await LoadProductSetCodesAsync(storeCode, cancellationToken)
+                    .ConfigureAwait(false);
+                return result;
+            },
             cancellationToken);
+    }
+
+    /// <summary>套装码清单只用来显示子项货号：本机那份读不出来就不显示，不能影响目录载入。之后每次目录同步会更新它。</summary>
+    private async Task LoadProductSetCodesAsync(string storeCode, CancellationToken cancellationToken)
+    {
+        if (productSetCodes is null)
+        {
+            return;
+        }
+
+        try
+        {
+            await productSetCodes.LoadAsync(storeCode, cancellationToken)
+                .ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            ConsoleLog.Write("CatalogSync", $"product set codes load failed store={storeCode} error={ex.Message}");
+        }
     }
 
     private async Task<LocalCatalogReloadResult> LoadAndReplaceLocalCatalogAsync(

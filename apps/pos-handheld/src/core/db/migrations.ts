@@ -1,4 +1,5 @@
 import { CASH_MOVEMENT_MIGRATION_SQL } from "@hb/pos-db/core/db/cash-movement-schema";
+import { CATALOG_SET_CODES_MIGRATION_SQL } from "@hb/pos-db/core/db/sqlite-catalog-set-code-repository";
 import type { SqliteConnectionPort } from "@hb/pos-db/core/db/types";
 
 export type DatabaseMigration = Readonly<{
@@ -7781,6 +7782,7 @@ export const POS_DATABASE_MIGRATIONS: readonly DatabaseMigration[] = [
   { version: 55, name: "M55_installment_original_tender_zeller_manual", sql: M55 },
   { version: 56, name: "M56_daily_close_installments", sql: M56 },
   { version: 57, name: "M57_installment_attempts_zeller_manual", sql: M57 },  { version: 58, name: "M58_cash_movements", sql: M58_CASH_MOVEMENTS },
+  { version: 59, name: "M59_catalog_set_codes", sql: CATALOG_SET_CODES_MIGRATION_SQL },
 ];
 
 export async function applyMigrations(

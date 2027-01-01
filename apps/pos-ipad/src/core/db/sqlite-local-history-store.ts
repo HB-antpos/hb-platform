@@ -1,4 +1,6 @@
+import { SqliteCatalogSetCodeRepository } from "@hb/pos-db/core/db/sqlite-catalog-set-code-repository";
 import type { SqliteConnectionPort, SqlValue } from "@hb/pos-db/core/db/types";
+import { setSaleMarkOf } from "@hb/pos-domain/core/contracts/catalog-set-codes";
 
 import {
   normalizeLocalHistoryQuery,
@@ -52,6 +54,8 @@ type LineRow = Readonly<{
   discount_cents: unknown;
   actual_amount_cents: unknown;
   line_kind: unknown;
+  reference_code: string | null;
+  price_source: unknown;
 }>;
 
 type TenderRow = Readonly<{
@@ -165,7 +169,7 @@ export class SqliteLocalHistoryStore implements LocalHistoryPort {
       );
       if (!header) return null;
 
-      const lines = await transaction.getAll<LineRow>(
+      const lineRows = await transaction.getAll<LineRow>(
         `SELECT
           line.line_id,
           line.product_code,
@@ -176,7 +180,9 @@ export class SqliteLocalHistoryStore implements LocalHistoryPort {
           line.unit_price_cents,
           line.discount_cents,
           line.actual_amount_cents,
-          line.line_kind
+          line.line_kind,
+          line.reference_code,
+          line.price_source
          FROM local_order_lines line
          INNER JOIN local_orders o
            ON o.order_guid = line.order_guid
@@ -201,6 +207,21 @@ export class SqliteLocalHistoryStore implements LocalHistoryPort {
          ORDER BY tender.created_at_iso ASC, tender.tender_guid ASC`,
         parameters,
       );
+      // 卖的是套装的哪个子项：订单里没存，看的时候当场查清单。
+      const setCodes = new SqliteCatalogSetCodeRepository(transaction);
+      const lines: LocalHistoryLine[] = [];
+      for (const row of lineRows) {
+        const line = mapLine(row);
+        const setSale = setSaleMarkOf(
+          await setCodes.find(this.scope.storeCode, {
+            lookupCode: line.lookupCode,
+            productCode: line.productCode,
+            referenceCode: row.reference_code,
+            manualPrice: row.price_source === "manual",
+          }),
+        );
+        lines.push(setSale ? Object.freeze({ ...line, setSale }) : line);
+      }
       return mapDetails(header, lines, tenderRows);
     });
   }
@@ -339,7 +360,7 @@ function mapSummary(
 
 function mapDetails(
   header: SummaryRow,
-  lineRows: readonly LineRow[],
+  lines: readonly LocalHistoryLine[],
   tenderRows: readonly TenderRow[],
 ): LocalHistoryDetails {
   const summary = mapSummary(header, []);
@@ -352,7 +373,7 @@ function mapDetails(
     totalCents: summary.totalCents,
     discountCents: summary.discountCents,
     actualAmountCents: summary.actualAmountCents,
-    lines: Object.freeze(lineRows.map(mapLine)),
+    lines: Object.freeze(lines),
     tenders: Object.freeze(tenderRows.map(mapTender)),
   });
 }

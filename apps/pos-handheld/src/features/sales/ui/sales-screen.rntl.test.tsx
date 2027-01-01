@@ -1,5 +1,11 @@
 import { afterEach, describe, expect, it, jest } from "@jest/globals";
-import { act, fireEvent, render, waitFor } from "@testing-library/react-native";
+import {
+  act,
+  fireEvent,
+  render,
+  waitFor,
+  within,
+} from "@testing-library/react-native";
 import {
   Dimensions,
   FlatList,
@@ -28,6 +34,10 @@ import { SalesScreen } from "./sales-screen";
 import { createAud, type CartLine, type CartSnapshot } from "@/core/contracts";
 import { usePosShellStore } from "@/ui/shell/pos-shell-store";
 import { posColors } from "@/ui/theme";
+import type {
+  CatalogSetCodeKey,
+  SetSaleMark,
+} from "@hb/pos-domain/core/contracts/catalog-set-codes";
 
 // 本文件渲染完整销售交互树；为低性能 CI 保留有界余量，避免 5 秒默认值造成假失败。
 jest.setTimeout(15_000);
@@ -1315,6 +1325,68 @@ describe("SalesScreen", () => {
     expect(
       screen.getByTestId("sales-line-clearance-clearance-tag").props.children,
     ).toBe("Clearance");
+
+    salesPresenter.destroy();
+    await screen.unmount();
+  });
+
+  it("套装商品在商品名下面显示子项货号或「整套」，不是套装的照旧；改数量不重新查", async () => {
+    const base = cartSnapshot();
+    const line = (lineId: string, lookupCode: string): CartLine => ({
+      ...base.lines[0]!,
+      lineId,
+      lookupCode,
+    });
+    const snapshot: CartSnapshot = {
+      ...base,
+      lines: [line("child", "C-1"), line("whole", "W-1"), line("plain", "N-1")],
+    };
+    const marks: Readonly<Record<string, SetSaleMark>> = {
+      "C-1": { kind: "child", itemNumber: "KI093120-02" },
+      "W-1": { kind: "whole-set", childCount: 3 },
+    };
+    const resolveCartSetSale = jest.fn(
+      async ({ lookupCode }: CatalogSetCodeKey) => marks[lookupCode] ?? null,
+    );
+    const cart = new ScreenCartPort(snapshot);
+    const salesPresenter = presenter(cart);
+    const screen = await render(
+      <SalesScreen
+        locale="zh"
+        presenter={salesPresenter}
+        resolveCartSetSale={resolveCartSetSale}
+        showStatusStrip={false}
+      />,
+    );
+
+    const child = await screen.findByTestId("sales-line-child-set-sale");
+    expect(within(child).getByText("子项")).toBeTruthy();
+    expect(within(child).getByText("KI093120-02")).toBeTruthy();
+    const whole = screen.getByTestId("sales-line-whole-set-sale");
+    expect(within(whole).getByText("整套")).toBeTruthy();
+    expect(within(whole).getByText("3 个子项各 1 件")).toBeTruthy();
+    expect(screen.queryByTestId("sales-line-plain-set-sale")).toBeNull();
+    expect(resolveCartSetSale).toHaveBeenCalledTimes(3);
+
+    await act(async () => {
+      cart.publish({
+        ...snapshot,
+        revision: snapshot.revision + 1,
+        lines: snapshot.lines.map((item) => ({ ...item, quantity: "2" })),
+      });
+    });
+    expect(screen.getByTestId("sales-line-child-set-sale")).toBeTruthy();
+    expect(resolveCartSetSale).toHaveBeenCalledTimes(3);
+
+    // 没有查询入口（旧组合）时和原来一样，什么都不多。
+    await screen.rerender(
+      <SalesScreen
+        locale="zh"
+        presenter={salesPresenter}
+        showStatusStrip={false}
+      />,
+    );
+    expect(screen.queryByTestId("sales-line-child-set-sale")).toBeNull();
 
     salesPresenter.destroy();
     await screen.unmount();

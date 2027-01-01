@@ -676,6 +676,25 @@ test("一码多商品时按商品编码在同码候选中取图，非胜出商�
   await screen.unmount();
 });
 
+test("购物车查套装子项直接用目录服务的入口；没有这个入口就不传", async () => {
+  const findSetSale = jest.fn(async () => null);
+  mockRuntime.services.catalog.findSetSale = findSetSale;
+  const screen = await render(<SalesRoute />);
+  await waitFor(() => {
+    expect(screen.getByTestId("sales-screen")).toBeTruthy();
+  });
+  expect(mockSalesScreenProps.resolveCartSetSale).toBe(findSetSale);
+  await screen.unmount();
+
+  delete mockRuntime.services.catalog.findSetSale;
+  const legacy = await render(<SalesRoute />);
+  await waitFor(() => {
+    expect(legacy.getByTestId("sales-screen")).toBeTruthy();
+  });
+  expect("resolveCartSetSale" in mockSalesScreenProps).toBe(false);
+  await legacy.unmount();
+});
+
 test("销售页只结算一次，路由直接使用已核验快照且不重复调用 Presenter", async () => {
   const screen = await render(<SalesRoute />);
   await waitFor(() => {

@@ -399,6 +399,37 @@ public sealed class CatalogController(ICatalogService catalogService) : Controll
             includeSameProductCandidates ? response : CodeConflictResponseCompat.ToLegacyView(response)));
     }
 
+    /// <summary>
+    /// 这家店的套装码清单：哪个码卖的是套装里的哪个子项，哪个码卖的是整套。收银端存一份在本机，只用来显示子项货号
+    /// 和上传订单时带上子项编号；拉不到就用上次那份，不影响收银。
+    /// 谁来问：Windows 每次同步商品目录时顺带问；大屏和手持的目录只在人手动下载时才刷新，所以它们自己每 30 分钟问一次。
+    /// knownVersion 是收银端手上那份的版本，没变就不重发。
+    /// </summary>
+    [HttpGet("sellable-items/set-codes")]
+    public async Task<ActionResult<ApiResult<CatalogSetCodesResponse>>> GetSetCodes(
+        [FromQuery] string storeCode,
+        [FromServices] IProductSetCatalog productSetCatalog,
+        CancellationToken cancellationToken,
+        [FromQuery] string? knownVersion = null)
+    {
+        if (string.IsNullOrWhiteSpace(storeCode))
+        {
+            return BadRequest(ApiResult<CatalogSetCodesResponse>.Fail("STORE_CODE_REQUIRED", "storeCode is required"));
+        }
+
+        if (!this.IsDeviceScopeAllowed(storeCode))
+        {
+            return DeviceAuthorizationExtensions.DeviceScopeForbidden<CatalogSetCodesResponse>("Device is not authorized for this store.");
+        }
+
+        var stopwatch = Stopwatch.StartNew();
+        var normalizedStoreCode = storeCode.Trim();
+        var sets = await productSetCatalog.GetAsync(normalizedStoreCode, cancellationToken);
+        var response = ProductSetCodeList.Create(normalizedStoreCode, sets, knownVersion);
+        Log($"set codes response store={normalizedStoreCode} changed={response.Changed} sets={sets.Count} items={response.Items.Count} elapsedMs={stopwatch.ElapsedMilliseconds}");
+        return Ok(ApiResult<CatalogSetCodesResponse>.Ok(response));
+    }
+
     [Authorize(Policy = CashierAuthorizationPolicies.SpecialProductsView)]
     [HttpGet("special-products/page")]
     public async Task<ActionResult<ApiResult<CatalogSpecialProductsPageResponse>>> GetSpecialProductsPage(

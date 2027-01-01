@@ -550,3 +550,29 @@ test("设备未认证时定时检查仍会进行，但没连上不做 5 分钟�
     AppState.currentState = previous;
   }
 });
+
+test("套装码清单：设备认证好了才去问，没认证的不问", async () => {
+  const previous = AppState.currentState;
+  try {
+    AppState.currentState = "active";
+    for (const [device, asks] of [
+      ["authorized-online", true],
+      ["pending-approval", false],
+      ["locked", false],
+    ] as const) {
+      const requestSync = jest.fn(async () => undefined);
+      mockRuntime = {
+        services: receiptProfileServices({
+          device,
+          setCodeSync: { requestSync },
+        }).services,
+      };
+      const screen = await render(<RuntimeWorkBridge />);
+      await act(async () => { await Promise.resolve(); });
+      expect(requestSync.mock.calls.length > 0).toBe(asks);
+      await screen.unmount();
+    }
+  } finally {
+    AppState.currentState = previous;
+  }
+});

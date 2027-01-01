@@ -472,6 +472,9 @@ public static class ServiceRegistration
         services.AddSingleton<ICatalogFileDownloader>(sp => new CatalogFileDownloader(
             sp.GetRequiredService<ICatalogApiClient>(),
             Path.Combine(localDataDirectory, "catalog-files")));
+        // 套装码清单：购物车标签由界面绑定直接查共用的那一份，所以登记的也是它，不能另建实例。
+        services.AddSingleton(ProductSetCodeDirectory.Shared);
+        services.AddSingleton<IProductSetCodeService, ProductSetCodeService>();
         services.AddSingleton<ILocalCatalogSyncService, LocalCatalogSyncService>();
         services.AddSingleton<IRemoteLookupRefreshService, RemoteLookupRefreshService>();
         services.AddSingleton<ISpecialProductService, SpecialProductService>();

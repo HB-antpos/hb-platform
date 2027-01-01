@@ -8,7 +8,7 @@ namespace Hbpos.Api.Services;
 
 /// <summary>
 /// 一家店现在的全部套装（2 个及以上子项的商品），价格是这家店的卖价，放在内存里。
-/// 目录给售卖码标子项货号、收单后补记卖的是哪个子项、历史回填都用这一份，不用每单查库。
+/// 给收银端的套装码清单、收单后补记卖的是哪个子项、历史回填都用这一份，不用每单查库。
 /// </summary>
 public interface IProductSetCatalog
 {
@@ -19,22 +19,15 @@ public interface IProductSetCatalog
     Task<IReadOnlyDictionary<string, ProductSetDefinition>> GetAsync(
         string storeCode,
         CancellationToken cancellationToken);
-
-    /// <summary>
-    /// 立刻重读。整店目录构建用：一份目录要用上好一阵子，标记得是构建那一刻的。读失败时退回上一份。
-    /// </summary>
-    Task<IReadOnlyDictionary<string, ProductSetDefinition>> ReloadAsync(
-        string storeCode,
-        CancellationToken cancellationToken);
 }
 
 internal static class ProductSetCatalogExtensions
 {
-    // 收银端查价、查小票只等 2 秒。
+    // 收银端查小票只等 2 秒。
     private static readonly TimeSpan MaxWait = TimeSpan.FromMilliseconds(500);
 
     /// <summary>
-    /// 给只拿套装信息多显示一点东西的地方用（查价、特殊商品、查小票），不能耽误它们：
+    /// 给只拿套装信息多显示一点东西的地方用（查小票），不能耽误它：
     /// 内存里有就马上给，这家店还没读过的最多等半秒；等不到或读失败返回空，读取在后台继续，下一次就有了。
     /// </summary>
     public static async Task<IReadOnlyDictionary<string, ProductSetDefinition>?> TryGetAsync(
@@ -111,7 +104,8 @@ public sealed class ProductSetCatalog : IProductSetCatalog
         return current.Sets;
     }
 
-    public Task<IReadOnlyDictionary<string, ProductSetDefinition>> ReloadAsync(
+    /// <summary>测试用：重读一次并等它读完。</summary>
+    internal Task<IReadOnlyDictionary<string, ProductSetDefinition>> ReloadAsync(
         string storeCode,
         CancellationToken cancellationToken) =>
         LoadAsync(storeCode, EntryOf(storeCode)).WaitAsync(cancellationToken);
@@ -346,7 +340,8 @@ internal sealed class ProductSetReader(TimeProvider timeProvider)
                         .Select(child => new SetChild(
                             child.SetCodeId,
                             child.SetProductCode,
-                            child.SetItemNumber,
+                            // 没录货号的用条码顶上：收银端的标签、小票行上记的，都得让人认得出是哪个。
+                            ProductSetStructure.ReadableItemNumber(child.SetItemNumber) ?? child.SetBarcode,
                             child.SetBarcode,
                             child.SetRetailPrice))
                         .ToArray());

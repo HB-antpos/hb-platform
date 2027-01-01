@@ -74,6 +74,10 @@ import {
 import { useDelayedVisibility } from "./use-delayed-visibility";
 
 import type { CartLine, CartSnapshot } from "@/core/contracts";
+import type {
+  CatalogSetCodeKey,
+  SetSaleMark,
+} from "@hb/pos-domain/core/contracts/catalog-set-codes";
 import type { NewTransactionGate } from "@/core/contracts/app-updates";
 import type { CameraScanMode } from "@/core/contracts/scanner";
 import { reportSwallowedError } from "@/core/logging/swallowed-error-log";
@@ -85,6 +89,7 @@ import {
   AttendanceQrRailTile,
   useAttendanceQrState,
 } from "@/features/attendance-audit/attendance-qr-sales-panels";
+import { CartLineSetSale } from "@/features/catalog/set-sale-tag";
 import {
   isClearanceCartLine,
   MAX_MANUAL_UNIT_PRICE_DISPLAY,
@@ -238,6 +243,8 @@ export type SalesScreenProps = Readonly<{
     productCode: string;
     lookupCode: string;
   }) => Promise<string | null>;
+  /** 查这一行卖的是套装的哪个子项还是整套，只用来在商品名下面显示；不传就不显示。 */
+  resolveCartSetSale?: (line: CatalogSetCodeKey) => Promise<SetSaleMark | null>;
   onOpenAttendanceAudit?: () => void;
   onOpenCashDrawer?: () => Promise<SalesUtilityActionResult>;
   /**
@@ -420,6 +427,7 @@ export function SalesScreen({
   newTransactionGate,
   resolveCartProductDetails,
   resolveCartProductImage,
+  resolveCartSetSale,
   onOpenAttendanceAudit,
   onOpenCashDrawer,
   onOpenCashMovement,
@@ -1160,6 +1168,7 @@ export function SalesScreen({
         {...(resolveCartProductImage
           ? { resolveProductImage: resolveCartProductImage }
           : {})}
+        {...(resolveCartSetSale ? { resolveSetSale: resolveCartSetSale } : {})}
         // 紧凑三栏（iPad Air / 10 代 / Pro 11）购物车只有约 568 宽，不画缩略图，把宽度留给商品名。
         showThumbnail={!compactThreeColumn}
         large={largeCartRow}
@@ -1176,6 +1185,7 @@ export function SalesScreen({
       handleSelectCartLine,
       resolveCartProductDetails,
       resolveCartProductImage,
+      resolveCartSetSale,
       state.capabilities.cartEditing,
       state.selectedLineId,
       t,
@@ -3375,6 +3385,7 @@ type CartLineRowProps = Readonly<{
     productCode: string;
     lookupCode: string;
   }) => Promise<string | null>;
+  resolveSetSale?: (line: CatalogSetCodeKey) => Promise<SetSaleMark | null>;
   /** 是否画商品缩略图；紧凑三栏不画。 */
   showThumbnail: boolean;
   /** 放大版商品行（安卓宽屏档）：序号做缩略图角标，字号整体放大。 */
@@ -3397,6 +3408,7 @@ const CartLineRow = memo(function CartLineRow({
   onSelect,
   resolveProductDetails,
   resolveProductImage,
+  resolveSetSale,
   showThumbnail,
   large,
   t,
@@ -3653,6 +3665,15 @@ const CartLineRow = memo(function CartLineRow({
                   {item.displayName}
                 </Text>
               </View>
+              {resolveSetSale ? (
+                <CartLineSetSale
+                  large={large}
+                  line={item}
+                  locale={locale}
+                  resolve={resolveSetSale}
+                  testID={`sales-line-${item.lineId}-set-sale`}
+                />
+              ) : null}
               <Text
                 numberOfLines={large ? 1 : 2}
                 style={[styles.cartLineCode, large && styles.cartLineCodeLarge]}
@@ -3783,6 +3804,7 @@ function cartLineRowPropsEqual(
     previous.onSelect === next.onSelect &&
     previous.resolveProductDetails === next.resolveProductDetails &&
     previous.resolveProductImage === next.resolveProductImage &&
+    previous.resolveSetSale === next.resolveSetSale &&
     previous.showThumbnail === next.showThumbnail &&
     previous.large === next.large &&
     previous.t === next.t &&

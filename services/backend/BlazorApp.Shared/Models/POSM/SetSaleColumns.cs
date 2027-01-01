@@ -14,7 +14,7 @@ public class SalesOrderDetailSetSale : SalesOrderDetail
     [SugarColumn(Length = 50, IsNullable = true)]
     public string? SetCodeId { get; set; }
 
-    /// <summary>上面那个子项在卖的那一刻的货号，之后档案改了也不变。</summary>
+    /// <summary>上面那个子项在卖的那一刻的货号（档案里没录货号的是它的条码），之后档案改了也不变。</summary>
     [SugarColumn(Length = 50, IsNullable = true)]
     public string? SetItemNumber { get; set; }
 

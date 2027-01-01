@@ -412,6 +412,29 @@ public sealed class ShellCatalogServiceTests
         Assert.Equal(2, cartChanges);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task LoadLocalCatalogAsync_loads_the_stored_set_codes_without_depending_on_them(bool storedListIsBroken)
+    {
+        var priceIndex = new LocalSellableItemIndex();
+        var setCodes = new StubProductSetCodeService
+        {
+            Exception = storedListIsBroken ? new IOException("database is locked") : null
+        };
+        var service = new ShellCatalogService(
+            priceIndex,
+            new FakeLocalCatalogRepository { Items = [CreateItem("SKU-001")] },
+            new FixedResultCatalogSyncService(),
+            new PosCartService(),
+            productSetCodes: setCodes);
+
+        await service.LoadLocalCatalogAsync("S01");
+
+        Assert.Equal(["S01"], setCodes.LoadedStores);
+        Assert.Equal("SKU-001", Assert.Single(priceIndex.Items).ProductCode);
+    }
+
     [Fact]
     public async Task LoadLocalCatalogAsync_adds_code_conflict_products_to_price_index_only()
     {
@@ -556,6 +579,21 @@ public sealed class ShellCatalogServiceTests
             return $"calls=[{string.Join(", ", Calls)}] regularStarted={RegularStarted.Task.IsCompleted} " +
                    $"resetStarted={ResetStarted.Task.IsCompleted} regularCanceled={RegularCanceled} tasks=[{taskStates}]";
         }
+    }
+
+    private sealed class StubProductSetCodeService : IProductSetCodeService
+    {
+        public Exception? Exception { get; init; }
+
+        public List<string> LoadedStores { get; } = [];
+
+        public Task LoadAsync(string storeCode, CancellationToken cancellationToken = default)
+        {
+            LoadedStores.Add(storeCode);
+            return Exception is null ? Task.CompletedTask : Task.FromException(Exception);
+        }
+
+        public Task SyncAsync(string storeCode, CancellationToken cancellationToken = default) => throw new NotSupportedException();
     }
 
     private sealed class PromotionRefreshCatalogSyncService : ILocalCatalogSyncService

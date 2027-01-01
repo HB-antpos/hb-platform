@@ -890,6 +890,7 @@ namespace BlazorApp.Api.Services.React
 
         /// <summary>
         /// 货号或条码里有这个关键词的套装子项。含停用、已删除的：以前的小票里还有。一品多码的副码不算子项，照旧只能按主商品搜。
+        /// 没录货号的子项，货号一栏是一长串系统编号，几位数的关键词很容易碰上，不参加比对。
         /// 查不到只影响按子项搜索，不能连累列表。
         /// </summary>
         /// <param name="exactBarcode">只认条码完全相同的，给换了写法的条码用。</param>
@@ -909,7 +910,8 @@ namespace BlazorApp.Api.Services.React
                 query = exactBarcode
                     ? query.Where((code, product) => code.SetBarcode == keyword)
                     : query.Where((code, product) =>
-                        SqlFunc.CharIndexNew(SqlFunc.ToUpper(code.SetItemNumber), upper) > 0
+                        (SqlFunc.CharIndexNew(SqlFunc.ToUpper(code.SetItemNumber), upper) > 0
+                            && SqlFunc.Length(code.SetItemNumber) != ProductSetStructure.SystemItemNumberLength)
                         || SqlFunc.CharIndexNew(SqlFunc.ToUpper(code.SetBarcode), upper) > 0
                     );
                 var rows = await query

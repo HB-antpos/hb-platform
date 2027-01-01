@@ -292,7 +292,8 @@ public sealed class OrderUploadService(
     IOrderSyncApiClient apiClient,
     ILocalOrderUploadRepository uploadRepository,
     TimeProvider? timeProvider = null,
-    IReceiptShareLinkService? receiptShareLinks = null) : IOrderUploadService
+    IReceiptShareLinkService? receiptShareLinks = null,
+    ProductSetCodeDirectory? productSetCodes = null) : IOrderUploadService
 {
     internal const string UploadTimedOutMessage =
         "Order upload timed out. The server may already have received it; the order stays queued and will be retried with the same order ID.";
@@ -329,7 +330,7 @@ public sealed class OrderUploadService(
             Log(
                 $"mark syncing orderGuid={orderGuid:D} store={order.StoreCode} device={order.DeviceCode} " +
                 $"lines={order.Lines.Count} payments={order.Payments.Count} actualAmount={order.ActualAmount}");
-            var request = ToRequest(order);
+            var request = ToRequest(order, productSetCodes);
             if (receiptShareLinks is not null)
             {
                 // 顾客在线小票令牌（客显二维码）：开关没开或取不到时为 null，服务端收到 null 就不登记。
@@ -452,7 +453,8 @@ public sealed class OrderUploadService(
         && order.ChangeAmount is >= 0m
         && order.Payments.Any(payment => payment.Method == PaymentMethodKind.Cash && payment.Amount > 0m);
 
-    internal static OrderSyncRequest ToRequest(LocalOrder order)
+    /// <param name="productSetCodes">套装码清单：卖的是套装里的一个子项时带上子项编号。查不到就不带，服务端自己会认。</param>
+    internal static OrderSyncRequest ToRequest(LocalOrder order, ProductSetCodeDirectory? productSetCodes = null)
     {
         // 现金实收 / 找零是本机收款时固化在订单头的值；带给服务端后，别的收银机重打、顾客在线小票才印得出找零。
         var hasCashSettlement = HasCashSettlement(order);
@@ -481,7 +483,10 @@ public sealed class OrderUploadService(
                 line.Kind,
                 line.ReturnSourceKey,
                 line.OriginalOrderGuid,
-                line.OriginalOrderDetailGuid)).ToList(),
+                line.OriginalOrderDetailGuid,
+                SetCodeId: productSetCodes?
+                    .Find(order.StoreCode, line.LookupCode, line.ProductCode, line.ReferenceCode)?
+                    .SetCodeId)).ToList(),
             order.Payments.Select(ToPaymentSyncDto).ToList(),
             order.HeldOrderSource,
             CashTenderedAmount: hasCashSettlement ? order.TenderedAmount : null,

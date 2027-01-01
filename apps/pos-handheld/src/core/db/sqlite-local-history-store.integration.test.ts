@@ -161,6 +161,48 @@ test("生产迁移后的真实 SQLite：scope/完成状态/商品搜索/cursor �
     ]);
     assert.equal(details && "storeCode" in details, false);
     assert.equal(details?.tenders[0] && "tenderGuid" in details.tenders[0], false);
+
+    // 订单里没存卖的是套装的哪个子项，看的时候当场查清单；引用号 REF-P1 是这一行自己的。
+    assert.equal(details?.lines[0] && "setSale" in details.lines[0], false);
+    await database.catalogSetCodes().replace({
+      storeCode: "S1",
+      version: "v1",
+      changed: true,
+      items: [
+        {
+          lookupCode: "930001",
+          productCode: "P1",
+          referenceCode: null,
+          setCodeId: null,
+          setItemNumber: null,
+          setChildCount: 3,
+        },
+        {
+          lookupCode: "930001",
+          productCode: "P1",
+          referenceCode: "REF-P1",
+          setCodeId: "C1",
+          setItemNumber: "KI-01",
+          setChildCount: null,
+        },
+      ],
+    });
+    assert.deepEqual((await store.getDetails("order-6"))?.lines[0]?.setSale, {
+      kind: "child",
+      itemNumber: "KI-01",
+    });
+    assert.equal(
+      (await store.getDetails("order-2"))?.lines[0]?.setSale,
+      undefined,
+    );
+    // 收银员改过价的行：这个码还能卖整套，就说不准卖的是不是 C1 了。
+    await connection.run(
+      "UPDATE local_order_lines SET price_source = 'manual' WHERE order_guid = 'order-6'",
+    );
+    assert.equal(
+      (await store.getDetails("order-6"))?.lines[0]?.setSale,
+      undefined,
+    );
   } finally {
     await database.close();
   }
