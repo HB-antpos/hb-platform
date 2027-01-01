@@ -55,7 +55,7 @@ const zh = {
   "pickup.tooSoon": "刚才选的时间已经不到 30 分钟了，请重新选。",
 
   "result.savedNotPrinted": "预定已登记，但没有打印出来",
-  "result.printSkipped": "本机没有启用打印机。可以到有打印机的收银机上，在「充气预定」里补打。",
+  "result.printSkipped": "还没有选小票打印机。请先到设置里选，或到别的收银机上，在「充气预定」里补打。",
   "result.printFailed": "看一下打印机有没有纸、连没连上，再打一次。",
   "result.printAgain": "再打一次",
   "result.done": "不打了，完成",
@@ -118,7 +118,7 @@ const zh = {
   "print.printing": "正在打印…",
   "print.printed": "已打印 2 联。",
   "print.failed": "没有打印出来，请看一下打印机再试。",
-  "print.skipped": "本机没有启用打印机。",
+  "print.skipped": "没有打印：还没有选小票打印机。请先到设置里选择。",
 
   "time.left": "还有 {{duration}}",
   "time.now": "现在取货",
@@ -239,7 +239,7 @@ const en: Readonly<Record<BalloonBookingCopyKey, string>> = {
   "pickup.tooSoon": "That time is now less than 30 minutes away. Please choose again.",
 
   "result.savedNotPrinted": "Booking saved, but the slips did not print",
-  "result.printSkipped": "Printing is off on this register. Reprint from Balloon bookings on a register with a printer.",
+  "result.printSkipped": "No printer set. Choose one in Settings → Peripherals, or reprint from Balloon bookings on another register.",
   "result.printFailed": "Check the printer has paper and is connected, then print again.",
   "result.printAgain": "Print again",
   "result.done": "Skip printing",
@@ -302,7 +302,7 @@ const en: Readonly<Record<BalloonBookingCopyKey, string>> = {
   "print.printing": "Printing…",
   "print.printed": "2 copies printed.",
   "print.failed": "Did not print. Check the printer and try again.",
-  "print.skipped": "Printing is off on this register.",
+  "print.skipped": "No printer set. Choose one in Settings → Peripherals.",
 
   "time.left": "{{duration}} left",
   "time.now": "Due now",

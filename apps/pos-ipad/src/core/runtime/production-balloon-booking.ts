@@ -29,8 +29,11 @@ import type {
   BalloonBookingOrder,
 } from "../../features/balloon-booking/balloon-booking-types";
 
+/**
+ * 故意不收设置页的「自动打印」（printEnabled）：那个开关只管刷卡付款、现金存取后要不要自动出票。
+ * 预定单是店员自己点的，也是顾客取货的凭据，选了打印机就要出票（与日结、退款小票同口径）。
+ */
 export type BalloonBookingPrinterSettings = Readonly<{
-  printEnabled: boolean;
   peripheralId: string | null;
   paper: ReceiptPaper;
   brandName: string;
@@ -149,7 +152,6 @@ export function createProductionBalloonBooking(
     try {
       const settings = await deps.readPrinterSettings();
       if (
-        !settings.printEnabled ||
         settings.peripheralId === null ||
         !PERIPHERAL_ID_PATTERN.test(settings.peripheralId)
       ) {
