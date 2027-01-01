@@ -103,3 +103,44 @@ export interface WpfPolicySummary {
   policyUpdatedAt: string | null;
   policyUpdatedBy: string | null;
 }
+
+// ---- 推送规则（只读）：后台「指定机器 → 指定分店 → 默认策略」里的前两层，手机端只看不改 ----
+
+export type WpfUpdateRuleScope = "stores" | "devices";
+
+/** 命中某条规则（或默认策略）的机器数，按机器最近一次上报的版本和目标版本比较。 */
+export interface WpfUpdateRuleStats {
+  total: number;
+  /** 已是目标版本。 */
+  latest: number;
+  /** 低于目标版本，待升级。 */
+  behind: number;
+  /** 高于目标版本，下次检查更新会降级。 */
+  ahead: number;
+  /** 没上报过版本。 */
+  unreported: number;
+}
+
+export interface WpfUpdateRule {
+  id: string;
+  channel: WpfReleaseChannel;
+  name: string;
+  targetVersion: string;
+  minimumSupportedVersion: string | null;
+  forceUpdate: boolean;
+  targetScope: WpfUpdateRuleScope;
+  targetStoreSummaries: WpfStoreSummary[];
+  targetDeviceSummaries: WpfDeviceSummary[];
+  updatedAt: string | null;
+  updatedBy: string | null;
+  /** 后台读不到机器名单时不返回统计。 */
+  stats: WpfUpdateRuleStats | null;
+}
+
+export interface WpfUpdateRuleList {
+  rules: WpfUpdateRule[];
+  /** 没被任何规则命中、走默认策略的机器统计；没有默认策略或读不到机器名单时为 null。 */
+  defaultPolicyStats: WpfUpdateRuleStats | null;
+  /** 规则和默认策略都没覆盖到的机器数。 */
+  notTargetedCount: number;
+}

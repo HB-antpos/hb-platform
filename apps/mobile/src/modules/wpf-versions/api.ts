@@ -9,6 +9,9 @@ import type {
   WpfReleaseUpdateRequest,
   WpfStoreOption,
   WpfTargetScope,
+  WpfUpdateRule,
+  WpfUpdateRuleList,
+  WpfUpdateRuleStats,
 } from "./types";
 
 const BASE_PATH = "/wpf-app-releases";
@@ -379,4 +382,82 @@ export async function saveWpfPolicy(input: WpfReleasePolicyRequest) {
     await getApiClient()
   ).post(`${BASE_PATH}/policy/${encodeURIComponent(payload.channel)}`, payload);
   return unwrapApiEnvelope<unknown>(response.data);
+}
+
+function nonNegativeInteger(source: AnyRecord, ...keys: string[]) {
+  const value = numberValue(source, ...keys);
+  return value !== null && Number.isInteger(value) && value > 0 ? value : 0;
+}
+
+/** 命中统计：后台读不到机器名单时整个字段是 null，这里原样保留成 null（界面据此不显示台数）。 */
+export function normalizeWpfUpdateRuleStats(
+  value: unknown,
+): WpfUpdateRuleStats | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const raw = asRecord(value);
+  return {
+    total: nonNegativeInteger(raw, "total", "Total"),
+    latest: nonNegativeInteger(raw, "latest", "Latest"),
+    behind: nonNegativeInteger(raw, "behind", "Behind"),
+    ahead: nonNegativeInteger(raw, "ahead", "Ahead"),
+    unreported: nonNegativeInteger(raw, "unreported", "Unreported"),
+  };
+}
+
+export function normalizeWpfUpdateRule(value: unknown): WpfUpdateRule {
+  const raw = asRecord(value);
+  return {
+    id: stringValue(raw, "id", "Id") ?? "",
+    channel: stringValue(raw, "channel", "Channel") ?? "production",
+    name: stringValue(raw, "name", "Name") ?? "",
+    targetVersion: stringValue(raw, "targetVersion", "TargetVersion") ?? "",
+    minimumSupportedVersion:
+      stringValue(raw, "minimumSupportedVersion", "MinimumSupportedVersion") ||
+      null,
+    forceUpdate: booleanValue(raw, "forceUpdate", "ForceUpdate"),
+    // 额外规则只有「指定分店」和「指定机器」两种；认不出的值按分店规则处理，和后台默认值一致。
+    targetScope:
+      normalizeScope(read(raw, "targetScope", "TargetScope")) === "devices"
+        ? "devices"
+        : "stores",
+    targetStoreSummaries: normalizeStoreSummaries(
+      read(raw, "targetStoreSummaries", "TargetStoreSummaries"),
+    ),
+    targetDeviceSummaries: normalizeDeviceSummaries(
+      read(raw, "targetDeviceSummaries", "TargetDeviceSummaries"),
+    ),
+    updatedAt: stringValue(raw, "updatedAt", "UpdatedAt"),
+    updatedBy: stringValue(raw, "updatedBy", "UpdatedBy"),
+    stats: normalizeWpfUpdateRuleStats(read(raw, "stats", "Stats")),
+  };
+}
+
+export function normalizeWpfUpdateRuleList(value: unknown): WpfUpdateRuleList {
+  const raw = asRecord(value);
+  const rules = read(raw, "rules", "Rules");
+  return {
+    rules: (Array.isArray(rules) ? rules : [])
+      .map(normalizeWpfUpdateRule)
+      .filter((rule) => rule.id),
+    defaultPolicyStats: normalizeWpfUpdateRuleStats(
+      read(raw, "defaultPolicyStats", "DefaultPolicyStats"),
+    ),
+    notTargetedCount: nonNegativeInteger(
+      raw,
+      "notTargetedCount",
+      "NotTargetedCount",
+    ),
+  };
+}
+
+/** 只读：某个通道的推送规则、每条规则和默认策略的命中统计。手机端不提供增删改。 */
+export async function getWpfUpdateRules(
+  channel: string,
+): Promise<WpfUpdateRuleList> {
+  const response = await (
+    await getApiClient()
+  ).get(`${BASE_PATH}/rules`, {
+    params: { channel: channel.trim().toLowerCase() || "production" },
+  });
+  return normalizeWpfUpdateRuleList(unwrapApiEnvelope<unknown>(response.data));
 }
