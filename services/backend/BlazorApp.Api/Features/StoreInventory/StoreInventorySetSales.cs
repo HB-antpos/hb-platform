@@ -46,14 +46,16 @@ internal sealed class StoreInventorySetSales(ISqlSugarClient db, ISqlSugarClient
         var sets = await LoadDefinitionsAsync(storeCode);
         await RebuildAsync(storeCode, sets, recentFrom, through, cancellationToken);
 
+        // 只看最近几天之前有没有汇总过：最近几天刚重建完，新变成套装的商品也有行了，一起看就会当成早就补过。
+        var historyThrough = recentFrom.Date.AddDays(-1);
         var built = (await db.Queryable<StoreStockSetChildDailySales>()
-            .Where(row => row.StoreCode == storeCode && row.SalesDate >= windowStart)
+            .Where(row => row.StoreCode == storeCode && row.SalesDate >= windowStart && row.SalesDate <= historyThrough)
             .Select(row => row.ProductCode)
             .Distinct()
             .ToListAsync())
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
         var unbuilt = sets.Keys.Where(code => !built.Contains(code)).ToList();
-        var missing = (await new StoreInventoryReader(db).LoadSalesAsync(storeCode, windowStart, through, unbuilt))
+        var missing = (await new StoreInventoryReader(db).LoadSalesAsync(storeCode, windowStart, historyThrough, unbuilt))
             .GroupBy(sale => sale.ProductCode, StringComparer.OrdinalIgnoreCase)
             .Where(sales => sales.Sum(sale => sale.Quantity) != 0m)
             .Select(sales => sales.Key)
@@ -63,8 +65,8 @@ internal sealed class StoreInventorySetSales(ISqlSugarClient db, ISqlSugarClient
         {
             cancellationToken.ThrowIfCancellationRequested();
             var lines = await ReadTicketLinesAsync(
-                storeCode, windowStart, through.AddDays(1), item => string.Equals(item, code, StringComparison.OrdinalIgnoreCase), code);
-            await SaveAsync(storeCode, windowStart, through, Summarize(storeCode, lines, sets), code);
+                storeCode, windowStart, recentFrom.Date, item => string.Equals(item, code, StringComparison.OrdinalIgnoreCase), code);
+            await SaveAsync(storeCode, windowStart, historyThrough, Summarize(storeCode, lines, sets), code);
         }
     }
 

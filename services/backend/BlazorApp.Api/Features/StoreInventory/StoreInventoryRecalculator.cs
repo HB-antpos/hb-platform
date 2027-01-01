@@ -112,6 +112,7 @@ internal sealed class StoreInventoryRecalculator(ISqlSugarClient db)
             .ToLookup(sale => sale.ProductCode, StringComparer.OrdinalIgnoreCase);
         var setSalesByProduct = (await _reader.LoadSetSalesAsync(storeCode, context.WindowStart, context.Today, productCodes))
             .ToLookup(sale => sale.ProductCode, StringComparer.OrdinalIgnoreCase);
+        var zone = await StoreInventoryTime.GetZoneAsync(db, storeCode);
 
         var result = new List<ProductCalculation>();
         foreach (var product in products.Values.Where(product => !product.IsOpenItem))
@@ -127,7 +128,7 @@ internal sealed class StoreInventoryRecalculator(ISqlSugarClient db)
                 .Concat(linesByProduct[product.ProductCode].SelectMany(line =>
                     product.ResolveSlots(line.Barcode)
                         .Select(slot => new StockFlow(slot, line.Document.EffectiveDate, line.Quantity, IsReceipt: true))));
-            var slots = BuildSlots(product, productMovements, existingByProduct[product.ProductCode].ToList(), utcNow);
+            var slots = BuildSlots(product, productMovements, existingByProduct[product.ProductCode].ToList(), utcNow, zone);
             var results = product.IsSet
                 ? StoreStockCalculator.Calculate(
                     context,
@@ -177,23 +178,24 @@ internal sealed class StoreInventoryRecalculator(ISqlSugarClient db)
         StockProduct product,
         IReadOnlyList<StoreStockMovement> movements,
         IReadOnlyList<StoreStock> existing,
-        DateTime utcNow
+        DateTime utcNow,
+        TimeZoneInfo zone
     )
     {
         var withHistory = movements.Select(movement => movement.SetCodeId).ToHashSet(StringComparer.OrdinalIgnoreCase);
         if (product.IsSet)
         {
             return product.Children
-                .Select(child => new StockSlot(child.SetCodeId, child.CountFrom, withHistory.Contains(child.SetCodeId)))
+                .Select(child => new StockSlot(child.SetCodeId, child.CountFrom(zone), withHistory.Contains(child.SetCodeId)))
                 .ToList();
         }
         // 原来是套装、现在改成一个库存的商品：以前按整套录的进货数不是现在这个口径，只从改的那天往后算。
         // 子项的旧行停用之后不再更新，它的更新时间就是改的那天；还没停用的就是刚刚才改。
         var formerChildren = existing.Where(row => row.SetCodeId.Length > 0).ToList();
-        DateTime? countFrom = formerChildren.Count == 0
+        DateTime? changedAtUtc = formerChildren.Count == 0
             ? null
-            : formerChildren.Any(row => row.IsActive) ? utcNow.Date : formerChildren.Max(row => row.UpdatedAtUtc).Date;
-        return [new StockSlot(string.Empty, countFrom, withHistory.Contains(string.Empty))];
+            : formerChildren.Any(row => row.IsActive) ? utcNow : formerChildren.Max(row => row.UpdatedAtUtc);
+        return [new StockSlot(string.Empty, StoreInventoryTime.ToLocal(changedAtUtc, zone)?.Date, withHistory.Contains(string.Empty))];
     }
 
     private async Task<int> SaveAsync(

@@ -3,14 +3,13 @@ using System.Runtime.CompilerServices;
 using AutoMapper;
 using BlazorApp.Api.Data;
 using BlazorApp.Api.Features.StoreInventory;
+using BlazorApp.Api.Features.StoreOrders.Lifecycle.Infrastructure;
 using BlazorApp.Api.Interfaces;
 using BlazorApp.Api.Interfaces.React;
 using BlazorApp.Api.Services.React;
 using BlazorApp.Shared.DTOs;
 using BlazorApp.Shared.Models;
 using BlazorApp.Shared.Models.HBweb;
-using Microsoft.AspNetCore.Http;
-using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 using SqlSugar;
@@ -208,7 +207,7 @@ public sealed class StoreInventoryReceiptGuardTests : IDisposable
         var order = _data.AddOrder(Day(12, 28), [("P1", 10m, 10m)]);
         var other = _data.AddOrder(Day(12, 28), [("P1", 5m, 5m)]);
         await ReceiveAsync("order", order);
-        var service = OrderService();
+        var service = _data.Orders();
 
         Assert.Equal(UndoFirst, (await service.UpdateOrderStatusAsync(order, 1)).ErrorCode);
         Assert.Equal(UndoFirst, (await service.BatchUpdateOrderStatusAsync([other, order], 1)).ErrorCode);
@@ -225,14 +224,57 @@ public sealed class StoreInventoryReceiptGuardTests : IDisposable
     }
 
     [Fact]
+    public async Task 刚查过还没入库_分店正好在这时点了入库_订单就退不回去()
+    {
+        _data.Enable(Day(12, 20), isNewStore: true);
+        _data.AddProduct("P1");
+        var order = _data.AddOrder(Day(12, 28), [("P1", 10m, 10m)]);
+        var store = new StoreInventoryReceiptService(_data.NewContext(), _data.Clock, NullLogger<StoreInventoryReceiptService>.Instance);
+        var received = false;
+        _data.Db.Aop.OnLogExecuting = (sql, _) =>
+        {
+            if (!received && IsOrderHeaderUpdate(sql))
+            {
+                received = Task.Run(() => store.ReceiveAsync(Operator(), "order", order, new ReceiveRequest())).GetAwaiter().GetResult().Success;
+            }
+        };
+
+        var result = await _data.Orders().UpdateOrderStatusAsync(order, 1);
+
+        Assert.True(received);
+        Assert.Equal("ORDER_STATUS_CONFLICT", result.ErrorCode);
+        Assert.Equal((2, InboundStatuses.Received), (_data.Order(order).FlowStatus, _data.Order(order).InboundStatus));
+        Assert.Equal(10m, _data.Stock("P1")!.Quantity);
+    }
+
+    [Fact]
+    public async Task 批量改状态_查过之后有一张被入库了_只有那一张不改()
+    {
+        _data.Enable(Day(12, 20), isNewStore: true);
+        _data.AddProduct("P1");
+        var untouched = _data.AddOrder(Day(12, 28), [("P1", 5m, 5m)]);
+        // 空和 0 都是「没入库」。
+        var zero = _data.AddOrder(Day(12, 28), [("P1", 5m, 5m)], inboundStatus: InboundStatuses.NotReceived);
+        var received = _data.AddOrder(Day(12, 28), [("P1", 10m, 10m)]);
+        await ReceiveAsync("order", received);
+
+        // 更新行数比要改的少，处理器会整批回滚（BatchUpdateOrderStatusHandler）。
+        var affected = await new SqlSugarStoreOrderLifecyclePersistence(_data.Context)
+            .CompareExchangeStatusGroupAsync([untouched, zero, received], 2, null, 1, Today, "tester");
+
+        Assert.Equal(2, affected);
+        Assert.Equal((1, 1, 2), (_data.Order(untouched).FlowStatus, _data.Order(zero).FlowStatus, _data.Order(received).FlowStatus));
+    }
+
+    [Fact]
     public async Task 旧系统同步来的入库状态1_没有流水_不当成已入库()
     {
         _data.Enable(Day(12, 20));
         _data.AddProduct("P1");
         var legacy = _data.AddOrder(Day(8, 1), [("P1", 10m, 10m)], inboundStatus: 1);
 
-        AssertSuccess(await OrderService().UpdateOrderStatusAsync(legacy, 1));
-        AssertSuccess(await OrderService().DeleteOrderAsync(legacy));
+        AssertSuccess(await _data.Orders().UpdateOrderStatusAsync(legacy, 1));
+        AssertSuccess(await _data.Orders().DeleteOrderAsync(legacy));
     }
 
     [Fact]
@@ -241,8 +283,8 @@ public sealed class StoreInventoryReceiptGuardTests : IDisposable
         _data.AddProduct("P1");
         var order = _data.AddOrder(Day(12, 28), [("P1", 10m, 10m)], inboundStatus: 2);
 
-        AssertSuccess(await OrderService().UpdateOrderStatusAsync(order, 1));
-        AssertSuccess(await OrderService().DeleteOrderAsync(order));
+        AssertSuccess(await _data.Orders().UpdateOrderStatusAsync(order, 1));
+        AssertSuccess(await _data.Orders().DeleteOrderAsync(order));
     }
 
     private async Task<ReceiptOutcomeDto> ReceiveAsync(string type, string guid)
@@ -281,15 +323,4 @@ public sealed class StoreInventoryReceiptGuardTests : IDisposable
             autoPricing.Object,
             WarehouseProductChangeHistoryTestDouble.CreateNoop());
     }
-
-    private StoreOrderReactService OrderService() =>
-        StoreOrderReactServiceTestFactory.Create(
-            _data.Context,
-            new HttpContextAccessor(),
-            Mock.Of<IOrderNumberGenerator>(),
-            new ConfigurationBuilder().Build(),
-            Mock.Of<IMapper>(),
-            Mock.Of<IStoreOrderLocationProductLookupService>(),
-            WarehouseProductChangeHistoryTestDouble.CreateNoop(),
-            createHqConnection: () => _data.Db);
 }

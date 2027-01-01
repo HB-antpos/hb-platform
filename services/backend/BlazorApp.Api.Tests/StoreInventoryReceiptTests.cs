@@ -1,3 +1,4 @@
+using System.Globalization;
 using BlazorApp.Api.Features.Packing;
 using BlazorApp.Api.Features.StoreInventory;
 using BlazorApp.Shared.Models;
@@ -245,20 +246,38 @@ public sealed class StoreInventoryReceiptTests : IDisposable
         Assert.Equal(Day(12, 28), _data.Invoice(invoice).InboundDate);
     }
 
-    [Fact]
-    public async Task 整张单都不用入库_无码商品和数量0_直接标已入库()
+    [Theory]
+    [InlineData(null)]
+    [InlineData("2026-12-28")]
+    public async Task 整张单都不用入库_无码商品和数量0_直接标已入库_入库日期从头到尾不动(string? inboundDate)
     {
         _data.Enable(Day(12, 20), isNewStore: true);
         _data.AddProduct("OPEN", itemNumber: "OPEN ITEM", barcode: "OPENITEM");
         _data.AddProduct("P1");
-        var invoice = _data.AddInvoice(Day(12, 30), [("OPEN", 1m), ("P1", 0m)]);
+        DateTime? filled = inboundDate == null ? null : DateTime.Parse(inboundDate, CultureInfo.InvariantCulture);
+        var invoice = _data.AddInvoice(Day(12, 27), [("OPEN", 1m), ("P1", 0m)], inboundDate: filled);
 
         var result = Success(await ReceiveAsync("invoice", invoice));
 
         Assert.Equal(("received", 0, 0m), (result.Status, result.LineCount, result.Quantity));
         Assert.Empty(_data.Movements(invoice));
+        Assert.Equal(filled, _data.Invoice(invoice).InboundDate);
+        // 原来的日期只记在流水上，这种单没有流水：撤销时不能把人填过的日期清掉。
         Success(await UndoAsync("invoice", invoice));
-        Assert.Equal(InboundStatuses.NotReceived, _data.Invoice(invoice).InboundStatus);
+        Assert.Equal((InboundStatuses.NotReceived, filled), (_data.Invoice(invoice).InboundStatus, _data.Invoice(invoice).InboundDate));
+    }
+
+    [Fact]
+    public async Task 进货单数量录到三四位小数_按两位入库_不会整张报错()
+    {
+        _data.Enable(Day(12, 20), isNewStore: true);
+        _data.AddProduct("P1");
+        var invoice = _data.AddInvoice(Day(12, 30), [("P1", 2.3456m)]);
+
+        var result = Success(await ReceiveAsync("invoice", invoice));
+
+        Assert.Equal(("received", 2.35m), (result.Status, result.Quantity));
+        Assert.Equal(2.35m, _data.Stock("P1")!.Quantity);
     }
 
     // ---- 不能入库的情况 ----
@@ -317,9 +336,8 @@ public sealed class StoreInventoryReceiptTests : IDisposable
         var firstCarton = _data.AddCartonInTransit(order, [("P1", 6)]);
         var secondCarton = _data.AddCartonInTransit(order, [("P1", 4), ("P2", 5)]);
         var packing = _data.Packing(_data.Receipts);
-        var receiver = new PackingOperator("u-lily", "Lily", false, false, [new PackingOwner(StoreCode, "Orion", false)]);
 
-        Assert.True((await packing.ReceiveCartonAsync(receiver, firstCarton, new PackingReceiveCartonRequestDto())).Success);
+        Assert.True((await packing.ReceiveCartonAsync(Receiver, firstCarton, new PackingReceiveCartonRequestDto())).Success);
 
         Assert.Equal(6m, _data.Stock("P1")!.Quantity);
         Assert.Null(_data.Stock("P2"));
@@ -327,7 +345,7 @@ public sealed class StoreInventoryReceiptTests : IDisposable
         var signed = Assert.Single(_data.Movements(order));
         Assert.Equal((StoreStockReceiveMethods.OnSign, "Lily"), (signed.Method, signed.OperatorName));
 
-        Assert.True((await packing.ReceiveOrderAsync(receiver, order, 1)).Success);
+        Assert.True((await packing.ReceiveOrderAsync(Receiver, order, 1)).Success);
 
         Assert.Equal(10m, _data.Stock("P1")!.Quantity);
         Assert.Equal(5m, _data.Stock("P2")!.Quantity);
@@ -354,15 +372,14 @@ public sealed class StoreInventoryReceiptTests : IDisposable
         var first = _data.AddCartonInTransit(order, [("P1", 6)]);
         var second = _data.AddCartonInTransit(order, [("P1", 4)]);
         var packing = _data.Packing(_data.Receipts);
-        var receiver = new PackingOperator("u-lily", "Lily", false, false, [new PackingOwner(StoreCode, "Orion", false)]);
-        await packing.ReceiveCartonAsync(receiver, first, new PackingReceiveCartonRequestDto());
+        await packing.ReceiveCartonAsync(Receiver, first, new PackingReceiveCartonRequestDto());
         var line = _data.Db.Queryable<WareHouseOrderDetails>().First(row => row.OrderGUID == order).DetailGUID;
 
         // 剩下 4 件，人数出来只有 3 件。
         var manual = Success(await ReceiveAsync("order", order, new ReceiveLineRequest { LineGuid = line, Quantity = 3m }));
         Assert.Equal(("received", 3m), (manual.Status, manual.Quantity));
 
-        Assert.True((await packing.ReceiveCartonAsync(receiver, second, new PackingReceiveCartonRequestDto())).Success);
+        Assert.True((await packing.ReceiveCartonAsync(Receiver, second, new PackingReceiveCartonRequestDto())).Success);
         Assert.Equal(9m, _data.Stock("P1")!.Quantity);
     }
 
@@ -374,9 +391,8 @@ public sealed class StoreInventoryReceiptTests : IDisposable
         var order = _data.AddOrder(Day(12, 30), [("P1", 10m, null)], flowStatus: 3);
         var carton = _data.AddCartonInTransit(order, [("P1", 10)]);
         var packing = _data.Packing(_data.Receipts);
-        var receiver = new PackingOperator("u-lily", "Lily", false, false, [new PackingOwner(StoreCode, "Orion", false)]);
 
-        Assert.True((await packing.ReceiveCartonAsync(receiver, carton, new PackingReceiveCartonRequestDto())).Success);
+        Assert.True((await packing.ReceiveCartonAsync(Receiver, carton, new PackingReceiveCartonRequestDto())).Success);
         Assert.Empty(_data.Movements(order));
         Assert.Equal(0, await _data.Receipts.AutoReceiveAsync(StoreCode, CancellationToken.None));
 
@@ -387,14 +403,91 @@ public sealed class StoreInventoryReceiptTests : IDisposable
     }
 
     [Fact]
+    public async Task 签收后隔了两天订单才完成_补入库从签收那一刻起算_中间卖掉的减得对()
+    {
+        _data.Enable(Day(12, 20));
+        _data.AddProduct("P1");
+        var order = _data.AddOrder(Day(12, 29), [("P1", 10m, 10m)], flowStatus: 3);
+        var carton = _data.AddCartonInTransit(order, [("P1", 10)]);
+        // 原来没货；12-30 上午签收 10 件，31 号卖了 4 件，今天仓库才把订单标成完成。
+        await SignAsync(carton, Day(12, 30).AddHours(10));
+        _data.AddDailySales("P1", Day(12, 31), 4);
+        _data.Db.Updateable<WareHouseOrder>().SetColumns(row => row.FlowStatus == 2).Where(row => row.OrderGUID == order).ExecuteCommand();
+
+        Assert.Equal(1, await _data.Receipts.AutoReceiveAsync(StoreCode, CancellationToken.None));
+
+        Assert.Equal(Day(12, 30).AddHours(10), Assert.Single(_data.Movements(order)).EffectiveAt);
+        // 从补的那一刻起算的话，卖 4 件时还没货、归零了，会变成 10。
+        Assert.Equal(6m, _data.Stock("P1")!.Quantity);
+    }
+
+    [Fact]
+    public async Task 分批签收_每批从自己那箱签收时起算_启用日之前签收的算在启用日()
+    {
+        _data.Enable(Day(12, 20), isNewStore: true);
+        _data.AddProduct("P1");
+        var order = _data.AddOrder(Day(12, 21), [("P1", 12m, 12m)]);
+        var first = _data.AddCartonInTransit(order, [("P1", 6)]);
+        var second = _data.AddCartonInTransit(order, [("P1", 4)]);
+        var lost = _data.AddCartonInTransit(order, [("P1", 2)]);
+
+        // 新店从启用日 0 件起算，再早的都不看：启用前一天签收的要算在启用日，不然这 6 件就丢了。
+        await SignAsync(first, Day(12, 19).AddHours(9));
+        Assert.Equal(1, await AutoReceiveAsync(Day(12, 22)));
+        await SignAsync(second, Day(12, 23).AddHours(15));
+        Assert.Equal(1, await AutoReceiveAsync(Day(12, 24)));
+        // 最后一箱没到，作废了，余数补齐：货早就到了，跟最后签收的那箱走。
+        _data.Db.Updateable<PackCarton>().SetColumns(row => row.Status == PackCartonStatuses.Voided).Where(row => row.CartonGUID == lost).ExecuteCommand();
+        Assert.Equal(1, await AutoReceiveAsync(Day(12, 26)));
+
+        Assert.Equal(
+            [(6m, Day(12, 20)), (4m, Day(12, 23).AddHours(15)), (2m, Day(12, 23).AddHours(15))],
+            _data.Movements(order).OrderBy(movement => movement.OccurredAtUtc).Select(movement => (movement.Quantity, movement.EffectiveAt)));
+        Assert.Equal(12m, _data.Stock("P1")!.Quantity);
+
+        async Task<int> AutoReceiveAsync(DateTime localDate)
+        {
+            _data.Clock.Now = new DateTimeOffset(localDate.AddHours(8), TimeSpan.FromHours(11));
+            return await _data.Receipts.AutoReceiveAsync(StoreCode, CancellationToken.None);
+        }
+    }
+
+    [Fact]
+    public async Task 签收过的旧箱退回总仓又装了这张订单_还没发出来不算签收()
+    {
+        _data.Enable(Day(12, 20), isNewStore: true);
+        _data.AddProduct("P1");
+        var order = _data.AddOrder(Day(12, 30), [("P1", 10m, 10m)]);
+        var reused = _data.AddCartonInTransit(order, [("P1", 10)]);
+        // 上个月签收过它；退回总仓重新开箱时，签收时间不会清掉。
+        _data.Db.Updateable<PackCarton>().SetColumns(row => row.ReceivedAtUtc == Day(12, 1)).Where(row => row.CartonGUID == reused).ExecuteCommand();
+
+        Assert.Equal(0, await _data.Receipts.AutoReceiveAsync(StoreCode, CancellationToken.None));
+        Assert.Empty(_data.Movements(order));
+
+        Assert.True((await _data.Packing(_data.Receipts).ReceiveCartonAsync(Receiver, reused, new PackingReceiveCartonRequestDto())).Success);
+        Assert.Equal(10m, _data.Stock("P1")!.Quantity);
+    }
+
+    private static readonly PackingOperator Receiver = new("u-lily", "Lily", false, false, [new PackingOwner(StoreCode, "Orion", false)]);
+
+    /// <summary>在分店当地的某个时刻签收一箱，当时没有顺带入库（订单没完成、或者入库那步没成功）；之后时钟回到 1-1 14:30。</summary>
+    private async Task SignAsync(string cartonGuid, DateTime localTime)
+    {
+        var now = _data.Clock.Now;
+        _data.Clock.Now = new DateTimeOffset(localTime, TimeSpan.FromHours(11));
+        Assert.True((await _data.Packing(null).ReceiveCartonAsync(Receiver, cartonGuid, new PackingReceiveCartonRequestDto())).Success);
+        _data.Clock.Now = now;
+    }
+
+    [Fact]
     public async Task 分店没启用库存_签收照常_不写流水也不改单据()
     {
         _data.AddProduct("P1");
         var order = _data.AddOrder(Day(12, 30), [("P1", 10m, 10m)]);
         var carton = _data.AddCartonInTransit(order, [("P1", 10)]);
-        var receiver = new PackingOperator("u-lily", "Lily", false, false, [new PackingOwner(StoreCode, "Orion", false)]);
 
-        var result = await _data.Packing(_data.Receipts).ReceiveCartonAsync(receiver, carton, new PackingReceiveCartonRequestDto());
+        var result = await _data.Packing(_data.Receipts).ReceiveCartonAsync(Receiver, carton, new PackingReceiveCartonRequestDto());
 
         Assert.True(result.Success);
         Assert.Null(_data.Order(order).InboundStatus);

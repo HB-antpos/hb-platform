@@ -2,8 +2,14 @@ using BlazorApp.Api.Features.StoreInventory;
 
 namespace BlazorApp.Api.Features.StoreOrders.Lifecycle.Domain;
 
+/// <param name="InboundStatus">读到的入库状态；改流程状态时和它比对，中间变过就算冲突。</param>
 /// <param name="IsReceived">分店已经按这张订单入库、还没撤销；分店没启用库存的永远是 false。</param>
-internal sealed record StoreOrderLifecycleSnapshot(string OrderGuid, int? FlowStatus, bool IsReceived = false);
+internal sealed record StoreOrderLifecycleSnapshot(
+    string OrderGuid,
+    int? FlowStatus,
+    int? InboundStatus = null,
+    bool IsReceived = false
+);
 
 internal sealed record StoreOrderLifecycleFailure(string? ErrorCode, string Message);
 

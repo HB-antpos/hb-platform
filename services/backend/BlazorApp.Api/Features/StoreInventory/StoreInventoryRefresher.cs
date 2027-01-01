@@ -172,21 +172,15 @@ internal sealed class StoreInventoryRefresher(
             return StoreInventoryRefreshOutcome.Skipped;
         }
 
-        // 套装要先从小票认出卖的是哪个子项，再重算今天有变化的那几个。
-        var before = await LoadSetSalesTodayAsync(setting.StoreCode, today);
+        // 套装要先从小票认出卖的是哪个子项。这一步读收银库比较慢，放在分店锁外面，自己先提交。
         await new StoreInventorySetSales(_db, posmContext.Db).RebuildAsync(setting.StoreCode, today, today, cancellationToken);
-        var after = await LoadSetSalesTodayAsync(setting.StoreCode, today);
-        var changedSets = before.Keys
-            .Union(after.Keys, StringComparer.OrdinalIgnoreCase)
-            .Where(code => before.GetValueOrDefault(code) != after.GetValueOrDefault(code))
-            .ToList();
 
         var done = await RunLockedAsync(setting, async current =>
         {
             var now = timeProvider.GetUtcNow().UtcDateTime;
             var recalculator = new StoreInventoryRecalculator(_db);
             await recalculator.ApplyTodaySalesAsync(current.StoreCode, today, now);
-            await recalculator.RecalculateAsync(current, today, changedSets, now);
+            await recalculator.RecalculateAsync(current, today, await LoadSetsSoldTodayAsync(current.StoreCode, today), now);
             await _db.Updateable<StoreStockSetting>()
                 .SetColumns(item => item.SalesSyncedAtUtc == aggregatedAt)
                 .Where(item => item.StoreCode == current.StoreCode)
@@ -195,17 +189,20 @@ internal sealed class StoreInventoryRefresher(
         return done ? StoreInventoryRefreshOutcome.SalesApplied : StoreInventoryRefreshOutcome.Skipped;
     }
 
-    /// <summary>今天各套装卖了哪些子项各几件，拼成一个字符串，只用来比较变没变。</summary>
-    private async Task<Dictionary<string, string>> LoadSetSalesTodayAsync(string storeCode, DateTime today) =>
-        (await _reader.LoadSetSalesAsync(storeCode, today, today))
-            .GroupBy(sale => sale.ProductCode, StringComparer.OrdinalIgnoreCase)
-            .ToDictionary(
-                group => group.Key,
-                group => string.Join(
-                    ';',
-                    group.OrderBy(sale => sale.SetCodeId, StringComparer.Ordinal)
-                        .Select(sale => FormattableString.Invariant($"{sale.SetCodeId}={sale.Quantity:0.##}:{sale.CandidatesJson}"))),
-                StringComparer.OrdinalIgnoreCase);
+    /// <summary>
+    /// 今天卖过的套装，加上「之前算过今天有销量、现在没有了」的（整单取消、退货抵掉）。每次都全部重算，不挑「和上次比有变化」的：
+    /// 子项销量是先提交的，上一轮要是没抢到分店锁或者中途出错，这一轮就看不出变化，那几件会一直漏减。
+    /// </summary>
+    private async Task<List<string>> LoadSetsSoldTodayAsync(string storeCode, DateTime today)
+    {
+        var sold = await _reader.LoadSetSalesAsync(storeCode, today, today);
+        var counted = await _db.Queryable<StoreStock>()
+            .Where(stock => stock.StoreCode == storeCode && stock.IsActive && stock.SetCodeId != "" && stock.SalesToday != 0)
+            .Select(stock => stock.ProductCode)
+            .Distinct()
+            .ToListAsync();
+        return StoreInventoryReader.DistinctCodes(sold.Select(sale => sale.ProductCode).Concat(counted));
+    }
 
     /// <summary>
     /// 某天销量统计的状态。和读销量一样用快照：统计重算没提交时默认会读到它写了一半的时间，

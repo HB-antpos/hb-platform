@@ -100,6 +100,11 @@ namespace BlazorApp.Shared.Helper
 
             // 3. 一个都对不上（扫的是主码，或手工输的主货号）：收的是单件的价就是卖一件，否则是整套。
             var samePriced = set.Children.Where(child => SamePrice(child.RetailPrice, line.UnitPrice)).ToList();
+            if (samePriced.Count == 0)
+            {
+                // 整套价和子项价一样的（同价花色），扫主码本来就只卖一件；收银员改过价、或者卖的时候还是旧价，也还是一件。
+                samePriced = set.Children.Where(child => SamePrice(child.RetailPrice, set.RetailPrice)).ToList();
+            }
             return samePriced.Count switch
             {
                 0 => WholeSet,

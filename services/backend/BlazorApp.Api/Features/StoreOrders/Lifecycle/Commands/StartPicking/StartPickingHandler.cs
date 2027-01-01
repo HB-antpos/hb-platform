@@ -42,6 +42,7 @@ internal sealed class StartPickingHandler(
             var affected = await commands.CompareExchangeStatusAsync(
                 command.OrderGuid,
                 StoreOrderLifecycleRules.Submitted,
+                order.InboundStatus,
                 StoreOrderLifecycleRules.Picking,
                 executionContext.LocalNow,
                 executionContext.ActorName

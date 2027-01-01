@@ -71,12 +71,13 @@ internal sealed class BatchUpdateOrderStatusHandler(
                 var updatedAt = executionContext.LocalNow;
                 var updatedCount = 0;
                 // 按事务内读取到的源状态分组 CAS；任一组数量不符都会抛错并回滚已更新组。
-                foreach (var group in orders.GroupBy(order => order.FlowStatus))
+                foreach (var group in orders.GroupBy(order => (order.FlowStatus, order.InboundStatus)))
                 {
                     var groupOrderGuids = group.Select(order => order.OrderGuid).ToList();
                     var affected = await commands.CompareExchangeStatusGroupAsync(
                         groupOrderGuids,
-                        group.Key,
+                        group.Key.FlowStatus,
+                        group.Key.InboundStatus,
                         command.NewStatus,
                         updatedAt,
                         updatedBy

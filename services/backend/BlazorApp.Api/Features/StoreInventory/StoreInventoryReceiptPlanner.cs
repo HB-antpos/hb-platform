@@ -185,6 +185,13 @@ internal static class StoreInventoryReceiptPlanner
     public static bool IsRealCarton(string? batchGuid, DateTime? activatedAtUtc) =>
         string.IsNullOrEmpty(batchGuid) || activatedAtUtc != null;
 
+    /// <summary>
+    /// 这一箱分店签收了没有：签收过，而且现在归这家店。只看签收时间不够：签收过的旧箱退回总仓、改装别的订单时，
+    /// 签收时间不会清掉，还没发出就会被当成到货。和打包那边「按订单签收」同一个口径。
+    /// </summary>
+    public static bool IsSigned(string ownerCode, DateTime? receivedAtUtc, string storeCode) =>
+        receivedAtUtc != null && string.Equals(ownerCode, storeCode, StringComparison.OrdinalIgnoreCase);
+
     private static ReceiptDraft ToDraft(ReceiptLinePlan plan, ReceiptSlotPlan slot, decimal quantity) =>
         new(plan.Line.LineGuid, plan.Product!.ProductCode, slot.SetCodeId, quantity, slot.DocumentQuantity);
 

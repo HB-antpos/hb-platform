@@ -27,6 +27,7 @@ internal sealed class SqlSugarStoreOrderLifecyclePersistence(SqlSugarContext con
             : new StoreOrderLifecycleSnapshot(
                 order.OrderGUID,
                 order.FlowStatus,
+                order.InboundStatus,
                 await OrderReceiptGuard.IsReceivedAsync(_db, order)
             );
     }
@@ -44,6 +45,7 @@ internal sealed class SqlSugarStoreOrderLifecyclePersistence(SqlSugarContext con
             .Select(order => new StoreOrderLifecycleSnapshot(
                 order.OrderGUID,
                 order.FlowStatus,
+                order.InboundStatus,
                 received.Contains(order.OrderGUID)
             ))
             .ToList();
@@ -52,11 +54,13 @@ internal sealed class SqlSugarStoreOrderLifecyclePersistence(SqlSugarContext con
     public Task<int> CompareExchangeStatusAsync(
         string orderGuid,
         int? expectedStatus,
+        int? expectedInboundStatus,
         int targetStatus,
         DateTime updatedAt,
         string updatedBy
     )
     {
+        var inboundStatus = expectedInboundStatus ?? InboundStatuses.NotReceived;
         return _db.Updateable<WareHouseOrder>()
             .SetColumns(order => new WareHouseOrder
             {
@@ -68,6 +72,7 @@ internal sealed class SqlSugarStoreOrderLifecyclePersistence(SqlSugarContext con
                 order.OrderGUID == orderGuid
                 && !order.IsDeleted
                 && order.FlowStatus == expectedStatus
+                && SqlFunc.IsNull(order.InboundStatus, InboundStatuses.NotReceived) == inboundStatus
             )
             .ExecuteCommandAsync();
     }
@@ -75,12 +80,14 @@ internal sealed class SqlSugarStoreOrderLifecyclePersistence(SqlSugarContext con
     public Task<int> CompareExchangeStatusGroupAsync(
         IReadOnlyList<string> orderGuids,
         int? expectedStatus,
+        int? expectedInboundStatus,
         int targetStatus,
         DateTime updatedAt,
         string updatedBy
     )
     {
         var groupOrderGuids = orderGuids.ToList();
+        var inboundStatus = expectedInboundStatus ?? InboundStatuses.NotReceived;
         return _db.Updateable<WareHouseOrder>()
             .SetColumns(order => new WareHouseOrder
             {
@@ -92,6 +99,7 @@ internal sealed class SqlSugarStoreOrderLifecyclePersistence(SqlSugarContext con
                 groupOrderGuids.Contains(order.OrderGUID)
                 && !order.IsDeleted
                 && order.FlowStatus == expectedStatus
+                && SqlFunc.IsNull(order.InboundStatus, InboundStatuses.NotReceived) == inboundStatus
             )
             .ExecuteCommandAsync();
     }

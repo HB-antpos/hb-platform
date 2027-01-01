@@ -1,16 +1,22 @@
 using System.Reflection;
 using System.Runtime.CompilerServices;
+using AutoMapper;
 using BlazorApp.Api.Data;
 using BlazorApp.Api.Data.SchemaMigrations;
 using BlazorApp.Api.Features.Packing;
 using BlazorApp.Api.Features.StoreInventory;
+using BlazorApp.Api.Interfaces;
+using BlazorApp.Api.Interfaces.React;
+using BlazorApp.Api.Services.React;
 using BlazorApp.Shared.Models;
 using BlazorApp.Shared.Models.HBweb;
 using BlazorApp.Shared.Models.POSM;
+using Microsoft.AspNetCore.Http;
 using Microsoft.Data.SqlClient;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
+using Moq;
 using SqlSugar;
 
 namespace BlazorApp.Api.Tests;
@@ -129,6 +135,24 @@ internal sealed class StoreInventoryTestDatabase : IDisposable
             NullLogger<PackingService>.Instance,
             Clock,
             receipts);
+
+    /// <summary>真实的仓库订单服务：改状态、批量改状态、删除。</summary>
+    public StoreOrderReactService Orders(SqlSugarContext? context = null) =>
+        StoreOrderReactServiceTestFactory.Create(
+            context ?? Context,
+            new HttpContextAccessor(),
+            Mock.Of<IOrderNumberGenerator>(),
+            new ConfigurationBuilder().Build(),
+            Mock.Of<IMapper>(),
+            Mock.Of<IStoreOrderLocationProductLookupService>(),
+            WarehouseProductChangeHistoryTestDouble.CreateNoop(),
+            createHqConnection: () => Db);
+
+    /// <summary>SQL 是不是在改仓库订单的表头；用来在某一步正要执行时插进另一个人的操作。</summary>
+    public static bool IsOrderHeaderUpdate(string sql) =>
+        sql.TrimStart().StartsWith("UPDATE", StringComparison.OrdinalIgnoreCase)
+        && sql.Contains(nameof(WareHouseOrder), StringComparison.Ordinal)
+        && !sql.Contains(nameof(WareHouseOrderDetails), StringComparison.Ordinal);
 
     public void AddStore(string storeCode, string name, string timeZoneId = "Australia/Sydney") =>
         Db.Insertable(new Store

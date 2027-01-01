@@ -8,15 +8,19 @@ using SqlSugar;
 namespace BlazorApp.Api.Features.StoreInventory;
 
 /// <summary>套装的一个子项。</summary>
-/// <param name="CountFrom">比主商品晚建的子项，从哪天起到的整套货里才有它；和主商品一起建的为空。</param>
+/// <param name="AddedAtUtc">比主商品晚建的子项是什么时候加的；和主商品一起建的为空。</param>
 internal sealed record StockProductChild(
     string SetCodeId,
     string SetProductCode,
     string? ItemNumber,
     string? Barcode,
     decimal? RetailPrice,
-    DateTime? CountFrom
-);
+    DateTime? AddedAtUtc
+)
+{
+    /// <summary>后来才加的子项，从分店当地的哪天起，到的整套货里才有它。按日期算，不按时刻：新套装常常当天建档当天出库。</summary>
+    public DateTime? CountFrom(TimeZoneInfo zone) => StoreInventoryTime.ToLocal(AddedAtUtc, zone)?.Date;
+}
 
 /// <param name="Children">2 个及以上子项的套装才有；一品多码、只有 1 个子项的套装是空。</param>
 /// <param name="IsOpenItem">无码商品（收银时手工输价的那种），不管库存。</param>
@@ -177,8 +181,7 @@ internal sealed class StoreInventoryReader(ISqlSugarClient db)
                             child.SetItemNumber,
                             child.SetBarcode,
                             child.SetRetailPrice,
-                            // 按日期比，不按时刻：新套装常常当天建档当天出库。
-                            child.CreatedAt - product.CreatedAt > AddedLaterThreshold ? child.CreatedAt.Date : null
+                            child.CreatedAt - product.CreatedAt > AddedLaterThreshold ? child.CreatedAt : null
                         ))
                         .ToList()
                 );
@@ -318,9 +321,10 @@ internal sealed class StoreInventoryReader(ISqlSugarClient db)
                 line.Quantity,
             })
             .ToListAsync();
+        // 进货单上能存四位小数，库存只记两位：读进来就统一，入库、预测、页面上看到的才是同一个数。
         return rows.Select(line => new StockDocumentLine(
             byGuid[line.InvoiceGUID!], line.DetailGUID, Normalize(line.ProductCode), line.ItemNumber, line.Barcode, line.ProductName,
-            line.Quantity ?? 0m));
+            Math.Round(line.Quantity ?? 0m, 2, MidpointRounding.AwayFromZero)));
     }
 
     private async Task<IEnumerable<StockDocumentLine>> LoadOrderLinesAsync(

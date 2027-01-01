@@ -20,6 +20,11 @@ public sealed class StoreInventorySqlServerFactAttribute : FactAttribute
     }
 }
 
+public sealed class StoreInventorySqlServerTheoryAttribute : TheoryAttribute
+{
+    public StoreInventorySqlServerTheoryAttribute() => Skip = new StoreInventorySqlServerFactAttribute().Skip;
+}
+
 /// <summary>
 /// 分店库存在真实 SQL Server 上的回归，只管 SQLite 测不出来的：SQL 翻译、几个人同时点、两家店同时入库、和销量统计抢锁。
 /// 连接设置照生产的来：事务外的查询自动带 NOLOCK，事务里按隔离级别持锁，主库没开读已提交快照。
@@ -158,6 +163,51 @@ public sealed class StoreInventorySqlServerTests : IDisposable
                 Assert.Equal(10m, _data.Stock("P1")!.Quantity);
             }
         }
+    }
+
+    /// <summary>入库要零点几秒，最后才改订单表头；仓库正好在这中间退回，读到的还是「没入库」。</summary>
+    [StoreInventorySqlServerTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task 分店入库还没提交_仓库退回这张订单_要等它提交_然后退不回去(bool batch)
+    {
+        _data.Enable(Day(12, 20), isNewStore: true);
+        _data.AddProduct("P1");
+        var order = _data.AddOrder(Day(12, 28), [("P1", 10m, 10m)]);
+        var other = _data.AddOrder(Day(12, 28), [("P1", 5m, 5m)]);
+        var warehouse = _data.NewContext();
+        var store = _data.NewContext();
+        using var returnReachedUpdate = new ManualResetEventSlim();
+        Task<string?>? returning = null;
+        warehouse.Db.Aop.OnLogExecuting = (sql, _) =>
+        {
+            if (IsOrderHeaderUpdate(sql))
+            {
+                returnReachedUpdate.Set();
+            }
+        };
+        store.Db.Aop.OnLogExecuting = (sql, _) =>
+        {
+            if (returning != null || !IsOrderHeaderUpdate(sql))
+            {
+                return;
+            }
+            // 流水、库存都写好了，只差最后改表头：仓库这时点了退回，走到更新那一步就在等我们的锁。
+            returning = Task.Run(async () => batch
+                ? (await _data.Orders(warehouse).BatchUpdateOrderStatusAsync([other, order], 1)).ErrorCode
+                : (await _data.Orders(warehouse).UpdateOrderStatusAsync(order, 1)).ErrorCode);
+            Assert.True(returnReachedUpdate.Wait(TimeSpan.FromSeconds(10)));
+            Thread.Sleep(200);
+            Assert.False(returning.IsCompleted);
+        };
+
+        var received = await new StoreInventoryReceiptService(store, _data.Clock, NullLogger<StoreInventoryReceiptService>.Instance)
+            .ReceiveAsync(Operator(), "order", order, new ReceiveRequest());
+
+        Assert.True(received.Success, received.Message);
+        Assert.Equal("ORDER_STATUS_CONFLICT", await returning!.WaitAsync(TimeSpan.FromSeconds(10)));
+        Assert.Equal((2, 2), (_data.Order(order).FlowStatus, _data.Order(other).FlowStatus));
+        Assert.Equal(10m, _data.Stock("P1")!.Quantity);
     }
 
     [StoreInventorySqlServerFact]

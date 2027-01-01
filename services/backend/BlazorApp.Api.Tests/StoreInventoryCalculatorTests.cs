@@ -340,6 +340,18 @@ public sealed class StoreInventoryCalculatorTests
     }
 
     [Fact]
+    public void 认子项_整套价和子项价一样的_扫主码收了别的价_还是卖一件不是整套()
+    {
+        // 收银员改了价，或者卖的时候还是旧价。主码在这种商品上从来不卖整套。
+        var samePrice = Set(5m, "9300000000000", Child("01", "9300000000001", 5m), Child("02", "9300000000002", 5m), Child("03", "9300000000003", 8m));
+        Assert.Equal("没分出:01/02", Describe(ProductSetSaleClassifier.Classify(samePrice, new(null, null, "9300000000000", 3m))));
+        Assert.Equal("03", Describe(ProductSetSaleClassifier.Classify(samePrice, new(null, null, "9300000000000", 8m))));
+
+        var oneSame = Set(5m, "9300000000000", Child("01", "9300000000001", 5m), Child("02", "9300000000002", 8m));
+        Assert.Equal("01", Describe(ProductSetSaleClassifier.Classify(oneSame, new(null, null, "9300000000000", 3m))));
+    }
+
+    [Fact]
     public void 认子项_没有价格的不拿来比()
     {
         var set = Set(0m, "9300000000000", Child("01", "9300000000001", 0m), Child("02", "9300000000002", 0m));

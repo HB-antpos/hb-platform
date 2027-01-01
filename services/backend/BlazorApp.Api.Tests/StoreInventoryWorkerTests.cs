@@ -2,6 +2,7 @@ using BlazorApp.Api.Features.StoreInventory;
 using BlazorApp.Api.Services.Background;
 using BlazorApp.Shared.Models;
 using BlazorApp.Shared.Models.HBweb;
+using BlazorApp.Shared.Models.POSM;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
@@ -112,6 +113,31 @@ public sealed class StoreInventoryWorkerTests : IDisposable
     }
 
     [Fact]
+    public async Task 后来才变成套装的_最近一周也卖过_更早的销量照样补()
+    {
+        _data.Enable();
+        _data.AddProduct("SET", barcode: "main", productType: 1);
+        var children = _data.AddSetChildren("SET", 1, "c1");
+        _data.AddInvoice(Day(12, 1), [("SET", 100m)]);
+        foreach (var (date, quantity) in new[] { (Day(12, 10), 78), (Day(12, 30), 2) })
+        {
+            _data.AddTicket(date.AddHours(10), ("SET", "c1", null, 4m, quantity));
+            _data.AddDailySales("SET", date, quantity);
+        }
+        SetStockDate(Day(12, 31), builtFrom: WindowStart);
+        AtSydney(1, 1, 7, 0);
+        await RefreshAsync();
+        Assert.Equal(20m, _data.Stock("SET")!.Quantity);
+
+        children = [.. children, .. _data.AddSetChildren("SET", 1, "c2")];
+        AtSydney(1, 2, 7, 0);
+        await RefreshAsync();
+
+        // 一周内那 2 件当晚就按子项汇总了，不能因此当成整个半年都补过（那样会是 98）。
+        Assert.Equal((20m, 100m), (_data.Stock("SET", children[0])!.Quantity, _data.Stock("SET", children[1])!.Quantity));
+    }
+
+    [Fact]
     public async Task 算到一半设置被改了_这一轮作废_按新设置重来()
     {
         _data.Enable(calculated: false);
@@ -163,6 +189,31 @@ public sealed class StoreInventoryWorkerTests : IDisposable
         Assert.Equal((6m, 5m), (_data.Stock("SET", children[0])!.Quantity, _data.Stock("SET", children[1])!.Quantity));
         Assert.Equal(aggregatedAt, Setting().SalesSyncedAtUtc);
         Assert.Equal(StoreInventoryRefreshOutcome.Skipped, await RefreshAsync());
+    }
+
+    [Fact]
+    public async Task 白天_上一轮只汇总了子项销量没减库存_这一轮补上_整单取消后加回来()
+    {
+        _data.Enable(calculated: false);
+        _data.AddProduct("SET", barcode: "main", productType: 1);
+        var children = _data.AddSetChildren("SET", 1, "c1", "c2");
+        _data.AddInvoice(Day(12, 1), [("SET", 6m)]);
+        await RefreshAsync();
+        var ticket = _data.AddTicket(Today.AddHours(14), ("SET", "c2", null, 4m, 1));
+
+        // 上一轮：子项销量提交了，接着没抢到分店锁（或者出错），库存没动，「销量截至」也没往前走。
+        await new StoreInventorySetSales(_data.Db, _data.Posm).RebuildAsync(StoreCode, Today, Today, CancellationToken.None);
+        AddSalesState(Today, _data.Clock.Now.UtcDateTime.AddMinutes(30));
+        Assert.Equal(StoreInventoryRefreshOutcome.SalesApplied, await RefreshAsync());
+        Assert.Equal((5m, 1m), (_data.Stock("SET", children[1])!.Quantity, _data.Stock("SET", children[1])!.SalesToday));
+
+        // 那张小票后来整单取消：今天这个套装一件都没卖，也要重算一次把它加回来。
+        _data.Posm.Deleteable<SalesOrder>().Where(row => row.OrderGuid == ticket).ExecuteCommand();
+        _data.Posm.Deleteable<SalesOrderDetail>().Where(row => row.OrderGuid == ticket).ExecuteCommand();
+        var aggregatedAt = _data.Clock.Now.UtcDateTime.AddMinutes(60);
+        _data.Db.Updateable<SalesStatisticRefreshState>().SetColumns(row => row.LastAggregatedAtUtc == aggregatedAt).Where(row => row.Date == Today).ExecuteCommand();
+        Assert.Equal(StoreInventoryRefreshOutcome.SalesApplied, await RefreshAsync());
+        Assert.Equal((6m, 0m), (_data.Stock("SET", children[1])!.Quantity, _data.Stock("SET", children[1])!.SalesToday));
     }
 
     // ---- 一轮任务 ----

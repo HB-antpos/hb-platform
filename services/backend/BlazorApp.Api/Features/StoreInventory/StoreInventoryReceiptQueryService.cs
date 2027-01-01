@@ -48,6 +48,7 @@ internal sealed class StoreInventoryReceiptQueryService(SqlSugarContext context,
     private sealed class CartonRow
     {
         public string OrderGuid { get; set; } = string.Empty;
+        public string OwnerCode { get; set; } = string.Empty;
         public string? BatchGuid { get; set; }
         public DateTime? ActivatedAtUtc { get; set; }
         public DateTime? ReceivedAtUtc { get; set; }
@@ -324,7 +325,9 @@ internal sealed class StoreInventoryReceiptQueryService(SqlSugarContext context,
                         .Count(),
                     ReceivedQuantity = movements.Sum(movement => movement.Quantity),
                     CartonCount = boxes.Count == 0 ? null : boxes.Count,
-                    SignedCartonCount = boxes.Count == 0 ? null : boxes.Count(box => box.ReceivedAtUtc != null),
+                    SignedCartonCount = boxes.Count == 0
+                        ? null
+                        : boxes.Count(box => StoreInventoryReceiptPlanner.IsSigned(box.OwnerCode, box.ReceivedAtUtc, scope.StoreCode)),
                     ReceivedAt = StoreInventoryTime.ToLocal(latest?.OccurredAtUtc, scope.Zone),
                     Method = latest == null ? null : StoreInventoryCodes.Method(latest.Method),
                     OperatorName = latest?.OperatorName,
@@ -385,6 +388,7 @@ internal sealed class StoreInventoryReceiptQueryService(SqlSugarContext context,
             .Select(carton => new CartonRow
             {
                 OrderGuid = carton.OrderGUID!,
+                OwnerCode = carton.OwnerCode,
                 BatchGuid = carton.BatchGUID,
                 ActivatedAtUtc = carton.ActivatedAtUtc,
                 ReceivedAtUtc = carton.ReceivedAtUtc,

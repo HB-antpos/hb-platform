@@ -545,7 +545,7 @@ internal sealed class StoreInventoryStockService(
         return (await _reader.LoadLinesAsync(candidates, [product.ProductCode]))
             .Where(line => line.Quantity != 0m && !received.Contains(line.LineGuid))
             .GroupBy(line => line.Document)
-            .Select(group => (Document: group.Key, Quantity: group.Sum(line => line.Quantity * CountSlots(product, setCodeId, line))))
+            .Select(group => (Document: group.Key, Quantity: group.Sum(line => line.Quantity * CountSlots(product, setCodeId, line, scope.Zone))))
             .Where(item => item.Quantity != 0m)
             .Select(item => new StockMovementDto
             {
@@ -562,10 +562,10 @@ internal sealed class StoreInventoryStockService(
     }
 
     /// <summary>这一行进到几格库存里：套装一套是每个子项各一件；后来才加进套装的子项，之前到的整套货里没有它。</summary>
-    private static int CountSlots(StockProduct product, string? setCodeId, StockDocumentLine line) =>
+    private static int CountSlots(StockProduct product, string? setCodeId, StockDocumentLine line, TimeZoneInfo zone) =>
         product.ResolveSlots(line.Barcode).Count(slot =>
             (setCodeId == null || string.Equals(slot, setCodeId, StringComparison.OrdinalIgnoreCase))
-            && !(product.Children.FirstOrDefault(child => string.Equals(child.SetCodeId, slot, StringComparison.OrdinalIgnoreCase))?.CountFrom
+            && !(product.Children.FirstOrDefault(child => string.Equals(child.SetCodeId, slot, StringComparison.OrdinalIgnoreCase))?.CountFrom(zone)
                 > line.Document.EffectiveDate));
 
     private const string SaleKind = "sale";

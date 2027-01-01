@@ -60,6 +60,7 @@ internal sealed class StoreInventorySettingsService(SqlSugarContext context, Tim
     private const int MaxAutoReceiveDays = 60;
 
     private readonly ISqlSugarClient _db = context.Db;
+    private readonly StoreInventoryReader _reader = new(context.Db);
 
     public async Task<StoreInventoryStoresDto> GetStoresAsync(StoreInventoryOperator op)
     {
@@ -190,7 +191,54 @@ internal sealed class StoreInventorySettingsService(SqlSugarContext context, Tim
                 .Where(setting => setting.StoreCode == storeCode)
                 .ExecuteCommandAsync();
         }
+        if (isReopening)
+        {
+            await ReverseOrphanedReceiptsAsync(op, storeCode, now, StoreInventoryTime.ToLocal(now, zone));
+        }
         return null;
+    }
+
+    /// <summary>
+    /// 库存关着的时候，已入库的单据照常能删、能改分店，订单也能退回。这些单的流水没人撤，重新打开后会一直算在库存里，
+    /// 而单据已经不在这家店了，想点撤销也找不到：打开的时候替它们撤掉。要在把开关改成打开之后调用，
+    /// 从这时起再来删已入库的单就会被拦住，不会一边补撤销一边又多出新的。
+    /// </summary>
+    private async Task ReverseOrphanedReceiptsAsync(StoreInventoryOperator op, string storeCode, DateTime utcNow, DateTime localNow)
+    {
+        var documents = (await _reader.LoadDocumentsAsync(storeCode))
+            .Select(document => document.DocumentGuid)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var orphaned = (await _db.Queryable<StoreStockMovement>()
+            .Where(movement =>
+                movement.StoreCode == storeCode
+                && movement.SourceGuid != null
+                && (movement.MovementType == StoreStockMovementTypes.SupplierInvoice || movement.MovementType == StoreStockMovementTypes.WarehouseOrder)
+                && !movement.IsReversal
+                && !movement.IsReversed)
+            .Select(movement => movement.SourceGuid!)
+            .Distinct()
+            .ToListAsync())
+            .Where(guid => !documents.Contains(guid))
+            .ToList();
+        foreach (var chunk in orphaned.Chunk(StoreInventoryReader.CodesPerQuery))
+        {
+            var guids = chunk.ToList();
+            var movements = await _db.Queryable<StoreStockMovement>()
+                .Where(movement =>
+                    movement.StoreCode == storeCode
+                    && movement.SourceGuid != null
+                    && guids.Contains(movement.SourceGuid)
+                    && !movement.IsReversal
+                    && !movement.IsReversed)
+                .ToListAsync();
+            await StoreStockMovementWriter.ReverseAsync(
+                _db, movements, StoreStockUndoReasons.Other, "库存关着的时候，这张单删除、退回或换了分店", op, utcNow, localNow);
+            // 退回的订单以后还会完成，那时要能重新入库。
+            await _db.Updateable<WareHouseOrder>()
+                .SetColumns(order => order.InboundStatus == InboundStatuses.NotReceived)
+                .Where(order => guids.Contains(order.OrderGUID))
+                .ExecuteCommandAsync();
+        }
     }
 
     private async Task<StoreStockSetting?> FindAsync(string storeCode) =>

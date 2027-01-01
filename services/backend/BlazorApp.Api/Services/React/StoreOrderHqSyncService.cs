@@ -374,8 +374,6 @@ namespace BlazorApp.Api.Services.React
                 }
                 else
                 {
-                    // 入库状态现在由分店在本地点入库、撤销入库来改，HQ 的旧值不能盖回来。
-                    mapped.InboundStatus = local.InboundStatus;
                     var action = DecideOrderSyncAction(
                         hqOrder,
                         mapped,
@@ -451,7 +449,13 @@ namespace BlazorApp.Api.Services.React
                 await ExecutePreservingHqAuditTimestampsAsync(async () =>
                 {
                     await ExecuteInsertInBatchesAsync(ordersToInsert, BatchSize);
-                    await ExecuteUpdateInBatchesAsync(ordersToUpdate, BatchSize);
+                    // 入库状态现在由分店在本地点入库、撤销入库来改，HQ 的旧值不能盖回来。
+                    foreach (var batch in ordersToUpdate.Chunk(BatchSize))
+                    {
+                        await _db.Updateable(batch.ToList())
+                            .IgnoreColumns(order => order.InboundStatus)
+                            .ExecuteCommandAsync();
+                    }
                     await ExecuteInsertInBatchesAsync(detailsToInsert, BatchSize);
                     await ExecuteUpdateInBatchesAsync(detailsToUpdate, BatchSize);
                 });

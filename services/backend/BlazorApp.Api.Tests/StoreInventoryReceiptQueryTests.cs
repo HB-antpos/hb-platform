@@ -253,7 +253,9 @@ public sealed class StoreInventoryReceiptQueryTests : IDisposable
         var invoice = _data.AddInvoice(Day(12, 28), [("P1", 24m), (null, 2m), ("P2", 0m), ("OPEN", 0m)]);
         var order = _data.AddOrder(Day(12, 29), [("P1", 10m, 10m)]);
         Sign(_data.AddCartonInTransit(order, [("P1", 4)]));
-        _data.AddCartonInTransit(order, [("P1", 6)]);
+        // 另一箱是以前签收过、退回总仓又装了这张订单的旧箱：签收时间还在，但货还没到。
+        var reused = _data.AddCartonInTransit(order, [("P1", 6)]);
+        _data.Db.Updateable<PackCarton>().SetColumns(row => row.ReceivedAtUtc == Day(11, 1)).Where(row => row.CartonGUID == reused).ExecuteCommand();
         var voided = _data.AddCartonInTransit(order, []);
         _data.Db.Updateable<PackCarton>().SetColumns(row => row.Status == PackCartonStatuses.Voided).Where(row => row.CartonGUID == voided).ExecuteCommand();
         var blank = _data.AddCartonInTransit(order, []);
@@ -267,7 +269,11 @@ public sealed class StoreInventoryReceiptQueryTests : IDisposable
     private void Sign(string cartonGuid)
     {
         var at = _data.Clock.Now.UtcDateTime;
-        _data.Db.Updateable<PackCarton>().SetColumns(row => row.ReceivedAtUtc == at).Where(row => row.CartonGUID == cartonGuid).ExecuteCommand();
+        _data.Db.Updateable<PackCarton>()
+            .SetColumns(row => row.ReceivedAtUtc == at)
+            .SetColumns(row => row.OwnerCode == StoreCode)
+            .Where(row => row.CartonGUID == cartonGuid)
+            .ExecuteCommand();
     }
 
     private async Task<ReceiptDocumentPageDto> ListAsync(ReceiptListQuery query)

@@ -113,6 +113,44 @@ public sealed class StoreInventoryRecalculationTests : IDisposable
         Assert.Equal(10m, _data.Stock("P2")!.Quantity);
     }
 
+    [Fact]
+    public async Task 后加的子项和改成单个商品的套装_从分店当地的哪天起算_不看UTC日期()
+    {
+        var setting = _data.Enable(Today);
+        _data.AddProduct("SET", productType: 1);
+        var children = _data.AddSetChildren("SET", 1, "c1", "c2", "c3");
+        // 第 3 个子项是悉尼 12-15 早上 9 点加的，UTC 还是 12-14。
+        _data.Db.Updateable<ProductSetCode>()
+            .SetColumns(row => row.CreatedAt == new DateTime(2026, 12, 14, 22, 0, 0))
+            .Where(row => row.SetCodeId == children[2])
+            .ExecuteCommand();
+        _data.AddInvoice(Day(12, 14), [("SET", 5m)]);
+        _data.AddInvoice(Day(12, 15), [("SET", 2m)]);
+        _data.AddInvoice(Day(12, 31), [("SET", 1m)]);
+
+        await _data.RecalculateAsync(setting);
+        Assert.Equal([8m, 8m, 3m], children.Select(child => _data.Stock("SET", child)!.Quantity));
+
+        // 悉尼 1-1 早上 9 点（UTC 还是 12-31）改成只剩 1 个子项：31 号和更早按整套录的进货，不是现在这个口径。
+        _data.Clock.Now = new DateTimeOffset(2027, 1, 1, 9, 0, 0, TimeSpan.FromHours(11));
+        _data.Db.Updateable<ProductSetCode>().SetColumns(row => row.IsDeleted == true).Where(row => row.SetCodeId != children[0]).ExecuteCommand();
+        for (var round = 0; round < 2; round++)
+        {
+            // 第二遍时子项的旧行已经停用，靠它停用的时间判断，结果要一样。
+            await _data.RecalculateAsync(setting);
+            Assert.Null(_data.Stock("SET"));
+        }
+        _data.AddInvoice(Day(1, 1), [("SET", 9m)]);
+        await ReceiveNewestAsync();
+        Assert.Equal(9m, _data.Stock("SET")!.Quantity);
+
+        async Task ReceiveNewestAsync()
+        {
+            var invoice = _data.Db.Queryable<StoreLocalSupplierInvoice>().First(row => row.OrderDate == Day(1, 1)).InvoiceGUID;
+            Assert.True((await _data.Receipts.ReceiveAsync(Operator(), "invoice", invoice, new ReceiveRequest())).Success);
+        }
+    }
+
     // ---- 跟销量 ----
 
     [Fact]

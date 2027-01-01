@@ -107,6 +107,62 @@ public sealed class StoreInventorySettingsTests : IDisposable
     }
 
     [Fact]
+    public async Task 关着的时候删掉_改走_退回的单_重新打开时自动撤销_还在的不动()
+    {
+        _data.Enable(new DateTime(2026, 12, 20), isNewStore: true);
+        _data.AddProduct("P1");
+        var date = new DateTime(2026, 12, 28);
+        var kept = _data.AddInvoice(date, [("P1", 1m)]);
+        var deleted = _data.AddInvoice(date, [("P1", 20m)]);
+        var moved = _data.AddInvoice(date, [("P1", 300m)]);
+        var returned = _data.AddOrder(date, [("P1", 4000m, 4000m)]);
+        foreach (var (type, guid) in new[] { ("invoice", kept), ("invoice", deleted), ("invoice", moved), ("order", returned) })
+        {
+            await ReceiveAsync(type, guid);
+        }
+        Assert.Equal(4321m, _data.Stock("P1")!.Quantity);
+        await Service.SaveAsync(Manager(), StoreCode, new SaveStoreInventorySettingRequest { IsEnabled = false });
+
+        // 库存关着，这些单照常能动，流水没人撤。
+        _data.Db.Updateable<StoreLocalSupplierInvoice>().SetColumns(row => row.IsDeleted == true).Where(row => row.InvoiceGUID == deleted).ExecuteCommand();
+        _data.Db.Updateable<StoreLocalSupplierInvoice>().SetColumns(row => row.StoreCode == OtherStoreCode).Where(row => row.InvoiceGUID == moved).ExecuteCommand();
+        _data.Db.Updateable<WareHouseOrder>().SetColumns(row => row.FlowStatus == 1).Where(row => row.OrderGUID == returned).ExecuteCommand();
+        await OpenAsync();
+
+        Assert.False(Assert.Single(_data.Movements(kept)).IsReversed);
+        Assert.All(new[] { deleted, moved, returned }, guid =>
+        {
+            var movements = _data.Movements(guid);
+            Assert.Equal((2, 0m), (movements.Count, movements.Sum(movement => movement.Quantity)));
+            var reversal = Assert.Single(movements, movement => movement.IsReversal);
+            Assert.Equal((StoreStockUndoReasons.Other, "Boss", false), (reversal.Reason, reversal.OperatorName, string.IsNullOrEmpty(reversal.Note)));
+            Assert.True(movements.Single(movement => !movement.IsReversal).IsReversed);
+        });
+        await _data.RecalculateAsync(Setting());
+        Assert.Equal(1m, _data.Stock("P1")!.Quantity);
+
+        // 关开一次不会再撤第二遍；退回的订单重新完成后还能入库，只算这一次。
+        await Service.SaveAsync(Manager(), StoreCode, new SaveStoreInventorySettingRequest { IsEnabled = false });
+        await OpenAsync();
+        Assert.Equal(2, _data.Movements(returned).Count);
+        _data.Db.Updateable<WareHouseOrder>().SetColumns(row => row.FlowStatus == 2).Where(row => row.OrderGUID == returned).ExecuteCommand();
+        await ReceiveAsync("order", returned);
+        await _data.RecalculateAsync(Setting());
+        Assert.Equal(4001m, _data.Stock("P1")!.Quantity);
+
+        async Task OpenAsync() => Assert.True((await Service.SaveAsync(Manager(), StoreCode, new SaveStoreInventorySettingRequest
+        {
+            IsEnabled = true, EnabledDate = new(2026, 12, 20), IsNewStoreMode = true,
+        })).Success);
+
+        async Task ReceiveAsync(string type, string guid)
+        {
+            var result = await _data.Receipts.ReceiveAsync(Operator(), type, guid, new ReceiveRequest());
+            Assert.True(result.Success, $"{type} {result.ErrorCode} {result.Message}");
+        }
+    }
+
+    [Fact]
     public async Task 没有管理权限不能改_从没启用过的店点关闭不留记录()
     {
         var request = new SaveStoreInventorySettingRequest { IsEnabled = true, EnabledDate = new(2027, 1, 1) };

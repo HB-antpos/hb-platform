@@ -37,6 +37,7 @@ internal sealed class CompleteOrderHandler(
             var affected = await commands.CompareExchangeStatusAsync(
                 command.OrderGuid,
                 StoreOrderLifecycleRules.Submitted,
+                order.InboundStatus,
                 StoreOrderLifecycleRules.Completed,
                 executionContext.LocalNow,
                 executionContext.ActorName

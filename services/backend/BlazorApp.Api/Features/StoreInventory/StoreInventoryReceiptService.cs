@@ -55,8 +55,17 @@ internal sealed class StoreInventoryReceiptService(
         StoreStockSetting Setting,
         IReadOnlyList<StoreStockMovement> ActiveMovements,
         DateTime UtcNow,
-        DateTime LocalNow
-    );
+        TimeZoneInfo Zone
+    )
+    {
+        public DateTime LocalNow => StoreInventoryTime.ToLocal(UtcNow, Zone);
+    }
+
+    /// <summary>一张订单签收了的箱。</summary>
+    /// <param name="Quantities">这些箱里各商品多少件（套装按套数）。</param>
+    /// <param name="AllSigned">箱是不是都签收了。</param>
+    /// <param name="ArrivedAtUtc">这次要入的货是什么时候签收的；一箱都没签收时为空。</param>
+    private sealed record SignedCartons(IReadOnlyDictionary<string, decimal> Quantities, bool AllSigned, DateTime? ArrivedAtUtc);
 
     public async Task<StoreInventoryResult<ReceiptOutcomeDto>> ReceiveAsync(
         StoreInventoryOperator op, string documentType, string documentGuid, ReceiveRequest request)
@@ -124,7 +133,8 @@ internal sealed class StoreInventoryReceiptService(
         {
             return 0;
         }
-        var today = (await GetLocalNowAsync(storeCode)).Date;
+        var today = StoreInventoryTime.ToLocal(
+            timeProvider.GetUtcNow().UtcDateTime, await StoreInventoryTime.GetZoneAsync(_db, storeCode)).Date;
         var open = (await _reader.LoadDocumentsAsync(storeCode))
             .Where(document => document.InboundStatus != InboundStatuses.Received && document.EffectiveDate >= setting.EnabledDate.Date)
             .ToList();
@@ -141,7 +151,7 @@ internal sealed class StoreInventoryReceiptService(
         }
         if (setting.AutoReceiveOnSign)
         {
-            var signed = await GetSignedOrderGuidsAsync(open
+            var signed = await GetSignedOrderGuidsAsync(storeCode, open
                 .Where(document => document.MovementType == StoreStockMovementTypes.WarehouseOrder)
                 .Select(document => document.DocumentGuid)
                 .ToList());
@@ -171,7 +181,8 @@ internal sealed class StoreInventoryReceiptService(
     private async Task<StoreInventoryResult<ReceiptOutcomeDto>> ReceiveLockedAsync(
         LockedDocument locked, ReceiptActor actor, IReadOnlyCollection<ReceiveLineRequest>? requested)
     {
-        var (document, setting, active, utcNow, localNow) = locked;
+        var (document, setting, active, utcNow, zone) = locked;
+        var localNow = locked.LocalNow;
         if (document.InboundStatus == InboundStatuses.Received)
         {
             return Fail(409, StoreInventoryErrorCodes.DocumentAlreadyReceived, "这张单已经入库了");
@@ -195,10 +206,18 @@ internal sealed class StoreInventoryReceiptService(
 
         IReadOnlyList<ReceiptDraft> drafts;
         var allArrived = true;
+        DateTime? signedAt = null;
         if (actor.Method == StoreStockReceiveMethods.OnSign)
         {
-            (var signed, allArrived) = await GetSignedCartonsAsync(document.DocumentGuid);
-            drafts = StoreInventoryReceiptPlanner.PlanSigned(plans, signed, allArrived);
+            var signed = await GetSignedCartonsAsync(document, active);
+            drafts = StoreInventoryReceiptPlanner.PlanSigned(plans, signed.Quantities, signed.AllSigned);
+            allArrived = signed.AllSigned;
+            signedAt = StoreInventoryTime.ToLocal(signed.ArrivedAtUtc, zone);
+            // 新店从启用日 0 件起算，再早的进出都不看：启用前一天签收、启用之后才完成的单，算在启用日，不然这批货就丢了。
+            if (signedAt < setting.EnabledDate.Date)
+            {
+                signedAt = setting.EnabledDate.Date;
+            }
         }
         else
         {
@@ -217,12 +236,14 @@ internal sealed class StoreInventoryReceiptService(
         var first = active.MinBy(movement => movement.OccurredAtUtc);
         // 从哪一刻起算：进货单上填过入库日期的按那天，没填的就是现在；超期补的按单据日期（货其实早到了）。
         // 进货单后来才匹配好的行，货是和第一次那批一起到的，跟第一次的时间走。
+        // 签收自动入库的按签收那一刻：订单隔天才标完成、由每小时的任务补的，这中间卖掉的才减得对。
         var effectiveAt = document.MovementType == StoreStockMovementTypes.SupplierInvoice && first != null
             ? first.EffectiveAt
-            : actor.Method == StoreStockReceiveMethods.Overdue || document.InboundDate < localNow ? document.EffectiveDate : localNow;
+            : signedAt
+                ?? (actor.Method == StoreStockReceiveMethods.Overdue || document.InboundDate < localNow ? document.EffectiveDate : localNow);
         var priorInboundDate = first != null ? first.PriorInboundDate : document.InboundDate;
         var batchGuid = UuidHelper.GenerateUuid7();
-        await InsertAsync(drafts
+        await StoreStockMovementWriter.InsertAsync(_db, drafts
             .Select(draft => new StoreStockMovement
             {
                 MovementGuid = UuidHelper.GenerateUuid7(),
@@ -247,8 +268,8 @@ internal sealed class StoreInventoryReceiptService(
 
         // 单据表头放到最后改：重算要读这家店的全部单据，可能整表扫；手里先拿着改过的表头，两家店同时点就会互相等成死锁。
         await RecalculateAsync(setting, drafts.Select(draft => draft.ProductCode), utcNow);
-        // 入库日期是分店当地的日期；补入库时保留第一次的。
-        await UpdateInboundStatusAsync(document, status, first != null ? document.InboundDate : effectiveAt.Date);
+        // 入库日期是分店当地的日期；补入库时保留第一次的。一行都不用入的单不写：原来的日期只记在流水上，没有流水撤销时就还原不了。
+        await UpdateInboundStatusAsync(document, status, first != null || drafts.Count == 0 ? document.InboundDate : effectiveAt.Date);
         return StoreInventoryResult<ReceiptOutcomeDto>.Ok(new ReceiptOutcomeDto(
             StoreInventoryCodes.DocumentType(document.MovementType)!,
             document.DocumentGuid,
@@ -261,51 +282,19 @@ internal sealed class StoreInventoryReceiptService(
     private async Task<StoreInventoryResult<ReceiptOutcomeDto>> UndoLockedAsync(
         LockedDocument locked, StoreInventoryOperator op, string reason, string? note)
     {
-        var (document, setting, active, utcNow, localNow) = locked;
+        var (document, setting, active, utcNow, _) = locked;
         // 一行流水都没有、但状态是已入库的：整张单都不用入库（全是无码商品之类），也允许退回待入库。
         if (active.Count == 0 && document.InboundStatus != InboundStatuses.Received)
         {
             return Fail(409, StoreInventoryErrorCodes.DocumentNotReceived, "这张单还没有入库，不用撤销");
         }
 
-        var batchGuid = UuidHelper.GenerateUuid7();
-        await InsertAsync(active
-            .Select(movement => new StoreStockMovement
-            {
-                MovementGuid = UuidHelper.GenerateUuid7(),
-                BatchGuid = batchGuid,
-                StoreCode = movement.StoreCode,
-                ProductCode = movement.ProductCode,
-                SetCodeId = movement.SetCodeId,
-                MovementType = movement.MovementType,
-                Quantity = -movement.Quantity,
-                OccurredAtUtc = utcNow,
-                EffectiveAt = localNow,
-                SourceGuid = movement.SourceGuid,
-                SourceLineGuid = movement.SourceLineGuid,
-                SourceNo = movement.SourceNo,
-                Method = StoreStockReceiveMethods.Manual,
-                Reason = reason,
-                Note = note,
-                OperatorUserGuid = op.UserGuid,
-                OperatorName = op.Name,
-                IsReversal = true,
-                ReversesMovementGuid = movement.MovementGuid,
-            })
-            .ToList());
-        foreach (var chunk in active.Chunk(StoreInventoryReader.CodesPerQuery))
-        {
-            var guids = chunk.Select(movement => movement.MovementGuid).ToList();
-            var storeCode = setting.StoreCode;
-            await _db.Updateable<StoreStockMovement>()
-                .SetColumns(movement => movement.IsReversed == true)
-                .SetColumns(movement => movement.ReversedAtUtc == utcNow)
-                .Where(movement => movement.StoreCode == storeCode && guids.Contains(movement.MovementGuid))
-                .ExecuteCommandAsync();
-        }
+        await StoreStockMovementWriter.ReverseAsync(_db, active, reason, note, op, utcNow, locked.LocalNow);
 
-        // 入库日期还原成入库前的样子，单据重新变成「待入库」，改好之后可以再入一次。
-        var restored = document.WithInboundDate(active.MinBy(movement => movement.OccurredAtUtc)?.PriorInboundDate);
+        // 入库日期还原成入库前的样子，单据重新变成「待入库」，改好之后可以再入一次。没有流水的单入库时就没改过日期。
+        var restored = active.MinBy(movement => movement.OccurredAtUtc) is { } first
+            ? document.WithInboundDate(first.PriorInboundDate)
+            : document;
         await RecalculateAsync(setting, active.Select(movement => movement.ProductCode), utcNow, restored);
         await UpdateInboundStatusAsync(document, InboundStatuses.NotReceived, restored.InboundDate);
         return StoreInventoryResult<ReceiptOutcomeDto>.Ok(new ReceiptOutcomeDto(
@@ -379,8 +368,8 @@ internal sealed class StoreInventoryReceiptService(
                 && !movement.IsReversal
                 && !movement.IsReversed)
             .ToListAsync();
-        var utcNow = timeProvider.GetUtcNow();
-        return new LockedDocument(document, setting, active, utcNow.UtcDateTime, await GetLocalNowAsync(setting.StoreCode));
+        return new LockedDocument(
+            document, setting, active, timeProvider.GetUtcNow().UtcDateTime, await StoreInventoryTime.GetZoneAsync(_db, setting.StoreCode));
     }
 
     private async Task<StoreInventoryResult<ReceiptOutcomeDto>> ExplainLockFailureAsync(StockDocument document)
@@ -455,7 +444,8 @@ internal sealed class StoreInventoryReceiptService(
         return documents.Where(document => !stillUnmatched.Contains(document.DocumentGuid)).ToList();
     }
 
-    private async Task<HashSet<string>> GetSignedOrderGuidsAsync(IReadOnlyCollection<string> orderGuids)
+    /// <summary>这些订单里，哪些有分店签收了的箱（口径见 <see cref="StoreInventoryReceiptPlanner.IsSigned"/>）。</summary>
+    private async Task<HashSet<string>> GetSignedOrderGuidsAsync(string storeCode, IReadOnlyCollection<string> orderGuids)
     {
         var result = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var chunk in orderGuids.Chunk(StoreInventoryReader.CodesPerQuery))
@@ -465,6 +455,7 @@ internal sealed class StoreInventoryReceiptService(
                 .Where(carton =>
                     carton.OrderGUID != null && guids.Contains(carton.OrderGUID)
                     && carton.Status != PackCartonStatuses.Voided
+                    && carton.OwnerCode == storeCode
                     && carton.ReceivedAtUtc != null)
                 .Select(carton => carton.OrderGUID)
                 .Distinct()
@@ -478,30 +469,31 @@ internal sealed class StoreInventoryReceiptService(
     /// 这张订单签收了的箱里各有多少，以及箱是不是都签收了。还在仓库没发出来的箱也算「没到」；
     /// 作废的、印了标还没启用的空箱不算。
     /// </summary>
-    private async Task<(Dictionary<string, decimal> Quantities, bool AllSigned)> GetSignedCartonsAsync(string orderGuid)
+    private async Task<SignedCartons> GetSignedCartonsAsync(StockDocument document, IReadOnlyList<StoreStockMovement> active)
     {
+        var orderGuid = document.DocumentGuid;
         var cartons = (await _db.Queryable<PackCarton>()
             .Where(carton => carton.OrderGUID == orderGuid && carton.Status != PackCartonStatuses.Voided)
             .ToListAsync())
             .Where(carton => StoreInventoryReceiptPlanner.IsRealCarton(carton.BatchGUID, carton.ActivatedAtUtc))
             .ToList();
-        var signed = cartons.Where(carton => carton.ReceivedAtUtc != null).Select(carton => carton.CartonGUID).ToList();
-        var items = signed.Count == 0
+        var signed = cartons
+            .Where(carton => StoreInventoryReceiptPlanner.IsSigned(carton.OwnerCode, carton.ReceivedAtUtc, document.StoreCode))
+            .OrderBy(carton => carton.ReceivedAtUtc)
+            .ToList();
+        var signedGuids = signed.Select(carton => carton.CartonGUID).ToList();
+        var items = signedGuids.Count == 0
             ? []
-            : await _db.Queryable<PackCartonItem>().Where(item => signed.Contains(item.CartonGUID)).ToListAsync();
-        return (
+            : await _db.Queryable<PackCartonItem>().Where(item => signedGuids.Contains(item.CartonGUID)).ToListAsync();
+        // 这次入的是上一批之后才签收的箱，按其中最早的一只算；没有新签收的（比如没到的那箱作废了，把余数补齐）按最后一只。
+        var lastReceivedAt = active.Count == 0 ? DateTime.MinValue : active.Max(movement => movement.OccurredAtUtc);
+        var arrived = signed.FirstOrDefault(carton => carton.ReceivedAtUtc > lastReceivedAt) ?? signed.LastOrDefault();
+        return new SignedCartons(
             items
                 .GroupBy(item => item.ProductCode, StringComparer.OrdinalIgnoreCase)
                 .ToDictionary(group => group.Key, group => (decimal)group.Sum(item => item.Quantity), StringComparer.OrdinalIgnoreCase),
-            signed.Count > 0 && signed.Count == cartons.Count);
-    }
-
-    private async Task InsertAsync(List<StoreStockMovement> movements)
-    {
-        foreach (var chunk in movements.Chunk(StoreInventoryReader.CodesPerQuery))
-        {
-            await _db.Insertable(chunk.ToList()).ExecuteCommandAsync();
-        }
+            signed.Count > 0 && signed.Count == cartons.Count,
+            arrived?.ReceivedAtUtc);
     }
 
     /// <summary>只动入库状态和入库日期这两列，不改「更新时间」：仓库订单列表按它排序和筛选，入库不该把旧单翻到最前面。</summary>
@@ -536,9 +528,6 @@ internal sealed class StoreInventoryReceiptService(
 
     private async Task<StoreStockSetting?> GetSettingAsync(string storeCode) =>
         await _db.Queryable<StoreStockSetting>().FirstAsync(setting => setting.StoreCode == storeCode);
-
-    private async Task<DateTime> GetLocalNowAsync(string storeCode) =>
-        TimeZoneInfo.ConvertTime(timeProvider.GetUtcNow(), await StoreInventoryTime.GetZoneAsync(_db, storeCode)).DateTime;
 
     private static StoreInventoryResult<ReceiptOutcomeDto> Fail(int statusCode, string errorCode, string message) =>
         StoreInventoryResult<ReceiptOutcomeDto>.Fail(statusCode, errorCode, message);
