@@ -176,7 +176,8 @@ public sealed class CatalogService(
     ICatalogBaseDataCache catalogBaseDataCache,
     IOptions<CatalogSyncOptions>? catalogSyncOptions = null,
     ICatalogDownloadFileStore? downloadFileStore = null,
-    IOptions<CatalogDownloadFileOptions>? downloadFileOptions = null)
+    IOptions<CatalogDownloadFileOptions>? downloadFileOptions = null,
+    IProductSetCatalog? productSetCatalog = null)
     : ICatalogService, ICatalogIndexRefreshWorker, ICatalogTargetIndexSource
 {
     private const int CatalogSourceBatchSize = 100_000;
@@ -846,7 +847,8 @@ public sealed class CatalogService(
                     x.RetailPrice,
                     ToOffset(x.UpdatedAt ?? x.CreatedAt),
                     x.ReferenceCode))
-                .ToList());
+                .ToList(),
+            await TryGetProductSetsAsync(store.StoreCode, cancellationToken));
 
         var generatedAt = DateTimeOffset.UtcNow;
         var output = priceIndexBuilder.BuildWithCodeConflicts(store.StoreCode, input);
@@ -891,10 +893,12 @@ public sealed class CatalogService(
         await SpecialProductsLiveQueryGate.WaitAsync(cancellationToken);
         try
         {
+            // 套装信息走自己的连接，放在快照事务外面取：不能一边占着事务一边再等一条连接。
+            var sets = await TryGetProductSetsAsync(normalizedStoreCode, cancellationToken);
             // 与目录工件相同：多条查询放在同一个 SNAPSHOT 事务里，读到的是同一时点的已提交数据，
             // 不会读到管理端写了一半的数据（也不会因 NOLOCK 脏读）。
             var index = await RunCatalogSnapshotReadAsync(
-                token => BuildSpecialProductsIndexAsync(normalizedStoreCode, token),
+                token => BuildSpecialProductsIndexAsync(normalizedStoreCode, sets, token),
                 cancellationToken);
             var response = index?.GetSpecialProductsPage(cursor, pageSize);
             Log($"special products live completed store={normalizedStoreCode} found={index is not null} items={response?.Items.Count.ToString(CultureInfo.InvariantCulture) ?? "<null>"} total={response?.TotalCount.ToString(CultureInfo.InvariantCulture) ?? "<null>"} hasMore={response?.HasMore.ToString() ?? "<null>"} totalElapsedMs={totalStopwatch.ElapsedMilliseconds}");
@@ -915,6 +919,7 @@ public sealed class CatalogService(
     /// </summary>
     private async Task<CatalogSellableIndex?> BuildSpecialProductsIndexAsync(
         string normalizedStoreCode,
+        IReadOnlyDictionary<string, ProductSetDefinition>? sets,
         CancellationToken cancellationToken)
     {
         var totalStopwatch = Stopwatch.StartNew();
@@ -1182,7 +1187,8 @@ public sealed class CatalogService(
                     x.SetRetailPrice,
                     ToOffset(x.UpdatedAt ?? x.CreatedAt),
                     x.SetCodeId))
-                .ToList());
+                .ToList(),
+            sets);
 
         var generatedAt = DateTimeOffset.UtcNow;
         var items = priceIndexBuilder.Build(store.StoreCode, input);
@@ -1834,6 +1840,15 @@ public sealed class CatalogService(
         stepStopwatch.Stop();
         Log($"base data ready store={normalizedStoreCode} products={baseData.Products.Count} setCodes={baseData.SetCodes.Count} generatedAt={baseData.GeneratedAt:O} elapsedMs={stepStopwatch.ElapsedMilliseconds}");
 
+        // 整店目录要重读套装档案，读不到就让这次构建失败（收银端继续用手上的目录）：
+        // 一次带标记、一次不带的话，每台收银机都会以为上万行变了，来回整份重下。
+        stepStopwatch.Restart();
+        var sets = productSetCatalog is null
+            ? null
+            : await productSetCatalog.ReloadAsync(store.StoreCode, cancellationToken);
+        stepStopwatch.Stop();
+        Log($"product sets ready store={normalizedStoreCode} count={sets?.Count.ToString(CultureInfo.InvariantCulture) ?? "<null>"} elapsedMs={stepStopwatch.ElapsedMilliseconds}");
+
         // 门店价、多码、清仓价必须在同一个 SNAPSHOT 事务中读取，避免跨批次拼出不存在的目录。
         List<StoreRetailPriceRecord> storeRetailPrices;
         List<StoreMultiCodeProductRecord> multiCodeProducts;
@@ -1987,7 +2002,8 @@ public sealed class CatalogService(
             storeRetailPrices,
             multiCodeProducts,
             clearancePrices,
-            baseData.SetCodes);
+            baseData.SetCodes,
+            sets);
 
         var generatedAt = DateTimeOffset.UtcNow;
         stepStopwatch.Restart();
@@ -2247,7 +2263,8 @@ public sealed class CatalogService(
                     storeRetailPrice.IsSpecialProduct)],
                 [],
                 [],
-                []);
+                [],
+                await TryGetProductSetsAsync(normalizedStoreCode, cancellationToken));
             var generatedAt = DateTimeOffset.UtcNow;
             var items = priceIndexBuilder.Build(normalizedStoreCode, input);
             var refreshedResponse = new CatalogSellableIndex(normalizedStoreCode, generatedAt, items)
@@ -2273,6 +2290,15 @@ public sealed class CatalogService(
             ensureLock.Release();
         }
     }
+
+    /// <summary>扫码直查、特殊商品用：套装信息只是多显示一个子项货号，取不到就不带。</summary>
+    private Task<IReadOnlyDictionary<string, ProductSetDefinition>?> TryGetProductSetsAsync(
+        string storeCode,
+        CancellationToken cancellationToken) =>
+        productSetCatalog.TryGetAsync(
+            storeCode,
+            exception => Log($"product sets unavailable store={storeCode} error={exception.GetType().Name}"),
+            cancellationToken);
 
     private static DateTimeOffset? ToOffset(DateTime? value)
     {
@@ -3135,10 +3161,18 @@ public sealed class CatalogSellableIndex
                 item.QuantityFactor,
                 item.ProductImage ?? string.Empty,
                 item.DiscountRate,
-                item.IsSpecialProduct),
+                item.IsSpecialProduct,
+                item.SetCodeId,
+                item.SetItemNumber,
+                item.SetChildCount),
             item.ProductImage,
             item.DiscountRate,
-            item.IsSpecialProduct);
+            item.IsSpecialProduct)
+        {
+            SetCodeId = item.SetCodeId,
+            SetItemNumber = item.SetItemNumber,
+            SetChildCount = item.SetChildCount,
+        };
     }
 
     private static string CreateRowVersion(
@@ -3155,7 +3189,10 @@ public sealed class CatalogSellableIndex
         decimal quantityFactor,
         string productImage,
         decimal? discountRate,
-        bool isSpecialProduct)
+        bool isSpecialProduct,
+        string? setCodeId,
+        string? setItemNumber,
+        int? setChildCount)
     {
         var builder = new StringBuilder();
         AppendCanonical(builder, storeCode);
@@ -3172,6 +3209,13 @@ public sealed class CatalogSellableIndex
         AppendCanonical(builder, productImage);
         AppendCanonical(builder, FormatNullableDecimal(discountRate));
         AppendCanonical(builder, isSpecialProduct ? "1" : "0");
+        if (setCodeId is not null || setChildCount is not null)
+        {
+            // 只有套装的行才追加：别的行哈希和以前一样，升级接口后收银端只会看到套装行变了。
+            AppendCanonical(builder, setCodeId ?? string.Empty);
+            AppendCanonical(builder, setItemNumber ?? string.Empty);
+            AppendCanonical(builder, setChildCount?.ToString(CultureInfo.InvariantCulture) ?? string.Empty);
+        }
 
         var hashBytes = SHA256.HashData(Encoding.UTF8.GetBytes(builder.ToString()));
         return Convert.ToHexString(hashBytes);

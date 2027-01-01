@@ -4,6 +4,7 @@ using System.Text;
 using System.Text.Json;
 using BlazorApp.Api.Services.React;
 using BlazorApp.Shared.DTOs;
+using BlazorApp.Shared.Helper;
 // 项目全局引用了 SqlSugar，其 DbType 与 ADO.NET 参数类型同名。
 using DbType = System.Data.DbType;
 
@@ -52,12 +53,16 @@ public static class PosmSalesOrderSqlServerListQuery
     private const string TempColumns =
         "[OrderGuid], [OrderTime], [BranchCode], [DeviceCode], [TotalAmount], [DiscountAmount], [ActualAmount], [ItemCount], [Status]";
 
+    /// <param name="keywordSetChildren">关键词只对上套装里的某个子项时给；没有就不多查一步，语句和原来一样。</param>
+    /// <param name="setSaleRecorded">收银库的明细表有没有「卖的是哪个子项」那几列。</param>
     public static PosmSalesOrderSqlServerListCommand Build(
         PosmSalesOrderQueryParams query,
         string? keyword,
         IReadOnlyCollection<string>? keywordProductCodes,
         int offset,
-        int pageSize
+        int pageSize,
+        IReadOnlyCollection<PosmSalesOrderSetChild>? keywordSetChildren = null,
+        bool setSaleRecorded = false
     )
     {
         var parameters = new List<PosmSalesOrderSqlParameter>();
@@ -126,6 +131,16 @@ public static class PosmSalesOrderSqlServerListQuery
             {
                 Param("@ProductCodes", JsonSerializer.Serialize(codes), DbType.String, -1);
                 AppendProductKeywordInsert(sql, filter);
+            }
+            if (keywordSetChildren is { Count: > 0 })
+            {
+                Param(
+                    "@SetChildren",
+                    JsonSerializer.Serialize(keywordSetChildren.Select(child => new { p = child.ProductCode, s = child.SetCodeId, b = child.Barcode })),
+                    DbType.String,
+                    -1
+                );
+                AppendSetChildInsert(sql, filter, setSaleRecorded);
             }
 
             // 订单号只在关键词像订单号片段（≥4 位十六进制）时匹配：订单号是 ASCII，直接对 varchar 列做 BIN2 比较，
@@ -287,6 +302,56 @@ public static class PosmSalesOrderSqlServerListQuery
                 WHERE {filter}
                 OPTION (RECOMPILE);
             END;
+            """
+        );
+    }
+
+    /// <summary>
+    /// 按套装子项命中订单。先只用商品编码索引找出范围内卖过这几个套装的明细行号，再按主键读这几行的子项和条码：
+    /// 要回表的只剩范围内的几行；反过来先回表再筛日期，就要把这几个套装的全部历史读一遍。
+    /// 一行算不算命中和 <see cref="PosmSalesOrderSetChild.IsSoldBy"/> 同一个判断，两处要一起改。
+    /// </summary>
+    private static void AppendSetChildInsert(StringBuilder sql, string filter, bool setSaleRecorded)
+    {
+        var isSold = setSaleRecorded
+            ? $"(d.[SetCodeId] = c.[SetCodeId] OR (d.[SetCodeId] IS NULL AND ISNULL(d.[SetSaleKind], 0) <> {ProductSetSaleKinds.WholeSet} AND d.[Barcode] = c.[Barcode]))"
+            : "d.[Barcode] = c.[Barcode]";
+        sql.AppendLine(
+            $"""
+            IF OBJECT_ID(N'tempdb..#hb_posm_set_children') IS NOT NULL DROP TABLE #hb_posm_set_children;
+            IF OBJECT_ID(N'tempdb..#hb_posm_set_lines') IS NOT NULL DROP TABLE #hb_posm_set_lines;
+            CREATE TABLE #hb_posm_set_children (
+                [ProductCode] varchar(50) COLLATE DATABASE_DEFAULT NOT NULL,
+                [SetCodeId] nvarchar(50) COLLATE DATABASE_DEFAULT NOT NULL,
+                [Barcode] varchar(50) COLLATE DATABASE_DEFAULT NULL
+            );
+            INSERT INTO #hb_posm_set_children ([ProductCode], [SetCodeId], [Barcode])
+            SELECT [p], [s], [b] FROM OPENJSON(@SetChildren) WITH ([p] varchar(50), [s] nvarchar(50), [b] varchar(50));
+
+            CREATE TABLE #hb_posm_set_lines ([OrderDetailGuid] varchar(255) COLLATE DATABASE_DEFAULT NOT NULL PRIMARY KEY);
+            INSERT INTO #hb_posm_set_lines ([OrderDetailGuid])
+            SELECT DISTINCT d.[OrderDetailGuid]
+            FROM ((SELECT DISTINCT [ProductCode] FROM #hb_posm_set_children) AS p
+                INNER LOOP JOIN [dbo].[sales_order_detail] AS d WITH (NOLOCK) ON d.[ProductCode] = p.[ProductCode])
+            INNER HASH JOIN [dbo].[sales_order] AS o WITH (NOLOCK)
+                ON o.[OrderGuid] COLLATE {Bin2} = d.[OrderGuid] COLLATE {Bin2}
+            WHERE {filter}
+            OPTION (RECOMPILE);
+
+            INSERT INTO #hb_posm_orders ({TempColumns})
+            SELECT {OrderColumns}, o.[Status]
+            FROM [dbo].[sales_order] AS o WITH (NOLOCK)
+            WHERE o.[OrderGuid] IN (
+                    SELECT d.[OrderGuid]
+                    FROM #hb_posm_set_lines AS l
+                    INNER JOIN [dbo].[sales_order_detail] AS d WITH (NOLOCK) ON d.[OrderDetailGuid] = l.[OrderDetailGuid]
+                    INNER JOIN #hb_posm_set_children AS c ON c.[ProductCode] = d.[ProductCode]
+                    WHERE {isSold}
+                )
+              AND NOT EXISTS (SELECT 1 FROM #hb_posm_orders AS m WHERE m.[OrderGuid] = o.[OrderGuid])
+            OPTION (RECOMPILE);
+            DROP TABLE #hb_posm_set_lines;
+            DROP TABLE #hb_posm_set_children;
             """
         );
     }

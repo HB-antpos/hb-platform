@@ -34,7 +34,7 @@ public sealed class PosmSalesOrderReactServiceTests : IDisposable
                 InitKeyType = InitKeyType.Attribute,
             }
         );
-        _db.CodeFirst.InitTables(typeof(SalesOrder), typeof(SalesOrderDetail), typeof(PaymentDetail), typeof(Store), typeof(Product), typeof(SalesReturnRecord));
+        _db.CodeFirst.InitTables(typeof(SalesOrder), typeof(SalesOrderDetail), typeof(PaymentDetail), typeof(Store), typeof(Product), typeof(SalesReturnRecord), typeof(ProductSetCode));
     }
 
     [Fact]

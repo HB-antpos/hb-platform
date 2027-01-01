@@ -118,10 +118,28 @@ namespace BlazorApp.Shared.DTOs
         /// <summary>货号来自商品主档，POSM 明细本身不存；主档没有对应商品时为空。</summary>
         public string? ItemNumber { get; set; }
         public string? ProductName { get; set; }
+        /// <summary>收银时扫的码。</summary>
+        public string? Barcode { get; set; }
+        /// <summary>套装标记：1 卖的是某个子项、2 整套、3 没分出子项；不是套装、还没认过的为空。</summary>
+        public int? SetSaleKind { get; set; }
+        /// <summary>卖的那个子项在卖的那一刻的货号，套装标记是 1 时才有。</summary>
+        public string? SetItemNumber { get; set; }
+        /// <summary>这个套装现在有几个子项，整套卖的和没分出子项的行才有。</summary>
+        public int? SetChildCount { get; set; }
         public int? Quantity { get; set; }
         public decimal? UnitPrice { get; set; }
         public decimal? DiscountAmount { get; set; }
         public decimal? ActualAmount { get; set; }
+    }
+
+    /// <summary>
+    /// 订单里夹带的一行退货。新 POS 把退货记在退货表里，不在销售明细里；数量和金额都是负数。
+    /// 条码、单价取原小票那一行；没有原小票的没有条码，单价按退款金额除以数量。
+    /// </summary>
+    public class PosmSalesOrderReturnDetailDto : PosmSalesOrderDetailDto
+    {
+        public string? OriginalOrderGuid { get; set; }
+        public DateTime? OriginalOrderTime { get; set; }
     }
 
     /// <summary>
@@ -142,6 +160,8 @@ namespace BlazorApp.Shared.DTOs
     {
         public PosmSalesOrderDto? Order { get; set; }
         public List<PosmSalesOrderDetailDto>? OrderDetails { get; set; }
+        /// <summary>订单里夹带的退货行。旧 POS 的退款单本身就是负数的销售明细，已经在 OrderDetails 里，这里不重复给。</summary>
+        public List<PosmSalesOrderReturnDetailDto>? ReturnDetails { get; set; }
         public List<PosmPaymentDetailDto>? PaymentDetails { get; set; }
     }
 
@@ -169,6 +189,11 @@ namespace BlazorApp.Shared.DTOs
     {
         public string ProductCode { get; set; } = string.Empty;
         public string? ItemNumber { get; set; }
+        /// <summary>
+        /// 关键词对上的是套装里的某个子项时，小票行上记的子项货号；没记过、没分出子项的为空。
+        /// 这时 Quantity 只算卖这个子项的行。
+        /// </summary>
+        public string? SetItemNumber { get; set; }
         public string? ProductName { get; set; }
         public string? Barcode { get; set; }
         public int Quantity { get; set; }

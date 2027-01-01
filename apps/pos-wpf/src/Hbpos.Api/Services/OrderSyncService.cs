@@ -21,7 +21,8 @@ public sealed class OrderSyncService(
     ILogger<OrderSyncService>? logger = null,
     ICardTenderOrderVerifier? cardTenderVerifier = null,
     IReceiptDeviceLinkRegistrar? receiptLinkRegistrar = null,
-    IOrderCashSettlementRecorder? cashSettlementRecorder = null) : IOrderSyncService
+    IOrderCashSettlementRecorder? cashSettlementRecorder = null,
+    IOrderSetSaleQueue? setSaleQueue = null) : IOrderSyncService
 {
     public async Task<OrderSyncResponse> SyncAsync(
         OrderSyncRequest request,
@@ -43,6 +44,8 @@ public sealed class OrderSyncService(
             await RegisterReceiptLinkAsync(request, cancellationToken);
             // 现金实收 / 找零同理：上次没存上的，重试在这里补存；已存过则什么都不做。
             await RecordCashSettlementAsync(request, cancellationToken);
+            // 套装子项同理：上次没记上的补记；已记过的不会改写。
+            QueueSetSaleRecord(request);
             Log($"service completed orderGuid={request.OrderGuid:D} status=already-synced elapsedMs={stopwatch.ElapsedMilliseconds}");
             return new OrderSyncResponse(
                 request.OrderGuid,
@@ -75,6 +78,7 @@ public sealed class OrderSyncService(
                     cancellationToken);
             await RegisterReceiptLinkAsync(request, cancellationToken);
             await RecordCashSettlementAsync(request, cancellationToken);
+            QueueSetSaleRecord(request);
             Log($"service completed orderGuid={request.OrderGuid:D} status=already-synced-after-insert elapsedMs={stopwatch.ElapsedMilliseconds}");
             return new OrderSyncResponse(
                 request.OrderGuid,
@@ -118,6 +122,9 @@ public sealed class OrderSyncService(
         // 现金实收 / 找零：同样放在订单提交之后，存不上只记日志（见 IOrderCashSettlementRecorder）。
         await RecordCashSettlementAsync(request, cancellationToken);
 
+        // 卖的是套装的哪个子项：只排个队就返回，由后台去认（见 IOrderSetSaleQueue）。
+        QueueSetSaleRecord(request);
+
         Log($"service completed orderGuid={request.OrderGuid:D} status=synced elapsedMs={stopwatch.ElapsedMilliseconds}");
         return new OrderSyncResponse(
             request.OrderGuid,
@@ -160,6 +167,19 @@ public sealed class OrderSyncService(
         {
             // 记录器自己已经不抛异常；这里再兜一层，保证换了实现也不会把已入库订单变成同步失败。
             logger?.LogWarning(ex, "OrderSyncService cash settlement record failed orderGuid={OrderGuid}", request.OrderGuid);
+        }
+    }
+
+    private void QueueSetSaleRecord(OrderSyncRequest request)
+    {
+        try
+        {
+            setSaleQueue?.Enqueue(request);
+        }
+        catch (Exception ex)
+        {
+            // 入队自己已经不抛异常；这里再兜一层，保证换了实现也不会把已入库订单变成同步失败。
+            logger?.LogWarning(ex, "OrderSyncService set-sale enqueue failed orderGuid={OrderGuid}", request.OrderGuid);
         }
     }
 

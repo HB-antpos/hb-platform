@@ -495,9 +495,13 @@ public class ControllerAuthorizationMetadataTests
             Permissions.AustralianSuppliers.Edit
         );
 
-        // Web 收银记录：list / detail / tax-invoice 与菜单权限 Orders.View 对齐。
+        // Web 收银记录：list / export / detail / tax-invoice 与菜单权限 Orders.View 对齐。
         yield return Policy<PosmSalesOrderController>(
             nameof(PosmSalesOrderController.GetSalesOrderList),
+            Permissions.Orders.View
+        );
+        yield return Policy<PosmSalesOrderController>(
+            nameof(PosmSalesOrderController.GetSalesOrderExport),
             Permissions.Orders.View
         );
         yield return Policy<PosmSalesOrderController>(

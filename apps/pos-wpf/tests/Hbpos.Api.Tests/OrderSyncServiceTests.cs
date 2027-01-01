@@ -232,6 +232,63 @@ public sealed class OrderSyncServiceTests
     }
 
     [Fact]
+    public async Task SyncAsync_queues_the_set_sale_record_only_after_the_order_is_saved()
+    {
+        // 三条返回路径都要排队：新订单、重试时订单已存在、并发上传被别人先插入。
+        var insertedBeforeQueue = false;
+        var newRepository = new FakeOrderRepository(exists: false);
+        var queue = new RecordingSetSaleQueue(() => insertedBeforeQueue |= newRepository.InsertCalled);
+        var newRequest = CreateRequest(Guid.NewGuid());
+        var retryRequest = CreateRequest(Guid.NewGuid());
+        var concurrentRequest = CreateRequest(Guid.NewGuid());
+
+        var responses = new[]
+        {
+            await CreateService(newRepository).SyncAsync(newRequest, CancellationToken.None),
+            await CreateService(new FakeOrderRepository(exists: true)).SyncAsync(retryRequest, CancellationToken.None),
+            await CreateService(new FakeOrderRepository(exists: false) { InsertResult = false })
+                .SyncAsync(concurrentRequest, CancellationToken.None),
+        };
+
+        Assert.Equal(new[] { "Synced", "AlreadySynced", "AlreadySynced" }, responses.Select(response => response.Message));
+        Assert.True(insertedBeforeQueue);
+        Assert.Equal(
+            new[] { newRequest.OrderGuid, retryRequest.OrderGuid, concurrentRequest.OrderGuid },
+            queue.Requests.Select(request => request.OrderGuid));
+
+        OrderSyncService CreateService(FakeOrderRepository repository) => new(
+            repository, new OrderSyncPlanner(), new FakeReservationService(), new StubStoreTimeZoneResolver(), setSaleQueue: queue);
+    }
+
+    [Fact]
+    public async Task SyncAsync_does_not_queue_a_set_sale_record_when_the_order_was_not_saved()
+    {
+        var queue = new RecordingSetSaleQueue();
+        var service = new OrderSyncService(
+            new FakeOrderRepository(exists: false) { InsertException = new InvalidOperationException("db down") },
+            new OrderSyncPlanner(), new FakeReservationService(), new StubStoreTimeZoneResolver(), setSaleQueue: queue);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(
+            () => service.SyncAsync(CreateRequest(Guid.NewGuid()), CancellationToken.None));
+
+        Assert.Empty(queue.Requests);
+    }
+
+    [Fact]
+    public async Task SyncAsync_still_reports_synced_when_the_set_sale_queue_throws()
+    {
+        // 订单已提交，认子项只是旁路；它出任何异常都不能让客户端把已入库订单当成失败重试。
+        var service = new OrderSyncService(
+            new FakeOrderRepository(exists: false), new OrderSyncPlanner(), new FakeReservationService(),
+            new StubStoreTimeZoneResolver(), setSaleQueue: new RecordingSetSaleQueue(() => throw new InvalidOperationException("boom")));
+
+        var response = await service.SyncAsync(CreateRequest(Guid.NewGuid()), CancellationToken.None);
+
+        Assert.True(response.Accepted);
+        Assert.Equal("Synced", response.Message);
+    }
+
+    [Fact]
     public async Task SyncAsync_still_reports_synced_when_receipt_link_registration_throws()
     {
         // 订单已提交，小票令牌只是旁路；登记出任何异常都不能让客户端把已入库订单当成失败重试。
@@ -1734,6 +1791,17 @@ public sealed class OrderSyncServiceTests
         }
     }
 
+    private sealed class RecordingSetSaleQueue(Action? onEnqueue = null) : IOrderSetSaleQueue
+    {
+        public List<OrderSyncRequest> Requests { get; } = [];
+
+        public void Enqueue(OrderSyncRequest request)
+        {
+            Requests.Add(request);
+            onEnqueue?.Invoke();
+        }
+    }
+
     private sealed class RecordingReceiptLinkRegistrar(Action? onRegister = null) : IReceiptDeviceLinkRegistrar
     {
         public List<OrderSyncRequest> Requests { get; } = [];
@@ -1777,6 +1845,8 @@ public sealed class OrderSyncServiceTests
 
         public bool InsertResult { get; init; } = true;
 
+        public Exception? InsertException { get; init; }
+
         public int DispositionQueryCount { get; private set; }
 
         private readonly HashSet<Guid> _insertedOrders = [];
@@ -1795,6 +1865,11 @@ public sealed class OrderSyncServiceTests
             InsertCalled = true;
             LastPlan = plan;
             LastVoucherRedemptions = voucherRedemptions;
+            if (InsertException is not null)
+            {
+                throw InsertException;
+            }
+
             if (!InsertResult)
             {
                 return new OrderInsertResult(false, HeldOrderDisposition.None);

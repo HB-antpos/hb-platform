@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace Hbpos.Contracts.Catalog;
 
 public enum PriceSourceKind
@@ -29,7 +31,24 @@ public sealed record SellableItemDto(
     DateTimeOffset? UpdatedAt,
     string? ProductImage = null,
     decimal? DiscountRate = null,
-    bool IsSpecialProduct = false);
+    bool IsSpecialProduct = false)
+{
+    /// <summary>
+    /// 这个码卖的是套装里的哪个子项；套装 = 2 个及以上子项的商品。收银端显示在商品名下面，上传订单时原样带回。
+    /// 不是套装、卖的是整套、或分不出是哪个子项（几个子项共用一个条码、同价花色扫主码）时都没有值。
+    /// 这三项不进分页摘要，没有值也不写进 JSON：旧收银端照旧核对得上，没有套装的行下载内容和以前一样。
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? SetCodeId { get; init; }
+
+    /// <summary>上面那个子项的货号。</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? SetItemNumber { get; init; }
+
+    /// <summary>这个码卖的是整套时才有：一套有几个子项，各 1 件。</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? SetChildCount { get; init; }
+}
 
 public sealed record SellableItemsResponse(
     string StoreCode,
@@ -58,7 +77,20 @@ public sealed record CatalogLookupItemDto(
     string? RowVersion,
     string? ProductImage = null,
     decimal? DiscountRate = null,
-    bool IsSpecialProduct = false);
+    bool IsSpecialProduct = false)
+{
+    /// <inheritdoc cref="SellableItemDto.SetCodeId" />
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? SetCodeId { get; init; }
+
+    /// <inheritdoc cref="SellableItemDto.SetItemNumber" />
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? SetItemNumber { get; init; }
+
+    /// <inheritdoc cref="SellableItemDto.SetChildCount" />
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? SetChildCount { get; init; }
+}
 
 public sealed record CatalogLocalLookupVersionDto(
     string StoreCode,

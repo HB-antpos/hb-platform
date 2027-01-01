@@ -3,6 +3,7 @@ using System.Runtime.CompilerServices;
 using BlazorApp.Shared.Models;
 using Hbpos.Api.Data;
 using Hbpos.Api.Services;
+using Microsoft.Extensions.DependencyInjection;
 using SqlSugar;
 
 namespace Hbpos.Api.Tests;
@@ -345,14 +346,22 @@ internal sealed class SpecialProductsSqliteDatabase : IAsyncDisposable
 
     public CatalogService CreateService(
         ICatalogIndexCache? cache = null,
-        HbposSqlSugarContext? context = null)
+        HbposSqlSugarContext? context = null,
+        IProductSetCatalog? productSetCatalog = null)
     {
         return new CatalogService(
             context ?? DbContext,
             new PriceIndexBuilder(),
             cache ?? new CatalogIndexCache(),
-            new CatalogBaseDataCache());
+            new CatalogBaseDataCache(),
+            productSetCatalog: productSetCatalog);
     }
+
+    /// <summary>真的从这个库读套装档案；和生产一样每次读取用自己的作用域。</summary>
+    public ProductSetCatalog CreateProductSetCatalog(TimeProvider? timeProvider = null) =>
+        new(
+            new ServiceCollection().AddScoped(_ => CreateExtraDbContext()).BuildServiceProvider().GetRequiredService<IServiceScopeFactory>(),
+            timeProvider: timeProvider);
 
     public ValueTask DisposeAsync()
     {

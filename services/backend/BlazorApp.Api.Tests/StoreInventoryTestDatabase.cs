@@ -360,6 +360,38 @@ internal sealed class StoreInventoryTestDatabase : IDisposable
             TotalQuantity = quantity,
         }).ExecuteCommand();
 
+    /// <summary>
+    /// 收银库加上「卖的是哪个子项」三列（POS 接口升级后的样子），要在第一次读小票之前调。
+    /// 不调就是主后台先上线、收银库还没加列的样子。列和 POS 接口加的一样。
+    /// </summary>
+    public void AddSetSaleColumns()
+    {
+        var add = _sqlServer == null ? "ADD COLUMN" : "ADD";
+        foreach (var table in new[] { "sales_order_detail", "sales_return_record" })
+        {
+            foreach (var column in new[] { "SetCodeId nvarchar(50)", "SetItemNumber nvarchar(50)", "SetSaleKind tinyint" })
+            {
+                Posm.Ado.ExecuteCommand($"ALTER TABLE {table} {add} {column} NULL");
+            }
+        }
+    }
+
+    /// <summary>给小票里扫这个码的那几行记上子项，好比收单时 POS 接口记的。</summary>
+    public void MarkSetSale(string ticketGuid, string barcode, int kind, string? setCodeId = null, string? setItemNumber = null)
+    {
+        var mark = (byte)kind;
+        var updated = Posm.Updateable<SalesOrderDetailSetSale>()
+            .SetColumns(row => row.SetSaleKind == mark)
+            .SetColumns(row => row.SetCodeId == setCodeId)
+            .SetColumns(row => row.SetItemNumber == (setItemNumber ?? setCodeId))
+            .Where(row => row.OrderGuid == ticketGuid && row.Barcode == barcode)
+            .ExecuteCommand();
+        if (updated == 0)
+        {
+            throw new InvalidOperationException($"小票 {ticketGuid} 里没有扫 {barcode} 的行。");
+        }
+    }
+
     /// <summary>一张小票，一行或几行。</summary>
     public string AddTicket(DateTime soldAt, params (string ProductCode, string? Barcode, string? Reference, decimal Price, int Quantity)[] lines)
     {

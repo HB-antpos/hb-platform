@@ -1,3 +1,4 @@
+using BlazorApp.Api.Data;
 using BlazorApp.Api.Services;
 using BlazorApp.Api.Services.React;
 using BlazorApp.Shared.Helper;
@@ -9,6 +10,8 @@ namespace BlazorApp.Api.Features.StoreInventory;
 
 /// <summary>一行小票卖的（或退的）套装。Quantity 退货为负。</summary>
 /// <param name="Price">原价（没减折扣）。</param>
+/// <param name="RecordedKind">收单时记在小票行上的套装标记（<see cref="ProductSetSaleKinds"/>）；没记过的为空。</param>
+/// <param name="RecordedSetCodeId">收单时记的子项编号，标记是「子项」时才有。</param>
 internal sealed record SetSaleTicketLine(
     string OrderGuid,
     DateTime SoldAt,
@@ -16,12 +19,14 @@ internal sealed record SetSaleTicketLine(
     decimal Quantity,
     string? ReferenceCode,
     string? LookupCode,
-    decimal Price
+    decimal Price,
+    int? RecordedKind = null,
+    string? RecordedSetCodeId = null
 );
 
 /// <summary>
 /// 套装子项的每日销量：从收银小票明细汇总进 StoreStockSetChildDailySales。
-/// 每日销量统计只到主商品，分不出子项；这里按每行扫的码认（<see cref="ProductSetSaleClassifier"/>），
+/// 每日销量统计只到主商品，分不出子项；这里用收单时记在小票行上的子项，没记过的按扫的码认（<see cref="ProductSetSaleClassifier"/>），
 /// 整套卖的展开成每个子项各 N 件，分不出的连同候选子项另记一行。哪些订单算、退货怎么算，和每日销量统计同一个口径。
 /// </summary>
 internal sealed class StoreInventorySetSales(ISqlSugarClient db, ISqlSugarClient posm)
@@ -149,8 +154,24 @@ internal sealed class StoreInventorySetSales(ISqlSugarClient db, ISqlSugarClient
             .ToList();
     }
 
-    internal static ProductSetSaleMatch Classify(ProductSetDefinition set, SetSaleTicketLine line) =>
-        ProductSetSaleClassifier.Classify(set, new ProductSetSaleLine(null, line.ReferenceCode, line.LookupCode, line.Price));
+    /// <summary>
+    /// 一行小票卖的是哪个子项。收单时记过的以记的为准：那是按卖的那一刻的档案和价格认的，之后改价、改条码都不影响。
+    /// 记的子项已经不在这个套装里（停用、删掉了）才重新按码认。
+    /// </summary>
+    internal static ProductSetSaleMatch Classify(ProductSetDefinition set, SetSaleTicketLine line)
+    {
+        var match = ProductSetSaleClassifier.Classify(
+            set, new ProductSetSaleLine(line.RecordedSetCodeId, line.ReferenceCode, line.LookupCode, line.Price));
+        return line.RecordedKind switch
+        {
+            ProductSetSaleKinds.WholeSet when match.Kind != ProductSetSaleKinds.WholeSet =>
+                new ProductSetSaleMatch(ProductSetSaleKinds.WholeSet, null, []),
+            // 卖的时候分不出，现在看着分得出，是档案后来改过。当时可能是哪几个已经看不出来，每个子项都算候选。
+            ProductSetSaleKinds.Unresolved when match.Kind != ProductSetSaleKinds.Unresolved =>
+                new ProductSetSaleMatch(ProductSetSaleKinds.Unresolved, null, set.Children),
+            _ => match,
+        };
+    }
 
     /// <summary>
     /// 全部套装，价格是这家店的卖价。子项价的取法和收银目录一致：本店多码价 → 套装档案上的子项价 → 主商品价；
@@ -233,12 +254,21 @@ internal sealed class StoreInventorySetSales(ISqlSugarClient db, ISqlSugarClient
         DateTime until,
         Func<string, bool> wanted,
         string? productCode = null
-    ) =>
-        SqlServerSnapshotRead.ExecuteAsync(posm, () => QueryTicketLinesAsync(storeCode, from, until, wanted, productCode));
-
-    private async Task<List<SetSaleTicketLine>> QueryTicketLinesAsync(
-        string storeCode, DateTime from, DateTime until, Func<string, bool> wanted, string? productCode)
+    )
     {
+        var recorded = PosmSetSaleColumns.Exist(posm);
+        return SqlServerSnapshotRead.ExecuteAsync(
+            posm, () => QueryTicketLinesAsync(storeCode, from, until, wanted, productCode, recorded));
+    }
+
+    /// <param name="recorded">收银库加了「卖的是哪个子项」那几列没有；没加就当都没记过。</param>
+    private async Task<List<SetSaleTicketLine>> QueryTicketLinesAsync(
+        string storeCode, DateTime from, DateTime until, Func<string, bool> wanted, string? productCode, bool recorded)
+    {
+        var (saleKind, saleCode, _) = PosmSetSaleColumns.Select(recorded, "detail");
+        var (returnKind, returnCode, _) = PosmSetSaleColumns.Select(recorded, "item");
+        var (originalKind, originalCode, _) = PosmSetSaleColumns.Select(recorded, "original");
+
         var sales = await posm.Queryable<SalesOrder>()
             .InnerJoin<SalesOrderDetail>((order, detail) => order.OrderGuid == detail.OrderGuid)
             .Where((order, detail) =>
@@ -252,12 +282,13 @@ internal sealed class StoreInventorySetSales(ISqlSugarClient db, ISqlSugarClient
             {
                 order.OrderGuid,
                 order.OrderTime,
-                detail.OrderDetailGuid,
                 detail.ProductCode,
                 detail.ReferenceGUID,
                 detail.Barcode,
                 detail.Price,
                 detail.Quantity,
+                SetSaleKind = SqlFunc.MappingColumn<byte?>(saleKind),
+                SetCodeId = SqlFunc.MappingColumn<string>(saleCode),
             })
             .ToListAsync();
         // 退货单独记一张表。有原小票的按原小票那一行认子项（退回的就是当时卖的那件）；没有的只能看退货行自己的引用号和退款单价。
@@ -274,7 +305,6 @@ internal sealed class StoreInventorySetSales(ISqlSugarClient db, ISqlSugarClient
             {
                 order.OrderGuid,
                 order.OrderTime,
-                item.ReturnDetailGuid,
                 item.ProductCode,
                 item.ReferenceGUID,
                 item.ReturnQuantity,
@@ -283,27 +313,32 @@ internal sealed class StoreInventorySetSales(ISqlSugarClient db, ISqlSugarClient
                 OriginalReference = original.ReferenceGUID,
                 OriginalBarcode = original.Barcode,
                 OriginalPrice = original.Price,
+                SetSaleKind = SqlFunc.MappingColumn<byte?>(returnKind),
+                SetCodeId = SqlFunc.MappingColumn<string>(returnCode),
+                OriginalSetSaleKind = SqlFunc.MappingColumn<byte?>(originalKind),
+                OriginalSetCodeId = SqlFunc.MappingColumn<string>(originalCode),
             })
             .ToListAsync();
 
-        // 有的退货在退货单里也有一行负数明细，行号相同，只算一次。
-        var counted = sales
-            .Where(row => !string.IsNullOrWhiteSpace(row.OrderDetailGuid))
-            .Select(row => row.OrderDetailGuid!)
-            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        // 旧 POS 又卖又退的单，同一件退货记了两遍：销售明细里一行负数，退货表里又一行，行号还不一样。只算明细那一行。
+        var negativeSales = sales
+            .Where(row => row.Quantity < 0)
+            .Select(row => OrderProductKey(row.OrderGuid, row.ProductCode))
+            .ToHashSet();
         return sales
             .Where(row => wanted(row.ProductCode!.Trim()))
             .Select(row => new SetSaleTicketLine(
                 row.OrderGuid ?? string.Empty, row.OrderTime!.Value, row.ProductCode!.Trim(), row.Quantity ?? 0m,
-                row.ReferenceGUID, row.Barcode, row.Price ?? 0m))
+                row.ReferenceGUID, row.Barcode, row.Price ?? 0m, row.SetSaleKind, row.SetCodeId))
             .Concat(returns
-                .Where(row => string.IsNullOrWhiteSpace(row.ReturnDetailGuid) || !counted.Contains(row.ReturnDetailGuid))
                 .Select(row =>
                 {
                     var returnedCode = string.IsNullOrWhiteSpace(row.ProductCode) ? row.OriginalProductCode : row.ProductCode;
                     var quantity = Math.Abs(row.ReturnQuantity ?? 0m);
                     var hasOriginal = !string.IsNullOrWhiteSpace(row.OriginalProductCode)
                         && string.Equals(row.OriginalProductCode.Trim(), returnedCode?.Trim(), StringComparison.OrdinalIgnoreCase);
+                    // 退货行自己没记过、原小票那一行记过的，跟着原小票。
+                    var useOriginal = row.SetSaleKind == null && hasOriginal;
                     return new SetSaleTicketLine(
                         row.OrderGuid ?? string.Empty,
                         row.OrderTime!.Value,
@@ -311,10 +346,18 @@ internal sealed class StoreInventorySetSales(ISqlSugarClient db, ISqlSugarClient
                         -quantity,
                         hasOriginal ? row.OriginalReference : row.ReferenceGUID,
                         hasOriginal ? row.OriginalBarcode : null,
-                        hasOriginal ? row.OriginalPrice ?? 0m : quantity == 0m ? 0m : Math.Abs(row.ReturnAmount ?? 0m) / quantity);
+                        hasOriginal ? row.OriginalPrice ?? 0m : quantity == 0m ? 0m : Math.Abs(row.ReturnAmount ?? 0m) / quantity,
+                        useOriginal ? row.OriginalSetSaleKind : row.SetSaleKind,
+                        useOriginal ? row.OriginalSetCodeId : row.SetCodeId);
                 })
-                .Where(line => line.Quantity != 0m && wanted(line.ProductCode)))
+                .Where(line =>
+                    line.Quantity != 0m
+                    && wanted(line.ProductCode)
+                    && !negativeSales.Contains(OrderProductKey(line.OrderGuid, line.ProductCode))))
             .ToList();
+
+        static (string, string) OrderProductKey(string? orderGuid, string? code) =>
+            ((orderGuid ?? string.Empty).ToUpperInvariant(), (code ?? string.Empty).Trim().ToUpperInvariant());
     }
 
     /// <param name="productCode">只换掉这一个商品的；空 = 这几天里全部套装的。</param>

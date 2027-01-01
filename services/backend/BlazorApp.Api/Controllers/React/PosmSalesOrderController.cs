@@ -76,6 +76,29 @@ namespace BlazorApp.Api.Controllers.React
             return result;
         }
 
+        /// <summary>
+        /// 把查询收进当前账号能看的分店：管理员和没有分配分店的账号不限，其余没指定分店的换成自己的分店。
+        /// 返回 false 表示指定了自己看不到的分店，调用方给空结果。
+        /// </summary>
+        private async Task<bool> TryApplyBranchScopeAsync(PosmSalesOrderQueryParams queryParams)
+        {
+            if (IsAdmin())
+            {
+                return true;
+            }
+            var userStoreCodes = await GetCurrentUserStoreCodesAsync();
+            if (!userStoreCodes.Any())
+            {
+                return true;
+            }
+            if (!string.IsNullOrWhiteSpace(queryParams.BranchCode))
+            {
+                return userStoreCodes.Contains(queryParams.BranchCode);
+            }
+            queryParams.BranchCodes = userStoreCodes;
+            return true;
+        }
+
         // Web 收银记录页沿用 Orders.View（历史决策：移动端销售订单查询独立使用 SalesOrders.View）。
         [HttpPost("list")]
         [Authorize(Policy = Permissions.Orders.View)]
@@ -83,23 +106,9 @@ namespace BlazorApp.Api.Controllers.React
         {
             try
             {
-                if (!IsAdmin())
+                if (!await TryApplyBranchScopeAsync(queryParams))
                 {
-                    var userStoreCodes = await GetCurrentUserStoreCodesAsync();
-                    if (userStoreCodes.Any())
-                    {
-                        if (!string.IsNullOrWhiteSpace(queryParams.BranchCode))
-                        {
-                            if (!userStoreCodes.Contains(queryParams.BranchCode))
-                            {
-                                return Ok(new { success = true, data = new PosmSalesOrderListResultDto { Items = new List<PosmSalesOrderDto>(), Total = 0, PageNumber = queryParams.PageNumber, PageSize = queryParams.PageSize } });
-                            }
-                        }
-                        else
-                        {
-                            queryParams.BranchCodes = userStoreCodes;
-                        }
-                    }
+                    return Ok(new { success = true, data = new PosmSalesOrderListResultDto { Items = new List<PosmSalesOrderDto>(), Total = 0, PageNumber = queryParams.PageNumber, PageSize = queryParams.PageSize } });
                 }
 
                 // 分店范围确定后再校验：授权范围只有一家分店时，件数/种数条件同样允许 92 天。
@@ -118,6 +127,37 @@ namespace BlazorApp.Api.Controllers.React
             catch (Exception ex)
             {
                 _logger.LogError(ex, "GetSalesOrderList failed");
+                return StatusCode(500, new { success = false, message = "服务器内部错误" });
+            }
+        }
+
+        /// <summary>
+        /// 导出收银记录：筛选条件、分店范围和列表一样，一次给出全部订单的逐行明细（带套装子项货号和退货行）。
+        /// 单数超过上限时返回 400 和 EXPORT_TOO_MANY_ORDERS，不会悄悄少给。
+        /// </summary>
+        [HttpPost("export")]
+        [Authorize(Policy = Permissions.Orders.View)]
+        public async Task<IActionResult> GetSalesOrderExport([FromBody] PosmSalesOrderQueryParams queryParams)
+        {
+            try
+            {
+                if (!await TryApplyBranchScopeAsync(queryParams))
+                {
+                    return Ok(new { success = true, data = new List<PosmSalesOrderDetailResponse>() });
+                }
+                if (!PosmSalesOrderListRules.TryValidateWebQuery(queryParams, out var error, out var errorCode))
+                {
+                    return BadRequest(new { success = false, message = error, errorCode });
+                }
+                return Ok(new { success = true, data = await _service.GetSalesOrderExportAsync(queryParams) });
+            }
+            catch (PosmSalesOrderQueryRejectedException ex)
+            {
+                return BadRequest(new { success = false, message = ex.Message, errorCode = ex.ErrorCode });
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "GetSalesOrderExport failed");
                 return StatusCode(500, new { success = false, message = "服务器内部错误" });
             }
         }

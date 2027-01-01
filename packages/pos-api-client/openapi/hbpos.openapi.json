@@ -9649,6 +9649,19 @@
           },
           "isSpecialProduct": {
             "type": "boolean"
+          },
+          "setCodeId": {
+            "type": "string",
+            "nullable": true
+          },
+          "setItemNumber": {
+            "type": "string",
+            "nullable": true
+          },
+          "setChildCount": {
+            "type": "integer",
+            "format": "int32",
+            "nullable": true
           }
         },
         "additionalProperties": false
@@ -14445,6 +14458,24 @@
             "type": "string",
             "format": "uuid",
             "nullable": true
+          },
+          "setSaleKind": {
+            "type": "integer",
+            "format": "int32",
+            "nullable": true
+          },
+          "setCodeId": {
+            "type": "string",
+            "nullable": true
+          },
+          "setItemNumber": {
+            "type": "string",
+            "nullable": true
+          },
+          "setChildCount": {
+            "type": "integer",
+            "format": "int32",
+            "nullable": true
           }
         },
         "additionalProperties": false
@@ -14629,6 +14660,10 @@
           "originalOrderDetailGuid": {
             "type": "string",
             "format": "uuid",
+            "nullable": true
+          },
+          "setCodeId": {
+            "type": "string",
             "nullable": true
           }
         },
@@ -16043,6 +16078,19 @@
           },
           "isSpecialProduct": {
             "type": "boolean"
+          },
+          "setCodeId": {
+            "type": "string",
+            "nullable": true
+          },
+          "setItemNumber": {
+            "type": "string",
+            "nullable": true
+          },
+          "setChildCount": {
+            "type": "integer",
+            "format": "int32",
+            "nullable": true
           }
         },
         "additionalProperties": false

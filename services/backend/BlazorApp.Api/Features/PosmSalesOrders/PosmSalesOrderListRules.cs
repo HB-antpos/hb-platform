@@ -21,10 +21,16 @@ public static class PosmSalesOrderListRules
     /// <summary>关键词在商品主档解析出的商品编码上限；更宽泛的关键词（如单个字母）几乎等于不过滤，直接提示用户收窄。</summary>
     public const int MaxKeywordProductCodes = 20000;
 
+    /// <summary>
+    /// 一次导出最多多少单：够一家店按月导。逐行明细都要回表读，再多就拖慢收银库，提示缩短日期或选分店。
+    /// </summary>
+    public const int MaxExportOrders = 10000;
+
     public const string ErrorDateRangeRequired = "DATE_RANGE_REQUIRED";
     public const string ErrorDateRangeTooLong = "DATE_RANGE_TOO_LONG";
     public const string ErrorDetailFilterRangeTooLong = "DETAIL_FILTER_RANGE_TOO_LONG";
     public const string ErrorKeywordTooBroad = "KEYWORD_TOO_BROAD";
+    public const string ErrorExportTooManyOrders = "EXPORT_TOO_MANY_ORDERS";
 
     /// <summary>区间天数含首尾：同一天为 1 天。</summary>
     public static int CountDays(DateTime startDate, DateTime endDate) =>
