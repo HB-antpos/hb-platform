@@ -365,7 +365,7 @@ test("列表：补打按补打记录，打不出来要说；取消和改时间�
   await press(screen.getByTestId("balloon-detail-reprint"));
   expect(print).toHaveBeenCalledWith(expect.objectContaining({ reprint: true }));
   expect(screen.getByTestId("balloon-detail-feedback")).toHaveTextContent(
-    "本机没有启用打印机。",
+    "没有打印：还没有选小票打印机。请先到设置里选择。",
   );
 
   await press(screen.getByTestId("balloon-detail-reschedule"));

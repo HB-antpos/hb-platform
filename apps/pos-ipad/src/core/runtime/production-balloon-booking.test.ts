@@ -92,7 +92,7 @@ async function insertOrder(
 
 async function setup(options: Readonly<{
   cashier?: boolean;
-  printer?: Partial<BalloonBookingPrinterSettings>;
+  printer?: Partial<BalloonBookingPrinterSettings & { printEnabled: boolean }>;
   printStatus?: "printed" | "unknown";
   remote?: BalloonBookingRemoteOrdersPort | null;
 }> = {}) {
@@ -138,7 +138,7 @@ async function setup(options: Readonly<{
     setTimeout: () => 0,
     clearTimeout: () => undefined,
     readPrinterSettings: async () => ({
-      printEnabled: true, peripheralId: "printer-1", paper: "80mm",
+      peripheralId: "printer-1", paper: "80mm",
       brandName: "", storeName: "TEST STORE", phone: "07 0000 0000", ...options.printer,
     }),
     printer: {
@@ -265,12 +265,15 @@ test("打印：一次任务出两联；付款时间从本机订单里找；补�
   assert.match(printed[1]?.text ?? "", /REPRINT/u);
 });
 
-test("打印机没启用算跳过，打不出来算失败，都不抛错", async () => {
+test("没选打印机算跳过，打不出来算失败，都不抛错；「自动打印」关着照样出票", async () => {
   const booking = { bookingGuid: "b", orderGuid: "o", orderNo: "8F2C41D7", timeZoneId: "Australia/Brisbane",
     customerName: "T", customerPhone: "0400000000", items: [], pickupAtMs: NOW, createdAtMs: NOW,
     createdByCashierName: "Amy", note: null, orderTotalCents: null } as unknown as BalloonBooking;
-  const off = await setup({ printer: { printEnabled: false } });
-  assert.equal(await off.runtime.print({ booking, reprint: false }), "skipped");
+  // 2027-01-01 1042 的 0915：小票能正常打，只是「自动打印」关着，预定单却说没有启用打印机。
+  const manual = await setup({ printer: { printEnabled: false } });
+  assert.equal(await manual.runtime.print({ booking, reprint: false }), "printed");
+  assert.equal(await manual.runtime.print({ booking, reprint: true }), "printed");
+  assert.equal(manual.printed.length, 2);
   const missing = await setup({ printer: { peripheralId: null } });
   assert.equal(await missing.runtime.print({ booking, reprint: false }), "skipped");
   const unknown = await setup({ printStatus: "unknown" });
