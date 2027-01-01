@@ -490,6 +490,23 @@ namespace BlazorApp.Shared.Constants
             public const string Reopen = "StorePacking.Reopen";
         }
 
+        /// <summary>
+        /// 分店库存（方案 docs/plans/2026-12-31-store-inventory.md 第 5 节）。View / Receive 默认给店长和订货账号，
+        /// 只对自己所属的分店有效；店员打卡上班后按角色自动可用，不写进角色授权（见 Features/StoreInventory 的在班判断）。
+        /// 盘点、自用损耗、订货推荐的权限码跟着各自的批次加。
+        /// </summary>
+        public static class Inventory
+        {
+            /// <summary>看库存和库存流水；不含进货价和金额。</summary>
+            public const string View = "Inventory.View";
+
+            /// <summary>进货单和仓库订单入库、撤销入库；要同时有 <see cref="View"/>。</summary>
+            public const string Receive = "Inventory.Receive";
+
+            /// <summary>看全部分店的库存，按分店启用或关闭库存、改设置；经 PermissionAliases 自动具备 <see cref="View"/>，不含入库。</summary>
+            public const string Manage = "Inventory.Manage";
+        }
+
         public static class Warehouse
         {
             public const string Manage = "Warehouse.Manage";
@@ -728,6 +745,8 @@ namespace BlazorApp.Shared.Constants
                 [Planogram.Edit] = [Planogram.Manage],
                 // 「管理国内供应商」页面本身就是编辑名称与联系方式，持有它必须能看到名称；反向不成立。
                 [DomesticPurchase.ViewSupplierName] = [DomesticPurchase.ManageSuppliers],
+                // 管分店库存设置的人要看得到全部分店的库存；反向不成立，也不会因此能替分店点入库。
+                [Inventory.View] = [Inventory.Manage],
             };
 
         public static class AustralianSuppliers

@@ -214,6 +214,8 @@ namespace BlazorApp.Api.Services
                     new() { Path = "/pos-admin/attendance",            TitleKey = "menu.scheduleAttendance",     Icon = "CalendarOutlined",           AnyPermissions = new List<string> { Permissions.Attendance.Schedule.ViewStore, Permissions.Attendance.Approval.ReviewManagedStore } },
                     new() { Path = "/pos-admin/sales-orders",          TitleKey = "menu.salesOrders",            Icon = "FileDoneOutlined",           Permission = Permissions.Orders.View },
                     new() { Path = "/pos-admin/local-supplier-invoices", TitleKey = "menu.localSupplierInvoices", Icon = "ReconciliationOutlined",     Permission = Permissions.LocalPurchase.View },
+                    // 分店库存：名下没有一家店启用库存的账号，这一项会在 NavigationController 里去掉（StoreInventoryMenuGate）。
+                    new() { Path = "/pos-admin/store-inventory", TitleKey = "menu.storeInventory", Icon = "DatabaseOutlined", Permission = Permissions.Inventory.View },
                     // 分店打包：只认 StorePacking.Use，只显示账号所属的分店；总仓打包在「仓库管理 → 仓库打包」。
                     new() { Path = "/packing", TitleKey = "menu.storePacking", Icon = "InboxOutlined", Permission = Permissions.StorePacking.Use },
                 },
@@ -355,6 +357,17 @@ namespace BlazorApp.Api.Services
                     Permissions.LocalPurchase.MobileView,
                     Permissions.LocalPurchase.View,
                 },
+                Order = 46,
+            },
+            new()
+            {
+                RouteName = "store-inventory",
+                TitleKey = "tabs.storeInventory",
+                Icon = "package-variant-closed-check",
+                // 分店库存：有权限、并且名下有店启用了库存才显示；打卡上班的店员靠在班自动补上（StoreInventoryMenuGate）。
+                // 设备会话没有用户账号（入库要记是谁点的），不在 DeviceBaseRouteNames 里。
+                // Order 与前一项同为 46：排序是稳定的，按源码顺序紧跟在 local-supplier-invoices 后面。
+                Permission = Permissions.Inventory.View,
                 Order = 46,
             },
             new()
@@ -1125,7 +1138,9 @@ namespace BlazorApp.Api.Services
                 Permissions.Myob.Payslip.ViewManagedStore,
                 Permissions.Myob.Payslip.ViewAllStores,
                 // 商品陈列图：只有该权限的账号也要能拿到后台菜单（Edit / Manage 经别名满足 View）。
-                Permissions.Planogram.View
+                Permissions.Planogram.View,
+                // 分店库存：只有该权限的账号也要能拿到后台菜单（Manage 经别名满足 View）。
+                Permissions.Inventory.View
             );
         }
 
