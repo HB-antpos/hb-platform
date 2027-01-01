@@ -2,7 +2,11 @@ import assert from "node:assert/strict";
 import zh from "../../../locales/zh/releaseOverview.json";
 import en from "../../../locales/en/releaseOverview.json";
 import type { NativePolicy, NativeRelease } from "../types";
-import type { WpfRelease } from "../../wpf-versions/types";
+import type {
+  WpfRelease,
+  WpfUpdateRule,
+  WpfUpdateRuleList,
+} from "../../wpf-versions/types";
 import {
   RELEASE_LANES,
   buildAttentionItems,
@@ -609,6 +613,96 @@ const sources: ReleaseOverviewSources = {
     "Staged rollout: 2 store(s) only",
     "1 newer version(s) not rolled out, latest 1.0.60",
   ]);
+}
+
+// ---- WPF 推送规则：默认策略不再等于全部机器，文案跟着换 ----
+{
+  const rule = (patch: Partial<WpfUpdateRule>): WpfUpdateRule => ({
+    id: "r1",
+    channel: "production",
+    name: "trial",
+    targetVersion: "1.0.61",
+    minimumSupportedVersion: null,
+    forceUpdate: false,
+    targetScope: "stores",
+    targetStoreSummaries: [],
+    targetDeviceSummaries: [],
+    updatedAt: null,
+    updatedBy: null,
+    stats: { total: 2, latest: 1, behind: 1, ahead: 0, unreported: 0 },
+    ...patch,
+  });
+  const ruleList = (rules: WpfUpdateRule[]): WpfUpdateRuleList => ({
+    rules,
+    defaultPolicyStats: null,
+    notTargetedCount: 0,
+  });
+  const rows = [
+    wpf({ version: "1.0.61" }),
+    wpf({ version: "1.0.60" }),
+    wpf({ version: "1.0.59", isCurrent: true, targetVersion: "1.0.59", targetScope: "stores", targetStoreGuids: ["a"] }),
+  ];
+
+  const withRules = summarizeWpfLane(
+    "production",
+    rows,
+    copy,
+    ruleList([rule({}), rule({ id: "r2", name: "hold", targetVersion: "1.0.58", stats: { total: 1, latest: 1, behind: 0, ahead: 0, unreported: 0 } })]),
+  );
+  assert.equal(withRules.scope, "1 个分店 · 另 2 条规则", "范围标签带出规则条数");
+  assert.deepEqual(withRules.attentions, [
+    { kind: "partial-rollout", scope: "1 个分店", ruleCount: 2, ruleDevices: 3 },
+    { kind: "pending-release", count: 2, latest: "1.0.61", byRules: true },
+  ]);
+  const items = buildAttentionItems([withRules], copy);
+  assert.deepEqual(items.map((item) => [item.title, item.description]), [
+    ["默认策略只推 1 个分店 · 另有 2 条推送规则", "规则里的 3 台机器按规则走；扩大默认范围不会改到它们"],
+    ["1.0.61 只有推送规则在推，还没进默认策略", "其他机器要收到，在线路内把默认策略改到这个版本"],
+  ]);
+
+  // 规则没有统计（后台读不到机器名单）：不编台数。
+  const noStats = summarizeWpfLane("production", rows, copy, ruleList([rule({ stats: null, targetVersion: "1.0.60" })]));
+  assert.deepEqual(noStats.attentions, [
+    { kind: "partial-rollout", scope: "1 个分店", ruleCount: 1, ruleDevices: null },
+    { kind: "pending-release", count: 2, latest: "1.0.61" },
+  ], "规则只推较旧的新版本时，最新版本仍算未投放");
+  assert.equal(
+    buildAttentionItems([noStats], copy)[0].description,
+    "规则里的机器按规则走；扩大默认范围不会改到它们",
+  );
+
+  // 默认策略推全部、另有规则：不多出待处理，只在范围标签上说明。
+  const allScope = summarizeWpfLane(
+    "production",
+    [wpf({ version: "1.0.59", isCurrent: true, targetVersion: "1.0.59" })],
+    enCopy,
+    ruleList([rule({ targetVersion: "1.0.59" })]),
+  );
+  assert.equal(allScope.status, "active");
+  assert.equal(allScope.scope, "All devices · +1 rule(s)");
+  assert.equal(describeLaneChange(allScope, enCopy), "1.0.59 · Optional · All devices · +1 rule(s)");
+
+  // 规则没读到或一条也没有：和原来完全一样。
+  for (const none of [undefined, null, ruleList([])]) {
+    const lane = summarizeWpfLane("production", rows, copy, none);
+    assert.equal(lane.scope, "1 个分店");
+    assert.deepEqual(lane.attentions, [
+      { kind: "partial-rollout", scope: "1 个分店" },
+      { kind: "pending-release", count: 2, latest: "1.0.61" },
+    ]);
+  }
+
+  // 汇总：规则数据源读取失败不把 WPF 线路标成读取失败，读到了就用上。
+  const wpfRows: ReleaseOverviewSources["wpfProduction"] = { state: "ready", value: rows };
+  const failedRules = buildReleaseOverview({ wpfProduction: wpfRows, wpfProductionRules: { state: "error" } }, copy);
+  const failedLane = failedRules.lanes.find((lane) => lane.key === "wpf-production")!;
+  assert.equal(failedLane.status, "pending");
+  assert.equal(failedLane.scope, "1 个分店");
+  const readyRules = buildReleaseOverview(
+    { wpfProduction: wpfRows, wpfProductionRules: { state: "ready", value: ruleList([rule({})]) } },
+    copy,
+  );
+  assert.equal(readyRules.lanes.find((lane) => lane.key === "wpf-production")!.scope, "1 个分店 · 另 1 条规则");
 }
 
 // ---- 全部失败 ----

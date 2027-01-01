@@ -12,7 +12,7 @@ import {
   otaPolicy,
 } from "../api";
 import type { AppDownloadPlatform, PosOtaPlatform } from "../types";
-import { getWpfReleases } from "../../wpf-versions/api";
+import { getWpfReleases, getWpfUpdateRules } from "../../wpf-versions/api";
 import type { WpfRelease } from "../../wpf-versions/types";
 import {
   buildReleaseOverview,
@@ -151,6 +151,9 @@ const SOURCES = [
       loadAndroidNativePolicy("/app-update-policies/pos-ipad-android"),
   },
   { id: "android-pad-ota", load: () => loadIpadOtaRollout("android") },
+  // WPF 推送规则同样追加在末尾：只用来把 WPF 线路的文案说准，读失败不会把线路标成读取失败。
+  { id: "wpf-production-rules", load: () => getWpfUpdateRules("production") },
+  { id: "wpf-preview-rules", load: () => getWpfUpdateRules("preview") },
 ] as const;
 
 function toSource<T>(query: UseQueryResult<unknown>): LaneSource<T> {
@@ -196,6 +199,8 @@ export function useReleaseOverview(): ReleaseOverviewResult {
     wpfPreview: toSource(queries[8]),
     androidPadNative: toSource(queries[9]),
     androidPadOta: toSource(queries[10]),
+    wpfProductionRules: toSource(queries[11]),
+    wpfPreviewRules: toSource(queries[12]),
   };
   const dataStamp = queries.map((query) => query.dataUpdatedAt).join(",");
   const errorStamp = queries.map((query) => query.errorUpdatedAt).join(",");

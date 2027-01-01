@@ -16,8 +16,13 @@ import {
   getPolicySummary,
   getWpfNewerActiveVersions,
   getWpfPolicyMode,
+  getWpfRuleDeviceTotal,
+  splitWpfNewerVersionsByRuleUse,
 } from "../../wpf-versions/logic";
-import type { WpfRelease } from "../../wpf-versions/types";
+import type {
+  WpfRelease,
+  WpfUpdateRuleList,
+} from "../../wpf-versions/types";
 import type zhCopy from "@/locales/zh/releaseOverview.json";
 
 // ---------------------------------------------------------------------------
@@ -149,9 +154,22 @@ export function getReleaseLaneDefinition(key: ReleaseLaneKey) {
 export type ReleaseLaneMode = "optional" | "minimum" | "force";
 
 export type ReleaseLaneAttention =
-  | { kind: "pending-release"; count: number; latest: string }
+  | {
+      kind: "pending-release";
+      count: number;
+      latest: string;
+      /** WPF：最新的那个版本已经有推送规则在推，只是还没进默认策略。 */
+      byRules?: boolean;
+    }
   | { kind: "binding-invalid"; reason: string | null }
-  | { kind: "partial-rollout"; scope: string };
+  | {
+      kind: "partial-rollout";
+      scope: string;
+      /** WPF：同通道还有几条推送规则；有规则时「范围外保持现状」不成立，文案要换。 */
+      ruleCount?: number;
+      /** WPF：走规则的机器总数；后台没给统计时为 null。 */
+      ruleDevices?: number | null;
+    };
 
 export interface ReleaseLaneSummary {
   key: ReleaseLaneKey;
@@ -299,6 +317,9 @@ export interface ReleaseOverviewSources {
   /** WPF 通道的全量版本（含停用），用于策略摘要。 */
   wpfProduction?: LaneSource<WpfRelease[]>;
   wpfPreview?: LaneSource<WpfRelease[]>;
+  /** WPF 通道的推送规则：只用来把文案说准。没读到时按「不知道有没有规则」处理，线路照常显示。 */
+  wpfProductionRules?: LaneSource<WpfUpdateRuleList>;
+  wpfPreviewRules?: LaneSource<WpfUpdateRuleList>;
 }
 
 // ---------------------------------------------------------------------------
@@ -680,11 +701,16 @@ const WPF_MODE: Record<
   ReleaseLaneMode
 > = { required: "force", minimum: "minimum", optional: "optional" };
 
-/** WPF 某通道：策略随版本行返回，复用 wpf-versions/logic 的共享口径。 */
+/**
+ * WPF 某通道：策略随版本行返回，复用 wpf-versions/logic 的共享口径。
+ * 这里的策略是「默认策略」：推送规则先于它匹配，所以传入规则后范围和待处理的说法要跟着变；
+ * 不传（或没读到）规则时与原来完全一致。
+ */
 export function summarizeWpfLane(
   channel: WpfChannel,
   releases: readonly WpfRelease[],
   copy: ReleaseOverviewCopy,
+  ruleList?: WpfUpdateRuleList | null,
 ): ReleaseLaneSummary {
   const key: ReleaseLaneKey =
     channel === "preview" ? "wpf-preview" : "wpf-production";
@@ -714,16 +740,33 @@ export function summarizeWpfLane(
     copy,
   );
   const { mode, minimum } = getWpfPolicyMode(releases, summary);
+  const rules = ruleList?.rules ?? [];
   const attentions: ReleaseLaneAttention[] = [];
   if (summary.targetScope !== "all")
-    attentions.push({ kind: "partial-rollout", scope });
+    attentions.push(
+      rules.length
+        ? {
+            kind: "partial-rollout",
+            scope,
+            ruleCount: rules.length,
+            ruleDevices: getWpfRuleDeviceTotal(rules),
+          }
+        : { kind: "partial-rollout", scope },
+    );
   const newer = getWpfNewerActiveVersions(releases, summary.targetVersion);
-  if (newer.length)
+  if (newer.length) {
+    // 最新的那个版本如果已有规则在推，就不能说它「未投放」，换一句说法（仍算待处理：要不要进默认策略得有人定）。
+    const byRules = splitWpfNewerVersionsByRuleUse(
+      newer,
+      rules,
+    ).pushedByRules.some((item) => item.version === newer[0]);
     attentions.push({
       kind: "pending-release",
       count: newer.length,
       latest: newer[0],
+      ...(byRules ? { byRules } : {}),
     });
+  }
   return finalize(
     key,
     {
@@ -732,7 +775,10 @@ export function summarizeWpfLane(
       detail: null,
       minimum,
       mode: WPF_MODE[mode],
-      scope,
+      // 范围标签上带出规则条数：默认策略写着「全部」时，也看得出有机器不跟它走。
+      scope: rules.length
+        ? fill(copy.scope.withRules, { scope, count: rules.length })
+        : scope,
       updatedAt: summary.policyUpdatedAt,
       updatedBy: summary.policyUpdatedBy,
       attentions,
@@ -744,6 +790,11 @@ export function summarizeWpfLane(
 // ---------------------------------------------------------------------------
 // 汇总
 // ---------------------------------------------------------------------------
+
+/** 辅助数据源（如 WPF 推送规则）：读到了才用，读取中或失败都当没有，不影响线路本身的状态。 */
+function readyValue<T>(source: LaneSource<T> | undefined): T | null {
+  return source?.state === "ready" ? source.value : null;
+}
 
 function fromSource<T>(
   keys: readonly ReleaseLaneKey[],
@@ -835,10 +886,20 @@ export function buildReleaseLanes(
       (policies) => policies.map((policy) => summarizeHandheldLane(policy, copy)),
     ),
     ...fromSource(["wpf-production"], sources.wpfProduction, copy, (rows) => [
-      summarizeWpfLane("production", rows, copy),
+      summarizeWpfLane(
+        "production",
+        rows,
+        copy,
+        readyValue(sources.wpfProductionRules),
+      ),
     ]),
     ...fromSource(["wpf-preview"], sources.wpfPreview, copy, (rows) => [
-      summarizeWpfLane("preview", rows, copy),
+      summarizeWpfLane(
+        "preview",
+        rows,
+        copy,
+        readyValue(sources.wpfPreviewRules),
+      ),
     ]),
   ];
   const order = new Map(RELEASE_LANES.map((lane, index) => [lane.key, index]));
@@ -868,25 +929,45 @@ export function buildAttentionItems(
       lane.attentions.map((attention, index) => {
         const text =
           attention.kind === "pending-release"
-            ? {
-                title: fill(copy.attention.pendingRelease, {
-                  count: attention.count,
-                  latest: attention.latest,
-                }),
-                description: copy.attention.pendingReleaseDesc,
-              }
+            ? attention.byRules
+              ? {
+                  title: fill(copy.attention.pendingReleaseByRules, {
+                    latest: attention.latest,
+                  }),
+                  description: copy.attention.pendingReleaseByRulesDesc,
+                }
+              : {
+                  title: fill(copy.attention.pendingRelease, {
+                    count: attention.count,
+                    latest: attention.latest,
+                  }),
+                  description: copy.attention.pendingReleaseDesc,
+                }
             : attention.kind === "binding-invalid"
               ? {
                   title: copy.attention.bindingInvalid,
                   description:
                     attention.reason || copy.attention.bindingInvalidDesc,
                 }
-              : {
-                  title: fill(copy.attention.partialRollout, {
-                    scope: attention.scope,
-                  }),
-                  description: copy.attention.partialRolloutDesc,
-                };
+              : attention.ruleCount
+                ? {
+                    title: fill(copy.attention.partialRolloutWithRules, {
+                      scope: attention.scope,
+                      rules: attention.ruleCount,
+                    }),
+                    description:
+                      attention.ruleDevices == null
+                        ? copy.attention.partialRolloutWithRulesDescNoCount
+                        : fill(copy.attention.partialRolloutWithRulesDesc, {
+                            devices: attention.ruleDevices,
+                          }),
+                  }
+                : {
+                    title: fill(copy.attention.partialRollout, {
+                      scope: attention.scope,
+                    }),
+                    description: copy.attention.partialRolloutDesc,
+                  };
         return {
           id: `${lane.key}-${attention.kind}-${index}`,
           laneKey: lane.key,

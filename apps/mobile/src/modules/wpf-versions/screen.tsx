@@ -54,6 +54,7 @@ import {
   getWpfReleases,
   getWpfTargetDevices,
   getWpfTargetStores,
+  getWpfUpdateRules,
   saveWpfPolicy,
   updateWpfRelease,
 } from "./api";
@@ -70,17 +71,29 @@ import {
   getPolicySummary,
   getPolicyValidationError,
   getStoreLabel,
+  getWpfErrorCode,
   getWpfNewerActiveVersions,
   getWpfPolicyMode,
+  getWpfRuleDeviceTotal,
+  getWpfRulesUsingVersion,
   inferRollback,
   isPolicyReferencedRelease,
   maskSha256,
   normalizeTargetScope,
   normalizeVersion,
   policySummaryMatchesRequest,
+  sortWpfRulesByPriority,
+  splitWpfNewerVersionsByRuleUse,
   type WpfDecisionSegment,
   type WpfPolicyMode,
 } from "./logic";
+import {
+  InfoPill,
+  RuleTag,
+  WpfRuleDetailSheet,
+  WpfRulesSection,
+  WpfStatsSummary,
+} from "./rules-section";
 import type {
   WpfDeviceOption,
   WpfPolicySummary,
@@ -88,8 +101,10 @@ import type {
   WpfReleasePolicyRequest,
   WpfReleaseQuery,
   WpfStoreOption,
+  WpfUpdateRule,
+  WpfUpdateRuleList,
 } from "./types";
-import { listSeparator } from "@/shared/i18n/punctuation";
+import { listSeparator, quoteName } from "@/shared/i18n/punctuation";
 import { sortStoresByName } from "@/shared/utils/name-sort";
 
 const PAGE_SIZE = 10;
@@ -165,11 +180,13 @@ export interface WpfReleaseViewProps {
   onBusyChange?: (busy: boolean) => void;
   /** 策略或版本状态写入后通知父级刷新投放总览缓存。 */
   onChanged?: () => void;
+  /** Web 版本发布中心里 WPF 这一页的地址；推送规则只能在那里改，没有地址时不显示入口。 */
+  webUrl?: string | null;
 }
 
 /**
  * 版本发布中心的「WPF 收银端」视图（原 WPF 版本管理页）：
- * 当前生效策略卡 + 「调整策略」弹层（编辑 → 确认两步）+ 已登记版本列表。
+ * 推送规则（只读）+ 默认策略卡 + 「调整默认策略」弹层（编辑 → 确认两步）+ 已登记版本列表。
  * 读取、保存后回读核验、回滚判断的逻辑沿用原页面。
  */
 export function WpfReleaseView({
@@ -177,6 +194,7 @@ export function WpfReleaseView({
   channel,
   onBusyChange,
   onChanged,
+  webUrl,
 }: WpfReleaseViewProps) {
   const { t, language } = useAppTranslation(["wpfVersions", "common"]);
   const isAdmin = useAuthStore((state) => state.access.isAdmin);
@@ -194,6 +212,10 @@ export function WpfReleaseView({
   const [policyReady, setPolicyReady] = useState(false);
   const [snapshot, setSnapshot] = useState<PolicySnapshot | null>(null);
   const [activeVersions, setActiveVersions] = useState<string[]>([]);
+  // 推送规则（只读）：null 表示还没读到；读失败时保留上一次读到的内容，另外显示错误。
+  const [ruleList, setRuleList] = useState<WpfUpdateRuleList | null>(null);
+  const [rulesError, setRulesError] = useState("");
+  const [ruleDetail, setRuleDetail] = useState<WpfUpdateRule | null>(null);
   const [detail, setDetail] = useState<WpfRelease | null>(null);
   const [qrRelease, setQrRelease] = useState<WpfRelease | null>(null);
   const [menuReleaseId, setMenuReleaseId] = useState("");
@@ -203,7 +225,7 @@ export function WpfReleaseView({
   const [policySheetOpen, setPolicySheetOpen] = useState(false);
   const [policyStep, setPolicyStep] = useState<"edit" | "confirm">("edit");
   const [policySheetError, setPolicySheetError] = useState("");
-  // 行内「设为发布目标 / 回退到该版本」的确认弹层：打开时就把要提交的策略算好，确认时原样提交。
+  // 行内「设为默认版本 / 回退到该版本」的确认弹层：打开时就把要提交的策略算好，确认时原样提交。
   const [promoteConfirm, setPromoteConfirm] = useState<{
     release: WpfRelease;
     payload: WpfReleasePolicyRequest;
@@ -230,6 +252,7 @@ export function WpfReleaseView({
   const [targetError, setTargetError] = useState("");
   const releasesGuard = useRef(createLatestRequestGuard());
   const policyGuard = useRef(createLatestRequestGuard());
+  const rulesGuard = useRef(createLatestRequestGuard());
   const targetGuard = useRef(createLatestRequestGuard());
   const storesLoadedRef = useRef(false);
   const devicesLoadedRef = useRef(false);
@@ -267,10 +290,29 @@ export function WpfReleaseView({
     [query, t],
   );
 
+  /** 读推送规则。失败只影响规则区，不挡默认策略和版本列表；本函数不抛错。 */
+  const loadRules = useCallback(
+    async (rulesChannel: string) => {
+      const requestId = rulesGuard.current.next();
+      try {
+        const result = await getWpfUpdateRules(rulesChannel);
+        if (!rulesGuard.current.isCurrent(requestId)) return;
+        setRuleList(result);
+        setRulesError("");
+      } catch (error) {
+        if (rulesGuard.current.isCurrent(requestId))
+          setRulesError(getErrorMessage(error, t("rules.loadFailed")));
+      }
+    },
+    [t],
+  );
+
   const loadPolicySnapshot = useCallback(
     async (snapshotChannel: string) => {
       const requestId = policyGuard.current.next();
       setPolicyReady(false);
+      // 每次重读默认策略都顺带重读规则：改默认策略、禁用版本都会让规则的命中统计变化。
+      void loadRules(snapshotChannel);
       try {
         // 策略 lane 独立读取第一页全量视图，避免分页列表或编辑草稿覆盖当前服务器策略。
         const firstPage = await getWpfReleases({
@@ -319,7 +361,7 @@ export function WpfReleaseView({
         return { ok: false as const, summary: null };
       }
     },
-    [t],
+    [loadRules, t],
   );
 
   useEffect(() => {
@@ -338,6 +380,10 @@ export function WpfReleaseView({
     setActiveVersions([]);
     setPolicySheetOpen(false);
     setPromoteConfirm(null);
+    // 换通道：上一个通道的规则不能留在屏幕上。
+    setRuleList(null);
+    setRulesError("");
+    setRuleDetail(null);
     setPolicy(EMPTY_POLICY(query.channel));
     void loadPolicySnapshot(query.channel);
   }, [loadPolicySnapshot, query.channel]);
@@ -346,6 +392,7 @@ export function WpfReleaseView({
     () => () => {
       releasesGuard.current.invalidate();
       policyGuard.current.invalidate();
+      rulesGuard.current.invalidate();
       targetGuard.current.invalidate();
     },
     [],
@@ -422,6 +469,19 @@ export function WpfReleaseView({
 
   const summary = snapshot?.summary ?? null;
   const currentTargetVersion = summary?.targetVersion ?? null;
+  // 规则按匹配顺序排好（指定机器 → 指定分店）；下面各处提示都用这一份。
+  const rules = useMemo(
+    () => sortWpfRulesByPriority(ruleList?.rules ?? []),
+    [ruleList],
+  );
+  const hasRules = rules.length > 0;
+  // 走规则的机器总数；有规则没统计时为 null，文案改说「几条规则」。
+  const ruleDeviceTotal = getWpfRuleDeviceTotal(rules);
+  const ruleNames = (items: readonly WpfUpdateRule[]) =>
+    items.map((rule) => quoteName(rule.name)).join(listSeparator());
+  // 几句提示连成一段：中文直接相连，英文句子之间要空格。
+  const joinSentences = (parts: (string | null | false)[]) =>
+    parts.filter(Boolean).join(language.toLowerCase().startsWith("zh") ? "" : " ");
   const policyError = getPolicyValidationError({ ...policy, activeVersions });
   const mutationBusy = policySaving || Boolean(updatingId);
   const pages = Math.max(1, Math.ceil(total / query.pageSize));
@@ -497,6 +557,11 @@ export function WpfReleaseView({
     [t],
   );
 
+  const openWeb = useCallback(() => {
+    if (!webUrl) return;
+    void Linking.openURL(webUrl).catch(() => setSnackbar(t("openFailed")));
+  }, [t, webUrl]);
+
   const copyUrl = useCallback(
     async (url: string | null) => {
       if (!isSafeDownloadUrl(url)) {
@@ -550,7 +615,17 @@ export function WpfReleaseView({
         );
       }
     } catch (error) {
-      setSnackbar(getErrorMessage(error, t("saveFailed")));
+      // 版本还被规则或默认策略引用时后台会拒绝，附带的明细只是规则名字，单独弹出来看不懂；
+      // 按错误码换成整句说明。被规则引用时顺带重读规则，让卡片和菜单马上显示是哪条规则在用。
+      const code = getWpfErrorCode(error);
+      if (code === "WPF_RELEASE_REFERENCED_BY_RULE") {
+        setSnackbar(t("disableRejectedByRule"));
+        void loadRules(query.channel);
+      } else if (code === "WPF_RELEASE_REFERENCED_BY_POLICY") {
+        setSnackbar(t("disableBlockedByPolicy"));
+      } else {
+        setSnackbar(getErrorMessage(error, t("saveFailed")));
+      }
     } finally {
       setUpdatingId("");
     }
@@ -588,7 +663,7 @@ export function WpfReleaseView({
   };
 
   /**
-   * 写入策略并回读核验：「调整策略」弹层与行内「设为发布目标 / 回退到该版本」共用。
+   * 写入策略并回读核验：「调整默认策略」弹层与行内「设为默认版本 / 回退到该版本」共用。
    * 写入失败时留在各自的弹层里显示错误；写入成功先关弹层，再独立重读核验。
    */
   const submitPolicy = async (
@@ -647,10 +722,10 @@ export function WpfReleaseView({
     );
   };
 
-  // 行内「设为发布目标 / 回退到该版本」：只换目标版本，其余沿用服务器当前策略；先校验再进确认弹层。
+  // 行内「设为默认版本 / 回退到该版本」：只换目标版本，其余沿用服务器当前策略；先校验再进确认弹层。
   const openPromoteConfirm = (release: WpfRelease) => {
     if (!canPromoteRelease(release, policyReady)) return;
-    // 列表按当前通道读取，通道以页头页签为准（与「调整策略」保存、回读核验用同一个值）。
+    // 列表按当前通道读取，通道以页头页签为准（与「调整默认策略」保存、回读核验用同一个值）。
     const payload = buildPromotePolicyRequest(
       { ...release, channel: query.channel },
       summary,
@@ -698,7 +773,7 @@ export function WpfReleaseView({
       );
     return device ? deviceLabel(device) : `#${deviceId}`;
   };
-  /** 确认弹层里的策略摘要行：「调整策略」确认步与行内操作确认共用。 */
+  /** 确认弹层里的策略摘要行：「调整默认策略」确认步与行内操作确认共用。 */
   const policyConfirmLines = (request: WpfReleasePolicyRequest) => {
     const scopeLine =
       request.targetScope === "stores"
@@ -767,6 +842,8 @@ export function WpfReleaseView({
   const newerVersions = summary
     ? getWpfNewerActiveVersions(snapshot?.releases ?? [], summary.targetVersion)
     : [];
+  // 比默认目标新的版本里，已经有规则在推的不算「未投放」，单独说明。
+  const newerSplit = splitWpfNewerVersionsByRuleUse(newerVersions, rules);
   const scopedLabels = summary
     ? summary.targetScope === "stores"
       ? summary.targetStoreSummaries.map(
@@ -782,6 +859,9 @@ export function WpfReleaseView({
     <Panel>
       <View style={styles.policyBody}>
         <View style={ui.headRow}>
+          {hasRules ? (
+            <RuleTag kind="neutral" label={t("rules.defaultTag")} />
+          ) : null}
           <Text accessibilityRole="header" style={[ui.cardTitle, ui.flexText]}>
             {t("policyCardTitle")}
           </Text>
@@ -792,6 +872,10 @@ export function WpfReleaseView({
             />
           ) : null}
         </View>
+        {/* 有规则时点明默认策略排在规则后面，免得把它当成全部机器的策略 */}
+        {hasRules ? (
+          <Text style={ui.caption}>{t("rules.defaultHint")}</Text>
+        ) : null}
         {!policyReady ? (
           <ActivityIndicator color={HB_COLORS.action} style={styles.loader} />
         ) : summary && modeInfo ? (
@@ -826,6 +910,14 @@ export function WpfReleaseView({
                 <Text style={ui.caption}>{t("scopeLabel")}</Text>
                 <Text style={styles.factValueSmall}>{scopeText(summary)}</Text>
               </View>
+              {hasRules ? (
+                <View style={[styles.fact, styles.factWide]}>
+                  <Text style={ui.caption}>{t("hitDevices")}</Text>
+                  <WpfStatsSummary
+                    stats={ruleList?.defaultPolicyStats ?? null}
+                  />
+                </View>
+              ) : null}
               <View style={[styles.fact, styles.factWide]}>
                 <Text style={ui.caption}>{t("lastUpdated")}</Text>
                 <Text style={ui.body}>
@@ -841,28 +933,62 @@ export function WpfReleaseView({
             {summary.targetScope !== "all" ? (
               <View style={styles.notice}>
                 <Text style={styles.noticeText}>
-                  {t("partialRollout", {
-                    scope: scopedLabels.length
-                      ? scopedLabels.join(listSeparator())
-                      : scopeText(summary),
-                    target: summary.targetVersion,
-                  })}
+                  {hasRules
+                    ? // 有规则时「范围外的机器保持现状」不成立：一部分走规则，剩下的才是真收不到更新。
+                      joinSentences([
+                        t("partialRolloutDefault", {
+                          scope: scopedLabels.length
+                            ? scopedLabels.join(listSeparator())
+                            : scopeText(summary),
+                          target: summary.targetVersion,
+                        }),
+                        ruleDeviceTotal === null
+                          ? t("partialRolloutRuleCount", {
+                              count: rules.length,
+                            })
+                          : t("partialRolloutRuleDevices", {
+                              count: ruleDeviceTotal,
+                            }),
+                        (ruleList?.notTargetedCount ?? 0) > 0 &&
+                          t("partialRolloutNotTargeted", {
+                            count: ruleList?.notTargetedCount ?? 0,
+                          }),
+                      ])
+                    : t("partialRollout", {
+                        scope: scopedLabels.length
+                          ? scopedLabels.join(listSeparator())
+                          : scopeText(summary),
+                        target: summary.targetVersion,
+                      })}
                 </Text>
               </View>
             ) : null}
-            {newerVersions.length ? (
+            {newerSplit.notRolledOut.length ? (
               <View style={styles.notice}>
                 <Text style={styles.noticeText}>
                   {t("pendingRelease", {
-                    count: newerVersions.length,
-                    latest: newerVersions[0],
+                    count: newerSplit.notRolledOut.length,
+                    latest: newerSplit.notRolledOut[0],
                   })}
                 </Text>
               </View>
             ) : null}
+            {newerSplit.pushedByRules.map((item) => (
+              <View key={item.version} style={styles.infoNotice}>
+                <Text style={styles.infoNoticeText}>
+                  {t("pendingPushedByRules", {
+                    version: item.version,
+                    rules: item.ruleNames
+                      .map((name) => quoteName(name))
+                      .join(listSeparator()),
+                  })}
+                </Text>
+              </View>
+            ))}
             <View style={styles.ladder}>
               <Text style={ui.caption}>
-                {t("ladderTitle")} · {t("ladderHint")}
+                {t("ladderTitle")} ·{" "}
+                {hasRules ? t("ladderHintWithRules") : t("ladderHint")}
               </Text>
               <View style={styles.ladderGrid}>
                 {buildWpfDecisionLadder(
@@ -937,6 +1063,10 @@ export function WpfReleaseView({
         // 被策略引用（目标版本 / 最低支持版本）的版本不能禁用。
         const disableBlocked =
           release.isActive && isPolicyReferencedRelease(release);
+        // 被推送规则用着（目标版本 / 最低支持版本）的版本同样不能禁用，后台也会拒绝。
+        const usingRules = getWpfRulesUsingVersion(rules, release.version);
+        const disableBlockedByRules =
+          release.isActive && usingRules.length > 0;
         // 低于当前策略目标的版本：同一个入口显示为「回退到该版本」。
         const promoteIsRollback = inferRollback(
           release.version,
@@ -966,6 +1096,9 @@ export function WpfReleaseView({
                 {release.isRollback ? (
                   <Pill label={t("rollbackBadge")} tone="warning" />
                 ) : null}
+                {usingRules.length ? (
+                  <InfoPill label={t("rules.inUse")} />
+                ) : null}
               </View>
               <Text style={ui.muted} numberOfLines={1}>
                 {release.fileName || "-"} · {formatFileSize(release.fileSize)} ·{" "}
@@ -977,6 +1110,11 @@ export function WpfReleaseView({
                 })}{" "}
                 · SHA {maskSha256(release.sha256)}
               </Text>
+              {usingRules.length ? (
+                <Text style={ui.caption}>
+                  {t("rules.usedBy", { rules: ruleNames(usingRules) })}
+                </Text>
+              ) : null}
               <View style={styles.releaseActions}>
                 <TextLink
                   icon="qrcode"
@@ -1036,7 +1174,9 @@ export function WpfReleaseView({
                       release.isActive ? "eye-off-outline" : "eye-outline"
                     }
                     title={release.isActive ? t("disable") : t("restore")}
-                    disabled={!policyReady || disableBlocked}
+                    disabled={
+                      !policyReady || disableBlocked || disableBlockedByRules
+                    }
                     onPress={() => {
                       // 先关菜单再弹确认，避免确认框被正在收起的菜单带走。
                       setMenuReleaseId("");
@@ -1046,6 +1186,13 @@ export function WpfReleaseView({
                   {disableBlocked ? (
                     <Text style={styles.menuHint}>
                       {t("disableBlockedByPolicy")}
+                    </Text>
+                  ) : null}
+                  {disableBlockedByRules ? (
+                    <Text style={styles.menuHint}>
+                      {t("disableBlockedByRule", {
+                        rules: ruleNames(usingRules),
+                      })}
                     </Text>
                   ) : null}
                 </Menu>
@@ -1087,6 +1234,27 @@ export function WpfReleaseView({
 
   const policyEditor = (
     <View style={styles.sheetBody}>
+      {/* 改默认策略前先说清楚改不到谁：规则里的机器不受影响。放在弹层里，不用 Snackbar（会被弹层盖住）。 */}
+      {hasRules ? (
+        <View style={styles.infoNotice}>
+          <Text style={styles.infoNoticeText}>
+            {ruleDeviceTotal === null
+              ? t("rules.unaffectedCount", { count: rules.length })
+              : t("rules.unaffectedDevices", { count: ruleDeviceTotal })}
+          </Text>
+          {rules.map((rule) => (
+            <Text key={rule.id} style={styles.infoNoticeItem}>
+              {"· "}
+              {rule.stats
+                ? t("rules.unaffectedItem", {
+                    name: rule.name,
+                    count: rule.stats.total,
+                  })
+                : rule.name}
+            </Text>
+          ))}
+        </View>
+      ) : null}
       <TextInput
         label={t("targetVersion")}
         value={policy.targetVersion}
@@ -1168,6 +1336,9 @@ export function WpfReleaseView({
           { value: "devices", label: t("devices"), disabled: policySaving },
         ]}
       />
+      {hasRules ? (
+        <Text style={ui.caption}>{t("rules.scopeAllHint")}</Text>
+      ) : null}
       {targetError ? <HelperText type="error">{targetError}</HelperText> : null}
       {policy.targetScope === "stores" ? (
         <View style={styles.targetList}>
@@ -1290,9 +1461,34 @@ export function WpfReleaseView({
         refreshing={refreshing}
         onRefresh={() => void refresh()}
       >
+        <WpfRulesSection
+          rules={rules}
+          loaded={ruleList !== null}
+          error={rulesError}
+          onRetry={() => void loadRules(query.channel)}
+          onOpenRule={setRuleDetail}
+          onOpenWeb={webUrl ? openWeb : undefined}
+        />
         {policyCard}
         {releaseList}
       </ScreenFrame>
+      <WpfRuleDetailSheet
+        rule={ruleDetail}
+        rules={rules}
+        channelLabel={
+          query.channel === "preview" ? t("preview") : t("production")
+        }
+        onDismiss={() => setRuleDetail(null)}
+        onOpenWeb={
+          webUrl
+            ? () => {
+                // 先关弹层再跳转：打不开时的提示在页面上，弹层开着会把它盖住。
+                setRuleDetail(null);
+                openWeb();
+              }
+            : undefined
+        }
+      />
 
       <BusinessSheet
         visible={policySheetOpen}
@@ -1540,6 +1736,20 @@ const styles = StyleSheet.create({
     backgroundColor: "#FFFAEB",
   },
   noticeText: { fontSize: 13, lineHeight: 20, color: "#93370D" },
+  // 蓝底提示：说明性的信息（和规则有关），不是要处理的警告。
+  infoNotice: {
+    paddingHorizontal: HB_SPACING.sm,
+    paddingVertical: 10,
+    borderRadius: HB_RADIUS.control,
+    backgroundColor: "#EEF4FF",
+    gap: 2,
+  },
+  infoNoticeText: { fontSize: 13, lineHeight: 20, color: HB_COLORS.action },
+  infoNoticeItem: {
+    fontSize: 12,
+    lineHeight: 18,
+    color: HB_COLORS.textSecondary,
+  },
   ladder: { gap: 6 },
   ladderGrid: { flexDirection: "row", flexWrap: "wrap", gap: 6 },
   ladderCell: {
