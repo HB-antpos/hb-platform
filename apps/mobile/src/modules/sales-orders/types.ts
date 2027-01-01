@@ -37,6 +37,8 @@ export interface SalesOrderMatchedProduct {
   productCode: string;
   /** 货号来自商品主档，主档没有对应商品时为空。 */
   itemNumber: string | null;
+  /** 关键词对上的是套装里的某个子项时，是这个子项的货号；这时 quantity 只算卖这个子项的行。 */
+  setItemNumber: string | null;
   productName: string | null;
   barcode: string | null;
   quantity: number;
@@ -85,15 +87,32 @@ export interface SalesOrderBranchCatalog {
   branches: SalesOrderBranch[];
 }
 
+/** 套装行卖的是哪个子项、一整套，还是没分出来；不是套装或者旧小票还没认过的没有。与后端一致。 */
+export const SET_SALE_KIND = { child: 1, wholeSet: 2, unresolved: 3 } as const;
+
 export interface SalesOrderLine {
   productCode: string | null;
   itemNumber: string | null;
   productName: string | null;
   productImage: string | null;
+  /** 收银时扫的码。 */
+  barcode: string | null;
+  /** 见 SET_SALE_KIND。 */
+  setSaleKind: number | null;
+  /** 卖的那个子项的货号，只有卖子项的行才有。 */
+  setItemNumber: string | null;
+  /** 这个套装有几个子项，整套卖的和没分出子项的行才有。 */
+  setChildCount: number | null;
   quantity: number | null;
   unitPrice: number | null;
   discountAmount: number | null;
   actualAmount: number | null;
+}
+
+/** 订单里夹带的一行退货：新收银机把退货另外记着，不在 lines 里；数量和金额都是负数。 */
+export interface SalesOrderReturnLine extends SalesOrderLine {
+  /** 退的是哪张小票；没有原小票的为空。 */
+  originalOrderTime: string | null;
 }
 
 export interface SalesOrderPayment {
@@ -106,6 +125,7 @@ export interface SalesOrderPayment {
 export interface SalesOrderDetail {
   order: Omit<SalesOrderListItem, "matchedProducts">;
   lines: SalesOrderLine[];
+  returns: SalesOrderReturnLine[];
   payments: SalesOrderPayment[];
 }
 

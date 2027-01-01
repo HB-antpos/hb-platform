@@ -43,6 +43,17 @@ assert.equal(page.items[1].hasRefundItems, false, "旧后端不返回 hasRefundI
 assert.equal(page.items[2].hasRefundItems, true, "新后端标出含退款商品的订单");
 assert.equal(page.items[0].matchedProducts[0].productCode, "C9E9");
 assert.equal(page.items[0].matchedProducts[0].itemNumber, "HB10023");
+assert.equal(page.items[0].matchedProducts[0].setItemNumber, null);
+assert.equal(
+  normalizeSalesOrderListPage({
+    success: true,
+    data: {
+      ...basePage,
+      items: [{ orderGuid: "ORDER-4", matchedProducts: [{ productCode: "SET1", itemNumber: "KI093120", setItemNumber: "KI093120-02", quantity: 1 }] }],
+    },
+  }).items[0].matchedProducts[0].setItemNumber,
+  "KI093120-02",
+);
 assert.deepEqual(page.items[1].matchedProducts, []);
 assert.equal(page.items[1].branchName, null);
 assert.equal(page.items[0].quantityTotal, 5);
@@ -92,6 +103,35 @@ assert.equal(detail.lines.length, 1);
 assert.equal(detail.lines[0].productImage, null);
 assert.equal(detail.lines[0].itemNumber, null, "主档缺失时货号为空，由界面回退显示商品编码");
 assert.deepEqual(detail.payments, []);
+// 还没升级的后端不给套装标记和退货行：按没有处理，页面和原来一样
+assert.deepEqual(
+  [detail.lines[0].barcode, detail.lines[0].setSaleKind, detail.lines[0].setItemNumber, detail.lines[0].setChildCount],
+  [null, null, null, null],
+);
+assert.deepEqual(detail.returns, []);
+
+const withSets = normalizeSalesOrderDetail({
+  success: true,
+  data: {
+    order: { orderGuid: "ORDER-2", status: 1 },
+    orderDetails: [
+      { productCode: "SET1", itemNumber: "KI093120", barcode: "9330000931202", setSaleKind: 1, setItemNumber: "KI093120-02", quantity: 1 },
+      { productCode: "SET1", itemNumber: "KI093120", setSaleKind: 2, setChildCount: 3, quantity: 1 },
+    ],
+    returnDetails: [
+      { productCode: "SET1", setSaleKind: 1, setItemNumber: "KI093120-01", quantity: -1, actualAmount: -4.5, originalOrderTime: "2026-12-30T11:05:00" },
+      { productCode: "HB10023", quantity: -2, actualAmount: -9 },
+    ],
+  },
+});
+assert.deepEqual(
+  withSets.lines.map((item) => [item.setSaleKind, item.setItemNumber, item.setChildCount, item.barcode]),
+  [[1, "KI093120-02", null, "9330000931202"], [2, null, 3, null]],
+);
+assert.deepEqual(
+  withSets.returns.map((item) => [item.setItemNumber, item.quantity, item.actualAmount, item.originalOrderTime]),
+  [["KI093120-01", -1, -4.5, "2026-12-30T11:05:00"], [null, -2, -9, null]],
+);
 assert.throws(() => normalizeSalesOrderDetail({ success: true, data: { orderDetails: [] } }), /invalid/);
 
 // 在线小票：后端已排好版，空行的 text 与 align / bold 可能被 WhenWritingNull 省略，缺省按空串 / 左对齐 / 不加粗。
