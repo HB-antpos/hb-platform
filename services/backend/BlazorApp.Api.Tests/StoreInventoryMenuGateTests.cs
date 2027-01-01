@@ -1,0 +1,124 @@
+using System.Security.Claims;
+using BlazorApp.Api.Controllers;
+using BlazorApp.Api.Features.StoreInventory;
+using BlazorApp.Api.Features.TemporaryAccess;
+using BlazorApp.Api.Interfaces;
+using BlazorApp.Api.Services;
+using BlazorApp.Shared.Constants;
+using BlazorApp.Shared.DTOs;
+using BlazorApp.Shared.Models;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.Logging.Abstractions;
+using Moq;
+using Xunit;
+using static BlazorApp.Api.Tests.StoreInventoryTestDatabase;
+
+namespace BlazorApp.Api.Tests;
+
+/// <summary>网页后台的「分店库存」入口：权限早就发下去了，名下有店启用了才出现；没启用的账号菜单和原来一样。</summary>
+public sealed class StoreInventoryMenuGateTests : IDisposable
+{
+    private static readonly string[] StoreManagerPermissions = [Permissions.Inventory.View, Permissions.StorePacking.Use];
+
+    private readonly StoreInventoryTestDatabase _data = new();
+    private readonly Mock<IStoreInventoryAccessService> _access = new();
+
+    public StoreInventoryMenuGateTests() => SetOperator(canManage: false);
+
+    public void Dispose() => _data.Dispose();
+
+    [Fact]
+    public async Task 店长_名下的店启用了才有入口_别家店启用不算()
+    {
+        Assert.Equal(["/packing"], PosAdminPaths(await MenuAsync(StoreManagerPermissions)));
+
+        _data.Enable(storeCode: OtherStoreCode);
+        Assert.Equal(["/packing"], PosAdminPaths(await MenuAsync(StoreManagerPermissions)));
+
+        _data.Enable();
+        Assert.Equal([StoreInventoryMenuGate.WebPath, "/packing"], PosAdminPaths(await MenuAsync(StoreManagerPermissions)));
+
+        _data.Db.Updateable<StoreStockSetting>().SetColumns(row => row.IsEnabled == false).Where(row => row.StoreCode == StoreCode).ExecuteCommand();
+        Assert.Equal(["/packing"], PosAdminPaths(await MenuAsync(StoreManagerPermissions)));
+    }
+
+    [Fact]
+    public async Task 能改设置的账号_一家都没启用时也有入口()
+    {
+        SetOperator(canManage: true);
+
+        Assert.Contains(StoreInventoryMenuGate.WebPath, PosAdminPaths(await MenuAsync([Permissions.Inventory.Manage])));
+        Assert.Contains(StoreInventoryMenuGate.WebPath, PosAdminPaths(await MenuAsync([], Permissions.SuperAdminRoleNames[0])));
+    }
+
+    [Fact]
+    public async Task 只有库存权限又没启用_整个分组也不留()
+    {
+        Assert.Empty(await MenuAsync([Permissions.Inventory.View]));
+
+        _data.Enable();
+        Assert.Equal([StoreInventoryMenuGate.WebPath], PosAdminPaths(await MenuAsync([Permissions.Inventory.View])));
+    }
+
+    [Fact]
+    public async Task 去掉入口时不改进程里共用的菜单_其余项原样()
+    {
+        // 管理员拿到的就是那棵静态菜单；拿它去过滤，再取一次必须还是完整的。
+        var admin = User([], Permissions.SuperAdminRoleNames[0]);
+        var shared = new NavigationService().BuildMenu(admin);
+        var before = Flatten(shared);
+
+        var filtered = await Gate.FilterWebMenuAsync(admin, shared);
+
+        Assert.Equal(before.Where(path => path != StoreInventoryMenuGate.WebPath), Flatten(filtered));
+        Assert.Equal(before, Flatten(new NavigationService().BuildMenu(admin)));
+    }
+
+    [Fact]
+    public async Task 查询失败只少一个入口_菜单照常返回()
+    {
+        _access.Setup(service => service.ResolveAsync(It.IsAny<ClaimsPrincipal>())).ThrowsAsync(new InvalidOperationException("boom"));
+
+        Assert.Equal(["/packing"], PosAdminPaths(await MenuAsync(StoreManagerPermissions)));
+    }
+
+    [Fact]
+    public async Task 菜单里本来就没有这一项的账号_不查库()
+    {
+        Assert.Equal(["/packing"], PosAdminPaths(await MenuAsync([Permissions.StorePacking.Use])));
+        _access.Verify(service => service.ResolveAsync(It.IsAny<ClaimsPrincipal>()), Times.Never);
+    }
+
+    private StoreInventoryMenuGate Gate => new(_data.Context, _access.Object, NullLogger<StoreInventoryMenuGate>.Instance);
+
+    private void SetOperator(bool canManage) =>
+        _access
+            .Setup(service => service.ResolveAsync(It.IsAny<ClaimsPrincipal>()))
+            .ReturnsAsync(StoreInventoryResult<StoreInventoryOperator>.Ok(Operator() with { CanManage = canManage }));
+
+    /// <summary>真实的菜单服务和控制器，走一遍 GET api/navigation/menu。</summary>
+    private async Task<List<NavigationMenuDto>> MenuAsync(string[] permissions, string role = "StoreManager")
+    {
+        var controller = new NavigationController(
+            new NavigationService(),
+            Mock.Of<IDeviceRegistrationService>(),
+            Mock.Of<ITemporaryAccessService>(),
+            Gate,
+            NullLogger<NavigationController>.Instance)
+        {
+            ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext { User = User(permissions, role) } },
+        };
+        return Assert.IsType<List<NavigationMenuDto>>(Assert.IsType<OkObjectResult>(await controller.GetMenu()).Value);
+    }
+
+    private static ClaimsPrincipal User(string[] permissions, string role) =>
+        new(new ClaimsIdentity(
+            [new Claim(ClaimTypes.Role, role), .. permissions.Select(permission => new Claim("permission", permission))], "test"));
+
+    private static IEnumerable<string> PosAdminPaths(List<NavigationMenuDto> menu) =>
+        menu.Single(node => node.Path == "/pos-admin").Children!.Select(node => node.Path);
+
+    private static List<string> Flatten(IEnumerable<NavigationMenuDto> nodes) =>
+        nodes.SelectMany(node => new[] { node.Path }.Concat(Flatten(node.Children ?? []))).ToList();
+}

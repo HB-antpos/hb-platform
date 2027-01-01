@@ -1,4 +1,4 @@
-import { ClockCircleOutlined, DownloadOutlined, FilePdfOutlined, ReloadOutlined, SearchOutlined } from '@ant-design/icons'
+import { ClockCircleOutlined, DownloadOutlined, FileExcelOutlined, FilePdfOutlined, ReloadOutlined, SearchOutlined } from '@ant-design/icons'
 import {
   Button,
   DatePicker,
@@ -24,6 +24,7 @@ import PageContainer from '../../components/PageContainer'
 import {
   fetchTaxInvoicePdf,
   getSalesOrderDetail,
+  getSalesOrderExport,
   getSalesOrderList,
   getTaxInvoicePdfUrl,
 } from '../../services/posmSalesOrderService'
@@ -32,19 +33,22 @@ import { useAuthStore } from '../../store/auth'
 import type {
   PosmSalesOrder,
   PosmSalesOrderDetailResponse,
+  PosmSalesOrderMatchedProduct,
   PosmSalesOrderSortState,
   PosmSalesOrderStatusSummary,
 } from '../../types/posmSalesOrder'
 import { OrderType } from '../../types/posmSalesOrder'
 
 import OrderDetailDrawer from './OrderDetailDrawer'
-import OrderStatusTag, { PaymentMethodsText } from './OrderStatusTag'
+import OrderStatusTag, { PaymentMethodsText, statusLabelKey } from './OrderStatusTag'
+import { exportSalesOrders } from './posmSalesOrdersExport'
 import {
   DATE_PRESETS,
   DEFAULT_PAGE_SIZE,
   DEFAULT_SORT,
   DETAIL_AGGREGATE_ALL_STORES_MAX_DAYS,
   EMPTY_MORE_FILTERS,
+  MAX_EXPORT_ORDERS,
   MAX_RANGE_DAYS,
   SLOW_QUERY_NOTICE_MS,
   buildFilterChips,
@@ -103,12 +107,17 @@ function pickMoreFilters(filters: PosmSalesOrderFilters): PosmSalesOrderMoreFilt
   }
 }
 
+/** 搜的是套装子项时显示子项货号，看得出命中的是哪一个。 */
+function hitItemNumber(hit: PosmSalesOrderMatchedProduct): string {
+  return hit.setItemNumber || hit.itemNumber || hit.productCode
+}
+
 function isAbortError(error: unknown): boolean {
   return error instanceof DOMException && error.name === 'AbortError'
 }
 
 export default function PosmSalesOrdersPage() {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const access = useAuthStore((s) => s.access)
   const currentUser = useAuthStore((s) => s.currentUser)
   const managedStoreCodes = access.managedStoreCodes?.()
@@ -146,6 +155,7 @@ export default function PosmSalesOrdersPage() {
   const drawerGuidRef = useRef('')
   const branchInitializedRef = useRef(false)
 
+  const [exporting, setExporting] = useState(false)
   const [pdfModalVisible, setPdfModalVisible] = useState(false)
   const [pdfBlobUrl, setPdfBlobUrl] = useState('')
   const [pdfLoading, setPdfLoading] = useState(false)
@@ -434,6 +444,38 @@ export default function PosmSalesOrdersPage() {
     void applyFilters({ branchCode: '', keyword: '', ...EMPTY_MORE_FILTERS })
   }
 
+  /** 按当前条件导出逐行明细（套装带子项货号）；上限和后端一致，超过的直接提示，不去跑一遍。 */
+  const handleExport = async () => {
+    if (total > MAX_EXPORT_ORDERS) {
+      message.warning(t('posmSetSale.exportTooMany', {
+        total: total.toLocaleString('en-AU'),
+        limit: MAX_EXPORT_ORDERS.toLocaleString('en-AU'),
+        defaultValue: '当前条件有 {{total}} 单，一次最多导出 {{limit}} 单；请缩短日期或选择分店。',
+      }))
+      return
+    }
+    setExporting(true)
+    try {
+      await exportSalesOrders({
+        orders: await getSalesOrderExport(buildListQuery(filters, sort, 1, pageSize)),
+        storeName: filters.branchCode ? storeName(filters.branchCode) : t('posmOrders.allStores', '全部分店'),
+        startDate: filters.startDate,
+        endDate: filters.endDate,
+        conditions: [
+          filters.status === OrderType.All ? '' : t(statusLabelKey(filters.status)),
+          ...activeFilterItems.filter((item) => item.key !== 'branch').map((item) => `${item.label} ${item.value}`),
+        ],
+        t,
+      })
+    } catch (error) {
+      // 接口的说明只有中文，英文界面用自己的。
+      const reason = error instanceof Error && i18n.language.toLowerCase().startsWith('zh') ? error.message : ''
+      message.error(reason || t('posmSetSale.exportFailed', '导出失败，请重试'))
+    } finally {
+      setExporting(false)
+    }
+  }
+
   const columns: ColumnsType<PosmSalesOrder> = [
     {
       key: 'time',
@@ -503,10 +545,10 @@ export default function PosmSalesOrdersPage() {
               const first = hits[0]
               return (
                 <Tooltip
-                  title={hits.map((hit) => `${hit.itemNumber || hit.productCode} ${hit.productName ?? ''} ×${hit.quantity}`).join('\n')}
+                  title={hits.map((hit) => `${hitItemNumber(hit)} ${hit.productName ?? ''} ×${hit.quantity}`).join('\n')}
                 >
                   <span className="posm-orders-hit">
-                    <span className="posm-orders-hit-code">{first.itemNumber || first.productCode}</span>
+                    <span className="posm-orders-hit-code">{hitItemNumber(first)}</span>
                     <span className="posm-orders-hit-name">{first.productName}</span>
                     <span className="posm-orders-muted">×{first.quantity}</span>
                     {hits.length > 1 ? <span className="posm-orders-muted">+{hits.length - 1}</span> : null}
@@ -660,6 +702,9 @@ export default function PosmSalesOrdersPage() {
           <Tooltip title={t('posmOrders.requery', '重新查询')}>
             <Button icon={<ReloadOutlined />} aria-label={t('posmOrders.requery', '重新查询')} onClick={() => void runQuery()} />
           </Tooltip>
+          <Button icon={<FileExcelOutlined />} loading={exporting} disabled={loading || total === 0} onClick={() => void handleExport()}>
+            {t('posmSetSale.export', '导出')}
+          </Button>
         </div>
       }
     >

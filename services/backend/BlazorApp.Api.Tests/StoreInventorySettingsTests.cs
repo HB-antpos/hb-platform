@@ -135,7 +135,7 @@ public sealed class StoreInventorySettingsTests : IDisposable
             var movements = _data.Movements(guid);
             Assert.Equal((2, 0m), (movements.Count, movements.Sum(movement => movement.Quantity)));
             var reversal = Assert.Single(movements, movement => movement.IsReversal);
-            Assert.Equal((StoreStockUndoReasons.Other, "Boss", false), (reversal.Reason, reversal.OperatorName, string.IsNullOrEmpty(reversal.Note)));
+            Assert.Equal((StoreStockUndoReasons.DocumentRemoved, "Boss", null), (reversal.Reason, reversal.OperatorName, reversal.Note));
             Assert.True(movements.Single(movement => !movement.IsReversal).IsReversed);
         });
         await _data.RecalculateAsync(Setting());

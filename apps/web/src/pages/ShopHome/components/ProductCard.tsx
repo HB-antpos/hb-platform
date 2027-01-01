@@ -8,6 +8,7 @@ import { useTranslation } from 'react-i18next'
 
 import { registerPageMessages } from '../../../i18n/registerPageMessages'
 import { PRODUCT_GRADE_CONFIG } from '../../../types/productGrade'
+import type { StockItem } from '../../../types/storeInventory'
 import type { StoreOrderDynamicData, StoreOrderProductItem } from '../../../types/storeOrder'
 import { formatOrderHistoryQuantity } from '../orderHistoryQuantity'
 import {
@@ -18,6 +19,7 @@ import {
 } from '../lastYearSalesWindow'
 import { formatShopCardDate } from '../shopCardDate'
 
+import ProductCardStock from './ProductCardStock'
 import productCardMessagesEn from './productCardMessages.en.json'
 import productCardMessagesZh from './productCardMessages.zh.json'
 
@@ -31,6 +33,9 @@ interface ProductCardProps {
   dynamicData?: StoreOrderDynamicData
   // 工具栏全局选择的去年同期窗口（30 / 60 天）。
   lastYearWindowDays?: LastYearWindowDays
+  // 本店库存；分店没启用库存、或这个商品没有库存数据时不传，卡片和原来一样。
+  stock?: StockItem
+  stockAsOf?: string
   categoryPath?: string
   onCategoryPathClick?: (product: StoreOrderProductItem) => void
   onAddToCart: (product: StoreOrderProductItem, quantity: number) => Promise<void> | void
@@ -45,6 +50,8 @@ function ProductCard({
   product,
   dynamicData,
   lastYearWindowDays = DEFAULT_LAST_YEAR_WINDOW_DAYS,
+  stock,
+  stockAsOf,
   categoryPath,
   onCategoryPathClick,
   onAddToCart,
@@ -218,6 +225,8 @@ function ProductCard({
                 </Paragraph>
               </Tooltip>
             ) : null}
+
+            {stock ? <ProductCardStock item={stock} asOf={stockAsOf} /> : null}
 
             {(hasLastOrder || hasSalesQuantity || hasLastYearSales) ? (
               <div

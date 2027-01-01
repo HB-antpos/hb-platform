@@ -1,0 +1,25 @@
+{
+  "storeInventory": {
+    "source": {
+      "counted": "Counted",
+      "countedOn": "Counted {{date}}",
+      "accumulated": "Tracked",
+      "accumulatedHint": "An actual figure: deliveries added and sales taken off since stock was turned on",
+      "predicted": "Estimate",
+      "credible": "Estimate · reliable",
+      "credibleHint": "Worked out from the last 6 months of deliveries and sales, with 2 or more deliveries",
+      "reference": "Estimate · rough",
+      "referenceHint": "Only 1 delivery in the last 6 months, so treat it as a rough guide",
+      "none": "No stock data",
+      "oversold": "Oversold",
+      "oversoldHint": "Sold more than received. A delivery is probably missing from the system"
+    },
+    "brief": {
+      "title": "Stock",
+      "asOf": "As of {{time}}",
+      "sets_one": "{{quantity}} set",
+      "sets_other": "{{quantity}} sets",
+      "loadFailed": "Couldn't load, refresh to retry"
+    }
+  }
+}

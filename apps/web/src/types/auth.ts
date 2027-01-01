@@ -113,6 +113,8 @@ export interface AccessControl {
   canManageStoreOps: boolean
   /** 分店现金管理页（/pos-admin/store-cash）：只认 Cash.Overview.View。 */
   canViewStoreCash: boolean
+  /** 分店库存（/pos-admin/store-inventory，以及别的页面里显示库存）：Inventory.View 或 Manage。哪几家店启用了另看 settings/stores。 */
+  canViewStoreInventory: boolean
   /** 收银端设置页（/system/pos-settings）：PosSettings.View 或 Manage 任一即可进入。 */
   canViewPosSettings: boolean
   /** 收银端设置的保存按钮与三态控件：只认 PosSettings.Manage。 */

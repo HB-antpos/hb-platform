@@ -486,7 +486,7 @@ internal sealed class StoreInventoryStockService(
             DocumentNo = document?.DocumentNo ?? first.SourceNo,
             SupplierName = supplierName(document),
             Method = StoreInventoryCodes.Method(first.Method),
-            OperatorName = first.OperatorName,
+            OperatorName = StoreInventoryCodes.OperatorName(first.OperatorName),
             IsReversal = first.IsReversal,
             Reason = first.Reason,
             Note = first.Note,

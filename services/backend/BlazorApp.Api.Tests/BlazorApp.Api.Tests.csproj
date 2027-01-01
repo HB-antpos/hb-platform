@@ -55,6 +55,7 @@
     <Compile Include="StoreInventoryStockServiceTests.cs" />
     <Compile Include="StoreInventoryReceiptQueryTests.cs" />
     <Compile Include="StoreInventoryAccessTests.cs" />
+    <Compile Include="StoreInventoryMenuGateTests.cs" />
     <Compile Include="StoreInventorySettingsTests.cs" />
     <Compile Include="StoreInventorySqlServerTests.cs" />
     <Compile Include="StoreInventoryWorkerTests.cs" />

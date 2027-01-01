@@ -1,12 +1,12 @@
 import { CloseOutlined, CopyOutlined, DownloadOutlined, DownOutlined, FilePdfOutlined, PictureOutlined, PrinterOutlined, UpOutlined } from '@ant-design/icons'
 import { Button, Drawer, Skeleton, Space, Tabs, Tooltip, message } from 'antd'
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { useTranslation } from 'react-i18next'
 
 import ProductListImage from '../../components/ProductListImage'
 import { registerPageMessages } from '../../i18n/registerPageMessages'
-import type { PosmSalesOrder, PosmSalesOrderDetailResponse } from '../../types/posmSalesOrder'
+import type { PosmSalesOrder, PosmSalesOrderDetail, PosmSalesOrderDetailResponse } from '../../types/posmSalesOrder'
 
 import OrderStatusTag, { PaymentMethodsText } from './OrderStatusTag'
 import { formatMoney, orderActualAmount, paymentMethodKey } from './posmSalesOrdersLogic'
@@ -14,10 +14,13 @@ import ReceiptPaper from './receipt/ReceiptPaper'
 import ReceiptQrPopover from './receipt/ReceiptQrPopover'
 import { posmReceiptMessages } from './receipt/receiptMessages'
 import { useOrderReceipt } from './receipt/useOrderReceipt'
+import SetSaleLabel from './SetSaleLabel'
+import { posmSetSaleMessages } from './setSaleMessages'
 import { formatPosmSalesOrderTime } from './time'
 
 // 在线小票文案随订单页代码块懒注册，不进首屏 i18n 包。
 registerPageMessages(posmReceiptMessages)
+registerPageMessages(posmSetSaleMessages)
 
 interface OrderDetailDrawerProps {
   open: boolean
@@ -30,8 +33,12 @@ interface OrderDetailDrawerProps {
   onPrev: () => void
   onNext: () => void
   onClose: () => void
-  onPreviewInvoice: (orderGuid: string) => void
-  onDownloadInvoice: (orderGuid: string) => void
+  /** 没有列表行垫底的地方（库存流水里看小票），明细取不到要写出来，不能显示成空表和 $0.00。 */
+  detailError?: string | null
+  onRetryDetail?: () => void
+  /** 发票按钮只有收银记录页要；别处（库存流水里看小票）不传就不显示。 */
+  onPreviewInvoice?: (orderGuid: string) => void
+  onDownloadInvoice?: (orderGuid: string) => void
 }
 
 const PAYMENT_FALLBACK = { cash: '现金', card: '刷卡', voucher: '代金券', other: '其他' }
@@ -39,6 +46,37 @@ const PAYMENT_FALLBACK = { cash: '现金', card: '刷卡', voucher: '代金券',
 /** 主档图片失效（如文件名带空格、已删除）时显示的灰底占位，不出现破图。 */
 const IMAGE_FALLBACK =
   'data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI0MCIgaGVpZ2h0PSI0MCI+PHJlY3Qgd2lkdGg9IjQwIiBoZWlnaHQ9IjQwIiBmaWxsPSIjZjVmNWY1Ii8+PC9zdmc+'
+
+function OrderLine({ line, extra }: { line: PosmSalesOrderDetail; extra?: ReactNode }) {
+  const { t } = useTranslation()
+  const discount = line.discountAmount ?? 0
+  return (
+    <li className="posm-order-drawer-line">
+      <span className="posm-order-drawer-thumb">
+        {line.productImage ? (
+          <ProductListImage src={line.productImage} size={40} radius={6} previewMask="" fallback={IMAGE_FALLBACK} />
+        ) : (
+          <PictureOutlined aria-hidden="true" />
+        )}
+      </span>
+      <span className="posm-order-drawer-line-main">
+        <span className="posm-order-drawer-line-name">{line.productName || '-'}</span>
+        <span className="posm-orders-mono">{line.itemNumber || line.productCode || '-'}</span>
+        <SetSaleLabel line={line} />
+        {extra}
+      </span>
+      <span className="posm-order-drawer-line-side">
+        <strong className={(line.actualAmount ?? 0) < 0 ? 'posm-orders-negative' : undefined}>
+          {formatMoney(line.actualAmount)}
+        </strong>
+        <span className="posm-orders-muted">
+          {line.quantity ?? 0} × {formatMoney(line.unitPrice)}
+          {discount ? ` · ${t('posmOrders.discount', '折扣')} ${formatMoney(-Math.abs(discount))}` : ''}
+        </span>
+      </span>
+    </li>
+  )
+}
 
 /**
  * 订单详情抽屉：替代原来的展开行，列表不再被撑开跳动；
@@ -54,6 +92,8 @@ export default function OrderDetailDrawer({
   onPrev,
   onNext,
   onClose,
+  detailError,
+  onRetryDetail,
   onPreviewInvoice,
   onDownloadInvoice,
 }: OrderDetailDrawerProps) {
@@ -63,6 +103,7 @@ export default function OrderDetailDrawer({
   const [activeTab, setActiveTab] = useState<'receipt' | 'items'>('receipt')
   const receipt = useOrderReceipt(orderGuid, open)
   const lines = detail?.orderDetails ?? []
+  const returns = detail?.returnDetails ?? []
   const payments = detail?.paymentDetails ?? []
   const quantity = lines.reduce((sum, line) => sum + (line.quantity ?? 0), 0)
   const skuCount = new Set(lines.map((line) => (line.productCode ?? '').toUpperCase()).filter(Boolean)).size
@@ -87,7 +128,8 @@ export default function OrderDetailDrawer({
         <div>
           <Space size={10} align="center">
             <span>{t('posmOrders.drawer.title', '订单详情')}</span>
-            <OrderStatusTag status={order?.status} />
+            {/* 库存流水里打开时先只有订单号，明细取到之前不写「未知」 */}
+            {detail || order?.status !== undefined ? <OrderStatusTag status={order?.status} /> : null}
           </Space>
           <div className="posm-order-drawer-guid">
             <span>{orderGuid}</span>
@@ -112,7 +154,9 @@ export default function OrderDetailDrawer({
       }
       footer={
         <div className="posm-order-drawer-footer">
-          <span className="posm-order-drawer-footer-hint">{t('posmOrders.drawer.keyboardHint', '↑ ↓ 切换订单 · Esc 关闭')}</span>
+          <span className="posm-order-drawer-footer-hint">
+            {hasPrev || hasNext ? t('posmOrders.drawer.keyboardHint', '↑ ↓ 切换订单 · Esc 关闭') : null}
+          </span>
           <ReceiptQrPopover
             orderGuid={orderGuid}
             link={receipt.view?.link ?? null}
@@ -123,12 +167,16 @@ export default function OrderDetailDrawer({
           <Button icon={<PrinterOutlined />} disabled={!receipt.view} onClick={() => window.print()}>
             {t('posmReceipt.print', '打印小票')}
           </Button>
-          <Button icon={<FilePdfOutlined />} disabled={!orderGuid} onClick={() => onPreviewInvoice(orderGuid)}>
-            {t('posmOrders.previewInvoice', '预览发票')}
-          </Button>
-          <Button icon={<DownloadOutlined />} disabled={!orderGuid} onClick={() => onDownloadInvoice(orderGuid)}>
-            {t('posmOrders.downloadPdf', '下载 PDF')}
-          </Button>
+          {onPreviewInvoice ? (
+            <Button icon={<FilePdfOutlined />} disabled={!orderGuid} onClick={() => onPreviewInvoice(orderGuid)}>
+              {t('posmOrders.previewInvoice', '预览发票')}
+            </Button>
+          ) : null}
+          {onDownloadInvoice ? (
+            <Button icon={<DownloadOutlined />} disabled={!orderGuid} onClick={() => onDownloadInvoice(orderGuid)}>
+              {t('posmOrders.downloadPdf', '下载 PDF')}
+            </Button>
+          ) : null}
         </div>
       }
     >
@@ -160,7 +208,14 @@ export default function OrderDetailDrawer({
           {
             key: 'items',
             label: t('posmReceipt.tabItems', '商品明细'),
-            children: (
+            children: detailError ? (
+              <div className="posm-order-drawer-receipt">
+                <div className="posm-order-drawer-receipt-error">
+                  <span>{detailError}</span>
+                  <Button size="small" onClick={onRetryDetail}>{t('posmReceipt.retry', '重试')}</Button>
+                </div>
+              </div>
+            ) : (
               <>
       <dl className="posm-order-drawer-meta">
         <div>
@@ -213,35 +268,34 @@ export default function OrderDetailDrawer({
         </div>
       ) : (
         <ul className="posm-order-drawer-lines">
-          {lines.map((line, index) => {
-            const discount = line.discountAmount ?? 0
-            return (
-              <li key={`${line.productCode ?? 'line'}-${index}`} className="posm-order-drawer-line">
-                <span className="posm-order-drawer-thumb">
-                  {line.productImage ? (
-                    <ProductListImage src={line.productImage} size={40} radius={6} previewMask="" fallback={IMAGE_FALLBACK} />
-                  ) : (
-                    <PictureOutlined aria-hidden="true" />
-                  )}
-                </span>
-                <span className="posm-order-drawer-line-main">
-                  <span className="posm-order-drawer-line-name">{line.productName || '-'}</span>
-                  <span className="posm-orders-mono">{line.itemNumber || line.productCode || '-'}</span>
-                </span>
-                <span className="posm-order-drawer-line-side">
-                  <strong className={(line.actualAmount ?? 0) < 0 ? 'posm-orders-negative' : undefined}>
-                    {formatMoney(line.actualAmount)}
-                  </strong>
-                  <span className="posm-orders-muted">
-                    {line.quantity ?? 0} × {formatMoney(line.unitPrice)}
-                    {discount ? ` · ${t('posmOrders.discount', '折扣')} ${formatMoney(-Math.abs(discount))}` : ''}
-                  </span>
-                </span>
-              </li>
-            )
-          })}
+          {lines.map((line, index) => <OrderLine key={`${line.productCode ?? 'line'}-${index}`} line={line} />)}
         </ul>
       )}
+
+      {/* 退货不算进上面的几种几件；金额已经从下面的合计里减掉了。 */}
+      {returns.length > 0 ? (
+        <>
+          <div className="posm-order-drawer-section">
+            <h3>{t('posmSetSale.returnsTitle', '退货')}</h3>
+          </div>
+          <ul className="posm-order-drawer-lines">
+            {returns.map((line, index) => (
+              <OrderLine
+                key={`${line.productCode ?? 'return'}-${index}`}
+                line={line}
+                extra={line.originalOrderTime ? (
+                  <span className="posm-orders-muted">
+                    {t('posmSetSale.originalReceipt', {
+                      time: formatPosmSalesOrderTime(line.originalOrderTime, 'YYYY-MM-DD HH:mm'),
+                      defaultValue: '原小票 {{time}}',
+                    })}
+                  </span>
+                ) : null}
+              />
+            ))}
+          </ul>
+        </>
+      ) : null}
 
       <div className="posm-order-drawer-totals">
         <div className="posm-order-drawer-total-row">

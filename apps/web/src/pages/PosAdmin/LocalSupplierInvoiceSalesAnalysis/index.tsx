@@ -13,10 +13,22 @@ import type {
   LocalSupplierInvoiceSalesAnalysisResponseDto,
 } from '../../../types/localSupplierInvoice'
 import { MeasuredTable } from '../../../components/MeasuredTable'
+import { formatSydneyIsoDate } from '../../../utils/sydneyDate'
+import {
+  EmptyCell,
+  OversoldMark,
+  StockChildren,
+  StockQuantity,
+  StockSourceMark,
+} from '../StoreInventory/StockMarks'
+import { useStoreInventoryText } from '../StoreInventory/stockText'
+import { useStoreStocks } from '../StoreInventory/useStoreStocks'
+import './salesAnalysisStock.css'
 
 const { Text } = Typography
 const DEFAULT_PRODUCT_IMAGE_BASE_URL = 'https://hotbargain-yw-2023-1300114625.cos.ap-shanghai.myqcloud.com/YW200'
 const PRODUCT_IMAGE_FALLBACK = 'data:image/gif;base64,R0lGODlhAQABAAD/ACwAAAAAAQABAAACADs='
+const STOCK_COLUMN_WIDTH = 170
 const DATA_COLORS = {
   quantity: '#1677ff',
   price: '#d46b08',
@@ -203,6 +215,14 @@ export default function LocalSupplierInvoiceSalesAnalysisPage() {
     [t],
   )
 
+  // 这家店现在还有多少；分店没启用库存时没有这一列，也不请求。
+  const tr = useStoreInventoryText()
+  const productCodes = useMemo(
+    () => result?.items.flatMap((item) => (item.productCode ? [item.productCode] : [])) ?? [],
+    [result?.items],
+  )
+  const stocks = useStoreStocks(result?.storeCode, productCodes, active)
+
   const columns = useMemo<ColumnsType<LocalSupplierInvoiceSalesAnalysisItemDto>>(
     () => [
       {
@@ -259,6 +279,32 @@ export default function LocalSupplierInvoiceSalesAnalysisPage() {
         align: 'right',
         render: (value: number | null) => renderColorNumber(value, DATA_COLORS.quantity, 2),
       },
+      ...(stocks.inUse ? [{
+        title: (
+          <span className="invoice-analysis-stock-title">
+            {tr('brief.title')}
+            {stocks.failed ? <small>{tr('brief.loadFailed')}</small> : null}
+            {stocks.asOf ? <small>{tr('brief.asOf', { time: stocks.asOf })}</small> : null}
+          </span>
+        ),
+        key: 'currentStock',
+        width: STOCK_COLUMN_WIDTH,
+        align: 'right' as const,
+        render: (_: unknown, record: LocalSupplierInvoiceSalesAnalysisItemDto) => {
+          const stock = stocks.find(record.productCode)
+          if (!stock) return stocks.loading ? null : <EmptyCell />
+          return (
+            <div className="invoice-analysis-stock">
+              <StockQuantity figures={stock} />
+              <span className="invoice-analysis-stock-marks">
+                <OversoldMark figures={stock} tr={tr} />
+                <StockSourceMark figures={stock} today={formatSydneyIsoDate()} tr={tr} />
+              </span>
+              <StockChildren item={stock} tr={tr} />
+            </div>
+          )
+        },
+      }] : []),
       {
         title: t('posAdmin.localSupplierInvoiceSalesAnalysis.columns.purchasePrice'),
         dataIndex: 'purchasePrice',
@@ -367,7 +413,7 @@ export default function LocalSupplierInvoiceSalesAnalysisPage() {
         ),
       },
     ],
-    [copyItemNumber, t],
+    [copyItemNumber, stocks, t, tr],
   )
 
   return (
@@ -390,7 +436,14 @@ export default function LocalSupplierInvoiceSalesAnalysisPage() {
             >
               {t('posAdmin.localSupplierInvoiceSalesAnalysis.back')}
             </Button>
-            <Button icon={<ReloadOutlined />} loading={loading} onClick={() => void loadData()}>
+            <Button
+              icon={<ReloadOutlined />}
+              loading={loading}
+              onClick={() => {
+                stocks.reload()
+                void loadData()
+              }}
+            >
               {t('posAdmin.localSupplierInvoiceSalesAnalysis.refresh')}
             </Button>
           </Space>
@@ -446,7 +499,7 @@ export default function LocalSupplierInvoiceSalesAnalysisPage() {
           columns={columns}
           pagination={false}
           locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} /> }}
-          scroll={{ x: 1900, y: 'calc(100vh - 360px)' }}
+          scroll={{ x: stocks.inUse ? 1900 + STOCK_COLUMN_WIDTH : 1900, y: 'calc(100vh - 360px)' }}
           size="small"
         />
       </Card>

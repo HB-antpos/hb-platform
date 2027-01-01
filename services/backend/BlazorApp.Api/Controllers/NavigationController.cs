@@ -1,4 +1,5 @@
 using System.Security.Claims;
+using BlazorApp.Api.Features.StoreInventory;
 using BlazorApp.Api.Features.TemporaryAccess;
 using BlazorApp.Api.Services;
 using BlazorApp.Api.Interfaces;
@@ -16,18 +17,21 @@ namespace BlazorApp.Api.Controllers
         private readonly INavigationService _navigationService;
         private readonly IDeviceRegistrationService _deviceRegistrationService;
         private readonly ITemporaryAccessService _temporaryAccessService;
+        private readonly IStoreInventoryMenuGate _storeInventoryMenuGate;
         private readonly ILogger<NavigationController> _logger;
 
         public NavigationController(
             INavigationService navigationService,
             IDeviceRegistrationService deviceRegistrationService,
             ITemporaryAccessService temporaryAccessService,
+            IStoreInventoryMenuGate storeInventoryMenuGate,
             ILogger<NavigationController> logger
         )
         {
             _navigationService = navigationService;
             _deviceRegistrationService = deviceRegistrationService;
             _temporaryAccessService = temporaryAccessService;
+            _storeInventoryMenuGate = storeInventoryMenuGate;
             _logger = logger;
         }
 
@@ -35,10 +39,10 @@ namespace BlazorApp.Api.Controllers
         /// 获取当前用户可见的导航菜单树
         /// </summary>
         [HttpGet("menu")]
-        public IActionResult GetMenu()
+        public async Task<IActionResult> GetMenu()
         {
             var menu = _navigationService.BuildMenu(User);
-            return Ok(menu);
+            return Ok(await _storeInventoryMenuGate.FilterWebMenuAsync(User, menu));
         }
 
         /// <summary>

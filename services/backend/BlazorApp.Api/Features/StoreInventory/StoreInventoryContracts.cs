@@ -107,6 +107,9 @@ internal static class StoreInventoryCodes
             _ => "manual",
         };
 
+    /// <summary>系统自动入库的没有操作人：不返回，页面按自己的语言写「系统」。</summary>
+    public static string? OperatorName(string? name) => string.IsNullOrEmpty(name) ? null : name;
+
     public static string InboundStatus(int status) =>
         status switch
         {

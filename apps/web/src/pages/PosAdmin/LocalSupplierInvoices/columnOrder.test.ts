@@ -15,6 +15,7 @@ import {
   moveLocalSupplierInvoiceColumnOrder,
   parseLocalSupplierInvoiceColumnOrder,
   parseLocalSupplierInvoiceHiddenColumns,
+  resolveLocalSupplierInvoiceHiddenColumns,
   toggleLocalSupplierInvoiceHiddenColumn,
 } from './columnOrder'
 
@@ -388,6 +389,46 @@ assertEqual(
     && pageSource.includes('if (!columnKey) return <th'),
   true,
   '静态表头应跳过 sortable 注册，避免多个静态列共享重复拖拽 ID',
+)
+
+// 名下有启用库存的店时，「入库状态」默认显示，关掉它单独记；一家都没启用时和原来一样。
+const savedHidden = ['inboundStatus', 'remarks'] as const
+assertDeepEqual(
+  resolveLocalSupplierInvoiceHiddenColumns(DEFAULT_LOCAL_SUPPLIER_INVOICE_HIDDEN_COLUMNS, { inUse: false, hidden: false }),
+  DEFAULT_LOCAL_SUPPLIER_INVOICE_HIDDEN_COLUMNS,
+  '没启用库存时隐藏哪些列原样不变',
+)
+assertDeepEqual(
+  resolveLocalSupplierInvoiceHiddenColumns([], { inUse: false, hidden: true }),
+  [],
+  '没启用库存时，单独那个开关不起作用',
+)
+assertDeepEqual(
+  resolveLocalSupplierInvoiceHiddenColumns(DEFAULT_LOCAL_SUPPLIER_INVOICE_HIDDEN_COLUMNS, { inUse: true, hidden: false }),
+  DEFAULT_LOCAL_SUPPLIER_INVOICE_HIDDEN_COLUMNS.filter((key) => key !== 'inboundStatus'),
+  '启用库存后默认显示入库状态，别的默认隐藏列照旧隐藏',
+)
+assertDeepEqual(
+  resolveLocalSupplierInvoiceHiddenColumns(savedHidden, { inUse: true, hidden: false }),
+  ['remarks'],
+  '以前存下来的隐藏设置分不清是默认还是自己关的，不算数',
+)
+assertDeepEqual(
+  resolveLocalSupplierInvoiceHiddenColumns(['remarks'], { inUse: true, hidden: true }),
+  ['inboundStatus', 'remarks'],
+  '启用库存后用户自己关掉的要记住',
+)
+assertEqual(
+  pageSource.includes("useReceiptStatusColumn('invoice', receiptRows, active, publishLocalSupplierInvoiceChanged)")
+    && pageSource.includes('inUse: receiptStatus.visible')
+    && pageSource.includes('{receiptStatus.drawer}'),
+  true,
+  '入库状态列、隐藏规则和核对实收的抽屉要接在页面上',
+)
+assertEqual(
+  /receiptStatus\.visible\s*\?\s*\{[^}]*key: 'inboundStatus'[\s\S]*?:\s*\{\s*title: t\('posAdmin\.invoices\.inboundStatus', '入库状态'\),\s*dataIndex: 'inboundStatus',/.test(pageSource),
+  true,
+  '没启用库存时仍是原来那一列（单据自己的字段，可排序）',
 )
 
 console.log('LocalSupplierInvoices.columnOrder.test: ok')

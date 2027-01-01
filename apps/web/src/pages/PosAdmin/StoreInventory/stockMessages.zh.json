@@ -1,0 +1,24 @@
+{
+  "storeInventory": {
+    "source": {
+      "counted": "实盘",
+      "countedOn": "实盘 {{date}}",
+      "accumulated": "入库累计",
+      "accumulatedHint": "从启用那天起，入库加、卖出减，是实数",
+      "predicted": "预测",
+      "credible": "预测 · 较可信",
+      "credibleHint": "按半年内的进货和销量估的，有 2 次及以上进货",
+      "reference": "预测 · 参考",
+      "referenceHint": "半年内只有 1 次进货，估得不准，只作参考",
+      "none": "无库存数据",
+      "oversold": "卖超",
+      "oversoldHint": "卖得比进得多，多半是有进货没录进系统"
+    },
+    "brief": {
+      "title": "当前库存",
+      "asOf": "截至 {{time}}",
+      "sets": "合 {{quantity}} 套",
+      "loadFailed": "没取到，点刷新重试"
+    }
+  }
+}

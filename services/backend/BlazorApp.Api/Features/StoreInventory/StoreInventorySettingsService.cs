@@ -232,7 +232,7 @@ internal sealed class StoreInventorySettingsService(SqlSugarContext context, Tim
                     && !movement.IsReversed)
                 .ToListAsync();
             await StoreStockMovementWriter.ReverseAsync(
-                _db, movements, StoreStockUndoReasons.Other, "库存关着的时候，这张单删除、退回或换了分店", op, utcNow, localNow);
+                _db, movements, StoreStockUndoReasons.DocumentRemoved, null, op, utcNow, localNow);
             // 退回的订单以后还会完成，那时要能重新入库。
             await _db.Updateable<WareHouseOrder>()
                 .SetColumns(order => order.InboundStatus == InboundStatuses.NotReceived)

@@ -1,0 +1,293 @@
+{
+  "storeInventory": {
+    "title": "分店库存",
+    "asOf": "截至 {{time}} · 销量每半小时更新一次",
+    "store": "分店",
+    "today": "今天",
+    "system": "系统",
+    "calculating": "刚启用，正在算这家店的库存，过几分钟会自己显示出来。",
+    "noStore": "你名下还没有启用库存的分店。",
+    "noStoreForManager": "还没有分店启用库存，点右上角「库存设置」打开。",
+    "tabs": {
+      "stocks": "库存",
+      "receipts": "入库单据"
+    },
+    "actions": {
+      "refresh": "刷新",
+      "retry": "重试",
+      "cancel": "取消",
+      "save": "保存",
+      "collapse": "收起"
+    },
+    "pagination": {
+      "total": "共 {{total}} 条"
+    },
+    "supplier": {
+      "warehouse": "仓库"
+    },
+    "cover": {
+      "days": "{{count}} 天",
+      "out": "没货"
+    },
+    "stocks": {
+      "columns": {
+        "product": "商品",
+        "supplier": "供应商",
+        "quantity": "当前库存",
+        "source": "来源",
+        "received": "最近入库",
+        "sales": "近 28 天销量",
+        "average": "日均",
+        "cover": "还能卖"
+      },
+      "kpi": {
+        "tracked": "有库存数据的商品",
+        "split": "实数 {{actual}} · 预测 {{predicted}}",
+        "low": "还能卖不到 7 天",
+        "attention": "卖超，待核对",
+        "attentionNote": "卖得比进得多，或有销量没分出子项",
+        "untracked": "在售但没有库存数据",
+        "untrackedNote": "半年内卖过，没有进货记录，也没盘过"
+      },
+      "supplierAll": "全部供应商",
+      "supplierOption": "{{name}}（{{total}}）",
+      "sourceAll": "全部",
+      "status": "状态",
+      "statusAll": "全部状态",
+      "statusLow": "还能卖不到 7 天",
+      "statusAttention": "待核对",
+      "statusOut": "没货",
+      "searchPlaceholder": "货号、条码、名称",
+      "total": "{{total}} 个商品",
+      "totalByCover": "{{total}} 个商品 · 按「还能卖几天」从少到多",
+      "empty": "没有符合条件的商品",
+      "setChildren": "套装 {{total}} 个子项",
+      "sharedBarcodes": "{{total}} 个码共用一个库存",
+      "barcodeTail": "条码尾号 {{digits}}",
+      "receivedSets": "{{date}} · {{quantity}} 套",
+      "childrenOut": "{{total}} 个子项没货",
+      "unresolved": "{{quantity}} 件没分出子项",
+      "unresolvedHint": "几个子项的条码、价格都一样，小票上分不出卖的是哪一个",
+      "movements": "流水",
+      "showChildren": "展开子项",
+      "hideChildren": "收起子项"
+    },
+    "calc": {
+      "title": "怎么算出来的",
+      "start": "{{date}} 启用，从 0 开始",
+      "receipt": "{{date}} 进货",
+      "out": "{{date}} 退货等减少",
+      "sold": "{{from}} 到 {{to}} 卖出",
+      "soldOn": "{{date}} 卖出",
+      "soldToday": "今天卖出",
+      "soldUntilToday": "{{from}} 到今天卖出",
+      "balance": "结余 {{balance}}",
+      "reset": "结余 {{balance}}，按 0 接着算",
+      "total": "当前库存",
+      "predictedTotal": "预测库存",
+      "credibleNote": "半年内有 {{total}} 次进货：较可信",
+      "referenceNote": "半年内只有 1 次进货：只作参考",
+      "accumulatedNote": "从启用那天起按入库累加",
+      "oversoldNote": "卖得比进得多，待核对",
+      "none": "半年内没有进货记录，也没盘过，算不出库存。",
+      "retired": "已停用的子项，库存留着、不再计算：{{items}}"
+    },
+    "movements": {
+      "title": "流水",
+      "columns": {
+        "at": "时间",
+        "kind": "类型",
+        "document": "单据",
+        "operator": "操作人",
+        "quantity": "数量"
+      },
+      "kind": {
+        "invoice": "进货入库",
+        "order": "仓库订单入库",
+        "sale": "销售",
+        "unresolvedSale": "销售，没分出子项",
+        "undo": "撤销入库",
+        "other": "其它"
+      },
+      "invoiceNo": "{{supplier}} 进货单 {{no}}",
+      "orderNo": "仓库订单 {{no}}",
+      "beforeEnabled": "启用前，只参与预测",
+      "reversed": "已撤销",
+      "effectiveFrom": "从 {{date}} 起算",
+      "showTickets": "看小票",
+      "hideTickets": "收起小票",
+      "empty": "还没有进出记录"
+    },
+    "tickets": {
+      "child": "子项 {{itemNumber}}",
+      "whole": "整套",
+      "unresolved": "没分出子项",
+      "open": "看订单",
+      "empty": "这天没有找到小票"
+    },
+    "documentType": {
+      "invoice": "进货单",
+      "order": "仓库订单"
+    },
+    "receiptStatus": {
+      "pending": "待入库",
+      "partial": "部分入库",
+      "received": "已入库",
+      "beforeEnabled": "启用前",
+      "beforeEnabledHint": "这张单在启用库存之前，不用入库，只用来预测"
+    },
+    "method": {
+      "manual": "手动",
+      "onSign": "签收时自动",
+      "overdue": "自动 · 超期没点"
+    },
+    "undoReason": {
+      "wrongDocument": "点错单据",
+      "wrongQuantity": "数量不对，要重录",
+      "goodsReturned": "货退回去了",
+      "documentRemoved": "单据删除、退回或换了分店",
+      "other": "其它"
+    },
+    "receipts": {
+      "hint": "已入库的单据要改数量、删行、改分店、删除，或把完成的订单退回，都要先撤销入库。撤销不删记录，流水里多一条反向的。",
+      "columns": {
+        "type": "类型",
+        "no": "单据",
+        "supplier": "供应商 / 来源",
+        "date": "单据日期",
+        "size": "行数 · 件数",
+        "status": "入库状态",
+        "receivedAt": "入库时间",
+        "method": "方式",
+        "operator": "操作人"
+      },
+      "kpi": {
+        "pending": "待入库",
+        "byType": "进货单 {{invoices}} · 仓库订单 {{orders}}",
+        "partial": "部分入库",
+        "partialNote": "还有箱没签收，或有行没匹配到商品",
+        "today": "今天入库",
+        "pieces": "{{quantity}} 件",
+        "undone": "近 30 天撤销",
+        "times": "{{total}} 次"
+      },
+      "typeAll": "全部",
+      "rangeDays": "近 {{days}} 天",
+      "rangeAll": "不限日期",
+      "searchPlaceholder": "单据号、供应商",
+      "empty": "没有符合条件的单据",
+      "dispatched": "{{date}} 出库",
+      "size": "{{count}} 行 · {{quantity}} 件",
+      "undone": "{{time}} 撤销过：{{reason}}",
+      "cartons": "{{total}} 箱已签收 {{signed}} 箱",
+      "unmatched": "{{count}} 行没匹配到商品",
+      "view": "查看",
+      "receive": "入库",
+      "receiveRest": "补入库"
+    },
+    "receive": {
+      "title": "入库单据",
+      "openDocument": "打开单据",
+      "documentDate": "单据日期 {{date}}",
+      "receivedAt": "{{time}} 入库",
+      "columns": {
+        "document": "单据",
+        "actual": "实收",
+        "received": "已入库"
+      },
+      "setHint": "套装按整套算：单据写 12，就是每个子项各 12 件。单据写的要是总件数，请把每个子项改成实际到的数。",
+      "setQuantity": "{{quantity}} 套",
+      "sets": "套",
+      "uneven": "不一致",
+      "fewer": "少 {{quantity}}",
+      "extra": "多 {{quantity}}",
+      "inputLabel": "{{name}} 实收",
+      "unmatched": "不入库",
+      "ignored": "不用入库",
+      "unmatchedHint": "有 {{count}} 行还没匹配到商品，这次不入库。匹配好之后再点一次补上。",
+      "total": "入库 {{count}} 行 · {{quantity}} 件",
+      "blank": "还有 {{total}} 格没填",
+      "less": "比单据少 {{quantity}} 件",
+      "more": "比单据多 {{quantity}} 件",
+      "unmatchedLines": "{{count}} 行不入库",
+      "confirm": "确认入库",
+      "done": "已入库 {{count}} 行、{{quantity}} 件",
+      "nothingLeft": "这张单没有要入库的行",
+      "markReceived": "标成已入库",
+      "marked": "已标成入库"
+    },
+    "undo": {
+      "title": "撤销这张单的入库？",
+      "confirm": "撤销入库",
+      "description": "这张单入的货会从 {{store}} 的库存里减回去。流水里留一条反向记录。",
+      "descriptionWithTotal": "{{count}} 行、{{quantity}} 件会从 {{store}} 的库存里减回去。流水里留一条反向记录。",
+      "reason": "原因",
+      "reasonOption": "原因：{{reason}}",
+      "note": "写一句说明（可不填）",
+      "done": "已撤销，库存减回 {{quantity}} 件"
+    },
+    "settings": {
+      "title": "库存设置",
+      "hint": "按分店启用。没启用的店，所有页面和原来一样。",
+      "on": "已启用",
+      "off": "未启用",
+      "offNote": "库存页面和入口都不显示",
+      "enabledSince": "{{date}} 启用",
+      "onSignNote": "签收自动入库",
+      "overdueNote": "进货单 {{count}} 天没点自动入库",
+      "calculating": "正在算库存",
+      "edit": "设置",
+      "enable": "启用库存",
+      "enableHint": "启用后几分钟内算出这家店的库存",
+      "enabledDate": "启用日",
+      "enabledDateHint": "启用日之前的单据不补做入库，只用来预测",
+      "enabledDateRequired": "请选择启用日",
+      "newStoreMode": "新店模式",
+      "newStoreHint": "新开的店用：从 0 开始，入库加、卖出减，不做预测",
+      "onSign": "仓库订单签收后自动入库",
+      "onSignHint": "分店签收一箱，就按这箱的数入库",
+      "overdue": "进货单几天没点就自动入库",
+      "overdueHint": "从单据日期算起，补录的从录入那天算起；留空就是不自动入库",
+      "overdueOff": "不自动",
+      "recalculateHint": "保存后会重新算整家店的库存，要几分钟。",
+      "disableHint": "关掉之后，这家店的库存页面和入口都会隐藏，已有的记录都留着。",
+      "saved": "已保存 {{store}} 的库存设置"
+    },
+    "export": {
+      "button": "导出",
+      "empty": "没有可以导出的数据",
+      "asOf": "截至 {{time}}",
+      "keyword": "搜索：{{keyword}}",
+      "columns": {
+        "name": "商品名称",
+        "itemNumber": "货号",
+        "childItemNumber": "子项货号",
+        "barcode": "条码",
+        "structure": "说明",
+        "receivedQuantity": "入库数量",
+        "coverDays": "还能卖（天）",
+        "lines": "行数",
+        "pieces": "件数",
+        "receivedLines": "已入库行数",
+        "receivedPieces": "已入库件数",
+        "unmatched": "没匹配到商品的行数",
+        "undone": "撤销记录"
+      }
+    },
+    "errors": {
+      "invalidRequest": "提交的内容不正确，请刷新后重试。",
+      "notAllowed": "没有这家店的库存权限。",
+      "notEnabled": "这家店还没有启用库存。",
+      "busy": "库存正在更新，请过一会儿再试。",
+      "productNotFound": "找不到这个商品。",
+      "documentNotFound": "找不到这张单据，可能已经删除。",
+      "beforeEnabled": "这张单在启用库存之前，不用入库。",
+      "alreadyReceived": "这张单已经入过库了。",
+      "notReceived": "这张单还没有入库。",
+      "orderNotCompleted": "订单还没完成，不能入库。",
+      "nothingToReceive": "没有可以入库的行。",
+      "network": "网络连不上，请重试。",
+      "unknown": "操作没有成功，请重试。"
+    }
+  }
+}

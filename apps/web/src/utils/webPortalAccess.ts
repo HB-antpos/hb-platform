@@ -245,6 +245,12 @@ const ADMIN_ENTRY_RULES: readonly AdminEntryRule[] = [
     targetPrefixes: ['/system/performance-baseline', '/system/monitoring'],
     canAccess: (access) => access.canViewPerformanceBaseline,
   },
+  {
+    // 分店库存：放在最后，已有其他后台入口的账号（店长等）登录后照旧落到原来的页面。
+    defaultPath: '/pos-admin/store-inventory',
+    targetPrefixes: ['/pos-admin/store-inventory'],
+    canAccess: (access) => access.hasPermission(P.Inventory.View) || access.hasPermission(P.Inventory.Manage),
+  },
 ]
 
 function matchesRoutePrefix(target: string, prefix: string) {

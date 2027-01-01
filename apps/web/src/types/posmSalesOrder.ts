@@ -19,6 +19,8 @@ export enum OrderStatus {
 export interface PosmSalesOrderMatchedProduct {
   productCode: string
   itemNumber?: string | null
+  /** 搜的是套装的某个子项时，小票上记的子项货号；这时 quantity 只算这个子项。 */
+  setItemNumber?: string | null
   productName?: string | null
   barcode?: string | null
   quantity: number
@@ -59,15 +61,35 @@ export interface PosmSalesOrderListResult {
   summary: PosmSalesOrderStatusSummary[]
 }
 
+/** 套装行卖的是什么；不是套装、或者旧小票还没认过的没有这个标记。 */
+export enum SetSaleKind {
+  Child = 1,
+  WholeSet = 2,
+  Unresolved = 3,
+}
+
 export interface PosmSalesOrderDetail {
   productImage?: string
   productCode?: string
   itemNumber?: string
   productName?: string
+  /** 收银时扫的码 */
+  barcode?: string
+  setSaleKind?: SetSaleKind
+  /** 卖的那个子项的货号，卖的是子项时才有 */
+  setItemNumber?: string
+  /** 这个套装有几个子项，整套卖的和没分出子项的才有 */
+  setChildCount?: number
   quantity?: number
   unitPrice?: number
   discountAmount?: number
   actualAmount?: number
+}
+
+/** 混在这张小票里的退货；数量和金额都是负数。 */
+export interface PosmSalesOrderReturnDetail extends PosmSalesOrderDetail {
+  originalOrderGuid?: string
+  originalOrderTime?: string
 }
 
 export interface PosmPaymentDetail {
@@ -80,6 +102,8 @@ export interface PosmPaymentDetail {
 export interface PosmSalesOrderDetailResponse {
   order?: PosmSalesOrder
   orderDetails?: PosmSalesOrderDetail[]
+  /** 新收银把退货另外记，不在 orderDetails 里；没取到时没有这个字段。 */
+  returnDetails?: PosmSalesOrderReturnDetail[]
   paymentDetails?: PosmPaymentDetail[]
 }
 

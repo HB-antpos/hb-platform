@@ -1,0 +1,40 @@
+/* 商品卡上的本店库存，压在「上次来货 / 销量」那一块上面，字号、边距跟它一致 */
+.shop-product-stock {
+  margin-top: auto;
+  padding: 5px 8px;
+  border: 1px solid #e4e7ec;
+  border-radius: 6px;
+  font-size: 11px;
+  line-height: 1.4;
+}
+
+.shop-layout .shop-product-stock + .shop-product-last-order {
+  margin-top: 6px;
+}
+
+.shop-product-stock-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 2px 8px;
+}
+
+.shop-product-stock-row > .store-inventory-quantity {
+  font-weight: 800;
+  line-height: 1.2;
+}
+
+.shop-product-stock-marks {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 2px 4px;
+  margin-left: auto;
+}
+
+.shop-product-stock-marks > .store-inventory-mark {
+  padding: 0 6px;
+  font-size: 10px;
+  line-height: 15px;
+}

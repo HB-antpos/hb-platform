@@ -55,6 +55,7 @@ import {
 import type { MenuProps } from 'antd'
 import type { Dayjs } from 'dayjs'
 import dayjs from 'dayjs'
+import { useKeepAliveContext } from 'keepalive-for-react'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type HTMLAttributes, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useNavigate } from 'react-router-dom'
@@ -98,6 +99,7 @@ import {
   isStoreOrderListColumnOrderCustomized,
   mergeStoreOrderListColumnOrder,
   moveStoreOrderListColumnOrder,
+  STORE_ORDER_LIST_RECEIPT_COLUMN_KEY,
   type StoreOrderListTableColumnKey,
 } from './columnOrder'
 import BatchAssignModal from './pickingAssignment/BatchAssignModal'
@@ -136,6 +138,7 @@ import './compact.css'
 import { MeasuredTable } from '../../../components/MeasuredTable'
 import StoreSidebarLayout from '../../PosAdmin/ScheduleAttendance/StoreSidebarLayout'
 import { useStoreSidebar } from '../../PosAdmin/ScheduleAttendance/useStoreSidebar'
+import { useReceiptStatusColumn, type ReceiptRow } from '../../PosAdmin/StoreInventory/useReceiptStatusColumn'
 
 // 列表页改版新增文案随页面懒注册，不进入首屏全局语言包。
 registerPageMessages({ zh: storeOrdersMessagesZh, en: storeOrdersMessagesEn })
@@ -344,6 +347,8 @@ const STORE_ORDER_LIST_DEFAULT_COLUMN_WIDTHS = {
   storeCode: 120,
   orderOutboundDate: 108,
   flowStatus: 88,
+  // 只有名下有启用库存的店时才有这一列，不算在上面的合计里。
+  inboundStatus: 184,
   pickingAssignment: 176,
   quantityVolume: 92,
   orderShipAmount: 124,
@@ -915,6 +920,10 @@ function CopyOrderModal({ open, loading, sourceOrderNo, onCancel, onConfirm }: C
   )
 }
 
+function toReceiptRow(order: StoreOrderListItem): ReceiptRow {
+  return { documentGuid: order.orderGUID, storeCode: order.storeCode, storeName: order.storeName }
+}
+
 export default function StoreOrdersPage() {
   const { t, i18n } = useTranslation()
   const navigate = useNavigate()
@@ -936,6 +945,10 @@ export default function StoreOrdersPage() {
   const [creating, setCreating] = useState(false)
   const [copying, setCopying] = useState(false)
   const [data, setData] = useState<StoreOrderListItem[]>([])
+  // 分店库存：名下有启用库存的店时多一列「入库状态」，带「入库」「撤销入库」；没有时列表和原来一样。
+  const { active } = useKeepAliveContext()
+  const receiptRows = useMemo(() => data.map(toReceiptRow), [data])
+  const receiptStatus = useReceiptStatusColumn('order', receiptRows, active)
   const [branches, setBranches] = useState<StoreOrderBranchOption[]>([])
   const [selectedRowKeys, setSelectedRowKeys] = useState<React.Key[]>([])
   // 搜索框输入值；停顿约 300ms 后才提交为查询关键字 keyword。
@@ -1717,6 +1730,16 @@ export default function StoreOrdersPage() {
           </StatusPill>
         ),
       },
+      ...(receiptStatus.visible
+        ? [
+            {
+              key: STORE_ORDER_LIST_RECEIPT_COLUMN_KEY,
+              title: t('posAdmin.invoices.inboundStatus'),
+              width: STORE_ORDER_LIST_DEFAULT_COLUMN_WIDTHS.inboundStatus,
+              render: (_: unknown, record: StoreOrderListItem) => receiptStatus.renderCell(toReceiptRow(record)),
+            },
+          ]
+        : []),
       ...(canUseWarehouseManagerActions
         ? [
             {
@@ -1860,6 +1883,8 @@ export default function StoreOrdersPage() {
       canUseWarehouseManagerActions,
       deleteConfirmOrderGuid,
       i18n.language,
+      receiptStatus.renderCell,
+      receiptStatus.visible,
       refreshCurrentList,
       sortField,
       sortOrder,
@@ -1876,7 +1901,10 @@ export default function StoreOrdersPage() {
   useEffect(() => {
     setColumnOrder((current) => {
       let savedOrder: unknown[] | null = null
-      if (!current.length && typeof window !== 'undefined') {
+      // 入库状态列比别的列晚出现，出现时也要从保存的列序恢复，用户拖过的位置在那里。
+      const isReceiptColumnNew = draggableColumnKeys.includes(STORE_ORDER_LIST_RECEIPT_COLUMN_KEY)
+        && !current.includes(STORE_ORDER_LIST_RECEIPT_COLUMN_KEY)
+      if ((!current.length || isReceiptColumnNew) && typeof window !== 'undefined') {
         try {
           const raw = localStorage.getItem(STORE_ORDER_LIST_COLUMN_ORDER_STORAGE_KEY)
           savedOrder = raw ? JSON.parse(raw) : null
@@ -1886,7 +1914,7 @@ export default function StoreOrdersPage() {
       }
 
       // 列顺序只管理业务列；选择列继续由 rowSelection 管理，新增/删除列在这里自动兼容。
-      const nextOrder = mergeStoreOrderListColumnOrder(current.length ? current : savedOrder, draggableColumnKeys)
+      const nextOrder = mergeStoreOrderListColumnOrder(savedOrder ?? current, draggableColumnKeys)
       if (current.length === nextOrder.length && current.every((key, index) => key === nextOrder[index])) {
         return current
       }
@@ -1909,10 +1937,10 @@ export default function StoreOrdersPage() {
         }
       }
 
-      // 只恢复当前可见业务列的宽度，自动清理已隐藏或废弃列留下的本地设置。
+      // 只恢复当前可见业务列的宽度，自动清理已隐藏或废弃列留下的本地设置；入库状态列晚出现，它的宽度先留着。
       const nextWidths = normalizeStoreOrderListColumnWidths(
         Object.keys(current).length ? current : savedWidths,
-        draggableColumnKeys,
+        [...draggableColumnKeys, STORE_ORDER_LIST_RECEIPT_COLUMN_KEY],
       )
       if (hasSavedWidths) {
         persistStoreOrderListColumnWidths(nextWidths)
@@ -2703,6 +2731,8 @@ export default function StoreOrdersPage() {
           />
         </Space>
       </Modal>
+
+      {receiptStatus.drawer}
     </PageContainer>
   )
 }

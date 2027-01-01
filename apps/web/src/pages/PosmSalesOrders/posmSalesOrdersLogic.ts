@@ -14,6 +14,9 @@ export const MAX_RANGE_DAYS = 92
 /** 件数、种数条件在全部分店时的区间上限，与后端 DetailAggregateAllStoresMaxDays 一致。 */
 export const DETAIL_AGGREGATE_ALL_STORES_MAX_DAYS = 7
 
+/** 一次最多导出多少单，与后端 MaxExportOrders 一致。 */
+export const MAX_EXPORT_ORDERS = 10_000
+
 export const DEFAULT_PAGE_SIZE = 50
 
 /** 超过这个时长仍未返回时提示用户「数据量较大」，并允许取消。 */
