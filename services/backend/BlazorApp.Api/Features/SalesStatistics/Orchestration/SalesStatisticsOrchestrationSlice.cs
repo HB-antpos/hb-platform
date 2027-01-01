@@ -4,6 +4,7 @@ using System.Text;
 using System.Diagnostics;
 using BlazorApp.Api.Data;
 using BlazorApp.Api.Services.Background;
+using BlazorApp.Api.Services.React;
 using BlazorApp.Shared.Models;
 using BlazorApp.Shared.Models.HBSalesRecord;
 using BlazorApp.Shared.Models.HBweb;
@@ -122,8 +123,11 @@ namespace BlazorApp.Api.Services
             result.ProcessedDays += rangeResult.ProcessedDays;
             result.FailedDates.AddRange(rangeResult.FailedDates);
             result.SkippedDates.AddRange(rangeResult.SkippedDates);
+            result.LockContentionDates.AddRange(rangeResult.LockContentionDates);
             rangeStart = rangeEnd.AddDays(1);
         }
+
+        await RetryLockContentionDatesSeriallyAsync(result);
 
         for (var month = startDate; month <= endMonthLastDay; month = month.AddMonths(1))
         {
@@ -142,6 +146,55 @@ namespace BlazorApp.Api.Services
 
         _logger.LogInformation(result.Message);
         return result;
+    }
+
+    /// <summary>
+    /// 并发阶段全部结束后，把没抢到套装成本锁的日期逐日补算一遍。
+    /// 此时本轮刷新不再自己和自己抢锁；每个日期只补一次，仍失败的保持失败，由每日巡检兜底。
+    /// 数据错误等其他失败重跑也不会变好，不在这里补算。
+    /// </summary>
+    private async Task RetryLockContentionDatesSeriallyAsync(BatchStatisticsUpdateResult result)
+    {
+        var retryDates = result.LockContentionDates
+            .Distinct(StringComparer.Ordinal)
+            .OrderBy(date => date, StringComparer.Ordinal)
+            .ToList();
+        if (retryDates.Count == 0)
+        {
+            return;
+        }
+
+        _logger.LogInformation(
+            "并发刷新结束，开始逐日补算抢锁失败的 {Count} 天: {Dates}",
+            retryDates.Count,
+            string.Join(", ", retryDates)
+        );
+
+        foreach (var dateKey in retryDates)
+        {
+            var date = DateTime.ParseExact(
+                dateKey,
+                "yyyy-MM-dd",
+                System.Globalization.CultureInfo.InvariantCulture
+            );
+            var retryResult = await BatchFullRefreshConcurrent(date, date, 1);
+            if (retryResult.ProcessedDays == 0 && !retryResult.HasSkippedDates)
+            {
+                continue;
+            }
+
+            // 补算成功计入已处理；被其他执行者占用则改记跳过，不能算作本轮完成。
+            result.FailedDates.RemoveAll(failed => failed == dateKey);
+            result.LockContentionDates.RemoveAll(failed => failed == dateKey);
+            result.ProcessedDays += retryResult.ProcessedDays;
+            result.SkippedDates.AddRange(retryResult.SkippedDates);
+        }
+
+        _logger.LogInformation(
+            "逐日补算结束: 共 {Count} 天, 仍因抢锁失败 {Failed} 天",
+            retryDates.Count,
+            result.LockContentionDates.Count
+        );
     }
 
     /// <summary>
@@ -210,6 +263,7 @@ namespace BlazorApp.Api.Services
         var failedDates = new List<string>();
         var failedRanges = new List<string>();
         var skippedDates = new List<string>();
+        var lockContentionDates = new List<string>();
         var syncLock = new object();
 
         var parallelOptions = new ParallelOptions { MaxDegreeOfParallelism = concurrency };
@@ -261,6 +315,7 @@ namespace BlazorApp.Api.Services
                                     processedDays += dayResult.ProcessedDays;
                                     skippedDates.AddRange(dayResult.SkippedDates);
                                     failedDates.AddRange(dayResult.FailedDates);
+                                    lockContentionDates.AddRange(dayResult.LockContentionDates);
                                 }
                             }
                             finally
@@ -324,6 +379,7 @@ namespace BlazorApp.Api.Services
             result.ProcessedDays = processedDays;
             result.FailedDates = failedDates;
             result.SkippedDates = skippedDates;
+            result.LockContentionDates = lockContentionDates;
         result.Success = result.IsComplete;
 
             var avgTimePerDay = stopwatch.Elapsed.TotalSeconds / totalDays;
@@ -692,6 +748,12 @@ namespace BlazorApp.Api.Services
                         date.ToString("yyyy-MM-dd")
                     );
                     result.FailedDates.Add(dateStr);
+                    // 只认锁等待超时（-1）和死锁（-3）：这两类是并发争用，等并发结束后重跑才有意义。
+                    if (SetChildPurchasePriceMutationLock.TryResolveConflictResultCode(ex, out var lockResultCode)
+                        && lockResultCode is -1 or -3)
+                    {
+                        result.LockContentionDates.Add(dateStr);
+                    }
                 }
                 finally
                 {

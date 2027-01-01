@@ -185,6 +185,59 @@ public sealed class SalesStatisticsJobServiceTests : IDisposable
         Assert.Equal(20m, store!.TotalAmount);
     }
 
+    [Theory]
+    [InlineData(-1, 1, true, 2)] // 抢锁失败一次：收尾补算成功，整轮算成功
+    [InlineData(-3, 1, true, 2)] // 死锁牺牲者同样补算
+    [InlineData(-3, int.MaxValue, false, 2)] // 一直抢不到：只补一次，不无限重跑，仍如实记失败
+    [InlineData(0, 1, false, 1)] // 非锁失败：不补算
+    public async Task BatchFullRefreshByMonths_只对抢锁失败日期在收尾逐日补算一次(
+        int lockResultCode, int failTimes, bool expectedSuccess, int expectedAttempts)
+    {
+        var contendedDate = new DateTime(2026, 6, 10);
+        var lastDate = new DateTime(2026, 6, 30);
+        using var serviceProvider = CreateRollingRefreshServiceProvider();
+        var service = CreateService(
+            serviceProvider.GetRequiredService<IServiceScopeFactory>(),
+            maxConcurrentUpdates: 1); // 共用一个 SQLite 连接，测试里不并发
+        var attempts = 0;
+        var lastDateFinishedBeforeRetry = false;
+        _localDb.Aop.OnLogExecuting = (sql, parameters) =>
+        {
+            // 每天的第一步是写「每日统计」Running 状态，借它在指定日期注入失败并计次。
+            if (!sql.Contains(nameof(SalesStatisticRefreshState), StringComparison.OrdinalIgnoreCase)
+                || sql.TrimStart().StartsWith("SELECT", StringComparison.OrdinalIgnoreCase)
+                || !parameters.Any(p => Equals(p.Value, SalesStatisticType.DailySales))
+                || !parameters.Any(p => Equals(p.Value, SalesStatisticRefreshStatus.Running)))
+                return;
+            if (parameters.Any(p => p.Value is DateTime value && value == lastDate))
+                lastDateFinishedBeforeRetry = attempts == 1;
+            if (!parameters.Any(p => p.Value is DateTime value && value == contendedDate))
+                return;
+            if (++attempts <= failTimes)
+                throw lockResultCode == 0
+                    ? new InvalidOperationException("模拟数据错误")
+                    : new BlazorApp.Api.Services.React.SetChildPurchasePriceLockException("test", lockResultCode);
+        };
+
+        BatchStatisticsUpdateResult result;
+        try
+        {
+            result = await service.BatchFullRefreshByMonths("2026-06", "2026-06", 1);
+        }
+        finally
+        {
+            _localDb.Aop.OnLogExecuting = null;
+        }
+
+        Assert.Equal(expectedAttempts, attempts);
+        Assert.True(lastDateFinishedBeforeRetry); // 补算必须排在整轮最后一天之后
+        Assert.Equal(expectedSuccess, result.Success);
+        Assert.Equal(expectedSuccess ? 30 : 29, result.ProcessedDays);
+        Assert.Equal(expectedSuccess ? [] : new[] { "2026-06-10" }, result.FailedDates);
+        Assert.Equal(expectedSuccess ? [] : new[] { "2026-06" }, result.FailedMonths);
+        Assert.Empty(result.SkippedDates);
+    }
+
     [Fact]
     public async Task UpsertStatisticStateAsync_失败时应保留最后一次已提交统计水位()
     {
@@ -5093,12 +5146,13 @@ public sealed class SalesStatisticsJobServiceTests : IDisposable
 
     private SalesStatisticsJobService CreateService(
         IServiceScopeFactory? serviceScopeFactory = null,
-        TimeProvider? timeProvider = null)
+        TimeProvider? timeProvider = null,
+        int maxConcurrentUpdates = 2)
     {
         var configuration = new ConfigurationBuilder()
             .AddInMemoryCollection(new Dictionary<string, string?>
             {
-                ["ScheduledTasks:MaxConcurrentUpdates"] = "2",
+                ["ScheduledTasks:MaxConcurrentUpdates"] = maxConcurrentUpdates.ToString(),
                 ["ScheduledTasks:MaxDaysForConcurrentUpdate"] = "30",
                 ["ScheduledTasks:MaxDaysPerChunk"] = "7",
             })
